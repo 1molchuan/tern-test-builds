@@ -9,6 +9,7 @@
 //! Deleting asks nothing: every record job sets an undo point first, so
 //! ⌘Z brings the rows back.
 
+use stencil_i18n::tr;
 use stencil_db::sqlite::{
 	ObjectId, Value,
 	ops::{Op, Reply, Ticket},
@@ -54,7 +55,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			Some(Reply::Record(result)) => result,
 			Some(other) => {
 				tracing::warn!(id, ?other, "a record job got an unexpected reply");
-				Err(String::from("The engine answered something else"))
+				Err(tr!("sqlite.browse_records.the_engine_answered_something_else").into_owned())
 			},
 			None => {
 				i += 1;
@@ -84,7 +85,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 						&mut app.ui,
 						ToastLevel::Success,
 						&job.done,
-						"⌘Z undoes it",
+						&tr!("sqlite.browse_records.z_undoes_it"),
 					);
 				}
 				if then.select
@@ -97,8 +98,8 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Info,
-					"The table needs values for a new record",
-					"Fill them in, then save.",
+					&tr!("sqlite.browse_records.the_table_needs_values_for_a_new"),
+					&tr!("sqlite.browse_records.fill_them_in_then_save"),
 				);
 				super::dialogs::add_record(app, id, &table);
 			},
@@ -106,7 +107,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
-					&format!("Couldn't {}", job.done.to_lowercase()),
+					&tr!("sqlite.browse_records.couldn_t_value", value = stencil_i18n::Arg::display(&(job.done.to_lowercase()))),
 					&message,
 				);
 			},
@@ -143,7 +144,7 @@ pub fn new_record(app: &mut Tern, id: u64) {
 		return;
 	}
 	let then = Then { select: true, fallback: Some(table.clone()) };
-	queue(app, id, String::from("Added a record"), then, Op::AddRecord { table });
+	queue(app, id, tr!("sqlite.browse_records.added_a_record").into_owned(), then, Op::AddRecord { table });
 }
 
 /// Insert Values…: the Add Record dialog for the current table.
@@ -181,8 +182,8 @@ pub fn delete(app: &mut Tern, id: u64) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Select a record first",
-			"Click a row number to select records.",
+			&tr!("sqlite.browse_records.select_a_record_first"),
+			&tr!("sqlite.browse_records.click_a_row_number_to_select_records"),
 		);
 		return;
 	}
@@ -194,8 +195,8 @@ pub fn delete(app: &mut Tern, id: u64) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Some rows are still loading",
-			"Try again once they show.",
+			&tr!("sqlite.browse_records.some_rows_are_still_loading"),
+			&tr!("sqlite.browse_records.try_again_once_they_show"),
 		);
 		return;
 	}
@@ -203,11 +204,7 @@ pub fn delete(app: &mut Tern, id: u64) {
 	let pseudo = tab.meta.pseudo_pk.clone();
 	let encoding = tab.query.encoding;
 	let n = rowids.len();
-	let done = if n == 1 {
-		String::from("Deleted a record")
-	} else {
-		format!("Deleted {} records", super::thousands(n))
-	};
+	let done = tr!("sqlite.browse_records.deleted_value_records", count = n, shown = super::thousands(n));
 	if let Some(tab) = app.stage.sqlite_mut(id).and_then(tab_mut) {
 		for &row in rows.iter().rev() {
 			tab.model.erase_row(row);
@@ -252,9 +249,9 @@ pub fn duplicate(app: &mut Tern, id: u64) {
 	let encoding = tab.query.encoding;
 	let n = rowids.len();
 	let done = if n == 1 {
-		String::from("Duplicated a record")
+		tr!("sqlite.browse_records.duplicated_a_record").into_owned()
 	} else {
-		format!("Duplicated {n} records")
+		tr!("sqlite.browse_records.duplicated_n_records", n = stencil_i18n::Arg::display(&n))
 	};
 	// A view (through its INSTEAD OF trigger) can't name the new record:
 	// nothing is selected then.

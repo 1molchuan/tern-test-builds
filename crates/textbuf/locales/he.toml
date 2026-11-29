@@ -1,0 +1,18 @@
+[change]
+base_len = "קבוצת השינויים מצפה ל־{expected} בתים, אך בטקסט יש {actual}"
+char_boundary = "ההיסט {at} אינו בגבול תו"
+out_of_bounds = "העריכה {range} חורגת מסוף הטקסט ({base_len} בתים)"
+unordered = "העריכה {range} אינה לפי הסדר או חופפת לעריכה אחרת"
+
+[encoding]
+mixed = "משולב"
+restart = "הקידוד אינו {assumed}: מתבצע פענוח מחדש לפי {fallback}"
+
+[ot]
+base_len = "השינוי מצפה ל־{actual} בתים, אך בטקסט היו {expected}"
+future = "גרסת הבסיס {base} מאוחרת יותר מגרסה {version}"
+stale = "גרסת הבסיס {base} ישנה יותר מ־{oldest}"
+
+[search]
+multiline = "תבניות מתאימות בתוך שורה אחת בלבד"
+

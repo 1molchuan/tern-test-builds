@@ -21,6 +21,7 @@
 //! apps; [`MemoryCard::read`] turns them into the strings it shows and
 //! [`MemoryCard::paint`] updates the nodes it mounted once.
 
+use stencil_i18n::tr;
 use std::collections::HashMap;
 
 use stencil_math::{DSize, DVec2};
@@ -114,7 +115,7 @@ struct Key {
 	/// `data-part`: `app`, `wired`, `compressed`, `cached`, `used`.
 	part:  &'static str,
 	/// What the legend calls it.
-	label: &'static str,
+	label: std::borrow::Cow<'static, str>,
 	/// Its amount (`12.1 GB`).
 	value: String,
 	/// Its share of installed memory, in tenths of a percent.
@@ -287,8 +288,8 @@ fn now(
 	let keys = match v.memory_parts {
 		Some(p) => parts(p, v.memory_total),
 		None => vec![
-			key("used", "Used", v.memory_used, v.memory_total),
-			key("free", "Free", v.memory_total.saturating_sub(v.memory_used), v.memory_total),
+			key("used", "Used".into(), v.memory_used, v.memory_total),
+			key("free", "Free".into(), v.memory_total.saturating_sub(v.memory_used), v.memory_total),
 		],
 	};
 	let peak = history
@@ -299,16 +300,30 @@ fn now(
 	Now {
 		pressure: v.pressure,
 		num,
-		unit: format!("{unit} of {}", round(v.memory_total)),
-		cap: format!("{} available", size(v.memory_total.saturating_sub(v.memory_used))),
+		unit: tr!(
+			"widgets.cards_memory.of_2",
+			unit = stencil_i18n::Arg::display(&unit),
+			value = stencil_i18n::Arg::display(&(round(v.memory_total))),
+		),
+		cap: tr!(
+			"widgets.cards_memory.available",
+			value = stencil_i18n::Arg::display(&(size(v.memory_total.saturating_sub(v.memory_used)))),
+		),
 		level,
 		keys,
-		span: format!("Last {} s", history.len() * EVERY_S),
-		peak: format!("Peak {}", size(peak)),
+		span: tr!(
+			"widgets.cards_memory.last_s",
+			value = stencil_i18n::Arg::display(&(history.len() * EVERY_S)),
+		),
+		peak: tr!("widgets.cards_memory.peak", value = stencil_i18n::Arg::display(&(size(peak)))),
 		swap: if v.swap_total == 0 {
-			"Not in use".to_owned()
+			tr!("widgets.cards_memory.not_in_use").into_owned()
 		} else {
-			format!("{} of {}", size(v.swap_used), round(v.swap_total))
+			tr!(
+				"widgets.cards_memory.of",
+				value1 = stencil_i18n::Arg::display(&(size(v.swap_used))),
+				value2 = stencil_i18n::Arg::display(&(round(v.swap_total))),
+			)
 		},
 	}
 }
@@ -316,15 +331,15 @@ fn now(
 /// The bar's segments and legend for `p` of `total` installed.
 fn parts(p: MemoryParts, total: u64) -> Vec<Key> {
 	vec![
-		key("app", "App", p.app, total),
-		key("wired", "Wired", p.wired, total),
-		key("compressed", "Compressed", p.compressed, total),
-		key("cached", "Cached files", p.cached, total),
+		key("app", tr!("widgets.cards_memory.app"), p.app, total),
+		key("wired", tr!("widgets.cards_memory.wired"), p.wired, total),
+		key("compressed", tr!("widgets.cards_memory.compressed"), p.compressed, total),
+		key("cached", tr!("widgets.cards_memory.cached_files"), p.cached, total),
 	]
 }
 
 /// A [`Key`] for `bytes` of `total`.
-fn key(part: &'static str, label: &'static str, bytes: u64, total: u64) -> Key {
+fn key(part: &'static str, label: std::borrow::Cow<'static, str>, bytes: u64, total: u64) -> Key {
 	Key { part, label, value: size(bytes), share: permille(bytes, total) }
 }
 
@@ -333,14 +348,17 @@ fn paint_now(ui: &mut Ui<Tern>, p: &Parts, old: Option<&Now>, now: &Now) {
 	match now.pressure {
 		Some(pressure) => {
 			let (attr, word) = match pressure {
-				Pressure::Normal => ("normal", "Normal"),
-				Pressure::Elevated => ("elevated", "Elevated"),
-				Pressure::Critical => ("critical", "Critical"),
+				Pressure::Normal => ("normal", tr!("widgets.cards_memory.normal")),
+				Pressure::Elevated => ("elevated", tr!("widgets.cards_memory.elevated")),
+				Pressure::Critical => ("critical", tr!("widgets.cards_memory.critical")),
 			};
 			ui.remove_attr(p.press, "hidden");
 			ui.set_attr(p.press, "data-p", attr);
-			ui.set_attr(p.press, "title", format!("Memory pressure: {}", word.to_lowercase()));
-			ui.set_text(p.word, word);
+			ui.set_attr(p.press, "title", tr!(
+				"widgets.cards_memory.memory_pressure",
+				value = stencil_i18n::Arg::display(&(word.to_lowercase())),
+			));
+			ui.set_text(p.word, &word);
 		},
 		None => ui.set_attr(p.press, "hidden", ""),
 	}
@@ -372,7 +390,7 @@ fn paint_now(ui: &mut Ui<Tern>, p: &Parts, old: Option<&Now>, now: &Now) {
 				Some(k) => {
 					ui.remove_attr(entry, "hidden");
 					ui.set_attr(swatch, "data-part", k.part);
-					ui.set_text(label, k.label);
+					ui.set_text(label, &k.label);
 					ui.set_text(value, &k.value);
 				},
 				None => ui.set_attr(entry, "hidden", ""),
@@ -399,7 +417,10 @@ fn paint_apps(ui: &mut Ui<Tern>, p: &Parts, apps: &Apps) {
 		Apps::Top(list, procs) => {
 			ui.remove_attr(p.apps, "hidden");
 			ui.set_attr(p.pending, "hidden", "");
-			ui.set_text(p.procs, &format!("{procs} processes"));
+			ui.set_text(p.procs, &tr!(
+				"widgets.cards_memory.processes",
+				procs = stencil_i18n::Arg::display(&procs),
+			));
 			for (i, &[row, name, count, fill, value]) in p.rows.iter().enumerate() {
 				let Some(app) = list.get(i) else {
 					ui.set_attr(row, "hidden", "");
@@ -426,7 +447,13 @@ fn paint_apps(ui: &mut Ui<Tern>, p: &Parts, apps: &Apps) {
 				ui.set_attr(
 					row,
 					"title",
-					format!("{}: {} in {} {procs}", app.name, app.value, app.count),
+					tr!(
+						"widgets.cards_memory.in",
+						value1 = stencil_i18n::Arg::display(&app.name),
+						value2 = stencil_i18n::Arg::display(&app.value),
+						value3 = stencil_i18n::Arg::display(&app.count),
+						procs = stencil_i18n::Arg::display(&procs),
+					),
 				);
 			}
 		},
@@ -438,7 +465,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 	let h = ui!(ui, body =>
 		<div class="wgc-head">
 			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span class="wgc-title">"Memory"</span>
+			<span class="wgc-title">{tr!("widgets.cards_memory.memory")}</span>
 			<span ref=press class="wgc-memory-press" hidden="">
 				<span class="wgc-memory-dot" aria-hidden="true"/>
 				<span ref=word/>
@@ -446,7 +473,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 		</div>
 	);
 	glyph_into(ui, h.ico, &Glyph::Icon(Builtin::Memory.icon()));
-	let wait = ui!(ui, body => <div class="wgc-empty">"Waiting for the first reading…"</div>).root;
+	let wait = ui!(ui, body => <div class="wgc-empty">{tr!("widgets.cards_memory.waiting_for_the_first_reading")}</div>).root;
 	let r = ui!(ui, body =>
 		<div class="wgc-memory-main" hidden="">
 			<div class="wgc-hero">
@@ -470,17 +497,17 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 					<path ref=line fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
 				</svg>
 				<div class="wgc-row">
-					<span class="wgc-k">"Swap used"</span>
+					<span class="wgc-k">{tr!("widgets.cards_memory.swap_used")}</span>
 					<span ref=swap class="wgc-v"/>
 				</div>
 			</div>
 			<div ref=apps class="wgc-sec wgc-memory-apps">
-				<div class="wgc-sh"><span>"Top apps"</span><span ref=procs class="wgc-memory-procs"/></div>
-				<div ref=pending class="wgc-row"><span class="wgc-k">"Reading processes…"</span></div>
+				<div class="wgc-sh"><span>{tr!("widgets.cards_memory.top_apps")}</span><span ref=procs class="wgc-memory-procs"/></div>
+				<div ref=pending class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_memory.reading_processes")}</span></div>
 			</div>
 			<div class="wgc-foot">
-				<span class="wgc-hint">"Updated every 2 s"</span>
-				<button ref=open class="wgc-btn" title="Open a task manager sorted by memory"><i:activity/><span>"Task manager"</span></button>
+				<span class="wgc-hint">{tr!("widgets.cards_memory.updated_every_2_s")}</span>
+				<button ref=open class="wgc-btn" title={tr!("widgets.cards_memory.open_a_task_manager_sorted_by_memory")}><i:activity/><span>{tr!("widgets.cards_memory.task_manager")}</span></button>
 			</div>
 		</div>
 	);

@@ -66,16 +66,16 @@ impl PromptShape {
 
 	/// The shape's title, as a picker labels it.
 	#[must_use]
-	pub const fn title(self) -> &'static str {
+	pub fn title(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Auto => "Style's own",
-			Self::Rounded => "Rounded",
-			Self::Pill => "Pill",
-			Self::Arrow => "Arrow",
-			Self::Slanted => "Slanted",
-			Self::Square => "Square",
-			Self::Chips => "Chips",
-			Self::Fade => "Fade",
+			Self::Auto => stencil_i18n::tr!("prompt_shape.style_s_own"),
+			Self::Rounded => stencil_i18n::tr!("prompt_shape.rounded"),
+			Self::Pill => stencil_i18n::tr!("prompt_shape.pill"),
+			Self::Arrow => stencil_i18n::tr!("prompt_shape.arrow"),
+			Self::Slanted => stencil_i18n::tr!("prompt_shape.slanted"),
+			Self::Square => stencil_i18n::tr!("prompt_shape.square"),
+			Self::Chips => stencil_i18n::tr!("prompt_shape.chips"),
+			Self::Fade => stencil_i18n::tr!("prompt_shape.fade"),
 		}
 	}
 

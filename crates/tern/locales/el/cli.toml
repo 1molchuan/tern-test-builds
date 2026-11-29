@@ -1,0 +1,756 @@
+[cli.account_tcp]
+connection_refused = "Η σύνδεση απορρίφθηκε"
+
+[cli.acp_args]
+usage = "χρήση: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
+typed_needs_command = "το --typed= απαιτεί πληκτρολογημένη εντολή"
+handoff_requires_fork = "το --handoff πάει μαζί με το --fork"
+needs_a_value = "το {flag} χρειάζεται τιμή"
+is_no_handoff_token = "το {token} δεν είναι διακριτικό παράδοσης"
+unknown_option = "άγνωστη επιλογή {arg}"
+unexpected_argument = "μη αναμενόμενο όρισμα {arg}"
+which_agent_s_session_is_agent_session = "η συνεδρία ποιου πράκτορα είναι το {token}; (<agent>:<session>)"
+only_one_of_resume_fork_continue_and = "μόνο ένα από τα --resume, --fork, --continue και --sessions"
+
+[cli.acp_fork]
+fork_rejected = "Η διακλάδωση απέτυχε"
+handoff_file_has_no_name = "Δεν μπορεί να παραδοθεί η διακλάδωση: το αρχείο της δεν έχει χρησιμοποιήσιμο όνομα"
+fork_needs_mac_or_linux = "Η διακλάδωση χρειάζεται macOS ή Linux"
+outside_tern_pane = "Δεν βρίσκεται μέσα σε τμήμα παραθύρου Tern"
+can_t_hand_the_fork_over = "Δεν μπορεί να παραδοθεί η διακλάδωση: {error}"
+can_t_reach_tern = "Δεν είναι δυνατή η πρόσβαση στο Tern: {error}"
+can_t_reach_tern_2 = "Δεν είναι δυνατή η πρόσβαση στο Tern: {value_1}"
+tern_didn_t_answer = "Το Tern δεν απάντησε: {value_1}"
+tern_didn_t_answer_the_fork = "Το Tern δεν απάντησε στη διακλάδωση: {value_1}"
+not_a_json_object = "δεν είναι αντικείμενο JSON"
+
+[cli.acp_mod]
+arguments_must_be_utf8 = "tern acp: τα ορίσματα πρέπει να είναι UTF-8"
+no_home_directory = "tern acp: δεν υπάρχει κατάλογος home για τη φύλαξη πρακτόρων"
+handoff_gone = "tern acp: η παράδοση αυτής της διακλάδωσης χάθηκε· κάνε ξανά διακλάδωση"
+tern_acp = "tern acp: {error}"
+tern_acp_no_agent_named_settings_agents = "tern acp: δεν υπάρχει πράκτορας με όνομα {id} (Ρυθμίσεις › Πράκτορες)"
+tern_acp_s_chat_needs_a_tern = "tern acp: η συνομιλία του {name} χρειάζεται τμήμα παραθύρου Tern (όχι μέσα σε tmux, screen ή zellij)"
+tern_acp_has_no_interface_of_its = "tern acp: {name} δεν έχει δική του διεπαφή"
+tern_acp_no_working_directory = "tern acp: δεν υπάρχει κατάλογος εργασίας: {error}"
+tern_acp_cannot_find_tern_itself = "tern acp: δεν βρίσκεται το ίδιο το tern: {error}"
+tern_command_not_found = "tern: {cli}: η εντολή δεν βρέθηκε"
+
+[cli.acp_typed]
+tern_node_js_or_bun_is_needed = "tern: Απαιτείται Node.js ή Bun για το άνοιγμα {value_1} στη συνομιλία του Tern· εκτελείται η δική του διεπαφή"
+
+[cli.agents]
+tern_acp = "tern acp {id}"
+installing = "Εγκατάσταση {value_1}…"
+no_state_directory_for_agents = "Δεν υπάρχει κατάλογος κατάστασης για πράκτορες"
+
+[cli.ask]
+tern_ask = "tern ask: {error}"
+needs_a_value = "το {flag} χρειάζεται τιμή"
+unknown_flag = "άγνωστη παράμετρος {flag}"
+
+[cli.canvas_client]
+the_host_s_tern_is_too_old = "το Tern του host είναι πολύ παλιό για καμβάδες (απαιτείται επίπεδο πρωτοκόλλου {CANVAS_LEVEL})"
+
+[cli.canvas_store]
+format_is_newer_than_this_version_reads = "η μορφή {value_1} είναι νεότερη από αυτή που διαβάζει η παρούσα έκδοση ({FORMAT})"
+
+[cli.crashlog]
+the_details_were_written_to = "\n\nΟι λεπτομέρειες γράφτηκαν στο {value_1}."
+tern_stopped_unexpectedly = "Το Tern σταμάτησε απροσδόκητα: {info}{report}"
+
+[cli.device]
+this_device_s_key_is_in_a = "Το κλειδί αυτής της συσκευής βρίσκεται σε κλειδοθήκη που είναι κλειδωμένη εδώ ({error}). Εκτελέστε το σε ένα τμήμα παραθύρου του Tern ή σε τερματικό στην ίδια τη μηχανή: μια συνεδρία SSH δεν μπορεί να την ξεκλειδώσει"
+this_device_s_key_is_unavailable = "Το κλειδί αυτής της συσκευής δεν είναι διαθέσιμο: {error}"
+is_encrypted = "Το {value_1} είναι κρυπτογραφημένο"
+
+[cli.files_client]
+the_host_s_link_is_down = "η σύνδεση του host είναι ανενεργή"
+the_host_is_not_connected = "ο host δεν είναι συνδεδεμένος"
+
+[cli.files_disk]
+too_many_levels_of_symbolic_links = "πάρα πολλά επίπεδα συμβολικών συνδέσμων"
+not_a_regular_file = "δεν είναι κανονικό αρχείο"
+no_directory = "δεν υπάρχει κατάλογος"
+
+[cli.files_git]
+not_in_a_git_repository = "δεν βρίσκεται σε αποθετήριο git"
+outside_the_repository_s_checkout = "εκτός του checkout του αποθετηρίου"
+
+[cli.files_hub]
+this_host_lets_you_only_view_files = "αυτός ο host σάς επιτρέπει μόνο την προβολή αρχείων"
+unknown_encoding = "άγνωστη κωδικοποίηση {encoding_formatted}"
+does_not_name_a_note = "Το {path_formatted} δεν αντιστοιχεί σε σημείωση"
+change_out_of_step_with_the_file = "η αλλαγή είναι εκτός συγχρονισμού με το αρχείο: {error}"
+
+[cli.files_journal]
+deflate_failed = "η συμπίεση deflate απέτυχε: {error_formatted}"
+deflate_made_no_progress = "η συμπίεση deflate δεν σημείωσε πρόοδο"
+inflate_failed = "η αποσυμπίεση inflate απέτυχε: {error_formatted}"
+journal_is_not_utf = "το ημερολόγιο δεν είναι UTF-8"
+journal_ends_mid_character = "το ημερολόγιο τελειώνει στη μέση ενός χαρακτήρα"
+
+[cli.filetree_mod]
+with_errors = "{value_1} (με σφάλματα)"
+
+[cli.inbox]
+finished = "Ολοκληρώθηκε"
+failed = "Απέτυχε"
+exit = "έξοδος {status}"
+exit_2 = "{line} · έξοδος {status}"
+exit_3 = "έξοδος {status} · {place}"
+rang_the_bell = "Χτύπησε το κουδούνι"
+failed_with = "Απέτυχε με {status}"
+exited_with = "Τερματίστηκε με {status}"
+waiting_for_you = "Σας περιμένει"
+
+[cli.lib]
+development_build = "{VERSION} · Έκδοση ανάπτυξης"
+
+[cli.limits]
+cannot_find_tern_to_start_the_tab = "δεν βρίσκεται το tern για να ξεκινήσει το sandbox της καρτέλας: {e}"
+
+[cli.managed]
+the_build_service_s_answer_is_not = "Η απάντηση της υπηρεσίας δημιουργίας δεν είναι build για {name}: {e}"
+the_build_service_named_an_version_tern = "Η υπηρεσία δημιουργίας όρισε μια έκδοση {name} που το Tern δεν θα γράψει."
+the_build_service_sent_no_sha_for = "Η υπηρεσία δημιουργίας δεν έστειλε SHA-256 για {name}."
+could_not_reach = "Δεν ήταν δυνατή η επικοινωνία με το {base}: {e}"
+could_not_read_the_answer_from = "Δεν ήταν δυνατή η ανάγνωση της απάντησης από το {base}: {e}"
+the_build_service_answered = "Η υπηρεσία δημιουργίας απάντησε {status}."
+the_executable_made_doesn_t_match_its = "το εκτελέσιμο που δημιουργήθηκε δεν αντιστοιχεί στο άθροισμα ελέγχου του"
+version_can_t_be_installed = "Η έκδοση {version_formatted} του {tool} δεν μπορεί να εγκατασταθεί"
+has_no_build_for = "Το {tool} {version} δεν έχει build για {target}"
+the_at_hand_isn_t_the_patch = "το {value_1} που διαθέτουμε δεν είναι η βάση του patch"
+
+[cli.managed_global]
+the_path_is_too_long = "το Path είναι πολύ μεγάλο"
+
+[cli.managed_unpack]
+error_corrupt = "το αρχείο είναι κατεστραμμένο: {detail}"
+error_unsafe = "το αρχείο περιέχει {detail}, το οποίο το Tern δεν θα αποσυμπιέσει"
+error_too_big = "το αρχείο είναι μεγαλύτερο από ένα engine"
+error_no_host = "το αρχείο δεν περιέχει abkit/{detail}"
+the_build_is_larger_than_tern_installs = "Το build για {title} είναι μεγαλύτερο από ό,τι εγκαθιστά το Tern."
+the_build_can_t_be_installed = "Το build για {title} δεν μπορεί να εγκατασταθεί: {e}"
+
+[cli.notebook_host]
+no_python_interpreter_found_install_python_or = "Δεν βρέθηκε διερμηνέας Python: εγκαταστήστε την Python 3 ή επιλέξτε έναν από το μενού πυρήνα."
+
+[cli.omp]
+omp_not_found_carly_runs_on_omp = "το omp δεν βρέθηκε: Η Carly λειτουργεί με omp, εγκαταστήστε το από το omp.sh"
+omp_not_found_on_carly_runs_on = "το omp δεν βρέθηκε στο {value_1}: Η Carly λειτουργεί με omp εκεί, εγκαταστήστε το από το omp.sh"
+
+[cli.plugins_cli]
+catalog_head = "{id} {version} {name} — {blocks, plural, one {{blocks} μπλοκ} other {{blocks} μπλοκ}}, {lenses, plural, one {{lenses} φακός} other {{lenses} φακοί}}{window}  "
+apply_next_start = "δεν εκτελείται δαίμονας· οι αλλαγές εφαρμόζονται στην επόμενη εκκίνηση"
+ready = "έτοιμο"
+disabled = "ανενεργό"
+window_suffix = ", παράθυρο"
+plain_http = "Το {url} είναι απλό http, το οποίο μπορεί να τροποποιήσει οποιοσδήποτε στο δίκτυο· προτιμήστε https://"
+no_config_directory_for_plugins = "δεν υπάρχει κατάλογος ρυθμίσεων για πρόσθετα"
+no_daemon_running = "δεν εκτελείται δαίμονας"
+the_daemon_did_not_reload_its_plugins = "ο δαίμονας δεν φόρτωσε ξανά τα πρόσθετά του: {error}"
+no_plugins = "δεν υπάρχουν πρόσθετα"
+problem = "πρόβλημα {value_1}: {value_2}"
+paused_over_budget = "{value_1}{status}, σε παύση λόγω υπέρβασης προϋπολογισμού: {value_3}"
+is_linked_use_unlink_first = "{id} είναι συνδεδεμένο ({at}); χρησιμοποίησε πρώτα το unlink"
+is_already_installed_force_replaces_it = "{id} είναι ήδη εγκατεστημένο ({at}); το --force το αντικαθιστά"
+is_linked_use_unlink = "{id} είναι συνδεδεμένο; χρησιμοποίησε το unlink"
+is_already_installed = "{id} είναι ήδη εγκατεστημένο ({value_2})"
+is_not_utf = "{value_1} δεν είναι UTF-8"
+is_installed_not_linked_use_remove = "{id} είναι εγκατεστημένο, όχι συνδεδεμένο; χρησιμοποίησε το remove"
+no_directory_in = "δεν υπάρχει φάκελος {dir} στο {url}"
+is_not_a_directory_in = "Το {dir} δεν είναι φάκελος στο {url}"
+installing_from_git_needs_git = "η εγκατάσταση από git απαιτεί git"
+no_directory = "δεν υπάρχει φάκελος {path}: {e}"
+is_not_a_directory = "Το {path} δεν είναι φάκελος"
+is_not_a_plugin = "Το {value_1} δεν είναι πρόσθετο: {why}"
+no_plugin_id = "δεν υπάρχει αναγνωριστικό πρόσθετου {id}"
+no_plugin_in = "δεν υπάρχει πρόσθετο {id} στο {value_2}"
+
+[cli.plugins_cx_actions]
+unknown_action = "Άγνωστη ενέργεια `{id}`."
+
+[cli.plugins_cx_agents]
+agent_must_be_a_pane_id_resolve = "ο πράκτορας πρέπει να είναι αναγνωριστικό τμήματος παραθύρου, resolve spec ή handle cx.agents:get"
+agent_not_found = "δεν βρέθηκε πράκτορας"
+pane_runs_no_agent = "το τμήμα παραθύρου δεν εκτελεί πράκτορα"
+tocarly_unknown_event_finished = "tocarly: άγνωστο συμβάν `{event}` (finished)"
+tocarly_message_must_not_be_blank = "tocarly: το μήνυμα δεν πρέπει να είναι κενό"
+agent_runs_no_program = "ο πράκτορας δεν εκτελεί πρόγραμμα"
+timeout_is_too_large = "το χρονικό όριο είναι πολύ μεγάλο"
+agent_is_gone = "ο πράκτορας χάθηκε"
+agent_exited_before_becoming_idle = "ο πράκτορας τερμάτισε πριν γίνει αδρανής"
+
+[cli.plugins_cx_ask]
+cx_pick_items_is_missing = "cx:pick: λείπει το items"
+cx_pick_item_is_not_a_table = "cx:pick: το στοιχείο {value_1} δεν είναι πίνακας"
+cx_pick_item_has_no_label = "cx:pick: το στοιχείο {value_1} δεν έχει ετικέτα"
+cx_pick_items_is_empty = "cx:pick: το items είναι κενό"
+
+[cli.plugins_cx_board]
+how_must_be_default_beside_below_tab = "το how πρέπει να είναι default, beside, below, tab, pip ή preview"
+this_machine_is_not_attached = "αυτό το μηχάνημα δεν είναι συνδεδεμένο"
+no_focused_pane_for_relative_board_path = "δεν υπάρχει τμήμα παραθύρου με εστίαση για σχετική διαδρομή board"
+use_an_absolute_local_board_path_from = "χρησιμοποίησε απόλυτη τοπική διαδρομή board από απομακρυσμένο τμήμα παραθύρου"
+no_such_board_pane = "δεν υπάρχει τέτοιο τμήμα παραθύρου πίνακα"
+board_must_be_a_path_or_board = "το board πρέπει να είναι διαδρομή ή αναγνωριστικό τμήματος παραθύρου board"
+board_pane_closed = "το τμήμα παραθύρου board έκλεισε"
+
+[cli.plugins_cx_browser]
+browser_op_names_the_operation = "browser: το `op` καθορίζει τη λειτουργία"
+
+[cli.plugins_cx_canvas]
+canvas = "Καμβάς"
+canvas_specification_must_be_a_table_of = "η προδιαγραφή καμβά πρέπει να είναι πίνακας πεδίων"
+canvas_change_has_no_field = "η αλλαγή καμβά δεν έχει πεδίο `{key}` ({value_2})"
+unknown_canvas_placement = "άγνωστη τοποθέτηση καμβά"
+this_host_s_tern_has_no_canvas = "Το Tern αυτού του κεντρικού υπολογιστή δεν έχει μπλοκ καμβά"
+canvas_change_is_empty_give_title_about = "η αλλαγή καμβά είναι κενή: δώσε title, about, view, md, dock ή set"
+only_the_canvas_owner_may_set_it = "μόνο ο ιδιοκτήτης του καμβά μπορεί να το ορίσει"
+pane_is_not_a_canvas = "το τμήμα παραθύρου δεν είναι καμβάς"
+the_canvas_shows_no_heading = "ο καμβάς δεν εμφανίζει επικεφαλίδα #{fragment}"
+canvas_reveal_has_no_field_heading_anchor = "η αποκάλυψη καμβά δεν έχει πεδίο `{key}` (heading, anchor)"
+canvas_reveal_takes_a_heading_or_an = "η αποκάλυψη καμβά δέχεται heading ή anchor"
+
+[cli.plugins_cx_carly]
+id_expected_an_integer_from_to = "id: αναμενόταν ακέραιος από 0 έως 4294967295"
+cx_ask_carly_needs_a_question = "cx:ask_carly χρειάζεται ερώτηση"
+missing_plugin_id = "λείπει αναγνωριστικό πρόσθετου"
+missing_export_name = "λείπει όνομα εξαγωγής"
+plugin_id_and_export_name_must_be = "το αναγνωριστικό πρόσθετου και το όνομα εξαγωγής πρέπει να είναι συμβολοσειρές"
+
+[cli.plugins_cx_db]
+db_unknown_connection_in_this_vm = "db: άγνωστη σύνδεση σε αυτή τη VM"
+db_connection_ids_exhausted = "db: εξαντλήθηκαν τα αναγνωριστικά σύνδεσης"
+db_the_engine_answered_something_else = "db: η μηχανή απάντησε κάτι άλλο"
+db_no_table_or_view = "db: δεν υπάρχει πίνακας ή όψη `{table}`"
+return_cx_db_exec_create_table_t = "return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"
+return_cx_db_query_select_a_from = "return cx.db:query({id}, 'SELECT a FROM t')"
+
+[cli.plugins_cx_docs]
+line_is_one_based = "η γραμμή έχει βάση το 1"
+unknown_document_placement = "άγνωστη τοποθέτηση εγγράφου"
+document_did_not_open = "το έγγραφο δεν άνοιξε"
+note_title_must_be_one_nonempty_line = "ο τίτλος σημείωσης πρέπει να είναι μία μη κενή γραμμή"
+current_host_is_not_attached = "ο τρέχων κεντρικός υπολογιστής δεν είναι συνδεδεμένος"
+from_is_one_based = "το from έχει βάση το 1"
+query_must_not_be_empty = "το ερώτημα δεν πρέπει να είναι κενό"
+choose_find_line_or_heading = "διάλεξε find, line ή heading"
+find_must_not_be_empty = "το find δεν πρέπει να είναι κενό"
+document_path_must_not_be_empty = "η διαδρομή εγγράφου δεν πρέπει να είναι κενή"
+document_changed_on_disk_retry_the_edit = "το έγγραφο άλλαξε στον δίσκο· δοκίμασε ξανά την επεξεργασία"
+document_was_closed = "το έγγραφο έκλεισε"
+line_is_past_document_end = "η γραμμή ξεπερνά το τέλος του εγγράφου"
+find_text_was_not_found = "το κείμενο αναζήτησης δεν βρέθηκε"
+heading_was_not_found = "η επικεφαλίδα δεν βρέθηκε"
+heading_is_ambiguous = "η επικεφαλίδα είναι ασαφής"
+document_is_binary_not_text = "το έγγραφο είναι δυαδικό, όχι κείμενο"
+document_is_read_only = "το έγγραφο είναι μόνο για ανάγνωση"
+
+[cli.plugins_cx_git]
+git_log_limit_must_be_at_most = "το όριο του git log πρέπει να είναι το πολύ 100000"
+git_diff_takes_staged_or_rev_not = "το git diff δέχεται staged ή rev, όχι και τα δύο"
+unknown_git_block_placement = "άγνωστη τοποθέτηση τμήματος git"
+git_operates_on_local_repositories = "το git λειτουργεί σε τοπικά αποθετήρια"
+git_no_such_pane = "git: δεν υπάρχει τέτοιο τμήμα παραθύρου"
+git_no_repository_or_pane = "git: δεν υπάρχει αποθετήριο ή τμήμα παραθύρου `{text}`"
+relative_git_paths_need_a_local_pane = "οι σχετικές διαδρομές git χρειάζονται τοπικό τμήμα παραθύρου· χρησιμοποιήστε απόλυτη τοπική διαδρομή"
+git_expects_a_repository_path_pane_id = "το git περιμένει αποθετήριο, διαδρομή, αναγνωριστικό τμήματος παραθύρου ή προδιαγραφή τμήματος παραθύρου"
+unknown_revision = "άγνωστη αναθεώρηση `{rev}`"
+git_repository_discovery_timed_out = "η ανακάλυψη αποθετηρίου git έληξε"
+git_repository_loading_timed_out = "η φόρτωση αποθετηρίου git έληξε"
+
+[cli.plugins_cx_layout]
+could_not_start = "δεν ήταν δυνατή η εκκίνηση {value_1}"
+the_focused_directory_is_on_which_is = "Ο εστιασμένος κατάλογος βρίσκεται στο {name}, το οποίο δεν είναι συνδεδεμένο στο Tern. Συνδέστε αυτόν τον κεντρικό υπολογιστή πριν ανοίξετε τερματικό εκεί."
+unknown_direction_right_down_left_or_up = "άγνωστη κατεύθυνση `{name}` (right, down, left ή up)"
+
+[cli.plugins_cx_layout_ext]
+ratio_must_be_between_and = "η αναλογία πρέπει να είναι μεταξύ 0 και 1"
+no_focused_pane_to_open_beside = "δεν υπάρχει εστιασμένο τμήμα παραθύρου για άνοιγμα δίπλα"
+no_pane_in_any_tab = "δεν υπάρχει τμήμα παραθύρου {value_1} σε καμία καρτέλα"
+target_and_dir_open_a_split_beside = "τα target και dir ανοίγουν διαχωρισμό δίπλα σε ένα τμήμα παραθύρου: χρησιμοποιήστε τα με how beside (ή μόνο το target με over)"
+unknown_block_session_sole_block_already_there = "άγνωστο τμήμα/συνεδρία, υπάρχει ήδη μοναδικό τμήμα ή άλλος κεντρικός υπολογιστής"
+unknown_corner_tl_tr_bl_br = "άγνωστη γωνία `{name}` (tl, tr, bl, br)"
+unknown_session = "άγνωστη συνεδρία"
+session_must_be_an_id_or_name = "η συνεδρία πρέπει να είναι αναγνωριστικό ή όνομα"
+rest_must_be_keep_or_last = "το rest πρέπει να είναι keep ή last"
+tab_must_be_an_id_or_tab = "η καρτέλα πρέπει να είναι αναγνωριστικό ή προδιαγραφή καρτέλας"
+blocks_must_contain_ids_or_block_specs = "τα τμήματα πρέπει να περιέχουν αναγνωριστικά ή προδιαγραφές τμημάτων"
+
+[cli.plugins_cx_mod]
+no_cx_namespace = "δεν υπάρχει χώρος ονομάτων cx `{name}`"
+tern_carly_needs_a_scoped_window_callback = "tern.carly: απαιτείται επιστροφή κλήσης παραθύρου με εμβέλεια"
+cx_is_already_in_use = "το cx χρησιμοποιείται ήδη"
+unknown_toast_level_success_info_or_error = "άγνωστο επίπεδο ειδοποίησης `{name}` (success, info ή error)"
+no_program_runs_in_that_pane = "δεν εκτελείται πρόγραμμα σε αυτό το τμήμα παραθύρου"
+unknown_command = "άγνωστη εντολή `{id}`"
+unknown_how = "άγνωστη τιμή για το how: `{name}`"
+
+[cli.plugins_cx_notebook]
+could_not_open_notebook = "δεν ήταν δυνατό το άνοιγμα του σημειωματάριου"
+notebook_run_needs_exactly_one_of_cell = "το notebook.run χρειάζεται ακριβώς ένα από cell ή all=true"
+cell_kinds_code_markdown_raw = "τύποι κελιών: code, markdown, raw"
+
+[cli.plugins_cx_places]
+host_disconnected = "ο κεντρικός υπολογιστής αποσυνδέθηκε"
+session_needs_an_id_name_or_current = "η συνεδρία χρειάζεται αναγνωριστικό, όνομα ή @current"
+unknown_host_use_cx_hosts_list = "άγνωστος κεντρικός υπολογιστής· χρησιμοποιήστε cx.hosts:list()"
+fingerprint_does_not_match = "το αποτύπωμα δεν ταιριάζει"
+host_is_not_waiting_for_key_verification = "ο κεντρικός υπολογιστής δεν περιμένει επαλήθευση κλειδιού"
+cannot_disconnect_local_host = "δεν είναι δυνατή η αποσύνδεση του τοπικού κεντρικού υπολογιστή"
+could_not_open_terminal = "δεν ήταν δυνατό το άνοιγμα του τερματικού"
+
+[cli.plugins_cx_procs]
+port_filtering_is_unavailable_the_sampler_has = "το φιλτράρισμα θυρών δεν είναι διαθέσιμο: ο δειγματολήπτης δεν έχει θύρες"
+unknown_process_sort = "άγνωστη ταξινόμηση διεργασιών `{sort}`"
+process_limit_must_be = "το όριο διεργασιών πρέπει να είναι 1..5000"
+process_sampling_is_unavailable_on_this_platform = "Η δειγματοληψία διεργασιών δεν είναι διαθέσιμη σε αυτήν την πλατφόρμα."
+requires_a_positive_u32_process_id = "απαιτεί θετικό αναγνωριστικό διεργασίας u32"
+find_takes_a_process_name_or_positive = "το find δέχεται όνομα διεργασίας ή θετικό PID"
+profile_seconds_must_be = "τα δευτερόλεπτα καταγραφής προφίλ πρέπει να είναι 1..3600"
+process = "Διεργασία {pid}"
+profile_block_closed = "το τμήμα καταγραφής προφίλ {pane} έκλεισε"
+profile_recording_interrupted = "η καταγραφή προφίλ διακόπηκε"
+
+[cli.plugins_cx_read]
+pane_must_be_an_id_or_resolve = "το τμήμα παραθύρου πρέπει να είναι αναγνωριστικό ή προδιαγραφή resolve"
+pane_not_found = "το τμήμα παραθύρου δεν βρέθηκε"
+no_program_runs_in_that_pane = "δεν εκτελείται πρόγραμμα σε αυτό το τμήμα παραθύρου"
+
+[cli.plugins_cx_screen]
+screen_pane_not_found = "το τμήμα παραθύρου οθόνης δεν βρέθηκε"
+how_must_be_view_or_control = "το how πρέπει να είναι view ή control"
+display_discovery_unavailable = "η ανακάλυψη οθονών δεν είναι διαθέσιμη"
+
+[cli.plugins_cx_settings]
+expected_a_table = "αναμενόταν πίνακας"
+
+[cli.plugins_cx_whiteboard]
+unknown_whiteboard_placement = "άγνωστη τοποθέτηση πίνακα"
+this_host_is_not_attached = "αυτός ο κεντρικός υπολογιστής δεν είναι συνδεδεμένος"
+read_options_are_a_table_of_fields = "οι επιλογές ανάγνωσης είναι πίνακας πεδίων"
+edits_are_a_list_of_edit_tables = "οι επεξεργασίες είναι λίστα πινάκων επεξεργασίας"
+pane_not_found = "το τμήμα παραθύρου δεν βρέθηκε"
+
+[cli.plugins_cx_workspace]
+ratio_must_be_between_zero_and_one = "η αναλογία πρέπει να είναι μεταξύ μηδέν και ένα"
+
+[cli.plugins_mod]
+nothing_handles_here = "Τίποτα δεν χειρίζεται το «{act}» εδώ"
+canvas_action_must_be_an_object = "η ενέργεια καμβά πρέπει να είναι αντικείμενο"
+nothing_handles_here_2 = "Τίποτα δεν χειρίζεται το «{value_1}» εδώ"
+
+[cli.plugins_ops_actions]
+new_block = "Νέο τμήμα {value_1}"
+ran = "Εκτελέστηκε {action}."
+unknown_action_actions_lists_action_ids = "Άγνωστη ενέργεια `{action}`. Το actions εμφανίζει αναγνωριστικά ενεργειών."
+ambiguous_action_label_use_its_id = "Αμφίσημη ετικέτα ενέργειας `{action}`· χρησιμοποίησε το αναγνωριστικό της."
+ran_2 = "Εκτελέστηκε {value_1}."
+no_ready_plugin_here_defines_block_type = "Κανένα πρόσθετο Ready εδώ δεν ορίζει τύπο μπλοκ `{kind}`."
+action_is_no_longer_registered = "Η ενέργεια `{id}` δεν είναι πλέον καταχωρισμένη."
+unknown_command_commands = "Άγνωστη εντολή `{id}`. Εντολές: {value_2}"
+
+[cli.plugins_ops_agents]
+agent_gone = "ο πράκτορας χάθηκε"
+how_must_be_split_tab_or_replace = "το how πρέπει να είναι split, tab ή replace_if_alone"
+agent_command_cwd_and_prompt_must_not = "η εντολή πράκτορα, το cwd και το prompt δεν πρέπει να είναι κενά"
+agent_prompt_must_not_be_blank = "το prompt πράκτορα δεν πρέπει να είναι κενό"
+agent_has_exited = "ο πράκτορας τερμάτισε"
+agent_already_has_a_pending_prompt = "ο πράκτορας έχει ήδη εκκρεμές prompt"
+
+[cli.plugins_ops_layout]
+unknown_how = "άγνωστη τιμή για το how: `{name}`"
+no_tab = "δεν υπάρχει καρτέλα {id}"
+unknown_tab_color = "άγνωστο χρώμα καρτέλας `{name}`"
+unknown_grouping = "άγνωστη ομαδοποίηση `{name}`"
+
+[cli.plugins_ops_places]
+session_name_cannot_be_blank = "Το όνομα συνεδρίας δεν μπορεί να είναι κενό."
+rename_requires_a_nonblank_name = "η μετονομασία απαιτεί μη κενό όνομα."
+unknown_session_operation = "Άγνωστη λειτουργία συνεδρίας `{operation}`."
+unknown_session = "Άγνωστη συνεδρία {value}."
+
+[cli.plugins_ops_procs]
+signal_requires_a_positive_u32_process_id = "το signal απαιτεί θετικό u32 process id."
+unknown_process_signal = "Άγνωστο σήμα διεργασίας `{name}`."
+process = "Διεργασία {pid}"
+process_signaling_is_unavailable_on_this_platform = "Η αποστολή σημάτων διεργασίας δεν είναι διαθέσιμη σε αυτή την πλατφόρμα."
+
+[cli.plugins_ops_settings]
+unknown_preference = "Άγνωστη προτίμηση `{key}`."
+settings_must_serialize_as_an_object = "οι ρυθμίσεις πρέπει να σειριοποιούνται ως αντικείμενο"
+no_setting_starts_with = "Καμία ρύθμιση δεν ξεκινά με `{prefix}`."
+prompt_parts_collapse_must_be_a_boolean = "το prompt_parts.collapse πρέπει να είναι boolean"
+is_null_or_a_boolean = "Το {key} είναι null ή boolean"
+unknown_describe_lists_its_values_or_custom = "Άγνωστο {key}; το describe παραθέτει τις τιμές του (ή custom:<one or two columns>)."
+unknown_describe_lists_its_values = "Άγνωστο {key}; το describe παραθέτει τις τιμές του."
+unknown_prompt_segment_describe_prompt_parts_layout = "Άγνωστο τμήμα prompt `{name}`; το describe prompt_parts.layout τα παραθέτει."
+unknown_layout = "Άγνωστη διάταξη `{layout}`."
+unknown_keymap = "Άγνωστος χάρτης πλήκτρων `{keymap}`."
+unknown_cloud_size = "Άγνωστο μέγεθος cloud `{size}`."
+each_widget_needs_a_non_empty_string = "Κάθε widget χρειάζεται ένα μη κενό string `id`."
+a_widget_s_style_is_the_word = "Το `style` ενός widget είναι μία από τις λέξεις που προσφέρει (\"graph\"), όχι {style}."
+takes_whole_px_or_a_percentage = "Το {key} δέχεται ακέραια px (2, -1) ή ποσοστό (\"20%\")."
+unknown_prompt_style_describe_lists_its_values = "Άγνωστο prompt_style; το describe παραθέτει τις τιμές του."
+unknown_theme_inspect_object_settings_and_cx = "Άγνωστο θέμα `{name}`. Το inspect object=settings και το cx.settings:themes() παραθέτουν τα θέματα."
+overlapping_preference = "Επικαλυπτόμενη προτίμηση `{key}`."
+overlapping_preference_2 = "Επικαλυπτόμενη προτίμηση `{value_1}`."
+must_be = "Το {key} πρέπει να είναι {value_2}–{value_3}."
+is_the_window_s_setting_not_the = "Το `{key}` είναι ρύθμιση του παραθύρου, όχι του host: διαμόρφωσέ το χωρίς host."
+lost_its_connection_before_it_answered = "Το {value_1} έχασε τη σύνδεσή του πριν απαντήσει."
+did_not_answer_within_seconds = "Το {value_1} δεν απάντησε εντός {value_2} δευτερολέπτων."
+did_not_say_its_settings = "Το {name} δεν δήλωσε τις ρυθμίσεις του."
+kept_at_its_tern_may_not_know = "Το {name} κράτησε το `{key}` στο {value}: το Tern του μπορεί να μην το γνωρίζει."
+
+[cli.plugins_pending]
+lua_state_reset = "Επαναφορά κατάστασης Lua"
+timed_out = "Το {value_1} ξεπέρασε το χρονικό όριο"
+
+[cli.plugins_window]
+widget = "widget {widget}"
+tern_command_bad_id_letters_digits_and = "tern.command: μη έγκυρο id `{cmd}` (γράμματα, ψηφία, `_` και `-`; όχι `bind`)"
+tern_bind_the_action_is_a_name = "tern.bind: η ενέργεια είναι όνομα ή συνάρτηση"
+tern_override_unknown_command = "tern.override: άγνωστη εντολή `{command}`"
+tern_chrome_program_icon_empty_program = "tern.chrome.program_icon: κενό πρόγραμμα"
+tern_chrome_program_icon_unknown_icon = "tern.chrome.program_icon: άγνωστο εικονίδιο `{name}`"
+tern_chrome_refresh_not_from_a_formatter = "tern.chrome.refresh: όχι από μορφοποιητή"
+tern_files_button_bad_id_letters_digits = "tern.files.button: μη έγκυρο id `{id}` (γράμματα, ψηφία, `_` και `-`)"
+tern_css_bad_name_letters_digits_and = "tern.css: μη έγκυρο όνομα `{sheet}` (γράμματα, ψηφία, `_` και `-`; όχι `styles`)"
+tern_on_unknown_window_event = "tern.on: άγνωστο συμβάν παραθύρου `{event}`"
+a_title_formatter_returns_a_string_or = "ένας μορφοποιητής τίτλου επιστρέφει string ή nil"
+a_status_formatter_returns_a_list_of = "ένας μορφοποιητής κατάστασης επιστρέφει λίστα τμημάτων ή nil"
+a_route_returns_a_decision_table_or = "μια διαδρομή επιστρέφει πίνακα απόφασης ή nil"
+a_route_decision_has_an_unknown_how = "μια απόφαση διαδρομής έχει άγνωστο how `{how}`"
+a_route_decision_sets_block_url_path = "μια απόφαση διαδρομής ορίζει block, url, path ή handled = true"
+pane_information_is_not_a_table = "οι πληροφορίες τμήματος παραθύρου δεν είναι πίνακας"
+plugin_failed_to_load = "Το πρόσθετο {value_1} απέτυχε να φορτωθεί"
+bind = "bind {n}"
+command = "εντολή {what}"
+files_button = "κουμπί αρχείων {id}"
+override = "override {id}"
+available = "διαθέσιμο {value_1}"
+
+[cli.plugins_window_carly]
+plugin_export_timed_out = "η εξαγωγή πρόσθετου ξεπέρασε το χρονικό όριο"
+export_value_exceeds_mib = "η τιμή εξαγωγής υπερβαίνει το 1 MiB"
+bytes_cut = "\n[… {cut} bytes κόπηκαν]"
+tern_carly_export_sig_and_doc_need = "tern.carly.export: τα sig και doc χρειάζονται 1–1024 bytes"
+tern_carly_export_at_most_exports_per = "tern.carly.export: το πολύ 16 εξαγωγές ανά πρόσθετο"
+plugin_is_not_loaded = "το πρόσθετο `{id}` δεν έχει φορτωθεί"
+no_export_plugins = "δεν υπάρχει εξαγωγή για plugins.{id}.{name}"
+plugins_too_many_arguments = "plugins.{id}.{name}: πάρα πολλά ορίσματα"
+export = "εξαγωγή {name}"
+plugin_export_returned_no_answer = "η εξαγωγή πρόσθετου δεν επέστρεψε απάντηση"
+lua_call_cancelled = "Η κλήση Lua ακυρώθηκε"
+plugin_reloaded_before_answering = "το πρόσθετο `{value_1}` επαναφορτώθηκε πριν απαντήσει"
+
+[cli.plugins_window_secrets]
+tern_secrets_set_the_value_is_bytes = "tern.secrets.set: η τιμή είναι {value_1} byte, περισσότερα από {MAX_VALUE}"
+
+[cli.profiling_cpuprofile]
+invalid_cpu_profile = "Μη έγκυρο προφίλ CPU: {message}"
+no_nodes = "δεν υπάρχουν κόμβοι"
+duplicate_node_id = "διπλό αναγνωριστικό κόμβου"
+unknown_child_node = "άγνωστος θυγατρικός κόμβος"
+node_has_multiple_parents = "ο κόμβος έχει πολλαπλούς γονείς"
+no_root_node = "δεν υπάρχει ριζικός κόμβος"
+multiple_root_nodes = "πολλαπλοί ριζικοί κόμβοι"
+tree_too_deep = "το δέντρο είναι πολύ βαθύ"
+disconnected_or_cyclic_nodes = "αποσυνδεδεμένοι ή κυκλικοί κόμβοι"
+sample_and_time_delta_counts_differ = "ο αριθμός των δειγμάτων και των χρονικών διαφορών διαφέρει"
+unknown_sampled_node = "άγνωστος κόμβος δείγματος"
+sample_weight_overflow = "υπερχείλιση βάρους δείγματος"
+total_weight_overflow = "υπερχείλιση συνολικού βάρους"
+invalid_recording_times = "μη έγκυροι χρόνοι εγγραφής"
+profile_too_large = "το προφίλ είναι πολύ μεγάλο"
+
+[cli.profiling_folded]
+line_is_not_folded_stacks = "Η γραμμή {value_1} δεν περιέχει αναδιπλωμένες στοίβες: «{line}»"
+
+[cli.profiling_linux]
+perf_record = "perf record: {err}"
+cannot_read_perf_script = "Δεν είναι δυνατή η ανάγνωση του perf script: {err}"
+perf_script = "perf script: {err}"
+perf_is_not_allowed_to_watch_this = "Το perf δεν επιτρέπεται να παρακολουθήσει αυτή τη διεργασία."
+perf_failed = "Το perf απέτυχε ({status})."
+cannot_run = "Δεν είναι δυνατή η εκτέλεση του {what}: {err}"
+cannot_start = "Δεν είναι δυνατή η εκκίνηση του {what}: {err}"
+
+[cli.profiling_mac]
+is_missing_it_comes_with_macos = "Το {value_1} λείπει· παρέχεται με το macOS."
+cannot_start = "Δεν είναι δυνατή η εκκίνηση του {value_1}: {err}"
+sample_wrote_no_report = "Το sample δεν έγραψε αναφορά."
+sample_exited_with_status = "Το sample τερμάτισε με κατάσταση {value_1}."
+
+[cli.profiling_record]
+cannot_start_the_recording_thread = "Δεν είναι δυνατή η εκκίνηση του νήματος εγγραφής: {err}"
+this_system_has_no_process_profiler = "Αυτό το σύστημα δεν διαθέτει εργαλείο δημιουργίας προφίλ διεργασιών."
+
+[cli.profiling_sample]
+the_sample_report_has_no_call_graph = "Η αναφορά του sample δεν έχει γράφο κλήσεων."
+main_thread = "Κύριο νήμα"
+several_threads = "Πολλά νήματα"
+thread = "Νήμα {id}"
+
+[cli.profiling_win]
+tern_can_t_sample_itself_on_windows = "Το Tern δεν μπορεί να κάνει δειγματοληψία στον εαυτό του σε Windows."
+process = "Διεργασία {value_1}"
+it_runs_as_another_user_or_elevated = "Εκτελείται ως άλλος χρήστης ή με αυξημένα δικαιώματα· εκτέλεσε το Tern ως διαχειριστή για να του δημιουργήσεις προφίλ."
+cannot_open_the_process = "Δεν είναι δυνατό το άνοιγμα της διεργασίας: {value_1}"
+it_is_a_bit_process_tern_can = "Είναι διεργασία 32-bit· το Tern μπορεί να δημιουργήσει προφίλ μόνο για διεργασίες 64-bit σε Windows."
+cannot_load_the_process_s_symbols = "Δεν είναι δυνατή η φόρτωση των συμβόλων της διεργασίας: {value_1}"
+thread = "Νήμα {tid}"
+
+[cli.pulls]
+fix_flaky_park_tests = "Διόρθωση ασταθών δοκιμών park"
+
+[cli.push_gateway]
+error_gone = "η πύλη push δεν αναγνωρίζει πλέον αυτή τη συσκευή"
+error_not_url = "η πύλη push `{detail}` δεν είναι URL"
+error_insecure = "η πύλη push πρέπει να είναι https:// (http:// μόνο για 127.0.0.1 ή localhost)"
+error_not_origin = "η πύλη push είναι origin, με το πολύ μια διαδρομή"
+the_push_gateway_answered = "η πύλη push απάντησε {status}{value_2}"
+the_push_gateway_s_answer_names_no = "η απάντηση της πύλης push δεν αναφέρει κανένα {key}"
+could_not_reach_the_push_gateway = "δεν ήταν δυνατή η πρόσβαση στην πύλη push: {e}"
+could_not_read_the_push_gateway_s = "δεν ήταν δυνατή η ανάγνωση της απάντησης της πύλης push: {e}"
+
+[cli.push_mod]
+error_not_an_answer = "`{detail}` δεν αποτελεί απάντηση σε έγκριση"
+error_unheld = "αυτό το τηλέφωνο δεν έχει τέτοια άδεια"
+error_seal = "δεν είναι δυνατή η σφράγιση της απάντησης: {detail}"
+the_push_gateway_forgot_the_device_it = "η πύλη push ξέχασε τη συσκευή που μόλις καταχώρισε"
+cannot_read_the_push_state = "δεν είναι δυνατή η ανάγνωση της κατάστασης push: {e}"
+cannot_keep_the_push_state = "δεν είναι δυνατή η διατήρηση της κατάστασης push: {e}"
+cannot_make_a_push_key = "δεν είναι δυνατή η δημιουργία κλειδιού push: {e}"
+did_not_take_its_push_grant = "Το {value_1} δεν έλαβε την άδεια push του: {error}"
+
+[cli.record]
+error_recording = "γίνεται ήδη εγγραφή στο {detail}"
+error_idle = "δεν γίνεται εγγραφή"
+error_thread = "δεν είναι δυνατή η εκκίνηση του εγγραφέα της εγγραφής: {detail}"
+a_recording_is_there_already = "υπάρχει ήδη εγγραφή"
+a_recording_thread_panicked = "ένα νήμα εγγραφής παρουσίασε πανικό"
+
+[cli.report]
+tern_keeps_no_logs_on_this_machine = "Το Tern δεν τηρεί αρχεία καταγραφής σε αυτό το μηχάνημα"
+the_report_has_no_fields = "Η αναφορά δεν έχει πεδία"
+answered = "{value_1} απάντησε {status}"
+
+[cli.reviews]
+line = "Γραμμή {end}"
+lines = "Γραμμές {start}–{end}"
+
+[cli.sandbox_helper]
+tern_sandbox_helper = "tern sandbox --helper: {error}"
+tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: δεν μπορεί να εξυπηρετήσει έναν ρυθμιστή: {error}"
+unknown_request = "Άγνωστο αίτημα"
+no_such_process = "Δεν υπάρχει τέτοια διεργασία"
+not_your_process = "Δεν είναι δική σου διεργασία"
+a_system_process_or_one_that_changed = "Μια διεργασία συστήματος ή μία που άλλαξε τα διαπιστευτήριά της"
+another_process_has_that_id_now = "Άλλη διεργασία έχει τώρα αυτό το id"
+
+[cli.sandbox_linux]
+error_no_systemd = "Τα όρια καρτέλας εκτελούν την καρτέλα σε πεδίο χρήστη του systemd, και το {detail} δεν είναι εγκατεστημένο"
+error_no_manager = "Τα όρια καρτέλας απαιτούν τον διαχειριστή χρήστη του systemd, ο οποίος δεν είναι προσβάσιμος: {detail}"
+error_no_cache = "Δεν υπάρχει κατάλογος προσωρινής μνήμης για το κλείδωμα του sandbox"
+error_not_in_scope = "Αυτό το τμήμα παραθύρου δεν είναι στο πεδίο του sandbox (το cgroup του είναι {detail})"
+tern_sandbox_this_system_doesn_t_let = "tern sandbox: αυτό το σύστημα δεν επιτρέπει στον χρήστη σας να περιορίσει τη CPU (το systemd δεν μεταβιβάζει τον ελεγκτή CPU)· το όριο {cpus} vCPU της καρτέλας δεν επιβάλλεται"
+tern_sandbox_this_system_doesn_t_let_2 = "tern sandbox: αυτό το σύστημα δεν επιτρέπει στον χρήστη σας να περιορίσει τη μνήμη (το systemd δεν μεταβιβάζει τον ελεγκτή μνήμης)· το όριο {memory} MiB της καρτέλας δεν επιβάλλεται"
+
+[cli.sandbox_macos]
+error_no_cache = "Δεν υπάρχει κατάλογος προσωρινής μνήμης για την κατάσταση του sandbox"
+error_governor = "Ο ρυθμιστής του sandbox δεν ξεκίνησε: {detail}"
+error_program = "Το πρόγραμμα δεν ξεκίνησε: {program}: {source}"
+it_exited_at_once = "Τερμάτισε αμέσως"
+
+[cli.sandbox_mod]
+error_unknown = "Άγνωστη επιλογή {detail}"
+error_no_value = "Το {detail} χρειάζεται τιμή"
+error_twice = "Το {detail} δίνεται δύο φορές"
+error_number = "Το {flag} θέλει ακέραιο αριθμό από το 1 και πάνω, όχι {value}"
+error_name = "Το --name θέλει γράμματα, ψηφία και -, όχι {detail}"
+error_no_name = "Λείπει το --name"
+error_no_program = "Λείπουν το -- και το πρόγραμμα προς εκτέλεση"
+usage = "χρήση: tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]"
+unsupported = "tern sandbox: τα όρια καρτέλας δεν υποστηρίζονται σε αυτό το σύστημα"
+tern_sandbox = "tern sandbox: {usage}\n{USAGE}"
+tern_sandbox_2 = "tern sandbox: {error}"
+
+[cli.session]
+command = "Εντολή"
+not_connected_to = "Δεν υπάρχει σύνδεση με {name}"
+this_tab_s_resource_limits_need_a = "Τα όρια πόρων αυτής της καρτέλας χρειάζονται νεότερο δαίμονα συνεδρίας: εκτελέστε Επανεκκίνηση δαίμονα συνεδρίας"
+could_not_start_the_shell = "Δεν ήταν δυνατή η εκκίνηση του κελύφους"
+runs_no_programs = "Το {name} δεν εκτελεί προγράμματα"
+needs_a_newer_session_daemon_run_restart = "Χρειάζεται νεότερο δαίμονα συνεδρίας: εκτελέστε Επανεκκίνηση δαίμονα συνεδρίας"
+tern_runs_no_programs_here = "Το Tern δεν εκτελεί προγράμματα εδώ"
+panes_can_t_move_to_another_host = "Τα τμήματα παραθύρου δεν μπορούν να μετακινηθούν σε άλλον κεντρικό υπολογιστή"
+ignoring_notification_filter = "Παράβλεψη φίλτρου ειδοποιήσεων {rule_formatted}"
+could_not_save_settings = "Δεν ήταν δυνατή η αποθήκευση των ρυθμίσεων"
+exit = "Έξοδος {status} · {value_2}"
+
+[cli.session_arrangement]
+unknown_tab_in_session = "Άγνωστη καρτέλα {spec} στη συνεδρία {space}"
+is_a_block_in_tab = "{why}: το {spec} είναι ένα μπλοκ, στην καρτέλα {value_3}"
+it_is_a_tab_of_session = "{why}: είναι καρτέλα της συνεδρίας {value_2}"
+its_tabs = "{why}· οι καρτέλες του: {value_2}"
+unknown_block = "Άγνωστο μπλοκ {spec}"
+is_a_tab_holding_blocks = "{why}: το {spec} είναι καρτέλα, που περιέχει μπλοκ {value_3}"
+unknown_session = "άγνωστη συνεδρία"
+unknown_session_2 = "Άγνωστη συνεδρία {space}"
+tab_occurs_in_two_groups = "Η καρτέλα {id} εμφανίζεται σε δύο ομάδες"
+block_occurs_in_two_groups = "Το μπλοκ {id} εμφανίζεται σε δύο ομάδες"
+block_is_on_another_host = "Το μπλοκ {id} είναι σε άλλον κεντρικό υπολογιστή"
+an_empty_group_needs_an_existing_tab = "Μια κενή ομάδα χρειάζεται υπάρχουσα καρτέλα"
+block = "Μπλοκ `{value_1}`"
+
+[cli.session_attach]
+restore_skipped = "{count, plural, one {Δεν ήταν δυνατή η επαναφορά ενός μπλοκ} other {Δεν ήταν δυνατή η επαναφορά {count} μπλοκ}}"
+ephemeral = "Εφήμερο:"
+reconnected = "Επανασυνδέθηκε"
+waiting_for_the_session_daemon = "Αναμονή για τον δαίμονα συνεδρίας"
+it_is_busy_this_window_s_sessions = "Είναι απασχολημένο · οι συνεδρίες αυτού του παραθύρου ανοίγουν μόλις απαντήσει"
+restarted_the_session_daemon = "Έγινε επανεκκίνηση του δαίμονα συνεδρίας"
+the_session_daemon_couldn_t_switch_to = "Ο δαίμονας συνεδρίας δεν μπόρεσε να μεταβεί σε αυτήν την έκδοση"
+every_program_kept_running = "{why} · κάθε πρόγραμμα συνέχισε να εκτελείται"
+couldn_t_restart_the_session_daemon = "Δεν ήταν δυνατή η επανεκκίνηση του δαίμονα συνεδρίας"
+only_one_saved_window_was_opened = "Άνοιξε μόνο ένα αποθηκευμένο παράθυρο"
+your_other_sessions_are_kept_use_tern = "Οι άλλες συνεδρίες σας διατηρούνται. Χρησιμοποιήστε `tern reopen KEY` για να ανοίξετε μία."
+could_not_start_the = "Δεν ήταν δυνατή η εκκίνηση: {what}"
+couldn_t_restart_tern = "Δεν ήταν δυνατή η επανεκκίνηση του Tern"
+the_session_daemon_stopped = "Ο δαίμονας συνεδρίας σταμάτησε"
+lost_the_connection_to = "Χάθηκε η σύνδεση με {name}"
+lost_the_session_daemon = "Χάθηκε ο δαίμονας συνεδρίας"
+lost = "Χάθηκε το {name}"
+its_programs_keep_running_there_retry_from = "Τα προγράμματά του συνεχίζουν να εκτελούνται εκεί · δοκιμάστε ξανά από το μενού του κεντρικού υπολογιστή"
+the_session_daemon_is_back = "Ο δαίμονας συνεδρίας επέστρεψε"
+the_session_daemon_answered = "Ο δαίμονας συνεδρίας απάντησε"
+this_window_s_sessions_are_open = "Οι συνεδρίες αυτού του παραθύρου είναι ανοιχτές"
+the_session_daemon_did_not_answer_within = "ο δαίμονας συνεδρίας δεν απάντησε εντός {value_1} s"
+browser_block = "Μπλοκ περιηγητή {url}"
+file_block = "Μπλοκ αρχείου {value_1}"
+git_block = "Μπλοκ Git {value_1}"
+in = "{kind} σε {value_2}"
+
+[cli.session_control]
+the_window_could_not_take_the_command = "το παράθυρο δεν μπόρεσε να δεχτεί την εντολή: {error}"
+
+[cli.session_file]
+not_a_request = "δεν είναι αίτημα: {error}"
+
+[cli.session_host_prefs]
+no_remote_host = "Δεν υπάρχει τέτοιος απομακρυσμένος υπολογιστής· το inspect object=hosts τους εμφανίζει."
+is_not_connected = "Ο {value_1} δεν είναι συνδεδεμένος."
+runs_a_tern_too_old_to_share = "Ο {value_1} εκτελεί ένα Tern πολύ παλιό για να μοιραστεί τις ρυθμίσεις του."
+its_settings_did_not_decode = "Οι ρυθμίσεις του δεν αποκωδικοποιήθηκαν: {error}"
+
+[cli.session_hosts]
+connected = "Συνδεδεμένο"
+connecting = "Σύνδεση…"
+resuming = "Συνέχιση…"
+disconnected = "Αποσυνδέθηκε: {error}"
+waiting_for_you_to_verify_its_key = "Αναμονή για να επαληθεύσεις το κλειδί του"
+no_answer_for_a_few_seconds_typing = "Καμία απάντηση για λίγα δευτερόλεπτα· το κείμενο που πληκτρολογείς διατηρείται"
+reconnecting_attempt = "Επανασύνδεση (προσπάθεια {attempt})…"
+the_connection_closed = "η σύνδεση έκλεισε"
+the_host_is_not_connected = "ο host δεν είναι συνδεδεμένος"
+is_not_connected = "Ο {name} δεν είναι συνδεδεμένος"
+paired_with = "Συζευγμένο με {name}"
+could_not_save_the_host_s_name = "Δεν ήταν δυνατή η αποθήκευση του ονόματος του υπολογιστή"
+too_many_hosts = "πάρα πολλοί υπολογιστές"
+permission_denied = "δεν επιτρέπεται η πρόσβαση"
+could_not_pin_its_key = "δεν ήταν δυνατή η καρφίτσωση του κλειδιού του: {error}"
+could_not_trust = "Δεν ήταν δυνατό να εμπιστευτείς το {name}"
+could_not_trust_s_new_key = "Δεν ήταν δυνατό να εμπιστευτείς το νέο κλειδί του {name}"
+could_not_remember_the_host = "Δεν ήταν δυνατή η απομνημόνευση του υπολογιστή"
+is_gone_its_cloud_machine_was_discarded = "Ο {name} χάθηκε· το μηχάνημα cloud του απορρίφθηκε"
+could_not_forget = "Δεν ήταν δυνατό να ξεχάσεις το {value_1}"
+could_not_move = "Δεν ήταν δυνατή η μετακίνηση του {value_1}"
+the_computer_refused_the_pairing_code = "ο υπολογιστής αρνήθηκε τον κωδικό σύζευξης"
+your_computer_refused_this_code = "Ο υπολογιστής σου αρνήθηκε αυτόν τον κωδικό"
+codes_work_once_for_minutes_if_a = "Οι κωδικοί ισχύουν μία φορά, για 10 λεπτά. Αν απορριφθεί καινούργιος κωδικός, ενημέρωσε το Tern στον υπολογιστή σου και εμφάνισε νέο κωδικό."
+this_machine_s_cloud_provider_no_longer = "Ο πάροχος cloud αυτού του μηχανήματος δεν ταιριάζει πλέον με τις ρυθμίσεις σου"
+could_not_connect_to = "Δεν ήταν δυνατή η σύνδεση με το {name}"
+
+[cli.session_pip]
+they_collapse_into_decks = "Συμπτύσσονται σε τράπουλες"
+they_collapse_into_decks_hides_them_all = "Συμπτύσσονται σε τράπουλες· το {keys} τα κρύβει όλα"
+pictures_in_picture_over = "{n} εικόνες σε εικόνα πάνω από το {name}"
+kept_as_a_block = "Το {name} διατηρήθηκε ως μπλοκ"
+kept_a_block_as_a_picture_in = "Ένα μπλοκ διατηρήθηκε ως εικόνα σε εικόνα"
+kept_blocks_as_pictures_in_picture = "{n} μπλοκ διατηρήθηκαν ως εικόνες σε εικόνα"
+another_window_left_them_in_no_tab = "Ένα άλλο παράθυρο τα άφησε χωρίς καρτέλα"
+
+[cli.session_plugin]
+canvas = "Καμβάς"
+catalog_problems = "{count, plural, one {{count} πρόσθετο έχει προβλήματα} other {{count} πρόσθετα έχουν προβλήματα}}"
+no_plugin_on_defines_block_type = "Κανένα πρόσθετο στο {name} δεν ορίζει τύπο μπλοκ {kind}"
+could_not_open_the_block = "Δεν ήταν δυνατό το άνοιγμα του μπλοκ"
+no_block_type_on_this_host = "κανένας τύπος μπλοκ {value_1} σε αυτόν τον υπολογιστή"
+could_not_start_the_block = "Δεν ήταν δυνατή η εκκίνηση του μπλοκ"
+
+[cli.session_poll]
+exited_with = "{what} τερματίστηκε με {status}"
+
+[cli.snippet]
+the_directory_doesn_t_exist = "ο κατάλογος {value_1} δεν υπάρχει"
+couldn_t_start = "δεν ήταν δυνατή η εκκίνηση του {program}: {e}"
+lost_the_program = "χάθηκε το πρόγραμμα: {error}"
+
+[cli.update_tree]
+the_update_s_patch = "Το patch της ενημέρωσης: {e}"
+it_doesn_t_match_its_checksum = "δεν ταιριάζει με το άθροισμα ελέγχου του"
+couldn_t_make_from_the_patch = "Δεν ήταν δυνατή η δημιουργία του {path} από το patch: {e}"
+too_short = "πολύ σύντομο"
+not_a_tree_patch = "δεν είναι patch δέντρου"
+its_manifest_overruns_it = "το manifest του το ξεπερνά"
+its_manifest_is_invalid = "το manifest του δεν είναι έγκυρο: {e}"
+it_names_a_path_tern_won_t = "ονομάζει μια διαδρομή που το Tern δεν θα γράψει: {path_formatted}"
+comes_before_its_folder = "Το {path} έρχεται πριν από τον φάκελό του"
+it_lists_twice = "αναφέρει το {path} δύο φορές"
+links_to_nothing = "Το {path} δεν συνδέεται με τίποτα"
+has_no_sha = "Το {path} δεν έχει SHA-256"
+starts_from_a_path_tern_won_t = "Το {path} ξεκινά από μια διαδρομή που το Tern δεν θα διαβάσει: {value_2_formatted}"
+s_blob_overruns_the_patch = "Το blob του {path} ξεπερνά το patch"
+has_no_contents = "Το {path} δεν έχει περιεχόμενο"
+isn_t_installed_here = "Το {value_1} δεν είναι εγκατεστημένο εδώ"
+isn_t_the_file_the_patch_starts = "Το {value_1} δεν είναι το αρχείο από το οποίο ξεκινά το patch"
+it_has_no_contents = "δεν έχει περιεχόμενο"
+seek_before_the_start = "αναζήτηση πριν από την αρχή"
+
+[cli.usage]
+error_json = "δεν είναι JSON: {detail}"
+error_not_object = "δεν είναι αναφορά χρήσης: δεν είναι αντικείμενο JSON"
+omp_disabled_its_credentials = "το omp απενεργοποίησε τα διαπιστευτήριά του"
+can_t_run_omp = "δεν είναι δυνατή η εκτέλεση του omp"
+omp_usage_stopped = "η χρήση του omp σταμάτησε"
+omp_s_usage_report_didn_t_read = "δεν διαβάστηκε η αναφορά χρήσης του omp"
+can_t_run_omp_2 = "δεν είναι δυνατή η εκτέλεση του omp: {error}"
+omp_didn_t_answer = "το omp δεν απάντησε"
+omp_failed = "το omp απέτυχε ({status})"
+
+[cli.web_fonts]
+no_window = "κανένα παράθυρο"
+status = "κατάσταση {value_1}"
+
+[cli.session_pane]
+untitled_note = "Σημείωση χωρίς τίτλο"
+processes = "Διεργασίες"
+canvas = "Καμβάς"
+screen = "Οθόνη"
+carly = "Carly"
+new_block = "Νέο μπλοκ"
+
+[cli.sealed]
+error_random = "δεν υπάρχει τυχαίο nonce"
+error_too_long = "το κείμενο είναι πολύ μεγάλο για σφράγιση"
+
+[cli.themes_css]
+error_import = "το @import πρέπει να κατονομάζει ένα θέμα ως συμβολοσειρά: @import \"dark-nord\";"
+
+[cli.session_webdata]
+shared = "Κοινόχρηστο"
+private = "Ιδιωτικό"
+session = "Συνεδρία"

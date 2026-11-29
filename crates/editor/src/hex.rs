@@ -715,7 +715,7 @@ impl HexView {
 	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64) -> Self {
 		let probe = "0".repeat(PROBE);
 		let r = ui!(ui, parent =>
-			<div class="ed-code ed-hex railed" role="textbox" aria-multiline="true" aria-readonly="true" aria-label="Hex view">
+			<div class="ed-code ed-hex railed" role="textbox" aria-multiline="true" aria-readonly="true" aria-label={stencil_i18n::tr!("data_hex.region")}>
 				<div ref=text class="ed-text" aria-hidden="true"/>
 				<span ref=probe class="ed-probe" aria-hidden="true">{probe}</span>
 				<div ref=bar class="ed-sbar" aria-hidden="true"/>
@@ -897,7 +897,12 @@ impl HexView {
 		if r.is_empty() {
 			format!("0x{:0w$x}", self.sel.1, w = self.cols.digits as usize)
 		} else {
-			format!("{} bytes (0x{:x}) at 0x{:x}", r.len(), r.len(), r.start)
+			stencil_i18n::tr!(
+				"data_hex.selection",
+				count = r.len(),
+				size = format!("0x{:x}", r.len()),
+				offset = format!("0x{:x}", r.start),
+			)
 		}
 	}
 
@@ -1364,7 +1369,7 @@ impl HexView {
 	/// The query or options changed: a new pattern, count and current match.
 	pub fn find_changed<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		if self.find.mode() == Mode::Goto {
-			self.find.set_goto_hint(ui, "Go to offset (0x1f00)");
+			self.find.set_goto_hint(ui, stencil_i18n::tr!("data_hex.goto"));
 			return;
 		}
 		self.find.hits = Hits::default();
@@ -1611,7 +1616,7 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			Some(Chord::Find(_)) => view.find.show(ui, Mode::Find, false, None),
 			Some(Chord::Goto) => {
 				view.find.show(ui, Mode::Goto, false, None);
-				view.find.set_goto_hint(ui, "Go to offset (0x1f00)");
+				view.find.set_goto_hint(ui, stencil_i18n::tr!("data_hex.goto"));
 			},
 			Some(Chord::FindStep(back)) => view.find_step(ui, back),
 			Some(Chord::Escape) if view.find.is_open() => view.close_find(ui),

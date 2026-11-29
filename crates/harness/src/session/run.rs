@@ -63,7 +63,17 @@ pub fn run_file_observed<A: Harness>(
 		[viewport.width, viewport.height] = [size.w, size.h];
 	}
 
-	outln!("{name}{suffix}  ({}x{}@{})", viewport.width, viewport.height, viewport.scale);
+	outln!(
+		"{}",
+		stencil_i18n::tr!(
+			"session.run_viewport",
+			name = &name,
+			suffix = suffix,
+			width = viewport.width.to_string(),
+			height = viewport.height.to_string(),
+			scale = viewport.scale.to_string(),
+		),
+	);
 	let step_err = |step: &Step<A::World>, message: String| RunError::Step {
 		file: file.clone(),
 		line: step.line,
@@ -107,14 +117,27 @@ pub fn run_file_observed<A: Harness>(
 			Ok(_) => {},
 			Err(ExecError::Unsupported(what)) => {
 				errln!(
-					"  {file}:{}: skipped `{}` ({what} is not implemented yet)",
-					step.line,
-					step.cmd
+					"{}",
+					stencil_i18n::tr!(
+						"session.step_skipped",
+						file = &file,
+						line = step.line,
+						command = step.cmd.to_string(),
+						what = what,
+					),
 				);
 			},
 			Err(ExecError::Failed(message)) => return Err(step_err(step, message)),
 			Err(ExecError::Stop(reason)) => {
-				errln!("  {file}:{}: stopped: {reason}", step.line);
+				errln!(
+					"{}",
+					stencil_i18n::tr!(
+						"session.step_stopped",
+						file = &file,
+						line = step.line,
+						reason = reason,
+					),
+				);
 				break;
 			},
 		}

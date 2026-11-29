@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Lähtesta vaade"
+reset_view_hint = "Lähtesta vaade  Topeltklõps"
+model = "3D-mudel"
+points = "{count, plural, one {# punkt} other {# punkti}}"
+lines = "{count, plural, one {# joon} other {# joont}}"
+triangles = "{count, plural, one {# kolmnurk} other {# kolmnurka}}"
+
+[navigation]
+examine = "Uuri"
+walk = "Kõnni"
+fly = "Lenda"
+none = "Puudub"
+
+[texture]
+unrecognized_image = "pilt pole toetatud vormingus"

@@ -1,0 +1,17 @@
+[web]
+no_player = "tern-player: không có trình phát để khởi động"
+corrupt_keyframe = "khung khóa hỏng: {error}"
+
+[render]
+empty_clip = "clip trống"
+bad_header = "phần đầu: {error}"
+unsupported_version = "không phải clip ompcast v2"
+bad_size = "kích thước không hợp lệ"
+malformed_event = "sự kiện {index}: sai định dạng"
+bad_event = "sự kiện {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: đối số không xác định {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: không có GPU: {error}"
+time_error = "render: tại {time} ms: {error}"
+result = "{path} ({width}×{height} CSS px, khung {pane_width}×{pane_height})"

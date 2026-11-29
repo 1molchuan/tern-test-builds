@@ -9,7 +9,7 @@
 //! preset's, else Tern's default (a ⌘ chord on Apple keyboards, kitty's
 //! Ctrl+Shift one on PCs).
 
-use std::sync::LazyLock;
+use std::{borrow::Cow, sync::LazyLock};
 
 use stencil_hash::HashMap;
 use stencil_surface::Chat;
@@ -53,6 +53,11 @@ const fn entry_one(_id: &str) -> usize {
 	1
 }
 
+macro_rules! localized_keywords {
+	($id:expr, $key:literal) => { stencil_i18n::tr!($key) };
+	($id:expr) => { Cow::Borrowed("") };
+}
+
 /// Declares [`Command`] and its single-source descriptor tables:
 /// [`Command::ALL`], [`Command::id`], [`Command::label`],
 /// [`Command::keywords`], and [`Command::icon`].
@@ -65,8 +70,9 @@ macro_rules! define_commands {
 					$( ( $($arg:tt)+ ) => )? {
 						id: $id:expr,
 						label: $label:expr,
+						localized: $localized:expr,
 						icon: $icon:expr,
-						$( keywords: $keywords:expr, )?
+						$( keywords: $keywords:expr, localized_keywords: $localized_keywords:literal, )?
 					}
 				),+ $(,)?
 			]
@@ -94,12 +100,33 @@ macro_rules! define_commands {
 				)*
 			];
 
-			/// Palette label.
-			pub const fn label(self) -> &'static str {
+			/// Canonical English palette label.
+			pub const fn english_label(self) -> &'static str {
 				match self {
 					$(
 						$(
 							Self::$variant $( ( $($arg)+ ) )? => $label,
+						)+
+					)*
+				}
+			}
+			/// Palette label.
+			pub fn label(self) -> Cow<'static, str> {
+				match self {
+					$(
+						$(
+							Self::$variant $( ( $($arg)+ ) )? => $localized,
+						)+
+					)*
+				}
+			}
+
+			/// Localized aliases, separated by `|`; canonical aliases stay searchable too.
+			pub fn localized_keywords(self) -> Cow<'static, str> {
+				match self {
+					$(
+						$(
+							Self::$variant $( ( $($arg)+ ) )? => localized_keywords!($id $(, $localized_keywords)?),
 						)+
 					)*
 				}
@@ -154,6 +181,7 @@ define_commands! {
 	NewTab => [{
 		id: "new_tab",
 		label: "New tab",
+		localized: stencil_i18n::tr!("core.commands.new_tab"),
 		icon: Icon::Plus,
 	}],
 	/// Open another window with sessions of its own, kept apart from this
@@ -161,6 +189,7 @@ define_commands! {
 	NewWindow => [{
 		id: "new_window",
 		label: "New window",
+		localized: stencil_i18n::tr!("core.commands.new_window"),
 		icon: Icon::Plus,
 	}],
 	/// The quick terminal: keep its focused terminal as a tab of the main
@@ -168,6 +197,7 @@ define_commands! {
 	KeepQuick => [{
 		id: "keep_quick",
 		label: "Keep as a tab in the main window",
+		localized: stencil_i18n::tr!("core.commands.keep_quick"),
 		icon: Icon::Expand,
 	}],
 	/// Show Carly, the assistant, with the keys in her field; hide her when
@@ -175,6 +205,7 @@ define_commands! {
 	Carly => [{
 		id: "carly",
 		label: "Ask Carly…",
+		localized: stencil_i18n::tr!("core.commands.carly"),
 		icon: Icon::Sparkle,
 	}],
 	/// Start a new conversation with Carly (she saves what matters from the
@@ -182,12 +213,14 @@ define_commands! {
 	CarlyNewConversation => [{
 		id: "carly_new_conversation",
 		label: "Carly: New conversation",
+		localized: stencil_i18n::tr!("core.commands.carly_new_conversation"),
 		icon: Icon::Sparkle,
 	}],
 	/// Open Carly's scheduled tasks in Settings.
 	CarlyTasks => [{
 		id: "carly_tasks",
 		label: "Carly: Scheduled tasks",
+		localized: stencil_i18n::tr!("core.commands.carly_tasks"),
 		icon: Icon::Sparkle,
 	}],
 	/// Open a Carly block beside the focused one: the conversation with
@@ -195,25 +228,30 @@ define_commands! {
 	NewCarlyBlock => [{
 		id: "new_carly_block",
 		label: "New Carly block",
+		localized: stencil_i18n::tr!("core.commands.new_carly_block"),
 		icon: Icon::Message,
 		keywords: &["chat", "messages", "assistant"],
+		localized_keywords: "core.command_keywords.new_carly_block",
 	}],
 	/// Open the palette's session switcher.
 	SwitchSession => [{
 		id: "switch_session",
 		label: "Switch session…",
+		localized: stencil_i18n::tr!("core.commands.switch_session"),
 		icon: Icon::Layers,
 	}],
 	/// Create a session with a random name and switch to it.
 	NewSession => [{
 		id: "new_session",
 		label: "New session",
+		localized: stencil_i18n::tr!("core.commands.new_session"),
 		icon: Icon::Plus,
 	}],
 	/// Rename the current session.
 	RenameSession => [{
 		id: "rename_session",
 		label: "Rename session…",
+		localized: stencil_i18n::tr!("core.commands.rename_session"),
 		icon: Icon::Pen,
 	}],
 	/// Lock (or unlock) the current session against closing
@@ -221,12 +259,14 @@ define_commands! {
 	LockSession => [{
 		id: "lock_session",
 		label: "Lock session",
+		localized: stencil_i18n::tr!("core.commands.lock_session"),
 		icon: Icon::Lock,
 	}],
 	/// Close the current session and end its programs.
 	CloseSession => [{
 		id: "close_session",
 		label: "Close session",
+		localized: stencil_i18n::tr!("core.commands.close_session"),
 		icon: Icon::X,
 	}],
 	/// Move the current session up in the switcher (and the vertical tab
@@ -234,6 +274,7 @@ define_commands! {
 	MoveSessionUp => [{
 		id: "move_session_up",
 		label: "Move session up",
+		localized: stencil_i18n::tr!("core.commands.move_session_up"),
 		icon: Icon::ChevUp,
 	}],
 	/// Move the current session down in the switcher (and the vertical tab
@@ -241,67 +282,79 @@ define_commands! {
 	MoveSessionDown => [{
 		id: "move_session_down",
 		label: "Move session down",
+		localized: stencil_i18n::tr!("core.commands.move_session_down"),
 		icon: Icon::Chev,
 	}],
 	/// Fold every session's group in the vertical tab list.
 	CollapseAllSessions => [{
 		id: "collapse_all_sessions",
 		label: "Collapse all sessions",
+		localized: stencil_i18n::tr!("core.commands.collapse_all_sessions"),
 		icon: Icon::ChevUp,
 	}],
 	/// Unfold every session's group in the vertical tab list.
 	ExpandAllSessions => [{
 		id: "expand_all_sessions",
 		label: "Expand all sessions",
+		localized: stencil_i18n::tr!("core.commands.expand_all_sessions"),
 		icon: Icon::Chev,
 	}],
 	/// Open the palette's host switcher (the Hosts scope).
 	SwitchHost => [{
 		id: "switch_host",
 		label: "Switch host…",
+		localized: stencil_i18n::tr!("core.commands.switch_host"),
 		icon: Icon::Server,
 	}],
 	/// Pick which of the current remote host's windows this window shows.
 	SwitchHostWindow => [{
 		id: "switch_host_window",
 		label: "Switch host window…",
+		localized: stencil_i18n::tr!("core.commands.switch_host_window"),
 		icon: Icon::Monitor,
 	}],
 	/// Connect to a remote host (address or a tailnet peer).
 	AddRemoteHost => [{
 		id: "add_remote_host",
 		label: "Add remote host…",
+		localized: stencil_i18n::tr!("core.commands.add_remote_host"),
 		icon: Icon::Plus,
 	}],
 	/// Show a QR code the phone's camera scans to connect to this machine.
 	ConnectMobile => [{
 		id: "connect_mobile",
 		label: "Connect from mobile…",
+		localized: stencil_i18n::tr!("core.commands.connect_mobile"),
 		icon: Icon::Smartphone,
 	}],
 	/// Pick a host to open a new session on.
 	NewSessionOnHost => [{
 		id: "new_session_on_host",
 		label: "New session on host…",
+		localized: stencil_i18n::tr!("core.commands.new_session_on_host"),
 		icon: Icon::Plus,
 	}],
 	/// Pick a remote host to disconnect from.
 	DisconnectHost => [{
 		id: "disconnect_host",
 		label: "Disconnect from host…",
+		localized: stencil_i18n::tr!("core.commands.disconnect_host"),
 		icon: Icon::X,
 	}],
 	/// Pick a saved host that is not connected to forget.
 	ForgetHost => [{
 		id: "forget_host",
 		label: "Forget saved host…",
+		localized: stencil_i18n::tr!("core.commands.forget_host"),
 		icon: Icon::Trash,
 		keywords: &["remove", "delete", "remote"],
+		localized_keywords: "core.command_keywords.forget_host",
 	}],
 	/// Pick a remote host running an older Tern to update.
 	UpdateRemoteHost => [{
 		id: "update_remote_host",
 		label: "Update remote host…",
+		localized: stencil_i18n::tr!("core.commands.update_remote_host"),
 		icon: Icon::Download,
 	}],
 	/// Send the active tab — its checkouts, panes and omp conversations — to a
@@ -309,12 +362,14 @@ define_commands! {
 	SendToCloud => [{
 		id: "send_to_cloud",
 		label: "Send to cloud",
+		localized: stencil_i18n::tr!("core.commands.send_to_cloud"),
 		icon: Icon::Rocket,
 	}],
 	/// Return the cloud tab and its conversations to this computer.
 	BringBackFromCloud => [{
 		id: "bring_back_from_cloud",
 		label: "Bring back from cloud",
+		localized: stencil_i18n::tr!("core.commands.bring_back_from_cloud"),
 		icon: Icon::Download,
 	}],
 	/// Edit the focused checkout's cloud environment: the setup its machines
@@ -322,6 +377,7 @@ define_commands! {
 	CloudEnvironment => [{
 		id: "cloud_environment",
 		label: "Cloud environment…",
+		localized: stencil_i18n::tr!("core.commands.cloud_environment"),
 		icon: Icon::Box,
 	}],
 	/// Have omp draft the focused checkout's cloud environment on a fresh
@@ -329,18 +385,21 @@ define_commands! {
 	SetUpCloudEnvironment => [{
 		id: "set_up_cloud_environment",
 		label: "Set up cloud environment…",
+		localized: stencil_i18n::tr!("core.commands.set_up_cloud_environment"),
 		icon: Icon::Sparkle,
 	}],
 	/// Open a shell block beside the focused one.
 	NewShellBlock => [{
 		id: "new_shell_block",
 		label: "New shell block",
+		localized: stencil_i18n::tr!("core.commands.new_shell_block"),
 		icon: Icon::Terminal,
 	}],
 	/// Open an agent block beside the focused one.
 	NewAgentBlock => [{
 		id: "new_agent_block",
 		label: "New agent block",
+		localized: stencil_i18n::tr!("core.commands.new_agent_block"),
 		icon: Icon::Sparkle,
 	}],
 	/// Open a blank browser block beside the focused one, its address field
@@ -348,6 +407,7 @@ define_commands! {
 	NewBrowserBlock => [{
 		id: "new_browser_block",
 		label: "New browser block…",
+		localized: stencil_i18n::tr!("core.commands.new_browser_block"),
 		icon: Icon::Globe,
 	}],
 	/// Open the focused pane's selected address (else a blank page) in a
@@ -355,18 +415,21 @@ define_commands! {
 	OpenUrlInSplit => [{
 		id: "open_url_in_split",
 		label: "Open URL in split",
+		localized: stencil_i18n::tr!("core.commands.open_url_in_split"),
 		icon: Icon::Link,
 	}],
 	/// Open a blank browser block floating over the focused one.
 	NewBrowserPip => [{
 		id: "new_browser_pip",
 		label: "New browser picture in picture",
+		localized: stencil_i18n::tr!("core.commands.new_browser_pip"),
 		icon: Icon::Pip,
 	}],
 	/// Open the focused pane's selected address in a picture in picture.
 	OpenUrlInPip => [{
 		id: "open_url_in_pip",
 		label: "Open URL in picture in picture",
+		localized: stencil_i18n::tr!("core.commands.open_url_in_pip"),
 		icon: Icon::Link,
 	}],
 	/// Open a task-manager block (the machine's processes, Activity Monitor
@@ -374,6 +437,7 @@ define_commands! {
 	NewTaskManagerBlock => [{
 		id: "new_task_manager_block",
 		label: "New task-manager block",
+		localized: stencil_i18n::tr!("core.commands.new_task_manager_block"),
 		icon: Icon::Activity,
 	}],
 	/// Profile the process selected in the focused task-manager block: a
@@ -382,6 +446,7 @@ define_commands! {
 	ProfileProcess => [{
 		id: "profile_process",
 		label: "Profile process",
+		localized: stencil_i18n::tr!("core.commands.profile_process"),
 		icon: Icon::Flame,
 	}],
 	/// Open a screen block beside the focused one: the display of the
@@ -390,6 +455,7 @@ define_commands! {
 	NewScreenBlock => [{
 		id: "new_screen_block",
 		label: "New screen block",
+		localized: stencil_i18n::tr!("core.commands.new_screen_block"),
 		icon: Icon::Monitor,
 	}],
 	/// Stop the focused screen block controlling its host (view only): the
@@ -398,14 +464,17 @@ define_commands! {
 	ReleaseScreen => [{
 		id: "release_screen",
 		label: "Stop controlling the screen",
+		localized: stencil_i18n::tr!("core.commands.release_screen"),
 		icon: Icon::Eye,
 		keywords: &["release", "escape", "view only", "remote control"],
+		localized_keywords: "core.command_keywords.release_screen",
 	}],
 	/// Open a git block on the focused pane's checkout beside it
 	/// ([`super::git`]).
 	NewGitBlock => [{
 		id: "new_git_block",
 		label: "New git block",
+		localized: stencil_i18n::tr!("core.commands.new_git_block"),
 		icon: Icon::Branch,
 	}],
 	/// Review the focused pane's checkout's changes over the tab, or close
@@ -414,6 +483,7 @@ define_commands! {
 	ReviewChanges => [{
 		id: "review_changes",
 		label: "Review changes",
+		localized: stencil_i18n::tr!("core.commands.review_changes"),
 		icon: Icon::Diff,
 	}],
 	/// Create a SQLite database (a save dialog) and open it in a SQLite
@@ -421,30 +491,35 @@ define_commands! {
 	NewDatabase => [{
 		id: "new_database",
 		label: "New database…",
+		localized: stencil_i18n::tr!("core.commands.new_database"),
 		icon: Icon::Database,
 	}],
 	/// Open an in-memory SQLite database in a SQLite block.
 	NewMemoryDatabase => [{
 		id: "new_memory_database",
 		label: "New in-memory database",
+		localized: stencil_i18n::tr!("core.commands.new_memory_database"),
 		icon: Icon::Database,
 	}],
 	/// Open a SQLite database (or DB4S project) file in a SQLite block.
 	OpenDatabase => [{
 		id: "open_database",
 		label: "Open database…",
+		localized: stencil_i18n::tr!("core.commands.open_database"),
 		icon: Icon::Database,
 	}],
 	/// Open a SQLite database file read-only.
 	OpenDatabaseReadOnly => [{
 		id: "open_database_read_only",
 		label: "Open database read-only…",
+		localized: stencil_i18n::tr!("core.commands.open_database_read_only"),
 		icon: Icon::Database,
 	}],
 	/// The recently opened databases, to open one.
 	OpenRecentDatabase => [{
 		id: "open_recent_database",
 		label: "Open recent database",
+		localized: stencil_i18n::tr!("core.commands.open_recent_database"),
 		icon: Icon::Database,
 	}],
 	/// Open a new, unsaved Jupyter notebook (`Untitled.ipynb`, … in the
@@ -452,12 +527,14 @@ define_commands! {
 	NewNotebook => [{
 		id: "new_notebook",
 		label: "New notebook",
+		localized: stencil_i18n::tr!("core.commands.new_notebook"),
 		icon: Icon::AppPython,
 	}],
 	/// Open a Jupyter notebook (`.ipynb`) in a notebook block.
 	OpenNotebook => [{
 		id: "open_notebook",
 		label: "Open notebook…",
+		localized: stencil_i18n::tr!("core.commands.open_notebook"),
 		icon: Icon::AppPython,
 	}],
 	/// Open the focused pane's project's task file (`TODO.md`, …; created
@@ -465,12 +542,14 @@ define_commands! {
 	NewBoardBlock => [{
 		id: "new_board_block",
 		label: "New board block",
+		localized: stencil_i18n::tr!("core.commands.new_board_block"),
 		icon: Icon::Kanban,
 	}],
 	/// Open a Markdown file in a board block.
 	OpenBoard => [{
 		id: "open_board",
 		label: "Open board…",
+		localized: stencil_i18n::tr!("core.commands.open_board"),
 		icon: Icon::Kanban,
 	}],
 	/// Open the focused Markdown file block's file in a board block beside
@@ -478,6 +557,7 @@ define_commands! {
 	OpenAsBoard => [{
 		id: "open_as_board",
 		label: "Open as board",
+		localized: stencil_i18n::tr!("core.commands.open_as_board"),
 		icon: Icon::Kanban,
 	}],
 	/// Open a new, empty canvas in a block beside the focused pane, on its
@@ -485,18 +565,21 @@ define_commands! {
 	NewCanvasBlock => [{
 		id: "new_canvas_block",
 		label: "New canvas block",
+		localized: stencil_i18n::tr!("core.commands.new_canvas_block"),
 		icon: Icon::Sketch,
 	}],
 	/// Open a canvas file (`.stx`) in a new canvas block.
 	OpenCanvas => [{
 		id: "open_canvas",
 		label: "Open canvas file…",
+		localized: stencil_i18n::tr!("core.commands.open_canvas"),
 		icon: Icon::Sketch,
 	}],
 	/// Focus the focused browser block's address field.
 	FocusAddress => [{
 		id: "focus_address",
 		label: "Focus address field",
+		localized: stencil_i18n::tr!("core.commands.focus_address"),
 		icon: Icon::Globe,
 	}],
 	/// Open the focused browser block's Web Inspector (Edge's `DevTools` on
@@ -504,54 +587,63 @@ define_commands! {
 	InspectPage => [{
 		id: "inspect_page",
 		label: "Inspect page",
+		localized: stencil_i18n::tr!("core.commands.inspect_page"),
 		icon: Icon::Code,
 	}],
 	/// Split the focused pane side by side.
 	SplitRight => [{
 		id: "split_right",
 		label: "Split right",
+		localized: stencil_i18n::tr!("core.commands.split_right"),
 		icon: Icon::Split,
 	}],
 	/// Split the focused pane stacked.
 	SplitDown => [{
 		id: "split_down",
 		label: "Split down",
+		localized: stencil_i18n::tr!("core.commands.split_down"),
 		icon: Icon::SplitDown,
 	}],
 	/// Zoom the focused pane or restore it.
 	Zoom => [{
 		id: "zoom",
 		label: "Zoom block",
+		localized: stencil_i18n::tr!("core.commands.zoom"),
 		icon: Icon::Expand,
 	}],
 	/// Even out the active tab's splits.
 	Equalize => [{
 		id: "equalize",
 		label: "Even out splits",
+		localized: stencil_i18n::tr!("core.commands.equalize"),
 		icon: Icon::Split,
 	}],
 	/// Focus the next pane.
 	NextPane => [{
 		id: "next_pane",
 		label: "Next block",
+		localized: stencil_i18n::tr!("core.commands.next_pane"),
 		icon: Icon::Chev,
 	}],
 	/// Focus the previous pane.
 	PrevPane => [{
 		id: "previous_pane",
 		label: "Previous block",
+		localized: stencil_i18n::tr!("core.commands.previous_pane"),
 		icon: Icon::ChevUp,
 	}],
 	/// Activate the next tab.
 	NextTab => [{
 		id: "next_tab",
 		label: "Next tab",
+		localized: stencil_i18n::tr!("core.commands.next_tab"),
 		icon: Icon::Chev,
 	}],
 	/// Activate the previous tab.
 	PrevTab => [{
 		id: "previous_tab",
 		label: "Previous tab",
+		localized: stencil_i18n::tr!("core.commands.previous_tab"),
 		icon: Icon::ChevUp,
 	}],
 	/// Activate the next tab across sessions: past a session's last tab,
@@ -559,67 +651,83 @@ define_commands! {
 	NextTabAcross => [{
 		id: "next_tab_across_sessions",
 		label: "Next tab across sessions",
+		localized: stencil_i18n::tr!("core.commands.next_tab_across_sessions"),
 		icon: Icon::Chev,
 		keywords: &["session"],
+		localized_keywords: "core.command_keywords.next_tab_across_sessions",
 	}],
 	/// Activate the previous tab across sessions.
 	PrevTabAcross => [{
 		id: "previous_tab_across_sessions",
 		label: "Previous tab across sessions",
+		localized: stencil_i18n::tr!("core.commands.previous_tab_across_sessions"),
 		icon: Icon::ChevUp,
 		keywords: &["session"],
+		localized_keywords: "core.command_keywords.previous_tab_across_sessions",
 	}],
 	/// Move the active tab right.
 	MoveTabRight => [{
 		id: "move_tab_right",
 		label: "Move tab right",
+		localized: stencil_i18n::tr!("core.commands.move_tab_right"),
 		icon: Icon::ChevR,
 		keywords: &["down"],
+		localized_keywords: "core.command_keywords.move_tab_right",
 	}],
 	/// Move the active tab left.
 	MoveTabLeft => [{
 		id: "move_tab_left",
 		label: "Move tab left",
+		localized: stencil_i18n::tr!("core.commands.move_tab_left"),
 		icon: Icon::Back,
 		keywords: &["up"],
+		localized_keywords: "core.command_keywords.move_tab_left",
 	}],
 	/// Peek at the current session's tabs (or back).
 	Peek => [{
 		id: "peek",
 		label: "Peek at tabs",
+		localized: stencil_i18n::tr!("core.commands.peek"),
 		icon: Icon::Peek,
 	}],
 	/// Mission Control: every block of every tab of every session (or back).
 	MissionControl => [{
 		id: "mission_control",
 		label: "Mission Control",
+		localized: stencil_i18n::tr!("core.commands.mission_control"),
 		icon: Icon::Grid,
 	}],
 	/// Park the focused pane in the session's deck (`super::park`).
 	ParkPane => [{
 		id: "park_pane",
 		label: "Park pane",
+		localized: stencil_i18n::tr!("core.commands.park_pane"),
 		icon: Icon::Cards,
 		keywords: &["deck", "put away", "minimize"],
+		localized_keywords: "core.command_keywords.park_pane",
 	}],
 	/// Open the parked panes’ hand on the first card at the left; open,
 	/// deal the selected card into the current tab.
 	ParkedPanes => [{
 		id: "parked_panes",
 		label: "Parked panes",
+		localized: stencil_i18n::tr!("core.commands.parked_panes"),
 		icon: Icon::Cards,
 		keywords: &["deck", "unpark", "bring back"],
+		localized_keywords: "core.command_keywords.parked_panes",
 	}],
 	/// Find in the focused pane's scrollback.
 	Find => [{
 		id: "find",
 		label: "Find in scrollback",
+		localized: stencil_i18n::tr!("core.commands.find"),
 		icon: Icon::Search,
 	}],
 	/// Copy the focused pane's selection.
 	Copy => [{
 		id: "copy",
 		label: "Copy",
+		localized: stencil_i18n::tr!("core.commands.copy"),
 		icon: Icon::Copy,
 	}],
 	/// Select all of the focused terminal's text: its composer's, else its
@@ -627,30 +735,35 @@ define_commands! {
 	SelectAll => [{
 		id: "select_all",
 		label: "Select all",
+		localized: stencil_i18n::tr!("core.commands.select_all"),
 		icon: Icon::Selection,
 	}],
 	/// Paste the clipboard into the focused pane.
 	Paste => [{
 		id: "paste",
 		label: "Paste",
+		localized: stencil_i18n::tr!("core.commands.paste"),
 		icon: Icon::Doc,
 	}],
 	/// Paste the focused pane's selection into it.
 	PasteSelection => [{
 		id: "paste_selection",
 		label: "Paste selection",
+		localized: stencil_i18n::tr!("core.commands.paste_selection"),
 		icon: Icon::Doc,
 	}],
 	/// Scroll to the previous prompt.
 	PromptUp => [{
 		id: "previous_prompt",
 		label: "Jump to previous prompt",
+		localized: stencil_i18n::tr!("core.commands.previous_prompt"),
 		icon: Icon::ChevUp,
 	}],
 	/// Scroll to the next prompt.
 	PromptDown => [{
 		id: "next_prompt",
 		label: "Jump to next prompt",
+		localized: stencil_i18n::tr!("core.commands.next_prompt"),
 		icon: Icon::Chev,
 	}],
 	/// Scroll a chat (omp's) to the start of the reply above the view: a
@@ -658,6 +771,7 @@ define_commands! {
 	ReplyStart => [{
 		id: "reply_start",
 		label: "Jump to start of reply",
+		localized: stencil_i18n::tr!("core.commands.reply_start"),
 		icon: Icon::ChevUp,
 	}],
 	/// Edit the focused chat's draft in the editor ([`super::draft`]); in
@@ -665,49 +779,58 @@ define_commands! {
 	EditDraft => [{
 		id: "edit_draft",
 		label: "Edit Draft in Editor",
+		localized: stencil_i18n::tr!("core.commands.edit_draft"),
 		icon: Icon::Expand,
 		keywords: &["composer", "prompt", "external editor", "expand"],
+		localized_keywords: "core.command_keywords.edit_draft",
 	}],
 	/// Scroll one line up.
 	LineUp => [{
 		id: "scroll_line_up",
 		label: "Scroll up a line",
+		localized: stencil_i18n::tr!("core.commands.scroll_line_up"),
 		icon: Icon::ChevUp,
 	}],
 	/// Scroll one line down.
 	LineDown => [{
 		id: "scroll_line_down",
 		label: "Scroll down a line",
+		localized: stencil_i18n::tr!("core.commands.scroll_line_down"),
 		icon: Icon::Chev,
 	}],
 	/// Scroll a page up.
 	PageUp => [{
 		id: "scroll_page_up",
 		label: "Scroll up a page",
+		localized: stencil_i18n::tr!("core.commands.scroll_page_up"),
 		icon: Icon::ChevUp,
 	}],
 	/// Scroll a page down.
 	PageDown => [{
 		id: "scroll_page_down",
 		label: "Scroll down a page",
+		localized: stencil_i18n::tr!("core.commands.scroll_page_down"),
 		icon: Icon::Chev,
 	}],
 	/// Scroll to the oldest line.
 	ScrollTop => [{
 		id: "scroll_top",
 		label: "Scroll to top",
+		localized: stencil_i18n::tr!("core.commands.scroll_top"),
 		icon: Icon::Push,
 	}],
 	/// Scroll back to the live screen.
 	ScrollBottom => [{
 		id: "scroll_bottom",
 		label: "Scroll to bottom",
+		localized: stencil_i18n::tr!("core.commands.scroll_bottom"),
 		icon: Icon::Pull,
 	}],
 	/// Write the focused pane's scrollback to a file and open it.
 	OpenScrollback => [{
 		id: "open_scrollback",
 		label: "Open scrollback in editor",
+		localized: stencil_i18n::tr!("core.commands.open_scrollback"),
 		icon: Icon::File,
 	}],
 	/// Fold or unfold the long command output nearest the focused pane's
@@ -715,60 +838,70 @@ define_commands! {
 	FoldOutput => [{
 		id: "toggle_output_fold",
 		label: "Fold or unfold long output",
+		localized: stencil_i18n::tr!("core.commands.toggle_output_fold"),
 		icon: Icon::Expand,
 	}],
 	/// Clear the focused pane's screen and scrollback.
 	Clear => [{
 		id: "clear",
 		label: "Clear screen and scrollback",
+		localized: stencil_i18n::tr!("core.commands.clear"),
 		icon: Icon::Trash,
 	}],
 	/// Restart the focused pane's shell.
 	Restart => [{
 		id: "restart",
 		label: "Restart shell",
+		localized: stencil_i18n::tr!("core.commands.restart"),
 		icon: Icon::Rewind,
 	}],
 	/// Rename the active tab.
 	Rename => [{
 		id: "rename_tab",
 		label: "Rename tab…",
+		localized: stencil_i18n::tr!("core.commands.rename_tab"),
 		icon: Icon::Pen,
 	}],
 	/// Larger text.
 	FontUp => [{
 		id: "increase_font_size",
 		label: "Increase font size",
+		localized: stencil_i18n::tr!("core.commands.increase_font_size"),
 		icon: Icon::ZoomIn,
 	}],
 	/// Smaller text.
 	FontDown => [{
 		id: "decrease_font_size",
 		label: "Decrease font size",
+		localized: stencil_i18n::tr!("core.commands.decrease_font_size"),
 		icon: Icon::ZoomOut,
 	}],
 	/// Default text size.
 	FontReset => [{
 		id: "reset_font_size",
 		label: "Reset font size",
+		localized: stencil_i18n::tr!("core.commands.reset_font_size"),
 		icon: Icon::Type,
 	}],
 	/// Open the theme picker (live preview).
 	Theme => [{
 		id: "theme",
 		label: "Change theme…",
+		localized: stencil_i18n::tr!("core.commands.theme"),
 		icon: Icon::Sun,
 	}],
 	/// Open the glass HUD on its opacity slider (live).
 	Opacity => [{
 		id: "opacity",
 		label: "Change opacity…",
+		localized: stencil_i18n::tr!("core.commands.opacity"),
 		icon: Icon::Eye,
 	}],
 	/// Open the glass HUD on its blur slider (live).
 	Blur => [{
 		id: "blur",
 		label: "Change blur…",
+		localized: stencil_i18n::tr!("core.commands.blur"),
 		icon: Icon::Blur,
 	}],
 	/// Follow the system appearance, or keep light or dark.
@@ -776,16 +909,19 @@ define_commands! {
 		(ThemePref::System) => {
 			id: "appearance:system",
 			label: "System appearance",
+			localized: stencil_i18n::tr!("core.commands.appearance_system"),
 			icon: Icon::Laptop,
 		},
 		(ThemePref::Light) => {
 			id: "appearance:light",
 			label: "Light appearance",
+			localized: stencil_i18n::tr!("core.commands.appearance_light"),
 			icon: Icon::Sun,
 		},
 		(ThemePref::Dark) => {
 			id: "appearance:dark",
 			label: "Dark appearance",
+			localized: stencil_i18n::tr!("core.commands.appearance_dark"),
 			icon: Icon::Moon,
 		},
 	],
@@ -793,12 +929,14 @@ define_commands! {
 	CopyOnSelect => [{
 		id: "copy_on_select",
 		label: "Copy on select",
+		localized: stencil_i18n::tr!("core.commands.copy_on_select"),
 		icon: Icon::Copy,
 	}],
 	/// Let programs (omp) draw native surfaces, or keep them to cells.
 	NativeSurfaces => [{
 		id: "native_surfaces",
 		label: "Native program surfaces",
+		localized: stencil_i18n::tr!("core.commands.native_surfaces"),
 		icon: Icon::AppOmp,
 	}],
 	/// Surface Markdown headings: annotated, sized, or (`None`) the chat
@@ -807,16 +945,19 @@ define_commands! {
 		(None) => {
 			id: "surface_headings:auto",
 			label: "Markdown headings: Automatic",
+			localized: stencil_i18n::tr!("core.commands.surface_headings_auto"),
 			icon: Icon::Type,
 		},
 		(Some(Headings::Annotated)) => {
 			id: "surface_headings:annotated",
 			label: "Markdown headings: Annotated",
+			localized: stencil_i18n::tr!("core.commands.surface_headings_annotated"),
 			icon: Icon::Type,
 		},
 		(Some(Headings::Sized)) => {
 			id: "surface_headings:sized",
 			label: "Markdown headings: Sized",
+			localized: stencil_i18n::tr!("core.commands.surface_headings_sized"),
 			icon: Icon::Type,
 		},
 	],
@@ -824,24 +965,28 @@ define_commands! {
 	SurfaceDiffs => [{
 		id: "surface_diffs",
 		label: "Edits: inline or split",
+		localized: stencil_i18n::tr!("core.commands.surface_diffs"),
 		icon: Icon::Diff,
 	}],
 	/// Fold runs of tool calls and thoughts in chat transcripts, or show them.
 	SurfaceFold => [{
 		id: "surface_fold",
 		label: "Fold tool calls",
+		localized: stencil_i18n::tr!("core.commands.surface_fold"),
 		icon: Icon::Wrench,
 	}],
 	/// Hold omp's thoughts open without their heads, or let them fold.
 	ExpandThoughts => [{
 		id: "expand_thoughts",
 		label: "Expand thoughts",
+		localized: stencil_i18n::tr!("core.commands.expand_thoughts"),
 		icon: Icon::Brain,
 	}],
 	/// omp's composer: plain text or Markdown.
 	ComposerText => [{
 		id: "composer_text",
 		label: "Composer: plain text or Markdown",
+		localized: stencil_i18n::tr!("core.commands.composer_text"),
 		icon: Icon::Type,
 	}],
 	/// Draw chat transcripts in this style.
@@ -849,16 +994,19 @@ define_commands! {
 		(Chat::Reader) => {
 			id: "chat:reader",
 			label: "Chat style: Reader",
+			localized: stencil_i18n::tr!("core.commands.chat_reader"),
 			icon: Icon::Message,
 		},
 		(Chat::Spine) => {
 			id: "chat:spine",
 			label: "Chat style: Spine",
+			localized: stencil_i18n::tr!("core.commands.chat_spine"),
 			icon: Icon::Message,
 		},
 		(Chat::Console) => {
 			id: "chat:console",
 			label: "Chat style: Console",
+			localized: stencil_i18n::tr!("core.commands.chat_console"),
 			icon: Icon::Message,
 		},
 	],
@@ -867,12 +1015,14 @@ define_commands! {
 	NativePrompt => [{
 		id: "native_prompt",
 		label: "Native prompt",
+		localized: stencil_i18n::tr!("core.commands.native_prompt"),
 		icon: Icon::Terminal,
 	}],
 	/// Open Settings at the Prompt section to pick the native prompt's style.
 	PromptStyle => [{
 		id: "prompt_style",
 		label: "Prompt style…",
+		localized: stencil_i18n::tr!("core.commands.prompt_style"),
 		icon: Icon::Ink,
 	}],
 	/// Move this part of the native prompt's design to its next option.
@@ -880,61 +1030,73 @@ define_commands! {
 		(PromptPart::Palette) => {
 			id: "prompt_part:palette",
 			label: "Prompt: next colors",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_palette"),
 			icon: Icon::Ink,
 		},
 		(PromptPart::Fill) => {
 			id: "prompt_part:fill",
 			label: "Prompt: next fill",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_fill"),
 			icon: Icon::Ink,
 		},
 		(PromptPart::Shape) => {
 			id: "prompt_part:shape",
 			label: "Prompt: next shape",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_shape"),
 			icon: Icon::Ink,
 		},
 		(PromptPart::Frame) => {
 			id: "prompt_part:frame",
 			label: "Prompt: next frame",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_frame"),
 			icon: Icon::Ink,
 		},
 		(PromptPart::LineEnd) => {
 			id: "prompt_part:line_end",
 			label: "Prompt: frame line end on or off",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_line_end"),
 			icon: Icon::Ink,
 		},
 		(PromptPart::Gap) => {
 			id: "prompt_part:gap",
 			label: "Prompt: next gap",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_gap"),
 			icon: Icon::Ink,
 		},
 		(PromptPart::Char) => {
 			id: "prompt_part:char",
 			label: "Prompt: next prompt character",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_char"),
 			icon: Icon::Ink,
 		},
 		(PromptPart::Separator) => {
 			id: "prompt_part:separator",
 			label: "Prompt: next separators",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_separator"),
 			icon: Icon::Ink,
 		},
 		(PromptPart::Git) => {
 			id: "prompt_part:git",
 			label: "Prompt: next git format",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_git"),
 			icon: Icon::Ink,
 		},
 		(PromptPart::Dir) => {
 			id: "prompt_part:dir",
 			label: "Prompt: next directory format",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_dir"),
 			icon: Icon::Ink,
 		},
 		(PromptPart::Icons) => {
 			id: "prompt_part:icons",
 			label: "Prompt: icons on or off",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_icons"),
 			icon: Icon::Ink,
 		},
 		(PromptPart::Clock) => {
 			id: "prompt_part:clock",
 			label: "Prompt: next clock",
+			localized: stencil_i18n::tr!("core.commands.prompt_part_clock"),
 			icon: Icon::Ink,
 		},
 	],
@@ -942,6 +1104,7 @@ define_commands! {
 	PromptSegments => [{
 		id: "prompt_segments",
 		label: "Prompt segments…",
+		localized: stencil_i18n::tr!("core.commands.prompt_segments"),
 		icon: Icon::ListOrdered,
 	}],
 	/// Collapse past native prompts to their prompt character, or keep a dim
@@ -949,12 +1112,14 @@ define_commands! {
 	PromptCollapse => [{
 		id: "prompt_collapse",
 		label: "Collapse past prompts",
+		localized: stencil_i18n::tr!("core.commands.prompt_collapse"),
 		icon: Icon::Terminal,
 	}],
 	/// Switch to the next layout.
 	NextLayout => [{
 		id: "next_layout",
 		label: "Next layout",
+		localized: stencil_i18n::tr!("core.commands.next_layout"),
 		icon: Icon::Layers,
 	}],
 	/// Switch to this layout.
@@ -962,26 +1127,31 @@ define_commands! {
 		(Layout::Rail) => {
 			id: "layout:rail",
 			label: "Layout: Rail",
+			localized: stencil_i18n::tr!("core.commands.layout_rail"),
 			icon: Icon::Layers,
 		},
 		(Layout::Float) => {
 			id: "layout:float",
 			label: "Layout: Float",
+			localized: stencil_i18n::tr!("core.commands.layout_float"),
 			icon: Icon::Layers,
 		},
 		(Layout::Tiles) => {
 			id: "layout:tiles",
 			label: "Layout: Tiles",
+			localized: stencil_i18n::tr!("core.commands.layout_tiles"),
 			icon: Icon::Layers,
 		},
 		(Layout::Studio) => {
 			id: "layout:studio",
 			label: "Layout: Studio",
+			localized: stencil_i18n::tr!("core.commands.layout_studio"),
 			icon: Icon::Layers,
 		},
 		(Layout::Dock) => {
 			id: "layout:dock",
 			label: "Layout: Dock",
+			localized: stencil_i18n::tr!("core.commands.layout_dock"),
 			icon: Icon::Layers,
 		},
 	],
@@ -989,6 +1159,7 @@ define_commands! {
 	Preferences => [{
 		id: "preferences",
 		label: "Settings…",
+		localized: stencil_i18n::tr!("core.commands.preferences"),
 		icon: Icon::Sliders,
 	}],
 	/// Put Clawdi, the desktop pet, on the desktop or take it away
@@ -996,24 +1167,28 @@ define_commands! {
 	Clawdi => [{
 		id: "clawdi",
 		label: "Desktop pet (Clawdi)",
+		localized: stencil_i18n::tr!("core.commands.clawdi"),
 		icon: Icon::AppClaude,
 	}],
 	/// Open `settings.json`.
 	OpenConfig => [{
 		id: "open_config",
 		label: "Open settings.json",
+		localized: stencil_i18n::tr!("core.commands.open_config"),
 		icon: Icon::Sliders,
 	}],
 	/// Re-read `settings.json`.
 	ReloadConfig => [{
 		id: "reload_config",
 		label: "Reload settings",
+		localized: stencil_i18n::tr!("core.commands.reload_config"),
 		icon: Icon::Sliders,
 	}],
 	/// Reload every host's plugins and the window's.
 	ReloadPlugins => [{
 		id: "reload_plugins",
 		label: "Reload plugins",
+		localized: stencil_i18n::tr!("core.commands.reload_plugins"),
 		icon: Icon::Puzzle,
 	}],
 	/// Write a snapshot of Tern's live state into the log folder, then open
@@ -1021,6 +1196,7 @@ define_commands! {
 	OpenLogs => [{
 		id: "open_logs",
 		label: "Open logs and app state",
+		localized: stencil_i18n::tr!("core.commands.open_logs"),
 		icon: Icon::Bug,
 	}],
 	/// Open Tern's state folder (session daemon state, hot-exit journals,
@@ -1028,12 +1204,14 @@ define_commands! {
 	OpenAppData => [{
 		id: "open_app_data",
 		label: "Open app data folder",
+		localized: stencil_i18n::tr!("core.commands.open_app_data"),
 		icon: Icon::Database,
 	}],
 	/// Close the focused pane, or the window when no tab is open.
 	ClosePane => [{
 		id: "close_pane",
 		label: "Close block",
+		localized: stencil_i18n::tr!("core.commands.close_pane"),
 		icon: Icon::X,
 	}],
 	/// Close the active tab (with the tabs picked with it,
@@ -1041,6 +1219,7 @@ define_commands! {
 	CloseTab => [{
 		id: "close_tab",
 		label: "Close tab",
+		localized: stencil_i18n::tr!("core.commands.close_tab"),
 		icon: Icon::X,
 	}],
 	/// Reopen the tab closed last, where it was
@@ -1048,42 +1227,49 @@ define_commands! {
 	ReopenClosedTab => [{
 		id: "reopen_closed_tab",
 		label: "Reopen closed tab",
+		localized: stencil_i18n::tr!("core.commands.reopen_closed_tab"),
 		icon: Icon::Rewind,
 	}],
 	/// Quit Tern.
 	Quit => [{
 		id: "quit",
 		label: "Quit Tern",
+		localized: stencil_i18n::tr!("core.commands.quit"),
 		icon: Icon::X,
 	}],
 	/// Quit and start Tern again; panes keep running in the session daemon.
 	RestartTern => [{
 		id: "restart_tern",
 		label: "Restart Tern",
+		localized: stencil_i18n::tr!("core.commands.restart_tern"),
 		icon: Icon::Repeat,
 	}],
 	/// Open (or close) the needs-attention inbox.
 	Inbox => [{
 		id: "inbox",
 		label: "Show needs-attention inbox",
+		localized: stencil_i18n::tr!("core.commands.inbox"),
 		icon: Icon::Bell,
 	}],
 	/// Clear every needs-attention entry.
 	ClearInbox => [{
 		id: "clear_inbox",
 		label: "Clear needs-attention inbox",
+		localized: stencil_i18n::tr!("core.commands.clear_inbox"),
 		icon: Icon::Check,
 	}],
 	/// Show the tab shown before this one (again: back).
 	ShowPreviousTab => [{
 		id: "show_previous_tab",
 		label: "Show previous tab",
+		localized: stencil_i18n::tr!("core.commands.show_previous_tab"),
 		icon: Icon::History,
 	}],
 	/// Name the active tab after its panes' programs.
 	TidyTabTitle => [{
 		id: "tidy_tab_title",
 		label: "Tidy tab title",
+		localized: stencil_i18n::tr!("core.commands.tidy_tab_title"),
 		icon: Icon::Wand,
 	}],
 	/// Copy a link that comes back to the active tab's omp chat later
@@ -1091,6 +1277,7 @@ define_commands! {
 	CopySessionLink => [{
 		id: "copy_session_link",
 		label: "Copy link to session",
+		localized: stencil_i18n::tr!("core.commands.copy_session_link"),
 		icon: Icon::Link,
 	}],
 	/// Record the focused pane's output and upload it to live.omp.sh, or
@@ -1098,6 +1285,7 @@ define_commands! {
 	RecordPane => [{
 		id: "record_pane",
 		label: "Record pane",
+		localized: stencil_i18n::tr!("core.commands.record_pane"),
 		icon: Icon::Record,
 		keywords: &[
 			"record",
@@ -1109,89 +1297,104 @@ define_commands! {
 			"share",
 			"live",
 		],
+		localized_keywords: "core.command_keywords.record_pane",
 	}],
 	/// Move keyboard focus to the tab list (its active tab).
 	FocusTabs => [{
 		id: "focus_tabs",
 		label: "Focus tab list",
+		localized: stencil_i18n::tr!("core.commands.focus_tabs"),
 		icon: Icon::TabsH,
 	}],
 	/// Open a tab in a directory browsed from the focused pane's.
 	GotoDirectory => [{
 		id: "goto_directory",
 		label: "Go to directory…",
+		localized: stencil_i18n::tr!("core.commands.goto_directory"),
 		icon: Icon::FolderGo,
 	}],
 	/// Type a path picked from the focused pane's directory at its cursor.
 	InsertPath => [{
 		id: "insert_path",
 		label: "Insert path…",
+		localized: stencil_i18n::tr!("core.commands.insert_path"),
 		icon: Icon::PathInsert,
 	}],
 	/// Show or hide the Files pane.
 	Files => [{
 		id: "files",
 		label: "Show/hide files",
+		localized: stencil_i18n::tr!("core.commands.files"),
 		icon: Icon::Files,
 	}],
 	/// Focus the Files pane (showing it), or back to the focused block.
 	FocusFiles => [{
 		id: "focus_files",
 		label: "Focus Files",
+		localized: stencil_i18n::tr!("core.commands.focus_files"),
 		icon: Icon::Files,
 	}],
 	/// Reveal the active editor block's file in Files.
 	RevealActiveFile => [{
 		id: "reveal_active_file",
 		label: "Files: Reveal active file",
+		localized: stencil_i18n::tr!("core.commands.reveal_active_file"),
 		icon: Icon::Eye,
 	}],
 	/// Reveal the focused block's directory in Files.
 	RevealCwd => [{
 		id: "reveal_cwd",
 		label: "Files: Reveal directory",
+		localized: stencil_i18n::tr!("core.commands.reveal_cwd"),
 		icon: Icon::Terminal,
 	}],
 	/// Pin the Files root to this tab, or follow the focused block again.
 	FilesPin => [{
 		id: "files_pin",
 		label: "Files: Pin folder / Follow block",
+		localized: stencil_i18n::tr!("core.commands.files_pin"),
 		icon: Icon::Pin,
 	}],
 	/// Pick a folder and pin it as the Files root.
 	OpenFolder => [{
 		id: "open_folder",
 		label: "Files: Open folder…",
+		localized: stencil_i18n::tr!("core.commands.open_folder"),
 		icon: Icon::FolderGo,
 	}],
 	/// Upload files of this machine into the remote Files tree's folder.
 	FilesUpload => [{
 		id: "files_upload",
 		label: "Files: Upload files to remote folder…",
+		localized: stencil_i18n::tr!("core.commands.files_upload"),
 		icon: Icon::ArrowUp,
 	}],
 	/// Download the remote Files tree's selection to this machine.
 	FilesDownload => [{
 		id: "files_download",
 		label: "Files: Download to this machine",
+		localized: stencil_i18n::tr!("core.commands.files_download"),
 		icon: Icon::Download,
 	}],
 	/// Filter Files by path.
 	FilesFilter => [{
 		id: "files_filter",
 		label: "Files: Filter…",
+		localized: stencil_i18n::tr!("core.commands.files_filter"),
 		icon: Icon::Funnel,
 	}],
 	/// Collapse every folder in Files.
 	FilesCollapseAll => [{
 		id: "files_collapse_all",
 		label: "Files: Collapse all",
+		localized: stencil_i18n::tr!("core.commands.files_collapse_all"),
 		icon: Icon::FolderMinus,
 	}],
 	/// Show or hide dotfiles in Files.
 	FilesToggleHidden => [{
 		id: "files_toggle_hidden",
 		label: "Files: Show/hide hidden files",
+		localized: stencil_i18n::tr!("core.commands.files_toggle_hidden"),
 		icon: Icon::EyeOff,
 	}],
 	/// Move the focused pane past its neighbor that way.
@@ -1199,21 +1402,25 @@ define_commands! {
 		(Dir::Left) => {
 			id: "move_pane:left",
 			label: "Move pane left",
+			localized: stencil_i18n::tr!("core.commands.move_pane_left"),
 			icon: Icon::Back,
 		},
 		(Dir::Right) => {
 			id: "move_pane:right",
 			label: "Move pane right",
+			localized: stencil_i18n::tr!("core.commands.move_pane_right"),
 			icon: Icon::ChevR,
 		},
 		(Dir::Up) => {
 			id: "move_pane:up",
 			label: "Move pane up",
+			localized: stencil_i18n::tr!("core.commands.move_pane_up"),
 			icon: Icon::ChevUp,
 		},
 		(Dir::Down) => {
 			id: "move_pane:down",
 			label: "Move pane down",
+			localized: stencil_i18n::tr!("core.commands.move_pane_down"),
 			icon: Icon::Chev,
 		},
 	],
@@ -1221,12 +1428,14 @@ define_commands! {
 	MovePaneToTab => [{
 		id: "move_pane_to_tab",
 		label: "Move pane to tab…",
+		localized: stencil_i18n::tr!("core.commands.move_pane_to_tab"),
 		icon: Icon::Split,
 	}],
 	/// Move the focused pane into a new tab of another session.
 	MovePaneToSession => [{
 		id: "move_pane_to_session",
 		label: "Move pane to session…",
+		localized: stencil_i18n::tr!("core.commands.move_pane_to_session"),
 		icon: Icon::Layers,
 	}],
 	/// Move the focused pane into a new tab of another window (or a new
@@ -1234,12 +1443,14 @@ define_commands! {
 	MovePaneToWindow => [{
 		id: "move_pane_to_window",
 		label: "Move pane to window…",
+		localized: stencil_i18n::tr!("core.commands.move_pane_to_window"),
 		icon: Icon::Monitor,
 	}],
 	/// Move the active tab, whole, to another window (or a new one).
 	MoveTabToWindow => [{
 		id: "move_tab_to_window",
 		label: "Move tab to window…",
+		localized: stencil_i18n::tr!("core.commands.move_tab_to_window"),
 		icon: Icon::Monitor,
 	}],
 	/// Pop the focused split pane out as a picture in picture, or return
@@ -1247,12 +1458,14 @@ define_commands! {
 	Pip => [{
 		id: "pip",
 		label: "Picture in picture",
+		localized: stencil_i18n::tr!("core.commands.pip"),
 		icon: Icon::Pip,
 	}],
 	/// Float the focused block over another block.
 	PipOver => [{
 		id: "pip_over",
 		label: "Picture in picture over…",
+		localized: stencil_i18n::tr!("core.commands.pip_over"),
 		icon: Icon::Pip,
 	}],
 	/// Hide every picture in picture of the tab against its edge, or show
@@ -1260,6 +1473,7 @@ define_commands! {
 	PipStashAll => [{
 		id: "pip_stash_all",
 		label: "Hide pictures in picture",
+		localized: stencil_i18n::tr!("core.commands.pip_stash_all"),
 		icon: Icon::EyeOff,
 	}],
 	/// Dock the focused picture in picture beside its owner that way.
@@ -1267,21 +1481,25 @@ define_commands! {
 		(Dir::Left) => {
 			id: "pip_dock:left",
 			label: "Dock picture in picture left",
+			localized: stencil_i18n::tr!("core.commands.pip_dock_left"),
 			icon: Icon::DockLeft,
 		},
 		(Dir::Right) => {
 			id: "pip_dock:right",
 			label: "Dock picture in picture right",
+			localized: stencil_i18n::tr!("core.commands.pip_dock_right"),
 			icon: Icon::DockRight,
 		},
 		(Dir::Up) => {
 			id: "pip_dock:up",
 			label: "Dock picture in picture up",
+			localized: stencil_i18n::tr!("core.commands.pip_dock_up"),
 			icon: Icon::DockUp,
 		},
 		(Dir::Down) => {
 			id: "pip_dock:down",
 			label: "Dock picture in picture down",
+			localized: stencil_i18n::tr!("core.commands.pip_dock_down"),
 			icon: Icon::DockDown,
 		},
 	],
@@ -1290,21 +1508,25 @@ define_commands! {
 		(Corner::TopLeft) => {
 			id: "pip_corner:top_left",
 			label: "Move picture in picture to top left",
+			localized: stencil_i18n::tr!("core.commands.pip_corner_top_left"),
 			icon: Icon::PipTl,
 		},
 		(Corner::TopRight) => {
 			id: "pip_corner:top_right",
 			label: "Move picture in picture to top right",
+			localized: stencil_i18n::tr!("core.commands.pip_corner_top_right"),
 			icon: Icon::PipTr,
 		},
 		(Corner::BottomLeft) => {
 			id: "pip_corner:bottom_left",
 			label: "Move picture in picture to bottom left",
+			localized: stencil_i18n::tr!("core.commands.pip_corner_bottom_left"),
 			icon: Icon::PipBl,
 		},
 		(Corner::BottomRight) => {
 			id: "pip_corner:bottom_right",
 			label: "Move picture in picture to bottom right",
+			localized: stencil_i18n::tr!("core.commands.pip_corner_bottom_right"),
 			icon: Icon::Pip,
 		},
 	],
@@ -1312,6 +1534,7 @@ define_commands! {
 	ToggleTabOrientation => [{
 		id: "toggle_tab_orientation",
 		label: "Toggle tab orientation",
+		localized: stencil_i18n::tr!("core.commands.toggle_tab_orientation"),
 		icon: Icon::TabsV,
 	}],
 	/// Put the tab list along the top or down the side.
@@ -1319,11 +1542,13 @@ define_commands! {
 		(TabOrientation::Horizontal) => {
 			id: "tabs:horizontal",
 			label: "Horizontal tabs",
+			localized: stencil_i18n::tr!("core.commands.tabs_horizontal"),
 			icon: Icon::TabsH,
 		},
 		(TabOrientation::Vertical) => {
 			id: "tabs:vertical",
 			label: "Vertical tabs",
+			localized: stencil_i18n::tr!("core.commands.tabs_vertical"),
 			icon: Icon::TabsV,
 		},
 	],
@@ -1332,6 +1557,7 @@ define_commands! {
 	Sidebar => [{
 		id: "toggle_sidebar",
 		label: "Show/hide sidebar",
+		localized: stencil_i18n::tr!("core.commands.toggle_sidebar"),
 		icon: Icon::TabsV,
 	}],
 	/// When panes wear their headers.
@@ -1339,16 +1565,19 @@ define_commands! {
 		(PaneHeaders::Never) => {
 			id: "pane_headers:never",
 			label: "Pane headers: Never",
+			localized: stencil_i18n::tr!("core.commands.pane_headers_never"),
 			icon: Icon::Layers,
 		},
 		(PaneHeaders::Split) => {
 			id: "pane_headers:split",
 			label: "Pane headers: When split",
+			localized: stencil_i18n::tr!("core.commands.pane_headers_split"),
 			icon: Icon::Layers,
 		},
 		(PaneHeaders::Always) => {
 			id: "pane_headers:always",
 			label: "Pane headers: Always",
+			localized: stencil_i18n::tr!("core.commands.pane_headers_always"),
 			icon: Icon::Layers,
 		},
 	],
@@ -1357,12 +1586,14 @@ define_commands! {
 	WidgetBar => [{
 		id: "toggle_widget_bar",
 		label: "Show/hide widget bar",
+		localized: stencil_i18n::tr!("core.commands.toggle_widget_bar"),
 		icon: Icon::EyeOff,
 	}],
 	/// Arrange, restyle, add and remove the widget bar's widgets.
 	EditWidgets => [{
 		id: "edit_widgets",
 		label: "Edit widgets…",
+		localized: stencil_i18n::tr!("core.commands.edit_widgets"),
 		icon: Icon::Sliders,
 	}],
 	/// How the widget bar sets its widgets apart.
@@ -1370,21 +1601,25 @@ define_commands! {
 		(Look::Plain) => {
 			id: "widget_look:plain",
 			label: "Widget bar style: Plain",
+			localized: stencil_i18n::tr!("core.commands.widget_look_plain"),
 			icon: Icon::Sliders,
 		},
 		(Look::Pills) => {
 			id: "widget_look:pills",
 			label: "Widget bar style: Pills",
+			localized: stencil_i18n::tr!("core.commands.widget_look_pills"),
 			icon: Icon::Sliders,
 		},
 		(Look::Outline) => {
 			id: "widget_look:outline",
 			label: "Widget bar style: Outline",
+			localized: stencil_i18n::tr!("core.commands.widget_look_outline"),
 			icon: Icon::Sliders,
 		},
 		(Look::Divided) => {
 			id: "widget_look:divided",
 			label: "Widget bar style: Divided",
+			localized: stencil_i18n::tr!("core.commands.widget_look_divided"),
 			icon: Icon::Sliders,
 		},
 	],
@@ -1392,19 +1627,31 @@ define_commands! {
 	InterfaceStyle => [{
 		id: "interface_style",
 		label: "Change interface style…",
+		localized: stencil_i18n::tr!("core.commands.interface_style"),
 		icon: Icon::Layers,
+	}],
+	/// Choose the interface language.
+	ChangeLanguage => [{
+		id: "change_language",
+		label: "Change language…",
+		localized: stencil_i18n::tr!("language.command"),
+		icon: Icon::Globe,
+		keywords: &["language", "locale"],
+		localized_keywords: "core.command_keywords.change_language",
 	}],
 	/// Copy (and save) the window rendered offscreen on a backdrop of the
 	/// theme's colors.
 	Screenshot => [{
 		id: "screenshot",
 		label: "Screenshot",
+		localized: stencil_i18n::tr!("core.commands.screenshot"),
 		icon: Icon::Image,
 	}],
 	/// Show or hide the frames-per-second meter.
 	Fps => [{
 		id: "fps",
 		label: "Debug: Show FPS",
+		localized: stencil_i18n::tr!("core.commands.fps"),
 		icon: Icon::Gauge,
 	}],
 	/// Open or close the developer tools on this window (the runtime's
@@ -1413,6 +1660,7 @@ define_commands! {
 	Devtools => [{
 		id: "devtools",
 		label: "Toggle developer tools",
+		localized: stencil_i18n::tr!("core.commands.devtools"),
 		icon: Icon::Code,
 	}],
 	/// List the commands alone (the palette's Commands scope, VS Code's
@@ -1420,26 +1668,31 @@ define_commands! {
 	ShowCommands => [{
 		id: "show_commands",
 		label: "Show all commands",
+		localized: stencil_i18n::tr!("core.commands.show_commands"),
 		icon: Icon::Slash,
 	}],
 	/// Open a file (the palette's Files scope).
 	OpenFile => [{
 		id: "open_file",
 		label: "Open file…",
+		localized: stencil_i18n::tr!("core.commands.open_file"),
 		icon: Icon::File,
 	}],
 	/// Find text in the focused pane's project (the palette's Search scope).
 	SearchProject => [{
 		id: "search_project",
 		label: "Search in project…",
+		localized: stencil_i18n::tr!("core.commands.search_project"),
 		icon: Icon::Search,
 		keywords: &["find in files", "grep", "text"],
+		localized_keywords: "core.command_keywords.search_project",
 	}],
 	/// Open a new note (Markdown kept with the session) beside the
 	/// focused block.
 	NewNote => [{
 		id: "new_note",
 		label: "New note",
+		localized: stencil_i18n::tr!("core.commands.new_note"),
 		icon: Icon::Pen,
 	}],
 	/// Show the current session's note (created the first time) beside
@@ -1447,90 +1700,105 @@ define_commands! {
 	SessionNote => [{
 		id: "session_note",
 		label: "Session note",
+		localized: stencil_i18n::tr!("core.commands.session_note"),
 		icon: Icon::Pen,
 	}],
 	/// Show the focused block's note (created the first time) beside it.
 	PaneNote => [{
 		id: "pane_note",
 		label: "Block note",
+		localized: stencil_i18n::tr!("core.commands.pane_note"),
 		icon: Icon::Pen,
 	}],
 	/// Bring back the note closed last, while its Undo toast is up.
 	ReopenNote => [{
 		id: "reopen_note",
 		label: "Reopen closed note",
+		localized: stencil_i18n::tr!("core.commands.reopen_note"),
 		icon: Icon::Rewind,
 	}],
 	/// Save the focused file block.
 	Save => [{
 		id: "save",
 		label: "Save",
+		localized: stencil_i18n::tr!("core.commands.save"),
 		icon: Icon::Save,
 	}],
 	/// Save the focused file block under another name.
 	SaveAs => [{
 		id: "save_as",
 		label: "Save as…",
+		localized: stencil_i18n::tr!("core.commands.save_as"),
 		icon: Icon::Save,
 	}],
 	/// Drop the focused file block's unsaved changes.
 	Revert => [{
 		id: "revert",
 		label: "Revert to saved",
+		localized: stencil_i18n::tr!("core.commands.revert"),
 		icon: Icon::Rewind,
 	}],
 	/// Markdown: switch between rendered and source.
 	ToggleSource => [{
 		id: "toggle_source",
 		label: "Toggle Markdown source",
+		localized: stencil_i18n::tr!("core.commands.toggle_source"),
 		icon: Icon::Markdown,
 	}],
 	/// Go to a line of the focused file block.
 	GoToLine => [{
 		id: "go_to_line",
 		label: "Go to line…",
+		localized: stencil_i18n::tr!("core.commands.go_to_line"),
 		icon: Icon::Hash,
 	}],
 	/// Wrap long lines in files of this kind, or not.
 	ToggleWrap => [{
 		id: "toggle_wrap",
 		label: "Wrap lines",
+		localized: stencil_i18n::tr!("core.commands.toggle_wrap"),
 		icon: Icon::CornerDownRight,
 	}],
 	/// Go to the focused file's next git change (wrapping).
 	NextChange => [{
 		id: "next_change",
 		label: "Next change",
+		localized: stencil_i18n::tr!("core.commands.next_change"),
 		icon: Icon::Diff,
 	}],
 	/// Go to the focused file's previous git change (wrapping).
 	PrevChange => [{
 		id: "previous_change",
 		label: "Previous change",
+		localized: stencil_i18n::tr!("core.commands.previous_change"),
 		icon: Icon::Diff,
 	}],
 	/// Fold every foldable range of the focused file block.
 	FoldAll => [{
 		id: "fold_all",
 		label: "Fold all",
+		localized: stencil_i18n::tr!("core.commands.fold_all"),
 		icon: Icon::ChevUp,
 	}],
 	/// Unfold everything in the focused file block.
 	UnfoldAll => [{
 		id: "unfold_all",
 		label: "Unfold all",
+		localized: stencil_i18n::tr!("core.commands.unfold_all"),
 		icon: Icon::Chev,
 	}],
 	/// Reopen the focused file in another encoding.
 	ReopenWithEncoding => [{
 		id: "reopen_with_encoding",
 		label: "Reopen with encoding…",
+		localized: stencil_i18n::tr!("core.commands.reopen_with_encoding"),
 		icon: Icon::FileCode,
 	}],
 	/// Convert the focused file's line endings.
 	LineEndings => [{
 		id: "line_endings",
 		label: "Convert line endings…",
+		localized: stencil_i18n::tr!("core.commands.line_endings"),
 		icon: Icon::FileCode,
 	}],
 	/// Browse the focused file's folder from its location's crumbs, as a
@@ -1538,24 +1806,34 @@ define_commands! {
 	BrowseFolder => [{
 		id: "browse_folder",
 		label: "Browse folder…",
+		localized: stencil_i18n::tr!("core.commands.browse_folder"),
 		icon: Icon::FolderOpen,
 	}],
 	/// Show the focused file in Finder (the platform's file manager).
 	RevealFile => [{
 		id: "reveal_file",
-		label: stencil_platform::in_file_manager!("Reveal file"),
+		label: if cfg!(target_os = "macos") {
+			"Reveal file in Finder"
+		} else if cfg!(windows) {
+			"Reveal file in File Explorer"
+		} else {
+			"Reveal file in File Manager"
+		},
+		localized: stencil_platform::in_file_manager_label(&stencil_i18n::tr!("core.commands.reveal_file")).into(),
 		icon: Icon::FolderGo,
 	}],
 	/// Open the focused file in its default app.
 	OpenFileOutside => [{
 		id: "open_file_outside",
 		label: "Open file in default app",
+		localized: stencil_i18n::tr!("core.commands.open_file_outside"),
 		icon: Icon::Open,
 	}],
 	/// Copy the focused file's path.
 	CopyFilePath => [{
 		id: "copy_file_path",
 		label: "Copy file path",
+		localized: stencil_i18n::tr!("core.commands.copy_file_path"),
 		icon: Icon::Copy,
 	}],
 	/// Paste the focused file block's selection, with its path and lines,
@@ -1564,6 +1842,7 @@ define_commands! {
 	SendSelectionToAgent => [{
 		id: "send_selection_to_agent",
 		label: "Send selection to agent",
+		localized: stencil_i18n::tr!("core.commands.send_selection_to_agent"),
 		icon: Icon::Send,
 	}],
 	/// Sign in to a Stencil account: the browser opens and the sign-in card
@@ -1571,12 +1850,14 @@ define_commands! {
 	SignIn => [{
 		id: "sign_in",
 		label: "Sign in to Stencil",
+		localized: stencil_i18n::tr!("core.commands.sign_in"),
 		icon: Icon::LogIn,
 	}],
 	/// Sign out of the Stencil account.
 	SignOut => [{
 		id: "sign_out",
 		label: "Sign out of Stencil",
+		localized: stencil_i18n::tr!("core.commands.sign_out"),
 		icon: Icon::LogOut,
 	}],
 	/// Ask the build service for a newer Tern now (desktop windows that
@@ -1584,6 +1865,7 @@ define_commands! {
 	CheckForUpdates => [{
 		id: "check_for_updates",
 		label: "Check for updates",
+		localized: stencil_i18n::tr!("core.commands.check_for_updates"),
 		icon: Icon::Fetch,
 	}],
 	/// Open the release notes of every version up to this one, newest first,
@@ -1591,14 +1873,17 @@ define_commands! {
 	ReleaseNotes => [{
 		id: "release_notes",
 		label: "What's new: release notes",
+		localized: stencil_i18n::tr!("core.commands.release_notes"),
 		icon: Icon::History,
 		keywords: &["changelog", "updates", "version", "news"],
+		localized_keywords: "core.command_keywords.release_notes",
 	}],
 	/// Open the macOS permissions guide: what Tern, and so the programs it
 	/// runs, may do in Privacy & Security ([`super::permissions`]).
 	MacosPermissions => [{
 		id: "macos_permissions",
 		label: "Set up macOS permissions",
+		localized: stencil_i18n::tr!("core.commands.macos_permissions"),
 		icon: Icon::Shield,
 		keywords: &[
 			"privacy",
@@ -1608,13 +1893,16 @@ define_commands! {
 			"developer tools",
 			"daemon",
 		],
+		localized_keywords: "core.command_keywords.macos_permissions",
 	}],
 	/// Open Tern's documentation site ([`DOCS_URL`]) in the browser.
 	Help => [{
 		id: "help",
 		label: "Help & documentation",
+		localized: stencil_i18n::tr!("core.commands.help"),
 		icon: Icon::Help,
 		keywords: &["docs", "manual", "guide"],
+		localized_keywords: "core.command_keywords.help",
 	}],
 	/// Profile Tern while the user shows what is slow, then send the
 	/// profile to the Tern team (save it, in a development build); while
@@ -1622,22 +1910,27 @@ define_commands! {
 	ReportPerformance => [{
 		id: "report_performance",
 		label: "Report performance issue",
+		localized: stencil_i18n::tr!("core.commands.report_performance"),
 		icon: Icon::Activity,
 		keywords: &["slow", "lag", "profile", "trace", "perf", "feedback"],
+		localized_keywords: "core.command_keywords.report_performance",
 	}],
 	/// Write the Tern team about a problem or a wish, optionally with a
 	/// screenshot of the window ([`super::report`]).
 	ReportIssue => [{
 		id: "report_issue",
 		label: "Report issue or feature request…",
+		localized: stencil_i18n::tr!("core.commands.report_issue"),
 		icon: Icon::Message,
 		keywords: &["bug", "feedback", "feature", "idea", "suggestion", "support"],
+		localized_keywords: "core.command_keywords.report_issue",
 	}],
 	/// Install the downloaded build and start it (offered while one is
 	/// pending).
 	RestartToUpdate => [{
 		id: "restart_to_update",
 		label: "Restart to update",
+		localized: stencil_i18n::tr!("core.commands.restart_to_update"),
 		icon: Icon::Download,
 	}],
 	/// Restart this machine's session daemon as this build's (whenever this
@@ -1645,6 +1938,7 @@ define_commands! {
 	RestartSessionDaemon => [{
 		id: "restart_session_daemon",
 		label: "Restart session daemon",
+		localized: stencil_i18n::tr!("core.commands.restart_session_daemon"),
 		icon: Icon::Server,
 	}],
 	/// Have Tern install omp, keep it up to date and put it on `PATH`
@@ -1652,66 +1946,84 @@ define_commands! {
 	InstallOmp => [{
 		id: "install_omp",
 		label: "Install omp",
+		localized: stencil_i18n::tr!("core.commands.install_omp"),
 		icon: Icon::Download,
 		keywords: &["oh-my-pi", "agent", "coding agent", "path"],
+		localized_keywords: "core.command_keywords.install_omp",
 	}],
 	/// Ask build.stencil.so for a newer omp now (while Tern manages it).
 	CheckOmpUpdates => [{
 		id: "check_omp_updates",
 		label: "Check for omp updates",
+		localized: stencil_i18n::tr!("core.commands.check_omp_updates"),
 		icon: Icon::Fetch,
 		keywords: &["oh-my-pi", "agent", "coding agent", "path"],
+		localized_keywords: "core.command_keywords.check_omp_updates",
 	}],
 	/// Stop managing omp: remove Tern's omp, its link or `Path` entry.
 	StopManagingOmp => [{
 		id: "stop_managing_omp",
 		label: "Stop managing omp",
+		localized: stencil_i18n::tr!("core.commands.stop_managing_omp"),
 		icon: Icon::X,
 		keywords: &["oh-my-pi", "agent", "coding agent", "path"],
+		localized_keywords: "core.command_keywords.stop_managing_omp",
 	}],
 	/// Have Tern install ovnfs, keep it up to date and put it on `PATH`
 	/// (`super::managed`; offered until Tern manages it).
 	InstallOvnfs => [{
 		id: "install_ovnfs",
 		label: "Install ovnfs",
+		localized: stencil_i18n::tr!("core.commands.install_ovnfs"),
 		icon: Icon::Download,
 		keywords: &["checkout", "copy-on-write", "worktree", "path"],
+		localized_keywords: "core.command_keywords.install_ovnfs",
 	}],
 	/// Ask build.stencil.so for a newer ovnfs now (while Tern manages it).
 	CheckOvnfsUpdates => [{
 		id: "check_ovnfs_updates",
 		label: "Check for ovnfs updates",
+		localized: stencil_i18n::tr!("core.commands.check_ovnfs_updates"),
 		icon: Icon::Fetch,
 		keywords: &["checkout", "copy-on-write", "worktree", "path"],
+		localized_keywords: "core.command_keywords.check_ovnfs_updates",
 	}],
 	/// Stop managing ovnfs: remove Tern's ovnfs, its link or `Path` entry.
 	StopManagingOvnfs => [{
 		id: "stop_managing_ovnfs",
 		label: "Stop managing ovnfs",
+		localized: stencil_i18n::tr!("core.commands.stop_managing_ovnfs"),
 		icon: Icon::X,
 		keywords: &["checkout", "copy-on-write", "worktree", "path"],
+		localized_keywords: "core.command_keywords.stop_managing_ovnfs",
 	}],
 	/// Have Tern install ABKit, keep it up to date and link it at
 	/// `~/.o2/lib/abkit` (`super::managed`; offered until Tern manages it).
 	InstallAbkit => [{
 		id: "install_abkit",
 		label: "Install ABKit",
+		localized: stencil_i18n::tr!("core.commands.install_abkit"),
 		icon: Icon::Download,
 		keywords: &["webkit", "web engine", "browser", "web view"],
+		localized_keywords: "core.command_keywords.install_abkit",
 	}],
 	/// Ask build.stencil.so for a newer ABKit now (while Tern manages it).
 	CheckAbkitUpdates => [{
 		id: "check_abkit_updates",
 		label: "Check for ABKit updates",
+		localized: stencil_i18n::tr!("core.commands.check_abkit_updates"),
 		icon: Icon::Fetch,
 		keywords: &["webkit", "web engine", "browser", "web view"],
+		localized_keywords: "core.command_keywords.check_abkit_updates",
 	}],
 	/// Stop managing ABKit: remove Tern's link and its versions nothing runs.
 	StopManagingAbkit => [{
 		id: "stop_managing_abkit",
 		label: "Stop managing ABKit",
+		localized: stencil_i18n::tr!("core.commands.stop_managing_abkit"),
 		icon: Icon::X,
 		keywords: &["webkit", "web engine", "browser", "web view"],
+		localized_keywords: "core.command_keywords.stop_managing_abkit",
 	}],
 }
 
@@ -1719,14 +2031,14 @@ impl Command {
 	/// Its label where it shows in `app` (palette, tab menu): Move tab
 	/// left and right read up and down where the tabs run down a column
 	/// (vertical tabs, rail's column).
-	pub fn label_in(self, app: &Tern) -> &'static str {
+	pub fn label_in(self, app: &Tern) -> Cow<'static, str> {
 		let column = || vtabs::vertical(app) || super::shell::layout(app) == Some(Layout::Rail);
 		match self {
-			Self::MoveTabLeft if column() => "Move tab up",
-			Self::MoveTabRight if column() => "Move tab down",
-			Self::RecordPane if super::record::focused_recording(app) => "Stop recording",
+			Self::MoveTabLeft if column() => stencil_i18n::tr!("core.commands.move_tab_up"),
+			Self::MoveTabRight if column() => stencil_i18n::tr!("core.commands.move_tab_down"),
+			Self::RecordPane if super::record::focused_recording(app) => stencil_i18n::tr!("core.commands.stop_recording"),
 			#[cfg(desktop)]
-			Self::ReportPerformance if super::report::profiling(app) => "Finish profiling",
+			Self::ReportPerformance if super::report::profiling(app) => stencil_i18n::tr!("core.commands.finish_profiling"),
 			_ => self.label(),
 		}
 	}
@@ -1753,7 +2065,7 @@ impl Command {
 
 	/// The keycaps of the chord shown for it (the keymap's first, else
 	/// [`Command::native`]), empty when no key runs it.
-	pub fn keys(self) -> Vec<&'static str> {
+	pub fn keys(self) -> Vec<Cow<'static, str>> {
 		let caps = keymap::shown_caps(&keymap::Action::Run(self));
 		match self.native() {
 			Some(chord) if caps.is_empty() => keymap::caps(&[chord]),
@@ -1787,7 +2099,7 @@ impl Command {
 	pub fn title(self) -> String {
 		let keys = self.shortcut();
 		if keys.is_empty() {
-			self.label().to_owned()
+			self.label().into_owned()
 		} else {
 			format!("{}  {keys}", self.label())
 		}
@@ -2465,7 +2777,7 @@ impl Command {
 			Self::ReloadConfig => {
 				s.reload_settings();
 				super::keys::apply(app);
-				stencil_kit::toast(&mut app.ui, "Reloaded settings", "settings.json");
+				stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("core.command_feedback.reloaded_settings"), "settings.json");
 			},
 			Self::ReloadPlugins => {
 				s.reload_plugins();
@@ -2529,8 +2841,15 @@ impl Command {
 			},
 			Self::TidyTabTitle => {
 				if let Some((name, before)) = s.tidy_tab_title() {
-					let sub = format!("was “{before}” · rename to undo");
-					stencil_kit::toast(&mut app.ui, &format!("Tab is now “{name}”"), &sub);
+					let sub = stencil_i18n::tr!(
+						"core.command_feedback.was_before_rename_to_undo",
+						before = &before,
+					);
+					let title = stencil_i18n::tr!(
+						"core.command_feedback.tab_is_now_name",
+						name = &name,
+					);
+					stencil_kit::toast(&mut app.ui, &title, &sub);
 				}
 			},
 			Self::CopySessionLink => {
@@ -2555,6 +2874,10 @@ impl Command {
 			},
 			Self::InterfaceStyle => {
 				picker::open_style(app);
+				return;
+			},
+			Self::ChangeLanguage => {
+				picker::open_language(app);
 				return;
 			},
 			Self::GotoDirectory => {
@@ -2893,8 +3216,8 @@ fn screenshot(app: &mut Tern) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Info,
-		"Screenshots need the Tern app",
-		"A browser tab cannot read its window back",
+		&stencil_i18n::tr!("core.command_feedback.screenshots_need_the_tern_app"),
+		&stencil_i18n::tr!("core.command_feedback.a_browser_tab_cannot_read_its_window_back"),
 	);
 }
 
@@ -2976,7 +3299,7 @@ pub(crate) fn open_output(app: &mut Tern, pane: u64, text: String) {
 		Err(error) => stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Error,
-			"Could not write the command's output",
+			&stencil_i18n::tr!("core.command_feedback.could_not_write_the_command_s_output"),
 			&error.to_string(),
 		),
 	}
@@ -2988,8 +3311,8 @@ pub(crate) fn open_output(app: &mut Tern, _pane: u64, _text: String) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Info,
-		"The whole output needs the Tern app",
-		"A browser tab has no editor to open it in",
+		&stencil_i18n::tr!("core.command_feedback.the_whole_output_needs_the_tern_app"),
+		&stencil_i18n::tr!("core.command_feedback.a_browser_tab_has_no_editor_to_open_it"),
 	);
 }
 
@@ -3010,7 +3333,7 @@ fn open_scrollback(app: &mut Tern) {
 		Err(error) => stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Error,
-			"Could not write the scrollback",
+			&stencil_i18n::tr!("core.command_feedback.could_not_write_the_scrollback"),
 			&error.to_string(),
 		),
 	}
@@ -3022,8 +3345,8 @@ fn open_scrollback(app: &mut Tern) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Info,
-		"Open scrollback needs the Tern app",
-		"A browser tab has no editor to open it in",
+		&stencil_i18n::tr!("core.command_feedback.open_scrollback_needs_the_tern_app"),
+		&stencil_i18n::tr!("core.command_feedback.a_browser_tab_has_no_editor_to_open_it"),
 	);
 }
 
@@ -3055,8 +3378,8 @@ fn open_logs(app: &mut Tern) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
-			"Tern keeps no logs here",
-			"There is no home folder to keep them in",
+			&stencil_i18n::tr!("core.command_feedback.tern_keeps_no_logs_here"),
+			&stencil_i18n::tr!("core.command_feedback.there_is_no_home_folder_to_keep_them_in"),
 		);
 		return;
 	};
@@ -3088,7 +3411,7 @@ fn open_logs(app: &mut Tern) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Error,
-				"Could not write the app state",
+				&stencil_i18n::tr!("core.command_feedback.could_not_write_the_app_state"),
 				&error.to_string(),
 			);
 		},
@@ -3101,8 +3424,8 @@ fn open_logs(app: &mut Tern) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Info,
-		"The log is in the browser's console",
-		"localStorage.STENCIL_LOG sets what it shows",
+		&stencil_i18n::tr!("core.command_feedback.the_log_is_in_the_browser_s_console"),
+		&stencil_i18n::tr!("core.command_feedback.localstorage_stencil_log_sets_what_it_shows"),
 	);
 }
 
@@ -3116,8 +3439,8 @@ fn open_app_data(app: &mut Tern) {
 		None => stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
-			"Tern keeps no app data here",
-			"There is no home folder to keep it in",
+			&stencil_i18n::tr!("core.command_feedback.tern_keeps_no_app_data_here"),
+			&stencil_i18n::tr!("core.command_feedback.there_is_no_home_folder_to_keep_it_in"),
 		),
 	}
 }
@@ -3128,8 +3451,8 @@ fn open_app_data(app: &mut Tern) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Info,
-		"App data needs the Tern app",
-		"A browser tab keeps no files",
+		&stencil_i18n::tr!("core.command_feedback.app_data_needs_the_tern_app"),
+		&stencil_i18n::tr!("core.command_feedback.a_browser_tab_keeps_no_files"),
 	);
 }
 

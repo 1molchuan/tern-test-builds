@@ -136,7 +136,7 @@ impl Shared {
 		let code = error.code();
 		if REMOVALS.iter().any(|(removal, _)| *removal == code) {
 			self.lose();
-			return Error::Gpu(format!("{what}: the Direct3D 11 device is lost ({error})"));
+			return Error::Gpu(stencil_i18n::tr!("error.the_direct3d_11_device_is_lost", what = what.to_string(), error = error.to_string()));
 		}
 		if code == E_OUTOFMEMORY {
 			Error::OutOfMemory(format!("{what}: {error}"))
@@ -153,7 +153,7 @@ impl Shared {
 		made: Option<T>,
 	) -> Result<T, Error> {
 		result.map_err(|error| self.error(what, &error))?;
-		made.ok_or_else(|| Error::Gpu(format!("{what}: the driver returned nothing")))
+		made.ok_or_else(|| Error::Gpu(stencil_i18n::tr!("error.the_driver_returned_nothing", what = what.to_string())))
 	}
 
 	/// Raises `what` failing with `error`, where no caller takes an error
@@ -173,7 +173,7 @@ impl Shared {
 	/// An error once the device is lost: every call returns at once.
 	pub(super) fn live(&self) -> Result<(), Error> {
 		if self.gone() {
-			return Err(Error::Gpu("the Direct3D 11 device is lost".to_owned()));
+			return Err(Error::Gpu(stencil_i18n::tr!("error.the_direct3d_11_device_is_lost_3").into_owned()));
 		}
 		Ok(())
 	}
@@ -198,7 +198,7 @@ impl Shared {
 		tracing::error!(%reason, "Direct3D 11 device lost");
 		self
 			.faults
-			.raise(Error::Gpu(format!("the Direct3D 11 device is lost: {reason}")));
+			.raise(Error::Gpu(stencil_i18n::tr!("error.the_direct3d_11_device_is_lost_2", reason = reason.to_string())));
 		*self.reason.lock() = Some(reason);
 	}
 
@@ -393,10 +393,7 @@ impl backend::Device<Direct3D11> for Device {
 		let row = u64::from(width) * u64::from(texture.0.texel);
 		let needed = u64::from(height.saturating_sub(1)) * u64::from(to.stride) + row;
 		if (texels.len() as u64) < needed || u64::from(to.stride) < row {
-			return Err(Error::Gpu(format!(
-				"texture write: {} bytes for {width}x{height} texels",
-				texels.len()
-			)));
+			return Err(Error::Gpu(stencil_i18n::tr!("error.texture_write_bytes_for_x_texels", detail = texels.len().to_string(), width = width.to_string(), height = height.to_string())));
 		}
 		let region = D3D11_BOX {
 			left:   to.at[0],
@@ -430,7 +427,7 @@ impl backend::Device<Direct3D11> for Device {
 			.checked_add(bytes.len() as u64)
 			.filter(|&end| end <= buffer.0.size)
 		else {
-			return Err(Error::Gpu("buffer write past the buffer".to_owned()));
+			return Err(Error::Gpu(stencil_i18n::tr!("error.buffer_write_past_the_buffer").into_owned()));
 		};
 		if bytes.is_empty() {
 			return Ok(());

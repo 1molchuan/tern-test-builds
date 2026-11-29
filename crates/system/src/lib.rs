@@ -60,6 +60,7 @@ use std::any::Any;
 #[cfg(native)]
 pub mod commands;
 mod extension;
+mod i18n;
 mod system;
 
 pub use extension::Integration;

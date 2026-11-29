@@ -19,6 +19,7 @@
 //! selected cells, exactly as DB4S's `modifyFormat`; it reflects the
 //! current cell's format.
 
+use stencil_i18n::tr;
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 
 use stencil_color::{Rgba, Rgba8};
@@ -561,7 +562,7 @@ impl Toolbar {
 	/// Mounts it (hidden) into `parent` for block `id`.
 	pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Self {
 		let r = ui!(ui, parent =>
-			<div class="sq-fmt" role="toolbar" aria-label="Format" hidden="">
+			<div class="sq-fmt" role="toolbar" aria-label={tr!("sqlite.browse_formats.format")} hidden="">
 				<span ref=font class="sq-fmt-font"/>
 				<span ref=size class="sq-fmt-size"/>
 				<span class="sq-div"/>
@@ -585,19 +586,19 @@ impl Toolbar {
 					on:click={move |app: &mut Tern, _| change(app, id, &Change::Align(Align::Justify))}><i:align-justify/></button>
 				<span class="sq-div"/>
 				<button ref=edit class="btn sm quiet"
-					on:click={move |app: &mut Tern, _| super::columns::run(app, id, Chord::EditCondFormats)}>"Conditional formats…"</button>
+					on:click={move |app: &mut Tern, _| super::columns::run(app, id, Chord::EditCondFormats)}>{tr!("sqlite.browse_formats.conditional_formats")}</button>
 				<button ref=clear class="icon-btn sq-hb"
 					on:click={move |app: &mut Tern, _| super::columns::run(app, id, Chord::ClearFormat)}><i:eraser/></button>
 				<span class="sq-sp"/>
-				<button class="icon-btn sq-hb" aria-label="Hide format toolbar"
+				<button class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_formats.hide_format_toolbar")}
 					on:click={move |app: &mut Tern, _| super::columns::run(app, id, Chord::FormatToolbar)}><i:x/></button>
 			</div>
 		);
 		stencil_kit::Toolbar::attach(ui, r.root);
 		let font = Combo::<Tern>::default()
 			.sm(true)
-			.label("Font")
-			.placeholder("Grid font")
+			.label(tr!("sqlite.browse_formats.font"))
+			.placeholder(tr!("sqlite.browse_formats.grid_font"))
 			.suggestions(FONTS.map(String::from).to_vec())
 			.on_change(move |app: &mut Tern, v: &str| {
 				if !v.trim().is_empty() {
@@ -607,7 +608,7 @@ impl Toolbar {
 			.mount(ui, r.font);
 		let size = NumberField::<Tern>::default()
 			.sm(true)
-			.label("Font size")
+			.label(tr!("sqlite.browse_formats.font_size"))
 			.range(NumberRange { min: 1, max: 96, step: 1 })
 			.unit("pt")
 			.on_change(move |app: &mut Tern, &v: &i64| {
@@ -616,7 +617,7 @@ impl Toolbar {
 			})
 			.mount(ui, r.size);
 		let fg = ColorWell::<Tern>::default()
-			.label("Text color")
+			.label(tr!("sqlite.browse_formats.text_color"))
 			.on_change(move |app: &mut Tern, c: &Option<String>| {
 				if let Some(c) = c.clone() {
 					change(app, id, &Change::Fg(c));
@@ -624,7 +625,7 @@ impl Toolbar {
 			})
 			.mount(ui, r.fg);
 		let bg = ColorWell::<Tern>::default()
-			.label("Background color")
+			.label(tr!("sqlite.browse_formats.background_color"))
 			.on_change(move |app: &mut Tern, c: &Option<String>| {
 				if let Some(c) = c.clone() {
 					change(app, id, &Change::Bg(c));
@@ -830,7 +831,7 @@ pub fn change(app: &mut Tern, id: u64, change: &Change) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
-			"Select cells or columns first",
+			&tr!("sqlite.browse_formats.select_cells_or_columns_first"),
 			"",
 		);
 		return;
@@ -877,7 +878,7 @@ fn clear_selection(app: &mut Tern, id: u64) {
 	app.session
 		.update_sqlite_project(id, |p| clear(p.settings_mut(&table), &full, &cells));
 	super::requery(app, id);
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, "Cleared formats", "");
+	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, &tr!("sqlite.browse_formats.cleared_formats"), "");
 }
 
 /// Reflects the current cell in the toolbar of block `id`'s view, when

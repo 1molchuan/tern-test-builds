@@ -1,0 +1,32 @@
+[name]
+required = "Назив је обавезан"
+separator = "Називи не могу да садрже „/“"
+nul = "Називи не могу да садрже знак NUL"
+dots = "„.“ и „..“ нису важећи називи"
+copy = "копија"
+
+[operation]
+move = "Није могуће преместити „{path}“"
+move_into_itself = "Није могуће преместити „{name}“ у саму себе"
+copy = "Није могуће копирати „{path}“"
+copy_into_itself = "Није могуће копирати „{name}“ у саму себе"
+not_in_trash = "„{name}“ више није у отпаду"
+special_file = "Није могуће копирати специјалну датотеку"
+already_exists = "„{name}“ већ постоји"
+no_longer_exists = "„{name}“ више не постоји"
+
+[listing]
+permission_denied = "Нема дозволе"
+not_found = "Датотека или фасцикла не постоји"
+not_a_folder = "Није фасцикла"
+loop = "Понављање"
+
+[protocol]
+malformed = "порука о датотекама из новије верзије протокола"
+newer = "не прати се"
+
+[status]
+untracked = "непраћено"
+staged = "припремљено за упис"
+modified = "измењено"
+conflicted = "у сукобу"

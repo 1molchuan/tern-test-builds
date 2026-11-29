@@ -74,6 +74,15 @@ impl MachineSize {
 			Self::Large => "8 vCPU · 16 GB",
 		}
 	}
+
+	/// The display label in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Small => stencil_i18n::tr!("core.settings_machine_size.2_vcpu_4_gb"),
+			Self::Default => stencil_i18n::tr!("core.settings_machine_size.4_vcpu_8_gb"),
+			Self::Large => stencil_i18n::tr!("core.settings_machine_size.8_vcpu_16_gb"),
+		}
+	}
 }
 
 impl<'de> Deserialize<'de> for MachineSize {
@@ -116,6 +125,14 @@ impl Provider {
 		match self {
 			Self::Stencil => "Stencil Cloud",
 			Self::SelfHosted => "Self-hosted",
+		}
+	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Stencil => stencil_i18n::tr!("core.settings_provider_label.stencil_cloud"),
+			Self::SelfHosted => stencil_i18n::tr!("core.settings_provider_label.self_hosted"),
 		}
 	}
 }

@@ -1,0 +1,16 @@
+[fence]
+reset_view = "ভিউ রিসেট করুন"
+reset_view_hint = "ভিউ রিসেট  ডাবল-ক্লিক"
+model = "3D মডেল"
+points = "{count, plural, one {# পয়েন্ট} other {# পয়েন্ট}}"
+lines = "{count, plural, one {# লাইন} other {# লাইন}}"
+triangles = "{count, plural, one {# ত্রিভুজ} other {# ত্রিভুজ}}"
+
+[navigation]
+examine = "পর্যবেক্ষণ"
+walk = "হাঁটা"
+fly = "ওড়া"
+none = "কোনোটিই না"
+
+[texture]
+unrecognized_image = "এটি একটি ছবি হিসেবে পড়া যায় না"

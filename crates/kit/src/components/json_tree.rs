@@ -338,11 +338,11 @@ impl Line {
 				let v = span(ui, row, "dt-json-val", &text);
 				ui.add_class(v, kind);
 				span(ui, row, "dt-fill", "");
-				for (act, label) in [("value", "Copy value"), ("path", "Copy path")] {
+				for (act, label) in [("value", stencil_i18n::tr!("json_tree.copy_value")), ("path", stencil_i18n::tr!("json_tree.copy_path"))] {
 					let b = ui.create(Tag::Button);
 					ui.add_class(b, "dt-json-act");
 					ui.set_attr(b, "data-act", act);
-					ui.set_attr(b, "title", label);
+					ui.set_attr(b, "title", label.clone());
 					ui.set_attr(b, "aria-label", label);
 					ui.append_text(b, if act == "value" { "{}" } else { "$" });
 					ui.append(row, b);
@@ -355,7 +355,7 @@ impl Line {
 				ui.add_class(b, "dt-json-more");
 				ui.add_class(b, "dt-link");
 				ui.set_attr(b, "data-act", "more");
-				ui.append_text(b, &format!("Show {} more ({left} left)", left.min(PAGE)));
+				ui.append_text(b, &stencil_i18n::tr!("json_tree.show_more", count = left.min(PAGE), left = left));
 				ui.append(row, b);
 			},
 		}
@@ -412,7 +412,7 @@ fn preview(v: &Json) -> (String, &'static str) {
 			}
 			(format!("\"{text}\""), "str")
 		},
-		Json::Array(items) => (format!("Array({})", items.len()), "obj"),
+		Json::Array(items) => (stencil_i18n::tr!("json_tree.array", count = items.len()), "obj"),
 		Json::Object(map) => {
 			let keys: Vec<&str> = map.keys().take(4).map(String::as_str).collect();
 			let more = if map.len() > 4 { ", …" } else { "" };

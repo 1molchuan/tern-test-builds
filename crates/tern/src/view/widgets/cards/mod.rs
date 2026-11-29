@@ -41,6 +41,7 @@ mod status;
 mod usage;
 mod version;
 
+use stencil_i18n::tr;
 use stencil_kit::{
 	Popover, PopoverAnchor, PopoverDismiss, PopoverHandle,
 	motion::{self, Frame, frames, timing, translate},
@@ -633,7 +634,7 @@ fn card_row(ui: &mut Ui<Tern>, sec: NodeId, owner: (&str, &str), row: &CardRow, 
 		.root;
 		if !acts {
 			ui.set_attr(b, "disabled", true);
-			ui.set_attr(b, "title", "Update Tern on this widget's host to use its buttons");
+			ui.set_attr(b, "title", tr!("widgets.cards.update_tern_on_this_widget_s_host_to_use_its_buttons"));
 			continue;
 		}
 		let (plugin, widget, row, act) =

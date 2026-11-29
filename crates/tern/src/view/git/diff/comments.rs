@@ -14,6 +14,7 @@
 //! ([`crate::reviews`]): every review of the same shows them, after
 //! restarts too.
 
+use stencil_i18n::tr;
 use std::path::Path;
 
 use stencil_git::{model::Scope, repo::OpenMode};
@@ -152,8 +153,8 @@ fn open(app: &mut Tern, id: u64, target: Target, editing: Option<(u64, String)>)
 	};
 	let lines = Comment::lines_label(target.start, target.end);
 	let (title, action) = match editing {
-		Some(_) => (format!("Edit comment · {lines}"), "Save"),
-		None => (format!("Comment · {lines}"), "Comment"),
+		Some(_) => (tr!("git.diff_comments.edit_comment_lines", lines = &lines), tr!("git.diff_comments.save")),
+		None => (tr!("git.diff_comments.comment_lines", lines = &lines), tr!("git.diff_comments.comment")),
 	};
 	let file = fmt::split_path(&owner.0).1.to_owned();
 	let ui = &mut app.ui;
@@ -166,11 +167,11 @@ fn open(app: &mut Tern, id: u64, target: Target, editing: Option<(u64, String)>)
 			</div>
 			<div ref=field class="kd-cfield"/>
 			<div class="kd-cr">
-				<span class="kd-ck">{format!("{} to {}", keymap::chord_label("cmd+enter"), action.to_lowercase())}</span>
+				<span class="kd-ck">{tr!("git.diff_comments.value_to_value2", value = keymap::chord_label("cmd+enter"), value2 = action.to_lowercase())}</span>
 				<span class="grow"/>
-				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| cancel(app, id)}>"Cancel"</button>
-				<button class="btn sm quiet kd-ask" title="Send the lines and what you wrote to an agent in this repository"
-					on:click={move |app: &mut Tern, _| ask(app, id)}><i:sparkle/>"Ask agent"</button>
+				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| cancel(app, id)}>{tr!("git.diff_comments.cancel")}</button>
+				<button class="btn sm quiet kd-ask" title={tr!("git.diff_comments.send_the_lines_and_what_you")}
+					on:click={move |app: &mut Tern, _| ask(app, id)}><i:sparkle/>{tr!("git.diff_comments.ask_agent")}</button>
 				<button class="btn sm accent kd-save" on:click={move |app: &mut Tern, _| submit(app, id)}>{action}</button>
 			</div>
 		</div>
@@ -178,8 +179,8 @@ fn open(app: &mut Tern, id: u64, target: Target, editing: Option<(u64, String)>)
 	let (editing, text) = editing.map_or((None, String::new()), |(c, text)| (Some(c), text));
 	let field = TextArea::default()
 		.value(text)
-		.placeholder("Leave a comment, or ask an agent about these lines…")
-		.label("Comment")
+		.placeholder(tr!("git.diff_comments.leave_a_comment_or_ask_an"))
+		.label(tr!("git.diff_comments.comment"))
 		.min_rows(3)
 		.max_rows(12)
 		.submit_policy(SubmitPolicy::PrimaryEnter)
@@ -299,9 +300,9 @@ fn question_prompt(
 		reviews::Side::New => "new",
 	};
 	let lines = if target.start == target.end {
-		format!("{side} line {}", target.end)
+		tr!("git.diff_comments.side_line_value", side = side, value = target.end)
 	} else {
-		format!("{side} lines {}-{}", target.start, target.end)
+		tr!("git.diff_comments.side_lines_value_value3", side = side, value = target.start, value3 = target.end)
 	};
 	match snippet {
 		Some(snippet) => {

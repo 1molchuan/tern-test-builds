@@ -56,7 +56,7 @@ impl App {
 
 	/// Opens the sign-in sheet for refusal `err`: the agent's message under
 	/// the head, the auth methods its `data` carries (Kimi, Qwen) added, and
-	/// for Goose's missing provider a "Run goose configure" entry.
+	/// for Goose's missing provider, an entry to run `goose configure`.
 	pub(super) fn open_auth_for(&mut self, err: &RpcError, need: AuthNeed) {
 		let carried = ext::error_auth_methods(err.data.as_ref());
 		if !carried.is_empty() {
@@ -68,7 +68,7 @@ impl App {
 			sheet = sheet.reason(err.message.as_str());
 		}
 		if need == AuthNeed::Configure {
-			sheet = sheet.configure("Run goose configure", self.agent.goose_configure());
+			sheet = sheet.configure(stencil_i18n::tr!("app_sign_in.run_goose_configure").into_owned(), self.agent.goose_configure());
 		}
 		self.overlays.open(sheet);
 	}
@@ -128,13 +128,13 @@ impl App {
 			Ok(s) => {
 				self
 					.transcript
-					.notice(Tone::Warning, format!("{} exited ({s})", program.display()));
+					.notice(Tone::Warning, stencil_i18n::tr!("app_sign_in.program_exited", program = program.display().to_string(), status = s.to_string()));
 				self.signed_in(&mut ui);
 			},
 			Err(err) => {
 				self
 					.transcript
-					.notice(Tone::Error, format!("Couldn't run {}: {err}", program.display()));
+					.notice(Tone::Error, stencil_i18n::tr!("app_sign_in.run_failed", program = program.display().to_string(), error = err.to_string()));
 			},
 		}
 		self.screen.dirty = true;

@@ -68,7 +68,7 @@ pub fn parse(bytes: &[u8], input: Input, files: &Files) -> Result<Mesh, Error> {
 	let binary = bytes.starts_with(binary::MAGIC);
 	if !binary && bytes.starts_with(b"Kaydara FBX Binary") {
 		// A text transfer turned the header's NUL bytes into something else.
-		return Err(Error::Malformed(String::from("the binary FBX header is damaged")));
+		return Err(Error::Malformed(stencil_i18n::tr!("error.the_binary_fbx_header_is_damaged").into_owned()));
 	}
 	let (tree, truncated, skipped) = if binary {
 		let read = binary::read(bytes)?;
@@ -83,7 +83,7 @@ pub fn parse(bytes: &[u8], input: Input, files: &Files) -> Result<Mesh, Error> {
 		(tree, false, skipped)
 	};
 	if !binary && input == Input::Complete && !looks_like_fbx(&tree) {
-		return Err(Error::Malformed(String::from("not an FBX file")));
+		return Err(Error::Malformed(stencil_i18n::tr!("error.not_an_fbx_file").into_owned()));
 	}
 	let scene = Scene::new(&tree);
 	let mut mesh = Builder::new(&scene).run();

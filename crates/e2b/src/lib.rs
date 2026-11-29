@@ -20,10 +20,12 @@
 mod api;
 mod envd;
 mod error;
+mod i18n;
 
 use std::{sync::Arc, time::Duration};
 
 use serde::de::DeserializeOwned;
+use stencil_i18n::{Arg, tr};
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 pub use crate::{
@@ -170,7 +172,7 @@ pub(crate) fn response_bytes(
 	let body = response
 		.body_mut()
 		.read_to_vec()
-		.map_err(|error| Error::Unreachable(format!("could not read the answer: {error}")))?;
+		.map_err(|error| Error::Unreachable(tr!("error.read-answer", error = Arg::display(&error))))?;
 	if (200..300).contains(&status) {
 		Ok((status, body))
 	} else {
@@ -183,7 +185,7 @@ pub(crate) fn expect(status: u16, expected: u16) -> Result<()> {
 	if status == expected {
 		Ok(())
 	} else {
-		Err(Error::Malformed(format!("expected HTTP {expected}, got {status}")))
+		Err(Error::Malformed(tr!("error.expected-http", expected = expected, status = status)))
 	}
 }
 

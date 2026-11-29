@@ -1,0 +1,17 @@
+[change]
+base_len = "το σύνολο αλλαγών αναμένει {expected} byte, το κείμενο έχει {actual}"
+char_boundary = "η μετατόπιση {at} δεν είναι όριο χαρακτήρα"
+out_of_bounds = "η επεξεργασία {range} ξεπερνά το τέλος ({base_len} byte)"
+unordered = "η επεξεργασία {range} είναι εκτός σειράς ή επικαλύπτεται"
+
+[encoding]
+mixed = "Μικτό"
+restart = "όχι {assumed}: αποκωδικοποίηση ξανά ως {fallback}"
+
+[ot]
+base_len = "η αλλαγή αναμένει {actual} byte, το κείμενο είχε {expected}"
+future = "η βάση {base} είναι μπροστά από την έκδοση {version}"
+stale = "η βάση {base} είναι παλαιότερη από {oldest}"
+
+[search]
+multiline = "τα μοτίβα ταιριάζουν εντός μίας γραμμής"

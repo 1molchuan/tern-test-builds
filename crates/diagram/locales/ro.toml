@@ -1,0 +1,13 @@
+[error]
+render = "Randarea diagramei Mermaid a eșuat: {reason}"
+no_diagram = "Sursa nu conține nicio diagramă Mermaid"
+xml = "Codul SVG al diagramei nu este bine format: {reason}"
+view_box = "Codul SVG al diagramei nu are un atribut {attribute} valid"
+svg = "Codul SVG al diagramei a fost respins de {library}: {reason}"
+raster_size = "Nu se poate aloca o imagine raster de {width}x{height}"
+
+[example]
+unnamed_fixture = "Resursă de test fără nume"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "Diagrame care nu au putut fi randate: {count}"

@@ -25,6 +25,7 @@
 //! on the way elsewhere (⇧⌘], a session switch) keep their alerts and
 //! entries.
 
+use stencil_i18n::tr;
 use std::time::Duration;
 
 use stencil_effects::glyph::DocumentGlyphEffects as _;
@@ -194,11 +195,11 @@ pub fn foot_badge(app: &mut Tern, sidebar: NodeId) {
 fn build(app: &mut Tern, parent: NodeId) -> Badge {
 	let ui = &mut app.ui;
 	let r = ui!(ui, parent =>
-		<button class="icon-btn tb-row tn-ib-badge" aria-label="Inbox" aria-haspopup="dialog"
+		<button class="icon-btn tb-row tn-ib-badge" aria-label={tr!("phone.inbox.inbox")} aria-haspopup="dialog"
 			aria-expanded="false" title={Command::Inbox.title()}
 			on:click={|app: &mut Tern, _| toggle(app)} on:pointerdown={bell_hold}>
 			<i:bell/>
-			<span class="lbl">"Inbox"</span>
+			<span class="lbl">{tr!("phone.inbox.inbox")}</span>
 			<span ref=pip class="tn-ib-pip" aria-hidden="true" hidden/>
 			<Kbds keys={&Command::Inbox.keys()}/>
 		</button>
@@ -283,7 +284,7 @@ pub fn open(app: &mut Tern) {
 		.anchor(PopoverAnchor::Point(stencil_math::Vec2::ZERO))
 		.dismiss(PopoverDismiss::Light { invoker: badge })
 		.focus(PopoverFocus::Restore)
-		.role("dialog", "Needs attention")
+		.role("dialog", tr!("phone.inbox.needs_attention"))
 		.on_close(closed)
 		.open(&mut app.ui);
 	let root = popover.root;
@@ -293,23 +294,23 @@ pub fn open(app: &mut Tern) {
 	ui.on(root, EventKind::KeyDown, keydown);
 	let head = ui!(ui, root =>
 		<div class="tn-ib-head">
-			<span class="tn-ib-t">"Needs attention"</span>
+			<span class="tn-ib-t">{tr!("phone.inbox.needs_attention")}</span>
 			<span ref=count class="tn-ib-n"/>
 			<span class="tn-ib-sp"/>
-			<button ref=clear class="tn-ib-clear" title="Clear all  ⌘⌫"
-				on:click={|app: &mut Tern, _| clear_all(app)}>"Clear all"</button>
+			<button ref=clear class="tn-ib-clear" title={tr!("phone.inbox.clear_all")}
+				on:click={|app: &mut Tern, _| clear_all(app)}>{tr!("phone.inbox.clear_all_2")}</button>
 		</div>
 	);
 	let list = ui!(ui, root =>
-		<div class="tn-ib-list" role="listbox" aria-label="Needs attention" tabindex="0"/>
+		<div class="tn-ib-list" role="listbox" aria-label={tr!("phone.inbox.needs_attention")} tabindex="0"/>
 	)
 	.root;
 	ui!(ui, root =>
 		<div class="tn-ib-foot">
-			<span><Kbd key="↑"/><Kbd key="↓"/>"select"</span>
-			<span><Kbd key="↵"/>"go to pane"</span>
-			<span><Kbd key="⌫"/>"dismiss"</span>
-			<span class="grow"><Kbd key="esc"/>"close"</span>
+			<span><Kbd key="↑"/><Kbd key="↓"/>{tr!("phone.inbox.select")}</span>
+			<span><Kbd key="↵"/>{tr!("phone.inbox.go_to_pane")}</span>
+			<span><Kbd key="⌫"/>{tr!("phone.inbox.dismiss")}</span>
+			<span class="grow"><Kbd key="esc"/>{tr!("phone.inbox.close")}</span>
 		</div>
 	);
 	stencil_kit::focus::contain(ui, root);
@@ -431,8 +432,12 @@ fn settle_sight(app: &mut Tern) {
 fn sync_badges(app: &mut Tern, count: usize, grew: bool) {
 	let keys = Command::Inbox.shortcut();
 	let (title, label) = match count {
-		0 => (format!("Nothing needs you  {keys}"), String::from("Inbox")),
-		n => (format!("{n} need attention  {keys}"), format!("Inbox, {n} need attention")),
+		0 => (tr!("phone.inbox.nothing_needs_you_shortcut", keys = &keys), tr!("phone.inbox.inbox").into_owned()),
+		n => (tr!(
+			"phone.inbox.need_attention_shortcut",
+			count = n,
+			keys = &keys,
+		), tr!("phone.inbox.inbox_attention", count = n)),
 	};
 	let text = if count > 99 {
 		String::from("99+")
@@ -579,8 +584,8 @@ fn list(app: &mut Tern, groups: &[Group]) {
 			stencil_kit::Empty::default()
 				.kind(stencil_kit::EmptyKind::Presentation)
 				.icon(Icon::Check)
-				.title("Nothing needs you")
-				.body("Bells, long commands, failed exits and agents waiting on you land here.")
+				.title(tr!("phone.inbox.nothing_needs_you"))
+				.body(tr!("phone.inbox.bells_long_commands_failed_exits_and_agents_waiting"))
 				.skin(stencil_kit::EmptySkin {
 					root: "tn-ib-empty",
 					icon: "tn-ib-empty-ic",
@@ -632,7 +637,7 @@ fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 			<span class="tn-ib-lbl">{row.label.clone()}</span>
 			<span ref=det class="tn-ib-det"/>
 			<span ref=meta class="tn-ib-meta"/>
-			<button ref=x class="tn-ib-x" tabindex="-1" aria-label="Dismiss" title="Dismiss  ⌫"><i:x/></button>
+			<button ref=x class="tn-ib-x" tabindex="-1" aria-label={tr!("phone.inbox.dismiss_2")} title={tr!("phone.inbox.dismiss_3")}><i:x/></button>
 		</div>
 	);
 	ui.add_class(r.ic, tone);
@@ -644,13 +649,18 @@ fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 	}
 	ui.style(r.root).var("--i", index.min(12));
 	if row.count > 1 {
-		ui!(ui, r.meta => <span class="tn-ib-x-n" title="Times since you looked">{format!("×{}", row.count)}</span>);
+		ui!(ui, r.meta => <span class="tn-ib-x-n" title={tr!("phone.inbox.repeat_hint")}>{tr!("phone.inbox.repeated", count = row.count)}</span>);
 	}
 	if let Some(ago) = &row.ago {
 		ui!(ui, r.meta => <span>{ago.clone()}</span>);
 	}
 	ui.set_attr(r.root, "id", format!("tn-inbox-row-{}", row.seq));
-	ui.set_attr(r.root, "title", format!("{what} · {} · {detail}", row.label));
+	ui.set_attr(r.root, "title", tr!(
+		"phone.inbox.item_title",
+		what = what,
+		label = &row.label,
+		detail = &detail,
+	));
 	let (root, seq) = (r.root, row.seq);
 	ui.on(root, EventKind::PointerMove, move |app: &mut Tern, _| {
 		if let Some(i) = app.inbox.rows.iter().position(|&(n, ..)| n == root)
@@ -884,7 +894,7 @@ impl Seed {
 		let s = &mut app.session;
 		let pane = s
 			.focused()
-			.ok_or_else(|| String::from("no pane has focus"))?;
+			.ok_or_else(|| tr!("phone.inbox.no_pane_has_focus").into_owned())?;
 		let (alert, detail) = match self {
 			Self::Bell(detail) => (
 				Alert::Bell,
@@ -939,7 +949,7 @@ impl Op {
 			},
 			Self::Go => {
 				if !go(app) {
-					return Err(String::from("the inbox is closed or empty"));
+					return Err(tr!("phone.inbox.the_inbox_is_closed_or_empty").into_owned());
 				}
 			},
 			Self::Clear => clear_all(app),

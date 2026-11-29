@@ -87,10 +87,10 @@ pub(super) fn run(cli: &str, args: &[String]) -> ExitCode {
 	if !agent.available {
 		// An adapter's CLI is there; its runner isn't.
 		if matches!(agent.launch, Launch::Npm { .. }) && agent.cli_path.is_some() {
-			stencil_trace::errln!(
-				"tern: Node.js or Bun is needed to open {} in Tern's chat; running its own interface",
-				agent.name
-			);
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"cli.acp_typed.tern_node_js_or_bun_is_needed",
+				value_1 = stencil_i18n::Arg::display(&agent.name),
+			));
 		}
 		return passthrough();
 	}

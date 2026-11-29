@@ -1,0 +1,16 @@
+[fence]
+reset_view = "重置檢視"
+reset_view_hint = "重置檢視  按兩下"
+model = "3D 模型"
+points = "{count, plural, other {# 個點}}"
+lines = "{count, plural, other {# 條線}}"
+triangles = "{count, plural, other {# 個三角形}}"
+
+[navigation]
+examine = "環繞觀察"
+walk = "步行"
+fly = "飛行"
+none = "無"
+
+[texture]
+unrecognized_image = "不是受支援的影象"

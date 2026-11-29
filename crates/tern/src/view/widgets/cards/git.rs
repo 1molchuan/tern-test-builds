@@ -27,6 +27,7 @@
 //! result wakes the window ([`super::super::feeds::Feeds::wake`]) and the
 //! next [`Card::read`] takes it.
 
+use stencil_i18n::tr;
 use std::{fmt::Write as _, path::PathBuf};
 
 use jiff::Timestamp;
@@ -322,14 +323,14 @@ fn view(
 			0 => o
 				.what
 				.clone()
-				.unwrap_or_else(|| String::from("No conflicts left")),
-			1 => String::from("1 conflict to resolve"),
-			n => format!("{n} conflicts to resolve"),
+				.unwrap_or_else(|| tr!("widgets.cards_git.no_conflicts_left").into_owned()),
+			1 => tr!("widgets.cards_git.label_1_conflict_to_resolve").into_owned(),
+			n => tr!("widgets.cards_git.conflicts_to_resolve", n = stencil_i18n::Arg::display(&n)),
 		};
 		let hint = if s.conflicted > 0 {
-			format!("then git {} --continue", o.kind)
+			tr!("widgets.cards_git.then_git_continue", value = stencil_i18n::Arg::display(&o.kind))
 		} else {
-			format!("git {} --continue", o.kind)
+			tr!("widgets.cards_git.git_continue", value = stencil_i18n::Arg::display(&o.kind))
 		};
 		(title, detail, hint)
 	});
@@ -347,9 +348,13 @@ fn view(
 					sha:     short(&c.id),
 					subject: c.subject.clone(),
 					by:      if ago == "now" {
-						format!("{} · just now", c.author)
+						tr!("widgets.cards_git.just_now", value = stencil_i18n::Arg::display(&c.author))
 					} else {
-						format!("{} · {ago} ago", c.author)
+						tr!(
+							"widgets.cards_git.ago",
+							value = stencil_i18n::Arg::display(&c.author),
+							ago = stencil_i18n::Arg::display(&ago),
+						)
 					},
 					title:   format!("{}\n{} · {when}", c.id, c.author),
 					age:     ago,
@@ -375,8 +380,8 @@ fn view(
 		fetched: details
 			.and_then(|d| d.fetched)
 			.map(|at| match ago(cx.now, at).as_str() {
-				"now" => String::from("Fetched just now"),
-				ago => format!("Fetched {ago} ago"),
+				"now" => tr!("widgets.cards_git.fetched_just_now").into_owned(),
+				ago => tr!("widgets.cards_git.fetched_ago", ago = stencil_i18n::Arg::display(&ago)),
 			}),
 	}
 }
@@ -397,12 +402,21 @@ fn ago(now: Timestamp, at: Timestamp) -> String {
 	let s = now.as_second().saturating_sub(at.as_second()).max(0);
 	match s {
 		0..60 => String::from("now"),
-		60..3_600 => format!("{}m", s / 60),
-		3_600..86_400 => format!("{}h", s / 3_600),
-		86_400..1_209_600 => format!("{}d", s / 86_400),
-		1_209_600..2_419_200 => format!("{}w", s / 604_800),
-		2_419_200..31_536_000 => format!("{}mo", (s / 2_629_800).max(1)),
-		_ => format!("{}y", s / 31_536_000),
+		60..3_600 => tr!("widgets.cards_git.m", value = stencil_i18n::Arg::display(&(s / 60))),
+		3_600..86_400 => tr!("widgets.cards_git.h", value = stencil_i18n::Arg::display(&(s / 3_600))),
+		86_400..1_209_600 => tr!(
+			"widgets.cards_git.d",
+			value = stencil_i18n::Arg::display(&(s / 86_400)),
+		),
+		1_209_600..2_419_200 => tr!(
+			"widgets.cards_git.w",
+			value = stencil_i18n::Arg::display(&(s / 604_800)),
+		),
+		2_419_200..31_536_000 => tr!(
+			"widgets.cards_git.mo",
+			value = stencil_i18n::Arg::display(&((s / 2_629_800).max(1))),
+		),
+		_ => tr!("widgets.cards_git.y", value = stencil_i18n::Arg::display(&(s / 31_536_000))),
 	}
 }
 
@@ -423,7 +437,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
 				</span>
 			</div>
 			<div class="wgc-tools">
-				<button ref=copy class="wgc-act" title="Copy branch name" aria-label="Copy branch name">
+				<button ref=copy class="wgc-act" title={tr!("widgets.cards_git.copy_branch_name")} aria-label={tr!("widgets.cards_git.copy_branch_name")}>
 					<span ref=copied class="wgc-git-glyph"><i:copy/></span>
 				</button>
 			</div>
@@ -445,14 +459,14 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
 	);
 	let c = ui!(ui, body =>
 		<div class="wgc-sec wgc-git-changes">
-			<div class="wgc-sh"><span>"Changes"</span><span ref=total class="wgc-git-total"/></div>
+			<div class="wgc-sh"><span>{tr!("widgets.cards_git.changes")}</span><span ref=total class="wgc-git-total"/></div>
 			<div ref=split class="wgc-git-split">
 				<div ref=bar class="wgc-git-bar"/>
 				<div ref=legend class="wgc-git-legend"/>
 			</div>
 			<div ref=clean class="wgc-git-clean">
 				<span class="wgc-git-clean-ico" aria-hidden="true"><i:check/></span>
-				<span>"Nothing to commit"</span>
+				<span>{tr!("widgets.cards_git.nothing_to_commit")}</span>
 			</div>
 		</div>
 	);
@@ -473,14 +487,14 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
 	});
 	let l = ui!(ui, body =>
 		<div class="wgc-sec wgc-git-log">
-			<div class="wgc-sh"><span>"Recent commits"</span></div>
+			<div class="wgc-sh"><span>{tr!("widgets.cards_git.recent_commits")}</span></div>
 			<div ref=list class="wgc-git-list"/>
 		</div>
 	);
 	let f = ui!(ui, body =>
 		<div class="wgc-foot">
 			<span ref=hint class="wgc-hint"/>
-			<button ref=open class="wgc-btn"><i:open/><span>"Open in git"</span></button>
+			<button ref=open class="wgc-btn"><i:open/><span>{tr!("widgets.cards_git.open_in_git")}</span></button>
 		</div>
 	);
 	let command = crate::view::commands::Command::NewGitBlock;
@@ -559,9 +573,9 @@ fn paint(ui: &mut Ui<Tern>, n: &Nodes, v: &View, was: Option<&View>) {
 	ui.set_attr(n.split, "hidden", total == 0);
 	ui.set_attr(n.clean, "hidden", total != 0);
 	ui.set_text(n.total, &match total {
-		0 => String::from("Clean"),
-		1 => String::from("1 path"),
-		t => format!("{t} paths"),
+		0 => String::from(tr!("widgets.cards_git.clean")),
+		1 => tr!("widgets.cards_git.label_1_path").into_owned(),
+		t => tr!("widgets.cards_git.paths", t = stencil_i18n::Arg::display(&t)),
 	});
 	// Each segment spans the bar and shows only [--a, --b] (clip), so shares
 	// move without relayout.
@@ -587,8 +601,8 @@ fn paint(ui: &mut Ui<Tern>, n: &Nodes, v: &View, was: Option<&View>) {
 	// The footer.
 	let stashes = match v.stashes {
 		0 => None,
-		1 => Some(String::from("1 stash")),
-		s => Some(format!("{s} stashes")),
+		1 => Some(tr!("widgets.cards_git.label_1_stash").into_owned()),
+		s => Some(tr!("widgets.cards_git.stashes", s = stencil_i18n::Arg::display(&s))),
 	};
 	let hint: Vec<&str> = stashes
 		.as_deref()
@@ -606,7 +620,7 @@ fn sync_line(ui: &mut Ui<Tern>, host: NodeId, v: &View) {
 		ui!(ui, host =>
 			<span class="wgc-git-state quiet">
 				<span class="wgc-git-state-ico" aria-hidden="true"><i:push/></span>
-				<span>"Not published · no upstream branch"</span>
+				<span>{tr!("widgets.cards_git.not_published_no_upstream_branch")}</span>
 			</span>
 		);
 		return;
@@ -615,12 +629,12 @@ fn sync_line(ui: &mut Ui<Tern>, host: NodeId, v: &View) {
 		ui!(ui, host =>
 			<span class="wgc-git-state ok">
 				<span class="wgc-git-state-ico" aria-hidden="true"><i:check/></span>
-				<span>"Up to date with its upstream"</span>
+				<span>{tr!("widgets.cards_git.up_to_date_with_its_upstream")}</span>
 			</span>
 		);
 		return;
 	}
-	for (n, what, push) in [(v.ahead, "to push", true), (v.behind, "to pull", false)] {
+	for (n, what, push) in [(v.ahead, tr!("widgets.cards_git.to_push"), true), (v.behind, tr!("widgets.cards_git.to_pull"), false)] {
 		if n == 0 {
 			continue;
 		}
@@ -642,7 +656,7 @@ fn sync_line(ui: &mut Ui<Tern>, host: NodeId, v: &View) {
 fn commits(ui: &mut Ui<Tern>, list: NodeId, v: &View) {
 	ui.clear_children(list);
 	if !v.here {
-		ui!(ui, list => <div class="wgc-git-none">"History reads on the machine it is on"</div>);
+		ui!(ui, list => <div class="wgc-git-none">{tr!("widgets.cards_git.history_reads_on_the_machine_it_is_on")}</div>);
 		return;
 	}
 	if v.loading && v.commits.is_empty() {
@@ -652,7 +666,7 @@ fn commits(ui: &mut Ui<Tern>, list: NodeId, v: &View) {
 		return;
 	}
 	if v.commits.is_empty() {
-		ui!(ui, list => <div class="wgc-git-none">"No commits yet"</div>);
+		ui!(ui, list => <div class="wgc-git-none">{tr!("widgets.cards_git.no_commits_yet")}</div>);
 		return;
 	}
 	for (i, c) in v.commits.iter().enumerate() {

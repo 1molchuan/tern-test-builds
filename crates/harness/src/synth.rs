@@ -146,11 +146,11 @@ impl Touches {
 	pub fn run(&mut self, id: u32, action: TouchAction) -> Result<Script, String> {
 		let (button, mods) = (PointerButton::Primary, Modifiers::default());
 		let held = self.down.iter().position(|(i, _)| *i == id);
-		let index = || held.ok_or_else(|| format!("touch: {id} is not down"));
+		let index = || held.ok_or_else(|| stencil_i18n::tr!("scenario.touch_not_down", id = id));
 		Ok(match action {
 			TouchAction::Down(to) => {
 				if held.is_some() {
-					return Err(format!("touch: {id} is already down"));
+					return Err(stencil_i18n::tr!("scenario.touch_already_down", id = id));
 				}
 				if self.down.is_empty() {
 					self.primary = Some(id);
@@ -189,7 +189,7 @@ impl Touches {
 			},
 			TouchAction::Tap { at: to, taps } => {
 				if held.is_some() {
-					return Err(format!("touch: {id} is already down"));
+					return Err(stencil_i18n::tr!("scenario.touch_already_down", id = id));
 				}
 				let pos = to;
 				let mut script = Vec::new();
@@ -249,7 +249,7 @@ pub fn drag_in(pos: Vec2, data: &DragData, only: Option<DropOp>) -> [Event; 2] {
 
 /// The scenario `drop`'s error when the document rejected the drag at `pos`.
 pub fn drop_rejected(pos: Vec2) -> String {
-	format!("drop: rejected at {} {} (no DragOver handler accepted the drag)", pos.x, pos.y)
+	stencil_i18n::tr!("scenario.drop_rejected", x = pos.x.to_string(), y = pos.y.to_string())
 }
 
 /// Sets the flags modifier key `code` holds in `mods` (`on`: it is down);
@@ -309,7 +309,7 @@ pub fn key_event(combo: &str, down: bool, held: &mut Modifiers) -> Result<Event,
 /// The combo names no known key or modifier.
 pub fn combo(combo: &str) -> Result<(Key, Modifiers), String> {
 	parse_combo(combo).ok_or_else(|| {
-		format!("unknown key `{combo}` (Playwright names: Meta+k, Escape, ArrowLeft, F1, [, …)")
+		stencil_i18n::tr!("scenario.unknown_key", combo = combo)
 	})
 }
 

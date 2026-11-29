@@ -60,7 +60,7 @@ impl CodeView {
 			self
 				.rail
 				.change_labels
-				.extend((1..=n).map(|k| Rc::from(format!("Change {k} of {n}"))));
+				.extend((1..=n).map(|k| Rc::from(stencil_i18n::tr!("changes.position", current = k, total = n))));
 		}
 		self.rail.jumps.clear();
 		self.rail.jumps.extend((0..n).map(Jump::Change));

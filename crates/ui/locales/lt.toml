@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "nėra prieinamo pavadinimo"
+untitled = "tik piktograma, be pavadinimo"
+
+[shortcut]
+insert = "Ins"
+space = "Tarpas"
+missing_key = "nenurodytas joks klavišas"
+unknown_modifier = "nežinomas modifikavimo klavišas `{part}`"
+unknown_key = "nežinomas klavišas `{part}`"
+
+[touch]
+covered = "dauguma bakstelėjimų tenka jį dengiančiam elementui"
+cut = "nukirstas ties ekrano arba neslenkamos srities kraštu"
+tiny = "plotis mažesnis nei 24 px (WCAG 2.5.8 minimumas)"
+small = "plotis mažesnis nei 32 px"
+hidden = "nematomas, kol virš jo neužvedamas žymeklis arba jis negauna įvesties fokuso"
+ghost = "nematomas, bet reaguoja į bakstelėjimus"
+overlap = "tekstas uždengia kitą tekstą"
+tiny_text = "tekstas mažesnis nei 11 px"
+key_hint = "klavišo žyma: nurodymas, kurio negalima įvykdyti jutikliniu ekranu"
+grip = "dydžio keitimo rankenėlė trukdo liesti ekraną pirštu"

@@ -73,13 +73,13 @@ impl Registry {
 #[derive(Debug, thiserror::Error)]
 pub enum RegistryError {
 	/// The request failed.
-	#[error("Couldn't fetch the ACP registry: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.registry_fetch", error = _0.as_str()))]
 	Http(String),
 	/// The answer isn't a registry index.
-	#[error("The ACP registry's index is malformed: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.registry_malformed", error = _0.to_string()))]
 	Parse(#[from] serde_json::Error),
 	/// The cache couldn't be written.
-	#[error("Couldn't cache the ACP registry: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.registry_cache", error = _0.to_string()))]
 	Io(#[from] io::Error),
 }
 

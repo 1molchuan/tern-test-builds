@@ -63,18 +63,18 @@ impl Key {
 	}
 
 	/// What the palette and the Keyboard page call it.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::CreateTable => "Create table…",
-			Self::ModifyTable => "Modify table…",
-			Self::CreateIndex => "Create index…",
-			Self::ImportCsv => "Import table from CSV file…",
-			Self::ImportCsvClipboard => "Import table from CSV data in clipboard…",
-			Self::ImportSql => "Import database from SQL file…",
-			Self::ExportCsv => "Export table(s) as CSV file…",
-			Self::ExportJson => "Export table(s) to JSON…",
-			Self::ExportSql => "Export database to SQL file…",
-			Self::SetNull => "Set value to NULL",
+			Self::CreateTable => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.create_table"),
+			Self::ModifyTable => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.modify_table"),
+			Self::CreateIndex => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.create_index"),
+			Self::ImportCsv => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.import_table_from_csv_file"),
+			Self::ImportCsvClipboard => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.import_table_from_csv_data_in_clipboard"),
+			Self::ImportSql => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.import_database_from_sql_file"),
+			Self::ExportCsv => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.export_table_s_as_csv_file"),
+			Self::ExportJson => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.export_table_s_to_json"),
+			Self::ExportSql => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.export_database_to_sql_file"),
+			Self::SetNull => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.set_value_to_null"),
 		}
 	}
 }

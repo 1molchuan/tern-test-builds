@@ -1,0 +1,18 @@
+[ago.compact]
+now = "ora"
+minute = "{count} min"
+hour = "{count} h"
+day = "{count} g"
+week = "{count} sett."
+month = "{count} mes."
+year = "{count} a"
+
+[ago.prose]
+now = "poco fa"
+yesterday = "ieri"
+minute = "{count, plural, one {# minuto fa} other {# minuti fa}}"
+hour = "{count, plural, one {# ora fa} other {# ore fa}}"
+day = "{count, plural, one {# giorno fa} other {# giorni fa}}"
+week = "{count, plural, one {# settimana fa} other {# settimane fa}}"
+month = "{count, plural, one {# mese fa} other {# mesi fa}}"
+year = "{count, plural, one {# anno fa} other {# anni fa}}"

@@ -1,0 +1,13 @@
+[error]
+render = "renderowanie mermaid nie powiodło się: {reason}"
+no_diagram = "źródło nie zawiera diagramu mermaid"
+xml = "SVG diagramu nie jest poprawnie sformułowane: {reason}"
+view_box = "SVG diagramu nie ma użytecznego {attribute}"
+svg = "SVG diagramu odrzucone przez {library}: {reason}"
+raster_size = "nie można przydzielić rastra {width}x{height}"
+
+[example]
+unnamed_fixture = "fixture bez nazwy"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "{count} diagram(ów) nie powiodło się"

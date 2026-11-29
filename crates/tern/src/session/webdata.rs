@@ -194,8 +194,8 @@ impl Session {
 	/// a script's store's raw name.
 	pub fn store_label(&self, store: &Store) -> String {
 		match store {
-			Store::Shared => String::from("Shared"),
-			Store::Private => String::from("Private"),
+			Store::Shared => stencil_i18n::tr!("cli.session_webdata.shared").into_owned(),
+			Store::Private => stencil_i18n::tr!("cli.session_webdata.private").into_owned(),
 			Store::Repository { root, .. } => root
 				.file_name()
 				.map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned()),
@@ -203,7 +203,7 @@ impl Session {
 				.spaces
 				.iter()
 				.find(|s| s.key == *key)
-				.map_or_else(|| String::from("Session"), |s| s.name.clone()),
+				.map_or_else(|| stencil_i18n::tr!("cli.session_webdata.session").into_owned(), |s| s.name.clone()),
 			Store::Named(name) | Store::Other(name) => name.clone(),
 		}
 	}

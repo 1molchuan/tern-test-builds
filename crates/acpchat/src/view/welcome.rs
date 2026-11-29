@@ -7,10 +7,6 @@ use tern_sdk::ui::{self, Node, Span};
 use super::Context;
 use crate::msg::Msg;
 
-/// The tip under the lockup.
-const TIP: &str =
-	"Esc stops a turn · ⇧Tab switches mode · /agent switches agents · @ attaches files";
-
 /// The agent's logo as SVG bytes: the named Tern icon, else the
 /// registry's cached file. Upload it as an `image/svg+xml` blob and pass the
 /// id as `Context::logo`.
@@ -73,7 +69,7 @@ pub fn node(key: &str, cx: &Context<'_>) -> Node<Msg> {
 						.role("omp.welcome.tip-icon"),
 				)
 				.child(
-					ui::text(TIP)
+					ui::text(stencil_i18n::tr!("welcome.tip").into_owned())
 						.key("text")
 						.role("omp.welcome.tip-text")
 						.wrap("word"),

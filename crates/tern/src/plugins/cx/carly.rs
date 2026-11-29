@@ -34,7 +34,7 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 				},
 				_ => None,
 			}
-			.ok_or_else(|| mlua::Error::runtime("id: expected an integer from 0 to 4294967295"))?;
+			.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_carly.id_expected_an_integer_from_to").into_owned()))?;
 			let mut app = borrow(&cx.app)?;
 			Ok(crate::view::carly::tasks::cancel(&mut app, TaskId(id)))
 		});
@@ -47,7 +47,7 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 	{
 		methods.add_method("ask_carly", |_, cx, text: String| {
 			if text.trim().is_empty() {
-				return Err(mlua::Error::runtime("cx:ask_carly needs a question"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_carly.cx_ask_carly_needs_a_question").into_owned()));
 			}
 			let mut app = borrow(&cx.app)?;
 			super::super::window::ask_carly(&mut app, text);
@@ -70,12 +70,12 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 		methods.add_method("_plugin_export", |lua, cx, mut args: MultiValue| {
 			let id = args
 				.pop_front()
-				.ok_or_else(|| mlua::Error::runtime("missing plugin id"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_carly.missing_plugin_id").into_owned()))?;
 			let name = args
 				.pop_front()
-				.ok_or_else(|| mlua::Error::runtime("missing export name"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_carly.missing_export_name").into_owned()))?;
 			let (mlua::Value::String(id), mlua::Value::String(name)) = (id, name) else {
-				return Err(mlua::Error::runtime("plugin id and export name must be strings"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_carly.plugin_id_and_export_name_must_be").into_owned()));
 			};
 			let mut app = borrow(&cx.app)?;
 			let id = id.to_str()?;

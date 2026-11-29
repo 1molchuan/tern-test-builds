@@ -1,0 +1,16 @@
+# Slovenčina
+
+[error]
+unauthorized = "neoprávnený prístup"
+not-found = "nenájdené"
+conflict = "konflikt: {message}"
+limit = "dosiahnutý limit: {message}"
+api = "E2B HTTP {status} ({code}): {message}"
+unreachable = "nedostupné: {message}"
+malformed = "nesprávny formát odpovede: {message}"
+unknown-http-status = "Neznámy stavový kód HTTP"
+read-answer = "odpoveď sa nepodarilo prečítať: {error}"
+expected-http = "očakával sa stav HTTP {expected}, prijatý stav: {status}"
+expected-connect-http = "pri pripojení sa očakával stav HTTP 200 alebo 201, prijatý stav: {status}"
+unexpected-envd-status = "neočakávaný stav služby envd"
+read-file = "súbor sa nepodarilo prečítať: {error}"

@@ -543,9 +543,9 @@ impl stencil_git::ai::Gateway for OmpGateway {
 			.into_iter()
 			.map(|(ticket, answer)| {
 				let answer = answer.map_err(|failure| match failure {
-					OmpFailure::Missing => format!(
-						"omp not found on {}: AI help runs through omp there, install it from omp.sh",
-						self.host
+					OmpFailure::Missing => stencil_i18n::tr!(
+						"daemon.client_git_link.omp_found_ai_help_runs_through",
+						host = stencil_i18n::Arg::display(&self.host),
 					),
 					failure => failure.to_string(),
 				});

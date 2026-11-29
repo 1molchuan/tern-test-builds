@@ -1,0 +1,758 @@
+# 命令行界面。
+
+[cli.account_tcp]
+connection_refused = "连接被拒绝"
+
+[cli.acp_args]
+usage = "用法：tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
+typed_needs_command = "--typed= 后必须指定要输入的命令"
+handoff_requires_fork = "--handoff 必须与 --fork 一起使用"
+needs_a_value = "{flag} 必须指定值"
+is_no_handoff_token = "{token} 不是交接令牌"
+unknown_option = "未知选项 {arg}"
+unexpected_argument = "意外的参数 {arg}"
+which_agent_s_session_is_agent_session = "{token} 是哪个代理的会话？(<agent>:<session>)"
+only_one_of_resume_fork_continue_and = "--resume、--fork、--continue 和 --sessions 只能使用其中一个"
+
+[cli.acp_fork]
+fork_rejected = "创建会话分支失败"
+handoff_file_has_no_name = "无法移交会话分支：文件没有可用的名称"
+fork_needs_mac_or_linux = "创建会话分支需要 macOS 或 Linux"
+outside_tern_pane = "当前不在 Tern 窗格中"
+can_t_hand_the_fork_over = "无法移交会话分支：{error}"
+can_t_reach_tern = "无法连接到 Tern：{error}"
+can_t_reach_tern_2 = "无法连接到 Tern：{value_1}"
+tern_didn_t_answer = "Tern 未响应：{value_1}"
+tern_didn_t_answer_the_fork = "Tern 未响应会话分支请求：{value_1}"
+not_a_json_object = "不是 JSON 对象"
+
+[cli.acp_mod]
+arguments_must_be_utf8 = "tern acp：参数必须采用 UTF-8 编码"
+no_home_directory = "tern acp：没有可用于存放代理的主目录"
+handoff_gone = "tern acp：此会话分支的交接信息已失效，请重新创建分支"
+tern_acp = "tern acp：{error}"
+tern_acp_no_agent_named_settings_agents = "tern acp：找不到名为 {id} 的代理（设置 › 代理）"
+tern_acp_s_chat_needs_a_tern = "tern acp：{name} 的聊天需要在 Tern 窗格中运行，不能在 tmux、screen 或 zellij 中运行"
+tern_acp_has_no_interface_of_its = "tern acp：{name} 没有自己的界面"
+tern_acp_no_working_directory = "tern acp：没有工作目录：{error}"
+tern_acp_cannot_find_tern_itself = "tern acp：找不到 tern 本身：{error}"
+tern_command_not_found = "tern: {cli}: 找不到命令"
+
+[cli.acp_typed]
+tern_node_js_or_bun_is_needed = "tern：在 Tern 的聊天界面中打开 {value_1} 需要 Node.js 或 Bun；将改用其自带界面"
+
+[cli.agents]
+tern_acp = "tern acp {id}"
+installing = "正在安装 {value_1}…"
+no_state_directory_for_agents = "没有用于存放代理状态的目录"
+
+[cli.ask]
+tern_ask = "tern ask：{error}"
+needs_a_value = "{flag} 必须指定值"
+unknown_flag = "未知选项 {flag}"
+
+[cli.canvas_client]
+the_host_s_tern_is_too_old = "主机上的 Tern 版本过旧，不支持画布（需要协议级别 {CANVAS_LEVEL}）"
+
+[cli.canvas_store]
+format_is_newer_than_this_version_reads = "格式 {value_1} 高于当前版本支持的格式（{FORMAT}）"
+
+[cli.crashlog]
+the_details_were_written_to = "\n\n详细信息已写入 {value_1}。"
+tern_stopped_unexpectedly = "Tern 意外停止：{info}{report}"
+
+[cli.device]
+this_device_s_key_is_in_a = "此设备的密钥存放在当前无法解锁的钥匙串中（{error}）。请在 Tern 窗格或本机终端中运行此命令，SSH 会话无法解锁该钥匙串"
+this_device_s_key_is_unavailable = "无法获取此设备的密钥：{error}"
+is_encrypted = "{value_1} 已加密"
+
+[cli.files_client]
+the_host_s_link_is_down = "主机连接已中断"
+the_host_is_not_connected = "主机未连接"
+
+[cli.files_disk]
+too_many_levels_of_symbolic_links = "符号链接层数过多"
+not_a_regular_file = "不是普通文件"
+no_directory = "没有目录"
+
+[cli.files_git]
+not_in_a_git_repository = "不在 Git 仓库中"
+outside_the_repository_s_checkout = "不在仓库的检出目录内"
+
+[cli.files_hub]
+this_host_lets_you_only_view_files = "此主机仅允许查看文件"
+unknown_encoding = "未知编码 {encoding_formatted}"
+does_not_name_a_note = "{path_formatted} 未指向笔记"
+change_out_of_step_with_the_file = "更改与文件不同步：{error}"
+
+[cli.files_journal]
+deflate_failed = "deflate 压缩失败：{error_formatted}"
+deflate_made_no_progress = "deflate 压缩未取得进展"
+inflate_failed = "inflate 解压失败：{error_formatted}"
+journal_is_not_utf = "日志未采用 UTF-8 编码"
+journal_ends_mid_character = "日志末尾的字符不完整"
+
+[cli.filetree_mod]
+with_errors = "{value_1}（有错误）"
+
+[cli.inbox]
+finished = "已完成"
+failed = "失败"
+exit = "退出状态：{status}"
+exit_2 = "{line} · 退出状态：{status}"
+exit_3 = "退出状态：{status} · {place}"
+rang_the_bell = "已触发响铃"
+failed_with = "运行失败，状态为 {status}"
+exited_with = "已退出，状态为 {status}"
+waiting_for_you = "正在等待你的操作"
+
+[cli.lib]
+development_build = "{VERSION} · 开发版"
+
+[cli.limits]
+cannot_find_tern_to_start_the_tab = "找不到 tern，无法启动标签页的沙盒：{e}"
+
+[cli.managed]
+the_build_service_s_answer_is_not = "构建服务返回的不是 {name} 的构建产物：{e}"
+the_build_service_named_an_version_tern = "构建服务返回的 {name} 版本不允许由 Tern 写入。"
+the_build_service_sent_no_sha_for = "构建服务未提供 {name} 的 SHA-256 校验值。"
+could_not_reach = "无法连接到 {base}：{e}"
+could_not_read_the_answer_from = "无法读取 {base} 的响应：{e}"
+the_build_service_answered = "构建服务返回了 {status}。"
+the_executable_made_doesn_t_match_its = "生成的可执行文件与其校验和不符"
+version_can_t_be_installed = "无法安装 {tool} {version_formatted} 版"
+has_no_build_for = "{tool} {version} 没有适用于 {target} 的构建版本"
+the_at_hand_isn_t_the_patch = "当前的 {value_1} 不是此补丁的基准版本"
+
+[cli.managed_global]
+the_path_is_too_long = "Path 环境变量过长"
+
+[cli.managed_unpack]
+error_corrupt = "归档文件已损坏：{detail}"
+error_unsafe = "归档文件包含 {detail}，Tern 不会解包此内容"
+error_too_big = "归档文件超过引擎包的大小限制"
+error_no_host = "归档文件中没有 abkit/{detail}"
+the_build_is_larger_than_tern_installs = "{title} 构建包超过 Tern 的安装大小限制。"
+the_build_can_t_be_installed = "无法安装 {title} 构建包：{e}"
+
+[cli.notebook_host]
+no_python_interpreter_found_install_python_or = "找不到 Python 解释器：请安装 Python 3，或从内核菜单中选择解释器。"
+
+[cli.omp]
+omp_not_found_carly_runs_on_omp = "找不到 omp：Carly 依赖 omp，请从 omp.sh 安装"
+omp_not_found_on_carly_runs_on = "在 {value_1} 上找不到 omp：Carly 在该主机上依赖 omp，请从 omp.sh 安装"
+
+[cli.plugins_cli]
+catalog_head = "{id} {version} {name} — {blocks, plural, =1 {{blocks} 个块} other {{blocks} 个块}}，{lenses, plural, =1 {{lenses} 个透镜} other {{lenses} 个透镜}}{window}  "
+apply_next_start = "守护进程未运行；更改将在下次启动时生效"
+ready = "就绪"
+disabled = "已禁用"
+window_suffix = "，窗口"
+plain_http = "{url} 使用明文 HTTP，网络上的任何人都可篡改传输内容；建议使用 https://"
+no_config_directory_for_plugins = "没有插件配置目录"
+no_daemon_running = "守护进程未运行"
+the_daemon_did_not_reload_its_plugins = "守护进程未能重新加载插件：{error}"
+no_plugins = "没有插件"
+problem = "问题 {value_1}：{value_2}"
+paused_over_budget = "{value_1}{status}，超出预算，已暂停：{value_3}"
+is_linked_use_unlink_first = "{id} 已链接（{at}）；请先使用 unlink"
+is_already_installed_force_replaces_it = "{id} 已安装（{at}）；使用 --force 可替换"
+is_linked_use_unlink = "{id} 已链接；请使用 unlink"
+is_already_installed = "{id} 已安装（{value_2}）"
+is_not_utf = "{value_1} 不是 UTF-8 编码"
+is_installed_not_linked_use_remove = "{id} 已安装，但未链接；请使用 remove"
+no_directory_in = "{url} 中没有目录 {dir}"
+is_not_a_directory_in = "{url} 中的 {dir} 不是目录"
+installing_from_git_needs_git = "从 Git 安装需要 git"
+no_directory = "找不到目录 {path}：{e}"
+is_not_a_directory = "{path} 不是目录"
+is_not_a_plugin = "{value_1} 不是插件：{why}"
+no_plugin_id = "找不到 ID 为 {id} 的插件"
+no_plugin_in = "{value_2} 中没有插件 {id}"
+
+[cli.plugins_cx_actions]
+unknown_action = "未知操作 `{id}`。"
+
+[cli.plugins_cx_agents]
+agent_must_be_a_pane_id_resolve = "agent 必须是窗格 ID、解析规范或 cx.agents:get 返回的句柄"
+agent_not_found = "找不到智能体"
+pane_runs_no_agent = "窗格中没有运行智能体"
+tocarly_unknown_event_finished = "tocarly：未知事件 `{event}`（已结束）"
+tocarly_message_must_not_be_blank = "tocarly：消息不能为空白"
+agent_runs_no_program = "智能体未运行任何程序"
+timeout_is_too_large = "超时时间过长"
+agent_is_gone = "智能体已不存在"
+agent_exited_before_becoming_idle = "智能体尚未进入空闲状态便已退出"
+
+[cli.plugins_cx_ask]
+cx_pick_items_is_missing = "cx:pick：缺少 items"
+cx_pick_item_is_not_a_table = "cx:pick：第 {value_1} 项不是表"
+cx_pick_item_has_no_label = "cx:pick：第 {value_1} 项没有标签"
+cx_pick_items_is_empty = "cx:pick：items 为空"
+
+[cli.plugins_cx_board]
+how_must_be_default_beside_below_tab = "how 必须为 default、beside、below、tab、pip 或 preview"
+this_machine_is_not_attached = "本机未连接"
+no_focused_pane_for_relative_board_path = "没有处于焦点的窗格，无法解析看板的相对路径"
+use_an_absolute_local_board_path_from = "从远程窗格访问看板时，请使用本地绝对路径"
+no_such_board_pane = "找不到该看板窗格"
+board_must_be_a_path_or_board = "board 必须是路径或看板窗格 ID"
+board_pane_closed = "看板窗格已关闭"
+
+[cli.plugins_cx_browser]
+browser_op_names_the_operation = "browser：`op` 指定操作名称"
+
+[cli.plugins_cx_canvas]
+canvas = "画布"
+canvas_specification_must_be_a_table_of = "画布规范必须是由字段组成的表"
+canvas_change_has_no_field = "画布更改不支持字段 `{key}`（{value_2}）"
+unknown_canvas_placement = "未知的画布放置方式"
+this_host_s_tern_has_no_canvas = "此主机上的 Tern 没有画布块"
+canvas_change_is_empty_give_title_about = "画布更改为空：请提供 title、about、view、md、dock 或 set"
+only_the_canvas_owner_may_set_it = "只有画布所有者才能进行设置"
+pane_is_not_a_canvas = "该窗格不是画布"
+the_canvas_shows_no_heading = "画布中没有标题 #{fragment}"
+canvas_reveal_has_no_field_heading_anchor = "画布定位不支持字段 `{key}`（仅支持 heading、anchor）"
+canvas_reveal_takes_a_heading_or_an = "画布定位需要指定标题或锚点"
+
+[cli.plugins_cx_carly]
+id_expected_an_integer_from_to = "id：必须是 0 到 4294967295 之间的整数"
+cx_ask_carly_needs_a_question = "cx:ask_carly 需要提供问题"
+missing_plugin_id = "缺少插件 ID"
+missing_export_name = "缺少导出名称"
+plugin_id_and_export_name_must_be = "插件 ID 和导出名称必须是字符串"
+
+[cli.plugins_cx_db]
+db_unknown_connection_in_this_vm = "db：当前虚拟机中没有此连接"
+db_connection_ids_exhausted = "db：连接 ID 已用尽"
+db_the_engine_answered_something_else = "db：引擎返回了意外的响应"
+db_no_table_or_view = "db：找不到表或视图 `{table}`"
+return_cx_db_exec_create_table_t = "return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"
+return_cx_db_query_select_a_from = "return cx.db:query({id}, 'SELECT a FROM t')"
+
+[cli.plugins_cx_docs]
+line_is_one_based = "line 从 1 开始计数"
+unknown_document_placement = "未知的文档放置方式"
+document_did_not_open = "未能打开文档"
+note_title_must_be_one_nonempty_line = "笔记标题必须是非空的单行文本"
+current_host_is_not_attached = "当前主机未连接"
+from_is_one_based = "from 从 1 开始计数"
+query_must_not_be_empty = "query 不能为空"
+choose_find_line_or_heading = "请选择 find、line 或 heading"
+find_must_not_be_empty = "find 不能为空"
+document_path_must_not_be_empty = "文档路径不能为空"
+document_changed_on_disk_retry_the_edit = "磁盘上的文档已更改；请重试编辑"
+document_was_closed = "文档已关闭"
+line_is_past_document_end = "行号超出文档范围"
+find_text_was_not_found = "未找到要查找的文本"
+heading_was_not_found = "未找到标题"
+heading_is_ambiguous = "标题匹配到多处"
+document_is_binary_not_text = "文档是二进制文件，不是文本"
+document_is_read_only = "文档为只读"
+
+[cli.plugins_cx_git]
+git_log_limit_must_be_at_most = "git log 的 limit 不能超过 100000"
+git_diff_takes_staged_or_rev_not = "git diff 不能同时指定 staged 和 rev"
+unknown_git_block_placement = "未知的 Git 块放置方式"
+git_operates_on_local_repositories = "git 仅在本地仓库上运行"
+git_no_such_pane = "git: 找不到窗格"
+git_no_repository_or_pane = "git: 找不到仓库或窗格 `{text}`"
+relative_git_paths_need_a_local_pane = "Git 相对路径需要本地窗格；请使用本地绝对路径"
+git_expects_a_repository_path_pane_id = "git 需要仓库、路径、窗格 ID 或窗格描述"
+unknown_revision = "未知的修订版本 `{rev}`"
+git_repository_discovery_timed_out = "查找 Git 仓库超时"
+git_repository_loading_timed_out = "加载 Git 仓库超时"
+
+[cli.plugins_cx_layout]
+could_not_start = "无法启动 {value_1}"
+the_focused_directory_is_on_which_is = "当前焦点所在的目录位于 {name}，但该主机尚未连接到 Tern。请先连接该主机，再在其上打开终端。"
+unknown_direction_right_down_left_or_up = "未知的方向 `{name}`（可用值：right、down、left、up）"
+
+[cli.plugins_cx_layout_ext]
+ratio_must_be_between_and = "比例必须介于 0 和 1 之间"
+no_focused_pane_to_open_beside = "没有处于焦点的窗格，无法在其旁边打开新窗格"
+no_pane_in_any_tab = "所有标签页中均无窗格 {value_1}"
+target_and_dir_open_a_split_beside = "target 和 dir 用于在窗格旁拆分出新窗格：请将 how 设为 beside（若设为 over，则只需指定 target）"
+unknown_block_session_sole_block_already_there = "块或会话未知、唯一的块已在目标位置，或涉及另一台主机"
+unknown_corner_tl_tr_bl_br = "未知的角落 `{name}`（可用值：tl、tr、bl、br）"
+unknown_session = "未知的会话"
+session_must_be_an_id_or_name = "session 必须是 ID 或名称"
+rest_must_be_keep_or_last = "rest 必须为 keep 或 last"
+tab_must_be_an_id_or_tab = "tab 必须是 ID 或标签页描述"
+blocks_must_contain_ids_or_block_specs = "blocks 必须包含 ID 或块描述"
+
+[cli.plugins_cx_mod]
+no_cx_namespace = "找不到 cx 命名空间 `{name}`"
+tern_carly_needs_a_scoped_window_callback = "tern.carly: 需要限定在窗口作用域内的回调"
+cx_is_already_in_use = "cx 已被占用"
+unknown_toast_level_success_info_or_error = "未知的通知级别 `{name}`（可用值：success、info、error）"
+no_program_runs_in_that_pane = "该窗格中没有运行中的程序"
+unknown_command = "未知的命令 `{id}`"
+unknown_how = "未知的 how 值 `{name}`"
+
+[cli.plugins_cx_notebook]
+could_not_open_notebook = "无法打开笔记本"
+notebook_run_needs_exactly_one_of_cell = "notebook.run 必须且只能指定 cell 或 all=true 之一"
+cell_kinds_code_markdown_raw = "单元格类型：code、markdown、raw"
+
+[cli.plugins_cx_places]
+host_disconnected = "主机已断开连接"
+session_needs_an_id_name_or_current = "session 需要 ID、名称或 @current"
+unknown_host_use_cx_hosts_list = "未知的主机；请使用 cx.hosts:list()"
+fingerprint_does_not_match = "指纹不匹配"
+host_is_not_waiting_for_key_verification = "该主机当前未在等待验证密钥"
+cannot_disconnect_local_host = "无法断开与本地主机的连接"
+could_not_open_terminal = "无法打开终端"
+
+[cli.plugins_cx_procs]
+port_filtering_is_unavailable_the_sampler_has = "无法按端口筛选：采样器没有端口数据"
+unknown_process_sort = "未知的进程排序方式 `{sort}`"
+process_limit_must_be = "进程数量上限必须在 1..5000 范围内"
+process_sampling_is_unavailable_on_this_platform = "此平台不支持进程采样。"
+requires_a_positive_u32_process_id = "需要正数 u32 类型的进程 ID"
+find_takes_a_process_name_or_positive = "find 接受进程名称或正数 PID"
+profile_seconds_must_be = "性能分析时长必须在 1..3600 秒范围内"
+process = "进程 {pid}"
+profile_block_closed = "性能分析块 {pane} 已关闭"
+profile_recording_interrupted = "性能分析记录已中断"
+
+[cli.plugins_cx_read]
+pane_must_be_an_id_or_resolve = "pane 必须是 ID 或 resolve 描述"
+pane_not_found = "找不到窗格"
+no_program_runs_in_that_pane = "该窗格中没有运行中的程序"
+
+[cli.plugins_cx_screen]
+screen_pane_not_found = "找不到屏幕窗格"
+how_must_be_view_or_control = "how 必须为 view 或 control"
+display_discovery_unavailable = "无法检测显示器"
+
+[cli.plugins_cx_settings]
+expected_a_table = "此处应为表"
+
+[cli.plugins_cx_whiteboard]
+unknown_whiteboard_placement = "未知的白板放置方式"
+this_host_is_not_attached = "此主机尚未连接"
+read_options_are_a_table_of_fields = "读取选项应为包含各选项字段的表"
+edits_are_a_list_of_edit_tables = "编辑操作应为列表，每项都是一个编辑操作表"
+pane_not_found = "找不到窗格"
+
+[cli.plugins_cx_workspace]
+ratio_must_be_between_zero_and_one = "比例必须介于 0 和 1 之间"
+
+[cli.plugins_mod]
+nothing_handles_here = "此处没有可处理“{act}”的组件"
+canvas_action_must_be_an_object = "画布操作必须是对象"
+nothing_handles_here_2 = "此处没有可处理“{value_1}”的组件"
+
+[cli.plugins_ops_actions]
+new_block = "新建 {value_1} 块"
+ran = "已执行 {action}。"
+unknown_action_actions_lists_action_ids = "未知的操作 `{action}`。使用 actions 可列出操作 ID。"
+ambiguous_action_label_use_its_id = "操作标签 `{action}` 不唯一，请改用操作 ID。"
+ran_2 = "已执行 {value_1}。"
+no_ready_plugin_here_defines_block_type = "此处没有处于就绪状态的插件定义块类型 `{kind}`。"
+action_is_no_longer_registered = "操作 `{id}` 已取消注册。"
+unknown_command_commands = "未知的命令 `{id}`。可用命令：{value_2}"
+
+[cli.plugins_ops_agents]
+agent_gone = "智能体已不在"
+how_must_be_split_tab_or_replace = "how 必须为 split、tab 或 replace_if_alone"
+agent_command_cwd_and_prompt_must_not = "智能体的命令、cwd 和提示词均不能为空"
+agent_prompt_must_not_be_blank = "智能体提示词不能为空"
+agent_has_exited = "智能体已退出"
+agent_already_has_a_pending_prompt = "智能体已有待处理的提示词"
+
+[cli.plugins_ops_layout]
+unknown_how = "未知的 how 值 `{name}`"
+no_tab = "找不到标签页 {id}"
+unknown_tab_color = "未知的标签页颜色 `{name}`"
+unknown_grouping = "未知的分组方式 `{name}`"
+
+[cli.plugins_ops_places]
+session_name_cannot_be_blank = "会话名称不能为空。"
+rename_requires_a_nonblank_name = "rename 需要非空名称。"
+unknown_session_operation = "未知的会话操作 `{operation}`。"
+unknown_session = "未知的会话 {value}。"
+
+[cli.plugins_ops_procs]
+signal_requires_a_positive_u32_process_id = "signal 需要正数 u32 类型的进程 ID。"
+unknown_process_signal = "未知的进程信号 `{name}`。"
+process = "进程 {pid}"
+process_signaling_is_unavailable_on_this_platform = "此平台不支持向进程发送信号。"
+
+[cli.plugins_ops_settings]
+unknown_preference = "未知的偏好设置 `{key}`。"
+settings_must_serialize_as_an_object = "设置必须序列化为对象"
+no_setting_starts_with = "没有以 `{prefix}` 开头的设置项。"
+prompt_parts_collapse_must_be_a_boolean = "prompt_parts.collapse 必须是布尔值"
+is_null_or_a_boolean = "{key} 的值为 null 或布尔值"
+unknown_describe_lists_its_values_or_custom = "未知的 {key}；可用 describe 查看可选值，或使用 custom:<one or two columns>。"
+unknown_describe_lists_its_values = "未知的 {key}；可用 describe 查看可选值。"
+unknown_prompt_segment_describe_prompt_parts_layout = "未知的提示符段 `{name}`；可用 describe prompt_parts.layout 查看可用的段。"
+unknown_layout = "未知的布局 `{layout}`。"
+unknown_keymap = "未知的键位映射 `{keymap}`。"
+unknown_cloud_size = "未知的云端规格 `{size}`。"
+each_widget_needs_a_non_empty_string = "每个小组件都需要一个非空字符串 `id`。"
+a_widget_s_style_is_the_word = "小组件的 `style` 必须是它支持的样式名称（如 \"graph\"），不能是 {style}。"
+takes_whole_px_or_a_percentage = "{key} 接受整数像素值（2, -1）或百分比（\"20%\"）。"
+unknown_prompt_style_describe_lists_its_values = "未知的 prompt_style；可用 describe 查看可选值。"
+unknown_theme_inspect_object_settings_and_cx = "未知的主题 `{name}`。可用 inspect object=settings 或 cx.settings:themes() 查看主题列表。"
+overlapping_preference = "偏好设置 `{key}` 存在重叠。"
+overlapping_preference_2 = "偏好设置 `{value_1}` 存在重叠。"
+must_be = "{key} 必须在 {value_2}–{value_3} 范围内。"
+is_the_window_s_setting_not_the = "`{key}` 是窗口设置，不是主机设置；配置时请勿指定 host。"
+lost_its_connection_before_it_answered = "{value_1} 在响应前断开了连接。"
+did_not_answer_within_seconds = "{value_1} 未在 {value_2} 秒内响应。"
+did_not_say_its_settings = "{name} 未报告其设置。"
+kept_at_its_tern_may_not_know = "{name} 将 `{key}` 保留为 {value}：其 Tern 可能不识别此设置。"
+
+[cli.plugins_pending]
+lua_state_reset = "Lua 状态已重置"
+timed_out = "{value_1} 超时"
+
+[cli.plugins_window]
+widget = "小组件 {widget}"
+tern_command_bad_id_letters_digits_and = "tern.command: 无效的 ID `{cmd}`（仅限字母、数字、`_` 和 `-`，不能使用 `bind`）"
+tern_bind_the_action_is_a_name = "tern.bind: 操作必须是名称或函数"
+tern_override_unknown_command = "tern.override: 未知的命令 `{command}`"
+tern_chrome_program_icon_empty_program = "tern.chrome.program_icon: 程序名为空"
+tern_chrome_program_icon_unknown_icon = "tern.chrome.program_icon: 未知的图标 `{name}`"
+tern_chrome_refresh_not_from_a_formatter = "tern.chrome.refresh: 调用并非来自格式化函数"
+tern_files_button_bad_id_letters_digits = "tern.files.button: 无效的 ID `{id}`（仅限字母、数字、`_` 和 `-`）"
+tern_css_bad_name_letters_digits_and = "tern.css: 无效的名称 `{sheet}`（仅限字母、数字、`_` 和 `-`，不能使用 `styles`）"
+tern_on_unknown_window_event = "tern.on: 未知的窗口事件 `{event}`"
+a_title_formatter_returns_a_string_or = "标题格式化函数必须返回字符串或 nil"
+a_status_formatter_returns_a_list_of = "状态格式化函数必须返回段列表或 nil"
+a_route_returns_a_decision_table_or = "路由函数必须返回决策表或 nil"
+a_route_decision_has_an_unknown_how = "路由决策的 how 值未知：`{how}`"
+a_route_decision_sets_block_url_path = "路由决策必须设置 block、url 或 path，或设置 handled = true"
+pane_information_is_not_a_table = "窗格信息不是表"
+plugin_failed_to_load = "插件 {value_1} 加载失败"
+bind = "绑定 {n}"
+command = "命令 {what}"
+files_button = "文件按钮 {id}"
+override = "覆盖 {id}"
+available = "可用：{value_1}"
+
+[cli.plugins_window_carly]
+plugin_export_timed_out = "调用插件导出项超时"
+export_value_exceeds_mib = "导出值超过 1 MiB"
+bytes_cut = "\n[… 已截去 {cut} 字节]"
+tern_carly_export_sig_and_doc_need = "tern.carly.export: sig 和 doc 的长度必须各为 1–1024 字节"
+tern_carly_export_at_most_exports_per = "tern.carly.export: 每个插件最多可有 16 个导出项"
+plugin_is_not_loaded = "插件 `{id}` 未加载"
+no_export_plugins = "找不到导出项 plugins.{id}.{name}"
+plugins_too_many_arguments = "plugins.{id}.{name}: 参数过多"
+export = "导出项 {name}"
+plugin_export_returned_no_answer = "插件导出项未返回响应"
+lua_call_cancelled = "Lua 调用已取消"
+plugin_reloaded_before_answering = "插件 `{value_1}` 在响应前已重新加载"
+
+[cli.plugins_window_secrets]
+tern_secrets_set_the_value_is_bytes = "tern.secrets.set: 值的长度为 {value_1} 字节，超过上限 {MAX_VALUE}"
+
+[cli.profiling_cpuprofile]
+invalid_cpu_profile = "无效的 CPU 性能分析数据：{message}"
+no_nodes = "没有节点"
+duplicate_node_id = "节点 ID 重复"
+unknown_child_node = "未知的子节点"
+node_has_multiple_parents = "节点有多个父节点"
+no_root_node = "没有根节点"
+multiple_root_nodes = "有多个根节点"
+tree_too_deep = "树的层级过深"
+disconnected_or_cyclic_nodes = "存在不连通的节点或形成环路的节点"
+sample_and_time_delta_counts_differ = "样本数与时间差值数不一致"
+unknown_sampled_node = "未知的采样节点"
+sample_weight_overflow = "样本权重溢出"
+total_weight_overflow = "总权重溢出"
+invalid_recording_times = "记录时间无效"
+profile_too_large = "性能分析数据过大"
+
+[cli.profiling_folded]
+line_is_not_folded_stacks = "第 {value_1} 行不符合折叠调用栈格式：“{line}”"
+
+[cli.profiling_linux]
+perf_record = "perf record: {err}"
+cannot_read_perf_script = "无法读取 perf script 的输出：{err}"
+perf_script = "perf script: {err}"
+perf_is_not_allowed_to_watch_this = "perf 无权监测此进程。"
+perf_failed = "perf 运行失败（{status}）。"
+cannot_run = "无法运行 {what}：{err}"
+cannot_start = "无法启动 {what}：{err}"
+
+[cli.profiling_mac]
+is_missing_it_comes_with_macos = "找不到 {value_1}；它是 macOS 自带的工具。"
+cannot_start = "无法启动 {value_1}：{err}"
+sample_wrote_no_report = "sample 未生成报告。"
+sample_exited_with_status = "sample 已退出，状态码为 {value_1}。"
+
+[cli.profiling_record]
+cannot_start_the_recording_thread = "无法启动记录线程：{err}"
+this_system_has_no_process_profiler = "此系统没有进程性能分析工具。"
+
+[cli.profiling_sample]
+the_sample_report_has_no_call_graph = "采样报告中没有调用图。"
+main_thread = "主线程"
+several_threads = "多个线程"
+thread = "线程 {id}"
+
+[cli.profiling_win]
+tern_can_t_sample_itself_on_windows = "Tern 无法在 Windows 上对自身进行采样。"
+process = "进程 {value_1}"
+it_runs_as_another_user_or_elevated = "该进程以其他用户身份或提升后的权限运行；请以管理员身份运行 Tern 来分析其性能。"
+cannot_open_the_process = "无法打开进程：{value_1}"
+it_is_a_bit_process_tern_can = "这是 32 位进程；Tern 在 Windows 上只能分析 64 位进程的性能。"
+cannot_load_the_process_s_symbols = "无法加载进程的符号：{value_1}"
+thread = "线程 {tid}"
+
+[cli.pulls]
+fix_flaky_park_tests = "修复偶发失败的 park 测试"
+
+[cli.push_gateway]
+error_gone = "推送网关已无法识别此设备"
+error_not_url = "推送网关地址 `{detail}` 不是 URL"
+error_insecure = "推送网关必须使用 https://（只有 127.0.0.1 或 localhost 可以使用 http://）"
+error_not_origin = "推送网关地址必须是源地址，最多只能附加路径"
+the_push_gateway_answered = "推送网关返回了 {status}{value_2}"
+the_push_gateway_s_answer_names_no = "推送网关的响应未包含 {key}"
+could_not_reach_the_push_gateway = "无法连接到推送网关：{e}"
+could_not_read_the_push_gateway_s = "无法读取推送网关的响应：{e}"
+
+[cli.push_mod]
+error_not_an_answer = "`{detail}` 不是对审批请求的答复"
+error_unheld = "此手机没有这项授权"
+error_seal = "无法封装答复：{detail}"
+the_push_gateway_forgot_the_device_it = "推送网关已无法识别刚刚注册的设备"
+cannot_read_the_push_state = "无法读取推送状态：{e}"
+cannot_keep_the_push_state = "无法保存推送状态：{e}"
+cannot_make_a_push_key = "无法生成推送密钥：{e}"
+did_not_take_its_push_grant = "{value_1} 未能领取推送授权：{error}"
+
+[cli.record]
+error_recording = "已在录制，内容正写入 {detail}"
+error_idle = "未在录制"
+error_thread = "无法启动录制写入器：{detail}"
+a_recording_is_there_already = "此处已有录制内容"
+a_recording_thread_panicked = "一个录制线程发生了 panic"
+
+[cli.report]
+tern_keeps_no_logs_on_this_machine = "Tern 不在此计算机上保留日志"
+the_report_has_no_fields = "报告不含任何字段"
+answered = "{value_1} 返回了 {status}"
+
+[cli.reviews]
+line = "第 {end} 行"
+lines = "第 {start}–{end} 行"
+
+[cli.sandbox_helper]
+tern_sandbox_helper = "tern sandbox --helper: {error}"
+tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: 无法为资源管控器提供服务：{error}"
+unknown_request = "未知请求"
+no_such_process = "没有此进程"
+not_your_process = "此进程不属于你"
+a_system_process_or_one_that_changed = "此进程是系统进程，或已更改其凭据"
+another_process_has_that_id_now = "该 ID 现已被另一个进程占用"
+
+[cli.sandbox_linux]
+error_no_systemd = "标签页资源限制要求在 systemd 用户作用域中运行标签页，但未安装 {detail}"
+error_no_manager = "标签页资源限制依赖 systemd 用户管理器，但无法连接到该管理器：{detail}"
+error_no_cache = "没有可存放沙盒锁文件的缓存目录"
+error_not_in_scope = "此窗格不在沙盒作用域内（其 cgroup 为 {detail}）"
+tern_sandbox_this_system_doesn_t_let = "tern sandbox: 此系统不允许当前用户限制 CPU（systemd 未委派 cpu 控制器）；标签页的 {cpus} vCPU 限制未生效"
+tern_sandbox_this_system_doesn_t_let_2 = "tern sandbox: 此系统不允许当前用户限制内存（systemd 未委派 memory 控制器）；标签页的 {memory} MiB 限制未生效"
+
+[cli.sandbox_macos]
+error_no_cache = "没有可存放沙盒状态的缓存目录"
+error_governor = "沙盒资源管控器未能启动：{detail}"
+error_program = "未能启动程序 {program}：{source}"
+it_exited_at_once = "程序立即退出"
+
+[cli.sandbox_mod]
+error_unknown = "未知选项 {detail}"
+error_no_value = "{detail} 需要指定值"
+error_twice = "{detail} 被指定了两次"
+error_number = "{flag} 要求使用不小于 1 的整数，不能是 {value}"
+error_name = "--name 只接受字母、数字和 -，不接受 {detail}"
+error_no_name = "缺少 --name"
+error_no_program = "缺少 -- 和要运行的程序"
+usage = "用法：tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]"
+unsupported = "tern sandbox: 此系统不支持标签页资源限制"
+tern_sandbox = "tern sandbox: {usage}\n{USAGE}"
+tern_sandbox_2 = "tern sandbox: {error}"
+
+[cli.session]
+command = "命令"
+not_connected_to = "未连接到 {name}"
+this_tab_s_resource_limits_need_a = "此标签页的资源限制需要较新版本的会话守护进程：请执行“重启会话守护进程”"
+could_not_start_the_shell = "无法启动 Shell"
+runs_no_programs = "{name} 不运行任何程序"
+needs_a_newer_session_daemon_run_restart = "需要较新版本的会话守护进程：请执行“重启会话守护进程”"
+tern_runs_no_programs_here = "Tern 不在此处运行任何程序"
+panes_can_t_move_to_another_host = "窗格无法移至其他主机"
+ignoring_notification_filter = "正在忽略通知筛选规则 {rule_formatted}"
+could_not_save_settings = "无法保存设置"
+exit = "退出状态 {status} · {value_2}"
+
+[cli.session_arrangement]
+unknown_tab_in_session = "会话 {space} 中没有标签页 {spec}"
+is_a_block_in_tab = "{why}：{spec} 是标签页 {value_3} 中的一个块"
+it_is_a_tab_of_session = "{why}：这是会话 {value_2} 中的一个标签页"
+its_tabs = "{why}；其标签页：{value_2}"
+unknown_block = "未知块 {spec}"
+is_a_tab_holding_blocks = "{why}：{spec} 是一个标签页，包含块 {value_3}"
+unknown_session = "未知会话"
+unknown_session_2 = "未知会话 {space}"
+tab_occurs_in_two_groups = "标签页 {id} 出现在两个组中"
+block_occurs_in_two_groups = "块 {id} 出现在两个组中"
+block_is_on_another_host = "块 {id} 位于另一台主机上"
+an_empty_group_needs_an_existing_tab = "空组需要一个已有的标签页"
+block = "块 `{value_1}`"
+
+[cli.session_attach]
+restore_skipped = "{count, plural, =1 {无法恢复 1 个块} other {无法恢复 {count} 个块}}"
+ephemeral = "临时："
+reconnected = "已重新连接"
+waiting_for_the_session_daemon = "正在等待会话守护进程"
+it_is_busy_this_window_s_sessions = "会话守护进程正忙 · 响应后将打开此窗口中的会话"
+restarted_the_session_daemon = "已重启会话守护进程"
+the_session_daemon_couldn_t_switch_to = "会话守护进程无法切换到此构建版本"
+every_program_kept_running = "{why} · 所有程序均继续运行"
+couldn_t_restart_the_session_daemon = "无法重启会话守护进程"
+only_one_saved_window_was_opened = "仅打开了一个已保存的窗口"
+your_other_sessions_are_kept_use_tern = "其他会话已保留。使用 `tern reopen KEY` 可打开其中一个。"
+could_not_start_the = "无法启动{what}"
+couldn_t_restart_tern = "无法重启 Tern"
+the_session_daemon_stopped = "会话守护进程已停止"
+lost_the_connection_to = "与 {name} 的连接已断开"
+lost_the_session_daemon = "与会话守护进程的连接已断开"
+lost = "与 {name} 失去联系"
+its_programs_keep_running_there_retry_from = "其程序仍在原处运行 · 请从主机菜单重试"
+the_session_daemon_is_back = "会话守护进程已恢复"
+the_session_daemon_answered = "会话守护进程已响应"
+this_window_s_sessions_are_open = "此窗口中的会话已打开"
+the_session_daemon_did_not_answer_within = "会话守护进程在 {value_1} 秒内未响应"
+browser_block = "浏览器块 {url}"
+file_block = "文件块 {value_1}"
+git_block = "Git 块 {value_1}"
+in = "{value_2} 中的{kind}"
+
+[cli.session_control]
+the_window_could_not_take_the_command = "窗口无法接收命令：{error}"
+
+[cli.session_file]
+not_a_request = "不是请求：{error}"
+
+[cli.session_host_prefs]
+no_remote_host = "找不到该远程主机；可用 inspect object=hosts 列出远程主机。"
+is_not_connected = "{value_1} 未连接。"
+runs_a_tern_too_old_to_share = "{value_1} 上的 Tern 版本过旧，无法共享设置。"
+its_settings_did_not_decode = "无法解码其设置：{error}"
+
+[cli.session_hosts]
+connected = "已连接"
+connecting = "正在连接…"
+resuming = "正在恢复…"
+disconnected = "连接已断开：{error}"
+waiting_for_you_to_verify_its_key = "等待你验证其密钥"
+no_answer_for_a_few_seconds_typing = "数秒未收到响应；输入内容已保留"
+reconnecting_attempt = "正在重新连接（第 {attempt} 次尝试）…"
+the_connection_closed = "连接已关闭"
+the_host_is_not_connected = "主机未连接"
+is_not_connected = "{name} 未连接"
+paired_with = "已与 {name} 配对"
+could_not_save_the_host_s_name = "无法保存主机名称"
+too_many_hosts = "主机数量过多"
+permission_denied = "权限不足"
+could_not_pin_its_key = "无法固定其密钥：{error}"
+could_not_trust = "无法将 {name} 设为受信任"
+could_not_trust_s_new_key = "无法将 {name} 的新密钥设为受信任"
+could_not_remember_the_host = "无法记住该主机"
+is_gone_its_cloud_machine_was_discarded = "{name} 已不存在；其云主机已被释放"
+could_not_forget = "无法移除 {value_1} 的记录"
+could_not_move = "无法移动 {value_1}"
+the_computer_refused_the_pairing_code = "计算机拒绝了配对码"
+your_computer_refused_this_code = "你的计算机拒绝了此配对码"
+codes_work_once_for_minutes_if_a = "配对码只能使用一次，有效期为 10 分钟。如果新配对码也被拒绝，请更新计算机上的 Tern，再显示一个新配对码。"
+this_machine_s_cloud_provider_no_longer = "这台机器的云服务提供商与当前设置不再一致"
+could_not_connect_to = "无法连接到 {name}"
+
+[cli.session_pip]
+they_collapse_into_decks = "它们会折叠成叠组"
+they_collapse_into_decks_hides_them_all = "它们会折叠成叠组；按 {keys} 可全部隐藏"
+pictures_in_picture_over = "{name} 上方有 {n} 个画中画"
+kept_as_a_block = "已将 {name} 保留为块"
+kept_a_block_as_a_picture_in = "已将一个块保留为画中画"
+kept_blocks_as_pictures_in_picture = "已将 {n} 个块保留为画中画"
+another_window_left_them_in_no_tab = "另一个窗口未将它们放入任何标签页"
+
+[cli.session_plugin]
+canvas = "画布"
+catalog_problems = "{count, plural, =1 {有一个插件出现问题} other {有 {count} 个插件出现问题}}"
+no_plugin_on_defines_block_type = "{name} 上没有插件定义块类型 {kind}"
+could_not_open_the_block = "无法打开该块"
+no_block_type_on_this_host = "此主机上没有块类型 {value_1}"
+could_not_start_the_block = "无法启动该块"
+
+[cli.session_poll]
+exited_with = "{what} 已退出，状态为 {status}"
+
+[cli.snippet]
+the_directory_doesn_t_exist = "目录 {value_1} 不存在"
+couldn_t_start = "无法启动 {program}：{e}"
+lost_the_program = "与程序失去联系：{error}"
+
+[cli.update_tree]
+the_update_s_patch = "更新补丁有误：{e}"
+it_doesn_t_match_its_checksum = "与其校验和不匹配"
+couldn_t_make_from_the_patch = "无法从补丁生成 {path}：{e}"
+too_short = "长度不足"
+not_a_tree_patch = "不是文件树补丁"
+its_manifest_overruns_it = "清单超出了补丁范围"
+its_manifest_is_invalid = "清单无效：{e}"
+it_names_a_path_tern_won_t = "补丁指定了 Tern 不会写入的路径：{path_formatted}"
+comes_before_its_folder = "{path} 排在其所在文件夹之前"
+it_lists_twice = "补丁重复列出了 {path}"
+links_to_nothing = "{path} 指向不存在的目标"
+has_no_sha = "{path} 缺少 SHA-256 校验值"
+starts_from_a_path_tern_won_t = "{path} 使用了 Tern 不会读取的源路径：{value_2_formatted}"
+s_blob_overruns_the_patch = "{path} 的数据块超出了补丁范围"
+has_no_contents = "{path} 没有内容"
+isn_t_installed_here = "此处未安装 {value_1}"
+isn_t_the_file_the_patch_starts = "{value_1} 不是该补丁所基于的文件"
+it_has_no_contents = "没有内容"
+seek_before_the_start = "定位位置早于起点"
+
+[cli.usage]
+error_json = "不是 JSON：{detail}"
+error_not_object = "不是用量报告：不是 JSON 对象"
+omp_disabled_its_credentials = "omp 已禁用其凭据"
+can_t_run_omp = "无法运行 omp"
+omp_usage_stopped = "omp 用量统计已停止"
+omp_s_usage_report_didn_t_read = "无法读取 omp 的用量报告"
+can_t_run_omp_2 = "无法运行 omp：{error}"
+omp_didn_t_answer = "omp 未响应"
+omp_failed = "omp 运行失败（{status}）"
+
+[cli.web_fonts]
+no_window = "没有窗口"
+status = "状态：{value_1}"
+
+[cli.session_pane]
+untitled_note = "无标题笔记"
+processes = "进程"
+canvas = "画布"
+screen = "屏幕"
+carly = "Carly"
+new_block = "新建块"
+
+[cli.sealed]
+error_random = "缺少随机数 nonce"
+error_too_long = "文本过长，无法封装"
+
+[cli.themes_css]
+error_import = "@import 必须以字符串形式指定主题名称：@import \"dark-nord\";"
+
+[cli.session_webdata]
+shared = "共享"
+private = "私有"
+session = "会话"

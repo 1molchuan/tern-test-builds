@@ -535,7 +535,7 @@ impl Session {
 		let Some(display) = chosen.cloned() else {
 			self.out.emit(Event::Failed(Failure::new(
 				FailureKind::DisplayGone,
-				"The host has no display to share",
+				stencil_i18n::tr!("session.no_display"),
 			)));
 			return;
 		};
@@ -646,9 +646,10 @@ impl Session {
 		}
 		tracing::debug!("the shared display went away");
 		self.close();
-		self
-			.out
-			.emit(Event::Failed(Failure::new(FailureKind::DisplayGone, "The shared display is gone")));
+		self.out.emit(Event::Failed(Failure::new(
+			FailureKind::DisplayGone,
+			stencil_i18n::tr!("session.display_gone"),
+		)));
 		false
 	}
 

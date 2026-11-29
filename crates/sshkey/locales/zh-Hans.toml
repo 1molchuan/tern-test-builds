@@ -1,0 +1,10 @@
+[error]
+malformed = "SSH 数据格式错误"
+unsupported = "不支持 {algorithm} 密钥"
+encrypted = "已加密"
+security-key = "安全密钥通过 ssh-agent 签名"
+mismatch = "私钥与其公钥不匹配"
+bad-signature = "签名验证失败"
+not-attested = "未触碰安全密钥，或安全密钥未能验证用户身份"
+sign = "无法签名：{why}"
+rsa-bits = "{bits} 位 RSA"

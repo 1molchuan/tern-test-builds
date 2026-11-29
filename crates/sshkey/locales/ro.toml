@@ -1,0 +1,10 @@
+[error]
+malformed = "date SSH formatate incorect"
+unsupported = "cheile {algorithm} nu sunt acceptate"
+encrypted = "criptat"
+security-key = "o cheie de securitate semnează prin ssh-agent"
+mismatch = "cheia privată nu corespunde cheii publice"
+bad-signature = "semnătura nu trece verificarea"
+not-attested = "cheia de securitate nu a fost atinsă sau nu a verificat utilizatorul"
+sign = "nu se poate semna: {why}"
+rsa-bits = "RSA pe {bits} biți"

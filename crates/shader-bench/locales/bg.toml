@@ -1,0 +1,5 @@
+[cli]
+missing_or_unreadable_frame = "липсващ или нечетим кадър"
+sizes_differ = "размерите се различават"
+unknown_flag = "непознат флаг {flag}"
+usage = "употреба: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

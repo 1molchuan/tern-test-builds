@@ -22,6 +22,7 @@
 mod control;
 mod watch;
 
+use stencil_i18n::tr;
 use std::{
 	cell::{Cell, RefCell},
 	collections::BTreeMap,
@@ -181,7 +182,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 	} else if wanted && !open {
 		if let Err(why) = bring_out(app, host) {
 			tracing::error!(%why, "desktop pet not opened");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No desktop pet", &why);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("widgets.clawdi.no_desktop_pet"), &why);
 			app.session.set_clawdi(false);
 		}
 	} else if !wanted && open {
@@ -242,7 +243,7 @@ fn report(app: &mut Tern) {
 
 /// Opens the pet's window over its data in Tern's configuration directory.
 fn bring_out(app: &Tern, host: &mut Host) -> Result<(), String> {
-	let dir = crate::settings::config_dir().ok_or("Tern has no configuration directory")?;
+	let dir = crate::settings::config_dir().ok_or_else(|| tr!("widgets.clawdi.tern_has_no_configuration_directory").into_owned())?;
 	let shared = stencil_clawdi::open_data(&dir.join("clawdi")).map_err(|err| err.to_string())?;
 	let (hidden, options) = PET.with_borrow(|p| {
 		p.options.set(app.session.settings.render_options());
@@ -269,7 +270,7 @@ fn bring_out(app: &Tern, host: &mut Host) -> Result<(), String> {
 	let window =
 		stencil_window::open(host, pet, extensions, &stencil_clawdi::pet::options(), TARGET);
 	if !window.is_open() {
-		return Err("Clawdi's window did not open".to_owned());
+		return Err(tr!("widgets.clawdi.clawdi_s_window_did_not_open").into_owned());
 	}
 	PET.with_borrow_mut(|p| {
 		p.out = Some(Out { window, feed, controls, activity, working: BTreeMap::new() });

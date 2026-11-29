@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Obnovit výchozí pohled"
+reset_view_hint = "Obnovit výchozí pohled  Dvojklik"
+model = "3D model"
+points = "{count, plural, one {# bod} few {# body} other {# bodů}}"
+lines = "{count, plural, one {# čára} few {# čáry} other {# čar}}"
+triangles = "{count, plural, one {# trojúhelník} few {# trojúhelníky} other {# trojúhelníků}}"
+
+[navigation]
+examine = "Prohlížet"
+walk = "Chodit"
+fly = "Létat"
+none = "Žádné"
+
+[texture]
+unrecognized_image = "obrázek nelze načíst"

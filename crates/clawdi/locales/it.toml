@@ -1,0 +1,157 @@
+[pet]
+title = "Clawdi"
+standalone_error = "Clawdi si apre in Tern: eseguire il comando «Animaletto sul desktop» dalla tavolozza dei comandi"
+
+[pet_menu]
+stretch = "Stiracchiarsi"
+stretch_now = "Stiracchiarsi ora"
+stretch_interval = "Ogni {count} min"
+off = "Disattivato"
+pattern_editor = "Editor di schemi…"
+character = "Personaggio"
+task_complete_sound = "Suono al completamento dell’attività"
+size = "Dimensioni"
+smaller = "Rimpicciolire"
+larger = "Ingrandire"
+reset_size = "Ripristinare"
+size_pixels = "{count} px"
+hide = "Nascondere Clawdi"
+
+[character]
+cat = "Gatto"
+flower_claude = "Claude fiorito"
+
+[reaction]
+finished = "{agent} ha finito."
+finished_title = "«{title}»: attività completata."
+question = "{agent} ha una domanda."
+question_title = "{agent} ha una domanda: {title}."
+plan = "{agent} chiede di approvare il piano."
+plan_title = "{agent} chiede di approvare il piano: {title}."
+permission = "{agent} ha bisogno della tua autorizzazione."
+permission_title = "{agent} ha bisogno della tua autorizzazione: {title}."
+
+[chrome]
+count_ceiling = "{count}+"
+lines_added = "+{count}"
+lines_removed = "-{count}"
+
+[permissions]
+title = "Clawdi richiede l’autorizzazione di Accessibilità"
+detail = "Autorizzare Tern in Accessibilità per consentire a Clawdi di reagire alla digitazione e allo scorrimento in qualsiasi app. Se la digitazione non viene ancora rilevata dopo aver concesso l’autorizzazione in Accessibilità, autorizzare Tern anche in Monitoraggio input."
+open_accessibility = "Aprire Accessibilità"
+open_input_monitoring = "Aprire Monitoraggio input"
+later = "Più tardi"
+
+[control]
+dragging = "Trascinamento di Clawdi in corso"
+no_work_area = "Nessuna area di lavoro dello schermo disponibile"
+headless_only = "{cursor} e {pet} sono disponibili solo in modalità senza interfaccia grafica; sullo schermo, Clawdi segue il puntatore reale"
+unknown_ask = "Richiesta `{name}` sconosciuta: valori attesi: {values}"
+unknown_reaction = "Reazione `{name}` sconosciuta: valori attesi: {values}"
+unknown_skin = "Aspetto `{name}` sconosciuto: valori attesi: {values}"
+no_preset = "nessuna preimpostazione `{id}`"
+yawn_duration = "la durata dello sbadiglio deve essere compresa tra 0,1 e 10 secondi"
+edit_flight = "la durata del volo di modifica deve essere compresa tra 0,1 e 10 secondi"
+edit_rise = "l’altezza della salita durante la modifica deve essere compresa tra 0 e 2 volte l’altezza dell’animaletto"
+bad_file_stat = "informazioni sul file non valide per `{entry}`: formato previsto {syntax}"
+
+[store]
+create = "creazione di {path}: {error}"
+write = "scrittura di {path}: {error}"
+replace = "sostituzione di {path}: {error}"
+encode = "codifica JSON: {error}"
+
+[editor]
+erase = "Gomma"
+odd-eye = "Occhi di colore diverso"
+swatches = "Campioni di colore"
+title = "Editor del mantello di Clawdi"
+
+[editor.brush]
+caption = "Pennello"
+color = "Colore del pennello"
+color-value = "Colore del pennello {hex}"
+size = "Dimensione del pennello"
+
+[editor.button]
+clear-all = "Cancellare tutto"
+clear-part = "Cancellare la parte"
+delete = "Eliminare"
+export = "Esportare la selezione"
+import = "Importare"
+rename = "Rinominare"
+save = "Salvare"
+save-custom = "Salvare come preimpostazione personalizzata"
+
+[editor.color]
+base = "Base"
+eye-bg = "Sfondo occhi"
+eye-left = "Occhio sinistro"
+eye-right = "Occhio destro"
+eyes = "Occhi"
+outline = "Contorno"
+tooltip = "{label} {hex}"
+
+[editor.dialog]
+cancel = "Annullare"
+clear-all = "Cancellare tutti i punti colorati?"
+clear-part = "Cancellare i punti colorati di «{part}»?"
+delete = "Eliminare «{name}»?"
+export = "Esportare la preimpostazione"
+import = "Importare la preimpostazione"
+ok = "OK"
+
+[editor.error]
+delete = "Impossibile eliminare la preimpostazione."
+export = "Impossibile esportare la preimpostazione."
+import = "Impossibile importare la preimpostazione."
+rename = "Impossibile rinominare la preimpostazione."
+save = "Impossibile salvare la preimpostazione."
+
+[editor.grid]
+label = "Griglia di disegno: {part}"
+
+[editor.name]
+default = "Personalizzata"
+field = "Nome della preimpostazione"
+rename = "Rinominare la preimpostazione"
+save = "Salvare la preimpostazione personalizzata"
+
+[editor.part]
+body = "Corpo"
+ear-l = "Orecchio sx"
+ear-r = "Orecchio dx"
+front-l = "Zampa ant. sx"
+front-r = "Zampa ant. dx"
+head = "Testa"
+label = "Parte"
+rear-l = "Zampa post. sx"
+rear-r = "Zampa post. dx"
+tail = "Coda"
+
+[editor.preset]
+black-cat = "Gatto nero"
+brown-tabby = "Gatto tigrato marrone"
+built-in = "Integrate"
+built-in-label = "{name}, integrata"
+calico-cat = "Gatto tricolore"
+cheese-cat = "Gatto arancione"
+custom = "Personalizzate"
+custom-label = "{name}, personalizzata"
+default-name = "La mia preimpostazione"
+mackerel-tabby = "Gatto a strisce sottili"
+russian-blue = "Blu di Russia"
+siamese-cat = "Gatto siamese"
+white-cat = "Gatto bianco"
+
+[editor.presets]
+heading = "Preimpostazioni"
+
+[editor.status]
+applied = "Preimpostazione {name} applicata"
+deleted = "Preimpostazione {name} eliminata"
+exported = "Preimpostazione {name} esportata"
+imported = "{count, plural, one {Preimpostazione importata} other {{count} preimpostazioni importate}}"
+renamed = "Preimpostazione rinominata"
+saved = "Preimpostazione {name} salvata"

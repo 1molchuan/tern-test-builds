@@ -28,6 +28,8 @@ pub use self::{
 	net::{Net, NetConfig},
 	pool::PeerConn,
 };
+use stencil_i18n::tr;
+
 use crate::{NodeId, Way};
 
 /// The UDP port a mesh node binds by default, beside Tern's 8376 so the two
@@ -79,13 +81,13 @@ impl Default for ProtocolOpts {
 pub enum ListenError {
 	/// The protocol is not among those the node declared when it bound:
 	/// TLS does not offer it, so no peer could connect for it.
-	#[error("the protocol was not declared when the node bound")]
+	#[error("{}", tr!("listen.not_declared"))]
 	NotDeclared,
 	/// A live listener holds the protocol; drop or close it first.
-	#[error("the protocol is already served by a live listener")]
+	#[error("{}", tr!("listen.already_claimed"))]
 	AlreadyClaimed,
 	/// The node is shut down.
-	#[error("the node is shut down")]
+	#[error("{}", tr!("listen.closed"))]
 	Closed,
 }
 
@@ -95,41 +97,41 @@ pub enum ListenError {
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum NetError {
 	/// The peer book has no way to the node.
-	#[error("no way to the node is known")]
+	#[error("{}", tr!("connect.no_ways"))]
 	NoWays,
 	/// Every way failed; what each one did, in the order they were tried.
-	#[error("unreachable on {} ways", .tried.len())]
+	#[error("{}", tr!("connect.unreachable", count = .tried.len()))]
 	Unreachable {
 		/// Each way tried and why it failed.
 		tried: Vec<(Way, WayError)>,
 	},
 	/// The peer refused the connection ([`close::DENIED`]): not admitted,
 	/// or rate-limited.
-	#[error("refused by the peer: {reason}")]
+	#[error("{}", tr!("connect.refused", reason = .reason))]
 	Refused {
 		/// The reason the peer gave.
 		reason: String,
 	},
 	/// This node is shut down.
-	#[error("this node is shut down")]
+	#[error("{}", tr!("connect.closed"))]
 	Closed,
 	/// The peer declares the protocol but does not serve it now
 	/// ([`close::NOT_SERVING`]): the role behind it is off there.
-	#[error("the peer does not serve {} now", .alpn.escape_ascii())]
+	#[error("{}", tr!("connect.not_serving", alpn = .alpn.escape_ascii().to_string()))]
 	NotServing {
 		/// The protocol.
 		alpn: &'static [u8],
 	},
 	/// The peer does not speak the protocol at all: TLS found no common
 	/// ALPN.
-	#[error("the peer does not speak {}", .alpn.escape_ascii())]
+	#[error("{}", tr!("connect.no_protocol", alpn = .alpn.escape_ascii().to_string()))]
 	NoProtocol {
 		/// The protocol.
 		alpn: &'static [u8],
 	},
 	/// The peer's listener for the protocol is full ([`close::BUSY`]);
 	/// retry with backoff.
-	#[error("the peer is busy on {}", .alpn.escape_ascii())]
+	#[error("{}", tr!("connect.busy", alpn = .alpn.escape_ascii().to_string()))]
 	Busy {
 		/// The protocol.
 		alpn: &'static [u8],
@@ -143,7 +145,7 @@ pub enum NetError {
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum WayError {
 	/// The way's host name did not resolve.
-	#[error("cannot resolve {host}")]
+	#[error("{}", tr!("way.resolve", host = .host))]
 	Resolve {
 		/// The name.
 		host:  String,
@@ -153,21 +155,21 @@ pub enum WayError {
 	},
 	/// This node could not make the TLS configuration for the dial (its
 	/// key was refused).
-	#[error("cannot make the TLS configuration")]
+	#[error("{}", tr!("way.tls"))]
 	Tls(#[source] Arc<io::Error>),
 	/// QUIC refused to start the connection (an address it cannot send
 	/// to, no endpoint for the address family).
-	#[error("cannot start a connection")]
+	#[error("{}", tr!("way.connect"))]
 	Connect(#[from] noq::ConnectError),
 	/// The handshake or the connection failed (no answer, refused, TLS).
-	#[error("the connection failed")]
+	#[error("{}", tr!("way.connection"))]
 	Connection(#[from] noq::ConnectionError),
 	/// The relay could not route to the node (no relay, the relay
 	/// unreachable, the node not linked to it).
-	#[error("the relay could not reach the node")]
+	#[error("{}", tr!("way.relay"))]
 	Relay(#[source] crate::relay::RelayError),
 	/// Whoever answered holds another key.
-	#[error("the key there is {seen}, not node {expected}'s")]
+	#[error("{}", tr!("way.wrong_key", seen = .seen, expected = .expected.to_string()))]
 	WrongKey {
 		/// The node dialed.
 		expected: NodeId,
@@ -175,6 +177,6 @@ pub enum WayError {
 		seen:     String,
 	},
 	/// No answer within the dial deadline.
-	#[error("no answer within {0:?}")]
+	#[error("{}", tr!("way.timeout", duration = format!("{:?}", .0)))]
 	Timeout(Duration),
 }

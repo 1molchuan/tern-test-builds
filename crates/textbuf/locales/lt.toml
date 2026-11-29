@@ -1,0 +1,17 @@
+[change]
+base_len = "Pakeitimų rinkiniui reikia {expected} baitų, o tekste jų yra {actual}"
+char_boundary = "Poslinkis {at} nesutampa su simbolio riba"
+out_of_bounds = "Keičiamas intervalas {range} peržengia teksto pabaigą ({base_len} baitų)"
+unordered = "Keičiamas intervalas {range} pateiktas ne eilės tvarka arba persidengia su kitu intervalu"
+
+[encoding]
+mixed = "Mišri"
+restart = "Koduotė ne {assumed}: iškoduokite iš naujo naudodami {fallback}"
+
+[ot]
+base_len = "Pakeitimui reikia {actual} baitų, o tekste jų buvo {expected}"
+future = "Bazinė versija {base} naujesnė už versiją {version}"
+stale = "Bazinė versija {base} senesnė už {oldest}"
+
+[search]
+multiline = "Paieškos šablonai atitinka tekstą tik vienos eilutės ribose"

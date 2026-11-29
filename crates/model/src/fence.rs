@@ -47,6 +47,7 @@ use std::{
 
 use stencil_diagram_view::figure::STREAM_MS;
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_mesh::{Files, Format, Input, MapSource, Mesh, Stats, Viewpoint, vrml::World};
 #[cfg(native)]
 use stencil_thread::Qos;
@@ -634,24 +635,19 @@ fn schedule<A: HasUi>(ui: &mut Ui<A>, state: &Rc<RefCell<State>>, delay: f64) {
 /// empty before anything arrived.
 fn facts_text(stats: &Stats) -> String {
 	// Ties go to the later kind: triangles over lines over points.
-	let kinds = [(stats.points, "point"), (stats.lines, "line"), (stats.triangles, "triangle")];
-	let Some((n, kind)) = kinds
+	let kinds = [
+		(stats.points, "fence.points"),
+		(stats.lines, "fence.lines"),
+		(stats.triangles, "fence.triangles"),
+	];
+	let Some((count, key)) = kinds
 		.into_iter()
 		.filter(|&(n, _)| n > 0)
 		.max_by_key(|&(n, _)| n)
 	else {
 		return String::new();
 	};
-	let digits = n.to_string();
-	let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
-	for (at, digit) in digits.chars().enumerate() {
-		if at > 0 && (digits.len() - at).is_multiple_of(3) {
-			grouped.push(',');
-		}
-		grouped.push(digit);
-	}
-	let plural = if n == 1 { "" } else { "s" };
-	format!("{grouped} {kind}{plural}")
+	tr!(key, count = count)
 }
 
 #[cfg(test)]
@@ -710,12 +706,25 @@ mod tests {
 
 	#[test]
 	fn facts_name_the_most_numerous_kind() {
-		let stats = |triangles, lines, points| Stats { triangles, lines, points, ..Stats::default() };
-		assert_eq!(facts_text(&stats(0, 0, 0)), "");
-		assert_eq!(facts_text(&stats(1204, 96, 0)), "1,204 triangles");
-		assert_eq!(facts_text(&stats(0, 0, 8000)), "8,000 points");
-		assert_eq!(facts_text(&stats(0, 96, 12)), "96 lines");
-		assert_eq!(facts_text(&stats(1, 0, 0)), "1 triangle");
-		assert_eq!(facts_text(&stats(0, 0, 1_234_567)), "1,234,567 points");
+		stencil_i18n::with_locale(stencil_i18n::Locale::EN, || {
+			let stats = |triangles, lines, points| Stats { triangles, lines, points, ..Stats::default() };
+			assert_eq!(facts_text(&stats(0, 0, 0)), "");
+			assert_eq!(facts_text(&stats(1204, 96, 0)), "1,204 triangles");
+			assert_eq!(facts_text(&stats(0, 0, 8000)), "8,000 points");
+			assert_eq!(facts_text(&stats(0, 96, 12)), "96 lines");
+			assert_eq!(facts_text(&stats(1, 0, 0)), "1 triangle");
+			assert_eq!(facts_text(&stats(0, 0, 1_234_567)), "1,234,567 points");
+		});
+	}
+
+	#[test]
+	fn facts_pseudo_localize_the_plural_message() {
+		stencil_i18n::with_locale(stencil_i18n::Locale::EN_XA, || {
+			let stats = Stats { triangles: 1204, ..Stats::default() };
+			let text = facts_text(&stats);
+			assert!(text.starts_with('['), "{text}");
+			assert!(text.contains("1,204"), "{text}");
+			assert!(!text.contains("triangles"), "{text}");
+		});
 	}
 }

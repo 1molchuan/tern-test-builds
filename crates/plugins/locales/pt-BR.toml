@@ -1,0 +1,209 @@
+[manifest]
+relative_path = '{field} {path} deve ser um caminho relativo dentro do plugin'
+entry_extension = '{field} {path} deve ser um arquivo .luau ou .lua'
+manifest_size = 'plugin.toml excede 64 KiB'
+missing_schema = 'esquema ausente'
+unsupported_schema = 'esquema {schema} não compatível'
+integer_schema = 'o esquema deve ser um número inteiro'
+invalid_id = 'ID {id} inválido (de 1 a 32 caracteres: letras minúsculas, dígitos e -)'
+reserved_id = 'o ID de plugin "tern" é reservado para blocos nativos'
+name_length = 'o nome deve ter de 1 a 64 caracteres'
+needs_entry = 'é necessária uma entrada host ou window'
+blocks_need_host = 'os blocos precisam de uma entrada host'
+lenses_need_host = 'as lentes precisam de uma entrada host'
+invalid_block_id = 'ID de bloco {id} inválido'
+duplicate_block_id = 'ID de bloco {id} duplicado'
+invalid_lens_id = 'ID de lente {id} inválido'
+duplicate_lens_id = 'ID de lente {id} duplicado'
+lens_missing_pattern = 'a lente {id} precisa de pelo menos um padrão de correspondência'
+invalid_locale = '{field} {tag} deve ser uma tag de idioma válida'
+duplicate_id = 'ID {id} duplicado'
+too_many_plugins = 'plugins demais'
+read_link = 'não foi possível ler o link: {error}'
+relative_link = 'o destino do link {target} não é um caminho absoluto'
+link_not_dir = 'o destino do link {target} não é um diretório'
+no_manifest = 'plugin.toml ausente'
+read_manifest = 'não foi possível ler plugin.toml: {error}'
+missing_entry = 'entrada {entry} ausente'
+read_style = 'não foi possível ler o estilo {style}: {error}'
+styles_size = 'os estilos excedem 256 KiB'
+
+[i18n]
+relative_dir = 'tern.i18n.load_dir: {path} deve ser um caminho relativo dentro do plugin'
+outside_package = 'tern.i18n.load_dir: {path} aponta para fora do plugin'
+too_many_files = 'tern.i18n.load_dir: mais de 64 arquivos de idioma'
+catalog_error = 'tern.i18n.load_dir {path}: {error}'
+invalid_locale = 'tern.i18n: localidade {tag} inválida'
+invalid_bytes = 'tern.i18n.number: a quantidade de bytes deve ser finita, não negativa e menor que 2^64'
+invalid_decimals = 'tern.i18n.number: o número de casas decimais deve ser no máximo 100'
+invalid_form = 'tern.i18n.ago: form deve ser compact ou prose'
+invalid_list_style = 'tern.i18n.list: style deve ser and, or ou unit'
+catalog_depth = 'tern.i18n.load: as tabelas de tradução têm níveis demais de aninhamento ou contêm ciclos'
+catalog_value = 'tern.i18n.load: {key} deve ser uma string ou uma tabela'
+duplicate_message = 'tern.i18n.load: mensagem {key} duplicada'
+duplicate_locale = 'tern.i18n.load: localidade duplicada'
+
+[vm]
+hard_slice = 'tern: Lua excedeu o limite rígido de {ms} ms por intervalo de execução'
+hook_failed = 'Plugin {plugin}: falha em {hook}'
+read_entry = 'não foi possível ler {path}: {error}'
+paused_hook = 'tern: {hook} foi pausado por {seconds} s após exceder seu limite'
+lua_budget = 'tern: {hook} excedeu {ms} ms'
+cpu_budget = 'tern: {hook} excedeu {ms} ms de tempo de CPU, incluindo chamadas nativas'
+wall_budget = 'tern: {hook} excedeu {ms} ms de tempo decorrido, incluindo chamadas nativas bloqueadas'
+
+[host]
+worker_stopped = "o worker do plugin parou"
+worker_start = "não foi possível iniciar o worker do plugin: {error}"
+no_block = 'não há tipo de bloco {kind} neste host'
+missing_block = 'o bloco {id} foi declarado em plugin.toml, mas não foi definido com tern.block.define'
+missing_lens = 'a lente {id} foi declarada em plugin.toml, mas não foi definida com tern.lens.define'
+spawn_result = 'spawn deve retornar uma tabela de especificação ou nil, mas retornou {kind}'
+reopen_result = 'reopen deve retornar uma linha de comando ou nil, mas retornou {kind}'
+reopen_blank = 'reopen deve retornar uma linha de comando que não esteja em branco nem contenha caracteres de controle'
+
+[async_api]
+vm_gone = "a VM não está mais disponível"
+already_taken = "o resultado da operação assíncrona já foi resgatado"
+sleep_invalid = "tern.sleep: ms deve ser finito e não negativo"
+sleep_too_large = "tern.sleep: a duração é grande demais"
+
+[timer]
+invalid_time = "tern.timer: ms deve ser finito"
+plugin_gone = "o plugin não está mais disponível"
+too_large = "tern.timer: ms é grande demais"
+
+[process]
+empty_argv = '{call}: argv está vazio'
+io = '{call} {program}: {error}'
+kill_signal = 'tern.process.spawn: kill aceita "terminate", "interrupt" ou "kill", não {signal}'
+split = '{call}: split deve ser "lines" ou "chunks", não {mode}'
+run_arguments = "tern.process.run(argv, opts?, cb): argumentos inválidos"
+carly_spawn = "tern.process.spawn não está disponível para Carly"
+unavailable = "tern.process não está disponível no iOS"
+stdin_closed = "tern.process.spawn: o stdin do processo filho está fechado"
+
+[fetch]
+stopped = 'interrompido'
+io = 'tern.fetch {url}: {reason}'
+arguments = "tern.fetch(url, opts?, cb): argumentos inválidos"
+carly_stream = "tern.fetch: stream não está disponível para Carly"
+invalid_url = "não é um URL absoluto com http ou https"
+
+[fs]
+io = 'tern.fs.{verb} {path}: {error}'
+invalid_bound = 'tern.fs.read: max_bytes deve ser um inteiro não negativo que caiba em usize'
+disk_file = "era esperado um arquivo em disco"
+regular_file = "era esperado um arquivo regular, não um link simbólico"
+over_bound = "o arquivo excede max_bytes"
+invalid_write_path = "tern.fs: caminho de gravação inválido"
+write_outside_workspace = "tern.fs: tentativa de gravação fora da área de trabalho permitida"
+
+[vm_static]
+date_field = "falta o campo '{key}' na tabela de data"
+no_module = "nenhum módulo"
+
+[host_api]
+undeclared_block = 'tern.block.define: o bloco {id} não foi declarado em plugin.toml'
+undeclared_lens = 'tern.lens.define: a lente {id} não foi declarada em plugin.toml'
+unknown_event = 'tern.on: evento do host desconhecido: {name} ({hooks})'
+require_function = '{api}: {id}: `{name}` deve ser uma função'
+block_feature = 'tern.block.define: {id}: recurso desconhecido: {name} ({choices})'
+block_mode = 'tern.block.define: {id}: modo desconhecido: {name} ({choices})'
+block_chat = 'tern.block.define: {id}: `chat` deve ser um booleano, não {kind}'
+block_font = 'tern.block.define: {id}: fonte desconhecida: {name} ({choices})'
+status = 'cx:status: {error}'
+unknown_state = 'estado desconhecido: {state} ({choices})'
+unknown_kind = 'tipo desconhecido: {kind} ({choices})'
+progress = 'o progresso {progress} está fora do intervalo de 0 a 100'
+status_size = 'msg tem {bytes} bytes e excede o limite de {limit}'
+refresh_from_formatter = "tern.chrome.refresh: a chamada não veio de um formatador"
+frame_list = "cx:frame: ops deve ser uma lista"
+status_multiline = "msg deve ter uma única linha sem caracteres de controle"
+
+[canvas]
+string_field = 'o campo {key} do canvas deve ser uma string'
+state_field = 'o estado do canvas precisa de {key}'
+invalid_path = 'caminho inválido no canvas: {path}'
+unknown_path = 'caminho desconhecido no canvas: {path}'
+unknown_parent = 'nó pai desconhecido no canvas em {path}'
+unknown_kind = 'tipo de canvas desconhecido: {kind}'
+unsupported_kind = 'o tipo de canvas {kind} não é compatível'
+missing_view = 'o canvas não tem uma visualização para atualizar'
+replacement_node = 'a substituição no canvas deve ser um nó'
+props_table = 'props do canvas deve ser uma tabela'
+change_size = "a alteração no canvas excede 256 KiB"
+change_md_and_view = "a alteração no canvas não pode conter md e view ao mesmo tempo"
+state_version = "versão do estado do canvas incompatível"
+owner_mismatch = "o proprietário do canvas não corresponde ao esperado"
+root_key = "a chave raiz __canvas do canvas é reservada"
+set_null = "canvas set usa false para remover, não null"
+owner_id = "o proprietário do canvas deve ser um ID de plugin ou carly"
+title_limit = "o título do canvas excede 80 caracteres"
+about_limit = "a descrição do canvas excede 2000 caracteres"
+node_limit = "o canvas excede 2000 nós"
+depth_limit = "o canvas excede a profundidade máxima de 32"
+empty_path = "caminho do canvas vazio"
+change_table = "a alteração do canvas deve ser uma tabela"
+missing_owner = "o proprietário do canvas é obrigatório"
+set_table = "canvas set deve ser uma tabela de caminhos"
+missing_kind = "o nó do canvas precisa de um campo k do tipo string"
+parent_node = "o elemento pai do canvas não é um nó"
+children_list = "os filhos do canvas devem formar uma lista"
+
+[widget]
+id = 'tern.chrome.widget: ID inválido `{id}` (uma letra minúscula seguida de até 31 caracteres entre letras minúsculas, dígitos e `-`)'
+spec = 'tern.chrome.widget `{id}`: {reason}'
+icon = 'ícone desconhecido `{name}`'
+style = 'estilo desconhecido `{style}` (text, bar, ring ou graph)'
+view_field = "o campo `{key}` da visualização de um widget é {kind}"
+string = 'uma string'
+number = 'um número'
+numbers = 'uma lista de números'
+rows = 'uma lista de linhas'
+no_name = "sem nome"
+no_render = "sem função render"
+no_styles = "sem estilos"
+render_table = "a função render de um widget retorna uma tabela de visualização ou nil"
+view_text = "o campo `text` da visualização de um widget é uma string"
+
+[base64]
+decode = 'tern.base64.decode: {reason}'
+
+[json]
+at_path = '{path}: {error}'
+cyclic = '{path}: tabela cíclica'
+value_kind = 'não é possível codificar um valor do tipo {kind} como JSON'
+key_kind = 'não é possível codificar uma chave do tipo {kind} como JSON'
+number = 'não é possível codificar {number} como JSON'
+nested_at_path = '{path}: não é possível codificar tabelas com esse nível de aninhamento como JSON'
+nested = 'não é possível codificar tabelas com esse nível de aninhamento (ou cíclicas) como JSON'
+decode = 'tern.json.decode: {error}'
+
+[parse]
+error = 'tern.parse.{function}: {message}'
+string = '{arg}: esperava uma string, mas recebeu {kind}'
+lines = 'lines: esperava uma lista de strings, mas recebeu {kind}'
+
+[ui]
+error = "tern.ui.{function}: {message}"
+expected = "{arg}: esperava {want}, mas recebeu {kind}"
+cwd = "opts.cwd: esperava o caminho de uma pasta, mas recebeu {cwd}"
+whole = "{arg}: esperava um inteiro no intervalo {min}..={max}, mas recebeu {n}"
+span = "{arg}: esperava um span (uma tabela com um campo `t` do tipo string)"
+node_list = "{arg}: esperava uma lista de nós, mas recebeu um único nó (coloque-o em {{}})"
+node = "{arg}: esperava um nó (uma tabela com um campo `k` do tipo string)"
+one_of = "{arg}: esperava um dos valores de {names}, mas recebeu {value}"
+align = "{arg}: valor desconhecido para align: {value} (start|center|end)"
+truncate = "{arg}: valor desconhecido para truncate: {value} (end|start|middle)"
+severity = "{arg}: nível de gravidade desconhecido: {value} (error|warning|note|help)"
+boolean = "um booleano"
+table = "uma tabela"
+list = "uma lista"
+string = "uma string"
+number = "um número"
+props = "uma tabela de propriedades"
+span_or_string = "um span ou uma string"
+boolean_or_reason = "um booleano ou uma string com o motivo"
+pair = "{arg}: esperava um par {{a, b}}, mas recebeu {kind}"
+triple = "{arg}: esperava uma tripla {{message, line, code}}, mas recebeu {kind}"

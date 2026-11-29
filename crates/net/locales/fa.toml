@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "نمی‌توان سرویس پروتکل bench را راه‌اندازی کرد"
+serving = "پروتکل {protocol} روی udp {bound} فعال است؛ برای توقف Ctrl-C را بزنید"
+udp_way = "{flag} باید مسیری با طرح {scheme} باشد"
+
+[cli]
+bind = "نمی‌توان گره را به نشانی متصل کرد"
+cause = "  دلیل: {error}"
+cold_connects = "{samples} اتصال از صفر به {node} از مسیر {way}"
+connect = "اتصال به سرور ممکن نیست"
+echoes = "{samples} پژواک روی یک اتصال"
+field_help = "مقدار WAY یا {udp} است یا {relay} (گزینهٔ منسوخ {iroh} معادل {relay} در نظر گرفته می‌شود). اگر کارخواه از مسیر\n{relay} بدون {relay_flag} متصل شود، از رلهٔ Stencil استفاده می‌کند؛ {ca_flag} به‌جای مخزن گواهی‌های مورد اعتماد سیستم‌عامل، یک گواهی DER یا PEM را\nمبنا قرار می‌دهد؛ برای نشانی {http} رله (رلهٔ آزمایشی)، ارتباط بدون رمزنگاری برقرار می‌شود.\n{name_flag} نامی به فرایند می‌دهد تا دستورالعمل اجرایی بتواند با همان نام آن را خاتمه دهد؛ همان نام برای خط‌های خروجی ردیف هم به کار می‌رود."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "مقدار {flag} باید دست‌کم 1 باشد"
+key = "ایجاد یا بارگیری کلید گره ممکن نیست"
+needs_value = "برای {flag} باید مقداری مشخص شود"
+no_command = "فرمانی مشخص نشده است"
+one_of = "مقدار {flag} باید یکی از این‌ها باشد: {choices}"
+receive_bytes = "{bytes} بایت از سرور در یک جریان دریافت شد"
+required = "فرمان {command} به {flag} نیاز دارد"
+runtime = "راه‌اندازی محیط اجرا ممکن نیست: {error}"
+send_bytes = "{bytes} بایت در یک جریان"
+stream = "باز کردن جریان ممکن نیست"
+unexpected = "گزینهٔ غیرمنتظرهٔ {flag}"
+unknown_command = "فرمان ناشناخته: {command}"
+unknown_flag = "گزینهٔ ناشناخته: {flag}"
+usage = "شیوهٔ استفاده:"
+
+[cli.field]
+alpns = "مقدار {flag} باید از 1 تا {maximum} باشد"
+blob_interval = "مقدار {flag} باید بیشتر از 0 باشد"
+cert_file = "خواندن یا نوشتن گواهی {path} ممکن نیست"
+cert_pem = "در {path} گواهی‌ای وجود ندارد"
+frame_limit = "اندازهٔ هر فریم حداکثر {size} بایت است"
+link_down = "ارتباط ظرف {duration} برقرار نشد"
+listen = "ارائهٔ سرویس برای پروتکل ممکن نیست"
+metrics = "نوشتن فایل سنجه‌ها ممکن نیست"
+no_peers = "هیچ همتایی وجود ندارد"
+only_none = "{flag} {value}: فقط {none} مجاز است"
+pause = "وقفه باید پیش از {flag} پایان یابد"
+peer_no_way = "مسیری برای رسیدن به {node} وجود ندارد"
+peers_file = "خواندن فایل همتاها در {path} ممکن نیست"
+proxy_bind = "اتصال پراکسی به نشانی محلی ممکن نیست"
+relay = "راه‌اندازی رلهٔ UDP ممکن نیست"
+send_bytes = "{bytes} بایت در یک جریان، حداکثر به‌مدت {limit}"
+silent = "ظرف {duration} چیزی از این ارتباط دریافت نشد"
+stdout = "نوشتن در خروجی استاندارد ممکن نیست"
+task = "یکی از اندازه‌گیری‌ها ناموفق بود"
+tried = "  تلاش از مسیر {way}: {error}"
+
+[connect]
+busy = "همتا روی {alpn} مشغول است"
+closed = "این گره خاموش شده است"
+no_protocol = "همتا از {alpn} پشتیبانی نمی‌کند"
+no_ways = "هیچ مسیر شناخته‌شده‌ای به این گره وجود ندارد"
+not_serving = "همتا فعلاً سرویس {alpn} را ارائه نمی‌دهد"
+refused = "همتا درخواست را رد کرد: {reason}"
+unreachable = "از هیچ‌یک از {count} مسیر در دسترس نیست"
+
+[frame]
+too_large = "فریم بیش از حد بزرگ است"
+
+[join]
+denied = "مقصد درخواست را رد کرد: {reason}"
+exporter = "این اتصال سازوکار صادرکنندهٔ TLS ندارد"
+malformed = "مقصد پیامی با قالب نامعتبر فرستاد"
+sign = "امضا با این کلید ممکن نبود"
+stream = "جریان پیوستن با خطا مواجه شد"
+unexpected = "مقصد خارج از نوبت پاسخ داد"
+
+[listen]
+already_claimed = "یک شنوندهٔ فعال از قبل برای این پروتکل سرویس ارائه می‌کند"
+closed = "گره خاموش شده است"
+not_declared = "پروتکل هنگام اتصال گره به نشانی محلی اعلام نشده بود"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "شناسهٔ گره: 64 رقم شانزده‌شانزدهی یا 32 بایت"
+invalid_encoding = "شناسهٔ گره نامعتبر است (64 رقم شانزده‌شانزدهی یا 52 نویسهٔ base32)"
+invalid_key = "شناسهٔ گره نامعتبر است (کلید عمومی Ed25519 وجود ندارد)"
+not_ed25519 = "کلید Ed25519 نیست"
+
+[parse_way]
+expected = "مسیر اتصال: {udp} یا {relay}"
+invalid = "مسیر اتصال باید {udp} یا {relay} باشد"
+invalid_host = "میزبان نامعتبر است (نشانی IPv6 باید داخل کروشه باشد)"
+invalid_port = "درگاه نامعتبر است"
+iroh_id = "بعد از {prefix} شناسهٔ گره معتبری نیامده است"
+no_host = "پیش از درگاه، میزبان مشخص نشده است"
+no_port = "پس از میزبان، درگاه مشخص نشده است"
+zero_port = "نمی‌توان به درگاه 0 متصل شد"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} اثرانگشت {prefix} نیست"
+no_file_name = "در مسیر میزبان‌های شناخته‌شده نام فایل مشخص نشده است"
+not_directory = "{path} پوشه نیست"
+not_regular = "{path} فایل عادی نیست"
+owned_by_other = "متعلق به کاربر دیگری است"
+owned_by_uid = "متعلق به کاربری با uid {uid} است"
+writable_by_others = "دیگران هم می‌توانند در آن بنویسند (مجوز {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "سیاست دسترسی ({rules})"
+missing = "{path} (وجود ندارد: همهٔ تلاش‌های ورود رد می‌شوند)"
+no_rules = "هیچ قاعده‌ای برای {directive} وجود ندارد: همهٔ تلاش‌های ورود رد می‌شوند"
+one_rule = "1 قاعدهٔ {directive}"
+own_keys = "سیاست داخلی حالت کاربر (هر کلیدی در {file} خودتان)"
+rules = "{count} قاعدهٔ {directive}"
+
+[proxy]
+invalid = "{var} هیچ نشانی پراکسی‌ای مشخص نمی‌کند"
+scheme = "{var}={proxy}: فقط از پراکسی‌های {http} و {https} پشتیبانی می‌شود"
+
+[relay]
+bad_url = "نشانی رله، {url}، از نوع {https} نیست (برای رلهٔ آزمایشی {http} هم مجاز است)"
+broken = "ارتباط با رله قطع شد"
+closed = "رله ارتباط را بست ({reason})"
+ended = "رله به ارتباط پایان داد"
+https_proxy = "پراکسی {proxy} از نوع {https} است؛ ارتباط با رله فقط از طریق پراکسی {http} برقرار می‌شود"
+no_id = "برای اتصال از مسیر رله، شناسهٔ گره مقصد لازم است"
+no_peer = "گره {node} به رله متصل نیست"
+no_relay = "این گره رله‌ای ندارد"
+protocol = "رله پروتکل را نقض کرد"
+proxy = "پراکسی درخواست ایجاد تونل را رد کرد: {status}"
+proxy_no_answer = "پاسخی دریافت نشد"
+proxy_setting = "تنظیم پراکسی قابل استفاده نیست"
+timeout = "رله ظرف {duration} پاسخ نداد"
+tls = "دست‌دهی TLS با رله ناموفق بود"
+unreachable = "دسترسی به {at} ممکن نیست"
+untrusted = "گواهی رله مورد اعتماد نیست (آیا پراکسی ترافیک TLS را بازرسی می‌کند و گواهی ریشه‌اش نصب نشده است؟)"
+upgrade = "رله ارتقا به WebSocket را نپذیرفت"
+
+[relay_frame]
+bad_body = "بدنهٔ فریم رله از نوع {kind} ساختار نامعتبری دارد"
+truncated = "فریم رله از انتهای پیامش فراتر می‌رود"
+
+[relay_hint]
+proxy = "پشت پراکسی HTTP هستید؟ {https_proxy} (و {no_proxy}) را برای سرویس تنظیم کنید"
+trust = "از پراکسی‌ای استفاده می‌کنید که ترافیک TLS را بازرسی می‌کند (مثل Zscaler)؟ گواهی ریشهٔ آن را در مخزن گواهی‌های مورداعتماد سیستم (جاکلیدی System در macOS) نصب کنید"
+
+[ssh]
+encrypted = "رمزگذاری شده است؛ آن را به {agent} اضافه کنید"
+no_agent = "{agent} در دسترس نیست ({socket} تنظیم نشده یا {config})"
+security_key = "امضا با کلید امنیتی از طریق {agent} انجام می‌شود؛ کلید را به آن اضافه کنید"
+short_rsa = "کلید RSA ‏{bits} بیتی (حداقل {minimum} بیت لازم است)"
+signature = "ssh-agent امضای {algorithm} غیرقابل‌استفاده‌ای برگرداند"
+unreadable = "کلید عمومی خواندنی نیست: {error}"
+unsupported = "از کلیدهای {algorithm} پشتیبانی نمی‌شود"
+
+[ssh_agent]
+malformed = "ساختار پیام ssh-agent نامعتبر است"
+refused = "عامل از امضا کردن خودداری کرد"
+too_large = "پیام بیش از حد بزرگ است"
+
+[tailscale]
+json = "ساختار JSON نامعتبر است ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "ساختار پاسخ نامعتبر است: {head}"
+no_json = "پاسخ حاوی JSON نیست: {head}"
+no_principal = "همتا حساب ورود یا برچسب ندارد"
+not_installed = "tailscale نصب نیست (نه LocalAPI در دسترس است، نه CLI)"
+timeout = "مهلت پاسخ‌گویی tailscale تمام شد"
+too_large = "پاسخ بیش از حد بزرگ است"
+
+[tls]
+no_exporter = "دادهٔ لازم برای تولید کلید این اتصال در دسترس نیست"
+
+[way]
+connect = "نمی‌توان اتصال را آغاز کرد"
+connection = "اتصال برقرار نشد"
+no_address = "نشانی موجود نیست"
+relay = "رله نتوانست به گره دسترسی پیدا کند"
+resolve = "نمی‌توان نشانی {host} را پیدا کرد"
+timeout = "تا {duration} پاسخی دریافت نشد"
+tls = "نمی‌توان پیکربندی TLS را ایجاد کرد"
+wrong_key = "کلید دریافتی {seen} است، نه کلید گره {expected}"

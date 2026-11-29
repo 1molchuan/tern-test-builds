@@ -885,12 +885,12 @@ impl Transcript {
 				match reason {
 					Some(acp::StopReason::Cancelled) => turn.status = TurnStatus::Interrupted,
 					Some(acp::StopReason::MaxTokens) => {
-						turn.warning = Some("Stopped at the output limit".into());
+						turn.warning = Some(stencil_i18n::tr!("transcript.output_limit").into());
 					},
 					Some(acp::StopReason::MaxTurnRequests) => {
-						turn.warning = Some("Stopped after too many requests".into());
+						turn.warning = Some(stencil_i18n::tr!("transcript.request_limit").into());
 					},
-					Some(acp::StopReason::Refusal) => turn.warning = Some("The model declined".into()),
+					Some(acp::StopReason::Refusal) => turn.warning = Some(stencil_i18n::tr!("transcript.declined").into()),
 					_ => {},
 				}
 				turn.quota = Quota::from_response(&response);
@@ -1163,7 +1163,7 @@ impl Transcript {
 	fn codex_status(&mut self, status: ext::CodexStatus, now: u64) {
 		if let Some(error) = status.error {
 			let (tone, text) = if error.will_retry {
-				(Tone::Warning, format!("Retrying: {}", error.message))
+				(Tone::Warning, stencil_i18n::tr!("transcript.retrying", error = error.message.as_str()))
 			} else {
 				(Tone::Error, error.message)
 			};
@@ -1174,11 +1174,11 @@ impl Transcript {
 		}
 		if status.closed && !self.codex_closed {
 			self.codex_closed = true;
-			self.codex_notice(Tone::Info, "This thread was closed".to_owned(), now);
+			self.codex_notice(Tone::Info, stencil_i18n::tr!("transcript.thread_closed").into_owned(), now);
 		}
 		if status.archived && !self.codex_archive {
 			self.codex_archive = true;
-			self.codex_notice(Tone::Info, "This thread was archived".to_owned(), now);
+			self.codex_notice(Tone::Info, stencil_i18n::tr!("transcript.thread_archived").into_owned(), now);
 		}
 	}
 
@@ -1516,9 +1516,9 @@ fn same_message(current: Option<&str>, message: Option<&str>) -> bool {
 /// The label of an agent-initiated turn's `source`.
 fn source_label(source: &str) -> String {
 	match source {
-		"background_notification" | "background" => "Background".to_owned(),
-		"goal" => "Goal".to_owned(),
-		"" => "Agent".to_owned(),
+		"background_notification" | "background" => stencil_i18n::tr!("transcript.background").into_owned(),
+		"goal" => stencil_i18n::tr!("transcript.goal").into_owned(),
+		"" => stencil_i18n::tr!("transcript.agent").into_owned(),
 		other => {
 			let words = other.replace(['_', '-'], " ");
 			let mut chars = words.chars();

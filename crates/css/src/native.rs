@@ -14,7 +14,7 @@ use crate::{
 pub fn time(input: &mut Parser<'_>, positive: bool) -> PResult<f32> {
 	let value = values::time(input)?;
 	if !value.is_finite() || value < 0.0 || (positive && value == 0.0) {
-		return invalid("time must be finite and nonnegative (positive where required)");
+		return invalid(stencil_i18n::tr!("error.time_must_be_finite_and_nonnegative_positive_where"));
 	}
 	Ok(value)
 }
@@ -75,11 +75,11 @@ pub fn length(input: &mut Parser<'_>) -> PResult<Length> {
 	let length = if let cssparser::Token::Function(name) = token {
 		let name = name.to_ascii_lowercase();
 		if !matches!(name.as_str(), "calc" | "min" | "max" | "clamp") {
-			return invalid("expected a length calculation");
+			return invalid(stencil_i18n::tr!("error.expected_a_length_calculation"));
 		}
 		let calc = input.parse_nested_block(|i| values::math_fn(&name, i))?;
 		if calc_dimension(&calc) != Some(true) || !finite_calc(&calc) {
-			return invalid("invalid dimensions or nonfinite length calculation");
+			return invalid(stencil_i18n::tr!("error.invalid_dimensions_or_nonfinite_length_calculation"));
 		}
 		Length::from_calc(calc)
 	} else {
@@ -87,7 +87,7 @@ pub fn length(input: &mut Parser<'_>) -> PResult<Length> {
 		values::length(input, false)?
 	};
 	if !finite_length(&length) {
-		return invalid("length must be finite");
+		return invalid(stencil_i18n::tr!("error.length_must_be_finite"));
 	}
 	Ok(length)
 }
@@ -102,7 +102,7 @@ fn positive_length(input: &mut Parser<'_>, strict: bool) -> PResult<Length> {
 		.split()
 		.is_some_and(|(_, n)| n < 0.0 || (strict && n == 0.0))
 	{
-		return invalid("length must be nonnegative (positive where required)");
+		return invalid(stencil_i18n::tr!("error.length_must_be_nonnegative_positive_where_required"));
 	}
 	Ok(length)
 }
@@ -117,7 +117,7 @@ pub fn property(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 					"blink" => Some([0.5, 0.5, 0.0]),
 					"breathe" => Some([0.68, 0.32, 0.07]),
 					"steady" => Some([0.5, 0.0, 0.0]),
-					_ => return invalid("unknown caret animation"),
+					_ => return invalid(stencil_i18n::tr!("error.unknown_caret_animation")),
 				}
 			} else {
 				input.expect_function_matching("caret")?;
@@ -130,6 +130,6 @@ pub fn property(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 				})?)
 			})
 		},
-		_ => return invalid("not a native effect property"),
+		_ => return invalid(stencil_i18n::tr!("error.not_a_native_effect_property")),
 	})
 }

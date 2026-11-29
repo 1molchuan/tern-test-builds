@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "診斷功能尚未初始化（`stencil_trace::init`）"
+no_log_directory = "未指定記錄目錄（請設定 {variable}）"
+already_recording = "已在錄製，儲存路徑為 {path}"
+finishing = "上次的效能分析資料仍在寫入"
+no_writer = "無寫入執行緒：{detail}"

@@ -9,6 +9,7 @@
 //! it lives, with a light impact. A long press on `+` asks Carly instead, as
 //! one on the bell does (`super::phone`).
 
+use stencil_i18n::tr;
 use std::{fmt::Write as _, path::PathBuf};
 
 use stencil_tern_icons::Icon;
@@ -62,7 +63,7 @@ fn show(app: &mut Tern, in_tab: bool) {
 	app.phone_ui.bar.new.in_tab = in_tab;
 	app.phone_ui.bar.new.dir = None;
 	let name = app.session.current_space().name.clone();
-	phone_sheet::open(app, Spec::new(format!("New in {name}")).class("pn-new"), |app, parts| {
+	phone_sheet::open(app, Spec::new(tr!("phone.new.new_in", name = &name)).class("pn-new"), |app, parts| {
 		app.phone_ui.bar.new.page = parts.page;
 		fill(app);
 	});
@@ -91,14 +92,14 @@ fn fill(app: &mut Tern) {
 	let bar = ui!(ui, page =>
 		<div class="pn-bar">
 			<button class="pn-dir tp-press tp-btn" type="button" aria-haspopup="dialog"
-				aria-label={format!("Starts in {dir}. Choose a folder")}
+				aria-label={tr!("phone.new.starts_in", dir = &dir)}
 				on:click={|app: &mut Tern, _| pick_folder(app)}>
 				<i:folder/><span class="pn-dl">{dir}</span><i:chev class="pn-chev"/>
 			</button>
-			<div ref=seg class="pn-seg" role="radiogroup" aria-label="Where it opens"/>
+			<div ref=seg class="pn-seg" role="radiogroup" aria-label={tr!("phone.new.where_it_opens")}/>
 		</div>
 	);
-	for (label, tab) in [("New tab", false), ("In tab", true)] {
+	for (label, tab) in [(tr!("phone.new.new_tab"), false), (tr!("phone.new.in_tab"), true)] {
 		let on = in_tab == tab;
 		ui!(ui, bar.seg =>
 			<button class="pn-sg tp-press" class:on={on} role="radio" type="button"
@@ -108,25 +109,25 @@ fn fill(app: &mut Tern) {
 	}
 	let tiles = phone_sheet::tiles(ui, page);
 	let common = [
-		("Terminal", Icon::TileShell, String::from("login shell"), Kind::Terminal, "terminal"),
+		(tr!("phone.new.terminal"), Icon::TileShell, tr!("phone.new.login_shell").into_owned(), Kind::Terminal, "terminal"),
 		(
-			"Agent",
+			tr!("phone.new.agent"),
 			Icon::TileAgent,
 			if agent.is_empty() {
-				String::from("agent chat")
+				tr!("phone.new.agent_chat").into_owned()
 			} else {
 				agent
 			},
 			Kind::Agent,
 			"agent",
 		),
-		("Git", Icon::TileGit, git, Kind::Block(Command::NewGitBlock), "git"),
-		("Files", Icon::Files, String::from("full-page tree"), Kind::Block(Command::Files), "files"),
-		("Note", Icon::TileNote, String::from("Markdown"), Kind::Block(Command::NewNote), "note"),
+		(tr!("phone.new.git"), Icon::TileGit, git, Kind::Block(Command::NewGitBlock), "git"),
+		(tr!("phone.new.files"), Icon::Files, tr!("phone.new.full_page_tree").into_owned(), Kind::Block(Command::Files), "files"),
+		(tr!("phone.new.note"), Icon::TileNote, tr!("phone.new.markdown").into_owned(), Kind::Block(Command::NewNote), "note"),
 		(
-			"Carly",
+			tr!("phone.new.carly"),
 			Icon::TileCarly,
-			String::from("assistant"),
+			tr!("phone.new.assistant").into_owned(),
 			Kind::Block(Command::NewCarlyBlock),
 			"carly",
 		),
@@ -138,16 +139,16 @@ fn fill(app: &mut Tern) {
 			.on_click(move |app| create(app, kind))
 			.mount(ui, tiles);
 	}
-	phone_sheet::section(ui, page, "Workspace blocks");
-	let group = phone_sheet::group(ui, page, "Workspace blocks");
+	phone_sheet::section(ui, page, &tr!("phone.new.workspace_blocks"));
+	let group = phone_sheet::group(ui, page, &tr!("phone.new.workspace_blocks"));
 	let more = [
-		("Browser preview", Icon::Globe, "URL / localhost", Command::NewBrowserBlock),
-		("Task board", Icon::TileBoard, "TODO.md", Command::NewBoardBlock),
-		("SQLite database…", Icon::TileDatabase, ".db / memory", Command::NewDatabase),
-		("Notebook…", Icon::TilePython, ".ipynb", Command::NewNotebook),
-		("Canvas", Icon::Canvas, "sketch", Command::NewCanvasBlock),
-		("Processes", Icon::TileMonitor, "task manager", Command::NewTaskManagerBlock),
-		("Remote screen", Icon::TileScreen, "live display", Command::NewScreenBlock),
+		(tr!("phone.new.browser_preview"), Icon::Globe, tr!("phone.new.url_localhost"), Command::NewBrowserBlock),
+		(tr!("phone.new.task_board"), Icon::TileBoard, "TODO.md".into(), Command::NewBoardBlock),
+		(tr!("phone.new.sqlite_database"), Icon::TileDatabase, tr!("phone.new.database_file_or_memory"), Command::NewDatabase),
+		(tr!("phone.new.notebook"), Icon::TilePython, ".ipynb".into(), Command::NewNotebook),
+		(tr!("phone.new.canvas"), Icon::Canvas, tr!("phone.new.sketch"), Command::NewCanvasBlock),
+		(tr!("phone.new.processes"), Icon::TileMonitor, tr!("phone.new.task_manager"), Command::NewTaskManagerBlock),
+		(tr!("phone.new.remote_screen"), Icon::TileScreen, tr!("phone.new.live_display"), Command::NewScreenBlock),
 	];
 	for (label, icon, value, command) in more {
 		Row::new(label)
@@ -161,7 +162,7 @@ fn fill(app: &mut Tern) {
 /// The Git tile's line: the focused checkout's branch and changes.
 fn git_line(app: &Tern) -> String {
 	let Some(sum) = app.session.focus_id().and_then(|id| app.session.git_of(id)) else {
-		return String::from("no checkout here");
+		return tr!("phone.new.no_checkout_here").into_owned();
 	};
 	let mut line = sum
 		.branch
@@ -197,9 +198,9 @@ fn pick_folder(app: &mut Tern) {
 		}
 	}
 	let chosen = folder(app);
-	phone_sheet::push(app, "Start in", move |app, page| {
+	phone_sheet::push(app, tr!("phone.new.start_in"), move |app, page| {
 		let ui = &mut app.ui;
-		let group = phone_sheet::group(ui, page, "Folders");
+		let group = phone_sheet::group(ui, page, &tr!("phone.new.folders"));
 		for dir in dirs {
 			let label = display_path(&dir);
 			let mut row = Row::new(label).icon(Icon::Folder);

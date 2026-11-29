@@ -201,7 +201,8 @@ impl<A: 'static> Completion<A> {
 			ids.push(id);
 		}
 		if rows.len() > max_rows {
-			ui!(ui, r.list => <div class="cmpl-more">{format!("{} more · type to narrow", rows.len() - max_rows)}</div>);
+			let more = stencil_i18n::tr!("completion.more", count = rows.len() - max_rows);
+			ui!(ui, r.list => <div class="cmpl-more">{more}</div>);
 		}
 		let mut completion = Self {
 			root: r.root,

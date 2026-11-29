@@ -42,6 +42,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use stencil_i18n::tr;
 use stencil_markdown_view::Fence;
 use stencil_math::Size;
 use stencil_term::{Document, Node};
@@ -329,8 +330,8 @@ impl Run {
 		for class in ["btn", "sm", "quiet", "code-out-clear"] {
 			ui.add_class(clear, class);
 		}
-		ui.set_attr(clear, "title", "Clear output");
-		ui.set_attr(clear, "aria-label", "Clear output");
+		ui.set_attr(clear, "title", tr!("run.clear_output"));
+		ui.set_attr(clear, "aria-label", tr!("run.clear_output"));
 		chips::append_icon(ui, clear, Icon::X);
 		ui.append(foot, clear);
 		ui.add_class(card, "ran");
@@ -376,21 +377,30 @@ impl Run {
 		};
 		let (state, tone, time) = match &self.phase {
 			Phase::Running { since, stopping } => {
-				let state = if *stopping { "Stopping…" } else { "Running" };
-				(state.to_owned(), "live", clock_of(*since).text(ui.now))
+				let state = if *stopping {
+					tr!("run.stopping")
+				} else {
+					tr!("run.running")
+				};
+				(state.into_owned(), "live", clock_of(*since).text(ui.now))
 			},
 			Phase::Ended { code: Some(0), ms, .. } => {
-				(String::from("Done"), "ok", clock::format(*ms, Format::Short))
+				(tr!("run.done").into_owned(), "ok", clock::format(*ms, Format::Short))
 			},
 			Phase::Ended { code: Some(code), ms, stopped: false } => {
-				(format!("exit {code}"), "bad", clock::format(*ms, Format::Short))
+				(tr!("run.exit_code", code = *code), "bad", clock::format(*ms, Format::Short))
 			},
 			Phase::Ended { ms, stopped, .. } => (
-				String::from(if *stopped { "Stopped" } else { "Killed" }),
+				if *stopped {
+					tr!("run.stopped")
+				} else {
+					tr!("run.killed")
+				}
+				.into_owned(),
 				"muted",
 				clock::format(*ms, Format::Short),
 			),
-			Phase::Failed(why) => (format!("Couldn't start: {why}"), "bad", String::new()),
+			Phase::Failed(why) => (tr!("run.failed_to_start", reason = why), "bad", String::new()),
 		};
 		let (el, clock_el) = (shown.state, shown.time);
 		if ui.text_content(el) != state {
@@ -428,27 +438,27 @@ const fn clock_of(since: f64) -> Timer {
 /// (`.code-icon`) is the icon alone, the word its accessible name.
 fn label<A: 'static>(ui: &mut Ui<A>, button: NodeId, shell: Shell, running: Option<bool>) {
 	let (icon, text) = match running {
-		None => (Icon::Play, "Run"),
-		Some(false) => (Icon::Stop, "Stop"),
-		Some(true) => (Icon::Stop, "Stopping…"),
+		None => (Icon::Play, tr!("run.run")),
+		Some(false) => (Icon::Stop, tr!("run.stop")),
+		Some(true) => (Icon::Stop, tr!("run.stopping")),
 	};
 	let named = ui
 		.attr(button, "aria-label")
 		.and_then(|v| v.text())
-		.is_some_and(|name| name == text);
+		.is_some_and(|name| name == text.as_ref());
 	if named {
 		return;
 	}
 	ui.clear_children(button);
 	chips::append_icon(ui, button, icon);
 	if !ui.has_class(button, "code-icon") {
-		ui.append_text(button, text);
+		ui.append_text(button, &text);
 	}
 	ui.set_attr(button, "aria-label", text);
 	let title = match running {
-		None => format!("Run with {}", shell.program()),
-		Some(false) => String::from("Stop: interrupt the command"),
-		Some(true) => String::from("Stopping the command"),
+		None => tr!("run.run_shell", shell = shell.program()),
+		Some(false) => tr!("run.stop_interrupt_the_command").into_owned(),
+		Some(true) => tr!("run.stopping_command").into_owned(),
 	};
 	ui.set_attr(button, "title", title);
 	if running == Some(true) {

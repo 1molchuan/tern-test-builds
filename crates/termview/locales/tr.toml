@@ -1,0 +1,30 @@
+[grid]
+label = "Terminal"
+input = "Terminal girişi"
+copied = "Kopyalandı"
+back_to_live = "Canlı ekrana dön"
+latest = "En son"
+lines_below = "{count, plural, one {{count} satır aşağıda} other {{count} satır aşağıda}}"
+turn = "tur {count}"
+turn_of = "{turn}. tur / {total}"
+
+[prompt]
+toolbar = "Komut istemleri"
+previous = "Önceki komut istemi"
+next = "Sonraki komut istemi"
+live = "Canlı"
+new_lines = "{count} yeni"
+failed = "Komut başarısız"
+failed_actions = "Komut başarısız: diğer eylemler"
+fold = "{count, plural, other {{digits} satır · Katla}}"
+unfold = "{count, plural, other {{digits} satır katlandı · Katlamayı aç}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds},{tenths} sn"
+minutes_seconds = "{minutes} dk {seconds} sn"
+
+[link]
+open_command = "{url}  Açmak için ⌘-tıkla"
+open_control = "{url}  Açmak için Ctrl-tıkla"

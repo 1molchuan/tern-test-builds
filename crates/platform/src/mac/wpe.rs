@@ -2423,14 +2423,14 @@ impl Views {
 			return page.call(call, op, Pasteboard);
 		}
 		let Some(engine) = Engine::loaded() else {
-			return Some(Err(String::from("the page did not load: no web engine")));
+			return Some(Err(stencil_i18n::tr!("web_error.no_engine").into_owned()));
 		};
 		if web.driver.borrow().is_none() {
 			let target = entry.target.clone();
 			let report = move |event| target.report(event);
 			let Some(driver) = drive::Driver::new(engine, web, Pasteboard, report) else {
 				tracing::warn!(id = id.0, "cannot start driving a web view");
-				return Some(Err(String::from("the page did not load")));
+				return Some(Err(stencil_i18n::tr!("web_error.not_loaded").into_owned()));
 			};
 			web.driver.replace(Some(driver));
 			if !web.visible.get() {

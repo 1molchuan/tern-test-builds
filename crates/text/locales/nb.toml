@@ -1,0 +1,3 @@
+[error]
+cannot_parse_font_for_family = "kan ikke tolke skrifttypen for skriftfamilien {family}: {message}"
+cannot_read_font = "kan ikke lese skrifttypen {path}: {source}"

@@ -26,6 +26,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use stencil_i18n::tr;
+
 use stencil_sys::fs::{open_no_follow, private_dirs, private_files};
 
 /// Why the open `file` cannot be trusted as this user's own, if it cannot:
@@ -38,7 +40,7 @@ fn untrusted(file: &File) -> io::Result<Option<String>> {
 	let meta = file.metadata()?;
 	let me = stencil_sys::user::uid();
 	if meta.uid() != me {
-		return Ok(Some(format!("owned by uid {}", meta.uid())));
+		return Ok(Some(tr!("pins.owned_by_uid", uid = meta.uid())));
 	}
 	// A group whose one member is this user (`umask 002`) counts as nobody.
 	#[cfg(hosts)]
@@ -46,7 +48,7 @@ fn untrusted(file: &File) -> io::Result<Option<String>> {
 		return Ok(None);
 	}
 	Ok((meta.mode() & 0o022 != 0)
-		.then(|| format!("writable by others (mode {:o})", meta.mode() & 0o7777)))
+		.then(|| tr!("pins.writable_by_others", mode = format!("{:o}", meta.mode() & 0o7777))))
 }
 
 /// Why the open `file` cannot be trusted as this user's own, if it cannot:
@@ -56,7 +58,7 @@ fn untrusted(file: &File) -> io::Result<Option<String>> {
 /// When its owner cannot be read.
 #[cfg(windows)]
 fn untrusted(file: &File) -> io::Result<Option<String>> {
-	Ok((!stencil_sys::fs::owned_by_me(file)?).then(|| String::from("owned by another user")))
+	Ok((!stencil_sys::fs::owned_by_me(file)?).then(|| tr!("pins.owned_by_other").into_owned()))
 }
 
 /// Checks that `dir` exists, is a directory of this user's, writable by
@@ -69,11 +71,11 @@ fn check_dir(dir: &Path) -> io::Result<()> {
 	options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS);
 	let handle = options.open(dir)?;
 	if !handle.metadata()?.is_dir() {
-		return Err(io::Error::other(format!("{} is not a directory", dir.display())));
+		return Err(io::Error::other(tr!("pins.not_directory", path = dir.display().to_string())));
 	}
 	match untrusted(&handle)? {
 		Some(why) => {
-			Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{}: {why}", dir.display())))
+			Err(io::Error::new(io::ErrorKind::PermissionDenied, tr!("paths.error", path = dir.display().to_string(), error = why)))
 		},
 		None => Ok(()),
 	}
@@ -131,12 +133,12 @@ impl KnownHosts {
 		check_dir(dir)?;
 		let meta = file.metadata()?;
 		if !meta.is_file() {
-			return Err(io::Error::other(format!("{} is not a regular file", self.path.display())));
+			return Err(io::Error::other(tr!("pins.not_regular", path = self.path.display().to_string())));
 		}
 		if let Some(why) = untrusted(&file)? {
 			return Err(io::Error::new(
 				io::ErrorKind::PermissionDenied,
-				format!("{}: {why}", self.path.display()),
+				tr!("paths.error", path = self.path.display().to_string(), error = why),
 			));
 		}
 		let mut text = String::new();
@@ -203,7 +205,7 @@ impl KnownHosts {
 		if !fingerprint.starts_with("SHA256:") || fingerprint.contains(char::is_whitespace) {
 			return Err(io::Error::new(
 				io::ErrorKind::InvalidInput,
-				format!("{fingerprint:?} is not a SHA256: fingerprint"),
+				tr!("pins.bad_fingerprint", fingerprint = format!("{fingerprint:?}"), prefix = "SHA256:"),
 			));
 		}
 		self.rewrite(authority, Some(fingerprint)).map(|_| ())
@@ -240,7 +242,7 @@ impl KnownHosts {
 		let name = self
 			.path
 			.file_name()
-			.ok_or_else(|| io::Error::other("known hosts path has no file name"))?
+			.ok_or_else(|| io::Error::other(tr!("pins.no_file_name").into_owned()))?
 			.to_string_lossy();
 		let lock = open_no_follow(
 			&dir.join(format!(".{name}.lock")),

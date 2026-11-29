@@ -20,6 +20,7 @@
 //! cells selected the sheet shows their common kind and tags (adding or
 //! removing a tag changes every one) and a note instead of the metadata.
 
+use stencil_i18n::tr;
 use serde_json::{Map, Value};
 use stencil_code::{CodeView, Document, Layout, WrapMode};
 use stencil_kit::{Select, SelectHandle, SelectOption};
@@ -36,15 +37,17 @@ const CELL_KEY: u32 = CODE_KEYS - 1;
 const NOTEBOOK_KEY: u32 = CODE_KEYS - 2;
 
 /// The raw cell formats `JupyterLab` offers (`raw_mimetype`; "" none).
-const RAW_FORMATS: [(&str, &str); 7] = [
-	("", "None"),
-	("text/latex", "LaTeX"),
-	("text/restructuredtext", "reST"),
-	("text/html", "HTML"),
-	("text/markdown", "Markdown"),
-	("text/x-python", "Python"),
-	("text/asciidoc", "Asciidoc"),
-];
+fn raw_formats() -> [(&'static str, std::borrow::Cow<'static, str>); 7] {
+	[
+		("", tr!("blocks.notebook.none")),
+		("text/latex", tr!("blocks.notebook.latex")),
+		("text/restructuredtext", tr!("blocks.notebook.rest")),
+		("text/html", tr!("blocks.notebook.html")),
+		("text/markdown", tr!("blocks.notebook.markdown")),
+		("text/x-python", tr!("blocks.notebook.python")),
+		("text/asciidoc", tr!("blocks.notebook.asciidoc")),
+	]
+}
 
 /// Whether editor key `key` is one of the sheet's JSON editors.
 pub const fn owns(key: u32) -> bool {
@@ -59,7 +62,7 @@ pub fn parse_metadata(text: &str) -> Result<Map<String, Value>, String> {
 	}
 	match serde_json::from_str::<Value>(text) {
 		Ok(Value::Object(map)) => Ok(map),
-		Ok(_) => Err(String::from("Metadata must be a JSON object ({ … })")),
+		Ok(_) => Err(tr!("blocks.notebook.metadata_must_be_a_json_object", example = "{ … }")),
 		Err(e) => Err(e.to_string()),
 	}
 }
@@ -117,9 +120,9 @@ impl Editor {
 	fn view(ui: &mut Ui<Tern>, wrap: NodeId, block: u64, key: u32, doc: &Document) -> CodeView {
 		let mut code = CodeView::mount(ui, wrap, code_id(block, key), 0, Layout::Inline);
 		let label = if key == CELL_KEY {
-			"Cell metadata"
+			tr!("blocks.notebook.cell_metadata")
 		} else {
-			"Notebook metadata"
+			tr!("blocks.notebook.notebook_metadata")
 		};
 		ui.set_attr(code.root(), "aria-label", label);
 		code.set_font(ui, 12);
@@ -235,40 +238,40 @@ fn mount_editor(
 /// Mounts the pane into `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, waker: &stencil_thread::Wake) -> Pane {
 	let r = ui!(ui, parent =>
-		<div class="nb-pane nb-props" role="region" aria-label="Properties">
+		<div class="nb-pane nb-props" role="region" aria-label={tr!("blocks.notebook.properties")}>
 			<div class="nb-pp-sec">
-				<div ref=title class="nb-pp-h">"Cell"</div>
+				<div ref=title class="nb-pp-h">{tr!("blocks.notebook.cell")}</div>
 				<div class="nb-pp-row">
-					<span class="nb-pp-l">"Type"</span>
+					<span class="nb-pp-l">{tr!("blocks.notebook.type")}</span>
 					<span ref=kind class="nb-pp-v"/>
 				</div>
 				<div ref=id_row class="nb-pp-row">
-					<span class="nb-pp-l">"Id"</span>
+					<span class="nb-pp-l">{tr!("blocks.notebook.id")}</span>
 					<span ref=id_value class="nb-pp-v nb-pp-id"/>
 				</div>
 				<div class="nb-pp-row top">
-					<span class="nb-pp-l">"Tags"</span>
+					<span class="nb-pp-l">{tr!("blocks.notebook.tags_2")}</span>
 					<div class="nb-pp-tags">
 						<span ref=chips class="nb-pp-chips"/>
-						<input ref=tag_field class="nb-pp-tag-f" placeholder="Add a tag" aria-label="Add a tag"
+						<input ref=tag_field class="nb-pp-tag-f" placeholder={tr!("blocks.notebook.add_a_tag")} aria-label={tr!("blocks.notebook.add_a_tag")}
 							spellcheck="false" autocomplete="off"
 							on:keydown={move |app: &mut Tern, ev| tag_key(app, id, ev)}/>
 					</div>
 				</div>
 				<div ref=raw_row class="nb-pp-row">
-					<span class="nb-pp-l">"Raw format"</span>
+					<span class="nb-pp-l">{tr!("blocks.notebook.raw_format")}</span>
 					<span ref=raw class="nb-pp-v"/>
 				</div>
 				<div ref=meta_row class="nb-pp-stack">
-					<span class="nb-pp-l">"Metadata"</span>
+					<span class="nb-pp-l">{tr!("blocks.notebook.metadata")}</span>
 					<span ref=meta class="nb-pp-slot"/>
 				</div>
-				<div ref=note class="nb-pp-note">"Select a single cell to edit its metadata."</div>
+				<div ref=note class="nb-pp-note">{tr!("blocks.notebook.select_a_single_cell_to_edit_its_metadata")}</div>
 			</div>
 			<div class="nb-pp-sec">
-				<div class="nb-pp-h">"Notebook"</div>
+				<div class="nb-pp-h">{tr!("blocks.notebook.notebook")}</div>
 				<div class="nb-pp-stack">
-					<span class="nb-pp-l">"Metadata"</span>
+					<span class="nb-pp-l">{tr!("blocks.notebook.metadata")}</span>
 					<span ref=nbmeta class="nb-pp-slot"/>
 				</div>
 			</div>
@@ -276,14 +279,14 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64, waker: &stencil_thread:
 	);
 	let raw = Select::default()
 		.options(
-			RAW_FORMATS
-				.iter()
-				.map(|&(mime, label)| SelectOption::new(mime.to_owned(), label))
+			raw_formats()
+				.into_iter()
+				.map(|(mime, label)| SelectOption::new(mime.to_owned(), label))
 				.collect(),
 		)
 		.value(String::new())
-		.placeholder("Mixed")
-		.label("Raw format")
+		.placeholder(tr!("blocks.notebook.mixed"))
+		.label(tr!("blocks.notebook.raw_format"))
 		.sm(true)
 		.on_change(move |app: &mut Tern, mime: &String| set_raw_format(app, id, mime))
 		.mount(ui, r.raw);
@@ -356,18 +359,18 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 	let now = shown(model);
 	if pane.shown.as_ref() != Some(&now) {
 		let title = if now.count > 1 {
-			format!("{} cells selected", now.count)
+			tr!("blocks.notebook.count_plural_one_cell_selected_other_cells_selected", count = now.count)
 		} else {
-			String::from("Cell")
+			tr!("blocks.notebook.cell").into_owned()
 		};
 		ui.set_text(pane.title, &title);
 		let kind = match now.kind {
-			Some(CellKind::Code) => "Code",
-			Some(CellKind::Markdown) => "Markdown",
-			Some(CellKind::Raw) => "Raw",
-			None => "Mixed",
+			Some(CellKind::Code) => tr!("blocks.notebook.code"),
+			Some(CellKind::Markdown) => tr!("blocks.notebook.markdown"),
+			Some(CellKind::Raw) => tr!("blocks.notebook.raw"),
+			None => tr!("blocks.notebook.mixed"),
 		};
-		ui.set_text(pane.kind, kind);
+		ui.set_text(pane.kind, &kind);
 		ui.toggle_class(pane.id_row, "off", now.id.is_none());
 		ui.set_text(pane.id_value, now.id.as_deref().unwrap_or_default());
 		ui.set_attr(pane.id_value, "title", now.id.clone().unwrap_or_default());
@@ -377,7 +380,7 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 			let chip = stencil_kit::Chip::default()
 				.class("nb-tag")
 				.label(tag)
-				.on_dismiss(format!("Remove tag {tag}"), move |app: &mut Tern| {
+				.on_dismiss(tr!("blocks.notebook.remove_tag_tag", tag = stencil_i18n::Arg::display(&tag)), move |app: &mut Tern| {
 					remove_tag(app, id, &t);
 				})
 				.mount(ui, pane.chips);

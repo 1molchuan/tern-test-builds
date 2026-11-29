@@ -15,6 +15,8 @@ use gix::{
 	objs::tree::EntryKind,
 };
 
+use stencil_i18n::tr;
+
 use super::{GitRepo, filter::WorktreeFilter, open::load_index_or_head};
 use crate::{
 	error::{Error, Result},
@@ -83,6 +85,10 @@ enum ApplyFailure {
 }
 
 impl ApplyFailure {
+	fn invalid(key: &str) -> Self {
+		Self::Invalid(tr!(key).into_owned())
+	}
+
 	fn into_error(self) -> Error {
 		let message = match self {
 			Self::Context(message) | Self::Invalid(message) => message,
@@ -125,7 +131,7 @@ fn parse_patch(text: &str) -> std::result::Result<Vec<FilePatch>, ApplyFailure> 
 		.map(|(idx, _)| idx)
 		.collect();
 	if starts.is_empty() {
-		return Err(ApplyFailure::Invalid("patch has no diff --git header".into()));
+		return Err(ApplyFailure::invalid("patch.missing_diff_header"));
 	}
 	let mut files = Vec::with_capacity(starts.len());
 	for (position, start) in starts.iter().copied().enumerate() {
@@ -142,7 +148,7 @@ fn parse_file_patch(raw: &str) -> std::result::Result<FilePatch, ApplyFailure> {
 		.map_or_default(|line| line.trim_end_matches('\n'));
 	let paths = first
 		.strip_prefix("diff --git ")
-		.ok_or_else(|| ApplyFailure::Invalid("invalid diff header".into()))?;
+		.ok_or_else(|| ApplyFailure::invalid("patch.invalid_diff_header"))?;
 	let (old_token, new_token) = split_diff_paths(paths)?;
 	let mut patch = FilePatch {
 		old_path: Some(strip_side_path(old_token, 'a')),
@@ -222,18 +228,18 @@ fn parse_file_patch(raw: &str) -> std::result::Result<FilePatch, ApplyFailure> {
 		&& patch.old_path == patch.new_path
 		&& patch.old_mode == patch.new_mode
 	{
-		return Err(ApplyFailure::Invalid("patch contains no change".into()));
+		return Err(ApplyFailure::invalid("patch.no_change"));
 	}
 	Ok(patch)
 }
 
 fn split_diff_paths(paths: &str) -> std::result::Result<(&str, &str), ApplyFailure> {
 	if paths.starts_with('"') {
-		return Err(ApplyFailure::Invalid("quoted paths in diff headers are unsupported".into()));
+		return Err(ApplyFailure::invalid("patch.quoted_diff_paths"));
 	}
 	paths
 		.split_once(' ')
-		.ok_or_else(|| ApplyFailure::Invalid("invalid diff paths".into()))
+		.ok_or_else(|| ApplyFailure::invalid("patch.invalid_diff_paths"))
 }
 
 fn unquote_path(path: &str) -> String {
@@ -273,7 +279,7 @@ fn parse_hunk(lines: &[&str], start: usize) -> std::result::Result<(Hunk, usize)
 		let Some(kind @ (b' ' | b'+' | b'-')) = bare.as_bytes().first().copied() else {
 			if bare == "\\ No newline at end of file" {
 				let Some(previous) = body.last_mut() else {
-					return Err(ApplyFailure::Invalid("orphan no-newline marker".into()));
+					return Err(ApplyFailure::invalid("patch.orphan_no_newline_marker"));
 				};
 				previous.no_newline = true;
 				index += 1;
@@ -287,7 +293,7 @@ fn parse_hunk(lines: &[&str], start: usize) -> std::result::Result<(Hunk, usize)
 	let actual_old = body.iter().filter(|line| line.kind != b'+').count();
 	let actual_new = body.iter().filter(|line| line.kind != b'-').count();
 	if actual_old != old_count || actual_new != new_count {
-		return Err(ApplyFailure::Invalid(format!("hunk count mismatch in {header}")));
+		return Err(ApplyFailure::Invalid(tr!("patch.hunk_count_mismatch", header = header)));
 	}
 	Ok((Hunk { old_start, old_count, new_start, new_count, lines: body }, index))
 }
@@ -298,18 +304,18 @@ fn parse_hunk_header(
 	let body = header
 		.strip_prefix("@@ -")
 		.and_then(|value| value.split_once(" @@").map(|pair| pair.0))
-		.ok_or_else(|| ApplyFailure::Invalid(format!("invalid hunk header: {header}")))?;
+		.ok_or_else(|| ApplyFailure::Invalid(tr!("patch.invalid_hunk_header", header = header)))?;
 	let (old, new) = body
 		.split_once(" +")
-		.ok_or_else(|| ApplyFailure::Invalid(format!("invalid hunk header: {header}")))?;
+		.ok_or_else(|| ApplyFailure::Invalid(tr!("patch.invalid_hunk_header", header = header)))?;
 	let parse_range = |value: &str| -> Option<(usize, usize)> {
 		let (start, count) = value.split_once(',').unwrap_or((value, "1"));
 		Some((start.parse().ok()?, count.parse().ok()?))
 	};
 	let (old_start, old_count) = parse_range(old)
-		.ok_or_else(|| ApplyFailure::Invalid(format!("invalid hunk range: {header}")))?;
+		.ok_or_else(|| ApplyFailure::Invalid(tr!("patch.invalid_hunk_range", header = header)))?;
 	let (new_start, new_count) = parse_range(new)
-		.ok_or_else(|| ApplyFailure::Invalid(format!("invalid hunk range: {header}")))?;
+		.ok_or_else(|| ApplyFailure::Invalid(tr!("patch.invalid_hunk_range", header = header)))?;
 	Ok((old_start, old_count, new_start, new_count))
 }
 
@@ -340,18 +346,18 @@ fn apply_patches_to_map(
 				.is_some_and(|entry| !entry.intent_to_add)
 		{
 			return Err(Error::PatchFailed {
-				message: format!("{} already exists", target_path.unwrap_or_default()),
+				message: tr!("patch.path_exists", path = target_path.unwrap_or_default()),
 			});
 		}
 		let source = source_path.and_then(|path| state.get(path).cloned());
 		if source_path.is_some() && source.is_none() {
 			return Err(Error::PatchFailed {
-				message: format!("{} does not exist", source_path.unwrap_or_default()),
+				message: tr!("patch.path_not_found", path = source_path.unwrap_or_default()),
 			});
 		}
 		if source_mode.is_some_and(|mode| source.as_ref().is_some_and(|entry| entry.mode != mode)) {
 			return Err(Error::PatchFailed {
-				message: format!("mode does not match for {}", source_path.unwrap_or_default()),
+				message: tr!("patch.mode_mismatch", path = source_path.unwrap_or_default()),
 			});
 		}
 		let source_bytes = match source.as_ref() {
@@ -409,7 +415,7 @@ fn apply_file_bytes(
 		} else {
 			patch.binary.first()
 		}
-		.ok_or_else(|| ApplyFailure::Invalid("binary patch has no data block".into()))?;
+		.ok_or_else(|| ApplyFailure::invalid("patch.missing_binary_data"))?;
 		return decode_binary_block(block, source);
 	}
 	if patch.hunks.is_empty() {
@@ -431,7 +437,7 @@ fn apply_file_bytes(
 			start.saturating_sub(1) as isize
 		} + offset;
 		if position < 0 {
-			return Err(ApplyFailure::Context("hunk position precedes file".into()));
+			return Err(ApplyFailure::Context(tr!("patch.hunk_before_file").into_owned()));
 		}
 		let position = position as usize;
 		let applies = if position >= head.len() {
@@ -455,7 +461,7 @@ fn apply_file_bytes(
 			applies
 		};
 		if !applies {
-			return Err(ApplyFailure::Context(format!("hunk at line {start} does not apply")));
+			return Err(ApplyFailure::Context(tr!("patch.hunk_does_not_apply", line = start)));
 		}
 		offset += replacement.len() as isize - expected.len() as isize;
 	}
@@ -520,17 +526,17 @@ fn decode_binary_block(
 	for line in &block.encoded {
 		let bytes = line.as_bytes();
 		let Some(prefix) = bytes.first().copied() else {
-			return Err(ApplyFailure::Invalid("empty binary data line".into()));
+			return Err(ApplyFailure::invalid("patch.empty_binary_line"));
 		};
 		let decoded_len = match prefix {
 			b'A'..=b'Z' => usize::from(prefix - b'A' + 1),
 			b'a'..=b'z' => usize::from(prefix - b'a' + 27),
-			_ => return Err(ApplyFailure::Invalid("invalid binary line length".into())),
+			_ => return Err(ApplyFailure::invalid("patch.invalid_binary_line_length")),
 		};
 		let mut decoded = Vec::with_capacity((bytes.len().saturating_sub(1) / 5) * 4);
 		for chunk in bytes[1..].chunks(5) {
 			if chunk.len() != 5 {
-				return Err(ApplyFailure::Invalid("truncated base85 group".into()));
+				return Err(ApplyFailure::invalid("patch.truncated_base85_group"));
 			}
 			let mut value = 0_u32;
 			for byte in chunk {
@@ -538,12 +544,12 @@ fn decode_binary_block(
 				value = value
 					.checked_mul(85)
 					.and_then(|value| value.checked_add(digit))
-					.ok_or_else(|| ApplyFailure::Invalid("base85 overflow".into()))?;
+					.ok_or_else(|| ApplyFailure::invalid("patch.base85_overflow"))?;
 			}
 			decoded.extend_from_slice(&value.to_be_bytes());
 		}
 		if decoded_len > decoded.len() {
-			return Err(ApplyFailure::Invalid("binary line length exceeds payload".into()));
+			return Err(ApplyFailure::invalid("patch.binary_line_exceeds_payload"));
 		}
 		compressed.extend_from_slice(&decoded[..decoded_len]);
 	}
@@ -552,16 +558,16 @@ fn decode_binary_block(
 	let mut decoder = gix::zlib::Inflate::default();
 	let (status, consumed, written) = decoder
 		.once(&compressed, &mut inflated)
-		.map_err(|err| ApplyFailure::Invalid(format!("invalid zlib stream: {err}")))?;
+		.map_err(|err| ApplyFailure::Invalid(tr!("patch.invalid_zlib", error = err.to_string())))?;
 	if status != gix::zlib::Status::StreamEnd || consumed != compressed.len() {
-		return Err(ApplyFailure::Invalid("incomplete zlib stream".into()));
+		return Err(ApplyFailure::invalid("patch.incomplete_zlib"));
 	}
 	inflated.truncate(written);
 	if inflated.len() != block.size {
-		return Err(ApplyFailure::Invalid(format!(
-			"binary payload size {} != {}",
-			inflated.len(),
-			block.size
+		return Err(ApplyFailure::Invalid(tr!(
+			"patch.binary_payload_size",
+			actual = inflated.len(),
+			expected = block.size,
 		)));
 	}
 	match block.kind {
@@ -577,7 +583,7 @@ fn decode_base85(byte: u8) -> std::result::Result<u8, ApplyFailure> {
 		.iter()
 		.position(|candidate| *candidate == byte)
 		.map(|position| position as u8)
-		.ok_or_else(|| ApplyFailure::Invalid(format!("invalid base85 byte {byte}")))
+		.ok_or_else(|| ApplyFailure::Invalid(tr!("patch.invalid_base85_byte", byte = byte)))
 }
 
 fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, ApplyFailure> {
@@ -585,7 +591,7 @@ fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, Ap
 	let base_size = read_delta_varint(delta, &mut cursor)?;
 	let result_size = read_delta_varint(delta, &mut cursor)?;
 	if base_size != base.len() {
-		return Err(ApplyFailure::Context("binary delta base size mismatch".into()));
+		return Err(ApplyFailure::Context(tr!("patch.delta_base_size_mismatch").into_owned()));
 	}
 	let mut result = Vec::with_capacity(result_size);
 	while cursor < delta.len() {
@@ -599,7 +605,7 @@ fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, Ap
 					offset |= usize::from(
 						*delta
 							.get(cursor)
-							.ok_or_else(|| ApplyFailure::Invalid("truncated delta copy offset".into()))?,
+							.ok_or_else(|| ApplyFailure::invalid("patch.truncated_delta_copy_offset"))?,
 					) << (8 * bit);
 					cursor += 1;
 				}
@@ -609,7 +615,7 @@ fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, Ap
 					size |= usize::from(
 						*delta
 							.get(cursor)
-							.ok_or_else(|| ApplyFailure::Invalid("truncated delta copy size".into()))?,
+							.ok_or_else(|| ApplyFailure::invalid("patch.truncated_delta_copy_size"))?,
 					) << (8 * bit);
 					cursor += 1;
 				}
@@ -619,28 +625,28 @@ fn apply_git_delta(base: &[u8], delta: &[u8]) -> std::result::Result<Vec<u8>, Ap
 			}
 			let end = offset
 				.checked_add(size)
-				.ok_or_else(|| ApplyFailure::Invalid("delta copy overflow".into()))?;
+				.ok_or_else(|| ApplyFailure::invalid("patch.delta_copy_overflow"))?;
 			let slice = base
 				.get(offset..end)
-				.ok_or_else(|| ApplyFailure::Invalid("delta copy exceeds base".into()))?;
+				.ok_or_else(|| ApplyFailure::invalid("patch.delta_copy_exceeds_base"))?;
 			result.extend_from_slice(slice);
 		} else if command != 0 {
 			let count = usize::from(command);
 			let end = cursor
 				.checked_add(count)
-				.ok_or_else(|| ApplyFailure::Invalid("delta insert overflow".into()))?;
+				.ok_or_else(|| ApplyFailure::invalid("patch.delta_insert_overflow"))?;
 			result.extend_from_slice(
 				delta
 					.get(cursor..end)
-					.ok_or_else(|| ApplyFailure::Invalid("truncated delta insert".into()))?,
+					.ok_or_else(|| ApplyFailure::invalid("patch.truncated_delta_insert"))?,
 			);
 			cursor = end;
 		} else {
-			return Err(ApplyFailure::Invalid("invalid zero delta opcode".into()));
+			return Err(ApplyFailure::invalid("patch.invalid_zero_delta_opcode"));
 		}
 	}
 	if result.len() != result_size {
-		return Err(ApplyFailure::Invalid("delta result length mismatch".into()));
+		return Err(ApplyFailure::invalid("patch.delta_result_length_mismatch"));
 	}
 	Ok(result)
 }
@@ -651,17 +657,17 @@ fn read_delta_varint(data: &[u8], cursor: &mut usize) -> std::result::Result<usi
 	loop {
 		let byte = *data
 			.get(*cursor)
-			.ok_or_else(|| ApplyFailure::Invalid("truncated delta header".into()))?;
+			.ok_or_else(|| ApplyFailure::invalid("patch.truncated_delta_header"))?;
 		*cursor += 1;
 		value |= usize::from(byte & 0x7f)
 			.checked_shl(shift)
-			.ok_or_else(|| ApplyFailure::Invalid("delta varint overflow".into()))?;
+			.ok_or_else(|| ApplyFailure::invalid("patch.delta_varint_overflow"))?;
 		if byte & 0x80 == 0 {
 			return Ok(value);
 		}
 		shift += 7;
 		if shift >= usize::BITS {
-			return Err(ApplyFailure::Invalid("delta varint overflow".into()));
+			return Err(ApplyFailure::invalid("patch.delta_varint_overflow"));
 		}
 	}
 }
@@ -678,7 +684,7 @@ fn merge_patch_bytes(
 		patch.old_oid.as_deref()
 	}
 	.ok_or_else(|| Error::PatchFailed {
-		message: "3-way patch lacks an index base object".into(),
+		message: tr!("patch.missing_index_base").into_owned(),
 	})?;
 	let base_id = resolve_object(repo, old_oid)?;
 	let base = blob_bytes(repo, base_id)?;
@@ -1045,7 +1051,7 @@ fn write_patch_worktree(
 		}
 		if let Some(target) = target {
 			let entry = state.get(target).ok_or_else(|| Error::PatchFailed {
-				message: format!("missing applied path {target}"),
+				message: tr!("patch.missing_applied_path", path = target),
 			})?;
 			write_worktree_entry(repo, gix_repo, filter, target, entry)?;
 		}
@@ -1122,7 +1128,7 @@ fn validate_repo_path(path: &str) -> std::result::Result<(), ApplyFailure> {
 		})
 		|| path.is_empty()
 	{
-		return Err(ApplyFailure::Invalid(format!("unsafe patch path: {path}")));
+		return Err(ApplyFailure::Invalid(tr!("patch.unsafe_path", path = path)));
 	}
 	Ok(())
 }

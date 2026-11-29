@@ -119,7 +119,7 @@ pub fn title_menu(app: &mut Tern, anchor: NodeId) {
 		.root()
 		.is_some_and(|r| hosts::on_this_machine(r.key.host));
 	let mut items = vec![
-		MenuItem::new("Follow the Tab")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.follow_the_tab"))
 			.lead(Icon::Eye)
 			.checked(pin.is_none())
 			.on_click(|app: &mut Tern| {
@@ -132,28 +132,28 @@ pub fn title_menu(app: &mut Tern, anchor: NodeId) {
 	}
 	if local {
 		items.push(
-			MenuItem::new("Open Folder…")
+			MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.open_folder"))
 				.lead(Icon::FolderGo)
 				.on_click(super::super::open_folder),
 		);
 	}
 	items.extend([
-		MenuItem::new("Hosts…")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.hosts"))
 			.lead(Icon::Server)
 			.on_click(|app: &mut Tern| crate::view::commands::Command::SwitchHost.run(app)),
 		MenuItem::separator(),
-		MenuItem::new("Show Hidden Files")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.show_hidden_files"))
 			.lead(Icon::EyeOff)
 			.checked(hidden)
 			.on_click(|app: &mut Tern| view_toggle(app, |s| s.hidden = !s.hidden)),
-		MenuItem::new("Show Ignored Files")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.show_ignored_files"))
 			.lead(Icon::FunnelX)
 			.checked(ignored)
 			.on_click(|app: &mut Tern| view_toggle(app, |s| s.ignored = !s.ignored)),
 		MenuItem::separator(),
 	]);
 	for (label, by) in
-		[("Sort by Name", Sort::Name), ("Sort by Kind", Sort::Kind), ("Changes First", Sort::Changes)]
+		[(stencil_i18n::tr!("files_carly.files_phone_acts.sort_by_name"), Sort::Name), (stencil_i18n::tr!("files_carly.files_phone_acts.sort_by_kind"), Sort::Kind), (stencil_i18n::tr!("files_carly.files_phone_acts.changes_first"), Sort::Changes)]
 	{
 		items.push(
 			MenuItem::new(label)
@@ -168,7 +168,7 @@ pub fn title_menu(app: &mut Tern, anchor: NodeId) {
 	}
 	items.extend([
 		MenuItem::separator(),
-		MenuItem::new("Refresh")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.refresh"))
 			.lead(Icon::Refresh)
 			.on_click(refresh),
 	]);
@@ -223,25 +223,25 @@ pub fn folder_menu(app: &mut Tern, anchor: NodeId) {
 	let d4 = dir.clone();
 	let d5 = dir.clone();
 	let items = vec![
-		MenuItem::new("New Tab Here")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.new_tab_here"))
 			.lead(Icon::Plus)
 			.on_click(move |app: &mut Tern| {
 				super::close(app);
 				app.session.new_tab_in(d1.clone());
 				app.render();
 			}),
-		MenuItem::new("cd Here")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.cd_here"))
 			.lead(Icon::Terminal)
 			.disabled(!shell)
 			.on_click(move |app: &mut Tern| cd(app, &d2)),
-		MenuItem::new("Split Here")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.split_here"))
 			.lead(Icon::Split)
 			.on_click(move |app: &mut Tern| {
 				super::close(app);
 				app.session.split_in(crate::layout::Axis::Row, d3.clone());
 				app.render();
 			}),
-		MenuItem::new("Pin as Root")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.pin_as_root"))
 			.lead(Icon::Pin)
 			.on_click(move |app: &mut Tern| {
 				filetree::pin(&mut app.session, Some(RootKey { host, path: d4.clone() }));
@@ -249,16 +249,16 @@ pub fn folder_menu(app: &mut Tern, anchor: NodeId) {
 				app.render();
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Copy Path")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.copy_path"))
 			.lead(Icon::Copy)
-			.on_click(move |app: &mut Tern| copy_text(app, &d5.to_string_lossy(), "Copied path")),
-		MenuItem::new("Share…")
+			.on_click(move |app: &mut Tern| copy_text(app, &d5.to_string_lossy(), &stencil_i18n::tr!("files_carly.files_phone_acts.copied_path"))),
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.share"))
 			.lead(Icon::Share)
 			.on_click(move |app: &mut Tern| {
 				share(app, std::slice::from_ref(&dir), host);
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Select")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.select"))
 			.lead(Icon::Check)
 			.on_click(|app: &mut Tern| select(app, None)),
 	];
@@ -270,17 +270,17 @@ fn plus_menu(app: &mut Tern, anchor: NodeId) {
 	let host = app.session.files.root().map(|r| r.key.host);
 	let paste = super::super::ops::has_copied(app, host);
 	let mut items = vec![
-		MenuItem::new("New File")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.new_file"))
 			.lead(Icon::FilePlus)
 			.on_click(|app: &mut Tern| new_sheet(app, false)),
-		MenuItem::new("New Folder")
+		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.new_folder"))
 			.lead(Icon::FolderPlus)
 			.on_click(|app: &mut Tern| new_sheet(app, true)),
 	];
 	if paste {
 		items.push(MenuItem::separator());
 		items.push(
-			MenuItem::new("Paste")
+			MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.paste"))
 				.lead(Icon::Clipboard)
 				.on_click(|app: &mut Tern| {
 					if let Some((_, into)) = folder(app) {
@@ -295,7 +295,7 @@ fn plus_menu(app: &mut Tern, anchor: NodeId) {
 // ------------------------------------------------------------ the thumb zone
 
 /// One select-bar action: its label, icon, and what it does.
-type BarAct = (&'static str, Icon, fn(&mut Tern));
+type BarAct = (std::borrow::Cow<'static, str>, Icon, fn(&mut Tern));
 
 /// Fills the thumb zone for the page's mode: the search pill and +, the
 /// Changed scope's commit pill, the select bar, the refs filter; nothing
@@ -322,44 +322,45 @@ pub fn sync_bar(app: &mut Tern, repo: Option<&stencil_git::repos::Place>) {
 	if let Some(n) = picked {
 		ui.add_class(bar, "sel");
 		let acts: [BarAct; 5] = [
-			("Insert", Icon::PathInsert, |app| {
+			(stencil_i18n::tr!("files_carly.files_phone_acts.insert"), Icon::PathInsert, |app| {
 				let rels = picked_rels(app);
 				insert(app, &rels, true);
 			}),
-			("Copy paths", Icon::Copy, |app| {
+			(stencil_i18n::tr!("files_carly.files_phone_acts.copy_paths"), Icon::Copy, |app| {
 				let paths = picked_paths(app);
 				let text = paths
 					.iter()
 					.map(|p| p.to_string_lossy())
 					.collect::<Vec<_>>()
 					.join("\n");
-				copy_text(app, &text, "Copied paths");
+				copy_text(app, &text, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_paths"));
 			}),
-			("Share", Icon::Share, |app| {
+			(stencil_i18n::tr!("files_carly.files_phone_acts.share_2"), Icon::Share, |app| {
 				let paths = picked_paths(app);
 				if let Some(host) = app.session.files.root().map(|r| r.key.host) {
 					share(app, &paths, host);
 				}
 			}),
-			("Move", Icon::FolderGo, |app| {
+			(stencil_i18n::tr!("files_carly.files_phone_acts.move_2"), Icon::FolderGo, |app| {
 				let rels = picked_rels(app);
 				move_picker(app, rels);
 			}),
-			("Delete", Icon::Trash, |app| {
+			(stencil_i18n::tr!("files_carly.files_phone_acts.delete"), Icon::Trash, |app| {
 				let rels = picked_rels(app);
 				app.tree.phone.picked = None;
 				trash(app, rels, None);
 			}),
 		];
 		let host =
-			ui!(ui, bar => <div class="fb-selbar" role="toolbar" aria-label="Selection"/>).root;
-		for (label, icon, f) in acts {
+			ui!(ui, bar => <div class="fb-selbar" role="toolbar" aria-label={stencil_i18n::tr!("files_carly.files_phone_acts.selection")}/>).root;
+		let acts_count = acts.len();
+		for (index, (label, icon, f)) in acts.into_iter().enumerate() {
 			let b = ui!(ui, host =>
 				<button class="fb-sa tp-press tp-btn" type="button"
 					on:click={move |app: &mut Tern, _| f(app)}><span class="fb-sa-l">{label}</span></button>
 			)
 			.root;
-			if label == "Delete" {
+			if index == acts_count - 1 {
 				ui.add_class(b, "bad");
 			}
 			let i = ui!(ui, b => <span class="fb-sa-i" aria-hidden="true"/>).root;
@@ -381,16 +382,16 @@ pub fn sync_bar(app: &mut Tern, repo: Option<&stencil_git::repos::Place>) {
 	let pill = ui!(ui, bar =>
 		<button class="fb-spill tp-press" type="button"
 			on:click={|app: &mut Tern, _| super::search::start(app)}>
-			<i:search/><span class="fb-sq">{format!("Search {here}")}</span>
+			<i:search/><span class="fb-sq">{stencil_i18n::tr!("files_carly.files_phone_acts.search_here", here = stencil_i18n::Arg::display(&here))}</span>
 		</button>
 	)
 	.root;
-	ui.set_attr(pill, "aria-label", format!("Search {here}"));
+	ui.set_attr(pill, "aria-label", stencil_i18n::tr!("files_carly.files_phone_acts.search_here", here = stencil_i18n::Arg::display(&here)));
 	if scope == Scope::Changed {
 		let label = if staged > 0 {
 			format!("Commit {}…", rows::count(staged, "file", "files"))
 		} else {
-			String::from("Stage to commit")
+			stencil_i18n::tr!("files_carly.files_phone_acts.stage_to_commit").into_owned()
 		};
 		let b = ui!(ui, bar =>
 			<button class="fb-fab pri tp-press tp-btn" type="button"
@@ -403,7 +404,7 @@ pub fn sync_bar(app: &mut Tern, repo: Option<&stencil_git::repos::Place>) {
 		}
 	} else {
 		ui!(ui, bar =>
-			<button class="fb-fab tp-press tp-btn" type="button" aria-label="New" title="New file, folder or paste"
+			<button class="fb-fab tp-press tp-btn" type="button" aria-label={stencil_i18n::tr!("files_carly.files_phone_acts.new")} title={stencil_i18n::tr!("files_carly.files_phone_acts.new_file_folder_or_paste")}
 				aria-haspopup="menu" on:click={|app: &mut Tern, ev| plus_menu(app, ev.current)}><i:plus/></button>
 		);
 	}
@@ -540,7 +541,7 @@ fn cd(app: &mut Tern, dir: &std::path::Path) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
-			"Busy: swipe a row right to insert its path instead",
+			&stencil_i18n::tr!("files_carly.files_phone_acts.busy_swipe_a_row_right_to_insert_its_path_instead"),
 			"",
 		);
 		return;
@@ -674,7 +675,7 @@ pub fn mount_rename(app: &mut Tern, row: NodeId) {
 	ui.clear_children(tx);
 	let input = InlineEdit::<Tern>::default()
 		.value(value.clone())
-		.label(format!("Rename {value}"))
+		.label(stencil_i18n::tr!("files_carly.files_phone_acts.rename_value", value = stencil_i18n::Arg::display(&value)))
 		.class("fb-rn")
 		.selection(if dir {
 			InlineSelection::All
@@ -712,9 +713,9 @@ pub fn mount_rename(app: &mut Tern, row: NodeId) {
 /// Says that `name` is taken, in `msg`.
 fn say_taken(ui: &mut stencil_ui::Ui<Tern>, msg: NodeId, name: &str) {
 	ui.clear_children(msg);
-	ui.append_text(msg, "There's already a ");
+	ui.append_text(msg, &stencil_i18n::tr!("files_carly.files_phone_acts.there_s_already_a"));
 	ui!(ui, msg => <code>{name.to_owned()}</code>);
-	ui.append_text(msg, " here.");
+	ui.append_text(msg, &stencil_i18n::tr!("files_carly.files_phone_acts.here"));
 	ui.remove_attr(msg, "hidden");
 }
 
@@ -807,7 +808,7 @@ fn commit_rename(app: &mut Tern) {
 	filetree::run_op(
 		&mut app.session,
 		Op::Rename { from, to },
-		format!("Rename {old}"),
+		stencil_i18n::tr!("files_carly.files_phone_acts.rename_old", old = stencil_i18n::Arg::display(&old)),
 		false,
 		false,
 	);
@@ -836,7 +837,7 @@ pub fn lift(app: &mut Tern, row: NodeId, target: Target) {
 	let body = app.ui.body();
 	let ui = &mut app.ui;
 	let r = ui!(ui, body =>
-		<div class="fb-lift" role="dialog" aria-modal="true" aria-label="Actions">
+		<div class="fb-lift" role="dialog" aria-modal="true" aria-label={stencil_i18n::tr!("files_carly.files_phone_acts.actions")}>
 			<div class="fb-lift-scrim" on:click={|app: &mut Tern, _| dismiss(app)}/>
 			<div ref=pv class="fb-lift-pv"/>
 			<div ref=menu class="fb-menu" role="menu"/>
@@ -907,7 +908,7 @@ fn lift_items(app: &Tern, target: &Target) -> Vec<Item> {
 					super::gesture::activate(app, &Target::Entry { rel: r1.clone(), dir });
 				})];
 			v.push(if dir {
-				item("New Tab Here", Icon::Plus, move |app| {
+				item(&stencil_i18n::tr!("files_carly.files_phone_acts.new_tab_here"), Icon::Plus, move |app| {
 					if let Some((_, p)) = super::abs(app, &r2) {
 						super::close(app);
 						app.session.new_tab_in(p);
@@ -915,7 +916,7 @@ fn lift_items(app: &Tern, target: &Target) -> Vec<Item> {
 					}
 				})
 			} else {
-				item("Open in New Tab", Icon::Plus, move |app| {
+				item(&stencil_i18n::tr!("files_carly.files_phone_acts.open_in_new_tab"), Icon::Plus, move |app| {
 					if let Some((host, path)) = super::abs(app, &r2) {
 						super::close(app);
 						file::open_from(
@@ -928,26 +929,26 @@ fn lift_items(app: &Tern, target: &Target) -> Vec<Item> {
 				})
 			});
 			v.push(
-				item("Insert Path at Prompt", Icon::PathInsert, move |app| {
+				item(&stencil_i18n::tr!("files_carly.files_phone_acts.insert_path_at_prompt"), Icon::PathInsert, move |app| {
 					insert(app, std::slice::from_ref(&r3), true);
 				})
 				.gap(),
 			);
-			v.push(item("Copy Path", Icon::Copy, move |app| copy_menu(app, &r4)));
-			v.push(item("Share…", Icon::Share, move |app| {
+			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_path"), Icon::Copy, move |app| copy_menu(app, &r4)));
+			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.share"), Icon::Share, move |app| {
 				if let Some((_, p)) = super::abs(app, &r5) {
 					share(app, &[p], host);
 				}
 			}));
-			v.push(item("Rename", Icon::Pen, move |app| rename(app, r6.clone())).gap());
-			v.push(item("Duplicate", Icon::Copy, move |app| duplicate(app, &r7)));
-			v.push(item("Move…", Icon::FolderGo, move |app| move_picker(app, vec![r8.clone()])));
-			v.push(item("Select", Icon::Check, {
+			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.rename"), Icon::Pen, move |app| rename(app, r6.clone())).gap());
+			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.duplicate"), Icon::Copy, move |app| duplicate(app, &r7)));
+			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.move"), Icon::FolderGo, move |app| move_picker(app, vec![r8.clone()])));
+			v.push(item(&stencil_i18n::tr!("files_carly.files_phone_acts.select"), Icon::Check, {
 				let r = rel.clone();
 				move |app| select(app, Some(r.clone()))
 			}));
 			v.push(
-				item("Move to Trash", Icon::Trash, move |app| trash(app, vec![r9.clone()], None))
+				item(&stencil_i18n::tr!("files_carly.files_phone_acts.move_to_trash"), Icon::Trash, move |app| trash(app, vec![r9.clone()], None))
 					.bad()
 					.gap(),
 			);
@@ -1003,11 +1004,11 @@ fn copy_menu(app: &mut Tern, rel: &[u8]) {
 	let name = super::leaf(app, rel);
 	let abs_s = abs.to_string_lossy().into_owned();
 	let items = vec![
-		item("Copy Path", Icon::Copy, move |app| copy_text(app, &abs_s, "Copied path")),
-		item("Copy Relative Path", Icon::Copy, move |app| {
-			copy_text(app, &rel_s, "Copied relative path");
+		item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_path"), Icon::Copy, move |app| copy_text(app, &abs_s, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_path"))),
+		item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_relative_path"), Icon::Copy, move |app| {
+			copy_text(app, &rel_s, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_relative_path"));
 		}),
-		item("Copy Name", Icon::Copy, move |app| copy_text(app, &name, "Copied name")),
+		item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_name"), Icon::Copy, move |app| copy_text(app, &name, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_name"))),
 	];
 	// The lift stays: this item opens the next menu in its place.
 	let lift = app.tree.phone.lift.is_some();
@@ -1142,7 +1143,7 @@ pub fn move_picker(app: &mut Tern, rels: Vec<Vec<u8>>) {
 	let from = super::parent(&rels[0]).to_vec();
 	let title = match rels.as_slice() {
 		[one] => format!("Move {}", super::leaf(app, one)),
-		many => format!("Move {} items", many.len()),
+		many => stencil_i18n::tr!("files_carly.files_phone_acts.count_plural_one_move_item_other_move_items", count = many.len()),
 	};
 	let from_label = format!("from {}/", super::leaf(app, &from));
 	let spec = Spec::new(title)
@@ -1154,7 +1155,7 @@ pub fn move_picker(app: &mut Tern, rels: Vec<Vec<u8>>) {
 	phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 		app.tree.phone.picker =
 			Some(Picker { moving: rels, dir: from, page: parts.page, stamp: 0 });
-		phone_sheet::primary(&mut app.ui, parts.foot, "Move here", |app: &mut Tern| move_here(app));
+		phone_sheet::primary(&mut app.ui, parts.foot, &stencil_i18n::tr!("files_carly.files_phone_acts.move_here"), |app: &mut Tern| move_here(app));
 		fill_picker(app);
 	});
 }
@@ -1251,7 +1252,7 @@ fn fill_picker(app: &mut Tern) {
 		if here {
 			ui.add_class(row, "src");
 			ui.set_attr(row, "disabled", true);
-			ui!(ui, row => <span class="fb-pk-s">"where they are now"</span>);
+			ui!(ui, row => <span class="fb-pk-s">{stencil_i18n::tr!("files_carly.files_phone_acts.where_they_are_now")}</span>);
 			continue;
 		}
 		ui!(ui, row => <span class="fb-chev" aria-hidden="true"><i:chev-r/></span>);
@@ -1261,7 +1262,7 @@ fn fill_picker(app: &mut Tern) {
 	let ui = &mut app.ui;
 	ui!(ui, page =>
 		<button class="fb-pk-new tp-press" type="button" on:click={|app: &mut Tern, _| picker_new_folder(app)}>
-			<i:folder-plus/><span>"New Folder"</span><span class="fb-pk-in">{format!("into {into}/")}</span>
+			<i:folder-plus/><span>{stencil_i18n::tr!("files_carly.files_phone_acts.new_folder")}</span><span class="fb-pk-in">{stencil_i18n::tr!("files_carly.files_phone_acts.into_into", into = stencil_i18n::Arg::display(&into))}</span>
 		</button>
 	);
 }
@@ -1287,7 +1288,7 @@ fn picker_new_folder(app: &mut Tern) {
 	filetree::run_op(
 		&mut app.session,
 		Op::Create { path, dir: true },
-		format!("New folder {name}"),
+		stencil_i18n::tr!("files_carly.files_phone_acts.new_folder_name", name = stencil_i18n::Arg::display(&name)),
 		false,
 		false,
 	);
@@ -1348,7 +1349,7 @@ fn move_here(app: &mut Tern) {
 /// + › New File / New Folder: the short sheet over the keyboard.
 fn new_sheet(app: &mut Tern, dir: bool) {
 	let into = app.tree.phone.dir.clone();
-	let spec = Spec::new("New")
+	let spec = Spec::new(stencil_i18n::tr!("files_carly.files_phone_acts.new"))
 		.dismiss(Dismiss::Cancel)
 		.at(Detent::Medium)
 		.class("fb-new")
@@ -1356,8 +1357,8 @@ fn new_sheet(app: &mut Tern, dir: bool) {
 	phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 		let page = parts.page;
 		let seg = Segmented::default()
-			.option("file", "File")
-			.option("folder", "Folder")
+			.option("file", stencil_i18n::tr!("files_carly.files_phone_acts.file"))
+			.option("folder", stencil_i18n::tr!("files_carly.files_phone_acts.folder"))
 			.value(if dir { "folder" } else { "file" })
 			.on_change(|app: &mut Tern, v: &str| {
 				touch::haptic(app, Haptic::Selection);
@@ -1382,7 +1383,7 @@ fn new_sheet(app: &mut Tern, dir: bool) {
 		ui.set_attr(field, "type", "text");
 		ui.set_attr(field, "spellcheck", "false");
 		ui.set_attr(field, "autocapitalize", "off");
-		ui.set_attr(field, "aria-label", "Name");
+		ui.set_attr(field, "aria-label", stencil_i18n::tr!("files_carly.files_phone_acts.name"));
 		ui.append(page, field);
 		ui.set_input_value(field, &name);
 		ui.on(field, EventKind::Input, |app: &mut Tern, _: &mut Event| {
@@ -1401,7 +1402,7 @@ fn new_sheet(app: &mut Tern, dir: bool) {
 			</button>
 		);
 		let go =
-			phone_sheet::primary(&mut app.ui, parts.foot, "Create", |app: &mut Tern| create(app));
+			phone_sheet::primary(&mut app.ui, parts.foot, &stencil_i18n::tr!("files_carly.files_phone_acts.create"), |app: &mut Tern| create(app));
 		app.tree.phone.draft = Some(Draft { dir, into, field, msg, dest: dest.path, go });
 		show_dest(app);
 		app.ui.focus(field);
@@ -1501,7 +1502,7 @@ fn create(app: &mut Tern) {
 	filetree::run_op(
 		&mut app.session,
 		Op::Create { path, dir },
-		format!("New {what} {name}"),
+		stencil_i18n::tr!("files_carly.files_phone_acts.new_what_name", what = stencil_i18n::Arg::display(&what), name = stencil_i18n::Arg::display(&name)),
 		false,
 		false,
 	);
@@ -1514,7 +1515,7 @@ fn choose_dest(app: &mut Tern) {
 	let Some(into) = app.tree.phone.draft.as_ref().map(|d| d.into.clone()) else {
 		return;
 	};
-	phone_sheet::push(app, "Where", move |app: &mut Tern, page| fill_dest(app, page, into));
+	phone_sheet::push(app, stencil_i18n::tr!("files_carly.files_phone_acts.where"), move |app: &mut Tern, page| fill_dest(app, page, into));
 }
 
 /// Fills the destination page with folder `dir`'s folders.
@@ -1547,9 +1548,9 @@ fn fill_dest(app: &mut Tern, page: NodeId, dir: Vec<u8>) {
 	let label = super::leaf(app, &dir);
 	let ui = &mut app.ui;
 	ui.clear_children(page);
-	let group = phone_sheet::group(ui, page, "Folders");
+	let group = phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.files_phone_acts.folders"));
 	let here = dir.clone();
-	phone_sheet::Row::new(format!("Use {label}/"))
+	phone_sheet::Row::new(stencil_i18n::tr!("files_carly.files_phone_acts.use_label", label = stencil_i18n::Arg::display(&label)))
 		.icon(Icon::Check)
 		.on_click(move |app: &mut Tern| {
 			let here = here.clone();
@@ -1563,12 +1564,12 @@ fn fill_dest(app: &mut Tern, page: NodeId, dir: Vec<u8>) {
 		.mount(ui, group);
 	if !dir.is_empty() {
 		let up = super::parent(&dir).to_vec();
-		phone_sheet::Row::new("Up a folder")
+		phone_sheet::Row::new(stencil_i18n::tr!("files_carly.files_phone_acts.up_a_folder"))
 			.icon(Icon::Back)
 			.on_click(move |app: &mut Tern| fill_dest(app, page, up.clone()))
 			.mount(ui, group);
 	}
-	let list = phone_sheet::group(ui, page, "In this folder");
+	let list = phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.files_phone_acts.in_this_folder"));
 	for (name, rel) in folders {
 		phone_sheet::Row::new(name)
 			.icon(Icon::Folder)

@@ -39,11 +39,13 @@ use mlua::{
 	thread::ThreadStatus,
 };
 use parking_lot::Mutex;
+use stencil_i18n::{Bundle, Locale, active_locale, tr};
 use stencil_thread::Wake;
 
 use crate::{
 	api::{self, Finished, timer::Timer},
 	clock::Clock,
+	i18n::disk,
 	manifest::Package,
 };
 
@@ -150,7 +152,8 @@ impl Context {
 	}
 }
 
-/// Identity and module root of a VM's owner.
+/// Identity, module root and translation catalogs of a VM's owner.
+#[derive(Default)]
 pub struct Owner {
 	/// Stable owner id.
 	pub id:   String,
@@ -158,6 +161,10 @@ pub struct Owner {
 	pub name: String,
 	/// Directory containing its modules.
 	pub dir:  PathBuf,
+	/// Translation catalog directory, relative to `dir`.
+	pub locales_dir: Option<PathBuf>,
+	/// Default language for plugin messages.
+	pub default_locale: Locale,
 }
 
 impl From<&Package> for Owner {
@@ -166,6 +173,8 @@ impl From<&Package> for Owner {
 			id:   package.id().to_owned(),
 			name: package.manifest.name.clone(),
 			dir:  package.dir.clone(),
+			locales_dir: package.locales_dir.clone(),
+			default_locale: package.default_locale.clone(),
 		}
 	}
 }
@@ -266,7 +275,10 @@ impl Failure {
 	/// line)`.
 	#[must_use]
 	pub fn toast(&self, plugin_name: &str) -> (String, String) {
-		(format!("Plugin {plugin_name}: {} failed", self.hook), self.first_line().to_owned())
+		(
+			tr!("vm.hook_failed", plugin = plugin_name, hook = self.hook.as_str()),
+			self.first_line().to_owned(),
+		)
 	}
 }
 
@@ -423,6 +435,10 @@ pub(crate) struct State {
 	pub(crate) name: String,
 	/// The package directory (absolute).
 	pub(crate) dir: PathBuf,
+	/// Translation catalogs for this VM only.
+	pub(crate) bundle: RefCell<Bundle>,
+	/// Host runtime override; window VMs normally follow the app locale.
+	locale: RefCell<Option<Locale>>,
 	/// The data directory.
 	pub(crate) data: PathBuf,
 	/// Environment variables the owner sets for every child `tern.process`
@@ -473,6 +489,11 @@ pub(crate) struct State {
 }
 
 impl State {
+	/// The locale this VM should use for translation and formatting.
+	pub(crate) fn locale(&self) -> Locale {
+		self.locale.borrow().clone().unwrap_or_else(active_locale)
+	}
+
 	/// The plugin's children the processes this VM starts join, and the
 	/// VM's serial among the plugin's VMs.
 	#[cfg(hosts)]
@@ -527,11 +548,11 @@ impl State {
 						missing.push(
 							ancestor
 								.file_name()
-								.ok_or_else(|| mlua::Error::runtime("tern.fs: invalid write path"))?,
+								.ok_or_else(|| mlua::Error::runtime(tr!("fs.invalid_write_path")))?,
 						);
 						ancestor = ancestor
 							.parent()
-							.ok_or_else(|| mlua::Error::runtime("tern.fs: invalid write path"))?;
+							.ok_or_else(|| mlua::Error::runtime(tr!("fs.invalid_write_path")))?;
 					},
 					Err(error) => return Err(mlua::Error::external(error)),
 				}
@@ -541,7 +562,7 @@ impl State {
 				resolved.push(part);
 			}
 			if !normalize(&resolved).starts_with(&canonical_root) {
-				return Err(mlua::Error::runtime("tern.fs: write outside the allowed workspace"));
+				return Err(mlua::Error::runtime(tr!("fs.write_outside_workspace")));
 			}
 		}
 		Ok(path)
@@ -561,10 +582,7 @@ impl State {
 				|| slice.limit.over(now).is_some()
 			{
 				self.tripped.set(true);
-				return Err(mlua::Error::runtime(format!(
-					"tern: lua exceeded hard slice budget of {} ms",
-					slice.ms
-				)));
+				return Err(mlua::Error::runtime(tr!("vm.hard_slice", ms = slice.ms.to_string())));
 			}
 			if now >= slice.soft && lua.current_thread() == slice.thread {
 				self.preempted.set(true);
@@ -577,24 +595,26 @@ impl State {
 		};
 		if self.tripped.get() || self.lua_time.get() >= top.lua_end {
 			self.tripped.set(true);
-			return Err(mlua::Error::runtime(format!("tern: {} exceeded {} ms", top.hook, top.ms)));
+			return Err(mlua::Error::runtime(tr!(
+				"vm.lua_budget", hook = top.hook.as_str(), ms = top.ms.to_string()
+			)));
 		}
 		match top.limit.over(now) {
 			None => {},
 			Some(Over::Cpu) => {
 				self.tripped.set(true);
-				return Err(mlua::Error::runtime(format!(
-					"tern: {} exceeded {} ms of CPU time, native calls included",
-					top.hook,
-					top.ms * u128::from(CPU_FACTOR)
+				return Err(mlua::Error::runtime(tr!(
+					"vm.cpu_budget",
+					hook = top.hook.as_str(),
+					ms = (top.ms * u128::from(CPU_FACTOR)).to_string()
 				)));
 			},
 			Some(Over::Wall) => {
 				self.tripped.set(true);
-				return Err(mlua::Error::runtime(format!(
-					"tern: {} exceeded {} ms of wall time, blocked native calls included",
-					top.hook,
-					top.ms * u128::from(WALL_FACTOR)
+				return Err(mlua::Error::runtime(tr!(
+					"vm.wall_budget",
+					hook = top.hook.as_str(),
+					ms = (top.ms * u128::from(WALL_FACTOR)).to_string()
 				)));
 			},
 		}
@@ -610,6 +630,17 @@ impl Vm {
 	pub fn new(setup: Setup) -> Result<Self, String> {
 		let lua_error = |e: mlua::Error| e.to_string();
 		let dir = path::absolute(&setup.owner.dir).map_err(|e| e.to_string())?;
+		let mut bundle = Bundle::new(setup.owner.default_locale);
+		if let Some(locales_dir) = disk::discover(&dir, setup.owner.locales_dir.as_deref()) {
+			match disk::load(&dir, locales_dir) {
+				Ok(locales) => {
+					for (locale, entries) in locales {
+						disk::merge(&mut bundle, &locale, entries);
+					}
+				},
+				Err(error) => tracing::warn!(plugin = setup.owner.id, %error, "cannot load plugin locales"),
+			}
+		}
 		if let Err(error) = std::fs::create_dir_all(&setup.data) {
 			tracing::warn!(plugin = setup.owner.id, %error, "cannot create the VM data directory");
 		}
@@ -635,6 +666,8 @@ impl Vm {
 			processes: RefCell::default(),
 			process_outcomes: RefCell::default(),
 			dir: dir.clone(),
+			bundle: RefCell::new(bundle),
+			locale: RefCell::default(),
 			data: setup.data,
 			process_env: RefCell::default(),
 			wake: setup.wake,
@@ -794,9 +827,7 @@ impl Vm {
 		if tripped {
 			return Step::Failed(match result {
 				Err(error) => message(&error),
-				Ok(_) => {
-					format!("tern: lua exceeded hard slice budget of {} ms", slice.hard.as_millis())
-				},
+				Ok(_) => tr!("vm.hard_slice", ms = slice.hard.as_millis().to_string()),
 			});
 		}
 		match result {
@@ -833,6 +864,17 @@ impl Vm {
 	#[must_use]
 	pub fn api(&self) -> Table {
 		self.api.clone()
+	}
+
+	/// Overrides the locale used by this VM.
+	pub fn set_locale(&self, locale: Locale) {
+		self.state.locale.replace(Some(locale));
+	}
+
+	/// The active locale used by this VM.
+	#[must_use]
+	pub fn locale(&self) -> Locale {
+		self.state.locale()
 	}
 
 	/// The plugin id.
@@ -905,8 +947,8 @@ impl Vm {
 	/// When the file cannot be read or the chunk fails.
 	pub fn run(&self, entry: &Path) -> Result<(), String> {
 		let path = path::absolute(entry).map_err(|e| e.to_string())?;
-		let source =
-			std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+		let source = std::fs::read(&path)
+			.map_err(|e| tr!("vm.read_entry", path = path.to_string_lossy(), error = e.to_string()))?;
 		let name = format!("@{}", path.display());
 		self
 			.call("load", self.state.context.budget(), |lua| lua.load(source).set_name(name).exec())
@@ -937,7 +979,7 @@ impl Vm {
 			let left = pause.until.saturating_duration_since(now).as_secs() + 1;
 			return Err(Failure {
 				hook:     hook.to_owned(),
-				message:  format!("tern: {hook} is paused for {left} s after exceeding its budget"),
+				message: tr!("vm.paused_hook", hook = hook, seconds = left.to_string()),
 				tripped:  false,
 				disabled: true,
 			});
@@ -1397,7 +1439,7 @@ impl Require for PluginRequire {
 		let file = self
 			.resolved
 			.as_deref()
-			.ok_or_else(|| mlua::Error::runtime("no module"))?;
+			.ok_or_else(|| mlua::Error::runtime(tr!("vm_static.no_module")))?;
 		let source = std::fs::read(file).map_err(mlua::Error::external)?;
 		lua.load(source)
 			.set_name(format!("@{}", file.display()))

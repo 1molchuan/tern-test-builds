@@ -1,0 +1,103 @@
+[capture]
+disconnected = "Ecranul partajat a fost deconectat"
+thread_start = "Nu se poate porni un fir de execuție: {error}"
+
+[linux]
+no_desktop = "Nu există nicio sesiune grafică de partajat: niciun utilizator nu este conectat la mediul desktop al acestei gazde"
+
+[mac]
+accessibility_permission = "Acest Mac nu permite aplicației Tern să îl controleze. Deschide Configurări sistem › Intimitate și securitate › Accesibilitate și acordă permisiunea pentru Tern."
+clipboard_refused = "Clipboardul gazdei a respins textul"
+did_not_start = "Captura de ecran nu a pornit"
+disconnected = "Ecranul nu mai este conectat"
+display_name = "Ecranul {number}"
+display_stopped = "Ecranul nu mai este disponibil (a fost deconectat, a intrat în repaus sau a fost blocat)"
+follow_pointer = "Nu se poate urmări indicatorul: {error}"
+no_display = "Acest Mac nu are niciun ecran de partajat"
+recording_permission = "Acest Mac nu permite aplicației Tern să îi înregistreze ecranul. Deschide Configurări sistem › Intimitate și securitate › Înregistrare ecran și audio sistem, acordă permisiunea pentru Tern și încearcă din nou."
+sck_empty = "ScreenCaptureKit a returnat o listă goală"
+sck_no_answer = "ScreenCaptureKit nu a răspuns"
+sharing_stopped = "Partajarea a fost oprită pe gazdă"
+
+[pipewire]
+bad_format = "Fluxul de ecran al gazdei a transmis date într-un format pe care Stencil nu îl poate citi"
+connect_stream = "Nu se poate realiza conectarea la fluxul de ecran ({error})"
+context = "Nu se poate crea un context PipeWire"
+create_stream = "Nu se poate crea un flux PipeWire"
+ended = "Fluxul de ecran al gazdei s-a încheiat"
+missing = "Partajarea unui ecran Wayland necesită PipeWire, care lipsește de pe această gazdă ({error})"
+no_format = "Fluxul de ecran al gazdei nu oferă niciun format de pixeli pe care Stencil să îl poată citi"
+remote = "Nu se poate realiza conectarea la instanța PipeWire la distanță a ecranului"
+stream_failed = "Fluxul de ecran al gazdei a eșuat: {error}"
+stream_name = "Partajarea ecranului în Stencil"
+thread = "Nu se poate porni firul de execuție PipeWire"
+thread_loop = "Nu se poate crea bucla de evenimente a firului de execuție PipeWire"
+unknown_error = "eroare necunoscută"
+
+[portal]
+closed = "Conexiunea la portalul desktop s-a închis"
+dbus_unreachable = "Nu se poate stabili conexiunea la D-Bus al sesiunii desktop: {error}"
+declined = "Partajarea ecranului a fost refuzată pe gazdă"
+display_name = "Ecran selectat pe gazdă"
+ended = "Partajarea ecranului s-a încheiat pe gazdă"
+keyboard_denied = "Gazda nu a permis controlul tastaturii"
+no_clipboard = "Portalul desktop al acestei gazde nu partajează clipboardul"
+no_screen = "Portalul desktop nu a partajat niciun ecran"
+no_screencast = "Portalul desktop al acestei gazde nu poate partaja ecranul (lipsește portalul ScreenCast)"
+no_session = "Portalul desktop nu a creat nicio sesiune"
+open_stream = "Nu se poate deschide fluxul PipeWire al ecranului: {error}"
+pointer_denied = "Gazda nu a permis controlul cursorului"
+request_ended = "Portalul desktop a încheiat cererea de partajare a ecranului ({method})"
+request_failed = "{method} a eșuat: {error}"
+send_input = "Nu se pot trimite evenimente de intrare către portalul desktop: {error}"
+set_clipboard = "Nu se poate scrie în clipboardul gazdei: {error}"
+timeout = "Nimeni nu a răspuns la fereastra de confirmare a partajării ecranului de pe gazdă"
+view_only = "Portalul desktop al acestei gazde nu acceptă comenzi de la distanță: sesiunea permite doar vizualizarea"
+watch = "Nu se poate monitoriza portalul desktop: {error}"
+
+[protocol]
+malformed = "mesaj de partajare a ecranului formatat incorect"
+newer = "mesaj de partajare a ecranului dintr-o versiune mai nouă a protocolului"
+
+[session]
+display_gone = "Ecranul partajat nu mai este disponibil"
+no_display = "Gazda nu are niciun ecran de partajat"
+unsupported = "Partajarea ecranului nu este disponibilă pe această gazdă"
+
+[synthetic]
+display_name = "Ecran sintetic"
+
+[windows]
+bad_format = "Windows furnizează imaginea acestui ecran într-un format incompatibil cu partajarea ecranului"
+capture_failed = "Nu se poate captura imaginea ecranului: {error}"
+clipboard_held = "Clipboardul este blocat de altă aplicație"
+clipboard_write = "Nu se poate scrie în clipboard"
+clipboard_write_error = "Nu se poate scrie în clipboard: {error}"
+input_blocked = "Windows a blocat comenzile: o fereastră care rulează cu drepturi de administrator, o solicitare UAC sau ecranul de blocare este în prim-plan, iar Tern nu rulează cu drepturi de administrator"
+input_partial = "Windows a preluat {sent} din {total} evenimente de intrare (eroare {code})"
+list_failed = "Nu se poate obține lista ecranelor: {error}"
+no_d3d_device = "Direct3D nu a creat niciun dispozitiv"
+no_display = "Nu există niciun ecran de partajat: niciun ecran nu este conectat la acest desktop (serviciu sau sesiune la distanță deconectată)"
+start_failed = "Nu se poate porni captura ecranului: {error}"
+stopped_while_starting = "Captura ecranului s-a oprit în timpul pornirii"
+too_many_apps = "Prea multe aplicații capturează acest ecran; închide una și încearcă din nou să îl partajezi"
+unsupported_mode = "Windows nu poate captura acest ecran în modul curent sau cu driverul grafic actual: {error}"
+
+[x11]
+clipboard_held = "Clipboardul este blocat de alt program"
+clipboard_unavailable = "Serverul X nu a pus la dispoziție conținutul clipboardului"
+connection_failed = "Nu se poate stabili conexiunea la serverul X {target}: {error}"
+connection_lost = "Conexiunea la serverul X s-a întrerupt: {error}"
+display_gone = "Ecranul {id} nu mai este conectat"
+display_name = "ecran"
+eventfd_failed = "Nu se poate crea un eventfd: {error}"
+no_ids = "Serverul X nu mai are identificatori disponibili pentru această conexiune"
+no_screen = "ecranul nu există"
+no_server = "Niciun server X nu este accesibil"
+no_spare_key = "Configurația tastaturii nu are nicio tastă liberă care să poată fi alocată acestui caracter"
+no_xtest = "Serverul X nu acceptă evenimente de intrare injectate (lipsește extensia XTEST)"
+pixel_depth = "adâncime de culoare {depth}, {bpp} biți per pixel"
+pixels_unsupported = "Pixelii ecranului X nu pot fi partajați: {detail}"
+request_refused = "Serverul X a refuzat o cerere: {error}"
+start_failed = "Nu se poate porni captura: {error}"
+stopped = "Captura ecranului s-a oprit"

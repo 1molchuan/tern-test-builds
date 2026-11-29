@@ -1,0 +1,18 @@
+[ago.compact]
+now = "τώρα"
+minute = "{count}λ"
+hour = "{count}ώ"
+day = "{count}η"
+week = "{count}ε"
+month = "{count}μή"
+year = "{count}έ"
+
+[ago.prose]
+now = "μόλις τώρα"
+yesterday = "χθες"
+minute = "{count, plural, one {πριν από # λεπτό} other {πριν από # λεπτά}}"
+hour = "{count, plural, one {πριν από # ώρα} other {πριν από # ώρες}}"
+day = "{count, plural, one {πριν από # ημέρα} other {πριν από # ημέρες}}"
+week = "{count, plural, one {πριν από # εβδομάδα} other {πριν από # εβδομάδες}}"
+month = "{count, plural, one {πριν από # μήνα} other {πριν από # μήνες}}"
+year = "{count, plural, one {πριν από # έτος} other {πριν από # χρόνια}}"

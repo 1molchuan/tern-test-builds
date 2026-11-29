@@ -172,13 +172,13 @@ fn parse(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	let pattern = match css_grammar::ident_lower(input)?.as_str() {
 		"glyphs" => Pattern::Glyphs,
 		"braille" => Pattern::Braille,
-		_ => return invalid("unknown omp-intro pattern"),
+		_ => return invalid(stencil_i18n::tr!("css.intro-pattern", function = "omp-intro")),
 	};
 	let layer = match css_grammar::ident_lower(input)?.as_str() {
 		"burst" => Layer::Burst,
 		"band" => Layer::Band,
 		"mark" => Layer::Mark,
-		_ => return invalid("unknown omp-intro layer"),
+		_ => return invalid(stencil_i18n::tr!("css.intro-layer", function = "omp-intro")),
 	};
 	grammar::comma(input);
 	let ink = css_grammar::color(input)?;

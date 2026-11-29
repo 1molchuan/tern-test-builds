@@ -170,7 +170,7 @@ impl Run {
 			sql:               self.script.text[keyword.clone()].to_owned(),
 			kind:              lexer::statement_kind(&sql),
 			outcome:           Outcome::Error {
-				message: String::from("Execution aborted by user"),
+				message: stencil_i18n::tr!("run.aborted").into_owned(),
 				offset:  None,
 			},
 			elapsed:           Duration::ZERO,
@@ -492,10 +492,11 @@ pub fn batch(
 			.prepare(chunk)
 			.and_then(|mut stmt| stmt.raw_query().next().map(drop));
 		if let Err(error) = result {
-			let message = format!(
-				"Error in statement #{number}: {}.\nAborting execution{}.",
-				sqlite_message(&error).0,
-				if dirty { " and rolling back" } else { "" }
+			let message = stencil_i18n::tr!(
+				"run.statement_failure",
+				number = number,
+				error = sqlite_message(&error).0,
+				dirty = dirty
 			);
 			if let Some(name) = &savepoint {
 				conn.revert_to_savepoint(name)?;

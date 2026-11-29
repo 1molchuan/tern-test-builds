@@ -68,7 +68,10 @@ impl Session {
 			});
 		if let Err(error) = spawned {
 			tracing::warn!(%error, call, "could not start a control answer thread");
-			let why = format!("the window could not take the command: {error}");
+			let why = stencil_i18n::tr!(
+				"cli.session_control.the_window_could_not_take_the_command",
+				error = stencil_i18n::Arg::display(&error),
+			);
 			client.answer_control(call, stencil_harness::control::reply(Err(why)));
 			return;
 		}

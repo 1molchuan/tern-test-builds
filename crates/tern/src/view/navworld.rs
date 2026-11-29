@@ -9,6 +9,7 @@
 //! the active tab in reading order from 1; the harness's `drop X Y text
 //! "tern-pane:<id>" move` drops the pane it picked up.
 
+use stencil_i18n::tr;
 use std::time::Instant;
 
 use stencil_harness::{CommandError, Settle};
@@ -136,7 +137,7 @@ fn leaf(app: &Tern, n: usize) -> Result<u64, CommandError> {
 	app.session
 		.tab()
 		.and_then(|t| t.root.leaves().get(n.wrapping_sub(1)).copied())
-		.ok_or_else(|| CommandError::Failed(String::from("no such pane")))
+		.ok_or_else(|| CommandError::Failed(tr!("stage.navworld.no_such_pane").into_owned()))
 }
 
 /// Picks up pane `pane` and hovers it over pane `m`'s `place` when given.

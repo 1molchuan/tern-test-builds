@@ -1,0 +1,24 @@
+[fs]
+junction_absolute = "aplankų jungties paskirties kelias yra absoliutusis"
+junction_long = "aplankų jungties paskirties kelias per ilgas"
+link_not_followed = "nuoroda, pagal kurią nepereita"
+
+[process]
+not_found = "tokio proceso nėra"
+permission = "neleidžiama"
+pid_range = "PID reikšmė nepatenka į leistiną intervalą"
+windows_signal = "„Windows“ šio signalo nepalaiko"
+
+[trash]
+android_unsupported = "„Android“ neturi šiukšlinės"
+canceled = "{path}: atšaukta"
+cannot_trash = "nepavyko perkelti į šiukšlinę: {path}"
+foreign_directory = "{path} nėra šio naudotojo šiukšlinės aplankas"
+name_exhausted = "{path}: nėra laisvo pavadinimo"
+no_trash = "{path}: nėra tinkamos šiukšlinės"
+not_file_path = "tai ne failo kelias: {path}"
+not_run = "nepaleista"
+nul = "kelyje yra NUL baitas"
+occupied = "{path} jau yra"
+permanent = "Pašalinta visam laikui: šiukšlinėje neužteko vietos, todėl atkurti nebegalima"
+unknown_location = "{path}: šiukšlinė nenurodė, kur perkelta"

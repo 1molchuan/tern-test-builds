@@ -25,6 +25,7 @@ use std::{
 };
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
+use stencil_i18n::{Locale, with_locale};
 use stencil_kit::ToastLevel;
 use stencil_plugins::{
 	catalog::{Entry, Problem, Status},
@@ -52,8 +53,9 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 20] = [
+const EVENTS: [&str; 21] = [
 	"window_start",
+	"locale",
 	"canvas_action",
 	"canvas_resized",
 	"widget_action",
@@ -84,8 +86,8 @@ pub struct Window {
 	registry: Registry,
 	/// What the plugins registered, read back on every [`Window::rebuild`].
 	contrib:  Contributions,
-	/// The chrome formatters' results and failures, dropped on a reload,
-	/// registration or `tern.chrome.refresh`.
+	/// The chrome formatters' results, dropped on a reload, locale change,
+	/// registration or `tern.chrome.refresh`, and pending failures.
 	chrome:   ChromeCache,
 	/// The `agent_state` polling.
 	agents:   AgentWatch,
@@ -108,7 +110,7 @@ struct Registry {
 	failed:       Vec<(String, String)>,
 	/// The style sheets installed (`plugin:local:<id>:<name>`).
 	sheets:       Vec<String>,
-	/// Bumped on every (re)load and registration change.
+	/// Bumped on every (re)load, registration or locale change.
 	version:      u64,
 	/// Loaded (the placeholder of [`with`] is not).
 	live:         bool,
@@ -120,6 +122,18 @@ struct Registry {
 	/// A reload was asked while the runtime was out: [`with`] or [`poll`]
 	/// runs it.
 	reload_asked: bool,
+}
+
+impl Registry {
+	/// The manifest metadata for this window plugin.
+	fn entry(&self, plugin: &WindowPlugin) -> Option<&Entry> {
+		self.entries.iter().find(|e| e.id == plugin.vm.id())
+	}
+
+	/// The localized manifest name, or the VM's name for an in-memory plugin.
+	fn plugin_name<'a>(&'a self, plugin: &'a WindowPlugin) -> &'a str {
+		self.entry(plugin).map_or_else(|| plugin.vm.name(), Entry::localized_name)
+	}
 }
 
 /// What every plugin registered, gathered in plugin order.
@@ -202,8 +216,8 @@ struct WindowPlugin {
 struct Handlers {
 	/// `tern.command` rows.
 	commands:      Vec<Def>,
-	/// `tern.bind` and `keys`: chord, action name.
-	binds:         Vec<(String, String)>,
+	/// `tern.bind` and `keys`, in registration order.
+	binds:         Vec<Binding>,
 	/// Function binds, `plugin.<id>.bind.<n>` naming the `n`th.
 	funcs:         Vec<Function>,
 	/// `tern.override`: command id, handler.
@@ -253,12 +267,22 @@ struct Def {
 	title:     String,
 	/// Its icon's name.
 	icon:      String,
-	/// Its palette group.
-	group:     String,
+	/// Its palette group, or the plugin's localized name when omitted.
+	group:     Option<String>,
 	/// Whether it shows now.
 	available: Option<Function>,
 	/// What it does.
 	run:       Function,
+}
+
+/// A binding from `tern.bind` or a `tern.command` row's `keys`.
+struct Binding {
+	/// The chord.
+	chord:   String,
+	/// The action's name.
+	action:  String,
+	/// Whether re-registering the command replaces this binding.
+	command: bool,
 }
 
 /// Plugin widgets' renders, each widget named by its index in
@@ -284,8 +308,8 @@ struct ButtonDef {
 }
 
 impl Window {
-	/// Bumps on every (re)load and whenever a plugin registers anew: the
-	/// keymap, palette, CSS and chrome caches compare it.
+	/// Bumps on every (re)load, registration or locale change: the keymap,
+	/// palette, CSS and chrome caches compare it.
 	pub const fn version(&self) -> u64 {
 		self.registry.version
 	}
@@ -334,7 +358,7 @@ impl Window {
 
 	/// Tab `tab`'s title from the first plugin whose `tern.chrome.tab_title`
 	/// gives one; computed once per distinct input until a reload,
-	/// registration or `tern.chrome.refresh`.
+	/// registration, locale change or `tern.chrome.refresh`.
 	pub fn tab_title(&self, tab: &TabInput) -> Option<String> {
 		if !self.contrib.formatters.tab {
 			return None;
@@ -406,10 +430,10 @@ impl Window {
 			.filter(|p| p.handlers.borrow().status.is_some())
 			.map(|p| {
 				let id = p.vm.id();
-				let entry = self.registry.entries.iter().find(|e| e.id == id);
+				let entry = self.registry.entry(p);
 				StatusSource {
 					id:     id.to_owned(),
-					name:   entry.map_or_else(|| id.to_owned(), |e| e.name.clone()),
+					name:   entry.map_or_else(|| id.to_owned(), |e| e.localized_name().to_owned()),
 					icon:   entry
 						.map(|e| e.icon.clone())
 						.filter(|icon| !icon.is_empty()),
@@ -488,7 +512,10 @@ impl Window {
 				.transpose()
 		};
 		self
-			.format(p, &format!("widget {widget}"), &func, input, |_, v| widget::view(v))
+			.format(p, &stencil_i18n::tr!(
+				"cli.plugins_window.widget",
+				widget = stencil_i18n::Arg::display(&widget),
+			), &func, input, |_, v| widget::view(v))
 			.flatten()
 	}
 
@@ -527,11 +554,10 @@ impl Window {
 		for p in &self.registry.plugins {
 			let mut h = p.handlers.borrow_mut();
 			h.changed = false;
-			self.contrib.binds.extend(h.binds.iter().cloned());
-			self
-				.contrib
-				.commands
-				.extend(h.commands.iter().map(|d| d.command(p.vm.id())));
+			let name = self.registry.plugin_name(p);
+			let id = p.vm.id();
+			self.contrib.binds.extend(h.binds.iter().map(|b| (b.chord.clone(), b.action.clone())));
+			self.contrib.commands.extend(h.commands.iter().map(|d| d.command(id, name)));
 			self
 				.contrib
 				.files
@@ -549,7 +575,7 @@ impl Window {
 				.widgets
 				.extend(h.widgets.iter().map(|w| WidgetDecl {
 					plugin:      p.vm.id().to_owned(),
-					plugin_name: p.vm.name().to_owned(),
+					plugin_name: name.to_owned(),
 					id:          w.id.clone(),
 					name:        w.name.clone(),
 					description: w.description.clone(),
@@ -578,13 +604,13 @@ impl ChromeCache {
 }
 
 impl Def {
-	/// Its palette row, for plugin `plugin`.
-	fn command(&self, plugin: &str) -> Command {
+	/// Its palette row, for plugin `plugin` and its display name `name`.
+	fn command(&self, plugin: &str, name: &str) -> Command {
 		Command {
 			action: format!("plugin.{plugin}.{}", self.id),
 			title:  self.title.clone(),
 			icon:   self.icon.clone(),
-			group:  self.group.clone(),
+			group:  self.group.as_deref().unwrap_or(name).to_owned(),
 		}
 	}
 }
@@ -638,17 +664,16 @@ fn install(
 	let lua = vm.lua();
 	let tern = vm.api();
 	let plugin = vm.id().to_owned();
-	let name = vm.name().to_owned();
-
 	let h = Rc::clone(handlers);
-	let (id, group) = (plugin.clone(), name);
+	let id = plugin.clone();
 	tern.set(
 		"command",
 		lua.create_function(move |_, def: Table| {
 			let cmd: String = def.get("id")?;
 			if !valid_name(&cmd) || cmd == "bind" {
-				return Err(mlua::Error::runtime(format!(
-					"tern.command: bad id `{cmd}` (letters, digits, `_` and `-`; not `bind`)"
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_window.tern_command_bad_id_letters_digits_and",
+					cmd = stencil_i18n::Arg::display(&cmd),
 				)));
 			}
 			let icon = def
@@ -656,23 +681,29 @@ fn install(
 				.and_then(|i| stencil_surface::icons::named(&i))
 				.map_or("puzzle", |i| i.name())
 				.to_owned();
-			let keys: Option<Vec<String>> = def.get("keys")?;
+			let keys = def.get::<Option<Vec<String>>>("keys")?.unwrap_or_default();
 			let row = Def {
 				title: def.get("title")?,
 				icon,
-				group: def
-					.get::<Option<String>>("group")?
-					.unwrap_or_else(|| group.clone()),
+				group: def.get("group")?,
 				available: def.get("available")?,
 				run: def.get("run")?,
 				id: cmd,
 			};
 			let action = format!("plugin.{id}.{}", row.id);
 			let mut h = h.borrow_mut();
-			h.commands.retain(|d| d.id != row.id);
-			h.commands.push(row);
-			for chord in keys.unwrap_or_default() {
-				h.binds.push((chord, action.clone()));
+			match h.commands.iter_mut().find(|d| d.id == row.id) {
+				Some(old) => *old = row,
+				None => h.commands.push(row),
+			}
+			let owned = |b: &Binding| b.command && b.action == action;
+			if !h.binds.iter().filter(|b| owned(b)).map(|b| &b.chord).eq(&keys) {
+				h.binds.retain(|b| !owned(b));
+				h.binds.extend(keys.into_iter().map(|chord| Binding {
+					chord,
+					action: action.clone(),
+					command: true,
+				}));
 			}
 			h.changed = true;
 			Ok(())
@@ -691,9 +722,9 @@ fn install(
 					h.funcs.push(f);
 					format!("plugin.{id}.bind.{}", h.funcs.len() - 1)
 				},
-				_ => return Err(mlua::Error::runtime("tern.bind: the action is a name or a function")),
+				_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.tern_bind_the_action_is_a_name").into_owned())),
 			};
-			h.binds.push((chord, name));
+			h.binds.push(Binding { chord, action: name, command: false });
 			h.changed = true;
 			Ok(())
 		})?,
@@ -704,8 +735,9 @@ fn install(
 		"override",
 		lua.create_function(move |_, (command, func): (String, Function)| {
 			if crate::view::commands::Command::from_id(&command).is_none() {
-				return Err(mlua::Error::runtime(format!(
-					"tern.override: unknown command `{command}`"
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_window.tern_override_unknown_command",
+					command = stencil_i18n::Arg::display(&command),
 				)));
 			}
 			h.borrow_mut().overrides.push((command, func));
@@ -775,12 +807,15 @@ fn install(
 		lua.create_function(move |_, (program, icon): (String, Option<String>)| {
 			let key = program.trim().to_lowercase();
 			if key.is_empty() {
-				return Err(mlua::Error::runtime("tern.chrome.program_icon: empty program"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.tern_chrome_program_icon_empty_program").into_owned()));
 			}
 			let icon = icon
 				.map(|name| {
 					stencil_surface::icons::named(name.trim()).ok_or_else(|| {
-						mlua::Error::runtime(format!("tern.chrome.program_icon: unknown icon `{name}`"))
+						mlua::Error::runtime(stencil_i18n::tr!(
+							"cli.plugins_window.tern_chrome_program_icon_unknown_icon",
+							name = stencil_i18n::Arg::display(&name),
+						))
 					})
 				})
 				.transpose()?;
@@ -799,7 +834,7 @@ fn install(
 		lua.create_function(move |_, ()| {
 			let mut h = h.borrow_mut();
 			if h.formatting {
-				return Err(mlua::Error::runtime("tern.chrome.refresh: not from a formatter"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.tern_chrome_refresh_not_from_a_formatter").into_owned()));
 			}
 			h.refresh = true;
 			drop(h);
@@ -816,8 +851,9 @@ fn install(
 		lua.create_function(move |_, def: Table| {
 			let id: String = def.get("id")?;
 			if !valid_name(&id) {
-				return Err(mlua::Error::runtime(format!(
-					"tern.files.button: bad id `{id}` (letters, digits, `_` and `-`)"
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_window.tern_files_button_bad_id_letters_digits",
+					id = stencil_i18n::Arg::display(&id),
 				)));
 			}
 			let icon = def
@@ -842,8 +878,9 @@ fn install(
 		"css",
 		lua.create_function(move |_, (sheet, source): (String, String)| {
 			if !valid_name(&sheet) || sheet == "styles" {
-				return Err(mlua::Error::runtime(format!(
-					"tern.css: bad name `{sheet}` (letters, digits, `_` and `-`; not `styles`)"
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_window.tern_css_bad_name_letters_digits_and",
+					sheet = stencil_i18n::Arg::display(&sheet),
 				)));
 			}
 			h.borrow_mut().sheets.push((sheet, source));
@@ -856,7 +893,10 @@ fn install(
 		"on",
 		lua.create_function(move |_, (event, func): (String, Function)| {
 			if !EVENTS.contains(&event.as_str()) {
-				return Err(mlua::Error::runtime(format!("tern.on: unknown window event `{event}`")));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_window.tern_on_unknown_window_event",
+					event = stencil_i18n::Arg::display(&event),
+				)));
 			}
 			h.borrow_mut().events.push((event, func));
 			Ok(())
@@ -909,7 +949,7 @@ fn title(_: &Lua, value: Value) -> mlua::Result<Option<String>> {
 	match value {
 		Value::Nil => Ok(None),
 		Value::String(s) => Ok(Some(s.to_str()?.to_owned()).filter(|t| !t.is_empty())),
-		_ => Err(mlua::Error::runtime("a title formatter returns a string or nil")),
+		_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.a_title_formatter_returns_a_string_or").into_owned())),
 	}
 }
 
@@ -918,7 +958,7 @@ fn segments(plugin: &str, value: Value) -> mlua::Result<Vec<Segment>> {
 	let Value::Table(list) = value else {
 		return match value {
 			Value::Nil => Ok(Vec::new()),
-			_ => Err(mlua::Error::runtime("a status formatter returns a list of segments or nil")),
+			_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.a_status_formatter_returns_a_list_of").into_owned())),
 		};
 	};
 	list
@@ -946,7 +986,7 @@ fn decision(value: Value) -> mlua::Result<Option<Decision>> {
 	let table = match value {
 		Value::Nil => return Ok(None),
 		Value::Table(table) => table,
-		_ => return Err(mlua::Error::runtime("a route returns a decision table or nil")),
+		_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.a_route_returns_a_decision_table_or").into_owned())),
 	};
 	if let Some(kind) = table.get::<Option<String>>("block")? {
 		let args: Option<Vec<String>> = table.get("args")?;
@@ -960,14 +1000,17 @@ fn decision(value: Value) -> mlua::Result<Option<Decision>> {
 		if let Some(how) = how.as_deref()
 			&& super::how(how, None).is_none()
 		{
-			return Err(mlua::Error::runtime(format!("a route decision has an unknown how `{how}`")));
+			return Err(mlua::Error::runtime(stencil_i18n::tr!(
+				"cli.plugins_window.a_route_decision_has_an_unknown_how",
+				how = stencil_i18n::Arg::display(&how),
+			)));
 		}
 		return Ok(Some(Decision::Path { path, how }));
 	}
 	if table.get::<Option<bool>>("handled")? == Some(true) {
 		return Ok(Some(Decision::Handled));
 	}
-	Err(mlua::Error::runtime("a route decision sets block, url, path or handled = true"))
+	Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.a_route_decision_sets_block_url_path").into_owned()))
 }
 
 /// Tab `tab` as `tern.chrome.tab_title` and `cx.session:tabs()` see it.
@@ -1006,7 +1049,7 @@ pub(super) fn pane_table(lua: &Lua, pane: &PaneInput) -> mlua::Result<Table> {
 /// Converts a pane projection while keeping Lua ids exact.
 fn pane_value(lua: &Lua, pane: &PaneInput, value: &serde_json::Value) -> mlua::Result<Table> {
 	let Value::Table(t) = stencil_plugins::api::json::from_json(lua, value)? else {
-		return Err(mlua::Error::runtime("pane information is not a table"));
+		return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_window.pane_information_is_not_a_table").into_owned()));
 	};
 	t.set("pane", lua_id(pane.pane))?;
 	t.set("tab", pane.tab.map(lua_id))?;
@@ -1423,7 +1466,8 @@ fn start_package(
 			&super::css::resolve_urls(&package.css, id, Some(&package.dir)),
 		);
 	}
-	let status = match package.manifest.window.as_deref() {
+	let mut catalog = package.entry(Status::Ready);
+	catalog.status = match package.manifest.window.as_deref() {
 		None => Status::Ready,
 		Some(entry) => {
 			let children = window.host.children.entry(id.to_owned()).or_default();
@@ -1438,7 +1482,10 @@ fn start_package(
 					let sub = error.lines().next().unwrap_or_default().to_owned();
 					toasts.push(Toast {
 						level: ToastLevel::Error,
-						text: format!("Plugin {} failed to load", package.manifest.name),
+						text: stencil_i18n::tr!(
+							"cli.plugins_window.plugin_failed_to_load",
+							value_1 = stencil_i18n::Arg::display(&(catalog.localized_name())),
+						),
 						sub,
 						pane: None,
 					});
@@ -1448,7 +1495,7 @@ fn start_package(
 			}
 		},
 	};
-	window.registry.entries.push(package.entry(status));
+	window.registry.entries.push(catalog);
 }
 
 /// Reloads plugin `id` alone.
@@ -1546,13 +1593,13 @@ pub fn run_action(app: &mut Tern, name: &str) -> bool {
 			let h = p.handlers.borrow();
 			match what.strip_prefix("bind.") {
 				Some(n) => (
-					format!("bind {n}"),
+					stencil_i18n::tr!("cli.plugins_window.bind", n = stencil_i18n::Arg::display(&n)),
 					n.parse::<usize>()
 						.ok()
 						.and_then(|n| h.funcs.get(n).cloned()),
 				),
 				None => (
-					format!("command {what}"),
+					stencil_i18n::tr!("cli.plugins_window.command", what = stencil_i18n::Arg::display(&what)),
 					h.commands
 						.iter()
 						.find(|d| d.id == what)
@@ -1586,7 +1633,10 @@ pub fn files_button(app: &mut Tern, plugin: &str, id: &str, files: &FilesInput) 
 		let Some(func) = func else {
 			return false;
 		};
-		let hook = format!("files button {id}");
+		let hook = stencil_i18n::tr!(
+			"cli.plugins_window.files_button",
+			id = stencil_i18n::Arg::display(&id),
+		);
 		let args = |lua: &Lua| -> mlua::Result<MultiValue> {
 			Ok(MultiValue::from_vec(vec![Value::Table(files_table(lua, files)?)]))
 		};
@@ -1619,7 +1669,10 @@ pub fn override_command(app: &mut Tern, id: &str) -> bool {
 		return false;
 	}
 	with(app, true, |w, app| {
-		let hook = format!("override {id}");
+		let hook = stencil_i18n::tr!(
+			"cli.plugins_window.override",
+			id = stencil_i18n::Arg::display(&id),
+		);
 		w.registry.plugins.iter().any(|p| {
 			let funcs: Vec<Function> = p
 				.handlers
@@ -1812,16 +1865,20 @@ pub fn palette_commands(app: &mut Tern) -> Vec<Command> {
 	with(app, false, |w, app| {
 		let mut rows = Vec::new();
 		for p in &w.registry.plugins {
+			let name = w.registry.plugin_name(p);
 			let defs: Vec<(Command, Option<Function>)> = p
 				.handlers
 				.borrow()
 				.commands
 				.iter()
-				.map(|d| (d.command(p.vm.id()), d.available.clone()))
+				.map(|d| (d.command(p.vm.id(), name), d.available.clone()))
 				.collect();
 			for (row, available) in defs {
 				let shown = available.is_none_or(|func| {
-					let hook = format!("available {}", row.action);
+					let hook = stencil_i18n::tr!(
+						"cli.plugins_window.available",
+						value_1 = stencil_i18n::Arg::display(&row.action),
+					);
 					invoke(
 						p,
 						app,
@@ -1840,6 +1897,37 @@ pub fn palette_commands(app: &mut Tern) -> Vec<Command> {
 		}
 		rows
 	})
+}
+
+/// Notifies every window plugin of the new locale and invalidates its chrome.
+pub fn locale_changed(app: &mut Tern, prev: &Locale, next: &Locale) {
+	if prev == next {
+		return;
+	}
+	with_locale(next.clone(), || {
+		let version = app.plugins.version();
+		with(app, false, |w, app| {
+			for p in &w.registry.plugins {
+				p.vm.set_locale(next.clone());
+				for func in &handlers(p, "locale") {
+					let args = |lua: &Lua| -> mlua::Result<MultiValue> {
+						let event = lua.create_table()?;
+						event.set("locale", next.tag())?;
+						event.set("prev", prev.tag())?;
+						event.set("dir", next.direction().as_attr())?;
+						Ok(MultiValue::from_vec(vec![Value::Table(event)]))
+					};
+					invoke(p, app, "locale", CALL, func, args, |_| Ok(()));
+				}
+			}
+		});
+		// `settle` already rebuilt the localized contributions and dropped
+		// the caches if a callback changed its registrations.
+		if app.plugins.version() == version {
+			app.plugins.rebuild();
+		}
+		app.plugins.chrome.redraw = true;
+	});
 }
 
 /// Runs the plugins' `window_start` handlers once the session settled
@@ -1980,7 +2068,7 @@ pub fn load_entry(app: &mut Tern, dir: &std::path::Path, id: &str, entry: &str) 
 			window: Some(String::from("window.luau")),
 			..manifest::Manifest::default()
 		},
-		css:      String::new(),
+		..Package::default()
 	};
 	let paths = Paths { plugins: dir.to_path_buf(), data: dir.join("data") };
 	let plugin = WindowPlugin::start(

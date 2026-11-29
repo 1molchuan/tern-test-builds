@@ -527,7 +527,7 @@ impl Screen {
 			Ok(body) => body,
 			Err(error) => {
 				tracing::debug!(kind = "tsp", bytes = message.body.len(), "malformed surface body");
-				self.surface_error(None, None, format!("malformed {verb} body: {error}"));
+				self.surface_error(None, None, stencil_i18n::tr!("screen_surface.malformed_body", verb = verb, error = error.to_string()));
 				return;
 			},
 		};
@@ -641,7 +641,7 @@ impl Screen {
 			.and_then(Value::as_str)
 			.filter(|id| !id.is_empty())
 		else {
-			self.surface_error(None, None, "open without id".into());
+			self.surface_error(None, None, stencil_i18n::tr!("screen_surface.open_without_id").into_owned());
 			return;
 		};
 		let mode = match body.get("mode").and_then(Value::as_str) {
@@ -650,7 +650,7 @@ impl Screen {
 			Some("flow") => SurfaceMode::Flow,
 			Some("block") if self.tsp.surfaces_restoring => SurfaceMode::Block,
 			Some(other) => {
-				self.surface_error(Some(id), None, format!("unknown mode {other}"));
+				self.surface_error(Some(id), None, stencil_i18n::tr!("screen_surface.unknown_mode", other = other));
 				return;
 			},
 		};
@@ -666,7 +666,7 @@ impl Screen {
 		let (key, buffer) = if let Some(n) = restored {
 			let key = SurfaceId::new(n).filter(|key| self.tsp.surfaces.get(*key).is_none());
 			let Some(key) = key else {
-				self.surface_error(Some(id), None, format!("surface key {n} is in use"));
+				self.surface_error(Some(id), None, stencil_i18n::tr!("screen_surface.surface_key_is_in_use", n = n));
 				return;
 			};
 			self.tsp.surfaces.next = self.tsp.surfaces.next.max(n.saturating_add(1));
@@ -684,7 +684,7 @@ impl Screen {
 					} else {
 						"inline"
 					};
-					self.surface_error(Some(id), None, format!("{what} surfaces need the main screen"));
+					self.surface_error(Some(id), None, stencil_i18n::tr!("screen_surface.surfaces_need_the_main_screen", what = what));
 					return;
 				},
 				SurfaceMode::Inline | SurfaceMode::Flow | SurfaceMode::Block => Buffer::Main,
@@ -761,7 +761,7 @@ impl Screen {
 	/// `f`: applies a frame op by op; rejected ops become `error` events.
 	fn surface_frame(&mut self, body: &Value) {
 		let Some(sf) = body.get("sf").and_then(Value::as_str) else {
-			self.surface_error(None, None, "frame without sf".into());
+			self.surface_error(None, None, stencil_i18n::tr!("screen_surface.frame_without_sf").into_owned());
 			return;
 		};
 		let seq = body.get("s").and_then(Value::as_u64).unwrap_or(0);
@@ -776,11 +776,11 @@ impl Screen {
 				.filter(|_| self.tsp.surfaces_restoring)
 		};
 		let Some(key) = self.tsp.surfaces.open_by_id(sf).or_else(restored_block) else {
-			self.surface_error(Some(sf), Some(seq), format!("unknown surface {sf}"));
+			self.surface_error(Some(sf), Some(seq), stencil_i18n::tr!("screen_surface.unknown_surface", sf = sf));
 			return;
 		};
 		let Some(ops) = body.get("ops").and_then(Value::as_array) else {
-			self.surface_error(Some(sf), Some(seq), "frame ops must be an array".into());
+			self.surface_error(Some(sf), Some(seq), stencil_i18n::tr!("screen_surface.frame_ops_must_be_an_array").into_owned());
 			return;
 		};
 		let clock = self.tsp.surfaces.clock;
@@ -828,17 +828,17 @@ impl Screen {
 	/// parameter (older programs send one) is ignored.
 	fn surface_blob(&mut self, message: &Message) {
 		if message.body.len() / 4 * 3 > MAX_BLOB + 3 {
-			self.surface_error(None, None, format!("blob over {MAX_BLOB} bytes"));
+			self.surface_error(None, None, stencil_i18n::tr!("screen_surface.blob_over_bytes", MAX_BLOB = MAX_BLOB));
 			return;
 		}
 		let bytes = match STANDARD.decode(&message.body) {
 			Ok(bytes) if bytes.len() <= MAX_BLOB => bytes,
 			Ok(_) => {
-				self.surface_error(None, None, format!("blob over {MAX_BLOB} bytes"));
+				self.surface_error(None, None, stencil_i18n::tr!("screen_surface.blob_over_bytes", MAX_BLOB = MAX_BLOB));
 				return;
 			},
 			Err(error) => {
-				self.surface_error(None, None, format!("malformed b body: {error}"));
+				self.surface_error(None, None, stencil_i18n::tr!("screen_surface.malformed_b_body", error = error.to_string()));
 				return;
 			},
 		};
@@ -865,8 +865,8 @@ impl Screen {
 		};
 		let Some(key) = target else {
 			let msg = sf.map_or_else(
-				|| "stylesheet without an open surface".into(),
-				|sf| format!("unknown surface {sf}"),
+				|| stencil_i18n::tr!("screen_surface.stylesheet_without_surface").into_owned(),
+				|sf| stencil_i18n::tr!("screen_surface.unknown_surface", sf = sf),
 			);
 			self.surface_error(sf, None, msg);
 			return;
@@ -879,14 +879,14 @@ impl Screen {
 					.bytes()
 					.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 		}) else {
-			self.surface_error(Some(&id), None, "bad sheet name".into());
+			self.surface_error(Some(&id), None, stencil_i18n::tr!("screen_surface.bad_sheet_name").into_owned());
 			return;
 		};
 		let css = match body.get("css") {
 			None | Some(Value::Null) => "",
 			Some(Value::String(css)) => css.as_str(),
 			Some(_) => {
-				self.surface_error(Some(&id), None, format!("sheet {name} css must be a string"));
+				self.surface_error(Some(&id), None, stencil_i18n::tr!("screen_surface.sheet_css_must_be_a_string", name = name));
 				return;
 			},
 		};
@@ -901,7 +901,7 @@ impl Screen {
 			self.surface_error(
 				Some(&id),
 				None,
-				format!("stylesheets of {id} over {MAX_SHEETS} bytes"),
+				stencil_i18n::tr!("screen_surface.stylesheets_over_limit", id = &id, max = MAX_SHEETS),
 			);
 			return;
 		}
@@ -925,11 +925,11 @@ impl Screen {
 	/// `x`: closes an open surface, keeping `main` in scrollback or not.
 	fn surface_close(&mut self, body: &Value) {
 		let Some(id) = body.get("id").and_then(Value::as_str) else {
-			self.surface_error(None, None, "close without id".into());
+			self.surface_error(None, None, stencil_i18n::tr!("screen_surface.close_without_id").into_owned());
 			return;
 		};
 		let Some(key) = self.tsp.surfaces.open_by_id(id) else {
-			self.surface_error(Some(id), None, format!("unknown surface {id}"));
+			self.surface_error(Some(id), None, stencil_i18n::tr!("screen_surface.unknown_surface_2", id = id));
 			return;
 		};
 		let keep = body.get("keep").and_then(Value::as_bool).unwrap_or(true);

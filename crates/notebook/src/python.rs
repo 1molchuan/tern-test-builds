@@ -218,7 +218,11 @@ fn folder_envs(dir: &Path) -> Vec<(PathBuf, String)> {
 				let label = if depth == 0 {
 					(*name).to_owned()
 				} else {
-					format!("{name} ({})", "../".repeat(depth))
+					stencil_i18n::tr!(
+						"interpreter.venv_parent",
+						name = *name,
+						parent = "../".repeat(depth)
+					)
 				};
 				found.push((python, label));
 			}
@@ -240,13 +244,13 @@ fn conda_label(prefix: &Path, env: Option<&[(String, String)]>) -> String {
 	if var(env, "CONDA_PREFIX").is_some_and(|p| Path::new(&p) == prefix)
 		&& let Some(name) = var(env, "CONDA_DEFAULT_ENV")
 	{
-		return format!("conda: {}", name.display());
+		return stencil_i18n::tr!("interpreter.conda", name = name.display().to_string());
 	}
 	let parent = prefix.parent().map_or_default(dir_name);
 	if parent == "envs" {
-		format!("conda: {}", dir_name(prefix))
+		stencil_i18n::tr!("interpreter.conda", name = dir_name(prefix))
 	} else {
-		"conda: base".to_owned()
+		stencil_i18n::tr!("interpreter.conda_base").into_owned()
 	}
 }
 
@@ -373,7 +377,11 @@ fn pyenv(env: Option<&[(String, String)]>, list: &mut List) {
 			version.join("bin/python")
 		};
 		if python.is_file() {
-			list.add(python, format!("pyenv {}", dir_name(&version)), Source::Pyenv);
+			list.add(
+				python,
+				stencil_i18n::tr!("interpreter.pyenv", version = dir_name(&version)),
+				Source::Pyenv,
+			);
 		}
 	}
 }
@@ -387,9 +395,13 @@ fn uv_label(dir: &Path) -> String {
 	let implementation = parts.next().unwrap_or_default();
 	let version = parts.next().unwrap_or_default();
 	if implementation == "cpython" {
-		format!("uv {version}")
+		stencil_i18n::tr!("interpreter.uv", version = version)
 	} else {
-		format!("uv {implementation} {version}")
+		stencil_i18n::tr!(
+			"interpreter.uv_implementation",
+			implementation = implementation,
+			version = version
+		)
 	}
 }
 
@@ -470,14 +482,14 @@ fn system_label(path: &Path, canonical: &Path) -> String {
 	let homebrew = ["/opt/homebrew/", "/usr/local/Cellar/", "/home/linuxbrew/.linuxbrew/"];
 	if homebrew.iter().any(|prefix| text.starts_with(prefix)) || text.contains("/Cellar/python") {
 		return match version_in(canonical) {
-			Some(version) => format!("Homebrew {version}"),
+			Some(version) => stencil_i18n::tr!("interpreter.homebrew", version = version),
 			None => "Homebrew".to_owned(),
 		};
 	}
 	if text.starts_with("/Library/Frameworks/Python.framework/")
 		&& let Some(version) = version_in(canonical)
 	{
-		return format!("python.org {version}");
+		return stencil_i18n::tr!("interpreter.python_org", version = version);
 	}
 	path.display().to_string()
 }
@@ -547,26 +559,42 @@ fn installs(env: Option<&[(String, String)]>, list: &mut List) {
 				};
 				let digits: String = digits.chars().take_while(char::is_ascii_digit).collect();
 				if python.is_file() && digits.len() >= 2 {
-					let label = format!("Python {}.{}", &digits[..1], &digits[1..]);
+					let label = stencil_i18n::tr!(
+						"interpreter.python_version",
+						major = &digits[..1],
+						minor = &digits[1..]
+					);
 					list.add(python, label, Source::Path);
 				}
 			}
 			let launcher = programs.join("Launcher").join("py.exe");
 			if launcher.is_file() {
-				list.add(launcher, "py launcher".to_owned(), Source::Launcher);
+				list.add(
+					launcher,
+					stencil_i18n::tr!("interpreter.launcher").into_owned(),
+					Source::Launcher,
+				);
 			}
 		}
 		if let Some(windows) = var(env, "SystemRoot").or_else(|| var(env, "WINDIR")) {
 			let launcher = Path::new(&windows).join("py.exe");
 			if launcher.is_file() {
-				list.add(launcher, "py launcher".to_owned(), Source::Launcher);
+				list.add(
+					launcher,
+					stencil_i18n::tr!("interpreter.launcher").into_owned(),
+					Source::Launcher,
+				);
 			}
 		}
 	} else {
 		for version in sorted_dirs(Path::new("/Library/Frameworks/Python.framework/Versions")) {
 			let python = version.join("bin/python3");
 			if python.is_file() {
-				list.add(python, format!("python.org {}", dir_name(&version)), Source::Path);
+				list.add(
+					python,
+					stencil_i18n::tr!("interpreter.python_org", version = dir_name(&version)),
+					Source::Path,
+				);
 			}
 		}
 	}
@@ -655,7 +683,7 @@ pub fn probe(path: &Path, env: Option<&[(String, String)]>) -> Result<Probe, Err
 	let (Some(mut stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
 		let _ = child.kill();
 		let _ = child.wait();
-		return Err(failed("its output pipes are missing".to_owned()));
+		return Err(failed(stencil_i18n::tr!("interpreter.missing_pipes").into_owned()));
 	};
 	let errors = Builder::new("notebook-probe-stderr", Qos::User).spawn(move || {
 		let mut text = String::new();
@@ -672,7 +700,10 @@ pub fn probe(path: &Path, env: Option<&[(String, String)]>) -> Result<Probe, Err
 		(Err(error), _) | (_, Err(error)) => {
 			let _ = child.kill();
 			let _ = child.wait();
-			return Err(failed(format!("cannot read its output ({error})")));
+			return Err(failed(stencil_i18n::tr!(
+				"interpreter.unreadable",
+				error = error.to_string()
+			)));
 		},
 	};
 	let deadline = Instant::now() + PROBE_TIMEOUT;
@@ -683,7 +714,10 @@ pub fn probe(path: &Path, env: Option<&[(String, String)]>) -> Result<Probe, Err
 			Ok(None) => {
 				let _ = child.kill();
 				let _ = child.wait();
-				return Err(failed(format!("didn't answer within {} s", PROBE_TIMEOUT.as_secs())));
+				return Err(failed(stencil_i18n::tr!(
+					"interpreter.timeout",
+					seconds = PROBE_TIMEOUT.as_secs()
+				)));
 			},
 			Err(error) => return Err(failed(error.to_string())),
 		}
@@ -693,14 +727,15 @@ pub fn probe(path: &Path, env: Option<&[(String, String)]>) -> Result<Probe, Err
 	if !status.success() {
 		let errors = errors.trim();
 		if errors.is_empty() {
-			return Err(failed(format!("exited with {status}")));
+			return Err(failed(stencil_i18n::tr!("interpreter.exited", status = status.to_string())));
 		}
 		// The last lines say what went wrong (a traceback's exception).
 		let lines: Vec<&str> = errors.lines().collect();
 		return Err(failed(lines[lines.len().saturating_sub(3)..].join("\n")));
 	}
-	let probe: ProbeOutput = serde_json::from_slice(&bytes)
-		.map_err(|error| failed(format!("unexpected output ({error})")))?;
+	let probe: ProbeOutput = serde_json::from_slice(&bytes).map_err(|error| {
+		failed(stencil_i18n::tr!("interpreter.unexpected_output", error = error.to_string()))
+	})?;
 	if !probe.supported {
 		return Err(failed(format!(
 			"{} {} is too old: notebooks need Python 3.8 or newer",

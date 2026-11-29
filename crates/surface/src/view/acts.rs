@@ -1,6 +1,8 @@
 //! Pointer actions: the `actions` prop's handlers, actions queued for the
 //! document and resolved on the next sync, link clicks and context menus.
 
+use stencil_i18n::tr;
+
 use super::*;
 
 /// Resolves queued pointer actions against the document.
@@ -325,7 +327,7 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 			return;
 		}
 		let items = if actions.copy {
-			menu_entries(actions.menu.clone(), "Copy")
+			menu_entries(actions.menu.clone(), &tr!("view_acts.copy"))
 		} else {
 			actions.menu.clone()
 		};

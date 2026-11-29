@@ -375,7 +375,7 @@ impl Drop for Surface {
 /// `target` names a live native object that outlives the surface.
 pub unsafe fn surface(core: &Arc<Core>, target: SurfaceTarget) -> Result<Surface, Error> {
 	let instance = &core.instance;
-	let unsupported = || Error::CreateSurface("the Vulkan driver has no surface for it".to_owned());
+	let unsupported = || Error::CreateSurface(stencil_i18n::tr!("error.the_vulkan_driver_has_no_surface_for_it").into_owned());
 	let raw = match target {
 		#[cfg(target_os = "linux")]
 		SurfaceTarget::Wayland { display, surface } => {
@@ -409,7 +409,7 @@ pub unsafe fn surface(core: &Arc<Core>, target: SurfaceTarget) -> Result<Surface
 			// SAFETY: a null name asks for the process's own module, which
 			// lives as long as the process.
 			let module = unsafe { GetModuleHandleW(PCWSTR::null()) }
-				.map_err(|e| Error::CreateSurface(format!("GetModuleHandleW: {e}")))?;
+				.map_err(|e| Error::CreateSurface(stencil_i18n::tr!("error.getmodulehandlew", e = e.to_string())))?;
 			let info = vk::Win32SurfaceCreateInfoKHR::default()
 				.hinstance(module.0 as vk::HINSTANCE)
 				.hwnd(hwnd.get());
@@ -417,14 +417,14 @@ pub unsafe fn surface(core: &Arc<Core>, target: SurfaceTarget) -> Result<Surface
 			unsafe { loader.create_win32_surface(&info, None) }
 		},
 	}
-	.map_err(|e| Error::CreateSurface(format!("vkCreate*SurfaceKHR: {e}")))?;
+	.map_err(|e| Error::CreateSurface(stencil_i18n::tr!("error.vkcreate_surfacekhr", e = e.to_string())))?;
 	let handle = Arc::new(SurfaceHandle { core: Arc::clone(core), raw });
 	let loader = instance.surface.as_ref().ok_or_else(unsupported)?;
 	// SAFETY: the surface and physical device are live.
 	let supported =
 		unsafe { loader.get_physical_device_surface_support(core.physical, core.family, raw) };
 	if !matches!(supported, Ok(true)) || core.swapchain.is_none() {
-		return Err(Error::CreateSurface("the device's queue cannot present to it".to_owned()));
+		return Err(Error::CreateSurface(stencil_i18n::tr!("error.the_device_s_queue_cannot_present_to_it").into_owned()));
 	}
 	Ok(Surface { core: Arc::clone(core), handle, swapchain: None, hidden: false })
 }
@@ -564,7 +564,7 @@ impl backend::Surface<Vulkan> for Surface {
 			return Err(Core::gone("configure"));
 		}
 		let (Some(surfaces), Some(swapchains)) = (&core.instance.surface, &core.swapchain) else {
-			return Err(Error::Gpu("the device does not present".to_owned()));
+			return Err(Error::Gpu(stencil_i18n::tr!("error.the_device_does_not_present").into_owned()));
 		};
 		// SAFETY: the surface and physical device are live.
 		let capabilities = unsafe {

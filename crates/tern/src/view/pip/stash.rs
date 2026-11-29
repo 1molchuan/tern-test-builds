@@ -1,6 +1,7 @@
 //! Stashed `PiPs` and decks: the stash tabs, the decks' `+N` chips, a deck
 //! fanned out, and a stashed card brought back.
 
+use stencil_i18n::tr;
 use super::*;
 
 /// Positions the stash tabs (pooled buttons).
@@ -56,9 +57,9 @@ pub(super) fn sync_tabs(app: &mut Tern, tabs: &[Stashed], prev: &[Placed]) {
 			if alert {
 				ui!(ui, node => <span class="tn-pip-dot"/>);
 			}
-			let title = format!("Show {name}  {}", Command::PipStashAll.shortcut());
+			let title = tr!("blocks.pip.show_name_shortcut", name = &name, shortcut = Command::PipStashAll.shortcut());
 			ui.set_attr(node, "title", title);
-			ui.set_attr(node, "aria-label", format!("Show {name}"));
+			ui.set_attr(node, "aria-label", tr!("blocks.pip.show_name", name = stencil_i18n::Arg::display(&name)));
 		}
 	}
 }
@@ -80,7 +81,7 @@ pub(super) fn sync_chips(app: &mut Tern, placed: &[Placed]) {
 		let stage = app.stage.root();
 		let ui = &mut app.ui;
 		let node =
-			ui!(ui, stage => <button class="tn-pip-chip" title="Show all" aria-label="Show all"/>)
+			ui!(ui, stage => <button class="tn-pip-chip" title={tr!("blocks.pip.show_all")} aria-label={tr!("blocks.pip.show_all")}/>)
 				.root;
 		let index = app.pip.chip_pool.len();
 		app.ui
@@ -128,10 +129,10 @@ pub(super) fn sync_chips(app: &mut Tern, placed: &[Placed]) {
 			.with(Property::ZIndex, p.z + 1);
 		app.ui.set_style(node, s);
 		app.ui.toggle_class(node, "on", true);
-		app.ui.set_text(node, &format!("+{behind}"));
-		let label = format!("{} pictures in picture, {}", behind + 1, p.corner.label());
+		app.ui.set_text(node, &tr!("blocks.pip.behind", behind = behind));
+		let label = tr!("blocks.pip.count_plural_one_picture_in_picture_other_pictures_in", count = behind + 1, corner = p.corner.label());
 		app.ui
-			.set_attr(node, "aria-label", format!("Show all · {label}"));
+			.set_attr(node, "aria-label", tr!("blocks.pip.show_all_label", label = stencil_i18n::Arg::display(&label)));
 	}
 }
 

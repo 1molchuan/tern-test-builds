@@ -90,7 +90,10 @@ impl Watch {
 		let thread = Builder::new("mac-screen-watch", Qos::User)
 			.spawn(move || run(display, geometry, shapes, &sink, &stopped, &poke))
 			.map_err(|error| {
-				Failure::new(FailureKind::Other, format!("Cannot follow the pointer: {error}"))
+				Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!("mac.follow_pointer", error = stencil_i18n::Arg::display(&error)),
+				)
 			})?;
 		watch.thread = Some(thread);
 		Ok(watch)

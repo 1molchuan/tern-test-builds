@@ -17,6 +17,8 @@
 //! A new data format is a module implementing `table::Table` and an entry
 //! in [`format::FORMATS`].
 
+mod i18n;
+
 pub mod csv;
 pub mod format;
 #[cfg(native)]

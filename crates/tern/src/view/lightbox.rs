@@ -33,6 +33,7 @@
 
 use std::sync::Arc;
 
+use stencil_i18n::tr;
 use stencil_editor::{
 	EditorHost, ImageMut, ImageView, Media, MediaMut, MediaView, Zoom,
 	media::{copy_color, copy_image},
@@ -206,23 +207,23 @@ fn layer(ui: &mut Ui<Tern>) -> PopoverHandle {
 /// The desktop's overlay: the bar over the frame, the side buttons.
 fn desktop(ui: &mut Ui<Tern>, host: NodeId) -> Parts {
 	let r = ui!(ui, host =>
-		<div class="tn-lb" data-theme="dark" role="dialog" aria-label="Image" tabindex="-1"
+		<div class="tn-lb" data-theme="dark" role="dialog" aria-label={tr!("stage.lightbox.image")} tabindex="-1"
 			on:keydown={key}
 			on:pointerdown={backdrop}>
 			<div class="tn-lb-bar" on:pointerdown={bar_press}>
 				<span ref=name class="tn-lb-name"/>
 				<span ref=count class="tn-lb-count"/>
 				<span ref=tools class="tn-lb-tools"/>
-				<button ref=open class="btn sm tn-lb-open" title="Open in its app"
-					on:click={|app: &mut Tern, _| open_outside(app)}><i:open/>"Open"</button>
-				<button class="icon-btn tn-lb-close" title="Close  Esc" aria-label="Close"
+				<button ref=open class="btn sm tn-lb-open" title={tr!("stage.lightbox.open_in_its_app")}
+					on:click={|app: &mut Tern, _| open_outside(app)}><i:open/>{tr!("stage.lightbox.open")}</button>
+				<button class="icon-btn tn-lb-close" title={tr!("stage.lightbox.close_esc")} aria-label={tr!("stage.lightbox.close")}
 					on:click={|app: &mut Tern, _| { close(app); }}><i:x/></button>
 			</div>
 			<div ref=frame class="tn-lb-frame"/>
-			<button class="icon-btn tn-lb-nav prev" title="Previous image  ←" aria-label="Previous image"
+			<button class="icon-btn tn-lb-nav prev" title={tr!("stage.lightbox.previous_image")} aria-label={tr!("stage.lightbox.previous_image_2")}
 				on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
 				on:click={|app: &mut Tern, _| step(app, false)}><i:chev-r/></button>
-			<button class="icon-btn tn-lb-nav next" title="Next image  →" aria-label="Next image"
+			<button class="icon-btn tn-lb-nav next" title={tr!("stage.lightbox.next_image")} aria-label={tr!("stage.lightbox.next_image_2")}
 				on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
 				on:click={|app: &mut Tern, _| step(app, true)}><i:chev-r/></button>
 		</div>
@@ -250,7 +251,7 @@ pub fn open_diagram(app: &mut Tern, source: &str) {
 			let name = if on_phone {
 				phone::diagram_title(source)
 			} else {
-				String::from("Mermaid diagram")
+				tr!("stage.lightbox.mermaid_diagram").into_owned()
 			};
 			let shot =
 				Shot { bytes: Arc::from(svg.into_bytes()), name, href: None, source: Some(fence) };
@@ -287,9 +288,9 @@ pub fn hooked(view: MarkdownView<Tern>) -> MarkdownView<Tern> {
 /// click on a figure's drawing): a vector, so it pans and zooms sharp.
 pub fn open_figure(app: &mut Tern, svg: String, source: String) {
 	let name = if super::phone::on(app) {
-		stencil_diagram_view::figure::label(&source).unwrap_or_else(|| String::from("SVG figure"))
+		stencil_diagram_view::figure::label(&source).unwrap_or_else(|| tr!("stage.lightbox.svg_figure").into_owned())
 	} else {
-		String::from("SVG figure")
+		tr!("stage.lightbox.svg_figure").into_owned()
 	};
 	let fence = Fence { lang: String::from("svg"), text: source };
 	let shot = Shot { bytes: Arc::from(svg.into_bytes()), name, href: None, source: Some(fence) };
@@ -322,7 +323,7 @@ pub fn open_model(app: &mut Tern, lang: &str, source: String) {
 	}
 	let title = phone::model_title(lang, &source);
 	ui.set_text(parts.name, &title);
-	ui.set_attr(parts.root, "aria-label", format!("3D model: {title}"));
+	ui.set_attr(parts.root, "aria-label", tr!("stage.lightbox.model_label", title = &title));
 	stencil_kit::focus::contain(ui, parts.root);
 	app.lightbox.layer = Some(layer);
 	app.lightbox.open = Some(Shown {
@@ -361,15 +362,18 @@ fn show(app: &mut Tern, at: usize) {
 	let mut view = ImageView::mount(ui, lb.frame, lb.tools, BLOCK);
 	view.set_wheel_zoom(true);
 	let name = if shot.name.is_empty() {
-		"Image"
+		tr!("stage.lightbox.image")
 	} else {
-		shot.name.as_str()
+		std::borrow::Cow::Borrowed(shot.name.as_str())
 	};
-	view.load(ui, shot.bytes, name, &waker);
+	view.load(ui, shot.bytes, &name, &waker);
 	view.focus(ui);
 	lb.view = Some(view);
-	ui.set_text(lb.name, name);
-	ui.set_attr(lb.root, "aria-label", format!("Image: {name}"));
+	ui.set_text(lb.name, &name);
+	ui.set_attr(lb.root, "aria-label", tr!(
+		"stage.lightbox.image_2",
+		name = AsRef::<str>::as_ref(&name),
+	));
 	if lb.phone.is_some() {
 		phone::shown(app);
 		return;
@@ -493,7 +497,7 @@ pub fn media(app: &mut Tern) -> Option<MediaMut<'_, Tern>> {
 /// parts it names keep their fallback colors.
 pub fn asset(app: &mut Tern, path: &str) {
 	if let Some(MediaMut { ui, view }) = media(app) {
-		view.asset(ui, path, Err(String::from("A model written in a chat loads no other files")));
+		view.asset(ui, path, Err(tr!("stage.lightbox.avatar_no_files").into_owned()));
 	}
 }
 
@@ -522,9 +526,9 @@ pub fn tick(app: &mut Tern) -> bool {
 						.and_then(|s| s.source.as_ref())
 						.is_some_and(|f| f.lang == "mermaid");
 				let (title, detail) = if mermaid {
-					("Mermaid can’t draw this diagram", String::from("Its source is under Source"))
+					(tr!("stage.lightbox.mermaid_failed"), tr!("stage.lightbox.mermaid_source").into_owned())
 				} else {
-					("Can’t show this image", detail)
+					(tr!("stage.lightbox.image_failed"), detail)
 				};
 				ui!(ui, lb.frame =>
 					<div class="tn-lb-err" role="status">
@@ -547,14 +551,14 @@ pub fn tick(app: &mut Tern) -> bool {
 /// is over the image (Copy color applies).
 pub fn menu(app: &mut Tern, x: f32, y: f32, pixel: bool) {
 	let mut items = vec![
-		MenuItem::new("Copy Image")
+		MenuItem::new(tr!("stage.lightbox.copy_image"))
 			.lead(Icon::Copy)
 			.sub(crate::view::menus::glyphs("⌘C"))
 			.on_click(|app: &mut Tern| copy_image(app, BLOCK)),
 	];
 	if pixel {
 		items.push(
-			MenuItem::new("Copy Color")
+			MenuItem::new(tr!("stage.lightbox.copy_color"))
 				.lead(Icon::Image)
 				.sub(crate::view::menus::glyphs("⇧⌘C"))
 				.on_click(|app: &mut Tern| copy_color(app, BLOCK)),
@@ -569,13 +573,13 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, pixel: bool) {
 	};
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new("Fit")
+		MenuItem::new(tr!("stage.lightbox.fit"))
 			.lead(Icon::Fit)
 			.sub(crate::view::menus::glyphs("⌘0"))
 			.on_click(zoom(Zoom::Fit)),
 	);
 	items.push(
-		MenuItem::new("Actual Size")
+		MenuItem::new(tr!("stage.lightbox.actual_size"))
 			.lead(Icon::ZoomIn)
 			.on_click(zoom(Zoom::Hundred)),
 	);
@@ -587,7 +591,7 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, pixel: bool) {
 	if href {
 		items.push(MenuItem::separator());
 		items.push(
-			MenuItem::new("Open in Its App")
+			MenuItem::new(tr!("stage.lightbox.open_in_its_app_2"))
 				.lead(Icon::Open)
 				.on_click(open_outside),
 		);

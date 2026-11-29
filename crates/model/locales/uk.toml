@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Скинути вигляд"
+reset_view_hint = "Скинути вигляд  Подвійне клацання"
+model = "3D-модель"
+points = "{count, plural, one {# точка} few {# точки} many {# точок} other {# точки}}"
+lines = "{count, plural, one {# лінія} few {# лінії} many {# ліній} other {# лінії}}"
+triangles = "{count, plural, one {# трикутник} few {# трикутники} many {# трикутників} other {# трикутника}}"
+
+[navigation]
+examine = "Огляд"
+walk = "Ходьба"
+fly = "Політ"
+none = "Немає"
+
+[texture]
+unrecognized_image = "формат зображення не підтримується"

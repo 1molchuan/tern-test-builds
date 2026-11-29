@@ -12,6 +12,7 @@
 //! 50 000-row line draws about four points per pixel with the same
 //! envelope; markers keep one per pixel.
 
+use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use stencil_db::sqlite::{
@@ -54,6 +55,17 @@ impl ColumnType {
 			Self::DateTime => "Date/Time",
 			Self::Time => "Time",
 			Self::Label => "Label",
+		}
+	}
+
+	/// How the column type is shown in the plot UI.
+	pub(super) fn display_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Numeric => tr!("sqlite.plot_chart.numeric"),
+			Self::Date => tr!("sqlite.plot_chart.date"),
+			Self::DateTime => tr!("sqlite.plot_chart.date_time"),
+			Self::Time => tr!("sqlite.plot_chart.time"),
+			Self::Label => tr!("sqlite.plot_chart.label"),
 		}
 	}
 

@@ -143,8 +143,6 @@ use stencil_webview::{
 
 use super::{IconButton, Listbox, ListboxHandle, ListboxReveal, ListboxRow, TextField};
 
-/// What a blank page is called until it shows one.
-const BLANK: &str = "New page";
 /// How long a thawed view keeps its still under the native view (ms): one
 /// 60 Hz refresh, so the still goes the frame after the page shows again.
 const RELEASE_MS: f64 = 1000.0 / 60.0;
@@ -273,7 +271,7 @@ impl Page {
 		let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
 		let host = host.strip_prefix("www.").unwrap_or(host);
 		if host.is_empty() || self.url.starts_with("about:") {
-			String::from(BLANK)
+			stencil_i18n::tr!("browser.new_page").into_owned()
 		} else {
 			host.to_owned()
 		}
@@ -702,9 +700,11 @@ impl BrowserView {
 	/// engine cannot load (`.kit-web-media-t`), with
 	/// `button.kit-web-media-open` and `button.kit-web-media-x` alike.
 	pub fn mount<A: BrowserHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, page: Page) -> Self {
+		let close = stencil_i18n::tr!("action.close");
+		let open_default = stencil_i18n::tr!("browser.open_default");
 		let r = ui!(ui, parent =>
 			<div class="kit-web">
-				<div ref=bar class="kit-web-bar" role="toolbar" aria-label="Browser">
+				<div ref=bar class="kit-web-bar" role="toolbar" aria-label={stencil_i18n::tr!("browser.toolbar")}>
 					<div ref=nav class="kit-web-nav"/>
 					<div ref=addr class="kit-web-addr"/>
 					<span ref=via class="kit-web-via" role="note" hidden>
@@ -723,14 +723,15 @@ impl BrowserView {
 				<div ref=key class="kit-web-key" role="status" hidden>
 					<span class="kit-web-key-ic" aria-hidden="true"><i:key/></span>
 					<span class="kit-web-key-t">
-						"This page asked for a security key or passkey, which can't be used here."
+						{stencil_i18n::tr!("browser.security_key")}
 					</span>
 					<button class="kit-web-key-open"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| open_outside(app, id)}>
-						"Open in default browser"
+						{open_default.as_ref()}
 					</button>
-					<button class="icon-btn kit-web-btn kit-web-key-x" title="Close" aria-label="Close"
+					<button class="icon-btn kit-web-btn kit-web-key-x"
+						title={close.clone()} aria-label={close.clone()}
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| shut_key(app, id)}><i:x/></button>
 				</div>
@@ -740,9 +741,10 @@ impl BrowserView {
 					<button class="kit-web-media-open"
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| open_outside(app, id)}>
-						"Open in default browser"
+						{open_default.as_ref()}
 					</button>
-					<button class="icon-btn kit-web-btn kit-web-media-x" title="Close" aria-label="Close"
+					<button class="icon-btn kit-web-btn kit-web-media-x"
+						title={close.clone()} aria-label={close}
 						on:pointerdown={|_app: &mut A, ev| ev.stop()}
 						on:click={move |app: &mut A, _| shut_media(app, id)}><i:x/></button>
 				</div>
@@ -761,19 +763,19 @@ impl BrowserView {
 		);
 		let back = IconButton::default()
 			.icon(Icon::Back)
-			.label("Back")
+			.label(stencil_i18n::tr!("navigation.back"))
 			.mount(ui, r.nav);
 		let forward = IconButton::default()
 			.icon(Icon::ChevR)
-			.label("Forward")
+			.label(stencil_i18n::tr!("navigation.forward"))
 			.mount(ui, r.nav);
 		let reload = IconButton::default()
 			.icon(Icon::Redo)
-			.label("Reload")
+			.label(stencil_i18n::tr!("browser.reload"))
 			.mount(ui, r.nav);
 		let outside = IconButton::default()
 			.icon(Icon::Open)
-			.label("Open in the default browser")
+			.label(stencil_i18n::tr!("browser.open_external"))
 			.mount(ui, r.outside);
 		for button in [back, forward, reload, outside] {
 			ui.add_class(button, "kit-web-btn");
@@ -785,8 +787,8 @@ impl BrowserView {
 		ui.on(reload, EventKind::Click, move |app: &mut A, _| go(app, id, None));
 		ui.on(outside, EventKind::Click, move |app: &mut A, _| open_outside(app, id));
 		let field = TextField::<A>::default()
-			.label("Address")
-			.placeholder("Search or enter an address")
+			.label(stencil_i18n::tr!("browser.address"))
+			.placeholder(stencil_i18n::tr!("browser.address_prompt"))
 			.on_input(move |app, _| typed(app, id))
 			.mount(ui, r.addr);
 		ui.add_class(field.root, "kit-web-field");
@@ -813,7 +815,7 @@ impl BrowserView {
 			.mount(ui, r.addr);
 		ui.add_class(list.root, "pop");
 		ui.on(list.root, EventKind::PointerDown, |_app: &mut A, ev| ev.stop());
-		ui.set_attr(list.root, "aria-label", "Predicted searches");
+		ui.set_attr(list.root, "aria-label", stencil_i18n::tr!("browser.predictions"));
 		ui.set_attr(list.root, "hidden", true);
 		ui.set_attr(field.input, "aria-expanded", "false");
 		ui.set_state(r.root, list);
@@ -918,7 +920,7 @@ impl BrowserView {
 		ui.set_attr(self.chip, "hidden", label.is_none());
 		if let Some(label) = label {
 			set_text(ui, self.chip_text, label);
-			let title = format!("Website data: {label}");
+			let title = stencil_i18n::tr!("browser.website_data", label = label);
 			ui.set_attr(self.chip, "title", title.clone());
 			ui.set_attr(self.chip, "aria-label", title);
 		}
@@ -944,7 +946,7 @@ impl BrowserView {
 		ui.set_attr(self.via, "hidden", route.is_none());
 		if let Some((via, _)) = route {
 			set_text(ui, self.via_text, via);
-			let title = format!("Loads from {via}");
+			let title = stencil_i18n::tr!("browser.loads_from", via = via);
 			ui.set_attr(self.via, "title", title.clone());
 			ui.set_attr(self.via, "aria-label", title);
 		}
@@ -1107,12 +1109,12 @@ impl BrowserView {
 		ui.set_attr(self.forward, "disabled", !page.forward);
 		ui.clear_children(self.reload);
 		let (icon, label) = if page.loading.is_some() {
-			(Icon::Stop, "Stop")
+			(Icon::Stop, stencil_i18n::tr!("browser.stop"))
 		} else {
-			(Icon::Refresh, "Reload")
+			(Icon::Refresh, stencil_i18n::tr!("browser.reload"))
 		};
 		Component::<A>::mount(icon, ui, self.reload);
-		ui.set_attr(self.reload, "title", label);
+		ui.set_attr(self.reload, "title", label.clone());
 		ui.set_attr(self.reload, "aria-label", label);
 		let title = if page.title.trim().is_empty() {
 			page.site()
@@ -1121,15 +1123,15 @@ impl BrowserView {
 		};
 		set_text(ui, self.title, &title);
 		let address = if page.url.is_empty() {
-			"Type an address or a search above"
+			stencil_i18n::tr!("browser.blank_help")
 		} else {
-			page.url.as_str()
+			std::borrow::Cow::Borrowed(page.url.as_str())
 		};
-		set_text(ui, self.address, address);
+		set_text(ui, self.address, &address);
 		let note = match (&page.error, page.loading) {
-			(Some(error), _) if self.retry.is_some() => format!("{error} Reloading…"),
+			(Some(error), _) if self.retry.is_some() => stencil_i18n::tr!("browser.reloading", error = error.as_str()),
 			(Some(error), _) => error.clone(),
-			(None, Some(_)) => String::from("Loading…"),
+			(None, Some(_)) => stencil_i18n::tr!("browser.loading").into_owned(),
 			(None, None) => String::new(),
 		};
 		set_text(ui, self.note, &note);
@@ -1807,7 +1809,7 @@ mod tests {
 	fn reports_update_the_page_and_only_a_blank_page_keeps_no_address() {
 		let mut page = Page::new(String::new());
 		assert!(!page.apply(&WebEvent::Url(String::from("about:blank"))));
-		assert_eq!(page.site(), BLANK);
+		assert_eq!(page.site(), "New page");
 		page = Page::new(String::from("https://www.example.com/a"));
 		assert_eq!(page.loading, Some(0.0));
 		assert_eq!(page.site(), "example.com");

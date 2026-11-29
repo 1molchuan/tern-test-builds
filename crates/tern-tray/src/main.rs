@@ -21,6 +21,7 @@ fn main() -> ExitCode {
 		"Tern",
 		stencil_tern::tray::LOG,
 	)));
+	stencil_tern::i18n::init_locale(&stencil_tern::settings::Settings::saved_language());
 	let outcome = stencil_tern::tray::main();
 	stencil_trace::flush();
 	outcome

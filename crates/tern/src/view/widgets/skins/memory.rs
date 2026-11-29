@@ -13,6 +13,7 @@
 //! the used share. The widget warns past 85% used or under elevated
 //! pressure, and alarms past 95% or under critical pressure.
 
+use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use stencil_procs::{MemoryParts, Pressure, Vitals};
@@ -28,9 +29,9 @@ use crate::widgets::{Builtin, Style};
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "parts", label: "Breakdown" },
-	StyleDef { word: "chip", label: "Chip" },
-	StyleDef { word: "pressure", label: "Pressure" },
+	StyleDef { word: "parts", label: "widgets.skins_memory.breakdown" },
+	StyleDef { word: "chip", label: "widgets.skins_memory.chip" },
+	StyleDef { word: "pressure", label: "widgets.skins_memory.pressure" },
 	Style::Ring.def(),
 	Style::Text.def(),
 ];
@@ -208,7 +209,12 @@ fn pressure(m: &Memory) -> Vec<El> {
 /// The tooltip: used of installed, the pressure, the parts.
 fn title(m: &Memory) -> String {
 	let mut title =
-		format!("Memory {} in use of {} ({})", size(m.used), size(m.total), percent(m.used, m.total));
+		tr!(
+			"widgets.skins_memory.memory_in_use_of",
+			value1 = stencil_i18n::Arg::display(&(size(m.used))),
+			value2 = stencil_i18n::Arg::display(&(size(m.total))),
+			value3 = stencil_i18n::Arg::display(&(percent(m.used, m.total))),
+		);
 	if let Some(pressure) = m.pressure {
 		let word = match pressure {
 			Pressure::Normal => "normal",
@@ -268,7 +274,11 @@ fn amount(bytes: u64) -> (String, &'static str) {
 /// `bytes` written out for the tooltip (`25.9 GB`, `812 MB`).
 fn size(bytes: u64) -> String {
 	let (num, unit) = amount(bytes);
-	format!("{num} {unit}B")
+	tr!(
+		"widgets.skins_memory.b",
+		num = stencil_i18n::Arg::display(&num),
+		unit = stencil_i18n::Arg::display(&unit),
+	)
 }
 
 #[cfg(test)]

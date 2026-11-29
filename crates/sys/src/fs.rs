@@ -169,7 +169,10 @@ pub fn open_no_follow(path: &Path, options: &mut OpenOptions) -> io::Result<File
 			.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
 			.open(path)?;
 		if file.metadata()?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-			return Err(io::Error::new(io::ErrorKind::InvalidInput, "a link, not followed"));
+			return Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				stencil_i18n::tr!("fs.link_not_followed").into_owned(),
+			));
 		}
 		Ok(file)
 	}
@@ -237,7 +240,10 @@ pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
 	const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00a4;
 
 	if !target.is_absolute() {
-		return Err(io::Error::new(io::ErrorKind::InvalidInput, "a junction's target is absolute"));
+		return Err(io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!("fs.junction_absolute").into_owned(),
+		));
 	}
 	// The print name is the plain path; the substitute name the NT one.
 	let text = target.as_os_str().encode_wide().collect::<Vec<u16>>();
@@ -247,7 +253,12 @@ pub fn junction(target: &Path, link: &Path) -> io::Result<()> {
 		.encode_utf16()
 		.chain(print.iter().copied())
 		.collect();
-	let too_long = || io::Error::new(io::ErrorKind::InvalidInput, "a junction's target is too long");
+	let too_long = || {
+		io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!("fs.junction_long").into_owned(),
+		)
+	};
 	let substitute_len = u16::try_from(substitute.len() * 2).map_err(|_| too_long())?;
 	let print_len = u16::try_from(print.len() * 2).map_err(|_| too_long())?;
 	// Offsets and lengths (4 × u16), then both names, each NUL-terminated.

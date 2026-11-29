@@ -60,16 +60,22 @@ impl Client {
 pub(super) enum DialError {
 	/// The relay could not route to the host (unreachable relay, the host
 	/// not linked to it, an untrusted certificate).
-	#[error("through the relay: {0}")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.remote_relay.through_relay",
+		value_1 = stencil_i18n::Arg::display(&_0),
+	))]
 	Relay(#[source] RelayError),
 	/// QUIC refused to start the connection.
-	#[error("cannot start the connection")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_relay.start_connection"))]
 	Connect(#[source] noq::ConnectError),
 	/// The handshake failed.
-	#[error("the connection through the relay failed: {0}")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.remote_relay.connection_through_relay_failed",
+		value_1 = stencil_i18n::Arg::display(&_0),
+	))]
 	Connection(#[source] noq::ConnectionError),
 	/// The dial's task ended before it did (the relay's runtime stopped).
-	#[error("the relay's runtime stopped")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_relay.relay_s_runtime_stopped"))]
 	Stopped,
 }
 

@@ -19,6 +19,7 @@
 
 #[cfg(feature = "bench")]
 pub mod bench;
+mod i18n;
 mod cell;
 mod clipboard;
 mod colors;

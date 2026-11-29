@@ -30,11 +30,11 @@ impl CardAction {
 	/// The button's label; `name` is the agent's.
 	pub fn label(self, name: &str) -> String {
 		match self {
-			Self::RetryInstall => "Retry".to_owned(),
-			Self::Passthrough => format!("Use {name}'s own interface"),
-			Self::Restart => "Restart".to_owned(),
-			Self::SignIn => "Sign in".to_owned(),
-			Self::ForkHere => "Fork from here".to_owned(),
+			Self::RetryInstall => stencil_i18n::tr!("model.retry").into_owned(),
+			Self::Passthrough => stencil_i18n::tr!("model.passthrough", name = name),
+			Self::Restart => stencil_i18n::tr!("model.restart").into_owned(),
+			Self::SignIn => stencil_i18n::tr!("model.sign_in").into_owned(),
+			Self::ForkHere => stencil_i18n::tr!("model.fork_from_here").into_owned(),
 		}
 	}
 

@@ -8,6 +8,7 @@
 //! into one, and the white Clone here at its foot hands the folder back to
 //! the form. Cancel leaves the form as it was.
 
+use stencil_i18n::tr;
 use std::{path::Path, rc::Rc};
 
 use stencil_tern_icons::Icon;
@@ -47,7 +48,7 @@ pub struct Folders {
 pub fn open(app: &mut Tern, source: Source, dir: &str, pick: impl Fn(&mut Tern, String) + 'static) {
 	let pick: OnPick = Rc::new(pick);
 	let dir = folder_of(dir);
-	let spec = Spec::new("Clone into")
+	let spec = Spec::new(tr!("git.folders.clone_into"))
 		.sub(dir.clone())
 		.dismiss(Dismiss::Cancel)
 		.large_only()
@@ -55,7 +56,7 @@ pub fn open(app: &mut Tern, source: Source, dir: &str, pick: impl Fn(&mut Tern, 
 		.on_close(|app: &mut Tern| app.git.folders = None);
 	phone_sheet::open(app, spec, move |app, parts| {
 		app.git.folders = Some(Folders { dir, source, page: parts.page, pending: None, pick });
-		phone_sheet::primary(&mut app.ui, parts.foot, "Clone here", choose);
+		phone_sheet::primary(&mut app.ui, parts.foot, &tr!("git.folders.clone_here"), choose);
 		fill(app);
 	});
 }
@@ -86,7 +87,7 @@ fn fill(app: &mut Tern) {
 	let home = Some(crate::session::home_dir());
 	let path = pathpick::expand(&f.dir, home.as_deref());
 	let entries = pathpick::list(&path, "", Kind::Dir);
-	let missing = (!path.is_dir()).then(|| format!("{} does not exist", f.dir));
+	let missing = (!path.is_dir()).then(|| tr!("git.folders.value_does_not_exist", value = &f.dir));
 	render(app, Some(entries), missing);
 }
 
@@ -124,17 +125,17 @@ fn render(app: &mut Tern, entries: Option<Vec<Entry>>, note: Option<String>) {
 	let ui = &mut app.ui;
 	ui.clear_children(page);
 	ui!(ui, page => <div class="gp-fhere"><i:folder-open/><span>{dir.clone()}</span></div>);
-	let group = phone_sheet::group(ui, page, "Folders");
+	let group = phone_sheet::group(ui, page, &tr!("git.folders.folders"));
 	if let Some(up) = parent(&dir) {
-		Row::new("Enclosing folder")
+		Row::new(tr!("git.folders.enclosing_folder"))
 			.icon(Icon::ArrowUp)
 			.on_click(move |app| go(app, up.clone()))
 			.mount(ui, group);
 	}
 	let empty = match &entries {
-		None => Some(String::from("Listing…")),
+		None => Some(tr!("git.folders.listing").into_owned()),
 		Some(list) if list.is_empty() => {
-			Some(note.unwrap_or_else(|| String::from("No folders here")))
+			Some(note.unwrap_or_else(|| tr!("git.folders.no_folders_here").into_owned()))
 		},
 		Some(_) => None,
 	};
@@ -177,7 +178,7 @@ fn go(app: &mut Tern, dir: String) {
 	};
 	f.dir.clone_from(&dir);
 	touch::haptic(app, Haptic::Selection);
-	phone_sheet::retitle(app, "Clone into", Some(dir));
+	phone_sheet::retitle(app, tr!("git.folders.clone_into"), Some(dir));
 	fill(app);
 }
 

@@ -23,18 +23,18 @@ mod long;
 
 /// Listings, trees, sizes and file details.
 pub const FAMILY: Family = Family {
-	title: "Files",
+	title_key: "families.files",
 	lenses: &[
-		Builtin { id: "files.ls", name: "Listings", commands: "ls, eza, lsd" },
-		Builtin { id: "files.tree", name: "Trees", commands: "tree, eza --tree" },
-		Builtin { id: "files.find", name: "Found files", commands: "find, fd" },
-		Builtin { id: "files.du", name: "Disk usage", commands: "du, dust" },
-		Builtin { id: "files.wc", name: "Counts", commands: "wc" },
-		Builtin { id: "files.stat", name: "File details", commands: "stat, file" },
+		Builtin { id: "files.ls", name_key: "builtins.files_ls_name", commands_key: "builtins.files_ls_commands" },
+		Builtin { id: "files.tree", name_key: "builtins.files_tree_name", commands_key: "builtins.files_tree_commands" },
+		Builtin { id: "files.find", name_key: "builtins.files_find_name", commands_key: "builtins.files_find_commands" },
+		Builtin { id: "files.du", name_key: "builtins.files_du_name", commands_key: "builtins.files_du_commands" },
+		Builtin { id: "files.wc", name_key: "builtins.files_wc_name", commands_key: "builtins.files_wc_commands" },
+		Builtin { id: "files.stat", name_key: "builtins.files_stat_name", commands_key: "builtins.files_stat_commands" },
 		Builtin {
 			id:       "files.which",
-			name:     "Command lookup",
-			commands: "which, whereis, type, command -v",
+			name_key:     "builtins.files_which_name",
+			commands_key: "builtins.files_which_commands",
 		},
 	],
 	open,
@@ -913,7 +913,7 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 					path_label(d, d, Kind::Dir, cwd),
 					span(format!("  {}", entries.len() + hidden), "muted"),
 				],
-				None => vec![span(format!("{} entries", entries.len() + hidden), "muted")],
+				None => vec![span(stencil_i18n::tr!("files.entries", count = entries.len() + hidden), "muted")],
 			};
 			body.push(build::section(head, c));
 		} else {
@@ -1211,22 +1211,22 @@ fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: Dat
 	let dated = any(|m| m.date.is_some());
 	let moded = any(|m| m.mode.is_some());
 	let owned = any(|m| m.owner.is_some() || m.group.is_some());
-	let mut cols = vec![Col { grow: 1.0, priority: 5, ..Col::new("name", "Name") }];
+	let mut cols = vec![Col { grow: 1.0, priority: 5, ..Col::new("name", stencil_i18n::tr!("files.name")) }];
 	if sized {
-		cols.push(Col { align: Align::End, priority: 4, ..Col::new("size", "Size") });
+		cols.push(Col { align: Align::End, priority: 4, ..Col::new("size", stencil_i18n::tr!("files.size")) });
 		cols.push(Col { priority: 1, ..Col::new("bar", "") });
 	}
 	if git {
-		cols.push(Col { priority: 2, ..Col::new("git", "Git") });
+		cols.push(Col { priority: 2, ..Col::new("git", stencil_i18n::tr!("files.git")) });
 	}
 	if dated {
-		cols.push(Col { priority: 3, ..Col::new("modified", "Modified") });
+		cols.push(Col { priority: 3, ..Col::new("modified", stencil_i18n::tr!("files.modified")) });
 	}
 	if moded {
-		cols.push(Col { priority: 0, ..Col::new("mode", "Mode") });
+		cols.push(Col { priority: 0, ..Col::new("mode", stencil_i18n::tr!("files.mode")) });
 	}
 	if owned {
-		cols.push(Col { priority: -1, ..Col::new("owner", "Owner") });
+		cols.push(Col { priority: -1, ..Col::new("owner", stencil_i18n::tr!("files.owner")) });
 	}
 	let width = cols.len();
 	let rows = entries
@@ -1434,8 +1434,8 @@ fn tree_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<No
 				.filter(|f| f.depth > 0 && f.entry.kind == Kind::Dir)
 				.count();
 			vec![
-				format!("{dirs} directories"),
-				format!("{} files", flat.iter().filter(|f| f.depth > 0).count() - dirs),
+				stencil_i18n::tr!("files.directories", count = dirs),
+				stencil_i18n::tr!("files.files", count = flat.iter().filter(|f| f.depth > 0).count() - dirs),
 			]
 		},
 		|parts| parts.into_iter().map(str::to_owned).collect(),
@@ -1694,7 +1694,7 @@ impl Incremental for TreeStream {
 					.filter(|(f, kind)| f.depth > 0 && *kind == Kind::Dir)
 					.count();
 				let total = slice.iter().filter(|(f, _)| f.depth > 0).count();
-				vec![format!("{dirs} directories"), format!("{} files", total - dirs)]
+				vec![stencil_i18n::tr!("files.directories", count = dirs), stencil_i18n::tr!("files.files", count = total - dirs)]
 			});
 		let mut out = vec![
 			build::row(
@@ -1948,10 +1948,9 @@ impl Incremental for FindStream {
 			return None;
 		}
 		let cwd = self.cwd.as_deref();
-		let noun = if count == 1 { "path" } else { "paths" };
 		let extra = has_extra.then_some(&extra_trie);
 		let mut out = vec![
-			build::row(vec![build::badge(format!("{count} {noun}"), "neutral")]),
+			build::row(vec![build::badge(stencil_i18n::tr!("counts.paths", count = count), "neutral")]),
 			build::tree(trie_nodes(Some(&self.trie), extra, None, 0, cwd)),
 		];
 		if count > MAX_ROWS {
@@ -2171,7 +2170,7 @@ fn dust_nodes(rows: &[Branch<'_>], i: &mut usize, col: Option<usize>) -> Vec<Tre
 /// The "Total SIZE  PATH" line heading a `du`/`dust` view.
 fn total_line(t: Usage) -> Node {
 	build::text(vec![
-		span("Total ", "muted"),
+		span(stencil_i18n::tr!("files.total"), "muted"),
 		span(t.size, "num strong"),
 		span(format!("  {}", t.path), "muted"),
 	])
@@ -2265,7 +2264,7 @@ fn wc_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 	}
 	let total_at =
 		(rows.len() > 2 && rows.last().is_some_and(|r| r.1 == "total")).then(|| rows.len() - 1);
-	let mut cols = vec![Col { grow: 1.0, priority: 5, ..Col::new("path", "File") }];
+	let mut cols = vec![Col { grow: 1.0, priority: 5, ..Col::new("path", stencil_i18n::tr!("files.file")) }];
 	cols.extend(picked.iter().map(|(_, id, head)| Col {
 		align: Align::End,
 		priority: 4,
@@ -2278,7 +2277,7 @@ fn wc_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 		.map(|(i, (nums, path))| {
 			let total = Some(i) == total_at;
 			let head = if total {
-				vec![span("total", "strong")]
+				vec![span(stencil_i18n::tr!("files.total_2"), "strong")]
 			} else {
 				vec![build::path(*path, cwd)]
 			};
@@ -2517,7 +2516,7 @@ fn which_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 		items.push(Item {
 			label: vec![build::path(p, cwd)],
 			detail: if shadowed {
-				vec![span("shadowed", "muted")]
+				vec![span(stencil_i18n::tr!("files.shadowed"), "muted")]
 			} else {
 				Vec::new()
 			},

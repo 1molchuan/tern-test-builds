@@ -1,0 +1,5 @@
+[error]
+not_enough_memory_to_process_the_patch = "paiga töötlemiseks ei jätku mälu"
+patch_i_o_failed = "paiga sisend- või väljundtoiming nurjus: {detail}"
+the_patch_is_compressed_with_an_unsupported_method = "paik on pakitud meetodiga, mida ei toetata"
+the_patch_is_damaged_or_does_not_fit = "paik on rikutud või ei sobi vanade andmetega"

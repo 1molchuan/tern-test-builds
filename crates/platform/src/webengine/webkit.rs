@@ -267,13 +267,6 @@ addEventListener('play', (event) => {
 /// How long [`MEDIA_WATCH`] gives media to start loading (ms).
 const MEDIA_WAIT_MS: u32 = 2000;
 
-/// What the user can do about media that never loads
-/// ([`WebViewEvent::MediaBlocked`]): WPE WebKit plays it.
-const MEDIA_HINT: &str = "Audio and video can't play with WebKitGTK. Install WPE WebKit 2.54 or \
-                          later (Arch: wpewebkit), or an older one with WPEBackend-fdo (Debian, \
-                          Ubuntu: libwpewebkit-2.0-1 and libwpebackend-fdo-1.0-1), then restart \
-                          the app.";
-
 /// Answers, within [`COPY_WAIT_MS`], the plain text the page's next copy
 /// or cut puts on its clipboard: what a handler that took it over set, else
 /// the selection of the focused field or of the focused (same-origin) frame;
@@ -835,13 +828,13 @@ unsafe extern "C" fn on_load_failed(
 unsafe extern "C" fn on_terminated(_view: *mut c_void, reason: c_uint, data: *mut c_void) {
 	let message = match reason {
 		TERMINATED_BY_API => return,
-		EXCEEDED_MEMORY_LIMIT => "The page's web process went over its memory limit",
-		_ => "The page's web process crashed",
+		EXCEEDED_MEMORY_LIMIT => stencil_i18n::tr!("webview.memory_limit"),
+		_ => stencil_i18n::tr!("webview.crashed"),
 	};
 	tracing::warn!(reason, "the web process of a page terminated");
 	// SAFETY: GObject passes the data connected with the handler.
 	let hooks = unsafe { &*data.cast::<Hooks>() };
-	(hooks.report)(WebViewEvent::Gone(String::from(message)));
+	(hooks.report)(WebViewEvent::Gone(message.into_owned()));
 }
 
 /// `script-message-received::stencilMedia` ([`MEDIA_WATCH`]): a document's
@@ -850,7 +843,9 @@ unsafe extern "C" fn on_media(_manager: *mut c_void, _message: *mut c_void, data
 	tracing::debug!("a page's media never loaded (WebKitGTK)");
 	// SAFETY: GObject passes the data connected with the handler.
 	let hooks = unsafe { &*data.cast::<Hooks>() };
-	(hooks.report)(WebViewEvent::MediaBlocked(String::from(MEDIA_HINT)));
+	(hooks.report)(WebViewEvent::MediaBlocked(
+		stencil_i18n::tr!("webview.gtk_media_blocked").into_owned(),
+	));
 }
 
 /// `context-menu` (WPE WebKit 2.0): the page asked for its context menu.

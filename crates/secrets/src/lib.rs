@@ -60,6 +60,7 @@ use stencil_platform::HostError;
 use stencil_window::Mode;
 
 mod extension;
+mod i18n;
 
 pub use extension::Accounts;
 
@@ -229,7 +230,9 @@ impl Secrets {
 			_ => cipher
 				.strip_prefix(MASK_MAGIC)
 				.map(|masked| masked.iter().map(|b| b ^ MASK).collect())
-				.ok_or_else(|| HostError::Failed("not encrypted by an unprotected store".to_owned())),
+				.ok_or_else(|| HostError::Failed(stencil_i18n::tr!(
+					"error.unprotected_ciphertext",
+				).into_owned())),
 		}
 	}
 
@@ -475,7 +478,11 @@ fn account_name(name: &str) -> Option<String> {
 /// `e` on `path` as a store failure.
 #[cfg(native)]
 fn file_failure(path: &Path, e: &io::Error) -> HostError {
-	HostError::Failed(format!("{}: {e}", path.display()))
+	HostError::Failed(stencil_i18n::tr!(
+		"error.file",
+		path = path.to_string_lossy(),
+		error = e.to_string(),
+	))
 }
 
 /// The running driver's secure storage (see [`Secrets`]): the headless

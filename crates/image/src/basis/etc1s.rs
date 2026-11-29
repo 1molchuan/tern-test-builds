@@ -107,7 +107,7 @@ impl<'a> Reader<'a> {
 	/// Fails when the reads ran past the end of the data.
 	fn finish(&self) -> Result<(), Error> {
 		if self.used > (self.data.len() as u64) * 8 {
-			return Err(malformed("ETC1S data is truncated"));
+			return Err(malformed(stencil_i18n::tr!("error.etc1s_data_is_truncated")));
 		}
 		Ok(())
 	}
@@ -128,7 +128,7 @@ impl Huffman {
 	/// The code with `lengths[symbol]` bits per symbol (0: unused). The
 	/// code must be complete, or a single symbol.
 	fn new(lengths: &[u8]) -> Result<Self, Error> {
-		let invalid = || malformed("invalid ETC1S Huffman table");
+		let invalid = || malformed(stencil_i18n::tr!("error.invalid_etc1s_huffman_table"));
 		let mut counts = [0u16; MAX_CODE as usize + 1];
 		for &len in lengths {
 			let count = counts.get_mut(usize::from(len)).ok_or_else(invalid)?;
@@ -194,20 +194,20 @@ impl Huffman {
 				let symbol = self.symbols.get(index + (code - first) as usize);
 				return symbol
 					.map(|&s| u32::from(s))
-					.ok_or_else(|| malformed("invalid ETC1S Huffman code"));
+					.ok_or_else(|| malformed(stencil_i18n::tr!("error.invalid_etc1s_huffman_code")));
 			}
 			index += count as usize;
 			first = (first + count) << 1;
 			code <<= 1;
 		}
-		Err(malformed("invalid ETC1S Huffman code"))
+		Err(malformed(stencil_i18n::tr!("error.invalid_etc1s_huffman_code")))
 	}
 
 	/// Reads a table: its symbol count, the code-length code's lengths, then
 	/// every symbol's code length with runs of zeros and repeats. `None` for
 	/// an empty table.
 	fn read(reader: &mut Reader<'_>) -> Result<Option<Self>, Error> {
-		let invalid = || malformed("invalid ETC1S Huffman table");
+		let invalid = || malformed(stencil_i18n::tr!("error.invalid_etc1s_huffman_table"));
 		let total = reader.bits(14) as usize;
 		if total == 0 {
 			return Ok(None);
@@ -257,7 +257,7 @@ impl Huffman {
 
 	/// [`Self::read`], failing on an empty table.
 	fn read_used(reader: &mut Reader<'_>) -> Result<Self, Error> {
-		Self::read(reader)?.ok_or_else(|| malformed("empty ETC1S Huffman table"))
+		Self::read(reader)?.ok_or_else(|| malformed(stencil_i18n::tr!("error.empty_etc1s_huffman_table")))
 	}
 }
 
@@ -290,7 +290,7 @@ impl Codebooks {
 		table_data: &[u8],
 	) -> Result<Self, Error> {
 		if endpoint_count == 0 || selector_count == 0 {
-			return Err(malformed("empty ETC1S codebook"));
+			return Err(malformed(stencil_i18n::tr!("error.empty_etc1s_codebook")));
 		}
 		let endpoints = read_endpoints(endpoint_count, endpoint_data)?;
 		let selectors = read_selectors(selector_count, selector_data)?;
@@ -301,7 +301,7 @@ impl Codebooks {
 		let selector_run = Huffman::read_used(&mut reader)?;
 		let selector_history = reader.bits(13) as usize;
 		if selector_history == 0 {
-			return Err(malformed("invalid ETC1S selector history size"));
+			return Err(malformed(stencil_i18n::tr!("error.invalid_etc1s_selector_history_size")));
 		}
 		reader.finish()?;
 		Ok(Self {
@@ -326,7 +326,7 @@ impl Codebooks {
 		alpha: bool,
 		out: &mut [Rgba8],
 	) -> Result<(), Error> {
-		let corrupt = || malformed("corrupt ETC1S slice");
+		let corrupt = || malformed(stencil_i18n::tr!("error.corrupt_etc1s_slice"));
 		let height = out.len() / width.max(1);
 		let total_blocks = blocks_x.saturating_mul(blocks_y);
 		let selector_count = self.selectors.len();
@@ -530,7 +530,7 @@ fn block_colors(color: [u32; 3], intensity: u32) -> [Rgba8; 4] {
 fn read_selectors(count: usize, data: &[u8]) -> Result<Vec<[u8; 4]>, Error> {
 	let mut reader = Reader::new(data);
 	if reader.bits(1) == 1 || reader.bits(1) == 1 {
-		return Err(malformed("ETC1S global selector codebooks are not supported"));
+		return Err(malformed(stencil_i18n::tr!("error.etc1s_global_selector_codebooks_are_not_supported")));
 	}
 	let raw = reader.bits(1) == 1;
 	let delta = if raw {
@@ -539,7 +539,7 @@ fn read_selectors(count: usize, data: &[u8]) -> Result<Vec<[u8; 4]>, Error> {
 		Huffman::read(&mut reader)?
 	};
 	if !raw && delta.is_none() && count > 1 {
-		return Err(malformed("empty ETC1S Huffman table"));
+		return Err(malformed(stencil_i18n::tr!("error.empty_etc1s_huffman_table")));
 	}
 	let mut selectors = Vec::with_capacity(count.min(data.len().saturating_mul(8)));
 	let mut rows = [0u8; 4];
@@ -569,7 +569,7 @@ pub fn ktx2_etc1s(
 	width: u32,
 	height: u32,
 ) -> Result<Vec<Rgba8>, Error> {
-	let short = || malformed("truncated BasisLZ global data");
+	let short = || malformed(stencil_i18n::tr!("error.truncated_basislz_global_data"));
 	let u16_at = |at: usize| -> Result<usize, Error> {
 		let bytes = global
 			.get(at..)
@@ -594,7 +594,7 @@ pub fn ktx2_etc1s(
 		.try_fold(global.len().checked_sub(20).ok_or_else(short)?, |left, &len| left.checked_sub(len))
 		.ok_or_else(short)?;
 	if descs == 0 || !descs.is_multiple_of(20) {
-		return Err(malformed("invalid BasisLZ image descriptors"));
+		return Err(malformed(stencil_i18n::tr!("error.invalid_basislz_image_descriptors")));
 	}
 	let [endpoint_len, selector_len, table_len, _] = lengths;
 	let endpoints_at = 20 + descs;
@@ -616,9 +616,9 @@ pub fn ktx2_etc1s(
 		level
 			.get(offset..end)
 			.map(Some)
-			.ok_or_else(|| malformed("BasisLZ slice outside the level data"))
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.basislz_slice_outside_the_level_data")))
 	};
-	let rgb = slice(24)?.ok_or_else(|| malformed("BasisLZ image without color data"))?;
+	let rgb = slice(24)?.ok_or_else(|| malformed(stencil_i18n::tr!("error.basislz_image_without_color_data")))?;
 	let alpha = slice(32)?;
 	let (w, h) = (width as usize, height as usize);
 	let blocks = (w.div_ceil(4), h.div_ceil(4));

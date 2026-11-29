@@ -60,6 +60,7 @@ pub async fn mount<A: App>(
 	args: Vec<String>,
 ) -> Result<Mounted, JsError> {
 	console_error_panic_hook::set_once();
+	crate::i18n::init_system_locale();
 	let role = format!("{}-web", A::NAME);
 	stencil_trace::init(A::trace(stencil_trace::Config::new(A::DISPLAY_NAME, &role)));
 	stencil_platform::set_app_identity(A::identity());

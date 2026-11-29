@@ -29,7 +29,7 @@
 //! The harness plays scenarios under a phone's viewport and reports these
 //! per shot (`<app> audit`).
 
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 use stencil_hash::HashMap;
 
@@ -113,19 +113,20 @@ impl Kind {
 	}
 
 	/// What the finding means for a finger, in words.
-	pub const fn describe(self) -> &'static str {
-		match self {
-			Self::Covered => "most taps land on what is drawn over it",
-			Self::Cut => "cut off by the screen's edge or a clipping box that doesn't scroll",
-			Self::Tiny => "under 24 px across (WCAG 2.5.8 minimum)",
-			Self::Small => "under 32 px across",
-			Self::Hidden => "invisible until hovered or focused",
-			Self::Ghost => "invisible, yet takes taps",
-			Self::Overlap => "text drawn over other text",
-			Self::TinyText => "text under 11 px",
-			Self::KeyHint => "a keycap: an instruction a touch screen can't follow",
-			Self::Grip => "a resize handle in a finger's way",
-		}
+	pub fn describe(self) -> Cow<'static, str> {
+		let key = match self {
+			Self::Covered => "touch.covered",
+			Self::Cut => "touch.cut",
+			Self::Tiny => "touch.tiny",
+			Self::Small => "touch.small",
+			Self::Hidden => "touch.hidden",
+			Self::Ghost => "touch.ghost",
+			Self::Overlap => "touch.overlap",
+			Self::TinyText => "touch.tiny_text",
+			Self::KeyHint => "touch.key_hint",
+			Self::Grip => "touch.grip",
+		};
+		stencil_i18n::tr!(key)
 	}
 }
 

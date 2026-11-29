@@ -29,6 +29,7 @@
 #[cfg(desktop)]
 mod sampler;
 
+use stencil_i18n::tr;
 use std::{collections::VecDeque, path::PathBuf};
 
 use parking_lot::Mutex;
@@ -224,7 +225,7 @@ impl DiskCard {
 		if let Some(host) = &self.remote {
 			let (used, total) = self.bar.unwrap_or_default();
 			return Model {
-				name: String::from("Home volume"),
+				name: tr!("widgets.disk.home_volume").into_owned(),
 				sub: host.clone(),
 				used,
 				total,
@@ -239,7 +240,7 @@ impl DiskCard {
 		};
 		let (spark, peak) = self.spark.clone();
 		Model {
-			name: home.map_or_else(|| String::from("Home volume"), |h| h.name.clone()),
+			name: home.map_or_else(|| tr!("widgets.disk.home_volume").into_owned(), |h| h.name.clone()),
 			sub: home.map_or_default(describe),
 			mount: home.map(|h| h.mount.clone()),
 			used,
@@ -373,7 +374,7 @@ struct Parts {
 impl Parts {
 	/// Mounts the card's skeleton into `body`.
 	fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Self {
-		let open_label = stencil_platform::in_file_manager!("Show");
+		let open_label = stencil_platform::in_file_manager_label(&tr!("widgets.disk.show"));
 		let viewbox = format!("0 0 {} {}", SPARK.w, SPARK.h);
 		let head = ui!(ui, body =>
 			<div class="wgc-head">
@@ -383,7 +384,7 @@ impl Parts {
 					<span ref=sub class="wgc-sub"/>
 				</div>
 				<div class="wgc-tools">
-					<button ref=open class="wgc-act" aria-label={open_label} title={open_label}><i:folder-open/></button>
+					<button ref=open class="wgc-act" aria-label={open_label.clone()} title={open_label}><i:folder-open/></button>
 				</div>
 			</div>
 		);
@@ -398,18 +399,18 @@ impl Parts {
 			<div class="wgc-disk-gauge">
 				<div ref=meter class="wgc-meter"><span ref=fill class="wgc-fill"/></div>
 				<div class="wgc-disk-legend">
-					<span><span ref=used class="wgc-disk-n"/>" used"</span>
-					<span><span ref=total class="wgc-disk-n"/>" total"</span>
+					<span><span ref=used class="wgc-disk-n"/>{tr!("widgets.disk.used")}</span>
+					<span><span ref=total class="wgc-disk-n"/>{tr!("widgets.disk.total")}</span>
 				</div>
 			</div>
 		);
 		let empty = ui!(ui, body => <div class="wgc-empty" hidden/>).root;
 		let io = ui!(ui, body =>
 			<div class="wgc-sec wgc-disk-io">
-				<div class="wgc-sh"><span>"Activity"</span><span ref=peak class="wgc-disk-peak"/></div>
+				<div class="wgc-sh"><span>{tr!("widgets.disk.activity")}</span><span ref=peak class="wgc-disk-peak"/></div>
 				<div class="wgc-disk-rates">
-					<span class="wgc-disk-rate" data-io="read"><span class="wgc-disk-key"/>"Read"<span ref=read class="wgc-v"/></span>
-					<span class="wgc-disk-rate" data-io="write"><span class="wgc-disk-key"/>"Write"<span ref=write class="wgc-v"/></span>
+					<span class="wgc-disk-rate" data-io="read"><span class="wgc-disk-key"/>{tr!("widgets.disk.read")}<span ref=read class="wgc-v"/></span>
+					<span class="wgc-disk-rate" data-io="write"><span class="wgc-disk-key"/>{tr!("widgets.disk.write")}<span ref=write class="wgc-v"/></span>
 				</div>
 				<svg class="wgc-spark wgc-disk-spark" viewBox={viewbox} aria-hidden="true">
 					<path ref=area class="wgc-disk-area" fill="currentColor" fill-opacity="0.14" stroke="none"/>
@@ -420,14 +421,14 @@ impl Parts {
 		);
 		let vols = ui!(ui, body =>
 			<div class="wgc-sec wgc-disk-vols" hidden>
-				<div class="wgc-sh"><span>"Other volumes"</span><span>"Free"</span></div>
+				<div class="wgc-sh"><span>{tr!("widgets.disk.other_volumes")}</span><span>{tr!("widgets.disk.free")}</span></div>
 				<div ref=list class="wgc-disk-list"/>
 			</div>
 		);
 		let foot = ui!(ui, body =>
 			<div class="wgc-foot">
 				<span ref=note class="wgc-hint"/>
-				<button ref=manage class="wgc-btn" title="Open Storage in System Settings"><i:gear/>"Storage settings…"</button>
+				<button ref=manage class="wgc-btn" title={tr!("widgets.disk.open_storage_in_system_settings")}><i:gear/>{tr!("widgets.disk.storage_settings")}</button>
 			</div>
 		);
 		let open = head.open;
@@ -496,33 +497,36 @@ impl Parts {
 				let free = units::size(m.total.saturating_sub(m.used));
 				let (num, unit) = free.split_once(' ').unwrap_or((free.as_str(), ""));
 				ui.set_text(self.num, num);
-				ui.set_text(self.unit, &format!("{unit} free"));
+				ui.set_text(self.unit, &tr!("widgets.disk.free_2", unit = stencil_i18n::Arg::display(&unit)));
 				let share = share(m.used, m.total);
-				ui.set_text(self.cap, &format!("{:.0}% used", share * 100.0));
+				ui.set_text(self.cap, &tr!("widgets.disk.used_2", value = format!("{:.0}", share * 100.0)));
 				ui.style(self.fill).var("--v", fill_share(share));
 				level(ui, self.meter, share);
 				ui.set_text(self.used, &units::size(m.used));
 				ui.set_text(self.total, &units::size(m.total));
 			} else {
 				let say = if m.activity || m.host.is_some() {
-					"Reading volumes…"
+					tr!("widgets.disk.reading_volumes")
 				} else {
-					"This device reports no volumes"
+					tr!("widgets.disk.no_volumes")
 				};
-				ui.set_text(self.empty, say);
+				ui.set_text(self.empty, &say);
 			}
 		}
 		if new(&|w| w.activity != m.activity || w.rates != m.rates || w.spark != m.spark) {
 			ui.set_attr(self.io, "hidden", !m.activity);
 			let rate = |r: Option<u64>| {
-				r.map_or_else(|| String::from("–"), |r| format!("{}/s", units::size(r)))
+				r.map_or_else(|| String::from("–"), |r| tr!(
+					"widgets.disk.s",
+					value = stencil_i18n::Arg::display(&(units::size(r))),
+				))
 			};
 			ui.set_text(self.read, &rate(m.rates.map(|r| r[0])));
 			ui.set_text(self.write, &rate(m.rates.map(|r| r[1])));
 			let peak = if m.spark[1].is_empty() {
-				String::from("Measuring…")
+				tr!("widgets.disk.measuring").into_owned()
 			} else {
-				format!("Peak {}/s", units::size(m.peak))
+				tr!("widgets.disk.peak_s", value = stencil_i18n::Arg::display(&(units::size(m.peak))))
 			};
 			ui.set_text(self.peak, &peak);
 			ui.set_attr(self.area, "d", m.spark[0].clone());
@@ -543,12 +547,18 @@ impl Parts {
 				ui.append_text(self.note, "Shares space with ");
 				let names = ui!(ui, self.note => <span class="wgc-disk-names"/>).root;
 				ui.append_text(names, &list(&m.shared));
-				ui.set_attr(self.note, "title", format!("Shares space with {}", list(&m.shared)));
+				ui.set_attr(self.note, "title", tr!(
+					"widgets.disk.shares_space_with",
+					value = stencil_i18n::Arg::display(&(list(&m.shared))),
+				));
 			} else if let Some(mount) = &m.mount {
 				ui.append_text(self.note, "Mounted at ");
 				let path = ui!(ui, self.note => <span class="wgc-disk-path"/>).root;
 				ui.append_text(path, &mount.display().to_string());
-				ui.set_attr(self.note, "title", format!("Mounted at {}", mount.display()));
+				ui.set_attr(self.note, "title", tr!(
+					"widgets.disk.mounted_at",
+					value = stencil_i18n::Arg::display(&(mount.display())),
+				));
 			}
 			let settings = cfg!(target_os = "macos") && m.host.is_none();
 			ui.set_attr(self.manage, "hidden", !settings);
@@ -561,15 +571,18 @@ impl Parts {
 /// Mounts volume `v`'s row into `list`: a click opens it.
 fn row(ui: &mut Ui<Tern>, list: NodeId, v: &Volume) {
 	let share = share(v.total.saturating_sub(v.free), v.total);
-	let title = format!(
-		"{} · {} free of {} · {}",
-		v.name,
-		units::size(v.free),
-		units::size(v.total),
-		v.mount.display()
+	let title = tr!(
+		"widgets.disk.free_of",
+		value1 = stencil_i18n::Arg::display(&v.name),
+		value2 = stencil_i18n::Arg::display(&(units::size(v.free))),
+		value3 = stencil_i18n::Arg::display(&(units::size(v.total))),
+		value4 = stencil_i18n::Arg::display(&(v.mount.display())),
 	);
 	let r = ui!(ui, list =>
-		<div class="wgc-disk-vol" role="button" aria-label={format!("Open {}", v.name)} title={title}>
+		<div class="wgc-disk-vol" role="button" aria-label={tr!(
+			"widgets.disk.open_2",
+			value = stencil_i18n::Arg::display(&v.name),
+		)} title={title}>
 			<span ref=ico class="wgc-disk-vico" aria-hidden="true"/>
 			<span class="wgc-disk-vname">{v.name.clone()}</span>
 			<span ref=tag class="wgc-disk-tag" hidden/>
@@ -585,14 +598,14 @@ fn row(ui: &mut Ui<Tern>, list: NodeId, v: &Volume) {
 	};
 	stencil_ui::Component::<Tern>::mount(icon, ui, r.ico);
 	let tag = if v.read_only {
-		Some("Read-only")
+		Some(tr!("widgets.disk.read_only"))
 	} else if v.removable {
-		Some("External")
+		Some(tr!("widgets.disk.external"))
 	} else {
 		None
 	};
 	if let Some(tag) = tag {
-		ui.set_text(r.tag, tag);
+		ui.set_text(r.tag, &tag);
 		ui.set_attr(r.tag, "hidden", false);
 	}
 	ui.style(r.fill).var("--v", fill_share(share));
@@ -651,11 +664,11 @@ fn describe(v: &Volume) -> String {
 		_ => v.fs.as_str(),
 	};
 	let medium = match v.medium {
-		Medium::Ssd => Some("SSD"),
-		Medium::Hdd => Some("Hard disk"),
+		Medium::Ssd => Some(tr!("widgets.disk.ssd")),
+		Medium::Hdd => Some(tr!("widgets.disk.hard_disk")),
 		Medium::Unknown => None,
 	};
-	[Some(fs).filter(|f| !f.is_empty()), medium]
+	[Some(fs).filter(|f| !f.is_empty()), medium.as_deref()]
 		.into_iter()
 		.flatten()
 		.collect::<Vec<_>>()
@@ -667,7 +680,11 @@ fn list(names: &[String]) -> String {
 	match names {
 		[] => String::new(),
 		[one] => one.clone(),
-		[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+		[rest @ .., last] => tr!(
+			"widgets.disk.and",
+			value = stencil_i18n::Arg::display(&(rest.join(", "))),
+			last = stencil_i18n::Arg::display(&last),
+		),
 	}
 }
 

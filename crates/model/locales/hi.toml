@@ -1,0 +1,16 @@
+[fence]
+reset_view = "दृश्य रीसेट करें"
+reset_view_hint = "दृश्य रीसेट करें  डबल-क्लिक करें"
+model = "3D मॉडल"
+points = "{count, plural, one {# बिंदु} other {# बिंदु}}"
+lines = "{count, plural, one {# रेखा} other {# रेखाएँ}}"
+triangles = "{count, plural, one {# त्रिभुज} other {# त्रिभुज}}"
+
+[navigation]
+examine = "निरीक्षण करें"
+walk = "पैदल चलें"
+fly = "उड़ें"
+none = "कोई नहीं"
+
+[texture]
+unrecognized_image = "यह ऐसी छवि नहीं है जिसे यह पढ़ सके"

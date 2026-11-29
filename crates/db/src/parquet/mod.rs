@@ -32,7 +32,7 @@ use crate::table::{Error, Table};
 /// An option is given, or the file can't be read as Parquet.
 pub fn open(path: &Path, options: &[(String, String)]) -> Result<Arc<dyn Table>, Error> {
 	if let Some((name, _)) = options.first() {
-		return Err(Error::Usage(format!("the parquet module takes no option `{name}`")));
+		return Err(Error::Usage(stencil_i18n::tr!("table.parquet_option", name = name)));
 	}
 	Ok(Arc::new(file::File::open(path)?))
 }

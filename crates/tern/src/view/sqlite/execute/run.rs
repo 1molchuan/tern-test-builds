@@ -17,6 +17,7 @@
 //! `Result: 3 rows returned in 12ms` / `At line 1:` / the statement); the
 //! user's SQL log gets the run as one entry once it ends.
 
+use stencil_i18n::tr;
 use std::time::Duration;
 
 use stencil_code::Diagnostic;
@@ -105,14 +106,10 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 			id,
 			MessageBox {
 				kind:     MessageKind::Warning,
-				title:    Some(String::from("Already executing")),
-				message:  String::from(
-					"You are already executing SQL statements. Do you want to stop them in order to \
-					 execute the current statements instead? Note that this might leave the database \
-					 in an inconsistent state.",
-				),
+				title:    Some(tr!("sqlite.execute_run.already_executing").into_owned()),
+				message:  tr!("sqlite.execute_run.you_are_already_executing_sql_statements_do").into_owned(),
 				detail:   None,
-				buttons:  vec![String::from("Stop and Execute"), String::from("Cancel")],
+				buttons:  vec![tr!("sqlite.execute_run.stop_and_execute").into_owned(), tr!("sqlite.execute_run.cancel").into_owned()],
 				default:  1,
 				cancel:   Some(1),
 				checkbox: None,
@@ -146,7 +143,7 @@ pub fn execute(app: &mut Tern, id: u64, scope: Scope) {
 	let _ = error_indicators;
 	tab.message = results::Message::default();
 	tab.results.clear();
-	tab.doc.meta.read_only = Some(String::from("Statements are executing in this tab"));
+	tab.doc.meta.read_only = Some(tr!("sqlite.execute_run.statements_are_executing_in_this_tab").into_owned());
 	x.res.shown = None;
 	let header = scope.header(&tab.title);
 	let key = tab.key;
@@ -279,7 +276,7 @@ fn apply(app: &mut Tern, id: u64, paused: Paused) {
 			tracing::warn!(block = id, error = %message, "sql run step failed");
 			if let Some(i) = view.execute.index(tab) {
 				view.execute.tabs[i].message = results::Message {
-					text:  format!("Execution finished with errors.\n{message}"),
+					text:  tr!("sqlite.execute_run.execution_finished_with_errors_message", message = stencil_i18n::Arg::display(&(message))),
 					error: true,
 				};
 			}
@@ -294,13 +291,10 @@ fn apply(app: &mut Tern, id: u64, paused: Paused) {
 				id,
 				MessageBox {
 					kind:     MessageKind::Question,
-					title:    Some(String::from("Commit changes?")),
-					message:  String::from(
-						"Setting PRAGMA values or vacuuming will commit your current transaction.\nAre \
-						 you sure?",
-					),
+					title:    Some(tr!("sqlite.execute_run.commit_changes").into_owned()),
+					message:  tr!("sqlite.execute_run.setting_pragma_values_or_vacuuming_will_commit").into_owned(),
 					detail:   None,
-					buttons:  vec![String::from("Yes"), String::from("No")],
+					buttons:  vec![tr!("sqlite.execute_run.yes").into_owned(), tr!("sqlite.execute_run.no").into_owned()],
 					default:  1,
 					cancel:   Some(1),
 					checkbox: None,
@@ -416,7 +410,7 @@ fn rows_ready(app: &mut Tern, id: u64) -> bool {
 	};
 	let model = x.index(r.tab).and_then(|i| x.tabs[i].results.query());
 	let outcome = match model {
-		None => Some(Err(String::from("the results went away"))),
+		None => Some(Err(tr!("sqlite.execute_run.the_results_went_away").into_owned())),
 		Some(m) if m.error().is_some() => Some(Err(m.error().unwrap_or_default().to_owned())),
 		Some(m) if !m.busy() && m.first_page().is_some() => {
 			let rows = match m.count() {

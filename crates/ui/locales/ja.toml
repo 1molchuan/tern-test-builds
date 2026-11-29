@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "アクセシブル名がありません"
+untitled = "アイコンのみで、タイトルがありません"
+
+[shortcut]
+insert = "Ins"
+space = "Space"
+missing_key = "キーが指定されていません"
+unknown_modifier = "不明な修飾キー：`{part}`"
+unknown_key = "不明なキー：`{part}`"
+
+[touch]
+covered = "タップの大半が手前に表示された要素に届きます"
+cut = "画面の端やスクロールできないクリッピング領域で見切れています"
+tiny = "幅が 24 px 未満です（WCAG 2.5.8 の最小値）"
+small = "幅が 32 px 未満です"
+hidden = "ホバーまたはフォーカス時にのみ表示されます"
+ghost = "見えないのにタップに反応します"
+overlap = "テキスト同士が重なっています"
+tiny_text = "文字サイズが 11 px 未満です"
+key_hint = "キーの表示は、タッチ画面では実行できない操作を案内しています"
+grip = "サイズ変更ハンドルが指での操作を妨げます"

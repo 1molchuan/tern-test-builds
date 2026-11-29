@@ -28,6 +28,7 @@ use std::{
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_io::{
 	io,
 	process::{read_lines, write_queued},
@@ -57,25 +58,37 @@ pub type Launcher = fn() -> Option<Command>;
 #[derive(Debug, thiserror::Error)]
 pub enum OmpError {
 	/// No omp installed: the [`Launcher`] found none.
-	#[error("omp not found: AI help runs through omp, install it from omp.sh")]
+	#[error("{}", tr!("omp.missing", program = "omp", site = "omp.sh"))]
 	Missing,
 	/// The child could not be started or written to.
-	#[error("cannot run omp: {0}")]
+	#[error("{}", start_error(.0))]
 	Start(std::io::Error),
 	/// The child ended before answering (why, from its stderr).
 	#[error("{0}")]
 	Exited(String),
 	/// No answer within the request's deadline.
-	#[error("omp did not answer within {} s", .0.as_secs())]
+	#[error("{}", timeout_error(.0.as_secs()))]
 	Timeout(Duration),
 	/// omp answered with an error status (the provider's or gateway's message).
-	#[error("omp: {message}")]
+	#[error("{}", status_error(.message))]
 	Status {
 		/// HTTP-style status.
 		status:  u16,
 		/// What went wrong.
 		message: String,
 	},
+}
+
+fn start_error(detail: &std::io::Error) -> String {
+	tr!("omp.start", program = "omp", detail = stencil_i18n::Arg::display(detail))
+}
+
+fn timeout_error(seconds: u64) -> String {
+	tr!("omp.timeout", program = "omp", seconds = seconds)
+}
+
+fn status_error(message: &str) -> String {
+	tr!("omp.status", program = "omp", message = message)
 }
 
 /// What a request gets: the response body, or why not.
@@ -144,7 +157,7 @@ impl Omp {
 		});
 		answer
 			.recv()
-			.unwrap_or_else(|_| Err(OmpError::Exited(String::from("omp request stopped"))))
+			.unwrap_or_else(|_| Err(OmpError::Exited(tr!("omp.request-stopped", program = "omp"))))
 	}
 
 	/// Queues a request without blocking the runtime on launch or pipe IO.
@@ -190,7 +203,7 @@ impl Omp {
 				// Its output reader answers anything else in flight once it ends.
 				process.inbox.lock().waiting.remove(&id);
 				*slot = None;
-				return Err(OmpError::Start(std::io::Error::other("omp input stopped")));
+				return Err(OmpError::Start(std::io::Error::other(tr!("omp.input-stopped", program = "omp"))));
 			}
 			Arc::clone(&process.inbox)
 		};
@@ -223,7 +236,7 @@ impl Omp {
 			runtime.spawn(async move {
 				let _ = child.wait().await;
 			});
-			return Err(OmpError::Start(std::io::Error::other("omp's pipes are missing")));
+			return Err(OmpError::Start(std::io::Error::other(tr!("omp.no-pipes", program = "omp"))));
 		};
 		tracing::debug!(pid = child.id(), "omp inference server started");
 		let inbox = Arc::new(Mutex::new(Inbox {
@@ -426,13 +439,10 @@ fn exit_reason(ready: bool, said: &VecDeque<String>) -> String {
 		.find(|line| !line.is_empty())
 		.map(|line| line.strip_prefix("Error: ").unwrap_or(line));
 	match (ready, line) {
-		(true, Some(line)) => format!("omp stopped: {line}"),
-		(true, None) => String::from("omp stopped"),
-		(false, line) => format!(
-			"omp could not start its inference server{}; AI help needs an omp with `auth-gateway \
-			 stdio` (`omp update`)",
-			line.map_or_default(|line| format!(": {line}"))
-		),
+		(true, Some(line)) => tr!("omp.exited-with-detail", program = "omp", detail = line),
+		(true, None) => tr!("omp.exited", program = "omp"),
+		(false, Some(line)) => tr!("omp.never-ready-with-detail", program = "omp", detail = line, gateway = "auth-gateway stdio", update = "omp update"),
+		(false, None) => tr!("omp.never-ready", program = "omp", gateway = "auth-gateway stdio", update = "omp update"),
 	}
 }
 

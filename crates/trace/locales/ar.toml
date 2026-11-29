@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "لم تُهيَّأ أدوات التشخيص (`stencil_trace::init`)"
+no_log_directory = "لا يوجد دليل للسجلات (اضبط {variable})"
+already_recording = "التسجيل جارٍ بالفعل إلى {path}"
+finishing = "لا تزال كتابة آخر تقرير للأداء جارية"
+no_writer = "لا يوجد خيط للكتابة: {detail}"

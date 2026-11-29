@@ -61,6 +61,7 @@ mod sheets;
 mod variables;
 mod views;
 
+use stencil_i18n::tr;
 use std::{
 	collections::HashMap,
 	path::{Path, PathBuf},
@@ -372,10 +373,10 @@ impl NotebookView {
 /// sync.
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) -> NotebookView {
 	let bar = ui!(ui, body =>
-		<div class="nb-bar" aria-label="Notebook">
+		<div class="nb-bar" aria-label={tr!("blocks.notebook.notebook")}>
 			<span class="nb-ic" aria-hidden="true"><i:app-python/></span>
 			<span ref=loc class="nb-loc"><span ref=dir class="nb-dir"/><span ref=name class="nb-name"/></span>
-			<span ref=dot class="nb-dot" role="img" aria-label="Unsaved changes" title="Unsaved changes  ⌘S"/>
+			<span ref=dot class="nb-dot" role="img" aria-label={tr!("blocks.notebook.unsaved_changes")} title={tr!("blocks.notebook.unsaved_changes_s")}/>
 			<span class="nb-sp"/>
 			<span class="nb-acts" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
 				<button ref=insert class="icon-btn nb-hb" on:click={move |app: &mut Tern, _| chord_in(app, id, NotebookChord::InsertBelow)}><i:plus/></button>
@@ -406,7 +407,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Variables)}><i:braces/></button>
 				<button ref=help class="icon-btn nb-hb nb-tg nb-x" aria-pressed="false"
 					on:click={move |app: &mut Tern, _| toggle_sheet(app, id, Sheet::Help)}><i:help/></button>
-				<button class="icon-btn nb-hb" aria-label="Notebook menu" title="Notebook"
+				<button class="icon-btn nb-hb" aria-label={tr!("blocks.notebook.notebook_menu")} title={tr!("blocks.notebook.notebook")}
 					on:click={move |app: &mut Tern, ev| more_menu(app, id, ev)}><i:more/></button>
 			</span>
 		</div>
@@ -432,22 +433,29 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		(bar.help, NotebookChord::Sheet(Sheet::Help)),
 	] {
 		ui.set_attr(node, "title", chord_title(chord));
-		ui.set_attr(node, "aria-label", chord.label().trim_end_matches('…'));
+		let label = match chord.label() {
+			std::borrow::Cow::Borrowed(text) => std::borrow::Cow::Borrowed(text.trim_end_matches('…')),
+			std::borrow::Cow::Owned(mut text) => {
+				text.truncate(text.trim_end_matches('…').len());
+				std::borrow::Cow::Owned(text)
+			},
+		};
+		ui.set_attr(node, "aria-label", label);
 	}
 	let kind_select = Select::default()
 		.options(vec![
-			stencil_kit::SelectOption::new(CellKind::Code, "Code"),
-			stencil_kit::SelectOption::new(CellKind::Markdown, "Markdown"),
-			stencil_kit::SelectOption::new(CellKind::Raw, "Raw"),
+			stencil_kit::SelectOption::new(CellKind::Code, tr!("blocks.notebook.code")),
+			stencil_kit::SelectOption::new(CellKind::Markdown, tr!("blocks.notebook.markdown")),
+			stencil_kit::SelectOption::new(CellKind::Raw, tr!("blocks.notebook.raw")),
 		])
 		.value(CellKind::Code)
 		.placeholder("—")
-		.label("Cell type")
+		.label(tr!("blocks.notebook.cell_type"))
 		.sm(true)
 		.on_change(move |app: &mut Tern, kind: &CellKind| ops::set_kind(app, id, *kind))
 		.mount(ui, bar.kind);
 	let r = ui!(ui, body =>
-		<div class="tn-nb" role="region" aria-label="Notebook"
+		<div class="tn-nb" role="region" aria-label={tr!("blocks.notebook.notebook")}
 			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}
 			on:keydown={move |app: &mut Tern, ev| assist_key(app, id, ev)}>
 			<div ref=note class="nb-note" role="status" hidden>
@@ -455,26 +463,26 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 				<span class="nb-note-text"><span ref=note_title class="nb-note-t"/><span ref=note_detail class="nb-note-d"/></span>
 			</div>
 			<div ref=main class="nb-main">
-				<div ref=scroll class="nb-scroll" tabindex="0" role="list" aria-label="Cells">
+				<div ref=scroll class="nb-scroll" tabindex="0" role="list" aria-label={tr!("blocks.notebook.cells")}>
 					<div ref=list class="nb-cells"/>
 					<div ref=empty/>
 					<div class="nb-end">
-						<button class="nb-add" title="Add a code cell at the end"
-							on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Code)}><i:plus/>"Code"</button>
-						<button class="nb-add" title="Add a markdown cell at the end"
-							on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Markdown)}><i:plus/>"Markdown"</button>
+						<button class="nb-add" title={tr!("blocks.notebook.add_a_code_cell_at_the_end")}
+							on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Code)}><i:plus/>{tr!("blocks.notebook.code")}</button>
+						<button class="nb-add" title={tr!("blocks.notebook.add_a_markdown_cell_at_the_end")}
+							on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Markdown)}><i:plus/>{tr!("blocks.notebook.markdown")}</button>
 					</div>
 				</div>
-				<aside ref=sheet class="nb-sheet" aria-label="Sheet"
+				<aside ref=sheet class="nb-sheet" aria-label={tr!("blocks.notebook.sheet")}
 					on:keydown={move |app: &mut Tern, ev| sheets::key(app, id, ev)}>
-					<div class="nb-grip" title="Drag to resize"
+					<div class="nb-grip" title={tr!("blocks.notebook.drag_to_resize")}
 						on:pointerdown={move |app: &mut Tern, ev| grip_down(app, id, ev)}
 						on:pointermove={move |app: &mut Tern, ev| grip_move(app, id, ev)}
 						on:pointerup={move |app: &mut Tern, ev| grip_up(app, id, ev)}/>
 					<div class="nb-sheet-head">
 						<span ref=sheet_modes class="nb-sheet-modes"/>
 						<span class="nb-sp"/>
-						<button class="icon-btn nb-hb" aria-label="Close sheet" title="Close sheet"
+						<button class="icon-btn nb-hb" aria-label={tr!("blocks.notebook.close_sheet")} title={tr!("blocks.notebook.close_sheet")}
 							on:click={move |app: &mut Tern, _| set_sheet(app, id, None)}><i:x/></button>
 					</div>
 					<div ref=sheet_body class="nb-sheet-body"/>
@@ -485,8 +493,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 	);
 	let empty = stencil_kit::Empty::default()
 		.icon(Icon::AppPython)
-		.title("An empty notebook")
-		.body("Add a cell to start: code runs in the kernel, markdown renders in place.")
+		.title(tr!("blocks.notebook.an_empty_notebook"))
+		.body(tr!("blocks.notebook.add_a_cell_to_start_code_runs_in_the"))
 		.skin(stencil_kit::EmptySkin {
 			root: "nb-empty",
 			icon: "nb-ring",
@@ -497,10 +505,10 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		})
 		.mount_into(ui, r.empty);
 	ui!(ui, empty.actions =>
-		<button class="btn" on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Code)}><i:plus/>"Code"</button>
+		<button class="btn" on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Code)}><i:plus/>{tr!("blocks.notebook.code")}</button>
 	);
 	ui!(ui, empty.actions =>
-		<button class="btn quiet" on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Markdown)}><i:plus/>"Markdown"</button>
+		<button class="btn quiet" on:click={move |app: &mut Tern, _| ops::append(app, id, CellKind::Markdown)}><i:plus/>{tr!("blocks.notebook.markdown")}</button>
 	);
 	// The toolbar is the block's top row, over the note and the cells.
 	ui.insert_before(r.root, bar.root, Some(r.note));
@@ -521,7 +529,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &NotebookBlock) ->
 		})
 		.mount(ui, r.sheet_modes);
 	ui.add_class(sheet_modes.root, "mode-seg");
-	ui.set_attr(sheet_modes.root, "aria-label", "Sheet");
+	ui.set_attr(sheet_modes.root, "aria-label", tr!("blocks.notebook.sheet"));
 	ui.observe_size(r.root, resized);
 	NotebookView {
 		id,
@@ -578,7 +586,7 @@ fn chord_title(chord: NotebookChord) -> String {
 	let caps = keymap::shown_caps(&keymap::Action::Notebook(chord));
 	let label = chord.label();
 	if caps.is_empty() {
-		label.to_owned()
+		label.into_owned()
 	} else {
 		format!("{label}  {}", caps.concat())
 	}
@@ -882,7 +890,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, sh
 	}
 	ui.set_text(view.chip_label, label);
 	ui.set_attr(view.chip, "title", title.clone());
-	ui.set_attr(view.chip, "aria-label", format!("Kernel: {title}"));
+	ui.set_attr(view.chip, "aria-label", tr!("blocks.notebook.kernel_title", title = stencil_i18n::Arg::display(&title)));
 	view.kind_select.set_value(ui, shown.kind);
 	let ready = shown.phase == Phase::Ready;
 	let can = |ui: &mut Ui<Tern>, node: NodeId, on: bool| {
@@ -909,7 +917,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, sh
 	ui.style(view.root)
 		.var("--nb-sheet-w", Length::Px(f32::from(shown.sheet.1)));
 	ui.toggle_class(view.root, "empty", ready && shown.empty);
-	ui.set_attr(view.root, "aria-label", format!("Notebook {}", block.name()));
+	ui.set_attr(view.root, "aria-label", tr!("blocks.notebook.notebook_name", name = block.name()));
 	match &shown.note {
 		Some((title, detail)) => {
 			ui.set_text(view.note_title, title);
@@ -934,7 +942,7 @@ fn sync_state(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, pha
 		Phase::Loading => {
 			let state = stencil_kit::Empty::default()
 				.icon(Icon::AppPython)
-				.title(format!("Opening {name}…"))
+				.title(tr!("blocks.notebook.opening_name", name = stencil_i18n::Arg::display(&name)))
 				.kind(stencil_kit::EmptyKind::Loading)
 				.skin(stencil_kit::EmptySkin {
 					root: "nb-card",
@@ -949,7 +957,7 @@ fn sync_state(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, pha
 		Phase::Failed(message) => {
 			let state = stencil_kit::Empty::default()
 				.icon(Icon::Warn)
-				.title(format!("Couldn't open {name}"))
+				.title(tr!("blocks.notebook.couldn_t_open_name", name = stencil_i18n::Arg::display(&name)))
 				.kind(stencil_kit::EmptyKind::Error)
 				.skin(stencil_kit::EmptySkin {
 					root: "nb-card",
@@ -968,7 +976,7 @@ fn sync_state(ui: &mut Ui<Tern>, view: &NotebookView, block: &NotebookBlock, pha
 			);
 			ui!(ui, state.actions =>
 				<button class="btn quiet" on:click={|app: &mut Tern, _| open_dialog(app)}>
-					"Open another…"
+					{tr!("blocks.notebook.open_another")}
 				</button>
 			);
 		},
@@ -1262,7 +1270,7 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			ready && io::has_checkpoint(app, id),
 		),
 		row(NotebookChord::Reload, None, true),
-		MenuItem::submenu("Export as", vec![
+		MenuItem::submenu(tr!("blocks.notebook.export_as"), vec![
 			row(NotebookChord::ExportPython, Some(Icon::FileCode), ready),
 			row(NotebookChord::ExportMarkdown, Some(Icon::Markdown), ready),
 			row(NotebookChord::ExportHtml, Some(Icon::Globe), ready),
@@ -1286,7 +1294,7 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		row(NotebookChord::Interpreter, Some(Icon::AppPython), true),
 		MenuItem::separator(),
 		MenuItem::submenu(
-			"Sheets",
+			tr!("blocks.notebook.sheets"),
 			Sheet::ALL
 				.iter()
 				.map(|&s| {
@@ -1305,9 +1313,9 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		row(NotebookChord::Shortcuts, Some(Icon::Keyboard), true),
 		MenuItem::separator(),
 		MenuItem::new(if dirty {
-			"Close notebook…"
+			tr!("blocks.notebook.close_notebook")
 		} else {
-			"Close notebook"
+			tr!("blocks.notebook.close_notebook_2")
 		})
 		.lead(Icon::X)
 		.on_click(move |app: &mut Tern| {
@@ -1587,10 +1595,10 @@ pub fn file_menu(_app: &Tern, menu: stencil_window::Menu) -> stencil_window::Men
 	// The menu bar isn't rebuilt as focus moves: the block items say why
 	// when no notebook has focus.
 	menu
-		.item(Action::new(NEW_ITEM, "New Notebook"))
-		.item(Action::new(OPEN_ITEM, "Open Notebook…"))
-		.item(Action::new(SAVE_AS_ITEM, "Save Notebook As…"))
-		.item(Action::new(EXPORT_ITEM, "Export Notebook as Python…"))
+		.item(Action::new(NEW_ITEM, tr!("blocks.notebook.new_notebook")))
+		.item(Action::new(OPEN_ITEM, tr!("blocks.notebook.open_notebook_2")))
+		.item(Action::new(SAVE_AS_ITEM, tr!("blocks.notebook.save_notebook_as")))
+		.item(Action::new(EXPORT_ITEM, tr!("blocks.notebook.export_notebook_as_python")))
 }
 
 /// A File menu item chosen; whether it was one of these.
@@ -1601,8 +1609,8 @@ pub fn menu_action(app: &mut Tern, id: &str) -> bool {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Info,
-				"No notebook has focus",
-				"Click into a notebook block first.",
+				&tr!("blocks.notebook.no_notebook_has_focus"),
+				&tr!("blocks.notebook.click_into_a_notebook_block_first"),
 			);
 		}
 		block
@@ -2065,38 +2073,38 @@ pub fn editor_menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &stencil_code::M
 	let cell = code_of(id).is_some_and(|(_, key)| !properties::owns(key));
 	use stencil_code::keys::Chord as CodeChord;
 	use stencil_ui::EditCommand;
-	let item = |label: &'static str, keys: &'static str, disabled: bool, cmd: EditCommand| {
+	let item = |label: std::borrow::Cow<'static, str>, keys: &str, disabled: bool, cmd: EditCommand| {
 		MenuItem::new(label)
 			.sub(crate::view::menus::glyphs(keys))
 			.disabled(disabled)
 			.on_click(move |app: &mut Tern| stencil_code::command(app, id, 0, cmd))
 	};
-	let code_chord = |label: &'static str, keys: &'static str, c: CodeChord| {
+	let code_chord = |label: std::borrow::Cow<'static, str>, keys: &str, c: CodeChord| {
 		MenuItem::new(label)
 			.sub(crate::view::menus::glyphs(keys))
 			.on_click(move |app: &mut Tern| stencil_code::run_chord(app, id, 0, c))
 	};
 	let mut items = vec![
-		code_chord("Undo", "⌘Z", CodeChord::Undo),
-		code_chord("Redo", "⇧⌘Z", CodeChord::Redo),
+		code_chord(tr!("blocks.notebook.undo"), &tr!("blocks.notebook.z"), CodeChord::Undo),
+		code_chord(tr!("blocks.notebook.redo"), &tr!("blocks.notebook.z_2"), CodeChord::Redo),
 		MenuItem::separator(),
-		item("Cut", "⌘X", !selection || read_only, EditCommand::Cut),
-		item("Copy", "⌘C", !selection, EditCommand::Copy),
-		MenuItem::new("Paste")
+		item(tr!("blocks.notebook.cut"), "⌘X", !selection || read_only, EditCommand::Cut),
+		item(tr!("blocks.notebook.copy"), "⌘C", !selection, EditCommand::Copy),
+		MenuItem::new(tr!("blocks.notebook.paste"))
 			.sub(crate::view::menus::glyphs("⌘V"))
 			.on_click(|app: &mut Tern| app.input.paste = Some(super::Paste::Text)),
-		item("Select All", "⌘A", false, EditCommand::SelectAll),
+		item(tr!("blocks.notebook.select_all"), "⌘A", false, EditCommand::SelectAll),
 		MenuItem::separator(),
 	];
 	if cell {
 		items.extend([
-			MenuItem::new("Find in Notebook…")
+			MenuItem::new(tr!("blocks.notebook.find_in_notebook_2"))
 				.sub(crate::view::menus::glyphs("⌘F"))
 				.on_click(move |app: &mut Tern| {
 					find::open(app, block, false);
 					app.render();
 				}),
-			code_chord("Toggle Comment", "⌘/", CodeChord::Comment),
+			code_chord(tr!("blocks.notebook.toggle_comment"), "⌘/", CodeChord::Comment),
 			MenuItem::separator(),
 			chord_item(block, NotebookChord::Run, Some(Icon::Play), false),
 			chord_item(block, NotebookChord::RunInsertBelow, None, false),

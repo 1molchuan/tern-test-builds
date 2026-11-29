@@ -1,0 +1,18 @@
+[ago.compact]
+now = "ahora"
+minute = "{count}min"
+hour = "{count}h"
+day = "{count}d"
+week = "{count}sem"
+month = "{count}mes"
+year = "{count}a"
+
+[ago.prose]
+now = "ahora mismo"
+yesterday = "ayer"
+minute = "{count, plural, one {hace # minuto} other {hace # minutos}}"
+hour = "{count, plural, one {hace # hora} other {hace # horas}}"
+day = "{count, plural, one {hace # día} other {hace # días}}"
+week = "{count, plural, one {hace # semana} other {hace # semanas}}"
+month = "{count, plural, one {hace # mes} other {hace # meses}}"
+year = "{count, plural, one {hace # año} other {hace # años}}"

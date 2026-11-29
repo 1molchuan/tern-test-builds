@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 parking_lot.workspace = true
 serde_json.workspace = true
+stencil-i18n.workspace = true
 stencil-platform = { workspace = true, features = ["spelling"] }
 stencil-thread.workspace = true
 stencil-ui.workspace = true

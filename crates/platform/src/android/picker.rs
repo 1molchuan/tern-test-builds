@@ -91,19 +91,28 @@ pub(super) fn open(activity: &AndroidApp, id: DialogId, dialog: &OpenDialog) {
 	let multiple = dialog.multiple;
 	match dialog.source {
 		PickSource::Photos => {
+			let name = stencil_i18n::tr!("dialog.android_photo");
 			on_ui_thread(activity, "show the photo picker", move |env, activity| {
-				env.call_method(activity, jni_str!("pickPhotos"), jni_sig!("(JZ)V"), &[
-					JValue::Long(request),
-					JValue::Bool(multiple),
-				])?;
+				let name = env.new_string(name.as_ref())?;
+				env.call_method(
+					activity,
+					jni_str!("pickPhotos"),
+					jni_sig!("(JZLjava/lang/String;)V"),
+					&[JValue::Long(request), JValue::Bool(multiple), JValue::Object(&name)],
+				)?;
 				Ok(())
 			});
 		},
 		PickSource::Camera => {
+			let name = stencil_i18n::tr!("dialog.camera_photo");
 			on_ui_thread(activity, "open the camera app", move |env, activity| {
-				env.call_method(activity, jni_str!("takePhoto"), jni_sig!("(J)V"), &[JValue::Long(
-					request,
-				)])?;
+				let name = env.new_string(name.as_ref())?;
+				env.call_method(
+					activity,
+					jni_str!("takePhoto"),
+					jni_sig!("(JLjava/lang/String;)V"),
+					&[JValue::Long(request), JValue::Object(&name)],
+				)?;
 				Ok(())
 			});
 		},
@@ -113,7 +122,9 @@ pub(super) fn open(activity: &AndroidApp, id: DialogId, dialog: &OpenDialog) {
 				.iter()
 				.flat_map(|filter| filter.extensions.iter().cloned())
 				.collect();
+			let name = stencil_i18n::tr!("dialog.android_document");
 			on_ui_thread(activity, "show the document picker", move |env, activity| {
+				let name = env.new_string(name.as_ref())?;
 				let length = i32::try_from(extensions.len()).unwrap_or(i32::MAX);
 				let types =
 					env.new_object_array(length, jni_str!("java/lang/String"), JObject::null())?;
@@ -124,8 +135,13 @@ pub(super) fn open(activity: &AndroidApp, id: DialogId, dialog: &OpenDialog) {
 				env.call_method(
 					activity,
 					jni_str!("pickDocuments"),
-					jni_sig!("(JZ[Ljava/lang/String;)V"),
-					&[JValue::Long(request), JValue::Bool(multiple), JValue::Object(&types)],
+					jni_sig!("(JZ[Ljava/lang/String;Ljava/lang/String;)V"),
+					&[
+						JValue::Long(request),
+						JValue::Bool(multiple),
+						JValue::Object(&types),
+						JValue::Object(&name),
+					],
 				)?;
 				Ok(())
 			});

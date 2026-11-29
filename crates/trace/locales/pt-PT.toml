@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "os diagnósticos não estão configurados (`stencil_trace::init`)"
+no_log_directory = "nenhum diretório de registos (defina {variable})"
+already_recording = "já está a gravar para {path}"
+finishing = "o último perfil ainda está a ser gravado"
+no_writer = "nenhuma thread de escrita: {detail}"

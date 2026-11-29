@@ -11,6 +11,7 @@
 //! Back ([`crumbs`]) names where it came from: the process's page, or
 //! Processes.
 
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, Ui, ui};
@@ -63,15 +64,15 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> Parts {
 				<span ref=sub class="fl-ph-s"/>
 			</div>
 			<button class="fl-ph-fit tp-press tp-btn" type="button" data-key="fit"
-				on:click={move |app: &mut Tern, _| fit(app, id)}>"Fit 100%"</button>
-			<button class="fl-ph-more tp-press tp-btn" type="button" aria-label="More"
+				on:click={move |app: &mut Tern, _| fit(app, id)}>{tr!("widgets.profiler_phone.fit_100")}</button>
+			<button class="fl-ph-more tp-press tp-btn" type="button" aria-label={tr!("widgets.profiler_phone.more")}
 				on:click={move |app: &mut Tern, ev| more(app, id, ev.current)}><i:more/></button>
 		</div>
 	);
 	ui.insert_before(root, h.root, first);
 	let r = ui!(ui, root =>
 		<div class="fl-ph-foot">
-			<div ref=hint class="fl-ph-hint">"Pinch to zoom · Tap any bar to inspect"</div>
+			<div ref=hint class="fl-ph-hint">{tr!("widgets.profiler_phone.pinch_to_zoom_tap_any_bar_to_inspect")}</div>
 			<div ref=read class="fl-ph-read" role="status" aria-live="polite" hidden>
 				<div ref=sym class="fl-ph-sym"/>
 				<div class="fl-ph-meta">
@@ -81,11 +82,11 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> Parts {
 				<div class="fl-ph-acts">
 					<button class="fl-ph-btn tp-press tp-btn" type="button" data-key="zoom-subtree"
 						on:click={move |app: &mut Tern, _| input::zoom_selected(app, id)}>
-						<i:zoom-in/><span>"Zoom Subtree"</span>
+						<i:zoom-in/><span>{tr!("widgets.profiler_phone.zoom_subtree")}</span>
 					</button>
 					<button class="fl-ph-btn tp-press tp-btn" type="button" data-key="copy-symbol"
 						on:click={move |app: &mut Tern, _| copy(app, id)}>
-						<i:copy/><span>"Copy Symbol"</span>
+						<i:copy/><span>{tr!("widgets.profiler_phone.copy_symbol")}</span>
 					</button>
 				</div>
 			</div>
@@ -106,14 +107,17 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> Parts {
 
 /// The header's title and line for `block`.
 pub fn head(ui: &mut Ui<Tern>, view: &ProfilerView, block: &ProfileBlock) {
-	ui.set_text(view.phone.title, &format!("Profile · {}", block.process));
+	ui.set_text(view.phone.title, &tr!(
+		"widgets.profiler_phone.profile",
+		value = stencil_i18n::Arg::display(&block.process),
+	));
 	let mut sub = Vec::new();
 	if block.pid != 0 {
-		sub.push(format!("pid {}", block.pid));
+		sub.push(tr!("widgets.profiler_phone.pid", value = stencil_i18n::Arg::display(&block.pid)));
 	}
 	if view.show == Show::Ready {
 		let whole = view.whole();
-		sub.push(format!("{whole} samples"));
+		sub.push(tr!("widgets.profiler_phone.samples", whole = stencil_i18n::Arg::display(&whole)));
 	}
 	ui.set_text(view.phone.sub, &sub.join(" · "));
 }
@@ -132,10 +136,10 @@ pub fn read(ui: &mut Ui<Tern>, view: &mut ProfilerView, selected: Option<u32>) {
 				Label::Thread(_) => String::from("thread"),
 				Label::Root => String::new(),
 			};
-			let share = format!(
-				"{} of total · {}",
-				functions::share(node.total, whole),
-				functions::weight(node.total, profile.meta.time_weighted)
+			let share = tr!(
+				"widgets.profiler_phone.of_total",
+				value1 = stencil_i18n::Arg::display(&(functions::share(node.total, whole))),
+				value2 = stencil_i18n::Arg::display(&(functions::weight(node.total, profile.meta.time_weighted))),
 			);
 			(share, from)
 		}),
@@ -190,7 +194,7 @@ fn fit(app: &mut Tern, id: u64) {
 /// Copy Symbol: the picked frame's full name.
 fn copy(app: &mut Tern, id: u64) {
 	if super::copy(app, id) {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, "Copied the symbol", "");
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &tr!("widgets.profiler_phone.copied_the_symbol"), "");
 	}
 }
 
@@ -202,14 +206,14 @@ fn more(app: &mut Tern, id: u64, anchor: NodeId) {
 	let check = |item: MenuItem<Tern>, on: bool| if on { item.lead(Icon::Check) } else { item };
 	let mut items = vec![
 		check(
-			MenuItem::new("Top Down").on_click(move |app: &mut Tern| {
+			MenuItem::new(tr!("widgets.profiler_phone.top_down")).on_click(move |app: &mut Tern| {
 				app.session.set_profile_inverted(id, false);
 				app.render();
 			}),
 			!block.inverted,
 		),
 		check(
-			MenuItem::new("Bottom Up").on_click(move |app: &mut Tern| {
+			MenuItem::new(tr!("widgets.profiler_phone.bottom_up")).on_click(move |app: &mut Tern| {
 				app.session.set_profile_inverted(id, true);
 				app.render();
 			}),
@@ -217,14 +221,14 @@ fn more(app: &mut Tern, id: u64, anchor: NodeId) {
 		),
 		MenuItem::separator(),
 		check(
-			MenuItem::new("Show Idle").on_click(move |app: &mut Tern| input::toggle_idle(app, id)),
+			MenuItem::new(tr!("widgets.profiler_phone.show_idle")).on_click(move |app: &mut Tern| input::toggle_idle(app, id)),
 			block.show_idle,
 		),
 	];
 	if block.pid != 0 {
 		items.push(MenuItem::separator());
 		items.push(
-			MenuItem::new("Profile Again")
+			MenuItem::new(tr!("widgets.profiler_phone.profile_again"))
 				.lead(Icon::Repeat)
 				.on_click(move |app: &mut Tern| super::again(app, id)),
 		);

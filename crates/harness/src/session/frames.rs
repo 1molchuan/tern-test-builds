@@ -69,7 +69,7 @@ impl<A: Harness> Session<A> {
 				},
 			};
 			if start.elapsed() > A::TIMEOUT {
-				return Err(format!("timed out after {}s", A::TIMEOUT.as_secs()));
+				return Err(stencil_i18n::tr!("control.timeout", seconds = A::TIMEOUT.as_secs()));
 			}
 			last = Instant::now();
 			self.advance(step);
@@ -377,7 +377,11 @@ impl<A: Harness> Session<A> {
 				moving.why.push("a painter");
 			}
 			for (node, end) in doc.finishing_motion() {
-				let name = || format!("{} ({:.0} ms left)", dump::paths(doc, node).0, end - now);
+				let name = || stencil_i18n::tr!(
+					"session.running_motion",
+					node = dump::paths(doc, node).0,
+					milliseconds = format!("{:.0}", end - now),
+				);
 				if end <= settle.deadlines[i] {
 					settle.ends[i] = settle.ends[i].max(end);
 					moving.motion.push(name());
@@ -446,7 +450,7 @@ impl<A: Harness> Session<A> {
 		}
 		let shown = |hosted: &Hosted<A>| !hosted.parked && hosted.slot.name == rec.doc;
 		let Some(i) = self.docs.iter().position(shown) else {
-			rec.fail(format!("the document `{}` closed", rec.doc));
+			rec.fail(stencil_i18n::tr!("record.document_closed", document = rec.doc));
 			return;
 		};
 		let now = self.clock.now;
@@ -462,7 +466,7 @@ impl<A: Harness> Session<A> {
 		match cmd {
 			Record::Start { name, fps, speed } => {
 				if let Some(rec) = &self.profile.recording {
-					return Err(format!("record: already recording {} (`record stop` first)", rec.name));
+					return Err(stencil_i18n::tr!("record.already_recording", name = &rec.name));
 				}
 				self.frame();
 				let name = format!("{name}{}", self.scene.suffix);
@@ -471,7 +475,7 @@ impl<A: Harness> Session<A> {
 				let (pane, slot, gpu) = self.parts(self.target);
 				let first = capture(pane, gpu, &mut slot.renderer, slot.transparent, now, Caret::Shown);
 				let rec = Recording::start(name, doc, path, *fps, *speed, first, now)?;
-				outln!("  record {}", rec.name);
+				outln!("{}", stencil_i18n::tr!("record.started", name = &rec.name));
 				let reply = json!({ "video": rec.path() });
 				self.profile.recording = Some(rec);
 				Ok(Some(reply))
@@ -481,13 +485,13 @@ impl<A: Harness> Session<A> {
 					.profile
 					.recording
 					.as_mut()
-					.ok_or("record: not recording")?;
+					.ok_or_else(|| stencil_i18n::tr!("record.not_recording").into_owned())?;
 				rec.set_speed(*speed);
 				Ok(None)
 			},
 			Record::Stop => self
 				.stop_recording()
-				.unwrap_or_else(|| Err("record: not recording".to_owned()))
+				.unwrap_or_else(|| Err(stencil_i18n::tr!("record.not_recording").into_owned()))
 				.map(Some),
 		}
 	}
@@ -496,12 +500,20 @@ impl<A: Harness> Session<A> {
 	/// replies, `None` when nothing records.
 	pub fn stop_recording(&mut self) -> Option<Result<Value, String>> {
 		let rec = self.profile.recording.take()?;
-		let name = rec.name.clone();
+		let name = &rec.name.clone();
 		let done = rec.finish();
 		if let Ok(video) = &done {
 			let seconds = video["seconds"].as_f64().unwrap_or_default();
-			let (frames, encoded) = (&video["frames"], &video["encoded"]);
-			outln!("  video {name}  ({frames} frames, {encoded} encoded, {seconds:.2}s)");
+			outln!(
+				"{}",
+				stencil_i18n::tr!(
+					"record.finished",
+					name = name,
+					frames = video["frames"].to_string(),
+					encoded = video["encoded"].to_string(),
+					seconds = format!("{seconds:.2}"),
+				),
+			);
 		}
 		Some(done)
 	}

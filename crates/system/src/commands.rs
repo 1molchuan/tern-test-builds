@@ -60,56 +60,57 @@ use stencil_window::grammar::{Args, CommandSet, Form, Token};
 
 /// The extension's command words.
 pub const COMMANDS: CommandSet = CommandSet::new("system", &[
-	Form::text(
-		"system",
-		"",
-		"dialogs, haptic capability and requests, notifications, shell calls, shares, Dock and \
-		 window state, associations, input monitor, permissions, sounds (answered by dialog, \
-		 haptic-reply, notification-click, push-token, live-activity-token, live-activity-answer, \
-		 global-shortcut, global-input, permission, share-finish, …)",
-	),
-	Form::text(
+	Form::localized("system", "", "command.system", crate::i18n::t),
+	Form::localized(
 		"dialog",
 		"[ID] open PATH... | save PATH | cancel | button N [checked|unchecked]",
-		"answer a dialog: newest showing native dialog in a window, oldest pending dialog headless, \
-		 or ID; macOS sheets and Windows COM pickers/task dialogs support live answers; other \
-		 native backends report unsupported",
+		"command.dialog",
+		crate::i18n::t,
 	),
-	Form::text(
+	Form::localized(
 		"haptic-reply",
 		"[ID] submitted|unsupported | [ID] failed \"MESSAGE\"",
-		"answer the oldest pending haptic request (headless)",
+		"command.haptic_reply",
+		crate::i18n::t,
 	),
-	Form::text("notification-click", "ID [ACTION]", "click a posted notification"),
-	Form::text("global-shortcut", "ACCEL", "press a registered global shortcut"),
-	Form::text("global-input", "key | scroll DX DY", "type or scroll anywhere on the system"),
-	Form::text(
+	Form::localized(
+		"notification-click",
+		"ID [ACTION]",
+		"command.notification_click",
+		crate::i18n::t,
+	),
+	Form::localized("global-shortcut", "ACCEL", "command.global_shortcut", crate::i18n::t),
+	Form::localized("global-input", "key | scroll DX DY", "command.global_input", crate::i18n::t),
+	Form::localized(
 		"permission",
 		"accessibility|input-monitoring on|off",
-		"grant or revoke a privacy permission (headless)",
+		"command.permission",
+		crate::i18n::t,
 	),
-	Form::text("open-files", "PATH...", "the system asks the app to open files"),
-	Form::text("open-url", "URL", "the system asks the app to open a URL"),
-	Form::text("second-instance", "[ARG...]", "a second launch hands over its arguments"),
-	Form::text("power", "suspend|resume|display-wake|lock|unlock", "a power or session change"),
-	Form::text(
-		"app-phase",
-		"active|inactive|background",
-		"a phone app becomes active, is interrupted or leaves the screen",
+	Form::localized("open-files", "PATH...", "command.open_files", crate::i18n::t),
+	Form::localized("open-url", "URL", "command.open_url", crate::i18n::t),
+	Form::localized("second-instance", "[ARG...]", "command.second_instance", crate::i18n::t),
+	Form::localized(
+		"power",
+		"suspend|resume|display-wake|lock|unlock",
+		"command.power",
+		crate::i18n::t,
 	),
-	Form::text(
-		"push-token",
-		"TOKEN | fail \"REASON\"",
-		"the push service answers a registration with a device token, or refuses",
-	),
-	Form::text(
+	Form::localized("app-phase", "active|inactive|background", "command.app_phase", crate::i18n::t),
+	Form::localized("push-token", "TOKEN | fail \"REASON\"", "command.push_token", crate::i18n::t),
+	Form::localized(
 		"live-activity-token",
 		"[ID] TOKEN|none",
-		"the system gives a live surface's push token (no ID: the one that starts one), or takes it \
-		 away",
+		"command.live_activity_token",
+		crate::i18n::t,
 	),
-	Form::text("live-activity-answer", "ID ASK ANSWER", "press a button on a live surface"),
-	Form::text("share-finish", "[SERVICE|cancel]", "the share UI closes (headless)"),
+	Form::localized(
+		"live-activity-answer",
+		"ID ASK ANSWER",
+		"command.live_activity_answer",
+		crate::i18n::t,
+	),
+	Form::localized("share-finish", "[SERVICE|cancel]", "command.share_finish", crate::i18n::t),
 ]);
 
 /// How the `dialog` command answers a dialog.
@@ -242,10 +243,10 @@ impl Word {
 	/// # Errors
 	/// The line does not read.
 	pub fn parse(words: &[Token]) -> Result<Self, String> {
-		let a = Args::new(words).ok_or_else(|| String::from("an empty line"))?;
+		let a = Args::new(words).ok_or_else(|| stencil_i18n::tr!("command.empty_line").into_owned())?;
 		Ok(match a.head {
 			"system" if a.is_empty() => Self::Inspect,
-			"system" => return Err(format!("system: expected 0 argument(s), got {}", a.len())),
+			"system" => return Err(stencil_i18n::tr!("error.system_arity", count = a.len())),
 			"dialog" => parse_dialog(&a)?,
 			"haptic-reply" => parse_haptic_reply(&a)?,
 			"notification-click" => match a.args {
@@ -255,17 +256,18 @@ impl Word {
 					action: Some(action.text.clone()),
 				},
 				_ => {
-					return Err(format!(
-						"notification-click: expected ID [ACTION], got {} argument(s)",
-						a.len()
-					));
+					return Err(stencil_i18n::tr!("error.notification_arity", count = a.len()));
 				},
 			},
 			"global-shortcut" => {
 				let text = a.text()?;
 				let accelerator = text
-					.parse()
-					.map_err(|e| format!("global-shortcut: {e} in {text:?}"))?;
+					.parse::<Accelerator>()
+					.map_err(|e| stencil_i18n::tr!(
+						"error.shortcut_syntax",
+						error = e.to_string(),
+						text = format!("{text:?}"),
+					))?;
 				Self::GlobalShortcut(accelerator)
 			},
 			"global-input" => Self::GlobalInput(match a.args {
@@ -273,27 +275,27 @@ impl Word {
 				[kind, ..] if kind.text == "scroll" && a.len() == 3 => {
 					GlobalInput::Scroll { dx: a.num(1, "dx")?, dy: a.num(2, "dy")? }
 				},
-				_ => return Err("global-input: expected key | scroll DX DY".to_owned()),
+				_ => return Err(stencil_i18n::tr!("error.input_usage").into_owned()),
 			}),
 			"permission" => match a.args {
 				[name, state] => Self::Permission {
 					permission: Permission::from_name(&name.text).ok_or_else(|| {
-						format!(
-							"permission: expected accessibility|input-monitoring, got {:?}",
-							name.text
-						)
+						stencil_i18n::tr!("error.permission_kind", name = format!("{:?}", name.text))
 					})?,
 					granted:    match state.text.as_str() {
 						"on" => true,
 						"off" => false,
-						other => return Err(format!("permission: expected on|off, got {other:?}")),
+						other => return Err(stencil_i18n::tr!(
+							"error.permission_value",
+							other = format!("{other:?}"),
+						)),
 					},
 				},
-				_ => return Err("permission: expected NAME on|off".to_owned()),
+				_ => return Err(stencil_i18n::tr!("error.permission_usage").into_owned()),
 			},
 			"open-files" => {
 				if a.is_empty() {
-					return Err("open-files: expected PATH...".to_owned());
+					return Err(stencil_i18n::tr!("error.open_files_usage").into_owned());
 				}
 				Self::OpenFiles(a.args.iter().map(|t| PathBuf::from(&t.text)).collect())
 			},
@@ -307,9 +309,7 @@ impl Word {
 						.find(|(name, _)| *name == word)
 						.map(|(_, event)| *event)
 						.ok_or_else(|| {
-							format!(
-								"power: expected suspend|resume|display-wake|lock|unlock, got {word:?}"
-							)
+							stencil_i18n::tr!("error.power_event", word = format!("{word:?}"))
 						})?,
 				)
 			},
@@ -321,7 +321,7 @@ impl Word {
 						.find(|(name, _)| *name == word)
 						.map(|(_, phase)| *phase)
 						.ok_or_else(|| {
-							format!("app-phase: expected active|inactive|background, got {word:?}")
+							stencil_i18n::tr!("error.app_phase", word = format!("{word:?}"))
 						})?,
 				)
 			},
@@ -332,10 +332,7 @@ impl Word {
 					token:   token.text.clone(),
 				})),
 				_ => {
-					return Err(format!(
-						"push-token: expected TOKEN | fail \"REASON\", got {} argument(s)",
-						a.len()
-					));
+					return Err(stencil_i18n::tr!("error.push_token_arity", count = a.len()));
 				},
 			},
 			"live-activity-token" => {
@@ -346,10 +343,7 @@ impl Word {
 						Self::LiveActivityToken { id: Some(id.text.clone()), token: token(word) }
 					},
 					_ => {
-						return Err(format!(
-							"live-activity-token: expected [ID] TOKEN|none, got {} argument(s)",
-							a.len()
-						));
+						return Err(stencil_i18n::tr!("error.activity_token_arity", count = a.len()));
 					},
 				}
 			},
@@ -360,10 +354,7 @@ impl Word {
 					answer: answer.text.clone(),
 				},
 				_ => {
-					return Err(format!(
-						"live-activity-answer: expected ID ASK ANSWER, got {} argument(s)",
-						a.len()
-					));
+					return Err(stencil_i18n::tr!("error.activity_answer_arity", count = a.len()));
 				},
 			},
 			"share-finish" => match a.args {
@@ -371,21 +362,16 @@ impl Word {
 				[token] if token.text == "cancel" => Self::ShareFinish(None),
 				[service] => Self::ShareFinish(Some(service.text.clone())),
 				_ => {
-					return Err(format!(
-						"share-finish: expected [SERVICE|cancel], got {} argument(s)",
-						a.len()
-					));
+					return Err(stencil_i18n::tr!("error.share_finish_arity", count = a.len()));
 				},
 			},
-			head => return Err(format!("{head}: not a system command")),
+			head => return Err(stencil_i18n::tr!("error.unknown", head = head)),
 		})
 	}
 }
 
 /// Parses a haptic response using the same optional leading id as dialogs.
 fn parse_haptic_reply(a: &Args<'_>) -> Result<Word, String> {
-	const USAGE: &str =
-		"haptic-reply: expected [ID] submitted|unsupported or [ID] failed \"MESSAGE\"";
 	let mut args = a.args;
 	let id = args
 		.first()
@@ -397,7 +383,7 @@ fn parse_haptic_reply(a: &Args<'_>) -> Result<Word, String> {
 		[status] if status.text == "submitted" => Ok(HapticOutcome::Submitted),
 		[status] if status.text == "unsupported" => Err(HostError::Unsupported),
 		[status, message] if status.text == "failed" => Err(HostError::Failed(message.text.clone())),
-		_ => return Err(USAGE.to_owned()),
+		_ => return Err(stencil_i18n::tr!("error.haptic_reply_usage").into_owned()),
 	};
 	Ok(Word::HapticReply { id, result })
 }
@@ -405,46 +391,47 @@ fn parse_haptic_reply(a: &Args<'_>) -> Result<Word, String> {
 /// Parses `dialog [ID] open PATH... | save PATH | cancel | button N
 /// [checked|unchecked]`.
 fn parse_dialog(a: &Args<'_>) -> Result<Word, String> {
-	const USAGE: &str =
-		"dialog: expected [ID] open PATH... | save PATH | cancel | button N [checked|unchecked]";
 	let (id, rest) = if a.is_num(0) {
 		let n = &a.args[0].text;
 		let id = n
 			.parse()
-			.map_err(|_| format!("dialog: bad dialog id {n:?}"))?;
+			.map_err(|_| stencil_i18n::tr!("error.dialog_id", id = format!("{n:?}")))?;
 		(Some(id), &a.args[1..])
 	} else {
 		(None, a.args)
 	};
 	let Some((verb, rest)) = rest.split_first() else {
-		return Err(USAGE.to_owned());
+		return Err(stencil_i18n::tr!("error.dialog_usage").into_owned());
 	};
 	let answer = match (verb.text.as_str(), rest) {
 		("open", []) => {
-			return Err("dialog open: expected PATH... (`dialog cancel` picks none)".to_owned());
+			return Err(stencil_i18n::tr!("error.dialog_open_usage").into_owned());
 		},
 		("open", paths) => DialogAnswer::Open(paths.iter().map(|t| PathBuf::from(&t.text)).collect()),
 		("save", [path]) => DialogAnswer::Save(PathBuf::from(&path.text)),
-		("save", _) => return Err("dialog save: expected one PATH".to_owned()),
+		("save", _) => return Err(stencil_i18n::tr!("error.dialog_save_usage").into_owned()),
 		("cancel", []) => DialogAnswer::Cancel,
-		("cancel", _) => return Err("dialog cancel: takes no arguments".to_owned()),
+		("cancel", _) => return Err(stencil_i18n::tr!("error.dialog_cancel_usage").into_owned()),
 		("button", [n, state @ ..]) => {
 			let index = n
 				.text
 				.parse()
 				.ok()
 				.filter(|_| !n.quoted)
-				.ok_or_else(|| format!("dialog button: bad button index {:?}", n.text))?;
+				.ok_or_else(|| stencil_i18n::tr!(
+					"error.dialog_button_index",
+					index = format!("{:?}", n.text),
+				))?;
 			let checked = match state {
 				[] => None,
 				[s] if s.text == "checked" => Some(true),
 				[s] if s.text == "unchecked" => Some(false),
-				_ => return Err("dialog button: expected N [checked|unchecked]".to_owned()),
+				_ => return Err(stencil_i18n::tr!("error.dialog_button_usage").into_owned()),
 			};
 			DialogAnswer::Button { index, checked }
 		},
-		("button", []) => return Err("dialog button: expected N [checked|unchecked]".to_owned()),
-		_ => return Err(USAGE.to_owned()),
+		("button", []) => return Err(stencil_i18n::tr!("error.dialog_button_usage").into_owned()),
+		_ => return Err(stencil_i18n::tr!("error.dialog_usage").into_owned()),
 	};
 	Ok(Word::Dialog { id, answer })
 }

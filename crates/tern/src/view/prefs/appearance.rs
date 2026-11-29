@@ -30,10 +30,11 @@
 //! the phone shell doesn't have (layout, material, tabs, title bar, the
 //! widget bar, the mouse pointer) are left out there.
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use serde_json::{Value, json};
 use stencil_color::Rgba;
+use stencil_i18n::tr;
 use stencil_kit::{
 	Menu, MenuItem,
 	caret::{CaretShape, Pulse, Trail},
@@ -88,23 +89,10 @@ fn columns(app: &mut Tern, tiles: &[NodeId]) -> usize {
 
 /// The font sizes beside the Font and UI font fields: whole px, the number
 /// alone.
-const SIZES: Steps =
-	Steps { min: FONT_RANGE.0 as i64, max: FONT_RANGE.1 as i64, step: 1, unit: "", zero: None };
-
-/// The Padding row's px, each axis.
-const PADDING: Steps = Steps { min: 0, max: MAX_PADDING as i64, step: 2, unit: "px", zero: None };
-
-/// The Cell width row's hint while its value reads.
-const CELL_WIDTH_HINT: &str = "Added to each terminal and code column: whole px (1, -1) or a \
-                               percentage (-7%). Letters keep \
-                               their size.";
+const SIZES: Steps = Steps::new(FONT_RANGE.0 as i64, FONT_RANGE.1 as i64, 1);
 
 /// The strengths Thicken text steps through.
-const THICKEN: Steps = Steps { min: 0, max: u8::MAX as i64, step: 15, unit: "", zero: None };
-
-/// The Line height row's hint while its value reads.
-const LINE_HEIGHT_HINT: &str = "Added to each terminal and code row: whole px (2, -1) or a \
-                                percentage (20%).";
+const THICKEN: Steps = Steps::new(0, u8::MAX as i64, 15);
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
@@ -115,44 +103,36 @@ pub fn build(app: &mut Tern) {
 		// Light, dark or the system's sits with the themes; the fonts and the
 		// text's rendering follow under Text (as on the phone), so no heading
 		// repeats the page's.
-		let sec = section(app, "Theme");
+		let sec = section(app, &stencil_i18n::tr!("prefs.appearance.theme"));
 		appearance(app, sec);
 		gallery(app, sec);
 		follow(app, sec);
-		section(app, "Text")
+		section(app, &stencil_i18n::tr!("prefs.appearance.text"))
 	};
 	font(app, sec);
 	stepper(
 		app,
 		sec,
-		"Font weight",
-		"The terminal grid's text weight; bold draws 300 heavier, at least 700.",
+		&stencil_i18n::tr!("prefs.appearance.font_weight"),
+		&stencil_i18n::tr!("prefs.appearance.the_terminal_grid_s_text_weight_bold"),
 		|s| i64::from(s.font_weight),
 		|s, v| s.font_weight = u16::try_from(v).unwrap_or(DEFAULT_WEIGHT),
-		Steps {
-			min:  i64::from(WEIGHT_RANGE.0),
-			max:  i64::from(WEIGHT_RANGE.1),
-			step: 100,
-			unit: "",
-			zero: None,
-		},
+		Steps::new(i64::from(WEIGHT_RANGE.0), i64::from(WEIGHT_RANGE.1), 100),
 	);
 	text(
 		app,
 		sec,
-		"Code font",
-		"Monospace text outside the grid: editors and code in blocks. Empty: editors follow Font, \
-		 the rest use the built-in Ioskeley Mono Term.",
-		"Ioskeley Mono Term",
+		&stencil_i18n::tr!("prefs.appearance.code_font"),
+		&stencil_i18n::tr!("prefs.appearance.monospace_text_outside_the_grid_editors_and"),
+		&stencil_i18n::tr!("prefs.appearance.ioskeley_mono_term"),
 		|s| s.code_font.clone(),
 		|s, v| s.code_font = v,
 	);
 	let ctl = text(
 		app,
 		sec,
-		"UI font",
-		"The interface's family, or several, most wanted first; empty uses the built-in Geist. \
-		 Beside it, the size of the rest of the window: tabs, menus, blocks and settings.",
+		&stencil_i18n::tr!("prefs.appearance.ui_font"),
+		&stencil_i18n::tr!("prefs.appearance.the_interface_s_family_or_several_in"),
 		"Geist",
 		|s| s.ui_font.clone(),
 		|s, v| s.ui_font = v,
@@ -160,7 +140,7 @@ pub fn build(app: &mut Tern) {
 	stepper_input(
 		app,
 		ctl,
-		"UI font size",
+		&stencil_i18n::tr!("prefs.appearance.ui_font_size"),
 		|s| i64::from(s.ui_size()),
 		|s, v| s.ui_font_size = Some(size(v)),
 		SIZES,
@@ -171,9 +151,8 @@ pub fn build(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Snap text to pixels",
-		"Draws every letter on whole pixels, as most terminals do: sharper, crisper text, with \
-		 spacing up to half a pixel uneven. Off places letters at quarter pixels.",
+		&stencil_i18n::tr!("prefs.appearance.snap_text_to_pixels"),
+		&stencil_i18n::tr!("prefs.appearance.draws_every_letter_on_whole_pixels_as"),
 		|s| s.snap_text,
 		|s, v| s.snap_text = v,
 	);
@@ -184,35 +163,35 @@ pub fn build(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Bell ripple",
-		"A bell also sends a ripple through the terminal from its cursor. Off, the pane's edge \
-		 flashes.",
+		&stencil_i18n::tr!("prefs.appearance.bell_ripple"),
+		&stencil_i18n::tr!("prefs.appearance.a_bell_also_sends_a_ripple_through"),
 		|s| s.bell_ripple,
 		|s, v| s.bell_ripple = v,
 	);
 	switch(
 		app,
 		sec,
-		"CRT power-off",
-		"Closing the window's session switches it off like an old tube. Off, it fades.",
+		&stencil_i18n::tr!("prefs.appearance.crt_power_off"),
+		&stencil_i18n::tr!("prefs.appearance.closing_the_window_s_session_switches_it"),
 		|s| s.crt_power_off,
 		|s, v| s.crt_power_off = v,
 	);
 
 	cursor(app, phone);
 
-	let sec = section(app, "Interface style");
+	let sec = section(app, &stencil_i18n::tr!("prefs.appearance.interface_style"));
 	// The phone shell has no layout, window material, tab bar or title bar
 	// of its own to style.
 	if !phone {
 		window_style(app, sec);
 	}
-	let densities: Vec<(Density, &str)> = Density::ALL.iter().map(|&d| (d, d.label())).collect();
+	let labels = std::array::from_fn::<_, { Density::ALL.len() }, _>(|i| Density::ALL[i].localized_label());
+	let densities = std::array::from_fn::<_, { Density::ALL.len() }, _>(|i| (Density::ALL[i], labels[i].as_ref()));
 	segmented(
 		app,
 		sec,
-		"Density",
-		"Blocks flush against each other, or each a card.",
+		&stencil_i18n::tr!("prefs.appearance.density"),
+		&stencil_i18n::tr!("prefs.appearance.blocks_flush_against_each_other_or_each"),
 		&densities,
 		|s| s.density,
 		|s, v| s.density = v,
@@ -223,11 +202,9 @@ pub fn build(app: &mut Tern) {
 	text(
 		app,
 		sec,
-		"Program icons",
-		"Icons in place of programs' own on tabs, pane rows and parked cards: program=icon pairs \
-		 (codex=provider-openai, nvim=sparkle) by the program (codex, vim, shell) or its command \
-		 (nvim, npm). A plugin's icon for the same program wins. program_icons in settings.json.",
-		"codex=provider-openai",
+		&stencil_i18n::tr!("prefs.appearance.program_icons"),
+		&stencil_i18n::tr!("prefs.appearance.icons_in_place_of_programs_own_on"),
+		&stencil_i18n::tr!("prefs.appearance.codex_provider_openai"),
 		|s| icons_typed(&s.program_icons),
 		|s, v| s.program_icons = icons_read(&v),
 	);
@@ -235,15 +212,14 @@ pub fn build(app: &mut Tern) {
 	// What a pane says about itself, the same in every layout: its
 	// directory and branch have one home — the widget bar while it holds the
 	// Directory widget, else the pane headers.
-	let sec = section(app, "Panes");
-	let heads: Vec<(PaneHeaders, &str)> = PaneHeaders::ALL.iter().map(|&h| (h, h.label())).collect();
+	let sec = section(app, &stencil_i18n::tr!("prefs.appearance.panes"));
+	let labels = std::array::from_fn::<_, { PaneHeaders::ALL.len() }, _>(|i| PaneHeaders::ALL[i].localized_label());
+	let heads = std::array::from_fn::<_, { PaneHeaders::ALL.len() }, _>(|i| (PaneHeaders::ALL[i], labels[i].as_ref()));
 	segmented(
 		app,
 		sec,
-		"Pane headers",
-		"The pane's title with its split, float, zoom and close buttons; never, once a tab is \
-		 split, or on every pane. Unless the widget bar holds the Directory widget, the header also \
-		 names the directory and branch.",
+		&stencil_i18n::tr!("prefs.appearance.pane_headers"),
+		&stencil_i18n::tr!("prefs.appearance.the_pane_s_title_with_its_split"),
 		&heads,
 		|s| s.pane_headers,
 		|s, v| s.pane_headers = v,
@@ -251,36 +227,35 @@ pub fn build(app: &mut Tern) {
 	stepper(
 		app,
 		sec,
-		"Dim unfocused panes",
-		"How far panes and blocks without focus recede under a wash while a tab is split, so the \
-		 focused one stands out. Off, every pane keeps its full contrast.",
+		&stencil_i18n::tr!("prefs.appearance.dim_unfocused_panes"),
+		&stencil_i18n::tr!("prefs.appearance.how_far_panes_and_blocks_without_focus"),
 		|s| i64::from(s.unfocused_dim),
 		|s, v| s.unfocused_dim = u8::try_from(v).unwrap_or(MAX_DIM),
-		Steps { min: 0, max: i64::from(MAX_DIM), step: 5, unit: "%", zero: Some("Off") },
+		Steps::new(0, i64::from(MAX_DIM), 5)
+			.unit(stencil_i18n::tr!("prefs.units.percent"))
+			.zero(stencil_i18n::tr!("prefs.zero.off")),
 	);
 	if crate::view::widgets::has_bar(app) {
 		let ctl = actions(
 			app,
 			sec,
-			"Widgets",
-			"Widgets along the window's foot: the focused pane's directory and branch, its last \
-			 command, this computer's meters, AI usage from omp, and plugins' widgets.",
+			&stencil_i18n::tr!("prefs.appearance.widgets"),
+			&stencil_i18n::tr!("prefs.appearance.widgets_along_the_window_s_foot_the"),
 		);
 		let ui = &mut app.ui;
 		ui!(ui, ctl =>
 			<button class="btn sm" on:click={|app: &mut Tern, _| {
 				super::close(app);
 				crate::view::widgets::edit(app);
-			}}><i:sliders/>"Edit widgets…"</button>
+			}}><i:sliders/>{stencil_i18n::tr!("prefs.appearance.edit_widgets")}</button>
 		);
 		let looks: Vec<(widgets::Look, &str)> =
 			widgets::Look::ALL.iter().map(|&l| (l, l.label())).collect();
 		segmented(
 			app,
 			sec,
-			"Widget bar style",
-			"How the bar sets its widgets apart: an even space, soft pills, hairline outlines, or \
-			 hairlines between them.",
+			&stencil_i18n::tr!("prefs.appearance.widget_bar_style"),
+			&stencil_i18n::tr!("prefs.appearance.how_the_bar_sets_its_widgets_apart"),
 			&looks,
 			|s| s.widget_look,
 			|s, v| s.widget_look = v,
@@ -289,9 +264,8 @@ pub fn build(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"tmux status line",
-		"Draw the status line of tmux running in a pane as Tern's own: the session and its windows \
-		 in the pane headers' look, a click switching windows.",
+		&stencil_i18n::tr!("prefs.appearance.tmux_status_line"),
+		&stencil_i18n::tr!("prefs.appearance.draw_the_status_line_of_tmux_running"),
 		|s| s.tmux_status,
 		|s, v| s.tmux_status = v,
 	);
@@ -305,9 +279,9 @@ fn appearance(app: &mut Tern, sec: NodeId) -> NodeId {
 	segmented(
 		app,
 		sec,
-		"Appearance",
-		"Light, dark, or following the system.",
-		&[(ThemePref::System, "System"), (ThemePref::Light, "Light"), (ThemePref::Dark, "Dark")],
+		&stencil_i18n::tr!("prefs.appearance.appearance"),
+		&stencil_i18n::tr!("prefs.appearance.light_dark_or_following_the_system"),
+		&[(ThemePref::System, &ThemePref::System.localized_label()), (ThemePref::Light, &ThemePref::Light.localized_label()), (ThemePref::Dark, &ThemePref::Dark.localized_label())],
 		|s| s.theme,
 		|s, v| s.theme = v,
 	)
@@ -316,11 +290,12 @@ fn appearance(app: &mut Tern, sec: NodeId) -> NodeId {
 /// The window's own style (not on the phone): the layout, the material,
 /// its opacity and blur.
 fn window_style(app: &mut Tern, sec: NodeId) {
-	let layouts: Vec<(Layout, &str)> = Layout::ALL.iter().map(|&l| (l, l.label())).collect();
+	let labels = std::array::from_fn::<_, { Layout::ALL.len() }, _>(|i| Layout::ALL[i].localized_label());
+	let layouts = std::array::from_fn::<_, { Layout::ALL.len() }, _>(|i| (Layout::ALL[i], labels[i].as_ref()));
 	let ctl = segmented(
 		app,
 		sec,
-		"Layout",
+		&stencil_i18n::tr!("prefs.appearance.layout"),
 		&format!(
 			"How much chrome frames the terminals ({} cycles them).",
 			keymap::command_label(Command::NextLayout, "ctrl+cmd+l")
@@ -333,19 +308,18 @@ fn window_style(app: &mut Tern, sec: NodeId) {
 	switch(
 		app,
 		sec,
-		"Slide between tabs",
-		"In Tiles, tabs sit side by side on an endless strip: a three-finger swipe slides the next \
-		 one in from the side it lies on, past the last tab back to the first. Clicks and keys \
-		 always switch at once. Off, swipes swap at once too.",
+		&stencil_i18n::tr!("prefs.appearance.slide_between_tabs"),
+		&stencil_i18n::tr!("prefs.appearance.in_tiles_tabs_sit_side_by_side"),
 		|s| s.tab_slide,
 		|s, v| s.tab_slide = v,
 	);
-	let materials: Vec<(Material, &str)> = Material::ALL.iter().map(|&m| (m, m.label())).collect();
+	let labels = std::array::from_fn::<_, { Material::ALL.len() }, _>(|i| Material::ALL[i].localized_label());
+	let materials = std::array::from_fn::<_, { Material::ALL.len() }, _>(|i| (Material::ALL[i], labels[i].as_ref()));
 	segmented(
 		app,
 		sec,
-		"Material",
-		"What the window's surfaces are made of.",
+		&stencil_i18n::tr!("prefs.appearance.material"),
+		&stencil_i18n::tr!("prefs.appearance.what_the_window_s_surfaces_are_made"),
 		&materials,
 		|s| s.material,
 		|s, v| {
@@ -355,18 +329,18 @@ fn window_style(app: &mut Tern, sec: NodeId) {
 	stepper(
 		app,
 		sec,
-		"Opacity",
-		"How much the terminal's background hides the desktop behind glass.",
+		&stencil_i18n::tr!("prefs.appearance.opacity"),
+		&stencil_i18n::tr!("prefs.appearance.how_much_the_terminal_s_background_hides"),
 		|s| i64::from(s.opacity),
 		|s, v| s.opacity = u8::try_from(v).unwrap_or(100),
-		Steps { min: 0, max: 100, step: 5, unit: "%", zero: None },
+		Steps::new(0, 100, 5).unit(stencil_i18n::tr!("prefs.units.percent")),
 	);
 	if FIXED_BLUR {
 		switch(
 			app,
 			sec,
-			"Blur",
-			"Whether Clear blurs the desktop behind the window.",
+			&stencil_i18n::tr!("prefs.appearance.blur"),
+			&stencil_i18n::tr!("prefs.appearance.whether_clear_blurs_the_desktop_behind_the"),
 			|s| s.blur > 0,
 			|s, v| s.blur = if v { DEFAULT_BLUR } else { 0 },
 		);
@@ -374,11 +348,13 @@ fn window_style(app: &mut Tern, sec: NodeId) {
 		stepper(
 			app,
 			sec,
-			"Blur",
-			"How far Clear blurs the desktop behind the window.",
+			&stencil_i18n::tr!("prefs.appearance.blur"),
+			&stencil_i18n::tr!("prefs.appearance.how_far_clear_blurs_the_desktop_behind"),
 			|s| i64::from(s.blur),
 			|s, v| s.blur = u8::try_from(v).unwrap_or(MAX_BLUR),
-			Steps { min: 0, max: i64::from(MAX_BLUR), step: 4, unit: "pt", zero: Some("Off") },
+			Steps::new(0, i64::from(MAX_BLUR), 4)
+				.unit(stencil_i18n::tr!("prefs.units.pt"))
+				.zero(stencil_i18n::tr!("prefs.zero.off")),
 		);
 	}
 }
@@ -389,19 +365,19 @@ fn window_tabs(app: &mut Tern, sec: NodeId) {
 	segmented(
 		app,
 		sec,
-		"Tabs",
+		&stencil_i18n::tr!("prefs.appearance.tabs"),
 		&format!(
 			"Along the top, or down the side with every session's tabs ({}).",
 			keymap::command_label(Command::ToggleTabOrientation, "cmd+shift+s")
 		),
-		&[(TabOrientation::Horizontal, "Top"), (TabOrientation::Vertical, "Side")],
+		&[(TabOrientation::Horizontal, &stencil_i18n::tr!("prefs.appearance.top")), (TabOrientation::Vertical, &stencil_i18n::tr!("prefs.appearance.side"))],
 		|s| s.tabs,
 		|s, v| s.tabs = v,
 	);
 	switch(
 		app,
 		sec,
-		"Hide side tabs",
+		&stencil_i18n::tr!("prefs.appearance.hide_side_tabs"),
 		&format!(
 			"Side tabs tuck into a strip at the window's edge and slide out while the pointer rests \
 			 there ({} hides or shows them).",
@@ -413,18 +389,16 @@ fn window_tabs(app: &mut Tern, sec: NodeId) {
 	switch(
 		app,
 		sec,
-		"Scroll over side tabs to switch tabs",
-		"A mouse wheel or trackpad scroll over the side tabs selects the next or previous tab \
-		 instead of scrolling the list; one trackpad swipe moves one tab.",
+		&stencil_i18n::tr!("prefs.appearance.scroll_over_side_tabs_to_switch_tabs"),
+		&stencil_i18n::tr!("prefs.appearance.a_mouse_wheel_or_trackpad_scroll_over"),
 		|s| s.wheel_tabs,
 		|s, v| s.wheel_tabs = v,
 	);
 	switch(
 		app,
 		sec,
-		"Number side tabs across sessions",
-		"Tab numbers and their shortcuts count every session's tabs down the side as one list, so a \
-		 number always means the same tab; off, they count the current session's tabs.",
+		&stencil_i18n::tr!("prefs.appearance.number_side_tabs_across_sessions"),
+		&stencil_i18n::tr!("prefs.appearance.tab_numbers_and_their_shortcuts_count_every"),
 		|s| s.global_tab_numbers,
 		|s, v| s.global_tab_numbers = v,
 	);
@@ -432,9 +406,8 @@ fn window_tabs(app: &mut Tern, sec: NodeId) {
 	switch(
 		app,
 		sec,
-		"System title bar",
-		"The system's title bar and window controls above the tab bar, in place of Tern's own at \
-		 its end. Some Linux desktops (GNOME) have none to offer.",
+		&stencil_i18n::tr!("prefs.appearance.system_title_bar"),
+		&stencil_i18n::tr!("prefs.appearance.the_system_s_title_bar_and_window"),
 		|s| s.system_title_bar,
 		|s, v| s.system_title_bar = v,
 	);
@@ -442,9 +415,8 @@ fn window_tabs(app: &mut Tern, sec: NodeId) {
 	switch(
 		app,
 		sec,
-		"System traffic lights",
-		"macOS's own close, minimize and full screen buttons in the tab bar; off, Tern draws its \
-		 own in their place.",
+		&stencil_i18n::tr!("prefs.appearance.system_traffic_lights"),
+		&stencil_i18n::tr!("prefs.appearance.macos_s_own_close_minimize_and_full"),
 		|s| s.system_traffic_lights,
 		|s, v| s.system_traffic_lights = v,
 	);
@@ -453,53 +425,47 @@ fn window_tabs(app: &mut Tern, sec: NodeId) {
 /// The Programs section: how omp's chat reads, its composer, edits and tab
 /// width in code.
 fn programs(app: &mut Tern) {
-	let sec = section(app, "Programs");
-	let chats: Vec<(Chat, &str)> = Chat::ALL.iter().map(|&c| (c, c.label())).collect();
+	let sec = section(app, &stencil_i18n::tr!("prefs.appearance.programs"));
+	let chats = Chat::ALL.map(|c| (c, c.label()));
+	let chats = chats.each_ref().map(|(c, label)| (*c, label.as_ref()));
 	segmented(
 		app,
 		sec,
-		"Chat style",
-		"How omp's conversation reads: Reader in a centered column, Spine as a timeline of steps, \
-		 Console in omp's own terminal look.",
+		&stencil_i18n::tr!("prefs.appearance.chat_style"),
+		&stencil_i18n::tr!("prefs.appearance.how_omp_s_conversation_reads_reader_in"),
 		&chats,
 		|s| s.surface_chat,
 		|s, v| s.surface_chat = v,
 	);
-	let widths: Vec<(ChatWidth, &str)> = ChatWidth::ALL.iter().map(|&w| (w, w.label())).collect();
+	let widths = ChatWidth::ALL.map(|w| (w, w.label()));
+	let widths = widths.each_ref().map(|(w, label)| (*w, label.as_ref()));
 	segmented(
 		app,
 		sec,
-		"Chat width",
-		"How wide Reader's and Spine's column runs: Standard keeps the conversation to a centered \
-		 reading column, Wide to a broader one, Full width spreads it across the pane as Console \
-		 does.",
+		&stencil_i18n::tr!("prefs.appearance.chat_width"),
+		&stencil_i18n::tr!("prefs.appearance.how_wide_reader_s_and_spine_s"),
 		&widths,
 		|s| s.chat_width,
 		|s, v| s.chat_width = v,
 	);
-	let intros: Vec<(WelcomeIntro, &str)> =
-		WelcomeIntro::ALL.iter().map(|&i| (i, i.label())).collect();
+	let labels = std::array::from_fn::<_, { WelcomeIntro::ALL.len() }, _>(|i| WelcomeIntro::ALL[i].localized_label());
+	let intros = std::array::from_fn::<_, { WelcomeIntro::ALL.len() }, _>(|i| (WelcomeIntro::ALL[i], labels[i].as_ref()));
 	segmented(
 		app,
 		sec,
-		"Welcome intro",
-		"How an empty Reader chat opens: a burst of ASCII glyphs, braille printed down the pane or \
-		 a ripple through the dots, with omp's mark in it until the first prompt. Random picks one \
-		 each time Tern starts.",
+		&stencil_i18n::tr!("prefs.appearance.welcome_intro"),
+		&stencil_i18n::tr!("prefs.appearance.how_an_empty_reader_chat_opens_a"),
 		&intros,
 		|s| s.welcome_intro,
 		|s, v| s.welcome_intro = v,
 	);
-	let windows: Vec<(ProgramSettings, &str)> = ProgramSettings::ALL
-		.iter()
-		.map(|&w| (w, w.label()))
-		.collect();
+	let labels = std::array::from_fn::<_, { ProgramSettings::ALL.len() }, _>(|i| ProgramSettings::ALL[i].localized_label());
+	let windows = std::array::from_fn::<_, { ProgramSettings::ALL.len() }, _>(|i| (ProgramSettings::ALL[i], labels[i].as_ref()));
 	segmented(
 		app,
 		sec,
-		"omp settings",
-		"How omp's /settings opens: a window over its pane, as Tern's own Settings, or a sheet \
-		 beside the chat.",
+		&stencil_i18n::tr!("prefs.appearance.omp_settings"),
+		&stencil_i18n::tr!("prefs.appearance.how_omp_s_settings_opens_a_window"),
 		&windows,
 		|s| s.program_settings,
 		|s, v| s.program_settings = v,
@@ -507,59 +473,51 @@ fn programs(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Fold tool calls",
-		"Runs of tool calls and thoughts collapse under one \"Worked · Read ×2 · 1 thought\" row \
-		 once the answer follows, in every chat style.",
+		&stencil_i18n::tr!("prefs.appearance.fold_tool_calls"),
+		&stencil_i18n::tr!("prefs.appearance.runs_of_tool_calls_and_thoughts_collapse"),
 		|s| s.surface_fold,
 		|s, v| s.surface_fold = v,
 	);
 	switch(
 		app,
 		sec,
-		"Expand thoughts",
-		"omp's thoughts stay open in full, in line with the answer, without the \"Thought\" row \
-		 that folds them. The one in progress keeps its spinner and timer.",
+		&stencil_i18n::tr!("prefs.appearance.expand_thoughts"),
+		&stencil_i18n::tr!("prefs.appearance.omp_s_thoughts_stay_open_in_full"),
 		|s| s.expand_thoughts,
 		|s, v| s.expand_thoughts = v,
 	);
 	switch(
 		app,
 		sec,
-		"Context line",
-		"The line along the top of omp's composer that fills as the conversation uses its context \
-		 window; a click on it shows what fills it. Off, the composer draws none.",
+		&stencil_i18n::tr!("prefs.appearance.context_line"),
+		&stencil_i18n::tr!("prefs.appearance.the_line_along_the_top_of_omp"),
 		|s| s.context_bar,
 		|s, v| s.context_bar = v,
 	);
 	switch(
 		app,
 		sec,
-		"Keep composer open",
-		"omp's composer stays open in full when you move to another pane. Off, it folds to one row \
-		 — the session's name, any unsent draft and the usage — giving its room to the conversation.",
+		&stencil_i18n::tr!("prefs.appearance.keep_composer_open"),
+		&stencil_i18n::tr!("prefs.appearance.omp_s_composer_stays_open_in_full"),
 		|s| s.keep_composer_open,
 		|s, v| s.keep_composer_open = v,
 	);
 	switch(
 		app,
 		sec,
-		"Agents tray",
-		"omp's running subagents and background jobs show as cards over the composer. Off, they \
-		 show as before the tray: counts of the running agents and jobs over the composer, a click \
-		 on one opening the agents or the jobs list. Running sessions switch at once.",
+		&stencil_i18n::tr!("prefs.appearance.agents_tray"),
+		&stencil_i18n::tr!("prefs.appearance.omp_s_running_subagents_and_background_jobs"),
 		|s| s.agents_tray,
 		|s, v| s.agents_tray = v,
 	);
 	segmented(
 		app,
 		sec,
-		"Composer",
-		"How omp's composer shows your draft. Markdown styles it as it will read, as Notion does: \
-		 bold, code, links, headings, lists and quotes, their marks hidden until the caret reaches \
-		 them. Plain text shows every character as typed.",
+		&stencil_i18n::tr!("prefs.appearance.composer"),
+		&stencil_i18n::tr!("prefs.appearance.how_omp_s_composer_shows_your_draft"),
 		&[
-			(ComposerText::Plain, ComposerText::Plain.label()),
-			(ComposerText::Markdown, ComposerText::Markdown.label()),
+			(ComposerText::Plain, &ComposerText::Plain.localized_label()),
+			(ComposerText::Markdown, &ComposerText::Markdown.localized_label()),
 		],
 		|s| s.composer_text,
 		|s, v| s.composer_text = v,
@@ -567,13 +525,12 @@ fn programs(app: &mut Tern) {
 	segmented(
 		app,
 		sec,
-		"Markdown headings",
-		"Annotated keeps headings at text size, bold with a dim # marker, as omp's terminal view \
-		 does. Automatic follows the chat style: Sized in Reader, Annotated in Spine and Console.",
+		&stencil_i18n::tr!("prefs.appearance.markdown_headings"),
+		&stencil_i18n::tr!("prefs.appearance.annotated_keeps_headings_at_text_size_bold"),
 		&[
 			(None, "Automatic"),
-			(Some(Headings::Annotated), "Annotated"),
-			(Some(Headings::Sized), "Sized"),
+			(Some(Headings::Annotated), &Headings::Annotated.localized_label()),
+			(Some(Headings::Sized), &Headings::Sized.localized_label()),
 		],
 		|s| s.surface_headings,
 		|s, v| s.surface_headings = v,
@@ -581,36 +538,28 @@ fn programs(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Wrap code",
-		"Long lines in code blocks and code in replies wrap to the conversation's width. Off, they \
-		 stay on one line and the block scrolls sideways.",
+		&stencil_i18n::tr!("prefs.appearance.wrap_code"),
+		&stencil_i18n::tr!("prefs.appearance.long_lines_in_code_blocks_and_code"),
 		|s| s.surface_wrap,
 		|s, v| s.surface_wrap = v,
 	);
 	segmented(
 		app,
 		sec,
-		"Edits",
-		"How native surfaces show diffs. Split puts old and new side by side when the pane is wide \
-		 enough.",
-		&[(DiffLayout::Inline, "Inline"), (DiffLayout::Split, "Split")],
+		&stencil_i18n::tr!("prefs.appearance.edits"),
+		&stencil_i18n::tr!("prefs.appearance.how_native_surfaces_show_diffs_split_puts"),
+		&[(DiffLayout::Inline, &DiffLayout::Inline.localized_label()), (DiffLayout::Split, &DiffLayout::Split.localized_label())],
 		|s| s.surface_diffs,
 		|s, v| s.surface_diffs = v,
 	);
 	stepper(
 		app,
 		sec,
-		"Tab width",
-		"Columns per tab in code and diffs.",
+		&stencil_i18n::tr!("prefs.appearance.tab_width"),
+		&stencil_i18n::tr!("prefs.appearance.columns_per_tab_in_code_and_diffs"),
 		|s| i64::from(s.surface_tab_width),
 		|s, v| s.surface_tab_width = u8::try_from(v).unwrap_or(TAB_WIDTH),
-		Steps {
-			min:  i64::from(TAB_WIDTH_RANGE.0),
-			max:  i64::from(TAB_WIDTH_RANGE.1),
-			step: 1,
-			unit: "",
-			zero: None,
-		},
+		Steps::new(i64::from(TAB_WIDTH_RANGE.0), i64::from(TAB_WIDTH_RANGE.1), 1),
 	);
 }
 
@@ -619,16 +568,21 @@ fn programs(app: &mut Tern) {
 /// terminals, the chat composer, editors; then the mouse pointer over terminals
 /// (not on the phone, a finger's).
 fn cursor(app: &mut Tern, phone: bool) {
-	let sec = section(app, "Cursor");
-	let shapes: Vec<(Option<CaretShape>, &str)> = std::iter::once((None, "Auto"))
-		.chain(CaretShape::ALL.iter().map(|&s| (Some(s), s.label())))
-		.collect();
+	let sec = section(app, &stencil_i18n::tr!("prefs.appearance.cursor"));
+	let labels = CaretShape::ALL.map(CaretShape::label);
+	let auto = stencil_i18n::tr!("core.settings_option_key_label.auto");
+	let shapes: [_; CaretShape::ALL.len() + 1] = std::array::from_fn(|i| {
+		if i == 0 {
+			(None, auto.as_ref())
+		} else {
+			(Some(CaretShape::ALL[i - 1]), labels[i - 1].as_ref())
+		}
+	});
 	segmented(
 		app,
 		sec,
-		"Shape",
-		"Auto keeps each place's own, a block in terminals and a bar in editors, and lets programs \
-		 change it: shells ask for a bar at the prompt, Vim switches with its modes.",
+		&stencil_i18n::tr!("prefs.appearance.shape"),
+		&stencil_i18n::tr!("prefs.appearance.auto_keeps_each_place_s_own_a"),
 		&shapes,
 		|s| s.cursor.shape,
 		|s, v| s.cursor.shape = v,
@@ -636,57 +590,57 @@ fn cursor(app: &mut Tern, phone: bool) {
 	switch(
 		app,
 		sec,
-		"Programs change it",
-		"Shells and programs like Vim can switch the shape picked above too, and it comes back when \
-		 they let go. Off, it always shows.",
+		&stencil_i18n::tr!("prefs.appearance.programs_change_it"),
+		&stencil_i18n::tr!("prefs.appearance.shells_and_programs_like_vim_can_switch"),
 		|s| s.cursor.programs,
 		|s, v| s.cursor.programs = v,
 	);
 	switch(
 		app,
 		sec,
-		"Blink",
-		"The cursor blinks (in terminals, when the program asks it to) and holds still after 10 \
-		 seconds without typing.",
+		&stencil_i18n::tr!("prefs.appearance.blink"),
+		&stencil_i18n::tr!("prefs.appearance.the_cursor_blinks_in_terminals_when_the"),
 		|s| s.cursor.blink,
 		|s, v| s.cursor.blink = v,
 	);
 	switch(
 		app,
 		sec,
-		"Smooth blink",
-		"The cursor fades out and back in as it blinks.",
+		&stencil_i18n::tr!("prefs.appearance.smooth_blink"),
+		&stencil_i18n::tr!("prefs.appearance.the_cursor_fades_out_and_back_in"),
 		|s| s.cursor.smooth_blink,
 		|s, v| s.cursor.smooth_blink = v,
 	);
 	stepper(
 		app,
 		sec,
-		"Glide",
-		"How long the cursor slides to where it moves instead of jumping there.",
+		&stencil_i18n::tr!("prefs.appearance.glide"),
+		&stencil_i18n::tr!("prefs.appearance.how_long_the_cursor_slides_to_where"),
 		|s| i64::from(s.cursor.glide),
 		|s, v| s.cursor.glide = u16::try_from(v).unwrap_or(MAX_CURSOR_GLIDE),
-		Steps { min: 0, max: i64::from(MAX_CURSOR_GLIDE), step: 40, unit: "ms", zero: Some("Off") },
+		Steps::new(0, i64::from(MAX_CURSOR_GLIDE), 40)
+			.unit(stencil_i18n::tr!("prefs.units.ms"))
+			.zero(stencil_i18n::tr!("prefs.zero.off")),
 	);
-	let trails: Vec<(Trail, &str)> = Trail::ALL.iter().map(|&t| (t, t.label())).collect();
+	let trails = Trail::ALL.map(|t| (t, t.label()));
+	let trails = trails.each_ref().map(|(t, label)| (*t, label.as_ref()));
 	let ctl = segmented(
 		app,
 		sec,
-		"Trail",
-		"What the cursor leaves behind when it jumps: Neovide's stretching warp, kitty's comet, a \
-		 blaze of fire, a dust of sparks or fading echoes.",
+		&stencil_i18n::tr!("prefs.appearance.trail"),
+		&stencil_i18n::tr!("prefs.appearance.what_the_cursor_leaves_behind_when_it"),
 		&trails,
 		|s| s.cursor.trail,
 		|s, v| s.cursor.trail = v,
 	);
 	stack(app, ctl);
-	let pulses: Vec<(Pulse, &str)> = Pulse::ALL.iter().map(|&p| (p, p.label())).collect();
+	let pulses = Pulse::ALL.map(|p| (p, p.label()));
+	let pulses = pulses.each_ref().map(|(p, label)| (*p, label.as_ref()));
 	let ctl = segmented(
 		app,
 		sec,
-		"Pulse",
-		"What the cursor sets off when a program changes its shape, from block to bar as Vim \
-		 switches modes (with Shape on Auto, or programs allowed to change it).",
+		&stencil_i18n::tr!("prefs.appearance.pulse"),
+		&stencil_i18n::tr!("prefs.appearance.what_the_cursor_sets_off_when_a"),
 		&pulses,
 		|s| s.cursor.pulse,
 		|s, v| s.cursor.pulse = v,
@@ -695,24 +649,24 @@ fn cursor(app: &mut Tern, phone: bool) {
 	switch(
 		app,
 		sec,
-		"In terminals",
-		"Terminal panes take this cursor.",
+		&stencil_i18n::tr!("prefs.appearance.in_terminals"),
+		&stencil_i18n::tr!("prefs.appearance.terminal_panes_take_this_cursor"),
 		|s| s.cursor.terminals,
 		|s, v| s.cursor.terminals = v,
 	);
 	switch(
 		app,
 		sec,
-		"In the chat composer",
-		"omp's composer takes it too.",
+		&stencil_i18n::tr!("prefs.appearance.in_the_chat_composer"),
+		&stencil_i18n::tr!("prefs.appearance.omp_s_composer_takes_it_too"),
 		|s| s.cursor.composer,
 		|s, v| s.cursor.composer = v,
 	);
 	switch(
 		app,
 		sec,
-		"In editors",
-		"File blocks take it while editing code, text and Markdown.",
+		&stencil_i18n::tr!("prefs.appearance.in_editors"),
+		&stencil_i18n::tr!("prefs.appearance.file_blocks_take_it_while_editing_code"),
 		|s| s.cursor.editors,
 		|s, v| s.cursor.editors = v,
 	);
@@ -722,9 +676,9 @@ fn cursor(app: &mut Tern, phone: bool) {
 	segmented(
 		app,
 		sec,
-		"Pointer",
-		"The mouse pointer over terminals. Links a click opens still show the hand.",
-		&[(PointerShape::Text, "I-beam"), (PointerShape::Arrow, "Arrow")],
+		&stencil_i18n::tr!("prefs.appearance.pointer"),
+		&stencil_i18n::tr!("prefs.appearance.the_mouse_pointer_over_terminals_links_a"),
+		&[(PointerShape::Text, &stencil_i18n::tr!("prefs.appearance.i_beam")), (PointerShape::Arrow, &stencil_i18n::tr!("prefs.appearance.arrow"))],
 		|s| s.pointer_shape,
 		|s, v| s.pointer_shape = v,
 	);
@@ -735,26 +689,26 @@ fn padding(app: &mut Tern, sec: NodeId) {
 	let ctl = row(
 		app,
 		sec,
-		"Padding",
-		"Room between a terminal's text and its block's edges: across, then down, as \
-		 window-padding-x and -y.",
+		&stencil_i18n::tr!("prefs.appearance.padding"),
+		&stencil_i18n::tr!("prefs.appearance.room_between_a_terminal_s_text_and"),
 	);
 	app.ui.add_class(ctl, "pair");
+	let steps = Steps::new(0, i64::from(MAX_PADDING), 2).unit(stencil_i18n::tr!("prefs.units.px"));
 	stepper_input(
 		app,
 		ctl,
-		"horizontal padding",
+		&stencil_i18n::tr!("prefs.appearance.horizontal_padding"),
 		|s| i64::from(s.padding_x),
 		|s, v| s.padding_x = u8::try_from(v).unwrap_or(DEFAULT_PADDING),
-		PADDING,
+		steps.clone(),
 	);
 	stepper_input(
 		app,
 		ctl,
-		"vertical padding",
+		&stencil_i18n::tr!("prefs.appearance.vertical_padding"),
 		|s| i64::from(s.padding_y),
 		|s, v| s.padding_y = u8::try_from(v).unwrap_or(DEFAULT_PADDING),
-		PADDING,
+		steps,
 	);
 }
 
@@ -763,8 +717,11 @@ fn line_height(app: &mut Tern, sec: NodeId) {
 	adjust_row(
 		app,
 		sec,
-		("Line height", LINE_HEIGHT_HINT),
-		"rows keep their height. Try 2, -1 or 20%",
+		(
+			&stencil_i18n::tr!("prefs.appearance.line_height"),
+			stencil_i18n::tr!("prefs.appearance.line_height_hint"),
+		),
+		|typed| stencil_i18n::tr!("prefs.appearance.line_height_invalid", typed = typed),
 		|s| typed_adjust(s.adjust_cell_height),
 		|s, v| {
 			if let Some(adjust) = CellAdjust::parse(&v) {
@@ -779,8 +736,11 @@ fn cell_width(app: &mut Tern, sec: NodeId) {
 	adjust_row(
 		app,
 		sec,
-		("Cell width", CELL_WIDTH_HINT),
-		"columns keep their width. Try 1, -1 or -7%",
+		(
+			&stencil_i18n::tr!("prefs.appearance.cell_width"),
+			stencil_i18n::tr!("prefs.appearance.cell_width_hint"),
+		),
+		|typed| stencil_i18n::tr!("prefs.appearance.cell_width_invalid", typed = typed),
 		|s| typed_adjust(s.adjust_cell_width),
 		|s, v| {
 			if let Some(adjust) = CellAdjust::parse(&v) {
@@ -829,21 +789,22 @@ fn typed_adjust(adjust: CellAdjust) -> String {
 fn adjust_row(
 	app: &mut Tern,
 	sec: NodeId,
-	(label, hint): (&str, &'static str),
-	unread: &'static str,
+	(label, hint): (&str, Cow<'static, str>),
+	unread: fn(&str) -> String,
 	get: Get<Tern, String>,
 	set: Set<Tern, String>,
 ) {
-	let ctl = text(app, sec, label, hint, "0", get, set);
+	let ctl = text(app, sec, label, &hint, "0", get, set);
 	let Some(&input) = app.ui.children(ctl).first() else {
 		return;
 	};
 	app.ui
 		.on(input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
 			let typed = app.ui.input_value(ev.current).trim().to_owned();
-			let hint = match CellAdjust::parse(&typed) {
-				Some(_) => String::from(hint),
-				None => format!("{typed} isn't whole px or a percentage; {unread}."),
+			let hint = if CellAdjust::parse(&typed).is_some() {
+				Cow::Borrowed(hint.as_ref())
+			} else {
+				Cow::Owned(unread(&typed))
 			};
 			if let Some(h) = app
 				.ui
@@ -861,17 +822,15 @@ fn thicken(app: &mut Tern, sec: NodeId) {
 	let ctl = switch(
 		app,
 		sec,
-		"Thicken text",
-		"Thickens the letters of terminals, code and command output with macOS font smoothing \
-		 rather than a heavier face: beside it, the strength, from 0, \
-		 the lightest, to 255.",
+		&stencil_i18n::tr!("prefs.appearance.thicken_text"),
+		&stencil_i18n::tr!("prefs.appearance.thickens_the_letters_of_terminals_code_and"),
 		|s| s.font_thicken,
 		|s, v| s.font_thicken = v,
 	);
 	stepper_input(
 		app,
 		ctl,
-		"thickening strength",
+		&stencil_i18n::tr!("prefs.appearance.thickening_strength"),
 		|s| i64::from(s.font_thicken_strength),
 		|s, v| s.font_thicken_strength = u8::try_from(v).unwrap_or(u8::MAX),
 		THICKEN,
@@ -904,7 +863,7 @@ fn font_row(app: &mut Tern, sec: NodeId, style: FontStyle) {
 			(|s| s.font_family_bold_italic.clone(), |s, v| s.font_family_bold_italic = v)
 		},
 	};
-	let ctl = text(app, sec, font_words(style).0, &hint, &placeholder, get, set);
+	let ctl = text(app, sec, &tr!(font_keys(style).0), &hint, &placeholder, get, set);
 	if let Some(&input) = app.ui.children(ctl).first() {
 		app.ui
 			.on(input, EventKind::Input, move |app: &mut Tern, ev: &mut Event| {
@@ -915,7 +874,7 @@ fn font_row(app: &mut Tern, sec: NodeId, style: FontStyle) {
 		stepper_input(
 			app,
 			ctl,
-			"Font size",
+			&stencil_i18n::tr!("prefs.appearance.font_size"),
 			|s| i64::from(s.font_size),
 			|s, v| s.set_font_size(size(v)),
 			SIZES,
@@ -953,54 +912,84 @@ fn font_typed(app: &mut Tern, input: NodeId, style: FontStyle) {
 
 /// A font row's label and what its style's text is called, at a
 /// sentence's start and within one.
-const fn font_words(style: FontStyle) -> (&'static str, &'static str, &'static str) {
+const fn font_keys(style: FontStyle) -> (&'static str, &'static str, &'static str) {
 	match style {
-		FontStyle::Regular => ("Font", "The terminal grid", "the grid"),
-		FontStyle::Bold => ("Bold font", "Bold text", "bold text"),
-		FontStyle::Italic => ("Italic font", "Italic text", "italic text"),
-		FontStyle::BoldItalic => ("Bold italic font", "Bold italic text", "bold italic text"),
+		FontStyle::Regular => (
+			"prefs.appearance.font",
+			"prefs.appearance.grid_subject",
+			"prefs.appearance.grid_inline",
+		),
+		FontStyle::Bold => (
+			"prefs.appearance.bold_font",
+			"prefs.appearance.bold_subject",
+			"prefs.appearance.bold_inline",
+		),
+		FontStyle::Italic => (
+			"prefs.appearance.italic_font",
+			"prefs.appearance.italic_subject",
+			"prefs.appearance.italic_inline",
+		),
+		FontStyle::BoldItalic => (
+			"prefs.appearance.bold_italic_font",
+			"prefs.appearance.bold_italic_subject",
+			"prefs.appearance.bold_italic_inline",
+		),
 	}
 }
-
-/// What a missing family's hint adds: on iOS, where Tern finds font files
-/// (registered as it launches, `world::register_fonts`).
-const ADD_FONTS: &str = if cfg!(target_os = "ios") {
-	" Add font files in the Files app, in On My iPhone or On My iPad › Tern › Fonts, then reopen \
-	 Tern."
-} else {
-	""
-};
 
 /// `style`'s font row's hint for `typed`, resolved to `face`; Font's also
 /// says what the size beside it sets.
 fn font_hint(style: FontStyle, typed: &str, face: &Face) -> String {
-	let fallback = face.fallback.as_deref().unwrap_or("the system font");
-	let (_, subject, within) = font_words(style);
+	let fallback = face
+		.fallback
+		.as_deref()
+		.map_or_else(|| tr!("prefs.appearance.system_font"), Cow::Borrowed);
+	let (_, subject, within) = font_keys(style);
 	let family = match &face.chosen {
-		Some(chosen) => format!("{subject} draws in {chosen}."),
-		None if typed.trim().trim_matches(',').trim().is_empty() => match style {
-			FontStyle::Regular => format!(
-				"The terminal grid's family, or several, most wanted first; empty uses {fallback}."
-			),
-			_ => format!(
-				"{subject}'s family, or several, most wanted first; empty uses Font's {fallback}."
-			),
-		},
-		None if typed.contains(',') => {
-			format!("None of these is installed: {within} falls back to {fallback}.{ADD_FONTS}")
+		Some(chosen) => tr!("prefs.appearance.font_resolved", subject = tr!(subject), chosen = chosen),
+		None if typed.trim().trim_matches(',').trim().is_empty() => {
+			if style == FontStyle::Regular {
+				tr!("prefs.appearance.font_grid_default", fallback = fallback)
+			} else {
+				tr!(
+					"prefs.appearance.font_style_default",
+					subject = tr!(subject),
+					fallback = fallback,
+				)
+			}
 		},
 		None => {
-			format!("{} isn't installed: {within} falls back to {fallback}.{ADD_FONTS}", typed.trim())
+			let guidance = if cfg!(target_os = "ios") {
+				tr!("prefs.appearance.install_fonts_ios")
+			} else {
+				Cow::Borrowed("")
+			};
+			if typed.contains(',') {
+				tr!(
+					"prefs.appearance.fonts_missing",
+					subject = tr!(within),
+					fallback = fallback,
+					guidance = guidance,
+				)
+			} else {
+				tr!(
+					"prefs.appearance.font_missing",
+					name = typed.trim(),
+					subject = tr!(within),
+					fallback = fallback,
+					guidance = guidance,
+				)
+			}
 		},
 	};
 	if style != FontStyle::Regular {
 		return family;
 	}
-	format!(
-		"{family} Beside it, the size of the grid and of code in editors, diffs and chats ({} and \
-		 {} change it and the UI font size together).",
-		keymap::command_label(Command::FontUp, "cmd+="),
-		keymap::command_label(Command::FontDown, "cmd+-")
+	tr!(
+		"prefs.appearance.grid_font_size_hint",
+		family = family,
+		up = keymap::command_label(Command::FontUp, "cmd+="),
+		down = keymap::command_label(Command::FontDown, "cmd+-"),
 	)
 }
 
@@ -1020,7 +1009,7 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 	order.sort_by_key(|&(i, _, _, other)| (other, i));
 	let ui = &mut app.ui;
 	let grid = ui!(ui, sec =>
-		<div class="tn-pg" role="radiogroup" aria-label="Themes"
+		<div class="tn-pg" role="radiogroup" aria-label={stencil_i18n::tr!("prefs.appearance.themes")}
 			on:pointerleave={|app: &mut Tern, _| preview_pointer(app, None)}
 			on:pointerdown={|app: &mut Tern, ev: &mut Event| {
 				// A finger's press may start a pan through the tiles:
@@ -1065,7 +1054,7 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 					}
 				}}>
 				<span ref=sw class="tn-pg-sw" aria-hidden="true">
-					<span ref=fg class="tn-pg-fg">"Aa"</span>
+					<span ref=fg class="tn-pg-fg">{stencil_i18n::tr!("prefs.appearance.aa")}</span>
 					<span ref=dots class="tn-pg-dots"/>
 				</span>
 				<span class="tn-pg-n"><span class="nm">{name}</span><i:check/></span>
@@ -1084,7 +1073,7 @@ fn gallery(app: &mut Tern, sec: NodeId) {
 	// One Tab stop: the kept theme's tile.
 	focus::rove(ui, grid);
 	ui!(ui, sec =>
-		<p class="tn-pf-hint">"Hover a theme to try it on, click to keep it. Hold one to see the whole window in it."</p>
+		<p class="tn-pf-hint">{stencil_i18n::tr!("prefs.appearance.hover_a_theme_to_try_it_on")}</p>
 	);
 }
 
@@ -1095,9 +1084,10 @@ fn follow(app: &mut Tern, sec: NodeId) {
 	let themes = &app.session.themes;
 	let from = themes.source().map_or_default(|source| {
 		let dir = crate::session::display_path(&source.dir);
-		match &source.profile {
-			Some(name) => format!(" From omp profile {name} ({dir})."),
-			None => format!(" From omp's default profile ({dir})."),
+		if let Some(name) = &source.profile {
+			tr!("prefs.appearance.from_omp_profile", name = name, dir = dir)
+		} else {
+			tr!("prefs.appearance.from_omp_default_profile", dir = dir)
 		}
 	});
 	let s = &app.session.settings;
@@ -1108,24 +1098,23 @@ fn follow(app: &mut Tern, sec: NodeId) {
 				.get(app.session.theme(dark))
 				.map_or_default(|t| t.name.clone())
 		};
-		let lead = if omp.dark.is_some() || omp.light.is_some() {
-			"The themes omp's config.yml chooses"
+		let key = if omp.dark.is_some() || omp.light.is_some() {
+			"prefs.appearance.configured_omp_themes"
 		} else {
-			"omp's default themes"
+			"prefs.appearance.default_omp_themes"
 		};
-		let detail = format!("{lead}: {} when dark, {} when light.{from}", named(true), named(false));
-		actions(app, sec, "Following omp", &detail);
+		let detail = tr!(key, dark = named(true), light = named(false), from = from);
+		actions(app, sec, &stencil_i18n::tr!("prefs.appearance.following_omp"), &detail);
 		return;
 	}
-	let detail =
-		format!("Use the dark and light themes omp shows instead of the ones kept here.{from}");
-	let ctl = actions(app, sec, "Follow omp", &detail);
+	let detail = tr!("prefs.appearance.use_omp_themes", from = from);
+	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.appearance.follow_omp"), &detail);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
 			app.session.follow_omp_themes();
 			app.render();
-		}}><i:undo/>"Follow omp"</button>
+		}}><i:undo/>{stencil_i18n::tr!("prefs.appearance.follow_omp")}</button>
 	);
 }
 
@@ -1357,16 +1346,16 @@ pub(super) fn state(app: &Tern) -> Value {
 /// Light / Dark segment, then the themes of the appearance it shows; returns
 /// the section the text rows go on in.
 fn phone_head(app: &mut Tern) -> NodeId {
-	let sec = section(app, "Appearance");
+	let sec = section(app, &stencil_i18n::tr!("prefs.appearance.appearance"));
 	let ctl = appearance(app, sec);
 	segment_icons(app, ctl);
 	// Search lists rows: no specimen among them.
 	if app.prefs.kit.query().is_empty() {
 		specimen(app, sec);
 	}
-	let sec = section(app, "Theme");
+	let sec = section(app, &stencil_i18n::tr!("prefs.appearance.theme"));
 	theme_list(app, sec);
-	section(app, "Text")
+	section(app, &stencil_i18n::tr!("prefs.appearance.text"))
 }
 
 /// Leads the Appearance segment's choices (System, Light, Dark, in that
@@ -1417,23 +1406,23 @@ fn specimen(app: &mut Tern, sec: NodeId) {
 					<i:search/>
 				</div>
 				<div class="ph-ap-term">
-					<div class="ph-ap-pr"><span class="dir">"~/work/stencil"</span><span class="br">"main ↑1"</span></div>
-					<div class="ph-ap-ln"><span class="go">"› "</span>"git log --oneline -3"</div>
-					<div class="ph-ap-ln"><span class="sha">"a3b457c13"</span>" refactor: restructured core UI"</div>
-					<div class="ph-ap-ln"><span class="sha">"10c160319"</span>" feat: added touch-based access"</div>
-					<div class="ph-ap-ln"><span class="sha">"83d219fd2"</span>" feat: unified interface components"</div>
+					<div class="ph-ap-pr"><span class="dir">"~/work/stencil"</span><span class="br">{stencil_i18n::tr!("prefs.appearance.main_1")}</span></div>
+					<div class="ph-ap-ln"><span class="go">"› "</span>{stencil_i18n::tr!("prefs.appearance.git_log_oneline_3")}</div>
+					<div class="ph-ap-ln"><span class="sha">"a3b457c13"</span>{stencil_i18n::tr!("prefs.appearance.refactor_restructured_core_ui")}</div>
+					<div class="ph-ap-ln"><span class="sha">"10c160319"</span>{stencil_i18n::tr!("prefs.appearance.feat_added_touch_based_access")}</div>
+					<div class="ph-ap-ln"><span class="sha">"83d219fd2"</span>{stencil_i18n::tr!("prefs.appearance.feat_unified_interface_components")}</div>
 				</div>
 				<div class="ph-ap-omp">
 					"Shipped. The fix is in "<code>"composer.rs"</code>", "<span class="ok">"+12"</span>" "<span class="bad">"−3"</span>"."
 				</div>
 				<div class="ph-ap-cmp">
-					<span class="ph">"Ask omp"</span>
+					<span class="ph">{stencil_i18n::tr!("prefs.appearance.ask_omp")}</span>
 					<span class="chip">"opus"</span>
 					<span class="chip">"high"</span>
 					<span class="send"/>
 				</div>
 			</div>
-			<div class="ph-ap-cap"><span>"Preview"</span><span ref=name class="ph-ap-name">{name}</span></div>
+			<div class="ph-ap-cap"><span>{stencil_i18n::tr!("prefs.appearance.preview")}</span><span ref=name class="ph-ap-name">{name}</span></div>
 		</div>
 	)
 	.root;
@@ -1485,12 +1474,12 @@ fn theme_list(app: &mut Tern, sec: NodeId) {
 	);
 	let entries: Vec<(Option<usize>, String, Option<String>, crate::themes::Variant)> =
 		std::iter::once(
-			omp(dark).map(|t| (None, String::from("Following omp"), Some(follow), t.variant)),
+			omp(dark).map(|t| (None, stencil_i18n::tr!("prefs.appearance.following_omp").into_owned(), Some(follow), t.variant)),
 		)
 		.flatten()
 		.chain(rows.into_iter().filter_map(|(i, recent)| {
 			let t = themes.get(i)?;
-			Some((Some(i), t.name.clone(), recent.then(|| String::from("Recent")), t.variant))
+			Some((Some(i), t.name.clone(), recent.then(|| stencil_i18n::tr!("prefs.appearance.recent").into_owned()), t.variant))
 		}))
 		.collect();
 
@@ -1505,7 +1494,7 @@ fn theme_list(app: &mut Tern, sec: NodeId) {
 			ui!(ui, cnt => <span class:on={on}>{text}</span>);
 		}
 	}
-	let list = ui!(ui, sec => <div class="ph-ap-list" role="radiogroup" aria-label="Themes"/>).root;
+	let list = ui!(ui, sec => <div class="ph-ap-list" role="radiogroup" aria-label={stencil_i18n::tr!("prefs.appearance.themes")}/>).root;
 	for (index, name, sub, variant) in entries {
 		let on = index == kept;
 		let r = ui!(ui, list =>
@@ -1513,7 +1502,7 @@ fn theme_list(app: &mut Tern, sec: NodeId) {
 				aria-label={name.clone()}
 				on:click={move |app: &mut Tern, _| keep(app, index, Haptic::Selection)}>
 				<span ref=sw class="ph-ap-sw" aria-hidden="true">
-					<span ref=fg class="ph-ap-fg">"Aa"</span>
+					<span ref=fg class="ph-ap-fg">{stencil_i18n::tr!("prefs.appearance.aa")}</span>
 					<span ref=dots class="ph-ap-dots"/>
 				</span>
 				<span ref=tx class="ph-ap-tx"><span class="ph-ap-n">{name}</span></span>
@@ -1640,11 +1629,11 @@ fn peek(app: &mut Tern, index: usize) {
 				.on_click(move |app: &mut Tern| keep(app, Some(index), Haptic::Success)),
 		)
 		.item(
-			MenuItem::new("Copy name")
+			MenuItem::new(stencil_i18n::tr!("prefs.appearance.copy_name"))
 				.lead(Icon::Copy)
 				.on_click(move |app: &mut Tern| {
 					app.ui.copy(copied.clone());
-					stencil_kit::toast(&mut app.ui, "Copied", &copied);
+					stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("prefs.appearance.copied"), &copied);
 				}),
 		)
 		.on_close(end_peek)

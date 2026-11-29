@@ -8,7 +8,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_diagram::{Fonts, Parsed, Raster, Theme, render};
+use stencil_diagram::{Fonts, Parsed, Raster, Theme, i18n, render};
+use stencil_i18n::tr;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let manifest = stencil_checkout::crate_dir!();
@@ -26,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	for path in &fixtures {
 		let name = path
 			.file_stem()
-			.ok_or("fixture without a name")?
+			.ok_or_else(|| tr!(@i18n, "example.unnamed_fixture"))?
 			.to_string_lossy();
 		let source = std::fs::read_to_string(path)?;
 		for theme in Theme::ALL {
@@ -39,17 +40,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 				Ok((diagram, raster)) => {
 					std::fs::write(target.with_extension("svg"), &diagram.svg)?;
 					write_png(&target, &raster)?;
-					println!("{} ({}x{})", target.display(), raster.width, raster.height);
+					println!("{}", tr!(@i18n, "example.rendered",
+						path = target.to_string_lossy(),
+						width = raster.width,
+						height = raster.height
+					));
 				},
 				Err(err) => {
 					failed += 1;
-					eprintln!("{name} ({}): {err}", theme.name());
+					eprintln!("{}", tr!(@i18n, "example.render_error",
+						name = &name,
+						theme = theme.name(),
+						reason = err.to_string()
+					));
 				},
 			}
 		}
 	}
 	if failed > 0 {
-		return Err(format!("{failed} diagram(s) failed").into());
+		return Err(tr!(@i18n, "example.failed", count = failed).into());
 	}
 	Ok(())
 }

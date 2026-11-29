@@ -1,0 +1,28 @@
+[error]
+unsupported_agent = "Tern এই এজেন্টের জন্য {method} সার্ভ করে না"
+unsupported_method = "{method} সমর্থিত নয়"
+run = "{command} চালানো যায়নি: {error}"
+terminal = "কোনো টার্মিনাল {id} নেই"
+not_found = "{path} নেই"
+read = "{path} পড়া যায়নি: {error}"
+write = "{path} লেখা যায়নি: {error}"
+relative_path = "{path} একটি absolute path নয়"
+missing_bin = "{package}-এ চালানোর জন্য কোনো bin নেই"
+invalid_params = "অবৈধ params: {error}"
+missing_pipes = "এর পাইপগুলো অনুপস্থিত"
+malformed = "এজেন্ট একটি malformed error পাঠিয়েছে"
+not_installed = "এজেন্টটি এখনো ইনস্টল করা হয়নি"
+missing_runner = "এই এজেন্ট চালানোর জন্য Node.js বা Bun প্রয়োজন"
+missing_program = "`{program}` PATH-এ পাওয়া যায়নি"
+runner_needed = "{package} ইনস্টল করতে Node.js (npm) বা Bun প্রয়োজন"
+install_failed = """
+অ্যাডাপ্টার ইনস্টল করা ব্যর্থ হয়েছে ({status}):
+{output}"""
+no_adapter = "{name}-এ ইনস্টল করার জন্য কোনো অ্যাডাপ্টার নেই"
+registry_fetch = "ACP রেজিস্ট্রি আনা যায়নি: {error}"
+registry_malformed = "ACP রেজিস্ট্রির index malformed: {error}"
+registry_cache = "ACP রেজিস্ট্রি ক্যাশ করা যায়নি: {error}"
+spawn = "{program} শুরু করা যায়নি: {source}"
+
+[install]
+progress = "{package} ইনস্টল করা হচ্ছে"

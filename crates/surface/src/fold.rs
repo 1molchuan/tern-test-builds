@@ -26,6 +26,7 @@
 use std::fmt::Write as _;
 
 use stencil_hash::HashSet;
+use stencil_i18n::tr;
 use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
@@ -226,9 +227,9 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str) {
 		head.el,
 		"title",
 		if open {
-			"Fold the work  ⏎"
+			tr!("fold.fold_the_work")
 		} else {
-			"Show the work  ⏎"
+			tr!("fold.show_the_work")
 		},
 	);
 	for id in &head.ids {
@@ -344,11 +345,10 @@ fn label<'a>(works: impl Iterator<Item = &'a Work>) -> String {
 			What::Note => {},
 		}
 	}
-	let mut s = String::from("Worked");
-	if let Some(ms) = took {
-		s.push_str(" for ");
-		s.push_str(&clock::format(ms, Format::Short));
-	}
+	let mut s = took.map_or_else(
+		|| tr!("fold.worked").into_owned(),
+		|ms| tr!("fold.worked_for", duration = clock::format(ms, Format::Short)),
+	);
 	for (title, n) in tools {
 		s.push_str(" · ");
 		s.push_str(title);
@@ -356,12 +356,8 @@ fn label<'a>(works: impl Iterator<Item = &'a Work>) -> String {
 			let _ = write!(s, " ×{n}");
 		}
 	}
-	match thoughts {
-		0 => {},
-		1 => s.push_str(" · 1 thought"),
-		n => {
-			let _ = write!(s, " · {n} thoughts");
-		},
+	if thoughts != 0 {
+		s.push_str(&tr!("fold.thoughts", count = thoughts));
 	}
 	s
 }
@@ -373,7 +369,11 @@ fn work(doc: &Document, node: &Node) -> Option<Work> {
 	let p = Props(node.props());
 	let tool = |title: &str| Work { what: What::Tool(title.to_owned()), took: p.num("took") };
 	match node.kind() {
-		Kind::Tool => Some(tool(p.str("title").or_else(|| p.str("name")).unwrap_or("Tool"))),
+		Kind::Tool => Some(
+			p.str("title")
+				.or_else(|| p.str("name"))
+				.map_or_else(|| tool(&tr!("fold.tool")), tool),
+		),
 		Kind::Card => part::omp_tool(node).map(tool),
 		Kind::Col | Kind::Message if part::chat(node) == Some(Chat::Reply) => {
 			let kids: Vec<&Node> = doc.children(node).collect();

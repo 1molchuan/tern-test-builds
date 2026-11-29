@@ -18,6 +18,7 @@ gfx = ["dep:stencil-gfx"]
 svg = ["dep:fontdb"]
 
 [dependencies]
+stencil-i18n.workspace = true
 stencil-hash.workspace = true
 fontdb = { workspace = true, optional = true }
 harfrust.workspace = true

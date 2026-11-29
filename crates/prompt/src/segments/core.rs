@@ -43,8 +43,8 @@ pub(crate) const STATE_ELEMENTS: [&str; 4] = [STATUS.name, DURATION.name, JOBS.n
 /// A core segment: its metadata and the functions that compute it.
 pub(crate) struct Core {
 	name:    &'static str,
-	title:   &'static str,
-	about:   &'static str,
+	title_key:   &'static str,
+	about_key:   &'static str,
 	watch:   Watch,
 	compute: fn(&Cx<'_>) -> Out,
 	sample:  fn() -> Out,
@@ -55,12 +55,12 @@ impl Segment for Core {
 		self.name
 	}
 
-	fn title(&self) -> &'static str {
-		self.title
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.title_key)
 	}
 
-	fn about(&self) -> &'static str {
-		self.about
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.about_key)
 	}
 
 	fn family(&self) -> Family {
@@ -87,8 +87,8 @@ pub(crate) struct State(Meta);
 /// A state element's metadata.
 pub(crate) struct Meta {
 	name:  &'static str,
-	title: &'static str,
-	about: &'static str,
+	title_key: &'static str,
+	about_key: &'static str,
 }
 
 impl Segment for State {
@@ -96,12 +96,12 @@ impl Segment for State {
 		self.0.name
 	}
 
-	fn title(&self) -> &'static str {
-		self.0.title
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.0.title_key)
 	}
 
-	fn about(&self) -> &'static str {
-		self.0.about
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.0.about_key)
 	}
 
 	fn family(&self) -> Family {
@@ -123,23 +123,23 @@ impl Segment for State {
 
 const STATUS: Meta = Meta {
 	name:  "status",
-	title: "Exit status",
-	about: "The last command's exit status (and a pipeline's); hidden after success in most styles.",
+	title_key: "core.exit_status",
+	about_key: "core.the_last_command_s_exit_status_and_a_pipeline_s_hidden_after",
 };
 const DURATION: Meta = Meta {
 	name:  "command_execution_time",
-	title: "Command duration",
-	about: "How long the last command took; shown when it took a few seconds or more.",
+	title_key: "core.command_duration",
+	about_key: "core.how_long_the_last_command_took_shown_when_it_took_a_few_seco",
 };
 const JOBS: Meta = Meta {
 	name:  "background_jobs",
-	title: "Background jobs",
-	about: "Jobs running in the background of the shell; hidden when there are none.",
+	title_key: "core.background_jobs",
+	about_key: "core.jobs_running_in_the_background_of_the_shell_hidden_when_ther",
 };
 const VI_MODE: Meta = Meta {
 	name:  "vi_mode",
-	title: "Vi mode",
-	about: "zsh's vi keymap (insert, normal, visual); hidden in other shells.",
+	title_key: "core.vi_mode",
+	about_key: "core.zsh_s_vi_keymap_insert_normal_visual_hidden_in_other_shells",
 };
 
 // ---------------------------------------------------------------------------
@@ -148,8 +148,8 @@ const VI_MODE: Meta = Meta {
 
 pub(crate) static OS_ICON: Core = Core {
 	name:    "os_icon",
-	title:   "OS icon",
-	about:   "The logo of the operating system (Linux: of its distribution).",
+	title_key:   "core.os_icon",
+	about_key:   "core.the_logo_of_the_operating_system_linux_of_its_distribution",
 	watch:   Watch::NONE,
 	compute: |cx| Out::Core(CoreFact::Os(cx.host().os.clone())),
 	sample:  || Out::Core(CoreFact::Os(String::from("macos"))),
@@ -192,8 +192,8 @@ const SHORT_OVER: usize = 80;
 
 pub(crate) static DIR: Core = Core {
 	name:    "dir",
-	title:   "Directory",
-	about:   "The working directory, shortened around project roots when long.",
+	title_key:   "core.directory",
+	about_key:   "core.the_working_directory_shortened_around_project_roots_when_lo",
 	watch:   Watch { cwd: true, prompt: true, ..Watch::NONE },
 	compute: |cx| Out::Core(CoreFact::Dir(dir(cx.cwd(), cx.home()))),
 	sample:  || {
@@ -376,9 +376,8 @@ const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) static VCS: Core = Core {
 	name:    "vcs",
-	title:   "Git status",
-	about:   "The branch (or tag, or commit), its distance from the upstream and the changes in \
-	          the work tree; hidden outside git.",
+	title_key:   "core.git_status",
+	about_key:   "core.the_branch_or_tag_or_commit_its_distance_from_the_upstream_a",
 	watch:   Watch { cwd: true, files: &[".git"], prompt: true, ..Watch::NONE },
 	compute: |cx| Out::Core(CoreFact::Vcs(vcs(cx))),
 	sample:  || {
@@ -598,8 +597,8 @@ fn remote_of(config: &str, branch: &str) -> Option<(String, String)> {
 
 pub(crate) static CONTEXT: Core = Core {
 	name:    "context",
-	title:   "User and host",
-	about:   "user@host; most styles show it only for root, over SSH or under sudo.",
+	title_key:   "core.user_and_host",
+	about_key:   "core.user_host_most_styles_show_it_only_for_root_over_ssh_or_unde",
 	watch:   Watch {
 		env: &["USER", "LOGNAME", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "SUDO_COMMAND"],
 		..Watch::NONE
@@ -632,8 +631,8 @@ fn context(cx: &Cx<'_>) -> Context {
 
 pub(crate) static TIME: Core = Core {
 	name:    "time",
-	title:   "Time",
-	about:   "The time of day, updated every second.",
+	title_key:   "core.time",
+	about_key:   "core.the_time_of_day_updated_every_second",
 	watch:   Watch { every: Some(Duration::from_secs(1)), prompt: true, ..Watch::NONE },
 	compute: |_| {
 		Out::Core(CoreFact::Time(
@@ -651,8 +650,8 @@ pub(crate) static TIME: Core = Core {
 
 pub(crate) static DIRENV: Core = Core {
 	name:    "direnv",
-	title:   "direnv",
-	about:   "Shown while direnv has loaded an environment.",
+	title_key:   "core.direnv",
+	about_key:   "core.shown_while_direnv_has_loaded_an_environment",
 	watch:   Watch { env: &["DIRENV_DIR"], ..Watch::NONE },
 	compute: |cx| {
 		if cx.env("DIRENV_DIR").is_some_and(|v| !v.is_empty()) {
@@ -666,8 +665,8 @@ pub(crate) static DIRENV: Core = Core {
 
 pub(crate) static VIRTUALENV: Core = Core {
 	name:    "virtualenv",
-	title:   "Python virtualenv",
-	about:   "The active Python virtual environment; hidden when none is active.",
+	title_key:   "core.python_virtualenv",
+	about_key:   "core.the_active_python_virtual_environment_hidden_when_none_is_ac",
 	watch:   Watch { env: &["VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT"], ..Watch::NONE },
 	compute: |cx| match cx.env("VIRTUAL_ENV").filter(|v| !v.is_empty()) {
 		Some(venv) => Out::Core(CoreFact::Venv(venv.to_owned())),
@@ -678,8 +677,8 @@ pub(crate) static VIRTUALENV: Core = Core {
 
 pub(crate) static ANACONDA: Core = Core {
 	name:    "anaconda",
-	title:   "Conda environment",
-	about:   "The active conda environment; hidden when none is active.",
+	title_key:   "core.conda_environment",
+	about_key:   "core.the_active_conda_environment_hidden_when_none_is_active",
 	watch:   Watch {
 		env: &["CONDA_PREFIX", "CONDA_ENV_PATH", "CONDA_PROMPT_MODIFIER"],
 		..Watch::NONE
@@ -723,8 +722,8 @@ const PICKERS: [&str; 2] = [".tool-versions", ".mise.toml"];
 
 pub(crate) static NODE_VERSION: Core = Core {
 	name:    "node_version",
-	title:   "Node.js version",
-	about:   "The version of node, inside a project with a package.json.",
+	title_key:   "core.node_js_version",
+	about_key:   "core.the_version_of_node_inside_a_project_with_a_package_json",
 	watch:   Watch {
 		cwd: true,
 		files: &["package.json", ".nvmrc", ".node-version", ".tool-versions", ".mise.toml"],
@@ -745,8 +744,8 @@ pub(crate) static NODE_VERSION: Core = Core {
 
 pub(crate) static GO_VERSION: Core = Core {
 	name:    "go_version",
-	title:   "Go version",
-	about:   "The version of go, inside a Go module or under GOPATH.",
+	title_key:   "core.go_version",
+	about_key:   "core.the_version_of_go_inside_a_go_module_or_under_gopath",
 	watch:   Watch {
 		cwd: true,
 		env: &["GOPATH", "GOTOOLCHAIN"],
@@ -770,8 +769,8 @@ pub(crate) static GO_VERSION: Core = Core {
 
 pub(crate) static RUST_VERSION: Core = Core {
 	name:    "rust_version",
-	title:   "Rust version",
-	about:   "The version of rustc, inside a Cargo project.",
+	title_key:   "core.rust_version",
+	about_key:   "core.the_version_of_rustc_inside_a_cargo_project",
 	watch:   Watch {
 		cwd: true,
 		env: &["RUSTUP_TOOLCHAIN", "RUSTUP_HOME"],

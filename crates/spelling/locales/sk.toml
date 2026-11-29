@@ -1,0 +1,11 @@
+# Slovenčina
+
+[command]
+empty_line = "prázdny riadok"
+spelling = "Skontrolovať pravopis v textových poliach cieľového dokumentu podľa slovníka, ktorý za chybné považuje iba slová WORD (GUESS: návrhy opráv; off: bez kontroly pravopisu)"
+unknown = "{command}: nie je príkaz nástroja stencil-spelling"
+
+[menu]
+ignore = "Ignorovať pravopisnú chybu"
+learn = "Pridať slovo do slovníka"
+no_guesses = "Nenašli sa žiadne návrhy"

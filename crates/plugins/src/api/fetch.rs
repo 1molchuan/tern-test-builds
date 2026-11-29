@@ -165,13 +165,13 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 		"fetch",
 		lua.create_function(move |lua, (url, opts, cb): (String, Value, Option<Function>)| {
 			let (opts, cb) = super::opts_and_callback(opts, cb)
-				.ok_or_else(|| mlua::Error::runtime("tern.fetch(url, opts?, cb): bad arguments"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("fetch.arguments")))?;
 			let stream = match &opts {
 				Some(opts) => opts.get::<Option<Function>>("stream")?,
 				None => None,
 			};
 			if stream.is_some() && state.profile == Profile::Carly {
-				return Err(mlua::Error::runtime("tern.fetch: stream is not available to Carly"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("fetch.carly_stream")));
 			}
 			state.check(Cap::Fetch)?;
 			let out = outgoing(&url, opts.as_ref())?;
@@ -269,7 +269,11 @@ pub(super) fn table(lua: &Lua, response: &Result<Answer, Error>) -> mlua::Result
 			t.set("status", 0)?;
 			t.set("headers", lua.create_table()?)?;
 			t.set("body", "")?;
-			t.set("error", error.to_string())?;
+			let message = match error {
+				Error::Http(error) => error.to_string(),
+				Error::Stopped => stencil_i18n::tr!("fetch.stopped").into_owned(),
+			};
+			t.set("error", message)?;
 			t.set("timed_out", matches!(error, Error::Http(ureq::Error::Timeout(_))))?;
 		},
 	}
@@ -374,11 +378,12 @@ pub(super) fn end(
 /// When `url` is not an absolute http(s) URL, the method, a header name or
 /// value doesn't parse, or an option has the wrong type.
 fn outgoing(url: &str, opts: Option<&Table>) -> mlua::Result<Outgoing> {
-	let bad =
-		|reason: &dyn std::fmt::Display| mlua::Error::runtime(format!("tern.fetch {url}: {reason}"));
+	let bad = |reason: &dyn std::fmt::Display| {
+		mlua::Error::runtime(stencil_i18n::tr!("fetch.io", url = url, reason = reason.to_string()))
+	};
 	let uri: Uri = url.parse().map_err(|e| bad(&e))?;
 	if !matches!(uri.scheme_str(), Some("http" | "https")) || uri.host().is_none() {
-		return Err(bad(&"not an absolute http or https URL"));
+		return Err(bad(&stencil_i18n::tr!("fetch.invalid_url")));
 	}
 	let mut head = Request::builder().uri(uri);
 	let (mut body, mut timeout) = (None, None);

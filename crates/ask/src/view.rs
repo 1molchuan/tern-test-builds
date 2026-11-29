@@ -89,7 +89,7 @@ fn entry(ask: &Ask, at: usize, entry: &Entry, shell: Option<&str>) -> Node<Msg> 
 				.key(at)
 				.into()
 		},
-		Entry::Stopped => ui::text(Span::new("Stopped").style("muted")).key(at).into(),
+		Entry::Stopped => ui::text(Span::new(stencil_i18n::tr!("view.stopped")).style("muted")).key(at).into(),
 	}
 }
 
@@ -104,9 +104,9 @@ fn thought(thought: &Thought, live: bool) -> Node<Msg> {
 	}
 	let took = thought.took.unwrap_or_default();
 	let label = if took.as_millis() >= 1000 {
-		format!("Thought for {:.1}s", took.as_secs_f64())
+		stencil_i18n::tr!("view.thought_duration", seconds = format!("{:.1}", took.as_secs_f64()))
 	} else {
-		String::from("Thought")
+		stencil_i18n::tr!("view.thought").into_owned()
 	};
 	ui::section()
 		.collapsible(true)
@@ -119,10 +119,10 @@ fn thought(thought: &Thought, live: bool) -> Node<Msg> {
 /// A file tool as an inline tool row.
 fn step(step: &Step) -> ui::Tool<Msg> {
 	let (title, kind) = match step.name.as_str() {
-		"read" => ("Read", "path"),
-		"grep" => ("Search", "pattern"),
-		"glob" => ("Find", "pattern"),
-		other => (other, "text"),
+		"read" => (stencil_i18n::tr!("view.read"), "path"),
+		"grep" => (stencil_i18n::tr!("view.search"), "pattern"),
+		"glob" => (stencil_i18n::tr!("view.find"), "pattern"),
+		other => (std::borrow::Cow::Borrowed(other), "text"),
 	};
 	let status = match step.state {
 		StepState::Running => "running",
@@ -131,7 +131,7 @@ fn step(step: &Step) -> ui::Tool<Msg> {
 	};
 	ui::tool(step.name.as_str())
 		.frame("inline")
-		.title(title)
+		.title(title.into_owned())
 		.target(step.target.as_str())
 		.target_kind(kind)
 		.intent(step.intent.as_str())
@@ -153,16 +153,16 @@ fn proposal(proposal: &Proposal, shell: Option<&str>) -> ui::Card<Msg> {
 	let verdict = |text: &str, tone: &str| ui::badge(text).key("end").tone(tone);
 	match proposal.state {
 		Verdict::Open => card.selected(true).end(
-			ui::button("Use")
+			ui::button(stencil_i18n::tr!("view.use"))
 				.key("end")
 				.variant("primary")
 				.size("sm")
 				.keys(["enter"])
 				.on_click(Msg::Use),
 		),
-		Verdict::Used => card.tone("success").end(verdict("Used", "success")),
-		Verdict::Revised => card.tone("muted").end(verdict("Revised", "muted")),
-		Verdict::Dismissed => card.tone("muted").end(verdict("Dismissed", "muted")),
+		Verdict::Used => card.tone("success").end(verdict(&stencil_i18n::tr!("view.used"), "success")),
+		Verdict::Revised => card.tone("muted").end(verdict(&stencil_i18n::tr!("view.revised"), "muted")),
+		Verdict::Dismissed => card.tone("muted").end(verdict(&stencil_i18n::tr!("view.dismissed"), "muted")),
 	}
 }
 
@@ -189,15 +189,15 @@ fn said(icon: &str, tone: &str, body: Node<Msg>) -> ui::Row<Msg> {
 /// The field for `phase`.
 fn field(phase: &Phase, field: &Field) -> ui::Input<Msg> {
 	let placeholder = match phase {
-		Phase::Prompting => "Ask omp anything",
-		Phase::Answering { .. } => "Your answer",
-		_ => "Or say what to change",
+		Phase::Prompting => stencil_i18n::tr!("view.prompt"),
+		Phase::Answering { .. } => stencil_i18n::tr!("view.answer"),
+		_ => stencil_i18n::tr!("view.change"),
 	};
 	let mut input = ui::input()
 		.key("field")
 		.text(field.text.as_str())
 		.cursor(field.cursor())
-		.placeholder(placeholder)
+		.placeholder(placeholder.into_owned())
 		.on_focus(Msg::Focus);
 	if *phase == Phase::Prompting {
 		input = input.prompt(Span::new("? ").style("accent strong"));
@@ -209,15 +209,15 @@ fn field(phase: &Phase, field: &Field) -> ui::Input<Msg> {
 fn legend(ask: &Ask, phase: &Phase, field: &Field) -> ui::Row<Msg> {
 	let typed = !field.text.is_empty();
 	let enter = match phase {
-		Phase::Prompting => " ask",
-		Phase::Answering { .. } => " answer",
-		_ if typed => " revise",
-		_ => " use",
+		Phase::Prompting => stencil_i18n::tr!("view.ask_hint"),
+		Phase::Answering { .. } => stencil_i18n::tr!("view.answer_hint"),
+		_ if typed => stencil_i18n::tr!("view.revise_hint"),
+		_ => stencil_i18n::tr!("view.use_hint"),
 	};
 	let esc = match phase {
-		_ if typed => " clear",
-		Phase::Deciding { .. } => " dismiss",
-		_ => " cancel",
+		_ if typed => stencil_i18n::tr!("view.clear_hint"),
+		Phase::Deciding { .. } => stencil_i18n::tr!("view.dismiss_hint"),
+		_ => stencil_i18n::tr!("view.cancel_hint"),
 	};
 	let keys = ui::text(vec![
 		Span::new("enter").style("key"),
@@ -233,21 +233,21 @@ fn legend(ask: &Ask, phase: &Phase, field: &Field) -> ui::Row<Msg> {
 /// model.
 fn working(ask: &Ask) -> ui::Row<Msg> {
 	let doing = match ask.activity() {
-		Activity::Thinking => "Thinking",
-		Activity::Writing => "Writing",
-		Activity::Step(intent) if !intent.trim().is_empty() => intent,
-		Activity::Step(_) => "Looking around",
-		Activity::Waiting => "Working",
+		Activity::Thinking => stencil_i18n::tr!("view.thinking"),
+		Activity::Writing => stencil_i18n::tr!("view.writing"),
+		Activity::Step(intent) if !intent.trim().is_empty() => std::borrow::Cow::Borrowed(intent),
+		Activity::Step(_) => stencil_i18n::tr!("view.looking"),
+		Activity::Waiting => stencil_i18n::tr!("view.working"),
 	};
 	let status = ui::row()
 		.key("doing")
 		.gap("sm")
 		.align("center")
 		.child(ui::spinner().key("spin").style("starburst"))
-		.child(ui::shimmer(doing).key("label"))
+		.child(ui::shimmer(doing.into_owned()).key("label"))
 		.child(ui::elapsed().key("age").format("short").since(ask.since))
 		.child(
-			ui::text(vec![Span::new("esc").style("key"), Span::new(" stop").style("muted")])
+			ui::text(vec![Span::new("esc").style("key"), Span::new(stencil_i18n::tr!("view.stop_hint")).style("muted")])
 				.key("keys"),
 		);
 	bar(ask, "working", status.into())

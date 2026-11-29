@@ -11,6 +11,7 @@
 //! The kernel's inspection replies come here first ([`poll`]): the
 //! tooltip's own, the Help sheet's ([`super::help`]), the rest dropped.
 
+use stencil_i18n::tr;
 use stencil_notebook::{MimeBundle, kernel::RequestId};
 use stencil_ui::{
 	Event, InlineStyle, Key, KeyPress, NodeId, Ui, Zoom,
@@ -190,7 +191,7 @@ fn show(app: &mut Tern, id: u64, asked: Asked, found: bool, data: &MimeBundle) {
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let r = ui!(ui, body =>
-		<div class="nb-tip" role="tooltip" aria-label="Inspection"
+		<div class="nb-tip" role="tooltip" aria-label={tr!("blocks.notebook.inspection")}
 			on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
 			<div ref=text class="nb-tip-text nbo-text"/>
 		</div>

@@ -6,9 +6,11 @@
 //! quick actions (new branch, stash, pop, more), as compact icon buttons in
 //! `.gb-tools`. Fetch, pull and push spin while they run.
 
+use stencil_i18n::tr;
 use stencil_git::{
 	model::{Head, LfsOp, PullMode, short},
 	ops::Op,
+	repo::{PendingKind, RepoSession},
 };
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
@@ -49,8 +51,8 @@ struct Tools {
 	head: Option<(String, bool)>,
 	/// Ahead / behind the upstream.
 	ab:   (u32, u32),
-	/// Operations in flight (labels).
-	busy: Vec<String>,
+	/// Whether fetch, pull and push are running.
+	busy: (bool, bool, bool),
 	/// Undo / redo available.
 	undo: (bool, bool),
 }
@@ -70,34 +72,34 @@ pub fn mount(app: &mut Tern, id: u64) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, host =>
 		<div class="gb-tb-root" style="display:contents">
-			<button ref=back class="icon-btn gb-tb gone" aria-label="Back"
+			<button ref=back class="icon-btn gb-tb gone" aria-label={tr!("git.toolbar.back")}
 				on:click={move |app: &mut Tern, _| super::back(app, id)}><i:back/></button>
-			<button ref=branch class="gb-tb-branch" title="Switch branch"
+			<button ref=branch class="gb-tb-branch" title={tr!("git.toolbar.switch_branch")}
 				on:click={move |app: &mut Tern, _| act(app, id, super::palette::branches)}/>
-			<div class="gb-grp" role="group" aria-label="Sync">
-				<button ref=fetch class="icon-btn gb-tb sy" aria-label="Fetch all remotes" title="Fetch all remotes"
+			<div class="gb-grp" role="group" aria-label={tr!("git.toolbar.sync")}>
+				<button ref=fetch class="icon-btn gb-tb sy" aria-label={tr!("git.toolbar.fetch_all_remotes")} title={tr!("git.toolbar.fetch_all_remotes")}
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { app.session.repos.fetch(&origin.root); app.render(); })}><i:fetch/></button>
-				<button ref=pull class="icon-btn gb-tb sy" aria-label="Pull" title="Pull"
+				<button ref=pull class="icon-btn gb-tb sy" aria-label={tr!("git.toolbar.pull")} title={tr!("git.toolbar.pull")}
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { app.session.repos.pull(&origin.root, None); app.render(); })}><i:pull/></button>
-				<button class="icon-btn gb-tb sy chev" aria-label="Pull options" title="Pull options"
+				<button class="icon-btn gb-tb sy chev" aria-label={tr!("git.toolbar.pull_options")} title={tr!("git.toolbar.pull_options")}
 					on:click={move |app: &mut Tern, ev| pull_menu(app, id, ev)}><i:chev/></button>
-				<button ref=push class="icon-btn gb-tb sy" aria-label="Push" title="Push"
+				<button ref=push class="icon-btn gb-tb sy" aria-label={tr!("git.toolbar.push")} title={tr!("git.toolbar.push")}
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { super::run(app, origin, Op::Push { force: false }); app.render(); })}><i:push/></button>
 			</div>
-			<div class="gb-grp" role="group" aria-label="History">
-				<button ref=undo class="icon-btn gb-tb" aria-label="Undo" title={super::titled("Undo", crate::view::keymap::GitKey::Undo)}
+			<div class="gb-grp" role="group" aria-label={tr!("git.toolbar.history")}>
+				<button ref=undo class="icon-btn gb-tb" aria-label={tr!("git.toolbar.undo")} title={super::titled(&tr!("git.toolbar.undo"), crate::view::keymap::GitKey::Undo)}
 					on:click={move |app: &mut Tern, _| act(app, id, undo)}><i:undo/></button>
-				<button ref=redo class="icon-btn gb-tb" aria-label="Redo" title={super::titled("Redo", crate::view::keymap::GitKey::Redo)}
+				<button ref=redo class="icon-btn gb-tb" aria-label={tr!("git.toolbar.redo")} title={super::titled(&tr!("git.toolbar.redo"), crate::view::keymap::GitKey::Redo)}
 					on:click={move |app: &mut Tern, _| act(app, id, redo)}><i:redo/></button>
 			</div>
-			<div ref=actions class="gb-grp" role="group" aria-label="Actions">
-				<button class="icon-btn gb-tb" aria-label="New branch" title={super::titled("New branch", crate::view::keymap::GitKey::NewBranch)}
+			<div ref=actions class="gb-grp" role="group" aria-label={tr!("git.toolbar.actions")}>
+				<button class="icon-btn gb-tb" aria-label={tr!("git.toolbar.new_branch")} title={super::titled(&tr!("git.toolbar.new_branch"), crate::view::keymap::GitKey::NewBranch)}
 					on:click={move |app: &mut Tern, _| act(app, id, new_branch)}><i:branch/></button>
-				<button class="icon-btn gb-tb" aria-label="Stash changes" title="Stash changes"
+				<button class="icon-btn gb-tb" aria-label={tr!("git.toolbar.stash_changes")} title={tr!("git.toolbar.stash_changes")}
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { super::run(app, origin, Op::Stash(None)); app.render(); })}><i:stash/></button>
-				<button class="icon-btn gb-tb" aria-label="Pop stash" title="Pop stash"
+				<button class="icon-btn gb-tb" aria-label={tr!("git.toolbar.pop_stash")} title={tr!("git.toolbar.pop_stash")}
 					on:click={move |app: &mut Tern, _| act(app, id, |app, origin| { super::run(app, origin, Op::StashPop(0)); app.render(); })}><i:rewind/></button>
-				<button class="icon-btn gb-tb" aria-label="More actions" title="More actions"
+				<button class="icon-btn gb-tb" aria-label={tr!("git.toolbar.more_actions")} title={tr!("git.toolbar.more_actions")}
 					on:click={move |app: &mut Tern, ev| more_menu(app, id, ev)}><i:more/></button>
 			</div>
 		</div>
@@ -129,7 +131,7 @@ fn tools(app: &Tern, id: u64) -> Tools {
 	let ab = repo
 		.and_then(|r| r.snap.branches.iter().find(|b| b.current))
 		.map_or_default(|b| (b.ahead, b.behind));
-	let busy = repo.map_or_default(|r| r.running.iter().map(|p| p.label.clone()).collect());
+	let busy = repo.map_or_default(sync_running);
 	let undo = repo.map_or_default(|r| (!r.undo.is_empty(), !r.redo.is_empty()));
 	let back = app
 		.session
@@ -141,6 +143,22 @@ fn tools(app: &Tern, id: u64) -> Tools {
 				.map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned())
 		});
 	Tools { back, head, ab, busy, undo }
+}
+
+/// Whether this repository's fetch, pull and push controls are busy, in that order.
+pub(super) fn sync_running(repo: &RepoSession) -> (bool, bool, bool) {
+	let (mut fetch, mut pull, mut push) = (false, false, false);
+	for p in &repo.running {
+		match repo.pending_kind(p.ticket) {
+			Some(PendingKind::Fetch) => fetch = true,
+			Some(PendingKind::Pull) => pull = true,
+			Some(PendingKind::Push | PendingKind::PushTag | PendingKind::CommitAndPush) => {
+				push = true;
+			},
+			_ => {},
+		}
+	}
+	(fetch, pull, push)
 }
 
 /// Syncs git block `id`'s branch, counts and states.
@@ -157,7 +175,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let ui = &mut app.ui;
 	ui.toggle_class(t.back, "gone", next.back.is_none());
 	if let Some(name) = &next.back {
-		ui.set_attr(t.back, "title", format!("Back to {name}"));
+		ui.set_attr(t.back, "title", tr!("git.toolbar.back_to_name", name = name));
 	}
 	ui.clear_children(t.branch);
 	ui.toggle_class(t.branch, "gone", next.head.is_none());
@@ -175,10 +193,10 @@ pub fn sync(app: &mut Tern, id: u64) {
 			}
 		}
 	}
-	let busy = |label: &str| next.busy.iter().any(|b| b.starts_with(label));
-	ui.toggle_class(t.fetch, "busy", busy("Fetch"));
-	ui.toggle_class(t.pull, "busy", busy("Pull"));
-	ui.toggle_class(t.push, "busy", busy("Push") || busy("Commit and push"));
+	let (fetch, pull, push) = next.busy;
+	ui.toggle_class(t.fetch, "busy", fetch);
+	ui.toggle_class(t.pull, "busy", pull);
+	ui.toggle_class(t.push, "busy", push);
 	set_count(ui, t.pull, next.ab.1);
 	set_count(ui, t.push, next.ab.0);
 	let has_repo = next.head.is_some();
@@ -267,7 +285,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	};
 	let o = origin.clone();
 	let mut items = vec![
-		MenuItem::new("Fetch all remotes")
+		MenuItem::new(tr!("git.toolbar.fetch_all_remotes"))
 			.lead(Icon::Fetch)
 			.on_click(move |app: &mut Tern| {
 				app.session.repos.fetch(&o.root);
@@ -276,7 +294,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	];
 	let o = origin.clone();
 	items.push(
-		MenuItem::new("Create branch…")
+		MenuItem::new(tr!("git.toolbar.create_branch"))
 			.lead(Icon::Branch)
 			.sub(crate::view::menus::chord(&crate::view::keymap::shown_caps(
 				&crate::view::keymap::Action::Git(crate::view::keymap::GitKey::NewBranch),
@@ -285,7 +303,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	);
 	let o = origin.clone();
 	items.push(
-		MenuItem::new("Stash changes")
+		MenuItem::new(tr!("git.toolbar.stash_changes"))
 			.lead(Icon::Stash)
 			.on_click(move |app: &mut Tern| {
 				super::run(app, &o, Op::Stash(None));
@@ -294,7 +312,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	);
 	let o = origin.clone();
 	items.push(
-		MenuItem::new("Add remote…")
+		MenuItem::new(tr!("git.toolbar.add_remote"))
 			.lead(Icon::Globe)
 			.on_click(move |app: &mut Tern| super::dialog::open(app, &o, Form::AddRemote)),
 	);
@@ -313,7 +331,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	items.push(MenuItem::separator());
 	let o = origin.clone();
 	items.push(
-		MenuItem::new("Open terminal here")
+		MenuItem::new(tr!("git.toolbar.open_terminal_here"))
 			.lead(Icon::Terminal)
 			.on_click(move |app: &mut Tern| menus::external_terminal(app, &o)),
 	);
@@ -321,7 +339,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 	if menus::here(&origin) {
 		let o = origin.clone();
 		items.push(
-			MenuItem::new("Open in external editor")
+			MenuItem::new(tr!("git.toolbar.open_in_external_editor"))
 				.lead(Icon::Open)
 				.on_click(move |app: &mut Tern| menus::external_editor(app, &o, None)),
 		);
@@ -333,7 +351,7 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 		.is_some_and(|r| r.snap.working.staged().next().is_some());
 	if staged {
 		items.push(
-			MenuItem::new("View staged changes")
+			MenuItem::new(tr!("git.toolbar.view_staged_changes"))
 				.lead(Icon::Diff)
 				.on_click(move |app: &mut Tern| {
 					app.session

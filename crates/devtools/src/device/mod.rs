@@ -47,8 +47,8 @@ impl Screen {
 /// A device the toolbar emulates.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Preset {
-	/// Its name in the menu.
-	pub name:   &'static str,
+	/// The translation key for its name in the menu.
+	pub name_key:   &'static str,
 	/// Viewport width in CSS px.
 	pub width:  f32,
 	/// Viewport height in CSS px.
@@ -64,49 +64,49 @@ pub struct Preset {
 /// phones.
 pub const PRESETS: &[Preset] = &[
 	Preset {
-		name:   "Desktop",
+		name_key: "device.preset_desktop",
 		width:  1440.0,
 		height: 900.0,
 		scale:  None,
 		screen: Screen::Desktop,
 	},
 	Preset {
-		name:   "Desktop (small)",
+		name_key: "device.preset_desktop_small",
 		width:  1280.0,
 		height: 800.0,
 		scale:  None,
 		screen: Screen::Desktop,
 	},
 	Preset {
-		name:   "MacBook Pro 14″",
+		name_key: "device.preset_macbook_pro",
 		width:  1512.0,
 		height: 982.0,
 		scale:  None,
 		screen: Screen::Desktop,
 	},
 	Preset {
-		name:   "iPad (landscape)",
+		name_key: "device.preset_ipad_landscape",
 		width:  1024.0,
 		height: 768.0,
 		scale:  None,
 		screen: Screen::Ios,
 	},
 	Preset {
-		name:   "iPad Pro 11″",
+		name_key: "device.preset_ipad_pro",
 		width:  834.0,
 		height: 1194.0,
 		scale:  None,
 		screen: Screen::Ios,
 	},
 	Preset {
-		name:   "iPhone 15",
+		name_key: "device.preset_iphone",
 		width:  393.0,
 		height: 852.0,
 		scale:  Some(3.0),
 		screen: Screen::Ios,
 	},
 	Preset {
-		name:   "Pixel 7",
+		name_key: "device.preset_pixel",
 		width:  412.0,
 		height: 915.0,
 		scale:  Some(2.6),
@@ -301,7 +301,7 @@ mod tests {
 
 	/// The index of the preset named `name`.
 	fn preset(name: &str) -> usize {
-		PRESETS.iter().position(|d| d.name == name).unwrap()
+		PRESETS.iter().position(|d| d.name_key == name).unwrap()
 	}
 
 	/// A mouse event at `(x, y)` with `mods`: `down`, `move` or `up`.
@@ -319,7 +319,7 @@ mod tests {
 	fn presets_rotate_and_detach_restore_the_window_viewport() {
 		let mut p = Pair::default();
 		p.front.show_device(true);
-		let phone = preset("iPhone 15");
+		let phone = preset("device.preset_iphone");
 		p.send(Request::Device(R::Preset(phone)));
 		p.settle();
 		assert_eq!(p.target.viewport, (Size::new(393.0, 852.0), 3.0));
@@ -379,7 +379,7 @@ mod tests {
 					app.log.push(format!("{name} {:?}", ev.pointer.kind));
 				});
 		}
-		p.send(Request::Device(R::Preset(preset("iPhone 15"))));
+		p.send(Request::Device(R::Preset(preset("device.preset_iphone"))));
 		p.settle();
 		assert!(p.front.model().device.touch);
 		let handles = |p: &mut Pair| p.target.document().host_config().caps.selection_handles;

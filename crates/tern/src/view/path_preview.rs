@@ -25,6 +25,7 @@
 //! ([`super::termlinks::held`]); [`link`] for the URL the pane menu's
 //! route reports under one.
 
+use stencil_i18n::tr;
 use std::path::Path;
 
 use stencil_highlight::Grammar;
@@ -438,7 +439,7 @@ fn head(target: &Target) -> Head {
 			};
 			Head {
 				icon,
-				label: format!("Preview: {name}"),
+				label: tr!("phone.path_preview.preview", name = &name),
 				title: format!("{}{at}", file.path.display()),
 				dir: parent,
 				name,
@@ -454,7 +455,7 @@ fn head(target: &Target) -> Head {
 				.map_or((rest, ""), |i| (&rest[..i], &rest[i..]));
 			Head {
 				icon:  Icon::Globe,
-				label: format!("Preview: {host}"),
+				label: tr!("phone.path_preview.preview", name = host),
 				title: url.clone(),
 				dir:   scheme,
 				name:  host.to_owned(),
@@ -471,34 +472,34 @@ fn acts(app: &Tern, target: &Target) -> Vec<(String, Icon, bool, Act)> {
 	match target {
 		Target::Path { line, col, dir, .. } => {
 			let open = match (line, col) {
-				(Some(l), Some(c)) => format!("Open at {l}:{c}"),
-				(Some(l), None) => format!("Open at line {l}"),
-				_ => String::from("Open"),
+				(Some(l), Some(c)) => tr!("phone.path_preview.open_at_column", line = *l, column = *c),
+				(Some(l), None) => tr!("phone.path_preview.open_at_line", line = *l),
+				_ => tr!("phone.path_preview.open").into_owned(),
 			};
 			let icon = if *dir { Icon::Folder } else { Icon::File };
 			rows.push((open, icon, false, Act::Open));
-			rows.push((String::from("Insert path at prompt"), Icon::PathInsert, false, Act::Insert));
-			rows.push((String::from("Copy path"), Icon::Copy, false, Act::Copy));
-			rows.push((String::from("Show in Files"), Icon::Folder, true, Act::Reveal));
+			rows.push((tr!("phone.path_preview.insert_path_at_prompt").into_owned(), Icon::PathInsert, false, Act::Insert));
+			rows.push((tr!("phone.path_preview.copy_path").into_owned(), Icon::Copy, false, Act::Copy));
+			rows.push((tr!("phone.path_preview.show_in_files").into_owned(), Icon::Folder, true, Act::Reveal));
 			if SHARES {
-				rows.push((String::from("Share…"), Icon::Share, false, Act::Share));
+				rows.push((tr!("phone.path_preview.share").into_owned(), Icon::Share, false, Act::Share));
 			}
 		},
 		Target::Url { url, .. } => {
-			rows.push((String::from("Open link"), Icon::Open, false, Act::Open));
+			rows.push((tr!("phone.path_preview.open_link").into_owned(), Icon::Open, false, Act::Open));
 			if browser::is_web(url) {
 				rows.push(match app.session.settings.link_target {
 					LinkTarget::Tern => {
-						(String::from("Open in browser"), Icon::Open, false, Act::OpenBrowser)
+						(tr!("phone.path_preview.open_in_browser").into_owned(), Icon::Open, false, Act::OpenBrowser)
 					},
 					LinkTarget::Browser => {
-						(String::from("Open in Tern"), Icon::Globe, false, Act::OpenTern)
+						(tr!("phone.path_preview.open_in_tern").into_owned(), Icon::Globe, false, Act::OpenTern)
 					},
 				});
 			}
-			rows.push((String::from("Copy link"), Icon::Copy, false, Act::Copy));
+			rows.push((tr!("phone.path_preview.copy_link").into_owned(), Icon::Copy, false, Act::Copy));
 			if SHARES {
-				rows.push((String::from("Share…"), Icon::Share, true, Act::Share));
+				rows.push((tr!("phone.path_preview.share").into_owned(), Icon::Share, true, Act::Share));
 			}
 		},
 	}

@@ -1,0 +1,182 @@
+[action]
+cancel = "取消"
+close = "关闭"
+
+[avatar]
+account = "账户"
+
+[breadcrumbs]
+label = "面包屑导航"
+options_for = "{item}的选项"
+overflow = "更多导航层级"
+
+[browser]
+address = "地址"
+address_prompt = "搜索或输入网址"
+blank_help = "在上方输入网址或搜索词"
+loading = "正在加载…"
+loads_from = "从 {via} 加载"
+new_page = "新建页面"
+open_default = "在默认浏览器中打开"
+open_external = "在默认浏览器中打开"
+predictions = "搜索建议"
+reload = "重新加载"
+reloading = "{error} 正在重新加载…"
+security_key = "此页面要求使用安全密钥或通行密钥，但这里不支持。"
+stop = "停止加载"
+toolbar = "浏览器"
+website_data = "网站数据：{label}"
+
+[caret]
+bar = "竖线"
+blaze = "烈焰"
+block = "方块"
+boom = "爆裂"
+box_boom = "方框爆裂"
+box_ripple = "方框涟漪"
+comet = "彗星"
+echo = "回声"
+off = "关闭"
+ripple = "涟漪"
+soft = "柔和"
+sparks = "火花"
+underline = "下划线"
+warp = "扭曲"
+
+[cell]
+expected = "像素值（2, -1）或百分比（\"20%\"）"
+invalid = "请输入整数像素值（2, -1）或百分比（20%）"
+
+[color]
+colors = "颜色"
+custom = "自定义颜色"
+custom_help = "自定义颜色  {horizontal} 色相 · {vertical} 颜色深浅"
+hex = "十六进制颜色"
+none = "无"
+picker = "颜色"
+recent = "最近使用"
+recent_colors = "最近使用的颜色"
+swatches = "色样"
+
+[completion]
+more = "还有 {count} 项 · 输入以缩小范围"
+
+[drag]
+canceled = "已取消拖动"
+complete = "已完成放置"
+
+[field]
+clear = "清除"
+decrease = "减小"
+filter = "筛选"
+increase = "增大"
+
+[form]
+required = "必填"
+
+[grid]
+cell_value = "单元格值"
+select_all = "全选"
+
+[json_tree]
+array = "数组({count})"
+copy_path = "复制路径"
+copy_value = "复制值"
+show_more = "再显示 {count} 项（剩余 {left} 项）"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "后退"
+forward = "前进"
+
+[pager]
+first = "首页"
+last = "末页"
+next = "下一页"
+numbered = "{label} {number}"
+page = "页"
+previous = "上一页"
+range = "第 {first, number} – {last, number} 项，共 {total, number} 项"
+
+[palette]
+name = "命令面板"
+
+[prefs]
+add_shortcut = "添加快捷键"
+add_shortcut_for = "为 {label} 添加快捷键"
+back_to = "返回 {title}"
+changed = "已偏离默认值"
+changed_count = "{count} 项设置已修改"
+changed_default = "已修改（默认值：{default}）"
+close = "关闭 {title}"
+decrease = "减小 {label}"
+disabled_page = "{title} · {reason}"
+done = "完成"
+eyebrow = "{index} · {title}"
+hidden = "已隐藏"
+increase = "增大 {label}"
+label_value = "{label}：{value}"
+open_section = "打开 {page} 的 {section} 部分"
+pages = "页面"
+remove_shortcut = "移除 {name}"
+remove_shortcut_from = "从{label}中移除{name}"
+reorder = "拖动以重新排序"
+reset = "重置"
+reset_default = "重置为默认值"
+search = "搜索设置"
+search_count = "搜索 · {count} {count, plural, other {项设置}}"
+search_hint = "试试更短的搜索词，或输入页面名称。"
+search_matches = "与“{query}”匹配的设置"
+search_none = "没有与“{query}”匹配的设置"
+shortcut_prompt = "按下快捷键"
+shortcuts_changed = "已偏离默认设置"
+shortcuts_restore = "恢复默认快捷键"
+shortcuts_restore_for = "恢复{label}的默认快捷键"
+suggestions = "建议"
+suggestions_for = "{label}的建议"
+type_value = "输入{label}"
+
+[search]
+label = "搜索"
+no_matches = "无匹配结果"
+prompt = "搜索…"
+
+[select]
+no_options = "无可选项"
+prompt = "选择…"
+show_suggestions = "显示建议"
+
+[slider]
+labeled_maximum = "{label}，最大值"
+labeled_minimum = "{label}，最小值"
+maximum = "最大值"
+milliseconds = "{value} ms"
+minimum = "最小值"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  双击重置"
+resize = "调整大小"
+
+[status]
+done = "已完成"
+idle = "空闲"
+live = "实时"
+status = "状态"
+
+[tabs]
+close = "关闭{tab}"
+
+[tree]
+collapse = "折叠"
+expand = "展开"

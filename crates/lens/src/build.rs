@@ -754,7 +754,13 @@ pub fn file_diagnostic(d: &Diag, cwd: Option<&Path>) -> Node {
 
 fn diagnostic_card(d: &Diag, cwd: Option<&Path>, grouped: bool) -> Node {
 	let tone = d.severity.tone();
-	let mut head = vec![span(d.severity.label(), &format!("strong {tone}"))];
+	let label = match d.severity {
+		Severity::Error => stencil_i18n::tr!("build.error"),
+		Severity::Warning => stencil_i18n::tr!("build.warning"),
+		Severity::Note => stencil_i18n::tr!("build.note"),
+		Severity::Help => stencil_i18n::tr!("build.help"),
+	};
+	let mut head = vec![span(label, &format!("strong {tone}"))];
 	if let Some(code) = &d.code {
 		head.push(span(" ", ""));
 		head.push(span(code.clone(), "code"));
@@ -818,9 +824,9 @@ fn diagnostic_card(d: &Diag, cwd: Option<&Path>, grouped: bool) -> Node {
 pub fn test_summary(passed: u32, failed: u32, skipped: u32, took: Option<&str>) -> Node {
 	let total = f64::from(passed) + f64::from(failed) + f64::from(skipped);
 	let parts: Vec<Value> = [
-		(passed, "toolDiffAdded", "passed"),
-		(failed, "toolDiffRemoved", "failed"),
-		(skipped, "toolDiffContext", "skipped"),
+		(passed, "toolDiffAdded", stencil_i18n::tr!("build.passed_label")),
+		(failed, "toolDiffRemoved", stencil_i18n::tr!("build.failed_label")),
+		(skipped, "toolDiffContext", stencil_i18n::tr!("build.skipped_label")),
 	]
 	.into_iter()
 	.filter(|(n, ..)| *n > 0)
@@ -833,14 +839,14 @@ pub fn test_summary(passed: u32, failed: u32, skipped: u32, took: Option<&str>) 
 	} else {
 		node("meter", props([("parts", Value::Array(parts))]), Vec::new())
 	};
-	let mut counts = vec![span(format!("{passed} passed"), "success")];
+	let mut counts = vec![span(stencil_i18n::tr!("build.passed", passed = passed), "success")];
 	if failed > 0 {
 		counts.push(span(" · ", "muted"));
-		counts.push(span(format!("{failed} failed"), "error strong"));
+		counts.push(span(stencil_i18n::tr!("build.failed", failed = failed), "error strong"));
 	}
 	if skipped > 0 {
 		counts.push(span(" · ", "muted"));
-		counts.push(span(format!("{skipped} skipped"), "muted"));
+		counts.push(span(stencil_i18n::tr!("build.skipped", skipped = skipped), "muted"));
 	}
 	if let Some(took) = took {
 		counts.push(span(" · ", "muted"));
@@ -888,7 +894,7 @@ pub fn radio(name: &str, value: &str, checked: bool) -> Node {
 
 /// Muted "… N more (Raw shows everything)" line.
 pub fn overflow(hidden: usize) -> Node {
-	text(vec![span(format!("… {hidden} more (Raw shows everything)"), "muted")])
+	text(vec![span(stencil_i18n::tr!("build.more_raw_shows_everything", hidden = hidden), "muted")])
 }
 
 /// Extension trait for extra props on any node.

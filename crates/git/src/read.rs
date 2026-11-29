@@ -40,6 +40,7 @@ use std::{
 };
 
 use stencil_hash::{Fnv64, HashMap, HashSet, StableHasher, stable_hash};
+use stencil_i18n::tr;
 
 use crate::{
 	GitError, Repo, graph,
@@ -204,7 +205,7 @@ pub fn commit_detail(repo: &Repo, id: &str, tree: bool) -> Result<CommitDetail, 
 	])?;
 	let fields: Vec<&str> = out.split('\0').collect();
 	if fields.len() < DETAIL_FIELDS || fields[0].is_empty() {
-		return Err(GitError::Invalid(format!("no commit {id}")));
+		return Err(GitError::Invalid(tr!("error.no-commit", id = id)));
 	}
 	let id = fields[0].to_owned();
 	let parents: Vec<String> = fields[1].split_whitespace().map(str::to_owned).collect();
@@ -253,7 +254,7 @@ pub fn range_detail(repo: &Repo, oldest: &str, newest: &str) -> Result<RangeDeta
 /// files and how many commits it spans. A branch is compared from its merge
 /// base with the branch it is compared with ([`ReviewSource::Branch`]).
 pub fn review_detail(repo: &Repo, source: ReviewSource) -> Result<ReviewDetail, GitError> {
-	let missing = |what: &str| GitError::Invalid(format!("no branch or commit {what}"));
+	let missing = |what: &str| GitError::Invalid(tr!("error.no-branch-or-commit", reference = what));
 	let (scope, base, from, to) = match &source {
 		ReviewSource::Commit(id) => (Scope::Commit(id.clone()), None, base_of(repo, id)?, id.clone()),
 		ReviewSource::Range { oldest, newest } => {
@@ -265,7 +266,7 @@ pub fn review_detail(repo: &Repo, source: ReviewSource) -> Result<ReviewDetail, 
 			let base = match base {
 				Some(base) => base.clone(),
 				None => compare_base(repo, tip)
-					.ok_or_else(|| GitError::Invalid(format!("no branch to compare {tip} with")))?,
+					.ok_or_else(|| GitError::Invalid(tr!("error.no-compare-branch", tip = tip)))?,
 			};
 			let base_id = commit_of(repo, &base).ok_or_else(|| missing(&base))?;
 			let fork = repo
@@ -273,7 +274,7 @@ pub fn review_detail(repo: &Repo, source: ReviewSource) -> Result<ReviewDetail, 
 				.trim()
 				.to_owned();
 			if fork.is_empty() {
-				return Err(GitError::Invalid(format!("{tip} and {base} share no history")));
+				return Err(GitError::Invalid(tr!("error.no-shared-history", tip = tip, base = &base)));
 			}
 			let scope = Scope::Compare { base: fork.clone(), tip: tip_id.clone() };
 			(scope, Some(base), fork, tip_id)
@@ -1465,7 +1466,7 @@ fn base_of(repo: &Repo, id: &str) -> Result<String, GitError> {
 	let mut ids = out.split_whitespace();
 	let own = ids
 		.next()
-		.ok_or_else(|| GitError::Invalid(format!("no commit {id}")))?;
+		.ok_or_else(|| GitError::Invalid(tr!("error.no-commit", id = id)))?;
 	Ok(ids.next().unwrap_or_else(|| empty_tree(own)).to_owned())
 }
 

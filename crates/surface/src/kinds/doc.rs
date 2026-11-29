@@ -70,6 +70,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_markdown::edit::{
 	Editor, EditorEvent, Node as MdNode, NodeType,
 	view::{NodeView, NodeViews},
@@ -375,8 +376,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	if !live.comment {
 		hide_bubble(ui, live);
 	}
-	let label = p.str("label").unwrap_or("Document");
-	ui.set_attr(live.text, "aria-label", label.to_owned());
+	let label = p
+		.str("label")
+		.map_or_else(|| tr!("doc.document").into_owned(), str::to_owned);
+	ui.set_attr(live.text, "aria-label", label);
 	read_prop(ui, live, node.text());
 	live.comments = comments(p.arr("comments"));
 	settle_comments(live);
@@ -482,17 +485,17 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let caret = div(ui, over, "sf-doc-caret");
 	let margin = div(ui, scroll, "sf-doc-margin");
 	ui.set_attr(margin, "role", "complementary");
-	ui.set_attr(margin, "aria-label", "Comments");
+	ui.set_attr(margin, "aria-label", tr!("doc.comments"));
 	let bubble = div(ui, el, "sf-doc-bubble");
 	let button = ui.create(Tag::Button);
 	ui.add_class(button, "sf-doc-bubble-comment");
 	ui.set_attr(button, "type", "button");
-	ui.set_text(button, "Comment");
+	ui.set_text(button, &tr!("doc.comment"));
 	ui.append(bubble, button);
 	let copy = ui.create(Tag::Button);
 	ui.add_class(copy, "sf-doc-bubble-copy");
 	ui.set_attr(copy, "type", "button");
-	ui.set_text(copy, "Copy");
+	ui.set_text(copy, &tr!("doc.copy"));
 	ui.append(bubble, copy);
 	let src = node.text();
 	let mut views = Views { figures: true, st: st.clone(), app: PhantomData };
@@ -1518,12 +1521,12 @@ fn fill<A: 'static>(ui: &mut Ui<A>, card: NodeId, key: &str, face: &Face) {
 		let input = ui.create(Tag::Textarea);
 		ui.add_class(input, "sf-doc-field");
 		let label = if key == DRAFT {
-			"Comment"
+			tr!("doc.comment")
 		} else {
-			"Edit comment"
+			tr!("doc.edit_comment")
 		};
 		ui.set_attr(input, "aria-label", label);
-		ui.set_attr(input, "placeholder", "Comment");
+		ui.set_attr(input, "placeholder", tr!("doc.comment"));
 		ui.set_attr(input, "rows", "2");
 		ui.append(card, input);
 		ui.set_input_value(input, text);
@@ -1538,11 +1541,11 @@ fn fill<A: 'static>(ui: &mut Ui<A>, card: NodeId, key: &str, face: &Face) {
 		ui.add_class(del, "sf-doc-del");
 		ui.set_attr(del, "type", "button");
 		let label = if key == DRAFT {
-			"Discard comment"
+			tr!("doc.discard_comment")
 		} else {
-			"Delete comment"
+			tr!("doc.delete_comment")
 		};
-		ui.set_attr(del, "aria-label", label);
+		ui.set_attr(del, "aria-label", label.clone());
 		ui.set_attr(del, "title", label);
 		super::chips::append_icon(ui, del, stencil_tern_icons::Icon::X);
 		ui.append(card, del);

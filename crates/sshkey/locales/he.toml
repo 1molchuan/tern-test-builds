@@ -1,0 +1,11 @@
+[error]
+malformed = "נתוני SSH במבנה לא תקין"
+unsupported = "אין תמיכה במפתחות {algorithm}"
+encrypted = "מוצפן"
+security-key = "מפתח אבטחה חותם באמצעות ssh-agent"
+mismatch = "המפתח הפרטי אינו תואם למפתח הציבורי שלו"
+bad-signature = "אימות החתימה נכשל"
+not-attested = "לא נגעו במפתח האבטחה, או שהוא לא אימת את המשתמש"
+sign = "לא ניתן לחתום: {why}"
+rsa-bits = "RSA באורך {bits} סיביות"
+

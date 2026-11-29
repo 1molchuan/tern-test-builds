@@ -17,7 +17,7 @@
 //! painters. Past [`SPARE`] unheld entries the least recently used are
 //! released, dropping retained SVGs or releasing raster uploads.
 
-#[cfg(native)]
+use stencil_i18n::tr;
 use std::time::Duration;
 use std::{
 	cell::RefCell,
@@ -688,7 +688,7 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
 		.read_to_end(&mut bytes)
 		.map_err(|e| e.to_string())?;
 	if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_BYTES {
-		return Err(String::from("file too large"));
+		return Err(tr!("blocks.notebook.file_too_large").into_owned());
 	}
 	Ok(bytes)
 }
@@ -736,8 +736,8 @@ fn browser_fetch(images: std::rc::Weak<RefCell<State>>, key: Key, url: String) {
 pub(crate) async fn browser_get(url: &str) -> Result<Vec<u8>, String> {
 	use wasm_bindgen::{JsCast as _, JsValue};
 	use wasm_bindgen_futures::JsFuture;
-	let why = |e: JsValue| e.as_string().unwrap_or_else(|| format!("{e:?}"));
-	let window = web_sys::window().ok_or_else(|| String::from("no window"))?;
+	let why = |e: JsValue| e.as_string().unwrap_or_else(|| tr!("blocks.notebook.e", e = format!("{e:?}")));
+	let window = web_sys::window().ok_or_else(|| tr!("blocks.notebook.no_window").into_owned())?;
 	let response = JsFuture::from(window.fetch_with_str(url))
 		.await
 		.map_err(why)?;
@@ -746,7 +746,7 @@ pub(crate) async fn browser_get(url: &str) -> Result<Vec<u8>, String> {
 		.as_bool()
 		.unwrap_or(false);
 	if !ok {
-		return Err(format!("{url} wasn't served"));
+		return Err(tr!("blocks.notebook.url_wasn_t_served", url = stencil_i18n::Arg::display(&url)));
 	}
 	let read: js_sys::Function = js_sys::Reflect::get(&response, &JsValue::from_str("arrayBuffer"))
 		.map_err(why)?
@@ -760,7 +760,7 @@ pub(crate) async fn browser_get(url: &str) -> Result<Vec<u8>, String> {
 	let buffer = JsFuture::from(body).await.map_err(why)?;
 	let bytes = js_sys::Uint8Array::new(&buffer);
 	if u64::from(bytes.length()) > MAX_BYTES {
-		return Err(String::from("image too large"));
+		return Err(tr!("blocks.notebook.image_too_large").into_owned());
 	}
 	Ok(bytes.to_vec())
 }

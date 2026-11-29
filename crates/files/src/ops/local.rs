@@ -264,7 +264,7 @@ fn move_into(out: &mut Outcome, items: &[PathBuf], into: &Path) {
 	let mut pairs = Vec::with_capacity(items.len());
 	for item in items {
 		let Some(name) = item.file_name() else {
-			out.fail(item, format!("Can't move \"{}\"", item.display()));
+			out.fail(item, stencil_i18n::tr!("operation.move", path = item.to_string_lossy()));
 			continue;
 		};
 		let dest = into.join(name);
@@ -274,7 +274,10 @@ fn move_into(out: &mut Outcome, items: &[PathBuf], into: &Path) {
 			continue;
 		}
 		if into.starts_with(item) {
-			out.fail(item, format!("Can't move \"{}\" into itself", display_name(item)));
+			out.fail(
+				item,
+				stencil_i18n::tr!("operation.move_into_itself", name = display_name(item)),
+			);
 			continue;
 		}
 		match rename_item(item, &dest) {
@@ -295,6 +298,7 @@ fn move_into(out: &mut Outcome, items: &[PathBuf], into: &Path) {
 /// Copies `items` into folder `into` under free names.
 fn copy_into(out: &mut Outcome, items: &[PathBuf], into: &Path) {
 	let mut created = Vec::with_capacity(items.len());
+	let copy = stencil_i18n::tr!("name.copy");
 	for item in items {
 		let meta = match fs::symlink_metadata(item) {
 			Ok(meta) => meta,
@@ -304,14 +308,17 @@ fn copy_into(out: &mut Outcome, items: &[PathBuf], into: &Path) {
 			},
 		};
 		let Some(name) = item.file_name() else {
-			out.fail(item, format!("Can't copy \"{}\"", item.display()));
+			out.fail(item, stencil_i18n::tr!("operation.copy", path = item.to_string_lossy()));
 			continue;
 		};
 		if meta.is_dir() && into.starts_with(item) {
-			out.fail(item, format!("Can't copy \"{}\" into itself", display_name(item)));
+			out.fail(
+				item,
+				stencil_i18n::tr!("operation.copy_into_itself", name = display_name(item)),
+			);
 			continue;
 		}
-		let dest = free_in(into, name, "copy", meta.is_dir());
+		let dest = free_in(into, name, &copy, meta.is_dir());
 		match copy_tree(item, &dest, &meta) {
 			Ok(()) => {
 				out.done.push(dest.clone());
@@ -394,7 +401,7 @@ fn untrash(t: &Trashed, trash: &Trash) -> Result<(), String> {
 		return Err(exists_message(&t.from));
 	}
 	if !taken(&t.to) {
-		return Err(format!("\"{}\" is no longer in the Trash", display_name(&t.from)));
+		return Err(stencil_i18n::tr!("operation.not_in_trash", name = display_name(&t.from)));
 	}
 	let result = match trash {
 		Trash::System => stencil_sys::trash::untrash(t),
@@ -563,7 +570,7 @@ fn copy_entry(
 	} else if kind.is_file() {
 		copy_file(src, dst, made)
 	} else {
-		Err(io::Error::new(io::ErrorKind::Unsupported, "Can't copy a special file"))
+		Err(io::Error::new(io::ErrorKind::Unsupported, stencil_i18n::tr!("operation.special_file")))
 	}
 }
 
@@ -626,13 +633,13 @@ fn display_name(path: &Path) -> std::borrow::Cow<'_, str> {
 
 /// `"name.rs" already exists`.
 fn exists_message(path: &Path) -> String {
-	format!("\"{}\" already exists", display_name(path))
+	stencil_i18n::tr!("operation.already_exists", name = display_name(path))
 }
 
 /// The message for a failure reading the source entry `path`.
 fn source_message(e: &io::Error, path: &Path) -> String {
 	if e.kind() == io::ErrorKind::NotFound {
-		format!("\"{}\" no longer exists", display_name(path))
+		stencil_i18n::tr!("operation.no_longer_exists", name = display_name(path))
 	} else {
 		os_message(e)
 	}
@@ -645,7 +652,7 @@ fn error_message(e: &io::Error, to: &Path) -> String {
 		io::ErrorKind::AlreadyExists => exists_message(to),
 		io::ErrorKind::NotFound => to.parent().map_or_else(
 			|| os_message(e),
-			|dir| format!("\"{}\" no longer exists", display_name(dir)),
+			|dir| stencil_i18n::tr!("operation.no_longer_exists", name = display_name(dir)),
 		),
 		_ => os_message(e),
 	}

@@ -9,18 +9,16 @@
 //! The filter field's context menu ([`PRESETS`], [`HELPERS`]) and the grid's
 //! "Use as filter" menu ([`CellFilter`]) are data here so every UI lists the
 //! same entries and writes the same text.
+//! [`help`] describes the filter syntax shown beside those menus.
 
 use std::ops::Range;
 
 use crate::sqlite::ident;
 
 /// The grammar as DB4S's filter fields explain it (their "What's This?").
-pub const HELP: &str =
-	"These input fields allow you to perform quick filters in the currently selected table.\nBy \
-	 default, the rows containing the input text are filtered out.\nThe following operators are \
-	 also supported:\n%\tWildcard\n>\tGreater than\n<\tLess than\n>=\tEqual to or \
-	 greater\n<=\tEqual to or less\n=\tEqual to: exact match\n<>\tUnequal: exact inverse \
-	 match\nx~y\tRange: values between x and y\n/regexp/\tValues matching the regular expression";
+pub fn help() -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!("filter.help")
+}
 
 /// The escape character LIKE filters use unless the user chose another
 /// (DB4S's `databrowser/filter_escape` default).
@@ -201,8 +199,8 @@ pub(crate) fn number(text: &str) -> Option<f64> {
 /// (DB4S's `setFilterHelper`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Template {
-	/// The menu label.
-	pub label:       &'static str,
+	/// The catalog key for the menu label.
+	label_key:       &'static str,
 	/// Text before the placeholder (or the whole text without one).
 	pub prefix:      &'static str,
 	/// Text after the placeholder.
@@ -212,6 +210,11 @@ pub struct Template {
 }
 
 impl Template {
+	/// The menu label.
+	pub fn label(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.label_key)
+	}
+
 	/// The text it writes into the filter field.
 	pub fn text(&self) -> String {
 		if self.placeholder {
@@ -233,33 +236,33 @@ impl Template {
 }
 
 const fn complete(label: &'static str, text: &'static str) -> Template {
-	Template { label, prefix: text, suffix: "", placeholder: false }
+	Template { label_key: label, prefix: text, suffix: "", placeholder: false }
 }
 
 const fn helper(label: &'static str, prefix: &'static str, suffix: &'static str) -> Template {
-	Template { label, prefix, suffix, placeholder: true }
+	Template { label_key: label, prefix, suffix, placeholder: true }
 }
 
 /// The complete filters of the filter field's menu (first group).
 pub const PRESETS: [Template; 4] = [
-	complete("Is NULL", "=NULL"),
-	complete("Is not NULL", "<>NULL"),
-	complete("Is empty", "=''"),
-	complete("Is not empty", "<>''"),
+	complete("filter_template.is_null", "=NULL"),
+	complete("filter_template.is_not_null", "<>NULL"),
+	complete("filter_template.is_empty", "=''"),
+	complete("filter_template.is_not_empty", "<>''"),
 ];
 
 /// The filter field's operator helpers (second group), each leaving a `?`
 /// to replace.
 pub const HELPERS: [Template; 9] = [
-	helper("Not containing…", "/^((?!", ").)*$/"),
-	helper("Equal to…", "=", ""),
-	helper("Not equal to…", "<>", ""),
-	helper("Greater than…", ">", ""),
-	helper("Less than…", "<", ""),
-	helper("Greater or equal…", ">=", ""),
-	helper("Less or equal…", "<=", ""),
-	helper("In range…", "?~", ""),
-	helper("Regular expression…", "/", "/"),
+	helper("filter_template.not_containing", "/^((?!", ").)*$/"),
+	helper("filter_template.equal_to", "=", ""),
+	helper("filter_template.not_equal_to", "<>", ""),
+	helper("filter_template.greater_than", ">", ""),
+	helper("filter_template.less_than", "<", ""),
+	helper("filter_template.greater_or_equal", ">=", ""),
+	helper("filter_template.less_or_equal", "<=", ""),
+	helper("filter_template.in_range", "?~", ""),
+	helper("filter_template.regular_expression", "/", "/"),
 ];
 
 /// The grid's "Use as filter" actions on a cell (DB4S
@@ -305,18 +308,18 @@ impl CellFilter {
 	];
 
 	/// The menu label.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Exact => "Use as Exact Filter",
-			Self::Containing => "Containing",
-			Self::NotContaining => "Not containing",
-			Self::NotEqual => "Not equal to",
-			Self::Greater => "Greater than",
-			Self::Less => "Less than",
-			Self::GreaterEqual => "Greater or equal",
-			Self::LessEqual => "Less or equal",
-			Self::Range => "Between this and…",
-			Self::Regexp => "Regular expression",
+			Self::Exact => stencil_i18n::tr!("filter_cell.use_as_exact_filter"),
+			Self::Containing => stencil_i18n::tr!("filter_cell.containing"),
+			Self::NotContaining => stencil_i18n::tr!("filter_cell.not_containing"),
+			Self::NotEqual => stencil_i18n::tr!("filter_cell.not_equal_to"),
+			Self::Greater => stencil_i18n::tr!("filter_cell.greater_than"),
+			Self::Less => stencil_i18n::tr!("filter_cell.less_than"),
+			Self::GreaterEqual => stencil_i18n::tr!("filter_cell.greater_or_equal"),
+			Self::LessEqual => stencil_i18n::tr!("filter_cell.less_or_equal"),
+			Self::Range => stencil_i18n::tr!("filter_cell.between_this_and"),
+			Self::Regexp => stencil_i18n::tr!("filter_cell.regular_expression"),
 		}
 	}
 
@@ -448,7 +451,7 @@ mod tests {
 		let not_containing = HELPERS[0];
 		assert_eq!(not_containing.text(), "/^((?!?).)*$/");
 		assert_eq!(not_containing.selection(), Some(6..7));
-		let range = HELPERS.iter().find(|t| t.label == "In range…").unwrap();
+		let range = HELPERS.iter().find(|t| t.label() == "In range…").unwrap();
 		assert_eq!(range.text(), "?~?");
 		assert_eq!(range.selection(), Some(2..3));
 		assert_eq!(&range.text()[range.selection().unwrap()], "?");

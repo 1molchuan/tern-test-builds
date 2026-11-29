@@ -193,10 +193,7 @@ mod lua {
 		if manifest::valid_id(id) {
 			return Ok(());
 		}
-		Err(mlua::Error::runtime(format!(
-			"tern.chrome.widget: bad id `{id}` (a lowercase letter, then up to 31 lowercase letters, \
-			 digits and `-`)"
-		)))
+		Err(mlua::Error::runtime(stencil_i18n::tr!("widget.id", id = id)))
 	}
 
 	/// Widget `id` (checked with [`check_id`]) as `tern.chrome.widget`'s
@@ -205,19 +202,21 @@ mod lua {
 	/// # Errors
 	/// No name or render function, an unknown icon or style.
 	pub fn spec(id: &str, spec: &Table) -> mlua::Result<Spec> {
-		let fail = |why: String| mlua::Error::runtime(format!("tern.chrome.widget `{id}`: {why}"));
+		let fail = |why: String| mlua::Error::runtime(stencil_i18n::tr!(
+			"widget.spec", id = id, reason = why
+		));
 		let name: String = spec
 			.get::<Option<String>>("name")?
-			.ok_or_else(|| fail(String::from("no name")))?;
+			.ok_or_else(|| fail(stencil_i18n::tr!("widget.no_name").into_owned()))?;
 		let render: Function = spec
 			.get::<Option<Function>>("render")?
-			.ok_or_else(|| fail(String::from("no render function")))?;
+			.ok_or_else(|| fail(stencil_i18n::tr!("widget.no_render").into_owned()))?;
 		let icon = spec
 			.get::<Option<String>>("icon")?
 			.map(|name| {
 				stencil_surface::icons::named(name.trim())
 					.map(|icon| icon.name().to_owned())
-					.ok_or_else(|| fail(format!("unknown icon `{name}`")))
+					.ok_or_else(|| fail(stencil_i18n::tr!("widget.icon", name = name.as_str())))
 			})
 			.transpose()?;
 		let mut styles = Vec::new();
@@ -228,13 +227,13 @@ mod lua {
 			let style = STYLES
 				.into_iter()
 				.find(|s| *s == word)
-				.ok_or_else(|| fail(format!("unknown style `{word}` (text, bar, ring or graph)")))?;
+				.ok_or_else(|| fail(stencil_i18n::tr!("widget.style", style = word.as_str())))?;
 			if !styles.contains(&style) {
 				styles.push(style);
 			}
 		}
 		if styles.is_empty() {
-			return Err(fail(String::from("no styles")));
+			return Err(fail(stencil_i18n::tr!("widget.no_styles").into_owned()));
 		}
 		Ok(Spec {
 			id: id.to_owned(),
@@ -256,13 +255,13 @@ mod lua {
 		let t = match value {
 			Value::Nil => return Ok(None),
 			Value::Table(t) => t,
-			_ => return Err(mlua::Error::runtime("a widget's render returns a view table or nil")),
+			_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("widget.render_table"))),
 		};
-		let string = |key: &str| field(&t, key, "a string", lua_string);
+		let string = |key: &str| field(&t, key, "widget.string", lua_string);
 		let text = string("text")?
-			.ok_or_else(|| mlua::Error::runtime("a widget view's `text` is a string"))?;
-		let value = field(&t, "value", "a number", |v| lua_number(&v))?;
-		let series = field(&t, "series", "a list of numbers", |v| {
+			.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("widget.view_text")))?;
+		let value = field(&t, "value", "widget.number", |v| lua_number(&v))?;
+		let series = field(&t, "series", "widget.numbers", |v| {
 			let Value::Table(list) = v else {
 				return None;
 			};
@@ -273,7 +272,7 @@ mod lua {
 		})?;
 		let mut series = series.unwrap_or_default();
 		series.drain(..series.len().saturating_sub(SERIES_MAX));
-		let card = field(&t, "card", "a list of rows", |v| match v {
+		let card = field(&t, "card", "widget.rows", |v| match v {
 			Value::Table(rows) => Some(card(&rows)),
 			_ => None,
 		})?;
@@ -384,7 +383,9 @@ mod lua {
 			Value::Nil => Ok(None),
 			value => read(value)
 				.map(Some)
-				.ok_or_else(|| mlua::Error::runtime(format!("a widget view's `{key}` is {what}"))),
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!(
+					"widget.view_field", key = key, kind = stencil_i18n::tr!(what)
+				))),
 		}
 	}
 

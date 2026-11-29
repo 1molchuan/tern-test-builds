@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 
 use stencil_color::{Rgba8, xcolor};
+use stencil_i18n::tr;
 
 use super::{Cs, Open, Parser, Rest, Scope, Stop, Stopped, error, unexpected};
 use crate::{
@@ -69,7 +70,7 @@ impl<'a> Parser<'a> {
 			"(" | ")" | "[" | "]" | "/" | "-" | "relax" | "nobreak" | "allowbreak"
 			| "displaybreak" | "normalcolor" | "notag" | "nonumber" => {},
 			"hline" | "hdashline" => {
-				return Err(error(format!("misplaced `{}`", cs.raw), cs.at));
+				return Err(error(tr!("error.misplaced_token", token = cs.raw), cs.at));
 			},
 			"limits" | "nolimits" | "displaylimits" => set_limits(out, match cs.name {
 				"limits" => Limits::Always,
@@ -90,7 +91,10 @@ impl<'a> Parser<'a> {
 			},
 			"middle" => {
 				if self.left_depth == 0 {
-					return Err(error("`\\middle` without `\\left`", cs.at));
+					return Err(error(
+						tr!("error.unmatched_middle", middle = r"\middle", left = r"\left"),
+						cs.at,
+					));
 				}
 				let delim = self.delimiter(cs.raw)?;
 				out.push(Node::Middle(delim));
@@ -231,7 +235,7 @@ impl<'a> Parser<'a> {
 						"t" => (true, false),
 						"b" => (false, true),
 						"tb" | "bt" | "" => (true, true),
-						_ => return Err(error("invalid `\\smash` option", at)),
+						_ => return Err(error(tr!("error.invalid_smash_option", command = r"\smash"), at)),
 					},
 				};
 				Node::Smash { body: self.argument(cs.raw)?, height, depth }
@@ -378,7 +382,7 @@ impl<'a> Parser<'a> {
 				"" | "." => Ok(None),
 				token => symbols::delimiter(token)
 					.map(Some)
-					.ok_or_else(|| error("invalid delimiter", at)),
+					.ok_or_else(|| error(tr!("error.invalid_delimiter"), at)),
 			}
 		};
 		let open = delimiter(self)?;
@@ -386,7 +390,8 @@ impl<'a> Parser<'a> {
 		let (thickness, at) = self.raw_group(cs.raw)?;
 		let bar = match thickness.trim() {
 			"" => true,
-			text => exact_dimension(text).ok_or_else(|| error("invalid dimension", at))? != 0.0,
+			text => exact_dimension(text)
+				.ok_or_else(|| error(tr!("error.invalid_dimension"), at))? != 0.0,
 		};
 		let (style, at) = self.raw_group(cs.raw)?;
 		let style = match style.trim() {
@@ -395,7 +400,7 @@ impl<'a> Parser<'a> {
 			"1" => Some(MathStyle::Text),
 			"2" => Some(MathStyle::Script),
 			"3" => Some(MathStyle::ScriptScript),
-			_ => return Err(error("invalid `\\genfrac` style", at)),
+			_ => return Err(error(tr!("error.invalid_genfrac_style", command = r"\genfrac"), at)),
 		};
 		let num = self.argument(cs.raw)?;
 		let den = self.argument(cs.raw)?;
@@ -509,7 +514,7 @@ impl<'a> Parser<'a> {
 			"." => Ok(None),
 			_ => symbols::delimiter(token)
 				.map(Some)
-				.ok_or_else(|| error(format!("missing delimiter after `{of}`"), at)),
+				.ok_or_else(|| error(tr!("error.missing_delimiter", command = of), at)),
 		}
 	}
 
@@ -541,7 +546,7 @@ impl<'a> Parser<'a> {
 			.or(default_model);
 		let (spec, at) = self.raw_argument(of)?;
 		let color = xcolor::parse(model, spec)
-			.ok_or_else(|| error(format!("invalid color `{}`", spec.trim()), at))?;
+			.ok_or_else(|| error(tr!("error.invalid_color", color = spec.trim()), at))?;
 		Ok((color, model))
 	}
 
@@ -561,17 +566,17 @@ impl<'a> Parser<'a> {
 			"hspace" | "mspace" => {
 				self.star();
 				let (text, at) = self.raw_group(cs.raw)?;
-				exact_dimension(text).ok_or_else(|| error("invalid dimension", at))?
+				exact_dimension(text).ok_or_else(|| error(tr!("error.invalid_dimension"), at))?
 			},
 			"kern" | "mkern" | "hskip" | "mskip" => {
 				self.skip_space();
 				let at = self.pos;
 				if self.peek() == Some('{') {
 					let (text, at) = self.raw_group(cs.raw)?;
-					exact_dimension(text).ok_or_else(|| error("invalid dimension", at))?
+					exact_dimension(text).ok_or_else(|| error(tr!("error.invalid_dimension"), at))?
 				} else {
-					let (width, len) =
-						dimension(&self.src[at..]).ok_or_else(|| error("invalid dimension", at))?;
+					let (width, len) = dimension(&self.src[at..])
+						.ok_or_else(|| error(tr!("error.invalid_dimension"), at))?;
 					self.pos += len;
 					width
 				}
@@ -597,7 +602,7 @@ impl<'a> Parser<'a> {
 		self.skip_space();
 		let open = self.pos;
 		if !self.eat('{') {
-			return Err(error(format!("missing argument for `{of}`"), open));
+			return Err(error(tr!("error.missing_argument", command = of), open));
 		}
 		let start = self.pos;
 		let mut depth = 0usize;
@@ -617,7 +622,7 @@ impl<'a> Parser<'a> {
 			}
 			self.pos += 1;
 		}
-		Err(error("missing `}`", open))
+		Err(error(tr!("error.missing_token", token = "}"), open))
 	}
 
 	/// A required argument as source text: a `{…}` group, or one character
@@ -632,7 +637,7 @@ impl<'a> Parser<'a> {
 				self.pos += ch.len_utf8();
 				Ok((&self.src[at..self.pos], at))
 			},
-			_ => Err(error(format!("missing argument for `{of}`"), at)),
+			_ => Err(error(tr!("error.missing_argument", command = of), at)),
 		}
 	}
 
@@ -663,7 +668,7 @@ impl<'a> Parser<'a> {
 			}
 			self.pos += 1;
 		}
-		Err(error("missing `]`", open))
+		Err(error(tr!("error.missing_token", token = "]"), open))
 	}
 
 	/// Steps over a backslash and the character it escapes.

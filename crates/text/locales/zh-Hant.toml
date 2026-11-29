@@ -1,0 +1,3 @@
+[error]
+cannot_parse_font_for_family = "無法解析字型族 {family} 的字型：{message}"
+cannot_read_font = "無法讀取字型 {path}：{source}"

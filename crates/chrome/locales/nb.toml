@@ -1,0 +1,6 @@
+[controls]
+close = "Lukk"
+full_screen = "Gå til fullskjerm"
+maximize = "Maksimer"
+minimize = "Minimer"
+window = "Vindu"

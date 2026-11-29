@@ -193,7 +193,7 @@ impl View {
 /// `if "feature"` exists only with that cargo feature.
 macro_rules! tabs {
 	($(#[$meta:meta])* $name:ident {
-		$($(#[$vmeta:meta])* $variant:ident => $label:literal $(if $feature:literal)?),+ $(,)?
+		$($(#[$vmeta:meta])* $variant:ident => $key:literal, $message:literal $(if $feature:literal)?),+ $(,)?
 	}) => {
 		$(#[$meta])*
 		#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -206,9 +206,16 @@ macro_rules! tabs {
 			pub const ALL: &[Self] = &[$($(#[cfg(feature = $feature)])? Self::$variant),+];
 
 			/// The tab's label.
-			pub const fn label(self) -> &'static str {
+			pub fn label(self) -> std::borrow::Cow<'static, str> {
 				match self {
-					$($(#[cfg(feature = $feature)])? Self::$variant => $label),+
+					$($(#[cfg(feature = $feature)])? Self::$variant => stencil_i18n::tr!($message)),+
+				}
+			}
+
+			/// The tab's stable identifier.
+			pub(crate) const fn key(self) -> &'static str {
+				match self {
+					$($(#[cfg(feature = $feature)])? Self::$variant => $key),+
 				}
 			}
 
@@ -224,25 +231,25 @@ tabs! {
 	/// A main panel.
 	Tab {
 		/// The DOM tree and its sidebar.
-		Elements => "Elements",
+		Elements => "Elements", "tabs.elements",
 		/// The log and the Luau REPL.
-		Console => "Console",
+		Console => "Console", "tabs.console",
 		/// Stylesheets and snippets.
-		Sources => "Sources" if "sources",
+		Sources => "Sources", "tabs.sources" if "sources",
 		/// Frame timing.
-		Performance => "Performance",
+		Performance => "Performance", "tabs.performance",
 		/// Document memory.
-		Memory => "Memory",
+		Memory => "Memory", "tabs.memory",
 		/// The app's state, menus and system integration.
-		Application => "Application",
+		Application => "Application", "tabs.application",
 		/// Compositing layers.
-		Layers => "Layers",
+		Layers => "Layers", "tabs.layers",
 		/// The accessibility tree.
-		Accessibility => "Accessibility",
+		Accessibility => "Accessibility", "tabs.accessibility",
 		/// Issues found by the audits.
-		Audits => "Audits",
+		Audits => "Audits", "tabs.audits",
 		/// Recorded interactions.
-		Recorder => "Recorder",
+		Recorder => "Recorder", "tabs.recorder",
 	}
 }
 
@@ -250,17 +257,17 @@ tabs! {
 	/// A pane of the Elements panel's sidebar.
 	SideTab {
 		/// Matched rules.
-		Styles => "Styles",
+		Styles => "Styles", "tabs.styles",
 		/// Computed values and the box model.
-		Computed => "Computed",
+		Computed => "Computed", "tabs.computed",
 		/// Flex and grid containers.
-		Layout => "Layout",
+		Layout => "Layout", "tabs.layout",
 		/// Handlers on the element and its ancestors.
-		Listeners => "Event Listeners",
+		Listeners => "Event Listeners", "tabs.event_listeners",
 		/// The node's raw state.
-		Properties => "Properties",
+		Properties => "Properties", "tabs.properties",
 		/// The element's accessibility node.
-		Accessibility => "Accessibility",
+		Accessibility => "Accessibility", "tabs.accessibility",
 	}
 }
 
@@ -268,12 +275,12 @@ tabs! {
 	/// A tab of the drawer under the main panel (Esc).
 	DrawerTab {
 		/// The console, under another panel.
-		Console => "Console",
+		Console => "Console", "tabs.console",
 		/// Running animations.
-		Animations => "Animations",
+		Animations => "Animations", "tabs.animations",
 		/// Paint flashing, layer borders, emulated media.
-		Rendering => "Rendering",
+		Rendering => "Rendering", "tabs.rendering",
 		/// Stylesheet edits as diffs.
-		Changes => "Changes" if "sources",
+		Changes => "Changes", "tabs.changes" if "sources",
 	}
 }

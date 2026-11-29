@@ -1,0 +1,758 @@
+# Command line and daemon messages.
+
+[cli.account_tcp]
+connection_refused = "Tinanggihan ang koneksyon"
+
+[cli.acp_args]
+usage = "paggamit: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
+typed_needs_command = "kailangan ng --typed= ang mismong command na na-type"
+handoff_requires_fork = "dapat gamitin ang --handoff kasama ng --fork"
+needs_a_value = "kailangan ng value ang {flag}"
+is_no_handoff_token = "hindi handoff token ang {token}"
+unknown_option = "hindi kilalang option na {arg}"
+unexpected_argument = "hindi inaasahang argument: {arg}"
+which_agent_s_session_is_agent_session = "saang agent ang session na {token}? (<agent>:<session>)"
+only_one_of_resume_fork_continue_and = "isa lang ang puwedeng gamitin sa --resume, --fork, --continue at --sessions"
+
+[cli.acp_fork]
+fork_rejected = "Hindi natuloy ang pag-fork"
+handoff_file_has_no_name = "Hindi maipasa ang fork: walang magagamit na pangalan ang file nito"
+fork_needs_mac_or_linux = "Kailangan ng macOS o Linux para mag-fork"
+outside_tern_pane = "Wala sa loob ng Tern pane"
+can_t_hand_the_fork_over = "Hindi maipasa ang fork: {error}"
+can_t_reach_tern = "Hindi makakonekta sa Tern: {error}"
+can_t_reach_tern_2 = "Hindi makakonekta sa Tern: {value_1}"
+tern_didn_t_answer = "Hindi sumagot ang Tern: {value_1}"
+tern_didn_t_answer_the_fork = "Hindi tumugon ang Tern sa fork: {value_1}"
+not_a_json_object = "hindi JSON object"
+
+[cli.acp_mod]
+arguments_must_be_utf8 = "tern acp: dapat UTF-8 ang mga argument"
+no_home_directory = "tern acp: walang home directory na mapaglalagyan ng mga agent"
+handoff_gone = "tern acp: wala na ang handoff ng fork na ito; mag-fork ulit"
+tern_acp = "tern acp: {error}"
+tern_acp_no_agent_named_settings_agents = "tern acp: walang agent na {id} ang pangalan (Mga setting › Mga agent)"
+tern_acp_s_chat_needs_a_tern = "tern acp: kailangan ng chat ni {name} ng Tern pane (hindi sa loob ng tmux, screen o zellij)"
+tern_acp_has_no_interface_of_its = "tern acp: walang sariling interface ang {name}"
+tern_acp_no_working_directory = "tern acp: walang working directory: {error}"
+tern_acp_cannot_find_tern_itself = "tern acp: hindi mahanap ang tern mismo: {error}"
+tern_command_not_found = "tern: {cli}: hindi nahanap ang command"
+
+[cli.acp_typed]
+tern_node_js_or_bun_is_needed = "tern: kailangan ang Node.js o Bun para buksan ang {value_1} sa chat ng Tern; pinapatakbo ang sarili nitong interface"
+
+[cli.agents]
+tern_acp = "tern acp {id}"
+installing = "Ini-install ang {value_1}…"
+no_state_directory_for_agents = "Walang state directory para sa mga agent"
+
+[cli.ask]
+tern_ask = "tern ask: {error}"
+needs_a_value = "kailangan ng value ang {flag}"
+unknown_flag = "hindi kilalang flag na {flag}"
+
+[cli.canvas_client]
+the_host_s_tern_is_too_old = "masyadong luma ang Tern sa host para sa mga canvas (kailangan ang protocol level {CANVAS_LEVEL})"
+
+[cli.canvas_store]
+format_is_newer_than_this_version_reads = "mas bago ang format na {value_1} kaysa sa kayang basahin ng bersyong ito ({FORMAT})"
+
+[cli.crashlog]
+the_details_were_written_to = "\n\nIsinulat ang mga detalye sa {value_1}."
+tern_stopped_unexpectedly = "Biglang huminto ang Tern: {info}{report}"
+
+[cli.device]
+this_device_s_key_is_in_a = "Nasa keychain na naka-lock dito ang key ng device na ito ({error}). Patakbuhin ito sa Tern pane o sa terminal mismo ng machine: hindi ito maa-unlock sa SSH session"
+this_device_s_key_is_unavailable = "Hindi available ang key ng device na ito: {error}"
+is_encrypted = "naka-encrypt ang {value_1}"
+
+[cli.files_client]
+the_host_s_link_is_down = "down ang koneksyon ng host"
+the_host_is_not_connected = "hindi nakakonekta ang host"
+
+[cli.files_disk]
+too_many_levels_of_symbolic_links = "masyadong maraming antas ng symbolic link"
+not_a_regular_file = "hindi regular na file"
+no_directory = "walang directory"
+
+[cli.files_git]
+not_in_a_git_repository = "wala sa loob ng git repository"
+outside_the_repository_s_checkout = "nasa labas ng checkout ng repository"
+
+[cli.files_hub]
+this_host_lets_you_only_view_files = "tingnan lang ang mga file sa host na ito"
+unknown_encoding = "hindi kilalang encoding na {encoding_formatted}"
+does_not_name_a_note = "walang note na tinutukoy ang {path_formatted}"
+change_out_of_step_with_the_file = "hindi tugma sa file ang pagbabago: {error}"
+
+[cli.files_journal]
+deflate_failed = "pumalya ang deflate: {error_formatted}"
+deflate_made_no_progress = "walang naging progreso ang deflate"
+inflate_failed = "pumalya ang inflate: {error_formatted}"
+journal_is_not_utf = "hindi UTF-8 ang journal"
+journal_ends_mid_character = "naputol ang journal sa gitna ng character"
+
+[cli.filetree_mod]
+with_errors = "{value_1} (may mga error)"
+
+[cli.inbox]
+finished = "Tapos na"
+failed = "Nabigo"
+exit = "exit {status}"
+exit_2 = "{line} · exit {status}"
+exit_3 = "exit {status} · {place}"
+rang_the_bell = "Tumunog ang bell"
+failed_with = "Pumalya na may status na {status}"
+exited_with = "Nag-exit na may status na {status}"
+waiting_for_you = "Naghihintay sa iyo"
+
+[cli.lib]
+development_build = "{VERSION} · Build para sa development"
+
+[cli.limits]
+cannot_find_tern_to_start_the_tab = "hindi mahanap ang tern para simulan ang sandbox ng tab: {e}"
+
+[cli.managed]
+the_build_service_s_answer_is_not = "Hindi build ng {name} ang tugon ng build service: {e}"
+the_build_service_named_an_version_tern = "Nagbigay ang build service ng bersyon ng {name} na hindi isusulat ng Tern."
+the_build_service_sent_no_sha_for = "Walang ipinadalang SHA-256 ang build service para sa {name}."
+could_not_reach = "Hindi makakonekta sa {base}: {e}"
+could_not_read_the_answer_from = "Hindi mabasa ang tugon mula sa {base}: {e}"
+the_build_service_answered = "Tumugon ang build service ng {status}."
+the_executable_made_doesn_t_match_its = "hindi tugma sa checksum ang nabuong executable"
+version_can_t_be_installed = "hindi ma-install ang {tool} version {version_formatted}"
+has_no_build_for = "walang build ang {tool} {version} para sa {target}"
+the_at_hand_isn_t_the_patch = "hindi ang kasalukuyang {value_1} ang base ng patch"
+
+[cli.managed_global]
+the_path_is_too_long = "masyadong mahaba ang Path"
+
+[cli.managed_unpack]
+error_corrupt = "corrupt ang archive: {detail}"
+error_unsafe = "may {detail} sa archive na hindi ia-unpack ng Tern"
+error_too_big = "mas malaki ang archive kaysa sa engine"
+error_no_host = "walang abkit/{detail} sa archive"
+the_build_is_larger_than_tern_installs = "Lampas sa laki na kayang i-install ng Tern ang build ng {title}."
+the_build_can_t_be_installed = "Hindi ma-install ang build ng {title}: {e}"
+
+[cli.notebook_host]
+no_python_interpreter_found_install_python_or = "Walang nahanap na Python interpreter: i-install ang Python 3 o pumili ng interpreter sa kernel menu."
+
+[cli.omp]
+omp_not_found_carly_runs_on_omp = "hindi nahanap ang omp: kailangan ng Carly ang omp, kaya i-install ito mula sa omp.sh"
+omp_not_found_on_carly_runs_on = "hindi nahanap ang omp sa {value_1}: kailangan ito ng Carly doon, kaya i-install ito mula sa omp.sh"
+
+[cli.plugins_cli]
+catalog_head = "{id} {version} {name} — {blocks, plural, one {{blocks} block} other {{blocks} block}}, {lenses, plural, one {{lenses} lens} other {{lenses} lens}}{window}  "
+apply_next_start = "walang tumatakbong daemon; magkakabisa ang mga pagbabago sa susunod na pagsisimula"
+ready = "handa na"
+disabled = "naka-disable"
+window_suffix = ", window"
+plain_http = "plain http ang {url}, kaya puwede itong baguhin ng sinuman sa network; mas mainam ang https://"
+no_config_directory_for_plugins = "walang config directory para sa mga plugin"
+no_daemon_running = "walang tumatakbong daemon"
+the_daemon_did_not_reload_its_plugins = "hindi na-reload ng daemon ang mga plugin nito: {error}"
+no_plugins = "walang plugin"
+problem = "problema {value_1}: {value_2}"
+paused_over_budget = "{value_1}{status}, naka-pause dahil lumampas sa budget: {value_3}"
+is_linked_use_unlink_first = "naka-link ang {id} ({at}); gamitin muna ang unlink"
+is_already_installed_force_replaces_it = "naka-install na ang {id} ({at}); gamitin ang --force para palitan ito"
+is_linked_use_unlink = "naka-link ang {id}; gamitin ang unlink"
+is_already_installed = "naka-install na ang {id} ({value_2})"
+is_not_utf = "hindi UTF-8 ang {value_1}"
+is_installed_not_linked_use_remove = "naka-install ang {id}, hindi naka-link; gamitin ang remove"
+no_directory_in = "walang directory na {dir} sa {url}"
+is_not_a_directory_in = "hindi directory ang {dir} sa {url}"
+installing_from_git_needs_git = "kailangan ang git para mag-install mula sa git"
+no_directory = "walang directory na {path}: {e}"
+is_not_a_directory = "hindi folder ang {path}"
+is_not_a_plugin = "hindi plugin ang {value_1}: {why}"
+no_plugin_id = "walang plugin na may id na {id}"
+no_plugin_in = "walang plugin na {id} sa {value_2}"
+
+[cli.plugins_cx_actions]
+unknown_action = "Hindi kilalang action na `{id}`."
+
+[cli.plugins_cx_agents]
+agent_must_be_a_pane_id_resolve = "dapat na pane id, resolve spec, o cx.agents:get handle ang agent"
+agent_not_found = "hindi nahanap ang agent"
+pane_runs_no_agent = "walang agent na tumatakbo sa pane"
+tocarly_unknown_event_finished = "tocarly: hindi kilalang event na `{event}` (tapos na)"
+tocarly_message_must_not_be_blank = "tocarly: hindi puwedeng blangko ang mensahe"
+agent_runs_no_program = "walang program na pinapatakbo ang agent"
+timeout_is_too_large = "masyadong mataas ang timeout"
+agent_is_gone = "wala na ang agent"
+agent_exited_before_becoming_idle = "nag-exit ang agent bago ito naging idle"
+
+[cli.plugins_cx_ask]
+cx_pick_items_is_missing = "cx:pick: walang items"
+cx_pick_item_is_not_a_table = "cx:pick: hindi table ang item {value_1}"
+cx_pick_item_has_no_label = "cx:pick: walang label ang item {value_1}"
+cx_pick_items_is_empty = "cx:pick: walang laman ang items"
+
+[cli.plugins_cx_board]
+how_must_be_default_beside_below_tab = "dapat na default, beside, below, tab, pip, o preview ang how"
+this_machine_is_not_attached = "hindi naka-attach ang machine na ito"
+no_focused_pane_for_relative_board_path = "walang pane na naka-focus para sa relative board path"
+use_an_absolute_local_board_path_from = "gumamit ng absolute local board path mula sa remote pane"
+no_such_board_pane = "walang ganoong board pane"
+board_must_be_a_path_or_board = "dapat na path o board pane id ang board"
+board_pane_closed = "naisara ang board pane"
+
+[cli.plugins_cx_browser]
+browser_op_names_the_operation = "browser: tinutukoy ng `op` ang operation"
+
+[cli.plugins_cx_canvas]
+canvas = "Canvas"
+canvas_specification_must_be_a_table_of = "dapat na table ng mga field ang canvas specification"
+canvas_change_has_no_field = "walang field na `{key}` sa pagbabago sa canvas ({value_2})"
+unknown_canvas_placement = "hindi kilalang placement ng canvas"
+this_host_s_tern_has_no_canvas = "walang canvas block ang Tern sa host na ito"
+canvas_change_is_empty_give_title_about = "walang laman ang pagbabago sa canvas: magbigay ng title, about, view, md, dock, o set"
+only_the_canvas_owner_may_set_it = "ang may-ari lang ng canvas ang puwedeng mag-set nito"
+pane_is_not_a_canvas = "hindi canvas ang pane"
+the_canvas_shows_no_heading = "walang heading na #{fragment} sa canvas"
+canvas_reveal_has_no_field_heading_anchor = "walang field na `{key}` ang canvas reveal (heading, anchor)"
+canvas_reveal_takes_a_heading_or_an = "tumatanggap ang canvas reveal ng heading o anchor"
+
+[cli.plugins_cx_carly]
+id_expected_an_integer_from_to = "id: dapat na integer mula 0 hanggang 4294967295"
+cx_ask_carly_needs_a_question = "kailangan ng cx:ask_carly ng tanong"
+missing_plugin_id = "walang plugin id"
+missing_export_name = "walang export name"
+plugin_id_and_export_name_must_be = "dapat mga string ang plugin id at export name"
+
+[cli.plugins_cx_db]
+db_unknown_connection_in_this_vm = "db: hindi kilala ang connection sa VM na ito"
+db_connection_ids_exhausted = "db: naubos na ang mga connection id"
+db_the_engine_answered_something_else = "db: iba ang isinagot ng engine"
+db_no_table_or_view = "db: walang table o view na `{table}`"
+return_cx_db_exec_create_table_t = "return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"
+return_cx_db_query_select_a_from = "return cx.db:query({id}, 'SELECT a FROM t')"
+
+[cli.plugins_cx_docs]
+line_is_one_based = "nagsisimula sa 1 ang line"
+unknown_document_placement = "hindi kilala ang placement ng dokumento"
+document_did_not_open = "hindi bumukas ang dokumento"
+note_title_must_be_one_nonempty_line = "dapat isang linya lang ang pamagat ng note at hindi ito puwedeng blangko"
+current_host_is_not_attached = "hindi naka-attach ang kasalukuyang host"
+from_is_one_based = "nagsisimula sa 1 ang from"
+query_must_not_be_empty = "hindi puwedeng walang laman ang query"
+choose_find_line_or_heading = "piliin ang find, line o heading"
+find_must_not_be_empty = "hindi puwedeng walang laman ang find"
+document_path_must_not_be_empty = "hindi puwedeng walang laman ang path ng dokumento"
+document_changed_on_disk_retry_the_edit = "nagbago ang dokumento sa disk; subukang mag-edit ulit"
+document_was_closed = "isinara ang dokumento"
+line_is_past_document_end = "lampas sa dulo ng dokumento ang linya"
+find_text_was_not_found = "hindi nakita ang text na hinahanap ng find"
+heading_was_not_found = "hindi nakita ang heading"
+heading_is_ambiguous = "hindi matukoy kung aling heading ang tinutukoy"
+document_is_binary_not_text = "binary ang dokumento, hindi text"
+document_is_read_only = "read-only ang dokumento"
+
+[cli.plugins_cx_git]
+git_log_limit_must_be_at_most = "hanggang 100000 lang ang limit ng git log"
+git_diff_takes_staged_or_rev_not = "staged o rev lang ang tinatanggap ng git diff, hindi pareho"
+unknown_git_block_placement = "hindi kilala ang placement ng git block"
+git_operates_on_local_repositories = "sa mga lokal na repository gumagana ang git"
+git_no_such_pane = "git: walang ganitong pane"
+git_no_repository_or_pane = "git: walang repository o pane na `{text}`"
+relative_git_paths_need_a_local_pane = "kailangan ng lokal na pane para sa mga relative path ng git; gumamit ng lokal na absolute path"
+git_expects_a_repository_path_pane_id = "kailangan ng git ng repository, path, pane id o pane spec"
+unknown_revision = "hindi kilala ang revision na `{rev}`"
+git_repository_discovery_timed_out = "nag-time out ang paghahanap ng git repository"
+git_repository_loading_timed_out = "nag-time out ang pag-load ng git repository"
+
+[cli.plugins_cx_layout]
+could_not_start = "hindi masimulan ang {value_1}"
+the_focused_directory_is_on_which_is = "Nasa {name} ang folder na naka-focus, pero hindi naka-attach ang host na iyon sa Tern. I-attach muna ang host bago magbukas ng terminal doon."
+unknown_direction_right_down_left_or_up = "hindi kilala ang direksyong `{name}` (right, down, left o up)"
+
+[cli.plugins_cx_layout_ext]
+ratio_must_be_between_and = "dapat nasa pagitan ng 0 at 1 ang ratio"
+no_focused_pane_to_open_beside = "walang naka-focus na pane na puwedeng pagbuksan sa tabi"
+no_pane_in_any_tab = "walang pane na {value_1} sa alinmang tab"
+target_and_dir_open_a_split_beside = "nagbubukas ang target at dir ng split sa tabi ng pane: gamitin ang mga ito kapag beside ang how (o target lang kapag over ang how)"
+unknown_block_session_sole_block_already_there = "hindi kilala ang block/session, naroon na ang nag-iisang block, o ibang host ang tinutukoy"
+unknown_corner_tl_tr_bl_br = "hindi kilala ang corner na `{name}` (tl, tr, bl, br)"
+unknown_session = "hindi kilala ang session"
+session_must_be_an_id_or_name = "dapat id o pangalan ang session"
+rest_must_be_keep_or_last = "dapat keep o last ang rest"
+tab_must_be_an_id_or_tab = "dapat id o tab spec ang tab"
+blocks_must_contain_ids_or_block_specs = "dapat mga id o block spec ang laman ng blocks"
+
+[cli.plugins_cx_mod]
+no_cx_namespace = "walang cx namespace na `{name}`"
+tern_carly_needs_a_scoped_window_callback = "tern.carly: kailangan ng scoped window callback"
+cx_is_already_in_use = "ginagamit na ang cx"
+unknown_toast_level_success_info_or_error = "hindi kilala ang toast level na `{name}` (success, info o error)"
+no_program_runs_in_that_pane = "walang program na tumatakbo sa pane na iyon"
+unknown_command = "hindi kilala ang command na `{id}`"
+unknown_how = "hindi kilala ang value na `{name}` para sa how"
+
+[cli.plugins_cx_notebook]
+could_not_open_notebook = "hindi mabuksan ang notebook"
+notebook_run_needs_exactly_one_of_cell = "kailangan ng notebook.run ng eksaktong isa sa cell at all=true"
+cell_kinds_code_markdown_raw = "mga uri ng cell: code, markdown, raw"
+
+[cli.plugins_cx_places]
+host_disconnected = "nadiskonekta ang host"
+session_needs_an_id_name_or_current = "kailangan ng session ng id, pangalan o @current"
+unknown_host_use_cx_hosts_list = "hindi kilala ang host; gamitin ang cx.hosts:list()"
+fingerprint_does_not_match = "hindi tugma ang fingerprint"
+host_is_not_waiting_for_key_verification = "hindi naghihintay ang host na ma-verify ang key"
+cannot_disconnect_local_host = "hindi puwedeng idiskonekta ang lokal na host"
+could_not_open_terminal = "hindi mabuksan ang terminal"
+
+[cli.plugins_cx_procs]
+port_filtering_is_unavailable_the_sampler_has = "hindi available ang pag-filter ayon sa port: walang port ang sampler"
+unknown_process_sort = "hindi kilala ang ayos ng mga process na `{sort}`"
+process_limit_must_be = "dapat nasa 1..5000 ang limit ng mga process"
+process_sampling_is_unavailable_on_this_platform = "Hindi available ang process sampling sa platform na ito."
+requires_a_positive_u32_process_id = "kailangan ng positibong u32 na process id"
+find_takes_a_process_name_or_positive = "tumatanggap ang find ng pangalan ng process o positibong PID"
+profile_seconds_must_be = "dapat nasa 1..3600 segundo ang tagal ng profiling"
+process = "Process {pid}"
+profile_block_closed = "isinara ang profile block na {pane}"
+profile_recording_interrupted = "naantala ang pag-record ng profile"
+
+[cli.plugins_cx_read]
+pane_must_be_an_id_or_resolve = "dapat id o resolve spec ang pane"
+pane_not_found = "hindi nakita ang pane"
+no_program_runs_in_that_pane = "walang program na tumatakbo sa pane na iyon"
+
+[cli.plugins_cx_screen]
+screen_pane_not_found = "hindi nakita ang screen pane"
+how_must_be_view_or_control = "dapat view o control ang how"
+display_discovery_unavailable = "hindi available ang pagtukoy sa mga display"
+
+[cli.plugins_cx_settings]
+expected_a_table = "dapat table ang ibinigay"
+
+[cli.plugins_cx_whiteboard]
+unknown_whiteboard_placement = "hindi kilala ang placement ng whiteboard"
+this_host_is_not_attached = "hindi naka-attach ang host na ito"
+read_options_are_a_table_of_fields = "table ng mga field ang mga option sa pagbasa"
+edits_are_a_list_of_edit_tables = "listahan ng mga edit table ang edits"
+pane_not_found = "hindi nakita ang pane"
+
+[cli.plugins_cx_workspace]
+ratio_must_be_between_zero_and_one = "dapat nasa pagitan ng zero at isa ang ratio"
+
+[cli.plugins_mod]
+nothing_handles_here = "Walang humahawak sa “{act}” dito"
+canvas_action_must_be_an_object = "dapat object ang canvas action"
+nothing_handles_here_2 = "Walang humahawak sa “{value_1}” dito"
+
+[cli.plugins_ops_actions]
+new_block = "Bagong block na {value_1}"
+ran = "Pinatakbo ang {action}."
+unknown_action_actions_lists_action_ids = "Hindi kilala ang action na `{action}`. Inililista ng actions ang mga action id."
+ambiguous_action_label_use_its_id = "Hindi natatangi ang label ng action na `{action}`; gamitin ang id nito."
+ran_2 = "Pinatakbo ang {value_1}."
+no_ready_plugin_here_defines_block_type = "Walang plugin na may status na Ready dito na nagde-define sa block type na `{kind}`."
+action_is_no_longer_registered = "Hindi na nakarehistro ang action na `{id}`."
+unknown_command_commands = "Hindi kilala ang command na `{id}`. Mga command: {value_2}"
+
+[cli.plugins_ops_agents]
+agent_gone = "wala na ang agent"
+how_must_be_split_tab_or_replace = "dapat split, tab o replace_if_alone ang how"
+agent_command_cwd_and_prompt_must_not = "hindi puwedeng blangko ang command, cwd at prompt ng agent"
+agent_prompt_must_not_be_blank = "hindi puwedeng blangko ang prompt ng agent"
+agent_has_exited = "nag-exit na ang agent"
+agent_already_has_a_pending_prompt = "may nakabinbin nang prompt ang agent"
+
+[cli.plugins_ops_layout]
+unknown_how = "hindi kilala ang value na `{name}` para sa how"
+no_tab = "walang tab na {id}"
+unknown_tab_color = "hindi kilalang kulay ng tab na `{name}`"
+unknown_grouping = "hindi kilalang grouping na `{name}`"
+
+[cli.plugins_ops_places]
+session_name_cannot_be_blank = "Hindi puwedeng blangko ang pangalan ng session."
+rename_requires_a_nonblank_name = "kailangan ng hindi blangkong pangalan para makapag-rename."
+unknown_session_operation = "Hindi kilalang operasyon ng session na `{operation}`."
+unknown_session = "Hindi kilalang session na {value}."
+
+[cli.plugins_ops_procs]
+signal_requires_a_positive_u32_process_id = "kailangan ng signal ng positibong u32 na process id."
+unknown_process_signal = "Hindi kilalang process signal na `{name}`."
+process = "Process {pid}"
+process_signaling_is_unavailable_on_this_platform = "Hindi available ang process signaling sa platform na ito."
+
+[cli.plugins_ops_settings]
+unknown_preference = "Hindi kilalang preference na `{key}`."
+settings_must_serialize_as_an_object = "dapat ma-serialize bilang object ang mga setting"
+no_setting_starts_with = "Walang setting na nagsisimula sa `{prefix}`."
+prompt_parts_collapse_must_be_a_boolean = "dapat boolean ang prompt_parts.collapse"
+is_null_or_a_boolean = "null o boolean ang {key}"
+unknown_describe_lists_its_values_or_custom = "Hindi kilala ang {key}; nakalista sa describe ang mga value nito (o custom:<one or two columns>)."
+unknown_describe_lists_its_values = "Hindi kilala ang {key}; nakalista sa describe ang mga value nito."
+unknown_prompt_segment_describe_prompt_parts_layout = "Hindi kilalang segment ng prompt na `{name}`; nakalista ang mga ito sa describe prompt_parts.layout."
+unknown_layout = "Hindi kilalang layout na `{layout}`."
+unknown_keymap = "Hindi kilalang keymap na `{keymap}`."
+unknown_cloud_size = "Hindi kilalang cloud size na `{size}`."
+each_widget_needs_a_non_empty_string = "Kailangan ng bawat widget ng `id` na hindi walang laman na string."
+a_widget_s_style_is_the_word = "Ang `style` ng widget ay dapat pangalan ng isa sa mga available na style (\"graph\"), hindi {style}."
+takes_whole_px_or_a_percentage = "Tumatanggap ang {key} ng integer na px (2, -1) o porsiyento (\"20%\")."
+unknown_prompt_style_describe_lists_its_values = "Hindi kilala ang prompt_style; nakalista sa describe ang mga value nito."
+unknown_theme_inspect_object_settings_and_cx = "Hindi kilalang theme na `{name}`. Nakalista ang mga theme sa inspect object=settings at cx.settings:themes()."
+overlapping_preference = "Nag-o-overlap ang preference na `{key}`."
+overlapping_preference_2 = "Nag-o-overlap ang preference na `{value_1}`."
+must_be = "Dapat nasa {value_2}–{value_3} ang {key}."
+is_the_window_s_setting_not_the = "Setting ng window ang `{key}`, hindi ng host: i-configure ito nang walang host."
+lost_its_connection_before_it_answered = "Nawala ang koneksyon ng {value_1} bago ito sumagot."
+did_not_answer_within_seconds = "Hindi sumagot ang {value_1} sa loob ng {value_2} segundo."
+did_not_say_its_settings = "Hindi iniulat ng {name} ang mga setting nito."
+kept_at_its_tern_may_not_know = "Pinanatili ng {name} sa {value} ang `{key}`: baka hindi kilala ng Tern nito ang setting na ito."
+
+[cli.plugins_pending]
+lua_state_reset = "Na-reset ang Lua state"
+timed_out = "nag-time out ang {value_1}"
+
+[cli.plugins_window]
+widget = "widget {widget}"
+tern_command_bad_id_letters_digits_and = "tern.command: invalid na id na `{cmd}` (mga letra, numero, `_` at `-`; hindi `bind`)"
+tern_bind_the_action_is_a_name = "tern.bind: pangalan o function ang action"
+tern_override_unknown_command = "tern.override: hindi kilalang command na `{command}`"
+tern_chrome_program_icon_empty_program = "tern.chrome.program_icon: walang tinukoy na program"
+tern_chrome_program_icon_unknown_icon = "tern.chrome.program_icon: hindi kilalang icon na `{name}`"
+tern_chrome_refresh_not_from_a_formatter = "tern.chrome.refresh: hindi mula sa formatter"
+tern_files_button_bad_id_letters_digits = "tern.files.button: invalid na id na `{id}` (mga letra, numero, `_` at `-`)"
+tern_css_bad_name_letters_digits_and = "tern.css: invalid na pangalan na `{sheet}` (mga letra, numero, `_` at `-`; hindi `styles`)"
+tern_on_unknown_window_event = "tern.on: hindi kilalang window event na `{event}`"
+a_title_formatter_returns_a_string_or = "nagbabalik ng string o nil ang title formatter"
+a_status_formatter_returns_a_list_of = "nagbabalik ng listahan ng mga segment o nil ang status formatter"
+a_route_returns_a_decision_table_or = "nagbabalik ng decision table o nil ang route"
+a_route_decision_has_an_unknown_how = "may hindi kilalang how na `{how}` ang route decision"
+a_route_decision_sets_block_url_path = "nagse-set ang route decision ng block, url, path o handled = true"
+pane_information_is_not_a_table = "hindi table ang impormasyon ng pane"
+plugin_failed_to_load = "Hindi na-load ang plugin na {value_1}"
+bind = "bind {n}"
+command = "command {what}"
+files_button = "button ng files na {id}"
+override = "override {id}"
+available = "available ang {value_1}"
+
+[cli.plugins_window_carly]
+plugin_export_timed_out = "nag-time out ang export ng plugin"
+export_value_exceeds_mib = "lampas sa 1 MiB ang value ng export"
+bytes_cut = "\n[… {cut} bytes ang pinutol]"
+tern_carly_export_sig_and_doc_need = "tern.carly.export: kailangan ng sig at doc ng 1–1024 bytes"
+tern_carly_export_at_most_exports_per = "tern.carly.export: hanggang 16 na export bawat plugin"
+plugin_is_not_loaded = "hindi naka-load ang plugin na `{id}`"
+no_export_plugins = "walang export na plugins.{id}.{name}"
+plugins_too_many_arguments = "plugins.{id}.{name}: masyadong maraming argument"
+export = "export {name}"
+plugin_export_returned_no_answer = "walang ibinalik na sagot ang export ng plugin"
+lua_call_cancelled = "nakansela ang Lua call"
+plugin_reloaded_before_answering = "na-reload ang plugin na `{value_1}` bago ito sumagot"
+
+[cli.plugins_window_secrets]
+tern_secrets_set_the_value_is_bytes = "tern.secrets.set: {value_1} bytes ang value, higit sa {MAX_VALUE}"
+
+[cli.profiling_cpuprofile]
+invalid_cpu_profile = "Invalid na CPU profile: {message}"
+no_nodes = "walang node"
+duplicate_node_id = "dobleng node id"
+unknown_child_node = "hindi kilalang child node"
+node_has_multiple_parents = "higit sa isa ang parent ng node"
+no_root_node = "walang root node"
+multiple_root_nodes = "higit sa isa ang root node"
+tree_too_deep = "masyadong malalim ang tree"
+disconnected_or_cyclic_nodes = "may mga node na hiwalay o bumubuo ng cycle"
+sample_and_time_delta_counts_differ = "magkaiba ang bilang ng mga sample at time delta"
+unknown_sampled_node = "hindi kilala ang node na na-sample"
+sample_weight_overflow = "nag-overflow ang sample weight"
+total_weight_overflow = "nag-overflow ang kabuuang weight"
+invalid_recording_times = "invalid ang mga oras ng recording"
+profile_too_large = "masyadong malaki ang profile"
+
+[cli.profiling_folded]
+line_is_not_folded_stacks = "Hindi nasa folded stacks format ang linya {value_1}: “{line}”"
+
+[cli.profiling_linux]
+perf_record = "perf record: {err}"
+cannot_read_perf_script = "Hindi mabasa ang perf script: {err}"
+perf_script = "perf script: {err}"
+perf_is_not_allowed_to_watch_this = "Walang pahintulot ang perf na subaybayan ang process na ito."
+perf_failed = "Nabigo ang perf ({status})."
+cannot_run = "Hindi mapatakbo ang {what}: {err}"
+cannot_start = "Hindi masimulan ang {what}: {err}"
+
+[cli.profiling_mac]
+is_missing_it_comes_with_macos = "Wala ang {value_1}; kasama ito sa macOS."
+cannot_start = "Hindi masimulan ang {value_1}: {err}"
+sample_wrote_no_report = "Walang isinulat na report ang sample."
+sample_exited_with_status = "Nag-exit ang sample na may status na {value_1}."
+
+[cli.profiling_record]
+cannot_start_the_recording_thread = "Hindi masimulan ang recording thread: {err}"
+this_system_has_no_process_profiler = "Walang process profiler ang system na ito."
+
+[cli.profiling_sample]
+the_sample_report_has_no_call_graph = "Walang call graph ang report ng sample."
+main_thread = "Main thread"
+several_threads = "Maraming thread"
+thread = "Thread {id}"
+
+[cli.profiling_win]
+tern_can_t_sample_itself_on_windows = "Hindi makakuha ang Tern ng sample ng sarili nitong process sa Windows."
+process = "Process {value_1}"
+it_runs_as_another_user_or_elevated = "Tumatakbo ito bilang ibang user o may mas mataas na pribilehiyo; patakbuhin ang Tern bilang administrator para ma-profile ito."
+cannot_open_the_process = "Hindi mabuksan ang process: {value_1}"
+it_is_a_bit_process_tern_can = "32-bit ang process na ito; 64-bit na process lang ang kayang i-profile ng Tern sa Windows."
+cannot_load_the_process_s_symbols = "Hindi ma-load ang mga symbol ng process: {value_1}"
+thread = "Thread {tid}"
+
+[cli.pulls]
+fix_flaky_park_tests = "Ayusin ang mga park test na paminsan-minsang pumapalya"
+
+[cli.push_gateway]
+error_gone = "hindi na kilala ng push gateway ang device na ito"
+error_not_url = "hindi URL ang push gateway na `{detail}`"
+error_insecure = "dapat https:// ang push gateway (http:// lang para sa 127.0.0.1 o localhost)"
+error_not_origin = "dapat origin ang push gateway at hanggang path lang ang puwedeng idagdag"
+the_push_gateway_answered = "sumagot ang push gateway ng {status}{value_2}"
+the_push_gateway_s_answer_names_no = "walang tinukoy na {key} sa sagot ng push gateway"
+could_not_reach_the_push_gateway = "hindi maabot ang push gateway: {e}"
+could_not_read_the_push_gateway_s = "hindi mabasa ang sagot ng push gateway: {e}"
+
+[cli.push_mod]
+error_not_an_answer = "hindi sagot sa kahilingan para sa pag-apruba ang `{detail}`"
+error_unheld = "walang ganoong grant ang teleponong ito"
+error_seal = "hindi ma-seal ang sagot: {detail}"
+the_push_gateway_forgot_the_device_it = "nakalimutan ng push gateway ang device na kare-register lang nito"
+cannot_read_the_push_state = "hindi mabasa ang push state: {e}"
+cannot_keep_the_push_state = "hindi ma-save ang push state: {e}"
+cannot_make_a_push_key = "hindi makagawa ng push key: {e}"
+did_not_take_its_push_grant = "hindi tinanggap ng {value_1} ang push grant nito: {error}"
+
+[cli.record]
+error_recording = "nagre-record na sa {detail}"
+error_idle = "hindi nagre-record"
+error_thread = "hindi masimulan ang writer ng recording: {detail}"
+a_recording_is_there_already = "may recording na roon"
+a_recording_thread_panicked = "nag-panic ang isang recording thread"
+
+[cli.report]
+tern_keeps_no_logs_on_this_machine = "walang iniimbak na log ang Tern sa machine na ito"
+the_report_has_no_fields = "walang field ang report"
+answered = "sumagot ang {value_1} ng {status}"
+
+[cli.reviews]
+line = "Linya {end}"
+lines = "Linya {start}–{end}"
+
+[cli.sandbox_helper]
+tern_sandbox_helper = "tern sandbox --helper: {error}"
+tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: hindi makapagsilbi sa governor: {error}"
+unknown_request = "hindi kilalang request"
+no_such_process = "walang ganoong proseso"
+not_your_process = "hindi sa iyo ang process"
+a_system_process_or_one_that_changed = "system process ito, o process na nagpalit ng credentials"
+another_process_has_that_id_now = "ibang process na ang may ID na iyon"
+
+[cli.sandbox_linux]
+error_no_systemd = "pinapatakbo ng mga limitasyon ng tab ang tab sa isang systemd user scope, at hindi naka-install ang {detail}"
+error_no_manager = "kailangan ng mga limitasyon ng tab ang iyong systemd user manager, pero hindi ito maabot: {detail}"
+error_no_cache = "walang cache directory para sa lock ng sandbox"
+error_not_in_scope = "wala sa scope ng sandbox ang pane na ito (ang cgroup nito ay {detail})"
+tern_sandbox_this_system_doesn_t_let = "tern sandbox: hindi pinapayagan ng system na ito ang iyong user na magtakda ng limitasyon sa CPU (hindi dine-delegate ng systemd ang cpu controller); hindi ipinapatupad ang limitasyon ng tab na {cpus} vCPU"
+tern_sandbox_this_system_doesn_t_let_2 = "tern sandbox: hindi pinapayagan ng system na ito ang iyong user na magtakda ng limitasyon sa memory (hindi dine-delegate ng systemd ang memory controller); hindi ipinapatupad ang limitasyon ng tab na {memory} MiB"
+
+[cli.sandbox_macos]
+error_no_cache = "walang cache directory para sa state ng sandbox"
+error_governor = "hindi nagsimula ang governor ng sandbox: {detail}"
+error_program = "hindi nagsimula ang program: {program}: {source}"
+it_exited_at_once = "nag-exit agad ito"
+
+[cli.sandbox_mod]
+error_unknown = "hindi kilalang option {detail}"
+error_no_value = "kailangan ng value ang {detail}"
+error_twice = "dalawang beses tinukoy ang {detail}"
+error_number = "kailangan ng {flag} ng buong bilang na 1 pataas, hindi {value}"
+error_name = "mga letra, digit, at - lang ang puwede sa --name, hindi {detail}"
+error_no_name = "kulang ang --name"
+error_no_program = "kulang ang -- at ang program na patatakbuhin"
+usage = "paggamit: tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]"
+unsupported = "tern sandbox: hindi suportado sa system na ito ang mga limitasyon ng tab"
+tern_sandbox = "tern sandbox: {usage}\n{USAGE}"
+tern_sandbox_2 = "tern sandbox: {error}"
+
+[cli.session]
+command = "Command"
+not_connected_to = "Hindi nakakonekta sa {name}"
+this_tab_s_resource_limits_need_a = "Kailangan ng mas bagong session daemon para sa mga limitasyon sa resource ng tab na ito: patakbuhin ang I-restart ang session daemon"
+could_not_start_the_shell = "Hindi masimulan ang shell"
+runs_no_programs = "Walang pinapatakbong program ang {name}"
+needs_a_newer_session_daemon_run_restart = "Kailangan ng mas bagong session daemon: patakbuhin ang I-restart ang session daemon"
+tern_runs_no_programs_here = "Walang pinapatakbong program ang Tern dito"
+panes_can_t_move_to_another_host = "Hindi maililipat ang mga pane sa ibang host"
+ignoring_notification_filter = "Binabalewala ang filter ng mga abiso na {rule_formatted}"
+could_not_save_settings = "Hindi na-save ang mga setting"
+exit = "exit {status} · {value_2}"
+
+[cli.session_arrangement]
+unknown_tab_in_session = "hindi kilalang tab na {spec} sa session na {space}"
+is_a_block_in_tab = "{why}: block ang {spec} sa tab na {value_3}"
+it_is_a_tab_of_session = "{why}: tab ito ng session na {value_2}"
+its_tabs = "{why}; mga tab nito: {value_2}"
+unknown_block = "hindi kilalang block na {spec}"
+is_a_tab_holding_blocks = "{why}: tab ang {spec} na naglalaman ng mga block na {value_3}"
+unknown_session = "hindi kilala ang session"
+unknown_session_2 = "hindi kilalang session na {space}"
+tab_occurs_in_two_groups = "nasa dalawang grupo ang tab na {id}"
+block_occurs_in_two_groups = "nasa dalawang grupo ang block na {id}"
+block_is_on_another_host = "nasa ibang host ang block na {id}"
+an_empty_group_needs_an_existing_tab = "kailangan ng kasalukuyang tab para sa bakanteng grupo"
+block = "block na `{value_1}`"
+
+[cli.session_attach]
+restore_skipped = "{count, plural, one {Hindi na-restore ang {count} block} =1 {Hindi na-restore ang isang block} other {Hindi na-restore ang {count} block}}"
+ephemeral = "Pansamantala:"
+reconnected = "Nakakonekta ulit"
+waiting_for_the_session_daemon = "Hinihintay ang session daemon"
+it_is_busy_this_window_s_sessions = "May ginagawa pa ang daemon · bubukas ang mga session ng window na ito kapag sumagot ito"
+restarted_the_session_daemon = "Na-restart ang session daemon"
+the_session_daemon_couldn_t_switch_to = "Hindi makalipat ang session daemon sa build na ito"
+every_program_kept_running = "{why} · patuloy na tumakbo ang lahat ng program"
+couldn_t_restart_the_session_daemon = "Hindi na-restart ang session daemon"
+only_one_saved_window_was_opened = "Isa lang sa mga na-save na window ang nabuksan"
+your_other_sessions_are_kept_use_tern = "Naka-save pa rin ang iba mong session. Gamitin ang `tern reopen KEY` para buksan ang isa."
+could_not_start_the = "Hindi masimulan ang {what}"
+couldn_t_restart_tern = "Hindi na-restart ang Tern"
+the_session_daemon_stopped = "Huminto ang session daemon"
+lost_the_connection_to = "Naputol ang koneksyon sa {name}"
+lost_the_session_daemon = "Naputol ang koneksyon sa session daemon"
+lost = "Nawala ang {name}"
+its_programs_keep_running_there_retry_from = "Tumatakbo pa rin doon ang mga program nito · subukan ulit mula sa menu ng host"
+the_session_daemon_is_back = "Bumalik na ang session daemon"
+the_session_daemon_answered = "Sumagot na ang session daemon"
+this_window_s_sessions_are_open = "Bukas na ang mga session ng window na ito"
+the_session_daemon_did_not_answer_within = "hindi sumagot ang session daemon sa loob ng {value_1} s"
+browser_block = "Browser block {url}"
+file_block = "Block ng file {value_1}"
+git_block = "Git block {value_1}"
+in = "{kind} sa {value_2}"
+
+[cli.session_control]
+the_window_could_not_take_the_command = "hindi matanggap ng window ang command: {error}"
+
+[cli.session_file]
+not_a_request = "hindi ito request: {error}"
+
+[cli.session_host_prefs]
+no_remote_host = "Walang ganoong remote host; gamitin ang inspect object=hosts para makita ang listahan."
+is_not_connected = "Hindi nakakonekta ang {value_1}."
+runs_a_tern_too_old_to_share = "Masyadong luma ang bersyon ng Tern sa {value_1} para maibahagi ang mga setting nito."
+its_settings_did_not_decode = "Hindi na-decode ang mga setting nito: {error}"
+
+[cli.session_hosts]
+connected = "Nakakonekta"
+connecting = "Kumokonekta…"
+resuming = "Ipinagpapatuloy…"
+disconnected = "Nadiskonekta: {error}"
+waiting_for_you_to_verify_its_key = "Hinihintay mong i-verify ang key nito"
+no_answer_for_a_few_seconds_typing = "Ilang segundo nang walang tugon; hindi mawawala ang tina-type mo"
+reconnecting_attempt = "Kumokonekta ulit (subok {attempt})…"
+the_connection_closed = "naputol ang koneksyon"
+the_host_is_not_connected = "hindi nakakonekta ang host"
+is_not_connected = "hindi nakakonekta ang {name}"
+paired_with = "Naka-pair sa {name}"
+could_not_save_the_host_s_name = "Hindi na-save ang pangalan ng host"
+too_many_hosts = "masyadong maraming host"
+permission_denied = "tinanggihan ang pahintulot"
+could_not_pin_its_key = "hindi na-pin ang key nito: {error}"
+could_not_trust = "Hindi maitakda bilang trusted ang {name}"
+could_not_trust_s_new_key = "Hindi maitakda bilang trusted ang bagong key ng {name}"
+could_not_remember_the_host = "Hindi natandaan ang host"
+is_gone_its_cloud_machine_was_discarded = "Wala na ang {name}; inalis na ang cloud machine nito"
+could_not_forget = "Hindi naalis sa listahan ang {value_1}"
+could_not_move = "Hindi nailipat ang {value_1}"
+the_computer_refused_the_pairing_code = "tinanggihan ng computer ang pairing code"
+your_computer_refused_this_code = "Tinanggihan ng computer mo ang code na ito"
+codes_work_once_for_minutes_if_a = "Isang beses lang magagamit ang bawat code at valid ito nang 10 minuto. Kung tanggihan din ang bagong code, i-update ang Tern sa computer mo at magpakita ng panibagong code."
+this_machine_s_cloud_provider_no_longer = "Hindi na tugma sa mga setting mo ang cloud provider ng machine na ito"
+could_not_connect_to = "Hindi makakonekta sa {name}"
+
+[cli.session_pip]
+they_collapse_into_decks = "Nai-collapse ang mga ito sa mga deck"
+they_collapse_into_decks_hides_them_all = "Nai-collapse ang mga ito sa mga deck; pindutin ang {keys} para itago silang lahat"
+pictures_in_picture_over = "{n} picture-in-picture sa ibabaw ng {name}"
+kept_as_a_block = "Pinanatili ang {name} bilang block"
+kept_a_block_as_a_picture_in = "Pinanatili ang isang block bilang picture-in-picture"
+kept_blocks_as_pictures_in_picture = "Pinanatili ang {n} block bilang picture-in-picture"
+another_window_left_them_in_no_tab = "Iniwan ang mga ito ng ibang window nang walang tab"
+
+[cli.session_plugin]
+canvas = "Canvas"
+catalog_problems = "{count, plural, one {May problema sa {count} plugin} other {May problema sa {count} plugin}}"
+no_plugin_on_defines_block_type = "Walang plugin sa {name} na nagde-define sa block type na {kind}"
+could_not_open_the_block = "Hindi nabuksan ang block"
+no_block_type_on_this_host = "walang block type na {value_1} sa host na ito"
+could_not_start_the_block = "Hindi nasimulan ang block"
+
+[cli.session_poll]
+exited_with = "Natapos ang {what} na may status na {status}"
+
+[cli.snippet]
+the_directory_doesn_t_exist = "walang directory na {value_1}"
+couldn_t_start = "hindi nasimulan ang {program}: {e}"
+lost_the_program = "nawala ang koneksyon sa program: {error}"
+
+[cli.update_tree]
+the_update_s_patch = "Patch ng update: {e}"
+it_doesn_t_match_its_checksum = "hindi ito tugma sa checksum nito"
+couldn_t_make_from_the_patch = "Hindi nagawa ang {path} mula sa patch: {e}"
+too_short = "masyadong maikli"
+not_a_tree_patch = "hindi ito tree patch"
+its_manifest_overruns_it = "lumalampas sa dulo nito ang manifest"
+its_manifest_is_invalid = "invalid ang manifest nito: {e}"
+it_names_a_path_tern_won_t = "may tinukoy itong path na hindi susulatan ng Tern: {path_formatted}"
+comes_before_its_folder = "nauuna ang {path} sa folder nito"
+it_lists_twice = "dalawang beses nitong nilista ang {path}"
+links_to_nothing = "walang target ang link na {path}"
+has_no_sha = "walang SHA-256 ang {path}"
+starts_from_a_path_tern_won_t = "nagsisimula ang {path} sa path na hindi babasahin ng Tern: {value_2_formatted}"
+s_blob_overruns_the_patch = "lumalampas sa dulo ng patch ang blob ng {path}"
+has_no_contents = "walang laman ang {path}"
+isn_t_installed_here = "hindi naka-install dito ang {value_1}"
+isn_t_the_file_the_patch_starts = "hindi ang {value_1} ang file na pinagbabatayan ng patch"
+it_has_no_contents = "wala itong laman"
+seek_before_the_start = "nasa unahan ng simula ang posisyon ng seek"
+
+[cli.usage]
+error_json = "hindi JSON: {detail}"
+error_not_object = "hindi usage report: hindi ito JSON object"
+omp_disabled_its_credentials = "na-disable ng omp ang sarili nitong mga credential"
+can_t_run_omp = "hindi mapatakbo ang omp"
+omp_usage_stopped = "huminto ang pagkuha ng usage data mula sa omp"
+omp_s_usage_report_didn_t_read = "hindi nabasa ang usage report ng omp"
+can_t_run_omp_2 = "hindi mapatakbo ang omp: {error}"
+omp_didn_t_answer = "hindi sumagot ang omp"
+omp_failed = "nag-fail ang omp ({status})"
+
+[cli.web_fonts]
+no_window = "walang window"
+status = "status {value_1}"
+
+[cli.session_pane]
+untitled_note = "Note na walang pamagat"
+processes = "Mga proseso"
+canvas = "Canvas"
+screen = "Screen"
+carly = "Carly"
+new_block = "Bagong block"
+
+[cli.sealed]
+error_random = "walang random na nonce"
+error_too_long = "masyadong mahaba ang text para ma-seal"
+
+[cli.themes_css]
+error_import = "Dapat string ang pangalan ng theme sa @import: @import \"dark-nord\";"
+
+[cli.session_webdata]
+shared = "Nakabahagi"
+private = "Pribado"
+session = "Session"

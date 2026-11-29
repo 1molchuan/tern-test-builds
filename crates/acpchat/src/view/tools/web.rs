@@ -4,7 +4,7 @@
 use serde_json::Value;
 use tern_sdk::ui::{self, Node, Span};
 
-use super::{Card, Cx, input, input_value, note_text, plain_title, plural, texts, tool_response};
+use super::{Card, Cx, input, input_value, note_text, plain_title, texts, tool_response};
 use crate::{
 	model::{Tool, ToolStatus},
 	msg::Msg,
@@ -34,7 +34,7 @@ pub(super) fn web_search(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	};
 	match field("type") {
 		Some("openPage") => {
-			let mut card = Card::new("Read", "text");
+			let mut card = Card::new(stencil_i18n::tr!("view_tools_web.read").into_owned(), "text");
 			card.target = field("url")
 				.map(str::to_owned)
 				.or_else(|| plain_title(tool));
@@ -43,7 +43,7 @@ pub(super) fn web_search(tool: &Tool, _cx: &Cx<'_>) -> Card {
 			return card;
 		},
 		Some("findInPage") => {
-			let mut card = Card::new("Grep", "pattern");
+			let mut card = Card::new(stencil_i18n::tr!("view_tools_web.grep").into_owned(), "pattern");
 			card.target = field("pattern")
 				.map(str::to_owned)
 				.or_else(|| plain_title(tool));
@@ -57,7 +57,7 @@ pub(super) fn web_search(tool: &Tool, _cx: &Cx<'_>) -> Card {
 		_ => {},
 	}
 	let response = tool_response(tool);
-	let mut card = Card::new("Web search", "query");
+	let mut card = Card::new(stencil_i18n::tr!("view_tools_web.web_search"), "query");
 	card.target = input(tool, "query")
 		.or_else(|| field("query"))
 		.map(str::to_owned)
@@ -111,7 +111,7 @@ pub(super) fn web_search(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	}
 	card
 		.meta
-		.push(plural(sources.len(), "source", "sources").into());
+		.push(stencil_i18n::tr!("counts.sources", count = sources.len()).into());
 	if sources.is_empty() {
 		card.tone = Some("warning");
 	}
@@ -119,7 +119,7 @@ pub(super) fn web_search(tool: &Tool, _cx: &Cx<'_>) -> Card {
 		card.body.push(ui::md(answer).key("answer").into());
 	}
 	card.body.push(if sources.is_empty() {
-		note_text("No sources returned")
+		note_text(stencil_i18n::tr!("view_tools_web.no_sources_returned"))
 	} else {
 		ui::col()
 			.key("sources")

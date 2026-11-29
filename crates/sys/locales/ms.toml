@@ -1,0 +1,24 @@
+[fs]
+junction_absolute = "sasaran pautan simpang ialah laluan mutlak"
+junction_long = "sasaran pautan simpang terlalu panjang"
+link_not_followed = "pautan tidak diikuti"
+
+[process]
+not_found = "proses tersebut tidak wujud"
+permission = "tidak dibenarkan"
+pid_range = "pid di luar julat"
+windows_signal = "isyarat tidak disokong pada Windows"
+
+[trash]
+android_unsupported = "Android tiada tong sampah"
+canceled = "{path}: dibatalkan"
+cannot_trash = "tidak dapat mengalihkan {path} ke tong sampah"
+foreign_directory = "{path} bukan direktori tong sampah pengguna ini"
+name_exhausted = "tiada nama yang tersedia dalam {path}"
+no_trash = "tiada tong sampah untuk {path}"
+not_file_path = "bukan laluan fail: {path}"
+not_run = "tidak dijalankan"
+nul = "laluan mengandungi bait NUL"
+occupied = "{path} sudah wujud"
+permanent = "dipadam secara kekal: Tong Kitar Semula tidak dapat menampungnya, jadi ia tidak boleh dipulihkan"
+unknown_location = "{path}: tong sampah tidak melaporkan lokasi baharunya"

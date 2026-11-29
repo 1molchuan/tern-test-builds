@@ -15,20 +15,20 @@ use crate::HostError;
 pub fn open_url(url: &str) -> Result<(), HostError> {
 	let _span = tracing::debug_span!("open_url").entered();
 	let parsed = NSURL::URLWithString(&NSString::from_str(url))
-		.ok_or_else(|| HostError::Failed(format!("not a valid URL: {url}")))?;
+		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("shell.invalid_url", url = url)))?;
 	let workspace = NSWorkspace::sharedWorkspace();
 	// Asked first: `openURL` of a scheme no app claims puts up a modal "no
 	// application set to open the URL" alert per call (a file's alert, which
 	// offers to choose an app, stays).
 	if !parsed.isFileURL() && workspace.URLForApplicationToOpenURL(&parsed).is_none() {
 		tracing::debug!("no application opens the url");
-		return Err(HostError::Failed(format!("no application could open {url}")));
+		return Err(HostError::Failed(stencil_i18n::tr!("shell.no_application", target = url)));
 	}
 	if workspace.openURL(&parsed) {
 		Ok(())
 	} else {
 		tracing::debug!("no application could open the url");
-		Err(HostError::Failed(format!("no application could open {url}")))
+		Err(HostError::Failed(stencil_i18n::tr!("shell.no_application", target = url)))
 	}
 }
 
@@ -40,7 +40,7 @@ pub fn open_path(path: &Path) -> Result<(), HostError> {
 		Ok(())
 	} else {
 		tracing::debug!(path = %path.display(), "no application could open the path");
-		Err(HostError::Failed(format!("no application could open {}", path.display())))
+		Err(HostError::Failed(stencil_i18n::tr!("shell.no_application", target = path.to_string_lossy())))
 	}
 }
 
@@ -69,5 +69,5 @@ fn existing(path: &Path) -> Result<Retained<NSURL>, HostError> {
 /// The file URL of `path`.
 fn file_url(path: &Path) -> Result<Retained<NSURL>, HostError> {
 	NSURL::from_file_path(path)
-		.ok_or_else(|| HostError::Failed(format!("not a valid path: {}", path.display())))
+		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("shell.invalid_path", path = path.to_string_lossy())))
 }

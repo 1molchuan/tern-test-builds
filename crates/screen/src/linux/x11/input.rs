@@ -196,10 +196,7 @@ impl Input {
 	/// requests).
 	fn ready(&mut self) -> Result<(), Failure> {
 		if !self.xtest {
-			return Err(Failure::new(
-				FailureKind::InputPermission,
-				"The X server does not accept injected input (no XTEST extension)",
-			));
+			return Err(Failure::new(FailureKind::InputPermission, stencil_i18n::tr!("x11.no_xtest")));
 		}
 		while let Some(event) = self.conn.poll_for_event().map_err(gone)? {
 			match event {
@@ -314,10 +311,7 @@ impl Input {
 			Some(keycode) => keycode,
 			None if !self.borrowed.is_empty() => self.borrowed.remove(0).0,
 			None => {
-				return Err(Failure::new(
-					FailureKind::Other,
-					"The keyboard mapping has no spare key to type this character",
-				));
+				return Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("x11.no_spare_key")));
 			},
 		};
 		self.remap(keycode, keysym)?;

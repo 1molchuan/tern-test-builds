@@ -130,7 +130,9 @@ const STAGED: &str = ".tern-setup.archive";
 const FETCH_FAILED: i32 = 3;
 
 /// The usage line.
-const USAGE: &str = "usage: tern remote setup [user@]HOST[:SSH-PORT]";
+fn usage() -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!("daemon.remote_setup.usage")
+}
 
 /// Reports what the host is and has, as `@key=value` lines. A `tern`
 /// counts (`@tern`, `@version`) only when it answers `--version` within 5 s
@@ -787,13 +789,13 @@ pub enum SetupStep {
 
 impl SetupStep {
 	/// The step as a person reads it while it runs ("Logging in").
-	pub const fn describe(self) -> &'static str {
+	pub fn describe(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Login => "Logging in over SSH",
-			Self::Inspect => "Looking around",
-			Self::Install => "Installing Tern",
-			Self::Service => "Starting Tern's service",
-			Self::Route => "Finding the way there",
+			Self::Login => stencil_i18n::tr!("daemon.remote_setup.logging_ssh"),
+			Self::Inspect => stencil_i18n::tr!("daemon.remote_setup.looking_around"),
+			Self::Install => stencil_i18n::tr!("daemon.remote_setup.installing"),
+			Self::Service => stencil_i18n::tr!("daemon.remote_setup.starting_s_service"),
+			Self::Route => stencil_i18n::tr!("daemon.remote_setup.finding_way_there"),
 		}
 	}
 }
@@ -1003,7 +1005,10 @@ fn setup(
 	enter(SetupStep::Login, emit);
 	let destination = Destination::parse(typed).map_err(|e| Halt::failed(SetupStep::Login, e))?;
 	let ssh = Ssh::new(destination, options.interactive, shared).map_err(|e| {
-		Halt::failed(SetupStep::Login, format!("Couldn't make a temporary folder: {e}"))
+		Halt::failed(SetupStep::Login, stencil_i18n::tr!(
+			"daemon.remote_setup.make_temporary_folder",
+			e = stencil_i18n::Arg::display(&e),
+		))
 	})?;
 	let effective = ssh.effective();
 	ssh.login()?;
@@ -1120,7 +1125,7 @@ impl Destination {
 		let text = text.strip_suffix('/').unwrap_or(text);
 		let bad = || format!("{text:?} isn't a host ssh can log in to");
 		if text.is_empty() {
-			return Err(String::from("Name a host to set up"));
+			return Err(stencil_i18n::tr!("daemon.remote_setup.name_host_set_up").into_owned());
 		}
 		if text.chars().any(|c| c.is_whitespace() || c.is_control()) {
 			return Err(bad());
@@ -1152,7 +1157,10 @@ impl Destination {
 				p.parse::<u16>()
 					.ok()
 					.filter(|&p| p > 0)
-					.ok_or_else(|| format!("{p:?} isn't a port"))
+					.ok_or_else(|| stencil_i18n::tr!(
+						"daemon.remote_setup.isn_port",
+						p = format!("{:?}", p),
+					))
 			})
 			.transpose()?;
 		let target = match user {
@@ -1322,7 +1330,11 @@ impl Report {
 			("Darwin", _, true, _) => "macos-x86_64",
 			("Windows", true, ..) => "windows-arm64",
 			("Windows", _, true, _) => "windows-x86_64",
-			_ => return Err(format!("Tern has no build for {} on {}", self.os, self.arch)),
+			_ => return Err(stencil_i18n::tr!(
+				"daemon.remote_setup.has_no_build",
+				os = stencil_i18n::Arg::display(&self.os),
+				arch = stencil_i18n::Arg::display(&self.arch),
+			)),
 		})
 	}
 
@@ -1444,7 +1456,9 @@ impl Scratch {
 				Err(error) => return Err(error),
 			}
 		}
-		Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free temporary folder name"))
+		Err(io::Error::new(io::ErrorKind::AlreadyExists, stencil_i18n::tr!(
+			"daemon.remote_setup.no_free_temporary_folder_name",
+		).into_owned()))
 	}
 }
 
@@ -1581,12 +1595,19 @@ impl<'a> Ssh<'a> {
 					let text = fs::read_to_string(&log).unwrap_or_default();
 					return Err(self.ssh_failure(step, &text));
 				},
-				Err(error) => return Err(Halt::failed(step, format!("ssh: {error}"))),
+				Err(error) => return Err(Halt::failed(step, stencil_i18n::tr!(
+					"daemon.remote_setup.ssh",
+					error = stencil_i18n::Arg::display(&error),
+				))),
 			}
 			if !self.interactive && started.elapsed() > LOGIN_LIMIT {
 				return Err(Halt::failed(
 					step,
-					format!("ssh didn't log in to {} within {} s", self.host(), LOGIN_LIMIT.as_secs()),
+					stencil_i18n::tr!(
+						"daemon.remote_setup.ssh_didn_log_within_s",
+						host = stencil_i18n::Arg::display(&self.host()),
+						as_secs = stencil_i18n::Arg::display(&LOGIN_LIMIT.as_secs()),
+					),
 				));
 			}
 			thread::sleep(TICK);
@@ -1673,7 +1694,10 @@ impl<'a> Ssh<'a> {
 		let status = child
 			.map(|mut child| child.wait())
 			.transpose()
-			.map_err(|e| Halt::failed(step, format!("ssh: {e}")))?;
+			.map_err(|e| Halt::failed(step, stencil_i18n::tr!(
+				"daemon.remote_setup.ssh_2",
+				e = stencil_i18n::Arg::display(&e),
+			)))?;
 		self.shared.check()?;
 		let status = status.ok_or(Halt::Canceled)?;
 		tracing::debug!(?step, code = status.code(), "remote command ended");
@@ -1730,7 +1754,11 @@ impl<'a> Ssh<'a> {
 			(Some(error), None) => Halt::failed(step, format!("{host}: {error}")),
 			(None, _) if ran.status.code() == Some(255) => self.ssh_failure(step, &ran.stderr),
 			(None, Some(detail)) => Halt::failed(step, format!("{host}: {detail}")),
-			(None, None) => Halt::failed(step, format!("A command on {host} failed ({})", ran.status)),
+			(None, None) => Halt::failed(step, stencil_i18n::tr!(
+				"daemon.remote_setup.command_failed",
+				host = stencil_i18n::Arg::display(&host),
+				status = stencil_i18n::Arg::display(&ran.status),
+			)),
 		}
 	}
 
@@ -1756,21 +1784,37 @@ impl<'a> Ssh<'a> {
 		let system = format!("{} {}", report.os, report.arch);
 		match (report.working(), &report.stale) {
 			(Some((path, version)), _) => {
-				emit(SetupEvent::Note(format!("{host}: {system}, Tern {version} at {path}")));
+				emit(SetupEvent::Note(stencil_i18n::tr!(
+					"daemon.remote_setup.message",
+					host = stencil_i18n::Arg::display(&host),
+					system = stencil_i18n::Arg::display(&system),
+					version = stencil_i18n::Arg::display(&version),
+					path = stencil_i18n::Arg::display(&path),
+				)));
 			},
-			(None, Some(stale)) if report.windows() => emit(SetupEvent::Note(format!(
-				"{host}: {system}; the tern at {stale} is too old to set up with (a current one goes \
-				 into %LOCALAPPDATA%\\Programs\\Tern)"
+			(None, Some(stale)) if report.windows() => emit(SetupEvent::Note(stencil_i18n::tr!(
+				"daemon.remote_setup.too_old_set_up_current_one",
+				host = stencil_i18n::Arg::display(&host),
+				system = stencil_i18n::Arg::display(&system),
+				stale = stencil_i18n::Arg::display(&stale),
 			))),
-			(None, Some(stale)) if report.os == "Darwin" => emit(SetupEvent::Note(format!(
-				"{host}: {system}; the tern at {stale} is too old to set up with (a current one goes \
-				 into ~/Applications/Tern.app, linked from ~/.local/bin/tern)"
+			(None, Some(stale)) if report.os == "Darwin" => emit(SetupEvent::Note(stencil_i18n::tr!(
+				"daemon.remote_setup.too_old_set_up_current_one_2",
+				host = stencil_i18n::Arg::display(&host),
+				system = stencil_i18n::Arg::display(&system),
+				stale = stencil_i18n::Arg::display(&stale),
 			))),
-			(None, Some(stale)) => emit(SetupEvent::Note(format!(
-				"{host}: {system}; the tern at {stale} is too old to set up with (it stays as it is; \
-				 a current one goes into ~/.local)"
+			(None, Some(stale)) => emit(SetupEvent::Note(stencil_i18n::tr!(
+				"daemon.remote_setup.too_old_set_up_stays_current",
+				host = stencil_i18n::Arg::display(&host),
+				system = stencil_i18n::Arg::display(&system),
+				stale = stencil_i18n::Arg::display(&stale),
 			))),
-			(None, None) => emit(SetupEvent::Note(format!("{host}: {system}, no Tern yet"))),
+			(None, None) => emit(SetupEvent::Note(stencil_i18n::tr!(
+				"daemon.remote_setup.no_yet",
+				host = stencil_i18n::Arg::display(&host),
+				system = stencil_i18n::Arg::display(&system),
+			))),
 		}
 		if report.working().is_none() {
 			report.target().map_err(|e| Halt::failed(step, e))?;
@@ -1789,13 +1833,21 @@ impl<'a> Ssh<'a> {
 		let step = SetupStep::Install;
 		let host = self.host();
 		if let Some((path, version)) = report.working() {
-			emit(SetupEvent::Note(format!("{host} has Tern {version} already")));
+			emit(SetupEvent::Note(stencil_i18n::tr!(
+				"daemon.remote_setup.has_already",
+				host = stencil_i18n::Arg::display(&host),
+				version = stencil_i18n::Arg::display(&version),
+			)));
 			return Ok(path.to_owned());
 		}
 		let target = report.target().map_err(|e| Halt::failed(step, e))?;
 		let (build, label) = self.build(access, target)?;
 		if let (Some(fetch), Some(hasher)) = (&report.fetch, &report.hasher) {
-			emit(SetupEvent::Note(format!("Downloading {label} on {host}…")));
+			emit(SetupEvent::Note(stencil_i18n::tr!(
+				"daemon.remote_setup.downloading",
+				label = stencil_i18n::Arg::display(&label),
+				host = stencil_i18n::Arg::display(&host),
+			)));
 			let vars = [
 				("url", build.url.as_str()),
 				("sum", &build.sha256),
@@ -1810,11 +1862,16 @@ impl<'a> Ssh<'a> {
 				return Err(self.failure(step, &ran));
 			}
 			let why = last_line(&ran.stderr).unwrap_or("no answer");
-			emit(SetupEvent::Note(format!(
-				"{host} couldn't download it ({why}); sending it from here"
+			emit(SetupEvent::Note(stencil_i18n::tr!(
+				"daemon.remote_setup.download_sending_here",
+				host = stencil_i18n::Arg::display(&host),
+				why = stencil_i18n::Arg::display(&why),
 			)));
 		}
-		emit(SetupEvent::Note(format!("Downloading {label}…")));
+		emit(SetupEvent::Note(stencil_i18n::tr!(
+			"daemon.remote_setup.downloading_2",
+			label = stencil_i18n::Arg::display(&label),
+		)));
 		let send = if report.windows() {
 			encoded(WIN_RECEIVE)
 		} else {
@@ -1827,7 +1884,10 @@ impl<'a> Ssh<'a> {
 		};
 		let archive = self.scratch.0.join(name);
 		download(&build, &archive, self.shared)?;
-		emit(SetupEvent::Note(format!("Sending it to {host}…")));
+		emit(SetupEvent::Note(stencil_i18n::tr!(
+			"daemon.remote_setup.sending",
+			host = stencil_i18n::Arg::display(&host),
+		)));
 		let mut file = File::open(&archive)
 			.map_err(|e| Halt::failed(step, format!("{}: {e}", archive.display())))?;
 		let ran = self.run(step, &send, Some(&mut file), &mut |_, _| {})?;
@@ -1855,12 +1915,14 @@ impl<'a> Ssh<'a> {
 		if let Some((url, sha)) = overrides
 			&& let Some(build) = overridden(env::var(url).ok(), env::var(sha).ok())
 		{
-			return Ok((build, String::from("the development build of Tern")));
+			return Ok((build, stencil_i18n::tr!(
+				"daemon.remote_setup.development_build",
+			).into_owned()));
 		}
 		let host = self.host();
 		let access = access.ok_or_else(|| {
 			let fix = overrides.map_or_else(
-				|| String::from("sign in to Stencil in a Tern window and try again"),
+				|| stencil_i18n::tr!("daemon.remote_setup.sign_stencil_window_try_again").into_owned(),
 				|(url, sha)| {
 					format!(
 						"sign in to Stencil in a Tern window (or, for development, set {url} and {sha} \
@@ -1868,13 +1930,22 @@ impl<'a> Ssh<'a> {
 					)
 				},
 			);
-			Halt::failed(step, format!("{host} needs Tern installed, which takes a build: {fix}"))
+			Halt::failed(step, stencil_i18n::tr!(
+				"daemon.remote_setup.needs_installed_which_takes_build",
+				host = stencil_i18n::Arg::display(&host),
+				fix = stencil_i18n::Arg::display(&fix),
+			))
 		})?;
 		let offer = access
 			.token(update::TOKEN_WAIT)
 			.and_then(|token| update::newest(&token, target))
 			.map_err(|e| {
-				Halt::failed(step, format!("Couldn't get Tern's {target} build for {host} ({e})"))
+				Halt::failed(step, stencil_i18n::tr!(
+					"daemon.remote_setup.get_s_build",
+					target = stencil_i18n::Arg::display(&target),
+					host = stencil_i18n::Arg::display(&host),
+					e = stencil_i18n::Arg::display(&e),
+				))
 			})?;
 		self.shared.check()?;
 		let label = format!("Tern {}", offer.release.label());
@@ -1901,16 +1972,21 @@ impl<'a> Ssh<'a> {
 			[("key", line.as_str()), ("tern", tern), ("start", start.name()), ("linger", linger)];
 		let mut on_pair = |key: &str, value: &str| match key {
 			"authorized" => {
-				emit(SetupEvent::Note(format!("Let this device's key into {host}")));
+				emit(SetupEvent::Note(stencil_i18n::tr!(
+					"daemon.remote_setup.let_device_s_key_into",
+					host = stencil_i18n::Arg::display(&host),
+				)));
 			},
-			"unauthorized" => emit(SetupEvent::Note(format!(
-				"Couldn't add this device's key to {value} on {host} (not writable): add `{line}` \
-				 there yourself"
+			"unauthorized" => emit(SetupEvent::Note(stencil_i18n::tr!(
+				"daemon.remote_setup.add_device_s_key_writable_add",
+				value = stencil_i18n::Arg::display(&value),
+				host = stencil_i18n::Arg::display(&host),
+				line = stencil_i18n::Arg::display(&line),
 			))),
 			"warning" => emit(SetupEvent::Note(value.to_owned())),
-			"linger" => emit(SetupEvent::Note(format!(
-				"{host} stops Tern's service when you log out there: `loginctl enable-linger` was \
-				 refused (an administrator can run it for you)"
+			"linger" => emit(SetupEvent::Note(stencil_i18n::tr!(
+				"daemon.remote_setup.stops_s_service_when_you_log",
+				host = stencil_i18n::Arg::display(&host),
 			))),
 			_ => {},
 		};
@@ -1926,7 +2002,10 @@ impl<'a> Ssh<'a> {
 		// manager won't answer even lingering.
 		let started = ran.get("started").and_then(Start::named).unwrap_or(start);
 		emit(SetupEvent::Note(match started {
-			Start::Running => format!("Tern's service runs on {host} already"),
+			Start::Running => stencil_i18n::tr!(
+				"daemon.remote_setup.s_service_runs_already",
+				host = stencil_i18n::Arg::display(&host),
+			),
 			Start::System => match &report.stale {
 				Some(stale) => format!(
 					"{host} runs Tern's system service, and the tern at {stale} is older than setting \
@@ -1955,14 +2034,18 @@ impl<'a> Ssh<'a> {
 		}));
 		if let Some(json) = ran.get("hostkey") {
 			return serde_json::from_str(json).map(Some).map_err(|_| {
-				Halt::failed(step, format!("`tern remote host-key` on {host} answered something else"))
+				Halt::failed(step, stencil_i18n::tr!(
+					"daemon.remote_setup.host_key_answered_something_else",
+					host = stencil_i18n::Arg::display(&host),
+				))
 			});
 		}
 		let why = ran.get("hostkey-error").unwrap_or_default();
 		tracing::info!("remote setup: host key unreadable");
-		emit(SetupEvent::Note(format!(
-			"Tern's host key on {host} isn't yours to read ({why}); you'll confirm its fingerprint \
-			 when you first connect"
+		emit(SetupEvent::Note(stencil_i18n::tr!(
+			"daemon.remote_setup.s_host_key_isn_yours_read",
+			host = stencil_i18n::Arg::display(&host),
+			why = stencil_i18n::Arg::display(&why),
 		)));
 		Ok(None)
 	}
@@ -1993,10 +2076,11 @@ impl<'a> Ssh<'a> {
 				Some(spec) => Ok(spec),
 				None => Err(Halt::failed(
 					step,
-					format!(
-						"Tern's service on {host} doesn't answer on UDP {DEFAULT_PORT} (tried {tried}); \
-						 `sudo tern remote host-key` there shows the endpoint id that reaches it \
-						 through the relay"
+					stencil_i18n::tr!(
+						"daemon.remote_setup.s_service_doesn_answer_udp_tried",
+						host = stencil_i18n::Arg::display(&host),
+						DEFAULT_PORT = stencil_i18n::Arg::display(&DEFAULT_PORT),
+						tried = stencil_i18n::Arg::display(&tried),
 					),
 				)),
 			};
@@ -2007,7 +2091,12 @@ impl<'a> Ssh<'a> {
 				.map_err(|e| {
 					Halt::failed(
 						step,
-						format!("Couldn't pin {host}'s key in {}: {e}", known.path().display()),
+						stencil_i18n::tr!(
+							"daemon.remote_setup.pin_s_key",
+							host = stencil_i18n::Arg::display(&host),
+							value_1 = stencil_i18n::Arg::display(&(known.path().display())),
+							e = stencil_i18n::Arg::display(&e),
+						),
 					)
 				})
 		};
@@ -2021,7 +2110,10 @@ impl<'a> Ssh<'a> {
 					.is_some_and(|id| NodeId(id).fingerprint() == key.fingerprint)
 			})
 			.ok_or_else(|| {
-				Halt::failed(step, format!("{host} reported a host key that doesn't add up"))
+				Halt::failed(step, stencil_i18n::tr!(
+					"daemon.remote_setup.reported_host_key_doesn_add_up",
+					host = stencil_i18n::Arg::display(&host),
+				))
 			})?;
 		pin(&by_id)?;
 		if let Some(direct) = self.reach(&candidates, Some(&key.fingerprint))? {
@@ -2032,9 +2124,12 @@ impl<'a> Ssh<'a> {
 				.ok()
 				.and_then(|ip| Interfaces::current().toward(SocketAddr::new(ip, direct.port)))
 				.map_or_default(|network| format!(" over {network}"));
-			emit(SetupEvent::Note(format!(
-				"UDP {DEFAULT_PORT} reaches {host} at {}{over}",
-				direct.host
+			emit(SetupEvent::Note(stencil_i18n::tr!(
+				"daemon.remote_setup.udp_reaches",
+				DEFAULT_PORT = stencil_i18n::Arg::display(&DEFAULT_PORT),
+				host = stencil_i18n::Arg::display(&host),
+				host_2 = stencil_i18n::Arg::display(&direct.host),
+				over = stencil_i18n::Arg::display(&over),
 			)));
 			return Ok(direct);
 		}
@@ -2074,7 +2169,10 @@ impl<'a> Ssh<'a> {
 				});
 			if let Err(error) = spawned {
 				stop.store(true, Ordering::Relaxed);
-				return Err(Halt::failed(SetupStep::Route, format!("Couldn't probe UDP: {error}")));
+				return Err(Halt::failed(SetupStep::Route, stencil_i18n::tr!(
+					"daemon.remote_setup.probe_udp",
+					error = stencil_i18n::Arg::display(&error),
+				)));
 			}
 		}
 		drop(tx);
@@ -2160,10 +2258,16 @@ fn download(build: &Build, to: &Path, shared: &Shared) -> Result<(), Halt> {
 	let mut response = account::http_agent(None)
 		.get(&build.url)
 		.call()
-		.map_err(|e| fail(format!("Couldn't download Tern: {e}")))?;
+		.map_err(|e| fail(stencil_i18n::tr!(
+			"daemon.remote_setup.download",
+			e = stencil_i18n::Arg::display(&e),
+		)))?;
 	let status = response.status().as_u16();
 	if status != 200 {
-		return Err(fail(format!("Tern's download answered {status}")));
+		return Err(fail(stencil_i18n::tr!(
+			"daemon.remote_setup.s_download_answered",
+			status = stencil_i18n::Arg::display(&status),
+		)));
 	}
 	let mut reader = response
 		.body_mut()
@@ -2177,7 +2281,10 @@ fn download(build: &Build, to: &Path, shared: &Shared) -> Result<(), Halt> {
 		shared.check()?;
 		let n = reader
 			.read(&mut buf)
-			.map_err(|e| fail(format!("Tern's download broke off: {e}")))?;
+			.map_err(|e| fail(stencil_i18n::tr!(
+				"daemon.remote_setup.s_download_broke_off",
+				e = stencil_i18n::Arg::display(&e),
+			)))?;
 		if n == 0 {
 			break;
 		}
@@ -2186,7 +2293,9 @@ fn download(build: &Build, to: &Path, shared: &Shared) -> Result<(), Halt> {
 			.map_err(|e| fail(format!("{}: {e}", to.display())))?;
 	}
 	if hex::encode(&hasher.finalize()) != build.sha256 {
-		return Err(fail(String::from("The downloaded Tern doesn't match its checksum")));
+		return Err(fail(stencil_i18n::tr!(
+			"daemon.remote_setup.downloaded_doesn_match_checksum",
+		).into_owned()));
 	}
 	Ok(())
 }
@@ -2194,9 +2303,12 @@ fn download(build: &Build, to: &Path, shared: &Shared) -> Result<(), Halt> {
 /// The failure to start `ssh` at `step`.
 fn spawn_failure(step: SetupStep, error: &io::Error) -> Halt {
 	if error.kind() == io::ErrorKind::NotFound {
-		Halt::failed(step, "There's no `ssh` on this machine to log in with")
+		Halt::failed(step, stencil_i18n::tr!("daemon.remote_setup.there_s_no_ssh_machine_log"))
 	} else {
-		Halt::failed(step, format!("Couldn't run ssh: {error}"))
+		Halt::failed(step, stencil_i18n::tr!(
+			"daemon.remote_setup.run_ssh",
+			error = stencil_i18n::Arg::display(&error),
+		))
 	}
 }
 
@@ -2326,11 +2438,13 @@ fn encoded(script: &str) -> String {
 /// list.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let [destination] = args else {
-		stencil_trace::errln!("{USAGE}");
+		stencil_trace::errln!("{}", usage());
 		return ExitCode::from(2);
 	};
 	let Some(known_hosts) = super::known_hosts_path() else {
-		stencil_trace::errln!("tern remote setup: no config directory to pin the host's key in");
+		stencil_trace::errln!("{}", stencil_i18n::tr!(
+			"daemon.remote_setup.setup_no_config_directory_pin_host",
+		));
 		return ExitCode::FAILURE;
 	};
 	let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
@@ -2346,7 +2460,10 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let setup = match Setup::start(destination, options, stencil_thread::Wake::Channel(tx)) {
 		Ok(setup) => setup,
 		Err(error) => {
-			stencil_trace::errln!("tern remote setup: {error}");
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.remote_setup.setup",
+				error = stencil_i18n::Arg::display(&error),
+			));
 			return ExitCode::FAILURE;
 		},
 	};
@@ -2358,18 +2475,22 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 				SetupEvent::Note(note) => stencil_trace::outln!("  {note}"),
 				SetupEvent::Done(done) => return save(&done),
 				SetupEvent::Failed { error, needs_terminal, .. } => {
-					stencil_trace::errln!("tern remote setup: {error}");
+					stencil_trace::errln!("{}", stencil_i18n::tr!(
+						"daemon.remote_setup.setup",
+						error = stencil_i18n::Arg::display(&error),
+					));
 					if needs_terminal {
-						stencil_trace::errln!(
-							"Run `tern remote setup {destination}` in a terminal, where ssh can ask."
-						);
+						stencil_trace::errln!("{}", stencil_i18n::tr!(
+							"daemon.remote_setup.run_setup_terminal_where_ssh_ask",
+							destination = stencil_i18n::Arg::display(&destination),
+						));
 					}
 					return ExitCode::FAILURE;
 				},
 			}
 		}
 		if !alive {
-			stencil_trace::errln!("tern remote setup: stopped");
+			stencil_trace::errln!("{}", stencil_i18n::tr!("daemon.remote_setup.setup_stopped"));
 			return ExitCode::FAILURE;
 		}
 	}
@@ -2385,16 +2506,18 @@ fn save(done: &SetupDone) -> ExitCode {
 		}
 	});
 	if let Err(error) = saved {
-		stencil_trace::errln!("tern remote setup: couldn't save {}: {error}", done.spec);
+		stencil_trace::errln!("{}", stencil_i18n::tr!(
+			"daemon.remote_setup.setup_save",
+			spec = stencil_i18n::Arg::display(&done.spec),
+			error = stencil_i18n::Arg::display(&error),
+		));
 		return ExitCode::FAILURE;
 	}
-	stencil_trace::outln!(
-		"Added {} ({}) to your hosts: open it from a Tern window, or check it with `tern remote \
-		 doctor {}`.",
-		done.name,
-		done.spec,
-		done.spec
-	);
+	stencil_trace::outln!("{}", stencil_i18n::tr!(
+		"daemon.remote_setup.added_hosts_open_window_check_doctor",
+		name = stencil_i18n::Arg::display(&done.name),
+		spec = stencil_i18n::Arg::display(&done.spec),
+	));
 	ExitCode::SUCCESS
 }
 

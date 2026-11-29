@@ -11,10 +11,12 @@ use super::Tern;
 /// Builds the page.
 pub fn build(app: &mut Tern) {
 	for family in FAMILIES {
-		let sec = section(app, family.title);
+		let title = family.title();
+		let sec = section(app, &title);
 		for lens in family.lenses {
-			let ctl = row(app, sec, lens.name, lens.commands);
-			let label = format!("{}: {}", family.title, lens.name);
+			let name = lens.name();
+			let ctl = row(app, sec, &name, &lens.commands());
+			let label = stencil_i18n::tr!("prefs.lenses.title_name", title = stencil_i18n::Arg::display(&(title)), name = stencil_i18n::Arg::display(&(name)));
 			super::off_switch(app, ctl, &label, lens.id.to_owned(), |s| &mut s.lenses_disabled);
 		}
 	}

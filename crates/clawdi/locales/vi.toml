@@ -1,0 +1,157 @@
+[pet]
+title = "Clawdi"
+standalone_error = "Clawdi mở trong Tern: hãy chạy lệnh Desktop pet của bảng lệnh"
+
+[pet_menu]
+stretch = "Vươn vai"
+stretch_now = "Vươn vai ngay"
+stretch_interval = "Mỗi {count} phút"
+off = "Tắt"
+pattern_editor = "Trình chỉnh sửa mẫu…"
+character = "Nhân vật"
+task_complete_sound = "Âm thanh hoàn thành tác vụ"
+size = "Kích thước"
+smaller = "Nhỏ hơn"
+larger = "Lớn hơn"
+reset_size = "Đặt lại"
+size_pixels = "{count} px"
+hide = "Ẩn Clawdi"
+
+[character]
+cat = "Mèo"
+flower_claude = "Claude Hoa"
+
+[reaction]
+finished = "{agent} đã xong."
+finished_title = "\"{title}\" đã xong."
+question = "{agent} có một câu hỏi."
+question_title = "{agent} có một câu hỏi: {title}."
+plan = "{agent} muốn phê duyệt kế hoạch."
+plan_title = "{agent} muốn phê duyệt kế hoạch: {title}."
+permission = "{agent} cần bạn cấp quyền."
+permission_title = "{agent} cần bạn cấp quyền: {title}."
+
+[chrome]
+count_ceiling = "{count}+"
+lines_added = "+{count}"
+lines_removed = "-{count}"
+
+[permissions]
+title = "Clawdi cần quyền Trợ năng"
+detail = "Cấp quyền Trợ năng cho Tern để Clawdi có thể phản ứng khi bạn gõ phím và cuộn ở bất cứ đâu. Nếu việc gõ phím vẫn không được nhận sau khi đã bật Trợ năng, hãy cho phép Tern trong Giám sát đầu vào."
+open_accessibility = "Mở Trợ năng"
+open_input_monitoring = "Mở Giám sát đầu vào"
+later = "Để sau"
+
+[control]
+dragging = "Clawdi đang được kéo"
+no_work_area = "không có vùng làm việc màn hình nào khả dụng"
+headless_only = "{cursor} và {pet} chỉ chạy không giao diện; Clawdi trực tiếp bám theo con trỏ thật"
+unknown_ask = "yêu cầu không xác định `{name}`: mong đợi {values}"
+unknown_reaction = "phản ứng không xác định `{name}`: mong đợi {values}"
+unknown_skin = "bộ da không xác định `{name}`: mong đợi {values}"
+no_preset = "không có cài đặt sẵn `{id}`"
+yawn_duration = "thời lượng ngáp phải trong khoảng 0.1 đến 10 giây"
+edit_flight = "thời lượng bay khi chỉnh sửa phải trong khoảng 0.1 đến 10 giây"
+edit_rise = "độ nâng khi chỉnh sửa phải trong khoảng 0 đến 2 lần chiều cao thú cưng"
+bad_file_stat = "thông tin tệp không hợp lệ `{entry}`: mong đợi {syntax}"
+
+[store]
+create = "tạo {path}: {error}"
+write = "ghi {path}: {error}"
+replace = "thay thế {path}: {error}"
+encode = "mã hóa JSON: {error}"
+
+[editor.brush]
+caption = "Cọ"
+color = "Màu cọ"
+color-value = "Màu cọ {hex}"
+size = "Cỡ cọ"
+
+[editor.button]
+clear-all = "Xóa tất cả"
+clear-part = "Xóa phần"
+delete = "Xóa"
+export = "Xuất mục đã chọn"
+import = "Nhập"
+rename = "Đổi tên"
+save = "Lưu"
+save-custom = "Lưu tùy chỉnh"
+
+[editor.color]
+base = "Nền"
+eye-bg = "Nền mắt"
+eye-left = "Mắt trái"
+eye-right = "Mắt phải"
+eyes = "Mắt"
+outline = "Viền"
+tooltip = "{label} {hex}"
+
+[editor.dialog]
+cancel = "Hủy"
+clear-all = "Xóa tất cả điểm đã tô?"
+clear-part = "Xóa các điểm đã tô ở {part}?"
+delete = "Xóa “{name}”?"
+export = "Xuất cấu hình sẵn"
+import = "Nhập cấu hình sẵn"
+ok = "OK"
+
+[editor]
+erase = "Tẩy"
+odd-eye = "Mắt khác màu"
+swatches = "Bảng màu"
+title = "Trình chỉnh sửa họa tiết Clawdi"
+
+[editor.error]
+delete = "Không thể xóa cấu hình sẵn."
+export = "Không thể xuất cấu hình sẵn."
+import = "Không thể nhập cấu hình sẵn."
+rename = "Không thể đổi tên cấu hình sẵn."
+save = "Không thể lưu cấu hình sẵn."
+
+[editor.grid]
+label = "Lưới tô màu {part}"
+
+[editor.name]
+default = "Tùy chỉnh"
+field = "Tên cấu hình sẵn"
+rename = "Đổi tên cấu hình sẵn"
+save = "Lưu cấu hình sẵn tùy chỉnh"
+
+[editor.part]
+body = "Thân"
+ear-l = "Tai trái"
+ear-r = "Tai phải"
+front-l = "Chân trước trái"
+front-r = "Chân trước phải"
+head = "Đầu"
+label = "Bộ phận"
+rear-l = "Chân sau trái"
+rear-r = "Chân sau phải"
+tail = "Đuôi"
+
+[editor.preset]
+black-cat = "Mèo đen"
+brown-tabby = "Mèo mướp nâu"
+built-in = "Có sẵn"
+built-in-label = "{name}, có sẵn"
+calico-cat = "Mèo tam thể"
+cheese-cat = "Mèo màu phô mai"
+custom = "Tùy chỉnh"
+custom-label = "{name}, tùy chỉnh"
+default-name = "Cấu hình sẵn của tôi"
+mackerel-tabby = "Mèo mướp vằn"
+russian-blue = "Mèo Nga xanh"
+siamese-cat = "Mèo Xiêm"
+white-cat = "Mèo trắng"
+
+[editor.presets]
+heading = "Cấu hình sẵn"
+
+[editor.status]
+applied = "Đã áp dụng {name}"
+deleted = "Đã xóa {name}"
+exported = "Đã xuất {name}"
+imported = "{count, plural, other {Đã nhập {count} cấu hình sẵn}}"
+renamed = "Đã đổi tên cấu hình sẵn"
+saved = "Đã lưu {name}"

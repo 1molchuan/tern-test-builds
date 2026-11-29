@@ -58,7 +58,7 @@ impl Omp {
 		else {
 			let _ = child.kill();
 			let _ = child.wait();
-			return Err(io::Error::other("omp's pipes are missing"));
+			return Err(io::Error::other(stencil_i18n::tr!("error.missing_pipes").into_owned()));
 		};
 		let (said_tx, said) = flume::unbounded();
 		let (left_tx, left) = flume::bounded::<VecDeque<String>>(1);
@@ -128,7 +128,7 @@ fn reason(left: &VecDeque<String>) -> String {
 		.map(|line| line.trim())
 		.find(|line| !line.is_empty())
 		.map_or_else(
-			|| String::from("omp stopped"),
-			|line| format!("omp stopped: {}", line.strip_prefix("Error: ").unwrap_or(line)),
+			|| String::from(stencil_i18n::tr!("error.stopped")),
+			|line| stencil_i18n::tr!("error.stop_detail", error = line.strip_prefix("Error: ").unwrap_or(line)),
 		)
 }

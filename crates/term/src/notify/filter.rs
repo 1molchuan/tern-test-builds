@@ -35,7 +35,7 @@ impl NotificationFilter {
 		let mut parser = Parser { tokens: lex(rule)?, at: 0 };
 		let expr = parser.or()?;
 		if parser.at < parser.tokens.len() {
-			return Err(FilterError::Syntax("extra characters at the end of the rule"));
+			return Err(FilterError::Syntax(stencil_i18n::tr!("notify_filter.extra_characters_at_the_end_of_the_rule")));
 		}
 		Ok(Self(expr))
 	}
@@ -52,9 +52,9 @@ impl NotificationFilter {
 pub enum FilterError {
 	/// The expression is malformed.
 	#[error("{0}")]
-	Syntax(&'static str),
+	Syntax(std::borrow::Cow<'static, str>),
 	/// A term does not start with `title:`, `body:`, `app:` or `type:`.
-	#[error("no field (title, body, app, type) before {0:?}")]
+	#[error("{}", stencil_i18n::tr!("notify_filter.no_field_title_body_app_type_before_0", detail = format!("{:?}", .0)))]
 	NoField(String),
 	/// A term's pattern is not a valid regex.
 	#[error(transparent)]
@@ -160,7 +160,7 @@ fn lex(rule: &str) -> Result<Vec<Token>, FilterError> {
 				let mut text = String::new();
 				loop {
 					match chars.next() {
-						None => return Err(FilterError::Syntax("a quote is not closed")),
+						None => return Err(FilterError::Syntax(stencil_i18n::tr!("notify_filter.a_quote_is_not_closed"))),
 						Some('"') => break,
 						Some('\\') => text.push(escaped(&mut chars)),
 						Some(c) => text.push(c),
@@ -248,18 +248,18 @@ impl Parser {
 		let token = self
 			.peek()
 			.cloned()
-			.ok_or(FilterError::Syntax("a field or ( is missing"))?;
+			.ok_or_else(|| FilterError::Syntax(stencil_i18n::tr!("notify_filter.a_field_or_is_missing")))?;
 		self.at += 1;
 		let word = match token {
 			Token::Open => {
 				let expr = self.or()?;
 				if self.peek() != Some(&Token::Close) {
-					return Err(FilterError::Syntax("a ) is missing"));
+					return Err(FilterError::Syntax(stencil_i18n::tr!("notify_filter.a_is_missing")));
 				}
 				self.at += 1;
 				return Ok(expr);
 			},
-			Token::Close => return Err(FilterError::Syntax("a ) has no matching (")),
+			Token::Close => return Err(FilterError::Syntax(stencil_i18n::tr!("notify_filter.a_has_no_matching"))),
 			Token::Quoted(text) => return Err(FilterError::NoField(text)),
 			Token::Word(word) => word,
 		};

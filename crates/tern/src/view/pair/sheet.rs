@@ -151,7 +151,7 @@ impl Qr {
 	/// `text` as a QR code (medium error correction).
 	fn encode(text: &str) -> Result<Self, String> {
 		let code = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium)
-			.map_err(|e| format!("the code does not fit a QR code: {e:?}"))?;
+			.map_err(|e| stencil_i18n::tr!("files_carly.pair_sheet.the_code_does_not_fit_a_qr_code_error", error = format!("{e:?}")))?;
 		let side = code.size();
 		let size = usize::try_from(side).map_err(|e| e.to_string())?;
 		let dark = (0..side)
@@ -191,24 +191,21 @@ enum Job {
 /// Builds the dialog and its phase-specific content.
 fn mount_dialog(app: &mut Tern) {
 	let device = if cfg!(target_os = "macos") {
-		"this Mac"
+		stencil_i18n::tr!("files_carly.pair_sheet.this_mac")
 	} else {
-		"this computer"
+		stencil_i18n::tr!("files_carly.pair_sheet.this_computer")
 	};
 	// Windows has no service manager: the service starts at sign-in.
 	let starts = if cfg!(windows) {
-		" It starts whenever you sign in."
+		stencil_i18n::tr!("files_carly.pair_sheet.it_starts_whenever_you_sign_in")
 	} else {
-		""
+		std::borrow::Cow::Borrowed("")
 	};
-	let off_text = format!(
-		"Your iPhone reaches {device} through Tern's remote service, which isn't on. Turn it on to \
-		 let in the devices you pair with a code: they act as you, and nobody else can.{starts}"
-	);
+	let off_text = stencil_i18n::tr!("files_carly.pair_sheet.your_iphone_reaches_device_through_tern_s_remote_servic", device = device, starts = starts);
 	let nodes = Rc::new(Cell::new(Nodes::default()));
 	let built = Rc::clone(&nodes);
 	let scope = app.ui.body();
-	let dialog = Dialog::<Tern>::new("Connect from mobile")
+	let dialog = Dialog::<Tern>::new(stencil_i18n::tr!("files_carly.pair_sheet.connect_from_mobile"))
 		.icon(Icon::Smartphone)
 		.size(DialogSize::Sm)
 		.no_cancel()
@@ -222,30 +219,30 @@ fn mount_dialog(app: &mut Tern) {
 					<div ref=off_err class="tn-hd-err" role="alert" hidden/>
 					<div class="tn-hd-foot">
 						<span class="grow"/>
-						<button class="btn sm quiet" on:click={|app: &mut Tern, _| close(app)}>"Cancel"<Kbd key="esc"/></button>
-						<button ref=allow class="btn sm" on:click={|app: &mut Tern, _| allow(app)}>"Allow connections from your devices"<Kbd key="↵"/></button>
+						<button class="btn sm quiet" on:click={|app: &mut Tern, _| close(app)}>{stencil_i18n::tr!("files_carly.pair_sheet.cancel")}<Kbd key="esc"/></button>
+						<button ref=allow class="btn sm" on:click={|app: &mut Tern, _| allow(app)}>{stencil_i18n::tr!("files_carly.pair_sheet.allow_connections_from_your_devices")}<Kbd key="↵"/></button>
 					</div>
 				</div>
 				<div ref=code class="tn-hd-step">
-					<div class="tn-hd-s">"Scan with your phone's camera"</div>
+					<div class="tn-hd-s">{stencil_i18n::tr!("files_carly.pair_sheet.scan_with_your_phone_s_camera")}</div>
 					<div ref=card class="tn-pq-card busy">
-						<div ref=qr class="tn-pq-qr" role="img" aria-label="Pairing code"/>
-						<div ref=busy class="tn-pq-busy">"Preparing a code…"</div>
-						<div class="tn-pq-gone">"Expired"</div>
-						<div class="tn-pq-done"><span class="tn-pq-ok" aria-hidden="true"><i:check/></span>"Connected"</div>
+						<div ref=qr class="tn-pq-qr" role="img" aria-label={stencil_i18n::tr!("files_carly.pair_sheet.pairing_code")}/>
+						<div ref=busy class="tn-pq-busy">{stencil_i18n::tr!("files_carly.pair_sheet.preparing_a_code")}</div>
+						<div class="tn-pq-gone">{stencil_i18n::tr!("files_carly.pair_sheet.expired")}</div>
+						<div class="tn-pq-done"><span class="tn-pq-ok" aria-hidden="true"><i:check/></span>{stencil_i18n::tr!("files_carly.pair_sheet.connected")}</div>
 					</div>
 					<div class="tn-pq-meta">
 						<span class="tn-pq-host"><i:laptop/><span ref=host/></span>
 						<span class="grow"/>
 						<span ref=left class="tn-pq-left"/>
 					</div>
-					<div class="tn-pq-note">"No Tern on your phone yet? Get it at build.stencil.so/tern: TestFlight on iPhone and iPad, an APK on Android."</div>
+					<div class="tn-pq-note">{stencil_i18n::tr!("files_carly.pair_sheet.no_tern_on_your_phone_yet_get_it_at_build_stencil_so_te")}</div>
 					<div ref=error class="tn-hd-err" role="alert" hidden/>
 					<div class="tn-hd-foot">
-						<span class="tn-pq-note">"Works once, for 10 minutes"</span>
+						<span class="tn-pq-note">{stencil_i18n::tr!("files_carly.pair_sheet.works_once_for_10_minutes")}</span>
 						<span class="grow"/>
-						<button ref=close class="btn sm quiet" on:click={|app: &mut Tern, _| close(app)}>"Close"<Kbd key="esc"/></button>
-						<button ref=renew class="btn sm" on:click={|app: &mut Tern, _| renew(app)}>"New code"</button>
+						<button ref=close class="btn sm quiet" on:click={|app: &mut Tern, _| close(app)}>{stencil_i18n::tr!("files_carly.pair_sheet.close")}<Kbd key="esc"/></button>
+						<button ref=renew class="btn sm" on:click={|app: &mut Tern, _| renew(app)}>{stencil_i18n::tr!("files_carly.pair_sheet.new_code")}</button>
 					</div>
 				</div>
 			</div>
@@ -414,7 +411,7 @@ fn prepare(job: Job) -> Prepared {
 		pair::restart_replaced_service();
 	}
 	let Some(dir) = pair::service_dir() else {
-		return Prepared::Failed(String::from("There is no config directory for Tern's state."));
+		return Prepared::Failed(stencil_i18n::tr!("files_carly.pair_sheet.there_is_no_config_directory_for_tern_s_state").into_owned());
 	};
 	match mint(dir) {
 		Ok(code) => Prepared::Code(Box::new(code)),
@@ -425,12 +422,12 @@ fn prepare(job: Job) -> Prepared {
 /// A fresh offer in `dir` and the code showing it. Blocks.
 fn mint(dir: PathBuf) -> Result<Code, String> {
 	let now = jiff::Timestamp::now().as_second();
-	let (id, fingerprint) = pair::host_key(&dir).map_err(|e| format!("The host key: {e}"))?;
-	let offer = pair::mint(&dir, now).map_err(|e| format!("The pairing code: {e}"))?;
+	let (id, fingerprint) = pair::host_key(&dir).map_err(|e| stencil_i18n::tr!("files_carly.pair_sheet.the_host_key_e", e = stencil_i18n::Arg::display(&e)))?;
+	let offer = pair::mint(&dir, now).map_err(|e| stencil_i18n::tr!("files_carly.pair_sheet.the_pairing_code_e", e = stencil_i18n::Arg::display(&e)))?;
 	let unknown = if cfg!(windows) {
-		"This user's name is unknown (USERNAME is not set)."
+		stencil_i18n::tr!("files_carly.pair_sheet.this_user_s_name_is_unknown_username_is_not_set")
 	} else {
-		"This user has no password database entry."
+		stencil_i18n::tr!("files_carly.pair_sheet.this_user_has_no_password_database_entry")
 	};
 	let user = stencil_sys::user::Account::current()
 		.map(|a| a.name)
@@ -643,14 +640,14 @@ fn sync(app: &mut Tern) {
 	app.ui.toggle_class(n.card, "done", phase == Phase::Paired);
 	app.ui.set_attr(n.qr, "hidden", !shown);
 	let busy = match &phase {
-		Phase::Failed(_) => "No code",
-		_ => "Preparing a code…",
+		Phase::Failed(_) => stencil_i18n::tr!("files_carly.pair_sheet.no_code"),
+		_ => stencil_i18n::tr!("files_carly.pair_sheet.preparing_a_code"),
 	};
-	app.ui.set_text(n.busy, busy);
+	app.ui.set_text(n.busy, &busy);
 	let left_text = match (&phase, &app.desktop.pair.code) {
-		(Phase::Showing, Some(code)) => format!("Expires in {}", left(code, now(app))),
-		(Phase::Expired, _) => String::from("Expired"),
-		(Phase::Paired, _) => String::from("Paired"),
+		(Phase::Showing, Some(code)) => stencil_i18n::tr!("files_carly.pair_sheet.expires_in_time", time = left(code, now(app))),
+		(Phase::Expired, _) => stencil_i18n::tr!("files_carly.pair_sheet.expired").into_owned(),
+		(Phase::Paired, _) => stencil_i18n::tr!("files_carly.pair_sheet.paired").into_owned(),
 		_ => String::new(),
 	};
 	app.ui.set_text(n.left, &left_text);

@@ -18,6 +18,7 @@
 //! discard an unstaged one. The row buttons are pointer shortcuts for
 //! these, out of the Tab order.
 
+use stencil_i18n::tr;
 use std::{collections::BTreeMap, rc::Rc};
 
 use stencil_diff::patch::Diffstat;
@@ -486,9 +487,9 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 	};
 	let items = flatten(&entries, tree, kind.prefix(), &lists.closed, &lists.filter);
 	let label = match kind {
-		ListKind::Unstaged => "Unstaged files",
-		ListKind::Staged => "Staged files",
-		ListKind::Commit(_) | ListKind::Range { .. } | ListKind::Compare { .. } => "Changed files",
+		ListKind::Unstaged => tr!("git.changes_files.unstaged_files"),
+		ListKind::Staged => tr!("git.changes_files.staged_files"),
+		ListKind::Commit(_) | ListKind::Range { .. } | ListKind::Compare { .. } => tr!("git.changes_files.changed_files"),
 	};
 	let host = ui!(&mut app.ui, parent =>
 		<div class="ki-list" class:tree={tree} tabindex="0" role="listbox" aria-label={label}
@@ -991,10 +992,10 @@ fn mount_row(
 				<div class="ki-row ki-file" class:on={active} class:focus={marks.cursor == Some(at)} class:dim={change.is_none()}
 					class:conflict={change == Some(Change::Conflicted)} class:read={read} title={title}>
 					if checks {
-						<button ref=cb class="ki-cb" class:on={checked} tabindex="-1" role="checkbox" aria-checked={if checked { "true" } else { "false" }} aria-label="Select file" title="Select file  space"><i:check/></button>
+						<button ref=cb class="ki-cb" class:on={checked} tabindex="-1" role="checkbox" aria-checked={if checked { "true" } else { "false" }} aria-label={tr!("git.changes_files.select_file")} title={tr!("git.changes_files.select_file_space")}><i:check/></button>
 					}
 					if review {
-						<button ref=rv class="ki-cb gr-rv" class:on={read} tabindex="-1" role="checkbox" aria-checked={if read { "true" } else { "false" }} aria-label="Reviewed" title="Reviewed  V"><i:check/></button>
+						<button ref=rv class="ki-cb gr-rv" class:on={read} tabindex="-1" role="checkbox" aria-checked={if read { "true" } else { "false" }} aria-label={tr!("git.changes_files.reviewed")} title={tr!("git.changes_files.reviewed_v")}><i:check/></button>
 					}
 					<span ref=st class="ki-st"/>
 					<span class="ki-path">
@@ -1003,7 +1004,7 @@ fn mount_row(
 						if let Some(old) = &e.old_path { <span class="ki-from">{format!("← {}", fmt::split_path(old).1)}</span> }
 					</span>
 					if notes > 0 {
-						<span class="ki-notes" title={fmt::count(notes, "comment", "comments")}><i:message/>{notes.to_string()}</span>
+						<span class="ki-notes" title={tr!("git.changes_files.count_plural_one_comment_other_comments", count = notes)}><i:message/>{notes.to_string()}</span>
 					}
 					<span ref=stat class="ki-stat"/>
 					<span ref=acts class="ki-acts"/>
@@ -1022,13 +1023,13 @@ fn mount_row(
 				Some(c) => {
 					app.ui.add_class(r.st, c.as_str());
 					app.ui.set_text(r.st, c.marker());
-					app.ui.set_attr(r.st, "title", c.as_str());
+					app.ui.set_attr(r.st, "title", c.label());
 				},
 				None => app.ui.add_class(r.st, "same"),
 			}
 			if e.stats && change.is_some() {
 				if e.binary {
-					ui!(&mut app.ui, r.stat => <span class="bin">"bin"</span>);
+					ui!(&mut app.ui, r.stat => <span class="bin">{tr!("git.changes_files.bin")}</span>);
 				} else {
 					patch_view::diffstat(
 						&mut app.ui,
@@ -1142,7 +1143,7 @@ fn phone_row(
 					<i:chev class="fchev"/>
 					<i:folder class="fic"/>
 					<span class="ki-name">{label.clone()}</span>
-					<span class="ki-count">{fmt::count(*count, "file", "files")}</span>
+					<span class="ki-count">{tr!("git.changes_files.count_plural_one_file_other_files", count = *count)}</span>
 					<span ref=acts class="kp-acts"/>
 				</div>
 			);
@@ -1184,13 +1185,13 @@ fn phone_row(
 				Some(c) => {
 					app.ui.add_class(r.st, c.as_str());
 					app.ui.set_text(r.st, c.marker());
-					app.ui.set_attr(r.st, "title", c.as_str());
+					app.ui.set_attr(r.st, "title", c.label());
 				},
 				None => app.ui.add_class(r.st, "same"),
 			}
 			if e.stats && change.is_some() {
 				if e.binary {
-					ui!(&mut app.ui, r.stat => <span class="bin">"bin"</span>);
+					ui!(&mut app.ui, r.stat => <span class="bin">{tr!("git.changes_files.bin")}</span>);
 				} else {
 					patch_view::diffstat(
 						&mut app.ui,
@@ -1259,11 +1260,11 @@ fn stage_button(
 ) {
 	let staged = *kind == ListKind::Staged;
 	let label = if staged {
-		format!("Unstage {name}")
+		tr!("git.changes_files.unstage_name", name = name)
 	} else if conflict {
-		format!("Mark {name} resolved")
+		tr!("git.changes_files.mark_name_resolved", name = name)
 	} else {
-		format!("Stage {name}")
+		tr!("git.changes_files.stage_name", name = name)
 	};
 	let b = ui!(&mut app.ui, acts =>
 		<button class="kp-stage tp-press tp-btn" class:un={staged} tabindex="-1" aria-label={label.clone()} title={label}
@@ -1401,30 +1402,30 @@ fn row_actions(
 	if *kind == ListKind::Staged {
 		let p = paths;
 		ui!(ui, acts =>
-			<button class="ki-act" tabindex="-1" title="Unstage  U" on:click={move |app: &mut Tern, ev| {
+			<button class="ki-act" tabindex="-1" title={tr!("git.changes_files.unstage_u")} on:click={move |app: &mut Tern, ev| {
 				ev.stop();
 				if let Some(origin) = sheet.origin(app) {
 					git::run(app, &origin, Op::Unstage(p.clone()));
 				}
 				app.render();
-			}}><i:minus/>"Unstage"</button>
+			}}><i:minus/>{tr!("git.changes_files.unstage")}</button>
 		);
 		return;
 	}
 	let discard = paths.clone();
 	ui!(ui, acts =>
-		<button class="ki-act icon" tabindex="-1" title="Discard changes…  ⌫" aria-label="Discard changes" on:click={move |app: &mut Tern, ev| {
+		<button class="ki-act icon" tabindex="-1" title={tr!("git.changes_files.discard_changes")} aria-label={tr!("git.changes_files.discard_changes_2")} on:click={move |app: &mut Tern, ev| {
 			ev.stop();
 			if let Some(origin) = sheet.origin(app) {
 				super::confirm_discard(app, &origin, &discard);
 			}
 		}}><i:revert/></button>
 	);
-	let label = if conflict { "Resolve" } else { "Stage" };
+	let label = if conflict { tr!("git.changes_files.resolve") } else { tr!("git.changes_files.stage") };
 	let title = if conflict {
-		"Mark resolved (stage)  S"
+		tr!("git.changes_files.mark_resolved_stage_s")
 	} else {
-		"Stage  S"
+		tr!("git.changes_files.stage_s")
 	};
 	ui!(ui, acts =>
 		<button class="ki-act" tabindex="-1" title={title} on:click={move |app: &mut Tern, ev| {
@@ -1441,18 +1442,18 @@ fn row_actions(
 pub fn mount_mode(app: &mut Tern, parent: NodeId, compact: bool) {
 	let tree = app.session.settings.git.path_tree;
 	let seg = Segmented::default()
-		.icon_option("path", Icon::List, "Paths")
-		.icon_option("tree", Icon::Tree, "Folder tree")
+		.icon_option("path", Icon::List, tr!("git.changes_files.paths"))
+		.icon_option("tree", Icon::Tree, tr!("git.changes_files.folder_tree"))
 		.value(if tree { "tree" } else { "path" })
 		.on_change(|app: &mut Tern, value| set_tree(app, value == "tree"))
 		.mount(&mut app.ui, parent);
 	app.ui.add_class(seg.root, "ki-seg");
 	app.ui.toggle_class(seg.root, "compact", compact);
-	app.ui.set_attr(seg.root, "aria-label", "File list layout");
+	app.ui.set_attr(seg.root, "aria-label", tr!("git.changes_files.file_list_layout"));
 	if !compact {
 		let buttons = app.ui.children(seg.root).to_vec();
-		app.ui.append_text(buttons[1], "Path");
-		app.ui.append_text(buttons[2], "Tree");
+		app.ui.append_text(buttons[1], &tr!("git.changes_files.path"));
+		app.ui.append_text(buttons[2], &tr!("git.changes_files.tree"));
 	}
 }
 
@@ -1474,21 +1475,22 @@ pub fn mount_counts(app: &mut Tern, parent: NodeId, entries: &[Entry], pick: Opt
 	let ui = &mut app.ui;
 	let counts = counts(entries);
 	if counts.is_empty() {
-		ui!(ui, parent => <span class="ki-none">"No changes"</span>);
+		ui!(ui, parent => <span class="ki-none">{tr!("git.changes_files.no_changes")}</span>);
 	}
 	let pick = pick.filter(|_| counts.len() > 1);
 	for (i, &(change, n)) in counts.iter().enumerate() {
 		if i > 0 {
 			ui!(ui, parent => <span class="sep">"·"</span>);
 		}
-		let (count, kind) = (n.to_string(), format!(" {}", change.as_str()));
+		let label = change.label();
+		let (count, kind) = (n.to_string(), format!(" {label}"));
 		let root = match pick {
 			Some(p) => {
 				let on = p.only == Some(change);
 				let title = if on {
-					String::from("Show all files")
+					tr!("git.changes_files.show_all_files").into_owned()
 				} else {
-					format!("Show only {} files", change.as_str())
+					tr!("git.changes_files.show_only_label_files", label = &label)
 				};
 				let (root, scope) = (p.root.clone(), p.scope.clone());
 				ui!(ui, parent =>

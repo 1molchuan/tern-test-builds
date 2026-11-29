@@ -46,7 +46,10 @@ pub fn launch_dir(host: hosts::HostId, cwd: Option<&Path>, fallback: &Path) -> P
 pub fn open(app: &mut Tern, target: &str, how: Option<&str>) -> Result<(), String> {
 	let focus = app.session.focus_id();
 	if let Some(name) = how {
-		let how = crate::plugins::how(name, focus).ok_or_else(|| format!("unknown how `{name}`"))?;
+		let how = crate::plugins::how(name, focus).ok_or_else(|| stencil_i18n::tr!(
+			"cli.plugins_ops_layout.unknown_how",
+			name = stencil_i18n::Arg::display(&name),
+		))?;
 		let host = focus.map_or(hosts::LOCAL, hosts::host_of);
 		let path = crate::view::file::file_url(target, host).or_else(|| match focus {
 			Some(id) => crate::view::file::link_path(app, id, target),
@@ -77,7 +80,10 @@ pub fn select_tab(app: &mut Tern, id: u64) -> Result<(), String> {
 	let index = app
 		.session
 		.tab_index(id)
-		.ok_or_else(|| format!("no tab {id}"))?;
+		.ok_or_else(|| stencil_i18n::tr!(
+			"cli.plugins_ops_layout.no_tab",
+			id = stencil_i18n::Arg::display(&id),
+		))?;
 	app.session.select_tab(index);
 	Ok(())
 }
@@ -100,7 +106,10 @@ pub fn parse_color(name: &str) -> Result<TabColor, String> {
 	TabColor::ALL
 		.into_iter()
 		.find(|c| c.key() == name)
-		.ok_or_else(|| format!("unknown tab color `{name}`"))
+		.ok_or_else(|| stencil_i18n::tr!(
+			"cli.plugins_ops_layout.unknown_tab_color",
+			name = stencil_i18n::Arg::display(&name),
+		))
 }
 
 /// The plugin API's compact `PiP` corner key.
@@ -137,6 +146,9 @@ pub fn grouping(name: &str) -> Result<Grouping, String> {
 		"columns" => Ok(Grouping::Columns),
 		"rows" => Ok(Grouping::Rows),
 		"grid" => Ok(Grouping::Grid),
-		_ => Err(format!("unknown grouping `{name}`")),
+		_ => Err(stencil_i18n::tr!(
+			"cli.plugins_ops_layout.unknown_grouping",
+			name = stencil_i18n::Arg::display(&name),
+		)),
 	}
 }

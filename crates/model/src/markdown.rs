@@ -11,6 +11,7 @@
 //! holds no model shows as its code block. A mapped render (an editor) shows
 //! every model fence as the code block it edits as.
 
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::IconButton;
 use stencil_markdown_view::{Builder, Embed, EmbedFence};
@@ -66,8 +67,8 @@ fn render<A: HasUi>(
 	let reset = Component::<A>::mount(
 		IconButton::default()
 			.icon(Icon::Home)
-			.label("Reset view")
-			.title("Reset view  Double-click"),
+			.label(tr!("fence.reset_view"))
+			.title(tr!("fence.reset_view_hint")),
 		ui,
 		head,
 	);
@@ -77,7 +78,7 @@ fn render<A: HasUi>(
 	let body = b.el(fig, Tag::Div, &["mfig-body", "m3d-body"]);
 	let ui = b.ui();
 	ui.set_attr(body, "role", "img");
-	ui.set_attr(body, "aria-label", "3D model");
+	ui.set_attr(body, "aria-label", tr!("fence.model"));
 	let stage = b.el(body, Tag::Div, &[]);
 	fence::mount(b.ui(), &state, stage, facts);
 	Some(fig)

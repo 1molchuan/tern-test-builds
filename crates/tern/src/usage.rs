@@ -198,10 +198,10 @@ pub struct Quiet {
 #[derive(Debug, thiserror::Error)]
 pub enum UsageError {
 	/// It is not JSON.
-	#[error("not JSON: {0}")]
+	#[error("{}", (|detail: &serde_json::Error| stencil_i18n::tr!("cli.usage.error_json", detail = stencil_i18n::Arg::display(detail)))(.0))]
 	Json(#[from] serde_json::Error),
 	/// It is JSON but not an object.
-	#[error("not a usage report: not a JSON object")]
+	#[error("{}", stencil_i18n::tr!("cli.usage.error_not_object"))]
 	NotObject,
 }
 
@@ -503,7 +503,7 @@ fn quiet(doc: &Map<String, Value>, id: &str, accounts: &[Account]) -> Vec<Quiet>
 	}
 	for e in entries("disabledCredentials") {
 		let who = text(e, "email");
-		let why = text(e, "cause").unwrap_or_else(|| String::from("omp disabled its credentials"));
+		let why = text(e, "cause").unwrap_or_else(|| stencil_i18n::tr!("cli.usage.omp_disabled_its_credentials").into_owned());
 		if let Some(known) = out.iter_mut().find(|q| q.who.is_some() && q.who == who) {
 			known.disabled = Some(why);
 		} else {
@@ -845,7 +845,7 @@ mod fetcher {
 			});
 			if let Err(error) = started {
 				tracing::warn!(%error, "cannot start a thread for omp usage");
-				let _ = failed.send(Err(String::from("can't run omp")));
+				let _ = failed.send(Err(stencil_i18n::tr!("cli.usage.can_t_run_omp").into_owned()));
 				self.wake.wake();
 			}
 			self.run = Some(rx);
@@ -865,7 +865,7 @@ mod fetcher {
 			let outcome = match self.run.as_ref()?.try_recv() {
 				Ok(outcome) => outcome,
 				Err(TryRecvError::Empty) => return None,
-				Err(TryRecvError::Disconnected) => Err(String::from("omp usage stopped")),
+				Err(TryRecvError::Disconnected) => Err(stencil_i18n::tr!("cli.usage.omp_usage_stopped").into_owned()),
 			};
 			self.run = None;
 			Some(outcome)
@@ -882,7 +882,7 @@ mod fetcher {
 		let json = output(&["usage", "--json"])?;
 		parse(&json).map_err(|error| {
 			tracing::warn!(%error, "omp's usage report does not read");
-			String::from("omp's usage report didn't read")
+			stencil_i18n::tr!("cli.usage.omp_s_usage_report_didn_t_read").into_owned()
 		})
 	}
 
@@ -901,7 +901,10 @@ mod fetcher {
 			tracing::warn!(%error, ?args, "cannot start omp");
 			match error.kind() {
 				ErrorKind::NotFound => String::from(NOT_INSTALLED),
-				_ => format!("can't run omp: {error}"),
+				_ => stencil_i18n::tr!(
+					"cli.usage.can_t_run_omp_2",
+					error = stencil_i18n::Arg::display(&error),
+				),
 			}
 		})?;
 		// Read while it runs: a report outgrows the pipe's buffer.
@@ -917,10 +920,10 @@ mod fetcher {
 					let _ = child.wait();
 					return Err(if let Err(error) = ended {
 						tracing::warn!(%error, ?args, "lost track of omp");
-						format!("can't run omp: {error}")
+						stencil_i18n::tr!("cli.usage.can_t_run_omp_2", error = stencil_i18n::Arg::display(&error))
 					} else {
 						tracing::warn!(?args, "omp took over {LIMIT:?}; stopped it");
-						String::from("omp didn't answer")
+						stencil_i18n::tr!("cli.usage.omp_didn_t_answer").into_owned()
 					});
 				},
 			}
@@ -935,7 +938,10 @@ mod fetcher {
 				err.lines()
 					.map(str::trim)
 					.find(|line| !line.is_empty())
-					.map_or_else(|| format!("omp failed ({status})"), str::to_owned),
+					.map_or_else(|| stencil_i18n::tr!(
+						"cli.usage.omp_failed",
+						status = stencil_i18n::Arg::display(&status),
+					), str::to_owned),
 			);
 		}
 		Ok(out)

@@ -1,0 +1,18 @@
+[ago.compact]
+now = "şimdi"
+minute = "{count}dk"
+hour = "{count}sa"
+day = "{count}g"
+week = "{count}hf"
+month = "{count}ay"
+year = "{count}y"
+
+[ago.prose]
+now = "az önce"
+yesterday = "dün"
+minute = "{count, plural, one {# dakika önce} other {# dakika önce}}"
+hour = "{count, plural, one {# saat önce} other {# saat önce}}"
+day = "{count, plural, one {# gün önce} other {# gün önce}}"
+week = "{count, plural, one {# hafta önce} other {# hafta önce}}"
+month = "{count, plural, one {# ay önce} other {# ay önce}}"
+year = "{count, plural, one {# yıl önce} other {# yıl önce}}"

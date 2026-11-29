@@ -17,6 +17,7 @@
 
 pub mod view;
 
+use stencil_i18n::tr;
 use stencil_ui::{
 	Document, NodeId, NodeKind,
 	a11y::audit::{self as a11y_audit, Problem},
@@ -83,7 +84,7 @@ pub struct Issue {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Category {
 	/// `Accessibility`, `Performance`, `Best practices`.
-	pub name:   &'static str,
+	pub name:   std::borrow::Cow<'static, str>,
 	/// 0–100.
 	pub score:  u8,
 	/// Audits run.
@@ -184,14 +185,13 @@ fn run(
 	for (problem, title, hint) in [
 		(
 			Problem::Unnamed,
-			"Controls do not have an accessible name",
-			"Give the control visible text, an aria-label, or a <label>; screen readers announce it \
-			 by name.",
+			&tr!("audits.accessible_name"),
+			&tr!("audits.accessible_name_hint"),
 		),
 		(
 			Problem::Untitled,
-			"Icon-only controls have no tooltip",
-			"Add title=\"Action  ⌘K\" so pointer users can tell what the icon does.",
+			&tr!("audits.tooltip"),
+			&tr!("audits.tooltip_hint"),
 		),
 	] {
 		let failing: Vec<Target> = found
@@ -203,69 +203,55 @@ fn run(
 	}
 	let (texts, low) = contrast(doc, &els);
 	acc.ratio(
-		"Text does not have enough contrast with its background",
-		"Darken the text or lighten its background to reach 4.5:1 (3:1 for 24px or 18.66px bold \
-		 text).",
+		&tr!("audits.contrast"),
+		&tr!("audits.contrast_hint"),
 		texts,
 		low,
 	);
 
 	let mut perf = Audits::default();
 	perf.limit(
-		"The DOM is large",
-		&format!(
-			"{} elements (keep under {MAX_NODES}): virtualize long lists and drop hidden subtrees.",
-			els.len()
-		),
+		&tr!("audits.dom_large"),
+		&tr!("audits.dom_large_hint", count = els.len(), limit = MAX_NODES),
 		els.len() > MAX_NODES,
-		vec![Target::Note(format!("{} elements", els.len()))],
+		vec![Target::Note(tr!("audits.elements_count", count = els.len()))],
 	);
 	let (depth, deepest) = deepest(doc, &els);
 	perf.limit(
-		"The DOM is deep",
-		&format!(
-			"Nesting reaches {depth} levels (keep under {MAX_DEPTH}): flatten wrappers that only \
-			 group."
-		),
+		&tr!("audits.dom_deep"),
+		&tr!("audits.dom_deep_hint", depth = depth, limit = MAX_DEPTH),
 		depth > MAX_DEPTH,
-		deepest.map_or_default(|n| vec![element(doc, n, format!("depth {depth}"))]),
+		deepest.map_or_default(|n| vec![element(doc, n, tr!("audits.depth", depth = depth))]),
 	);
 	let wide: Vec<Target> = els
 		.iter()
 		.filter(|n| doc.children(**n).len() > MAX_CHILDREN)
-		.map(|n| element(doc, *n, format!("{} children", doc.children(*n).len())))
+		.map(|n| element(doc, *n, tr!("audits.children", count = doc.children(*n).len())))
 		.collect();
 	let parents = els.iter().filter(|n| !doc.children(**n).is_empty()).count();
 	perf.ratio(
-		"Elements have too many children",
-		&format!(
-			"Parents with over {MAX_CHILDREN} children relayout and restyle as a block: virtualize \
-			 (a virtual container or content-visibility: auto) or page them."
-		),
+		&tr!("audits.many_children"),
+		&tr!("audits.many_children_hint", limit = MAX_CHILDREN),
 		parents,
 		wide,
 	);
 	let busy: Vec<Target> = listeners
 		.iter()
 		.filter(|(_, n)| *n > MAX_LISTENERS)
-		.map(|(node, n)| element(doc, *node, format!("{n} handlers")))
+		.map(|(node, n)| element(doc, *node, tr!("audits.handlers", count = *n)))
 		.collect();
 	perf.ratio(
-		"Elements have many event handlers",
-		&format!(
-			"Over {MAX_LISTENERS} handlers on one element: delegate to a common ancestor and \
-			 dispatch on the target."
-		),
+		&tr!("audits.many_handlers"),
+		&tr!("audits.many_handlers_hint", limit = MAX_LISTENERS),
 		listeners.len(),
 		busy,
 	);
 	let (subtrees, nodes) = detached(doc);
 	perf.limit(
-		"Detached nodes are kept alive",
-		"Subtrees removed from the document but never dropped hold memory: remove() them instead of \
-		 detach().",
+		&tr!("audits.detached"),
+		&tr!("audits.detached_hint"),
 		subtrees > 0,
-		vec![Target::Note(format!("{subtrees} detached subtrees, {nodes} nodes"))],
+		vec![Target::Note(tr!("audits.detached_counts", subtrees = subtrees, nodes = nodes))],
 	);
 
 	let mut best = Audits::default();
@@ -275,9 +261,8 @@ fn run(
 		.map(|n| element(doc, *n, String::new()))
 		.collect();
 	best.ratio(
-		"Elements use inline styles",
-		"Move inline style into a class in the app's stylesheet so themes and states can override \
-		 it.",
+		&tr!("audits.inline_styles"),
+		&tr!("audits.inline_styles_hint"),
 		els.len(),
 		inline,
 	);
@@ -319,23 +304,21 @@ fn run(
 		}
 	}
 	best.ratio(
-		"Author styles use !important",
-		"Raise the rule's specificity or reorder sheets instead; !important blocks devtools and \
-		 themes from overriding.",
+		&tr!("audits.important"),
+		&tr!("audits.important_hint"),
 		decls,
 		important,
 	);
 	best.ratio(
-		"Rules match no element (unused CSS)",
-		"Delete rules for markup the app no longer renders, or check the selector against the \
-		 Elements tree.",
+		&tr!("audits.unused_css"),
+		&tr!("audits.unused_css_hint"),
 		rules,
 		unused,
 	);
 	let categories = vec![
-		acc.category("Accessibility"),
-		perf.category("Performance"),
-		best.category("Best practices"),
+		acc.category(tr!("audits.accessibility")),
+		perf.category(tr!("audits.performance")),
+		best.category(tr!("audits.best_practices")),
 	];
 	(categories, els.len())
 }
@@ -384,7 +367,7 @@ impl Audits {
 	}
 
 	/// The category: mean score, issues worst first.
-	fn category(mut self, name: &'static str) -> Category {
+	fn category(mut self, name: std::borrow::Cow<'static, str>) -> Category {
 		let mean = self.audits.iter().sum::<f64>() / ratio(self.audits.len().max(1), 1);
 		self.issues.sort_by(|a, b| a.score.total_cmp(&b.score));
 		Category { name, score: percent(mean), audits: self.audits.len(), issues: self.issues }
@@ -548,7 +531,7 @@ fn contrast(doc: &Document, els: &[NodeId]) -> (usize, Vec<Target>) {
 		let large = size >= 24.0 || (bold && size >= 18.66);
 		let need = if large { 3.0 } else { 4.5 };
 		if ratio < need {
-			low.push(element(doc, el, format!("{ratio:.2}:1, needs {need}:1")));
+			low.push(element(doc, el, tr!("audits.contrast_ratio", ratio = format!("{ratio:.2}"), minimum = need.to_string())));
 		}
 	}
 	(checked, low)

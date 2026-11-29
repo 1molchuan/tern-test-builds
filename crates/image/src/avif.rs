@@ -64,7 +64,7 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Err
 	if let Some(alpha) = &alpha
 		&& (alpha.width, alpha.height) != (color.width, color.height)
 	{
-		return Err(malformed("the AVIF alpha image differs in size from the color image"));
+		return Err(malformed(stencil_i18n::tr!("error.the_avif_alpha_image_differs_in_size_from")));
 	}
 	let cicp = image.nclx.map_or(color.cicp, |nclx| nclx.or(color.cicp));
 	let full = PixelRect::new(0, 0, color.width, color.height);
@@ -92,13 +92,13 @@ fn composite(decoder: av1::Decoder, grid: &Grid<'_>, limits: Limits) -> Result<P
 	let mut tiles = grid.tiles.iter();
 	let first = tiles
 		.next()
-		.ok_or_else(|| malformed("the AVIF grid has no tiles"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_avif_grid_has_no_tiles")))?;
 	let first = decoder.frame(&first.bytes()?, limits)?;
 	let (width, height) = (first.width, first.height);
 	if u64::from(width) * u64::from(grid.columns) < u64::from(grid.width)
 		|| u64::from(height) * u64::from(grid.rows) < u64::from(grid.height)
 	{
-		return Err(malformed("the AVIF grid tiles do not cover its canvas"));
+		return Err(malformed(stencil_i18n::tr!("error.the_avif_grid_tiles_do_not_cover_its")));
 	}
 	let mut canvas = Planes::blank(grid.width, grid.height, &first)?;
 	canvas.paste(&first, 0, 0)?;
@@ -107,7 +107,7 @@ fn composite(decoder: av1::Decoder, grid: &Grid<'_>, limits: Limits) -> Result<P
 	for (tile, i) in tiles.zip(1usize..) {
 		let tile = decoder.frame(&tile.bytes()?, limits)?;
 		if (tile.width, tile.height) != (width, height) {
-			return Err(malformed("the AVIF grid tiles differ in size"));
+			return Err(malformed(stencil_i18n::tr!("error.the_avif_grid_tiles_differ_in_size")));
 		}
 		let (row, column) = ((i / columns) as u32, (i % columns) as u32);
 		canvas.paste(&tile, column.saturating_mul(width), row.saturating_mul(height))?;

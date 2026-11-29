@@ -1537,7 +1537,10 @@ fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<E
 		(_, false) if outcome.done.is_empty() && outcome.record.is_none() => {
 			(format!("Couldn't {}", lower_first(&pending.label)), true)
 		},
-		(_, false) => (format!("{} (with errors)", pending.label), true),
+		(_, false) => (stencil_i18n::tr!(
+			"cli.filetree_mod.with_errors",
+			value_1 = stencil_i18n::Arg::display(&pending.label),
+		), true),
 	};
 	// Paths under the shown root read relative to it (the name stays in
 	// view where a long absolute path would cut it off).

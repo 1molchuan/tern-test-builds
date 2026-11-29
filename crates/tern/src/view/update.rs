@@ -102,9 +102,9 @@ pub fn mount(app: &mut Tern) {
 		let parent = before.and_then(|b| app.ui.parent(b)).unwrap_or(sidebar);
 		let ui = &mut app.ui;
 		let pill = ui!(ui, parent =>
-			<button class="tn-up" aria-label="Restart to update" on:click={|app: &mut Tern, _| restart(app)}>
+			<button class="tn-up" aria-label={stencil_i18n::tr!("core.update_view.restart_to_update")} on:click={|app: &mut Tern, _| restart(app)}>
 				<span class="tn-up-fx" aria-hidden="true"/>
-				<i:download/><span class="lbl">"Restart to update"</span>
+				<i:download/><span class="lbl">{stencil_i18n::tr!("core.update_view.restart_to_update")}</span>
 			</button>
 		)
 		.root;
@@ -176,13 +176,13 @@ fn announce(app: &mut Tern, release: &Release) {
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Info,
-		"Update ready",
+		&stencil_i18n::tr!("core.update_view.update_ready"),
 		&if app.session.settings.auto_update {
-			format!("Tern {} installs when you quit", release.label())
+			stencil_i18n::tr!("core.update_view.tern_value1_installs_when_you_quit", value1 = stencil_i18n::Arg::display(&(release.label())))
 		} else {
-			format!("Restart to install Tern {}", release.label())
+			stencil_i18n::tr!("core.update_view.restart_to_install_tern_value1", value1 = stencil_i18n::Arg::display(&(release.label())))
 		},
-		"Restart",
+		&stencil_i18n::tr!("core.update_view.restart"),
 		"",
 		restart,
 	);
@@ -193,24 +193,24 @@ fn answer(app: &mut Tern) {
 	let (level, text, sub) = match app.desktop.update.status.clone() {
 		None => (
 			ToastLevel::Info,
-			"Tern can't check for updates",
-			String::from("Updates are off in this window"),
+			stencil_i18n::tr!("core.update_view.tern_can_t_check_for_updates"),
+			stencil_i18n::tr!("core.update_view.updates_are_off_in_this_window").into_owned(),
 		),
-		Some(Status::Idle { .. }) => (ToastLevel::Info, "Tern is up to date", crate::this_build()),
+		Some(Status::Idle { .. }) => (ToastLevel::Info, stencil_i18n::tr!("core.update_view.tern_is_up_to_date"), crate::this_build()),
 		Some(Status::Waiting) => (
 			ToastLevel::Info,
-			"An update is on its way",
-			String::from("Tern downloads it in a few minutes"),
+			stencil_i18n::tr!("core.update_view.an_update_is_on_its_way"),
+			stencil_i18n::tr!("core.update_view.tern_downloads_it_in_a_few_minutes").into_owned(),
 		),
-		Some(Status::Failed(message)) => (ToastLevel::Error, "Couldn't check for updates", message),
-		Some(Status::Unsupported(message)) => (ToastLevel::Info, "Updates aren't available", message),
+		Some(Status::Failed(message)) => (ToastLevel::Error, stencil_i18n::tr!("core.update_view.couldn_t_check_for_updates"), message),
+		Some(Status::Unsupported(message)) => (ToastLevel::Info, stencil_i18n::tr!("core.update_view.updates_aren_t_available"), message),
 		Some(Status::Ready(release) | Status::Installed(release)) => {
 			announce(app, &release);
 			return;
 		},
 		Some(Status::Checking | Status::Downloading { .. } | Status::Preparing { .. }) => return,
 	};
-	stencil_kit::toast_level(&mut app.ui, level, text, &sub);
+	stencil_kit::toast_level(&mut app.ui, level, &text, &sub);
 }
 
 /// Check for Updates: asks the updater now and answers once it settles;
@@ -244,8 +244,8 @@ pub fn restart(app: &mut Tern) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Tern can't restart to update",
-			"Updates are off in this window",
+			&stencil_i18n::tr!("core.update_view.tern_can_t_restart_to_update"),
+			&stencil_i18n::tr!("core.update_view.updates_are_off_in_this_window"),
 		);
 		return;
 	}
@@ -254,7 +254,7 @@ pub fn restart(app: &mut Tern) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't install the update",
+			&stencil_i18n::tr!("core.update_view.couldn_t_install_the_update"),
 			&message,
 		);
 		return;
@@ -354,7 +354,7 @@ pub fn sync(app: &mut Tern) {
 		let title = shown
 			.1
 			.as_ref()
-			.map_or_default(|l| format!("Tern {l} is ready · Restart to update"));
+			.map_or_default(|l| stencil_i18n::tr!("core.update_view.tern_l_is_ready_restart_to_update", l = stencil_i18n::Arg::display(&l)));
 		for &pill in &app.desktop.update.pills {
 			app.ui.set_attr(pill, "title", title.clone());
 		}
@@ -395,43 +395,40 @@ pub fn arrive(ui: &mut Ui<Tern>, pills: &[NodeId], shows: bool, timer: &mut Opti
 pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
 	match &app.desktop.update.status {
 		None if app.desktop.update.updater.is_none() => {
-			("", Icon::Info, String::from("Off in headless runs"))
+			("", Icon::Info, stencil_i18n::tr!("core.update_view.off_in_headless_runs").into_owned())
 		},
 		None | Some(Status::Idle { checked: 0 }) => {
-			("", Icon::Clock, String::from("Not checked yet"))
+			("", Icon::Clock, stencil_i18n::tr!("core.update_view.not_checked_yet").into_owned())
 		},
 		Some(Status::Idle { checked }) => (
 			"ok",
 			Icon::Check,
-			format!(
-				"Up to date · checked {}",
-				stencil_time::ago(
+			stencil_i18n::tr!("core.update_view.up_to_date_checked_value1", value1 = stencil_i18n::Arg::display(&(stencil_time::ago(
 					i64::try_from(crate::account::now().saturating_sub(*checked)).unwrap_or(i64::MAX),
 					0,
 					stencil_time::Format::PROSE,
-				)
-			),
+				)))),
 		),
-		Some(Status::Checking) => ("", Icon::Fetch, String::from("Checking for updates…")),
+		Some(Status::Checking) => ("", Icon::Fetch, stencil_i18n::tr!("core.update_view.checking_for_updates").into_owned()),
 		Some(Status::Waiting) => {
-			("", Icon::Clock, String::from("An update is on its way · downloading in a few minutes"))
+			("", Icon::Clock, stencil_i18n::tr!("core.update_view.an_update_is_on_its_way_downloading_in_a").into_owned())
 		},
 		Some(Status::Downloading { release, received, total }) => {
 			let words = match received.saturating_mul(100).checked_div(*total) {
-				Some(percent) => format!("Downloading {} · {}%", release.label(), percent.min(100)),
-				None => format!("Downloading {}…", release.label()),
+				Some(percent) => stencil_i18n::tr!("core.update_view.downloading_value1_value2", value1 = stencil_i18n::Arg::display(&(release.label())), value2 = stencil_i18n::Arg::display(&(percent.min(100)))),
+				None => stencil_i18n::tr!("core.update_view.downloading_value1", value1 = stencil_i18n::Arg::display(&(release.label()))),
 			};
 			("", Icon::Download, words)
 		},
 		Some(Status::Preparing { release, done, total }) => {
 			let words = match done.saturating_mul(100).checked_div(*total) {
-				Some(percent) => format!("Preparing {} · {}%", release.label(), percent.min(100)),
-				None => format!("Preparing {}…", release.label()),
+				Some(percent) => stencil_i18n::tr!("core.update_view.preparing_value1_value2", value1 = stencil_i18n::Arg::display(&(release.label())), value2 = stencil_i18n::Arg::display(&(percent.min(100)))),
+				None => stencil_i18n::tr!("core.update_view.preparing_value1", value1 = stencil_i18n::Arg::display(&(release.label()))),
 			};
 			("", Icon::Download, words)
 		},
 		Some(Status::Ready(release) | Status::Installed(release)) => {
-			("ok", Icon::Download, format!("{} is ready — restart to update", release.label()))
+			("ok", Icon::Download, stencil_i18n::tr!("core.update_view.value1_is_ready_restart_to_update", value1 = stencil_i18n::Arg::display(&(release.label()))))
 		},
 		Some(Status::Failed(message)) => ("warn", Icon::Warn, message.clone()),
 		Some(Status::Unsupported(message)) => ("", Icon::Info, message.clone()),
@@ -441,14 +438,14 @@ pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
 /// Preferences › General › Updates: the status line, this build with the
 /// Check or Restart button, and Update automatically.
 pub fn section(app: &mut Tern) {
-	let sec = prefs_section(app, "Updates");
+	let sec = prefs_section(app, &stencil_i18n::tr!("core.update_view.updates"));
 	let ui = &mut app.ui;
 	let line = ui!(ui, sec => <div class="pf-status tn-up-line"/>).root;
 	let ctl = actions(
 		app,
 		sec,
-		&format!("Tern {}", crate::this_build()),
-		"New builds come from build.stencil.so. Restart to update installs one at once.",
+		&stencil_i18n::tr!("core.update_view.tern_value1", value1 = stencil_i18n::Arg::display(&(crate::this_build()))),
+		&stencil_i18n::tr!("core.update_view.new_builds_come_from_build_stencil_so_restart_to"),
 	);
 	let ui = &mut app.ui;
 	let button =
@@ -456,7 +453,7 @@ pub fn section(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Update automatically",
+		&stencil_i18n::tr!("core.update_view.update_automatically"),
 		"Check every hour, download new builds in the background and install them when you quit. \
 		 Off, Tern checks only when you choose Check for updates, and a downloaded build installs \
 		 only when you choose Restart to update.",
@@ -513,32 +510,32 @@ fn sync_rows(app: &mut Tern) {
 		Some(Status::Downloading { received: done, total, .. }) => {
 			#[expect(clippy::cast_precision_loss, reason = "a progress fraction")]
 			let fraction = (*total > 0).then_some(*done as f64 / *total as f64);
-			(fraction, Some("Downloading…"))
+			(fraction, Some(stencil_i18n::tr!("core.update_view.downloading")))
 		},
 		Some(Status::Preparing { done, total, .. }) => {
 			#[expect(clippy::cast_precision_loss, reason = "a progress fraction")]
 			let fraction = (*total > 0).then_some(*done as f64 / *total as f64);
-			(fraction, Some("Preparing…"))
+			(fraction, Some(stencil_i18n::tr!("core.update_view.preparing")))
 		},
-		Some(Status::Checking) => (None, Some("Checking…")),
+		Some(Status::Checking) => (None, Some(stencil_i18n::tr!("core.update_view.checking"))),
 		_ => (None, None),
 	};
 	if let Some(fraction) = progress {
-		let _ = Component::<Tern>::mount(stencil_kit::Meter::new("Download", fraction), ui, line);
+		let _ = Component::<Tern>::mount(stencil_kit::Meter::new(&stencil_i18n::tr!("core.update_view.download"), fraction), ui, line);
 	}
+	let is_busy = busy.is_some() && !restart;
 	let (icon, label) = if restart {
-		(Icon::Download, "Restart to update")
+		(Icon::Download, stencil_i18n::tr!("core.update_view.restart_to_update"))
 	} else if let Some(label) = busy {
 		(Icon::Fetch, label)
 	} else {
-		(Icon::Fetch, "Check for updates")
+		(Icon::Fetch, stencil_i18n::tr!("core.update_view.check_for_updates"))
 	};
 	ui.clear_children(button);
-	let busy = busy.is_some() && !restart;
-	ui.toggle_class(button, "busy", busy);
-	ui.set_attr(button, "disabled", busy);
+	ui.toggle_class(button, "busy", is_busy);
+	ui.set_attr(button, "disabled", is_busy);
 	Component::<Tern>::mount(icon, ui, button);
-	ui.append_text(button, label);
+	ui.append_text(button, &label);
 	app.desktop.update.rows = Some(Rows { line, button, shown: Some(key) });
 }
 

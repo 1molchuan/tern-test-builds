@@ -22,6 +22,7 @@
 //! which win. Like `el` controls a cell never takes the keyboard focus.
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
 
@@ -195,7 +196,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.set_attr(el, "aria-disabled", if disabled { "true" } else { "false" });
 	ui.toggle_class(el, "full", code.chars.len() == code.length);
 	if p.str("aria").is_none() {
-		ui.set_attr(el, "aria-label", "One-time code");
+		ui.set_attr(el, "aria-label", tr!("otp.one_time_code"));
 	}
 
 	let st = m.state::<Otp>();
@@ -227,9 +228,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			fill(ui, cell.el, shows);
 		}
 		let label = match shows {
-			Shows::Empty => format!("Character {} of {}", i + 1, code.length),
-			Shows::Char(c) if mask.is_none() => format!("Character {} of {}: {c}", i + 1, code.length),
-			_ => format!("Character {} of {}: filled", i + 1, code.length),
+			Shows::Empty => tr!("otp.character_empty", number = i + 1, length = code.length),
+			Shows::Char(c) if mask.is_none() => {
+				tr!("otp.character_visible", number = i + 1, length = code.length, c = c.to_string())
+			},
+			_ => tr!("otp.character_filled", number = i + 1, length = code.length),
 		};
 		ui.set_attr(cell.el, "aria-label", label);
 		ui.toggle_class(cell.el, "filled", shows != Shows::Empty);

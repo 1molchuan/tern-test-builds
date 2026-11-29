@@ -103,7 +103,7 @@ fn dial(details: &ConnectionDetails) -> Result<TcpStream, ureq::Error> {
 		}
 	}
 	Err(failed.map_or_else(
-		|| io::Error::new(io::ErrorKind::ConnectionRefused, "Connection refused").into(),
+		|| io::Error::new(io::ErrorKind::ConnectionRefused, stencil_i18n::tr!("cli.account_tcp.connection_refused").into_owned()).into(),
 		|error| failure(error, timeout),
 	))
 }

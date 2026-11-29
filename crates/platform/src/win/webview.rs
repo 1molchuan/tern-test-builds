@@ -468,15 +468,18 @@ impl WebViews {
 			entry.web.clone()
 		};
 		let Some(web) = web else {
-			return Some(WebInspector::Unavailable(String::from(
-				"The page is still opening: try again in a moment",
-			)));
+			return Some(WebInspector::Unavailable(
+				stencil_i18n::tr!("webview.inspector.windows_opening").into_owned(),
+			));
 		};
 		tracing::debug!(id = id.0, "web view DevTools opening");
 		// SAFETY: a live web view on its own thread.
 		if let Err(e) = unsafe { web.OpenDevToolsWindow() } {
 			tracing::warn!(id = id.0, error = %e, "web view DevTools did not open");
-			return Some(WebInspector::Unavailable(format!("DevTools did not open ({e})")));
+			return Some(WebInspector::Unavailable(stencil_i18n::tr!(
+				"webview.inspector.windows_failed",
+				reason = e.to_string(),
+			)));
 		}
 		None
 	}
@@ -1112,7 +1115,9 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 	let subscribed = subscribe(weak, id, &controller, &web, file, keys);
 	if let Err(e) = &subscribed {
 		tracing::warn!(id = id.0, code = e.code().0, error = %e, "WebView2 refused its handlers");
-		report(weak, id, WebViewEvent::Failed(String::from("WebView2 refused its handlers")));
+		report(weak, id, WebViewEvent::Failed(
+			stencil_i18n::tr!("webview.windows_handlers").into_owned(),
+		));
 	}
 	#[cfg(feature = "webview-drive")]
 	let driver;
@@ -1277,15 +1282,15 @@ fn subscribe(
 			let message = match kind {
 				COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
 				| COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => {
-					Some("The page's web process crashed")
+					Some(stencil_i18n::tr!("webview.crashed"))
 				},
 				COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE => {
-					Some("The page stopped responding")
+					Some(stencil_i18n::tr!("webview.stalled"))
 				},
 				_ => None,
 			};
 			if let Some(message) = message {
-				report(&w, id, WebViewEvent::Gone(String::from(message)));
+				report(&w, id, WebViewEvent::Gone(message.into_owned()));
 			}
 		}
 		Ok(())
@@ -1333,9 +1338,9 @@ fn subscribe(
 				report(
 					&w,
 					id,
-					WebViewEvent::Failed(format!(
-						"The page could not load (WebView2 error {})",
-						status.0
+					WebViewEvent::Failed(stencil_i18n::tr!(
+						"webview.windows_load_failed",
+						status = status.0,
 					)),
 				);
 			}

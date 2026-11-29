@@ -53,10 +53,10 @@ pub fn close_pane(app: &mut Tern, id: u64) -> bool {
 		.map_or_default(|b| b.file.name().to_owned());
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Close")),
-		message:  format!("Save changes to {name}?"),
-		detail:   Some(String::from("Your changes are lost if you don't save them.")),
-		buttons:  vec![String::from("Save"), String::from("Don't Save"), String::from("Cancel")],
+		title:    Some(stencil_i18n::tr!("files_carly.file_close.close").into_owned()),
+		message:  stencil_i18n::tr!("files_carly.file_close.save_changes_to_name", name = stencil_i18n::Arg::display(&name)),
+		detail:   Some(stencil_i18n::tr!("files_carly.file_close.your_changes_are_lost_if_you_don_t_save_them").into_owned()),
+		buttons:  vec![stencil_i18n::tr!("files_carly.file_close.save").into_owned(), stencil_i18n::tr!("files_carly.file_close.don_t_save").into_owned(), stencil_i18n::tr!("files_carly.file_close.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(2),
 		checkbox: None,
@@ -126,15 +126,15 @@ pub fn guard_close(app: &mut Tern, target: guard::Target) -> bool {
 		.collect();
 	let message = match names.as_slice() {
 		[] => return false,
-		[name] => format!("Save changes to {name}?"),
-		many => format!("Save changes to {} files?", many.len()),
+		[name] => stencil_i18n::tr!("files_carly.file_close.save_changes_to_name", name = stencil_i18n::Arg::display(&name)),
+		many => stencil_i18n::tr!("files_carly.file_close.count_plural_one_save_changes_to_file_other_save_change", count = many.len()),
 	};
 	let message = MessageBox {
 		kind: MessageKind::Warning,
-		title: Some(String::from("Close")),
+		title: Some(stencil_i18n::tr!("files_carly.file_close.close").into_owned()),
 		message,
-		detail: Some(String::from("Your changes are lost if you don't save them.")),
-		buttons: vec![String::from("Save"), String::from("Don't Save"), String::from("Cancel")],
+		detail: Some(stencil_i18n::tr!("files_carly.file_close.your_changes_are_lost_if_you_don_t_save_them").into_owned()),
+		buttons: vec![stencil_i18n::tr!("files_carly.file_close.save").into_owned(), stencil_i18n::tr!("files_carly.file_close.don_t_save").into_owned(), stencil_i18n::tr!("files_carly.file_close.cancel").into_owned()],
 		default: 0,
 		cancel: Some(2),
 		checkbox: None,
@@ -165,10 +165,10 @@ pub fn show_table(app: &mut Tern, id: u64) {
 	}
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Show as Table")),
-		message:  format!("Save changes to {name}?"),
-		detail:   Some(String::from("The table shows the file as saved.")),
-		buttons:  vec![String::from("Save"), String::from("Don't Save"), String::from("Cancel")],
+		title:    Some(stencil_i18n::tr!("files_carly.file_close.show_as_table").into_owned()),
+		message:  stencil_i18n::tr!("files_carly.file_close.save_changes_to_name", name = stencil_i18n::Arg::display(&name)),
+		detail:   Some(stencil_i18n::tr!("files_carly.file_close.the_table_shows_the_file_as_saved").into_owned()),
+		buttons:  vec![stencil_i18n::tr!("files_carly.file_close.save").into_owned(), stencil_i18n::tr!("files_carly.file_close.don_t_save").into_owned(), stencil_i18n::tr!("files_carly.file_close.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(2),
 		checkbox: None,

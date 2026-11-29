@@ -1,6 +1,7 @@
 //! How a task-manager block writes its amounts: sizes, rates, shares and ages,
 //! short enough for a table cell.
 
+use stencil_i18n::tr;
 /// Binary size steps and their names.
 const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
 
@@ -15,7 +16,7 @@ pub fn size(bytes: u64) -> String {
 		unit += 1;
 	}
 	if unit == 0 {
-		return format!("{bytes} B");
+		return tr!("widgets.procs_units.b", bytes = stencil_i18n::Arg::display(&bytes));
 	}
 	if value < 10.0 {
 		format!("{value:.1} {}", UNITS[unit])
@@ -29,7 +30,7 @@ pub fn rate(bytes: u64) -> String {
 	if bytes == 0 {
 		return String::new();
 	}
-	format!("{}/s", size(bytes))
+	tr!("widgets.procs_units.s", value = stencil_i18n::Arg::display(&(size(bytes))))
 }
 
 /// A share in percent, as process monitors print it: one decimal

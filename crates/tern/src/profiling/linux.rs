@@ -115,7 +115,10 @@ fn sample(job: &Job, perf: &Path, data: &Path) -> Result<Duration, Error> {
 		}
 	};
 	let stderr = collect(stderr);
-	let status = status.map_err(|err| Error::Failed(format!("perf record: {err}")))?;
+	let status = status.map_err(|err| Error::Failed(stencil_i18n::tr!(
+		"cli.profiling_linux.perf_record",
+		err = stencil_i18n::Arg::display(&err),
+	)))?;
 	let finished = status.success() || (interrupted && status.signal() == Some(libc::SIGINT));
 	if !finished {
 		return Err(failure(&stderr, status));
@@ -151,8 +154,14 @@ fn script(perf: &Path, data: &Path, folder: &mut Folder) -> Result<(), Error> {
 	}
 	let status = child.wait();
 	let stderr = collect(stderr);
-	let samples = read.map_err(|err| Error::Failed(format!("Cannot read perf script: {err}")))?;
-	let status = status.map_err(|err| Error::Failed(format!("perf script: {err}")))?;
+	let samples = read.map_err(|err| Error::Failed(stencil_i18n::tr!(
+		"cli.profiling_linux.cannot_read_perf_script",
+		err = stencil_i18n::Arg::display(&err),
+	)))?;
+	let status = status.map_err(|err| Error::Failed(stencil_i18n::tr!(
+		"cli.profiling_linux.perf_script",
+		err = stencil_i18n::Arg::display(&err),
+	)))?;
 	if !status.success() {
 		if samples == 0 {
 			return Err(failure(&stderr, status));
@@ -400,14 +409,17 @@ fn failure(stderr: &str, status: ExitStatus) -> Error {
 		.any(|needle| error.contains(needle))
 	{
 		let message = if message.is_empty() {
-			String::from("perf is not allowed to watch this process.")
+			stencil_i18n::tr!("cli.profiling_linux.perf_is_not_allowed_to_watch_this").into_owned()
 		} else {
 			message.to_owned()
 		};
 		return Error::Denied(format!("{message} {ALLOW}"));
 	}
 	if message.is_empty() {
-		return Error::Failed(format!("perf failed ({status})."));
+		return Error::Failed(stencil_i18n::tr!(
+			"cli.profiling_linux.perf_failed",
+			status = stencil_i18n::Arg::display(&status),
+		));
 	}
 	Error::Failed(message.to_owned())
 }
@@ -425,8 +437,16 @@ fn message(stderr: &str) -> &str {
 fn spawn_error(err: &io::Error, what: &str) -> Error {
 	match err.kind() {
 		io::ErrorKind::NotFound => Error::Missing(String::from(INSTALL)),
-		io::ErrorKind::PermissionDenied => Error::Denied(format!("Cannot run {what}: {err}")),
-		_ => Error::Failed(format!("Cannot start {what}: {err}")),
+		io::ErrorKind::PermissionDenied => Error::Denied(stencil_i18n::tr!(
+			"cli.profiling_linux.cannot_run",
+			what = stencil_i18n::Arg::display(&what),
+			err = stencil_i18n::Arg::display(&err),
+		)),
+		_ => Error::Failed(stencil_i18n::tr!(
+			"cli.profiling_linux.cannot_start",
+			what = stencil_i18n::Arg::display(&what),
+			err = stencil_i18n::Arg::display(&err),
+		)),
 	}
 }
 

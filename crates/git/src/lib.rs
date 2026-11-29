@@ -33,6 +33,7 @@ pub mod diff;
 pub mod fixture;
 pub mod formatting;
 pub mod graph;
+mod i18n;
 #[cfg(desktop)]
 pub mod lines;
 pub mod model;
@@ -63,6 +64,7 @@ pub use run::{base_command, discover, run};
 #[cfg(desktop)]
 pub(crate) use run::{log_exit, redact};
 use serde::{Deserialize, Serialize};
+use stencil_i18n::tr;
 
 /// Whether this build runs git in process.
 ///
@@ -75,7 +77,7 @@ pub const IN_PROCESS: bool = cfg!(desktop);
 #[derive(Debug, thiserror::Error)]
 pub enum GitError {
 	/// The executable could not be started.
-	#[error("cannot run {program}: {source}")]
+	#[error("{}", spawn_error(.program, .source))]
 	Spawn {
 		/// The program.
 		program: String,
@@ -94,11 +96,7 @@ pub enum GitError {
 		message: String,
 	},
 	/// The path is not inside a worktree.
-	#[error(
-		"{} is not inside a git repository{}",
-		.path.display(),
-		.detail.as_ref().map_or_default(|d| format!(": {d}"))
-	)]
+	#[error("{}", not_repo(.path, .detail.as_deref()))]
 	NotRepo {
 		/// The directory looked up from.
 		path:   PathBuf,
@@ -109,7 +107,7 @@ pub enum GitError {
 	/// git found the repository holding the path but refuses to open it (an
 	/// owner it does not trust, a repository extension it does not know, a
 	/// directory it cannot enter).
-	#[error("git cannot open the repository at {}: {why}", .path.display())]
+	#[error("{}", refused_error(.path, .why))]
 	Refused {
 		/// The directory looked up from.
 		path: PathBuf,
@@ -123,7 +121,7 @@ pub enum GitError {
 	#[error("{0}")]
 	Invalid(String),
 	/// A Jujutsu workspace with no colocated git checkout.
-	#[error("{} is a Jujutsu workspace without a colocated git checkout", .0.display())]
+	#[error("{}", pure_jj(.0))]
 	PureJj(PathBuf),
 	/// No git on `PATH` runs (each one tried, and why).
 	#[error("{0}")]
@@ -131,6 +129,27 @@ pub enum GitError {
 	/// An in-process (gitoxide) read or patch application failed.
 	#[error("{0}")]
 	Vcs(#[from] stencil_vcs::Error),
+}
+
+fn spawn_error(program: &str, source: &std::io::Error) -> String {
+	tr!("error.spawn", program = program, source = stencil_i18n::Arg::display(source))
+}
+
+fn refused_error(path: &std::path::Path, why: &str) -> String {
+	tr!("error.refused", path = stencil_i18n::Arg::display(&path.display()), reason = why)
+}
+
+fn not_repo(path: &std::path::Path, detail: Option<&str>) -> String {
+	let path = path.to_string_lossy();
+	if let Some(detail) = detail {
+		tr!("error.not-repo-detail", path = path, detail = detail)
+	} else {
+		tr!("error.not-repo", path = path)
+	}
+}
+
+fn pure_jj(path: &std::path::Path) -> String {
+	tr!("error.pure-jj", path = stencil_i18n::Arg::display(&path.display()))
 }
 
 /// Which version control owns a [`Repo`]'s worktree.

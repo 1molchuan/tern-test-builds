@@ -572,6 +572,11 @@ message Request {
     uint64 id = 1;
     string plugin = 2;
   }
+  // A window's resolved locale for the daemon's host plugins (level 69,
+  // fire-and-forget).
+  message PluginLocale {
+    string tag = 1;
+  }
   // An event from a lens block's native surface (fire-and-forget).
   message BlockEvent {
     uint64 pane = 1;
@@ -925,6 +930,8 @@ message Request {
     PaneCredit pane_credit = 75;
     // Level 65.
     Record record = 76;
+    // Level 69.
+    PluginLocale plugin_locale = 77;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;

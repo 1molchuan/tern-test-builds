@@ -1,0 +1,182 @@
+[action]
+cancel = "Cancelar"
+close = "Cerrar"
+
+[avatar]
+account = "Cuenta"
+
+[breadcrumbs]
+label = "Ruta de navegación"
+options_for = "Opciones de {item}"
+overflow = "Más elementos de la ruta de navegación"
+
+[browser]
+address = "Dirección"
+address_prompt = "Buscar o introducir una dirección"
+blank_help = "Introduce una dirección o una búsqueda en la barra de arriba"
+loading = "Cargando…"
+loads_from = "Se carga desde {via}"
+new_page = "Nueva página"
+open_default = "Abrir en el navegador predeterminado"
+open_external = "Abrir en el navegador predeterminado"
+predictions = "Sugerencias de búsqueda"
+reload = "Recargar"
+reloading = "{error} Recargando…"
+security_key = "Esta página solicitó una llave de seguridad o una clave de acceso, pero no se pueden usar aquí."
+stop = "Detener"
+toolbar = "Navegador"
+website_data = "Datos del sitio web: {label}"
+
+[caret]
+bar = "Barra"
+blaze = "Llamarada"
+block = "Bloque"
+boom = "Explosión"
+box_boom = "Explosión cuadrada"
+box_ripple = "Onda cuadrada"
+comet = "Cometa"
+echo = "Eco"
+off = "Desactivado"
+ripple = "Onda"
+soft = "Suave"
+sparks = "Chispas"
+underline = "Subrayado"
+warp = "Distorsión"
+
+[cell]
+expected = "px (2, -1) o un porcentaje (\"20%\")"
+invalid = "se esperaba un número entero de px (2, -1) o un porcentaje (20%)"
+
+[color]
+colors = "Colores"
+custom = "Color personalizado"
+custom_help = "Color personalizado  {horizontal} tono · {vertical} matiz"
+hex = "Color hexadecimal"
+none = "Ninguno"
+picker = "Color"
+recent = "Recientes"
+recent_colors = "Colores recientes"
+swatches = "Muestras de color"
+
+[completion]
+more = "{count} más · escribe para filtrar"
+
+[drag]
+canceled = "Arrastre cancelado"
+complete = "Elemento soltado"
+
+[field]
+clear = "Borrar"
+decrease = "Disminuir"
+filter = "Filtrar"
+increase = "Aumentar"
+
+[form]
+required = "Obligatorio"
+
+[grid]
+cell_value = "Valor de la celda"
+select_all = "Seleccionar todo"
+
+[json_tree]
+array = "Array({count})"
+copy_path = "Copiar ruta"
+copy_value = "Copiar valor"
+show_more = "Mostrar {count} más ({left} restantes)"
+
+[key]
+command = "Comando"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Volver"
+forward = "Avanzar"
+
+[pager]
+first = "Primera página"
+last = "Última página"
+next = "Página siguiente"
+numbered = "{label} {number}"
+page = "Página"
+previous = "Página anterior"
+range = "{first, number} – {last, number} de {total, number}"
+
+[palette]
+name = "Paleta de comandos"
+
+[prefs]
+add_shortcut = "Añadir un atajo"
+add_shortcut_for = "Añadir un atajo para {label}"
+back_to = "Volver a {title}"
+changed = "Valor predeterminado modificado"
+changed_count = "{count} ajustes con valores modificados"
+changed_default = "Valor predeterminado modificado: {default}"
+close = "Cerrar {title}"
+decrease = "Disminuir {label}"
+disabled_page = "{title} · {reason}"
+done = "Listo"
+eyebrow = "{index} · {title}"
+hidden = "Oculto"
+increase = "Aumentar {label}"
+label_value = "{label}: {value}"
+open_section = "Abrir {page} en la sección {section}"
+pages = "Páginas"
+remove_shortcut = "Quitar {name}"
+remove_shortcut_from = "Quitar {name} de {label}"
+reorder = "Arrastrar para reordenar"
+reset = "Restablecer"
+reset_default = "Restablecer el valor predeterminado"
+search = "Buscar ajustes"
+search_count = "Buscar · {count} {count, plural, one {ajuste} other {ajustes}}"
+search_hint = "Prueba con una palabra más corta o con el nombre de una página."
+search_matches = "Ajustes que coinciden con «{query}»"
+search_none = "Ningún ajuste coincide con «{query}»"
+shortcut_prompt = "Pulsa las teclas del atajo"
+shortcuts_changed = "Atajos predeterminados modificados"
+shortcuts_restore = "Restaurar los atajos predeterminados"
+shortcuts_restore_for = "Restaurar los atajos predeterminados de {label}"
+suggestions = "Sugerencias"
+suggestions_for = "Sugerencias de {label}"
+type_value = "Escribir {label}"
+
+[search]
+label = "Buscar"
+no_matches = "Sin coincidencias"
+prompt = "Buscar…"
+
+[select]
+no_options = "No hay opciones"
+prompt = "Seleccionar…"
+show_suggestions = "Mostrar sugerencias"
+
+[slider]
+labeled_maximum = "{label}, máximo"
+labeled_minimum = "{label}, mínimo"
+maximum = "Máximo"
+milliseconds = "{value} ms"
+minimum = "Mínimo"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  Hacer doble clic para restablecer"
+resize = "Cambiar tamaño"
+
+[status]
+done = "Finalizado"
+idle = "Inactivo"
+live = "En vivo"
+status = "Estado"
+
+[tabs]
+close = "Cerrar {tab}"
+
+[tree]
+collapse = "Contraer"
+expand = "Expandir"

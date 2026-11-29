@@ -5,6 +5,8 @@
 //! stored over the preset (`None` when it is the preset's own, so the part
 //! keeps following the preset).
 
+use std::borrow::Cow;
+
 use stencil_term::{
 	PromptConfig, PromptShape, PromptStyle,
 	prompt_bar::design::{
@@ -124,6 +126,24 @@ impl Part {
 		}
 	}
 
+	/// The display text in the active locale.
+	pub fn localized_title(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Palette => stencil_i18n::tr!("core.settings_part_title.colors"),
+			Self::Fill => stencil_i18n::tr!("core.settings_part_title.fill"),
+			Self::Shape => stencil_i18n::tr!("core.settings_part_title.shape"),
+			Self::Frame => stencil_i18n::tr!("core.settings_part_title.frame"),
+			Self::LineEnd => stencil_i18n::tr!("core.settings_part_title.line_end"),
+			Self::Gap => stencil_i18n::tr!("core.settings_part_title.gap"),
+			Self::Char => stencil_i18n::tr!("core.settings_part_title.prompt_character"),
+			Self::Separator => stencil_i18n::tr!("core.settings_part_title.separators"),
+			Self::Git => stencil_i18n::tr!("core.settings_part_title.git"),
+			Self::Dir => stencil_i18n::tr!("core.settings_part_title.directory"),
+			Self::Icons => stencil_i18n::tr!("core.settings_part_title.icons"),
+			Self::Clock => stencil_i18n::tr!("core.settings_part_title.clock"),
+		}
+	}
+
 	/// The picker's hint: what the part changes, and when it applies.
 	pub const fn hint(self) -> &'static str {
 		match self {
@@ -141,6 +161,26 @@ impl Part {
 			Self::Dir => "How much of the working directory shows.",
 			Self::Icons => "Segment icons, or words and plain text.",
 			Self::Clock => "How the time reads.",
+		}
+	}
+
+	/// The display text in the active locale.
+	pub fn localized_hint(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Palette => {
+				stencil_i18n::tr!("core.settings_part_hint.every_segment_s_colors_with_a_light_and_a")
+			},
+			Self::Fill => stencil_i18n::tr!("core.settings_part_hint.segments_as_colored_blocks_or_as_colored_text"),
+			Self::Shape => stencil_i18n::tr!("core.settings_part_hint.how_blocks_end_and_divide_applies_to_block_fill"),
+			Self::Frame => stencil_i18n::tr!("core.settings_part_hint.lines_tying_the_bar_to_the_input_line_below"),
+			Self::LineEnd => stencil_i18n::tr!("core.settings_part_hint.the_frame_s_right_ends_down_the_right_edge"),
+			Self::Gap => stencil_i18n::tr!("core.settings_part_hint.what_fills_the_room_between_the_bar_s_left"),
+			Self::Char => stencil_i18n::tr!("core.settings_part_hint.the_character_before_what_you_type_it_turns_red"),
+			Self::Separator => stencil_i18n::tr!("core.settings_part_hint.what_goes_between_segments_applies_to_text_fill"),
+			Self::Git => stencil_i18n::tr!("core.settings_part_hint.how_the_branch_and_its_changes_read"),
+			Self::Dir => stencil_i18n::tr!("core.settings_part_hint.how_much_of_the_working_directory_shows"),
+			Self::Icons => stencil_i18n::tr!("core.settings_part_hint.segment_icons_or_words_and_plain_text"),
+			Self::Clock => stencil_i18n::tr!("core.settings_part_hint.how_the_time_reads"),
 		}
 	}
 
@@ -256,20 +296,20 @@ impl Pick {
 	}
 
 	/// Its label in the picker.
-	pub fn title(&self) -> String {
+	pub fn title(&self) -> Cow<'_, str> {
 		match self {
-			Self::Palette(p) => p.title().to_owned(),
-			Self::Fill(f) => f.title().to_owned(),
-			Self::Shape(s) => s.title().to_owned(),
-			Self::Frame(f) => f.title().to_owned(),
-			Self::LineEnd(on) | Self::Icons(on) => String::from(if *on { "On" } else { "Off" }),
-			Self::Gap(g) => g.title().to_owned(),
-			Self::Char(PromptChar::Custom(text)) => format!("Your own: {text}"),
-			Self::Char(c) => c.title().to_owned(),
-			Self::Separator(s) => s.title().to_owned(),
-			Self::Git(g) => g.title().to_owned(),
-			Self::Dir(d) => d.title().to_owned(),
-			Self::Clock(c) => c.title().to_owned(),
+			Self::Palette(p) => p.title(),
+			Self::Fill(f) => f.title(),
+			Self::Shape(s) => s.title(),
+			Self::Frame(f) => f.title(),
+			Self::LineEnd(on) | Self::Icons(on) => Cow::Borrowed(if *on { "On" } else { "Off" }),
+			Self::Gap(g) => g.title(),
+			Self::Char(PromptChar::Custom(text)) => Cow::Owned(format!("Your own: {text}")),
+			Self::Char(c) => Cow::Borrowed(c.title()),
+			Self::Separator(s) => s.title(),
+			Self::Git(g) => g.title(),
+			Self::Dir(d) => d.title(),
+			Self::Clock(c) => c.title(),
 		}
 	}
 

@@ -1,0 +1,3 @@
+[error]
+cannot_parse_font_for_family = "fondipere {family} fonti ei saa sõeluda: {message}"
+cannot_read_font = "fonti {path} ei saa lugeda: {source}"

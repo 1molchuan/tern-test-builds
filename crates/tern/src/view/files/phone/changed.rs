@@ -75,7 +75,7 @@ pub fn counts(app: &Tern, place: &Place) -> (usize, usize) {
 }
 
 /// The sections of the shown folder: (title, staged side, files).
-fn sections(files: &[WorkingFile], prefix: &str) -> [(&'static str, bool, Vec<WorkingFile>); 3] {
+fn sections(files: &[WorkingFile], prefix: &str) -> [(std::borrow::Cow<'static, str>, bool, Vec<WorkingFile>); 3] {
 	let mut c = Vec::new();
 	let mut u = Vec::new();
 	let mut s = Vec::new();
@@ -91,18 +91,18 @@ fn sections(files: &[WorkingFile], prefix: &str) -> [(&'static str, bool, Vec<Wo
 			s.push(f.clone());
 		}
 	}
-	[("Conflicted", false, c), ("Unstaged", false, u), ("Staged", true, s)]
+	[(stencil_i18n::tr!("files_carly.files_phone_changed.conflicted"), false, c), (stencil_i18n::tr!("files_carly.files_phone_changed.unstaged"), false, u), (stencil_i18n::tr!("files_carly.files_phone_changed.staged"), true, s)]
 }
 
 /// Rebuilds the scope's list when the working tree or the folder changed.
 pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 	use std::hash::{Hash, Hasher};
 	let Some(place) = repo.cloned() else {
-		empty(app, "Not a git checkout");
+		empty(app, &stencil_i18n::tr!("files_carly.files_phone_changed.not_a_git_checkout"));
 		return;
 	};
 	let Some(prefix) = here(app, &place) else {
-		empty(app, "Not a git checkout");
+		empty(app, &stencil_i18n::tr!("files_carly.files_phone_changed.not_a_git_checkout"));
 		return;
 	};
 	let mut h = stencil_hash::hasher();
@@ -114,7 +114,7 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 		.get(&place)
 		.map(|r| r.snap.working.files.clone())
 	else {
-		empty(app, "Reading the repository…");
+		empty(app, &stencil_i18n::tr!("files_carly.files_phone_changed.reading_the_repository"));
 		return;
 	};
 	for f in &snap {
@@ -131,21 +131,21 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 	clear(app, list);
 	if groups.iter().all(|g| g.2.is_empty()) {
 		let ui = &mut app.ui;
-		ui!(ui, list => <div class="fb-calm">"No changes here"</div>);
+		ui!(ui, list => <div class="fb-calm">{stencil_i18n::tr!("files_carly.files_phone_changed.no_changes_here")}</div>);
 		return;
 	}
-	for (title, staged, files) in groups {
+	for (index, (title, staged, files)) in groups.into_iter().enumerate() {
 		if files.is_empty() {
 			continue;
 		}
 		let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
 		let ui = &mut app.ui;
 		let head = ui!(ui, list =>
-			<div class="fb-sect"><span class="fb-sect-t">{title}</span><span class="fb-sect-n">{files.len().to_string()}</span></div>
+			<div class="fb-sect"><span class="fb-sect-t">{title.clone()}</span><span class="fb-sect-n">{files.len().to_string()}</span></div>
 		)
 		.root;
-		if title != "Conflicted" {
-			let label = if staged { "Unstage All" } else { "Stage All" };
+		if index != 0 {
+			let label = if staged { stencil_i18n::tr!("files_carly.files_phone_changed.unstage_all") } else { stencil_i18n::tr!("files_carly.files_phone_changed.stage_all") };
 			let all = place.clone();
 			ui!(ui, head =>
 				<button class="fb-sect-a tp-press" type="button" on:click={move |app: &mut Tern, _| {
@@ -164,7 +164,7 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 	}
 	let ui = &mut app.ui;
 	ui!(ui, list =>
-		<p class="fb-hint">"Tap a file for its diff · hold it for Stage, Discard, Open and Copy Path"</p>
+		<p class="fb-hint">{stencil_i18n::tr!("files_carly.files_phone_changed.tap_a_file_for_its_diff_hold_it_for_stage_discard_open")}</p>
 	);
 }
 
@@ -239,7 +239,7 @@ fn row(app: &mut Tern, group: NodeId, prefix: &str, f: &WorkingFile, staged: boo
 		}
 		match stat {
 			_ if new => {
-				ui.append_text(sb, "new, untracked");
+				ui.append_text(sb, &stencil_i18n::tr!("files_carly.files_phone_changed.new_untracked"));
 			},
 			Some((a, d)) => rows::lines(ui, sb, a, d),
 			None => {
@@ -296,7 +296,7 @@ pub fn confirm_discard(app: &mut Tern, path: &str) {
 			format!(
 				"{name} is new and untracked: discarding deletes it. The Trash can't bring it back."
 			),
-			format!("Delete {name}"),
+			stencil_i18n::tr!("files_carly.files_phone_changed.delete_name", name = stencil_i18n::Arg::display(&name)),
 		),
 		Some((a, d)) => (
 			format!(
@@ -307,11 +307,11 @@ pub fn confirm_discard(app: &mut Tern, path: &str) {
 			format!("Discard {} in {name}", rows::count((a + d) as usize, "line", "lines")),
 		),
 		None => (
-			String::from("Its changes go back to the last commit. The Trash can't bring them back."),
-			format!("Discard changes to {name}"),
+			stencil_i18n::tr!("files_carly.files_phone_changed.its_changes_go_back_to_the_last_commit_the_trash_can_t").into_owned(),
+			stencil_i18n::tr!("files_carly.files_phone_changed.discard_changes_to_name", name = stencil_i18n::Arg::display(&name)),
 		),
 	};
-	let spec = Spec::new(format!("Discard changes to {path}?"))
+	let spec = Spec::new(stencil_i18n::tr!("files_carly.files_phone_changed.discard_changes_to_path", path = stencil_i18n::Arg::display(&path)))
 		.dismiss(Dismiss::Cancel)
 		.at(Detent::Medium)
 		.class("fb-confirm");
@@ -319,7 +319,7 @@ pub fn confirm_discard(app: &mut Tern, path: &str) {
 	phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 		let ui = &mut app.ui;
 		ui!(ui, parts.page => <p class="fb-cf-body">{body}</p>);
-		let group = phone_sheet::group(ui, parts.page, "Discard");
+		let group = phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.files_phone_changed.discard"));
 		let root = root.clone();
 		phone_sheet::Row::new(action)
 			.icon(Icon::Undo)
@@ -385,7 +385,7 @@ pub fn commit(app: &mut Tern) {
 }
 
 /// One long-press menu row of a changed file: label, icon, tone and action.
-type LiftItem = (&'static str, Icon, bool, Rc<dyn Fn(&mut Tern)>);
+type LiftItem = (String, Icon, bool, Rc<dyn Fn(&mut Tern)>);
 
 /// The long-press menu of a changed file.
 pub fn lift_items(path: &str, staged: bool) -> Vec<LiftItem> {
@@ -394,15 +394,15 @@ pub fn lift_items(path: &str, staged: bool) -> Vec<LiftItem> {
 	{
 		let p = p.clone();
 		v.push(if staged {
-			("Unstage", Icon::Minus, false, Rc::new(move |app: &mut Tern| stage(app, &p, false)))
+			(stencil_i18n::tr!("files_carly.files_phone_changed.unstage").into_owned(), Icon::Minus, false, Rc::new(move |app: &mut Tern| stage(app, &p, false)))
 		} else {
-			("Stage", Icon::Plus, false, Rc::new(move |app: &mut Tern| stage(app, &p, true)))
+			(stencil_i18n::tr!("files_carly.files_phone_changed.stage").into_owned(), Icon::Plus, false, Rc::new(move |app: &mut Tern| stage(app, &p, true)))
 		});
 	}
 	{
 		let p = p.clone();
 		v.push((
-			"Show Diff",
+			stencil_i18n::tr!("files_carly.files_phone_changed.show_diff").into_owned(),
 			Icon::Diff,
 			false,
 			Rc::new(move |app: &mut Tern| show_diff(app, &p, staged)),
@@ -411,7 +411,7 @@ pub fn lift_items(path: &str, staged: bool) -> Vec<LiftItem> {
 	{
 		let p = p.clone();
 		v.push((
-			"Open",
+			stencil_i18n::tr!("files_carly.files_phone_changed.open").into_owned(),
 			Icon::Open,
 			false,
 			Rc::new(move |app: &mut Tern| {
@@ -435,7 +435,7 @@ pub fn lift_items(path: &str, staged: bool) -> Vec<LiftItem> {
 	{
 		let p = p.clone();
 		v.push((
-			"Copy Path",
+			stencil_i18n::tr!("files_carly.files_phone_changed.copy_path").into_owned(),
 			Icon::Copy,
 			false,
 			Rc::new(move |app: &mut Tern| {
@@ -444,13 +444,13 @@ pub fn lift_items(path: &str, staged: bool) -> Vec<LiftItem> {
 					..Default::default()
 				});
 				touch::haptic(app, Haptic::Success);
-				stencil_kit::toast(&mut app.ui, "Copied path", &p);
+				stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("files_carly.files_phone_changed.copied_path"), &p);
 			}),
 		));
 	}
 	if !staged {
 		v.push((
-			"Discard…",
+			stencil_i18n::tr!("files_carly.files_phone_changed.discard_2").into_owned(),
 			Icon::Undo,
 			true,
 			Rc::new(move |app: &mut Tern| confirm_discard(app, &p)),

@@ -192,7 +192,10 @@ impl<A: Harness> Session<A> {
 		let name = format!("{name}{}", self.scene.suffix);
 		let (scenario, out_dir) = (self.scene.name.clone(), self.scene.out_dir.clone());
 		let shot = write_shot(self.target().doc(), &image, &out_dir, A::NAME, &scenario, &name)?;
-		outln!("  shot {name}  ({} elements)", shot["elements"]);
+		outln!(
+			"{}",
+			stencil_i18n::tr!("session.shot_saved", name = name, count = shot["elements"].to_string()),
+		);
 		Ok(shot)
 	}
 }

@@ -1,0 +1,13 @@
+[error]
+render = "mermaid රූප සටහන විදැහුම් කිරීමට නොහැකි විය: {reason}"
+no_diagram = "මූලාශ්‍රයේ mermaid රූප සටහනක් නැත"
+xml = "රූප සටහනේ SVG ව්‍යුහය නිවැරදි නැත: {reason}"
+view_box = "රූප සටහනේ SVG තුළ භාවිත කළ හැකි {attribute} ගුණාංගයක් නැත"
+svg = "{library} විසින් රූප සටහනේ SVG ප්‍රතික්ෂේප කරන ලදී: {reason}"
+raster_size = "{width}x{height} රාස්ටරයක් සඳහා මතකය වෙන් කළ නොහැක"
+
+[example]
+unnamed_fixture = "නමක් නැති පරීක්ෂණ ෆික්ස්චරය"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "රූප සටහන් {count}ක් විදැහුම් කිරීමට නොහැකි විය"

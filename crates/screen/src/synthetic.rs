@@ -70,7 +70,7 @@ fn typed_char(code: Code) -> Option<char> {
 pub fn displays() -> Vec<Display> {
 	vec![Display {
 		id:      "synthetic".into(),
-		name:    "Synthetic Display".into(),
+		name:    stencil_i18n::tr!("synthetic.display_name").into_owned(),
 		width:   WIDTH,
 		height:  HEIGHT,
 		scale:   1.0,

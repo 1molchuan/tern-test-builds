@@ -28,6 +28,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use stencil_i18n::tr;
 use stencil_harness::{CommandError, Settle};
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
@@ -110,7 +111,7 @@ pub fn mount(app: &mut Tern) {
 		let parent = before.and_then(|b| app.ui.parent(b)).unwrap_or(sidebar);
 		let ui = &mut app.ui;
 		let pill = ui!(ui, parent =>
-			<button class="tn-kick" aria-label="Sending to cloud" on:click={|app: &mut Tern, _| stop_asked(app)}>
+			<button class="tn-kick" aria-label={tr!("stage.cloud.sending_to_cloud")} on:click={|app: &mut Tern, _| stop_asked(app)}>
 				<span class="tn-kick-fx" aria-hidden="true"/>
 				<i:rocket/><span class="lbl"/>
 			</button>
@@ -133,7 +134,7 @@ pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 		Err(error) => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't load cloud machines",
+			&tr!("stage.cloud.couldn_t_load_cloud_machines"),
 			&error.to_string(),
 		),
 	}
@@ -205,19 +206,19 @@ pub fn available(app: &Tern) -> bool {
 /// it; `None` when it can.
 pub fn unavailable(app: &Tern) -> Option<String> {
 	if app.desktop.cloud.job.is_some() || app.desktop.cloud.back.is_some() {
-		return Some(String::from("A send to cloud is under way"));
+		return Some(tr!("stage.cloud.a_send_to_cloud_is_under_way").into_owned());
 	}
 	if app.session.settings.cloud.provider == Choice::Stencil && !account::signed_in(app) {
-		return Some(String::from("Sign in to Stencil to send to Stencil Cloud"));
+		return Some(tr!("stage.cloud.sign_in_to_stencil_to_send_to").into_owned());
 	}
 	let Some(tab) = app.session.tab() else {
-		return Some(String::from("No tab to send"));
+		return Some(tr!("stage.cloud.no_tab_to_send").into_owned());
 	};
 	if hosts::host_of(tab.space) != LOCAL {
-		return Some(String::from("Only a tab on this computer can be sent"));
+		return Some(tr!("stage.cloud.only_a_tab_on_this_computer_can").into_owned());
 	}
 	if plan(app, tab.id).is_none() {
-		return Some(String::from("No pane of this tab is in a git checkout"));
+		return Some(tr!("stage.cloud.no_pane_of_this_tab_is_in").into_owned());
 	}
 	None
 }
@@ -250,7 +251,7 @@ pub fn bring_back(app: &mut Tern) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Couldn't bring back from cloud",
+			&tr!("stage.cloud.couldn_t_bring_back_from_cloud"),
 			&why,
 		);
 		return;
@@ -283,7 +284,7 @@ pub fn return_tab(app: &mut Tern, id: u64, discard: bool) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't bring back from cloud",
+				&tr!("stage.cloud.couldn_t_bring_back_from_cloud"),
 				&error.to_string(),
 			);
 			return;
@@ -302,12 +303,12 @@ pub fn return_tab(app: &mut Tern, id: u64, discard: bool) {
 			app.desktop.cloud.back = Some(job);
 			app.desktop.cloud.scripted = None;
 			app.desktop.cloud.returning = Some((id, discard, machine));
-			app.desktop.cloud.step = Some(String::from("Bringing tab back from cloud…"));
+			app.desktop.cloud.step = Some(tr!("stage.cloud.bringing_tab_back_from_cloud").into_owned());
 		},
 		Err(error) => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't bring back from cloud",
+			&tr!("stage.cloud.couldn_t_bring_back_from_cloud"),
 			&error.to_string(),
 		),
 	}
@@ -370,7 +371,7 @@ pub fn start(app: &mut Tern) {
 pub fn start_sized(app: &mut Tern, picked: Option<MachineSize>) {
 	app.desktop.cloud.picked = picked;
 	if let Some(why) = unavailable(app) {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Couldn't send to cloud", &why);
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("stage.cloud.couldn_t_send_to_cloud"), &why);
 		return;
 	}
 	let Some(id) = app.session.tab().map(|t| t.id) else {
@@ -397,7 +398,7 @@ pub fn send(app: &mut Tern, id: u64) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Send to cloud needs a pane in a git checkout",
+			&tr!("stage.cloud.send_to_cloud_needs_a_pane_in"),
 			"",
 		);
 		return;
@@ -411,7 +412,7 @@ pub fn send(app: &mut Tern, id: u64) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't send to cloud",
+				&tr!("stage.cloud.couldn_t_send_to_cloud"),
 				&error.to_string(),
 			);
 			return;
@@ -421,8 +422,8 @@ pub fn send(app: &mut Tern, id: u64) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't send to cloud",
-			"This computer's session daemon isn't connected",
+			&tr!("stage.cloud.couldn_t_send_to_cloud"),
+			&tr!("stage.cloud.this_computer_s_session_daemon_isn_t"),
 		);
 		return;
 	};
@@ -450,7 +451,7 @@ pub fn send(app: &mut Tern, id: u64) {
 		Err(error) => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			&format!("Couldn't send {name} to cloud"),
+			&tr!("stage.cloud.couldn_t_send_to_cloud_2", name = AsRef::<str>::as_ref(&name)),
 			&error.to_string(),
 		),
 	}
@@ -461,10 +462,10 @@ pub fn send(app: &mut Tern, id: u64) {
 /// Why a discovery can't start now; `None` when it can.
 pub fn discover_unavailable(app: &Tern) -> Option<String> {
 	if app.desktop.cloud.job.is_some() || app.desktop.cloud.back.is_some() {
-		return Some(String::from("A send to cloud is under way"));
+		return Some(tr!("stage.cloud.a_send_to_cloud_is_under_way").into_owned());
 	}
 	if app.session.settings.cloud.provider == Choice::Stencil && !account::signed_in(app) {
-		return Some(String::from("Sign in to Stencil to use Stencil Cloud"));
+		return Some(tr!("stage.cloud.sign_in_to_stencil_to_use_stencil").into_owned());
 	}
 	None
 }
@@ -482,7 +483,7 @@ pub fn set_up(app: &mut Tern) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Cloud environments need a local pane in a git repository",
+			&tr!("stage.cloud.cloud_environments_need_a_local_pane_in"),
 			"",
 		);
 		return;
@@ -498,7 +499,7 @@ pub fn discover(app: &mut Tern, root: PathBuf, fix: bool) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Couldn't set up the cloud environment",
+			&tr!("stage.cloud.couldn_t_set_up_the_cloud_environment"),
 			&why,
 		);
 		return;
@@ -524,7 +525,7 @@ pub fn start_discovery(app: &mut Tern, root: PathBuf, fix: bool) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't set up the cloud environment",
+				&tr!("stage.cloud.couldn_t_set_up_the_cloud_environment"),
 				&error.to_string(),
 			);
 			return;
@@ -534,8 +535,8 @@ pub fn start_discovery(app: &mut Tern, root: PathBuf, fix: bool) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't set up the cloud environment",
-			"This computer's session daemon isn't connected",
+			&tr!("stage.cloud.couldn_t_set_up_the_cloud_environment"),
+			&tr!("stage.cloud.this_computer_s_session_daemon_isn_t"),
 		);
 		return;
 	};
@@ -571,7 +572,10 @@ pub fn start_discovery(app: &mut Tern, root: PathBuf, fix: bool) {
 		Err(error) => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			&format!("Couldn't set up {name}'s cloud environment"),
+			&tr!(
+				"stage.cloud.couldn_t_set_up_s_cloud_environment",
+				name = AsRef::<str>::as_ref(&name),
+			),
 			&error.to_string(),
 		),
 	}
@@ -631,7 +635,7 @@ fn poll_discovery(app: &mut Tern) {
 			Next::Notify(why) => stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"omp's environment draft isn't valid",
+				&tr!("stage.cloud.omp_s_environment_draft_isn_t_valid"),
 				&why,
 			),
 			Next::Open(definition) => {
@@ -645,8 +649,8 @@ fn poll_discovery(app: &mut Tern) {
 				super::cloud_env::open_with_draft(app, project, root, definition);
 				stencil_kit::toast(
 					&mut app.ui,
-					"Draft ready",
-					"Review the cloud environment, then Save to build it",
+					&tr!("stage.cloud.draft_ready"),
+					&tr!("stage.cloud.review_the_cloud_environment_then_save_to"),
 				);
 			},
 			Next::Stop => {
@@ -744,12 +748,9 @@ fn end_panes(app: &mut Tern, ended: &[Ended]) {
 fn resume(app: &mut Tern, ended: Vec<Ended>) {
 	for end in ended {
 		let Some(line) = crate::cloud::resume_line(Some(""), &end.file) else {
-			let why = format!(
-				"Tern doesn't know how your shell quotes {}. Resume it with omp yourself.",
-				end.file
-			);
-			let title = "Couldn't resume the chat";
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, title, &why);
+			let why = tr!("stage.cloud.shell_quoting", file = &end.file);
+			let title = tr!("stage.cloud.could_not_resume_chat");
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &title, &why);
 			continue;
 		};
 		match app.session.pane_mut(end.pane).and_then(|p| p.term.as_mut()) {
@@ -764,13 +765,21 @@ fn resume(app: &mut Tern, ended: Vec<Ended>) {
 
 fn describe(name: &str, step: &Step) -> String {
 	match step {
-		Step::Packing => format!("Packing {name}…"),
-		Step::Waiting => String::from("Waiting for omp to finish…"),
-		Step::Starting => String::from("Starting a cloud machine…"),
-		Step::Booting => String::from("Booting Tern…"),
-		Step::Connecting => String::from("Connecting…"),
-		Step::Uploading { sent, total } => format!("Uploading {}/{} MB…", mb(*sent), mb(*total)),
-		Step::SettingUp(line) => format!("Setting up {name} · {line}"),
+		Step::Packing => tr!("stage.cloud.packing", name = AsRef::<str>::as_ref(&name)),
+		Step::Waiting => tr!("stage.cloud.waiting_for_omp_to_finish").into_owned(),
+		Step::Starting => tr!("stage.cloud.starting_a_cloud_machine").into_owned(),
+		Step::Booting => tr!("stage.cloud.booting_tern").into_owned(),
+		Step::Connecting => tr!("stage.cloud.connecting").into_owned(),
+		Step::Uploading { sent, total } => tr!(
+			"stage.cloud.uploading_mb",
+			mb_sent = mb(*sent),
+			mb_total = mb(*total),
+		),
+		Step::SettingUp(line) => tr!(
+			"stage.cloud.setting_up",
+			name = AsRef::<str>::as_ref(&name),
+			line = AsRef::<str>::as_ref(&line),
+		),
 	}
 }
 
@@ -839,9 +848,12 @@ pub fn poll(app: &mut Tern) {
 					let (_, ended) = finish(app);
 					resume(app, ended);
 					let title = if forget_pending_discovery(app) {
-						format!("Couldn't set up {name}'s cloud environment")
+						tr!(
+							"stage.cloud.couldn_t_set_up_s_cloud_environment",
+							name = AsRef::<str>::as_ref(&name),
+						)
 					} else {
-						format!("Couldn't send {name} to cloud")
+						tr!("stage.cloud.couldn_t_send_to_cloud_2", name = AsRef::<str>::as_ref(&name))
 					};
 					stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &title, &error);
 				},
@@ -849,11 +861,11 @@ pub fn poll(app: &mut Tern) {
 					let (_, ended) = finish(app);
 					resume(app, ended);
 					let title = if forget_pending_discovery(app) {
-						"Cloud environment setup canceled"
+						tr!("stage.cloud.cloud_environment_setup_canceled")
 					} else {
-						"Send to cloud canceled"
+						tr!("stage.cloud.send_to_cloud_canceled")
 					};
-					stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, title, "");
+					stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &title, "");
 				},
 			}
 		}
@@ -969,7 +981,7 @@ fn poll_back(app: &mut Tern) -> bool {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
-					"Couldn't bring back from cloud",
+					&tr!("stage.cloud.couldn_t_bring_back_from_cloud"),
 					&error,
 				);
 			},
@@ -1016,7 +1028,7 @@ fn remove_record(app: &mut Tern, provider: &ProviderId, sandbox: &str) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't forget cloud machine",
+			&tr!("stage.cloud.couldn_t_forget_cloud_machine"),
 			&error.to_string(),
 		);
 	}
@@ -1041,7 +1053,7 @@ fn reap(app: &mut Tern, provider: &ProviderId, listed: &BTreeSet<&str>) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Info,
-				"Cloud machine is gone",
+				&tr!("stage.cloud.cloud_machine_is_gone"),
 				&machine.name,
 			);
 		} else if !app.session.is_ephemeral()
@@ -1081,7 +1093,7 @@ pub fn adopt(app: &mut Tern, ready: Ready, sent: Option<u64>) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				&format!("Couldn't connect to {host}"),
+				&tr!("stage.cloud.couldn_t_connect_to", host = AsRef::<str>::as_ref(&host)),
 				&error.to_string(),
 			);
 			return;
@@ -1093,7 +1105,7 @@ pub fn adopt(app: &mut Tern, ready: Ready, sent: Option<u64>) {
 			Err(error) => stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't load cloud machines",
+				&tr!("stage.cloud.couldn_t_load_cloud_machines"),
 				&error.to_string(),
 			),
 		}
@@ -1104,7 +1116,7 @@ pub fn adopt(app: &mut Tern, ready: Ready, sent: Option<u64>) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't save cloud machine",
+			&tr!("stage.cloud.couldn_t_save_cloud_machine"),
 			&error.to_string(),
 		);
 	}
@@ -1131,7 +1143,7 @@ pub fn adopt(app: &mut Tern, ready: Ready, sent: Option<u64>) {
 		Err(error) => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			&format!("Couldn't connect to {host}"),
+			&tr!("stage.cloud.couldn_t_connect_to", host = AsRef::<str>::as_ref(&host)),
 			&error,
 		),
 	}
@@ -1148,27 +1160,30 @@ pub fn adopt(app: &mut Tern, ready: Ready, sent: Option<u64>) {
 	match (followed, missing) {
 		(Some(Ok(())), _) => stencil_kit::toast(
 			&mut app.ui,
-			&format!("omp is setting up {name} in the cloud"),
-			"Its draft environment opens here when it's ready",
+			&tr!("stage.cloud.omp_is_setting_up_in_the_cloud", name = AsRef::<str>::as_ref(&name)),
+			&tr!("stage.cloud.its_draft_environment_opens_here_when_it"),
 		),
 		(Some(Err(error)), _) => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			&format!("Couldn't follow {name}'s environment draft"),
+			&tr!(
+				"stage.cloud.couldn_t_follow_s_environment_draft",
+				name = AsRef::<str>::as_ref(&name),
+			),
 			&error,
 		),
 		(None, Some(root)) => notice_missing(app, &name, &root),
 		(None, None) => stencil_kit::toast(
 			&mut app.ui,
-			&format!("Sent {name} to cloud"),
-			"Pauses after the configured idle timeout",
+			&tr!("stage.cloud.sent_to_cloud", name = AsRef::<str>::as_ref(&name)),
+			&tr!("stage.cloud.pauses_after_the_configured_idle_timeout"),
 		),
 	}
 	if let Some(warning) = warning {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			&format!("Sent {name} with a problem"),
+			&tr!("stage.cloud.sent_with_a_problem", name = AsRef::<str>::as_ref(&name)),
 			&warning,
 		);
 	}
@@ -1176,8 +1191,8 @@ pub fn adopt(app: &mut Tern, ready: Ready, sent: Option<u64>) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"No GitHub sign-in to send",
-			"Run gh auth login on the machine to push",
+			&tr!("stage.cloud.no_github_sign_in_to_send"),
+			&tr!("stage.cloud.run_gh_auth_login_on_the_machine"),
 		);
 	}
 	app.render();
@@ -1190,12 +1205,9 @@ fn notice_missing(app: &mut Tern, name: &str, root: &Path) {
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Success,
-		&format!("Sent {name} to cloud"),
-		&format!(
-			"No cloud environment for {}: set one up so machines start ready",
-			crate::cloud::project_name(&root)
-		),
-		"Set up",
+		&tr!("stage.cloud.sent_to_cloud", name = AsRef::<str>::as_ref(&name)),
+		&tr!("stage.cloud.environment_missing", project = crate::cloud::project_name(&root)),
+		&tr!("stage.cloud.set_up"),
 		"",
 		move |app: &mut Tern| discover(app, root.clone(), false),
 	);
@@ -1237,8 +1249,8 @@ fn discard(app: &mut Tern, machine: &Machine) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't discard machine",
-			"Check your cloud credentials in Settings › Hosts › Cloud",
+			&tr!("stage.cloud.couldn_t_discard_machine"),
+			&tr!("stage.cloud.check_your_cloud_credentials_in_settings_hosts"),
 		);
 		return;
 	};
@@ -1256,7 +1268,7 @@ fn discard(app: &mut Tern, machine: &Machine) {
 			}
 		},
 	}
-	stencil_kit::toast(&mut app.ui, "Discarding cloud machine", "");
+	stencil_kit::toast(&mut app.ui, &tr!("stage.cloud.discarding_cloud_machine"), "");
 	app.render();
 }
 
@@ -1289,7 +1301,10 @@ pub fn sync(app: &mut Tern) {
 		.as_ref()
 		.map(|job| job.name())
 		.or(name);
-	let title = name.map_or_default(|n| format!("Cloud transfer · {n} · Click to stop"));
+	let title = name.map_or_default(|n| tr!(
+		"stage.cloud.cloud_transfer_click_to_stop",
+		n = AsRef::<str>::as_ref(&n),
+	));
 	let running = name.is_some() && !account::is_shown(app);
 	if running != app.ui.has_class(html, "tn-cloud") {
 		app.ui.toggle_class(html, "tn-cloud", running);

@@ -10,7 +10,7 @@
 //! its cursor metadata the pointer's shape and position.
 
 use std::{
-	ffi::{CStr, c_char, c_int, c_void},
+	ffi::{CStr, CString, c_char, c_int, c_void},
 	os::fd::{IntoRawFd, OwnedFd},
 	ptr, slice,
 	sync::{Arc, LazyLock},
@@ -254,7 +254,7 @@ impl Lib {
 		LIB.as_ref().map_err(|e| {
 			Failure::new(
 				FailureKind::Unsupported,
-				format!("Sharing a Wayland screen needs PipeWire, which this host lacks ({e})"),
+				stencil_i18n::tr!("pipewire.missing", error = stencil_i18n::Arg::display(&e)),
 			)
 		})
 	}
@@ -365,15 +365,18 @@ impl Capture {
 		unsafe {
 			capture.thread_loop = (lib.thread_loop_new)(c"stencil-screen".as_ptr(), ptr::null());
 			if capture.thread_loop.is_null() {
-				return Err(failure("cannot create PipeWire's thread loop"));
+				return Err(Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!("pipewire.thread_loop"),
+				));
 			}
 			let main_loop = (lib.thread_loop_get_loop)(capture.thread_loop);
 			capture.context = (lib.context_new)(main_loop, ptr::null_mut(), 0);
 			if capture.context.is_null() {
-				return Err(failure("cannot create a PipeWire context"));
+				return Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("pipewire.context")));
 			}
 			if (lib.thread_loop_start)(capture.thread_loop) < 0 {
-				return Err(failure("cannot start PipeWire's thread"));
+				return Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("pipewire.thread")));
 			}
 			(lib.thread_loop_lock)(capture.thread_loop);
 			let connected = capture.connect(fd, node, preferred, status);
@@ -396,6 +399,10 @@ impl Capture {
 		status: Arc<Status>,
 	) -> Result<(), Failure> {
 		let lib = self.lib;
+		let name =
+			CString::new(stencil_i18n::tr!("pipewire.stream_name").as_bytes()).map_err(|_| {
+				Failure::new(FailureKind::Other, stencil_i18n::tr!("pipewire.create_stream"))
+			})?;
 		// SAFETY: the caller holds the loop's lock; every handle passed is
 		// one this capture made and checked, and the listener's state stays
 		// at its address until `Drop` frees it after destroying the stream.
@@ -403,14 +410,17 @@ impl Capture {
 			// The core owns the fd from here, closing it when it disconnects.
 			self.core = (lib.context_connect_fd)(self.context, fd.into_raw_fd(), ptr::null_mut(), 0);
 			if self.core.is_null() {
-				return Err(failure("cannot connect to the screen's PipeWire remote"));
+				return Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("pipewire.remote")));
 			}
 			let properties = (lib.properties_new_string)(
 				c"media.type=Video media.category=Capture media.role=Screen".as_ptr(),
 			);
-			self.stream = (lib.stream_new)(self.core, c"Stencil screen sharing".as_ptr(), properties);
+			self.stream = (lib.stream_new)(self.core, name.as_ptr(), properties);
 			if self.stream.is_null() {
-				return Err(failure("cannot create a PipeWire stream"));
+				return Err(Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!("pipewire.create_stream"),
+				));
 			}
 			self.state = Box::into_raw(Box::new(State::new(lib, self.stream, status)));
 			(lib.stream_add_listener)(
@@ -441,7 +451,13 @@ impl Capture {
 			);
 			if result < 0 {
 				let error = std::io::Error::from_raw_os_error(-result);
-				return Err(failure(&format!("cannot connect to the screen's stream ({error})")));
+				return Err(Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!(
+						"pipewire.connect_stream",
+						error = stencil_i18n::Arg::display(&error)
+					),
+				));
 			}
 		}
 		Ok(())
@@ -479,15 +495,6 @@ impl Drop for Capture {
 			}
 		}
 	}
-}
-
-/// A `PipeWire` failure for people.
-fn failure(what: &str) -> Failure {
-	let mut message = what.to_owned();
-	if let Some(first) = message.get_mut(..1) {
-		first.make_ascii_uppercase();
-	}
-	Failure::new(FailureKind::Other, message)
 }
 
 /// The pixel format negotiated.
@@ -570,10 +577,9 @@ impl State {
 			return;
 		};
 		let Some(negotiated) = Negotiated::of(format) else {
-			self.status.fail(Failure::new(
-				FailureKind::Other,
-				"The host's screen stream has no pixel format Stencil can read",
-			));
+			self
+				.status
+				.fail(Failure::new(FailureKind::Other, stencil_i18n::tr!("pipewire.no_format")));
 			return;
 		};
 		tracing::debug!(
@@ -866,7 +872,7 @@ unsafe extern "C" fn on_state_changed(
 	match state {
 		STATE_ERROR => {
 			let error = if error.is_null() {
-				"unknown error".into()
+				stencil_i18n::tr!("pipewire.unknown_error")
 			} else {
 				// SAFETY: a non-null error is a nul-terminated string for the
 				// duration of the callback.
@@ -874,12 +880,12 @@ unsafe extern "C" fn on_state_changed(
 			};
 			this.status.fail(Failure::new(
 				FailureKind::DisplayGone,
-				format!("The host's screen stream failed: {error}"),
+				stencil_i18n::tr!("pipewire.stream_failed", error = error),
 			));
 		},
 		STATE_UNCONNECTED if old != STATE_UNCONNECTED => this
 			.status
-			.fail(Failure::new(FailureKind::DisplayGone, "The host's screen stream ended")),
+			.fail(Failure::new(FailureKind::DisplayGone, stencil_i18n::tr!("pipewire.ended"))),
 		STATE_STREAMING => tracing::debug!("pipewire streaming"),
 		_ => {},
 	}
@@ -901,10 +907,9 @@ unsafe extern "C" fn on_param_changed(data: *mut c_void, id: u32, param: *const 
 	match format {
 		None => this.format_changed(None),
 		Some(Some(format)) => this.format_changed(Some(format)),
-		Some(None) => this.status.fail(Failure::new(
-			FailureKind::Other,
-			"The host's screen stream sent a format Stencil cannot read",
-		)),
+		Some(None) => this
+			.status
+			.fail(Failure::new(FailureKind::Other, stencil_i18n::tr!("pipewire.bad_format"))),
 	}
 }
 

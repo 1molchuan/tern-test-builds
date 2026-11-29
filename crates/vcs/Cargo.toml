@@ -7,7 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-thiserror.workspace = true
+stencil-i18n.workspace = true
 
 # A browser has no filesystem to discover repositories in: only `types` and
 # `error` build for wasm32.

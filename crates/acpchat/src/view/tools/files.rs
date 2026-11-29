@@ -15,7 +15,7 @@ use tern_sdk::ui::{self, Hunk, Node, Span};
 use super::{
 	Card, Clamp, Cx, FileRow, NumLine, diff_hunks, diff_meta, display_path, error_message, fail,
 	file_href, file_row, hunk_stats, input, input_u64, input_value, lang_of, line_href,
-	location_line, note_text, notice_text, numbered_code, output_text, path_input, path_of, plural,
+	location_line, note_text, notice_text, numbered_code, output_text, path_input, path_of,
 	stats_text, texts, tool_response, unfence,
 };
 use crate::{
@@ -49,11 +49,11 @@ pub(super) fn read(tool: &Tool, cx: &Cx<'_>) -> Card {
 		return read_url(tool, url);
 	}
 	let file = ReadFile::of(tool, cx);
-	let mut card = Card::new("Read", "path");
+	let mut card = Card::new(stencil_i18n::tr!("view_tools_files.read").into_owned(), "path");
 	card.target = Some(file.target());
 	card.href.clone_from(&file.href);
 	if let Some(pages) = input(tool, "pages") {
-		card.meta.push(format!("pages {pages}").into());
+		card.meta.push(stencil_i18n::tr!("view_tools_files.pages", pages = pages).into());
 	}
 	card.inline = true;
 	if tool.status == ToolStatus::Done {
@@ -77,7 +77,7 @@ pub(super) fn read_group(reads: &[&Tool], cx: &Cx<'_>) -> Card {
 	targets.sort_unstable();
 	targets.dedup();
 	let failed = reads.iter().find(|t| t.status == ToolStatus::Error);
-	let mut card = Card::new("Read", "path");
+	let mut card = Card::new(stencil_i18n::tr!("view_tools_files.read").into_owned(), "path");
 	card.inline = true;
 	card.preview = Some(Clamp::Lines(GROUP_CLAMP));
 	let mut previews = 0;
@@ -104,7 +104,7 @@ pub(super) fn read_group(reads: &[&Tool], cx: &Cx<'_>) -> Card {
 			fail(&mut card, &read_error(tool));
 		}
 	} else {
-		card.target = Some(plural(targets.len(), "file", "files"));
+		card.target = Some(stencil_i18n::tr!("counts.files", count = targets.len()));
 		card.target_kind = "text";
 		if failed.is_some() {
 			card.tone = Some("error");
@@ -165,7 +165,7 @@ fn settled_body(tool: &Tool, file: &ReadFile, trim: Option<usize>) -> Vec<Node<M
 fn read_error(tool: &Tool) -> String {
 	error_message(tool)
 		.filter(|m| !m.trim().is_empty())
-		.unwrap_or_else(|| "Read failed".to_owned())
+		.unwrap_or_else(|| stencil_i18n::tr!("view_tools_files.read_failed").into_owned())
 }
 
 /// The file a read is about, as its head shows it.
@@ -279,7 +279,7 @@ fn read_body(tool: &Tool, file: &ReadFile, trim: Option<usize>) -> Vec<Node<Msg>
 				.map_or_default(Vec::as_slice);
 			return notebook_cells(cells);
 		},
-		Some("file_unchanged") => return vec![note_text("Unchanged since the last read")],
+		Some("file_unchanged") => return vec![note_text(stencil_i18n::tr!("view_tools_files.unchanged_since_the_last_read"))],
 		Some("pdf" | "parts") => {
 			return output_text(tool)
 				.map_or_default(|t| vec![note_text(strip_reminders(unfence(&t)))]);
@@ -316,7 +316,7 @@ fn read_body(tool: &Tool, file: &ReadFile, trim: Option<usize>) -> Vec<Node<Msg>
 	};
 	let hidden = lines.len() - shown;
 	if hidden > 0 {
-		out.extend(stats_text(&[plural(hidden, "more line", "more lines")]));
+		out.extend(stats_text(&[stencil_i18n::tr!("counts.more_lines", count = hidden)]));
 	}
 	out.extend(text.notice.map(notice_text));
 	out
@@ -347,7 +347,7 @@ fn read_text(tool: &Tool) -> Option<ReadText> {
 		let truncated = file.get("truncatedByTokenCap").and_then(Value::as_bool) == Some(true);
 		let notice = truncated.then(|| {
 			let n = |k: &str| file.get(k).and_then(Value::as_u64).unwrap_or(0);
-			format!("File truncated: showing {} of {} lines", n("numLines"), n("totalLines"))
+			stencil_i18n::tr!("view_tools_files.truncated", shown = n("numLines"), total = n("totalLines"))
 		});
 		return Some(ReadText {
 			start: file.get("startLine").and_then(Value::as_u64).unwrap_or(1),
@@ -457,7 +457,7 @@ fn notebook_cells(cells: &[Value]) -> Vec<Node<Msg>> {
 				.or_else(|| cell.get("id"))
 				.and_then(Value::as_str)
 			{
-				code = code.title(format!("cell {id}"));
+				code = code.title(stencil_i18n::tr!("view_tools_files.cell", id = id));
 			}
 			Some(code.into())
 		})
@@ -473,7 +473,7 @@ fn read_url(tool: &Tool, url: &str) -> Card {
 		.and_then(|r| r.get("url")?.as_str())
 		.filter(|u| !u.is_empty())
 		.unwrap_or(url);
-	let mut card = Card::new("Read", "text");
+	let mut card = Card::new(stencil_i18n::tr!("view_tools_files.read").into_owned(), "text");
 	card.target = Some(url_label(fetched));
 	card.href = Some(fetched.to_owned());
 	if fetched != url {
@@ -491,7 +491,7 @@ fn read_url(tool: &Tool, url: &str) -> Card {
 	let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
 	let shown = &lines[..lines.len().min(URL_LINES)];
 	if shown.is_empty() {
-		card.body.push(note_text("(no content)"));
+		card.body.push(note_text(stencil_i18n::tr!("view_tools_files.no_content")));
 	} else {
 		let shown = shown
 			.iter()
@@ -512,10 +512,10 @@ fn read_url(tool: &Tool, url: &str) -> Card {
 			.unwrap_or("");
 		stats.push(format!("{code} {reason}").trim_end().to_owned());
 	}
-	stats.push(plural(lines.len(), "line", "lines"));
+	stats.push(stencil_i18n::tr!("counts.lines", count = lines.len()));
 	stats.push(format!("{} chars", text.trim().chars().count()));
 	if lines.len() > shown.len() {
-		stats.push(format!("… {} more lines", lines.len() - shown.len()));
+		stats.push(stencil_i18n::tr!("view_tools_files.hidden", count = lines.len() - shown.len()));
 	}
 	card.body.extend(stats_text(&stats));
 	card
@@ -557,11 +557,11 @@ enum Op {
 
 impl Op {
 	/// The head verb.
-	const fn title(self) -> &'static str {
+	fn title(self) -> String {
 		match self {
-			Self::Edit => "Edit",
-			Self::Create => "Create",
-			Self::Delete => "Delete",
+			Self::Edit => stencil_i18n::tr!("view_tools_files.edit").into_owned(),
+			Self::Create => stencil_i18n::tr!("view_tools_files.create").into_owned(),
+			Self::Delete => stencil_i18n::tr!("view_tools_files.delete").into_owned(),
 		}
 	}
 }
@@ -710,9 +710,9 @@ pub(super) fn edit(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let mut card = match changes.as_slice() {
 		[] => {
 			let title = if tool.kind == acp::ToolKind::Delete {
-				"Delete"
+				stencil_i18n::tr!("view_tools_files.delete").into_owned()
 			} else {
-				"Edit"
+				stencil_i18n::tr!("view_tools_files.edit").into_owned()
 			};
 			let mut card = Card::new(title, "path");
 			if let Some(path) = path_of(tool) {
@@ -749,8 +749,8 @@ pub(super) fn edit(tool: &Tool, cx: &Cx<'_>) -> Card {
 			card
 		},
 		many => {
-			let mut card = Card::new("Edit", "text");
-			card.target = Some(plural(many.len(), "file", "files"));
+			let mut card = Card::new(stencil_i18n::tr!("view_tools_files.edit").into_owned(), "text");
+			card.target = Some(stencil_i18n::tr!("counts.files", count = many.len()));
 			// omp has no link here; the first file's keeps Clawdi's edit
 			// detection on a path.
 			card.href = Some(file_href(&many[0].path, cx.cwd));
@@ -815,7 +815,7 @@ pub(super) fn write(tool: &Tool, cx: &Cx<'_>) -> Card {
 	if response.and_then(|r| r.get("type")).and_then(Value::as_str) == Some("update")
 		&& let [change] = changes(tool).as_slice()
 	{
-		let mut card = Card::new("Write", "path");
+		let mut card = Card::new(stencil_i18n::tr!("view_tools_files.write").into_owned(), "path");
 		card.target = Some(display_path(&change.path, cx.cwd));
 		card.href = Some(file_href(&change.path, cx.cwd));
 		if !failed {
@@ -825,7 +825,7 @@ pub(super) fn write(tool: &Tool, cx: &Cx<'_>) -> Card {
 		return card;
 	}
 	let (path, content) = write_source(tool);
-	let mut card = Card::new("Write", "path");
+	let mut card = Card::new(stencil_i18n::tr!("view_tools_files.write").into_owned(), "path");
 	if let Some(path) = &path {
 		card.target = Some(display_path(path, cx.cwd));
 		card.href = Some(file_href(path, cx.cwd));
@@ -836,7 +836,7 @@ pub(super) fn write(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let content = content.replace('\r', "");
 	let lines = content.lines().count();
 	if lines > 0 {
-		card.meta.push(plural(lines, "line", "lines").into());
+		card.meta.push(stencil_i18n::tr!("counts.lines", count = lines).into());
 	}
 	if failed || content.is_empty() {
 		return card;
@@ -976,7 +976,7 @@ pub(super) fn notebook(tool: &Tool, cx: &Cx<'_>) -> Card {
 	};
 	card
 		.meta
-		.push(plural(source.lines().count(), "line", "lines").into());
+		.push(stencil_i18n::tr!("counts.lines", count = source.lines().count()).into());
 	card.body.push(
 		ui::code(source.trim_end_matches('\n'))
 			.key("source")

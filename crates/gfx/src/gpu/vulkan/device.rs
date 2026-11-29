@@ -411,7 +411,7 @@ impl Core {
 			| vk::Result::ERROR_FRAGMENTED_POOL => Error::OutOfMemory(format!("{what}: {result}")),
 			vk::Result::ERROR_DEVICE_LOST => {
 				self.lose();
-				Error::Gpu(format!("{what}: device lost"))
+				Error::Gpu(stencil_i18n::tr!("error.device_lost_2", what = what.to_string()))
 			},
 			_ => Error::Gpu(format!("{what}: {result}")),
 		}
@@ -419,7 +419,7 @@ impl Core {
 
 	/// The error of a call on a lost device.
 	pub fn gone(what: &str) -> Error {
-		Error::Gpu(format!("{what}: the device is lost"))
+		Error::Gpu(stencil_i18n::tr!("error.the_device_is_lost", what = what.to_string()))
 	}
 
 	/// Names `object` for debuggers, with the validation layers on.
@@ -961,12 +961,12 @@ impl Uploads {
 			});
 		}
 		let Some(chunk) = self.current.as_mut() else {
-			return Err(Error::Gpu("no staging".to_owned()));
+			return Err(Error::Gpu(stencil_i18n::tr!("error.no_staging").into_owned()));
 		};
 		let offset = chunk.cursor.next_multiple_of(16);
 		chunk.cursor = offset + len;
 		let Some(mapped) = chunk.allocation.mapped else {
-			return Err(Error::Gpu("staging memory is not mapped".to_owned()));
+			return Err(Error::Gpu(stencil_i18n::tr!("error.staging_memory_is_not_mapped").into_owned()));
 		};
 		// SAFETY: `offset + len` lies inside the chunk, which is mapped whole
 		// and whose bytes from `offset` no submitted copy reads yet.

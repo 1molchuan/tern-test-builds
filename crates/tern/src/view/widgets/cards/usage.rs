@@ -21,6 +21,7 @@
 //! the account cells update in place, and the sections are rebuilt only when
 //! the windows or accounts themselves change.
 
+use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use jiff::Timestamp;
@@ -276,7 +277,10 @@ impl Card for UsageCard {
 		ui.toggle_class(parts.refresh, "busy", m.busy);
 		match &m.failed {
 			Some(why) => {
-				ui.set_text(parts.foot, &format!("Last refresh failed: {why}"));
+				ui.set_text(parts.foot, &tr!(
+					"widgets.cards_usage.last_refresh_failed",
+					why = stencil_i18n::Arg::display(&why),
+				));
 				ui.remove_attr(parts.foot, "hidden");
 			},
 			None => ui.set_attr(parts.foot, "hidden", ""),
@@ -304,7 +308,7 @@ fn read(cx: &Cx<'_>, id: &str) -> Model {
 	let title = provider
 		.map_or_else(|| super::super::name(cx.app, &Placed::new(usage_id(id))), |p| p.name.clone());
 	let when = if busy {
-		String::from("Updating…")
+		tr!("widgets.cards_usage.updating").into_owned()
 	} else {
 		report
 			.and_then(|r| r.generated)
@@ -313,17 +317,20 @@ fn read(cx: &Cx<'_>, id: &str) -> Model {
 	let (body, sub) = match (report, provider) {
 		(None, _) => match feeds.failed.as_deref() {
 			Some(why) if why.contains("isn't installed") => {
-				let say = String::from("Usage comes from omp, which isn't installed here.");
+				let say = tr!("widgets.cards_usage.usage_comes_from_omp_which_isn_t_installed_here").into_owned();
 				(Body::Empty(say, None), String::new())
 			},
 			Some(why) => {
-				let say = String::from("omp didn't report usage. Refresh to ask again.");
+				let say = tr!("widgets.cards_usage.omp_didn_t_report_usage_refresh_to_ask_again").into_owned();
 				(Body::Empty(say, Some(why.to_owned())), String::new())
 			},
 			None => (Body::Loading, String::new()),
 		},
 		(Some(_), None) => {
-			let say = format!("No {title} account reports limits to omp.");
+			let say = tr!(
+				"widgets.cards_usage.no_account_reports_limits_to_omp",
+				title = stencil_i18n::Arg::display(&title),
+			);
 			(Body::Empty(say, None), String::new())
 		},
 		(Some(_), Some(p)) => usage(p, cx.now),
@@ -369,7 +376,12 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 				.and_then(|a| a.cells.get(i)?.as_ref()?.amount.as_ref())
 				.map_or_default(amount);
 			let spent = cells.iter().filter(|c| c.exhausted).count();
-			let mut title = format!("{name} ({}): {} used", w.label, pct(w.used, w.used >= 1.0));
+			let mut title = tr!(
+				"widgets.cards_usage.used",
+				name = stencil_i18n::Arg::display(&name),
+				value1 = stencil_i18n::Arg::display(&w.label),
+				value2 = stencil_i18n::Arg::display(&(pct(w.used, w.used >= 1.0))),
+			);
 			if w.accounts > 1 {
 				let _ = write!(title, " across {} accounts", w.accounts);
 				if spent > 0 {
@@ -416,7 +428,10 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 			.collect::<Vec<_>>()
 			.join(" · "),
 		None if many => {
-			let mut sub = format!("{} accounts", counted.len());
+			let mut sub = tr!(
+				"widgets.cards_usage.accounts_2",
+				value = stencil_i18n::Arg::display(&(counted.len())),
+			);
 			if spent > 0 {
 				let _ = write!(sub, " · {spent} spent");
 			}
@@ -425,7 +440,10 @@ fn usage(p: &Provider, now: Timestamp) -> (Body, String) {
 		None => String::new(),
 	};
 	let heading = if many {
-		format!("Pooled across {} accounts", counted.len())
+		tr!(
+			"widgets.cards_usage.pooled_across_accounts",
+			value = stencil_i18n::Arg::display(&(counted.len())),
+		)
 	} else {
 		String::from("Limits")
 	};
@@ -440,7 +458,10 @@ fn row(p: &Provider, a: &Account, n: usize, columns: &[usize], now: Timestamp) -
 	let mut title = a
 		.who
 		.clone()
-		.unwrap_or_else(|| format!("Account {}", n + 1));
+		.unwrap_or_else(|| tr!(
+			"widgets.cards_usage.account",
+			value = stencil_i18n::Arg::display(&(n + 1)),
+		));
 	if let Some(plan) = &a.plan {
 		let _ = write!(title, " · {plan}");
 	}
@@ -474,7 +495,7 @@ fn row(p: &Provider, a: &Account, n: usize, columns: &[usize], now: Timestamp) -
 /// [`Provider::window_name`] says.
 fn window_name(p: &Provider, w: &Window, short: bool) -> String {
 	if w.duration.is_none() && w.meter.is_none() && w.label.eq_ignore_ascii_case("extra") {
-		String::from(if short { "Extra" } else { "Extra usage" })
+		if short { tr!("widgets.cards_usage.extra") } else { tr!("widgets.cards_usage.extra_usage") }.into_owned()
 	} else {
 		p.window_name(w, short)
 	}
@@ -498,11 +519,11 @@ fn other(p: &Provider, a: &Account, n: usize) -> Other {
 		})
 		.collect();
 	let note = if have.is_empty() {
-		String::from("No usage")
+		tr!("widgets.cards_usage.no_usage").into_owned()
 	} else {
 		have.join(" · ")
 	};
-	let title = format!("{}: {note}", a.who.as_deref().unwrap_or("This account"));
+	let title = format!("{}: {note}", a.who.as_deref().unwrap_or(&tr!("widgets.cards_usage.this_account")));
 	Other { local, domain, note, tone: None, title }
 }
 
@@ -510,24 +531,31 @@ fn other(p: &Provider, a: &Account, n: usize) -> Other {
 fn quiet(q: &Quiet) -> Other {
 	let (local, domain) = match &q.who {
 		Some(who) => who_parts(who),
-		None if q.key => (String::from("API key"), String::new()),
-		None => (String::from("An account"), String::new()),
+		None if q.key => (tr!("widgets.cards_usage.api_key").into_owned(), String::new()),
+		None => (tr!("widgets.cards_usage.an_account").into_owned(), String::new()),
 	};
 	let name = q.who.clone().unwrap_or_else(|| local.clone());
 	match &q.disabled {
 		Some(why) => Other {
 			local,
 			domain,
-			note: String::from("Signed out"),
+			note: tr!("widgets.cards_usage.signed_out").into_owned(),
 			tone: Some("warn"),
-			title: format!("{name}: omp stopped using it ({why}); log in again with omp"),
+			title: tr!(
+				"widgets.cards_usage.omp_stopped_using_it_log_in_again_with_omp",
+				name = stencil_i18n::Arg::display(&name),
+				why = stencil_i18n::Arg::display(&why),
+			),
 		},
 		None => Other {
 			local,
 			domain,
-			note: String::from("No usage"),
+			note: tr!("widgets.cards_usage.no_usage").into_owned(),
 			tone: None,
-			title: format!("{name}: omp has no usage to show for it"),
+			title: tr!(
+				"widgets.cards_usage.omp_has_no_usage_to_show_for_it",
+				name = stencil_i18n::Arg::display(&name),
+			),
 		},
 	}
 }
@@ -535,7 +563,10 @@ fn quiet(q: &Quiet) -> Other {
 /// An account's name split for its row: the local part and `@domain` of an
 /// email, a login whole, else `Account n`.
 fn who(who: Option<&str>, n: usize) -> (String, String) {
-	who.map_or_else(|| (format!("Account {}", n + 1), String::new()), who_parts)
+	who.map_or_else(|| (tr!(
+		"widgets.cards_usage.account",
+		value = stencil_i18n::Arg::display(&(n + 1)),
+	), String::new()), who_parts)
 }
 
 /// `who` as its local part and `@domain` (a login: whole, no domain).
@@ -575,9 +606,22 @@ fn pct(used: f32, exhausted: bool) -> String {
 /// requests`.
 fn amount(a: &Amount) -> String {
 	match a.unit.as_deref() {
-		Some("usd") => format!("${} of ${}", grouped(a.used), grouped(a.limit)),
-		Some(unit) => format!("{} of {} {unit}", grouped(a.used), grouped(a.limit)),
-		None => format!("{} of {}", grouped(a.used), grouped(a.limit)),
+		Some("usd") => tr!(
+			"widgets.cards_usage.of_3",
+			value1 = stencil_i18n::Arg::display(&(grouped(a.used))),
+			value2 = stencil_i18n::Arg::display(&(grouped(a.limit))),
+		),
+		Some(unit) => tr!(
+			"widgets.cards_usage.of_2",
+			value1 = stencil_i18n::Arg::display(&(grouped(a.used))),
+			value2 = stencil_i18n::Arg::display(&(grouped(a.limit))),
+			unit = stencil_i18n::Arg::display(&unit),
+		),
+		None => tr!(
+			"widgets.cards_usage.of",
+			value1 = stencil_i18n::Arg::display(&(grouped(a.used))),
+			value2 = stencil_i18n::Arg::display(&(grouped(a.limit))),
+		),
 	}
 }
 
@@ -603,10 +647,19 @@ fn grouped(n: f64) -> String {
 fn ago(at: Timestamp, now: Timestamp) -> String {
 	let secs = now.duration_since(at).as_secs().max(0);
 	match secs {
-		0..60 => String::from("Updated just now"),
-		60..3_600 => format!("Updated {}m ago", secs / 60),
-		3_600..86_400 => format!("Updated {}h ago", secs / 3_600),
-		_ => format!("Updated {}d ago", secs / 86_400),
+		0..60 => tr!("widgets.cards_usage.updated_just_now").into_owned(),
+		60..3_600 => tr!(
+			"widgets.cards_usage.updated_m_ago",
+			value = stencil_i18n::Arg::display(&(secs / 60)),
+		),
+		3_600..86_400 => tr!(
+			"widgets.cards_usage.updated_h_ago",
+			value = stencil_i18n::Arg::display(&(secs / 3_600)),
+		),
+		_ => tr!(
+			"widgets.cards_usage.updated_d_ago",
+			value = stencil_i18n::Arg::display(&(secs / 86_400)),
+		),
 	}
 }
 
@@ -622,11 +675,14 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, id: &str) -> Parts {
 			</div>
 			<span ref=when class="wgc-meta wgc-usage-when"/>
 			<div class="wgc-tools">
-				<button ref=refresh class="wgc-act wgc-usage-refresh" aria-label="Refresh usage" title="Ask omp for usage again"><i:refresh/></button>
+				<button ref=refresh class="wgc-act wgc-usage-refresh" aria-label={tr!("widgets.cards_usage.refresh_usage")} title={tr!("widgets.cards_usage.ask_omp_for_usage_again")}><i:refresh/></button>
 			</div>
 		</div>
 	);
-	glyph_into(ui, h.ico, &Glyph::Named(format!("provider:{id}")));
+	glyph_into(ui, h.ico, &Glyph::Named(tr!(
+		"widgets.cards_usage.provider",
+		id = stencil_i18n::Arg::display(&id),
+	)));
 	ui.on(h.refresh, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
 		ev.stop();
 		super::super::act(app, &super::super::draw::Act::Refresh);
@@ -658,7 +714,7 @@ fn build(ui: &mut Ui<Tern>, parts: &mut Parts, body: &Body) {
 				<div class="wgc-usage-loading">
 					<div class="wgc-usage-skel"/>
 					<div class="wgc-usage-skel short"/>
-					<span class="wgc-usage-say">"Asking omp for usage…"</span>
+					<span class="wgc-usage-say">{tr!("widgets.cards_usage.asking_omp_for_usage")}</span>
 				</div>
 			);
 		},
@@ -701,7 +757,7 @@ fn build(ui: &mut Ui<Tern>, parts: &mut Parts, body: &Body) {
 			}
 			if !u.accounts.is_empty() {
 				let sec = ui!(ui, main =>
-					<div class="wgc-sec wgc-usage-accts"><div class="wgc-sh"><span>"Accounts"</span></div></div>
+					<div class="wgc-sec wgc-usage-accts"><div class="wgc-sh"><span>{tr!("widgets.cards_usage.accounts")}</span></div></div>
 				)
 				.root;
 				for a in &u.accounts {
@@ -740,7 +796,7 @@ fn build(ui: &mut Ui<Tern>, parts: &mut Parts, body: &Body) {
 			}
 			if !u.others.is_empty() {
 				let sec = ui!(ui, main =>
-					<div class="wgc-sec wgc-usage-others"><div class="wgc-sh"><span>"Other accounts"</span></div></div>
+					<div class="wgc-sec wgc-usage-others"><div class="wgc-sh"><span>{tr!("widgets.cards_usage.other_accounts")}</span></div></div>
 				)
 				.root;
 				for o in &u.others {

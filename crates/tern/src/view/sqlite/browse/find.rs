@@ -12,6 +12,7 @@
 //! A browser tab has no regex engine of its own: there Replace too runs on
 //! the engine, over the current cell.
 
+use stencil_i18n::tr;
 use stencil_code::find::{
 	FindBar as SharedFindBar, FindDirection, FindOption, FindSkin, FindTarget, Mode, ReplaceScope,
 };
@@ -90,9 +91,9 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> FindBar {
 	let bar = SharedFindBar::mount(ui, root, id, Target, FindSkin::EDITOR);
 	let nodes = bar.nodes();
 	ui.set_attr(nodes.within, "hidden", true);
-	ui.set_attr(nodes.word, "title", "Whole cell");
-	ui.set_text(nodes.word, "Whole cell");
-	ui.set_attr(nodes.query, "placeholder", "Find in the table");
+	ui.set_attr(nodes.word, "title", tr!("sqlite.browse_find.whole_cell"));
+	ui.set_text(nodes.word, &tr!("sqlite.browse_find.whole_cell"));
+	ui.set_attr(nodes.query, "placeholder", tr!("sqlite.browse_find.find_in_the_table"));
 	let field_root = ui
 		.parent(nodes.query)
 		.expect("find query belongs to its field");
@@ -118,8 +119,8 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> FindBar {
 }
 
 fn ui_set_find_label(ui: &mut Ui<Tern>, input: NodeId) {
-	ui.set_attr(input, "placeholder", "Find in the table");
-	ui.set_attr(input, "aria-label", "Find in the table");
+	ui.set_attr(input, "placeholder", tr!("sqlite.browse_find.find_in_the_table"));
+	ui.set_attr(input, "aria-label", tr!("sqlite.browse_find.find_in_the_table"));
 }
 
 #[derive(Clone, Copy)]
@@ -305,7 +306,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	};
 	let found = match reply {
 		Reply::Found(found) => found,
-		other => Err(format!("unexpected reply: {other:?}")),
+		other => Err(tr!("sqlite.browse_find.unexpected_reply_other", other = format!("{:?}", other))),
 	};
 	match found {
 		Ok(Some((row, col))) => {
@@ -318,7 +319,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			});
 			super::selection_changed(app, id);
 		},
-		Ok(None) => view.browse.find.failed = Some(String::from("No match")),
+		Ok(None) => view.browse.find.failed = Some(tr!("sqlite.browse_find.no_match").into_owned()),
 		Err(e) => view.browse.find.failed = Some(e),
 	}
 	app.render();
@@ -363,7 +364,7 @@ pub fn replace(app: &mut Tern, id: u64) {
 		app,
 		id,
 		vec![(p.row, p.col, rowid, value)],
-		Some(String::from("1 replacement made.")),
+		Some(tr!("sqlite.browse_find.1_replacement_made").into_owned()),
 	);
 	search(app, id, false, false);
 }
@@ -382,7 +383,7 @@ pub fn replace(app: &mut Tern, id: u64) {
 		return;
 	};
 	let sql = format!("SELECT * FROM ({}) LIMIT 1 OFFSET {}", source.sql, p.row);
-	submit_replace(app, id, Some((sql, p.col)), "Replace");
+	submit_replace(app, id, Some((sql, p.col)), &tr!("sqlite.browse_find.replace"));
 	search(app, id, false, false);
 }
 
@@ -392,12 +393,12 @@ pub fn replace_all(app: &mut Tern, id: u64) {
 	match matcher(app, id) {
 		Some(Ok(_)) => {},
 		Some(Err(e)) => {
-			set_failed(app, id, Some(format!("Bad pattern: {e}")));
+			set_failed(app, id, Some(tr!("sqlite.browse_find.bad_pattern_e", e = stencil_i18n::Arg::display(&(e)))));
 			return;
 		},
 		None => return,
 	}
-	submit_replace(app, id, None, "Replace All");
+	submit_replace(app, id, None, &tr!("sqlite.browse_find.replace_all"));
 }
 
 /// Replaces matches on the engine: in the shown editable columns, or with

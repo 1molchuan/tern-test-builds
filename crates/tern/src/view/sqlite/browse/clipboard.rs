@@ -13,6 +13,7 @@
 //! `LibreOffice`'s SOH for tabs, one trailing line break dropped); an empty
 //! field is `NULL`.
 
+use stencil_i18n::tr;
 use std::{borrow::Cow, fmt::Write as _, ops::Range, sync::LazyLock};
 
 use regex::Regex;
@@ -255,8 +256,9 @@ pub fn copy(picked: &Picked, source: &dyn Source, mode: Copy, table: Option<&Obj
 						let mime = format.mime();
 						let _ = write!(
 							html,
-							"<img src=\"data:{mime};base64,{}\" alt=\"Image\">",
-							STANDARD.encode(&bytes)
+							"<img src=\"data:{mime};base64,{}\" alt=\"{}\">",
+							STANDARD.encode(&bytes),
+							escape_html(&tr!("sqlite.browse_clipboard.image")),
 						);
 					}
 				},

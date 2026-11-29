@@ -32,6 +32,7 @@
 //! from elsewhere (another block's tables) runs as SQL, as DB4S copies
 //! tables between databases.
 
+use stencil_i18n::tr;
 use std::collections::{HashMap, HashSet};
 
 use stencil_db::sqlite::{
@@ -88,12 +89,12 @@ impl Kind {
 	pub const ALL: [Self; 4] = [Self::Table, Self::Index, Self::View, Self::Trigger];
 
 	/// The section's title.
-	const fn plural(self) -> &'static str {
+	fn plural(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Table => "Tables",
-			Self::Index => "Indices",
-			Self::View => "Views",
-			Self::Trigger => "Triggers",
+			Self::Table => tr!("sqlite.structure.tables"),
+			Self::Index => tr!("sqlite.structure.indices"),
+			Self::View => tr!("sqlite.structure.views"),
+			Self::Trigger => tr!("sqlite.structure.triggers"),
 		}
 	}
 
@@ -561,7 +562,7 @@ impl StructureView {
 					self.counts.error = None;
 				},
 				Reply::Rows(Err(e)) => self.counts.error = Some(e),
-				other => self.counts.error = Some(format!("unexpected reply: {other:?}")),
+				other => self.counts.error = Some(tr!("sqlite.structure.unexpected_reply_other", other = format!("{:?}", other))),
 			}
 			self.facts += 1;
 			true
@@ -634,40 +635,40 @@ fn wire(ui: &mut Ui<Tern>, list: NodeId, id: u64, sheet: bool) {
 /// Mounts block `id`'s Structure area into `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> StructureView {
 	let r = ui!(ui, parent =>
-		<section class="sq-area sq-structure" aria-label="Database structure">
-			<div class="sq-st-bar" role="toolbar" aria-label="Structure">
-				<button ref=create class="sq-tb" title="Create a table"
+		<section class="sq-area sq-structure" aria-label={tr!("sqlite.structure.database_structure")}>
+			<div class="sq-st-bar" role="toolbar" aria-label={tr!("sqlite.structure.structure")}>
+				<button ref=create class="sq-tb" title={tr!("sqlite.structure.create_a_table")}
 					on:click={move |app: &mut Tern, _| dialogs::edit_table(app, id, None)}>
-					<i:plus/><span class="lbl">"Create table"</span>
+					<i:plus/><span class="lbl">{tr!("sqlite.structure.create_table")}</span>
 				</button>
-				<button ref=index class="sq-tb" title="Create an index"
+				<button ref=index class="sq-tb" title={tr!("sqlite.structure.create_an_index")}
 					on:click={move |app: &mut Tern, _| create_index(app, id)}>
-					<i:key/><span class="lbl">"Create index"</span>
+					<i:key/><span class="lbl">{tr!("sqlite.structure.create_index")}</span>
 				</button>
 				<span class="sq-tb-sep"/>
 				<button ref=modify class="sq-tb"
 					on:click={move |app: &mut Tern, _| modify(app, id, false)}>
-					<i:pen/><span ref=modify_l class="lbl">"Modify"</span>
+					<i:pen/><span ref=modify_l class="lbl">{tr!("sqlite.structure.modify")}</span>
 				</button>
 				<button ref=delete class="sq-tb danger"
 					on:click={move |app: &mut Tern, _| delete(app, id, false)}>
-					<i:trash/><span ref=delete_l class="lbl">"Delete"</span>
+					<i:trash/><span ref=delete_l class="lbl">{tr!("sqlite.structure.delete")}</span>
 				</button>
 				<span class="sq-sp"/>
 				<button ref=counts class="sq-tb" role="switch" aria-checked="false"
 					on:click={move |app: &mut Tern, _| toggle_counts(app, id)}>
-					<i:hash/><span class="lbl">"Row counts"</span>
+					<i:hash/><span class="lbl">{tr!("sqlite.structure.row_counts")}</span>
 				</button>
-				<button class="sq-tb icon" aria-label="Refresh"
+				<button class="sq-tb icon" aria-label={tr!("sqlite.structure.refresh")}
 					title={chord_title(Chord::Refresh)}
 					on:click={move |app: &mut Tern, _| refresh(app, id)}><i:repeat/></button>
 			</div>
 			<div ref=head class="sq-st-head">
-				<span class="sq-st-c name">"Name"</span>
-				<span class="sq-st-c type">"Type"</span>
-				<span class="sq-st-c sql">"Schema"</span>
+				<span class="sq-st-c name">{tr!("sqlite.structure.name")}</span>
+				<span class="sq-st-c type">{tr!("sqlite.structure.type")}</span>
+				<span class="sq-st-c sql">{tr!("sqlite.structure.schema")}</span>
 			</div>
-			<div ref=list class="sq-st-list" role="tree" aria-label="Database structure" aria-multiselectable="true" tabindex="0"/>
+			<div ref=list class="sq-st-list" role="tree" aria-label={tr!("sqlite.structure.database_structure")} aria-multiselectable="true" tabindex="0"/>
 		</section>
 	);
 	wire(ui, r.list, id, false);
@@ -691,8 +692,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> StructureView {
 /// Mounts block `id`'s Schema sheet into `parent`.
 pub fn mount_sheet(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> SchemaSheet {
 	let r = ui!(ui, parent =>
-		<section class="sq-sheet-pane sq-schema" aria-label="Schema">
-			<div ref=list class="sq-st-list compact" role="tree" aria-label="Schema" aria-multiselectable="true" tabindex="0"/>
+		<section class="sq-sheet-pane sq-schema" aria-label={tr!("sqlite.structure.schema")}>
+			<div ref=list class="sq-st-list compact" role="tree" aria-label={tr!("sqlite.structure.schema")} aria-multiselectable="true" tabindex="0"/>
 		</section>
 	);
 	wire(ui, r.list, id, true);
@@ -703,7 +704,7 @@ pub fn mount_sheet(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> SchemaSheet {
 fn chord_title(chord: Chord) -> String {
 	let caps = keymap::shown_caps(&keymap::Action::Sqlite(SqliteChord::Structure(chord)));
 	if caps.is_empty() {
-		chord.label().to_owned()
+		chord.label().into_owned()
 	} else {
 		format!("{}  {}", chord.label(), keymap::label(&caps))
 	}
@@ -819,12 +820,12 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 	let object = item.as_ref().and_then(Item::object).map(|(k, _)| k);
 	let (m, d, can_m, can_d) = match (&item, object) {
 		(Some(Item::Schema(name)), _) => {
-			(String::from("Modify"), String::from("Detach database"), false, name != "temp")
+			(tr!("sqlite.structure.modify").into_owned(), tr!("sqlite.structure.detach_database").into_owned(), false, name != "temp")
 		},
 		(_, Some(kind)) => {
-			(format!("Modify {}", kind.code()), format!("Delete {}", kind.code()), writable, writable)
+			(tr!("sqlite.structure.modify_value", value = stencil_i18n::Arg::display(&(kind.code()))), tr!("sqlite.structure.delete_value", value = stencil_i18n::Arg::display(&(kind.code()))), writable, writable)
 		},
-		_ => (String::from("Modify"), String::from("Delete"), false, false),
+		_ => (tr!("sqlite.structure.modify").into_owned(), tr!("sqlite.structure.delete").into_owned(), false, false),
 	};
 	ui.set_text(modify_l, &m);
 	ui.set_text(delete_l, &d);
@@ -1039,9 +1040,9 @@ fn fill(
 		let r = ui!(ui, list =>
 			<div class="sq-empty">
 				<span class="sq-ring"><i:database/></span>
-				<div class="sq-empty-t">"No tables yet"</div>
-				<div class="sq-empty-s">"Create the first one, write CREATE TABLE in Execute SQL, or import a CSV file from the database menu."</div>
-				<button ref=create class="btn sm" on:click={move |app: &mut Tern, _| dialogs::edit_table(app, id, None)}>"Create table…"</button>
+				<div class="sq-empty-t">{tr!("sqlite.structure.no_tables_yet")}</div>
+				<div class="sq-empty-s">{tr!("sqlite.structure.create_the_first_one_write_create_table")}</div>
+				<button ref=create class="btn sm" on:click={move |app: &mut Tern, _| dialogs::edit_table(app, id, None)}>{tr!("sqlite.structure.create_table_2")}</button>
 			</div>
 		);
 		ui.toggle_class(r.create, "off", sheet);
@@ -1108,7 +1109,7 @@ fn schema_row(
 ) -> NodeId {
 	let (k, k2) = (name.to_owned(), name.to_owned());
 	let label = if name == "temp" {
-		String::from("Temporary")
+		tr!("sqlite.structure.temporary").into_owned()
 	} else {
 		name.to_owned()
 	};
@@ -1121,7 +1122,7 @@ fn schema_row(
 				<span class="sq-st-ic"><i:database/></span>
 				<span class="sq-st-n">{label}</span>
 			</span>
-			<span class="sq-st-c type">"database"</span>
+			<span class="sq-st-c type">{tr!("sqlite.structure.database")}</span>
 			<span class="sq-st-c sql mono">{file.to_owned()}</span>
 		</div>
 	);
@@ -1218,11 +1219,11 @@ fn row(
 		match *mark {
 			"key" => {
 				Component::<Tern>::mount(Icon::Key, ui, f.mark);
-				ui.set_attr(f.mark, "title", "Primary key");
+				ui.set_attr(f.mark, "title", tr!("sqlite.structure.primary_key"));
 			},
 			"fk" => {
 				Component::<Tern>::mount(Icon::Link, ui, f.mark);
-				ui.set_attr(f.mark, "title", "Foreign key");
+				ui.set_attr(f.mark, "title", tr!("sqlite.structure.foreign_key"));
 			},
 			_ => {},
 		}
@@ -1703,7 +1704,7 @@ pub(crate) fn modify_object(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId)
 			let Some(sql) = object_sql(app, id, kind, oid) else {
 				return;
 			};
-			let title = format!("Edit {} {}", kind.code(), oid.name);
+			let title = tr!("sqlite.structure.edit_value_1_value_2", value_1 = stencil_i18n::Arg::display(&(kind.code())), value_2 = stencil_i18n::Arg::display(&(oid.name)));
 			execute::open_sql(app, id, &title, edit_sql(kind, oid, &sql), false);
 		},
 	}
@@ -1739,16 +1740,16 @@ pub fn ask_delete(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
 		return;
 	}
 	let consequence = match kind {
-		Kind::Table => "All data associated with the table will be lost. ",
-		_ => "",
+		Kind::Table => tr!("sqlite.structure.all_data_associated_with_the_table_will"),
+		_ => std::borrow::Cow::Borrowed(""),
 	};
 	let drop = format!("DROP {} {};", kind.object_kind().keyword(), oid.qualified());
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(format!("Delete {} {}?", kind.code(), oid.name)),
-		message:  format!("Are you sure you want to delete the {} '{}'?", kind.code(), oid.name),
-		detail:   Some(format!("{consequence}Undo takes it back until you write changes.\n\n{drop}")),
-		buttons:  vec![format!("Delete {}", kind.code()), String::from("Cancel")],
+		title:    Some(tr!("sqlite.structure.delete_value_1_value_2", value_1 = stencil_i18n::Arg::display(&(kind.code())), value_2 = stencil_i18n::Arg::display(&(oid.name)))),
+		message:  tr!("sqlite.structure.are_you_sure_you_want_to_delete", value_1 = stencil_i18n::Arg::display(&(kind.code())), value_2 = stencil_i18n::Arg::display(&(oid.name))),
+		detail:   Some(tr!("sqlite.structure.consequence_undo_takes_it_back_until_you", consequence = stencil_i18n::Arg::display(&(consequence)), drop = stencil_i18n::Arg::display(&(drop)))),
+		buttons:  vec![tr!("sqlite.structure.delete_value", value = stencil_i18n::Arg::display(&(kind.code()))), tr!("sqlite.structure.cancel").into_owned()],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -1765,8 +1766,8 @@ pub fn drop_object(app: &mut Tern, id: u64, kind: Kind, oid: &ObjectId) {
 	let oid = oid.clone();
 	tools::run(
 		view,
-		format!("Deleted {} {}", kind.code(), oid.name),
-		format!("Couldn't delete the {}", kind.code()),
+		tr!("sqlite.structure.deleted_value_1_value_2", value_1 = stencil_i18n::Arg::display(&(kind.code())), value_2 = stencil_i18n::Arg::display(&(oid.name))),
+		tr!("sqlite.structure.couldn_t_delete_the_value", value = stencil_i18n::Arg::display(&(kind.code()))),
 		Reload::Schema,
 		Op::Drop { kind: kind.object_kind(), id: oid },
 		tools::Then::Nothing,
@@ -1787,7 +1788,7 @@ fn copy_create(app: &mut Tern, id: u64, sheet: bool) -> bool {
 		return false;
 	}
 	app.ui.copy(text);
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, "Copied the create statement", "");
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &tr!("sqlite.structure.copied_the_create_statement"), "");
 	true
 }
 
@@ -1806,9 +1807,9 @@ fn copy_names(app: &mut Tern, id: u64, sheet: bool) {
 	}
 	app.ui.copy(names.join("\n"));
 	let what = if names.len() == 1 {
-		String::from("Copied the name")
+		tr!("sqlite.structure.copied_the_name").into_owned()
 	} else {
-		format!("Copied {} names", names.len())
+		tr!("sqlite.structure.copied_value_names", value = stencil_i18n::Arg::display(&(names.len())))
 	};
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Success, &what, "");
 }
@@ -1900,7 +1901,7 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 		Some(Item::Schema(name)) => {
 			let n = name.clone();
 			items.push(
-				item("Detach database…", Some(Icon::FolderMinus), Some(Chord::Delete))
+				item(tr!("sqlite.structure.detach_database_2"), Some(Icon::FolderMinus), Some(Chord::Delete))
 					.disabled(name == "temp" || !view.is_open())
 					.on_click(move |app: &mut Tern| tools::detach(app, id, &n)),
 			);
@@ -1910,16 +1911,16 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 			if kind.browsable() {
 				let o = oid.clone();
 				items.push(
-					item(format!("Browse {}", kind.code()), Some(Icon::Grid), Some(Chord::Browse))
+					item(tr!("sqlite.structure.browse_value", value = stencil_i18n::Arg::display(&(kind.code()))), Some(Icon::Grid), Some(Chord::Browse))
 						.on_click(move |app: &mut Tern| browse::show_table(app, id, &o)),
 				);
 			}
 			let o = oid.clone();
 			let modify = match kind {
-				Kind::Table => "Modify table…",
-				Kind::Index => "Modify index…",
-				Kind::View => "Edit view in SQL…",
-				Kind::Trigger => "Edit trigger in SQL…",
+				Kind::Table => tr!("sqlite.structure.modify_table"),
+				Kind::Index => tr!("sqlite.structure.modify_index"),
+				Kind::View => tr!("sqlite.structure.edit_view_in_sql"),
+				Kind::Trigger => tr!("sqlite.structure.edit_trigger_in_sql"),
 			};
 			items.push(
 				item(modify, Some(Icon::Pen), Some(Chord::Modify))
@@ -1929,14 +1930,14 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 			if kind == Kind::Table {
 				let o = oid.clone();
 				items.push(
-					item("Create index…", Some(Icon::Key), None)
+					item(tr!("sqlite.structure.create_index_2"), Some(Icon::Key), None)
 						.disabled(!writable)
 						.on_click(move |app: &mut Tern| dialogs::create_index_on(app, id, o.clone())),
 				);
 			}
 			let o = oid;
 			items.push(
-				item(format!("Delete {}…", kind.code()), Some(Icon::Trash), Some(Chord::Delete))
+				item(tr!("sqlite.structure.delete_value_2", value = stencil_i18n::Arg::display(&(kind.code()))), Some(Icon::Trash), Some(Chord::Delete))
 					.danger()
 					.disabled(!writable)
 					.on_click(move |app: &mut Tern| ask_delete(app, id, kind, &o)),
@@ -1948,13 +1949,13 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 		items.push(MenuItem::separator());
 		items.push(
 			// In the sheet ⌘C copies as a drop would (its Copy row).
-			item("Copy create statement", Some(Icon::Copy), (!sheet).then_some(Chord::CopyCreate))
+			item(tr!("sqlite.structure.copy_create_statement"), Some(Icon::Copy), (!sheet).then_some(Chord::CopyCreate))
 				.on_click(move |app: &mut Tern| {
 					copy_create(app, id, sheet);
 				}),
 		);
 		items.push(
-			item("Copy name", Some(Icon::Tag), Some(Chord::CopyName))
+			item(tr!("sqlite.structure.copy_name"), Some(Icon::Tag), Some(Chord::CopyName))
 				.on_click(move |app: &mut Tern| copy_names(app, id, sheet)),
 		);
 	}
@@ -1962,14 +1963,14 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 		items.push(MenuItem::separator());
 		let o = oid.clone();
 		items.push(
-			MenuItem::new("Export as CSV file…")
+			MenuItem::new(tr!("sqlite.structure.export_as_csv_file"))
 				.lead(Icon::Download)
 				.on_click(move |app: &mut Tern| {
 					dialogs::export_data(app, id, dialogs::DataKind::Csv, vec![o.clone()]);
 				}),
 		);
 		items.push(
-			MenuItem::new("Export as JSON file…")
+			MenuItem::new(tr!("sqlite.structure.export_as_json_file"))
 				.lead(Icon::Download)
 				.on_click(move |app: &mut Tern| {
 					dialogs::export_data(app, id, dialogs::DataKind::Json, vec![oid.clone()]);
@@ -1982,12 +1983,12 @@ fn menu_items(app: &Tern, id: u64, sheet: bool) -> Vec<MenuItem<Tern>> {
 		}
 		if current.is_some() {
 			items.push(
-				item("Copy", Some(Icon::Clipboard), Some(Chord::CopyCreate))
+				item(tr!("sqlite.structure.copy"), Some(Icon::Clipboard), Some(Chord::CopyCreate))
 					.on_click(move |app: &mut Tern| copy_drop(app, id, true)),
 			);
 		}
 		items.push(
-			MenuItem::submenu("Clipboard and drop options", tools::drop_items(app))
+			MenuItem::submenu(tr!("sqlite.structure.clipboard_and_drop_options"), tools::drop_items(app))
 				.lead(Icon::Sliders),
 		);
 	}
@@ -2121,8 +2122,8 @@ fn run_dropped(app: &mut Tern, id: u64, text: String) {
 	};
 	tools::run(
 		view,
-		String::from("Ran the dropped SQL"),
-		String::from("Couldn't run the dropped SQL"),
+		tr!("sqlite.structure.ran_the_dropped_sql").into_owned(),
+		tr!("sqlite.structure.couldn_t_run_the_dropped_sql").into_owned(),
 		Reload::Schema,
 		// A failing statement takes the ones before it back (DB4S rolls a
 		// failed multi-statement run back); Undo takes the whole drop back.
@@ -2246,7 +2247,7 @@ impl Script {
 				})
 				.map(|r| r.key.clone())
 				.ok_or_else(|| {
-					CommandError::Failed(format!("no row is called {name:?} (unfold its object first)"))
+					CommandError::Failed(tr!("sqlite.structure.no_row_is_called_name_unfold_its", name = format!("{:?}", name)))
 				})
 		};
 		match self {
@@ -2271,7 +2272,7 @@ impl Script {
 				let node = listing(app, id, *sheet)
 					.and_then(|l| l.current())
 					.map(|r| r.node)
-					.ok_or_else(|| CommandError::Failed(String::from("nothing is selected")))?;
+					.ok_or_else(|| CommandError::Failed(tr!("sqlite.structure.nothing_is_selected").into_owned()))?;
 				let r = app.ui.rect(node);
 				let z = crate::view::zoom::factor(app);
 				open_menu(app, id, *sheet, r.x + 120.0 * z, r.max().y);
@@ -2285,7 +2286,7 @@ impl Script {
 					.sqlite(id)
 					.is_some_and(|v| applies(app, v, *chord));
 				if !ready {
-					return Err(CommandError::Failed(format!("{} can't run now", chord.label())));
+					return Err(CommandError::Failed(tr!("sqlite.structure.value_can_t_run_now", value = stencil_i18n::Arg::display(&(chord.label())))));
 				}
 				self::chord(app, id, *chord);
 			},

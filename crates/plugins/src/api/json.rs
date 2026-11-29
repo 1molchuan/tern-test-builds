@@ -74,7 +74,9 @@ fn convert(
 		Value::Boolean(b) => Json::Bool(*b),
 		Value::Integer(i) => Json::from(*i),
 		Value::Number(n) => number(*n).map_err(|error| match path {
-			Some(path) => mlua::Error::runtime(format!("{path}: {error}")),
+			Some(path) => mlua::Error::runtime(stencil_i18n::tr!(
+				"json.at_path", path = path, error = error.to_string()
+			)),
 			None => error,
 		})?,
 		Value::String(s) => Json::String(s.to_string_lossy()),
@@ -87,7 +89,7 @@ fn convert(
 			if let Some(path) = path
 				&& !active.insert(id)
 			{
-				return Err(mlua::Error::runtime(format!("{path}: cyclic table")));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("json.cyclic", path = path)));
 			}
 			let result = table(t, depth, path, active);
 			if path.is_some() {
@@ -96,9 +98,9 @@ fn convert(
 			result?
 		},
 		other => {
-			let message = format!("cannot encode a {} as JSON", other.type_name());
+			let message = stencil_i18n::tr!("json.value_kind", kind = other.type_name());
 			return Err(mlua::Error::runtime(match path {
-				Some(path) => format!("{path}: {message}"),
+				Some(path) => stencil_i18n::tr!("json.at_path", path = path, error = message),
 				None => message,
 			}));
 		},
@@ -113,7 +115,7 @@ fn number(n: f64) -> mlua::Result<Json> {
 	}
 	Number::from_f64(n)
 		.map(Json::Number)
-		.ok_or_else(|| mlua::Error::runtime(format!("cannot encode {n} as JSON")))
+		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("json.number", number = n.to_string())))
 }
 
 fn table(
@@ -124,8 +126,8 @@ fn table(
 ) -> mlua::Result<Json> {
 	if depth >= MAX_DEPTH {
 		return Err(mlua::Error::runtime(match path {
-			Some(path) => format!("{path}: cannot encode tables nested this deep as JSON"),
-			None => String::from("cannot encode tables nested this deep (or cyclic) as JSON"),
+			Some(path) => stencil_i18n::tr!("json.nested_at_path", path = path),
+			None => stencil_i18n::tr!("json.nested").into_owned(),
 		}));
 	}
 	let pairs: Vec<(Value, Value)> = t.pairs::<Value, Value>().collect::<mlua::Result<_>>()?;
@@ -155,9 +157,9 @@ fn table(
 			Value::Integer(i) => i.to_string(),
 			Value::Number(n) => n.to_string(),
 			other => {
-				let message = format!("cannot encode a {} key as JSON", other.type_name());
+				let message = stencil_i18n::tr!("json.key_kind", kind = other.type_name());
 				return Err(mlua::Error::runtime(match path {
-					Some(path) => format!("{path}: {message}"),
+					Some(path) => stencil_i18n::tr!("json.at_path", path = path, error = message),
 					None => message,
 				}));
 			},
@@ -195,7 +197,9 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 		"decode",
 		lua.create_function(|lua, text: mlua::LuaString| {
 			let value: Json = serde_json::from_slice(&text.as_bytes())
-				.map_err(|e| mlua::Error::runtime(format!("tern.json.decode: {e}")))?;
+				.map_err(|e| mlua::Error::runtime(stencil_i18n::tr!(
+					"json.decode", error = e.to_string()
+				)))?;
 			from_json(lua, &value)
 		})?,
 	)?;

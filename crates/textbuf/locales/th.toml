@@ -1,0 +1,17 @@
+[change]
+base_len = "ชุดการแก้ไขต้องการ {expected} ไบต์ แต่ข้อความมี {actual} ไบต์"
+char_boundary = "ออฟเซ็ต {at} ไม่ตรงกับขอบเขตอักขระ"
+out_of_bounds = "การแก้ไขช่วง {range} เลยจุดสิ้นสุดของข้อความ ({base_len} ไบต์)"
+unordered = "การแก้ไขช่วง {range} ผิดลำดับหรือทับซ้อนกัน"
+
+[encoding]
+mixed = "แบบผสม"
+restart = "ไม่ใช่ {assumed}: ถอดรหัสใหม่เป็น {fallback}"
+
+[ot]
+base_len = "การแก้ไขต้องการ {actual} ไบต์ แต่ข้อความเดิมมี {expected} ไบต์"
+future = "เวอร์ชันฐาน {base} ใหม่กว่าเวอร์ชัน {version}"
+stale = "เวอร์ชันฐาน {base} เก่ากว่า {oldest}"
+
+[search]
+multiline = "รูปแบบการค้นหาจับคู่ได้ภายในบรรทัดเดียว"

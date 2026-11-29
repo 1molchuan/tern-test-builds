@@ -5,8 +5,9 @@
 //! 24-Hour Time setting; the regional settings on Windows
 //! `GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT)`; `LC_ALL`/`LC_NUMERIC`/
 //! `LC_TIME`/`LANG` on Linux through `newlocale`, which leaves the process
-//! locale alone, after the desktop's own clock switch where it has one).
-//! The web has none.
+//! locale alone, after the desktop's own clock switch where it has one;
+//! and the browser's default `Intl` locale on the web).
+//! The user's preferred languages are reported separately from these formats.
 
 /// A locale's number separators.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,6 +113,194 @@ pub fn number_format() -> Option<NumberFormat> {
 	format
 }
 
+/// The user's preferred language tags, most preferred first.
+///
+/// Returns an empty list when no language preference is available.
+pub fn preferred_languages() -> Vec<String> {
+	preferred::languages()
+}
+
+#[cfg(any(target_os = "linux", target_os = "android", test))]
+fn parse_posix_locales(values: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String> {
+	let mut languages: Vec<String> = Vec::new();
+	for value in values {
+		for part in value.as_ref().split(':') {
+			let tag = part.split(['.', '@']).next().unwrap_or_default().trim();
+			if tag.is_empty() || tag.eq_ignore_ascii_case("C") || tag.eq_ignore_ascii_case("POSIX") {
+				continue;
+			}
+			if !languages.iter().any(|existing| {
+				existing.len() == tag.len()
+					&& existing
+						.bytes()
+						.zip(tag.bytes())
+						.all(|(a, b)| a.eq_ignore_ascii_case(&if b == b'_' { b'-' } else { b }))
+			}) {
+				languages.push(tag.replace('_', "-"));
+			}
+		}
+	}
+	languages
+}
+
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn environment_languages() -> Vec<String> {
+	parse_posix_locales(
+		["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"]
+			.into_iter()
+			.filter_map(|name| std::env::var(name).ok()),
+	)
+}
+
+#[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
+use imp as preferred;
+
+#[cfg(target_os = "android")]
+mod preferred {
+	use jni::{JavaVM, errors::Result, jni_sig, jni_str, objects::JString};
+
+	use crate::android::property;
+
+	fn java_languages() -> Option<Vec<String>> {
+		let app = crate::android::activity()?;
+		// SAFETY: AndroidApp's VM pointer is valid for the process lifetime.
+		let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) };
+		vm.attach_current_thread(|env| -> Result<Vec<String>> {
+			let list = env
+				.call_static_method(
+					jni_str!("android/os/LocaleList"),
+					jni_str!("getDefault"),
+					jni_sig!("()Landroid/os/LocaleList;"),
+					&[],
+				)?
+				.l()?;
+			let tags = env
+				.call_method(&list, jni_str!("toLanguageTags"), jni_sig!("()Ljava/lang/String;"), &[])?
+				.l()?;
+			let tags = env.cast_local::<JString>(tags)?.try_to_string(env)?;
+			Ok(tags.split(',').filter(|tag| !tag.is_empty()).map(str::to_owned).collect())
+		})
+		.ok()
+	}
+
+	pub(super) fn languages() -> Vec<String> {
+		if let Some(languages) = java_languages().filter(|languages| !languages.is_empty()) {
+			return languages;
+		}
+		// Before the app attaches (or before LocaleList on API 24), read the
+		// device's configured locale. Older Android split language and region.
+		let tag = property(c"persist.sys.locale")
+			.or_else(|| {
+				let mut language = property(c"persist.sys.language")?;
+				if let Some(region) = property(c"persist.sys.country") {
+					language.push('-');
+					language.push_str(&region);
+				}
+				Some(language)
+			})
+			.or_else(|| property(c"ro.product.locale"));
+		tag.map_or_else(super::environment_languages, |tag| super::parse_posix_locales([tag]))
+	}
+}
+
+#[cfg(target_arch = "wasm32")]
+use imp as preferred;
+
+#[cfg(target_arch = "wasm32")]
+mod imp {
+	use js_sys::{Array, Function, Object, Reflect};
+	use wasm_bindgen::{JsCast, JsValue};
+
+	use super::NumberFormat;
+
+	pub(super) fn languages() -> Vec<String> {
+		let Some(window) = web_sys::window() else {
+			return Vec::new();
+		};
+		let navigator = window.navigator();
+		let mut languages = property(&navigator, "languages")
+			.and_then(|value| value.dyn_into::<Array>().ok())
+			.map(|languages| {
+				languages
+					.iter()
+					.filter_map(|tag| tag.as_string())
+					.filter(|tag| !tag.is_empty())
+					.collect::<Vec<_>>()
+			})
+			.unwrap_or_default();
+		if languages.is_empty()
+			&& let Some(language) = navigator.language().filter(|tag| !tag.is_empty())
+		{
+			languages.push(language);
+		}
+		languages
+	}
+
+	pub(super) fn number_format() -> Option<NumberFormat> {
+		let formatter = intl("NumberFormat", &Array::new())?;
+		let parts = method(&formatter, "formatToParts")?
+			.call1(&formatter, &JsValue::from_f64(12345.6))
+			.ok()?
+			.dyn_into::<Array>()
+			.ok()?;
+		let mut decimal = None;
+		let mut group = None;
+		for part in parts.iter() {
+			let Some(kind) = property(&part, "type").and_then(|value| value.as_string()) else {
+				continue;
+			};
+			let separator = match kind.as_str() {
+				"decimal" => &mut decimal,
+				"group" => &mut group,
+				_ => continue,
+			};
+			*separator = property(&part, "value")
+				.and_then(|value| value.as_string())
+				.and_then(|text| text.chars().next());
+		}
+		Some(NumberFormat { decimal: decimal?, group })
+	}
+
+	pub(super) fn hour12() -> Option<bool> {
+		let options = Object::new();
+		Reflect::set(&options, &"timeStyle".into(), &"short".into()).ok()?;
+		let args = Array::new();
+		args.push(&JsValue::UNDEFINED);
+		args.push(&options);
+		let formatter = intl("DateTimeFormat", &args)?;
+		let resolved = method(&formatter, "resolvedOptions")?.call0(&formatter).ok()?;
+		property(&resolved, "hour12")?.as_bool()
+	}
+
+	fn property(target: &JsValue, name: &str) -> Option<JsValue> {
+		Reflect::get(target, &JsValue::from_str(name)).ok()
+	}
+
+	fn method(target: &JsValue, name: &str) -> Option<Function> {
+		property(target, name)?.dyn_into().ok()
+	}
+
+	// Reflective calls keep absent Intl support and JS exceptions fallible.
+	fn intl(name: &str, args: &Array) -> Option<JsValue> {
+		let intl = property(&js_sys::global(), "Intl")?;
+		let constructor = method(&intl, name)?;
+		Reflect::construct(&constructor, args).ok()
+	}
+}
+
+#[cfg(not(any(
+	target_vendor = "apple",
+	windows,
+	target_os = "linux",
+	target_os = "android",
+	target_arch = "wasm32"
+)))]
+mod preferred {
+	pub(super) const fn languages() -> Vec<String> {
+		Vec::new()
+	}
+}
+
 #[cfg(target_vendor = "apple")]
 mod imp {
 	use std::ffi::c_void;
@@ -132,6 +321,9 @@ mod imp {
 		static kCFLocaleDecimalSeparator: CFStringRef;
 		static kCFLocaleGroupingSeparator: CFStringRef;
 		fn CFLocaleCopyCurrent() -> CFTypeRef;
+		fn CFLocaleCopyPreferredLanguages() -> CFTypeRef;
+		fn CFArrayGetCount(array: CFTypeRef) -> CFIndex;
+		fn CFArrayGetValueAtIndex(array: CFTypeRef, index: CFIndex) -> CFTypeRef;
 		fn CFLocaleGetValue(locale: CFTypeRef, key: CFStringRef) -> CFTypeRef;
 		fn CFDateFormatterCreate(
 			allocator: CFTypeRef,
@@ -150,7 +342,7 @@ mod imp {
 		if string.is_null() {
 			return String::new();
 		}
-		// SAFETY: `string` is a live CFString owned by the locale.
+		// SAFETY: callers pass a live CFString.
 		let len = unsafe { CFStringGetLength(string) };
 		let units: Vec<u16> = (0..len)
 			.map(|i| {
@@ -159,6 +351,23 @@ mod imp {
 			})
 			.collect();
 		String::from_utf16_lossy(&units)
+	}
+
+	pub(super) fn languages() -> Vec<String> {
+		// SAFETY: CoreFoundation returns an owned array of CFStrings. Each
+		// index is in bounds and its string is read before releasing the array.
+		unsafe {
+			let array = CFLocaleCopyPreferredLanguages();
+			if array.is_null() {
+				return Vec::new();
+			}
+			let languages = (0..CFArrayGetCount(array))
+				.map(|index| text(CFArrayGetValueAtIndex(array, index)))
+				.filter(|tag| !tag.is_empty())
+				.collect();
+			CFRelease(array);
+			languages
+		}
 	}
 
 	pub(super) fn number_format() -> Option<NumberFormat> {
@@ -199,8 +408,10 @@ mod imp {
 #[cfg(windows)]
 mod imp {
 	use windows_sys::Win32::Globalization::{
-		GetLocaleInfoEx, LOCALE_SDECIMAL, LOCALE_SSHORTTIME, LOCALE_STHOUSAND,
+		GetLocaleInfoEx, GetUserDefaultLocaleName, GetUserPreferredUILanguages,
+		LOCALE_SDECIMAL, LOCALE_SSHORTTIME, LOCALE_STHOUSAND, MUI_LANGUAGE_NAME,
 	};
+	use windows_sys::Win32::System::SystemServices::LOCALE_NAME_MAX_LENGTH;
 
 	use super::NumberFormat;
 
@@ -219,6 +430,40 @@ mod imp {
 		String::from_utf16_lossy(&buf[..n])
 	}
 
+	pub(super) fn languages() -> Vec<String> {
+		let mut count = 0;
+		let mut len = 0;
+		// SAFETY: A null buffer and zero length ask Windows for the required size.
+		let ok = unsafe {
+			GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, std::ptr::null_mut(), &mut len)
+		};
+		if ok != 0 && len != 0 {
+			let mut buf = vec![0; len as usize];
+			// SAFETY: `buf` is writable and holds `len` UTF-16 code units.
+			let ok = unsafe {
+				GetUserPreferredUILanguages(
+					MUI_LANGUAGE_NAME, &mut count, buf.as_mut_ptr(), &mut len,
+				)
+			};
+			if ok != 0 && count != 0 {
+				return buf
+					.split(|unit| *unit == 0)
+					.take(count as usize)
+					.map(String::from_utf16_lossy)
+					.collect();
+			}
+		}
+		let mut buf = [0; LOCALE_NAME_MAX_LENGTH as usize];
+		// SAFETY: `buf` holds the specified number of UTF-16 code units.
+		let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), LOCALE_NAME_MAX_LENGTH as i32) };
+		// The count includes the terminating NUL; zero is a failure.
+		if len > 1 {
+			vec![String::from_utf16_lossy(&buf[..len as usize - 1])]
+		} else {
+			Vec::new()
+		}
+	}
+
 	pub(super) fn number_format() -> Option<NumberFormat> {
 		NumberFormat::of(&info(LOCALE_SDECIMAL), &info(LOCALE_STHOUSAND))
 	}
@@ -233,6 +478,10 @@ mod imp {
 	use std::ffi::CStr;
 
 	use super::NumberFormat;
+
+	pub(super) fn languages() -> Vec<String> {
+		super::environment_languages()
+	}
 
 	/// `item`'s text in `locale`.
 	fn info(locale: libc::locale_t, item: libc::nl_item) -> String {
@@ -307,7 +556,7 @@ mod imp {
 	}
 }
 
-#[cfg(not(any(target_vendor = "apple", windows, target_os = "linux")))]
+#[cfg(not(any(target_vendor = "apple", windows, target_os = "linux", target_arch = "wasm32")))]
 mod imp {
 	use super::NumberFormat;
 
@@ -323,6 +572,28 @@ mod imp {
 #[cfg(test)]
 mod tests {
 	use super::{NumberFormat, gsettings_hour12, pattern_hour12, strftime_hour12};
+
+	#[test]
+	fn posix_languages_keep_preference_order() {
+		assert_eq!(
+			super::parse_posix_locales([
+				"fr_CA:fr:es_MX.UTF-8@mod:fr-CA",
+				"POSIX",
+				"C.UTF-8",
+				"en_US.UTF-8",
+			]),
+			["fr-CA", "fr", "es-MX", "en-US"],
+		);
+		assert!(super::parse_posix_locales(["", ":C:@modifier:posix"]).is_empty());
+	}
+
+	#[cfg(any(target_os = "macos", windows))]
+	#[test]
+	fn the_system_tells_its_languages() {
+		let languages = super::preferred_languages();
+		assert!(!languages.is_empty());
+		assert!(languages.iter().all(|tag| !tag.is_empty()));
+	}
 
 	#[test]
 	fn time_patterns_tell_the_clock() {

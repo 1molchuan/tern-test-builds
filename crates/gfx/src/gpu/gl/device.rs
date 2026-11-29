@@ -64,7 +64,7 @@ type Units = Vec<(u8, Option<u8>)>;
 
 /// The error of a call the device's thread no longer takes.
 fn gone() -> Error {
-	Error::Gpu("the OpenGL device is gone".to_owned())
+	Error::Gpu(stencil_i18n::tr!("error.the_opengl_device_is_gone").into_owned())
 }
 
 /// A debug label: only debug builds pass one on.
@@ -164,7 +164,7 @@ fn translate_stage(
 	}
 	let (module, info) = shader.wgsl.stage(stage, entry, constants)?;
 	let translated = translate::translate(&module, &info, stage, entry, dialect, bindings)
-		.map_err(|e| Error::Gpu(format!("pipeline {pipeline_label}: {e}")))?;
+		.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.pipeline_2", pipeline_label = pipeline_label.to_string(), e = e.to_string())))?;
 	let translated = Arc::new(translated);
 	if let Some(dir) = dir {
 		program::store_stage(key, dir, Arc::clone(&translated));
@@ -311,7 +311,7 @@ impl Device<Gl> for GlDevice {
 			.0
 			.groups
 			.get(group as usize)
-			.ok_or_else(|| Error::Gpu(format!("the layout has no group {group}")))?;
+			.ok_or_else(|| Error::Gpu(stencil_i18n::tr!("error.the_layout_has_no_group", group = group.to_string())))?;
 		let mut counts = [0u8; CLASSES];
 		let entries = group
 			.entries

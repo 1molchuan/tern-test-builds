@@ -65,7 +65,7 @@
 //! ⇧ pans, `+`/`−` zoom, `0`/Home or a double-click flies home, `N` the
 //! navigation mode), `i` for the popover and Esc to close it.
 
-use std::{fmt::Write as _, path::Path, sync::Arc};
+use std::{borrow::Cow, path::Path, sync::Arc};
 
 use stencil_code::{
 	OpenTarget, within,
@@ -108,9 +108,6 @@ const MAX_FILE_BYTES: u64 = 2 << 30;
 const MAX_ROUNDS: usize = 16;
 /// Map slots per material.
 const SLOTS: usize = Slot::ALL.len();
-/// The error line of a model that shows nothing because the files it pulls
-/// in (inlined scenes, buffers, layers) did not load.
-const HOLLOW: &str = "Nothing to show: the files this model pulls in did not load";
 
 /// What the status facts show for a model.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -136,33 +133,37 @@ pub struct ModelFacts {
 impl ModelFacts {
 	/// `12,345 vertices`.
 	pub fn vertex_count(&self) -> String {
-		count(self.vertices, "vertex", "vertices")
+		count(self.vertices, "media_model.vertices")
 	}
 
 	/// What it draws: `24,576 triangles`, `3,000 points`, or several joined
 	/// by ` · `; empty when it draws nothing.
 	pub fn primitives(&self) -> String {
-		let mut out = String::new();
-		for (n, one, many) in [
-			(self.triangles, "triangle", "triangles"),
-			(self.lines, "line", "lines"),
-			(self.points, "point", "points"),
-		] {
-			if n > 0 {
-				if !out.is_empty() {
-					out.push_str(" · ");
-				}
-				out.push_str(&count(n, one, many));
-			}
+		let mut parts = [
+			(self.triangles, "media_model.triangles"),
+			(self.lines, "media_model.lines"),
+			(self.points, "media_model.points"),
+		]
+		.into_iter()
+		.filter(|(n, _)| *n > 0)
+		.map(|(n, key)| count(n, key));
+		match (parts.next(), parts.next(), parts.next()) {
+			(Some(first), Some(second), Some(third)) => {
+				stencil_i18n::tr!("media_model.three_primitives", first = first, second = second, third = third)
+			},
+			(Some(first), Some(second), None) => {
+				stencil_i18n::tr!("media_model.two_primitives", first = first, second = second)
+			},
+			(Some(first), _, _) => first,
+			_ => String::new(),
 		}
-		out
 	}
 }
 
 /// `n` with its digits grouped and the noun agreeing: `1 vertex`,
 /// `12,345 vertices`.
-fn count(n: usize, one: &str, many: &str) -> String {
-	format!("{} {}", stencil_code::find::thousands(n), if n == 1 { one } else { many })
+fn count(n: usize, key: &str) -> String {
+	stencil_i18n::tr!(key, count = n, number = stencil_code::find::thousands(n))
 }
 
 /// The worker's parse: the format it read, the mesh, the VRML scene it
@@ -639,7 +640,7 @@ impl ModelView {
 		let r = ui!(ui, parent =>
 			<div class="ed-mdl"
 				on:keydown={move |app: &mut A, ev| key(app, id, ev)}>
-				<div ref=stage class="ed-mdl-stage" role="img" aria-label="3D model"/>
+				<div ref=stage class="ed-mdl-stage" role="img" aria-label={stencil_i18n::tr!("media_model.stage")}/>
 				<div ref=ph class="ed-mdl-ph" aria-hidden="true"><i:cube/></div>
 				<div ref=err class="ed-mdl-err" role="status"/>
 			</div>
@@ -651,13 +652,13 @@ impl ModelView {
 		);
 		let reset_btn = IconButton::default()
 			.icon(Icon::Home)
-			.label("Reset view")
-			.title("Reset view  0 · Double-click")
+			.label(stencil_i18n::tr!("media_model.reset"))
+			.title(stencil_i18n::tr!("media_model.reset_hint"))
 			.mount(ui, t.root);
 		let info_btn = IconButton::default()
 			.icon(Icon::Info)
-			.label("Info")
-			.title("Info  I")
+			.label(stencil_i18n::tr!("media_image.info"))
+			.title(stencil_i18n::tr!("media_common.info_hint"))
 			.mount(ui, t.root);
 		ui.add_class(reset_btn, "ed-mdl-reset");
 		ui.add_class(info_btn, "ed-info-btn");
@@ -730,7 +731,7 @@ impl ModelView {
 		let id = self.id;
 		let t = ui!(ui, self.tools =>
 			<span class="ed-ph ed-mdl-pill">
-				<button class="ed-mdl-home" aria-label="Home"
+				<button class="ed-mdl-home" aria-label={stencil_i18n::tr!("media_model.home")}
 					on:pointerdown={|_app: &mut A, ev| ev.stop()}
 					on:click={move |app: &mut A, _| touch_home(app, id)}><i:home/></button>
 				<button ref=nav class="ed-mdl-navchip" hidden
@@ -879,7 +880,7 @@ impl ModelView {
 			file.state = match &bytes {
 				Ok(bytes) if self.file_bytes + bytes.len() as u64 > MAX_FILE_BYTES => {
 					Arc::make_mut(&mut self.files).mark_absent(path);
-					FileState::Missing(format!("more than {} of files", human_size(MAX_FILE_BYTES)))
+					FileState::Missing(stencil_i18n::tr!("media_model.file_bytes", limit = human_size(MAX_FILE_BYTES)))
 				},
 				Ok(bytes) => {
 					tracing::debug!(name = %self.name, file = path, bytes = bytes.len(), "model file read");
@@ -966,11 +967,11 @@ impl ModelView {
 				continue;
 			}
 			let refused = if is_url(path) {
-				Some(String::from("remote files are not loaded"))
+				Some(stencil_i18n::tr!("media_model.remote_files").into_owned())
 			} else if self.required.len() >= MAX_FILES {
-				Some(format!("more than {MAX_FILES} files"))
+				Some(stencil_i18n::tr!("media_model.file_count", limit = MAX_FILES))
 			} else if self.rounds >= MAX_ROUNDS {
-				Some(format!("nested more than {MAX_ROUNDS} files deep"))
+				Some(stencil_i18n::tr!("media_model.file_depth", limit = MAX_ROUNDS))
 			} else {
 				None
 			};
@@ -1151,7 +1152,7 @@ impl ModelView {
 				if let Some(path) = candidates.first() {
 					self.requests.ask(path);
 				} else {
-					let why = String::from("remote images are not loaded");
+					let why = stencil_i18n::tr!("media_model.remote_images").into_owned();
 					tex.failed.push((remote.cloned().unwrap_or_default(), why));
 					tex.state = TextureState::Missing;
 				}
@@ -1216,11 +1217,11 @@ impl ModelView {
 			.cloned()
 			.unwrap_or_default();
 		let refused = if candidates.is_empty() {
-			Some(String::from("remote scenes are not loaded"))
+			Some(stencil_i18n::tr!("media_model.remote_scenes").into_owned())
 		} else if depth > MAX_DEPTH {
-			Some(format!("inlined more than {MAX_DEPTH} deep"))
+			Some(stencil_i18n::tr!("media_model.inline_depth", limit = MAX_DEPTH))
 		} else if self.inline_count >= MAX_INLINES {
-			Some(format!("more than {MAX_INLINES} inlined files"))
+			Some(stencil_i18n::tr!("media_model.inline_count", limit = MAX_INLINES))
 		} else {
 			None
 		};
@@ -1255,7 +1256,7 @@ impl ModelView {
 			if load.chain.contains(path) {
 				load
 					.failed
-					.push((path.clone(), String::from("inlines itself")));
+					.push((path.clone(), stencil_i18n::tr!("media_model.self_inline").into_owned()));
 				load.at += 1;
 				continue;
 			}
@@ -1531,7 +1532,7 @@ impl ModelView {
 					None => self.stage.show(ui, Some(built), viewpoint),
 				}
 				self.bind_named(ui);
-				let label = format!("{}, 3D model, {}", self.name, self.facts().vertex_count());
+				let label = stencil_i18n::tr!("media_model.stage_detail", name = &self.name, vertices = self.facts().vertex_count());
 				ui.set_attr(self.stage_el, "aria-label", label);
 				self.shown(ui);
 			},
@@ -1541,7 +1542,7 @@ impl ModelView {
 				self.mesh = None;
 				self.viewpoint = None;
 				self.stage.show(ui, None, None);
-				ui.set_text(self.err, &format!("Cannot read this model: {why}"));
+				ui.set_text(self.err, &stencil_i18n::tr!("media_model.parse_error", reason = &why));
 				ui.add_class(self.err, "on");
 				self.shown(ui);
 			},
@@ -1556,7 +1557,7 @@ impl ModelView {
 			match out {
 				Some(Ok(inlined)) => self.merge_inline(ui, k, inlined),
 				Some(Err(why)) => self.inline_failed(k, why),
-				None if done => self.inline_failed(k, String::from("not parsed")),
+				None if done => self.inline_failed(k, stencil_i18n::tr!("media_model.not_parsed").into_owned()),
 				None => {},
 			}
 		}
@@ -1572,7 +1573,7 @@ impl ModelView {
 					self.stale = true;
 				},
 				Some(Err(why)) => self.texture_failed(k, why),
-				None if done => self.texture_failed(k, String::from("not decoded")),
+				None if done => self.texture_failed(k, stencil_i18n::tr!("media_model.not_decoded").into_owned()),
 				None => {},
 			}
 		}
@@ -1601,8 +1602,8 @@ impl ModelView {
 				.any(|r| matches!(r.state, FileState::Waiting));
 		if hollow != self.hollow {
 			self.hollow = hollow;
-			let text = if hollow { HOLLOW } else { "" };
-			ui.set_text(self.err, text);
+			let text = if hollow { stencil_i18n::tr!("media_model.hollow") } else { Cow::Borrowed("") };
+			ui.set_text(self.err, &text);
 			ui.toggle_class(self.err, "on", hollow);
 		}
 	}
@@ -1638,7 +1639,7 @@ impl ModelView {
 			.filter(|t| !t.is_empty())
 			.map_or_else(|| file_name(&self.name), str::to_owned);
 		let r = ui!(ui, self.root =>
-			<div class="ed-info ed-mdl-info" role="dialog" aria-label="Model info">
+			<div class="ed-info ed-mdl-info" role="dialog" aria-label={stencil_i18n::tr!("media_model.info_dialog")}>
 				<div class="ed-info-t" title={title.clone()}>{title}</div>
 				<div ref=about class="ed-mdl-about"/>
 				<dl ref=dl class="ed-info-dl"/>
@@ -1652,10 +1653,10 @@ impl ModelView {
 		}
 		let mut rows = rows(self.format.unwrap_or(Format::Obj), mesh, self.bytes);
 		if mesh.navigation.is_some() {
-			rows.push(("Navigation", self.stage.mode().label().to_owned()));
+			rows.push((stencil_i18n::tr!("media_model.navigation"), self.stage.mode().label().into_owned()));
 		}
 		for (label, value) in rows {
-			ui!(ui, r.dl => <dt>{label.to_owned()}</dt>);
+			ui!(ui, r.dl => <dt>{label}</dt>);
 			ui!(ui, r.dl => <dd>{value}</dd>);
 		}
 		// The viewpoints a person can pick: those with a description (§6.53
@@ -1665,7 +1666,7 @@ impl ModelView {
 		if !viewpoints.is_empty() {
 			let v = ui!(ui, r.root =>
 				<div class="ed-mdl-sec">
-					<div class="ed-mdl-h">"Viewpoints"</div>
+					<div class="ed-mdl-h">{stencil_i18n::tr!("media_model.viewpoints")}</div>
 					<ul ref=list class="ed-mdl-list"/>
 				</div>
 			);
@@ -1685,7 +1686,7 @@ impl ModelView {
 		if !mesh.materials.is_empty() {
 			let m = ui!(ui, r.root =>
 				<div class="ed-mdl-sec">
-					<div class="ed-mdl-h">"Materials"</div>
+					<div class="ed-mdl-h">{stencil_i18n::tr!("media_model.materials")}</div>
 					<ul ref=list class="ed-mdl-list"/>
 				</div>
 			);
@@ -1711,8 +1712,8 @@ impl ModelView {
 			}
 		}
 		let sections = [
-			("Not loaded", self.not_loaded(mesh)),
-			("Not shown", not_shown(mesh, self.stage.lights_dropped())),
+			(stencil_i18n::tr!("media_model.not_loaded"), self.not_loaded(mesh)),
+			(stencil_i18n::tr!("media_model.not_shown"), not_shown(mesh, self.stage.lights_dropped())),
 		];
 		for (heading, facts) in sections {
 			if facts.is_empty() {
@@ -1754,20 +1755,20 @@ impl ModelView {
 			.and_then(|t| self.textures.get(t));
 		let embedded = matches!(&mat.diffuse_map, Some(Map { source: MapSource::Pixels(_), .. }));
 		let note = match (mat.defined, tex) {
-			(false, _) => String::from("not defined"),
+			(false, _) => stencil_i18n::tr!("media_model.not_defined").into_owned(),
 			(true, Some(t)) if matches!(t.state, TextureState::Missing) => {
-				format!("{} missing", image_name(t.path()))
+				stencil_i18n::tr!("media_model.image_missing", name = image_name(t.path()))
 			},
 			(true, Some(t)) => image_name(t.path()),
-			(true, None) if embedded => String::from("embedded image"),
+			(true, None) if embedded => stencil_i18n::tr!("media_model.embedded_image").into_owned(),
 			(true, None) => mat.diffuse.map_or_default(|[r, g, b]| {
 				let [r, g, b, _] = Rgba::new(r, g, b, 1.0).to_rgba8().0;
 				format!("#{r:02X}{g:02X}{b:02X}")
 			}),
 		};
 		match (mat.unlit, note.is_empty()) {
-			(true, true) => String::from("unlit"),
-			(true, false) => format!("unlit · {note}"),
+			(true, true) => stencil_i18n::tr!("media_model.unlit").into_owned(),
+			(true, false) => stencil_i18n::tr!("media_model.unlit_detail", note = note),
 			(false, _) => note,
 		}
 	}
@@ -1804,8 +1805,8 @@ impl ModelView {
 			.chain(libraries)
 			.chain(inlines)
 			.chain(textures)
-			.chain(remote)
 			.map(|(what, why)| (what.to_owned(), why.to_owned()))
+			.chain(remote.map(|(what, why)| (what.to_owned(), why.into_owned())))
 			.collect()
 	}
 
@@ -1884,8 +1885,9 @@ impl ModelView {
 				p.shown = shown;
 				ui.set_attr(p.nav, "hidden", shown.is_none());
 				if let Some(mode) = shown {
-					ui.set_text(p.nav, mode.label());
-					ui.set_attr(p.nav, "aria-label", format!("Navigation: {}", mode.label()));
+					let label = mode.label();
+					ui.set_text(p.nav, &label);
+					ui.set_attr(p.nav, "aria-label", stencil_i18n::tr!("media_model.navigation_mode", mode = label));
 				}
 			}
 		}
@@ -1909,7 +1911,7 @@ impl ModelView {
 		}
 		let handle = seg.mount(ui, self.nav_el);
 		ui.add_class(handle.root, "mode-seg");
-		ui.set_attr(handle.root, "aria-label", "Navigation");
+		ui.set_attr(handle.root, "aria-label", stencil_i18n::tr!("media_model.navigation"));
 		self.nav = Some((handle, modes));
 	}
 
@@ -1964,12 +1966,12 @@ const fn navigate_icon(mode: Navigate) -> Icon {
 }
 
 /// A navigation mode's tooltip on the mode control (N goes to the next).
-const fn navigate_title(mode: Navigate) -> &'static str {
+fn navigate_title(mode: Navigate) -> Cow<'static, str> {
 	match mode {
-		Navigate::Examine => "Examine  N",
-		Navigate::Walk => "Walk  N",
-		Navigate::Fly => "Fly  N",
-		Navigate::None => "Fixed view  N",
+		Navigate::Examine => stencil_i18n::tr!("media_model.nav_examine"),
+		Navigate::Walk => stencil_i18n::tr!("media_model.nav_walk"),
+		Navigate::Fly => stencil_i18n::tr!("media_model.nav_fly"),
+		Navigate::None => stencil_i18n::tr!("media_model.nav_fixed"),
 	}
 }
 
@@ -2020,12 +2022,12 @@ fn view_from<A: EditorHost>(app: &mut A, id: u64, index: usize) {
 }
 
 /// Why a remote url a VRML scene names did not load ([`Resource`]).
-const fn remote_why(resource: Resource) -> &'static str {
+fn remote_why(resource: Resource) -> Cow<'static, str> {
 	match resource {
-		Resource::Texture | Resource::Background => "remote images are not loaded",
-		Resource::Scene => "remote scenes are not loaded",
-		Resource::Prototype => "remote files are not loaded",
-		Resource::Anchor => "remote links are not opened",
+		Resource::Texture | Resource::Background => stencil_i18n::tr!("media_model.remote_images"),
+		Resource::Scene => stencil_i18n::tr!("media_model.remote_scenes"),
+		Resource::Prototype => stencil_i18n::tr!("media_model.remote_files"),
+		Resource::Anchor => stencil_i18n::tr!("media_model.remote_links"),
 	}
 }
 
@@ -2035,21 +2037,21 @@ const fn remote_why(resource: Resource) -> &'static str {
 fn not_shown(mesh: &Mesh, dropped: usize) -> Vec<(String, String)> {
 	let u = &mesh.unsupported;
 	let mut out = Vec::new();
-	for (n, one, many, why) in [
-		(u.scripts, "script", "scripts", "not run"),
-		(u.movies, "movie texture", "movie textures", "not played"),
-		(u.sounds, "sound", "sounds", "no audio"),
+	for (n, key, why) in [
+		(u.scripts, "media_model.scripts", stencil_i18n::tr!("media_model.not_run")),
+		(u.movies, "media_model.movie_textures", stencil_i18n::tr!("media_model.not_played")),
+		(u.sounds, "media_model.sounds", stencil_i18n::tr!("media_model.no_audio")),
 	] {
 		if n > 0 {
-			out.push((count(n, one, many), why.to_owned()));
+			out.push((count(n, key), why.into_owned()));
 		}
 	}
 	if mesh.fonts_missing {
-		out.push((String::from("Text"), String::from("no font has its characters")));
+		out.push((stencil_i18n::tr!("media_model.text").into_owned(), stencil_i18n::tr!("media_model.missing_characters").into_owned()));
 	}
 	if dropped > 0 {
-		let why = format!("more than {MAX_MODEL_LIGHTS} lights");
-		out.push((count(dropped, "light", "lights"), why));
+		let why = stencil_i18n::tr!("media_model.light_limit", limit = MAX_MODEL_LIGHTS);
+		out.push((count(dropped, "media_model.lights"), why));
 	}
 	out
 }
@@ -2115,26 +2117,26 @@ fn fallbacks(candidates: &mut Vec<String>) {
 }
 
 /// The popover's rows: label and value.
-fn rows(format: Format, mesh: &Mesh, bytes: u64) -> Vec<(&'static str, String)> {
+fn rows(format: Format, mesh: &Mesh, bytes: u64) -> Vec<(Cow<'static, str>, String)> {
 	let s = mesh.stats;
 	let mut rows = vec![
-		("Format", format.label().to_owned()),
-		("Vertices", stencil_code::find::thousands(s.vertices)),
+		(stencil_i18n::tr!("media_common.format"), format.label().to_owned()),
+		(stencil_i18n::tr!("media_model.vertices_label"), stencil_code::find::thousands(s.vertices)),
 	];
 	if s.faces > 0 {
-		rows.push(("Faces", stencil_code::find::thousands(s.faces)));
+		rows.push((stencil_i18n::tr!("media_model.faces"), stencil_code::find::thousands(s.faces)));
 	}
-	for (label, n) in [("Triangles", s.triangles), ("Lines", s.lines), ("Points", s.points)] {
+	for (label, n) in [(stencil_i18n::tr!("media_model.triangles_label"), s.triangles), (stencil_i18n::tr!("media_model.lines_label"), s.lines), (stencil_i18n::tr!("media_model.points_label"), s.points)] {
 		if n > 0 {
 			rows.push((label, stencil_code::find::thousands(n)));
 		}
 	}
 	if let Some(size) = extent(mesh) {
-		rows.push(("Size", size));
+		rows.push((stencil_i18n::tr!("media_common.size"), size));
 	}
-	rows.push(("File size", human_size(bytes)));
+	rows.push((stencil_i18n::tr!("media_common.file_size"), human_size(bytes)));
 	if s.skipped > 0 {
-		rows.push(("Skipped", count(s.skipped, "record", "records")));
+		rows.push((stencil_i18n::tr!("media_model.skipped"), count(s.skipped, "media_model.records")));
 	}
 	rows
 }
@@ -2142,14 +2144,8 @@ fn rows(format: Format, mesh: &Mesh, bytes: u64) -> Vec<(&'static str, String)> 
 /// The bounds' extent, `7 × 3.9 × 6.5` (`None` when nothing is drawn).
 fn extent(mesh: &Mesh) -> Option<String> {
 	let b = mesh.bounds()?;
-	let mut size = String::new();
-	for (i, axis) in (0..3).map(|i| b.max[i] - b.min[i]).enumerate() {
-		if i > 0 {
-			size.push_str(" × ");
-		}
-		let _ = write!(size, "{}", fmt_len(axis));
-	}
-	Some(size)
+	let [x, y, z] = std::array::from_fn(|i| fmt_len(b.max[i] - b.min[i]));
+	Some(stencil_i18n::tr!("media_model.extent", x = x, y = y, z = z))
 }
 
 /// A model length to three significant digits, without a pointless

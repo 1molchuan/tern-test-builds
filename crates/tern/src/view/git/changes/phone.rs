@@ -13,7 +13,8 @@
 //! - A clean tree shows its one next step: Push when the branch is ahead, else
 //!   Fetch, with a quiet Back to the history.
 
-use stencil_git::ops::Op;
+use stencil_i18n::tr;
+use stencil_git::{ops::Op, repo::PendingKind};
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, NodeId, ui};
 
@@ -32,11 +33,11 @@ pub fn tools(app: &mut Tern, sheet: Sheet, scroll: NodeId, total: usize) {
 		<div class="kp-tools">
 			<label class="kp-filter">
 				<i:search/>
-				<input ref=input type="search" placeholder={format!("Filter {}", git::fmt::count(total, "change", "changes"))}
-					aria-label="Filter changes" spellcheck="false" autocomplete="off"/>
+				<input ref=input type="search" placeholder={tr!("git.changes_phone.filter_count", count = total)}
+					aria-label={tr!("git.changes_phone.filter_changes")} spellcheck="false" autocomplete="off"/>
 			</label>
 			<div ref=mode class="kp-mode-seg"/>
-			<button ref=stash class="kp-ib tp-press tp-btn" title="Stash changes…" aria-label="Stash changes"><i:stash/></button>
+			<button ref=stash class="kp-ib tp-press tp-btn" title={tr!("git.changes_phone.stash_changes")} aria-label={tr!("git.changes_phone.stash_changes_2")}><i:stash/></button>
 		</div>
 	);
 	app.ui.set_input_value(r.input, &filter);
@@ -64,22 +65,22 @@ pub fn tools(app: &mut Tern, sheet: Sheet, scroll: NodeId, total: usize) {
 pub fn clean(app: &mut Tern, sheet: Sheet, scroll: NodeId, next: Option<(Option<u32>, bool)>) {
 	let (ahead, remote) = next.unwrap_or_default();
 	let busy = sheet.repo(app).is_some_and(|r| {
-		r.running
-			.iter()
-			.any(|p| p.label.starts_with("Push") || p.label.starts_with("Fetch"))
+		r.running.iter().any(|p| {
+			matches!(
+				r.pending_kind(p.ticket),
+				Some(PendingKind::Push | PendingKind::PushTag | PendingKind::Fetch)
+			)
+		})
 	});
 	let body = match ahead {
-		Some(n) if n > 0 => format!(
-			"Nothing to commit. {} not pushed yet.",
-			git::fmt::count(n as usize, "commit is", "commits are")
-		),
-		Some(_) => String::from("Nothing to commit, and the branch is even with its upstream."),
-		None => String::from("Nothing to commit. Edits, new files and deletions show up here."),
+		Some(n) if n > 0 => tr!("git.changes_phone.nothing_to_commit_count_not_pushed", count = n as usize),
+		Some(_) => tr!("git.changes_phone.nothing_to_commit_and_the_branch").into_owned(),
+		None => tr!("git.changes_phone.nothing_to_commit_edits_new_files").into_owned(),
 	};
 	let r = ui!(&mut app.ui, scroll =>
 		<div class="kp-clean">
 			<span class="ring"><i:check/></span>
-			<div class="t">"Working tree clean"</div>
+			<div class="t">{tr!("git.changes_phone.working_tree_clean")}</div>
 			<div class="s">{body}</div>
 			<div ref=acts class="kp-clean-acts"/>
 		</div>
@@ -88,9 +89,9 @@ pub fn clean(app: &mut Tern, sheet: Sheet, scroll: NodeId, next: Option<(Option<
 	let primary = match ahead {
 		Some(n) if n > 0 => {
 			let label = if busy {
-				String::from("Pushing…")
+				tr!("git.changes_phone.pushing").into_owned()
 			} else {
-				format!("Push ↑{n}")
+				tr!("git.changes_phone.push_n", n = n)
 			};
 			Some(
 				ui!(ui, r.acts =>
@@ -106,7 +107,7 @@ pub fn clean(app: &mut Tern, sheet: Sheet, scroll: NodeId, next: Option<(Option<
 			)
 		},
 		_ if remote => {
-			let label = if busy { "Fetching…" } else { "Fetch" };
+			let label = if busy { tr!("git.changes_phone.fetching") } else { tr!("git.changes_phone.fetch") };
 			Some(
 				ui!(ui, r.acts =>
 					<button class="kp-primary tp-press tp-btn" on:click={move |app: &mut Tern, _| {
@@ -127,7 +128,7 @@ pub fn clean(app: &mut Tern, sheet: Sheet, scroll: NodeId, next: Option<(Option<
 	}
 	if let Sheet::Block(id) = sheet {
 		ui!(ui, r.acts =>
-			<button class="kp-quiet tp-press tp-btn" on:click={move |app: &mut Tern, _| git::phone_pop(app, id, 1)}>"Back"</button>
+			<button class="kp-quiet tp-press tp-btn" on:click={move |app: &mut Tern, _| git::phone_pop(app, id, 1)}>{tr!("git.changes_phone.back")}</button>
 		);
 	}
 }

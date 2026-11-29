@@ -25,6 +25,8 @@ pub mod follow;
 pub mod glyph;
 pub mod gpu;
 mod grammar;
+/// The compiled translations for effects authoring diagnostics.
+pub mod i18n;
 pub mod intro;
 mod island;
 pub mod lens;
@@ -59,6 +61,7 @@ impl Plugin for Effects {
 	fn register() {
 		static ONCE: Once = Once::new();
 		ONCE.call_once(|| {
+			i18n::init();
 			gpu::register();
 			props::register();
 			shape::register();

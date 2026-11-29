@@ -373,6 +373,9 @@ pub(super) fn push_runs(
 				for x in &mut xs {
 					*x -= x0;
 				}
+				// These positions are offsets from the left edge, even when
+				// the field's base direction is right to left.
+				node.set_text_direction(accesskit::TextDirection::LeftToRight);
 				node.set_character_positions(std::mem::take(&mut xs));
 				node.set_character_widths(widths);
 				let l = &para.lines[line];

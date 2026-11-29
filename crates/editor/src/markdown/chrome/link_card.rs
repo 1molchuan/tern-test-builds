@@ -225,24 +225,24 @@ struct Shown {
 fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, shown: Shown, editing: bool) {
 	close(ed, ui);
 	let id = ed.id;
-	let pop = ui!(ui, ed.col => <div class="pop mde-card" role="dialog" aria-label="Link"/>).root;
+	let pop = ui!(ui, ed.col => <div class="pop mde-card" role="dialog" aria-label={stencil_i18n::tr!("markdown_link.link")}/>).root;
 	let Shown { href, title, at, under } = shown;
 	let mut card = Card { pop, input: None, href, title, at, under };
 	if editing {
 		let input = ui.create(Tag::Input);
 		ui.add_class(input, "mde-card-in");
-		ui.set_attr(input, "placeholder", "Paste or type a link");
+		ui.set_attr(input, "placeholder", stencil_i18n::tr!("markdown_link.paste_or_type_a_link"));
 		ui.set_attr(input, "spellcheck", "false");
-		ui.set_attr(input, "aria-label", "Link address");
+		ui.set_attr(input, "aria-label", stencil_i18n::tr!("markdown_link.link_address"));
 		ui.append(pop, input);
 		ui.set_input_value(input, &card.href);
 		card.input = Some(input);
 	} else {
 		ui!(ui, pop => <span class="mde-card-url" title={card.href.clone()}>{card.href.clone()}</span>);
 		for (label, title, act) in [
-			("Edit", "Edit link  ⇧⌘K", Act::Edit),
-			("Open", "Open  ⌘-click", Act::Open),
-			("Copy", "Copy link", Act::Copy),
+			(stencil_i18n::tr!("markdown_link.edit"), stencil_i18n::tr!("markdown_link.edit_title"), Act::Edit),
+			(stencil_i18n::tr!("markdown_link.open"), stencil_i18n::tr!("markdown_link.open_title"), Act::Open),
+			(stencil_i18n::tr!("markdown_link.copy"), stencil_i18n::tr!("markdown_link.copy_title"), Act::Copy),
 		] {
 			let b = ui!(ui, pop => <button class="btn sm quiet" title={title}>{label}</button>).root;
 			ui.on(b, EventKind::Click, move |app: &mut A, ev| {

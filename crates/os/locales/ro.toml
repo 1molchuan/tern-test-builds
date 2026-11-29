@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "S-au primit mai mulți descriptori decât limita de {limit}"
+send_invalid = "Transmiterea descriptorilor necesită cel puțin un octet de date și permite cel mult {limit} descriptori"
+
+[permissions]
+group = "Grupul {gid} are drept de scriere și include și alți membri în afară de utilizator"
+others = "Alți utilizatori au drept de scriere"
+owner = "Proprietarul are UID-ul {uid} și nu este nici utilizatorul, nici root"
+
+[watch]
+nul = "Calea conține un octet NUL"
+operation = "Operația {operation} a eșuat"
+root_encoding = "Rădăcina nu este codificată în {encoding}"

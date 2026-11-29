@@ -263,33 +263,33 @@ impl CodeView {
 		let h = self.git.changes.hunks()[i].clone();
 		let (id, slot) = (self.id, self.slot);
 		let r = ui!(ui, self.nodes.root =>
-			<div class="ed-hunk" role="toolbar" aria-label="Change"
+			<div class="ed-hunk" role="toolbar" aria-label={stencil_i18n::tr!("changes.change")}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}/>
 		);
 		if self.inline_shown() && !h.old.is_empty() {
 			let shown = self.expanded(&h);
 			let title = if shown {
-				"Hide the lines before this change"
+				stencil_i18n::tr!("changes.hide_title")
 			} else {
-				"Show the lines before this change"
+				stencil_i18n::tr!("changes.show_title")
 			};
 			let b = ui!(ui, r.root =>
 				<button class="ed-hb quiet"
-					on:click={move |app: &mut A, _| input::toggle_key(app, id, slot, key)}>{if shown { "Hide old" } else { "Show old" }}</button>
+					on:click={move |app: &mut A, _| input::toggle_key(app, id, slot, key)}>{if shown { stencil_i18n::tr!("changes.hide_old") } else { stencil_i18n::tr!("changes.show_old") }}</button>
 			)
 			.root;
 			ui.set_attr(b, "title", title);
 		}
 		if self.git.changes.can_stage() {
 			ui!(ui, r.root =>
-				<button class="ed-hb" title="Stage this change"
-					on:click={move |app: &mut A, _| input::stage_key(app, id, slot, key)}>"Stage"</button>
+				<button class="ed-hb" title={stencil_i18n::tr!("changes.stage_title")}
+					on:click={move |app: &mut A, _| input::stage_key(app, id, slot, key)}>{stencil_i18n::tr!("changes.stage")}</button>
 			);
 		}
 		if !doc.read_only() {
 			ui!(ui, r.root =>
-				<button class="ed-hb" title="Revert this change (one undo step)"
-					on:click={move |app: &mut A, _| input::revert_key(app, id, slot, key)}>"Revert"</button>
+				<button class="ed-hb" title={stencil_i18n::tr!("changes.revert_title")}
+					on:click={move |app: &mut A, _| input::revert_key(app, id, slot, key)}>{stencil_i18n::tr!("changes.revert")}</button>
 			);
 		}
 		self.git.hover = Some((key, r.root));
@@ -368,20 +368,20 @@ impl CodeView {
 		};
 		let (id, slot) = (self.id, self.slot);
 		let kind = match hunk.kind {
-			git::Kind::Added => "Added lines",
-			git::Kind::Modified => "Changed lines — before",
-			git::Kind::Deleted => "Deleted lines",
+			git::Kind::Added => stencil_i18n::tr!("changes.added"),
+			git::Kind::Modified => stencil_i18n::tr!("changes.modified"),
+			git::Kind::Deleted => stencil_i18n::tr!("changes.deleted"),
 		};
 		let r = ui!(ui, self.nodes.root =>
-			<div class="ed-peek" role="dialog" aria-label="Change"
+			<div class="ed-peek" role="dialog" aria-label={stencil_i18n::tr!("changes.change")}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}>
 				<div ref=lines class="ed-peek-lines"/>
 				<div class="ed-peek-bar">
 					<span class="ed-peek-kind">{kind}</span>
 					<span class="sp"/>
-					<button class="ed-rb" title="Revert change"
-						on:click={move |app: &mut A, _| input::revert(app, id, slot)}>"Revert change"</button>
-					<button class="ed-fb" title="Close  Esc" aria-label="Close"
+					<button class="ed-rb" title={stencil_i18n::tr!("changes.revert_change")}
+						on:click={move |app: &mut A, _| input::revert(app, id, slot)}>{stencil_i18n::tr!("changes.revert_change")}</button>
+					<button class="ed-fb" title={stencil_i18n::tr!("find.close_title")} aria-label={stencil_i18n::tr!("find.close")}
 						on:click={move |app: &mut A, _| {
 							if let Some(crate::CodeMut { ui, view, .. }) = app.code(id, slot) {
 								view.close_peek(ui);
@@ -392,7 +392,7 @@ impl CodeView {
 		);
 		const MAX_LINES: usize = 200;
 		if hunk.old.is_empty() {
-			ui!(ui, r.lines => <div class="ed-peek-l none">"No lines before this change"</div>);
+			ui!(ui, r.lines => <div class="ed-peek-l none">{stencil_i18n::tr!("changes.empty")}</div>);
 		}
 		for line in hunk.old.clone().take(MAX_LINES) {
 			let text = base.line(line);

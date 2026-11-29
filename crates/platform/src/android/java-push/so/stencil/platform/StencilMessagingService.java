@@ -1,5 +1,6 @@
 package so.stencil.platform;
 
+import android.content.Context;
 import android.util.Log;
 import com.google.android.gms.tasks.Task;
 import com.google.firebase.messaging.FirebaseMessaging;
@@ -49,9 +50,7 @@ public final class StencilMessagingService extends FirebaseMessagingService {
     // The channels, under the names the app posts to them with (Tern's notices.rs):
     // a channel whose first notification is a pushed one is created here.
     private static final String NEEDS_YOU_CHANNEL = "needs-you";
-    private static final String NEEDS_YOU_NAME = "Needs you";
     private static final String TURNS_CHANNEL = "turns";
-    private static final String TURNS_NAME = "Turn finished";
 
     /**
      * Called by StencilActivity.registerPush, by name: asks Firebase for the
@@ -59,38 +58,38 @@ public final class StencilMessagingService extends FirebaseMessagingService {
      * StencilActivity.pushToken (on the UI thread, or here when Firebase refuses
      * at once).
      */
-    static void requestToken() {
+    static void requestToken(Context context) {
         Task<String> token;
         try {
             token = FirebaseMessaging.getInstance().getToken();
         } catch (IllegalStateException unconfigured) {
             // No default FirebaseApp: the APK's Firebase strings name no project.
-            StencilActivity.pushToken(null, "this build's push service is not set up");
+            StencilActivity.pushToken(null, context.getString(R.string.push_not_configured));
             return;
         }
         token.addOnCompleteListener(done -> {
             if (done.isSuccessful()) {
                 StencilActivity.pushToken(done.getResult(), null);
             } else {
-                StencilActivity.pushToken(null, reason(done.getException()));
+                StencilActivity.pushToken(null, reason(context, done.getException()));
             }
         });
     }
 
     /** Why Firebase gave no token, for a settings screen. */
-    private static String reason(Exception error) {
+    private static String reason(Context context, Exception error) {
         String code = error == null ? null : error.getMessage();
         if (code == null) {
-            return "the push service gave no token";
+            return context.getString(R.string.push_no_token);
         }
         // Google's errors come as codes, wrapped in the exceptions that carried them.
         if (code.contains("MISSING_INSTANCEID_SERVICE")) {
-            return "this device has no Google Play services";
+            return context.getString(R.string.push_no_play_services);
         }
         if (code.contains("SERVICE_NOT_AVAILABLE")) {
-            return "Google's push service cannot be reached";
+            return context.getString(R.string.push_unreachable);
         }
-        return "the push service refused: " + code;
+        return context.getString(R.string.push_refused, code);
     }
 
     /** Firebase replaced the registration token (its own thread). */
@@ -165,10 +164,18 @@ public final class StencilMessagingService extends FirebaseMessagingService {
             return;
         }
         boolean urgent = NEEDS_YOU.equals(kind);
+        if (title.isEmpty()) {
+            title = getString(urgent ? R.string.live_waiting_title : R.string.push_turn_finished_title);
+        }
+        if (body.isEmpty()) {
+            body = getString(urgent ? R.string.push_needs_you_body : R.string.push_turn_finished_body);
+        }
         String host = key.host.isEmpty() ? null : key.host;
         if (!StencilNotifications.postPushed(this, id, title, host, body,
                 urgent ? NEEDS_YOU_CHANNEL : TURNS_CHANNEL,
-                urgent ? NEEDS_YOU_NAME : TURNS_NAME, urgent)) {
+                getString(urgent ? R.string.push_needs_you : R.string.push_turn_finished),
+                getString(urgent ? R.string.push_needs_you_description
+                        : R.string.push_turn_finished_description), urgent)) {
             Log.i(TAG, "pushed message not shown: the app's notifications are off");
         }
     }

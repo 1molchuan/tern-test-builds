@@ -20,7 +20,7 @@ use crate::{
 /// What the sheet shows.
 enum Facts {
 	/// An image's rows.
-	Image(Vec<(&'static str, String)>),
+	Image(Vec<(std::borrow::Cow<'static, str>, String)>),
 	/// A model's tiles and materials.
 	Model(ModelFacts, ModelDetails),
 }
@@ -56,7 +56,7 @@ pub(super) fn info(app: &mut Tern, id: u64) {
 		let ui = &mut app.ui;
 		match facts {
 			Facts::Image(rows) => {
-				let group = phone_sheet::group(ui, parts.page, "Facts");
+				let group = phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.file_info.facts"));
 				for (label, value) in rows {
 					Row::new(label).value(value).mount(ui, group);
 				}
@@ -68,30 +68,30 @@ pub(super) fn info(app: &mut Tern, id: u64) {
 
 /// An image's rows: size, kind, file size, then color and depth and the
 /// frame count where they apply.
-fn image_rows(f: &ImageFacts) -> Vec<(&'static str, String)> {
+fn image_rows(f: &ImageFacts) -> Vec<(std::borrow::Cow<'static, str>, String)> {
 	let mut rows = vec![
-		("Size", format!("{} × {}", f.width, f.height)),
-		("Kind", f.format.to_owned()),
-		("File size", human_size(f.bytes)),
+		(stencil_i18n::tr!("files_carly.file_info.size"), format!("{} × {}", f.width, f.height)),
+		(stencil_i18n::tr!("files_carly.file_info.kind"), f.format.to_owned()),
+		(stencil_i18n::tr!("files_carly.file_info.file_size"), human_size(f.bytes)),
 	];
 	if f.depth > 0 {
-		rows.push(("Color", format!("{} · {}-bit", f.color, f.depth)));
+		rows.push((stencil_i18n::tr!("files_carly.file_info.color"), stencil_i18n::tr!("files_carly.file_info.color_depth_bit", color = f.color, depth = f.depth)));
 	}
 	if let Some((_, of)) = f.frame {
-		rows.push(("Frames", of.to_string()));
+		rows.push((stencil_i18n::tr!("files_carly.file_info.frames"), of.to_string()));
 	}
 	rows
 }
 
 /// A model's stat tiles and materials into `page`.
 fn model(ui: &mut Ui<Tern>, page: NodeId, f: &ModelFacts, details: &ModelDetails) {
-	let tiles = ui!(ui, page => <div class="fo-stats" role="list" aria-label="Geometry"/>).root;
+	let tiles = ui!(ui, page => <div class="fo-stats" role="list" aria-label={stencil_i18n::tr!("files_carly.file_info.geometry")}/>).root;
 	let thousands = stencil_code::find::thousands;
-	let mut stats = vec![(thousands(f.vertices), "vertices")];
+	let mut stats = vec![(thousands(f.vertices), stencil_i18n::tr!("files_carly.file_info.vertices"))];
 	if f.faces > 0 {
-		stats.push((thousands(f.faces), "faces"));
+		stats.push((thousands(f.faces), stencil_i18n::tr!("files_carly.file_info.faces")));
 	}
-	for (n, label) in [(f.triangles, "triangles"), (f.lines, "lines"), (f.points, "points")] {
+	for (n, label) in [(f.triangles, stencil_i18n::tr!("files_carly.file_info.triangles")), (f.lines, stencil_i18n::tr!("files_carly.file_info.lines")), (f.points, stencil_i18n::tr!("files_carly.file_info.points"))] {
 		if n > 0 {
 			stats.push((thousands(n), label));
 		}
@@ -99,9 +99,10 @@ fn model(ui: &mut Ui<Tern>, page: NodeId, f: &ModelFacts, details: &ModelDetails
 	// Four tiles fit a row: the size takes the last.
 	stats.truncate(3);
 	if let Some(size) = &details.size {
-		stats.push((size.replace(" × ", "×"), "size"));
+		stats.push((size.replace(" × ", "×"), stencil_i18n::tr!("files_carly.file_info.size_2")));
 	}
-	for (value, label) in stats {
+	let dims = details.size.is_some().then(|| stats.len() - 1);
+	for (index, (value, label)) in stats.into_iter().enumerate() {
 		let tile = ui!(ui, tiles =>
 			<div class="fo-stat" role="listitem">
 				<span class="fo-stat-v">{value}</span>
@@ -110,14 +111,14 @@ fn model(ui: &mut Ui<Tern>, page: NodeId, f: &ModelFacts, details: &ModelDetails
 		)
 		.root;
 		// Three lengths take a smaller size to fit their tile.
-		ui.toggle_class(tile, "fo-dims", label == "size");
+		ui.toggle_class(tile, "fo-dims", dims == Some(index));
 	}
 	if details.materials.is_empty() {
 		return;
 	}
-	let head = phone_sheet::section(ui, page, "Materials");
+	let head = phone_sheet::section(ui, page, &stencil_i18n::tr!("files_carly.file_info.materials"));
 	ui!(ui, head => <span class="fo-count">{details.materials.len().to_string()}</span>);
-	let group = phone_sheet::group(ui, page, "Materials");
+	let group = phone_sheet::group(ui, page, &stencil_i18n::tr!("files_carly.file_info.materials"));
 	for m in &details.materials {
 		let row = Row::new(m.name.clone())
 			.value(m.note.clone())

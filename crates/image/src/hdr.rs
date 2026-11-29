@@ -55,7 +55,7 @@ impl Header {
 	fn read(bytes: &[u8]) -> Result<Self, Error> {
 		let head = &bytes[..bytes.len().min(MAX_HEADER)];
 		if !head.starts_with(b"#?") {
-			return Err(malformed("not a Radiance HDR image"));
+			return Err(malformed(stencil_i18n::tr!("error.not_a_radiance_hdr_image")));
 		}
 		let mut at = 0;
 		let mut xyz = false;
@@ -69,13 +69,13 @@ impl Header {
 				match format.trim_ascii() {
 					b"32-bit_rle_rgbe" => xyz = false,
 					b"32-bit_rle_xyze" => xyz = true,
-					_ => return Err(malformed("unsupported Radiance pixel format")),
+					_ => return Err(malformed(stencil_i18n::tr!("error.unsupported_radiance_pixel_format"))),
 				}
 			}
 		}
 		let resolution = line(head, &mut at)?;
 		let text =
-			std::str::from_utf8(resolution).map_err(|_| malformed("bad Radiance resolution"))?;
+			std::str::from_utf8(resolution).map_err(|_| malformed(stencil_i18n::tr!("error.bad_radiance_resolution")))?;
 		let mut fields = text.split_ascii_whitespace();
 		let mut axis = || -> Option<(u8, bool, usize)> {
 			let name = fields.next()?.as_bytes();
@@ -85,7 +85,7 @@ impl Header {
 				_ => None,
 			}
 		};
-		let bad = || malformed("bad Radiance resolution");
+		let bad = || malformed(stencil_i18n::tr!("error.bad_radiance_resolution"));
 		let (slow, slow_plus, scanlines) = axis().ok_or_else(bad)?;
 		let (fast, fast_plus, length) = axis().ok_or_else(bad)?;
 		if slow == fast {
@@ -118,7 +118,7 @@ fn line<'a>(head: &'a [u8], at: &mut usize) -> Result<&'a [u8], Error> {
 	let end = rest
 		.iter()
 		.position(|&b| b == b'\n')
-		.ok_or_else(|| malformed("truncated Radiance header"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_radiance_header")))?;
 	*at += end + 1;
 	Ok(&rest[..end])
 }
@@ -193,7 +193,7 @@ fn xyz_to_srgb(Rgba([x, y, z, a]): Rgba) -> Rgba {
 /// Reads one scanline of `out.len()` pixels from the start of `data`,
 /// returning what follows it.
 fn read_scanline<'a>(data: &'a [u8], out: &mut [[u8; 4]]) -> Result<&'a [u8], Error> {
-	let truncated = || malformed("truncated Radiance pixel data");
+	let truncated = || malformed(stencil_i18n::tr!("error.truncated_radiance_pixel_data"));
 	let length = out.len();
 	// Adaptive run-length scanlines start `2 2` and the length (8 ≤ n < 2¹⁵).
 	if (8..0x8000).contains(&length)
@@ -201,7 +201,7 @@ fn read_scanline<'a>(data: &'a [u8], out: &mut [[u8; 4]]) -> Result<&'a [u8], Er
 		&& hi & 0x80 == 0
 	{
 		if usize::from(u16::from_be_bytes([hi, lo])) != length {
-			return Err(malformed("Radiance scanline length mismatch"));
+			return Err(malformed(stencil_i18n::tr!("error.radiance_scanline_length_mismatch")));
 		}
 		return adaptive(data, out);
 	}
@@ -220,12 +220,12 @@ fn read_scanline<'a>(data: &'a [u8], out: &mut [[u8; 4]]) -> Result<&'a [u8], Er
 			let previous = x
 				.checked_sub(1)
 				.and_then(|p| out.get(p).copied())
-				.ok_or_else(|| malformed("Radiance repeat without a pixel"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.radiance_repeat_without_a_pixel")))?;
 			let count = usize::from(px[3])
 				.checked_shl(shift)
-				.ok_or_else(|| malformed("Radiance repeat too long"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.radiance_repeat_too_long")))?;
 			let end = x.checked_add(count).filter(|&end| end <= length);
-			let end = end.ok_or_else(|| malformed("Radiance run overflows"))?;
+			let end = end.ok_or_else(|| malformed(stencil_i18n::tr!("error.radiance_run_overflows")))?;
 			out[x..end].fill(previous);
 			x = end;
 			shift += 8;
@@ -242,8 +242,8 @@ fn read_scanline<'a>(data: &'a [u8], out: &mut [[u8; 4]]) -> Result<&'a [u8], Er
 /// checked): each channel in turn, as runs (`128 + n`, value) and literals
 /// (`n`, n values).
 fn adaptive<'a>(data: &'a [u8], out: &mut [[u8; 4]]) -> Result<&'a [u8], Error> {
-	let truncated = || malformed("truncated Radiance pixel data");
-	let overflow = || malformed("Radiance run overflows");
+	let truncated = || malformed(stencil_i18n::tr!("error.truncated_radiance_pixel_data"));
+	let overflow = || malformed(stencil_i18n::tr!("error.radiance_run_overflows"));
 	let mut at = 4;
 	for channel in 0..4 {
 		let mut x = 0;
@@ -261,7 +261,7 @@ fn adaptive<'a>(data: &'a [u8], out: &mut [[u8; 4]]) -> Result<&'a [u8], Error> 
 			} else {
 				let run = usize::from(code);
 				if run == 0 {
-					return Err(malformed("empty Radiance run"));
+					return Err(malformed(stencil_i18n::tr!("error.empty_radiance_run")));
 				}
 				let values = data.get(at..at + run).ok_or_else(truncated)?;
 				at += run;

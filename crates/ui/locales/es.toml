@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "sin nombre accesible"
+untitled = "solo un icono, sin título"
+
+[shortcut]
+insert = "Ins"
+space = "Espacio"
+missing_key = "no especifica ninguna tecla"
+unknown_modifier = "modificador desconocido `{part}`"
+unknown_key = "tecla desconocida `{part}`"
+
+[touch]
+covered = "la mayoría de los toques los recibe el elemento superpuesto"
+cut = "recortado por el borde de la pantalla o por un contenedor que no permite desplazarse"
+tiny = "menos de 24 px de ancho (mínimo de WCAG 2.5.8)"
+small = "menos de 32 px de ancho"
+hidden = "invisible hasta que se pasa el puntero por encima o recibe el foco"
+ghost = "invisible, pero recibe toques"
+overlap = "texto superpuesto a otro texto"
+tiny_text = "texto de menos de 11 px"
+key_hint = "un indicador de tecla: una instrucción que no se puede seguir en una pantalla táctil"
+grip = "un control de redimensionamiento que estorba al tocar"

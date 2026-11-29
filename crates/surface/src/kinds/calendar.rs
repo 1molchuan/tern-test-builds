@@ -37,6 +37,7 @@ use jiff::{
 	civil::{Date, Weekday},
 };
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
@@ -47,16 +48,63 @@ use crate::{
 	view::{Cx, Mounted, Pass, State},
 };
 
-/// Weekday letters and names, Monday first.
-const WEEKDAYS: [(&str, &str); 7] = [
-	("M", "Monday"),
-	("T", "Tuesday"),
-	("W", "Wednesday"),
-	("T", "Thursday"),
-	("F", "Friday"),
-	("S", "Saturday"),
-	("S", "Sunday"),
-];
+fn weekday_name(index: usize) -> std::borrow::Cow<'static, str> {
+	match index {
+		0 => tr!("calendar.weekday_monday"),
+		1 => tr!("calendar.weekday_tuesday"),
+		2 => tr!("calendar.weekday_wednesday"),
+		3 => tr!("calendar.weekday_thursday"),
+		4 => tr!("calendar.weekday_friday"),
+		5 => tr!("calendar.weekday_saturday"),
+		_ => tr!("calendar.weekday_sunday"),
+	}
+}
+
+fn weekday_letter(index: usize) -> std::borrow::Cow<'static, str> {
+	match index {
+		0 => tr!("calendar.weekday_letter_monday"),
+		1 => tr!("calendar.weekday_letter_tuesday"),
+		2 => tr!("calendar.weekday_letter_wednesday"),
+		3 => tr!("calendar.weekday_letter_thursday"),
+		4 => tr!("calendar.weekday_letter_friday"),
+		5 => tr!("calendar.weekday_letter_saturday"),
+		_ => tr!("calendar.weekday_letter_sunday"),
+	}
+}
+
+fn month_name(date: Date) -> std::borrow::Cow<'static, str> {
+	match date.month() {
+		1 => tr!("calendar.month_january"),
+		2 => tr!("calendar.month_february"),
+		3 => tr!("calendar.month_march"),
+		4 => tr!("calendar.month_april"),
+		5 => tr!("calendar.month_may"),
+		6 => tr!("calendar.month_june"),
+		7 => tr!("calendar.month_july"),
+		8 => tr!("calendar.month_august"),
+		9 => tr!("calendar.month_september"),
+		10 => tr!("calendar.month_october"),
+		11 => tr!("calendar.month_november"),
+		_ => tr!("calendar.month_december"),
+	}
+}
+
+fn short_month(date: Date) -> std::borrow::Cow<'static, str> {
+	match date.month() {
+		1 => tr!("calendar.month_short_january"),
+		2 => tr!("calendar.month_short_february"),
+		3 => tr!("calendar.month_short_march"),
+		4 => tr!("calendar.month_short_april"),
+		5 => tr!("calendar.month_short_may"),
+		6 => tr!("calendar.month_short_june"),
+		7 => tr!("calendar.month_short_july"),
+		8 => tr!("calendar.month_short_august"),
+		9 => tr!("calendar.month_short_september"),
+		10 => tr!("calendar.month_short_october"),
+		11 => tr!("calendar.month_short_november"),
+		_ => tr!("calendar.month_short_december"),
+	}
+}
 
 /// A selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,10 +183,17 @@ impl Cfg {
 				})
 				.collect(),
 			note: p.str("note").filter(|s| !s.is_empty()).map(str::to_owned),
-			placeholder: p
-				.str("placeholder")
-				.unwrap_or(if range { "Pick dates" } else { "Pick a date" })
-				.to_owned(),
+			placeholder: p.str("placeholder").map_or_else(
+				|| {
+					if range {
+						tr!("calendar.pick_dates")
+					} else {
+						tr!("calendar.pick_a_date")
+					}
+					.into_owned()
+				},
+				str::to_owned,
+			),
 		}
 	}
 
@@ -290,12 +345,17 @@ fn selection(v: &Value, range: bool) -> Option<Sel> {
 
 /// `"Oct 30"`.
 fn short(d: Date) -> String {
-	d.strftime("%b %-d").to_string()
+	tr!("calendar.short_date", month = short_month(d), day = d.day())
 }
 
 /// `"Oct 30, 2026"`.
 fn long(d: Date) -> String {
-	d.strftime("%b %-d, %Y").to_string()
+	tr!(
+		"calendar.long_date",
+		month = short_month(d),
+		day = d.day(),
+		year = d.strftime("%Y").to_string()
+	)
 }
 
 /// Range `a`–`b` in words: `"Oct 24 – 30"`, `"Sep 28 – Oct 4"`, the year
@@ -305,7 +365,7 @@ fn span_text(a: Date, b: Date, year: bool) -> String {
 		return if year { long(a) } else { short(a) };
 	}
 	if a.year() != b.year() {
-		return format!("{} – {}", long(a), long(b));
+		return tr!("calendar.between_dates", start = long(a), end = long(b));
 	}
 	let end = if a.month() == b.month() {
 		b.day().to_string()
@@ -313,14 +373,14 @@ fn span_text(a: Date, b: Date, year: bool) -> String {
 		short(b)
 	};
 	let tail = if year {
-		format!(", {}", b.year())
+		tr!("calendar.year_suffix", year = b.year())
 	} else {
 		String::new()
 	};
-	format!("{} – {end}{tail}", short(a))
+	tr!("calendar.date_span", start = short(a), end = end, year = tail)
 }
 
-/// Weekday `w`'s index in `WEEKDAYS`.
+/// Weekday `w`'s index in a Monday-first week.
 fn wd_index(w: Weekday) -> usize {
 	usize::try_from(w.to_monday_zero_offset()).unwrap_or(0)
 }
@@ -409,13 +469,13 @@ fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId, cal: &mut Cal) {
 		icon(ui, bx);
 		let pop = el(ui, root, Tag::Div, "sf-date-pop");
 		ui.set_attr(pop, "role", "dialog");
-		ui.set_attr(pop, "aria-label", "Choose a date");
+		ui.set_attr(pop, "aria-label", tr!("calendar.choose_a_date"));
 		box_val = Some((bx, val, pop));
 		el(ui, pop, Tag::Div, "sf-cal-month")
 	} else if week {
 		let list = el(ui, root, Tag::Div, "sf-cal-presets");
 		ui.set_attr(list, "role", "listbox");
-		ui.set_attr(list, "aria-label", "Ranges");
+		ui.set_attr(list, "aria-label", tr!("calendar.ranges"));
 		presets = Some(list);
 		el(ui, root, Tag::Div, "sf-cal-week")
 	} else {
@@ -435,8 +495,8 @@ fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId, cal: &mut Cal) {
 			chips::append_icon(ui, b, Icon::ChevR);
 			b
 		};
-		let prev = step(ui, "-1", "Previous month");
-		let next = step(ui, "1", "Next month");
+		let prev = step(ui, "-1", &tr!("calendar.previous_month"));
+		let next = step(ui, "1", &tr!("calendar.next_month"));
 		(title, Some((prev, next)))
 	};
 	let wds = el(ui, host, Tag::Div, "sf-cal-wds");
@@ -473,7 +533,11 @@ fn draw<A: 'static>(ui: &mut Ui<A>, cal: &mut Cal) {
 			let pad = el(ui, parts.days, Tag::Span, "sf-cal-pad");
 			ui.set_attr(pad, "aria-hidden", "true");
 		}
-		let title = first.strftime("%B %Y").to_string();
+		let title = tr!(
+			"calendar.month_year",
+			month = month_name(first),
+			year = first.strftime("%Y").to_string()
+		);
 		ui.set_text(parts.title, &title);
 		ui.set_attr(parts.days, "aria-label", title);
 		if let Some((prev, next)) = parts.nav {
@@ -497,14 +561,24 @@ fn draw<A: 'static>(ui: &mut Ui<A>, cal: &mut Cal) {
 	};
 	for i in letters {
 		let wd = el(ui, parts.wds, Tag::Span, "sf-cal-wd");
-		ui.append_text(wd, WEEKDAYS[i].0);
-		ui.set_attr(wd, "title", WEEKDAYS[i].1);
+		ui.append_text(wd, &weekday_letter(i));
+		ui.set_attr(wd, "title", weekday_name(i));
 	}
 	for &d in &days {
 		let c = el(ui, parts.days, Tag::Span, "sf-cal-day");
 		ui.set_attr(c, "role", "gridcell");
 		ui.set_attr(c, "data-day", d.to_string());
-		ui.set_attr(c, "aria-label", d.strftime("%A, %B %-d, %Y").to_string());
+		ui.set_attr(
+			c,
+			"aria-label",
+			tr!(
+				"calendar.day_label",
+				weekday = weekday_name(wd_index(d.weekday())),
+				month = month_name(d),
+				day = d.day(),
+				year = d.strftime("%Y").to_string()
+			),
+		);
 		let col = if cfg.week {
 			days.iter().position(|&x| x == d).unwrap_or(0)
 		} else if cfg.sunday {

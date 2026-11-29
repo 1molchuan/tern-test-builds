@@ -1,0 +1,17 @@
+[web]
+no_player = "tern-player: nema reproduktora za pokretanje"
+corrupt_keyframe = "oštećen ključni kadar: {error}"
+
+[render]
+empty_clip = "prazna snimka"
+bad_header = "zaglavlje: {error}"
+unsupported_version = "snimka nije u formatu ompcast v2"
+bad_size = "neispravna veličina"
+malformed_event = "događaj {index}: neispravan format"
+bad_event = "događaj {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: nepoznat argument {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: GPU nije dostupan: {error}"
+time_error = "render: pri {time} ms: {error}"
+result = "{path} ({width}×{height} CSS px, okno {pane_width}×{pane_height})"

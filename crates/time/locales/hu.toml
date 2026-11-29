@@ -1,0 +1,18 @@
+[ago.compact]
+now = "most"
+minute = "{count} p"
+hour = "{count} ó"
+day = "{count} n"
+week = "{count} h"
+month = "{count} hó"
+year = "{count} év"
+
+[ago.prose]
+now = "épp most"
+yesterday = "tegnap"
+minute = "{count, plural, one {# perce} other {# perce}}"
+hour = "{count, plural, one {# órája} other {# órája}}"
+day = "{count, plural, one {# napja} other {# napja}}"
+week = "{count, plural, one {# hete} other {# hete}}"
+month = "{count, plural, one {# hónapja} other {# hónapja}}"
+year = "{count, plural, one {# éve} other {# éve}}"

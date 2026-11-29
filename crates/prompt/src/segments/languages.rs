@@ -315,9 +315,9 @@ pub struct EnvManager {
 	/// The element (and command) name.
 	name:        &'static str,
 	/// The designer's title.
-	title:       &'static str,
+	title_key:       &'static str,
 	/// The designer's one-line description.
-	about:       &'static str,
+	about_key:       &'static str,
 	/// The local version file.
 	file:        &'static str,
 	/// The prefix pyenv-style files and variables may put before versions
@@ -361,11 +361,11 @@ macro_rules! env_manager {
 		$icon:literal,
 		$sample:literal
 	) => {
-		#[doc = concat!("`", $name, "`: ", $about)]
+		#[doc = concat!("Version manager for `", $name, "`.")]
 		pub static $static: EnvManager = EnvManager {
 			name:        $name,
-			title:       $title,
-			about:       $about,
+			title_key:   $title,
+			about_key:   $about,
 			file:        $file,
 			prefix:      $prefix,
 			version_var: concat!($upper, "_VERSION"),
@@ -390,8 +390,8 @@ env_manager!(
 	PYENV,
 	"pyenv",
 	"PYENV",
-	"Python (pyenv)",
-	"The Python version pyenv selects here; hidden when it is the global one.",
+	"languages.python_pyenv",
+	"languages.the_python_version_pyenv_selects_here_hidden_when_it_is_the_",
 	".python-version",
 	"python-",
 	"blue",
@@ -403,8 +403,8 @@ env_manager!(
 	GOENV,
 	"goenv",
 	"GOENV",
-	"Go (goenv)",
-	"The Go version goenv selects here; hidden when it is the global one.",
+	"languages.go_goenv",
+	"languages.the_go_version_goenv_selects_here_hidden_when_it_is_the_glob",
 	".go-version",
 	"go-",
 	"blue",
@@ -416,8 +416,8 @@ env_manager!(
 	NODENV,
 	"nodenv",
 	"NODENV",
-	"Node.js (nodenv)",
-	"The Node.js version nodenv selects here; hidden when it is the global one.",
+	"languages.node_js_nodenv",
+	"languages.the_node_js_version_nodenv_selects_here_hidden_when_it_is_th",
 	".node-version",
 	"",
 	"black",
@@ -429,8 +429,8 @@ env_manager!(
 	RBENV,
 	"rbenv",
 	"RBENV",
-	"Ruby (rbenv)",
-	"The Ruby version rbenv selects here; hidden when it is the global one.",
+	"languages.ruby_rbenv",
+	"languages.the_ruby_version_rbenv_selects_here_hidden_when_it_is_the_gl",
 	".ruby-version",
 	"",
 	"red",
@@ -442,8 +442,8 @@ env_manager!(
 	LUAENV,
 	"luaenv",
 	"LUAENV",
-	"Lua (luaenv)",
-	"The Lua version luaenv selects here; hidden when it is the global one.",
+	"languages.lua_luaenv",
+	"languages.the_lua_version_luaenv_selects_here_hidden_when_it_is_the_gl",
 	".lua-version",
 	"",
 	"blue",
@@ -455,8 +455,8 @@ env_manager!(
 	JENV,
 	"jenv",
 	"JENV",
-	"Java (jenv)",
-	"The Java version jenv selects here; hidden when it is the global one.",
+	"languages.java_jenv",
+	"languages.the_java_version_jenv_selects_here_hidden_when_it_is_the_glo",
 	".java-version",
 	"",
 	"white",
@@ -468,8 +468,8 @@ env_manager!(
 	PLENV,
 	"plenv",
 	"PLENV",
-	"Perl (plenv)",
-	"The Perl version plenv selects here; hidden when it is the global one.",
+	"languages.perl_plenv",
+	"languages.the_perl_version_plenv_selects_here_hidden_when_it_is_the_gl",
 	".perl-version",
 	"",
 	"blue",
@@ -481,8 +481,8 @@ env_manager!(
 	PHPENV,
 	"phpenv",
 	"PHPENV",
-	"PHP (phpenv)",
-	"The PHP version phpenv selects here; hidden when it is the global one.",
+	"languages.php_phpenv",
+	"languages.the_php_version_phpenv_selects_here_hidden_when_it_is_the_gl",
 	".php-version",
 	"",
 	"magenta",
@@ -494,8 +494,8 @@ env_manager!(
 	SCALAENV,
 	"scalaenv",
 	"SCALAENV",
-	"Scala (scalaenv)",
-	"The Scala version scalaenv selects here; hidden when it is the global one.",
+	"languages.scala_scalaenv",
+	"languages.the_scala_version_scalaenv_selects_here_hidden_when_it_is_th",
 	".scala-version",
 	"",
 	"red",
@@ -600,12 +600,12 @@ impl Segment for EnvManager {
 		self.name
 	}
 
-	fn title(&self) -> &'static str {
-		self.title
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.title_key)
 	}
 
-	fn about(&self) -> &'static str {
-		self.about
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.about_key)
 	}
 
 	fn family(&self) -> Family {
@@ -790,12 +790,12 @@ impl Segment for Nvm {
 		"nvm"
 	}
 
-	fn title(&self) -> &'static str {
-		"Node.js (nvm)"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.node_js_nvm")
 	}
 
-	fn about(&self) -> &'static str {
-		"The Node.js version nvm put on PATH; hidden when it is nvm's default."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_node_js_version_nvm_put_on_path_hidden_when_it_is_nvm_s_")
 	}
 
 	fn family(&self) -> Family {
@@ -825,7 +825,7 @@ impl Segment for Nvm {
 	}
 
 	fn sample(&self) -> Out {
-		one("magenta", "black", "NODE_ICON", "22.4.1")
+		one("magenta", "black", "NODE_ICON", stencil_i18n::tr!("languages_preview.22_4_1"))
 	}
 }
 
@@ -837,12 +837,12 @@ impl Segment for Nodeenv {
 		"nodeenv"
 	}
 
-	fn title(&self) -> &'static str {
-		"Node.js environment (nodeenv)"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.node_js_environment_nodeenv")
 	}
 
-	fn about(&self) -> &'static str {
-		"The active nodeenv environment and its Node.js version; hidden outside one."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_active_nodeenv_environment_and_its_node_js_version_hidde")
 	}
 
 	fn family(&self) -> Family {
@@ -868,7 +868,7 @@ impl Segment for Nodeenv {
 	}
 
 	fn sample(&self) -> Out {
-		one("black", "green", "NODE_ICON", "v20.15.1 [env]")
+		one("black", "green", "NODE_ICON", stencil_i18n::tr!("languages_preview.v20_15_1_env"))
 	}
 }
 
@@ -891,12 +891,12 @@ impl Segment for JavaVersion {
 		"java_version"
 	}
 
-	fn title(&self) -> &'static str {
-		"Java version"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.java_version")
 	}
 
-	fn about(&self) -> &'static str {
-		"The version of the java on PATH; shown in Java, Gradle, sbt and Clojure projects."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_version_of_the_java_on_path_shown_in_java_gradle_sbt_and")
 	}
 
 	fn family(&self) -> Family {
@@ -932,7 +932,7 @@ impl Segment for JavaVersion {
 	}
 
 	fn sample(&self) -> Out {
-		one("red", "white", "JAVA_ICON", "21.0.4+7")
+		one("red", "white", "JAVA_ICON", stencil_i18n::tr!("languages_preview.21_0_4_7"))
 	}
 }
 
@@ -961,12 +961,12 @@ impl Segment for DotnetVersion {
 		"dotnet_version"
 	}
 
-	fn title(&self) -> &'static str {
-		".NET version"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.net_version")
 	}
 
-	fn about(&self) -> &'static str {
-		"The .NET SDK version `dotnet` selects here (global.json); shown in .NET projects."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_net_sdk_version_dotnet_selects_here_global_json_shown_in")
 	}
 
 	fn family(&self) -> Family {
@@ -991,7 +991,7 @@ impl Segment for DotnetVersion {
 	}
 
 	fn sample(&self) -> Out {
-		one("magenta", "white", "DOTNET_ICON", "8.0.303")
+		one("magenta", "white", "DOTNET_ICON", stencil_i18n::tr!("languages_preview.8_0_303"))
 	}
 }
 
@@ -1006,12 +1006,12 @@ impl Segment for PhpVersion {
 		"php_version"
 	}
 
-	fn title(&self) -> &'static str {
-		"PHP version"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.php_version")
 	}
 
-	fn about(&self) -> &'static str {
-		"The version of the php on PATH; shown in PHP projects."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_version_of_the_php_on_path_shown_in_php_projects")
 	}
 
 	fn family(&self) -> Family {
@@ -1037,7 +1037,7 @@ impl Segment for PhpVersion {
 	}
 
 	fn sample(&self) -> Out {
-		one("fuchsia", "grey93", "PHP_ICON", "8.3.9")
+		one("fuchsia", "grey93", "PHP_ICON", stencil_i18n::tr!("languages_preview.8_3_9"))
 	}
 }
 
@@ -1063,12 +1063,12 @@ impl Segment for LaravelVersion {
 		"laravel_version"
 	}
 
-	fn title(&self) -> &'static str {
-		"Laravel version"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.laravel_version")
 	}
 
-	fn about(&self) -> &'static str {
-		"The Laravel framework version of the app around this directory; hidden elsewhere."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_laravel_framework_version_of_the_app_around_this_directo")
 	}
 
 	fn family(&self) -> Family {
@@ -1105,7 +1105,7 @@ impl Segment for LaravelVersion {
 	}
 
 	fn sample(&self) -> Out {
-		one("maroon", "white", "LARAVEL_ICON", "11.15.0")
+		one("maroon", "white", "LARAVEL_ICON", stencil_i18n::tr!("languages_preview.11_15_0"))
 	}
 }
 
@@ -1152,12 +1152,12 @@ impl Segment for SwiftVersion {
 		"swift_version"
 	}
 
-	fn title(&self) -> &'static str {
-		"Swift version"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.swift_version")
 	}
 
-	fn about(&self) -> &'static str {
-		"The version of the swift on PATH; hidden without swift."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_version_of_the_swift_on_path_hidden_without_swift")
 	}
 
 	fn family(&self) -> Family {
@@ -1189,7 +1189,7 @@ impl Segment for SwiftVersion {
 	}
 
 	fn sample(&self) -> Out {
-		one("magenta", "white", "SWIFT_ICON", "5.10.1")
+		one("magenta", "white", "SWIFT_ICON", stencil_i18n::tr!("languages_preview.5_10_1"))
 	}
 }
 
@@ -1201,12 +1201,12 @@ impl Segment for Package {
 		"package"
 	}
 
-	fn title(&self) -> &'static str {
-		"Package"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.package")
 	}
 
-	fn about(&self) -> &'static str {
-		"name@version from the nearest package.json; hidden when it has no name or version."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.name_version_from_the_nearest_package_json_hidden_when_it_ha")
 	}
 
 	fn family(&self) -> Family {
@@ -1231,7 +1231,7 @@ impl Segment for Package {
 	}
 
 	fn sample(&self) -> Out {
-		one("cyan", COLOR1, "PACKAGE_ICON", "my-app@1.4.2")
+		one("cyan", COLOR1, "PACKAGE_ICON", stencil_i18n::tr!("languages_preview.my_app_1_4_2"))
 	}
 }
 
@@ -1261,12 +1261,12 @@ impl Segment for Rvm {
 		"rvm"
 	}
 
-	fn title(&self) -> &'static str {
-		"Ruby (rvm)"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.ruby_rvm")
 	}
 
-	fn about(&self) -> &'static str {
-		"The Ruby version rvm selected; hidden outside rvm rubies."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_ruby_version_rvm_selected_hidden_outside_rvm_rubies")
 	}
 
 	fn family(&self) -> Family {
@@ -1302,7 +1302,7 @@ impl Segment for Rvm {
 	}
 
 	fn sample(&self) -> Out {
-		one("240", COLOR1, "RUBY_ICON", "3.3.4")
+		one("240", COLOR1, "RUBY_ICON", stencil_i18n::tr!("languages_preview.3_3_4"))
 	}
 }
 
@@ -1314,12 +1314,12 @@ impl Segment for Chruby {
 		"chruby"
 	}
 
-	fn title(&self) -> &'static str {
-		"Ruby (chruby)"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.ruby_chruby")
 	}
 
-	fn about(&self) -> &'static str {
-		"The Ruby engine and version chruby selected; hidden without one."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_ruby_engine_and_version_chruby_selected_hidden_without_o")
 	}
 
 	fn family(&self) -> Family {
@@ -1342,7 +1342,7 @@ impl Segment for Chruby {
 	}
 
 	fn sample(&self) -> Out {
-		one("red", COLOR1, "RUBY_ICON", "ruby 3.3.4")
+		one("red", COLOR1, "RUBY_ICON", stencil_i18n::tr!("languages_preview.ruby_3_3_4"))
 	}
 }
 
@@ -1359,12 +1359,12 @@ impl Segment for Fvm {
 		"fvm"
 	}
 
-	fn title(&self) -> &'static str {
-		"Flutter (fvm)"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.flutter_fvm")
 	}
 
-	fn about(&self) -> &'static str {
-		"The Flutter version fvm pinned for this project; hidden elsewhere."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_flutter_version_fvm_pinned_for_this_project_hidden_elsew")
 	}
 
 	fn family(&self) -> Family {
@@ -1406,7 +1406,7 @@ impl Segment for Fvm {
 	}
 
 	fn sample(&self) -> Out {
-		one("blue", COLOR1, "FLUTTER_ICON", "3.22.2")
+		one("blue", COLOR1, "FLUTTER_ICON", stencil_i18n::tr!("languages_preview.3_22_2"))
 	}
 }
 
@@ -1434,12 +1434,12 @@ impl Segment for Perlbrew {
 		"perlbrew"
 	}
 
-	fn title(&self) -> &'static str {
-		"Perl (perlbrew)"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.perl_perlbrew")
 	}
 
-	fn about(&self) -> &'static str {
-		"The Perl version perlbrew selected; shown in Perl projects."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_perl_version_perlbrew_selected_shown_in_perl_projects")
 	}
 
 	fn family(&self) -> Family {
@@ -1471,7 +1471,7 @@ impl Segment for Perlbrew {
 	}
 
 	fn sample(&self) -> Out {
-		one("blue", COLOR1, "PERL_ICON", "5.40.0")
+		one("blue", COLOR1, "PERL_ICON", stencil_i18n::tr!("languages_preview.5_40_0"))
 	}
 }
 
@@ -1512,12 +1512,12 @@ impl Segment for HaskellStack {
 		"haskell_stack"
 	}
 
-	fn title(&self) -> &'static str {
-		"Haskell (stack)"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.haskell_stack")
 	}
 
-	fn about(&self) -> &'static str {
-		"The GHC version of the stack project here (or STACK_YAML's); hidden outside one."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.the_ghc_version_of_the_stack_project_here_or_stack_yaml_s_hi")
 	}
 
 	fn family(&self) -> Family {
@@ -1551,7 +1551,7 @@ impl Segment for HaskellStack {
 	}
 
 	fn sample(&self) -> Out {
-		one("yellow", COLOR1, "HASKELL_ICON", "ghc-9.6.6")
+		one("yellow", COLOR1, "HASKELL_ICON", stencil_i18n::tr!("languages_preview.ghc_9_6_6"))
 	}
 }
 
@@ -1771,12 +1771,12 @@ impl Segment for Asdf {
 		"asdf"
 	}
 
-	fn title(&self) -> &'static str {
-		"asdf tools"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.asdf_tools")
 	}
 
-	fn about(&self) -> &'static str {
-		"Each tool version asdf pins here (.tool-versions); global versions are hidden."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("languages.each_tool_version_asdf_pins_here_tool_versions_global_versio")
 	}
 
 	fn family(&self) -> Family {

@@ -1,0 +1,30 @@
+[grid]
+label = "Terminál"
+input = "Terminálbemenet"
+copied = "Másolva"
+back_to_live = "Vissza az élő nézethez"
+latest = "Legújabb"
+lines_below = "{count, plural, one {{count} sor lejjebb} other {{count} sor lejjebb}}"
+turn = "{count}. forduló"
+turn_of = "{turn}. forduló ({total} fordulóból)"
+
+[prompt]
+toolbar = "Parancssorok"
+previous = "Előző parancssor"
+next = "Következő parancssor"
+live = "Élő"
+new_lines = "{count} új sor"
+failed = "A parancs sikertelen"
+failed_actions = "A parancs sikertelen: további műveletek"
+fold = "{count, plural, other {{digits} sor · Összecsukás}}"
+unfold = "{count, plural, other {{digits} összecsukott sor · Kibontás}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms} ms"
+seconds = "{seconds},{tenths} s"
+minutes_seconds = "{minutes} p {seconds} mp"
+
+[link]
+open_command = "{url}  Megnyitás ⌘-kattintással"
+open_control = "{url}  Megnyitás Ctrl-kattintással"

@@ -65,7 +65,7 @@ impl PlanSheet {
 			let phased = self.plan.phases.iter().any(|p| !p.todos.is_empty());
 			phases.push(Phase {
 				id:        "todos".into(),
-				title:     phased.then(|| "To do".into()),
+				title:     phased.then(|| stencil_i18n::tr!("overlays_plan.to_do").into_owned().into()),
 				items:     items(&self.plan.todos),
 				collapsed: None,
 			});
@@ -93,7 +93,7 @@ impl PlanSheet {
 fn phase_title(index: usize, name: &str) -> String {
 	let name = name.trim();
 	if name.is_empty() {
-		format!("Phase {}", index + 1)
+		stencil_i18n::tr!("overlays_plan.phase", number = index + 1)
 	} else {
 		name.to_owned()
 	}
@@ -129,9 +129,12 @@ impl Overlay for PlanSheet {
 
 	fn node(&self, _id: &str) -> Node<Msg> {
 		let key = Self::KEY;
-		let head = match self.plan.name.as_deref().filter(|n| !n.trim().is_empty()) {
-			Some(name) => format!("{} proposes a plan: **{name}**", self.agent),
-			None => format!("{} proposes a plan", self.agent),
+		let head = if let Some(name) = self.plan.name.as_deref().filter(|n| !n.trim().is_empty()) {
+			stencil_i18n::tr!(
+				"overlays_plan.proposes_named_plan", agent = self.agent.as_str(), name = name,
+			)
+		} else {
+			stencil_i18n::tr!("overlays_plan.proposes_a_plan", agent = self.agent.as_str())
 		};
 		let mut body = ui::col()
 			.gap("md")
@@ -162,10 +165,13 @@ impl Overlay for PlanSheet {
 				.role("omp.ask.input")
 				.text(self.reason.text.as_str())
 				.cursor(self.reason.cursor)
-				.placeholder("Type what to change to ask for a revision")
+				.placeholder(stencil_i18n::tr!("overlays_plan.type_what_to_change_to_ask_for_a_revision").into_owned())
 				.on_edit(move |e| msg(key, Action::Edit(e.clone())))
 				.on_undo(msg(key, Action::Undo)),
 		);
+		let revise = stencil_i18n::tr!("overlays_plan.revise");
+		let accept = stencil_i18n::tr!("overlays_plan.accept");
+		let accept_hint = stencil_i18n::tr!("overlays_plan.enter_type_to_revise");
 		let revising = self.reason().is_some();
 		ui::overlay()
 			.anchor(ui::Anchor::Bottom)
@@ -176,7 +182,7 @@ impl Overlay for PlanSheet {
 			.child(body.child(actions_row(key, &[
 				Button {
 					act:     "cancel",
-					label:   "Cancel",
+					label:   &stencil_i18n::tr!("overlays_plan.cancel"),
 					keys:    &["escape"],
 					hint:    "escape",
 					primary: false,
@@ -184,7 +190,7 @@ impl Overlay for PlanSheet {
 				if revising {
 					Button {
 						act:     "revise",
-						label:   "Revise",
+						label:   &revise,
 						keys:    &["enter"],
 						hint:    "enter",
 						primary: true,
@@ -192,9 +198,9 @@ impl Overlay for PlanSheet {
 				} else {
 					Button {
 						act:     "accept",
-						label:   "Accept",
+						label:   &accept,
 						keys:    &["enter"],
-						hint:    "enter · type to revise",
+						hint:    &accept_hint,
 						primary: true,
 					}
 				},

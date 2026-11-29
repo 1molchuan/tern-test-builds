@@ -1,0 +1,62 @@
+[bundle]
+executable = "{path} nimeä ei suoriteta"
+helper = "{helper} tarvitsee toimeenpanon: --helper PATH"
+icon = "asiakirjakuvake {path}: {error}"
+not_a_bundle = "{path} on olemassa eikä se ole sovelluspaketti"
+not_a_file = "ei tiedosto"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} ei hyväksy kiistoja"
+associate_done = "{app}: {done} {name} ({id}) tälle käyttäjälle:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  kansiot"
+associate_handler = "  {scheme}://:n oletuskäsittelijä: {answer}"
+associate_nothing = "{app}: ei mitään {verb}ille"
+associate_terminal = "  pääteemulaattori"
+associate_unavailable = "{verb}: rakennettu ilman `associations`-ominaisuutta"
+bundle_argument = "nippu: odottamaton väite {other}"
+bundle_error = "nippu: {error}"
+bundle_executable = "nippu: ei löydy tätä suoritusta: {error}"
+bundle_file = "nippu: {file}: {error}"
+bundle_icon = "nippu: vain macOS rakentaa upottaa sovelluksen kuvakkeen; siirtää sen .icns --icns FILE"
+bundle_macos_only = "nippu: sovellusnippu pitää MacOS-suoritinta; nimeä MacOS-rakenne --exe PATH:lla"
+bundle_written = "{app}: kirjoitti {path} ({id} {version})"
+current_handler = "tämä sovellus"
+failure = "{app}: {error}"
+help_arguments = "apu ei vie mitään, ei {arguments}"
+missing_flag_value = "{flag} tarvitsee arvon"
+other_handler = "toinen sovellus (tai ei)"
+registered = "rekisteröity"
+unregistered = "rekisteröimätön"
+usage = "käyttö: {name} [{exit_flag}] [ARGS]\n       {name}-rekisteriin kirjaamaton\n       {name}-nippu [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} auttaa"
+usage_failure = "{name}: {msg}\nks. `{name} {topic}`"
+
+[control]
+no_channel = "{line}: Tässä ikkunassa ei ole ohjauskanavaa"
+no_extension = "`{set}`-laajennus ei johda tässä ikkunassa"
+no_other_window = "tällä isännöitsijällä ei ole muuta ikkunaa"
+unknown_extension_command = "{head}: ei tämän laajennuksen komentoa"
+
+[gpu]
+preference = "STENCIL_GPU={value}: odotettavissa `high-performance`, `low-power` tai `cpu`"
+rendering_on = "stencil-window: renderöinti {gpu}:lla"
+timestamps_unavailable = "stencil-window: GPU-aikaleimat eivät saatavilla; ainoastaan CPU-merkintä"
+unavailable = "ei grafiikkasuoritinta: {error}"
+
+[grammar]
+argument_missing = "{command}: puuttuva argumentti"
+arity = "{command}: odotettu {n}-väittely(t), saatu {count}"
+bad_number = "{command}: huono numero {text}"
+expected_alternatives = "odotettavissa {rest} tai {last}"
+expected_nothing = "ei odottanut mitään"
+expected_number = "{command}: {what}:n odotettu määrä, saatu {got}"
+expected_one = "odotettavissa {last}"
+expected_switch = "{command}: odotetaan pois, saatiin {value}"
+invalid_argument = "{command} < {name} >: {error} (saatu {text})"
+nothing = "ei mitään"
+unterminated_string = "päättymätön jousi"
+
+[hung_gpu]
+invalid_list = "`hung` ei ole lista"
+invalid_name = "ei nimi"

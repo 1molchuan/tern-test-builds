@@ -19,6 +19,7 @@
 
 use std::{path::PathBuf, rc::Rc};
 
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{Empty, InlineEdit, Menu, MenuItem};
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, ui};
@@ -89,60 +90,57 @@ impl Panel {
 		let path = default_path(name).to_string_lossy().into_owned();
 		let r = ui!(ui, host =>
 			<div class="dt-rec">
-				<div class="dt-toolbar dt-rec-bar" role="toolbar" aria-label="Recorder">
-					<button ref=record class="dt-rec-btn rec" title="Start recording  ⌘E"
-						aria-label="Start recording" aria-pressed="false"
+				<div class="dt-toolbar dt-rec-bar" role="toolbar" aria-label={tr!("recorder.toolbar")}>
+					<button ref=record class="dt-rec-btn rec" title={tr!("recorder.start_tooltip")}
+						aria-label={tr!("recorder.start")} aria-pressed="false"
 						on:click={|dt: &mut Front, _| toggle_recording(dt)}>
 						<span class="dt-rec-dot" aria-hidden="true"/>
-						<span ref=record_text>"Start recording"</span>
+						<span ref=record_text>{tr!("recorder.start")}</span>
 					</button>
 					<span class="dt-sep" aria-hidden="true"/>
-					<button ref=replay class="dt-rec-btn dt-rec-replay" title="Replay the steps  ⌘⏎"
-						aria-label="Replay"
+					<button ref=replay class="dt-rec-btn dt-rec-replay" title={tr!("recorder.replay_tooltip")}
+						aria-label={tr!("recorder.replay")}
 						on:click={|dt: &mut Front, _| toggle_replay(dt)}>
-						<i:play class="play"/><i:stop class="stop"/><span ref=replay_text>"Replay"</span>
+						<i:play class="play"/><i:stop class="stop"/><span ref=replay_text>{tr!("recorder.replay")}</span>
 					</button>
-					<button ref=speed class="dt-rec-btn" title="Replay speed"
-						aria-label="Replay speed" aria-haspopup="menu"
+					<button ref=speed class="dt-rec-btn" title={tr!("recorder.speed")}
+						aria-label={tr!("recorder.speed")} aria-haspopup="menu"
 						on:click={|dt: &mut Front, _| speed_menu(dt)}>
-						<span ref=speed_text>"Normal"</span><i:chev/>
+						<span ref=speed_text>{tr!("recorder.speed_normal")}</span><i:chev/>
 					</button>
 					<span class="dt-sep" aria-hidden="true"/>
-					<button class="dt-tool" title="Copy as scenario" aria-label="Copy as scenario"
+					<button class="dt-tool" title={tr!("recorder.copy")} aria-label={tr!("recorder.copy")}
 						on:click={|dt: &mut Front, _| dt.send(Request::Recorder(R::Copy))}><i:copy/></button>
-					<button class="dt-tool" title="Clear steps" aria-label="Clear steps"
+					<button class="dt-tool" title={tr!("recorder.clear")} aria-label={tr!("recorder.clear")}
 						on:click={|dt: &mut Front, _| dt.send(Request::Recorder(R::Clear))}><i:trash/></button>
 					<span class="dt-fill"/>
 					<span ref=count class="dt-rec-count"/>
 				</div>
-				<div ref=list class="dt-rec-list" role="list" aria-label="Steps">
+				<div ref=list class="dt-rec-list" role="list" aria-label={tr!("recorder.steps")}>
 					<div ref=empty class="dt-empty dt-rec-empty"/>
 					<div ref=add_row class="dt-rec-step dt-rec-add" role="listitem">
 						<span class="n" aria-hidden="true">"+"</span>
-						<input ref=add class="dt-rec-line" placeholder="Add a step: click .sel · key Meta+k · shot name · wait 500"
-							aria-label="Add a step" spellcheck="false" autocomplete="off"/>
+						<input ref=add class="dt-rec-line" placeholder={tr!("recorder.add_hint")}
+							aria-label={tr!("recorder.add")} spellcheck="false" autocomplete="off"/>
 					</div>
 				</div>
-				<div class="dt-toolbar dt-rec-save" role="group" aria-label="Save">
-					<label class="dt-rec-fld">"Name"
-						<input ref=name class="dt-rec-in" aria-label="Recording name"
+				<div class="dt-toolbar dt-rec-save" role="group" aria-label={tr!("recorder.save")}>
+					<label class="dt-rec-fld">{tr!("recorder.name")}
+						<input ref=name class="dt-rec-in" aria-label={tr!("recorder.recording_name")}
 							spellcheck="false" autocomplete="off"/>
 					</label>
-					<label class="dt-rec-fld path">"Save to"
-						<input ref=path class="dt-rec-in" aria-label="Save to file"
+					<label class="dt-rec-fld path">{tr!("recorder.save_to")}
+						<input ref=path class="dt-rec-in" aria-label={tr!("recorder.save_file")}
 							spellcheck="false" autocomplete="off"/>
 					</label>
-					<button class="dt-rec-btn" title="Save the scenario" aria-label="Save"
-						on:click={|dt: &mut Front, _| save(dt)}><i:save/>"Save"</button>
+					<button class="dt-rec-btn" title={tr!("recorder.save_tooltip")} aria-label={tr!("recorder.save")}
+						on:click={|dt: &mut Front, _| save(dt)}><i:save/>{tr!("recorder.save")}</button>
 					<span ref=note class="dt-rec-note" role="status"/>
 				</div>
 			</div>
 		);
 		Empty::<Front>::default()
-			.body(concat!(
-				"Record clicks, typing, keys, scrolls and drags in the inspected window ",
-				"as scenario steps."
-			))
+			.body(tr!("recorder.empty"))
 			.skin(stencil_kit::EmptySkin { root: "dt-rec-empty", ..Default::default() })
 			.mount_into(ui, r.empty);
 		let add = r.add;
@@ -222,26 +220,26 @@ impl Panel {
 		ui.toggle_class(panel.record, "on", recording);
 		ui.set_attr(panel.record, "aria-pressed", if recording { "true" } else { "false" });
 		let (label, title) = if recording {
-			("Stop recording", "Stop recording  ⌘E")
+			(tr!("recorder.stop"), tr!("recorder.stop_tooltip"))
 		} else {
-			("Start recording", "Start recording  ⌘E")
+			(tr!("recorder.start"), tr!("recorder.start_tooltip"))
 		};
-		ui.set_text(panel.record_text, label);
+		ui.set_text(panel.record_text, &label);
 		ui.set_attr(panel.record, "aria-label", label);
 		ui.set_attr(panel.record, "title", title);
 		let (label, title) = if model.replaying {
-			("Stop replay", "Stop the replay  ⌘⏎")
+			(tr!("recorder.stop_replay"), tr!("recorder.stop_replay_tooltip"))
 		} else {
-			("Replay", "Replay the steps  ⌘⏎")
+			(tr!("recorder.replay"), tr!("recorder.replay_tooltip"))
 		};
-		ui.set_text(panel.replay_text, label);
+		ui.set_text(panel.replay_text, &label);
 		ui.set_attr(panel.replay, "aria-label", label);
 		ui.set_attr(panel.replay, "title", title);
 		ui.toggle_class(panel.replay, "on", model.replaying);
 		ui.toggle_class(panel.replay, "off", model.steps.is_empty());
-		ui.set_text(panel.speed_text, model.speed.label());
+		ui.set_text(panel.speed_text, &model.speed.label());
 		let n = model.steps.len();
-		ui.set_text(panel.count, &format!("{n} {}", if n == 1 { "step" } else { "steps" }));
+		ui.set_text(panel.count, &tr!("recorder.step_count", count = n));
 		ui.toggle_class(panel.empty, "gone", n > 0 || recording);
 		ui.toggle_class(panel.root, "recording", recording);
 
@@ -267,8 +265,8 @@ impl Panel {
 /// Shows the outcome of the last copy or save.
 fn render_note(ui: &mut Ui<Front>, note: NodeId, model: &super::Model) {
 	let (text, class) = match (&model.saved, model.copied) {
-		(_, true) => ("Copied as scenario".to_owned(), "ok"),
-		(Some(Ok(path)), _) => (format!("Saved {}", path.display()), "ok"),
+		(_, true) => (tr!("recorder.copied").into_owned(), "ok"),
+		(Some(Ok(path)), _) => (tr!("recorder.saved", path = path.display().to_string()), "ok"),
 		(Some(Err(e)), _) => (e.clone(), "bad"),
 		(None, false) => (String::new(), ""),
 	};
@@ -284,16 +282,16 @@ fn mount_row(ui: &mut Ui<Front>, list: NodeId, before: NodeId, i: usize) -> Row 
 			<span class="n" aria-hidden="true">{(i + 1).to_string()}</span>
 			<span class="dt-rec-st" aria-hidden="true"><i:play class="st-run"/><i:check class="st-done"/><i:x-circle class="st-bad"/></span>
 			<span ref=tools class="dt-rec-tools">
-				<button class="dt-tool sm" title="Add a wait after" aria-label="Add a wait after"
+				<button class="dt-tool sm" title={tr!("recorder.add_wait")} aria-label={tr!("recorder.add_wait")}
 					on:click={move |dt: &mut Front, _| {
 						dt.send(Request::Recorder(R::Insert { index: i + 1, line: "wait 500".to_owned() }));
 					}}><i:timer/></button>
-				<button class="dt-tool sm" title="Add a shot after" aria-label="Add a shot after"
+				<button class="dt-tool sm" title={tr!("recorder.add_shot")} aria-label={tr!("recorder.add_shot")}
 					on:click={move |dt: &mut Front, _| {
 						let line = format!("shot {}-{}", shot_stem(dt), i + 2);
 						dt.send(Request::Recorder(R::Insert { index: i + 1, line }));
 					}}><i:image/></button>
-				<button class="dt-tool sm" title="Delete step" aria-label="Delete step"
+				<button class="dt-tool sm" title={tr!("recorder.delete_step")} aria-label={tr!("recorder.delete_step")}
 					on:click={move |dt: &mut Front, _| dt.send(Request::Recorder(R::Delete(i)))}><i:x/></button>
 			</span>
 			<span ref=msg class="dt-rec-msg" role="alert"/>
@@ -302,7 +300,7 @@ fn mount_row(ui: &mut Ui<Front>, list: NodeId, before: NodeId, i: usize) -> Row 
 	ui.insert_before(list, r.root, Some(before));
 	let line = InlineEdit::<Front>::default()
 		.class("dt-rec-line")
-		.label(format!("Step {}", i + 1))
+		.label(tr!("recorder.step", index = i + 1))
 		.focus_on_mount(false)
 		.on_key(|_, ev| {
 			let plain_enter = ev.key == Some(Key::Enter) && !ev.mods.primary && !ev.mods.secondary;
@@ -397,8 +395,8 @@ fn speed_menu(dt: &mut Front) {
 			.on_click(move |dt: &mut Front| dt.send(Request::Recorder(R::Speed(speed))))
 	});
 	let menu = Menu::<Front>::default()
-		.label("Replay speed")
-		.item(MenuItem::section("Replay speed"))
+		.label(tr!("recorder.speed"))
+		.item(MenuItem::section(tr!("recorder.speed")))
 		.items(items);
 	let anchor = dt.panels.recorder.speed;
 	dt.open_menu_below(menu, anchor);

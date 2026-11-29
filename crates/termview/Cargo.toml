@@ -11,6 +11,7 @@ stencil-hash.workspace = true
 bytemuck.workspace = true
 stencil-fonts-symbols.workspace = true
 stencil-icons.workspace = true
+stencil-i18n.workspace = true
 stencil-kit.workspace = true
 stencil-math.workspace = true
 stencil-term.workspace = true

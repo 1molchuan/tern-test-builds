@@ -681,7 +681,7 @@ pub fn css_wide(input: &mut Parser<'_>) -> PResult<CssWide> {
 		"inherit" => Ok(CssWide::Inherit),
 		"initial" => Ok(CssWide::Initial),
 		"unset" => Ok(CssWide::Unset),
-		_ => invalid("not a CSS-wide keyword"),
+		_ => invalid(stencil_i18n::tr!("error.not_a_css_wide_keyword")),
 	}
 }
 
@@ -855,12 +855,12 @@ fn kw_set(input: &mut Parser<'_>, alone: K, allowed: &[K]) -> PResult<Value> {
 	let mut list = Vec::new();
 	while let Ok(k) = input.try_parse(|i| values::keyword(i, allowed)) {
 		if list.contains(&k) {
-			return invalid(format!("duplicate `{}`", k.name()));
+			return invalid(stencil_i18n::tr!("error.duplicate", detail = k.name()));
 		}
 		list.push(k);
 	}
 	if list.is_empty() {
-		return invalid("expected a keyword");
+		return invalid(stencil_i18n::tr!("error.expected_a_keyword"));
 	}
 	Ok(Value::Keywords(list.into()))
 }
@@ -876,7 +876,7 @@ fn contain(input: &mut Parser<'_>) -> PResult<Value> {
 		&& list.contains(&K::Size)
 		&& list.contains(&K::InlineSize)
 	{
-		return invalid("`size` and `inline-size` are exclusive");
+		return invalid(stencil_i18n::tr!("error.size_and_inline_size_are_exclusive"));
 	}
 	Ok(set)
 }
@@ -896,7 +896,7 @@ fn text_fit(input: &mut Parser<'_>) -> PResult<Value> {
 			_ => values::FitTarget::Consistent,
 		};
 	let limit = match input.try_parse(Parser::expect_percentage) {
-		Ok(fraction) if fraction < 0.0 => return invalid("`text-fit` takes no negative limit"),
+		Ok(fraction) if fraction < 0.0 => return invalid(stencil_i18n::tr!("error.text_fit_takes_no_negative_limit")),
 		Ok(fraction) => Some(fraction),
 		Err(_) => None,
 	};
@@ -914,7 +914,7 @@ fn line_width(input: &mut Parser<'_>) -> PResult<Length> {
 	}
 	let l = values::length(input, false)?;
 	if matches!(l, Length::Percent(_)) {
-		return invalid("line widths cannot be percentages");
+		return invalid(stencil_i18n::tr!("error.line_widths_cannot_be_percentages"));
 	}
 	Ok(l)
 }
@@ -933,7 +933,7 @@ fn alpha(input: &mut Parser<'_>) -> PResult<Value> {
 fn non_negative(input: &mut Parser<'_>) -> PResult<Value> {
 	let n = values::number(input)?;
 	if n < 0.0 {
-		return invalid("negative value");
+		return invalid(stencil_i18n::tr!("error.negative_value"));
 	}
 	Ok(Value::Number(n))
 }
@@ -948,7 +948,7 @@ fn zoom(input: &mut Parser<'_>) -> PResult<Value> {
 		return Ok(Value::Number(1.0));
 	}
 	match values::number_or_percent(input)? {
-		n if n < 0.0 => invalid("negative zoom"),
+		n if n < 0.0 => invalid(stencil_i18n::tr!("error.negative_zoom")),
 		0.0 => Ok(Value::Number(1.0)),
 		n => Ok(Value::Number(n)),
 	}
@@ -964,7 +964,7 @@ fn font_weight(input: &mut Parser<'_>) -> PResult<Value> {
 			"bold" => Ok(Value::Number(700.0)),
 			"bolder" => Ok(Value::Keyword(K::Bolder)),
 			"lighter" => Ok(Value::Keyword(K::Lighter)),
-			_ => invalid(format!("unexpected `{name}` in font-weight")),
+			_ => invalid(stencil_i18n::tr!("error.unexpected_in_font_weight", name = &*name)),
 		},
 		t => unexpected(&t),
 	}
@@ -1035,7 +1035,7 @@ fn timeline(input: &mut Parser<'_>) -> PResult<Timeline> {
 					"inline" if axis.is_none() => axis = Some(ScrollAxis::Inline),
 					"x" if axis.is_none() => axis = Some(ScrollAxis::X),
 					"y" if axis.is_none() => axis = Some(ScrollAxis::Y),
-					_ => return invalid(format!("unexpected `{name}` in scroll()")),
+					_ => return invalid(stencil_i18n::tr!("error.unexpected_in_scroll", name = &*name)),
 				}
 			}
 			Ok(Timeline::Scroll(scroller.unwrap_or_default(), axis.unwrap_or_default()))
@@ -1093,7 +1093,7 @@ fn iteration_count(input: &mut Parser<'_>) -> PResult<f32> {
 	}
 	let n = values::number(input)?;
 	if n < 0.0 {
-		return invalid("negative iteration count");
+		return invalid(stencil_i18n::tr!("error.negative_iteration_count"));
 	}
 	Ok(n)
 }
@@ -1117,7 +1117,7 @@ fn content(input: &mut Parser<'_>) -> PResult<Value> {
 		}
 	}
 	if items.is_empty() {
-		return invalid("expected content");
+		return invalid(stencil_i18n::tr!("error.expected_content"));
 	}
 	Ok(Value::Content(items))
 }
@@ -1146,7 +1146,7 @@ fn dasharray(input: &mut Parser<'_>) -> PResult<Value> {
 		dashes.push(values::length(input, true)?);
 	}
 	if dashes.is_empty() {
-		return invalid("expected dash lengths");
+		return invalid(stencil_i18n::tr!("error.expected_dash_lengths"));
 	}
 	Ok(Value::Dashes(dashes))
 }
@@ -1226,8 +1226,8 @@ fn rim_width(input: &mut Parser<'_>) -> PResult<Value> {
 	}
 	let l = values::length(input, false)?;
 	match l {
-		Length::Percent(_) => invalid("`-stencil-rim-width` cannot be a percentage"),
-		Length::Px(px) if px < 0.0 => invalid("`-stencil-rim-width` cannot be negative"),
+		Length::Percent(_) => invalid(stencil_i18n::tr!("error.stencil_rim_width_cannot_be_a_percentage")),
+		Length::Px(px) if px < 0.0 => invalid(stencil_i18n::tr!("error.stencil_rim_width_cannot_be_negative")),
 		l => Ok(Value::Length(l)),
 	}
 }
@@ -1264,7 +1264,7 @@ fn grid_line(input: &mut Parser<'_>) -> PResult<GridLine> {
 		if let Ok(span) = u16::try_from(n) {
 			return Ok(GridLine::Span(span));
 		}
-		return invalid(format!("a grid line span must be 1..=65535, got {n}"));
+		return invalid(stencil_i18n::tr!("error.a_grid_line_span_must_be_1_65535", n = n));
 	}
 	let n = values::integer(input)?;
 	Ok(GridLine::Line(i16::try_from(n).unwrap_or(if n < 0 { i16::MIN } else { i16::MAX })))
@@ -1288,7 +1288,7 @@ fn hold(input: &mut Parser<'_>) -> PResult<Value> {
 	}
 	let n = values::number(input)?;
 	if !n.is_finite() || n <= 0.0 {
-		return invalid("-stencil-hold must be a positive number");
+		return invalid(stencil_i18n::tr!("error.stencil_hold_must_be_a_positive_number"));
 	}
 	Ok(Value::Number(n))
 }
@@ -1479,7 +1479,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 			}
 			match values::integer(input)? {
 				n if n >= 1 => Ok(Value::Integer(n)),
-				_ => invalid("`line-clamp` needs a positive integer"),
+				_ => invalid(stencil_i18n::tr!("error.line_clamp_needs_a_positive_integer")),
 			}
 		},
 		P::WhiteSpace => {
@@ -1518,7 +1518,7 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 			if (0..=255).contains(&strength) {
 				Ok(Value::Integer(strength))
 			} else {
-				values::invalid(format!("thickening strength {strength} is outside 0–255"))
+				values::invalid(stencil_i18n::tr!("error.thickening_strength_is_outside_0_255", strength = strength.to_string()))
 			}
 		},
 		P::TabSize => {
@@ -1578,10 +1578,10 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 		P::StrokeLinecap => kw(input, &[K::Butt, K::Round, K::Square]),
 		P::StrokeLinejoin => kw(input, &[K::Miter, K::Round, K::Bevel]),
 		P::StrokeDasharray => dasharray(input),
-		P::All => invalid("`all` only accepts CSS-wide keywords"),
+		P::All => invalid(stencil_i18n::tr!("error.all_only_accepts_css_wide_keywords")),
 		other => match other.syntax() {
 			Some(syntax) => syntax.parse(input),
-			None => invalid(format!("`{}` is not a longhand", other.name())),
+			None => invalid(stencil_i18n::tr!("error.is_not_a_longhand", detail = other.name())),
 		},
 	}
 }
@@ -1754,7 +1754,7 @@ fn line(input: &mut Parser<'_>) -> PResult<(Length, Value, Value)> {
 		break;
 	}
 	if width.is_none() && style.is_none() && color.is_none() {
-		return invalid("expected a width, style or color");
+		return invalid(stencil_i18n::tr!("error.expected_a_width_style_or_color"));
 	}
 	Ok((
 		width.unwrap_or(Length::Px(3.0)),
@@ -1769,7 +1769,7 @@ fn corner_radii(input: &mut Parser<'_>) -> PResult<[(Length, Length); 4]> {
 	let non_negative = |i: &mut Parser<'_>| {
 		let l = values::length(i, false)?;
 		match l.split() {
-			Some((_, v)) if v < 0.0 => invalid("negative radius"),
+			Some((_, v)) if v < 0.0 => invalid(stencil_i18n::tr!("error.negative_radius")),
 			_ => Ok(l),
 		}
 	};
@@ -1899,7 +1899,7 @@ fn layer(input: &mut Parser<'_>, mask: bool) -> PResult<Layer> {
 		[o, c, ..] => (Some(*o), Some(*c)),
 	};
 	if origin == Some(K::Text) || origin == Some(K::NoClip) {
-		return invalid("invalid origin box");
+		return invalid(stencil_i18n::tr!("error.invalid_origin_box"));
 	}
 	Ok(Layer {
 		image: image.unwrap_or(Image::None),
@@ -1920,7 +1920,7 @@ fn attachment_keyword(input: &mut Parser<'_>) -> PResult<()> {
 	if matches!(name.as_str(), "scroll" | "fixed" | "local") {
 		Ok(())
 	} else {
-		invalid(format!("unexpected `{name}` in background"))
+		invalid(stencil_i18n::tr!("error.unexpected_in_background", name = &*name))
 	}
 }
 
@@ -1929,7 +1929,7 @@ fn layers(input: &mut Parser<'_>, mask: bool) -> PResult<Expanded> {
 	let layers = input.parse_comma_separated(|i| layer(i, mask))?;
 	let last = layers.len() - 1;
 	if layers.iter().take(last).any(|l| l.color.is_some()) {
-		return invalid("only the final background layer may have a color");
+		return invalid(stencil_i18n::tr!("error.only_the_final_background_layer_may_have_a"));
 	}
 	let default_origin = if mask { K::BorderBox } else { K::PaddingBox };
 	let mut images = Vec::with_capacity(layers.len());
@@ -2054,7 +2054,7 @@ fn flex(input: &mut Parser<'_>) -> PResult<Expanded> {
 		break;
 	}
 	if grow.is_none() && basis.is_none() {
-		return invalid("expected flex factors or a basis");
+		return invalid(stencil_i18n::tr!("error.expected_flex_factors_or_a_basis"));
 	}
 	Ok(out(
 		grow.unwrap_or(1.0),
@@ -2090,7 +2090,7 @@ fn intrinsic(input: &mut Parser<'_>) -> PResult<Value> {
 				if v < 0.0
 		);
 		if negative || matches!(l, Length::Percent(_)) {
-			return invalid("expected a non-negative length or `none`");
+			return invalid(stencil_i18n::tr!("error.expected_a_non_negative_length_or_none"));
 		}
 		Some(l)
 	};
@@ -2133,7 +2133,7 @@ fn flex_flow(input: &mut Parser<'_>) -> PResult<Expanded> {
 		break;
 	}
 	if direction.is_none() && wrap.is_none() {
-		return invalid("expected a flex direction or wrap");
+		return invalid(stencil_i18n::tr!("error.expected_a_flex_direction_or_wrap"));
 	}
 	Ok(vec![
 		(Property::FlexDirection, direction.unwrap_or(Value::Keyword(K::Row))),
@@ -2166,7 +2166,7 @@ fn transition_item(input: &mut Parser<'_>) -> PResult<TransitionItem> {
 			} else if delay.is_none() {
 				delay = Some(t);
 			} else {
-				return invalid("too many times in transition");
+				return invalid(stencil_i18n::tr!("error.too_many_times_in_transition"));
 			}
 			continue;
 		}
@@ -2251,7 +2251,7 @@ fn animation_item(input: &mut Parser<'_>) -> PResult<AnimationItem> {
 			} else if item.delay.is_none() {
 				item.delay = Some(t);
 			} else {
-				return invalid("too many times in animation");
+				return invalid(stencil_i18n::tr!("error.too_many_times_in_animation"));
 			}
 			continue;
 		}
@@ -2296,7 +2296,7 @@ fn animation_item(input: &mut Parser<'_>) -> PResult<AnimationItem> {
 					item.name = Some(n.to_string());
 				}
 			},
-			_ => return invalid(format!("unexpected `{name}` in animation")),
+			_ => return invalid(stencil_i18n::tr!("error.unexpected_in_animation", name = &*name)),
 		}
 	}
 	Ok(item)
@@ -2362,7 +2362,7 @@ fn text_decoration(input: &mut Parser<'_>) -> PResult<Expanded> {
 		break;
 	}
 	if line.is_none() && style.is_none() && color.is_none() {
-		return invalid("expected a text decoration");
+		return invalid(stencil_i18n::tr!("error.expected_a_text_decoration"));
 	}
 	Ok(vec![
 		(Property::TextDecorationLine, line.unwrap_or(Value::Keyword(K::None))),
@@ -2450,7 +2450,7 @@ fn grid_auto_flow(input: &mut Parser<'_>) -> PResult<Value> {
 			match k {
 				K::Dense if !dense => Ok(k),
 				K::Row | K::Column if direction.is_none() => Ok(k),
-				_ => invalid("`grid-auto-flow` repeats a keyword"),
+				_ => invalid(stencil_i18n::tr!("error.grid_auto_flow_repeats_a_keyword")),
 			}
 		});
 		match found {
@@ -2460,7 +2460,7 @@ fn grid_auto_flow(input: &mut Parser<'_>) -> PResult<Value> {
 		}
 	}
 	Ok(match (direction, dense) {
-		(None, false) => return invalid("expected `row`, `column` or `dense`"),
+		(None, false) => return invalid(stencil_i18n::tr!("error.expected_row_column_or_dense")),
 		(Some(k), false) => Value::Keyword(k),
 		(None | Some(K::Row), true) => Value::Keyword(K::Dense),
 		(Some(k), true) => Value::Keywords([k, K::Dense].into()),
@@ -2475,7 +2475,7 @@ fn auto_flow_keyword(input: &mut Parser<'_>) -> PResult<bool> {
 		let found = input.try_parse(|i| match values::ident_lower(i)?.as_str() {
 			"auto-flow" if !flow => Ok(true),
 			"dense" if !dense => Ok(false),
-			_ => invalid("expected `auto-flow` or `dense`"),
+			_ => invalid(stencil_i18n::tr!("error.expected_auto_flow_or_dense")),
 		});
 		match found {
 			Ok(true) => flow = true,
@@ -2484,7 +2484,7 @@ fn auto_flow_keyword(input: &mut Parser<'_>) -> PResult<bool> {
 		}
 	}
 	if !flow {
-		return invalid("expected `auto-flow`");
+		return invalid(stencil_i18n::tr!("error.expected_auto_flow"));
 	}
 	Ok(dense)
 }
@@ -2642,7 +2642,7 @@ pub fn shorthand_value(shorthand: Property, input: &mut Parser<'_>) -> PResult<E
 			P::GridTemplate => grid_template(input),
 			P::Grid => grid(input),
 			P::Outline => outline(input),
-			other => invalid(format!("`{}` is not a shorthand", other.name())),
+			other => invalid(stencil_i18n::tr!("error.is_not_a_shorthand", detail = other.name())),
 		}
 	})
 }

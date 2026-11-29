@@ -93,7 +93,7 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 		.iter()
 		.filter(|b| b.remote.is_none() && matches(&b.name, &q))
 		.collect();
-	let group = section(app, list, "Branches", locals.len());
+	let group = section(app, list, &stencil_i18n::tr!("files_carly.files_phone_branches.branches"), locals.len());
 	for b in locals {
 		branch_row(app, group, b);
 	}
@@ -102,7 +102,7 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 		.filter(|r| matches(r, &q) || q.is_empty())
 		.collect();
 	if !remotes.is_empty() {
-		let group = section(app, list, "Remotes", remotes.len());
+		let group = section(app, list, &stencil_i18n::tr!("files_carly.files_phone_branches.remotes"), remotes.len());
 		for remote in remotes {
 			let mine: Vec<&Branch> = branches
 				.iter()
@@ -129,9 +129,9 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 	if !tags.is_empty() {
 		let ui = &mut app.ui;
 		ui!(ui, list =>
-			<div class="fb-sect"><span class="fb-sect-t">"Tags"</span><span class="fb-sect-n">{tags.len().to_string()}</span></div>
+			<div class="fb-sect"><span class="fb-sect-t">{stencil_i18n::tr!("files_carly.files_phone_branches.tags")}</span><span class="fb-sect-n">{tags.len().to_string()}</span></div>
 		);
-		let chips = ui!(ui, list => <div class="fb-tags" role="list" aria-label="Tags"/>).root;
+		let chips = ui!(ui, list => <div class="fb-tags" role="list" aria-label={stencil_i18n::tr!("files_carly.files_phone_branches.tags")}/>).root;
 		// Newest first: the highest version-like name leads, tinted.
 		tags.sort_by_key(|t| std::cmp::Reverse(natural(t)));
 		for (k, tag) in tags.into_iter().enumerate() {
@@ -141,7 +141,7 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 			ui.add_class(node, "tp-press");
 			ui.set_attr(node, "role", "listitem");
 			ui.set_attr(node, "tabindex", "0");
-			ui.set_attr(node, "aria-label", format!("Tag {tag}"));
+			ui.set_attr(node, "aria-label", stencil_i18n::tr!("files_carly.files_phone_branches.tag_tag", tag = stencil_i18n::Arg::display(&tag)));
 			ui.toggle_class(node, "new", k == 0);
 			ui.append(chips, node);
 			ui!(ui, node => <span class="fb-tag-c"><i:tag/><span>{tag.clone()}</span></span>);
@@ -154,7 +154,7 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 		.filter(|(_, m)| matches(m, &q))
 		.collect();
 	if !stashes.is_empty() {
-		let group = section(app, list, "Stashes", stashes.len());
+		let group = section(app, list, &stencil_i18n::tr!("files_carly.files_phone_branches.stashes"), stashes.len());
 		for (i, message) in stashes {
 			let (sub, title) = message
 				.split_once(": ")
@@ -171,12 +171,12 @@ pub fn sync(app: &mut Tern, repo: Option<&Place>) {
 				format!("stash@{{{i}}} · {}", sub.to_lowercase())
 			};
 			ui!(ui, tx => <span class="fb-sb">{sub}</span>);
-			ui.set_attr(node, "aria-label", format!("Stash {i}: {title}"));
+			ui.set_attr(node, "aria-label", stencil_i18n::tr!("files_carly.files_phone_branches.stash_i_title", i = stencil_i18n::Arg::display(&i), title = stencil_i18n::Arg::display(&title)));
 		}
 	}
 	if extra == 0 && q.is_empty() {
 		let ui = &mut app.ui;
-		ui!(ui, list => <p class="fb-hint">"No worktrees or submodules"</p>);
+		ui!(ui, list => <p class="fb-hint">{stencil_i18n::tr!("files_carly.files_phone_branches.no_worktrees_or_submodules")}</p>);
 	}
 }
 
@@ -246,7 +246,7 @@ fn branch_row(app: &mut Tern, group: NodeId, b: &Branch) {
 		.rsplit_once('/')
 		.map_or((String::new(), short.clone()), |(p, l)| (format!("{p}/"), l.to_owned()));
 	let sub = match (&b.upstream, b.gone) {
-		(Some(up), true) => format!("{up} · gone"),
+		(Some(up), true) => stencil_i18n::tr!("files_carly.files_phone_branches.up_gone", up = stencil_i18n::Arg::display(&up)),
 		(Some(up), false) => up.clone(),
 		(None, _) if b.remote.is_some() => b.name.clone(),
 		(None, _) => String::from("no upstream"),
@@ -293,8 +293,8 @@ pub fn bar(app: &mut Tern) {
 	let input = ui.create(stencil_ui::Tag::Input);
 	ui.add_class(input, "fb-sin");
 	ui.set_attr(input, "type", "search");
-	ui.set_attr(input, "placeholder", "Filter refs");
-	ui.set_attr(input, "aria-label", "Filter refs");
+	ui.set_attr(input, "placeholder", stencil_i18n::tr!("files_carly.files_phone_branches.filter_refs"));
+	ui.set_attr(input, "aria-label", stencil_i18n::tr!("files_carly.files_phone_branches.filter_refs"));
 	ui.set_attr(input, "spellcheck", "false");
 	ui.set_attr(input, "autocapitalize", "off");
 	ui.append(pill, input);
@@ -304,7 +304,7 @@ pub fn bar(app: &mut Tern) {
 		app.render();
 	});
 	ui!(ui, bar =>
-		<button class="fb-fab tp-press tp-btn" type="button" aria-label="New Branch" title="New Branch"
+		<button class="fb-fab tp-press tp-btn" type="button" aria-label={stencil_i18n::tr!("files_carly.files_phone_branches.new_branch")} title={stencil_i18n::tr!("files_carly.files_phone_branches.new_branch")}
 			on:click={|app: &mut Tern, _| new_branch(app)}><i:plus/></button>
 	);
 }
@@ -353,10 +353,10 @@ pub fn confirm_delete(app: &mut Tern, name: &str) {
 		Some(b) if b.upstream.is_some() => {
 			format!("Everything on it is on {}.", b.upstream.as_deref().unwrap_or_default())
 		},
-		_ => String::from("It has no upstream: commits only on it can be lost."),
+		_ => stencil_i18n::tr!("files_carly.files_phone_branches.it_has_no_upstream_commits_only_on_it_can_be_lost").into_owned(),
 	};
 	let name = name.to_owned();
-	confirm(app, format!("Delete branch {name}?"), body, format!("Delete {name}"), move |app| {
+	confirm(app, stencil_i18n::tr!("files_carly.files_phone_branches.delete_branch_name", name = stencil_i18n::Arg::display(&name)), body, stencil_i18n::tr!("files_carly.files_phone_branches.delete_name", name = stencil_i18n::Arg::display(&name)), move |app| {
 		git::run(app, &o, Op::DeleteBranches(vec![name.clone()]));
 	});
 }
@@ -377,7 +377,7 @@ fn confirm(
 	phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 		let ui = &mut app.ui;
 		ui!(ui, parts.page => <p class="fb-cf-body">{body}</p>);
-		let group = phone_sheet::group(ui, parts.page, "Confirm");
+		let group = phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.files_phone_branches.confirm"));
 		phone_sheet::Row::new(action)
 			.icon(Icon::Trash)
 			.destructive()
@@ -408,8 +408,8 @@ pub fn stash_drop(app: &mut Tern, i: usize) {
 	confirm(
 		app,
 		format!("Drop stash@{{{i}}}?"),
-		String::from("Its changes go with it."),
-		String::from("Drop Stash"),
+		stencil_i18n::tr!("files_carly.files_phone_branches.its_changes_go_with_it").into_owned(),
+		stencil_i18n::tr!("files_carly.files_phone_branches.drop_stash").into_owned(),
 		move |app| git::run(app, &o, Op::StashDrop(i)),
 	);
 }
@@ -483,13 +483,13 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 		Target::Branch { name, current: false } | Target::Remote(name) => {
 			let (a, b, c, d) = (name.clone(), name.clone(), name.clone(), name.clone());
 			v.push((
-				String::from("Check out"),
+				stencil_i18n::tr!("files_carly.files_phone_branches.check_out").into_owned(),
 				Icon::Branch,
 				false,
 				Rc::new(move |app| checkout(app, &a)),
 			));
 			v.push((
-				format!("Merge into {current}…"),
+				stencil_i18n::tr!("files_carly.files_phone_branches.merge_into_current", current = stencil_i18n::Arg::display(&current)),
 				Icon::Merge,
 				false,
 				Rc::new(move |app| {
@@ -500,7 +500,7 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 				}),
 			));
 			v.push((
-				format!("Rebase {current} onto…"),
+				stencil_i18n::tr!("files_carly.files_phone_branches.rebase_current_onto", current = stencil_i18n::Arg::display(&current)),
 				Icon::Rebase,
 				false,
 				Rc::new(move |app| {
@@ -511,7 +511,7 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 				}),
 			));
 			v.push((
-				String::from("Show Commits"),
+				stencil_i18n::tr!("files_carly.files_phone_branches.show_commits").into_owned(),
 				Icon::History,
 				false,
 				Rc::new({
@@ -521,7 +521,7 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 			));
 			if matches!(target, Target::Branch { .. }) {
 				v.push((
-					String::from("Delete"),
+					stencil_i18n::tr!("files_carly.files_phone_branches.delete").into_owned(),
 					Icon::Trash,
 					true,
 					Rc::new(move |app| confirm_delete(app, &d)),
@@ -531,7 +531,7 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 		Target::Branch { name, current: true } => {
 			let n = name.clone();
 			v.push((
-				String::from("Show Commits"),
+				stencil_i18n::tr!("files_carly.files_phone_branches.show_commits").into_owned(),
 				Icon::History,
 				false,
 				Rc::new(move |app| show_commits(app, &n)),
@@ -540,13 +540,13 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 		Target::Tag(name) => {
 			let (a, b) = (name.clone(), name.clone());
 			v.push((
-				String::from("Show Commits"),
+				stencil_i18n::tr!("files_carly.files_phone_branches.show_commits").into_owned(),
 				Icon::History,
 				false,
 				Rc::new(move |app| show_commits(app, &a)),
 			));
 			v.push((
-				String::from("Delete Tag"),
+				stencil_i18n::tr!("files_carly.files_phone_branches.delete_tag").into_owned(),
 				Icon::Trash,
 				true,
 				Rc::new(move |app| {
@@ -556,11 +556,9 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 					let n = b.clone();
 					confirm(
 						app,
-						format!("Delete tag {n}?"),
-						String::from(
-							"Only this repository's tag goes; a pushed tag stays on its remote.",
-						),
-						format!("Delete {n}"),
+						stencil_i18n::tr!("files_carly.files_phone_branches.delete_tag_n", n = n.as_str()),
+						stencil_i18n::tr!("files_carly.files_phone_branches.only_this_repository_s_tag_goes_a_pushed_tag_stays_on_i").into_owned(),
+						stencil_i18n::tr!("files_carly.files_phone_branches.delete_n", n = n.as_str()),
 						move |app| git::run(app, &o, Op::DeleteTag(n.clone())),
 					);
 				}),
@@ -569,13 +567,13 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 		Target::Stash(i) => {
 			let i = *i;
 			v.push((
-				String::from("Apply"),
+				stencil_i18n::tr!("files_carly.files_phone_branches.apply").into_owned(),
 				Icon::Stash,
 				false,
 				Rc::new(move |app| stash_apply(app, i)),
 			));
 			v.push((
-				String::from("Pop"),
+				stencil_i18n::tr!("files_carly.files_phone_branches.pop").into_owned(),
 				Icon::Stash,
 				false,
 				Rc::new(move |app| {
@@ -587,17 +585,17 @@ pub fn lift_items(app: &Tern, target: &Target) -> Vec<LiftItem> {
 				}),
 			));
 			v.push((
-				String::from("Show Changes"),
+				stencil_i18n::tr!("files_carly.files_phone_branches.show_changes").into_owned(),
 				Icon::Diff,
 				false,
 				Rc::new(move |app| show_stash(app, i)),
 			));
-			v.push((String::from("Drop"), Icon::Trash, true, Rc::new(move |app| stash_drop(app, i))));
+			v.push((stencil_i18n::tr!("files_carly.files_phone_branches.drop").into_owned(), Icon::Trash, true, Rc::new(move |app| stash_drop(app, i))));
 		},
 		Target::RemoteList(remote) => {
 			let r = remote.clone();
 			v.push((
-				format!("Show {remote}'s Branches"),
+				stencil_i18n::tr!("files_carly.files_phone_branches.show_remote_s_branches", remote = stencil_i18n::Arg::display(&remote)),
 				Icon::Globe,
 				false,
 				Rc::new(move |app| {

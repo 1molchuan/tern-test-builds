@@ -33,10 +33,11 @@
 //! streamed markdown reply) mounts the same stage on its new element and the
 //! camera stays where the user left it.
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
 
 use stencil_color::Rgba;
 use stencil_gfx::Radii;
+use stencil_i18n::tr;
 use stencil_kit::motion::fling::VelocityTracker;
 use stencil_math::{Mat4, Quat, Vec2, Vec3};
 use stencil_mesh::{
@@ -135,14 +136,14 @@ impl Navigate {
 	/// Every mode, in the order controls list them.
 	pub const ALL: [Self; 4] = [Self::Examine, Self::Walk, Self::Fly, Self::None];
 
-	/// Its name in controls: `Examine`, `Walk`, `Fly`, `None`.
-	pub const fn label(self) -> &'static str {
-		match self {
-			Self::Examine => "Examine",
-			Self::Walk => "Walk",
-			Self::Fly => "Fly",
-			Self::None => "None",
-		}
+	/// Its localized name in controls.
+	pub fn label(self) -> Cow<'static, str> {
+		tr!(match self {
+			Self::Examine => "navigation.examine",
+			Self::Walk => "navigation.walk",
+			Self::Fly => "navigation.fly",
+			Self::None => "navigation.none",
+		})
 	}
 
 	/// The mode a `NavigationInfo.type` string names (case-sensitive).

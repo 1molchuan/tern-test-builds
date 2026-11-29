@@ -1,0 +1,30 @@
+[grid]
+label = "Terminal"
+input = "Đầu vào terminal"
+copied = "Đã sao chép"
+back_to_live = "Quay lại màn hình trực tiếp"
+latest = "Mới nhất"
+lines_below = "{count, plural, other {{count} dòng bên dưới}}"
+turn = "lượt {count}"
+turn_of = "lượt {turn} trên {total}"
+
+[prompt]
+toolbar = "Lời nhắc"
+previous = "Lời nhắc trước"
+next = "Lời nhắc tiếp theo"
+live = "Trực tiếp"
+new_lines = "{count} mới"
+failed = "Lệnh thất bại"
+failed_actions = "Lệnh thất bại: thêm hành động"
+fold = "{count, plural, other {{digits} dòng · Thu gọn}}"
+unfold = "{count, plural, other {đã thu gọn {digits} dòng · Mở rộng}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds}.{tenths}s"
+minutes_seconds = "{minutes}m {seconds}s"
+
+[link]
+open_command = "{url}  ⌘-nhấp để mở"
+open_control = "{url}  Ctrl-nhấp để mở"

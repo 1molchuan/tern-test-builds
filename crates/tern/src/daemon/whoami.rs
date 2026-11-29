@@ -22,9 +22,10 @@ pub fn main() -> ExitCode {
 		None => false,
 		Some("--json") => true,
 		Some(other) => {
-			stencil_trace::errln!(
-				"tern whoami: unknown argument {other}\nusage: tern whoami [--json]"
-			);
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.whoami.whoami_unknown_argument_usage_whoami_json",
+				other = stencil_i18n::Arg::display(&other),
+			));
 			return ExitCode::from(2);
 		},
 	};
@@ -34,9 +35,11 @@ pub fn main() -> ExitCode {
 			.ok()
 			.and_then(|p| p.parse::<u64>().ok()),
 	) else {
-		stencil_trace::errln!(
-			"tern whoami: not inside a Tern pane ({PANE_SOCKET_ENV} and {PANE_ENV} are unset)"
-		);
+		stencil_trace::errln!("{}", stencil_i18n::tr!(
+			"daemon.whoami.whoami_inside_pane_are_unset",
+			PANE_SOCKET_ENV = stencil_i18n::Arg::display(&PANE_SOCKET_ENV),
+			PANE_ENV = stencil_i18n::Arg::display(&PANE_ENV),
+		));
 		return ExitCode::FAILURE;
 	};
 	match ask(std::path::Path::new(&socket), pane) {
@@ -49,15 +52,24 @@ pub fn main() -> ExitCode {
 			ExitCode::SUCCESS
 		},
 		Ok(Reply::Failed { error, .. }) => {
-			stencil_trace::errln!("tern whoami: {error}");
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.whoami.whoami",
+				error = stencil_i18n::Arg::display(&error),
+			));
 			ExitCode::FAILURE
 		},
 		Ok(_) => {
-			stencil_trace::errln!("tern whoami: the session daemon answered something else");
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.whoami.whoami_session_answered_something_else",
+			));
 			ExitCode::FAILURE
 		},
 		Err(error) => {
-			stencil_trace::errln!("tern whoami: {}: {error}", socket.display());
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.whoami.whoami_2",
+				socket = stencil_i18n::Arg::display(&socket.display()),
+				error = stencil_i18n::Arg::display(&error),
+			));
 			ExitCode::FAILURE
 		},
 	}

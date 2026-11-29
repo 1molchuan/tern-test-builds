@@ -99,6 +99,7 @@ impl Launcher for () {
 /// [`App::argv`] rewrites it.
 pub fn start<A: App>() -> Vec<String> {
 	crate::perf::launch_mark("main");
+	crate::i18n::init_system_locale();
 	stencil_platform::set_launch_marker(crate::perf::launch_mark);
 	stencil_platform::set_app_identity(A::identity());
 	#[cfg(feature = "webview")]
@@ -140,7 +141,7 @@ pub fn split<A: App>(
 		let flag = arg.as_str();
 		let mut value = || {
 			it.next()
-				.ok_or_else(|| Usage(format!("{flag} needs a value")))
+				.ok_or_else(|| Usage(stencil_i18n::tr!("cli.missing_flag_value", flag = flag)))
 		};
 		if ours(flag) {
 			take(flag, &mut value)?;
@@ -158,7 +159,7 @@ pub fn split<A: App>(
 
 /// Prints `err` prefixed with the app name; exit code 1.
 pub fn fail<A: App>(err: impl std::fmt::Display) -> ExitCode {
-	errln!("{}: {err}", A::NAME);
+	errln!("{}", stencil_i18n::tr!("cli.failure", app = A::NAME, error = err.to_string()));
 	ExitCode::FAILURE
 }
 
@@ -225,7 +226,10 @@ pub fn window<A: App>(args: Vec<String>, mut launcher: impl Launcher) -> Result<
 	// launches.
 	let gpu = match boot::open_gpu(A::gpu_choice) {
 		Ok(gpu) => gpu,
-		Err(err) => return Ok(fail_window::<A>(format!("no GPU: {err}"))),
+		Err(err) => return Ok(fail_window::<A>(stencil_i18n::tr!(
+			"gpu.unavailable",
+			error = err.to_string(),
+		))),
 	};
 	let booting = tracing::debug_span!("app_boot").entered();
 	let app = booted::<A>(&app_args).map_err(|message| {
@@ -258,10 +262,10 @@ fn describe(associations: &Associations, desktop: &DesktopEntry) -> String {
 		lines.push(format!("  {} ({})", extensions.join(" "), kind.name));
 	}
 	if associations.folders {
-		lines.push(String::from("  folders"));
+		lines.push(stencil_i18n::tr!("cli.associate_folders").into_owned());
 	}
 	if desktop.command_flag.is_some() {
-		lines.push(String::from("  terminal emulator"));
+		lines.push(stencil_i18n::tr!("cli.associate_terminal").into_owned());
 	}
 	lines.join("\n")
 }
@@ -275,12 +279,12 @@ fn describe(associations: &Associations, desktop: &DesktopEntry) -> String {
 pub fn associate<A: App>(register: bool, args: &[String]) -> Result<ExitCode, Usage> {
 	let verb = if register { "register" } else { "unregister" };
 	if !args.is_empty() {
-		return Err(Usage(format!("{verb} takes no arguments")));
+		return Err(Usage(stencil_i18n::tr!("cli.associate_arguments", verb = verb)));
 	}
 	let app = stencil_platform::app_identity();
 	let associations = launch::associations();
 	if associations == &Associations::default() {
-		outln!("{}: nothing to {verb}", A::NAME);
+		outln!("{}", stencil_i18n::tr!("cli.associate_nothing", app = A::NAME, verb = verb));
 		return Ok(ExitCode::SUCCESS);
 	}
 	Ok(apply::<A>(register, verb, app, associations))
@@ -301,28 +305,39 @@ fn apply<A: App>(
 		stencil_platform::unregister_associations(app, associations)
 	};
 	if let Err(err) = result {
-		return fail::<A>(format!("{verb}: {err}"));
+		return fail::<A>(stencil_i18n::tr!(
+			"cli.associate_failure",
+			verb = verb,
+			error = err.to_string(),
+		));
 	}
 	let done = if register {
-		"registered"
+		stencil_i18n::tr!("cli.registered")
 	} else {
-		"unregistered"
+		stencil_i18n::tr!("cli.unregistered")
 	};
 	outln!(
-		"{}: {done} {} ({}) for this user:\n{}",
-		A::NAME,
-		app.name,
-		app.id,
-		describe(associations, &app.bundle.desktop)
+		"{}",
+		stencil_i18n::tr!(
+			"cli.associate_done",
+			app = A::NAME,
+			done = done,
+			name = &app.name,
+			id = &app.id,
+			associations = describe(associations, &app.bundle.desktop),
+		),
 	);
 	for scheme in &associations.schemes {
 		let default = stencil_platform::is_default_for_scheme(app, &scheme.scheme);
 		let answer = if default {
-			"this app"
+			stencil_i18n::tr!("cli.current_handler")
 		} else {
-			"another app (or none)"
+			stencil_i18n::tr!("cli.other_handler")
 		};
-		outln!("  default handler of {}://: {answer}", scheme.scheme);
+		outln!(
+			"{}",
+			stencil_i18n::tr!("cli.associate_handler", scheme = &scheme.scheme, answer = answer),
+		);
 	}
 	ExitCode::SUCCESS
 }
@@ -335,7 +350,7 @@ fn apply<A: App>(
 	_app: &stencil_platform::AppIdentity,
 	_associations: &Associations,
 ) -> ExitCode {
-	fail::<A>(format!("{verb}: built without the `associations` feature"))
+	fail::<A>(stencil_i18n::tr!("cli.associate_unavailable", verb = verb))
 }
 
 /// `bundle`: a macOS app bundle around this executable, or around the
@@ -351,7 +366,7 @@ pub fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	while let Some(arg) = it.next() {
 		let mut value = |flag: &str| {
 			it.next()
-				.ok_or_else(|| Usage(format!("{flag} needs a value")))
+				.ok_or_else(|| Usage(stencil_i18n::tr!("cli.missing_flag_value", flag = flag)))
 		};
 		match arg.as_str() {
 			"--out" => out = PathBuf::from(value("--out")?),
@@ -359,19 +374,23 @@ pub fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 			"--exe" => exe = Some(PathBuf::from(value("--exe")?)),
 			"--helper" => helper = Some(PathBuf::from(value("--helper")?)),
 			"--icns" => icns = Some(PathBuf::from(value("--icns")?)),
-			other => return Err(Usage(format!("bundle: unexpected argument {other:?}"))),
+			other => return Err(Usage(stencil_i18n::tr!(
+				"cli.bundle_argument",
+				other = format!("{other:?}"),
+			))),
 		}
 	}
 	let exe = match exe {
 		Some(exe) => exe,
 		None if cfg!(target_os = "macos") => match std::env::current_exe() {
 			Ok(exe) => exe,
-			Err(err) => return Ok(fail::<A>(format!("bundle: cannot find this executable: {err}"))),
+			Err(err) => return Ok(fail::<A>(stencil_i18n::tr!(
+				"cli.bundle_executable",
+				error = err.to_string(),
+			))),
 		},
 		None => {
-			return Err(Usage(String::from(
-				"bundle: app bundles hold a macOS executable; name the macOS build with --exe PATH",
-			)));
+			return Err(Usage(stencil_i18n::tr!("cli.bundle_macos_only").into_owned()));
 		},
 	};
 	let app = stencil_platform::app_identity();
@@ -380,15 +399,17 @@ pub fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		.transpose()
 	{
 		Ok(read) => read,
-		Err((file, err)) => return Ok(fail::<A>(format!("bundle: {}: {err}", file.display()))),
+		Err((file, err)) => return Ok(fail::<A>(stencil_i18n::tr!(
+			"cli.bundle_file",
+			file = file.to_string_lossy(),
+			error = err.to_string(),
+		))),
 	};
 	let icns = match (read.as_deref(), app.icon) {
 		(Some(bytes), _) => Some(bytes),
 		(None, Some(icon)) if !icon.icns.is_empty() => Some(icon.icns),
 		(None, Some(_)) => {
-			return Err(Usage(String::from(
-				"bundle: only macOS builds embed the app icon; pass its .icns with --icns FILE",
-			)));
+			return Err(Usage(stencil_i18n::tr!("cli.bundle_icon").into_owned()));
 		},
 		(None, None) => None,
 	};
@@ -403,24 +424,32 @@ pub fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	);
 	match written {
 		Ok(path) => {
-			outln!("{}: wrote {} ({} {version})", A::NAME, path.display(), app.id);
+			outln!(
+				"{}",
+				stencil_i18n::tr!(
+					"cli.bundle_written",
+					app = A::NAME,
+					path = path.to_string_lossy(),
+					id = &app.id,
+					version = version,
+				),
+			);
 			Ok(ExitCode::SUCCESS)
 		},
-		Err(err) => Ok(fail::<A>(format!("bundle: {err}"))),
+		Err(err) => Ok(fail::<A>(stencil_i18n::tr!("cli.bundle_error", error = err.to_string()))),
 	}
 }
 
 /// `help`: the usage.
 fn help<A: App>(args: &[String]) -> Result<ExitCode, Usage> {
 	if !args.is_empty() {
-		return Err(Usage(format!("help takes nothing, not {:?}", args.join(" "))));
+		return Err(Usage(stencil_i18n::tr!(
+			"cli.help_arguments",
+			arguments = format!("{:?}", args.join(" ")),
+		)));
 	}
 	let name = A::NAME;
-	outln!(
-		"usage: {name} [{EXIT_AFTER_FIRST_FRAME}] [ARGS]\n       {name} register | \
-		 unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper \
-		 PATH] [--icns FILE]\n       {name} help"
-	);
+	outln!("{}", stencil_i18n::tr!("cli.usage", name = name, exit_flag = EXIT_AFTER_FIRST_FRAME));
 	Ok(ExitCode::SUCCESS)
 }
 
@@ -428,7 +457,10 @@ fn help<A: App>(args: &[String]) -> Result<ExitCode, Usage> {
 /// where help is (``see `<NAME> <topic>` ``), exit code 2.
 pub fn finish<A: App>(result: Result<ExitCode, Usage>, topic: &str) -> ExitCode {
 	result.unwrap_or_else(|Usage(msg)| {
-		errln!("{name}: {msg}\nsee `{name} {topic}`", name = A::NAME);
+		errln!(
+			"{}",
+			stencil_i18n::tr!("cli.usage_failure", name = A::NAME, msg = msg, topic = topic),
+		);
 		ExitCode::from(2)
 	})
 }

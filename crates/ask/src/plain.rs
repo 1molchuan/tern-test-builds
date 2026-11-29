@@ -59,7 +59,7 @@ impl Printer {
 		let prompt = match phase {
 			Phase::Prompting => "? ",
 			Phase::Deciding { .. } => {
-				let hint = self.paint("2", "Enter uses it; or say what to change");
+				let hint = self.paint("2", &stencil_i18n::tr!("view.use_plain"));
 				let _ = writeln!(io::stdout(), "{hint}");
 				"› "
 			},
@@ -97,7 +97,7 @@ impl Printer {
 			),
 			Entry::Reply(reply) => self.paint("1", reply),
 			Entry::Failed(why) => self.paint("31", why),
-			Entry::Stopped => self.paint("2", "Stopped"),
+			Entry::Stopped => self.paint("2", &stencil_i18n::tr!("view.stopped")),
 		})
 	}
 

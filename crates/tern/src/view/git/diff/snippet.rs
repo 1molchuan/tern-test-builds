@@ -4,6 +4,7 @@
 //! the unchanged ones among them as context, a `@@` header per stretch the
 //! patch has in a row, the text as the patch has it (tabs kept).
 
+use stencil_i18n::tr;
 use std::{
 	collections::BTreeMap,
 	fmt::Write as _,
@@ -131,14 +132,14 @@ impl DiffSnippet {
 /// known), or the range.
 pub fn scope_label(scope: &Scope, subject: Option<&str>) -> String {
 	match scope {
-		Scope::Unstaged => String::from("unstaged changes"),
-		Scope::Staged => String::from("staged changes"),
+		Scope::Unstaged => tr!("git.diff_snippet.unstaged_changes").into_owned(),
+		Scope::Staged => tr!("git.diff_snippet.staged_changes").into_owned(),
 		Scope::Commit(id) => match subject.filter(|s| !s.is_empty()) {
-			Some(subject) => format!("commit {} {subject}", short(id)),
-			None => format!("commit {}", short(id)),
+			Some(subject) => tr!("git.diff_snippet.commit_value_subject", value = short(id), subject = subject),
+			None => tr!("git.diff_snippet.commit_value", value = short(id)),
 		},
-		Scope::Range { oldest, newest } => format!("range {}^..{}", short(oldest), short(newest)),
-		Scope::Compare { base, tip } => format!("range {}..{}", short(base), short(tip)),
+		Scope::Range { oldest, newest } => tr!("git.diff_snippet.range_value_value2", value = short(oldest), value2 = short(newest)),
+		Scope::Compare { base, tip } => tr!("git.diff_snippet.range_value_value2_2", value = short(base), value2 = short(tip)),
 	}
 }
 

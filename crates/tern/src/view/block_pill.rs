@@ -17,6 +17,7 @@
 //! Its buttons carry the touch press feel ([`super::touch`]) and play no
 //! haptic of their own: the action's outcome does.
 
+use stencil_i18n::tr;
 use std::rc::Rc;
 
 use stencil_tern_icons::Icon;
@@ -247,7 +248,7 @@ impl Capsule {
 /// must be positioned); fill it with [`set`].
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId) -> Pill {
 	let r = ui!(ui, parent =>
-		<div class="bp" role="toolbar" aria-label="Actions">
+		<div class="bp" role="toolbar" aria-label={tr!("phone.block_pill.actions")}>
 			<div ref=cap class="bp-cap" role="status" hidden/>
 			<div ref=pill class="bp-pill"/>
 		</div>

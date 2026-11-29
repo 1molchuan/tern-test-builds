@@ -483,7 +483,7 @@ impl Host {
 	pub fn notify(&mut self, notification: &Notification) -> Result<(), HostError> {
 		match &self.win.shared.desktop {
 			Some(desktop) => desktop.notify(self.win.id, notification),
-			None => Err(HostError::Failed(String::from("no desktop services thread"))),
+			None => Err(HostError::Failed(stencil_i18n::tr!("desktop_error.no_thread").into_owned())),
 		}
 	}
 

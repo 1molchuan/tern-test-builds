@@ -23,13 +23,13 @@ use crate::errno;
 /// others, or for a group with members besides `uid`.
 pub fn foreign_writers(meta: &Metadata, uid: libc::uid_t) -> Option<String> {
 	if meta.uid() != uid && meta.uid() != 0 {
-		return Some(format!("owned by uid {}, neither the user nor root", meta.uid()));
+		return Some(stencil_i18n::tr!("permissions.owner", uid = meta.uid()));
 	}
 	if meta.mode() & 0o002 != 0 {
-		return Some(String::from("writable by others"));
+		return Some(stencil_i18n::tr!("permissions.others").into_owned());
 	}
 	if meta.mode() & 0o020 != 0 && !sole_member(meta.gid(), uid) {
-		return Some(format!("writable by group {}, which has members besides the user", meta.gid()));
+		return Some(stencil_i18n::tr!("permissions.group", gid = meta.gid()));
 	}
 	None
 }

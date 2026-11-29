@@ -702,8 +702,8 @@ impl Pane {
 	/// running command, else an agent block's program, else the working
 	/// directory's name.
 	pub fn label(&self) -> String {
-		if let Some(title) = self.title() {
-			return title.to_owned();
+		if let Some(title) = self.display_title() {
+			return title.into_owned();
 		}
 		if let Some(web) = self.page() {
 			return web.site();
@@ -727,14 +727,28 @@ impl Pane {
 		dir_name(&self.dir.path)
 	}
 
+	fn display_title(&self) -> Option<std::borrow::Cow<'_, str>> {
+		Some(match &self.body {
+			Body::Procs(_) => stencil_i18n::tr!("cli.session_pane.processes"),
+			Body::Canvas(_) => stencil_i18n::tr!("cli.session_pane.canvas"),
+			Body::Screen(_) => stencil_i18n::tr!("cli.session_pane.screen"),
+			Body::Carly => stencil_i18n::tr!("cli.session_pane.carly"),
+			Body::Chooser => stencil_i18n::tr!("cli.session_pane.new_block"),
+			Body::File(file) if file.is_note() && file.title.is_none() => {
+				stencil_i18n::tr!("cli.session_pane.untitled_note")
+			},
+			_ => return self.title().map(std::borrow::Cow::Borrowed),
+		})
+	}
+
 	/// What a window title calls the pane (the studio layout's tabs and
 	/// headers): the program's own
 	/// [`title`](Self::title) when it set one, else its directory as `place`
 	/// names it ([`place::Place::label`]) and the program — `~/Apps/web -
 	/// zsh` at a prompt, `~: btop - btop` while a command runs.
 	pub fn caption(&self, place: &str) -> String {
-		if let Some(title) = self.title() {
-			return title.to_owned();
+		if let Some(title) = self.display_title() {
+			return title.into_owned();
 		}
 		if let Some(web) = self.page() {
 			return web.site();

@@ -18,9 +18,10 @@
 //! changes, so an undo brings the card back. `Edit raw`
 //! ([`FileView::set_raw_conflicts`]) shows the markers in the code view.
 
-use std::ops::Range;
+use std::{borrow::Cow, ops::Range};
 
 use stencil_code::{Document, Feel, Mode};
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_textbuf::{ChangeSet, EditKind, Rope};
 use stencil_ui::{NodeId, ScrollBlock, Ui, ui};
@@ -65,11 +66,11 @@ pub enum Choice {
 
 impl Choice {
 	/// How a resolved block says what it kept.
-	const fn kept(self) -> &'static str {
+	fn kept(self) -> Cow<'static, str> {
 		match self {
-			Self::Ours => "✓ Resolved (Ours)",
-			Self::Theirs => "✓ Resolved (Theirs)",
-			Self::Both => "✓ Resolved (Both)",
+			Self::Ours => tr!("file_merge.resolved_ours"),
+			Self::Theirs => tr!("file_merge.resolved_theirs"),
+			Self::Both => tr!("file_merge.resolved_both"),
 		}
 	}
 }
@@ -306,8 +307,8 @@ struct Card {
 
 /// Names the Ours side, even for a marker without a label.
 fn ours_label(name: &str) -> String {
-	let name = if name.is_empty() { "ours" } else { name };
-	format!("Ours ({name})")
+	let name = if name.is_empty() { tr!("file_merge.ours_fallback") } else { Cow::Borrowed(name) };
+	tr!("file_merge.ours", name = name)
 }
 
 impl MergeView {
@@ -315,18 +316,18 @@ impl MergeView {
 	/// toolbar `bar`.
 	fn mount<A: EditorHost>(ui: &mut Ui<A>, body: NodeId, bar: NodeId, id: u64) -> Self {
 		let r = ui!(ui, body =>
-			<div class="ed-merge" role="region" aria-label="Merge conflicts"/>
+			<div class="ed-merge" role="region" aria-label={tr!("file_merge.region")}/>
 		);
 		let p = ui!(ui, bar =>
 			<span class="ed-ph ed-mg-pill">
 				<span ref=left class="ed-mg-left"/>
-				<button ref=prev class="ed-mg-step prev tp-press tp-btn" aria-label="Previous conflict"
+				<button ref=prev class="ed-mg-step prev tp-press tp-btn" aria-label={tr!("file_merge.previous")}
 					on:click={move |app: &mut A, _| step(app, id, false)}><i:chev-r/></button>
-				<button ref=next class="ed-mg-step tp-press tp-btn" aria-label="Next conflict"
+				<button ref=next class="ed-mg-step tp-press tp-btn" aria-label={tr!("file_merge.next")}
 					on:click={move |app: &mut A, _| step(app, id, true)}><i:chev-r/></button>
 				<button ref=stage class="ed-mg-stage tp-press tp-btn"
-					title="Stage the resolved file and go back"
-					on:click={move |app: &mut A, _| stage_resolved(app, id)}><i:check/>"Stage Resolved"</button>
+					title={tr!("file_merge.stage_hint")}
+					on:click={move |app: &mut A, _| stage_resolved(app, id)}><i:check/>{tr!("file_merge.stage")}</button>
 			</span>
 		);
 		Self {
@@ -408,8 +409,8 @@ impl MergeView {
 				Seg::Fold(lines) => {
 					let n = lines.len();
 					ui!(ui, self.root =>
-						<div class="ed-mg-fold" title={format!("Lines {}–{}", lines.start + 1, lines.end)}>
-							{format!("⋯ {n} unchanged lines")}
+						<div class="ed-mg-fold" title={tr!("file_merge.unchanged_range", start = lines.start + 1, end = lines.end)}>
+							{tr!("file_merge.unchanged", count = n)}
 						</div>
 					);
 				},
@@ -423,7 +424,7 @@ impl MergeView {
 					let r = &self.resolved[i];
 					let node = ui!(ui, self.root =>
 						<div class="ed-mg-res">
-							<div class="ed-mg-res-t">{r.how.kept().to_owned()}</div>
+							<div class="ed-mg-res-t">{r.how.kept()}</div>
 						</div>
 					)
 					.root;
@@ -471,19 +472,16 @@ impl MergeView {
 			&c.ours_label
 		};
 		let theirs_name = if c.theirs_label.is_empty() {
-			String::from("theirs")
+			tr!("file_merge.theirs_fallback")
 		} else {
-			c.theirs_label.clone()
+			Cow::Borrowed(c.theirs_label.as_str())
 		};
-		let head = format!(
-			"Conflict {ordinal} of {total} · {} ⇔ {}",
-			if c.ours_label.is_empty() {
-				"ours"
-			} else {
-				&c.ours_label
-			},
-			theirs_name
-		);
+		let ours_head = if c.ours_label.is_empty() {
+			tr!("file_merge.ours_fallback")
+		} else {
+			Cow::Borrowed(c.ours_label.as_str())
+		};
+		let head = tr!("file_merge.conflict", ordinal = ordinal, total = total, ours = ours_head, theirs = &theirs_name);
 		let r = ui!(ui, self.root =>
 			<div class="ed-mg-card" role="group" aria-label={head.clone()}>
 				<div class="ed-mg-head">{head}</div>
@@ -492,16 +490,16 @@ impl MergeView {
 					<div ref=ours class="ed-mg-code"/>
 				</div>
 				<div class="ed-mg-side theirs">
-					<div class="ed-mg-label">{format!("Theirs ({theirs_name})")}</div>
+					<div class="ed-mg-label">{tr!("file_merge.theirs", name = theirs_name)}</div>
 					<div ref=theirs class="ed-mg-code"/>
 				</div>
 				<div class="ed-mg-acts">
 					<button class="ed-mg-ours tp-press tp-btn"
-						on:click={move |app: &mut A, _| choose(app, id, i, Choice::Ours)}>"Keep Ours"</button>
+						on:click={move |app: &mut A, _| choose(app, id, i, Choice::Ours)}>{tr!("file_merge.keep_ours")}</button>
 					<button class="ed-mg-theirs tp-press tp-btn"
-						on:click={move |app: &mut A, _| choose(app, id, i, Choice::Theirs)}>"Take Theirs"</button>
+						on:click={move |app: &mut A, _| choose(app, id, i, Choice::Theirs)}>{tr!("file_merge.take_theirs")}</button>
 					<button class="ed-mg-both tp-press tp-btn"
-						on:click={move |app: &mut A, _| choose(app, id, i, Choice::Both)}>"Keep Both"</button>
+						on:click={move |app: &mut A, _| choose(app, id, i, Choice::Both)}>{tr!("file_merge.keep_both")}</button>
 				</div>
 			</div>
 		);
@@ -510,10 +508,10 @@ impl MergeView {
 				ui!(ui, side => <div class="ed-mg-cl">{text.line(line).into_owned()}</div>);
 			}
 			if lines.len() > SIDE_MAX {
-				ui!(ui, side => <div class="ed-mg-none">{format!("… {} more lines", lines.len() - SIDE_MAX)}</div>);
+				ui!(ui, side => <div class="ed-mg-none">{tr!("file_merge.more_lines", count = lines.len() - SIDE_MAX)}</div>);
 			}
 			if lines.is_empty() {
-				ui!(ui, side => <div class="ed-mg-none">"(nothing)"</div>);
+				ui!(ui, side => <div class="ed-mg-none">{tr!("file_merge.nothing")}</div>);
 			}
 		}
 		Card { root: r.root, head_label: uses_head.then_some(r.ours_label_node) }
@@ -523,7 +521,7 @@ impl MergeView {
 	/// nothing is.
 	fn sync_pill<A: 'static>(&self, ui: &mut Ui<A>) {
 		let left = self.conflicts.len();
-		ui.set_text(self.left, &format!("{left} left"));
+		ui.set_text(self.left, &tr!("file_merge.left", count = left));
 		ui.toggle_class(self.left, "done", left == 0);
 		for b in [self.prev, self.next] {
 			ui.set_attr(b, "disabled", left < 2);

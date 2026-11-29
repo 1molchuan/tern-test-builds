@@ -61,7 +61,7 @@ impl App for Player {
 		let id = args.first().and_then(|id| id.parse::<u32>().ok());
 		let player = id
 			.and_then(take)
-			.ok_or_else(|| String::from("tern-player: no player to boot"));
+			.ok_or_else(|| stencil_i18n::tr!("web.no_player").into_owned());
 		std::future::ready(player)
 	}
 }
@@ -94,7 +94,7 @@ impl TernPlayer {
 		self
 			.handle
 			.keyframe(snapshot)
-			.map_err(|err| JsError::new(&format!("corrupt keyframe: {err}")))
+			.map_err(|err| JsError::new(&crate::i18n::corrupt_keyframe(err)))
 	}
 
 	/// Replace the screen with a blank `cols`×`rows` screen.

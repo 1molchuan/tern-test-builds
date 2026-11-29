@@ -155,9 +155,10 @@ pub fn load(dir: &Path) -> Result<Canvas, Error> {
 	let stored: Stored =
 		serde_json::from_slice(&bytes).map_err(|error| Error::Unreadable(error.to_string()))?;
 	if stored.format > FORMAT {
-		return Err(Error::Unreadable(format!(
-			"format {} is newer than this version reads ({FORMAT})",
-			stored.format
+		return Err(Error::Unreadable(stencil_i18n::tr!(
+			"cli.canvas_store.format_is_newer_than_this_version_reads",
+			value_1 = stencil_i18n::Arg::display(&stored.format),
+			FORMAT = stencil_i18n::Arg::display(&FORMAT),
 		)));
 	}
 	let shown = referenced(&stored.shapes);

@@ -28,6 +28,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use serde_json::Value;
+use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -111,7 +112,7 @@ pub fn prefs<A: HasUi>(
 	ui.set_attr(grab, "aria-hidden", "true");
 	let first = ui.children(root).first().copied();
 	ui.insert_before(root, grab, first);
-	let done = button(ui, "ph-done", "Done");
+	let done = button(ui, "ph-done", &tr!("forms_phone.done"));
 	ui.set_attr(done, "data-act", "close");
 	ui.append(brand, done);
 	let bar = ui.create(Tag::Div);
@@ -129,7 +130,7 @@ pub fn prefs<A: HasUi>(
 	ui.add_class(foot, "ph-foot");
 	ui.add_class(foot, "sf-hidden");
 	let quiet = button(ui, "ph-quiet", "");
-	let save = button(ui, "ph-save", "Save changes");
+	let save = button(ui, "ph-save", &tr!("forms_phone.save_changes"));
 	ui.append(foot, quiet);
 	ui.append(foot, save);
 	let kids = ui.children(root);
@@ -189,7 +190,7 @@ pub fn prefs_patch<A: 'static>(
 		match c.str("act") {
 			Some("save") if save.is_none() => save = Some(id),
 			Some("delete") if delete.is_none() => {
-				delete = Some((id, r.str("label").unwrap_or("Delete")));
+				delete = Some((id, r.str("label")));
 			},
 			_ => {},
 		}
@@ -201,7 +202,10 @@ pub fn prefs_patch<A: 'static>(
 	ui.toggle_class(sheet.quiet, "sf-hidden", delete.is_none());
 	if let Some((id, label)) = delete {
 		action(ui, sheet.quiet, id, "delete");
-		ui.set_text(sheet.quiet, label);
+		ui.set_text(
+			sheet.quiet,
+			&label.map_or_else(|| tr!("forms_phone.delete"), std::borrow::Cow::Borrowed),
+		);
 	}
 }
 
@@ -457,7 +461,7 @@ fn fit_input<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
 		for c in ["ph-clear", "sf-deco", "sf-types", "tp-press", "tp-btn"] {
 			ui.add_class(b, c);
 		}
-		ui.set_attr(b, "aria-label", "Clear");
+		ui.set_attr(b, "aria-label", tr!("forms_phone.clear"));
 		append_icon(ui, b, Icon::X);
 		ui.append(field, b);
 		cx.on(b, EventKind::Click, move |st, ui, ev| {
@@ -529,7 +533,7 @@ fn fit_editor<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
 		let t = ui.create(Tag::Span);
 		ui.add_class(t, "ph-staged-t");
 		ui.set_text(t, &files.summary());
-		let tg = button(ui, "ph-staged-tg", "Files");
+		let tg = button(ui, "ph-staged-tg", &tr!("forms_phone.files"));
 		append_icon(ui, tg, Icon::Chev);
 		ui.set_attr(tg, "aria-expanded", "false");
 		let all = ui.create(Tag::Div);
@@ -575,7 +579,7 @@ fn fit_editor<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
 			.and_then(|v| v.text())
 			.is_none_or(|v| *v != *n)
 		{
-			ui.set_text(c, &format!("Subject {n}/{SUBJECT}"));
+			ui.set_text(c, &tr!("forms_phone.subject_length", count = &n, max = SUBJECT));
 			ui.toggle_class(c, "warn", subject_len(&text) > SUBJECT);
 			ui.set_attr(c, "data-n", n);
 		}
@@ -590,10 +594,10 @@ fn fit_editor<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, el: NodeId) {
 			ui.add_class(strip, c);
 		}
 		ui.set_attr(strip, "role", "toolbar");
-		ui.set_attr(strip, "aria-label", "Insert");
+		ui.set_attr(strip, "aria-label", tr!("forms_phone.insert"));
 		let lead = ui.create(Tag::Span);
 		ui.add_class(lead, "ph-insert-l");
-		ui.set_text(lead, "Insert");
+		ui.set_text(lead, &tr!("forms_phone.insert"));
 		ui.append(strip, lead);
 		let mut chips = Vec::new();
 		for leaf in files.leaves() {

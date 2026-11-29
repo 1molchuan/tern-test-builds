@@ -1,0 +1,103 @@
+[capture]
+disconnected = "A tela compartilhada foi desconectada"
+thread_start = "Não foi possível iniciar uma thread: {error}"
+
+[linux]
+no_desktop = "Não há sessão gráfica para compartilhar: ninguém iniciou sessão na área de trabalho deste host"
+
+[mac]
+accessibility_permission = "Este Mac não permite que o Tern o controle. Abra Ajustes do Sistema › Privacidade e Segurança › Acessibilidade e autorize o Tern."
+clipboard_refused = "A área de transferência do host rejeitou o texto"
+did_not_start = "A captura de tela não começou"
+disconnected = "A tela não está mais conectada"
+display_name = "Tela {number}"
+display_stopped = "A tela parou (foi desconectada, entrou em repouso ou foi bloqueada)"
+follow_pointer = "Não foi possível acompanhar o ponteiro: {error}"
+no_display = "Este Mac não tem nenhuma tela para compartilhar"
+recording_permission = "Este Mac não permite que o Tern grave a tela. Abra Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, autorize o Tern e tente novamente."
+sck_empty = "O ScreenCaptureKit não listou nenhum item"
+sck_no_answer = "O ScreenCaptureKit não respondeu"
+sharing_stopped = "O compartilhamento foi interrompido no host"
+
+[pipewire]
+bad_format = "O fluxo de tela do host enviou dados em um formato que o Stencil não consegue ler"
+connect_stream = "Não foi possível conectar ao fluxo da tela ({error})"
+context = "Não foi possível criar um contexto do PipeWire"
+create_stream = "Não foi possível criar um fluxo do PipeWire"
+ended = "O fluxo de tela do host foi encerrado"
+missing = "Compartilhar uma tela no Wayland requer o PipeWire, que não está disponível neste host ({error})"
+no_format = "O fluxo de tela do host não tem um formato de pixel que o Stencil consiga ler"
+remote = "Não foi possível conectar à instância remota do PipeWire da tela"
+stream_failed = "Falha no fluxo de tela do host: {error}"
+stream_name = "Compartilhamento de tela do Stencil"
+thread = "Não foi possível iniciar a thread do PipeWire"
+thread_loop = "Não foi possível criar o loop da thread do PipeWire"
+unknown_error = "erro desconhecido"
+
+[portal]
+closed = "A conexão com o portal da área de trabalho foi encerrada"
+dbus_unreachable = "Não foi possível acessar o D-Bus da sessão da área de trabalho: {error}"
+declined = "O compartilhamento de tela foi recusado no host"
+display_name = "Tela selecionada no host"
+ended = "O compartilhamento de tela foi encerrado no host"
+keyboard_denied = "O host não permitiu o controle do teclado"
+no_clipboard = "O portal da área de trabalho deste host não compartilha a área de transferência"
+no_screen = "O portal da área de trabalho não compartilhou nenhuma tela"
+no_screencast = "O portal da área de trabalho deste host não pode compartilhar a tela (portal ScreenCast indisponível)"
+no_session = "O portal da área de trabalho não criou nenhuma sessão"
+open_stream = "Não foi possível abrir o fluxo PipeWire da tela: {error}"
+pointer_denied = "O host não permitiu o controle do ponteiro"
+request_ended = "O portal da área de trabalho encerrou a solicitação de compartilhamento de tela ({method})"
+request_failed = "{method} falhou: {error}"
+send_input = "Não foi possível enviar eventos de entrada ao portal da área de trabalho: {error}"
+set_clipboard = "Não foi possível gravar na área de transferência do host: {error}"
+timeout = "Ninguém respondeu à caixa de diálogo de compartilhamento de tela no host"
+view_only = "O portal da área de trabalho deste host não aceita entrada remota: a sessão é apenas para visualização"
+watch = "Não foi possível monitorar o portal da área de trabalho: {error}"
+
+[protocol]
+malformed = "mensagem de tela malformada"
+newer = "mensagem de tela de uma versão mais recente do protocolo"
+
+[session]
+display_gone = "A tela compartilhada não está mais disponível"
+no_display = "O host não tem nenhuma tela para compartilhar"
+unsupported = "O compartilhamento de tela não está disponível neste host"
+
+[synthetic]
+display_name = "Tela sintética"
+
+[windows]
+bad_format = "O Windows fornece a imagem desta tela em um formato que o compartilhamento de tela não consegue ler"
+capture_failed = "Não foi possível capturar a tela: {error}"
+clipboard_held = "Outro aplicativo está usando a área de transferência"
+clipboard_write = "Não foi possível gravar na área de transferência"
+clipboard_write_error = "Não foi possível gravar na área de transferência: {error}"
+input_blocked = "O Windows bloqueou a entrada: uma janela executada como administrador (ou uma solicitação do UAC ou a tela de bloqueio) está em foco, e o Tern não está sendo executado como administrador"
+input_partial = "O Windows aceitou {sent} de {total} eventos de entrada (erro {code})"
+list_failed = "Não foi possível listar as telas: {error}"
+no_d3d_device = "O Direct3D não criou nenhum dispositivo"
+no_display = "Nenhuma tela para compartilhar: não há tela conectada a esta área de trabalho (um serviço ou uma sessão remota desconectada)"
+start_failed = "Não foi possível iniciar a captura de tela: {error}"
+stopped_while_starting = "A captura de tela foi interrompida durante a inicialização"
+too_many_apps = "Há aplicativos demais capturando esta tela; feche um deles e tente compartilhar novamente"
+unsupported_mode = "O Windows não consegue capturar esta tela no modo atual ou com este driver gráfico: {error}"
+
+[x11]
+clipboard_held = "Outro programa está retendo a área de transferência"
+clipboard_unavailable = "O servidor X não cedeu o controle da área de transferência"
+connection_failed = "Não foi possível acessar o servidor X {target}: {error}"
+connection_lost = "A conexão com o servidor X foi perdida: {error}"
+display_gone = "A tela {id} não está mais conectada"
+display_name = "tela"
+eventfd_failed = "Não foi possível criar um eventfd: {error}"
+no_ids = "O servidor X não tem mais IDs disponíveis para esta conexão"
+no_screen = "essa tela não existe"
+no_server = "Nenhum servidor X está acessível"
+no_spare_key = "O mapeamento do teclado não tem nenhuma tecla livre para digitar este caractere"
+no_xtest = "O servidor X não aceita eventos de entrada injetados (sem a extensão XTEST)"
+pixel_depth = "profundidade {depth}, {bpp} bits por pixel"
+pixels_unsupported = "Não é possível compartilhar os pixels da tela do X: {detail}"
+request_refused = "O servidor X recusou uma solicitação: {error}"
+start_failed = "Não foi possível iniciar a captura: {error}"
+stopped = "A captura de tela foi interrompida"

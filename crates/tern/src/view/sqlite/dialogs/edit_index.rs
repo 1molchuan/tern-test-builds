@@ -15,7 +15,7 @@
 //!
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
-#[cfg(native)]
+use stencil_i18n::tr;
 use std::num::NonZero;
 use std::sync::Arc;
 
@@ -145,19 +145,19 @@ fn available<'a>(table: Option<&'a Table>, index: &Index) -> Vec<&'a Field> {
 /// a column; and no expression left empty).
 fn problem(index: &Index, table: Option<&ObjectId>) -> Option<String> {
 	if index.name.is_empty() {
-		return Some(String::from("Name the index"));
+		return Some(tr!("sqlite.dialogs_edit_index.name_the_index").into_owned());
 	}
 	if table.is_none() {
-		return Some(String::from("Choose a table"));
+		return Some(tr!("sqlite.dialogs_edit_index.choose_a_table").into_owned());
 	}
 	if index.columns.is_empty() {
-		return Some(String::from("Add a column or an expression"));
+		return Some(tr!("sqlite.dialogs_edit_index.add_a_column_or_an_expression").into_owned());
 	}
 	index
 		.columns
 		.iter()
 		.position(|c| c.is_expr && c.name_or_expr.trim().is_empty())
-		.map(|row| format!("The expression in row {} is empty", row + 1))
+		.map(|row| tr!("sqlite.dialogs_edit_index.the_expression_in_row_value_is_empty", value = stencil_i18n::Arg::display(&(row + 1))))
 }
 
 /// The `CREATE INDEX` statement, in the chosen table's schema (DB4S
@@ -246,8 +246,8 @@ pub(super) fn open(app: &mut Tern, id: u64, index: Option<ObjectId>, table: Opti
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"The database is read-only",
-			"Indices can't be created or changed.",
+			&tr!("sqlite.dialogs_edit_index.the_database_is_read_only"),
+			&tr!("sqlite.dialogs_edit_index.indices_can_t_be_created_or_changed"),
 		);
 		return;
 	}
@@ -257,7 +257,7 @@ pub(super) fn open(app: &mut Tern, id: u64, index: Option<ObjectId>, table: Opti
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"No such index",
+				&tr!("sqlite.dialogs_edit_index.no_such_index"),
 				&iid.to_string(),
 			);
 			return;
@@ -266,8 +266,8 @@ pub(super) fn open(app: &mut Tern, id: u64, index: Option<ObjectId>, table: Opti
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Info,
-				&format!("{} belongs to a constraint", found.name),
-				"SQLite made it for a UNIQUE or PRIMARY KEY constraint: change that in Modify Table.",
+				&tr!("sqlite.dialogs_edit_index.value_belongs_to_a_constraint", value = stencil_i18n::Arg::display(&(found.name))),
+				&tr!("sqlite.dialogs_edit_index.sqlite_made_it_for_a_unique_or"),
 			);
 			return;
 		}
@@ -295,18 +295,18 @@ pub(super) fn open(app: &mut Tern, id: u64, index: Option<ObjectId>, table: Opti
 	};
 	let editing = index.is_some();
 	let subtitle = match &index {
-		Some(iid) => format!("{iid} · saving drops it and creates it again"),
-		None => String::from("Speeds up lookups and sorts on a table's columns or expressions"),
+		Some(iid) => tr!("sqlite.dialogs_edit_index.iid_saving_drops_it_and_creates_it", iid = stencil_i18n::Arg::display(&(iid))),
+		None => tr!("sqlite.dialogs_edit_index.speeds_up_lookups_and_sorts_on_a").into_owned(),
 	};
 	let dialog = Dialog::<Tern>::new(if editing {
-		"Edit index"
+		tr!("sqlite.dialogs_edit_index.edit_index")
 	} else {
-		"Create index"
+		tr!("sqlite.dialogs_edit_index.create_index")
 	})
 	.subtitle(subtitle)
 	.icon(Icon::Key)
 	.size(DialogSize::Lg)
-	.primary(if editing { "Save" } else { "Create" }, move |app: &mut Tern| accept(app, id));
+	.primary(if editing { tr!("sqlite.dialogs_edit_index.save") } else { tr!("sqlite.dialogs_edit_index.create") }, move |app: &mut Tern| accept(app, id));
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
 	};
@@ -315,7 +315,7 @@ pub(super) fn open(app: &mut Tern, id: u64, index: Option<ObjectId>, table: Opti
 		let ui = &mut app.ui;
 		let note = ui!(ui, handle.body =>
 			<div class="sq-callout" role="note"><i:warn/>
-				<span>"Tern couldn't read all of this index's statement. Saving writes it again from what is shown here."</span>
+				<span>{tr!("sqlite.dialogs_edit_index.tern_couldn_t_read_all_of_this")}</span>
 			</div>
 		);
 		let first = ui.children(handle.body).first().copied();
@@ -348,7 +348,7 @@ pub(super) fn open(app: &mut Tern, id: u64, index: Option<ObjectId>, table: Opti
 		match landed(reply) {
 			Ok(()) => super::refresh(app, id),
 			Err(e) => {
-				super::error(app, id, Some(&format!("Couldn't set a savepoint to return to: {e}")));
+				super::error(app, id, Some(&tr!("sqlite.dialogs_edit_index.couldn_t_set_a_savepoint_to_return", e = stencil_i18n::Arg::display(&(e)))));
 			},
 		}
 	});
@@ -367,17 +367,17 @@ fn mount(
 	let body = handle.body;
 	ui.add_class(handle.card, "sq-ei");
 	let rows = form::section(ui, body, None);
-	let table_row = form::row(ui, rows, "Table");
+	let table_row = form::row(ui, rows, &tr!("sqlite.dialogs_edit_index.table"));
 	let options = tables
 		.iter()
 		.map(|t| SelectOption::new(t.clone(), t.to_string()).icon(Icon::Grid))
 		.collect();
 	let mut select = Select::<Tern, ObjectId>::default()
-		.label("Table")
+		.label(tr!("sqlite.dialogs_edit_index.table"))
 		.placeholder(if tables.is_empty() {
-			"No tables yet"
+			tr!("sqlite.dialogs_edit_index.no_tables_yet")
 		} else {
-			"Choose a table…"
+			tr!("sqlite.dialogs_edit_index.choose_a_table_2")
 		})
 		.options(options)
 		.disabled(tables.is_empty())
@@ -386,11 +386,11 @@ fn mount(
 		select = select.value(t.clone());
 	}
 	let table = Component::mount(select, ui, table_row.control);
-	let name_row = form::row(ui, rows, "Name");
+	let name_row = form::row(ui, rows, &tr!("sqlite.dialogs_edit_index.name"));
 	let name = Component::mount(
 		TextField::<Tern>::default()
-			.label("Index name")
-			.placeholder("tracks_by_name")
+			.label(tr!("sqlite.dialogs_edit_index.index_name"))
+			.placeholder(tr!("sqlite.dialogs_edit_index.tracks_by_name"))
 			.value(draft.name.clone())
 			.on_input(move |app: &mut Tern, text: &str| {
 				let text = text.to_owned();
@@ -402,8 +402,8 @@ fn mount(
 	ui.set_attr(name.input, "spellcheck", "false");
 	let unique = Component::mount(
 		Checkbox::<Tern>::default()
-			.label("Unique")
-			.title("No two rows may have the same values in the index's columns")
+			.label(tr!("sqlite.dialogs_edit_index.unique"))
+			.title(tr!("sqlite.dialogs_edit_index.no_two_rows_may_have_the_same"))
 			.checked(draft.unique)
 			.on_change(move |app: &mut Tern, &on: &bool| {
 				update(app, id, move |d| d.index.unique = on);
@@ -411,12 +411,12 @@ fn mount(
 		ui,
 		name_row.control,
 	);
-	let mut cond_row = form::row(ui, rows, "Partial index");
+	let mut cond_row = form::row(ui, rows, &tr!("sqlite.dialogs_edit_index.partial_index"));
 	let cond = Component::mount(
 		TextField::<Tern>::default()
 			.mono(true)
-			.label("Partial index condition")
-			.placeholder("WHERE … (optional), e.g. price > 1")
+			.label(tr!("sqlite.dialogs_edit_index.partial_index_condition"))
+			.placeholder(tr!("sqlite.dialogs_edit_index.where_optional_e_g_price_1"))
 			.value(draft.where_expr.clone().unwrap_or_default())
 			.on_input(move |app: &mut Tern, text: &str| {
 				let text = text.to_owned();
@@ -432,38 +432,38 @@ fn mount(
 		<div class="sq-ei-lists">
 			<div class="sq-ei-side">
 				<div class="sq-tools sq-ei-cap">
-					<span class="sq-ei-cap-t">"Table columns"</span>
+					<span class="sq-ei-cap-t">{tr!("sqlite.dialogs_edit_index.table_columns")}</span>
 					<span ref=avail_n class="sq-ei-cap-n"/>
 				</div>
-				<div ref=avail class="sq-lt sq-ei-list" role="listbox" aria-label="Table columns" tabindex="0"
+				<div ref=avail class="sq-lt sq-ei-list" role="listbox" aria-label={tr!("sqlite.dialogs_edit_index.table_columns")} tabindex="0"
 					style="--sq-cols:minmax(0,1fr) minmax(0,.8fr)"
 					on:keydown={move |app: &mut Tern, ev: &mut Event| list_key(app, id, List::Avail, ev)}>
-					<div class="sq-lt-head"><span>"Column"</span><span>"Type"</span></div>
+					<div class="sq-lt-head"><span>{tr!("sqlite.dialogs_edit_index.column")}</span><span>{tr!("sqlite.dialogs_edit_index.type")}</span></div>
 				</div>
 			</div>
-			<div ref=transfer_tools class="sq-tools sq-ei-mid" aria-label="Move index columns">
-				<button ref=add class="icon-btn" aria-label="Add to index" title="Add to index  ⏎"
+			<div ref=transfer_tools class="sq-tools sq-ei-mid" aria-label={tr!("sqlite.dialogs_edit_index.move_index_columns")}>
+				<button ref=add class="icon-btn" aria-label={tr!("sqlite.dialogs_edit_index.add_to_index")} title={tr!("sqlite.dialogs_edit_index.add_to_index_2")}
 					on:click={move |app: &mut Tern, _| add_picked(app, id, None)}><i:chev-r/></button>
-				<button ref=remove class="icon-btn flip" aria-label="Remove from index" title="Remove from index  ⌫"
+				<button ref=remove class="icon-btn flip" aria-label={tr!("sqlite.dialogs_edit_index.remove_from_index")} title={tr!("sqlite.dialogs_edit_index.remove_from_index_2")}
 					on:click={move |app: &mut Tern, _| remove_picked(app, id, None)}><i:chev-r/></button>
 			</div>
 			<div class="sq-ei-side wide">
-				<div ref=index_tools class="sq-tools sq-ei-cap" aria-label="Index columns">
-					<span class="sq-ei-cap-t">"Index columns"</span>
+				<div ref=index_tools class="sq-tools sq-ei-cap" aria-label={tr!("sqlite.dialogs_edit_index.index_columns")}>
+					<span class="sq-ei-cap-t">{tr!("sqlite.dialogs_edit_index.index_columns")}</span>
 					<span ref=cols_n class="sq-ei-cap-n"/>
 					<span class="sq-sp"/>
-					<button class="icon-btn" aria-label="Add expression column" title="Add expression column"
+					<button class="icon-btn" aria-label={tr!("sqlite.dialogs_edit_index.add_expression_column")} title={tr!("sqlite.dialogs_edit_index.add_expression_column")}
 						on:click={move |app: &mut Tern, _| add_expr(app, id)}><i:braces/></button>
 					<span class="sq-tool-div"/>
-					<button ref=up class="icon-btn" aria-label="Move up" title="Move up  ⌥↑"
+					<button ref=up class="icon-btn" aria-label={tr!("sqlite.dialogs_edit_index.move_up")} title={tr!("sqlite.dialogs_edit_index.move_up_2")}
 						on:click={move |app: &mut Tern, _| move_picked(app, id, false)}><i:chev-up/></button>
-					<button ref=down class="icon-btn" aria-label="Move down" title="Move down  ⌥↓"
+					<button ref=down class="icon-btn" aria-label={tr!("sqlite.dialogs_edit_index.move_down")} title={tr!("sqlite.dialogs_edit_index.move_down_2")}
 						on:click={move |app: &mut Tern, _| move_picked(app, id, true)}><i:chev/></button>
 				</div>
-				<div ref=cols class="sq-lt sq-ei-list" role="listbox" aria-label="Index columns" tabindex="0"
+				<div ref=cols class="sq-lt sq-ei-list" role="listbox" aria-label={tr!("sqlite.dialogs_edit_index.index_columns")} tabindex="0"
 					style="--sq-cols:20px minmax(0,1fr) 112px"
 					on:keydown={move |app: &mut Tern, ev: &mut Event| list_key(app, id, List::Cols, ev)}>
-					<div class="sq-lt-head"><span class="c">"#"</span><span>"Column or expression"</span><span>"Order"</span></div>
+					<div class="sq-lt-head"><span class="c">"#"</span><span>{tr!("sqlite.dialogs_edit_index.column_or_expression")}</span><span>{tr!("sqlite.dialogs_edit_index.order")}</span></div>
 				</div>
 			</div>
 		</div>
@@ -473,7 +473,7 @@ fn mount(
 	let s = ui!(ui, body =>
 		<div class="sq-ei-foot">
 			<div class="sq-sql-label">"SQL"<span ref=why class="sq-ei-why"/></div>
-			<pre ref=sql class="sq-sql" aria-label="SQL to run"/>
+			<pre ref=sql class="sq-sql" aria-label={tr!("sqlite.dialogs_edit_index.sql_to_run")}/>
 		</div>
 	);
 	Nodes {
@@ -534,9 +534,9 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 		.map(|p| p.min(avail.len() - 1));
 	if avail.is_empty() {
 		let text = match (d.table.is_some(), table.is_some_and(|t| !t.fields.is_empty())) {
-			(false, _) => "Choose a table first.",
-			(true, true) => "Every column is in the index.",
-			(true, false) => "This table has no columns.",
+			(false, _) => tr!("sqlite.dialogs_edit_index.choose_a_table_first"),
+			(true, true) => tr!("sqlite.dialogs_edit_index.every_column_is_in_the_index"),
+			(true, false) => tr!("sqlite.dialogs_edit_index.this_table_has_no_columns"),
 		};
 		let r = Component::mount(
 			Empty::<Tern>::default()
@@ -557,7 +557,7 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 				<span class="sq-ei-type">{field.ty.clone()}</span>
 			</div>
 		);
-		ui.set_attr(r.root, "title", format!("{} · double-click to add", field.name));
+		ui.set_attr(r.root, "title", tr!("sqlite.dialogs_edit_index.value_double_click_to_add", value = stencil_i18n::Arg::display(&(field.name))));
 		d.nodes.avail_rows.push(r.root);
 	}
 	let mut buf = std::fmt::NumBuffer::new();
@@ -570,7 +570,7 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 			Empty::<Tern>::default()
 				.size(EmptySize::Inline)
 				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-				.body("Double-click a table column or press → to add it; { } adds an expression."),
+				.body(tr!("sqlite.dialogs_edit_index.double_click_a_table_column_or_press", braces = "{ }")),
 			ui,
 			d.nodes.cols,
 		);
@@ -593,8 +593,8 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 		);
 		let expr = if column.is_expr {
 			let e = ui!(ui, r.cell =>
-				<input class="sq-in mono" spellcheck="false" autocomplete="off" placeholder="Expression, e.g. lower(name)"
-					aria-label={format!("Expression {}", i + 1)}
+				<input class="sq-in mono" spellcheck="false" autocomplete="off" placeholder={tr!("sqlite.dialogs_edit_index.expression_e_g_lower_name")}
+					aria-label={tr!("sqlite.dialogs_edit_index.expression_value", value = stencil_i18n::Arg::display(&(i + 1)))}
 					on:input={move |app: &mut Tern, ev: &mut Event| {
 						let text = app.ui.input_value(ev.current).to_owned();
 						update(app, id, move |d| {
@@ -612,17 +612,17 @@ fn lists(ui: &mut Ui<Tern>, d: &mut EditIndex) {
 			None
 		};
 		if let Some(collate) = &column.collate {
-			ui!(ui, r.cell => <span class="sq-ei-coll">{format!("COLLATE {collate}")}</span>);
+			ui!(ui, r.cell => <span class="sq-ei-coll">{tr!("sqlite.dialogs_edit_index.collate_collate", collate = stencil_i18n::Arg::display(&(collate)))}</span>);
 		}
 		let options = vec![
-			SelectOption::new(None, "Default").detail("no keyword"),
+			SelectOption::new(None, tr!("sqlite.dialogs_edit_index.default")).detail(tr!("sqlite.dialogs_edit_index.no_keyword")),
 			SelectOption::new(Some(Order::Asc), "ASC"),
 			SelectOption::new(Some(Order::Desc), "DESC"),
 		];
 		Component::mount(
 			Select::<Tern, Option<Order>>::default()
 				.sm(true)
-				.label(format!("Order of row {}", i + 1))
+				.label(tr!("sqlite.dialogs_edit_index.order_of_row_value", value = stencil_i18n::Arg::display(&(i + 1))))
 				.options(options)
 				.value(column.order)
 				.on_change(move |app: &mut Tern, order: &Option<Order>| {
@@ -676,7 +676,7 @@ fn paint(ui: &mut Ui<Tern>, d: &EditIndex) {
 	ui.set_text(d.nodes.why, why.as_deref().unwrap_or_default());
 	d.handle.set_primary_enabled(ui, why.is_none());
 	if let Some(p) = d.handle.primary {
-		ui.set_attr(p, "title", why.unwrap_or_else(|| String::from("Run it  ⌘⏎")));
+		ui.set_attr(p, "title", why.unwrap_or_else(|| tr!("sqlite.dialogs_edit_index.run_it").into_owned()));
 	}
 }
 
@@ -849,7 +849,7 @@ fn list_key(app: &mut Tern, id: u64, list: List, ev: &mut Event) {
 fn landed(reply: Reply) -> Result<(), String> {
 	match reply {
 		Reply::Landed(landed) => landed.result.map(|_| ()),
-		other => Err(format!("unexpected reply: {other:?}")),
+		other => Err(tr!("sqlite.dialogs_edit_index.unexpected_reply_other", other = format!("{:?}", other))),
 	}
 }
 
@@ -882,8 +882,8 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Success,
-					&format!("{verb} index {name}"),
-					&format!("on {on}"),
+					&tr!("sqlite.dialogs_edit_index.verb_index_name", verb = stencil_i18n::Arg::display(&(verb)), name = stencil_i18n::Arg::display(&(name))),
+					&tr!("sqlite.dialogs_edit_index.on_on", on = stencil_i18n::Arg::display(&(on))),
 				);
 				super::close(app, id);
 			},
@@ -902,7 +902,7 @@ pub(super) fn cancelled(app: &mut Tern, id: u64, d: &EditIndex) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't take the changes back",
+				&tr!("sqlite.dialogs_edit_index.couldn_t_take_the_changes_back"),
 				&e,
 			);
 		}
@@ -926,7 +926,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 					.iter()
 					.find(|t| t.to_string() == name || t.name.eq_ignore_ascii_case(&name))
 					.cloned()
-					.ok_or_else(|| format!("no table {name:?} is offered"))?;
+					.ok_or_else(|| tr!("sqlite.dialogs_edit_index.no_table_name_is_offered", name = format!("{:?}", name)))?;
 				choose_table(d, t);
 			},
 			Verb::Unique(on) => d.index.unique = on.on(),
@@ -936,7 +936,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 				let row = available(table, &d.index)
 					.iter()
 					.position(|f| f.name.eq_ignore_ascii_case(&name))
-					.ok_or_else(|| format!("no column {name:?} is left to add"))?;
+					.ok_or_else(|| tr!("sqlite.dialogs_edit_index.no_column_name_is_left_to_add", name = format!("{:?}", name)))?;
 				add_column_at(d, row);
 			},
 			Verb::AddExpr(expr) => {
@@ -957,7 +957,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 				let row = super::row(row, n)?;
 				let column = &mut d.index.columns[row];
 				if !column.is_expr {
-					return Err(format!("row {} is a column, not an expression", row + 1));
+					return Err(tr!("sqlite.dialogs_edit_index.row_value_is_a_column_not_an", value = stencil_i18n::Arg::display(&(row + 1))));
 				}
 				column.name_or_expr = expr;
 			},
@@ -975,7 +975,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 		paint(ui, d);
 		Ok(())
 	});
-	done.ok_or_else(|| String::from("Edit Index isn't open"))?
+	done.ok_or_else(|| tr!("sqlite.dialogs_edit_index.edit_index_isn_t_open").into_owned())?
 }
 
 /// The dialog's world words: the words after `sqlite dialogs` while it is

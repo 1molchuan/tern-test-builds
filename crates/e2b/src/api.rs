@@ -18,6 +18,7 @@
 use std::{collections::BTreeMap, time::Duration};
 
 use serde::{Deserialize, Serialize};
+use stencil_i18n::tr;
 
 use crate::{Client, Error, Result, decode, encode, expect, form_encode, http_agent, send_api};
 
@@ -253,7 +254,7 @@ impl Client {
 		match status {
 			200 => Ok(Connected::Running(decode(status, 200, &body)?)),
 			201 => Ok(Connected::Resumed(decode(status, 201, &body)?)),
-			_ => Err(Error::Malformed(format!("expected connect HTTP 200 or 201, got {status}"))),
+			_ => Err(Error::Malformed(tr!("error.expected-connect-http", status = status))),
 		}
 	}
 

@@ -229,8 +229,8 @@
 //! `webview` (web views), `webview-drive` (driving their pages), `camera`,
 //! `secrets`, `spelling`, `share`, `notifications`, `sound`, `global-input`
 //! (the global input monitor), `associations` (registering file types and
-//! URL schemes), `tray` (tray icons and the Dock menu) and `locale` (number
-//! and clock formats).
+//! URL schemes), `tray` (tray icons and the Dock menu) and `locale` (preferred
+//! languages and regional formats).
 //!
 //! Everything happens on the main thread; the app receives a [`Host`] handle
 //! in every callback. The OS primitives that need no [`Host`] (processes,
@@ -323,6 +323,8 @@ mod ios_bridge;
 #[allow(dead_code, reason = "only its tests run off iOS")]
 #[path = "ios/reasons.rs"]
 mod ios_reasons;
+#[allow(dead_code, reason = "the catalog macro provides helpers beyond translation lookup")]
+mod i18n;
 #[cfg(target_os = "linux")]
 mod linux;
 // The Linux host's tray item (its dbusmenu layout and icon pixmaps), tested
@@ -430,7 +432,7 @@ pub use ios::{Host, Proxy, RowKey};
 #[cfg(target_os = "linux")]
 pub use linux::{GpuDisplay, GpuSurface, Host, Proxy, Window, gpu_display};
 #[cfg(feature = "locale")]
-pub use locale::{NumberFormat, hour12, number_format};
+pub use locale::{NumberFormat, hour12, number_format, preferred_languages};
 #[cfg(target_os = "macos")]
 pub use mac::{Host, Proxy, Window};
 #[cfg(feature = "tray")]
@@ -452,7 +454,7 @@ pub(crate) use stencil_math::{DRect, DSize, DVec2};
 pub use stencil_math::{Rect, Size, Vec2};
 pub use system::{
 	AppPhase, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
-	PowerEvent, Progress, REVEAL, user_idle,
+	PowerEvent, Progress, REVEAL, in_file_manager_label, reveal_label, user_idle,
 };
 #[cfg(feature = "notifications")]
 pub use system::{

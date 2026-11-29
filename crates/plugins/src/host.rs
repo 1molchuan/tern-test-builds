@@ -31,6 +31,7 @@ use std::{
 use flume::{RecvTimeoutError, Sender};
 use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
+use stencil_i18n::{Locale, active_locale, tr};
 use stencil_lens::{Invocation, OutputLine, Registry, command::Command};
 use stencil_thread::Wake;
 
@@ -523,6 +524,8 @@ pub enum Out {
 pub(crate) enum Msg {
 	/// A request.
 	In(In),
+	/// The host's active locale changed.
+	SetLocale(Locale),
 	/// A timer, process or fetch callback may be due.
 	Poke,
 	/// Answer on the sender once everything sent before is handled and its
@@ -672,6 +675,8 @@ impl Router {
 /// What workers share with the runtime's owner.
 #[derive(Clone)]
 pub(crate) struct Shared {
+	/// Active locale, also used by workers starting after a change.
+	locale: Arc<RwLock<Locale>>,
 	/// Outputs not yet drained.
 	outbox:      Arc<Mutex<Vec<Out>>>,
 	/// Wakes the owner.
@@ -816,6 +821,7 @@ impl Runtime {
 
 	fn create(paths: Option<Paths>, switches: Switches, wake: Wake, clock: Clock) -> Self {
 		let shared = Shared {
+			locale: Arc::new(RwLock::new(active_locale())),
 			outbox: Arc::default(),
 			wake,
 			clock,
@@ -868,7 +874,7 @@ impl Runtime {
 				.entry(package.id().to_owned())
 				.or_default()
 				.clone();
-			match worker::spawn(package.clone(), data, self.shared.clone(), children) {
+			match worker::spawn(package.clone(), entries[at].clone(), data, self.shared.clone(), children) {
 				Ok(spawned) => starting.push((at, spawned)),
 				Err(error) => entries[at].status = Status::Failed(error),
 			}
@@ -894,7 +900,7 @@ impl Runtime {
 					worker.stop();
 				},
 				Err(_) => {
-					entries[at].status = Status::Failed("the plugin's worker stopped".into());
+					entries[at].status = Status::Failed(tr!("host.worker_stopped").into_owned());
 					worker.stop();
 				},
 			}
@@ -905,6 +911,19 @@ impl Runtime {
 			Catalog { plugins: entries, problems: installed.problems.clone(), jit, canvas: true };
 		self.json = self.catalog.to_json();
 		self.watcher = Some(Watcher::new(&paths.plugins, &installed, self.shared.wake.clone()));
+	}
+
+	/// Sets the locale for current and future workers. Changed workers notify
+	/// `tern.on("locale", ...)` handlers before rerendering their surfaces.
+	pub fn set_locale(&self, locale: Locale) {
+		let mut current = self.shared.locale.write();
+		if *current == locale {
+			return;
+		}
+		*current = locale.clone();
+		for worker in &self.workers {
+			let _ = worker.tx.send(Msg::SetLocale(locale.clone()));
+		}
 	}
 
 	/// Reloads every plugin with `switches`: workers restart, running blocks
@@ -1016,7 +1035,7 @@ impl Runtime {
 			return (entry, None);
 		}
 		let data = package.data_dir(paths);
-		let spawned = match worker::spawn(package.clone(), data, self.shared.clone(), children) {
+		let spawned = match worker::spawn(package.clone(), entry.clone(), data, self.shared.clone(), children) {
 			Ok(spawned) => spawned,
 			Err(error) => {
 				entry.status = Status::Failed(error);
@@ -1038,7 +1057,7 @@ impl Runtime {
 				(entry, None)
 			},
 			Err(_) => {
-				entry.status = Status::Failed("the plugin's worker stopped".into());
+				entry.status = Status::Failed(tr!("host.worker_stopped").into_owned());
 				worker.stop();
 				(entry, None)
 			},
@@ -1075,7 +1094,7 @@ impl Runtime {
 		let mut outs = Vec::new();
 		for (pane, kind) in gone {
 			let mut bytes = Vec::new();
-			let error = format!("no block type {kind} on this host");
+			let error = tr!("host.no_block", kind = kind.as_str());
 			crate::block::close(&mut bytes, Some(&error), false);
 			outs.push(Out::PaneBytes { pane, bytes });
 			outs.push(Out::PaneExit { pane, status: 1 });
@@ -1143,7 +1162,7 @@ impl Runtime {
 			)
 			.map(|link| Box::new(link) as Box<dyn stencil_term::Link>);
 		}
-		let missing = || format!("no block type {} on this host", launch.kind);
+		let missing = || tr!("host.no_block", kind = launch.kind.as_str());
 		let (entry, _) = self.catalog.block(&launch.kind).ok_or_else(missing)?;
 		let plugin = entry.id.clone();
 		let router = &self.shared.router;

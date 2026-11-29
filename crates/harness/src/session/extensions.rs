@@ -50,6 +50,7 @@ impl<A: Harness> Session<A> {
 	/// document.
 	pub(super) fn open_companion(&mut self, opening: Opening) {
 		let (name, options, mut doc) = opening.into_pane();
+		doc.doc().sync_locale();
 		let viewport = Viewport::of(&options, self.docs[0].slot.viewport.scale);
 		doc.gpu_opened(&self.gpu.info);
 		doc.waker(Wake::Channel(self.wake.tx.clone()));
@@ -177,7 +178,7 @@ impl<A: Harness> Session<A> {
 	) -> Result<Option<Value>, String> {
 		let tokens = tokenize(line)?;
 		let Some(i) = self.docs[0].slot.extensions.find(set) else {
-			return Err(format!("no extension runs `{set}` here"));
+			return Err(stencil_i18n::tr!("control.extension_missing", set = set));
 		};
 		let mut extension = self.docs[0].slot.extensions.take(i);
 		self.ext.changed = false;
@@ -195,7 +196,7 @@ impl<A: Harness> Session<A> {
 		let reply = extension.reply(&mut SessionDriver { session: self });
 		self.docs[0].slot.extensions.put(i, extension);
 		let head = tokens.first().map_or("", |t| t.text.as_str());
-		reply.unwrap_or_else(|| Err(format!("{head}: no reply")))
+		reply.unwrap_or_else(|| Err(stencil_i18n::tr!("control.extension_no_reply", head = head)))
 	}
 
 	/// Changes the system settings by `change`: the companions follow the

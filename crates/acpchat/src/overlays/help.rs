@@ -13,31 +13,31 @@ use crate::{
 /// The help sheet's key.
 pub const KEY: &str = "help";
 
-/// A group of shortcuts: its name and `(keys, action)` rows.
-type Group = (&'static str, &'static [(&'static [&'static str], &'static str)]);
+/// A group of shortcuts: its stable id, title key and `(keys, action)` rows.
+type Group = (&'static str, &'static str, &'static [(&'static [&'static str], &'static str)]);
 
 /// The shortcuts the chat handles, by group.
 const HOTKEYS: &[Group] = &[
-	("Editing", &[
-		(&["enter"], "Send message"),
-		(&["shift+enter", "alt+enter"], "New line"),
-		(&["up", "down"], "Move between lines / browse history"),
-		(&["tab"], "Accept the completion"),
-		(&["alt+left", "alt+right", "alt+b", "alt+f"], "Move by word"),
-		(&["ctrl+a", "ctrl+e"], "Start / end of line"),
-		(&["ctrl+w", "alt+backspace"], "Delete word backwards"),
-		(&["ctrl+u"], "Delete to start of line"),
-		(&["alt+d"], "Delete word forward"),
-		(&["ctrl+k"], "Delete to end of line"),
-		(&["ctrl+y"], "Paste the last deleted text"),
-		(&["ctrl+z", "shift+ctrl+z"], "Undo / redo"),
+	("Editing", "overlays_help.editing", &[
+		(&["enter"], "overlays_help.send_message"),
+		(&["shift+enter", "alt+enter"], "overlays_help.new_line"),
+		(&["up", "down"], "overlays_help.move_between_lines_browse_history"),
+		(&["tab"], "overlays_help.accept_the_completion"),
+		(&["alt+left", "alt+right", "alt+b", "alt+f"], "overlays_help.move_by_word"),
+		(&["ctrl+a", "ctrl+e"], "overlays_help.start_end_of_line"),
+		(&["ctrl+w", "alt+backspace"], "overlays_help.delete_word_backwards"),
+		(&["ctrl+u"], "overlays_help.delete_to_start_of_line"),
+		(&["alt+d"], "overlays_help.delete_word_forward"),
+		(&["ctrl+k"], "overlays_help.delete_to_end_of_line"),
+		(&["ctrl+y"], "overlays_help.paste_the_last_deleted_text"),
+		(&["ctrl+z", "shift+ctrl+z"], "overlays_help.undo_redo"),
 	]),
-	("Control", &[
-		(&["escape"], "Close the completion / stop the turn"),
-		(&["shift+tab"], "Switch mode"),
-		(&["alt+up"], "Edit the last queued prompt"),
-		(&["ctrl+c"], "Clear the draft / stop / exit (twice)"),
-		(&["ctrl+d"], "Exit (empty prompt)"),
+	("Control", "overlays_help.control", &[
+		(&["escape"], "overlays_help.close_the_completion_stop_the_turn"),
+		(&["shift+tab"], "overlays_help.switch_mode"),
+		(&["alt+up"], "overlays_help.edit_the_last_queued_prompt"),
+		(&["ctrl+c"], "overlays_help.clear_the_draft_stop_exit_twice"),
+		(&["ctrl+d"], "overlays_help.exit_empty_prompt"),
 	]),
 ];
 
@@ -68,7 +68,7 @@ fn table(head: &str, rows: Vec<serde_json::Value>) -> Node<Msg> {
 		.role("omp.hotkeys.table")
 		.prop(
 			"cols",
-			json!([{"head": head, "id": "keys"}, {"grow": 1, "head": "Action", "id": "action"}]),
+			json!([{"head": head, "id": "keys"}, {"grow": 1, "head": stencil_i18n::tr!("overlays_help.action").into_owned(), "id": "action"}]),
 		)
 		.prop("rows", rows)
 }
@@ -79,7 +79,7 @@ impl Overlay for Help {
 	}
 
 	fn node(&self, _id: &str) -> Node<Msg> {
-		let keys = HOTKEYS.iter().map(|(group, rows)| {
+		let keys = HOTKEYS.iter().map(|(id, title, rows)| {
 			let rows = rows
 				.iter()
 				.enumerate()
@@ -91,14 +91,14 @@ impl Overlay for Help {
 						}
 						spans.push(json!({"s": "key", "t": k}));
 					}
-					json!({"id": i.to_string(), "cells": {"keys": spans, "action": [{"t": action}]}})
+					json!({"id": i.to_string(), "cells": {"keys": spans, "action": [{"t": stencil_i18n::tr!(action)}]}})
 				})
 				.collect();
 			ui::section()
-				.head(*group)
-				.key(format!("keys-{group}"))
+				.head(stencil_i18n::tr!(*title).into_owned())
+				.key(format!("keys-{id}"))
 				.role("omp.hotkeys.group")
-				.child(table("Key", rows))
+				.child(table(&stencil_i18n::tr!("overlays_help.key"), rows))
 		});
 		let (local, theirs) = self.commands.split_at(self.local);
 		let commands = [("Tern", local), (self.agent.as_str(), theirs)]
@@ -119,11 +119,11 @@ impl Overlay for Help {
 					.head(group)
 					.key(format!("cmd-{group}"))
 					.role("omp.hotkeys.group")
-					.child(table("Command", rows))
+					.child(table(&stencil_i18n::tr!("overlays_help.command"), rows))
 			});
 		ui::overlay()
 			.anchor(ui::Anchor::Center)
-			.head("Commands and shortcuts")
+			.head(stencil_i18n::tr!("overlays_help.commands_and_shortcuts").into_owned())
 			.size("lg")
 			.modal(true)
 			.key(KEY)
@@ -136,7 +136,7 @@ impl Overlay for Help {
 					.children(commands)
 					.child(actions_row(KEY, &[Button {
 						act:     "close",
-						label:   "Close",
+						label:   &stencil_i18n::tr!("overlays_help.close"),
 						keys:    &["escape"],
 						hint:    "escape",
 						primary: false,

@@ -11,6 +11,7 @@
 //! violations while foreign keys are on, or `Error importing data` with
 //! the statement that failed.
 
+use stencil_i18n::tr;
 use std::path::PathBuf;
 
 use stencil_db::sqlite::{
@@ -55,13 +56,13 @@ pub(super) fn ask_file(app: &mut Tern, id: u64) {
 		extensions: vec![ext.to_owned()],
 	};
 	let dialog = OpenDialog {
-		title: Some(String::from("Choose a file to import")),
-		button: Some(String::from("Import")),
+		title: Some(tr!("sqlite.dialogs_import_sql.choose_a_file_to_import").into_owned()),
+		button: Some(tr!("sqlite.dialogs_import_sql.import").into_owned()),
 		pick: Pick::Files,
 		filters: vec![
-			filter("SQL Files", "sql"),
-			filter("Text Files", "txt"),
-			filter("All Files", "*"),
+			filter(&tr!("sqlite.dialogs_import_sql.sql_files"), "sql"),
+			filter(&tr!("sqlite.dialogs_import_sql.text_files"), "txt"),
+			filter(&tr!("sqlite.dialogs_import_sql.all_files"), "*"),
 		],
 		..OpenDialog::default()
 	};
@@ -95,14 +96,9 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 			}
 			let message = MessageBox {
 				kind:     MessageKind::Question,
-				title:    Some(String::from("Import SQL")),
-				message:  String::from(
-					"Do you want to create a new database file to hold the imported data?",
-				),
-				detail:   Some(String::from(
-					"If you answer no we will attempt to import the data in the SQL file to the \
-					 current database.",
-				)),
+				title:    Some(tr!("sqlite.dialogs_import_sql.import_sql").into_owned()),
+				message:  tr!("sqlite.dialogs_import_sql.do_you_want_to_create_a_new").into_owned(),
+				detail:   Some(tr!("sqlite.dialogs_import_sql.if_you_answer_no_we_will_attempt").into_owned()),
 				buttons:  ["Yes", "No", "Cancel"].map(String::from).to_vec(),
 				default:  0,
 				cancel:   Some(2),
@@ -114,8 +110,8 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 			let name = script.file_stem().map(|s| format!("{}.db", s.display()));
 			let filters = super::super::database_filters(&app.session.settings.sqlite);
 			let dialog = SaveDialog {
-				title: Some(String::from("Choose a filename to save under")),
-				button: Some(String::from("Create")),
+				title: Some(tr!("sqlite.dialogs_import_sql.choose_a_filename_to_save_under").into_owned()),
+				button: Some(tr!("sqlite.dialogs_import_sql.create").into_owned()),
 				name,
 				filters,
 				..SaveDialog::default()
@@ -141,7 +137,7 @@ pub(super) fn start(app: &mut Tern, id: u64, script: ImportFile, new: Option<Pat
 		&& !path.is_file()
 	{
 		let detail = path.to_string_lossy().into_owned();
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No such file to import", &detail);
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.dialogs_import_sql.no_such_file_to_import"), &detail);
 		return;
 	}
 	let Some(db) = new else {
@@ -155,19 +151,19 @@ pub(super) fn start(app: &mut Tern, id: u64, script: ImportFile, new: Option<Pat
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Can't import here",
-				"The database isn't open for writing.",
+				&tr!("sqlite.dialogs_import_sql.can_t_import_here"),
+				&tr!("sqlite.dialogs_import_sql.the_database_isn_t_open_for_writing"),
 			);
 		}
 		return;
 	};
 	if db.exists() {
 		let message =
-			format!("File {} already exists. Please choose a different name.", db.display());
+			tr!("sqlite.dialogs_import_sql.file_value_already_exists_please_choose_a", value = stencil_i18n::Arg::display(&(db.display())));
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Can't create the database",
+			&tr!("sqlite.dialogs_import_sql.can_t_create_the_database"),
 			&message,
 		);
 		return;
@@ -222,16 +218,16 @@ fn run_script(app: &mut Tern, id: u64, script: ImportFile, mode: Batch) -> bool 
 	let source = match super::engine_source(app, id, &script) {
 		Ok(source) => source,
 		Err(why) => {
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't read the file", &why);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.dialogs_import_sql.couldn_t_read_the_file"), &why);
 			return false;
 		},
 	};
-	let title = format!("Importing {name}\u{2026}");
+	let title = tr!("sqlite.dialogs_import_sql.importing_name", name = stencil_i18n::Arg::display(&(name)));
 	let op = Op::SqlImport { source, mode };
 	super::job(app, id, &title, op, move |app: &mut Tern, id: u64, reply: Reply| {
 		let outcome = match reply {
 			Reply::Imported(outcome) => outcome,
-			_ => Err(Some(String::from("The import didn't run"))),
+			_ => Err(Some(tr!("sqlite.dialogs_import_sql.the_import_didn_t_run").into_owned())),
 		};
 		landed(app, id, &name, outcome);
 	})
@@ -245,13 +241,13 @@ fn landed(app: &mut Tern, id: u64, name: &str, outcome: Result<ImportOutcome, Op
 		Ok(ImportOutcome::Sql { violations: true }) => stencil_kit::toast_level(
 			ui,
 			ToastLevel::Info,
-			"Import completed. Some foreign key constraints are violated.",
-			"Please fix them before saving.",
+			&tr!("sqlite.dialogs_import_sql.import_completed_some_foreign_key_constraints_are"),
+			&tr!("sqlite.dialogs_import_sql.please_fix_them_before_saving"),
 		),
-		Ok(_) => stencil_kit::toast(ui, "Import completed.", name),
-		Err(None) => stencil_kit::toast_level(ui, ToastLevel::Info, "Import stopped", name),
+		Ok(_) => stencil_kit::toast(ui, &tr!("sqlite.dialogs_import_sql.import_completed"), name),
+		Err(None) => stencil_kit::toast_level(ui, ToastLevel::Info, &tr!("sqlite.dialogs_import_sql.import_stopped"), name),
 		Err(Some(message)) => {
-			stencil_kit::toast_level(ui, ToastLevel::Error, "Error importing data", &message);
+			stencil_kit::toast_level(ui, ToastLevel::Error, &tr!("sqlite.dialogs_import_sql.error_importing_data"), &message);
 		},
 	}
 	super::refresh(app, id);

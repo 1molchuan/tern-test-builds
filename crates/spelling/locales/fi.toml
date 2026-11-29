@@ -1,0 +1,9 @@
+[command]
+empty_line = "tyhjä rivi"
+spelling = "tarkista kohdeasiakirjan tekstikenttien oikeinkirjoitus sanakirjalla, jossa vain WORD-arvot ovat virheellisiä (GUESS: korjausehdotukset; off: ei oikolukua)"
+unknown = "{command}: ei stencil-spelling-komento"
+
+[menu]
+ignore = "Ohita kirjoitusvirhe"
+learn = "Opi oikeinkirjoitus"
+no_guesses = "Ehdotuksia ei löytynyt"

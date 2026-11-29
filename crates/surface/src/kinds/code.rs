@@ -122,6 +122,7 @@ use std::{
 use stencil_cache::Lru;
 use stencil_hash::HashMap;
 use stencil_highlight::{Checkpoint, Checkpoints, Grammar, Job, Spans};
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
@@ -484,8 +485,7 @@ pub fn paint_line<A: 'static>(
 		let left = line[shown.len()..].chars().count();
 		let cut = ui.create(Tag::Span);
 		ui.add_class(cut, "sf-elided");
-		let s = if left == 1 { "" } else { "s" };
-		ui.append_text(cut, &format!("… {left} more character{s}"));
+		ui.append_text(cut, &tr!("code.more_characters", count = left));
 		ui.append(el, cut);
 	}
 }
@@ -1385,7 +1385,14 @@ impl CodeState {
 		}
 		text::render(ui, row.note, &fold.note);
 		ui.toggle_class(row.note, "sf-hidden", fold.note.is_empty());
-		ui.set_text(row.act, if open { "collapse ▾" } else { "expand ▸" });
+		ui.set_text(
+			row.act,
+			&if open {
+				tr!("code.collapse")
+			} else {
+				tr!("code.expand_2")
+			},
+		);
 		if fold.card {
 			hover.host_part(el, &self.id, &format!("folds.{}", fold.at));
 		} else {
@@ -1644,9 +1651,9 @@ fn wash_css(levels: &[u8]) -> String {
 /// `lines A–B` (`dash` between them), or `line A` for one line.
 fn line_span(from: usize, to: usize, dash: char) -> String {
 	if from == to {
-		format!("line {from}")
+		tr!("code.line", number = from)
 	} else {
-		format!("lines {from}{dash}{to}")
+		tr!("code.line_range", from = from, dash = dash.to_string(), to = to)
 	}
 }
 
@@ -1956,10 +1963,9 @@ fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<Note>) {
 	};
 	ui.remove_class(more, "sf-hidden");
 	let (label, title) = match note {
-		Note::Less => ("Show less".to_owned(), "Show fewer lines"),
-		Note::Open => ("Expand".to_owned(), "Show all lines"),
-		Note::More(1) => ("1 more line".to_owned(), "Show all lines"),
-		Note::More(n) => (format!("{n} more lines"), "Show all lines"),
+		Note::Less => (tr!("code.show_less").into_owned(), tr!("code.show_fewer_lines")),
+		Note::Open => (tr!("code.expand").into_owned(), tr!("code.show_all_lines")),
+		Note::More(n) => (tr!("code.more_lines", count = n), tr!("code.show_all_lines")),
 	};
 	let open = note == Note::Less;
 	ui.append_text(more, &label);

@@ -112,7 +112,7 @@ impl Restart {
 pub(super) fn start_again(exe: &Path) -> ExitCode {
 	use std::os::unix::process::CommandExt as _;
 	tracing::info!(path = %exe.display(), "remote server starting again as the updated build");
-	errln!("tern remote serve: starting again as the updated build");
+	errln!("{}", stencil_i18n::tr!("daemon.remote_serve_update.serve_starting_again_updated_build"));
 	let mut command = std::process::Command::new(exe);
 	command.args(std::env::args_os().skip(1));
 	// SAFETY: `restore` is async-signal-safe. The new build finds (and
@@ -121,7 +121,10 @@ pub(super) fn start_again(exe: &Path) -> ExitCode {
 	unsafe { command.pre_exec(stencil_os::open_files::restore) };
 	let error = command.exec();
 	tracing::error!(error = %error, "cannot start the updated build");
-	errln!("tern remote serve: cannot start the updated build: {error}");
+	errln!("{}", stencil_i18n::tr!(
+		"daemon.remote_serve_update.serve_start_updated_build",
+		error = stencil_i18n::Arg::display(&error),
+	));
 	ExitCode::FAILURE
 }
 
@@ -134,7 +137,7 @@ pub(super) fn start_again(exe: &Path) -> ExitCode {
 #[cfg(windows)]
 pub(super) fn start_again(exe: &Path) -> ExitCode {
 	tracing::info!(path = %exe.display(), "remote server starting again as the updated build");
-	errln!("tern remote serve: starting again as the updated build");
+	errln!("{}", stencil_i18n::tr!("daemon.remote_serve_update.serve_starting_again_updated_build"));
 	let mut command = std::process::Command::new(exe);
 	command
 		.args(std::env::args_os().skip(1))
@@ -148,7 +151,10 @@ pub(super) fn start_again(exe: &Path) -> ExitCode {
 		},
 		Err(error) => {
 			tracing::error!(error = %error, "cannot start the updated build");
-			errln!("tern remote serve: cannot start the updated build: {error}");
+			errln!("{}", stencil_i18n::tr!(
+				"daemon.remote_serve_update.serve_start_updated_build",
+				error = stencil_i18n::Arg::display(&error),
+			));
 			ExitCode::FAILURE
 		},
 	}
@@ -205,11 +211,15 @@ async fn update_service(
 	let asked = match tokio::time::timeout(UPDATE_WAIT, proto::read_client(recv)).await {
 		Ok(Ok(asked @ (ClientMsg::Update(_) | ClientMsg::Fetch { .. }))) => asked,
 		Ok(Ok(_)) => {
-			return Err(io::Error::new(io::ErrorKind::InvalidData, "sent something but an update"));
+			return Err(io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!(
+				"daemon.remote_serve_update.sent_something_but_update",
+			).into_owned()));
 		},
 		// It only asked what the service is, and hung up.
 		Ok(Err(_)) => return Ok(None),
-		Err(_) => return Err(io::Error::new(io::ErrorKind::TimedOut, "no update in time")),
+		Err(_) => return Err(io::Error::new(io::ErrorKind::TimedOut, stencil_i18n::tr!(
+			"daemon.remote_serve_update.no_update_time",
+		).into_owned())),
 	};
 	let refuse = |why: &str| ServerMsg::Updated(Err(why.to_owned()));
 	let Some(takes) = server.updates.takes.clone() else {
@@ -260,7 +270,10 @@ async fn update_service(
 	}
 	let outcome = worker
 		.await
-		.unwrap_or_else(|e| Err(format!("The update stopped: {e}")));
+		.unwrap_or_else(|e| Err(stencil_i18n::tr!(
+			"daemon.remote_serve_update.update_stopped",
+			e = stencil_i18n::Arg::display(&e),
+		)));
 	match &outcome {
 		Ok(true) => log(peer, "update installed; starting again as the new build"),
 		Ok(false) => log(peer, "update not needed: this is that build"),

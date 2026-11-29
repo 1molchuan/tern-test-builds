@@ -1,0 +1,10 @@
+[error]
+malformed = "SSH データの形式が不正です"
+unsupported = "{algorithm} 鍵はサポートされていません"
+encrypted = "暗号化されています"
+security-key = "セキュリティキーでの署名には ssh-agent を使用します"
+mismatch = "秘密鍵が対応する公開鍵と一致しません"
+bad-signature = "署名を検証できません"
+not-attested = "セキュリティキーがタッチされていないか、ユーザー認証が行われませんでした"
+sign = "署名できません: {why}"
+rsa-bits = "{bits} ビット RSA"

@@ -2,7 +2,9 @@
 //! (`CmdOrCtrl+Shift+Z`), independent of the keyboard until a host resolves
 //! it against its [`Keymap`].
 
-use std::{fmt, str::FromStr};
+use std::{borrow::Cow, fmt, str::FromStr};
+
+use stencil_i18n::tr;
 
 use crate::{
 	Code, Key, Keymap, Modifiers,
@@ -79,9 +81,11 @@ pub enum AcceleratorError {
 impl fmt::Display for AcceleratorError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::MissingKey => f.write_str("accelerator names no key"),
-			Self::UnknownModifier(part) => write!(f, "unknown accelerator modifier `{part}`"),
-			Self::UnknownKey(part) => write!(f, "unknown accelerator key `{part}`"),
+			Self::MissingKey => f.write_str(&tr!("accelerator.missing_key")),
+			Self::UnknownModifier(part) => {
+				f.write_str(&tr!("accelerator.unknown_modifier", part = part))
+			},
+			Self::UnknownKey(part) => f.write_str(&tr!("accelerator.unknown_key", part = part)),
 		}
 	}
 }
@@ -197,34 +201,50 @@ impl Accelerator {
 	/// Linux menus; AppKit draws its own); a double tap `⌘⌘`, `Ctrl Ctrl`.
 	pub fn label(self, keymap: Keymap) -> String {
 		let m = self.modifiers(keymap);
-		let names = match keymap {
-			Keymap::Apple => [(m.secondary, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.primary, "⌘")],
-			Keymap::Pc => {
-				[(m.primary, "Ctrl"), (m.secondary, "Win"), (m.alt, "Alt"), (m.shift, "Shift")]
-			},
+		let (mods, separator, repeat_separator) = match keymap {
+			Keymap::Apple => (
+				[(m.secondary, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.primary, "⌘")],
+				"",
+				"",
+			),
+			Keymap::Pc => (
+				[
+					(m.primary, "accelerator.ctrl"),
+					(m.secondary, "accelerator.win"),
+					(m.alt, "accelerator.alt"),
+					(m.shift, "accelerator.shift"),
+				],
+				"+",
+				" ",
+			),
 		};
-		let mut held = names
+		let mut held = mods
 			.into_iter()
-			.filter_map(|(held, name)| held.then_some(name));
+			.filter(|(held, _)| *held)
+			.map(|(_, key)| match keymap {
+				Keymap::Apple => Cow::Borrowed(key),
+				Keymap::Pc => tr!(key),
+			});
 		if self.double_tapped().is_some() {
 			let name = held.next().unwrap_or_default();
-			return match keymap {
-				Keymap::Apple => format!("{name}{name}"),
-				Keymap::Pc => format!("{name} {name}"),
-			};
+			return format!("{name}{repeat_separator}{name}");
 		}
-		match keymap {
-			Keymap::Apple => held.chain([apple_key_label(self.key).as_str()]).collect(),
-			Keymap::Pc => {
-				let key = key_name(self.key);
-				held.chain([key.as_str()]).collect::<Vec<_>>().join("+")
-			},
+		let key = match keymap {
+			Keymap::Apple => apple_key_label(self.key),
+			Keymap::Pc => key_label(self.key),
+		};
+		let mut label = String::new();
+		for name in held {
+			label.push_str(&name);
+			label.push_str(separator);
 		}
+		label.push_str(&key);
+		label
 	}
 }
 
 /// A key as Apple menus draw it.
-fn apple_key_label(key: Key) -> String {
+fn apple_key_label(key: Key) -> Cow<'static, str> {
 	let glyph = match key {
 		Key::Enter => "↩",
 		Key::Escape => "⎋",
@@ -240,9 +260,33 @@ fn apple_key_label(key: Key) -> String {
 		Key::PageUp => "⇞",
 		Key::PageDown => "⇟",
 		Key::Char('+') => "+",
-		_ => return key_name(key),
+		_ => return key_label(key),
 	};
-	glyph.to_owned()
+	Cow::Borrowed(glyph)
+}
+
+/// A shortcut label as rendered in a menu, distinct from its parseable name.
+fn key_label(key: Key) -> Cow<'static, str> {
+	let name = match key {
+		Key::Char('+') => "accelerator.plus",
+		Key::Char(' ') | Key::Space => "accelerator.space",
+		Key::Enter => "accelerator.enter",
+		Key::Escape => "accelerator.escape",
+		Key::Tab => "accelerator.tab",
+		Key::Backspace => "accelerator.backspace",
+		Key::Delete => "accelerator.delete",
+		Key::Left => "accelerator.left",
+		Key::Right => "accelerator.right",
+		Key::Up => "accelerator.up",
+		Key::Down => "accelerator.down",
+		Key::Home => "accelerator.home",
+		Key::End => "accelerator.end",
+		Key::PageUp => "accelerator.page_up",
+		Key::PageDown => "accelerator.page_down",
+		Key::Other(code) => return Cow::Borrowed(code.name()),
+		_ => return Cow::Owned(key_name(key)),
+	};
+	tr!(name)
 }
 
 /// A key's canonical name: uppercase letters, `Plus`, `F5`, `PageUp`, a

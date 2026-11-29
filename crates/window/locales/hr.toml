@@ -1,0 +1,62 @@
+[bundle]
+executable = "{path} ne upućuje na izvršnu datoteku"
+helper = "za {helper} navedite izvršnu datoteku: --helper PATH"
+icon = "ikona dokumenta {path}: {error}"
+not_a_bundle = "{path} postoji, ali nije aplikacijski paket"
+not_a_file = "nije datoteka"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} ne prima argumente"
+associate_done = "{app}: {done} {name} ({id}) za ovog korisnika:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  mape"
+associate_handler = "  zadana aplikacija za {scheme}://: {answer}"
+associate_nothing = "{app}: nema stavki za radnju {verb}"
+associate_terminal = "  emulator terminala"
+associate_unavailable = "{verb}: ova je verzija izgrađena bez značajke `associations`"
+bundle_argument = "bundle: neočekivan argument {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: nije moguće pronaći ovu izvršnu datoteku: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: ikona aplikacije ugrađuje se samo u verzije za macOS; navedite njezinu .icns datoteku opcijom --icns FILE"
+bundle_macos_only = "bundle: paket aplikacije sadrži izvršnu datoteku za macOS; navedite je opcijom --exe PATH"
+bundle_written = "{app}: zapisano u {path} ({id} {version})"
+current_handler = "ova aplikacija"
+failure = "{app}: {error}"
+help_arguments = "help ne prihvaća argumente; zadano: {arguments}"
+missing_flag_value = "{flag}: potrebno je navesti vrijednost"
+other_handler = "druga aplikacija (ili nijedna)"
+registered = "registrirano"
+unregistered = "odjavljeno"
+usage = "uporaba: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
+usage_failure = "{name}: {msg}\npogledajte `{name} {topic}`"
+
+[control]
+no_channel = "{line}: ovaj prozor nema upravljački kanal"
+no_extension = "nijedno proširenje ne izvršava `{set}` u ovom prozoru"
+no_other_window = "na ovom glavnom računalu nema drugog prozora"
+unknown_extension_command = "{head}: nije naredba ovog proširenja"
+
+[gpu]
+preference = "STENCIL_GPU={value}: očekuje se `high-performance`, `low-power` ili `cpu`"
+rendering_on = "stencil-window: iscrtavanje na uređaju {gpu}"
+timestamps_unavailable = "stencil-window: vremenske oznake GPU-a nisu dostupne; prikazuju se samo podaci za CPU"
+unavailable = "GPU nije dostupan: {error}"
+
+[grammar]
+argument_missing = "{command}: nedostaje argument"
+arity = "{command}: očekivani broj argumenata: {n}, zadani broj: {count}"
+bad_number = "{command}: neispravan broj {text}"
+expected_alternatives = "očekuje se {rest} ili {last}"
+expected_nothing = "ne očekuje se ništa"
+expected_number = "{command}: za {what} očekuje se broj, a zadano je {got}"
+expected_one = "očekuje se {last}"
+expected_switch = "{command}: očekuje se on|off, a zadano je {value}"
+invalid_argument = "{command}<{name}>: {error} (zadano: {text})"
+nothing = "ništa"
+unterminated_string = "nezatvoren znakovni niz"
+
+[hung_gpu]
+invalid_list = "`hung` nije popis"
+invalid_name = "nije naziv"

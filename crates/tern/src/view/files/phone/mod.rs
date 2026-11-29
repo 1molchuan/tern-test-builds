@@ -362,7 +362,7 @@ fn shut(app: &mut Tern) -> bool {
 pub fn phone_crumbs(app: &Tern, _pane: u64) -> Vec<Crumb> {
 	let p = &app.tree.phone;
 	let mut crumbs =
-		vec![Crumb { label: tabbar::active_title(app).unwrap_or_else(|| String::from("Tab")) }];
+		vec![Crumb { label: tabbar::active_title(app).unwrap_or_else(|| stencil_i18n::tr!("files_carly.files_phone_mod.tab").into_owned()) }];
 	let parts = parts(&p.dir);
 	let root = root_name(app);
 	let folders = std::iter::once(root).chain(parts.iter().map(|s| (*s).to_owned()));
@@ -373,7 +373,7 @@ pub fn phone_crumbs(app: &Tern, _pane: u64) -> Vec<Crumb> {
 	}
 	crumbs.extend(names.into_iter().map(|label| Crumb { label }));
 	if matches!(p.over, Over::Branches(Some(_))) {
-		crumbs.push(Crumb { label: String::from("Branches") });
+		crumbs.push(Crumb { label: stencil_i18n::tr!("files_carly.files_phone_mod.branches").into_owned() });
 	}
 	crumbs
 }
@@ -515,7 +515,7 @@ fn root_name(app: &Tern) -> String {
 		.files
 		.root()
 		.and_then(|r| r.key.path.file_name())
-		.map_or_else(|| String::from("Files"), |n| n.to_string_lossy().into_owned())
+		.map_or_else(|| stencil_i18n::tr!("files_carly.files_phone_mod.files").into_owned(), |n| n.to_string_lossy().into_owned())
 }
 
 /// The title: the folder's name, Branches, a remote, or the selection's
@@ -524,12 +524,12 @@ fn title(app: &Tern) -> String {
 	let p = &app.tree.phone;
 	if let Some(picked) = &p.picked {
 		return match picked.len() {
-			0 => String::from("Select Items"),
-			n => format!("{n} selected"),
+			0 => stencil_i18n::tr!("files_carly.files_phone_mod.select_items").into_owned(),
+			n => stencil_i18n::tr!("files_carly.files_phone_mod.n_selected", n = n),
 		};
 	}
 	match &p.over {
-		Over::Branches(None) => String::from("Branches"),
+		Over::Branches(None) => stencil_i18n::tr!("files_carly.files_phone_mod.branches").into_owned(),
 		Over::Branches(Some(remote)) => remote.clone(),
 		Over::Folder => leaf(app, &p.dir),
 	}
@@ -717,7 +717,7 @@ fn mount(app: &mut Tern) {
 	let panel = app.regions.panel;
 	let ui = &mut app.ui;
 	let r = ui!(ui, panel =>
-		<section id="tn-files" class="fb" aria-label="Files" hidden on:keydown={key}>
+		<section id="tn-files" class="fb" aria-label={stencil_i18n::tr!("files_carly.files_phone_mod.files")} hidden on:keydown={key}>
 			<header class="fb-nav">
 				<span class="fb-lead">
 					<button ref=back class="fb-back tp-press tp-btn" type="button"
@@ -728,18 +728,18 @@ fn mount(app: &mut Tern) {
 						<i:back/><span ref=to class="fb-to"/>
 					</button>
 					<button ref=all class="fb-tb tp-press tp-btn" type="button" hidden
-						on:click={|app: &mut Tern, _| acts::select_all(app)}>"Select All"</button>
+						on:click={|app: &mut Tern, _| acts::select_all(app)}>{stencil_i18n::tr!("files_carly.files_phone_mod.select_all")}</button>
 				</span>
 				<button ref=title class="fb-title tp-press tp-btn" type="button" aria-haspopup="menu"
 					on:click={|app: &mut Tern, ev| acts::title_menu(app, ev.current)}>
 					<span ref=name class="fb-tt"/><span ref=chev class="fb-tc" aria-hidden="true"><i:chev/></span>
 				</button>
 				<span class="fb-trail">
-					<button ref=more class="fb-ib tp-press tp-btn" type="button" aria-label="Folder actions"
-						title="Folder actions" aria-haspopup="menu"
+					<button ref=more class="fb-ib tp-press tp-btn" type="button" aria-label={stencil_i18n::tr!("files_carly.files_phone_mod.folder_actions")}
+						title={stencil_i18n::tr!("files_carly.files_phone_mod.folder_actions")} aria-haspopup="menu"
 						on:click={|app: &mut Tern, ev| acts::folder_menu(app, ev.current)}><i:more/></button>
 					<button ref=done class="fb-tb pri tp-press tp-btn" type="button" hidden
-						on:click={|app: &mut Tern, _| acts::done(app)}>"Done"</button>
+						on:click={|app: &mut Tern, _| acts::done(app)}>{stencil_i18n::tr!("files_carly.files_phone_mod.done")}</button>
 				</span>
 			</header>
 			<div ref=loc class="fb-loc"/>
@@ -750,14 +750,14 @@ fn mount(app: &mut Tern) {
 					<span class="fb-bc" aria-hidden="true"><i:chev-r/></span>
 				</button>
 			</div>
-			<div ref=chips class="fb-chips" role="radiogroup" aria-label="Search in" hidden/>
+			<div ref=chips class="fb-chips" role="radiogroup" aria-label={stencil_i18n::tr!("files_carly.files_phone_mod.search_in")} hidden/>
 			<div ref=body class="fb-body"/>
 			<div ref=bar class="fb-bar"/>
 		</section>
 	);
 	let seg = Segmented::default()
-		.option("all", "All")
-		.option("changed", "Changed")
+		.option("all", stencil_i18n::tr!("files_carly.files_phone_mod.all"))
+		.option("changed", stencil_i18n::tr!("files_carly.files_phone_mod.changed"))
 		.value("all")
 		.on_change(|app: &mut Tern, value: &str| {
 			let scope = if value == "changed" {
@@ -773,7 +773,7 @@ fn mount(app: &mut Tern) {
 	let items = vrows::container(ui, r.body, 0, ROW);
 	ui.add_class(items, "fb-rows");
 	ui.set_attr(items, "role", "list");
-	ui.set_attr(items, "aria-label", "Files");
+	ui.set_attr(items, "aria-label", stencil_i18n::tr!("files_carly.files_phone_mod.files"));
 	ui.set_items(items, Items {
 		mount:   Box::new(rows::mount),
 		unmount: Box::new(|app: &mut Tern, _, node| rows::unmount(app, node)),
@@ -905,13 +905,13 @@ fn sync_chrome(app: &mut Tern, repo: Option<&Place>) {
 	// Nav.
 	let back = crumbs.last().map_or_default(|c| c.label.clone());
 	ui.set_text(d.to, &back);
-	ui.set_attr(d.back, "aria-label", format!("Back to {back}"));
-	ui.set_attr(d.back, "title", format!("Back to {back} · hold for every level"));
+	ui.set_attr(d.back, "aria-label", stencil_i18n::tr!("files_carly.files_phone_mod.back_to_back", back = stencil_i18n::Arg::display(&back)));
+	ui.set_attr(d.back, "title", stencil_i18n::tr!("files_carly.files_phone_mod.back_to_back_hold_for_every_level", back = stencil_i18n::Arg::display(&back)));
 	ui.set_attr(d.back, "hidden", selecting);
 	ui.set_attr(d.all, "hidden", !selecting);
 	ui.set_text(d.name, &title);
 	ui.set_attr(d.chev, "hidden", !folder || selecting);
-	ui.set_attr(d.title, "aria-label", format!("{title}, view options"));
+	ui.set_attr(d.title, "aria-label", stencil_i18n::tr!("files_carly.files_phone_mod.title_view_options", title = stencil_i18n::Arg::display(&title)));
 	ui.toggle_class(d.title, "static", !folder || selecting);
 	ui.set_attr(d.more, "hidden", !folder || selecting || renaming.is_some());
 	ui.set_attr(d.done, "hidden", !selecting && renaming.is_none());
@@ -948,14 +948,14 @@ fn sync_chrome(app: &mut Tern, repo: Option<&Place>) {
 		}
 		ui.set_text(d.ab, &ab);
 		ui.set_attr(d.ab, "hidden", ab.is_empty());
-		ui.set_attr(d.branch, "aria-label", format!("Branch {name}, Branches"));
+		ui.set_attr(d.branch, "aria-label", stencil_i18n::tr!("files_carly.files_phone_mod.branch_name_branches", name = stencil_i18n::Arg::display(&name)));
 	}
 	let changed = repo.map_or(0, |r| changed::counts(app, r).0);
 	if let Some(seg) = app.tree.phone.dom.seg {
 		let label = if changed > 0 {
-			format!("Changed {changed}")
+			stencil_i18n::tr!("files_carly.files_phone_mod.changed_changed", changed = stencil_i18n::Arg::display(&changed))
 		} else {
-			String::from("Changed")
+			stencil_i18n::tr!("files_carly.files_phone_mod.changed").into_owned()
 		};
 		let ui = &mut app.ui;
 		if let Some(&button) = ui.children(seg.root).get(2) {
@@ -1023,7 +1023,7 @@ fn sync_loc(app: &mut Tern) {
 			ui!(ui, strip => <button class="fb-c tp-press" type="button">{name.clone()}</button>).root;
 		// Up to folder `k`: the levels between it and here.
 		let up = deep - 1 - k + usize::from(over != Over::Folder);
-		ui.set_attr(c, "aria-label", format!("Up to {name}"));
+		ui.set_attr(c, "aria-label", stencil_i18n::tr!("files_carly.files_phone_mod.up_to_name", name = stencil_i18n::Arg::display(&name)));
 		ui.on(c, EventKind::Click, move |app: &mut Tern, _| {
 			let pane = app.tree.phone.pane;
 			crate::view::phone_nav::pop(app, pane, up);

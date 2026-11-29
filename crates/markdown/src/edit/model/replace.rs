@@ -7,22 +7,25 @@ use super::{fragment::Fragment, node::Node, resolve::ResolvedPos, schema::NodeTy
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ReplaceError {
 	/// The slice is open deeper than the position it goes to.
-	#[error("inserted content deeper than insertion position")]
+	#[error("{}", stencil_i18n::tr!("replace.too_deep"))]
 	TooDeep,
 	/// The two ends' depths do not match the slice's open sides.
-	#[error("inconsistent open depths")]
+	#[error("{}", stencil_i18n::tr!("replace.open_depths"))]
 	OpenDepths,
 	/// Two nodes that cannot join meet at an open side.
-	#[error("cannot join {1:?} onto {0:?}")]
+	#[error(
+		"{}",
+		stencil_i18n::tr!("replace.join", left = format!("{:?}", .0), right = format!("{:?}", .1))
+	)]
 	Join(NodeType, NodeType),
 	/// A node would end up with content its type does not allow.
-	#[error("invalid content for {0:?}")]
+	#[error("{}", stencil_i18n::tr!("replace.content", node = format!("{:?}", .0)))]
 	Content(NodeType),
 	/// A node's marks are not a valid set.
-	#[error("invalid marks on {0:?}")]
+	#[error("{}", stencil_i18n::tr!("replace.marks", node = format!("{:?}", .0)))]
 	Marks(NodeType),
 	/// A gap to remove or fill is not flat.
-	#[error("removing non-flat range")]
+	#[error("{}", stencil_i18n::tr!("replace.non_flat"))]
 	NonFlat,
 }
 

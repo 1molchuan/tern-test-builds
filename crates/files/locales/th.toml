@@ -1,0 +1,32 @@
+[name]
+required = "ต้องระบุชื่อ"
+separator = "ชื่อห้ามมี \"/\""
+nul = "ชื่อห้ามมีอักขระ NUL"
+dots = "ใช้ \".\" หรือ \"..\" เป็นชื่อไม่ได้"
+copy = "สำเนา"
+
+[operation]
+move = "ย้าย \"{path}\" ไม่ได้"
+move_into_itself = "ย้าย \"{name}\" เข้าไปในตัวเองไม่ได้"
+copy = "คัดลอก \"{path}\" ไม่ได้"
+copy_into_itself = "คัดลอก \"{name}\" เข้าไปในตัวเองไม่ได้"
+not_in_trash = "\"{name}\" ไม่อยู่ในถังขยะแล้ว"
+special_file = "คัดลอกไฟล์ชนิดพิเศษไม่ได้"
+already_exists = "มี \"{name}\" อยู่แล้ว"
+no_longer_exists = "ไม่มี \"{name}\" แล้ว"
+
+[listing]
+permission_denied = "ไม่มีสิทธิ์เข้าถึง"
+not_found = "ไม่พบไฟล์หรือไดเรกทอรี"
+not_a_folder = "ไม่ใช่โฟลเดอร์"
+loop = "พบการอ้างอิงวนซ้ำ"
+
+[protocol]
+malformed = "ข้อความเกี่ยวกับไฟล์ผิดรูปแบบ"
+newer = "ข้อความเกี่ยวกับไฟล์ใช้โปรโตคอลเวอร์ชันใหม่กว่า"
+
+[status]
+untracked = "ยังไม่ได้ติดตาม"
+staged = "จัดเข้าดัชนีแล้ว"
+modified = "แก้ไขแล้ว"
+conflicted = "มีข้อขัดแย้ง"

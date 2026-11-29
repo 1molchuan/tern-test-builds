@@ -42,7 +42,7 @@ mod merge;
 mod tests;
 mod views;
 
-use std::{path::Path, sync::Arc};
+use std::{borrow::Cow, path::Path, sync::Arc};
 
 use location::{close_location, location_key};
 pub use location::{
@@ -53,6 +53,7 @@ use stencil_code::{
 	Anchor, CodeView, Document, Kind, Layout as CodeLayout, MenuContext, Mode, OpenTarget, WrapMode,
 	git,
 };
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{
 	Breadcrumb, Breadcrumbs, Chip, ChipTone, IconButton, Kbds, Segmented, SegmentedHandle, Toolbar,
@@ -471,9 +472,9 @@ impl FileView {
 				on:focusin={move |app: &mut A, _| app.activate(id)}
 				on:focusout={move |app: &mut A, _| app.focus_left(id)}
 				on:pointerdown={move |app: &mut A, _| app.activate(id)}>
-				<div ref=bar class="ed-bar" role="toolbar" aria-label="File">
+				<div ref=bar class="ed-bar" role="toolbar" aria-label={tr!("file_toolbar.file")}>
 					<span ref=nav/>
-					<nav ref=loc class="ed-loc" aria-label="Location">
+					<nav ref=loc class="ed-loc" aria-label={tr!("file_toolbar.location")}>
 						<span ref=trail class="ed-trail">
 							<span ref=gap class="ed-step ed-gap" aria-hidden="true">"…"<i:chev-r class="ed-sep"/></span>
 						</span>
@@ -483,8 +484,8 @@ impl FileView {
 						<span ref=loc_dot class="ed-dirty" aria-hidden="true"/>
 					</nav>
 					<input ref=loc_in class="ed-loc-in" autocomplete="off" spellcheck="false"
-						aria-label="Open a path, or :line to go to a line"
-						placeholder="Path, or :line[:column]"
+						aria-label={tr!("file_toolbar.location_input")}
+						placeholder={tr!("file_toolbar.location_placeholder")}
 						on:keydown={move |app: &mut A, ev| location_key(app, id, ev)}
 						on:blur={move |app: &mut A, _| close_location(app, id)}/>
 					<span ref=chips class="ed-chips"/>
@@ -507,7 +508,7 @@ impl FileView {
 		);
 		let toolbar = Toolbar::default()
 			.class("ed-bar")
-			.label("File")
+			.label(tr!("file_toolbar.file"))
 			.mount(ui, r.root);
 		ui.insert_before(r.root, toolbar.root, Some(r.bar));
 		ui.append(toolbar.lead, r.nav);
@@ -523,11 +524,11 @@ impl FileView {
 		let touch_parts = mount_touch_parts(ui, id, toolbar.lead, toolbar.root);
 		let back = IconButton::default()
 			.icon(Icon::Back)
-			.label("Back")
+			.label(tr!("file_toolbar.back"))
 			.mount(ui, r.nav);
 		let forward = IconButton::default()
 			.icon(Icon::ChevR)
-			.label("Forward")
+			.label(tr!("file_toolbar.forward"))
 			.mount(ui, r.nav);
 		for button in [back, forward] {
 			ui.add_class(button, "ed-nav");
@@ -541,7 +542,7 @@ impl FileView {
 		});
 		let more = IconButton::default()
 			.icon(Icon::More)
-			.label("More")
+			.label(tr!("file_toolbar.more"))
 			.mount(ui, r.menu);
 		ui.add_class(more, "ed-more");
 		ui.set_attr(more, "aria-haspopup", "menu");
@@ -1001,16 +1002,11 @@ impl FileView {
 			crate::touch_git::fill_chip(ui, self.head.git_chip, n);
 			return;
 		}
-		let (what, against) = match baseline {
-			git::Baseline::Index => ("unstaged", "the index"),
-			git::Baseline::Head => ("staged", "HEAD"),
+		let title = match baseline {
+			git::Baseline::Index => tr!("file_git.unstaged_hint", count = n),
+			git::Baseline::Head => tr!("file_git.staged_hint", count = n),
 		};
-		let plural = if n == 1 { "change" } else { "changes" };
-		ui.set_attr(
-			self.head.git_chip,
-			"title",
-			format!("{n} {what} {plural} against {against} · next change  ⌥F5"),
-		);
+		ui.set_attr(self.head.git_chip, "title", title);
 		ui!(ui, self.head.git_chip => <span class="ed-chip-n">{n.to_string()}</span>);
 		ui!(ui, self.head.git_chip => <span>{baseline.label()}</span>);
 	}
@@ -1462,7 +1458,7 @@ fn mode_title(base: &str, keys: &str) -> String {
 	if keys.is_empty() {
 		base.to_owned()
 	} else {
-		format!("{base}  {keys}")
+		tr!("file_toolbar.mode_shortcut", label = base, keys = keys)
 	}
 }
 
@@ -1499,10 +1495,10 @@ const fn mode_icon(mode: Mode) -> stencil_icons::Icon {
 }
 
 /// A mode's word on a finger's mode switch (the pill's `Preview | Source`).
-const fn touch_label(kind: Kind, mode: Mode) -> &'static str {
+fn touch_label(kind: Kind, mode: Mode) -> Cow<'static, str> {
 	match mode {
-		Mode::Rendered => "Preview",
-		Mode::Image if matches!(kind, Kind::Vector) => "Picture",
+		Mode::Rendered => tr!("file_mode.preview"),
+		Mode::Image if matches!(kind, Kind::Vector) => tr!("file_mode.picture"),
 		_ => mode_label(mode),
 	}
 }
@@ -1518,7 +1514,7 @@ fn mount_touch_parts<A: EditorHost>(
 ) -> TouchParts {
 	let find = IconButton::default()
 		.icon(Icon::Search)
-		.label("Find")
+		.label(tr!("file_toolbar.find"))
 		.mount(ui, lead);
 	ui.add_class(find, "ed-ph");
 	ui.add_class(find, "ed-ph-find");
@@ -1532,18 +1528,18 @@ fn mount_touch_parts<A: EditorHost>(
 	ui.on(find, EventKind::Click, move |app: &mut A, _| touch_find(app, id));
 	let r = ui!(ui, bar =>
 		<span class="ed-ph ed-ph-end">
-			<button ref=share class="ed-ph-share" hidden aria-label="Share"
+			<button ref=share class="ed-ph-share" hidden aria-label={tr!("file_toolbar.share")}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}
 				on:click={move |app: &mut A, _| app.action(id, FileAction::Share)}><i:share/></button>
-			<button ref=info class="ed-ph-info" hidden aria-label="Info"
+			<button ref=info class="ed-ph-info" hidden aria-label={tr!("file_mode.info")}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}
 				on:click={move |app: &mut A, _| app.action(id, FileAction::Info)}><i:info/></button>
-			<button ref=save class="ed-ph-save" hidden aria-label="Save"
+			<button ref=save class="ed-ph-save" hidden aria-label={tr!("file_actions.save")}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:click={move |app: &mut A, _| app.action(id, FileAction::Save)}>"Save"</button>
-			<button ref=edit class="ed-ph-edit" hidden aria-label="Edit"
+				on:click={move |app: &mut A, _| app.action(id, FileAction::Save)}>{tr!("file_actions.save")}</button>
+			<button ref=edit class="ed-ph-edit" hidden aria-label={tr!("file_toolbar.edit")}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}
-				on:click={move |app: &mut A, _| touch_edit(app, id)}><i:pen/>"Edit"</button>
+				on:click={move |app: &mut A, _| touch_edit(app, id)}><i:pen/>{tr!("file_toolbar.edit")}</button>
 		</span>
 	);
 	TouchParts { find, save: r.save, edit: r.edit, info: r.info, share: r.share }
@@ -1605,56 +1601,75 @@ fn touch_edit<A: EditorHost>(app: &mut A, id: u64) {
 }
 
 /// A mode's name: the mode control's tooltips, the `⋯` menu's rows.
-const fn mode_label(mode: Mode) -> &'static str {
+fn mode_label(mode: Mode) -> Cow<'static, str> {
 	match mode {
-		Mode::Text => "Text",
-		Mode::Rendered => "Rendered",
-		Mode::Source => "Source",
-		Mode::Image => "Image",
-		Mode::Model => "Model",
-		Mode::Hex => "Hex",
-		Mode::External => "Preview",
-		Mode::Card => "Info",
-		Mode::Table => "Table",
-		Mode::Document => "Document",
+		Mode::Text => tr!("file_mode.text"),
+		Mode::Rendered => tr!("file_mode.rendered"),
+		Mode::Source => tr!("file_mode.source"),
+		Mode::Image => tr!("file_mode.image"),
+		Mode::Model => tr!("file_mode.model"),
+		Mode::Hex => tr!("file_mode.hex"),
+		Mode::External => tr!("file_mode.preview"),
+		Mode::Card => tr!("file_mode.info"),
+		Mode::Table => tr!("file_mode.table"),
+		Mode::Document => tr!("file_mode.document"),
 	}
 }
 
+/// The folded mode switch's action, separately translated from the mode name.
+fn show_mode_label(mode: Mode) -> Cow<'static, str> {
+	match mode {
+		Mode::Text => tr!("file_mode.show_text"),
+		Mode::Rendered => tr!("file_mode.show_rendered"),
+		Mode::Source => tr!("file_mode.show_source"),
+		Mode::Image => tr!("file_mode.show_image"),
+		Mode::Model => tr!("file_mode.show_model"),
+		Mode::Hex => tr!("file_mode.show_hex"),
+		Mode::External => tr!("file_mode.show_preview"),
+		Mode::Card => tr!("file_mode.show_info"),
+		Mode::Table => tr!("file_mode.show_table"),
+		Mode::Document => tr!("file_mode.show_document"),
+	}
+}
+
+type FailureAction = (Cow<'static, str>, FileAction, bool);
+
 /// A failure card's title and its buttons (label, action, quiet), for the
 /// file at `path`.
-fn failure_text(failure: &Failure, path: &str) -> (String, Vec<(&'static str, FileAction, bool)>) {
+fn failure_text(failure: &Failure, path: &str) -> (Cow<'static, str>, Vec<FailureAction>) {
 	match failure.kind {
 		// Says it once: the name in the title, the full path under it; the
 		// view closes as any other (Esc in a peek, ⌘W in a block).
 		FailureKind::NotFound => {
-			let name = std::path::Path::new(path)
+			let name = Path::new(path)
 				.file_name()
-				.map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
-			(format!("No file at {name}"), Vec::new())
+				.map_or(Cow::Borrowed(path), |n| n.to_string_lossy());
+			(tr!("file_failure.not_found", name = name).into(), Vec::new())
 		},
-		FailureKind::Denied => (String::from("Permission denied"), vec![
-			("Try again", FileAction::Retry, false),
-			("Reveal", FileAction::Reveal, true),
+		FailureKind::Denied => (tr!("file_failure.denied"), vec![
+			(tr!("file_actions.try_again"), FileAction::Retry, false),
+			(tr!("file_actions.reveal"), FileAction::Reveal, true),
 		]),
 		FailureKind::IsDirectory => {
-			(String::from("This is a folder"), vec![("Close", FileAction::Close, true)])
+			(tr!("file_failure.is_directory"), vec![(tr!("file_actions.close"), FileAction::Close, true)])
 		},
-		FailureKind::TooLarge(size) => {
-			(format!("Too large to preview ({})", human_size(size)), vec![
-				("Open in default app", FileAction::OpenOutside, false),
-				("View as hex", FileAction::ViewAsHex, true),
-			])
-		},
-		FailureKind::Unsupported => (String::from("Unsupported image format"), vec![
-			("Open in default app", FileAction::OpenOutside, false),
-			("View as hex", FileAction::ViewAsHex, true),
+		FailureKind::TooLarge(size) => (
+			tr!("file_failure.too_large", size = human_size(size)).into(),
+			vec![
+				(tr!("file_actions.open_in_default_app"), FileAction::OpenOutside, false),
+				(tr!("file_actions.view_as_hex"), FileAction::ViewAsHex, true),
+			],
+		),
+		FailureKind::Unsupported => (tr!("file_failure.unsupported"), vec![
+			(tr!("file_actions.open_in_default_app"), FileAction::OpenOutside, false),
+			(tr!("file_actions.view_as_hex"), FileAction::ViewAsHex, true),
 		]),
 		FailureKind::Disconnected => {
-			(String::from("Host disconnected"), vec![("Try again", FileAction::Retry, false)])
+			(tr!("file_failure.disconnected"), vec![(tr!("file_actions.try_again"), FileAction::Retry, false)])
 		},
-		FailureKind::Other => (String::from("Couldn't open the file"), vec![
-			("Try again", FileAction::Retry, false),
-			("Open in default app", FileAction::OpenOutside, true),
+		FailureKind::Other => (tr!("file_failure.open"), vec![
+			(tr!("file_actions.try_again"), FileAction::Retry, false),
+			(tr!("file_actions.open_in_default_app"), FileAction::OpenOutside, true),
 		]),
 	}
 }
@@ -1704,9 +1719,14 @@ fn log_status(old: &Status, new: &Status) {
 /// `bytes` as people read sizes: `812 B`, `2.4 KB`, `18 MB`, `1.2 GB`
 /// (decimal units, as Finder shows them).
 pub fn human_size(bytes: u64) -> String {
-	const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+	const UNITS: [&str; 4] = [
+		"file_size.kilobytes",
+		"file_size.megabytes",
+		"file_size.gigabytes",
+		"file_size.terabytes",
+	];
 	if bytes < 1000 {
-		return format!("{bytes} B");
+		return tr!("file_size.bytes", value = bytes);
 	}
 	#[expect(clippy::cast_precision_loss, reason = "a display value")]
 	let mut value = bytes as f64 / 1000.0;
@@ -1715,11 +1735,8 @@ pub fn human_size(bytes: u64) -> String {
 		value /= 1000.0;
 		unit += 1;
 	}
-	if value < 10.0 {
-		format!("{value:.1} {}", UNITS[unit])
-	} else {
-		format!("{value:.0} {}", UNITS[unit])
-	}
+	let precision = usize::from(value < 10.0);
+	tr!(UNITS[unit], value = format!("{value:.precision$}"))
 }
 
 /// Replaces element `node`'s text (no text node while empty).
@@ -1793,16 +1810,16 @@ impl FileView {
 			rows.push(MenuEntry::separator());
 		}
 		if self.disk.shown.as_ref().is_some_and(|s| s.note) {
-			rows.push(MenuEntry::new("Save As…", FileAction::SaveAs));
-			rows.push(MenuEntry::new("Copy as Markdown", FileAction::CopyAsMarkdown));
+			rows.push(MenuEntry::new(tr!("file_actions.save_as"), FileAction::SaveAs));
+			rows.push(MenuEntry::new(tr!("file_actions.copy_as_markdown"), FileAction::CopyAsMarkdown));
 			return rows;
 		}
 		// A text model's source is a buffer like any text.
 		let text = (self.kind.is_text() && self.mode != Mode::Hex)
 			|| (self.kind == Kind::Model && self.mode == Mode::Text);
 		if text {
-			rows.push(MenuEntry::new("Save", FileAction::Save));
-			rows.push(MenuEntry::new("Save As…", FileAction::SaveAs));
+			rows.push(MenuEntry::new(tr!("file_actions.save"), FileAction::Save));
+			rows.push(MenuEntry::new(tr!("file_actions.save_as"), FileAction::SaveAs));
 			// Only when there is something to revert: unsaved edits, or a
 			// file that changed or went on disk.
 			let diverged = self
@@ -1810,33 +1827,39 @@ impl FileView {
 				.shown
 				.as_ref()
 				.is_some_and(|s| s.dirty || s.bar != Bar::None);
-			rows.push(MenuEntry::new("Revert to Saved", FileAction::Revert).enabled(diverged));
+			rows.push(
+				MenuEntry::new(tr!("file_actions.revert_to_saved"), FileAction::Revert)
+					.enabled(diverged),
+			);
 			rows.push(MenuEntry::separator());
 			let stored = doc.map(|d| d.meta.stored);
 			rows.push(MenuEntry::submenu(
-				"Reopen with Encoding",
+				tr!("file_actions.reopen_with_encoding"),
 				encoding_entries(stored.map(|m| m.encoding)),
 			));
-			rows.push(MenuEntry::submenu("Line Endings", line_ending_entries(stored.map(|m| m.eol))));
+			rows.push(MenuEntry::submenu(
+				tr!("file_actions.line_endings"),
+				line_ending_entries(stored.map(|m| m.eol)),
+			));
 			let wraps = self.views.code.as_ref().is_some_and(CodeView::wraps);
-			rows.push(MenuEntry::new("Wrap Lines", FileAction::ToggleWrap).checked(wraps));
+			rows.push(MenuEntry::new(tr!("file_actions.wrap_lines"), FileAction::ToggleWrap).checked(wraps));
 		}
 		if self.kind == Kind::Document && self.mode == Mode::Hex {
-			rows.push(MenuEntry::new("Show Document", FileAction::Show(Mode::Document)));
+			rows.push(MenuEntry::new(tr!("file_actions.show_document"), FileAction::Show(Mode::Document)));
 		}
 		rows.push(if self.mode == Mode::Hex {
-			MenuEntry::new("Open as Text Anyway", FileAction::ViewAsText)
+			MenuEntry::new(tr!("file_actions.open_as_text_anyway"), FileAction::ViewAsText)
 		} else {
-			MenuEntry::new("View as Hex", FileAction::ViewAsHex)
+			MenuEntry::new(tr!("file_actions.view_as_hex_menu"), FileAction::ViewAsHex)
 		});
 		rows.push(MenuEntry::separator());
-		rows.push(MenuEntry::new(stencil_platform::REVEAL, FileAction::Reveal));
-		rows.push(MenuEntry::new("Open in Default App", FileAction::OpenOutside));
-		rows.push(MenuEntry::new("Copy Path", FileAction::CopyPath));
-		rows.push(MenuEntry::new("Copy Relative Path", FileAction::CopyRelativePath));
+		rows.push(MenuEntry::new(stencil_platform::reveal_label(), FileAction::Reveal));
+		rows.push(MenuEntry::new(tr!("file_actions.open_in_default_app_menu"), FileAction::OpenOutside));
+		rows.push(MenuEntry::new(tr!("file_actions.copy_path"), FileAction::CopyPath));
+		rows.push(MenuEntry::new(tr!("file_actions.copy_relative_path"), FileAction::CopyRelativePath));
 		if self.disk.shown.as_ref().is_some_and(|s| s.restored) {
 			rows.push(MenuEntry::separator());
-			rows.push(MenuEntry::new("Discard Restored Changes", FileAction::Discard));
+			rows.push(MenuEntry::new(tr!("file_actions.discard_restored_changes"), FileAction::Discard));
 		}
 		rows
 	}
@@ -1861,29 +1884,38 @@ pub fn line_col(text: &stencil_textbuf::Rope, at: usize) -> (u32, u32) {
 	(u32::try_from(line).unwrap_or(u32::MAX), u32::try_from(col).unwrap_or(u32::MAX))
 }
 
-/// Encodings a reopen offers, by `encoding_rs` label and name.
-pub const ENCODINGS: &[(&str, &str)] = &[
-	("utf-8", "UTF-8"),
-	("utf-16le", "UTF-16 LE"),
-	("utf-16be", "UTF-16 BE"),
-	("windows-1252", "Western (Windows 1252)"),
-	("iso-8859-1", "Western (ISO Latin 1)"),
-	("iso-8859-15", "Western (ISO Latin 9)"),
-	("macintosh", "Western (Mac OS Roman)"),
-	("windows-1250", "Central European (Windows 1250)"),
-	("windows-1251", "Cyrillic (Windows 1251)"),
-	("koi8-r", "Cyrillic (KOI8-R)"),
-	("windows-1253", "Greek (Windows 1253)"),
-	("windows-1254", "Turkish (Windows 1254)"),
-	("windows-1255", "Hebrew (Windows 1255)"),
-	("windows-1256", "Arabic (Windows 1256)"),
-	("shift_jis", "Japanese (Shift JIS)"),
-	("euc-jp", "Japanese (EUC)"),
-	("euc-kr", "Korean (EUC)"),
-	("gbk", "Chinese Simplified (GBK)"),
-	("gb18030", "Chinese Simplified (GB 18030)"),
-	("big5", "Chinese Traditional (Big5)"),
+/// Encodings a reopen offers, by `encoding_rs` label and catalog key.
+pub(crate) const ENCODINGS: &[(&str, &str)] = &[
+	("utf-8", "file_encoding.utf_8"),
+	("utf-16le", "file_encoding.utf_16le"),
+	("utf-16be", "file_encoding.utf_16be"),
+	("windows-1252", "file_encoding.windows_1252"),
+	("iso-8859-1", "file_encoding.iso_8859_1"),
+	("iso-8859-15", "file_encoding.iso_8859_15"),
+	("macintosh", "file_encoding.macintosh"),
+	("windows-1250", "file_encoding.windows_1250"),
+	("windows-1251", "file_encoding.windows_1251"),
+	("koi8-r", "file_encoding.koi8_r"),
+	("windows-1253", "file_encoding.windows_1253"),
+	("windows-1254", "file_encoding.windows_1254"),
+	("windows-1255", "file_encoding.windows_1255"),
+	("windows-1256", "file_encoding.windows_1256"),
+	("shift_jis", "file_encoding.shift_jis"),
+	("euc-jp", "file_encoding.euc_jp"),
+	("euc-kr", "file_encoding.euc_kr"),
+	("gbk", "file_encoding.gbk"),
+	("gb18030", "file_encoding.gb18030"),
+	("big5", "file_encoding.big5"),
 ];
+
+/// An encoding as the reopen menu names it, or its WHATWG name.
+pub fn encoding_name(encoding: &'static stencil_textbuf::encoding::Encoding) -> Cow<'static, str> {
+	let name = encoding.name();
+	ENCODINGS
+		.iter()
+		.find(|(label, _)| label.eq_ignore_ascii_case(name))
+		.map_or(Cow::Borrowed(name), |&(_, key)| tr!(key))
+}
 
 /// Converts every line break of block `id`'s text to `eol` as one
 /// undoable edit, and makes `eol` what Enter inserts from now on

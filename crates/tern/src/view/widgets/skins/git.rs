@@ -38,10 +38,10 @@ use crate::{gitinfo::Summary, view::commands::Command};
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "branch", label: "Branch" },
-	StyleDef { word: "pill", label: "Pill" },
-	StyleDef { word: "changes", label: "Change bar" },
-	StyleDef { word: "counts", label: "Counts" },
+	StyleDef { word: "branch", label: "widgets.skins_git.branch" },
+	StyleDef { word: "pill", label: "widgets.skins_git.pill" },
+	StyleDef { word: "changes", label: "widgets.skins_git.change_bar" },
+	StyleDef { word: "counts", label: "widgets.skins_git.counts" },
 ];
 
 /// The counts' kinds, in [`counts`]' order: class.

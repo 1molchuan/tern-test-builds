@@ -36,7 +36,7 @@ use std::rc::{Rc, Weak};
 
 use accesskit::{
 	Action, Affine, AriaCurrent, HasPopup, Live, Node, NodeId as AkId, Orientation, Rect, Role,
-	Toggled, TreeId, TreeInfo, TreeUpdate,
+	TextDirection, Toggled, TreeId, TreeInfo, TreeUpdate,
 };
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
@@ -50,11 +50,12 @@ use super::{
 	text,
 };
 use crate::{
-	AccessibleText, AttrValue, ComputedStyle, Document, Node as DomNode, NodeId, NodeKind, Tag,
+	AccessibleText, Atom, AttrValue, ComputedStyle, Document, Node as DomNode, NodeId, NodeKind, Tag,
 	css::{Keyword, Property},
 	gfx,
 	input::{self, edit::EditState},
-	layout, paint,
+	layout, paint, style,
+	text::Direction,
 };
 
 /// A recorded change bit: the node changed (see [`super::Change::Node`]).
@@ -291,17 +292,72 @@ const fn is_node(id: AkId) -> bool {
 	id.0 & super::ELEMENT_BIT != 0
 }
 
+/// The language and base direction inherited through DOM elements, including
+/// elements that are left out of the accessibility tree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Locality {
+	language:  Option<Atom>,
+	direction: Option<Direction>,
+}
+
+impl Locality {
+	fn at(self, node: &DomNode, names: &Names) -> Self {
+		let language = node.attr(names.lang).and_then(AttrValue::text);
+		Self {
+			language: language.as_deref().map_or(self.language, |language| {
+				Some(Atom::new(if language.is_empty() { "und" } else { language }))
+			}),
+			direction: style::direction_attr(node.attr(names.dir)).or(self.direction),
+		}
+	}
+
+	fn apply(self, node: &mut Node, parent: Self) {
+		if self.language != parent.language
+			&& let Some(language) = self.language
+		{
+			node.set_language(&*language.text());
+		}
+		if let Some(direction) = self.direction
+			&& (self.direction != parent.direction || direction == Direction::Auto)
+		{
+			let text = node.value().or_else(|| node.label()).unwrap_or_default();
+			let direction = if direction.resolves_rtl(text) {
+				TextDirection::RightToLeft
+			} else {
+				TextDirection::LeftToRight
+			};
+			node.set_text_direction(direction);
+		}
+	}
+}
+
 /// State inherited down the walk.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Ctx {
 	/// The element or an ancestor has a `PointerDown` handler (secondary
 	/// presses may open a context menu).
-	menu:      bool,
+	menu:           bool,
 	/// Inside `article`, `aside`, `main`, `nav` or `section`.
-	sectioned: bool,
+	sectioned:      bool,
 	/// A child of a virtual container ([`crate::items`]): an item the engine
 	/// mounts and unmounts at either end of its window.
-	item:      bool,
+	item:           bool,
+	/// What the DOM ancestors declare.
+	locale:         Locality,
+	/// What the nearest exposed AccessKit ancestor already declares.
+	exposed_locale: Locality,
+}
+
+impl Ctx {
+	/// The root's locale is carried by the synthetic Window node.
+	const fn root(locale: Locality) -> Self {
+		Self { menu: false, sectioned: false, item: false, locale, exposed_locale: locale }
+	}
+
+	/// `self` after the element carrying `locale` is exposed.
+	const fn exposed(self) -> Self {
+		Self { exposed_locale: self.locale, ..self }
+	}
 }
 
 /// What a node's children's geometry derives from.
@@ -1062,16 +1118,18 @@ pub(super) fn update(
 	cache.scratch.kids.clear();
 	#[cfg(test)]
 	cache.scratch.visited.clear();
+	let names = Names::new();
+	let locale = Locality::default().at(doc.node(doc.root()), &names);
 	let mut w = Walk {
 		doc,
-		names: Names::new(),
+		names,
 		cache,
 		sink: Sink::default(),
 		focused: doc.focused(),
 		items: true,
 	};
-	w.visit(doc.root(), Ctx::default(), false, force);
-	let window = window(doc, title, w.cache.scratch.kids.split_off(0));
+	w.visit(doc.root(), Ctx::root(locale), false, force);
+	let window = window(doc, title, w.cache.scratch.kids.split_off(0), locale);
 	let mut claimed = HashSet::default();
 	match w.cache.window.replace(window) {
 		Some(old) => {
@@ -1174,6 +1232,7 @@ pub(super) fn tree(doc: &Document, title: Option<&str>, shape: Shape) -> TreeUpd
 	let _span = tracing::trace_span!("a11y_tree").entered();
 	let names = Names::new();
 	let mut cache = Cache { refs: Refs::collect(doc, &names, doc.nodes.keys()), ..Cache::default() };
+	let locale = Locality::default().at(doc.node(doc.root()), &names);
 	let mut w = Walk {
 		doc,
 		names,
@@ -1182,8 +1241,8 @@ pub(super) fn tree(doc: &Document, title: Option<&str>, shape: Shape) -> TreeUpd
 		focused: doc.focused(),
 		items: shape == Shape::Platform,
 	};
-	w.visit(doc.root(), Ctx::default(), false, true);
-	let window = window(doc, title, std::mem::take(&mut cache.scratch.kids));
+	w.visit(doc.root(), Ctx::root(locale), false, true);
+	let window = window(doc, title, std::mem::take(&mut cache.scratch.kids), locale);
 	// Everything a fresh walk exposes is reachable.
 	let mut nodes = Vec::with_capacity(cache.entries.len() + 1);
 	nodes.push((WINDOW, window));
@@ -1201,13 +1260,14 @@ pub(super) fn tree(doc: &Document, title: Option<&str>, shape: Shape) -> TreeUpd
 }
 
 /// The root `Window` node of `doc` titled `title` with children `kids`.
-fn window(doc: &Document, title: Option<&str>, kids: Vec<AkId>) -> Node {
+fn window(doc: &Document, title: Option<&str>, kids: Vec<AkId>, locale: Locality) -> Node {
 	let mut window = Node::new(Role::Window);
 	if let Some(title) = title.filter(|t| !t.is_empty()) {
 		window.set_label(title);
 	}
 	window.set_bounds(ak_rect(gfx::Rect::from_origin_size(gfx::Vec2::ZERO, doc.viewport)));
 	window.set_children(kids);
+	locale.apply(&mut window, Locality::default());
 	window
 }
 
@@ -1304,7 +1364,7 @@ impl<'a> Walk<'a> {
 		let doc = self.doc;
 		match &doc.node(id).kind {
 			NodeKind::Text(text) => {
-				let node = self.text(id, text);
+				let node = self.text(id, text, ctx);
 				let out = node.map_or(Out::Nothing, Out::Exposed);
 				self.commit(id, ctx, out, Vec::new(), false, None, false);
 			},
@@ -1450,6 +1510,7 @@ impl<'a> Walk<'a> {
 			NodeKind::Element(tag) => self.inner(id, *tag, ctx),
 			NodeKind::Text(_) => ctx,
 		};
+		let inner = if exposed { inner.exposed() } else { inner };
 		// The children's frame is this one, or (without a box) the holder's.
 		let children = match frame {
 			Some(_) => Moved::of(any && frame != old_frame, own, perspective(n)),
@@ -1544,10 +1605,12 @@ impl<'a> Walk<'a> {
 	/// Element `id`'s context for its children.
 	fn inner(&self, id: NodeId, tag: Tag, ctx: Ctx) -> Ctx {
 		Ctx {
-			menu:      ctx.menu || self.doc.a11y.listeners(id).pointer_down(),
-			sectioned: ctx.sectioned
+			menu:           ctx.menu || self.doc.a11y.listeners(id).pointer_down(),
+			sectioned:      ctx.sectioned
 				|| matches!(tag, Tag::Article | Tag::Aside | Tag::Main | Tag::Nav | Tag::Section),
-			item:      self.items && self.doc.virtuals.contains_key(&id),
+			item:           self.items && self.doc.virtuals.contains_key(&id),
+			locale:         ctx.locale.at(self.doc.node(id), &self.names),
+			exposed_locale: ctx.exposed_locale,
 		}
 	}
 
@@ -1628,7 +1691,7 @@ impl<'a> Walk<'a> {
 
 	/// A text node: a `Label` whose value is its text; `None` when it shows
 	/// nothing.
-	fn text(&mut self, id: NodeId, text: &str) -> Option<Node> {
+	fn text(&mut self, id: NodeId, text: &str, ctx: Ctx) -> Option<Node> {
 		let doc = self.doc;
 		let parent = doc.node(id).parent?;
 		let shown = Shown::of(&doc.node(parent).style.computed);
@@ -1645,6 +1708,7 @@ impl<'a> Walk<'a> {
 		}
 		let mut node = Node::new(Role::Label);
 		node.set_value(value);
+		ctx.locale.apply(&mut node, ctx.exposed_locale);
 		if let Some(bounds) = self.inline_bounds(id) {
 			node.set_bounds(ak_rect(bounds));
 		}
@@ -1765,23 +1829,25 @@ impl<'a> Walk<'a> {
 		};
 		let mut node = Node::new(role);
 		let disabled = self.fill(&mut node, id, n, tag, role, listeners, focusable, inner);
+		let generic = role == Role::GenericContainer;
+		let anonymous = generic && !rootable && !ctx.item && silent(&node);
+		let child_ctx = if anonymous { inner } else { inner.exposed() };
 		let mut runs = Vec::new();
 		let mut painted = None;
 		let mut walked = false;
 		if tag.is_text_field() {
 			self.field(&mut node, id, n, disabled, &mut runs);
 		} else if let Some(edit) = edit {
-			walked = self.edit(&mut node, id, edit, disabled, inner, moved, force, &mut runs);
+			walked = self.edit(&mut node, id, edit, disabled, child_ctx, moved, force, &mut runs);
 		} else if let Some(content) = content {
 			node.set_read_only();
 			painted = Some(self.painted_window(&mut node, id, content, &mut runs));
 		} else if !skipped && !roles::leaf(role) && !matches!(tag, Tag::Img | Tag::Svg | Tag::Hr) {
-			self.children(id, inner, moved, force);
+			self.children(id, child_ctx, moved, force);
 			walked = true;
 		}
 		let kids = self.cache.scratch.kids.split_off(start);
-		let generic = role == Role::GenericContainer;
-		let out = if generic && !rootable && !ctx.item && runs.is_empty() && silent(&node) {
+		let out = if anonymous && runs.is_empty() {
 			// Adapters skip generic containers: one that neither places its
 			// content (a space root) nor says anything is left out, its
 			// content joining its nearest exposed ancestor's, which keeps
@@ -1796,6 +1862,7 @@ impl<'a> Walk<'a> {
 			// Nothing to say (spacers, decorative painter icons).
 			Out::Nothing
 		} else {
+			inner.locale.apply(&mut node, ctx.exposed_locale);
 			node.set_children(kids);
 			Out::Exposed(node)
 		};

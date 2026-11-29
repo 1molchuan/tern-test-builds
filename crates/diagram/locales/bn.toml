@@ -1,0 +1,13 @@
+[error]
+render = "mermaid রেন্ডার ব্যর্থ হয়েছে: {reason}"
+no_diagram = "সোর্সে কোনো mermaid ডায়াগ্রাম নেই"
+xml = "ডায়াগ্রাম SVG সুগঠিত নয়: {reason}"
+view_box = "ডায়াগ্রাম SVG-এ ব্যবহারযোগ্য {attribute} নেই"
+svg = "ডায়াগ্রাম SVG {library} দ্বারা প্রত্যাখ্যাত: {reason}"
+raster_size = "{width}x{height} রাস্টার বরাদ্দ করা যাচ্ছে না"
+
+[example]
+unnamed_fixture = "নাম ছাড়া ফিক্সচার"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "{count}টি ডায়াগ্রাম ব্যর্থ হয়েছে"

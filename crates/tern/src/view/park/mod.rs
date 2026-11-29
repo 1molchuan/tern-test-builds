@@ -45,6 +45,7 @@ mod pile;
 mod table;
 mod turn;
 
+use stencil_i18n::tr;
 use stencil_ui::NodeId;
 use stencil_window::grammar::Grammar;
 
@@ -137,12 +138,12 @@ impl Look {
 /// Pane `p`'s state in words.
 fn status(p: &Pane) -> String {
 	match p.signals.alert {
-		Some(Alert::Waiting) => String::from("waiting for you"),
+		Some(Alert::Waiting) => tr!("blocks.park.waiting_for_you").into_owned(),
 		Some(Alert::Finished) => String::from("finished"),
 		Some(Alert::Failed) => String::from("failed"),
 		Some(Alert::Done(0)) => String::from("done"),
-		Some(Alert::Done(status)) => format!("failed · {status}"),
-		Some(Alert::Exited(status)) => format!("exited {status}"),
+		Some(Alert::Done(status)) => tr!("blocks.park.failed_status", status = stencil_i18n::Arg::display(&status)),
+		Some(Alert::Exited(status)) => tr!("blocks.park.exited_status", status = stencil_i18n::Arg::display(&status)),
 		Some(Alert::Bell) | None if p.busy() => p
 			.commands
 			.running
@@ -150,7 +151,7 @@ fn status(p: &Pane) -> String {
 			.map(|r| r.line.clone())
 			.filter(|l| !l.is_empty())
 			.unwrap_or_else(|| String::from("running")),
-		Some(Alert::Bell) => String::from("rang the bell"),
+		Some(Alert::Bell) => tr!("blocks.park.rang_the_bell").into_owned(),
 		None => String::from("idle"),
 	}
 }
@@ -390,12 +391,12 @@ impl Op {
 				let id = app
 					.session
 					.focus_id()
-					.ok_or_else(|| String::from("no pane has focus"))?;
+					.ok_or_else(|| tr!("blocks.park.no_pane_has_focus").into_owned())?;
 				park(app, id);
 			},
 			Self::Hand => {
 				if app.session.park().is_empty() {
-					return Err(String::from("nothing is parked"));
+					return Err(tr!("blocks.park.nothing_is_parked").into_owned());
 				}
 				hand::show(app, true);
 			},
@@ -403,7 +404,7 @@ impl Op {
 				let pane = n
 					.checked_sub(1)
 					.and_then(|i| app.park.hand.panes().nth(i))
-					.ok_or_else(|| format!("the hand has no card {n}"))?;
+					.ok_or_else(|| tr!("blocks.park.the_hand_has_no_card_n", n = n))?;
 				hand::select(app, pane);
 			},
 			Self::Deal => {
@@ -413,14 +414,14 @@ impl Op {
 					.selected()
 					.filter(|_| app.park.hand.raised())
 					.or_else(|| app.session.park().first())
-					.ok_or_else(|| String::from("nothing is parked"))?;
+					.ok_or_else(|| tr!("blocks.park.nothing_is_parked").into_owned())?;
 				deal(app, pane);
 				hand::show(app, false);
 			},
 			Self::Close => hand::show(app, false),
 			Self::At(percent) => {
 				if percent > 100 {
-					return Err(format!("park at {percent}: past 100"));
+					return Err(tr!("blocks.park.park_at_percent_past_100", percent = percent));
 				}
 				pile::put(app, f32::from(percent) / 100.0);
 			},
@@ -428,7 +429,7 @@ impl Op {
 				let size = f32::from(percent) / 100.0;
 				let (least, most) = PARK_PILE_SIZE_RANGE;
 				if !(least..=most).contains(&size) {
-					return Err(format!("park size {percent}: outside 50 to 200"));
+					return Err(tr!("blocks.park.park_size_percent_outside_50_to_200", percent = percent));
 				}
 				pile::size(app, size);
 			},

@@ -8,6 +8,7 @@
 //! the close; anything else goes on with the next question and, after the
 //! last one, with the close.
 
+use stencil_i18n::tr;
 use std::{collections::VecDeque, path::Path};
 
 use stencil_system::{MessageBox, MessageKind};
@@ -154,12 +155,9 @@ fn next(app: &mut Tern, id: u64) {
 				id,
 				MessageBox {
 					kind:     MessageKind::Warning,
-					title:    Some(String::from("Unsaved SQL file")),
-					message:  format!(
-						"Do you want to save the changes made to the SQL file {}?",
-						file_name(&path)
-					),
-					detail:   Some(String::from("Don't Save leaves the file as it was last saved.")),
+					title:    Some(tr!("sqlite.execute_close.unsaved_sql_file").into_owned()),
+					message:  tr!("sqlite.execute_close.do_you_want_to_save_the_changes", value = stencil_i18n::Arg::display(&(file_name(&path)))),
+					detail:   Some(tr!("sqlite.execute_close.don_t_save_leaves_the_file_as").into_owned()),
 					buttons:  answers(),
 					default:  0,
 					cancel:   Some(2),
@@ -175,24 +173,17 @@ fn next(app: &mut Tern, id: u64) {
 				.and_then(Pane::sqlite)
 				.and_then(|b| b.project_file.clone());
 			let message = match &project {
-				Some(path) => format!(
-					"Do you want to save the changes made to SQL tabs in the project file '{}'?",
-					file_name(path)
-				),
-				None => String::from(
-					"Do you want to save the changes made to SQL tabs in a new project file?",
-				),
+				Some(path) => tr!("sqlite.execute_close.do_you_want_to_save_the_changes_2", value = stencil_i18n::Arg::display(&(file_name(path)))),
+				None => tr!("sqlite.execute_close.do_you_want_to_save_the_changes_3").into_owned(),
 			};
 			super::ask(
 				app,
 				id,
 				MessageBox {
 					kind: MessageKind::Warning,
-					title: Some(String::from("Unsaved SQL tabs")),
+					title: Some(tr!("sqlite.execute_close.unsaved_sql_tabs").into_owned()),
 					message,
-					detail: Some(String::from(
-						"Tabs that aren't saved to files keep their SQL only in a project.",
-					)),
+					detail: Some(tr!("sqlite.execute_close.tabs_that_aren_t_saved_to_files").into_owned()),
 					buttons: answers(),
 					default: 0,
 					cancel: Some(2),
@@ -210,14 +201,10 @@ fn next(app: &mut Tern, id: u64) {
 				id,
 				MessageBox {
 					kind:     MessageKind::Warning,
-					title:    Some(String::from("Stop executing?")),
-					message:  String::from(
-						"You are still executing SQL statements. Closing the database now will stop \
-						 their execution, possibly leaving the database in an inconsistent state. Are \
-						 you sure you want to close the database?",
-					),
+					title:    Some(tr!("sqlite.execute_close.stop_executing").into_owned()),
+					message:  tr!("sqlite.execute_close.you_are_still_executing_sql_statements_closing").into_owned(),
 					detail:   None,
-					buttons:  vec![String::from("Stop and Close"), String::from("Cancel")],
+					buttons:  vec![tr!("sqlite.execute_close.stop_and_close").into_owned(), tr!("sqlite.execute_close.cancel").into_owned()],
 					default:  1,
 					cancel:   Some(1),
 					checkbox: None,
@@ -230,7 +217,7 @@ fn next(app: &mut Tern, id: u64) {
 
 /// Save / Don't Save / Cancel.
 fn answers() -> Vec<String> {
-	vec![String::from("Save"), String::from("Don't Save"), String::from("Cancel")]
+	vec![tr!("sqlite.execute_close.save").into_owned(), tr!("sqlite.execute_close.don_t_save").into_owned(), tr!("sqlite.execute_close.cancel").into_owned()]
 }
 
 /// `path`'s file name for a question.

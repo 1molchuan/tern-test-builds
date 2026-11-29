@@ -1162,7 +1162,7 @@ impl Inner {
 		let _span = tracing::debug_span!("web_call", call).entered();
 		// Said here, not reported: the caller may still hold the page.
 		if self.block.get() == Block::Closed {
-			return Some(Err(String::from("the page is gone")));
+			return Some(Err(stencil_i18n::tr!("web_error.page_gone").into_owned()));
 		}
 		self.drive.driven.set(true);
 		let mut typing = false;
@@ -1180,13 +1180,13 @@ impl Inner {
 				}
 			},
 			WebCall::Dialog { .. } => match self.drive.dialog.take() {
-				Dialog::None => return Some(Err(String::from("dialog: no dialog is open"))),
+				Dialog::None => return Some(Err(stencil_i18n::tr!("web_error.no_open_dialog").into_owned())),
 				Dialog::Answered => return Some(Ok(WebAnswer::Done)),
 				Dialog::Held => {},
 			},
 			WebCall::Files(_) => {
 				if !self.drive.chooser.replace(false) {
-					return Some(Err(String::from("files: no file chooser is open")));
+					return Some(Err(stencil_i18n::tr!("web_error.no_file_chooser").into_owned()));
 				}
 			},
 			// Keys reach only a page that holds the keyboard: one that does

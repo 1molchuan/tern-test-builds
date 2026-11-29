@@ -1,0 +1,5 @@
+[cli]
+missing_or_unreadable_frame = "فریم موجود نہیں یا پڑھا نہیں جا سکتا"
+sizes_differ = "سائز مختلف ہیں"
+unknown_flag = "نامعلوم فلیگ: {flag}"
+usage = "استعمال: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

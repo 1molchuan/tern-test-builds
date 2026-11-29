@@ -123,12 +123,13 @@ pub const fn skin_key(skin: PetSkin) -> &'static str {
 
 /// The context menu for `settings` (Swift's `contextMenu()`).
 pub fn context_menu(settings: &Settings) -> Menu {
-	let mut stretch = vec![MenuAction::StretchNow.row("Stretch now")];
+	use stencil_i18n::tr;
+	let mut stretch = vec![MenuAction::StretchNow.row(tr!("pet_menu.stretch_now"))];
 	for min in STRETCH_MINUTES {
 		let label = if min == 0 {
-			"Off".to_owned()
+			tr!("pet_menu.off").into_owned()
 		} else {
-			format!("Every {min} min")
+			tr!("pet_menu.stretch_interval", count = min)
 		};
 		stretch.push(
 			MenuAction::StretchEvery(min)
@@ -147,13 +148,14 @@ pub fn context_menu(settings: &Settings) -> Menu {
 	}
 
 	let mut sound = Vec::new();
+	let locale = stencil_i18n::active_locale();
 	for tenths in VOLUME_TENTHS {
-		let label = if tenths == 0 {
-			"Off".to_owned()
-		} else {
-			format!("0.{tenths}")
-		};
 		let volume = f64::from(tenths) / 10.0;
+		let label = if tenths == 0 {
+			tr!("pet_menu.off").into_owned()
+		} else {
+			stencil_i18n::format_float(&locale, volume, Some(1))
+		};
 		sound.push(
 			MenuAction::Volume(tenths)
 				.row(label)
@@ -162,27 +164,27 @@ pub fn context_menu(settings: &Settings) -> Menu {
 	}
 
 	let mut size = vec![
-		MenuAction::Smaller.row("Smaller"),
-		MenuAction::Larger.row("Larger"),
-		MenuAction::ResetSize.row("Reset"),
+		MenuAction::Smaller.row(tr!("pet_menu.smaller")),
+		MenuAction::Larger.row(tr!("pet_menu.larger")),
+		MenuAction::ResetSize.row(tr!("pet_menu.reset_size")),
 	];
 	for px in WindowGeometry::PET_SIZE_OPTIONS {
 		size.push(
 			MenuAction::Size(px)
-				.row(format!("{px} px"))
+				.row(tr!("pet_menu.size_pixels", count = px))
 				.checked(settings.pet_size == i64::from(px)),
 		);
 	}
 
 	native_menu(vec![
-		MenuData::submenu("Stretch", stretch),
+		MenuData::submenu(tr!("pet_menu.stretch"), stretch),
 		MenuAction::PatternEditor
-			.row("Pattern editor…")
+			.row(tr!("pet_menu.pattern_editor"))
 			.after_separator(),
-		MenuData::submenu("Character", character),
-		MenuData::submenu("Task-complete sound", sound),
-		MenuData::submenu("Size", size),
-		MenuAction::Hide.row("Hide Clawdi").after_separator(),
+		MenuData::submenu(tr!("pet_menu.character"), character),
+		MenuData::submenu(tr!("pet_menu.task_complete_sound"), sound),
+		MenuData::submenu(tr!("pet_menu.size"), size),
+		MenuAction::Hide.row(tr!("pet_menu.hide")).after_separator(),
 	])
 }
 

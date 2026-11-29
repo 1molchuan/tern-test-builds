@@ -62,7 +62,6 @@
 use std::{
 	borrow::Cow,
 	cell::RefCell,
-	fmt::Write as _,
 	path::{Path, PathBuf},
 	rc::Rc,
 };
@@ -132,7 +131,7 @@ impl Scope {
 		Self::Hosts,
 	];
 
-	/// The scope tab's label.
+	/// The scope's canonical label in world state.
 	pub const fn label(self) -> &'static str {
 		match self {
 			Self::All => "All",
@@ -146,17 +145,31 @@ impl Scope {
 		}
 	}
 
-	/// The query field's placeholder.
-	const fn placeholder(self) -> &'static str {
+	/// The scope tab's label.
+	fn localized_label(self) -> Cow<'static, str> {
 		match self {
-			Self::All => "Run a command or go to a pane…",
-			Self::Commands => "Run a command…",
-			Self::Sessions => "Find or create a session…",
-			Self::Hosts => "Find a host…",
-			Self::Files => "Open a file…  (path:line, > for commands)",
-			Self::Search => "Search in project…  (> for commands)",
-			Self::Branches => "Switch to a branch…",
-			Self::Commits => "Find a commit by message, author or SHA…",
+			Self::All => stencil_i18n::tr!("core.palette.all"),
+			Self::Commands => stencil_i18n::tr!("core.palette.commands"),
+			Self::Sessions => stencil_i18n::tr!("core.palette.sessions"),
+			Self::Hosts => stencil_i18n::tr!("core.palette.hosts"),
+			Self::Files => stencil_i18n::tr!("core.palette.files"),
+			Self::Search => stencil_i18n::tr!("core.palette.search"),
+			Self::Branches => stencil_i18n::tr!("core.palette.branches"),
+			Self::Commits => stencil_i18n::tr!("core.palette.commits"),
+		}
+	}
+
+	/// The query field's placeholder.
+	fn placeholder(self) -> Cow<'static, str> {
+		match self {
+			Self::All => stencil_i18n::tr!("core.palette.run_a_command_or_go_to_a_pane"),
+			Self::Commands => stencil_i18n::tr!("core.palette.run_a_command"),
+			Self::Sessions => stencil_i18n::tr!("core.palette.find_or_create_a_session"),
+			Self::Hosts => stencil_i18n::tr!("core.palette.find_a_host"),
+			Self::Files => stencil_i18n::tr!("core.palette.open_a_file_path_line_for_commands"),
+			Self::Search => stencil_i18n::tr!("core.palette.search_in_project_for_commands"),
+			Self::Branches => stencil_i18n::tr!("core.palette.switch_to_a_branch"),
+			Self::Commits => stencil_i18n::tr!("core.palette.find_a_commit_by_message_author_or_sha"),
 		}
 	}
 
@@ -259,7 +272,7 @@ struct Item {
 	/// Dim detail after the label.
 	sub:    String,
 	/// Shortcut keycaps.
-	keys:   Vec<&'static str>,
+	keys:   Vec<Cow<'static, str>>,
 	/// Destructive.
 	danger: bool,
 }
@@ -281,8 +294,8 @@ pub struct Palette {
 	open:              bool,
 	/// Pre-ranked source rows and their application-specific labels.
 	source_rows:       RefCell<Vec<(Action, String)>>,
-	/// Session and repositories versions last listed ([`versions`]).
-	shown:             (u64, u64),
+	/// Session, git and locale revisions last listed ([`versions`]).
+	shown:             (u64, u64, u64),
 	/// A re-list a press held back ([`refresh`]).
 	stale:             bool,
 	/// What it lists.
@@ -290,8 +303,12 @@ pub struct Palette {
 	/// Where ⌫ on an empty query goes from the Commands scope: the scope
 	/// `>` left (`None`: reached otherwise).
 	back:              Option<Scope>,
+	/// The scope tablist container.
+	scopes_bar:        NodeId,
 	/// The scope tabs, parallel to [`Scope::ALL`].
 	scopes:            Vec<NodeId>,
+	/// The footer's localized hint text nodes (`navigate`, `run`, `close`).
+	foot_hints:        [NodeId; 3],
 	/// The Files scope's walk: its root, and the listing while it runs.
 	walk:              Option<(PathBuf, crate::browse::Listing)>,
 	/// Files the walk found so far (relative to its root).
@@ -314,7 +331,7 @@ pub struct Palette {
 	/// listing ([`crate::plugins::palette_commands`]).
 	plugin_rows:       Vec<crate::plugins::Command>,
 	/// The versions ([`versions`]) `plugin_rows` were checked at.
-	plugins_at:        Option<(u64, u64)>,
+	plugins_at:        Option<(u64, u64, u64)>,
 	/// The plugin block types (`plugin.block`) the listed "New … block"
 	/// rows open (set while the rows are listed, which only reads the app).
 	plugin_blocks:     std::cell::RefCell<Vec<String>>,
@@ -354,6 +371,44 @@ struct Source {
 	groups: Groups,
 }
 
+/// Stable sort and grouping keys for the Git palette's sections.
+const fn git_group_key(group: super::git::palette::Group) -> &'static str {
+	use super::git::palette::Group;
+	match group {
+		Group::Editor => "Diff",
+		Group::Commands => "Git",
+		Group::Branches => "Branches",
+		Group::Commits => "Commits",
+	}
+}
+
+/// Localizes the heading without changing the group's sort and pin identity.
+fn display_group(group: &str) -> Cow<'_, str> {
+	use super::git::palette::Group;
+	match group {
+		"Sessions" => stencil_i18n::tr!("core.palette.sessions"),
+		"Create" => stencil_i18n::tr!("core.palette_group.create"),
+		"Add" => stencil_i18n::tr!("core.palette_group.add"),
+		"Open" => stencil_i18n::tr!("core.palette_group.open"),
+		"Panes" => stencil_i18n::tr!("core.palette_group.panes"),
+		"Recently closed" => stencil_i18n::tr!("core.palette_group.recently_closed"),
+		"Database" => stencil_i18n::tr!("core.palette_group.database"),
+		"Notebook" => stencil_i18n::tr!("core.palette_group.notebook"),
+		"Board" => stencil_i18n::tr!("core.palette_group.board"),
+		"Canvas" => stencil_i18n::tr!("core.palette_group.canvas"),
+		"Commands" => stencil_i18n::tr!("core.palette.commands"),
+		"Plugins" => stencil_i18n::tr!("core.palette_group.plugins"),
+		"Agents" => stencil_i18n::tr!("core.palette_group.agents"),
+		"Diff" => Group::Editor.title(),
+		"Git" => Group::Commands.title(),
+		"Branches" => Group::Branches.title(),
+		"Commits" => Group::Commits.title(),
+		"Recent" => stencil_i18n::tr!("core.palette_group.recent"),
+		"Files" => stencil_i18n::tr!("core.palette.files"),
+		_ => Cow::Borrowed(group),
+	}
+}
+
 impl PaletteSource<Tern> for Source {
 	fn rows(&self, app: &Tern, query: &str) -> Vec<PaletteRow<Tern>> {
 		let hits = ranked(app, query.trim());
@@ -373,7 +428,7 @@ impl PaletteSource<Tern> for Source {
 					_ => None,
 				}
 				.filter(|scope| *scope != app.palette.scope);
-				Some((group.title().to_owned(), *count, scope))
+				Some((display_group(git_group_key(*group)).into_owned(), *count, scope))
 			})
 			.collect();
 		self.groups.replace(groups);
@@ -410,10 +465,10 @@ impl PaletteSource<Tern> for Source {
 				choose_action(app, action, how);
 			})
 			.after(after);
-			row.group = item.group.into_owned();
+			row.group = if matches!(action, Action::Hit(_)) { item.group.into_owned() } else { display_group(&item.group).into_owned() };
 			row.icon = Some(item.icon.any());
 			row.detail = item.sub;
-			row.keys = item.keys.into_iter().map(str::to_owned).collect();
+			row.keys = item.keys.into_iter().map(Cow::into_owned).collect();
 			row.danger = item.danger;
 			row.score = Some(score);
 			row.marks = Some(marks);
@@ -427,12 +482,16 @@ impl PaletteSource<Tern> for Source {
 /// Mounts the hidden palette into `<body>`.
 pub fn mount(app: &mut Tern) {
 	let tabs = Rc::new(RefCell::new(Vec::new()));
+	let scopes_bar = Rc::new(RefCell::new(NodeId::default()));
 	let hint = Rc::new(RefCell::new(NodeId::default()));
+	let foot_hints = Rc::new(RefCell::new([NodeId::default(); 3]));
 	let input = Rc::new(RefCell::new(NodeId::default()));
 	let groups = Rc::new(RefCell::new(Vec::new()));
 	let group_slot = Rc::clone(&groups);
 	let tab_slot = Rc::clone(&tabs);
+	let scopes_bar_slot = Rc::clone(&scopes_bar);
 	let hint_slot = Rc::clone(&hint);
+	let foot_hints_slot = Rc::clone(&foot_hints);
 	let empty_input = Rc::clone(&input);
 	let empty_note: Rc<RefCell<Option<(String, String)>>> = Rc::default();
 	let note = Rc::clone(&empty_note);
@@ -446,10 +505,10 @@ pub fn mount(app: &mut Tern) {
 				.find(|(name, _, _)| name == group).cloned()
 			else { return };
 			ui.add_class(head, "tn-pl-head");
-			let more = format!("+{count} more");
+			let more = stencil_i18n::tr!("core.palette.count_more", count = count);
 			if let Some(scope) = scope {
 				ui!(ui, head =>
-					<button class="tn-pl-more link" title={format!("Show all {}", group.to_lowercase())}
+					<button class="tn-pl-more link" title={stencil_i18n::tr!("core.palette.show_all_value1", value1 = stencil_i18n::Arg::display(&(group.to_lowercase())))}
 						on:click={move |app: &mut Tern, ev| { ev.stop(); set_scope(app, scope); }}>{more}<i:chev-r/></button>
 				);
 			} else {
@@ -460,27 +519,31 @@ pub fn mount(app: &mut Tern) {
 			let scopes = ui!(ui, card =>
 				<div class="tn-pl-scopes"/>
 			).root;
-			stencil_kit::Tabs::<Tern>::attach(ui, scopes, "Palette scope");
+			*scopes_bar_slot.borrow_mut() = scopes;
+			let scope_label = stencil_i18n::tr!("core.palette.scope_label");
+			stencil_kit::Tabs::<Tern>::attach(ui, scopes, &scope_label);
 			for &scope in Scope::ALL {
-				let title = format!("{}  ⇥", scope.label());
+				let label = scope.localized_label();
+				let title = format!("{label}  ⇥");
 				let tab = ui!(ui, scopes =>
-					<button class="tn-pl-scope" title={title}>{scope.label()}</button>
+					<button class="tn-pl-scope" title={title}>{label}</button>
 				).root;
 				stencil_kit::Tabs::<Tern>::attach_tab(ui, scopes, tab, scope == Scope::All, move |app| set_scope(app, scope));
 				tab_slot.borrow_mut().push(tab);
 			}
 		})
 		.foot(move |ui, foot| {
-			ui!(ui, foot => <span><Kbd key="↑"/><Kbd key="↓"/>"navigate"</span>);
-			ui!(ui, foot => <span><Kbd key="↵"/>"run"</span>);
+			let nav = ui!(ui, foot => <span><Kbd key="↑"/><Kbd key="↓"/><span ref=lbl>{stencil_i18n::tr!("core.palette.nav_hint")}</span></span>).lbl;
+			let run = ui!(ui, foot => <span><Kbd key="↵"/><span ref=lbl>{stencil_i18n::tr!("core.palette.run_hint")}</span></span>).lbl;
 			*hint_slot.borrow_mut() = ui!(ui, foot => <span class="tn-pl-hint" hidden/>).root;
-			ui!(ui, foot => <span class="grow"><Kbd key="esc"/>"close"</span>);
+			let close = ui!(ui, foot => <span class="grow"><Kbd key="esc"/><span ref=lbl>{stencil_i18n::tr!("core.palette.close_hint")}</span></span>).lbl;
+			*foot_hints_slot.borrow_mut() = [nav, run, close];
 		})
 		.empty(move |ui, parent| {
 			let (title, body) = note.borrow().clone().unwrap_or_else(|| {
 				let input = *empty_input.borrow();
 				let query = if ui.contains(input) { ui.input_value(input).trim() } else { "" };
-				(format!("Nothing matches “{query}”"), String::from("Try a command name, a pane title or a directory."))
+				(stencil_i18n::tr!("core.palette.nothing_matches_query", query = query), stencil_i18n::tr!("core.palette.try_a_command_name_a_pane_title_or_a").into_owned())
 			});
 			let empty = Empty::<Tern>::default()
 				.icon(Icon::Search)
@@ -519,12 +582,52 @@ pub fn mount(app: &mut Tern) {
 		input: handle.input,
 		list,
 		hint: *hint.borrow(),
+		scopes_bar: *scopes_bar.borrow(),
 		scopes: tabs.borrow().clone(),
+		foot_hints: *foot_hints.borrow(),
 		empty_note,
 		..Palette::default()
 	};
 }
 
+/// Refreshes the mounted palette's scope tabs, placeholder, footer hints, and
+/// open rows when the active locale changes.
+pub(super) fn locale_changed(app: &mut Tern) {
+	let scope = app.palette.scope;
+	let input = app.palette.input;
+	if app.ui.contains(input) {
+		app.ui.set_attr(input, "placeholder", scope.placeholder());
+	}
+	let bar = app.palette.scopes_bar;
+	if app.ui.contains(bar) {
+		app.ui.set_attr(bar, "aria-label", stencil_i18n::tr!("core.palette.scope_label"));
+	}
+	for (&tab, &s) in app.palette.scopes.clone().iter().zip(Scope::ALL) {
+		if app.ui.contains(tab) {
+			let label = s.localized_label();
+			app.ui.set_text(tab, &label);
+			app.ui.set_attr(tab, "title", format!("{label}  ⇥"));
+		}
+	}
+	let [nav, run, close] = app.palette.foot_hints;
+	if app.ui.contains(nav) {
+		app.ui.set_text(nav, &stencil_i18n::tr!("core.palette.nav_hint"));
+	}
+	if app.ui.contains(run) {
+		app.ui.set_text(run, &stencil_i18n::tr!("core.palette.run_hint"));
+	}
+	if app.ui.contains(close) {
+		app.ui.set_text(close, &stencil_i18n::tr!("core.palette.close_hint"));
+	}
+	app.palette.stale = true;
+	if app.palette.open {
+		app.palette.plugin_rows = crate::plugins::palette_commands(app);
+		app.palette.plugins_at = Some(versions(app));
+		if let Some(handle) = app.palette.handle {
+			handle.relist(app);
+		}
+	}
+}
 /// Opens the palette in `scope` with an empty query.
 pub fn open_scope(app: &mut Tern, scope: Scope) {
 	open(app);
@@ -771,9 +874,9 @@ pub fn tick(app: &mut Tern) {
 	}
 }
 
-/// The session's version and the git repositories'.
-const fn versions(app: &Tern) -> (u64, u64) {
-	(app.session.version, super::git::palette::version(app))
+/// The session, git and locale revisions the palette reads.
+const fn versions(app: &Tern) -> (u64, u64, u64) {
+	(app.session.version, super::git::palette::version(app), app.locale_rev)
 }
 
 /// Every session, with its tab count; in the Sessions scope a row creating
@@ -785,11 +888,7 @@ fn space_items(app: &Tern, query: &str, create: bool) -> Vec<Item> {
 		.iter()
 		.map(|space| {
 			let n = s.space_tabs(space.id).len();
-			let mut tabs = if n == 1 {
-				String::from("1 tab")
-			} else {
-				format!("{n} tabs")
-			};
+			let mut tabs = stencil_i18n::tr!("core.palette.tabs_count", count = n);
 			if let Some(host) = s.remote_host_of(space.id) {
 				tabs = format!("{tabs} · {}", host.name);
 			}
@@ -803,7 +902,7 @@ fn space_items(app: &Tern, query: &str, create: bool) -> Vec<Item> {
 				},
 				label:  space.name.clone(),
 				sub:    if space.id == s.space {
-					format!("{tabs} · current")
+					stencil_i18n::tr!("core.palette.tabs_current", tabs = tabs.as_str())
 				} else {
 					tabs
 				},
@@ -821,7 +920,7 @@ fn space_items(app: &Tern, query: &str, create: bool) -> Vec<Item> {
 			action: Action::CreateSpace,
 			group:  "Create".into(),
 			icon:   Icon::Plus,
-			label:  format!("Create session “{query}”"),
+			label:  stencil_i18n::tr!("core.palette.create_session_query", query = query),
 			sub:    String::new(),
 			keys:   Vec::new(),
 			danger: false,
@@ -853,7 +952,7 @@ fn host_items(app: &Tern) -> Vec<Item> {
 			label:  h.name.clone(),
 			sub:    match (pick, h.service()) {
 				(super::hosts::Pick::Update, Some(service)) => {
-					format!("Runs {}; this Tern is {}", service.describe(), crate::this_build())
+					stencil_i18n::tr!("core.palette.runs_value1_this_tern_is_value2", value1 = stencil_i18n::Arg::display(&(service.describe())), value2 = stencil_i18n::Arg::display(&(crate::this_build())))
 				},
 				_ => super::hosts::describe(app, h),
 			},
@@ -867,7 +966,7 @@ fn host_items(app: &Tern) -> Vec<Item> {
 			group:  pick.group().into(),
 			icon:   Icon::Server,
 			label:  h.name.clone().unwrap_or_else(|| h.spec.name()),
-			sub:    format!("{} · saved, not connected", h.spec),
+			sub:    stencil_i18n::tr!("core.palette.value1_saved_not_connected", value1 = stencil_i18n::Arg::display(&h.spec)),
 			keys:   Vec::new(),
 			danger: true,
 		}));
@@ -877,8 +976,8 @@ fn host_items(app: &Tern) -> Vec<Item> {
 			action: Action::Run(Command::AddRemoteHost),
 			group:  "Add".into(),
 			icon:   Icon::Plus,
-			label:  Command::AddRemoteHost.label().to_owned(),
-			sub:    String::from("an address or a tailnet peer"),
+			label:  Command::AddRemoteHost.label().into_owned(),
+			sub:    stencil_i18n::tr!("core.palette.an_address_or_a_tailnet_peer").into_owned(),
 			keys:   Command::AddRemoteHost.keys(),
 			danger: false,
 		});
@@ -887,8 +986,8 @@ fn host_items(app: &Tern) -> Vec<Item> {
 				action: Action::Run(Command::ConnectMobile),
 				group:  "Add".into(),
 				icon:   Command::ConnectMobile.icon(),
-				label:  Command::ConnectMobile.label().to_owned(),
-				sub:    String::from("scan a code with your phone"),
+				label:  Command::ConnectMobile.label().into_owned(),
+				sub:    stencil_i18n::tr!("core.palette.scan_a_code_with_your_phone").into_owned(),
 				keys:   Command::ConnectMobile.keys(),
 				danger: false,
 			});
@@ -916,9 +1015,9 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 	out.extend(path_items(app, query));
 	if let Some(url) = address(query) {
 		let mut rows = [
-			(UrlIn::Tab, Icon::Globe, "in a browser block"),
-			(UrlIn::Split, Icon::Globe, "in a split"),
-			(UrlIn::Browser, Icon::Open, "in the default browser"),
+			(UrlIn::Tab, Icon::Globe, stencil_i18n::tr!("core.palette.in_a_browser_block")),
+			(UrlIn::Split, Icon::Globe, stencil_i18n::tr!("core.palette.in_a_split")),
+			(UrlIn::Browser, Icon::Open, stencil_i18n::tr!("core.palette.in_the_default_browser")),
 		];
 		if app.session.settings.link_target == LinkTarget::Browser {
 			rows.rotate_right(1);
@@ -928,7 +1027,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 				action: Action::OpenUrl(place),
 				group:  "Open".into(),
 				icon:   glyph,
-				label:  format!("Open {url} {label}"),
+				label:  stencil_i18n::tr!("core.palette.open_url_label", url = stencil_i18n::Arg::display(&url), label = label.as_ref()),
 				sub:    String::new(),
 				keys:   Vec::new(),
 				danger: false,
@@ -946,10 +1045,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 				continue;
 			};
 			let place = match tab.pip(id) {
-				Some(p) => format!(
-					"Picture in picture · over {}",
-					s.pane(p.owner).map_or_default(crate::session::Pane::label)
-				),
+				Some(p) => stencil_i18n::tr!("core.palette.picture_in_picture_over_value1", value1 = stencil_i18n::Arg::display(&(s.pane(p.owner).map_or_default(crate::session::Pane::label)))),
 				None => s.place(pane).label,
 			};
 			let label = super::deck::Card::of(s, pane).beside(pane.label());
@@ -1008,7 +1104,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			action: Action::Sqlite(chord),
 			group:  "Database".into(),
 			icon:   Icon::Database,
-			label:  chord.label().to_owned(),
+			label:  chord.label().into_owned(),
 			sub:    String::new(),
 			keys:   super::keymap::shown_caps(&action),
 			danger: chord == super::keymap::SqliteChord::Close,
@@ -1021,7 +1117,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			action: Action::Notebook(chord),
 			group:  "Notebook".into(),
 			icon:   Icon::AppPython,
-			label:  chord.label().to_owned(),
+			label:  chord.label().into_owned(),
 			sub:    String::new(),
 			keys:   super::keymap::shown_caps(&action),
 			danger: false,
@@ -1034,7 +1130,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			action: Action::Board(chord),
 			group:  "Board".into(),
 			icon:   Icon::Kanban,
-			label:  chord.label().to_owned(),
+			label:  chord.label().into_owned(),
 			sub:    String::new(),
 			keys:   super::keymap::shown_caps(&action),
 			danger: matches!(
@@ -1050,7 +1146,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			action: Action::Canvas(chord),
 			group:  "Canvas".into(),
 			icon:   stencil_tern_icons::Icon::Sketch,
-			label:  chord.label().to_owned(),
+			label:  chord.label().into_owned(),
 			sub:    String::new(),
 			keys:   super::keymap::shown_caps(&action),
 			danger: false,
@@ -1078,56 +1174,56 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				.themes
 				.get(s.theme(app.dark_slot()))
 				.map_or_default(|t| t.name.clone()),
-			Command::Appearance(a) if a == s.settings.theme => String::from("Current"),
-			Command::CopyOnSelect => String::from(if s.settings.copy_on_select {
-				"On"
+			Command::Appearance(a) if a == s.settings.theme => stencil_i18n::tr!("core.palette.current").into_owned(),
+			Command::CopyOnSelect => (if s.settings.copy_on_select {
+				stencil_i18n::tr!("core.palette.on")
 			} else {
-				"Off"
-			}),
-			Command::NativeSurfaces => String::from(if s.settings.native_surfaces {
-				"On"
+				stencil_i18n::tr!("core.palette.off")
+			}).into_owned(),
+			Command::NativeSurfaces => (if s.settings.native_surfaces {
+				stencil_i18n::tr!("core.palette.on")
 			} else {
-				"Off"
-			}),
+				stencil_i18n::tr!("core.palette.off")
+			}).into_owned(),
 			Command::SurfaceHeadings(None) if s.settings.surface_headings.is_none() => {
-				format!("Current · {}", s.settings.headings().label())
+				stencil_i18n::tr!("core.palette.current_value1", value1 = stencil_i18n::Arg::display(&(s.settings.headings().localized_label())))
 			},
 			Command::SurfaceHeadings(None) => crate::settings::Headings::of(s.settings.surface_chat)
-				.label()
-				.to_owned(),
-			Command::SurfaceHeadings(h) if h == s.settings.surface_headings => String::from("Current"),
-			Command::SurfaceDiffs => s.settings.surface_diffs.label().to_owned(),
-			Command::SurfaceFold => String::from(if s.settings.surface_fold { "On" } else { "Off" }),
-			Command::ExpandThoughts => String::from(if s.settings.expand_thoughts {
-				"On"
+				.localized_label()
+				.into_owned(),
+			Command::SurfaceHeadings(h) if h == s.settings.surface_headings => stencil_i18n::tr!("core.palette.current").into_owned(),
+			Command::SurfaceDiffs => s.settings.surface_diffs.localized_label().into_owned(),
+			Command::SurfaceFold => (if s.settings.surface_fold { stencil_i18n::tr!("core.palette.on") } else { stencil_i18n::tr!("core.palette.off") }).into_owned(),
+			Command::ExpandThoughts => (if s.settings.expand_thoughts {
+				stencil_i18n::tr!("core.palette.on")
 			} else {
-				"Off"
-			}),
-			Command::ComposerText => s.settings.composer_text.label().to_owned(),
-			Command::NativePrompt => String::from(if s.settings.native_prompt {
-				"On · new blocks"
+				stencil_i18n::tr!("core.palette.off")
+			}).into_owned(),
+			Command::ComposerText => s.settings.composer_text.localized_label().into_owned(),
+			Command::NativePrompt => (if s.settings.native_prompt {
+				stencil_i18n::tr!("core.palette.on_new_blocks")
 			} else {
-				"Off · new blocks"
-			}),
+				stencil_i18n::tr!("core.palette.off_new_blocks")
+			}).into_owned(),
 			Command::PromptStyle => {
-				crate::settings::prompt_style_label(s.settings.prompt_style).to_owned()
+				crate::settings::localized_prompt_style_label(s.settings.prompt_style).into_owned()
 			},
-			Command::PromptPart(part) => part.current(&s.settings.prompt_config().resolve()).title(),
-			Command::PromptCollapse => String::from(if s.settings.prompt_parts.collapse {
-				"On"
+			Command::PromptPart(part) => part
+				.current(&s.settings.prompt_config().resolve())
+				.title()
+				.into_owned(),
+			Command::PromptCollapse => (if s.settings.prompt_parts.collapse {
+				stencil_i18n::tr!("core.palette.on")
 			} else {
-				"Off"
-			}),
+				stencil_i18n::tr!("core.palette.off")
+			}).into_owned(),
 			Command::PromptSegments => match &s.settings.prompt_parts.layout {
-				None => String::from("The style's"),
-				Some(layout) => match layout.left.len() + layout.right.len() {
-					1 => String::from("1 segment"),
-					n => format!("{n} segments"),
-				},
+				None => stencil_i18n::tr!("core.palette.the_style_s").into_owned(),
+				Some(layout) => stencil_i18n::tr!("core.palette.segment_count", count = layout.left.len() + layout.right.len()),
 			},
-			Command::NextLayout => s.settings.layout.label().to_owned(),
-			Command::Layout(layout) if layout == s.settings.layout => String::from("Current"),
-			Command::Chat(chat) if chat == s.settings.surface_chat => String::from("Current"),
+			Command::NextLayout => s.settings.layout.localized_label().into_owned(),
+			Command::Layout(layout) if layout == s.settings.layout => stencil_i18n::tr!("core.palette.current").into_owned(),
+			Command::Chat(chat) if chat == s.settings.surface_chat => stencil_i18n::tr!("core.palette.current").into_owned(),
 			Command::FontUp | Command::FontDown | Command::FontReset => {
 				format!("{}px", s.settings.font_size)
 			},
@@ -1141,12 +1237,12 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				.host(s.current_host())
 				.filter(|h| s.named(h))
 				.map_or_default(|h| h.name.clone()),
-			Command::Tabs(tabs) if tabs == s.settings.tabs => String::from("Current"),
+			Command::Tabs(tabs) if tabs == s.settings.tabs => stencil_i18n::tr!("core.palette.current").into_owned(),
 			Command::InterfaceStyle => format!(
 				"{} · {} · {}",
-				s.settings.layout.label(),
-				s.settings.material.label(),
-				s.settings.density.label()
+				s.settings.layout.localized_label(),
+				s.settings.material.localized_label(),
+				s.settings.density.localized_label()
 			),
 			#[cfg(desktop)]
 			Command::CheckForUpdates => crate::this_build(),
@@ -1178,13 +1274,17 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			},
 			label: match command {
 				Command::Files => super::files::toggle_label(super::files::is_open(app)),
-				Command::Sidebar if super::sidebar::hidden(app) == Some(true) => "Show sidebar",
-				Command::Sidebar => "Hide sidebar",
-				Command::WidgetBar if super::widgets::hidden(app) == Some(true) => "Show widget bar",
-				Command::WidgetBar => "Hide widget bar",
+				Command::Sidebar if super::sidebar::hidden(app) == Some(true) => {
+					stencil_i18n::tr!("core.palette.show_sidebar")
+				},
+				Command::Sidebar => stencil_i18n::tr!("core.palette.hide_sidebar"),
+				Command::WidgetBar if super::widgets::hidden(app) == Some(true) => {
+					stencil_i18n::tr!("core.palette.show_widget_bar")
+				},
+				Command::WidgetBar => stencil_i18n::tr!("core.palette.hide_widget_bar"),
 				_ => command.label_in(app),
 			}
-			.to_owned(),
+			.into_owned(),
 			sub,
 			keys: command.keys(),
 			danger: command.danger(),
@@ -1214,8 +1314,8 @@ fn block_items(app: &Tern) -> Vec<Item> {
 				action: Action::PluginBlock(kinds.len()),
 				group:  "Plugins".into(),
 				icon:   stencil_surface::icons::named(&block.icon).unwrap_or(Icon::Puzzle),
-				label:  format!("New {} block", block.title),
-				sub:    entry.name.clone(),
+				label:  stencil_i18n::tr!("core.palette.new_value1_block", value1 = stencil_i18n::Arg::display(&(block.localized_title()))),
+				sub:    entry.localized_name().to_owned(),
 				keys:   Vec::new(),
 				danger: false,
 			});
@@ -1248,7 +1348,7 @@ fn agent_items(app: &Tern) -> Vec<Item> {
 			action: Action::AgentBlock(commands.len()),
 			group:  "Agents".into(),
 			icon:   crate::program::Program::named(id).icon(),
-			label:  format!("New {name} block"),
+			label:  stencil_i18n::tr!("core.palette.new_name_block", name = name),
 			sub:    version,
 			keys:   if command == default {
 				Command::NewAgentBlock.keys()
@@ -1275,7 +1375,7 @@ fn git_items(app: &Tern, query: &str) -> Vec<Item> {
 			let item = &hit.item;
 			out.push(Item {
 				action: Action::Git(listed.hits.len()),
-				group:  section.group.title().into(),
+				group:  git_group_key(section.group).into(),
 				icon:   item.icon(),
 				label:  item.label.clone(),
 				sub:    item.sub.clone().unwrap_or_default(),
@@ -1361,9 +1461,10 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 			let Action::Run(command) = item.action else {
 				return None;
 			};
-			let score = command
-				.keywords()
-				.iter()
+			let aliases = command.localized_keywords();
+			let score = std::iter::once(command.english_label())
+				.chain(command.keywords().iter().copied())
+				.chain(aliases.split('|').filter(|word| !word.is_empty()))
 				.filter_map(|word| fuzzy(query, word).map(|m| m.score))
 				.reduce(f64::max)?;
 			Some((item, Vec::new(), score, i))
@@ -1477,7 +1578,7 @@ pub fn find(app: &mut Tern, scope: Scope, query: &str) -> Vec<Found> {
 		.into_iter()
 		.map(|(item, marks, ..)| Found {
 			action: item.action,
-			group: item.group.into_owned(),
+			group: if matches!(item.action, Action::Hit(_)) { item.group.into_owned() } else { display_group(&item.group).into_owned() },
 			icon: item.icon,
 			label: item.label,
 			sub: item.sub,
@@ -1543,7 +1644,7 @@ fn decorate(app: &mut Tern, root: NodeId, index: usize) {
 			if pane.signals.alert.is_some()
 				&& let Some(label) = app.ui.children(root).get(1).copied()
 			{
-				ui!(&mut app.ui, label => <span class="tn-pl-dot" role="img" aria-label="Needs attention" title="Needs attention"/>);
+				ui!(&mut app.ui, label => <span class="tn-pl-dot" role="img" aria-label={stencil_i18n::tr!("core.palette.needs_attention")} title={stencil_i18n::tr!("core.palette.needs_attention")}/>);
 			}
 		},
 		Action::Git(n) => super::git::palette::decorate(app, root, n),
@@ -1557,14 +1658,14 @@ fn decorate(app: &mut Tern, root: NodeId, index: usize) {
 /// (shown while it is selected or hovered). A press on them keeps the
 /// keyboard in the query field; a click acts without choosing the row.
 fn space_buttons(app: &mut Tern, root: NodeId, id: u64, name: &str) {
-	let rename = format!("Rename session  {}", super::keymap::chord_label(RENAME));
+	let rename = stencil_i18n::tr!("core.palette.rename_session_value1", value1 = stencil_i18n::Arg::display(&(super::keymap::chord_label(RENAME))));
 	let close = format!("{}  {}", Command::CloseSession.label(), super::keymap::chord_label(CLOSE));
 	let ui = &mut app.ui;
 	ui!(ui, root =>
 		<span class="tn-pl-acts" on:pointerdown={|_app: &mut Tern, ev| ev.keep_focus()}>
-			<button class="icon-btn" title={rename} aria-label={format!("Rename “{name}”")}
+			<button class="icon-btn" title={rename} aria-label={stencil_i18n::tr!("core.palette.rename_name", name = name)}
 				on:click={move |app: &mut Tern, ev| { ev.stop(); rename_space(app, id, root); }}><i:pen/></button>
-			<button class="icon-btn danger" title={close} aria-label={format!("Close “{name}”")}
+			<button class="icon-btn danger" title={close} aria-label={stencil_i18n::tr!("core.palette.close_name", name = name)}
 				on:click={move |app: &mut Tern, ev| { ev.stop(); close_space(app, id); }}><i:x/></button>
 		</span>
 	);
@@ -1585,11 +1686,11 @@ fn host_buttons(app: &mut Tern, root: NodeId, id: crate::session::hosts::HostId,
 	if !disconnects(app, id) {
 		return;
 	}
-	let title = format!("Disconnect  {}", super::keymap::chord_label(CLOSE));
+	let title = stencil_i18n::tr!("core.palette.disconnect_value1", value1 = stencil_i18n::Arg::display(&(super::keymap::chord_label(CLOSE))));
 	let ui = &mut app.ui;
 	ui!(ui, root =>
 		<span class="tn-pl-acts" on:pointerdown={|_app: &mut Tern, ev| ev.keep_focus()}>
-			<button class="icon-btn danger" title={title} aria-label={format!("Disconnect “{name}”")}
+			<button class="icon-btn danger" title={title} aria-label={stencil_i18n::tr!("core.palette.disconnect_name", name = name)}
 				on:click={move |app: &mut Tern, ev| { ev.stop(); super::hosts::disconnect(app, id); }}><i:x/></button>
 		</span>
 	);
@@ -1923,7 +2024,7 @@ fn path_items(app: &Tern, query: &str) -> Vec<Item> {
 	let name = file.name().to_owned();
 	let at = line.map_or_default(|l| format!(":{l}"));
 	set_targets(app, vec![(file, line, col)]);
-	[(false, format!("Open {name}{at}")), (true, format!("Open {name}{at} in a split"))]
+	[(false, stencil_i18n::tr!("core.palette.open_name_at", name = name.as_str(), at = at.as_str())), (true, stencil_i18n::tr!("core.palette.open_name_at_in_a_split", name = name.as_str(), at = at.as_str()))]
 		.into_iter()
 		.map(|(split, label)| Item {
 			action: Action::OpenFile(0, split),
@@ -1933,10 +2034,10 @@ fn path_items(app: &Tern, query: &str) -> Vec<Item> {
 			sub: if exists {
 				String::new()
 			} else {
-				String::from("new file")
+				stencil_i18n::tr!("core.palette.new_file").into_owned()
 			},
 			keys: if split {
-				vec!["⌘", "↵"]
+				vec!["⌘".into(), "↵".into()]
 			} else {
 				Vec::new()
 			},
@@ -1986,37 +2087,30 @@ fn search_status(app: &mut Tern) {
 	let s = &app.palette.search;
 	let running = s.ticket.is_some();
 	let note = match (&s.error, &s.asked) {
-		(Some(error), _) => (String::from("Cannot search"), error.clone()),
+		(Some(error), _) => (stencil_i18n::tr!("core.palette.cannot_search").into_owned(), error.clone()),
 		(None, None) => (
-			String::from("Search in project"),
-			String::from(
-				"Finds text in the files of the focused pane's project: its git repository, else its \
-				 folder.",
-			),
+			stencil_i18n::tr!("core.palette.search_in_project").into_owned(),
+			stencil_i18n::tr!("core.palette.search_project_help").into_owned(),
 		),
-		(None, Some(_)) if running => (String::from("Searching…"), String::new()),
+		(None, Some(_)) if running => (stencil_i18n::tr!("core.palette.searching").into_owned(), String::new()),
 		(None, Some((.., query))) => (
-			format!("No results for “{query}”"),
-			String::from("Git-ignored, hidden, binary and large files are not searched."),
+			stencil_i18n::tr!("core.palette.no_results_for_query", query = query),
+			stencil_i18n::tr!("core.palette.git_ignored_hidden_binary_and_large_files_are_not").into_owned(),
 		),
 	};
 	let (lines, files) = (s.lines, s.files.len());
 	let mut status = String::new();
 	if lines > 0 {
-		let counts = format!(
-			"{lines} {} in {files} {}",
-			if lines == 1 { "line" } else { "lines" },
-			if files == 1 { "file" } else { "files" },
-		);
+		let counts = stencil_i18n::tr!("core.palette.search_counts", lines = lines, files = files);
 		status = if running {
-			format!("Searching… {counts}")
+			stencil_i18n::tr!("core.palette.searching_counts", counts = counts.as_str())
 		} else if s.capped {
-			format!("First {counts}")
+			stencil_i18n::tr!("core.palette.first_counts", counts = counts.as_str())
 		} else {
 			counts
 		};
 		if lines > SEARCH_ROWS {
-			let _ = write!(status, " · {SEARCH_ROWS} listed");
+			status.push_str(&stencil_i18n::tr!("core.palette.search_listed", count = SEARCH_ROWS));
 		}
 	}
 	app.palette.empty_note.replace(Some(note));
@@ -2064,7 +2158,7 @@ fn search_items(app: &Tern) -> Vec<Item> {
 					group: file.path.clone().into(),
 					icon,
 					label: line.text.clone(),
-					sub: format!("line {}", line.number),
+					sub: stencil_i18n::tr!("core.palette.line_value1", value1 = stencil_i18n::Arg::display(&line.number)),
 					keys: Vec::new(),
 					danger: false,
 				});

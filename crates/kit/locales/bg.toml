@@ -1,0 +1,182 @@
+[action]
+cancel = "Отказ"
+close = "Затвори"
+
+[avatar]
+account = "Акаунт"
+
+[breadcrumbs]
+label = "Навигационна пътека"
+options_for = "Опции за {item}"
+overflow = "Още елементи от навигационната пътека"
+
+[browser]
+address = "Адрес"
+address_prompt = "Потърсете или въведете адрес"
+blank_help = "Въведете адрес или заявка за търсене по-горе"
+loading = "Зареждане…"
+loads_from = "Зарежда се от {via}"
+new_page = "Нова страница"
+open_default = "Отвори в браузъра по подразбиране"
+open_external = "Отвори в браузъра по подразбиране"
+predictions = "Прогнози за търсене"
+reload = "Презареди"
+reloading = "{error} Презареждане…"
+security_key = "Тази страница поиска ключ за сигурност или ключ за достъп, но тук те не могат да се използват."
+stop = "Спри"
+toolbar = "Браузър"
+website_data = "Данни за сайта: {label}"
+
+[caret]
+bar = "Линия"
+blaze = "Пламък"
+block = "Блок"
+boom = "Взрив"
+box_boom = "Взрив на рамката"
+box_ripple = "Вълна по рамката"
+comet = "Комета"
+echo = "Ехо"
+off = "Изключено"
+ripple = "Вълна"
+soft = "Мек"
+sparks = "Искри"
+underline = "Подчертаване"
+warp = "Изкривяване"
+
+[cell]
+expected = "px (2, -1) или процент (\"20%\")"
+invalid = "очаква се цяло число в px (2, -1) или процент (20%)"
+
+[color]
+colors = "Цветове"
+custom = "Цвят по избор"
+custom_help = "Цвят по избор  {horizontal} цветови тон · {vertical} нюанс"
+hex = "Шестнадесетичен код на цвета"
+none = "Без цвят"
+picker = "Цвят"
+recent = "Последно използвани"
+recent_colors = "Последно използвани цветове"
+swatches = "Цветови мостри"
+
+[completion]
+more = "Още {count} · пишете, за да стесните избора"
+
+[drag]
+canceled = "Плъзгането е отменено"
+complete = "Пускането завърши"
+
+[field]
+clear = "Изчисти"
+decrease = "Намали"
+filter = "Филтрирай"
+increase = "Увеличи"
+
+[form]
+required = "Задължително"
+
+[grid]
+cell_value = "Стойност на клетката"
+select_all = "Избери всичко"
+
+[json_tree]
+array = "Масив({count})"
+copy_path = "Копирай пътя"
+copy_value = "Копирай стойността"
+show_more = "Покажи още {count} (остават {left})"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Назад"
+forward = "Напред"
+
+[pager]
+first = "Първа страница"
+last = "Последна страница"
+next = "Следваща страница"
+numbered = "{label} {number}"
+page = "Страница"
+previous = "Предишна страница"
+range = "{first, number} – {last, number} от {total, number}"
+
+[palette]
+name = "Палитра с команди"
+
+[prefs]
+add_shortcut = "Добави клавишна комбинация"
+add_shortcut_for = "Добави клавишна комбинация за {label}"
+back_to = "Назад към {title}"
+changed = "Променено спрямо настройката по подразбиране"
+changed_count = "Променени спрямо настройките по подразбиране: {count}"
+changed_default = "Променено; по подразбиране: {default}"
+close = "Затвори {title}"
+decrease = "Намали {label}"
+disabled_page = "{title} · {reason}"
+done = "Готово"
+eyebrow = "{index} · {title}"
+hidden = "Скрито"
+increase = "Увеличи {label}"
+label_value = "{label}: {value}"
+open_section = "Отвори {page} в раздел {section}"
+pages = "Страници"
+remove_shortcut = "Премахни {name}"
+remove_shortcut_from = "Премахни {name} от {label}"
+reorder = "Плъзнете, за да пренаредите"
+reset = "Нулирай"
+reset_default = "Възстанови стойността по подразбиране"
+search = "Търсене в настройките"
+search_count = "Търсене · {count} {count, plural, one {настройка} other {настройки}}"
+search_hint = "Опитайте с по-кратка дума или с името на страница."
+search_matches = "Настройки, отговарящи на „{query}“"
+search_none = "Няма настройки, които отговарят на „{query}“"
+shortcut_prompt = "Натиснете желаната клавишна комбинация"
+shortcuts_changed = "Променени спрямо комбинациите по подразбиране"
+shortcuts_restore = "Възстанови клавишните комбинации по подразбиране"
+shortcuts_restore_for = "Възстанови клавишните комбинации по подразбиране за {label}"
+suggestions = "Предложения"
+suggestions_for = "Предложения за {label}"
+type_value = "Въведете {label}"
+
+[search]
+label = "Търсене"
+no_matches = "Няма съвпадения"
+prompt = "Търсене…"
+
+[select]
+no_options = "Няма опции"
+prompt = "Изберете…"
+show_suggestions = "Покажи предложенията"
+
+[slider]
+labeled_maximum = "{label}, максимум"
+labeled_minimum = "{label}, минимум"
+maximum = "Максимум"
+milliseconds = "{value} мс"
+minimum = "Минимум"
+minutes = "{value} мин"
+minutes_seconds = "{minutes} мин {seconds} сек"
+range = "{min} – {max}"
+seconds = "{value} сек"
+
+[split]
+reset = "{label}  Щракнете двукратно, за да възстановите размера"
+resize = "Промени размера"
+
+[status]
+done = "Готово"
+idle = "В покой"
+live = "На живо"
+status = "Състояние"
+
+[tabs]
+close = "Затвори {tab}"
+
+[tree]
+collapse = "Свий"
+expand = "Разгъни"

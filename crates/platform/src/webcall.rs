@@ -429,5 +429,5 @@ pub enum DownloadState {
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 pub fn unsupported() -> Result<WebAnswer, String> {
 	tracing::debug!("a web page call is not supported on this platform");
-	Err(String::from("driving web pages is not supported on this platform"))
+	Err(stencil_i18n::tr!("web_error.drive_unsupported").into_owned())
 }

@@ -1,0 +1,27 @@
+[error]
+unsupported_agent = "Tern אינו מספק את {method} לסוכן הזה"
+unsupported_method = "אין תמיכה ב־{method}"
+run = "לא ניתן היה להריץ את {command}: {error}"
+terminal = "אין מסוף בשם {id}"
+not_found = "{path} אינו קיים"
+read = "לא ניתן היה לקרוא את {path}: {error}"
+write = "לא ניתן היה לכתוב ל־{path}: {error}"
+relative_path = "{path} אינו נתיב מוחלט"
+missing_bin = "אין קובץ הפעלה ב־{package}"
+invalid_params = "פרמטרים לא תקינים: {error}"
+missing_pipes = "צינורות התקשורת שלו חסרים"
+malformed = "הסוכן החזיר שגיאה במבנה לא תקין"
+not_installed = "הסוכן עדיין לא מותקן"
+missing_runner = "כדי להפעיל את הסוכן נדרש Node.js או Bun"
+missing_program = "`{program}` לא נמצא ב־PATH"
+runner_needed = "כדי להתקין את {package} נדרש Node.js (npm) או Bun"
+install_failed = "התקנת המתאם נכשלה ({status}):\n{output}"
+no_adapter = "אין מתאם להתקנה עבור {name}"
+registry_fetch = "לא ניתן היה לאחזר את מרשם ACP: {error}"
+registry_malformed = "האינדקס של מרשם ACP אינו תקין: {error}"
+registry_cache = "לא ניתן היה לשמור את מרשם ACP במטמון: {error}"
+spawn = "לא ניתן היה להפעיל את {program}: {source}"
+
+[install]
+progress = "מתקין את {package}"
+

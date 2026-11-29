@@ -2,6 +2,7 @@
 //! and close the editor, and lay out fixed data for the meters, usage and
 //! clock so scenarios shoot the same pixels every run.
 
+use stencil_i18n::tr;
 use stencil_harness::{CommandError, Settle};
 use stencil_window::grammar::{Grammar, OnOff};
 
@@ -62,8 +63,9 @@ impl Script {
 			Self::Card(None) => super::cards::close(app),
 			Self::Card(Some(id)) => {
 				if !super::cards::open(app, id) {
-					return Err(CommandError::Failed(format!(
-						"widgets card: the bar shows no widget {id:?} with a card"
+					return Err(CommandError::Failed(tr!(
+						"widgets.script.widget_has_no_card",
+						id = format!("{id:?}"),
 					)));
 				}
 				app.render();
@@ -84,7 +86,7 @@ fn parse(ids: &str) -> Result<Vec<Placed>, String> {
 				.split_once('@')
 				.map_or((word, None), |(id, s)| (id, Some(s)));
 			let Some(kind) = Kind::of(id) else {
-				return Err(format!("widgets: unknown widget {id:?}"));
+				return Err(tr!("widgets.script.unknown_widget", id = format!("{id:?}")));
 			};
 			let offered: Vec<StyleDef> = match kind {
 				Kind::Plugin { .. } => Style::ALL.iter().map(|s| s.def()).collect(),
@@ -94,7 +96,12 @@ fn parse(ids: &str) -> Result<Vec<Placed>, String> {
 				&& !offered.iter().any(|s| s.word == style)
 			{
 				let words: Vec<&str> = offered.iter().map(|s| s.word).collect();
-				return Err(format!("widgets: {id} has no style {style:?} ({})", words.join(", ")));
+				return Err(tr!(
+					"widgets.script.unknown_style",
+					id = id,
+					style = format!("{style:?}"),
+					styles = words.join(", "),
+				));
 			}
 			Ok(Placed { id: id.to_owned(), style: style.map(str::to_owned) })
 		})

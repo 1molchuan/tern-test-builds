@@ -17,6 +17,7 @@ serde = { workspace = true, optional = true }
 # Browser views: a search engine's predicted searches (`browser::predictions`).
 serde_json.workspace = true
 stencil-icons.workspace = true
+stencil-i18n.workspace = true
 stencil-math.workspace = true
 stencil-textbuf.workspace = true
 stencil-ui.workspace = true

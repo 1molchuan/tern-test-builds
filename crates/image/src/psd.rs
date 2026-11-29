@@ -87,9 +87,9 @@ struct Document<'a> {
 
 impl<'a> Document<'a> {
 	fn read(bytes: &'a [u8]) -> Result<Self, Error> {
-		let truncated = || malformed("truncated PSD");
+		let truncated = || malformed(stencil_i18n::tr!("error.truncated_psd"));
 		if !sniff(bytes) {
-			return Err(malformed("not a PSD image"));
+			return Err(malformed(stencil_i18n::tr!("error.not_a_psd_image")));
 		}
 		let big = be16(bytes, 4) == Some(2);
 		let channels = usize::from(be16(bytes, 12).ok_or_else(truncated)?);
@@ -105,13 +105,13 @@ impl<'a> Document<'a> {
 			7 => Mode::Multichannel,
 			8 => Mode::Duotone,
 			9 => Mode::Lab,
-			other => return Err(malformed(format_args!("unsupported PSD color mode {other}"))),
+			other => return Err(malformed(stencil_i18n::tr!("error.unsupported_psd_color_mode", other = other.to_string()))),
 		};
 		if !matches!(depth, 1 | 8 | 16 | 32) || (depth == 1) != (mode == Mode::Bitmap) {
-			return Err(malformed(format_args!("unsupported PSD depth {depth}")));
+			return Err(malformed(stencil_i18n::tr!("error.unsupported_psd_depth", depth = depth.to_string())));
 		}
 		if channels == 0 || channels < mode.colors(channels) {
-			return Err(malformed("the PSD lacks color channels"));
+			return Err(malformed(stencil_i18n::tr!("error.the_psd_lacks_color_channels")));
 		}
 		// Color mode data.
 		let length = be32(bytes, 26).ok_or_else(truncated)? as usize;
@@ -119,7 +119,7 @@ impl<'a> Document<'a> {
 			.get(30..30usize.saturating_add(length))
 			.ok_or_else(truncated)?;
 		if mode == Mode::Indexed && palette.len() < 768 {
-			return Err(malformed("PSD without its palette"));
+			return Err(malformed(stencil_i18n::tr!("error.psd_without_its_palette")));
 		}
 		// Image resources.
 		let at = 30 + length;
@@ -426,7 +426,7 @@ fn lab_to_srgb(l: f32, a: f32, b: f32) -> [u8; 3] {
 /// The composite's first `needed` channel planes, each `height` rows of
 /// [`Document::row`] bytes.
 fn planes(bytes: &[u8], document: &Document<'_>, needed: usize) -> Result<Vec<Vec<u8>>, Error> {
-	let truncated = || malformed("truncated PSD image data");
+	let truncated = || malformed(stencil_i18n::tr!("error.truncated_psd_image_data"));
 	let row = document.row().ok_or(Error::TooLarge)?;
 	let h = document.height;
 	let plane = row.checked_mul(h).ok_or(Error::TooLarge)?;
@@ -476,7 +476,7 @@ fn planes(bytes: &[u8], document: &Document<'_>, needed: usize) -> Result<Vec<Ve
 					// Only the needed channels' worth may be read before the
 					// limit stops it; anything else is broken data.
 					miniz_oxide::inflate::TINFLStatus::HasMoreOutput => Ok(e.output),
-					_ => Err(malformed(format!("bad PSD zlib data: {:?}", e.status))),
+					_ => Err(malformed(stencil_i18n::tr!("error.bad_psd_zlib_data", detail = format!("{:?}", e.status)))),
 				})?;
 			let mut inflated = inflated;
 			if inflated.len() < total {
@@ -493,7 +493,7 @@ fn planes(bytes: &[u8], document: &Document<'_>, needed: usize) -> Result<Vec<Ve
 				.map(<[u8]>::to_vec)
 				.collect())
 		},
-		other => Err(malformed(format_args!("unsupported PSD compression {other}"))),
+		other => Err(malformed(stencil_i18n::tr!("error.unsupported_psd_compression", other = other.to_string()))),
 	}
 }
 
@@ -504,7 +504,7 @@ fn unpack_bits(packed: &[u8], out: &mut [u8]) -> Result<(), Error> {
 	let (mut at, mut x) = (0, 0);
 	while x < out.len() {
 		let Some(&header) = packed.get(at) else {
-			return Err(malformed("truncated PSD run-length row"));
+			return Err(malformed(stencil_i18n::tr!("error.truncated_psd_run_length_row")));
 		};
 		at += 1;
 		let n = header as i8;
@@ -512,7 +512,7 @@ fn unpack_bits(packed: &[u8], out: &mut [u8]) -> Result<(), Error> {
 			let count = usize::from(header) + 1;
 			let literal = packed
 				.get(at..at + count)
-				.ok_or_else(|| malformed("truncated PSD run-length row"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_psd_run_length_row")))?;
 			at += count;
 			let take = count.min(out.len() - x);
 			out[x..x + take].copy_from_slice(&literal[..take]);
@@ -521,7 +521,7 @@ fn unpack_bits(packed: &[u8], out: &mut [u8]) -> Result<(), Error> {
 			let count = usize::from(n.unsigned_abs()) + 1;
 			let &value = packed
 				.get(at)
-				.ok_or_else(|| malformed("truncated PSD run-length row"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_psd_run_length_row")))?;
 			at += 1;
 			let take = count.min(out.len() - x);
 			out[x..x + take].fill(value);

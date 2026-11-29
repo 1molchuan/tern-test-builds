@@ -1,0 +1,5 @@
+[error]
+not_enough_memory_to_process_the_patch = "内存不足，无法处理补丁"
+patch_i_o_failed = "补丁 I/O 失败：{detail}"
+the_patch_is_compressed_with_an_unsupported_method = "补丁使用了不受支持的压缩方式"
+the_patch_is_damaged_or_does_not_fit = "补丁已损坏或与旧数据不匹配"

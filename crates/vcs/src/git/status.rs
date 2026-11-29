@@ -80,7 +80,10 @@ impl GitRepo {
 				.map(str::to_owned);
 		let out = run_sync_bytes(self.root(), &args, SYNC_TIMEOUT, limit)?;
 		if out.exit_code != 0 {
-			return Err(Error::backend("git status", format!("exited with {}", out.exit_code)));
+			return Err(Error::backend(
+				"git status",
+				stencil_i18n::tr!("git.exited", status = out.exit_code),
+			));
 		}
 		Ok(out)
 	}

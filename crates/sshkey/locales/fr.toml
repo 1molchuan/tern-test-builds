@@ -1,0 +1,10 @@
+[error]
+malformed = "données SSH mal formées"
+unsupported = "les clés {algorithm} ne sont pas prises en charge"
+encrypted = "chiffré"
+security-key = "une clé de sécurité signe via ssh-agent"
+mismatch = "la clé privée ne correspond pas à sa clé publique"
+bad-signature = "signature non valide"
+not-attested = "la clé de sécurité n’a pas été touchée ou n’a pas vérifié l’identité de l’utilisateur"
+sign = "impossible de signer : {why}"
+rsa-bits = "RSA {bits} bits"

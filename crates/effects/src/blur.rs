@@ -52,7 +52,7 @@ fn parse(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	grammar::comma(i);
 	let mask = css_grammar::image(i)?;
 	if matches!(mask, Image::None) {
-		return invalid("variable-blur requires a gradient or URL mask");
+		return invalid(stencil_i18n::tr!("css.blur-mask", function = "variable-blur"));
 	}
 	Ok(vec![Value::Length(sigma), Value::Images(Rc::from([mask]))])
 }

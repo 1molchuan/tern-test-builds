@@ -21,7 +21,8 @@
 //! reading it costs a lookup; the card rebuilds its sections only when
 //! they change. Styles: `styles/cards/status.css`.
 
-use std::path::Path;
+use stencil_i18n::tr;
+use std::{borrow::Cow, path::Path};
 
 use stencil_kit::Kbds;
 use stencil_tern_icons::Icon;
@@ -116,7 +117,7 @@ struct Run {
 	/// What it does, as the palette names it (else the action name).
 	label:  String,
 	/// The keys that run it, empty when none does.
-	keys:   Vec<&'static str>,
+	keys:   Vec<Cow<'static, str>>,
 }
 
 impl Card for Status {
@@ -133,15 +134,15 @@ impl Card for Status {
 		ui.clear_children(sub);
 		match &self.model.pane {
 			Some((program, place)) => {
-				ui.append_text(sub, "For ");
+				ui.append_text(sub, &tr!("widgets.cards_status.for"));
 				ui!(ui, sub => <span class="wgc-status-m">{program.clone()}</span>);
 				if !place.is_empty() {
-					ui.append_text(sub, " in ");
+					ui.append_text(sub, &tr!("widgets.cards_status.in_place"));
 					ui!(ui, sub => <span class="wgc-status-m">{place.clone()}</span>);
 				}
 			},
 			None => {
-				ui.append_text(sub, "For the focused pane");
+				ui.append_text(sub, &tr!("widgets.cards_status.for_focused_pane"));
 			},
 		}
 		if self.painted.as_ref() == Some(&self.model.view) {
@@ -159,7 +160,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
 		<div class="wgc-head">
 			<span class="wgc-ico" aria-hidden="true"><i:puzzle/></span>
 			<div class="wgc-name">
-				<span class="wgc-title">"Plugin segments"</span>
+				<span class="wgc-title">{tr!("widgets.cards_status.plugin_segments")}</span>
 				<span ref=sub class="wgc-sub"/>
 			</div>
 		</div>
@@ -224,7 +225,7 @@ fn row(app: &Tern, s: &Segment) -> Row {
 		let (label, keys) = match action.parse::<Action>() {
 			Ok(parsed) => {
 				let label = match &parsed {
-					Action::Run(command) => command.label_in(app).to_owned(),
+					Action::Run(command) => command.label_in(app).into_owned(),
 					Action::Plugin(name) => app
 						.plugins
 						.commands()
@@ -263,10 +264,10 @@ fn sections(ui: &mut Ui<Tern>, host: NodeId, view: &View) {
 			.and_then(stencil_surface::icons::named);
 		glyph_into(ui, sec.ico, &Glyph::Icon(icon.unwrap_or(Icon::Puzzle)));
 		if group.paused {
-			ui!(ui, sec.who => <span class="wgc-status-paused">"Paused"</span>);
+			ui!(ui, sec.who => <span class="wgc-status-paused">{tr!("widgets.cards_status.paused")}</span>);
 			ui!(ui, sec.root =>
 				<div class="wgc-status-note">
-					"Its formatter ran over its 4 ms budget; it resumes shortly."
+					{tr!("widgets.cards_status.its_formatter_ran_over_its_4_ms_budget_it_resumes_short")}
 				</div>
 			);
 		}
@@ -276,7 +277,11 @@ fn sections(ui: &mut Ui<Tern>, host: NodeId, view: &View) {
 	}
 	if !groups.is_empty() && !quiet.is_empty() {
 		let verb = if quiet.len() == 1 { "has" } else { "have" };
-		let line = format!("{} {verb} nothing for this pane", names(quiet));
+		let line = tr!(
+			"widgets.cards_status.nothing_for_this_pane",
+			value = stencil_i18n::Arg::display(&(names(quiet))),
+			verb = stencil_i18n::Arg::display(&verb),
+		);
 		ui!(ui, host => <div class="wgc-sec wgc-status-quiet">{line}</div>);
 	}
 	let runs = groups
@@ -284,14 +289,14 @@ fn sections(ui: &mut Ui<Tern>, host: NodeId, view: &View) {
 		.flat_map(|g| &g.rows)
 		.any(|r| r.command.is_some());
 	let hint = if runs {
-		"Click a segment to run it"
+		tr!("widgets.cards_status.click_a_segment_to_run_it")
 	} else {
-		"Updates as the pane changes"
+		tr!("widgets.cards_status.updates_as_the_pane_changes")
 	};
 	let f = ui!(ui, host =>
 		<div class="wgc-foot">
 			<span class="wgc-hint">{hint.to_owned()}</span>
-			<button ref=more class="wgc-btn" title="Settings › Plugins">
+			<button ref=more class="wgc-btn" title={tr!("widgets.cards_status.settings_plugins")}>
 				"Plugins"<i:chev-r/>
 			</button>
 		</div>
@@ -363,8 +368,17 @@ fn names(names: &[String]) -> String {
 	match names {
 		[] => String::new(),
 		[one] => one.clone(),
-		[a, b] => format!("{a} and {b}"),
-		[a, b, rest @ ..] => format!("{a}, {b} and {} more", rest.len()),
+		[a, b] => tr!(
+			"widgets.cards_status.and",
+			a = stencil_i18n::Arg::display(&a),
+			b = stencil_i18n::Arg::display(&b),
+		),
+		[a, b, rest @ ..] => tr!(
+			"widgets.cards_status.and_more",
+			a = stencil_i18n::Arg::display(&a),
+			b = stencil_i18n::Arg::display(&b),
+			value = stencil_i18n::Arg::display(&(rest.len())),
+		),
 	}
 }
 

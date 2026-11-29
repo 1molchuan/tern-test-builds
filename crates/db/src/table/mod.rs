@@ -178,10 +178,9 @@ pub fn create_sql(module: &str, name: &str, path: &Path) -> String {
 }
 
 /// Why a file can't be read as a table.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum Error {
 	/// The file can't be opened or read.
-	#[error("cannot read {}: {source}", path.display())]
 	Io {
 		/// The file.
 		path:   PathBuf,
@@ -190,7 +189,6 @@ pub enum Error {
 	},
 	/// The file isn't in the format, or is corrupt, cut short or encoded in
 	/// a way the format's reader doesn't take.
-	#[error("{} is not a readable {format} file: {source}", path.display())]
 	Format {
 		/// The file.
 		path:   PathBuf,
@@ -200,7 +198,6 @@ pub enum Error {
 		source: Box<dyn std::error::Error + Send + Sync>,
 	},
 	/// Decoded values didn't fit together (a corrupt file).
-	#[error("cannot decode {}: {source}", path.display())]
 	Arrow {
 		/// The file.
 		path:   PathBuf,
@@ -208,15 +205,50 @@ pub enum Error {
 		source: arrow_schema::ArrowError,
 	},
 	/// A `CREATE VIRTUAL TABLE` argument the module doesn't take.
-	#[error("{0}")]
 	Usage(String),
 	/// SQLite failed handing over a value list.
-	#[error("{0}")]
 	Sqlite(String),
 	/// The statement was interrupted while sorting.
-	#[error("interrupted")]
 	Interrupted,
 	/// The file holds fewer rows than when it was opened.
-	#[error("{} changed since it was opened, or is corrupt", .0.display())]
 	Changed(PathBuf),
+}
+
+impl std::fmt::Display for Error {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Io { path, source } => f.write_str(&stencil_i18n::tr!(
+				"table.read",
+				path = path.display().to_string(),
+				source = source.to_string()
+			)),
+			Self::Format { path, format, source } => f.write_str(&stencil_i18n::tr!(
+				"table.format",
+				path = path.display().to_string(),
+				format = *format,
+				source = source.to_string()
+			)),
+			Self::Arrow { path, source } => f.write_str(&stencil_i18n::tr!(
+				"table.decode",
+				path = path.display().to_string(),
+				source = source.to_string()
+			)),
+			Self::Usage(message) | Self::Sqlite(message) => f.write_str(message),
+			Self::Interrupted => f.write_str(&stencil_i18n::tr!("database.interrupted")),
+			Self::Changed(path) => {
+				f.write_str(&stencil_i18n::tr!("table.changed", path = path.display().to_string()))
+			},
+		}
+	}
+}
+
+impl std::error::Error for Error {
+	fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+		match self {
+			Self::Io { source, .. } => Some(source),
+			Self::Format { source, .. } => Some(source.as_ref()),
+			Self::Arrow { source, .. } => Some(source),
+			_ => None,
+		}
+	}
 }

@@ -120,18 +120,19 @@ final class StencilNotifications {
      * whether it shows. False while the app may not post, as only an activity can
      * ask the user. {@code subtitle}, {@code body} and {@code urgent} are post's.
      *
-     * The channel is created when new and otherwise left alone: {@code channelName}
-     * stands in until the app posts to the channel under the name it gives it.
+     * The fixed FCM channels use their current resource labels. Re-registering
+     * them updates their display text after a locale change, not user settings.
      */
     static synchronized boolean postPushed(Context context, String id, String title,
-            String subtitle, String body, String channelId, String channelName, boolean urgent) {
+            String subtitle, String body, String channelId, String channelName,
+            String description, boolean urgent) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (!manager.areNotificationsEnabled()) {
             return false;
         }
-        if (manager.getNotificationChannel(channelId) == null) {
-            manager.createNotificationChannel(channel(channelId, channelName, urgent));
-        }
+        NotificationChannel channel = channel(channelId, channelName, urgent);
+        channel.setDescription(description);
+        manager.createNotificationChannel(channel);
         waiting.remove(id);
         manager.notify(id, 0, build(context, id, title, subtitle, body, NO_ACTIONS, NO_ACTIONS,
                 new boolean[0], false, channelId));

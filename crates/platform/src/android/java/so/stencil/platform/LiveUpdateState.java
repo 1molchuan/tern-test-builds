@@ -39,21 +39,24 @@ final class LiveUpdateState {
     // notification's and the one the grant's seqs are kept under.
     private static final String ID_SUFFIX = ".activity";
 
+    /** Resolves a display label, independent of the sealed state. */
+    interface Labels {
+        String get(String key, long count);
+    }
+
     /** What the host's most urgent agent does. */
     enum Phase {
-        WORKING("An agent is working", "Working"),
-        WAITING("An agent needs you", "Waiting for you"),
-        FINISHED("An agent finished", "Finished"),
-        FAILED("An agent stopped with an error", "Stopped with an error");
+        WORKING("working"),
+        WAITING("waiting"),
+        FINISHED("finished"),
+        FAILED("failed");
 
-        // The title of an agent the text gives no label.
-        private final String unnamed;
-        // The phase in a few words, under a label whose agent sent no message.
-        private final String plain;
+        private final String titleKey;
+        private final String detailKey;
 
-        Phase(String unnamed, String plain) {
-            this.unnamed = unnamed;
-            this.plain = plain;
+        Phase(String key) {
+            titleKey = key + "_title";
+            detailKey = key + "_detail";
         }
 
         /** The phase {@code state} names; one this build does not know reads as working. */
@@ -130,7 +133,7 @@ final class LiveUpdateState {
      * An approval can be answered while the text says its agent waits and until it
      * expires.
      */
-    static LiveUpdateState read(PushStore store, String grant, String json, long now) {
+    static LiveUpdateState read(PushStore store, String grant, String json, long now, Labels labels) {
         PushStore.Key key = store.key(grant);
         if (key == null) {
             return null;
@@ -138,7 +141,7 @@ final class LiveUpdateState {
         try {
             String sealed = string(new JSONObject(json), "sealed");
             String plaintext = PushPayload.open(key.key, grant, id(grant), KIND, sealed);
-            return plaintext == null ? null : opened(plaintext, key.host, now);
+            return plaintext == null ? null : opened(plaintext, key.host, now, labels);
         } catch (JSONException malformed) {
             return null;
         }
@@ -162,7 +165,7 @@ final class LiveUpdateState {
      *
      * @throws JSONException when it is not version 1 of the text
      */
-    private static LiveUpdateState opened(String plaintext, String host, long now)
+    private static LiveUpdateState opened(String plaintext, String host, long now, Labels labels)
             throws JSONException {
         JSONObject text = new JSONObject(plaintext);
         if (number(text, "v") != 1) {
@@ -185,13 +188,16 @@ final class LiveUpdateState {
         }
         if (!label.isEmpty()) {
             return new LiveUpdateState(phase, seq, since, label,
-                    message.isEmpty() ? phase.plain : message, host, ask);
+                    message.isEmpty() ? labels.get(phase.detailKey, 0)
+                            : message, host, ask);
         }
-        String unnamed = phase.unnamed;
+        String unnamed;
         if (phase == Phase.WAITING && waiting > 1) {
-            unnamed = waiting + " agents need you";
+            unnamed = labels.get("waiting_count", waiting);
         } else if (phase == Phase.WORKING && working > 1) {
-            unnamed = working + " agents working";
+            unnamed = labels.get("working_count", working);
+        } else {
+            unnamed = labels.get(phase.titleKey, 0);
         }
         return new LiveUpdateState(phase, seq, since, unnamed, message, host, ask);
     }

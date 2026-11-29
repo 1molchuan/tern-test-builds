@@ -137,7 +137,7 @@ impl Svg {
 	) -> Result<PremulBitmap, Error> {
 		let [pw, ph] = self
 			.pixel_size(scale)
-			.ok_or_else(|| malformed("invalid SVG raster scale"))?;
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.invalid_svg_raster_scale")))?;
 		let whole = PixelRect::new(0, 0, pw, ph);
 		let region = clip.map_or(whole, |clip| clip.intersect(whole));
 		if region.is_empty() {

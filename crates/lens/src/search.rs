@@ -117,11 +117,11 @@ struct Mode {
 
 /// Search tools' matches.
 pub const FAMILY: Family = Family {
-	title: "Search",
+	title_key: "families.search",
 	lenses: &[Builtin {
 		id:       "search.grep",
-		name:     "Matches",
-		commands: "rg, grep, ag, ack, git grep",
+		name_key:     "builtins.search_grep_name",
+		commands_key: "builtins.search_grep_commands",
 	}],
 	open,
 };
@@ -776,7 +776,7 @@ impl Incremental for Search {
 		};
 		match (node, status) {
 			(Some(node), _) => Some(node),
-			(None, Some(1)) => Some(build::text(vec![build::span("No matches", "muted")])),
+			(None, Some(1)) => Some(build::text(vec![build::span(stencil_i18n::tr!("search.no_matches"), "muted")])),
 			(None, _) => None,
 		}
 	}
@@ -837,18 +837,9 @@ fn feed_match(
 	}
 }
 
-/// `N noun(s)`.
-fn plural(n: usize, noun: &str) -> String {
-	format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
-}
-
 /// `N matches in M files`.
 fn tally(matches: usize, files: usize) -> String {
-	format!(
-		"{matches} {} in {}",
-		if matches == 1 { "match" } else { "matches" },
-		plural(files, "file")
-	)
+	stencil_i18n::tr!("search.match_tally", matches = matches, files = files)
 }
 
 /// `-l`: the paths as a list.
@@ -870,7 +861,7 @@ fn render_files(committed: &[String], extra: &[&str], cwd: Option<&Path>) -> Opt
 		})
 		.collect();
 	let mut c =
-		vec![build::text(vec![build::span(plural(total, "file"), "muted")]), build::list(items)];
+		vec![build::text(vec![build::span(stencil_i18n::tr!("counts.files", count = total), "muted")]), build::list(items)];
 	if shown < total {
 		c.push(build::overflow(total - shown));
 	}
@@ -890,10 +881,10 @@ fn render_counts(
 		return None;
 	}
 	let shown = count.min(MAX_ROWS);
-	let cols = vec![Col { grow: 1.0, ..Col::new("path", "Path") }, Col {
+	let cols = vec![Col { grow: 1.0, ..Col::new("path", stencil_i18n::tr!("search.path")) }, Col {
 		align: Align::End,
 		priority: 1,
-		..Col::new("count", "Matches")
+		..Col::new("count", stencil_i18n::tr!("search.matches"))
 	}];
 	let table = build::table(
 		cols,
@@ -981,11 +972,7 @@ fn section(file: &File, cwd: Option<&Path>, budget: &mut usize, hidden: &mut usi
 				.prop("marks", marks),
 		);
 	}
-	let count = if file.matches == 1 {
-		"1 match".to_owned()
-	} else {
-		format!("{} matches", file.matches)
-	};
+	let count = stencil_i18n::tr!("search.matches_2", count = file.matches);
 	build::section(
 		vec![build::path(file.path.as_str(), cwd), build::span(format!("  {count}"), "muted")],
 		body,

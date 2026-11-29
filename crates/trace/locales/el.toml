@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "τα διαγνωστικά δεν έχουν ρυθμιστεί (`stencil_trace::init`)"
+no_log_directory = "δεν υπάρχει κατάλογος αρχείων καταγραφής (ορίστε τη μεταβλητή {variable})"
+already_recording = "γίνεται ήδη καταγραφή στο {path}"
+finishing = "το τελευταίο προφίλ γράφεται ακόμη"
+no_writer = "δεν υπάρχει νήμα εγγραφής: {detail}"

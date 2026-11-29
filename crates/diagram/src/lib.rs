@@ -18,11 +18,13 @@
 //! author meant them (`lenient`).
 
 mod config;
+/// Translations for diagram rendering diagnostics and the example renderer.
+pub mod i18n;
 mod labels;
 mod lenient;
 mod measure;
 
-use std::{ops::Range, path::Path, sync::Arc};
+use std::{fmt, ops::Range, path::Path, sync::Arc};
 
 use merman::{
 	Engine, MermaidConfig, OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest,
@@ -89,28 +91,41 @@ impl Theme {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
 	/// merman could not parse, lay out or emit the source.
-	#[error("mermaid render failed: {0}")]
 	Render(#[from] merman::RenderError),
 	/// The source holds no mermaid diagram.
-	#[error("source contains no mermaid diagram")]
 	NoDiagram,
 	/// merman's SVG did not parse as XML.
-	#[error("diagram SVG is not well-formed: {0}")]
 	Xml(#[from] roxmltree::Error),
 	/// The SVG root lacks a positive, finite `viewBox`.
-	#[error("diagram SVG has no usable viewBox")]
 	ViewBox,
 	/// usvg rejected the SVG.
-	#[error("diagram SVG rejected by usvg: {0}")]
 	Svg(#[from] usvg::Error),
 	/// The requested raster is empty or exceeds tiny-skia's limits.
-	#[error("cannot allocate a {width}x{height} raster")]
 	RasterSize {
 		/// Requested width in pixels.
 		width:  u32,
 		/// Requested height in pixels.
 		height: u32,
 	},
+}
+
+impl fmt::Display for Error {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		use stencil_i18n::{Arg, tr};
+
+		match self {
+			Self::Render(error) => f.write_str(&tr!("error.render", reason = Arg::display(error))),
+			Self::NoDiagram => f.write_str(&tr!("error.no_diagram")),
+			Self::Xml(error) => f.write_str(&tr!("error.xml", reason = Arg::display(error))),
+			Self::ViewBox => f.write_str(&tr!("error.view_box", attribute = "viewBox")),
+			Self::Svg(error) => {
+				f.write_str(&tr!("error.svg", library = "usvg", reason = Arg::display(error)))
+			},
+			Self::RasterSize { width, height } => {
+				f.write_str(&tr!("error.raster_size", width = *width, height = *height))
+			},
+		}
+	}
 }
 
 /// A rendered diagram: resvg-safe SVG plus its intrinsic size.

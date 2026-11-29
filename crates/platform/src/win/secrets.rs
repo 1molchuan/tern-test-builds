@@ -151,7 +151,7 @@ fn dpapi(service: &str, data: &[u8], direction: Direction) -> Result<Vec<u8>, Ho
 /// A DPAPI blob over `data` (only read by the calls it is passed to).
 fn blob(data: &[u8]) -> Result<CRYPT_INTEGER_BLOB, HostError> {
 	let size = u32::try_from(data.len())
-		.map_err(|_| HostError::Failed(String::from("data larger than 4 GiB")))?;
+		.map_err(|_| HostError::Failed(stencil_i18n::tr!("secret_error.data_too_large").into_owned()))?;
 	Ok(CRYPT_INTEGER_BLOB { cbData: size, pbData: data.as_ptr().cast_mut() })
 }
 
@@ -176,7 +176,7 @@ fn target(service: &str, account: &str) -> Result<Vec<u16>, HostError> {
 		.chain(account.encode_utf16())
 		.collect();
 	if target.contains(&0) {
-		return Err(HostError::Failed(String::from("service and account must not contain NUL")));
+		return Err(HostError::Failed(stencil_i18n::tr!("secret_error.nul_name").into_owned()));
 	}
 	if target.len() > CRED_MAX_GENERIC_TARGET_NAME_LENGTH as usize {
 		return Err(HostError::Failed(format!(

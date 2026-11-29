@@ -4,6 +4,7 @@
 //!
 //! The phone's top bar reads the same pane status ([`status`]).
 
+use stencil_i18n::tr;
 use super::Tern;
 use crate::session::{Session, duration, place::Place};
 
@@ -123,21 +124,28 @@ pub fn facts(app: &Tern, was: Option<&Facts>) -> Facts {
 	let (tone, line) = match (&s.running, &s.last) {
 		(Some(line), _) => (None, Line::new(line.clone(), line.clone())),
 		(None, Some((0, took))) => {
-			(Some("ok"), Line::new(format!("✓ {took}"), format!("Last command finished in {took}")))
+			(Some("ok"), Line::new(format!("✓ {took}"), tr!(
+				"widgets.pane.last_command_finished_in",
+				took = stencil_i18n::Arg::display(&took),
+			)))
 		},
 		(None, Some((status, took))) => (
 			Some("bad"),
 			Line::new(
 				format!("✗ {status} · {took}"),
-				format!("Last command failed with {status} after {took}"),
+				tr!(
+					"widgets.pane.last_command_failed_with_after",
+					status = stencil_i18n::Arg::display(&status),
+					took = stencil_i18n::Arg::display(&took),
+				),
 			),
 		),
 		(None, None) => (None, Line::default()),
 	};
 	let lines = match s.lines {
 		0 => String::new(),
-		1 => String::from("1 line"),
-		n => format!("{n} lines"),
+		1 => tr!("widgets.pane.label_1_line").into_owned(),
+		n => tr!("widgets.pane.lines", n = stencil_i18n::Arg::display(&n)),
 	};
 	let size = if s.size.0 > 0 {
 		format!("{}×{}", s.size.0, s.size.1)
@@ -159,7 +167,11 @@ pub fn facts(app: &Tern, was: Option<&Facts>) -> Facts {
 fn image_facts(pane: u64, facts: &stencil_editor::ImageFacts) -> Facts {
 	let (text, title) = match (facts.readout(), facts.frame) {
 		(Some(readout), _) => (readout, "Pixel under the pointer  ⇧⌘C copies its color"),
-		(None, Some((at, of))) => (format!("Frame {at} / {of}"), "Frame"),
+		(None, Some((at, of))) => (tr!(
+			"widgets.pane.frame",
+			at = stencil_i18n::Arg::display(&at),
+			of = stencil_i18n::Arg::display(&of),
+		), "Frame"),
 		(None, None) => (String::new(), ""),
 	};
 	Facts {

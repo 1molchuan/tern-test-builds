@@ -191,8 +191,11 @@ impl<D: Doc> Extension<D> for Integration {
 /// The targeted document's [`System`](crate::System), or `missing` as the
 /// error.
 #[cfg(native)]
-fn target<'a>(cx: &'a mut Synced<'_>, missing: &str) -> Result<&'a mut dyn HasSystem, String> {
-	has_system(&mut cx.doc).ok_or_else(|| missing.to_owned())
+fn target<'a>(
+	cx: &'a mut Synced<'_>,
+	missing: impl FnOnce() -> String,
+) -> Result<&'a mut dyn HasSystem, String> {
+	has_system(&mut cx.doc).ok_or_else(missing)
 }
 
 /// Hands `event` to the targeted document, telling `driver` it changed.
@@ -221,7 +224,7 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 		Word::HapticReply { id, result } => {
 			let event = {
 				let mut cx = driver.synced();
-				target(&mut cx, "haptic-reply: no pending haptic")?
+				target(&mut cx, || stencil_i18n::tr!("error.haptic_reply_missing").into_owned())?
 					.system()
 					.answer_haptic(id, result)?
 			};
@@ -230,7 +233,10 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 		Word::Dialog { id, answer } => {
 			let id = {
 				let mut cx = driver.synced();
-				let system = target(&mut cx, "dialog: no pending dialog")?.system();
+				let system = target(&mut cx, || {
+					stencil_i18n::tr!("error.dialog_pending_missing").into_owned()
+				})?
+				.system();
 				let (id, result) = system.answer(id, &answer)?;
 				if let Some(then) = system.take_then(id) {
 					then.run(cx.doc.any(), result);
@@ -243,8 +249,7 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 		Word::NotificationClick { id, action } => {
 			let event = {
 				let mut cx = driver.synced();
-				let missing = format!("notification-click: no notification `{id}`");
-				target(&mut cx, &missing)?
+				target(&mut cx, || stencil_i18n::tr!("error.notification_missing", id = &id))?
 					.system()
 					.clicked(&id, action.as_deref())?
 			};
@@ -256,7 +261,10 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 				has_system(&mut cx.doc).is_some_and(|doc| doc.system().registered(accelerator))
 			};
 			if !registered {
-				return Err(format!("global-shortcut: `{accelerator}` is not registered"));
+				return Err(stencil_i18n::tr!(
+					"error.shortcut_not_registered",
+					accelerator = accelerator.to_string(),
+				));
 			}
 			deliver_target(driver, SystemEvent::GlobalShortcut(accelerator));
 		},
@@ -269,7 +277,7 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 				}
 			});
 			if !monitoring {
-				return Err("global-input: no document has the input monitor on".to_owned());
+				return Err(stencil_i18n::tr!("error.input_monitor_none").into_owned());
 			}
 			driver.changed();
 		},
@@ -298,7 +306,7 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 				has_system(&mut cx.doc).is_some_and(|doc| doc.system().sharing())
 			};
 			if !sharing {
-				return Err("share-finish: no share UI is shown".to_owned());
+				return Err(stencil_i18n::tr!("error.share_not_showing").into_owned());
 			}
 			deliver_target(driver, SystemEvent::ShareFinished(service));
 		},
@@ -320,7 +328,7 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 				has_system(&mut cx.doc).is_some_and(|doc| doc.system().push_asked())
 			};
 			if !asked {
-				return Err("push-token: the document did not register for push".to_owned());
+				return Err(stencil_i18n::tr!("error.push_not_registered").into_owned());
 			}
 			deliver_target(driver, SystemEvent::PushToken(token));
 		},
@@ -349,9 +357,7 @@ impl Integration {
 			},
 			Word::HapticReply { .. } => {
 				return Err(
-					"haptic-reply: simulated responses are headless only; live requests use the native \
-					 backend"
-						.to_owned(),
+					stencil_i18n::tr!("error.haptic_reply_live").into_owned(),
 				);
 			},
 			Word::Dialog { id, answer } => {
@@ -361,8 +367,7 @@ impl Integration {
 			Word::NotificationClick { id, action } => {
 				{
 					let mut cx = driver.synced();
-					let missing = format!("notification-click: no notification `{id}`");
-					target(&mut cx, &missing)?
+					target(&mut cx, || stencil_i18n::tr!("error.notification_missing", id = &id))?
 						.system()
 						.clicked(&id, action.as_deref())?;
 				}
@@ -374,7 +379,10 @@ impl Integration {
 					has_system(&mut cx.doc).is_some_and(|doc| doc.system().registered(accelerator))
 				};
 				if !registered {
-					return Err(format!("global-shortcut: `{accelerator}` is not registered"));
+					return Err(stencil_i18n::tr!(
+						"error.shortcut_not_registered",
+						accelerator = accelerator.to_string(),
+					));
 				}
 				deliver_target(driver, SystemEvent::GlobalShortcut(accelerator));
 			},
@@ -384,15 +392,13 @@ impl Integration {
 					has_system(&mut cx.doc).is_some_and(|doc| doc.system().input_monitor())
 				};
 				if !monitoring {
-					return Err("global-input: the input monitor is off".to_owned());
+					return Err(stencil_i18n::tr!("error.input_monitor_off").into_owned());
 				}
 				deliver_target(driver, SystemEvent::GlobalInput(input));
 			},
 			Word::Permission { .. } => {
 				return Err(
-					"permission: a window reads the system's permissions: grant them in System \
-					 Settings (headless `serve` and `shot` set them)"
-						.to_owned(),
+					stencil_i18n::tr!("error.permission_live").into_owned(),
 				);
 			},
 			Word::OpenFiles(paths) => deliver_target(driver, SystemEvent::OpenFiles(paths)),
@@ -416,9 +422,7 @@ impl Integration {
 			},
 			Word::ShareFinish(_) => {
 				return Err(
-					"share-finish: a window's share UI is native: finish it on screen (headless \
-					 `serve` and `shot` answer it)"
-						.to_owned(),
+					stencil_i18n::tr!("error.share_finish_live").into_owned(),
 				);
 			},
 		}
@@ -439,9 +443,11 @@ fn live_dialog(
 
 	let mut cx = driver.synced();
 	let Some(host) = cx.host.as_deref_mut() else {
-		return Err("dialog: no dialog is showing".to_owned());
+		return Err(stencil_i18n::tr!("error.dialog_not_showing").into_owned());
 	};
-	let doc = has_system(&mut cx.doc).ok_or_else(|| "dialog: no dialog is showing".to_owned())?;
+	let doc = has_system(&mut cx.doc).ok_or_else(|| stencil_i18n::tr!(
+		"error.dialog_not_showing",
+	).into_owned())?;
 	let (id, shown) = doc.system().live_dialog(id, answer, |shown| {
 		#[cfg(any(target_os = "macos", windows))]
 		{
@@ -471,8 +477,8 @@ fn live_dialog(
 	match answered {
 		Ok(()) => Ok(id),
 		Err(stencil_platform::HostError::Unsupported) => {
-			Err("dialog: answering native dialogs isn't supported on this platform yet".to_owned())
+			Err(stencil_i18n::tr!("error.dialog_unsupported").into_owned())
 		},
-		Err(error) => Err(format!("dialog: {error}")),
+		Err(error) => Err(stencil_i18n::tr!("error.dialog_failed", error = error.to_string())),
 	}
 }

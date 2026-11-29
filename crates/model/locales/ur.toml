@@ -1,0 +1,16 @@
+[fence]
+reset_view = "منظر بحال کریں"
+reset_view_hint = "منظر ری سیٹ کریں  ڈبل کلک کریں"
+model = "3D ماڈل"
+points = "{count, plural, one {# نقطہ} other {# نقاط}}"
+lines = "{count, plural, one {# لکیر} other {# لکیریں}}"
+triangles = "{count, plural, one {# مثلث} other {# مثلثیں}}"
+
+[navigation]
+examine = "جائزہ لیں"
+walk = "چلیں"
+fly = "اڑیں"
+none = "کوئی نہیں"
+
+[texture]
+unrecognized_image = "یہ تصویر اس فارمیٹ میں نہیں ہے جسے ایپ پڑھ سکے"

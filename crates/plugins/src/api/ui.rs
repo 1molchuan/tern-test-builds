@@ -77,7 +77,7 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 			p.get("busy", flag)?;
 			p.get("disabled", |f, arg, v| match v {
 				Value::Nil | Value::Boolean(_) | Value::String(_) => Ok(()),
-				_ => Err(bad(f, arg, "a boolean or a reason string", v)),
+				_ => Err(bad(f, arg, "ui.boolean_or_reason", v)),
 			})?;
 		}
 		for (k, v) in props_arg("button", "props", &props)? {
@@ -160,7 +160,7 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 			let o = Fields::new("md", "opts", &opts)?;
 			if let Some(cwd) = o.get("cwd", opt_string)? {
 				if cwd.trim().is_empty() || cwd.contains('\0') {
-					return Err(err("md", format!("opts.cwd: expected a folder path, got {cwd:?}")));
+					return Err(err("md", stencil_i18n::tr!("ui.cwd", cwd = format!("{cwd:?}"))));
 				}
 				out = out.prop("cwd", cwd);
 			}
@@ -311,12 +311,12 @@ fn cell_json(cell: Cell) -> Json {
 
 /// A `tern.ui.<f>` error.
 fn err(f: &str, msg: impl std::fmt::Display) -> mlua::Error {
-	mlua::Error::runtime(format!("tern.ui.{f}: {msg}"))
+	mlua::Error::runtime(stencil_i18n::tr!("ui.error", function = f, message = msg.to_string()))
 }
 
 /// Argument `arg` of `f` isn't what it should be.
 fn bad(f: &str, arg: &str, want: &str, v: &Value) -> mlua::Error {
-	err(f, format!("{arg}: expected {want}, got {}", v.type_name()))
+	err(f, stencil_i18n::tr!("ui.expected", arg = arg, want = stencil_i18n::tr!(want), kind = v.type_name()))
 }
 
 /// `v` as JSON.
@@ -336,7 +336,7 @@ impl<'a> Fields<'a> {
 	fn new(f: &'a str, arg: &'a str, v: &'a Value) -> mlua::Result<Self> {
 		match v {
 			Value::Table(t) => Ok(Self { f, arg, t }),
-			_ => Err(bad(f, arg, "a table", v)),
+			_ => Err(bad(f, arg, "ui.table", v)),
 		}
 	}
 
@@ -379,7 +379,7 @@ fn seq<T>(
 			.enumerate()
 			.map(|(i, item)| each(&format!("{arg}[{}]", i + 1), &item?))
 			.collect(),
-		_ => Err(bad(f, arg, "a list", v)),
+		_ => Err(bad(f, arg, "ui.list", v)),
 	}
 }
 
@@ -392,7 +392,7 @@ fn pair<A, B>(
 	b: impl FnOnce(&str, &str, &Value) -> mlua::Result<B>,
 ) -> mlua::Result<(A, B)> {
 	let Value::Table(t) = v else {
-		return Err(bad(f, arg, "a {a, b} pair", v));
+		return Err(err(f, stencil_i18n::tr!("ui.pair", arg = arg, kind = v.type_name())));
 	};
 	Ok((
 		a(f, &format!("{arg}[1]"), &t.get::<Value>(1)?)?,
@@ -406,7 +406,7 @@ fn string(f: &str, arg: &str, v: &Value) -> mlua::Result<String> {
 		Value::String(s) => Ok(s.to_string_lossy()),
 		Value::Integer(i) => Ok(i.to_string()),
 		Value::Number(n) => Ok(n.to_string()),
-		_ => Err(bad(f, arg, "a string", v)),
+		_ => Err(bad(f, arg, "ui.string", v)),
 	}
 }
 
@@ -420,7 +420,7 @@ fn number(f: &str, arg: &str, v: &Value) -> mlua::Result<f64> {
 	match v {
 		Value::Integer(i) => Ok(*i as f64),
 		Value::Number(n) => Ok(*n),
-		_ => Err(bad(f, arg, "a number", v)),
+		_ => Err(bad(f, arg, "ui.number", v)),
 	}
 }
 
@@ -430,7 +430,7 @@ fn whole(f: &str, arg: &str, v: &Value, min: f64, max: f64) -> mlua::Result<f64>
 	if n.fract() == 0.0 && (min..=max).contains(&n) {
 		Ok(n)
 	} else {
-		Err(err(f, format!("{arg}: expected an integer in {min}..={max}, got {n}")))
+		Err(err(f, stencil_i18n::tr!("ui.whole", arg = arg, min = min.to_string(), max = max.to_string(), n = n.to_string())))
 	}
 }
 
@@ -449,7 +449,7 @@ fn flag(f: &str, arg: &str, v: &Value) -> mlua::Result<bool> {
 	match v {
 		Value::Nil => Ok(false),
 		Value::Boolean(b) => Ok(*b),
-		_ => Err(bad(f, arg, "a boolean", v)),
+		_ => Err(bad(f, arg, "ui.boolean", v)),
 	}
 }
 
@@ -466,13 +466,13 @@ fn span_item(f: &str, arg: &str, v: &Value) -> mlua::Result<Span> {
 			if span.get("t").is_some_and(Json::is_string) {
 				Ok(span)
 			} else {
-				Err(err(f, format!("{arg}: expected a span (a table with a string `t`)")))
+				Err(err(f, stencil_i18n::tr!("ui.span", arg = arg)))
 			}
 		},
 		Value::String(_) | Value::Integer(_) | Value::Number(_) => {
 			Ok(build::span(string(f, arg, v)?, ""))
 		},
-		_ => Err(bad(f, arg, "a span or a string", v)),
+		_ => Err(bad(f, arg, "ui.span_or_string", v)),
 	}
 }
 
@@ -499,7 +499,7 @@ fn nodes(f: &str, arg: &str, v: &Value) -> mlua::Result<Vec<Node>> {
 	{
 		return Err(err(
 			f,
-			format!("{arg}: expected a list of nodes, got one node (wrap it in {{}})"),
+			stencil_i18n::tr!("ui.node_list", arg = arg),
 		));
 	}
 	seq(f, arg, v, |arg, n| {
@@ -507,7 +507,7 @@ fn nodes(f: &str, arg: &str, v: &Value) -> mlua::Result<Vec<Node>> {
 		if node.get("k").is_some_and(Json::is_string) {
 			Ok(node)
 		} else {
-			Err(err(f, format!("{arg}: expected a node (a table with a string `k`)")))
+			Err(err(f, stencil_i18n::tr!("ui.node", arg = arg)))
 		}
 	})
 }
@@ -520,7 +520,7 @@ fn props_arg(f: &str, arg: &str, v: &Value) -> mlua::Result<Map<String, Json>> {
 	match lua_json(f, arg, v)? {
 		Json::Object(p) => Ok(p),
 		Json::Array(a) if a.is_empty() => Ok(Map::new()),
-		_ => Err(bad(f, arg, "a table of props", v)),
+		_ => Err(bad(f, arg, "ui.props", v)),
 	}
 }
 
@@ -532,7 +532,7 @@ fn one_of(f: &str, arg: &str, v: &Value, names: &[&str]) -> mlua::Result<Option<
 	if names.contains(&s.as_str()) {
 		Ok(Some(s))
 	} else {
-		Err(err(f, format!("{arg}: expected one of {}, got {s:?}", names.join(", "))))
+		Err(err(f, stencil_i18n::tr!("ui.one_of", arg = arg, names = names.join(", "), value = format!("{s:?}"))))
 	}
 }
 
@@ -579,7 +579,7 @@ fn disabled(f: &str, arg: &str, v: &Value) -> mlua::Result<Option<String>> {
 		Value::Nil | Value::Boolean(false) => Ok(None),
 		Value::Boolean(true) => Ok(Some(String::new())),
 		Value::String(_) => string(f, arg, v).map(Some),
-		_ => Err(bad(f, arg, "a boolean or a reason string", v)),
+		_ => Err(bad(f, arg, "ui.boolean_or_reason", v)),
 	}
 }
 
@@ -712,7 +712,7 @@ fn align(f: &str, arg: &str, v: &Value) -> mlua::Result<Align> {
 		None | Some("start") => Ok(Align::Start),
 		Some("center") => Ok(Align::Center),
 		Some("end") => Ok(Align::End),
-		Some(other) => Err(err(f, format!("{arg}: unknown align {other:?} (start|center|end)"))),
+		Some(other) => Err(err(f, stencil_i18n::tr!("ui.align", arg = arg, value = format!("{other:?}")))),
 	}
 }
 
@@ -722,7 +722,7 @@ fn truncate(f: &str, arg: &str, v: &Value) -> mlua::Result<Truncate> {
 		None | Some("end") => Ok(Truncate::End),
 		Some("start") => Ok(Truncate::Start),
 		Some("middle") => Ok(Truncate::Middle),
-		Some(other) => Err(err(f, format!("{arg}: unknown truncate {other:?} (end|start|middle)"))),
+		Some(other) => Err(err(f, stencil_i18n::tr!("ui.truncate", arg = arg, value = format!("{other:?}")))),
 	}
 }
 
@@ -734,7 +734,7 @@ fn severity(f: &str, arg: &str, v: &Value) -> mlua::Result<Severity> {
 		Some("note") => Ok(Severity::Note),
 		Some("help") => Ok(Severity::Help),
 		Some(other) => {
-			Err(err(f, format!("{arg}: unknown severity {other:?} (error|warning|note|help)")))
+			Err(err(f, stencil_i18n::tr!("ui.severity", arg = arg, value = format!("{other:?}"))))
 		},
 	}
 }
@@ -781,7 +781,7 @@ fn diag(f: &str, arg: &str, v: &Value) -> mlua::Result<Diag> {
 		suggestions: d.get("suggestions", |f, arg, v| {
 			seq(f, arg, v, |arg, s| {
 				let Value::Table(t) = s else {
-					return Err(bad(f, arg, "a {message, line, code} triple", s));
+					return Err(err(f, stencil_i18n::tr!("ui.triple", arg = arg, kind = s.type_name())));
 				};
 				Ok((
 					string(f, &format!("{arg}[1]"), &t.get::<Value>(1)?)?,

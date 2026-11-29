@@ -37,7 +37,7 @@ use crate::HostError;
 /// refused rather than executed.
 pub fn open_url(owner: HWND, url: &str) -> Result<(), HostError> {
 	if !has_scheme(url) {
-		return Err(HostError::Failed(format!("not a URL: {url}")));
+		return Err(HostError::Failed(stencil_i18n::tr!("shell.not_url", url = url)));
 	}
 	execute(owner, &wide(url))
 }
@@ -67,14 +67,14 @@ fn execute(owner: HWND, file: &[u16]) -> Result<(), HostError> {
 fn execute_error(code: isize) -> String {
 	let code = u32::try_from(code).unwrap_or(0);
 	match code {
-		SE_ERR_NOASSOC => "no app is associated with this file or URL".to_owned(),
-		SE_ERR_ASSOCINCOMPLETE => "the file association is incomplete".to_owned(),
-		SE_ERR_SHARE => "the file is in use (sharing violation)".to_owned(),
+		SE_ERR_NOASSOC => stencil_i18n::tr!("shell.no_file_association").into_owned(),
+		SE_ERR_ASSOCINCOMPLETE => stencil_i18n::tr!("shell.incomplete_association").into_owned(),
+		SE_ERR_SHARE => stencil_i18n::tr!("shell.sharing_violation").into_owned(),
 		SE_ERR_DDETIMEOUT | SE_ERR_DDEFAIL | SE_ERR_DDEBUSY => {
-			"the app did not respond to the open request".to_owned()
+			stencil_i18n::tr!("shell.app_unresponsive").into_owned()
 		},
-		SE_ERR_DLLNOTFOUND => "a library the app needs was not found".to_owned(),
-		0 => "out of memory or resources".to_owned(),
+		SE_ERR_DLLNOTFOUND => stencil_i18n::tr!("shell.missing_library").into_owned(),
+		0 => stencil_i18n::tr!("shell.out_of_resources").into_owned(),
 		// The rest are Win32 error codes (`SE_ERR_FNF`, `SE_ERR_PNF`,
 		// `SE_ERR_ACCESSDENIED`, `SE_ERR_OOM`, bad format, …).
 		_ => io::Error::from_raw_os_error(code as i32).to_string(),
@@ -100,7 +100,7 @@ pub fn reveal(path: &Path) -> Result<(), HostError> {
 	// SAFETY: `absolute` is NUL-terminated; the list is freed below.
 	let item = unsafe { ILCreateFromPathW(WinPcwstr(absolute.as_ptr())) };
 	if item.is_null() {
-		return Err(HostError::Failed(format!("{} not found", path.display())));
+		return Err(HostError::Failed(stencil_i18n::tr!("shell.file_not_found", path = path.to_string_lossy())));
 	}
 	// SAFETY: with no children the item itself is selected in its folder;
 	// COM is initialized on this thread; `item` is freed exactly once.

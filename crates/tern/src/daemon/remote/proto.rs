@@ -890,10 +890,9 @@ impl<R: AsyncRead + Unpin> AsyncRead for Reader<R> {
 				}
 				if inflate.start < inflate.end {
 					if taken == 0 {
-						return Poll::Ready(Err(io::Error::new(
-							io::ErrorKind::InvalidData,
-							"the compressed stream does not decode",
-						)));
+						return Poll::Ready(Err(io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!(
+							"daemon.remote_proto.compressed_stream_does_decode",
+						).into_owned())));
 					}
 					continue;
 				}

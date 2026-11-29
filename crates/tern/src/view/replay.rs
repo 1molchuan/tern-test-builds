@@ -15,6 +15,8 @@
 //! lines). The input the recording took is the scenario's: the bench turns
 //! `input.jsonl` into scenario lines.
 
+use stencil_i18n::tr;
+
 use std::{
 	collections::{HashMap, VecDeque},
 	path::{Path, PathBuf},
@@ -172,10 +174,10 @@ pub fn start(app: &mut Tern, dir: &Path) -> Result<(), String> {
 /// playback gives, by the client they came to, each with its time (ms since
 /// the recording started).
 fn replies(bytes: &[u8]) -> Result<HashMap<u64, VecDeque<(f64, Reply)>>, String> {
-	let torn = || String::from("frames.bin: cut short");
+	let torn = || tr!("stage.replay.frames_bin_cut_short").into_owned();
 	let mut rest = bytes
 		.strip_prefix(b"TRF1")
-		.ok_or("frames.bin: not a recording")?;
+		.ok_or_else(|| tr!("stage.replay.not_a_recording").into_owned())?;
 	let mut out: HashMap<u64, VecDeque<(f64, Reply)>> = HashMap::new();
 	while !rest.is_empty() {
 		let (t, after) = rest.split_first_chunk::<8>().ok_or_else(torn)?;

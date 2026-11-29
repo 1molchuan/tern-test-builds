@@ -922,7 +922,7 @@ impl Document {
 		let mut paint = paint::PaintState::default();
 		paint.created(root);
 		paint.created(body);
-		Self {
+		let mut doc = Self {
 			nodes,
 			root,
 			body,
@@ -972,7 +972,29 @@ impl Document {
 			generation: 0,
 			structure: 0,
 			scroll_epoch: 0,
+		};
+		doc.sync_locale();
+		doc
+	}
+
+	/// Applies the active locale's language tag and reading direction to
+	/// the root element. Returns whether either attribute changed.
+	pub fn sync_locale(&mut self) -> bool {
+		let locale = stencil_i18n::active_locale();
+		let root = self.root();
+		let lang = locale.tag();
+		let dir = locale.direction().as_attr();
+		let lang_changed =
+			!matches!(self.attr(root, "lang"), Some(AttrValue::Str(value)) if value == lang);
+		let dir_changed =
+			!matches!(self.attr(root, "dir"), Some(AttrValue::Str(value)) if value == dir);
+		if lang_changed {
+			self.set_attr(root, "lang", lang.to_owned());
 		}
+		if dir_changed {
+			self.set_attr(root, "dir", dir);
+		}
+		lang_changed || dir_changed
 	}
 
 	/// The document's value of type `T`, made with `T::default` on first use:

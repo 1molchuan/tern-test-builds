@@ -1,0 +1,30 @@
+[grid]
+label = "الطرفية"
+input = "إدخال الطرفية"
+copied = "تم النسخ"
+back_to_live = "العودة إلى العرض المباشر"
+latest = "الأحدث"
+lines_below = "{count, plural, zero {{count} أسطر أدناه} one {سطر واحد أدناه ({count})} two {سطران أدناه ({count})} few {{count} أسطر أدناه} many {{count} سطرًا أدناه} other {{count} سطر أدناه}}"
+turn = "الدور {count}"
+turn_of = "الدور {turn} من {total}"
+
+[prompt]
+toolbar = "المطالبات"
+previous = "الموجّه السابق"
+next = "الموجّه التالي"
+live = "نشط"
+new_lines = "{count} جديد"
+failed = "فشل الأمر"
+failed_actions = "فشل الأمر: مزيد من الإجراءات"
+fold = "{count, plural, zero {{digits} أسطر · طي} one {سطر واحد ({digits}) · طي} two {سطران ({digits}) · طي} few {{digits} أسطر · طي} many {{digits} سطرًا · طي} other {{digits} سطر · طي}}"
+unfold = "{count, plural, zero {{digits} أسطر مطوية · توسيع} one {سطر واحد مطوي ({digits}) · توسيع} two {سطران مطويان ({digits}) · توسيع} few {{digits} أسطر مطوية · توسيع} many {{digits} سطرًا مطويًا · توسيع} other {{digits} سطر مطوي · توسيع}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms} مللي ثانية"
+seconds = "{seconds}.{tenths} ث"
+minutes_seconds = "{minutes}د {seconds}ث"
+
+[link]
+open_command = "{url}  انقر مع الضغط على ⌘ للفتح"
+open_control = "{url}  انقر مع الضغط على Ctrl للفتح"

@@ -514,7 +514,10 @@ impl Exe {
 	/// there does not read.
 	pub(super) fn current() -> Result<Self, String> {
 		let path = std::env::current_exe()
-			.map_err(|e| format!("the daemon cannot tell where it is installed: {e}"))?;
+			.map_err(|e| stencil_i18n::tr!(
+				"daemon.server_restart.tell_where_installed",
+				e = stencil_i18n::Arg::display(&e),
+			))?;
 		Self::at(path)
 	}
 
@@ -523,7 +526,11 @@ impl Exe {
 	/// # Errors
 	/// When the file there does not read.
 	fn at(path: PathBuf) -> Result<Self, String> {
-		let file = Stamp::of(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+		let file = Stamp::of(&path).map_err(|e| stencil_i18n::tr!(
+			"daemon.server_restart.read",
+			path = stencil_i18n::Arg::display(&path.display()),
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 		Ok(Self { path, file })
 	}
 
@@ -535,7 +542,11 @@ impl Exe {
 				Err(String::from("its executable has not changed since it started"))
 			},
 			Ok(_) => Ok(self.path.to_string_lossy().into_owned()),
-			Err(error) => Err(format!("nothing to run at {}: {error}", self.path.display())),
+			Err(error) => Err(stencil_i18n::tr!(
+				"daemon.server_restart.nothing_run",
+				path = stencil_i18n::Arg::display(&self.path.display()),
+				error = stencil_i18n::Arg::display(&error),
+			)),
 		}
 	}
 }

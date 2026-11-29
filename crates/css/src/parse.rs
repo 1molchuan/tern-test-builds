@@ -52,7 +52,7 @@ impl Ctx {
 			file:    self.file.clone(),
 			line:    Self::line(loc),
 			column:  loc.column,
-			message: format!("{error} in `{excerpt}{ellipsis}`"),
+			message: stencil_i18n::tr!("error.source_excerpt", error = error.to_string(), excerpt = excerpt.as_str(), ellipsis = ellipsis),
 		});
 	}
 }
@@ -141,7 +141,7 @@ pub fn parse_value(property: Property, src: &str) -> Result<Value, ParseError> {
 pub fn parse_expanded(property: Property, src: &str) -> Result<Vec<(Property, Value)>, ParseError> {
 	let mut input = Parser::new(src);
 	let result = match property {
-		Property::Custom => invalid("custom properties have no typed value"),
+		Property::Custom => invalid(stencil_i18n::tr!("error.custom_properties_have_no_typed_value")),
 		p if p.is_shorthand() => shorthand_value(p, &mut input),
 		p => longhand_value(p, &mut input).map(|v| vec![(p, v)]),
 	};
@@ -240,10 +240,10 @@ impl Run for Deferred {
 			let lower = name.to_ascii_lowercase();
 			if !IGNORED_PROPERTIES.contains(&lower.as_str()) {
 				if Property::from_name(&lower).is_none() {
-					return invalid(format!("unknown property `{name}`"));
+					return invalid(stencil_i18n::tr!("error.unknown_property", name = name));
 				}
 				if !(contains_var(raw) || contains_light_dark(raw)) {
-					return invalid(format!("a `{{}}` block in the value of `{name}`"));
+					return invalid(stencil_i18n::tr!("error.a_block_in_the_value_of", name = name));
 				}
 			}
 		}
@@ -354,7 +354,7 @@ impl<'i, D: Run> AtRuleParser<'i> for TopLevel<'_, D> {
 					t => unexpected(&t),
 				}
 			},
-			other => invalid(format!("unsupported at-rule `@{other}`")),
+			other => invalid(stencil_i18n::tr!("error.unsupported_at_rule", other = other)),
 		}
 	}
 
@@ -373,7 +373,7 @@ impl<'i, D: Run> AtRuleParser<'i> for TopLevel<'_, D> {
 				let layer = match names.as_slice() {
 					[] => self.sheet.anonymous_layer(self.layer),
 					[name] => self.sheet.declare_layer(self.layer, name),
-					_ => return invalid("an @layer block names one layer"),
+					_ => return invalid(stencil_i18n::tr!("error.an_layer_block_names_one_layer")),
 				};
 				self.nested(self.media, Some(layer), input);
 			},
@@ -388,7 +388,7 @@ impl<'i, D: Run> AtRuleParser<'i> for TopLevel<'_, D> {
 					self.ctx.error(loc, &error, snippet);
 				}
 				let (Some(family), Some(src)) = (body.family, body.src) else {
-					return invalid("@font-face needs font-family and src");
+					return invalid(stencil_i18n::tr!("error.font_face_needs_font_family_and_src"));
 				};
 				self.sheet.font_faces.push(FontFace {
 					family,
@@ -591,7 +591,7 @@ impl<'i, D: Run> AtRuleParser<'i> for StyleBody<'_, D> {
 	) -> Result<MediaQuery, CssError<String>> {
 		match name.to_ascii_lowercase().as_str() {
 			"media" => media_query(input),
-			other => invalid(format!("`@{other}` cannot nest inside a style rule")),
+			other => invalid(stencil_i18n::tr!("error.cannot_nest_inside_a_style_rule", other = other)),
 		}
 	}
 
@@ -647,7 +647,7 @@ fn media_feature(input: &mut Parser<'_>, query: &mut MediaQuery) -> PResult<()> 
 	let px = |i: &mut Parser<'_>| -> PResult<f32> {
 		match values::length(i, false)?.as_px() {
 			Some(v) => Ok(v),
-			None => invalid("media query lengths must be in px"),
+			None => invalid(stencil_i18n::tr!("error.media_query_lengths_must_be_in_px")),
 		}
 	};
 	match name.as_str() {
@@ -655,14 +655,14 @@ fn media_feature(input: &mut Parser<'_>, query: &mut MediaQuery) -> PResult<()> 
 		"max-height" => query.max_height = Some(px(input)?),
 		"prefers-reduced-motion" => match values::ident_lower(input)?.as_str() {
 			"reduce" => query.reduced_motion = true,
-			other => return invalid(format!("unsupported prefers-reduced-motion value `{other}`")),
+			other => return invalid(stencil_i18n::tr!("error.unsupported_prefers_reduced_motion_value", other = other)),
 		},
 		"prefers-reduced-transparency" => {
 			let reduce = match values::ident_lower(input)?.as_str() {
 				"reduce" => true,
 				"no-preference" => false,
 				other => {
-					return invalid(format!("unsupported prefers-reduced-transparency value `{other}`"));
+					return invalid(stencil_i18n::tr!("error.unsupported_prefers_reduced_transparency_value", other = other));
 				},
 			};
 			#[cfg(feature = "reduce-transparency")]
@@ -679,17 +679,17 @@ fn media_feature(input: &mut Parser<'_>, query: &mut MediaQuery) -> PResult<()> 
 			query.increased_contrast = Some(match values::ident_lower(input)?.as_str() {
 				"more" => true,
 				"no-preference" => false,
-				other => return invalid(format!("unsupported prefers-contrast value `{other}`")),
+				other => return invalid(stencil_i18n::tr!("error.unsupported_prefers_contrast_value", other = other)),
 			});
 		},
 		"prefers-color-scheme" => {
 			query.color_scheme = Some(match values::ident_lower(input)?.as_str() {
 				"light" => Scheme::Light,
 				"dark" => Scheme::Dark,
-				other => return invalid(format!("unsupported prefers-color-scheme value `{other}`")),
+				other => return invalid(stencil_i18n::tr!("error.unsupported_prefers_color_scheme_value", other = other)),
 			});
 		},
-		_ => return invalid(format!("unsupported media feature `{name}`")),
+		_ => return invalid(stencil_i18n::tr!("error.unsupported_media_feature", name = &*name)),
 	}
 	Ok(())
 }
@@ -797,7 +797,7 @@ impl<'i> DeclarationParser<'i> for FontFaceBody {
 				let Some(values::FontFamily::Named(family)) =
 					values::font_families(input)?.into_iter().next()
 				else {
-					return invalid("@font-face font-family must be a family name");
+					return invalid(stencil_i18n::tr!("error.font_face_font_family_must_be_a_family"));
 				};
 				self.family = Some(family);
 			},
@@ -813,7 +813,7 @@ impl<'i> DeclarationParser<'i> for FontFaceBody {
 			| "font-feature-settings" => {
 				skip_rest(input);
 			},
-			other => return invalid(format!("unknown @font-face descriptor `{other}`")),
+			other => return invalid(stencil_i18n::tr!("error.unknown_font_face_descriptor", other = other)),
 		}
 		Ok(())
 	}
@@ -926,7 +926,7 @@ fn raw_value<'i>(input: &mut Parser<'i>) -> PResult<(&'i str, bool)> {
 					.trim_end();
 				return Ok((text.strip_suffix('!').unwrap_or(text).trim(), true));
 			}
-			return invalid("unexpected `!` in value");
+			return invalid(stencil_i18n::tr!("error.unexpected_in_value"));
 		}
 	}
 }
@@ -946,7 +946,7 @@ fn declarations(name: &str, raw: &str, important: bool) -> PResult<Vec<Declarati
 		return Ok(Vec::new());
 	}
 	let Some(property) = Property::from_name(&lower) else {
-		return invalid(format!("unknown property `{name}`"));
+		return invalid(stencil_i18n::tr!("error.unknown_property", name = name));
 	};
 	let translated;
 	let raw = if lower == "-webkit-mask-composite" {

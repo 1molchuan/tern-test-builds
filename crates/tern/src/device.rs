@@ -56,12 +56,15 @@ pub fn unavailable(error: &io::Error) -> String {
 		.and_then(|e| e.downcast_ref::<stencil_window::HostError>())
 		.is_some_and(|e| matches!(e, stencil_window::HostError::Locked(_)));
 	if locked {
-		format!(
-			"This device's key is in a keychain that is locked here ({error}). Run this in a Tern \
-			 pane or a terminal on the machine itself: an SSH session can't unlock it"
+		stencil_i18n::tr!(
+			"cli.device.this_device_s_key_is_in_a",
+			error = stencil_i18n::Arg::display(&error),
 		)
 	} else {
-		format!("This device's key is unavailable: {error}")
+		stencil_i18n::tr!(
+			"cli.device.this_device_s_key_is_unavailable",
+			error = stencil_i18n::Arg::display(&error),
+		)
 	}
 }
 
@@ -76,7 +79,10 @@ pub fn import(secrets: &Secrets, path: &Path) -> io::Result<PrivateKey> {
 		|what: &dyn std::fmt::Display| io::Error::other(format!("{}: {what}", path.display()));
 	let text = std::fs::read_to_string(path).map_err(|e| failed(&e))?;
 	let key = PrivateKey::from_openssh(&text).map_err(|e| match e {
-		sshkey::Error::Encrypted => io::Error::other(format!("{} is encrypted", path.display())),
+		sshkey::Error::Encrypted => io::Error::other(stencil_i18n::tr!(
+			"cli.device.is_encrypted",
+			value_1 = stencil_i18n::Arg::display(&(path.display())),
+		)),
 		e => failed(&e),
 	})?;
 	store(secrets, &key)?;

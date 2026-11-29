@@ -188,7 +188,10 @@ pub fn confine(limits: Option<&TabLimits>, scope: &str) -> Result<Vec<String>, S
 		return Ok(Vec::new());
 	};
 	let exe = std::env::current_exe()
-		.map_err(|e| format!("cannot find tern to start the tab's sandbox: {e}"))?;
+		.map_err(|e| stencil_i18n::tr!(
+			"cli.limits.cannot_find_tern_to_start_the_tab",
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	Ok(limits.sandbox(scope).launcher(&exe.to_string_lossy()))
 }
 

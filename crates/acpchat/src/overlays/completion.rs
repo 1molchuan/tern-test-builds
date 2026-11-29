@@ -291,9 +291,9 @@ impl Completion {
 							.max_lines(8)
 							.filter(self.query.as_str())
 							.empty(if self.from > 0 {
-								"No files"
+								stencil_i18n::tr!("overlays_completion.no_files").into_owned()
 							} else {
-								"No commands"
+								stencil_i18n::tr!("overlays_completion.no_commands").into_owned()
 							})
 							.selected(format!("{list_id}.{}", self.selected))
 							.on_select(move |item| msg(Action::Select(item.to_owned())))

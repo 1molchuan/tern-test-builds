@@ -23,6 +23,7 @@
 //! the editor. Haptics: light as a run starts, the error notification when
 //! it fails, light at each detent the sheet reaches.
 
+use stencil_i18n::tr;
 use stencil_db::sqlite::run::Scope;
 use stencil_kit::motion::fling::{VelocityTracker, project};
 use stencil_tern_icons::Icon;
@@ -171,7 +172,7 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, frame: NodeId, id: u64) -> Phone {
 		</div>
 	);
 	let s = ui!(ui, root =>
-		<section class="sqq-res down" aria-label="Results">
+		<section class="sqq-res down" aria-label={tr!("sqlite.execute_phone.results")}>
 			<div ref=grab class="sqq-res-head"
 				on:pointerdown={move |app: &mut Tern, ev| grab_down(app, id, ev)}
 				on:pointermove={move |app: &mut Tern, ev| grab_move(app, id, ev)}
@@ -182,10 +183,10 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, frame: NodeId, id: u64) -> Phone {
 					<div ref=title class="sqq-res-t"/>
 					<div ref=sub class="sqq-res-s"/>
 				</div>
-				<button ref=export class="sqq-hb tp-press tp-btn" type="button" aria-label="Export results"
+				<button ref=export class="sqq-hb tp-press tp-btn" type="button" aria-label={tr!("sqlite.execute_phone.export_results")}
 					on:click={move |app: &mut Tern, ev| super::results::save_menu(app, id, ev)}><i:share/></button>
 				<button ref=close class="sqq-res-x tp-press tp-btn" type="button"
-					on:click={move |app: &mut Tern, _| set_detent(app, id, Detent::Down)}>"Close"</button>
+					on:click={move |app: &mut Tern, _| set_detent(app, id, Detent::Down)}>{tr!("sqlite.execute_phone.close")}</button>
 			</div>
 			<div ref=body class="sqq-res-body"/>
 		</section>
@@ -195,14 +196,14 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, frame: NodeId, id: u64) -> Phone {
 		ui.on(b, EventKind::PointerDown, |_app: &mut Tern, ev| ev.stop());
 	}
 	let k = ui!(ui, root =>
-		<div class="sqq-keys" data-keyrow="" role="toolbar" aria-label="SQL keys">
-			<div ref=chips class="sqq-cmp" role="listbox" aria-label="Completions"/>
+		<div class="sqq-keys" data-keyrow="" role="toolbar" aria-label={tr!("sqlite.execute_phone.sql_keys")}>
+			<div ref=chips class="sqq-cmp" role="listbox" aria-label={tr!("sqlite.execute_phone.completions")}/>
 			<div ref=row class="sqq-krow"/>
 		</div>
 	);
 	for key in KEYS {
 		let b = ui!(ui, k.row =>
-			<button class="sqq-k tp-press tp-btn" type="button" aria-label={format!("Type {key}")}>{key}</button>
+			<button class="sqq-k tp-press tp-btn" type="button" aria-label={tr!("sqlite.execute_phone.type_key", key = stencil_i18n::Arg::display(&(key)))}>{key}</button>
 		)
 		.root;
 		keep_focus(ui, b);
@@ -210,7 +211,7 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, frame: NodeId, id: u64) -> Phone {
 	}
 	let run_key = ui!(ui, k.row =>
 		<button class="sqq-krun tp-press tp-btn" type="button" data-key="run-key">
-			<i:play/><span class="sqq-krun-l">"Run"</span>
+			<i:play/><span class="sqq-krun-l">{tr!("sqlite.execute_phone.run")}</span>
 		</button>
 	)
 	.root;
@@ -292,10 +293,10 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, in_editor: bool) {
 	ui.toggle_class(x.root, "res-medium", shown.detent == Detent::Medium);
 	ui.set_text(
 		p.res_t,
-		if shown.rows.is_empty() {
-			"No rows"
+		&if shown.rows.is_empty() {
+			tr!("sqlite.execute_phone.no_rows")
 		} else {
-			&shown.rows
+			std::borrow::Cow::Borrowed(shown.rows.as_str())
 		},
 	);
 	ui.set_text(p.res_s, &shown.tab);
@@ -306,12 +307,12 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, in_editor: bool) {
 		},
 		None => ui.set_attr(p.err, "hidden", ""),
 	}
-	ui.set_text(p.head.sub, &format!("main · {}", shown.tab));
+	ui.set_text(p.head.sub, &tr!("sqlite.execute_phone.main_value", value = stencil_i18n::Arg::display(&(shown.tab))));
 	if was.as_ref().is_none_or(|w| w.running != running) {
 		let acts = if running {
 			vec![
 				Act::note(elapsed_text(0)),
-				Act::new("Stop")
+				Act::new(tr!("sqlite.execute_phone.stop"))
 					.icon(Icon::Stop)
 					.primary()
 					.key("stop")
@@ -319,7 +320,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, in_editor: bool) {
 			]
 		} else {
 			vec![
-				Act::new("Run SQL")
+				Act::new(tr!("sqlite.execute_phone.run_sql"))
 					.icon(Icon::Play)
 					.primary()
 					.key("run")
@@ -335,9 +336,9 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, in_editor: bool) {
 			.copied()
 			.find(|&n| ui.has_class(n, "sqq-krun-l"));
 		if let Some(label) = label {
-			ui.set_text(label, if running { "Stop" } else { "Run" });
+			ui.set_text(label, &if running { tr!("sqlite.execute_phone.stop") } else { tr!("sqlite.execute_phone.run") });
 		}
-		ui.set_attr(p.run_key, "aria-label", if running { "Stop" } else { "Run all" });
+		ui.set_attr(p.run_key, "aria-label", if running { tr!("sqlite.execute_phone.stop") } else { tr!("sqlite.execute_phone.run_all") });
 		ui.toggle_class(p.run_key, "stop", running);
 	}
 	tick(ui, id, p);
@@ -362,7 +363,7 @@ fn tick(ui: &mut Ui<Tern>, id: u64, p: &mut Phone) {
 			ui.add_class(note, "sqq-elapsed");
 			// Spoken once as the run starts, not every second.
 			ui.set_attr(note, "aria-live", "off");
-			ui.set_attr(note, "aria-label", format!("Running for {secs} seconds"));
+			ui.set_attr(note, "aria-label", tr!("sqlite.execute_phone.running_for_secs_seconds", secs = stencil_i18n::Arg::display(&secs)));
 			ui.set_text(note, &elapsed_text(secs));
 		}
 	}

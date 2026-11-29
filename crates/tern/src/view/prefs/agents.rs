@@ -120,7 +120,7 @@ fn choices(app: &Tern) -> Vec<(String, String, String)> {
 	let sub = if omp {
 		String::new()
 	} else {
-		String::from("not found")
+		stencil_i18n::tr!("prefs.agents.not_found").into_owned()
 	};
 	std::iter::once((String::from("omp"), String::from(DEFAULT_AGENT), sub))
 		.chain(found)
@@ -139,21 +139,22 @@ fn chosen<'a>(choices: &'a [(String, String, String)], command: &str) -> Option<
 /// Default: the agent agent blocks run (a menu, or a command of your own)
 /// and where they open.
 fn default(app: &mut Tern) {
-	let sec = section(app, "Default");
+	let sec = section(app, &stencil_i18n::tr!("prefs.agents.default"));
 	let choices = choices(app);
 	let command = app.session.settings.agent_command.clone();
-	let shown = chosen(&choices, &command).map_or_else(|| String::from("Custom"), str::to_owned);
-	let custom = shown == "Custom";
+	let choice = chosen(&choices, &command);
+	let custom = choice.is_none();
+	let shown = choice.map_or_else(|| stencil_i18n::tr!("prefs.agents.custom").into_owned(), str::to_owned);
 	let ctl = row(
 		app,
 		sec,
-		"Agent",
-		&format!("What agent blocks ({}) run.", key(Command::NewAgentBlock, "cmd+shift+a")),
+		&stencil_i18n::tr!("prefs.agents.agent"),
+		&stencil_i18n::tr!("prefs.agents.what_agent_blocks_shortcut_run", shortcut = stencil_i18n::Arg::display(&(key(Command::NewAgentBlock, "cmd+shift+a")))),
 	);
 	let choices: Rc<[(String, String, String)]> = choices.into();
 	let ui = &mut app.ui;
 	let r = ui!(ui, ctl =>
-		<button class="btn sm pf-pick" aria-label="Agent" aria-haspopup="menu">
+		<button class="btn sm pf-pick" aria-label={stencil_i18n::tr!("prefs.agents.agent")} aria-haspopup="menu">
 			<span class="v">{shown}</span><i:chev/>
 		</button>
 	);
@@ -182,7 +183,7 @@ fn default(app: &mut Tern) {
 				})
 			})
 			.collect();
-		let item = MenuItem::new("Custom command…");
+		let item = MenuItem::new(stencil_i18n::tr!("prefs.agents.custom_command"));
 		let item = if picked { item } else { item.lead(Icon::Check) };
 		items.push(item.on_click(move |app: &mut Tern| {
 			if picked {
@@ -197,8 +198,8 @@ fn default(app: &mut Tern) {
 		text(
 			app,
 			sec,
-			"Agent command",
-			"What agent blocks run through the shell.",
+			&stencil_i18n::tr!("prefs.agents.agent_command"),
+			&stencil_i18n::tr!("prefs.agents.what_agent_blocks_run_through_the_shell"),
 			DEFAULT_AGENT,
 			|s| s.agent_command.clone(),
 			|s, v| s.agent_command = v,
@@ -207,13 +208,12 @@ fn default(app: &mut Tern) {
 	segmented(
 		app,
 		sec,
-		"Agent opens",
-		"Where a new agent block goes. Replace takes the tab's only pane when it is a shell idle at \
-		 its prompt, and splits otherwise.",
+		&stencil_i18n::tr!("prefs.agents.agent_opens"),
+		&stencil_i18n::tr!("prefs.agents.where_a_new_agent_block_goes_replace"),
 		&[
-			(AgentPlacement::Split, "Split"),
-			(AgentPlacement::ReplaceIfAlone, "Replace"),
-			(AgentPlacement::NewTab, "New tab"),
+			(AgentPlacement::Split, &stencil_i18n::tr!("prefs.agents.split")),
+			(AgentPlacement::ReplaceIfAlone, &stencil_i18n::tr!("prefs.agents.replace")),
+			(AgentPlacement::NewTab, &stencil_i18n::tr!("prefs.agents.new_tab")),
 		],
 		|s| s.agent_placement,
 		|s, v| s.agent_placement = v,
@@ -223,22 +223,20 @@ fn default(app: &mut Tern) {
 /// Notifications: which agent events post a system notification while Tern
 /// is not the active app ([`crate::view::notices`]).
 fn notifications(app: &mut Tern) {
-	let sec = section(app, "Notifications");
+	let sec = section(app, &stencil_i18n::tr!("prefs.agents.notifications"));
 	switch(
 		app,
 		sec,
-		"Needs attention",
-		"While Tern is in the background, an agent waiting for you (blocked or asking) posts a \
-		 system notification. Clicking it goes to the agent's pane.",
+		&stencil_i18n::tr!("prefs.agents.needs_attention"),
+		&stencil_i18n::tr!("prefs.agents.while_tern_is_in_the_background_an"),
 		|s| s.agents.notify_needs_attention,
 		|s, v| s.agents.notify_needs_attention = v,
 	);
 	switch(
 		app,
 		sec,
-		"Turn finished",
-		"While Tern is in the background, an agent finishing or failing its turn posts a system \
-		 notification.",
+		&stencil_i18n::tr!("prefs.agents.turn_finished"),
+		&stencil_i18n::tr!("prefs.agents.while_tern_is_in_the_background_an_2"),
 		|s| s.agents.notify_turn_finished,
 		|s, v| s.agents.notify_turn_finished = v,
 	);
@@ -247,17 +245,15 @@ fn notifications(app: &mut Tern) {
 		switch(
 			app,
 			sec,
-			"Live Activity",
-			"While agents on a connected computer work and Tern is not in front, the Lock Screen \
-			 shows what they are doing, and lets you allow or deny what one asks. Needs one of the \
-			 notifications above.",
+			&stencil_i18n::tr!("prefs.agents.live_activity"),
+			&stencil_i18n::tr!("prefs.agents.while_agents_on_a_connected_computer_work"),
 			|s| s.agents.live_activity,
 			|s, v| s.agents.live_activity = v,
 		);
 	}
 	#[cfg(native)]
 	if let Some(line) = push_line(app) {
-		let ctl = row(app, sec, "While Tern is closed", &line);
+		let ctl = row(app, sec, &stencil_i18n::tr!("prefs.agents.while_tern_is_closed"), &line);
 		if let Some(status) = app.ui.parent(ctl) {
 			app.ui.add_class(status, "push-status");
 		}
@@ -287,22 +283,20 @@ fn acp_chats(app: &mut Tern) {
 	{
 		host_agents(app).auto_acp = Some(saved);
 	}
-	let sec = section(app, "ACP chats");
+	let sec = section(app, &stencil_i18n::tr!("prefs.agents.acp_chats"));
 	switch(
 		app,
 		sec,
-		"Open agent commands as ACP chats",
-		"Typing claude, codex or copilot in a new Tern shell opens it in Tern's chat over ACP; the \
-		 first one asks once. `command claude` runs its own interface.",
+		&stencil_i18n::tr!("prefs.agents.open_agent_commands_as_acp_chats"),
+		&stencil_i18n::tr!("prefs.agents.typing_claude_codex_or_copilot_in_a"),
 		|s| s.agents.opens_chats(),
 		|s, v| s.agents.auto_acp = Some(v),
 	);
 	switch(
 		app,
 		sec,
-		"Show Claude's thinking",
-		"Claude's chat shows a summary of its reasoning as it works. MAX_THINKING_TOKENS=0 in the \
-		 environment turns thinking off.",
+		&stencil_i18n::tr!("prefs.agents.show_claude_s_thinking"),
+		&stencil_i18n::tr!("prefs.agents.claude_s_chat_shows_a_summary_of"),
 		|s| s.agents.show_claude_thinking,
 		|s, v| s.agents.show_claude_thinking = v,
 	);
@@ -318,25 +312,22 @@ fn acp_chats(app: &mut Tern) {
 		let found = agent
 			.cli_path
 			.as_ref()
-			.map_or_else(|| String::from("Not installed"), |p| format!("Found at {}", p.display()));
+			.map_or_else(|| stencil_i18n::tr!("prefs.agents.not_installed").into_owned(), |p| stencil_i18n::tr!("prefs.agents.found_at_path", path = stencil_i18n::Arg::display(&(p.display()))));
 		let adapter = match (&agent.launch, &agent.installed) {
-			(Launch::Npm { .. }, Some(installed)) => format!(" · adapter {}", installed.version),
-			(Launch::Npm { .. }, None) => String::from(" · adapter installs on first use"),
+			(Launch::Npm { .. }, Some(installed)) => stencil_i18n::tr!("prefs.agents.adapter_version", version = stencil_i18n::Arg::display(&(installed.version))),
+			(Launch::Npm { .. }, None) => stencil_i18n::tr!("prefs.agents.adapter_installs_on_first_use").into_owned(),
 			_ => String::new(),
 		};
 		let name = &agent.name;
 		let sec = section(app, name);
 		let ctl = agent_row(app, sec, &agent, &format!("{found}{adapter}"));
 		super::remote::place_key(app, ctl, "agents.keep_tui");
-		let label = format!("Open {name} as an ACP chat");
+		let label = stencil_i18n::tr!("prefs.agents.open_name_as_an_acp_chat", name = stencil_i18n::Arg::display(&(name)));
 		let ctl = row(
 			app,
 			sec,
 			&label,
-			&format!(
-				"Typing {} in a new Tern shell opens Tern's chat. Off, it runs {name}'s own interface.",
-				agent.id
-			),
+			&stencil_i18n::tr!("prefs.agents.typing_command_in_a_new_tern_shell", command = stencil_i18n::Arg::display(&(agent.id)), name = stencil_i18n::Arg::display(&(name))),
 		);
 		super::remote::place_key(app, ctl, "agents.keep_tui");
 		let on = !host_agents(app).keep_tui.contains(&agent.id);
@@ -361,11 +352,8 @@ fn acp_chats(app: &mut Tern) {
 		let ctl = row(
 			app,
 			sec,
-			&format!("Use {name}'s own file and terminal tools"),
-			&format!(
-				"In its ACP chat, {name} reads and edits files and runs commands itself instead of \
-				 through Tern."
-			),
+			&stencil_i18n::tr!("prefs.agents.use_name_s_own_file_and_terminal", name = stencil_i18n::Arg::display(&(name))),
+			&stencil_i18n::tr!("prefs.agents.in_its_acp_chat_name_reads_and", name = stencil_i18n::Arg::display(&name)),
 		);
 		super::remote::place_key(app, ctl, "agents.own_tools");
 		let own = host_agents(app).own_tools.contains(&agent.id);
@@ -388,7 +376,7 @@ fn own_tools_switch(
 	on: bool,
 	flip: impl Fn(&mut AgentSettings) -> Option<bool> + 'static,
 ) {
-	let label = format!("Use {name}'s own file and terminal tools");
+	let label = stencil_i18n::tr!("prefs.agents.use_name_s_own_file_and_terminal", name = stencil_i18n::Arg::display(&(name)));
 	stencil_ui::Component::mount(
 		stencil_kit::Switch::default()
 			.checked(on)
@@ -420,7 +408,7 @@ fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
 		Some(error) => error.to_owned(),
 		None => hint.to_owned(),
 	};
-	let ctl = actions(app, sec, "Command line tool", &hint);
+	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.agents.command_line_tool"), &hint);
 	let ui = &mut app.ui;
 	if let Some(job) = job.filter(|j| j.running()) {
 		ui!(ui, ctl => <span class="pf-db-path">{job.step}</span>);
@@ -433,9 +421,9 @@ fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
 	let current = installed.is_some() && installed == agent.version.as_deref();
 	if !current {
 		let label = if installed.is_some() {
-			"Update"
+			stencil_i18n::tr!("prefs.agents.update")
 		} else {
-			"Install"
+			stencil_i18n::tr!("prefs.agents.install")
 		};
 		let id = agent.id.clone();
 		ui!(ui, ctl =>
@@ -453,7 +441,7 @@ fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
 				app.session.agents.remove(&id);
 				kit::refresh(app);
 				app.render();
-			}}>"Remove"</button>
+			}}>{stencil_i18n::tr!("prefs.agents.remove")}</button>
 		);
 	}
 	ctl
@@ -463,12 +451,12 @@ fn agent_row(app: &mut Tern, sec: NodeId, agent: &Agent, hint: &str) -> NodeId {
 /// only Default). The Custom agents list editor.
 #[cfg(desktop)]
 fn custom_list(app: &mut Tern) {
-	let sec = section(app, "Custom agents");
+	let sec = section(app, &stencil_i18n::tr!("prefs.agents.custom_agents"));
 	let ctl = actions(
 		app,
 		sec,
-		"Agents",
-		"Commands that speak ACP over stdio. Environment variables are set in settings.json.",
+		&stencil_i18n::tr!("prefs.agents.agents"),
+		&stencil_i18n::tr!("prefs.agents.commands_that_speak_acp_over_stdio_environment"),
 	);
 	super::remote::place_key(app, ctl, "agents.custom");
 	let agents = host_agents(app).custom.clone();
@@ -481,7 +469,7 @@ fn custom_list(app: &mut Tern) {
 	}
 	let claims = Rc::new(RefCell::new(claims));
 	let ui = &mut app.ui;
-	kit::EditableList::add(ui, ctl, Icon::Plus, "Add", |app: &mut Tern| {
+	kit::EditableList::add(ui, ctl, Icon::Plus, &stencil_i18n::tr!("prefs.agents.add"), |app: &mut Tern| {
 		let custom = &mut host_agents(app).custom;
 		let id = (1..=custom.len() + 1)
 			.map(|n| format!("agent-{n}"))
@@ -489,7 +477,7 @@ fn custom_list(app: &mut Tern) {
 			.unwrap_or_default();
 		custom.push(CustomAgent {
 			id,
-			name: String::from("My agent"),
+			name: stencil_i18n::tr!("prefs.agents.my_agent").into_owned(),
 			command: String::new(),
 			args: Vec::new(),
 			env: BTreeMap::new(),
@@ -497,21 +485,21 @@ fn custom_list(app: &mut Tern) {
 		kit::refresh(app);
 		kit::save(app, At::Host);
 	});
-	let list = kit::EditableList::mount(ui, sec, agents.len(), "No custom agents.");
+	let list = kit::EditableList::mount(ui, sec, agents.len(), &stencil_i18n::tr!("prefs.agents.no_custom_agents"));
 	ui.add_class(list.root, "pf-db-list");
 	for (i, agent) in agents.iter().enumerate() {
 		let (claims_id, claims_remove) = (Rc::clone(&claims), Rc::clone(&claims));
 		let row = list.row(ui, "pf-db-ft");
 		let r = ui!(ui, row =>
 				<div class="pf-db-ft-in">
-					<input ref=name class="pf-in" placeholder="Name" autocomplete="off" spellcheck="false"
-						aria-label="Name"
+					<input ref=name class="pf-in" placeholder={stencil_i18n::tr!("prefs.agents.name")} autocomplete="off" spellcheck="false"
+						aria-label={stencil_i18n::tr!("prefs.agents.name")}
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();
 							edit(app, i, |a| a.name = v);
 						}}/>
-					<input ref=id class="pf-in" placeholder="Id" autocomplete="off" spellcheck="false"
-						aria-label="Id"
+					<input ref=id class="pf-in" placeholder={stencil_i18n::tr!("prefs.agents.id")} autocomplete="off" spellcheck="false"
+						aria-label={stencil_i18n::tr!("prefs.agents.id")}
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();
 							edit(app, i, |a| a.id = v);
@@ -521,14 +509,14 @@ fn custom_list(app: &mut Tern) {
 								super::seen(app);
 							}
 						}}/>
-					<input ref=command class="pf-in mono" placeholder="Command" autocomplete="off" spellcheck="false"
-						aria-label="Command"
+					<input ref=command class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.agents.command")} autocomplete="off" spellcheck="false"
+						aria-label={stencil_i18n::tr!("prefs.agents.command")}
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();
 							edit(app, i, |a| a.command = v);
 						}}/>
-					<input ref=args class="pf-in mono" placeholder="Arguments" autocomplete="off" spellcheck="false"
-						aria-label="Arguments"
+					<input ref=args class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.agents.arguments")} autocomplete="off" spellcheck="false"
+						aria-label={stencil_i18n::tr!("prefs.agents.arguments")}
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = split_args(app.ui.input_value(ev.current));
 							edit(app, i, |a| a.args = v);
@@ -536,7 +524,7 @@ fn custom_list(app: &mut Tern) {
 					<div ref=btns class="pf-btns"/>
 				</div>
 		);
-		kit::EditableList::action(ui, row, Icon::Trash, "Remove", "Remove", move |app: &mut Tern| {
+		kit::EditableList::action(ui, row, Icon::Trash, &stencil_i18n::tr!("prefs.agents.remove"), &stencil_i18n::tr!("prefs.agents.remove"), move |app: &mut Tern| {
 			let agents = host_agents(app);
 			if claims_remove.borrow_mut().remove(agents, i) {
 				kit::refresh(app);
@@ -544,13 +532,13 @@ fn custom_list(app: &mut Tern) {
 			}
 		});
 		let name = if agent.name.trim().is_empty() {
-			"the agent"
+			stencil_i18n::tr!("prefs.agents.unnamed_agent")
 		} else {
-			agent.name.as_str()
+			std::borrow::Cow::Borrowed(agent.name.as_str())
 		};
 		let on = claims.borrow().owns[i].is_some();
 		let claims = Rc::clone(&claims);
-		own_tools_switch(ui, r.btns, name, on, move |agents| claims.borrow_mut().flip(agents, i));
+		own_tools_switch(ui, r.btns, &name, on, move |agents| claims.borrow_mut().flip(agents, i));
 		ui.set_input_value(r.name, &agent.name);
 		ui.set_input_value(r.id, &agent.id);
 		ui.set_input_value(r.command, &agent.command);
@@ -562,13 +550,12 @@ fn custom_list(app: &mut Tern) {
 /// agents it goes to and a switch (desktop).
 #[cfg(desktop)]
 fn mcp_list(app: &mut Tern) {
-	let sec = section(app, "MCP servers");
+	let sec = section(app, &stencil_i18n::tr!("prefs.agents.mcp_servers"));
 	let ctl = actions(
 		app,
 		sec,
-		"Servers",
-		"Tools agents get in Tern's chat. Environment variables and headers are set in \
-		 settings.json; ${VAR} reads the environment.",
+		&stencil_i18n::tr!("prefs.agents.servers"),
+		&stencil_i18n::tr!("prefs.agents.tools_agents_get_in_tern_s_chat", syntax = "${VAR}"),
 	);
 	super::remote::place_key(app, ctl, "agents.mcp");
 	let servers = host_agents(app).mcp.clone();
@@ -581,7 +568,7 @@ fn mcp_list(app: &mut Tern) {
 		.collect::<Vec<_>>()
 		.into();
 	let ui = &mut app.ui;
-	kit::EditableList::add(ui, ctl, Icon::Plus, "Add", |app: &mut Tern| {
+	kit::EditableList::add(ui, ctl, Icon::Plus, &stencil_i18n::tr!("prefs.agents.add"), |app: &mut Tern| {
 		let mcp = &mut host_agents(app).mcp;
 		let name = (1..=mcp.len() + 1)
 			.map(|n| format!("server-{n}"))
@@ -600,22 +587,22 @@ fn mcp_list(app: &mut Tern) {
 		kit::refresh(app);
 		kit::save(app, At::Host);
 	});
-	let list = kit::EditableList::mount(ui, sec, servers.len(), "No MCP servers.");
+	let list = kit::EditableList::mount(ui, sec, servers.len(), &stencil_i18n::tr!("prefs.agents.no_mcp_servers"));
 	ui.add_class(list.root, "pf-db-list");
 	for (i, server) in servers.iter().enumerate() {
 		let on = server.enabled;
 		let row = list.row(ui, "pf-db-ft");
 		let r = ui!(ui, row =>
 				<div ref=fields class="pf-db-ft-in">
-					<input ref=name class="pf-in" placeholder="Name" autocomplete="off" spellcheck="false"
-						aria-label="Name"
+					<input ref=name class="pf-in" placeholder={stencil_i18n::tr!("prefs.agents.name")} autocomplete="off" spellcheck="false"
+						aria-label={stencil_i18n::tr!("prefs.agents.name")}
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();
 							edit_mcp(app, i, |s| s.name = v);
 						}}/>
 				</div>
 		);
-		kit::EditableList::action(ui, row, Icon::Trash, "Remove", "Remove", move |app: &mut Tern| {
+		kit::EditableList::action(ui, row, Icon::Trash, &stencil_i18n::tr!("prefs.agents.remove"), &stencil_i18n::tr!("prefs.agents.remove"), move |app: &mut Tern| {
 			let mcp = &mut host_agents(app).mcp;
 			if i < mcp.len() {
 				mcp.remove(i);
@@ -628,8 +615,8 @@ fn mcp_list(app: &mut Tern) {
 		match &server.transport {
 			McpTransport::Stdio { command, args, .. } => {
 				let input = ui!(ui, fields =>
-					<input class="pf-in mono" placeholder="Command" autocomplete="off" spellcheck="false"
-						aria-label="Command"
+					<input class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.agents.command")} autocomplete="off" spellcheck="false"
+						aria-label={stencil_i18n::tr!("prefs.agents.command")}
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();
 							edit_mcp(app, i, |s| {
@@ -642,8 +629,8 @@ fn mcp_list(app: &mut Tern) {
 				.root;
 				ui.set_input_value(input, command);
 				let input = ui!(ui, fields =>
-					<input class="pf-in mono" placeholder="Arguments" autocomplete="off" spellcheck="false"
-						aria-label="Arguments"
+					<input class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.agents.arguments")} autocomplete="off" spellcheck="false"
+						aria-label={stencil_i18n::tr!("prefs.agents.arguments")}
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = split_args(app.ui.input_value(ev.current));
 							edit_mcp(app, i, |s| {
@@ -659,7 +646,7 @@ fn mcp_list(app: &mut Tern) {
 			McpTransport::Http { url, .. } | McpTransport::Sse { url, .. } => {
 				let input = ui!(ui, fields =>
 					<input class="pf-in" placeholder="https://…" autocomplete="off" spellcheck="false"
-						aria-label="URL"
+						aria-label={stencil_i18n::tr!("prefs.agents.url")}
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();
 							edit_mcp(app, i, |s| {
@@ -679,10 +666,10 @@ fn mcp_list(app: &mut Tern) {
 		let who = served(&server.agents, &catalog);
 		let b = ui!(ui, fields =>
 			<div class="pf-btns">
-				<button ref=transport class="btn sm pf-pick" aria-label="Transport" aria-haspopup="menu">
+				<button ref=transport class="btn sm pf-pick" aria-label={stencil_i18n::tr!("prefs.agents.transport")} aria-haspopup="menu">
 					<span class="v">{transport}</span><i:chev/>
 				</button>
-				<button ref=agents class="btn sm pf-pick" aria-label="Agents" aria-haspopup="menu">
+				<button ref=agents class="btn sm pf-pick" aria-label={stencil_i18n::tr!("prefs.agents.agents")} aria-haspopup="menu">
 					<span class="v">{who}</span><i:chev/>
 				</button>
 			</div>
@@ -690,8 +677,8 @@ fn mcp_list(app: &mut Tern) {
 		stencil_ui::Component::mount(
 			stencil_kit::Switch::default()
 				.checked(on)
-				.aria_label("Enabled")
-				.title("Enabled")
+				.aria_label(stencil_i18n::tr!("prefs.agents.enabled"))
+				.title(stencil_i18n::tr!("prefs.agents.enabled"))
 				.on_change(move |app: &mut Tern, on| {
 					let Some(server) = host_agents(app).mcp.get_mut(i) else {
 						return;
@@ -745,7 +732,7 @@ fn mcp_list(app: &mut Tern) {
 			else {
 				return;
 			};
-			let all = MenuItem::new("All agents");
+			let all = MenuItem::new(stencil_i18n::tr!("prefs.agents.all_agents"));
 			let all = if listed.is_empty() {
 				all.lead(Icon::Check)
 			} else {
@@ -829,7 +816,7 @@ fn transport_name(label: &str) -> &'static str {
 #[cfg(desktop)]
 fn served(agents: &[String], catalog: &[(String, String)]) -> String {
 	if agents.is_empty() {
-		return String::from("All agents");
+		return stencil_i18n::tr!("prefs.agents.all_agents").into_owned();
 	}
 	agents
 		.iter()
@@ -1017,7 +1004,7 @@ mod tests {
 
 	#[test]
 	fn mcp_transport_changes_keep_what_carries_over() {
-		let headers = BTreeMap::from([(String::from("Authorization"), String::from("Bearer x"))]);
+		let headers = BTreeMap::from([(stencil_i18n::tr!("prefs.agents.authorization").into_owned(), stencil_i18n::tr!("prefs.agents.bearer_x").into_owned())]);
 		let http =
 			McpTransport::Http { url: "https://a.example/mcp".into(), headers: headers.clone() };
 		assert_eq!(retransport(&http, "sse"), McpTransport::Sse {
@@ -1044,7 +1031,7 @@ mod tests {
 
 	#[test]
 	fn mcp_agents_toggle_and_read_by_name() {
-		let catalog = [(String::from("claude"), String::from("Claude Code"))];
+		let catalog = [(String::from("claude"), stencil_i18n::tr!("prefs.agents.claude_code").into_owned())];
 		let mut agents = Vec::new();
 		assert_eq!(served(&agents, &catalog), "All agents");
 		toggle_agent(&mut agents, "claude");
@@ -1057,7 +1044,7 @@ mod tests {
 	fn custom(id: &str) -> CustomAgent {
 		CustomAgent {
 			id:      id.into(),
-			name:    String::from("Mine"),
+			name:    stencil_i18n::tr!("prefs.agents.mine").into_owned(),
 			command: String::from("mine-acp"),
 			args:    Vec::new(),
 			env:     BTreeMap::new(),

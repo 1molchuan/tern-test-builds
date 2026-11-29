@@ -50,16 +50,16 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 		"timer",
 		lua.create_function(move |_, (ms, func): (f64, Function)| {
 			if !ms.is_finite() {
-				return Err(mlua::Error::runtime("tern.timer: ms must be finite"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("timer.invalid_time")));
 			}
 			let state = weak
 				.upgrade()
-				.ok_or_else(|| mlua::Error::runtime("the plugin is gone"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("timer.plugin_gone")))?;
 			// A negative delay is due at once.
 			let due = Duration::try_from_secs_f64(ms.max(0.0) / 1000.0)
 				.ok()
 				.and_then(|delay| state.clock.now().checked_add(delay))
-				.ok_or_else(|| mlua::Error::runtime("tern.timer: ms is too large"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("timer.too_large")))?;
 			let id = state.id();
 			let scope = state.callback_scope.get();
 			state

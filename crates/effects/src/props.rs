@@ -40,7 +40,7 @@ static TIME: LazyLock<Property> = LazyLock::new(|| {
 fn finite_time(input: &mut Parser<'_>) -> PResult<Value> {
 	let t = grammar::time(input)?;
 	if !t.is_finite() {
-		return invalid("time must be finite");
+		return invalid(stencil_i18n::tr!("css.time-finite"));
 	}
 	Ok(Value::Time(t))
 }

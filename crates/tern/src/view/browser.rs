@@ -46,6 +46,7 @@ use std::time::Duration;
 
 #[cfg(native)]
 use flume::{Receiver, Sender};
+use stencil_i18n::tr;
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 #[cfg(native)]
@@ -384,7 +385,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, page: Page) -> BrowserVie
 	}
 	// The phone's ⋯ ends the address pill (the CSS shows it there only).
 	ui!(ui, view.toolbar() =>
-		<button class="icon-btn kit-web-btn bw-more tp-press tp-btn" aria-label="More" title="More"
+		<button class="icon-btn kit-web-btn bw-more tp-press tp-btn" aria-label={tr!("stage.browser.more")} title={tr!("stage.browser.more")}
 			aria-haspopup="dialog"
 			on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 			on:click={move |app: &mut Tern, ev| actions(app, id, ev.current)}><i:more/></button>
@@ -623,7 +624,7 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 		.and_then(Pane::page)
 		.map(|page| page.title.clone())
 		.filter(|t| !t.is_empty())
-		.unwrap_or_else(|| "Page".to_owned());
+		.unwrap_or_else(|| tr!("stage.browser.page").into_owned());
 	let store = super::webdata::chip_label(&app.session, id);
 	let site = app
 		.session
@@ -637,8 +638,8 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 		.class("bw-actions");
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
-		let page = phone_sheet::group(ui, parts.page, "Page");
-		Row::new("Reload")
+		let page = phone_sheet::group(ui, parts.page, &tr!("stage.browser.page"));
+		Row::new(tr!("stage.browser.reload"))
 			.icon(Icon::Redo)
 			.key("reload")
 			.on_click(move |app| {
@@ -649,25 +650,25 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 				}
 			})
 			.mount(ui, page);
-		Row::new("Find on page")
+		Row::new(tr!("stage.browser.find_on_page"))
 			.icon(Icon::Search)
 			.chevron()
 			.key("find")
 			.on_click(move |app| find_page(app, id))
 			.mount(ui, page);
-		let share = phone_sheet::group(ui, parts.page, "Share");
+		let share = phone_sheet::group(ui, parts.page, &tr!("stage.browser.share"));
 		let link = url.clone();
-		Row::new("Copy link")
+		Row::new(tr!("stage.browser.copy_link"))
 			.icon(Icon::Link)
 			.key("copy")
 			.on_click(move |app| {
 				phone_sheet::close(app);
 				app.ui.copy(link.clone());
-				stencil_kit::toast(&mut app.ui, "Copied", &link);
+				stencil_kit::toast(&mut app.ui, &tr!("stage.browser.copied"), &link);
 			})
 			.mount(ui, share);
 		let link = url.clone();
-		Row::new("Share…")
+		Row::new(tr!("stage.browser.share_2"))
 			.icon(Icon::Share)
 			.key("share")
 			.on_click(move |app| {
@@ -678,7 +679,7 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 			})
 			.mount(ui, share);
 		let link = url.clone();
-		Row::new("Open in Safari")
+		Row::new(tr!("stage.browser.open_in_safari"))
 			.icon(Icon::Compass)
 			.key("outside")
 			.on_click(move |app| {
@@ -686,9 +687,9 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 				app.system.open_url(&link);
 			})
 			.mount(ui, share);
-		let tools = phone_sheet::group(ui, parts.page, "Tools");
+		let tools = phone_sheet::group(ui, parts.page, &tr!("stage.browser.tools"));
 		if let Some(store) = store {
-			Row::new("Website data")
+			Row::new(tr!("stage.browser.website_data"))
 				.icon(Icon::Globe)
 				.value(store)
 				.chevron()
@@ -699,7 +700,7 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 				})
 				.mount(ui, tools);
 		}
-		Row::new("Web Inspector")
+		Row::new(tr!("stage.browser.web_inspector"))
 			.icon(Icon::Code)
 			.key("inspector")
 			.on_click(move |app| {
@@ -715,10 +716,10 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 /// Find on page, a page of the ⋯ sheet: what is typed is found in browser
 /// block `id`'s page (the engine's own find, from the next match on).
 fn find_page(app: &mut Tern, id: u64) {
-	phone_sheet::push(app, "Find on page", move |app, page| {
+	phone_sheet::push(app, tr!("stage.browser.find_on_page"), move |app, page| {
 		let field = TextField::<Tern>::default()
-			.label("Find on page")
-			.placeholder("Find on page")
+			.label(tr!("stage.browser.find_on_page"))
+			.placeholder(tr!("stage.browser.find_on_page"))
 			.on_commit(move |app, text| find_next(app, id, text))
 			.mount(&mut app.ui, page);
 		app.ui.add_class(field.root, "bw-find");
@@ -887,7 +888,7 @@ impl Script {
 					Some((id, *app.ui.children(bar).last()?))
 				});
 				let Some((id, more)) = more else {
-					return Err(CommandError::Failed(String::from("no browser block has focus")));
+					return Err(CommandError::Failed(tr!("stage.browser.no_browser_block_has_focus").into_owned()));
 				};
 				actions(app, id, more);
 			},

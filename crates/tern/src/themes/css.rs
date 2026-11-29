@@ -53,7 +53,7 @@ pub(super) struct Sheet {
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(super) enum Error {
 	/// A leading `@import` that names no theme the way a theme names one.
-	#[error("@import must name a theme as a string: @import \"dark-nord\";")]
+	#[error("{}", stencil_i18n::tr!("cli.themes_css.error_import"))]
 	Import,
 }
 

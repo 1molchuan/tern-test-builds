@@ -1,0 +1,17 @@
+[change]
+base_len = "تبدیلیوں کے مجموعے کو {expected} بائٹس درکار ہیں، مگر متن میں {actual} بائٹس ہیں"
+char_boundary = "آفسیٹ {at} کسی کریکٹر کی حد پر نہیں ہے"
+out_of_bounds = "ترمیم {range} متن کے اختتام ({base_len} بائٹس) سے آگے ہے"
+unordered = "ترمیم {range} درست ترتیب میں نہیں ہے یا کسی دوسری ترمیم سے متجاوز ہے"
+
+[encoding]
+mixed = "ملا جلا"
+restart = "انکوڈنگ {assumed} نہیں ہے: {fallback} کے طور پر دوبارہ ڈی کوڈ کریں"
+
+[ot]
+base_len = "تبدیلی کو {actual} بائٹس درکار ہیں، مگر متن میں {expected} بائٹس تھیں"
+future = "بیس {base} ورژن {version} سے آگے ہے"
+stale = "بیس {base} قدیم ترین ورژن {oldest} سے بھی پرانا ہے"
+
+[search]
+multiline = "پیٹرن صرف ایک ہی سطر کے اندر میچ ہوتے ہیں"

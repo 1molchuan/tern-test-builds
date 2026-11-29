@@ -7,6 +7,7 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
+stencil-i18n.workspace = true
 # The data types cross the session daemon's wire: a remote host's processes.
 serde.workspace = true
 

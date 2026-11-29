@@ -1,0 +1,182 @@
+[action]
+cancel = "منسوخ کریں"
+close = "بند کریں"
+
+[avatar]
+account = "اکاؤنٹ"
+
+[breadcrumbs]
+label = "صفحے کا راستہ"
+options_for = "{item} کے اختیارات"
+overflow = "راستے کے مزید حصے"
+
+[browser]
+address = "پتہ"
+address_prompt = "تلاش کریں یا پتہ درج کریں"
+blank_help = "اوپر پتہ یا تلاش کی عبارت درج کریں"
+loading = "لوڈ ہو رہا ہے…"
+loads_from = "{via} سے لوڈ ہوتا ہے"
+new_page = "نیا صفحہ"
+open_default = "طے شدہ براؤزر میں کھولیں"
+open_external = "طے شدہ براؤزر میں کھولیں"
+predictions = "تلاش کی تجاویز"
+reload = "دوبارہ لوڈ کریں"
+reloading = "{error} دوبارہ لوڈ ہو رہا ہے…"
+security_key = "اس صفحے نے سیکیورٹی کی یا پاس کی مانگی ہے، مگر اسے یہاں استعمال نہیں کیا جا سکتا۔"
+stop = "روکیں"
+toolbar = "براؤزر"
+website_data = "ویب سائٹ کا ڈیٹا: {label}"
+
+[caret]
+bar = "پٹی"
+blaze = "شعلہ"
+block = "بلاک"
+boom = "دھماکا"
+box_boom = "چوکور دھماکا"
+box_ripple = "چوکور لہر"
+comet = "دمدار ستارہ"
+echo = "گونج"
+off = "بند"
+ripple = "لہر"
+soft = "نرم"
+sparks = "چنگاریاں"
+underline = "زیرِ خط"
+warp = "تراو"
+
+[cell]
+expected = "px (2, -1) یا فیصد (\"20%\")"
+invalid = "px کی صحیح عددی قدر (2, -1) یا فیصد (20%) درکار ہے"
+
+[color]
+colors = "رنگ"
+custom = "اپنی پسند کا رنگ"
+custom_help = "اپنی پسند کا رنگ  {horizontal} رنگت · {vertical} شیڈ"
+hex = "ہیکس رنگ"
+none = "کوئی نہیں"
+picker = "رنگ"
+recent = "حالیہ"
+recent_colors = "حالیہ رنگ"
+swatches = "رنگوں کے نمونے"
+
+[completion]
+more = "مزید {count} · نتائج کم کرنے کے لیے ٹائپ کریں"
+
+[drag]
+canceled = "گھسیٹنے کا عمل منسوخ ہو گیا"
+complete = "چھوڑنے کا عمل مکمل ہو گیا"
+
+[field]
+clear = "صاف کریں"
+decrease = "کم کریں"
+filter = "فلٹر"
+increase = "بڑھائیں"
+
+[form]
+required = "ضروری"
+
+[grid]
+cell_value = "خانے کی قدر"
+select_all = "سب منتخب کریں"
+
+[json_tree]
+array = "ارے({count})"
+copy_path = "پاتھ کاپی کریں"
+copy_value = "قدر کاپی کریں"
+show_more = "مزید {count} دکھائیں ({left} باقی)"
+
+[key]
+command = "کمانڈ"
+control = "کنٹرول"
+escape = "اسکیپ"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "واپس"
+forward = "آگے"
+
+[pager]
+first = "پہلا صفحہ"
+last = "آخری صفحہ"
+next = "اگلا صفحہ"
+numbered = "{label} {number}"
+page = "صفحہ"
+previous = "پچھلا صفحہ"
+range = "{first, number} – {last, number}، کل {total, number}"
+
+[palette]
+name = "کمانڈ پیلیٹ"
+
+[prefs]
+add_shortcut = "شارٹ کٹ شامل کریں"
+add_shortcut_for = "{label} کے لیے شارٹ کٹ شامل کریں"
+back_to = "{title} پر واپس جائیں"
+changed = "طے شدہ ترتیب سے مختلف"
+changed_count = "{count} ترتیبات طے شدہ حالت سے مختلف ہیں"
+changed_default = "طے شدہ قدر سے مختلف: {default}"
+close = "{title} بند کریں"
+decrease = "{label} کم کریں"
+disabled_page = "{title} · {reason}"
+done = "ہو گیا"
+eyebrow = "{index} · {title}"
+hidden = "پوشیدہ"
+increase = "{label} بڑھائیں"
+label_value = "{label}: {value}"
+open_section = "{page} کا سیکشن {section} کھولیں"
+pages = "صفحات"
+remove_shortcut = "{name} ہٹائیں"
+remove_shortcut_from = "{label} سے {name} ہٹائیں"
+reorder = "ترتیب بدلنے کے لیے گھسیٹیں"
+reset = "اصل سائز بحال کریں"
+reset_default = "طے شدہ ترتیب بحال کریں"
+search = "ترتیبات تلاش کریں"
+search_count = "تلاش · {count} {count, plural, one {ترتیب} other {ترتیبات}}"
+search_hint = "کوئی چھوٹا لفظ یا کسی صفحے کا نام آزمائیں۔"
+search_matches = "“{query}” سے ملتی جلتی ترتیبات"
+search_none = "“{query}” سے ملتی جلتی کوئی ترتیب نہیں ملی"
+shortcut_prompt = "شارٹ کٹ درج کریں"
+shortcuts_changed = "طے شدہ ترتیبات سے مختلف"
+shortcuts_restore = "طے شدہ شارٹ کٹس بحال کریں"
+shortcuts_restore_for = "{label} کے طے شدہ شارٹ کٹس بحال کریں"
+suggestions = "تجاویز"
+suggestions_for = "{label} کے لیے تجاویز"
+type_value = "{label} ٹائپ کریں"
+
+[search]
+label = "تلاش کریں"
+no_matches = "کوئی مماثلت نہیں ملی"
+prompt = "تلاش کریں…"
+
+[select]
+no_options = "کوئی اختیار دستیاب نہیں"
+prompt = "منتخب کریں…"
+show_suggestions = "تجاویز دکھائیں"
+
+[slider]
+labeled_maximum = "{label}، زیادہ سے زیادہ"
+labeled_minimum = "{label}، کم سے کم"
+maximum = "زیادہ سے زیادہ"
+milliseconds = "{value} ms"
+minimum = "کم سے کم"
+minutes = "{value} منٹ"
+minutes_seconds = "{minutes} منٹ {seconds} سیکنڈ"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  اصل حالت پر واپس لانے کے لیے ڈبل کلک کریں"
+resize = "سائز بدلیں"
+
+[status]
+done = "ہو گیا"
+idle = "غیر فعال"
+live = "فعال"
+status = "حالت"
+
+[tabs]
+close = "{tab} بند کریں"
+
+[tree]
+collapse = "سمیٹیں"
+expand = "پھیلائیں"

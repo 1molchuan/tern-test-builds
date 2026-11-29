@@ -1,0 +1,62 @@
+[bundle]
+executable = "در {path} فایل اجرایی وجود ندارد"
+helper = "برای {helper} باید فایل اجرایی‌اش را مشخص کنید: --helper PATH"
+icon = "نماد سند {path}: {error}"
+not_a_bundle = "{path} وجود دارد، اما بستهٔ برنامه نیست"
+not_a_file = "فایل نیست"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} هیچ آرگومانی نمی‌پذیرد"
+associate_done = "{app}: ‏{name} ({id}) برای این کاربر {done}:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  پوشه‌ها"
+associate_handler = "  برنامهٔ پیش‌فرض برای {scheme}://: {answer}"
+associate_nothing = "{app}: موردی برای اجرای {verb} وجود ندارد"
+associate_terminal = "  شبیه‌ساز پایانه"
+associate_unavailable = "{verb}: این نسخه بدون قابلیت `associations` ساخته شده است"
+bundle_argument = "bundle: آرگومان غیرمنتظرهٔ {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: این فایل اجرایی پیدا نشد: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: نماد برنامه فقط در نسخه‌های macOS جاسازی می‌شود؛ فایل .icns را با --icns FILE مشخص کنید"
+bundle_macos_only = "bundle: بستهٔ برنامه حاوی فایل اجرایی macOS است؛ فایل اجرایی نسخهٔ macOS را با --exe PATH مشخص کنید"
+bundle_written = "{app}: ‏{path} نوشته شد ({id} {version})"
+current_handler = "این برنامه"
+failure = "{app}: {error}"
+help_arguments = "فرمان help آرگومان نمی‌پذیرد، اما {arguments} وارد شده است"
+missing_flag_value = "برای {flag} باید مقداری مشخص کنید"
+other_handler = "برنامه‌ای دیگر (یا هیچ‌کدام)"
+registered = "ثبت شد"
+unregistered = "از ثبت خارج شد"
+usage = "روش استفاده: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
+usage_failure = "{name}: {msg}\nبه `{name} {topic}` مراجعه کنید"
+
+[control]
+no_channel = "{line}: این پنجره کانال کنترل ندارد"
+no_extension = "هیچ افزونه‌ای `{set}` را در این پنجره اجرا نمی‌کند"
+no_other_window = "این میزبان پنجرهٔ دیگری ندارد"
+unknown_extension_command = "{head}: فرمان این افزونه نیست"
+
+[gpu]
+preference = "STENCIL_GPU={value}: مقدار مورد انتظار `high-performance`، `low-power` یا `cpu` است"
+rendering_on = "stencil-window: در حال رندر روی {gpu}"
+timestamps_unavailable = "stencil-window: زمان‌مهرهای GPU در دسترس نیستند؛ فقط داده‌های CPU گزارش می‌شوند"
+unavailable = "GPU در دسترس نیست: {error}"
+
+[grammar]
+argument_missing = "{command}: آرگومان وارد نشده است"
+arity = "{command}: {n} آرگومان لازم است، اما {count} آرگومان وارد شده است"
+bad_number = "{command}: عدد نامعتبر {text}"
+expected_alternatives = "مقدار مورد انتظار {rest} یا {last} است"
+expected_nothing = "نباید چیزی وارد شود"
+expected_number = "{command}: برای {what} باید عدد وارد شود، اما {got} وارد شده است"
+expected_one = "مقدار مورد انتظار {last} است"
+expected_switch = "{command}: مقدار مورد انتظار on|off است، اما {value} وارد شده است"
+invalid_argument = "{command}<{name}>: {error} (ورودی: {text})"
+nothing = "هیچ"
+unterminated_string = "رشته بسته نشده است"
+
+[hung_gpu]
+invalid_list = "`hung` فهرست نیست"
+invalid_name = "نام نیست"

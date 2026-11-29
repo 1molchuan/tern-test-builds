@@ -54,9 +54,10 @@ pub(super) fn install(vm: &Vm) -> mlua::Result<()> {
 			};
 			let value = match value.as_ref().map(LuaString::as_bytes) {
 				Some(bytes) if bytes.len() > MAX_VALUE => {
-					let error = format!(
-						"tern.secrets.set: the value is {} bytes, more than {MAX_VALUE}",
-						bytes.len()
+					let error = stencil_i18n::tr!(
+						"cli.plugins_window_secrets.tern_secrets_set_the_value_is_bytes",
+						value_1 = stencil_i18n::Arg::display(&(bytes.len())),
+						MAX_VALUE = stencil_i18n::Arg::display(&MAX_VALUE),
 					);
 					return failed(lua, error);
 				},
@@ -128,7 +129,12 @@ mod tests {
 	fn plugin(dir: &tempfile::TempDir, id: &str) -> Vm {
 		let vm = Vm::new(Setup {
 			context: Context::Window,
-			owner:   Owner { id: id.to_owned(), name: id.to_owned(), dir: dir.path().to_owned() },
+			owner:   Owner {
+				id: id.to_owned(),
+				name: id.to_owned(),
+				dir: dir.path().to_owned(),
+				..Owner::default()
+			},
 			profile: Profile::Plugin,
 			data:    dir.path().join(id),
 			wake:    stencil_thread::Wake::Noop,

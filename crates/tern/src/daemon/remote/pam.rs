@@ -175,10 +175,10 @@ unsafe extern "C" fn converse(
 		if !msg.text.is_null() {
 			// SAFETY: a valid C string from the module.
 			let text = unsafe { CStr::from_ptr(msg.text) }.to_string_lossy();
-			stencil_trace::errln!(
-				"tern remote login: pam: {}",
-				crate::daemon::identity::sanitize(&text)
-			);
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.remote_pam.login_pam",
+				value_1 = stencil_i18n::Arg::display(&crate::daemon::identity::sanitize(&text)),
+			));
 		}
 	}
 	// libpam frees the responses with free(): allocate them with calloc.
@@ -229,7 +229,10 @@ impl Session {
 		let rc =
 			unsafe { (lib.start)(service.as_ptr(), user.as_ptr(), &raw const *conv, &raw mut handle) };
 		if rc != SUCCESS || handle.is_null() {
-			return Err(format!("pam_start failed ({rc})"));
+			return Err(stencil_i18n::tr!(
+				"daemon.remote_pam.pam_start_failed",
+				rc = stencil_i18n::Arg::display(&rc),
+			));
 		}
 		let mut session = Self { lib, handle, _conv: conv };
 		for (what, item, value) in [("PAM_RHOST", ITEM_RHOST, &rhost), ("PAM_TTY", ITEM_TTY, &tty)] {
@@ -318,7 +321,11 @@ impl Session {
 			return Ok(());
 		}
 		tracing::warn!(kind = what, status = rc, "pam step failed");
-		Err(format!("PAM {what}: {}", self.strerror(rc)))
+		Err(stencil_i18n::tr!(
+			"daemon.remote_pam.pam",
+			what = stencil_i18n::Arg::display(&what),
+			strerror = stencil_i18n::Arg::display(&self.strerror(rc)),
+		))
 	}
 
 	/// The environment the session modules set (`XDG_RUNTIME_DIR`, `PATH`,

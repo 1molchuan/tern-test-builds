@@ -5,6 +5,7 @@
 //! details. Hovering a row highlights the layer in the inspected window;
 //! ↑↓ move the selection.
 
+use stencil_i18n::tr;
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_icons::Icon;
@@ -87,25 +88,25 @@ impl Panel {
 		let host = hosts.panel(Tab::Layers);
 		let r = ui!(ui, host =>
 			<div class="dt-layers">
-				<div class="dt-toolbar lyr-bar" role="toolbar" aria-label="Layers">
-					<button class="dt-tool" title="Refresh layers" aria-label="Refresh layers"
+				<div class="dt-toolbar lyr-bar" role="toolbar" aria-label={tr!("layers.layers")}>
+					<button class="dt-tool" title={tr!("layers.refresh_layers")} aria-label={tr!("layers.refresh_layers")}
 						on:click={|dt: &mut Front, _| dt.send(Top::Layers(Request::Refresh))}><i:repeat/></button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<span ref=count class="lyr-count" role="status"/>
 				</div>
 				<div ref=empty/>
 				<div ref=body class="lyr-body" hidden="true">
-					<div ref=tree class="lyr-tree" role="tree" aria-label="Layers" tabindex="0"/>
+					<div ref=tree class="lyr-tree" role="tree" aria-label={tr!("layers.layers")} tabindex="0"/>
 					<aside class="lyr-side">
-						<div ref=map class="lyr-map" role="img" aria-label="Layer rects over the viewport"/>
-						<h3 ref=title class="lyr-title">"No layer selected"</h3>
+						<div ref=map class="lyr-map" role="img" aria-label={tr!("layers.layer_rects_over_the_viewport")}/>
+						<h3 ref=title class="lyr-title">{tr!("layers.no_layer_selected")}</h3>
 						<dl ref=detail class="lyr-detail"/>
 					</aside>
 				</div>
 			</div>
 		);
 		Empty::<Front>::default()
-			.body("No compositing layers: everything paints straight into the window.")
+			.body(tr!("layers.empty"))
 			.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
 			.mount_into(ui, r.empty);
 		let map_data = Rc::new(RefCell::new(Map::default()));
@@ -146,10 +147,7 @@ impl Panel {
 		let model = &link.model.layers;
 		let p = &mut panels.layers;
 		let n = model.layers.len();
-		let label = match n {
-			1 => "1 layer".to_owned(),
-			n => format!("{n} layers"),
-		};
+		let label = tr!("layers.count", layers = n);
 		ui.set_text(p.count, &label);
 		set_hidden(ui, p.empty, n > 0);
 		set_hidden(ui, p.body, n == 0);
@@ -178,14 +176,14 @@ impl Panel {
 			ui.set_attr(row.row, "id", format!("tree-{:?}-{i}", p.tree));
 			ui.set_attr(row.row, "aria-level", (layer.depth + 1).to_string());
 			ui.set_style(row.row, format!("--d:{}", layer.depth).as_str());
-			ui.set_text(row.cells[0], &format!("Layer {}", i + 1));
+			ui.set_text(row.cells[0], &tr!("layers.number", number = i + 1));
 			ui.set_text(row.cells[1], &layer.reasons());
 			let (w, h) = (layer.rect.w, layer.rect.h);
 			ui.set_text(row.cells[2], &format!("{} × {}", w.round(), h.round()));
 			ui.set_attr(
 				row.row,
 				"aria-label",
-				format!("{}, {} × {}", layer.label(i), w.round(), h.round()),
+				tr!("layers.accessible_layer", layer = layer.label(i), width = w.round().to_string(), height = h.round().to_string()),
 			);
 		}
 		{
@@ -218,49 +216,50 @@ impl Panel {
 		ui.mark_paint(self.map);
 		ui.clear_children(self.detail);
 		let Some((i, layer)) = self.selected.and_then(|i| layers.get(i).map(|l| (i, l))) else {
-			ui.set_text(self.title, "Select a layer to see its details");
+			ui.set_text(self.title, &tr!("layers.select_layer"));
 			return;
 		};
 		ui.set_text(self.title, &layer.label(i));
-		let rect = |r: Rect| format!("{} × {} at {}, {}", n(r.w), n(r.h), n(r.x), n(r.y));
+		let rect = |r: Rect| tr!("layers.rect", width = n(r.w), height = n(r.h), x = n(r.x), y = n(r.y));
 		let children = layers.iter().filter(|l| l.parent == Some(i)).count();
-		let none = || "none".to_owned();
+		let none_label = tr!("layers.none");
+		let none = || none_label.to_string();
 		let rows = [
-			("Size", rect(layer.rect)),
-			("Local bounds", rect(layer.bounds)),
-			("Depth", layer.depth.to_string()),
+			(tr!("layers.size"), rect(layer.rect)),
+			(tr!("layers.local_bounds"), rect(layer.bounds)),
+			(tr!("layers.depth"), layer.depth.to_string()),
 			(
-				"Parent",
+				tr!("layers.parent"),
 				layer
 					.parent
-					.map_or_else(|| "the window".to_owned(), |p| format!("Layer {}", p + 1)),
+					.map_or_else(|| tr!("layers.the_window").into_owned(), |p| tr!("layers.number", number = p + 1)),
 			),
-			("Children", children.to_string()),
-			("Opacity", n(layer.opacity)),
-			("Transform", layer.transform.clone().unwrap_or_else(none)),
+			(tr!("layers.children"), children.to_string()),
+			(tr!("layers.opacity"), n(layer.opacity)),
+			(tr!("layers.transform"), layer.transform.clone().unwrap_or_else(none)),
 			(
-				"Clip",
+				tr!("layers.clip"),
 				layer.clip.map_or_else(
 					|| {
 						if layer.shape {
-							"shape".to_owned()
+							tr!("layers.shape").into_owned()
 						} else {
 							none()
 						}
 					},
-					|(r, radius)| format!("{}, radius {}", rect(r), n(radius)),
+					|(r, radius)| tr!("layers.clip_radius", rect = rect(r), radius = n(radius)),
 				),
 			),
-			("Mask", layer.mask.clone().unwrap_or_else(none)),
-			("Filters", list(&layer.filters)),
-			("Backdrop", list(&layer.backdrop)),
-			("Blend", layer.blend.clone()),
-			("Raster scale", layer.raster_scale.map_or_else(|| "inherited".to_owned(), n)),
+			(tr!("layers.mask"), layer.mask.clone().unwrap_or_else(none)),
+			(tr!("layers.filters"), list(&layer.filters)),
+			(tr!("layers.backdrop"), list(&layer.backdrop)),
+			(tr!("layers.blend"), layer.blend.clone()),
+			(tr!("layers.raster_scale"), layer.raster_scale.map_or_else(|| tr!("layers.inherited").into_owned(), n)),
 		];
 		for (label, value) in rows {
-			text(ui, self.detail, "lyr-dt", label);
+			text(ui, self.detail, "lyr-dt", &label);
 			let dd = text(ui, self.detail, "lyr-dd", &value);
-			ui.toggle_class(dd, "dim", value == "none");
+			ui.toggle_class(dd, "dim", value == none_label);
 		}
 	}
 }
@@ -413,7 +412,7 @@ fn n(v: f32) -> String {
 /// A list's items, comma-separated (`none` when empty).
 fn list(items: &[String]) -> String {
 	if items.is_empty() {
-		"none".to_owned()
+		tr!("layers.none").into_owned()
 	} else {
 		items.join(", ")
 	}

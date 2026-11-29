@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} on rakenduse {app} Windowsi konsoolikäiviti ({executable}); käivita siin otse {command}"

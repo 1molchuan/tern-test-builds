@@ -10,6 +10,7 @@ authors.workspace = true
 parking_lot.workspace = true
 serde_json.workspace = true
 stencil-color.workspace = true
+stencil-i18n.workspace = true
 stencil-platform = { workspace = true, features = [
 	"associations",
 	"global-input",

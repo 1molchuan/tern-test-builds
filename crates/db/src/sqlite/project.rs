@@ -760,7 +760,7 @@ fn to_int(text: &str) -> i64 {
 }
 
 fn xml_error(e: impl std::fmt::Display) -> Error {
-	Error::Parse(format!("not a valid project file: {e}"))
+	Error::Parse(stencil_i18n::tr!("project.invalid", error = e.to_string()))
 }
 
 fn element(e: &BytesStart<'_>) -> Result<Node> {
@@ -789,15 +789,17 @@ fn parse_root(xml: &str) -> Result<Node> {
 				let node = element(&e)?;
 				stack
 					.last_mut()
-					.ok_or_else(|| xml_error("unbalanced"))?
+					.ok_or_else(|| xml_error(stencil_i18n::tr!("project.unbalanced")))?
 					.children
 					.push(node);
 			},
 			Event::End(_) => {
-				let node = stack.pop().ok_or_else(|| xml_error("unbalanced"))?;
+				let node = stack
+					.pop()
+					.ok_or_else(|| xml_error(stencil_i18n::tr!("project.unbalanced")))?;
 				stack
 					.last_mut()
-					.ok_or_else(|| xml_error("unbalanced"))?
+					.ok_or_else(|| xml_error(stencil_i18n::tr!("project.unbalanced")))?
 					.children
 					.push(node);
 			},
@@ -820,7 +822,12 @@ fn parse_root(xml: &str) -> Result<Node> {
 						"amp" => '&',
 						"apos" => '\'',
 						"quot" => '"',
-						other => return Err(xml_error(format!("unknown entity &{other};"))),
+						other => {
+							return Err(xml_error(stencil_i18n::tr!(
+								"project.unknown_entity",
+								other = other
+							)));
+						},
 					},
 				};
 				if let Some(top) = stack.last_mut() {
@@ -834,12 +841,12 @@ fn parse_root(xml: &str) -> Result<Node> {
 	let document = stack
 		.pop()
 		.filter(|_| stack.is_empty())
-		.ok_or_else(|| xml_error("unexpected end of file"))?;
+		.ok_or_else(|| xml_error(stencil_i18n::tr!("project.unexpected_eof")))?;
 	document
 		.children
 		.into_iter()
 		.find(|n| n.name == "sqlb_project")
-		.ok_or_else(|| Error::Parse(String::from("not a project file (no sqlb_project root)")))
+		.ok_or_else(|| Error::Parse(stencil_i18n::tr!("project.missing_root").into_owned()))
 }
 
 /// DB4S's rule: a stored path that does not exist is appended to the

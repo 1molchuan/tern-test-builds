@@ -43,19 +43,22 @@ const fn unknown_position() -> i64 {
 }
 
 fn invalid(message: impl std::fmt::Display) -> Error {
-	Error::Unreadable(format!("Invalid CPU profile: {message}"))
+	Error::Unreadable(stencil_i18n::tr!(
+		"cli.profiling_cpuprofile.invalid_cpu_profile",
+		message = stencil_i18n::Arg::display(&message),
+	))
 }
 
 pub(super) fn parse(bytes: &[u8]) -> Result<Profile, Error> {
 	let input: CpuProfile = serde_json::from_slice(bytes).map_err(invalid)?;
 	let n = input.nodes.len();
 	if n == 0 {
-		return Err(invalid("no nodes"));
+		return Err(invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.no_nodes").into_owned()));
 	}
 	let mut ids = HashMap::with_capacity(n);
 	for (index, node) in input.nodes.iter().enumerate() {
 		if ids.insert(node.id, index).is_some() {
-			return Err(invalid("duplicate node id"));
+			return Err(invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.duplicate_node_id").into_owned()));
 		}
 	}
 	let mut parents = vec![None; n];
@@ -63,9 +66,9 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Profile, Error> {
 		for child in &node.children {
 			let &child = ids
 				.get(child)
-				.ok_or_else(|| invalid("unknown child node"))?;
+				.ok_or_else(|| invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.unknown_child_node").into_owned()))?;
 			if parents[child].replace(index).is_some() {
-				return Err(invalid("node has multiple parents"));
+				return Err(invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.node_has_multiple_parents").into_owned()));
 			}
 		}
 	}
@@ -76,9 +79,9 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Profile, Error> {
 	let root = roots
 		.next()
 		.map(|(index, _)| index)
-		.ok_or_else(|| invalid("no root node"))?;
+		.ok_or_else(|| invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.no_root_node").into_owned()))?;
 	if roots.next().is_some() {
-		return Err(invalid("multiple root nodes"));
+		return Err(invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.multiple_root_nodes").into_owned()));
 	}
 	// Reachability detects disconnected cycles without recursion, even for deep
 	// trees.
@@ -91,19 +94,19 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Profile, Error> {
 			let child = ids[child];
 			depth[child] = depth[index]
 				.checked_add(1)
-				.ok_or_else(|| invalid("tree too deep"))?;
+				.ok_or_else(|| invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.tree_too_deep").into_owned()))?;
 			pending.push(child);
 		}
 	}
 	if visited != n {
-		return Err(invalid("disconnected or cyclic nodes"));
+		return Err(invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.disconnected_or_cyclic_nodes").into_owned()));
 	}
 	if input
 		.time_deltas
 		.as_ref()
 		.is_some_and(|d| d.len() != input.samples.len())
 	{
-		return Err(invalid("sample and time delta counts differ"));
+		return Err(invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.sample_and_time_delta_counts_differ").into_owned()));
 	}
 	let timed = input
 		.time_deltas
@@ -114,7 +117,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Profile, Error> {
 	for (i, sample) in input.samples.iter().enumerate() {
 		let &index = ids
 			.get(sample)
-			.ok_or_else(|| invalid("unknown sampled node"))?;
+			.ok_or_else(|| invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.unknown_sampled_node").into_owned()))?;
 		let weight = if timed {
 			input.time_deltas.as_ref().unwrap()[i]
 		} else {
@@ -122,10 +125,10 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Profile, Error> {
 		};
 		weights[index] = weights[index]
 			.checked_add(weight)
-			.ok_or_else(|| invalid("sample weight overflow"))?;
+			.ok_or_else(|| invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.sample_weight_overflow").into_owned()))?;
 		total = total
 			.checked_add(weight)
-			.ok_or_else(|| invalid("total weight overflow"))?;
+			.ok_or_else(|| invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.total_weight_overflow").into_owned()))?;
 	}
 	let duration_ms = match (input.start_time, input.end_time) {
 		(Some(start), Some(end))
@@ -136,7 +139,7 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Profile, Error> {
 		{
 			((end - start) / 1000.0) as u64
 		},
-		(Some(_), Some(_)) => return Err(invalid("invalid recording times")),
+		(Some(_), Some(_)) => return Err(invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.invalid_recording_times").into_owned())),
 		_ => 0,
 	};
 	// Builder stores flattened stacks; bound their total size before
@@ -147,11 +150,11 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Profile, Error> {
 		if weight > 0 {
 			call_count = call_count
 				.checked_add(depth[index] + 1)
-				.ok_or_else(|| invalid("profile too large"))?;
+				.ok_or_else(|| invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.profile_too_large").into_owned()))?;
 		}
 	}
 	if call_count > 16_000_000 || n > u32::MAX as usize {
-		return Err(invalid("profile too large"));
+		return Err(invalid(stencil_i18n::tr!("cli.profiling_cpuprofile.profile_too_large").into_owned()));
 	}
 	let mut builder = Builder::new(Meta {
 		tool: String::from("v8"),

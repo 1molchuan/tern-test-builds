@@ -58,10 +58,10 @@ impl Pet {
 				self.agents.working = models;
 			},
 			AgentNews::Finished { agent, title } => {
-				self.apply_reaction(AgentReaction::finished(&agent, title.as_deref()));
+				self.apply_reaction(AgentReaction::finished(agent, title));
 			},
 			AgentNews::Waiting { agent, ask, title } => {
-				self.apply_reaction(AgentReaction::waiting(&agent, ask, title.as_deref()));
+				self.apply_reaction(AgentReaction::waiting(agent, ask, title));
 			},
 			AgentNews::Edited { cwd, edits } => {
 				self

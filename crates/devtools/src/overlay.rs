@@ -14,6 +14,7 @@
 
 use std::borrow::Cow;
 
+use stencil_i18n::tr;
 use stencil_ui::{
 	Document, NodeId, Tag,
 	css::Property,
@@ -336,7 +337,7 @@ fn node_geometry(doc: &Document, node: NodeId) -> Option<Geometry> {
 		padding: n.layout().padding,
 		plain: false,
 		name: node::describe(doc, node),
-		size: format!("  {} × {}", round(r.w), round(r.h)),
+		size: tr!("overlay.dimensions", width = round(r.w), height = round(r.h)),
 	})
 }
 
@@ -350,7 +351,7 @@ fn rect_geometry(rect: Rect, label: &str) -> Geometry {
 		padding: Insets::ZERO,
 		plain:   true,
 		name:    label.to_owned(),
-		size:    format!("  {} × {}", round(rect.w), round(rect.h)),
+		size:    tr!("overlay.dimensions", width = round(rect.w), height = round(rect.h)),
 	}
 }
 

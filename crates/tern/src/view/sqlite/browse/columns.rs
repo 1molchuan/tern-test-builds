@@ -19,6 +19,7 @@
 //! - Find column: a bar matching column names (case option), ⏎ / ⇧⏎ or the
 //!   arrows step with wrap-around, the match is selected and scrolled to.
 
+use stencil_i18n::tr;
 use std::{convert::Infallible, fmt, str::FromStr};
 
 use stencil_db::sqlite::{
@@ -125,7 +126,7 @@ pub fn mount(ui: &mut Ui<Tern>, tools: NodeId, bar: NodeId, id: u64) -> ColumnsV
 				on:click={move |app: &mut Tern, _| run(app, id, Chord::ClearFilters)}><i:funnel-x/></button>
 			<button ref=clear_sort class="icon-btn sq-hb"
 				on:click={move |app: &mut Tern, _| run(app, id, Chord::ClearSorting)}><i:sort-x/></button>
-			<button ref=save class="icon-btn sq-hb" aria-label="Save table as" title="Save table as"
+			<button ref=save class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_columns.save_table_as")} title={tr!("sqlite.browse_columns.save_table_as")}
 				aria-haspopup="menu"
 				on:click={move |app: &mut Tern, ev| save_menu(app, id, ev)}><i:download/></button>
 			<span class="sq-div"/>
@@ -168,23 +169,23 @@ pub fn mount(ui: &mut Ui<Tern>, tools: NodeId, bar: NodeId, id: u64) -> ColumnsV
 /// Mounts the Find column bar (hidden).
 fn mount_finder(ui: &mut Ui<Tern>, bar: NodeId, id: u64) -> Finder {
 	let r = ui!(ui, bar =>
-		<div class="sq-findcol" role="search" aria-label="Find column" hidden="">
+		<div class="sq-findcol" role="search" aria-label={tr!("sqlite.browse_columns.find_column")} hidden="">
 			<span ref=field class="sq-findcol-field"/>
 			<span ref=case class="sq-findcol-case"/>
 			<span ref=count class="sq-findcol-n"/>
-			<button class="icon-btn sq-hb" aria-label="Previous column" title="Previous column  ⇧⏎"
+			<button class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_columns.previous_column")} title={tr!("sqlite.browse_columns.previous_column_2")}
 				on:click={move |app: &mut Tern, _| step(app, id, false)}><i:chev-up/></button>
-			<button class="icon-btn sq-hb" aria-label="Next column" title="Next column  ⏎"
+			<button class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_columns.next_column")} title={tr!("sqlite.browse_columns.next_column_2")}
 				on:click={move |app: &mut Tern, _| step(app, id, true)}><i:arrow-down/></button>
 			<span class="sq-sp"/>
-			<button class="icon-btn sq-hb" aria-label="Close" title="Close  Esc"
+			<button class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_columns.close")} title={tr!("sqlite.browse_columns.close_esc")}
 				on:click={move |app: &mut Tern, _| set_finder(app, id, false)}><i:x/></button>
 		</div>
 	);
 	let field = SearchField::<Tern>::default()
 		.sm(true)
-		.placeholder("Enter column name")
-		.label("Column name")
+		.placeholder(tr!("sqlite.browse_columns.enter_column_name"))
+		.label(tr!("sqlite.browse_columns.column_name"))
 		.on_input(move |app: &mut Tern, _: &str| search(app, id, true, true))
 		.on_escape(move |app: &mut Tern| set_finder(app, id, false))
 		.mount(ui, r.field);
@@ -197,7 +198,7 @@ fn mount_finder(ui: &mut Ui<Tern>, bar: NodeId, id: u64) -> Finder {
 		}
 	});
 	let case = Checkbox::<Tern>::default()
-		.label("Case sensitive")
+		.label(tr!("sqlite.browse_columns.case_sensitive"))
 		.on_change(move |app: &mut Tern, _| search(app, id, true, true))
 		.mount(ui, r.case);
 	Finder { root: r.root, field, case, count: r.count, open: false, last: None }
@@ -249,7 +250,7 @@ pub fn chord_title(chord: Chord) -> String {
 	let caps =
 		keymap::shown_caps(&keymap::Action::Sqlite(keymap::SqliteChord::Browse(chord))).concat();
 	if caps.is_empty() {
-		chord.label().to_owned()
+		chord.label().into_owned()
 	} else {
 		format!("{}  {caps}", chord.label())
 	}
@@ -408,7 +409,7 @@ pub fn header_menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) 
 			None => name.clone(),
 		}));
 		for (label, desc, icon) in
-			[("Sort ascending", false, Icon::ArrowUp), ("Sort descending", true, Icon::ArrowDown)]
+			[(tr!("sqlite.browse_columns.sort_ascending"), false, Icon::ArrowUp), (tr!("sqlite.browse_columns.sort_descending"), true, Icon::ArrowDown)]
 		{
 			let sort = name.clone();
 			items.push(
@@ -426,7 +427,7 @@ pub fn header_menu(app: &mut Tern, id: u64, col: Option<usize>, x: f32, y: f32) 
 			);
 		}
 		items.push(
-			MenuItem::new("Filter this column…")
+			MenuItem::new(tr!("sqlite.browse_columns.filter_this_column"))
 				.lead(Icon::Funnel)
 				.on_click(move |app: &mut Tern| super::super::phone::open_filter(app, id, Some(col))),
 		);
@@ -570,7 +571,7 @@ fn copy_name(app: &mut Tern, id: u64, col: usize) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Success,
-		"Copied column name",
+		&tr!("sqlite.browse_columns.copied_column_name"),
 		&name,
 	);
 	app.ui.copy(name);
@@ -596,7 +597,7 @@ pub fn resized(app: &mut Tern, id: u64, widths: &[(usize, f32)]) {
 /// Clear Sorting.
 fn clear_sort(app: &mut Tern, id: u64) {
 	update(app, id, |s| s.sort.clear());
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, "Cleared sorting", "");
+	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, &tr!("sqlite.browse_columns.cleared_sorting"), "");
 }
 
 /// The Save Table As menu (DB4S `actionSaveFilterAsPopup`).
@@ -679,11 +680,11 @@ fn ask_view(app: &mut Tern, id: u64) {
 		return;
 	};
 	let sub = tab.table.name.clone();
-	let dialog = Dialog::<Tern>::new("Save as view")
-		.subtitle(format!("The filtered, sorted rows of {sub} as a view"))
+	let dialog = Dialog::<Tern>::new(tr!("sqlite.browse_columns.save_as_view"))
+		.subtitle(tr!("sqlite.browse_columns.the_filtered_sorted_rows_of_sub_as", sub = stencil_i18n::Arg::display(&(sub))))
 		.icon(stencil_tern_icons::Icon::Layers)
 		.size(DialogSize::Sm)
-		.primary("Create view", move |app: &mut Tern| {
+		.primary(tr!("sqlite.browse_columns.create_view"), move |app: &mut Tern| {
 			let name = prompt_parts(app, id)
 				.and_then(|(_, f, _)| f)
 				.map_or_default(|f| f.value(&app.ui));
@@ -691,9 +692,9 @@ fn ask_view(app: &mut Tern, id: u64) {
 		});
 	prompt(app, id, dialog, |ui, body| {
 		let rows = form::section(ui, body, None);
-		let row = form::row(ui, rows, "View name");
+		let row = form::row(ui, rows, &tr!("sqlite.browse_columns.view_name"));
 		let field = TextField::<Tern>::default()
-			.label("View name")
+			.label(tr!("sqlite.browse_columns.view_name"))
 			.mount(ui, row.control);
 		ui.set_attr(field.input, "spellcheck", "false");
 		(Some(field), Vec::new())
@@ -708,11 +709,9 @@ pub fn create_view(app: &mut Tern, id: u64, name: &str) {
 	let Some(tab) = super::tab(view) else { return };
 	let dialog = view.browse.columns.prompt.as_ref().map(|p| p.dialog);
 	let error = if name.is_empty() {
-		Some(String::from("Please specify the view name."))
+		Some(tr!("sqlite.browse_columns.please_specify_the_view_name").into_owned())
 	} else if view.schema.relation(&ObjectId::new("main", name)).is_some() {
-		Some(String::from(
-			"There is already an object with that name. Please choose a different name.",
-		))
+		Some(tr!("sqlite.browse_columns.there_is_already_an_object_with_that").into_owned())
 	} else {
 		None
 	};
@@ -725,7 +724,7 @@ pub fn create_view(app: &mut Tern, id: u64, name: &str) {
 			None => stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Error,
-				"Couldn't create the view",
+				&tr!("sqlite.browse_columns.couldn_t_create_the_view"),
 				&error,
 			),
 		}
@@ -735,7 +734,7 @@ pub fn create_view(app: &mut Tern, id: u64, name: &str) {
 	let detail = name.to_owned();
 	close_prompt(app, id);
 	if let Some(view) = app.stage.sqlite_mut(id) {
-		view.submit("Created view", true, Op::Exec {
+		view.submit(tr!("sqlite.browse_columns.created_view"), true, Op::Exec {
 			sql,
 			source: Source::App,
 			points: Points::None,
@@ -784,29 +783,29 @@ pub fn valid_encoding(name: &str) -> bool {
 fn ask_encoding(app: &mut Tern, id: u64, all: bool) {
 	let current = settings(app, id).encoding;
 	let lead = if all {
-		"Choose a new encoding for all tables."
+		tr!("sqlite.browse_columns.choose_a_new_encoding_for_all_tables")
 	} else {
-		"Choose a new encoding for this table."
+		tr!("sqlite.browse_columns.choose_a_new_encoding_for_this_table")
 	};
 	let dialog = Dialog::<Tern>::new(if all {
-		"Set encoding for all tables"
+		tr!("sqlite.browse_columns.set_encoding_for_all_tables")
 	} else {
-		"Set encoding"
+		tr!("sqlite.browse_columns.set_encoding")
 	})
 	.size(DialogSize::Sm)
-	.primary("Set encoding", move |app: &mut Tern| {
+	.primary(tr!("sqlite.browse_columns.set_encoding"), move |app: &mut Tern| {
 		let text = prompt_parts(app, id)
 			.and_then(|(_, f, _)| f)
 			.map_or_default(|f| f.value(&app.ui));
 		set_encoding(app, id, text.trim(), all);
 	});
 	prompt(app, id, dialog, move |ui, body| {
-		form::help(ui, body, &format!("{lead} Leave it empty to use the database encoding."));
+		form::help(ui, body, &tr!("sqlite.browse_columns.lead_leave_it_empty_to_use_the", lead = stencil_i18n::Arg::display(&(lead))));
 		let rows = form::section(ui, body, None);
-		let row = form::row(ui, rows, "Encoding");
+		let row = form::row(ui, rows, &tr!("sqlite.browse_columns.encoding"));
 		let combo = Combo::<Tern>::default()
-			.label("Encoding")
-			.placeholder("Database encoding")
+			.label(tr!("sqlite.browse_columns.encoding"))
+			.placeholder(tr!("sqlite.browse_columns.database_encoding"))
 			.value(current)
 			.suggestions(ENCODINGS.map(String::from).to_vec())
 			.mount(ui, row.control);
@@ -818,17 +817,17 @@ fn ask_encoding(app: &mut Tern, id: u64, all: bool) {
 /// every stored table's).
 pub fn set_encoding(app: &mut Tern, id: u64, name: &str, all: bool) {
 	if !valid_encoding(name) {
-		let message = "This encoding is either not valid or not supported.";
+		let message = tr!("sqlite.browse_columns.this_encoding_is_either_not_valid_or");
 		match prompt_parts(app, id) {
 			Some((d, ..)) => {
-				d.set_error(&mut app.ui, Some(message));
+				d.set_error(&mut app.ui, Some(&message));
 				d.shake(&mut app.ui);
 			},
 			None => stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Error,
-				"Couldn't set the encoding",
-				message,
+				&tr!("sqlite.browse_columns.couldn_t_set_the_encoding"),
+				&message,
 			),
 		}
 		return;
@@ -847,11 +846,11 @@ pub fn set_encoding(app: &mut Tern, id: u64, name: &str, all: bool) {
 	});
 	super::requery(app, id);
 	let detail = if name.is_empty() {
-		String::from("database encoding")
+		tr!("sqlite.browse_columns.database_encoding_2").into_owned()
 	} else {
 		name
 	};
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, "Set encoding", &detail);
+	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, &tr!("sqlite.browse_columns.set_encoding"), &detail);
 }
 
 /// Unlock view editing (DB4S `unlockViewEditing`): locks an unlocked
@@ -868,11 +867,11 @@ fn unlock(app: &mut Tern, id: u64) {
 		return;
 	}
 	let columns = tab.query.columns.clone();
-	let dialog = Dialog::<Tern>::new("Unlock view editing")
-		.subtitle("Pick a pseudo primary key: columns whose values identify each row")
+	let dialog = Dialog::<Tern>::new(tr!("sqlite.browse_columns.unlock_view_editing"))
+		.subtitle(tr!("sqlite.browse_columns.pick_a_pseudo_primary_key_columns_whose"))
 		.icon(stencil_tern_icons::Icon::Lock)
 		.size(DialogSize::Sm)
-		.primary("Unlock", move |app: &mut Tern| {
+		.primary(tr!("sqlite.browse_columns.unlock"), move |app: &mut Tern| {
 			let Some((_, _, checks)) = prompt_parts(app, id) else {
 				return;
 			};
@@ -884,7 +883,7 @@ fn unlock(app: &mut Tern, id: u64) {
 			check_pseudo_pk(app, id, pk);
 		});
 	prompt(app, id, dialog, move |ui, body| {
-		let rows = form::section(ui, body, Some("Key columns"));
+		let rows = form::section(ui, body, Some(&tr!("sqlite.browse_columns.key_columns")));
 		let mut checks = Vec::new();
 		for (i, name) in columns.iter().enumerate() {
 			let row = form::bare(ui, rows);
@@ -903,7 +902,7 @@ fn unlock(app: &mut Tern, id: u64) {
 pub fn check_pseudo_pk(app: &mut Tern, id: u64, pk: Vec<String>) {
 	if pk.is_empty() {
 		if let Some((d, ..)) = prompt_parts(app, id) {
-			d.set_error(&mut app.ui, Some("Choose at least one column."));
+			d.set_error(&mut app.ui, Some(&tr!("sqlite.browse_columns.choose_at_least_one_column")));
 		}
 		return;
 	}
@@ -920,14 +919,14 @@ pub fn check_pseudo_pk(app: &mut Tern, id: u64, pk: Vec<String>) {
 		other => {
 			let message = match other {
 				Reply::Value(Err(message)) => message,
-				other => format!("unexpected reply: {other:?}"),
+				other => tr!("sqlite.browse_columns.unexpected_reply_other", other = format!("{:?}", other)),
 			};
 			match prompt_parts(app, id) {
 				Some((d, ..)) => d.set_error(&mut app.ui, Some(&message)),
 				None => stencil_kit::toast_level(
 					&mut app.ui,
 					stencil_kit::ToastLevel::Error,
-					"Couldn't unlock the view",
+					&tr!("sqlite.browse_columns.couldn_t_unlock_the_view"),
 					&message,
 				),
 			}
@@ -945,11 +944,11 @@ fn set_pseudo_pk(app: &mut Tern, id: u64, pk: &[String]) {
 	};
 	update(app, id, |s| s.unlock_view_pk = stored);
 	let (text, detail) = if pk.is_empty() {
-		("Locked view editing", String::new())
+		(tr!("sqlite.browse_columns.locked_view_editing"), String::new())
 	} else {
-		("Unlocked view editing", pk.join(", "))
+		(tr!("sqlite.browse_columns.unlocked_view_editing"), pk.join(", "))
 	};
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, text, &detail);
+	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, &text, &detail);
 }
 
 /// The column names the finder searches: grid columns' headers (the
@@ -1054,8 +1053,8 @@ fn search(app: &mut Tern, id: u64, forward: bool, check_current: bool) {
 	field.set_invalid(&mut app.ui, missing);
 	let label = match (text.is_empty(), found) {
 		(true, _) => String::new(),
-		(false, None) => String::from("No column"),
-		(false, Some(_)) => format!("{total} found"),
+		(false, None) => tr!("sqlite.browse_columns.no_column").into_owned(),
+		(false, Some(_)) => tr!("sqlite.browse_columns.total_found", total = stencil_i18n::Arg::display(&total)),
 	};
 	app.ui.set_text(count, &label);
 	let Some(col) = found else { return };
@@ -1294,7 +1293,7 @@ impl Col {
 			.stage
 			.sqlite(id)
 			.and_then(super::tab)
-			.ok_or("no table is browsed")?;
+			.ok_or_else(|| tr!("sqlite.browse_columns.no_table_is_browsed").into_owned())?;
 		if self.0 == "rowid" {
 			return Ok(0);
 		}
@@ -1311,7 +1310,7 @@ impl Col {
 					.ok()
 					.filter(|&n| n >= 1 && n <= count)
 			})
-			.ok_or_else(|| format!("no column {:?}", self.0))
+			.ok_or_else(|| tr!("sqlite.browse_columns.no_column_value", value = format!("{:?}", self.0)))
 	}
 }
 
@@ -1365,7 +1364,7 @@ impl ColumnChord {
 	pub fn run(self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let Self(c) = self;
 		if !app.stage.sqlite(id).is_some_and(|v| applies(app, v, c)) {
-			return Err(CommandError::Failed(format!("{} can't run now", c.label())));
+			return Err(CommandError::Failed(tr!("sqlite.browse_columns.value_can_t_run_now", value = stencil_i18n::Arg::display(&(c.label())))));
 		}
 		chord(app, id, c);
 		app.render();
@@ -1381,7 +1380,7 @@ impl FromStr for ColumnChord {
 			.into_iter()
 			.find(|c| c.is_columns() && c.id() == s)
 			.map(Self)
-			.ok_or_else(|| String::from("no column tools chord has that id"))
+			.ok_or_else(|| tr!("sqlite.browse_columns.no_column_tools_chord_has_that_id").into_owned())
 	}
 }
 
@@ -1597,7 +1596,7 @@ impl Script {
 			Self::Format(c, key) => {
 				let col = at(app, c)?;
 				let name = filters::column_name(app, id, col)
-					.ok_or_else(|| fail(String::from("not a data column")))?;
+					.ok_or_else(|| fail(tr!("sqlite.browse_columns.not_a_data_column").into_owned()))?;
 				if let Some(expr) = stencil_db::sqlite::format::expr_for(key, &name) {
 					let stored = if key == stencil_db::sqlite::format::DEFAULT {
 						String::new()

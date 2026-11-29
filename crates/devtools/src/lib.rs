@@ -66,6 +66,8 @@
 //! `webview` introspects the document's web views (`stencil-webview`: the
 //! Application panel's list, the Elements tree's badge and properties row).
 
+mod i18n;
+
 #[cfg(native)]
 pub mod a11y;
 #[cfg(native)]

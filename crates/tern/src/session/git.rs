@@ -307,10 +307,11 @@ impl super::Session {
 
 		let notes = self.repos.notes.take_fresh();
 		let noted = !notes.is_empty();
-		self
-			.out
-			.toasts
-			.extend(notes.into_iter().map(|note| super::Toast {
+		for note in notes {
+			if let Some((place, commit)) = note.commit {
+				self.out.commit_toasts.push((self.out.toasts.len(), place, commit));
+			}
+			self.out.toasts.push(super::Toast {
 				level: match note.level {
 					Level::Success => ToastLevel::Success,
 					Level::Info => ToastLevel::Info,
@@ -319,7 +320,8 @@ impl super::Session {
 				text:  note.text,
 				sub:   note.sub,
 				pane:  None,
-			}));
+			});
+		}
 		noted
 	}
 

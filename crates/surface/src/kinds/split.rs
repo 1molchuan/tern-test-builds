@@ -23,6 +23,7 @@
 //! owner. Surfaces that do not listen draw handles that do not move.
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_kit::{Axis, MultiSplit, Split as KitSplit, pane_fractions};
 use stencil_term::Node;
 use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui, css::Property};
@@ -146,7 +147,7 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, frame: Node
 	for (i, h) in s.handles.iter().enumerate() {
 		ui.toggle_class(h.el, "active", active == Some(i));
 		ui.set_attr(h.el, "aria-orientation", if col { "horizontal" } else { "vertical" });
-		ui.set_attr(h.el, "title", "Double-click to reset");
+		ui.set_attr(h.el, "title", tr!("split.double_click_to_reset"));
 	}
 	let fr = cx
 		.st
@@ -197,7 +198,7 @@ fn frames<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, s: &mut Split, frame: NodeId, 
 /// Populates a kit separator with the surface's grip and share tip slots.
 fn handle<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Handle {
 	ui.add_class(el, "sf-split-handle");
-	ui.set_attr(el, "aria-label", "Resize panes");
+	ui.set_attr(el, "aria-label", tr!("split.resize_panes"));
 	ui.set_attr(el, "aria-valuemin", "0");
 	ui.set_attr(el, "aria-valuemax", "100");
 	let grip = span(ui, el, "sf-split-grip");

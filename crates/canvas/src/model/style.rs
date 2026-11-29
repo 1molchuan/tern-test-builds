@@ -70,29 +70,35 @@ impl Swatch {
 		self.0
 	}
 
-	/// The slot's name as the palette shows it (`Ink`, `Red`, …, `Light
-	/// slate`, `Paper`).
+	const NAMES: [(&str, &str); 16] = [
+		("Ink", "swatch.ink"),
+		("Red", "swatch.red"),
+		("Orange", "swatch.orange"),
+		("Yellow", "swatch.yellow"),
+		("Green", "swatch.green"),
+		("Emerald", "swatch.emerald"),
+		("Cyan", "swatch.cyan"),
+		("Sky", "swatch.sky"),
+		("Blue", "swatch.blue"),
+		("Violet", "swatch.violet"),
+		("Pink", "swatch.pink"),
+		("Indigo", "swatch.indigo"),
+		("Slate", "swatch.slate"),
+		("Light slate", "swatch.light_slate"),
+		("Pale slate", "swatch.pale_slate"),
+		("Paper", "swatch.paper"),
+	];
+
+	/// The slot's stable name for scripts (`Ink`, `Red`, …, `Light slate`, `Paper`).
 	#[must_use]
 	pub const fn name(self) -> &'static str {
-		const NAMES: [&str; 16] = [
-			"Ink",
-			"Red",
-			"Orange",
-			"Yellow",
-			"Green",
-			"Emerald",
-			"Cyan",
-			"Sky",
-			"Blue",
-			"Violet",
-			"Pink",
-			"Indigo",
-			"Slate",
-			"Light slate",
-			"Pale slate",
-			"Paper",
-		];
-		NAMES[self.0 as usize]
+		Self::NAMES[self.0 as usize].0
+	}
+
+	/// The localized palette label for this slot.
+	#[must_use]
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(Self::NAMES[self.0 as usize].1)
 	}
 }
 

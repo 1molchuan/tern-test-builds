@@ -16,6 +16,7 @@
 //! index and a walk over the packed pages' sizes, none unpacked, so a read
 //! stays cheap on the UI thread.
 
+use stencil_i18n::tr;
 use std::{
 	cell::Cell,
 	fmt::Write as _,
@@ -284,15 +285,21 @@ fn column(at: usize, total: usize) -> u16 {
 /// Mounts the card's parts into `body`, wiring its controls.
 fn mount(ui: &mut Ui<Tern>, body: NodeId, scrub: &Rc<Cell<bool>>) -> Parts {
 	let viewbox = format!("0 0 {MAP_W} {MAP_H}");
-	let find = format!("Find in scrollback  {}", Command::Find.shortcut());
-	let clear = format!("Clear screen and scrollback  {}", Command::Clear.shortcut());
+	let find = tr!(
+		"widgets.cards_lines.find_in_scrollback",
+		value = stencil_i18n::Arg::display(&(Command::Find.shortcut())),
+	);
+	let clear = tr!(
+		"widgets.cards_lines.clear_screen_and_scrollback",
+		value = stencil_i18n::Arg::display(&(Command::Clear.shortcut())),
+	);
 	let top = Command::ScrollTop.title();
 	let end = Command::ScrollBottom.title();
 	let keys = Command::Find.shortcut();
 	let h = ui!(ui, body =>
 		<div class="wgc-head">
 			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span class="wgc-title">"Scrollback"</span>
+			<span class="wgc-title">{tr!("widgets.cards_lines.scrollback")}</span>
 			<span ref=meta class="wgc-meta"/>
 		</div>
 	);
@@ -302,14 +309,14 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, scrub: &Rc<Cell<bool>>) -> Parts {
 			<div class="wgc-hero">
 				<span ref=num class="wgc-num"/>
 				<span ref=unit class="wgc-unit"/>
-				<button ref=cap class="wgc-cap wgc-lines-limit" title="Change the scrollback limit in Settings"/>
+				<button ref=cap class="wgc-cap wgc-lines-limit" title={tr!("widgets.cards_lines.change_the_scrollback_limit_in_settings")}/>
 			</div>
 			<div class="wgc-lines-gauge">
 				<div ref=meter class="wgc-meter"><div ref=fill class="wgc-fill"/></div>
 			</div>
 			<div class="wgc-sec">
-				<div class="wgc-sh"><span>"View"</span><span ref=pos class="wgc-lines-pos"/></div>
-				<div ref=map class="wgc-lines-map" role="scrollbar" aria-label="Scrollback map" title="Press or drag to scroll there">
+				<div class="wgc-sh"><span>{tr!("widgets.cards_lines.view")}</span><span ref=pos class="wgc-lines-pos"/></div>
+				<div ref=map class="wgc-lines-map" role="scrollbar" aria-label={tr!("widgets.cards_lines.scrollback_map")} title={tr!("widgets.cards_lines.press_or_drag_to_scroll_there")}>
 					<svg class="wgc-lines-ticks" viewBox={viewbox} preserveAspectRatio="none" aria-hidden="true">
 						<path ref=ok class="wgc-lines-ok" fill="none" stroke="currentColor" stroke-width="1"/>
 						<path ref=failed class="wgc-lines-failed" fill="none" stroke="currentColor" stroke-width="1"/>
@@ -317,37 +324,37 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, scrub: &Rc<Cell<bool>>) -> Parts {
 					</svg>
 					<div ref=win class="wgc-lines-win"/>
 				</div>
-				<div ref=ends class="wgc-lines-ends"><span>"Oldest"</span><span>"Newest"</span></div>
-				<div ref=alt class="wgc-lines-note">"A full-screen program has the screen; the scrollback waits behind it."</div>
+				<div ref=ends class="wgc-lines-ends"><span>{tr!("widgets.cards_lines.oldest")}</span><span>{tr!("widgets.cards_lines.newest")}</span></div>
+				<div ref=alt class="wgc-lines-note">{tr!("widgets.cards_lines.a_full_screen_program_has_the_screen_the_scrollback_wai")}</div>
 			</div>
 			<div class="wgc-sec">
 				<div class="wgc-row">
-					<span class="wgc-k">"Commands"</span>
+					<span class="wgc-k">{tr!("widgets.cards_lines.commands")}</span>
 					<span class="wgc-v">
 						<span ref=count/>
-						<button ref=bad class="wgc-lines-bad" title="Go to the last failed command"/>
-						<span ref=live class="wgc-lines-live">"1 running"</span>
+						<button ref=bad class="wgc-lines-bad" title={tr!("widgets.cards_lines.go_to_the_last_failed_command")}/>
+						<span ref=live class="wgc-lines-live">{tr!("widgets.cards_lines.label_1_running")}</span>
 					</span>
 				</div>
-				<div class="wgc-row" title="The scrollback in this window's memory, compressed past its newest lines; the session daemon keeps its own copy">
-					<span class="wgc-k">"Memory"</span>
+				<div class="wgc-row" title={tr!("widgets.cards_lines.the_scrollback_in_this_window_s_memory_compressed_past")}>
+					<span class="wgc-k">{tr!("widgets.cards_lines.memory")}</span>
 					<span ref=memory class="wgc-v"/>
 				</div>
-				<div ref=drop class="wgc-row" title="The oldest lines the scrollback limit let go">
-					<span class="wgc-k">"Dropped"</span>
+				<div ref=drop class="wgc-row" title={tr!("widgets.cards_lines.the_oldest_lines_the_scrollback_limit_let_go")}>
+					<span class="wgc-k">{tr!("widgets.cards_lines.dropped")}</span>
 					<span ref=dropped class="wgc-v"/>
 				</div>
 			</div>
 			<div class="wgc-foot wgc-lines-acts">
-				<button ref=find class="wgc-btn wgc-lines-find" title={find}><i:search/><span>"Find"</span><span class="wgc-lines-key">{keys}</span></button>
-				<button ref=top class="wgc-btn" title={top}><i:arrow-up/><span>"Top"</span></button>
-				<button ref=end class="wgc-btn" title={end}><i:arrow-down/><span>"End"</span></button>
-				<button ref=clear class="wgc-btn danger wgc-lines-clear" aria-label="Clear scrollback" title={clear}><i:eraser/></button>
+				<button ref=find class="wgc-btn wgc-lines-find" title={find}><i:search/><span>{tr!("widgets.cards_lines.find")}</span><span class="wgc-lines-key">{keys}</span></button>
+				<button ref=top class="wgc-btn" title={top}><i:arrow-up/><span>{tr!("widgets.cards_lines.top")}</span></button>
+				<button ref=end class="wgc-btn" title={end}><i:arrow-down/><span>{tr!("widgets.cards_lines.end")}</span></button>
+				<button ref=clear class="wgc-btn danger wgc-lines-clear" aria-label={tr!("widgets.cards_lines.clear_scrollback")} title={clear}><i:eraser/></button>
 			</div>
 		</div>
 	);
 	let empty = ui!(ui, body =>
-		<div class="wgc-empty wgc-lines-gone">"The focused pane keeps no scrollback."</div>
+		<div class="wgc-empty wgc-lines-gone">{tr!("widgets.cards_lines.the_focused_pane_keeps_no_scrollback")}</div>
 	)
 	.root;
 	ui.on(m.find, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
@@ -438,9 +445,13 @@ fn fill(ui: &mut Ui<Tern>, p: Parts, was: Option<&Kept>, kept: Option<&Kept>) {
 	ui.set_text(p.unit, if k.lines == 1 { "line" } else { "lines" });
 	let full = k.lines >= k.limit;
 	let cap = if full {
-		format!("Full · {}", grouped(k.limit as u64))
+		tr!("widgets.cards_lines.full", value = stencil_i18n::Arg::display(&(grouped(k.limit as u64))))
 	} else {
-		format!("{} of {}", percent(k.lines, k.limit), grouped(k.limit as u64))
+		tr!(
+			"widgets.cards_lines.of",
+			value1 = stencil_i18n::Arg::display(&(percent(k.lines, k.limit))),
+			value2 = stencil_i18n::Arg::display(&(grouped(k.limit as u64))),
+		)
 	};
 	ui.set_text(p.cap, &cap);
 	let share = (k.lines as f32 / k.limit.max(1) as f32).min(1.0);
@@ -482,18 +493,24 @@ fn fill(ui: &mut Ui<Tern>, p: Parts, was: Option<&Kept>, kept: Option<&Kept>) {
 	if let Some(c) = &k.commands {
 		ui.set_text(p.count, &grouped(c.run as u64));
 		ui.remove_class(p.count, "wgc-lines-dim");
-		ui.set_text(p.bad, &format!("{} failed", grouped(c.failed as u64)));
+		ui.set_text(p.bad, &tr!(
+			"widgets.cards_lines.failed",
+			value = stencil_i18n::Arg::display(&(grouped(c.failed as u64))),
+		));
 		ui.toggle_class(p.bad, "wgc-lines-gone", c.failed == 0);
 		ui.toggle_class(p.live, "wgc-lines-gone", !c.running);
 	} else {
-		ui.set_text(p.count, "Not marked");
+		ui.set_text(p.count, &tr!("widgets.cards_lines.not_marked"));
 		ui.add_class(p.count, "wgc-lines-dim");
 		ui.add_class(p.bad, "wgc-lines-gone");
 		ui.add_class(p.live, "wgc-lines-gone");
 	}
 	ui.set_text(p.memory, &k.memory);
 	ui.toggle_class(p.drop, "wgc-lines-gone", k.dropped == 0);
-	ui.set_text(p.dropped, &format!("{} lines", grouped(k.dropped)));
+	ui.set_text(p.dropped, &tr!(
+		"widgets.cards_lines.lines",
+		value = stencil_i18n::Arg::display(&(grouped(k.dropped))),
+	));
 	let scrolls = k.lines > 0 && !k.alt;
 	ui.toggle_class(p.top, "off", !scrolls || k.offset >= k.lines);
 	ui.toggle_class(p.end, "off", !scrolls || k.offset == 0);
@@ -502,15 +519,18 @@ fn fill(ui: &mut Ui<Tern>, p: Parts, was: Option<&Kept>, kept: Option<&Kept>) {
 /// Where the view is: `At the end`, `At the top`, `1,204 lines up`.
 fn position(k: &Kept) -> String {
 	if k.alt {
-		String::from("Full-screen program")
+		tr!("widgets.cards_lines.full_screen_program").into_owned()
 	} else if k.offset == 0 {
-		String::from("At the end")
+		tr!("widgets.cards_lines.at_the_end").into_owned()
 	} else if k.offset >= k.lines {
-		String::from("At the top")
+		tr!("widgets.cards_lines.at_the_top").into_owned()
 	} else if k.offset == 1 {
-		String::from("1 line up")
+		tr!("widgets.cards_lines.label_1_line_up").into_owned()
 	} else {
-		format!("{} lines up", grouped(k.offset as u64))
+		tr!(
+			"widgets.cards_lines.lines_up",
+			value = stencil_i18n::Arg::display(&(grouped(k.offset as u64))),
+		)
 	}
 }
 

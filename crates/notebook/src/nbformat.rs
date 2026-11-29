@@ -126,17 +126,45 @@ const NOTEBOOK_TRANSIENT: &[&str] = &["orig_nbformat", "orig_nbformat_minor", "s
 const CELL_TRANSIENT: &[&str] = &["trusted"];
 
 /// Why a notebook could not be read.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum Error {
 	/// The file is not JSON.
-	#[error("not JSON: {0}")]
-	Json(#[from] serde_json::Error),
+	Json(serde_json::Error),
 	/// JSON that is not a notebook.
-	#[error("not a notebook: {0}")]
 	Format(String),
 	/// A major format version other than 3 or 4.
-	#[error("unsupported notebook format version {0}")]
 	Version(u32),
+}
+
+impl std::fmt::Display for Error {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Json(error) => {
+				f.write_str(&stencil_i18n::tr!("format.not_json", error = error.to_string()))
+			},
+			Self::Format(message) => {
+				f.write_str(&stencil_i18n::tr!("format.not_notebook", message = message))
+			},
+			Self::Version(version) => {
+				f.write_str(&stencil_i18n::tr!("format.unsupported_version", version = *version))
+			},
+		}
+	}
+}
+
+impl std::error::Error for Error {
+	fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+		match self {
+			Self::Json(error) => Some(error),
+			_ => None,
+		}
+	}
+}
+
+impl From<serde_json::Error> for Error {
+	fn from(error: serde_json::Error) -> Self {
+		Self::Json(error)
+	}
 }
 
 /// A [`Error::Format`].
@@ -173,12 +201,12 @@ impl Notebook {
 	/// the minor version is raised to 5.
 	pub fn parse(json: &str) -> Result<Self, Error> {
 		let Value::Object(root) = serde_json::from_str::<Value>(json)? else {
-			return Err(format("the top level is not an object"));
+			return Err(format(stencil_i18n::tr!("format.invalid_root")));
 		};
 		let major = root
 			.get("nbformat")
-			.ok_or_else(|| format("no nbformat version"))?;
-		let major = uint(major).ok_or_else(|| format("nbformat is not a version number"))?;
+			.ok_or_else(|| format(stencil_i18n::tr!("format.missing_version")))?;
+		let major = uint(major).ok_or_else(|| format(stencil_i18n::tr!("format.invalid_version")))?;
 		match major {
 			4 => v4(root),
 			3 => v3(root),
@@ -376,7 +404,9 @@ fn object(value: Option<Value>, what: &str) -> Result<Map<String, Value>, Error>
 	match value {
 		None | Some(Value::Null) => Ok(Map::new()),
 		Some(Value::Object(map)) => Ok(map),
-		Some(_) => Err(format(format!("{what} is not an object"))),
+		Some(_) => {
+			Err(format(stencil_i18n::tr!("format.expected_object", what = stencil_i18n::tr!(what))))
+		},
 	}
 }
 
@@ -390,8 +420,12 @@ fn joined(value: Option<Value>, what: &str) -> Result<String, Error> {
 			.iter()
 			.map(Value::as_str)
 			.collect::<Option<String>>()
-			.ok_or_else(|| format(format!("{what} holds a non-string line"))),
-		Some(_) => Err(format(format!("{what} is not text"))),
+			.ok_or_else(|| {
+				format(stencil_i18n::tr!("format.expected_string_line", what = stencil_i18n::tr!(what)))
+			}),
+		Some(_) => {
+			Err(format(stencil_i18n::tr!("format.expected_text", what = stencil_i18n::tr!(what))))
+		},
 	}
 }
 
@@ -409,7 +443,7 @@ fn count(value: Option<&Value>) -> Result<Option<u32>, Error> {
 		None | Some(Value::Null) => Ok(None),
 		Some(value) => uint(value)
 			.map(Some)
-			.ok_or_else(|| format("an execution count is not a count")),
+			.ok_or_else(|| format(stencil_i18n::tr!("format.invalid_count"))),
 	}
 }
 
@@ -462,14 +496,14 @@ fn v4(mut root: Map<String, Value>) -> Result<Notebook, Error> {
 		None => 0,
 		Some(minor) => uint(minor).ok_or_else(|| format("nbformat_minor is not a version number"))?,
 	};
-	let mut metadata = object(root.remove("metadata"), "the notebook metadata")?;
+	let mut metadata = object(root.remove("metadata"), "fields.metadata")?;
 	for key in NOTEBOOK_TRANSIENT {
 		metadata.remove(*key);
 	}
 	let cells = match root.remove("cells") {
 		None | Some(Value::Null) => Vec::new(),
 		Some(Value::Array(cells)) => cells,
-		Some(_) => return Err(format("cells is not a list")),
+		Some(_) => return Err(format(stencil_i18n::tr!("format.invalid_cells"))),
 	};
 	let mut cells = cells
 		.into_iter()
@@ -488,11 +522,16 @@ fn cell_v4(cell: Value) -> Result<Cell, Error> {
 		Some("code") => CellKind::Code,
 		Some("markdown") => CellKind::Markdown,
 		Some("raw") => CellKind::Raw,
-		Some(other) => return Err(format(format!("unknown cell type {other:?}"))),
+		Some(other) => {
+			return Err(format(stencil_i18n::tr!(
+				"format.unknown_cell_type",
+				kind = format!("{other:?}")
+			)));
+		},
 		None => return Err(format("a cell has no cell_type")),
 	};
-	let source = joined(cell.remove("source"), "a cell's source")?;
-	let mut metadata = object(cell.remove("metadata"), "a cell's metadata")?;
+	let source = joined(cell.remove("source"), "fields.a_cell_s_source")?;
+	let mut metadata = object(cell.remove("metadata"), "fields.a_cell_s_metadata")?;
 	for key in CELL_TRANSIENT {
 		metadata.remove(*key);
 	}
@@ -524,7 +563,10 @@ fn attachments(value: Option<Value>) -> Result<Option<BTreeMap<String, MimeBundl
 			.into_iter()
 			.map(|(name, data)| match data {
 				Value::Object(data) => Ok((name, bundle(data))),
-				_ => Err(format(format!("attachment {name:?} is not a MIME bundle"))),
+				_ => Err(format(stencil_i18n::tr!(
+					"format.invalid_attachment",
+					name = format!("{name:?}")
+				))),
 			})
 			.collect::<Result<BTreeMap<_, _>, _>>()
 			.map(Some),
@@ -535,32 +577,37 @@ fn attachments(value: Option<Value>) -> Result<Option<BTreeMap<String, MimeBundl
 /// One nbformat 4 output.
 fn output_v4(output: Value) -> Result<Output, Error> {
 	let Value::Object(mut output) = output else {
-		return Err(format("an output is not an object"));
+		return Err(format(stencil_i18n::tr!("format.invalid_output")));
 	};
 	let Some(Value::String(kind)) = output.remove("output_type") else {
-		return Err(format("an output has no output_type"));
+		return Err(format(stencil_i18n::tr!("format.missing_output_type")));
 	};
 	Ok(match kind.as_str() {
 		"stream" => Output::Stream {
 			name: stream_name(output.get("name")),
-			text: joined(output.remove("text"), "a stream's text")?,
+			text: joined(output.remove("text"), "fields.a_stream_s_text")?,
 		},
 		"display_data" => Output::DisplayData {
-			data:       bundle(object(output.remove("data"), "an output's data")?),
-			metadata:   object(output.remove("metadata"), "an output's metadata")?,
+			data:       bundle(object(output.remove("data"), "fields.output_data")?),
+			metadata:   object(output.remove("metadata"), "fields.output_metadata")?,
 			display_id: None,
 		},
 		"execute_result" => Output::ExecuteResult {
 			count:    count(output.get("execution_count"))?,
-			data:     bundle(object(output.remove("data"), "an output's data")?),
-			metadata: object(output.remove("metadata"), "an output's metadata")?,
+			data:     bundle(object(output.remove("data"), "fields.output_data")?),
+			metadata: object(output.remove("metadata"), "fields.output_metadata")?,
 		},
 		"error" => Output::Error {
 			ename:     string(output.remove("ename")),
 			evalue:    string(output.remove("evalue")),
 			traceback: traceback(output.remove("traceback"))?,
 		},
-		other => return Err(format(format!("unknown output type {other:?}"))),
+		other => {
+			return Err(format(stencil_i18n::tr!(
+				"format.unknown_output_type",
+				kind = format!("{other:?}")
+			)));
+		},
 	})
 }
 
@@ -605,7 +652,7 @@ fn v3_mime_keys(map: &mut Map<String, Value>) {
 
 /// An nbformat 3 notebook upgraded to 4.5.
 fn v3(mut root: Map<String, Value>) -> Result<Notebook, Error> {
-	let mut metadata = object(root.remove("metadata"), "the notebook metadata")?;
+	let mut metadata = object(root.remove("metadata"), "fields.metadata")?;
 	for key in NOTEBOOK_TRANSIENT.iter().chain(&["name"]) {
 		metadata.remove(*key);
 	}
@@ -628,7 +675,7 @@ fn v3(mut root: Map<String, Value>) -> Result<Notebook, Error> {
 				}
 			}
 		},
-		Some(_) => return Err(format("worksheets is not a list")),
+		Some(_) => return Err(format(stencil_i18n::tr!("format.invalid_worksheets"))),
 	}
 	assign_ids(&mut cells, true);
 	Ok(Notebook { nbformat: 4, nbformat_minor: MINOR, metadata, cells })
@@ -640,7 +687,7 @@ fn cell_v3(cell: Value) -> Result<Cell, Error> {
 	let Value::Object(mut cell) = cell else {
 		return Err(format("a cell is not an object"));
 	};
-	let mut metadata = object(cell.remove("metadata"), "a cell's metadata")?;
+	let mut metadata = object(cell.remove("metadata"), "fields.a_cell_s_metadata")?;
 	for key in CELL_TRANSIENT {
 		metadata.remove(*key);
 	}
@@ -660,7 +707,7 @@ fn cell_v3(cell: Value) -> Result<Cell, Error> {
 			if let Some(collapsed) = cell.remove("collapsed") {
 				new.metadata.insert("collapsed".into(), collapsed);
 			}
-			new.source = joined(cell.remove("input"), "a cell's input")?;
+			new.source = joined(cell.remove("input"), "fields.a_cell_s_input")?;
 			new.execution_count = count(cell.get("prompt_number"))?;
 			new.outputs = match cell.remove("outputs") {
 				None | Some(Value::Null) => Vec::new(),
@@ -673,7 +720,7 @@ fn cell_v3(cell: Value) -> Result<Cell, Error> {
 		},
 		"heading" => {
 			let level = cell.get("level").and_then(Value::as_u64).unwrap_or(1);
-			let text = joined(cell.remove("source"), "a heading's source")?;
+			let text = joined(cell.remove("source"), "fields.a_heading_s_source")?;
 			let mut source = "#".repeat(usize::try_from(level).unwrap_or(1));
 			source.push(' ');
 			for (i, line) in split_lines(&text).enumerate() {
@@ -684,12 +731,17 @@ fn cell_v3(cell: Value) -> Result<Cell, Error> {
 			}
 			new.source = source;
 		},
-		"markdown" | "html" => new.source = joined(cell.remove("source"), "a cell's source")?,
+		"markdown" | "html" => new.source = joined(cell.remove("source"), "fields.a_cell_s_source")?,
 		"raw" => {
 			new.kind = CellKind::Raw;
-			new.source = joined(cell.remove("source"), "a cell's source")?;
+			new.source = joined(cell.remove("source"), "fields.a_cell_s_source")?;
 		},
-		other => return Err(format(format!("unknown cell type {other:?}"))),
+		other => {
+			return Err(format(stencil_i18n::tr!(
+				"format.unknown_cell_type",
+				kind = format!("{other:?}")
+			)));
+		},
 	}
 	Ok(new)
 }
@@ -697,18 +749,18 @@ fn cell_v3(cell: Value) -> Result<Cell, Error> {
 /// One nbformat 3 output upgraded (`upgrade_output`).
 fn output_v3(output: Value) -> Result<Output, Error> {
 	let Value::Object(mut output) = output else {
-		return Err(format("an output is not an object"));
+		return Err(format(stencil_i18n::tr!("format.invalid_output")));
 	};
 	for key in V3_MULTILINE {
 		if let Some(value @ Value::Array(_)) = output.get(*key) {
-			let text = joined(Some(value.clone()), "an output's text")?;
+			let text = joined(Some(value.clone()), "fields.output_text")?;
 			output.insert((*key).to_owned(), Value::String(text));
 		}
 	}
 	let kind = string(output.remove("output_type"));
 	Ok(match kind.as_str() {
 		"pyout" | "display_data" => {
-			let mut metadata = object(output.remove("metadata"), "an output's metadata")?;
+			let mut metadata = object(output.remove("metadata"), "fields.output_metadata")?;
 			v3_mime_keys(&mut metadata);
 			let count = if kind == "pyout" {
 				count(output.remove("prompt_number").as_ref())?
@@ -735,9 +787,14 @@ fn output_v3(output: Value) -> Result<Output, Error> {
 		},
 		"stream" => Output::Stream {
 			name: stream_name(output.get("stream")),
-			text: joined(output.remove("text"), "a stream's text")?,
+			text: joined(output.remove("text"), "fields.a_stream_s_text")?,
 		},
-		other => return Err(format(format!("unknown output type {other:?}"))),
+		other => {
+			return Err(format(stencil_i18n::tr!(
+				"format.unknown_output_type",
+				kind = format!("{other:?}")
+			)));
+		},
 	})
 }
 

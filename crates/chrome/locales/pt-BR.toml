@@ -1,0 +1,6 @@
+[controls]
+close = "Fechar"
+full_screen = "Entrar em tela cheia"
+maximize = "Maximizar"
+minimize = "Minimizar"
+window = "Janela"

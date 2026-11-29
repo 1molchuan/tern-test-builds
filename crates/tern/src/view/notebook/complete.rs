@@ -14,6 +14,7 @@
 //! after an identifier character or a `.` is typed. Replies to requests a
 //! newer one replaced are dropped.
 
+use stencil_i18n::tr;
 use stencil_kit::{Completion as CompletionList, ListboxReveal, ListboxRow};
 use stencil_notebook::{
 	CellKind,
@@ -290,7 +291,7 @@ fn answer(app: &mut Tern, id: u64, asked: &Asked, reply: Completions) {
 	let list = CompletionList::mount(
 		&mut app.ui,
 		"nb-cmp",
-		"Completions",
+		&tr!("blocks.notebook.completions"),
 		&rows,
 		caret_box,
 		move |app: &mut Tern, i| accept(app, id, Some(i)),
@@ -539,7 +540,7 @@ fn narrow_open(app: &mut Tern, id: u64, typed: &str) {
 	let list = CompletionList::mount(
 		&mut app.ui,
 		"nb-cmp",
-		"Completions",
+		&tr!("blocks.notebook.completions"),
 		&rows,
 		caret_box,
 		move |app: &mut Tern, i| accept(app, id, Some(i)),

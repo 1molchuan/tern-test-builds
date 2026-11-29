@@ -57,6 +57,8 @@
 //! keymaps and input rules, the bridge that keeps it in step with the
 //! source text (only touched blocks are rewritten), and its stencil-ui view.
 
+mod i18n;
+
 pub mod anchor;
 mod block;
 mod chunk;

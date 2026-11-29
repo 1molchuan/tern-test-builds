@@ -78,10 +78,10 @@ impl fmt::Display for CellAdjust {
 
 /// The config syntax ([`CellAdjust::parse`]).
 impl FromStr for CellAdjust {
-	type Err = &'static str;
+	type Err = std::borrow::Cow<'static, str>;
 
 	fn from_str(text: &str) -> Result<Self, Self::Err> {
-		Self::parse(text).ok_or("expected whole px (2, -1) or a percentage (20%)")
+		Self::parse(text).ok_or_else(|| stencil_i18n::tr!("cell.invalid"))
 	}
 }
 
@@ -113,7 +113,7 @@ impl de::Visitor<'_> for Visitor {
 	type Value = CellAdjust;
 
 	fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str("px (2, -1) or a percentage (\"20%\")")
+		f.write_str(&stencil_i18n::tr!("cell.expected"))
 	}
 
 	fn visit_i64<E: de::Error>(self, v: i64) -> Result<CellAdjust, E> {

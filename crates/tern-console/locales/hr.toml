@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} je pokretač aplikacije {app} za konzolu sustava Windows ({executable}); ovdje izravno pokrenite {command}"

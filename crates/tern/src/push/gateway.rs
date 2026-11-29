@@ -74,7 +74,7 @@ pub enum GatewayError {
 	/// The gateway no longer knows the device, or its secret: `404`, `410`
 	/// (the push service reported the token dead) or `401`. Trying again
 	/// cannot help; registering anew does.
-	#[error("the push gateway no longer knows this device")]
+	#[error("{}", stencil_i18n::tr!("cli.push_gateway.error_gone"))]
 	Gone,
 	/// Anything else (unreachable, rate limited, its own failure): the same
 	/// call may go through later.
@@ -96,13 +96,13 @@ pub struct Made {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OriginError {
 	/// It is not a URL with a host.
-	#[error("the push gateway `{0}` is not a URL")]
+	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.push_gateway.error_not_url", detail = detail.as_str()))(.0))]
 	NotUrl(String),
 	/// Its scheme would send the device's secrets in the clear.
-	#[error("the push gateway must be https:// (http:// only for 127.0.0.1 or localhost)")]
+	#[error("{}", stencil_i18n::tr!("cli.push_gateway.error_insecure"))]
 	Insecure,
 	/// It names more than an origin (credentials, a query or a fragment).
-	#[error("the push gateway is an origin, with at most a path")]
+	#[error("{}", stencil_i18n::tr!("cli.push_gateway.error_not_origin"))]
 	NotOrigin,
 }
 
@@ -290,9 +290,10 @@ fn call(
 		200..300 => Ok(reply),
 		// A registration has no device yet for these to be about.
 		401 | 404 | 410 if request.bearer.is_some() => Err(GatewayError::Gone),
-		status => Err(GatewayError::Unavailable(format!(
-			"the push gateway answered {status}{}",
-			code(&reply.body).map_or_default(|code| format!(" ({code})"))
+		status => Err(GatewayError::Unavailable(stencil_i18n::tr!(
+			"cli.push_gateway.the_push_gateway_answered",
+			status = stencil_i18n::Arg::display(&status),
+			value_2 = stencil_i18n::Arg::display(&(code(&reply.body).map_or_default(|code| format!(" ({code})")))),
 		))),
 	}
 }
@@ -315,7 +316,10 @@ fn made(reply: &Reply, key: &str) -> Result<Made, GatewayError> {
 	};
 	match (text(key), text("secret")) {
 		(Some(id), Some(secret)) => Ok(Made { id, secret }),
-		_ => Err(GatewayError::Unavailable(format!("the push gateway's answer names no {key}"))),
+		_ => Err(GatewayError::Unavailable(stencil_i18n::tr!(
+			"cli.push_gateway.the_push_gateway_s_answer_names_no",
+			key = stencil_i18n::Arg::display(&key),
+		))),
 	}
 }
 
@@ -377,14 +381,20 @@ impl Transport for Http {
 				call.send(body)
 			},
 		};
-		let mut response = answer.map_err(|e| format!("could not reach the push gateway: {e}"))?;
+		let mut response = answer.map_err(|e| stencil_i18n::tr!(
+			"cli.push_gateway.could_not_reach_the_push_gateway",
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 		let status = response.status().as_u16();
 		let body = response
 			.body_mut()
 			.with_config()
 			.limit(MAX_REPLY)
 			.read_to_vec()
-			.map_err(|e| format!("could not read the push gateway's answer: {e}"))?;
+			.map_err(|e| stencil_i18n::tr!(
+				"cli.push_gateway.could_not_read_the_push_gateway_s",
+				e = stencil_i18n::Arg::display(&e),
+			))?;
 		Ok(Reply { status, body })
 	}
 }

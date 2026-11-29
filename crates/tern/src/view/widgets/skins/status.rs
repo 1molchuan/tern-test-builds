@@ -28,10 +28,10 @@ use crate::{
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "chips", label: "Chips" },
+	StyleDef { word: "chips", label: "widgets.skins_status.chips" },
 	Style::Text.def(),
-	StyleDef { word: "divided", label: "Divided" },
-	StyleDef { word: "icons", label: "Icons" },
+	StyleDef { word: "divided", label: "widgets.skins_status.divided" },
+	StyleDef { word: "icons", label: "widgets.skins_status.icons" },
 ];
 
 /// What it shows in style `style` (a word of [`STYLES`]).

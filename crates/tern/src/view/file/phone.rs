@@ -130,14 +130,14 @@ pub fn phone_top(app: &Tern, pane: u64) -> Option<(String, String, Option<&'stat
 		save_line(block.dirty, auto, d.saving.map(|at| now - at), d.saved.map(|at| now - at))
 	});
 	let (sub, tone) = match (doc, cycle) {
-		(Some(d), _) if d.bar == Bar::Conflict => (String::from("⚠ Changed on disk"), Some("warn")),
+		(Some(d), _) if d.bar == Bar::Conflict => (stencil_i18n::tr!("files_carly.file_phone.changed_on_disk").into_owned(), Some("warn")),
 		(Some(d), _) if matches!(d.bar, Bar::Deleted { .. }) => {
-			(String::from("Deleted on disk"), Some("bad"))
+			(stencil_i18n::tr!("files_carly.file_phone.deleted_on_disk").into_owned(), Some("bad"))
 		},
-		(Some(d), _) if d.save_failed.is_some() => (String::from("Couldn't save"), Some("bad")),
-		(_, Some((line, tone))) => (String::from(line), tone),
+		(Some(d), _) if d.save_failed.is_some() => (stencil_i18n::tr!("files_carly.file_phone.couldn_t_save").into_owned(), Some("bad")),
+		(_, Some((line, tone))) => (line.into_owned(), tone),
 		(Some(d), None) if d.read_only.is_some() => {
-			(format!("Read-only · {}", folder(&block.file)), None)
+			(stencil_i18n::tr!("files_carly.file_phone.read_only_folder", folder = folder(&block.file)), None)
 		},
 		_ => (fact(app, pane).unwrap_or_else(|| folder(&block.file)), None),
 	};
@@ -155,15 +155,15 @@ fn save_line(
 	auto: bool,
 	saving: Option<f64>,
 	saved: Option<f64>,
-) -> Option<(&'static str, Option<&'static str>)> {
+) -> Option<(std::borrow::Cow<'static, str>, Option<&'static str>)> {
 	if saving.is_some_and(|ms| ms >= super::SAVING_MS) {
-		Some(("Saving…", None))
+		Some((stencil_i18n::tr!("files_carly.file_phone.saving"), None))
 	} else if dirty && !auto {
-		Some(("● Unsaved edits", Some("warn")))
+		Some((stencil_i18n::tr!("files_carly.file_phone.unsaved_edits"), Some("warn")))
 	} else if dirty {
-		Some(("● Edited", Some("warn")))
+		Some((stencil_i18n::tr!("files_carly.file_phone.edited"), Some("warn")))
 	} else if saved.is_some_and(|ms| ms < SAVED_MS) {
-		Some(("✓ Saved", Some("ok")))
+		Some((stencil_i18n::tr!("files_carly.file_phone.saved"), Some("ok")))
 	} else {
 		None
 	}
@@ -297,13 +297,13 @@ fn mount_tools(app: &mut Tern, slot: NodeId) -> Tools {
 	let ui = &mut app.ui;
 	let r = ui!(ui, slot =>
 		<span class="fp-tools">
-			<button ref=undo class="icon-btn fp-undo tp-press tp-btn" hidden aria-label="Undo" title="Undo"
+			<button ref=undo class="icon-btn fp-undo tp-press tp-btn" hidden aria-label={stencil_i18n::tr!("files_carly.file_phone.undo")} title={stencil_i18n::tr!("files_carly.file_phone.undo")}
 				on:click={|app: &mut Tern, _| step(app, false)}
 				on:pointerdown={undo_press}><i:undo/></button>
-			<button ref=redo class="icon-btn fp-redo tp-press tp-btn" hidden aria-label="Redo" title="Redo"
+			<button ref=redo class="icon-btn fp-redo tp-press tp-btn" hidden aria-label={stencil_i18n::tr!("files_carly.file_phone.redo")} title={stencil_i18n::tr!("files_carly.file_phone.redo")}
 				on:click={|app: &mut Tern, _| step(app, true)}><i:redo/></button>
 			<button ref=done class="fp-done tp-press tp-btn" hidden
-				on:click={|app: &mut Tern, _| done(app)}>"Done"</button>
+				on:click={|app: &mut Tern, _| done(app)}>{stencil_i18n::tr!("files_carly.file_phone.done")}</button>
 		</span>
 	);
 	Tools { slot, undo: r.undo, redo: r.redo, done: r.done }
@@ -528,7 +528,7 @@ pub fn keep_as_tab(app: &mut Tern, id: u64) -> bool {
 	}
 	app.files.pages.backs.retain(|(page, _)| *page != id);
 	touch::haptic(app, Haptic::Success);
-	stencil_kit::toast(&mut app.ui, "Kept as a tab", "in the drawer");
+	stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("files_carly.file_phone.kept_as_a_tab"), "in the drawer");
 	app.render();
 	true
 }
@@ -573,7 +573,7 @@ fn label(app: &Tern, page: u64, under: u64) -> String {
 	}
 	app.session
 		.pane(under)
-		.map_or_else(|| String::from("Back"), origin_label)
+		.map_or_else(|| stencil_i18n::tr!("files_carly.file_phone.back").into_owned(), origin_label)
 }
 
 /// What a page's caller is called on Back: a file's name, a program's
@@ -603,13 +603,13 @@ mod tests {
 	fn save_line_walks_the_cycle() {
 		let slow = super::super::SAVING_MS;
 		// Typing with auto-save on, then off (Save waits for the person).
-		assert_eq!(save_line(true, true, None, None), Some(("● Edited", Some("warn"))));
-		assert_eq!(save_line(true, false, None, None), Some(("● Unsaved edits", Some("warn"))));
+		assert_eq!(save_line(true, true, None, None).as_ref().map(|(label, tone)| (label.as_ref(), *tone)), Some(("● Edited", Some("warn"))));
+		assert_eq!(save_line(true, false, None, None).as_ref().map(|(label, tone)| (label.as_ref(), *tone)), Some(("● Unsaved edits", Some("warn"))));
 		// A quick save never flashes Saving…; a slow one says so.
-		assert_eq!(save_line(true, true, Some(40.0), None), Some(("● Edited", Some("warn"))));
-		assert_eq!(save_line(true, true, Some(slow), None), Some(("Saving…", None)));
+		assert_eq!(save_line(true, true, Some(40.0), None).as_ref().map(|(label, tone)| (label.as_ref(), *tone)), Some(("● Edited", Some("warn"))));
+		assert_eq!(save_line(true, true, Some(slow), None).as_ref().map(|(label, tone)| (label.as_ref(), *tone)), Some(("Saving…", None)));
 		// Written: Saved for a while, then the folder again.
-		assert_eq!(save_line(false, true, None, Some(200.0)), Some(("✓ Saved", Some("ok"))));
+		assert_eq!(save_line(false, true, None, Some(200.0)).as_ref().map(|(label, tone)| (label.as_ref(), *tone)), Some(("✓ Saved", Some("ok"))));
 		assert_eq!(save_line(false, true, None, Some(SAVED_MS)), None);
 	}
 }

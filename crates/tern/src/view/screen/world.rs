@@ -4,6 +4,7 @@
 //! input directly (in display px), waiting for the frames that answer.
 //! Headless runs share the synthetic test pattern, never the real screen.
 
+use stencil_i18n::tr;
 use std::{fmt, str::FromStr, time::Duration};
 
 use stencil_harness::{CommandError, Settle};
@@ -73,12 +74,12 @@ pub struct HidKey {
 }
 
 impl FromStr for HidKey {
-	type Err = &'static str;
+	type Err = String;
 
 	fn from_str(name: &str) -> Result<Self, Self::Err> {
 		hid(name)
 			.map(|usage| Self { name: name.to_owned(), usage })
-			.ok_or("expected a-z, 0-9, enter, escape, backspace, tab, space, left, right, up or down")
+			.ok_or_else(|| tr!("widgets.screen_world.expected_screen_key").into_owned())
 	}
 }
 
@@ -105,7 +106,7 @@ impl Script {
 			.session
 			.focus_id()
 			.filter(|_| focused(app))
-			.ok_or_else(|| CommandError::Failed(String::from("no screen block has focus")))?;
+			.ok_or_else(|| CommandError::Failed(tr!("widgets.screen_world.no_screen_block_has_focus").into_owned()))?;
 		match self {
 			Self::Open | Self::Wait => {},
 			Self::MainDisplay => app.session.set_screen_display(id, None),
@@ -152,7 +153,7 @@ fn driven(app: &mut Tern, id: u64) -> Result<&mut ScreenView, CommandError> {
 		.screen_mut(id)
 		.filter(|v| v.live(control))
 		.ok_or_else(|| {
-			CommandError::Failed(String::from("the screen block isn't sharing with control"))
+			CommandError::Failed(tr!("widgets.screen_world.the_screen_block_isn_t_sharing_with_control").into_owned())
 		})
 }
 

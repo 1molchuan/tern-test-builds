@@ -160,7 +160,7 @@ fn u32_at(b: &[u8], at: usize) -> Result<u32, Error> {
 	b.get(at..)
 		.and_then(<[u8]>::first_chunk)
 		.map(|&s| u32::from_le_bytes(s))
-		.ok_or_else(|| malformed("the DDS header is truncated"))
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_dds_header_is_truncated")))
 }
 
 /// Whether `bytes` start like a DDS file.
@@ -171,10 +171,10 @@ pub fn sniff(bytes: &[u8]) -> bool {
 /// Reads the headers.
 fn header(bytes: &[u8]) -> Result<Header, Error> {
 	if !sniff(bytes) {
-		return Err(malformed("not a DDS file"));
+		return Err(malformed(stencil_i18n::tr!("error.not_a_dds_file")));
 	}
 	if bytes.len() < HEADER {
-		return Err(malformed("the DDS header is truncated"));
+		return Err(malformed(stencil_i18n::tr!("error.the_dds_header_is_truncated")));
 	}
 	let height = u32_at(bytes, 12)?;
 	let width = u32_at(bytes, 16)?;
@@ -186,7 +186,7 @@ fn header(bytes: &[u8]) -> Result<Header, Error> {
 			return dx10(bytes, width, height);
 		}
 		let layout = legacy_fourcc(fourcc, flags)
-			.ok_or_else(|| malformed(format_args!("unsupported DDS FourCC {}", show(fourcc))))?;
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.unsupported_dds_fourcc", detail = show(fourcc))))?;
 		return Ok(Header { width, height, layout, offset: HEADER });
 	}
 	let layout = masks(bytes, flags)?;
@@ -214,7 +214,7 @@ fn dx10(bytes: &[u8], width: u32, height: u32) -> Result<Header, Error> {
 	let dimension = u32_at(bytes, HEADER + 4)?;
 	let alpha_mode = u32_at(bytes, HEADER + 16)? & 7;
 	let layout =
-		dxgi(format).ok_or_else(|| malformed(format_args!("unsupported DXGI format {format}")))?;
+		dxgi(format).ok_or_else(|| malformed(stencil_i18n::tr!("error.unsupported_dxgi_format", format = format.to_string())))?;
 	let layout = match (alpha_mode, layout.fix) {
 		(2, Fix::None) => layout.with(Fix::Unpremultiply),
 		(3, Fix::None) => layout.with(Fix::Opaque),
@@ -398,7 +398,7 @@ fn masks(bytes: &[u8], flags: u32) -> Result<Layout, Error> {
 	let [r, g, b, a] = [92, 96, 100, 104].map(|at| u32_at(bytes, at).unwrap_or(0));
 	let size = match bits {
 		8 | 16 | 24 | 32 => (bits / 8) as u8,
-		_ => return Err(malformed(format_args!("unsupported DDS bit count {bits}"))),
+		_ => return Err(malformed(stencil_i18n::tr!("error.unsupported_dds_bit_count", bits = bits.to_string()))),
 	};
 	let depth = |m: u32| m.count_ones().clamp(1, 32) as u8;
 	let alpha = if flags & (ALPHAPIXELS | ALPHA) != 0 {
@@ -408,7 +408,7 @@ fn masks(bytes: &[u8], flags: u32) -> Result<Layout, Error> {
 	};
 	if flags & PAL8 != 0 {
 		if size != 1 {
-			return Err(malformed("DDS palette images must have 8-bit indices"));
+			return Err(malformed(stencil_i18n::tr!("error.dds_palette_images_must_have_8_bit_indices")));
 		}
 		let alpha = flags & ALPHAPIXELS != 0;
 		return Ok(Layout::new(Kind::Palette { alpha }, 8, ColorType::Indexed));
@@ -442,7 +442,7 @@ fn masks(bytes: &[u8], flags: u32) -> Result<Layout, Error> {
 			_ => alpha,
 		};
 		if r | g | b == 0 {
-			return Err(malformed("the DDS pixel format has no channel masks"));
+			return Err(malformed(stencil_i18n::tr!("error.the_dds_pixel_format_has_no_channel_masks")));
 		}
 		let color = if alpha == 0 {
 			ColorType::Rgb
@@ -459,7 +459,7 @@ fn masks(bytes: &[u8], flags: u32) -> Result<Layout, Error> {
 			ColorType::GrayAlpha,
 		));
 	}
-	Err(malformed("unsupported DDS pixel format"))
+	Err(malformed(stencil_i18n::tr!("error.unsupported_dds_pixel_format")))
 }
 
 /// Decodes the first image of a DDS file.
@@ -468,7 +468,7 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	let (width, height) = admit(header.width as usize, header.height as usize, limits)?;
 	let data = bytes
 		.get(header.offset..)
-		.ok_or_else(|| malformed("DDS data is truncated"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.dds_data_is_truncated")))?;
 	let w = width as usize;
 	let mut pixels = match header.layout.kind {
 		Kind::Blocks(block) => texture::blocks(block, width, height, data)?,
@@ -503,7 +503,7 @@ fn take(data: &[u8], len: Option<usize>) -> Result<&[u8], Error> {
 	let len = len.ok_or(Error::TooLarge)?;
 	data
 		.get(..len)
-		.ok_or_else(|| malformed("DDS data is truncated"))
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.dds_data_is_truncated")))
 }
 
 /// The little-endian unsigned integer in `bytes` (at most 4).
@@ -576,7 +576,7 @@ fn palette(
 ) -> Result<Vec<Rgba8>, Error> {
 	let entries = bytes
 		.get(HEADER..HEADER + 1024)
-		.ok_or_else(|| malformed("the DDS palette is truncated"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_dds_palette_is_truncated")))?;
 	let mut table = [Rgba8([0, 0, 0, 255]); 256];
 	for (entry, &[r, g, b, a]) in table.iter_mut().zip(entries.as_chunks::<4>().0) {
 		*entry = Rgba8([r, g, b, if alpha { a } else { 255 }]);

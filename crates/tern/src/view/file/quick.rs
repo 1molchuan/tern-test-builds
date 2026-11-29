@@ -51,28 +51,28 @@ pub fn quick_look(
 	let (open, shown, shared, copied, added) =
 		(file.clone(), file.clone(), file, path.clone(), path);
 	let items = vec![
-		MenuItem::new("Open")
+		MenuItem::new(stencil_i18n::tr!("files_carly.file_quick.open"))
 			.lead(Icon::Open)
 			.on_click(move |app: &mut Tern| {
 				quicklook::close(app);
 				touch::haptic(app, Haptic::Selection);
 				open_page(app, open.clone(), line, plugins::Origin::Link, back.borrow_mut().take());
 			}),
-		MenuItem::new("Show in Files")
+		MenuItem::new(stencil_i18n::tr!("files_carly.file_quick.show_in_files"))
 			.lead(Icon::Folder)
 			.on_click(move |app: &mut Tern| {
 				quicklook::close(app);
 				touch::haptic(app, Haptic::Selection);
 				show_in_files(app, &shown);
 			}),
-		MenuItem::new("Add to message")
+		MenuItem::new(stencil_i18n::tr!("files_carly.file_quick.add_to_message"))
 			.lead(Icon::PathInsert)
 			.on_click(move |app: &mut Tern| {
 				quicklook::close(app);
 				touch::haptic(app, Haptic::Selection);
 				app.paste_into(owner, &format!("@{added} "), Vec::new());
 			}),
-		MenuItem::new("Copy path")
+		MenuItem::new(stencil_i18n::tr!("files_carly.file_quick.copy_path"))
 			.lead(Icon::Copy)
 			.sub(line.map_or_default(|l| format!(":{l}")))
 			.on_click(move |app: &mut Tern| {
@@ -81,7 +81,7 @@ pub fn quick_look(
 				let text = line.map_or_else(|| copied.clone(), |l| format!("{copied}:{l}"));
 				super::copy_text(app, &text);
 			}),
-		MenuItem::new("Share…")
+		MenuItem::new(stencil_i18n::tr!("files_carly.file_quick.share"))
 			.lead(Icon::Share)
 			.on_click(move |app: &mut Tern| {
 				quicklook::close(app);

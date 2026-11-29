@@ -413,7 +413,7 @@ pub fn nested_selector_list(
 	parents: &[Selector],
 ) -> PResult<Vec<Selector>> {
 	if parents.iter().any(|p| p.pseudo_element.is_some()) {
-		return invalid("rules cannot nest inside a pseudo-element's rule");
+		return invalid(stencil_i18n::tr!("error.rules_cannot_nest_inside_a_pseudo_element_s"));
 	}
 	let drafts = input.parse_comma_separated(|i| draft(i, Place::Nested))?;
 	let amp = unpack(parents.iter().map(|p| p.specificity).max().unwrap_or(0));
@@ -492,7 +492,7 @@ impl Draft {
 	) -> PResult<()> {
 		let amps = count(self.parts.iter().filter(|(_, _, has_amp)| *has_amp).count());
 		if amps > 0 && self.leading.is_some() {
-			return invalid("a nested selector starting with a combinator cannot also hold `&`");
+			return invalid(stencil_i18n::tr!("error.a_nested_selector_starting_with_a_combinator_cannot"));
 		}
 		let mut specificity = self.own_specificity();
 		for _ in 0..amps.max(1) {
@@ -599,7 +599,7 @@ fn draft(input: &mut Parser<'_>, place: Place) -> PResult<Draft> {
 			pseudo_element = pe;
 			input.skip_whitespace();
 			if !input.is_exhausted() {
-				return invalid("a pseudo-element must end the selector");
+				return invalid(stencil_i18n::tr!("error.a_pseudo_element_must_end_the_selector"));
 			}
 			break;
 		}
@@ -686,7 +686,7 @@ fn compound(
 			Token::Delim('&') if place == Place::Nested => *amp = true,
 			Token::Delim('&') => {
 				return invalid(
-					"`&` only stands in a nested rule's selector, outside `:is()`/`:not()`/`:has()`",
+					stencil_i18n::tr!("error.nesting_selector_outside_nested_rule"),
 				);
 			},
 			Token::IDHash(id) => out.id = Some(id.to_string()),
@@ -708,7 +708,7 @@ fn compound(
 								match pseudo_element_named(&name) {
 									Some(pe) => pe,
 									None => {
-										return invalid(format!("unsupported pseudo-element `::{name}`"));
+										return invalid(stencil_i18n::tr!("error.unsupported_pseudo_element", name = &*name));
 									},
 								}
 							},
@@ -751,7 +751,7 @@ fn compound(
 							"-stencil-backdrop-dark" => PseudoClass::BackdropDark,
 							"-stencil-backdrop-light" => PseudoClass::BackdropLight,
 							"-stencil-backdrop-busy" => PseudoClass::BackdropBusy,
-							_ => return invalid(format!("unsupported pseudo-class `:{lower}`")),
+							_ => return invalid(stencil_i18n::tr!("error.unsupported_pseudo_class", lower = &*lower)),
 						});
 					},
 					Token::Function(name) => {
@@ -766,7 +766,7 @@ fn compound(
 							"has" if place.allows_has() => {
 								PseudoClass::Has(input.parse_nested_block(|i| arguments(i, Place::Has))?)
 							},
-							"has" => return invalid("`:has()` cannot stand inside a `:has()` argument"),
+							"has" => return invalid(stencil_i18n::tr!("error.has_cannot_stand_inside_a_has_argument")),
 							_ => input.parse_nested_block(|i| structural(&lower, i, inner))?,
 						};
 						out.pseudo.push(pseudo);
@@ -796,7 +796,7 @@ fn arguments(input: &mut Parser<'_>, place: Place) -> PResult<Vec<Selector>> {
 	input.parse_comma_separated(|i| {
 		let draft = draft(i, place)?;
 		if draft.pseudo_element.is_some() {
-			return invalid("pseudo-elements are not allowed in a selector argument");
+			return invalid(stencil_i18n::tr!("error.pseudo_elements_are_not_allowed_in_a_selector"));
 		}
 		let specificity = pack_specificity(draft.own_specificity());
 		let mut parts: Vec<_> = draft
@@ -818,7 +818,7 @@ fn compound_list(input: &mut Parser<'_>, place: Place) -> PResult<Vec<Compound>>
 		i.skip_whitespace();
 		let (c, pe) = compound(i, place, &mut false)?;
 		if pe.is_some() {
-			return invalid("pseudo-elements are not allowed in a selector argument");
+			return invalid(stencil_i18n::tr!("error.pseudo_elements_are_not_allowed_in_a_selector"));
 		}
 		i.skip_whitespace();
 		Ok(c)
@@ -851,7 +851,7 @@ fn structural(name: &str, input: &mut Parser<'_>, place: Place) -> PResult<Pseud
 		},
 		"nth-of-type" => PseudoClass::NthOfType(nth(input)?),
 		"nth-last-of-type" => PseudoClass::NthLastOfType(nth(input)?),
-		_ => return invalid(format!("unsupported pseudo-class `:{name}()`")),
+		_ => return invalid(stencil_i18n::tr!("error.unsupported_pseudo_class_2", name = name)),
 	})
 }
 

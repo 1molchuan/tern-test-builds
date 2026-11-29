@@ -1,0 +1,10 @@
+[error]
+malformed = "bozuk SSH verisi"
+unsupported = "{algorithm} anahtarları desteklenmiyor"
+encrypted = "şifrelenmiş"
+security-key = "güvenlik anahtarı ssh-agent üzerinden imzalar"
+mismatch = "özel anahtar genel anahtarıyla eşleşmiyor"
+bad-signature = "imza doğrulanmıyor"
+not-attested = "güvenlik anahtarına dokunulmadı veya anahtar kullanıcıyı doğrulamadı"
+sign = "imzalanamıyor: {why}"
+rsa-bits = "{bits} bit RSA"

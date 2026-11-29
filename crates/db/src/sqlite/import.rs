@@ -170,9 +170,6 @@ pub enum Source {
 	Staged(u64),
 }
 
-/// Why an engine got an upload its host didn't resolve.
-const UNSTAGED: &str = "The uploaded file isn't on this host.";
-
 impl Source {
 	/// The name DB4S proposes for the table: a file's name up to its first
 	/// dot (`QFileInfo::baseName`); empty for text.
@@ -292,8 +289,9 @@ fn open(source: &Source, encoding: &str) -> Result<Opened> {
 			} else {
 				encoding.trim()
 			};
-			let encoding = encoding_rs::Encoding::for_label(label.as_bytes())
-				.ok_or_else(|| Error::Message(format!("Unknown text encoding '{label}'.")))?;
+			let encoding = encoding_rs::Encoding::for_label(label.as_bytes()).ok_or_else(|| {
+				Error::Message(stencil_i18n::tr!("import.unknown_encoding", label = label))
+			})?;
 			let file = File::open(path)?;
 			let total = file.metadata().ok().map(|m| m.len());
 			let inner = Counting { inner: io::BufReader::new(file), count: Rc::clone(&read) };
@@ -314,7 +312,7 @@ fn open(source: &Source, encoding: &str) -> Result<Opened> {
 				Counting { inner: io::Cursor::new(text.as_bytes().to_vec()), count: Rc::clone(&read) };
 			Ok(Opened { reader: Box::new(inner), total, read })
 		},
-		Source::Staged(_) => Err(Error::Message(String::from(UNSTAGED))),
+		Source::Staged(_) => Err(Error::Message(stencil_i18n::tr!("import.unstaged").into_owned())),
 	}
 }
 
@@ -628,10 +626,7 @@ pub fn import(
 	}
 	let into_existing = match existing(conn, table) {
 		Some(relation) if relation.fields().len() != fields.len() => {
-			return Err(Error::Message(format!(
-				"There is already a table named '{table}' and an import into an existing table is \
-				 only possible if the number of columns match."
-			)));
+			return Err(Error::Message(stencil_i18n::tr!("import.column_mismatch", table = table)));
 		},
 		Some(_) => true,
 		None => false,
@@ -639,7 +634,7 @@ pub fn import(
 
 	let savepoint = generate_savepoint_name("csvimport");
 	conn.set_savepoint(&savepoint).map_err(|e| {
-		Error::Message(format!("Error importing data.\nCreating restore point failed: {e}"))
+		Error::Message(stencil_i18n::tr!("import.restore_failed", error = e.to_string()))
 	})?;
 
 	match insert_all(conn, source, table, &fields, into_existing, options, progress) {
@@ -669,12 +664,12 @@ fn insert_all(
 	progress: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<u64> {
 	let failed = |record: usize, message: String| {
-		let at = if record > 0 {
-			format!(" from record number {record}")
+		let message = if record > 0 {
+			stencil_i18n::tr!("import.failed_record", record = record, message = message)
 		} else {
-			String::new()
+			stencil_i18n::tr!("import.failed", message = message)
 		};
-		Error::Message(format!("Error importing data{at}.\n{message}"))
+		Error::Message(message)
 	};
 
 	let empty = if into_existing {
@@ -691,7 +686,7 @@ fn insert_all(
 		conn
 			.raw()?
 			.execute_batch(&sql)
-			.map_err(|e| failed(0, format!("Creating the table failed: {e}")))?;
+			.map_err(|e| failed(0, stencil_i18n::tr!("import.create_table", error = e.to_string())))?;
 		Vec::new()
 	};
 
@@ -732,16 +727,13 @@ fn insert_all(
 	match outcome {
 		Outcome::Success => Ok(rows),
 		Outcome::Cancelled => Err(Error::Interrupted),
-		Outcome::Aborted => {
-			Err(failed(last, format!("Inserting row failed: {}", row_error.unwrap_or_default())))
-		},
-		Outcome::UnexpectedEof => Err(failed(
+		Outcome::Aborted => Err(failed(
 			last,
-			String::from(
-				"Unexpected end of file. Please make sure that you have configured the correct quote \
-				 characters and the file is not malformed.",
-			),
+			stencil_i18n::tr!("import.insert_row", error = row_error.unwrap_or_default()),
 		)),
+		Outcome::UnexpectedEof => {
+			Err(failed(last, stencil_i18n::tr!("import.unexpected_eof").into_owned()))
+		},
 	}
 }
 
@@ -820,7 +812,9 @@ pub fn import_sql(
 	let sql: std::borrow::Cow<'_, str> = match source {
 		Source::File(path) => script_text(&std::fs::read(path)?).into(),
 		Source::Text(text) => text.into(),
-		Source::Staged(_) => return Err(Error::Message(String::from(UNSTAGED))),
+		Source::Staged(_) => {
+			return Err(Error::Message(stencil_i18n::tr!("import.unstaged").into_owned()));
+		},
 	};
 	let deferred = conn
 		.pragma("main", "defer_foreign_keys")

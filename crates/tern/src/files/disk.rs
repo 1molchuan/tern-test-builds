@@ -371,7 +371,7 @@ pub fn target(path: &Path) -> io::Result<PathBuf> {
 			Err(e) => return Err(e),
 		}
 	}
-	Err(io::Error::other("too many levels of symbolic links"))
+	Err(io::Error::other(stencil_i18n::tr!("cli.files_disk.too_many_levels_of_symbolic_links").into_owned()))
 }
 
 /// How a save of `target` (from [`target`]) will write it.
@@ -380,7 +380,7 @@ pub fn how(target: &Path) -> io::Result<How> {
 		Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(How::Created),
 		Err(e) => Err(e),
 		Ok(meta) if meta.is_dir() => Err(io::Error::from(io::ErrorKind::IsADirectory)),
-		Ok(meta) if !meta.is_file() => Err(io::Error::other("not a regular file")),
+		Ok(meta) if !meta.is_file() => Err(io::Error::other(stencil_i18n::tr!("cli.files_disk.not_a_regular_file").into_owned())),
 		Ok(meta) => Ok(if replaceable(target, &meta) {
 			How::Replaced
 		} else {
@@ -436,7 +436,7 @@ pub fn save<'a>(
 	let how = how(&target)?;
 	let dir = target
 		.parent()
-		.ok_or_else(|| io::Error::other("no directory"))?;
+		.ok_or_else(|| io::Error::other(stencil_i18n::tr!("cli.files_disk.no_directory").into_owned()))?;
 	if how == How::InPlace {
 		return in_place(&target, pieces);
 	}

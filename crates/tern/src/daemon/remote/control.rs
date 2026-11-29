@@ -53,7 +53,9 @@ pub(super) struct Held {
 /// # Errors
 /// The user has no name, or the pipe cannot be made.
 pub(super) fn claim() -> io::Result<Option<Held>> {
-	let path = path().ok_or_else(|| io::Error::other("no user name for the service's pipe"))?;
+	let path = path().ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+		"daemon.remote_control.no_user_name_service_s_pipe",
+	).into_owned()))?;
 	let Some((claim, listener)) = transport::bind(&path)? else {
 		return Ok(None);
 	};
@@ -129,14 +131,23 @@ pub(super) fn stop(wait: Duration) -> Result<bool, String> {
 		},
 		Err(_) => return Ok(false),
 	};
-	let pid = transport::peer_pid(&stream).map_err(|e| format!("Tern's remote service: {e}"))?;
+	let pid = transport::peer_pid(&stream).map_err(|e| stencil_i18n::tr!(
+		"daemon.remote_control.s_service",
+		e = stencil_i18n::Arg::display(&e),
+	))?;
 	stream
 		.write_all(STOP)
-		.map_err(|e| format!("Couldn't ask Tern's remote service to stop: {e}"))?;
+		.map_err(|e| stencil_i18n::tr!(
+			"daemon.remote_control.ask_s_service_stop",
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	drop(stream);
 	if stencil_sys::process::exited_within(pid, wait) {
 		Ok(true)
 	} else {
-		Err(format!("Tern's remote service (pid {pid}) didn't stop"))
+		Err(stencil_i18n::tr!(
+			"daemon.remote_control.s_service_pid_didn_stop",
+			pid = stencil_i18n::Arg::display(&pid),
+		))
 	}
 }

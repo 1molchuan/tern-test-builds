@@ -131,6 +131,7 @@ use std::{borrow::Cow, ops::Range, rc::Rc, sync::Arc};
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Spans, Token};
+use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
@@ -901,12 +902,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	// its placeholder ("Summary"), else it is a picker's filter field.
 	if p.str("aria").is_none() {
 		let name = match (multi, placeholder_text.as_str()) {
-			(true, _) => "Message",
-			(false, "") if secret => "Password",
-			(false, "") => "Search",
-			(false, ph) => ph,
+			(true, _) => tr!("editor.message"),
+			(false, "") if secret => tr!("editor.password"),
+			(false, "") => tr!("editor.search"),
+			(false, ph) => std::borrow::Cow::Borrowed(ph),
 		};
-		ui.set_attr(el, "aria-label", name.to_owned());
+		ui.set_attr(el, "aria-label", name.into_owned());
 	}
 	if placeholder_text.is_empty() {
 		ui.remove_attr(el, "aria-placeholder");
@@ -1035,7 +1036,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			}
 			ui.set_text(chip, &shown);
 			ui.set_attr(chip, "data-mode", lower);
-			ui.set_attr(chip, "title", format!("Mode: {label}"));
+			ui.set_attr(chip, "title", tr!("editor.mode_named", label = label));
 			// The caret's shape follows the mode (block in normal, beam in
 			// insert).
 			ui.set_attr(el, "data-mode", label.to_ascii_lowercase());
@@ -2344,7 +2345,7 @@ fn draw_addons<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &mut Ed, add: &Addons
 		put(ui, unit, Some(mode));
 	}
 	if add.clear {
-		let x = act_button(ui, "sf-in-x", "clear", "Clear");
+		let x = act_button(ui, "sf-in-x", "clear", &tr!("editor.clear"));
 		chips::append_icon(ui, x, Icon::X);
 		put(ui, x, Some(mode));
 	}
@@ -2371,7 +2372,7 @@ fn draw_addons<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &mut Ed, add: &Addons
 		ui.append(end, well);
 	}
 	if add.secret {
-		let eye = act_button(ui, "sf-in-seg", "", "Show");
+		let eye = act_button(ui, "sf-in-seg", "", &tr!("editor.show"));
 		ui.add_class(eye, "sf-in-eye");
 		ui.add_class(eye, "only-ic");
 		ui.append(end, eye);
@@ -2425,10 +2426,11 @@ fn draw_addons<A: 'static>(ui: &mut Ui<A>, el: NodeId, ed: &mut Ed, add: &Addons
 	if add.stepper {
 		let step = new(ui, Tag::Span, "sf-in-step");
 		ui.set_attr(step, "role", "group");
-		for (act, label, icon) in
-			[("inc", "Increment", Icon::ChevUp), ("dec", "Decrement", Icon::Chev)]
-		{
-			let b = act_button(ui, "sf-in-stepb", act, label);
+		for (act, label, icon) in [
+			("inc", tr!("editor.increment"), Icon::ChevUp),
+			("dec", tr!("editor.decrement"), Icon::Chev),
+		] {
+			let b = act_button(ui, "sf-in-stepb", act, &label);
 			chips::append_icon(ui, b, icon);
 			ui.append(step, b);
 		}

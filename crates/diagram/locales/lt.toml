@@ -1,0 +1,13 @@
+[error]
+render = "Nepavyko atvaizduoti „Mermaid“ diagramos: {reason}"
+no_diagram = "Pradiniame tekste nėra „Mermaid“ diagramos"
+xml = "Diagramos SVG sintaksė netaisyklinga: {reason}"
+view_box = "Diagramos SVG nėra tinkamo atributo {attribute}"
+svg = "Biblioteka {library} atmetė diagramos SVG: {reason}"
+raster_size = "Nepavyko skirti atminties {width}x{height} rastrui"
+
+[example]
+unnamed_fixture = "Bandomieji duomenys be pavadinimo"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "Nepavyko atvaizduoti diagramų: {count}"

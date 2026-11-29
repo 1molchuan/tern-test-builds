@@ -253,14 +253,14 @@ impl App {
 		if built.dropped > 0 {
 			self
 				.transcript
-				.notice(Tone::Warning, format!("{} doesn't take images", self.name()));
+				.notice(Tone::Warning, stencil_i18n::tr!("app_prompts.doesn_t_take_images", agent = self.name()));
 		}
 		let cut = limit_images(&mut built.blocks, &self.agent.images);
 		if cut > 0 {
 			built.images = built.images.saturating_sub(cut);
 			self.transcript.notice(
 				Tone::Warning,
-				format!("Left out {cut} image(s) {} can't take: too large or too many", self.name()),
+				stencil_i18n::tr!("app_prompts.left_out_other_can_t_take_too_large_or_too_many", count = cut, agent = self.name()),
 			);
 		}
 		built

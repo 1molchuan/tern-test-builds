@@ -1,0 +1,5 @@
+[cli]
+missing_or_unreadable_frame = "ไม่พบเฟรมหรืออ่านเฟรมไม่ได้"
+sizes_differ = "ขนาดไม่ตรงกัน"
+unknown_flag = "ไม่รู้จักแฟล็ก {flag}"
+usage = "วิธีใช้: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

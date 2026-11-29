@@ -1,0 +1,9 @@
+[command]
+empty_line = "uma linha vazia"
+spelling = "verificar a ortografia dos campos de texto do documento de destino com um dicionário no qual apenas as palavras WORD estão incorretas (GUESS: sugestões de correção; off: sem verificação ortográfica)"
+unknown = "{command}: não é um comando do stencil-spelling"
+
+[menu]
+ignore = "Ignorar ortografia"
+learn = "Adicionar ao dicionário"
+no_guesses = "Nenhuma sugestão encontrada"

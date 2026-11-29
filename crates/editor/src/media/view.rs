@@ -31,9 +31,6 @@ use stencil_ui::{Component, NodeId, Ui, ui};
 use super::{ExternalView, ImageFacts, ImageView, Link, ModelFacts, ModelView, link};
 use crate::EditorHost;
 
-/// Why an external file named by a path that is no local file cannot open.
-const NOT_LOCAL: &str = "No local copy of this file to open";
-
 /// What a [`MediaView`] shows.
 #[derive(Clone, Copy, Debug)]
 pub enum Media<'a> {
@@ -44,6 +41,8 @@ pub enum Media<'a> {
 	/// A PDF, video or audio file at this path on this machine (`ExternalView`,
 	/// the platform's reader/player).
 	External(&'a Path),
+	/// No built-in preview is available for this kind of file.
+	NoPreview(Kind),
 	/// Nothing to draw: a card with `icon`, `title` and `detail` (binary, too
 	/// large, missing, failed).
 	Card {
@@ -65,26 +64,8 @@ impl<'a> Media<'a> {
 		match kind {
 			Kind::Image | Kind::Vector => Self::Picture(bytes),
 			Kind::Model => Self::Model(bytes),
-			Kind::External => match local {
-				Some(path) => Self::External(path),
-				None => {
-					Self::Card { icon: Icon::File.any(), title: "No preview", detail: NOT_LOCAL }
-				},
-			},
-			Kind::Code | Kind::Markdown => {
-				Self::Card { icon: kind.icon().any(), title: "No preview", detail: "Text file" }
-			},
-			Kind::Hex => {
-				Self::Card { icon: kind.icon().any(), title: "No preview", detail: "Binary file" }
-			},
-			Kind::Unsupported => Self::Card {
-				icon:   kind.icon().any(),
-				title:  "No preview",
-				detail: "No viewer here reads this format",
-			},
-			Kind::Document => {
-				Self::Card { icon: kind.icon().any(), title: "No preview", detail: "Word document" }
-			},
+			Kind::External => local.map_or(Self::NoPreview(kind), Self::External),
+			_ => Self::NoPreview(kind),
 		}
 	}
 }
@@ -166,7 +147,7 @@ impl Card {
 		Component::<A>::mount(icon, ui, self.icon);
 		ui.set_text(self.title, title);
 		ui.set_text(self.detail, detail);
-		ui.set_attr(self.body, "aria-label", format!("{title}: {detail}"));
+		ui.set_attr(self.body, "aria-label", stencil_i18n::tr!("media_preview.card_aria", title = title, detail = detail));
 		self.shown = Some((icon, title.to_owned(), detail.to_owned()));
 	}
 }
@@ -305,23 +286,42 @@ impl MediaView {
 				name.clone_into(&mut self.name);
 				self
 					.ensure_external(ui)
-					.show(ui, Some(path), name, NOT_LOCAL);
+					.show(ui, Some(path), name, &stencil_i18n::tr!("media_preview.not_local"));
 				self.sync_external(ui);
 			},
-			Media::Card { icon, title, detail } => {
-				let parent = self.parent;
-				self
-					.card
-					.get_or_insert_with(|| Card::mount(ui, parent))
-					.set(ui, icon, title, detail);
-				self.reveal(ui, Shown::Card);
-				// A card stands in for whatever showed: showing that again
-				// loads it again.
-				self.picture = None;
-				self.model_bytes = None;
-				self.path = None;
+			Media::NoPreview(kind) => {
+				let (icon, detail) = match kind {
+					Kind::External => (Icon::File.any(), stencil_i18n::tr!("media_preview.not_local")),
+					Kind::Code | Kind::Markdown => (kind.icon().any(), stencil_i18n::tr!("media_preview.text")),
+					Kind::Hex => (kind.icon().any(), stencil_i18n::tr!("media_preview.binary")),
+					Kind::Document => (kind.icon().any(), stencil_i18n::tr!("media_preview.word")),
+					_ => (kind.icon().any(), stencil_i18n::tr!("media_preview.unsupported")),
+				};
+				self.show_card(ui, icon, &stencil_i18n::tr!("media_preview.title"), &detail);
 			},
+			Media::Card { icon, title, detail } => self.show_card(ui, icon, title, detail),
 		}
+	}
+
+	/// Mounts or updates the metadata card and clears the previous source.
+	fn show_card<A: EditorHost>(
+		&mut self,
+		ui: &mut Ui<A>,
+		icon: AnyIcon,
+		title: &str,
+		detail: &str,
+	) {
+		let parent = self.parent;
+		self
+			.card
+			.get_or_insert_with(|| Card::mount(ui, parent))
+			.set(ui, icon, title, detail);
+		self.reveal(ui, Shown::Card);
+		// A card stands in for whatever showed: showing that again
+		// loads it again.
+		self.picture = None;
+		self.model_bytes = None;
+		self.path = None;
 	}
 
 	/// Hides everything (the host shows something else in `parent`, e.g.

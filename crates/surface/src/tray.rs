@@ -182,6 +182,7 @@
 //! opens omp's agents hub.
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -912,7 +913,7 @@ fn mark<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 		}
 		if let Some(i) = at {
 			let name = &t.cards[i].name;
-			let title = format!("Viewing {name}: what you send goes to it · Esc goes back to Main");
+			let title = tr!("tray.agent_recipient", name = name);
 			ui.set_attr(t.cards[i].el, "title", title);
 		}
 		t.titled = el;
@@ -1041,13 +1042,13 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	let main = div(ui, cards, "sf-tray-main", Tag::Button);
 	ui.set_attr(main, "tabindex", "-1");
 	ui.set_attr(main, "id", format!("sf-tray-main-{id}"));
-	ui.set_attr(main, "aria-label", "Main session");
+	ui.set_attr(main, "aria-label", tr!("tray.main_session"));
 	let main_label = div(ui, main, "sf-tray-main-label", Tag::Span);
-	ui.append_text(main_label, "Main");
+	ui.append_text(main_label, &tr!("tray.main"));
 	let strip = div(ui, cards, "sf-tray-strip", Tag::Div);
 	ui.set_attr(strip, "role", "listbox");
 	ui.set_attr(strip, "tabindex", "0");
-	ui.set_attr(strip, "aria-label", "Agents and jobs");
+	ui.set_attr(strip, "aria-label", tr!("tray.agents_and_jobs"));
 	ui.set_attr(strip, "aria-orientation", "horizontal");
 	let chev = |ui: &mut Ui<A>, class: &str, label: &str| {
 		let b = div(ui, cards, "sf-tray-chev", Tag::Button);
@@ -1058,8 +1059,8 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		chips::append_icon(ui, b, Icon::ChevR);
 		b
 	};
-	let prev = chev(ui, "prev", "Previous cards");
-	let next = chev(ui, "next", "Next cards");
+	let prev = chev(ui, "prev", &tr!("tray.previous_cards"));
+	let next = chev(ui, "next", &tr!("tray.next_cards"));
 	let scrub = div(ui, cards, "sf-tray-scrub", Tag::Div);
 	ui.set_attr(scrub, "aria-hidden", "true");
 	let segs = div(ui, scrub, "sf-tray-segs", Tag::Div);
@@ -1073,7 +1074,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	ui.set_attr(idx, "aria-hidden", "true");
 	let float = div(ui, el, "sf-tray-float", Tag::Div);
 	let hint = div(ui, float, "sf-tray-hint", Tag::Div);
-	ui.append_text(hint, "⏎ open · esc back");
+	ui.append_text(hint, &tr!("tray.open_esc_back"));
 
 	let key = id.to_owned();
 	// Presses act without taking the keyboard from where it is: the
@@ -1285,7 +1286,7 @@ fn mount_dots<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> (NodeId, NodeId) {
 	ui.add_class(dots, "sf-tray-dots");
 	ui.add_class(dots, "sf-hidden");
 	ui.set_attr(dots, "role", "group");
-	ui.set_attr(dots, "aria-label", "Agents and jobs");
+	ui.set_attr(dots, "aria-label", tr!("tray.agents_and_jobs"));
 	let more = ui.create(Tag::Button);
 	ui.add_class(more, "sf-tray-more");
 	ui.append(dots, more);
@@ -1397,17 +1398,26 @@ fn card_menu(t: &Tray, card: NodeId) -> Option<Vec<MenuItem>> {
 		return None;
 	}
 	let r = &c.r#ref;
-	let open =
-		MenuItem { icon: Some("open".into()), ..MenuItem::new(format!("tray.open={r}"), "Open") };
+	let open = MenuItem {
+		icon: Some("open".into()),
+		..MenuItem::new(format!("tray.open={r}"), tr!("tray.open"))
+	};
 	let end = if matches!(c.status.as_str(), "running" | "queued") {
-		let label = if c.agent { "Stop" } else { "Cancel" };
+		let label = if c.agent {
+			tr!("tray.stop")
+		} else {
+			tr!("tray.cancel")
+		};
 		MenuItem {
 			icon: Some("stop".into()),
 			danger: true,
 			..MenuItem::new(format!("tray.stop={r}"), label)
 		}
 	} else {
-		MenuItem { icon: Some("x".into()), ..MenuItem::new(format!("tray.dismiss={r}"), "Dismiss") }
+		MenuItem {
+			icon: Some("x".into()),
+			..MenuItem::new(format!("tray.dismiss={r}"), tr!("tray.dismiss"))
+		}
 	};
 	Some(vec![open, end])
 }
@@ -1993,7 +2003,7 @@ fn main_bar<A: 'static>(ui: &mut Ui<A>, t: &Tray, main: NodeId, on_main: bool) {
 	ui.toggle_class(main, "live", back);
 	ui.toggle_class(main, "sel", on_main);
 	if back {
-		ui.set_attr(main, "title", "Back to Main · Esc");
+		ui.set_attr(main, "title", tr!("tray.back_to_main_esc"));
 		ui.remove_attr(main, "aria-disabled");
 		ui.remove_attr(main, "aria-current");
 	} else {
@@ -2103,7 +2113,7 @@ fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 		} else {
 			c.status.as_str()
 		};
-		ui.set_attr(el, "aria-label", format!("{}, {state}", c.name));
+		ui.set_attr(el, "aria-label", tr!("tray.card_status", name = &c.name, status = state));
 		// Its hover opens the floating card, which names it: an empty
 		// `title` keeps the label from doubling as a second tooltip.
 		ui.set_attr(el, "title", "");
@@ -2111,8 +2121,8 @@ fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	t.hidden = total - wanted;
 	ui.toggle_class(more, "sf-hidden", t.hidden == 0);
 	ui.set_text(more, &format!("+{}", t.hidden));
-	ui.set_attr(more, "title", format!("{} more", t.hidden));
-	ui.set_attr(more, "aria-label", format!("{} more: show the cards", t.hidden));
+	ui.set_attr(more, "title", tr!("tray.more_cards", count = t.hidden));
+	ui.set_attr(more, "aria-label", tr!("tray.show_more_cards", count = t.hidden));
 	ui.toggle_class(dots, "sf-hidden", total == 0);
 }
 

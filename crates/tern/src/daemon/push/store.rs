@@ -56,19 +56,22 @@ const VERSION: u32 = 2;
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub(in crate::daemon) enum GrantError {
 	/// The gateway is no `https://` URL (or `http://` on this machine).
-	#[error("the push gateway is not an https:// address")]
+	#[error("{}", stencil_i18n::tr!("daemon.push_store.push_gateway_https_address"))]
 	Gateway,
 	/// The id is not 16 bytes in base64url.
-	#[error("the grant's id is not one a push gateway gives")]
+	#[error("{}", stencil_i18n::tr!("daemon.push_store.grant_s_id_one_push_gateway"))]
 	Id,
 	/// The secret is not 32 bytes in base64url.
-	#[error("the grant's secret is not one a push gateway gives")]
+	#[error("{}", stencil_i18n::tr!("daemon.push_store.grant_s_secret_one_push_gateway"))]
 	Secret,
 	/// Another client gave the grant of this id.
-	#[error("another client gave this host that grant")]
+	#[error("{}", stencil_i18n::tr!("daemon.push_store.another_client_gave_host_grant"))]
 	Owner,
 	/// The file could not be written.
-	#[error("this host cannot save the grant ({0})")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.push_store.host_save_grant",
+		value_1 = stencil_i18n::Arg::display(&_0),
+	))]
 	Save(io::ErrorKind),
 }
 

@@ -18,6 +18,7 @@ serde_json.workspace = true
 stencil-color.workspace = true
 stencil-diff.workspace = true
 stencil-encoding.workspace = true
+stencil-i18n.workspace = true
 stencil-image.workspace = true
 stencil-math.workspace = true
 stencil-textbuf.workspace = true

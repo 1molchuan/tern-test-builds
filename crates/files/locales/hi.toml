@@ -1,0 +1,32 @@
+[name]
+required = "नाम देना ज़रूरी है"
+separator = "नाम में \"/\" नहीं हो सकता"
+nul = "नाम में NUL वर्ण नहीं हो सकता"
+dots = "\".\" और \"..\" मान्य नाम नहीं हैं"
+copy = "प्रति"
+
+[operation]
+move = "\"{path}\" को ले जाया नहीं जा सकता"
+move_into_itself = "\"{name}\" को उसी के अंदर नहीं ले जाया जा सकता"
+copy = "\"{path}\" की प्रति नहीं बनाई जा सकती"
+copy_into_itself = "\"{name}\" की प्रति उसी के अंदर नहीं बनाई जा सकती"
+not_in_trash = "\"{name}\" अब ट्रैश में नहीं है"
+special_file = "विशेष फ़ाइल की प्रति नहीं बनाई जा सकती"
+already_exists = "\"{name}\" पहले से मौजूद है"
+no_longer_exists = "\"{name}\" अब मौजूद नहीं है"
+
+[listing]
+permission_denied = "अनुमति नहीं है"
+not_found = "ऐसी कोई फ़ाइल या डायरेक्टरी नहीं है"
+not_a_folder = "यह फ़ोल्डर नहीं है"
+loop = "लूप"
+
+[protocol]
+malformed = "फ़ाइल संदेश का फ़ॉर्मैट गलत है"
+newer = "फ़ाइल संदेश प्रोटोकॉल के किसी ज़्यादा नए संस्करण का है"
+
+[status]
+untracked = "ट्रैक नहीं किया गया"
+staged = "स्टेज किया गया"
+modified = "बदला गया"
+conflicted = "टकराव है"

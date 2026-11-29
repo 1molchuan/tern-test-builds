@@ -12,6 +12,7 @@
 //! A device the system removed or reset ([`stencil_window::Doc::gpu_lost`])
 //! draws nothing more: [`lost`] asks once per process whether to restart.
 
+use stencil_i18n::tr;
 use std::{
 	path::PathBuf,
 	sync::atomic::{AtomicBool, Ordering},
@@ -93,23 +94,19 @@ pub fn stopped(app: &mut Tern, info: &GpuInfo, hangs: u64) {
 	if ASKED.swap(true, Ordering::Relaxed) {
 		return;
 	}
-	/// Where the next start draws instead (macOS has no CPU renderer).
-	const INSTEAD: &str = if cfg!(target_os = "macos") {
-		"on the Mac's integrated graphics, if it has them"
+	// Where the next start draws instead (macOS has no CPU renderer).
+	let instead = if cfg!(target_os = "macos") {
+		tr!("stage.hangs.integrated_mac")
 	} else {
-		"on the integrated graphics, or else on the CPU"
+		tr!("stage.hangs.integrated_or_cpu")
 	};
-	let detail = format!(
-		"{} stopped responding while Tern was drawing, which can freeze the screen. From its next \
-		 start, Tern draws without it: {INSTEAD}. Restart now to switch; your programs keep running.",
-		info.name
-	);
+	let detail = tr!("stage.hangs.stopped_detail", gpu = &info.name, instead = &instead);
 	ask_restart(app, MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Graphics card stopped responding")),
-		message:  String::from("The graphics card stopped responding"),
+		title:    Some(tr!("stage.hangs.stopped_title").into_owned()),
+		message:  tr!("stage.hangs.stopped_message").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![String::from("Restart Now"), String::from("Later")],
+		buttons:  vec![tr!("stage.hangs.restart_now").into_owned(), tr!("stage.hangs.later").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -128,17 +125,13 @@ pub fn lost(app: &mut Tern, info: &GpuInfo, reason: Option<&str>) {
 		return;
 	}
 	let why = reason.map_or_default(|reason| format!(" ({reason})"));
-	let detail = format!(
-		"{} stopped working{why}, so Tern's windows can't draw any more. Restart Tern to draw \
-		 again; your programs keep running.",
-		info.name
-	);
+	let detail = tr!("stage.hangs.lost_detail", gpu = &info.name, why = &why);
 	ask_restart(app, MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Tern can't draw")),
-		message:  String::from("The graphics device stopped working"),
+		title:    Some(tr!("stage.hangs.cannot_draw").into_owned()),
+		message:  tr!("stage.hangs.device_lost").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![String::from("Restart Now"), String::from("Later")],
+		buttons:  vec![tr!("stage.hangs.restart_now").into_owned(), tr!("stage.hangs.later").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,

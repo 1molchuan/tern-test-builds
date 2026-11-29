@@ -20,6 +20,7 @@
 //! For a remote host the speeds are the host's; the header names the host,
 //! and the link (this machine's) and the settings button hide.
 
+use stencil_i18n::tr;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use stencil_math::{DSize, DVec2};
@@ -76,13 +77,13 @@ enum Kind {
 
 impl Kind {
 	/// Its name, where the system gives the link none.
-	const fn word(self) -> &'static str {
+	fn word(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::WiFi => "Wi-Fi",
-			Self::Ethernet => "Ethernet",
-			Self::Cellular => "Cellular",
-			Self::Vpn => "VPN",
-			Self::Other => "Network",
+			Self::WiFi => tr!("widgets.cards_network.kind_wifi"),
+			Self::Ethernet => tr!("widgets.cards_network.kind_ethernet"),
+			Self::Cellular => tr!("widgets.cards_network.kind_cellular"),
+			Self::Vpn => tr!("widgets.cards_network.kind_vpn"),
+			Self::Other => tr!("widgets.cards_network.kind_other"),
 		}
 	}
 
@@ -120,8 +121,8 @@ struct Link {
 
 impl Link {
 	/// Its name: the settings' label, else its kind's.
-	fn name(&self) -> &str {
-		self.label.as_deref().unwrap_or_else(|| self.kind.word())
+	fn name(&self) -> std::borrow::Cow<'_, str> {
+		self.label.as_deref().map_or_else(|| self.kind.word(), std::borrow::Cow::Borrowed)
 	}
 
 	/// The address worth copying: IPv4, else IPv6.
@@ -411,14 +412,17 @@ impl Network {
 			ui.set_text(*a, &x);
 			ui.set_text(*b, &y);
 		}
-		ui.set_text(p.window, &format!("Last {}", span(t.span)));
+		ui.set_text(p.window, &tr!(
+			"widgets.cards_network.last",
+			value = stencil_i18n::Arg::display(&(span(t.span))),
+		));
 		let every = EVERY.as_secs();
 		ui.set_text(
 			p.note,
 			&if none {
-				String::from("Waiting for the first reading")
+				tr!("widgets.cards_network.waiting_for_the_first_reading").into_owned()
 			} else {
-				format!("Measured every {every} s")
+				tr!("widgets.cards_network.measured_every_s", every = stencil_i18n::Arg::display(&every))
 			},
 		);
 	}
@@ -434,8 +438,8 @@ impl Network {
 				(Kind::Other, self.remote.clone().unwrap_or_default(), String::new())
 			},
 			Linked::Unknown => (Kind::Other, String::new(), String::new()),
-			Linked::Offline => (Kind::Other, String::from("Offline"), String::new()),
-			Linked::Up(link) => (link.kind, link.name().to_owned(), link.interface.clone()),
+			Linked::Offline => (Kind::Other, String::from(tr!("widgets.cards_network.offline")), String::new()),
+			Linked::Up(link) => (link.kind, link.name().into_owned(), link.interface.clone()),
 		};
 		ui.clear_children(p.ico);
 		glyph_into(ui, p.ico, &Glyph::Icon(kind.icon()));
@@ -460,8 +464,8 @@ impl Network {
 				ui.remove_attr(p.conn, "hidden");
 				ui!(ui, p.conn =>
 					<div class="wgc-row wgc-network-off">
-						<span class="wgc-k">"Not connected"</span>
-						<span class="wgc-network-hint">"No route to the internet"</span>
+						<span class="wgc-k">{tr!("widgets.cards_network.not_connected")}</span>
+						<span class="wgc-network-hint">{tr!("widgets.cards_network.no_route_to_the_internet")}</span>
 					</div>
 				);
 				return;
@@ -469,18 +473,18 @@ impl Network {
 			Linked::Up(link) => link,
 		};
 		ui.remove_attr(p.conn, "hidden");
-		ui!(ui, p.conn => <div class="wgc-sh"><span>"Connection"</span></div>);
+		ui!(ui, p.conn => <div class="wgc-sh"><span>{tr!("widgets.cards_network.connection")}</span></div>);
 		if let Some(ip) = link.address() {
 			let k = if link.ipv4.is_some() {
-				"IP address"
+				tr!("widgets.cards_network.ip_address")
 			} else {
-				"IPv6 address"
+				tr!("widgets.cards_network.ipv6_address")
 			};
 			let r = ui!(ui, p.conn =>
 				<div class="wgc-row">
 					<span class="wgc-k">{k}</span>
 					<span class="wgc-v wgc-network-ip">{ip.to_string()}</span>
-					<button ref=copy class="wgc-act wgc-network-copy" aria-label="Copy IP address" title="Copy IP address">
+					<button ref=copy class="wgc-act wgc-network-copy" aria-label={tr!("widgets.cards_network.copy_ip_address")} title={tr!("widgets.cards_network.copy_ip_address")}>
 						<i:copy class="wgc-ic-copy"/><i:check class="wgc-ic-done"/>
 					</button>
 				</div>
@@ -491,17 +495,17 @@ impl Network {
 				ev.stop();
 				app.ui.copy(text.clone());
 				app.ui.add_class(copy, "done");
-				app.ui.set_attr(copy, "title", "Copied");
+				app.ui.set_attr(copy, "title", tr!("widgets.cards_network.copied"));
 			});
 			ui.on(copy, EventKind::PointerLeave, move |app: &mut Tern, _: &mut Event| {
 				app.ui.remove_class(copy, "done");
-				app.ui.set_attr(copy, "title", "Copy IP address");
+				app.ui.set_attr(copy, "title", tr!("widgets.cards_network.copy_ip_address"));
 			});
 		}
 		if let Some(router) = link.router {
 			ui!(ui, p.conn =>
 				<div class="wgc-row">
-					<span class="wgc-k">"Router"</span>
+					<span class="wgc-k">{tr!("widgets.cards_network.router")}</span>
 					<span class="wgc-v">{router.to_string()}</span>
 				</div>
 			);
@@ -509,7 +513,7 @@ impl Network {
 		for (iface, ip) in &link.others {
 			ui!(ui, p.conn =>
 				<div class="wgc-row">
-					<span class="wgc-k">"Also on "<span class="wgc-network-also">{iface.clone()}</span></span>
+					<span class="wgc-k">{tr!("widgets.cards_network.also_on")}<span class="wgc-network-also">{iface.clone()}</span></span>
 					<span class="wgc-v">{ip.to_string()}</span>
 				</div>
 			);
@@ -525,7 +529,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 	let head = ui!(ui, body =>
 		<div class="wgc-head">
 			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span class="wgc-title">"Network"</span>
+			<span class="wgc-title">{tr!("widgets.cards_network.network")}</span>
 			<span class="wgc-network-link">
 				<span ref=kind class="wgc-network-kind"/>
 				<span ref=iface class="wgc-network-if none"/>
@@ -535,11 +539,11 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 	let hero = ui!(ui, body =>
 		<div class="wgc-network-heroes">
 			<div class="wgc-network-hero" data-dir="rx">
-				<span class="wgc-network-cap"><i:arrow-down/>"Download"</span>
+				<span class="wgc-network-cap"><i:arrow-down/>{tr!("widgets.cards_network.download")}</span>
 				<span class="wgc-network-fig"><span ref=rxn class="wgc-num"/><span ref=rxu class="wgc-unit"/></span>
 			</div>
 			<div class="wgc-network-hero" data-dir="tx">
-				<span class="wgc-network-cap"><i:arrow-up/>"Upload"</span>
+				<span class="wgc-network-cap"><i:arrow-up/>{tr!("widgets.cards_network.upload")}</span>
 				<span class="wgc-network-fig"><span ref=txn class="wgc-num"/><span ref=txu class="wgc-unit"/></span>
 			</div>
 		</div>
@@ -565,15 +569,15 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 	let table = ui!(ui, body =>
 		<div class="wgc-sec wgc-network-table">
 			<div class="wgc-sh">
-				<span>"Traffic"</span>
-				<span class="wgc-network-cols"><span>"Down"</span><span>"Up"</span></span>
+				<span>{tr!("widgets.cards_network.traffic")}</span>
+				<span class="wgc-network-cols"><span>{tr!("widgets.cards_network.down")}</span><span>{tr!("widgets.cards_network.up")}</span></span>
 			</div>
 			<div class="wgc-row">
-				<span class="wgc-k">"Peak"</span>
+				<span class="wgc-k">{tr!("widgets.cards_network.peak")}</span>
 				<span ref=pa class="wgc-v wgc-network-c"/><span ref=pb class="wgc-v wgc-network-c"/>
 			</div>
 			<div class="wgc-row">
-				<span class="wgc-k">"Average"</span>
+				<span class="wgc-k">{tr!("widgets.cards_network.average")}</span>
 				<span ref=aa class="wgc-v wgc-network-c"/><span ref=ab class="wgc-v wgc-network-c"/>
 			</div>
 			<div class="wgc-row">
@@ -581,7 +585,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 				<span ref=ma class="wgc-v wgc-network-c"/><span ref=mb class="wgc-v wgc-network-c"/>
 			</div>
 			<div class="wgc-row">
-				<span class="wgc-k">"Since boot"</span>
+				<span class="wgc-k">{tr!("widgets.cards_network.since_boot")}</span>
 				<span ref=ba class="wgc-v wgc-network-c"/><span ref=bb class="wgc-v wgc-network-c"/>
 			</div>
 		</div>
@@ -620,7 +624,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 #[expect(clippy::unnecessary_wraps, reason = "other platforms have no settings pane")]
 fn settings(ui: &mut Ui<Tern>, foot: NodeId) -> Option<NodeId> {
 	let b = ui!(ui, foot =>
-		<button class="wgc-btn" title="Open System Settings › Network"><i:gear/>"Network settings"</button>
+		<button class="wgc-btn" title={tr!("widgets.cards_network.open_system_settings_network")}><i:gear/>{tr!("widgets.cards_network.network_settings")}</button>
 	)
 	.root;
 	ui.on(b, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
@@ -675,9 +679,13 @@ fn scale(peak: u64) -> (u64, String) {
 /// A window's length: `80 s`, `2 min`, `1 min 20 s`.
 fn span(secs: u64) -> String {
 	match (secs / 60, secs % 60) {
-		(0, s) => format!("{s} s"),
-		(m, 0) => format!("{m} min"),
-		(m, s) => format!("{m} min {s} s"),
+		(0, s) => tr!("widgets.cards_network.s", s = stencil_i18n::Arg::display(&s)),
+		(m, 0) => tr!("widgets.cards_network.min", m = stencil_i18n::Arg::display(&m)),
+		(m, s) => tr!(
+			"widgets.cards_network.min_s",
+			m = stencil_i18n::Arg::display(&m),
+			s = stencil_i18n::Arg::display(&s),
+		),
 	}
 }
 

@@ -22,162 +22,102 @@ use crate::Harness;
 /// The runtime's inspection and driver commands: control lines (`ctl`,
 /// `serve`, a window's `--control`) run them; scenario files do not.
 pub const CONTROL: CommandSet = CommandSet::new("control", &[
-	Form::text(
-		"dump",
-		"[SEL]",
-		"every element's path, box and computed geometry (only SEL's matches with one)",
-	),
-	Form::text(
-		"tree",
-		"[SEL]",
-		"the visible element tree, or SEL's visible matches with their text, values and focus",
-	),
-	Form::text("pick", "X Y", "the element at a viewport point"),
-	Form::text("state", "", "the app's own state JSON"),
-	Form::text(
-		"stats",
-		"",
-		"clocks, frames, document size, viewport, pointer, cursor, what keeps frames coming and the \
-		 renderer's GPU memory (`gpu`, bytes, the largest fragment canvases by element)",
-	),
-	Form::text("layers", "", "the last frame's compositing layers in paint order"),
-	Form::text("menus", "", "the native menus: menu bar, Dock menu, tray and any open context menu"),
-	Form::text(
-		"css",
-		"[reload [DIR]|NAME [PATH]]",
-		"restyle without a rebuild: reload reads every sheet's file again (the workspace's CSS, \
-		 found from DIR up, by default the app's cwd) and swaps in those that changed; PATH's CSS \
-		 replaces sheet NAME in place (a new NAME goes last), NAME alone drops it, bare lists the \
-		 sheets and their files",
-	),
-	Form::text(
-		"perf",
-		"[on|off|reset|mark|since]",
-		"frame timing: the summary, start, stop or restart it; since: the frames after `perf mark` \
-		 (`settled`: those up to the first that asked for no other)",
-	),
-	Form::text(
-		"trace",
-		"[start [DIRECTIVES]|stop]",
-		"a Chrome trace of the process's spans and events, for ui.perfetto.dev: start one (default \
-		 every stencil_* span), stop it (its path, entries and size), bare: the one recording",
-	),
-	Form::text("resize", "W H", "the viewport or window content, without a settle"),
-	Form::text(
-		"quit",
-		"",
-		"stop `serve`, or end the app: every window closes, the endpoint goes and the process exits",
-	),
+	Form::localized("dump", "[SEL]", "command.dump", crate::i18n::t),
+	Form::localized("tree", "[SEL]", "command.tree", crate::i18n::t),
+	Form::localized("pick", "X Y", "command.pick", crate::i18n::t),
+	Form::localized("state", "", "command.state", crate::i18n::t),
+	Form::localized("stats", "", "command.stats", crate::i18n::t),
+	Form::localized("layers", "", "command.layers", crate::i18n::t),
+	Form::localized("menus", "", "command.menus", crate::i18n::t),
+	Form::localized("css", "[reload [DIR]|NAME [PATH]]", "command.css", crate::i18n::t),
+	Form::localized("perf", "[on|off|reset|mark|since]", "command.perf", crate::i18n::t),
+	Form::localized("trace", "[start [DIRECTIVES]|stop]", "command.trace", crate::i18n::t),
+	Form::localized("resize", "W H", "command.resize", crate::i18n::t),
+	Form::localized("quit", "", "command.quit", crate::i18n::t),
 ]);
 
 /// The runtime's scenario commands, the same in every app
 /// ([`crate::scenario::Op`]; `tools/ref/scenario.ts` shares the harness's).
 pub const SCENARIO: CommandSet = CommandSet::new("scenario", &[
-	Form::text("size", "W H [SCALE]", "the viewport in CSS px (and the device scale)"),
-	Form::text("wait", "MS", "let app time pass"),
-	Form::text(
-		"estimate-frame-costs",
-		"",
-		"use reproducible estimates for headless DevTools timing; `perf on` still measures real \
-		 frames",
-	),
-	Form::text("move", "X Y", "move the pointer"),
-	Form::text("down", "[X Y]", "press the primary button (moving there first)"),
-	Form::text("up", "[X Y]", "release the primary button (moving there first)"),
-	Form::text(
+	Form::localized("size", "W H [SCALE]", "command.size", crate::i18n::t),
+	Form::localized("wait", "MS", "command.wait", crate::i18n::t),
+	Form::localized("estimate-frame-costs", "", "command.estimate_frame_costs", crate::i18n::t),
+	Form::localized("move", "X Y", "command.move", crate::i18n::t),
+	Form::localized("down", "[X Y]", "command.down", crate::i18n::t),
+	Form::localized("up", "[X Y]", "command.up", crate::i18n::t),
+	Form::localized(
 		"click",
 		"X Y|SEL [right|middle] [ctrl] [meta] [alt] [shift]",
-		"click at a point or the center of the first match, with a button and held modifiers",
+		"command.click",
+		crate::i18n::t,
 	),
-	Form::text("dblclick", "X Y|SEL [OPTIONS]", "double-click, as click"),
-	Form::text("hover", "SEL", "move the pointer to the first match's center"),
-	Form::text(
-		"wheel",
-		"DX DY [OPTIONS]",
-		"wheel or trackpad scroll at the pointer (modifiers, phases, `lines`)",
-	),
-	Form::text("pinch", "X Y SCALE [steps N]", "a phased trackpad pinch anchored there"),
-	Form::text("rotate", "X Y DEGREES [steps N]", "a phased trackpad rotation (clockwise)"),
-	Form::text("smart-magnify", "X Y", "a two-finger double tap"),
-	Form::text(
+	Form::localized("dblclick", "X Y|SEL [OPTIONS]", "command.dblclick", crate::i18n::t),
+	Form::localized("hover", "SEL", "command.hover", crate::i18n::t),
+	Form::localized("wheel", "DX DY [OPTIONS]", "command.wheel", crate::i18n::t),
+	Form::localized("pinch", "X Y SCALE [steps N]", "command.pinch", crate::i18n::t),
+	Form::localized("rotate", "X Y DEGREES [steps N]", "command.rotate", crate::i18n::t),
+	Form::localized("smart-magnify", "X Y", "command.smart_magnify", crate::i18n::t),
+	Form::localized(
 		"swipe",
 		"left|right|up|down [X Y] [discrete|fingers] [to P] [hold]",
-		"a two-finger scroll gesture, a three-finger swipe or fingers moving together",
+		"command.swipe",
+		crate::i18n::t,
 	),
-	Form::text("force-click", "X Y|SEL", "press, Force Touch pressure stages 1, 2, 1, release"),
-	Form::text("touch", "down|move|up ID X Y [steps N] | cancel ID", "finger ID on a touch screen"),
-	Form::text("key", "COMBO", "press and release a key combo (`Meta+k`, `Escape`)"),
-	Form::text("keydown", "COMBO", "key down only"),
-	Form::text("keyup", "COMBO", "key up only"),
-	Form::text("type", "\"TEXT\"", "type text into the focused element"),
-	Form::text("preedit", "\"TEXT\"", "IME composition text (empty ends it)"),
-	Form::text("commit", "\"TEXT\" [COMBO]", "IME-committed text, maybe as a key goes down"),
-	Form::text(
-		"select-text",
-		"ANCHOR FOCUS",
-		"the text system selects bytes of the focused field's text (a keyboard's correction)",
+	Form::localized("force-click", "X Y|SEL", "command.force_click", crate::i18n::t),
+	Form::localized(
+		"touch",
+		"down|move|up ID X Y [steps N] | cancel ID",
+		"command.touch",
+		crate::i18n::t,
 	),
-	Form::text("window-focus", "on|off", "the window becomes, or stops being, the key window"),
-	Form::text("appearance", "light|dark", "the system appearance every document follows"),
-	Form::text("reduce-motion", "on|off", "the system Reduce Motion setting"),
-	Form::text(
-		"battery",
-		"on|off",
-		"the machine runs on battery: endless animations sample at half rate (motion 30 Hz, \
-		 repaints 15 Hz)",
-	),
+	Form::localized("key", "COMBO", "command.key", crate::i18n::t),
+	Form::localized("keydown", "COMBO", "command.keydown", crate::i18n::t),
+	Form::localized("keyup", "COMBO", "command.keyup", crate::i18n::t),
+	Form::localized("type", "\"TEXT\"", "command.type", crate::i18n::t),
+	Form::localized("preedit", "\"TEXT\"", "command.preedit", crate::i18n::t),
+	Form::localized("commit", "\"TEXT\" [COMBO]", "command.commit", crate::i18n::t),
+	Form::localized("select-text", "ANCHOR FOCUS", "command.select_text", crate::i18n::t),
+	Form::localized("window-focus", "on|off", "command.window_focus", crate::i18n::t),
+	Form::localized("appearance", "light|dark", "command.appearance", crate::i18n::t),
+	Form::localized("locale", "TAG|auto", "command.locale", crate::i18n::t),
+	Form::localized("reduce-motion", "on|off", "command.reduce_motion", crate::i18n::t),
+	Form::localized("battery", "on|off", "command.battery", crate::i18n::t),
 	#[cfg(feature = "reduce-transparency")]
-	Form::text("reduce-transparency", "on|off", "the system Reduce Transparency setting"),
-	Form::text("increase-contrast", "on|off", "the system Increase Contrast setting"),
-	Form::text(
+	Form::localized("reduce-transparency", "on|off", "command.reduce_transparency", crate::i18n::t),
+	Form::localized("increase-contrast", "on|off", "command.increase_contrast", crate::i18n::t),
+	Form::localized(
 		"differentiate-without-color",
 		"on|off",
-		"the system Differentiate Without Color setting",
+		"command.differentiate_without_color",
+		crate::i18n::t,
 	),
-	Form::text("freeze-anims", "", "stop the document timeline (no timers fire)"),
-	Form::text("thaw", "", "undo `freeze-anims`"),
-	Form::text(
-		"motion-at",
-		"MS",
-		"stop the timeline with every running animation MS into its run; headless, the app clock \
-		 and timers first move to MS past the last input (style motion held)",
-	),
-	Form::text(
-		"advance",
-		"MS",
-		"stop the timeline, then move the app clock and its timers MS on while style motion holds \
-		 still (headless)",
-	),
-	Form::text(
-		"shot",
-		"NAME",
-		"capture the target document: NAME.png and its layout JSON; a running timeline first lets \
-		 finite motion ending within 2 s finish",
-	),
-	Form::text(
+	Form::localized("freeze-anims", "", "command.freeze_anims", crate::i18n::t),
+	Form::localized("thaw", "", "command.thaw", crate::i18n::t),
+	Form::localized("motion-at", "MS", "command.motion_at", crate::i18n::t),
+	Form::localized("advance", "MS", "command.advance", crate::i18n::t),
+	Form::localized("shot", "NAME", "command.shot", crate::i18n::t),
+	Form::localized(
 		"record",
 		"start NAME [fps N] [speed X] | speed X | stop",
-		"film the target document into NAME.mp4 (headless)",
+		"command.record",
+		crate::i18n::t,
 	),
-	Form::text("target", "NAME", "later input and inspection go to another document (`main`)"),
-	Form::text("menu", "ID", "choose an enabled menu action of the target document"),
-	Form::text("menu-close", "", "dismiss the open context menu"),
-	Form::text(
-		"a11y",
-		"[ACTION SEL [VALUE]]",
-		"bare: the accessibility tree (control lines); else an assistive-technology action on the \
-		 first match",
-	),
-	Form::text(
+	Form::localized("target", "NAME", "command.target", crate::i18n::t),
+	Form::localized("menu", "ID", "command.menu", crate::i18n::t),
+	Form::localized("menu-close", "", "command.menu_close", crate::i18n::t),
+	Form::localized("a11y", "[ACTION SEL [VALUE]]", "command.a11y", crate::i18n::t),
+	Form::localized(
 		"drop",
 		"X Y|SEL [file PATH]... [text \"T\"] [url U]... [copy|move|link] [hold]",
-		"a system drag from another app enters there and drops",
+		"command.drop",
+		crate::i18n::t,
 	),
-	Form::text("drag-end", "[copy|move|link|none]", "the system ends the document's drag out"),
-	Form::text(
+	Form::localized("drag-end", "[copy|move|link|none]", "command.drag_end", crate::i18n::t),
+	Form::localized(
 		"clipboard",
 		"[text \"T\"] [html \"H\"] [file PATH]... [flavor TYPE PATH]... | clear",
-		"the clipboard holds exactly those flavors",
+		"command.clipboard",
+		crate::i18n::t,
 	),
 ]);
 
@@ -196,8 +136,7 @@ pub enum Owner {
 }
 
 /// Two command sets claim one word ([`Commands::new`]).
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("the command sets `{first}` and `{second}` both claim the word `{head}`")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Collision {
 	/// The word.
 	pub head:   &'static str,
@@ -206,6 +145,19 @@ pub struct Collision {
 	/// The set that claimed it again.
 	pub second: &'static str,
 }
+
+impl std::fmt::Display for Collision {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(&stencil_i18n::tr!(
+			"control.command_collision",
+			first = self.first,
+			second = self.second,
+			head = self.head,
+		))
+	}
+}
+
+impl std::error::Error for Collision {}
 
 /// Every command set a driver of one app runs and the owner of each word
 /// (see the [module docs](self)).

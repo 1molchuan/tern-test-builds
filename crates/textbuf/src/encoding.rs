@@ -75,7 +75,7 @@ impl Eol {
 		}
 	}
 
-	/// The status-bar label.
+	/// The stable English label. For display, use [`Self::localized_label`].
 	#[must_use]
 	pub const fn label(self) -> &'static str {
 		match self {
@@ -83,6 +83,15 @@ impl Eol {
 			Self::CrLf => "CRLF",
 			Self::Cr => "CR",
 			Self::Mixed => "Mixed",
+		}
+	}
+
+	/// The status-bar label in the active locale.
+	#[must_use]
+	pub fn localized_label(self) -> Cow<'static, str> {
+		match self {
+			Self::Mixed => stencil_i18n::tr!("encoding.mixed"),
+			_ => Cow::Borrowed(self.label()),
 		}
 	}
 }
@@ -236,7 +245,11 @@ pub struct Restart;
 
 impl std::fmt::Display for Restart {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str("not UTF-8: decode again as Windows-1252")
+		f.write_str(&stencil_i18n::tr!(
+			"encoding.restart",
+			assumed = "UTF-8",
+			fallback = "Windows-1252",
+		))
 	}
 }
 

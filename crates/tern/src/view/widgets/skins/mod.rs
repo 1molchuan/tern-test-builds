@@ -29,6 +29,7 @@ mod status;
 mod usage;
 mod version;
 
+use stencil_i18n::tr;
 use super::tree::El;
 pub use super::{draw::Face, face::Cx};
 use crate::widgets::{Builtin, Kind, Placed, Style, StyleDef};
@@ -98,7 +99,7 @@ pub fn face(cx: &Cx<'_>, placed: &Placed) -> Option<Face> {
 fn on_host(face: Face, host: &str) -> Face {
 	let name = |title: &mut String| {
 		let end = title.find('\n').unwrap_or(title.len());
-		title.insert_str(end, &format!(" on {host}"));
+		title.insert_str(end, &tr!("widgets.skins.on", host = stencil_i18n::Arg::display(&host)));
 	};
 	match face {
 		Face::Meter(mut meter, style) => {

@@ -1,0 +1,32 @@
+[name]
+required = "名前を入力してください"
+separator = "名前に「/」は使用できません"
+nul = "名前に NUL 文字は使用できません"
+dots = "「.」と「..」は名前に使用できません"
+copy = "コピー"
+
+[operation]
+move = "「{path}」を移動できません"
+move_into_itself = "「{name}」を自分自身の中に移動できません"
+copy = "「{path}」をコピーできません"
+copy_into_itself = "「{name}」を自分自身の中にコピーできません"
+not_in_trash = "「{name}」はすでにゴミ箱にありません"
+special_file = "特殊ファイルはコピーできません"
+already_exists = "「{name}」はすでに存在します"
+no_longer_exists = "「{name}」はすでに存在しません"
+
+[listing]
+permission_denied = "権限がありません"
+not_found = "ファイルまたはディレクトリが見つかりません"
+not_a_folder = "フォルダーではありません"
+loop = "ループ"
+
+[protocol]
+malformed = "ファイルメッセージの形式が不正です"
+newer = "ファイルメッセージは新しいバージョンのプロトコルを使用しています"
+
+[status]
+untracked = "未追跡"
+staged = "ステージ済み"
+modified = "変更済み"
+conflicted = "競合あり"

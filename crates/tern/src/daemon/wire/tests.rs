@@ -298,6 +298,7 @@ fn every_message_round_trips_through_a_frame() {
 		Request::Browsers,
 		Request::PluginReload { id: 5, plugin: String::new() },
 		Request::PluginReload { id: 6, plugin: String::from("hello") },
+		Request::PluginLocale(stencil_i18n::Locale::AR_XB),
 		Request::BlockEvent { pane: 7, block: u32::MAX, event: String::from("{\"click\":\"ü\"}") },
 		Request::Open { id: 6, request: String::from("{\"target\":\"https://x\"}") },
 		Request::OpenAnswer { call: 2, reply: String::from("{\"opened\":true}") },

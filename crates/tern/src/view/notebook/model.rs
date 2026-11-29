@@ -10,6 +10,7 @@
 //! cells with snapshots ([`Saved`]) or moves a run; its inverse is the same
 //! shape, so undo and redo are one function.
 
+use stencil_i18n::tr;
 use std::{
 	collections::{BTreeMap, VecDeque},
 	ops::{Deref, DerefMut, Range},
@@ -406,7 +407,7 @@ impl Cell {
 		if on {
 			self
 				.metadata
-				.insert(String::from("jp-MarkdownHeadingCollapsed"), Value::Bool(true));
+				.insert(tr!("blocks.notebook.jp_markdownheadingcollapsed").into_owned(), Value::Bool(true));
 		} else {
 			self.metadata.remove("jp-MarkdownHeadingCollapsed");
 		}

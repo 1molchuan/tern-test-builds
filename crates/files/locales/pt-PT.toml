@@ -1,0 +1,32 @@
+[name]
+required = "É necessário indicar um nome"
+separator = "Os nomes não podem conter \"/\""
+nul = "Os nomes não podem conter o caráter NUL"
+dots = "\".\" e \"..\" não são nomes válidos"
+copy = "cópia"
+
+[operation]
+move = "Não é possível mover \"{path}\""
+move_into_itself = "Não é possível mover \"{name}\" para dentro de si"
+copy = "Não é possível copiar \"{path}\""
+copy_into_itself = "Não é possível copiar \"{name}\" para dentro de si"
+not_in_trash = "\"{name}\" já não está no Lixo"
+special_file = "Não é possível copiar um ficheiro especial"
+already_exists = "\"{name}\" já existe"
+no_longer_exists = "\"{name}\" já não existe"
+
+[listing]
+permission_denied = "Sem permissão"
+not_found = "Ficheiro ou diretório inexistente"
+not_a_folder = "Não é uma pasta"
+loop = "Ciclo"
+
+[protocol]
+malformed = "mensagem de ficheiros malformada"
+newer = "mensagem de ficheiros de uma versão mais recente do protocolo"
+
+[status]
+untracked = "não seguido"
+staged = "preparado para commit"
+modified = "modificado"
+conflicted = "em conflito"

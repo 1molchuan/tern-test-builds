@@ -1,0 +1,32 @@
+[name]
+required = "Изисква се име"
+separator = "Имената не могат да съдържат \"/\""
+nul = "Имената не могат да съдържат знака NUL"
+dots = "\".\" и \"..\" не са валидни имена"
+copy = "копие"
+
+[operation]
+move = "„{path}“ не може да бъде преместен"
+move_into_itself = "„{name}“ не може да бъде преместен в себе си"
+copy = "„{path}“ не може да бъде копиран"
+copy_into_itself = "„{name}“ не може да бъде копиран в себе си"
+not_in_trash = "„{name}“ вече не е в кошчето"
+special_file = "Специален файл не може да бъде копиран"
+already_exists = "„{name}“ вече съществува"
+no_longer_exists = "„{name}“ вече не съществува"
+
+[listing]
+permission_denied = "Няма разрешение"
+not_found = "Няма такъв файл или папка"
+not_a_folder = "Не е папка"
+loop = "Цикъл"
+
+[protocol]
+malformed = "неправилно форматирано съобщение за файлове"
+newer = "съобщение за файлове от по-нова версия на протокола"
+
+[status]
+untracked = "непроследен"
+staged = "подготвен"
+modified = "променен"
+conflicted = "в конфликт"

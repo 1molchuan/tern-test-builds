@@ -20,7 +20,7 @@
 //!
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
-#[cfg(native)]
+use stencil_i18n::tr;
 use std::num::NonZero;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -331,7 +331,7 @@ fn rows_text(n: u64) -> String {
 	if n == 1 {
 		String::from("1 row")
 	} else {
-		format!("{n} rows")
+		tr!("sqlite.dialogs_import_csv.n_rows", n = stencil_i18n::Arg::display(&n))
 	}
 }
 
@@ -612,7 +612,7 @@ impl GridModel for Model<'_> {
 			return Header::default();
 		};
 		if field.ty.is_empty() {
-			Header::new(field.name.as_str()).title(format!("{}: no type", field.name))
+			Header::new(field.name.as_str()).title(tr!("sqlite.dialogs_import_csv.value_no_type", value = stencil_i18n::Arg::display(&(field.name))))
 		} else {
 			Header::new(format!("{} \u{b7} {}", field.name, field.ty))
 				.title(format!("{}: {}", field.name, field.ty))
@@ -673,17 +673,17 @@ pub(super) fn ask_files(app: &mut Tern, id: u64) {
 		extensions: vec![ext.to_owned()],
 	};
 	let dialog = OpenDialog {
-		title: Some(String::from("Choose text files")),
-		button: Some(String::from("Import")),
+		title: Some(tr!("sqlite.dialogs_import_csv.choose_text_files").into_owned()),
+		button: Some(tr!("sqlite.dialogs_import_csv.import").into_owned()),
 		pick: Pick::Files,
 		multiple: true,
 		filters: vec![
-			filter("Comma-Separated Values Files", "csv"),
-			filter("Tab-Separated Values Files", "tsv"),
-			filter("Delimiter-Separated Values Files", "dsv"),
-			filter("Text Files", "txt"),
-			filter("Concordance DAT files", "dat"),
-			filter("All Files", "*"),
+			filter(&tr!("sqlite.dialogs_import_csv.comma_separated_values_files"), "csv"),
+			filter(&tr!("sqlite.dialogs_import_csv.tab_separated_values_files"), "tsv"),
+			filter(&tr!("sqlite.dialogs_import_csv.delimiter_separated_values_files"), "dsv"),
+			filter(&tr!("sqlite.dialogs_import_csv.text_files"), "txt"),
+			filter(&tr!("sqlite.dialogs_import_csv.concordance_dat_files"), "dat"),
+			filter(&tr!("sqlite.dialogs_import_csv.all_files"), "*"),
 		],
 		..OpenDialog::default()
 	};
@@ -717,8 +717,8 @@ fn writable(app: &mut Tern, id: u64) -> bool {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Can't import here",
-			"The database isn't open for writing.",
+			&tr!("sqlite.dialogs_import_csv.can_t_import_here"),
+			&tr!("sqlite.dialogs_import_csv.the_database_isn_t_open_for_writing"),
 		);
 	}
 	ok
@@ -762,7 +762,7 @@ pub(super) fn open_files(app: &mut Tern, id: u64, files: Vec<ImportFile>) {
 	}
 	if entries.is_empty() {
 		let detail = missing.unwrap_or_default();
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No such file to import", &detail);
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.dialogs_import_csv.no_such_file_to_import"), &detail);
 		return;
 	}
 	open(app, id, entries);
@@ -778,8 +778,8 @@ pub(super) fn open_text(app: &mut Tern, id: u64, text: String) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Nothing to import",
-			"The clipboard holds no text.",
+			&tr!("sqlite.dialogs_import_csv.nothing_to_import"),
+			&tr!("sqlite.dialogs_import_csv.the_clipboard_holds_no_text"),
 		);
 		return;
 	}
@@ -788,7 +788,7 @@ pub(super) fn open_text(app: &mut Tern, id: u64, text: String) {
 		table: default_table(&source),
 		read: source.clone(),
 		source,
-		label: String::from("Clipboard"),
+		label: tr!("sqlite.dialogs_import_csv.clipboard").into_owned(),
 		checked: true,
 		state: FileState::Waiting,
 		row: None,
@@ -802,11 +802,11 @@ fn subtitle(files: &[Entry]) -> String {
 	match files {
 		[Entry { source: Source::Text(text), .. }] => {
 			let lines = xutf::lines_str(text, xutf::LineEnds::Lf).count();
-			format!("Clipboard text \u{b7} {} line{}", lines, if lines == 1 { "" } else { "s" })
+			tr!("sqlite.dialogs_import_csv.clipboard_text_lines_line_value_2", lines = lines)
 		},
 		[Entry { source: Source::File(path), .. }] => path.to_string_lossy().into_owned(),
 		[Entry { label, .. }] => label.clone(),
-		_ => format!("{} files", files.len()),
+		_ => tr!("sqlite.dialogs_import_csv.count_plural_one_count_file_other_count", count = files.len()),
 	}
 }
 
@@ -815,16 +815,16 @@ fn open(app: &mut Tern, id: u64, mut files: Vec<Entry>) {
 	let opts = options_from(&app.session.settings.sqlite.dialogs, system_locale());
 	let text = matches!(files.first().map(|e| &e.source), Some(Source::Text(_)));
 	let title = if text {
-		"Import CSV data from the clipboard"
+		tr!("sqlite.dialogs_import_csv.import_csv_data_from_the_clipboard")
 	} else {
-		"Import CSV file"
+		tr!("sqlite.dialogs_import_csv.import_csv_file")
 	};
 	let dialog = Dialog::<Tern>::new(title)
 		.subtitle(subtitle(&files))
 		.icon(Icon::Download)
 		.size(DialogSize::Lg)
-		.primary("Import", move |app: &mut Tern| accept(app, id))
-		.cancel("Cancel");
+		.primary(tr!("sqlite.dialogs_import_csv.import"), move |app: &mut Tern| accept(app, id))
+		.cancel(tr!("sqlite.dialogs_import_csv.cancel"));
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
 	};
@@ -895,24 +895,24 @@ fn build(
 ) -> Controls {
 	let r = ui!(ui, handle.body =>
 		<div class="sq-ic">
-			<section ref=files class="sq-ic-files" aria-label="Files">
-				<div ref=file_tools class="sq-tools" aria-label="Files">
-					<span class="sq-ic-lbl">"Files"</span>
-					<button ref=toggle class="btn sm quiet" on:click={move |app: &mut Tern, _| toggle_all(app, id)}>"Deselect All"</button>
-					<button class="btn sm quiet" title="Check the files whose columns match the selected file's, uncheck the others"
-						on:click={move |app: &mut Tern, _| match_similar(app, id)}>"Match Similar"</button>
+			<section ref=files class="sq-ic-files" aria-label={tr!("sqlite.dialogs_import_csv.files")}>
+				<div ref=file_tools class="sq-tools" aria-label={tr!("sqlite.dialogs_import_csv.files")}>
+					<span class="sq-ic-lbl">{tr!("sqlite.dialogs_import_csv.files")}</span>
+					<button ref=toggle class="btn sm quiet" on:click={move |app: &mut Tern, _| toggle_all(app, id)}>{tr!("sqlite.dialogs_import_csv.deselect_all")}</button>
+					<button class="btn sm quiet" title={tr!("sqlite.dialogs_import_csv.check_the_files_whose_columns_match_the")}
+						on:click={move |app: &mut Tern, _| match_similar(app, id)}>{tr!("sqlite.dialogs_import_csv.match_similar")}</button>
 					<span class="sq-sp"/>
 					<span ref=separate class="sq-ic-sep"/>
 				</div>
 				<div ref=list class="sq-lt sq-ic-list" role="list">
-					<div class="sq-lt-head"><span/><span>"File"</span><span class="sq-ic-tcol">"Table"</span><span>"Status"</span></div>
+					<div class="sq-lt-head"><span/><span>{tr!("sqlite.dialogs_import_csv.file")}</span><span class="sq-ic-tcol">{tr!("sqlite.dialogs_import_csv.table")}</span><span>{tr!("sqlite.dialogs_import_csv.status")}</span></div>
 				</div>
 			</section>
 			<div class="sq-ic-main">
 				<div ref=opts class="sq-ic-opts"/>
-				<section class="sq-ic-prev" aria-label="Preview">
+				<section class="sq-ic-prev" aria-label={tr!("sqlite.dialogs_import_csv.preview")}>
 					<div class="sq-ic-prev-head">
-						<span class="sq-ic-lbl">"Preview"</span>
+						<span class="sq-ic-lbl">{tr!("sqlite.dialogs_import_csv.preview")}</span>
 						<span ref=meta class="sq-ic-meta"/>
 					</div>
 					<div ref=gridbox class="sq-ic-grid"/>
@@ -922,14 +922,14 @@ fn build(
 					</div>
 				</section>
 			</div>
-			<div ref=ask class="sq-callout sq-ic-ask" role="alertdialog" aria-label="Import into the existing table?" hidden>
+			<div ref=ask class="sq-callout sq-ic-ask" role="alertdialog" aria-label={tr!("sqlite.dialogs_import_csv.import_into_the_existing_table")} hidden>
 				<i:help/>
 				<span ref=ask_text class="sq-ic-ask-t"/>
 				<div class="acts">
-					<button class="btn sm" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::Yes)}>"Yes"</button>
-					<button ref=ask_no class="btn sm" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::No)}>"No"</button>
-					<button class="btn sm" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::YesToAll)}>"Yes to All"</button>
-					<button class="btn sm quiet" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::Cancel)}>"Cancel"</button>
+					<button class="btn sm" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::Yes)}>{tr!("sqlite.dialogs_import_csv.yes")}</button>
+					<button ref=ask_no class="btn sm" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::No)}>{tr!("sqlite.dialogs_import_csv.no")}</button>
+					<button class="btn sm" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::YesToAll)}>{tr!("sqlite.dialogs_import_csv.yes_to_all")}</button>
+					<button class="btn sm quiet" on:click={move |app: &mut Tern, _| answer_question(app, id, Answer::Cancel)}>{tr!("sqlite.dialogs_import_csv.cancel")}</button>
 				</div>
 			</div>
 		</div>
@@ -954,16 +954,16 @@ fn build(
 		ui,
 		r.separate,
 		Flag::Separate,
-		"Separate tables",
-		"Import each file into its own table, named after the file",
+		&tr!("sqlite.dialogs_import_csv.separate_tables"),
+		&tr!("sqlite.dialogs_import_csv.import_each_file_into_its_own_table"),
 		opts.separate_tables,
 	));
 
 	let rows = form::section(ui, r.opts, None);
-	let name_row = form::row(ui, rows, "Table name");
+	let name_row = form::row(ui, rows, &tr!("sqlite.dialogs_import_csv.table_name"));
 	let name_field = Component::mount(
 		TextField::<Tern>::default()
-			.label("Table name")
+			.label(tr!("sqlite.dialogs_import_csv.table_name"))
 			.value(name)
 			.on_input(move |app: &mut Tern, v: &str| set_name(app, id, v)),
 		ui,
@@ -971,21 +971,21 @@ fn build(
 	);
 	ui.set_attr(name_field.input, "spellcheck", "false");
 	let row = form::bare(ui, rows);
-	flags.push(flag(ui, row.control, Flag::Header, "Column names in first line", "", opts.header));
+	flags.push(flag(ui, row.control, Flag::Header, &tr!("sqlite.dialogs_import_csv.column_names_in_first_line"), "", opts.header));
 
-	let row = form::row(ui, rows, "Field separator");
+	let row = form::row(ui, rows, &tr!("sqlite.dialogs_import_csv.field_separator"));
 	let separator = char_controls(ui, id, row.control, Which::Separator, separator);
-	let row = form::row(ui, rows, "Quote character");
+	let row = form::row(ui, rows, &tr!("sqlite.dialogs_import_csv.quote_character"));
 	let quote = char_controls(ui, id, row.control, Which::Quote, quote);
 
-	let row = form::row(ui, rows, "Encoding");
+	let row = form::row(ui, rows, &tr!("sqlite.dialogs_import_csv.encoding"));
 	let mut enc_options: Vec<SelectOption<&'static str>> = ENCODINGS
 		.iter()
 		.map(|e| SelectOption::new(*e, *e))
 		.collect();
-	enc_options.push(SelectOption::new(OTHER_ENCODING, "Other…"));
+	enc_options.push(SelectOption::new(OTHER_ENCODING, tr!("sqlite.dialogs_import_csv.other")));
 	let enc_select = Select::<Tern, &'static str>::default()
-		.label("Encoding")
+		.label(tr!("sqlite.dialogs_import_csv.encoding"))
 		.options(enc_options)
 		.value(encoding.0)
 		.disabled(text)
@@ -993,8 +993,8 @@ fn build(
 	let enc_select = Component::mount(enc_select, ui, row.control);
 	let enc_other = Component::mount(
 		Combo::<Tern>::default()
-			.label("Other encoding")
-			.placeholder("windows-1252")
+			.label(tr!("sqlite.dialogs_import_csv.other_encoding"))
+			.placeholder(tr!("sqlite.dialogs_import_csv.windows_1252"))
 			.value(encoding.1)
 			.suggestions(MORE_ENCODINGS.iter().map(|e| (*e).to_owned()).collect())
 			.on_change(move |app: &mut Tern, v: &str| set_encoding(app, id, None, Some(v))),
@@ -1002,21 +1002,21 @@ fn build(
 		row.control,
 	);
 	if text {
-		ui.set_attr(row.root, "title", "Clipboard text is read as it is");
+		ui.set_attr(row.root, "title", tr!("sqlite.dialogs_import_csv.clipboard_text_is_read_as_it_is"));
 	}
 	let row = form::bare(ui, rows);
 	flags.push(flag(
 		ui,
 		row.control,
 		Flag::Trim,
-		"Trim fields",
-		"Remove spaces around each field",
+		&tr!("sqlite.dialogs_import_csv.trim_fields"),
+		&tr!("sqlite.dialogs_import_csv.remove_spaces_around_each_field"),
 		opts.trim,
 	));
 
 	let adv = ui!(ui, r.opts =>
 		<button class="sq-ic-adv" aria-expanded="false" on:click={move |app: &mut Tern, _| set_advanced(app, id, None)}>
-			<i:chev-r/>"Advanced"
+			<i:chev-r/>{tr!("sqlite.dialogs_import_csv.advanced")}
 		</button>
 	);
 	let advanced = form::section(ui, r.opts, None);
@@ -1059,7 +1059,7 @@ fn build(
 		let row = form::bare(ui, advanced);
 		flags.push(flag(ui, row.control, which, label, title, on));
 	}
-	let row = form::row(ui, advanced, "On conflict");
+	let row = form::row(ui, advanced, &tr!("sqlite.dialogs_import_csv.on_conflict"));
 	ui.set_attr(
 		row.root,
 		"title",
@@ -1069,10 +1069,10 @@ fn build(
 	);
 	let conflict = Component::mount(
 		Select::<Tern, OnConflict>::default()
-			.label("Conflict strategy")
-			.option(OnConflict::Abort, "Abort import")
-			.option(OnConflict::Ignore, "Ignore row")
-			.option(OnConflict::Replace, "Replace existing row")
+			.label(tr!("sqlite.dialogs_import_csv.conflict_strategy"))
+			.option(OnConflict::Abort, tr!("sqlite.dialogs_import_csv.abort_import"))
+			.option(OnConflict::Ignore, tr!("sqlite.dialogs_import_csv.ignore_row"))
+			.option(OnConflict::Replace, tr!("sqlite.dialogs_import_csv.replace_existing_row"))
 			.value(opts.conflict)
 			.on_change(move |app: &mut Tern, c: &OnConflict| set_conflict(app, id, *c)),
 		ui,
@@ -1112,23 +1112,23 @@ fn char_controls(
 	setting: &CharSetting,
 ) -> CharControls {
 	let (label, mut options) = match which {
-		Which::Separator => ("Field separator", vec![
-			SelectOption::new(CharPick::Char(','), ",").detail("comma"),
-			SelectOption::new(CharPick::Char(';'), ";").detail("semicolon"),
-			SelectOption::new(CharPick::Char('\t'), "Tab"),
-			SelectOption::new(CharPick::Char('|'), "|").detail("pipe"),
+		Which::Separator => (tr!("sqlite.dialogs_import_csv.field_separator"), vec![
+			SelectOption::new(CharPick::Char(','), ",").detail(tr!("sqlite.dialogs_import_csv.comma")),
+			SelectOption::new(CharPick::Char(';'), ";").detail(tr!("sqlite.dialogs_import_csv.semicolon")),
+			SelectOption::new(CharPick::Char('\t'), tr!("sqlite.dialogs_import_csv.tab")),
+			SelectOption::new(CharPick::Char('|'), "|").detail(tr!("sqlite.dialogs_import_csv.pipe")),
 		]),
-		Which::Quote => ("Quote character", vec![
-			SelectOption::new(CharPick::Char('"'), "\"").detail("double"),
-			SelectOption::new(CharPick::Char('\''), "'").detail("single"),
-			SelectOption::new(CharPick::None, "None").detail("quotes are data"),
+		Which::Quote => (tr!("sqlite.dialogs_import_csv.quote_character"), vec![
+			SelectOption::new(CharPick::Char('"'), "\"").detail(tr!("sqlite.dialogs_import_csv.double")),
+			SelectOption::new(CharPick::Char('\''), "'").detail(tr!("sqlite.dialogs_import_csv.single")),
+			SelectOption::new(CharPick::None, tr!("sqlite.dialogs_import_csv.none")).detail(tr!("sqlite.dialogs_import_csv.quotes_are_data")),
 		]),
 	};
-	options.push(SelectOption::new(CharPick::Other, "Other (printable)"));
-	options.push(SelectOption::new(CharPick::Code, "Other (code)"));
+	options.push(SelectOption::new(CharPick::Other, tr!("sqlite.dialogs_import_csv.other_printable")));
+	options.push(SelectOption::new(CharPick::Code, tr!("sqlite.dialogs_import_csv.other_code")));
 	let select = Component::mount(
 		Select::<Tern, CharPick>::default()
-			.label(label)
+			.label(label.as_ref())
 			.options(options)
 			.value(setting.pick)
 			.on_change(move |app: &mut Tern, p: &CharPick| {
@@ -1141,7 +1141,7 @@ fn char_controls(
 	let other = Component::mount(
 		TextField::<Tern>::default()
 			.label(format!("{label}: character"))
-			.placeholder("char")
+			.placeholder(tr!("sqlite.dialogs_import_csv.char"))
 			.value(setting.other.clone())
 			.on_input(move |app: &mut Tern, v: &str| {
 				let v = v.to_owned();
@@ -1184,7 +1184,7 @@ fn file_row(ui: &mut Ui<Tern>, id: u64, list: NodeId, i: usize, e: &Entry) -> Fi
 		<div class="sq-lt-row sq-ic-file" role="listitem" on:pointerdown={move |app: &mut Tern, _| choose(app, id, i)}>
 			<span ref=check class="c"/>
 			<span class="sq-ic-fname" title={full}><span class="dim">{dir}</span><span class="leaf">{e.label.clone()}</span></span>
-			<input ref=table class="sq-in" spellcheck="false" aria-label="Table name"
+			<input ref=table class="sq-in" spellcheck="false" aria-label={tr!("sqlite.dialogs_import_csv.table_name")}
 				on:input={move |app: &mut Tern, ev| {
 					let v = app.ui.input_value(ev.target).to_owned();
 					set_file_table(app, id, i, &v);
@@ -1196,7 +1196,7 @@ fn file_row(ui: &mut Ui<Tern>, id: u64, list: NodeId, i: usize, e: &Entry) -> Fi
 	ui.set_attr(r.table, "placeholder", default_table(&e.source));
 	let check = Component::mount(
 		Checkbox::<Tern>::default()
-			.aria_label(format!("Import {}", e.label))
+			.aria_label(tr!("sqlite.dialogs_import_csv.import_value", value = stencil_i18n::Arg::display(&(e.label))))
 			.checked(e.checked)
 			.on_change(move |app: &mut Tern, &on: &bool| set_file_checked(app, id, i, on)),
 		ui,
@@ -1239,7 +1239,7 @@ fn layout(ui: &mut Ui<Tern>, d: &ImportCsv) {
 		.iter()
 		.filter(|e| !e.state.done())
 		.all(|e| e.checked);
-	ui.set_text(c.toggle, if all { "Deselect All" } else { "Select All" });
+	ui.set_text(c.toggle, &if all { tr!("sqlite.dialogs_import_csv.deselect_all") } else { tr!("sqlite.dialogs_import_csv.select_all") });
 	for (i, e) in d.files.iter().enumerate() {
 		let Some(row) = e.row else {
 			continue;
@@ -1254,14 +1254,14 @@ fn layout(ui: &mut Ui<Tern>, d: &ImportCsv) {
 		let (note, title) = match &e.state {
 			FileState::Waiting => (String::new(), String::new()),
 			FileState::Similar => {
-				(String::from("Matches"), String::from("Same columns as the selected file"))
+				(tr!("sqlite.dialogs_import_csv.matches").into_owned(), tr!("sqlite.dialogs_import_csv.same_columns_as_the_selected_file").into_owned())
 			},
-			FileState::Imported(n) => (rows_text(*n), format!("Imported into {}", d.table_of(i))),
-			FileState::Empty => (String::from("No data"), String::from("The file holds no rows")),
+			FileState::Imported(n) => (rows_text(*n), tr!("sqlite.dialogs_import_csv.imported_into_value", value = stencil_i18n::Arg::display(&(d.table_of(i))))),
+			FileState::Empty => (tr!("sqlite.dialogs_import_csv.no_data").into_owned(), tr!("sqlite.dialogs_import_csv.the_file_holds_no_rows").into_owned()),
 			FileState::Declined => {
-				(String::from("Skipped"), String::from("Not imported into the existing table"))
+				(tr!("sqlite.dialogs_import_csv.skipped").into_owned(), tr!("sqlite.dialogs_import_csv.not_imported_into_the_existing_table").into_owned())
 			},
-			FileState::Mismatch(m) => (String::from("Columns differ"), m.clone()),
+			FileState::Mismatch(m) => (tr!("sqlite.dialogs_import_csv.columns_differ").into_owned(), m.clone()),
 		};
 		ui.set_text(row.note, &note);
 		ui.set_attr(row.note, "title", title);
@@ -1272,9 +1272,7 @@ fn layout(ui: &mut Ui<Tern>, d: &ImportCsv) {
 		Some((_, table)) => {
 			ui.set_text(
 				c.ask_text,
-				&format!(
-					"There is already a table named '{table}'. Do you want to import the data into it?"
-				),
+				&tr!("sqlite.dialogs_import_csv.there_is_already_a_table_named_table", table = stencil_i18n::Arg::display(&(table))),
 			);
 			show(ui, c.ask, true);
 		},
@@ -1290,7 +1288,7 @@ fn show_preview(ui: &mut Ui<Tern>, d: &ImportCsv) {
 	let (meta, problem) = match (&d.preview_error, &d.preview) {
 		(Some(e), _) => (file.to_owned(), Some(e.clone())),
 		(None, Some(p)) if p.fields.is_empty() => {
-			(file.to_owned(), Some(String::from("Nothing to import: the file holds no data.")))
+			(file.to_owned(), Some(tr!("sqlite.dialogs_import_csv.nothing_to_import_the_file_holds_no").into_owned()))
 		},
 		(None, Some(p)) => {
 			let cols = p.fields.len();
@@ -1309,7 +1307,7 @@ fn show_preview(ui: &mut Ui<Tern>, d: &ImportCsv) {
 				None,
 			)
 		},
-		(None, None) => (format!("{file} \u{b7} reading\u{2026}"), None),
+		(None, None) => (tr!("sqlite.dialogs_import_csv.file_reading", file = stencil_i18n::Arg::display(&(file))), None),
 	};
 	ui.set_text(c.meta, &meta);
 	show(ui, c.gridbox, problem.is_none());
@@ -1496,7 +1494,7 @@ fn preview(app: &mut Tern, id: u64) {
 	super::query(app, id, Op::CsvPreview { source, opts }, move |app, id, reply| {
 		let result = match reply {
 			ops::Reply::Csv(CsvReply::Preview(result)) => result,
-			_ => Err(String::from("The preview didn't run")),
+			_ => Err(tr!("sqlite.dialogs_import_csv.the_preview_didn_t_run").into_owned()),
 		};
 		previewed(app, id, seq, result);
 	});
@@ -1590,11 +1588,11 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 	let handle = d.handle;
 	if !d.can_accept() {
 		let why = if d.queued().is_empty() {
-			"Choose a file to import."
+			tr!("sqlite.dialogs_import_csv.choose_a_file_to_import")
 		} else {
-			"Please enter a table name."
+			tr!("sqlite.dialogs_import_csv.please_enter_a_table_name")
 		};
-		super::error(app, id, Some(why));
+		super::error(app, id, Some(&why));
 		return;
 	}
 	let opts = d.opts.clone();
@@ -1643,7 +1641,7 @@ fn next(app: &mut Tern, id: u64) {
 			super::query(app, id, op, move |app, id, reply| {
 				let result = match reply {
 					ops::Reply::Csv(CsvReply::Decided(result)) => result,
-					_ => Err(String::from("The import didn't run")),
+					_ => Err(tr!("sqlite.dialogs_import_csv.the_import_didn_t_run").into_owned()),
 				};
 				decided(app, id, i, table, result);
 			});
@@ -1721,13 +1719,13 @@ fn start(app: &mut Tern, id: u64, i: usize, table: String) {
 	else {
 		return;
 	};
-	let title = format!("Importing {label}\u{2026}");
+	let title = tr!("sqlite.dialogs_import_csv.importing_label", label = stencil_i18n::Arg::display(&(label)));
 	let op = Op::CsvImport { source, table, opts };
 	let started = super::job(app, id, &title, op, move |app, id, reply| {
 		let result = match reply {
 			ops::Reply::Imported(Ok(ImportOutcome::Csv(done))) => Ok(done),
 			ops::Reply::Imported(Err(e)) => Err(e),
-			_ => Err(Some(String::from("The import didn't run"))),
+			_ => Err(Some(tr!("sqlite.dialogs_import_csv.the_import_didn_t_run").into_owned())),
 		};
 		imported(app, id, i, result);
 	});
@@ -1763,7 +1761,7 @@ fn imported(app: &mut Tern, id: u64, i: usize, result: Result<Imported, Option<S
 			next(app, id);
 		},
 		Err(None) => {
-			finish(app, id, Some(String::from("Import stopped: the file's rows were taken back.")));
+			finish(app, id, Some(tr!("sqlite.dialogs_import_csv.import_stopped_the_file_s_rows_were").into_owned()));
 		},
 		Err(Some(message)) => finish(app, id, Some(message)),
 	}
@@ -1775,7 +1773,7 @@ fn toast_done(app: &mut Tern, done: &[(String, u64)]) {
 	match done {
 		[] => {},
 		[(table, n)] => {
-			stencil_kit::toast(&mut app.ui, &format!("Imported {} into {table}", rows_text(*n)), "");
+			stencil_kit::toast(&mut app.ui, &tr!("sqlite.dialogs_import_csv.imported_value_into_table", value = stencil_i18n::Arg::display(&(rows_text(*n))), table = stencil_i18n::Arg::display(&(table))), "");
 		},
 		_ => {
 			let detail = done
@@ -1785,7 +1783,7 @@ fn toast_done(app: &mut Tern, done: &[(String, u64)]) {
 				.join(" \u{b7} ");
 			stencil_kit::toast(
 				&mut app.ui,
-				&format!("Imported {} into {} tables", rows_text(total), done.len()),
+				&tr!("sqlite.dialogs_import_csv.imported_value_1_into_value_2_tables", value_1 = stencil_i18n::Arg::display(&(rows_text(total))), value_2 = stencil_i18n::Arg::display(&(done.len()))),
 				&detail,
 			);
 		},
@@ -2083,7 +2081,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 		Verb::MatchSimilar => match_similar(app, id),
 		Verb::Answer(reply) => {
 			if get(app, id).is_none_or(|d| d.question.is_none()) {
-				return Err(String::from("no question is asked"));
+				return Err(tr!("sqlite.dialogs_import_csv.no_question_is_asked").into_owned());
 			}
 			answer_question(app, id, match reply {
 				Reply::Yes => Answer::Yes,

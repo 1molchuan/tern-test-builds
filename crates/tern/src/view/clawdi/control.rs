@@ -1,6 +1,7 @@
 //! `tern ctl clawdi`: lifecycle commands run on Tern's window, and other
 //! requests are answered by the pet's own window.
 
+use stencil_i18n::tr;
 use flume::{Receiver, TryRecvError};
 use serde_json::{Value, json};
 use stencil_clawdi::pet::{
@@ -63,19 +64,19 @@ impl<D: 'static> Extension<D> for Commands {
 		words: &[Token],
 	) -> Result<Option<Value>, String> {
 		self.pending = None;
-		let command = Command::from_tokens(words).ok_or("expected a clawdi command")??;
+		let command = Command::from_tokens(words).ok_or(tr!("widgets.clawdi_control.expected_a_clawdi_command").into_owned())??;
 		if matches!(command, Command::Help) {
 			return Ok(Some(json!({"commands": Command::usage().map(|form| json!({
 				"syntax": form.to_string(), "description": form.help(),
 			})).collect::<Vec<_>>() })));
 		}
 		let mut synced = driver.synced();
-		let host = synced.host.ok_or("Clawdi requires a desktop Tern window")?;
+		let host = synced.host.ok_or(tr!("widgets.clawdi_control.clawdi_requires_a_desktop_tern_window").into_owned())?;
 		let app = synced
 			.doc
 			.any()
 			.downcast_mut::<Tern>()
-			.ok_or("not a Tern window")?;
+			.ok_or(tr!("widgets.clawdi_control.not_a_tern_window").into_owned())?;
 		let command = match command {
 			Command::Help => unreachable!(),
 			Command::Show | Command::Hide => {
@@ -101,7 +102,7 @@ impl<D: 'static> Extension<D> for Commands {
 			Command::Move { x, y } => {
 				let at = DVec2::new(x, y);
 				if !at.is_finite() {
-					return Err("Clawdi coordinates must be finite".to_owned());
+					return Err(tr!("widgets.clawdi_control.clawdi_coordinates_must_be_finite").into_owned());
 				}
 				Control::Move(at)
 			},
@@ -115,12 +116,12 @@ impl<D: 'static> Extension<D> for Commands {
 				.out
 				.as_ref()
 				.filter(|out| out.window.is_open())
-				.ok_or("Clawdi is hidden; run `tern ctl clawdi show` first")?;
+				.ok_or(tr!("widgets.clawdi_control.clawdi_is_hidden_run_tern_ctl_clawdi_show_first").into_owned())?;
 			out.controls
 				.send(Request { command, reply })
-				.map_err(|_| "Clawdi closed")?;
+				.map_err(|_| tr!("widgets.clawdi_control.clawdi_closed").into_owned())?;
 			out.window.proxy().wake();
-			Ok::<_, &str>(())
+			Ok::<_, String>(())
 		})?;
 		self.pending = Some(pending);
 		Ok(None)
@@ -139,7 +140,7 @@ impl<D: 'static> Extension<D> for Commands {
 				})
 			}),
 			Err(TryRecvError::Empty) => return None,
-			Err(TryRecvError::Disconnected) => Err("Clawdi closed before replying".to_owned()),
+			Err(TryRecvError::Disconnected) => Err(tr!("widgets.clawdi_control.clawdi_closed_before_replying").into_owned()),
 		};
 		self.pending = None;
 		Some(result)

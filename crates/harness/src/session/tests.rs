@@ -32,6 +32,11 @@ impl HasUi for Notes {
 }
 
 impl Doc for Notes {
+	fn locale_changed(&mut self) {
+		let root = self.ui.root();
+		self.ui.set_attr(root, "data-locale", stencil_i18n::active_locale().to_string());
+	}
+
 	fn menus(&mut self) -> Option<&mut Menus> {
 		Some(&mut self.menus)
 	}
@@ -112,6 +117,32 @@ fn menu_commands_choose_and_dismiss_like_native_menus() {
 	assert_eq!(run("menus").expect("menus").expect("json")["popup"], Value::Null);
 	drop(run);
 	assert_eq!(log(&mut session), ["wrap", "cut", "closed", "closed"]);
+}
+
+#[test]
+fn locale_command_updates_every_hosted_document_and_restores_english() {
+	let mut session = Session::<Notes>::new(Vec::new()).expect("a GPU");
+	let companion = Notes::boot(&[], Mode::Headless).expect("a companion");
+	session.open_companion(stencil_window::Opening::new(
+		"other",
+		Notes::window(),
+		companion,
+		Notes::extensions(),
+	));
+	for (command, lang, direction) in [
+		("locale ja", "ja", "ltr"),
+		("locale ar", "ar", "rtl"),
+		("locale en-XA", "en-XA", "ltr"),
+		("locale auto", "en", "ltr"),
+	] {
+		assert_eq!(session.control(command).0, Ok(None));
+		for (_, doc) in session.documents() {
+			for (attr, expected) in [("lang", lang), ("dir", direction), ("data-locale", lang)] {
+				let value = doc.attr(doc.root(), attr).and_then(stencil_ui::AttrValue::text);
+				assert_eq!(value.as_deref(), Some(expected), "{command}: {attr}");
+			}
+		}
+	}
 }
 
 /// A document whose wakes and updates move focus by app code, logging

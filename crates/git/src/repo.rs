@@ -16,6 +16,7 @@ use std::{
 };
 
 use serde_json::Value;
+use stencil_i18n::tr;
 
 use crate::{
 	GitConfig,
@@ -422,6 +423,52 @@ pub struct Pending {
 	pub label:  String,
 }
 
+/// Behaviorally relevant kind of an operation in flight, independent of its display label.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PendingKind {
+	/// Staging, unstaging or discarding changes.
+	Worktree,
+	/// Fetching remotes.
+	Fetch,
+	/// Pulling from the upstream.
+	Pull,
+	/// Pushing a branch.
+	Push,
+	/// Pushing a tag.
+	PushTag,
+	/// Committing or amending without updating the push control.
+	Commit,
+	/// Committing and pushing in one operation.
+	CommitAndPush,
+	/// Undoing or redoing a journal record.
+	UndoRedo,
+}
+
+impl PendingKind {
+	const fn of(op: &Op) -> Option<Self> {
+		Some(match op {
+			Op::Stage(_)
+			| Op::Unstage(_)
+			| Op::StageAll
+			| Op::UnstageAll
+			| Op::StageHunk { .. }
+			| Op::StageLines { .. }
+			| Op::UnstageLines { .. }
+			| Op::DiscardLines { .. }
+			| Op::StageSelection { .. }
+			| Op::Discard(_) => Self::Worktree,
+			Op::Fetch { .. } => Self::Fetch,
+			Op::Pull(_) => Self::Pull,
+			Op::Push { .. } => Self::Push,
+			Op::PushTag { .. } => Self::PushTag,
+			Op::Commit { amend: false, push: true, .. } => Self::CommitAndPush,
+			Op::Commit { .. } => Self::Commit,
+			Op::Undo(_) | Op::Redo(_) => Self::UndoRedo,
+			_ => return None,
+		})
+	}
+}
+
 /// A review source as asked for and read ([`RepoSession::read_review`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewRead {
@@ -511,6 +558,7 @@ pub struct RepoSession {
 	pub redo:            Vec<Record>,
 	/// Operations in flight.
 	pub running:         Vec<Pending>,
+	pending_kinds:       Vec<(u64, PendingKind)>,
 	/// Completion listeners for operations requested by automation.
 	observers:           Vec<(u64, flume::Sender<Result<String, String>>)>,
 	/// LFS / sparse / gitflow state (Preferences › Repository).
@@ -632,6 +680,7 @@ impl RepoSession {
 			undo: Vec::new(),
 			redo: Vec::new(),
 			running: Vec::new(),
+			pending_kinds: Vec::new(),
 			observers: Vec::new(),
 			prefs: None,
 			ai: None,
@@ -875,7 +924,7 @@ impl RepoSession {
 					},
 					Err(error) => {
 						tracing::warn!(error = %error, "ai staging could not read the changes");
-						notes.push(Level::Error, "AI staging failed", error.clone());
+						notes.push(Level::Error, tr!("ai-stage.failed"), error.clone());
 						staging.done = Some(Err(error));
 					},
 				}
@@ -924,7 +973,23 @@ impl RepoSession {
 			ai.state = AiState::Failed(error.to_owned());
 			return;
 		}
-		notes.push(Level::Error, format!("Could not load {what}"), error);
+		let title = match what {
+			"detail" => tr!("repo.load-detail-failed").into_owned(),
+			"range" => tr!("repo.load-range-failed").into_owned(),
+			"review" => tr!("repo.load-review-failed").into_owned(),
+			"peek" => tr!("repo.load-peek-failed").into_owned(),
+			"file" => tr!("repo.load-file-failed").into_owned(),
+			"file history" => tr!("repo.load-file-history-failed").into_owned(),
+			"patch" => tr!("repo.load-patch-failed").into_owned(),
+			"head message" => tr!("repo.load-head-message-failed").into_owned(),
+			"repository preferences" => tr!("repo.load-repository-preferences-failed").into_owned(),
+			"snapshot" => tr!("repo.load-snapshot-failed").into_owned(),
+			"status" => tr!("repo.load-status-failed").into_owned(),
+			"refresh" => tr!("repo.load-refresh-failed").into_owned(),
+			"diff" => tr!("repo.load-diff-failed").into_owned(),
+			_ => tr!("repo.load-other-failed", what = what),
+		};
+		notes.push(Level::Error, title, error);
 	}
 
 	/// An operation finished.
@@ -937,6 +1002,7 @@ impl RepoSession {
 		quiet: Quiet,
 	) {
 		self.running.retain(|p| p.ticket != ticket);
+		self.pending_kinds.retain(|(id, _)| *id != ticket);
 		if let Some(at) = self.observers.iter().position(|(id, _)| *id == ticket) {
 			let (_, sender) = self.observers.swap_remove(at);
 			let answer = result
@@ -1000,7 +1066,15 @@ impl RepoSession {
 				if quiet.success || ticket == self.tickets.fetch {
 					return;
 				}
-				notes.push(Level::Success, outcome.message, "");
+				if let Some(commit) = outcome.commit {
+					notes.committed(
+						RepoPlace::new(self.host, self.root.clone()),
+						outcome.message,
+						commit,
+					);
+				} else {
+					notes.push(Level::Success, outcome.message, "");
+				}
 			},
 			Err(error) => {
 				if matches!(op, Op::StageAll)
@@ -1010,7 +1084,7 @@ impl RepoSession {
 					ai.state = AiState::Failed(error.clone());
 				}
 				if !quiet.failure {
-					notes.push(Level::Error, format!("{} failed", op_label(&op)), error);
+					notes.push(Level::Error, tr!("repo.operation-failed", operation = op_label(&op)), error);
 				}
 			},
 		}
@@ -2004,11 +2078,11 @@ impl RepoSession {
 	pub fn ask_ai_compose(&mut self, notes: &mut Notes) {
 		let staged = self.snap.working.staged().next().is_some();
 		if !staged && !self.snap.working.is_dirty() {
-			notes.push(Level::Info, "Nothing to commit", "the working tree is clean");
+			notes.push(Level::Info, tr!("repo.nothing-to-commit"), tr!("repo.clean-tree"));
 			return;
 		}
 		if !staged && !self.ready {
-			notes.push(Level::Info, "Still loading the repository", "try again in a moment");
+			notes.push(Level::Info, tr!("repo.still-loading"), tr!("repo.try-again"));
 			return;
 		}
 		self.ai = Some(AiPanel { task: AiAsk::Compose, commit: None, state: AiState::Loading });
@@ -2041,7 +2115,7 @@ impl RepoSession {
 			}
 		}
 		if tracked.is_empty() && untracked.is_empty() {
-			notes.push(Level::Info, "No unstaged changes to filter", "");
+			notes.push(Level::Info, tr!("ai-stage.no-unstaged"), "");
 			return;
 		}
 		tracing::debug!(tracked = tracked.len(), untracked = untracked.len(), "ai staging started");
@@ -2049,7 +2123,7 @@ impl RepoSession {
 		let ticket = self.worker.submit(Job::StageUnits { tracked, untracked });
 		self.staging = Some(AiStaging {
 			instruction: instruction.to_owned(),
-			progress:    String::from("Reading changes…"),
+			progress:    tr!("ai-stage.reading").into_owned(),
 			done:        None,
 			reading:     Some((ticket, ai)),
 			judge:       None,
@@ -2112,14 +2186,14 @@ impl RepoSession {
 					if plan.op.is_none() {
 						notes.push(Level::Info, plan.outcome.message(&staging.instruction), "");
 					} else {
-						staging.progress = String::from("Staging…");
+						staging.progress = tr!("ai-stage.staging").into_owned();
 					}
 					staging.done = Some(Ok(plan.outcome));
 					stage = plan.op;
 				},
 				Err(error) => {
 					tracing::warn!(error = %error, "ai staging failed");
-					notes.push(Level::Error, "AI staging failed", error.clone());
+					notes.push(Level::Error, tr!("ai-stage.failed"), error.clone());
 					staging.done = Some(Err(error));
 				},
 			}
@@ -2162,7 +2236,7 @@ impl RepoSession {
 	/// Runs `op` on the worker (refused while the snapshot is provisional).
 	pub fn run(&mut self, op: Op, notes: &mut Notes) {
 		if !self.ready {
-			notes.push(Level::Info, "Still loading the repository", "try again in a moment");
+			notes.push(Level::Info, tr!("repo.still-loading"), tr!("repo.try-again"));
 			return;
 		}
 		self.submit(op);
@@ -2174,7 +2248,7 @@ impl RepoSession {
 		op: Op,
 	) -> Result<flume::Receiver<Result<String, String>>, String> {
 		if !self.ready {
-			return Err(String::from("the repository is still loading"));
+			return Err(tr!("error.repo-loading").into_owned());
 		}
 		let (sender, receiver) = flume::unbounded();
 		let ticket = self.submit(op);
@@ -2191,19 +2265,29 @@ impl RepoSession {
 
 	/// Queues `op` behind a spinner; returns its ticket.
 	fn submit(&mut self, op: Op) -> u64 {
-		let label = format!("{}…", op_label(&op));
+		let label = tr!("repo.operation-pending", operation = op_label(&op));
+		let kind = PendingKind::of(&op);
 		let ticket = self.worker.submit(Job::Op(op));
+		if let Some(kind) = kind {
+			self.pending_kinds.push((ticket, kind));
+		}
 		self.running.push(Pending { ticket, label });
 		self.touch();
 		ticket
 	}
 
+	/// The kind of a pending operation relevant to UI controls, if any.
+	pub fn pending_kind(&self, ticket: u64) -> Option<PendingKind> {
+		self.pending_kinds.iter().find(|(id, _)| *id == ticket).map(|(_, kind)| *kind)
+	}
+
+	pub(crate) fn fetch_pending(&self) -> bool {
+		self.pending_kinds.iter().any(|(_, kind)| *kind == PendingKind::Fetch)
+	}
+
 	/// Undoes the newest journal record.
 	pub fn undo(&mut self, notes: &mut Notes) {
-		if self
-			.running
-			.iter()
-			.any(|p| p.label.starts_with("Undo") || p.label.starts_with("Redo"))
+		if self.pending_kinds.iter().any(|(_, kind)| *kind == PendingKind::UndoRedo)
 		{
 			return;
 		}
@@ -2214,10 +2298,7 @@ impl RepoSession {
 
 	/// Redoes the newest undone record.
 	pub fn redo(&mut self, notes: &mut Notes) {
-		if self
-			.running
-			.iter()
-			.any(|p| p.label.starts_with("Undo") || p.label.starts_with("Redo"))
+		if self.pending_kinds.iter().any(|(_, kind)| *kind == PendingKind::UndoRedo)
 		{
 			return;
 		}
@@ -2235,8 +2316,8 @@ impl RepoSession {
 		if open.doc.as_ref().is_some_and(|d| !d.patchable) {
 			notes.push(
 				Level::Info,
-				"Lines can't be staged while whitespace is ignored",
-				"switch the diff back to Exact whitespace (b)",
+				tr!("repo.lines-whitespace"),
+				tr!("repo.lines-whitespace-detail"),
 			);
 			return;
 		}
@@ -2375,64 +2456,64 @@ pub fn diff_hits(doc: Option<&DiffDoc>, query: &str) -> Vec<usize> {
 /// A short verb phrase for `op` (spinners and failure notes).
 pub fn op_label(op: &Op) -> String {
 	match op {
-		Op::Stage(p) if p.len() == 1 => format!("Stage {}", file_name(&p[0])),
-		Op::Stage(_) => String::from("Stage files"),
-		Op::Unstage(p) if p.len() == 1 => format!("Unstage {}", file_name(&p[0])),
-		Op::Unstage(_) => String::from("Unstage files"),
-		Op::StageAll => String::from("Stage all"),
-		Op::UnstageAll => String::from("Unstage all"),
-		Op::StageHunk { .. } => String::from("Stage change"),
-		Op::StageLines { .. } => String::from("Stage lines"),
-		Op::UnstageLines { .. } => String::from("Unstage lines"),
-		Op::DiscardLines { .. } => String::from("Discard lines"),
-		Op::StageSelection { .. } => String::from("Stage AI selection"),
-		Op::Discard(_) => String::from("Discard changes"),
-		Op::DeleteFile(p) => format!("Delete {}", file_name(p)),
-		Op::StashFile(p) => format!("Stash {}", file_name(p)),
-		Op::Ignore(p) => format!("Ignore {p}"),
-		Op::Commit { amend: true, .. } => String::from("Amend"),
-		Op::Commit { push: true, .. } => String::from("Commit and push"),
-		Op::Commit { .. } => String::from("Commit"),
-		Op::Reword { .. } => String::from("Edit message"),
+		Op::Stage(p) if p.len() == 1 => tr!("op.stage-file", path = file_name(&p[0])),
+		Op::Stage(_) => tr!("op.stage-files").into_owned(),
+		Op::Unstage(p) if p.len() == 1 => tr!("op.unstage-file", path = file_name(&p[0])),
+		Op::Unstage(_) => tr!("op.unstage-files").into_owned(),
+		Op::StageAll => tr!("op.stage-all").into_owned(),
+		Op::UnstageAll => tr!("op.unstage-all").into_owned(),
+		Op::StageHunk { .. } => tr!("op.stage-hunk").into_owned(),
+		Op::StageLines { .. } => tr!("op.stage-lines").into_owned(),
+		Op::UnstageLines { .. } => tr!("op.unstage-lines").into_owned(),
+		Op::DiscardLines { .. } => tr!("op.discard-lines").into_owned(),
+		Op::StageSelection { .. } => tr!("op.stage-selection").into_owned(),
+		Op::Discard(_) => tr!("op.discard").into_owned(),
+		Op::DeleteFile(p) => tr!("op.delete-file", path = file_name(p)),
+		Op::StashFile(p) => tr!("op.stash-file", path = file_name(p)),
+		Op::Ignore(p) => tr!("op.ignore", pattern = p),
+		Op::Commit { amend: true, .. } => tr!("op.amend").into_owned(),
+		Op::Commit { push: true, .. } => tr!("op.commit-push").into_owned(),
+		Op::Commit { .. } => tr!("op.commit").into_owned(),
+		Op::Reword { .. } => tr!("op.reword").into_owned(),
 		Op::Checkout(b) | Op::CheckoutDetached(b) => {
-			format!("Checkout {}", crate::model::short(b))
+			tr!("op.checkout", target = crate::model::short(b))
 		},
-		Op::CreateBranch { name, .. } => format!("Create {name}"),
-		Op::RenameBranch { from, .. } => format!("Rename {from}"),
-		Op::DeleteBranches(b) if b.len() == 1 => format!("Delete {}", b[0]),
-		Op::DeleteBranches(b) => format!("Delete {} branches", b.len()),
-		Op::DeleteRemoteBranch { remote, name } => format!("Delete {remote}/{name}"),
-		Op::FastForward(b) => format!("Fast-forward to {b}"),
-		Op::FastForwardTo { target, .. } => format!("Fast-forward {target}"),
-		Op::Merge(b) => format!("Merge {b}"),
-		Op::Rebase(b) => format!("Rebase onto {b}"),
-		Op::RebaseOnto { source, target } => format!("Rebase {source} onto {target}"),
-		Op::CherryPick(id) => format!("Cherry-pick {}", crate::model::short(id)),
-		Op::Revert(id) => format!("Revert {}", crate::model::short(id)),
-		Op::Reset { mode, .. } => format!("Reset ({})", mode.as_str()),
-		Op::CreateTag { name, .. } => format!("Tag {name}"),
-		Op::DeleteTag(t) => format!("Delete tag {t}"),
-		Op::PushTag { name, .. } => format!("Push tag {name}"),
-		Op::Stash(_) => String::from("Stash"),
-		Op::StashPop(_) => String::from("Pop stash"),
-		Op::StashApply(_) => String::from("Apply stash"),
-		Op::StashDrop(_) => String::from("Drop stash"),
-		Op::Fetch { .. } => String::from("Fetch"),
-		Op::Pull(_) => String::from("Pull"),
-		Op::Push { .. } => String::from("Push"),
-		Op::AddRemote { name, .. } => format!("Add remote {name}"),
-		Op::RemoveRemote(name) => format!("Remove remote {name}"),
-		Op::SavePatch { .. } => String::from("Save patch"),
-		Op::Continue => String::from("Continue"),
-		Op::Abort => String::from("Abort"),
-		Op::Lfs(op) => format!("LFS {}", op.as_str()),
-		Op::LfsTrack(p) => format!("Track {p}"),
-		Op::LfsUntrack(p) => format!("Untrack {p}"),
-		Op::GitflowInit(_) => String::from("Initialize git-flow"),
-		Op::SparseSet(_) => String::from("Sparse checkout"),
-		Op::SparseDisable => String::from("Disable sparse checkout"),
-		Op::Undo(_) => String::from("Undo"),
-		Op::Redo(_) => String::from("Redo"),
+		Op::CreateBranch { name, .. } => tr!("op.create-branch", name = name),
+		Op::RenameBranch { from, .. } => tr!("op.rename-branch", from = from),
+		Op::DeleteBranches(b) if b.len() == 1 => tr!("op.delete-branch", name = &b[0]),
+		Op::DeleteBranches(b) => tr!("op.delete-branches", count = b.len()),
+		Op::DeleteRemoteBranch { remote, name } => tr!("op.delete-remote-branch", remote = remote, name = name),
+		Op::FastForward(b) => tr!("op.fast-forward", target = b),
+		Op::FastForwardTo { target, .. } => tr!("op.fast-forward-to", target = target),
+		Op::Merge(b) => tr!("op.merge", target = b),
+		Op::Rebase(b) => tr!("op.rebase", target = b),
+		Op::RebaseOnto { source, target } => tr!("op.rebase-onto", source = source, target = target),
+		Op::CherryPick(id) => tr!("op.cherry-pick", id = crate::model::short(id)),
+		Op::Revert(id) => tr!("op.revert", id = crate::model::short(id)),
+		Op::Reset { mode, .. } => tr!("op.reset", mode = mode.as_str()),
+		Op::CreateTag { name, .. } => tr!("op.create-tag", name = name),
+		Op::DeleteTag(t) => tr!("op.delete-tag", name = t),
+		Op::PushTag { name, .. } => tr!("op.push-tag", name = name),
+		Op::Stash(_) => tr!("op.stash").into_owned(),
+		Op::StashPop(_) => tr!("op.stash-pop").into_owned(),
+		Op::StashApply(_) => tr!("op.stash-apply").into_owned(),
+		Op::StashDrop(_) => tr!("op.stash-drop").into_owned(),
+		Op::Fetch { .. } => tr!("op.fetch").into_owned(),
+		Op::Pull(_) => tr!("op.pull").into_owned(),
+		Op::Push { .. } => tr!("op.push").into_owned(),
+		Op::AddRemote { name, .. } => tr!("op.add-remote", name = name),
+		Op::RemoveRemote(name) => tr!("op.remove-remote", name = name),
+		Op::SavePatch { .. } => tr!("op.save-patch").into_owned(),
+		Op::Continue => tr!("op.continue").into_owned(),
+		Op::Abort => tr!("op.abort").into_owned(),
+		Op::Lfs(op) => tr!("op.lfs", command = op.as_str()),
+		Op::LfsTrack(p) => tr!("op.lfs-track", pattern = p),
+		Op::LfsUntrack(p) => tr!("op.lfs-untrack", pattern = p),
+		Op::GitflowInit(_) => tr!("op.gitflow").into_owned(),
+		Op::SparseSet(_) => tr!("op.sparse").into_owned(),
+		Op::SparseDisable => tr!("op.sparse-disable").into_owned(),
+		Op::Undo(_) => tr!("op.undo").into_owned(),
+		Op::Redo(_) => tr!("op.redo").into_owned(),
 	}
 }
 

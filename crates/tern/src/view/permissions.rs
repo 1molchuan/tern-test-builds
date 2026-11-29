@@ -22,6 +22,7 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use stencil_i18n::tr;
 use stencil_harness::Settle;
 use stencil_kit::{Dialog, DialogHandle, DialogSize};
 use stencil_platform::Permission;
@@ -54,23 +55,21 @@ struct Row {
 const ROWS: [Row; 3] = [
 	Row {
 		permission: Permission::LocalNetwork,
-		title:      "Local Network",
-		why:        "Reach servers, printers and other devices on your network, such as a model \
-		             server on another Mac.",
-		how:        "Switch on Tern. Not in the list? Ask again, or add it with + (macOS 27.2 and \
-		             later). Already on but still blocked? Switch it off and on again.",
+		title:      "stage.permissions.local_network",
+		why:        "stage.permissions.local_network_reason",
+		how:        "stage.permissions.local_network_instruction",
 	},
 	Row {
 		permission: Permission::FullDiskAccess,
-		title:      "Full Disk Access",
-		why:        "Read Mail, Messages, Safari and other apps' data, and Time Machine backups.",
-		how:        "Drag Tern into the list, then switch it on.",
+		title:      "stage.permissions.full_disk_access",
+		why:        "stage.permissions.full_disk_access_reason",
+		how:        "stage.permissions.full_disk_access_instruction",
 	},
 	Row {
 		permission: Permission::DeveloperTools,
-		title:      "Developer Tools",
-		why:        "Programs you build start at once, without macOS scanning each new binary first.",
-		how:        "Drag Tern into the list. Not in Privacy & Security? Show the pane first.",
+		title:      "stage.permissions.developer_tools",
+		why:        "stage.permissions.developer_tools_reason",
+		how:        "stage.permissions.developer_tools_instruction",
 	},
 ];
 
@@ -98,11 +97,11 @@ pub fn open(app: &mut Tern) {
 		return;
 	}
 	let scope = app.ui.body();
-	let dialog = Dialog::new("macOS permissions")
-		.subtitle("Programs you run in Tern have Tern's permissions.")
+	let dialog = Dialog::new(tr!("stage.permissions.macos_permissions"))
+		.subtitle(tr!("stage.permissions.programs_you_run_in_tern_have_tern"))
 		.icon(Icon::Shield)
 		.size(DialogSize::Md)
-		.cancel("Done")
+		.cancel(tr!("stage.permissions.done"))
 		.on_close(closed)
 		.open(&mut app.ui, scope);
 	app.ui.add_class(dialog.card, "tn-perm-card");
@@ -148,7 +147,7 @@ fn build(ui: &mut Ui<Tern>, body: NodeId) -> Vec<NodeId> {
 	let r = ui!(ui, body =>
 		<div class="tn-perm">
 			<div ref=apps class="tn-perm-apps">
-				<p class="tn-perm-drag">"Drag into a list in System Settings"</p>
+				<p class="tn-perm-drag">{tr!("stage.permissions.drag_into_a_list_in_system_settings")}</p>
 			</div>
 			<div ref=rows class="tn-perm-rows"/>
 		</div>
@@ -168,9 +167,9 @@ fn bundle() -> Option<PathBuf> {
 /// window. Returns it.
 fn tile(ui: &mut Ui<Tern>, parent: NodeId, path: Option<PathBuf>) -> NodeId {
 	let title = if path.is_some() {
-		"Drag Tern into a list in System Settings"
+		tr!("stage.permissions.drag_installed")
 	} else {
-		"Tern drags from its app bundle only"
+		tr!("stage.permissions.drag_missing")
 	};
 	let r = ui!(ui, parent =>
 		<div class="tn-perm-app" title={title} aria-label="Tern">
@@ -209,14 +208,14 @@ fn drag(app: &mut Tern, path: &Path, ev: &Event) {
 fn row_view(ui: &mut Ui<Tern>, parent: NodeId, row: &Row) -> NodeId {
 	let permission = row.permission;
 	let r = ui!(ui, parent =>
-		<section class="tn-perm-row" aria-label={row.title}>
+		<section class="tn-perm-row" aria-label={tr!(row.title)}>
 			<div class="tn-perm-text">
 				<div class="tn-perm-head">
-					<h3 class="tn-perm-t">{row.title}</h3>
+					<h3 class="tn-perm-t">{tr!(row.title)}</h3>
 					<span ref=status class="tn-perm-st"/>
 				</div>
-				<p class="tn-perm-why">{row.why}</p>
-				<p class="tn-perm-how">{row.how}</p>
+				<p class="tn-perm-why">{tr!(row.why)}</p>
+				<p class="tn-perm-how">{tr!(row.how)}</p>
 			</div>
 			<div ref=acts class="tn-perm-acts"/>
 		</section>
@@ -224,23 +223,23 @@ fn row_view(ui: &mut Ui<Tern>, parent: NodeId, row: &Row) -> NodeId {
 	match permission {
 		Permission::LocalNetwork => {
 			ui!(ui, r.acts =>
-				<button class="btn sm quiet" title="Have macOS ask Tern again"
-					on:click={|app: &mut Tern, _| ask_again(app)}>"Ask again"</button>
+				<button class="btn sm quiet" title={tr!("stage.permissions.have_macos_ask_tern_again")}
+					on:click={|app: &mut Tern, _| ask_again(app)}>{tr!("stage.permissions.ask_again")}</button>
 			);
 		},
 		Permission::DeveloperTools => {
 			ui!(ui, r.acts =>
 				<button class="btn sm quiet"
-					title="Runs sudo spctl developer-mode enable-terminal in a new tab, then opens the pane"
-					on:click={|app: &mut Tern, _| show_developer_tools(app)}>"Show pane…"</button>
+					title={tr!("stage.permissions.runs_sudo_spctl_developer_mode_enable_terminal")}
+					on:click={|app: &mut Tern, _| show_developer_tools(app)}>{tr!("stage.permissions.show_pane")}</button>
 			);
 		},
 		_ => {},
 	}
-	let title = format!("Open Privacy & Security › {}", row.title);
+	let title = tr!("stage.permissions.open_settings_pane", permission = tr!(row.title));
 	ui!(ui, r.acts =>
 		<button class="btn sm" title={title}
-			on:click={move |app: &mut Tern, _| open_pane(app, permission)}>"Open"</button>
+			on:click={move |app: &mut Tern, _| open_pane(app, permission)}>{tr!("stage.permissions.open")}</button>
 	);
 	r.status
 }
@@ -267,9 +266,15 @@ fn show(app: &mut Tern) {
 			continue;
 		};
 		let (label, title) = if on {
-			("Granted", format!("Tern has {}", row.title))
+			(tr!("stage.permissions.granted"), tr!(
+				"stage.permissions.granted_detail",
+				permission = tr!(row.title),
+			))
 		} else {
-			("Not yet", format!("Tern doesn't have {} yet", row.title))
+			(tr!("stage.permissions.not_yet"), tr!(
+				"stage.permissions.not_granted_detail",
+				permission = tr!(row.title),
+			))
 		};
 		let ui = &mut app.ui;
 		let chip = ui!(ui, slot =>
@@ -295,8 +300,8 @@ fn ask_again(app: &mut Tern) {
 	app.system.request_permission(Permission::LocalNetwork);
 	stencil_kit::toast(
 		&mut app.ui,
-		"Asked macOS for Local Network access",
-		"It asks once: no question means you answered before, so switch Tern on in Local Network",
+		&tr!("stage.permissions.asked_macos_for_local_network_access"),
+		&tr!("stage.permissions.it_asks_once_no_question_means_you"),
 	);
 }
 

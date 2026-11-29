@@ -14,6 +14,7 @@ pub mod view;
 use std::path::PathBuf;
 
 use record::{Change, Recording};
+use stencil_i18n::tr;
 use stencil_ui::{
 	EventKind, InputEvent, NodeId,
 	gfx::{Size, Vec2},
@@ -107,12 +108,12 @@ impl Speed {
 	pub const ALL: [Self; 4] = [Self::Normal, Self::Slow, Self::VerySlow, Self::ExtremelySlow];
 
 	/// Its label.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Normal => "Normal",
-			Self::Slow => "Slow",
-			Self::VerySlow => "Very slow",
-			Self::ExtremelySlow => "Extremely slow",
+			Self::Normal => tr!("recorder.speed_normal"),
+			Self::Slow => tr!("recorder.speed_slow"),
+			Self::VerySlow => tr!("recorder.speed_very_slow"),
+			Self::ExtremelySlow => tr!("recorder.speed_extremely_slow"),
 		}
 	}
 
@@ -435,14 +436,14 @@ fn script<'a>(lines: impl Iterator<Item = &'a str>) -> String {
 /// Writes `text` to `path`, creating its directories.
 fn save(path: &std::path::Path, text: &str) -> Result<(), String> {
 	if path.is_empty() {
-		return Err("Choose a file to save to".to_owned());
+		return Err(tr!("recorder.missing_file").into_owned());
 	}
 	if let Some(dir) = path.parent()
 		&& !dir.is_empty()
 	{
-		std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+		std::fs::create_dir_all(dir).map_err(|e| tr!("recorder.file_error", path = dir.display().to_string(), error = e.to_string()))?;
 	}
-	std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+	std::fs::write(path, text).map_err(|e| tr!("recorder.file_error", path = path.display().to_string(), error = e.to_string()))
 }
 
 /// The scenario target of a press at `(x, y)`: a unique selector of the

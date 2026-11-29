@@ -226,7 +226,9 @@ pub fn saved_name(spec: &HostSpec) -> Option<String> {
 /// # Errors
 /// When there is no config directory or the file cannot be written.
 pub fn add_host(spec: &HostSpec) -> io::Result<()> {
-	let path = hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	let path = hosts_path().ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+		"daemon.remote_spec.no_config_directory",
+	).into_owned()))?;
 	let mut hosts = read_hosts(&path);
 	if !hosts.iter().any(|h| &h.spec == spec) {
 		hosts.push(SavedHost { spec: spec.clone(), name: None });
@@ -240,7 +242,9 @@ pub fn add_host(spec: &HostSpec) -> io::Result<()> {
 /// # Errors
 /// When there is no config directory or the file cannot be written.
 pub fn rename_host(spec: &HostSpec, name: Option<&str>) -> io::Result<()> {
-	let path = hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	let path = hosts_path().ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+		"daemon.remote_spec.no_config_directory",
+	).into_owned()))?;
 	let mut hosts = read_hosts(&path);
 	let Some(host) = hosts.iter_mut().find(|h| &h.spec == spec) else {
 		return Ok(());
@@ -254,7 +258,9 @@ pub fn rename_host(spec: &HostSpec, name: Option<&str>) -> io::Result<()> {
 /// # Errors
 /// When there is no config directory or the file cannot be written.
 pub fn remove_host(spec: &HostSpec) -> io::Result<()> {
-	let path = hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	let path = hosts_path().ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+		"daemon.remote_spec.no_config_directory",
+	).into_owned()))?;
 	remove_in(&path, spec)?;
 	forget_picked(spec)
 }
@@ -265,7 +271,9 @@ pub fn remove_host(spec: &HostSpec) -> io::Result<()> {
 /// When `spec` is not in the hosts file ([`io::ErrorKind::NotFound`]), there
 /// is no config directory or the file cannot be written.
 pub fn forget_host(spec: &HostSpec) -> io::Result<()> {
-	let path = hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	let path = hosts_path().ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+		"daemon.remote_spec.no_config_directory",
+	).into_owned()))?;
 	forget_in(&path, spec)?;
 	forget_picked(spec)
 }
@@ -276,7 +284,9 @@ pub fn forget_host(spec: &HostSpec) -> io::Result<()> {
 /// # Errors
 /// When there is no config directory or the file cannot be written.
 pub fn move_host(spec: &HostSpec, to: usize) -> io::Result<()> {
-	let path = hosts_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	let path = hosts_path().ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+		"daemon.remote_spec.no_config_directory",
+	).into_owned()))?;
 	move_in(&path, spec, to)
 }
 
@@ -333,7 +343,9 @@ pub fn last_shown() -> Option<String> {
 /// # Errors
 /// When there is no config directory or the file cannot be written.
 pub fn set_last_shown(address: &str) -> io::Result<()> {
-	let path = last_shown_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	let path = last_shown_path().ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+		"daemon.remote_spec.no_config_directory",
+	).into_owned()))?;
 	if let Some(dir) = path.parent() {
 		std::fs::create_dir_all(dir)?;
 	}
@@ -378,7 +390,9 @@ pub fn picked_window(spec: &HostSpec, window: &str) -> Option<String> {
 /// # Errors
 /// When there is no config directory or the file cannot be written.
 pub fn set_picked_window(spec: &HostSpec, window: &str, picked: Option<&str>) -> io::Result<()> {
-	let path = picked_windows_path().ok_or_else(|| io::Error::other("no config directory"))?;
+	let path = picked_windows_path().ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+		"daemon.remote_spec.no_config_directory",
+	).into_owned()))?;
 	let spec = spec.to_string();
 	let mut all = read_picked(&path);
 	let before = all.clone();
@@ -443,11 +457,9 @@ fn write_picked(path: &Path, all: &[PickedWindow]) -> io::Result<()> {
 	if let Some(dir) = path.parent() {
 		std::fs::create_dir_all(dir)?;
 	}
-	let mut text = String::from(
-		"# Windows of remote hosts Tern's windows show instead of their own: host, this \
-		 machine's\n# window key, the host's window key, separated by tabs (empty: the first \
-		 window).\n",
-	);
+	let mut text = stencil_i18n::tr!(
+		"daemon.remote_spec.windows_hosts_s_windows_show_instead",
+	).into_owned();
 	for p in all {
 		for (field, end) in [(&p.spec, '\t'), (&p.window, '\t'), (&p.picked, '\n')] {
 			text.push_str(field);
@@ -507,10 +519,9 @@ fn write_hosts(path: &Path, hosts: &[SavedHost]) -> io::Result<()> {
 	if let Some(dir) = path.parent() {
 		std::fs::create_dir_all(dir)?;
 	}
-	let mut text = String::from(
-		"# Remote hosts Tern connects to: [user@]host[:port] or [user@]<endpoint id>, one per \
-		 line,\n# optionally followed by a tab and the name Tern shows for it.\n",
-	);
+	let mut text = stencil_i18n::tr!(
+		"daemon.remote_spec.hosts_connects_user_host_port_user",
+	).into_owned();
 	for host in hosts {
 		text.push_str(&host.spec.to_string());
 		if let Some(name) = &host.name {

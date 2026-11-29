@@ -18,6 +18,7 @@
 //!
 //! Look: `styles/skins/run.css`.
 
+use stencil_i18n::tr;
 use std::time::Duration;
 
 use stencil_term::ProgressState;
@@ -32,9 +33,9 @@ use crate::{
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "command", label: "Command" },
-	StyleDef { word: "history", label: "History" },
-	StyleDef { word: "status", label: "Status" },
+	StyleDef { word: "command", label: "widgets.skins_run.command" },
+	StyleDef { word: "history", label: "widgets.skins_run.history" },
+	StyleDef { word: "status", label: "widgets.skins_run.status" },
 ];
 
 /// How many commands the History strip shows.
@@ -102,11 +103,11 @@ impl End {
 	}
 
 	/// How the tooltip says it.
-	const fn word(self) -> &'static str {
+	fn word(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Ok => "succeeded",
-			Self::Warn => "was stopped",
-			Self::Bad => "failed",
+			Self::Ok => tr!("widgets.skins_run.succeeded"),
+			Self::Warn => tr!("widgets.skins_run.was_stopped"),
+			Self::Bad => tr!("widgets.skins_run.failed"),
 		}
 	}
 }
@@ -289,14 +290,14 @@ fn title(state: &State) -> String {
 	match &state.running {
 		Some((line, busy, progress)) => {
 			let what = if line.is_empty() {
-				"A command"
+				tr!("widgets.skins_run.a_command")
 			} else {
-				line.as_str()
+				std::borrow::Cow::Borrowed(line.as_str())
 			};
 			let how = match (progress, busy) {
-				(Some(pct), _) => format!("runs, {pct}% done"),
+				(Some(pct), _) => tr!("widgets.skins_run.runs_done", pct = stencil_i18n::Arg::display(&pct)),
 				(None, true) => String::from("runs"),
-				(None, false) => String::from("runs, waiting"),
+				(None, false) => tr!("widgets.skins_run.runs_waiting").into_owned(),
 			};
 			lines.push(format!("{what} {how}"));
 		},
@@ -309,7 +310,7 @@ fn title(state: &State) -> String {
 	let skip = usize::from(state.running.is_none());
 	let earlier: Vec<String> = state.done.iter().skip(skip).map(done_line).collect();
 	if !earlier.is_empty() {
-		lines.push(String::from("Before:"));
+		lines.push(String::from(tr!("widgets.skins_run.before")));
 		lines.extend(earlier);
 	}
 	lines.join("\n")
@@ -319,15 +320,21 @@ fn title(state: &State) -> String {
 /// after 1.2s`.
 fn done_line(d: &Done) -> String {
 	let what = if d.line.is_empty() {
-		"A command"
+		tr!("widgets.skins_run.a_command")
 	} else {
-		d.line.as_str()
+		std::borrow::Cow::Borrowed(d.line.as_str())
 	};
 	let end = End::of(d.status);
 	let code = if d.status == 0 {
 		String::new()
 	} else {
-		format!(" (exit {})", d.status)
+		tr!("widgets.skins_run.exit", value = stencil_i18n::Arg::display(&d.status))
 	};
-	format!("{what} {}{code} after {}", end.word(), duration(d.took))
+	tr!(
+		"widgets.skins_run.after",
+		what = stencil_i18n::Arg::display(&what),
+		value1 = stencil_i18n::Arg::display(&(end.word())),
+		code = stencil_i18n::Arg::display(&code),
+		value2 = stencil_i18n::Arg::display(&(duration(d.took))),
+	)
 }

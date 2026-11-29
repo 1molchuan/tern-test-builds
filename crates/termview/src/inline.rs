@@ -129,19 +129,21 @@ impl Inline {
 		ui.add_class(host, "tv-chips");
 		ui.append(body, host);
 		let r = ui!(ui, root =>
-			<div class="tv-step" role="toolbar" aria-label="Prompts"
+			<div class="tv-step" role="toolbar" aria-label={stencil_i18n::tr!("prompt.toolbar")}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}>
-				<button class="tv-step-btn" title="Previous prompt" aria-label="Previous prompt"
+				<button class="tv-step-btn" title={stencil_i18n::tr!("prompt.previous")}
+					aria-label={stencil_i18n::tr!("prompt.previous")}
 					on:click={move |app: &mut A, _| step_prompt(app, id, -1)}>
 					<i:arrow-up/>
 				</button>
-				<button class="tv-step-btn" title="Next prompt" aria-label="Next prompt"
+				<button class="tv-step-btn" title={stencil_i18n::tr!("prompt.next")}
+					aria-label={stencil_i18n::tr!("prompt.next")}
 					on:click={move |app: &mut A, _| step_prompt(app, id, 1)}>
 					<i:arrow-down/>
 				</button>
-				<button class="tv-step-btn live" title="Back to the live screen"
+				<button class="tv-step-btn live" title={stencil_i18n::tr!("grid.back_to_live")}
 					on:click={move |app: &mut A, _| to_live(app, id)}>
-					<i:pull/><span ref=live class="lbl">"Live"</span>
+					<i:pull/><span ref=live class="lbl">{stencil_i18n::tr!("prompt.live")}</span>
 				</button>
 			</div>
 		);
@@ -150,7 +152,7 @@ impl Inline {
 			chips: Vec::new(),
 			step: r.root,
 			live: r.live,
-			shown: String::from("Live"),
+			shown: stencil_i18n::tr!("prompt.live").into_owned(),
 			odd: false,
 			away: None,
 			stamp: None,
@@ -237,9 +239,9 @@ impl Inline {
 	/// none), rolling the count in when it changes.
 	fn count<A: 'static>(&mut self, ui: &mut Ui<A>, new: u64) {
 		let text = if new == 0 {
-			String::from("Live")
+			stencil_i18n::tr!("prompt.live").into_owned()
 		} else {
-			format!("{new} new")
+			stencil_i18n::tr!("prompt.new_lines", count = new)
 		};
 		if text == self.shown {
 			return;
@@ -268,8 +270,8 @@ fn build<A: 'static>(ui: &mut Ui<A>, host: NodeId, kind: Kind) -> Chip {
 	match kind {
 		Kind::Fail => {
 			ui.add_class(el, "fail");
-			ui.set_attr(el, "title", "Command failed");
-			ui.set_attr(el, "aria-label", "Command failed: more actions");
+			ui.set_attr(el, "title", stencil_i18n::tr!("prompt.failed"));
+			ui.set_attr(el, "aria-label", stencil_i18n::tr!("prompt.failed_actions"));
 			let x = ui.create(Tag::Span);
 			ui.add_class(x, "x");
 			ui.append_text(x, "✕");
@@ -302,22 +304,23 @@ fn failed(above: (i64, Option<i32>), next: i64, bar: &RowBar) -> Option<Failed> 
 /// `ms` as a command's duration: `840ms`, `1.4s`, `2m 05s`.
 fn duration(ms: u64) -> String {
 	if ms < 1000 {
-		format!("{ms}ms")
+		stencil_i18n::tr!("duration.milliseconds", ms = ms)
 	} else if ms < 60_000 {
-		format!("{}.{}s", ms / 1000, ms % 1000 / 100)
+		stencil_i18n::tr!("duration.seconds", seconds = ms / 1000, tenths = ms % 1000 / 100)
 	} else {
 		let s = ms / 1000;
-		format!("{}m {:02}s", s / 60, s % 60)
+		let seconds = format!("{:02}", s % 60);
+		stencil_i18n::tr!("duration.minutes_seconds", minutes = s / 60, seconds = seconds)
 	}
 }
 
 /// A fold pill's text for `lines` lines, `open` or folded.
 fn fold_text(lines: u64, open: bool) -> String {
-	let lines = grouped(lines);
+	let digits = grouped(lines);
 	if open {
-		format!("{lines} lines · Fold")
+		stencil_i18n::tr!("prompt.fold", count = lines, digits = digits)
 	} else {
-		format!("{lines} lines folded · Unfold")
+		stencil_i18n::tr!("prompt.unfold", count = lines, digits = digits)
 	}
 }
 
@@ -423,7 +426,11 @@ pub fn sync<A: 'static>(grid: &mut Grid, ui: &mut Ui<A>, screen: &Screen, m: Met
 				}
 				if let Some(top) = top_of(f.row) {
 					let text = match f.ms {
-						Some(ms) => format!("{} · {}", f.status, duration(ms)),
+						Some(ms) => stencil_i18n::tr!(
+							"prompt.status_duration",
+							status = f.status,
+							duration = duration(ms),
+						),
 						None => f.status.to_string(),
 					};
 					wants.push(Want { kind: Kind::Fail, row: f.row, top, text });

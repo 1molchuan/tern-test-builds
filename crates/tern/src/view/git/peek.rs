@@ -8,6 +8,7 @@
 //! On the phone a long press on a row lifts the peek over the commit's
 //! grouped actions instead ([`open_phone`]); tapping it opens the commit.
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, css::Property as P, ui};
 
@@ -43,7 +44,7 @@ pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool 
 	let body = app.ui.body();
 	let ui = &mut app.ui;
 	let r = ui!(ui, body =>
-		<div class="pop gb-peek" role="dialog" aria-label={format!("Commit {}", c.short())}>
+		<div class="pop gb-peek" role="dialog" aria-label={tr!("git.peek.commit_value", value = c.short())}>
 			<div class="kpk-head">
 				<span ref=av class="kpk-av"/>
 				<div class="kpk-who">
@@ -57,7 +58,7 @@ pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool 
 			<div ref=refs class="kpk-refs"/>
 			<div class="kpk-foot">
 				<span class="kpk-sha">{c.id.clone()}</span>
-				<span ref=local class="kpk-local">"Not pushed"</span>
+				<span ref=local class="kpk-local">{tr!("git.peek.not_pushed")}</span>
 			</div>
 		</div>
 	);
@@ -107,7 +108,7 @@ pub fn open_phone(app: &mut Tern, id: u64, commit: &str, row: NodeId) {
 		let ui = &mut app.ui;
 		let r = ui!(ui, stack =>
 			<div class="gp-peek tp-press" role="button" tabindex="0"
-				aria-label={format!("Open commit {}", c.short())}>
+				aria-label={tr!("git.peek.open_commit_value", value = c.short())}>
 				<div class="kpk-head">
 					<span ref=av class="kpk-av"/>
 					<div class="kpk-who">
@@ -120,7 +121,7 @@ pub fn open_phone(app: &mut Tern, id: u64, commit: &str, row: NodeId) {
 				<div ref=refs class="kpk-refs"/>
 				<div class="kpk-foot">
 					<span class="kpk-sha">{c.id.clone()}</span>
-					<button ref=copy class="gp-copy-sha" aria-label="Copy SHA" title="Copy SHA"><i:copy/></button>
+					<button ref=copy class="gp-copy-sha" aria-label={tr!("git.peek.copy_sha")} title={tr!("git.peek.copy_sha")}><i:copy/></button>
 				</div>
 			</div>
 		);
@@ -128,7 +129,7 @@ pub fn open_phone(app: &mut Tern, id: u64, commit: &str, row: NodeId) {
 			ref_label::mount(app, r.refs, label, ref_label::Style::Peek);
 		}
 		if c.local {
-			ui!(&mut app.ui, r.refs => <span class="kpk-local"><i:push/>"Not pushed"</span>);
+			ui!(&mut app.ui, r.refs => <span class="kpk-local"><i:push/>{tr!("git.peek.not_pushed")}</span>);
 		}
 		if app.ui.children(r.refs).is_empty() {
 			app.ui.remove(r.refs);

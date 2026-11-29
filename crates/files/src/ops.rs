@@ -145,11 +145,11 @@ pub enum NameError {
 
 impl fmt::Display for NameError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str(match self {
-			Self::Empty => "A name is required",
-			Self::Separator => "Names can't contain \"/\"",
-			Self::Nul => "Names can't contain a NUL character",
-			Self::Dots => "\".\" and \"..\" aren't valid names",
+		f.write_str(&match self {
+			Self::Empty => stencil_i18n::tr!("name.required"),
+			Self::Separator => stencil_i18n::tr!("name.separator"),
+			Self::Nul => stencil_i18n::tr!("name.nul"),
+			Self::Dots => stencil_i18n::tr!("name.dots"),
 		})
 	}
 }

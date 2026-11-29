@@ -143,7 +143,7 @@ impl Listing {
 /// backend.
 #[cold]
 fn foreign_error() -> Error {
-	Error::Gpu(String::from("a gpu resource was used with another backend's device"))
+	Error::Gpu(stencil_i18n::tr!("error.a_gpu_resource_was_used_with_another_backend").into_owned())
 }
 
 /// An open device of either backend, carrying its [`Faults`] sink so

@@ -1,0 +1,24 @@
+[fs]
+junction_absolute = "het doelpad van een junction is absoluut"
+junction_long = "het doelpad van een junction is te lang"
+link_not_followed = "een koppeling, niet gevolgd"
+
+[process]
+not_found = "proces bestaat niet"
+permission = "niet toegestaan"
+pid_range = "pid buiten bereik"
+windows_signal = "signaal niet ondersteund op Windows"
+
+[trash]
+android_unsupported = "Android heeft geen prullenbak"
+canceled = "{path}: afgebroken"
+cannot_trash = "kan {path} niet naar de prullenbak verplaatsen"
+foreign_directory = "{path} is niet de prullenbakmap van deze gebruiker"
+name_exhausted = "geen vrije naam in {path}"
+no_trash = "geen prullenbak voor {path}"
+not_file_path = "geen bestandspad: {path}"
+not_run = "niet uitgevoerd"
+nul = "pad bevat een NUL-byte"
+occupied = "{path} bestaat al"
+permanent = "definitief verwijderd: het item kon niet in de prullenbak worden geplaatst en kan daarom niet worden teruggezet"
+unknown_location = "{path}: de prullenbak heeft de nieuwe locatie niet doorgegeven"

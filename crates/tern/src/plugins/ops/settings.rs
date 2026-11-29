@@ -41,7 +41,10 @@ pub fn lookup<'a>(tree: &'a Value, key: &str) -> Result<&'a Value, String> {
 	for part in key.split('.') {
 		value = value
 			.get(part)
-			.ok_or_else(|| format!("Unknown preference `{key}`."))?;
+			.ok_or_else(|| stencil_i18n::tr!(
+				"cli.plugins_ops_settings.unknown_preference",
+				key = stencil_i18n::Arg::display(&key),
+			))?;
 	}
 	Ok(value)
 }
@@ -101,7 +104,7 @@ fn overview_where(
 	let (Value::Object(values), Value::Object(defaults)) =
 		(list(settings, prefix)?, list(&Settings::default(), prefix)?)
 	else {
-		return Err(String::from("settings must serialize as an object"));
+		return Err(stencil_i18n::tr!("cli.plugins_ops_settings.settings_must_serialize_as_an_object").into_owned());
 	};
 	let mut entries = Map::new();
 	let mut changed = Vec::new();
@@ -119,7 +122,10 @@ fn overview_where(
 		entries.insert(key, entry);
 	}
 	if entries.is_empty() {
-		return Err(format!("No setting starts with `{prefix}`."));
+		return Err(stencil_i18n::tr!(
+			"cli.plugins_ops_settings.no_setting_starts_with",
+			prefix = stencil_i18n::Arg::display(&prefix),
+		));
 	}
 	Ok(Map::from_iter([
 		(String::from("settings"), Value::Object(entries)),
@@ -224,7 +230,10 @@ fn replace(tree: &mut Value, key: &str, value: Value) -> Result<(), String> {
 	for part in key.split('.') {
 		slot = slot
 			.get_mut(part)
-			.ok_or_else(|| format!("Unknown preference `{key}`."))?;
+			.ok_or_else(|| stencil_i18n::tr!(
+				"cli.plugins_ops_settings.unknown_preference",
+				key = stencil_i18n::Arg::display(&key),
+			))?;
 	}
 	if key != "keybinds"
 		&& let Some(incoming) = value.as_object().filter(|_| slot.is_object())
@@ -278,10 +287,13 @@ fn validate_parts(parts: &Value) -> Result<(), String> {
 		let key = format!("prompt_parts.{part}");
 		match part.as_str() {
 			"collapse" if !value.is_boolean() => {
-				return Err(String::from("prompt_parts.collapse must be a boolean"));
+				return Err(stencil_i18n::tr!("cli.plugins_ops_settings.prompt_parts_collapse_must_be_a_boolean").into_owned());
 			},
 			"line_end" | "icons" | "spaced" if !(value.is_null() || value.is_boolean()) => {
-				return Err(format!("{key} is null or a boolean"));
+				return Err(stencil_i18n::tr!(
+					"cli.plugins_ops_settings.is_null_or_a_boolean",
+					key = stencil_i18n::Arg::display(&key),
+				));
 			},
 			"layout" => validate_layout(value)?,
 			"char" if !value.is_null() => {
@@ -289,8 +301,9 @@ fn validate_parts(parts: &Value) -> Result<(), String> {
 					.as_str()
 					.and_then(stencil_term::prompt_bar::design::PromptChar::parse)
 					.ok_or_else(|| {
-						format!(
-							"Unknown {key}; describe lists its values (or custom:<one or two columns>)."
+						stencil_i18n::tr!(
+							"cli.plugins_ops_settings.unknown_describe_lists_its_values_or_custom",
+							key = stencil_i18n::Arg::display(&key),
 						)
 					})?;
 			},
@@ -299,7 +312,10 @@ fn validate_parts(parts: &Value) -> Result<(), String> {
 				if let (Some(choices), false) = (choices.as_array(), value.is_null())
 					&& !choices.contains(value)
 				{
-					return Err(format!("Unknown {key}; describe lists its values."));
+					return Err(stencil_i18n::tr!(
+						"cli.plugins_ops_settings.unknown_describe_lists_its_values",
+						key = stencil_i18n::Arg::display(&key),
+					));
 				}
 			},
 		}
@@ -325,7 +341,10 @@ fn validate_layout(value: &Value) -> Result<(), String> {
 		.find(|name| !known.contains(&name.as_str()))
 	{
 		Some(name) => {
-			Err(format!("Unknown prompt segment `{name}`; describe prompt_parts.layout lists them."))
+			Err(stencil_i18n::tr!(
+				"cli.plugins_ops_settings.unknown_prompt_segment_describe_prompt_parts_layout",
+				name = stencil_i18n::Arg::display(&name),
+			))
 		},
 		None => Ok(()),
 	}
@@ -337,14 +356,20 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 		.iter()
 		.any(|choice| choice.label() == layout)
 	{
-		return Err(format!("Unknown layout `{layout}`."));
+		return Err(stencil_i18n::tr!(
+			"cli.plugins_ops_settings.unknown_layout",
+			layout = stencil_i18n::Arg::display(&layout),
+		));
 	}
 	let keymap = value["keymap"].as_str().ok_or("keymap must be a string")?;
 	if !crate::settings::KeymapPreset::ALL
 		.iter()
 		.any(|choice| choice.name() == keymap)
 	{
-		return Err(format!("Unknown keymap `{keymap}`."));
+		return Err(stencil_i18n::tr!(
+			"cli.plugins_ops_settings.unknown_keymap",
+			keymap = stencil_i18n::Arg::display(&keymap),
+		));
 	}
 	#[cfg(desktop)]
 	{
@@ -355,7 +380,10 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 			.iter()
 			.any(|choice| choice.wire() == size)
 		{
-			return Err(format!("Unknown cloud size `{size}`."));
+			return Err(stencil_i18n::tr!(
+				"cli.plugins_ops_settings.unknown_cloud_size",
+				size = stencil_i18n::Arg::display(&size),
+			));
 		}
 	}
 	let widgets = value["widgets"]
@@ -363,25 +391,29 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 		.ok_or("widgets must be a list of {id, style} objects")?;
 	for widget in widgets {
 		if widget["id"].as_str().is_none_or(str::is_empty) {
-			return Err(String::from("Each widget needs a non-empty string `id`."));
+			return Err(stencil_i18n::tr!("cli.plugins_ops_settings.each_widget_needs_a_non_empty_string").into_owned());
 		}
 		let style = &widget["style"];
 		if !style.is_null() && style.as_str().is_none_or(str::is_empty) {
-			return Err(format!(
-				"A widget's `style` is the word of one it offers (\"graph\"), not {style}."
+			return Err(stencil_i18n::tr!(
+				"cli.plugins_ops_settings.a_widget_s_style_is_the_word",
+				style = stencil_i18n::Arg::display(&style),
 			));
 		}
 	}
 	for key in ["adjust_cell_width", "adjust_cell_height"] {
 		if stencil_kit::cell::CellAdjust::deserialize(&value[key]).is_err() {
-			return Err(format!("{key} takes whole px (2, -1) or a percentage (\"20%\")."));
+			return Err(stencil_i18n::tr!(
+				"cli.plugins_ops_settings.takes_whole_px_or_a_percentage",
+				key = stencil_i18n::Arg::display(&key),
+			));
 		}
 	}
 	if value["prompt_style"]
 		.as_str()
 		.is_none_or(|name| stencil_term::PromptStyle::parse(name).is_none())
 	{
-		return Err(String::from("Unknown prompt_style; describe lists its values."));
+		return Err(stencil_i18n::tr!("cli.plugins_ops_settings.unknown_prompt_style_describe_lists_its_values").into_owned());
 	}
 	validate_parts(&value["prompt_parts"])?;
 	for (key, previous) in [
@@ -394,8 +426,9 @@ fn validate_special(value: &Value, app: &Tern) -> Result<(), String> {
 		if let Some(name) = value[key].as_str()
 			&& !app.session.themes.iter().any(|theme| theme.name == name)
 		{
-			return Err(format!(
-				"Unknown theme `{name}`. inspect object=settings and cx.settings:themes() list themes."
+			return Err(stencil_i18n::tr!(
+				"cli.plugins_ops_settings.unknown_theme_inspect_object_settings_and_cx",
+				name = stencil_i18n::Arg::display(&name),
 			));
 		}
 	}
@@ -418,7 +451,10 @@ pub fn set_many(app: &mut Tern, changes: &Map<String, Value>) -> Result<(), Stri
 					.strip_prefix(*other)
 					.is_some_and(|rest| rest.starts_with('.'))
 		}) {
-			return Err(format!("Overlapping preference `{key}`."));
+			return Err(stencil_i18n::tr!(
+				"cli.plugins_ops_settings.overlapping_preference",
+				key = stencil_i18n::Arg::display(&key),
+			));
 		}
 		keys.push(key);
 		replace(&mut value, key, change.clone())?;
@@ -494,7 +530,10 @@ fn leaves(patch: &Map<String, Value>) -> Result<BTreeMap<String, Value>, String>
 					slot.insert(value);
 				},
 				Entry::Occupied(slot) => {
-					return Err(format!("Overlapping preference `{}`.", slot.key()));
+					return Err(stencil_i18n::tr!(
+						"cli.plugins_ops_settings.overlapping_preference_2",
+						value_1 = stencil_i18n::Arg::display(&(slot.key())),
+					));
 				},
 			}
 		}
@@ -514,7 +553,12 @@ fn check_ranges(leaves: &BTreeMap<String, Value>) -> Result<(), String> {
 				|| range["max"].as_f64().is_some_and(|max| number > max)
 		});
 		if outside {
-			return Err(format!("{key} must be {}–{}.", range["min"], range["max"]));
+			return Err(stencil_i18n::tr!(
+				"cli.plugins_ops_settings.must_be",
+				key = stencil_i18n::Arg::display(&key),
+				value_2 = stencil_i18n::Arg::display(&(range["min"])),
+				value_3 = stencil_i18n::Arg::display(&(range["max"])),
+			));
 		}
 	}
 	Ok(())
@@ -566,11 +610,15 @@ fn host_patch(base: &Settings, patch: &Map<String, Value>) -> Result<HostPatch, 
 		match side::of(key) {
 			Some(side) if side.host() => {},
 			Some(_) => {
-				return Err(format!(
-					"`{key}` is the window's setting, not the host's: configure it without host."
+				return Err(stencil_i18n::tr!(
+					"cli.plugins_ops_settings.is_the_window_s_setting_not_the",
+					key = stencil_i18n::Arg::display(&key),
 				));
 			},
-			None => return Err(format!("Unknown preference `{key}`.")),
+			None => return Err(stencil_i18n::tr!(
+				"cli.plugins_ops_settings.unknown_preference",
+				key = stencil_i18n::Arg::display(&key),
+			)),
 		}
 	}
 	check_ranges(&leaves)?;
@@ -583,7 +631,10 @@ fn host_patch(base: &Settings, patch: &Map<String, Value>) -> Result<HostPatch, 
 				.entry(part)
 				.or_insert_with(|| Value::Object(Map::new()))
 				.as_object_mut()
-				.ok_or_else(|| format!("Overlapping preference `{key}`."))?;
+				.ok_or_else(|| stencil_i18n::tr!(
+					"cli.plugins_ops_settings.overlapping_preference",
+					key = stencil_i18n::Arg::display(&key),
+				))?;
 		}
 		slot.insert(last.to_owned(), value.clone());
 	}
@@ -674,16 +725,19 @@ impl HostWait {
 			return Some(Answer::err("The host is gone."));
 		};
 		let Some(prefs) = &h.prefs else {
-			return Some(Answer::err(format!("{} lost its connection before it answered.", h.name)));
+			return Some(Answer::err(stencil_i18n::tr!(
+				"cli.plugins_ops_settings.lost_its_connection_before_it_answered",
+				value_1 = stencil_i18n::Arg::display(&h.name),
+			)));
 		};
 		if prefs.rev >= self.ticket {
 			let answer = self.answer(&h.name, prefs);
 			Some(answer.map_or_else(Answer::err, |value| Answer::ok(value.to_string())))
 		} else if now >= self.deadline {
-			Some(Answer::err(format!(
-				"{} did not answer within {} seconds.",
-				h.name,
-				HOST_WAIT.as_secs()
+			Some(Answer::err(stencil_i18n::tr!(
+				"cli.plugins_ops_settings.did_not_answer_within_seconds",
+				value_1 = stencil_i18n::Arg::display(&h.name),
+				value_2 = stencil_i18n::Arg::display(&(HOST_WAIT.as_secs())),
 			)))
 		} else {
 			None
@@ -713,7 +767,10 @@ impl HostWait {
 				prefs
 					.error
 					.clone()
-					.unwrap_or_else(|| format!("{name} did not say its settings.")),
+					.unwrap_or_else(|| stencil_i18n::tr!(
+						"cli.plugins_ops_settings.did_not_say_its_settings",
+						name = stencil_i18n::Arg::display(&name),
+					)),
 			);
 		};
 		let expected = match &self.want {
@@ -730,7 +787,12 @@ impl HostWait {
 			let value = lookup(&saved, key)?;
 			if value != want {
 				return Err(prefs.error.clone().unwrap_or_else(|| {
-					format!("{name} kept `{key}` at {value}: its Tern may not know it.")
+					stencil_i18n::tr!(
+						"cli.plugins_ops_settings.kept_at_its_tern_may_not_know",
+						name = stencil_i18n::Arg::display(&name),
+						key = stencil_i18n::Arg::display(&key),
+						value = stencil_i18n::Arg::display(&value),
+					)
 				}));
 			}
 			values.insert(key.clone(), value.clone());

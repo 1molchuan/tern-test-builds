@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Reset view"
+reset_view_hint = "Reset view  Double-click"
+model = "3D model"
+points = "{count, plural, one {# point} other {# points}}"
+lines = "{count, plural, one {# line} other {# lines}}"
+triangles = "{count, plural, one {# triangle} other {# triangles}}"
+
+[navigation]
+examine = "Examine"
+walk = "Walk"
+fly = "Fly"
+none = "None"
+
+[texture]
+unrecognized_image = "not an image this reads"

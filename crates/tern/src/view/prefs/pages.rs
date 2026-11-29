@@ -1,8 +1,12 @@
 //! The General, Terminal, Sessions and Advanced pages.
 
-use stencil_kit::prefs::{Steps, actions, row, section, segmented, stack, stepper, switch, text};
+use stencil_i18n::tr;
+use stencil_kit::{
+	Select,
+	prefs::{Steps, actions, row, section, segmented, stack, stepper, switch, text},
+};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Modifiers, NodeId, ui};
+use stencil_ui::{Component, Modifiers, NodeId, ui};
 
 use super::{At, Tern};
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -17,6 +21,7 @@ use crate::{
 	view::{
 		commands::Command,
 		keymap::{self, chord_label, command_label as key},
+		picker,
 	},
 };
 
@@ -33,9 +38,9 @@ fn shell_hint() -> String {
 	let program = profile::shell();
 	let name = program.rsplit(['/', '\\']).next().unwrap_or(program);
 	if name.is_empty() {
-		String::from("Empty runs your login shell.")
+		stencil_i18n::tr!("prefs.pages.empty_runs_your_login_shell").into_owned()
 	} else {
-		format!("Empty runs your login shell ({name}).")
+		stencil_i18n::tr!("prefs.pages.empty_runs_your_login_shell_name", name = stencil_i18n::Arg::display(&(name)))
 	}
 }
 
@@ -43,17 +48,16 @@ fn shell_hint() -> String {
 /// in, and the profiles the user made, each deleted (with its data) after
 /// asking ([`crate::view::ask::delete_profile`]). macOS and Linux.
 fn browser(app: &mut Tern) {
-	let sec = section(app, "Browser");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.browser"));
 	segmented(
 		app,
 		sec,
-		"Website data for new browser blocks",
-		"Where a new block keeps its cookies, storage and caches: one store for all, its \
-		 repository's or its session's. A block's profile chip switches it.",
+		&stencil_i18n::tr!("prefs.pages.website_data_for_new_browser_blocks"),
+		&stencil_i18n::tr!("prefs.pages.where_a_new_block_keeps_its_cookies"),
 		&[
-			(BrowserData::Shared, "Shared"),
-			(BrowserData::Repository, "Per repository"),
-			(BrowserData::Session, "Per session"),
+			(BrowserData::Shared, &stencil_i18n::tr!("prefs.pages.shared")),
+			(BrowserData::Repository, &stencil_i18n::tr!("prefs.pages.per_repository")),
+			(BrowserData::Session, &stencil_i18n::tr!("prefs.pages.per_session")),
 		],
 		|s| s.browser_data,
 		|s, v| s.browser_data = v,
@@ -61,17 +65,17 @@ fn browser(app: &mut Tern) {
 	let ctl = row(
 		app,
 		sec,
-		"Profiles",
-		"Stores of your own, made with New profile… in a block's profile chip.",
+		&stencil_i18n::tr!("prefs.pages.profiles"),
+		&stencil_i18n::tr!("prefs.pages.stores_of_your_own_made_with_new"),
 	);
 	stack(app, ctl);
 	let profiles = app.session.settings.browser_profiles.clone();
 	let ui = &mut app.ui;
-	let list = stencil_kit::prefs::EditableList::mount(ui, ctl, profiles.len(), "No profiles yet.");
-	ui.set_attr(list.root, "aria-label", "Profiles");
+	let list = stencil_kit::prefs::EditableList::mount(ui, ctl, profiles.len(), &stencil_i18n::tr!("prefs.pages.no_profiles_yet"));
+	ui.set_attr(list.root, "aria-label", stencil_i18n::tr!("prefs.pages.profiles"));
 	for name in profiles {
 		let (del, tip) = (name.clone(), name.clone());
-		let title = format!("Delete “{name}”");
+		let title = stencil_i18n::tr!("prefs.pages.delete_name", name = stencil_i18n::Arg::display(&(name)));
 		let row = list.row(ui, "pf-web-prof");
 		ui!(ui, row => <i:user/>);
 		ui!(ui, row => <span class="pf-web-prof-t" title={tip}>{name}</span>);
@@ -86,15 +90,29 @@ fn browser(app: &mut Tern) {
 	}
 }
 
-/// General: the shell, new tabs and splits, selection, links, the browser
-/// (macOS and Linux), the Files pane, saving and (desktop) the system
-/// integration and updates.
+/// The interface language: follow the system, or choose an available locale.
+fn language(app: &mut Tern) {
+	let sec = section(app, &tr!("language.section"));
+	let label = tr!("language.label");
+	let ctl = row(app, sec, &label, &tr!("language.hint"));
+	Select::default()
+		.label(label.into_owned())
+		.options(picker::language_choices())
+		.value(app.session.settings.language.clone())
+		.on_change(|app: &mut Tern, pref| app.set_language(pref.clone()))
+		.mount(&mut app.ui, ctl);
+}
+
+/// General: the interface language, shell, new tabs and splits, selection,
+/// links, the browser (macOS and Linux), the Files pane, saving, and
+/// (desktop) system integration and updates.
 pub fn general(app: &mut Tern) {
-	let sec = section(app, "Tabs and splits");
+	language(app);
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.tabs_and_splits"));
 	text(
 		app,
 		sec,
-		"Shell",
+		&stencil_i18n::tr!("prefs.pages.shell"),
 		&shell_hint(),
 		profile::shell(),
 		|s| s.shell.clone(),
@@ -103,16 +121,12 @@ pub fn general(app: &mut Tern) {
 	segmented(
 		app,
 		sec,
-		"New tabs and splits open",
-		&format!(
-			"What {} and {} start.",
-			key(Command::NewTab, "cmd+t"),
-			key(Command::SplitRight, "cmd+d")
-		),
+		&stencil_i18n::tr!("prefs.pages.new_tabs_and_splits_open"),
+		&stencil_i18n::tr!("prefs.pages.what_new_tab_and_split_start", new_tab = stencil_i18n::Arg::display(&(key(Command::NewTab, "cmd+t"))), split = stencil_i18n::Arg::display(&(key(Command::SplitRight, "cmd+d")))),
 		&[
-			(NewBlocks::Shell, "Shell"),
-			(NewBlocks::Agent, "Agent"),
-			(NewBlocks::Ask, "Ask every time"),
+			(NewBlocks::Shell, &stencil_i18n::tr!("prefs.pages.shell")),
+			(NewBlocks::Agent, &stencil_i18n::tr!("prefs.pages.agent")),
+			(NewBlocks::Ask, &stencil_i18n::tr!("prefs.pages.ask_every_time")),
 		],
 		|s| s.new_blocks,
 		|s, v| s.new_blocks = v,
@@ -120,18 +134,18 @@ pub fn general(app: &mut Tern) {
 	segmented(
 		app,
 		sec,
-		"Place new blocks",
-		"Where blocks opened beside the focused one go.",
-		&[(SplitDir::Auto, "Where they fit"), (SplitDir::Right, "Right"), (SplitDir::Below, "Below")],
+		&stencil_i18n::tr!("prefs.pages.place_new_blocks"),
+		&stencil_i18n::tr!("prefs.pages.where_blocks_opened_beside_the_focused_one"),
+		&[(SplitDir::Auto, &stencil_i18n::tr!("prefs.pages.where_they_fit")), (SplitDir::Right, &stencil_i18n::tr!("prefs.pages.right")), (SplitDir::Below, &stencil_i18n::tr!("prefs.pages.below"))],
 		|s| s.new_splits,
 		|s, v| s.new_splits = v,
 	);
 	segmented(
 		app,
 		sec,
-		"New tabs start in",
-		"Splits start in the directory of the block they split.",
-		&[(TabDir::Focused, "Current directory"), (TabDir::Home, "Start folder")],
+		&stencil_i18n::tr!("prefs.pages.new_tabs_start_in"),
+		&stencil_i18n::tr!("prefs.pages.splits_start_in_the_directory_of_the"),
+		&[(TabDir::Focused, &stencil_i18n::tr!("prefs.pages.current_directory")), (TabDir::Home, &stencil_i18n::tr!("prefs.pages.start_folder"))],
 		|s| s.new_tabs,
 		|s, v| s.new_tabs = v,
 	);
@@ -140,27 +154,27 @@ pub fn general(app: &mut Tern) {
 	segmented(
 		app,
 		sec,
-		"At the edge of a tab",
-		"What moving focus past a tab's edge does.",
-		&[(FocusEdge::Stop, "Stay"), (FocusEdge::Tab, "Next tab"), (FocusEdge::Wrap, "Wrap around")],
+		&stencil_i18n::tr!("prefs.pages.at_the_edge_of_a_tab"),
+		&stencil_i18n::tr!("prefs.pages.what_moving_focus_past_a_tab_s"),
+		&[(FocusEdge::Stop, &stencil_i18n::tr!("prefs.pages.stay")), (FocusEdge::Tab, &stencil_i18n::tr!("prefs.pages.next_tab")), (FocusEdge::Wrap, &stencil_i18n::tr!("prefs.pages.wrap_around"))],
 		|s| s.focus_edge,
 		|s, v| s.focus_edge = v,
 	);
 	switch(
 		app,
 		sec,
-		"Move focus left into Files",
-		"From a block on the left edge, while Files shows.",
+		&stencil_i18n::tr!("prefs.pages.move_focus_left_into_files"),
+		&stencil_i18n::tr!("prefs.pages.from_a_block_on_the_left_edge"),
 		|s| s.focus_enters_files,
 		|s, v| s.focus_enters_files = v,
 	);
 
-	let sec = section(app, "Selection");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.selection"));
 	switch(
 		app,
 		sec,
-		"Copy on select",
-		"Finishing a selection puts it on the clipboard.",
+		&stencil_i18n::tr!("prefs.pages.copy_on_select"),
+		&stencil_i18n::tr!("prefs.pages.finishing_a_selection_puts_it_on_the"),
 		|s| s.copy_on_select,
 		|s, v| s.copy_on_select = v,
 	);
@@ -168,34 +182,34 @@ pub fn general(app: &mut Tern) {
 	segmented(
 		app,
 		sec,
-		"Middle-click paste",
-		"Pastes the text last selected in any app.",
+		&stencil_i18n::tr!("prefs.pages.middle_click_paste"),
+		&stencil_i18n::tr!("prefs.pages.pastes_the_text_last_selected_in_any"),
 		&[
-			(settings::MiddlePaste::Desktop, "Desktop"),
-			(settings::MiddlePaste::On, "On"),
-			(settings::MiddlePaste::Off, "Off"),
+			(settings::MiddlePaste::Desktop, &stencil_i18n::tr!("prefs.pages.desktop")),
+			(settings::MiddlePaste::On, &stencil_i18n::tr!("prefs.pages.on")),
+			(settings::MiddlePaste::Off, &stencil_i18n::tr!("prefs.pages.off")),
 		],
 		|s| s.middle_paste,
 		|s, v| s.middle_paste = v,
 	);
 
-	let command_click = format!("{}-click", modifier(|m| &mut m.primary));
-	let sec = section(app, "Links");
+	let command_click = stencil_i18n::tr!("prefs.pages.modifier_click", modifier = stencil_i18n::Arg::display(&(modifier(|m| &mut m.primary))));
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.links"));
 	segmented(
 		app,
 		sec,
-		"Open links with",
+		&stencil_i18n::tr!("prefs.pages.open_links_with"),
 		&format!("{command_click} always opens a link; a drag still selects."),
-		&[(LinkClick::Click, "Click"), (LinkClick::Command, &command_click)],
+		&[(LinkClick::Click, &stencil_i18n::tr!("prefs.pages.click")), (LinkClick::Command, &command_click)],
 		|s| s.link_click,
 		|s, v| s.link_click = v,
 	);
 	segmented(
 		app,
 		sec,
-		"Open web links in",
-		&format!("{} with the click opens the other one.", modifier(|m| &mut m.alt)),
-		&[(LinkTarget::Tern, "Tern"), (LinkTarget::Browser, "Default browser")],
+		&stencil_i18n::tr!("prefs.pages.open_web_links_in"),
+		&stencil_i18n::tr!("prefs.pages.modifier_with_the_click_opens_the_other", modifier = stencil_i18n::Arg::display(&(modifier(|m| &mut m.alt)))),
+		&[(LinkTarget::Tern, &stencil_i18n::tr!("prefs.pages.tern")), (LinkTarget::Browser, &stencil_i18n::tr!("prefs.pages.default_browser"))],
 		|s| s.link_target,
 		|s, v| s.link_target = v,
 	);
@@ -203,72 +217,66 @@ pub fn general(app: &mut Tern) {
 		browser(app);
 	}
 
-	let sec = section(app, "Files");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.files"));
 	switch(
 		app,
 		sec,
-		"Show hidden files",
-		&format!("Dotfiles show in Files ({} there).", chord_label("cmd+shift+.")),
+		&stencil_i18n::tr!("prefs.pages.show_hidden_files"),
+		&stencil_i18n::tr!("prefs.pages.dotfiles_show_in_files_shortcut_there", shortcut = stencil_i18n::Arg::display(&(chord_label("cmd+shift+.")))),
 		|s| s.file_tree.hidden,
 		|s, v| s.file_tree.hidden = v,
 	);
 	switch(
 		app,
 		sec,
-		"Show ignored files",
-		"What git ignores shows dimmed.",
+		&stencil_i18n::tr!("prefs.pages.show_ignored_files"),
+		&stencil_i18n::tr!("prefs.pages.what_git_ignores_shows_dimmed"),
 		|s| s.file_tree.ignored,
 		|s, v| s.file_tree.ignored = v,
 	);
 	switch(
 		app,
 		sec,
-		"Search ignored files",
-		&format!(
-			"The filter ({}) also looks inside node_modules and the like.",
-			key(Command::Find, "cmd+f")
-		),
+		&stencil_i18n::tr!("prefs.pages.search_ignored_files"),
+		&stencil_i18n::tr!("prefs.pages.the_filter_shortcut_also_looks_inside_node", shortcut = stencil_i18n::Arg::display(&(key(Command::Find, "cmd+f")))),
 		|s| s.file_tree.search_ignored,
 		|s, v| s.file_tree.search_ignored = v,
 	);
 	switch(
 		app,
 		sec,
-		"Compact folders",
-		"A lone subfolder joins its parent's row: crates / tern / src.",
+		&stencil_i18n::tr!("prefs.pages.compact_folders"),
+		&stencil_i18n::tr!("prefs.pages.a_lone_subfolder_joins_its_parent_s"),
 		|s| s.file_tree.compact,
 		|s, v| s.file_tree.compact = v,
 	);
 	switch(
 		app,
 		sec,
-		"Reveal the active file",
-		"Files follows the editor block you work in.",
+		&stencil_i18n::tr!("prefs.pages.reveal_the_active_file"),
+		&stencil_i18n::tr!("prefs.pages.files_follows_the_editor_block_you_work"),
 		|s| s.file_tree.reveal,
 		|s, v| s.file_tree.reveal = v,
 	);
 	switch(
 		app,
 		sec,
-		"Open on click",
-		"A click previews a file; otherwise double-click or Space.",
+		&stencil_i18n::tr!("prefs.pages.open_on_click"),
+		&stencil_i18n::tr!("prefs.pages.a_click_previews_a_file_otherwise_double"),
 		|s| s.file_tree.preview_click,
 		|s, v| s.file_tree.preview_click = v,
 	);
 
-	let sec = section(app, "Saving");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.saving"));
 	segmented(
 		app,
 		sec,
-		"Auto-save",
-		&format!(
-			"File blocks save without {}; never over a changed file.",
-			key(Command::Save, "cmd+s")
-		),
+		&stencil_i18n::tr!("prefs.pages.auto_save"),
+		&stencil_i18n::tr!("prefs.pages.file_blocks_save_without_shortcut_never_over", shortcut = stencil_i18n::Arg::display(&(key(Command::Save, "cmd+s")))),
 		&[
-			(AutoSaveKind::Off, "Off"),
-			(AutoSaveKind::Delay, "After a delay"),
-			(AutoSaveKind::Focus, "On focus change"),
+			(AutoSaveKind::Off, &stencil_i18n::tr!("prefs.pages.off")),
+			(AutoSaveKind::Delay, &stencil_i18n::tr!("prefs.pages.after_a_delay")),
+			(AutoSaveKind::Focus, &stencil_i18n::tr!("prefs.pages.on_focus_change")),
 		],
 		|s| AutoSaveKind::of(s.files.auto_save),
 		|s, v| s.files.auto_save = v.with(s.files.auto_save),
@@ -277,8 +285,8 @@ pub fn general(app: &mut Tern) {
 		stepper(
 			app,
 			sec,
-			"Delay",
-			"How long after typing stops a file saves.",
+			&stencil_i18n::tr!("prefs.pages.delay"),
+			&stencil_i18n::tr!("prefs.pages.how_long_after_typing_stops_a_file"),
 			|s| match s.files.auto_save {
 				AutoSave::AfterDelay(ms) => i64::from(ms),
 				_ => i64::from(settings::AUTO_SAVE_MS),
@@ -287,7 +295,7 @@ pub fn general(app: &mut Tern) {
 				s.files.auto_save =
 					AutoSave::AfterDelay(u32::try_from(v).unwrap_or(settings::AUTO_SAVE_MS));
 			},
-			Steps { min: 250, max: 10_000, step: 250, unit: "ms", zero: None },
+			Steps::new(250, 10_000, 250).unit(stencil_i18n::tr!("prefs.units.ms")),
 		);
 	}
 
@@ -311,12 +319,12 @@ fn start_folder(app: &mut Tern, sec: NodeId) {
 	use crate::view::git::pathpick;
 
 	let hint =
-		format!("Where new windows and sessions on {} start; empty is home.", hosts::THIS_MACHINE);
+		stencil_i18n::tr!("prefs.pages.where_new_windows_and_sessions_on_host", host = hosts::this_machine().as_ref());
 	if app.prefs.kit.stacked() {
 		text(
 			app,
 			sec,
-			"Start folder",
+			&stencil_i18n::tr!("prefs.pages.start_folder"),
 			&hint,
 			"~",
 			|s| s.start_folder.clone(),
@@ -324,7 +332,7 @@ fn start_folder(app: &mut Tern, sec: NodeId) {
 		);
 		return;
 	}
-	let ctl = row(app, sec, "Start folder", &hint);
+	let ctl = row(app, sec, &stencil_i18n::tr!("prefs.pages.start_folder"), &hint);
 	let at = super::remote::place_key(app, ctl, "start_folder");
 	let value = super::remote::settings(app, at).start_folder.clone();
 	// The host's folders, through its daemon, for a remote host's.
@@ -361,14 +369,14 @@ fn start_folder(app: &mut Tern, sec: NodeId) {
 /// when asked.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn system(app: &mut Tern) {
-	let (label, hint) = crate::firstrun::SWITCH;
-	let sec = section(app, "System");
-	let ctl = row(app, sec, label, hint);
+	let (label, hint) = crate::firstrun::integration_switch();
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.system"));
+	let ctl = row(app, sec, &label, &hint);
 	#[cfg(windows)]
 	let on = !app.session.ephemeral() && crate::firstrun::registered();
 	#[cfg(not(windows))]
 	let on = app.session.settings.desktop_integration;
-	system_switch(app, ctl, label, on, |app, on| {
+	system_switch(app, ctl, &label, on, |app, on| {
 		integrate(
 			app,
 			if on {
@@ -384,16 +392,15 @@ fn system(app: &mut Tern) {
 		let ctl = actions(
 			app,
 			sec,
-			"macOS permissions",
-			"What Tern and the programs you run in it may do: reach your network, read every folder, \
-			 start new programs at once.",
+			&stencil_i18n::tr!("prefs.pages.macos_permissions"),
+			&stencil_i18n::tr!("prefs.pages.what_tern_and_the_programs_you_run"),
 		);
 		let command = Command::MacosPermissions;
 		let ui = &mut app.ui;
 		ui!(ui, ctl =>
 			<div class="pf-btns">
 				<button class="btn sm" title={command.title()}
-					on:click={move |app: &mut Tern, _| command.run(app)}><i:shield/>"Set up…"</button>
+					on:click={move |app: &mut Tern, _| command.run(app)}><i:shield/>{stencil_i18n::tr!("prefs.pages.set_up")}</button>
 			</div>
 		);
 	}
@@ -436,7 +443,7 @@ fn system_switch(
 fn login(app: &mut Tern, sec: NodeId) {
 	use stencil_platform::AgentError;
 
-	const LABEL: &str = "Start at login";
+	let label = stencil_i18n::tr!("prefs.pages.start_at_login");
 	let read = if app.session.ephemeral() {
 		Ok(false)
 	} else {
@@ -444,22 +451,20 @@ fn login(app: &mut Tern, sec: NodeId) {
 	};
 	let hint = match &read {
 		Err(AgentError::Unavailable) => {
-			"Needs Tern installed as an app: this build cannot run at login."
+			stencil_i18n::tr!("prefs.pages.needs_tern_installed_as_an_app_this")
 		},
 		Err(AgentError::Disabled) => {
-			"Tern's background items are off in System Settings › General › Login Items & Extensions. \
-			 Turn them on there first."
+			stencil_i18n::tr!("prefs.pages.tern_s_background_items_are_off_in")
 		},
 		Ok(_) | Err(AgentError::Failed(_)) => {
-			"The daemon starts when you log in, with no window, and brings back the sessions it kept: \
-			 an agent cut off mid-turn (a crash, a power loss) picks up where it left off."
+			stencil_i18n::tr!("prefs.pages.the_daemon_starts_when_you_log_in")
 		},
 	};
 	if let Err(AgentError::Failed(error)) = &read {
 		tracing::warn!(error = %error, "cannot read whether Tern starts at login");
 	}
-	let ctl = row(app, sec, LABEL, hint);
-	let switch = system_switch(app, ctl, LABEL, matches!(read, Ok(true)), start_at_login);
+	let ctl = row(app, sec, &label, &hint);
+	let switch = system_switch(app, ctl, &label, matches!(read, Ok(true)), start_at_login);
 	if matches!(read, Err(AgentError::Unavailable | AgentError::Disabled)) {
 		app.ui.set_attr(switch, "disabled", "true");
 	}
@@ -484,11 +489,11 @@ fn start_at_login(app: &mut Tern, on: bool) -> bool {
 	};
 	tracing::warn!(on, error = %error, "cannot change whether Tern starts at login");
 	let title = if on {
-		"Could not start Tern at login"
+		stencil_i18n::tr!("prefs.pages.could_not_start_tern_at_login")
 	} else {
-		"Could not stop starting Tern at login"
+		stencil_i18n::tr!("prefs.pages.could_not_stop_starting_tern_at_login")
 	};
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, title, &error.to_string());
+	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &title, &error.to_string());
 	false
 }
 
@@ -551,36 +556,32 @@ impl AutoSaveKind {
 /// completion, the native prompt and its style, what programs may do and
 /// what pasting confirms, and the built-in profile.
 pub fn terminal(app: &mut Tern) {
-	let sec = section(app, "Scrolling");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.scrolling"));
 	switch(
 		app,
 		sec,
-		"Smooth scrolling",
-		"Ease mouse-wheel steps in terminals, files, lists and canvases. Off, scrolling is \
-		 immediate and terminals scroll by whole rows. Trackpads follow the fingers directly and \
-		 programs that handle the mouse keep their own scrolling.",
+		&stencil_i18n::tr!("prefs.pages.smooth_scrolling"),
+		&stencil_i18n::tr!("prefs.pages.ease_mouse_wheel_steps_in_terminals_files"),
 		|s| s.smooth_scroll,
 		|s, v| s.smooth_scroll = v,
 	);
 	switch(
 		app,
 		sec,
-		"Elastic overscroll",
-		"Stretch and spring back when scrolling past the edges of terminals, files, lists and \
-		 canvases. Off, scrolling stops at the edge.",
+		&stencil_i18n::tr!("prefs.pages.elastic_overscroll"),
+		&stencil_i18n::tr!("prefs.pages.stretch_and_spring_back_when_scrolling_past"),
 		|s| s.overscroll,
 		|s, v| s.overscroll = v,
 	);
 	segmented(
 		app,
 		sec,
-		"Scrollbar",
-		"When terminals show their draggable scrollbar. Automatic shows it while scrolling or when \
-		 the pointer nears the right edge.",
+		&stencil_i18n::tr!("prefs.pages.scrollbar"),
+		&stencil_i18n::tr!("prefs.pages.when_terminals_show_their_draggable_scrollbar_automatic"),
 		&[
-			(settings::Scrollbar::Auto, "Automatic"),
-			(settings::Scrollbar::Always, "Always"),
-			(settings::Scrollbar::Never, "Never"),
+			(settings::Scrollbar::Auto, &stencil_i18n::tr!("prefs.pages.automatic")),
+			(settings::Scrollbar::Always, &stencil_i18n::tr!("prefs.pages.always")),
+			(settings::Scrollbar::Never, &stencil_i18n::tr!("prefs.pages.never")),
 		],
 		|s| s.scrollbar,
 		|s, v| s.scrollbar = v,
@@ -590,9 +591,8 @@ pub fn terminal(app: &mut Tern) {
 		switch(
 			app,
 			sec,
-			"Three-finger swipes",
-			"Swipe down with three fingers on the trackpad to peek at tabs, then Mission Control, up \
-			 to go back, left or right to switch tabs. Off, Tern ignores these gestures.",
+			&stencil_i18n::tr!("prefs.pages.three_finger_swipes"),
+			&stencil_i18n::tr!("prefs.pages.swipe_down_with_three_fingers_on_the"),
 			|s| s.three_finger_swipes,
 			|s, v| s.three_finger_swipes = v,
 		);
@@ -600,66 +600,60 @@ pub fn terminal(app: &mut Tern) {
 	stepper(
 		app,
 		sec,
-		"Scroll speed",
-		"How far the mouse wheel and trackpad scroll terminals, files, lists and canvases, against \
-		 the system's own speed.",
+		&stencil_i18n::tr!("prefs.pages.scroll_speed"),
+		&stencil_i18n::tr!("prefs.pages.how_far_the_mouse_wheel_and_trackpad"),
 		|s| i64::from(s.scroll_speed),
 		|s, v| s.scroll_speed = u16::try_from(v).unwrap_or(100),
-		Steps {
-			min:  i64::from(settings::SCROLL_SPEED_RANGE.0),
-			max:  i64::from(settings::SCROLL_SPEED_RANGE.1),
-			step: 25,
-			unit: "%",
-			zero: None,
-		},
+		Steps::new(
+			i64::from(settings::SCROLL_SPEED_RANGE.0),
+			i64::from(settings::SCROLL_SPEED_RANGE.1),
+			25,
+		)
+		.unit(stencil_i18n::tr!("prefs.units.percent")),
 	);
 	stepper(
 		app,
 		sec,
-		"Scrollback",
-		"Lines each terminal keeps, compressed in memory in the session daemon and in this window; \
-		 lowering it frees the oldest at once, Clear frees them all. Crash recovery saves each \
-		 terminal's newest 2 MiB.",
+		&stencil_i18n::tr!("prefs.pages.scrollback"),
+		&stencil_i18n::tr!("prefs.pages.lines_each_terminal_keeps_compressed_in_memory"),
 		|s| i64::try_from(s.scrollback_lines).unwrap_or(i64::MAX),
 		|s, v| s.scrollback_lines = usize::try_from(v).unwrap_or(profile::SCROLLBACK_LINES),
-		Steps { min: 1_000, max: 10_000_000, step: 10_000, unit: "lines", zero: None },
+		Steps::new(1_000, 10_000_000, 10_000).unit(stencil_i18n::tr!("prefs.units.lines")),
 	);
 
-	let sec = section(app, "Programs");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.programs"));
 	switch(
 		app,
 		sec,
-		"Native program surfaces",
-		"Programs that speak the Tern Surface Protocol (omp) draw native views. Off, they draw in \
-		 cells.",
+		&stencil_i18n::tr!("prefs.pages.native_program_surfaces"),
+		&stencil_i18n::tr!("prefs.pages.programs_that_speak_the_tern_surface_protocol"),
 		|s| s.native_surfaces,
 		|s, v| s.native_surfaces = v,
 	);
 	switch(
 		app,
 		sec,
-		"Native command output",
-		"Show recognized commands (git, ls, cargo, docker…) as native views; the raw output stays \
-		 one click away.",
+		&stencil_i18n::tr!("prefs.pages.native_command_output"),
+		&stencil_i18n::tr!("prefs.pages.show_recognized_commands_git_ls_cargo_docker"),
 		|s| s.command_lenses,
 		|s, v| s.command_lenses = v,
 	);
 	stepper(
 		app,
 		sec,
-		"Fold output longer than",
-		"A command's longer output folds to its first and last lines once it finishes, and one \
-		 command keeps this many lines or an eighth of the scrollback, whichever is more. Never: \
-		 every line stays.",
+		&stencil_i18n::tr!("prefs.pages.fold_output_longer_than"),
+		&stencil_i18n::tr!("prefs.pages.a_command_s_longer_output_folds_to"),
 		|s| i64::from(s.fold_output_lines),
 		|s, v| s.fold_output_lines = u32::try_from(v).unwrap_or(profile::FOLD_OUTPUT_LINES),
-		Steps { min: 0, max: 10_000_000, step: 10_000, unit: "lines", zero: Some("Never") },
+		Steps::new(0, 10_000_000, 10_000)
+			.unit(stencil_i18n::tr!("prefs.units.lines"))
+			.zero(stencil_i18n::tr!("prefs.zero.never")),
 	);
 	switch(
 		app,
 		sec,
-		"Native completion",
-		"Show Tab completions in a native popover; the shell still decides what completes.",
+		&stencil_i18n::tr!("prefs.pages.native_completion"),
+		&stencil_i18n::tr!("prefs.pages.show_tab_completions_in_a_native_popover"),
 		|s| s.native_completion,
 		|s, v| s.native_completion = v,
 	);
@@ -672,7 +666,7 @@ pub fn terminal(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Native composer editing",
+		&stencil_i18n::tr!("prefs.pages.native_composer_editing"),
 		&format!(
 			"Select with {} and the arrows or by dragging in omp's composer, then type over it, {}, \
 			 {} or {}; {undo} undoes instead of suspending omp. Off, or in Vim mode, every key goes \
@@ -688,20 +682,18 @@ pub fn terminal(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Autocorrect in chat",
-		"The keyboard corrects words and suggests the next one in omp's and agent chats' composers, \
-		 as in a messaging app. Off, what you type goes in as typed.",
+		&stencil_i18n::tr!("prefs.pages.autocorrect_in_chat"),
+		&stencil_i18n::tr!("prefs.pages.the_keyboard_corrects_words_and_suggests_the"),
 		|s| s.chat_autocorrect,
 		|s, v| s.chat_autocorrect = v,
 	);
 
-	let sec = section(app, "Prompt");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.prompt"));
 	switch(
 		app,
 		sec,
-		"Native prompt",
-		"Tern draws the shell's prompt line itself (zsh, bash, fish, nushell and PowerShell), so it \
-		 never wraps or smears on resize. Applies to new blocks.",
+		&stencil_i18n::tr!("prefs.pages.native_prompt"),
+		&stencil_i18n::tr!("prefs.pages.tern_draws_the_shell_s_prompt_line"),
 		|s| s.native_prompt,
 		|s, v| s.native_prompt = v,
 	);
@@ -710,20 +702,20 @@ pub fn terminal(app: &mut Tern) {
 	super::prompt::build_collapse(app, sec);
 	security(app);
 
-	let sec = section(app, "Built in");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.built_in"));
 	let faces = profile::FONT_FAMILY.replace('"', "");
 	let facts = [
-		("Fonts after yours", faces),
-		("Row height", String::from("The font's own line height, then Appearance › Line height")),
+		(stencil_i18n::tr!("prefs.pages.fonts_after_yours"), faces),
+		(stencil_i18n::tr!("prefs.pages.row_height"), String::from(stencil_i18n::tr!("prefs.pages.the_font_s_own_line_height_then").into_owned())),
 		(
-			"Bold text",
+			stencil_i18n::tr!("prefs.pages.bold_text"),
 			String::from(if profile::GRID.bold_is_bright {
-				"Bright colors"
+				stencil_i18n::tr!("prefs.pages.bright_colors")
 			} else {
-				"Same colors"
+				stencil_i18n::tr!("prefs.pages.same_colors")
 			}),
 		),
-		("TERM_PROGRAM", String::from("tern")),
+		(std::borrow::Cow::Borrowed("TERM_PROGRAM"), String::from("tern")),
 	];
 	let ui = &mut app.ui;
 	let dl = ui!(ui, sec => <dl class="pf-dl tn-pf-facts"/>).root;
@@ -740,13 +732,12 @@ pub fn terminal(app: &mut Tern) {
 fn security(app: &mut Tern) {
 	let choices =
 		[(Permission::Allow, "Allow"), (Permission::Ask, "Ask"), (Permission::Deny, "Never")];
-	let sec = section(app, "Security");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.security"));
 	segmented(
 		app,
 		sec,
-		"Programs copy to the clipboard",
-		"vim, tmux and programs over ssh copy with OSC 52. Ask shows what a program copies first. \
-		 Programs never read the clipboard.",
+		&stencil_i18n::tr!("prefs.pages.programs_copy_to_the_clipboard"),
+		&stencil_i18n::tr!("prefs.pages.vim_tmux_and_programs_over_ssh_copy"),
 		&choices,
 		|s| s.clipboard_write,
 		|s, v| s.clipboard_write = v,
@@ -754,9 +745,8 @@ fn security(app: &mut Tern) {
 	segmented(
 		app,
 		sec,
-		"Program links",
-		"OSC 8 links, whose text need not show where they go. Ask shows the address before opening; \
-		 Never ignores them.",
+		&stencil_i18n::tr!("prefs.pages.program_links"),
+		&stencil_i18n::tr!("prefs.pages.osc_8_links_whose_text_need_not"),
 		&choices,
 		|s| s.hyperlinks,
 		|s, v| s.hyperlinks = v,
@@ -764,89 +754,86 @@ fn security(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Program notifications",
-		"Programs' alerts (OSC 9, 99 and 777) show as toasts and in the inbox. notification_filters \
-		 in settings.json drops some, as kitty's filter_notification does.",
+		&stencil_i18n::tr!("prefs.pages.program_notifications"),
+		&stencil_i18n::tr!("prefs.pages.programs_alerts_osc_9_99_and_777"),
 		|s| s.notifications,
 		|s, v| s.notifications = v,
 	);
 
-	let sec = section(app, "Pasting");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.pasting"));
 	switch(
 		app,
 		sec,
-		"Confirm risky pastes",
-		"Ask before pasting control codes, or line breaks into a program that would run each line, \
-		 offering to sanitize them.",
+		&stencil_i18n::tr!("prefs.pages.confirm_risky_pastes"),
+		&stencil_i18n::tr!("prefs.pages.ask_before_pasting_control_codes_or_line"),
 		|s| s.paste.confirm,
 		|s, v| s.paste.confirm = v,
 	);
 	switch(
 		app,
 		sec,
-		"Sanitize control codes",
-		"Control codes paste as visible symbols, without asking.",
+		&stencil_i18n::tr!("prefs.pages.sanitize_control_codes"),
+		&stencil_i18n::tr!("prefs.pages.control_codes_paste_as_visible_symbols_without"),
 		|s| s.paste.replace_dangerous_control_codes,
 		|s, v| s.paste.replace_dangerous_control_codes = v,
 	);
 	switch(
 		app,
 		sec,
-		"Paste line breaks without Enter",
-		"Into a program that would run each line, line breaks paste as NEL, which starts a new line \
-		 without running the one before.",
+		&stencil_i18n::tr!("prefs.pages.paste_line_breaks_without_enter"),
+		&stencil_i18n::tr!("prefs.pages.into_a_program_that_would_run_each"),
 		|s| s.paste.replace_newline,
 		|s, v| s.paste.replace_newline = v,
 	);
 	switch(
 		app,
 		sec,
-		"Confirm large pastes",
-		&format!("Ask before pasting more than {} KB.", crate::paste::LARGE / 1024),
+		&stencil_i18n::tr!("prefs.pages.confirm_large_pastes"),
+		&stencil_i18n::tr!("prefs.pages.confirm_large_pastes_hint", kb = crate::paste::LARGE / 1024),
 		|s| s.paste.confirm_if_large,
 		|s, v| s.paste.confirm_if_large = v,
 	);
 	switch(
 		app,
 		sec,
-		"Quote URLs at the prompt",
-		"A URL pasted at the shell prompt is quoted, so ? and & stay part of it.",
+		&stencil_i18n::tr!("prefs.pages.quote_urls_at_the_prompt"),
+		&stencil_i18n::tr!("prefs.pages.a_url_pasted_at_the_shell_prompt"),
 		|s| s.paste.quote_urls_at_prompt,
 		|s, v| s.paste.quote_urls_at_prompt = v,
 	);
 }
 
-/// Sessions › Daemon's switch for [`settings::Settings::tray_icon`], named
-/// after where the system puts the icon.
+/// Sessions › Daemon's switch, named after where the system puts the icon.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-const TRAY_ICON: &str = if cfg!(target_os = "macos") {
-	"Show in the menu bar"
-} else {
-	"Show in the system tray"
-};
-
-/// Where [`TRAY_ICON`]'s icon sits, for its hint. A Linux desktop shows it
-/// only where its panel has a tray for status notifier items.
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-const TRAY_PLACE: &str = if cfg!(target_os = "macos") {
-	"in the menu bar"
-} else if cfg!(windows) {
-	"in the system tray"
-} else {
-	"in the system tray (desktops with a status notifier tray, such as KDE Plasma)"
-};
+fn tray_switch(app: &mut Tern, sec: NodeId) {
+	let (label, place) = if cfg!(target_os = "macos") {
+		("prefs.pages.show_menu_bar", "prefs.pages.in_menu_bar")
+	} else if cfg!(windows) {
+		("prefs.pages.show_system_tray", "prefs.pages.in_system_tray")
+	} else {
+		("prefs.pages.show_system_tray", "prefs.pages.in_linux_tray")
+	};
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!(label),
+		&stencil_i18n::tr!("prefs.pages.tray_icon_hint", place = stencil_i18n::tr!(place)),
+		|s| s.tray_icon,
+		|s, v| s.tray_icon = v,
+	);
+}
 
 /// Sessions: the daemon (whether it starts at login and shows its icon),
 /// this window's sessions, launch.
 pub fn sessions(app: &mut Tern) {
-	let sec = section(app, "Daemon");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.daemon"));
 	let attached = app.session.attached();
 	let (tone, icon, line) = if attached {
-		("ok", Icon::Check, "Running: sessions outlive this window")
+		("ok", Icon::Check, stencil_i18n::tr!("prefs.pages.running_sessions_outlive_this_window"))
 	} else if app.session.is_ephemeral() {
-		("", Icon::Info, "Off in headless runs: programs run in this process")
+		("", Icon::Info, stencil_i18n::tr!("prefs.pages.off_in_headless_runs_programs_run_in"))
 	} else {
-		("warn", Icon::Warn, "Unavailable: programs here end with this window")
+		("warn", Icon::Warn, stencil_i18n::tr!("prefs.pages.unavailable_programs_here_end_with_this_window"))
 	};
 	let ui = &mut app.ui;
 	let status = ui!(ui, sec => <div class="pf-status">{icon}<span>{line}</span></div>).root;
@@ -856,83 +843,64 @@ pub fn sessions(app: &mut Tern) {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	login(app, sec);
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	switch(
-		app,
-		sec,
-		TRAY_ICON,
-		&format!(
-			"While the daemon runs, Tern's icon {TRAY_PLACE} shows what is working and what needs \
-			 you, and opens Tern, a new window or a kept one. Stop Sessions is there too."
-		),
-		|s| s.tray_icon,
-		|s, v| s.tray_icon = v,
-	);
+	tray_switch(app, sec);
 	if let Some(socket) = crate::daemon::socket_path() {
 		value(
 			app,
 			sec,
-			"Socket",
-			"Where windows, and tern whoami in a block, reach the daemon.",
+			&stencil_i18n::tr!("prefs.pages.socket"),
+			&stencil_i18n::tr!("prefs.pages.where_windows_and_tern_whoami_in_a"),
 			&socket.display().to_string(),
 		);
 	}
 
-	let sec = section(app, "This window");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.this_window"));
 	let s = &app.session;
 	let blocks: usize = s.tabs.iter().map(|t| t.root.leaves().len()).sum();
-	let summary = format!(
-		"{} · {} · {}",
-		count(s.spaces.len(), "session"),
-		count(s.tabs.len(), "tab"),
-		count(blocks, "block")
-	);
-	let ctl = actions(app, sec, "Sessions", &summary);
+	let summary = stencil_i18n::tr!("prefs.pages.window_summary", sessions = s.spaces.len(), tabs = s.tabs.len(), blocks = blocks);
+	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.pages.sessions"), &summary);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="btn sm" title={Command::SwitchSession.title()}
-			on:click={|app: &mut Tern, _| Command::SwitchSession.run(app)}><i:layers/>"Switch session…"</button>
+			on:click={|app: &mut Tern, _| Command::SwitchSession.run(app)}><i:layers/>{stencil_i18n::tr!("prefs.pages.switch_session")}</button>
 	);
 	segmented(
 		app,
 		sec,
-		"Clicking another session's tab",
+		&stencil_i18n::tr!("prefs.pages.clicking_another_session_s_tab"),
 		&format!(
 			"In the side tab list and Mission Control. Stay keeps this session until a double click; \
 			 the session switcher ({}) and the inbox always switch.",
 			key(Command::SwitchSession, "ctrl+cmd+k")
 		),
-		&[(CrossSessionClick::Switch, "Switch"), (CrossSessionClick::Stay, "Stay")],
+		&[(CrossSessionClick::Switch, &stencil_i18n::tr!("prefs.pages.switch")), (CrossSessionClick::Stay, &stencil_i18n::tr!("prefs.pages.stay"))],
 		|s| s.cross_session_click,
 		|s, v| s.cross_session_click = v,
 	);
 
-	let sec = section(app, "At launch");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.at_launch"));
 	switch(
 		app,
 		sec,
-		"Reconnect to remote hosts",
-		&format!(
-			"Hosts the last window used attach again in the background. Off, they stay saved: \
-			 Settings › Hosts lists them to connect when you choose. Sessions on {} always come \
-			 back: the daemon keeps them.",
-			hosts::THIS_MACHINE
+		&stencil_i18n::tr!("prefs.pages.reconnect_to_remote_hosts"),
+		&stencil_i18n::tr!(
+			"prefs.pages.reconnect_hosts_hint",
+			machine = hosts::this_machine().as_ref(),
 		),
 		|s| s.reconnect_hosts,
 		|s, v| s.reconnect_hosts = v,
 	);
 
-	let sec = section(app, "Closing");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.closing"));
 	segmented(
 		app,
 		sec,
-		"Confirm before closing",
-		"Closing a block, tab or session ends its programs. Running programs asks only when one is \
-		 busy (a command, an agent mid-turn, an editor); idle shells and agents close at once. A \
-		 locked session refuses to close either way.",
+		&stencil_i18n::tr!("prefs.pages.confirm_before_closing"),
+		&stencil_i18n::tr!("prefs.pages.closing_a_block_tab_or_session_ends"),
 		&[
-			(ConfirmClose::Never, "Never"),
-			(ConfirmClose::RunningPrograms, "Running programs"),
-			(ConfirmClose::Always, "Always"),
+			(ConfirmClose::Never, &stencil_i18n::tr!("prefs.pages.never")),
+			(ConfirmClose::RunningPrograms, &stencil_i18n::tr!("prefs.pages.running_programs")),
+			(ConfirmClose::Always, &stencil_i18n::tr!("prefs.pages.always")),
 		],
 		|s| s.confirm_close,
 		|s, v| s.confirm_close = v,
@@ -940,22 +908,11 @@ pub fn sessions(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Close empty sessions",
-		"A session closes once its last tab closes or moves away, and the window shows the one \
-		 before it; turning this on closes the empty ones now. Locked sessions, sessions with \
-		 parked panes and the last session stay.",
+		&stencil_i18n::tr!("prefs.pages.close_empty_sessions"),
+		&stencil_i18n::tr!("prefs.pages.a_session_closes_once_its_last_tab"),
 		|s| s.close_empty_sessions,
 		|s, v| s.close_empty_sessions = v,
 	);
-}
-
-/// `1 tab` / `3 tabs`.
-fn count(n: usize, what: &str) -> String {
-	if n == 1 {
-		format!("1 {what}")
-	} else {
-		format!("{n} {what}s")
-	}
 }
 
 /// Advanced: rendering, `settings.json`, the configuration folder, omp's
@@ -963,47 +920,46 @@ fn count(n: usize, what: &str) -> String {
 pub fn advanced(app: &mut Tern) {
 	rendering(app);
 
-	let sec = section(app, "Settings file");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.settings_file"));
 	let ctl = actions(
 		app,
 		sec,
 		"settings.json",
-		"The settings changed from their defaults, as JSON. Reload applies edits made by hand.",
+		&stencil_i18n::tr!("prefs.pages.the_settings_changed_from_their_defaults_as"),
 	);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<div class="pf-btns">
 			<button class="btn sm" title={Command::OpenConfig.title()}
-				on:click={|app: &mut Tern, _| Command::OpenConfig.run(app)}><i:open/>"Open settings.json"</button>
+				on:click={|app: &mut Tern, _| Command::OpenConfig.run(app)}><i:open/>{stencil_i18n::tr!("prefs.pages.open_settings_json")}</button>
 			<button class="btn sm" title={Command::ReloadConfig.title()}
-				on:click={|app: &mut Tern, _| Command::ReloadConfig.run(app)}><i:rewind/>"Reload"</button>
+				on:click={|app: &mut Tern, _| Command::ReloadConfig.run(app)}><i:rewind/>{stencil_i18n::tr!("prefs.pages.reload")}</button>
 		</div>
 	);
 	if let Some(dir) = settings::config_dir() {
 		value(
 			app,
 			sec,
-			"Configuration folder",
-			"settings.json, known_hosts and the hosts list live here.",
+			&stencil_i18n::tr!("prefs.pages.configuration_folder"),
+			&stencil_i18n::tr!("prefs.pages.settings_json_known_hosts_and_the_hosts"),
 			&dir.display().to_string(),
 		);
 	}
 
-	let sec = section(app, "Diagnostics");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.diagnostics"));
 	let ctl = actions(
 		app,
 		sec,
-		"Logs and app state",
-		"Each Tern process's log, a snapshot of what Tern shows now (the running command and the \
-		 selection included), and the state Tern keeps between runs.",
+		&stencil_i18n::tr!("prefs.pages.logs_and_app_state"),
+		&stencil_i18n::tr!("prefs.pages.each_tern_process_s_log_a_snapshot"),
 	);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<div class="pf-btns">
 			<button class="btn sm" title={Command::OpenLogs.title()}
-				on:click={|app: &mut Tern, _| Command::OpenLogs.run(app)}><i:bug/>"Open logs"</button>
+				on:click={|app: &mut Tern, _| Command::OpenLogs.run(app)}><i:bug/>{stencil_i18n::tr!("prefs.pages.open_logs")}</button>
 			<button class="btn sm" title={Command::OpenAppData.title()}
-				on:click={|app: &mut Tern, _| Command::OpenAppData.run(app)}><i:database/>"Open app data"</button>
+				on:click={|app: &mut Tern, _| Command::OpenAppData.run(app)}><i:database/>{stencil_i18n::tr!("prefs.pages.open_app_data")}</button>
 		</div>
 	);
 	#[cfg(native)]
@@ -1011,8 +967,8 @@ pub fn advanced(app: &mut Tern) {
 		value(
 			app,
 			sec,
-			"Logs folder",
-			"STENCIL_LOG sets what the logs record, STENCIL_TRACE records a profile.",
+			&stencil_i18n::tr!("prefs.pages.logs_folder"),
+			&stencil_i18n::tr!("prefs.pages.stencil_log_sets_what_the_logs_record"),
 			&dir.display().to_string(),
 		);
 	}
@@ -1020,9 +976,8 @@ pub fn advanced(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Send crash reports",
-		"When Tern crashes, send the error, recent log lines and system and GPU details to Stencil. \
-		 Reports also stay in the logs folder.",
+		&stencil_i18n::tr!("prefs.pages.send_crash_reports"),
+		&stencil_i18n::tr!("prefs.pages.when_tern_crashes_send_the_error_recent"),
 		|s| s.crash_reports,
 		|s, v| s.crash_reports = v,
 	);
@@ -1031,9 +986,8 @@ pub fn advanced(app: &mut Tern) {
 		value(
 			app,
 			sec,
-			"Themes folder",
-			"CSS themes here (NAME.css, each built on another theme) join the built-in ones and \
-			 change as you edit them. Make the folder if it is missing.",
+			&stencil_i18n::tr!("prefs.pages.themes_folder"),
+			&stencil_i18n::tr!("prefs.pages.css_themes_here_name_css_each_built"),
 			&dir.display().to_string(),
 		);
 	}
@@ -1043,9 +997,8 @@ pub fn advanced(app: &mut Tern) {
 		value(
 			app,
 			sec,
-			"Syntaxes folder",
-			"Sublime syntaxes here (NAME.sublime-syntax) highlight more languages, or replace the \
-			 built-in ones. Make the folder if it is missing; changes show after a restart.",
+			&stencil_i18n::tr!("prefs.pages.syntaxes_folder"),
+			&stencil_i18n::tr!("prefs.pages.sublime_syntaxes_here_name_sublime_syntax_highlight"),
 			&dir.display().to_string(),
 		);
 	}
@@ -1081,7 +1034,7 @@ fn omp_folder(app: &mut Tern, sec: NodeId) {
 		"Where Tern reads omp's theme choice (config.yml) and your themes in themes/, following \
 		 them as they change. Empty uses the folder omp itself would{profile}.{android}"
 	);
-	let ctl = row(app, sec, "omp folder", &hint);
+	let ctl = row(app, sec, &stencil_i18n::tr!("prefs.pages.omp_folder"), &hint);
 	if !app.prefs.kit.wide() {
 		stack(app, ctl);
 	}
@@ -1106,19 +1059,18 @@ fn omp_folder(app: &mut Tern, sec: NodeId) {
 		let ctl = actions(
 			app,
 			sec,
-			"All files access",
-			"Lets Tern read an omp folder in shared storage. Android asks in its settings; come back \
-			 to Tern once it is on.",
+			&stencil_i18n::tr!("prefs.pages.all_files_access"),
+			&stencil_i18n::tr!("prefs.pages.lets_tern_read_an_omp_folder_in"),
 		);
 		let ui = &mut app.ui;
 		if granted {
-			ui!(ui, ctl => <span class="dim">"Allowed"</span>);
+			ui!(ui, ctl => <span class="dim">{stencil_i18n::tr!("prefs.pages.allowed")}</span>);
 		} else {
 			ui!(ui, ctl =>
 				<div class="pf-btns">
 					<button class="btn sm" on:click={|_: &mut Tern, _| {
 						stencil_platform::android::storage::request_all_files_access();
-					}}><i:folder-open/>"Allow…"</button>
+					}}><i:folder-open/>{stencil_i18n::tr!("prefs.pages.allow")}</button>
 				</div>
 			);
 		}
@@ -1128,13 +1080,15 @@ fn omp_folder(app: &mut Tern, sec: NodeId) {
 /// What "Drawing with" says when the CPU renderer was asked for but the
 /// system has none: what to install on Linux.
 #[cfg(target_os = "linux")]
-const CPU_MISSING_HINT: &str = "The CPU renderer needs Mesa's lavapipe: install \
-                                mesa-vulkan-drivers (Debian, Ubuntu, Fedora) or vulkan-swrast \
-                                (Arch), then restart Tern.";
+fn cpu_missing_hint() -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!("prefs.pages.cpu_missing_linux")
+}
 /// What "Drawing with" says when the CPU renderer was asked for but the
 /// system has none.
 #[cfg(not(target_os = "linux"))]
-const CPU_MISSING_HINT: &str = "This system has no CPU renderer, so Tern draws on the GPU.";
+fn cpu_missing_hint() -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!("prefs.pages.cpu_missing")
+}
 
 /// Rendering: what draws the windows from the next start (desktop), the
 /// adapter the window draws with now (warning when it fell back to a CPU
@@ -1144,7 +1098,7 @@ const CPU_MISSING_HINT: &str = "This system has no CPU renderer, so Tern draws o
 /// next frame. Snapping text to pixels sits with the fonts
 /// ([`super::appearance`]).
 fn rendering(app: &mut Tern) {
-	let sec = section(app, "Rendering");
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.rendering"));
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	renderer(app, sec);
 	if let Some(gpu) = super::gpu(app).cloned() {
@@ -1153,61 +1107,60 @@ fn rendering(app: &mut Tern) {
 		if fallback {
 			let ui = &mut app.ui;
 			ui!(ui, sec =>
-				<div class="pf-status warn">{Icon::Warn}<span>"Software rendering: no usable GPU driver, so every frame is drawn on the CPU"</span></div>
+				<div class="pf-status warn">{Icon::Warn}<span>{stencil_i18n::tr!("prefs.pages.software_rendering_no_usable_gpu_driver_so")}</span></div>
 			);
 		}
 		if gpu.cpu_missing {
 			let ui = &mut app.ui;
 			ui!(ui, sec =>
-				<div class="pf-status warn">{Icon::Warn}<span>"CPU renderer unavailable: no software renderer is installed, so Tern draws on the GPU"</span></div>
+				<div class="pf-status warn">{Icon::Warn}<span>{stencil_i18n::tr!("prefs.pages.cpu_renderer_unavailable_no_software_renderer_is")}</span></div>
 			);
 		}
 		let (hint, text) = if gpu.cpu_missing {
-			(CPU_MISSING_HINT, gpu.to_string())
+			(cpu_missing_hint(), gpu.to_string())
 		} else if gpu.cpu {
 			(
-				"Tern draws on the CPU: glass, blurs and animation cost CPU time.",
+				stencil_i18n::tr!("prefs.pages.tern_draws_on_the_cpu_glass_blurs"),
 				format!("CPU renderer: {gpu}"),
 			)
 		} else if fallback {
 			(
-				"Glass, blurs and animation cost CPU time. On Linux, install Mesa's Vulkan driver for \
-				 the GPU; the Solid material spares the window's blur.",
+				stencil_i18n::tr!("prefs.pages.glass_blurs_and_animation_cost_cpu_time"),
 				gpu.to_string(),
 			)
 		} else {
-			("The GPU and graphics API the window draws with.", gpu.to_string())
+			(stencil_i18n::tr!("prefs.pages.the_gpu_and_graphics_api_the_window"), gpu.to_string())
 		};
-		value(app, sec, "Drawing with", hint, &text);
+		value(app, sec, &stencil_i18n::tr!("prefs.pages.drawing_with"), &hint, &text);
 	}
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	hung_gpus(app, sec);
 	switch(
 		app,
 		sec,
-		"Anti-aliasing",
-		"Smooth edges on shapes, borders and strokes. Text keeps its own smoothing.",
+		&stencil_i18n::tr!("prefs.pages.anti_aliasing"),
+		&stencil_i18n::tr!("prefs.pages.smooth_edges_on_shapes_borders_and_strokes"),
 		|s| s.antialias,
 		|s, v| s.antialias = v,
 	);
-	let levels: Vec<(Msaa, &str)> = Msaa::ALL.iter().map(|&m| (m, m.label())).collect();
+	let labels = std::array::from_fn::<_, { Msaa::ALL.len() }, _>(|i| Msaa::ALL[i].localized_label());
+	let levels = std::array::from_fn::<_, { Msaa::ALL.len() }, _>(|i| (Msaa::ALL[i], labels[i].as_ref()));
 	segmented(
 		app,
 		sec,
 		"MSAA",
-		"Shades every edge at several samples per pixel: finer curves and hairlines, more GPU work. \
-		 Lowered to what the GPU supports.",
+		&stencil_i18n::tr!("prefs.pages.shades_every_edge_at_several_samples_per"),
 		&levels,
 		|s| s.msaa,
 		|s, v| s.msaa = v,
 	);
-	let rates = FrameRate::ALL.map(|rate| (rate, rate.label()));
+	let labels = std::array::from_fn::<_, { FrameRate::ALL.len() }, _>(|i| FrameRate::ALL[i].localized_label());
+	let rates = std::array::from_fn::<_, { FrameRate::ALL.len() }, _>(|i| (FrameRate::ALL[i], labels[i].as_ref()));
 	segmented(
 		app,
 		sec,
-		"Frame rate",
-		"Most frames a second Tern draws. Lower uses less power on fast displays; it rounds down to \
-		 an even share of the display's refresh, so 60 draws 55 on a 165 Hz display.",
+		&stencil_i18n::tr!("prefs.pages.frame_rate"),
+		&stencil_i18n::tr!("prefs.pages.most_frames_a_second_tern_draws_lower"),
 		&rates,
 		|s| s.frame_rate,
 		|s, v| s.frame_rate = v,
@@ -1215,18 +1168,16 @@ fn rendering(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"VSync",
-		"Frames wait for the display's refresh. Off shows each one at once: a little sooner, but it \
-		 may tear. Doesn't change the frame rate.",
+		&stencil_i18n::tr!("prefs.pages.vsync"),
+		&stencil_i18n::tr!("prefs.pages.frames_wait_for_the_display_s_refresh"),
 		|s| s.sync_to_display,
 		|s, v| s.sync_to_display = v,
 	);
 	segmented(
 		app,
 		sec,
-		"Frames queued",
-		"Frames the GPU may prepare ahead of the display: fewer answer input sooner, more keep \
-		 heavy animation smooth.",
+		&stencil_i18n::tr!("prefs.pages.frames_queued"),
+		&stencil_i18n::tr!("prefs.pages.frames_the_gpu_may_prepare_ahead_of"),
 		&[(1, "1"), (2, "2"), (3, "3")],
 		|s| s.frames_queued,
 		|s, v| s.frames_queued = v,
@@ -1240,13 +1191,12 @@ fn renderer(app: &mut Tern, sec: NodeId) {
 	segmented(
 		app,
 		sec,
-		"Renderer",
-		"What draws Tern's windows. Automatic uses the graphics card and stops using one that stops \
-		 responding. Applies after a restart.",
+		&stencil_i18n::tr!("prefs.pages.renderer"),
+		&stencil_i18n::tr!("prefs.pages.what_draws_tern_s_windows_automatic_uses"),
 		&[
-			(Renderer::Auto, "Automatic"),
+			(Renderer::Auto, &stencil_i18n::tr!("prefs.pages.automatic")),
 			(Renderer::Gpu, "GPU"),
-			(Renderer::Integrated, "Integrated GPU"),
+			(Renderer::Integrated, &stencil_i18n::tr!("prefs.pages.integrated_gpu")),
 			#[cfg(not(target_os = "macos"))]
 			(Renderer::Cpu, "CPU"),
 		],
@@ -1259,14 +1209,14 @@ fn renderer(app: &mut Tern, sec: NodeId) {
 	let ctl = actions(
 		app,
 		sec,
-		"Restart to switch renderers",
-		"Tern draws with the new renderer once it starts again; your programs keep running.",
+		&stencil_i18n::tr!("prefs.pages.restart_to_switch_renderers"),
+		&stencil_i18n::tr!("prefs.pages.tern_draws_with_the_new_renderer_once"),
 	);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<div class="pf-btns">
 			<button class="btn sm" title={Command::RestartTern.title()}
-				on:click={|app: &mut Tern, _| Command::RestartTern.run(app)}><i:repeat/>"Restart Tern"</button>
+				on:click={|app: &mut Tern, _| Command::RestartTern.run(app)}><i:repeat/>{stencil_i18n::tr!("prefs.pages.restart_tern")}</button>
 		</div>
 	);
 }
@@ -1285,12 +1235,12 @@ fn hung_gpus(app: &mut Tern, sec: NodeId) {
 		 try again from the next start.",
 		hung.join(", "),
 	);
-	let ctl = actions(app, sec, "Graphics cards that stopped responding", &hint);
+	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.pages.graphics_cards_that_stopped_responding"), &hint);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<div class="pf-btns">
-			<button class="btn sm" title="Forget the graphics cards that stopped responding"
-				on:click={|app: &mut Tern, _| hangs::forget(app)}><i:trash/>"Forget"</button>
+			<button class="btn sm" title={stencil_i18n::tr!("prefs.pages.forget_the_graphics_cards_that_stopped_responding")}
+				on:click={|app: &mut Tern, _| hangs::forget(app)}><i:trash/>{stencil_i18n::tr!("prefs.pages.forget")}</button>
 		</div>
 	);
 }
@@ -1313,6 +1263,6 @@ fn value(app: &mut Tern, sec: NodeId, label: &str, hint: &str, text: &str) {
 /// Puts `text` on the clipboard and says so.
 pub(super) fn copy(app: &mut Tern, text: &str) {
 	app.session.out.copy(text.to_owned());
-	stencil_kit::toast(&mut app.ui, "Copied", text);
+	stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("prefs.pages.copied"), text);
 	app.render();
 }

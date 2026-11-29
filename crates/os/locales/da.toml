@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "modtog flere end {limit} deskriptorer"
+send_invalid = "deskriptorer sendes med mindst 1 byte, højst {limit} deskriptorer"
+
+[permissions]
+group = "gruppen {gid} har skriveadgang og indeholder andre medlemmer end brugeren"
+others = "andre har skriveadgang"
+owner = "ejes af uid {uid}, hverken brugeren eller root"
+
+[watch]
+nul = "stien indeholder en NUL-byte"
+operation = "{operation} mislykkedes"
+root_encoding = "roden er ikke {encoding}"

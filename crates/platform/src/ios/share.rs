@@ -20,7 +20,7 @@ pub fn share(
 	anchor: DRect,
 ) -> Result<(), HostError> {
 	if data.is_empty() {
-		return Err(HostError::Failed(String::from("nothing to share")));
+		return Err(HostError::Failed(stencil_i18n::tr!("share.empty").into_owned()));
 	}
 	let mut items: Vec<Retained<AnyObject>> = Vec::new();
 	if let Some(text) = &data.text {

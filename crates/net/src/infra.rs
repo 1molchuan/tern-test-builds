@@ -6,6 +6,8 @@ use std::net::IpAddr;
 
 use url::Url;
 
+use stencil_i18n::tr;
+
 use crate::relay::RelayTarget;
 
 /// Stencil's relay ([`Infra::stencil`]): the node route (`/node`) of the
@@ -66,7 +68,16 @@ impl ProxyMode {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProxyError {
 	/// It is not an `http://` or `https://` URL (a SOCKS proxy, say).
-	#[error("{var}={proxy}: only http:// and https:// proxies are supported")]
+	#[error(
+		"{}",
+		tr!(
+			"proxy.scheme",
+			var = *.var,
+			proxy = .proxy,
+			http = "http://",
+			https = "https://",
+		)
+	)]
 	Scheme {
 		/// The variable that named it.
 		var:   &'static str,
@@ -74,7 +85,7 @@ pub enum ProxyError {
 		proxy: String,
 	},
 	/// It is no URL.
-	#[error("{var} names no proxy URL")]
+	#[error("{}", tr!("proxy.invalid", var = *.var))]
 	Invalid {
 		/// The variable that named it.
 		var:   &'static str,

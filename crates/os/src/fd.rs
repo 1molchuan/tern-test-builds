@@ -80,7 +80,7 @@ pub fn send(socket: impl AsFd, bytes: &[u8], fds: &[BorrowedFd<'_>]) -> io::Resu
 	if bytes.is_empty() || fds.len() > MAX_FDS {
 		return Err(io::Error::new(
 			io::ErrorKind::InvalidInput,
-			"descriptors go with 1 byte at least, at most MAX_FDS of them",
+			stencil_i18n::tr!("descriptor.send_invalid", limit = "MAX_FDS"),
 		));
 	}
 	let payload = (fds.len() * size_of::<RawFd>()) as u32;
@@ -179,7 +179,10 @@ pub fn recv(socket: impl AsFd, buf: &mut [u8]) -> io::Result<(usize, Vec<OwnedFd
 		}
 	}
 	if msg.msg_flags & libc::MSG_CTRUNC != 0 {
-		return Err(io::Error::new(io::ErrorKind::InvalidData, "more descriptors came than MAX_FDS"));
+		return Err(io::Error::new(
+			io::ErrorKind::InvalidData,
+			stencil_i18n::tr!("descriptor.receive_limit", limit = "MAX_FDS"),
+		));
 	}
 	#[cfg(not(any(target_os = "linux", target_os = "android")))]
 	for fd in &fds {

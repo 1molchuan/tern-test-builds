@@ -21,6 +21,7 @@
 
 use std::hash::{Hash, Hasher};
 
+use stencil_i18n::tr;
 use stencil_kit::{Empty, PlaceholderShape};
 use stencil_term::Node;
 use stencil_ui::{HasUi, NodeId, css::Length};
@@ -86,7 +87,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ui.set_attr(el, "data-shape", shape);
 	// The common `aria` prop names it; otherwise it says what it stands for.
 	if p.str("aria").is_none() {
-		ui.set_attr(el, "aria-label", "Loading");
+		ui.set_attr(el, "aria-label", tr!("skeleton.loading"));
 	}
 	let d = m.state::<Drawn>();
 	d.sweep = variant == "shimmer";

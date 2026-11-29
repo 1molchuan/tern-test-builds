@@ -139,7 +139,9 @@ unsafe impl<'vtab> VTab<'vtab> for Listing {
 		_table: &[u8],
 		_args: &[&[u8]],
 	) -> rusqlite::Result<(Cow<'static, CStr>, Self)> {
-		let function = *aux.ok_or_else(|| rusqlite::Error::ModuleError("no function".into()))?;
+		let function = *aux.ok_or_else(|| {
+			rusqlite::Error::ModuleError(stencil_i18n::tr!("table.missing_function").into_owned())
+		})?;
 		let sql = format!("CREATE TABLE x({}, file HIDDEN)", function.columns());
 		let sql = CString::new(sql).map_err(|e| rusqlite::Error::ModuleError(e.to_string()))?;
 		// SAFETY: SQLite hands `xConnect` its open connection.
@@ -209,7 +211,10 @@ unsafe impl VTabCursor for Listed<'_> {
 			None
 		};
 		let Some(path) = path else {
-			return Err(rusqlite::Error::ModuleError(format!("usage: {name}('file.parquet')")));
+			return Err(rusqlite::Error::ModuleError(stencil_i18n::tr!(
+				"table.parquet_usage",
+				name = name
+			)));
 		};
 		let resolved = vtab::resolve(self.listing.db, b"main", &path);
 		let (file, source) = vtab::guarded(|| {

@@ -82,12 +82,12 @@ const NSLOOKUP_KINDS: &[(&str, &str)] = &[
 
 /// Network tools.
 pub const FAMILY: Family = Family {
-	title: "Network",
+	title_key: "families.network",
 	lenses: &[
-		Builtin { id: "net.ping", name: "Ping", commands: "ping" },
-		Builtin { id: "net.http", name: "HTTP", commands: "curl, wget, http, xh" },
-		Builtin { id: "net.dns", name: "DNS", commands: "dig, host, nslookup" },
-		Builtin { id: "net.trace", name: "Routes", commands: "traceroute, mtr --report" },
+		Builtin { id: "net.ping", name_key: "builtins.net_ping_name", commands_key: "builtins.net_ping_commands" },
+		Builtin { id: "net.http", name_key: "builtins.net_http_name", commands_key: "builtins.net_http_commands" },
+		Builtin { id: "net.dns", name_key: "builtins.net_dns_name", commands_key: "builtins.net_dns_commands" },
+		Builtin { id: "net.trace", name_key: "builtins.net_trace_name", commands_key: "builtins.net_trace_commands" },
 	],
 	open,
 };
@@ -228,7 +228,7 @@ fn loss_tone(pct: f64) -> &'static str {
 }
 
 /// A kv label.
-fn label(t: &str) -> Vec<Span> {
+fn label(t: impl Into<String>) -> Vec<Span> {
 	vec![span(t, "")]
 }
 
@@ -391,9 +391,9 @@ impl Lens for Ping {
 			}
 			return None;
 		};
-		let mut head = vec![(label("Host"), vec![span(host, "strong")])];
+		let mut head = vec![(label(stencil_i18n::tr!("net.host")), vec![span(host, "strong")])];
 		if let Some(ip) = self.ip.as_deref().filter(|ip| *ip != host) {
-			head.push((label("Address"), vec![span(ip, "code")]));
+			head.push((label(stencil_i18n::tr!("net.address")), vec![span(ip, "code")]));
 		}
 		let mut c = vec![build::kv(head)];
 		if !self.samples.is_empty() {
@@ -405,16 +405,16 @@ impl Lens for Ping {
 		{
 			let value = match current {
 				Probe::Reply(t) => span(ms(t), "num"),
-				Probe::Lost => span("timeout", "warning"),
+				Probe::Lost => span(stencil_i18n::tr!("net.timeout"), "warning"),
 			};
-			stats.push((label("Current"), vec![value]));
+			stats.push((label(stencil_i18n::tr!("net.current")), vec![value]));
 		}
 		let avg = (self.replies > 0).then(|| self.sum / f64::from(self.replies));
 		let (min, avg, max, dev) = match self.rtt {
 			Some([min, avg, max, dev]) => (Some(min), Some(avg), Some(max), Some(dev)),
 			None => (self.min, avg, self.max, None),
 		};
-		for (name, value) in [("Min", min), ("Avg", avg), ("Max", max), ("StdDev", dev)] {
+		for (name, value) in [(stencil_i18n::tr!("net.min"), min), (stencil_i18n::tr!("net.avg"), avg), (stencil_i18n::tr!("net.max"), max), (stencil_i18n::tr!("net.stddev"), dev)] {
 			if let Some(v) = value {
 				stats.push((label(name), vec![span(ms(v), "num")]));
 			}
@@ -429,8 +429,8 @@ impl Lens for Ping {
 			(sent, self.replies, loss)
 		});
 		if sent > 0 {
-			stats.push((label("Received"), vec![span(format!("{received} of {sent}"), "num")]));
-			stats.push((label("Loss"), vec![span(percent(loss), loss_tone(loss))]));
+			stats.push((label(stencil_i18n::tr!("net.received")), vec![span(stencil_i18n::tr!("net.of_2", received = received, sent = sent), "num")]));
+			stats.push((label(stencil_i18n::tr!("net.loss")), vec![span(percent(loss), loss_tone(loss))]));
 		}
 		if !stats.is_empty() {
 			c.push(build::kv(stats));
@@ -539,7 +539,7 @@ fn headers_node(headers: &[(&str, &str)]) -> Node {
 }
 
 /// Headers as a section headed by `title` and their count.
-fn headers_section(title: &str, headers: &[(&str, &str)]) -> Node {
+fn headers_section(title: impl Into<String>, headers: &[(&str, &str)]) -> Node {
 	build::section(vec![span(title, "strong"), span(format!(" {}", headers.len()), "muted")], vec![
 		headers_node(headers),
 	])
@@ -620,7 +620,7 @@ fn http_include(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Optio
 		{
 			let headers: Vec<_> = pre.filter_map(header_line).collect();
 			c.push(
-				build::section(vec![span("Request ", "strong"), span(first, "code")], vec![
+				build::section(vec![span(stencil_i18n::tr!("net.request"), "strong"), span(first, "code")], vec![
 					headers_node(&headers),
 				])
 				.collapsed(true),
@@ -648,7 +648,7 @@ fn http_include(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Optio
 		build::text(vec![span(format!("HTTP/{}", last.version), "muted")]),
 	]));
 	if !last.headers.is_empty() {
-		c.push(headers_section("Headers", &last.headers));
+		c.push(headers_section(stencil_i18n::tr!("net.headers"), &last.headers));
 	}
 	c.extend(body_node(&last.body, content_type(&last.headers)));
 	Some(build::col(c))
@@ -702,7 +702,7 @@ fn curl_verbose(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Optio
 		}
 		c.push(
 			build::section(
-				vec![span("Connection", "strong"), span(format!(" {}", info.len()), "muted")],
+				vec![span(stencil_i18n::tr!("net.connection"), "strong"), span(format!(" {}", info.len()), "muted")],
 				rows,
 			)
 			.collapsed(true),
@@ -711,14 +711,14 @@ fn curl_verbose(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Optio
 	if let Some((first, rest)) = request.split_first() {
 		let headers: Vec<_> = rest.iter().copied().filter_map(header_line).collect();
 		c.push(
-			build::section(vec![span("Request ", "strong"), span(*first, "code")], vec![
+			build::section(vec![span(stencil_i18n::tr!("net.request"), "strong"), span(*first, "code")], vec![
 				headers_node(&headers),
 			])
 			.collapsed(true),
 		);
 	}
 	if let Some((version, code, reason)) = status {
-		let head = vec![span("Response ", "strong"), span(format!("HTTP/{version}"), "muted")];
+		let head = vec![span(stencil_i18n::tr!("net.response"), "strong"), span(stencil_i18n::tr!("net.http", version = version), "muted")];
 		c.push(build::section(head, vec![status_badge(code, reason), headers_node(&response)]));
 	}
 	c.extend(body_node(&body, content_type(&response)));
@@ -758,13 +758,13 @@ fn curl_download(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Opti
 		let known = f[1] != "0" || pct > 0.0;
 		c.push(build::progress(known.then_some(pct), vec![
 			span(f[3], "num"),
-			span(" of ", "muted"),
+			span(stencil_i18n::tr!("net.of"), "muted"),
 			span(f[1], "num"),
 		]));
 		c.push(build::kv(vec![
-			(label("Received"), vec![span(f[3], "num")]),
-			(label("Average speed"), vec![span(format!("{}/s", f[6]), "num")]),
-			(label("Time"), vec![span(f[9], "num")]),
+			(label(stencil_i18n::tr!("net.received")), vec![span(f[3], "num")]),
+			(label(stencil_i18n::tr!("net.average_speed")), vec![span(format!("{}/s", f[6]), "num")]),
+			(label(stencil_i18n::tr!("net.time")), vec![span(f[9], "num")]),
 		]));
 	}
 	if let Some(p) = bar {
@@ -965,12 +965,12 @@ fn rcode_tone(rcode: &str) -> &'static str {
 
 /// Records as a table; the TTL column only when `ttl`.
 fn records_table(recs: &[Record<'_>], ttl: bool) -> Node {
-	let mut cols = vec![Col { grow: 1.0, ..Col::new("name", "Name") }];
+	let mut cols = vec![Col { grow: 1.0, ..Col::new("name", stencil_i18n::tr!("net.name")) }];
 	if ttl {
-		cols.push(Col { align: Align::End, priority: -1, ..Col::new("ttl", "TTL") });
+		cols.push(Col { align: Align::End, priority: -1, ..Col::new("ttl", stencil_i18n::tr!("net.ttl")) });
 	}
-	cols.push(Col::new("type", "Type"));
-	cols.push(Col { grow: 2.0, ..Col::new("value", "Value") });
+	cols.push(Col::new("type", stencil_i18n::tr!("net.type")));
+	cols.push(Col { grow: 2.0, ..Col::new("value", stencil_i18n::tr!("net.value")) });
 	let rows = recs
 		.iter()
 		.take(MAX_ROWS)
@@ -1072,7 +1072,7 @@ fn dig_view(texts: &[&str]) -> Option<Node> {
 		.iter()
 		.any(|(t, r)| *t == "ANSWER" && !r.is_empty());
 	if !answered && rcode.is_some() {
-		c.push(build::text(vec![span("No answer", "muted")]));
+		c.push(build::text(vec![span(stencil_i18n::tr!("net.no_answer"), "muted")]));
 	}
 	for (title, recs) in sections
 		.iter()
@@ -1150,7 +1150,7 @@ fn lookup_view(
 	}
 	let mut c: Vec<Node> = errors
 		.iter()
-		.map(|e| build::row(vec![build::badge("error", "error"), build::text(vec![span(*e, "")])]))
+		.map(|e| build::row(vec![build::badge(stencil_i18n::tr!("net.error"), "error"), build::text(vec![span(*e, "")])]))
 		.collect();
 	if !recs.is_empty() {
 		c.push(records_table(recs, false));
@@ -1158,7 +1158,7 @@ fn lookup_view(
 			c.push(build::overflow(recs.len() - MAX_ROWS));
 		}
 	}
-	let items: Vec<_> = [("Server", server), ("Answer", note)]
+	let items: Vec<_> = [(stencil_i18n::tr!("net.server"), server), (stencil_i18n::tr!("net.answer"), note)]
 		.into_iter()
 		.filter_map(|(k, v)| Some((label(k), vec![span(v?, "muted")])))
 		.collect();
@@ -1330,7 +1330,7 @@ fn traceroute(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<
 			hop
 		})
 		.collect();
-	let mut head = vec![span("to ", "muted")];
+	let mut head = vec![span(stencil_i18n::tr!("net.to"), "muted")];
 	if let Some((name, ip)) = dest {
 		head.push(span(name, "strong"));
 		if let Some(ip) = ip.filter(|ip| *ip != name) {
@@ -1388,7 +1388,7 @@ fn mtr(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> {
 			notes: Vec::new(),
 		});
 	}
-	let head = source.map_or_default(|s| vec![span("from ", "muted"), span(s, "strong")]);
+	let head = source.map_or_default(|s| vec![span(stencil_i18n::tr!("net.from"), "muted"), span(s, "strong")]);
 	trace_view(head, &hops, true)
 }
 
@@ -1410,23 +1410,23 @@ fn trace_view(mut head: Vec<Span>, hops: &[Hop], mtr: bool) -> Option<Node> {
 		.iter()
 		.filter_map(|h| h.rtt.map(|r| r[1]))
 		.fold(0.0, f64::max);
-	let num = |id: &'static str, h: &str, priority: i32| Col {
+	let num = |id: &'static str, h: std::borrow::Cow<'static, str>, priority: i32| Col {
 		align: Align::End,
 		priority,
 		..Col::new(id, h)
 	};
 	let mut cols = vec![
-		num("hop", "#", 1),
-		Col { grow: 1.0, ..Col::new("host", "Host") },
-		num("loss", "Loss", 0),
+		num("hop", "#".into(), 1),
+		Col { grow: 1.0, ..Col::new("host", stencil_i18n::tr!("net.host")) },
+		num("loss", stencil_i18n::tr!("net.loss"), 0),
 	];
 	if mtr {
-		cols.push(num("sent", "Sent", -2));
-		cols.push(num("last", "Last", -2));
+		cols.push(num("sent", stencil_i18n::tr!("net.sent"), -2));
+		cols.push(num("last", stencil_i18n::tr!("net.last"), -2));
 	}
-	cols.extend([num("avg", "Avg", 0), num("best", "Best", -1), num("worst", "Worst", -1), Col {
+	cols.extend([num("avg", stencil_i18n::tr!("net.avg"), 0), num("best", stencil_i18n::tr!("net.best"), -1), num("worst", stencil_i18n::tr!("net.worst"), -1), Col {
 		priority: -1,
-		..Col::new("bar", "Latency")
+		..Col::new("bar", stencil_i18n::tr!("net.latency"))
 	}]);
 	let latency =
 		|v: Option<f64>| v.map_or_else(|| vec![span("—", "muted")], |v| vec![span(ms(v), "num")]);
@@ -1467,7 +1467,7 @@ fn trace_view(mut head: Vec<Span>, hops: &[Hop], mtr: bool) -> Option<Node> {
 			row
 		})
 		.collect();
-	head.push(span(format!(" · {} hops", hops.len()), "muted"));
+	head.push(span(stencil_i18n::tr!("net.hops", count = hops.len()), "muted"));
 	let mut c = vec![build::text(head), build::table(cols, rows)];
 	if hops.len() > MAX_ROWS {
 		c.push(build::overflow(hops.len() - MAX_ROWS));

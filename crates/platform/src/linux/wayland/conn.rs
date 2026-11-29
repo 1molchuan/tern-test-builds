@@ -33,6 +33,6 @@ pub fn gpu_display() -> Result<GpuDisplay, HostError> {
 		.map(GpuDisplay::Wayland)
 		.ok_or_else(|| {
 			tracing::error!("the Wayland connection has no display");
-			HostError::Failed(String::from("the Wayland connection has no display"))
+			HostError::Failed(stencil_i18n::tr!("desktop_error.no_display").into_owned())
 		})
 }

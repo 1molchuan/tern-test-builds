@@ -30,6 +30,7 @@
 //! which [`owner`] maps back to the block for Tern's
 //! [`EditorHost`](stencil_editor::EditorHost).
 
+use stencil_i18n::tr;
 use std::{path::Path, sync::Arc};
 
 use stencil_code::Kind;
@@ -167,7 +168,7 @@ pub fn bytes(n: u64) -> String {
 /// What change of `path` `assets` are, for the diff header: `Media` when a
 /// side previews (a picture, 3D model, PDF, video or audio by its content),
 /// else `LFS` for LFS objects, else `Binary`.
-pub fn change_kind(assets: &Assets, path: &str) -> &'static str {
+pub fn change_kind(assets: &Assets, path: &str) -> std::borrow::Cow<'static, str> {
 	let previews = |side: &Side| match side {
 		Side::Media { bytes, .. } => matches!(
 			stencil_editor::sniff(Path::new(path), &bytes[..bytes.len().min(SNIFF_LEN)]),
@@ -176,11 +177,11 @@ pub fn change_kind(assets: &Assets, path: &str) -> &'static str {
 		_ => false,
 	};
 	if previews(&assets.old) || previews(&assets.new) {
-		"Media"
+		tr!("git.diff_media.media")
 	} else if assets.old.lfs_oid().is_some() || assets.new.lfs_oid().is_some() {
-		"LFS"
+		"LFS".into()
 	} else {
-		"Binary"
+		tr!("git.diff_media.binary")
 	}
 }
 
@@ -325,11 +326,11 @@ fn side(
 	}
 	match side {
 		Side::Empty => {
-			let text = if new { "Deleted" } else { "Did not exist" };
+			let text = if new { tr!("git.diff_media.deleted") } else { tr!("git.diff_media.did_not_exist") };
 			let hint = if new {
-				"The file is gone on this side."
+				tr!("git.diff_media.the_file_is_gone_on_this")
 			} else {
-				"The file is new on this side."
+				tr!("git.diff_media.the_file_is_new_on_this")
 			};
 			ui.add_class(r.frame, "none");
 			Empty::default()
@@ -344,12 +345,12 @@ fn side(
 				.mount(ui, r.frame);
 		},
 		Side::Text { size, .. } => {
-			meta.push(String::from("Text"));
+			meta.push(tr!("git.diff_media.text").into_owned());
 			meta.push(bytes(*size));
 			Empty::default()
 				.icon(Icon::Doc)
-				.title("Text content")
-				.body("Not comparable with the other side.")
+				.title(tr!("git.diff_media.text_content"))
+				.body(tr!("git.diff_media.not_comparable_with_the_other_side"))
 				.skin(stencil_kit::EmptySkin {
 					root: "kd-mcard",
 					icon: "kd-card-ic",
@@ -361,12 +362,12 @@ fn side(
 		},
 		// An older host sends a binary side's size only.
 		Side::Media { size, .. } => {
-			meta.push(String::from("Binary"));
+			meta.push(tr!("git.diff_media.binary").into_owned());
 			meta.push(bytes(*size));
 			Empty::default()
 				.icon(Icon::Box)
-				.title("Binary file")
-				.body("No preview for this format.")
+				.title(tr!("git.diff_media.binary_file"))
+				.body(tr!("git.diff_media.no_preview_for_this_format"))
 				.skin(stencil_kit::EmptySkin {
 					root: "kd-mcard",
 					icon: "kd-card-ic",
@@ -380,8 +381,8 @@ fn side(
 			meta.push(bytes(*size));
 			let card = Empty::default()
 				.icon(Icon::Warn)
-				.title("Too large to show")
-				.body(format!("{} is over the {} limit.", bytes(*size), bytes(MAX_FILE_BYTES)))
+				.title(tr!("git.diff_media.too_large_to_show"))
+				.body(tr!("git.diff_media.value_is_over_the_value2_limit", value = bytes(*size), value2 = bytes(MAX_FILE_BYTES)))
 				.skin(stencil_kit::EmptySkin {
 					root: "kd-mcard",
 					icon: "kd-card-ic",
@@ -396,7 +397,7 @@ fn side(
 			meta.push(bytes(*size));
 			let card = Empty::default()
 				.icon(Icon::Database)
-				.title("LFS object not fetched")
+				.title(tr!("git.diff_media.lfs_object_not_fetched"))
 				.body(format!("{} · {}", short(oid), bytes(*size)))
 				.skin(stencil_kit::EmptySkin {
 					root: "kd-mcard",
@@ -410,7 +411,7 @@ fn side(
 			if let Some(origin) = origin {
 				ui!(ui, card.actions =>
 					<button class="btn sm" title="git lfs pull"
-						on:click={move |app: &mut Tern, _| { git::run(app, &origin, Op::Lfs(LfsOp::Pull)); app.render(); }}><i:download/>"Pull LFS objects"</button>
+						on:click={move |app: &mut Tern, _| { git::run(app, &origin, Op::Lfs(LfsOp::Pull)); app.render(); }}><i:download/>{tr!("git.diff_media.pull_lfs_objects")}</button>
 				);
 			}
 		},
@@ -445,7 +446,7 @@ fn facts_line(ui: &mut Ui<Tern>, viewer: &mut Viewer) {
 			now.push(f.format.to_owned());
 			now.extend(Some(f.primitives()).filter(|p| !p.is_empty()));
 		},
-		_ => now.push(viewer.kind.label().to_owned()),
+		_ => now.push(viewer.kind.label().into_owned()),
 	}
 	now.push(bytes(viewer.size));
 	now.extend(viewer.lfs.clone());
@@ -494,13 +495,13 @@ pub fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
 			.map(|f| (matches!(f.kind, FailureKind::TooLarge(_)), f.detail.clone()));
 		if let Some((large, detail)) = failure {
 			let title = if large {
-				"Too large to show"
+				tr!("git.diff_media.too_large_to_show")
 			} else {
-				"Can’t show this image"
+				tr!("git.diff_media.can_t_show_this_image")
 			};
 			viewer.picture = false;
 			ui.remove_class(viewer.frame, "img");
-			let card = Content::Card { icon: Icon::Warn.any(), title, detail: &detail };
+			let card = Content::Card { icon: Icon::Warn.any(), title: &title, detail: &detail };
 			viewer.view.show(ui, card, &viewer.path, &media.waker);
 		}
 		if viewer.view.take_facts_changed() {
@@ -550,11 +551,11 @@ pub fn poll(app: &mut Tern, id: u64) {
 fn answer(blob: Blob) -> Result<Arc<[u8]>, String> {
 	match blob {
 		Blob::Bytes { bytes, .. } => Ok(bytes),
-		Blob::Missing => Err(String::from("not in this revision")),
+		Blob::Missing => Err(tr!("git.diff_media.not_in_this_revision").into_owned()),
 		Blob::TooLarge { size } => {
-			Err(format!("{} is over the {} limit", bytes(size), bytes(MAX_BLOB_BYTES)))
+			Err(tr!("git.diff_media.value_is_over_the_value2_limit_2", value = bytes(size), value2 = bytes(MAX_BLOB_BYTES)))
 		},
-		Blob::LfsMissing { oid, .. } => Err(format!("LFS object {} not fetched", short(&oid))),
+		Blob::LfsMissing { oid, .. } => Err(tr!("git.diff_media.lfs_object_value_not_fetched", value = short(&oid))),
 		Blob::Failed(error) => Err(error),
 	}
 }
@@ -601,13 +602,13 @@ pub fn asset(app: &mut Tern, view: u64, rel: &str) {
 	};
 	let (path, rev) = (sibling(&viewer.path, rel), viewer.rev.clone());
 	let place = git::root(app, block);
-	let fail = |app: &mut Tern, why: &str| {
+	let fail = |app: &mut Tern, why| {
 		if let Some(MediaMut { ui, view }) = media(app, view) {
-			view.asset(ui, rel, Err(why.to_owned()));
+			view.asset(ui, rel, Err(why));
 		}
 	};
 	let (Some(path), Some(place)) = (path, place) else {
-		return fail(app, "outside the repository");
+		return fail(app, tr!("git.diff_media.outside_the_repository").into_owned());
 	};
 	let Some(rev) = rev else {
 		let file = FileRef {
@@ -617,7 +618,7 @@ pub fn asset(app: &mut Tern, view: u64, rel: &str) {
 		return crate::view::file::fetch_asset(app, view, &file, rel);
 	};
 	let Some(repo) = git::repo_mut(app, block) else {
-		return fail(app, "the repository is not open");
+		return fail(app, tr!("git.diff_media.the_repository_is_not_open").into_owned());
 	};
 	let ticket = repo.read_blob(format!("{rev}:{path}"));
 	if let Some(diff) = surface_mut(app, block) {
@@ -723,14 +724,14 @@ pub fn zoom(app: &mut Tern, id: u64, step: Zoom) -> bool {
 /// the pointer is over the image (Copy color applies).
 pub fn menu(app: &mut Tern, image: u64, x: f32, y: f32, pixel: bool) {
 	let mut items = vec![
-		MenuItem::new("Copy image")
+		MenuItem::new(tr!("git.diff_media.copy_image"))
 			.lead(Icon::Copy)
 			.sub(crate::view::menus::spelled("cmd+c"))
 			.on_click(move |app: &mut Tern| editor_media::copy_image(app, image)),
 	];
 	if pixel {
 		items.push(
-			MenuItem::new("Copy color")
+			MenuItem::new(tr!("git.diff_media.copy_color"))
 				.lead(Icon::Image)
 				.sub(crate::view::menus::spelled("shift+cmd+c"))
 				.on_click(move |app: &mut Tern| editor_media::copy_color(app, image)),
@@ -738,7 +739,7 @@ pub fn menu(app: &mut Tern, image: u64, x: f32, y: f32, pixel: bool) {
 	}
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new("Fit")
+		MenuItem::new(tr!("git.diff_media.fit"))
 			.lead(Icon::Fit)
 			.sub(crate::view::menus::spelled("cmd+0"))
 			.on_click(move |app: &mut Tern| {
@@ -748,7 +749,7 @@ pub fn menu(app: &mut Tern, image: u64, x: f32, y: f32, pixel: bool) {
 			}),
 	);
 	items.push(
-		MenuItem::new("Actual size")
+		MenuItem::new(tr!("git.diff_media.actual_size"))
 			.lead(Icon::ZoomIn)
 			.on_click(move |app: &mut Tern| {
 				if let Some(ImageMut { ui, view }) = self::image(app, image) {

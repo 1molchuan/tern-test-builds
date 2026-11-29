@@ -349,7 +349,7 @@ fn lister(queue: &Queue, tx: &flume::Sender<Msg>) {
 				excludes: generation,
 			} => {
 				let result = if link && is_loop(&root, &path) {
-					Err(String::from("Loop"))
+					Err(crate::proto::LIST_LOOP.to_owned())
 				} else {
 					let matcher = repo.as_ref().and_then(|repo| {
 						let fresh = excludes
@@ -414,12 +414,12 @@ pub fn project_root(dir: &Path) -> PathBuf {
 	}
 }
 
-/// An I/O error as a person reads it (no "(os error 13)").
+/// A listing protocol error without the numeric OS error suffix.
 pub fn io_message(e: &std::io::Error) -> String {
 	match e.kind() {
-		std::io::ErrorKind::PermissionDenied => String::from("No permission"),
-		std::io::ErrorKind::NotFound => String::from("No such file or directory"),
-		std::io::ErrorKind::NotADirectory => String::from("Not a folder"),
+		std::io::ErrorKind::PermissionDenied => crate::proto::LIST_PERMISSION_DENIED.to_owned(),
+		std::io::ErrorKind::NotFound => crate::proto::LIST_NOT_FOUND.to_owned(),
+		std::io::ErrorKind::NotADirectory => crate::proto::LIST_NOT_A_FOLDER.to_owned(),
 		_ => {
 			let text = e.to_string();
 			match text.find(" (os error") {
@@ -856,7 +856,7 @@ impl Main {
 		let session = self.sessions;
 		let error = match std::fs::metadata(&path) {
 			Ok(m) if m.is_dir() => None,
-			Ok(_) => Some(String::from("Not a folder")),
+			Ok(_) => Some(crate::proto::LIST_NOT_A_FOLDER.to_owned()),
 			Err(e) => Some(io_message(&e)),
 		};
 		let repo = repo_context(&path);

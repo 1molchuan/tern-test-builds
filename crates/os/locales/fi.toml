@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "kuvaajia saapui yli {limit}"
+send_invalid = "kuvaajia lähetettäessä tarvitaan vähintään 1 tavu, ja kuvaajia saa olla enintään {limit}"
+
+[permissions]
+group = "ryhmällä {gid} on kirjoitusoikeus ja siinä on muitakin jäseniä kuin käyttäjä"
+others = "muilla on kirjoitusoikeus"
+owner = "omistaja on uid {uid}, ei käyttäjä eikä root"
+
+[watch]
+nul = "polussa on NUL-tavu"
+operation = "{operation} epäonnistui"
+root_encoding = "juuri ei ole koodauksessa {encoding}"

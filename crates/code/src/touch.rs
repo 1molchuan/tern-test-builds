@@ -47,19 +47,21 @@ enum StripKey {
 }
 
 /// The strip's keys: the key, its label and its name.
-const STRIP: [(StripKey, &str, &str); 11] = [
-	(StripKey::Indent(false), "⇥", "Indent"),
-	(StripKey::Indent(true), "⇤", "Outdent"),
-	(StripKey::Text("{"), "{", "Left brace"),
-	(StripKey::Text("}"), "}", "Right brace"),
-	(StripKey::Text("("), "(", "Left parenthesis"),
-	(StripKey::Text(")"), ")", "Right parenthesis"),
-	(StripKey::Text(":"), ":", "Colon"),
-	(StripKey::Text(";"), ";", "Semicolon"),
-	(StripKey::Text("\""), "\"", "Quote"),
-	(StripKey::Text("="), "=", "Equals"),
-	(StripKey::Find, "", "Find"),
-];
+fn strip() -> [(StripKey, &'static str, std::borrow::Cow<'static, str>); 11] {
+	[
+		(StripKey::Indent(false), "⇥", stencil_i18n::tr!("touch.indent")),
+		(StripKey::Indent(true), "⇤", stencil_i18n::tr!("touch.outdent")),
+		(StripKey::Text("{"), "{", stencil_i18n::tr!("touch.left_brace")),
+		(StripKey::Text("}"), "}", stencil_i18n::tr!("touch.right_brace")),
+		(StripKey::Text("("), "(", stencil_i18n::tr!("touch.left_paren")),
+		(StripKey::Text(")"), ")", stencil_i18n::tr!("touch.right_paren")),
+		(StripKey::Text(":"), ":", stencil_i18n::tr!("touch.colon")),
+		(StripKey::Text(";"), ";", stencil_i18n::tr!("touch.semicolon")),
+		(StripKey::Text("\""), "\"", stencil_i18n::tr!("touch.quote")),
+		(StripKey::Text("="), "=", stencil_i18n::tr!("touch.equals")),
+		(StripKey::Find, "", stencil_i18n::tr!("find.find")),
+	]
+}
 
 impl CodeView {
 	/// Mounts the key strip (hidden until the text has the keyboard:
@@ -70,14 +72,14 @@ impl CodeView {
 		}
 		let (id, slot) = (self.id, self.slot);
 		let r = ui!(ui, self.nodes.root =>
-			<div class="ed-keys" role="toolbar" aria-label="Code keys"
+			<div class="ed-keys" role="toolbar" aria-label={stencil_i18n::tr!("touch.keys")}
 				on:pointerdown={|_app: &mut A, ev| {
 					// The keyboard stays up.
 					ev.keep_focus();
 					ev.stop();
 				}}/>
 		);
-		for (key, label, name) in STRIP {
+		for (key, label, name) in strip() {
 			let b = ui!(ui, r.root =>
 				<button class="ed-key tp-press tp-btn" aria-label={name}
 					on:click={move |app: &mut A, _| strip_key(app, id, slot, key)}>{label}</button>
@@ -149,7 +151,7 @@ impl CodeView {
 		};
 		let key = (h.new.start, h.old.start);
 		let r = ui!(ui, self.nodes.root =>
-			<div class="ed-hbar" role="toolbar" aria-label="Change"
+			<div class="ed-hbar" role="toolbar" aria-label={stencil_i18n::tr!("changes.change")}
 				on:pointerdown={|_app: &mut A, ev| {
 					ev.keep_focus();
 					ev.stop();
@@ -179,25 +181,25 @@ impl CodeView {
 			Kind::Deleted => "del",
 		};
 		ui.set_attr(node, "data-kind", tone);
-		ui!(ui, node => <span class="ed-hbar-n">{format!("Hunk {}/{n}", i + 1)}</span>);
+		ui!(ui, node => <span class="ed-hbar-n">{stencil_i18n::tr!("touch.hunk", current = i + 1, total = n)}</span>);
 		ui!(ui, node => <span class="ed-hbar-sp"/>);
 		if !h.old.is_empty() {
 			let shown = self.inline_shown() && self.expanded(h);
 			ui!(ui, node =>
 				<button class="ed-hbar-b tp-press tp-btn"
-					on:click={move |app: &mut A, _| show_old(app, id, slot, key)}>{if shown { "Hide Old" } else { "Show Old" }}</button>
+					on:click={move |app: &mut A, _| show_old(app, id, slot, key)}>{if shown { stencil_i18n::tr!("touch.hide_old") } else { stencil_i18n::tr!("touch.show_old") }}</button>
 			);
 		}
 		if self.git.changes.can_stage() {
 			ui!(ui, node =>
 				<button class="ed-hbar-b stage tp-press tp-btn"
-					on:click={move |app: &mut A, _| stage(app, id, slot, key)}>"+ Stage"</button>
+					on:click={move |app: &mut A, _| stage(app, id, slot, key)}>{stencil_i18n::tr!("touch.stage")}</button>
 			);
 		}
 		if !doc.read_only() {
 			ui!(ui, node =>
 				<button class="ed-hbar-b revert tp-press tp-btn"
-					on:click={move |app: &mut A, _| revert(app, id, slot, key)}>"Revert"</button>
+					on:click={move |app: &mut A, _| revert(app, id, slot, key)}>{stencil_i18n::tr!("changes.revert")}</button>
 			);
 		}
 	}

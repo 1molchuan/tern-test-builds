@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "Diagnose ist nicht initialisiert (`stencil_trace::init`)"
+no_log_directory = "Kein Protokollordner vorhanden ({variable} setzen)"
+already_recording = "Aufzeichnung nach {path} läuft bereits"
+finishing = "Das letzte Profil wird noch geschrieben"
+no_writer = "Kein Schreibthread verfügbar: {detail}"

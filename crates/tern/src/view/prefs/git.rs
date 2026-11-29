@@ -214,69 +214,65 @@ pub(super) fn build(app: &mut Tern) {
 
 /// Fetching, history and new repositories.
 fn fetching(app: &mut Tern) {
-	let sec = section(app, "Fetching");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.fetching"));
 	stepper(
 		app,
 		sec,
-		"Auto-fetch",
-		"Fetch every remote of the repositories git blocks show, in the background, at this \
-		 interval.",
+		&stencil_i18n::tr!("prefs.git.auto_fetch"),
+		&stencil_i18n::tr!("prefs.git.fetch_every_remote_of_the_repositories_git"),
 		|s| wide(s.git.auto_fetch_minutes),
 		|s, v| s.git.auto_fetch_minutes = narrow(v),
-		Steps { min: 0, max: 120, step: 1, unit: "min", zero: Some("Off") },
+		Steps::new(0, 120, 1)
+			.unit(stencil_i18n::tr!("prefs.units.min"))
+			.zero(stencil_i18n::tr!("prefs.zero.off")),
 	);
 	switch(
 		app,
 		sec,
-		"Prune on fetch",
-		"Remove remote-tracking branches deleted on the remote.",
+		&stencil_i18n::tr!("prefs.git.prune_on_fetch"),
+		&stencil_i18n::tr!("prefs.git.remove_remote_tracking_branches_deleted_on_the"),
 		|s| s.git.auto_prune,
 		|s, v| s.git.auto_prune = v,
 	);
 	segmented(
 		app,
 		sec,
-		"Pull button",
-		"How the git block toolbar's Pull integrates the upstream.",
+		&stencil_i18n::tr!("prefs.git.pull_button"),
+		&stencil_i18n::tr!("prefs.git.how_the_git_block_toolbar_s_pull"),
 		&[
-			(PullMode::FetchAll, "Fetch only"),
-			(PullMode::FastForward, "Fast-forward"),
-			(PullMode::FastForwardOnly, "FF only"),
-			(PullMode::Rebase, "Rebase"),
+			(PullMode::FetchAll, &stencil_i18n::tr!("prefs.git.fetch_only")),
+			(PullMode::FastForward, &stencil_i18n::tr!("prefs.git.fast_forward")),
+			(PullMode::FastForwardOnly, &stencil_i18n::tr!("prefs.git.ff_only")),
+			(PullMode::Rebase, &stencil_i18n::tr!("prefs.git.rebase")),
 		],
 		|s| s.git.pull_mode,
 		|s, v| s.git.pull_mode = v,
 	);
 
-	let sec = section(app, "History");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.history"));
 	stepper(
 		app,
 		sec,
-		"Commits loaded first",
-		"History depth read when a repository opens.",
+		&stencil_i18n::tr!("prefs.git.commits_loaded_first"),
+		&stencil_i18n::tr!("prefs.git.history_depth_read_when_a_repository_opens"),
 		|s| i64::try_from(s.git.initial_commits).unwrap_or(i64::MAX),
 		|s, v| s.git.initial_commits = usize::try_from(v).unwrap_or(MIN_INITIAL_COMMITS),
-		Steps {
-			min:  i64::try_from(MIN_INITIAL_COMMITS).unwrap_or(200),
-			max:  50_000,
-			step: 100,
-			unit: "commits",
-			zero: None,
-		},
+		Steps::new(i64::try_from(MIN_INITIAL_COMMITS).unwrap_or(200), 50_000, 100)
+			.unit(stencil_i18n::tr!("prefs.units.commits")),
 	);
 	switch(
 		app,
 		sec,
-		"Load more while scrolling",
-		"Read older history as you near the end of the graph.",
+		&stencil_i18n::tr!("prefs.git.load_more_while_scrolling"),
+		&stencil_i18n::tr!("prefs.git.read_older_history_as_you_near_the"),
 		|s| s.git.lazy_load_commits,
 		|s, v| s.git.lazy_load_commits = v,
 	);
 	text(
 		app,
 		sec,
-		"Default branch",
-		"The first branch of repositories you create.",
+		&stencil_i18n::tr!("prefs.git.default_branch"),
+		&stencil_i18n::tr!("prefs.git.the_first_branch_of_repositories_you_create"),
 		"main",
 		|s| s.git.default_branch_name.clone(),
 		|s, v| s.git.default_branch_name = v,
@@ -285,67 +281,67 @@ fn fetching(app: &mut Tern) {
 
 /// Graph columns, diffs, encoding and panel sizes.
 fn views(app: &mut Tern) {
-	let sec = section(app, "Graph columns");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.graph_columns"));
 	switch(
 		app,
 		sec,
-		"Author",
-		"Avatar and name of each commit's author.",
+		&stencil_i18n::tr!("prefs.git.author"),
+		&stencil_i18n::tr!("prefs.git.avatar_and_name_of_each_commit_s"),
 		|s| s.git.show_commit_author,
 		|s, v| s.git.show_commit_author = v,
 	);
 	switch(
 		app,
 		sec,
-		"Date",
-		"When each commit was made.",
+		&stencil_i18n::tr!("prefs.git.date"),
+		&stencil_i18n::tr!("prefs.git.when_each_commit_was_made"),
 		|s| s.git.show_commit_date,
 		|s, v| s.git.show_commit_date = v,
 	);
 	switch(
 		app,
 		sec,
-		"SHA",
-		"The abbreviated commit id.",
+		&stencil_i18n::tr!("prefs.git.sha"),
+		&stencil_i18n::tr!("prefs.git.the_abbreviated_commit_id"),
 		|s| s.git.show_commit_sha,
 		|s, v| s.git.show_commit_sha = v,
 	);
 
-	let sec = section(app, "Diffs");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.diffs"));
 	switch(
 		app,
 		sec,
-		"Side by side",
-		"Old and new in two columns (else unified).",
+		&stencil_i18n::tr!("prefs.git.side_by_side"),
+		&stencil_i18n::tr!("prefs.git.old_and_new_in_two_columns_else"),
 		|s| s.git.diff_split,
 		|s, v| s.git.diff_split = v,
 	);
 	switch(
 		app,
 		sec,
-		"Open as whole file",
-		"Show the full file instead of the changed hunks.",
+		&stencil_i18n::tr!("prefs.git.open_as_whole_file"),
+		&stencil_i18n::tr!("prefs.git.show_the_full_file_instead_of_the"),
 		|s| s.git.diff_file_view,
 		|s, v| s.git.diff_file_view = v,
 	);
 	switch(
 		app,
 		sec,
-		"File tree",
-		"List changed files as a folder tree (else flat paths).",
+		&stencil_i18n::tr!("prefs.git.file_tree"),
+		&stencil_i18n::tr!("prefs.git.list_changed_files_as_a_folder_tree"),
 		|s| s.git.path_tree,
 		|s, v| s.git.path_tree = v,
 	);
 	segmented(
 		app,
 		sec,
-		"Text encoding",
-		"How blob bytes decode to text in diffs and file views, in every repository.",
-		&[(Encoding::Utf8, "UTF-8"), (Encoding::Latin1, "Latin-1 (ISO-8859-1)")],
+		&stencil_i18n::tr!("prefs.git.text_encoding"),
+		&stencil_i18n::tr!("prefs.git.how_blob_bytes_decode_to_text_in"),
+		&[(Encoding::Utf8, &stencil_i18n::tr!("prefs.git.utf_8")), (Encoding::Latin1, &stencil_i18n::tr!("prefs.git.latin_1_iso_8859_1"))],
 		|s| s.git.encoding,
 		|s, v| s.git.encoding = v,
 	);
-	let ctl = actions(app, sec, "Panel sizes", "The graph's column widths and the inspector width.");
+	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.git.panel_sizes"), &stencil_i18n::tr!("prefs.git.the_graph_s_column_widths_and_the"));
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
@@ -356,7 +352,7 @@ fn views(app: &mut Tern) {
 			s.message_column_width = d.message_column_width;
 			s.inspector_width = d.inspector_width;
 			save(app, At::Client);
-		}}><i:rewind/>"Reset sizes"</button>
+		}}><i:rewind/>{stencil_i18n::tr!("prefs.git.reset_sizes")}</button>
 	);
 }
 
@@ -364,7 +360,7 @@ fn views(app: &mut Tern) {
 
 /// Profiles: the identity radio list and the add form.
 fn profiles(app: &mut Tern) {
-	let sec = section(app, "Commit identity");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.commit_identity"));
 	let settings = &app.session.settings.git;
 	let (list, picked) = (settings.profiles.clone(), settings.profile.clone());
 	let ui = &mut app.ui;
@@ -379,7 +375,7 @@ fn profiles(app: &mut Tern) {
 			}}>
 			<span class="radio"/>
 			<span class="gp-prof-ic"><i:branch/></span>
-			<span class="who"><span class="t">"Git configuration"</span><span class="s">"user.name and user.email from git config"</span></span>
+			<span class="who"><span class="t">{stencil_i18n::tr!("prefs.git.git_configuration")}</span><span class="s">{stencil_i18n::tr!("prefs.git.user_name_and_user_email_from_git")}</span></span>
 		</button>
 	);
 	for profile in list {
@@ -407,7 +403,7 @@ fn profiles(app: &mut Tern) {
 					<span class="t">{profile.name.clone()}</span>
 					<span class="s">{format!("{} <{}>", profile.identity.name, profile.identity.email)}</span>
 				</span>
-				<span class="icon-btn del" title="Delete profile  ⌫" aria-hidden="true"
+				<span class="icon-btn del" title={stencil_i18n::tr!("prefs.git.delete_profile")} aria-hidden="true"
 					on:click={move |app: &mut Tern, ev: &mut Event| {
 						ev.stop();
 						delete_profile(app, &del);
@@ -420,14 +416,14 @@ fn profiles(app: &mut Tern) {
 	// One Tab stop: ↑↓ choose another identity.
 	focus::roving(ui, group, Axis::Column);
 
-	let sec = section(app, "Add a profile");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.add_a_profile"));
 	let ui = &mut app.ui;
 	let r = ui!(ui, sec =>
 		<div class="gp-add">
 			<div class="gp-add-grid">
-				<label class="gp-fld"><span>"Profile"</span><input ref=name class="pf-in" placeholder="Work" autocomplete="off" spellcheck="false"/></label>
-				<label class="gp-fld"><span>"Author name"</span><input ref=author class="pf-in" placeholder="Ada Lovelace" autocomplete="off" spellcheck="false"/></label>
-				<label class="gp-fld"><span>"Email"</span><input ref=email class="pf-in" placeholder="ada@example.com" autocomplete="off" spellcheck="false"/></label>
+				<label class="gp-fld"><span>{stencil_i18n::tr!("prefs.git.profile")}</span><input ref=name class="pf-in" placeholder={stencil_i18n::tr!("prefs.git.work")} autocomplete="off" spellcheck="false"/></label>
+				<label class="gp-fld"><span>{stencil_i18n::tr!("prefs.git.author_name")}</span><input ref=author class="pf-in" placeholder={stencil_i18n::tr!("prefs.git.ada_lovelace")} autocomplete="off" spellcheck="false"/></label>
+				<label class="gp-fld"><span>{stencil_i18n::tr!("prefs.git.email")}</span><input ref=email class="pf-in" placeholder={stencil_i18n::tr!("prefs.git.ada_example_com")} autocomplete="off" spellcheck="false"/></label>
 			</div>
 			<div ref=foot class="gp-add-foot">
 				<span ref=error class="gp-err"/>
@@ -440,7 +436,7 @@ fn profiles(app: &mut Tern) {
 		let (n, a, e) = (value(app, name), value(app, author), value(app, email));
 		let problem = profile_problem(&app.session.settings.git.profiles, &n, &a, &e);
 		if let Some(problem) = problem {
-			app.ui.set_text(error, problem);
+			app.ui.set_text(error, &problem);
 			return;
 		}
 		let s = &mut app.session.settings.git;
@@ -451,7 +447,7 @@ fn profiles(app: &mut Tern) {
 			.push(Profile { name: n, identity: Identity { name: a, email: e } });
 		save(app, At::Client);
 	};
-	let button = kit::EditableList::add(ui, r.foot, Icon::Plus, "Add profile", add);
+	let button = kit::EditableList::add(ui, r.foot, Icon::Plus, &stencil_i18n::tr!("prefs.git.add_profile"), add);
 	ui.add_class(button, "accent");
 	for input in [name, author, email] {
 		ui.on(input, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
@@ -480,15 +476,15 @@ fn profile_problem(
 	name: &str,
 	author: &str,
 	email: &str,
-) -> Option<&'static str> {
+) -> Option<std::borrow::Cow<'static, str>> {
 	if name.is_empty() || author.is_empty() || email.is_empty() {
-		return Some("Fill in all three fields");
+		return Some(stencil_i18n::tr!("prefs.git.fill_in_all_three_fields"));
 	}
 	if profiles.iter().any(|p| p.name == name) {
-		return Some("A profile with that name exists");
+		return Some(stencil_i18n::tr!("prefs.git.a_profile_with_that_name_exists"));
 	}
 	if !email.contains('@') || email.contains(char::is_whitespace) {
-		return Some("That email looks wrong");
+		return Some(stencil_i18n::tr!("prefs.git.that_email_looks_wrong"));
 	}
 	None
 }
@@ -532,12 +528,12 @@ fn path(
 /// public key where git runs here, else that the host's git, SSH agent
 /// and gpg run there.
 fn ssh(app: &mut Tern) {
-	let sec = section(app, "SSH");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.ssh"));
 	switch(
 		app,
 		sec,
-		"Use the SSH agent",
-		"Authenticate to SSH remotes through the system agent and ~/.ssh/config.",
+		&stencil_i18n::tr!("prefs.git.use_the_ssh_agent"),
+		&stencil_i18n::tr!("prefs.git.authenticate_to_ssh_remotes_through_the_system"),
 		|s| s.git.use_local_ssh_agent,
 		|s, v| s.git.use_local_ssh_agent = v,
 	);
@@ -547,7 +543,7 @@ fn ssh(app: &mut Tern) {
 	} else {
 		let ui = &mut app.ui;
 		ui!(ui, sec =>
-			<div class="pf-status"><i:info/><span>"Git, the SSH agent and gpg run on the host."</span></div>
+			<div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.git.git_the_ssh_agent_and_gpg_run")}</span></div>
 		);
 	}
 }
@@ -558,8 +554,8 @@ fn ssh_keys(app: &mut Tern, sec: NodeId) {
 	path(
 		app,
 		sec,
-		"Private key",
-		"Used when the agent is off.",
+		&stencil_i18n::tr!("prefs.git.private_key"),
+		&stencil_i18n::tr!("prefs.git.used_when_the_agent_is_off"),
 		"~/.ssh/id_ed25519",
 		|s| s.git.ssh_private_key.clone(),
 		|s, v| s.git.ssh_private_key = v,
@@ -567,13 +563,13 @@ fn ssh_keys(app: &mut Tern, sec: NodeId) {
 	path(
 		app,
 		sec,
-		"Public key",
-		"Add it to your git host.",
+		&stencil_i18n::tr!("prefs.git.public_key"),
+		&stencil_i18n::tr!("prefs.git.add_it_to_your_git_host"),
 		"~/.ssh/id_ed25519.pub",
 		|s| s.git.ssh_public_key.clone(),
 		|s, v| s.git.ssh_public_key = v,
 	);
-	let ctl = actions(app, sec, "Copy public key", "Puts the public key on the clipboard.");
+	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.git.copy_public_key"), &stencil_i18n::tr!("prefs.git.puts_the_public_key_on_the_clipboard"));
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
@@ -585,25 +581,25 @@ fn ssh_keys(app: &mut Tern, sec: NodeId) {
 					if !text.trim().is_empty() && let Err(error) = result {
 						tracing::warn!(path = %file.display(), error = %error, "cannot read the public key");
 					}
-					app.session.repos.notes.push(Level::Error, "No public key to copy", "choose the .pub file first");
+					app.session.repos.notes.push(Level::Error, stencil_i18n::tr!("prefs.git.no_public_key_to_copy"), stencil_i18n::tr!("prefs.git.choose_the_pub_file_first"));
 					app.render();
 				},
 			}
-		}}><i:copy/>"Copy"</button>
+		}}><i:copy/>{stencil_i18n::tr!("prefs.git.copy")}</button>
 	);
 }
 
 /// Signing: the GPG program (where git runs here) and key, and what signs
 /// by default.
 fn signing(app: &mut Tern) {
-	let sec = section(app, "Signing");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.signing"));
 	#[cfg(desktop)]
 	if runs_git_here(LOCAL) {
 		path(
 			app,
 			sec,
-			"GPG program",
-			"gpg, or the full path to it.",
+			&stencil_i18n::tr!("prefs.git.gpg_program"),
+			&stencil_i18n::tr!("prefs.git.gpg_or_the_full_path_to_it"),
 			"gpg",
 			|s| s.git.gpg_program.clone(),
 			|s, v| s.git.gpg_program = v,
@@ -612,25 +608,25 @@ fn signing(app: &mut Tern) {
 	text(
 		app,
 		sec,
-		"Signing key",
-		"Key id; empty uses git's user.signingkey.",
-		"Default key",
+		&stencil_i18n::tr!("prefs.git.signing_key"),
+		&stencil_i18n::tr!("prefs.git.key_id_empty_uses_git_s_user"),
+		&stencil_i18n::tr!("prefs.git.default_key"),
 		|s| s.git.gpg_key_id.clone(),
 		|s, v| s.git.gpg_key_id = v,
 	);
 	switch(
 		app,
 		sec,
-		"Sign commits",
-		"Add -S to every commit.",
+		&stencil_i18n::tr!("prefs.git.sign_commits"),
+		&stencil_i18n::tr!("prefs.git.add_s_to_every_commit"),
 		|s| s.git.sign_commits_by_default,
 		|s, v| s.git.sign_commits_by_default = v,
 	);
 	switch(
 		app,
 		sec,
-		"Sign tags",
-		"Create signed (-s) tags.",
+		&stencil_i18n::tr!("prefs.git.sign_tags"),
+		&stencil_i18n::tr!("prefs.git.create_signed_s_tags"),
 		|s| s.git.sign_tags_by_default,
 		|s, v| s.git.sign_tags_by_default = v,
 	);
@@ -645,20 +641,20 @@ fn tools(app: &mut Tern) {
 	if runs_git_here(LOCAL) {
 		programs(app);
 	}
-	let sec = section(app, "Git notifications");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.git_notifications"));
 	switch(
 		app,
 		sec,
-		"Operation succeeded",
-		"Checkouts, commits, pushes…",
+		&stencil_i18n::tr!("prefs.git.operation_succeeded"),
+		&stencil_i18n::tr!("prefs.git.checkouts_commits_pushes"),
 		|s| s.git.notify_operation_success,
 		|s, v| s.git.notify_operation_success = v,
 	);
 	switch(
 		app,
 		sec,
-		"Operation failed",
-		"With git's error message.",
+		&stencil_i18n::tr!("prefs.git.operation_failed"),
+		&stencil_i18n::tr!("prefs.git.with_git_s_error_message"),
 		|s| s.git.notify_operation_failure,
 		|s, v| s.git.notify_operation_failure = v,
 	);
@@ -667,48 +663,48 @@ fn tools(app: &mut Tern) {
 /// This machine's external editor and git executable.
 #[cfg(desktop)]
 fn programs(app: &mut Tern) {
-	let sec = section(app, "External editor");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.external_editor"));
 	text(
 		app,
 		sec,
-		"Editor",
-		"Runs with the file or repository path; empty uses the system handler.",
-		"code --wait",
+		&stencil_i18n::tr!("prefs.git.editor"),
+		&stencil_i18n::tr!("prefs.git.runs_with_the_file_or_repository_path"),
+		&stencil_i18n::tr!("prefs.git.code_wait"),
 		|s| s.git.external_editor.clone(),
 		|s, v| s.git.external_editor = v,
 	);
 	let has_repo = focused_here(app).is_some();
 	let hint = if has_repo {
-		"Opens the focused repository."
+		&stencil_i18n::tr!("prefs.git.opens_the_focused_repository")
 	} else {
-		"Focus a git block or a terminal in a checkout on this machine to try it."
+		&stencil_i18n::tr!("prefs.git.focus_a_git_block_or_a_terminal")
 	};
-	let ctl = actions(app, sec, "Try it", hint);
+	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.git.try_it"), hint);
 	let ui = &mut app.ui;
 	let open = ui!(ui, ctl =>
 		<button class="btn sm" on:click={|app: &mut Tern, _| {
 			if let Some(origin) = focused_here(app) {
 				menus::external_editor(app, &origin, None);
 			}
-		}}><i:open/>"Open editor"</button>
+		}}><i:open/>{stencil_i18n::tr!("prefs.git.open_editor")}</button>
 	)
 	.root;
 	ui.set_attr(open, "disabled", !has_repo);
 
-	let sec = section(app, "Git executable");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.git_executable"));
 	switch(
 		app,
 		sec,
-		"Custom git executable",
-		"Run the program below instead of git from PATH.",
+		&stencil_i18n::tr!("prefs.git.custom_git_executable"),
+		&stencil_i18n::tr!("prefs.git.run_the_program_below_instead_of_git"),
 		|s| s.git.use_git_executable,
 		|s, v| s.git.use_git_executable = v,
 	);
 	path(
 		app,
 		sec,
-		"Git executable",
-		"Path or command name.",
+		&stencil_i18n::tr!("prefs.git.git_executable"),
+		&stencil_i18n::tr!("prefs.git.path_or_command_name"),
 		"git",
 		|s| s.git.git_executable.clone(),
 		|s, v| s.git.git_executable = v,
@@ -726,13 +722,12 @@ fn focused_here(app: &Tern) -> Option<Origin> {
 
 /// AI: the omp model that explains commits, writes messages and stages.
 fn ai(app: &mut Tern) {
-	let sec = section(app, "AI assistant");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.ai_assistant"));
 	text(
 		app,
 		sec,
-		"Model",
-		"Runs through omp with its sign-ins: an omp model or role. Empty uses omp's commit role, \
-		 else its smol role.",
+		&stencil_i18n::tr!("prefs.git.model"),
+		&stencil_i18n::tr!("prefs.git.runs_through_omp_with_its_sign_ins"),
 		DEFAULT_MODEL,
 		|s| s.git.ai_model.clone(),
 		|s, v| s.git.ai_model = v,
@@ -777,23 +772,23 @@ fn repo_state(app: &mut Tern) -> Option<(String, Option<RepoPrefs>)> {
 /// sparse checkout.
 fn repository(app: &mut Tern) {
 	let state = repo_state(app);
-	let sec = section(app, "Repository");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.repository"));
 	let ui = &mut app.ui;
 	match &state {
 		None => {
 			ui!(ui, sec =>
-				<div class="pf-status"><i:info/><span>"No repository: focus a git block or a terminal in a checkout to set up its git-flow, LFS and sparse checkout."</span></div>
+				<div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.git.no_repository_focus_a_git_block_or")}</span></div>
 			);
 		},
 		Some((name, None)) => {
 			ui!(ui, sec =>
-				<div class="pf-status loading"><i class="gp-spin"/><span>"Reading repository settings…"</span>
+				<div class="pf-status loading"><i class="gp-spin"/><span>{stencil_i18n::tr!("prefs.git.reading_repository_settings")}</span>
 					<span class="dim">{name.clone()}</span></div>
 			);
 		},
 		Some((name, Some(_))) => {
 			ui!(ui, sec =>
-				<div class="pf-status ok"><i:check/><span>"The focused repository"</span>
+				<div class="pf-status ok"><i:check/><span>{stencil_i18n::tr!("prefs.git.the_focused_repository")}</span>
 					<span class="dim">{name.clone()}</span></div>
 			);
 		},
@@ -809,12 +804,12 @@ fn repository(app: &mut Tern) {
 /// Git-flow: its state in the focused repository (`prefs`, once read),
 /// the branch names and prefixes, initialization.
 fn gitflow(app: &mut Tern, prefs: Option<&RepoPrefs>) {
-	let sec = section(app, "Git-flow");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.git_flow"));
 	let current = prefs.and_then(|p| p.gitflow.clone());
 	let ui = &mut app.ui;
 	if let Some(flow) = &current {
 		ui!(ui, sec =>
-			<div class="pf-status ok"><i:check/><span>"Initialized in this repository"</span>
+			<div class="pf-status ok"><i:check/><span>{stencil_i18n::tr!("prefs.git.initialized_in_this_repository")}</span>
 				<span class="dim">{format!("{} · {}", flow.main, flow.develop)}</span></div>
 		);
 		let grid = ui!(ui, sec => <dl class="pf-dl"/>).root;
@@ -823,68 +818,68 @@ fn gitflow(app: &mut Tern, prefs: Option<&RepoPrefs>) {
 			ui!(ui, grid => <dd>{v}</dd>);
 		}
 	} else if prefs.is_some() {
-		ui!(ui, sec => <div class="pf-status"><i:info/><span>"git-flow is not set up here yet"</span></div>);
+		ui!(ui, sec => <div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.git.git_flow_is_not_set_up_here")}</span></div>);
 	}
 	let hint = if current.is_some() {
-		"Default for other repositories."
+		stencil_i18n::tr!("prefs.git.default_for_other_repositories")
 	} else {
-		""
+		"".into()
 	};
 	let fields: [(&str, &str, Get<String>, Set<String>); 5] = [
-		("Production branch", "main", |s| s.git.gitflow.main.clone(), |s, v| s.git.gitflow.main = v),
+		(&stencil_i18n::tr!("prefs.git.production_branch"), "main", |s| s.git.gitflow.main.clone(), |s, v| s.git.gitflow.main = v),
 		(
-			"Development branch",
+			&stencil_i18n::tr!("prefs.git.development_branch"),
 			"develop",
 			|s| s.git.gitflow.develop.clone(),
 			|s, v| s.git.gitflow.develop = v,
 		),
 		(
-			"Feature prefix",
+			&stencil_i18n::tr!("prefs.git.feature_prefix"),
 			"feature/",
 			|s| s.git.gitflow.feature.clone(),
 			|s, v| s.git.gitflow.feature = v,
 		),
 		(
-			"Release prefix",
+			&stencil_i18n::tr!("prefs.git.release_prefix"),
 			"release/",
 			|s| s.git.gitflow.release.clone(),
 			|s, v| s.git.gitflow.release = v,
 		),
 		(
-			"Hotfix prefix",
+			&stencil_i18n::tr!("prefs.git.hotfix_prefix"),
 			"hotfix/",
 			|s| s.git.gitflow.hotfix.clone(),
 			|s, v| s.git.gitflow.hotfix = v,
 		),
 	];
 	for (label, placeholder, get, set) in fields {
-		text(app, sec, label, hint, placeholder, get, set);
+		text(app, sec, label, &hint, placeholder, get, set);
 	}
 	if prefs.is_some() && current.is_none() {
 		let ctl = actions(
 			app,
 			sec,
-			"Initialize",
-			"Writes gitflow.* to .git/config and creates the development branch.",
+			&stencil_i18n::tr!("prefs.git.initialize"),
+			&stencil_i18n::tr!("prefs.git.writes_gitflow_to_git_config_and_creates"),
 		);
 		let ui = &mut app.ui;
 		ui!(ui, ctl =>
 			<button class="btn sm accent" on:click={|app: &mut Tern, _| {
 				let flow = app.session.settings.git.gitflow.clone();
 				run(app, Op::GitflowInit(flow));
-			}}><i:flow/>"Initialize git-flow"</button>
+			}}><i:flow/>{stencil_i18n::tr!("prefs.git.initialize_git_flow")}</button>
 		);
 	}
 }
 
 /// Label/value rows of a git-flow configuration.
-fn flow_rows(flow: &Gitflow) -> [(&'static str, String); 5] {
+fn flow_rows(flow: &Gitflow) -> [(std::borrow::Cow<'static, str>, String); 5] {
 	[
-		("Production", flow.main.clone()),
-		("Development", flow.develop.clone()),
-		("Features", flow.feature.clone()),
-		("Releases", flow.release.clone()),
-		("Hotfixes", flow.hotfix.clone()),
+		(stencil_i18n::tr!("prefs.git.production"), flow.main.clone()),
+		(stencil_i18n::tr!("prefs.git.development"), flow.develop.clone()),
+		(stencil_i18n::tr!("prefs.git.features"), flow.feature.clone()),
+		(stencil_i18n::tr!("prefs.git.releases"), flow.release.clone()),
+		(stencil_i18n::tr!("prefs.git.hotfixes"), flow.hotfix.clone()),
 	]
 }
 
@@ -899,15 +894,15 @@ fn track(app: &mut Tern, input: NodeId) {
 
 /// LFS: install state, tracked patterns, transfers.
 fn lfs(app: &mut Tern, prefs: &RepoPrefs) {
-	let sec = section(app, "Large file storage");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.large_file_storage"));
 	let ui = &mut app.ui;
 	if prefs.lfs_installed {
-		ui!(ui, sec => <div class="pf-status ok"><i:check/><span>"Git LFS is set up for this repository"</span></div>);
+		ui!(ui, sec => <div class="pf-status ok"><i:check/><span>{stencil_i18n::tr!("prefs.git.git_lfs_is_set_up_for_this")}</span></div>);
 	} else {
 		ui!(ui, sec =>
-			<div class="pf-status warn"><i:warn/><span>"Git LFS isn't set up. Install it, then run"</span>
-				<code class="mono">"git lfs install"</code>
-				<button class="icon-btn" title="Copy" aria-label="Copy git lfs install" on:click={|app: &mut Tern, _| menus::copy(app, "git lfs install")}><i:copy/></button>
+			<div class="pf-status warn"><i:warn/><span>{stencil_i18n::tr!("prefs.git.git_lfs_isn_t_set_up_install")}</span>
+				<code class="mono">{stencil_i18n::tr!("prefs.git.git_lfs_install")}</code>
+				<button class="icon-btn" title={stencil_i18n::tr!("prefs.git.copy")} aria-label={stencil_i18n::tr!("prefs.git.copy_git_lfs_install")} on:click={|app: &mut Tern, _| menus::copy(app, "git lfs install")}><i:copy/></button>
 			</div>
 		);
 	}
@@ -915,7 +910,7 @@ fn lfs(app: &mut Tern, prefs: &RepoPrefs) {
 		ui,
 		sec,
 		prefs.lfs_patterns.len(),
-		"No patterns yet: files are stored in git as usual.",
+		&stencil_i18n::tr!("prefs.git.no_patterns_yet_files_are_stored_in"),
 	);
 	for pattern in &prefs.lfs_patterns {
 		let p = pattern.clone();
@@ -927,14 +922,14 @@ fn lfs(app: &mut Tern, prefs: &RepoPrefs) {
 			ui,
 			row,
 			Icon::X,
-			"Stop tracking",
+			&stencil_i18n::tr!("prefs.git.stop_tracking"),
 			&label,
 			move |app: &mut Tern| run(app, Op::LfsUntrack(p.clone())),
 		);
 	}
 	let r = ui!(ui, sec =>
 		<div class="pf-inline">
-			<input ref=input class="pf-in" placeholder="*.psd" autocomplete="off" spellcheck="false"/>
+			<input ref=input class="pf-in" placeholder={stencil_i18n::tr!("prefs.git.psd")} autocomplete="off" spellcheck="false"/>
 		</div>
 	);
 	let input = r.input;
@@ -945,7 +940,7 @@ fn lfs(app: &mut Tern, prefs: &RepoPrefs) {
 			track(app, input);
 		}
 	});
-	let ctl = actions(app, sec, "Objects", "Download, upload or clean up LFS content.");
+	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.git.objects"), &stencil_i18n::tr!("prefs.git.download_upload_or_clean_up_lfs_content"));
 	let ui = &mut app.ui;
 	let group = ui!(ui, ctl => <div class="pf-btns"/>).root;
 	for op in LfsOp::ALL {
@@ -961,20 +956,20 @@ fn lfs(app: &mut Tern, prefs: &RepoPrefs) {
 
 /// Sparse checkout: its paths (`None`: off), apply, disable.
 fn sparse(app: &mut Tern, sparse: Option<&str>) {
-	let sec = section(app, "Sparse checkout");
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.sparse_checkout"));
 	let ui = &mut app.ui;
 	if sparse.is_some() {
-		ui!(ui, sec => <div class="pf-status ok"><i:check/><span>"Sparse checkout is on"</span></div>);
+		ui!(ui, sec => <div class="pf-status ok"><i:check/><span>{stencil_i18n::tr!("prefs.git.sparse_checkout_is_on")}</span></div>);
 	} else {
-		ui!(ui, sec => <div class="pf-status"><i:info/><span>"Every file is checked out"</span></div>);
+		ui!(ui, sec => <div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.git.every_file_is_checked_out")}</span></div>);
 	}
 	let r = ui!(ui, sec =>
 		<div class="gp-sparse">
 			<div ref=slot/>
-			<div class="pf-hint">"One directory per line; files at the top level always stay."</div>
+			<div class="pf-hint">{stencil_i18n::tr!("prefs.git.one_directory_per_line_files_at_the")}</div>
 			<div class="pf-btns">
-				<button ref=apply class="btn sm accent"><i:check/>"Apply"</button>
-				<button ref=off class="btn sm"><i:x/>"Disable"</button>
+				<button ref=apply class="btn sm accent"><i:check/>{stencil_i18n::tr!("prefs.git.apply")}</button>
+				<button ref=off class="btn sm"><i:x/>{stencil_i18n::tr!("prefs.git.disable")}</button>
 			</div>
 		</div>
 	);
@@ -982,7 +977,7 @@ fn sparse(app: &mut Tern, sparse: Option<&str>) {
 		stencil_kit::TextArea::default()
 			.value(sparse.unwrap_or_default())
 			.placeholder("src/app\ndocs")
-			.label("Sparse checkout paths")
+			.label(stencil_i18n::tr!("prefs.git.sparse_checkout_paths"))
 			.spellcheck(false)
 			.min_rows(7)
 			.submit_policy(stencil_kit::SubmitPolicy::Never),

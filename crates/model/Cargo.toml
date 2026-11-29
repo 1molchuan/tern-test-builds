@@ -16,6 +16,7 @@ stencil-color.workspace = true
 # Render nodes (`RenderNode`, `Scene::node`) draw the models.
 stencil-gfx = { workspace = true, features = ["custom-gpu"] }
 stencil-icons.workspace = true
+stencil-i18n.workspace = true
 stencil-image.workspace = true
 stencil-diagram-view.workspace = true
 stencil-kit.workspace = true

@@ -54,7 +54,7 @@
 //! OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 //! USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-use std::{cell::RefCell, f32::consts::TAU, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, f32::consts::TAU, rc::Rc, sync::Arc};
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -86,12 +86,12 @@ impl CaretShape {
 	pub const ALL: [Self; 4] = [Self::Block, Self::Soft, Self::Bar, Self::Underline];
 
 	/// Label for the picker.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> Cow<'static, str> {
 		match self {
-			Self::Block => "Block",
-			Self::Soft => "Soft",
-			Self::Bar => "Bar",
-			Self::Underline => "Underline",
+			Self::Block => stencil_i18n::tr!("caret.block"),
+			Self::Soft => stencil_i18n::tr!("caret.soft"),
+			Self::Bar => stencil_i18n::tr!("caret.bar"),
+			Self::Underline => stencil_i18n::tr!("caret.underline"),
 		}
 	}
 
@@ -158,14 +158,14 @@ impl Trail {
 		[Self::Off, Self::Warp, Self::Comet, Self::Blaze, Self::Sparks, Self::Echo];
 
 	/// Label for the picker.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> Cow<'static, str> {
 		match self {
-			Self::Off => "Off",
-			Self::Warp => "Warp",
-			Self::Comet => "Comet",
-			Self::Blaze => "Blaze",
-			Self::Sparks => "Sparks",
-			Self::Echo => "Echo",
+			Self::Off => stencil_i18n::tr!("caret.off"),
+			Self::Warp => stencil_i18n::tr!("caret.warp"),
+			Self::Comet => stencil_i18n::tr!("caret.comet"),
+			Self::Blaze => stencil_i18n::tr!("caret.blaze"),
+			Self::Sparks => stencil_i18n::tr!("caret.sparks"),
+			Self::Echo => stencil_i18n::tr!("caret.echo"),
 		}
 	}
 }
@@ -194,13 +194,13 @@ impl Pulse {
 		[Self::Off, Self::Ripple, Self::SonicBoom, Self::BoxRipple, Self::BoxBoom];
 
 	/// Label for the picker.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> Cow<'static, str> {
 		match self {
-			Self::Off => "Off",
-			Self::Ripple => "Ripple",
-			Self::SonicBoom => "Boom",
-			Self::BoxRipple => "Box ripple",
-			Self::BoxBoom => "Box boom",
+			Self::Off => stencil_i18n::tr!("caret.off"),
+			Self::Ripple => stencil_i18n::tr!("caret.ripple"),
+			Self::SonicBoom => stencil_i18n::tr!("caret.boom"),
+			Self::BoxRipple => stencil_i18n::tr!("caret.box_ripple"),
+			Self::BoxBoom => stencil_i18n::tr!("caret.box_boom"),
 		}
 	}
 }

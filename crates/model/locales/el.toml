@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Επαναφορά προβολής"
+reset_view_hint = "Επαναφορά προβολής  Διπλό κλικ"
+model = "Μοντέλο 3D"
+points = "{count, plural, one {# σημείο} other {# σημεία}}"
+lines = "{count, plural, one {# γραμμή} other {# γραμμές}}"
+triangles = "{count, plural, one {# τρίγωνο} other {# τρίγωνα}}"
+
+[navigation]
+examine = "Εξέταση"
+walk = "Περπάτημα"
+fly = "Πτήση"
+none = "Κανένα"
+
+[texture]
+unrecognized_image = "δεν είναι εικόνα που μπορεί να διαβάσει αυτό"

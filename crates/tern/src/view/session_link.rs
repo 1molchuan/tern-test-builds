@@ -23,6 +23,7 @@
 use std::path::{Path, PathBuf};
 
 use flume::{Receiver, TryRecvError};
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_window::ClipboardData;
 
@@ -182,9 +183,9 @@ pub fn copy(app: &mut Tern) {
 	let sub = if link.session.is_some() {
 		name
 	} else {
-		String::from("omp has not named its session yet: the link finds this block while it runs")
+		tr!("stage.session_link.omp_has_not_named_its_session_yet").into_owned()
 	};
-	stencil_kit::toast(&mut app.ui, "Copied link to session", &sub);
+	stencil_kit::toast(&mut app.ui, &tr!("stage.session_link.copied_link_to_session"), &sub);
 }
 
 /// `text` with HTML's markup characters escaped, for an element's text or a
@@ -216,8 +217,8 @@ pub fn open_url(app: &mut Tern, url: &str) -> bool {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Tern can't open this link",
-				"It is not a link to an omp session that this Tern understands.",
+				&tr!("stage.session_link.tern_can_t_open_this_link"),
+				&tr!("stage.session_link.it_is_not_a_link_to_an"),
 			);
 		},
 	}
@@ -236,8 +237,8 @@ fn open(app: &mut Tern, link: Link) {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
-					&format!("Not connected to {name}"),
-					"Connect to it in this window, then open the link again.",
+					&tr!("stage.session_link.not_connected_to", name = AsRef::<str>::as_ref(&name)),
+					&tr!("stage.session_link.connect_to_it_in_this_window_then"),
 				);
 				return;
 			},
@@ -297,7 +298,7 @@ fn ask_daemon(app: &mut Tern, link: Link) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't find the session",
+				&tr!("stage.session_link.couldn_t_find_the_session"),
 				&error.to_string(),
 			);
 		},
@@ -309,7 +310,7 @@ fn ask_daemon(app: &mut Tern, link: Link) {
 /// tray may ask, so the worker connects as one). Blocks.
 fn look_up(link: &Link) -> Found {
 	let Some(socket) = crate::daemon::socket_path() else {
-		return Found::Failed(String::from("no directory for the daemon's socket"));
+		return Found::Failed(tr!("stage.session_link.no_directory_for_the_daemon_s_socket").into_owned());
 	};
 	let client = match Client::connect_as(&socket, ClientKind::Cli, "") {
 		Ok((client, _)) => client,
@@ -324,7 +325,7 @@ fn look_up(link: &Link) -> Found {
 	};
 	match client.show(Show::Pane(pane)) {
 		Ok(true) => Found::Shown,
-		Ok(false) => Found::Failed(String::from("no Tern window took the session")),
+		Ok(false) => Found::Failed(tr!("stage.session_link.no_tern_window_took_the_session").into_owned()),
 		Err(error) => Found::Failed(error),
 	}
 }
@@ -367,7 +368,7 @@ pub fn poll(app: &mut Tern) {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
-					"Couldn't find the session",
+					&tr!("stage.session_link.couldn_t_find_the_session"),
 					&error,
 				);
 			},
@@ -386,8 +387,8 @@ fn resume(app: &mut Tern, host: HostId, session: Option<&str>) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"The chat is gone",
-			"Its block closed, and omp never said which session it was.",
+			&tr!("stage.session_link.the_chat_is_gone"),
+			&tr!("stage.session_link.its_block_closed_and_omp_never_said"),
 		);
 		return;
 	};
@@ -446,7 +447,7 @@ pub fn resume_confirmed(app: &mut Tern, host: HostId, file: &str) {
 	}
 	app.session
 		.new_tab_with(Launch { command: Some(line), ..Launch::default() });
-	stencil_kit::toast(&mut app.ui, "Resumed the session", "Its block had closed.");
+	stencil_kit::toast(&mut app.ui, &tr!("stage.session_link.resumed_the_session"), &tr!("stage.session_link.its_block_had_closed"));
 	super::notices::bring_forward(app, None);
 }
 
@@ -460,23 +461,31 @@ fn resumable(app: &mut Tern, host: HostId, file: &str) -> Option<(Option<u64>, S
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, title, why);
 	};
 	if host == LOCAL && !Path::new(file).is_file() {
-		fail(app, "The session is gone", &format!("{file} is no longer on {on}."));
+		fail(app, &tr!("stage.session_link.the_session_is_gone"), &tr!(
+			"stage.session_link.is_no_longer_on",
+			file = stencil_i18n::Arg::display(&file),
+			on = AsRef::<str>::as_ref(&on),
+		));
 		return None;
 	}
 	let space = if hosts::host_of(app.session.space) == host {
 		None
 	} else {
 		let Some(space) = app.session.host_spaces(host).first().map(|s| s.id) else {
-			let why = "Its host has no session open in this window.";
-			fail(app, "Couldn't resume the session", why);
+			let why = &tr!("stage.session_link.host_no_session");
+			fail(app, &tr!("stage.session_link.couldn_t_resume_the_session"), why);
 			return None;
 		};
 		Some(space)
 	};
 	let shell = shell_on(app, host);
 	let Some(line) = crate::cloud::resume_line(shell.as_deref(), file) else {
-		let why = format!("Tern doesn't know how {on}'s shell quotes {file}. Resume it there.");
-		fail(app, "Couldn't resume the session", &why);
+		let why = tr!(
+			"stage.session_link.tern_doesn_t_know_how_s_shell",
+			on = AsRef::<str>::as_ref(&on),
+			file = stencil_i18n::Arg::display(&file),
+		);
+		fail(app, &tr!("stage.session_link.couldn_t_resume_the_session"), &why);
 		return None;
 	};
 	Some((space, line))
@@ -501,7 +510,7 @@ fn shell_on(app: &Tern, host: HostId) -> Option<String> {
 fn host_label(app: &Tern, host: HostId) -> String {
 	match app.session.host(host) {
 		Some(h) if host != LOCAL => h.name.clone(),
-		_ => hosts::THIS_MACHINE.to_owned(),
+		_ => hosts::this_machine().into_owned(),
 	}
 }
 

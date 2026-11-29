@@ -1,0 +1,5 @@
+[error]
+not_enough_memory_to_process_the_patch = "Недостаточно памяти для обработки патча"
+patch_i_o_failed = "Ошибка ввода-вывода при работе с патчем: {detail}"
+the_patch_is_compressed_with_an_unsupported_method = "Патч сжат неподдерживаемым методом"
+the_patch_is_damaged_or_does_not_fit = "Патч повреждён или не подходит к исходным данным"

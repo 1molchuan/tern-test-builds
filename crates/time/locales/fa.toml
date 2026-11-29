@@ -1,0 +1,18 @@
+[ago.compact]
+now = "اکنون"
+minute = "{count} دق"
+hour = "{count} س"
+day = "{count} روز"
+week = "{count} هف"
+month = "{count} ماه"
+year = "{count} سال"
+
+[ago.prose]
+now = "همین حالا"
+yesterday = "دیروز"
+minute = "{count, plural, one {# دقیقه پیش} other {# دقیقه پیش}}"
+hour = "{count, plural, one {# ساعت پیش} other {# ساعت پیش}}"
+day = "{count, plural, one {# روز پیش} other {# روز پیش}}"
+week = "{count, plural, one {# هفته پیش} other {# هفته پیش}}"
+month = "{count, plural, one {# ماه پیش} other {# ماه پیش}}"
+year = "{count, plural, one {# سال پیش} other {# سال پیش}}"

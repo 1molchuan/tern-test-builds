@@ -26,6 +26,8 @@ use stencil_sshkey::{self as sshkey, Key, PrivateKey, PublicKey, Sshsig};
 #[cfg(feature = "server")]
 use stencil_sshkey::{AuthorizedKey, SkRequirement};
 
+use stencil_i18n::tr;
+
 use super::{ProofDomain, agent};
 
 /// `authorized_keys` options that restrict nothing a proof grants.
@@ -162,10 +164,7 @@ fn agent_signature(reply: Vec<u8>) -> io::Result<Vec<u8>> {
 		.map(|name| String::from_utf8_lossy(name).into_owned());
 	match (name, r.string()) {
 		(Ok(_), Ok(_)) => Ok(reply),
-		(name, _) => Err(io::Error::other(format!(
-			"ssh-agent answered an unusable {} signature",
-			name.unwrap_or_default()
-		))),
+		(name, _) => Err(io::Error::other(tr!("ssh.signature", algorithm = name.unwrap_or_default()))),
 	}
 }
 
@@ -177,10 +176,10 @@ pub fn unsupported(key: &PublicKey) -> Option<String> {
 		Key::Rsa { .. } => {
 			let bits = key.key().rsa_bits().unwrap_or(0);
 			(bits < sshkey::MIN_RSA_BITS).then(|| {
-				format!("{bits}-bit RSA key ({} bits or more are needed)", sshkey::MIN_RSA_BITS)
+				tr!("ssh.short_rsa", bits = bits, minimum = sshkey::MIN_RSA_BITS)
 			})
 		},
-		Key::Other(name) => Some(format!("{name} keys are not supported")),
+		Key::Other(name) => Some(tr!("ssh.unsupported", algorithm = name.as_str())),
 	}
 }
 
@@ -246,7 +245,12 @@ pub fn inventory(
 		let socket = agent.ok_or_else(|| {
 			io::Error::new(
 				io::ErrorKind::NotFound,
-				"no ssh-agent (SSH_AUTH_SOCK unset or IdentityAgent none)",
+				tr!(
+					"ssh.no_agent",
+					agent = "ssh-agent",
+					socket = "SSH_AUTH_SOCK",
+					config = "IdentityAgent none",
+				),
 			)
 		});
 		match socket.and_then(|s| agent::connect(s)?.identities().map(|keys| (s, keys))) {
@@ -260,7 +264,7 @@ pub fn inventory(
 								.map_or_default(|name| String::from_utf8_lossy(name).into_owned());
 							skipped.push(Skipped {
 								key:    format!("{name} {comment}"),
-								reason: format!("unreadable public key: {error}"),
+								reason: tr!("ssh.unreadable", error = error.to_string()),
 							});
 							continue;
 						},
@@ -307,11 +311,11 @@ pub fn inventory(
 /// The unencrypted private key at `path` (encrypted keys belong in the
 /// agent: nothing here can ask for a passphrase), if it can sign a proof.
 fn key_file(path: &Path) -> io::Result<Credential> {
-	let failed = |what: String| io::Error::other(format!("{}: {what}", path.display()));
+	let failed = |what: String| io::Error::other(tr!("paths.error", path = path.display().to_string(), error = what));
 	let text = std::fs::read_to_string(path).map_err(|e| failed(e.to_string()))?;
 	let key = PrivateKey::from_openssh(&text).map_err(|e| {
 		failed(match e {
-			sshkey::Error::Encrypted => String::from("encrypted; add it to ssh-agent"),
+			sshkey::Error::Encrypted => tr!("ssh.encrypted", agent = "ssh-agent"),
 			e => e.to_string(),
 		})
 	})?;
@@ -319,7 +323,7 @@ fn key_file(path: &Path) -> io::Result<Credential> {
 		return Err(failed(reason));
 	}
 	if matches!(key.public().key(), Key::SkEd25519(..) | Key::SkEcdsaP256(..)) {
-		return Err(failed(String::from("a security key signs through ssh-agent; add it there")));
+		return Err(failed(tr!("ssh.security_key", agent = "ssh-agent")));
 	}
 	Ok(Credential::from_key(key))
 }

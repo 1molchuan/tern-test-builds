@@ -5,27 +5,23 @@
 //! packages its cross-compiled macOS executable.
 
 use std::{
-	fs, io,
+	fmt, fs, io,
 	path::{Path, PathBuf},
 };
 
 use stencil_platform::{AppIdentity, Associations};
 
 /// Why a bundle could not be written.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum BundleError {
 	/// The executable to bundle has no file name.
-	#[error("{} names no executable", .0.display())]
 	Executable(PathBuf),
 	/// The destination exists and is not an app bundle (it is left alone).
-	#[error("{} exists and is not an app bundle", .0.display())]
 	NotABundle(PathBuf),
 	/// The app has a helper ([`stencil_platform::MacBundle::helper`], at
 	/// this path in the bundle) and no executable was given for it.
-	#[error("{0} needs its executable: --helper PATH")]
 	Helper(String),
 	/// A file type's document icon is missing or unreadable.
-	#[error("document icon {}: {source}", path.display())]
 	Icon {
 		/// The icon.
 		path:   PathBuf,
@@ -33,13 +29,48 @@ pub enum BundleError {
 		source: io::Error,
 	},
 	/// Writing the bundle failed.
-	#[error("{}: {source}", path.display())]
 	Write {
 		/// What was being written.
 		path:   PathBuf,
 		/// The I/O error.
 		source: io::Error,
 	},
+}
+
+impl fmt::Display for BundleError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let text = match self {
+			Self::Executable(path) => stencil_i18n::tr!(
+				"bundle.executable",
+				path = path.to_string_lossy(),
+			),
+			Self::NotABundle(path) => stencil_i18n::tr!(
+				"bundle.not_a_bundle",
+				path = path.to_string_lossy(),
+			),
+			Self::Helper(helper) => stencil_i18n::tr!("bundle.helper", helper = helper),
+			Self::Icon { path, source } => stencil_i18n::tr!(
+				"bundle.icon",
+				path = path.to_string_lossy(),
+				error = source.to_string(),
+			),
+			Self::Write { path, source } => stencil_i18n::tr!(
+				"bundle.write",
+				path = path.to_string_lossy(),
+				error = source.to_string(),
+			),
+		};
+		f.write_str(&text)
+	}
+}
+
+impl std::error::Error for BundleError {
+	fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+		match self {
+			Self::Icon { source, .. } | Self::Write { source, .. } => Some(source),
+			_ => None,
+		}
+	}
 }
 
 /// Attaches the path being written to an I/O error.
@@ -139,7 +170,10 @@ pub fn write(
 		}
 		for icon in icons {
 			let Some(name) = icon.file_name() else {
-				let source = io::Error::new(io::ErrorKind::InvalidInput, "not a file");
+				let source = io::Error::new(
+					io::ErrorKind::InvalidInput,
+					stencil_i18n::tr!("bundle.not_a_file").into_owned(),
+				);
 				return Err(BundleError::Icon { path: icon.clone(), source });
 			};
 			fs::copy(icon, resources.join(name))

@@ -52,6 +52,7 @@
 
 use std::fmt;
 
+mod i18n;
 pub mod keys;
 mod mirror;
 mod pb;

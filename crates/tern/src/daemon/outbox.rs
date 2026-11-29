@@ -101,10 +101,10 @@ pub(crate) struct Outbox(Arc<Lane>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum SendError {
 	/// The viewer must reconnect and resynchronize.
-	#[error("client output backlog exceeded")]
+	#[error("{}", stencil_i18n::tr!("daemon.outbox.client_output_backlog_exceeded"))]
 	Full,
 	/// The writer for this lane has stopped.
-	#[error("client output stream closed")]
+	#[error("{}", stencil_i18n::tr!("daemon.outbox.client_output_stream_closed"))]
 	Closed,
 }
 

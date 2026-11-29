@@ -81,13 +81,13 @@ pub fn finish<A, T>(
 		Finish::Commit(state) => {
 			on_commit(app, state);
 			if let Some(announce) = announce {
-				announce(app, "Drop complete");
+				announce(app, &stencil_i18n::tr!("drag.complete"));
 			}
 		},
 		Finish::Cancel(state) => {
 			on_cancel(app, state);
 			if let Some(announce) = announce {
-				announce(app, "Drag canceled");
+				announce(app, &stencil_i18n::tr!("drag.canceled"));
 			}
 		},
 	}

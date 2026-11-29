@@ -1,5 +1,7 @@
 //! Drawing the picker from its props: the render pass and its section painters.
 
+use stencil_i18n::tr;
+
 use super::*;
 
 // ---------------------------------------------------------------- render
@@ -252,7 +254,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			let noun = p.str("noun").unwrap_or("items");
 			let ph = p
 				.str("placeholder")
-				.map_or_else(|| format!("Search {noun}…"), str::to_owned);
+				.map_or_else(|| tr!("picker_render.search_noun", noun = noun), str::to_owned);
 			el(ui, dom.search, Tag::Span, "caret");
 			text_el(ui, dom.search, "ph", &ph);
 		} else {
@@ -487,18 +489,24 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			text::append(ui, t, &c.text("text"));
 			// Their keys show in their tooltips (the keycaps are hidden, as
 			// on the bar's buttons).
-			let label = c.str("label").unwrap_or("Delete");
+			let label = c
+				.str("label")
+				.map_or_else(|| tr!("picker_render.delete"), std::borrow::Cow::Borrowed);
 			let yes = el(ui, dom.confirm, Tag::Button, "pk-btn danger");
 			ui.set_attr(yes, "data-pk", "act");
 			ui.set_attr(yes, "data-v", c.str("act").unwrap_or("confirm").to_owned());
 			ui.set_attr(yes, "title", format!("{label}  {}", keys_title(&["enter".to_owned()])));
-			ui.append_text(yes, label);
+			ui.append_text(yes, &label);
 			keycaps(ui, yes, &["enter".to_owned()]);
 			let no = el(ui, dom.confirm, Tag::Button, "pk-btn");
 			ui.set_attr(no, "data-pk", "act");
 			ui.set_attr(no, "data-v", "cancel");
-			ui.set_attr(no, "title", format!("Keep  {}", keys_title(&["esc".to_owned()])));
-			ui.append_text(no, "Keep");
+			ui.set_attr(
+				no,
+				"title",
+				tr!("picker_render.keep_shortcut", keys = keys_title(&["esc".to_owned()])),
+			);
+			ui.append_text(no, &tr!("picker_render.keep"));
 			keycaps(ui, no, &["esc".to_owned()]);
 		}
 	}
@@ -648,7 +656,7 @@ fn draw_actions<A: 'static>(ui: &mut Ui<A>, dom: Dom, actions: &[Value]) {
 	ui.toggle_class(dom.esc, "folds", folds);
 	let close = close.unwrap_or_else(|| "close".to_owned());
 	ui.set_attr(dom.esc, "data-v", close.clone());
-	ui.set_attr(dom.esc, "title", "Close  esc");
+	ui.set_attr(dom.esc, "title", tr!("picker_render.close_esc"));
 	ui.set_attr(dom.dim, "data-v", close);
 }
 
@@ -777,9 +785,16 @@ fn draw_scopes<A: 'static>(
 	ui.toggle_class(dom.scopes, "sf-hidden", out.is_empty());
 	ui.toggle_class(dom.scopebtn, "has", !out.is_empty() && !rail);
 	ui.clear_children(dom.scopebtn);
-	text_el(ui, dom.scopebtn, "lbl", active_label.as_deref().unwrap_or("Scope"));
+	text_el(
+		ui,
+		dom.scopebtn,
+		"lbl",
+		&active_label
+			.as_deref()
+			.map_or_else(|| tr!("picker_render.scope"), std::borrow::Cow::Borrowed),
+	);
 	chips::append_icon(ui, dom.scopebtn, Icon::Chev);
-	ui.set_attr(dom.scopebtn, "title", "Scope");
+	ui.set_attr(dom.scopebtn, "title", tr!("picker_render.scope"));
 	out
 }
 
@@ -997,7 +1012,7 @@ fn draw_state<A: 'static>(ui: &mut Ui<A>, dom: Dom, p: Props<'_>, state: &str, e
 				let t = el(ui, box_, Tag::Div, "t");
 				let empty = p.text("empty");
 				if empty.is_empty() {
-					ui.append_text(t, &format!("No {noun} yet"));
+					ui.append_text(t, &tr!("picker_render.no_items", noun = noun));
 				} else {
 					text::append(ui, t, &empty);
 				}
@@ -1007,8 +1022,8 @@ fn draw_state<A: 'static>(ui: &mut Ui<A>, dom: Dom, p: Props<'_>, state: &str, e
 					action(ui, box_, &id, &label, &keys);
 				}
 			} else {
-				text_el(ui, box_, "t", &format!("No {noun} match \u{201c}{q}\u{201d}"));
-				action(ui, box_, "clear", "Clear search", &["esc".to_owned()]);
+				text_el(ui, box_, "t", &tr!("picker_render.no_matches", noun = noun, query = q));
+				action(ui, box_, "clear", &tr!("picker_render.clear_search"), &["esc".to_owned()]);
 			}
 		},
 		_ => {

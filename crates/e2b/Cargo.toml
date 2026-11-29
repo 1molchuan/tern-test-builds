@@ -13,7 +13,7 @@ name = "stencil_e2b"
 ureq.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
+stencil-i18n.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

@@ -8,6 +8,7 @@
 //! the grid's look and the next serial background, Reset (after a
 //! confirmation) empties the list. Nothing changes until Save.
 
+use stencil_i18n::tr;
 use stencil_db::sqlite::format::{self, Align, CondFormat};
 use stencil_kit::{
 	Checkbox, ColorWell, Combo, Dialog, DialogHandle, DialogSize, NumberField, NumberRange, Select,
@@ -71,21 +72,21 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 		.and_then(|s| s.cond_formats.get(&col).cloned())
 		.unwrap_or_default();
 	close(app, id);
-	let dialog = Dialog::<Tern>::new(format!("Conditional formats for \u{201c}{name}\u{201d}"))
-		.subtitle(format!("{} \u{b7} first matching format wins", table.name))
+	let dialog = Dialog::<Tern>::new(tr!("sqlite.browse_condformats.conditional_formats_for_name", name = stencil_i18n::Arg::display(&(name))))
+		.subtitle(tr!("sqlite.browse_condformats.value_first_matching_format_wins", value = stencil_i18n::Arg::display(&(table.name))))
 		.icon(stencil_tern_icons::Icon::Palette)
 		.size(DialogSize::Lg)
-		.primary("Save", move |app: &mut Tern| save(app, id))
-		.button("Add format", Side::Lead, move |app: &mut Tern| add(app, id))
+		.primary(tr!("sqlite.browse_condformats.save"), move |app: &mut Tern| save(app, id))
+		.button(tr!("sqlite.browse_condformats.add_format"), Side::Lead, move |app: &mut Tern| add(app, id))
 		.button_titled(
-			"Reset…",
-			"Remove every format of this column",
+			tr!("sqlite.browse_condformats.reset"),
+			tr!("sqlite.browse_condformats.remove_every_format_of_this_column"),
 			Side::Lead,
 			move |app: &mut Tern| {
 				ask_reset(app, id);
 			},
 		)
-		.cancel("Cancel")
+		.cancel(tr!("sqlite.browse_condformats.cancel"))
 		.on_close(move |app: &mut Tern| {
 			if let Some(view) = app.stage.sqlite_mut(id) {
 				view.browse.columns.condfmt = None;
@@ -93,12 +94,11 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 		})
 		.open(&mut app.ui, root);
 	let ui = &mut app.ui;
-	let list = ui!(ui, dialog.body => <div class="sq-cf-list" role="list" aria-label="Conditional formats"/>).root;
+	let list = ui!(ui, dialog.body => <div class="sq-cf-list" role="list" aria-label={tr!("sqlite.browse_condformats.conditional_formats")}/>).root;
 	form::help(
 		ui,
 		dialog.body,
-		"Conditions use the filter grammar: >5, =NULL, 1~9, /regex/, text containing a value. An \
-		 empty condition styles every cell.",
+		&tr!("sqlite.browse_condformats.conditions_use_the_filter_grammar_5_null"),
 	);
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.browse.columns.condfmt =
@@ -181,8 +181,8 @@ fn render(app: &mut Tern, id: u64) {
 		ui!(ui, list =>
 			<div class="sq-cf-empty">
 				<span class="sq-ring"><i:palette/></span>
-				<div class="sq-empty-t">"No conditional formats"</div>
-				<div class="sq-empty-s">"Add one to color the cells whose value matches a condition."</div>
+				<div class="sq-empty-t">{tr!("sqlite.browse_condformats.no_conditional_formats")}</div>
+				<div class="sq-empty-s">{tr!("sqlite.browse_condformats.add_one_to_color_the_cells_whose")}</div>
 			</div>
 		);
 	}
@@ -207,18 +207,18 @@ fn row(
 		<div class="sq-cf-row" role="listitem">
 			<span class="sq-cf-n">{format!("{}", i + 1)}</span>
 			<span ref=cond class="sq-cf-cond"/>
-			<span ref=sample class="sq-cf-sample">"Sample 123"</span>
+			<span ref=sample class="sq-cf-sample">{tr!("sqlite.browse_condformats.sample_123")}</span>
 			<span ref=colors class="sq-cf-colors"/>
 			<span ref=font class="sq-cf-font"/>
 			<span ref=size class="sq-cf-size"/>
 			<span ref=styles class="sq-cf-styles"/>
 			<span ref=align class="sq-cf-align"/>
 			<span class="sq-cf-acts">
-				<button ref=up class="icon-btn sq-hb" aria-label="Move up" title="Move up"
+				<button ref=up class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_condformats.move_up")} title={tr!("sqlite.browse_condformats.move_up")}
 					on:click={move |app: &mut Tern, _| shift(app, id, i, true)}><i:chev-up/></button>
-				<button ref=down class="icon-btn sq-hb" aria-label="Move down" title="Move down"
+				<button ref=down class="icon-btn sq-hb" aria-label={tr!("sqlite.browse_condformats.move_down")} title={tr!("sqlite.browse_condformats.move_down")}
 					on:click={move |app: &mut Tern, _| shift(app, id, i, false)}><i:arrow-down/></button>
-				<button class="icon-btn sq-hb danger" aria-label="Remove format" title="Remove format"
+				<button class="icon-btn sq-hb danger" aria-label={tr!("sqlite.browse_condformats.remove_format")} title={tr!("sqlite.browse_condformats.remove_format")}
 					on:click={move |app: &mut Tern, _| remove(app, id, i)}><i:trash/></button>
 			</span>
 		</div>
@@ -233,8 +233,8 @@ fn row(
 	let cond = stencil_kit::TextField::<Tern>::default()
 		.sm(true)
 		.value(f.filter.clone())
-		.placeholder("Any value")
-		.label("Condition")
+		.placeholder(tr!("sqlite.browse_condformats.any_value"))
+		.label(tr!("sqlite.browse_condformats.condition"))
 		.on_input(move |app: &mut Tern, v: &str| {
 			let v = v.to_owned();
 			set(app, id, i, |f| f.filter = v);
@@ -242,7 +242,7 @@ fn row(
 		.mount(ui, r.cond);
 	ui.set_attr(cond.input, "spellcheck", "false");
 	ColorWell::<Tern>::default()
-		.label("Text color")
+		.label(tr!("sqlite.browse_condformats.text_color"))
 		.value(Some(f.fg.clone()))
 		.on_change(move |app: &mut Tern, c: &Option<String>| {
 			if let Some(c) = c.clone() {
@@ -251,7 +251,7 @@ fn row(
 		})
 		.mount(ui, r.colors);
 	ColorWell::<Tern>::default()
-		.label("Background")
+		.label(tr!("sqlite.browse_condformats.background"))
 		.value(Some(f.bg.clone()))
 		.on_change(move |app: &mut Tern, c: &Option<String>| {
 			if let Some(c) = c.clone() {
@@ -261,8 +261,8 @@ fn row(
 		.mount(ui, r.colors);
 	Combo::<Tern>::default()
 		.sm(true)
-		.label("Font")
-		.placeholder("Grid font")
+		.label(tr!("sqlite.browse_condformats.font"))
+		.placeholder(tr!("sqlite.browse_condformats.grid_font"))
 		.value(f.font.clone())
 		.suggestions(FONTS.map(String::from).to_vec())
 		.on_change(move |app: &mut Tern, v: &str| {
@@ -274,7 +274,7 @@ fn row(
 	let size = if f.size > 0.0 { f.size } else { grid_pt }.round() as i64;
 	NumberField::<Tern>::default()
 		.sm(true)
-		.label("Size")
+		.label(tr!("sqlite.browse_condformats.size"))
 		.number(size.max(1))
 		.range(NumberRange { min: 1, max: 96, step: 1 })
 		.unit("pt")
@@ -300,7 +300,7 @@ fn row(
 	}
 	Select::<Tern, Align>::default()
 		.sm(true)
-		.label("Alignment")
+		.label(tr!("sqlite.browse_condformats.alignment"))
 		.options(
 			Align::ALL
 				.iter()
@@ -411,10 +411,10 @@ fn ask_reset(app: &mut Tern, id: u64) {
 	{
 		return;
 	}
-	let confirm = Dialog::<Tern>::new("Clear all conditional formats of this column?")
+	let confirm = Dialog::<Tern>::new(tr!("sqlite.browse_condformats.clear_all_conditional_formats_of_this_column"))
 		.size(DialogSize::Sm)
 		.danger(true)
-		.primary("Clear all", move |app: &mut Tern| {
+		.primary(tr!("sqlite.browse_condformats.clear_all"), move |app: &mut Tern| {
 			let mut handle = None;
 			edit(app, id, |e| {
 				e.formats.clear();
@@ -430,7 +430,7 @@ fn ask_reset(app: &mut Tern, id: u64) {
 			form::help(
 				ui,
 				body,
-				"Every format in the list goes; nothing is saved until you choose Save.",
+				&tr!("sqlite.browse_condformats.every_format_in_the_list_goes_nothing"),
 			);
 		})
 		.open(&mut app.ui, root);
@@ -464,14 +464,13 @@ fn save(app: &mut Tern, id: u64) {
 	}
 	super::requery(app, id);
 	let detail = match count {
-		0 => String::from("none left"),
-		1 => String::from("1 format"),
-		n => format!("{n} formats"),
+		0 => tr!("sqlite.browse_condformats.none_left").into_owned(),
+		n => tr!("sqlite.browse_condformats.count_plural_one_format_other_formats", count = n),
 	};
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Success,
-		"Saved conditional formats",
+		&tr!("sqlite.browse_condformats.saved_conditional_formats"),
 		&detail,
 	);
 }
@@ -502,7 +501,7 @@ pub fn add_from_filter(app: &mut Tern, id: u64, col: usize, filter: &str) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Success,
-		"Added a conditional format",
+		&tr!("sqlite.browse_condformats.added_a_conditional_format"),
 		filter,
 	);
 }
@@ -525,7 +524,7 @@ pub fn clear_column(app: &mut Tern, id: u64, col: usize) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Success,
-		"Cleared conditional formats",
+		&tr!("sqlite.browse_condformats.cleared_conditional_formats"),
 		"",
 	);
 }

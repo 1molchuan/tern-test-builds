@@ -1,0 +1,182 @@
+[action]
+cancel = "İptal"
+close = "Kapat"
+
+[avatar]
+account = "Hesap"
+
+[breadcrumbs]
+label = "Gezinti yolu"
+options_for = "{item} için seçenekler"
+overflow = "Daha fazla gezinme yolu"
+
+[browser]
+address = "Adres"
+address_prompt = "Adres arayın veya girin"
+blank_help = "Yukarıya bir adres veya arama yazın"
+loading = "Yükleniyor…"
+loads_from = "{via} üzerinden yüklenir"
+new_page = "Yeni sayfa"
+open_default = "Varsayılan tarayıcıda aç"
+open_external = "Varsayılan tarayıcıda aç"
+predictions = "Öngörülen aramalar"
+reload = "Yeniden yükle"
+reloading = "{error} Yeniden yükleniyor…"
+security_key = "Bu sayfa bir güvenlik anahtarı veya geçiş anahtarı istedi; bu burada kullanılamaz."
+stop = "Durdur"
+toolbar = "Tarayıcı"
+website_data = "Web sitesi verileri: {label}"
+
+[caret]
+bar = "Çubuk"
+blaze = "Alev"
+block = "Blok"
+boom = "Patlama"
+box_boom = "Kutu patlaması"
+box_ripple = "Kutu dalgası"
+comet = "Kuyruklu yıldız"
+echo = "Yankı"
+off = "Kapalı"
+ripple = "Dalga"
+soft = "Yumuşak"
+sparks = "Kıvılcımlar"
+underline = "Altı çizili"
+warp = "Bükülme"
+
+[cell]
+expected = "px (2, -1) veya yüzde (\"20%\")"
+invalid = "tam px (2, -1) veya yüzde (20%) bekleniyor"
+
+[color]
+colors = "Renkler"
+custom = "Özel renk"
+custom_help = "Özel renk  {horizontal} ton · {vertical} gölge"
+hex = "Hex rengi"
+none = "Yok"
+picker = "Renk"
+recent = "Son"
+recent_colors = "Son renkler"
+swatches = "Renk örnekleri"
+
+[completion]
+more = "{count} tane daha · daraltmak için yazın"
+
+[drag]
+canceled = "Sürükleme iptal edildi"
+complete = "Bırakma tamamlandı"
+
+[field]
+clear = "Temizle"
+decrease = "Azalt"
+filter = "Filtrele"
+increase = "Artır"
+
+[form]
+required = "Gerekli"
+
+[grid]
+cell_value = "Hücre değeri"
+select_all = "Tümünü seç"
+
+[json_tree]
+array = "Dizi({count})"
+copy_path = "Yolu kopyala"
+copy_value = "Değeri kopyala"
+show_more = "{count} tane daha göster ({left} kaldı)"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Geri"
+forward = "İleri"
+
+[pager]
+first = "İlk sayfa"
+last = "Son sayfa"
+next = "Sonraki sayfa"
+numbered = "{label} {number}"
+page = "Sayfa"
+previous = "Önceki sayfa"
+range = "{first, number} – {last, number} / {total, number}"
+
+[palette]
+name = "Komut paleti"
+
+[prefs]
+add_shortcut = "Kısayol ekle"
+add_shortcut_for = "{label} için kısayol ekle"
+back_to = "{title} sayfasına dön"
+changed = "Varsayılandan değiştirildi"
+changed_count = "{count} tanesi varsayılandan değiştirildi"
+changed_default = "Varsayılandan değiştirildi: {default}"
+close = "{title} öğesini kapat"
+decrease = "{label} azalt"
+disabled_page = "{title} · {reason}"
+done = "Bitti"
+eyebrow = "{index} · {title}"
+hidden = "Gizli"
+increase = "{label} artır"
+label_value = "{label}: {value}"
+open_section = "{page} sayfasını {section} bölümünde aç"
+pages = "Sayfalar"
+remove_shortcut = "{name} kaldır"
+remove_shortcut_from = "{name} öğesini {label} içinden kaldır"
+reorder = "Yeniden sıralamak için sürükleyin"
+reset = "Sıfırla"
+reset_default = "Varsayılana sıfırla"
+search = "Ayarlarda ara"
+search_count = "Ara · {count} {count, plural, one {ayar} other {ayar}}"
+search_hint = "Daha kısa bir sözcük veya bir sayfa adı deneyin."
+search_matches = "“{query}” ile eşleşen ayarlar"
+search_none = "“{query}” ile eşleşen ayar yok"
+shortcut_prompt = "Bir kısayol yazın"
+shortcuts_changed = "Varsayılanlardan değiştirildi"
+shortcuts_restore = "Varsayılan kısayolları geri yükle"
+shortcuts_restore_for = "{label} öğesinin varsayılan kısayollarını geri yükle"
+suggestions = "Öneriler"
+suggestions_for = "{label} önerileri"
+type_value = "{label} yazın"
+
+[search]
+label = "Ara"
+no_matches = "Eşleşme yok"
+prompt = "Ara…"
+
+[select]
+no_options = "Seçenek yok"
+prompt = "Seç…"
+show_suggestions = "Önerileri göster"
+
+[slider]
+labeled_maximum = "{label}, en yüksek değer"
+labeled_minimum = "{label}, en düşük değer"
+maximum = "En yüksek değer"
+milliseconds = "{value} ms"
+minimum = "En düşük değer"
+minutes = "{value} dk"
+minutes_seconds = "{minutes} dk {seconds} sn"
+range = "{min} – {max}"
+seconds = "{value} sn"
+
+[split]
+reset = "{label}  Sıfırlamak için çift tıklayın"
+resize = "Yeniden boyutlandır"
+
+[status]
+done = "Bitti"
+idle = "Boşta"
+live = "Canlı"
+status = "Durum"
+
+[tabs]
+close = "{tab} kapat"
+
+[tree]
+collapse = "Daralt"
+expand = "Genişlet"

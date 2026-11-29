@@ -154,17 +154,23 @@ fn resolve(name: &str) -> Result<HostSpec, String> {
 /// run there.
 pub(super) fn main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
-		stencil_trace::errln!("tern remote update: {message}");
+		stencil_trace::errln!("{}", stencil_i18n::tr!(
+			"daemon.remote_upgrade.update",
+			message = stencil_i18n::Arg::display(&message),
+		));
 		ExitCode::FAILURE
 	};
 	let [host] = args else {
-		stencil_trace::errln!("usage: tern remote update [HOST]");
+		stencil_trace::errln!("{}", stencil_i18n::tr!("daemon.remote_upgrade.usage_update_host"));
 		return ExitCode::from(2);
 	};
 	let spec = match resolve(host) {
 		Ok(spec) => spec,
 		Err(why) => {
-			stencil_trace::errln!("tern remote update: {why}");
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.remote_upgrade.update_2",
+				why = stencil_i18n::Arg::display(&why),
+			));
 			return ExitCode::from(2);
 		},
 	};
@@ -179,15 +185,20 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		} else {
 			"tern remote update"
 		};
-		return fail(&format!(
-			"{host} runs {}, which takes no update over the link: run {run} there",
-			service.describe()
+		return fail(&stencil_i18n::tr!(
+			"daemon.remote_upgrade.runs_which_takes_no_update_link",
+			host = stencil_i18n::Arg::display(&host),
+			describe = stencil_i18n::Arg::display(&service.describe()),
+			run = stencil_i18n::Arg::display(&run),
 		));
 	}
 	let worker = match account::Worker::start(stencil_secrets::secrets(), stencil_thread::Wake::Noop)
 	{
 		Ok(worker) => worker,
-		Err(error) => return fail(&format!("cannot reach your Stencil sign-in: {error}")),
+		Err(error) => return fail(&stencil_i18n::tr!(
+			"daemon.remote_upgrade.reach_stencil_sign",
+			error = stencil_i18n::Arg::display(&error),
+		)),
 	};
 	let token = match worker.access().token(update::TOKEN_WAIT) {
 		Ok(token) => token,
@@ -199,22 +210,37 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	};
 	let label = offer.release.label();
 	if offer.release.commit == service.commit {
-		stencil_trace::outln!("{host} runs Tern {label}, the newest build.");
+		stencil_trace::outln!("{}", stencil_i18n::tr!(
+			"daemon.remote_upgrade.runs_newest_build",
+			host = stencil_i18n::Arg::display(&host),
+			label = stencil_i18n::Arg::display(&label),
+		));
 		return ExitCode::SUCCESS;
 	}
 	#[expect(clippy::cast_precision_loss, reason = "a size in MB for people")]
 	let mb = offer.size as f64 / 1e6;
-	stencil_trace::outln!("{host} downloads Tern {label}, {mb:.1} MB, over {}…", service.describe());
+	stencil_trace::outln!("{}", stencil_i18n::tr!(
+		"daemon.remote_upgrade.downloads_mb",
+		host = stencil_i18n::Arg::display(&host),
+		label = stencil_i18n::Arg::display(&label),
+		mb = format!("{:.1}", mb),
+		describe = stencil_i18n::Arg::display(&service.describe()),
+	));
 	match client::update_service(&spec, &options, &Build::from(&offer), &token, &mut |_, _| {}) {
 		Ok(true) => {
-			stencil_trace::outln!(
-				"{host} installed Tern {label}; its service starts again as it, its windows reconnect \
-				 and its sessions carry on."
-			);
+			stencil_trace::outln!("{}", stencil_i18n::tr!(
+				"daemon.remote_upgrade.installed_service_starts_again_windows_reconnect",
+				host = stencil_i18n::Arg::display(&host),
+				label = stencil_i18n::Arg::display(&label),
+			));
 			ExitCode::SUCCESS
 		},
 		Ok(false) => {
-			stencil_trace::outln!("{host} runs Tern {label}, the newest build.");
+			stencil_trace::outln!("{}", stencil_i18n::tr!(
+				"daemon.remote_upgrade.runs_newest_build",
+				host = stencil_i18n::Arg::display(&host),
+				label = stencil_i18n::Arg::display(&label),
+			));
 			ExitCode::SUCCESS
 		},
 		Err(why) => fail(&why),

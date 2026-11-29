@@ -4,6 +4,7 @@
 //! table swipes left to Export and Drop (the long-press menu holds both);
 //! the pill holds ⋯ (the database sheet), New and **Run SQL**.
 
+use stencil_i18n::tr;
 use stencil_db::sqlite::{ObjectId, schema::Objects};
 use stencil_kit::MenuItem;
 use stencil_math::Vec2;
@@ -75,11 +76,11 @@ struct Swipe {
 /// Mounts block `id`'s database page into the Structure area `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> DbPage {
 	let r = ui!(ui, parent =>
-		<div class="sqp-page sqp-db" aria-label="Database">
+		<div class="sqp-page sqp-db" aria-label={tr!("sqlite.phone_db.database")}>
 			<div class="sqp-scroll">
 				<label class="sqp-filter">
 					<i:search/>
-					<input ref=filter type="search" spellcheck="false" aria-label="Filter objects"
+					<input ref=filter type="search" spellcheck="false" aria-label={tr!("sqlite.phone_db.filter_objects")}
 						on:input={move |app: &mut Tern, _| app.render()}/>
 				</label>
 				<div ref=list class="sqp-list"/>
@@ -88,16 +89,16 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> DbPage {
 	);
 	let pill = block_pill::mount(ui, r.root);
 	block_pill::set(ui, pill, vec![
-		Act::new("More")
+		Act::new(tr!("sqlite.phone_db.more"))
 			.icon(Icon::More)
 			.bare()
 			.key("more")
 			.on_click(move |app| phone_query::open_db_sheet(app, id)),
-		Act::new("New")
+		Act::new(tr!("sqlite.phone_db.new"))
 			.icon(Icon::Plus)
 			.key("new")
 			.on_click(move |app| new_menu(app, id)),
-		Act::new("Run SQL")
+		Act::new(tr!("sqlite.phone_db.run_sql"))
 			.icon(Icon::Code)
 			.primary()
 			.key("sql")
@@ -123,11 +124,11 @@ fn new_menu(app: &mut Tern, id: u64) {
 	let writable = app.stage.sqlite(id).is_some_and(SqliteView::writable);
 	let r = app.ui.rect(pill.pill);
 	let items = vec![
-		MenuItem::new("Create table…")
+		MenuItem::new(tr!("sqlite.phone_db.create_table"))
 			.lead(Icon::Table)
 			.disabled(!writable)
 			.on_click(move |app: &mut Tern| phone_query::open_schema(app, id, None)),
-		MenuItem::new("Create index…")
+		MenuItem::new(tr!("sqlite.phone_db.create_index"))
 			.lead(Icon::Key)
 			.disabled(!writable)
 			.on_click(move |app: &mut Tern| dialogs::edit_index(app, id, None)),
@@ -156,7 +157,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 		.values()
 		.map(|o| o.tables.len() + o.views.len() + o.indices.len() + o.triggers.len())
 		.sum();
-	ui.set_attr(page.filter, "placeholder", format!("Filter {total} objects"));
+	ui.set_attr(page.filter, "placeholder", tr!("sqlite.phone_db.filter_total_objects", total = stencil_i18n::Arg::display(&total)));
 	let hit = |name: &str| filter.is_empty() || name.to_lowercase().contains(&filter);
 	let empty = Objects::default();
 	let objects = main.unwrap_or(&empty);
@@ -216,7 +217,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 		}
 	}
 	if ui.children(list).is_empty() {
-		ui!(ui, list => <div class="sqp-none">"No objects match"</div>);
+		ui!(ui, list => <div class="sqp-none">{tr!("sqlite.phone_db.no_objects_match")}</div>);
 	}
 	view.phone.db.open = None;
 	view.phone.db.faces = faces;
@@ -342,7 +343,7 @@ fn object_row(
 	if let Obj::Table(oid) = &obj {
 		let (a, b) = (oid.clone(), oid.clone());
 		let exp = ui!(ui, r.acts =>
-			<button class="sqp-swact exp" type="button" tabindex="-1"><i:share/><span>"Export"</span></button>
+			<button class="sqp-swact exp" type="button" tabindex="-1"><i:share/><span>{tr!("sqlite.phone_db.export")}</span></button>
 		)
 		.root;
 		ui.on(exp, EventKind::Click, move |app: &mut Tern, _| {
@@ -350,7 +351,7 @@ fn object_row(
 			export(app, id, &a);
 		});
 		let drop = ui!(ui, r.acts =>
-			<button class="sqp-swact drop" type="button" tabindex="-1"><i:trash/><span>"Drop"</span></button>
+			<button class="sqp-swact drop" type="button" tabindex="-1"><i:trash/><span>{tr!("sqlite.phone_db.drop")}</span></button>
 		)
 		.root;
 		ui.on(drop, EventKind::Click, move |app: &mut Tern, _| {
@@ -610,7 +611,7 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 		Obj::Table(oid) | Obj::View(oid) => {
 			let o = oid.clone();
 			items.push(
-				MenuItem::new("Browse")
+				MenuItem::new(tr!("sqlite.phone_db.browse"))
 					.lead(Icon::Table)
 					.on_click(move |app: &mut Tern| super::open_table(app, id, &o)),
 			);
@@ -621,13 +622,13 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 		Obj::Table(oid) => {
 			let (a, b) = (oid.clone(), oid.clone());
 			items.push(
-				MenuItem::new("Modify table…")
+				MenuItem::new(tr!("sqlite.phone_db.modify_table"))
 					.lead(Icon::Pen)
 					.disabled(!writable)
 					.on_click(move |app: &mut Tern| phone_query::open_schema(app, id, Some(a.clone()))),
 			);
 			items.push(
-				MenuItem::new("Create index…")
+				MenuItem::new(tr!("sqlite.phone_db.create_index"))
 					.lead(Icon::Key)
 					.disabled(!writable)
 					.on_click(move |app: &mut Tern| dialogs::create_index_on(app, id, b.clone())),
@@ -637,9 +638,9 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 			if let Some((kind, _)) = obj.kind() {
 				let o = oid.clone();
 				let label = match kind {
-					structure::Kind::Index => "Modify index…",
-					structure::Kind::View => "Edit view SQL…",
-					_ => "Edit trigger SQL…",
+					structure::Kind::Index => tr!("sqlite.phone_db.modify_index"),
+					structure::Kind::View => tr!("sqlite.phone_db.edit_view_sql"),
+					_ => tr!("sqlite.phone_db.edit_trigger_sql"),
 				};
 				items.push(
 					MenuItem::new(label)
@@ -655,7 +656,7 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 		items.push(MenuItem::separator());
 		let sql = create_sql(view, kind, oid);
 		items.push(
-			MenuItem::new("Copy CREATE statement")
+			MenuItem::new(tr!("sqlite.phone_db.copy_create_statement"))
 				.lead(Icon::Copy)
 				.disabled(sql.is_empty())
 				.on_click(move |app: &mut Tern| {
@@ -663,13 +664,13 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 					stencil_kit::toast_level(
 						&mut app.ui,
 						stencil_kit::ToastLevel::Success,
-						"Copied the create statement",
+						&tr!("sqlite.phone_db.copied_the_create_statement"),
 						"",
 					);
 				}),
 		);
 		let name = oid.name.clone();
-		items.push(MenuItem::new("Copy name").lead(Icon::Clipboard).on_click(
+		items.push(MenuItem::new(tr!("sqlite.phone_db.copy_name")).lead(Icon::Clipboard).on_click(
 			move |app: &mut Tern| {
 				app.ui.copy(name.clone());
 			},
@@ -678,7 +679,7 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 	if let Obj::Table(oid) | Obj::View(oid) = obj {
 		let o = oid.clone();
 		items.push(
-			MenuItem::new("Export CSV / JSON…")
+			MenuItem::new(tr!("sqlite.phone_db.export_csv_json"))
 				.lead(Icon::Share)
 				.on_click(move |app: &mut Tern| export(app, id, &o)),
 		);
@@ -686,10 +687,10 @@ fn menu(app: &mut Tern, id: u64, obj: &Obj, x: f32, y: f32) {
 	if let Some((kind, oid)) = obj.kind() {
 		let o = oid.clone();
 		let label = match kind {
-			structure::Kind::Table => "Drop table…",
-			structure::Kind::View => "Drop view…",
-			structure::Kind::Index => "Drop index…",
-			structure::Kind::Trigger => "Drop trigger…",
+			structure::Kind::Table => tr!("sqlite.phone_db.drop_table_2"),
+			structure::Kind::View => tr!("sqlite.phone_db.drop_view"),
+			structure::Kind::Index => tr!("sqlite.phone_db.drop_index"),
+			structure::Kind::Trigger => tr!("sqlite.phone_db.drop_trigger"),
 		};
 		items.push(MenuItem::separator());
 		items.push(
@@ -737,13 +738,13 @@ fn ask_drop(app: &mut Tern, id: u64, oid: &ObjectId) {
 		.structure
 		.row_count(&oid.name)
 		.map_or_default(|n| format!(" ({n} rows)"));
-	let question = format!("Drop table {}{rows} from {}?", oid.name, oid.schema);
+	let question = tr!("sqlite.phone_db.drop_table_value_1_rows_from_value", value_1 = stencil_i18n::Arg::display(&(oid.name)), rows = stencil_i18n::Arg::display(&(rows)), value_2 = stencil_i18n::Arg::display(&(oid.schema)));
 	let message = stencil_system::MessageBox {
 		kind:     stencil_system::MessageKind::Warning,
 		title:    Some(question.clone()),
 		message:  question,
-		detail:   Some(String::from("Undo takes it back until you write changes.")),
-		buttons:  vec![String::from("Drop table"), String::from("Cancel")],
+		detail:   Some(tr!("sqlite.phone_db.undo_takes_it_back_until_you_write").into_owned()),
+		buttons:  vec![tr!("sqlite.phone_db.drop_table").into_owned(), tr!("sqlite.phone_db.cancel").into_owned()],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -752,7 +753,7 @@ fn ask_drop(app: &mut Tern, id: u64, oid: &ObjectId) {
 	tools::confirm(app, message, move |app| {
 		structure::drop_object(app, id, structure::Kind::Table, &oid);
 		if let Some(view) = app.stage.sqlite_mut(id) {
-			super::noted_change(view, &oid, format!("Dropped {}", oid.name));
+			super::noted_change(view, &oid, tr!("sqlite.phone_db.dropped_value", value = stencil_i18n::Arg::display(&(oid.name))));
 		}
 	});
 }

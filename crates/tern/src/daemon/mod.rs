@@ -934,16 +934,16 @@ pub fn main() -> ExitCode {
 			"--login" => login = true,
 			"stop" => stop = true,
 			other => {
-				stencil_trace::errln!(
-					"tern daemon: unknown argument {other}\nusage: tern daemon [--socket PATH] \
-					 [--login]\n       tern daemon stop [--socket PATH]"
-				);
+				stencil_trace::errln!("{}", stencil_i18n::tr!(
+					"daemon.mod.unknown_argument_usage_socket_path_login",
+					other = stencil_i18n::Arg::display(&other),
+				));
 				return ExitCode::from(2);
 			},
 		}
 	}
 	let Some(socket) = socket.or_else(socket_path) else {
-		stencil_trace::errln!("tern daemon: no directory for the socket");
+		stencil_trace::errln!("{}", stencil_i18n::tr!("daemon.mod.no_directory_socket"));
 		return ExitCode::FAILURE;
 	};
 	if stop {

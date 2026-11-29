@@ -94,7 +94,7 @@ impl<'a> Location<'a> {
 	/// The data: borrowed when it is one extent, joined when several.
 	pub fn bytes(&self) -> Result<Cow<'a, [u8]>, Error> {
 		match self.extents.as_slice() {
-			[] => Err(malformed("an AVIF item has no data")),
+			[] => Err(malformed(stencil_i18n::tr!("error.an_avif_item_has_no_data"))),
 			&[extent] => self.extent(extent).map(Cow::Borrowed),
 			extents => {
 				let mut total = 0usize;
@@ -104,7 +104,7 @@ impl<'a> Location<'a> {
 				// Extents of a valid file never overlap: more data than the
 				// source holds is an attempt to amplify it.
 				if total > self.source.len() {
-					return Err(malformed("AVIF item extents overlap"));
+					return Err(malformed(stencil_i18n::tr!("error.avif_item_extents_overlap")));
 				}
 				let mut joined = Vec::with_capacity(total);
 				for &extent in extents {
@@ -117,7 +117,7 @@ impl<'a> Location<'a> {
 
 	/// One extent's bytes.
 	fn extent(&self, (offset, length): (u64, u64)) -> Result<&'a [u8], Error> {
-		let outside = || malformed("AVIF item data lies outside the file");
+		let outside = || malformed(stencil_i18n::tr!("error.avif_item_data_lies_outside_the_file"));
 		let start = usize::try_from(offset).map_err(|_| outside())?;
 		let end = if length == 0 {
 			self.source.len()
@@ -264,7 +264,7 @@ impl<'a> Bytes<'a> {
 			0 => Ok(0),
 			4 => self.u32().map(u64::from),
 			8 => self.u64(),
-			_ => Err(malformed("invalid AVIF iloc field size")),
+			_ => Err(malformed(stencil_i18n::tr!("error.invalid_avif_iloc_field_size"))),
 		}
 	}
 
@@ -287,7 +287,7 @@ impl<'a> Bytes<'a> {
 
 /// The error for reading past a box's end.
 fn truncated() -> Error {
-	malformed("truncated AVIF box")
+	malformed(stencil_i18n::tr!("error.truncated_avif_box"))
 }
 
 /// A box: its type and body.
@@ -328,12 +328,12 @@ impl<'a> Atoms<'a> {
 			header += 16;
 		}
 		if size < header {
-			return Err(malformed("invalid AVIF box size"));
+			return Err(malformed(stencil_i18n::tr!("error.invalid_avif_box_size")));
 		}
 		let body = self
 			.data
 			.get(header..size)
-			.ok_or_else(|| malformed("an AVIF box overruns its parent"))?;
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.an_avif_box_overruns_its_parent")))?;
 		self.data = self.data.get(size..).unwrap_or_default();
 		Ok(Atom { kind, body })
 	}
@@ -400,7 +400,7 @@ pub fn parse(file: &[u8]) -> Result<Image<'_>, Error> {
 		}),
 		(None, Some(moov)) => sequence::image(file, moov),
 		(Some(Err(error)), None) => Err(error),
-		(None, None) => Err(malformed("not an AVIF file: no meta or moov box")),
+		(None, None) => Err(malformed(stencil_i18n::tr!("error.not_an_avif_file_no_meta_or_moov"))),
 	}
 }
 
@@ -571,12 +571,12 @@ impl<'a> Meta<'a> {
 			}
 		}
 		if !picture {
-			return Err(malformed("the AVIF metadata is not a picture's (hdlr)"));
+			return Err(malformed(stencil_i18n::tr!("error.the_avif_metadata_is_not_a_picture_s")));
 		}
 		for RawLocation { id, method, extents } in raw {
 			let source = match method {
 				0 => file,
-				1 => idat.ok_or_else(|| malformed("an AVIF item lies in a missing idat box"))?,
+				1 => idat.ok_or_else(|| malformed(stencil_i18n::tr!("error.an_avif_item_lies_in_a_missing_idat")))?,
 				_ => {
 					tracing::debug!(id, method, "AVIF: unsupported item construction method");
 					continue;
@@ -588,7 +588,7 @@ impl<'a> Meta<'a> {
 		meta.locations.sort_by_key(|&(id, _)| id);
 		meta.associations.sort_by_key(|&(id, _)| id);
 		if meta.items.array_windows().any(|[a, b]| a.id == b.id) {
-			return Err(malformed("duplicate AVIF item IDs"));
+			return Err(malformed(stencil_i18n::tr!("error.duplicate_avif_item_ids")));
 		}
 		Ok(meta)
 	}
@@ -624,7 +624,7 @@ impl<'a> Meta<'a> {
 			.ok()
 			.and_then(|at| self.locations.get(at))
 			.map(|(_, location)| location.clone())
-			.ok_or_else(|| malformed(format!("AVIF item {id} has no data location")))
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.avif_item_has_no_data_location", id = id.to_string())))
 	}
 
 	/// The first of item `id`'s properties `pick` accepts.
@@ -675,7 +675,7 @@ impl<'a> Meta<'a> {
 	fn image(&self) -> Result<Image<'a>, Error> {
 		let primary = self
 			.primary
-			.ok_or_else(|| malformed("the AVIF file has no primary item"))?;
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_avif_file_has_no_primary_item")))?;
 		let (color, first) = self.coded(primary)?;
 		let (width, height) = match &color {
 			Coded::Grid(grid) => (grid.width, grid.height),
@@ -684,7 +684,7 @@ impl<'a> Meta<'a> {
 					Property::Size(width, height) => Some((width, height)),
 					_ => None,
 				})
-				.ok_or_else(|| malformed("the AVIF image has no size (ispe)"))?,
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_avif_image_has_no_size_ispe")))?,
 		};
 		let alpha = self.referring(*b"auxl", primary).find(|&id| {
 			matches!(self.kind(id).as_ref(), Some(b"av01" | b"grid"))
@@ -755,7 +755,7 @@ impl<'a> Meta<'a> {
 				let data = self.location(id)?.bytes()?;
 				let mut bytes = Bytes::new(&data);
 				if bytes.u8()? != 0 {
-					return Err(malformed("unsupported AVIF grid version"));
+					return Err(malformed(stencil_i18n::tr!("error.unsupported_avif_grid_version")));
 				}
 				let wide = bytes.u8()? & 1 != 0;
 				let rows = u32::from(bytes.u8()?) + 1;
@@ -772,23 +772,20 @@ impl<'a> Meta<'a> {
 				};
 				let ids: Vec<u32> = self.referenced(*b"dimg", id).collect();
 				if ids.len() != (rows * columns) as usize {
-					return Err(malformed("the AVIF grid's tiles do not match its rows and columns"));
+					return Err(malformed(stencil_i18n::tr!("error.the_avif_grid_s_tiles_do_not_match")));
 				}
 				let mut tiles = Vec::with_capacity(ids.len());
 				for &tile in &ids {
 					if self.kind(tile) != Some(*b"av01") {
-						return Err(malformed("an AVIF grid tile is not an AV1 image"));
+						return Err(malformed(stencil_i18n::tr!("error.an_avif_grid_tile_is_not_an_av1")));
 					}
 					tiles.push(self.location(tile)?);
 				}
 				let first = ids.first().copied().unwrap_or(id);
 				Ok((Coded::Grid(Grid { rows, columns, width, height, tiles }), first))
 			},
-			Some(kind) => Err(malformed(format!(
-				"the AVIF image item is of unsupported type {}",
-				String::from_utf8_lossy(kind)
-			))),
-			None => Err(malformed(format!("AVIF item {id} is not declared"))),
+			Some(kind) => Err(malformed(stencil_i18n::tr!("error.the_avif_image_item_is_of_unsupported_type", detail = String::from_utf8_lossy(kind).to_string()))),
+			None => Err(malformed(stencil_i18n::tr!("error.avif_item_is_not_declared", id = id.to_string()))),
 		}
 	}
 }
@@ -837,7 +834,7 @@ pub const fn orientation(turns: u8, axis: Option<u8>) -> Orientation {
 fn locations(body: &[u8]) -> Result<Vec<RawLocation>, Error> {
 	let (version, _, mut bytes) = full(body)?;
 	if version > 2 {
-		return Err(malformed("unsupported AVIF iloc version"));
+		return Err(malformed(stencil_i18n::tr!("error.unsupported_avif_iloc_version")));
 	}
 	let sizes = bytes.u8()?;
 	let (offset_size, length_size) = (sizes >> 4, sizes & 15);
@@ -862,13 +859,13 @@ fn locations(body: &[u8]) -> Result<Vec<RawLocation>, Error> {
 		for _ in 0..extent_count {
 			budget = budget
 				.checked_sub(1)
-				.ok_or_else(|| malformed("too many AVIF iloc extents"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.too_many_avif_iloc_extents")))?;
 			bytes.sized(index_size)?;
 			let offset = bytes.sized(offset_size)?;
 			let length = bytes.sized(length_size)?;
 			let offset = base
 				.checked_add(offset)
-				.ok_or_else(|| malformed("AVIF item data lies outside the file"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.avif_item_data_lies_outside_the_file")))?;
 			extents.push((offset, length));
 		}
 		if reference == 0 {

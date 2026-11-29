@@ -116,11 +116,11 @@ struct Swipe {
 /// hint chip with `hint`).
 pub(super) fn mount(ui: &mut Ui<Tern>, host: NodeId, model: bool, hint: bool) -> (Parts, Chrome) {
 	let r = ui!(ui, host =>
-		<div class="tn-lb phone" data-theme="dark" role="dialog" aria-label="Image" tabindex="-1"
+		<div class="tn-lb phone" data-theme="dark" role="dialog" aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.image")} tabindex="-1"
 			on:keydown={key}>
 			<div class="tn-lb-top">
-				<button class="tn-lb-back tp-press tp-btn" aria-label="Back to the chat"
-					on:click={|app: &mut Tern, _| { close(app); }}><i:back/><span>"Chat"</span></button>
+				<button class="tn-lb-back tp-press tp-btn" aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.back_to_the_chat")}
+					on:click={|app: &mut Tern, _| { close(app); }}><i:back/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.chat")}</span></button>
 				<div class="tn-lb-title">
 					<span ref=name class="tn-lb-name"/>
 					<span ref=sub class="tn-lb-sub"/>
@@ -130,9 +130,9 @@ pub(super) fn mount(ui: &mut Ui<Tern>, host: NodeId, model: bool, hint: bool) ->
 			<div ref=body class="tn-lb-body">
 				<div ref=frame class="tn-lb-frame"/>
 				<pre class="tn-lb-src"><code ref=code/></pre>
-				<button class="icon-btn tn-lb-nav prev tp-press" aria-label="Previous image"
+				<button class="icon-btn tn-lb-nav prev tp-press" aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.previous_image")}
 					on:click={|app: &mut Tern, _| step(app, false)}><i:chev-r/></button>
-				<button class="icon-btn tn-lb-nav next tp-press" aria-label="Next image"
+				<button class="icon-btn tn-lb-nav next tp-press" aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.next_image")}
 					on:click={|app: &mut Tern, _| step(app, true)}><i:chev-r/></button>
 			</div>
 			<span ref=tools class="tn-lb-tools" hidden/>
@@ -158,37 +158,37 @@ pub(super) fn mount(ui: &mut Ui<Tern>, host: NodeId, model: bool, hint: bool) ->
 	};
 	if model {
 		ui.add_class(r.root, "model");
-		ui.set_attr(r.root, "aria-label", "3D model");
+		ui.set_attr(r.root, "aria-label", stencil_i18n::tr!("files_carly.lightbox_phone.3d_model"));
 		let f = ui!(ui, r.root =>
 			<div class="tn-lb-foot tools">
-				<button class="tn-lb-fb tp-press tp-btn" aria-label="Reset view"
-					on:click={|app: &mut Tern, _| reset(app)}><i:home/><span>"Reset"</span></button>
+				<button class="tn-lb-fb tp-press tp-btn" aria-label={stencil_i18n::tr!("files_carly.lightbox_phone.reset_view")}
+					on:click={|app: &mut Tern, _| reset(app)}><i:home/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.reset")}</span></button>
 				<button ref=spin class="tn-lb-fb tp-press tp-btn" aria-pressed="false"
-					on:click={|app: &mut Tern, _| spin(app)}><i:refresh/><span>"Spin"</span></button>
+					on:click={|app: &mut Tern, _| spin(app)}><i:refresh/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.spin")}</span></button>
 				<button ref=src class="tn-lb-fb tp-press tp-btn" aria-pressed="false"
-					on:click={|app: &mut Tern, _| toggle_source(app)}><i:code/><span>"Source"</span></button>
+					on:click={|app: &mut Tern, _| toggle_source(app)}><i:code/><span>{stencil_i18n::tr!("files_carly.lightbox_phone.source")}</span></button>
 				<button class="tn-lb-fb tp-press tp-btn"
-					on:click={|app: &mut Tern, _| copy(app)}><i:copy/><span ref=copy>"Copy"</span></button>
+					on:click={|app: &mut Tern, _| copy(app)}><i:copy/><span ref=copy>{stencil_i18n::tr!("files_carly.lightbox_phone.copy")}</span></button>
 			</div>
 		);
 		chrome.copy = f.copy;
 		chrome.tools = Some((f.spin, f.src));
 		if hint {
 			ui!(ui, r.body =>
-				<span class="tn-lb-hint" role="status"><i:cube/>"Drag to turn · pinch to zoom"</span>
+				<span class="tn-lb-hint" role="status"><i:cube/>{stencil_i18n::tr!("files_carly.lightbox_phone.drag_to_turn_pinch_to_zoom")}</span>
 			);
 		}
 	} else {
 		let f = ui!(ui, r.root =>
 			<div class="tn-lb-foot">
 				<button ref=fit class="tn-lb-fb tp-press tp-btn" aria-pressed="true"
-					on:click={|app: &mut Tern, _| zoom(app, Zoom::Fit)}>"Fit"</button>
+					on:click={|app: &mut Tern, _| zoom(app, Zoom::Fit)}>{stencil_i18n::tr!("files_carly.lightbox_phone.fit")}</button>
 				<button ref=hundred class="tn-lb-fb tp-press tp-btn" aria-pressed="false"
 					on:click={|app: &mut Tern, _| zoom(app, Zoom::Hundred)}>"100%"</button>
 				<button class="tn-lb-fb tp-press tp-btn"
-					on:click={|app: &mut Tern, _| copy(app)}><span ref=copy>"Copy"</span></button>
+					on:click={|app: &mut Tern, _| copy(app)}><span ref=copy>{stencil_i18n::tr!("files_carly.lightbox_phone.copy")}</span></button>
 				<button ref=share class="tn-lb-fb primary"
-					on:click={|app: &mut Tern, _| share(app)}>"Share…"</button>
+					on:click={|app: &mut Tern, _| share(app)}>{stencil_i18n::tr!("files_carly.lightbox_phone.share")}</button>
 			</div>
 		);
 		chrome.zooms = Some((f.fit, f.hundred));
@@ -224,14 +224,14 @@ pub(super) fn shown(app: &mut Tern) {
 	if figure && ch.seg.is_none() {
 		let seg = Segmented::<Tern>::default()
 			.options(vec![
-				(String::from("diagram"), String::from("Diagram")),
-				(String::from("source"), String::from("Source")),
+				(String::from("diagram"), stencil_i18n::tr!("files_carly.lightbox_phone.diagram").into_owned()),
+				(String::from("source"), stencil_i18n::tr!("files_carly.lightbox_phone.source").into_owned()),
 			])
 			.value("diagram")
 			.on_change(|app: &mut Tern, v: &str| set_source(app, v == "source", true))
 			.mount(ui, ch.seg_slot);
 		ui.add_class(seg.root, "mode-seg");
-		ui.set_attr(seg.root, "aria-label", "Show the drawing or its source");
+		ui.set_attr(seg.root, "aria-label", stencil_i18n::tr!("files_carly.lightbox_phone.show_the_drawing_or_its_source"));
 		ch.seg = Some(seg);
 	}
 	if figure {
@@ -259,7 +259,7 @@ pub(super) fn shown(app: &mut Tern) {
 fn sub_line(shots: &[super::Shot], at: usize, view: Option<&ImageView>) -> String {
 	let mut parts = Vec::new();
 	if shots.len() > 1 {
-		parts.push(format!("{} of {}", at + 1, shots.len()));
+		parts.push(stencil_i18n::tr!("files_carly.lightbox_phone.position_of_total", position = at + 1, total = shots.len()));
 	} else if let Some(fence) = shots.get(at).and_then(|s| s.source.as_ref()) {
 		parts.push(fence.lang.clone());
 	}
@@ -278,22 +278,22 @@ fn sub_line(shots: &[super::Shot], at: usize, view: Option<&ImageView>) -> Strin
 pub(super) fn diagram_title(source: &str) -> String {
 	let kind = stencil_markdown::mermaid_kind(source);
 	let title = match kind {
-		"flowchart" | "graph" => "Flowchart",
-		"sequenceDiagram" => "Sequence diagram",
-		"classDiagram" | "classDiagram-v2" => "Class diagram",
-		"stateDiagram" | "stateDiagram-v2" => "State diagram",
-		"erDiagram" => "Entity relationships",
-		"gantt" => "Gantt chart",
-		"pie" => "Pie chart",
-		"mindmap" => "Mind map",
-		"gitGraph" => "Git graph",
-		"journey" => "User journey",
-		"timeline" => "Timeline",
-		"quadrantChart" => "Quadrant chart",
-		"xychart-beta" => "XY chart",
-		_ => "Mermaid diagram",
+		"flowchart" | "graph" => stencil_i18n::tr!("files_carly.lightbox_phone.flowchart"),
+		"sequenceDiagram" => stencil_i18n::tr!("files_carly.lightbox_phone.sequence_diagram"),
+		"classDiagram" | "classDiagram-v2" => stencil_i18n::tr!("files_carly.lightbox_phone.class_diagram"),
+		"stateDiagram" | "stateDiagram-v2" => stencil_i18n::tr!("files_carly.lightbox_phone.state_diagram"),
+		"erDiagram" => stencil_i18n::tr!("files_carly.lightbox_phone.entity_relationships"),
+		"gantt" => stencil_i18n::tr!("files_carly.lightbox_phone.gantt_chart"),
+		"pie" => stencil_i18n::tr!("files_carly.lightbox_phone.pie_chart"),
+		"mindmap" => stencil_i18n::tr!("files_carly.lightbox_phone.mind_map"),
+		"gitGraph" => stencil_i18n::tr!("files_carly.lightbox_phone.git_graph"),
+		"journey" => stencil_i18n::tr!("files_carly.lightbox_phone.user_journey"),
+		"timeline" => stencil_i18n::tr!("files_carly.lightbox_phone.timeline"),
+		"quadrantChart" => stencil_i18n::tr!("files_carly.lightbox_phone.quadrant_chart"),
+		"xychart-beta" => stencil_i18n::tr!("files_carly.lightbox_phone.xy_chart"),
+		_ => stencil_i18n::tr!("files_carly.lightbox_phone.mermaid_diagram"),
 	};
-	title.to_owned()
+	title.into_owned()
 }
 
 /// The title of model fence `source` in `lang`: the language and what its
@@ -365,7 +365,7 @@ fn fill_source(ui: &mut Ui<Tern>, code: NodeId, fence: &Fence) {
 	let mut lines = Vec::new();
 	for (row, line) in text.split('\n').enumerate() {
 		if row > 0 {
-			ui.append_text(code, "\n");
+			ui.append_text(code, &stencil_i18n::tr!("files_carly.lightbox_phone.label"));
 		}
 		let span = ui.create(Tag::Span);
 		ui.append(code, span);
@@ -449,10 +449,10 @@ fn copy(app: &mut Tern) {
 		Some(text) => app.ui.copy(text),
 		None => copy_image(app, BLOCK),
 	}
-	app.ui.set_text(label, "Copied");
+	app.ui.set_text(label, &stencil_i18n::tr!("files_carly.lightbox_phone.copied"));
 	app.ui.after(COPIED_MS, move |app: &mut Tern| {
 		if app.ui.contains(label) {
-			app.ui.set_text(label, "Copy");
+			app.ui.set_text(label, &stencil_i18n::tr!("files_carly.lightbox_phone.copy"));
 		}
 	});
 }
@@ -749,7 +749,7 @@ pub(super) fn tick(app: &mut Tern) -> bool {
 			app.system.share(data, anchor);
 		},
 		Some((Err(why), ..)) => {
-			stencil_kit::toast(&mut app.ui, "Can’t share this image", &why);
+			stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("files_carly.lightbox_phone.can_t_share_this_image"), &why);
 		},
 		None => {},
 	}

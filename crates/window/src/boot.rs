@@ -143,6 +143,7 @@ fn presentable<A: App>(gpu: Gpu, host: &Host, translucent: bool) -> (Gpu, Option
 /// `opens` once it attached; never returns. The window waits for `gpu` only
 /// when it attaches, so the platform launches while the device opens.
 pub fn run<A: App>(app: Box<A>, gpu: GpuOpening, opens: Vec<Event>) -> ! {
+	crate::i18n::init_system_locale();
 	let options = crate::window::shown(&A::window());
 	stencil_platform::run(options.clone(), Launch::<A> {
 		pending: Some((app, gpu, options, opens)),
@@ -158,7 +159,10 @@ fn opened<A: App>(opening: GpuOpening) -> Gpu {
 		Ok(Ok(gpu)) => gpu,
 		Ok(Err(err)) => {
 			tracing::error!(app = A::NAME, error = %err, "no GPU");
-			stencil_sys::console::alert(A::DISPLAY_NAME, &format!("no GPU: {err}"));
+			stencil_sys::console::alert(A::DISPLAY_NAME, &stencil_i18n::tr!(
+				"gpu.unavailable",
+				error = err,
+			));
 			std::process::exit(1);
 		},
 		Err(panic) => std::panic::resume_unwind(panic),

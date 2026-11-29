@@ -20,6 +20,7 @@
 //! names the host instead of an adapter, and the renderer, driver and
 //! rendering-settings gear (this window's) are hidden.
 
+use stencil_i18n::tr;
 use std::{collections::HashMap, fmt::Write as _};
 
 use stencil_math::{DSize, DVec2};
@@ -373,11 +374,11 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 		<div class="wgc-head">
 			<span class="wgc-ico" aria-hidden="true"><i:monitor/></span>
 			<div class="wgc-name">
-				<span class="wgc-title">"GPU"</span>
+				<span class="wgc-title">{tr!("widgets.cards_gpu.gpu")}</span>
 				<span ref=sub class="wgc-sub"/>
 			</div>
 			<div class="wgc-tools">
-				<button ref=gear class="wgc-act" aria-label="Rendering settings" title="Rendering settings"><i:gear/></button>
+				<button ref=gear class="wgc-act" aria-label={tr!("widgets.cards_gpu.rendering_settings")} title={tr!("widgets.cards_gpu.rendering_settings")}><i:gear/></button>
 			</div>
 		</div>
 	);
@@ -386,9 +387,9 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 			<span ref=num class="wgc-num"/>
 			<span class="wgc-unit">"%"</span>
 			<span class="wgc-cap wgc-gpu-stats">
-				<span class="wgc-gpu-sk">"avg"</span>
+				<span class="wgc-gpu-sk">{tr!("widgets.cards_gpu.avg")}</span>
 				<span ref=avg class="wgc-gpu-sv"/>
-				<span class="wgc-gpu-sk">"peak"</span>
+				<span class="wgc-gpu-sk">{tr!("widgets.cards_gpu.peak")}</span>
 				<span ref=peak class="wgc-gpu-sv"/>
 			</span>
 		</div>
@@ -404,28 +405,31 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 			</svg>
 			<div class="wgc-gpu-axis">
 				<span ref=since/>
-				<span>"now"</span>
+				<span>{tr!("widgets.cards_gpu.now")}</span>
 			</div>
 		</div>
 	);
 	let empty = ui!(ui, body => <div class="wgc-empty wgc-gpu-none"/>).root;
 	let facts = ui!(ui, body =>
 		<div class="wgc-sec wgc-gpu-facts">
-			<div ref=mem_row class="wgc-row"><span class="wgc-k">"Memory in use"</span><span ref=mem class="wgc-v"/></div>
-			<div ref=render_row class="wgc-row"><span class="wgc-k">"Tern renders with"</span><span ref=render class="wgc-v"/></div>
-			<div ref=driver_row class="wgc-row"><span class="wgc-k">"Driver"</span><span ref=driver class="wgc-v"/></div>
+			<div ref=mem_row class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_gpu.memory_in_use")}</span><span ref=mem class="wgc-v"/></div>
+			<div ref=render_row class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_gpu.tern_renders_with")}</span><span ref=render class="wgc-v"/></div>
+			<div ref=driver_row class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_gpu.driver")}</span><span ref=driver class="wgc-v"/></div>
 		</div>
 	);
 	let apps = ui!(ui, body =>
 		<div class="wgc-sec wgc-gpu-apps">
-			<div class="wgc-sh"><span>"Using the GPU"</span><span class="wgc-gpu-shr">"share of time"</span></div>
+			<div class="wgc-sh"><span>{tr!("widgets.cards_gpu.using_the_gpu")}</span><span class="wgc-gpu-shr">{tr!("widgets.cards_gpu.share_of_time")}</span></div>
 			<div ref=list class="wgc-gpu-list"/>
 		</div>
 	);
 	let foot = ui!(ui, body =>
 		<div class="wgc-foot">
-			<span class="wgc-hint">{format!("Updated every {} s", EVERY.as_secs())}</span>
-			<button ref=open class="wgc-btn" title="Open a task manager sorted by GPU"><i:activity/><span>"Task manager"</span></button>
+			<span class="wgc-hint">{tr!(
+				"widgets.cards_gpu.updated_every_s",
+				value = stencil_i18n::Arg::display(&(EVERY.as_secs())),
+			)}</span>
+			<button ref=open class="wgc-btn" title={tr!("widgets.cards_gpu.open_a_task_manager_sorted_by_gpu")}><i:activity/><span>{tr!("widgets.cards_gpu.task_manager")}</span></button>
 		</div>
 	);
 	ui.on(head.gear, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
@@ -509,10 +513,10 @@ fn paint_load(ui: &mut Ui<Tern>, p: &Parts, old: Option<&Load>, load: &Load) {
 	let Some(b) = busy else {
 		ui.set_text(
 			p.empty,
-			if *load == Load::Waiting {
-				"Waiting for the first reading…"
+			&if *load == Load::Waiting {
+				tr!("widgets.cards_gpu.waiting_for_the_first_reading")
 			} else {
-				"This system doesn't report how busy its GPU is."
+				tr!("widgets.cards_gpu.gpu_unavailable")
 			},
 		);
 		return;
@@ -530,7 +534,10 @@ fn paint_load(ui: &mut Ui<Tern>, p: &Parts, old: Option<&Load>, load: &Load) {
 	ui.set_attr(p.area, "d", b.area.clone());
 	ui.set_attr(p.dot, "cx", format!("{:.1}", b.last.x.min(CHART.w - 3.0)));
 	ui.set_attr(p.dot, "cy", format!("{:.1}", b.last.y));
-	ui.set_text(p.since, &format!("{} s ago", b.span.max(EVERY.as_secs())));
+	ui.set_text(p.since, &tr!(
+		"widgets.cards_gpu.s_ago",
+		value = stencil_i18n::Arg::display(&(b.span.max(EVERY.as_secs()))),
+	));
 }
 
 /// The facts' rows: memory, the renderer and its driver.
@@ -541,7 +548,7 @@ fn paint_facts(ui: &mut Ui<Tern>, p: &Parts, m: &Model) {
 	}
 	let render = m.adapter.as_ref().map(|a| {
 		if a.software {
-			format!("CPU · {}", a.name)
+			tr!("widgets.cards_gpu.cpu", value = stencil_i18n::Arg::display(&a.name))
 		} else {
 			a.backend.to_owned()
 		}
@@ -561,11 +568,11 @@ fn paint_apps(ui: &mut Ui<Tern>, p: &Parts, apps: &Apps) {
 	let top = match apps {
 		Apps::Unknown => return,
 		Apps::Measuring => {
-			ui!(ui, p.list => <div class="wgc-gpu-quiet">"Measuring…"</div>);
+			ui!(ui, p.list => <div class="wgc-gpu-quiet">{tr!("widgets.cards_gpu.measuring")}</div>);
 			return;
 		},
 		Apps::Top(top) if top.is_empty() => {
-			ui!(ui, p.list => <div class="wgc-gpu-quiet">"No app is drawing on it right now."</div>);
+			ui!(ui, p.list => <div class="wgc-gpu-quiet">{tr!("widgets.cards_gpu.no_app_is_drawing_on_it_right_now")}</div>);
 			return;
 		},
 		Apps::Top(top) => top,
@@ -583,7 +590,7 @@ fn paint_apps(ui: &mut Ui<Tern>, p: &Parts, apps: &Apps) {
 		ui.style(r.fill).var("--v", pct.clamp(0.0, 100.0) / 100.0);
 		if app.me {
 			ui.add_class(r.root, "wgc-gpu-mine");
-			ui!(ui, r.name => <span class="wgc-gpu-me">"this app"</span>);
+			ui!(ui, r.name => <span class="wgc-gpu-me">{tr!("widgets.cards_gpu.this_app")}</span>);
 		}
 	}
 }

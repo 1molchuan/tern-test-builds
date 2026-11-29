@@ -18,6 +18,8 @@
 //! The kernel process, Python discovery and file writing are built on
 //! process targets only (not wasm32 or iOS).
 
+mod i18n;
+
 pub mod ansi;
 pub mod export;
 pub mod html;

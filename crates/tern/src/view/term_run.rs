@@ -29,6 +29,7 @@
 //!
 //! Its look is `styles/term-run.css`.
 
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, PointerButton, TimerId, ui};
@@ -200,7 +201,7 @@ pub fn confirm(app: &mut Tern, c: Confirm) {
 						on:click={|app: &mut Tern, _| answer(app, true)}>{action.as_str()}</button>
 				</div>
 				<button ref=cancel class="ta-cf-cancel tp-press"
-					on:click={|app: &mut Tern, _| answer(app, false)}>"Cancel"</button>
+					on:click={|app: &mut Tern, _| answer(app, false)}>{tr!("stage.term_run.cancel")}</button>
 			</div>
 		</div>
 	);
@@ -302,26 +303,22 @@ pub fn confirm_clear(app: &mut Tern, id: u64) {
 	let shell = shell_name(pane);
 	let dir = squeeze(&app.session.place(pane).path);
 	let mut c = Confirm::new(
-		"Clear screen and scrollback?",
-		format!("Clear {} {}", grouped(lines), plural(lines, "line", "lines")),
+		tr!("stage.term_run.clear_question"),
+		tr!("stage.term_run.clear_line_count", count = lines, lines = grouped(lines)),
 		move |app: &mut Tern| {
 			app.session.clear(id);
 		},
 	)
-	.prose("Removes ")
+	.prose(tr!("stage.term_run.removes"))
 	.machine(grouped(lines))
-	.prose(format!(" {}", plural(lines, "line", "lines")));
+	.prose(tr!("stage.term_run.line_suffix", count = lines));
 	if blocks > 0 {
-		c = c.prose(format!(
-			" and {} {}",
-			grouped(blocks),
-			plural(blocks, "command block", "command blocks")
-		));
+		c = c.prose(tr!("stage.term_run.removed_blocks", count = blocks, blocks = grouped(blocks)));
 	}
 	c = c
-		.prose(format!(" from {shell} in "))
+		.prose(tr!("stage.term_run.removed_from", shell = &shell))
 		.machine(dir)
-		.prose(". Running programs keep running.");
+		.prose(tr!("stage.term_run.running_programs_keep_running"));
 	confirm(app, c);
 }
 
@@ -336,11 +333,6 @@ fn grouped(n: usize) -> String {
 		out.push(c);
 	}
 	out
-}
-
-/// `one` for 1, `many` otherwise.
-const fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
-	if n == 1 { one } else { many }
 }
 
 /// A `~`-abbreviated path with its middle folded (`~/…/termview`) once
@@ -462,10 +454,10 @@ fn mount_stop(app: &mut Tern, id: u64) -> bool {
 	let s = ui!(ui, pane =>
 		<div class="ta-stop">
 			<button ref=pill class="ta-stop-pill tp-press tp-btn" aria-haspopup="menu"
-				aria-label="Stop, sends Control-C; hold for signals"
+				aria-label={tr!("stage.term_run.stop_sends_control_c_hold_for_signals")}
 				on:pointerdown={press} on:pointerup={lift} on:pointercancel={lift}
 				on:click={tap}>
-				<span class="ta-stop-sq" aria-hidden="true"/>"Stop"
+				<span class="ta-stop-sq" aria-hidden="true"/>{tr!("stage.term_run.stop")}
 			</button>
 		</div>
 	);
@@ -642,15 +634,15 @@ fn open_menu(app: &mut Tern) {
 	// takes their presses.
 	ui.insert_before(pane, scrim, Some(root));
 	let menu = ui!(ui, root =>
-		<div class="ta-sig" role="menu" aria-label="Signals" on:keydown={menu_key}/>
+		<div class="ta-sig" role="menu" aria-label={tr!("stage.term_run.signals")} on:keydown={menu_key}/>
 	)
 	.root;
 	let pill = ui.children(root).first().copied();
 	ui.insert_before(root, menu, pill);
 	for (label, keys, signal) in [
-		("Interrupt", "^C", Signal::Interrupt),
-		("Suspend", "^Z", Signal::Suspend),
-		("Quit", "^\\", Signal::Quit),
+		(tr!("stage.term_run.interrupt"), "^C", Signal::Interrupt),
+		(tr!("stage.term_run.suspend"), "^Z", Signal::Suspend),
+		(tr!("stage.term_run.quit"), "^\\", Signal::Quit),
 	] {
 		let row = ui!(ui, menu =>
 			<button class="ta-sig-row tp-press" role="menuitem"
@@ -668,8 +660,8 @@ fn open_menu(app: &mut Tern) {
 		Component::<Tern>::mount(icon, ui, row);
 	}
 	if let Some(front) = front {
-		let label = format!("Kill {}…", front.name);
-		let pid = format!("pid {}", front.pid);
+		let label = tr!("stage.term_run.kill", front_name = front.name.as_str());
+		let pid = tr!("stage.term_run.pid", front_pid = front.pid);
 		ui!(ui, menu => <div class="ta-sig-sep" role="separator"/>);
 		let row = ui!(ui, menu =>
 			<button class="ta-sig-row bad tp-press" role="menuitem"
@@ -725,14 +717,20 @@ fn close_menu(app: &mut Tern) {
 /// gets SIGKILL and the pill leaves until the next command.
 fn ask_kill(app: &mut Tern, id: u64, front: Front) {
 	let Front { group, pid, name } = front;
-	let c = Confirm::new(format!("Kill {name}?"), format!("Kill {name}"), move |app: &mut Tern| {
+	let c = Confirm::new(tr!(
+		"stage.term_run.kill_2",
+		name = AsRef::<str>::as_ref(&name),
+	), tr!(
+		"stage.term_run.kill_3",
+		name = AsRef::<str>::as_ref(&name),
+	), move |app: &mut Tern| {
 		kill(app, id, group);
 	})
-	.prose("Ends ")
+	.prose(tr!("stage.term_run.ends"))
 	.machine(name)
-	.prose(" (pid ")
+	.prose(tr!("stage.term_run.pid_2"))
 	.machine(pid.to_string())
-	.prose(") and everything it started at once. It can't save or clean up.");
+	.prose(tr!("stage.term_run.and_everything_it_started_at_once_it"));
 	confirm(app, c);
 }
 
@@ -745,7 +743,7 @@ fn kill(app: &mut Tern, id: u64, group: u32) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't kill the program",
+			&tr!("stage.term_run.couldn_t_kill_the_program"),
 			&error.to_string(),
 		);
 		return;
@@ -841,7 +839,10 @@ pub fn close_undoable(app: &mut Tern, id: u64) {
 	app.phone_ui.term_run.closing.push(id);
 	touch::haptic(app, Haptic::Light);
 	app.render();
-	super::phone_sheet::undo_toast(app, &format!("Closed {name}"), move |app: &mut Tern| {
+	super::phone_sheet::undo_toast(app, &tr!(
+		"stage.term_run.closed",
+		name = AsRef::<str>::as_ref(&name),
+	), move |app: &mut Tern| {
 		reopen(app, id);
 	});
 	app.ui.after(UNDO_MS, move |app: &mut Tern| {
@@ -888,14 +889,20 @@ pub(super) fn exit_card(
 	let status = pane.exited.filter(|_| error.is_none());
 	let bad = error.is_some() || status.is_some_and(|s| s != 0);
 	let (title, primary) = match (status, error) {
-		(Some(_), _) | (None, None) => (format!("{name} exited"), "Restart shell"),
-		(None, Some(error)) => (error.to_owned(), if remote { "Reconnect" } else { "Retry" }),
+		(Some(_), _) | (None, None) => (tr!(
+			"stage.term_run.exited",
+			name = AsRef::<str>::as_ref(&name),
+		), tr!("stage.term_run.restart_shell")),
+		(None, Some(error)) => (error.to_owned(), if remote { tr!("stage.term_run.reconnect") } else { tr!("stage.term_run.retry") }),
 	};
 	if let Some(status) = status {
 		let line = ui!(ui, host =>
 			<div class="ta-exit-line" aria-hidden="true">
 				<span class="ta-exit-w">
-					{format!("{name} exited · ")}<span class="ta-exit-s">{status.to_string()}</span>{format!(" · {time}")}
+					{tr!(
+						"stage.term_run.exited_prefix",
+						name = &name,
+					)}<span class="ta-exit-s">{status.to_string()}</span>{format!(" · {time}")}
 				</span>
 			</div>
 		)
@@ -911,7 +918,7 @@ pub(super) fn exit_card(
 			<div class="ta-exit-row">
 				<button class="ta-q tp-press tp-btn"
 					on:click={move |app: &mut Tern, _| close_undoable(app, id)}>
-					<i:x/>"Close block"
+					<i:x/>{tr!("stage.term_run.close_block")}
 				</button>
 				<button class="ta-primary tp-press"
 					on:click={move |app: &mut Tern, _| restart(app, id)}>
@@ -960,18 +967,18 @@ fn sync_crash(app: &mut Tern, crashed: Option<u64>) {
 	};
 	let ui = &mut app.ui;
 	let s = ui!(ui, pane =>
-		<div class="ta-crash ta-bar" role="toolbar" aria-label="Crashed pane">
+		<div class="ta-crash ta-bar" role="toolbar" aria-label={tr!("stage.term_run.crashed_pane")}>
 			<button ref=report class="ta-q tp-press tp-btn"
 				on:click={move |app: &mut Tern, _| report(app, id)}>
-				<i:copy/><span>"Report"</span>
+				<i:copy/><span>{tr!("stage.term_run.report")}</span>
 			</button>
 			<button class="ta-q tp-press tp-btn"
 				on:click={move |app: &mut Tern, _| { guard::close(app, Target::Pane(id)); }}>
-				<i:x/>"Close"
+				<i:x/>{tr!("stage.term_run.close")}
 			</button>
 			<button class="ta-primary tp-press"
 				on:click={move |app: &mut Tern, _| reload(app, id)}>
-				<i:refresh/>"Reload"
+				<i:refresh/>{tr!("stage.term_run.reload")}
 			</button>
 		</div>
 	);
@@ -999,11 +1006,11 @@ fn report(app: &mut Tern, id: u64) {
 	let Some(button) = app.phone_ui.term_run.crash.as_ref().map(|c| c.report) else {
 		return;
 	};
-	set_said(app, button, "Copied");
+	set_said(app, button, &tr!("stage.term_run.copied"));
 	app.ui.add_class(button, "done");
 	app.ui.after(COPIED_MS, move |app: &mut Tern| {
 		if app.ui.contains(button) {
-			set_said(app, button, "Report");
+			set_said(app, button, &tr!("stage.term_run.report"));
 			app.ui.remove_class(button, "done");
 		}
 	});

@@ -118,26 +118,26 @@ pub enum End {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ScriptError {
 	/// The document has no such shape.
-	#[error("no shape {0}")]
+	#[error("{}", stencil_i18n::tr!("error.missing", id = _0.to_string()))]
 	Missing(Id),
 	/// The shape, or a group it is in, is locked.
-	#[error("shape {0} is locked")]
+	#[error("{}", stencil_i18n::tr!("error.locked", id = _0.to_string()))]
 	Locked(Id),
 	/// Text went to a shape that shows none.
-	#[error("shape {0} has no text")]
+	#[error("{}", stencil_i18n::tr!("error.no_text", id = _0.to_string()))]
 	NoText(Id),
 	/// An arrow end went to a shape arrows don't attach to.
-	#[error("arrows can't attach to shape {0}")]
+	#[error("{}", stencil_i18n::tr!("error.unbindable", id = _0.to_string()))]
 	Unbindable(Id),
 	/// The shape to add is malformed (says how).
 	#[error("{0}")]
-	Malformed(&'static str),
+	Malformed(std::borrow::Cow<'static, str>),
 	/// Image bytes the canvas does not read.
-	#[error("not an image the canvas reads")]
+	#[error("{}", stencil_i18n::tr!("error.image"))]
 	Image,
 	/// The command is no arrangement, or not for these shapes (align takes
 	/// two or more, distribute three, ungroup a group).
-	#[error("`{}` does not apply to these shapes", .0.id())]
+	#[error("{}", stencil_i18n::tr!("error.inapplicable", command = _0.id()))]
 	Inapplicable(Command),
 }
 
@@ -215,7 +215,7 @@ impl Batch<'_> {
 			},
 			Make::Text { at, text, width } => {
 				if text.trim().is_empty() {
-					return Err(ScriptError::Malformed("a text box needs text"));
+					return Err(ScriptError::Malformed(stencil_i18n::tr!("error.empty_text")));
 				}
 				let style = TextStyle { align: Align::Start, valign: VAlign::Top, ..s.text };
 				let w = width.unwrap_or(MIN_EXTENT).max(MIN_EXTENT);
@@ -227,7 +227,7 @@ impl Batch<'_> {
 				if let (Some(a), Some(b)) = (start, finish)
 					&& a.target == b.target
 				{
-					return Err(ScriptError::Malformed("an arrow's ends need two different shapes"));
+					return Err(ScriptError::Malformed(stencil_i18n::tr!("error.same_arrow_end")));
 				}
 				let arrow = Arrow {
 					start: Terminal { point: DVec2::ZERO, bind: start },
@@ -254,7 +254,7 @@ impl Batch<'_> {
 				(Kind::Line(line), from)
 			},
 			Make::Polygon { points, label: text } => {
-				let (origin, points) = local(&points, 3, "a polygon takes three or more points")?;
+				let (origin, points) = local(&points, 3, "error.polygon_points")?;
 				(
 					Kind::Polygon(Polygon {
 						points,
@@ -268,17 +268,17 @@ impl Batch<'_> {
 				)
 			},
 			Make::Curve { points, closed } => {
-				let (min, why) = if closed {
-					(3, "a closed curve takes three or more points")
+				let (min, message) = if closed {
+					(3, "error.closed_curve_points")
 				} else {
-					(2, "a curve takes two or more points")
+					(2, "error.curve_points")
 				};
-				let (origin, points) = local(&points, min, why)?;
+				let (origin, points) = local(&points, min, message)?;
 				let fill = s.fill.filter(|_| closed);
 				(Kind::Curve(Curve { points, closed, stroke, fill, fill_style: s.fill_style }), origin)
 			},
 			Make::Ink { points, pen } => {
-				let (origin, points) = local(&points, 1, "a stroke takes one or more points")?;
+				let (origin, points) = local(&points, 1, "error.stroke_points")?;
 				let (size, color) = match pen {
 					Pen::Ink => (s.ink, s.color),
 					Pen::Highlighter => (s.highlighter, s.marker),
@@ -440,7 +440,7 @@ impl Batch<'_> {
 		let core = &mut editor.core;
 		let shape = core.doc.shape(id).ok_or(ScriptError::Missing(id))?;
 		if matches!(shape.kind, Kind::Text(_)) && text.trim().is_empty() {
-			return Err(ScriptError::Malformed("a text box needs text"));
+			return Err(ScriptError::Malformed(stencil_i18n::tr!("error.empty_text")));
 		}
 		let next = edit::retexted(shape, text, core.doc.meta().look, *measure)
 			.ok_or(ScriptError::NoText(id))?;
@@ -464,7 +464,7 @@ impl Batch<'_> {
 		let core = &mut self.editor.core;
 		let shape = core.doc.shape(id).ok_or(ScriptError::Missing(id))?;
 		let Kind::Image(image) = &shape.kind else {
-			return Err(ScriptError::Malformed("only an image takes new pixels"));
+			return Err(ScriptError::Malformed(stencil_i18n::tr!("error.not_image")));
 		};
 		let asset = Asset::image(bytes).ok_or(ScriptError::Image)?;
 		let same = core
@@ -472,7 +472,7 @@ impl Batch<'_> {
 			.asset(image.asset)
 			.is_some_and(|old| (old.width, old.height) == (asset.width, asset.height));
 		if !same {
-			return Err(ScriptError::Malformed("new pixels must keep the picture's size"));
+			return Err(ScriptError::Malformed(stencil_i18n::tr!("error.pixel_size")));
 		}
 		let next =
 			Shape { kind: Kind::Image(Image { asset: asset.id, ..image.clone() }), ..shape.clone() };
@@ -633,17 +633,17 @@ fn end(core: &Core, end: End) -> Result<(DVec2, Option<Bind>), ScriptError> {
 }
 
 /// `points` without consecutive repeats, relative to their box's top-left,
-/// and that corner; refused with `why` when fewer than `min` remain.
+/// and that corner; refused with `message` when fewer than `min` remain.
 fn local(
 	points: &[DVec2],
 	min: usize,
-	why: &'static str,
+	message: &str,
 ) -> Result<(DVec2, Vec<DVec2>), ScriptError> {
 	let mut kept = points.to_vec();
 	kept.dedup();
 	let origin = DRect::from_points(kept.iter().copied())
 		.filter(|_| kept.len() >= min)
-		.ok_or(ScriptError::Malformed(why))?
+		.ok_or_else(|| ScriptError::Malformed(stencil_i18n::tr!(message)))?
 		.origin();
 	Ok((origin, kept.into_iter().map(|p| p - origin).collect()))
 }

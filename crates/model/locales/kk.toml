@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Көріністі бастапқы күйіне қайтару"
+reset_view_hint = "Көріністі бастапқы күйіне қайтару  Екі рет шертіңіз"
+model = "3D модель"
+points = "{count, plural, one {# нүкте} other {# нүкте}}"
+lines = "{count, plural, one {# сызық} other {# сызық}}"
+triangles = "{count, plural, one {# үшбұрыш} other {# үшбұрыш}}"
+
+[navigation]
+examine = "Шолу"
+walk = "Жүру"
+fly = "Ұшу"
+none = "Жоқ"
+
+[texture]
+unrecognized_image = "бұл кескін пішімін оқу мүмкін емес"

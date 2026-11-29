@@ -26,6 +26,8 @@
 mod build;
 mod fence;
 mod fonts;
+/// Translations for model controls and markdown fences.
+pub mod i18n;
 mod markdown;
 mod model;
 mod render;
@@ -64,7 +66,10 @@ pub struct Models;
 impl Plugin for Models {
 	fn register() {
 		static SETTLERS: Once = Once::new();
-		SETTLERS.call_once(|| headless::register(Phase::Updates, settle_models));
+		SETTLERS.call_once(|| {
+			i18n::init();
+			headless::register(Phase::Updates, settle_models);
+		});
 	}
 
 	fn install<A: HasUi>(_ui: &mut Ui<A>) {

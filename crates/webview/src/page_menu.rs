@@ -32,23 +32,23 @@ const FORWARD: &str = "page.forward";
 const RELOAD: &str = "page.reload";
 /// Inspect Element.
 const INSPECT: &str = "page.inspect";
-/// The Edit rows: their ids, labels and commands.
+/// The Edit rows: their ids, message keys and commands.
 const EDITS: [(&str, &str, EditCommand); 6] = [
-	("page.undo", "Undo", EditCommand::Undo),
-	("page.redo", "Redo", EditCommand::Redo),
-	("page.cut", "Cut", EditCommand::Cut),
-	("page.copy", "Copy", EditCommand::Copy),
-	("page.paste", "Paste", EditCommand::Paste),
-	("page.select-all", "Select All", EditCommand::SelectAll),
+	("page.undo", "menu.undo", EditCommand::Undo),
+	("page.redo", "menu.redo", EditCommand::Redo),
+	("page.cut", "menu.cut", EditCommand::Cut),
+	("page.copy", "menu.copy", EditCommand::Copy),
+	("page.paste", "menu.paste", EditCommand::Paste),
+	("page.select-all", "menu.select_all", EditCommand::SelectAll),
 ];
 
 /// The Edit row of `command`.
 fn edit(command: EditCommand) -> Action {
-	let (id, label, _) = EDITS
+	let (id, key, _) = EDITS
 		.into_iter()
 		.find(|&(.., of)| of == command)
 		.expect("every Edit row is listed");
-	Action::new(id, label)
+	Action::new(id, stencil_i18n::tr!(key))
 }
 
 /// A page's context menu: the view that asked and what is under the
@@ -86,15 +86,15 @@ impl PageMenu {
 		let mut menu = Menu::new();
 		if what.link.is_some() {
 			menu = menu
-				.item(Action::new(OPEN_LINK, "Open Link"))
-				.item(Action::new(OPEN_LINK_WINDOW, "Open Link in New Window"))
-				.item(Action::new(COPY_LINK, "Copy Link"))
+				.item(Action::new(OPEN_LINK, stencil_i18n::tr!("menu.open_link")))
+				.item(Action::new(OPEN_LINK_WINDOW, stencil_i18n::tr!("menu.open_link_window")))
+				.item(Action::new(COPY_LINK, stencil_i18n::tr!("menu.copy_link")))
 				.separator();
 		}
 		if what.image.is_some() {
 			menu = menu
-				.item(Action::new(OPEN_IMAGE_WINDOW, "Open Image in New Window"))
-				.item(Action::new(COPY_IMAGE, "Copy Image Address"))
+				.item(Action::new(OPEN_IMAGE_WINDOW, stencil_i18n::tr!("menu.open_image_window")))
+				.item(Action::new(COPY_IMAGE, stencil_i18n::tr!("menu.copy_image")))
 				.separator();
 		}
 		if what.editable {
@@ -116,12 +116,12 @@ impl PageMenu {
 			menu = menu.item(edit(EditCommand::Copy)).separator();
 		} else if what.link.is_none() && what.image.is_none() {
 			menu = menu
-				.item(Action::new(BACK, "Back").enabled(what.back))
-				.item(Action::new(FORWARD, "Forward").enabled(what.forward))
-				.item(Action::new(RELOAD, "Reload"))
+				.item(Action::new(BACK, stencil_i18n::tr!("menu.back")).enabled(what.back))
+				.item(Action::new(FORWARD, stencil_i18n::tr!("menu.forward")).enabled(what.forward))
+				.item(Action::new(RELOAD, stencil_i18n::tr!("menu.reload")))
 				.separator();
 		}
-		menu.item(Action::new(INSPECT, "Inspect Element"))
+		menu.item(Action::new(INSPECT, stencil_i18n::tr!("menu.inspect")))
 	}
 
 	/// What row `chosen` of [`Self::menu`] does.

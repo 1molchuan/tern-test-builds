@@ -1,0 +1,13 @@
+[error]
+render = "Vykreslení diagramu Mermaid se nezdařilo: {reason}"
+no_diagram = "Zdroj neobsahuje žádný diagram Mermaid"
+xml = "SVG diagramu není správně strukturované: {reason}"
+view_box = "V SVG diagramu chybí použitelný atribut {attribute}"
+svg = "Knihovna {library} odmítla SVG diagramu: {reason}"
+raster_size = "Nelze alokovat paměť pro rastr o rozměrech {width}x{height}"
+
+[example]
+unnamed_fixture = "Testovací vzorek bez názvu"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "Počet diagramů, které se nepodařilo vykreslit: {count}"

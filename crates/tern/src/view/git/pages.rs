@@ -30,12 +30,13 @@
 //!
 //! Phone shell only: on the desktop nothing here mounts.
 
+use stencil_i18n::tr;
 use std::{fmt::Write as _, rc::Rc};
 
 use stencil_git::{
 	model::{Commit, Head, Oid, PullMode, ResetMode, WorktreeKind, short},
 	ops::Op,
-	repo::Selection,
+	repo::{PendingKind, Selection},
 };
 use stencil_hash::{HashMap, HashSet};
 use stencil_math::Vec2;
@@ -61,10 +62,10 @@ pub enum Tab {
 
 impl Tab {
 	/// Back's name for it.
-	const fn label(self) -> &'static str {
+	fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::History => "History",
-			Self::Refs => "Refs",
+			Self::History => tr!("git.pages.history"),
+			Self::Refs => tr!("git.pages.refs"),
 		}
 	}
 }
@@ -118,7 +119,7 @@ pub struct State {
 	shown_page:       Option<PageModel>,
 	/// Operations that were running at the last sync (their end plays a
 	/// haptic).
-	busy:             Vec<String>,
+	busy:             Vec<u64>,
 }
 
 /// The phone nodes of a block.
@@ -171,7 +172,7 @@ const fn phone(app: &Tern) -> bool {
 fn sel_label(ids: &[Oid]) -> String {
 	match ids {
 		[one] => short(one).to_owned(),
-		many => format!("{} commits", many.len()),
+		many => tr!("git.pages.count_commits", count = many.len()),
 	}
 }
 
@@ -299,58 +300,58 @@ fn mount(app: &mut Tern, id: u64) {
 	let ui = &mut app.ui;
 	let top = ui!(ui, regions.toolbar =>
 		<div class="gp-top">
-			<div ref=seg class="gp-seg" role="tablist" aria-label="Repository">
+			<div ref=seg class="gp-seg" role="tablist" aria-label={tr!("git.pages.repository")}>
 				<span class="gp-thumb" aria-hidden="true"/>
 				<button class="gp-tab" role="tab" data-tab="history" aria-selected="true"
-					on:click={move |app: &mut Tern, _| set_tab(app, id, Tab::History)}>"History"</button>
+					on:click={move |app: &mut Tern, _| set_tab(app, id, Tab::History)}>{tr!("git.pages.history")}</button>
 				<button class="gp-tab" role="tab" data-tab="refs" aria-selected="false"
 					on:click={move |app: &mut Tern, _| set_tab(app, id, Tab::Refs)}>
-					"Refs"<span ref=count class="gp-n"/>
+					{tr!("git.pages.refs")}<span ref=count class="gp-n"/>
 				</button>
 			</div>
-			<button ref=select class="gp-select tp-press tp-btn" title="Select a range of commits"
-				on:click={move |app: &mut Tern, _| start_range(app, id, None)}>"Select"</button>
+			<button ref=select class="gp-select tp-press tp-btn" title={tr!("git.pages.select_a_range_of_commits")}
+				on:click={move |app: &mut Tern, _| start_range(app, id, None)}>{tr!("git.pages.select")}</button>
 			<div ref=rhead class="gp-rhead" hidden>
 				<b class="gp-rn"/>
 				<span class="gp-rspan"/>
 				<button class="gp-cancel tp-press tp-btn"
-					on:click={move |app: &mut Tern, _| end_range(app, id)}>"Cancel"</button>
+					on:click={move |app: &mut Tern, _| end_range(app, id)}>{tr!("git.pages.cancel")}</button>
 			</div>
 		</div>
 	);
 	let bar = ui!(ui, regions.toolbar =>
-		<div class="gp-bar" role="toolbar" aria-label="Sync">
-			<button class="gp-b gp-branch tp-press tp-btn" title="Switch branch"
+		<div class="gp-bar" role="toolbar" aria-label={tr!("git.pages.sync")}>
+			<button class="gp-b gp-branch tp-press tp-btn" title={tr!("git.pages.switch_branch")}
 				on:click={move |app: &mut Tern, _| act(app, id, branch_switcher)}/>
-			<button class="gp-b gp-pull tp-press tp-btn" title="Pull (hold for its mode)"
+			<button class="gp-b gp-pull tp-press tp-btn" title={tr!("git.pages.pull_hold_for_its_mode")}
 				on:click={move |app: &mut Tern, _| act(app, id, |app, o| {
 					app.session.repos.pull(&o.root, None);
 					app.render();
 				})}
 				on:pointerdown={move |app: &mut Tern, ev| hold_pull(app, id, ev)}/>
-			<button class="gp-b gp-push tp-press tp-btn" title="Push"
+			<button class="gp-b gp-push tp-press tp-btn" title={tr!("git.pages.push")}
 				on:click={move |app: &mut Tern, _| act(app, id, |app, o| {
 					super::run(app, o, Op::Push { force: false });
 					app.render();
 				})}/>
-			<button class="gp-b gp-more tp-press tp-btn" aria-label="Repository actions" title="Repository actions"
+			<button class="gp-b gp-more tp-press tp-btn" aria-label={tr!("git.pages.repository_actions")} title={tr!("git.pages.repository_actions")}
 				on:click={move |app: &mut Tern, _| act(app, id, actions_sheet)}><i:more/></button>
 		</div>
 	);
 	let rbar = ui!(ui, regions.toolbar =>
-		<div class="gp-rbar" role="toolbar" aria-label="Range" hidden>
+		<div class="gp-rbar" role="toolbar" aria-label={tr!("git.pages.range")} hidden>
 			<button class="gp-b gp-copy tp-press tp-btn"
-				on:click={move |app: &mut Tern, _| copy_range(app, id)}><i:copy/>"Copy range"</button>
+				on:click={move |app: &mut Tern, _| copy_range(app, id)}><i:copy/>{tr!("git.pages.copy_range")}</button>
 			<button class="gp-b gp-view tp-press tp-btn"
 				on:click={move |app: &mut Tern, _| view_range(app, id)}><i:layers/><span class="gp-vl"/></button>
 		</div>
 	);
 	let refs = ui!(ui, regions.graph =>
-		<div class="gp-refs" role="region" aria-label="Refs">
+		<div class="gp-refs" role="region" aria-label={tr!("git.pages.refs")}>
 			<label class="gp-filter">
 				<i:search/>
-				<input ref=input placeholder="Filter branches, tags, stashes…" autocomplete="off" spellcheck="false"
-					aria-label="Filter refs"/>
+				<input ref=input placeholder={tr!("git.pages.filter_branches_tags_stashes")} autocomplete="off" spellcheck="false"
+					aria-label={tr!("git.pages.filter_refs")}/>
 			</label>
 			<div ref=list class="gp-list"/>
 		</div>
@@ -363,7 +364,7 @@ fn mount(app: &mut Tern, id: u64) {
 		sync_refs(app, id);
 	});
 	let page =
-		ui!(ui, regions.graph => <div class="gp-page" role="region" aria-label="Branch"/>).root;
+		ui!(ui, regions.graph => <div class="gp-page" role="region" aria-label={tr!("git.pages.branch")}/>).root;
 	let nodes = Nodes {
 		top: top.root,
 		seg: top.seg,
@@ -412,15 +413,24 @@ fn act(app: &mut Tern, id: u64, f: impl FnOnce(&mut Tern, &Origin)) {
 
 /// Plays a success haptic as each sync operation of git block `id` lands.
 fn sync_busy(app: &mut Tern, id: u64) {
-	let now: Vec<String> =
-		super::repo(app, id).map_or_default(|r| r.running.iter().map(|p| p.label.clone()).collect());
+	let now: Vec<u64> = super::repo(app, id).map_or_default(|r| {
+		r.running
+			.iter()
+			.filter(|p| {
+				matches!(
+					r.pending_kind(p.ticket),
+					Some(
+						PendingKind::Fetch | PendingKind::Pull | PendingKind::Push | PendingKind::PushTag
+					)
+				)
+			})
+			.map(|p| p.ticket)
+			.collect()
+	});
 	let Some(s) = state_mut(app, id) else {
 		return;
 	};
-	let landed = s
-		.busy
-		.iter()
-		.any(|b| ["Fetch", "Pull", "Push"].iter().any(|p| b.starts_with(p)) && !now.contains(b));
+	let landed = s.busy.iter().any(|ticket| !now.contains(ticket));
 	s.busy = now;
 	if landed {
 		touch::haptic(app, Haptic::Success);
@@ -468,7 +478,6 @@ fn bar_model(app: &Tern, id: u64) -> Option<Bar> {
 		.iter()
 		.find(|b| b.current)
 		.map_or_default(|b| (b.ahead, b.behind));
-	let running = |p: &str| repo.running.iter().any(|r| r.label.starts_with(p));
 	let refs = repo
 		.snap
 		.branches
@@ -486,7 +495,7 @@ fn bar_model(app: &Tern, id: u64) -> Option<Bar> {
 		refs,
 		head,
 		ab,
-		busy: (running("Fetch"), running("Pull"), running("Push") || running("Commit and push")),
+		busy: super::toolbar::sync_running(repo),
 		range,
 		span,
 		paged,
@@ -549,9 +558,9 @@ fn sync_bar(app: &mut Tern, id: u64) {
 		let kids = ui.children(n.rhead).to_vec();
 		let count = next.span.len();
 		let label = match (picks.len(), count) {
-			(0, _) => String::from("Tap the first commit"),
-			(1, _) => String::from("Tap the last commit"),
-			(_, n) => format!("{n} selected"),
+			(0, _) => tr!("git.pages.tap_the_first_commit").into_owned(),
+			(1, _) => tr!("git.pages.tap_the_last_commit").into_owned(),
+			(_, n) => tr!("git.pages.n_selected", n = stencil_i18n::Arg::display(&n)),
 		};
 		if let [nn, sp, ..] = kids[..] {
 			ui.set_text(nn, &label);
@@ -571,9 +580,9 @@ fn sync_bar(app: &mut Tern, id: u64) {
 				ui.set_text(
 					vl,
 					&if ready {
-						format!("View {count} commits")
+						tr!("git.pages.view_count_commits", count = count)
 					} else {
-						String::from("View commits")
+						tr!("git.pages.view_commits").into_owned()
 					},
 				);
 			}
@@ -590,24 +599,24 @@ fn sync_bar(app: &mut Tern, id: u64) {
 			if next.ab.0 > 0 {
 				ui!(ui, branch => <span class="ab">{format!("↑{}", next.ab.0)}</span>);
 			}
-			ui.set_attr(branch, "aria-label", format!("Branch {name}: switch branch"));
+			ui.set_attr(branch, "aria-label", tr!("git.pages.branch_name_switch_branch", name = stencil_i18n::Arg::display(&name)));
 		}
 		ui.clear_children(pull);
 		ui!(ui, pull => <span class="gp-ic"><i:pull/></span>);
-		ui!(ui, pull => <span class="lb">"Pull"</span>);
+		ui!(ui, pull => <span class="lb">{tr!("git.pages.pull")}</span>);
 		if next.ab.1 > 0 {
 			ui!(ui, pull => <span class="gp-c">{next.ab.1.to_string()}</span>);
 		}
 		ui.toggle_class(pull, "busy", next.busy.1);
 		ui.clear_children(push);
 		ui!(ui, push => <span class="gp-ic"><i:push/></span>);
-		ui!(ui, push => <span class="lb">"Push"</span>);
+		ui!(ui, push => <span class="lb">{tr!("git.pages.push")}</span>);
 		if next.ab.0 > 0 {
 			ui!(ui, push => <span class="gp-c">{next.ab.0.to_string()}</span>);
 		}
 		ui.toggle_class(push, "busy", next.busy.2);
 		ui.toggle_class(push, "primary", next.ab.0 > 0);
-		ui.set_attr(push, "aria-label", format!("Push {} commits", next.ab.0));
+		ui.set_attr(push, "aria-label", tr!("git.pages.push_value_commits", value = next.ab.0));
 	}
 	if let Some(s) = state_mut(app, id) {
 		s.shown_bar = Some(next);
@@ -769,7 +778,7 @@ enum RefRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RefSection {
 	kind:   &'static str,
-	title:  &'static str,
+	title:  std::borrow::Cow<'static, str>,
 	count:  usize,
 	folded: bool,
 	rows:   Vec<RefRow>,
@@ -780,7 +789,7 @@ struct RefSection {
 struct RefsModel {
 	sections: Vec<RefSection>,
 	/// Kinds with nothing in them, folded into one line.
-	empty:    Vec<&'static str>,
+	empty:    Vec<std::borrow::Cow<'static, str>>,
 	/// Filtering.
 	filtered: bool,
 }
@@ -842,7 +851,7 @@ fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 		&mut sections,
 		&mut empty,
 		"branches",
-		"Branches",
+		tr!("git.pages.branches"),
 		local.len(),
 		folded("sec:branches"),
 		rows,
@@ -861,7 +870,7 @@ fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 		&mut sections,
 		&mut empty,
 		"stashes",
-		"Stashes",
+		tr!("git.pages.stashes"),
 		snap.stashes.len(),
 		folded("sec:stashes"),
 		rows,
@@ -884,7 +893,7 @@ fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 		&mut sections,
 		&mut empty,
 		"tags",
-		"Tags",
+		tr!("git.pages.tags"),
 		snap.tags.len(),
 		folded("sec:tags"),
 		rows,
@@ -925,7 +934,7 @@ fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 		&mut sections,
 		&mut empty,
 		"remotes",
-		"Remotes",
+		tr!("git.pages.remotes"),
 		snap.remotes.len(),
 		folded("sec:remotes"),
 		rows,
@@ -945,13 +954,13 @@ fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 		&mut sections,
 		&mut empty,
 		"worktrees",
-		"Worktrees",
+		tr!("git.pages.worktrees"),
 		snap.worktrees.len(),
 		false,
 		rows,
 	);
 	if snap.submodules.is_empty() {
-		empty.push("submodules");
+		empty.push(tr!("git.pages.empty_submodules"));
 	}
 	Some(RefsModel { sections, empty, filtered: !q.is_empty() })
 }
@@ -959,18 +968,25 @@ fn refs_model(app: &Tern, id: u64) -> Option<RefsModel> {
 /// Adds a section, or names its kind among the empty ones.
 fn push_section(
 	sections: &mut Vec<RefSection>,
-	empty: &mut Vec<&'static str>,
+	empty: &mut Vec<std::borrow::Cow<'static, str>>,
 	kind: &'static str,
-	title: &'static str,
+	title: impl Into<std::borrow::Cow<'static, str>>,
 	count: usize,
 	folded: bool,
 	rows: Vec<RefRow>,
 ) {
 	if count == 0 {
-		empty.push(kind);
+		empty.push(match kind {
+			"branches" => tr!("git.pages.empty_branches"),
+			"stashes" => tr!("git.pages.empty_stashes"),
+			"tags" => tr!("git.pages.empty_tags"),
+			"remotes" => tr!("git.pages.empty_remotes"),
+			"worktrees" => tr!("git.pages.empty_worktrees"),
+			_ => kind.into(),
+		});
 		return;
 	}
-	sections.push(RefSection { kind, title, count, folded, rows });
+	sections.push(RefSection { kind, title: title.into(), count, folded, rows });
 }
 
 /// A stash message's branch and text: `On main: Try fuzzy matching` →
@@ -1005,7 +1021,7 @@ fn sync_refs(app: &mut Tern, id: u64) {
 		mount_section(app, id, n.list, sec);
 	}
 	if !next.empty.is_empty() && !next.filtered {
-		let line = format!("No {}", next.empty.join(" · "));
+		let line = tr!("git.pages.no_value", value = next.empty.join(" · "));
 		ui!(&mut app.ui, n.list => <div class="gp-none">{line}</div>);
 	}
 	if let Some(s) = state_mut(app, id) {
@@ -1023,7 +1039,7 @@ fn mount_section(app: &mut Tern, id: u64, list: NodeId, sec: &RefSection) {
 				<button ref=head class="gp-shb tp-press" aria-expanded={if sec.folded { "false" } else { "true" }}
 					on:click={move |app: &mut Tern, _| fold(app, id, &format!("sec:{kind}"))}>
 					<span class="gp-tw"><i:chev/></span>
-					<span class="t">{sec.title}</span>
+					<span class="t">{sec.title.as_ref()}</span>
 					<span class="gp-n">{sec.count.to_string()}</span>
 				</button>
 			</header>
@@ -1032,16 +1048,16 @@ fn mount_section(app: &mut Tern, id: u64, list: NodeId, sec: &RefSection) {
 	);
 	ui.toggle_class(r.root, "folded", sec.folded);
 	let add = match kind {
-		"branches" => Some(("New branch", Form::CreateBranch { at: None })),
-		"stashes" => Some(("Stash changes", Form::Stash)),
-		"tags" => Some(("New tag at HEAD", Form::CreateTag { at: String::from("HEAD") })),
-		"remotes" => Some(("Add remote", Form::AddRemote)),
+		"branches" => Some((tr!("git.pages.new_branch"), Form::CreateBranch { at: None })),
+		"stashes" => Some((tr!("git.pages.stash_changes"), Form::Stash)),
+		"tags" => Some((tr!("git.pages.new_tag_at_head"), Form::CreateTag { at: String::from("HEAD") })),
+		"remotes" => Some((tr!("git.pages.add_remote"), Form::AddRemote)),
 		_ => None,
 	};
 	if let Some((label, form)) = add {
 		let header = ui.parent(r.head).unwrap_or(r.root);
 		let b = ui!(ui, header =>
-			<button class="gp-add tp-press tp-btn" aria-label={label} title={label}><i:plus/></button>
+			<button class="gp-add tp-press tp-btn" aria-label={label.clone()} title={label}><i:plus/></button>
 		)
 		.root;
 		ui.on(b, EventKind::Click, move |app: &mut Tern, _| {
@@ -1133,9 +1149,9 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 			}
 			leaf_name(ui, r.nm, name);
 			let track = match (upstream, gone) {
-				(_, true) => String::from("upstream gone"),
-				(Some(u), false) => format!("tracks {u}"),
-				(None, false) => String::from("local"),
+				(_, true) => tr!("git.pages.upstream_gone").into_owned(),
+				(Some(u), false) => tr!("git.pages.tracks_u", u = stencil_i18n::Arg::display(&u)),
+				(None, false) => tr!("git.pages.local").into_owned(),
 			};
 			ui.set_text(r.sub, &format!("{} · {track}", short(target)));
 			if *ab != (0, 0) {
@@ -1157,14 +1173,20 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 		},
 		RefRow::Stash { index, message, target, on } => {
 			let index = *index;
+			let stash = format!("stash@{{{index}}}");
+			let sub = if on.is_empty() {
+				stash
+			} else {
+				tr!("git.pages.stash_on_branch", stash = stash, branch = on)
+			};
 			let r = ui!(ui, card =>
 				<div class="gp-row gp-stash tp-press" role="button" tabindex="0">
 					<span class="gp-ri ok"><i:stash/></span>
 					<span class="gp-two">
 						<span class="gp-nm">{message.clone()}</span>
-						<span class="gp-sub">{if on.is_empty() { format!("stash@{{{index}}}") } else { format!("stash@{{{index}}} · on {on}") }}</span>
+						<span class="gp-sub">{sub}</span>
 					</span>
-					<button ref=pop class="gp-mini tp-press tp-btn" title="Apply and drop this stash">"Pop"</button>
+					<button ref=pop class="gp-mini tp-press tp-btn" title={tr!("git.pages.apply_and_drop_this_stash")}>{tr!("git.pages.pop")}</button>
 					<span class="gp-chev"><i:chev-r/></span>
 				</div>
 			);
@@ -1199,7 +1221,7 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 			);
 			ui.toggle_class(r.chip, "new", *newest);
 			let when = date.map(|d| format!(" · {}", fmt::short_date(d, fmt::now())));
-			let latest = if *newest { " · latest" } else { "" };
+			let latest = if *newest { tr!("git.pages.latest") } else { "".into() };
 			ui.set_text(r.sub, &format!("{}{latest}{}", short(target), when.unwrap_or_default()));
 			let t = target.clone();
 			ui.on(r.root, EventKind::Click, move |app: &mut Tern, _| {
@@ -1222,7 +1244,7 @@ fn mount_ref_row(app: &mut Tern, id: u64, card: NodeId, row: &RefRow) {
 			let r = ui!(ui, card =>
 				<button class="gp-row gp-remote tp-press" aria-expanded={if *folded { "false" } else { "true" }}>
 					<span class="gp-chip rm"><i:globe/>{name.clone()}</span>
-					<span class="gp-sub">{format!("{} · {}", short_url(url), fmt::count(*branches, "branch", "branches"))}</span>
+					<span class="gp-sub">{format!("{} · {}", short_url(url), tr!("git.pages.count_plural_one_branch_other_branches", count = *branches))}</span>
 					<span class="gp-tw"><i:chev/></span>
 				</button>
 			);
@@ -1447,10 +1469,10 @@ fn mount_page(app: &mut Tern, id: u64, page: NodeId, m: &PageModel) {
 	let full = m.branch.full();
 	let now = fmt::now();
 	let state_chip = match (&m.branch.remote, m.current, &m.upstream) {
-		(Some(_), ..) => String::from("remote"),
-		(None, true, _) => String::from("checked out"),
-		(None, false, Some(u)) => format!("tracks {u}"),
-		(None, false, None) => String::from("local only"),
+		(Some(_), ..) => tr!("git.pages.remote").into_owned(),
+		(None, true, _) => tr!("git.pages.checked_out").into_owned(),
+		(None, false, Some(u)) => tr!("git.pages.tracks_u", u = stencil_i18n::Arg::display(&u)),
+		(None, false, None) => tr!("git.pages.local_only").into_owned(),
 	};
 	let ui = &mut app.ui;
 	let r = ui!(ui, page =>
@@ -1466,28 +1488,28 @@ fn mount_page(app: &mut Tern, id: u64, page: NodeId, m: &PageModel) {
 	);
 	leaf_name(ui, r.title, &full);
 	if let Some(base) = &m.base {
-		ui!(ui, r.lead => <span>"Branched from "</span>);
+		ui!(ui, r.lead => <span>{tr!("git.pages.branched_from")}</span>);
 		let b = ui!(ui, r.lead => <button class="gp-shalink">{short(base).to_owned()}</button>).root;
 		let to = base.clone();
 		ui.on(b, EventKind::Click, move |app: &mut Tern, _| push_commit(app, id, &to));
 	}
 	if let Some(t) = m.last {
 		let sep = if m.base.is_some() { " · " } else { "" };
-		ui!(ui, r.lead => <span>{format!("{sep}last commit {}", fmt::short_date(t, now))}</span>);
+		ui!(ui, r.lead => <span>{tr!("git.pages.sep_last_commit_value", sep = sep, value = fmt::short_date(t, now))}</span>);
 	}
 	if !m.current {
-		page_list(app, id, r.lists, &format!("Only on {full}"), &m.here);
-		page_list(app, id, r.lists, &format!("Only on {}", m.head), &m.there);
+		page_list(app, id, r.lists, &tr!("git.pages.only_on_full", full = stencil_i18n::Arg::display(&full)), &m.here);
+		page_list(app, id, r.lists, &tr!("git.pages.only_on_value", value = &m.head), &m.there);
 	}
 	let ui = &mut app.ui;
 	let shared = ui!(ui, r.lists =>
 		<section class="gp-psec">
-			<h3 class="gp-ph">"Shared history"</h3>
+			<h3 class="gp-ph">{tr!("git.pages.shared_history")}</h3>
 			<button ref=show class="gp-prow tp-press">
 				<span class="gp-ri"><i:layers/></span>
 				<span class="gp-two">
-					<span class="gp-nm">"Show in History"</span>
-					<span class="gp-sub">{m.tip.as_deref().map_or_default(|t| format!("tip {}", short(t)))}</span>
+					<span class="gp-nm">{tr!("git.pages.show_in_history")}</span>
+					<span class="gp-sub">{m.tip.as_deref().map_or_default(|t| tr!("git.pages.tip_value", value = short(t)))}</span>
 				</span>
 				<span class="gp-chev"><i:chev-r/></span>
 			</button>
@@ -1512,29 +1534,29 @@ fn mount_page(app: &mut Tern, id: u64, page: NodeId, m: &PageModel) {
 	// scroll.
 	let host = ui.parent(page).unwrap_or(page);
 	let pill =
-		ui!(ui, host => <div class="gp-pill gp-bpill" role="toolbar" aria-label={format!("{full} actions")}/>)
+		ui!(ui, host => <div class="gp-pill gp-bpill" role="toolbar" aria-label={tr!("git.pages.full_actions", full = stencil_i18n::Arg::display(&full))}/>)
 			.root;
 	if !m.current {
 		let (b1, b2, into) = (m.branch.clone(), m.branch.clone(), m.head.clone());
 		ui!(ui, pill =>
 			<button class="gp-b gp-prim tp-press tp-btn"
-				on:click={move |app: &mut Tern, _| checkout(app, id, &b1.full())}><i:check/>"Checkout"</button>
+				on:click={move |app: &mut Tern, _| checkout(app, id, &b1.full())}><i:check/>{tr!("git.pages.checkout")}</button>
 		);
 		ui!(ui, pill =>
 			<button class="gp-b tp-press tp-btn"
 				on:click={move |app: &mut Tern, _| {
 					act(app, id, |app, o| {
-						let text = format!("Merged {} into {into}", b2.full());
+						let text = tr!("git.pages.merged_value_into_into", value = b2.full(), into = stencil_i18n::Arg::display(&into));
 						super::run_undoable(app, o, Op::Merge(b2.full()), text);
 					});
 					touch::haptic(app, Haptic::Success);
 					app.render();
-				}}><i:merge/>{format!("Merge into {}", m.head)}</button>
+				}}><i:merge/>{tr!("git.pages.merge_into_value", value = &m.head)}</button>
 		);
 	}
 	let b3 = m.branch.clone();
 	ui!(ui, pill =>
-		<button class="gp-b gp-dots tp-press tp-btn" aria-label={format!("More for {full}")} title="More"
+		<button class="gp-b gp-dots tp-press tp-btn" aria-label={tr!("git.pages.more_for_full", full = stencil_i18n::Arg::display(&full))} title={tr!("git.pages.more")}
 			on:click={move |app: &mut Tern, ev| {
 				let rect = app.ui.rect(ev.current);
 				let groups = branch_actions(app, id, &b3);
@@ -1553,7 +1575,7 @@ fn page_list(app: &mut Tern, id: u64, parent: NodeId, title: &str, commits: &[Co
 		</section>
 	);
 	if commits.is_empty() {
-		ui!(ui, r.list => <div class="gp-pnone">"Nothing"</div>);
+		ui!(ui, r.list => <div class="gp-pnone">{tr!("git.pages.nothing")}</div>);
 	}
 	for c in commits {
 		commit_row(app, id, r.list, c);
@@ -1840,13 +1862,13 @@ pub fn branch_actions_for(
 	};
 	let mut first = Vec::new();
 	if !current {
-		first.push(Act::new("Checkout", Icon::Check, run(Op::Checkout(full.clone()))));
-		first.push(Act::new(format!("Merge into {head}"), Icon::Merge, merge(origin, &full, &head)));
+		first.push(Act::new(tr!("git.pages.checkout"), Icon::Check, run(Op::Checkout(full.clone()))));
+		first.push(Act::new(tr!("git.pages.merge_into_head", head = stencil_i18n::Arg::display(&head)), Icon::Merge, merge(origin, &full, &head)));
 	}
 	let mut second = Vec::new();
 	if !current {
 		second.push(Act::new(
-			format!("Rebase {head} onto it"),
+			tr!("git.pages.rebase_head_onto_it", head = stencil_i18n::Arg::display(&head)),
 			Icon::Rebase,
 			run(Op::Rebase(full.clone())),
 		));
@@ -1862,10 +1884,10 @@ pub fn branch_actions_for(
 				reach(&snap.commits, &index, t).contains(&index.get(h).copied().unwrap_or(usize::MAX))
 			})
 		});
-		let why = (!behind_only).then(|| format!("{head} has commits {full} doesn't"));
+		let why = (!behind_only).then(|| tr!("git.pages.head_has_commits_full_doesn_t", head = stencil_i18n::Arg::display(&head), full = stencil_i18n::Arg::display(&full)));
 		second.push(
 			Act::new(
-				format!("Fast-forward {head} to it"),
+				tr!("git.pages.fast_forward_head_to_it", head = stencil_i18n::Arg::display(&head)),
 				Icon::Push,
 				run(Op::FastForward(full.clone())),
 			)
@@ -1874,27 +1896,27 @@ pub fn branch_actions_for(
 	}
 	{
 		let (o, at) = (origin.clone(), tip);
-		second.push(Act::new("Create branch here…", Icon::Branch, move |app| {
+		second.push(Act::new(tr!("git.pages.create_branch_here"), Icon::Branch, move |app| {
 			super::dialog::open(app, &o, Form::CreateBranch { at: at.clone() });
 		}));
 	}
 	if b.remote.is_none() {
 		let (o, n) = (origin.clone(), b.name.clone());
-		second.push(Act::new("Rename…", Icon::Pen, move |app| {
+		second.push(Act::new(tr!("git.pages.rename"), Icon::Pen, move |app| {
 			super::dialog::open(app, &o, Form::RenameBranch { name: n.clone() });
 		}));
 	}
 	{
 		let f = full;
-		second.push(Act::new("Copy name", Icon::Copy, move |app| menus::copy(app, &f)));
+		second.push(Act::new(tr!("git.pages.copy_name"), Icon::Copy, move |app| menus::copy(app, &f)));
 	}
 	let mut third = Vec::new();
 	if b.remote.is_none() && !current {
 		let (o, n) = (origin.clone(), b.name.clone());
 		third.push(
-			Act::new("Delete branch", Icon::Trash, move |app| {
+			Act::new(tr!("git.pages.delete_branch"), Icon::Trash, move |app| {
 				let op = Op::DeleteBranches(vec![n.clone()]);
-				super::run_undoable(app, &o, op, format!("Deleted {n}"));
+				super::run_undoable(app, &o, op, tr!("git.pages.deleted_n", n = stencil_i18n::Arg::display(&n)));
 				if let Some(id) = block
 					&& let Some(s) = state_mut(app, id)
 					&& s
@@ -1912,15 +1934,13 @@ pub fn branch_actions_for(
 	} else if let Some(r) = &b.remote {
 		let (o, r, n) = (origin.clone(), r.clone(), b.name.clone());
 		third.push(
-			Act::new(format!("Delete on {r}…"), Icon::Trash, move |app| {
+			Act::new(tr!("git.pages.delete_on_r", r = stencil_i18n::Arg::display(&r)), Icon::Trash, move |app| {
 				let op = Op::DeleteRemoteBranch { remote: r.clone(), name: n.clone() };
 				confirm(app, Confirm {
-					title:  format!("Delete {r}/{n}?"),
-					body:   format!(
-						"Runs git push {r} --delete {n}: the branch is removed from {r} for everyone."
-					),
+					title:  tr!("git.pages.delete_r_n", r = stencil_i18n::Arg::display(&r), n = stencil_i18n::Arg::display(&n)),
+					body:   tr!("git.pages.runs_git_push_r_delete_n", r = stencil_i18n::Arg::display(&r), n = stencil_i18n::Arg::display(&n)),
 					lines:  Vec::new(),
-					action: format!("Delete {r}/{n}"),
+					action: tr!("git.pages.delete_r_n_2", r = stencil_i18n::Arg::display(&r), n = stencil_i18n::Arg::display(&n)),
 					op:     (o.clone(), op),
 					safer:  None,
 				});
@@ -1934,7 +1954,7 @@ pub fn branch_actions_for(
 /// Merges `rev` into `head` in `origin`'s repository, offering Undo once it
 /// lands.
 fn merge(origin: &Origin, rev: &str, head: &str) -> impl Fn(&mut Tern) + 'static {
-	let (o, rev, text) = (origin.clone(), rev.to_owned(), format!("Merged {rev} into {head}"));
+	let (o, rev, text) = (origin.clone(), rev.to_owned(), tr!("git.pages.merged_rev_into_head", rev = stencil_i18n::Arg::display(&rev), head = stencil_i18n::Arg::display(&head)));
 	move |app: &mut Tern| {
 		super::run_undoable(app, &o, Op::Merge(rev.clone()), text.clone());
 		touch::haptic(app, Haptic::Success);
@@ -1962,20 +1982,20 @@ fn tag_actions(app: &Tern, id: u64, name: &str) -> Vec<Vec<Act>> {
 		.and_then(|r| r.snap.head.branch().map(str::to_owned))
 		.unwrap_or_else(|| String::from("HEAD"));
 	let mut first = vec![
-		Act::new("Checkout", Icon::Tag, run(Op::CheckoutDetached(n.clone()))),
-		Act::new("Merge into current branch", Icon::Merge, merge(&origin, &n, &head)),
+		Act::new(tr!("git.pages.checkout"), Icon::Tag, run(Op::CheckoutDetached(n.clone()))),
+		Act::new(tr!("git.pages.merge_into_current_branch"), Icon::Merge, merge(&origin, &n, &head)),
 	];
 	for r in remotes {
 		first.push(Act::new(
-			format!("Push to {r}"),
+			tr!("git.pages.push_to_r", r = stencil_i18n::Arg::display(&r)),
 			Icon::Push,
 			run(Op::PushTag { remote: r, name: n.clone() }),
 		));
 	}
 	let copy = n.clone();
 	vec![first, vec![
-		Act::new("Copy name", Icon::Copy, move |app| menus::copy(app, &copy)),
-		Act::new("Delete tag", Icon::Trash, run(Op::DeleteTag(n))).bad(),
+		Act::new(tr!("git.pages.copy_name"), Icon::Copy, move |app| menus::copy(app, &copy)),
+		Act::new(tr!("git.pages.delete_tag"), Icon::Trash, run(Op::DeleteTag(n))).bad(),
 	]]
 }
 
@@ -1994,10 +2014,10 @@ fn stash_actions(app: &Tern, id: u64, index: usize) -> Vec<Vec<Act>> {
 	};
 	vec![
 		vec![
-			Act::new("Apply", Icon::Download, run(Op::StashApply(index))),
-			Act::new("Pop", Icon::Rewind, run(Op::StashPop(index))),
+			Act::new(tr!("git.pages.apply"), Icon::Download, run(Op::StashApply(index))),
+			Act::new(tr!("git.pages.pop"), Icon::Rewind, run(Op::StashPop(index))),
 		],
-		vec![Act::new("Drop…", Icon::Trash, move |app| drop_stash(app, id, index)).bad()],
+		vec![Act::new(tr!("git.pages.drop"), Icon::Trash, move |app| drop_stash(app, id, index)).bad()],
 	]
 }
 
@@ -2023,19 +2043,19 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 		move |app: &mut Tern| super::dialog::open(app, &o, form.clone())
 	};
 	let make = vec![
-		Act::new("Checkout this commit", Icon::Commit, run(Op::CheckoutDetached(c.clone())))
-			.off(is_head.then(|| String::from("It is checked out"))),
+		Act::new(tr!("git.pages.checkout_this_commit"), Icon::Commit, run(Op::CheckoutDetached(c.clone())))
+			.off(is_head.then(|| tr!("git.pages.it_is_checked_out").into_owned())),
 		Act::new(
-			"Create branch here…",
+			tr!("git.pages.create_branch_here"),
 			Icon::Branch,
 			open(Form::CreateBranch { at: Some(c.clone()) }),
 		),
-		Act::new("Create tag here…", Icon::Tag, open(Form::CreateTag { at: c.clone() })),
+		Act::new(tr!("git.pages.create_tag_here"), Icon::Tag, open(Form::CreateTag { at: c.clone() })),
 	];
 	let mut rewrite = Vec::new();
 	if is_head {
 		let o = origin.clone();
-		rewrite.push(Act::new("Edit message…", Icon::Pen, move |app| {
+		rewrite.push(Act::new(tr!("git.pages.edit_message"), Icon::Pen, move |app| {
 			let detail = app
 				.session
 				.repos
@@ -2045,45 +2065,45 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 			super::dialog::open(app, &o, Form::EditMessage { summary, body });
 		}));
 	}
-	rewrite.push(Act::new("Cherry-pick", Icon::Cherry, run(Op::CherryPick(c.clone()))));
-	rewrite.push(Act::new("Revert commit", Icon::Revert, run(Op::Revert(c.clone()))));
+	rewrite.push(Act::new(tr!("git.pages.cherry_pick"), Icon::Cherry, run(Op::CherryPick(c.clone()))));
+	rewrite.push(Act::new(tr!("git.pages.revert_commit"), Icon::Revert, run(Op::Revert(c.clone()))));
 	let hard = c.clone();
-	rewrite.push(Act::unfold(format!("Reset {branch} here"), Icon::Rewind, vec![
+	rewrite.push(Act::unfold(tr!("git.pages.reset_branch_here", branch = stencil_i18n::Arg::display(&branch)), Icon::Rewind, vec![
 		Act::new(
-			"Keep all changes",
+			tr!("git.pages.keep_all_changes"),
 			Icon::Check,
 			run(Op::Reset { to: c.clone(), mode: ResetMode::Soft }),
 		)
 		.note("soft"),
 		Act::new(
-			"Keep working copy",
+			tr!("git.pages.keep_working_copy"),
 			Icon::File,
 			run(Op::Reset { to: c.clone(), mode: ResetMode::Mixed }),
 		)
 		.note("mixed"),
-		Act::new("Discard all changes", Icon::Trash, move |app| reset_hard(app, id, &hard))
+		Act::new(tr!("git.pages.discard_all_changes"), Icon::Trash, move |app| reset_hard(app, id, &hard))
 			.note("hard")
 			.bad(),
 	]));
 	let share = vec![
 		{
 			let c = c.clone();
-			Act::new("Select range from here", Icon::Check, move |app| {
+			Act::new(tr!("git.pages.select_range_from_here"), Icon::Check, move |app| {
 				start_range(app, id, Some(c.clone()));
 			})
 		},
 		{
 			let c = c.clone();
-			Act::new("Copy SHA", Icon::Hash, move |app| {
+			Act::new(tr!("git.pages.copy_sha"), Icon::Hash, move |app| {
 				menus::copy(app, &c);
 				touch::haptic(app, Haptic::Success);
 			})
 			.note(short(commit).to_owned())
 		},
-		Act::new("Save as patch…", Icon::Download, open(Form::SavePatch { id: c.clone() })),
+		Act::new(tr!("git.pages.save_as_patch"), Icon::Download, open(Form::SavePatch { id: c.clone() })),
 		{
 			let o = origin.clone();
-			Act::new("Explain with AI", Icon::Sparkle, move |app| {
+			Act::new(tr!("git.pages.explain_with_ai"), Icon::Sparkle, move |app| {
 				app.session
 					.repos
 					.with(&o.root, |repo, _| repo.select_commit(&c, false, false));
@@ -2107,7 +2127,7 @@ pub struct ScopeLine {
 	/// Lines added and removed.
 	pub stat:   Option<(u32, u32)>,
 	/// Its state, dim after it (`staged`, `untracked`).
-	pub note:   Option<&'static str>,
+	pub note:   Option<std::borrow::Cow<'static, str>>,
 }
 
 /// What a destructive confirm asks.
@@ -2149,7 +2169,7 @@ pub fn confirm(app: &mut Tern, c: Confirm) {
 					<div ref=alt/>
 				</div>
 				<button ref=cancel class="gp-ca gp-cancelb tp-press"
-					on:click={|app: &mut Tern, _| { close_layer(app); }}>"Cancel"</button>
+					on:click={|app: &mut Tern, _| { close_layer(app); }}>{tr!("git.pages.cancel")}</button>
 			</div>
 		</div>
 	);
@@ -2173,7 +2193,7 @@ pub fn confirm(app: &mut Tern, c: Confirm) {
 				ui!(ui, row => <span class="del">{format!("−{d}")}</span>);
 			}
 		}
-		if let Some(note) = l.note {
+		if let Some(note) = l.note.as_deref() {
 			ui!(ui, row => <span class="nt">{note}</span>);
 		}
 	}
@@ -2230,9 +2250,9 @@ fn working_lines(repo: &stencil_git::repo::RepoSession) -> Vec<ScopeLine> {
 				path: f.path.clone(),
 				stat,
 				note: if untracked {
-					Some("untracked")
+					Some(tr!("git.pages.untracked"))
 				} else if f.staged.is_some() && f.unstaged.is_none() {
-					Some("staged")
+					Some(tr!("git.pages.staged"))
 				} else {
 					None
 				},
@@ -2255,25 +2275,22 @@ pub fn reset_hard(app: &mut Tern, id: u64, to: &str) {
 		_ => None,
 	};
 	let moves = back.map_or_else(
-		|| format!("{branch} moves to {}.", short(to)),
+		|| tr!("git.pages.branch_moves_to_value", branch = stencil_i18n::Arg::display(&branch), value = short(to)),
 		|n| {
-			format!(
-				"{branch} moves back {} (Undo can move it forward again).",
-				fmt::count(n, "commit", "commits")
-			)
+			tr!("git.pages.branch_moves_back_count_undo_can", branch = stencil_i18n::Arg::display(&branch), count = n)
 		},
 	);
 	let (title, body, action) = if lines.is_empty() {
 		(
-			format!("Reset {branch} to {}?", short(to)),
+			tr!("git.pages.reset_branch_to_value", branch = stencil_i18n::Arg::display(&branch), value = short(to)),
 			moves,
-			format!("Reset {branch} to {}", short(to)),
+			tr!("git.pages.reset_branch_to_value_2", branch = stencil_i18n::Arg::display(&branch), value = short(to)),
 		)
 	} else {
 		(
-			format!("Reset {branch} to {} and discard changes?", short(to)),
-			format!("{moves} These uncommitted changes are deleted and can’t be undone:"),
-			format!("Discard {} and reset", fmt::count(lines.len(), "file", "files")),
+			tr!("git.pages.reset_branch_to_value_and_discard", branch = stencil_i18n::Arg::display(&branch), value = short(to)),
+			tr!("git.pages.moves_these_uncommitted_changes_are_deleted", moves = &moves),
+			tr!("git.pages.discard_count_and_reset", count = lines.len()),
 		)
 	};
 	confirm(app, Confirm {
@@ -2282,7 +2299,7 @@ pub fn reset_hard(app: &mut Tern, id: u64, to: &str) {
 		lines,
 		action,
 		op: (origin, Op::Reset { to: to.to_owned(), mode: ResetMode::Hard }),
-		safer: Some((String::from("Reset, keep my changes"), Op::Reset {
+		safer: Some((tr!("git.pages.reset_keep_my_changes").into_owned(), Op::Reset {
 			to:   to.to_owned(),
 			mode: ResetMode::Mixed,
 		})),
@@ -2317,15 +2334,15 @@ pub fn drop_stash(app: &mut Tern, id: u64, index: usize) {
 	let on = if on.is_empty() {
 		String::new()
 	} else {
-		format!(", stashed on {on}")
+		tr!("git.pages.stashed_on_on", on = stencil_i18n::Arg::display(&on))
 	};
 	confirm(app, Confirm {
-		title: format!("Drop stash@{{{index}}}?"),
-		body: format!("“{message}”{on}. Dropping deletes it for good; undo can’t bring it back."),
+		title: tr!("git.pages.drop_stash_2", stash = format!("stash@{{{index}}}")),
+		body: tr!("git.pages.message_on_dropping_deletes_it_for", message = stencil_i18n::Arg::display(&message), on = stencil_i18n::Arg::display(&on)),
 		lines,
-		action: format!("Drop stash@{{{index}}}"),
+		action: tr!("git.pages.drop_stash", stash = format!("stash@{{{index}}}")),
 		op: (origin, Op::StashDrop(index)),
-		safer: Some((String::from("Apply, then drop (Pop)"), Op::StashPop(index))),
+		safer: Some((tr!("git.pages.apply_then_drop_pop").into_owned(), Op::StashPop(index))),
 	});
 }
 
@@ -2351,14 +2368,14 @@ pub fn branch_switcher(app: &mut Tern, origin: &Origin) {
 		.iter()
 		.find(|b| b.current)
 		.map_or_default(|b| (b.ahead, b.behind));
-	let mut sub = format!("{} · on {head}", repo.snap.name);
+	let mut sub = tr!("git.pages.value_on_head", value = &repo.snap.name, head = stencil_i18n::Arg::display(&head));
 	if ab.0 > 0 {
 		let _ = write!(sub, " ↑{}", ab.0);
 	}
 	let origin = origin.clone();
 	phone_sheet::open(
 		app,
-		Spec::new("Branches")
+		Spec::new(tr!("git.pages.branches"))
 			.sub(sub)
 			.at(Detent::Medium)
 			.class("gp-bsheet"),
@@ -2368,18 +2385,18 @@ pub fn branch_switcher(app: &mut Tern, origin: &Origin) {
 				<div class="gp-bs">
 					<label class="gp-filter">
 						<i:search/>
-						<input ref=input placeholder="Find or create a branch" autocomplete="off"
-							spellcheck="false" aria-label="Find or create a branch"/>
+						<input ref=input placeholder={tr!("git.pages.find_or_create_a_branch")} autocomplete="off"
+							spellcheck="false" aria-label={tr!("git.pages.find_or_create_a_branch")}/>
 					</label>
-					<div ref=list class="gp-bslist" role="listbox" aria-label="Branches"/>
+					<div ref=list class="gp-bslist" role="listbox" aria-label={tr!("git.pages.branches")}/>
 				</div>
 			);
 			let foot = parts.foot;
 			let quiet = ui!(ui, foot =>
-				<button class="gp-bsnew tp-press tp-btn"><i:plus/>"New branch"</button>
+				<button class="gp-bsnew tp-press tp-btn"><i:plus/>{tr!("git.pages.new_branch")}</button>
 			)
 			.root;
-			let go = phone_sheet::primary(ui, foot, "Checkout", |_| {});
+			let go = phone_sheet::primary(ui, foot, &tr!("git.pages.checkout"), |_| {});
 			let picked: Rc<std::cell::RefCell<Option<String>>> = Rc::default();
 			{
 				let o = origin.clone();
@@ -2441,14 +2458,14 @@ fn fill_switcher(
 		.filter(|b| b.remote.is_none() && hit(&b.name))
 		.map(|b| {
 			let note = match (b.ahead, b.behind, &b.upstream) {
-				(0, 0, Some(_)) => String::from("synced"),
+				(0, 0, Some(_)) => tr!("git.pages.synced").into_owned(),
 				(a, d, Some(_)) => format!("↑{a} ↓{d}"),
-				(_, _, None) => String::from("local"),
+				(_, _, None) => tr!("git.pages.local").into_owned(),
 			};
 			(b.name.clone(), b.name.clone(), b.current, note)
 		})
 		.collect();
-	groups.push((String::from("Local"), local));
+	groups.push((tr!("git.pages.local_2").into_owned(), local));
 	for r in &repo.snap.remotes {
 		let rows: Vec<_> = repo
 			.snap
@@ -2474,7 +2491,7 @@ fn fill_switcher(
 	if !create.is_empty() && !exact && super::dialog::ref_name_error(&create).is_none() {
 		let b = ui!(ui, list =>
 			<button class="gp-bsrow gp-bscreate tp-press"><i:plus/>
-				<span class="gp-nm">{format!("Create {create} from {head}")}</span></button>
+				<span class="gp-nm">{tr!("git.pages.create_create_from_head", create = stencil_i18n::Arg::display(&create), head = stencil_i18n::Arg::display(&head))}</span></button>
 		)
 		.root;
 		let (o, name) = (origin.clone(), create);
@@ -2522,7 +2539,7 @@ fn fill_switcher(
 				app.ui.set_attr(ev.current, "aria-selected", "true");
 				*picked.borrow_mut() = Some(name.clone());
 				let leaf = name.rsplit('/').next().unwrap_or(&name).to_owned();
-				app.ui.set_text(go, &format!("Checkout {leaf}"));
+				app.ui.set_text(go, &tr!("git.pages.checkout_leaf", leaf = stencil_i18n::Arg::display(&leaf)));
 				app.ui.remove_attr(go, "disabled");
 				app.ui.add_class(go, "on");
 				touch::haptic(app, Haptic::Selection);
@@ -2556,7 +2573,7 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 		.iter()
 		.find(|b| b.current)
 		.and_then(|b| b.upstream.clone());
-	let sub = format!("{} · ⎇ {head} · ↑{} ahead, ↓{} behind", snap.name, ab.0, ab.1);
+	let sub = tr!("git.pages.value_head_value3_ahead_value4_behind", value = &snap.name, head = stencil_i18n::Arg::display(&head), value3 = ab.0, value4 = ab.1);
 	let remotes = snap.remotes.len();
 	let dirty = snap.working.files.len();
 	let undo = repo
@@ -2567,13 +2584,13 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 	let origin = origin.clone();
 	phone_sheet::open(
 		app,
-		Spec::new("Repository actions").sub(sub).class("gp-asheet"),
+		Spec::new(tr!("git.pages.repository_actions")).sub(sub).class("gp-asheet"),
 		move |app, parts| {
 			let page = parts.page;
 			let tiles = phone_sheet::tiles(&mut app.ui, page);
 			let o = origin.clone();
-			phone_sheet::Tile::new("Fetch all", Icon::Fetch)
-				.meta(fmt::count(remotes, "remote", "remotes"))
+			phone_sheet::Tile::new(tr!("git.pages.fetch_all"), Icon::Fetch)
+				.meta(tr!("git.pages.count_plural_one_remote_other_remotes", count = remotes))
 				.on_click(move |app| {
 					phone_sheet::close(app);
 					app.session.repos.fetch(&o.root);
@@ -2581,16 +2598,16 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 				})
 				.mount(&mut app.ui, tiles);
 			let o = origin.clone();
-			phone_sheet::Tile::new("New branch…", Icon::Branch)
-				.meta(format!("from {head}"))
+			phone_sheet::Tile::new(tr!("git.pages.new_branch_2"), Icon::Branch)
+				.meta(tr!("git.pages.from_head", head = stencil_i18n::Arg::display(&head)))
 				.on_click(move |app| {
 					phone_sheet::close(app);
 					super::dialog::open(app, &o, Form::CreateBranch { at: None });
 				})
 				.mount(&mut app.ui, tiles);
 			let o = origin.clone();
-			phone_sheet::Tile::new("Stash…", Icon::Stash)
-				.meta(fmt::count(dirty, "changed file", "changed files"))
+			phone_sheet::Tile::new(tr!("git.pages.stash"), Icon::Stash)
+				.meta(tr!("git.pages.count_plural_one_changed_file_other", count = dirty))
 				.disabled(dirty == 0)
 				.on_click(move |app| {
 					phone_sheet::close(app);
@@ -2598,11 +2615,11 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 				})
 				.mount(&mut app.ui, tiles);
 			let o = origin.clone();
-			phone_sheet::Tile::new("Undo", Icon::Undo)
+			phone_sheet::Tile::new(tr!("git.pages.undo"), Icon::Undo)
 				.meta(
 					undo
 						.clone()
-						.unwrap_or_else(|| String::from("Nothing to undo")),
+						.unwrap_or_else(|| tr!("git.pages.nothing_to_undo").into_owned()),
 				)
 				.disabled(undo.is_none())
 				.on_click(move |app| {
@@ -2612,18 +2629,18 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 				})
 				.mount(&mut app.ui, tiles);
 			// The pull strategy.
-			phone_sheet::section(&mut app.ui, page, "Pull integration strategy");
+			phone_sheet::section(&mut app.ui, page, &tr!("git.pages.pull_integration_strategy"));
 			let current = app.session.settings.git.pull_mode;
 			let seg = ui!(&mut app.ui, page =>
-				<div class="gp-pseg" role="radiogroup" aria-label="Pull integration strategy"/>
+				<div class="gp-pseg" role="radiogroup" aria-label={tr!("git.pages.pull_integration_strategy")}/>
 			)
 			.root;
 			for mode in PullMode::ALL {
 				let label = match mode {
-					PullMode::FetchAll => "Fetch only",
-					PullMode::FastForward => "Fast-fwd",
-					PullMode::FastForwardOnly => "FF only",
-					PullMode::Rebase => "Rebase",
+					PullMode::FetchAll => tr!("git.pages.fetch_only"),
+					PullMode::FastForward => tr!("git.pages.fast_fwd"),
+					PullMode::FastForwardOnly => tr!("git.pages.ff_only"),
+					PullMode::Rebase => tr!("git.pages.rebase"),
 				};
 				let on = mode == current;
 				let b = ui!(&mut app.ui, seg =>
@@ -2649,10 +2666,10 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 					});
 			}
 			// The rest.
-			let group = phone_sheet::group(&mut app.ui, page, "Repository");
+			let group = phone_sheet::group(&mut app.ui, page, &tr!("git.pages.repository"));
 			let o = origin.clone();
 			let at = head_oid.clone();
-			Row::new("Create tag at HEAD…")
+			Row::new(tr!("git.pages.create_tag_at_head"))
 				.icon(Icon::Tag)
 				.value(at.as_deref().map_or_default(|h| short(h).to_owned()))
 				.disabled(at.is_none())
@@ -2664,23 +2681,23 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 				})
 				.mount(&mut app.ui, group);
 			let o = origin.clone();
-			Row::new("Add remote…")
+			Row::new(tr!("git.pages.add_remote_2"))
 				.icon(Icon::Globe)
-				.value("GitHub · URL")
+				.value(tr!("git.pages.github_url"))
 				.on_click(move |app| {
 					phone_sheet::close(app);
 					super::dialog::open(app, &o, Form::AddRemote);
 				})
 				.mount(&mut app.ui, group);
 			let o = origin.clone();
-			Row::new("Git LFS")
+			Row::new(tr!("git.pages.git_lfs"))
 				.icon(Icon::Database)
-				.value("Pull · Push · Prune")
+				.value(tr!("git.pages.pull_push_prune"))
 				.chevron()
 				.on_click(move |app| lfs_page(app, &o))
 				.mount(&mut app.ui, group);
 			let o = origin.clone();
-			Row::new("Open terminal here")
+			Row::new(tr!("git.pages.open_terminal_here"))
 				.icon(Icon::Terminal)
 				.value(
 					o.root
@@ -2695,7 +2712,7 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 				})
 				.mount(&mut app.ui, group);
 			let o = origin.clone();
-			Row::new("Clone or create repository…")
+			Row::new(tr!("git.pages.clone_or_create_repository"))
 				.icon(Icon::Download)
 				.on_click(move |app| {
 					phone_sheet::close(app);
@@ -2704,7 +2721,7 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 				.mount(&mut app.ui, group);
 			let o = origin.clone();
 			let target = upstream.clone().unwrap_or_else(|| format!("origin/{head}"));
-			Row::new("Force push with lease…")
+			Row::new(tr!("git.pages.force_push_with_lease"))
 				.icon(Icon::Push)
 				.value(if ab.0 > 0 {
 					format!("↑{}", ab.0)
@@ -2715,15 +2732,12 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 				.on_click(move |app| {
 					phone_sheet::close(app);
 					confirm(app, Confirm {
-						title:  format!("Force push to {target}?"),
-						body:   format!(
-							"{target} is overwritten with your {head}, unless someone pushed to it since \
-							 you last fetched."
-						),
+						title:  tr!("git.pages.force_push_to_target", target = &target),
+						body:   tr!("git.pages.force_push_warning", target = &target, head = &head),
 						lines:  Vec::new(),
-						action: format!("Force push to {target}"),
+						action: tr!("git.pages.force_push_to_target_2", target = &target),
 						op:     (o.clone(), Op::Push { force: true }),
-						safer:  Some((String::from("Push normally"), Op::Push { force: false })),
+						safer:  Some((tr!("git.pages.push_normally").into_owned(), Op::Push { force: false })),
 					});
 				})
 				.mount(&mut app.ui, group);
@@ -2743,7 +2757,7 @@ pub fn no_repo(app: &mut Tern, dir: &stencil_git::repos::Place) -> bool {
 	let shown = fmt::root(dir);
 	phone_sheet::open(
 		app,
-		Spec::new("No repository here")
+		Spec::new(tr!("git.pages.no_repository_here"))
 			.at(Detent::Medium)
 			.class("gp-norepo"),
 		move |app, parts| {
@@ -2751,11 +2765,11 @@ pub fn no_repo(app: &mut Tern, dir: &stencil_git::repos::Place) -> bool {
 			ui!(ui, parts.page =>
 				<div class="gp-empty">
 					<span class="gp-ering"><i:branch/></span>
-					<p class="gp-etext"><span>{shown}</span>" isn’t tracked by git yet. Start tracking it, or clone a project."</p>
+					<p class="gp-etext"><span>{shown}</span>{tr!("git.pages.isn_t_tracked_by_git_yet")}</p>
 				</div>
 			);
 			let o = origin.clone();
-			phone_sheet::primary(ui, parts.foot, "Create repository", move |app| {
+			phone_sheet::primary(ui, parts.foot, &tr!("git.pages.create_repository"), move |app| {
 				phone_sheet::close(app);
 				super::dialog::open(app, &o, Form::InitRepo);
 			});
@@ -2764,7 +2778,7 @@ pub fn no_repo(app: &mut Tern, dir: &stencil_git::repos::Place) -> bool {
 				<button class="gp-bsnew tp-press tp-btn" on:click={move |app: &mut Tern, _| {
 					phone_sheet::close(app);
 					super::dialog::open(app, &o, Form::Clone);
-				}}><i:download/>"Clone repository…"</button>
+				}}><i:download/>{tr!("git.pages.clone_repository")}</button>
 			);
 		},
 	);
@@ -2774,8 +2788,8 @@ pub fn no_repo(app: &mut Tern, dir: &stencil_git::repos::Place) -> bool {
 /// The actions sheet's Git LFS page: pull, push, prune and the rest.
 fn lfs_page(app: &mut Tern, origin: &Origin) {
 	let origin = origin.clone();
-	phone_sheet::push(app, "Git LFS", move |app, page| {
-		let group = phone_sheet::group(&mut app.ui, page, "Git LFS");
+	phone_sheet::push(app, tr!("git.pages.git_lfs"), move |app, page| {
+		let group = phone_sheet::group(&mut app.ui, page, &tr!("git.pages.git_lfs"));
 		for lfs in stencil_git::model::LfsOp::ALL {
 			let o = origin.clone();
 			Row::new(format!("LFS {}", lfs.as_str()))

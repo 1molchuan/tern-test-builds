@@ -5,6 +5,7 @@
 //! and the largest canvases by element), the per-tag table (sortable by any
 //! column) and the detached subtrees.
 
+use stencil_i18n::tr;
 use std::collections::HashMap;
 
 use stencil_icons::Icon;
@@ -38,30 +39,40 @@ impl Col {
 	const ALL: [Self; 4] = [Self::Tag, Self::Count, Self::Delta, Self::Detached];
 
 	/// The header's label.
-	const fn label(self) -> &'static str {
+	fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Tag => "Tag",
-			Self::Count => "Count",
-			Self::Delta => "Δ",
-			Self::Detached => "Detached",
+			Self::Tag => tr!("memory.tag"),
+			Self::Count => tr!("memory.count"),
+			Self::Delta => "Δ".into(),
+			Self::Detached => tr!("memory.detached"),
+		}
+	}
+
+	/// The header's tooltip.
+	fn sort_title(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Tag => tr!("memory.sort_by_tag"),
+			Self::Count => tr!("memory.sort_by_count"),
+			Self::Delta => tr!("memory.sort_by_delta"),
+			Self::Detached => tr!("memory.sort_by_detached"),
 		}
 	}
 
 	/// The header's accessible name.
-	const fn name(self) -> &'static str {
+	fn name(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Tag => "Tag",
-			Self::Count => "Count",
-			Self::Delta => "Change since the previous snapshot",
-			Self::Detached => "Detached",
+			Self::Tag => tr!("memory.tag"),
+			Self::Count => tr!("memory.count"),
+			Self::Delta => tr!("memory.change_since_the_previous_snapshot"),
+			Self::Detached => tr!("memory.detached"),
 		}
 	}
 }
 
 /// The shared per-tag table column declarations.
-fn tag_columns() -> [stencil_kit::table::Column<'static>; 4] {
-	Col::ALL.map(|col| stencil_kit::table::Column {
-		label:    col.label(),
+fn tag_columns<'a>(labels: &'a [std::borrow::Cow<'static, str>; 4]) -> [stencil_kit::table::Column<'a>; 4] {
+	std::array::from_fn(|i| stencil_kit::table::Column {
+		label:    &labels[i],
 		class:    "mem-c",
 		width:    None,
 		grow:     0.0,
@@ -168,45 +179,45 @@ impl Panel {
 		let host = hosts.panel(Tab::Memory);
 		let r = ui!(ui, host =>
 			<div class="dt-memory">
-				<div class="dt-toolbar mem-bar" role="toolbar" aria-label="Memory">
-					<button class="dt-tool" title="Take snapshot  ⌘S" aria-label="Take snapshot"
+				<div class="dt-toolbar mem-bar" role="toolbar" aria-label={tr!("memory.memory")}>
+					<button class="dt-tool" title={tr!("memory.take_snapshot_s")} aria-label={tr!("memory.take_snapshot")}
 						on:click={|dt: &mut Front, _| dt.send(Top::Memory(Request::Snapshot))}><i:database/></button>
-					<button class="dt-tool" title="Clear snapshots" aria-label="Clear snapshots"
+					<button class="dt-tool" title={tr!("memory.clear_snapshots")} aria-label={tr!("memory.clear_snapshots")}
 						on:click={|dt: &mut Front, _| dt.send(Top::Memory(Request::Clear))}><i:trash/></button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<span ref=status class="mem-status" role="status"/>
 				</div>
 				<div ref=empty class="dt-empty mem-empty">
 					<div class="mem-empty-in">
-						<p class="mem-empty-t">"No snapshot yet"</p>
-						<p class="mem-empty-d">"A snapshot counts the document's nodes, listeners, images and stylesheets, finds detached subtrees still held in memory, and breaks down what the renderer holds on the GPU."</p>
-						<button class="mem-take" title="Take snapshot  ⌘S"
-							on:click={|dt: &mut Front, _| dt.send(Top::Memory(Request::Snapshot))}>"Take snapshot"</button>
+						<p class="mem-empty-t">{tr!("memory.no_snapshot_yet")}</p>
+						<p class="mem-empty-d">{tr!("memory.a_snapshot_counts_the_document_s_nodes_listeners_images_and_stylesheets_finds_detached_subtrees_still_held_in_memory_and_breaks_down_what_the_renderer_holds_on_the_gpu")}</p>
+						<button class="mem-take" title={tr!("memory.take_snapshot_s")}
+							on:click={|dt: &mut Front, _| dt.send(Top::Memory(Request::Snapshot))}>{tr!("memory.take_snapshot")}</button>
 					</div>
 				</div>
 				<div ref=body class="mem-body" hidden="true">
-					<section ref=cards class="mem-cards" aria-label="Totals"/>
-					<section ref=gpu class="mem-gpu" aria-label="GPU memory">
-						<h3 ref=gpu_head class="mem-h">"GPU memory"</h3>
+					<section ref=cards class="mem-cards" aria-label={tr!("memory.totals")}/>
+					<section ref=gpu class="mem-gpu" aria-label={tr!("memory.gpu_memory")}>
+						<h3 ref=gpu_head class="mem-h">{tr!("memory.gpu_memory")}</h3>
 						<div ref=gpu_cards class="mem-cards"/>
 						<div class="mem-cols">
-							<section class="mem-kinds" aria-label="GPU memory by kind">
-								<h3 class="mem-h">"By kind"</h3>
+							<section class="mem-kinds" aria-label={tr!("memory.gpu_memory_by_kind")}>
+								<h3 class="mem-h">{tr!("memory.by_kind")}</h3>
 								<div ref=kind_list class="mem-list" role="list"/>
 							</section>
-							<section class="mem-roots" aria-label="Largest canvases">
-								<h3 ref=canvas_head class="mem-h">"Largest canvases"</h3>
+							<section class="mem-roots" aria-label={tr!("memory.largest_canvases")}>
+								<h3 ref=canvas_head class="mem-h">{tr!("memory.largest_canvases")}</h3>
 								<div ref=canvas_list class="mem-list" role="list"/>
 							</section>
 						</div>
 					</section>
 					<div class="mem-cols">
-						<section class="mem-tags" aria-label="Elements by tag">
+						<section class="mem-tags" aria-label={tr!("memory.elements_by_tag")}>
 							<div ref=head class="mem-row head"/>
-							<div ref=tag_list class="mem-list" role="grid" aria-label="Elements by tag"/>
+							<div ref=tag_list class="mem-list" role="grid" aria-label={tr!("memory.elements_by_tag")}/>
 						</section>
-						<section class="mem-roots" aria-label="Detached subtrees">
-							<h3 ref=roots_head class="mem-h">"Detached subtrees"</h3>
+						<section class="mem-roots" aria-label={tr!("memory.detached_subtrees")}>
+							<h3 ref=roots_head class="mem-h">{tr!("memory.detached_subtrees")}</h3>
 							<div ref=root_list class="mem-list" role="list"/>
 						</section>
 					</div>
@@ -227,7 +238,8 @@ impl Panel {
 		ui.on(r.canvas_list, EventKind::PointerLeave, |dt: &mut Front, _| {
 			dt.send(Top::Highlight(None));
 		});
-		let columns = tag_columns();
+		let labels = Col::ALL.map(Col::label);
+		let columns = tag_columns(&labels);
 		let table = stencil_kit::Table::mount(
 			ui,
 			r.head,
@@ -269,7 +281,7 @@ impl Panel {
 		);
 		for (&head, col) in table.headers.iter().zip(Col::ALL) {
 			ui.set_attr(head, "aria-label", col.name());
-			ui.set_attr(head, "title", format!("Sort by {}", col.name().to_lowercase()));
+			ui.set_attr(head, "title", col.sort_title());
 			ui.set_attr(head, "data-col", col.label());
 		}
 		let tag_list = table.body;
@@ -327,9 +339,10 @@ impl Panel {
 			ui.set_text(self.status, "");
 			return;
 		};
-		let status = match before {
-			Some(before) => format!("Snapshot {} · compared with snapshot {}", now.id, before.id),
-			None => format!("Snapshot {}", now.id),
+		let status = if let Some(before) = before {
+			tr!("memory.snapshot_comparison", current = now.id, previous = before.id)
+		} else {
+			tr!("memory.snapshot", number = now.id)
 		};
 		ui.set_text(self.status, &status);
 		fill_cards(ui, &self.cards, &totals(now), before.map(totals).as_ref());
@@ -345,13 +358,11 @@ impl Panel {
 		let Some(now) = now else {
 			return;
 		};
-		let head = match now.device {
-			Some(device) => format!(
-				"GPU memory · {} on the device, {} counted by the renderer",
-				bytes(device),
-				bytes(now.counted())
-			),
-			None => format!("GPU memory · {} counted by the renderer", bytes(now.counted())),
+		let counted = bytes(now.counted());
+		let head = if let Some(device) = now.device {
+			tr!("memory.gpu_device", device = bytes(device), counted = counted)
+		} else {
+			tr!("memory.gpu_counted", counted = counted)
 		};
 		ui.set_text(self.gpu_head, &head);
 		fill_cards(ui, &self.gpu_cards, &gpu_totals(now), before.map(gpu_totals).as_ref());
@@ -362,19 +373,21 @@ impl Panel {
 	/// Bytes by kind, most first.
 	fn kinds(&mut self, ui: &mut Ui<Front>, now: &GpuSnapshot, before: Option<&GpuSnapshot>) {
 		let was = before.map(GpuSnapshot::kinds);
-		let mut rows: Vec<(&str, u64, Option<i128>)> = now
+		let mut rows: Vec<_> = now
 			.kinds()
 			.iter()
 			.enumerate()
 			.filter(|(_, (_, b))| *b > 0)
-			.map(|(i, &(kind, b))| (kind, b, was.as_ref().map(|w| i128::from(b) - i128::from(w[i].1))))
+			.map(|(i, &(kind, b))| {
+				(tr!(kind), b, was.as_ref().map(|w| i128::from(b) - i128::from(w[i].1)))
+			})
 			.collect();
-		rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+		rows.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
 		// Last whatever its size: what the device holds beyond the count.
 		let uncounted = rows.len();
 		if let Some(rest) = now.uncounted().filter(|&b| b > 0) {
 			let was = before.and_then(GpuSnapshot::uncounted);
-			rows.push(("Not counted", rest, was.map(|w| i128::from(rest) - i128::from(w))));
+			rows.push((tr!("memory.not_counted"), rest, was.map(|w| i128::from(rest) - i128::from(w))));
 		}
 		let most = rows.iter().map(|r| r.1).max().unwrap_or(1).max(1);
 		while self.kind_rows.len() < rows.len() {
@@ -391,12 +404,13 @@ impl Panel {
 			self.kind_rows.push(KindRow { row, cells });
 		}
 		for (i, slot) in self.kind_rows.iter().enumerate() {
-			let Some(&(kind, b, d)) = rows.get(i) else {
+			let Some((kind, b, d)) = rows.get(i) else {
 				set_hidden(ui, slot.row, true);
 				continue;
 			};
 			set_hidden(ui, slot.row, false);
 			ui.toggle_class(slot.row, "rest", i == uncounted);
+			let (b, d) = (*b, *d);
 			ui.set_text(slot.cells[0], kind);
 			let width = b * 100 / most;
 			ui.set_style(slot.cells[1], format!("--w:{width}%").as_str());
@@ -404,7 +418,7 @@ impl Panel {
 			ui.set_text(slot.cells[3], &d.map_or_default(signed_bytes));
 			ui.toggle_class(slot.cells[3], "up", d.is_some_and(|d| d > 0));
 			ui.toggle_class(slot.cells[3], "down", d.is_some_and(|d| d < 0));
-			ui.set_attr(slot.row, "aria-label", format!("{kind}, {}", bytes(b)));
+			ui.set_attr(slot.row, "aria-label", tr!("memory.kind_size", kind = kind, size = bytes(b)));
 		}
 	}
 
@@ -414,7 +428,7 @@ impl Panel {
 		let groups = now.shown.count + now.hidden.count;
 		ui.set_text(
 			self.canvas_head,
-			&format!("Largest canvases · {} of {}", now.largest.len(), count(groups)),
+			&tr!("memory.largest_canvases_count", shown = now.largest.len(), total = count(groups)),
 		);
 		while self.canvas_rows.len() < now.largest.len() {
 			let i = self.canvas_rows.len();
@@ -448,21 +462,21 @@ impl Panel {
 			let b = &c.bytes;
 			let mut parts = vec![format!("{}×{}", c.px[0], c.px[1])];
 			if c.windowed {
-				parts.push("windowed".to_owned());
+				parts.push(tr!("memory.windowed").into_owned());
 			}
 			if !c.on_screen {
-				parts.push("hidden".to_owned());
+				parts.push(tr!("memory.hidden").into_owned());
 			}
 			for (kind, n) in [
-				("frame", b.frames),
-				("cache", b.cache),
-				("pool", b.pool),
-				("backdrops", b.backdrops),
-				("data", b.frame_data),
-				("msaa", b.msaa),
+				(tr!("memory.canvas_frame"), b.frames),
+				(tr!("memory.canvas_cache"), b.cache),
+				(tr!("memory.canvas_pool"), b.pool),
+				(tr!("memory.canvas_backdrops"), b.backdrops),
+				(tr!("memory.canvas_data"), b.frame_data),
+				(tr!("memory.canvas_msaa"), b.msaa),
 			] {
 				if n > 0 {
-					parts.push(format!("{kind} {}", bytes(n)));
+					parts.push(tr!("memory.kind_detail", kind = kind, size = bytes(n)));
 				}
 			}
 			let details = parts.join(" · ");
@@ -475,7 +489,7 @@ impl Panel {
 			ui.set_attr(
 				slot.row,
 				"aria-label",
-				format!("{}, {}, {details}", c.description, bytes(b.total())),
+				tr!("memory.canvas_details", canvas = &c.description, size = bytes(b.total()), details = &details),
 			);
 		}
 	}
@@ -537,13 +551,9 @@ impl Panel {
 	/// The detached subtrees' list.
 	fn roots(&mut self, ui: &mut Ui<Front>, now: &Snapshot) {
 		let head = if now.root_count > now.roots.len() {
-			format!(
-				"Detached subtrees · {} (largest {} shown)",
-				count(now.root_count),
-				now.roots.len()
-			)
+			tr!("memory.subtrees_capped", total = count(now.root_count), shown = now.roots.len())
 		} else {
-			format!("Detached subtrees · {}", count(now.root_count))
+			tr!("memory.subtrees_count", total = count(now.root_count))
 		};
 		ui.set_text(self.roots_head, &head);
 		while self.root_rows.len() < now.roots.len().max(1) {
@@ -560,7 +570,7 @@ impl Panel {
 			if now.roots.is_empty() && i == 0 {
 				set_hidden(ui, slot.row, false);
 				ui.add_class(slot.row, "none");
-				ui.set_text(slot.cells[0], "None: every node is attached to the document");
+				ui.set_text(slot.cells[0], &tr!("memory.no_detached"));
 				ui.set_text(slot.cells[1], "");
 				ui.set_text(slot.cells[2], "");
 				continue;
@@ -573,13 +583,9 @@ impl Panel {
 			set_hidden(ui, slot.row, false);
 			ui.set_text(slot.cells[0], &root.description);
 			ui.set_text(slot.cells[1], &root.text);
-			let size = if root.size == 1 {
-				"1 node".to_owned()
-			} else {
-				format!("{} nodes", count(root.size))
-			};
+			let size = tr!("memory.node_count", nodes = root.size, shown = count(root.size));
 			ui.set_text(slot.cells[2], &size);
-			let label = format!("{}, {size}", root.description);
+			let label = tr!("memory.root_label", description = &root.description, size = size.as_str());
 			ui.set_attr(slot.row, "aria-label", label);
 		}
 	}
@@ -601,7 +607,7 @@ fn sort_by(dt: &mut Front, col: Col) {
 fn card_row<const N: usize>(
 	ui: &mut Ui<Front>,
 	parent: NodeId,
-	labels: [&'static str; N],
+	labels: [std::borrow::Cow<'static, str>; N],
 ) -> Vec<Card> {
 	labels
 		.iter()
@@ -620,8 +626,8 @@ fn card_row<const N: usize>(
 fn fill_cards<const N: usize>(
 	ui: &mut Ui<Front>,
 	cards: &[Card],
-	now: &[(&'static str, u64, String); N],
-	before: Option<&[(&'static str, u64, String); N]>,
+	now: &[(std::borrow::Cow<'static, str>, u64, String); N],
+	before: Option<&[(std::borrow::Cow<'static, str>, u64, String); N]>,
 ) {
 	for (i, (card, (_, value, shown))) in cards.iter().zip(now).enumerate() {
 		ui.set_text(card.value, shown);
@@ -633,42 +639,42 @@ fn fill_cards<const N: usize>(
 }
 
 /// The GPU cards: label, value in bytes (for the change) and how it shows.
-fn gpu_totals(g: &GpuSnapshot) -> [(&'static str, u64, String); 7] {
+fn gpu_totals(g: &GpuSnapshot) -> [(std::borrow::Cow<'static, str>, u64, String); 7] {
 	let b = |v: u64| (v, bytes(v));
 	let canvases = |c: &stencil_ui::gfx::CanvasMemory| {
-		(c.total(), format!("{} in {}", bytes(c.total()), count(c.count)))
+		(c.total(), tr!("memory.canvas_memory", size = bytes(c.total()), count = count(c.count)))
 	};
 	let rows = [
-		("Device", g.device.map_or_else(|| (0, "—".to_owned()), b)),
-		("Counted", b(g.counted())),
-		("On-screen canvases", canvases(&g.shown)),
-		("Hidden canvases", canvases(&g.hidden)),
-		("Window canvas", b(g.root.total() + g.scratch.total())),
-		("Free targets", b(g.recycler)),
-		("Glyphs and images", b(g.glyphs + g.images + g.free_images)),
+		(tr!("memory.device"), g.device.map_or_else(|| (0, "—".to_owned()), b)),
+		(tr!("memory.counted"), b(g.counted())),
+		(tr!("memory.on_screen_canvases"), canvases(&g.shown)),
+		(tr!("memory.hidden_canvases"), canvases(&g.hidden)),
+		(tr!("memory.window_canvas"), b(g.root.total() + g.scratch.total())),
+		(tr!("memory.free_targets"), b(g.recycler)),
+		(tr!("memory.glyphs_and_images"), b(g.glyphs + g.images + g.free_images)),
 	];
 	rows.map(|(label, (value, shown))| (label, value, shown))
 }
 
 /// The summary cards: label, value (for the change) and how it shows.
-fn totals(s: &Snapshot) -> [(&'static str, u64, String); 13] {
+fn totals(s: &Snapshot) -> [(std::borrow::Cow<'static, str>, u64, String); 13] {
 	let n = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
 	let c = |v: usize| (n(v), count(v));
 	let b = |v: u64| (v, bytes(v));
 	let rows = [
-		("Nodes", c(s.nodes)),
-		("Elements", c(s.elements)),
-		("Text nodes", c(s.texts)),
-		("Pseudo-elements", c(s.pseudo)),
-		("Attached", c(s.attached)),
-		("Detached", c(s.detached)),
-		("Listeners", (n(s.listeners), format!("{} on {}", count(s.listeners), count(s.listening)))),
-		("Images", c(s.images)),
-		("Image memory", b(s.image_bytes)),
-		("Stylesheets", c(s.sheets)),
-		("Rules", c(s.rules)),
-		("CSS source", b(n(s.source_bytes))),
-		("Keyframes", c(s.keyframes)),
+		(tr!("memory.nodes"), c(s.nodes)),
+		(tr!("memory.elements"), c(s.elements)),
+		(tr!("memory.text_nodes"), c(s.texts)),
+		(tr!("memory.pseudo_elements"), c(s.pseudo)),
+		(tr!("memory.attached"), c(s.attached)),
+		(tr!("memory.detached"), c(s.detached)),
+		(tr!("memory.listeners"), (n(s.listeners), tr!("memory.listener_count", listeners = count(s.listeners), elements = count(s.listening)))),
+		(tr!("memory.images"), c(s.images)),
+		(tr!("memory.image_memory"), b(s.image_bytes)),
+		(tr!("memory.stylesheets"), c(s.sheets)),
+		(tr!("memory.rules"), c(s.rules)),
+		(tr!("memory.css_source"), b(n(s.source_bytes))),
+		(tr!("memory.keyframes"), c(s.keyframes)),
 	];
 	rows.map(|(label, (value, shown))| (label, value, shown))
 }

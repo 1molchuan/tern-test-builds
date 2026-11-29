@@ -271,7 +271,7 @@ impl Runner {
 			Request::Act { text, context } => self.agent.act(&text, &context),
 			Request::RunTask { id, title, text, context } => {
 				if !self.agent.run_task(id, &title, &text, &context) {
-					let why = String::from("Carly is busy");
+					let why = String::from(stencil_i18n::tr!("error.busy"));
 					self.pending.push(Event::Dropped(Origin::Task(id), why));
 				}
 			},

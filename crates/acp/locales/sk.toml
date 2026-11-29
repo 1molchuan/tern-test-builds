@@ -1,0 +1,28 @@
+# Slovenčina
+
+[error]
+unsupported_agent = "Tern pre tohto agenta neposkytuje metódu {method}"
+unsupported_method = "Metóda {method} nie je podporovaná"
+run = "Nepodarilo sa spustiť príkaz {command}: {error}"
+terminal = "Terminál {id} neexistuje"
+not_found = "Cesta {path} neexistuje"
+read = "Nepodarilo sa prečítať {path}: {error}"
+write = "Nepodarilo sa zapísať do {path}: {error}"
+relative_path = "Cesta {path} nie je absolútna"
+missing_bin = "Balík {package} neobsahuje žiadny spustiteľný súbor"
+invalid_params = "Neplatné parametre: {error}"
+missing_pipes = "Chýbajú komunikačné rúry procesu"
+malformed = "Agent odoslal chybovú správu v nesprávnom formáte"
+not_installed = "Agent ešte nie je nainštalovaný"
+missing_runner = "Na spustenie tohto agenta je potrebný Node.js alebo Bun"
+missing_program = "Program `{program}` sa nenašiel v cestách uvedených v PATH"
+runner_needed = "Na inštaláciu balíka {package} je potrebný Node.js (npm) alebo Bun"
+install_failed = "Inštalácia adaptéra zlyhala ({status}):\n{output}"
+no_adapter = "Pre {name} nie je k dispozícii žiadny adaptér na inštaláciu"
+registry_fetch = "Nepodarilo sa načítať register ACP: {error}"
+registry_malformed = "Index registra ACP má nesprávny formát: {error}"
+registry_cache = "Nepodarilo sa uložiť register ACP do vyrovnávacej pamäte: {error}"
+spawn = "Nepodarilo sa spustiť program {program}: {source}"
+
+[install]
+progress = "Inštaluje sa balík {package}"

@@ -92,10 +92,10 @@ const PREDICTION_TIMEOUT: Duration = Duration::from_secs(1);
 #[derive(Debug, thiserror::Error)]
 pub enum TermError {
 	/// Opening the pseudoterminal failed.
-	#[error("could not open a pseudoterminal: {0}")]
+	#[error("{}", stencil_i18n::tr!("pty.could_not_open_a_pseudoterminal_0", detail = .0.as_str()))]
 	Open(String),
 	/// Starting the program failed.
-	#[error("could not start {program}: {reason}")]
+	#[error("{}", stencil_i18n::tr!("pty.could_not_start_program_reason", program = program.as_str(), reason = reason.as_str()))]
 	Spawn {
 		/// The program that was started.
 		program: String,
@@ -103,11 +103,11 @@ pub enum TermError {
 		reason:  String,
 	},
 	/// Taking the pseudoterminal's reader or writer failed.
-	#[error("pseudoterminal I/O: {0}")]
+	#[error("{}", stencil_i18n::tr!("pty.pseudoterminal_i_o_0", detail = .0.as_str()))]
 	Io(String),
 	/// The thread reading the output (on Unix the poller that starts it)
 	/// could not be started.
-	#[error("could not start reading the output: {0}")]
+	#[error("{}", stencil_i18n::tr!("pty.could_not_start_reading_the_output_0", detail = .0.to_string()))]
 	Thread(#[from] std::io::Error),
 }
 

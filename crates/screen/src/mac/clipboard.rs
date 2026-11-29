@@ -50,7 +50,7 @@ impl Clipboard {
 			let written = pasteboard.setString_forType(&NSString::from_str(text), kind);
 			self.seen = pasteboard.changeCount();
 			written.ok_or_else(|| {
-				Failure::new(FailureKind::Other, "The host's clipboard refused the text")
+				Failure::new(FailureKind::Other, stencil_i18n::tr!("mac.clipboard_refused"))
 			})
 		})
 	}

@@ -202,15 +202,13 @@ fn title(summary: &Summary, platform: Platform) -> Option<String> {
 fn status(summary: &Summary) -> Vec<String> {
 	let mut parts = Vec::new();
 	if summary.working > 0 {
-		parts.push(format!("{} working", summary.working));
+		parts.push(stencil_i18n::tr!("core.tray.value1_working", value1 = summary.working));
 	}
-	if summary.waiting == 1 {
-		parts.push(String::from("1 needs you"));
-	} else if summary.waiting > 1 {
-		parts.push(format!("{} need you", summary.waiting));
+	if summary.waiting > 0 {
+		parts.push(stencil_i18n::tr!("core.tray.waiting", count = summary.waiting));
 	}
 	if parts.is_empty() && summary.running > 0 {
-		parts.push(format!("{} running", summary.running));
+		parts.push(stencil_i18n::tr!("core.tray.value1_running", value1 = summary.running));
 	}
 	parts
 }
@@ -220,7 +218,7 @@ fn status(summary: &Summary) -> Vec<String> {
 fn header(summary: &Summary) -> String {
 	let parts = status(summary);
 	if parts.is_empty() {
-		String::from("Nothing running")
+		stencil_i18n::tr!("core.tray.nothing_running").into_owned()
 	} else {
 		parts.join(" · ")
 	}
@@ -230,9 +228,9 @@ fn header(summary: &Summary) -> String {
 fn tooltip(summary: &Summary) -> String {
 	let parts = status(summary);
 	if parts.is_empty() {
-		format!("{NAME}: nothing running")
+		stencil_i18n::tr!("core.tray.name_nothing_running", NAME = NAME)
 	} else {
-		format!("{NAME}: {}", parts.join(", "))
+		stencil_i18n::tr!("core.tray.name_value2", NAME = NAME, value2 = stencil_i18n::Arg::display(&(parts.join(", "))))
 	}
 }
 
@@ -260,7 +258,7 @@ fn line(pane: &PaneSummary) -> String {
 	};
 	let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
 	if text.is_empty() {
-		return format!("Pane {}", pane.pane);
+		return stencil_i18n::tr!("core.tray.pane_value1", value1 = pane.pane);
 	}
 	shorten(&text, ROW_WIDTH)
 }
@@ -284,15 +282,6 @@ fn literal(text: &str) -> String {
 	text.replace('&', "&&")
 }
 
-/// `1 program`, `3 programs`.
-fn count(n: usize, noun: &str) -> String {
-	if n == 1 {
-		format!("1 {noun}")
-	} else {
-		format!("{n} {noun}s")
-	}
-}
-
 /// A kept window's row under Reopen Window: its number (the first window
 /// has the empty key, the others are numbered from 2; any other key shows
 /// as it is) and how many panes it holds.
@@ -304,9 +293,9 @@ fn window(key: &str, summary: &Summary) -> String {
 		.filter(|pane| pane.window == key)
 		.count();
 	if panes == 0 {
-		format!("Window {name}")
+		stencil_i18n::tr!("core.tray.window_name", name = name)
 	} else {
-		format!("Window {name} ({})", count(panes, "program"))
+		stencil_i18n::tr!("core.tray.window_with_programs", count = panes, name = name)
 	}
 }
 
@@ -319,56 +308,51 @@ pub(super) fn menu(summary: &Summary, shown: Shown) -> Menu {
 	}
 	menu = menu
 		.separator()
-		.item(Choice::Open.action("Open Tern"))
-		.item(Choice::NewWindow.action("New Window"));
+		.item(Choice::Open.action(stencil_i18n::tr!("core.tray.open_tern")))
+		.item(Choice::NewWindow.action(stencil_i18n::tr!("core.tray.new_window")));
 	// With no window attached Open Tern brings every kept window back.
 	if has_window(summary) && !summary.kept.is_empty() {
 		let windows = summary.kept.iter().fold(Menu::new(), |windows, key| {
 			windows.item(Choice::Window(key.clone()).action(literal(&window(key, summary))))
 		});
-		menu = menu.submenu("Reopen Window", windows);
+		menu = menu.submenu(stencil_i18n::tr!("core.tray.reopen_window"), windows);
 	}
 	menu = menu
-		.item(Choice::Pairing.action("Connect from Mobile…"))
+		.item(Choice::Pairing.action(stencil_i18n::tr!("core.tray.connect_from_mobile")))
 		.separator()
 		.item(
 			Choice::ShareSessions
-				.action("Share Sessions")
+				.action(stencil_i18n::tr!("core.tray.share_sessions"))
 				.checked(shown.share_sessions),
 		)
 		.item(
 			Choice::StartAtLogin
-				.action("Start at Login")
+				.action(stencil_i18n::tr!("core.tray.start_at_login"))
 				.checked(shown.login == Login::On)
 				.enabled(shown.login != Login::Unavailable),
 		)
 		.separator();
 	if summary.outdated {
-		menu = menu.item(Choice::Update.action("Restart to Update"));
+		menu = menu.item(Choice::Update.action(stencil_i18n::tr!("core.tray.restart_to_update")));
 	}
 	menu
-		.item(Choice::Settings.action("Settings…"))
+		.item(Choice::Settings.action(stencil_i18n::tr!("core.tray.settings")))
 		.separator()
-		.item(Choice::RestartDaemon.action("Restart Session Daemon"))
-		.item(Choice::Stop.action("Stop Sessions…"))
+		.item(Choice::RestartDaemon.action(stencil_i18n::tr!("core.tray.restart_session_daemon")))
+		.item(Choice::Stop.action(stencil_i18n::tr!("core.tray.stop_sessions")))
 }
 
 /// The question Stop Sessions… asks before programs end, from what the
 /// daemon says a stop ends: `programs` that run, `working` of them agents
 /// mid-turn; and that the sessions come back.
 pub(super) fn stop_question(programs: u32, working: u32) -> MessageBox {
-	const COME_BACK: &str = "Sessions come back the next time Tern starts.";
-	let detail = match working {
-		0 => String::from(COME_BACK),
-		1 => format!("1 agent is mid-turn. {COME_BACK}"),
-		working => format!("{working} agents are mid-turn. {COME_BACK}"),
-	};
+	let detail = stencil_i18n::tr!("core.tray.stop_detail", count = working);
 	MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from(NAME)),
-		message:  format!("Stop {}?", count(programs as usize, "program")),
+		message:  stencil_i18n::tr!("core.tray.stop_programs", count = programs),
 		detail:   Some(detail),
-		buttons:  vec![String::from("Stop"), String::from("Cancel")],
+		buttons:  vec![stencil_i18n::tr!("core.tray.stop").into_owned(), stencil_i18n::tr!("core.tray.cancel").into_owned()],
 		default:  CANCEL_BUTTON,
 		cancel:   Some(CANCEL_BUTTON),
 		checkbox: None,
@@ -382,13 +366,9 @@ pub(super) fn restart_question(why: &str) -> MessageBox {
 	MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(String::from(NAME)),
-		message:  String::from("Restart the session daemon and end its programs?"),
-		detail:   Some(format!(
-			"It couldn't become this build in place ({why}) and kept running as it was. Restarting \
-			 it ends the programs it runs: omp sessions resume, agents and editors start again, \
-			 other panes come back as shells with their scrollback."
-		)),
-		buttons:  vec![String::from("Restart"), String::from("Cancel")],
+		message:  stencil_i18n::tr!("core.tray.restart_the_session_daemon_and_end_its_programs").into_owned(),
+		detail:   Some(stencil_i18n::tr!("core.tray.it_couldn_t_become_this_build_in_place_why", why = why)),
+		buttons:  vec![stencil_i18n::tr!("core.tray.restart").into_owned(), stencil_i18n::tr!("core.tray.cancel").into_owned()],
 		default:  CANCEL_BUTTON,
 		cancel:   Some(CANCEL_BUTTON),
 		checkbox: None,
@@ -408,7 +388,7 @@ fn notice(headline: &str, detail: &str) -> MessageBox {
 		title:    Some(String::from(NAME)),
 		message:  headline.to_owned(),
 		detail:   Some(detail.to_owned()),
-		buttons:  vec![String::from("OK")],
+		buttons:  vec![stencil_i18n::tr!("core.tray.ok").into_owned()],
 		default:  0,
 		cancel:   Some(0),
 		checkbox: None,
@@ -418,12 +398,12 @@ fn notice(headline: &str, detail: &str) -> MessageBox {
 /// What Stop Sessions… says when the daemon will not stop: `reason`, its
 /// own words for why and what to do about it.
 pub(super) fn refusal(reason: &str) -> MessageBox {
-	notice("The sessions were not stopped", reason)
+	notice(&stencil_i18n::tr!("core.tray.the_sessions_were_not_stopped"), reason)
 }
 
 /// What Stop Sessions… says when the daemon did not answer.
 pub(super) fn unreachable() -> MessageBox {
-	notice("The sessions could not be reached", "Nothing was stopped.")
+	notice(&stencil_i18n::tr!("core.tray.the_sessions_could_not_be_reached"), &stencil_i18n::tr!("core.tray.nothing_was_stopped"))
 }
 
 #[cfg(test)]

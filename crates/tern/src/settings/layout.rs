@@ -66,6 +66,17 @@ impl Layout {
 			Self::Dock => "Dock",
 		}
 	}
+
+	/// The display label in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Rail => stencil_i18n::tr!("core.settings_layout.rail"),
+			Self::Float => stencil_i18n::tr!("core.settings_layout.float"),
+			Self::Tiles => stencil_i18n::tr!("core.settings_layout.tiles"),
+			Self::Studio => stencil_i18n::tr!("core.settings_layout.studio"),
+			Self::Dock => stencil_i18n::tr!("core.settings_layout.dock"),
+		}
+	}
 }
 
 impl<'de> Deserialize<'de> for Layout {
@@ -114,6 +125,15 @@ impl PaneHeaders {
 			Self::Never => "Never",
 			Self::Split => "When split",
 			Self::Always => "Always",
+		}
+	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Never => stencil_i18n::tr!("core.settings_pane_headers_label.never"),
+			Self::Split => stencil_i18n::tr!("core.settings_pane_headers_label.when_split"),
+			Self::Always => stencil_i18n::tr!("core.settings_pane_headers_label.always"),
 		}
 	}
 
@@ -184,6 +204,14 @@ impl ProgramSettings {
 			Self::Sheet => "Beside the chat",
 		}
 	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Window => stencil_i18n::tr!("core.settings_program_settings_label.window"),
+			Self::Sheet => stencil_i18n::tr!("core.settings_program_settings_label.beside_the_chat"),
+		}
+	}
 }
 
 /// How an empty omp chat opens ([`Intro`]): a burst over the pane in one
@@ -210,6 +238,15 @@ impl WelcomeIntro {
 			Self::Random => "Random",
 			Self::Shockwave => "Shockwave",
 			Self::DotMatrix => "Dot-matrix",
+		}
+	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Random => stencil_i18n::tr!("core.settings_welcome_intro_label.random"),
+			Self::Shockwave => stencil_i18n::tr!("core.settings_welcome_intro_label.shockwave"),
+			Self::DotMatrix => stencil_i18n::tr!("core.settings_welcome_intro_label.dot_matrix"),
 		}
 	}
 

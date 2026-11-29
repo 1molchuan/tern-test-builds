@@ -90,6 +90,9 @@ pub fn install(shared: &Rc<Shared>) {
 	shared.listen(document, "cut", cut);
 	shared.listen(document, "paste", paste);
 	shared.listen(document, "fullscreenchange", fullscreen_change);
+	shared.listen(&shared.window, "languagechange", |shared, _| {
+		shared.dispatch(Event::LanguagesChanged);
+	});
 	let queries: &[(&str, Handler)] = &[
 		(DARK_QUERY, appearance_change),
 		(REDUCE_MOTION_QUERY, reduce_motion_change),

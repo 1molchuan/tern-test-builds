@@ -710,12 +710,12 @@ pub fn apply(app: &mut Tern) {
 	if let Some(first) = errors.first() {
 		let more = match errors.len() {
 			1 => String::new(),
-			n => format!(" (and {} more)", n - 1),
+			n => stencil_i18n::tr!("core.keys.and_value1_more", value1 = stencil_i18n::Arg::display(&(n - 1))),
 		};
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Error,
-			"Some keybinds were left out",
+			&stencil_i18n::tr!("core.keys.some_keybinds_were_left_out"),
 			&format!("{first}{more}"),
 		);
 	}
@@ -1331,7 +1331,7 @@ pub(super) fn run(app: &mut Tern, action: Action) {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					stencil_kit::ToastLevel::Error,
-					"No plugin has this action",
+					&stencil_i18n::tr!("core.keys.no_plugin_has_this_action"),
 					&name,
 				);
 			}

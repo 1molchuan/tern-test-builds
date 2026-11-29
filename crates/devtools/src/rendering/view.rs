@@ -2,6 +2,7 @@
 //! flashing, layer borders, the frame-rate HUD) as checkboxes with what
 //! each shows, and the emulated media features as dropdowns.
 
+use stencil_i18n::tr;
 use stencil_kit::{Checkbox, CheckboxHandle, Select, SelectHandle};
 use stencil_ui::{Component, NodeId, Tag, Ui, ui};
 use stencil_window::Emulation;
@@ -44,28 +45,28 @@ impl Feature {
 	];
 
 	/// Its label (the media feature's name).
-	const fn label(self) -> &'static str {
+	fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::ColorScheme => "prefers-color-scheme",
-			Self::ReducedMotion => "prefers-reduced-motion",
+			Self::ColorScheme => "prefers-color-scheme".into(),
+			Self::ReducedMotion => "prefers-reduced-motion".into(),
 			#[cfg(feature = "reduce-transparency")]
-			Self::ReducedTransparency => "prefers-reduced-transparency",
-			Self::Contrast => "prefers-contrast",
-			Self::Differentiate => "Differentiate without color",
-			Self::Focused => "Focused page",
+			Self::ReducedTransparency => "prefers-reduced-transparency".into(),
+			Self::Contrast => "prefers-contrast".into(),
+			Self::Differentiate => tr!("rendering.differentiate_without_color"),
+			Self::Focused => tr!("rendering.focused_page"),
 		}
 	}
 
 	/// The choices' labels for `Some(true)` and `Some(false)`.
-	const fn choices(self) -> [&'static str; 2] {
+	fn choices(self) -> [std::borrow::Cow<'static, str>; 2] {
 		match self {
-			Self::ColorScheme => ["dark", "light"],
-			Self::ReducedMotion => ["reduce", "no-preference"],
+			Self::ColorScheme => [tr!("rendering.choice_dark"), tr!("rendering.choice_light")],
+			Self::ReducedMotion => [tr!("rendering.choice_reduce"), tr!("rendering.choice_no_preference")],
 			#[cfg(feature = "reduce-transparency")]
-			Self::ReducedTransparency => ["reduce", "no-preference"],
-			Self::Contrast => ["more", "no-preference"],
-			Self::Differentiate => ["on", "off"],
-			Self::Focused => ["focused", "unfocused"],
+			Self::ReducedTransparency => [tr!("rendering.choice_reduce"), tr!("rendering.choice_no_preference")],
+			Self::Contrast => [tr!("rendering.choice_more"), tr!("rendering.choice_no_preference")],
+			Self::Differentiate => [tr!("rendering.choice_on"), tr!("rendering.choice_off")],
+			Self::Focused => [tr!("rendering.choice_focused"), tr!("rendering.choice_unfocused")],
 		}
 	}
 
@@ -101,16 +102,16 @@ impl Panel {
 		let host = hosts.drawer(DrawerTab::Rendering);
 		let r = ui!(ui, host =>
 			<div class="dt-rendering">
-				<section ref=options class="rnd-sec" aria-label="Overlays">
-					<h3 class="rnd-h">"Overlays"</h3>
+				<section ref=options class="rnd-sec" aria-label={tr!("rendering.overlays")}>
+					<h3 class="rnd-h">{tr!("rendering.overlays")}</h3>
 				</section>
-				<section ref=emulation class="rnd-sec" aria-label="Emulation">
+				<section ref=emulation class="rnd-sec" aria-label={tr!("rendering.emulation")}>
 					<div class="rnd-hrow">
-						<h3 class="rnd-h">"Emulate media features"</h3>
-						<button class="rnd-reset" title="Follow the system again"
+						<h3 class="rnd-h">{tr!("rendering.emulate_media_features")}</h3>
+						<button class="rnd-reset" title={tr!("rendering.follow_the_system_again")}
 							on:click={|dt: &mut Front, _| {
 								dt.send(Top::Rendering(Request::Emulate(Emulation::default())));
-							}}>"Reset"</button>
+							}}>{tr!("rendering.reset")}</button>
 					</div>
 				</section>
 			</div>
@@ -128,7 +129,7 @@ impl Panel {
 					ui,
 					item,
 				);
-				text(ui, item, "rnd-desc", flag.description());
+				text(ui, item, "rnd-desc", &flag.description());
 				check
 			})
 			.collect();
@@ -136,15 +137,15 @@ impl Panel {
 			.iter()
 			.map(|&feature| {
 				let row = el(ui, r.emulation, Tag::Div, "rnd-row");
-				text(ui, row, "rnd-label", feature.label());
+				text(ui, row, "rnd-label", &feature.label());
 				let [on, off] = feature.choices();
 				Component::mount(
 					Select::<Front, Option<bool>>::default()
-						.option(None, "No emulation")
+						.option(None, tr!("rendering.no_emulation"))
 						.option(Some(true), on)
 						.option(Some(false), off)
 						.value(None)
-						.label(format!("Emulate {}", feature.label()))
+						.label(tr!("rendering.emulate", feature = feature.label()))
 						.sm(true)
 						.on_change(move |dt: &mut Front, value: &Option<bool>| {
 							let mut media = dt.model().rendering.media;

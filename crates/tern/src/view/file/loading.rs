@@ -1,6 +1,10 @@
 //! What a document shows as it loads and follows its file: local paging,
 //! binaries reread from disk, reopened text, status.
 
+use std::borrow::Cow;
+
+use stencil_editor::file::encoding_name;
+
 use super::*;
 
 /// Opens local `file` for paging, with its first [`stencil_editor::SNIFF_LEN`]
@@ -190,11 +194,15 @@ pub(super) fn status(
 	now: f64,
 ) -> Status {
 	let tier = doc.text.as_ref().map(|t| t.borrow().meta.tier());
+	let large = tier.and_then(|t| t.reason()).map(Cow::into_owned);
+	let read_only = doc.read_only.clone().or_else(|| {
+		if tier.is_some_and(|t| !t.editable()) { large.clone() } else { None }
+	});
 	let fallback = doc.text.as_ref().and_then(|t| {
 		let t = t.borrow();
 		t.meta
 			.lossy
-			.then(|| encoding_name(t.meta.stored.encoding).to_owned())
+			.then(|| encoding_name(t.meta.stored.encoding).into_owned())
 	});
 	let note = block.is_note();
 	Status {
@@ -208,13 +216,11 @@ pub(super) fn status(
 		load: doc.load.clone(),
 		bar: doc.bar,
 		new_file: doc.new_file,
-		read_only: doc.read_only.clone().or_else(|| {
-			tier.and_then(|t| (!t.editable()).then(|| t.reason().unwrap_or_default().to_owned()))
-		}),
+		read_only,
 		restored: doc.restored,
 		updated: doc.updated.is_some_and(|at| now - at < UPDATED_MS),
 		fallback,
-		large: tier.and_then(|t| t.reason()).map(str::to_owned),
+		large,
 		back: !block.back.is_empty(),
 		forward: !block.forward.is_empty(),
 		size: Some(doc.size),
@@ -225,16 +231,4 @@ pub(super) fn status(
 		save_failed: doc.save_failed.clone(),
 		auto_save: false,
 	}
-}
-
-/// An encoding as the reopen menu names it (`Western (Windows 1252)`),
-/// else its WHATWG name.
-pub(super) fn encoding_name(
-	encoding: &'static stencil_textbuf::encoding::Encoding,
-) -> &'static str {
-	let name = encoding.name();
-	stencil_editor::file::ENCODINGS
-		.iter()
-		.find(|(label, _)| label.eq_ignore_ascii_case(name))
-		.map_or(name, |&(_, human)| human)
 }

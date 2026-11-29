@@ -20,20 +20,20 @@ use crate::{
 
 /// The chat's own slash commands: `(name, description)`.
 const COMMANDS: &[(&str, &str)] = &[
-	("agent", "Switch to another agent"),
-	("model", "Choose the model"),
-	("mode", "Choose the mode"),
-	("config", "Change the agent's settings"),
-	("sessions", "Open an earlier session"),
-	("new", "Start a new session"),
-	("fork", "Fork this chat into a new pane"),
-	("agents", "Show the subagents"),
-	("copy", "Copy the last answer"),
-	("log", "Show the messages exchanged with the agent"),
-	("logout", "Sign out of the agent"),
-	("help", "Keys and commands"),
-	("quit", "Leave the chat"),
-	("exit", "Leave the chat"),
+	("agent", "commands.agent"),
+	("model", "commands.model"),
+	("mode", "commands.mode"),
+	("config", "commands.config"),
+	("sessions", "commands.sessions"),
+	("new", "commands.new"),
+	("fork", "commands.fork"),
+	("agents", "commands.agents"),
+	("copy", "commands.copy"),
+	("log", "commands.log"),
+	("logout", "commands.logout"),
+	("help", "commands.help"),
+	("quit", "commands.quit"),
+	("exit", "commands.quit"),
 ];
 
 /// The exported log's file name: `<agent>-<UTC yyyymmdd-hhmmss>.jsonl`.
@@ -101,7 +101,7 @@ impl App {
 				if self.transcript.session.config.is_empty() {
 					self
 						.transcript
-						.notice(Tone::Info, format!("{} has no settings to change", self.name()));
+						.notice(Tone::Info, stencil_i18n::tr!("app_commands.has_no_settings_to_change", agent = self.name()));
 				} else {
 					self
 						.overlays
@@ -127,7 +127,7 @@ impl App {
 			"sessions" => {
 				self
 					.transcript
-					.notice(Tone::Info, format!("{} can't list sessions", self.name()));
+					.notice(Tone::Info, stencil_i18n::tr!("app_commands.can_t_list_sessions", agent = self.name()));
 			},
 			"fork" => self.fork(None),
 			"log" => {
@@ -149,23 +149,23 @@ impl App {
 					ui.raw(&bytes);
 					self
 						.transcript
-						.notice(Tone::Success, "Copied the last answer");
+						.notice(Tone::Success, stencil_i18n::tr!("app_commands.copied_the_last_answer").into_owned());
 				},
 				None => {
-					self.transcript.notice(Tone::Info, "Nothing to copy yet");
+					self.transcript.notice(Tone::Info, stencil_i18n::tr!("app_commands.nothing_to_copy_yet").into_owned());
 				},
 			},
 			"agents" => self.open_roster(),
 			"logout" if self.agent.can_logout() => {
 				let note = (self.launch.agent.id == CLAUDE)
-					.then(|| "This also signs you out of the claude command line.".to_owned());
+					.then(|| stencil_i18n::tr!("app_commands.this_also_signs_you_out_of_the_claude_command_line").into_owned());
 				let sheet = SignOut::new(self.name(), note);
 				self.overlays.open(sheet);
 			},
 			"logout" => {
 				self
 					.transcript
-					.notice(Tone::Info, format!("{} can't sign out", self.name()));
+					.notice(Tone::Info, stencil_i18n::tr!("app_commands.can_t_sign_out", agent = self.name()));
 			},
 			"help" => {
 				let theirs = self.agent_commands();
@@ -192,7 +192,7 @@ impl App {
 				"logout" => logout,
 				_ => true,
 			})
-			.map(|(n, d)| ((*n).to_owned(), (*d).to_owned()))
+			.map(|(n, d)| ((*n).to_owned(), stencil_i18n::tr!(d).into_owned()))
 			.collect()
 	}
 
@@ -251,7 +251,7 @@ impl App {
 			.join(log_name(&self.launch.agent.id, Timestamp::now()));
 		match write_log(&path, &text) {
 			Ok(()) => {
-				let text = format!("Saved the log to {}", path.display());
+				let text = stencil_i18n::tr!("app_commands.saved_the_log_to", path = path.display().to_string());
 				match stencil_os::path::file_url(&path) {
 					Some(url) => self.transcript.notice_link(Tone::Success, text, url),
 					None => self.transcript.notice(Tone::Success, text),
@@ -261,7 +261,7 @@ impl App {
 				tracing::warn!(%err, path = %path.display(), "exporting the ACP log failed");
 				self
 					.transcript
-					.notice(Tone::Error, format!("Couldn't save the log to {}: {err}", path.display()));
+					.notice(Tone::Error, stencil_i18n::tr!("app_commands.couldn_t_save_the_log_to", path = path.display().to_string(), error = err.to_string()));
 			},
 		}
 	}
@@ -302,7 +302,7 @@ impl App {
 			None => {
 				self
 					.transcript
-					.notice(Tone::Info, format!("{} offers no model choice", self.name()));
+					.notice(Tone::Info, stencil_i18n::tr!("app_commands.offers_no_model_choice", agent = self.name()));
 			},
 		}
 	}
@@ -328,7 +328,7 @@ impl App {
 			None => {
 				self
 					.transcript
-					.notice(Tone::Info, format!("{} has no modes", self.name()));
+					.notice(Tone::Info, stencil_i18n::tr!("app_commands.has_no_modes", agent = self.name()));
 			},
 		}
 	}

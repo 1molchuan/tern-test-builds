@@ -214,7 +214,7 @@ pub fn save_file(
 	let mut name = dialog
 		.name
 		.clone()
-		.unwrap_or_else(|| String::from("Untitled"));
+		.unwrap_or_else(|| stencil_i18n::tr!("dialog.untitled").into_owned());
 	if !name.contains('.')
 		&& let Some(ext) = dialog
 			.filters
@@ -259,7 +259,7 @@ pub fn message(
 ) -> DialogId {
 	let id = DialogId::next();
 	let buttons = if message.buttons.is_empty() {
-		vec![String::from("OK")]
+		vec![stencil_i18n::tr!("dialog.ok").into_owned()]
 	} else {
 		message.buttons.iter().map(|b| b.replace('&', "")).collect()
 	};

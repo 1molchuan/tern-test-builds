@@ -27,6 +27,7 @@
 //! nothing on a click.
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
@@ -143,11 +144,11 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	let body = part(ui, el, Tag::Div, "sf-msg-body");
 	let reacts = part(ui, el, Tag::Div, "sf-msg-reacts");
 	ui.set_attr(reacts, "role", "group");
-	ui.set_attr(reacts, "aria-label", "Reactions");
+	ui.set_attr(reacts, "aria-label", tr!("message.reactions"));
 	let foot = part(ui, el, Tag::Div, "sf-msg-foot");
 	let acts = part(ui, foot, Tag::Div, "sf-msg-acts");
 	ui.set_attr(acts, "role", "toolbar");
-	ui.set_attr(acts, "aria-label", "Message actions");
+	ui.set_attr(acts, "aria-label", tr!("message.message_actions"));
 	let status = part(ui, foot, Tag::Span, "sf-msg-status");
 	for hidden in [head, reacts, foot, acts, status] {
 		ui.add_class(hidden, "sf-hidden");

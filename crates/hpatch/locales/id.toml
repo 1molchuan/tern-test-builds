@@ -1,0 +1,5 @@
+[error]
+not_enough_memory_to_process_the_patch = "memori tidak cukup untuk memproses patch"
+patch_i_o_failed = "I/O patch gagal: {detail}"
+the_patch_is_compressed_with_an_unsupported_method = "patch dikompresi dengan metode yang tidak didukung"
+the_patch_is_damaged_or_does_not_fit = "patch rusak atau tidak cocok dengan data lama"

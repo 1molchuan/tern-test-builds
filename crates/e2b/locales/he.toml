@@ -1,0 +1,15 @@
+[error]
+unauthorized = "אין הרשאה"
+not-found = "לא נמצא"
+conflict = "התנגשות: {message}"
+limit = "הגעת למגבלה: {message}"
+api = "E2B HTTP {status} ({code}): {message}"
+unreachable = "לא ניתן להגיע: {message}"
+malformed = "תשובה במבנה לא תקין: {message}"
+unknown-http-status = "סטטוס HTTP לא מוכר"
+read-answer = "לא ניתן היה לקרוא את התשובה: {error}"
+expected-http = "היה צפוי HTTP {expected}, התקבל {status}"
+expected-connect-http = "בחיבור היה צפוי HTTP 200 או 201, התקבל {status}"
+unexpected-envd-status = "סטטוס envd בלתי צפוי"
+read-file = "לא ניתן היה לקרוא את הקובץ: {error}"
+

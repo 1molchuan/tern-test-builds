@@ -6,6 +6,7 @@
 //! (elements highlight on hover and reveal in Elements on click; stylesheet
 //! places open in Sources).
 
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_ui::{EventKind, Key, NodeId, Tag, Ui, ui};
 
@@ -36,9 +37,9 @@ impl Panel {
 		let r = ui!(ui, host =>
 			<div class="dt-au">
 				<div class="dt-toolbar">
-					<button class="dt-au-run" title="Analyze the document  ⌘⏎"
+					<button class="dt-au-run" title={tr!("audits.analyze_the_document")}
 						on:click={|dt: &mut Front, _| dt.send(Top::Audits(Request::Run))}>
-						<i:play/>"Run audits"</button>
+						<i:play/>{tr!("audits.run_audits")}</button>
 					<span ref=status class="dt-au-status"/>
 				</div>
 				<div ref=body class="dt-au-body"/>
@@ -92,10 +93,10 @@ impl Panel {
 		ui.add_class(empty, "dt-empty");
 		ui.append_text(
 			empty,
-			"Run audits to check accessibility, contrast, DOM performance and CSS best practices.",
+			&tr!("audits.run_audits_to_check_accessibility_contrast_dom_performance_and_css_best_practices"),
 		);
 		ui.append(self.body, empty);
-		ui.set_text(self.status, "Not run yet");
+		ui.set_text(self.status, &tr!("audits.not_run_yet"));
 	}
 
 	/// Renders what the agent published (after each run).
@@ -118,10 +119,7 @@ impl Panel {
 			return;
 		}
 		let issues: usize = categories.iter().map(|c| c.issues.len()).sum();
-		let status = format!(
-			"{elements} elements · {issues} {} · run {runs}",
-			if issues == 1 { "issue" } else { "issues" }
-		);
+		let status = tr!("audits.status", elements = elements, issues = issues, runs = runs);
 		dt.ui.set_text(p.status, &status);
 		p.targets.clear();
 		render_body(&mut dt.ui, p.body, &categories, &mut p.targets);
@@ -174,22 +172,22 @@ fn render_body(
 		let g = el(ui, gauges, Tag::Div, "dt-au-gauge", "");
 		ui.add_class(g, grade(c.score));
 		ui.set_attr(g, "role", "img");
-		ui.set_attr(g, "aria-label", format!("{}: {} of 100", c.name, c.score));
+		ui.set_attr(g, "aria-label", tr!("audits.category_score", category = &c.name, score = c.score));
 		el(ui, g, Tag::Span, "dt-au-score", &c.score.to_string());
-		el(ui, g, Tag::Span, "dt-au-name", c.name);
+		el(ui, g, Tag::Span, "dt-au-name", &c.name);
 	}
 	for c in categories {
 		let sec = el(ui, body, Tag::Section, "dt-au-cat", "");
-		ui.set_attr(sec, "aria-label", c.name);
+		ui.set_attr(sec, "aria-label", c.name.clone());
 		let head = el(ui, sec, Tag::H3, "dt-au-head", "");
 		let dot = el(ui, head, Tag::Span, "dt-au-dot", "");
 		ui.add_class(dot, grade(c.score));
-		el(ui, head, Tag::Span, "dt-au-title", c.name);
+		el(ui, head, Tag::Span, "dt-au-title", &c.name);
 		el(ui, head, Tag::Span, "dt-au-num", &c.score.to_string());
 		let passed = c.audits - c.issues.len();
-		el(ui, head, Tag::Span, "dt-au-meta", &format!("{passed} of {} audits pass", c.audits));
+		el(ui, head, Tag::Span, "dt-au-meta", &tr!("audits.passed", passed = passed, total = c.audits));
 		if c.issues.is_empty() {
-			el(ui, sec, Tag::Div, "dt-au-pass", "No issues found.");
+			el(ui, sec, Tag::Div, "dt-au-pass", &tr!("audits.no_issues_found"));
 			continue;
 		}
 		for issue in &c.issues {
@@ -207,7 +205,7 @@ fn render_body(
 					Target::Node { label, detail, .. } => {
 						let b = el(ui, item, Tag::Button, "dt-link dt-tag", label);
 						ui.set_attr(b, "data-at", targets.len().to_string());
-						ui.set_attr(b, "title", "Reveal in Elements");
+						ui.set_attr(b, "title", tr!("audits.reveal_in_elements"));
 						if !detail.is_empty() {
 							el(ui, item, Tag::Span, "dt-au-detail", detail);
 						}
@@ -216,7 +214,7 @@ fn render_body(
 						el(ui, item, Tag::Span, "dt-au-sel", label);
 						let b = el(ui, item, Tag::Button, "dt-link", &format!("{sheet}:{line}"));
 						ui.set_attr(b, "data-at", targets.len().to_string());
-						ui.set_attr(b, "title", "Open in Sources");
+						ui.set_attr(b, "title", tr!("audits.open_in_sources"));
 					},
 					Target::Note(text) => {
 						el(ui, item, Tag::Span, "dt-au-detail", text);
@@ -226,7 +224,7 @@ fn render_body(
 			}
 			if issue.count > issue.targets.len() {
 				let more = issue.count - issue.targets.len();
-				el(ui, list, Tag::Li, "dt-au-more", &format!("and {more} more"));
+				el(ui, list, Tag::Li, "dt-au-more", &tr!("audits.more", more = more));
 			}
 		}
 	}

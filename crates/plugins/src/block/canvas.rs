@@ -74,18 +74,18 @@ impl Change {
 	/// Malformed fields, ambiguous `md` plus `view`, or a limit violation.
 	pub fn from_value(value: &Value) -> Result<Self, String> {
 		if value.to_string().len() > CHANGE_MAX {
-			return Err("canvas change exceeds 256 KiB".into());
+			return Err(stencil_i18n::tr!("canvas.change_size").into_owned());
 		}
-		let obj = value.as_object().ok_or("canvas change must be a table")?;
+		let obj = value.as_object().ok_or_else(|| stencil_i18n::tr!("canvas.change_table").into_owned())?;
 		let text = |key: &str| -> Result<Option<String>, String> {
 			match obj.get(key) {
 				None | Some(Value::Null) => Ok(None),
 				Some(Value::String(s)) => Ok(Some(s.clone())),
-				Some(_) => Err(format!("canvas {key} must be a string")),
+				Some(_) => Err(stencil_i18n::tr!("canvas.string_field", key = key)),
 			}
 		};
 		let mut change = Self {
-			owner: text("owner")?.ok_or("canvas owner is required")?,
+			owner: text("owner")?.ok_or_else(|| stencil_i18n::tr!("canvas.missing_owner").into_owned())?,
 			title: text("title")?,
 			about: text("about")?,
 			view:  obj.get("view").cloned(),
@@ -94,14 +94,14 @@ impl Change {
 		};
 		if let Some(md) = text("md")? {
 			if change.view.is_some() {
-				return Err("canvas change cannot contain both md and view".into());
+				return Err(stencil_i18n::tr!("canvas.change_md_and_view").into_owned());
 			}
 			change.view = Some(json!({"k": "md", "p": {"text": md}}));
 		}
 		if let Some(set) = obj.get("set").filter(|v| !v.is_null()) {
 			let set = set
 				.as_object()
-				.ok_or("canvas set must be a table of paths")?;
+				.ok_or_else(|| stencil_i18n::tr!("canvas.set_table").into_owned())?;
 			for (path, node) in set {
 				let node = if *node == Value::Bool(false) {
 					None
@@ -157,14 +157,14 @@ impl Canvas {
 
 	fn restore(state: &Value) -> Result<(Self, Doc), String> {
 		if state.get("v") != Some(&json!(1)) {
-			return Err("unsupported canvas state version".into());
+			return Err(stencil_i18n::tr!("canvas.state_version").into_owned());
 		}
 		let string = |key: &str| {
 			state
 				.get(key)
 				.and_then(Value::as_str)
 				.map(str::to_owned)
-				.ok_or_else(|| format!("canvas state needs {key}"))
+				.ok_or_else(|| stencil_i18n::tr!("canvas.state_field", key = key))
 		};
 		let canvas = Self {
 			owner: string("owner")?,
@@ -200,7 +200,7 @@ impl Canvas {
 	// the link.
 	fn apply_checked(&mut self, change: Change) -> Result<Doc, String> {
 		if !self.owner.is_empty() && self.owner != change.owner {
-			return Err("canvas owner mismatch".into());
+			return Err(stencil_i18n::tr!("canvas.owner_mismatch").into_owned());
 		}
 		let mut next = self.clone();
 		next.owner = change.owner;
@@ -217,7 +217,7 @@ impl Canvas {
 			next.dock = (!dock.is_null()).then_some(dock);
 		}
 		for (path, node) in change.set {
-			let root = next.view.as_mut().ok_or("canvas has no view to update")?;
+			let root = next.view.as_mut().ok_or_else(|| stencil_i18n::tr!("canvas.missing_view"))?;
 			set(root, &path, node)?;
 		}
 		let view = next.validate()?;
@@ -324,7 +324,7 @@ impl Canvas {
 			.and_then(Value::as_str)
 			== Some("__canvas")
 		{
-			return Err("canvas root key __canvas is reserved".into());
+			return Err(stencil_i18n::tr!("canvas.root_key").into_owned());
 		}
 		let mut count = 0;
 		for root in self.view.iter().chain(&self.dock) {
@@ -342,7 +342,7 @@ pub fn check(change: &Change) -> Result<(), String> {
 	owner(&change.owner)?;
 	text_limits(change.title.as_deref(), change.about.as_deref())?;
 	if change.value().to_string().len() > CHANGE_MAX {
-		return Err("canvas change exceeds 256 KiB".into());
+		return Err(stencil_i18n::tr!("canvas.change_size").into_owned());
 	}
 	let mut count = 0;
 	for node in change
@@ -364,14 +364,14 @@ pub fn check(change: &Change) -> Result<(), String> {
 		.and_then(Value::as_str)
 		== Some("__canvas")
 	{
-		return Err("canvas root key __canvas is reserved".into());
+		return Err(stencil_i18n::tr!("canvas.root_key").into_owned());
 	}
 	for (path, node) in &change.set {
 		if path.is_empty() || path.split('.').any(str::is_empty) {
-			return Err(format!("invalid canvas path {path:?}"));
+			return Err(stencil_i18n::tr!("canvas.invalid_path", path = format!("{path:?}")));
 		}
 		if node.as_ref().is_some_and(Value::is_null) {
-			return Err("canvas set removes with false, not null".into());
+			return Err(stencil_i18n::tr!("canvas.set_null").into_owned());
 		}
 	}
 	Ok(())
@@ -394,17 +394,17 @@ fn owner(owner: &str) -> Result<(), String> {
 		|| !bytes.next().is_some_and(|b| b.is_ascii_lowercase())
 		|| !bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 	{
-		return Err("canvas owner must be a plugin id or carly".into());
+		return Err(stencil_i18n::tr!("canvas.owner_id").into_owned());
 	}
 	Ok(())
 }
 
 fn text_limits(title: Option<&str>, about: Option<&str>) -> Result<(), String> {
 	if title.is_some_and(|s| s.chars().count() > 80) {
-		return Err("canvas title exceeds 80 characters".into());
+		return Err(stencil_i18n::tr!("canvas.title_limit").into_owned());
 	}
 	if about.is_some_and(|s| s.chars().count() > 2_000) {
-		return Err("canvas about exceeds 2000 characters".into());
+		return Err(stencil_i18n::tr!("canvas.about_limit").into_owned());
 	}
 	Ok(())
 }
@@ -412,19 +412,19 @@ fn text_limits(title: Option<&str>, about: Option<&str>) -> Result<(), String> {
 fn nodes(node: &Value, depth: usize, count: &mut usize) -> Result<(), String> {
 	*count += 1;
 	if *count > NODES_MAX {
-		return Err("canvas exceeds 2000 nodes".into());
+		return Err(stencil_i18n::tr!("canvas.node_limit").into_owned());
 	}
 	if depth > DEPTH_MAX {
-		return Err("canvas exceeds depth 32".into());
+		return Err(stencil_i18n::tr!("canvas.depth_limit").into_owned());
 	}
 	let kind = node
 		.get("k")
 		.and_then(Value::as_str)
-		.ok_or("canvas node needs string k")?;
+		.ok_or_else(|| stencil_i18n::tr!("canvas.missing_kind").into_owned())?;
 	match Kind::parse(kind) {
-		None => return Err(format!("unknown canvas kind {kind:?}")),
+		None => return Err(stencil_i18n::tr!("canvas.unknown_kind", kind = format!("{kind:?}"))),
 		Some(Kind::Editor | Kind::Input | Kind::Image | Kind::Media | Kind::Web) => {
-			return Err(format!("canvas kind {kind:?} is not supported"));
+			return Err(stencil_i18n::tr!("canvas.unsupported_kind", kind = format!("{kind:?}")));
 		},
 		Some(_) => {},
 	}
@@ -473,7 +473,7 @@ fn set(root: &mut Value, path: &str, node: Option<Value>) -> Result<(), String> 
 	while let Some(key) = parts.next() {
 		let obj = parent
 			.as_object_mut()
-			.ok_or("canvas parent is not a node")?;
+			.ok_or_else(|| stencil_i18n::tr!("canvas.parent_node").into_owned())?;
 		if parts.peek().is_none() {
 			let children = obj.entry("c").or_insert_with(|| json!([]));
 			if children.is_null() || children.as_object().is_some_and(Map::is_empty) {
@@ -481,7 +481,7 @@ fn set(root: &mut Value, path: &str, node: Option<Value>) -> Result<(), String> 
 			}
 			let children = children
 				.as_array_mut()
-				.ok_or("canvas children must be a list")?;
+				.ok_or_else(|| stencil_i18n::tr!("canvas.children_list").into_owned())?;
 			let index = children
 				.iter()
 				.enumerate()
@@ -492,35 +492,37 @@ fn set(root: &mut Value, path: &str, node: Option<Value>) -> Result<(), String> 
 					children.remove(i);
 				},
 				(None, Some(node)) => children.push(keyed(node, key)?),
-				(None, None) => return Err(format!("unknown canvas path {path:?}")),
+				(None, None) => {
+					return Err(stencil_i18n::tr!("canvas.unknown_path", path = format!("{path:?}")));
+				},
 			}
 			return Ok(());
 		}
 		let children = obj
 			.get_mut("c")
 			.and_then(Value::as_array_mut)
-			.ok_or_else(|| format!("unknown canvas parent in {path:?}"))?;
+			.ok_or_else(|| stencil_i18n::tr!("canvas.unknown_parent", path = format!("{path:?}")))?;
 		let index = children
 			.iter()
 			.enumerate()
 			.position(|(i, c)| child_key(c, i) == key)
-			.ok_or_else(|| format!("unknown canvas parent in {path:?}"))?;
+			.ok_or_else(|| stencil_i18n::tr!("canvas.unknown_parent", path = format!("{path:?}")))?;
 		parent = &mut children[index];
 	}
-	Err("empty canvas path".into())
+	Err(stencil_i18n::tr!("canvas.empty_path").into_owned())
 }
 
 fn keyed(mut node: Value, key: &str) -> Result<Value, String> {
 	let obj = node
 		.as_object_mut()
-		.ok_or("canvas replacement must be a node")?;
+		.ok_or_else(|| stencil_i18n::tr!("canvas.replacement_node"))?;
 	let props = obj.entry("p").or_insert_with(|| json!({}));
 	if props.is_null() {
 		*props = json!({});
 	}
 	let props = props
 		.as_object_mut()
-		.ok_or("canvas props must be a table")?;
+		.ok_or_else(|| stencil_i18n::tr!("canvas.props_table"))?;
 	props.insert("key".into(), key.into());
 	Ok(node)
 }

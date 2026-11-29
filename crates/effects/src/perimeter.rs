@@ -104,7 +104,7 @@ fn parse(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 		.filter_map(|stop| stop.position.as_ref())
 		.any(|p| !grammar::finite_length(p))
 	{
-		return invalid("perimeter stop positions must be finite");
+		return invalid(stencil_i18n::tr!("css.perimeter-positions"));
 	}
 	Ok(vec![Value::Native(NativeValue::new(PerimeterGradient { radius, phase, stops }))])
 }

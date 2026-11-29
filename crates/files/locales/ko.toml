@@ -1,0 +1,32 @@
+[name]
+required = "이름을 입력해야 합니다."
+separator = "이름에 \"/\"를 사용할 수 없습니다."
+nul = "이름에 NUL 문자를 사용할 수 없습니다."
+dots = "\".\" 및 \"..\"는 이름으로 사용할 수 없습니다."
+copy = "복사본"
+
+[operation]
+move = "\"{path}\"을(를) 이동할 수 없습니다."
+move_into_itself = "\"{name}\"을(를) 자기 자신 안으로 이동할 수 없습니다."
+copy = "\"{path}\"을(를) 복사할 수 없습니다."
+copy_into_itself = "\"{name}\"을(를) 자기 자신 안으로 복사할 수 없습니다."
+not_in_trash = "\"{name}\" 항목이 더 이상 휴지통에 없습니다."
+special_file = "특수 파일은 복사할 수 없습니다."
+already_exists = "\"{name}\" 항목이 이미 있습니다."
+no_longer_exists = "\"{name}\" 항목이 더 이상 존재하지 않습니다."
+
+[listing]
+permission_denied = "권한 없음"
+not_found = "파일 또는 디렉터리 없음"
+not_a_folder = "폴더가 아님"
+loop = "순환 참조"
+
+[protocol]
+malformed = "files 메시지 형식 오류"
+newer = "더 최신 프로토콜의 files 메시지"
+
+[status]
+untracked = "추적 안 됨"
+staged = "스테이징됨"
+modified = "수정됨"
+conflicted = "충돌"

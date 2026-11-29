@@ -36,6 +36,15 @@ impl FigureFormat {
 			Self::Svg => "SVG",
 		}
 	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Png => stencil_i18n::tr!("core.settings_figure_format_label.png"),
+			Self::Retina => stencil_i18n::tr!("core.settings_figure_format_label.retina"),
+			Self::Svg => stencil_i18n::tr!("core.settings_figure_format_label.svg"),
+		}
+	}
 }
 
 /// The notebook block's preferences (Settings › Notebooks).

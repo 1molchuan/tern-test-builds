@@ -12,11 +12,11 @@ use stencil_window::{
 
 /// The extension's command word.
 #[cfg(native)]
-const COMMANDS: CommandSet = CommandSet::new("secrets", &[Form::text(
+const COMMANDS: CommandSet = CommandSet::new("secrets", &[Form::localized(
 	"secrets",
 	"",
-	"the account names (never values) of a headless or development secret store; null for the \
-	 system's",
+	"command.secrets",
+	crate::i18n::t,
 )]);
 
 /// The `secrets` command word on every driver, as an extension the app
@@ -41,13 +41,13 @@ impl<A: 'static> Extension<A> for Accounts {
 		_line: &str,
 		words: &[Token],
 	) -> Result<Option<Json>, String> {
-		let a = Args::new(words).ok_or_else(|| String::from("an empty line"))?;
+		let a = Args::new(words).ok_or_else(|| stencil_i18n::tr!("command.empty_line").into_owned())?;
 		match a.head {
 			"secrets" => {
 				a.arity(0)?;
 				Ok(Some(crate::secrets().json()))
 			},
-			head => Err(format!("{head}: not a secrets command")),
+			head => Err(stencil_i18n::tr!("command.unknown", head = head)),
 		}
 	}
 }

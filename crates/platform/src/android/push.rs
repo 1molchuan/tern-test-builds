@@ -40,9 +40,6 @@ use jni::{
 use super::storage::with_activity;
 use crate::{PushKey, PushService, PushToken};
 
-/// What Java reports when it names neither a token nor a reason.
-const NO_REASON: &str = "the push service gave no token";
-
 /// The push service's answer: the registration token, or why there is none.
 pub(super) type Answer = Result<PushToken, String>;
 
@@ -167,7 +164,7 @@ extern "system" fn native_push_token<'local>(
 	env.with_env(|env| -> jni::errors::Result<()> {
 		let answered = if token.is_null() {
 			Err(if error.is_null() {
-				NO_REASON.to_owned()
+				stencil_i18n::tr!("notification.android_push_missing_token").into_owned()
 			} else {
 				error.mutf8_chars(env)?.to_str().into_owned()
 			})

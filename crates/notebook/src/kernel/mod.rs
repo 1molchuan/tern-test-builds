@@ -140,9 +140,15 @@ pub(crate) fn label(implementation: &str, version: &str, env_name: Option<&str>)
 	} else {
 		implementation
 	};
-	match env_name {
-		Some(env) => format!("{name} {version} · {env}"),
-		None => format!("{name} {version}"),
+	if let Some(env) = env_name {
+		stencil_i18n::tr!(
+			"kernel.name_version_environment",
+			name = name,
+			version = version,
+			env = env
+		)
+	} else {
+		stencil_i18n::tr!("kernel.name_version", name = name, version = version)
 	}
 }
 
@@ -296,10 +302,9 @@ pub struct Variable {
 }
 
 /// Starting a kernel or probing an interpreter failed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum Error {
 	/// The kernel package couldn't be written.
-	#[error("couldn't install the notebook kernel into {}: {source}", .path.display())]
 	Install {
 		/// The runtime directory.
 		path:   PathBuf,
@@ -307,7 +312,6 @@ pub enum Error {
 		source: std::io::Error,
 	},
 	/// The interpreter couldn't be started.
-	#[error("couldn't run {}: {source}", .python.display())]
 	Spawn {
 		/// The interpreter.
 		python: PathBuf,
@@ -315,13 +319,43 @@ pub enum Error {
 		source: std::io::Error,
 	},
 	/// The interpreter ran but isn't usable.
-	#[error("{}: {message}", .python.display())]
 	Probe {
 		/// The interpreter.
 		python:  PathBuf,
 		/// What went wrong.
 		message: String,
 	},
+}
+
+impl std::fmt::Display for Error {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Install { path, source } => f.write_str(&stencil_i18n::tr!(
+				"kernel.install",
+				path = path.display().to_string(),
+				source = source.to_string()
+			)),
+			Self::Spawn { python, source } => f.write_str(&stencil_i18n::tr!(
+				"kernel.spawn",
+				python = python.display().to_string(),
+				source = source.to_string()
+			)),
+			Self::Probe { python, message } => f.write_str(&stencil_i18n::tr!(
+				"interpreter.probe",
+				python = python.display().to_string(),
+				message = message
+			)),
+		}
+	}
+}
+
+impl std::error::Error for Error {
+	fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+		match self {
+			Self::Install { source, .. } | Self::Spawn { source, .. } => Some(source),
+			_ => None,
+		}
+	}
 }
 
 /// What an outstanding request is.

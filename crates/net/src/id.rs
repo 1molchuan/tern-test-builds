@@ -9,6 +9,8 @@ use std::{fmt, str::FromStr};
 #[cfg(feature = "server")]
 use std::{io, path::Path};
 
+use stencil_i18n::tr;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use sha2::{Digest as _, Sha256};
 use stencil_encoding::{
@@ -164,7 +166,7 @@ impl<'de> de::Visitor<'de> for IdVisitor {
 	type Value = NodeId;
 
 	fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str("a node id: 64 hex digits or 32 bytes")
+		f.write_str(&tr!("node_id.expected"))
 	}
 
 	fn visit_str<E: de::Error>(self, text: &str) -> Result<NodeId, E> {
@@ -194,10 +196,10 @@ impl<'de> de::Visitor<'de> for IdVisitor {
 #[derive(Debug, thiserror::Error)]
 pub enum ParseNodeIdError {
 	/// Neither 64 hex digits nor 52 base32 characters.
-	#[error("not a node id (64 hex digits or 52 base32 characters)")]
+	#[error("{}", tr!("node_id.invalid_encoding"))]
 	Malformed,
 	/// 32 bytes that are no Ed25519 public key.
-	#[error("not a node id (no Ed25519 public key)")]
+	#[error("{}", tr!("node_id.invalid_key"))]
 	NotAKey(#[source] ed25519_dalek::SignatureError),
 }
 
@@ -363,7 +365,7 @@ impl NodeKey {
 		let (seed, id) = seed(&der)
 			.map(|seed| (seed, NodeId::from_seed(&seed)))
 			.filter(|(_, id)| spki.strip_prefix(&ED25519_SPKI[..]) == Some(id.0.as_slice()))
-			.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not an Ed25519 key"))?;
+			.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, tr!("node_id.not_ed25519").into_owned()))?;
 		Ok(Self { key: der, cert, fingerprint, seed, id })
 	}
 

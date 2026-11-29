@@ -66,9 +66,9 @@ macro_rules! choice {
 
 			/// Its label in pickers, in sentence case.
 			#[must_use]
-			pub const fn title(self) -> &'static str {
+			pub fn title(self) -> Cow<'static, str> {
 				match self {
-					$(Self::$variant => $title,)+
+					$(Self::$variant => stencil_i18n::tr!($title),)+
 				}
 			}
 		}
@@ -106,33 +106,33 @@ choice! {
 	/// dark variant that follows the terminal's background.
 	Palette {
 		/// The terminal's own ANSI colors: follows the theme.
-		Tern = "tern", "Tern";
+		Tern = "tern", "prompt_picker.tern";
 		/// powerlevel10k's classic: blocks on dark gray.
-		Classic = "classic", "Classic";
+		Classic = "classic", "prompt_picker.classic";
 		/// powerlevel10k's rainbow: a color per segment.
-		Rainbow = "rainbow", "Rainbow";
+		Rainbow = "rainbow", "prompt_picker.rainbow";
 		/// powerlevel10k's lean.
-		Lean = "lean", "Lean";
+		Lean = "lean", "prompt_picker.lean";
 		/// sindresorhus/pure.
-		Pure = "pure", "Pure";
+		Pure = "pure", "prompt_picker.pure";
 		/// Starship's defaults.
-		Starship = "starship", "Starship";
+		Starship = "starship", "prompt_picker.starship";
 		/// oh-my-zsh's agnoster.
-		Agnoster = "agnoster", "Agnoster";
+		Agnoster = "agnoster", "prompt_picker.agnoster";
 		/// Catppuccin: Latte on light, Mocha on dark.
-		Catppuccin = "catppuccin", "Catppuccin";
+		Catppuccin = "catppuccin", "prompt_picker.catppuccin";
 		/// Gruvbox.
-		Gruvbox = "gruvbox", "Gruvbox";
+		Gruvbox = "gruvbox", "prompt_picker.gruvbox";
 		/// Starship's pastel powerline.
-		Pastel = "pastel", "Pastel";
+		Pastel = "pastel", "prompt_picker.pastel";
 		/// Tokyo Night.
-		TokyoNight = "tokyonight", "Tokyo Night";
+		TokyoNight = "tokyonight", "prompt_picker.tokyo_night";
 		/// Nord.
-		Nord = "nord", "Nord";
+		Nord = "nord", "prompt_picker.nord";
 		/// Dracula.
-		Dracula = "dracula", "Dracula";
+		Dracula = "dracula", "prompt_picker.dracula";
 		/// Grays only.
-		Monochrome = "monochrome", "Monochrome";
+		Monochrome = "monochrome", "prompt_picker.monochrome";
 	}
 }
 
@@ -140,9 +140,9 @@ choice! {
 	/// How segments are set off: colored blocks or colored text.
 	Fill {
 		/// Blocks with backgrounds, drawn in the [`PromptShape`].
-		Blocks = "blocks", "Blocks";
+		Blocks = "blocks", "prompt_picker.blocks";
 		/// Colored text, no backgrounds, with [`Separator`]s between.
-		Text = "text", "Text";
+		Text = "text", "prompt_picker.text";
 	}
 }
 
@@ -150,11 +150,11 @@ choice! {
 	/// The frame that ties the bar to the prompt's row.
 	Frame {
 		/// None.
-		None = "none", "None";
+		None = "none", "prompt_picker.none";
 		/// `╭─` above, `╰─` before the prompt.
-		Rounded = "rounded", "Rounded";
+		Rounded = "rounded", "prompt_picker.rounded";
 		/// `┌─` above, `└─` before the prompt.
-		Square = "square", "Square";
+		Square = "square", "prompt_picker.square";
 	}
 }
 
@@ -162,11 +162,11 @@ choice! {
 	/// What fills the space between the bar's left and right sides.
 	Gap {
 		/// Blanks.
-		None = "none", "None";
+		None = "none", "prompt_picker.none";
 		/// A line, `─`.
-		Line = "line", "Line";
+		Line = "line", "prompt_picker.line";
 		/// Dots, `·`.
-		Dots = "dots", "Dots";
+		Dots = "dots", "prompt_picker.dots";
 	}
 }
 
@@ -174,14 +174,14 @@ choice! {
 	/// What goes between segments drawn as text ([`Fill::Text`]).
 	Separator {
 		/// A space.
-		Space = "space", "Space";
+		Space = "space", "prompt_picker.space";
 		/// Starship's words: `on` the branch, `via` a version, `took` a
 		/// duration, `at` the time.
-		Words = "words", "Words";
+		Words = "words", "prompt_picker.words";
 		/// A dot, `·`.
-		Dot = "dot", "Dot";
+		Dot = "dot", "prompt_picker.dot";
 		/// A bar, `|`.
-		Bar = "bar", "Bar";
+		Bar = "bar", "prompt_picker.bar";
 	}
 }
 
@@ -189,15 +189,15 @@ choice! {
 	/// How the git segment reads.
 	GitFormat {
 		/// Counts per kind: `main ⇡2 !2 ?1`.
-		Counts = "counts", "Counts";
+		Counts = "counts", "prompt_picker.counts";
 		/// Starship's symbols: `main [!?⇡]`.
-		Symbols = "symbols", "Symbols";
+		Symbols = "symbols", "prompt_picker.symbols";
 		/// One mark: `main ✗` when dirty, `main ✔` when clean.
-		Compact = "compact", "Compact";
+		Compact = "compact", "prompt_picker.compact";
 		/// The branch alone: `main`.
-		Branch = "branch", "Branch only";
+		Branch = "branch", "prompt_picker.branch_only";
 		/// oh-my-zsh's robbyrussell: `git:(main) ✗`.
-		Robby = "robby", "git:(main)";
+		Robby = "robby", "prompt_picker.git_main";
 	}
 }
 
@@ -205,13 +205,13 @@ choice! {
 	/// How the directory reads.
 	DirFormat {
 		/// The whole path: `~/work/stencil/crates/termview`.
-		Full = "full", "Full path";
+		Full = "full", "prompt_picker.full_path";
 		/// From the repository's root: `stencil/crates/termview`.
-		Repo = "repo", "From the repository";
+		Repo = "repo", "prompt_picker.from_the_repository";
 		/// The last three parts: `…/stencil/crates/termview`.
-		Short = "short", "Last three";
+		Short = "short", "prompt_picker.last_three";
 		/// The last part: `termview`.
-		Last = "last", "Last only";
+		Last = "last", "prompt_picker.last_only";
 	}
 }
 
@@ -219,11 +219,11 @@ choice! {
 	/// How the time reads.
 	Clock {
 		/// `10:42`.
-		H24 = "h24", "24-hour";
+		H24 = "h24", "prompt_picker.24_hour";
 		/// `10:42:31`.
-		H24Seconds = "h24s", "24-hour with seconds";
+		H24Seconds = "h24s", "prompt_picker.24_hour_with_seconds";
 		/// `10:42 AM`.
-		H12 = "h12", "12-hour";
+		H12 = "h12", "prompt_picker.12_hour";
 	}
 }
 
@@ -231,50 +231,50 @@ choice! {
 	/// What a segment is, for its colors ([`colors`]).
 	Role {
 		/// The system's logo.
-		Os = "os", "System";
+		Os = "os", "prompt_picker.system";
 		/// The user and host.
-		Context = "context", "User and host";
+		Context = "context", "prompt_picker.user_and_host";
 		/// The user and host as root.
-		ContextRoot = "context_root", "Root";
+		ContextRoot = "context_root", "prompt_picker.root";
 		/// The directory.
-		Dir = "dir", "Directory";
+		Dir = "dir", "prompt_picker.directory";
 		/// The directory's important parts (the repository's root, the
 		/// last part).
-		DirAnchor = "dir_anchor", "Directory anchor";
+		DirAnchor = "dir_anchor", "prompt_picker.directory_anchor";
 		/// A clean git work tree.
-		VcsClean = "vcs_clean", "Git, clean";
+		VcsClean = "vcs_clean", "prompt_picker.git_clean";
 		/// A git work tree with changes.
-		VcsDirty = "vcs_dirty", "Git, changed";
+		VcsDirty = "vcs_dirty", "prompt_picker.git_changed";
 		/// A git work tree in conflict.
-		VcsConflict = "vcs_conflict", "Git, conflict";
+		VcsConflict = "vcs_conflict", "prompt_picker.git_conflict";
 		/// A failed command's status.
-		StatusErr = "status_err", "Error";
+		StatusErr = "status_err", "prompt_picker.error";
 		/// How long the command took.
-		Duration = "duration", "Duration";
+		Duration = "duration", "prompt_picker.duration";
 		/// Background jobs.
-		Jobs = "jobs", "Jobs";
+		Jobs = "jobs", "prompt_picker.jobs";
 		/// A language's version or environment.
-		Lang = "lang", "Language";
+		Lang = "lang", "prompt_picker.language";
 		/// A cloud or cluster context.
-		Cloud = "cloud", "Cloud";
+		Cloud = "cloud", "prompt_picker.cloud";
 		/// An environment (direnv, nix, a VPN).
-		Env = "env", "Environment";
+		Env = "env", "prompt_picker.environment";
 		/// The machine's state (load, battery, a tool's state).
-		System = "system", "System state";
+		System = "system", "prompt_picker.system_state";
 		/// The time.
-		Time = "time", "Time";
+		Time = "time", "prompt_picker.time";
 		/// The prompt character after success.
-		CharOk = "char_ok", "Prompt";
+		CharOk = "char_ok", "prompt_picker.prompt";
 		/// The prompt character after a failure.
-		CharErr = "char_err", "Prompt after an error";
+		CharErr = "char_err", "prompt_picker.prompt_after_an_error";
 		/// The frame and the gap.
-		Frame = "frame", "Frame";
+		Frame = "frame", "prompt_picker.frame";
 		/// Separators between text segments.
-		Separator = "separator", "Separator";
+		Separator = "separator", "prompt_picker.separator";
 		/// Text on a block when its role has no color of its own.
-		TextOnBlock = "text_on_block", "Text on blocks";
+		TextOnBlock = "text_on_block", "prompt_picker.text_on_blocks";
 		/// Secondary text.
-		Muted = "muted", "Muted";
+		Muted = "muted", "prompt_picker.muted";
 	}
 }
 

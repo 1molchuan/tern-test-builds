@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "nema naziva za pristupačnost"
+untitled = "samo ikona, bez naslova"
+
+[shortcut]
+insert = "Ins"
+space = "Space"
+missing_key = "nije navedena nijedna tipka"
+unknown_modifier = "nepoznata modifikacijska tipka `{part}`"
+unknown_key = "nepoznata tipka `{part}`"
+
+[touch]
+covered = "većinu dodira prima element prikazan preko njega"
+cut = "djelomično odsječeno rubom zaslona ili okvirom bez pomicanja sadržaja"
+tiny = "manje od 24 px u širinu (minimum prema WCAG-u 2.5.8)"
+small = "manje od 32 px u širinu"
+hidden = "vidljivo samo kad je pokazivač iznad elementa ili je element u fokusu"
+ghost = "nevidljivo, ali prima dodire"
+overlap = "tekst prikazan preko drugog teksta"
+tiny_text = "tekst manji od 11 px"
+key_hint = "oznaka tipke: uputa koju nije moguće izvršiti na dodirnom zaslonu"
+grip = "ručica za promjenu veličine ometa dodir prstom"

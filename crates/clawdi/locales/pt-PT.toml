@@ -1,0 +1,157 @@
+[pet]
+title = "Clawdi"
+standalone_error = "O Clawdi abre no Tern: executar o comando Mascote do ambiente de trabalho na paleta"
+
+[pet_menu]
+stretch = "Espreguiçar"
+stretch_now = "Alongar agora"
+stretch_interval = "A cada {count} min"
+off = "Desativado"
+pattern_editor = "Editor de padrões…"
+character = "Personagem"
+task_complete_sound = "Som de conclusão da tarefa"
+size = "Tamanho"
+smaller = "Menor"
+larger = "Maior"
+reset_size = "Repor"
+size_pixels = "{count} px"
+hide = "Ocultar Clawdi"
+
+[character]
+cat = "Gato"
+flower_claude = "Claude florido"
+
+[reaction]
+finished = "{agent} terminou."
+finished_title = "\"{title}\" terminou."
+question = "{agent} tem uma pergunta."
+question_title = "{agent} tem uma pergunta: {title}."
+plan = "{agent} quer a aprovação do plano."
+plan_title = "{agent} quer a aprovação do plano: {title}."
+permission = "{agent} precisa da sua permissão."
+permission_title = "{agent} precisa da sua permissão: {title}."
+
+[chrome]
+count_ceiling = "{count}+"
+lines_added = "+{count}"
+lines_removed = "-{count}"
+
+[permissions]
+title = "Clawdi precisa de permissão de Acessibilidade"
+detail = "Conceda ao Tern a permissão de Acessibilidade para que o Clawdi possa reagir à escrita e ao deslocamento em qualquer lugar. Se a escrita continuar a não ser detetada após ativar a Acessibilidade, autorize também o Tern em Monitorização de Entrada."
+open_accessibility = "Abrir Acessibilidade"
+open_input_monitoring = "Abrir Monitorização de Entrada"
+later = "Mais tarde"
+
+[control]
+dragging = "Clawdi está a ser arrastado"
+no_work_area = "nenhuma área de trabalho do ecrã está disponível"
+headless_only = "{cursor} e {pet} só funcionam no modo sem interface gráfica; no ecrã, o Clawdi segue o ponteiro real"
+unknown_ask = "pedido `{name}` desconhecido: valores esperados: {values}"
+unknown_reaction = "reação `{name}` desconhecida: valores esperados: {values}"
+unknown_skin = "visual `{name}` desconhecido: valores esperados: {values}"
+no_preset = "nenhuma predefinição com o ID `{id}`"
+yawn_duration = "a duração do bocejo deve estar entre 0,1 e 10 segundos"
+edit_flight = "a duração do voo na edição deve estar entre 0,1 e 10 segundos"
+edit_rise = "a elevação na edição deve estar entre 0 e 2 vezes a altura do mascote"
+bad_file_stat = "metadados de ficheiro inválidos em `{entry}`: sintaxe esperada: {syntax}"
+
+[store]
+create = "falha ao criar {path}: {error}"
+write = "falha ao gravar {path}: {error}"
+replace = "falha ao substituir {path}: {error}"
+encode = "falha ao codificar JSON: {error}"
+
+[editor.brush]
+caption = "Pincel"
+color = "Cor do pincel"
+color-value = "Cor do pincel {hex}"
+size = "Tamanho do pincel"
+
+[editor.button]
+clear-all = "Limpar tudo"
+clear-part = "Limpar parte"
+delete = "Eliminar"
+export = "Exportar seleção"
+import = "Importar"
+rename = "Renomear"
+save = "Guardar"
+save-custom = "Guardar como predefinição personalizada"
+
+[editor.color]
+base = "Base"
+eye-bg = "Fundo dos olhos"
+eye-left = "Olho esquerdo"
+eye-right = "Olho direito"
+eyes = "Olhos"
+outline = "Contorno"
+tooltip = "{label} {hex}"
+
+[editor.dialog]
+cancel = "Cancelar"
+clear-all = "Apagar todas as manchas pintadas?"
+clear-part = "Apagar as manchas de {part}?"
+delete = "Eliminar “{name}”?"
+export = "Exportar predefinição"
+import = "Importar predefinição"
+ok = "OK"
+
+[editor]
+erase = "Apagar"
+odd-eye = "Olhos de cores diferentes"
+swatches = "Amostras de cor"
+title = "Editor de padrões do Clawdi"
+
+[editor.error]
+delete = "Não foi possível eliminar a predefinição."
+export = "Não foi possível exportar a predefinição."
+import = "Não foi possível importar a predefinição."
+rename = "Não foi possível renomear a predefinição."
+save = "Não foi possível guardar a predefinição."
+
+[editor.grid]
+label = "Grelha de pintura: {part}"
+
+[editor.name]
+default = "Personalizada"
+field = "Nome da predefinição"
+rename = "Renomear predefinição"
+save = "Guardar predefinição personalizada"
+
+[editor.part]
+body = "Corpo"
+ear-l = "Orelha esq."
+ear-r = "Orelha dir."
+front-l = "Pata dianteira esq."
+front-r = "Pata dianteira dir."
+head = "Cabeça"
+label = "Parte"
+rear-l = "Pata traseira esq."
+rear-r = "Pata traseira dir."
+tail = "Cauda"
+
+[editor.preset]
+black-cat = "Gato preto"
+brown-tabby = "Gato tigrado castanho"
+built-in = "Integrada"
+built-in-label = "{name}, integrada"
+calico-cat = "Gato tricolor"
+cheese-cat = "Gato cor de queijo"
+custom = "Personalizada"
+custom-label = "{name}, personalizada"
+default-name = "Minha predefinição"
+mackerel-tabby = "Gato tigrado de listras finas"
+russian-blue = "Azul Russo"
+siamese-cat = "Gato siamês"
+white-cat = "Gato branco"
+
+[editor.presets]
+heading = "Predefinições"
+
+[editor.status]
+applied = "{name} foi aplicada"
+deleted = "{name} foi eliminada"
+exported = "{name} foi exportada"
+imported = "{count, plural, one {Predefinição importada} other {{count} predefinições importadas}}"
+renamed = "Predefinição renomeada"
+saved = "{name} foi guardado"

@@ -72,8 +72,7 @@ unsafe impl<'vtab> VTab<'vtab> for Virtual {
 		args: &[&[u8]],
 	) -> rusqlite::Result<(Cow<'static, CStr>, Self)> {
 		let module = String::from_utf8_lossy(module);
-		let usage =
-			|| module_error(&format!("usage: CREATE VIRTUAL TABLE name USING {module}('file', …)"));
+		let usage = || module_error(&stencil_i18n::tr!("table.usage", module = module));
 		let (Some(open), Some((file, options))) = (aux, args.split_first()) else {
 			return Err(usage());
 		};
@@ -590,7 +589,7 @@ fn module_error(message: &str) -> rusqlite::Error {
 pub fn guarded<T>(f: impl FnOnce() -> Result<T, Error>) -> rusqlite::Result<T> {
 	match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
 		Ok(result) => result.map_err(|e| module_error(&e.to_string())),
-		Err(_) => Err(module_error("the file's decoder failed on it")),
+		Err(_) => Err(module_error(&stencil_i18n::tr!("table.decoder_failed"))),
 	}
 }
 

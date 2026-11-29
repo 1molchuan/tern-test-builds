@@ -678,10 +678,7 @@ pub fn remove_profile(profile: &str) {
 /// Where a host page's Web Inspector is: nowhere, the host starts no
 /// inspector server.
 pub fn inspector() -> WebInspector {
-	WebInspector::Unavailable(String::from(
-		"ABHost's pages cannot be inspected: start the app with STENCIL_WEBKIT=wpe and \
-		 WEBKIT_INSPECTOR_HTTP_SERVER=127.0.0.1:9222 set to inspect its pages",
-	))
+	WebInspector::Unavailable(stencil_i18n::tr!("webview.inspector.abhost").into_owned())
 }
 
 /// The cursor CSS keyword `name` names (`auto`, or a name unknown here: the

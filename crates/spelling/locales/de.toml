@@ -1,0 +1,9 @@
+[command]
+empty_line = "eine leere Zeile"
+spelling = "Die Rechtschreibung in den Textfeldern des Zieldokuments mit einem Wörterbuch prüfen, in dem nur die mit WORD angegebenen Wörter als falsch gelten (GUESS: Korrekturvorschläge; off: keine Rechtschreibprüfung)"
+unknown = "{command}: kein Befehl von stencil-spelling"
+
+[menu]
+ignore = "Schreibweise ignorieren"
+learn = "Schreibweise zum Wörterbuch hinzufügen"
+no_guesses = "Keine Vorschläge gefunden"

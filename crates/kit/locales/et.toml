@@ -1,0 +1,182 @@
+[action]
+cancel = "Loobu"
+close = "Sulge"
+
+[avatar]
+account = "Konto"
+
+[breadcrumbs]
+label = "Navigeerimisrada"
+options_for = "Üksuse {item} valikud"
+overflow = "Veel navigeerimisraja osi"
+
+[browser]
+address = "Aadress"
+address_prompt = "Otsi või sisesta aadress"
+blank_help = "Sisesta ülal aadress või otsingusõna"
+loading = "Laadimine…"
+loads_from = "Laadimisallikas: {via}"
+new_page = "Uus leht"
+open_default = "Ava vaikebrauseris"
+open_external = "Ava vaikebrauseris"
+predictions = "Otsingusoovitused"
+reload = "Laadi uuesti"
+reloading = "{error} Uuesti laadimine…"
+security_key = "See leht küsis turvavõtit või pääsuvõtit, kuid neid ei saa siin kasutada."
+stop = "Peata"
+toolbar = "Brauser"
+website_data = "Veebisaidi andmed: {label}"
+
+[caret]
+bar = "Püstkriips"
+blaze = "Leek"
+block = "Plokk"
+boom = "Plahvatus"
+box_boom = "Ruutplahvatus"
+box_ripple = "Ruudukujuline laine"
+comet = "Komeet"
+echo = "Kaja"
+off = "Väljas"
+ripple = "Virvendus"
+soft = "Pehme"
+sparks = "Sädemed"
+underline = "Allkriips"
+warp = "Moonutus"
+
+[cell]
+expected = "px (2, -1) või protsent (\"20%\")"
+invalid = "oodati täisarvu pikslites (2, -1) või protsenti (20%)"
+
+[color]
+colors = "Värvid"
+custom = "Kohandatud värv"
+custom_help = "Kohandatud värv  {horizontal} värvitoon · {vertical} varjund"
+hex = "Värvi heksakood"
+none = "Puudub"
+picker = "Värv"
+recent = "Hiljutised"
+recent_colors = "Hiljuti kasutatud värvid"
+swatches = "Värvinäidised"
+
+[completion]
+more = "Veel {count} · filtreerimiseks kirjuta"
+
+[drag]
+canceled = "Lohistamine tühistati"
+complete = "Lohistamine lõpetatud"
+
+[field]
+clear = "Tühjenda"
+decrease = "Vähenda"
+filter = "Filtreeri"
+increase = "Suurenda"
+
+[form]
+required = "Kohustuslik"
+
+[grid]
+cell_value = "Lahtri väärtus"
+select_all = "Vali kõik"
+
+[json_tree]
+array = "Massiiv({count})"
+copy_path = "Kopeeri tee"
+copy_value = "Kopeeri väärtus"
+show_more = "Kuva veel {count} (jäänud {left})"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Tagasi"
+forward = "Edasi"
+
+[pager]
+first = "Esimene leht"
+last = "Viimane leht"
+next = "Järgmine leht"
+numbered = "{label} {number}"
+page = "Leht"
+previous = "Eelmine leht"
+range = "{first, number} – {last, number} (kokku {total, number})"
+
+[palette]
+name = "Käsupalett"
+
+[prefs]
+add_shortcut = "Lisa kiirklahv"
+add_shortcut_for = "Lisa kiirklahv: {label}"
+back_to = "Tagasi lehele „{title}“"
+changed = "Erineb vaikeväärtusest"
+changed_count = "Vaikeväärtusest erinevaid: {count}"
+changed_default = "Erineb vaikeväärtusest: {default}"
+close = "Sulge „{title}“"
+decrease = "Vähenda väärtust: {label}"
+disabled_page = "{title} · {reason}"
+done = "Valmis"
+eyebrow = "{index} · {title}"
+hidden = "Peidetud"
+increase = "Suurenda väärtust: {label}"
+label_value = "{label}: {value}"
+open_section = "Ava lehel „{page}“ jaotis „{section}“"
+pages = "Lehed"
+remove_shortcut = "Eemalda „{name}“"
+remove_shortcut_from = "Eemalda „{name}“ (toiming „{label}“)"
+reorder = "Järjestuse muutmiseks lohista"
+reset = "Lähtesta"
+reset_default = "Taasta vaikeväärtus"
+search = "Otsi seadetest"
+search_count = "Otsing · {count} {count, plural, one {seade} other {seadet}}"
+search_hint = "Proovi lühemat sõna või lehe nime."
+search_matches = "Otsingule „{query}“ vastavad seaded"
+search_none = "Otsingule „{query}“ ei vasta ükski seade"
+shortcut_prompt = "Vajuta soovitud kiirklahvi"
+shortcuts_changed = "Erinevad vaikekiirklahvidest"
+shortcuts_restore = "Taasta vaikekiirklahvid"
+shortcuts_restore_for = "Taasta vaikekiirklahvid: {label}"
+suggestions = "Soovitused"
+suggestions_for = "Soovitused: {label}"
+type_value = "Sisesta väärtus: {label}"
+
+[search]
+label = "Otsi"
+no_matches = "Vasteid pole"
+prompt = "Otsi…"
+
+[select]
+no_options = "Valikuid pole"
+prompt = "Vali…"
+show_suggestions = "Kuva soovitused"
+
+[slider]
+labeled_maximum = "{label}, suurim väärtus"
+labeled_minimum = "{label}, vähim väärtus"
+maximum = "Suurim väärtus"
+milliseconds = "{value} ms"
+minimum = "Vähim väärtus"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  Lähtestamiseks tee topeltklõps"
+resize = "Muuda suurust"
+
+[status]
+done = "Valmis"
+idle = "Ootel"
+live = "Reaalajas"
+status = "Olek"
+
+[tabs]
+close = "Sulge vahekaart „{tab}“"
+
+[tree]
+collapse = "Ahenda"
+expand = "Laienda"

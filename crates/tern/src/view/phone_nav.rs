@@ -22,6 +22,7 @@
 //! - Android's Back goes up a level, and at the root opens the drawer
 //!   ([`super::phone::back`]).
 
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -207,7 +208,7 @@ pub fn hold(app: &mut Tern, anchor: NodeId) {
 	}
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new("Workspace")
+		MenuItem::new(tr!("phone.nav.workspace"))
 			.lead(Icon::AlignLeft)
 			.on_click(super::phone::open),
 	);

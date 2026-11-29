@@ -185,19 +185,19 @@ fn image_file(path: &Path) -> Option<Image> {
 /// why it isn't one.
 pub(super) fn read_image(path: &Path, limit: Option<u64>) -> Result<Image, String> {
 	let mut file = std::fs::File::open(path).map_err(|e| match e.kind() {
-		std::io::ErrorKind::NotFound => String::from("not found"),
+		std::io::ErrorKind::NotFound => stencil_i18n::tr!("files_carly.carly_attach.not_found").into_owned(),
 		_ => e.to_string(),
 	})?;
 	let meta = file.metadata().map_err(|e| e.to_string())?;
 	if !meta.is_file() {
-		return Err(String::from("not a regular file"));
+		return Err(stencil_i18n::tr!("files_carly.carly_attach.not_a_regular_file").into_owned());
 	}
-	let too_big = || format!("over {} MiB", limit.unwrap_or(0) / (1024 * 1024));
+	let too_big = || stencil_i18n::tr!("files_carly.carly_attach.over_limit_mib", limit = limit.unwrap_or(0) / (1024 * 1024));
 	if limit.is_some_and(|limit| meta.len() > limit) {
 		return Err(too_big());
 	}
 	let mut head = [0; 12];
-	let not_image = || String::from("not a PNG/JPEG/GIF/WebP image");
+	let not_image = || stencil_i18n::tr!("files_carly.carly_attach.not_a_png_jpeg_gif_webp_image").into_owned();
 	file.read_exact(&mut head).map_err(|_| not_image())?;
 	let format = Format::sniff(&head).ok_or_else(not_image)?;
 	if !matches!(format, Format::Png | Format::Jpeg | Format::Gif | Format::Webp) {

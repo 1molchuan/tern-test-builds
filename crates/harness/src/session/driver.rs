@@ -119,7 +119,7 @@ impl<A: Harness> Driver for SessionDriver<'_, A> {
 		// extension runs …`); other extensions' run.
 		let head = command.split_whitespace().next().unwrap_or("");
 		if head == "target" {
-			return Err(format!("{head}: not from an extension"));
+			return Err(stencil_i18n::tr!("control.not_extension", head = head));
 		}
 		let target = std::mem::replace(&mut self.session.target, 0);
 		let (result, _) = self.session.control(command);

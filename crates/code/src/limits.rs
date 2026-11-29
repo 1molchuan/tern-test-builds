@@ -159,16 +159,16 @@ impl Tier {
 	}
 
 	/// Why some features are off (the chip's title); `None` at full tier.
-	pub const fn reason(self) -> Option<&'static str> {
+	pub fn reason(self) -> Option<std::borrow::Cow<'static, str>> {
 		match self {
 			Self::Full => None,
 			Self::Large => {
-				Some("Over 64 MB: highlighting, wrap, git markers and bracket matching are off")
+				Some(stencil_i18n::tr!("limits.large"))
 			},
 			Self::Paged => Some(
-				"Over 512 MB: read-only; highlighting, wrap, git markers and bracket matching are off",
+				stencil_i18n::tr!("limits.paged"),
 			),
-			Self::HexPaged => Some("Over 2 GB: shown as hex, a page at a time"),
+			Self::HexPaged => Some(stencil_i18n::tr!("limits.hex")),
 		}
 	}
 }

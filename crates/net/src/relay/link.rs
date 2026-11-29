@@ -50,6 +50,8 @@ use tokio::{
 use tokio_websockets::{ClientBuilder, Limits, MaybeTlsStream, Message, WebSocketStream};
 use url::{Host, Url};
 
+use stencil_i18n::tr;
+
 use super::{
 	RelayError, RelayIdentity, RelayTarget,
 	proto::{
@@ -1214,7 +1216,7 @@ async fn tunnel(tcp: &mut TcpStream, authority: &str) -> Result<(), RelayError> 
 			Err(error) => {
 				RelayError::Unreachable { at: authority.to_owned(), error: Arc::new(error) }
 			},
-			Ok(()) => RelayError::Proxy { status: String::from("no answer") },
+			Ok(()) => RelayError::Proxy { status: tr!("relay.proxy_no_answer").into_owned() },
 		});
 	}
 	let accepted = status

@@ -11,7 +11,7 @@ const CLASSES: usize = 4;
 /// `(gone)` for a removed node.
 pub fn describe(doc: &Document, node: NodeId) -> String {
 	if !doc.contains(node) {
-		return "(gone)".to_owned();
+		return stencil_i18n::tr!("node.gone").into_owned();
 	}
 	let n = doc.node(node);
 	if let Some(pseudo) = n.pseudo {

@@ -37,6 +37,7 @@ mod sheets;
 mod swipe;
 pub(super) mod wip;
 
+use stencil_i18n::tr;
 use stencil_git::{
 	ops::Op,
 	repo::Selection,
@@ -209,7 +210,7 @@ fn rebuild(app: &mut Tern, next: Option<&(Place, View)>, moved: bool) {
 	if let Some((root, view)) = next {
 		// No branch tag: the pane is narrow, and the Refs tab and the
 		// block's toolbar name the branch.
-		let acts = inspector::eyebrow(&mut app.ui, head, Icon::Diff, "Working tree", "");
+		let acts = inspector::eyebrow(&mut app.ui, head, Icon::Diff, &tr!("git.changes_mod.working_tree"), "");
 		mount_view(app, Sheet::Changes, acts, root, view);
 	}
 	offset.restore(&mut app.ui);
@@ -229,9 +230,9 @@ pub(in crate::view::git) fn mount_view(
 ) {
 	match view {
 		View::Opening => {
-			card(app, sheet, "Reading the repository…", &fmt::root(root));
+			card(app, sheet, &tr!("git.changes_mod.reading_the_repository"), &fmt::root(root));
 		},
-		View::Failed(error) => card(app, sheet, git::CANNOT_OPEN, error),
+		View::Failed(error) => card(app, sheet, &git::cannot_open(), error),
 		View::Wip(w) => wip::mount(app, sheet, acts, w),
 	}
 }
@@ -331,16 +332,13 @@ pub fn confirm_discard(app: &mut Tern, origin: &Origin, paths: &[String]) {
 		return;
 	}
 	let title = match paths {
-		[one] => format!("Discard changes to {}?", fmt::split_path(one).1),
-		_ => format!("Discard changes to {}?", fmt::count(paths.len(), "file", "files")),
+		[one] => tr!("git.changes.discard_changes_to_value", value = fmt::split_path(one).1),
+		_ => tr!("git.changes.discard_changes_to_count", count = paths.len()),
 	};
 	super::dialog::open(app, origin, Form::Confirm {
 		title,
-		body: String::from(
-			"The files return to their staged state; untracked files are deleted. This cannot be \
-			 undone.",
-		),
-		action: String::from("Discard"),
+		body: tr!("git.changes.discard_warning").into_owned(),
+		action: tr!("git.changes.discard").into_owned(),
 		danger: true,
 		op: Op::Discard(paths.to_vec()),
 	});

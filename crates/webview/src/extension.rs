@@ -168,7 +168,7 @@ impl<D: Doc> Extension<D> for WebViews {
 			Some("webview") => crate::commands::webview(driver, &words[1..]),
 			Some("webcall") => self.webcall(driver, line),
 			Some("webreports") => self.webreports(driver, line),
-			head => Err(format!("{}: not a web view command", head.unwrap_or(""))),
+			head => Err(stencil_i18n::tr!("error.command", command = head.unwrap_or(""))),
 		}
 	}
 
@@ -238,7 +238,7 @@ impl WebViews {
 			self.report(doc, node, WebReport::Opened);
 		}
 		for (node, call) in self.views.take_orphans() {
-			let result = Err(String::from("the page closed"));
+			let result = Err(stencil_i18n::tr!("error.closed").into_owned());
 			self.report(doc, node, WebReport::Answer { call, result });
 		}
 		for _ in 0..ROUNDS {
@@ -258,7 +258,7 @@ impl WebViews {
 						}
 						answer
 					},
-					None => Some(Err(String::from("the element shows no page"))),
+					None => Some(Err(stencil_i18n::tr!("error.missing").into_owned())),
 				};
 				if let Some(result) = answered {
 					self.report(doc, node, WebReport::Answer { call, result });
@@ -392,11 +392,14 @@ impl WebViews {
 		let (selector, call) = crate::commands::parse_webcall(line)?;
 		let mut cx = driver.synced();
 		let Some(host) = cx.host.as_deref_mut() else {
-			return Err(String::from("a headless session shows no pages"));
+			return Err(stencil_i18n::tr!("error.headless").into_owned());
 		};
 		let node = crate::commands::web_target(cx.doc.ui(), &selector)?;
 		let Some(id) = self.views.id_of(node) else {
-			return Err(format!("webcall: {selector:?} shows no page (yet)"));
+			return Err(stencil_i18n::tr!(
+				"error.selector_has_no_page",
+				selector = format!("{selector:?}"),
+			));
 		};
 		self.calls += 1;
 		let number = self.calls;
@@ -417,7 +420,7 @@ impl WebViews {
 		let selector = crate::commands::parse_webreports(line)?;
 		let mut cx = driver.synced();
 		if cx.host.is_none() {
-			return Err(String::from("a headless session shows no pages"));
+			return Err(stencil_i18n::tr!("error.headless").into_owned());
 		}
 		let node = crate::commands::web_target(cx.doc.ui(), &selector)?;
 		let reports: Vec<&Json> = self
@@ -458,7 +461,7 @@ fn answer_headless(doc: &mut Lent<'_>) -> bool {
 	};
 	let calls = calls.take();
 	for &(node, call, _) in &calls {
-		let result = Err(String::from("a headless session shows no pages"));
+		let result = Err(stencil_i18n::tr!("error.headless").into_owned());
 		app.web_report(node, WebReport::Answer { call, result });
 	}
 	!calls.is_empty()

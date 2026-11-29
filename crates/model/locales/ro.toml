@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Resetează vizualizarea"
+reset_view_hint = "Resetează vizualizarea  Dublu clic"
+model = "Model 3D"
+points = "{count, plural, one {# punct} few {# puncte} other {# de puncte}}"
+lines = "{count, plural, one {# linie} few {# linii} other {# de linii}}"
+triangles = "{count, plural, one {# triunghi} few {# triunghiuri} other {# de triunghiuri}}"
+
+[navigation]
+examine = "Examinează"
+walk = "Mergi"
+fly = "Zboară"
+none = "Niciunul"
+
+[texture]
+unrecognized_image = "Format de imagine nerecunoscut"

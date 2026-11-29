@@ -43,6 +43,7 @@ use std::{
 	path::{Component, Path, PathBuf},
 };
 
+use stencil_i18n::tr;
 use stencil_editor::Crumb;
 use stencil_icons::Entry as IconEntry;
 use stencil_kit::{
@@ -309,15 +310,15 @@ pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let r = ui!(ui, body =>
-		<div class="tn-crumbs" role="dialog" aria-label="Browse folder" hidden
+		<div class="tn-crumbs" role="dialog" aria-label={tr!("stage.crumbs.browse_folder")} hidden
 			on:pointerdown={keep_focus}>
 			<div ref=field class="tn-crumbs-q"></div>
-			<div ref=list id="tn-crumbs-tree" class="tn-crumbs-list" role="tree" aria-label="Files"></div>
+			<div ref=list id="tn-crumbs-tree" class="tn-crumbs-list" role="tree" aria-label={tr!("stage.crumbs.files")}></div>
 		</div>
 	);
 	let field = SearchField::<Tern>::default()
-		.placeholder("Filter")
-		.label("Filter files")
+		.placeholder(tr!("stage.crumbs.filter"))
+		.label(tr!("stage.crumbs.filter_files"))
 		.on_input(|app, _| filtered(app))
 		.host_escape()
 		.mount(ui, r.field);
@@ -667,7 +668,7 @@ fn lines(o: &Open, filter: &str) -> Vec<Line> {
 	}
 	matching(o, &o.top, &keep, &mut hits, &mut out);
 	if out.is_empty() {
-		out.push(Line::Note { depth: 0, text: String::from("No matches") });
+		out.push(Line::Note { depth: 0, text: tr!("stage.crumbs.no_matches").into_owned() });
 	}
 	out
 }
@@ -677,7 +678,7 @@ fn lines(o: &Open, filter: &str) -> Vec<Line> {
 fn walk(o: &Open, kids: &Kids, depth: usize, out: &mut Vec<Line>) {
 	let ids = match kids {
 		Kids::Unlisted | Kids::Loading => {
-			out.push(Line::Note { depth, text: String::from("Loading…") });
+			out.push(Line::Note { depth, text: tr!("stage.crumbs.loading").into_owned() });
 			return;
 		},
 		Kids::Failed(error) => {
@@ -685,7 +686,7 @@ fn walk(o: &Open, kids: &Kids, depth: usize, out: &mut Vec<Line>) {
 			return;
 		},
 		Kids::Listed(ids) if ids.is_empty() => {
-			out.push(Line::Note { depth, text: String::from("Empty") });
+			out.push(Line::Note { depth, text: tr!("stage.crumbs.empty").into_owned() });
 			return;
 		},
 		Kids::Listed(ids) => ids,
@@ -766,7 +767,7 @@ fn render(app: &mut Tern, keep: Option<usize>) {
 		}
 	}
 	if shown.len() > LIMIT {
-		let more = format!("{} more · type to narrow", shown.len() - LIMIT);
+		let more = tr!("stage.crumbs.more_type_to_narrow", count = shown.len() - LIMIT);
 		let note = ui!(ui, list => <div class="tn-crumbs-note">{more}</div>).root;
 		ui.set_style(note, indent(0));
 	}

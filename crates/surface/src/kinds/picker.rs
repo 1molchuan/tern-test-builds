@@ -75,6 +75,7 @@ use std::{
 
 use serde_json::{Value, json};
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_term::{Node, RevealAt};
 use stencil_tern_icons::Icon;
@@ -1724,7 +1725,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	let hacts = el(ui, head, Tag::Span, "pk-hacts sf-hidden");
 	let esc = el(ui, head, Tag::Button, "pk-esc");
 	ui.set_attr(esc, "data-pk", "act");
-	ui.set_attr(esc, "aria-label", "Close");
+	ui.set_attr(esc, "aria-label", tr!("picker.close"));
 	stencil_ui::Component::<A>::mount(stencil_kit::Kbd::default().key("esc"), ui, esc);
 
 	let body = el(ui, sheet, Tag::Div, "pk-body");
@@ -1754,7 +1755,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 	ui.set_attr(tdesc, "aria-hidden", "true");
 	let state = el(ui, main, Tag::Div, "pk-state sf-hidden");
 	let pv = el(ui, center, Tag::Div, "pk-pv");
-	let pv_empty = text_el(ui, pv, "pk-pv-empty sf-hidden", "Nothing to preview");
+	let pv_empty = text_el(ui, pv, "pk-pv-empty sf-hidden", &tr!("picker.nothing_to_preview"));
 	let pv_slot = el(ui, pv, Tag::Div, "pk-pv-slot");
 
 	let strip = el(ui, sheet, Tag::Div, "pk-strip sf-hidden");

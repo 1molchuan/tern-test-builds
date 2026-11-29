@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Ripristinare la vista"
+reset_view_hint = "Ripristinare la vista  Doppio clic"
+model = "Modello 3D"
+points = "{count, plural, one {# punto} other {# punti}}"
+lines = "{count, plural, one {# linea} other {# linee}}"
+triangles = "{count, plural, one {# triangolo} other {# triangoli}}"
+
+[navigation]
+examine = "Esaminare"
+walk = "Camminare"
+fly = "Volare"
+none = "Nessuna"
+
+[texture]
+unrecognized_image = "formato immagine non supportato"

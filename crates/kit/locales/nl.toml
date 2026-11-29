@@ -1,0 +1,182 @@
+[action]
+cancel = "Annuleren"
+close = "Sluiten"
+
+[avatar]
+account = "Account"
+
+[breadcrumbs]
+label = "Broodkruimelpad"
+options_for = "Opties voor {item}"
+overflow = "Meer padonderdelen"
+
+[browser]
+address = "Adres"
+address_prompt = "Zoek of voer een adres in"
+blank_help = "Typ hierboven een adres of zoekterm"
+loading = "Laden…"
+loads_from = "Laadt vanaf {via}"
+new_page = "Nieuwe pagina"
+open_default = "Openen in standaardbrowser"
+open_external = "Openen in de standaardbrowser"
+predictions = "Zoeksuggesties"
+reload = "Vernieuwen"
+reloading = "{error} Vernieuwen…"
+security_key = "Deze pagina vroeg om een beveiligingssleutel of passkey. Die kun je hier niet gebruiken."
+stop = "Stoppen"
+toolbar = "Browser"
+website_data = "Websitegegevens: {label}"
+
+[caret]
+bar = "Streep"
+blaze = "Vlam"
+block = "Blok"
+boom = "Knal"
+box_boom = "Vierkante knal"
+box_ripple = "Vierkante rimpeling"
+comet = "Komeet"
+echo = "Echo"
+off = "Uit"
+ripple = "Rimpeling"
+soft = "Zacht"
+sparks = "Vonken"
+underline = "Onderstreping"
+warp = "Vervorming"
+
+[cell]
+expected = "px (2, -1) of een percentage (\"20%\")"
+invalid = "verwacht een geheel aantal px (2, -1) of een percentage (20%)"
+
+[color]
+colors = "Kleuren"
+custom = "Aangepaste kleur"
+custom_help = "Aangepaste kleur  {horizontal} kleurtint · {vertical} schakering"
+hex = "Hexkleur"
+none = "Geen"
+picker = "Kleur"
+recent = "Recent"
+recent_colors = "Recente kleuren"
+swatches = "Kleurstalen"
+
+[completion]
+more = "Nog {count} · typ om te filteren"
+
+[drag]
+canceled = "Slepen geannuleerd"
+complete = "Neergezet"
+
+[field]
+clear = "Wissen"
+decrease = "Verlagen"
+filter = "Filteren"
+increase = "Verhogen"
+
+[form]
+required = "Verplicht"
+
+[grid]
+cell_value = "Celwaarde"
+select_all = "Alles selecteren"
+
+[json_tree]
+array = "Array({count})"
+copy_path = "Pad kopiëren"
+copy_value = "Waarde kopiëren"
+show_more = "Nog {count} tonen ({left} over)"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Terug"
+forward = "Vooruit"
+
+[pager]
+first = "Eerste pagina"
+last = "Laatste pagina"
+next = "Volgende pagina"
+numbered = "{label} {number}"
+page = "Pagina"
+previous = "Vorige pagina"
+range = "{first, number} – {last, number} van {total, number}"
+
+[palette]
+name = "Opdrachtpalet"
+
+[prefs]
+add_shortcut = "Sneltoets toevoegen"
+add_shortcut_for = "Sneltoets toevoegen voor {label}"
+back_to = "Terug naar {title}"
+changed = "Wijkt af van de standaard"
+changed_count = "{count} wijken af van de standaard"
+changed_default = "Afwijkend van de standaard: {default}"
+close = "{title} sluiten"
+decrease = "{label} verlagen"
+disabled_page = "{title} · {reason}"
+done = "Klaar"
+eyebrow = "{index} · {title}"
+hidden = "Verborgen"
+increase = "{label} verhogen"
+label_value = "{label}: {value}"
+open_section = "{page} openen bij {section}"
+pages = "Pagina's"
+remove_shortcut = "{name} verwijderen"
+remove_shortcut_from = "{name} verwijderen uit {label}"
+reorder = "Sleep om de volgorde te wijzigen"
+reset = "Herstellen"
+reset_default = "Standaardwaarde herstellen"
+search = "Instellingen doorzoeken"
+search_count = "Zoeken · {count} {count, plural, one {instelling} other {instellingen}}"
+search_hint = "Probeer een korter woord of de naam van een pagina."
+search_matches = "Instellingen die overeenkomen met “{query}”"
+search_none = "Geen instellingen gevonden voor “{query}”"
+shortcut_prompt = "Druk op de gewenste sneltoets"
+shortcuts_changed = "Wijken af van de standaard"
+shortcuts_restore = "Standaardsneltoetsen herstellen"
+shortcuts_restore_for = "Standaardsneltoetsen van {label} herstellen"
+suggestions = "Suggesties"
+suggestions_for = "Suggesties voor {label}"
+type_value = "Typ {label}"
+
+[search]
+label = "Zoeken"
+no_matches = "Geen resultaten"
+prompt = "Zoeken…"
+
+[select]
+no_options = "Geen opties"
+prompt = "Selecteren…"
+show_suggestions = "Suggesties tonen"
+
+[slider]
+labeled_maximum = "{label}, maximum"
+labeled_minimum = "{label}, minimum"
+maximum = "Maximum"
+milliseconds = "{value} ms"
+minimum = "Minimum"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  Dubbelklik om te herstellen"
+resize = "Grootte aanpassen"
+
+[status]
+done = "Klaar"
+idle = "Inactief"
+live = "Live"
+status = "Status"
+
+[tabs]
+close = "{tab} sluiten"
+
+[tree]
+collapse = "Inklappen"
+expand = "Uitklappen"

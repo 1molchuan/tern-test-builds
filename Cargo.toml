@@ -59,6 +59,7 @@ stencil-git = { path = "crates/git" }
 stencil-harness = { path = "crates/harness" }
 stencil-highlight = { path = "crates/highlight" }
 stencil-hpatch = { path = "crates/hpatch" }
+stencil-i18n = { path = "crates/i18n" }
 stencil-icons = { path = "crates/icons" }
 stencil-input = { path = "crates/input" }
 stencil-icons-build = { path = "crates/icons-build" }

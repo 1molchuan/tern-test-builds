@@ -5,6 +5,8 @@
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 #[cfg(native)]
+use stencil_i18n::tr;
+#[cfg(native)]
 use stencil_math::Rect;
 use stencil_window::grammar::{Grammar, OnOff};
 
@@ -109,7 +111,10 @@ impl Script {
 					.map(|ext| dir.join(format!("{name}.{ext}")))
 					.find(|p| p.exists())
 					.ok_or_else(|| {
-						CommandError::Failed(format!("no profile fixture is called {name:?}"))
+						CommandError::Failed(tr!(
+							"widgets.profiler_world.unknown_fixture",
+							name = format!("{name:?}"),
+						))
 					})?;
 				super::open_path(app, FileRef::local(path));
 				return Ok(Settle::Until { done: settled, then: SETTLED_MS });
@@ -122,9 +127,7 @@ impl Script {
 			},
 			Self::Record => {
 				let (host, pid, name) = crate::view::procs::profile_target(app).ok_or_else(|| {
-					CommandError::Failed(String::from(
-						"no task-manager block with one selected process has focus",
-					))
+					CommandError::Failed(tr!("widgets.profiler_world.no_selected_process").into_owned())
 				})?;
 				super::record(app, host, pid, &name);
 				return Ok(Settle::After(RECORDED_MS));
@@ -135,7 +138,7 @@ impl Script {
 			.session
 			.focus_id()
 			.filter(|_| super::focused(app))
-			.ok_or_else(|| CommandError::Failed(String::from("no profile block has focus")))?;
+			.ok_or_else(|| CommandError::Failed(tr!("widgets.profiler_world.no_profile_block_has_focus").into_owned()))?;
 		match self {
 			Self::Fixture(_) | Self::Open(_) | Self::Record => {},
 			Self::Stop => {
@@ -176,7 +179,10 @@ impl Script {
 					.and_then(|v| v.profile.as_ref())
 					.and_then(|p| p.threads.iter().position(|t| t == name))
 					.and_then(|t| u32::try_from(t).ok())
-					.ok_or_else(|| CommandError::Failed(format!("no thread is called {name:?}")))?;
+					.ok_or_else(|| CommandError::Failed(tr!(
+						"widgets.profiler_world.unknown_thread",
+						name = format!("{name:?}"),
+					)))?;
 				input::set_thread(app, id, Some(thread));
 			},
 			Self::Sort(by) => input::sort(app, id, *by),
@@ -203,11 +209,11 @@ fn frame(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 		.stage
 		.profiler(id)
 		.filter(|v| v.show == Show::Ready)
-		.ok_or_else(|| CommandError::Failed(String::from("the profile isn't shown yet")))?;
+		.ok_or_else(|| CommandError::Failed(tr!("widgets.profiler_world.the_profile_isn_t_shown_yet").into_owned()))?;
 	let profile = view
 		.profile
 		.as_ref()
-		.ok_or_else(|| CommandError::Failed(String::from("no profile")))?;
+		.ok_or_else(|| CommandError::Failed(tr!("widgets.profiler_world.no_profile").into_owned()))?;
 	let named = |test: &dyn Fn(&str) -> bool| {
 		view
 			.functions
@@ -219,7 +225,10 @@ fn frame(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 	named(&|n| n == name)
 		.or_else(|| named(&|n| crate::profiling::short(n) == name))
 		.or_else(|| named(&|n| n.contains(name)))
-		.ok_or_else(|| CommandError::Failed(format!("no function shown is called {name:?}")))
+		.ok_or_else(|| CommandError::Failed(tr!(
+			"widgets.profiler_world.unknown_function",
+			name = format!("{name:?}"),
+		)))
 }
 
 /// The heaviest box of the function [`frame`] names in block `id`.
@@ -229,7 +238,10 @@ fn node(app: &Tern, id: u64, name: &str) -> Result<u32, CommandError> {
 	app.stage
 		.profiler(id)
 		.and_then(|v| v.heaviest(frame))
-		.ok_or_else(|| CommandError::Failed(format!("{name:?} has no box")))
+		.ok_or_else(|| CommandError::Failed(tr!(
+			"widgets.profiler_world.no_function_box",
+			name = format!("{name:?}"),
+		)))
 }
 
 /// Puts block `id`'s pointer over `node`: it lights and its hover card

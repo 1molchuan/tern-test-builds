@@ -37,6 +37,7 @@ mod script;
 mod skins;
 mod tree;
 
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, Retention, Ui, ui};
 
@@ -106,9 +107,9 @@ pub fn mount(app: &mut Tern) {
 	let body = app.ui.body();
 	let ui = &mut app.ui;
 	let r = ui!(ui, body =>
-		<footer id="widgetbar" aria-label="Widgets">
+		<footer id="widgetbar" aria-label={tr!("widgets.mod.widgets")}>
 			<div ref=row class="wg-row">
-				<span ref=empty class="wg-empty" hidden>"Drag widgets here"</span>
+				<span ref=empty class="wg-empty" hidden>{tr!("widgets.mod.drag_widgets_here")}</span>
 			</div>
 		</footer>
 	);
@@ -166,11 +167,11 @@ pub fn toggle(app: &mut Tern) {
 	if !hidden {
 		let keys = super::commands::Command::WidgetBar.shortcut();
 		let sub = if keys.is_empty() {
-			String::from("Show widget bar in the palette brings it back")
+			tr!("widgets.mod.show_widget_bar_in_the_palette_brings_it_back").into_owned()
 		} else {
-			format!("{keys} brings it back")
+			tr!("widgets.mod.brings_it_back", keys = stencil_i18n::Arg::display(&keys))
 		};
-		stencil_kit::toast(&mut app.ui, "Widget bar hidden", &sub);
+		stencil_kit::toast(&mut app.ui, &tr!("widgets.mod.widget_bar_hidden"), &sub);
 	}
 	sync(app);
 }
@@ -457,14 +458,17 @@ fn styles(app: &Tern, placed: &Placed) -> Vec<StyleDef> {
 /// What the editor and menus call widget `placed`.
 fn name(app: &Tern, placed: &Placed) -> String {
 	match placed.kind() {
-		Some(Kind::Builtin(b)) => b.name().to_owned(),
+		Some(Kind::Builtin(b)) => edit::builtin_name(b).into_owned(),
 		Some(Kind::Usage(id)) => app
 			.widgets
 			.feeds
 			.usage
 			.as_ref()
 			.and_then(|r| r.provider(id))
-			.map_or_else(|| format!("{id} usage"), |p| format!("{} usage", p.name)),
+			.map_or_else(|| tr!("widgets.mod.usage_2", id = stencil_i18n::Arg::display(&id)), |p| tr!(
+				"widgets.mod.usage",
+				value = stencil_i18n::Arg::display(&p.name),
+			)),
 		Some(Kind::Plugin { plugin, widget }) => crate::plugins::widgets(app)
 			.into_iter()
 			.find(|d| d.plugin == plugin && d.id == widget)
@@ -520,7 +524,7 @@ fn act(app: &mut Tern, act: &Act) {
 			Err(err) => stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Error,
-				"A widget's command is unknown",
+				&tr!("widgets.mod.a_widget_s_command_is_unknown"),
 				&format!("{command}: {err}"),
 			),
 		},
@@ -560,14 +564,14 @@ fn bar_press(app: &mut Tern, ev: &mut Event) {
 		items.push(MenuItem::separator());
 	}
 	items.push(
-		MenuItem::new("Edit widgets…")
+		MenuItem::new(tr!("widgets.mod.edit_widgets"))
 			.lead(stencil_tern_icons::Icon::Sliders)
 			.on_click(|app: &mut Tern| edit(app)),
 	);
 	if hidden(app).is_some() {
 		let command = super::commands::Command::WidgetBar;
 		items.push(
-			MenuItem::new("Hide widget bar")
+			MenuItem::new(tr!("widgets.mod.hide_widget_bar"))
 				.lead(command.icon())
 				.sub(menus::keycaps(command))
 				.on_click(move |app: &mut Tern| command.run(app)),
@@ -590,7 +594,10 @@ fn widget_items(app: &Tern, key: u64) -> Vec<MenuItem<Tern>> {
 	if offered.len() > 1 {
 		for style in offered {
 			items.push(
-				MenuItem::new(style.label)
+				MenuItem::new(match placed.kind() {
+					Some(Kind::Builtin(_) | Kind::Usage(_)) => crate::i18n::t(style.label),
+					_ => std::borrow::Cow::Borrowed(style.label),
+				})
 					.radio(style == current)
 					.on_highlight(move |app: &mut Tern, on| {
 						preview(app, key, on.then_some(style.word));
@@ -601,7 +608,7 @@ fn widget_items(app: &Tern, key: u64) -> Vec<MenuItem<Tern>> {
 		items.push(MenuItem::separator());
 	}
 	items.push(
-		MenuItem::new("Remove")
+		MenuItem::new(tr!("widgets.mod.remove"))
 			.lead(stencil_tern_icons::Icon::Trash)
 			.danger()
 			.on_click(move |app: &mut Tern| remove(app, key)),

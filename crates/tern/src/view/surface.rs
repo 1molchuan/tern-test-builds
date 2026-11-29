@@ -83,6 +83,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 use stencil_math::{Size, Vec2};
@@ -2095,7 +2096,7 @@ pub fn phone_crumbs(app: &Tern, pane: u64) -> Vec<super::phone_nav::Crumb> {
 	// A full-screen page, a hold menu or omp's rewind page sits over the chat.
 	let page = app.stage.surfaces(pane).is_some_and(Views::page_open);
 	if page || surface.is_some_and(|s| s.role() == Some("omp.rewind")) {
-		crumbs.push(super::phone_nav::Crumb { label: "Chat".to_owned() });
+		crumbs.push(super::phone_nav::Crumb { label: tr!("stage.surface.chat").into_owned() });
 	}
 	crumbs
 }

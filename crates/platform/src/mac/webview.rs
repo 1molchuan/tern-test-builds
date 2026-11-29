@@ -146,12 +146,9 @@ const PLUGIN_HANDLES: isize = 204;
 
 /// `WebKitErrorFrameLoadInterruptedByPolicyChange`: the response is nothing
 /// the view shows (a download, a file it cannot display), so the navigation
-/// was dropped and the page stays: reported as [`UNSHOWN`], which the app
-/// shows without losing the page it shows.
+/// was dropped and the page stays: the app shows the reason without losing
+/// the page it shows.
 const INTERRUPTED: isize = 102;
-
-/// Why a dropped navigation ([`INTERRUPTED`]) went nowhere.
-const UNSHOWN: &str = "This address leads to a file the page cannot show";
 
 /// Where a web view reports to.
 #[derive(Clone)]
@@ -222,7 +219,7 @@ impl Target {
 		let dropped =
 			error.code() == INTERRUPTED && error.domain().to_string() == "WebKitErrorDomain";
 		if dropped {
-			self.report(WebViewEvent::Failed(String::from(UNSHOWN)));
+			self.report(WebViewEvent::Failed(stencil_i18n::tr!("webview.unshown").into_owned()));
 		} else if error.code() != CANCELED {
 			tracing::debug!(
 				id = self.id.0,
@@ -706,7 +703,7 @@ impl WebView {
 			tracing::debug!(id = self.ivars().id.0, "web view address is not a web address");
 			self
 				.ivars()
-				.report(WebViewEvent::Failed(format!("Not a web address: {url}")));
+				.report(WebViewEvent::Failed(stencil_i18n::tr!("webview.invalid_address", url = url)));
 			return;
 		};
 		if address.isFileURL() {
@@ -1461,9 +1458,9 @@ impl WebViews {
 	pub fn inspect(&self, id: WebViewId) -> Option<WebInspector> {
 		let web = self.get(id)?;
 		if !web.respondsToSelector(sel!(_inspector)) {
-			return Some(WebInspector::Unavailable(String::from(
-				"Inspect it from Safari: Develop › this Mac › the page",
-			)));
+			return Some(WebInspector::Unavailable(
+				stencil_i18n::tr!("webview.inspector.mac").into_owned(),
+			));
 		}
 		// SAFETY: selector presence checked above; it returns the view's
 		// inspector (autoreleased, possibly nil) on the main thread.
@@ -1493,7 +1490,7 @@ impl WebViews {
 	) -> Option<Result<crate::WebAnswer, String>> {
 		match self.entry(id) {
 			Some(entry) => entry.call(call, op),
-			None => Some(Err(String::from("the web view is gone"))),
+			None => Some(Err(stencil_i18n::tr!("web_error.view_gone").into_owned())),
 		}
 	}
 

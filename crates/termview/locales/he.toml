@@ -1,0 +1,31 @@
+[grid]
+label = "מסוף"
+input = "קלט למסוף"
+copied = "הועתק"
+back_to_live = "חזרה למסך החי"
+latest = "העדכני ביותר"
+lines_below = "{count, plural, one {{count} שורה למטה} other {{count} שורות למטה}}"
+turn = "סבב {count}"
+turn_of = "סבב {turn} מתוך {total}"
+
+[prompt]
+toolbar = "הנחיות"
+previous = "ההנחיה הקודמת"
+next = "ההנחיה הבאה"
+live = "חי"
+new_lines = "{count} חדשים"
+failed = "הפקודה נכשלה"
+failed_actions = "הפקודה נכשלה: פעולות נוספות"
+fold = "{count, plural, other {{digits} שורות · כיווץ}}"
+unfold = "{count, plural, other {{digits} שורות מכווצות · הרחבה}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms} מ״ש"
+seconds = "{seconds}.{tenths} שנ׳"
+minutes_seconds = "{minutes} דק׳ {seconds} שנ׳"
+
+[link]
+open_command = "{url}  ‏⌘-לחיצה לפתיחה"
+open_control = "{url}  ‏Ctrl-לחיצה לפתיחה"
+

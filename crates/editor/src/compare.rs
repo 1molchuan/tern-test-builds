@@ -205,16 +205,16 @@ impl CompareView {
 	/// Mounts the panel of block `id` under `parent`, comparing `disk`.
 	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, disk: Rope) -> Self {
 		let r = ui!(ui, parent =>
-			<div class="ed-compare" role="region" aria-label="Compare with disk">
+			<div class="ed-compare" role="region" aria-label={stencil_i18n::tr!("data_compare.region")}>
 				<div class="ed-cmp-head">
-					<span class="ed-cmp-side-t disk">"Disk"</span>
-					<span class="ed-cmp-side-t mine">"Yours"</span>
+					<span class="ed-cmp-side-t disk">{stencil_i18n::tr!("data_compare.disk")}</span>
+					<span class="ed-cmp-side-t mine">{stencil_i18n::tr!("data_compare.yours")}</span>
 					<span ref=count class="ed-cmp-count"/>
 					<span class="ed-sp"/>
-					<button class="btn sm quiet" title="Replace your text with the disk version (undoable)"
-						on:click={move |app: &mut A, _| use_disk(app, id)}>"Use disk version"</button>
-					<button class="btn sm" title="Keep your text; the next save overwrites the disk"
-						on:click={move |app: &mut A, _| done(app, id)}>"Done"</button>
+					<button class="btn sm quiet" title={stencil_i18n::tr!("data_compare.use_disk_hint")}
+						on:click={move |app: &mut A, _| use_disk(app, id)}>{stencil_i18n::tr!("data_compare.use_disk")}</button>
+					<button class="btn sm" title={stencil_i18n::tr!("data_compare.done_hint")}
+						on:click={move |app: &mut A, _| done(app, id)}>{stencil_i18n::tr!("data_compare.done")}</button>
 				</div>
 				<div ref=list class="ed-cmp-list"/>
 			</div>
@@ -256,9 +256,9 @@ impl CompareView {
 			let r = ui!(ui, self.root =>
 				<div class="ed-cmp-foot">
 					<button class="ed-cmp-all tp-press tp-btn"
-						on:click={move |app: &mut A, _| done(app, id)}>"Keep all mine"</button>
+						on:click={move |app: &mut A, _| done(app, id)}>{stencil_i18n::tr!("data_compare.keep_all")}</button>
 					<button class="ed-cmp-use tp-press tp-btn"
-						on:click={move |app: &mut A, _| use_disk(app, id)}>"Use disk version"</button>
+						on:click={move |app: &mut A, _| use_disk(app, id)}>{stencil_i18n::tr!("data_compare.use_disk")}</button>
 				</div>
 			);
 			self.foot = Some(r.root);
@@ -276,11 +276,9 @@ impl CompareView {
 		let open = (0..self.hunks.len())
 			.filter(|&i| !self.kept.contains(&self.mine_text(i)))
 			.count();
-		match open + if self.touch { self.decided.len() } else { 0 } {
-			0 => String::from("disk = yours"),
-			1 => String::from("disk ≠ yours · 1 difference"),
-			n => format!("disk ≠ yours · {n} differences"),
-		}
+		stencil_i18n::tr!("data_compare.summary",
+			count = open + if self.touch { self.decided.len() } else { 0 },
+		)
 	}
 
 	/// `.ed-compare`.
@@ -343,21 +341,17 @@ impl CompareView {
 		let open: Vec<usize> = (0..self.hunks.len())
 			.filter(|&i| !self.kept.contains(&self.mine_text(i)))
 			.collect();
-		let label = match open.len() {
-			0 => String::from("No differences left"),
-			1 => String::from("1 difference"),
-			n => format!("{n} differences"),
-		};
+		let label = stencil_i18n::tr!("data_compare.differences", count = open.len());
 		ui.set_text(self.count, &label);
 		for i in open {
 			let h = &self.hunks[i];
 			let first = h.mine.start + 1;
 			let title = if h.mine.is_empty() {
-				format!("Removed after line {}", h.mine.start)
+				stencil_i18n::tr!("data_compare.removed", line = h.mine.start)
 			} else if h.mine.len() == 1 {
-				format!("Line {first}")
+				stencil_i18n::tr!("data_compare.line", line = first)
 			} else {
-				format!("Lines {first}–{}", h.mine.end)
+				stencil_i18n::tr!("data_compare.lines", first = first, last = h.mine.end)
 			};
 			let mut rows = vec![Row { kind: Kind::Hunk, old: false, new: false }];
 			let mut lines = vec![(None, None)];
@@ -402,12 +396,12 @@ impl CompareView {
 								<div class="ed-cmp-hh">
 									<span class="ed-cmp-where">{title.clone()}</span>
 									<span class="ed-sp"/>
-									<button class="btn sm quiet" on:click={move |app: &mut A, _| take_disk(app, id, i)}>"Take disk"</button>
-									<button class="btn sm quiet" on:click={move |app: &mut A, _| keep_mine(app, id, i)}>"Keep mine"</button>
+									<button class="btn sm quiet" on:click={move |app: &mut A, _| take_disk(app, id, i)}>{stencil_i18n::tr!("data_compare.take_disk")}</button>
+									<button class="btn sm quiet" on:click={move |app: &mut A, _| keep_mine(app, id, i)}>{stencil_i18n::tr!("data_compare.keep_mine")}</button>
 								</div>
 								<div class="ed-cmp-cols">
-									<div ref=left class="ed-cmp-side disk" aria-label="Disk"/>
-									<div ref=right class="ed-cmp-side mine" aria-label="Yours"/>
+									<div ref=left class="ed-cmp-side disk" aria-label={stencil_i18n::tr!("data_compare.disk")}/>
+									<div ref=right class="ed-cmp-side mine" aria-label={stencil_i18n::tr!("data_compare.yours")}/>
 								</div>
 							</div>
 						);
@@ -438,7 +432,7 @@ impl CompareView {
 		ui.clear_children(self.list);
 		let id = self.id;
 		ui!(ui, self.list =>
-			<div class="ed-cmp-lead">"Each difference: take the disk's or keep yours. Nothing is written until you leave."</div>
+			<div class="ed-cmp-lead">{stencil_i18n::tr!("data_compare.lead")}</div>
 		);
 		// Open hunks and decided ones, by their disk lines.
 		let mut items: Vec<(usize, Option<usize>, Option<usize>)> = (0..self.hunks.len())
@@ -463,18 +457,18 @@ impl CompareView {
 				self.cards.push((at, card));
 			} else if let Some(d) = decided {
 				let x = &self.decided[d];
-				let what = if x.took {
-					"took the disk's"
+				let title = if x.took {
+					stencil_i18n::tr!("data_compare.took", line = x.line + 1)
 				} else {
-					"kept yours"
+					stencil_i18n::tr!("data_compare.kept", line = x.line + 1)
 				};
 				let r = ui!(ui, self.list =>
 					<div class="ed-cmp-done">
 						<div class="ed-cmp-dh">
 							<i:check/>
-							<span class="ed-cmp-where">{format!("Line {} · {what}", x.line + 1)}</span>
+							<span class="ed-cmp-where">{title}</span>
 							<button class="ed-cmp-undo tp-press"
-								on:click={move |app: &mut A, _| undo(app, id, d)}>"Undo"</button>
+								on:click={move |app: &mut A, _| undo(app, id, d)}>{stencil_i18n::tr!("data_compare.undo")}</button>
 						</div>
 						<div ref=rows class="ed-cmp-side"/>
 					</div>
@@ -510,36 +504,37 @@ impl CompareView {
 		let yours = self
 			.caret
 			.is_some_and(|c| h.mine.contains(&c) || h.mine.start == c || h.mine.end == c);
-		let place = if h.mine.is_empty() {
-			format!("After line {}", h.mine.start)
-		} else if h.mine.len() == 1 {
-			format!("Line {}", h.mine.start + 1)
-		} else {
-			format!("Lines {}–{}", h.mine.start + 1, h.mine.end)
+		let title = match (h.mine.len(), yours) {
+			(0, true) => stencil_i18n::tr!("data_compare.after_yours", line = h.mine.start),
+			(0, false) => stencil_i18n::tr!("data_compare.after_disk", line = h.mine.start),
+			(1, true) => stencil_i18n::tr!("data_compare.line_yours", line = h.mine.start + 1),
+			(1, false) => stencil_i18n::tr!("data_compare.line_disk", line = h.mine.start + 1),
+			(_, true) => stencil_i18n::tr!(
+				"data_compare.lines_yours",
+				first = h.mine.start + 1,
+				last = h.mine.end,
+			),
+			(_, false) => stencil_i18n::tr!(
+				"data_compare.lines_disk",
+				first = h.mine.start + 1,
+				last = h.mine.end,
+			),
 		};
-		let title = format!(
-			"{place} · {}",
-			if yours {
-				"your edit"
-			} else {
-				"changed on disk"
-			}
-		);
 		let r = ui!(ui, self.list =>
 			<div class="ed-cmp-card">
 				<div class="ed-cmp-ch">
 					<span class="ed-cmp-where">{title}</span>
-					<span class="ed-cmp-of">{format!("{n} of {total}")}</span>
+					<span class="ed-cmp-of">{stencil_i18n::tr!("data_compare.position", n = n, total = total)}</span>
 				</div>
-				<div class="ed-cmp-sl disk">"On disk"</div>
+				<div class="ed-cmp-sl disk">{stencil_i18n::tr!("data_compare.on_disk")}</div>
 				<div ref=disk class="ed-cmp-side disk"/>
-				<div class="ed-cmp-sl mine">"Yours"</div>
+				<div class="ed-cmp-sl mine">{stencil_i18n::tr!("data_compare.yours")}</div>
 				<div ref=mine class="ed-cmp-side mine"/>
 				<div class="ed-cmp-acts">
 					<button class="ed-cmp-take tp-press tp-btn"
-						on:click={move |app: &mut A, _| take_disk(app, id, i)}>"Take disk"</button>
+						on:click={move |app: &mut A, _| take_disk(app, id, i)}>{stencil_i18n::tr!("data_compare.take_disk")}</button>
 					<button class="ed-cmp-keep tp-press tp-btn"
-						on:click={move |app: &mut A, _| keep_mine(app, id, i)}>"Keep mine"</button>
+						on:click={move |app: &mut A, _| keep_mine(app, id, i)}>{stencil_i18n::tr!("data_compare.keep_mine")}</button>
 				</div>
 			</div>
 		);
@@ -601,10 +596,10 @@ fn side_line<A: 'static>(
 /// Appends the fold count or empty-side indicator after the side's lines.
 fn side_end<A: 'static>(ui: &mut Ui<A>, parent: NodeId, lines: &Range<usize>) {
 	if lines.len() > SIDE_MAX {
-		ui!(ui, parent => <div class="ed-cmp-more">{format!("… {} more lines", lines.len() - SIDE_MAX)}</div>);
+		ui!(ui, parent => <div class="ed-cmp-more">{stencil_i18n::tr!("data_compare.more", count = lines.len() - SIDE_MAX)}</div>);
 	}
 	if lines.is_empty() {
-		ui!(ui, parent => <div class="ed-cmp-none">"(none)"</div>);
+		ui!(ui, parent => <div class="ed-cmp-none">{stencil_i18n::tr!("data_compare.empty")}</div>);
 	}
 }
 

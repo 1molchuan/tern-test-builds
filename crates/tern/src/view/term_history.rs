@@ -22,6 +22,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
@@ -162,7 +163,7 @@ pub fn open(app: &mut Tern) {
 	let Some(pane) = shell_pane(app) else {
 		return;
 	};
-	let spec = phone_sheet::Spec::new("History")
+	let spec = phone_sheet::Spec::new(tr!("stage.term_history.history"))
 		.at(phone_sheet::Detent::Medium)
 		.class("ta-hist")
 		.on_close(|app: &mut Tern| app.history.sheet = None);
@@ -172,7 +173,7 @@ pub fn open(app: &mut Tern) {
 /// Pushes the History page onto the open sheet (from the Terminal Actions
 /// sheet), its commands going to pane `pane`.
 pub fn push(app: &mut Tern, pane: u64) {
-	phone_sheet::push(app, "History", move |app, page| {
+	phone_sheet::push(app, tr!("stage.term_history.history"), move |app, page| {
 		app.ui.add_class(page, "ta-hist");
 		build(app, page, pane);
 	});
@@ -200,17 +201,17 @@ fn build(app: &mut Tern, page: NodeId, pane: u64) {
 		<div class="ta-hhead">
 			<label class="ta-hsearch">
 				<i:search/>
-				<input ref=query class="ta-hq" type="search" placeholder="Search commands"
-					aria-label="Search commands" spellcheck="false" autocapitalize="off"
+				<input ref=query class="ta-hq" type="search" placeholder={tr!("stage.term_history.search_commands")}
+					aria-label={tr!("stage.term_history.search_commands")} spellcheck="false" autocapitalize="off"
 					autocomplete="off" on:input={|app: &mut Tern, _| fill(app)}/>
 			</label>
-			<div class="ta-hscope" role="tablist" aria-label="Where">
+			<div class="ta-hscope" role="tablist" aria-label={tr!("stage.term_history.where")}>
 				<button ref=here_b class="ta-hseg tp-press" type="button" role="tab"
 					aria-selected="true" title={here.clone()}
 					on:click={|app: &mut Tern, _| set_scope(app, false)}>{here}</button>
 				<button ref=all_b class="ta-hseg tp-press" type="button" role="tab"
 					aria-selected="false"
-					on:click={|app: &mut Tern, _| set_scope(app, true)}>"Everywhere"</button>
+					on:click={|app: &mut Tern, _| set_scope(app, true)}>{tr!("stage.term_history.everywhere")}</button>
 			</div>
 		</div>
 	);
@@ -306,19 +307,19 @@ fn fill(app: &mut Tern) {
 	ui.clear_children(list);
 	if entries.is_empty() {
 		let empty = if all {
-			"No commands yet"
+			tr!("stage.term_history.no_commands_yet")
 		} else {
-			"Nothing run in this folder yet"
+			tr!("stage.term_history.nothing_run_in_this_folder_yet")
 		};
 		ui!(ui, list => <p class="ta-hempty">{empty}</p>);
 		return;
 	}
-	let mut section = None;
+	let mut section: Option<std::borrow::Cow<'static, str>> = None;
 	for e in entries {
 		let day = day_of(now.saturating_duration_since(e.at));
-		if section != Some(day) {
+		if section.as_deref() != Some(day.as_ref()) {
+			ui!(ui, list => <h3 class="ta-hday">{day.as_ref()}</h3>);
 			section = Some(day);
-			ui!(ui, list => <h3 class="ta-hday">{day}</h3>);
 		}
 		let line = e.line.clone();
 		let (ins, run, menu) = (line.clone(), line.clone(), line.clone());
@@ -326,9 +327,9 @@ fn fill(app: &mut Tern) {
 			<div class="ta-hrow" role="listitem">
 				<div class="ta-hacts" aria-hidden="true">
 					<button class="ta-hins" type="button" tabindex="-1"
-						on:click={move |app: &mut Tern, _| stage(app, &ins, false)}>"Insert"</button>
+						on:click={move |app: &mut Tern, _| stage(app, &ins, false)}>{tr!("stage.term_history.insert")}</button>
 					<button class="ta-hrun" type="button" tabindex="-1"
-						on:click={move |app: &mut Tern, _| stage(app, &run, true)}>"Run"</button>
+						on:click={move |app: &mut Tern, _| stage(app, &run, true)}>{tr!("stage.term_history.run")}</button>
 				</div>
 				<button ref=face class="ta-hface tp-press" type="button" title={line.clone()}
 					on:pointerdown={move |app: &mut Tern, ev: &mut Event| down(app, ev, &menu)}
@@ -343,11 +344,11 @@ fn fill(app: &mut Tern) {
 		ui.on(r.face, EventKind::Click, move |app: &mut Tern, _| tapped(app, &face_line));
 		if e.status == 0 {
 			ui.add_class(r.mark, "ok");
-			ui.set_attr(r.mark, "aria-label", "Succeeded");
+			ui.set_attr(r.mark, "aria-label", tr!("stage.term_history.succeeded"));
 			stencil_kit::decorative_icon(ui, Icon::Check, r.mark);
 		} else {
 			ui.add_class(r.mark, "bad");
-			ui.set_attr(r.mark, "aria-label", format!("Exited {}", e.status));
+			ui.set_attr(r.mark, "aria-label", tr!("stage.term_history.exited", e_status = e.status));
 			stencil_kit::decorative_icon(ui, Icon::XCircle, r.mark);
 			ui!(ui, r.mark => <span>{e.status.to_string()}</span>);
 		}
@@ -355,12 +356,12 @@ fn fill(app: &mut Tern) {
 }
 
 /// A row's day heading for a command finished `ago`.
-const fn day_of(ago: Duration) -> &'static str {
+fn day_of(ago: Duration) -> std::borrow::Cow<'static, str> {
 	const DAY: u64 = 24 * 60 * 60;
 	match ago.as_secs() {
-		s if s < DAY => "Today",
-		s if s < 2 * DAY => "Yesterday",
-		_ => "Earlier",
+		s if s < DAY => tr!("stage.term_history.today"),
+		s if s < 2 * DAY => tr!("stage.term_history.yesterday"),
+		_ => tr!("stage.term_history.earlier"),
 	}
 }
 
@@ -556,20 +557,20 @@ fn row_menu(app: &mut Tern, line: String, x: f32, y: f32) {
 	touch::haptic(app, Haptic::Medium);
 	let (ins, run, copy, del) = (line.clone(), line.clone(), line.clone(), line);
 	let items = vec![
-		MenuItem::new("Insert")
+		MenuItem::new(tr!("stage.term_history.insert"))
 			.lead(Icon::PathInsert)
 			.on_click(move |app: &mut Tern| stage(app, &ins, false)),
-		MenuItem::new("Run")
+		MenuItem::new(tr!("stage.term_history.run"))
 			.lead(Icon::Terminal)
 			.on_click(move |app: &mut Tern| stage(app, &run, true)),
-		MenuItem::new("Copy")
+		MenuItem::new(tr!("stage.term_history.copy"))
 			.lead(Icon::Copy)
 			.on_click(move |app: &mut Tern| {
 				app.ui.copy(copy.clone());
 				touch::haptic(app, Haptic::Success);
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Delete")
+		MenuItem::new(tr!("stage.term_history.delete"))
 			.lead(Icon::Trash)
 			.on_click(move |app: &mut Tern| forget(app, &del)),
 	];

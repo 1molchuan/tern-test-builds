@@ -17,6 +17,7 @@
 //! session it starts with All agents while the session has any, the way in
 //! besides a hold on the composer.
 
+use stencil_i18n::tr;
 use stencil_surface::{View, agents::Viewing};
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
@@ -66,14 +67,19 @@ pub fn title(app: &mut Tern) -> Option<Viewing> {
 	ui.toggle_class(top, "ph-agented", viewing.is_some());
 	ui.set_attr(p.root, "hidden", viewing.is_none());
 	if let Some(v) = &viewing {
-		let state = if v.running { "running" } else { "idle" };
+		let state = if v.running { tr!("phone.agent.running") } else { tr!("phone.agent.idle") };
 		ui.set_text(p.name, &v.agent);
-		ui.set_text(p.state, state);
+		ui.set_text(p.state, &state);
 		ui.set_text(p.model, v.model.as_deref().unwrap_or_default());
 		ui.toggle_class(p.root, "run", v.running);
 		let model = v.model.as_deref().map_or_default(|m| format!(", {m}"));
-		ui.set_attr(p.root, "aria-label", format!("{}, {state}{model}. Agents", v.agent));
-		ui.set_attr(p.root, "title", format!("{} · Agents", v.agent));
+		ui.set_attr(p.root, "aria-label", tr!(
+			"phone.agent.agent_accessibility",
+			agent = &v.agent,
+			state = &state,
+			model = &model,
+		));
+		ui.set_attr(p.root, "title", tr!("phone.agent.agents_title", agent = &v.agent));
 	}
 	app.phone_ui.agent.shown.clone_from(&viewing);
 	viewing
@@ -169,50 +175,50 @@ pub fn actions(app: &mut Tern, page: NodeId) {
 	}
 	let Some(v) = viewing(app) else {
 		if has_hub(app) {
-			let group = phone_sheet::group(&mut app.ui, page, "Agents");
+			let group = phone_sheet::group(&mut app.ui, page, &tr!("phone.agent.agents"));
 			all_agents(&mut app.ui, group);
 		}
 		return;
 	};
 	let ui = &mut app.ui;
 	phone_sheet::section(ui, page, &v.agent);
-	let facts = phone_sheet::group(ui, page, &format!("{} facts", v.agent));
+	let facts = phone_sheet::group(ui, page, &tr!("phone.agent.agent_facts", agent = &v.agent));
 	if let Some(task) = &v.assignment {
 		ui!(ui, facts =>
 			<div class="ps-row pa-assign" role="note">
-				<span class="pa-by">{format!("Assigned by {}", v.parent)}</span>
+				<span class="pa-by">{tr!("phone.agent.assigned_by", parent = &v.parent)}</span>
 				<span class="pa-task">{task.clone()}</span>
 			</div>
 		);
 	}
-	let state = if v.running { "running" } else { "idle" };
-	Row::new("Status")
+	let state = if v.running { tr!("phone.agent.running") } else { tr!("phone.agent.idle") };
+	Row::new(tr!("phone.agent.status"))
 		.icon(Icon::Activity)
 		.value(state)
 		.mount(ui, facts);
 	if let Some(model) = &v.model {
-		Row::new("Model")
+		Row::new(tr!("phone.agent.model"))
 			.icon(Icon::Cpu)
 			.value(model.clone())
 			.mount(ui, facts);
 	}
-	Row::new("Spawned by")
+	Row::new(tr!("phone.agent.spawned_by"))
 		.icon(Icon::Users)
 		.value(v.parent.clone())
 		.mount(ui, facts);
 	if let Some(cost) = &v.cost {
-		Row::new("Cost")
+		Row::new(tr!("phone.agent.cost"))
 			.icon(Icon::Gauge)
 			.value(cost.clone())
 			.mount(ui, facts);
 	}
 	if let Some((fill, label)) = &v.context {
-		let row = Row::new("Context")
+		let row = Row::new(tr!("phone.agent.context"))
 			.icon(Icon::Layers)
 			.value(label.clone())
 			.mount(ui, facts);
 		let meter =
-			ui!(ui, row => <span class="pa-meter" role="meter" aria-label="Context"><i/></span>);
+			ui!(ui, row => <span class="pa-meter" role="meter" aria-label={tr!("phone.agent.context")}><i/></span>);
 		ui.set_attr(meter.root, "aria-valuenow", format!("{:.0}", fill * 100.0));
 		if let Some(&bar) = ui.children(meter.root).first() {
 			ui.style(bar)
@@ -220,9 +226,9 @@ pub fn actions(app: &mut Tern, page: NodeId) {
 		}
 		ui.toggle_class(meter.root, "warn", *fill >= 0.66);
 	}
-	let group = phone_sheet::group(ui, page, &format!("{} actions", v.agent));
+	let group = phone_sheet::group(ui, page, &tr!("phone.agent.agent_actions", agent = &v.agent));
 	all_agents(ui, group);
-	Row::new("Find in transcript")
+	Row::new(tr!("phone.agent.find_in_transcript"))
 		.icon(Icon::Search)
 		.key("agent-find")
 		.on_click(|app| {
@@ -231,7 +237,7 @@ pub fn actions(app: &mut Tern, page: NodeId) {
 		})
 		.mount(ui, group);
 	if v.running {
-		Row::new("Stop turn")
+		Row::new(tr!("phone.agent.stop_turn"))
 			.icon(Icon::Stop)
 			.key("agent-stop")
 			.on_click(|app| {
@@ -243,7 +249,7 @@ pub fn actions(app: &mut Tern, page: NodeId) {
 			.mount(ui, group);
 	}
 	let agent = v.agent.clone();
-	Row::new(format!("Kill {}…", v.agent))
+	Row::new(tr!("phone.agent.kill_agent_action", agent = &v.agent))
 		.icon(Icon::XCircle)
 		.destructive()
 		.key("agent-kill")
@@ -253,7 +259,7 @@ pub fn actions(app: &mut Tern, page: NodeId) {
 
 /// The All agents row in `group`: omp's agent hub rises.
 fn all_agents(ui: &mut Ui<Tern>, group: NodeId) {
-	Row::new("All agents")
+	Row::new(tr!("phone.agent.all_agents"))
 		.icon(Icon::Users)
 		.chevron()
 		.key("agents")
@@ -282,18 +288,16 @@ fn has_hub(app: &Tern) -> bool {
 /// then the red Kill and Cancel.
 fn kill_page(app: &mut Tern, agent: String) {
 	touch::haptic(app, Haptic::Warning);
-	phone_sheet::push(app, format!("Kill {agent}?"), move |app, page| {
+	phone_sheet::push(app, tr!("phone.agent.kill_agent_question", agent = &agent), move |app, page| {
 		let ui = &mut app.ui;
 		ui!(ui, page =>
 			<p class="pa-warn">
-				{format!(
-					"{agent}'s turn stops now and it ends. Its transcript and what it reported stay with this session."
-				)}
+				{tr!("phone.agent.kill_warning", agent = &agent)}
 			</p>
 		);
-		let group = phone_sheet::group(ui, page, "Kill");
+		let group = phone_sheet::group(ui, page, &tr!("phone.agent.kill"));
 		let name = agent.clone();
-		Row::new(format!("Kill {agent}"))
+		Row::new(tr!("phone.agent.kill_agent", agent = &agent))
 			.icon(Icon::XCircle)
 			.destructive()
 			.key("agent-kill-confirm")
@@ -302,7 +306,7 @@ fn kill_page(app: &mut Tern, agent: String) {
 				with_view(app, |v| v.kill(&name));
 			})
 			.mount(ui, group);
-		Row::new("Cancel")
+		Row::new(tr!("phone.agent.cancel"))
 			.key("agent-kill-cancel")
 			.on_click(|app| {
 				phone_sheet::pop(app);

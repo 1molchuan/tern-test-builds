@@ -61,6 +61,7 @@ use std::{
 	collections::{BTreeMap, BTreeSet},
 };
 
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_platform::Host;
 use stencil_window::Accelerator;
@@ -517,7 +518,7 @@ fn accelerator(app: &mut Tern, spelled: &str) -> Option<Accelerator> {
 	});
 	parsed
 		.inspect_err(|why| {
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No global hotkey", why);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.windows.no_global_hotkey"), why);
 		})
 		.ok()
 }
@@ -656,11 +657,11 @@ pub fn hand_over(handoff: Handoff) -> Option<Handoff> {
 /// name, another key as it is.
 pub fn name(key: &str) -> String {
 	if key.is_empty() {
-		String::from("Window 1")
+		tr!("stage.windows.window_1").into_owned()
 	} else if key == crate::daemon::QUICK_WINDOW {
-		String::from("Quick terminal")
+		tr!("stage.windows.quick_terminal").into_owned()
 	} else if key.bytes().all(|b| b.is_ascii_digit()) {
-		format!("Window {key}")
+		tr!("stage.windows.window", key = AsRef::<str>::as_ref(&key))
 	} else {
 		key.to_owned()
 	}
@@ -747,12 +748,12 @@ pub fn move_to(app: &mut Tern, moving: Moving, to: Target) {
 	};
 	let Some(handoff) = released else {
 		let what = match moving {
-			Moving::Pane(_) => "Only a terminal running on this machine can move to another window",
+			Moving::Pane(_) => tr!("stage.windows.only_a_terminal_running_on_this_machine"),
 			Moving::Tab(_) => {
-				"Only a tab of terminals running on this machine can move to another window"
+				tr!("stage.windows.only_a_tab_of_terminals_running_on")
 			},
 		};
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Couldn't move it", what);
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("stage.windows.couldn_t_move_it"), &what);
 		return;
 	};
 	match (to, wake) {
@@ -998,11 +999,11 @@ fn refuse(app: &mut Tern) {
 		return;
 	}
 	let why = if app.session.attached() {
-		"This machine's session daemon runs another build: restart it first"
+		tr!("stage.windows.this_machine_s_session_daemon_runs_another")
 	} else {
-		"A window's sessions need this machine's session daemon"
+		tr!("stage.windows.a_window_s_sessions_need_this_machine")
 	};
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Couldn't open a new window", why);
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("stage.windows.couldn_t_open_a_new_window"), &why);
 }
 
 /// The lowest window key from 2 up that `taken` lacks.
@@ -1037,7 +1038,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 				Ok(key) => REGISTRY.with_borrow_mut(|r| {
 					r.keys.insert(key);
 				}),
-				Err(error) => failed(app, "Couldn't reopen a window", &error),
+				Err(error) => failed(app, &tr!("stage.windows.couldn_t_reopen_a_window"), &error),
 			}
 		}
 		#[cfg(target_os = "linux")]
@@ -1048,7 +1049,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 				Ok(key) => REGISTRY.with_borrow_mut(|r| {
 					r.keys.insert(key);
 				}),
-				Err(error) => failed(app, "Couldn't open a new window", &error),
+				Err(error) => failed(app, &tr!("stage.windows.couldn_t_open_a_new_window"), &error),
 			}
 		}
 		if std::mem::take(&mut app.windows.quick) {
@@ -1058,7 +1059,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 					r.quick.window = QuickWindow::Closed;
 					r.quick.asked = false;
 				});
-				failed(app, "Couldn't open the quick terminal", &error);
+				failed(app, &tr!("stage.windows.couldn_t_open_the_quick_terminal"), &error);
 			}
 		}
 		// Panes another window handed over open here, in front.
@@ -1136,7 +1137,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 					for handoff in carried {
 						app.session.adopt_pane(handoff);
 					}
-					failed(app, "Couldn't open a new window", &error);
+					failed(app, &tr!("stage.windows.couldn_t_open_a_new_window"), &error);
 				},
 			}
 		}
@@ -1242,7 +1243,7 @@ fn open_launched(host: &mut Host, key: String, launched: Launched) -> Result<Str
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't open what Tern was started with",
+				&tr!("stage.windows.couldn_t_open_what_tern_was_started"),
 				&error,
 			);
 		}

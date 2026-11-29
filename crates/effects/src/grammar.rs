@@ -8,7 +8,7 @@ use stencil_ui::css::{Calc, Length, PResult, Parser, grammar, invalid};
 pub fn time(input: &mut Parser<'_>, positive: bool) -> PResult<f32> {
 	let value = grammar::time(input)?;
 	if !value.is_finite() || value < 0.0 || (positive && value == 0.0) {
-		return invalid("time must be finite and nonnegative (positive where required)");
+		return invalid(stencil_i18n::tr!("css.time-nonnegative"));
 	}
 	Ok(value)
 }
@@ -17,7 +17,7 @@ pub fn time(input: &mut Parser<'_>, positive: bool) -> PResult<f32> {
 pub fn nonnegative(input: &mut Parser<'_>) -> PResult<f32> {
 	let value = grammar::number(input)?;
 	if value < 0.0 {
-		return invalid("number must be nonnegative");
+		return invalid(stencil_i18n::tr!("css.number-nonnegative"));
 	}
 	Ok(value)
 }
@@ -32,7 +32,7 @@ pub fn unsigned(input: &mut Parser<'_>) -> PResult<u32> {
 	if let Ok(value) = input.slice_from(start).trim().parse::<u32>() {
 		return Ok(value);
 	}
-	invalid("expected an unsigned 32-bit integer")
+	invalid(stencil_i18n::tr!("css.unsigned-integer"))
 }
 
 /// Whether every leaf of a calculation is finite and no quotient divides by
@@ -72,7 +72,7 @@ pub fn positive_length(input: &mut Parser<'_>, strict: bool) -> PResult<Length> 
 		.split()
 		.is_some_and(|(_, n)| n < 0.0 || (strict && n == 0.0))
 	{
-		return invalid("length must be nonnegative (positive where required)");
+		return invalid(stencil_i18n::tr!("css.length-nonnegative"));
 	}
 	Ok(length)
 }

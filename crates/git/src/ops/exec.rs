@@ -4,8 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use stencil_hash::HashSet;
+use stencil_i18n::tr;
 
-use super::{Gitflow, Op, Outcome};
+use super::{CommitOutcome, Gitflow, Op, Outcome};
 use crate::{
 	GitConfig, GitError, Repo, base_command,
 	model::{LfsOp, LineSel, Oid, OperationKind, PullMode, Record, ResetMode, Upstream, short},
@@ -22,23 +23,23 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 	match op {
 		Op::Stage(paths) => stage(repo, paths),
 		Op::Unstage(paths) => unstage(repo, paths),
-		Op::StageAll => simple(repo, &["add", "-A"], "Staged all changes"),
-		Op::UnstageAll => simple(repo, &["reset", "-q"], "Unstaged all changes"),
+		Op::StageAll => simple(repo, &["add", "-A"], tr!("outcome.staged-all")),
+		Op::UnstageAll => simple(repo, &["reset", "-q"], tr!("outcome.unstaged-all")),
 		Op::StageLines { path, lines } => {
 			crate::lines::stage(repo, path, lines)?;
-			Ok(toast(format!("Staged {} in {path}", count(lines.len(), "line"))))
+			Ok(toast(tr!("outcome.staged-lines", count = lines.len(), path = path)))
 		},
 		Op::StageHunk { path, hunk } => {
 			crate::lines::stage_hunk(repo, path, hunk)?;
-			Ok(toast(format!("Staged a change in {path}")))
+			Ok(toast(tr!("outcome.staged-hunk", path = path)))
 		},
 		Op::UnstageLines { path, lines } => {
 			crate::lines::unstage(repo, path, lines)?;
-			Ok(toast(format!("Unstaged {} in {path}", count(lines.len(), "line"))))
+			Ok(toast(tr!("outcome.unstaged-lines", count = lines.len(), path = path)))
 		},
 		Op::DiscardLines { path, lines } => {
 			crate::lines::discard(repo, path, lines)?;
-			Ok(toast(format!("Discarded {} in {path}", count(lines.len(), "line"))))
+			Ok(toast(tr!("outcome.discarded-lines", count = lines.len(), path = path)))
 		},
 		Op::StageSelection { lines, files } => stage_selection(repo, lines, files),
 		Op::Discard(paths) => discard(repo, paths),
@@ -54,60 +55,60 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::DeleteBranches(names) => {
 			let (deleted, upstreams) = delete_branches(repo, names.iter().map(String::as_str))?;
 			let message = match deleted.as_slice() {
-				[] => String::from("Nothing to delete"),
-				[(name, _)] => format!("Deleted {name}"),
-				all => format!("Deleted {} branches", all.len()),
+				[] => tr!("outcome.nothing-to-delete").into_owned(),
+				[(name, _)] => tr!("outcome.deleted-item", name = name),
+				all => tr!("outcome.deleted-branches", count = all.len()),
 			};
 			let record =
 				(!deleted.is_empty()).then_some(Record::BranchDelete { branches: deleted, upstreams });
-			Ok(Outcome { message, record })
+			Ok(Outcome { message, record, commit: None })
 		},
 		Op::DeleteRemoteBranch { remote, name } => {
 			git(repo, &["push", remote, "--delete", name])?;
-			Ok(toast(format!("Deleted {remote}/{name}")))
+			Ok(toast(tr!("outcome.deleted-remote-branch", remote = remote, name = name)))
 		},
 		Op::FastForward(to) => {
-			head_move(repo, &["merge", "--ff-only", to], "fast-forward", ResetMode::Hard)
+			head_move(repo, &["merge", "--ff-only", to], HeadMove::FastForward, ResetMode::Hard)
 		},
 		Op::FastForwardTo { source, target } => fast_forward_to(repo, source, target),
-		Op::Merge(from) => signed_move(repo, &["merge", "--no-edit"], from, "merge"),
-		Op::Rebase(onto) => signed_move(repo, &["rebase"], onto, "rebase"),
+		Op::Merge(from) => signed_move(repo, &["merge", "--no-edit"], from, HeadMove::Merge),
+		Op::Rebase(onto) => signed_move(repo, &["rebase"], onto, HeadMove::Rebase),
 		Op::RebaseOnto { source, target } => {
 			git(repo, &["rebase", target, source])?;
-			Ok(toast(format!("Rebased {source} onto {target}")))
+			Ok(toast(tr!("outcome.rebased-onto", source = source, target = target)))
 		},
-		Op::CherryPick(id) => signed_move(repo, &["cherry-pick"], id, "cherry-pick"),
-		Op::Revert(id) => signed_move(repo, &["revert", "--no-edit"], id, "revert"),
+		Op::CherryPick(id) => signed_move(repo, &["cherry-pick"], id, HeadMove::CherryPick),
+		Op::Revert(id) => signed_move(repo, &["revert", "--no-edit"], id, HeadMove::Revert),
 		Op::Reset { to, mode } => {
-			head_move(repo, &["reset", &format!("--{}", mode.as_str()), to], "reset", *mode)
+			head_move(repo, &["reset", &format!("--{}", mode.as_str()), to], HeadMove::Reset, *mode)
 		},
 		Op::CreateTag { name, at, message } => create_tag(repo, name, at, message.as_deref()),
-		Op::DeleteTag(name) => simple(repo, &["tag", "-d", name], &format!("Deleted tag {name}")),
+		Op::DeleteTag(name) => simple(repo, &["tag", "-d", name], tr!("outcome.deleted-tag", name = name)),
 		Op::PushTag { remote, name } => {
 			let refspec = format!("refs/tags/{name}");
-			simple(repo, &["push", remote, &refspec], &format!("Pushed tag {name} to {remote}"))
+			simple(repo, &["push", remote, &refspec], tr!("outcome.pushed-tag", name = name, remote = remote))
 		},
 		Op::Stash(message) => stash(repo, message.as_deref()),
-		Op::StashPop(index) => stash_entry(repo, "pop", *index, "Popped"),
-		Op::StashApply(index) => stash_entry(repo, "apply", *index, "Applied"),
-		Op::StashDrop(index) => stash_entry(repo, "drop", *index, "Dropped"),
+		Op::StashPop(index) => stash_entry(repo, "pop", *index, "outcome.stash-pop"),
+		Op::StashApply(index) => stash_entry(repo, "apply", *index, "outcome.stash-apply"),
+		Op::StashDrop(index) => stash_entry(repo, "drop", *index, "outcome.stash-drop"),
 		Op::Fetch { prune } => fetch(repo, *prune),
 		Op::Pull(mode) => pull(repo, *mode),
 		Op::Push { force } => push(repo, *force),
 		Op::AddRemote { name, url, push_url } => add_remote(repo, name, url, push_url.as_deref()),
 		Op::RemoveRemote(name) => {
-			simple(repo, &["remote", "remove", name], &format!("Removed remote {name}"))
+			simple(repo, &["remote", "remove", name], tr!("outcome.removed-remote", name = name))
 		},
 		Op::SavePatch { id, dest } => save_patch(repo, id, dest),
 		Op::Continue => resume(repo, true),
 		Op::Abort => resume(repo, false),
 		Op::Lfs(op) => lfs(repo, *op),
-		Op::LfsTrack(pattern) => lfs_pattern(repo, "track", pattern),
-		Op::LfsUntrack(pattern) => lfs_pattern(repo, "untrack", pattern),
+		Op::LfsTrack(pattern) => lfs_pattern(repo, "track", pattern, "outcome.lfs-track"),
+		Op::LfsUntrack(pattern) => lfs_pattern(repo, "untrack", pattern, "outcome.lfs-untrack"),
 		Op::GitflowInit(flow) => gitflow_init(repo, flow),
 		Op::SparseSet(paths) => sparse_set(repo, paths),
 		Op::SparseDisable => {
-			simple(repo, &["sparse-checkout", "disable"], "Disabled sparse checkout")
+			simple(repo, &["sparse-checkout", "disable"], tr!("outcome.disabled-sparse"))
 		},
 		Op::Undo(record) => {
 			undo::undo(repo, record)?;
@@ -198,7 +199,7 @@ pub fn init(config: &GitConfig, dir: &Path, default_branch: &str) -> Result<Path
 
 /// Clones `url` into `dest`; returns the new worktree root.
 pub fn clone(config: &GitConfig, url: &str, dest: &Path) -> Result<PathBuf, GitError> {
-	let url = required(url, "clone URL")?;
+	let url = required(url, "error.empty-clone-url")?;
 	let dest_arg = dest.to_string_lossy();
 	let args = ["clone", "--", url, &dest_arg];
 	let mut command = base_command(config)?;
@@ -232,7 +233,7 @@ pub fn head_ref(repo: &Repo) -> Result<String, GitError> {
 	if let Some(branch) = current_branch(repo)? {
 		return Ok(branch);
 	}
-	rev(repo, "HEAD")?.ok_or_else(|| GitError::Invalid(String::from("HEAD does not resolve")))
+	rev(repo, "HEAD")?.ok_or_else(|| GitError::Invalid(tr!("error.unresolved-head").into_owned()))
 }
 
 /// What `HEAD` named before a change, for its undo record; `None` (and no
@@ -296,46 +297,42 @@ fn config_value(repo: &Repo, key: &str) -> Result<Option<String>, GitError> {
 
 /// An outcome without an undo record.
 fn toast(message: impl Into<String>) -> Outcome {
-	Outcome { message: message.into(), record: None }
+	Outcome { message: message.into(), record: None, commit: None }
 }
 
 /// Runs `args` and reports `message`.
-fn simple(repo: &Repo, args: &[&str], message: &str) -> Result<Outcome, GitError> {
+fn simple(repo: &Repo, args: &[&str], message: impl Into<String>) -> Result<Outcome, GitError> {
 	git(repo, args)?;
 	Ok(toast(message))
 }
 
-/// `n` with `noun`, pluralised (`1 file`, `3 files`).
-fn count(n: usize, noun: &str) -> String {
-	if n == 1 {
-		format!("1 {noun}")
-	} else {
-		format!("{n} {noun}s")
-	}
-}
-
-/// `value` trimmed, or [`GitError::Invalid`] naming `what` when empty.
-fn required<'a>(value: &'a str, what: &str) -> Result<&'a str, GitError> {
+/// `value` trimmed, or [`GitError::Invalid`] formatted from `message` when empty.
+fn required<'a>(value: &'a str, message: &str) -> Result<&'a str, GitError> {
 	let value = value.trim();
 	if value.is_empty() {
-		return Err(GitError::Invalid(format!("the {what} is empty")));
+		return Err(GitError::Invalid(tr!(message).into_owned()));
 	}
 	Ok(value)
 }
 
 /// Rejects names git would not accept as `refs/<kind>/<name>`.
 fn ref_name<'a>(repo: &Repo, name: &'a str, kind: &str) -> Result<&'a str, GitError> {
-	let name = required(name, &format!("{kind} name"))?;
+	let (empty, invalid) = if kind == "tag" {
+		("error.empty-tag-name", "error.invalid-tag-name")
+	} else {
+		("error.empty-branch-name", "error.invalid-branch-name")
+	};
+	let name = required(name, empty)?;
 	let full = format!("refs/{kind}s/{name}");
 	if repo.git(&["check-ref-format", &full]).is_err() || name.starts_with('-') {
-		return Err(GitError::Invalid(format!("'{name}' is not a valid {kind} name")));
+		return Err(GitError::Invalid(tr!(invalid, name = name)));
 	}
 	Ok(name)
 }
 
 /// `summary`, a blank line and `body`: the message fed to `commit -F -`.
 fn commit_message(summary: &str, body: &str) -> Result<String, GitError> {
-	let summary = required(summary, "commit summary")?;
+	let summary = required(summary, "error.empty-commit-summary")?;
 	let body = body.trim();
 	Ok(if body.is_empty() {
 		format!("{summary}\n")
@@ -357,10 +354,10 @@ fn with_paths<'a>(args: &[&'a str], paths: &'a [String]) -> Vec<&'a str> {
 /// `git add -A` for `paths`.
 fn stage(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 	if paths.is_empty() {
-		return Ok(toast("Nothing to stage"));
+		return Ok(toast(tr!("outcome.nothing-to-stage")));
 	}
 	git(repo, &with_paths(&["add", "-A"], paths))?;
-	Ok(toast(format!("Staged {}", count(paths.len(), "file"))))
+	Ok(toast(tr!("outcome.staged-files", count = paths.len())))
 }
 
 /// Stages each file's picked lines, then the whole `files`.
@@ -376,26 +373,26 @@ fn stage_selection(
 		git(repo, &with_paths(&["add", "-A"], files))?;
 	}
 	let touched = lines.len() + files.len();
-	Ok(toast(format!("Staged changes in {}", count(touched, "file"))))
+	Ok(toast(tr!("outcome.staged-selection", count = touched)))
 }
 
 /// Resets the index entries of `paths` to `HEAD` (to nothing while unborn).
 fn unstage(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 	if paths.is_empty() {
-		return Ok(toast("Nothing to unstage"));
+		return Ok(toast(tr!("outcome.nothing-to-unstage")));
 	}
 	if rev(repo, "HEAD")?.is_some() {
 		git(repo, &with_paths(&["reset", "-q"], paths))?;
 	} else {
 		git(repo, &with_paths(&["rm", "--cached", "-r", "-q", "--ignore-unmatch"], paths))?;
 	}
-	Ok(toast(format!("Unstaged {}", count(paths.len(), "file"))))
+	Ok(toast(tr!("outcome.unstaged-files", count = paths.len())))
 }
 
 /// Restores tracked `paths` from the index and removes untracked ones.
 fn discard(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 	if paths.is_empty() {
-		return Ok(toast("Nothing to discard"));
+		return Ok(toast(tr!("outcome.nothing-to-discard")));
 	}
 	let listed = git(repo, &with_paths(&["ls-files", "-z"], paths))?;
 	let indexed: HashSet<&str> = listed.split('\0').filter(|p| !p.is_empty()).collect();
@@ -409,7 +406,7 @@ fn discard(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 	for path in &untracked {
 		remove_path(&repo.abs(path))?;
 	}
-	Ok(toast(format!("Discarded changes in {}", count(paths.len(), "file"))))
+	Ok(toast(tr!("outcome.discarded-files", count = paths.len())))
 }
 
 /// Removes a file, symlink or directory tree; a missing path is fine.
@@ -427,22 +424,22 @@ fn remove_path(path: &Path) -> Result<(), GitError> {
 
 /// Deletes a worktree file.
 fn delete_file(repo: &Repo, path: &str) -> Result<Outcome, GitError> {
-	let path = required(path, "path")?;
+	let path = required(path, "error.empty-path")?;
 	std::fs::remove_file(repo.abs(path))?;
-	Ok(toast(format!("Deleted {path}")))
+	Ok(toast(tr!("outcome.deleted-item", name = path)))
 }
 
 /// Stashes one path, tracked or untracked, leaving every other change.
 fn stash_file(repo: &Repo, path: &str) -> Result<Outcome, GitError> {
-	let path = required(path, "path")?;
+	let path = required(path, "error.empty-path")?;
 	let paths = [path.to_owned()];
 	git(repo, &with_paths(&["stash", "push", "--include-untracked"], &paths))?;
-	Ok(toast(format!("Stashed {path}")))
+	Ok(toast(tr!("outcome.stashed-file", path = path)))
 }
 
 /// Appends `pattern` to the root `.gitignore` unless a line already equals it.
 fn ignore(repo: &Repo, pattern: &str) -> Result<Outcome, GitError> {
-	let pattern = required(pattern, "ignore pattern")?;
+	let pattern = required(pattern, "error.empty-ignore-pattern")?;
 	let file = repo.abs(".gitignore");
 	let mut content = match std::fs::read_to_string(&file) {
 		Ok(content) => content,
@@ -450,7 +447,7 @@ fn ignore(repo: &Repo, pattern: &str) -> Result<Outcome, GitError> {
 		Err(error) => return Err(error.into()),
 	};
 	if content.lines().any(|line| line.trim() == pattern) {
-		return Ok(toast(format!("{pattern} is already ignored")));
+		return Ok(toast(tr!("outcome.already-ignored", pattern = pattern)));
 	}
 	if !content.is_empty() && !content.ends_with('\n') {
 		content.push('\n');
@@ -458,7 +455,7 @@ fn ignore(repo: &Repo, pattern: &str) -> Result<Outcome, GitError> {
 	content.push_str(pattern);
 	content.push('\n');
 	std::fs::write(&file, content)?;
-	Ok(toast(format!("Ignored {pattern}")))
+	Ok(toast(tr!("outcome.ignored", pattern = pattern)))
 }
 
 /// Commits (or amends) the index, then pushes when asked.
@@ -480,19 +477,35 @@ fn commit(
 	}
 	git_input(repo, &args, Some(message.as_bytes()))?;
 	let label = if amend { "amend" } else { "commit" };
-	let mut outcome = recorded(repo, before, label, ResetMode::Soft)?;
-	outcome.message = format!(
-		"{} {}",
-		if amend { "Amended" } else { "Committed" },
-		rev(repo, "HEAD")?.as_deref().map_or_default(short)
-	);
-	if push_after {
-		outcome.message = match push(repo, false) {
-			Ok(_) => format!("{} and pushed", outcome.message),
-			Err(error) => format!("{}, but the push failed: {error}", outcome.message),
-		};
-	}
-	Ok(outcome)
+	let record = head_record(repo, before, label, ResetMode::Soft)?;
+	let head = rev(repo, "HEAD")?;
+	let id = head.as_deref().map_or_default(short);
+	let pushed = push_after.then(|| push(repo, false));
+	let message = if let Some(result) = &pushed {
+		match (amend, result) {
+			(false, Ok(_)) => tr!("outcome.committed-and-pushed", id = id),
+			(true, Ok(_)) => tr!("outcome.amended-and-pushed", id = id),
+			(false, Err(error)) => tr!(
+				"outcome.committed-push-failed", id = id, error = stencil_i18n::Arg::display(error)
+			),
+			(true, Err(error)) => tr!(
+				"outcome.amended-push-failed", id = id, error = stencil_i18n::Arg::display(error)
+			),
+		}
+	} else if amend {
+		tr!("outcome.amended", id = id)
+	} else {
+		tr!("outcome.committed", id = id)
+	};
+	Ok(Outcome {
+		message,
+		record,
+		commit: head.map(|id| CommitOutcome {
+			id,
+			amend,
+			push: pushed.map(|result| result.is_ok()),
+		}),
+	})
 }
 
 /// Rewrites `HEAD`'s message only: `--only` without paths keeps staged
@@ -501,74 +514,101 @@ fn reword(repo: &Repo, summary: &str, body: &str) -> Result<Outcome, GitError> {
 	let message = commit_message(summary, body)?;
 	let before = rev(repo, "HEAD")?;
 	if before.is_none() {
-		return Err(GitError::Invalid(String::from("there is no commit to reword")));
+		return Err(GitError::Invalid(tr!("error.no-reword-commit").into_owned()));
 	}
 	let mut args = vec!["commit", "--amend", "--only", "--allow-empty", "-F", "-"];
 	if repo.config.sign_commits {
 		args.push("-S");
 	}
 	git_input(repo, &args, Some(message.as_bytes()))?;
-	let mut outcome = recorded(repo, before, "reword", ResetMode::Soft)?;
-	outcome.message = String::from("Reworded HEAD");
-	Ok(outcome)
+	let record = head_record(repo, before, "reword", ResetMode::Soft)?;
+	Ok(Outcome { message: tr!("outcome.reworded").into_owned(), record, commit: None })
 }
 
-/// An outcome recording `HEAD`'s move from `before` to where it is now,
-/// when it moved.
-fn recorded(
+/// Records `HEAD`'s move from `before` when it moved.
+fn head_record(
 	repo: &Repo,
 	before: Option<Oid>,
 	label: &str,
 	mode: ResetMode,
-) -> Result<Outcome, GitError> {
+) -> Result<Option<Record>, GitError> {
 	let after = rev(repo, "HEAD")?;
-	let record = match (before, after) {
+	Ok(match (before, after) {
 		(Some(before), Some(after)) if before != after => {
 			Some(Record::Head { before, after, mode, label: label.to_owned() })
 		},
 		_ => None,
-	};
-	let message = match &record {
-		Some(Record::Head { after, .. }) => format!("{} → {}", capitalized(label), short(after)),
-		_ => format!("{}: already up to date", capitalized(label)),
-	};
-	Ok(Outcome { message, record })
+	})
 }
 
-/// `label` with its first letter uppercased.
-fn capitalized(label: &str) -> String {
-	let mut chars = label.chars();
-	chars
-		.next()
-		.map_or_default(|first| first.to_uppercase().chain(chars).collect())
+#[derive(Clone, Copy)]
+enum HeadMove {
+	FastForward,
+	Merge,
+	Rebase,
+	CherryPick,
+	Revert,
+	Reset,
+	Pull,
 }
 
-/// Runs `args`, recording `HEAD`'s move under `label` with `mode`.
+impl HeadMove {
+	const fn record_label(self) -> &'static str {
+		match self {
+			Self::FastForward => "fast-forward",
+			Self::Merge => "merge",
+			Self::Rebase => "rebase",
+			Self::CherryPick => "cherry-pick",
+			Self::Revert => "revert",
+			Self::Reset => "reset",
+			Self::Pull => "pull",
+		}
+	}
+}
+
+/// Runs `args`, recording `HEAD`'s move under `kind` with `mode`.
 fn head_move(
 	repo: &Repo,
 	args: &[&str],
-	label: &str,
+	kind: HeadMove,
 	mode: ResetMode,
 ) -> Result<Outcome, GitError> {
 	let before = rev(repo, "HEAD")?;
 	git(repo, args)?;
-	recorded(repo, before, label, mode)
+	let record = head_record(repo, before, kind.record_label(), mode)?;
+	let message = match (kind, &record) {
+		(HeadMove::FastForward, Some(Record::Head { after, .. })) => tr!("outcome.fast-forward-moved", id = short(after)),
+		(HeadMove::FastForward, _) => tr!("outcome.fast-forward-current").into_owned(),
+		(HeadMove::Merge, Some(Record::Head { after, .. })) => tr!("outcome.merge-moved", id = short(after)),
+		(HeadMove::Merge, _) => tr!("outcome.merge-current").into_owned(),
+		(HeadMove::Rebase, Some(Record::Head { after, .. })) => tr!("outcome.rebase-moved", id = short(after)),
+		(HeadMove::Rebase, _) => tr!("outcome.rebase-current").into_owned(),
+		(HeadMove::CherryPick, Some(Record::Head { after, .. })) => tr!("outcome.cherry-pick-moved", id = short(after)),
+		(HeadMove::CherryPick, _) => tr!("outcome.cherry-pick-current").into_owned(),
+		(HeadMove::Revert, Some(Record::Head { after, .. })) => tr!("outcome.revert-moved", id = short(after)),
+		(HeadMove::Revert, _) => tr!("outcome.revert-current").into_owned(),
+		(HeadMove::Reset, Some(Record::Head { after, .. })) => tr!("outcome.reset-moved", id = short(after)),
+		(HeadMove::Reset, _) => tr!("outcome.reset-current").into_owned(),
+		(HeadMove::Pull, Some(Record::Head { after, .. })) => tr!("outcome.pull-moved", id = short(after)),
+		(HeadMove::Pull, _) => tr!("outcome.pull-current").into_owned(),
+	};
+	Ok(Outcome { message, record, commit: None })
 }
 
 /// [`head_move`] (hard) for `args`, `-S` when signing commits, then `rev`.
-fn signed_move(repo: &Repo, args: &[&str], rev: &str, label: &str) -> Result<Outcome, GitError> {
+fn signed_move(repo: &Repo, args: &[&str], rev: &str, kind: HeadMove) -> Result<Outcome, GitError> {
 	let mut all = args.to_vec();
 	if repo.config.sign_commits {
 		all.push("-S");
 	}
 	all.push(rev);
-	head_move(repo, &all, label, ResetMode::Hard)
+	head_move(repo, &all, kind, ResetMode::Hard)
 }
 
 /// Checks out a local branch, or the local branch tracking remote branch
 /// `name` (created when missing).
 fn checkout(repo: &Repo, name: &str) -> Result<Outcome, GitError> {
-	let name = required(name, "branch name")?;
+	let name = required(name, "error.empty-branch-name")?;
 	let previous = previous_head(repo);
 	let target = if local_exists(repo, name)? {
 		git(repo, &["switch", name])?;
@@ -581,11 +621,11 @@ fn checkout(repo: &Repo, name: &str) -> Result<Outcome, GitError> {
 		}
 		local
 	} else {
-		return Err(GitError::Invalid(format!("no branch named {name}")));
+		return Err(GitError::Invalid(tr!("error.unknown-branch", name = name)));
 	};
-	let message = format!("Checked out {target}");
+	let message = tr!("outcome.checkout", target = &target);
 	let record = previous.map(|previous| Record::Checkout { previous, target });
-	Ok(Outcome { message, record })
+	Ok(Outcome { message, record, commit: None })
 }
 
 /// The local name for remote-tracking branch `name` (`origin/x` → `x`),
@@ -606,13 +646,13 @@ fn remote_branch_local(repo: &Repo, name: &str) -> Result<Option<String>, GitErr
 
 /// Detaches `HEAD` at `rev`.
 fn checkout_detached(repo: &Repo, rev_spec: &str) -> Result<Outcome, GitError> {
-	let rev_spec = required(rev_spec, "commit")?;
+	let rev_spec = required(rev_spec, "error.empty-commit")?;
 	let previous = previous_head(repo);
 	git(repo, &["switch", "--detach", rev_spec])?;
 	let target = head_ref(repo)?;
-	let message = format!("Checked out {} (detached)", short(&target));
+	let message = tr!("outcome.checkout-detached", target = short(&target));
 	let record = previous.map(|previous| Record::Checkout { previous, target });
-	Ok(Outcome { message, record })
+	Ok(Outcome { message, record, commit: None })
 }
 
 /// Creates branch `name` at `at` (or `HEAD`) and checks it out.
@@ -628,17 +668,18 @@ fn create_branch(repo: &Repo, name: &str, at: Option<&str>) -> Result<Outcome, G
 		},
 		_ => None,
 	};
-	Ok(Outcome { message: format!("Created and checked out {name}"), record })
+	Ok(Outcome { message: tr!("outcome.created-branch", name = name), record, commit: None })
 }
 
 /// Renames local branch `from` to `to`.
 fn rename_branch(repo: &Repo, from: &str, to: &str) -> Result<Outcome, GitError> {
-	let from = required(from, "branch name")?;
+	let from = required(from, "error.empty-branch-name")?;
 	let to = ref_name(repo, to, "branch")?;
 	git(repo, &["branch", "-m", from, to])?;
 	Ok(Outcome {
-		message: format!("Renamed {from} → {to}"),
+		message: tr!("outcome.renamed", from = from, to = to),
 		record:  Some(Record::BranchRename { from: from.to_owned(), to: to.to_owned() }),
+		commit:  None,
 	})
 }
 
@@ -662,14 +703,14 @@ pub fn delete_branches<'a>(
 ) -> Result<Deleted, GitError> {
 	let names = names
 		.into_iter()
-		.map(|name| required(name, "branch name"))
+		.map(|name| required(name, "error.empty-branch-name"))
 		.collect::<Result<Vec<_>, _>>()?;
 	if names.is_empty() {
 		return Ok((Vec::new(), Vec::new()));
 	}
 	let held = crate::read::checked_out(repo)?;
 	if let Some(name) = names.iter().find(|name| held.iter().any(|h| h == *name)) {
-		return Err(GitError::Invalid(format!("cannot delete {name}: it is checked out")));
+		return Err(GitError::Invalid(tr!("error.delete-checked-out", name = *name)));
 	}
 	// One `for-each-ref` for every tip: a pattern also matches the refs under
 	// it (`refs/heads/a` → `refs/heads/a/b`), so lookups are exact.
@@ -691,7 +732,7 @@ pub fn delete_branches<'a>(
 				.iter()
 				.find(|(branch, _)| *branch == name)
 				.map(|(_, tip)| (name.to_owned(), (*tip).to_owned()))
-				.ok_or_else(|| GitError::Invalid(format!("no branch named {name}")))
+				.ok_or_else(|| GitError::Invalid(tr!("error.unknown-branch", name = name)))
 		})
 		.collect::<Result<Vec<_>, _>>()?;
 	let upstreams = upstreams(repo, &names);
@@ -731,10 +772,10 @@ fn upstreams(repo: &Repo, names: &[&str]) -> Vec<Upstream> {
 /// Fast-forwards local branch `target` to `source`: a merge when `target` is
 /// checked out, else an in-place `git fetch . source:target`.
 fn fast_forward_to(repo: &Repo, source: &str, target: &str) -> Result<Outcome, GitError> {
-	let source = required(source, "source")?;
-	let target = required(target, "branch name")?;
+	let source = required(source, "error.empty-source")?;
+	let target = required(target, "error.empty-branch-name")?;
 	if current_branch(repo)?.as_deref() == Some(target) {
-		return head_move(repo, &["merge", "--ff-only", source], "fast-forward", ResetMode::Hard);
+		return head_move(repo, &["merge", "--ff-only", source], HeadMove::FastForward, ResetMode::Hard);
 	}
 	let full = repo.git(&["rev-parse", "--symbolic-full-name", source])?;
 	let full = Some(full.trim())
@@ -742,7 +783,7 @@ fn fast_forward_to(repo: &Repo, source: &str, target: &str) -> Result<Outcome, G
 		.unwrap_or(source);
 	let refspec = format!("{full}:refs/heads/{target}");
 	git(repo, &["fetch", ".", &refspec])?;
-	Ok(toast(format!("Fast-forwarded {target} to {source}")))
+	Ok(toast(tr!("outcome.fast-forward-to", target = target, source = source)))
 }
 
 /// Creates a lightweight, annotated or (per [`GitConfig::sign_tags`])
@@ -754,7 +795,7 @@ fn create_tag(
 	message: Option<&str>,
 ) -> Result<Outcome, GitError> {
 	let name = ref_name(repo, name, "tag")?;
-	let at = required(at, "commit")?;
+	let at = required(at, "error.empty-commit")?;
 	let message = message.map(str::trim).filter(|message| !message.is_empty());
 	let mut args = vec!["tag"];
 	if repo.config.sign_tags {
@@ -764,7 +805,7 @@ fn create_tag(
 	}
 	args.extend([name, at]);
 	git(repo, &args)?;
-	Ok(toast(format!("Created tag {name}")))
+	Ok(toast(tr!("outcome.created-tag", name = name)))
 }
 
 /// Stashes tracked and untracked changes.
@@ -776,16 +817,16 @@ fn stash(repo: &Repo, message: Option<&str>) -> Result<Outcome, GitError> {
 	}
 	let out = git(repo, &args)?;
 	if out.contains("No local changes to save") {
-		return Ok(toast("No local changes to stash"));
+		return Ok(toast(tr!("outcome.nothing-to-stash")));
 	}
-	Ok(toast("Stashed changes"))
+	Ok(toast(tr!("outcome.stashed")))
 }
 
 /// `git stash <verb> stash@{index}`.
-fn stash_entry(repo: &Repo, verb: &str, index: usize, past: &str) -> Result<Outcome, GitError> {
+fn stash_entry(repo: &Repo, verb: &str, index: usize, message: &str) -> Result<Outcome, GitError> {
 	let entry = format!("stash@{{{index}}}");
 	git(repo, &["stash", verb, &entry])?;
-	Ok(toast(format!("{past} {entry}")))
+	Ok(toast(tr!(message, entry = entry)))
 }
 
 /// `git fetch --all [--prune]`.
@@ -794,7 +835,7 @@ fn fetch(repo: &Repo, prune: bool) -> Result<Outcome, GitError> {
 	if prune {
 		args.push("--prune");
 	}
-	simple(repo, &args, "Fetched all remotes")
+	simple(repo, &args, tr!("outcome.fetched"))
 }
 
 /// Integrates the upstream per `mode`.
@@ -810,14 +851,14 @@ fn pull(repo: &Repo, mode: PullMode) -> Result<Outcome, GitError> {
 	if repo.config.sign_commits && mode != PullMode::FastForwardOnly {
 		args.push("-S");
 	}
-	head_move(repo, &args, "pull", ResetMode::Hard)
+	head_move(repo, &args, HeadMove::Pull, ResetMode::Hard)
 }
 
 /// Pushes the current branch to its upstream, or to the default remote
 /// under the same name, setting the upstream.
 fn push(repo: &Repo, force: bool) -> Result<Outcome, GitError> {
 	let branch = current_branch(repo)?
-		.ok_or_else(|| GitError::Invalid(String::from("HEAD is detached: nothing to push")))?;
+		.ok_or_else(|| GitError::Invalid(tr!("error.detached-push").into_owned()))?;
 	let remote = config_value(repo, &format!("branch.{branch}.remote"))?;
 	let merge = config_value(repo, &format!("branch.{branch}.merge"))?;
 	let mut args = vec![String::from("push")];
@@ -836,7 +877,7 @@ fn push(repo: &Repo, force: bool) -> Result<Outcome, GitError> {
 		},
 	};
 	let args: Vec<&str> = args.iter().map(String::as_str).collect();
-	simple(repo, &args, &format!("Pushed {branch} to {remote}"))
+	simple(repo, &args, tr!("outcome.pushed", branch = &branch, remote = &remote))
 }
 
 /// `origin`, else the only remote.
@@ -850,8 +891,8 @@ fn default_remote(repo: &Repo) -> Result<String, GitError> {
 	match remotes.as_slice() {
 		_ if remotes.contains(&"origin") => Ok(String::from("origin")),
 		[only] => Ok((*only).to_owned()),
-		[] => Err(GitError::Invalid(String::from("no remote is configured"))),
-		_ => Err(GitError::Invalid(String::from("no upstream and no remote named origin"))),
+		[] => Err(GitError::Invalid(tr!("error.no-remote").into_owned())),
+		_ => Err(GitError::Invalid(tr!("error.no-upstream").into_owned())),
 	}
 }
 
@@ -873,22 +914,22 @@ fn add_remote(
 	url: &str,
 	push_url: Option<&str>,
 ) -> Result<Outcome, GitError> {
-	let name = required(name, "remote name")?;
-	let url = required(url, "remote URL")?;
+	let name = required(name, "error.empty-remote-name")?;
+	let url = required(url, "error.empty-remote-url")?;
 	git(repo, &["remote", "add", name, url])?;
 	if let Some(push_url) = push_url.map(str::trim).filter(|url| !url.is_empty()) {
 		git(repo, &["remote", "set-url", "--push", name, push_url])?;
 	}
 	git(repo, &["fetch", name])?;
-	Ok(toast(format!("Added remote {name}")))
+	Ok(toast(tr!("outcome.added-remote", name = name)))
 }
 
 /// Writes commit `id` as a mailbox patch to `dest`.
 fn save_patch(repo: &Repo, id: &str, dest: &Path) -> Result<Outcome, GitError> {
-	let id = required(id, "commit")?;
+	let id = required(id, "error.empty-commit")?;
 	let patch = repo.git_bytes(&["format-patch", "-1", id, "--stdout"], None)?;
 	std::fs::write(dest, patch)?;
-	Ok(toast(format!("Saved patch to {}", dest.display())))
+	Ok(toast(tr!("outcome.saved-patch", path = stencil_i18n::Arg::display(&dest.display()))))
 }
 
 /// The operation git is in the middle of, from the marker files in the git
@@ -912,12 +953,12 @@ fn in_progress(repo: &Repo) -> Result<Option<OperationKind>, GitError> {
 /// Continues (`proceed`) or aborts the in-progress operation.
 fn resume(repo: &Repo, proceed: bool) -> Result<Outcome, GitError> {
 	let kind = in_progress(repo)?.ok_or_else(|| {
-		GitError::Invalid(String::from("no merge, rebase, cherry-pick or revert is in progress"))
+		GitError::Invalid(tr!("error.no-operation").into_owned())
 	})?;
 	let name = kind.as_str();
 	if !proceed {
 		git(repo, &[name, "--abort"])?;
-		return Ok(toast(format!("Aborted {name}")));
+		return Ok(toast(tr!("outcome.aborted", operation = kind.label())));
 	}
 	if kind == OperationKind::Merge {
 		let mut args = vec!["commit", "--no-edit"];
@@ -928,30 +969,35 @@ fn resume(repo: &Repo, proceed: bool) -> Result<Outcome, GitError> {
 	} else {
 		git(repo, &[name, "--continue"])?;
 	}
-	Ok(toast(format!("Continued {name}")))
+	Ok(toast(tr!("outcome.continued", operation = kind.label())))
 }
 
 /// `git lfs <op>` (`push --all` to the upstream remote).
 fn lfs(repo: &Repo, op: LfsOp) -> Result<Outcome, GitError> {
-	let message = format!("git lfs {} finished", op.as_str());
+	let command = match op {
+		LfsOp::Checkout => "git lfs checkout",
+		LfsOp::Pull => "git lfs pull",
+		LfsOp::Push => "git lfs push",
+		LfsOp::Prune => "git lfs prune",
+	};
+	let message = tr!("outcome.lfs-finished", command = command);
 	if op == LfsOp::Push {
 		let remote = upstream_remote(repo)?;
-		return simple(repo, &["lfs", "push", "--all", &remote], &message);
+		return simple(repo, &["lfs", "push", "--all", &remote], message);
 	}
-	simple(repo, &["lfs", op.as_str()], &message)
+	simple(repo, &["lfs", op.as_str()], message)
 }
 
 /// `git lfs track|untrack <pattern>`.
-fn lfs_pattern(repo: &Repo, verb: &str, pattern: &str) -> Result<Outcome, GitError> {
-	let pattern = required(pattern, "LFS pattern")?;
-	let message = format!("LFS {verb}ed {pattern}");
-	simple(repo, &["lfs", verb, pattern], &message)
+fn lfs_pattern(repo: &Repo, verb: &str, pattern: &str, message: &str) -> Result<Outcome, GitError> {
+	let pattern = required(pattern, "error.empty-lfs-pattern")?;
+	simple(repo, &["lfs", verb, pattern], tr!(message, pattern = pattern))
 }
 
 /// Writes the git-flow config and creates the develop branch (at the main
 /// branch, else `HEAD`) when missing.
 fn gitflow_init(repo: &Repo, flow: &Gitflow) -> Result<Outcome, GitError> {
-	let main = required(&flow.main, "main branch")?;
+	let main = required(&flow.main, "error.empty-main-branch")?;
 	let develop = ref_name(repo, &flow.develop, "branch")?;
 	for (key, value) in [
 		("gitflow.branch.master", main),
@@ -969,11 +1015,11 @@ fn gitflow_init(repo: &Repo, flow: &Gitflow) -> Result<Outcome, GitError> {
 			"HEAD"
 		};
 		if rev(repo, start)?.is_none() {
-			return Err(GitError::Invalid(format!("cannot create {develop}: {start} has no commits")));
+			return Err(GitError::Invalid(tr!("error.gitflow-no-start", develop = develop, start = start)));
 		}
 		git(repo, &["branch", develop, start])?;
 	}
-	Ok(toast("Initialized git-flow"))
+	Ok(toast(tr!("outcome.initialized-gitflow")))
 }
 
 /// `git sparse-checkout set` with whitespace-separated paths (disables when
@@ -982,9 +1028,9 @@ fn sparse_set(repo: &Repo, paths: &str) -> Result<Outcome, GitError> {
 	let mut args = vec!["sparse-checkout", "set"];
 	args.extend(paths.split_whitespace());
 	if args.len() == 2 {
-		return simple(repo, &["sparse-checkout", "disable"], "Disabled sparse checkout");
+		return simple(repo, &["sparse-checkout", "disable"], tr!("outcome.disabled-sparse"));
 	}
-	simple(repo, &args, "Updated sparse checkout")
+	simple(repo, &args, tr!("outcome.updated-sparse"))
 }
 
 #[cfg(test)]
@@ -1229,6 +1275,10 @@ pub mod tests {
 		};
 		let outcome = t.exec(op);
 		assert!(outcome.message.ends_with("and pushed"), "{}", outcome.message);
+		assert_eq!(
+			outcome.commit,
+			Some(crate::ops::CommitOutcome { id: t.head(), amend: false, push: Some(true) })
+		);
 		let bare = Repo { root: origin, config: GitConfig::default() };
 		assert_eq!(bare.git(&["rev-parse", "main"]).unwrap().trim(), t.head());
 	}
@@ -1520,7 +1570,7 @@ pub mod tests {
 		t.exec(Op::Stash(None));
 		t.exec(Op::StashDrop(0));
 		assert!(t.git(&["stash", "list"]).is_empty());
-		assert_eq!(t.exec(Op::Stash(None)).message, "No local changes to stash");
+		assert_eq!(t.exec(Op::Stash(None)).message, tr!("outcome.nothing-to-stash"));
 
 		t.write("u1.txt", "1\n");
 		t.write("u2.txt", "2\n");

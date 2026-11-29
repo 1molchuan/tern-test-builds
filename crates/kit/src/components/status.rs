@@ -29,11 +29,11 @@ impl DotState {
 	}
 
 	/// The accessible name of an untitled dot.
-	const fn name(self) -> &'static str {
+	fn name(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Idle => "Idle",
-			Self::Live => "Live",
-			Self::Done => "Done",
+			Self::Idle => stencil_i18n::tr!("status.idle"),
+			Self::Live => stencil_i18n::tr!("status.live"),
+			Self::Done => stencil_i18n::tr!("status.done"),
 		}
 	}
 }
@@ -256,7 +256,7 @@ impl<A: 'static> Component<A> for StatusBar {
 	fn mount(self, ui: &mut Ui<A>, parent: NodeId) -> StatusBarHandle {
 		let root = ui.create(Tag::Footer);
 		ui.add_class(root, "kit-statusbar");
-		ui.set_attr(root, "aria-label", "Status");
+		ui.set_attr(root, "aria-label", stencil_i18n::tr!("status.status"));
 		let group = |ui: &mut Ui<A>| {
 			let node = ui.create(Tag::Div);
 			ui.add_class(node, "sb-grp");

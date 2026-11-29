@@ -13,6 +13,8 @@
 
 use std::fmt::Write as _;
 
+use stencil_i18n::tr;
+
 use crate::{
 	GitError, Repo,
 	model::{Record, ResetMode},
@@ -35,7 +37,7 @@ pub fn undo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 				None => Ok(()),
 				Some(tip) if tip == *target => delete(repo, branch),
 				Some(_) => {
-					Err(GitError::Invalid(format!("kept {branch}: it has moved since it was created")))
+					Err(GitError::Invalid(tr!("error.undo-moved-branch", branch = branch)))
 				},
 			}
 		},

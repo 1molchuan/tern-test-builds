@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "දෝෂ විනිශ්චය පහසුකම් සකසා නැත (`stencil_trace::init`)"
+no_log_directory = "ලොග් ෆෝල්ඩරයක් නැත ({variable} සකසන්න)"
+already_recording = "දැනටමත් {path} වෙත පටිගත වෙමින් පවතී"
+finishing = "අවසන් ප්‍රොෆයිලය තවමත් ලියමින් පවතී"
+no_writer = "ලිවීම සඳහා ත්‍රෙඩ් එකක් නැත: {detail}"

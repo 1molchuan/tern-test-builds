@@ -83,6 +83,8 @@ mod frame;
 pub mod glyphs;
 pub mod headless;
 mod host;
+/// The compiled translations for the UI engine.
+pub mod i18n;
 pub mod input;
 mod items;
 pub mod layout;

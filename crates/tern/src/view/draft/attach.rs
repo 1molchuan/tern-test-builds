@@ -32,6 +32,7 @@
 //! Pictures decode off the window's thread (once per blob while the editor
 //! is open; [`poll`] takes them in).
 
+use stencil_i18n::tr;
 use std::sync::Arc;
 
 use stencil_code::{Atom, AtomHover, AtomKind, Mode};
@@ -384,8 +385,8 @@ fn relist(app: &mut Tern) {
 		if a.expansion.is_some() {
 			let label = a.label.clone();
 			ui!(ui, r.root =>
-				<button class="tn-draft-att-expand" title="Put the pasted text in place of its label"
-					on:click={move |app: &mut Tern, _: &mut Event| expand(app, &label)}>"Expand"</button>
+				<button class="tn-draft-att-expand" title={tr!("blocks.draft.put_the_pasted_text_in_place_of_its_label")}
+					on:click={move |app: &mut Tern, _: &mut Event| expand(app, &label)}>{tr!("blocks.draft.expand")}</button>
 			);
 		}
 		open.att.cards.push(Card {
@@ -431,12 +432,9 @@ fn marks(app: &mut Tern) {
 		card.gone = gone;
 		ui.toggle_class(card.root, "gone", gone);
 		let title = if gone {
-			format!(
-				"{} is not in the text: it is dropped when the draft goes back. Click to put it back",
-				card.label
-			)
+			tr!("blocks.draft.label_is_not_in_the_text_it_is_dropped", label = &card.label)
 		} else {
-			format!("Select {} in the text", card.label)
+			tr!("blocks.draft.select_label_in_the_text", label = &card.label)
 		};
 		ui.set_attr(card.main, "title", title);
 	}
@@ -915,8 +913,8 @@ fn expired(app: &mut Tern) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		ToastLevel::Info,
-		"Nothing was attached",
-		"The program didn't take what was pasted or dropped",
+		&tr!("blocks.draft.nothing_was_attached"),
+		&tr!("blocks.draft.the_program_didn_t_take_what_was_pasted_or"),
 	);
 	app.render();
 }

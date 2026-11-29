@@ -132,7 +132,7 @@ impl Native for Spec {
 fn name(input: &mut Parser<'_>) -> PResult<String> {
 	let name = input.expect_ident_cloned()?;
 	if !name.starts_with("--") || name.len() <= 2 {
-		return invalid("bridge names start with --");
+		return invalid(stencil_i18n::tr!("css.bridge-name"));
 	}
 	Ok(name.to_string())
 }
@@ -157,7 +157,7 @@ fn parse_bridge(input: &mut Parser<'_>) -> PResult<Value> {
 			.into_iter()
 			.find(|side| word.eq_ignore_ascii_case(side.name()));
 		let Some(side) = side else {
-			return invalid("expected a bridge side");
+			return invalid(stencil_i18n::tr!("css.bridge-side"));
 		};
 		let fillet = grammar::positive_length(i, false)?;
 		let reach = grammar::positive_length(i, false)?;

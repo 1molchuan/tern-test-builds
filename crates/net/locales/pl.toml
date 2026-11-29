@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "nie można obsłużyć protokołu bench"
+serving = "obsługa {protocol} na udp {bound}; Ctrl-C zatrzymuje"
+udp_way = "{flag} musi być sposobem {scheme}"
+
+[cli]
+bind = "nie można powiązać węzła"
+cause = "  ponieważ: {error}"
+cold_connects = "{samples} zimnych połączeń z {node} przez {way}"
+connect = "nie można połączyć się z serwerem"
+echoes = "{samples} ech na jednym połączeniu"
+field_help = "WAY to {udp} lub {relay} (wycofany {iroh} jest odczytywany jako {relay}). Klient wybierający\n{relay} bez {relay_flag} używa przekaźnika Stencil; {ca_flag} przypina certyfikat DER lub PEM w\nmiejsce magazynu zaufania systemu operacyjnego; adres URL przekaźnika {http} (przekaźnik testowy) otrzymuje zwykłe łącze.\n{name_flag} oznacza proces dla runbooka (który zabija na jego podstawie) i nadaje nazwy liniom wyjściowym wiersza."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag} musi wynosić co najmniej 1"
+key = "nie można utworzyć ani wczytać klucza węzła"
+needs_value = "{flag} wymaga wartości"
+no_command = "brak polecenia"
+one_of = "{flag} jest jednym z {choices}"
+receive_bytes = "{bytes} bajtów z powrotem z serwera przez jeden strumień"
+required = "{command} wymaga {flag}"
+runtime = "nie można uruchomić środowiska wykonawczego: {error}"
+send_bytes = "{bytes} bajtów przez jeden strumień"
+stream = "nie można otworzyć strumienia"
+unexpected = "nieoczekiwany {flag}"
+unknown_command = "nieznane polecenie {command}"
+unknown_flag = "nieznana flaga {flag}"
+usage = "użycie:"
+
+[cli.field]
+alpns = "{flag} wynosi od 1 do {maximum}"
+blob_interval = "{flag} musi być większe niż 0"
+cert_file = "nie można odczytać ani zapisać certyfikatu {path}"
+cert_pem = "brak certyfikatu w {path}"
+frame_limit = "ramka ma co najwyżej {size} bajtów"
+link_down = "łącze nie podniosło się w ciągu {duration}"
+listen = "nie można obsłużyć protokołu"
+metrics = "nie można zapisać pliku metryk"
+no_peers = "brak peerów"
+only_none = "{flag} {value}: tylko {none}"
+pause = "pauza musi zakończyć się przed {flag}"
+peer_no_way = "brak sposobu połączenia z {node}"
+peers_file = "nie można odczytać pliku peerów {path}"
+proxy_bind = "nie można powiązać serwera proxy"
+relay = "nie można uruchomić przekaźnika UDP"
+send_bytes = "{bytes} bajtów w jednym strumieniu, przez co najwyżej {limit}"
+silent = "nic nie usłyszano na łączu w ciągu {duration}"
+stdout = "nie można zapisać na standardowe wyjście"
+task = "pomiar nie powiódł się"
+tried = "  próbowano {way}: {error}"
+
+[connect]
+busy = "węzeł równorzędny jest zajęty na {alpn}"
+closed = "ten węzeł jest wyłączony"
+no_protocol = "węzeł równorzędny nie obsługuje {alpn}"
+no_ways = "nie znany jest żaden sposób połączenia z węzłem"
+not_serving = "węzeł równorzędny nie obsługuje teraz {alpn}"
+refused = "odrzucone przez węzeł równorzędny: {reason}"
+unreachable = "nieosiągalny na {count} sposobów"
+
+[frame]
+too_large = "ramka zbyt duża"
+
+[join]
+denied = "cel odmówił: {reason}"
+exporter = "brak eksportera TLS w połączeniu"
+malformed = "cel wysłał nieprawidłową wiadomość"
+sign = "klucz nie mógł podpisać"
+stream = "strumień dołączania nie powiódł się"
+unexpected = "cel odpowiedział nie po kolei"
+
+[listen]
+already_claimed = "protokół jest już obsługiwany przez aktywne nasłuchiwanie"
+closed = "węzeł jest wyłączony"
+not_declared = "protokół nie został zadeklarowany przy wiązaniu węzła"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "identyfikator węzła: 64 cyfr szesnastkowych lub 32 bajty"
+invalid_encoding = "to nie identyfikator węzła (64 cyfr szesnastkowych lub 52 znaki base32)"
+invalid_key = "to nie identyfikator węzła (brak klucza publicznego Ed25519)"
+not_ed25519 = "to nie klucz Ed25519"
+
+[parse_way]
+expected = "sposób: {udp} lub {relay}"
+invalid = "sposób to {udp} lub {relay}"
+invalid_host = "to nie host (adres IPv6 podaje się w nawiasach)"
+invalid_port = "to nie port"
+iroh_id = "to nie identyfikator węzła po {prefix}"
+no_host = "brak hosta przed portem"
+no_port = "brak portu po hoście"
+zero_port = "port 0 to nie port do wybierania"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} nie jest odciskiem {prefix}"
+no_file_name = "ścieżka znanych hostów nie ma nazwy pliku"
+not_directory = "{path} nie jest katalogiem"
+not_regular = "{path} nie jest zwykłym plikiem"
+owned_by_other = "należy do innego użytkownika"
+owned_by_uid = "należy do użytkownika o uid {uid}"
+writable_by_others = "zapisywalny dla innych (tryb {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "polityka dostępu ({rules})"
+missing = "{path} (brak: każde logowanie jest odrzucane)"
+no_rules = "brak reguł {directive}: każde logowanie jest odrzucane"
+one_rule = "1 reguła {directive}"
+own_keys = "wbudowana polityka trybu użytkownika (dowolny klucz we własnym {file})"
+rules = "{count} reguł {directive}"
+
+[proxy]
+invalid = "{var} nie wskazuje adresu URL serwera proxy"
+scheme = "{var}={proxy}: obsługiwane są tylko serwery proxy {http} i {https}"
+
+[relay]
+bad_url = "adres URL przekaźnika {url} nie jest {https} (ani {http} dla przekaźnika testowego)"
+broken = "połączenie z przekaźnikiem zostało zerwane"
+closed = "przekaźnik zamknął połączenie ({reason})"
+ended = "przekaźnik zakończył połączenie"
+https_proxy = "serwer proxy {proxy} to {https}; tylko proxy {http} może przenosić połączenie przekaźnika"
+no_id = "sposób przekaźnika wymaga identyfikatora węzła docelowego"
+no_peer = "węzeł {node} nie ma połączenia z przekaźnikiem"
+no_relay = "ten węzeł nie ma przekaźnika"
+protocol = "przekaźnik naruszył protokół"
+proxy = "serwer proxy odrzucił tunel: {status}"
+proxy_no_answer = "brak odpowiedzi"
+proxy_setting = "nie można użyć ustawienia serwera proxy"
+timeout = "przekaźnik nie odpowiedział w ciągu {duration}"
+tls = "uzgadnianie TLS z przekaźnikiem nie powiodło się"
+unreachable = "nie można połączyć się z {at}"
+untrusted = "certyfikat przekaźnika nie jest zaufany (proxy badające TLS bez zainstalowanego certyfikatu głównego?)"
+upgrade = "przekaźnik odrzucił przejście na WebSocket"
+
+[relay_frame]
+bad_body = "ramka przekaźnika typu {kind} ma nieprawidłową treść"
+truncated = "ramka przekaźnika wykracza poza koniec swojej wiadomości"
+
+[relay_hint]
+proxy = "pracujesz za proxy HTTP? przekaż usłudze {https_proxy} (oraz {no_proxy})"
+trust = "proxy badające ruch TLS (Zscaler i podobne)? zainstaluj jego certyfikat główny w systemowym magazynie zaufania (pęk kluczy System w macOS)"
+
+[ssh]
+encrypted = "zaszyfrowany; dodaj go do {agent}"
+no_agent = "brak {agent} ({socket} nieustawiony lub {config})"
+security_key = "klucz sprzętowy podpisuje przez {agent}; dodaj go tam"
+short_rsa = "klucz RSA {bits} bitów (wymagane co najmniej {minimum} bitów)"
+signature = "ssh-agent zwrócił nieużyteczny podpis {algorithm}"
+unreadable = "nieczytelny klucz publiczny: {error}"
+unsupported = "klucze {algorithm} nie są obsługiwane"
+
+[ssh_agent]
+malformed = "nieprawidłowa wiadomość ssh-agent"
+refused = "agent odmówił podpisania"
+too_large = "wiadomość zbyt duża"
+
+[tailscale]
+json = "nieprawidłowy JSON ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "nieprawidłowa odpowiedź: {head}"
+no_json = "brak JSON w odpowiedzi: {head}"
+no_principal = "węzeł równorzędny nie ma loginu ani tagu"
+not_installed = "tailscale nie jest zainstalowany (brak LocalAPI, brak CLI)"
+timeout = "przekroczono limit czasu tailscale"
+too_large = "odpowiedź zbyt duża"
+
+[tls]
+no_exporter = "brak materiału kluczowego dla tego połączenia"
+
+[way]
+connect = "nie można nawiązać połączenia"
+connection = "połączenie nie powiodło się"
+no_address = "brak adresu"
+relay = "przekaźnik nie mógł dotrzeć do węzła"
+resolve = "nie można rozwiązać {host}"
+timeout = "brak odpowiedzi w ciągu {duration}"
+tls = "nie można utworzyć konfiguracji TLS"
+wrong_key = "klucz tam to {seen}, a nie klucz węzła {expected}"

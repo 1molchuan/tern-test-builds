@@ -7,6 +7,7 @@
 //! syncs, so a moved card is the same node re-inserted, and [`glide`] glides
 //! it (and the cards making room) from where it was.
 
+use stencil_i18n::tr;
 use std::collections::HashMap;
 
 use stencil_board::{Board, Card, CardId, Date, LaneId, Span};
@@ -27,7 +28,9 @@ use crate::{
 
 /// What a lane without a heading (the cards above the file's first `##`)
 /// is called.
-pub(super) const UNTITLED: &str = "Tasks";
+pub(super) fn untitled() -> std::borrow::Cow<'static, str> {
+	tr!("blocks.board.tasks")
+}
 
 /// How long a card glides to its new place (ms).
 const GLIDE_MS: f64 = 240.0;
@@ -167,24 +170,24 @@ pub(super) struct Editor {
 /// Mounts board block `id`'s view into its pane body.
 pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock) -> BoardView {
 	let r = ui!(ui, body =>
-		<div class="tn-board" role="region" aria-label="Board"
+		<div class="tn-board" role="region" aria-label={tr!("blocks.board.board")}
 			on:pointerdown={move |app: &mut Tern, ev| super::pressed(app, id, ev)}>
-			<div ref=bar class="bd-bar" aria-label="Board">
+			<div ref=bar class="bd-bar" aria-label={tr!("blocks.board.board")}>
 				<span class="bd-ic" aria-hidden="true"><i:kanban/></span>
 				<span ref=loc class="bd-loc"><span ref=dir class="bd-dir"/><span ref=name class="bd-name"/></span>
-				<span ref=hint class="bd-hint" title="Written with the first change">"New file"</span>
+				<span ref=hint class="bd-hint" title={tr!("blocks.board.written_with_the_first_change")}>{tr!("blocks.board.new_file")}</span>
 				<span class="bd-sp"/>
 				<span ref=count class="bd-count"/>
 				<div ref=filter_slot on:pointerdown={|_app: &mut Tern, ev| ev.stop()}/>
 				<button ref=hide class="icon-btn bd-hb" aria-pressed="false"
 					on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::HideDone)}><i:eye-off/></button>
 				<span ref=modes class="bd-modes"/>
-				<button class="icon-btn bd-hb" aria-label="Board menu" title="Board"
+				<button class="icon-btn bd-hb" aria-label={tr!("blocks.board.board_menu")} title={tr!("blocks.board.board")}
 					on:click={move |app: &mut Tern, ev| super::more_menu(app, id, ev)}><i:more/></button>
 			</div>
-			<div ref=ph_chips class="bd-ph-chips" role="tablist" aria-label="Lanes"/>
+			<div ref=ph_chips class="bd-ph-chips" role="tablist" aria-label={tr!("blocks.board.lanes")}/>
 			<div class="bd-main">
-				<div ref=lanes class="bd-lanes" tabindex="0" role="list" aria-label="Lanes"
+				<div ref=lanes class="bd-lanes" tabindex="0" role="list" aria-label={tr!("blocks.board.lanes")}
 					on:pointerdown={move |app: &mut Tern, ev| drag::press(app, id, ev)}
 					on:pointermove={move |app: &mut Tern, ev| drag::follow(app, id, ev)}
 					on:pointerup={move |app: &mut Tern, ev| drag::release(app, id, ev)}
@@ -193,29 +196,29 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 					on:dblclick={move |app: &mut Tern, ev| ops::double_click(app, id, ev)}>
 					<div ref=empty/>
 					<button ref=add_lane class="bd-add-lane" tabindex="-1"
-						on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::NewLane)}><i:plus/>"Add lane"</button>
+						on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::NewLane)}><i:plus/>{tr!("blocks.board.add_lane")}</button>
 				</div>
-				<aside ref=sheet class="bd-sheet" aria-label="Card details">
+				<aside ref=sheet class="bd-sheet" aria-label={tr!("blocks.board.card_details")}>
 					<div class="bd-sh-head">
 						<span ref=sh_lane class="bd-sh-lane"/>
 						<span class="bd-sp"/>
-						<button class="icon-btn bd-hb" title="Close  esc" aria-label="Close details"
+						<button class="icon-btn bd-hb" title={tr!("blocks.board.close_esc")} aria-label={tr!("blocks.board.close_details")}
 							on:click={move |app: &mut Tern, _| ops::close_details(app, id)}><i:x/></button>
 					</div>
 					<div class="bd-sh-body">
 						<div class="bd-sh-top">
-							<button ref=sh_check class="bd-ck" role="checkbox" aria-checked="false" aria-label="Done"
+							<button ref=sh_check class="bd-ck" role="checkbox" aria-checked="false" aria-label={tr!("blocks.board.done")}
 								on:click={move |app: &mut Tern, _| ops::toggle_details(app, id)}><i:check/></button>
-							<input ref=sh_title class="bd-sh-title" type="text" spellcheck="true" aria-label="Title"
+							<input ref=sh_title class="bd-sh-title" type="text" spellcheck="true" aria-label={tr!("blocks.board.title")}
 								on:keydown={move |app: &mut Tern, ev| ops::sheet_title_key(app, id, ev)}/>
-							<textarea ref=sh_ptitle class="bd-ph-title" rows="1" spellcheck="true" aria-label="Title"
+							<textarea ref=sh_ptitle class="bd-ph-title" rows="1" spellcheck="true" aria-label={tr!("blocks.board.title")}
 								on:keydown={move |app: &mut Tern, ev| ops::sheet_title_key(app, id, ev)}/>
 						</div>
 						<div ref=sh_chips class="bd-sh-chips"/>
 						<div ref=sh_subs_l class="bd-ph-label"/>
-						<div ref=sh_subs class="bd-sh-subs" role="group" aria-label="Subtasks"/>
+						<div ref=sh_subs class="bd-sh-subs" role="group" aria-label={tr!("blocks.board.subtasks")}/>
 						<div ref=sh_add class="bd-ph-add"/>
-						<div class="bd-sh-label">"Notes"</div>
+						<div class="bd-sh-label">{tr!("blocks.board.notes")}</div>
 						<div ref=notes_slot class="bd-notes-slot"/>
 					</div>
 				</aside>
@@ -225,8 +228,8 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 		</div>
 	);
 	let filter = SearchField::default()
-		.label("Filter cards")
-		.placeholder("Filter")
+		.label(tr!("blocks.board.filter_cards"))
+		.placeholder(tr!("blocks.board.filter"))
 		.on_input(move |app: &mut Tern, text| ops::filtered(app, id, text))
 		.on_escape(move |app: &mut Tern| ops::clear_filter(app, id))
 		.mount(ui, r.filter_slot);
@@ -235,8 +238,8 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 		ops::filter_key(app, id, ev);
 	});
 	let notes = TextArea::default()
-		.label("Notes")
-		.placeholder("Notes in Markdown; - [ ] lines are subtasks")
+		.label(tr!("blocks.board.notes"))
+		.placeholder(tr!("blocks.board.notes_in_markdown_lines_are_subtasks"))
 		.submit_policy(SubmitPolicy::Never)
 		.on_input(move |app: &mut Tern, _| ops::notes_typed(app, id))
 		.mount(ui, r.notes_slot);
@@ -283,12 +286,12 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 		})
 		.mount(ui, r.modes);
 	ui.add_class(modes.root, "mode-seg");
-	ui.set_attr(modes.root, "aria-label", "Show as");
+	ui.set_attr(modes.root, "aria-label", tr!("blocks.board.show_as"));
 	ui.set_attr(modes.root, "title", super::chord_title(BoardChord::SwitchView));
 	let empty = stencil_kit::Empty::default()
 		.icon(Icon::Kanban)
-		.title("No lanes yet")
-		.body("Lanes are the file's ## headings; cards are the list items under them.")
+		.title(tr!("blocks.board.no_lanes_yet"))
+		.body(tr!("blocks.board.lanes_are_the_file_s_headings_cards_are_the"))
 		.skin(stencil_kit::EmptySkin {
 			root: "bd-empty",
 			icon: "bd-ring",
@@ -299,10 +302,10 @@ pub(super) fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &BoardBlock
 		})
 		.mount_into(ui, r.empty);
 	ui!(ui, empty.actions =>
-		<button class="btn" on:click={move |app: &mut Tern, _| ops::start_lanes(app, id)}>"Todo · Doing · Done"</button>
+		<button class="btn" on:click={move |app: &mut Tern, _| ops::start_lanes(app, id)}>{tr!("blocks.board.todo_doing_done")}</button>
 	);
 	ui!(ui, empty.actions =>
-		<button class="btn quiet" on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::NewLane)}><i:plus/>"Add lane"</button>
+		<button class="btn quiet" on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::NewLane)}><i:plus/>{tr!("blocks.board.add_lane")}</button>
 	);
 	BoardView {
 		id,
@@ -500,9 +503,9 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 	let count = if !view.query.trim().is_empty() {
 		format!("{shown} of {}", open + done)
 	} else if block.hide_done && done > 0 {
-		format!("{open} open · {done} done hidden")
+		tr!("blocks.board.open_open_done_done_hidden", open = open, done = done)
 	} else {
-		format!("{open} open · {done} done")
+		tr!("blocks.board.open_open_done_done", open = open, done = done)
 	};
 	ui.set_text(bar.count, &count);
 	ui.toggle_class(bar.hide, "on", block.hide_done);
@@ -517,7 +520,7 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 	ui.toggle_class(view.root, "list", block.view == View::List || view.phone);
 	ui.toggle_class(view.root, "phone", view.phone);
 	ui.toggle_class(view.root, "filtering", !view.query.is_empty());
-	ui.set_attr(view.root, "aria-label", format!("Board {}", block.name()));
+	ui.set_attr(view.root, "aria-label", tr!("blocks.board.board_name", name = block.name()));
 }
 
 /// The card over the body while the board can't show: loading (skeleton
@@ -530,7 +533,7 @@ fn sync_state(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 	match &view.phase {
 		Phase::Ready => {},
 		Phase::Loading => {
-			let r = ui!(ui, card => <div class="bd-skel" aria-label="Loading"/>);
+			let r = ui!(ui, card => <div class="bd-skel" aria-label={tr!("blocks.board.loading")}/>);
 			for cards in [3, 2, 1] {
 				let lane = ui!(ui, r.root => <div class="bd-skel-lane"><i class="bd-skel-h"/></div>);
 				for _ in 0..cards {
@@ -539,7 +542,7 @@ fn sync_state(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 			}
 		},
 		Phase::Failed(reason) => {
-			let title = format!("Couldn't read {}", block.name());
+			let title = tr!("blocks.board.couldn_t_read_name", name = block.name());
 			let reason = reason.clone();
 			let empty = Component::mount(
 				stencil_kit::Empty::default()
@@ -562,10 +565,10 @@ fn sync_state(ui: &mut Ui<Tern>, view: &BoardView, block: &BoardBlock) {
 				ui.add_class(icon, "bad");
 			}
 			ui!(ui, empty.actions =>
-				<button class="btn" on:click={move |app: &mut Tern, _| ops::retry(app, id)}>"Retry"</button>
+				<button class="btn" on:click={move |app: &mut Tern, _| ops::retry(app, id)}>{tr!("blocks.board.retry")}</button>
 			);
 			ui!(ui, empty.actions =>
-				<button class="btn quiet" on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::OpenMarkdown)}>"Open as Markdown"</button>
+				<button class="btn quiet" on:click={move |app: &mut Tern, _| super::chord_in(app, id, BoardChord::OpenMarkdown)}>{tr!("blocks.board.open_as_markdown")}</button>
 			);
 		},
 	}
@@ -611,7 +614,7 @@ fn sync_editor(ui: &mut Ui<Tern>, view: &mut BoardView) {
 				return;
 			};
 			ui.add_class(nodes.root, "editing");
-			let input = field(ui, nodes.main, "Card title", &text);
+			let input = field(ui, nodes.main, &tr!("blocks.board.card_title"), &text);
 			ui.insert_before(nodes.main, input, Some(nodes.title));
 			(input, None)
 		},
@@ -619,7 +622,7 @@ fn sync_editor(ui: &mut Ui<Tern>, view: &mut BoardView) {
 			let r = ui!(ui, view.ghosts =>
 				<div class="bd-card draft editing"><span class="bd-ck" aria-hidden="true"/><div ref=main class="bd-cm"/></div>
 			);
-			(field(ui, r.main, "New card", ""), Some(r.root))
+			(field(ui, r.main, &tr!("blocks.board.new_card"), ""), Some(r.root))
 		},
 		Edit::Lane(lane) => {
 			let (Some(nodes), Some(title)) =
@@ -630,7 +633,7 @@ fn sync_editor(ui: &mut Ui<Tern>, view: &mut BoardView) {
 			};
 			let title = title.unwrap_or_default();
 			ui.add_class(nodes.head, "editing");
-			let input = field(ui, nodes.head, "Lane title", &title);
+			let input = field(ui, nodes.head, &tr!("blocks.board.lane_title"), &title);
 			ui.insert_before(nodes.head, input, Some(nodes.title));
 			(input, None)
 		},
@@ -638,7 +641,7 @@ fn sync_editor(ui: &mut Ui<Tern>, view: &mut BoardView) {
 			let r = ui!(ui, view.ghosts =>
 				<section class="bd-lane draft"><header ref=head class="bd-lh editing"/><div class="bd-cards"/></section>
 			);
-			(field(ui, r.head, "New lane", ""), Some(r.root))
+			(field(ui, r.head, &tr!("blocks.board.new_lane"), ""), Some(r.root))
 		},
 	};
 	view.editor = Some(Editor { edit, input, draft });
@@ -676,8 +679,11 @@ fn sync_lanes(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 	for (l, lane) in view.board.lanes.iter().enumerate() {
 		let nodes = &view.lanes[l];
 		let shown = &view.visible[l];
-		let title = lane.title.as_deref().unwrap_or(UNTITLED);
-		ui.set_text(nodes.title, title);
+		let title = match &lane.title {
+			Some(title) => std::borrow::Cow::Borrowed(title.as_str()),
+			None => untitled(),
+		};
+		ui.set_text(nodes.title, &title);
 		ui.toggle_class(nodes.title, "untitled", lane.title.is_none());
 		// A plain checklist (one lane, no heading) needs no section header.
 		ui.toggle_class(nodes.root, "solo", lanes == 1 && lane.title.is_none());
@@ -686,7 +692,7 @@ fn sync_lanes(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 		ui.toggle_class(nodes.root, "folded", view.folded.contains(&lane.id));
 		ui.toggle_class(nodes.root, "cur", view.cursor.is_none() && view.lane == l);
 		ui.toggle_class(nodes.root, "vacant", shown.is_empty());
-		ui.set_attr(nodes.root, "aria-label", format!("{title}, {} cards", shown.len()));
+		ui.set_attr(nodes.root, "aria-label", tr!("blocks.board.title_count_cards", title = &title, count = shown.len()));
 		let mut kids = Vec::with_capacity(shown.len() + 1);
 		for &card in shown {
 			let Some(c) = lane.cards.iter().find(|c| c.id == card) else {
@@ -740,17 +746,17 @@ fn mount_lane(ui: &mut Ui<Tern>, parent: NodeId, lane: LaneId) -> LaneNodes {
 	let r = ui!(ui, parent =>
 		<section class="bd-lane" role="listitem">
 			<header ref=head class="bd-lh">
-				<button class="icon-btn bd-fold" tabindex="-1" aria-label="Fold section"><i:chev/></button>
+				<button class="icon-btn bd-fold" tabindex="-1" aria-label={tr!("blocks.board.fold_section")}><i:chev/></button>
 				<span ref=title class="bd-lt"/>
 				<span ref=count class="bd-ln"/>
-				<span class="bd-ldone" title="Done lane: cards moved here are marked done"><i:check/></span>
+				<span class="bd-ldone" title={tr!("blocks.board.done_lane_cards_moved_here_are_marked_done")}><i:check/></span>
 				<span class="bd-sp"/>
-				<button class="icon-btn bd-lb bd-lplus" tabindex="-1" aria-label="New card at the top"
-					title="New card at the top"><i:plus/></button>
-				<button class="icon-btn bd-lb bd-lmore" tabindex="-1" aria-label="Lane menu" title="Lane"><i:more/></button>
+				<button class="icon-btn bd-lb bd-lplus" tabindex="-1" aria-label={tr!("blocks.board.new_card_at_the_top")}
+					title={tr!("blocks.board.new_card_at_the_top")}><i:plus/></button>
+				<button class="icon-btn bd-lb bd-lmore" tabindex="-1" aria-label={tr!("blocks.board.lane_menu")} title={tr!("blocks.board.lane")}><i:more/></button>
 			</header>
 			<div ref=cards class="bd-cards" role="list"/>
-			<button class="bd-add" tabindex="-1"><i:plus/>"Add card"</button>
+			<button class="bd-add" tabindex="-1"><i:plus/>{tr!("blocks.board.add_card")}</button>
 		</section>
 	);
 	LaneNodes {
@@ -767,7 +773,7 @@ fn mount_lane(ui: &mut Ui<Tern>, parent: NodeId, lane: LaneId) -> LaneNodes {
 fn mount_card(ui: &mut Ui<Tern>, parent: NodeId) -> CardNodes {
 	let r = ui!(ui, parent =>
 		<div class="bd-card" role="listitem">
-			<button ref=check class="bd-ck" role="checkbox" aria-checked="false" tabindex="-1" aria-label="Done"><i:check/></button>
+			<button ref=check class="bd-ck" role="checkbox" aria-checked="false" tabindex="-1" aria-label={tr!("blocks.board.done")}><i:check/></button>
 			<div ref=main class="bd-cm">
 				<div ref=title class="bd-ct"/>
 				<div ref=meta class="bd-cmeta"/>
@@ -803,7 +809,7 @@ fn fill_card(ui: &mut Ui<Tern>, nodes: &mut CardNodes, card: &Card, today: Date)
 	title_spans(ui, nodes.title, &meta.spans);
 	ui.toggle_class(nodes.title, "untitled", meta.spans.is_empty());
 	if meta.spans.is_empty() {
-		ui.append_text(nodes.title, "Untitled");
+		ui.append_text(nodes.title, &tr!("blocks.board.untitled"));
 	}
 	ui.clear_children(nodes.meta);
 	chips(ui, nodes.meta, &meta.tags, meta.due, today);
@@ -813,15 +819,15 @@ fn fill_card(ui: &mut Ui<Tern>, nodes: &mut CardNodes, card: &Card, today: Date)
 			nodes.meta,
 			"bd-subs",
 			Some(stencil_tern_icons::Icon::ListChecks),
-			&format!("{done}/{all}"),
+			&tr!("blocks.board.done_all", done = done, all = all),
 		);
 		ui.toggle_class(chip, "all", done == all);
-		ui.set_attr(chip, "title", format!("{done} of {all} subtasks done"));
+		ui.set_attr(chip, "title", tr!("blocks.board.done_of_all_subtasks_done", done = done, all = all));
 	}
 	if key.notes {
 		let chip = chip(ui, nodes.meta, "bd-notes", Some(stencil_tern_icons::Icon::Note), "");
-		ui.set_attr(chip, "title", "Has notes");
-		ui.set_attr(chip, "aria-label", "Has notes");
+		ui.set_attr(chip, "title", tr!("blocks.board.has_notes"));
+		ui.set_attr(chip, "aria-label", tr!("blocks.board.has_notes"));
 	}
 	let any = !ui.children(nodes.meta).is_empty();
 	ui.toggle_class(nodes.root, "has-meta", any);
@@ -831,9 +837,9 @@ fn fill_card(ui: &mut Ui<Tern>, nodes: &mut CardNodes, card: &Card, today: Date)
 		nodes.check,
 		"title",
 		if key.done {
-			"Mark open  space"
+			tr!("blocks.board.mark_open_space")
 		} else {
-			"Mark done  space"
+			tr!("blocks.board.mark_done_space")
 		},
 	);
 	ui.set_attr(nodes.root, "aria-label", card.text.clone());
@@ -885,7 +891,7 @@ fn chip(
 fn chips(ui: &mut Ui<Tern>, parent: NodeId, tags: &[String], due: Option<Date>, today: Date) {
 	for tag in tags {
 		let node = chip(ui, parent, "bd-tag", None, tag);
-		ui.set_attr(node, "title", format!("#{tag}"));
+		ui.set_attr(node, "title", tr!("blocks.board.tag_2", tag = stencil_i18n::Arg::display(&tag)));
 	}
 	if let Some(due) = due {
 		let node =
@@ -894,7 +900,7 @@ fn chips(ui: &mut Ui<Tern>, parent: NodeId, tags: &[String], due: Option<Date>, 
 		ui.toggle_class(node, "late", days < 0);
 		ui.toggle_class(node, "today", days == 0);
 		ui.toggle_class(node, "soon", (1..=2).contains(&days));
-		ui.set_attr(node, "title", format!("Due {due}"));
+		ui.set_attr(node, "title", tr!("blocks.board.due_due", due = stencil_i18n::Arg::display(&due)));
 	}
 }
 
@@ -916,9 +922,9 @@ pub(super) fn due_label(due: Date, today: Date) -> String {
 	const MONTHS: [&str; 12] =
 		["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 	match days(due) - days(today) {
-		0 => String::from("Today"),
-		1 => String::from("Tomorrow"),
-		-1 => String::from("Yesterday"),
+		0 => tr!("blocks.board.today").into_owned(),
+		1 => tr!("blocks.board.tomorrow").into_owned(),
+		-1 => tr!("blocks.board.yesterday").into_owned(),
 		_ => {
 			let month = MONTHS[usize::from(due.month.clamp(1, 12)) - 1];
 			if due.year == today.year {
@@ -959,8 +965,8 @@ fn sync_sheet(ui: &mut Ui<Tern>, view: &mut BoardView, today: Date) {
 		.board
 		.find(card.id)
 		.and_then(|(l, _)| view.board.lanes[l].title.clone())
-		.unwrap_or_else(|| String::from(UNTITLED));
-	ui.set_text(sheet.lane, &format!("In {lane}"));
+		.unwrap_or_else(|| untitled().into_owned());
+	ui.set_text(sheet.lane, &tr!("blocks.board.in_lane", lane = stencil_i18n::Arg::display(&lane)));
 	let done = card.done();
 	ui.set_attr(sheet.check, "aria-checked", if done { "true" } else { "false" });
 	ui.toggle_class(sheet.root, "done", done);

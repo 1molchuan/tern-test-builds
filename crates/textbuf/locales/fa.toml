@@ -1,0 +1,17 @@
+[change]
+base_len = "مجموعهٔ تغییرات به {expected} بایت نیاز دارد، اما متن {actual} بایت دارد"
+char_boundary = "افست {at} روی مرز نویسه نیست"
+out_of_bounds = "ویرایش {range} از انتهای متن ({base_len} بایت) گذشته است"
+unordered = "ویرایش {range} بی‌ترتیب است یا هم‌پوشانی دارد"
+
+[encoding]
+mixed = "ترکیبی"
+restart = "{assumed} نیست: دوباره با {fallback} رمزگشایی کنید"
+
+[ot]
+base_len = "تغییر به {actual} بایت نیاز دارد، اما متن {expected} بایت داشت"
+future = "پایهٔ {base} از نسخهٔ {version} جلوتر است"
+stale = "پایهٔ {base} از {oldest} قدیمی‌تر است"
+
+[search]
+multiline = "الگوها در محدودهٔ یک خط مطابقت پیدا می‌کنند"

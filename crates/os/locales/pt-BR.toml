@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "foram recebidos mais de {limit} descritores"
+send_invalid = "o envio de descritores exige pelo menos 1 byte e aceita no máximo {limit} descritores"
+
+[permissions]
+group = "o grupo {gid}, que inclui outros membros além do usuário, tem permissão de gravação"
+others = "outros usuários têm permissão de gravação"
+owner = "o proprietário tem UID {uid} e não é o usuário nem o root"
+
+[watch]
+nul = "o caminho contém um byte NUL"
+operation = "Falha em {operation}"
+root_encoding = "a raiz não está na codificação {encoding}"

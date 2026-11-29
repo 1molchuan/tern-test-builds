@@ -16,6 +16,7 @@
 //! [`word_at`] and [`candidates`] are the pure part (tested below); the
 //! rest mounts and drives the popover.
 
+use stencil_i18n::tr;
 use stencil_db::sqlite::{
 	keywords::{FUNCTIONS, KEYWORDS},
 	lexer::{self, Kind as TokenKind},
@@ -307,7 +308,7 @@ pub fn candidates(schema: &Schema, text: &str, word: &Word, case: KeywordCase) -
 				label:  f.name.to_owned(),
 				insert: f.name.to_owned(),
 				kind:   Kind::Function,
-				detail: format!("{}{} {}", f.name, f.args, f.doc),
+				detail: format!("{}{} {}", f.name, f.args, f.doc()),
 			});
 		}
 		let mut columns: Vec<Candidate> = Vec::new();
@@ -316,7 +317,7 @@ pub fn candidates(schema: &Schema, text: &str, word: &Word, case: KeywordCase) -
 				label:  schema_name.clone(),
 				insert: sql_name(schema_name),
 				kind:   Kind::Schema,
-				detail: String::from("schema"),
+				detail: tr!("sqlite.execute_complete.schema").into_owned(),
 			});
 			let qualify = |name: &str| {
 				if schema_name == "main" {

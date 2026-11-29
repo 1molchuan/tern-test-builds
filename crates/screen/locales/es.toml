@@ -1,0 +1,103 @@
+[capture]
+disconnected = "Se desconectó la pantalla compartida"
+thread_start = "No se puede iniciar un hilo: {error}"
+
+[linux]
+no_desktop = "No hay ninguna sesión gráfica para compartir: nadie ha iniciado sesión en el escritorio de este equipo"
+
+[mac]
+accessibility_permission = "Esta Mac no permite que Tern la controle. Abre Configuración del Sistema › Privacidad y seguridad › Accesibilidad y concede permiso a Tern."
+clipboard_refused = "El portapapeles del equipo remoto rechazó el texto"
+did_not_start = "No se inició la captura de pantalla"
+disconnected = "La pantalla ya no está conectada"
+display_name = "Pantalla {number}"
+display_stopped = "La pantalla dejó de estar disponible (se desconectó, entró en reposo o se bloqueó)"
+follow_pointer = "No se puede seguir el puntero: {error}"
+no_display = "Esta Mac no tiene ninguna pantalla para compartir"
+recording_permission = "Esta Mac no permite que Tern grabe la pantalla. Abre Configuración del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, concede permiso a Tern y vuelve a intentarlo."
+sck_empty = "ScreenCaptureKit no devolvió ningún elemento"
+sck_no_answer = "ScreenCaptureKit no respondió"
+sharing_stopped = "Se dejó de compartir la pantalla en el equipo remoto"
+
+[pipewire]
+bad_format = "La transmisión de pantalla del equipo remoto usó un formato que Stencil no puede leer"
+connect_stream = "No se puede conectar a la transmisión de pantalla ({error})"
+context = "No se puede crear un contexto de PipeWire"
+create_stream = "No se puede crear un flujo de PipeWire"
+ended = "Terminó la transmisión de pantalla del equipo remoto"
+missing = "Para compartir una pantalla con Wayland se necesita PipeWire, pero no está disponible en este equipo ({error})"
+no_format = "La transmisión de pantalla del equipo remoto no ofrece ningún formato de píxel que Stencil pueda leer"
+remote = "No se puede conectar a la instancia remota de PipeWire para la pantalla"
+stream_failed = "Falló la transmisión de pantalla del equipo remoto: {error}"
+stream_name = "Pantalla compartida con Stencil"
+thread = "No se puede iniciar el hilo de PipeWire"
+thread_loop = "No se puede crear el bucle del hilo de PipeWire"
+unknown_error = "error desconocido"
+
+[portal]
+closed = "Se cerró la conexión con el portal de escritorio"
+dbus_unreachable = "No se puede acceder a D-Bus de la sesión de escritorio: {error}"
+declined = "Se rechazó la solicitud para compartir pantalla en el equipo remoto"
+display_name = "Pantalla seleccionada en el equipo remoto"
+ended = "Se dejó de compartir la pantalla en el equipo remoto"
+keyboard_denied = "El equipo remoto no permitió controlar su teclado"
+no_clipboard = "El portal de escritorio de este equipo no comparte su portapapeles"
+no_screen = "El portal de escritorio no compartió ninguna pantalla"
+no_screencast = "El portal de escritorio de este equipo no puede compartir la pantalla (falta el portal ScreenCast)"
+no_session = "El portal de escritorio no creó ninguna sesión"
+open_stream = "No se puede abrir el flujo de PipeWire de la pantalla: {error}"
+pointer_denied = "El equipo remoto no permitió controlar su puntero"
+request_ended = "El portal de escritorio dio por terminada la solicitud para compartir pantalla ({method})"
+request_failed = "Error en {method}: {error}"
+send_input = "No se pueden enviar eventos de entrada al portal de escritorio: {error}"
+set_clipboard = "No se puede escribir en el portapapeles del equipo remoto: {error}"
+timeout = "Nadie respondió al cuadro de diálogo para compartir pantalla en el equipo remoto"
+view_only = "El portal de escritorio de este equipo no admite la entrada remota: la sesión es de solo visualización"
+watch = "No se puede supervisar el portal de escritorio: {error}"
+
+[protocol]
+malformed = "mensaje de pantalla mal formado"
+newer = "mensaje de pantalla de una versión más reciente del protocolo"
+
+[session]
+display_gone = "La pantalla compartida ya no está disponible"
+no_display = "El equipo remoto no tiene ninguna pantalla que compartir"
+unsupported = "No se puede compartir pantalla en este equipo"
+
+[synthetic]
+display_name = "Pantalla sintética"
+
+[windows]
+bad_format = "Windows entrega la imagen de esta pantalla en un formato incompatible con la opción de compartir pantalla"
+capture_failed = "No se puede capturar la pantalla: {error}"
+clipboard_held = "Otra aplicación está usando el portapapeles"
+clipboard_write = "No se puede escribir en el portapapeles"
+clipboard_write_error = "No se puede escribir en el portapapeles: {error}"
+input_blocked = "Windows bloqueó la entrada: el foco está en una ventana ejecutada como administrador, en un aviso de UAC o en la pantalla de bloqueo, y Tern no se ejecuta como administrador"
+input_partial = "Windows aceptó {sent} de {total} eventos de entrada (error {code})"
+list_failed = "No se pueden enumerar las pantallas: {error}"
+no_d3d_device = "Direct3D no creó ningún dispositivo"
+no_display = "No hay ninguna pantalla que compartir: este escritorio no tiene una pantalla conectada (es un servicio o una sesión remota desconectada)"
+start_failed = "No se puede iniciar la captura de pantalla: {error}"
+stopped_while_starting = "La captura de pantalla se detuvo durante el inicio"
+too_many_apps = "Demasiadas aplicaciones están capturando esta pantalla. Cierra una y vuelve a compartirla"
+unsupported_mode = "Windows no puede capturar esta pantalla en el modo actual o con este controlador gráfico: {error}"
+
+[x11]
+clipboard_held = "Otro programa mantiene ocupado el portapapeles"
+clipboard_unavailable = "El servidor X no cedió el portapapeles"
+connection_failed = "No se puede acceder al servidor X {target}: {error}"
+connection_lost = "Se perdió la conexión con el servidor X: {error}"
+display_gone = "La pantalla {id} ya no está conectada"
+display_name = "pantalla"
+eventfd_failed = "No se puede crear un eventfd: {error}"
+no_ids = "Al servidor X no le quedan identificadores para esta conexión"
+no_screen = "no existe esa pantalla"
+no_server = "No se puede acceder a ningún servidor X"
+no_spare_key = "La asignación del teclado no tiene ninguna tecla libre para escribir este carácter"
+no_xtest = "El servidor X no acepta eventos de entrada inyectados (falta la extensión XTEST)"
+pixel_depth = "profundidad {depth}, {bpp} bits por píxel"
+pixels_unsupported = "No se pueden compartir los píxeles de la pantalla X: {detail}"
+request_refused = "El servidor X rechazó una solicitud: {error}"
+start_failed = "No se puede iniciar la captura: {error}"
+stopped = "Se detuvo la captura de pantalla"

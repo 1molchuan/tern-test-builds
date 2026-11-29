@@ -1,0 +1,103 @@
+[capture]
+disconnected = "共享的显示器已断开连接"
+thread_start = "无法启动线程：{error}"
+
+[linux]
+no_desktop = "没有可共享的图形会话：此主机上没有用户登录桌面"
+
+[mac]
+accessibility_permission = "此 Mac 未授权 Tern 控制设备。请打开“系统设置” › “隐私与安全性” › “辅助功能”，启用 Tern。"
+clipboard_refused = "主机的剪贴板拒绝接收文本"
+did_not_start = "屏幕采集未启动"
+disconnected = "显示器已断开连接"
+display_name = "显示器 {number}"
+display_stopped = "显示器已停止输出（已断开连接、休眠或锁定）"
+follow_pointer = "无法跟随指针：{error}"
+no_display = "此 Mac 没有可共享的显示器"
+recording_permission = "此 Mac 未授权 Tern 录制屏幕。请打开“系统设置” › “隐私与安全性” › “屏幕与系统音频录制”，启用 Tern 后重试。"
+sck_empty = "ScreenCaptureKit 返回了空列表"
+sck_no_answer = "ScreenCaptureKit 未响应"
+sharing_stopped = "主机已停止共享"
+
+[pipewire]
+bad_format = "主机发送的屏幕流采用了 Stencil 无法读取的格式"
+connect_stream = "无法连接到屏幕流（{error}）"
+context = "无法创建 PipeWire 上下文"
+create_stream = "无法创建 PipeWire 流"
+ended = "主机的屏幕流已结束"
+missing = "共享 Wayland 屏幕需要 PipeWire，但此主机未安装 PipeWire（{error}）"
+no_format = "主机的屏幕流未提供 Stencil 可读取的像素格式"
+remote = "无法连接到屏幕的 PipeWire 远程端"
+stream_failed = "主机的屏幕流出错：{error}"
+stream_name = "Stencil 屏幕共享"
+thread = "无法启动 PipeWire 线程"
+thread_loop = "无法创建 PipeWire 线程循环"
+unknown_error = "未知错误"
+
+[portal]
+closed = "与桌面门户的连接已关闭"
+dbus_unreachable = "无法连接到桌面会话的 D-Bus：{error}"
+declined = "主机端拒绝了屏幕共享"
+display_name = "在主机端选择的屏幕"
+ended = "主机端已结束屏幕共享"
+keyboard_denied = "主机未允许远程控制键盘"
+no_clipboard = "此主机的桌面门户不支持共享剪贴板"
+no_screen = "桌面门户未共享任何屏幕"
+no_screencast = "此主机的桌面门户无法共享屏幕（缺少 ScreenCast 门户）"
+no_session = "桌面门户未创建会话"
+open_stream = "无法打开屏幕的 PipeWire 流：{error}"
+pointer_denied = "主机未允许远程控制指针"
+request_ended = "桌面门户已结束屏幕共享请求（{method}）"
+request_failed = "{method} 失败：{error}"
+send_input = "无法向桌面门户发送输入：{error}"
+set_clipboard = "无法设置主机的剪贴板内容：{error}"
+timeout = "主机上的屏幕共享对话框无人响应"
+view_only = "此主机的桌面门户不支持远程输入，会话仅供查看"
+watch = "无法监听桌面门户：{error}"
+
+[protocol]
+malformed = "屏幕消息格式无效"
+newer = "屏幕消息使用了较新版本的协议"
+
+[session]
+display_gone = "共享的显示器已不可用"
+no_display = "主机没有可共享的显示器"
+unsupported = "此主机不支持屏幕共享"
+
+[synthetic]
+display_name = "合成显示器"
+
+[windows]
+bad_format = "Windows 提供的显示器图像格式无法用于屏幕共享"
+capture_failed = "无法捕获显示器画面：{error}"
+clipboard_held = "剪贴板正被其他应用占用"
+clipboard_write = "无法写入剪贴板"
+clipboard_write_error = "无法写入剪贴板：{error}"
+input_blocked = "Windows 已阻止输入：当前焦点位于以管理员身份运行的窗口、UAC 提示或锁屏界面，而 Tern 未以管理员身份运行"
+input_partial = "Windows 接收了 {sent}/{total} 个输入事件（错误 {code}）"
+list_failed = "无法列出显示器：{error}"
+no_d3d_device = "Direct3D 未创建设备"
+no_display = "没有可共享的显示器：此桌面未连接任何显示器（可能是服务或已断开的远程会话）"
+start_failed = "无法开始屏幕捕获：{error}"
+stopped_while_starting = "屏幕捕获在启动过程中停止"
+too_many_apps = "正在捕获此显示器的应用过多；请关闭一个后重试共享"
+unsupported_mode = "Windows 无法在当前显示模式下或使用当前显卡驱动程序捕获此显示器：{error}"
+
+[x11]
+clipboard_held = "剪贴板正被另一个程序占用"
+clipboard_unavailable = "X 服务器未交出剪贴板控制权"
+connection_failed = "无法连接到 X 服务器 {target}：{error}"
+connection_lost = "与 X 服务器的连接已断开：{error}"
+display_gone = "显示器 {id} 已断开连接"
+display_name = "屏幕"
+eventfd_failed = "无法创建 eventfd：{error}"
+no_ids = "X 服务器在此连接上已无可用 ID"
+no_screen = "没有此屏幕"
+no_server = "无法连接到任何 X 服务器"
+no_spare_key = "键盘映射中没有可用于输入此字符的空闲键"
+no_xtest = "X 服务器不接受注入的输入（缺少 XTEST 扩展）"
+pixel_depth = "色深 {depth}，每像素 {bpp} 位"
+pixels_unsupported = "无法共享 X 屏幕的像素：{detail}"
+request_refused = "X 服务器拒绝了请求：{error}"
+start_failed = "无法开始捕获：{error}"
+stopped = "屏幕捕获已停止"

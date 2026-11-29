@@ -24,6 +24,7 @@
 //! arrive; `~` is that host's home, and repositories are not marked
 //! there).
 
+use stencil_i18n::tr;
 use std::{
 	cell::RefCell,
 	path::{Path, PathBuf},
@@ -240,7 +241,7 @@ pub fn mount(app: &mut Tern, parent: NodeId, opts: &Opts<'_>) -> Picker {
 		.mount(ui, r.field);
 	ui.on(field.input, EventKind::Input, input);
 	ui.on(field.input, EventKind::KeyDown, keydown);
-	ui!(ui, r.field => <span class="pp-git" title="A git repository"><i:branch/>"git"</span>);
+	ui!(ui, r.field => <span class="pp-git" title={tr!("git.pathpick.a_git_repository")}><i:branch/>{tr!("git.pathpick.git")}</span>);
 	let _ = r.pop;
 	let mut picker = Picker {
 		input:      field.input,
@@ -275,11 +276,11 @@ fn empty_note(kind: Kind, prefix: &str, missing: Option<String>) -> String {
 	if let Some(missing) = missing {
 		missing
 	} else if prefix.is_empty() {
-		String::from("Empty folder")
+		tr!("git.pathpick.empty_folder").into_owned()
 	} else if kind == Kind::File {
-		format!("“{prefix}” is a new file")
+		tr!("git.pathpick.prefix_is_a_new_file", prefix = stencil_i18n::Arg::display(&prefix))
 	} else {
-		format!("Nothing named “{prefix}…” here yet")
+		tr!("git.pathpick.nothing_named_prefix_here_yet", prefix = stencil_i18n::Arg::display(&prefix))
 	}
 }
 
@@ -300,7 +301,7 @@ fn fill(app: &mut Tern, picker: &mut Picker) {
 		app.ui.toggle_class(picker.root, "repo", false);
 		app.ui
 			.set_text(picker.here, &dir_path.display().to_string());
-		render(app, picker, &prefix, || String::from("Listing…"));
+		render(app, picker, &prefix, || tr!("git.pathpick.listing").into_owned());
 		return;
 	}
 	let home = Some(crate::session::home_dir());
@@ -313,7 +314,7 @@ fn fill(app: &mut Tern, picker: &mut Picker) {
 	app.ui
 		.set_text(picker.here, &tilde(&dir_path, home.as_deref()));
 	let missing =
-		(!dir_path.is_dir()).then(|| format!("{} does not exist", tilde(&dir_path, home.as_deref())));
+		(!dir_path.is_dir()).then(|| tr!("git.pathpick.value_does_not_exist", value = tilde(&dir_path, home.as_deref())));
 	render(app, picker, &prefix, || empty_note(picker.kind, &prefix, missing));
 }
 
@@ -394,7 +395,7 @@ fn render(app: &mut Tern, picker: &Picker, prefix: &str, note: impl FnOnce() -> 
 			label: entry.name.clone(),
 			marks: Some((0..cut).collect()),
 			detail: if entry.repo {
-				"repository".into()
+				tr!("git.pathpick.repository").into_owned()
 			} else {
 				String::new()
 			},
@@ -406,7 +407,7 @@ fn render(app: &mut Tern, picker: &Picker, prefix: &str, note: impl FnOnce() -> 
 		ui,
 		list,
 		"pp-completion",
-		"Paths",
+		&tr!("git.pathpick.paths"),
 		&rows,
 		LIMIT,
 		move |app: &mut Tern, i| apply(app, input, i),

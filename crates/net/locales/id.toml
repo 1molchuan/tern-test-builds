@@ -1,0 +1,184 @@
+[cli]
+bind = "Tidak dapat mengikat node ke alamat"
+cause = "  penyebab: {error}"
+cold_connects = "{samples} koneksi baru ke {node} melalui {way}"
+connect = "Tidak dapat terhubung ke server"
+echoes = "{samples} pertukaran echo melalui satu koneksi"
+field_help = "JALUR adalah {udp} atau {relay} ({iroh} sudah tidak digunakan, tetapi tetap dibaca sebagai {relay}). Klien yang terhubung ke\n{relay} tanpa {relay_flag} memakai relai Stencil; {ca_flag} menyematkan sertifikat DER atau PEM sebagai\npengganti penyimpanan sertifikat tepercaya sistem operasi; URL relai {http} (relai uji) memakai koneksi tanpa enkripsi.\n{name_flag} menandai proses agar runbook dapat menghentikannya secara paksa berdasarkan tanda itu, sekaligus memberi label pada baris keluaran untuk entri tersebut."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag} harus minimal 1"
+key = "Tidak dapat membuat atau memuat kunci node"
+needs_value = "{flag} memerlukan nilai"
+no_command = "Tidak ada perintah"
+one_of = "Nilai {flag} harus salah satu dari: {choices}"
+receive_bytes = "Server mengirim balik {bytes} byte melalui satu stream"
+required = "{command} memerlukan {flag}"
+runtime = "Tidak dapat memulai runtime: {error}"
+send_bytes = "{bytes} byte melalui satu stream"
+stream = "Tidak dapat membuka stream"
+unexpected = "{flag} tidak semestinya ada"
+unknown_command = "Perintah {command} tidak dikenal"
+unknown_flag = "Flag {flag} tidak dikenal"
+usage = "Penggunaan:"
+
+[cli.bench]
+listen = "Tidak dapat melayani protokol tolok ukur"
+serving = "Melayani {protocol} melalui UDP di {bound}; tekan Ctrl-C untuk berhenti"
+udp_way = "{flag} harus berupa jalur {scheme}"
+
+[cli.field]
+alpns = "{flag} harus bernilai 1 hingga {maximum}"
+blob_interval = "{flag} harus lebih dari 0"
+cert_file = "Tidak dapat membaca atau menulis sertifikat {path}"
+cert_pem = "Tidak ada sertifikat di {path}"
+frame_limit = "Ukuran frame maksimal {size} byte"
+link_down = "Koneksi tidak aktif dalam {duration}"
+listen = "Tidak dapat melayani protokol"
+metrics = "Tidak dapat menulis berkas metrik"
+no_peers = "Tidak ada peer"
+only_none = "{flag} {value}: hanya {none} yang diizinkan"
+pause = "Jeda harus berakhir sebelum {flag}"
+peer_no_way = "Tidak ada jalur ke {node}"
+peers_file = "Tidak dapat membaca berkas daftar peer {path}"
+proxy_bind = "Tidak dapat mengikat proksi ke alamat"
+relay = "Tidak dapat memulai relai UDP"
+send_bytes = "{bytes} byte melalui satu stream, selama maksimal {limit}"
+silent = "Tidak ada data yang diterima melalui koneksi dalam {duration}"
+stdout = "Tidak dapat menulis ke keluaran standar"
+task = "Pengukuran gagal"
+tried = "  percobaan melalui {way}: {error}"
+
+[connect]
+busy = "Peer sedang sibuk pada {alpn}"
+closed = "Node ini sudah dimatikan"
+no_protocol = "Peer tidak mendukung {alpn}"
+no_ways = "Tidak ada jalur yang diketahui ke node"
+not_serving = "Peer sedang tidak melayani {alpn}"
+refused = "Ditolak oleh peer: {reason}"
+unreachable = "Node tidak dapat dijangkau melalui satu pun dari {count} jalur"
+
+[frame]
+too_large = "Frame terlalu besar"
+
+[join]
+denied = "Tujuan menolak: {reason}"
+exporter = "Tidak ada exporter TLS pada koneksi"
+malformed = "Tujuan mengirim pesan dengan format yang tidak valid"
+sign = "Tidak dapat menandatangani dengan kunci ini"
+stream = "Stream untuk bergabung gagal"
+unexpected = "Tujuan membalas di luar urutan yang diharapkan"
+
+[listen]
+already_claimed = "Protokol sudah dilayani oleh listener aktif"
+closed = "Node sudah dimatikan"
+not_declared = "Protokol tidak dideklarasikan saat node diikat ke alamat"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "Diperlukan ID node: 64 digit heksadesimal atau 32 byte"
+invalid_encoding = "Bukan ID node (harus 64 digit heksadesimal atau 52 karakter base32)"
+invalid_key = "Bukan ID node (bukan kunci publik Ed25519)"
+not_ed25519 = "Bukan kunci Ed25519"
+
+[parse_way]
+expected = "Diperlukan jalur: {udp} atau {relay}"
+invalid = "Jalur harus berupa {udp} atau {relay}"
+invalid_host = "Host tidak valid (apit alamat IPv6 dengan kurung siku)"
+invalid_port = "Port tidak valid"
+iroh_id = "ID node setelah {prefix} tidak valid"
+no_host = "Tidak ada host sebelum port"
+no_port = "Tidak ada port setelah host"
+zero_port = "Port 0 tidak dapat digunakan sebagai tujuan koneksi"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} bukan sidik jari {prefix}"
+no_file_name = "Path daftar host tepercaya tidak memuat nama berkas"
+not_directory = "{path} bukan folder"
+not_regular = "{path} bukan berkas biasa"
+owned_by_other = "Dimiliki pengguna lain"
+owned_by_uid = "dimiliki oleh UID {uid}"
+writable_by_others = "dapat ditulis oleh pengguna lain (mode {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "kebijakan akses ({rules})"
+missing = "{path} (tidak ditemukan: semua upaya login ditolak)"
+no_rules = "tidak ada aturan {directive}: semua upaya login ditolak"
+one_rule = "1 aturan {directive}"
+own_keys = "kebijakan bawaan mode pengguna (kunci apa pun dalam {file} milik Anda)"
+rules = "{count} aturan {directive}"
+
+[proxy]
+invalid = "{var} tidak menetapkan URL proksi"
+scheme = "{var}={proxy}: hanya proksi {http} dan {https} yang didukung"
+
+[relay]
+bad_url = "URL relai {url} harus menggunakan {https} (atau {http} untuk relai uji)"
+broken = "sambungan ke relai terputus"
+closed = "relai menutup sambungan ({reason})"
+ended = "relai mengakhiri sambungan"
+https_proxy = "proksi {proxy} menggunakan {https}; sambungan relai hanya dapat melalui proksi {http}"
+no_id = "jalur melalui relai memerlukan ID simpul tujuan"
+no_peer = "simpul {node} tidak tersambung ke relai"
+no_relay = "simpul ini tidak memiliki relai"
+protocol = "relai melanggar protokol"
+proxy = "proksi menolak terowongan: {status}"
+proxy_no_answer = "tidak ada respons"
+proxy_setting = "setelan proksi tidak dapat digunakan"
+timeout = "relai tidak merespons dalam {duration}"
+tls = "handshake TLS dengan relai gagal"
+unreachable = "tidak dapat menjangkau {at}"
+untrusted = "sertifikat relai tidak tepercaya (mungkin sertifikat akar proksi yang memeriksa TLS belum dipasang?)"
+upgrade = "relai menolak peralihan ke WebSocket"
+
+[relay_frame]
+bad_body = "isi frame relai tipe {kind} tidak valid"
+truncated = "frame relai melampaui akhir pesan"
+
+[relay_hint]
+proxy = "menggunakan proksi HTTP? Tetapkan {https_proxy} (dan {no_proxy}) untuk layanan"
+trust = "menggunakan proksi yang memeriksa TLS (seperti Zscaler)? Pasang sertifikat akarnya di penyimpanan sertifikat tepercaya sistem (keychain System di macOS)"
+
+[ssh]
+encrypted = "terenkripsi; tambahkan ke {agent}"
+no_agent = "{agent} tidak tersedia ({socket} belum disetel atau {config})"
+security_key = "penandatanganan dengan kunci keamanan dilakukan melalui {agent}; tambahkan kunci ke agen tersebut"
+short_rsa = "kunci RSA {bits} bit (diperlukan minimal {minimum} bit)"
+signature = "ssh-agent mengembalikan tanda tangan {algorithm} yang tidak dapat digunakan"
+unreadable = "kunci publik tidak dapat dibaca: {error}"
+unsupported = "kunci {algorithm} tidak didukung"
+
+[ssh_agent]
+malformed = "format pesan ssh-agent tidak valid"
+refused = "agen menolak menandatangani"
+too_large = "pesan terlalu besar"
+
+[tailscale]
+json = "format JSON tidak valid ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "format respons tidak valid: {head}"
+no_json = "respons tidak berisi JSON: {head}"
+no_principal = "simpul lawan tidak memiliki identitas login atau tag"
+not_installed = "tailscale belum terpasang (LocalAPI dan CLI tidak tersedia)"
+timeout = "waktu tunggu tailscale habis"
+too_large = "respons terlalu besar"
+
+[tls]
+no_exporter = "tidak ada bahan pembentuk kunci untuk koneksi ini"
+
+[way]
+connect = "tidak dapat memulai koneksi"
+connection = "koneksi gagal"
+no_address = "tidak ada alamat"
+relay = "relai tidak dapat menjangkau simpul"
+resolve = "tidak dapat menemukan alamat untuk {host}"
+timeout = "tidak ada respons dalam {duration}"
+tls = "tidak dapat membuat konfigurasi TLS"
+wrong_key = "kunci yang ditemukan adalah {seen}, bukan kunci milik simpul {expected}"

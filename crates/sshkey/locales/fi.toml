@@ -1,0 +1,10 @@
+[error]
+malformed = "virheelliset SSH-tiedot"
+unsupported = "avaintyypille {algorithm} ei ole tukea"
+encrypted = "salattu"
+security-key = "turva-avain allekirjoittaa ssh-agentin kautta"
+mismatch = "yksityinen avain ei vastaa julkista avaintaan"
+bad-signature = "allekirjoituksen vahvistaminen epäonnistui"
+not-attested = "turva-avainta ei kosketettu tai käyttäjää ei voitu vahvistaa"
+sign = "allekirjoittaminen epäonnistui: {why}"
+rsa-bits = "{bits}-bittinen RSA"

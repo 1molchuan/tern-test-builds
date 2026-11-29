@@ -27,6 +27,16 @@ const FCOMMENT: u8 = 16;
 /// Header flags RFC 1952 reserves: set, the member is not one we can read.
 const RESERVED: u8 = 0xe0;
 
+/// Translates gzip diagnostics without changing public error payloads.
+pub fn detail(why: &str) -> std::borrow::Cow<'_, str> {
+	match why {
+		CORRUPT => stencil_i18n::tr!("error.the_gzip_data_is_corrupt"),
+		EARLY => stencil_i18n::tr!("error.the_gzip_data_ends_early"),
+		TOO_BIG => stencil_i18n::tr!("error.it_inflates_past_1_gib"),
+		_ => std::borrow::Cow::Borrowed(why),
+	}
+}
+
 /// The bytes of a gzip file decompressed (every member, concatenated), or
 /// `bytes` borrowed as they are when they do not start with the gzip
 /// signature.

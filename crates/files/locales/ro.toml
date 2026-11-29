@@ -1,0 +1,32 @@
+[name]
+required = "Numele este obligatoriu"
+separator = "Numele nu pot conține „/”"
+nul = "Numele nu pot conține caracterul NUL"
+dots = "„.” și „..” nu sunt nume valide"
+copy = "copie"
+
+[operation]
+move = "Nu se poate muta \"{path}\""
+move_into_itself = "Nu se poate muta \"{name}\" în sine însuși"
+copy = "Nu se poate copia \"{path}\""
+copy_into_itself = "Nu se poate copia \"{name}\" în sine însuși"
+not_in_trash = "\"{name}\" nu mai este în Coșul de gunoi"
+special_file = "Nu se poate copia un fișier special"
+already_exists = "\"{name}\" există deja"
+no_longer_exists = "\"{name}\" nu mai există"
+
+[listing]
+permission_denied = "Permisiuni insuficiente"
+not_found = "Fișierul sau directorul nu există"
+not_a_folder = "Nu este un dosar"
+loop = "Redă în buclă"
+
+[protocol]
+malformed = "Mesaj nevalid al protocolului de fișiere"
+newer = "Mesaj al unei versiuni mai noi a protocolului de fișiere"
+
+[status]
+untracked = "Neurmărit"
+staged = "Pregătit pentru comitere"
+modified = "Modificat"
+conflicted = "În conflict"

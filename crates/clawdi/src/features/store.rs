@@ -12,18 +12,41 @@ use serde::{Serialize, de::DeserializeOwned};
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
 	/// Creating, writing or renaming a file failed.
-	#[error("{action} {}: {source}", path.display())]
+	#[error("{}", .action.message(.path, .source))]
 	Io {
 		/// What was attempted.
-		action: &'static str,
+		action: StoreAction,
 		/// The file or directory.
 		path:   PathBuf,
 		/// The underlying error.
 		source: io::Error,
 	},
 	/// The value did not serialize.
-	#[error("encode JSON: {0}")]
+	#[error("{}", stencil_i18n::tr!("store.encode", error = .0.to_string()))]
 	Encode(#[from] serde_json::Error),
+}
+
+/// The file operation that failed.
+#[derive(Clone, Copy, Debug)]
+pub enum StoreAction {
+	/// Creating the data directory.
+	Create,
+	/// Writing a temporary file.
+	Write,
+	/// Replacing a file atomically.
+	Replace,
+}
+
+impl StoreAction {
+	/// Formats the whole diagnostic so translations can reorder the path and error.
+	fn message(self, path: &Path, error: &io::Error) -> String {
+		let key = match self {
+			Self::Create => "store.create",
+			Self::Write => "store.write",
+			Self::Replace => "store.replace",
+		};
+		stencil_i18n::tr!(key, path = path.display().to_string(), error = error.to_string())
+	}
 }
 
 /// The files in Clawdi's data directory (`clawdi/` in Tern's configuration
@@ -118,12 +141,12 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
 	}
 	let tmp = path.with_added_extension("tmp");
 	std::fs::write(&tmp, bytes).map_err(|source| StoreError::Io {
-		action: "write",
+		action: StoreAction::Write,
 		path: tmp.clone(),
 		source,
 	})?;
 	std::fs::rename(&tmp, path).map_err(|source| StoreError::Io {
-		action: "replace",
+		action: StoreAction::Replace,
 		path: path.to_path_buf(),
 		source,
 	})
@@ -132,7 +155,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
 /// Creates `dir` and its parents.
 fn create_dir(dir: &Path) -> Result<(), StoreError> {
 	std::fs::create_dir_all(dir).map_err(|source| StoreError::Io {
-		action: "create",
+		action: StoreAction::Create,
 		path: dir.to_path_buf(),
 		source,
 	})

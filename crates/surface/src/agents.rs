@@ -22,6 +22,7 @@
 
 use serde_json::{Value, json};
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_term::{
 	Document, Kind, Node,
@@ -160,7 +161,9 @@ pub fn viewing(doc: &Document) -> Option<Viewing> {
 			let v = p.num("value")?.clamp(0.0, 1.0) as f32;
 			let label = p.str("label").unwrap_or_default();
 			let label = match p.str("total") {
-				Some(total) if !label.is_empty() => format!("{label} of {total}"),
+				Some(total) if !label.is_empty() => {
+					tr!("agents.progress", label = label, total = total)
+				},
 				_ => label.to_owned(),
 			};
 			Some((v, label))
@@ -307,11 +310,15 @@ pub(crate) fn list(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 	// A stable sort: each group keeps the order the session named them in.
 	agents.sort_by_key(|a| !matches!(a.status.as_str(), "running" | "pending"));
 	let mut items: Vec<MenuItem> = Vec::with_capacity(agents.len().min(LISTED) + 5);
-	items.push(MenuItem { row: MenuRow::Header, label: "Jump to".into(), ..MenuItem::default() });
+	items.push(MenuItem {
+		row: MenuRow::Header,
+		label: tr!("agents.jump_to").into(),
+		..MenuItem::default()
+	});
 	if ag.main.is_some() {
 		items.push(MenuItem {
 			icon: Some("home".into()),
-			..MenuItem::new(format!("{LOCAL}main"), "Main")
+			..MenuItem::new(format!("{LOCAL}main"), tr!("agents.main"))
 		});
 	}
 	for a in agents.iter().take(LISTED) {
@@ -323,17 +330,17 @@ pub(crate) fn list(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 	}
 	items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
 	let all = if agents.len() > LISTED {
-		format!("All {} agents…", agents.len())
+		tr!("agents.all_agents", count = agents.len())
 	} else {
-		String::from("All agents…")
+		tr!("agents.all_agents_unspecified").into_owned()
 	};
 	items.push(MenuItem { icon: Some("users".into()), ..MenuItem::new(HUB_ACT, all) });
 	if ag.running && agents.iter().any(|a| a.status == "running") {
 		items.push(MenuItem {
 			icon: Some("stop".into()),
 			danger: true,
-			detail: Some("Stops this turn and the agents it started".into()),
-			..MenuItem::new(format!("{LOCAL}stop"), "Stop running agents")
+			detail: Some(tr!("agents.stops_this_turn_and_the_agents").into()),
+			..MenuItem::new(format!("{LOCAL}stop"), tr!("agents.stop_running_agents"))
 		});
 	}
 	st.chrome.agents.at = Vec2::new(x, y);
@@ -397,7 +404,7 @@ pub(crate) fn row_menu<A: 'static>(
 	let r = ui.rect(row);
 	let mut items = vec![MenuItem {
 		icon: Some("open".into()),
-		..MenuItem::new(format!("{LOCAL}open:{id}"), format!("Open {id}"))
+		..MenuItem::new(format!("{LOCAL}open:{id}"), tr!("agents.open_agent", id = id))
 	}];
 	if ui.has_class(ui.parent(row).unwrap_or(row), "collapsible") {
 		let open = !ui.has_class(ui.parent(row).unwrap_or(row), "collapsed");
@@ -405,14 +412,18 @@ pub(crate) fn row_menu<A: 'static>(
 			icon: Some(if open { "minimize" } else { "expand" }.into()),
 			..MenuItem::new(
 				format!("{LOCAL}details"),
-				if open { "Hide details" } else { "Show details" },
+				if open {
+					tr!("agents.hide_details")
+				} else {
+					tr!("agents.show_details")
+				},
 			)
 		});
 	}
 	if st.chrome.agents.hub.is_some() {
 		items.push(MenuItem {
 			icon: Some("users".into()),
-			..MenuItem::new(format!("{LOCAL}hub"), "All agents…")
+			..MenuItem::new(format!("{LOCAL}hub"), tr!("agents.all_agents_unspecified"))
 		});
 	}
 	st.chrome.agents.at = Vec2::new(r.x + 16.0, r.y + r.h);
@@ -552,20 +563,20 @@ fn hub_menu<A: 'static>(st: &mut State, ui: &mut Ui<A>, picker: &str, ev: &mut E
 			MenuItem { row: MenuRow::Header, label: item.clone(), ..MenuItem::default() },
 			MenuItem {
 				icon: Some("open".into()),
-				..MenuItem::new(format!("{LOCAL}enter:{item}"), "Open chat")
+				..MenuItem::new(format!("{LOCAL}enter:{item}"), tr!("agents.open_chat"))
 			},
 			MenuItem {
 				icon: Some("refresh".into()),
 				disabled: (!revivable)
-					.then(|| "Only parked or killed agents can be revived".to_owned()),
-				..MenuItem::new(format!("{LOCAL}do:revive:{item}"), "Revive")
+					.then(|| tr!("agents.only_parked_or_killed_agents_can").into_owned()),
+				..MenuItem::new(format!("{LOCAL}do:revive:{item}"), tr!("agents.revive"))
 			},
 			MenuItem { row: MenuRow::Separator, ..MenuItem::default() },
 			MenuItem {
 				icon: Some("x-circle".into()),
 				danger: true,
-				disabled: (dot == "error").then(|| "Already killed".to_owned()),
-				..MenuItem::new(format!("{LOCAL}kill:{item}"), "Kill…")
+				disabled: (dot == "error").then(|| tr!("agents.already_killed").into_owned()),
+				..MenuItem::new(format!("{LOCAL}kill:{item}"), tr!("agents.kill_2"))
 			},
 		]
 	} else if ui.has_class(root, "ag-defs") {
@@ -573,20 +584,20 @@ fn hub_menu<A: 'static>(st: &mut State, ui: &mut Ui<A>, picker: &str, ev: &mut E
 		vec![
 			MenuItem {
 				icon: Some("pen".into()),
-				..MenuItem::new(format!("{LOCAL}do:configure:{item}"), "Customize override…")
+				..MenuItem::new(format!("{LOCAL}do:configure:{item}"), tr!("agents.customize_override"))
 			},
 			MenuItem {
 				checked: Some(on),
-				..MenuItem::new(format!("{LOCAL}do:toggle:{item}"), "Enabled")
+				..MenuItem::new(format!("{LOCAL}do:toggle:{item}"), tr!("agents.enabled"))
 			},
 			MenuItem {
 				icon: Some("cpu".into()),
-				..MenuItem::new(format!("{LOCAL}do:model:{item}"), "Model…")
+				..MenuItem::new(format!("{LOCAL}do:model:{item}"), tr!("agents.model"))
 			},
 			MenuItem { row: MenuRow::Separator, ..MenuItem::default() },
 			MenuItem {
 				icon: Some("refresh".into()),
-				..MenuItem::new(format!("{LOCAL}do:reload:{item}"), "Reload")
+				..MenuItem::new(format!("{LOCAL}do:reload:{item}"), tr!("agents.reload"))
 			},
 		]
 	} else {
@@ -620,18 +631,22 @@ fn hub_local<A: HasUi>(cx: &mut Cx<'_, A>, picker: &str, verb: &str, arg: &str) 
 			// Kill can't be taken back: it says what stops and what stays first.
 			let (x, y) = (cx.st.chrome.agents.at.x, cx.st.chrome.agents.at.y);
 			let items = vec![
-				MenuItem { row: MenuRow::Header, label: format!("Kill {arg}?"), ..MenuItem::default() },
+				MenuItem {
+					row: MenuRow::Header,
+					label: tr!("agents.confirm_kill", name = arg),
+					..MenuItem::default()
+				},
 				MenuItem {
 					disabled: Some(String::new()),
-					..MenuItem::new("", "Its turn stops now. Its transcript stays with this session.")
+					..MenuItem::new("", tr!("agents.its_turn_stops_now_its_transcript"))
 				},
 				MenuItem { row: MenuRow::Separator, ..MenuItem::default() },
 				MenuItem {
 					icon: Some("x-circle".into()),
 					danger: true,
-					..MenuItem::new(format!("{LOCAL}do:kill:{arg}"), format!("Kill {arg}"))
+					..MenuItem::new(format!("{LOCAL}do:kill:{arg}"), tr!("agents.kill", name = arg))
 				},
-				MenuItem::new(format!("{LOCAL}cancel"), "Cancel"),
+				MenuItem::new(format!("{LOCAL}cancel"), tr!("agents.cancel")),
 			];
 			cx.st.out.push(Output::Haptic(Haptic::Warning));
 			cx.st.out.push(Output::Menu {

@@ -1,0 +1,9 @@
+[command]
+empty_line = "boş bir satır"
+spelling = "hedef belgenin metin alanlarını, tam olarak WORDs değerlerinin yanlış yazıldığı bir sözlüğe göre yazım denetiminden geçir (GUESSes: bunların önerileri; off: yazım denetimi yok)"
+unknown = "{command}: stencil-spelling'in bir komutu değil"
+
+[menu]
+ignore = "Yazımı Yoksay"
+learn = "Yazımı Öğren"
+no_guesses = "Öneri Bulunamadı"

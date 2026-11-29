@@ -431,6 +431,8 @@ pub enum Request {
 		/// The one plugin to reload (empty: all).
 		plugin: String,
 	},
+	/// The window's resolved locale for host plugins (level 69).
+	PluginLocale(stencil_i18n::Locale),
 	/// An event from a lens block's native surface (fire-and-forget).
 	BlockEvent {
 		/// The pane.

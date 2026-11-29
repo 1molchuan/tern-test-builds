@@ -20,6 +20,8 @@ mod text;
 #[cfg(test)]
 mod tests;
 
+use stencil_i18n::tr;
+
 use crate::{
 	Error,
 	ast::{Class, List, Node},
@@ -240,7 +242,7 @@ impl<'a> Parser<'a> {
 	fn enter(&mut self) -> Result<(), Error> {
 		self.depth += 1;
 		if self.depth > MAX_DEPTH {
-			return Err(error("formula nested too deeply", self.pos));
+			return Err(error(tr!("error.nesting"), self.pos));
 		}
 		Ok(())
 	}
@@ -293,7 +295,10 @@ impl<'a> Parser<'a> {
 					let cs = self.control_sequence();
 					if let Some(kind) = Infix::of(cs.name) {
 						if infix.is_some() {
-							return Err(error("ambiguous fraction: use `\\frac`", cs.at));
+							return Err(error(
+								tr!("error.ambiguous_fraction", command = r"\frac"),
+								cs.at,
+							));
 						}
 						infix = Some((kind, std::mem::take(&mut out)));
 						continue;
@@ -332,7 +337,7 @@ impl<'a> Parser<'a> {
 	fn argument(&mut self, of: &str) -> Result<List<'a>, Error> {
 		self.skip_space();
 		let at = self.pos;
-		let missing = || error(format!("missing argument for `{of}`"), at);
+		let missing = || error(tr!("error.missing_argument", command = of), at);
 		match self.peek() {
 			None | Some('}' | '&' | '^' | '_') => Err(missing()),
 			Some('{') => self.group(),
@@ -390,7 +395,7 @@ impl<'a> Parser<'a> {
 			base => (base, None, None),
 		};
 		let at = self.pos;
-		let double_sup = || error("double superscript", at);
+		let double_sup = || error(tr!("error.double_superscript"), at);
 		match self.peek() {
 			Some('\'') => {
 				if sup.is_some() {
@@ -424,7 +429,7 @@ impl<'a> Parser<'a> {
 			_ => {
 				self.pos += 1;
 				if sub.is_some() {
-					return Err(error("double subscript", at));
+					return Err(error(tr!("error.double_subscript"), at));
 				}
 				let script = self.argument("_")?;
 				if let Node::Brace { over: false, label: label @ None, .. } = &mut base
@@ -449,22 +454,30 @@ impl<'a> Parser<'a> {
 fn unexpected(stopped: Stopped<'_>, open: Open<'_>) -> Error {
 	let at = stopped.at;
 	if let Open::Left(left) = open {
-		return error("`\\left` without matching `\\right`", left);
+		return error(tr!("error.unclosed_left", left = r"\left", right = r"\right"), left);
 	}
 	match (stopped.stop, open) {
-		(Stop::Eof | Stop::End(_), Open::Brace(brace)) => error("missing `}`", brace),
-		(Stop::Eof, Open::Bracket(bracket)) => error("missing `]`", bracket),
-		(Stop::Eof | Stop::Brace, Open::Math(math)) => error("unterminated math in text", math),
-		(Stop::Eof, Open::Env(name, begin)) => error(format!("missing `\\end{{{name}}}`"), begin),
-		(Stop::End(end), Open::Env(name, _)) => {
-			error(format!("`\\end{{{end}}}` does not match `\\begin{{{name}}}`"), at)
+		(Stop::Eof | Stop::End(_), Open::Brace(brace)) => {
+			error(tr!("error.missing_token", token = "}"), brace)
 		},
-		(Stop::End(end), _) => error(format!("`\\end{{{end}}}` without `\\begin`"), at),
-		(Stop::Brace, _) => error("unmatched `}`", at),
-		(Stop::Right(_), _) => error("`\\right` without `\\left`", at),
-		(Stop::Cell, _) => error("misplaced `&`", at),
-		(Stop::Row, _) => error("misplaced `\\\\`", at),
-		(Stop::Eof | Stop::Bracket | Stop::MathEnd, _) => error("unexpected end of group", at),
+		(Stop::Eof, Open::Bracket(bracket)) => error(tr!("error.missing_token", token = "]"), bracket),
+		(Stop::Eof | Stop::Brace, Open::Math(math)) => error(tr!("error.unterminated_math"), math),
+		(Stop::Eof, Open::Env(name, begin)) => {
+			error(tr!("error.missing_end", end = r"\end", name = name), begin)
+		},
+		(Stop::End(end), Open::Env(name, _)) => {
+			let message = tr!("error.mismatched_environment", end = r"\end", end_name = end,
+				begin = r"\begin", begin_name = name);
+			error(message, at)
+		},
+		(Stop::End(end), _) => {
+			error(tr!("error.unmatched_end", end = r"\end", name = end, begin = r"\begin"), at)
+		},
+		(Stop::Brace, _) => error(tr!("error.unmatched_token", token = "}"), at),
+		(Stop::Right(_), _) => error(tr!("error.unmatched_right", right = r"\right", left = r"\left"), at),
+		(Stop::Cell, _) => error(tr!("error.misplaced_token", token = "&"), at),
+		(Stop::Row, _) => error(tr!("error.misplaced_token", token = r"\\"), at),
+		(Stop::Eof | Stop::Bracket | Stop::MathEnd, _) => error(tr!("error.group_end"), at),
 	}
 }
 

@@ -114,10 +114,10 @@ fn read(dir: &Path) -> Vec<String> {
 				.map(|n| {
 					n.as_str()
 						.map(str::to_owned)
-						.ok_or_else(|| String::from("not a name"))
+						.ok_or_else(|| stencil_i18n::tr!("hung_gpu.invalid_name").into_owned())
 				})
 				.collect(),
-			Some(_) => Err(String::from("`hung` is not a list")),
+			Some(_) => Err(stencil_i18n::tr!("hung_gpu.invalid_list").into_owned()),
 		});
 	match parsed {
 		Ok(hung) => hung,

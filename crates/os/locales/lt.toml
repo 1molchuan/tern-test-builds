@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "Gauta daugiau nei {limit} deskriptorių"
+send_invalid = "Su deskriptoriais reikia siųsti bent 1 baitą, o pačių deskriptorių gali būti ne daugiau kaip {limit}"
+
+[permissions]
+group = "Rašyti gali grupė {gid}, kuriai priklauso ne tik naudotojas"
+others = "Rašyti gali kiti naudotojai"
+owner = "Savininko UID yra {uid}: tai ne dabartinis naudotojas ir ne „root“"
+
+[watch]
+nul = "Kelyje yra NUL baitas"
+operation = "Nepavyko atlikti operacijos „{operation}“"
+root_encoding = "Šakninis kelias nėra užkoduotas {encoding} koduote"

@@ -793,7 +793,7 @@ impl Engine {
 				if exportable.is_null() {
 					// SAFETY: the reference made above, unused.
 					drop(unsafe { Rc::from_raw(data.cast::<State>()) });
-					return Err(String::from("WPEBackend-fdo cannot make a view backend"));
+					return Err(stencil_i18n::tr!("web_error.wpe_backend").into_owned());
 				}
 				state.exportable.set(exportable);
 				// SAFETY: a live exportable.
@@ -878,7 +878,7 @@ impl Engine {
 			unsafe { self.glib.unref(session) };
 		}
 		if raw.is_null() {
-			return Err(String::from("WPE WebKit cannot make a web view"));
+			return Err(stencil_i18n::tr!("web_error.wpe_view").into_owned());
 		}
 		// SAFETY: a live view; its settings object lives with it.
 		unsafe {
@@ -1222,7 +1222,7 @@ fn load_fdo(lib: Library, fdo_lib: Library, caps: Caps) -> Result<Backend, Strin
 	// SAFETY: plain initialization calls, once per process.
 	unsafe {
 		if !(wpe.wpe_loader_init)(c"libWPEBackend-fdo-1.0.so.1".as_ptr()) {
-			return Err(String::from("libwpe cannot load WPEBackend-fdo"));
+			return Err(stencil_i18n::tr!("web_error.wpe_lib").into_owned());
 		}
 		let gpu = caps.dmabuf
 			&& !gpu_disabled()
@@ -1232,7 +1232,7 @@ fn load_fdo(lib: Library, fdo_lib: Library, caps: Caps) -> Result<Backend, Strin
 			tracing::warn!("WPE WebKit has no EGL on the host's display, frames use shm");
 		}
 		if !gpu && !(fdo.wpe_fdo_initialize_shm)() {
-			return Err(String::from("WPEBackend-fdo cannot start"));
+			return Err(stencil_i18n::tr!("web_error.wpe_start").into_owned());
 		}
 		tracing::debug!(gpu, dmabuf = caps.dmabuf, "WPE WebKit loaded with WPEBackend-fdo");
 	}
@@ -1256,11 +1256,7 @@ pub fn gpu_disabled() -> bool {
 pub fn inspector() -> WebInspector {
 	match std::env::var("WEBKIT_INSPECTOR_HTTP_SERVER") {
 		Ok(addr) if !addr.is_empty() => WebInspector::Page(format!("http://{addr}/")),
-		_ => WebInspector::Unavailable(String::from(
-			"WPE WebKit inspects pages remotely: start the app with \
-			 WEBKIT_INSPECTOR_HTTP_SERVER=127.0.0.1:9222 set, or with STENCIL_WEBKIT=gtk for \
-			 WebKitGTK's Web Inspector",
-		)),
+		_ => WebInspector::Unavailable(stencil_i18n::tr!("webview.inspector.wpe").into_owned()),
 	}
 }
 

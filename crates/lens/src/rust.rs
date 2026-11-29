@@ -49,33 +49,33 @@ const TOOLS: &[&str] = &[
 
 /// Builds and tests: cargo, compilers, build runners, Swift.
 pub const FAMILY: Family = Family {
-	title: "Builds",
+	title_key: "families.builds",
 	lenses: &[
 		Builtin {
 			id:       "rust.cargo",
-			name:     "Cargo builds",
-			commands: "cargo build, cargo check, cargo clippy, cargo doc, cargo run",
+			name_key:     "builtins.rust_cargo_name",
+			commands_key: "builtins.rust_cargo_commands",
 		},
 		Builtin {
 			id:       "rust.test",
-			name:     "Cargo tests",
-			commands: "cargo test, cargo bench, cargo nextest run",
+			name_key:     "builtins.rust_test_name",
+			commands_key: "builtins.rust_test_commands",
 		},
-		Builtin { id: "rust.tree", name: "Cargo dependency trees", commands: "cargo tree" },
+		Builtin { id: "rust.tree", name_key: "builtins.rust_tree_name", commands_key: "builtins.rust_tree_commands" },
 		Builtin {
 			id:       "build.diag",
-			name:     "Compiler diagnostics",
-			commands: "rustc, clang, gcc, swiftc",
+			name_key:     "builtins.build_diag_name",
+			commands_key: "builtins.build_diag_commands",
 		},
 		Builtin {
 			id:       "build.make",
-			name:     "Build runners",
-			commands: "make, ninja, cmake --build, just",
+			name_key:     "builtins.build_make_name",
+			commands_key: "builtins.build_make_commands",
 		},
 		Builtin {
 			id:       "build.swift",
-			name:     "Swift and Xcode",
-			commands: "swift build, swift test, xcodebuild",
+			name_key:     "builtins.build_swift_name",
+			commands_key: "builtins.build_swift_commands",
 		},
 	],
 	open,
@@ -257,15 +257,6 @@ fn verb(line: &str) -> Option<(&str, &str)> {
 	let shaped = word.starts_with(|c: char| c.is_ascii_uppercase())
 		&& word.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
 	(aligned && shaped).then(|| (word, rest.trim_start()))
-}
-
-/// `n things` with the plural `s` when `n != 1`.
-fn count(n: usize, what: &str) -> String {
-	if n == 1 {
-		format!("1 {what}")
-	} else {
-		format!("{n} {what}s")
-	}
 }
 
 /// Output read as diagnostics and the lines between them.
@@ -536,13 +527,13 @@ fn future_incompat(d: &mut Diag) {
 	} else {
 		"contains"
 	};
-	d.message = format!("{packages} {verb} code a future Rust will reject");
+	d.message = stencil_i18n::tr!("rust.future_rust_rejects_code", packages = packages, verb = verb);
 	for note in &mut d.notes {
 		if let Some(report) = note
 			.split('`')
 			.find(|s| s.starts_with("cargo report future-incompatibilities"))
 		{
-			*note = format!("details: `{report}`");
+			*note = stencil_i18n::tr!("rust.details", report = report);
 		}
 	}
 }
@@ -720,10 +711,10 @@ fn count_badges(diags: &[&Diag]) -> Vec<Node> {
 	let (errors, warnings) = tally(diags);
 	let mut out = Vec::new();
 	if errors > 0 {
-		out.push(build::badge(count(errors, "error"), "error"));
+		out.push(build::badge(stencil_i18n::tr!("counts.errors", count = errors), "error"));
 	}
 	if warnings > 0 {
-		out.push(build::badge(count(warnings, "warning"), "warning"));
+		out.push(build::badge(stencil_i18n::tr!("counts.warnings", count = warnings), "warning"));
 	}
 	out
 }
@@ -769,13 +760,13 @@ fn diag_sections(diags: &[&Diag], cwd: Option<&Path>) -> Vec<Node> {
 				let (errors, warnings) = tally(ds);
 				let mut parts = Vec::new();
 				if errors > 0 {
-					parts.push(count(errors, "error"));
+					parts.push(stencil_i18n::tr!("counts.errors", count = errors));
 				}
 				if warnings > 0 {
-					parts.push(count(warnings, "warning"));
+					parts.push(stencil_i18n::tr!("counts.warnings", count = warnings));
 				}
 				if parts.is_empty() {
-					parts.push(count(ds.len(), "note"));
+					parts.push(stencil_i18n::tr!("counts.notes", count = ds.len()));
 				}
 				let head =
 					vec![build::path(*p, cwd), span(format!("  {}", parts.join(" · ")), "muted")];
@@ -845,7 +836,7 @@ impl<'a> Cargo<'a> {
 			}
 			build::progress((m > 0).then(|| f64::from(n) / f64::from(m)), label)
 		} else {
-			let mut label = vec![span(format!("{} compiled", self.compiled.len()), "num")];
+			let mut label = vec![span(stencil_i18n::tr!("rust.compiled", count = self.compiled.len()), "num")];
 			if let Some(last) = self.compiled.last() {
 				label.push(span(format!("  {last}"), "muted"));
 			}
@@ -885,14 +876,14 @@ impl<'a> Cargo<'a> {
 		let mut detail = Vec::new();
 		if let Some((profile, t)) = self.finished {
 			detail.push(span(profile, "code"));
-			detail.push(span(" profile", "muted"));
+			detail.push(span(stencil_i18n::tr!("rust.profile"), "muted"));
 			if took && !t.is_empty() {
 				detail.push(span(format!(" · {t}"), "muted"));
 			}
 		}
 		if !self.compiled.is_empty() {
 			let sep = if detail.is_empty() { "" } else { " · " };
-			detail.push(span(format!("{sep}{} compiled", self.compiled.len()), "muted"));
+			detail.push(span(stencil_i18n::tr!("rust.compiled_detail", separator = sep, count = self.compiled.len()), "muted"));
 		}
 		detail
 	}
@@ -982,11 +973,11 @@ fn cargo_build(
 	}
 	c.extend(diag_sections(&diags, cwd));
 	if let Some(page) = cargo.generated {
-		c.push(build::text(vec![span("Generated ", "muted"), build::path(page, cwd)]));
+		c.push(build::text(vec![span(stencil_i18n::tr!("rust.generated"), "muted"), build::path(page, cwd)]));
 	}
 	if let Some((running, out)) = tail {
 		let program = running.split('`').nth(1).unwrap_or(running);
-		c.push(build::rule(vec![span("Running ", "muted"), span(program, "code")]));
+		c.push(build::rule(vec![span(stencil_i18n::tr!("rust.running"), "muted"), span(program, "code")]));
 		let hidden = out.len().saturating_sub(MAX_ROWS);
 		if hidden > 0 {
 			c.push(build::overflow(hidden));
@@ -995,7 +986,7 @@ fn cargo_build(
 			c.push(build::ansi(out[hidden..].join("\n")).prop("follow", exit.is_none()));
 		}
 		if let Some(s) = exit.filter(|&s| s != 0) {
-			c.push(build::badge(format!("exit {s}"), "error"));
+			c.push(build::badge(stencil_i18n::tr!("rust.exit", s = s), "error"));
 		}
 	}
 	Some(build::col(c))
@@ -1249,7 +1240,7 @@ fn libtest<'a>(lines: &[&'a str], run: &mut Run<'a>) {
 				continue;
 			},
 			Some(("Doc-tests", rest)) => {
-				suite = format!("Doc-tests {rest}");
+				suite = stencil_i18n::tr!("rust.doc_tests", name = rest);
 				mode = Mode::Tests;
 				continue;
 			},
@@ -1493,10 +1484,10 @@ fn tree_view(lines: &[OutputLine], _exit: Option<i32>, _ctx: &Ctx) -> Option<Nod
 	for &(name, _) in &crates {
 		*versions.entry(name).or_default() += 1;
 	}
-	let mut summary = vec![count(crates.len(), "crate")];
+	let mut summary = vec![stencil_i18n::tr!("counts.crates", count = crates.len())];
 	let several = versions.values().filter(|n| **n > 1).count();
 	if several > 0 {
-		summary.push(format!("{several} with more than one version"));
+		summary.push(stencil_i18n::tr!("rust.with_more_than_one_version", several = several));
 	}
 	summary.extend(warnings.iter().map(|w| (*w).to_owned()));
 	let mut c =
@@ -1674,7 +1665,7 @@ fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 		if diags.is_empty() || total <= OPEN_STEPS {
 			c.extend(body);
 		} else {
-			let head = vec![span("Output", "strong"), span(format!("  {total}"), "muted")];
+			let head = vec![span(stencil_i18n::tr!("rust.output"), "strong"), span(format!("  {total}"), "muted")];
 			c.push(build::section(head, body).key("output").collapsed(true));
 		}
 	}
@@ -1845,7 +1836,7 @@ fn swift_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node
 	let diags = diags(&pieces);
 	let mut run = Run::default();
 	let mut progress = None;
-	let mut outcome: Option<(&str, &str)> = None;
+	let mut outcome: Option<(std::borrow::Cow<'_, str>, &str)> = None;
 	let mut took: Option<&str> = None;
 	let mut issue = false;
 	for p in &pieces {
@@ -1855,10 +1846,10 @@ fn swift_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node
 			progress = Some(pr);
 		} else if let Some(r) = t.strip_prefix("Build complete!") {
 			took = r.trim().strip_circumfix('(', ')');
-			outcome = Some(("Build complete", "success"));
+			outcome = Some((stencil_i18n::tr!("rust.build_complete"), "success"));
 		} else if let Some(r) = t.strip_circumfix("** ", " **") {
 			outcome = Some((
-				r,
+				r.into(),
 				if r.ends_with("SUCCEEDED") {
 					"success"
 				} else {
@@ -1873,11 +1864,12 @@ fn swift_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node
 		return None;
 	}
 	let (errors, _) = tally(&diags);
+	let has_outcome = outcome.is_some();
 	let (state, tone) = match outcome {
 		Some(o) => o,
-		None if errors > 0 || exit.is_some_and(|s| s != 0) => ("Failed", "error"),
-		None if exit.is_some() => ("Done", "success"),
-		None => ("Building", "pending"),
+		None if errors > 0 || exit.is_some_and(|s| s != 0) => (stencil_i18n::tr!("rust.failed"), "error"),
+		None if exit.is_some() => (stencil_i18n::tr!("rust.done"), "success"),
+		None => (stencil_i18n::tr!("rust.building"), "pending"),
 	};
 	let mut head = vec![build::badge(state, tone)];
 	if let Some(took) = took {
@@ -1887,7 +1879,7 @@ fn swift_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node
 	let mut c = vec![build::row(head)];
 	if exit.is_none()
 		&& run.is_empty()
-		&& outcome.is_none()
+		&& !has_outcome
 		&& let Some((n, m, what)) = progress
 	{
 		let mut label = vec![span(format!("{n}/{m}"), "num")];

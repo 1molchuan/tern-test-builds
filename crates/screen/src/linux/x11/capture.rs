@@ -301,7 +301,10 @@ impl Capture {
 			}
 		}
 		let Some(monitor) = monitors.into_iter().find(|m| m.name == self.monitor.name) else {
-			return Err(Failure::new(FailureKind::DisplayGone, "The shared display was disconnected"));
+			return Err(Failure::new(
+				FailureKind::DisplayGone,
+				stencil_i18n::tr!("capture.disconnected"),
+			));
 		};
 		if monitor.rect != self.monitor.rect {
 			tracing::debug!(
@@ -500,11 +503,11 @@ fn check_format(conn: &RustConnection, root: Window) -> Result<(), Failure> {
 	let unsupported = |what: String| {
 		Failure::new(
 			FailureKind::Unsupported,
-			format!("The X screen's pixels cannot be shared: {what}"),
+			stencil_i18n::tr!("x11.pixels_unsupported", detail = what),
 		)
 	};
 	let Some(screen) = setup.roots.iter().find(|s| s.root == root) else {
-		return Err(unsupported("no such screen".into()));
+		return Err(unsupported(stencil_i18n::tr!("x11.no_screen").into_owned()));
 	};
 	let depth = screen.root_depth;
 	let bpp = setup
@@ -523,7 +526,11 @@ fn check_format(conn: &RustConnection, root: Window) -> Result<(), Failure> {
 		|| masks != Some((0xff_0000, 0xff00, 0xff))
 		|| setup.image_byte_order != ImageOrder::LSB_FIRST
 	{
-		return Err(unsupported(format!("depth {depth}, {} bits per pixel", bpp.unwrap_or(0))));
+		return Err(unsupported(stencil_i18n::tr!(
+			"x11.pixel_depth",
+			depth = depth,
+			bpp = bpp.unwrap_or(0)
+		)));
 	}
 	Ok(())
 }

@@ -43,12 +43,15 @@ impl Query {
 		if let Some(options) = options {
 			if options.contains_key("port")? {
 				return Err(mlua::Error::runtime(
-					"port filtering is unavailable: the sampler has no ports",
+					stencil_i18n::tr!("cli.plugins_cx_procs.port_filtering_is_unavailable_the_sampler_has").into_owned(),
 				));
 			}
 			if let Some(sort) = options.get::<Option<String>>("sort")? {
 				query.block.sort = Column::from_code(&sort)
-					.ok_or_else(|| mlua::Error::runtime(format!("unknown process sort `{sort}`")))?;
+					.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!(
+						"cli.plugins_cx_procs.unknown_process_sort",
+						sort = stencil_i18n::Arg::display(&sort),
+					)))?;
 				query.block.descending = query.block.sort.descends();
 			}
 			query.block.descending = options
@@ -57,7 +60,7 @@ impl Query {
 			query.block.tree = options.get::<Option<bool>>("tree")?.unwrap_or(false);
 			query.limit = options.get::<Option<usize>>("limit")?.unwrap_or(100);
 			if !(1..=5000).contains(&query.limit) {
-				return Err(mlua::Error::runtime("process limit must be 1..5000"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_procs.process_limit_must_be").into_owned()));
 			}
 			query.name = options
 				.get::<Option<String>>("name")?
@@ -133,7 +136,7 @@ fn inventory(
 	selection: Selection,
 ) -> mlua::Result<mlua::AnyUserData> {
 	let Some(answer) = app.procs.request_snapshot() else {
-		return Err(mlua::Error::runtime("Process sampling is unavailable on this platform."));
+		return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_procs.process_sampling_is_unavailable_on_this_platform").into_owned()));
 	};
 	let mut rated = crate::view::procs::Rated::default();
 	pending::hold(
@@ -177,7 +180,7 @@ fn pid(value: i64) -> mlua::Result<u32> {
 	u32::try_from(value)
 		.ok()
 		.filter(|pid| *pid > 0)
-		.ok_or_else(|| mlua::Error::runtime("requires a positive u32 process id"))
+		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_procs.requires_a_positive_u32_process_id").into_owned()))
 }
 
 impl UserData for ProcsCx<'_> {
@@ -195,7 +198,7 @@ impl UserData for ProcsCx<'_> {
 					query.pid = Some(n as u32);
 				},
 				mlua::Value::String(s) => query.name = Some(s.to_str()?.to_lowercase()),
-				_ => return Err(mlua::Error::runtime("find takes a process name or positive PID")),
+				_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_procs.find_takes_a_process_name_or_positive").into_owned())),
 			}
 			let mut app = borrow(&cx.app)?;
 			inventory(lua, &mut app, query, Selection::One)
@@ -229,21 +232,27 @@ impl UserData for ProcsCx<'_> {
 				.flatten()
 				.unwrap_or(profiler::SECONDS);
 			if !(1..=3600).contains(&seconds) {
-				return Err(mlua::Error::runtime("profile seconds must be 1..3600"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_procs.profile_seconds_must_be").into_owned()));
 			}
 			let mut app = borrow(&cx.app)?;
 			let name = app
 				.procs
 				.latest_snapshot(hosts::LOCAL)
 				.and_then(|s| s.procs.iter().find(|p| p.pid == pid))
-				.map_or_else(|| format!("Process {pid}"), |p| p.name.clone());
+				.map_or_else(|| stencil_i18n::tr!(
+					"cli.plugins_cx_procs.process",
+					pid = stencil_i18n::Arg::display(&pid),
+				), |p| p.name.clone());
 			let pane =
 				profiler::record_for(&mut app, crate::session::hosts::LOCAL, pid, &name, seconds)
 					.map_err(mlua::Error::runtime)?;
 			let deadline = Instant::now() + Duration::from_secs(u64::from(seconds) + 120);
 			pending::hold(lua, &mut app, "process profile", Some(deadline), move |app, _| {
 				if app.session.pane(pane).is_none() {
-					return Some(Err(format!("profile block {pane} closed")));
+					return Some(Err(stencil_i18n::tr!(
+						"cli.plugins_cx_procs.profile_block_closed",
+						pane = stencil_i18n::Arg::display(&pane),
+					)));
 				}
 				let mut value = profiler::read(app, pane, &Caps::default());
 				match value["show"].as_str() {
@@ -252,7 +261,7 @@ impl UserData for ProcsCx<'_> {
 						Some(Ok(value))
 					},
 					Some("failed") => Some(Err(value["error"].to_string())),
-					Some("interrupted") => Some(Err(String::from("profile recording interrupted"))),
+					Some("interrupted") => Some(Err(stencil_i18n::tr!("cli.plugins_cx_procs.profile_recording_interrupted").into_owned())),
 					_ => None,
 				}
 			})

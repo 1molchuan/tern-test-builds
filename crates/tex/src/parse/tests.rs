@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use stencil_color::Rgba8;
+use stencil_i18n::{Locale, with_locale};
 
 use super::parse;
 use crate::ast::{
@@ -23,7 +24,7 @@ fn ok(tex: &str) -> List<'_> {
 
 /// The error message and offset of an invalid formula.
 fn fails(tex: &str) -> (String, usize) {
-	let err = parse(tex).expect_err(tex);
+	let err = with_locale(Locale::EN, || parse(tex).expect_err(tex));
 	(err.message, err.offset)
 }
 

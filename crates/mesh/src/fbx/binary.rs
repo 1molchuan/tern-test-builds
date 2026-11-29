@@ -64,7 +64,7 @@ impl<'a> Reader<'a> {
 	/// record.
 	fn list(&mut self, mut pos: usize, end: usize, parent: u32, depth: u32) -> Result<(), Error> {
 		if depth > MAX_DEPTH {
-			return Err(Error::Malformed(String::from("fbx nodes nest too deeply")));
+			return Err(Error::Malformed(stencil_i18n::tr!("error.fbx_nodes_nest_too_deeply").into_owned()));
 		}
 		let bytes: &'a [u8] = self.bytes;
 		let (size, head) = if self.wide { (8, 25) } else { (4, 13) };
@@ -90,7 +90,7 @@ impl<'a> Reader<'a> {
 			let record_end = usize::try_from(end_offset).unwrap_or(usize::MAX);
 			let body = pos + head;
 			if record_end < body + name_len {
-				return Err(Error::Malformed(format!("fbx record at {pos} ends before its name")));
+				return Err(Error::Malformed(stencil_i18n::tr!("error.fbx_record_at_ends_before_its_name", pos = pos.to_string())));
 			}
 			let cut = record_end > end;
 			let record_end = record_end.min(end);

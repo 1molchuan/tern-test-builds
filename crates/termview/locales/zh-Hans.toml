@@ -1,0 +1,30 @@
+[grid]
+label = "终端"
+input = "终端输入"
+copied = "已复制"
+back_to_live = "返回实时画面"
+latest = "最新"
+lines_below = "{count, plural, other {下方还有 {count} 行}}"
+turn = "第 {count} 轮"
+turn_of = "第 {turn} 轮，共 {total} 轮"
+
+[prompt]
+toolbar = "命令提示符"
+previous = "上一个命令提示符"
+next = "下一个命令提示符"
+live = "实时"
+new_lines = "新增 {count} 行"
+failed = "命令执行失败"
+failed_actions = "命令执行失败：更多操作"
+fold = "{count, plural, other {{digits} 行 · 折叠}}"
+unfold = "{count, plural, other {已折叠 {digits} 行 · 展开}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds}.{tenths}s"
+minutes_seconds = "{minutes}m {seconds}s"
+
+[link]
+open_command = "{url}  按住 ⌘ 点击打开"
+open_control = "{url}  按住 Ctrl 点击打开"

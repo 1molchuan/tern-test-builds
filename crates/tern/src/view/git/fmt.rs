@@ -4,6 +4,14 @@
 
 use jiff::{Timestamp, tz::TimeZone};
 
+/// Uppercases a label's first character, if present.
+pub(super) fn capitalize(s: &str) -> String {
+	let mut chars = s.chars();
+	chars
+		.next()
+		.map_or_default(|c| c.to_uppercase().chain(chars).collect())
+}
+
 /// Unix time `secs` in the local zone: `Mar 4, 2026 · 14:07`.
 pub fn date(secs: i64) -> String {
 	let Ok(ts) = Timestamp::from_second(secs) else {

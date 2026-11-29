@@ -44,7 +44,7 @@ impl DocxView {
 	/// window when a read or a picture lands.
 	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: &Wake) -> Self {
 		let r = ui!(ui, parent =>
-			<div class="ed-docx" tabindex="0" role="document" aria-label="Document">
+			<div class="ed-docx" tabindex="0" role="document" aria-label={stencil_i18n::tr!("data_docx.document")}>
 				<div ref=col class="ed-docx-col"/>
 			</div>
 		);
@@ -87,7 +87,10 @@ impl DocxView {
 		self.clear(ui);
 		self.bytes = Some(Arc::clone(bytes));
 		self.reading =
-			Some(work::spawn(Read { bytes: Arc::clone(bytes), done: false }, waker.clone()));
+			Some(work::spawn(
+				Read { bytes: Arc::clone(bytes), locale: stencil_i18n::active_locale(), done: false },
+				waker.clone(),
+			));
 		ui.add_class(self.root, "loading");
 	}
 
@@ -115,7 +118,7 @@ impl DocxView {
 				},
 				None if done => {
 					self.reading = None;
-					self.fail(ui, "The read stopped");
+					self.fail(ui, &stencil_i18n::tr!("data_docx.read_stopped"));
 				},
 				None => busy = true,
 			}
@@ -128,7 +131,7 @@ impl DocxView {
 				.media
 				.get(&src)
 				.cloned()
-				.ok_or_else(|| String::from("not in the document"));
+				.ok_or_else(|| stencil_i18n::tr!("data_docx.picture_missing").into_owned());
 			self.pictures.borrow_mut().answer(&src, bytes);
 		}
 		busy |= self.pictures.borrow_mut().land(ui);
@@ -191,7 +194,7 @@ impl DocxView {
 		ui!(ui, self.col =>
 			<div class="ed-err" role="status">
 				<span class="ed-err-ic"><i:doc/></span>
-				<div class="ed-err-t">"Couldn't read this document"</div>
+				<div class="ed-err-t">{stencil_i18n::tr!("data_docx.read_failed")}</div>
 				<div class="ed-err-s">{why.to_owned()}</div>
 			</div>
 		);
@@ -201,9 +204,11 @@ impl DocxView {
 /// Reads a document on a worker.
 struct Read {
 	/// The file's bytes.
-	bytes: Arc<[u8]>,
+	bytes:  Arc<[u8]>,
+	/// Locale of the view that started this read.
+	locale: stencil_i18n::Locale,
 	/// Published.
-	done:  bool,
+	done:   bool,
 }
 
 impl work::Task for Read {
@@ -212,7 +217,9 @@ impl work::Task for Read {
 	fn run(&mut self, _budget: &work::Budget, out: &mut Vec<Self::Out>) -> bool {
 		if !self.done {
 			self.done = true;
-			out.push(parse(&self.bytes).map_err(|error| error.to_string()));
+			out.push(stencil_i18n::with_locale(self.locale.clone(), || {
+				parse(&self.bytes).map_err(|error| error.to_string())
+			}));
 		}
 		true
 	}

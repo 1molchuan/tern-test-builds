@@ -227,10 +227,10 @@ fn store(app: &Tern) -> RefMut<'_, Schedule> {
 
 fn creator(by: &By) -> String {
 	match by {
-		By::Carly => String::from("Carly"),
-		By::User => String::from("You"),
+		By::Carly => stencil_i18n::tr!("files_carly.carly_tasks.carly").into_owned(),
+		By::User => stencil_i18n::tr!("files_carly.carly_tasks.you").into_owned(),
 		By::Plugin(id) => format!("Plugin {id}"),
-		By::Heartbeat => String::from("Built-in"),
+		By::Heartbeat => stencil_i18n::tr!("files_carly.carly_tasks.built_in").into_owned(),
 	}
 }
 
@@ -262,7 +262,7 @@ fn local_time(at: Timestamp) -> String {
 
 fn trigger(app: &Tern, task: &Task) -> String {
 	match &task.when {
-		When::Heartbeat if app.session.settings.carly.heartbeat == 0 => String::from("Off"),
+		When::Heartbeat if app.session.settings.carly.heartbeat == 0 => stencil_i18n::tr!("files_carly.carly_tasks.off").into_owned(),
 		When::Heartbeat => format!("Every {} min", app.session.settings.carly.heartbeat.max(5)),
 		When::Once(at) => format!("At {}", local_time(*at)),
 		When::Every { every, .. } if every.as_secs() % 60 == 0 => {
@@ -271,9 +271,9 @@ fn trigger(app: &Tern, task: &Task) -> String {
 		When::Every { every, .. } => format!("Every {every:#}"),
 		When::Daily { at, days } => {
 			let days = if *days == stencil_carly::schedule::Days::ALL {
-				String::from("Daily")
+				stencil_i18n::tr!("files_carly.carly_tasks.daily").into_owned()
 			} else if *days == stencil_carly::schedule::Days::WEEKDAYS {
-				String::from("Weekdays")
+				stencil_i18n::tr!("files_carly.carly_tasks.weekdays").into_owned()
 			} else {
 				task
 					.when
@@ -318,7 +318,7 @@ pub fn rows(app: &Tern) -> Vec<TaskRow> {
 				state: if let Some(why) = store.failing(task.id) {
 					Some(format!("Failing: {why}"))
 				} else if task.paused {
-					Some(String::from("Paused"))
+					Some(stencil_i18n::tr!("files_carly.carly_tasks.paused").into_owned())
 				} else if !window_here && !super::super::windows::is_open_key(&task.window) {
 					Some(format!(
 						"Waiting for window {}",
@@ -502,7 +502,12 @@ fn compile(app: &Tern, id: TaskId, source: &str) -> Result<Check, String> {
 		.ok_or("check: no cache directory")?;
 	let vm = Vm::new(Setup {
 		context: Context::Window,
-		owner:   Owner { id: format!("schedule-{}", id.0), name: String::from("Carly check"), dir },
+		owner:   Owner {
+			id: format!("schedule-{}", id.0),
+			name: stencil_i18n::tr!("files_carly.carly_tasks.carly_check").into_owned(),
+			dir,
+			..Owner::default()
+		},
 		data:    cache.join("carly/checks"),
 		wake:    app.carly.wake.clone(),
 		profile: Profile::Carly,
@@ -603,7 +608,7 @@ pub fn add(app: &mut Tern, spec: Json, by: By) -> Result<TaskId, String> {
 		),
 	};
 	if id == TaskId(0) {
-		return Err(String::from("id: heartbeat is edited in Settings"));
+		return Err(stencil_i18n::tr!("files_carly.carly_tasks.id_heartbeat_is_edited_in_settings").into_owned());
 	}
 	let boolean = |key: &str, default: bool| -> Result<bool, String> {
 		object.get(key).map_or(Ok(default), |v| {
@@ -840,7 +845,7 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 		let _ = store(app).record(id, Run {
 			at:      stencil_time::clock::now(),
 			outcome: Outcome::Missed,
-			text:    Some(String::from("Watch expired")),
+			text:    Some(stencil_i18n::tr!("files_carly.carly_tasks.watch_expired").into_owned()),
 		});
 		return;
 	}
@@ -914,7 +919,7 @@ fn fire(app: &mut Tern, id: TaskId, event: Json) {
 	let prompt = if id != TaskId(0) {
 		task.prompt.clone().unwrap_or_else(|| task.title.clone())
 	} else if app.session.ephemeral() {
-		String::from("Run the heartbeat checklist.")
+		stencil_i18n::tr!("files_carly.carly_tasks.run_the_heartbeat_checklist").into_owned()
 	} else if app.carly.brain.is_none() {
 		// No agent, so no checklist to run.
 		skipped(app, id);

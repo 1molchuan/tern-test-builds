@@ -1,0 +1,5 @@
+[error]
+not_enough_memory_to_process_the_patch = "không đủ bộ nhớ để xử lý bản vá"
+patch_i_o_failed = "I/O bản vá thất bại: {detail}"
+the_patch_is_compressed_with_an_unsupported_method = "bản vá được nén bằng phương thức không được hỗ trợ"
+the_patch_is_damaged_or_does_not_fit = "bản vá bị hỏng hoặc không khớp với dữ liệu cũ"

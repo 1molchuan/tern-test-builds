@@ -1,0 +1,157 @@
+[pet]
+title = "Clawdi"
+standalone_error = "Clawdi විවෘත වන්නේ Tern තුළයි: විධාන පැලට් එකේ ඩෙස්ක්ටොප් සුරතලා විධානය ක්‍රියාත්මක කරන්න"
+
+[pet_menu]
+stretch = "ඇඟ දිගහරින්න"
+stretch_now = "දැන් ඇඟ දිගහරින්න"
+stretch_interval = "මිනිත්තු {count}කට වරක්"
+off = "අක්‍රිය"
+pattern_editor = "රටා සංස්කාරකය…"
+character = "චරිතය"
+task_complete_sound = "කාර්යය අවසන් වූ විට නිකුත් වන හඬ"
+size = "ප්‍රමාණය"
+smaller = "කුඩා කරන්න"
+larger = "විශාල කරන්න"
+reset_size = "මුල් ප්‍රමාණයට"
+size_pixels = "{count} px"
+hide = "Clawdi සඟවන්න"
+
+[character]
+cat = "පූසා"
+flower_claude = "මල් සැරසිලි සහිත Claude"
+
+[reaction]
+finished = "{agent} වැඩය අවසන් කළා."
+finished_title = "\"{title}\" අවසන් වුණා."
+question = "{agent}ට ප්‍රශ්නයක් තිබෙනවා."
+question_title = "{agent}ට ප්‍රශ්නයක් තිබෙනවා: {title}."
+plan = "{agent} සැලැස්මට අනුමැතිය ඉල්ලනවා."
+plan_title = "{agent} සැලැස්මට අනුමැතිය ඉල්ලනවා: {title}."
+permission = "{agent}ට ඔබේ අවසරය අවශ්‍යයි."
+permission_title = "{agent}ට ඔබේ අවසරය අවශ්‍යයි: {title}."
+
+[chrome]
+count_ceiling = "{count}+"
+lines_added = "+{count}"
+lines_removed = "-{count}"
+
+[permissions]
+title = "Clawdi සඳහා ප්‍රවේශ්‍යතා අවසරය අවශ්‍යයි"
+detail = "ඕනෑම තැනක ටයිප් කරන විට හෝ ස්ක්‍රෝල් කරන විට Clawdiට ප්‍රතිචාර දක්වන්න Tern වෙත ප්‍රවේශ්‍යතා අවසරය දෙන්න. ප්‍රවේශ්‍යතාව සක්‍රිය කළ පසුවත් ටයිප් කිරීම හඳුනා නොගන්නේ නම්, ආදාන නිරීක්ෂණ සැකසුම් යටතේත් Tern වෙත අවසර දෙන්න."
+open_accessibility = "ප්‍රවේශ්‍යතා සැකසුම් විවෘත කරන්න"
+open_input_monitoring = "ආදාන නිරීක්ෂණ සැකසුම් විවෘත කරන්න"
+later = "පසුව"
+
+[control]
+dragging = "Clawdi ඇදගෙන යමින් පවතී"
+no_work_area = "තිරයේ වැඩ ප්‍රදේශයක් නොමැත"
+headless_only = "{cursor} සහ {pet} භාවිත කළ හැක්කේ තිර රහිත ප්‍රකාරයේදී පමණි; තිරයේ පෙනෙන Clawdi සැබෑ දර්ශකය පසුපස යයි"
+unknown_ask = "නොදන්නා ඉල්ලීම් වර්ගය `{name}`: අපේක්ෂිත අගයන් {values}"
+unknown_reaction = "නොදන්නා ප්‍රතික්‍රියාව `{name}`: අපේක්ෂිත අගයන් {values}"
+unknown_skin = "නොදන්නා පෙනුම `{name}`: අපේක්ෂිත අගයන් {values}"
+no_preset = "`{id}` නමින් පෙරසැකසුමක් නැත"
+yawn_duration = "ඈනුමේ කාලය තත්පර 0.1 සිට 10 දක්වා විය යුතුය"
+edit_flight = "සංස්කරණයේ පියාසර කාලය තත්පර 0.1 සිට 10 දක්වා විය යුතුය"
+edit_rise = "සංස්කරණයේ ඉහළට නැඟීම සුරතලාගේ උස මෙන් 0 සිට 2 ගුණයක් දක්වා විය යුතුය"
+bad_file_stat = "වලංගු නොවන ගොනු තොරතුරු `{entry}`: අපේක්ෂිත ආකෘතිය {syntax}"
+
+[store]
+create = "{path} සෑදීමේ දෝෂය: {error}"
+write = "{path} වෙත ලිවීමේ දෝෂය: {error}"
+replace = "{path} ප්‍රතිස්ථාපනය කිරීමේ දෝෂය: {error}"
+encode = "JSON කේතනය කිරීමේ දෝෂය: {error}"
+
+[editor.brush]
+caption = "බුරුසුව"
+color = "බුරුසුවේ වර්ණය"
+color-value = "බුරුසුවේ වර්ණය {hex}"
+size = "බුරුසුවේ ප්‍රමාණය"
+
+[editor.button]
+clear-all = "සියල්ල ඉවත් කරන්න"
+clear-part = "කොටසේ ලප මකන්න"
+delete = "Delete"
+export = "තෝරාගත් ඒවා නිර්යාත කරන්න"
+import = "ආයාත කරන්න"
+rename = "නම වෙනස් කරන්න"
+save = "සුරකින්න"
+save-custom = "අභිරුචි රටාව සුරකින්න"
+
+[editor.color]
+base = "මූලික වර්ණය"
+eye-bg = "ඇසේ පසුබිම"
+eye-left = "වම් ඇස"
+eye-right = "දකුණු ඇස"
+eyes = "ඇස්"
+outline = "පිටත රේඛාව"
+tooltip = "{label} {hex}"
+
+[editor.dialog]
+cancel = "අවලංගු කරන්න"
+clear-all = "පාට කළ ලප සියල්ල මකන්නද?"
+clear-part = "{part} කොටසේ ලප මකන්නද?"
+delete = "“{name}” මකන්නද?"
+export = "පෙරසැකසුම නිර්යාත කරන්න"
+import = "පෙරසැකසුම ආයාත කරන්න"
+ok = "හරි"
+
+[editor]
+erase = "මකන්න"
+odd-eye = "වර්ණ දෙකක ඇස්"
+swatches = "වර්ණ සාම්පල"
+title = "Clawdi රටා සංස්කාරකය"
+
+[editor.error]
+delete = "පෙරසැකසුම මැකීමට නොහැකි විය."
+export = "පෙරසැකසුම නිර්යාත කිරීමට නොහැකි විය."
+import = "පෙරසැකසුම ආයාත කිරීමට නොහැකි විය."
+rename = "පෙරසැකසුමේ නම වෙනස් කිරීමට නොහැකි විය."
+save = "පෙරසැකසුම සුරැකීමට නොහැකි විය."
+
+[editor.grid]
+label = "{part} කොටස පාට කිරීමේ කොටු දැල"
+
+[editor.name]
+default = "අභිරුචි"
+field = "පෙරසැකසුමේ නම"
+rename = "පෙරසැකසුමේ නම වෙනස් කරන්න"
+save = "අභිරුචි පෙරසැකසුම සුරකින්න"
+
+[editor.part]
+body = "සිරුර"
+ear-l = "වම් කන"
+ear-r = "දකුණු කන"
+front-l = "ඉදිරි වම් කකුල"
+front-r = "ඉදිරි දකුණු කකුල"
+head = "හිස"
+label = "කොටස"
+rear-l = "පසුපස වම් කකුල"
+rear-r = "පසුපස දකුණු කකුල"
+tail = "වලිගය"
+
+[editor.preset]
+black-cat = "කළු පූසා"
+brown-tabby = "දුඹුරු ටැබි පූසා"
+built-in = "අන්තර්ගත"
+built-in-label = "{name}, අන්තර්ගත"
+calico-cat = "කැලිකෝ පූසා"
+cheese-cat = "චීස් පාට පූසා"
+custom = "අභිරුචි"
+custom-label = "{name}, අභිරුචි"
+default-name = "මගේ පෙරසැකසුම"
+mackerel-tabby = "මැකරල් ටැබි පූසා"
+russian-blue = "රෂියන් බ්ලූ"
+siamese-cat = "සියමීස් පූසා"
+white-cat = "සුදු පූසා"
+
+[editor.presets]
+heading = "පෙරසැකසුම්"
+
+[editor.status]
+applied = "{name} යොදන ලදී"
+deleted = "{name} මකන ලදී"
+exported = "{name} නිර්යාත කළා"
+imported = "{count, plural, one {පෙරසැකසුම් ආයාත කළා} other {පෙරසැකසුම් {count}ක් ආයාත කළා}}"
+renamed = "පෙරසැකසුමේ නම වෙනස් කළා"
+saved = "{name} සුරැකුවා"

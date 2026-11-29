@@ -26,6 +26,7 @@ use stencil_files::{
 	kind::FileKind,
 	listing::Flags,
 	model::{Load, NodeIx},
+	proto::listing_error_message,
 	status::Status,
 };
 use stencil_git::{model::Change, repos::Place};
@@ -246,7 +247,7 @@ fn build(app: &Tern, git: &Git) -> Vec<Entry> {
 		};
 		let gf = git.files.get(&rel_s).copied();
 		let fact = if let Some(err) = tree.error(kid) {
-			Fact::Error(err.to_owned())
+			Fact::Error(listing_error_message(err).into_owned())
 		} else if ignored {
 			Fact::Ignored
 		} else if dir {
@@ -489,7 +490,7 @@ pub(super) fn paint(ui: &mut Ui<Tern>, node: NodeId, e: &Entry, picked: Option<b
 	}
 	if e.status != Status::Clean {
 		label.push_str(", ");
-		label.push_str(e.status.word());
+		label.push_str(&e.status.localized_word());
 	}
 	if e.on {
 		label.push_str(", open");
@@ -519,7 +520,7 @@ pub(super) fn fact(ui: &mut Ui<Tern>, sb: NodeId, fact: &Fact) {
 		Fact::None => {},
 		Fact::Folder { changed, items } => {
 			if *changed > 0 {
-				ui!(ui, sb => <span class="w">{format!("{changed} changed")}</span>);
+				ui!(ui, sb => <span class="w">{stencil_i18n::tr!("files_carly.files_phone_rows.changed_changed", changed = stencil_i18n::Arg::display(&changed))}</span>);
 			}
 			if let Some(n) = items {
 				if *changed > 0 {
@@ -530,10 +531,10 @@ pub(super) fn fact(ui: &mut Ui<Tern>, sb: NodeId, fact: &Fact) {
 		},
 		Fact::Lines(a, d) => lines(ui, sb, *a, *d),
 		Fact::New => {
-			ui.append_text(sb, "new, untracked");
+			ui.append_text(sb, &stencil_i18n::tr!("files_carly.files_phone_rows.new_untracked"));
 		},
 		Fact::Ignored => {
-			ui.append_text(sb, "ignored");
+			ui.append_text(sb, &stencil_i18n::tr!("files_carly.files_phone_rows.ignored"));
 		},
 		Fact::Kind(word) => {
 			ui.append_text(sb, word);

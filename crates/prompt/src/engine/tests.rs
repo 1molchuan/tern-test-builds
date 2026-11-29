@@ -25,12 +25,12 @@ impl Segment for Probe {
 		self.name
 	}
 
-	fn title(&self) -> &'static str {
-		self.name
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		self.name.into()
 	}
 
-	fn about(&self) -> &'static str {
-		self.name
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		self.name.into()
 	}
 
 	fn family(&self) -> Family {

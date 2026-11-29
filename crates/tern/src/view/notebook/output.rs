@@ -32,6 +32,7 @@ mod stream;
 pub(super) mod text;
 mod web;
 
+use stencil_i18n::tr;
 use std::{
 	cell::RefCell,
 	path::{Path, PathBuf},
@@ -278,7 +279,7 @@ impl OutputArea {
 		ui.add_class(root, "nbo");
 		ui.add_class(root, "empty");
 		ui.set_attr(root, "role", "group");
-		ui.set_attr(root, "aria-label", "Output");
+		ui.set_attr(root, "aria-label", tr!("blocks.notebook.output"));
 		ui.set_attr(root, "data-cell", cell);
 		ui.append(parent, root);
 		ui.on(root, EventKind::Click, move |app: &mut Tern, ev| {
@@ -462,7 +463,7 @@ impl OutputArea {
 			Output::ExecuteResult { count, data, metadata } => {
 				ui.add_class(row, "result");
 				if let Some(n) = count {
-					ui.append_text(prompt, &format!("Out[{n}]:"));
+					ui.append_text(prompt, &tr!("blocks.notebook.out_n", n = *n));
 				}
 				rich(ui, row, body, data, metadata, cx, dark, &mut images, &mut web_dark)
 			},
@@ -526,16 +527,16 @@ fn rich(
 		Choice::Show { mime, kind, widget } => (mime, kind, widget),
 		Choice::Unsupported(mimes) => {
 			let note = if mimes.iter().any(|m| m == mime::WIDGET) {
-				String::from("Widgets need IPython's widget comms")
+				tr!("blocks.notebook.widgets_need_ipython_s_widget_comms").into_owned()
 			} else {
-				format!("No renderer for {}", mimes.join(", "))
+				tr!("blocks.notebook.no_renderer_for_formats", formats = mimes.join(", "))
 			};
 			notice(ui, body, &note);
 			return (Body::Static, fixed(plain));
 		},
 	};
 	if widget {
-		notice(ui, body, "Widgets need IPython's widget comms; showing text");
+		notice(ui, body, &tr!("blocks.notebook.widgets_need_ipython_s_widget_comms_showing_text"));
 	}
 	ui.add_class(row, kind_class(kind));
 	let value = data.0.get(&mime);
@@ -566,7 +567,7 @@ fn rich(
 				dir:    cx.dir,
 			});
 			if built.cut {
-				notice(ui, body, "Output cut short: too many elements to show");
+				notice(ui, body, &tr!("blocks.notebook.output_cut_short_too_many_elements_to_show"));
 			}
 			images.extend(built.images);
 			let copy = Copyable {
@@ -711,7 +712,7 @@ fn web_body(
 		},
 		Err(e) => {
 			tracing::warn!(error = %e, "cannot make a notebook web page");
-			notice(ui, body, "Interactive output couldn't load");
+			notice(ui, body, &tr!("blocks.notebook.interactive_output_couldn_t_load"));
 			if let Some(text) = &plain {
 				let (view, _) = text_body(ui, body, text);
 				return (Body::Text(view), copy);
@@ -749,7 +750,7 @@ fn web_body(
 		},
 		Err(e) => {
 			tracing::warn!(error = %e, "cannot write a notebook web page");
-			notice(ui, body, "Interactive output needs a writable runtime folder");
+			notice(ui, body, &tr!("blocks.notebook.interactive_output_needs_a_writable_runtime_folder"));
 			if let Some(text) = &plain {
 				let (view, _) = text_body(ui, body, text);
 				return (Body::Text(view), copy(None));
@@ -781,7 +782,7 @@ fn pdf_chip(ui: &mut Ui<Tern>, body: NodeId, data: &str, dir: &Path) {
 	ui.set_attr(icon, "aria-hidden", "true");
 	let label = ui.create(Tag::Span);
 	ui.add_class(label, "lbl");
-	ui.append_text(label, "PDF output");
+	ui.append_text(label, &tr!("blocks.notebook.pdf_output"));
 	ui.append(chip, label);
 	let bytes = data.bytes().filter(|b| !b.is_ascii_whitespace()).count() / 4 * 3;
 	let size = ui.create(Tag::Span);
@@ -790,8 +791,8 @@ fn pdf_chip(ui: &mut Ui<Tern>, body: NodeId, data: &str, dir: &Path) {
 	ui.append(chip, size);
 	let save = ui.create(Tag::Button);
 	ui.add_class(save, "nbo-btn");
-	ui.set_attr(save, "title", "Save the PDF");
-	ui.append_text(save, "Save…");
+	ui.set_attr(save, "title", tr!("blocks.notebook.save_the_pdf"));
+	ui.append_text(save, &tr!("blocks.notebook.save_2"));
 	ui.append(chip, save);
 	let payload = Payload::Base64(Rc::from(data));
 	let dir = dir.to_owned();
@@ -860,7 +861,7 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 	let mut items = Vec::new();
 	let c = Rc::clone(copy);
 	items.push(
-		MenuItem::new("Copy output")
+		MenuItem::new(tr!("blocks.notebook.copy_output"))
 			.lead(Icon::Copy)
 			.on_click(move |app: &mut Tern| {
 				app.system.set_clipboard(stencil_window::ClipboardData {
@@ -875,7 +876,7 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 		if !is_pdf {
 			let (p, m) = (payload.clone(), mime.clone());
 			items.push(
-				MenuItem::new("Copy image")
+				MenuItem::new(tr!("blocks.notebook.copy_image"))
 					.lead(Icon::Image)
 					.on_click(move |app: &mut Tern| copy_image(app, &p, &m)),
 			);
@@ -883,9 +884,9 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 		let (p, m, dir) = (payload.clone(), mime.clone(), dir.to_owned());
 		items.push(
 			MenuItem::new(if is_pdf {
-				"Save PDF as…"
+				tr!("blocks.notebook.save_pdf_as")
 			} else {
-				"Save image as…"
+				tr!("blocks.notebook.save_image_as")
 			})
 			.lead(Icon::Download)
 			.on_click(move |app: &mut Tern| ask_save(app, &p, &m, &dir)),
@@ -894,7 +895,7 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem<Tern>> {
 	if let Some(url) = copy.url.clone() {
 		items.push(MenuItem::separator());
 		items.push(
-			MenuItem::new("Open in browser block")
+			MenuItem::new(tr!("blocks.notebook.open_in_browser_block"))
 				.lead(Icon::Globe)
 				.on_click(move |app: &mut Tern| {
 					app.session
@@ -921,7 +922,7 @@ fn copy_image(app: &mut Tern, payload: &Payload, mime: &str) {
 		})
 	} else {
 		stencil_image::Format::sniff(&bytes)
-			.ok_or_else(|| stencil_image::Error::Malformed(String::from("unknown image format")))
+			.ok_or_else(|| stencil_image::Error::Malformed(tr!("blocks.notebook.unknown_image_format").into_owned()))
 			.and_then(|f| stencil_image::decode(f, &bytes, stencil_image::Limits::NONE))
 	};
 	match bitmap {
@@ -937,13 +938,13 @@ fn copy_image(app: &mut Tern, payload: &Payload, mime: &str) {
 				}),
 				..stencil_window::ClipboardData::default()
 			});
-			stencil_kit::toast(&mut app.ui, "Copied the image", &format!("{w} × {h} px"));
+			stencil_kit::toast(&mut app.ui, &tr!("blocks.notebook.copied_the_image"), &tr!("blocks.notebook.w_h_px", w = w, h = h));
 		},
 		Err(e) => {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't copy the image",
+				&tr!("blocks.notebook.couldn_t_copy_the_image"),
 				&e.to_string(),
 			);
 		},
@@ -951,16 +952,16 @@ fn copy_image(app: &mut Tern, payload: &Payload, mime: &str) {
 }
 
 /// The file extension and filter name for `mime`.
-fn extension(mime: &str) -> (&'static str, &'static str) {
+fn extension(mime: &str) -> (&'static str, std::borrow::Cow<'static, str>) {
 	match mime {
-		mime::PNG => ("png", "PNG image"),
-		mime::JPEG => ("jpg", "JPEG image"),
-		mime::GIF => ("gif", "GIF image"),
-		mime::WEBP => ("webp", "WebP image"),
-		mime::BMP => ("bmp", "BMP image"),
-		mime::SVG => ("svg", "SVG image"),
-		mime::PDF => ("pdf", "PDF document"),
-		_ => ("bin", "File"),
+		mime::PNG => ("png", tr!("blocks.notebook.png_image")),
+		mime::JPEG => ("jpg", tr!("blocks.notebook.jpeg_image")),
+		mime::GIF => ("gif", tr!("blocks.notebook.gif_image")),
+		mime::WEBP => ("webp", tr!("blocks.notebook.webp_image")),
+		mime::BMP => ("bmp", tr!("blocks.notebook.bmp_image")),
+		mime::SVG => ("svg", tr!("blocks.notebook.svg_image")),
+		mime::PDF => ("pdf", tr!("blocks.notebook.pdf_document")),
+		_ => ("bin", tr!("blocks.notebook.file")),
 	}
 }
 
@@ -969,7 +970,7 @@ fn extension(mime: &str) -> (&'static str, &'static str) {
 /// reports how it went.
 fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
 	let Some(bytes) = payload.bytes() else {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't read the output", "");
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("blocks.notebook.couldn_t_read_the_output"), "");
 		return;
 	};
 	let (ext, name) = extension(mime);
@@ -979,12 +980,12 @@ fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
 	let noun = if pdf { "PDF" } else { "image" };
 	app.system.save_file_then(
 		SaveDialog {
-			title: Some(String::from(if pdf { "Save PDF as" } else { "Save image as" })),
-			button: Some(String::from("Save")),
+			title: Some((if pdf { tr!("blocks.notebook.save_pdf_as_2") } else { tr!("blocks.notebook.save_image_as_2") }).into_owned()),
+			button: Some(tr!("blocks.notebook.save").into_owned()),
 			directory,
 			name: Some(format!("output.{ext}")),
 			filters: vec![FileFilter {
-				name:       name.to_owned(),
+				name:       name.into_owned(),
 				extensions: vec![ext.to_owned()],
 			}],
 			..SaveDialog::default()
@@ -998,14 +999,14 @@ fn ask_save(app: &mut Tern, payload: &Payload, mime: &str, dir: &Path) {
 fn saved(app: &mut Tern, noun: &str, result: &DialogResult) {
 	match result {
 		DialogResult::Written(Ok(true)) => {
-			stencil_kit::toast(&mut app.ui, &format!("Saved the {noun}"), "");
+			stencil_kit::toast(&mut app.ui, &tr!("blocks.notebook.saved_the_noun", noun = stencil_i18n::Arg::display(&noun)), "");
 		},
 		DialogResult::Written(Err(e)) => {
 			tracing::error!(error = %e, "cannot save a notebook output");
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				&format!("Couldn't save the {noun}"),
+				&tr!("blocks.notebook.couldn_t_save_the_noun", noun = stencil_i18n::Arg::display(&noun)),
 				e,
 			);
 		},

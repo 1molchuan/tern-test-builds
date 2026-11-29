@@ -16,6 +16,9 @@
 
 mod phone;
 
+use std::borrow::Cow;
+
+use stencil_i18n::tr;
 use std::{collections::HashMap, hash::BuildHasher};
 
 use stencil_db::sqlite::{
@@ -44,6 +47,8 @@ use crate::{
 	},
 };
 
+type CopyText = fn() -> Cow<'static, str>;
+
 /// How a pragma is edited.
 #[derive(Clone, Copy)]
 enum Control {
@@ -58,7 +63,7 @@ enum Control {
 		/// Largest.
 		max:  i64,
 		/// Its unit.
-		unit: &'static str,
+		unit: CopyText,
 	},
 }
 
@@ -67,9 +72,9 @@ struct Pragma {
 	/// Its name in `PRAGMA name`.
 	name:    &'static str,
 	/// Its label.
-	label:   &'static str,
+	label:   CopyText,
 	/// What it does, in a line.
-	help:    &'static str,
+	help:    CopyText,
 	/// Its control.
 	control: Control,
 }
@@ -107,126 +112,149 @@ const SYNCHRONOUS: &[(&str, &str)] =
 /// `temp_store`'s choices.
 const TEMP_STORE: &[(&str, &str)] = &[("0", "Default"), ("1", "File"), ("2", "Memory")];
 
+fn choice_label(label: &str) -> Cow<'_, str> {
+	match label {
+		"1 KiB" => tr!("sqlite.pragmas.1_kib"),
+		"16 KiB" => tr!("sqlite.pragmas.16_kib"),
+		"2 KiB" => tr!("sqlite.pragmas.2_kib"),
+		"32 KiB" => tr!("sqlite.pragmas.32_kib"),
+		"4 KiB" => tr!("sqlite.pragmas.4_kib"),
+		"512 bytes" => tr!("sqlite.pragmas.512_bytes"),
+		"64 KiB" => tr!("sqlite.pragmas.64_kib"),
+		"8 KiB" => tr!("sqlite.pragmas.8_kib"),
+		"Default" => tr!("sqlite.pragmas.default"),
+		"Delete" => tr!("sqlite.pragmas.delete"),
+		"Exclusive" => tr!("sqlite.pragmas.exclusive"),
+		"Extra" => tr!("sqlite.pragmas.extra"),
+		"File" => tr!("sqlite.pragmas.file"),
+		"Full" => tr!("sqlite.pragmas.full"),
+		"Incremental" => tr!("sqlite.pragmas.incremental"),
+		"Memory" => tr!("sqlite.pragmas.memory"),
+		"None" => tr!("sqlite.pragmas.none"),
+		"Normal" => tr!("sqlite.pragmas.normal"),
+		"Off" => tr!("sqlite.pragmas.off"),
+		"Persist" => tr!("sqlite.pragmas.persist"),
+		"Truncate" => tr!("sqlite.pragmas.truncate"),
+		"WAL" => tr!("sqlite.pragmas.wal"),
+		_ => Cow::Borrowed(label),
+	}
+}
+
 /// The form's groups: a title and its pragmas, in the order they show.
-const GROUPS: [(&str, &[Pragma]); 4] = [
-	("Storage", &[
+const GROUPS: [(CopyText, &[Pragma]); 4] = [
+	(|| tr!("sqlite.pragmas.storage"), &[
 		Pragma {
 			name:    "page_size",
-			label:   "Page size",
-			help:    "The size of each database page. Changing it rebuilds the file (VACUUM).",
+			label:   || tr!("sqlite.pragmas.page_size"),
+			help:    || tr!("sqlite.pragmas.the_size_of_each_database_page_changing"),
 			control: Control::Choice(PAGE_SIZES),
 		},
 		Pragma {
 			name:    "auto_vacuum",
-			label:   "Auto vacuum",
-			help:    "Whether freed pages go back to the file system: never, at every commit, or \
-			          when incremental_vacuum runs. Changing it rebuilds the file (VACUUM).",
+			label:   || tr!("sqlite.pragmas.auto_vacuum"),
+			help:    || tr!("sqlite.pragmas.whether_freed_pages_go_back_to_the"),
 			control: Control::Choice(AUTO_VACUUM),
 		},
 		Pragma {
 			name:    "max_page_count",
-			label:   "Max page count",
-			help:    "The most pages the database file may grow to.",
-			control: Control::Number { min: 0, max: 4_294_967_294, unit: "pages" },
+			label:   || tr!("sqlite.pragmas.max_page_count"),
+			help:    || tr!("sqlite.pragmas.the_most_pages_the_database_file_may"),
+			control: Control::Number { min: 0, max: 4_294_967_294, unit: || tr!("sqlite.pragmas.pages") },
 		},
 		Pragma {
 			name:    "temp_store",
-			label:   "Temp store",
-			help:    "Where temporary tables and indices live: as SQLite was built, in files, or in \
-			          memory.",
+			label:   || tr!("sqlite.pragmas.temp_store"),
+			help:    || tr!("sqlite.pragmas.where_temporary_tables_and_indices_live_as"),
 			control: Control::Choice(TEMP_STORE),
 		},
 		Pragma {
 			name:    "secure_delete",
-			label:   "Secure delete",
-			help:    "Overwrite deleted content with zeros.",
+			label:   || tr!("sqlite.pragmas.secure_delete"),
+			help:    || tr!("sqlite.pragmas.overwrite_deleted_content_with_zeros"),
 			control: Control::Check,
 		},
 	]),
-	("Journal and durability", &[
+	(|| tr!("sqlite.pragmas.journal_and_durability"), &[
 		Pragma {
 			name:    "journal_mode",
-			label:   "Journal mode",
-			help:    "How transactions stay atomic: a rollback journal kept one of several ways, a \
-			          write-ahead log (WAL), or none.",
+			label:   || tr!("sqlite.pragmas.journal_mode"),
+			help:    || tr!("sqlite.pragmas.how_transactions_stay_atomic_a_rollback_journal"),
 			control: Control::Choice(JOURNAL),
 		},
 		Pragma {
 			name:    "journal_size_limit",
-			label:   "Journal size limit",
-			help:    "The most a journal or WAL file keeps after a transaction; −1 for no limit.",
-			control: Control::Number { min: -1, max: I32_MAX, unit: "bytes" },
+			label:   || tr!("sqlite.pragmas.journal_size_limit"),
+			help:    || tr!("sqlite.pragmas.the_most_a_journal_or_wal_file"),
+			control: Control::Number { min: -1, max: I32_MAX, unit: || tr!("sqlite.pragmas.bytes") },
 		},
 		Pragma {
 			name:    "wal_autocheckpoint",
-			label:   "WAL auto checkpoint",
-			help:    "Checkpoint the write-ahead log once it holds this many pages; 0 turns it off.",
-			control: Control::Number { min: 0, max: I32_MAX, unit: "pages" },
+			label:   || tr!("sqlite.pragmas.wal_auto_checkpoint"),
+			help:    || tr!("sqlite.pragmas.checkpoint_the_write_ahead_log_once_it"),
+			control: Control::Number { min: 0, max: I32_MAX, unit: || tr!("sqlite.pragmas.pages") },
 		},
 		Pragma {
 			name:    "synchronous",
-			label:   "Synchronous",
-			help:    "How often SQLite waits for data to reach the disk: Off is fastest, Extra the \
-			          most durable.",
+			label:   || tr!("sqlite.pragmas.synchronous"),
+			help:    || tr!("sqlite.pragmas.how_often_sqlite_waits_for_data_to"),
 			control: Control::Choice(SYNCHRONOUS),
 		},
 		Pragma {
 			name:    "locking_mode",
-			label:   "Locking mode",
-			help:    "Exclusive keeps the file locked from the first read or write until the \
-			          database closes.",
+			label:   || tr!("sqlite.pragmas.locking_mode"),
+			help:    || tr!("sqlite.pragmas.exclusive_keeps_the_file_locked_from_the"),
 			control: Control::Choice(LOCKING),
 		},
 		Pragma {
 			name:    "fullfsync",
-			label:   "Full FSYNC",
-			help:    "Use F_FULLFSYNC for every sync on macOS: slower, safer.",
+			label:   || tr!("sqlite.pragmas.full_fsync"),
+			help:    || tr!("sqlite.pragmas.use_f_fullfsync_for_every_sync_on"),
 			control: Control::Check,
 		},
 		Pragma {
 			name:    "checkpoint_fullfsync",
-			label:   "Checkpoint full FSYNC",
-			help:    "Use F_FULLFSYNC while checkpointing on macOS.",
+			label:   || tr!("sqlite.pragmas.checkpoint_full_fsync"),
+			help:    || tr!("sqlite.pragmas.use_f_fullfsync_while_checkpointing_on_macos"),
 			control: Control::Check,
 		},
 	]),
-	("Behavior", &[
+	(|| tr!("sqlite.pragmas.behavior"), &[
 		Pragma {
 			name:    "foreign_keys",
-			label:   "Foreign keys",
-			help:    "Enforce FOREIGN KEY constraints.",
+			label:   || tr!("sqlite.pragmas.foreign_keys"),
+			help:    || tr!("sqlite.pragmas.enforce_foreign_key_constraints"),
 			control: Control::Check,
 		},
 		Pragma {
 			name:    "recursive_triggers",
-			label:   "Recursive triggers",
-			help:    "Let triggers fire other triggers, themselves included.",
+			label:   || tr!("sqlite.pragmas.recursive_triggers"),
+			help:    || tr!("sqlite.pragmas.let_triggers_fire_other_triggers_themselves_included"),
 			control: Control::Check,
 		},
 		Pragma {
 			name:    "ignore_check_constraints",
-			label:   "Ignore check constraints",
-			help:    "Skip CHECK constraints when writing.",
+			label:   || tr!("sqlite.pragmas.ignore_check_constraints"),
+			help:    || tr!("sqlite.pragmas.skip_check_constraints_when_writing"),
 			control: Control::Check,
 		},
 		Pragma {
 			name:    "case_sensitive_like",
-			label:   "Case sensitive LIKE",
-			help:    "Make LIKE match letter case exactly.",
+			label:   || tr!("sqlite.pragmas.case_sensitive_like"),
+			help:    || tr!("sqlite.pragmas.make_like_match_letter_case_exactly"),
 			control: Control::Check,
 		},
 		Pragma {
 			name:    "automatic_index",
-			label:   "Automatic index",
-			help:    "Let SQLite build temporary indices for queries that lack one.",
+			label:   || tr!("sqlite.pragmas.automatic_index"),
+			help:    || tr!("sqlite.pragmas.let_sqlite_build_temporary_indices_for_queries"),
 			control: Control::Check,
 		},
 	]),
-	("Application", &[Pragma {
+	(|| tr!("sqlite.pragmas.application"), &[Pragma {
 		name:    "user_version",
-		label:   "User version",
-		help:    "A number for the application's own use, such as its schema version.",
-		control: Control::Number { min: -I32_MAX - 1, max: I32_MAX, unit: "" },
+		label:   || tr!("sqlite.pragmas.user_version"),
+		help:    || tr!("sqlite.pragmas.a_number_for_the_application_s_own"),
+		control: Control::Number { min: -I32_MAX - 1, max: I32_MAX, unit: || Cow::Borrowed("") },
 	}]),
 ];
 
@@ -363,7 +391,7 @@ impl PragmasView {
 				.map(|(&name, value)| (name, normalize(name, value)))
 				.collect()),
 			Reply::Values(Err(e)) => Err(e),
-			other => Err(format!("unexpected reply: {other:?}")),
+			other => Err(tr!("sqlite.pragmas.unexpected_reply_other", other = format!("{:?}", other))),
 		};
 		match read {
 			Ok(values) => {
@@ -383,22 +411,22 @@ impl PragmasView {
 /// Mounts block `id`'s Edit Pragmas area into `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PragmasView {
 	let r = ui!(ui, parent =>
-		<section class="sq-area sq-pragmas" aria-label="Edit Pragmas">
+		<section class="sq-area sq-pragmas" aria-label={tr!("sqlite.pragmas.edit_pragmas")}>
 			<div class="sq-pr-scroll">
 				<div class="sq-pr-page">
 					<div class="sq-pr-top">
-						<div class="sq-pr-title">"Pragmas"</div>
-						<div class="sq-pr-sub">"Settings of the main database. Changes apply when you save."</div>
+						<div class="sq-pr-title">{tr!("sqlite.pragmas.pragmas")}</div>
+						<div class="sq-pr-sub">{tr!("sqlite.pragmas.settings_of_the_main_database_changes_apply")}</div>
 					</div>
 					<div ref=ro class="sq-note">
-						<i:lock/><span>"Opened read-only: pragmas can't be changed."</span>
+						<i:lock/><span>{tr!("sqlite.pragmas.opened_read_only_pragmas_can_t_be")}</span>
 					</div>
 					<div ref=skeleton class="sq-pr-skel" aria-hidden="true"/>
 					<div ref=err class="sq-pr-err">
 						<span class="sq-ring bad"><i:warn/></span>
-						<div class="sq-empty-t">"Couldn't read the pragmas"</div>
+						<div class="sq-empty-t">{tr!("sqlite.pragmas.couldn_t_read_the_pragmas")}</div>
 						<div ref=err_msg class="sq-err-msg"/>
-						<button class="btn sm" on:click={move |app: &mut Tern, _| refresh(app, id)}>"Try again"</button>
+						<button class="btn sm" on:click={move |app: &mut Tern, _| refresh(app, id)}>{tr!("sqlite.pragmas.try_again")}</button>
 					</div>
 					<div ref=form class="sq-pr-form"/>
 				</div>
@@ -406,9 +434,9 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PragmasView {
 			<div class="sq-pr-foot">
 				<span ref=count class="sq-pr-count"/>
 				<span class="sq-sp"/>
-				<button ref=reset class="btn sm quiet" on:click={move |app: &mut Tern, _| reset(app, id)}>"Reset"</button>
+				<button ref=reset class="btn sm quiet" on:click={move |app: &mut Tern, _| reset(app, id)}>{tr!("sqlite.pragmas.reset")}</button>
 				<button ref=save class="btn sm" on:click={move |app: &mut Tern, _| save(app, id)}>
-					"Save"<span ref=save_k class="kbd"/>
+					{tr!("sqlite.pragmas.save")}<span ref=save_k class="kbd"/>
 				</button>
 			</div>
 		</section>
@@ -428,7 +456,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> PragmasView {
 	for (title, pragmas) in GROUPS {
 		let g = ui!(ui, r.form =>
 			<div class="sq-pr-group">
-				<div class="sq-pr-gt">{title}</div>
+				<div class="sq-pr-gt">{title()}</div>
 				<div ref=list class="sq-pr-list"/>
 			</div>
 		);
@@ -478,7 +506,7 @@ fn chord_title(chord: Chord) -> String {
 	let caps =
 		keymap::label(&keymap::shown_caps(&keymap::Action::Sqlite(SqliteChord::Pragmas(chord))));
 	if caps.is_empty() {
-		chord.label().to_owned()
+		chord.label().into_owned()
 	} else {
 		format!("{}  {caps}", chord.label())
 	}
@@ -489,8 +517,8 @@ fn mount_row(ui: &mut Ui<Tern>, list: NodeId, p: &'static Pragma, id: u64) -> Ro
 	let r = ui!(ui, list =>
 		<div class="sq-pr-row">
 			<div class="sq-pr-l">
-				<div class="sq-pr-lt"><span class="sq-pr-dot"/><span class="sq-pr-label">{p.label}</span><span class="sq-pr-n">{p.name}</span></div>
-				<div class="sq-pr-help">{p.help}</div>
+				<div class="sq-pr-lt"><span class="sq-pr-dot"/><span class="sq-pr-label">{(p.label)()}</span><span class="sq-pr-n">{p.name}</span></div>
+				<div class="sq-pr-help">{(p.help)()}</div>
 			</div>
 			<div ref=ctl class="sq-pr-c"/>
 		</div>
@@ -499,7 +527,7 @@ fn mount_row(ui: &mut Ui<Tern>, list: NodeId, p: &'static Pragma, id: u64) -> Ro
 	let handle = match p.control {
 		Control::Check => Handle::Check(Component::mount(
 			Checkbox::<Tern>::default()
-				.aria_label(p.label)
+				.aria_label((p.label)())
 				.on_change(move |app: &mut Tern, &on| {
 					edit(app, id, name, String::from(if on { "1" } else { "0" }));
 				}),
@@ -509,7 +537,7 @@ fn mount_row(ui: &mut Ui<Tern>, list: NodeId, p: &'static Pragma, id: u64) -> Ro
 		Control::Choice(choices) => Handle::Choice(Component::mount(
 			Select::<Tern, String>::default()
 				.sm(true)
-				.label(p.label)
+				.label((p.label)())
 				.placeholder("—")
 				.options(options(choices, None))
 				.on_change(move |app: &mut Tern, v: &String| edit(app, id, name, v.clone())),
@@ -519,9 +547,9 @@ fn mount_row(ui: &mut Ui<Tern>, list: NodeId, p: &'static Pragma, id: u64) -> Ro
 		Control::Number { min, max, unit } => Handle::Number(Component::mount(
 			NumberField::<Tern>::default()
 				.sm(true)
-				.label(p.label)
+				.label((p.label)())
 				.empty()
-				.unit(unit)
+				.unit(unit())
 				.range(NumberRange { min, max, step: 1 })
 				.on_change(move |app: &mut Tern, n| edit(app, id, name, n.to_string())),
 			ui,
@@ -536,7 +564,7 @@ fn mount_row(ui: &mut Ui<Tern>, list: NodeId, p: &'static Pragma, id: u64) -> Ro
 fn options(choices: &[(&str, &str)], extra: Option<&str>) -> Vec<SelectOption<String>> {
 	let mut out: Vec<SelectOption<String>> = choices
 		.iter()
-		.map(|(v, l)| SelectOption::new((*v).to_owned(), *l))
+		.map(|(v, l)| SelectOption::new((*v).to_owned(), choice_label(l)))
 		.collect();
 	if let Some(extra) = extra.filter(|e| !e.is_empty() && !choices.iter().any(|(v, _)| v == e)) {
 		out.push(SelectOption::new(extra.to_owned(), extra.to_owned()));
@@ -620,10 +648,9 @@ pub fn sync(
 	let (count, reset, save) = p.foot;
 	let n = p.edits.len();
 	ui.set_text(count, &match n {
-		0 if writable => String::from("No changes"),
+		0 if writable => tr!("sqlite.pragmas.no_changes").into_owned(),
 		0 => String::new(),
-		1 => String::from("1 change"),
-		n => format!("{n} changes"),
+		n => tr!("sqlite.pragmas.n_changes", count = n),
 	});
 	ui.toggle_class(count, "on", n > 0);
 	for b in [reset, save] {
@@ -662,9 +689,8 @@ fn edit(app: &mut Tern, id: u64, name: &'static str, value: String) {
 		app.ui.toggle_class(node, "changed", on);
 	}
 	app.ui.set_text(count, &match n {
-		0 => String::from("No changes"),
-		1 => String::from("1 change"),
-		n => format!("{n} changes"),
+		0 => tr!("sqlite.pragmas.no_changes").into_owned(),
+		n => tr!("sqlite.pragmas.n_changes", count = n),
 	});
 	app.ui.toggle_class(count, "on", n > 0);
 	for b in [reset, save] {
@@ -712,14 +738,10 @@ pub fn save(app: &mut Tern, id: u64) {
 	}
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Commit your changes?")),
-		message:  String::from(
-			"Setting PRAGMA values will commit your current transaction. Are you sure?",
-		),
-		detail:   Some(String::from(
-			"Every change since the last write is written first; Undo can't take them back.",
-		)),
-		buttons:  vec![String::from("Commit and save"), String::from("Cancel")],
+		title:    Some(tr!("sqlite.pragmas.commit_your_changes").into_owned()),
+		message:  tr!("sqlite.pragmas.setting_pragma_values_will_commit_your_current").into_owned(),
+		detail:   Some(tr!("sqlite.pragmas.every_change_since_the_last_write_is").into_owned()),
+		buttons:  vec![tr!("sqlite.pragmas.commit_and_save").into_owned(), tr!("sqlite.pragmas.cancel").into_owned()],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -740,8 +762,8 @@ pub fn save_now(app: &mut Tern, id: u64) {
 	view.pragmas.stale = true;
 	tools::run(
 		view,
-		String::from("Saved pragmas"),
-		String::from("Couldn't save the pragmas"),
+		tr!("sqlite.pragmas.saved_pragmas").into_owned(),
+		tr!("sqlite.pragmas.couldn_t_save_the_pragmas").into_owned(),
 		Reload::Schema,
 		Op::SetPragmas {
 			changes: changes
@@ -830,9 +852,9 @@ impl Script {
 		match self {
 			Self::Set(name, value) => {
 				let p = pragma(name)
-					.ok_or_else(|| CommandError::Failed(format!("no pragma {name} in the form")))?;
+					.ok_or_else(|| CommandError::Failed(tr!("sqlite.pragmas.no_pragma_name_in_the_form", name = stencil_i18n::Arg::display(&(name)))))?;
 				if !app.stage.sqlite(id).is_some_and(SqliteView::writable) {
-					return Err(CommandError::Failed(String::from("the database is read-only")));
+					return Err(CommandError::Failed(tr!("sqlite.pragmas.the_database_is_read_only").into_owned()));
 				}
 				let value = match p.control {
 					Control::Choice(choices) => choices
@@ -840,7 +862,7 @@ impl Script {
 						.find(|(v, l)| v.eq_ignore_ascii_case(value) || l.eq_ignore_ascii_case(value))
 						.map(|(v, _)| (*v).to_owned())
 						.ok_or_else(|| {
-							CommandError::Failed(format!("{name} takes one of its choices"))
+							CommandError::Failed(tr!("sqlite.pragmas.name_takes_one_of_its_choices", name = stencil_i18n::Arg::display(&(name))))
 						})?,
 					Control::Check => String::from(if matches!(value.as_str(), "1" | "on" | "true") {
 						"1"

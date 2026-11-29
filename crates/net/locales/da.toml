@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "kan ikke lytte efter forbindelser med benchmarkprotokollen"
+serving = "lytter efter {protocol} på udp {bound}; tryk Ctrl-C for at stoppe"
+udp_way = "{flag} skal være en forbindelsesvej af typen {scheme}"
+
+[cli]
+bind = "kan ikke binde noden"
+cause = "  årsag: {error}"
+cold_connects = "{samples} nye forbindelser til {node} via {way} uden genbrug"
+connect = "kan ikke oprette forbindelse til serveren"
+echoes = "{samples} ekkosvar på én forbindelse"
+field_help = "En WAY er {udp} eller {relay} (den udfasede {iroh} fortolkes som {relay}). En klient, der opretter forbindelse via\n{relay} uden {relay_flag}, bruger Stencils relæ; {ca_flag} fastlåser et DER- eller PEM-certifikat i\nstedet for at bruge operativsystemets certifikatlager; en relæ-URL med {http} (et testrelæ) giver en ukrypteret forbindelse.\n{name_flag} giver processen et navn, som køreplanen bruger til at afslutte den, og som vises på rækkens outputlinjer."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag} skal være mindst 1"
+key = "kan ikke oprette eller indlæse nodenøglen"
+needs_value = "{flag} kræver en værdi"
+no_command = "ingen kommando"
+one_of = "{flag} skal være en af følgende: {choices}"
+receive_bytes = "{bytes} byte retur fra serveren over én strøm"
+required = "{command} kræver {flag}"
+runtime = "kan ikke starte et kørselsmiljø: {error}"
+send_bytes = "{bytes} byte over én strøm"
+stream = "kan ikke åbne en strøm"
+unexpected = "uventet {flag}"
+unknown_command = "ukendt kommando {command}"
+unknown_flag = "ukendt flag {flag}"
+usage = "brug:"
+
+[cli.field]
+alpns = "{flag} skal være mellem 1 og {maximum}"
+blob_interval = "{flag} skal være større end 0"
+cert_file = "kan ikke læse eller skrive certifikatet {path}"
+cert_pem = "intet certifikat i {path}"
+frame_limit = "en ramme må højst fylde {size} byte"
+link_down = "forbindelsen blev ikke oprettet inden for {duration}"
+listen = "kan ikke lytte efter forbindelser med protokollen"
+metrics = "kan ikke skrive filen med målinger"
+no_peers = "ingen modparter"
+only_none = "{flag} {value}: kun {none}"
+pause = "pausen skal slutte før {flag}"
+peer_no_way = "ingen forbindelsesvej til {node}"
+peers_file = "kan ikke læse filen med modparter {path}"
+proxy_bind = "kan ikke binde proxyen"
+relay = "kan ikke starte UDP-relæet"
+send_bytes = "{bytes} byte over én strøm i højst {limit}"
+silent = "intet modtaget på forbindelsen inden for {duration}"
+stdout = "kan ikke skrive til standardoutput"
+task = "en måling mislykkedes"
+tried = "  forsøgte via {way}: {error}"
+
+[connect]
+busy = "modparten er optaget på {alpn}"
+closed = "denne node er lukket ned"
+no_protocol = "modparten understøtter ikke {alpn}"
+no_ways = "ingen kendt forbindelsesvej til noden"
+not_serving = "modparten lytter ikke efter forbindelser med {alpn} lige nu"
+refused = "afvist af modparten: {reason}"
+unreachable = "kunne ikke nås via nogen af de {count} forbindelsesveje"
+
+[frame]
+too_large = "rammen er for stor"
+
+[join]
+denied = "målet afviste anmodningen: {reason}"
+exporter = "ingen TLS-eksportør på forbindelsen"
+malformed = "målet sendte en fejlformateret meddelelse"
+sign = "nøglen kunne ikke signere"
+stream = "strømmen til tilslutning svigtede"
+unexpected = "målet svarede uden for tur"
+
+[listen]
+already_claimed = "en aktiv lytter håndterer allerede protokollen"
+closed = "noden er lukket ned"
+not_declared = "protokollen blev ikke angivet, da noden blev bundet"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "et node-id: 64 hexadecimale cifre eller 32 byte"
+invalid_encoding = "ikke et node-id (64 hexadecimale cifre eller 52 base32-tegn)"
+invalid_key = "ikke et node-id (ingen offentlig Ed25519-nøgle)"
+not_ed25519 = "ikke en Ed25519-nøgle"
+
+[parse_way]
+expected = "en forbindelsesvej: {udp} eller {relay}"
+invalid = "en forbindelsesvej er enten {udp} eller {relay}"
+invalid_host = "ikke en gyldig vært (en IPv6-adresse skal stå i kantede parenteser)"
+invalid_port = "ikke en gyldig port"
+iroh_id = "intet gyldigt node-id efter {prefix}"
+no_host = "ingen vært før porten"
+no_port = "ingen port efter værten"
+zero_port = "du kan ikke oprette forbindelse til port 0"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} er ikke et {prefix}-fingeraftryk"
+no_file_name = "stien til filen med kendte værter mangler et filnavn"
+not_directory = "{path} er ikke en mappe"
+not_regular = "{path} er ikke en almindelig fil"
+owned_by_other = "ejes af en anden bruger"
+owned_by_uid = "ejes af uid {uid}"
+writable_by_others = "andre har skriveadgang (tilstand {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "adgangspolitikken ({rules})"
+missing = "{path} (mangler: alle loginforsøg afvises)"
+no_rules = "ingen regler for {directive}: alle loginforsøg afvises"
+one_rule = "1 regel for {directive}"
+own_keys = "den indbyggede politik for brugertilstand (alle nøgler i din egen {file})"
+rules = "{count} regler for {directive}"
+
+[proxy]
+invalid = "{var} angiver ingen proxy-URL"
+scheme = "{var}={proxy}: kun proxyer med {http} og {https} understøttes"
+
+[relay]
+bad_url = "relæ-URL'en {url} bruger ikke {https} (eller {http} for et testrelæ)"
+broken = "forbindelsen til relæet blev afbrudt"
+closed = "relæet lukkede forbindelsen ({reason})"
+ended = "relæet afsluttede forbindelsen"
+https_proxy = "proxyen {proxy} bruger {https}; relæforbindelsen kan kun gå gennem en proxy med {http}"
+no_id = "en forbindelsesvej via et relæ kræver id'et på den node, du vil nå"
+no_peer = "noden {node} har ingen forbindelse til relæet"
+no_relay = "denne node har intet relæ"
+protocol = "relæet overholdt ikke protokollen"
+proxy = "proxyen afviste tunnelen: {status}"
+proxy_no_answer = "intet svar"
+proxy_setting = "proxyindstillingen kan ikke bruges"
+timeout = "relæet svarede ikke inden for {duration}"
+tls = "TLS-håndtrykket med relæet mislykkedes"
+unreachable = "kan ikke nå {at}"
+untrusted = "relæets certifikat er ikke betroet (en proxy, der inspicerer TLS, uden installeret rodcertifikat?)"
+upgrade = "relæet afviste opgraderingen til WebSocket"
+
+[relay_frame]
+bad_body = "relærammen af typen {kind} har fejlformateret indhold"
+truncated = "en relæramme fortsætter ud over slutningen af meddelelsen"
+
+[relay_hint]
+proxy = "bag en HTTP-proxy? angiv {https_proxy} (og {no_proxy}) for tjenesten"
+trust = "en proxy, der inspicerer TLS (Zscaler eller lignende)? installer dens rodcertifikat i systemets certifikatlager (nøgleringen System på macOS)"
+
+[ssh]
+encrypted = "krypteret; føj den til {agent}"
+no_agent = "ingen {agent} ({socket} er ikke angivet, eller {config})"
+security_key = "en sikkerhedsnøgle signerer via {agent}; føj den til agenten"
+short_rsa = "{bits}-bit RSA-nøgle (der kræves mindst {minimum} bit)"
+signature = "ssh-agent returnerede en ubrugelig {algorithm}-signatur"
+unreadable = "den offentlige nøgle kan ikke læses: {error}"
+unsupported = "nøgler af typen {algorithm} understøttes ikke"
+
+[ssh_agent]
+malformed = "ugyldig meddelelse fra ssh-agent"
+refused = "agenten nægtede at underskrive"
+too_large = "meddelelsen er for stor"
+
+[tailscale]
+json = "ugyldig JSON ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "ugyldigt svar: {head}"
+no_json = "svaret indeholder ingen JSON: {head}"
+no_principal = "modparten har intet login eller mærke"
+not_installed = "tailscale er ikke installeret (ingen LocalAPI, ingen CLI)"
+timeout = "tailscale fik timeout"
+too_large = "svaret er for stort"
+
+[tls]
+no_exporter = "intet nøglemateriale til denne forbindelse"
+
+[way]
+connect = "kan ikke oprette forbindelse"
+connection = "forbindelsen mislykkedes"
+no_address = "ingen adresse"
+relay = "relæet kunne ikke nå noden"
+resolve = "kan ikke slå {host} op"
+timeout = "intet svar inden for {duration}"
+tls = "kan ikke oprette TLS-konfigurationen"
+wrong_key = "nøglen dér er {seen}, ikke nøglen til noden {expected}"

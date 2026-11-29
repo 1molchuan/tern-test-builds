@@ -1,0 +1,5 @@
+[cli]
+missing_or_unreadable_frame = "bingkai tiada atau tidak dapat dibaca"
+sizes_differ = "saiz tidak sama"
+unknown_flag = "bendera {flag} tidak dikenali"
+usage = "penggunaan: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

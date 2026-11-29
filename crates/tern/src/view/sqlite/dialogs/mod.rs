@@ -21,7 +21,7 @@ mod import_csv;
 mod import_sql;
 mod select_items;
 
-#[cfg(native)]
+use stencil_i18n::tr;
 use std::num::NonZero;
 use std::{fmt, path::PathBuf, str::FromStr, sync::Arc};
 
@@ -188,9 +188,9 @@ fn put(app: &mut Tern, id: u64, open: Open) {
 		return;
 	};
 	let sheet = match &open {
-		Open::Csv(_) => Some(("Import CSV", "A table from CSV files", "Import")),
-		Open::Data(_) => Some(("Export data", "CSV or JSON, tables and views", "Export…")),
-		Open::Sql(_) => Some(("Export SQL", "The database as SQL statements", "Export…")),
+		Open::Csv(_) => Some((tr!("sqlite.dialogs.import_csv"), tr!("sqlite.dialogs.a_table_from_csv_files"), tr!("sqlite.dialogs.import"))),
+		Open::Data(_) => Some((tr!("sqlite.dialogs.export_data"), tr!("sqlite.dialogs.csv_or_json_tables_and_views"), tr!("sqlite.dialogs.export_2"))),
+		Open::Sql(_) => Some((tr!("sqlite.dialogs.export_sql"), tr!("sqlite.dialogs.the_database_as_sql_statements"), tr!("sqlite.dialogs.export_2"))),
 		Open::Table(_) | Open::Index(_) | Open::Record(_) => None,
 	};
 	let handle = open.handle();
@@ -198,7 +198,7 @@ fn put(app: &mut Tern, id: u64, open: Open) {
 		old.handle().close(ui);
 	}
 	if let Some((title, sub, go)) = sheet.filter(|_| super::phone_query::on(&app.ui)) {
-		super::phone_query::dialog_sheet(app, handle, title, sub, go);
+		super::phone_query::dialog_sheet(app, handle, &title, &sub, &go);
 	}
 }
 
@@ -416,8 +416,8 @@ fn job(
 	if view.dialogs.job.is_some() {
 		stencil_kit::toast(
 			&mut app.ui,
-			"Another import or export runs",
-			"Wait for it or stop it first.",
+			&tr!("sqlite.dialogs.another_import_or_export_runs"),
+			&tr!("sqlite.dialogs.wait_for_it_or_stop_it_first"),
 		);
 		return false;
 	}
@@ -434,7 +434,7 @@ fn job(
 			Dialog::new(title)
 				.icon(Icon::Database)
 				.size(DialogSize::Sm)
-				.cancel("Stop")
+				.cancel(tr!("sqlite.dialogs.stop"))
 				.on_close(move |app: &mut Tern| stop(app, id)),
 		) else {
 			return false;
@@ -455,7 +455,7 @@ fn job(
 			<span ref=label class="sq-job-t">{title.to_owned()}</span>
 			<div class="sq-job-bar" role="progressbar" aria-label={title.to_owned()}><div ref=fill class="sq-job-fill"/></div>
 			<span ref=count class="sq-job-n"/>
-			<button ref=stop class="btn sm ghost sq-job-stop">"Stop"</button>
+			<button ref=stop class="btn sm ghost sq-job-stop">{tr!("sqlite.dialogs.stop")}</button>
 		</div>
 	);
 	let _ = r.label;
@@ -604,13 +604,13 @@ pub fn dropped(app: &mut Tern, id: u64, files: Vec<PathBuf>) {
 	let n = files.len();
 	let message = MessageBox {
 		kind:     stencil_system::MessageKind::Question,
-		title:    Some(String::from("Dropped files")),
+		title:    Some(tr!("sqlite.dialogs.dropped_files").into_owned()),
 		message:  if n == 1 {
-			String::from("What should happen with the dropped file?")
+			tr!("sqlite.dialogs.what_should_happen_with_the_dropped_file").into_owned()
 		} else {
-			format!("What should happen with the {n} dropped files?")
+			tr!("sqlite.dialogs.what_should_happen_with_the_n_dropped", n = stencil_i18n::Arg::display(&n))
 		},
-		detail:   Some(String::from("Only Import takes more than one file.")),
+		detail:   Some(tr!("sqlite.dialogs.only_import_takes_more_than_one_file").into_owned()),
 		buttons:  ["Import CSV file(s)…", "Open Database or Project", "Attach Database…", "Cancel"]
 			.map(String::from)
 			.to_vec(),
@@ -777,7 +777,7 @@ fn deliver(
 		return result;
 	};
 	let Some(session) = app.stage.sqlite(id).and_then(|v| v.hosted.clone()) else {
-		return result.and_then(|_| Err(Some(String::from("The database closed"))));
+		return result.and_then(|_| Err(Some(tr!("sqlite.dialogs.the_database_closed").into_owned())));
 	};
 	let bytes = session.take_download(transfer);
 	let rows = result?;
@@ -860,7 +860,7 @@ fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResult) {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					stencil_kit::ToastLevel::Error,
-					"Couldn't save the export",
+					&tr!("sqlite.dialogs.couldn_t_save_the_export"),
 					why,
 				);
 			}
@@ -1023,25 +1023,25 @@ fn chord_item(app: &Tern, id: u64, label: &str, chord: Chord) -> MenuItem<Tern> 
 pub fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	let writable = app.stage.sqlite(id).is_some_and(SqliteView::writable);
 	let mut items = vec![
-		chord_item(app, id, "Create Table…", Chord::CreateTable).lead(Icon::Plus),
-		tables_menu(app, id, "Modify Table", |app, id, t| edit_table::open(app, id, Some(t)))
+		chord_item(app, id, &tr!("sqlite.dialogs.create_table"), Chord::CreateTable).lead(Icon::Plus),
+		tables_menu(app, id, &tr!("sqlite.dialogs.modify_table"), |app, id, t| edit_table::open(app, id, Some(t)))
 			.disabled(!writable),
-		chord_item(app, id, "Create Index…", Chord::CreateIndex),
+		chord_item(app, id, &tr!("sqlite.dialogs.create_index"), Chord::CreateIndex),
 		MenuItem::separator(),
 		super::tools::attach_item(app, id),
 		super::tools::detach_item(app, id),
 		MenuItem::separator(),
 	];
 	items.extend([
-		MenuItem::submenu("Import", vec![
-			chord_item(app, id, "Database from SQL file…", Chord::ImportSql),
-			chord_item(app, id, "Table from CSV file…", Chord::ImportCsv),
-			chord_item(app, id, "Table from CSV data in Clipboard…", Chord::ImportCsvClipboard),
+		MenuItem::submenu(tr!("sqlite.dialogs.import"), vec![
+			chord_item(app, id, &tr!("sqlite.dialogs.database_from_sql_file"), Chord::ImportSql),
+			chord_item(app, id, &tr!("sqlite.dialogs.table_from_csv_file"), Chord::ImportCsv),
+			chord_item(app, id, &tr!("sqlite.dialogs.table_from_csv_data_in_clipboard"), Chord::ImportCsvClipboard),
 		]),
-		MenuItem::submenu("Export", vec![
-			chord_item(app, id, "Database to SQL file…", Chord::ExportSql),
-			chord_item(app, id, "Table(s) as CSV file…", Chord::ExportCsv),
-			chord_item(app, id, "Table(s) to JSON…", Chord::ExportJson),
+		MenuItem::submenu(tr!("sqlite.dialogs.export"), vec![
+			chord_item(app, id, &tr!("sqlite.dialogs.database_to_sql_file"), Chord::ExportSql),
+			chord_item(app, id, &tr!("sqlite.dialogs.table_s_as_csv_file"), Chord::ExportCsv),
+			chord_item(app, id, &tr!("sqlite.dialogs.table_s_to_json"), Chord::ExportJson),
 		]),
 	]);
 	items.push(super::tools::tools_menu(app, id));
@@ -1244,13 +1244,13 @@ impl Script {
 			let view = app
 				.stage
 				.sqlite(id)
-				.ok_or_else(|| failed(String::from("no SQLite block")))?;
+				.ok_or_else(|| failed(tr!("sqlite.dialogs.no_sqlite_block").into_owned()))?;
 			view
 				.schema
 				.browsables()
 				.into_iter()
 				.find(|o| o.to_string() == name)
-				.ok_or_else(|| failed(format!("no table or view is called {name:?}")))
+				.ok_or_else(|| failed(tr!("sqlite.dialogs.no_table_or_view_is_called_name", name = format!("{:?}", name))))
 		};
 		match self {
 			Self::CreateTable => edit_table::open(app, id, None),
@@ -1266,7 +1266,7 @@ impl Script {
 				let view = app
 					.stage
 					.sqlite(id)
-					.ok_or_else(|| failed(String::from("no SQLite block")))?;
+					.ok_or_else(|| failed(tr!("sqlite.dialogs.no_sqlite_block").into_owned()))?;
 				let found = view
 					.schema
 					.schemata
@@ -1276,7 +1276,7 @@ impl Script {
 							.contains_key(name)
 							.then(|| ObjectId::new(s.clone(), name.clone()))
 					})
-					.ok_or_else(|| failed(format!("no index is called {name:?}")))?;
+					.ok_or_else(|| failed(tr!("sqlite.dialogs.no_index_is_called_name", name = format!("{:?}", name))))?;
 				edit_index::open(app, id, Some(found), None);
 			},
 			Self::AddRecord(name) => {
@@ -1333,7 +1333,7 @@ impl Script {
 					Some("import-csv") => import_csv::accept(app, id),
 					Some("export-data") => export_data::accept(app, id, path),
 					Some("export-sql") => export_sql::accept(app, id, path),
-					_ => return Err(failed(String::from("no dialog is open"))),
+					_ => return Err(failed(tr!("sqlite.dialogs.no_dialog_is_open").into_owned())),
 				}
 			},
 			Self::Cancel => {
@@ -1342,7 +1342,7 @@ impl Script {
 					.sqlite(id)
 					.and_then(|v| v.dialogs.open.as_ref())
 					.map(Open::handle);
-				let handle = handle.ok_or_else(|| failed(String::from("no dialog is open")))?;
+				let handle = handle.ok_or_else(|| failed(tr!("sqlite.dialogs.no_dialog_is_open").into_owned()))?;
 				handle.close(&mut app.ui);
 				cancelled(app, id);
 			},
@@ -1359,7 +1359,7 @@ impl Script {
 					Some("import-csv") => import_csv::command(app, id, words),
 					Some("export-data") => export_data::command(app, id, words),
 					Some("export-sql") => export_sql::command(app, id, words),
-					_ => Err(String::from("no dialog is open")),
+					_ => Err(tr!("sqlite.dialogs.no_dialog_is_open").into_owned()),
 				}
 				.map_err(failed)?;
 			},
@@ -1374,7 +1374,7 @@ impl Script {
 fn row(n: NonZero<usize>, rows: usize) -> Result<usize, String> {
 	(n.get() <= rows)
 		.then(|| n.get() - 1)
-		.ok_or_else(|| format!("row {n} isn't there (1–{rows})"))
+		.ok_or_else(|| tr!("sqlite.dialogs.row_n_isn_t_there_1_rows", n = stencil_i18n::Arg::display(&n), rows = stencil_i18n::Arg::display(&(rows))))
 }
 
 /// The pane's block, for dialogs that read the block (its project).

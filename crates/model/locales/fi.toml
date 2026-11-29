@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Palauta näkymä"
+reset_view_hint = "Palauta näkymä  Kaksoisnapsauta"
+model = "3D-malli"
+points = "{count, plural, one {# piste} other {# pistettä}}"
+lines = "{count, plural, one {# viiva} other {# viivaa}}"
+triangles = "{count, plural, one {# kolmio} other {# kolmiota}}"
+
+[navigation]
+examine = "Tarkastele"
+walk = "Kävele"
+fly = "Lennä"
+none = "Ei mitään"
+
+[texture]
+unrecognized_image = "kuvaa ei voi lukea"

@@ -14,7 +14,8 @@
 #
 #   tools/android/test-push.sh
 #
-# Requires JDK 9+ (JAVA_HOME is honored), and curl and shasum for the first
+# Requires JDK 9+ (JAVA_HOME is honored), Python 3.11+ for the resources,
+# and curl and shasum for the first
 # run: LiveUpdateState reads JSON with org.json, which Android has and a JDK
 # has not, so the package's reference implementation (pinned) is fetched to
 # target/android/deps, where tools/android/build.sh keeps what it fetches.
@@ -54,6 +55,7 @@ fi
 # The unchanged production classes, with Java 8 language/API compatibility like
 # the APK build.
 mkdir "$work/classes"
+python3 tools/android/notification-resources.py "$work/res"
 "$javac" --release 8 -classpath "$json" -d "$work/classes" \
 	crates/platform/src/android/java/so/stencil/platform/PushPayload.java \
 	crates/platform/src/android/java/so/stencil/platform/PushStore.java \
@@ -63,4 +65,4 @@ mkdir "$work/classes"
 "$java" -classpath "$work/classes" so.stencil.platform.PushPayloadTest \
 	tools/android/tests/sealed-v1.json "$work/store"
 "$java" -classpath "$work/classes:$json" so.stencil.platform.LiveUpdateStateTest \
-	tools/android/tests/activity-v1.json "$work/store"
+	tools/android/tests/activity-v1.json "$work/store" "$work/res"

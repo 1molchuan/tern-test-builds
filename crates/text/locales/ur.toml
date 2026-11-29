@@ -1,0 +1,3 @@
+[error]
+cannot_parse_font_for_family = "فونٹ فیملی {family} کا فونٹ پارس نہیں ہو سکا: {message}"
+cannot_read_font = "فونٹ {path} پڑھا نہیں جا سکا: {source}"

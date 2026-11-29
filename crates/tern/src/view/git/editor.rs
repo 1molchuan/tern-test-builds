@@ -20,6 +20,7 @@
 //! (`view/file.rs`) hands the ids [`hosts`] claims to the functions here
 //! ([`editor`], [`menu`], [`action`], [`stage`], [`refused`], [`keeps`]).
 
+use stencil_i18n::tr;
 use std::rc::Rc;
 
 use serde_json::{Value, json};
@@ -187,7 +188,7 @@ pub fn show_file(app: &mut Tern, id: u64, file: &Rc<FileDoc>) {
 			// The diff rows' rhythm, so Diff ⇄ File keeps its lines.
 			if let Some(code) = view.code_mut() {
 				code.set_line_height(ui, LINE_HEIGHT);
-				let name = format!("{}, read-only", file.path);
+				let name = tr!("git.editor.value_read_only", value = stencil_i18n::Arg::display(&file.path));
 				if ui
 					.attr(code.root(), "aria-label")
 					.and_then(|v| v.text())
@@ -279,9 +280,9 @@ fn restore(app: &mut Tern, id: u64, position: Option<Position>) {
 /// Why a revision's text is read-only (the lock's title).
 fn read_only_reason(rev: &Rev) -> String {
 	match rev {
-		Rev::Worktree => String::from("Read-only here: Edit (E) to change it"),
-		Rev::Index => String::from("The staged version is read-only"),
-		Rev::Commit(commit) => format!("Read-only: the file at {}", short(commit)),
+		Rev::Worktree => tr!("git.editor.read_only_here_edit_e_to").into_owned(),
+		Rev::Index => tr!("git.editor.the_staged_version_is_read_only").into_owned(),
+		Rev::Commit(commit) => tr!("git.editor.read_only_the_file_at_value", value = short(commit)),
 	}
 }
 
@@ -667,20 +668,20 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: MenuContext) {
 	let mut items = Vec::new();
 	if selection {
 		items.push(
-			MenuItem::new("Copy")
+			MenuItem::new(tr!("git.editor.copy"))
 				.lead(Icon::Copy)
 				.sub(crate::view::menus::spelled("cmd+c"))
 				.on_click(run(ContextCommand::Copy)),
 		);
 	}
 	items.push(
-		MenuItem::new("Select all")
+		MenuItem::new(tr!("git.editor.select_all"))
 			.sub(crate::view::menus::spelled("cmd+a"))
 			.on_click(run(ContextCommand::SelectAll)),
 	);
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new("Find selection")
+		MenuItem::new(tr!("git.editor.find_selection"))
 			.lead(Icon::Search)
 			.sub(crate::view::menus::spelled("cmd+e"))
 			.on_click(run(ContextCommand::FindSelection)),
@@ -748,9 +749,9 @@ pub fn refused(app: &mut Tern, id: u64) {
 	let worktree = rev == Rev::Worktree;
 	let editable = Origin::block(app, id).is_some_and(|o| can_edit(app, &o, &path));
 	let (text, sub) = if worktree && editable {
-		(String::from("Read-only view"), String::from("Press E to edit the file"))
+		(tr!("git.editor.read_only_view").into_owned(), tr!("git.editor.press_e_to_edit_the_file").into_owned())
 	} else {
-		(String::from("This version is read-only"), read_only_reason(&rev))
+		(tr!("git.editor.this_version_is_read_only").into_owned(), read_only_reason(&rev))
 	};
 	app.session.repos.notes.push(Level::Info, text, sub);
 	app.render();

@@ -15,7 +15,12 @@ pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 	super::traced(paths, || {
 		paths
 			.iter()
-			.map(|_| Err(io::Error::new(io::ErrorKind::Unsupported, "Android has no trash")))
+			.map(|_| {
+				Err(io::Error::new(
+					io::ErrorKind::Unsupported,
+					stencil_i18n::tr!("trash.android_unsupported").into_owned(),
+				))
+			})
 			.collect()
 	})
 }
@@ -64,5 +69,7 @@ pub const fn forget(_trashed: &Path) {}
 /// `path` as a C string.
 fn c_path(path: &Path) -> io::Result<CString> {
 	CString::new(path.as_os_str().as_bytes())
-		.map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte"))
+		.map_err(|_| {
+			io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("trash.nul").into_owned())
+		})
 }

@@ -1,0 +1,62 @@
+[bundle]
+executable = "{path} не вказує на виконуваний файл"
+helper = "{helper} потребує власного виконуваного файла: --helper PATH"
+icon = "піктограма документа {path}: {error}"
+not_a_bundle = "{path} існує, але не є пакетом застосунку"
+not_a_file = "це не файл"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} не приймає аргументів"
+associate_done = "{app}: {done} {name} ({id}) для цього користувача:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  папки"
+associate_handler = "  типовий обробник {scheme}://: {answer}"
+associate_nothing = "{app}: немає об’єктів для дії {verb}"
+associate_terminal = "  емулятор термінала"
+associate_unavailable = "{verb}: зібрано без підтримки функції `associations`"
+bundle_argument = "bundle: неочікуваний аргумент {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: не вдалося знайти цей виконуваний файл: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: піктограму застосунку можна вбудувати лише у збірки для macOS; передайте її файл .icns через --icns FILE"
+bundle_macos_only = "bundle: пакети застосунків містять виконуваний файл для macOS; укажіть збірку для macOS через --exe PATH"
+bundle_written = "{app}: записано {path} ({id} {version})"
+current_handler = "цей застосунок"
+failure = "{app}: {error}"
+help_arguments = "help не приймає аргументів; отримано {arguments}"
+missing_flag_value = "для {flag} потрібне значення"
+other_handler = "інший застосунок (або жодного)"
+registered = "зареєстровано"
+unregistered = "реєстрацію скасовано"
+usage = "використання: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
+usage_failure = "{name}: {msg}\nдив. `{name} {topic}`"
+
+[control]
+no_channel = "{line}: це вікно не має каналу керування"
+no_extension = "жодне розширення не виконує `{set}` у цьому вікні"
+no_other_window = "на цьому хості немає інших вікон"
+unknown_extension_command = "{head}: це не команда цього розширення"
+
+[gpu]
+preference = "STENCIL_GPU={value}: очікувалося `high-performance`, `low-power` або `cpu`"
+rendering_on = "stencil-window: рендеринг на {gpu}"
+timestamps_unavailable = "stencil-window: часові мітки GPU недоступні; звітуємо лише про CPU"
+unavailable = "немає GPU: {error}"
+
+[grammar]
+argument_missing = "{command}: бракує аргументу"
+arity = "{command}: очікувана кількість аргументів — {n}, отримано {count}"
+bad_number = "{command}: некоректне число {text}"
+expected_alternatives = "очікувалося {rest} або {last}"
+expected_nothing = "нічого не очікувалося"
+expected_number = "{command}: для {what} очікувалося число, отримано {got}"
+expected_one = "очікувалося {last}"
+expected_switch = "{command}: очікувалося on|off, отримано {value}"
+invalid_argument = "{command}<{name}>: {error} (отримано {text})"
+nothing = "нічого"
+unterminated_string = "незавершений рядок"
+
+[hung_gpu]
+invalid_list = "`hung` не є списком"
+invalid_name = "це не назва"

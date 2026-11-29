@@ -2,6 +2,7 @@
 //! pinch, hover card, box menu), the functions sheet (pick, sort), the
 //! search, the thread picker and the bar's switches.
 
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
@@ -428,27 +429,27 @@ fn node_menu(app: &mut Tern, id: u64, node: u32, x: f32, y: f32) {
 		.map(|n| view.label(n))
 		.collect();
 	let mut items = vec![
-		MenuItem::new("Zoom In")
+		MenuItem::new(tr!("widgets.profiler_input.zoom_in"))
 			.lead(Icon::ZoomIn)
 			.sub(crate::view::menus::glyphs("⏎"))
 			.on_click(move |app: &mut Tern| zoom(app, id, node)),
 	];
 	if let Label::Frame(frame) = label {
 		items.push(
-			MenuItem::new("Light Every Call")
+			MenuItem::new(tr!("widgets.profiler_input.light_every_call"))
 				.lead(Icon::Search)
 				.on_click(move |app: &mut Tern| pick(app, id, Some(frame))),
 		);
 	}
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new("Copy Name")
+		MenuItem::new(tr!("widgets.profiler_input.copy_name"))
 			.lead(Icon::Copy)
 			.sub(crate::view::menus::glyphs("⌘C"))
 			.on_click(move |app: &mut Tern| app.ui.copy(name.clone())),
 	);
 	items.push(
-		MenuItem::new("Copy Stack")
+		MenuItem::new(tr!("widgets.profiler_input.copy_stack"))
 			.lead(Icon::Stack)
 			.on_click(move |app: &mut Tern| app.ui.copy(stack.join("\n"))),
 	);
@@ -456,13 +457,13 @@ fn node_menu(app: &mut Tern, id: u64, node: u32, x: f32, y: f32) {
 		let parent = tree.nodes[focus as usize].parent;
 		items.push(MenuItem::separator());
 		items.push(
-			MenuItem::new("Zoom Out")
+			MenuItem::new(tr!("widgets.profiler_input.zoom_out"))
 				.lead(Icon::ZoomOut)
 				.sub(crate::view::menus::glyphs("esc"))
 				.on_click(move |app: &mut Tern| zoom(app, id, parent)),
 		);
 		items.push(
-			MenuItem::new("Show Everything")
+			MenuItem::new(tr!("widgets.profiler_input.show_everything"))
 				.lead(Icon::Fit)
 				.sub(crate::view::menus::glyphs("0"))
 				.on_click(move |app: &mut Tern| zoom(app, id, 0)),
@@ -709,7 +710,7 @@ pub fn thread_menu(app: &mut Tern, id: u64, ev: &Event) {
 	let mut order: Vec<usize> = (0..samples.len()).filter(|&t| samples[t] > 0).collect();
 	order.sort_by_key(|&t| (std::cmp::Reverse(samples[t]), t));
 	let mut items = vec![
-		MenuItem::new("All threads")
+		MenuItem::new(tr!("widgets.profiler_input.all_threads"))
 			.radio(current.is_none())
 			.on_click(move |app: &mut Tern| set_thread(app, id, None)),
 		MenuItem::separator(),

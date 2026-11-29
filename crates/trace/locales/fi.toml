@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "diagnostiikkaa ei ole alustettu (`stencil_trace::init`)"
+no_log_directory = "lokihakemisto puuttuu (aseta {variable})"
+already_recording = "tallennus kohteeseen {path} on jo käynnissä"
+finishing = "viimeisen profiilin kirjoittaminen on vielä kesken"
+no_writer = "kirjoitussäie puuttuu: {detail}"

@@ -1,0 +1,10 @@
+[error]
+malformed = "SSH දත්තවල ආකෘතිය වැරදියි"
+unsupported = "{algorithm} යතුරු සඳහා සහාය නැත"
+encrypted = "සංකේතනය කර ඇත"
+security-key = "ආරක්ෂක යතුරක් අත්සන් කරන්නේ ssh-agent හරහායි"
+mismatch = "පුද්ගලික යතුර එයට අදාළ පොදු යතුරට නොගැළපේ"
+bad-signature = "අත්සන තහවුරු කළ නොහැක"
+not-attested = "ආරක්ෂක යතුර ස්පර්ශ කර නැත, නැතහොත් එය පරිශීලකයා තහවුරු කර නැත"
+sign = "අත්සන් කළ නොහැක: {why}"
+rsa-bits = "බිට් {bits} RSA"

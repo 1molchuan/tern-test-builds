@@ -16,7 +16,7 @@
 	<link rel="icon" href="favicon.svg" type="image/svg+xml">
 	<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
 	<link rel="apple-touch-icon" href="apple-touch-icon.png">
-	<link rel="manifest" href="manifest.webmanifest">
+	<link id="manifest" rel="manifest" href="manifest.webmanifest">
 	<link id="wasm" rel="preload" as="fetch" crossorigin href="pkg/stencil_tern_web_bg.wasm">
 	<style>
 		html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #1b1b1f; }
@@ -32,9 +32,9 @@
 </head>
 <body>
 	<div id="stage"><canvas id="tern" tabindex="0"></canvas></div>
-	<div id="status">Connecting…</div>
+	<div id="status" role="status"></div>
 	<script type="module">
-		import init, { mount } from "./pkg/stencil_tern_web.js";
+		import { bootstrap } from "./bootstrap.js";
 
 		const wasm = document.getElementById("wasm");
 		const status = document.getElementById("status");
@@ -43,6 +43,18 @@
 		// ?token=. The daemon keeps its token across restarts (`web-token`).
 		const TOKEN_KEY = "tern-web-token";
 		const storage = (() => { try { return localStorage; } catch { return null; } })();
+		const preferred = (() => {
+			try { return JSON.parse(storage?.getItem("settings.json"))?.language; }
+			catch { return undefined; }
+		})();
+		const copy = await bootstrap(preferred);
+		status.textContent = copy.text("connecting");
+		if (copy.locale !== "en") {
+			const manifest = document.getElementById("manifest");
+			const url = new URL(manifest.href);
+			url.searchParams.set("language", copy.locale);
+			manifest.href = url.href;
+		}
 		const given = new URLSearchParams(location.search).get("token");
 		const token = given ?? storage?.getItem(TOKEN_KEY) ?? null;
 		const scheme = location.protocol === "https:" ? "wss" : "ws";
@@ -69,13 +81,13 @@
 		// it, mount would only report that it found no GPU adapter.
 		function noWebGpu() {
 			return isSecureContext
-				? "this browser has no WebGPU, or it is turned off"
-				: `WebGPU only runs on HTTPS and localhost pages, and ${location.origin} is neither.\n` +
-					"Serve Tern over HTTPS (such as with `tailscale serve`) or open it at localhost.";
+				? copy.text("gpuDisabled")
+				: copy.text("gpuInsecure", { origin: location.origin });
 		}
 
 		try {
 			if (!navigator.gpu) throw new Error(noWebGpu());
+			const { default: init, mount } = await import("./pkg/stencil_tern_web.js");
 			// The preload's request (same credentials and mode), reused.
 			await init({ module_or_path: fetch(wasm.href, { integrity: wasm.integrity }) });
 			const canvas = document.getElementById("tern");
@@ -85,8 +97,8 @@
 			status.remove();
 			canvas.focus();
 		} catch (err) {
-			status.textContent = `Tern could not start: ${err.message ?? err}` +
-				(given ? "" : "\nOpen the address `tern web serve` printed (it carries ?token=…).");
+			status.textContent = copy.text("ternFailed", { error: err.message ?? err }) +
+				(given ? "" : `\n${copy.text("openAddress")}`);
 			status.className = "error";
 			throw err;
 		}

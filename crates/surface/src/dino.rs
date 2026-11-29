@@ -8,6 +8,7 @@
 
 use std::{cell::RefCell, fmt::NumBuffer, rc::Rc};
 
+use stencil_i18n::tr;
 use stencil_ui::{
 	EventKind, HasUi, Key, NodeId, PaintCx, Painted, PointerButton, Tag, Ui, css::Property, gfx,
 };
@@ -45,7 +46,7 @@ impl Dino {
 		let root = element(ui, parent, "sf-dino");
 		ui.set_attr(root, "tabindex", "0");
 		ui.set_attr(root, "role", "group");
-		ui.set_attr(root, "aria-label", "T-rex runner");
+		ui.set_attr(root, "aria-label", tr!("dino.t_rex_runner"));
 		ui.set_attr(root, "aria-keyshortcuts", "Space ArrowUp ArrowDown");
 		let hud = element(ui, root, "sf-dino-hud");
 		let best = element(ui, hud, "sf-dino-best");
@@ -58,8 +59,8 @@ impl Dino {
 		let status = [span(ui, status, "sf-key"), span(ui, status, "sf-touch")];
 		let legend = element(ui, root, "sf-dino-legend");
 		let [keys, touch] = [span(ui, legend, "sf-key"), span(ui, legend, "sf-touch")];
-		ui.set_text(keys, "Space / ↑ jump · Hold ↓ duck · Click to start, jump or restart");
-		ui.set_text(touch, "Tap to jump · hold to duck");
+		ui.set_text(keys, &tr!("dino.space_jump_hold_duck_click_to"));
+		ui.set_text(touch, &tr!("dino.tap_to_jump_hold_to_duck"));
 		let state = Rc::new(RefCell::new(State {
 			game: Game::new(),
 			stage,
@@ -269,15 +270,15 @@ impl State {
 			}
 			if self.shown.is_none_or(|old| old.0 != shown.0) {
 				let [keys, touch] = self.status;
-				ui.set_text(keys, match shown.0 {
-					Phase::Ready => "Take a breather. Press Space or ↑ to run.",
-					Phase::Running => "Jump the cacti. Duck under the pterodactyls.",
-					Phase::Dead => "Game over · Space, ↑ or click to try again",
+				ui.set_text(keys, &match shown.0 {
+					Phase::Ready => tr!("dino.take_a_breather_press_space_or"),
+					Phase::Running => tr!("dino.jump_the_cacti_duck_under_the"),
+					Phase::Dead => tr!("dino.game_over_space_or_click_to"),
 				});
-				ui.set_text(touch, match shown.0 {
-					Phase::Ready => "Take a breather. Tap the track to run.",
-					Phase::Running => "Jump the cacti. Duck under the pterodactyls.",
-					Phase::Dead => "Game over · Tap to try again",
+				ui.set_text(touch, &match shown.0 {
+					Phase::Ready => tr!("dino.take_a_breather_tap_the_track"),
+					Phase::Running => tr!("dino.jump_the_cacti_duck_under_the"),
+					Phase::Dead => tr!("dino.game_over_tap_to_try_again"),
 				});
 			}
 			self.shown = Some(shown);

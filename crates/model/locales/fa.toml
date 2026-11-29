@@ -1,0 +1,16 @@
+[fence]
+reset_view = "بازنشانی نما"
+reset_view_hint = "بازنشانی نما  دوبار کلیک"
+model = "مدل سه‌بعدی"
+points = "{count, plural, one {# نقطه} other {# نقطه}}"
+lines = "{count, plural, one {# خط} other {# خط}}"
+triangles = "{count, plural, one {# مثلث} other {# مثلث}}"
+
+[navigation]
+examine = "بررسی"
+walk = "قدم زدن"
+fly = "پرواز"
+none = "هیچ‌کدام"
+
+[texture]
+unrecognized_image = "این قالب تصویر خواندنی نیست"

@@ -25,10 +25,10 @@ pub(crate) const OVERHEAD: usize = NONCE_LEN + TAG_LEN;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SealError {
 	/// The system gave no random bytes for the nonce.
-	#[error("no random nonce")]
+	#[error("{}", stencil_i18n::tr!("cli.sealed.error_random"))]
 	Random,
 	/// The sealed text would be longer than its carrier takes.
-	#[error("the text is too long to seal")]
+	#[error("{}", stencil_i18n::tr!("cli.sealed.error_too_long"))]
 	TooLong,
 }
 

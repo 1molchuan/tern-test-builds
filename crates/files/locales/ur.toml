@@ -1,0 +1,32 @@
+[name]
+required = "نام دینا ضروری ہے"
+separator = "ناموں میں \"/\" نہیں ہو سکتا"
+nul = "ناموں میں NUL کریکٹر نہیں ہو سکتا"
+dots = "\".\" اور \"..\" درست نام نہیں ہیں"
+copy = "نقل"
+
+[operation]
+move = "\"{path}\" کو منتقل نہیں کیا جا سکتا"
+move_into_itself = "\"{name}\" کو اسی کے اندر منتقل نہیں کیا جا سکتا"
+copy = "\"{path}\" کو کاپی نہیں کیا جا سکتا"
+copy_into_itself = "\"{name}\" کو اسی کے اندر کاپی نہیں کیا جا سکتا"
+not_in_trash = "\"{name}\" اب ردی کی ٹوکری میں نہیں ہے"
+special_file = "خصوصی فائل کو کاپی نہیں کیا جا سکتا"
+already_exists = "\"{name}\" پہلے سے موجود ہے"
+no_longer_exists = "\"{name}\" اب موجود نہیں ہے"
+
+[listing]
+permission_denied = "اجازت نہیں ہے"
+not_found = "ایسی کوئی فائل یا ڈائریکٹری نہیں ہے"
+not_a_folder = "یہ فولڈر نہیں ہے"
+loop = "بار بار چلائیں"
+
+[protocol]
+malformed = "files پیغام کی ساخت غلط ہے"
+newer = "نئے پروٹوکول کا files پیغام"
+
+[status]
+untracked = "ٹریک نہیں ہو رہا"
+staged = "اسٹیج شدہ"
+modified = "ترمیم شدہ"
+conflicted = "متصادم"

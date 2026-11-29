@@ -30,6 +30,7 @@ mod run;
 mod script;
 mod tabs;
 
+use stencil_i18n::tr;
 use stencil_code::{CodeMut, MenuContext, keys::Chord as CodeChord};
 use stencil_db::sqlite::run::Scope;
 use stencil_kit::{Axis, DialogHandle, Kbds, Split, SplitHandle};
@@ -157,23 +158,23 @@ impl ExecuteView {
 /// Mounts block `id`'s Execute SQL area into `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 	let r = ui!(ui, parent =>
-		<section class="sq-area sq-execute" aria-label="Execute SQL">
+		<section class="sq-area sq-execute" aria-label={tr!("sqlite.execute.execute_sql")}>
 			<div ref=bar class="sq-x-bar">
 				<div ref=strip class="sq-x-tabs"/>
-				<button class="icon-btn sq-hb sq-x-add" aria-label="New SQL tab"
+				<button class="icon-btn sq-hb sq-x-add" aria-label={tr!("sqlite.execute.new_sql_tab")}
 					on:click={move |app: &mut Tern, _| tabs::new_tab(app, id, None, String::new())}><i:plus/></button>
 				<span class="sq-sp"/>
 				<span class="sq-x-acts sq-hbs" on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
 					<button ref=run class="btn sm sq-x-run"
 						on:click={move |app: &mut Tern, _| run::execute(app, id, Scope::All)}>
-						<i:play/><span class="lbl">"Execute"</span><Kbds keys={&["⌘", "⏎"]}/>
+						<i:play/><span class="lbl">{tr!("sqlite.execute.execute")}</span><Kbds keys={&["⌘", "⏎"]}/>
 					</button>
 					<button ref=line class="icon-btn sq-hb"
 						on:click={move |app: &mut Tern, _| run::execute(app, id, Scope::Line)}><i:corner-down-right/></button>
 					<button ref=stop class="icon-btn sq-hb sq-x-stop"
 						on:click={move |app: &mut Tern, _| run::stop(app, id)}><i:stop/></button>
 					<span class="sq-div"/>
-					<button class="icon-btn sq-hb" aria-label="SQL menu" title="SQL"
+					<button class="icon-btn sq-hb" aria-label={tr!("sqlite.execute.sql_menu")} title="SQL"
 						on:click={move |app: &mut Tern, ev| more_menu(app, id, ev)}><i:more/></button>
 				</span>
 			</div>
@@ -181,7 +182,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> ExecuteView {
 		</section>
 	);
 	stencil_kit::Toolbar::attach(ui, r.bar);
-	ui.set_attr(r.bar, "aria-label", "Execute SQL");
+	ui.set_attr(r.bar, "aria-label", tr!("sqlite.execute.execute_sql"));
 	for (node, chord) in
 		[(r.run, Chord::Execute), (r.line, Chord::ExecuteLine), (r.stop, Chord::Stop)]
 	{
@@ -238,7 +239,7 @@ fn mount_panes(
 		.fraction(f32::from(editor) / 1000.0)
 		.default_fraction(0.5)
 		.min(80.0, 96.0)
-		.label("Resize the editor and the results")
+		.label(tr!("sqlite.execute.resize_the_editor_and_the_results"))
 		.on_resize(move |app: &mut Tern, &f| save_split(app, f, true))
 		.mount(ui, frame);
 	let eds = ui!(ui, split.first =>
@@ -265,7 +266,7 @@ fn mount_panes(
 		.fraction(f32::from(results) / 1000.0)
 		.default_fraction(0.72)
 		.min(64.0, 44.0)
-		.label("Resize the results and the messages")
+		.label(tr!("sqlite.execute.resize_the_results_and_the_messages"))
 		.on_resize(move |app: &mut Tern, &f| save_split(app, f, false))
 		.mount(ui, split.second);
 	let res = results::mount(ui, lower.first, lower.second, id);
@@ -296,7 +297,7 @@ fn chord_title(chord: Chord) -> String {
 		super::super::keymap::SqliteChord::Execute(chord),
 	));
 	if caps.is_empty() {
-		chord.label().to_owned()
+		chord.label().into_owned()
 	} else {
 		format!("{}  {}", chord.label(), caps.concat())
 	}
@@ -451,7 +452,7 @@ fn retile(
 		.fraction(f32::from(settings.editor_split) / 1000.0)
 		.default_fraction(0.5)
 		.min(80.0, 96.0)
-		.label("Resize the editor and the results")
+		.label(tr!("sqlite.execute.resize_the_editor_and_the_results"))
 		.on_resize(move |app: &mut Tern, &f| save_split(app, f, true))
 		.mount(ui, x.frame);
 	let lower = Split::<Tern>::default()
@@ -459,7 +460,7 @@ fn retile(
 		.fraction(f32::from(settings.results_split) / 1000.0)
 		.default_fraction(0.72)
 		.min(64.0, 44.0)
-		.label("Resize the results and the messages")
+		.label(tr!("sqlite.execute.resize_the_results_and_the_messages"))
 		.on_resize(move |app: &mut Tern, &f| save_split(app, f, false))
 		.mount(ui, split.second);
 	ui.append(split.first, old.1);
@@ -857,8 +858,8 @@ pub fn refused(app: &mut Tern, block: u64, slot: u32) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
-			"The editor is read-only while statements run",
-			"Stop  ⌘.",
+			&tr!("sqlite.execute.the_editor_is_read_only_while_statements"),
+			&tr!("sqlite.execute.stop"),
 		);
 	}
 }
@@ -909,30 +910,30 @@ pub fn menu(app: &mut Tern, block: u64, slot: u32, x: f32, y: f32, at: &MenuCont
 		.sqlite(block)
 		.is_some_and(|v| v.execute.running.is_some());
 	let items = vec![
-		chord_item("Undo", &["⌘", "Z"], CodeChord::Undo, read_only),
-		chord_item("Redo", &["⇧", "⌘", "Z"], CodeChord::Redo, read_only),
+		chord_item(&tr!("sqlite.execute.undo"), &["⌘", "Z"], CodeChord::Undo, read_only),
+		chord_item(&tr!("sqlite.execute.redo"), &["⇧", "⌘", "Z"], CodeChord::Redo, read_only),
 		stencil_kit::MenuItem::separator(),
-		item("Cut", &["⌘", "X"], !selection || read_only, stencil_ui::EditCommand::Cut),
-		item("Copy", &["⌘", "C"], !selection, stencil_ui::EditCommand::Copy),
-		stencil_kit::MenuItem::new("Paste")
+		item(&tr!("sqlite.execute.cut"), &["⌘", "X"], !selection || read_only, stencil_ui::EditCommand::Cut),
+		item(&tr!("sqlite.execute.copy"), &["⌘", "C"], !selection, stencil_ui::EditCommand::Copy),
+		stencil_kit::MenuItem::new(tr!("sqlite.execute.paste"))
 			.sub(crate::view::menus::glyphs("⌘V"))
 			.disabled(read_only)
 			.on_click(move |app: &mut Tern| {
 				focus_editor(app, block);
 				app.input.paste = Some(super::super::Paste::Text);
 			}),
-		item("Delete", &["⌫"], !selection || read_only, stencil_ui::EditCommand::DeleteBackward),
-		item("Select All", &["⌘", "A"], false, stencil_ui::EditCommand::SelectAll),
+		item(&tr!("sqlite.execute.delete"), &["⌫"], !selection || read_only, stencil_ui::EditCommand::DeleteBackward),
+		item(&tr!("sqlite.execute.select_all"), &["⌘", "A"], false, stencil_ui::EditCommand::SelectAll),
 		stencil_kit::MenuItem::separator(),
-		chord_item("Find…", &["⌘", "F"], CodeChord::Find(false), false),
-		chord_item("Find and Replace…", &["⌥", "⌘", "F"], CodeChord::Find(true), read_only),
-		chord_item("Toggle Comment", &["⌘", "/"], CodeChord::Comment, read_only),
+		chord_item(&tr!("sqlite.execute.find"), &["⌘", "F"], CodeChord::Find(false), false),
+		chord_item(&tr!("sqlite.execute.find_and_replace"), &["⌥", "⌘", "F"], CodeChord::Find(true), read_only),
+		chord_item(&tr!("sqlite.execute.toggle_comment"), &["⌘", "/"], CodeChord::Comment, read_only),
 		stencil_kit::MenuItem::separator(),
 		area(Chord::Execute, running),
 		area(Chord::ExecuteLine, running),
 		area(Chord::Stop, !running),
 		stencil_kit::MenuItem::separator(),
-		stencil_kit::MenuItem::submenu("Zoom", vec![
+		stencil_kit::MenuItem::submenu(tr!("sqlite.execute.zoom"), vec![
 			area(Chord::ZoomIn, false),
 			area(Chord::ZoomOut, false),
 			area(Chord::ZoomReset, false),
@@ -971,12 +972,12 @@ fn more_menu(app: &mut Tern, id: u64, ev: &Event) {
 		row(Chord::DuplicateTab, None),
 		row(Chord::CloseTab, None),
 		stencil_kit::MenuItem::separator(),
-		stencil_kit::MenuItem::submenu("Save results", saves),
+		stencil_kit::MenuItem::submenu(tr!("sqlite.execute.save_results"), saves),
 		stencil_kit::MenuItem::separator(),
 		stencil_kit::MenuItem::new(Chord::Tiling.label())
 			.checked(tiling)
 			.on_click(move |app: &mut Tern| chord(app, id, Chord::Tiling)),
-		stencil_kit::MenuItem::submenu("Zoom", vec![
+		stencil_kit::MenuItem::submenu(tr!("sqlite.execute.zoom"), vec![
 			row(Chord::ZoomIn, None),
 			row(Chord::ZoomOut, None),
 			row(Chord::ZoomReset, None),

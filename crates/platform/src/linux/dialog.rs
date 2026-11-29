@@ -280,7 +280,7 @@ impl Tool {
 	/// The index of the chosen button (`None`: closed without a choice).
 	fn message(self, message: &MessageBox) -> Option<usize> {
 		let buttons: Vec<String> = if message.buttons.is_empty() {
-			vec![String::from("OK")]
+			vec![stencil_i18n::tr!("dialog.ok").into_owned()]
 		} else {
 			message.buttons.iter().map(|b| b.replace('&', "")).collect()
 		};

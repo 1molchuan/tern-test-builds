@@ -186,11 +186,12 @@ impl<'a> Parser<'a> {
 	/// An error at the current token, worded like SQLite's.
 	fn error(&self, expected: &str) -> Error {
 		match self.peek() {
-			Some(token) => Error::Parse(format!(
-				"near \"{}\": syntax error (expected {expected})",
-				self.text(token)
+			Some(token) => Error::Parse(stencil_i18n::tr!(
+				"sql_expected.near",
+				token = self.text(token),
+				expected = expected
 			)),
-			None => Error::Parse(format!("incomplete input (expected {expected})")),
+			None => Error::Parse(stencil_i18n::tr!("sql_expected.incomplete", expected = expected)),
 		}
 	}
 
@@ -211,7 +212,7 @@ impl<'a> Parser<'a> {
 				self.pos += 1;
 				Ok(name)
 			},
-			_ => Err(self.error("a name")),
+			_ => Err(self.error(&stencil_i18n::tr!("sql_expected.a_name"))),
 		}
 	}
 
@@ -239,7 +240,7 @@ impl<'a> Parser<'a> {
 	fn end(&mut self) -> Result<()> {
 		self.eat(Kind::Semi);
 		if self.pos < self.toks.len() {
-			Err(self.error("the end of the statement"))
+			Err(self.error(&stencil_i18n::tr!("sql_expected.the_end_of_the_statement")))
 		} else {
 			Ok(())
 		}
@@ -314,7 +315,7 @@ impl<'a> Parser<'a> {
 		} else if self.eat_word("TRIGGER") {
 			self.trigger().map(Object::Trigger)
 		} else {
-			Err(self.error("TABLE, INDEX, VIEW or TRIGGER"))
+			Err(self.error(&stencil_i18n::tr!("sql_expected.table_index_view_or_trigger")))
 		}
 	}
 
@@ -432,7 +433,7 @@ impl<'a> Parser<'a> {
 				self.pos += 1;
 				Ok(format!("{sign}{number}"))
 			},
-			_ => Err(self.error("a number")),
+			_ => Err(self.error(&stencil_i18n::tr!("sql_expected.a_number"))),
 		}
 	}
 
@@ -442,10 +443,14 @@ impl<'a> Parser<'a> {
 			return Ok(None);
 		}
 		self.pos += 2;
-		let token = self.peek().ok_or_else(|| self.error("a conflict action"))?;
+		let token = self
+			.peek()
+			.ok_or_else(|| self.error(&stencil_i18n::tr!("sql_expected.a_conflict_action")))?;
 		let conflict = Conflict::parse(self.text(token))
 			.filter(|_| token.kind == Kind::Word)
-			.ok_or_else(|| self.error("ROLLBACK, ABORT, FAIL, IGNORE or REPLACE"))?;
+			.ok_or_else(|| {
+				self.error(&stencil_i18n::tr!("sql_expected.rollback_abort_fail_ignore_or_replace"))
+			})?;
 		self.pos += 1;
 		Ok(Some(conflict))
 	}
@@ -516,7 +521,7 @@ impl<'a> Parser<'a> {
 				};
 				field.generated = Some(Generated { name, expr, storage });
 			} else {
-				return Err(self.error("a column constraint"));
+				return Err(self.error(&stencil_i18n::tr!("sql_expected.a_column_constraint")));
 			}
 		}
 		table.fields.push(field);
@@ -531,7 +536,7 @@ impl<'a> Parser<'a> {
 		}
 		let token = self
 			.peek()
-			.ok_or_else(|| self.error("a default value"))?
+			.ok_or_else(|| self.error(&stencil_i18n::tr!("sql_expected.a_default_value")))?
 			.clone();
 		match token.kind {
 			Kind::Op if matches!(self.text(&token), "+" | "-") => self.signed_number(),
@@ -539,7 +544,7 @@ impl<'a> Parser<'a> {
 				self.pos += 1;
 				Ok(self.text(&token).to_owned())
 			},
-			_ => Err(self.error("a default value")),
+			_ => Err(self.error(&stencil_i18n::tr!("sql_expected.a_default_value"))),
 		}
 	}
 
@@ -557,16 +562,16 @@ impl<'a> Parser<'a> {
 			if self.at_word("ON") && !self.at_word_ahead(1, "CONFLICT") {
 				self.pos += 1;
 				if !(self.eat_word("DELETE") || self.eat_word("UPDATE") || self.eat_word("INSERT")) {
-					return Err(self.error("DELETE or UPDATE"));
+					return Err(self.error(&stencil_i18n::tr!("sql_expected.delete_or_update")));
 				}
 				if self.eat_word("SET") {
 					if !(self.eat_word("NULL") || self.eat_word("DEFAULT")) {
-						return Err(self.error("NULL or DEFAULT"));
+						return Err(self.error(&stencil_i18n::tr!("sql_expected.null_or_default")));
 					}
 				} else if self.eat_word("NO") {
 					self.expect_word("ACTION")?;
 				} else if !(self.eat_word("CASCADE") || self.eat_word("RESTRICT")) {
-					return Err(self.error("a foreign key action"));
+					return Err(self.error(&stencil_i18n::tr!("sql_expected.a_foreign_key_action")));
 				}
 			} else if self.eat_word("MATCH") {
 				self.name()?;
@@ -578,7 +583,7 @@ impl<'a> Parser<'a> {
 				if self.eat_word("INITIALLY")
 					&& !(self.eat_word("DEFERRED") || self.eat_word("IMMEDIATE"))
 				{
-					return Err(self.error("DEFERRED or IMMEDIATE"));
+					return Err(self.error(&stencil_i18n::tr!("sql_expected.deferred_or_immediate")));
 				}
 			} else {
 				break;
@@ -613,7 +618,7 @@ impl<'a> Parser<'a> {
 			let start = self.pos;
 			let mut end = self.skip_item();
 			if end == start {
-				return Err(self.error("a column"));
+				return Err(self.error(&stencil_i18n::tr!("sql_expected.a_column")));
 			}
 			if autoincrement.is_some()
 				&& self.toks[end - 1].is_word(self.sql, "AUTOINCREMENT")
@@ -702,7 +707,7 @@ impl<'a> Parser<'a> {
 			let fk = self.references()?;
 			Constraint::ForeignKey(ForeignKey { name, columns, ..fk })
 		} else {
-			return Err(self.error("a table constraint"));
+			return Err(self.error(&stencil_i18n::tr!("sql_expected.a_table_constraint")));
 		};
 		table.constraints.push(constraint);
 		Ok(())
@@ -723,7 +728,7 @@ impl<'a> Parser<'a> {
 				last -= 1;
 			}
 			if last == start {
-				return Err(self.error("an expression"));
+				return Err(self.error(&stencil_i18n::tr!("sql_expected.an_expression")));
 			}
 			self.pos = last;
 			Some(self.slice(start, last - 1).to_owned())
@@ -751,7 +756,7 @@ impl<'a> Parser<'a> {
 		}
 		self.expect_word("AS")?;
 		if self.peek().is_none() {
-			return Err(self.error("a SELECT"));
+			return Err(self.error(&stencil_i18n::tr!("sql_expected.a_select")));
 		}
 		Ok(View { name, original_sql: self.sql.to_owned(), ..View::default() })
 	}
@@ -771,7 +776,7 @@ impl<'a> Parser<'a> {
 				}
 			}
 		} else if !(self.eat_word("DELETE") || self.eat_word("INSERT")) {
-			return Err(self.error("DELETE, INSERT or UPDATE"));
+			return Err(self.error(&stencil_i18n::tr!("sql_expected.delete_insert_or_update")));
 		}
 		self.expect_word("ON")?;
 		let table = self.qualified_name()?;

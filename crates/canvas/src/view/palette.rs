@@ -22,6 +22,7 @@
 //! the buttons, are its own), on Esc (an open flyout first) and when the
 //! canvas loses focus.
 
+use stencil_i18n::tr;
 use std::f64::consts::PI;
 
 use stencil_color::{Rgba, Rgba8};
@@ -117,11 +118,11 @@ const MORE_SLOT: usize = 8;
 /// An instrument's illustration and name.
 const fn instrument(tool: Tool) -> (Icon, &'static str) {
 	match tool {
-		Tool::Eraser => (Icon::InstEraser, "Eraser"),
-		Tool::Highlight => (Icon::InstMarker, "Highlighter"),
-		Tool::Lasso => (Icon::InstLasso, "Lasso"),
-		Tool::Laser => (Icon::InstLaser, "Laser pointer"),
-		_ => (Icon::InstPen, "Pen"),
+		Tool::Eraser => (Icon::InstEraser, "chrome.eraser"),
+		Tool::Highlight => (Icon::InstMarker, "chrome.highlighter"),
+		Tool::Lasso => (Icon::InstLasso, "chrome.lasso"),
+		Tool::Laser => (Icon::InstLaser, "chrome.laser_pointer"),
+		_ => (Icon::InstPen, "chrome.pen"),
 	}
 }
 
@@ -526,7 +527,7 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 	let (first, last) = (arc.angle(0), arc.angle(SLOTS.len() - 1));
 	let (from, to) = (first.min(last), first.max(last));
 	let r = ui!(ui, inner.root =>
-		<div class="cv-pal" role="dialog" aria-label="Pencil palette" style={style}
+		<div class="cv-pal" role="dialog" aria-label={tr!("chrome.pencil_palette")} style={style}
 			on:keydown={move |app: &mut A, ev| arc_key(app, key, ev)}
 			on:keyup={|app: &mut A, ev| own_space(app, ev)}>
 			<div ref=band class="cv-pal-band" aria-hidden="true"/>
@@ -537,7 +538,7 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 				<path d={band_line(center, from, to)} fill="none" stroke="transparent"
 					stroke-width={format!("{BAND}")} stroke-linecap="round"/>
 			</svg>
-			<div ref=bar class="cv-pal-arc" role="toolbar" aria-label="Pencil tools"/>
+			<div ref=bar class="cv-pal-arc" role="toolbar" aria-label={tr!("chrome.pencil_tools")}/>
 		</div>
 	);
 	ui.set_painted(r.band, Band { center, lo: from, hi: to, width: design.x });
@@ -561,11 +562,11 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 		match slot {
 			Slot::Undo | Slot::Redo => {
 				let (icon, label, command) = if slot == Slot::Undo {
-					(Icon::Undo, "Undo", Command::Undo)
+					(Icon::Undo, tr!("chrome.undo"), Command::Undo)
 				} else {
-					(Icon::Redo, "Redo", Command::Redo)
+					(Icon::Redo, tr!("chrome.redo"), Command::Redo)
 				};
-				let b = round_button(ui, r.bar, label, &title(label, command), &spot, move |app| {
+				let b = round_button(ui, r.bar, &label, &title(&label, command), &spot, move |app| {
 					CanvasView::run(app, key, command);
 				});
 				Component::mount(icon, ui, b);
@@ -578,15 +579,17 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 			},
 			Slot::Tool(tool) => {
 				let (icon, label) = instrument(tool);
+				let label = tr!(label);
 				let a = arc.angle(i);
 				let mid = at_slot(i, BASE + TOOL.y / 2.0) - TOOL / 2.0;
 				let spot = format!(
 					"left:{:.2}px;top:{:.2}px;transform:rotate({a:.2}deg);--i:{i}",
 					mid.x, mid.y
 				);
+				let tip = title(&label, Command::Tool(tool));
 				let b = ui!(ui, r.bar =>
-					<button class="cv-pal-tool" aria-label={label.to_owned()}
-						title={title(label, Command::Tool(tool))} style={spot}
+					<button class="cv-pal-tool" aria-label={label}
+						title={tip} style={spot}
 						on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
 						on:click={move |app: &mut A, _| choose(app, key, tool, i)}>
 						<span ref=pop class="cv-pal-pop"/>
@@ -598,7 +601,8 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 				items.push(b.root);
 			},
 			Slot::Color => {
-				let b = round_button(ui, r.bar, "Colors", "Colors", &spot, move |app| {
+				let label = tr!("chrome.colors");
+				let b = round_button(ui, r.bar, &label, &label, &spot, move |app| {
 					toggle(app, key, true, COLOR_SLOT);
 				});
 				ui.add_class(b, "cv-pal-color");
@@ -612,7 +616,8 @@ pub(super) fn open<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, at: DVec2) {
 				items.push(b);
 			},
 			Slot::More => {
-				let b = round_button(ui, r.bar, "Options", "Options", &spot, move |app| {
+				let label = tr!("chrome.options");
+				let b = round_button(ui, r.bar, &label, &label, &spot, move |app| {
 					toggle(app, key, false, MORE_SLOT);
 				});
 				ui.set_attr(b, "aria-haspopup", "dialog");
@@ -987,7 +992,7 @@ fn colors_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner) -> Colors {
 			picker.swatch(
 				ui,
 				picker.swatches,
-				s.name(),
+				&s.label(),
 				&light_dark(Color::Swatch(s)),
 				"cv-sw",
 				"cv-chip",
@@ -1009,8 +1014,9 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 		.as_ref()
 		.map_or(inner.root, |p| p.root);
 	let (_, name) = instrument(tool);
+	let name = tr!(name);
 	let r = ui!(ui, parent =>
-		<div class="cv-pal-fly cv-pal-opts" role="dialog" aria-label={format!("{name} options")}>
+		<div class="cv-pal-fly cv-pal-opts" role="dialog" aria-label={tr!("chrome.tool_options", name = &name)}>
 			<div class="cv-pal-head">{name}</div>
 		</div>
 	);
@@ -1018,12 +1024,13 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 	let mut brushes = Vec::new();
 	if tool == Tool::Draw {
 		let row = ui!(ui, r.root =>
-			<div class="cv-pal-brushes" role="radiogroup" aria-label="Pen type"/>
+			<div class="cv-pal-brushes" role="radiogroup" aria-label={tr!("chrome.pen_type")}/>
 		);
 		for &(brush, icon, label) in &BRUSHES {
+			let label = tr!(label);
 			let b = ui!(ui, row.root =>
-				<button class="cv-pal-brush" role="radio" aria-label={label.to_owned()}
-					title={label.to_owned()}
+				<button class="cv-pal-brush" role="radio" aria-label={label.clone()}
+					title={label}
 					on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
 					on:click={move |app: &mut A, _| {
 						CanvasView::set_style(app, key, StyleEdit::Brush(brush));
@@ -1038,8 +1045,8 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 	let mode_selector = if tool == Tool::Eraser {
 		let seg = Component::<A>::mount(
 			Segmented::default()
-				.option("object", "Object")
-				.option("partial", "Partial")
+				.option("object", tr!("chrome.object"))
+				.option("partial", tr!("chrome.partial"))
 				.value("object")
 				.on_change(move |app: &mut A, value| {
 					let mode = if value == "partial" {
@@ -1053,14 +1060,14 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 			r.root,
 		);
 		ui.add_class(seg.root, "cv-seg");
-		ui.set_attr(seg.root, "aria-label", "Erase");
+		ui.set_attr(seg.root, "aria-label", tr!("chrome.erase"));
 		let buttons = ui.children(seg.root)[1..].to_vec();
 		for (node, (mode, label, tip)) in buttons.into_iter().zip([
-			(EraseMode::Object, "Object", "Object eraser · erases whole shapes"),
-			(EraseMode::Partial, "Partial", "Partial eraser · erases only the ink under it"),
+			(EraseMode::Object, tr!("chrome.object"), tr!("chrome.object_eraser_erases_whole_shapes")),
+			(EraseMode::Partial, tr!("chrome.partial"), tr!("chrome.partial_eraser_erases_only_the_ink_under_it")),
 		]) {
 			ui.add_class(node, "cv-tab");
-			ui.set_attr(node, "aria-label", format!("{label} eraser"));
+			ui.set_attr(node, "aria-label", tr!("chrome.eraser_mode", label = label));
 			ui.set_attr(node, "title", tip);
 			ui.on(node, EventKind::PointerDown, |_app: &mut A, ev| ev.keep_focus());
 			modes.push((mode, node));
@@ -1076,7 +1083,7 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 	} else {
 		StyleEdit::InkSize
 	};
-	let (_, buttons) = dots(ui, r.root, key, "Size", presets, edit);
+	let (_, buttons) = dots(ui, r.root, key, &tr!("chrome.size"), presets, edit);
 	let sizes = presets.iter().copied().zip(buttons).collect();
 	ToolOptions { root: r.root, tool, sizes, modes, mode_selector, brushes }
 }
@@ -1247,10 +1254,11 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	dim(ui, p.redo, !now.redo);
 	dim(ui, p.more, !has_options(now.tool));
 	let (_, name) = instrument(now.tool);
+	let name = tr!(name);
 	let more = if has_options(now.tool) {
-		format!("{name} options")
+		tr!("chrome.tool_options", name = &name)
 	} else {
-		"Options".to_owned()
+		tr!("chrome.options").into_owned()
 	};
 	ui.set_attr(p.more, "title", more);
 	ui.set_style(p.dot, format!("background:{}", light_dark(now.color)));
@@ -1308,7 +1316,7 @@ fn fill_recent<A: CanvasHost>(ui: &mut Ui<A>, key: u64, c: &mut Colors, recent: 
 		ui.remove(node);
 	}
 	for &rgb in recent {
-		let name = format!("Custom {}", hex(rgb));
+		let name = tr!("chrome.custom_color", color = hex(rgb));
 		let node = c.picker.swatch(
 			ui,
 			c.picker.chips,

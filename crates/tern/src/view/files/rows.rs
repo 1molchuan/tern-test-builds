@@ -32,6 +32,7 @@ use stencil_files::{
 	listing::Flags,
 	matcher::PathMatcher,
 	model::{Flat, Load, NodeIx, Row, Splice, Tree, View},
+	proto::listing_error_message,
 	status::Status,
 };
 use stencil_icons::{Entry, Icon, IconHandle};
@@ -347,7 +348,7 @@ impl Fill<'_> {
 		let meta = span(ui, "ft-meta");
 		let here = span(ui, "ft-here");
 		ui.set_attr(here, "aria-hidden", "true");
-		ui.set_attr(here, "title", "The focused block's directory");
+		ui.set_attr(here, "title", stencil_i18n::tr!("files_carly.files_rows.the_focused_block_s_directory"));
 		Component::<Tern>::mount(Icon::Terminal, ui, here);
 		let st = span(ui, "ft-st");
 		ui.set_attr(st, "aria-hidden", "true");
@@ -429,6 +430,7 @@ impl Fill<'_> {
 		set(Bit::DIRTY, self.opened.get(&tail).copied().unwrap_or(false));
 		set(Bit::CUR, self.cur == Some(tail));
 		set(Bit::MATCH, self.filter.as_ref().is_some_and(|(m, _)| m.contains(&tail)));
+		// Styling follows the wire value, not the localized row text.
 		set(Bit::DENIED, dir && tree.error(tail) == Some("No permission"));
 		set(
 			Bit::DIM,
@@ -524,12 +526,12 @@ impl Fill<'_> {
 		if dir && tree.load(tail) == Load::Loaded && bits & Bit::OPEN != 0 {
 			let shown = tree.kids(tail).len();
 			if shown == 0 {
-				self.text.push_str("Empty");
+				self.text.push_str(&stencil_i18n::tr!("files_carly.files_rows.empty"));
 			} else if shown > HUGE {
 				self.text.push_str(&group(shown));
 			}
 		} else if let Some(err) = tree.error(tail) {
-			self.text.push_str(err);
+			self.text.push_str(&listing_error_message(err));
 		}
 		if slot.meta_s != self.text {
 			slot.meta_s.clone_from(&self.text);
@@ -573,7 +575,7 @@ impl Fill<'_> {
 		}
 		if status != Status::Clean {
 			self.text.push_str(", ");
-			self.text.push_str(status.word());
+			self.text.push_str(&status.localized_word());
 		}
 		if bits & Bit::IGNORED != 0 {
 			self.text.push_str(", ignored");

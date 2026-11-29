@@ -21,6 +21,7 @@ flume.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+stencil-i18n.workspace = true
 stencil-image.workspace = true
 stencil-math = { workspace = true, features = ["serde"] }
 stencil-platform.workspace = true
@@ -30,7 +31,6 @@ stencil-time.workspace = true
 stencil-trace.workspace = true
 stencil-ui = { workspace = true, features = ["inspect"] }
 stencil-window.workspace = true
-thiserror.workspace = true
 tracing.workspace = true
 
 [build-dependencies]

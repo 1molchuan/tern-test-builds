@@ -45,7 +45,7 @@ impl Permission {
 			.clone()
 			.filter(|t| !t.trim().is_empty())
 			.or_else(|| known.map(str::to_owned))
-			.unwrap_or_else(|| "Allow this tool call?".to_owned());
+			.unwrap_or_else(|| stencil_i18n::tr!("overlays_permission.allow_this_tool_call").into_owned());
 		Self { id, request, question, selected: 0 }
 	}
 
@@ -184,16 +184,16 @@ impl Overlay for Permission {
 			.foot(actions_row(KEY, &[
 				Button {
 					act:     "deny",
-					label:   "Deny",
+					label:   &stencil_i18n::tr!("overlays_permission.deny"),
 					keys:    &["escape"],
 					hint:    "escape",
 					primary: false,
 				},
 				Button {
 					act:     "choose",
-					label:   "Choose",
+					label:   &stencil_i18n::tr!("overlays_permission.choose"),
 					keys:    &["enter"],
-					hint:    "enter · 1–9 pick · up/down move",
+					hint:    &stencil_i18n::tr!("overlays_permission.enter_1_9_pick_up_down_move"),
 					primary: true,
 				},
 			]))

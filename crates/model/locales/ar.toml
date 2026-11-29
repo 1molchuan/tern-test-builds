@@ -1,0 +1,16 @@
+[fence]
+reset_view = "إعادة ضبط العرض"
+reset_view_hint = "إعادة ضبط العرض  نقرة مزدوجة"
+model = "نموذج ثلاثي الأبعاد"
+points = "{count, plural, zero {# نقطة} one {نقطة واحدة (#)} two {نقطتان (#)} few {# نقاط} many {# نقطة} other {# نقطة}}"
+lines = "{count, plural, zero {# خط} one {خط واحد (#)} two {خطان (#)} few {# خطوط} many {# خطًا} other {# خط}}"
+triangles = "{count, plural, zero {# مثلث} one {مثلث واحد (#)} two {مثلثان (#)} few {# مثلثات} many {# مثلثًا} other {# مثلث}}"
+
+[navigation]
+examine = "تفحّص"
+walk = "مشي"
+fly = "طيران"
+none = "بلا تنقّل"
+
+[texture]
+unrecognized_image = "الصورة بتنسيق غير مدعوم"

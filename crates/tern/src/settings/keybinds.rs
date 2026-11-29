@@ -54,6 +54,17 @@ impl KeymapPreset {
 			Self::Tmux => "tmux",
 		}
 	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Tern => stencil_i18n::tr!("core.settings_keymap_preset_label.tern"),
+			Self::Ghostty => stencil_i18n::tr!("core.settings_keymap_preset_label.ghostty"),
+			Self::Kitty => stencil_i18n::tr!("core.settings_keymap_preset_label.kitty"),
+			Self::Cmux => stencil_i18n::tr!("core.settings_keymap_preset_label.cmux"),
+			Self::Tmux => stencil_i18n::tr!("core.settings_keymap_preset_label.tmux"),
+		}
+	}
 }
 
 impl<'de> Deserialize<'de> for KeymapPreset {
@@ -96,6 +107,14 @@ impl QuickStyle {
 			Self::Summon => "Summon",
 		}
 	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Drop => stencil_i18n::tr!("core.settings_quick_style_label.drop"),
+			Self::Summon => stencil_i18n::tr!("core.settings_quick_style_label.summon"),
+		}
+	}
 }
 
 /// Which Option keys send Alt (Meta) to programs on macOS
@@ -130,6 +149,17 @@ impl OptionKey {
 			Self::Both => "Both",
 			Self::Left => "Left",
 			Self::Right => "Right",
+		}
+	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Auto => stencil_i18n::tr!("core.settings_option_key_label.auto"),
+			Self::Off => stencil_i18n::tr!("core.settings_option_key_label.off"),
+			Self::Both => stencil_i18n::tr!("core.settings_option_key_label.both"),
+			Self::Left => stencil_i18n::tr!("core.settings_option_key_label.left"),
+			Self::Right => stencil_i18n::tr!("core.settings_option_key_label.right"),
 		}
 	}
 

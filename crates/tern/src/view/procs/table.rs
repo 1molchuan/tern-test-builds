@@ -1,6 +1,7 @@
 //! The process table's rows: which processes show, in what order and how
 //! deep ([`arrange`]), and how a pooled row shows one ([`Fill`]).
 
+use stencil_i18n::tr;
 use std::{
 	cmp::Ordering,
 	collections::{HashMap, HashSet},
@@ -194,9 +195,9 @@ fn compare(procs: &[Proc], names: &[String], i: usize, j: usize, block: ProcsBlo
 }
 
 /// The shared process-table column declarations.
-pub fn columns() -> [stencil_kit::table::Column<'static>; 8] {
-	Column::ALL.map(|column| stencil_kit::table::Column {
-		label:    column.label(),
+pub fn columns<'a>(labels: &'a [std::borrow::Cow<'static, str>; 8]) -> [stencil_kit::table::Column<'a>; 8] {
+	std::array::from_fn(|i| stencil_kit::table::Column {
+		label:    &labels[i],
 		class:    "pr-h",
 		width:    None,
 		grow:     0.0,
@@ -371,8 +372,8 @@ impl Fill<'_> {
 			slot.helpers = helpers;
 			let text = match helpers {
 				0 => String::new(),
-				1 => String::from("1 helper"),
-				n => format!("{n} helpers"),
+				1 => tr!("widgets.procs_table.label_1_helper").into_owned(),
+				n => tr!("widgets.procs_table.helpers", n = stencil_i18n::Arg::display(&n)),
 			};
 			ui.set_text(slot.sub, &text);
 			ui.toggle_class(node, "subbed", helpers > 0);
@@ -479,6 +480,20 @@ fn arguments(p: &Proc) -> String {
 /// the generic executable's for a program Tern doesn't know.
 pub fn glyph(p: &Proc) -> Icon {
 	Program::of_process(&p.name, &p.cmd).icon()
+}
+
+/// The name of a sort column.
+pub(super) fn label(column: Column) -> std::borrow::Cow<'static, str> {
+	match column {
+		Column::Name => tr!("widgets.procs_table.name"),
+		Column::Pid => tr!("widgets.procs_table.pid"),
+		Column::User => tr!("widgets.procs_table.user"),
+		Column::Cpu => tr!("widgets.procs_table.cpu"),
+		Column::Memory => tr!("widgets.procs_table.memory"),
+		Column::Gpu => tr!("widgets.procs_table.gpu"),
+		Column::Threads => tr!("widgets.procs_table.threads"),
+		Column::Disk => tr!("widgets.procs_table.disk"),
+	}
 }
 
 #[cfg(test)]

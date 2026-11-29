@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "diagnostyka nie jest skonfigurowana (`stencil_trace::init`)"
+no_log_directory = "brak katalogu dziennika (ustaw {variable})"
+already_recording = "nagrywanie już trwa do {path}"
+finishing = "ostatni profil jest jeszcze zapisywany"
+no_writer = "brak wątku zapisującego: {detail}"

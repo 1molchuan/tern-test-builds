@@ -26,6 +26,7 @@
 //! [`Session::tmux_select`]: crate::session::Session::tmux_select
 //! [`Session::tmux_window`]: crate::session::Session::tmux_window
 
+use stencil_i18n::tr;
 use stencil_math::{Rect, Size, Vec2};
 use stencil_termview::{Grid, Options};
 use stencil_tern_icons::Icon;
@@ -169,9 +170,9 @@ fn press(app: &mut Tern, host: u64, id: u64) {
 /// Mounts the status line into the host pane `host`'s `body`, hidden.
 fn mount_status(ui: &mut Ui<Tern>, body: NodeId) -> Status {
 	let r = ui!(ui, body =>
-		<div class="tn-tmux-st off" role="toolbar" aria-label="tmux windows"
+		<div class="tn-tmux-st off" role="toolbar" aria-label={tr!("stage.tmux.tmux_windows")}
 			on:pointerdown={|_app: &mut Tern, ev| ev.keep_focus()}>
-			<span class="tn-tmux-sess" title="tmux session">
+			<span class="tn-tmux-sess" title={tr!("stage.tmux.tmux_session")}>
 				<i:terminal/><span ref=name class="tn-tmux-name"/>
 			</span>
 			<div ref=list class="tn-tmux-wins"/>
@@ -192,7 +193,11 @@ fn fill_windows(ui: &mut Ui<Tern>, list: NodeId, host: u64, windows: &[TmuxWindo
 	for w in windows {
 		let window = w.id;
 		let label = format!("{}:{}", w.index, w.name);
-		let title = format!("Window {}: {}", w.index, w.name);
+		let title = tr!(
+			"stage.tmux.window",
+			w_index = w.index,
+			w_name = AsRef::<str>::as_ref(&w.name),
+		);
 		let extra = marks(&w.flags);
 		let unmarked = extra.is_empty();
 		let super::tabrow::Row::Tmux { root, title: label_node, meta } =

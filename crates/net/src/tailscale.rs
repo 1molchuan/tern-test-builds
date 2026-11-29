@@ -29,6 +29,8 @@ use std::{
 #[cfg(unix)]
 use std::{os::unix::net::UnixStream, path::Path};
 
+use stencil_i18n::tr;
+
 use serde_json::Value;
 use stencil_io::bounded::{self, Bounded};
 
@@ -72,10 +74,10 @@ const MAX_RESPONSE: usize = 4 << 20;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
 	/// Neither a `LocalAPI` nor a CLI was found.
-	#[error("tailscale is not installed (no LocalAPI, no CLI)")]
+	#[error("{}", tr!("tailscale.not_installed"))]
 	NotInstalled,
 	/// The `LocalAPI` at `at` (a socket path or loopback address) failed.
-	#[error("LocalAPI {at}: {error}")]
+	#[error("{}", tr!("tailscale.local_api", at = .at, error = .error.to_string()))]
 	LocalApi {
 		/// Where it listens.
 		at:    String,
@@ -99,7 +101,7 @@ pub enum Error {
 	#[error("{}", joined(.0))]
 	Tried(Vec<Self>),
 	/// The `whois` answer names neither a login nor a tag.
-	#[error("the peer has no login or tag")]
+	#[error("{}", tr!("tailscale.no_principal"))]
 	NoPrincipal,
 }
 
@@ -107,7 +109,7 @@ pub enum Error {
 #[derive(Debug, thiserror::Error)]
 pub enum AnswerError {
 	/// Its JSON is malformed; `head` quotes the start of the answer.
-	#[error("malformed JSON ({error}): {head}")]
+	#[error("{}", tr!("tailscale.json", error = .error.to_string(), head = .head))]
 	Json {
 		/// The parse error.
 		#[source]
@@ -116,13 +118,13 @@ pub enum AnswerError {
 		head:  String,
 	},
 	/// It holds no JSON object; `head` quotes its start.
-	#[error("no JSON in the answer: {head}")]
+	#[error("{}", tr!("tailscale.no_json", head = .head))]
 	NoJson {
 		/// The answer's start.
 		head: String,
 	},
 	/// The `LocalAPI`'s HTTP answer has no header end.
-	#[error("malformed answer: {head}")]
+	#[error("{}", tr!("tailscale.malformed", head = .head))]
 	Malformed {
 		/// The answer's start.
 		head: String,
@@ -136,10 +138,10 @@ pub enum AnswerError {
 		head:   String,
 	},
 	/// [`TIMEOUT`] passed.
-	#[error("tailscale timed out")]
+	#[error("{}", tr!("tailscale.timeout"))]
 	TimedOut,
 	/// The answer exceeded the largest one read.
-	#[error("answer too large")]
+	#[error("{}", tr!("tailscale.too_large"))]
 	TooLarge,
 	/// The `LocalAPI` exchange failed.
 	#[error("{0}")]

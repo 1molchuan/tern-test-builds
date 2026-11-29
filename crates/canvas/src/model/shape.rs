@@ -555,7 +555,7 @@ mod points {
 	pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<[InkPoint]>, D::Error> {
 		let flat = Vec::<f32>::deserialize(d)?;
 		if !flat.len().is_multiple_of(3) {
-			return Err(D::Error::custom("ink points must come in x, y, pressure triples"));
+			return Err(D::Error::custom(stencil_i18n::tr!("error.ink_points")));
 		}
 		Ok(flat
 			.as_chunks::<3>()

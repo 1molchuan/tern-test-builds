@@ -107,18 +107,18 @@ const TURNS: [Turn; 10] = [
 
 impl Turn {
 	/// Its name.
-	const fn label(self) -> &'static str {
+	fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Text => "Text",
-			Self::Heading(1) => "Heading 1",
-			Self::Heading(2) => "Heading 2",
-			Self::Heading(_) => "Heading 3",
-			Self::Bullet => "Bulleted list",
-			Self::Numbered => "Numbered list",
-			Self::Todo => "To-do list",
-			Self::Quote => "Quote",
-			Self::Callout => "Callout",
-			Self::Code => "Code",
+			Self::Text => stencil_i18n::tr!("markdown_block.text"),
+			Self::Heading(1) => stencil_i18n::tr!("markdown_block.heading_1"),
+			Self::Heading(2) => stencil_i18n::tr!("markdown_block.heading_2"),
+			Self::Heading(_) => stencil_i18n::tr!("markdown_block.heading_3"),
+			Self::Bullet => stencil_i18n::tr!("markdown_block.bulleted_list"),
+			Self::Numbered => stencil_i18n::tr!("markdown_block.numbered_list"),
+			Self::Todo => stencil_i18n::tr!("markdown_block.to_do_list"),
+			Self::Quote => stencil_i18n::tr!("markdown_block.quote"),
+			Self::Callout => stencil_i18n::tr!("markdown_block.callout"),
+			Self::Code => stencil_i18n::tr!("markdown_block.code"),
 		}
 	}
 
@@ -209,12 +209,12 @@ impl Mark {
 	}
 
 	/// Its accessible name.
-	const fn label(self) -> &'static str {
+	fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Bold => "Bold",
-			Self::Italic => "Italic",
-			Self::Strike => "Strikethrough",
-			Self::Code => "Code",
+			Self::Bold => stencil_i18n::tr!("markdown_format.bold"),
+			Self::Italic => stencil_i18n::tr!("markdown_format.italic"),
+			Self::Strike => stencil_i18n::tr!("markdown_format.strikethrough"),
+			Self::Code => stencil_i18n::tr!("markdown_block.code"),
 		}
 	}
 
@@ -226,7 +226,7 @@ impl Mark {
 			Self::Strike => mod_key('X', true),
 			Self::Code => "`".to_owned(),
 		};
-		format!("{}  {chord}", self.label())
+		stencil_i18n::tr!("markdown_format.with_shortcut", label = self.label(), shortcut = chord)
 	}
 
 	/// Its icon.
@@ -524,12 +524,12 @@ fn mount<A: EditorHost>(ui: &mut Ui<A>, col: NodeId, id: u64) -> Bar {
 		ui.add_class(root, c);
 	}
 	ui.set_attr(root, "role", "toolbar");
-	ui.set_attr(root, "aria-label", "Formatting");
+	ui.set_attr(root, "aria-label", stencil_i18n::tr!("markdown_format.formatting"));
 	ui.set_attr(root, "aria-orientation", "horizontal");
 	ui.set_attr(root, "hidden", "");
 	let turn = ui.create(Tag::Button);
 	ui.add_class(turn, "mde-bubble-turn");
-	ui.set_attr(turn, "title", "Turn into");
+	ui.set_attr(turn, "title", stencil_i18n::tr!("markdown_format.turn_into"));
 	ui.set_attr(turn, "aria-haspopup", "menu");
 	ui.set_attr(turn, "aria-expanded", "false");
 	let turn_label = ui.create(Tag::Span);
@@ -549,8 +549,8 @@ fn mount<A: EditorHost>(ui: &mut Ui<A>, col: NodeId, id: u64) -> Bar {
 	separator(ui, root);
 	let link = IconButton::default()
 		.icon(Icon::Link)
-		.label("Link")
-		.title(format!("Link  {}", mod_key('K', true)))
+		.label(stencil_i18n::tr!("markdown_link.link"))
+		.title(stencil_i18n::tr!("markdown_link.shortcut", shortcut = mod_key('K', true)))
 		.mount(ui, root);
 	ui.append(col, root);
 	let bar = Bar { root, turn, turn_label, marks, link };
@@ -591,9 +591,9 @@ fn separator<A: 'static>(ui: &mut Ui<A>, parent: NodeId) {
 /// dimmed states.
 fn show_states<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, bar: &Bar) {
 	let e = &ed.editor;
-	let kind = current(e).map_or("Multiple", Turn::label);
-	ui.set_text(bar.turn_label, kind);
-	ui.set_attr(bar.turn, "aria-label", format!("Turn into: {kind}"));
+	let kind = current(e).map_or_else(|| stencil_i18n::tr!("markdown_format.multiple"), Turn::label);
+	ui.set_text(bar.turn_label, &kind);
+	ui.set_attr(bar.turn, "aria-label", stencil_i18n::tr!("markdown_format.turn_into_kind", kind = kind));
 	for (m, b) in MARKS.into_iter().zip(bar.marks) {
 		let on = e.is_active(Active::Mark(m.kind(), None));
 		ui.toggle_class(b, "on", on);
@@ -789,7 +789,7 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, keyboard: b
 			.on_click(move |app: &mut A| turn(app, id, t))
 	});
 	let mut menu = Menu::default()
-		.label("Turn into")
+		.label(stencil_i18n::tr!("markdown_format.turn_into"))
 		.class("mde-turn")
 		.invoker(button)
 		.items(items)
@@ -835,7 +835,7 @@ fn turn<A: EditorHost>(app: &mut A, id: u64, kind: Turn) {
 		if kind.active(&ed.editor) {
 			return;
 		}
-		tracing::debug!(kind = kind.label(), "md_bubble_turn");
+		tracing::debug!(?kind, "md_bubble_turn");
 		run(ed, ui, doc, &mut out, kind.command());
 		update(ed, ui, false);
 	});

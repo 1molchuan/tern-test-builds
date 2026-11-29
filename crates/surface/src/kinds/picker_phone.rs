@@ -42,6 +42,7 @@ use std::hash::{Hash, Hasher};
 
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_term::Document;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -64,12 +65,14 @@ const FLING: f32 = 0.8;
 /// Height (px) of a role page's fallback row, the reorder's slot.
 const FALLBACK_H: f32 = 64.0;
 /// What a role row's long press offers, as omp's roles actions.
-const ROLE_MENU: [(&str, &str); 4] = [
-	("roles:pick", "Pick model"),
-	("roles:fallback", "Add fallback"),
-	("roles:thinking", "Thinking level"),
-	("roles:cycle", "In the model cycle"),
-];
+fn role_menu() -> [(&'static str, std::borrow::Cow<'static, str>); 4] {
+	[
+		("roles:pick", tr!("picker_phone.pick_model")),
+		("roles:fallback", tr!("picker_phone.add_fallback")),
+		("roles:thinking", tr!("picker_phone.thinking_level")),
+		("roles:cycle", tr!("picker_phone.in_the_model_cycle")),
+	]
+}
 
 /// The picker's elements a phone sheet rearranges.
 #[derive(Clone, Copy, Debug)]
@@ -372,13 +375,13 @@ fn close_act<A: 'static>(ui: &Ui<A>, f: Frame) -> String {
 }
 
 /// A friendly name for a fact column's head on the preview card.
-fn fact_name(head: &str) -> &str {
+fn fact_name(head: &str) -> std::borrow::Cow<'_, str> {
 	match head {
-		"Ctx" => "Context",
-		"t/s" => "Speed",
-		"$/M" => "$ / M",
-		"Int" => "Intelligence",
-		other => other,
+		"Ctx" => tr!("picker_phone.context"),
+		"t/s" => tr!("picker_phone.speed"),
+		"$/M" => std::borrow::Cow::Borrowed("$ / M"),
+		"Int" => tr!("picker_phone.intelligence"),
+		other => std::borrow::Cow::Borrowed(other),
 	}
 }
 
@@ -420,13 +423,13 @@ pub(super) fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, f: Frame) -> Phone {
 	// The esc keycap is the Done capsule.
 	ui.add_class(f.esc, "tp-press");
 	ui.add_class(f.esc, "tp-btn");
-	text_el(ui, f.esc, "pk-done", "Done");
+	text_el(ui, f.esc, "pk-done", &tr!("picker_phone.done"));
 	// The session's thinking level, under the bar.
 	let think = el(ui, f.sheet, Tag::Div, "pk-think sf-hidden");
 	let think_h = el(ui, think, Tag::Div, "pk-think-h");
 	let track = el(ui, think, Tag::Div, "pk-stops");
 	ui.set_attr(track, "role", "radiogroup");
-	ui.set_attr(track, "aria-label", "Thinking level");
+	ui.set_attr(track, "aria-label", tr!("picker_phone.thinking_level"));
 	let stops = effort::LEVELS
 		.iter()
 		.map(|(level, short)| {
@@ -592,8 +595,8 @@ fn draw_seg<A: 'static>(ui: &mut Ui<A>, ph: &Phone, drawn: &HashMap<&'static str
 	let opts: Vec<(String, String, bool)> = if hub {
 		let roles = active == Some("roles");
 		vec![
-			("all".to_owned(), "Models".to_owned(), !roles),
-			("roles".to_owned(), "Roles".to_owned(), roles),
+			("all".to_owned(), tr!("picker_phone.models").into_owned(), !roles),
+			("roles".to_owned(), tr!("picker_phone.roles").into_owned(), roles),
 		]
 	} else {
 		scopes
@@ -655,7 +658,7 @@ fn draw_footer<A: 'static>(
 		}
 		let more = el(ui, bar, Tag::Button, "pk-more tp-press tp-btn");
 		ui.set_attr(more, "data-pk", "more");
-		ui.set_attr(more, "aria-label", "More actions");
+		ui.set_attr(more, "aria-label", tr!("picker_phone.more_actions"));
 		chips::append_icon(ui, more, Icon::More);
 		let first = ui.children(bar).first().copied();
 		ui.insert_before(bar, more, first);
@@ -697,7 +700,7 @@ fn draw_think<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone, drawn: &HashMap<&'stat
 	if moved(&mut ph.seen, "think", key) {
 		ui.clear_children(ph.think_h);
 		let l = el(ui, ph.think_h, Tag::Span, "l");
-		ui.append_text(l, "Thinking for ");
+		ui.append_text(l, &tr!("picker_phone.thinking_for"));
 		text_el(ui, l, "m", model);
 	}
 }
@@ -806,10 +809,10 @@ fn draw_page<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone) {
 	ui.set_attr(back, "data-pk", "pg-back");
 	let chev = el(ui, back, Tag::Span, "pg-chev");
 	chips::append_icon(ui, chev, Icon::ChevR);
-	ui.append_text(back, "Roles");
+	ui.append_text(back, &tr!("picker_phone.roles"));
 	let title = el(ui, head, Tag::Div, "pg-title");
 	if role.chain() {
-		text_el(ui, title, "t", "Fallback chain");
+		text_el(ui, title, "t", &tr!("picker_phone.fallback_chain"));
 		text_el(ui, title, "sub", &role.label);
 	} else {
 		text_el(ui, title, "t", &title_case(&role.label));
@@ -818,17 +821,17 @@ fn draw_page<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone) {
 	let done = el(ui, head, Tag::Button, "pg-done tp-press tp-btn");
 	ui.set_attr(done, "data-pk", "act");
 	ui.set_attr(done, "data-v", close);
-	ui.append_text(done, "Done");
+	ui.append_text(done, &tr!("picker_phone.done"));
 
 	let body = el(ui, page, Tag::Div, "pg-scroll");
 	text_el(
 		ui,
 		body,
 		"pg-sec",
-		if role.chain() {
-			"Protects and falls back to"
+		&if role.chain() {
+			tr!("picker_phone.protects_and_falls_back_to")
 		} else {
-			"Model and fallbacks"
+			tr!("picker_phone.model_and_fallbacks")
 		},
 	);
 	let group = el(ui, body, Tag::Div, "pg-group");
@@ -848,9 +851,9 @@ fn draw_page<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone) {
 		},
 	);
 	let sub = match (&role.thinking, role.chain()) {
-		(_, true) => "protected".to_owned(),
-		(Some(th), false) => format!("primary · thinking {th}"),
-		(None, false) => "primary".to_owned(),
+		(_, true) => tr!("picker_phone.protected").into_owned(),
+		(Some(th), false) => tr!("picker_phone.primary_thinking", level = th),
+		(None, false) => tr!("picker_phone.primary").into_owned(),
 	};
 	text_el(ui, t, "pg-sub", &sub);
 	if !role.chain() {
@@ -871,11 +874,11 @@ fn draw_page<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone) {
 		text_el(ui, r, "pg-n", &(n + 2).to_string());
 		let t = el(ui, r, Tag::Div, "pg-txt");
 		path_label(ui, t, model);
-		text_el(ui, t, "pg-sub", &format!("fallback {}", n + 1));
+		text_el(ui, t, "pg-sub", &tr!("picker_phone.fallback_number", number = n + 1));
 		let grip = el(ui, r, Tag::Span, "pg-grip");
 		ui.set_attr(grip, "data-pk", "grip");
 		ui.set_attr(grip, "data-v", i.to_string());
-		ui.set_attr(grip, "aria-label", "Reorder");
+		ui.set_attr(grip, "aria-label", tr!("picker_phone.reorder"));
 		chips::append_icon(ui, grip, Icon::Grip);
 		ph.fb_rows.push(r);
 	}
@@ -892,20 +895,20 @@ fn draw_page<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone) {
 	);
 	let plus = el(ui, add, Tag::Span, "pg-plus");
 	chips::append_icon(ui, plus, Icon::Plus);
-	text_el(ui, add, "pg-l", "Add fallback");
+	text_el(ui, add, "pg-l", &tr!("picker_phone.add_fallback"));
 
-	text_el(ui, body, "pg-sec", "Behaviour");
+	text_el(ui, body, "pg-sec", &tr!("picker_phone.behaviour"));
 	let group = el(ui, body, Tag::Div, "pg-group");
 	if role.chain() {
 		let r = el(ui, group, Tag::Div, "pg-row pg-danger tp-press");
 		ui.set_attr(r, "data-pk", "pg");
 		ui.set_attr(r, "data-v", "roles:clear");
-		text_el(ui, r, "pg-l", "Remove chain");
+		text_el(ui, r, "pg-l", &tr!("picker_phone.remove_chain"));
 	} else {
 		let r = el(ui, group, Tag::Div, "pg-row tp-press");
 		ui.set_attr(r, "data-pk", "pg");
 		ui.set_attr(r, "data-v", "roles:thinking");
-		text_el(ui, r, "pg-l", "Thinking level");
+		text_el(ui, r, "pg-l", &tr!("picker_phone.thinking_level"));
 		text_el(ui, r, "pg-val", role.thinking.as_deref().unwrap_or("default"));
 		let go = el(ui, r, Tag::Span, "pk-go");
 		chips::append_icon(ui, go, Icon::ChevR);
@@ -915,7 +918,7 @@ fn draw_page<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone) {
 		ui.set_attr(r, "role", "switch");
 		let on = role.cycle.is_some();
 		ui.set_attr(r, "aria-checked", if on { "true" } else { "false" });
-		text_el(ui, r, "pg-l", "In the model cycle");
+		text_el(ui, r, "pg-l", &tr!("picker_phone.in_the_model_cycle"));
 		if let Some(c) = &role.cycle {
 			text_el(ui, r, "pg-val", c);
 		}
@@ -946,10 +949,10 @@ fn show_toast<A: 'static>(ui: &mut Ui<A>, ph: &mut Phone, model: &str) {
 	ui.clear_children(t);
 	let ic = el(ui, t, Tag::Span, "ic");
 	chips::append_icon(ui, ic, Icon::Check);
-	text_el(ui, t, "t", &format!("Removed {}", leaf(model)));
+	text_el(ui, t, "t", &tr!("picker_phone.removed_model", model = leaf(model)));
 	let undo = el(ui, t, Tag::Button, "undo tp-press tp-btn");
 	ui.set_attr(undo, "data-pk", "undo");
-	ui.append_text(undo, "Undo");
+	ui.append_text(undo, &tr!("picker_phone.undo"));
 	ph.flip = !ph.flip;
 	ui.remove_class(t, "sf-hidden");
 	ui.toggle_class(t, "on-a", ph.flip);
@@ -1092,7 +1095,7 @@ fn draw_card<A: 'static>(
 		let Some(val) = f.get(col) else { continue };
 		let head = c.str("head").unwrap_or(col);
 		let cell = el(ui, grid, Tag::Div, "pc-f");
-		text_el(ui, cell, "k", fact_name(head));
+		text_el(ui, cell, "k", &fact_name(head));
 		let v = el(ui, cell, Tag::Span, "v");
 		match (c.str("format"), val.as_f64()) {
 			(Some("bar"), Some(n)) => {
@@ -1125,23 +1128,23 @@ fn row_menu(ph: &Phone, drawn: &HashMap<&'static str, Value>, item: &str) -> Vec
 	if let Some(role) = ph.role_map.get(item).filter(|_| ph.roles) {
 		if role.chain() {
 			return vec![
-				("roles:pick".to_owned(), "Add fallback".to_owned(), false),
-				("roles:clear".to_owned(), "Remove chain".to_owned(), true),
+				("roles:pick".to_owned(), tr!("picker_phone.add_fallback").into_owned(), false),
+				("roles:clear".to_owned(), tr!("picker_phone.remove_chain").into_owned(), true),
 			];
 		}
-		let mut out: Vec<Entry> = ROLE_MENU
-			.iter()
+		let mut out: Vec<Entry> = role_menu()
+			.into_iter()
 			.map(|(act, label)| {
-				let label = match *act {
-					"roles:cycle" if role.cycle.is_some() => "Leave the model cycle",
-					"roles:cycle" => "Add to the model cycle",
-					_ => *label,
+				let label = match act {
+					"roles:cycle" if role.cycle.is_some() => tr!("picker_phone.leave_the_model_cycle"),
+					"roles:cycle" => tr!("picker_phone.add_to_the_model_cycle"),
+					_ => label,
 				};
-				((*act).to_owned(), label.to_owned(), false)
+				(act.to_owned(), label.into_owned(), false)
 			})
 			.collect();
 		if !role.model.starts_with("auto") && role.model != "\u{2014}" {
-			out.push(("roles:clear".to_owned(), "Clear model".to_owned(), true));
+			out.push(("roles:clear".to_owned(), tr!("picker_phone.clear_model").into_owned(), true));
 		}
 		return out;
 	}
@@ -1154,7 +1157,7 @@ fn row_menu(ph: &Phone, drawn: &HashMap<&'static str, Value>, item: &str) -> Vec
 		.map(|(act, label)| (act, label, false))
 		.collect();
 	if find_item(drawn, item).is_some_and(|v| v.get("mono") == Some(&Value::Bool(true))) {
-		out.push(("copy".to_owned(), "Copy id".to_owned(), false));
+		out.push(("copy".to_owned(), tr!("picker_phone.copy_id").into_owned(), false));
 	}
 	out
 }
@@ -1163,13 +1166,13 @@ fn row_menu(ph: &Phone, drawn: &HashMap<&'static str, Value>, item: &str) -> Vec
 fn fallback_menu(role: &Role, i: usize) -> Vec<Entry> {
 	let mut out = Vec::new();
 	if i > 0 {
-		out.push(("roles:earlier".to_owned(), "Move up".to_owned(), false));
+		out.push(("roles:earlier".to_owned(), tr!("picker_phone.move_up").into_owned(), false));
 	}
 	if i + 1 < role.fallbacks.len() {
-		out.push(("roles:later".to_owned(), "Move down".to_owned(), false));
+		out.push(("roles:later".to_owned(), tr!("picker_phone.move_down").into_owned(), false));
 	}
-	out.push(("roles:pick".to_owned(), "Replace".to_owned(), false));
-	out.push(("remove".to_owned(), "Remove".to_owned(), true));
+	out.push(("roles:pick".to_owned(), tr!("picker_phone.replace").into_owned(), false));
+	out.push(("remove".to_owned(), tr!("picker_phone.remove").into_owned(), true));
 	out
 }
 

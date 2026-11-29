@@ -1,0 +1,30 @@
+[grid]
+label = "Terminal"
+input = "Terminalinmatning"
+copied = "Kopierat"
+back_to_live = "Tillbaka till aktuell terminalvy"
+latest = "Senaste"
+lines_below = "{count, plural, one {{count} rad nedanför} other {{count} rader nedanför}}"
+turn = "tur {count}"
+turn_of = "tur {turn} av {total}"
+
+[prompt]
+toolbar = "Prompter"
+previous = "Föregående prompt"
+next = "Nästa prompt"
+live = "Pågår"
+new_lines = "{count} nya"
+failed = "Kommandot misslyckades"
+failed_actions = "Kommandot misslyckades: fler åtgärder"
+fold = "{count, plural, other {{digits} rader · Fäll ihop}}"
+unfold = "{count, plural, other {{digits} dolda rader · Fäll ut}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms} ms"
+seconds = "{seconds},{tenths} s"
+minutes_seconds = "{minutes} min {seconds} s"
+
+[link]
+open_command = "{url}  ⌘-klicka för att öppna"
+open_control = "{url}  Ctrl-klicka för att öppna"

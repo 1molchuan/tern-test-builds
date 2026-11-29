@@ -1,0 +1,10 @@
+[error]
+malformed = "بيانات SSH غير سليمة"
+unsupported = "مفاتيح {algorithm} غير مدعومة"
+encrypted = "مشفّر"
+security-key = "يوقّع مفتاح الأمان عبر ssh-agent"
+mismatch = "المفتاح الخاص لا يطابق مفتاحه العام"
+bad-signature = "تعذّر التحقق من صحة التوقيع"
+not-attested = "لم يُلمس مفتاح الأمان، أو لم يتحقق من هوية المستخدم"
+sign = "تعذّر التوقيع: {why}"
+rsa-bits = "RSA بطول {bits} بت"

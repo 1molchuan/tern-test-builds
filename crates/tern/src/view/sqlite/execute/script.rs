@@ -3,6 +3,7 @@
 //! exporting) for goldens and automation. SQL text takes `\n` and `\t`
 //! escapes.
 
+use stencil_i18n::tr;
 use std::{convert::Infallible, fmt, str::FromStr};
 
 use stencil_db::sqlite::conn::Source;
@@ -165,7 +166,7 @@ impl FromStr for ChordId {
 			.into_iter()
 			.find(|c| c.id() == id)
 			.map(Self)
-			.ok_or_else(|| String::from("not an Execute chord's id (execute_line, export_csv, …)"))
+			.ok_or_else(|| tr!("sqlite.execute_script.not_an_execute_chord_s_id_execute").into_owned())
 	}
 }
 
@@ -233,7 +234,7 @@ impl Script {
 			then: crate::view::sqlite::world::SETTLE_MS,
 		};
 		if app.stage.sqlite(id).is_none_or(|v| !v.is_open()) {
-			return Err(CommandError::Failed(String::from("the database isn't open")));
+			return Err(CommandError::Failed(tr!("sqlite.execute_script.the_database_isn_t_open").into_owned()));
 		}
 		if app.stage.sqlite(id).is_some_and(|v| !v.execute.loaded) {
 			tabs::load(app, id);
@@ -259,7 +260,7 @@ impl Script {
 					.stage
 					.sqlite(id)
 					.and_then(|v| v.execute.tabs.get(*i).map(|t| t.key))
-					.ok_or_else(|| CommandError::Failed(format!("no SQL tab {i}")))?;
+					.ok_or_else(|| CommandError::Failed(tr!("sqlite.execute_script.no_sql_tab_i", i = stencil_i18n::Arg::display(&(i)))))?;
 				tabs::select_key(app, id, key);
 			},
 			Self::Close => tabs::ask_close(app, id, None),
@@ -281,7 +282,7 @@ impl Script {
 			Self::Cell(row, col) => results::select_cell(app, id, *row, *col),
 			Self::Copy(mode) => {
 				if !results::copy(app, id, *mode) {
-					return Err(CommandError::Failed(String::from("no results are selected")));
+					return Err(CommandError::Failed(tr!("sqlite.execute_script.no_results_are_selected").into_owned()));
 				}
 			},
 			Self::Tiling(state) => {
@@ -302,7 +303,7 @@ impl Script {
 			Self::LogSource(source) => log::set_source(app, id, (*source).into()),
 			Self::LogFind(query) => {
 				if !log::search(app, id, query) {
-					return Err(CommandError::Failed(String::from("the SQL Log isn't open")));
+					return Err(CommandError::Failed(tr!("sqlite.execute_script.the_sql_log_isn_t_open").into_owned()));
 				}
 			},
 		}
@@ -317,7 +318,7 @@ fn current_key(app: &Tern, id: u64) -> Result<u32, CommandError> {
 	app.stage
 		.sqlite(id)
 		.and_then(|v| v.execute.tab().map(|t| t.key))
-		.ok_or_else(|| CommandError::Failed(String::from("no SQL tab")))
+		.ok_or_else(|| CommandError::Failed(tr!("sqlite.execute_script.no_sql_tab").into_owned()))
 }
 
 #[cfg(test)]

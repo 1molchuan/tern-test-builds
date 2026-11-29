@@ -145,7 +145,7 @@ impl App {
 			self.leave.armed = Some(Instant::now());
 			self
 				.transcript
-				.notice(Tone::Info, "Press Ctrl+C again to exit");
+				.notice(Tone::Info, stencil_i18n::tr!("app_input.press_ctrl_c_again_to_exit").into_owned());
 		}
 	}
 
@@ -197,7 +197,7 @@ impl App {
 				None => {
 					self
 						.transcript
-						.notice(Tone::Info, "This message can't be forked from");
+						.notice(Tone::Info, stencil_i18n::tr!("app_input.this_message_can_t_be_forked_from").into_owned());
 				},
 			},
 		}
@@ -209,7 +209,7 @@ impl App {
 		if !self.agent.can_fork() {
 			self
 				.transcript
-				.notice(Tone::Info, format!("{} can't fork sessions", self.name()));
+				.notice(Tone::Info, stencil_i18n::tr!("app_input.can_t_fork_sessions", agent = self.name()));
 			return;
 		}
 		match (&self.launch.fork, &self.session.id) {
@@ -220,12 +220,12 @@ impl App {
 				}
 			},
 			(Some(_), None) => {
-				self.transcript.notice(Tone::Info, "No session to fork yet");
+				self.transcript.notice(Tone::Info, stencil_i18n::tr!("app_input.no_session_to_fork_yet").into_owned());
 			},
 			(None, _) => {
 				self
 					.transcript
-					.notice(Tone::Info, "Forking needs a Tern pane");
+					.notice(Tone::Info, stencil_i18n::tr!("app_input.forking_needs_a_tern_pane").into_owned());
 			},
 		}
 	}
@@ -327,9 +327,9 @@ impl App {
 					self.draft.composer.set(text, None);
 				}
 				self.transcript.error(
-					"Not signed in".to_owned(),
+					stencil_i18n::tr!("app_input.not_signed_in").into_owned(),
 					None,
-					format!("{} needs you to sign in before it can answer", self.name()),
+					stencil_i18n::tr!("app_input.needs_you_to_sign_in_before_it_can_answer", agent = self.name()),
 					vec![CardAction::SignIn],
 				);
 			},
@@ -339,7 +339,7 @@ impl App {
 				if self.prompts.turn.is_some() {
 					self
 						.transcript
-						.notice(Tone::Warning, "Stop the turn (Esc) before opening another session");
+						.notice(Tone::Warning, stencil_i18n::tr!("app_input.stop_the_turn_esc_before_opening_another_session").into_owned());
 				} else {
 					let place =
 						place_of(&self.launch.cwd, &self.launch.add_dirs, cwd.as_deref(), &add_dirs);
@@ -361,7 +361,7 @@ impl App {
 			Effect::ExportLog => self.export_log(),
 			Effect::Copy(text) => {
 				ui.raw(&osc::copy(&text));
-				self.transcript.notice(Tone::Success, "Copied");
+				self.transcript.notice(Tone::Success, stencil_i18n::tr!("app_input.copied").into_owned());
 			},
 			Effect::NewSession => self.new_session(),
 			Effect::Switch(target) => self.leave.exit = Some(Exit::Switch(target)),
@@ -398,7 +398,7 @@ impl App {
 				let title = known
 					.clone()
 					.or_else(|| request.tool_call.fields.title.clone())
-					.unwrap_or_else(|| "Permission".to_owned());
+					.unwrap_or_else(|| stencil_i18n::tr!("app_input.permission").into_owned());
 				let sheet = Permission::new(id.clone(), *request, known.as_deref());
 				self.overlays.open(sheet);
 				(id, permission::KEY.to_owned(), (osc::Kind::Permission, title))
@@ -420,12 +420,12 @@ impl App {
 					.title
 					.clone()
 					.or_else(|| asked.questions.first().map(|q| q.prompt.clone()))
-					.unwrap_or_else(|| "Question".to_owned());
+					.unwrap_or_else(|| stencil_i18n::tr!("app_input.question").into_owned());
 				self.overlays.open(Ask::cursor(id.clone(), *asked));
 				(id, ask::KEY.to_owned(), question(msg))
 			},
 			Waiting::CursorPlan(id, plan) => {
-				let msg = plan.name.clone().unwrap_or_else(|| "Plan".to_owned());
+				let msg = plan.name.clone().unwrap_or_else(|| stencil_i18n::tr!("app_input.plan").into_owned());
 				let sheet = PlanSheet::new(self.name(), id.clone(), *plan);
 				self.overlays.open(sheet);
 				(id, PlanSheet::KEY.to_owned(), question(msg))

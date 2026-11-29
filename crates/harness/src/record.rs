@@ -70,10 +70,17 @@ impl Recording {
 	) -> Result<Self, String> {
 		if let Some(dir) = path.parent() {
 			std::fs::create_dir_all(dir)
-				.map_err(|e| format!("record: cannot create {}: {e}", dir.display()))?;
+				.map_err(|e| stencil_i18n::tr!(
+					"record.create_dir",
+					path = dir.to_string_lossy(),
+					error = e.to_string(),
+				))?;
 		}
 		let size = [first.width, first.height];
-		let encoder = Encoder::spawn(&path, size, fps).map_err(|e| format!("record: {e}"))?;
+		let encoder = Encoder::spawn(&path, size, fps).map_err(|e| stencil_i18n::tr!(
+			"record.failed",
+			error = e,
+		))?;
 		let mut recording = Self {
 			name,
 			doc,
@@ -117,9 +124,12 @@ impl Recording {
 		}
 		let [w, h] = self.size;
 		if [image.width, image.height] != self.size {
-			self.fail(format!(
-				"the document changed size from {w}x{h} to {}x{} px (`record stop` before resizing)",
-				image.width, image.height
+			self.fail(stencil_i18n::tr!(
+				"record.resized",
+				w = w,
+				h = h,
+				new_width = image.width,
+				new_height = image.height,
 			));
 			return;
 		}
@@ -132,7 +142,7 @@ impl Recording {
 			self.frames += 1;
 			self.last = now;
 		} else {
-			self.fail("ffmpeg quit".to_owned());
+			self.fail(stencil_i18n::tr!("record.quit").into_owned());
 		}
 	}
 
@@ -156,9 +166,22 @@ impl Recording {
 		let encoded = self.encoder.take().map_or(Ok(0), Encoder::finish);
 		let name = &self.name;
 		match (self.failed.take(), encoded) {
-			(Some(why), Err(ffmpeg)) => Err(format!("record {name}: {why}: {ffmpeg}")),
-			(Some(why), Ok(_)) => Err(format!("record {name}: {why}")),
-			(None, Err(ffmpeg)) => Err(format!("record {name}: {ffmpeg}")),
+			(Some(why), Err(ffmpeg)) => Err(stencil_i18n::tr!(
+				"record.encoder_and_recording_failed",
+				name = name,
+				why = why,
+				ffmpeg = ffmpeg,
+			)),
+			(Some(why), Ok(_)) => Err(stencil_i18n::tr!(
+				"record.named_failure",
+				name = name,
+				error = why,
+			)),
+			(None, Err(ffmpeg)) => Err(stencil_i18n::tr!(
+				"record.named_failure",
+				name = name,
+				error = ffmpeg,
+			)),
 			(None, Ok(encoded)) => Ok(json!({
 				"video": self.path,
 				"frames": self.frames,
@@ -213,15 +236,20 @@ impl Encoder {
 			.stdout(Stdio::null())
 			.stderr(Stdio::piped())
 			.spawn()
-			.map_err(|e| match e.kind() {
-				io::ErrorKind::NotFound => "ffmpeg is not installed (it encodes the video)".to_owned(),
-				_ => format!("cannot start ffmpeg: {e}"),
+			.map_err(|e| {
+				if e.kind() == io::ErrorKind::NotFound {
+					stencil_i18n::tr!("record.ffmpeg_missing").into_owned()
+				} else {
+					stencil_i18n::tr!("record.ffmpeg_start", error = e.to_string())
+				}
 			})?;
-		let input = ffmpeg.stdin.take().ok_or("ffmpeg has no input")?;
+		let input = ffmpeg.stdin.take().ok_or_else(|| stencil_i18n::tr!(
+			"record.ffmpeg_no_input",
+		).into_owned())?;
 		let (frames, queue) = bounded(QUEUE);
 		let writer = Builder::new("record", Qos::User)
 			.spawn(move || write_changes(input, size, fps, queue))
-			.map_err(|e| format!("cannot start the frame writer: {e}"))?;
+			.map_err(|e| stencil_i18n::tr!("record.writer_start", error = e.to_string()))?;
 		Ok(Self { ffmpeg, frames, writer })
 	}
 
@@ -230,15 +258,21 @@ impl Encoder {
 	fn finish(self) -> Result<u64, String> {
 		let Self { ffmpeg, frames, writer } = self;
 		drop(frames);
-		let written = writer.join().map_err(|_| "the frame writer panicked")?;
+		let written = writer.join().map_err(|_| stencil_i18n::tr!(
+			"record.writer_panicked",
+		).into_owned())?;
 		let output = ffmpeg
 			.wait_with_output()
-			.map_err(|e| format!("ffmpeg: {e}"))?;
+			.map_err(|e| stencil_i18n::tr!("record.ffmpeg", error = e.to_string()))?;
 		if !output.status.success() {
 			let said = String::from_utf8_lossy(&output.stderr);
-			return Err(format!("ffmpeg failed ({}): {}", output.status, said.trim()));
+			return Err(stencil_i18n::tr!(
+				"record.ffmpeg_failure",
+				status = output.status.to_string(),
+				error = said.trim(),
+			));
 		}
-		written.map_err(|e| format!("cannot write frames to ffmpeg: {e}"))
+		written.map_err(|e| stencil_i18n::tr!("record.ffmpeg_feed", error = e.to_string()))
 	}
 }
 

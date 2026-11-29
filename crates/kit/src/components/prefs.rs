@@ -85,6 +85,8 @@
 //! }
 //! ```
 
+use std::{borrow::Cow, rc::Rc};
+
 use stencil_icons::{Icon, IconSet};
 use stencil_ui::{
 	Component, Event, EventKind, HasUi, Key, KeyPress, Modifiers, NodeId, ScrollBehavior,
@@ -111,13 +113,13 @@ pub trait Page: Copy + Eq + 'static {
 	type Icon: IconSet;
 
 	/// The nav label (and the eyebrow's name).
-	fn title(self) -> &'static str;
+	fn title(self) -> Cow<'static, str>;
 	/// The nav icon.
 	fn icon(self) -> Self::Icon;
 	/// The document's headline.
-	fn headline(self) -> &'static str;
+	fn headline(self) -> Cow<'static, str>;
 	/// The lead paragraph under it.
-	fn lead(self) -> &'static str;
+	fn lead(self) -> Cow<'static, str>;
 }
 
 /// An app hosting the preferences page: where its state lives, what its
@@ -165,6 +167,11 @@ pub trait PrefsApp: HasUi + Sized + 'static {
 	fn clearing(&mut self) {}
 	/// The page closed (after the render; give focus back).
 	fn closed(&mut self) {}
+	/// Localized title for the sheet/page nav header; when `Some`, updates the
+	/// mounted title and nav label whenever the active locale changes.
+	fn title(&self) -> Option<Cow<'static, str>> {
+		None
+	}
 	/// The app's own level inside the open page on a stacked sheet (a
 	/// machine's page under its list), by its title; `None` at the page.
 	/// The header names it, Back (and Esc) leaves it
@@ -180,7 +187,7 @@ pub trait PrefsApp: HasUi + Sized + 'static {
 	fn nav_row(&mut self, _page: Self::Page, _row: NodeId) {}
 	/// A stacked list's group labeled `label` was built (`items`, its rows'
 	/// container): the app may append rows of its own (an action).
-	fn nav_group(&mut self, _label: &'static str, _items: NodeId) {}
+	fn nav_group(&mut self, _label: &str, _items: NodeId) {}
 	/// What the text setting labeled `label` might be set to, given what it
 	/// holds (`value`): a stacked sheet's editor lists them under its field.
 	fn suggest(&mut self, _label: &str, _value: &str) -> Vec<String> {
@@ -204,19 +211,19 @@ pub enum Feel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group<P> {
 	/// The group's heading.
-	pub label: &'static str,
+	pub label: Cow<'static, str>,
 	/// A dim note after the heading (the open repository).
 	pub meta:  Option<String>,
 	/// Its pages, in order.
 	pub pages: Vec<P>,
 	/// Why its pages can't open now (their rows dim and say so), or `None`.
-	pub off:   Option<&'static str>,
+	pub off:   Option<Cow<'static, str>>,
 }
 
 impl<P> Group<P> {
 	/// An enabled group without a note.
-	pub const fn new(label: &'static str, pages: Vec<P>) -> Self {
-		Self { label, meta: None, pages, off: None }
+	pub fn new(label: impl Into<Cow<'static, str>>, pages: Vec<P>) -> Self {
+		Self { label: label.into(), meta: None, pages, off: None }
 	}
 }
 
@@ -237,10 +244,10 @@ pub enum Form {
 }
 
 /// What [`mount`] builds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
 	/// Heads the nav and names it.
-	pub title:  &'static str,
+	pub title:  Cow<'static, str>,
 	/// Adds the search field over every page's rows.
 	pub search: bool,
 	/// Page or sheet.
@@ -322,7 +329,11 @@ pub struct Prefs<A: PrefsApp> {
 	/// What the stacked sheet showed at the last [`sync`] (`None` unstacked).
 	face:         Option<Face>,
 	/// [`Options::title`], what the header says outside a pushed page.
-	title:        &'static str,
+	title:        Cow<'static, str>,
+	/// The locale and catalog revision last applied.
+	language:     Option<(stencil_i18n::Locale, u64)>,
+	/// Done on the page or Close on the sheet.
+	dismiss:      NodeId,
 	/// `.pf`, the page root.
 	root:         NodeId,
 	/// The header's title.
@@ -389,7 +400,9 @@ impl<A: PrefsApp> Default for Prefs<A> {
 			wide:         false,
 			listing:      false,
 			face:         None,
-			title:        "",
+			title:        Cow::Borrowed(""),
+			language:     None,
+			dismiss:      NodeId::default(),
 			root:         NodeId::default(),
 			name:         NodeId::default(),
 			back:         None,
@@ -527,8 +540,8 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	let ui = app.ui();
 	let r = ui!(ui, parent =>
 		<div class="pf" class:sheet={form == Form::Sheet}>
-			<nav ref=nav class="pf-nav" aria-label={title}>
-				<div ref=brand class="pf-brand"><span class="pf-mark"><i:sliders/></span><span ref=name class="pf-name">{title}</span></div>
+			<nav ref=nav class="pf-nav" aria-label={title.clone()}>
+				<div ref=brand class="pf-brand"><span class="pf-mark"><i:sliders/></span><span ref=name class="pf-name">{title.as_ref()}</span></div>
 				<div ref=groups class="pf-groups"/>
 			</nav>
 			<div ref=scroll class="pf-scroll">
@@ -537,7 +550,6 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 		</div>
 	);
 	ui.set_attr(r.groups, "role", "tablist");
-	ui.set_attr(r.groups, "aria-label", "Pages");
 	match form {
 		Form::Page => {
 			ui.set_attr(r.groups, "aria-orientation", "vertical");
@@ -551,50 +563,48 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	}
 	focus::contain(ui, r.root);
 	ui.on(r.root, EventKind::KeyDown, page_key::<A>);
-	let back_button = match form {
+	let (dismiss, back_button) = match form {
 		Form::Page => {
-			ui!(ui, r.root =>
+			let done = ui!(ui, r.root =>
 				<div class="pf-top">
 					<span class="kbd">"esc"</span>
-					<button class="btn sm" on:click={|app: &mut A, _| close(app)}><i:check/>"Done"</button>
+					<button ref=button class="btn sm" on:click={|app: &mut A, _| close(app)}><i:check/></button>
 				</div>
 			);
-			None
+			(ui.append_text(done.button, ""), None)
 		},
 		Form::Sheet => {
-			ui!(ui, r.brand =>
-				<button class="icon-btn pf-close" title={format!("Close {}  esc", title.to_lowercase())}
-					aria-label={format!("Close {}", title.to_lowercase())}
+			let close = ui!(ui, r.brand =>
+				<button class="icon-btn pf-close"
 					on:click={|app: &mut A, _| close(app)}><i:x/></button>
 			);
 			// Shown only while stacked (CSS): first in the header, named for
 			// where it goes ([`face`]).
 			let b = ui!(ui, r.brand =>
-				<button class="icon-btn pf-back" aria-label="Back" title="Back  esc"
+				<button class="icon-btn pf-back"
 					on:click={|app: &mut A, _| back(app)}><i:chev-r/><span ref=label class="pf-back-l"/></button>
 			);
 			let first = ui.children(r.brand).first().copied();
 			ui.insert_before(r.brand, b.root, first);
-			Some((b.root, b.label))
+			(close.root, Some((b.root, b.label)))
 		},
 	};
 	let (back_button, back_label) = back_button.unzip();
 	let search = search.then(|| {
 		let s = crate::SearchField::default()
-			.placeholder("Search settings")
-			.label("Search settings")
 			.on_input(|app: &mut A, query| set_query(app, query))
 			.on_escape(back::<A>)
 			.mount(ui, r.nav);
 		ui.add_class(s.root, "pf-search");
-		ui.set_attr(s.input, "title", "Search settings  ⌘F");
 		ui.on(s.input, EventKind::KeyDown, search_key::<A>);
 		ui.insert_before(r.nav, s.root, Some(r.groups));
 		s
 	});
 	let p = app.prefs();
 	p.form = form;
+	p.language = None;
 	p.title = title;
+	p.dismiss = dismiss;
 	p.root = r.root;
 	p.name = r.name;
 	p.back = back_button;
@@ -605,6 +615,56 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	p.scroll = r.scroll;
 	p.doc = r.doc;
 	p.into = r.doc;
+	localize(app);
+}
+
+/// Updates the mounted scaffold and invalidates the open document when the language changes.
+fn localize<A: PrefsApp>(app: &mut A) {
+	let language = (stencil_i18n::active_locale(), stencil_i18n::revision());
+	let p = app.prefs();
+	if p.language.as_ref() == Some(&language) {
+		return;
+	}
+	p.language = Some(language);
+	p.rev += 1;
+	let updated_title = app.title();
+	let p = app.prefs();
+	if let Some(title) = updated_title {
+		p.title = title;
+	}
+	let (form, dismiss, back, groups, search, name) =
+		(p.form, p.dismiss, p.back, p.groups, p.search_field, p.name);
+	let title_text = p.title.clone();
+	let lower_title = (form == Form::Sheet).then(|| p.title.to_lowercase());
+	let ui = app.ui();
+	ui.set_text(name, &title_text);
+	if let Some(nav) = ui.parent(groups) {
+		ui.set_attr(nav, "aria-label", title_text);
+	}
+	ui.set_attr(groups, "aria-label", stencil_i18n::tr!("prefs.pages"));
+	if let Some(title) = lower_title {
+		let close = stencil_i18n::tr!("prefs.close", title = title);
+		ui.set_attr(dismiss, "title", format!("{close}  esc"));
+		ui.set_attr(dismiss, "aria-label", close);
+	} else {
+		ui.set_text(dismiss, &stencil_i18n::tr!("prefs.done"));
+	}
+	if let Some(back) = back {
+		let label = stencil_i18n::tr!("navigation.back");
+		ui.set_attr(back, "title", format!("{label}  esc"));
+		ui.set_attr(back, "aria-label", label);
+	}
+	if let Some(search) = search {
+		let label = stencil_i18n::tr!("prefs.search");
+		ui.set_attr(search.input, "title", format!("{label}  ⌘F"));
+		ui.set_attr(search.input, "placeholder", label.clone());
+		ui.set_attr(search.input, "aria-label", label);
+		if let Some(clear) = search.clear {
+			let label = stencil_i18n::tr!("field.clear");
+			ui.set_attr(clear, "title", label.clone());
+			ui.set_attr(clear, "aria-label", label);
+		}
+	}
 }
 
 /// The search field's keys: Esc clears a query (else goes [`back`]), ⏎
@@ -876,6 +936,7 @@ pub fn sync<A: PrefsApp>(app: &mut A) {
 		ui.remove_attr(root, "inert");
 	}
 	app.ui().add_class(root, "on");
+	localize(app);
 	let moved = face(app, page);
 	rebuild(app, page);
 	// The list, a page or the results took the sheet: focus left on what
@@ -905,14 +966,14 @@ fn face<A: PrefsApp>(app: &mut A, page: A::Page) -> bool {
 		Face::Page
 	});
 	let moved = std::mem::replace(&mut p.face, face) != face;
-	let (sheet, exit) = (p.title, p.exit.clone());
+	let (sheet, exit) = (p.title.clone(), p.exit.clone());
 	let level = level(app);
 	// The header names what shows; Back names where it goes.
 	let (title, to) = match (face, level) {
-		(Some(Face::Page), Some(level)) => (level, page.title().to_owned()),
-		(Some(Face::Page), None) => (page.title().to_owned(), sheet.to_owned()),
-		(Some(Face::Search), _) => (sheet.to_owned(), sheet.to_owned()),
-		_ => (sheet.to_owned(), exit),
+		(Some(Face::Page), Some(level)) => (Cow::Owned(level), page.title()),
+		(Some(Face::Page), None) => (page.title(), sheet),
+		(Some(Face::Search), _) => (sheet.clone(), sheet),
+		_ => (sheet, Cow::Owned(exit)),
 	};
 	let p = app.prefs();
 	let wide = p.wide();
@@ -931,9 +992,9 @@ fn face<A: PrefsApp>(app: &mut A, page: A::Page) -> bool {
 		ui.set_text(label, &to);
 		if let Some(back) = back {
 			let named = if to.is_empty() {
-				String::from("Back")
+				stencil_i18n::tr!("navigation.back")
 			} else {
-				format!("Back to {to}")
+				Cow::Owned(stencil_i18n::tr!("prefs.back_to", title = to))
 			};
 			ui.set_attr(back, "aria-label", named);
 		}
@@ -1455,20 +1516,20 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 		let ui = app.ui();
 		let r = ui!(ui, into =>
 			<div class="nav-group pf-group">
-				<div class="nav-head">{group.label}if let Some(meta) = group.meta { <span class="n">{meta}</span> }</div>
+				<div class="nav-head">{group.label.as_ref()}if let Some(meta) = group.meta { <span class="n">{meta}</span> }</div>
 				<div ref=items class="pf-items"/>
 			</div>
 		);
-		let off = group.off;
+		let enabled = group.off.is_none();
 		let mut built = Vec::new();
 		for p in group.pages {
 			let ui = app.ui();
 			let row = ui!(ui, r.items =>
-				<button class="nav-row" class:on={Some(p) == page} class:off={off.is_some()}
-					title={off.unwrap_or_default()} role="tab"
+				<button class="nav-row" class:on={Some(p) == page} class:off={!enabled}
+					title={group.off.clone().unwrap_or_default()} role="tab"
 					aria-selected={(Some(p) == page).to_string()}
 					on:click={move |app: &mut A, _| {
-						if off.is_none() {
+						if enabled {
 							show(app, p);
 						}
 					}}>
@@ -1487,8 +1548,12 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 			// the column shows the title).
 			if sheet {
 				if !wide {
-					let title =
-						off.map_or_else(|| p.title().to_owned(), |why| format!("{} · {why}", p.title()));
+					let title = match &group.off {
+						None => p.title(),
+						Some(why) => Cow::Owned(stencil_i18n::tr!(
+							"prefs.disabled_page", title = p.title(), reason = why.as_ref()
+						)),
+					};
 					ui.set_attr(row, "title", title);
 				}
 				ui.set_attr(row, "aria-label", p.title());
@@ -1499,7 +1564,7 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 			for (p, row) in built {
 				app.nav_row(p, row);
 			}
-			app.nav_group(group.label, r.items);
+			app.nav_group(&group.label, r.items);
 		}
 	}
 	focus::rove(app.ui(), into);
@@ -1519,7 +1584,7 @@ fn header<A: PrefsApp>(app: &mut A, page: A::Page) {
 	let ui = app.ui();
 	ui!(ui, doc =>
 		<header class="pf-head">
-			<div class="pf-eyebrow">{format!("{index:02} · {}", page.title())}</div>
+			<div class="pf-eyebrow">{stencil_i18n::tr!("prefs.eyebrow", index = format!("{index:02}"), title = page.title())}</div>
 			<h1 class="pf-title">{page.headline()}</h1>
 			<p class="pf-lead">{page.lead()}</p>
 		</header>
@@ -1570,7 +1635,7 @@ fn results<A: PrefsApp>(app: &mut A) {
 					.find(|&n| ui.has_class(n, "pf-sec-t"))
 					.map_or_default(|t| ui.text_content(t));
 				let crumb = ui!(ui, sec =>
-					<button class="pf-crumb" title={format!("Open {} at {name}", page.title())}
+					<button class="pf-crumb" title={stencil_i18n::tr!("prefs.open_section", page = page.title(), section = name.as_str())}
 						on:click={move |app: &mut A, _| show_at(app, page, &q)}>
 						<span class="p">{page.title()}</span><span class="s">" › "</span>{name}<i:chev-r/>
 					</button>
@@ -1587,7 +1652,7 @@ fn results<A: PrefsApp>(app: &mut A) {
 		<div class="pf-none">
 			<span class="pf-none-ic"><i:search/></span>
 			<div ref=title class="t"/>
-			<div class="s">"Try a shorter word, or the name of a page."</div>
+			<div class="s">{stencil_i18n::tr!("prefs.search_hint")}</div>
 		</div>
 	);
 	app.prefs().found = Some(Found {
@@ -1614,19 +1679,10 @@ fn show_matches<A: PrefsApp>(app: &mut A) {
 	let query = p.query.clone();
 	let ui = app.ui();
 	let hits = filter(ui, doc, &terms(&query));
-	ui.set_text(eyebrow, &format!("Search · {}", count(hits)));
-	ui.set_text(title, &format!("Settings matching “{query}”"));
-	ui.set_text(none_title, &format!("No settings match “{query}”"));
+	ui.set_text(eyebrow, &stencil_i18n::tr!("prefs.search_count", count = hits));
+	ui.set_text(title, &stencil_i18n::tr!("prefs.search_matches", query = query.as_str()));
+	ui.set_text(none_title, &stencil_i18n::tr!("prefs.search_none", query = query.as_str()));
 	ui.set_attr(none, "hidden", hits > 0);
-}
-
-/// `n settings` / `1 setting`.
-fn count(n: usize) -> String {
-	if n == 1 {
-		String::from("1 setting")
-	} else {
-		format!("{n} settings")
-	}
 }
 
 /// The query's words, lowercased.
@@ -2089,7 +2145,7 @@ pub fn nav_changed<A: 'static>(ui: &mut Ui<A>, row: NodeId, count: usize) {
 	let meta = ui.create(Tag::Span);
 	ui.add_class(meta, "meta");
 	ui.add_class(meta, "pf-changed");
-	ui.set_attr(meta, "title", format!("{count} changed from default"));
+	ui.set_attr(meta, "title", stencil_i18n::tr!("prefs.changed_count", count = count));
 	ui.append_text(meta, count.format_into(&mut std::fmt::NumBuffer::new()));
 	ui.append(row, meta);
 }
@@ -2172,7 +2228,7 @@ pub fn text_value<A: 'static>(
 		ui.add_class(text, "v");
 		ui.add_class(text, "secret");
 		ui.append_text(text, "••••••••");
-		ui.set_attr(field, "title", "Hidden");
+		ui.set_attr(field, "title", stencil_i18n::tr!("prefs.hidden"));
 	} else {
 		ui.add_class(text, "v");
 		ui.append_text(text, value);
@@ -2392,7 +2448,7 @@ pub fn multi_frame<'a, A: 'static>(
 		ui.toggle_class(item, "sel", highlight == Some(option.value));
 		ui.set_attr(item, "data-v", option.value.to_owned());
 		let grip = part(ui, item, Tag::Span, "pf-grip");
-		ui.set_attr(grip, "title", "Drag to reorder");
+		ui.set_attr(grip, "title", stencil_i18n::tr!("prefs.reorder"));
 		icon(ui, grip, MultiIcon::Grip);
 		let number = part(ui, item, Tag::Span, "n");
 		ui.append_text(
@@ -2436,11 +2492,12 @@ pub fn stepper_frame<A: 'static>(
 	let stepper = ui.create(Tag::Div);
 	ui.add_class(stepper, "pf-step");
 	ui.append(parent, stepper);
-	for (direction, verb) in
-		[(StepDirection::Decrease, "Decrease"), (StepDirection::Increase, "Increase")]
-	{
+	for direction in [StepDirection::Decrease, StepDirection::Increase] {
 		let node = ui.create(Tag::Button);
-		let name = format!("{verb} {label}");
+		let name = match direction {
+			StepDirection::Decrease => stencil_i18n::tr!("prefs.decrease", label = label),
+			StepDirection::Increase => stencil_i18n::tr!("prefs.increase", label = label),
+		};
 		ui.set_attr(node, "aria-label", name.clone());
 		ui.set_attr(node, "title", name);
 		let first = matches!(direction, StepDirection::Decrease);
@@ -2512,9 +2569,9 @@ pub fn changed_frame<A: 'static>(
 			let first = ui.children(row).first().copied();
 			ui.insert_before(row, dot, first);
 			let title = if default.is_empty() {
-				"Changed from default".to_owned()
+				stencil_i18n::tr!("prefs.changed")
 			} else {
-				format!("Changed from default: {default}")
+				Cow::Owned(stencil_i18n::tr!("prefs.changed_default", default = default))
 			};
 			ui.set_attr(dot, "title", title);
 		},
@@ -2525,8 +2582,8 @@ pub fn changed_frame<A: 'static>(
 		(true, None, Some(slot)) => {
 			let reset = ui.create(Tag::Button);
 			ui.add_class(reset, "pf-reset");
-			ui.set_attr(reset, "title", "Reset to default");
-			ui.append_text(reset, "Reset");
+			ui.set_attr(reset, "title", stencil_i18n::tr!("prefs.reset_default"));
+			ui.append_text(reset, &stencil_i18n::tr!("prefs.reset"));
 			wire_reset(ui, reset);
 			let first = ui.children(slot).first().copied();
 			ui.insert_before(slot, reset, first);
@@ -2675,7 +2732,7 @@ pub fn switch<A: PrefsApp>(
 }
 
 /// How a stepper shows and bounds its value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Steps {
 	/// Smallest value.
 	pub min:  i64,
@@ -2684,15 +2741,32 @@ pub struct Steps {
 	/// Increment.
 	pub step: i64,
 	/// Unit after the number.
-	pub unit: &'static str,
+	pub unit: Cow<'static, str>,
 	/// Shown instead of the minimum (`Off`).
-	pub zero: Option<&'static str>,
+	pub zero: Option<Cow<'static, str>>,
 }
 
 impl Steps {
+	/// Bounds and increment for a stepper that shows only the number.
+	pub const fn new(min: i64, max: i64, step: i64) -> Self {
+		Self { min, max, step, unit: Cow::Borrowed(""), zero: None }
+	}
+
+	/// Appends `unit` to the number.
+	pub fn unit(mut self, unit: impl Into<Cow<'static, str>>) -> Self {
+		self.unit = unit.into();
+		self
+	}
+
+	/// Shows `zero` instead of the minimum value.
+	pub fn zero(mut self, zero: impl Into<Cow<'static, str>>) -> Self {
+		self.zero = Some(zero.into());
+		self
+	}
+
 	/// The label for `v`.
 	pub fn label(&self, v: i64) -> String {
-		match self.zero {
+		match self.zero.as_deref() {
 			Some(zero) if v == self.min => zero.to_owned(),
 			_ if self.unit.is_empty() => v.to_string(),
 			_ => format!("{v} {}", self.unit),
@@ -2740,7 +2814,10 @@ pub fn stepper_input<A: PrefsApp>(
 		);
 	});
 	let v = get(app.settings(place));
-	let (less, more) = (format!("Decrease {label}"), format!("Increase {label}"));
+	let (less, more) = (
+		stencil_i18n::tr!("prefs.decrease", label = label),
+		stencil_i18n::tr!("prefs.increase", label = label),
+	);
 	let ui = app.ui();
 	let r = ui!(ui, parent =>
 		<div class="pf-step">
@@ -2763,8 +2840,10 @@ pub fn stepper_input<A: PrefsApp>(
 		ev.stop();
 		Ui::click(app, button);
 	});
+	let steps = Rc::new(steps);
 	for (button, sign) in [(r.minus, -1), (r.plus, 1)] {
 		let value = r.value;
+		let steps = Rc::clone(&steps);
 		ui.on(button, EventKind::Click, move |app: &mut A, _| {
 			if std::mem::take(&mut app.prefs().held) {
 				return;
@@ -2793,10 +2872,10 @@ pub fn stepper_input<A: PrefsApp>(
 		}
 		ui.add_class(r.value, "tap");
 		ui.set_attr(r.value, "role", "button");
-		ui.set_attr(r.value, "aria-label", format!("Type {label}"));
+		ui.set_attr(r.value, "aria-label", stencil_i18n::tr!("prefs.type_value", label = label));
 		let (root, value) = (r.root, r.value);
 		ui.on(r.value, EventKind::Click, move |app: &mut A, _| {
-			type_step(app, root, value, get, set, place, steps);
+			type_step(app, root, value, get, set, place, Rc::clone(&steps));
 		});
 	}
 	r.root
@@ -2841,7 +2920,7 @@ fn type_step<A: PrefsApp>(
 	get: Get<A, i64>,
 	set: Set<A, i64>,
 	place: A::Place,
-	steps: Steps,
+	steps: Rc<Steps>,
 ) {
 	let now = get(app.settings(place));
 	let ui = app.ui();
@@ -2873,7 +2952,7 @@ fn type_step<A: PrefsApp>(
 		if keep {
 			return;
 		}
-		let Some(new) = typed_step(&typed, steps) else {
+		let Some(new) = typed_step(&typed, &steps) else {
 			return;
 		};
 		let old = get(app.settings(place));
@@ -2885,6 +2964,7 @@ fn type_step<A: PrefsApp>(
 		}
 	};
 	let ui = app.ui();
+	let done_on_key = done.clone();
 	ui.on(input, EventKind::KeyDown, move |app: &mut A, ev: &mut Event| {
 		let keep = match ev.key {
 			Some(Key::Enter) => false,
@@ -2893,7 +2973,7 @@ fn type_step<A: PrefsApp>(
 		};
 		ev.prevent();
 		ev.stop();
-		done(app, keep);
+		done_on_key(app, keep);
 	});
 	ui.on(input, EventKind::Blur, move |app: &mut A, _| done(app, false));
 }
@@ -2901,7 +2981,7 @@ fn type_step<A: PrefsApp>(
 /// What a stepper typed `typed` takes: the number in it clamped to the
 /// bounds and snapped to the nearest step from the minimum; `None` when it
 /// holds no number.
-fn typed_step(typed: &str, steps: Steps) -> Option<i64> {
+fn typed_step(typed: &str, steps: &Steps) -> Option<i64> {
 	let digits: String = typed
 		.chars()
 		.enumerate()
@@ -2974,8 +3054,10 @@ fn link_row<A: PrefsApp>(
 	ui.set_attr(
 		row,
 		"aria-label",
-		format!(
-			"{label}: {}",
+		stencil_i18n::tr!(
+			"prefs.label_value",
+			label = label,
+			value =
 			if value.is_empty() {
 				placeholder
 			} else {
@@ -3034,8 +3116,8 @@ fn editor<A: PrefsApp>(app: &mut A) {
 						}}/>
 				</div>
 			</div>
-			<h2 class="pf-sec-t">"Suggestions"</h2>
-			<div ref=list class="pf-rows pf-sugg" role="listbox" aria-label={format!("{label} suggestions")}/>
+			<h2 class="pf-sec-t">{stencil_i18n::tr!("prefs.suggestions")}</h2>
+			<div ref=list class="pf-rows pf-sugg" role="listbox" aria-label={stencil_i18n::tr!("prefs.suggestions_for", label = label.as_str())}/>
 		</section>
 	);
 	ui.set_input_value(r.input, &value);
@@ -3103,7 +3185,7 @@ pub fn text_input<A: PrefsApp>(
 	let value = get(app.settings(place));
 	let ui = app.ui();
 	let input = ui!(ui, parent =>
-		<input class="pf-in" placeholder={placeholder.to_owned()} autocomplete="off" spellcheck="false"
+		<input class="pf-in" dir="auto" placeholder={placeholder.to_owned()} autocomplete="off" spellcheck="false"
 			on:input={move |app: &mut A, ev: &mut Event| {
 				let v = app.ui().input_value(ev.current).to_owned();
 				set(app.settings(place), v);
@@ -3204,7 +3286,7 @@ fn menu_row<A: PrefsApp, T: Copy + PartialEq + 'static>(
 	let choices: Vec<(T, String)> = options.iter().map(|&(v, n)| (v, n.to_owned())).collect();
 	let ui = app.ui();
 	let r = ui!(ui, ctl =>
-		<button class="pf-pick" aria-haspopup="menu" aria-label={format!("{label}: {name}")}>
+		<button class="pf-pick" aria-haspopup="menu" aria-label={stencil_i18n::tr!("prefs.label_value", label = label, value = name)}>
 			<span ref=value class="v">{name.to_owned()}</span><i:chev/>
 		</button>
 	);
@@ -3223,7 +3305,12 @@ fn menu_row<A: PrefsApp, T: Copy + PartialEq + 'static>(
 				.on_click(move |app: &mut A| {
 					let ui = app.ui();
 					ui.set_text(value, &n);
-					ui.set_attr(button, "aria-label", format!("{label}: {n}"));
+					let title = stencil_i18n::tr!(
+						"prefs.label_value",
+						label = label.as_str(),
+						value = n.as_str(),
+					);
+					ui.set_attr(button, "aria-label", title);
 					ui.set_attr(button, "data-v", n.clone());
 					app.feel(Feel::Tick);
 					set(app.settings(place), v);
@@ -3287,9 +3374,6 @@ pub struct KeyEdit<A, K> {
 	pub then:   Option<fn(&KeyPress) -> String>,
 }
 
-/// What the recorder says while it listens.
-const RECORD_PROMPT: &str = "Type a shortcut";
-
 /// An editable shortcut row; returns its control slot.
 ///
 /// `label`, `hint` and each chord's keycaps (a sequence's chords with
@@ -3306,7 +3390,7 @@ pub fn keys<A: PrefsApp, K: Clone + 'static>(
 	edit: KeyEdit<A, K>,
 ) -> NodeId {
 	let KeyEdit { key, remove, add, reset, then } = edit;
-	let recorder = format!("Add a shortcut for {label}");
+	let recorder = stencil_i18n::tr!("prefs.add_shortcut_for", label = label);
 	let ctl = row(app, sec, label, hint);
 	let ui = app.ui();
 	if let Some(row) = ui.parent(ctl) {
@@ -3319,13 +3403,13 @@ pub fn keys<A: PrefsApp, K: Clone + 'static>(
 		ui.add_class(row, "pf-key");
 		if let Some(reset) = reset {
 			ui.add_class(row, "changed");
-			let dot = ui!(ui, row => <span class="pf-dot" title="Changed from the defaults"/>).root;
+			let dot = ui!(ui, row => <span class="pf-dot" title={stencil_i18n::tr!("prefs.shortcuts_changed")}/>).root;
 			let first = ui.children(row).first().copied();
 			ui.insert_before(row, dot, first);
 			let (key, back) = (key.clone(), recorder.clone());
 			ui!(ui, ctl =>
-				<button class="pf-reset" title="Restore the default shortcuts"
-					aria-label={format!("Restore the default shortcuts of {label}")}
+				<button class="pf-reset" title={stencil_i18n::tr!("prefs.shortcuts_restore")}
+					aria-label={stencil_i18n::tr!("prefs.shortcuts_restore_for", label = label)}
 					on:click={move |app: &mut A, _| {
 						reset(app, &key);
 						edited(app, &back);
@@ -3345,8 +3429,8 @@ pub fn keys<A: PrefsApp, K: Clone + 'static>(
 			.join(" ");
 		let (key, back) = (key.clone(), recorder.clone());
 		ui!(ui, span =>
-			<button class="pf-chord-x" title={format!("Remove {name}")}
-				aria-label={format!("Remove {name} from {label}")}
+			<button class="pf-chord-x" title={stencil_i18n::tr!("prefs.remove_shortcut", name = name.as_str())}
+				aria-label={stencil_i18n::tr!("prefs.remove_shortcut_from", name = name.as_str(), label = label)}
 				on:click={move |app: &mut A, _| {
 					remove(app, &key, i);
 					edited(app, &back);
@@ -3355,7 +3439,7 @@ pub fn keys<A: PrefsApp, K: Clone + 'static>(
 	}
 	let up = key.clone();
 	ui!(ui, ctl =>
-		<button class="pf-add" title="Add a shortcut" aria-label={recorder}
+		<button class="pf-add" title={stencil_i18n::tr!("prefs.add_shortcut")} aria-label={recorder}
 			on:click={|app: &mut A, ev: &mut Event| {
 				// Space and ↵ recorded in a sequence also activate the button.
 				if !app.ui().has_class(ev.current, "rec") {
@@ -3365,7 +3449,7 @@ pub fn keys<A: PrefsApp, K: Clone + 'static>(
 			on:blur={|app: &mut A, ev: &mut Event| record(app, ev.current, false)}
 			on:keydown={move |app: &mut A, ev: &mut Event| recorded(app, ev, &key, add, then)}
 			on:keyup={move |app: &mut A, ev: &mut Event| released(app, ev, &up, add, then)}>
-			<i:plus/><span class="pf-rec">{RECORD_PROMPT}</span>
+			<i:plus/><span class="pf-rec">{stencil_i18n::tr!("prefs.shortcut_prompt")}</span>
 		</button>
 	);
 	ctl
@@ -3385,7 +3469,7 @@ fn record<A: PrefsApp>(app: &mut A, node: NodeId, on: bool) {
 	ui.toggle_class(node, "rec", on);
 	ui.remove_class(node, "bad");
 	if let Some(&text) = ui.children(node).last() {
-		ui.set_text(text, RECORD_PROMPT);
+		ui.set_text(text, &stencil_i18n::tr!("prefs.shortcut_prompt"));
 	}
 	if on {
 		ui.focus(node);
@@ -3581,22 +3665,25 @@ mod tests {
 
 	#[test]
 	fn a_typed_step_is_clamped_and_snapped() {
-		let steps = Steps { min: 100, max: 5000, step: 100, unit: "ms", zero: None };
-		assert_eq!(typed_step("1240", steps), Some(1200));
-		assert_eq!(typed_step("1250 ms", steps), Some(1300));
-		assert_eq!(typed_step("9", steps), Some(100));
-		assert_eq!(typed_step("99999", steps), Some(5000));
-		assert_eq!(typed_step("-5", steps), Some(100));
-		assert_eq!(typed_step("ms", steps), None);
+		let steps = Steps::new(100, 5000, 100).unit("ms");
+		assert_eq!(typed_step("1240", &steps), Some(1200));
+		assert_eq!(typed_step("1250 ms", &steps), Some(1300));
+		assert_eq!(typed_step("9", &steps), Some(100));
+		assert_eq!(typed_step("99999", &steps), Some(5000));
+		assert_eq!(typed_step("-5", &steps), Some(100));
+		assert_eq!(typed_step("ms", &steps), None);
 	}
 
 	#[test]
 	fn stepper_labels_name_the_minimum() {
-		let steps = Steps { min: 0, max: 60, step: 1, unit: "min", zero: Some("Off") };
+		let steps = Steps::new(0, 60, 1).unit("min").zero("Off");
 		assert_eq!(steps.label(0), "Off");
 		assert_eq!(steps.label(5), "5 min");
-		let plain = Steps { min: 8, max: 24, step: 1, unit: "", zero: None };
-		assert_eq!(plain.label(8), "8");
+		assert_eq!(Steps::new(8, 24, 1).label(8), "8");
+
+		let localized = Steps::new(0, 60, 1).unit(String::from("分")).zero(String::from("オフ"));
+		assert_eq!(localized.label(0), "オフ");
+		assert_eq!(localized.label(5), "5 分");
 	}
 
 	#[test]
@@ -3681,6 +3768,9 @@ mod tests {
 
 	/// The keyboard model (module docs) on a sheet with two pages.
 	mod keys {
+		use std::borrow::Cow;
+
+		use stencil_i18n::{Locale, active_locale, pseudo_localize, with_locale};
 		use stencil_icons::Icon;
 		use stencil_ui::{HasUi, InputEvent, Key, Modifiers, NodeId, Ui};
 
@@ -3695,13 +3785,21 @@ mod tests {
 			Two,
 		}
 
+		fn fixture(text: &'static str) -> Cow<'static, str> {
+			if active_locale() == Locale::EN_XA {
+				pseudo_localize(text, false).into()
+			} else {
+				text.into()
+			}
+		}
+
 		impl Page for P {
 			type Icon = Icon;
 
-			fn title(self) -> &'static str {
+			fn title(self) -> Cow<'static, str> {
 				match self {
-					Self::One => "One",
-					Self::Two => "Two",
+					Self::One => fixture("One"),
+					Self::Two => fixture("Two"),
 				}
 			}
 
@@ -3709,12 +3807,12 @@ mod tests {
 				Icon::Check
 			}
 
-			fn headline(self) -> &'static str {
+			fn headline(self) -> Cow<'static, str> {
 				self.title()
 			}
 
-			fn lead(self) -> &'static str {
-				""
+			fn lead(self) -> Cow<'static, str> {
+				fixture("Lead copy")
 			}
 		}
 
@@ -3771,7 +3869,7 @@ mod tests {
 			}
 
 			fn groups(&self) -> Vec<Group<P>> {
-				vec![Group::new("App", vec![P::One, P::Two])]
+				vec![Group::new(fixture("App"), vec![P::One, P::Two])]
 			}
 
 			fn build(&mut self, page: P) {
@@ -3790,7 +3888,7 @@ mod tests {
 				if self.settings.wrap {
 					switch(self, sec, "Margin", "", |s| s.extra, |s, v| s.extra = v);
 				}
-				switch(self, sec, "Wrap", "", |s| s.wrap, |s, v| s.wrap = v);
+				switch(self, sec, &fixture("Wrap"), "", |s| s.wrap, |s, v| s.wrap = v);
 				let modes = [(0, "A"), (1, "B"), (2, "C")];
 				segmented(self, sec, "Mode", "", &modes, |s| s.mode, |s, v| s.mode = v);
 			}
@@ -3827,13 +3925,48 @@ mod tests {
 			let body = app.ui.body();
 			let outside = app.ui.create(stencil_ui::Tag::Button);
 			app.ui.append(body, outside);
-			let opts = Options { title: "Settings", search: true, form: Form::Sheet };
+			let opts = Options { title: "Settings".into(), search: true, form: Form::Sheet };
 			mount(&mut app, body, opts);
 			let root = app.prefs.root();
 			app.ui.set_style(root, "position:absolute;inset:0");
 			show(&mut app, P::One);
 			assert!(super::super::focus_search(&mut app));
 			(app, outside)
+		}
+
+		#[test]
+		fn changing_locale_rebuilds_preferences_and_the_search_index() {
+			let (mut app, _) = with_locale(Locale::EN, open);
+			let doc = app.prefs.doc();
+			let groups = app.prefs.groups;
+			let search = app.prefs.search.expect("a search field");
+			let row = find(&app.ui, doc, "pf-row").expect("the Wrap row");
+
+			with_locale(Locale::EN_XA, || {
+				app.render();
+				assert!(!app.ui.contains(row));
+				for (root, class, text) in [
+					(groups, "nav-head", "App"),
+					(groups, "lbl", "One"),
+					(doc, "pf-title", "One"),
+					(doc, "pf-lead", "Lead copy"),
+					(doc, "pf-row", "Wrap"),
+				] {
+					let node = find(&app.ui, root, class).expect("translated content");
+					assert!(app.ui.text_content(node).contains(fixture(text).as_ref()));
+				}
+				let placeholder = app.ui.attr(search, "placeholder").and_then(|attr| attr.text());
+				assert_eq!(placeholder, Some(stencil_i18n::tr!("prefs.search")));
+
+				set_query(&mut app, &fixture("Wrap"));
+				let none = find(&app.ui, doc, "pf-none").expect("an empty state");
+				assert!(app.ui.attr(none, "hidden").is_some());
+			});
+			with_locale(Locale::EN, || {
+				app.render();
+				let none = find(&app.ui, doc, "pf-none").expect("a rebuilt empty state");
+				assert!(app.ui.attr(none, "hidden").is_none());
+			});
 		}
 
 		#[test]

@@ -28,6 +28,8 @@ pub mod errno;
 pub mod fd;
 #[cfg(native)]
 pub mod hangup;
+/// Translations for OS errors and permission warnings.
+pub mod i18n;
 #[cfg(native)]
 pub mod net;
 #[cfg(unix)]

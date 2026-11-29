@@ -12,6 +12,7 @@
 //! welcome's `‹ Hosts` open it; it covers the window until a host is
 //! chosen (Esc or Android Back go to the current host's Home).
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, Key, NodeId, PointerButton, Ui, ui};
 
@@ -87,49 +88,49 @@ pub fn mount(app: &mut Tern) {
 		<section id="tn-ph-hosts" role="dialog" aria-modal="true" aria-labelledby="tn-ph-hosts-t"
 			tabindex="-1" hidden on:keydown={key}>
 			<header class="hp-top">
-				<button class="icon-btn hp-gear tp-press tp-btn" aria-label="Settings" title="Settings"
+				<button class="icon-btn hp-gear tp-press tp-btn" aria-label={tr!("phone.hosts.settings")} title={tr!("phone.hosts.settings")}
 					on:click={|app: &mut Tern, _| {
 						close(app);
 						super::prefs::open(app, None);
 					}}><i:gear/></button>
 			</header>
 			<div class="hp-body">
-				<h1 id="tn-ph-hosts-t" class="hp-t">"Hosts"</h1>
+				<h1 id="tn-ph-hosts-t" class="hp-t">{tr!("phone.hosts.hosts")}</h1>
 				<div ref=list class="hp-list"/>
-				<h3 class="ps-section">"Add"</h3>
-				<div class="ps-group hp-group" role="group" aria-label="Add">
+				<h3 class="ps-section">{tr!("phone.hosts.add")}</h3>
+				<div class="ps-group hp-group" role="group" aria-label={tr!("phone.hosts.add")}>
 					<button ref=scan class="ps-row hp-add tp-press" type="button"
 						on:click={|app: &mut Tern, _| {
 							close(app);
 							#[cfg(native)]
 							super::scan::open(app);
 						}}>
-						<i:scan-qr/><span class="ps-lbl">"Connect a computer"</span><span class="ps-val">"scan its code"</span>
+						<i:scan-qr/><span class="ps-lbl">{tr!("phone.hosts.connect_a_computer")}</span><span class="ps-val">{tr!("phone.hosts.scan_its_code")}</span>
 					</button>
 					<button class="ps-row hp-add tp-press" type="button"
 						on:click={|app: &mut Tern, _| {
 							close(app);
 							Command::AddRemoteHost.run(app);
 						}}>
-						<i:server/><span class="ps-lbl">"Add a host by address"</span><span class="ps-val">"ssh, tailnet"</span>
+						<i:server/><span class="ps-lbl">{tr!("phone.hosts.add_a_host_by_address")}</span><span class="ps-val">{tr!("phone.hosts.ssh_tailnet")}</span>
 					</button>
 				</div>
 				<h3 ref=here class="ps-section"/>
-				<div class="ps-group hp-group" role="group" aria-label="This host">
+				<div class="ps-group hp-group" role="group" aria-label={tr!("phone.hosts.this_host")}>
 					<button class="ps-row hp-add tp-press" type="button"
 						on:click={|app: &mut Tern, _| {
 							close(app);
 							Command::NewSession.run(app);
 							super::phone::open(app);
 						}}>
-						<i:plus/><span class="ps-lbl">"New session"</span><span class="ps-chev"><i:chev-r/></span>
+						<i:plus/><span class="ps-lbl">{tr!("phone.hosts.new_session")}</span><span class="ps-chev"><i:chev-r/></span>
 					</button>
 					<button class="ps-row hp-add tp-press" type="button"
 						on:click={|app: &mut Tern, _| {
 							close(app);
 							super::prefs::open(app, None);
 						}}>
-						<i:gear/><span class="ps-lbl">"Settings"</span><span class="ps-chev"><i:chev-r/></span>
+						<i:gear/><span class="ps-lbl">{tr!("phone.hosts.settings")}</span><span class="ps-chev"><i:chev-r/></span>
 					</button>
 				</div>
 			</div>
@@ -190,7 +191,7 @@ fn items(app: &Tern) -> Vec<Item> {
 				id:      h.id,
 				name:    h.name.clone(),
 				place:   match &h.kind {
-					HostKind::Local => String::from("this computer"),
+					HostKind::Local => tr!("phone.hosts.this_computer").into_owned(),
 					HostKind::Remote(address) => address.clone(),
 				},
 				user:    h
@@ -200,7 +201,10 @@ fn items(app: &Tern) -> Vec<Item> {
 					.map(|i| format!("@{}", i.acting().user)),
 				counts:  (sessions.len(), tabs),
 				status:  if h.changed_key.is_some() {
-					(String::from("Its key changed"), super::phone::link(&h.link.state).1)
+					(
+						tr!("phone.hosts.its_key_changed").into_owned(),
+						super::phone::link(&h.link.state).1,
+					)
 				} else {
 					status(&h.link.state, h.is_local())
 				},
@@ -216,10 +220,10 @@ fn items(app: &Tern) -> Vec<Item> {
 /// A host's status line: its words and tone (`phone.css`).
 fn status(state: &HostState, local: bool) -> (String, &'static str) {
 	if local {
-		return (String::from("Running here"), "ok");
+		return (tr!("phone.hosts.running_here").into_owned(), "ok");
 	}
 	let (words, tone) = super::phone::link(state);
-	(words.to_owned(), tone)
+	(words.into_owned(), tone)
 }
 
 /// Rebuilds the list when the hosts changed.
@@ -239,15 +243,15 @@ pub fn sync(app: &mut Tern) {
 	let here = next
 		.iter()
 		.find(|h| h.current)
-		.map_or_else(|| String::from("This host"), |h| format!("On {}", h.name));
+		.map_or_else(|| tr!("phone.hosts.this_host").into_owned(), |h| tr!("phone.hosts.on_host", host = &h.name));
 	let (list, head) = (app.phone_ui.bar.hosts.list, app.phone_ui.bar.hosts.here_head);
 	let ui = &mut app.ui;
 	ui.set_text(head, &here);
 	ui.clear_children(list);
 	if !next.is_empty() {
-		ui!(ui, list => <h3 class="ps-section">"Your computers"</h3>);
+		ui!(ui, list => <h3 class="ps-section">{tr!("phone.hosts.your_computers")}</h3>);
 		let group =
-			ui!(ui, list => <div class="ps-group hp-group" role="list" aria-label="Your computers"/>)
+			ui!(ui, list => <div class="ps-group hp-group" role="list" aria-label={tr!("phone.hosts.your_computers")}/>)
 				.root;
 		for item in &next {
 			row(ui, group, item);
@@ -287,12 +291,12 @@ fn offers(app: &mut Tern, list: NodeId) {
 		.into_iter()
 		.map(Offer::Shared)
 		.collect();
-	for (head, offers) in [("Saved", saved), ("From your hosts", shared)] {
+	for (head, offers) in [(tr!("phone.hosts.saved"), saved), (tr!("phone.hosts.from_your_hosts"), shared)] {
 		if offers.is_empty() {
 			continue;
 		}
 		let ui = &mut app.ui;
-		ui!(ui, list => <h3 class="ps-section">{head}</h3>);
+		ui!(ui, list => <h3 class="ps-section">{head.as_ref()}</h3>);
 		let group =
 			ui!(ui, list => <div class="ps-group hp-group" role="list" aria-label={head}/>).root;
 		for offer in offers {
@@ -309,11 +313,11 @@ fn offer_row(app: &mut Tern, group: NodeId, offer: Offer) {
 		Offer::Saved(h) => (
 			h.name.clone().unwrap_or_else(|| h.spec.name()),
 			h.spec.to_string(),
-			String::from("Saved · tap to connect"),
+			tr!("phone.hosts.saved_tap_to_connect").into_owned(),
 		),
 		Offer::Shared(o) => {
 			let from = app.session.host(o.from).map_or_default(|h| h.name.clone());
-			(o.name.clone(), o.address.clone(), format!("Saved on {from} · tap to connect"))
+			(o.name.clone(), o.address.clone(), tr!("phone.hosts.saved_on_host", host = &from))
 		},
 	};
 	let forget = match &offer {
@@ -328,7 +332,12 @@ fn offer_row(app: &mut Tern, group: NodeId, offer: Offer) {
 	};
 	let r = ui!(ui, parent =>
 		<button class="hp-host tp-press" role="listitem"
-			aria-label={format!("{name}, {status}, {address}")}>
+			aria-label={tr!(
+				"phone.hosts.saved_host_description",
+				name = &name,
+				status = &status,
+				address = &address,
+			)}>
 			<span ref=av class="hp-av" aria-hidden="true">{hosts::initial(&name)}</span>
 			<span class="hp-tx">
 				<span class="hp-nm"><span class="hp-name">{name.clone()}</span></span>
@@ -348,7 +357,7 @@ fn offer_row(app: &mut Tern, group: NodeId, offer: Offer) {
 				saved_menu(app, held.clone(), held_name.clone());
 			}
 		});
-		let acts = vec![Act::new("Forget", "close", move |app| {
+		let acts = vec![Act::new(tr!("phone.hosts.forget"), "close", move |app| {
 			super::prefs::host::confirm_forget_saved(app, spec.clone(), name.clone());
 		})];
 		phone_swipe::actions(ui, parent, r.root, acts);
@@ -366,7 +375,7 @@ fn offer_row(app: &mut Tern, group: NodeId, offer: Offer) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Error,
-				"Could not connect",
+				&tr!("phone.hosts.could_not_connect"),
 				&error,
 			);
 		}
@@ -382,9 +391,9 @@ fn saved_menu(app: &mut Tern, spec: crate::daemon::remote::HostSpec, name: Strin
 		.class("hp-menu");
 	phone_sheet::open(app, sheet, move |app, parts| {
 		let ui = &mut app.ui;
-		let group = phone_sheet::group(ui, parts.page, "Host");
+		let group = phone_sheet::group(ui, parts.page, &tr!("phone.hosts.host"));
 		let address = spec.to_string();
-		Row::new("Connect")
+		Row::new(tr!("phone.hosts.connect"))
 			.icon(Icon::Plug)
 			.key("connect")
 			.on_click(move |app| {
@@ -393,7 +402,7 @@ fn saved_menu(app: &mut Tern, spec: crate::daemon::remote::HostSpec, name: Strin
 					stencil_kit::toast_level(
 						&mut app.ui,
 						stencil_kit::ToastLevel::Error,
-						"Could not connect",
+						&tr!("phone.hosts.could_not_connect"),
 						&error,
 					);
 				}
@@ -401,7 +410,7 @@ fn saved_menu(app: &mut Tern, spec: crate::daemon::remote::HostSpec, name: Strin
 			})
 			.mount(ui, group);
 		let spec = spec.clone();
-		Row::new("Forget…")
+		Row::new(tr!("phone.hosts.forget_2"))
 			.icon(Icon::Trash)
 			.destructive()
 			.key("forget")
@@ -422,16 +431,21 @@ fn row(ui: &mut Ui<Tern>, group: NodeId, item: &Item) {
 	if let Some(user) = &item.user {
 		line.push(user.clone());
 	}
-	line.push(plural(sessions, "session", "sessions"));
-	line.push(plural(tabs, "tab", "tabs"));
+	line.push(tr!("phone.hosts.session_count", count = sessions));
+	line.push(tr!("phone.hosts.tab_count", count = tabs));
 	let line = line.join(" · ");
 	let r = ui!(ui, wrap =>
 		<button class="hp-host tp-press" role="listitem" class:on={item.current}
 			aria-current={if item.current { "true" } else { "false" }}
-			aria-label={format!("{}, {}, {line}", item.name, item.status.0)}>
+			aria-label={tr!(
+				"phone.hosts.host_status",
+				host = &item.name,
+				status = &item.status.0,
+				line = &line,
+			)}>
 			<span ref=av class="hp-av" aria-hidden="true">{hosts::initial(&item.name)}</span>
 			<span class="hp-tx">
-				<span class="hp-nm"><span class="hp-name">{item.name.clone()}</span><span ref=cur class="hp-cur">"current"</span></span>
+				<span class="hp-nm"><span class="hp-name">{item.name.clone()}</span><span ref=cur class="hp-cur">{tr!("phone.hosts.current")}</span></span>
 				<span class="hp-line">{line}</span>
 				<span class="hp-st" data-tone={item.status.1}>{item.status.0.clone()}</span>
 			</span>
@@ -456,15 +470,15 @@ fn row(ui: &mut Ui<Tern>, group: NodeId, item: &Item) {
 	if item.remote {
 		let mut acts = Vec::new();
 		if UPDATES {
-			acts.push(Act::new("Update", "park", move |app| update(app, id)));
+			acts.push(Act::new(tr!("phone.hosts.update"), "park", move |app| update(app, id)));
 		}
 		if item.changed {
-			acts.push(Act::new("Trust key", "park", move |app| {
+			acts.push(Act::new(tr!("phone.hosts.trust_key"), "park", move |app| {
 				super::prefs::host::confirm_retrust(app, id);
 			}));
 		}
-		acts.push(Act::new("Disconnect", "park", move |app| disconnect(app, id)));
-		acts.push(Act::new("Forget", "close", move |app| forget(app, id)));
+		acts.push(Act::new(tr!("phone.hosts.disconnect"), "park", move |app| disconnect(app, id)));
+		acts.push(Act::new(tr!("phone.hosts.forget"), "close", move |app| forget(app, id)));
 		phone_swipe::actions(ui, wrap, r.root, acts);
 	}
 }
@@ -499,8 +513,8 @@ fn disconnect(app: &mut Tern, id: HostId) {
 	app.session.detach_host(id);
 	stencil_kit::toast(
 		&mut app.ui,
-		&format!("Disconnected from {name}"),
-		"Its sessions keep running there; Settings › Hosts can connect again",
+		&tr!("phone.hosts.disconnected_from", name = &name),
+		&tr!("phone.hosts.its_sessions_keep_running_there_settings_hosts_can"),
 	);
 	app.render();
 }
@@ -528,8 +542,8 @@ fn menu(app: &mut Tern, id: HostId) {
 			.class("hp-menu"),
 		move |app, parts| {
 			let ui = &mut app.ui;
-			let group = phone_sheet::group(ui, parts.page, "Host");
-			Row::new("Open")
+			let group = phone_sheet::group(ui, parts.page, &tr!("phone.hosts.host"));
+			Row::new(tr!("phone.hosts.open"))
 				.icon(Icon::Home)
 				.on_click(move |app| {
 					phone_sheet::close(app);
@@ -538,9 +552,9 @@ fn menu(app: &mut Tern, id: HostId) {
 				.mount(ui, group);
 			#[cfg(native)]
 			if remote && connected {
-				Row::new("Windows…")
+				Row::new(tr!("phone.hosts.windows"))
 					.icon(Icon::Monitor)
-					.title("Show another of its windows")
+					.title(tr!("phone.hosts.show_another_of_its_windows"))
 					.key("windows")
 					.on_click(move |app| {
 						phone_sheet::close(app);
@@ -549,9 +563,9 @@ fn menu(app: &mut Tern, id: HostId) {
 					.mount(ui, group);
 			}
 			if changed {
-				Row::new("Trust new key…")
+				Row::new(tr!("phone.hosts.trust_new_key"))
 					.icon(Icon::Lock)
-					.title("It presented another key than the pinned one")
+					.title(tr!("phone.hosts.it_presented_another_key_than_the_pinned_one"))
 					.key("retrust")
 					.on_click(move |app| {
 						phone_sheet::close(app);
@@ -560,7 +574,7 @@ fn menu(app: &mut Tern, id: HostId) {
 					.mount(ui, group);
 			}
 			if remote && UPDATES {
-				Row::new("Update Tern there")
+				Row::new(tr!("phone.hosts.update_tern_there"))
 					.icon(Icon::Download)
 					.on_click(move |app| {
 						phone_sheet::close(app);
@@ -572,13 +586,13 @@ fn menu(app: &mut Tern, id: HostId) {
 				let (up, down) =
 					(app.session.can_move_host(id, true), app.session.can_move_host(id, false));
 				let ui = &mut app.ui;
-				Row::new("Move up")
+				Row::new(tr!("phone.hosts.move_up"))
 					.icon(Icon::ArrowUp)
 					.disabled(!up)
 					.key("move-up")
 					.on_click(move |app| super::prefs::host::move_host(app, id, true))
 					.mount(ui, group);
-				Row::new("Move down")
+				Row::new(tr!("phone.hosts.move_down"))
 					.icon(Icon::ArrowDown)
 					.disabled(!down)
 					.key("move-down")
@@ -590,25 +604,25 @@ fn menu(app: &mut Tern, id: HostId) {
 					.map_or_default(|h| h.address().to_owned());
 				let quiet = app.session.host_quiet(&address);
 				let ui = &mut app.ui;
-				Row::new("Notices")
+				Row::new(tr!("phone.hosts.notices"))
 					.icon(Icon::Bell)
-					.title("Say when it can't be reached or its connection drops")
+					.title(tr!("phone.hosts.say_when_it_can_t_be_reached_or"))
 					.key("notices")
 					.switch(!quiet, move |app, on| {
 						app.session.set_host_quiet(&address, !on);
 						app.render();
 					})
 					.mount(ui, group);
-				Row::new("Disconnect")
+				Row::new(tr!("phone.hosts.disconnect"))
 					.icon(Icon::Plug)
-					.title("It stays saved; its tabs keep running there")
+					.title(tr!("phone.hosts.it_stays_saved_its_tabs_keep_running_there"))
 					.key("disconnect")
 					.on_click(move |app| {
 						phone_sheet::close(app);
 						disconnect(app, id);
 					})
 					.mount(ui, group);
-				Row::new("Forget…")
+				Row::new(tr!("phone.hosts.forget_2"))
 					.icon(Icon::Trash)
 					.destructive()
 					.key("forget")
@@ -634,11 +648,6 @@ fn choose(app: &mut Tern, id: HostId) {
 	if !super::phone::hostless(app) || app.session.current_host() != crate::session::hosts::LOCAL {
 		super::phone::open(app);
 	}
-}
-
-/// `n` and its noun.
-fn plural(n: usize, one: &str, many: &str) -> String {
-	format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// The page's keys: Esc goes to the current host's Home.

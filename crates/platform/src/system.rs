@@ -13,7 +13,9 @@
 //! Differentiate Without Color remain unavailable, not inferred from theme.
 //! Missing signals read false, meaning no observed preference, not support.
 
-use std::{fmt, time::Duration};
+use std::{borrow::Cow, fmt, time::Duration};
+
+use stencil_i18n::tr;
 
 use crate::{Clipboard, ClipboardData, Host, Rect};
 
@@ -65,6 +67,29 @@ macro_rules! in_file_manager {
 /// ([`in_file_manager!`](crate::in_file_manager)).
 pub const REVEAL: &str = in_file_manager!("Reveal");
 
+/// The localized label of the action that selects a file in the system's
+/// file manager ([`Host::reveal_path`]).
+pub fn reveal_label() -> Cow<'static, str> {
+	if cfg!(target_os = "macos") {
+		tr!("file_manager.reveal_mac")
+	} else if cfg!(windows) {
+		tr!("file_manager.reveal_windows")
+	} else {
+		tr!("file_manager.reveal_other")
+	}
+}
+
+/// A localized label such as “Open in Finder”, with `action` already localized.
+pub fn in_file_manager_label(action: &str) -> String {
+	if cfg!(target_os = "macos") {
+		tr!("file_manager.action_mac", action = action)
+	} else if cfg!(windows) {
+		tr!("file_manager.action_windows", action = action)
+	} else {
+		tr!("file_manager.action_other", action = action)
+	}
+}
+
 /// Why a host service did not run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostError {
@@ -83,7 +108,7 @@ pub enum HostError {
 impl fmt::Display for HostError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::Unsupported => f.write_str("not supported on this platform"),
+			Self::Unsupported => f.write_str(&tr!("system.unsupported")),
 			Self::Failed(message) | Self::Locked(message) => f.write_str(message),
 		}
 	}
@@ -416,24 +441,36 @@ pub enum LiveActivityEnd {
 /// Why a live surface was not shown
 /// ([`Host::live_activity`](crate::Host::live_activity)).
 #[cfg(feature = "notifications")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LiveActivityError {
 	/// The system has none (a desktop, the web, iOS before 17.2).
-	#[error("this system has no live activities")]
 	Unsupported,
 	/// The user turned them off for the app.
-	#[error("live activities are turned off for this app")]
 	Disabled,
 	/// The app is not in front, where the system starts none.
-	#[error("a live activity cannot start while the app is in the background")]
 	Background,
 	/// The state is not what the view decodes.
-	#[error("the live activity's state does not decode")]
 	State,
 	/// The system refused for a reason of its own.
-	#[error("the system refused the live activity")]
 	System,
 }
+
+#[cfg(feature = "notifications")]
+impl fmt::Display for LiveActivityError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let key = match self {
+			Self::Unsupported => "live_activity.unsupported",
+			Self::Disabled => "live_activity.disabled",
+			Self::Background => "live_activity.background",
+			Self::State => "live_activity.invalid_state",
+			Self::System => "live_activity.refused",
+		};
+		f.write_str(&tr!(key))
+	}
+}
+
+#[cfg(feature = "notifications")]
+impl std::error::Error for LiveActivityError {}
 
 /// The Dock or taskbar icon's progress indicator.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

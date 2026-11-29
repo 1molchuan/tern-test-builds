@@ -63,10 +63,10 @@ pub enum DocxError {
 	#[error("{0}")]
 	Package(#[from] stencil_mesh::Error),
 	/// The package holds no main document part.
-	#[error("the package holds no Word document")]
+	#[error("{}", stencil_i18n::tr!("data_docx.no_document"))]
 	NoDocument,
 	/// A part's XML is malformed or too large: why.
-	#[error("the document's XML is malformed: {0}")]
+	#[error("{}", stencil_i18n::tr!("data_docx.malformed_xml", detail = .0.as_str()))]
 	Xml(String),
 }
 
@@ -183,8 +183,8 @@ impl Tree {
 	/// Reads part `bytes` (UTF-8, a byte order mark allowed).
 	fn read(bytes: &[u8]) -> Result<Self, DocxError> {
 		let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-		let text =
-			std::str::from_utf8(bytes).map_err(|_| DocxError::Xml(String::from("not UTF-8")))?;
+		let text = std::str::from_utf8(bytes)
+			.map_err(|_| DocxError::Xml(stencil_i18n::tr!("data_docx.not_utf8").into_owned()))?;
 		let mut reader = Reader::from_str(text);
 		let mut els: Vec<El> = Vec::new();
 		let mut open: Vec<usize> = Vec::new();
@@ -229,7 +229,9 @@ impl Tree {
 				_ => continue,
 			};
 			if els.len() >= MAX_ELEMENTS || open.len() >= MAX_DEPTH {
-				return Err(DocxError::Xml(String::from("the part is too large")));
+				return Err(DocxError::Xml(
+					stencil_i18n::tr!("data_docx.part_too_large").into_owned(),
+				));
 			}
 			let tag = Box::from(start.local_name().as_ref());
 			let attrs = start
@@ -256,7 +258,7 @@ impl Tree {
 			}
 		}
 		if els.is_empty() {
-			return Err(DocxError::Xml(String::from("the part has no root element")));
+			return Err(DocxError::Xml(stencil_i18n::tr!("data_docx.no_root").into_owned()));
 		}
 		Ok(Self { els })
 	}

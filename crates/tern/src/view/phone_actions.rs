@@ -13,6 +13,7 @@
 //! command that does it from the palette and the desktop's menus; a row that
 //! opens more UI closes the sheet first.
 
+use stencil_i18n::tr;
 use std::{
 	cell::Cell,
 	num::{NonZeroU16, NonZeroU32},
@@ -43,7 +44,7 @@ pub fn open(app: &mut Tern) {
 	let Some(tab) = s.tab() else {
 		let name = s.current_space().name.clone();
 		phone_sheet::open(app, Spec::new(name).large_only(), |app, parts| {
-			let group = phone_sheet::group(&mut app.ui, parts.page, "This session");
+			let group = phone_sheet::group(&mut app.ui, parts.page, &tr!("phone.actions.this_session"));
 			command_row(Command::NewTab).mount(&mut app.ui, group);
 		});
 		return;
@@ -91,7 +92,7 @@ fn search(ui: &mut Ui<Tern>, page: NodeId) {
 			phone_sheet::close(app);
 			palette::open(app);
 		}}>
-			<i:search/><span class="ps-search-t">"Search actions, files, branches…"</span>
+			<i:search/><span class="ps-search-t">{tr!("phone.actions.search_actions_files_branches")}</span>
 		</button>
 	);
 }
@@ -106,9 +107,9 @@ fn quick_tiles(app: &mut Tern, page: NodeId) {
 		.rsplit('/')
 		.next()
 		.filter(|leaf| !leaf.is_empty())
-		.map_or_else(|| String::from("this folder"), |leaf| format!("{leaf}/"));
+		.map_or_else(|| tr!("phone.actions.this_folder").into_owned(), |leaf| format!("{leaf}/"));
 	let git = status.git.as_ref().map_or_else(
-		|| String::from("this checkout"),
+		|| tr!("phone.actions.this_checkout").into_owned(),
 		|g| {
 			let counts: Vec<String> = [("●", g.modified), ("+", g.staged), ("?", g.untracked)]
 				.into_iter()
@@ -116,7 +117,7 @@ fn quick_tiles(app: &mut Tern, page: NodeId) {
 				.map(|(mark, n)| format!("{mark}{n}"))
 				.collect();
 			if counts.is_empty() {
-				g.branch.clone().unwrap_or_else(|| String::from("clean"))
+				g.branch.clone().unwrap_or_else(|| tr!("phone.actions.clean").into_owned())
 			} else {
 				counts.join(" ")
 			}
@@ -126,25 +127,25 @@ fn quick_tiles(app: &mut Tern, page: NodeId) {
 	let git_ok = Command::NewGitBlock.available(app);
 	let ui = &mut app.ui;
 	let tiles = phone_sheet::tiles(ui, page);
-	Tile::new("Files", Icon::Files)
+	Tile::new(tr!("phone.actions.files"), Icon::Files)
 		.meta(folder)
 		.key("files")
 		.on_click(|app| run(app, Command::Files))
 		.mount(ui, tiles);
-	Tile::new("Git", Icon::Branch)
+	Tile::new(tr!("phone.actions.git"), Icon::Branch)
 		.meta(git)
 		.key("git")
 		.disabled(!git_ok)
 		.on_click(|app| run(app, Command::NewGitBlock))
 		.mount(ui, tiles);
-	Tile::new("Find", Icon::Search)
-		.meta("in output")
+	Tile::new(tr!("phone.actions.find"), Icon::Search)
+		.meta(tr!("phone.actions.in_output"))
 		.key("find")
 		.disabled(!has_pane)
 		.on_click(|app| run(app, Command::Find))
 		.mount(ui, tiles);
-	Tile::new("Note", Icon::Note)
-		.meta("this pane")
+	Tile::new(tr!("phone.actions.note"), Icon::Note)
+		.meta(tr!("phone.actions.this_pane"))
 		.key("note")
 		.disabled(!has_pane)
 		.on_click(|app| run(app, Command::PaneNote))
@@ -159,25 +160,25 @@ fn this_pane(app: &mut Tern, page: NodeId) {
 	};
 	let split = s.tab().is_some_and(|t| t.root.leaves().len() > 1);
 	let ui = &mut app.ui;
-	phone_sheet::section(ui, page, "This pane");
-	let group = phone_sheet::group(ui, page, "This pane");
-	Row::new("Watch in corner")
+	phone_sheet::section(ui, page, &tr!("phone.actions.this_pane_2"));
+	let group = phone_sheet::group(ui, page, &tr!("phone.actions.this_pane_2"));
+	Row::new(tr!("phone.actions.watch_in_corner"))
 		.icon(Command::Pip.icon())
-		.value("stays live")
+		.value(tr!("phone.actions.stays_live"))
 		.key("watch")
 		.on_click(move |app| {
 			phone_sheet::close(app);
 			super::phone_watch::watch(app, pane);
 		})
 		.mount(ui, group);
-	Row::new("Park pane")
+	Row::new(tr!("phone.actions.park_pane"))
 		.icon(Command::ParkPane.icon())
 		.key("park")
 		.on_click(move |app| park_pane(app, pane))
 		.mount(ui, group);
-	Row::new("Move to…")
+	Row::new(tr!("phone.actions.move_to"))
 		.icon(Command::MovePaneToTab.icon())
-		.value("tab, session")
+		.value(tr!("phone.actions.tab_session"))
 		.chevron()
 		.key("move")
 		.on_click(move_page)
@@ -206,9 +207,9 @@ fn this_tab(app: &mut Tern, page: NodeId) {
 		.into_iter()
 		.find(|c| c.available(app));
 	let ui = &mut app.ui;
-	phone_sheet::section(ui, page, &format!("This tab · {title}"));
-	let group = phone_sheet::group(ui, page, "This tab");
-	Row::new("Rename…")
+	phone_sheet::section(ui, page, &tr!("phone.actions.this_tab_title", title = &title));
+	let group = phone_sheet::group(ui, page, &tr!("phone.actions.this_tab"));
+	Row::new(tr!("phone.actions.rename"))
 		.icon(Command::Rename.icon())
 		.key("rename")
 		.on_click(|app| run(app, Command::Rename))
@@ -217,7 +218,7 @@ fn this_tab(app: &mut Tern, page: NodeId) {
 	if let Some(command) = cloud {
 		command_row(command).key("cloud").mount(ui, group);
 	}
-	Row::new("Limits")
+	Row::new(tr!("phone.actions.limits"))
 		.icon(Icon::Cpu)
 		.value(limits_text(limits))
 		.chevron()
@@ -227,7 +228,7 @@ fn this_tab(app: &mut Tern, page: NodeId) {
 	// Close tab closes the tabs picked together, as the tab menu's does.
 	let close = match tabbar::picked(app).len() {
 		0 => command_row(Command::CloseTab),
-		picked => Row::new(format!("Close {picked} tabs"))
+		picked => Row::new(tr!("phone.actions.close_tabs", count = picked))
 			.icon(Command::CloseTab.icon())
 			.on_click(|app| run(app, Command::CloseTab)),
 	};
@@ -262,7 +263,7 @@ fn park_pane(app: &mut Tern, pane: u64) {
 	if !app.session.parked(pane) {
 		return;
 	}
-	phone_sheet::undo_toast(app, &format!("Parked “{name}”"), move |app| {
+	phone_sheet::undo_toast(app, &tr!("phone.actions.parked_item", name = &name), move |app| {
 		unpark(app, pane, tab, lone);
 	});
 }
@@ -289,24 +290,24 @@ fn unpark(app: &mut Tern, pane: u64, tab: u64, lone: bool) {
 
 /// Move to…: a page of where the pane can go.
 fn move_page(app: &mut Tern) {
-	phone_sheet::push(app, "Move to", |app, page| {
+	phone_sheet::push(app, tr!("phone.actions.move_to_2"), |app, page| {
 		let other_session = Command::MovePaneToSession.available(app);
 		let ui = &mut app.ui;
-		let group = phone_sheet::group(ui, page, "Move the pane");
-		Row::new("Another tab…")
+		let group = phone_sheet::group(ui, page, &tr!("phone.actions.move_the_pane"));
+		Row::new(tr!("phone.actions.another_tab"))
 			.icon(Command::MovePaneToTab.icon())
-			.value("or a new one")
+			.value(tr!("phone.actions.or_a_new_one"))
 			.key("move-tab")
 			.on_click(|app| run(app, Command::MovePaneToTab))
 			.mount(ui, group);
-		Row::new("Another session…")
+		Row::new(tr!("phone.actions.another_session"))
 			.icon(Command::MovePaneToSession.icon())
 			.key("move-session")
 			.disabled(!other_session)
 			.title(if other_session {
-				"Move the pane to a new tab in another session"
+				tr!("phone.actions.move_the_pane_to_a_new_tab_in")
 			} else {
-				"No other session on this host"
+				tr!("phone.actions.no_other_session_on_this_host")
 			})
 			.on_click(|app| run(app, Command::MovePaneToSession))
 			.mount(ui, group);
@@ -318,13 +319,13 @@ fn move_page(app: &mut Tern) {
 fn text_size(app: &mut Tern, group: NodeId) {
 	let font = app.session.settings.font_size;
 	let ui = &mut app.ui;
-	let row = phone_sheet::control_row(ui, group, "Text size", Some(Icon::Type));
+	let row = phone_sheet::control_row(ui, group, &tr!("phone.actions.text_size"), Some(Icon::Type));
 	let parts = Rc::new(Cell::new(None));
 	let (minus, plus) = (parts.clone(), parts.clone());
 	let step = phone_sheet::stepper(
 		ui,
 		row,
-		"text size",
+		&tr!("phone.actions.text_size_2"),
 		&font.to_string(),
 		move |app| step_font(app, Command::FontDown, minus.get()),
 		move |app| step_font(app, Command::FontUp, plus.get()),
@@ -363,15 +364,15 @@ fn show_font(ui: &mut Ui<Tern>, step: phone_sheet::Stepper, font: u16) {
 /// Color: the tab's color as a line of dots (none, then each color); a tap
 /// colors the tab and draws the ring round its dot.
 fn colors(ui: &mut Ui<Tern>, group: NodeId, tab: u64, current: Option<TabColor>) {
-	let row = phone_sheet::control_row(ui, group, "Color", Some(Icon::Palette));
+	let row = phone_sheet::control_row(ui, group, &tr!("phone.actions.color"), Some(Icon::Palette));
 	ui.add_class(row, "ps-colors");
-	let dots = ui!(ui, row => <span class="ps-dots" role="radiogroup" aria-label="Tab color"/>).root;
+	let dots = ui!(ui, row => <span class="ps-dots" role="radiogroup" aria-label={tr!("phone.actions.tab_color")}/>).root;
 	for color in std::iter::once(None).chain(TabColor::ALL.map(Some)) {
-		let (key, label) = color.map_or(("none", "No color"), |c| (c.key(), c.label()));
+		let (key, label) = color.map_or(("none", tr!("phone.actions.no_color")), |c| (c.key(), c.label().into()));
 		let on = color == current;
 		let dot = ui!(ui, dots =>
 			<button class="ps-dot" class:on={on} type="button" data-tc={key} role="radio"
-				aria-checked={on.to_string()} aria-label={label} title={label}/>
+				aria-checked={on.to_string()} aria-label={label.clone()} title={label}/>
 		)
 		.root;
 		ui.on(dot, EventKind::Click, move |app: &mut Tern, _| {
@@ -391,14 +392,14 @@ fn colors(ui: &mut Ui<Tern>, group: NodeId, tab: u64, current: Option<TabColor>)
 /// What a tab's limits read as in its row: `2 vCPU · 8 GB`, or Off.
 fn limits_text(limits: Limits) -> String {
 	let parts: Vec<String> = [
-		limits.cpus.map(|c| format!("{c} vCPU")),
+		limits.cpus.map(|c| tr!("phone.actions.vcpu_count", count = c.get())),
 		limits.memory_mib.map(|m| tabbar::memory_text(m.get())),
 	]
 	.into_iter()
 	.flatten()
 	.collect();
 	if parts.is_empty() {
-		String::from("off")
+		tr!("phone.actions.limits_off").into_owned()
 	} else {
 		parts.join(" · ")
 	}
@@ -412,16 +413,16 @@ fn limits_page(app: &mut Tern, tab: u64) {
 		return;
 	};
 	let room = app.session.limits_room(tab);
-	phone_sheet::push(app, "Limits", move |app, page| {
+	phone_sheet::push(app, tr!("phone.actions.limits"), move |app, page| {
 		let ui = &mut app.ui;
-		let group = phone_sheet::group(ui, page, "Limits");
+		let group = phone_sheet::group(ui, page, &tr!("phone.actions.limits"));
 		let draft = Rc::new(Cell::new(was));
 		match room {
 			Ok(room) => {
 				limit_stepper(
 					ui,
 					group,
-					"vCPU",
+					&tr!("phone.actions.vcpu"),
 					Icon::Cpu,
 					menus::cpu_steps(room),
 					was.cpus,
@@ -438,7 +439,7 @@ fn limits_page(app: &mut Tern, tab: u64) {
 				limit_stepper(
 					ui,
 					group,
-					"RAM",
+					&tr!("phone.actions.ram"),
 					Icon::Ram,
 					menus::ram_steps(room),
 					was.memory_mib,
@@ -453,11 +454,11 @@ fn limits_page(app: &mut Tern, tab: u64) {
 					},
 				);
 				ui!(ui, page =>
-					<p class="ps-note">"A limited tab's programs restart, held to these together."</p>
+					<p class="ps-note">{tr!("phone.actions.a_limited_tab_s_programs_restart_held_to")}</p>
 				);
 			},
 			Err(why) => {
-				Row::new("Limits")
+				Row::new(tr!("phone.actions.limits"))
 					.icon(Icon::Cpu)
 					.value(limits_text(was))
 					.disabled(true)
@@ -476,12 +477,12 @@ fn limits_page(app: &mut Tern, tab: u64) {
 
 /// A vCPU step's text: the count, or Off.
 fn cpu_text(cpus: Option<NonZeroU16>) -> String {
-	cpus.map_or_else(|| String::from("Off"), |c| c.to_string())
+	cpus.map_or_else(|| tr!("phone.actions.off").into_owned(), |c| c.to_string())
 }
 
 /// A RAM step's text: `8 GB`, or Off.
 fn ram_text(mib: Option<NonZeroU32>) -> String {
-	mib.map_or_else(|| String::from("Off"), |m| tabbar::memory_text(m.get()))
+	mib.map_or_else(|| tr!("phone.actions.off").into_owned(), |m| tabbar::memory_text(m.get()))
 }
 
 /// A stepper row for one limit over `steps`, starting on the last not over
@@ -489,7 +490,7 @@ fn ram_text(mib: Option<NonZeroU32>) -> String {
 fn limit_stepper<T: Copy + Ord + 'static>(
 	ui: &mut Ui<Tern>,
 	group: NodeId,
-	label: &'static str,
+	label: &str,
 	icon: Icon,
 	steps: Vec<Option<T>>,
 	now: Option<T>,

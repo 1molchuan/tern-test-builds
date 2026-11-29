@@ -1,0 +1,9 @@
+[command]
+empty_line = "baris kosong"
+spelling = "periksa ejaan kolom teks dokumen sasaran dengan kamus yang hanya menandai kata-kata yang ditentukan oleh WORD sebagai salah eja (GUESS: saran ejaan untuk kata-kata tersebut; off: tanpa pemeriksaan ejaan)"
+unknown = "{command}: bukan perintah stencil-spelling"
+
+[menu]
+ignore = "Abaikan Ejaan"
+learn = "Tambahkan Ejaan ke Kamus"
+no_guesses = "Tidak Ada Saran Ejaan"

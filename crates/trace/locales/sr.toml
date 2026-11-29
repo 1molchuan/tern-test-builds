@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "дијагностика није подешена (`stencil_trace::init`)"
+no_log_directory = "нема фасцикле за евиденцију (подесите {variable})"
+already_recording = "снимање у {path} је већ у току"
+finishing = "уписивање последњег профила још траје"
+no_writer = "нема нити за упис: {detail}"

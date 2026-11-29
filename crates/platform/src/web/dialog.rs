@@ -593,12 +593,16 @@ fn download(shared: &Shared, name: Option<&str>, contents: &[u8]) -> Result<(), 
 		.map_err(failed)?
 		.unchecked_into::<HtmlAnchorElement>();
 	anchor.set_href(&url);
-	anchor.set_download(name.unwrap_or("download"));
+	if let Some(name) = name {
+		anchor.set_download(name);
+	} else {
+		anchor.set_download(&stencil_i18n::tr!("dialog.download"));
+	}
 	let _ = anchor.style().set_property("display", "none");
 	let body = shared
 		.document
 		.body()
-		.ok_or_else(|| "the page has no body".to_owned())?;
+		.ok_or_else(|| stencil_i18n::tr!("web_error.no_page_body").into_owned())?;
 	let _ = body.append_child(&anchor);
 	anchor.click();
 	anchor.remove();
@@ -765,7 +769,7 @@ fn build_alert(
 	});
 	let row = element(document, "div", "stencil-alert-buttons")?;
 	let labels: Vec<String> = if message.buttons.is_empty() {
-		vec!["OK".to_owned()]
+		vec![stencil_i18n::tr!("dialog.ok").into_owned()]
 	} else {
 		message
 			.buttons

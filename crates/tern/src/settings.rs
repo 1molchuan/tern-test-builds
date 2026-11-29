@@ -26,8 +26,9 @@ use serde_json::{Map, Value};
 pub use shell::{
 	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
 	LENSES_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, Scrollbar,
-	SplitDir, TabDir, acp_var, pane_vars, prompt_segment_names, prompt_style_label, start_folder_in,
+	SplitDir, TabDir, acp_var, pane_vars, prompt_segment_names, localized_prompt_style_label, prompt_style_label, start_folder_in,
 };
+use stencil_i18n::LanguagePref;
 use stencil_kit::cell::CellAdjust;
 use stencil_macros::Sides;
 use stencil_math::Size;
@@ -181,6 +182,16 @@ impl Msaa {
 		}
 	}
 
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Off => stencil_i18n::tr!("core.settings_msaa_label.off"),
+			Self::X2 => stencil_i18n::tr!("core.settings_msaa_label.2"),
+			Self::X4 => stencil_i18n::tr!("core.settings_msaa_label.4"),
+			Self::X8 => stencil_i18n::tr!("core.settings_msaa_label.8"),
+		}
+	}
+
 	/// Samples per pixel.
 	pub const fn samples(self) -> u32 {
 		match self {
@@ -222,6 +233,16 @@ impl FrameRate {
 			Self::Fps120 => "120",
 			Self::Fps60 => "60",
 			Self::Fps30 => "30",
+		}
+	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Display => stencil_i18n::tr!("core.settings_frame_rate_label.display"),
+			Self::Fps120 => stencil_i18n::tr!("core.settings_frame_rate_label.120"),
+			Self::Fps60 => stencil_i18n::tr!("core.settings_frame_rate_label.60"),
+			Self::Fps30 => stencil_i18n::tr!("core.settings_frame_rate_label.30"),
 		}
 	}
 
@@ -339,6 +360,9 @@ pub enum CrossSessionClick {
 #[serde(default)]
 #[sides(crate::settings::side)]
 pub struct Settings {
+	/// The interface language (Settings › General › Language).
+	#[serde(default)]
+	pub language:                LanguagePref,
 	/// Appearance: follow the system, or always light or dark; it picks
 	/// [`Settings::theme_dark`] or [`Settings::theme_light`].
 	pub theme:                   ThemePref,
@@ -1015,6 +1039,7 @@ pub enum AutoSave {
 impl Default for Settings {
 	fn default() -> Self {
 		Self {
+			language:                LanguagePref::Auto,
 			theme:                   ThemePref::default(),
 			theme_dark:              None,
 			theme_light:             None,
@@ -1234,6 +1259,17 @@ impl Settings {
 	pub fn load() -> Self {
 		flush();
 		config_dir().map_or_default(|dir| Self::load_from(&dir))
+	}
+
+	/// The saved interface language, or system default, for native CLI startup.
+	#[cfg(native)]
+	pub fn saved_language() -> LanguagePref {
+		#[derive(Default, Deserialize)]
+		#[serde(default)]
+		struct Saved {
+			language: LanguagePref,
+		}
+		saved::<Saved>().language
 	}
 
 	/// The saved [`Settings::renderer`] alone, or the default: read while the
@@ -1496,7 +1532,7 @@ impl Settings {
 	#[cfg(native)]
 	pub fn save(&self, wake: stencil_thread::Wake) -> io::Result<()> {
 		let dir = config_dir()
-			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no configuration directory"))?;
+			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("core.settings_io.no_config_directory").into_owned()))?;
 		let changes = self.changes().map_err(io::Error::other)?;
 		writer::queue(writer::Save { dir, changes, wake });
 		Ok(())
@@ -1512,7 +1548,7 @@ impl Settings {
 	#[cfg(native)]
 	pub fn save_now(&self) -> io::Result<()> {
 		let dir = config_dir()
-			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no configuration directory"))?;
+			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("core.settings_io.no_config_directory").into_owned()))?;
 		flush();
 		write(&dir, self.changes().map_err(io::Error::other)?)
 	}
@@ -1526,14 +1562,14 @@ impl Settings {
 	pub fn save(&self, wake: stencil_thread::Wake) -> io::Result<()> {
 		let _ = wake;
 		let storage = local_storage()
-			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no local storage"))?;
+			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("core.settings_io.no_local_storage").into_owned()))?;
 		let old = storage.get_item(FILE).ok().flatten();
 		let changes = self.changes().map_err(io::Error::other)?;
 		let text = serde_json::to_string(&with_unread(changes, old.as_deref().map(str::as_bytes)))
 			.map_err(io::Error::other)?;
 		storage
 			.set_item(FILE, &text)
-			.map_err(|_| io::Error::other("the browser refused to store the settings"))
+			.map_err(|_| io::Error::other(stencil_i18n::tr!("core.settings_io.browser_refused").into_owned()))
 	}
 }
 

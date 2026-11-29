@@ -8,6 +8,7 @@
 //! ┌─── [iPhone 15 ▾]  393 × 852  │ DPR 3 │ [☝] [⟲] [↺] ───── window 1440 × 900 @2 ┐
 //! ```
 
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{FloatRange, Menu, MenuItem, NumberField};
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, Ui, gfx::Size, ui};
@@ -44,28 +45,28 @@ impl Panel {
 	/// Mounts the panel into its host.
 	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let r = ui!(ui, hosts.device =>
-			<div class="dt-dev" role="toolbar" aria-label="Device toolbar">
+			<div class="dt-dev" role="toolbar" aria-label={tr!("device.toolbar")}>
 				<span class="dt-fill"/>
-				<button ref=preset class="dt-dev-preset" title="Dimensions" aria-label="Dimensions"
+				<button ref=preset class="dt-dev-preset" title={tr!("device.dimensions")} aria-label={tr!("device.dimensions")}
 					aria-haspopup="menu" on:click={|dt: &mut Front, _| presets(dt)}>
-					<span ref=preset_text>"Responsive"</span><i:chev/>
+					<span ref=preset_text>{tr!("device.responsive")}</span><i:chev/>
 				</button>
 				<span ref=width_host/>
 				<span class="dt-dev-x" aria-hidden="true">"×"</span>
 				<span ref=height_host/>
 				<span class="dt-sep" aria-hidden="true"/>
-				<label ref=dpr class="dt-dev-dpr">"DPR"<span ref=scale_host/></label>
+				<label ref=dpr class="dt-dev-dpr">{tr!("device.dpr")}<span ref=scale_host/></label>
 				<span class="dt-sep" aria-hidden="true"/>
 				<button ref=touch class="dt-tool"
-					title="Emulate touch: the mouse is a finger · ⌥ drag pinches, ⌥⇧ drag moves two fingers"
-					aria-label="Emulate touch" aria-pressed="false"
+					title={tr!("device.touch_tip")}
+					aria-label={tr!("device.touch")} aria-pressed="false"
 					on:click={|dt: &mut Front, _| {
 						let on = !dt.model().device.touch;
 						dt.send(Request::Device(R::Touch(on)));
 					}}><i:hand/></button>
-				<button class="dt-tool" title="Rotate" aria-label="Rotate"
+				<button class="dt-tool" title={tr!("device.rotate")} aria-label={tr!("device.rotate")}
 					on:click={|dt: &mut Front, _| dt.send(Request::Device(R::Rotate))}><i:swap/></button>
-				<button class="dt-tool" title="Reset to the window's size" aria-label="Reset to the window's size"
+				<button class="dt-tool" title={tr!("device.reset")} aria-label={tr!("device.reset")}
 					on:click={|dt: &mut Front, _| dt.send(Request::Device(R::Reset))}><i:revert/></button>
 				<span class="dt-fill"/>
 				<span ref=note class="dt-dev-note"/>
@@ -81,8 +82,8 @@ impl Panel {
 			ui.add_class(handle.field.root, "dt-dev-num");
 			handle.field.input
 		};
-		let width = dimension(ui, r.width_host, "Width");
-		let height = dimension(ui, r.height_host, "Height");
+		let width = dimension(ui, r.width_host, tr!("device.width"));
+		let height = dimension(ui, r.height_host, tr!("device.height"));
 		let range = FloatRange {
 			min:       f64::from(f32::MIN),
 			max:       f64::from(f32::MAX),
@@ -97,7 +98,7 @@ impl Panel {
 			}
 			apply(dt);
 		})
-		.label("Device pixel ratio")
+		.label(tr!("device.dpr_label"))
 		.live(false)
 		.stepper(false)
 		.mount(ui, r.scale_host);
@@ -106,8 +107,8 @@ impl Panel {
 		if let Some(frame) = ui.parent(scale) {
 			ui.add_class(frame, "sm");
 		}
-		ui.set_attr(width, "title", "Width  ↑↓");
-		ui.set_attr(height, "title", "Height  ↑↓");
+		ui.set_attr(width, "title", tr!("device.width_tip"));
+		ui.set_attr(height, "title", tr!("device.height_tip"));
 		for field in [width, height, scale] {
 			ui.on(field, EventKind::KeyDown, move |dt: &mut Front, ev: &mut Event| {
 				key(dt, ev, field);
@@ -151,8 +152,8 @@ impl Panel {
 		}
 		let name = preset
 			.and_then(|i| PRESETS.get(i))
-			.map_or("Responsive", |p| p.name);
-		ui.set_text(panel.preset_text, name);
+			.map_or_else(|| tr!("device.responsive"), |p| tr!(p.name_key));
+		ui.set_text(panel.preset_text, &name);
 		ui.toggle_class(panel.touch, "on", touch);
 		ui.set_attr(panel.touch, "aria-pressed", if touch { "true" } else { "false" });
 		if let Some(dpr) = ui.closest(panel.scale, ".dt-dev-dpr") {
@@ -161,7 +162,7 @@ impl Panel {
 		let note = original
 			.filter(|o| *o != (Size::new(width, height), scale))
 			.map_or_default(|(Size { w, h }, s)| {
-				format!("window {} × {} @{}", number(w), number(h), number(s))
+				tr!("device.original_size", width = number(w), height = number(h), scale = number(s))
 			});
 		ui.set_text(panel.note, &note);
 	}
@@ -169,10 +170,7 @@ impl Panel {
 
 /// The DPR field's title: what it does where.
 fn dpr_title(scale: f32) -> String {
-	format!(
-		"Device pixel ratio: {} · applies to headless sessions; windows keep the display's",
-		number(scale)
-	)
+	tr!("device.dpr_tip", scale = number(scale))
 }
 
 /// A side or ratio as the fields show it (`393`, `2.6`).
@@ -225,21 +223,24 @@ fn key(dt: &mut Front, ev: &mut Event, _field: NodeId) {
 fn presets(dt: &mut Front) {
 	let current = dt.model().device.preset;
 	let mut menu = Menu::<Front>::default()
-		.label("Dimensions")
+		.label(tr!("device.dimensions"))
 		.item(
-			MenuItem::new("Responsive")
+			MenuItem::new(tr!("device.responsive"))
 				.radio(current.is_none())
-				.sub("window")
+				.sub(tr!("device.window"))
 				.on_click(|dt: &mut Front| dt.send(Request::Device(R::Reset))),
 		)
 		.item(MenuItem::separator());
 	for (i, p) in PRESETS.iter().enumerate() {
-		let size = match p.scale {
-			Some(s) => format!("{}×{} @{}", number(p.width), number(p.height), number(s)),
-			None => format!("{}×{}", number(p.width), number(p.height)),
+		let width = number(p.width);
+		let height = number(p.height);
+		let size = if let Some(scale) = p.scale {
+			tr!("device.preset_size_scaled", width = width, height = height, scale = number(scale))
+		} else {
+			tr!("device.preset_size", width = width, height = height)
 		};
 		menu = menu.item(
-			MenuItem::new(p.name)
+			MenuItem::new(tr!(p.name_key))
 				.radio(current == Some(i))
 				.sub(size)
 				.on_click(move |dt: &mut Front| dt.send(Request::Device(R::Preset(i)))),

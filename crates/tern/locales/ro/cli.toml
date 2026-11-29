@@ -1,0 +1,756 @@
+[cli.account_tcp]
+connection_refused = "Conexiune refuzată"
+
+[cli.acp_args]
+usage = "Utilizare: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
+typed_needs_command = "--typed= necesită comanda introdusă"
+handoff_requires_fork = "--handoff se folosește cu --fork"
+needs_a_value = "{flag} necesită o valoare"
+is_no_handoff_token = "{token} nu este un jeton de transfer"
+unknown_option = "Opțiune necunoscută: {arg}"
+unexpected_argument = "Argument neașteptat: {arg}"
+which_agent_s_session_is_agent_session = "Cărui agent îi aparține sesiunea {token}? (<agent>:<session>)"
+only_one_of_resume_fork_continue_and = "Folosește o singură opțiune dintre --resume, --fork, --continue și --sessions"
+
+[cli.acp_fork]
+fork_rejected = "Ramificarea sesiunii a eșuat"
+handoff_file_has_no_name = "Sesiunea ramificată nu poate fi transferată: fișierul său nu are un nume utilizabil"
+fork_needs_mac_or_linux = "Ramificarea sesiunii necesită macOS sau Linux"
+outside_tern_pane = "Comanda nu rulează într-un panou Tern"
+can_t_hand_the_fork_over = "Sesiunea ramificată nu poate fi transferată: {error}"
+can_t_reach_tern = "Nu se poate stabili legătura cu Tern: {error}"
+can_t_reach_tern_2 = "Nu se poate stabili legătura cu Tern: {value_1}"
+tern_didn_t_answer = "Tern nu a răspuns: {value_1}"
+tern_didn_t_answer_the_fork = "Tern nu a răspuns la cererea de ramificare: {value_1}"
+not_a_json_object = "Nu este un obiect JSON"
+
+[cli.acp_mod]
+arguments_must_be_utf8 = "tern acp: argumentele trebuie să fie codificate în UTF-8"
+no_home_directory = "tern acp: nu există un director personal în care să fie stocați agenții"
+handoff_gone = "tern acp: datele de transfer ale sesiunii ramificate nu mai sunt disponibile; repetă ramificarea"
+tern_acp = "tern acp: {error}"
+tern_acp_no_agent_named_settings_agents = "tern acp: nu există niciun agent cu numele {id} (Configurări › Agenți)"
+tern_acp_s_chat_needs_a_tern = "tern acp: conversația cu {name} necesită un panou Tern, în afara tmux, screen sau zellij"
+tern_acp_has_no_interface_of_its = "tern acp: {name} nu are o interfață proprie"
+tern_acp_no_working_directory = "tern acp: nu există un director de lucru: {error}"
+tern_acp_cannot_find_tern_itself = "tern acp: executabilul tern nu a fost găsit: {error}"
+tern_command_not_found = "tern: {cli}: comanda nu a fost găsită"
+
+[cli.acp_typed]
+tern_node_js_or_bun_is_needed = "tern: pentru a deschide {value_1} în interfața de conversație Tern este necesar Node.js sau Bun; se folosește interfața proprie"
+
+[cli.agents]
+tern_acp = "tern acp {id}"
+installing = "Se instalează {value_1}…"
+no_state_directory_for_agents = "Nu există un director pentru starea agenților"
+
+[cli.ask]
+tern_ask = "tern ask: {error}"
+needs_a_value = "{flag} necesită o valoare"
+unknown_flag = "Opțiune necunoscută: {flag}"
+
+[cli.canvas_client]
+the_host_s_tern_is_too_old = "Versiunea Tern de pe gazdă nu acceptă zonele de lucru grafice (este necesar nivelul de protocol {CANVAS_LEVEL})"
+
+[cli.canvas_store]
+format_is_newer_than_this_version_reads = "Formatul {value_1} este mai nou decât formatul acceptat de această versiune ({FORMAT})"
+
+[cli.crashlog]
+the_details_were_written_to = "\n\nDetaliile au fost salvate în {value_1}."
+tern_stopped_unexpectedly = "Tern s-a oprit neașteptat: {info}{report}"
+
+[cli.device]
+this_device_s_key_is_in_a = "Cheia acestui dispozitiv se află într-un portchei blocat aici ({error}). Rulează comanda într-un panou Tern sau într-un terminal direct pe dispozitiv: o sesiune SSH nu poate debloca portcheiul"
+this_device_s_key_is_unavailable = "Cheia acestui dispozitiv nu este disponibilă: {error}"
+is_encrypted = "{value_1} este criptat"
+
+[cli.files_client]
+the_host_s_link_is_down = "Legătura cu gazda este întreruptă"
+the_host_is_not_connected = "Gazda nu este conectată"
+
+[cli.files_disk]
+too_many_levels_of_symbolic_links = "Prea multe niveluri de legături simbolice"
+not_a_regular_file = "Nu este un fișier obișnuit"
+no_directory = "Nu există niciun director"
+
+[cli.files_git]
+not_in_a_git_repository = "Locația nu se află într-un depozit Git"
+outside_the_repository_s_checkout = "Locația este în afara copiei de lucru a depozitului"
+
+[cli.files_hub]
+this_host_lets_you_only_view_files = "Această gazdă permite doar vizualizarea fișierelor"
+unknown_encoding = "Codificare necunoscută: {encoding_formatted}"
+does_not_name_a_note = "{path_formatted} nu indică nicio notiță"
+change_out_of_step_with_the_file = "Modificarea nu este sincronizată cu fișierul: {error}"
+
+[cli.files_journal]
+deflate_failed = "Comprimarea a eșuat: {error_formatted}"
+deflate_made_no_progress = "Comprimarea nu a progresat"
+inflate_failed = "Decomprimarea a eșuat: {error_formatted}"
+journal_is_not_utf = "Jurnalul nu este codificat în UTF-8"
+journal_ends_mid_character = "Jurnalul se termină în mijlocul unui caracter"
+
+[cli.filetree_mod]
+with_errors = "{value_1} (cu erori)"
+
+[cli.inbox]
+finished = "Finalizat"
+failed = "Eșuat"
+exit = "Cod de ieșire {status}"
+exit_2 = "{line} · cod de ieșire {status}"
+exit_3 = "Cod de ieșire {status} · {place}"
+rang_the_bell = "A emis un semnal sonor"
+failed_with = "A eșuat cu codul {status}"
+exited_with = "S-a încheiat cu codul {status}"
+waiting_for_you = "Așteaptă intervenția ta"
+
+[cli.lib]
+development_build = "{VERSION} · Versiune de dezvoltare"
+
+[cli.limits]
+cannot_find_tern_to_start_the_tab = "Executabilul tern nu a fost găsit pentru a porni mediul izolat al filei: {e}"
+
+[cli.managed]
+the_build_service_s_answer_is_not = "Răspunsul serviciului de compilare nu conține un pachet compilat pentru {name}: {e}"
+the_build_service_named_an_version_tern = "Serviciul de compilare a indicat o versiune de {name} pe care Tern nu o poate scrie pe disc."
+the_build_service_sent_no_sha_for = "Serviciul de compilare nu a trimis nicio sumă de control SHA-256 pentru {name}."
+could_not_reach = "Conexiunea la {base} nu a putut fi stabilită: {e}"
+could_not_read_the_answer_from = "Răspunsul de la {base} nu a putut fi citit: {e}"
+the_build_service_answered = "Serviciul de compilare a răspuns cu codul {status}."
+the_executable_made_doesn_t_match_its = "Suma de control a executabilului generat nu corespunde celei așteptate"
+version_can_t_be_installed = "{tool}, versiunea {version_formatted}, nu poate fi instalat"
+has_no_build_for = "{tool} {version} nu are niciun pachet compilat pentru {target}"
+the_at_hand_isn_t_the_patch = "Valoarea disponibilă pentru {value_1} nu corespunde bazei pe care se aplică actualizarea"
+
+[cli.managed_global]
+the_path_is_too_long = "Variabila Path este prea lungă"
+
+[cli.managed_unpack]
+error_corrupt = "Arhiva este deteriorată: {detail}"
+error_unsafe = "Arhiva conține {detail}, pe care Tern refuză să îl extragă"
+error_too_big = "Arhiva depășește dimensiunea maximă admisă pentru un motor"
+error_no_host = "Arhiva nu conține abkit/{detail}"
+the_build_is_larger_than_tern_installs = "Pachetul compilat {title} depășește dimensiunea maximă acceptată de Tern pentru instalare."
+the_build_can_t_be_installed = "Pachetul compilat {title} nu poate fi instalat: {e}"
+
+[cli.notebook_host]
+no_python_interpreter_found_install_python_or = "Nu a fost găsit niciun interpretor Python: instalează Python 3 sau alege un interpretor din meniul nucleului de execuție."
+
+[cli.omp]
+omp_not_found_carly_runs_on_omp = "omp nu a fost găsit: Carly rulează pe omp; instalează-l de la omp.sh"
+omp_not_found_on_carly_runs_on = "omp nu a fost găsit pe {value_1}: Carly rulează acolo folosind omp. Instalează-l de la omp.sh"
+
+[cli.plugins_cli]
+catalog_head = "{id} {version} {name} — {blocks, plural, one {{blocks} bloc} few {{blocks} blocuri} other {{blocks} de blocuri}}, {lenses, plural, one {{lenses} lentilă} few {{lenses} lentile} other {{lenses} de lentile}}{window}  "
+apply_next_start = "Nu rulează niciun serviciu de fundal; modificările se vor aplica la următoarea pornire"
+ready = "Gata"
+disabled = "dezactivat"
+window_suffix = ", fereastră"
+plain_http = "{url} folosește http necriptat, astfel încât oricine din rețea poate modifica traficul; folosește de preferință https://"
+no_config_directory_for_plugins = "Nu există niciun director de configurare pentru extensii"
+no_daemon_running = "Nu rulează niciun serviciu de fundal"
+the_daemon_did_not_reload_its_plugins = "Serviciul de fundal nu a reîncărcat extensiile: {error}"
+no_plugins = "Nu există extensii"
+problem = "Problemă {value_1}: {value_2}"
+paused_over_budget = "{value_1}{status}, în pauză din cauza depășirii bugetului: {value_3}"
+is_linked_use_unlink_first = "{id} este conectat ({at}); folosește mai întâi unlink"
+is_already_installed_force_replaces_it = "{id} este deja instalat ({at}); folosește --force pentru a-l înlocui"
+is_linked_use_unlink = "{id} este conectat; folosește unlink"
+is_already_installed = "{id} este deja instalat ({value_2})"
+is_not_utf = "{value_1} nu este codificat în UTF-8"
+is_installed_not_linked_use_remove = "{id} este instalat, nu conectat; folosește remove"
+no_directory_in = "Directorul {dir} nu există în {url}"
+is_not_a_directory_in = "{dir} nu este un director în {url}"
+installing_from_git_needs_git = "Instalarea dintr-un depozit git necesită git"
+no_directory = "Directorul {path} nu există: {e}"
+is_not_a_directory = "{path} nu este un director"
+is_not_a_plugin = "{value_1} nu este o extensie: {why}"
+no_plugin_id = "Nu există nicio extensie cu identificatorul {id}"
+no_plugin_in = "Extensia {id} nu există în {value_2}"
+
+[cli.plugins_cx_actions]
+unknown_action = "Acțiune necunoscută: `{id}`."
+
+[cli.plugins_cx_agents]
+agent_must_be_a_pane_id_resolve = "Valoarea agent trebuie să fie un identificator de panou, o specificație resolve sau o referință cx.agents:get"
+agent_not_found = "Agentul nu a fost găsit"
+pane_runs_no_agent = "În panou nu rulează niciun agent"
+tocarly_unknown_event_finished = "tocarly: eveniment necunoscut `{event}` (finished)"
+tocarly_message_must_not_be_blank = "tocarly: mesajul nu poate fi gol"
+agent_runs_no_program = "Agentul nu rulează niciun program"
+timeout_is_too_large = "Timpul de așteptare este prea mare"
+agent_is_gone = "Agentul nu mai este disponibil"
+agent_exited_before_becoming_idle = "Agentul s-a oprit înainte de a intra în repaus"
+
+[cli.plugins_cx_ask]
+cx_pick_items_is_missing = "cx:pick: lipsește câmpul items"
+cx_pick_item_is_not_a_table = "cx:pick: elementul {value_1} nu este un tabel"
+cx_pick_item_has_no_label = "cx:pick: elementul {value_1} nu are etichetă"
+cx_pick_items_is_empty = "cx:pick: lista items este goală"
+
+[cli.plugins_cx_board]
+how_must_be_default_beside_below_tab = "Valoarea how trebuie să fie default, beside, below, tab, pip sau preview"
+this_machine_is_not_attached = "acest sistem nu este conectat"
+no_focused_pane_for_relative_board_path = "Niciun panou nu este activ pentru a rezolva calea relativă către tablă"
+use_an_absolute_local_board_path_from = "Folosește o cale locală absolută către tablă când lucrezi dintr-un panou la distanță"
+no_such_board_pane = "nu există un astfel de panou pentru tablou"
+board_must_be_a_path_or_board = "Valoarea board trebuie să fie o cale sau identificatorul unui panou de tip tablă"
+board_pane_closed = "Panoul de tip tablă s-a închis"
+
+[cli.plugins_cx_browser]
+browser_op_names_the_operation = "browser: `op` specifică numele operației"
+
+[cli.plugins_cx_canvas]
+canvas = "Suprafață de lucru"
+canvas_specification_must_be_a_table_of = "Specificația suprafeței de lucru trebuie să fie un tabel cu câmpuri"
+canvas_change_has_no_field = "Modificarea suprafeței de lucru nu are câmpul `{key}` ({value_2})"
+unknown_canvas_placement = "Poziție necunoscută pentru suprafața de lucru"
+this_host_s_tern_has_no_canvas = "Instanța Tern de pe această gazdă nu are blocuri pentru suprafața de lucru"
+canvas_change_is_empty_give_title_about = "Modificarea suprafeței de lucru este goală: specifică title, about, view, md, dock sau set"
+only_the_canvas_owner_may_set_it = "Doar proprietarul suprafeței de lucru o poate configura"
+pane_is_not_a_canvas = "Panoul nu este o suprafață de lucru"
+the_canvas_shows_no_heading = "Suprafața de lucru nu afișează niciun titlu de secțiune #{fragment}"
+canvas_reveal_has_no_field_heading_anchor = "Operația de afișare pe suprafața de lucru nu acceptă câmpul `{key}` (heading, anchor)"
+canvas_reveal_takes_a_heading_or_an = "Operația canvas reveal acceptă heading sau anchor."
+
+[cli.plugins_cx_carly]
+id_expected_an_integer_from_to = "id: se aștepta un număr întreg între 0 și 4294967295"
+cx_ask_carly_needs_a_question = "cx:ask_carly necesită o întrebare"
+missing_plugin_id = "Lipsește identificatorul extensiei"
+missing_export_name = "Lipsește numele elementului exportat"
+plugin_id_and_export_name_must_be = "Identificatorul extensiei și numele elementului exportat trebuie să fie șiruri de caractere"
+
+[cli.plugins_cx_db]
+db_unknown_connection_in_this_vm = "db: conexiune necunoscută în această mașină virtuală"
+db_connection_ids_exhausted = "db: s-au epuizat identificatorii de conexiune"
+db_the_engine_answered_something_else = "db: motorul a returnat un răspuns neașteptat"
+db_no_table_or_view = "db: nu există niciun tabel și nicio vizualizare cu numele `{table}`"
+return_cx_db_exec_create_table_t = "return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"
+return_cx_db_query_select_a_from = "return cx.db:query({id}, 'SELECT a FROM t')"
+
+[cli.plugins_cx_docs]
+line_is_one_based = "Numerotarea pentru line începe de la 1"
+unknown_document_placement = "Poziție necunoscută pentru document"
+document_did_not_open = "Documentul nu s-a deschis"
+note_title_must_be_one_nonempty_line = "Titlul notei trebuie să ocupe un singur rând și nu poate fi gol"
+current_host_is_not_attached = "Gazda curentă nu este conectată"
+from_is_one_based = "Numerotarea pentru from începe de la 1"
+query_must_not_be_empty = "Valoarea query nu poate fi goală"
+choose_find_line_or_heading = "Alege find, line sau heading"
+find_must_not_be_empty = "Valoarea find nu poate fi goală"
+document_path_must_not_be_empty = "Calea documentului nu poate fi goală"
+document_changed_on_disk_retry_the_edit = "Documentul a fost modificat pe disc; încearcă din nou să-l editezi"
+document_was_closed = "Documentul a fost închis"
+line_is_past_document_end = "Numărul rândului depășește numărul de rânduri din document"
+find_text_was_not_found = "Textul căutat nu a fost găsit"
+heading_was_not_found = "Titlul secțiunii nu a fost găsit"
+heading_is_ambiguous = "Titlul secțiunii este ambiguu"
+document_is_binary_not_text = "Documentul este în format binar, nu text"
+document_is_read_only = "Documentul poate fi doar citit"
+
+[cli.plugins_cx_git]
+git_log_limit_must_be_at_most = "Limita pentru git log nu poate depăși 100000"
+git_diff_takes_staged_or_rev_not = "git diff acceptă fie staged, fie rev, dar nu pe ambele"
+unknown_git_block_placement = "Poziție necunoscută pentru blocul git"
+git_operates_on_local_repositories = "git lucrează cu depozite locale"
+git_no_such_pane = "git: panoul nu există"
+git_no_repository_or_pane = "git: nu există niciun depozit și niciun panou cu identificatorul `{text}`"
+relative_git_paths_need_a_local_pane = "Căile relative pentru git necesită un panou local; folosește o cale locală absolută"
+git_expects_a_repository_path_pane_id = "git necesită un depozit, o cale, un identificator de panou sau o specificație de panou"
+unknown_revision = "Revizie necunoscută: `{rev}`"
+git_repository_discovery_timed_out = "Timpul de așteptare pentru detectarea depozitului git a expirat"
+git_repository_loading_timed_out = "Timpul de așteptare pentru încărcarea depozitului git a expirat"
+
+[cli.plugins_cx_layout]
+could_not_start = "Nu s-a putut porni {value_1}"
+the_focused_directory_is_on_which_is = "Directorul activ se află pe gazda {name}, care nu este conectată la Tern. Conectează gazda înainte de a deschide un terminal pe ea."
+unknown_direction_right_down_left_or_up = "Direcție necunoscută: `{name}` (right, down, left sau up)"
+
+[cli.plugins_cx_layout_ext]
+ratio_must_be_between_and = "Valoarea ratio trebuie să fie între 0 și 1"
+no_focused_pane_to_open_beside = "Nu există niciun panou activ lângă care să se deschidă noul panou"
+no_pane_in_any_tab = "Panoul {value_1} nu există în nicio filă"
+target_and_dir_open_a_split_beside = "Parametrii target și dir deschid un panou nou lângă unul existent: folosește-i cu how setat la beside (sau folosește doar target cu over)"
+unknown_block_session_sole_block_already_there = "Blocul sau sesiunea nu este cunoscută, blocul este deja singurul de acolo sau se află pe altă gazdă"
+unknown_corner_tl_tr_bl_br = "Colț necunoscut `{name}` (tl, tr, bl, br)"
+unknown_session = "Sesiune necunoscută"
+session_must_be_an_id_or_name = "session trebuie să fie un identificator sau un nume"
+rest_must_be_keep_or_last = "rest trebuie să fie keep sau last"
+tab_must_be_an_id_or_tab = "tab trebuie să fie un identificator sau o specificație de filă"
+blocks_must_contain_ids_or_block_specs = "blocks trebuie să conțină identificatori sau specificații de blocuri"
+
+[cli.plugins_cx_mod]
+no_cx_namespace = "Nu există spațiul de nume cx `{name}`"
+tern_carly_needs_a_scoped_window_callback = "tern.carly: necesită o funcție de apel invers asociată unei ferestre"
+cx_is_already_in_use = "cx este deja în uz"
+unknown_toast_level_success_info_or_error = "Nivel necunoscut de notificare `{name}` (success, info sau error)"
+no_program_runs_in_that_pane = "Niciun program nu rulează în acel panou"
+unknown_command = "Comandă necunoscută `{id}`"
+unknown_how = "Valoare necunoscută pentru how: `{name}`"
+
+[cli.plugins_cx_notebook]
+could_not_open_notebook = "Nu s-a putut deschide caietul"
+notebook_run_needs_exactly_one_of_cell = "notebook.run necesită fie cell, fie all=true, dar nu ambele"
+cell_kinds_code_markdown_raw = "Tipuri de celule: code, markdown, raw"
+
+[cli.plugins_cx_places]
+host_disconnected = "Gazda s-a deconectat"
+session_needs_an_id_name_or_current = "session necesită un identificator, un nume sau @current"
+unknown_host_use_cx_hosts_list = "Gazdă necunoscută; folosește cx.hosts:list()"
+fingerprint_does_not_match = "Amprenta nu corespunde"
+host_is_not_waiting_for_key_verification = "Gazda nu așteaptă verificarea cheii"
+cannot_disconnect_local_host = "Gazda locală nu poate fi deconectată"
+could_not_open_terminal = "Nu s-a putut deschide terminalul"
+
+[cli.plugins_cx_procs]
+port_filtering_is_unavailable_the_sampler_has = "Filtrarea după port nu este disponibilă: colectorul de eșantioane nu furnizează date despre porturi"
+unknown_process_sort = "Criteriu necunoscut de sortare a proceselor: `{sort}`"
+process_limit_must_be = "Parametrul limit pentru procese trebuie să fie în intervalul 1..5000"
+process_sampling_is_unavailable_on_this_platform = "Eșantionarea proceselor nu este disponibilă pe această platformă."
+requires_a_positive_u32_process_id = "Este necesar un identificator de proces u32 pozitiv"
+find_takes_a_process_name_or_positive = "find acceptă un nume de proces sau un PID pozitiv"
+profile_seconds_must_be = "Parametrul seconds pentru profile trebuie să fie în intervalul 1..3600"
+process = "Procesul {pid}"
+profile_block_closed = "Blocul de profilare {pane} a fost închis"
+profile_recording_interrupted = "Înregistrarea profilului a fost întreruptă"
+
+[cli.plugins_cx_read]
+pane_must_be_an_id_or_resolve = "pane trebuie să fie un identificator sau o specificație resolve"
+pane_not_found = "Panoul nu a fost găsit"
+no_program_runs_in_that_pane = "Niciun program nu rulează în acel panou"
+
+[cli.plugins_cx_screen]
+screen_pane_not_found = "Panoul de afișare a ecranului nu a fost găsit"
+how_must_be_view_or_control = "how trebuie să fie view sau control"
+display_discovery_unavailable = "Detectarea afișajelor nu este disponibilă"
+
+[cli.plugins_cx_settings]
+expected_a_table = "Se aștepta un tabel"
+
+[cli.plugins_cx_whiteboard]
+unknown_whiteboard_placement = "Poziție necunoscută pentru tabla albă"
+this_host_is_not_attached = "Această gazdă nu este atașată"
+read_options_are_a_table_of_fields = "Opțiunile pentru read se specifică printr-un tabel de câmpuri"
+edits_are_a_list_of_edit_tables = "Modificările se specifică printr-o listă de tabele, câte unul pentru fiecare modificare"
+pane_not_found = "Panoul nu a fost găsit"
+
+[cli.plugins_cx_workspace]
+ratio_must_be_between_zero_and_one = "ratio trebuie să fie între zero și unu"
+
+[cli.plugins_mod]
+nothing_handles_here = "Nimic de aici nu gestionează „{act}”"
+canvas_action_must_be_an_object = "Acțiunea pe suprafața de lucru trebuie să fie un obiect"
+nothing_handles_here_2 = "Nimic de aici nu gestionează „{value_1}”"
+
+[cli.plugins_ops_actions]
+new_block = "Bloc nou de tip {value_1}"
+ran = "S-a executat {action}."
+unknown_action_actions_lists_action_ids = "Acțiune necunoscută `{action}`. actions afișează identificatorii acțiunilor."
+ambiguous_action_label_use_its_id = "Eticheta de acțiune `{action}` este ambiguă; folosește identificatorul acțiunii."
+ran_2 = "S-a executat {value_1}."
+no_ready_plugin_here_defines_block_type = "Nicio extensie în starea Ready nu definește aici tipul de bloc `{kind}`."
+action_is_no_longer_registered = "Acțiunea `{id}` nu mai este înregistrată."
+unknown_command_commands = "Comandă necunoscută `{id}`. Comenzi: {value_2}"
+
+[cli.plugins_ops_agents]
+agent_gone = "Agentul nu mai este disponibil"
+how_must_be_split_tab_or_replace = "how trebuie să fie split, tab sau replace_if_alone"
+agent_command_cwd_and_prompt_must_not = "Parametrii command, cwd și prompt ai agentului nu pot fi necompletați"
+agent_prompt_must_not_be_blank = "Mesajul pentru agent nu poate fi gol"
+agent_has_exited = "Agentul și-a încheiat execuția"
+agent_already_has_a_pending_prompt = "Agentul are deja un mesaj în așteptare"
+
+[cli.plugins_ops_layout]
+unknown_how = "Valoare necunoscută pentru how: `{name}`"
+no_tab = "Nu există fila {id}"
+unknown_tab_color = "Culoare necunoscută pentru filă: `{name}`"
+unknown_grouping = "Grupare necunoscută `{name}`"
+
+[cli.plugins_ops_places]
+session_name_cannot_be_blank = "Numele sesiunii nu poate fi gol."
+rename_requires_a_nonblank_name = "rename necesită un nume care să nu fie gol."
+unknown_session_operation = "Operație necunoscută pentru sesiune: `{operation}`."
+unknown_session = "Sesiune necunoscută {value}."
+
+[cli.plugins_ops_procs]
+signal_requires_a_positive_u32_process_id = "signal necesită un identificator de proces u32 pozitiv."
+unknown_process_signal = "Semnal necunoscut pentru proces: `{name}`."
+process = "Procesul {pid}"
+process_signaling_is_unavailable_on_this_platform = "Trimiterea de semnale către procese nu este disponibilă pe această platformă."
+
+[cli.plugins_ops_settings]
+unknown_preference = "Preferință necunoscută `{key}`."
+settings_must_serialize_as_an_object = "Configurările trebuie serializate ca obiect"
+no_setting_starts_with = "Nicio configurare nu începe cu `{prefix}`."
+prompt_parts_collapse_must_be_a_boolean = "prompt_parts.collapse trebuie să fie o valoare booleană"
+is_null_or_a_boolean = "{key} este null sau o valoare booleană"
+unknown_describe_lists_its_values_or_custom = "Valoare necunoscută pentru {key}; describe afișează valorile acceptate (sau custom:<one or two columns>)."
+unknown_describe_lists_its_values = "Valoare necunoscută pentru {key}; describe afișează valorile acceptate."
+unknown_prompt_segment_describe_prompt_parts_layout = "Segment necunoscut al indicatorului de comandă: `{name}`; describe prompt_parts.layout afișează segmentele disponibile."
+unknown_layout = "Aranjament necunoscut `{layout}`."
+unknown_keymap = "Schemă necunoscută de asociere a tastelor: `{keymap}`."
+unknown_cloud_size = "Dimensiune necunoscută pentru cloud: `{size}`."
+each_widget_needs_a_non_empty_string = "Fiecare componentă de interfață necesită un șir de caractere `id` care să nu fie gol."
+a_widget_s_style_is_the_word = "Valoarea `style` trebuie să fie numele unuia dintre stilurile acceptate de componenta de interfață (\"graph\"), nu {style}."
+takes_whole_px_or_a_percentage = "{key} acceptă un număr întreg de px (2, -1) sau un procent (\"20%\")."
+unknown_prompt_style_describe_lists_its_values = "Valoare necunoscută pentru prompt_style; describe afișează valorile acceptate."
+unknown_theme_inspect_object_settings_and_cx = "Temă necunoscută `{name}`. inspect object=settings și cx.settings:themes() afișează temele."
+overlapping_preference = "Preferința `{key}` se suprapune cu alta."
+overlapping_preference_2 = "Preferința `{value_1}` se suprapune cu alta."
+must_be = "{key} trebuie să fie în intervalul {value_2}–{value_3}."
+is_the_window_s_setting_not_the = "`{key}` este o configurare a ferestrei, nu a gazdei: configureaz-o fără parametrul host."
+lost_its_connection_before_it_answered = "{value_1} a pierdut conexiunea înainte de a răspunde."
+did_not_answer_within_seconds = "{value_1} nu a răspuns în intervalul de {value_2} secunde."
+did_not_say_its_settings = "{name} nu a transmis configurările sale."
+kept_at_its_tern_may_not_know = "{name} a păstrat valoarea {value} pentru `{key}`: este posibil ca instanța sa Tern să nu recunoască această configurare."
+
+[cli.plugins_pending]
+lua_state_reset = "Starea Lua a fost resetată"
+timed_out = "{value_1}: timpul de așteptare a expirat"
+
+[cli.plugins_window]
+widget = "Componentă grafică {widget}"
+tern_command_bad_id_letters_digits_and = "tern.command: identificator nevalid `{cmd}` (litere, cifre, `_` și `-`; nu `bind`)"
+tern_bind_the_action_is_a_name = "tern.bind: acțiunea este un nume sau o funcție"
+tern_override_unknown_command = "tern.override: comandă necunoscută `{command}`"
+tern_chrome_program_icon_empty_program = "tern.chrome.program_icon: program nespecificat"
+tern_chrome_program_icon_unknown_icon = "tern.chrome.program_icon: pictogramă necunoscută `{name}`"
+tern_chrome_refresh_not_from_a_formatter = "tern.chrome.refresh: apelul nu provine dintr-o funcție de formatare"
+tern_files_button_bad_id_letters_digits = "tern.files.button: identificator nevalid `{id}` (litere, cifre, `_` și `-`)"
+tern_css_bad_name_letters_digits_and = "tern.css: nume nevalid `{sheet}` (litere, cifre, `_` și `-`; nu `styles`)"
+tern_on_unknown_window_event = "tern.on: eveniment de fereastră necunoscut `{event}`"
+a_title_formatter_returns_a_string_or = "O funcție de formatare a titlului returnează un șir sau nil"
+a_status_formatter_returns_a_list_of = "O funcție de formatare a stării returnează o listă de segmente sau nil"
+a_route_returns_a_decision_table_or = "O rută returnează un tabel cu decizia de rutare sau nil"
+a_route_decision_has_an_unknown_how = "Decizia de rutare are o valoare necunoscută pentru how: `{how}`"
+a_route_decision_sets_block_url_path = "O decizie de rutare setează block, url, path sau handled = true"
+pane_information_is_not_a_table = "Informațiile despre panou nu sunt într-un tabel"
+plugin_failed_to_load = "Modulul de extensie {value_1} nu a putut fi încărcat"
+bind = "Asociere {n}"
+command = "Comandă {what}"
+files_button = "Buton pentru fișiere {id}"
+override = "Suprascriere {id}"
+available = "Disponibil: {value_1}"
+
+[cli.plugins_window_carly]
+plugin_export_timed_out = "Timpul de așteptare pentru exportul modulului de extensie a expirat"
+export_value_exceeds_mib = "Valoarea exportată depășește 1 MiB"
+bytes_cut = "\n[… {cut} octeți eliminați]"
+tern_carly_export_sig_and_doc_need = "tern.carly.export: sig și doc trebuie să aibă între 1 și 1024 de octeți"
+tern_carly_export_at_most_exports_per = "tern.carly.export: cel mult 16 exporturi per modul de extensie"
+plugin_is_not_loaded = "Modulul de extensie `{id}` nu este încărcat"
+no_export_plugins = "Exportul plugins.{id}.{name} nu există"
+plugins_too_many_arguments = "plugins.{id}.{name}: prea multe argumente"
+export = "Export {name}"
+plugin_export_returned_no_answer = "Exportul modulului de extensie nu a returnat niciun răspuns"
+lua_call_cancelled = "Apelul Lua a fost anulat"
+plugin_reloaded_before_answering = "Modulul de extensie `{value_1}` s-a reîncărcat înainte de a răspunde"
+
+[cli.plugins_window_secrets]
+tern_secrets_set_the_value_is_bytes = "tern.secrets.set: valoarea are {value_1} octeți și depășește limita de {MAX_VALUE}"
+
+[cli.profiling_cpuprofile]
+invalid_cpu_profile = "Profil CPU nevalid: {message}"
+no_nodes = "Nu există noduri"
+duplicate_node_id = "Identificator de nod duplicat"
+unknown_child_node = "Nod copil necunoscut"
+node_has_multiple_parents = "Nodul are mai mulți părinți"
+no_root_node = "Lipsește nodul rădăcină"
+multiple_root_nodes = "Există mai multe noduri rădăcină"
+tree_too_deep = "Arborele este prea adânc"
+disconnected_or_cyclic_nodes = "Noduri deconectate sau care fac parte din cicluri"
+sample_and_time_delta_counts_differ = "Numărul de eșantioane diferă de numărul de diferențe temporale"
+unknown_sampled_node = "Nod eșantionat necunoscut"
+sample_weight_overflow = "Ponderea eșantionului depășește limita numerică"
+total_weight_overflow = "Ponderea totală depășește limita numerică"
+invalid_recording_times = "Timpi de înregistrare nevalizi"
+profile_too_large = "Profilul este prea mare"
+
+[cli.profiling_folded]
+line_is_not_folded_stacks = "Linia {value_1} nu este în formatul pentru stive compactate: „{line}”"
+
+[cli.profiling_linux]
+perf_record = "perf record: {err}"
+cannot_read_perf_script = "Nu se poate citi rezultatul comenzii perf script: {err}"
+perf_script = "perf script: {err}"
+perf_is_not_allowed_to_watch_this = "perf nu are permisiunea de a monitoriza acest proces."
+perf_failed = "Comanda perf a eșuat ({status})."
+cannot_run = "Nu se poate executa {what}: {err}"
+cannot_start = "Nu se poate porni {what}: {err}"
+
+[cli.profiling_mac]
+is_missing_it_comes_with_macos = "{value_1} lipsește; este inclus în macOS."
+cannot_start = "Nu se poate porni {value_1}: {err}"
+sample_wrote_no_report = "Comanda sample nu a generat niciun raport."
+sample_exited_with_status = "Comanda sample s-a încheiat cu starea {value_1}."
+
+[cli.profiling_record]
+cannot_start_the_recording_thread = "Nu se poate porni firul de înregistrare: {err}"
+this_system_has_no_process_profiler = "Acest sistem nu dispune de un instrument de profilare a proceselor."
+
+[cli.profiling_sample]
+the_sample_report_has_no_call_graph = "Raportul de eșantionare nu conține un graf al apelurilor."
+main_thread = "Firul principal"
+several_threads = "Mai multe fire de execuție"
+thread = "Firul {id}"
+
+[cli.profiling_win]
+tern_can_t_sample_itself_on_windows = "Tern nu își poate eșantiona propriul proces pe Windows."
+process = "Procesul {value_1}"
+it_runs_as_another_user_or_elevated = "Procesul rulează sub alt cont sau cu privilegii ridicate; rulează Tern ca administrator pentru a-l profila."
+cannot_open_the_process = "Nu se poate deschide procesul: {value_1}"
+it_is_a_bit_process_tern_can = "Procesul este pe 32 de biți; pe Windows, Tern poate profila numai procese pe 64 de biți."
+cannot_load_the_process_s_symbols = "Nu se pot încărca simbolurile procesului: {value_1}"
+thread = "Firul {tid}"
+
+[cli.pulls]
+fix_flaky_park_tests = "Remediază testele instabile de suspendare a firelor de execuție"
+
+[cli.push_gateway]
+error_gone = "Gateway-ul de notificări push nu mai recunoaște acest dispozitiv"
+error_not_url = "Adresa gateway-ului de notificări push `{detail}` nu este un URL"
+error_insecure = "Adresa gateway-ului de notificări push trebuie să înceapă cu https:// (http:// este permis doar pentru 127.0.0.1 sau localhost)"
+error_not_origin = "Adresa gateway-ului de notificări push trebuie să conțină originea și, opțional, o cale"
+the_push_gateway_answered = "Gateway-ul de notificări push a răspuns cu {status}{value_2}"
+the_push_gateway_s_answer_names_no = "Răspunsul gateway-ului de notificări push nu specifică nicio valoare pentru {key}"
+could_not_reach_the_push_gateway = "Gateway-ul de notificări push nu a putut fi contactat: {e}"
+could_not_read_the_push_gateway_s = "Răspunsul gateway-ului de notificări push nu a putut fi citit: {e}"
+
+[cli.push_mod]
+error_not_an_answer = "`{detail}` nu este un răspuns la o cerere de aprobare"
+error_unheld = "Telefonul nu are o astfel de autorizație"
+error_seal = "Răspunsul nu poate fi sigilat: {detail}"
+the_push_gateway_forgot_the_device_it = "Gateway-ul de notificări push nu mai recunoaște dispozitivul pe care tocmai l-a înregistrat"
+cannot_read_the_push_state = "Nu se poate citi starea notificărilor push: {e}"
+cannot_keep_the_push_state = "Nu se poate salva starea notificărilor push: {e}"
+cannot_make_a_push_key = "Nu se poate genera o cheie pentru notificările push: {e}"
+did_not_take_its_push_grant = "{value_1} nu a preluat autorizația pentru notificări push: {error}"
+
+[cli.record]
+error_recording = "Este deja în curs o înregistrare în {detail}"
+error_idle = "Nu este în curs nicio înregistrare"
+error_thread = "Nu se poate porni componenta care scrie înregistrarea: {detail}"
+a_recording_is_there_already = "Există deja o înregistrare la acea locație"
+a_recording_thread_panicked = "Un fir de înregistrare s-a oprit din cauza unei erori fatale"
+
+[cli.report]
+tern_keeps_no_logs_on_this_machine = "Tern nu păstrează jurnale pe acest calculator"
+the_report_has_no_fields = "Raportul nu conține niciun câmp"
+answered = "{value_1} a răspuns cu {status}"
+
+[cli.reviews]
+line = "Linia {end}"
+lines = "Liniile {start}–{end}"
+
+[cli.sandbox_helper]
+tern_sandbox_helper = "tern sandbox --helper: {error}"
+tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: nu poate deservi un controler: {error}"
+unknown_request = "Cerere necunoscută"
+no_such_process = "Procesul nu există"
+not_your_process = "Procesul nu îți aparține"
+a_system_process_or_one_that_changed = "Proces de sistem sau proces care și-a schimbat datele de identificare"
+another_process_has_that_id_now = "Un alt proces are acum acel ID"
+
+[cli.sandbox_linux]
+error_no_systemd = "Limitele filei presupun rularea acesteia într-o unitate systemd de tip scope la nivel de utilizator, dar {detail} nu este instalat"
+error_no_manager = "Limitele filei necesită acces la managerul systemd al utilizatorului, care nu este disponibil: {detail}"
+error_no_cache = "Lipsește directorul de cache pentru fișierul de blocare al mediului izolat"
+error_not_in_scope = "Acest panou nu face parte din unitatea de tip scope a mediului izolat (cgroup: {detail})"
+tern_sandbox_this_system_doesn_t_let = "tern sandbox: sistemul nu permite contului tău să limiteze utilizarea procesorului (systemd nu deleagă controlerul cpu); limita de {cpus} vCPU a filei nu se aplică"
+tern_sandbox_this_system_doesn_t_let_2 = "tern sandbox: sistemul nu permite contului tău să limiteze utilizarea memoriei (systemd nu deleagă controlerul memory); limita de {memory} MiB a filei nu se aplică"
+
+[cli.sandbox_macos]
+error_no_cache = "Lipsește directorul de cache pentru starea mediului izolat"
+error_governor = "Controlerul mediului izolat nu a pornit: {detail}"
+error_program = "Programul nu a pornit: {program}: {source}"
+it_exited_at_once = "S-a oprit imediat"
+
+[cli.sandbox_mod]
+error_unknown = "Opțiune necunoscută: {detail}"
+error_no_value = "Opțiunea {detail} necesită o valoare"
+error_twice = "Opțiunea {detail} a fost specificată de două ori"
+error_number = "{flag} necesită un număr întreg mai mare sau egal cu 1, nu {value}"
+error_name = "--name acceptă doar litere, cifre și -, nu {detail}"
+error_no_name = "Lipsește --name"
+error_no_program = "Lipsesc -- și programul de rulat"
+usage = "Utilizare: tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]"
+unsupported = "tern sandbox: acest sistem nu acceptă limite pentru file"
+tern_sandbox = "tern sandbox: {usage}\n{USAGE}"
+tern_sandbox_2 = "tern sandbox: {error}"
+
+[cli.session]
+command = "Comandă"
+not_connected_to = "Nu există o conexiune cu {name}"
+this_tab_s_resource_limits_need_a = "Limitele de resurse ale acestei file necesită o versiune mai nouă a serviciului de sesiune: rulează comanda «Repornește serviciul de sesiune»"
+could_not_start_the_shell = "Interpretorul de comenzi nu a putut fi pornit"
+runs_no_programs = "{name} nu rulează niciun program"
+needs_a_newer_session_daemon_run_restart = "Este necesară o versiune mai nouă a serviciului de sesiune: rulează comanda «Repornește serviciul de sesiune»"
+tern_runs_no_programs_here = "Tern nu rulează niciun program aici"
+panes_can_t_move_to_another_host = "Panourile nu pot fi mutate pe altă gazdă"
+ignoring_notification_filter = "Filtrul de notificări {rule_formatted} este ignorat"
+could_not_save_settings = "Configurările nu au putut fi salvate"
+exit = "Cod de ieșire {status} · {value_2}"
+
+[cli.session_arrangement]
+unknown_tab_in_session = "Filă necunoscută {spec} în sesiunea {space}"
+is_a_block_in_tab = "{why}: {spec} este un bloc din fila {value_3}"
+it_is_a_tab_of_session = "{why}: este o filă din sesiunea {value_2}"
+its_tabs = "{why}; filele sesiunii: {value_2}"
+unknown_block = "Bloc necunoscut: {spec}"
+is_a_tab_holding_blocks = "{why}: {spec} este o filă care conține blocurile {value_3}"
+unknown_session = "Sesiune necunoscută"
+unknown_session_2 = "Sesiune necunoscută: {space}"
+tab_occurs_in_two_groups = "Fila {id} apare în două grupuri"
+block_occurs_in_two_groups = "Blocul {id} apare în două grupuri"
+block_is_on_another_host = "Blocul {id} se află pe altă gazdă"
+an_empty_group_needs_an_existing_tab = "Un grup gol necesită o filă existentă"
+block = "Blocul `{value_1}`"
+
+[cli.session_attach]
+restore_skipped = "{count, plural, one {Un bloc nu a putut fi restaurat} few {{count} blocuri nu au putut fi restaurate} other {{count} de blocuri nu au putut fi restaurate}}"
+ephemeral = "Temporar:"
+reconnected = "Conexiune restabilită"
+waiting_for_the_session_daemon = "Se așteaptă răspunsul serviciului de sesiune"
+it_is_busy_this_window_s_sessions = "Serviciul este ocupat · sesiunile din această fereastră se vor deschide când răspunde"
+restarted_the_session_daemon = "Serviciul de sesiune a fost repornit"
+the_session_daemon_couldn_t_switch_to = "Serviciul de sesiune nu a putut trece la această versiune"
+every_program_kept_running = "{why} · toate programele au continuat să ruleze"
+couldn_t_restart_the_session_daemon = "Serviciul de sesiune nu a putut fi repornit"
+only_one_saved_window_was_opened = "A fost deschisă o singură fereastră salvată"
+your_other_sessions_are_kept_use_tern = "Celelalte sesiuni sunt păstrate. Folosește `tern reopen KEY` pentru a deschide una dintre ele."
+could_not_start_the = "Nu s-a putut porni {what}"
+couldn_t_restart_tern = "Tern nu a putut fi repornit"
+the_session_daemon_stopped = "Serviciul de sesiune s-a oprit"
+lost_the_connection_to = "Conexiunea cu {name} s-a întrerupt"
+lost_the_session_daemon = "S-a pierdut conexiunea cu serviciul de sesiune"
+lost = "S-a pierdut conexiunea cu {name}"
+its_programs_keep_running_there_retry_from = "Programele continuă să ruleze pe gazdă · încearcă din nou din meniul gazdei"
+the_session_daemon_is_back = "Serviciul de sesiune este din nou disponibil"
+the_session_daemon_answered = "Serviciul de sesiune a răspuns"
+this_window_s_sessions_are_open = "Sesiunile din această fereastră sunt deschise"
+the_session_daemon_did_not_answer_within = "Serviciul de sesiune nu a răspuns în {value_1} s"
+browser_block = "Bloc de navigare web {url}"
+file_block = "Bloc de fișier {value_1}"
+git_block = "Bloc Git {value_1}"
+in = "{kind} în {value_2}"
+
+[cli.session_control]
+the_window_could_not_take_the_command = "Fereastra nu a putut prelua comanda: {error}"
+
+[cli.session_file]
+not_a_request = "Nu este o solicitare: {error}"
+
+[cli.session_host_prefs]
+no_remote_host = "Nu există o astfel de gazdă la distanță. Comanda inspect object=hosts afișează lista gazdelor."
+is_not_connected = "{value_1} nu este conectat(ă)."
+runs_a_tern_too_old_to_share = "{value_1} rulează o versiune Tern prea veche pentru a partaja configurările."
+its_settings_did_not_decode = "Configurările gazdei nu au putut fi decodate: {error}"
+
+[cli.session_hosts]
+connected = "Conexiune stabilită"
+connecting = "Se stabilește conexiunea…"
+resuming = "Se reia conexiunea…"
+disconnected = "Conexiune întreruptă: {error}"
+waiting_for_you_to_verify_its_key = "Se așteaptă verificarea cheii gazdei"
+no_answer_for_a_few_seconds_typing = "Niciun răspuns de câteva secunde; textul tastat este păstrat"
+reconnecting_attempt = "Se restabilește conexiunea (încercarea {attempt})…"
+the_connection_closed = "Conexiunea s-a închis"
+the_host_is_not_connected = "Gazda nu este conectată"
+is_not_connected = "Nu există o conexiune cu {name}"
+paired_with = "Asociere realizată cu {name}"
+could_not_save_the_host_s_name = "Numele gazdei nu a putut fi salvat"
+too_many_hosts = "Prea multe gazde"
+permission_denied = "Acces refuzat"
+could_not_pin_its_key = "Cheia gazdei nu a putut fi fixată: {error}"
+could_not_trust = "{name} nu a putut fi marcată ca gazdă de încredere"
+could_not_trust_s_new_key = "Noua cheie a gazdei {name} nu a putut fi marcată ca fiind de încredere"
+could_not_remember_the_host = "Gazda nu a putut fi salvată"
+is_gone_its_cloud_machine_was_discarded = "{name} nu mai este disponibilă; mașina sa din cloud a fost eliminată"
+could_not_forget = "{value_1} nu a putut fi eliminată din lista de gazde"
+could_not_move = "Nu s-a putut muta {value_1}"
+the_computer_refused_the_pairing_code = "Computerul a respins codul de asociere"
+your_computer_refused_this_code = "Computerul tău a respins acest cod"
+codes_work_once_for_minutes_if_a = "Fiecare cod este valabil 10 minute și poate fi folosit o singură dată. Dacă și noul cod este respins, actualizează Tern pe computer și afișează alt cod."
+this_machine_s_cloud_provider_no_longer = "Furnizorul de servicii cloud al acestei mașini nu mai corespunde configurărilor tale"
+could_not_connect_to = "Nu s-a putut stabili conexiunea cu {name}"
+
+[cli.session_pip]
+they_collapse_into_decks = "Se grupează în stive"
+they_collapse_into_decks_hides_them_all = "Se grupează în stive; {keys} le ascunde pe toate"
+pictures_in_picture_over = "{n} ferestre în modul imagine în imagine, suprapuse peste {name}"
+kept_as_a_block = "{name} a fost păstrat sub formă de bloc"
+kept_a_block_as_a_picture_in = "Un bloc a fost păstrat în modul imagine în imagine"
+kept_blocks_as_pictures_in_picture = "Blocuri păstrate în modul imagine în imagine: {n}"
+another_window_left_them_in_no_tab = "O altă fereastră le-a lăsat în afara oricărei file"
+
+[cli.session_plugin]
+canvas = "Suprafață de lucru"
+catalog_problems = "{count, plural, one {{count} modul are probleme} few {{count} module au probleme} other {{count} de module au probleme}}"
+no_plugin_on_defines_block_type = "Niciun modul de pe {name} nu definește tipul de bloc {kind}"
+could_not_open_the_block = "Blocul nu a putut fi deschis"
+no_block_type_on_this_host = "Pe această gazdă nu există tipul de bloc {value_1}"
+could_not_start_the_block = "Blocul nu a putut fi pornit"
+
+[cli.session_poll]
+exited_with = "{what} s-a încheiat cu starea {status}"
+
+[cli.snippet]
+the_directory_doesn_t_exist = "Directorul {value_1} nu există"
+couldn_t_start = "Nu s-a putut porni {program}: {e}"
+lost_the_program = "S-a pierdut legătura cu programul: {error}"
+
+[cli.update_tree]
+the_update_s_patch = "Pachetul de modificări al actualizării: {e}"
+it_doesn_t_match_its_checksum = "Nu corespunde sumei sale de control"
+couldn_t_make_from_the_patch = "Nu s-a putut crea {path} din pachetul de modificări: {e}"
+too_short = "Prea scurt"
+not_a_tree_patch = "Nu este un pachet de modificări pentru arborele de fișiere"
+its_manifest_overruns_it = "Manifestul depășește limitele pachetului de modificări"
+its_manifest_is_invalid = "Manifestul nu este valid: {e}"
+it_names_a_path_tern_won_t = "Pachetul indică o cale la care Tern nu scrie: {path_formatted}"
+comes_before_its_folder = "{path} apare înaintea directorului său"
+it_lists_twice = "Pachetul enumeră {path} de două ori"
+links_to_nothing = "{path} este o legătură fără destinație"
+has_no_sha = "{path} nu are o sumă de control SHA-256"
+starts_from_a_path_tern_won_t = "{path} pornește de la o cale de la care Tern nu citește: {value_2_formatted}"
+s_blob_overruns_the_patch = "Datele binare pentru {path} depășesc limitele pachetului de modificări"
+has_no_contents = "{path} nu are conținut"
+isn_t_installed_here = "{value_1} nu este instalat aici"
+isn_t_the_file_the_patch_starts = "{value_1} nu este fișierul de la care pornește pachetul de modificări"
+it_has_no_contents = "Nu are conținut"
+seek_before_the_start = "Poziționare înainte de început"
+
+[cli.usage]
+error_json = "Nu este JSON: {detail}"
+error_not_object = "Nu este un raport de utilizare: nu este un obiect JSON"
+omp_disabled_its_credentials = "omp și-a dezactivat datele de autentificare"
+can_t_run_omp = "Nu se poate executa omp"
+omp_usage_stopped = "Monitorizarea utilizării prin omp s-a oprit"
+omp_s_usage_report_didn_t_read = "Raportul de utilizare al omp nu a putut fi citit"
+can_t_run_omp_2 = "Nu se poate executa omp: {error}"
+omp_didn_t_answer = "omp nu a răspuns"
+omp_failed = "omp a eșuat ({status})"
+
+[cli.web_fonts]
+no_window = "nicio fereastră"
+status = "Stare {value_1}"
+
+[cli.session_pane]
+untitled_note = "Notă fără titlu"
+processes = "Procese"
+canvas = "Suprafață de lucru"
+screen = "Ecran"
+carly = "Carly"
+new_block = "Bloc nou"
+
+[cli.sealed]
+error_random = "Lipsește valoarea aleatorie de unică folosință"
+error_too_long = "Textul este prea lung pentru a fi sigilat"
+
+[cli.themes_css]
+error_import = "@import trebuie să specifice numele unei teme ca șir de caractere: @import \"dark-nord\";"
+
+[cli.session_webdata]
+shared = "Partajat"
+private = "Privat"
+session = "Sesiune"

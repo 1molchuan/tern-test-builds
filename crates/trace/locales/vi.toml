@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "chẩn đoán chưa được thiết lập (`stencil_trace::init`)"
+no_log_directory = "không có thư mục nhật ký (đặt {variable})"
+already_recording = "đang ghi vào {path} rồi"
+finishing = "hồ sơ trước đó vẫn đang được ghi"
+no_writer = "không có luồng ghi: {detail}"

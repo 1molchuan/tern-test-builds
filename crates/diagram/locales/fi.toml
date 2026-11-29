@@ -1,0 +1,13 @@
+[error]
+render = "Mermaid-kaavion piirtäminen epäonnistui: {reason}"
+no_diagram = "lähteessä ei ole Mermaid-kaaviota"
+xml = "kaavion SVG ei ole kelvollinen: {reason}"
+view_box = "kaavion SVG:ssä ei ole käyttökelpoista {attribute}-attribuuttia"
+svg = "{library} hylkäsi kaavion SVG:n: {reason}"
+raster_size = "rasterille {width}x{height} ei voi varata muistia"
+
+[example]
+unnamed_fixture = "nimetön testiaineisto"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "epäonnistuneita kaavioita: {count}"

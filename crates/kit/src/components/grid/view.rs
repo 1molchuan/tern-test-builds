@@ -500,7 +500,7 @@ impl Grid {
 		let head_fz = el(ui, Tag::Div, "gr-hfz", head);
 		let head_top = el(ui, Tag::Div, "gr-htop", head_fz);
 		let corner = el(ui, Tag::Div, "gr-corner", head_top);
-		ui.set_attr(corner, "title", "Select all  ⌘A");
+		ui.set_attr(corner, "title", format!("{}  ⌘A", stencil_i18n::tr!("grid.select_all")));
 		let extra_fz = el(ui, Tag::Div, "gr-xfz", head_fz);
 		let extra_gap = el(ui, Tag::Div, "gr-xgap", extra_fz);
 		let items = el(ui, Tag::Div, "gr-rows", body);
@@ -522,11 +522,11 @@ impl Grid {
 		let input = el(ui, Tag::Input, "gr-ed", body);
 		ui.set_attr(input, "hidden", true);
 		ui.set_attr(input, "spellcheck", "false");
-		ui.set_attr(input, "aria-label", "Cell value");
+		ui.set_attr(input, "aria-label", stencil_i18n::tr!("grid.cell_value"));
 		let area = el(ui, Tag::Textarea, "gr-ed multi", body);
 		ui.set_attr(area, "hidden", true);
 		ui.set_attr(area, "spellcheck", "false");
-		ui.set_attr(area, "aria-label", "Cell value");
+		ui.set_attr(area, "aria-label", stencil_i18n::tr!("grid.cell_value"));
 		let slot = el(ui, Tag::Div, "gr-eslot", body);
 		ui.set_attr(slot, "hidden", true);
 		let grid = Self {

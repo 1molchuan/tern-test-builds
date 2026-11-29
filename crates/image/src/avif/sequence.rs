@@ -78,7 +78,7 @@ pub fn image<'a>(file: &'a [u8], moov: &'a [u8]) -> Result<Image<'a>, Error> {
 	let color = tracks
 		.iter()
 		.find(|t| t.usable() && matches!(&t.handler, b"pict" | b"vide") && !t.refers(*b"auxl"))
-		.ok_or_else(|| malformed("the AVIF sequence has no AV1 video track"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_avif_sequence_has_no_av1_video_track")))?;
 	let alpha = tracks.iter().find(|t| {
 		t.usable()
 			&& t.refers_to(*b"auxl", color.id)
@@ -89,7 +89,7 @@ pub fn image<'a>(file: &'a [u8], moov: &'a [u8]) -> Result<Image<'a>, Error> {
 				.is_none_or(is_alpha_urn)
 	});
 	let (Some(entry), Some(sample)) = (&color.entry, &color.sample) else {
-		return Err(malformed("the AVIF sequence has no AV1 video track"));
+		return Err(malformed(stencil_i18n::tr!("error.the_avif_sequence_has_no_av1_video_track")));
 	};
 	let premultiplied = alpha.is_some_and(|alpha| {
 		color.refers_to(*b"prem", alpha.id) || alpha.refers_to(*b"prem", color.id)
@@ -242,7 +242,7 @@ fn first_compact_size(body: &[u8]) -> Result<Option<u32>, Error> {
 		4 => u32::from(bytes.u8()? >> 4),
 		8 => u32::from(bytes.u8()?),
 		16 => u32::from(bytes.u16()?),
-		_ => return Err(malformed("invalid AVIF stz2 field size")),
+		_ => return Err(malformed(stencil_i18n::tr!("error.invalid_avif_stz2_field_size"))),
 	};
 	Ok((size != 0).then_some(size))
 }
@@ -269,12 +269,12 @@ fn chunk_offset(body: &[u8], width: usize, chunk: u32) -> Result<u64, Error> {
 	let (_, _, mut bytes) = full(body)?;
 	let count = bytes.u32()?;
 	if chunk == 0 || chunk > count {
-		return Err(malformed("an AVIF sample lies in a missing chunk"));
+		return Err(malformed(stencil_i18n::tr!("error.an_avif_sample_lies_in_a_missing_chunk")));
 	}
 	let skip = usize::try_from(chunk - 1)
 		.ok()
 		.and_then(|skip| skip.checked_mul(width))
-		.ok_or_else(|| malformed("an AVIF sample lies in a missing chunk"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.an_avif_sample_lies_in_a_missing_chunk")))?;
 	bytes.take(skip)?;
 	if width == 8 {
 		bytes.u64()

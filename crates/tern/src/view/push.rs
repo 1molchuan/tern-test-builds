@@ -56,6 +56,7 @@ mod live;
 
 use std::time::Duration;
 
+use stencil_i18n::tr;
 use stencil_system::{LiveActivityEnd, PushKey, PushToken};
 use web_time::Instant;
 
@@ -132,10 +133,10 @@ impl Status {
 	/// The sentence the settings show.
 	pub fn line(&self) -> String {
 		match self {
-			Self::On => String::from("Notifications reach this device."),
-			Self::Off => String::from("Off: turn on Needs attention or Turn finished to be notified."),
-			Self::Waiting => String::from("Waiting for permission to send notifications."),
-			Self::Unavailable(reason) => format!("Unavailable: {reason}"),
+			Self::On => tr!("stage.push.notifications_on").into_owned(),
+			Self::Off => tr!("stage.push.notifications_off").into_owned(),
+			Self::Waiting => tr!("stage.push.awaiting_permissions").into_owned(),
+			Self::Unavailable(reason) => tr!("stage.push.unavailable", reason = reason),
 		}
 	}
 }

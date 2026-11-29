@@ -22,7 +22,7 @@ impl UserData for NotebookCx<'_> {
 			// A path on the focused host, as the window's other opens take it.
 			let file = FileRef { host: app.session.current_host(), path: path.into() };
 			let id = notebook::open_file(&mut app, file, Where::Beside)
-				.ok_or_else(|| mlua::Error::runtime("could not open notebook"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_notebook.could_not_open_notebook").into_owned()))?;
 			Ok(lua_id(id))
 		});
 		methods.add_method("cells", |lua, cx, nb: i64| {
@@ -34,7 +34,7 @@ impl UserData for NotebookCx<'_> {
 			let cell: Option<u32> = opts.get("cell")?;
 			let all = opts.get::<Option<bool>>("all")?.unwrap_or(false);
 			if cell.is_some() == all {
-				return Err(mlua::Error::runtime("notebook.run needs exactly one of cell or all=true"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_notebook.notebook_run_needs_exactly_one_of_cell").into_owned()));
 			}
 			let mut app = borrow(&cx.app)?;
 			notebook::api::run(lua, &mut app, app_id(nb), cell)
@@ -45,7 +45,7 @@ impl UserData for NotebookCx<'_> {
 				"code" => stencil_notebook::CellKind::Code,
 				"markdown" => stencil_notebook::CellKind::Markdown,
 				"raw" => stencil_notebook::CellKind::Raw,
-				_ => return Err(mlua::Error::runtime("cell kinds: code, markdown, raw")),
+				_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_notebook.cell_kinds_code_markdown_raw").into_owned())),
 			};
 			let source: String = opts.get("source")?;
 			let after: Option<u32> = opts.get("after")?;

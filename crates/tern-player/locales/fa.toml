@@ -1,0 +1,17 @@
+[web]
+no_player = "tern-player: پخش‌کننده‌ای برای راه‌اندازی وجود ندارد"
+corrupt_keyframe = "فریم کلیدی خراب است: {error}"
+
+[render]
+empty_clip = "قطعه خالی است"
+bad_header = "سرآیند: {error}"
+unsupported_version = "قطعهٔ ompcast v2 نیست"
+bad_size = "اندازه نامعتبر است"
+malformed_event = "رویداد {index}: بدساخت است"
+bad_event = "رویداد {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: آرگومان ناشناختهٔ {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: بدون GPU: {error}"
+time_error = "render: در {time} میلی‌ثانیه: {error}"
+result = "{path} ({width}×{height} پیکسل CSS، بخش {pane_width}×{pane_height})"

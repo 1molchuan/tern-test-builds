@@ -492,7 +492,7 @@ impl Platform {
 		// primary one, whose clipboard WebKit uses.
 		let display = unsafe { new(display_type, std::ptr::null::<c_char>()) };
 		if display.is_null() {
-			return Err(String::from("WPE Platform cannot make a display"));
+			return Err(stencil_i18n::tr!("web_error.wpe_display").into_owned());
 		}
 		let mut error = std::ptr::null_mut();
 		// SAFETY: a live display; `error` is filled on failure.
@@ -545,7 +545,7 @@ impl Platform {
 		// SAFETY: a live web view, which owns its view.
 		let view = unsafe { (shared.api.webkit_web_view_get_wpe_view)(web_view) };
 		if view.is_null() {
-			return Err(String::from("WPE WebKit made a web view without a WPE view"));
+			return Err(stencil_i18n::tr!("web_error.wpe_missing_view").into_owned());
 		}
 		// SAFETY: a live view; this reference is the state's.
 		let view = unsafe { (glib.api.g_object_ref)(view) };
@@ -647,7 +647,7 @@ fn screen(lib: Library, api: &Api, new: ObjectNew, clock: Clock) -> Result<Scree
 		)
 	};
 	if screen.is_null() || observer.is_null() {
-		return Err(String::from("WPE Platform cannot make a screen"));
+		return Err(stencil_i18n::tr!("web_error.wpe_screen").into_owned());
 	}
 	// SAFETY: a live screen; the refresh rate is in mHz.
 	unsafe {

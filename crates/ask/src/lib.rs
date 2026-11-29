@@ -26,6 +26,7 @@
 
 pub mod drive;
 mod field;
+mod i18n;
 mod omp;
 mod plain;
 mod prompt;
@@ -145,7 +146,7 @@ pub fn run(mut request: Request) -> Result<End, Error> {
 /// tool.
 fn start(request: &mut Request, wake: impl Fn() + Send + 'static) -> Result<Omp, String> {
 	let Some(mut command) = request.omp.take() else {
-		return Err(String::from("omp not found: ? asks omp, install it from omp.sh"));
+		return Err(stencil_i18n::tr!("error.missing").into_owned());
 	};
 	let cwd = std::env::current_dir().unwrap_or_default();
 	let system = prompt::system(&prompt::Context {
@@ -177,7 +178,7 @@ fn start(request: &mut Request, wake: impl Fn() + Send + 'static) -> Result<Omp,
 	.map(String::from)
 	.to_vec();
 	command.current_dir(&cwd);
-	let mut omp = Omp::start(command, &args, wake).map_err(|e| format!("cannot run omp: {e}"))?;
+	let mut omp = Omp::start(command, &args, wake).map_err(|e| stencil_i18n::tr!("error.start", error = e.to_string()))?;
 	omp.send(&json!({ "type": "set_host_tools", "tools": [drive::definition()] }));
 	omp.send(&json!({ "type": "set_event_filter", "events": EVENTS, "messageUpdates": "delta" }));
 	Ok(omp)
@@ -310,7 +311,7 @@ fn plain(ask: &mut Ask, mut omp: Option<&mut Omp>) {
 			Phase::Over(_) => break,
 			Phase::Working => match omp.as_deref_mut().map(|omp| (omp.said().recv(), omp)) {
 				Some((Ok(said), omp)) => hear(ask, omp, said),
-				Some((Err(_), _)) | None => ask.fail("omp stopped"),
+				Some((Err(_), _)) | None => ask.fail(stencil_i18n::tr!("error.stopped")),
 			},
 			phase => match printer.read(phase) {
 				None => ask.dismiss(),

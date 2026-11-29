@@ -2727,7 +2727,7 @@ impl Shared {
 	/// The About role: a message box titled "About {app}".
 	fn about(&self) {
 		let text = wide(&self.title);
-		let caption = wide(&format!("About {}", self.title));
+		let caption = wide(&stencil_i18n::tr!("menu.about", app = &self.title));
 		// SAFETY: both strings are NUL-terminated and outlive the modal call.
 		unsafe {
 			MessageBoxW(self.hwnd(), text.as_ptr(), caption.as_ptr(), MB_OK | MB_ICONINFORMATION)

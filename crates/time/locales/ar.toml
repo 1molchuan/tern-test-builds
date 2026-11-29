@@ -1,0 +1,18 @@
+[ago.compact]
+now = "الآن"
+minute = "{count} د"
+hour = "{count} س"
+day = "{count} ي"
+week = "{count} أسب"
+month = "{count} شه"
+year = "{count} سن"
+
+[ago.prose]
+now = "للتو"
+yesterday = "أمس"
+minute = "{count, plural, zero {منذ # دقيقة} one {منذ دقيقة واحدة} two {منذ دقيقتين} few {منذ # دقائق} many {منذ # دقيقة} other {منذ # دقيقة}}"
+hour = "{count, plural, zero {منذ # ساعة} one {منذ ساعة واحدة} two {منذ ساعتين} few {منذ # ساعات} many {منذ # ساعة} other {منذ # ساعة}}"
+day = "{count, plural, zero {منذ # يوم} one {منذ يوم واحد} two {منذ يومين} few {منذ # أيام} many {منذ # يومًا} other {منذ # يوم}}"
+week = "{count, plural, zero {منذ # أسبوع} one {منذ أسبوع واحد} two {منذ أسبوعين} few {منذ # أسابيع} many {منذ # أسبوعًا} other {منذ # أسبوع}}"
+month = "{count, plural, zero {منذ # شهر} one {منذ شهر واحد} two {منذ شهرين} few {منذ # أشهر} many {منذ # شهرًا} other {منذ # شهر}}"
+year = "{count, plural, zero {منذ # سنة} one {منذ سنة واحدة} two {منذ سنتين} few {منذ # سنوات} many {منذ # سنة} other {منذ # سنة}}"

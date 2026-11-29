@@ -7,6 +7,7 @@
 //! clean tree shows a calm empty state. The composer sits under the lists
 //! ([`super::composer`]).
 
+use stencil_i18n::tr;
 use std::hash::{Hash, Hasher};
 
 use stencil_git::{
@@ -139,7 +140,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		files::mount_mode(app, acts, true);
 		let o = origin.clone();
 		ui!(&mut app.ui, acts =>
-			<button class="icon-btn" title="Stash changes…" aria-label="Stash changes"
+			<button class="icon-btn" title={tr!("git.changes_wip.stash_changes")} aria-label={tr!("git.changes_wip.stash_changes_2")}
 				on:click={move |app: &mut Tern, _| dialog::open(app, &o, Form::Stash)}><i:stash/></button>
 		);
 	}
@@ -156,8 +157,8 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 	if !dirty {
 		Empty::default()
 			.icon(Icon::Check)
-			.title("Working tree clean")
-			.body("Nothing to commit. Edits, new files and deletions show up here as you make them.")
+			.title(tr!("git.changes_wip.working_tree_clean"))
+			.body(tr!("git.changes_wip.nothing_to_commit_edits_new_files"))
 			.skin(stencil_kit::EmptySkin {
 				root: "ki-empty",
 				icon: "ring",
@@ -176,10 +177,10 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 			<div class="ki-ghead">
 				if !phone {
 					<button ref=all class="ki-cb" class:on={f.all} class:some={!f.all && f.checked > 0}
-						title="Select all" aria-label="Select all" role="checkbox"
+						title={tr!("git.changes_wip.select_all")} aria-label={tr!("git.changes_wip.select_all")} role="checkbox"
 						aria-checked={if f.all { "true" } else if f.checked > 0 { "mixed" } else { "false" }}><i:check/></button>
 				}
-				<span class="ki-gtitle">"Unstaged"</span>
+				<span class="ki-gtitle">{tr!("git.changes_wip.unstaged")}</span>
 				<span class="ki-fn">{n.to_string()}</span>
 				<span class="grow"/>
 				<span ref=tools class="ki-gtools"/>
@@ -192,7 +193,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		let pick = Pick { root: origin.root.clone(), scope: Scope::Unstaged, only };
 		files::mount_counts(app, r.counts, &unstaged, Some(&pick));
 	} else {
-		ui!(&mut app.ui, r.counts => <span class="ki-none">"No unstaged changes"</span>);
+		ui!(&mut app.ui, r.counts => <span class="ki-none">{tr!("git.changes_wip.no_unstaged_changes")}</span>);
 	}
 	let unstaged = narrow(unstaged, only);
 	if let Some(all) = r.all {
@@ -218,10 +219,10 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		let k = checked.len();
 		let o = origin.clone();
 		ui!(&mut app.ui, r.tools =>
-			<button class="btn sm on" title="Stage the checked files" on:click={move |app: &mut Tern, _| {
+			<button class="btn sm on" title={tr!("git.changes_wip.stage_the_checked_files")} on:click={move |app: &mut Tern, _| {
 				git::run(app, &o, Op::Stage(checked.clone()));
 				app.render();
-			}}><i:plus/>{format!("Stage selected ({k})")}</button>
+			}}><i:plus/>{tr!("git.changes_wip.stage_selected_k", k = k)}</button>
 		);
 	}
 	if n > 0 {
@@ -229,13 +230,13 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		let o = origin.clone();
 		let ai = if phone {
 			ui!(&mut app.ui, r.tools =>
-				<button class="kp-pill ai tp-press tp-btn" title="Stage only the changes a description matches"
-					on:click={move |app: &mut Tern, _| super::sheets::ai_stage(app, sheet)}><i:sparkle/>"AI stage"</button>
+				<button class="kp-pill ai tp-press tp-btn" title={tr!("git.changes_wip.stage_only_the_changes_a_description")}
+					on:click={move |app: &mut Tern, _| super::sheets::ai_stage(app, sheet)}><i:sparkle/>{tr!("git.changes_wip.ai_stage")}</button>
 			)
 			.root
 		} else {
 			ui!(&mut app.ui, r.tools =>
-				<button class="icon-btn ki-aistage" title="AI stage… (stage only the changes a description matches)" aria-label="AI stage"
+				<button class="icon-btn ki-aistage" title={tr!("git.changes_wip.ai_stage_stage_only_the_changes")} aria-label={tr!("git.changes_wip.ai_stage")}
 					on:click={move |app: &mut Tern, _| dialog::open(app, &o, Form::AiStage)}><i:wand/></button>
 			)
 			.root
@@ -245,12 +246,15 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		}
 		let o = origin.clone();
 		let (op, label, title) = match only {
-			Some(kind) => (
-				Op::Stage(files::paths(&unstaged)),
-				format!("Stage {} {}", unstaged.len(), kind.as_str()),
-				format!("Stage every {} file", kind.as_str()),
-			),
-			None => (Op::StageAll, String::from("Stage all"), String::from("Stage every change")),
+			Some(kind) => {
+				let label = kind.label();
+				(
+					Op::Stage(files::paths(&unstaged)),
+					tr!("git.changes_wip.stage_count_label", count = unstaged.len(), label = &label),
+					tr!("git.changes_wip.stage_every_label_file", label = &label),
+				)
+			},
+			None => (Op::StageAll, tr!("git.changes_wip.stage_all").into_owned(), tr!("git.changes_wip.stage_every_change").into_owned()),
 		};
 		ui!(&mut app.ui, r.tools =>
 			<button class="btn sm kp-pill tp-press tp-btn" title={title} on:click={move |app: &mut Tern, _| {
@@ -268,7 +272,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		<section class="ki-sec ki-group staged">
 			<div class="ki-ghead">
 				<span class="ki-gdot"/>
-				<span class="ki-gtitle">"Staged"</span>
+				<span class="ki-gtitle">{tr!("git.changes_wip.staged")}</span>
 				<span class="ki-fn">{n.to_string()}</span>
 				<span class="grow"/>
 				<span ref=tools class="ki-gtools"/>
@@ -278,19 +282,22 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 	);
 	let only = f.only.staged;
 	if n == 0 {
-		ui!(&mut app.ui, r.counts => <span class="ki-none">"Stage files to include them in the next commit"</span>);
+		ui!(&mut app.ui, r.counts => <span class="ki-none">{tr!("git.changes_wip.stage_files_to_include_them_in")}</span>);
 		return;
 	}
 	let pick = Pick { root: origin.root.clone(), scope: Scope::Staged, only };
 	files::mount_counts(app, r.counts, &staged, Some(&pick));
 	let staged = narrow(staged, only);
 	let (op, label, title) = match only {
-		Some(kind) => (
-			Op::Unstage(files::paths(&staged)),
-			format!("Unstage {} {}", staged.len(), kind.as_str()),
-			format!("Unstage every {} file", kind.as_str()),
-		),
-		None => (Op::UnstageAll, String::from("Unstage all"), String::from("Unstage everything")),
+		Some(kind) => {
+			let label = kind.label();
+			(
+				Op::Unstage(files::paths(&staged)),
+				tr!("git.changes_wip.unstage_count_label", count = staged.len(), label = &label),
+				tr!("git.changes_wip.unstage_every_label_file", label = &label),
+			)
+		},
+		None => (Op::UnstageAll, tr!("git.changes_wip.unstage_all").into_owned(), tr!("git.changes_wip.unstage_everything").into_owned()),
 	};
 	ui!(&mut app.ui, r.tools =>
 		<button class="btn sm kp-pill tp-press tp-btn" title={title} on:click={move |app: &mut Tern, _| {
@@ -334,10 +341,10 @@ fn mount_staging(app: &mut Tern, sheet: Sheet, parent: NodeId, s: &Staging) {
 	match &s.done {
 		None => {
 			ui!(ui, r.ic => <span class="ki-spin"/>);
-			ui.set_text(r.title, &format!("Staging with AI · {quoted}"));
+			ui.set_text(r.title, &tr!("git.changes_wip.staging_with_ai_quoted", quoted = &quoted));
 			ui.add_class(r.card, "run");
-			ui.set_attr(r.x, "title", "Cancel");
-			ui.set_attr(r.x, "aria-label", "Cancel AI staging");
+			ui.set_attr(r.x, "title", tr!("git.changes_wip.cancel"));
+			ui.set_attr(r.x, "aria-label", tr!("git.changes_wip.cancel_ai_staging"));
 			if let Some(p) = sheet.panel_mut(app) {
 				p.stage_line = Some(r.sub);
 				p.stage_text.clear();
@@ -363,25 +370,25 @@ fn mount_staging(app: &mut Tern, sheet: Sheet, parent: NodeId, s: &Staging) {
 						}
 						touch::haptic(app, Haptic::Light);
 						app.render();
-					}}>"Undo"</button>
+					}}>{tr!("git.changes_wip.undo")}</button>
 				)
 				.root;
 				app.ui.insert_before(r.card, undo, Some(r.x));
 			}
 			let ui = &mut app.ui;
-			ui.set_attr(r.x, "title", "Dismiss");
-			ui.set_attr(r.x, "aria-label", "Dismiss");
+			ui.set_attr(r.x, "title", tr!("git.changes_wip.dismiss"));
+			ui.set_attr(r.x, "aria-label", tr!("git.changes_wip.dismiss"));
 			return;
 		},
 		Some(Err(error)) => {
 			ui!(ui, r.ic => <span class="ico-w">{Icon::Warn}</span>);
-			ui.set_text(r.title, "AI staging failed");
+			ui.set_text(r.title, &tr!("git.changes_wip.ai_staging_failed"));
 			ui.set_text(r.sub, error);
 			ui.add_class(r.card, "err");
 		},
 	}
-	ui.set_attr(r.x, "title", "Dismiss");
-	ui.set_attr(r.x, "aria-label", "Dismiss");
+	ui.set_attr(r.x, "title", tr!("git.changes_wip.dismiss"));
+	ui.set_attr(r.x, "aria-label", tr!("git.changes_wip.dismiss"));
 }
 
 /// Writes the running AI staging's progress line into `sheet`'s banner.
@@ -408,8 +415,7 @@ pub fn sync_progress(app: &mut Tern, sheet: Sheet) {
 
 /// The in-progress operation banner.
 fn mount_operation(app: &mut Tern, parent: NodeId, op: &Operation) {
-	let kind = op.kind.as_str();
-	let title = format!("{}{} in progress", kind[..1].to_uppercase(), &kind[1..]);
+	let title = tr!("git.changes_wip.value_in_progress", value = fmt::capitalize(&op.kind.label()));
 	let r = ui!(&mut app.ui, parent =>
 		<section class="ki-sec ki-conf ki-op">
 			<div class="ttl"><i:warn/>{title}</div>
@@ -417,12 +423,9 @@ fn mount_operation(app: &mut Tern, parent: NodeId, op: &Operation) {
 		</section>
 	);
 	let text = if op.conflicts.is_empty() {
-		String::from("All conflicts resolved — commit to finish.")
+		tr!("git.changes_wip.all_conflicts_resolved_commit_to_finish").into_owned()
 	} else {
-		format!(
-			"{} to resolve: stage a file to mark it resolved.",
-			fmt::count(op.conflicts.len(), "conflicted file", "conflicted files")
-		)
+		tr!("git.changes_wip.count_to_resolve_stage_a_file", count = op.conflicts.len())
 	};
 	app.ui.set_text(r.sub, &text);
 }

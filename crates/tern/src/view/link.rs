@@ -28,6 +28,7 @@
 //! mark in a ring, what Tern is doing, the host's address, state and who
 //! you are there, then Switch host… and Retry now in the thumb zone.
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, NodeId, PointerButton, TimerId, css::Property as P, ui};
 
@@ -153,7 +154,7 @@ pub fn mount(app: &mut Tern) {
 			</span>
 			<button ref=retry class="lk-retry tp-press tp-btn" type="button"
 				on:click={|app: &mut Tern, _| retry(app)}>
-				<span class="lk-busy" aria-hidden="true"/><span ref=retry_l class="lk-rl">"Retry"</span>
+				<span class="lk-busy" aria-hidden="true"/><span ref=retry_l class="lk-rl">{tr!("stage.link.retry")}</span>
 			</button>
 		</div>
 	);
@@ -165,7 +166,7 @@ pub fn mount(app: &mut Tern) {
 				<div class="lk-fail-tx">
 					<div class="lk-fail-hd">
 						<span ref=host class="lk-fail-t"/>
-						<span class="lk-fail-s">"disconnected"</span>
+						<span class="lk-fail-s">{tr!("stage.link.disconnected")}</span>
 						<span ref=ago class="lk-fail-ago"/>
 					</div>
 					<div ref=why class="lk-fail-b"/>
@@ -173,10 +174,10 @@ pub fn mount(app: &mut Tern) {
 			</div>
 			<div class="lk-fail-acts">
 				<button class="lk-q tp-press tp-btn" type="button"
-					on:click={|app: &mut Tern, _| details(app)}>"Details"</button>
+					on:click={|app: &mut Tern, _| details(app)}>{tr!("stage.link.details")}</button>
 				<button ref=again class="lk-p tp-press tp-btn" type="button"
 					on:click={|app: &mut Tern, _| retry(app)}>
-					<span class="lk-busy" aria-hidden="true"/><span ref=again_l class="lk-rl">"Retry"</span>
+					<span class="lk-busy" aria-hidden="true"/><span ref=again_l class="lk-rl">{tr!("stage.link.retry")}</span>
 				</button>
 			</div>
 		</div>
@@ -280,7 +281,10 @@ pub fn sync(app: &mut Tern) {
 	let failed = match &state {
 		HostState::Failed(error) => Some(error.clone()),
 		HostState::Reconnecting { error, .. } if lost_ms >= FAIL_MS => Some(error.clone()),
-		_ if lost_ms >= FAIL_MS => Some(format!("No answer for {}", elapsed(lost_ms))),
+		_ if lost_ms >= FAIL_MS => Some(tr!(
+			"stage.link.no_answer_for",
+			elapsed_lost_ms = elapsed(lost_ms),
+		)),
 		_ => None,
 	};
 	let attempt = match state {
@@ -321,7 +325,7 @@ fn elapsed(ms: f64) -> String {
 	if secs < 60 {
 		format!("{secs}s")
 	} else {
-		format!("{}m {:02}s", secs / 60, secs % 60)
+		tr!("stage.link.m_s", secs_60 = secs / 60, secs_60_2 = format!("{:02}", secs % 60))
 	}
 }
 
@@ -359,13 +363,21 @@ fn show(app: &mut Tern, want: Option<Shown>) {
 	let failing = w.failed.is_some();
 	ui.set_attr(n.pill, "hidden", failing);
 	if !failing {
-		ui.set_text(n.say, &format!("Reconnecting to {}", w.name));
+		ui.set_text(n.say, &tr!("stage.link.reconnecting_to", w_name = w.name.as_str()));
 		let meta = w.attempt.map_or_else(
 			|| elapsed(w.secs as f64 * 1000.0),
-			|a| format!("try {a} · {}", elapsed(w.secs as f64 * 1000.0)),
+			|a| tr!(
+				"stage.link.try",
+				a = a,
+				value_2 = elapsed(w.secs as f64 * 1000.0),
+			),
 		);
 		ui.set_text(n.meta, &meta);
-		ui.set_attr(n.pill, "aria-label", format!("Reconnecting to {}, {meta}", w.name));
+		ui.set_attr(n.pill, "aria-label", tr!(
+			"stage.link.reconnecting_to_2",
+			w_name = w.name.as_str(),
+			meta = AsRef::<str>::as_ref(&meta),
+		));
 	}
 	// The failure banner, until swiped away.
 	ui.set_attr(n.fail, "hidden", !failing || w.hid);
@@ -373,23 +385,31 @@ fn show(app: &mut Tern, want: Option<Shown>) {
 		ui.set_text(n.host, &w.name);
 		ui.set_text(n.ago, &elapsed(w.secs as f64 * 1000.0));
 		ui.set_text(n.why, why);
-		ui.set_attr(n.fail, "aria-label", format!("{} disconnected: {why}", w.name));
+		ui.set_attr(n.fail, "aria-label", tr!(
+			"stage.link.disconnected_2",
+			w_name = w.name.as_str(),
+			why = AsRef::<str>::as_ref(&why),
+		));
 	}
 	for (b, l) in [(n.retry, n.retry_l), (n.again, n.again_l)] {
 		ui.toggle_class(b, "busy", w.busy);
 		ui.set_attr(b, "aria-busy", if w.busy { "true" } else { "false" });
-		ui.set_text(l, if w.busy { "Retrying…" } else { "Retry" });
+		ui.set_text(l, &if w.busy { tr!("stage.link.retrying") } else { tr!("stage.link.retry") });
 	}
 	// The held keys.
 	ui.set_attr(n.keys, "hidden", w.held == 0);
 	if w.held > 0 {
-		let keys = if w.held == 1 {
-			String::from("1 key")
-		} else {
-			format!("{} keys", w.held)
-		};
-		ui.set_text(n.count, &format!("Typing waits for {} · {keys}", w.name));
-		ui.set_attr(n.keys, "aria-label", format!("{keys} wait for {}: send or drop them", w.name));
+		let keys = tr!("stage.link.held_keys", count = w.held);
+		ui.set_text(n.count, &tr!(
+			"stage.link.typing_waits_for",
+			w_name = w.name.as_str(),
+			keys = &keys,
+		));
+		ui.set_attr(n.keys, "aria-label", tr!(
+			"stage.link.wait_for_send_or_drop_them",
+			keys = &keys,
+			w_name = w.name.as_str(),
+		));
 	}
 	let fails_now = failing && was.as_ref().is_none_or(|v| v.failed.is_none());
 	app.phone_ui.link.shown = want;
@@ -461,13 +481,9 @@ fn keys_menu(app: &mut Tern, ev: &mut Event) {
 	touch::haptic(app, Haptic::Selection);
 	let r = app.ui.rect(app.phone_ui.link.nodes.keys);
 	let pane = w.pane;
-	let drop = if w.held == 1 {
-		String::from("Drop 1 key")
-	} else {
-		format!("Drop {} keys", w.held)
-	};
+	let drop = tr!("stage.link.drop_held_keys", count = w.held);
 	let items = vec![
-		stencil_kit::MenuItem::new("Send when back")
+		stencil_kit::MenuItem::new(tr!("stage.link.send_when_back"))
 			.lead(Icon::Send)
 			.on_click(|_: &mut Tern| {}),
 		stencil_kit::MenuItem::new(drop)
@@ -606,19 +622,19 @@ pub fn mount_cold(app: &mut Tern, hello: NodeId, before: NodeId) -> (NodeId, Nod
 	let c = ui!(ui, hello =>
 		<div class="hl-card hl-wait lk-cold" role="status" hidden>
 			<span class="lk-cold-ring" aria-hidden="true"><span ref=mark class="lk-cold-mark"/></span>
-			<h1 ref=title id="tn-hello-w" class="hl-t">"Connecting…"</h1>
-			<p ref=lead class="hl-lead">"Your sessions show here as soon as it answers."</p>
+			<h1 ref=title id="tn-hello-w" class="hl-t">{tr!("stage.link.connecting")}</h1>
+			<p ref=lead class="hl-lead">{tr!("stage.link.your_sessions_show_here_as_soon_as")}</p>
 			<dl class="lk-facts">
-				<div class="lk-fact"><dt>"Host"</dt><dd ref=addr/></div>
-				<div class="lk-fact"><dt>"Status"</dt><dd ref=state/></div>
-				<div ref=who_r class="lk-fact"><dt>"Signed in as"</dt><dd ref=who/></div>
+				<div class="lk-fact"><dt>{tr!("stage.link.host")}</dt><dd ref=addr/></div>
+				<div class="lk-fact"><dt>{tr!("stage.link.status")}</dt><dd ref=state/></div>
+				<div ref=who_r class="lk-fact"><dt>{tr!("stage.link.signed_in_as")}</dt><dd ref=who/></div>
 			</dl>
 			<div class="lk-cold-acts">
 				<button class="lk-q tp-press tp-btn" type="button"
-					on:click={|app: &mut Tern, _| Command::SwitchHost.run(app)}>"Switch host…"</button>
+					on:click={|app: &mut Tern, _| Command::SwitchHost.run(app)}>{tr!("stage.link.switch_host")}</button>
 				<button ref=retry class="lk-p tp-press tp-btn" type="button"
 					on:click={|app: &mut Tern, _| cold_retry(app)}>
-					<span class="lk-busy" aria-hidden="true"/><span ref=retry_l class="lk-rl">"Retry now"</span>
+					<span class="lk-busy" aria-hidden="true"/><span ref=retry_l class="lk-rl">{tr!("stage.link.retry_now")}</span>
 				</button>
 			</div>
 		</div>
@@ -668,12 +684,12 @@ fn sync_cold(app: &mut Tern) {
 		ui.style(n.mark)
 			.text(P::Background, &stencil_kit::avatar_background(&c.name));
 		let lead = if c.failed {
-			format!(
-				"{} didn't answer. Your sessions are still there; try again or pick another host.",
-				c.name
-			)
+			tr!("stage.link.host_no_answer", host = &c.name)
 		} else {
-			format!("Your sessions resume as soon as {} answers.", c.name)
+			tr!(
+				"stage.link.your_sessions_resume_as_soon_as_answers",
+				c_name = AsRef::<str>::as_ref(&c.name),
+			)
 		};
 		ui.set_text(n.lead, &lead);
 		ui.set_text(n.addr, &c.address);
@@ -685,10 +701,10 @@ fn sync_cold(app: &mut Tern) {
 		ui.set_attr(n.retry, "aria-busy", if c.failed { "false" } else { "true" });
 		ui.set_text(
 			n.retry_l,
-			if c.failed {
-				"Retry now"
+			&if c.failed {
+				tr!("stage.link.retry_now")
 			} else {
-				"Connecting…"
+				tr!("stage.link.connecting")
 			},
 		);
 		ui.toggle_class(n.root, "failed", c.failed);

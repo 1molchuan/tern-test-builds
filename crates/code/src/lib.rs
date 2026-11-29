@@ -87,6 +87,8 @@
 //! the box size has held for [`SETTLE_MS`], so size morphs never reflow per
 //! frame.
 
+mod i18n;
+
 mod atom;
 mod carets;
 pub mod cells;
@@ -773,7 +775,11 @@ impl CodeView {
 		let probe = "0".repeat(PROBE);
 		let r = ui!(ui, parent =>
 			<div class="ed-code" class:inline={layout == Layout::Inline} role="textbox" aria-multiline="true" spellcheck="false"
-				aria-label={if layout == Layout::Inline { "Code block" } else { "Editor" }}>
+				aria-label={if layout == Layout::Inline {
+					stencil_i18n::tr!("editor.code_block")
+				} else {
+					stencil_i18n::tr!("editor.editor")
+				}}>
 				<div ref=text class="ed-text" aria-hidden="true"/>
 				<span ref=probe class="ed-probe" aria-hidden="true">{probe}</span>
 				<div ref=bar class="ed-sbar" aria-hidden="true"/>

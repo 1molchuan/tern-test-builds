@@ -15,6 +15,7 @@
 //! `tern remote update` (with `sudo` for the system service), where it
 //! signs in and asks for the password.
 
+use stencil_i18n::tr;
 use std::collections::HashMap;
 
 use stencil_kit::ToastLevel;
@@ -129,13 +130,13 @@ pub fn start(app: &mut Tern, id: HostId) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			&format!("Could not update {name}"),
-			"Sign in to Stencil: Tern downloads the build with your account",
+			&tr!("blocks.hosts.could_not_update_name", name = stencil_i18n::Arg::display(&name)),
+			&tr!("blocks.hosts.sign_in_to_stencil_tern_downloads_the_build_with"),
 		);
 		return;
 	};
 	let wake = app.source_wake(crate::view::woken::Source::Hosts);
-	let status = Status::Running(String::from("Finding the newest build…"));
+	let status = Status::Running(tr!("blocks.hosts.finding_the_newest_build").into_owned());
 	let run = match HostUpdate::start(spec, service.target, access, wake) {
 		Ok(engine) => Run { engine: Some(engine), status },
 		Err(error) => {
@@ -174,8 +175,8 @@ pub fn apply(app: &mut Tern, id: HostId, events: Vec<UpdateEvent>) {
 			UpdateEvent::Installed(build) => {
 				stencil_kit::toast(
 					&mut app.ui,
-					&format!("Updated {name} to Tern {build}"),
-					"Its service starts again as the new build; your sessions there carry on",
+					&tr!("blocks.hosts.updated_name_to_tern_build", name = stencil_i18n::Arg::display(&name), build = stencil_i18n::Arg::display(&build)),
+					&tr!("blocks.hosts.its_service_starts_again_as_the_new_build_your"),
 				);
 				let version = build.split(' ').next().unwrap_or_default().to_owned();
 				Some(Status::Installed(version))
@@ -183,8 +184,8 @@ pub fn apply(app: &mut Tern, id: HostId, events: Vec<UpdateEvent>) {
 			UpdateEvent::Current(build) => {
 				stencil_kit::toast(
 					&mut app.ui,
-					&format!("{name} is up to date"),
-					&format!("It runs Tern {build}, the newest build"),
+					&tr!("blocks.hosts.name_is_up_to_date", name = stencil_i18n::Arg::display(&name)),
+					&tr!("blocks.hosts.it_runs_tern_build_the_newest_build", build = stencil_i18n::Arg::display(&build)),
 				);
 				None
 			},
@@ -192,7 +193,7 @@ pub fn apply(app: &mut Tern, id: HostId, events: Vec<UpdateEvent>) {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
-					&format!("Could not update {name}"),
+					&tr!("blocks.hosts.could_not_update_name", name = stencil_i18n::Arg::display(&name)),
 					&why,
 				);
 				Some(Status::Failed(why))
@@ -223,11 +224,11 @@ pub fn apply(app: &mut Tern, id: HostId, events: Vec<UpdateEvent>) {
 /// The row's line while the host downloads `build`.
 fn downloading(build: &str, downloaded: u64, size: u64) -> String {
 	if downloaded == 0 || size == 0 {
-		return format!("Downloading Tern {build} there…");
+		return tr!("blocks.hosts.downloading_tern_build_there", build = stencil_i18n::Arg::display(&build));
 	}
 	#[expect(clippy::cast_precision_loss, reason = "sizes in MB for people")]
 	let (done, total) = (downloaded as f64 / 1e6, size as f64 / 1e6);
-	format!("Downloading Tern {build} there: {done:.1} of {total:.1} MB")
+	tr!("blocks.hosts.downloading_tern_build_there_done_of_total_mb", build = stencil_i18n::Arg::display(&build), done = format!("{done:.1}"), total = format!("{total:.1}"))
 }
 
 /// What the row says under the host's name for `status`.
@@ -235,8 +236,8 @@ pub fn describe(status: &Status) -> String {
 	match status {
 		Status::Running(note) => note.clone(),
 		Status::Installed(version) => {
-			format!("Installed Tern {version}; its service is starting again")
+			tr!("blocks.hosts.installed_tern_version_its_service_is_starting_again", version = stencil_i18n::Arg::display(&version))
 		},
-		Status::Failed(why) => format!("Update failed: {why}"),
+		Status::Failed(why) => tr!("blocks.hosts.update_failed_why", why = stencil_i18n::Arg::display(&why)),
 	}
 }

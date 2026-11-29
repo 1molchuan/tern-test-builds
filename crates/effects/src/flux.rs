@@ -71,7 +71,7 @@ pub(crate) fn register() {
 fn parse(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 	let heat = css_grammar::number(input)?;
 	if !(0.0..=1.0).contains(&heat) {
-		return invalid("flux heat must be between 0 and 1");
+		return invalid(stencil_i18n::tr!("css.flux-heat", function = "flux"));
 	}
 	input.expect_comma()?;
 	let from = css_grammar::color(input)?;

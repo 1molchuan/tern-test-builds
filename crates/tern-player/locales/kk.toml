@@ -1,0 +1,17 @@
+[web]
+no_player = "tern-player: іске қосатын ойнатқыш жоқ"
+corrupt_keyframe = "Негізгі кадр бүлінген: {error}"
+
+[render]
+empty_clip = "Клип бос"
+bad_header = "Тақырып: {error}"
+unsupported_version = "Бұл ompcast v2 клипі емес"
+bad_size = "Өлшемі жарамсыз"
+malformed_event = "{index} оқиғасының пішімі жарамсыз"
+bad_event = "{index} оқиғасы: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: белгісіз аргумент {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: GPU жоқ: {error}"
+time_error = "render: {time} мс тұсында: {error}"
+result = "{path} ({width}×{height} CSS px, тақта: {pane_width}×{pane_height})"

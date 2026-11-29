@@ -560,7 +560,7 @@ fn parse(input: &mut Parser<'_>) -> PResult<Value> {
 			"poof" => ParticleKind::Poof,
 			"sparks" => ParticleKind::Sparks,
 			"confetti" => ParticleKind::Confetti,
-			_ => return invalid("unknown particle distribution"),
+			_ => return invalid(stencil_i18n::tr!("css.particle-distribution")),
 		};
 		i.expect_comma()?;
 		let seed = grammar::unsigned(i)?;

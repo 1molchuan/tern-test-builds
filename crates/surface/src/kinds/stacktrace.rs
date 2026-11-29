@@ -41,6 +41,7 @@ use std::{fmt::Write as _, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_highlight::{Grammar, Spans};
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
 
@@ -368,8 +369,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		size: "sm",
 		..Look::default()
 	});
-	ui.set_attr(dom.copy, "title", "Copy trace");
-	ui.set_attr(dom.copy, "aria-label", "Copy trace");
+	ui.set_attr(dom.copy, "title", tr!("stacktrace.copy_trace"));
+	ui.set_attr(dom.copy, "aria-label", tr!("stacktrace.copy_trace"));
 	// Body.
 	ui.clear_children(dom.body);
 	s.rows = vec![None; n];
@@ -557,7 +558,7 @@ fn draw_split<A: 'static>(ui: &mut Ui<A>, body: NodeId, data: &Data, s: &mut Tra
 	}
 	let code_el = div(ui, split, "sf-st-code");
 	let empty = div(ui, code_el, "sf-st-nocode");
-	ui.append_text(empty, "No source for this frame");
+	ui.append_text(empty, &tr!("stacktrace.no_source_for_this_frame"));
 	for (i, f) in data.frames.iter().enumerate() {
 		let Some(c) = &f.code else { continue };
 		let pane = div(ui, code_el, "sf-st-pane");

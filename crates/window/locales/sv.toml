@@ -1,0 +1,62 @@
+[bundle]
+executable = "{path} pekar inte på någon körbar fil"
+helper = "{helper} behöver en körbar fil: --helper PATH"
+icon = "dokumentikon {path}: {error}"
+not_a_bundle = "{path} finns men är inget appaket"
+not_a_file = "är ingen fil"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} tar inga argument"
+associate_done = "{app}: {done} {name} ({id}) för den här användaren:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  mappar"
+associate_handler = "  standardhanterare för {scheme}://: {answer}"
+associate_nothing = "{app}: inget att göra med {verb}"
+associate_terminal = "  terminalemulator"
+associate_unavailable = "{verb}: byggd utan funktionen `associations`"
+bundle_argument = "bundle: oväntat argument {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: hittar inte den körbara filen: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: appikonen bäddas bara in i macOS-byggen. Ange ikonens .icns-fil med --icns FILE"
+bundle_macos_only = "bundle: appaket innehåller en körbar fil för macOS. Ange macOS-bygget med --exe PATH"
+bundle_written = "{app}: skrev {path} ({id} {version})"
+current_handler = "den här appen"
+failure = "{app}: {error}"
+help_arguments = "help tar inga argument, men fick {arguments}"
+missing_flag_value = "{flag} kräver ett värde"
+other_handler = "en annan app (eller ingen)"
+registered = "registrerad"
+unregistered = "inte registrerad"
+usage = "användning: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
+usage_failure = "{name}: {msg}\nse `{name} {topic}`"
+
+[control]
+no_channel = "{line}: det här fönstret har ingen styrkanal"
+no_extension = "inget tillägg kör `{set}` i det här fönstret"
+no_other_window = "den här värden har inget annat fönster"
+unknown_extension_command = "{head}: inget kommando i det här tillägget"
+
+[gpu]
+preference = "STENCIL_GPU={value}: förväntade `high-performance`, `low-power` eller `cpu`"
+rendering_on = "stencil-window: renderar med {gpu}"
+timestamps_unavailable = "stencil-window: GPU-tidsstämplar är inte tillgängliga; rapporterar bara CPU-data"
+unavailable = "ingen GPU: {error}"
+
+[grammar]
+argument_missing = "{command}: argument saknas"
+arity = "{command}: förväntat antal argument: {n}, angivet antal: {count}"
+bad_number = "{command}: ogiltigt tal: {text}"
+expected_alternatives = "förväntade {rest} eller {last}"
+expected_nothing = "förväntade inget"
+expected_number = "{command}: förväntade ett tal för {what}, fick {got}"
+expected_one = "förväntade {last}"
+expected_switch = "{command}: förväntade on|off, fick {value}"
+invalid_argument = "{command}<{name}>: {error} (fick {text})"
+nothing = "inget"
+unterminated_string = "oavslutad sträng"
+
+[hung_gpu]
+invalid_list = "`hung` är inte en lista"
+invalid_name = "inte ett namn"

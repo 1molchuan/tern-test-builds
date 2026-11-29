@@ -418,6 +418,11 @@ mod tests {
 				op:     Op::Stage(vec!["a".into()]),
 				result: Ok(Outcome {
 					message: "ok".into(),
+					commit:  Some(crate::ops::CommitOutcome {
+						id: "b".into(),
+						amend: false,
+						push: Some(true),
+					}),
 					record:  Some(Record::Head {
 						before: "a".into(),
 						after:  "b".into(),

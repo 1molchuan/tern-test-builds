@@ -1,0 +1,182 @@
+[action]
+cancel = "Άκυρο"
+close = "Κλείσιμο"
+
+[avatar]
+account = "Λογαριασμός"
+
+[breadcrumbs]
+label = "Ίχνος διαδρομής"
+options_for = "Επιλογές για {item}"
+overflow = "Περισσότερα ίχνη διαδρομής"
+
+[browser]
+address = "Διεύθυνση"
+address_prompt = "Αναζήτηση ή εισαγωγή διεύθυνσης"
+blank_help = "Πληκτρολόγησε μια διεύθυνση ή αναζήτηση παραπάνω"
+loading = "Φόρτωση…"
+loads_from = "Φορτώνεται από {via}"
+new_page = "Νέα σελίδα"
+open_default = "Άνοιγμα στον προεπιλεγμένο περιηγητή"
+open_external = "Άνοιγμα στον προεπιλεγμένο περιηγητή"
+predictions = "Προβλεπόμενες αναζητήσεις"
+reload = "Επαναφόρτωση"
+reloading = "{error} Επαναφόρτωση…"
+security_key = "Αυτή η σελίδα ζήτησε κλειδί ασφαλείας ή κλειδί πρόσβασης, το οποίο δεν μπορεί να χρησιμοποιηθεί εδώ."
+stop = "Διακοπή"
+toolbar = "Περιηγητής"
+website_data = "Δεδομένα ιστότοπου: {label}"
+
+[caret]
+bar = "Μπάρα"
+blaze = "Λάμψη"
+block = "Μπλοκ"
+boom = "Μπουμ"
+box_boom = "Μπουμ πλαισίου"
+box_ripple = "Κυματισμός πλαισίου"
+comet = "Κομήτης"
+echo = "Ηχώ"
+off = "Ανενεργό"
+ripple = "Κυματισμός"
+soft = "Απαλό"
+sparks = "Σπίθες"
+underline = "Υπογράμμιση"
+warp = "Στρέβλωση"
+
+[cell]
+expected = "px (2, -1) ή ένα ποσοστό («20%»)"
+invalid = "αναμενόταν ακέραιο px (2, -1) ή ποσοστό (20%)"
+
+[color]
+colors = "Χρώματα"
+custom = "Προσαρμοσμένο χρώμα"
+custom_help = "Προσαρμοσμένο χρώμα  {horizontal} απόχρωση · {vertical} σκιά"
+hex = "Χρώμα Hex"
+none = "Κανένα"
+picker = "Χρώμα"
+recent = "Πρόσφατα"
+recent_colors = "Πρόσφατα χρώματα"
+swatches = "Δείγματα"
+
+[completion]
+more = "{count} ακόμη · πληκτρολόγησε για περιορισμό"
+
+[drag]
+canceled = "Η μεταφορά ακυρώθηκε"
+complete = "Η απόθεση ολοκληρώθηκε"
+
+[field]
+clear = "Καθαρισμός"
+decrease = "Μείωση"
+filter = "Φίλτρο"
+increase = "Αύξηση"
+
+[form]
+required = "Απαιτείται"
+
+[grid]
+cell_value = "Τιμή κελιού"
+select_all = "Επιλογή όλων"
+
+[json_tree]
+array = "Πίνακας({count})"
+copy_path = "Αντιγραφή διαδρομής"
+copy_value = "Αντιγραφή τιμής"
+show_more = "Εμφάνιση {count} ακόμη (απομένουν {left})"
+
+[key]
+command = "Εντολή"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Πίσω"
+forward = "Μπροστά"
+
+[pager]
+first = "Πρώτη σελίδα"
+last = "Τελευταία σελίδα"
+next = "Επόμενη σελίδα"
+numbered = "{label} {number}"
+page = "Σελίδα"
+previous = "Προηγούμενη σελίδα"
+range = "{first, number} – {last, number} από {total, number}"
+
+[palette]
+name = "Παλέτα εντολών"
+
+[prefs]
+add_shortcut = "Προσθήκη συντόμευσης"
+add_shortcut_for = "Προσθήκη συντόμευσης για {label}"
+back_to = "Επιστροφή στο {title}"
+changed = "Άλλαξε από την προεπιλογή"
+changed_count = "{count} άλλαξαν από την προεπιλογή"
+changed_default = "Άλλαξε από την προεπιλογή: {default}"
+close = "Κλείσιμο {title}"
+decrease = "Μείωση {label}"
+disabled_page = "{title} · {reason}"
+done = "Έγινε"
+eyebrow = "{index} · {title}"
+hidden = "Κρυφό"
+increase = "Αύξηση {label}"
+label_value = "{label}: {value}"
+open_section = "Άνοιγμα {page} στη {section}"
+pages = "Σελίδες"
+remove_shortcut = "Αφαίρεση {name}"
+remove_shortcut_from = "Αφαίρεση {name} από {label}"
+reorder = "Σύρετε για αναδιάταξη"
+reset = "Επαναφορά"
+reset_default = "Επαναφορά στην προεπιλογή"
+search = "Αναζήτηση ρυθμίσεων"
+search_count = "Αναζήτηση · {count} {count, plural, one {ρύθμιση} other {ρυθμίσεις}}"
+search_hint = "Δοκίμασε μια πιο σύντομη λέξη ή το όνομα μιας σελίδας."
+search_matches = "Ρυθμίσεις που ταιριάζουν με “{query}”"
+search_none = "Καμία ρύθμιση δεν ταιριάζει με “{query}”"
+shortcut_prompt = "Πληκτρολόγησε μια συντόμευση"
+shortcuts_changed = "Άλλαξαν από τις προεπιλογές"
+shortcuts_restore = "Επαναφορά των προεπιλεγμένων συντομεύσεων"
+shortcuts_restore_for = "Επαναφορά των προεπιλεγμένων συντομεύσεων για {label}"
+suggestions = "Προτάσεις"
+suggestions_for = "Προτάσεις για {label}"
+type_value = "Πληκτρολόγησε {label}"
+
+[search]
+label = "Αναζήτηση"
+no_matches = "Δεν βρέθηκαν αντιστοιχίσεις"
+prompt = "Αναζήτηση…"
+
+[select]
+no_options = "Καμία επιλογή"
+prompt = "Επιλογή…"
+show_suggestions = "Εμφάνιση προτάσεων"
+
+[slider]
+labeled_maximum = "{label}, μέγιστο"
+labeled_minimum = "{label}, ελάχιστο"
+maximum = "Μέγιστο"
+milliseconds = "{value} ms"
+minimum = "Ελάχιστο"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  Διπλό κλικ για επαναφορά"
+resize = "Αλλαγή μεγέθους"
+
+[status]
+done = "Έγινε"
+idle = "Σε αναμονή"
+live = "Ζωντανά"
+status = "Κατάσταση"
+
+[tabs]
+close = "Κλείσιμο {tab}"
+
+[tree]
+collapse = "Σύμπτυξη"
+expand = "Ανάπτυξη"

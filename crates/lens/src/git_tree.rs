@@ -42,22 +42,22 @@ type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
 
 /// Git's working tree, refs and remotes.
 pub const FAMILY: Family = Family {
-	title: "Git",
+	title_key: "families.git",
 	lenses: &[
-		Builtin { id: "git.status", name: "Status", commands: "git status" },
-		Builtin { id: "git.diff", name: "Diffs", commands: "git diff" },
-		Builtin { id: "git.branch", name: "Branches", commands: "git branch" },
-		Builtin { id: "git.tag", name: "Tags", commands: "git tag" },
-		Builtin { id: "git.remote", name: "Remotes", commands: "git remote -v" },
+		Builtin { id: "git.status", name_key: "builtins.git_status_name", commands_key: "builtins.git_status_commands" },
+		Builtin { id: "git.diff", name_key: "builtins.git_diff_name", commands_key: "builtins.git_diff_commands" },
+		Builtin { id: "git.branch", name_key: "builtins.git_branch_name", commands_key: "builtins.git_branch_commands" },
+		Builtin { id: "git.tag", name_key: "builtins.git_tag_name", commands_key: "builtins.git_tag_commands" },
+		Builtin { id: "git.remote", name_key: "builtins.git_remote_name", commands_key: "builtins.git_remote_commands" },
 		Builtin {
 			id:       "git.transfer",
-			name:     "Fetch and push",
-			commands: "git fetch, git pull, git push, git clone",
+			name_key:     "builtins.git_transfer_name",
+			commands_key: "builtins.git_transfer_commands",
 		},
 		Builtin {
 			id:       "git.files",
-			name:     "Tracked files",
-			commands: "git ls-files, git ls-tree -r",
+			name_key:     "builtins.git_files_name",
+			commands_key: "builtins.git_files_commands",
 		},
 	],
 	open,
@@ -234,11 +234,11 @@ pub fn open(cmd: &Command<'_>) -> Option<Box<dyn Lens>> {
 
 /// Status areas in display order: title, key and tone of the section.
 const AREAS: [(&str, &str, &str); 5] = [
-	("Conflicts", "conflicts", "error"),
-	("Staged", "staged", "success"),
-	("Unstaged", "unstaged", "warning"),
-	("Untracked", "untracked", "muted"),
-	("Ignored", "ignored", "muted"),
+	("git_tree.conflicts_section", "conflicts", "error"),
+	("git_tree.staged_section", "staged", "success"),
+	("git_tree.unstaged_section", "unstaged", "warning"),
+	("git_tree.untracked_section", "untracked", "muted"),
+	("git_tree.ignored_section", "ignored", "muted"),
 ];
 const CONFLICTS: usize = 0;
 const STAGED: usize = 1;
@@ -563,16 +563,16 @@ fn head_row(head: &Head) -> Option<Node> {
 	}
 	let mut c = vec![json!({"k": "icon", "p": {"name": "branch"}}), build::text(spans)];
 	if head.detached {
-		c.push(build::badge("detached", "warning"));
+		c.push(build::badge(stencil_i18n::tr!("git_tree.detached"), "warning"));
 	}
 	if head.ahead > 0 {
-		c.push(build::badge(format!("ahead {}", head.ahead), "success"));
+		c.push(build::badge(stencil_i18n::tr!("git_tree.ahead", count = head.ahead), "success"));
 	}
 	if head.behind > 0 {
-		c.push(build::badge(format!("behind {}", head.behind), "warning"));
+		c.push(build::badge(stencil_i18n::tr!("git_tree.behind", count = head.behind), "warning"));
 	}
 	if head.gone {
-		c.push(build::badge("upstream gone", "error"));
+		c.push(build::badge(stencil_i18n::tr!("git_tree.upstream_gone"), "error"));
 	}
 	Some(build::row(c))
 }
@@ -633,7 +633,7 @@ fn status_view(s: &Status, cwd: Option<&Path>) -> Node {
 				.collect(),
 		));
 	}
-	for ((title, key, tone), entries) in AREAS.iter().zip(&s.sections) {
+	for ((title_key, key, tone), entries) in AREAS.iter().zip(&s.sections) {
 		if entries.is_empty() {
 			continue;
 		}
@@ -653,11 +653,11 @@ fn status_view(s: &Status, cwd: Option<&Path>) -> Node {
 			})
 			.collect();
 		let head =
-			vec![build::span(*title, "strong"), build::span(format!(" {}", entries.len()), "muted")];
+			vec![build::span(stencil_i18n::tr!(title_key), "strong"), build::span(format!(" {}", entries.len()), "muted")];
 		c.push(build::section(head, capped(items)).key(*key).tone(tone));
 	}
 	if s.clean {
-		c.push(build::text(vec![build::span("Nothing to commit, working tree clean", "success")]));
+		c.push(build::text(vec![build::span(stencil_i18n::tr!("git_tree.nothing_to_commit_working_tree_clean"), "success")]));
 	}
 	build::col(c)
 }
@@ -705,7 +705,7 @@ impl FileDiff {
 		} else if !self.hunks.is_empty() {
 			vec![build::diff(self.hunks.as_str(), Some(self.path.as_str()))]
 		} else if self.binary {
-			vec![build::text(vec![build::span("Binary file", "muted")])]
+			vec![build::text(vec![build::span(stencil_i18n::tr!("git_tree.binary_file"), "muted")])]
 		} else {
 			Vec::new()
 		};
@@ -1066,7 +1066,7 @@ fn branch_item(marker: &str, t: &str) -> Item {
 		..Item::default()
 	};
 	if marker == "+ " {
-		item.detail.push(build::span("worktree ", "info"));
+		item.detail.push(build::span(stencil_i18n::tr!("git_tree.worktree"), "info"));
 	}
 	if let Some(target) = rest.strip_prefix("-> ") {
 		item
@@ -1109,7 +1109,7 @@ fn branch_item(marker: &str, t: &str) -> Item {
 				.push(build::span(format!(" ↓{}", head.behind), "warning"));
 		}
 		if head.gone {
-			item.value.push(build::span(" gone", "error"));
+			item.value.push(build::span(stencil_i18n::tr!("git_tree.gone"), "error"));
 		}
 	}
 	item.detail.push(build::span(sha, "muted"));
@@ -1187,9 +1187,9 @@ fn remote(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node
 		return None;
 	}
 	let cols = vec![
-		Col::new("name", "Name"),
-		Col { grow: 1.0, ..Col::new("url", "URL") },
-		Col::new("dir", "Direction"),
+		Col::new("name", stencil_i18n::tr!("git_tree.name")),
+		Col { grow: 1.0, ..Col::new("url", stencil_i18n::tr!("git_tree.url")) },
+		Col::new("dir", stencil_i18n::tr!("git_tree.direction")),
 	];
 	let rows = rows
 		.iter()
@@ -1319,7 +1319,7 @@ impl RefUpdate {
 			'-' => ("deleted".into(), "muted"),
 			't' => ("tag update".into(), "info"),
 			'!' => ("rejected".into(), "error"),
-			'=' => ("up to date".into(), "muted"),
+			'=' => (stencil_i18n::tr!("git_tree.up_to_date").into_owned(), "muted"),
 			_ => ("updated".into(), "info"),
 		}
 	}
@@ -1401,11 +1401,11 @@ fn transfer(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Nod
 	}
 	if !refs.is_empty() {
 		let cols = vec![
-			Col::new("state", "State"),
-			Col::new("change", "Change"),
-			Col::new("from", "From"),
-			Col { grow: 1.0, ..Col::new("to", "To") },
-			Col::new("reason", "Reason"),
+			Col::new("state", stencil_i18n::tr!("git_tree.state")),
+			Col::new("change", stencil_i18n::tr!("git_tree.change")),
+			Col::new("from", stencil_i18n::tr!("git_tree.from")),
+			Col { grow: 1.0, ..Col::new("to", stencil_i18n::tr!("git_tree.to")) },
+			Col::new("reason", stencil_i18n::tr!("git_tree.reason")),
 		];
 		let rows = refs
 			.iter()
@@ -1533,9 +1533,8 @@ fn files(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> 
 	}
 	let open_all = paths.len() <= 200;
 	let cwd = ctx.cwd.as_deref();
-	let noun = if paths.len() == 1 { "file" } else { "files" };
 	let mut c = vec![
-		build::text(vec![build::span(format!("{} {noun}", paths.len()), "muted")]),
+		build::text(vec![build::span(stencil_i18n::tr!("counts.files", count = paths.len()), "muted")]),
 		build::tree(
 			roots
 				.into_iter()

@@ -177,7 +177,10 @@ impl Daemon {
 		{
 			self.resume_reading();
 			self.restart_plugins();
-			return Err(format!("cannot save the canvases: {error}"));
+			return Err(stencil_i18n::tr!(
+				"daemon.server_handoff.save_canvases",
+				error = stencil_i18n::Arg::display(&error),
+			));
 		}
 		// From here this image no longer reaps the plugins' processes.
 		let children = self.hand_over_children();

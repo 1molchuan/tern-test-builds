@@ -80,10 +80,40 @@ impl Daemon {
 			});
 			let switches = plugins::switches(settings);
 			let clock = Clock::default();
-			self.hubs.plugins = Some(Runtime::load(paths, switches, wake, clock));
+			let locale = self
+				.hubs
+				.plugin_locale
+				.clone()
+				.unwrap_or_else(stencil_i18n::active_locale);
+			self.hubs.plugins = Some(stencil_i18n::with_locale(locale, || {
+				Runtime::load(paths, switches, wake, clock)
+			}));
 		}
 		#[cfg(not(hosts))]
 		let _ = settings;
+	}
+
+	/// Applies window `from`'s resolved locale to current and future host
+	/// plugins. As with surface settings, another machine's window cannot
+	/// override the locale while a local window is attached.
+	pub(super) fn set_plugin_locale(&mut self, from: u64, locale: stencil_i18n::Locale) {
+		#[cfg(hosts)]
+		{
+			let window = self
+				.clients
+				.get(&from)
+				.is_some_and(|c| c.conn.kind.is_window() && !c.key.closed);
+			if !window || !self.sets_looks(from) || self.hubs.plugin_locale.as_ref() == Some(&locale)
+			{
+				return;
+			}
+			if let Some(plugins) = &self.hubs.plugins {
+				plugins.set_locale(locale.clone());
+			}
+			self.hubs.plugin_locale = Some(locale);
+		}
+		#[cfg(not(hosts))]
+		let _ = (from, locale);
 	}
 
 	/// Stops every plugin (at the loop's end, before a handoff) and applies

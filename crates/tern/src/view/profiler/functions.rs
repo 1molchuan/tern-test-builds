@@ -2,6 +2,7 @@
 //! its self and total share, the most self time first (or the most total),
 //! filtered by the search. A row is a virtual container item ([`Fill`]).
 
+use stencil_i18n::tr;
 use std::cmp::Reverse;
 
 use stencil_ui::{NodeId, Tag, Ui, css::Length};
@@ -69,19 +70,27 @@ pub fn weight(value: u64, time_weighted: bool) -> String {
 		return stencil_code::find::thousands(usize::try_from(value).unwrap_or(usize::MAX));
 	}
 	if value >= 1_000_000 {
-		format!("{}.{:03} s", value / 1_000_000, value % 1_000_000 / 1_000)
+		tr!(
+			"widgets.profiler_functions.s_2",
+			value1 = stencil_i18n::Arg::display(&(value / 1_000_000)),
+			value2 = format!("{:03}", value % 1_000_000 / 1_000),
+		)
 	} else if value >= 1_000 {
-		format!("{}.{:03} ms", value / 1_000, value % 1_000)
+		tr!(
+			"widgets.profiler_functions.ms",
+			value1 = stencil_i18n::Arg::display(&(value / 1_000)),
+			value2 = format!("{:03}", value % 1_000),
+		)
 	} else {
-		format!("{value} µs")
+		tr!("widgets.profiler_functions.s", value = stencil_i18n::Arg::display(&value))
 	}
 }
 
 /// The shared functions-table column declarations.
-pub const fn columns() -> [stencil_kit::table::Column<'static>; 3] {
+pub fn columns<'a>(labels: &'a [std::borrow::Cow<'static, str>; 3]) -> [stencil_kit::table::Column<'a>; 3] {
 	[
 		stencil_kit::table::Column {
-			label:    "Self",
+			label:    &labels[0],
 			class:    "fl-h own",
 			width:    None,
 			grow:     0.0,
@@ -89,7 +98,7 @@ pub const fn columns() -> [stencil_kit::table::Column<'static>; 3] {
 			sortable: true,
 		},
 		stencil_kit::table::Column {
-			label:    "Total",
+			label:    &labels[1],
 			class:    "fl-h total",
 			width:    None,
 			grow:     0.0,
@@ -97,7 +106,7 @@ pub const fn columns() -> [stencil_kit::table::Column<'static>; 3] {
 			sortable: true,
 		},
 		stencil_kit::table::Column {
-			label:    "Function",
+			label:    &labels[2],
 			class:    "fl-h name",
 			width:    None,
 			grow:     0.0,

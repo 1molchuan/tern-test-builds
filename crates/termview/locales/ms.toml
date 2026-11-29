@@ -1,0 +1,30 @@
+[grid]
+label = "Terminal"
+input = "Input terminal"
+copied = "Disalin"
+back_to_live = "Kembali ke skrin langsung"
+latest = "Terkini"
+lines_below = "{count, plural, other {{count} baris di bawah}}"
+turn = "giliran {count}"
+turn_of = "giliran {turn} daripada {total}"
+
+[prompt]
+toolbar = "Gesaan"
+previous = "Gesaan sebelumnya"
+next = "Gesaan seterusnya"
+live = "Langsung"
+new_lines = "{count} baris baharu"
+failed = "Arahan gagal"
+failed_actions = "Arahan gagal: tindakan lain"
+fold = "{count, plural, other {{digits} baris · Lipat}}"
+unfold = "{count, plural, other {{digits} baris dilipat · Kembangkan}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds}.{tenths}s"
+minutes_seconds = "{minutes}m {seconds}s"
+
+[link]
+open_command = "{url}  ⌘-klik untuk buka"
+open_control = "{url}  Ctrl-klik untuk buka"

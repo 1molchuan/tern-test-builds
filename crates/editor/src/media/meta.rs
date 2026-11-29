@@ -7,7 +7,7 @@
 //! values are selectable. `i`, the button, Esc or a press on the image
 //! close it.
 
-use std::fmt::Write as _;
+use std::borrow::Cow;
 
 use stencil_image::{Info, Orientation};
 use stencil_math::Size;
@@ -32,62 +32,69 @@ pub enum Subject<'a> {
 }
 
 /// The popover's rows: label and value.
-pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(&'static str, String)> {
+pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(Cow<'static, str>, String)> {
 	let mut rows = Vec::with_capacity(12);
 	match *subject {
 		Subject::Raster { info, density } => {
-			let mut dims = format!("{} × {} px", info.width, info.height);
-			if density > 1.0 {
+			let dims = if density > 1.0 {
 				let pt = |v: u32| (v as f32 / density).round() as u32;
-				write!(dims, " · {} × {} pt", pt(info.width), pt(info.height)).ok();
-			}
-			rows.push(("Dimensions", dims));
-			rows.push(("Format", info.format.label().to_owned()));
-			rows.push(("Color", format!("{}-bit {}", info.depth, info.color.label())));
-			rows.push(("File size", human_size(bytes)));
+				stencil_i18n::tr!("media_image.dense_dimensions", width = info.width, height = info.height, points_w = pt(info.width), points_h = pt(info.height))
+			} else {
+				stencil_i18n::tr!("media_image.pixel_dimensions", width = info.width, height = info.height)
+			};
+			rows.push((stencil_i18n::tr!("media_image.dimensions_label"), dims));
+			rows.push((stencil_i18n::tr!("media_common.format"), info.format.label().to_owned()));
+			rows.push((stencil_i18n::tr!("media_image.color"), stencil_i18n::tr!("media_image.depth_color", depth = info.depth, color = color_label(info.color.label()))));
+			rows.push((stencil_i18n::tr!("media_common.file_size"), human_size(bytes)));
 			if let Some(dpi) = info.density {
-				let scale = if density > 1.0 {
-					format!(" · {density}×")
+				let value = if density > 1.0 {
+					stencil_i18n::tr!(
+						"media_image.dpi_scale",
+						dpi = dpi.round().to_string(),
+						density = density.to_string(),
+					)
 				} else {
-					String::new()
+					stencil_i18n::tr!("media_image.dpi", dpi = dpi.round().to_string())
 				};
-				rows.push(("Density", format!("{} dpi{scale}", dpi.round())));
+				rows.push((stencil_i18n::tr!("media_image.density"), value));
 			} else if density > 1.0 {
-				rows.push(("Density", format!("{density}× (from the name)")));
+				rows.push((stencil_i18n::tr!("media_image.density"), stencil_i18n::tr!("media_image.named_density", density = density.to_string())));
 			}
 			if info.frames > 1 {
 				let plays = match info.plays {
-					0 => String::from("loops forever"),
-					1 => String::from("plays once"),
-					n => format!("plays {n} times"),
+					0 => stencil_i18n::tr!("media_image.loops_forever"),
+					1 => stencil_i18n::tr!("media_image.plays_once"),
+					n => Cow::Owned(stencil_i18n::tr!("media_image.plays", count = n, number = n)),
 				};
 				rows.push((
-					"Animation",
-					format!(
-						"{} frames · {:.1} s · {plays}",
-						info.frames,
-						f64::from(info.duration_ms) / 1000.0
+					stencil_i18n::tr!("media_image.animation"),
+					stencil_i18n::tr!(
+						"media_image.animation_summary",
+						frames = info.frames,
+						number = info.frames,
+						seconds = format!("{:.1}", f64::from(info.duration_ms) / 1000.0),
+						plays = plays,
 					),
 				));
 			}
 			match &info.icc {
 				Some(name) if !name.is_empty() => {
-					rows.push(("Color profile", format!("{name} (not applied)")));
+					rows.push((stencil_i18n::tr!("media_image.profile"), stencil_i18n::tr!("media_image.profile_not_applied", name = name)));
 				},
-				Some(_) => rows.push(("Color profile", String::from("Embedded (not applied)"))),
+				Some(_) => rows.push((stencil_i18n::tr!("media_image.profile"), stencil_i18n::tr!("media_image.embedded_profile").into_owned())),
 				None => {},
 			}
 			if info.orientation != Orientation::Normal {
-				rows.push(("Orientation", format!("{} (applied)", info.orientation.label())));
+				rows.push((stencil_i18n::tr!("media_image.orientation"), stencil_i18n::tr!("media_image.orientation_applied", orientation = orientation_label(info.orientation))));
 			}
 			for (label, value) in &info.exif {
-				rows.push((label, value.clone()));
+				rows.push((exif_label(label), value.clone()));
 			}
 		},
 		Subject::Vector { size } => {
-			rows.push(("Size", format!("{} × {} pt", fmt_len(size.w), fmt_len(size.h))));
-			rows.push(("Format", String::from("SVG")));
-			rows.push(("File size", human_size(bytes)));
+			rows.push((stencil_i18n::tr!("media_common.size"), stencil_i18n::tr!("media_image.point_dimensions", width = fmt_len(size.w), height = fmt_len(size.h))));
+			rows.push((stencil_i18n::tr!("media_common.format"), String::from("SVG")));
+			rows.push((stencil_i18n::tr!("media_common.file_size"), human_size(bytes)));
 		},
 	}
 	rows
@@ -107,23 +114,59 @@ pub fn mount<A: 'static>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
 	name: &str,
-	rows: &[(&'static str, String)],
+	rows: &[(Cow<'static, str>, String)],
 ) -> NodeId {
 	let r = ui!(ui, parent =>
-		<div class="ed-info" role="dialog" aria-label="Image info">
+		<div class="ed-info" role="dialog" aria-label={stencil_i18n::tr!("media_image.info_dialog")}>
 			<div class="ed-info-t">{name.to_owned()}</div>
 			<dl ref=dl class="ed-info-dl"/>
 		</div>
 	);
 	for (label, value) in rows {
 		ui!(ui, r.dl =>
-			<dt>{(*label).to_owned()}</dt>
+			<dt>{label.clone()}</dt>
 		);
 		ui!(ui, r.dl =>
 			<dd>{value.clone()}</dd>
 		);
 	}
 	r.root
+}
+
+pub(super) fn color_label(label: &'static str) -> Cow<'static, str> {
+	match label {
+		"Grayscale" => stencil_i18n::tr!("media_image.grayscale"),
+		"Grayscale + alpha" => stencil_i18n::tr!("media_image.grayscale_alpha"),
+		"Indexed" => stencil_i18n::tr!("media_image.indexed"),
+		_ => Cow::Borrowed(label),
+	}
+}
+
+fn exif_label(label: &'static str) -> Cow<'static, str> {
+	match label {
+		"Camera" => stencil_i18n::tr!("media_image.camera"),
+		"Lens" => stencil_i18n::tr!("media_image.lens"),
+		"Taken" => stencil_i18n::tr!("media_image.taken"),
+		"Date" => stencil_i18n::tr!("media_image.date"),
+		"Exposure" => stencil_i18n::tr!("media_image.exposure"),
+		"Aperture" => stencil_i18n::tr!("media_image.aperture"),
+		"ISO" => stencil_i18n::tr!("media_image.iso"),
+		"Focal length" => stencil_i18n::tr!("media_image.focal_length"),
+		_ => Cow::Borrowed(label),
+	}
+}
+
+fn orientation_label(orientation: Orientation) -> Cow<'static, str> {
+	match orientation {
+		Orientation::Normal => stencil_i18n::tr!("media_image.orientation_normal"),
+		Orientation::FlipHorizontal => stencil_i18n::tr!("media_image.orientation_fliphorizontal"),
+		Orientation::Rotate180 => stencil_i18n::tr!("media_image.orientation_rotate180"),
+		Orientation::FlipVertical => stencil_i18n::tr!("media_image.orientation_flipvertical"),
+		Orientation::Transpose => stencil_i18n::tr!("media_image.orientation_transpose"),
+		Orientation::Rotate90 => stencil_i18n::tr!("media_image.orientation_rotate90"),
+		Orientation::Transverse => stencil_i18n::tr!("media_image.orientation_transverse"),
+		Orientation::Rotate270 => stencil_i18n::tr!("media_image.orientation_rotate270"),
+	}
 }
 
 #[cfg(test)]

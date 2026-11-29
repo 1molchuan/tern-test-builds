@@ -1,0 +1,103 @@
+[capture]
+disconnected = "De verbinding met het gedeelde scherm is verbroken"
+thread_start = "Kan geen thread starten: {error}"
+
+[linux]
+no_desktop = "Geen grafische sessie om te delen: niemand is aangemeld bij een bureaubladsessie op deze host"
+
+[mac]
+accessibility_permission = "Tern mag deze Mac niet bedienen. Open Systeeminstellingen › Privacy en beveiliging › Toegankelijkheid en geef Tern toestemming."
+clipboard_refused = "Het klembord van de host heeft de tekst geweigerd"
+did_not_start = "De schermopname is niet gestart"
+disconnected = "Het scherm is niet meer aangesloten"
+display_name = "Scherm {number}"
+display_stopped = "Het scherm is niet meer beschikbaar (losgekoppeld, in sluimerstand of vergrendeld)"
+follow_pointer = "Kan de aanwijzer niet volgen: {error}"
+no_display = "Deze Mac heeft geen scherm om te delen"
+recording_permission = "Tern mag het scherm van deze Mac niet opnemen. Open Systeeminstellingen › Privacy en beveiliging › Scherm- en systeemaudio-opname, geef Tern toestemming en probeer het opnieuw."
+sck_empty = "ScreenCaptureKit heeft niets gevonden"
+sck_no_answer = "ScreenCaptureKit heeft niet geantwoord"
+sharing_stopped = "Het delen is op de host gestopt"
+
+[pipewire]
+bad_format = "De schermstream van de host gebruikt een formaat dat Stencil niet kan lezen"
+connect_stream = "Kan geen verbinding maken met de schermstream ({error})"
+context = "Kan geen PipeWire-context aanmaken"
+create_stream = "Kan geen PipeWire-stream aanmaken"
+ended = "De schermstream van de host is beëindigd"
+missing = "Voor het delen van een Wayland-scherm is PipeWire nodig, maar dat ontbreekt op deze host ({error})"
+no_format = "De schermstream van de host heeft geen pixelformaat dat Stencil kan lezen"
+remote = "Kan geen verbinding maken met de externe PipeWire-instantie voor het scherm"
+stream_failed = "Fout in de schermstream van de host: {error}"
+stream_name = "Scherm delen via Stencil"
+thread = "Kan de PipeWire-thread niet starten"
+thread_loop = "Kan de PipeWire-threadlus niet aanmaken"
+unknown_error = "onbekende fout"
+
+[portal]
+closed = "De verbinding met het bureaubladportaal is gesloten"
+dbus_unreachable = "Kan de D-Bus van de bureaubladsessie niet bereiken: {error}"
+declined = "Het delen van het scherm is op de host geweigerd"
+display_name = "Op de host gekozen scherm"
+ended = "Het delen van het scherm is op de host beëindigd"
+keyboard_denied = "De host heeft bediening van het toetsenbord niet toegestaan"
+no_clipboard = "Het bureaubladportaal van deze host deelt het klembord niet"
+no_screen = "Het bureaubladportaal heeft geen scherm gedeeld"
+no_screencast = "Het bureaubladportaal van deze host kan het scherm niet delen (geen ScreenCast-portaal)"
+no_session = "Het bureaubladportaal heeft geen sessie aangemaakt"
+open_stream = "Kan de PipeWire-stream van het scherm niet openen: {error}"
+pointer_denied = "De host heeft bediening van de aanwijzer niet toegestaan"
+request_ended = "Het bureaubladportaal heeft het verzoek om het scherm te delen beëindigd ({method})"
+request_failed = "{method} mislukt: {error}"
+send_input = "Kan geen invoer naar het bureaubladportaal sturen: {error}"
+set_clipboard = "Kan het klembord van de host niet instellen: {error}"
+timeout = "Niemand heeft gereageerd op het verzoek om het scherm te delen op de host"
+view_only = "Het bureaubladportaal van deze host ondersteunt geen bediening op afstand: je kunt de sessie alleen bekijken"
+watch = "Kan het bureaubladportaal niet volgen: {error}"
+
+[protocol]
+malformed = "ongeldig schermbericht"
+newer = "schermbericht van een nieuwere protocolversie"
+
+[session]
+display_gone = "Het gedeelde scherm is niet meer beschikbaar"
+no_display = "De host heeft geen scherm om te delen"
+unsupported = "Scherm delen is niet beschikbaar op deze host"
+
+[synthetic]
+display_name = "Synthetisch scherm"
+
+[windows]
+bad_format = "Windows levert het beeld van dit scherm in een formaat dat de functie voor schermdeling niet kan lezen"
+capture_failed = "Kan het scherm niet opnemen: {error}"
+clipboard_held = "Een andere app houdt het klembord bezet"
+clipboard_write = "Kan niet naar het klembord schrijven"
+clipboard_write_error = "Kan niet naar het klembord schrijven: {error}"
+input_blocked = "Windows heeft de invoer geblokkeerd: een venster met beheerdersrechten, een UAC-melding of het vergrendelingsscherm heeft de focus, en Tern draait niet als beheerder"
+input_partial = "Windows heeft {sent} van de {total} invoergebeurtenissen geaccepteerd (fout {code})"
+list_failed = "Kan de schermen niet opvragen: {error}"
+no_d3d_device = "Direct3D heeft geen apparaat aangemaakt"
+no_display = "Geen scherm om te delen: er is geen scherm gekoppeld aan dit bureaublad (een service of een verbroken externe sessie)"
+start_failed = "Kan de schermopname niet starten: {error}"
+stopped_while_starting = "De schermopname is tijdens het starten gestopt"
+too_many_apps = "Te veel apps nemen dit scherm op; sluit er een en deel het scherm opnieuw"
+unsupported_mode = "Windows kan dit scherm niet vastleggen in de huidige modus of met dit grafische stuurprogramma: {error}"
+
+[x11]
+clipboard_held = "Een ander programma houdt het klembord bezet"
+clipboard_unavailable = "De X-server heeft het klembord niet overgedragen"
+connection_failed = "X-server {target} is niet bereikbaar: {error}"
+connection_lost = "Verbinding met de X-server verbroken: {error}"
+display_gone = "Scherm {id} is niet meer aangesloten"
+display_name = "scherm"
+eventfd_failed = "Kan geen eventfd aanmaken: {error}"
+no_ids = "De X-server heeft geen ID's meer voor deze verbinding"
+no_screen = "scherm bestaat niet"
+no_server = "Geen X-server bereikbaar"
+no_spare_key = "De toetsenbordindeling heeft geen vrije toets om dit teken te typen"
+no_xtest = "De X-server accepteert geen geïnjecteerde invoer (geen XTEST-extensie)"
+pixel_depth = "diepte {depth}, {bpp} bits per pixel"
+pixels_unsupported = "De pixels van het X-scherm kunnen niet worden gedeeld: {detail}"
+request_refused = "De X-server heeft een verzoek geweigerd: {error}"
+start_failed = "Kan de schermopname niet starten: {error}"
+stopped = "Schermopname gestopt"

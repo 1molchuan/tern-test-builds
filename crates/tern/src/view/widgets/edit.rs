@@ -22,6 +22,7 @@
 //!
 //! [`TAB_SPRING`]: super::super::tabbar::TAB_SPRING
 
+use stencil_i18n::tr;
 use stencil_kit::{
 	Segmented,
 	drag::{self, Arm, Axis},
@@ -156,14 +157,14 @@ pub fn edit(app: &mut Tern) {
 	)
 	.root;
 	let g = ui!(ui, body =>
-		<div id="wg-gallery" role="dialog" aria-label="Widgets" tabindex="-1">
+		<div id="wg-gallery" role="dialog" aria-label={tr!("widgets.edit.widgets")} tabindex="-1">
 			<div class="wg-gh">
 				<div class="wg-gt">
-					<span class="wg-gn">"Widgets"</span>
-					<span class="wg-gs">"Drag a widget into the bar, along it to move it, or out of it to remove it."</span>
+					<span class="wg-gn">{tr!("widgets.edit.widgets")}</span>
+					<span class="wg-gs">{tr!("widgets.edit.drag_a_widget_into_the_bar_along_it_to_move_it_or_out_o")}</span>
 				</div>
 				<div ref=looks class="wg-looks"/>
-				<button ref=done class="btn sm primary" on:click={|app: &mut Tern, _| done(app)}>"Done"</button>
+				<button ref=done class="btn sm primary" on:click={|app: &mut Tern, _| done(app)}>{tr!("widgets.edit.done")}</button>
 			</div>
 			<div ref=secs class="wg-secs"/>
 		</div>
@@ -172,8 +173,8 @@ pub fn edit(app: &mut Tern) {
 	let looks = Segmented::<Tern>::default()
 		.options(
 			Look::ALL
-				.iter()
-				.map(|l| (l.word().to_owned(), l.label().to_owned()))
+				.into_iter()
+				.map(|l| (l.word().to_owned(), look_name(l).into_owned()))
 				.collect(),
 		)
 		.value(look.word())
@@ -185,7 +186,7 @@ pub fn edit(app: &mut Tern) {
 		})
 		.mount(ui, g.looks);
 	ui.add_class(looks.root, "mode-seg");
-	ui.set_attr(looks.root, "aria-label", "Widget bar style");
+	ui.set_attr(looks.root, "aria-label", tr!("widgets.edit.widget_bar_style"));
 	let offset = if super::at_top(app) { -14.0 } else { 14.0 };
 	let bar = app.widgets.bar;
 	let ui = &mut app.ui;
@@ -303,8 +304,8 @@ fn catalog(app: &Tern, decls: &[crate::plugins::WidgetDecl]) -> Vec<Entry> {
 		.map(|b| Entry {
 			group:  b.group(),
 			placed: Placed::new(b.id()),
-			name:   b.name().to_owned(),
-			about:  b.about().to_owned(),
+			name:   builtin_name(b).into_owned(),
+			about:  builtin_about(b).into_owned(),
 		})
 		.collect();
 	if let Some(report) = &app.widgets.feeds.usage {
@@ -318,7 +319,10 @@ fn catalog(app: &Tern, decls: &[crate::plugins::WidgetDecl]) -> Vec<Entry> {
 				group:  Group::Usage,
 				placed: Placed::new(usage_id(&p.id)),
 				name:   p.name.clone(),
-				about:  format!("{} limits", windows.join(" and ")),
+				about:  tr!(
+					"widgets.edit.limits",
+					value = stencil_i18n::Arg::display(&(windows.join(" and "))),
+				),
 			}
 		}));
 	}
@@ -414,9 +418,9 @@ fn note(app: &Tern) -> Option<String> {
 		return None;
 	}
 	Some(match (&feeds.failed, &feeds.usage) {
-		(Some(why), _) => format!("No usage from omp: {why}"),
-		(None, Some(_)) => String::from("omp reports no usage limits for your accounts."),
-		(None, None) => String::from("Reading usage from omp…"),
+		(Some(why), _) => tr!("widgets.edit.no_usage_from_omp", why = stencil_i18n::Arg::display(&why)),
+		(None, Some(_)) => tr!("widgets.edit.omp_reports_no_usage_limits_for_your_accounts").into_owned(),
+		(None, None) => tr!("widgets.edit.reading_usage_from_omp").into_owned(),
 	})
 }
 
@@ -441,8 +445,8 @@ fn build(app: &mut Tern, catalog: Vec<Entry>) {
 			continue;
 		}
 		let s = ui!(ui, secs =>
-			<section class="wg-sec" aria-label={group.title()}>
-				<div class="wg-sh">{group.title()}</div>
+			<section class="wg-sec" aria-label={group_title(group)}>
+				<div class="wg-sh">{group_title(group)}</div>
 				<div ref=tiles class="wg-tiles"/>
 			</section>
 		);
@@ -451,9 +455,13 @@ fn build(app: &mut Tern, catalog: Vec<Entry>) {
 		}
 		for (index, entry) in entries {
 			let style = super::style_of(&entry.placed);
-			let label = format!("Add {}: {}", entry.name, entry.about);
+			let label = tr!(
+				"widgets.edit.add",
+				value1 = stencil_i18n::Arg::display(&entry.name),
+				value2 = stencil_i18n::Arg::display(&entry.about),
+			);
 			let t = ui!(ui, s.tiles =>
-				<button class="wg-tile" aria-label={label} title="Drag it into the bar, or click to add it at its end">
+				<button class="wg-tile" aria-label={label} title={tr!("widgets.edit.drag_it_into_the_bar_or_click_to_add_it_at_its_end")}>
 					<span class="wg-pv"><div ref=view class="wg" data-widget={entry.placed.id.clone()} data-style={style}/></span>
 					<span class="wg-tn">{entry.name.clone()}</span>
 					<span class="wg-ta">{entry.about.clone()}</span>
@@ -487,7 +495,12 @@ fn mark_slots(app: &mut Tern) {
 	let n = names.len();
 	let Tern { ui, widgets, .. } = app;
 	for (i, (slot, name)) in widgets.slots.iter_mut().zip(names).enumerate() {
-		let label = format!("{name}, widget {} of {n}", i + 1);
+		let label = tr!(
+			"widgets.edit.widget_of",
+			name = stencil_i18n::Arg::display(&name),
+			value = stencil_i18n::Arg::display(&(i + 1)),
+			n = stencil_i18n::Arg::display(&n),
+		);
 		let armed = slot
 			.remove
 			.is_some_and(|x| ui.contains(x) && ui.parent(x) == Some(slot.root));
@@ -508,9 +521,9 @@ fn mark_slots(app: &mut Tern) {
 		);
 		if !armed {
 			let key = slot.key;
-			let label = format!("Remove {name}");
+			let label = tr!("widgets.edit.remove_2", name = stencil_i18n::Arg::display(&name));
 			let x = ui!(ui, slot.root =>
-				<button class="wg-x" aria-label={label} title="Remove" tabindex="-1"><i:x/></button>
+				<button class="wg-x" aria-label={label} title={tr!("widgets.edit.remove")} tabindex="-1"><i:x/></button>
 			)
 			.root;
 			ui.on(x, EventKind::PointerDown, |_: &mut Tern, ev: &mut Event| ev.stop());
@@ -1013,6 +1026,71 @@ fn cancel(app: &mut Tern) -> bool {
 	app.ui.remove_class(app.widgets.bar, "dragging");
 	vanish(&mut app.ui, ghost, 1.0);
 	true
+}
+
+/// The localized name shown in the widget editor.
+pub(super) fn builtin_name(value: Builtin) -> std::borrow::Cow<'static, str> {
+	match value {
+		Builtin::Cwd => tr!("widgets.builtin_names.cwd"),
+		Builtin::Git => tr!("widgets.builtin_names.git"),
+		Builtin::Run => tr!("widgets.builtin_names.run"),
+		Builtin::Lines => tr!("widgets.builtin_names.lines"),
+		Builtin::Size => tr!("widgets.builtin_names.size"),
+		Builtin::Status => tr!("widgets.builtin_names.status"),
+		Builtin::Cpu => tr!("widgets.builtin_names.cpu"),
+		Builtin::Memory => tr!("widgets.builtin_names.memory"),
+		Builtin::Gpu => tr!("widgets.builtin_names.gpu"),
+		Builtin::Disk => tr!("widgets.builtin_names.disk"),
+		Builtin::Network => tr!("widgets.builtin_names.network"),
+		Builtin::Load => tr!("widgets.builtin_names.load"),
+		Builtin::Agents => tr!("widgets.builtin_names.agents"),
+		Builtin::Clock => tr!("widgets.builtin_names.clock"),
+		Builtin::Version => tr!("widgets.builtin_names.version"),
+		Builtin::Spacer => tr!("widgets.builtin_names.spacer"),
+	}
+}
+
+/// The localized about shown in the widget editor.
+fn builtin_about(value: Builtin) -> std::borrow::Cow<'static, str> {
+	match value {
+		Builtin::Cwd => tr!("widgets.builtin_descriptions.cwd"),
+		Builtin::Git => tr!("widgets.builtin_descriptions.git"),
+		Builtin::Run => tr!("widgets.builtin_descriptions.run"),
+		Builtin::Lines => tr!("widgets.builtin_descriptions.lines"),
+		Builtin::Size => tr!("widgets.builtin_descriptions.size"),
+		Builtin::Status => tr!("widgets.builtin_descriptions.status"),
+		Builtin::Cpu => tr!("widgets.builtin_descriptions.cpu"),
+		Builtin::Memory => tr!("widgets.builtin_descriptions.memory"),
+		Builtin::Gpu => tr!("widgets.builtin_descriptions.gpu"),
+		Builtin::Disk => tr!("widgets.builtin_descriptions.disk"),
+		Builtin::Network => tr!("widgets.builtin_descriptions.network"),
+		Builtin::Load => tr!("widgets.builtin_descriptions.load"),
+		Builtin::Agents => tr!("widgets.builtin_descriptions.agents"),
+		Builtin::Clock => tr!("widgets.builtin_descriptions.clock"),
+		Builtin::Version => tr!("widgets.builtin_descriptions.version"),
+		Builtin::Spacer => tr!("widgets.builtin_descriptions.spacer"),
+	}
+}
+
+/// The localized label shown in the widget editor.
+fn look_name(value: Look) -> std::borrow::Cow<'static, str> {
+	match value {
+		Look::Plain => tr!("widgets.looks.plain"),
+		Look::Pills => tr!("widgets.looks.pills"),
+		Look::Outline => tr!("widgets.looks.outline"),
+		Look::Divided => tr!("widgets.looks.divided"),
+	}
+}
+
+/// The localized title shown in the widget editor.
+fn group_title(value: Group) -> std::borrow::Cow<'static, str> {
+	match value {
+		Group::Pane => tr!("widgets.editor_groups.pane"),
+		Group::System => tr!("widgets.editor_groups.system"),
+		Group::Usage => tr!("widgets.editor_groups.usage"),
+		Group::General => tr!("widgets.editor_groups.general"),
+		Group::Plugins => tr!("widgets.editor_groups.plugins"),
+	}
 }
 
 #[cfg(test)]

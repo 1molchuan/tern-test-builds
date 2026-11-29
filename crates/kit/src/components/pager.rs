@@ -52,11 +52,11 @@ pub struct PagerLabels {
 impl Default for PagerLabels {
 	fn default() -> Self {
 		Self {
-			first:    "First page".into(),
-			previous: "Previous page".into(),
-			next:     "Next page".into(),
-			last:     "Last page".into(),
-			page:     "Page".into(),
+			first:    stencil_i18n::tr!("pager.first").into(),
+			previous: stencil_i18n::tr!("pager.previous").into(),
+			next:     stencil_i18n::tr!("pager.next").into(),
+			last:     stencil_i18n::tr!("pager.last").into(),
+			page:     stencil_i18n::tr!("pager.page").into(),
 		}
 	}
 }
@@ -157,20 +157,9 @@ impl Handle for PagerHandle {
 impl PagerHandle {
 	/// Updates the live range label using one-based record numbers.
 	pub fn set_range<A: 'static>(self, ui: &mut Ui<A>, first: u64, last: u64, total: u64) {
-		fn grouped(n: u64) -> String {
-			let text = n.to_string();
-			let mut out = String::new();
-			for (i, c) in text.chars().enumerate() {
-				if i > 0 && (text.len() - i).is_multiple_of(3) {
-					out.push(',');
-				}
-				out.push(c);
-			}
-			out
-		}
 		ui.set_text(
 			self.label,
-			&format!("{} – {} of {}", grouped(first), grouped(last), grouped(total)),
+			&stencil_i18n::tr!("pager.range", first = first, last = last, total = total),
 		);
 	}
 
@@ -244,7 +233,7 @@ impl<A: 'static> Component<A> for Pager<A> {
 						ui.set_attr(
 							page,
 							"aria-label",
-							format!("{} {}", self.labels.page, index.saturating_add(1)),
+							stencil_i18n::tr!("pager.numbered", label = self.labels.page.as_str(), number = index.saturating_add(1)),
 						);
 						if index == self.current {
 							ui.set_attr(page, "aria-current", "page");

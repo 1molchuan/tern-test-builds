@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} is het Windows-consoleopstartprogramma van {app} ({executable}); voer hier {command} zelf uit"

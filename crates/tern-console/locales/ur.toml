@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher}، {app} کا Windows کنسول لانچر ہے ({executable})؛ یہاں براہ راست {command} چلائیں"

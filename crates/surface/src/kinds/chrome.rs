@@ -38,6 +38,7 @@
 //! span.sf-seg-k (children: a context `meter`), span.sf-seg-t (spans)]`;
 //! `div.sf-toast` (empty) plus kit's `div.toast` under `<body>`.
 
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
@@ -189,7 +190,7 @@ fn status<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass
 		cx.ui.toggle_class(el, "transparent", p.flag("transparent"));
 		cx.ui.set_attr(el, "role", "group");
 		if p.str("aria").is_none() {
-			cx.ui.set_attr(el, "aria-label", "Status");
+			cx.ui.set_attr(el, "aria-label", tr!("chrome.status"));
 		}
 	}
 	let (mut lefts, mut rights) = (Vec::new(), Vec::new());

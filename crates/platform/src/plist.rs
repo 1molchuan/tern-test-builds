@@ -338,7 +338,7 @@ impl<'a> From<&'a UrlScheme> for UrlType<'a> {
 #[derive(Serialize)]
 struct DocumentType<'a> {
 	#[serde(rename = "CFBundleTypeName")]
-	name:          &'a str,
+	name:          Cow<'a, str>,
 	#[serde(rename = "CFBundleTypeRole")]
 	role:          &'static str,
 	#[serde(rename = "LSHandlerRank")]
@@ -356,7 +356,7 @@ struct DocumentType<'a> {
 impl<'a> From<&'a FileType> for DocumentType<'a> {
 	fn from(kind: &'a FileType) -> Self {
 		Self {
-			name:          &kind.name,
+			name:          Cow::Borrowed(&kind.name),
 			role:          match kind.role {
 				FileRole::Editor => "Editor",
 				FileRole::Viewer => "Viewer",
@@ -383,10 +383,10 @@ impl<'a> From<&'a FileType> for DocumentType<'a> {
 }
 
 impl DocumentType<'_> {
-	const fn folder() -> Self {
+	fn folder() -> Self {
 		// Folders dropped on the Dock icon; Finder keeps opening them.
 		Self {
-			name:          "Folder",
+			name:          stencil_i18n::tr!("association.folder"),
 			role:          "Viewer",
 			rank:          "Alternate",
 			content_types: Some([FOLDER_UTI]),

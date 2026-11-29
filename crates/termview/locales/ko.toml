@@ -1,0 +1,30 @@
+[grid]
+label = "터미널"
+input = "터미널 입력"
+copied = "복사됨"
+back_to_live = "실시간 화면으로 돌아가기"
+latest = "최신"
+lines_below = "{count, plural, other {아래에 {count}줄}}"
+turn = "{count}번째 턴"
+turn_of = "전체 {total}턴 중 {turn}번째"
+
+[prompt]
+toolbar = "프롬프트"
+previous = "이전 프롬프트"
+next = "다음 프롬프트"
+live = "실시간"
+new_lines = "새로 추가된 {count}줄"
+failed = "명령 실행 실패"
+failed_actions = "명령 실행 실패: 추가 작업"
+fold = "{count, plural, other {{digits}줄 · 접기}}"
+unfold = "{count, plural, other {{digits}줄 접힘 · 펼치기}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds}.{tenths}초"
+minutes_seconds = "{minutes}분 {seconds}초"
+
+[link]
+open_command = "{url}  ⌘-클릭으로 열기"
+open_control = "{url}  Ctrl-클릭으로 열기"

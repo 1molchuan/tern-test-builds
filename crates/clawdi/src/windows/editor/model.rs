@@ -2,6 +2,7 @@
 //! selected part, brush and preset, and what painting, presets and the
 //! color controls do to them (Swift `PatternEditorModel`).
 
+use stencil_i18n::tr;
 use stencil_color::{Rgb8, Rgba8};
 
 use crate::pattern::{
@@ -23,21 +24,18 @@ pub const SWATCHES: [&str; 20] = [
 /// The brush color a new editor starts with (AppKit's system orange).
 pub const DEFAULT_BRUSH: &str = "#FF9500";
 
-/// The name a new custom preset is offered when the selection is not one.
-pub const DEFAULT_CUSTOM_NAME: &str = "Custom";
-
 /// The part picker's label for `part`.
-pub const fn part_title(part: PatternPart) -> &'static str {
+pub fn part_title(part: PatternPart) -> std::borrow::Cow<'static, str> {
 	match part {
-		PatternPart::Head => "Head",
-		PatternPart::Body => "Body",
-		PatternPart::Tail => "Tail",
-		PatternPart::LegFl => "Front L",
-		PatternPart::LegFr => "Front R",
-		PatternPart::LegRl => "Rear L",
-		PatternPart::LegRr => "Rear R",
-		PatternPart::EarL => "Ear L",
-		PatternPart::EarR => "Ear R",
+		PatternPart::Head => tr!("editor.part.head"),
+		PatternPart::Body => tr!("editor.part.body"),
+		PatternPart::Tail => tr!("editor.part.tail"),
+		PatternPart::LegFl => tr!("editor.part.front-l"),
+		PatternPart::LegFr => tr!("editor.part.front-r"),
+		PatternPart::LegRl => tr!("editor.part.rear-l"),
+		PatternPart::LegRr => tr!("editor.part.rear-r"),
+		PatternPart::EarL => tr!("editor.part.ear-l"),
+		PatternPart::EarR => tr!("editor.part.ear-r"),
 	}
 }
 
@@ -82,14 +80,14 @@ impl ColorSlot {
 		[Self::Base, Self::Eyes, Self::EyeBg, Self::Outline, Self::EyeLeft, Self::EyeRight];
 
 	/// The control's label.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Base => "Base",
-			Self::Eyes => "Eyes",
-			Self::EyeBg => "Eye bg",
-			Self::Outline => "Outline",
-			Self::EyeLeft => "Left eye",
-			Self::EyeRight => "Right eye",
+			Self::Base => tr!("editor.color.base"),
+			Self::Eyes => tr!("editor.color.eyes"),
+			Self::EyeBg => tr!("editor.color.eye-bg"),
+			Self::Outline => tr!("editor.color.outline"),
+			Self::EyeLeft => tr!("editor.color.eye-left"),
+			Self::EyeRight => tr!("editor.color.eye-right"),
 		}
 	}
 
@@ -121,6 +119,57 @@ impl ColorSlot {
 	}
 }
 
+/// The last editor action's outcome, translated when drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+	/// A preset was selected.
+	Applied {
+		/// The preset's stored name.
+		name:        String,
+		/// The preset ID if its name comes from the catalog.
+		built_in_id: Option<String>,
+	},
+	/// A custom preset was saved.
+	Saved(String),
+	/// The selected custom preset was renamed.
+	Renamed,
+	/// A custom preset was deleted.
+	Deleted(String),
+	/// Presets were imported.
+	Imported(usize),
+	/// A preset file was written.
+	Exported {
+		/// The preset's stored name.
+		name:        String,
+		/// The preset ID if its name comes from the catalog.
+		built_in_id: Option<String>,
+	},
+	/// Diagnostic text supplied by the system.
+	SystemError(stencil_platform::HostError),
+}
+
+impl Status {
+	/// The message in the current locale.
+	pub fn text(&self) -> std::borrow::Cow<'_, str> {
+		let display_name = |id: &Option<String>| id.as_deref().and_then(PatternPreset::built_in_name);
+		match self {
+			Self::Applied { name, built_in_id } => {
+				let display = display_name(built_in_id);
+				tr!("editor.status.applied", name = display.as_deref().unwrap_or(name)).into()
+			},
+			Self::Exported { name, built_in_id } => {
+				let display = display_name(built_in_id);
+				tr!("editor.status.exported", name = display.as_deref().unwrap_or(name)).into()
+			},
+			Self::Saved(name) => tr!("editor.status.saved", name = name).into(),
+			Self::Deleted(name) => tr!("editor.status.deleted", name = name).into(),
+			Self::Renamed => tr!("editor.status.renamed"),
+			Self::Imported(count) => tr!("editor.status.imported", count = *count).into(),
+			Self::SystemError(error) => error.to_string().into(),
+		}
+	}
+}
+
 /// The editor's state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EditorModel {
@@ -137,7 +186,7 @@ pub struct EditorModel {
 	/// The highlighted preset; cleared by any edit.
 	pub selected_preset_id: Option<String>,
 	/// The last action's outcome, shown under the preset buttons.
-	pub status:             String,
+	pub status:             Option<Status>,
 }
 
 impl EditorModel {
@@ -157,7 +206,7 @@ impl EditorModel {
 			brush: 1,
 			erasing: false,
 			selected_preset_id,
-			status: String::new(),
+			status: None,
 		}
 	}
 
@@ -187,7 +236,7 @@ impl EditorModel {
 		self
 			.selected_preset(presets)
 			.filter(|preset| !preset.built_in)
-			.map_or_else(|| DEFAULT_CUSTOM_NAME.to_owned(), |preset| preset.name.clone())
+			.map_or_else(|| tr!("editor.name.default").into_owned(), |preset| preset.name.clone())
 	}
 
 	/// The pattern the pet shows and saves: sanitized, tagged with the
@@ -258,7 +307,10 @@ impl EditorModel {
 		next.selected_preset_id = Some(preset.id.clone());
 		self.selected_preset_id = Some(preset.id.clone());
 		self.pattern = next;
-		self.status = format!("Applied {}", preset.name);
+		self.status = Some(Status::Applied {
+			name: preset.name.clone(),
+			built_in_id: preset.built_in.then(|| preset.id.clone()),
+		});
 	}
 
 	/// Sets one of the pattern's colors (`hex` normalized; ignored when it
@@ -440,7 +492,7 @@ mod tests {
 		model.apply_preset(&preset);
 		assert_eq!(model.selected_preset_id.as_deref(), Some(preset.id.as_str()));
 		assert_eq!(model.pattern.selected_preset_id.as_deref(), Some(preset.id.as_str()));
-		assert_eq!(model.status, format!("Applied {}", preset.name));
+		assert_eq!(model.status.as_ref().unwrap().text(), format!("Applied {}", preset.name));
 		assert!(model.export_target(&presets).is_some());
 		assert!(!model.custom_selected(&presets));
 
@@ -482,7 +534,7 @@ mod tests {
 	#[test]
 	fn custom_presets_drive_rename_export_and_the_save_name() {
 		let (mut model, mut presets) = model();
-		assert_eq!(model.save_name(&presets), DEFAULT_CUSTOM_NAME);
+		assert_eq!(model.save_name(&presets), "Custom");
 		model.paint(10, 8);
 		assert!(model.export_target(&presets).is_none());
 		let now = Timestamp::from_second(1_767_225_600).expect("valid");

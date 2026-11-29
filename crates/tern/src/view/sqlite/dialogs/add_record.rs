@@ -19,7 +19,7 @@
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s;
 //! `restore` asks no confirmation.
 
-#[cfg(native)]
+use stencil_i18n::tr;
 use std::num::NonZero;
 
 use stencil_db::sqlite::{
@@ -204,28 +204,28 @@ fn insert_sql(table: &ObjectId, columns: &[Column], entries: &[Entry]) -> String
 fn tooltip(column: &Column) -> String {
 	let mut lines = Vec::new();
 	if column.pk {
-		lines.push(String::from("Primary key"));
+		lines.push(tr!("sqlite.dialogs_add_record.primary_key").into_owned());
 	}
 	if column.autoincrement {
-		lines.push(String::from("Auto-increment"));
+		lines.push(tr!("sqlite.dialogs_add_record.auto_increment").into_owned());
 	}
 	if column.not_null {
-		lines.push(String::from("Not null"));
+		lines.push(tr!("sqlite.dialogs_add_record.not_null").into_owned());
 	}
 	if column.unique {
-		lines.push(String::from("Unique constraint"));
+		lines.push(tr!("sqlite.dialogs_add_record.unique_constraint").into_owned());
 	}
 	if let Some(check) = &column.check {
-		lines.push(format!("Check constraint · {check}"));
+		lines.push(tr!("sqlite.dialogs_add_record.check_constraint_check", check = stencil_i18n::Arg::display(&(check))));
 	}
 	if let Some(fk) = &column.fk {
-		lines.push(format!("Foreign key · {fk}"));
+		lines.push(tr!("sqlite.dialogs_add_record.foreign_key_fk", fk = stencil_i18n::Arg::display(&(fk))));
 	}
 	if let Some(default) = &column.default {
-		lines.push(format!("Default value · {default}"));
+		lines.push(tr!("sqlite.dialogs_add_record.default_value_default", default = stencil_i18n::Arg::display(&(default))));
 	}
 	if column.generated {
-		lines.push(String::from("Generated: SQLite computes it"));
+		lines.push(tr!("sqlite.dialogs_add_record.generated_sqlite_computes_it").into_owned());
 	}
 	lines.join("\n")
 }
@@ -254,14 +254,14 @@ pub(super) fn open(app: &mut Tern, id: u64, table: &ObjectId) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"The database is read-only",
-			"Records can't be added.",
+			&tr!("sqlite.dialogs_add_record.the_database_is_read_only"),
+			&tr!("sqlite.dialogs_add_record.records_can_t_be_added"),
 		);
 		return;
 	}
 	let schema = std::sync::Arc::clone(&view.schema);
 	let Some(relation) = schema.relation(table) else {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "No such table", &table.to_string());
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.dialogs_add_record.no_such_table"), &table.to_string());
 		return;
 	};
 	let is_view = matches!(relation, Relation::View(_));
@@ -280,18 +280,14 @@ pub(super) fn open(app: &mut Tern, id: u64, table: &ObjectId) {
 	};
 	let cols = columns(relation, &pseudo_pk);
 	let n = cols.len();
-	let dialog = Dialog::<Tern>::new("Add record")
-		.subtitle(format!(
-			"Into {}{table} · {n} column{}",
-			if is_view { "view " } else { "" },
-			if n == 1 { "" } else { "s" }
-		))
+	let dialog = Dialog::<Tern>::new(tr!("sqlite.dialogs_add_record.add_record"))
+		.subtitle(tr!("sqlite.dialogs_add_record.into_value_1_table_n_column_value", kind = if is_view { "view" } else { "table" }, table = stencil_i18n::Arg::display(&table), count = n))
 		.icon(Icon::Plus)
 		.size(DialogSize::Lg)
-		.primary("Insert", move |app: &mut Tern| accept(app, id))
+		.primary(tr!("sqlite.dialogs_add_record.insert"), move |app: &mut Tern| accept(app, id))
 		.button_titled(
-			"Restore defaults",
-			"Blank every value so each column gets its default",
+			tr!("sqlite.dialogs_add_record.restore_defaults"),
+			tr!("sqlite.dialogs_add_record.blank_every_value_so_each_column_gets"),
 			Side::Lead,
 			move |app: &mut Tern| ask_restore(app, id),
 		);
@@ -329,12 +325,12 @@ fn mount(
 ) -> (Vec<NodeId>, NodeId) {
 	ui.add_class(handle.card, "sq-ar");
 	let r = ui!(ui, handle.body =>
-		<div class="sq-lt sq-ar-list" role="grid" aria-label="Values"
+		<div class="sq-lt sq-ar-list" role="grid" aria-label={tr!("sqlite.dialogs_add_record.values")}
 			style="--sq-cols:minmax(130px,.9fr) minmax(64px,.55fr) minmax(0,1.7fr) 28px">
 			<div class="sq-lt-head" role="row">
-				<span role="columnheader">"Column"</span>
-				<span role="columnheader">"Type"</span>
-				<span role="columnheader">"Value"</span>
+				<span role="columnheader">{tr!("sqlite.dialogs_add_record.column")}</span>
+				<span role="columnheader">{tr!("sqlite.dialogs_add_record.type")}</span>
+				<span role="columnheader">{tr!("sqlite.dialogs_add_record.value")}</span>
 				<span/>
 			</div>
 		</div>
@@ -344,7 +340,7 @@ fn mount(
 			Empty::<Tern>::default()
 				.size(EmptySize::Inline)
 				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-				.body("No columns: the record gets SQLite's defaults."),
+				.body(tr!("sqlite.dialogs_add_record.no_columns_the_record_gets_sqlite_s")),
 			ui,
 			r.root,
 		);
@@ -359,7 +355,7 @@ fn mount(
 				<span ref=name class="sq-ar-name" role="rowheader"/>
 				<span ref=ty class="sq-ar-type">{column.ty.clone()}</span>
 				<input ref=value class="sq-in sq-ar-v" spellcheck="false" autocomplete="off"
-					aria-label={format!("Value of {}", column.name)}
+					aria-label={tr!("sqlite.dialogs_add_record.value_of_value", value = stencil_i18n::Arg::display(&(column.name)))}
 					on:input={move |app: &mut Tern, ev: &mut Event| {
 						let text = app.ui.input_value(ev.current).to_owned();
 						let entry = if text.is_empty() { Entry::Default } else { Entry::Text(text) };
@@ -380,8 +376,8 @@ fn mount(
 							row_menu(app, id, i, None, ev.x, ev.y);
 						}
 					}}/>
-				<button ref=more class="icon-btn sq-ar-more" aria-label={format!("Value options for {}", column.name)}
-					title="Value options"
+				<button ref=more class="icon-btn sq-ar-more" aria-label={tr!("sqlite.dialogs_add_record.value_options_for_value", value = stencil_i18n::Arg::display(&(column.name)))}
+					title={tr!("sqlite.dialogs_add_record.value_options")}
 					on:click={move |app: &mut Tern, ev: &mut Event| {
 						let b = app.ui.rect(ev.current);
 						row_menu(app, id, i, Some(ev.current), b.x, b.y + b.h + 4.0);
@@ -405,10 +401,10 @@ fn mount(
 		ui.toggle_class(row.name, "nn", column.not_null);
 		let tip = tooltip(column);
 		if tip.is_empty() {
-			ui.set_attr(row.value, "title", format!("Set NULL  {caps}"));
+			ui.set_attr(row.value, "title", tr!("sqlite.dialogs_add_record.set_null_caps", caps = stencil_i18n::Arg::display(&(caps))));
 		} else {
 			ui.set_attr(row.ty, "title", tip.clone());
-			ui.set_attr(row.value, "title", format!("{tip}\nSet NULL  {caps}"));
+			ui.set_attr(row.value, "title", tr!("sqlite.dialogs_add_record.tip_set_null_caps", tip = stencil_i18n::Arg::display(&(tip)), caps = stencil_i18n::Arg::display(&(caps))));
 			ui.set_attr(row.name, "title", tip);
 		}
 		if column.generated {
@@ -420,12 +416,12 @@ fn mount(
 	}
 	let legend = ui!(ui, handle.body =>
 		<div class="sq-ar-legend" aria-hidden="true">
-			<span class="pk"><i:key/>"Primary key"</span>
-			<span class="fk"><i:link/>"Foreign key"</span>
-			<span class="nn">"Bold: not null"</span>
-			<span class="df">"Italic: blank, gets its default"</span>
+			<span class="pk"><i:key/>{tr!("sqlite.dialogs_add_record.primary_key")}</span>
+			<span class="fk"><i:link/>{tr!("sqlite.dialogs_add_record.foreign_key")}</span>
+			<span class="nn">{tr!("sqlite.dialogs_add_record.bold_not_null")}</span>
+			<span class="df">{tr!("sqlite.dialogs_add_record.italic_blank_gets_its_default")}</span>
 			<span class="sp"/>
-			<span>"Set NULL"<span ref=kbd class="kbd"/></span>
+			<span>{tr!("sqlite.dialogs_add_record.set_null")}<span ref=kbd class="kbd"/></span>
 		</div>
 	);
 	ui.set_text(legend.kbd, &caps);
@@ -435,7 +431,7 @@ fn mount(
 	let s = ui!(ui, handle.body =>
 		<div class="sq-ar-foot">
 			<div class="sq-sql-label">"SQL"</div>
-			<pre ref=sql class="sq-sql" aria-label="SQL to run"/>
+			<pre ref=sql class="sq-sql" aria-label={tr!("sqlite.dialogs_add_record.sql_to_run")}/>
 		</div>
 	);
 	(inputs, s.sql)
@@ -461,7 +457,7 @@ fn paint_row(ui: &mut Ui<Tern>, d: &AddRecord, row: usize) {
 	let hint = match entry {
 		Entry::Default => placeholder(column),
 		Entry::Null => String::from("NULL"),
-		Entry::Text(t) if t.is_empty() => String::from("empty string"),
+		Entry::Text(t) if t.is_empty() => tr!("sqlite.dialogs_add_record.empty_string_2").into_owned(),
 		Entry::Text(_) => String::new(),
 	};
 	ui.set_attr(input, "placeholder", hint);
@@ -521,10 +517,10 @@ fn row_menu(app: &mut Tern, id: u64, row: usize, invoker: Option<NodeId>, x: f32
 	let caps =
 		keymap::shown_caps(&keymap::Action::Sqlite(keymap::SqliteChord::Dialogs(Chord::SetNull)));
 	let default = match &column.default {
-		Some(v) => format!("Use the default ({v})"),
-		None => String::from("Leave blank (default)"),
+		Some(v) => tr!("sqlite.dialogs_add_record.use_the_default_v", v = stencil_i18n::Arg::display(&(v))),
+		None => tr!("sqlite.dialogs_add_record.leave_blank_default").into_owned(),
 	};
-	let mut null = MenuItem::new("Set to NULL")
+	let mut null = MenuItem::new(tr!("sqlite.dialogs_add_record.set_to_null"))
 		.disabled(*entry == Entry::Null)
 		.on_click(move |app: &mut Tern| set_entry(app, id, row, Entry::Null, true));
 	if !caps.is_empty() {
@@ -532,7 +528,7 @@ fn row_menu(app: &mut Tern, id: u64, row: usize, invoker: Option<NodeId>, x: f32
 	}
 	let items = vec![
 		null,
-		MenuItem::new("Empty string")
+		MenuItem::new(tr!("sqlite.dialogs_add_record.empty_string"))
 			.disabled(*entry == Entry::Text(String::new()))
 			.on_click(move |app: &mut Tern| set_entry(app, id, row, Entry::Text(String::new()), true)),
 		MenuItem::new(default)
@@ -595,20 +591,20 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 	super::query(app, id, Op::Insert { sql }, move |app: &mut Tern, id: u64, reply: Reply| {
 		let failed = match reply {
 			Reply::Landed(landed) => landed.result.err(),
-			other => Some(format!("unexpected reply: {other:?}")),
+			other => Some(tr!("sqlite.dialogs_add_record.unexpected_reply_other", other = format!("{:?}", other))),
 		};
 		match failed {
 			None => {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Success,
-					&format!("Inserted a record into {table}"),
+					&tr!("sqlite.dialogs_add_record.inserted_a_record_into_table", table = stencil_i18n::Arg::display(&(table))),
 					"",
 				);
 				super::close(app, id);
 				super::refresh(app, id);
 			},
-			Some(e) => super::error(app, id, Some(&format!("Error adding record: {e}"))),
+			Some(e) => super::error(app, id, Some(&tr!("sqlite.dialogs_add_record.error_adding_record_e", e = stencil_i18n::Arg::display(&(e))))),
 		}
 	});
 	app.render();
@@ -625,14 +621,10 @@ fn ask_restore(app: &mut Tern, id: u64) {
 	}
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Restore defaults")),
-		message:  String::from(
-			"Are you sure you want to restore all the entered values to their defaults?",
-		),
-		detail:   Some(String::from(
-			"Every value goes back to blank, so each column gets its default.",
-		)),
-		buttons:  vec![String::from("Restore Defaults"), String::from("Cancel")],
+		title:    Some(tr!("sqlite.dialogs_add_record.restore_defaults").into_owned()),
+		message:  tr!("sqlite.dialogs_add_record.are_you_sure_you_want_to_restore").into_owned(),
+		detail:   Some(tr!("sqlite.dialogs_add_record.every_value_goes_back_to_blank_so").into_owned()),
+		buttons:  vec![tr!("sqlite.dialogs_add_record.restore_defaults_2").into_owned(), tr!("sqlite.dialogs_add_record.cancel").into_owned()],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -667,7 +659,7 @@ pub(super) fn answer(app: &mut Tern, id: u64, asked: Asked, result: &DialogResul
 #[cfg(native)]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let verb: Verb = words.read()?;
-	let d = super::get::<AddRecord>(app, id).ok_or_else(|| String::from("Add Record isn't open"))?;
+	let d = super::get::<AddRecord>(app, id).ok_or_else(|| tr!("sqlite.dialogs_add_record.add_record_isn_t_open").into_owned())?;
 	let (row, entry) = match verb {
 		Verb::Restore => {
 			super::with::<AddRecord, _>(app, id, restore);
@@ -681,7 +673,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 	};
 	let row = super::row(row, d.columns.len())?;
 	if d.columns[row].generated {
-		return Err(format!("{} is a generated column", d.columns[row].name));
+		return Err(tr!("sqlite.dialogs_add_record.value_is_a_generated_column", value = stencil_i18n::Arg::display(&(d.columns[row].name))));
 	}
 	set_entry(app, id, row, entry, true);
 	Ok(())

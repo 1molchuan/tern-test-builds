@@ -12,7 +12,10 @@ authors.workspace = true
 name = "tern-console"
 path = "src/main.rs"
 
-# Empty elsewhere: the launcher only exists on Windows.
+[dependencies]
+stencil-i18n.workspace = true
+
+# The native launcher only exists on Windows.
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 

@@ -26,9 +26,9 @@ impl Host {
 			Some(base) => web_sys::Url::new_with_base(url, base),
 			None => web_sys::Url::new(url),
 		}
-		.map_err(|_| HostError::Failed(format!("not a valid URL: {url}")))?;
+		.map_err(|_| HostError::Failed(stencil_i18n::tr!("shell.invalid_url", url = url)))?;
 		if parsed.protocol().eq_ignore_ascii_case("javascript:") {
-			return Err(HostError::Failed("javascript: URLs are not opened".to_owned()));
+			return Err(HostError::Failed(stencil_i18n::tr!("shell.script_url_blocked").into_owned()));
 		}
 		let opened = shared
 			.window
@@ -37,13 +37,13 @@ impl Host {
 			.flatten()
 			.ok_or_else(|| {
 				tracing::debug!("the browser blocked the new window");
-				HostError::Failed("the browser blocked the new window".to_owned())
+				HostError::Failed(stencil_i18n::tr!("shell.popup_blocked").into_owned())
 			})?;
 		let _ = opened.set_opener(&JsValue::NULL);
 		opened
 			.location()
 			.set_href(&parsed.href())
-			.map_err(|_| HostError::Failed(format!("cannot open {url}")))
+			.map_err(|_| HostError::Failed(stencil_i18n::tr!("shell.cannot_open_url", url = url)))
 	}
 
 	/// Always [`HostError::Unsupported`]: pages cannot open local files.

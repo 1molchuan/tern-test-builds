@@ -89,7 +89,7 @@ fn debuggable(app: &AndroidApp) -> bool {
 }
 
 /// System property `name`'s value, if it is set to anything.
-fn property(name: &CStr) -> Option<String> {
+pub(crate) fn property(name: &CStr) -> Option<String> {
 	let mut value = [0; libc::PROP_VALUE_MAX as usize];
 	// SAFETY: `name` is NUL-terminated, and `value` holds `PROP_VALUE_MAX`
 	// bytes, the most the call writes (its NUL included).

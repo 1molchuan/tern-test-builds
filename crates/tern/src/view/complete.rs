@@ -58,6 +58,7 @@
 
 use std::cmp::Ordering;
 
+use stencil_i18n::tr;
 use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_files::sort::natural_cmp;
 use stencil_icons::Entry;
@@ -183,19 +184,19 @@ pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let r = ui!(ui, body =>
-		<div id="cmp" class="tn-cmp" role="dialog" aria-label="Completions" hidden
+		<div id="cmp" class="tn-cmp" role="dialog" aria-label={tr!("stage.complete.completions")} hidden
 			on:pointerdown={keep_focus}>
 			<div class="tn-cmp-grab" aria-hidden="true"/>
 			<div class="tn-cmp-q">
 				<i:search/>
-				<span class="tn-cmp-title">"Complete"</span>
+				<span class="tn-cmp-title">{tr!("stage.complete.complete")}</span>
 				<span ref=prefix class="tn-cmp-pre"/>
-				<input ref=input autocomplete="off" spellcheck="false" aria-label="Filter completions"
+				<input ref=input autocomplete="off" spellcheck="false" aria-label={tr!("stage.complete.filter_completions")}
 					on:input={|app: &mut Tern, _| narrow(app)}
 					on:keydown={keydown}/>
 				<span class="tn-cmp-n"><span class="tn-cmp-dot" aria-hidden="true">"·"</span><span ref=found/><span ref=of/></span>
 				<button class="tn-cmp-done tp-press tp-btn"
-					on:click={|app: &mut Tern, _| dismiss(app)}>"Done"</button>
+					on:click={|app: &mut Tern, _| dismiss(app)}>{tr!("stage.complete.done")}</button>
 			</div>
 		</div>
 	);
@@ -610,8 +611,10 @@ fn render(app: &mut Tern) {
 				item
 					.group
 					.and_then(|g| o.request.groups.get(g))
-					.map_or("Other", |g| heading(&g.name))
-					.to_owned()
+					.map_or_else(
+						|| tr!("stage.complete.other").into_owned(),
+						|g| heading(&g.name).to_owned(),
+					)
 			} else {
 				String::new()
 			};
@@ -635,14 +638,14 @@ fn render(app: &mut Tern) {
 	let (n, rest) = if filter.is_empty() {
 		(total, String::new())
 	} else {
-		(found, format!(" of {total}"))
+		(found, tr!("stage.complete.of_total", total = total))
 	};
 	ui.set_text(c.found, n.format_into(&mut std::fmt::NumBuffer::new()));
 	ui.set_text(c.of, &rest);
 	let mut list = Completion::mount_with_pointer(
 		ui,
 		"tn-cmp-completion",
-		"Completions",
+		&tr!("stage.complete.completions"),
 		&rows,
 		Rect::new(0.0, 0.0, 0.0, 0.0),
 		LIMIT,
@@ -692,16 +695,16 @@ fn render(app: &mut Tern) {
 	let slot = list.status_slot();
 	if hits.is_empty() {
 		let empty = if finding {
-			"Searching…"
+			tr!("stage.complete.searching")
 		} else {
-			"No matches"
+			tr!("stage.complete.no_matches")
 		};
 		ui!(ui, slot => <div class="tn-cmp-empty">{empty}</div>);
 	} else if found > hits.len() || more {
 		let message = if found > hits.len() {
-			format!("{} more · type to narrow", found - hits.len())
+			tr!("stage.complete.more_type_to_narrow", count = found - hits.len())
 		} else {
-			String::from("The shell sent the first ones · type to narrow")
+			tr!("stage.complete.the_shell_sent_the_first_ones_type").into_owned()
 		};
 		ui!(ui, slot => <div class="cmpl-more">{message}</div>);
 	}

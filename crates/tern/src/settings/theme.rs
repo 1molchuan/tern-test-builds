@@ -109,6 +109,15 @@ impl ThemePref {
 			Self::Dark => "Dark",
 		}
 	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::System => stencil_i18n::tr!("core.settings_theme_pref_label.system"),
+			Self::Light => stencil_i18n::tr!("core.settings_theme_pref_label.light"),
+			Self::Dark => stencil_i18n::tr!("core.settings_theme_pref_label.dark"),
+		}
+	}
 }
 
 /// What the window's surfaces are made of (Change interface style).
@@ -142,6 +151,15 @@ impl Material {
 			Self::Solid => "Solid",
 		}
 	}
+
+	/// The display label in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Glass => stencil_i18n::tr!("core.settings_material.liquid_glass"),
+			Self::Clear => stencil_i18n::tr!("core.settings_material.clear"),
+			Self::Solid => stencil_i18n::tr!("core.settings_material.solid"),
+		}
+	}
 }
 
 /// How panes sit in the window (Change interface style). Automation names it
@@ -168,6 +186,14 @@ impl Density {
 			Self::Islands => "Islands",
 		}
 	}
+
+	/// The display label in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Compact => stencil_i18n::tr!("core.settings_density.compact"),
+			Self::Islands => stencil_i18n::tr!("core.settings_density.islands"),
+		}
+	}
 }
 
 /// How Markdown headings read on program surfaces (omp's answers).
@@ -186,6 +212,14 @@ impl Headings {
 		match self {
 			Self::Annotated => "Annotated",
 			Self::Sized => "Sized",
+		}
+	}
+
+	/// The display label in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Annotated => stencil_i18n::tr!("core.settings_headings.annotated"),
+			Self::Sized => stencil_i18n::tr!("core.settings_headings.sized"),
 		}
 	}
 
@@ -219,6 +253,14 @@ impl DiffLayout {
 		}
 	}
 
+	/// The display label in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Inline => stencil_i18n::tr!("core.settings_diff_layout.inline"),
+			Self::Split => stencil_i18n::tr!("core.settings_diff_layout.split"),
+		}
+	}
+
 	/// The other one (the palette's toggle).
 	pub const fn next(self) -> Self {
 		match self {
@@ -246,6 +288,14 @@ impl ComposerText {
 		match self {
 			Self::Plain => "Plain text",
 			Self::Markdown => "Markdown",
+		}
+	}
+
+	/// The display label in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Plain => stencil_i18n::tr!("core.settings_composer_text.plain_text"),
+			Self::Markdown => stencil_i18n::tr!("core.settings_composer_text.markdown"),
 		}
 	}
 

@@ -34,6 +34,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Tag, Ui, gfx};
 
@@ -449,8 +450,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	button::draw(cx.ui, trigger, &look);
 	if look.text.is_empty() {
-		cx.ui
-			.set_attr(trigger, "aria-label", p.str("title").unwrap_or("Menu").to_owned());
+		cx.ui.set_attr(
+			trigger,
+			"aria-label",
+			p.str("title")
+				.map_or_else(|| tr!("menu.menu").into_owned(), str::to_owned),
+		);
 	} else {
 		cx.ui.remove_attr(trigger, "aria-label");
 	}

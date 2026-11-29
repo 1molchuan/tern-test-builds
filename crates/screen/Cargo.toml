@@ -13,6 +13,7 @@ lz4_flex.workspace = true
 parking_lot.workspace = true
 prost.workspace = true
 stencil-color.workspace = true
+stencil-i18n.workspace = true
 stencil-image.workspace = true
 stencil-math.workspace = true
 # Viewers name keys by W3C `KeyboardEvent.code` (`keys::Code::from_key`).

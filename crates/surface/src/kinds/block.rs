@@ -44,6 +44,7 @@
 //! then div.sf-block-body (the shown child) and div.sf-block-foot >
 //! [span.sf-badge + span.sf-block-took]`.
 
+use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
@@ -234,8 +235,8 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	ui.add_class(fail, "sf-block-fail");
 	ui.add_class(fail, "sf-hidden");
 	ui.set_attr(fail, "data-grid-menu", "");
-	ui.set_attr(fail, "title", "Command failed");
-	ui.set_attr(fail, "aria-label", "Command failed: more actions");
+	ui.set_attr(fail, "title", tr!("block.command_failed"));
+	ui.set_attr(fail, "aria-label", tr!("block.command_failed_more_actions"));
 	ui.append(bar, fail);
 	let x = ui.create(Tag::Span);
 	ui.add_class(x, "x");
@@ -251,9 +252,9 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	let seg = ui.create(Tag::Div);
 	ui.add_class(seg, "sf-block-seg");
 	ui.set_attr(seg, "role", "group");
-	ui.set_attr(seg, "aria-label", "Output");
+	ui.set_attr(seg, "aria-label", tr!("block.output"));
 	ui.append(bar, seg);
-	let option = |ui: &mut Ui<A>, text: &str, title: &'static str| {
+	let option = |ui: &mut Ui<A>, text: &str, title: std::borrow::Cow<'static, str>| {
 		let button = ui.create(Tag::Button);
 		ui.add_class(button, "sf-block-opt");
 		ui.set_attr(button, "title", title);
@@ -261,12 +262,12 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 		ui.append(seg, button);
 		button
 	};
-	let native = option(ui, "Native", "Native view");
-	let raw = option(ui, "Raw", "Raw output");
+	let native = option(ui, &tr!("block.native"), tr!("block.native_view"));
+	let raw = option(ui, &tr!("block.raw"), tr!("block.raw_output"));
 	let copy = ui.create(Tag::Button);
 	ui.add_class(copy, "sf-block-copy");
-	ui.set_attr(copy, "title", "Copy output");
-	ui.set_attr(copy, "aria-label", "Copy output");
+	ui.set_attr(copy, "title", tr!("block.copy_output"));
+	ui.set_attr(copy, "aria-label", tr!("block.copy_output"));
 	chips::append_icon(ui, copy, Icon::Copy);
 	ui.append(bar, copy);
 	let body = ui.create(Tag::Div);
@@ -354,8 +355,10 @@ fn chrome<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, p: Props<'_>) {
 		b.shown = icon;
 	}
 	if let Some(badge) = b.exit {
-		stencil_kit::Badge::new(&exit.map_or_else(String::new, |code| format!("exit {code}")))
-			.mount_into(ui, badge);
+		stencil_kit::Badge::new(
+			&exit.map_or_else(String::new, |code| tr!("block.exit_code", code = code)),
+		)
+		.mount_into(ui, badge);
 		ui.toggle_class(badge, "sf-hidden", exit.is_none());
 	}
 	if let Some(el) = b.took {

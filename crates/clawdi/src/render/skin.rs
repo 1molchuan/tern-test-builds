@@ -21,10 +21,10 @@ impl PetSkin {
 	pub const ALL: [Self; 2] = [Self::Cat, Self::FlowerClaude];
 
 	/// The menu label.
-	pub const fn display_name(self) -> &'static str {
+	pub fn display_name(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Cat => "Cat",
-			Self::FlowerClaude => "Flowery Claude",
+			Self::Cat => stencil_i18n::tr!("character.cat"),
+			Self::FlowerClaude => stencil_i18n::tr!("character.flower_claude"),
 		}
 	}
 

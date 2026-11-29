@@ -99,6 +99,7 @@ pub mod fold;
 pub mod haptic;
 mod hold;
 pub mod hovercard;
+mod i18n;
 pub mod icons;
 pub mod kinds;
 mod page;

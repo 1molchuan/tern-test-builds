@@ -1,0 +1,9 @@
+[command]
+empty_line = "o linie goală"
+spelling = "verifică ortografia în câmpurile de text ale documentului țintă folosind un dicționar care consideră greșite doar cuvintele specificate prin WORD (GUESS: sugestiile de corectare; off: dezactivează verificarea ortografică)"
+unknown = "{command}: nu este o comandă stencil-spelling"
+
+[menu]
+ignore = "Ignoră această grafie"
+learn = "Adaugă în dicționar"
+no_guesses = "Nu s-au găsit sugestii"

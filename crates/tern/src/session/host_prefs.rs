@@ -56,14 +56,20 @@ impl Session {
 		let h = self
 			.host_mut(host)
 			.filter(|h| !h.is_local())
-			.ok_or("No such remote host; inspect object=hosts lists them.")?;
+			.ok_or_else(|| stencil_i18n::tr!("cli.session_host_prefs.no_remote_host").into_owned())?;
 		let client = h
 			.link
 			.client
 			.as_ref()
-			.ok_or_else(|| format!("{} is not connected.", h.name))?;
+			.ok_or_else(|| stencil_i18n::tr!(
+				"cli.session_host_prefs.is_not_connected",
+				value_1 = stencil_i18n::Arg::display(&h.name),
+			))?;
 		if !client.host_settings(patch) {
-			return Err(format!("{} runs a Tern too old to share its settings.", h.name));
+			return Err(stencil_i18n::tr!(
+				"cli.session_host_prefs.runs_a_tern_too_old_to_share",
+				value_1 = stencil_i18n::Arg::display(&h.name),
+			));
 		}
 		let prefs = h.prefs.get_or_insert_default();
 		prefs.asked += 1;
@@ -111,7 +117,10 @@ impl Session {
 			},
 			Err(error) => {
 				tracing::warn!(host, error = %error, "cannot decode host settings");
-				prefs.error = Some(format!("Its settings did not decode: {error}"));
+				prefs.error = Some(stencil_i18n::tr!(
+					"cli.session_host_prefs.its_settings_did_not_decode",
+					error = stencil_i18n::Arg::display(&error),
+				));
 				false
 			},
 		};

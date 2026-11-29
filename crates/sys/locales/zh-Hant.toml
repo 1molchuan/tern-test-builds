@@ -1,0 +1,24 @@
+[fs]
+junction_absolute = "目錄聯接的目標是絕對路徑"
+junction_long = "目錄聯接的目標路徑過長"
+link_not_followed = "這是連結，未跟隨"
+
+[process]
+not_found = "程序不存在"
+permission = "不允許此操作"
+pid_range = "pid 超出範圍"
+windows_signal = "Windows 不支援此訊號"
+
+[trash]
+android_unsupported = "Android 沒有回收站"
+canceled = "{path}：已取消"
+cannot_trash = "無法將 {path} 移入回收站"
+foreign_directory = "{path} 不是目前使用者的回收站目錄"
+name_exhausted = "{path} 中沒有可用的名稱"
+no_trash = "{path} 沒有對應的回收站"
+not_file_path = "不是檔案路徑：{path}"
+not_run = "未執行"
+nul = "路徑包含 NUL 位元組"
+occupied = "{path} 已存在"
+permanent = "已永久刪除：回收站無法容納該專案，因而無法還原"
+unknown_location = "{path}：回收站未報告該專案的去向"

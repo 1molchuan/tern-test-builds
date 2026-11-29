@@ -49,9 +49,6 @@ use crate::{Event, HostError, Notification, NotificationAction};
 /// The last authorization answer was a refusal.
 static DENIED: AtomicBool = AtomicBool::new(false);
 
-/// Why posting failed once permission is known to be denied.
-const DENIED_MESSAGE: &str = "notifications are turned off for this app in System Settings";
-
 /// A notification's buttons.
 type Actions = Vec<NotificationAction>;
 
@@ -156,7 +153,7 @@ pub fn notify(view: &StencilView, notification: &Notification) -> Result<(), Hos
 	if DENIED.load(Ordering::Relaxed) {
 		// Refresh the answer, so enabling notifications later takes effect.
 		authorize(&center, None);
-		return Err(HostError::Failed(DENIED_MESSAGE.to_owned()));
+		return Err(HostError::Failed(stencil_i18n::tr!("notification.mac_blocked").into_owned()));
 	}
 	let content = UNMutableNotificationContent::new();
 	content.setTitle(&NSString::from_str(&notification.title));

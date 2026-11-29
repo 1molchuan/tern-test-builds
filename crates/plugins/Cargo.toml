@@ -8,6 +8,8 @@ authors.workspace = true
 
 [dependencies]
 stencil-hash.workspace = true
+stencil-i18n.workspace = true
+stencil-time.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 stencil-lens.workspace = true

@@ -1,0 +1,5 @@
+[cli]
+missing_or_unreadable_frame = "nawawala o hindi mabasa ang frame"
+sizes_differ = "magkaiba ang mga sukat"
+unknown_flag = "hindi kilalang flag na {flag}"
+usage = "gamit: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

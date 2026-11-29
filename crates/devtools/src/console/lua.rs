@@ -25,6 +25,7 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_i18n::tr;
 use mlua::{
 	AnyUserData, Error, Function, Lua, LuaSerdeExt, MetaMethod, MultiValue, ObjectLike, Table,
 	UserData, UserDataFields, UserDataMethods, Value, VmState,
@@ -60,7 +61,7 @@ const PROPS: usize = 200;
 const SHORT: usize = 40;
 
 /// What the API says outside a request.
-const NO_DOCUMENT: &str = "the document is only reachable while a console command runs";
+const NO_DOCUMENT: &str = "console.no_document";
 
 /// Luau's reserved words (completed too).
 const KEYWORDS: &[&str] = &[
@@ -103,25 +104,6 @@ const SHEET_FIELDS: &[&str] = &["name", "rules", "user_agent"];
 
 /// A sheet's methods.
 const SHEET_METHODS: &[&str] = &["replace", "source"];
-
-/// `help()`.
-const HELP: &str = "\
-Luau against the inspected document.
-  $0 … $4           the selected element, then earlier selections
-  $(sel) / $$(sel)  the first / every element matching a CSS selector
-  $_                the last result      $temp1 …  stored elements
-  document          :query(sel) :query_all(sel) .body .root .focused
-                    :sheets() → {name, rules, user_agent}
-                    :sheet(name) → :source() / :replace(css)
-  element           .tag .id .classes .text (settable) .parent .children
-                    :attr(n) :set_attr(n, v) :remove_attr(n)
-                    :add_class(c) :remove_class(c) :toggle_class(c[, on]) :has_class(c)
-                    :style(prop) (computed) :set_style(prop, value|nil)
-                    :rect() :remove() :focus() :click() :scroll_into_view()
-                    :matches(sel) :closest(sel) :listeners()
-  inspect(x)        select x and reveal it in Elements
-  copy(x)           copy text, an element's markup or a table
-  print(…) clear() state() run(cmd) help()";
 
 /// Something an evaluation logs.
 pub(super) enum Out {
@@ -188,7 +170,7 @@ impl Repl {
 		let timer = Rc::clone(&shared);
 		lua.set_interrupt(move |_| match timer.deadline.get() {
 			Some(at) if Instant::now() >= at => {
-				Err(fail(format!("timed out: the code ran longer than {} s", BUDGET.as_secs_f32())))
+				Err(fail(tr!("console.timeout", seconds = BUDGET.as_secs_f32())))
 			},
 			_ => Ok(VmState::Continue),
 		});
@@ -308,7 +290,7 @@ impl Repl {
 					push(key_text(key), value);
 				}
 				if entries.len() > PROPS {
-					let more = format!("{} more", entries.len() - PROPS);
+					let more = tr!("console.more_properties", count = entries.len() - PROPS);
 					props.push(Prop { key: "…".to_owned(), value: plain(ValueKind::Other, &more) });
 				}
 			},
@@ -371,10 +353,10 @@ fn within<'c, 'x, R>(
 				.job
 				.borrow_mut()
 				.take()
-				.ok_or_else(|| fail("no document request is pending"))?;
+				.ok_or_else(|| fail(tr!("console.no_pending_request")))?;
 			let mut cx = cell
 				.try_borrow_mut()
-				.map_err(|_| fail("the document is busy"))?;
+				.map_err(|_| fail(tr!("console.document_busy")))?;
 			job(lua, &mut cx)
 		})?;
 		shared.host.replace(Some(host));
@@ -394,7 +376,7 @@ fn with_doc<R: 'static>(
 		.host
 		.borrow()
 		.clone()
-		.ok_or_else(|| fail(NO_DOCUMENT))?;
+		.ok_or_else(|| fail(tr!(NO_DOCUMENT)))?;
 	let slot: Rc<RefCell<Option<R>>> = Rc::new(RefCell::new(None));
 	let out = Rc::clone(&slot);
 	shared.job.replace(Some(Box::new(move |lua, cx| {
@@ -403,7 +385,7 @@ fn with_doc<R: 'static>(
 	})));
 	host.call::<()>(())?;
 	let result = slot.borrow_mut().take();
-	result.ok_or_else(|| fail(NO_DOCUMENT))
+	result.ok_or_else(|| fail(tr!(NO_DOCUMENT)))
 }
 
 /// [`with_doc`] for element `node`, failing once it is removed.
@@ -414,7 +396,7 @@ fn on_el<R: 'static>(
 ) -> mlua::Result<R> {
 	with_doc(lua, move |lua, cx| {
 		if !cx.doc().contains(node) {
-			return Err(fail("the element was removed from the document"));
+			return Err(fail(tr!("console.element_removed")));
 		}
 		f(lua, cx, node)
 	})
@@ -424,7 +406,7 @@ fn on_el<R: 'static>(
 fn shared(lua: &Lua) -> mlua::Result<Rc<Shared>> {
 	lua.app_data_ref::<Rc<Shared>>()
 		.map(|s| Rc::clone(&s))
-		.ok_or_else(|| fail(NO_DOCUMENT))
+		.ok_or_else(|| fail(tr!(NO_DOCUMENT)))
 }
 
 /// A runtime error.
@@ -522,7 +504,10 @@ fn install(lua: &Lua) -> mlua::Result<()> {
 			shared(lua)?
 				.out
 				.borrow_mut()
-				.push(Out::Print(vec![plain(ValueKind::Text, HELP)]));
+				.push(Out::Print(vec![plain(
+					ValueKind::Text,
+					&tr!("console.help", sheet_fields = "{name, rules, user_agent}"),
+				)]));
 			Ok(())
 		})?,
 	)?;
@@ -540,7 +525,7 @@ fn query_all(cx: &mut Cx<'_>, sel: &str) -> mlua::Result<Vec<El>> {
 	let doc = cx.target.document();
 	let found = doc
 		.query_all(sel)
-		.map_err(|e| fail(format!("{sel:?} is not a valid selector: {}", e.message)))?;
+		.map_err(|e| fail(tr!("console.invalid_selector", selector = format!("{sel:?}"), error = e.message)))?;
 	Ok(found
 		.into_iter()
 		.filter(|n| !inside(doc, *n, overlay))
@@ -577,7 +562,7 @@ fn element_children(doc: &Document, node: NodeId, overlay: Option<NodeId>) -> Ve
 fn selector(sel: &str) -> mlua::Result<()> {
 	css::parse_selectors(sel)
 		.map(|_| ())
-		.map_err(|e| fail(format!("{sel:?} is not a valid selector: {}", e.message)))
+		.map_err(|e| fail(tr!("console.invalid_selector", selector = format!("{sel:?}"), error = e.message)))
 }
 
 /// An element of the inspected document.
@@ -667,7 +652,7 @@ impl UserData for El {
 				Value::Number(n) => AttrValue::from(n),
 				Value::String(s) => AttrValue::from(s.to_string_lossy()),
 				Value::Nil => AttrValue::from(false),
-				other => return Err(fail(format!("an attribute cannot be a {}", other.type_name()))),
+				other => return Err(fail(tr!("console.invalid_attribute_type", type_name = other.type_name()))),
 			};
 			on_el(lua, this.0, move |_, cx, n| {
 				cx.doc().set_attr(n, &name, value);
@@ -719,7 +704,7 @@ impl UserData for El {
 					return Ok(());
 				}
 				let p = Property::from_name(&property)
-					.ok_or_else(|| fail(format!("unknown property {property:?}")))?;
+					.ok_or_else(|| fail(tr!("console.unknown_property", property = format!("{property:?}"))))?;
 				doc.style(n).text(p, &value);
 				Ok(())
 			})
@@ -794,7 +779,7 @@ fn computed(doc: &mut Document, node: NodeId, property: &str) -> mlua::Result<Op
 		return Ok(style.vars.get(property).map(|v| v.to_string()));
 	}
 	let p = Property::from_name(property)
-		.ok_or_else(|| fail(format!("unknown property {property:?}")))?;
+		.ok_or_else(|| fail(tr!("console.unknown_property", property = format!("{property:?}"))))?;
 	let text = if p.is_shorthand() {
 		let values: Vec<&css::Value> = p.longhands().iter().map(|&l| style.get(l)).collect();
 		p.shorthand_css(&values).to_string()
@@ -1324,7 +1309,7 @@ fn describe(e: &Error) -> (String, Vec<String>) {
 		},
 		Error::RuntimeError(text) | Error::SyntaxError { message: text, .. } => split(text),
 		Error::MemoryError(_) => {
-			(format!("out of memory: the console's Luau has {} MiB", MEMORY >> 20), Vec::new())
+			(tr!("console.out_of_memory", limit = MEMORY >> 20), Vec::new())
 		},
 		other => (other.to_string(), Vec::new()),
 	}
@@ -1360,7 +1345,7 @@ mod tests {
 			.load("return document.body")
 			.eval::<Value>()
 			.expect_err("no request runs");
-		assert!(error.to_string().contains(NO_DOCUMENT), "{error}");
+		assert!(error.to_string().contains(tr!(NO_DOCUMENT).as_ref()), "{error}");
 		assert!(repl.lua.load("string.upper = nil").exec().is_err(), "sandboxed");
 	}
 }

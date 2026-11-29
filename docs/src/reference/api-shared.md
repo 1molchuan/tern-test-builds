@@ -58,6 +58,52 @@ type RuntimeInfo = {
 
 See [Runtime, Budgets, and JIT](../concepts/runtime.md#jit).
 
+## Localization
+
+`tern.i18n` is available in both contexts and in Carly. Each VM has its
+own message bundle. It automatically loads `<locale>.toml` and
+`<locale>.json` catalogs from the package's
+[`locales` directory](manifest.md#localization), if one exists.
+
+```lua
+local i18n = tern.i18n
+local text = i18n.t("inbox.unread", { count = 3 })
+```
+
+A catalog uses strings and tables. Nested keys join with dots: `[inbox]`
+in TOML or an `inbox` object in JSON can contain `unread`. Messages support
+ICU interpolation (`{name}`), plurals
+(`{count, plural, one {# message} other {# messages}}`) and selects
+(`{kind, select, error {Error} other {Notice}}`). A leaf table whose keys
+are plural categories (`zero`, `one`, `two`, `few`, `many`, `other`) or exact
+integer matches such as `"=0"` is a plural message, selected by `args.count`.
+`#` is the formatted count in either kind of plural message.
+
+| Function | Result |
+| --- | --- |
+| `locale()` | The active language tag, such as `"fr-CA"` |
+| `dir()` | `"ltr"` or `"rtl"` for the active locale |
+| `fallback_chain()` | The active tag, its parents and `"en"`, in lookup order |
+| `locales()` | Sorted tags loaded in this VM |
+| `t(key, args?)` | Formats a message with string, number or boolean arguments. `args.locale` overrides the active locale; a missing message returns `args.default` or `key` |
+| `has(key, locale?)` | Whether lookup finds the key, including fallbacks |
+| `load(catalogs)` | Merges a Lua table keyed by locale, using the same nesting and plural rules as files; returns the number of messages inserted or replaced |
+| `load_dir(rel_path?)` | Merges locale files from a path inside the package (default `"locales"`); returns the number of locale tags loaded |
+| `plural(n, opts?)` | CLDR plural category; `{ ordinal = true }` asks for the ordinal category instead |
+| `number(n, opts?)` | Grouped number, with optional `decimals` (0–100). `percent = true` formats a ratio (`0.5` as `50%` in English); `bytes = true` formats a byte count with IEC units such as KiB |
+| `ago(unix_secs, opts?)` | Relative age with `form = "compact"` (default) or `"prose"`; `now` overrides the current Unix timestamp in seconds |
+| `list(items, opts?)` | Joins strings using `style = "and"` (default), `"or"` or `"unit"` |
+| `host_t(domain, key, args?)` | Formats a message from a registered built-in catalog, or returns `nil` if absent; accepts `args.locale` |
+
+All formatting options accept a `locale` override. Plugin message lookup
+tries the requested locale and its parents, then the package's
+`default_locale` and its parents before falling back to English.
+`load_dir` rejects absolute paths, `..`, and symlinks that escape the
+package. It reads at most 64 locale files of at most 512 KiB each.
+
+See the [host `locale` event](events.md#locale) for reacting to locale
+changes in a running host plugin.
+
 ## Logging
 
 ### `tern.log`

@@ -118,6 +118,7 @@
 
 #[cfg(wasm)]
 mod console;
+mod i18n;
 #[cfg(native)]
 pub mod crash;
 #[cfg(native)]

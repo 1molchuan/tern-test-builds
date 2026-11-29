@@ -29,6 +29,7 @@
 //! review asks ([`land`], [`Land`]) once its diff shows; the cursor stays on
 //! its row while the same file and side reload, and goes with them.
 
+use stencil_i18n::tr;
 use std::{
 	collections::{BTreeMap, BTreeSet},
 	hash::{Hash, Hasher},
@@ -79,7 +80,7 @@ enum Show {
 	/// Binary content: nothing to compare.
 	Binary,
 	/// Nothing to show: title and hint.
-	Empty(&'static str, &'static str),
+	Empty(std::borrow::Cow<'static, str>, std::borrow::Cow<'static, str>),
 	/// A diff.
 	Diff(Rc<DiffDoc>),
 	/// A whole file.
@@ -98,7 +99,7 @@ impl Show {
 			Self::Loading => ShowKey::Loading,
 			Self::Error(e) => ShowKey::Error(e.clone()),
 			Self::Binary => ShowKey::Binary,
-			Self::Empty(t, _) => ShowKey::Empty(t),
+			Self::Empty(t, _) => ShowKey::Empty(t.clone()),
 			Self::Diff(d) => ShowKey::Diff(Rc::as_ptr(d).addr()),
 			Self::File(f) => ShowKey::File(Rc::as_ptr(f).addr()),
 			Self::Stream(stream) => ShowKey::Stream(*stream),
@@ -117,7 +118,7 @@ enum ShowKey {
 	/// Binary.
 	Binary,
 	/// Empty with this title.
-	Empty(&'static str),
+	Empty(std::borrow::Cow<'static, str>),
 	/// This diff.
 	Diff(usize),
 	/// This file.
@@ -466,7 +467,7 @@ fn show(app: &Tern, id: u64) -> Option<Show> {
 		} else if doc.binary {
 			Show::Binary
 		} else if doc.rows.is_empty() {
-			Show::Empty("No textual changes", "Only the file mode or metadata changed.")
+			Show::Empty(tr!("git.diff_body.no_textual_changes"), tr!("git.diff_body.only_the_file_mode_or_metadata"))
 		} else {
 			Show::Diff(Rc::clone(doc))
 		}
@@ -481,14 +482,14 @@ fn show(app: &Tern, id: u64) -> Option<Show> {
 			if f.binary {
 				Show::Binary
 			} else if f.text.is_empty() {
-				Show::Empty("Empty file", "This revision of the file has no content.")
+				Show::Empty(tr!("git.diff_body.empty_file"), tr!("git.diff_body.this_revision_of_the_file_has"))
 			} else {
 				Show::File(Rc::clone(f))
 			}
 		}),
 		OpenMode::History => match (&open.history, &open.picked) {
 			(Some(h), _) if h.is_empty() => {
-				Show::Empty("No history", "No commit touches this file yet.")
+				Show::Empty(tr!("git.diff_body.no_history"), tr!("git.diff_body.no_commit_touches_this_file_yet"))
 			},
 			(Some(_), Some(commit)) => open
 				.doc
@@ -1262,7 +1263,7 @@ fn state(app: &mut Tern, id: u64, show: &Show) {
 			}
 		},
 		Show::Loading => {
-			let sk = ui!(ui, n.state => <div class="kd-skel" aria-label="Loading"/>).root;
+			let sk = ui!(ui, n.state => <div class="kd-skel" aria-label={tr!("git.diff_body.loading")}/>).root;
 			for (i, w) in
 				[62.0, 38.0, 74.0, 55.0, 0.0, 46.0, 68.0, 30.0, 58.0, 0.0, 71.0, 44.0, 36.0, 63.0, 52.0]
 					.iter()
@@ -1279,7 +1280,7 @@ fn state(app: &mut Tern, id: u64, show: &Show) {
 			ui!(ui, n.state =>
 				<div class="kd-card err">
 					<span class="kd-card-ic"><i:warn/></span>
-					<div class="kd-card-t">"Couldn’t load this file"</div>
+					<div class="kd-card-t">{tr!("git.diff_body.couldn_t_load_this_file")}</div>
 					<pre class="kd-card-m">{message.clone()}</pre>
 				</div>
 			);
@@ -1288,15 +1289,15 @@ fn state(app: &mut Tern, id: u64, show: &Show) {
 			let card = ui!(ui, n.state =>
 				<div class="kd-card">
 					<span class="kd-card-ic"><i:box/></span>
-					<div class="kd-card-t">"Binary file"</div>
-					<div class="kd-card-s">"There is no text to compare. Open it with its default app to inspect it."</div>
+					<div class="kd-card-t">{tr!("git.diff_body.binary_file")}</div>
+					<div class="kd-card-s">{tr!("git.diff_body.there_is_no_text_to_compare")}</div>
 				</div>
 			)
 			.root;
 			// The default app is this machine's: for its repositories.
 			if let Some(origin) = origin.filter(menus::here) {
 				ui!(ui, card =>
-					<button class="btn sm" on:click={move |app: &mut Tern, _| menus::open_default(app, &origin, &path)}><i:open/>"Open file"</button>
+					<button class="btn sm" on:click={move |app: &mut Tern, _| menus::open_default(app, &origin, &path)}><i:open/>{tr!("git.diff_body.open_file")}</button>
 				);
 			}
 		},
@@ -1304,8 +1305,8 @@ fn state(app: &mut Tern, id: u64, show: &Show) {
 			ui!(ui, n.state =>
 				<div class="kd-card">
 					<span class="kd-card-ic"><i:check/></span>
-					<div class="kd-card-t">{*title}</div>
-					<div class="kd-card-s">{*hint}</div>
+					<div class="kd-card-t">{title.as_ref()}</div>
+					<div class="kd-card-s">{hint.as_ref()}</div>
 				</div>
 			);
 		},
@@ -1332,8 +1333,8 @@ fn cols(app: &mut Tern, id: u64, show: &Show, split: bool) {
 			if split {
 				ui!(ui, n.cols =>
 					<div class="kd-w">
-						<div class="kd-col o"><span class="pm">"−"</span><span class="lb">{old}</span><span class="ct">{fmt::count(stat.removed, "deletion", "deletions")}</span></div>
-						<div class="kd-col n"><span class="pm">"+"</span><span class="lb">{new}</span><span class="ct">{fmt::count(stat.added, "addition", "additions")}</span></div>
+						<div class="kd-col o"><span class="pm">"−"</span><span class="lb">{old}</span><span class="ct">{tr!("git.diff_body.count_plural_one_deletion_other_deletions", count = stat.removed)}</span></div>
+						<div class="kd-col n"><span class="pm">"+"</span><span class="lb">{new}</span><span class="ct">{tr!("git.diff_body.count_plural_one_addition_other_additions", count = stat.added)}</span></div>
 					</div>
 				);
 			} else {
@@ -1341,16 +1342,16 @@ fn cols(app: &mut Tern, id: u64, show: &Show, split: bool) {
 					<div class="kd-col u">
 						<span class="lb o">{old}</span><i:chev-r/><span class="lb n">{new}</span>
 						<span class="spacer"/>
-						<span class="ct">{format!("{} · {}", fmt::count(doc.hunks.len(), "change", "changes"), fmt::count(doc.rows.len(), "row", "rows"))}</span>
+						<span class="ct">{format!("{} · {}", tr!("git.diff_body.count_plural_one_change_other_changes", count = doc.hunks.len()), tr!("git.diff_body.count_plural_one_row_other_rows", count = doc.rows.len()))}</span>
 					</div>
 				);
 			}
 		},
 		Show::File(file) => {
 			let rev = match &file.rev {
-				Rev::Worktree => String::from("Working tree"),
-				Rev::Index => String::from("Index"),
-				Rev::Commit(commit) => format!("At {}", short(commit)),
+				Rev::Worktree => tr!("git.diff_body.working_tree").into_owned(),
+				Rev::Index => tr!("git.diff_body.index").into_owned(),
+				Rev::Commit(commit) => tr!("git.diff_body.at_value", value = short(commit)),
 			};
 			let r = ui!(ui, n.cols =>
 				<div class="kd-col u">
@@ -1367,9 +1368,9 @@ fn cols(app: &mut Tern, id: u64, show: &Show, split: bool) {
 		Show::Stream(_) => {
 			ui!(ui, n.cols =>
 				<div class="kd-col u">
-					<span class="lb">"Loading changes…"</span>
+					<span class="lb">{tr!("git.diff_body.loading_changes")}</span>
 					<span class="spacer"/>
-					<span class="ct">{fmt::count(lines, "line", "lines")}</span>
+					<span class="ct">{tr!("git.diff_body.count_plural_one_line_other_lines", count = lines)}</span>
 				</div>
 			);
 		},
@@ -1380,10 +1381,10 @@ fn cols(app: &mut Tern, id: u64, show: &Show, split: bool) {
 /// A friendly name for a diff side label.
 fn side_label(label: &str) -> String {
 	match label {
-		"index" => String::from("Index"),
-		"worktree" | "working tree" => String::from("Working tree"),
+		"index" => tr!("git.diff_body.index").into_owned(),
+		"worktree" | "working tree" => tr!("git.diff_body.working_tree").into_owned(),
 		"HEAD" => String::from("HEAD"),
-		"/dev/null" => String::from("Nothing"),
+		"/dev/null" => tr!("git.diff_body.nothing").into_owned(),
 		other if other.len() >= 7 && other.bytes().all(|b| b.is_ascii_hexdigit()) => {
 			short(other).to_owned()
 		},
@@ -1425,9 +1426,9 @@ pub fn file_counts(app: &mut Tern, id: u64) {
 	};
 	let ui = &mut app.ui;
 	ui.clear_children(ct);
-	ui.append_text(ct, &fmt::count(lines, "line", "lines"));
+	ui.append_text(ct, &tr!("git.diff_body.count_plural_one_line_other_lines", count = lines));
 	if changes > 0 {
-		ui!(ui, ct => <span class="chg">{format!(" · {}", fmt::count(changes, "change", "changes"))}</span>);
+		ui!(ui, ct => <span class="chg">{format!(" · {}", tr!("git.diff_body.count_plural_one_change_other_changes", count = changes))}</span>);
 	}
 }
 
@@ -1742,12 +1743,12 @@ fn gap_row(ui: &mut Ui<Tern>, id: u64, node: NodeId, gap: Vis) {
 		return;
 	};
 	ui.add_class(node, "gp");
-	let lines = fmt::count(len as usize, "unchanged line", "unchanged lines");
+	let lines = tr!("git.diff_body.count_plural_one_unchanged_line_other", count = len as usize);
 	let last = len - 1;
 	let span = if old == new {
-		format!("Lines {new}–{}", new + last)
+		tr!("git.diff_body.lines_new_value", new = new, value = new + last)
 	} else {
-		format!("Old lines {old}–{} · new lines {new}–{}", old + last, new + last)
+		tr!("git.diff_body.old_lines_old_value_new_lines", old = old, value = old + last, new = new, value4 = new + last)
 	};
 	let r = ui!(ui, node =>
 		<span class="kd-w">
@@ -1775,16 +1776,16 @@ fn gap_row(ui: &mut Ui<Tern>, id: u64, node: NodeId, gap: Vis) {
 		}
 	};
 	if len <= STEP {
-		button(Expand::All, format!("Expand {}", fmt::count(len as usize, "line", "lines")));
+		button(Expand::All, tr!("git.diff_body.expand_count", count = len as usize));
 		return;
 	}
 	if above {
-		button(Expand::Down, format!("Expand down {STEP} lines"));
+		button(Expand::Down, tr!("git.diff_body.expand_down_step_lines", step = STEP));
 	}
 	if below {
-		button(Expand::Up, format!("Expand up {STEP} lines"));
+		button(Expand::Up, tr!("git.diff_body.expand_up_step_lines", step = STEP));
 	}
-	button(Expand::All, format!("Expand all {len} lines"));
+	button(Expand::All, tr!("git.diff_body.expand_all_len_lines", len = len));
 }
 
 /// Row `line` of comment `note` under its lines in review `id`: its
@@ -1812,15 +1813,15 @@ fn note_row(ui: &mut Ui<Tern>, b: &Body, id: u64, node: NodeId, note: usize, lin
 			<i:message class="kd-ni"/>
 			<span class="kd-nw">{Comment::lines_label(n.lines.0, n.lines.1)}</span>
 			if outdated {
-				<span class="kd-no" title="The line reads otherwise now">"Outdated"</span>
+				<span class="kd-no" title={tr!("git.diff_body.the_line_reads_otherwise_now")}>{tr!("git.diff_body.outdated")}</span>
 			}
 			<span class="kd-nd">{fmt::short_date(n.at, fmt::now())}</span>
 			<span class="spacer"/>
-			<button class="kd-nb" title="Ask an agent in this repository about it" aria-label="Ask an agent about it"
+			<button class="kd-nb" title={tr!("git.diff_body.ask_an_agent_in_this_repository")} aria-label={tr!("git.diff_body.ask_an_agent_about_it")}
 				on:click={move |app: &mut Tern, ev| { ev.stop(); comments::ask_comment(app, id, comment); }}><i:sparkle/></button>
-			<button class="kd-nb" title="Edit comment" aria-label="Edit comment"
+			<button class="kd-nb" title={tr!("git.diff_body.edit_comment")} aria-label={tr!("git.diff_body.edit_comment")}
 				on:click={move |app: &mut Tern, ev| { ev.stop(); comments::edit(app, id, comment); }}><i:pen/></button>
-			<button class="kd-nb bad" title="Delete comment" aria-label="Delete comment"
+			<button class="kd-nb bad" title={tr!("git.diff_body.delete_comment")} aria-label={tr!("git.diff_body.delete_comment")}
 				on:click={move |app: &mut Tern, ev| { ev.stop(); comments::delete(app, id, comment); }}><i:trash/></button>
 		</span>
 	);
@@ -1831,7 +1832,7 @@ fn note_row(ui: &mut Ui<Tern>, b: &Body, id: u64, node: NodeId, note: usize, lin
 fn comment_button(ui: &mut Ui<Tern>, b: &Body, parent: NodeId) {
 	if b.key.as_ref().is_some_and(|k| k.review) {
 		ui!(ui, parent =>
-			<button class="kd-ca" tabindex="-1" title="Comment on this line" aria-label="Comment on this line"><i:plus/></button>
+			<button class="kd-ca" tabindex="-1" title={tr!("git.diff_body.comment_on_this_line")} aria-label={tr!("git.diff_body.comment_on_this_line")}><i:plus/></button>
 		);
 	}
 }
@@ -1938,20 +1939,20 @@ fn hunk_row(ui: &mut Ui<Tern>, b: &Body, id: u64, node: NodeId, row: usize, hunk
 	if stage {
 		let staged = doc.request.scope == Scope::Staged;
 		let (label, action) = if staged {
-			("Unstage hunk", RowAction::Unstage)
+			(tr!("git.diff_body.unstage_hunk"), RowAction::Unstage)
 		} else {
-			("Stage hunk", RowAction::Stage)
+			(tr!("git.diff_body.stage_hunk"), RowAction::Stage)
 		};
 		if !staged {
 			ui!(ui, r.acts =>
-				<button class="kd-hb bad" title="Discard this hunk from the working tree…"
+				<button class="kd-hb bad" title={tr!("git.diff_body.discard_this_hunk_from_the_working")}
 					on:click={move |app: &mut Tern, ev| { ev.stop(); apply_hunk(app, id, row, RowAction::Discard); }}>
-					"Discard"
+					{tr!("git.diff_body.discard")}
 				</button>
 			);
 		}
 		let bt = ui!(ui, r.acts =>
-			<button class="kd-hb" title={format!("{label} (lines {}–{})", h.new_start, h.new_start + h.new_lines.saturating_sub(1))}
+			<button class="kd-hb" title={tr!("git.diff_body.label_lines_value_value3", label = &label, value = h.new_start, value3 = h.new_start + h.new_lines.saturating_sub(1))}
 				on:click={move |app: &mut Tern, ev| { ev.stop(); apply_hunk(app, id, row, action); }}>
 				{label}
 			</button>

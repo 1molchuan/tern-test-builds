@@ -1,0 +1,158 @@
+[pet]
+title = "Clawdi"
+standalone_error = "Clawdi נפתח בתוך Tern: יש להפעיל את הפקודה „חיית מחמד בשולחן העבודה” מלוח הפקודות"
+
+[pet_menu]
+stretch = "מתיחות"
+stretch_now = "מתיחות עכשיו"
+stretch_interval = "כל {count} דק׳"
+off = "כבוי"
+pattern_editor = "עורך דפוסים…"
+character = "דמות"
+task_complete_sound = "צליל בסיום משימה"
+size = "גודל"
+smaller = "הקטנה"
+larger = "הגדלה"
+reset_size = "איפוס"
+size_pixels = "{count} פיקסלים"
+hide = "הסתרת Clawdi"
+
+[character]
+cat = "חתול"
+flower_claude = "Claude הפרחוני"
+
+[reaction]
+finished = "{agent} סיים."
+finished_title = "\"{title}\" הסתיים."
+question = "יש שאלה מ־{agent}."
+question_title = "יש שאלה מ־{agent}: {title}."
+plan = "{agent} מבקש אישור לתוכנית."
+plan_title = "{agent} מבקש אישור לתוכנית: {title}."
+permission = "{agent} זקוק להרשאה ממך."
+permission_title = "{agent} זקוק להרשאה ממך: {title}."
+
+[chrome]
+count_ceiling = "{count}+"
+lines_added = "+{count}"
+lines_removed = "-{count}"
+
+[permissions]
+title = "נדרשת הרשאת נגישות עבור Clawdi"
+detail = "יש להעניק ל־Tern הרשאת נגישות כדי ש־Clawdi יוכל להגיב להקלדה ולגלילה בכל מקום. אם ההקלדה עדיין לא מזוהה לאחר הפעלת הרשאת הנגישות, יש לאפשר ל־Tern גישה גם בהגדרות ניטור קלט."
+open_accessibility = "פתיחת הגדרות נגישות"
+open_input_monitoring = "פתיחת הגדרות ניטור קלט"
+later = "מאוחר יותר"
+
+[control]
+dragging = "Clawdi נמצא כעת בגרירה"
+no_work_area = "אין אזור עבודה זמין בתצוגה"
+headless_only = "{cursor} ו־{pet} זמינים רק במצב ללא ממשק גרפי; במצב תצוגה Clawdi עוקב אחר מצביע העכבר בפועל"
+unknown_ask = "בקשה לא מוכרת `{name}`: הערכים הצפויים הם {values}"
+unknown_reaction = "תגובה לא מוכרת `{name}`: הערכים הצפויים הם {values}"
+unknown_skin = "מראה לא מוכר `{name}`: הערכים הצפויים הם {values}"
+no_preset = "אין תבנית עם המזהה `{id}`"
+yawn_duration = "משך הפיהוק חייב להיות בין 0.1 ל־10 שניות"
+edit_flight = "משך המעוף בעת עריכה חייב להיות בין 0.1 ל־10 שניות"
+edit_rise = "גובה העלייה בעת עריכה חייב להיות בין 0 לפי שניים מגובה הדמות"
+bad_file_stat = "נתוני קובץ לא תקינים `{entry}`: התחביר הצפוי הוא {syntax}"
+
+[store]
+create = "יצירת {path}: {error}"
+write = "כתיבה אל {path}: {error}"
+replace = "החלפת {path}: {error}"
+encode = "קידוד JSON: {error}"
+
+[editor.brush]
+caption = "מברשת"
+color = "צבע המברשת"
+color-value = "צבע המברשת {hex}"
+size = "גודל המברשת"
+
+[editor.button]
+clear-all = "ניקוי הכול"
+clear-part = "ניקוי החלק"
+delete = "Delete"
+export = "ייצוא הבחירה"
+import = "ייבוא"
+rename = "שינוי שם"
+save = "שמירה"
+save-custom = "שמירת תבנית מותאמת"
+
+[editor.color]
+base = "בסיס"
+eye-bg = "רקע העיניים"
+eye-left = "עין שמאל"
+eye-right = "עין ימין"
+eyes = "עיניים"
+outline = "קו מתאר"
+tooltip = "{label} {hex}"
+
+[editor.dialog]
+cancel = "ביטול"
+clear-all = "לנקות את כל הכתמים הצבועים?"
+clear-part = "לנקות את הכתמים בחלק {part}?"
+delete = "למחוק את “{name}”?"
+export = "ייצוא תבנית"
+import = "ייבוא תבנית"
+ok = "אישור"
+
+[editor]
+erase = "מחיקה"
+odd-eye = "עיניים בצבעים שונים"
+swatches = "דוגמיות צבע"
+title = "עורך הדוגמאות של Clawdi"
+
+[editor.error]
+delete = "לא ניתן היה למחוק את התבנית."
+export = "לא ניתן היה לייצא את התבנית."
+import = "לא ניתן היה לייבא את התבנית."
+rename = "לא ניתן היה לשנות את שם התבנית."
+save = "לא ניתן היה לשמור את התבנית."
+
+[editor.grid]
+label = "רשת צביעה: {part}"
+
+[editor.name]
+default = "מותאם אישית"
+field = "שם התבנית"
+rename = "שינוי שם התבנית"
+save = "שמירת תבנית מותאמת אישית"
+
+[editor.part]
+body = "גוף"
+ear-l = "אוזן שמאל"
+ear-r = "אוזן ימין"
+front-l = "רגל קדמית שמאלית"
+front-r = "רגל קדמית ימנית"
+head = "ראש"
+label = "חלק"
+rear-l = "רגל אחורית שמאלית"
+rear-r = "רגל אחורית ימנית"
+tail = "זנב"
+
+[editor.preset]
+black-cat = "חתול שחור"
+brown-tabby = "חתול טאבי חום"
+built-in = "מובנה"
+built-in-label = "{name}, תבנית מובנית"
+calico-cat = "חתול קליקו"
+cheese-cat = "חתול גבינה"
+custom = "מותאם אישית"
+custom-label = "{name}, תבנית מותאמת אישית"
+default-name = "התבנית שלי"
+mackerel-tabby = "חתול טאבי עם פסים צרים"
+russian-blue = "כחול רוסי"
+siamese-cat = "חתול סיאמי"
+white-cat = "חתול לבן"
+
+[editor.presets]
+heading = "תבניות"
+
+[editor.status]
+applied = "הוחלה התבנית {name}"
+deleted = "נמחקה התבנית {name}"
+exported = "התבנית {name} יוצאה"
+imported = "{count, plural, one {יובאה תבנית אחת} other {יובאו {count} תבניות}}"
+renamed = "שם התבנית שונה"
+saved = "נשמרה התבנית {name}"
+

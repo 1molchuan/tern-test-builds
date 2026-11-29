@@ -26,6 +26,8 @@ use std::{
 	net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
 };
 
+use stencil_i18n::tr;
+
 use crate::tailscale;
 
 /// The first segments of the IPv6 addresses that mark a `utun` as
@@ -92,9 +94,9 @@ impl Network {
 
 impl fmt::Display for Network {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str(match self {
-			Self::Tailscale => "Tailscale",
-			Self::Mesh => "Cloudflare Mesh",
+		f.write_str(&match self {
+			Self::Tailscale => tr!("network.tailscale"),
+			Self::Mesh => tr!("network.mesh"),
 		})
 	}
 }

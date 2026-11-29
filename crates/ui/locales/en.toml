@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "no accessible name"
+untitled = "icon-only, no title"
+
+[shortcut]
+insert = "Ins"
+space = "Space"
+missing_key = "names no key"
+unknown_modifier = "unknown modifier `{part}`"
+unknown_key = "unknown key `{part}`"
+
+[touch]
+covered = "most taps land on what is drawn over it"
+cut = "cut off by the screen's edge or a clipping box that doesn't scroll"
+tiny = "under 24 px across (WCAG 2.5.8 minimum)"
+small = "under 32 px across"
+hidden = "invisible until hovered or focused"
+ghost = "invisible, yet takes taps"
+overlap = "text drawn over other text"
+tiny_text = "text under 11 px"
+key_hint = "a keycap: an instruction a touch screen can't follow"
+grip = "a resize handle in a finger's way"

@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "ei voi palvella penkkiprotokollaa"
+serving = "{protocol}n tarjoilu udp {bound}:lla; Ctrl-C-pysäytykset"
+udp_way = "{flag}n täytyy olla {scheme}-tapa"
+
+[cli]
+bind = "ei voi sitoa solmua"
+cause = "  koska: {error}"
+cold_connects = "{samples} kylmä yhdistää {node}:hen {way}:n yläpuolella"
+connect = "ei voi yhdistää palvelimeen"
+echoes = "{samples} kaikuu yhdestä yhteydestä"
+field_help = "WAY on {udp} tai {relay} (eläkkeellä oleva {iroh} lukee {relay}).\n{relay} ilman {relay_flag}:tä käyttää Stencil:n relettä; {ca_flag} kiinnittää DER- tai PEM-sertifikaatin\noS-säätiön paikka; {http}-rele URL (koerele) saa selkeän linkin.\n{name_flag} merkitsee prosessin käyttökirjaan (joka tappaa sen) ja nimeää rivin lähtöviivat."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag}:n on oltava vähintään 1"
+key = "ei voi tehdä tai ladata solmuavainta"
+needs_value = "{flag} tarvitsee arvon"
+no_command = "ei komentoa"
+one_of = "{flag} on yksi {choices}ista"
+receive_bytes = "{bytes} tavuttaa palvelimelta yhden virran yli"
+required = "{command} tarvitsee {flag}:n"
+runtime = "ei voi aloittaa juoksua: {error}"
+send_bytes = "{bytes} tavuttaa yhden virran yli"
+stream = "ei voi avata virtaa"
+unexpected = "yllättävä {flag}"
+unknown_command = "tuntematon komento {command}"
+unknown_flag = "tuntematon lippu {flag}"
+usage = "käyttö:"
+
+[cli.field]
+alpns = "{flag} on 1–{maximum}"
+blob_interval = "{flag}:n täytyy olla enemmän kuin 0"
+cert_file = "ei osaa lukea tai kirjoittaa todistusta {path}"
+cert_pem = "{path}:ssa ei todistusta"
+frame_limit = "a-kehys on korkeintaan {size}-tavu"
+link_down = "yhteys ei tullut {duration}:n sisällä"
+listen = "ei voi palvella protokollaa"
+metrics = "metritiedostoa ei voi kirjoittaa"
+no_peers = "ei ikätovereita"
+only_none = "{flag} {value}: vain {none}"
+pause = "paussin on loputtava ennen {flag}"
+peer_no_way = "{node}:han ei pääse"
+peers_file = "ei voi lukea vertaistiedostoa {path}"
+proxy_bind = "ei voi sitoa valtakirjaa"
+relay = "uDP-viestiä ei voi käynnistää"
+send_bytes = "{bytes} tavuttaa yhden streamin yli, enintään {limit}"
+silent = "{duration}n lenkillä ei kuulunut mitään"
+stdout = "ei voi kirjoittaa vakiolähtöön"
+task = "a Mittaus epäonnistui"
+tried = "  kokeiltu {way}: {error}"
+
+[connect]
+busy = "vertaisella on kiire {alpn}:ssa"
+closed = "tämä solmu suljetaan"
+no_protocol = "vertainen ei puhu {alpn}"
+no_ways = "tie solmuun ei ole tiedossa"
+not_serving = "vertaistuki ei palvele nyt {alpn}"
+refused = "vertaisen kieltäytymä: {reason}"
+unreachable = "{count}-väylillä tavoittamaton"
+
+[frame]
+too_large = "kehys liian suuri"
+
+[join]
+denied = "kohde kieltäytyi: {reason}"
+exporter = "tLS-viejällä ei ole yhteyttä"
+malformed = "kohde lähetti epämuodostuneen viestin"
+sign = "avainta ei voinut allekirjoittaa"
+stream = "liitävirta epäonnistui"
+unexpected = "kohde vastasi käänteessä"
+
+[listen]
+already_claimed = "protokollaa palvelee jo livekuuntelija"
+closed = "solmu suljetaan"
+not_declared = "protokollaa ei julistettu solmun sitoessa"
+
+[network]
+mesh = "Cloudflore Mesh"
+tailscale = "Taajuudensäätö"
+
+[node_id]
+expected = "kyhmytunnus: 64 heksanumeroa tai 32 tavua"
+invalid_encoding = "ei solmukohtaa (64 hex-numeroa tai 52 base32 merkkiä)"
+invalid_key = "ei solmukohtaa (nro Ed25519 julkinen avain)"
+not_ed25519 = "ei Ed25519-avain"
+
+[parse_way]
+expected = "tapa: {udp} tai {relay}"
+invalid = "tapa on {udp} tai {relay}"
+invalid_host = "ei isäntää (Ipv6-osoite menee suluissa)"
+invalid_port = "ei satamaa"
+iroh_id = "ei solmukohtaa {prefix}n jälkeen"
+no_host = "ei isäntää ennen satamaa"
+no_port = "ei satamaa isännöitsijän jälkeen"
+zero_port = "portti 0 ei ole valintaportti"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} ei ole {prefix}-sormenjälki"
+no_file_name = "tunnetulla isäntien polulla ei ole tiedostonimitystä"
+not_directory = "{path} ei ole hakemisto"
+not_regular = "{path} ei ole tavallinen tiedosto"
+owned_by_other = "toisen käyttäjän omistama"
+owned_by_uid = "uid {uid}:n omistama"
+writable_by_others = "muut voivat kirjoittaa (mode {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "käyttöoikeuspolitiikka ({rules})"
+missing = "{path} ( puuttuu: jokainen kirjautuminen evätään)"
+no_rules = "ei {directive}-sääntöjä: jokainen sisäänkirjautuminen evätään"
+one_rule = "1 {directive}-sääntö"
+own_keys = "sisäänrakennettu käyttötapakäytäntö (mikä tahansa avain omassa {file}-järjestelmässäsi)"
+rules = "{count} {directive} -säännöt"
+
+[proxy]
+invalid = "{var} ei nimeä välityspalvelinta URL"
+scheme = "{var}={proxy}: vain {http}- ja {https}-nimikkeet ovat tuettuja"
+
+[relay]
+bad_url = "uRL {url} ei ole {https} (tai {http} testireleessä)"
+broken = "yhteys viestiin katkesi"
+closed = "viesti sulki linkin ({reason})"
+ended = "viesti päättyi lenkkiin"
+https_proxy = "valtakirja {proxy} on {https}; vain {http}- valtakirja voi kuljettaa viestilinkkiä"
+no_id = "viestitie tarvitsee solmun tunnisteen päästäkseen perille"
+no_peer = "solmu {node}lla ei ole linkkiä viestiin"
+no_relay = "tällä solmulla ei ole viestipaikkaa"
+protocol = "viesti rikkoi protokollaa"
+proxy = "valtakirja kieltäytyi tunnelista: {status}"
+proxy_no_answer = "ei vastausta"
+proxy_setting = "valtakirja-asetusta ei voi käyttää"
+timeout = "viesti ei vastannut {duration}:n sisällä"
+tls = "tLS-puristus viestimellä epäonnistui"
+unreachable = "{at} ei tavoita"
+untrusted = "releen sertifikaattiin ei luoteta (TLS-tarkastus ilman sen juuria?)"
+upgrade = "viestipalvelu kieltäytyi WebSocketin päivityksestä"
+
+[relay_frame]
+bad_body = "releen runkotyyppi {kind} on epämuodostunut"
+truncated = "viestitaulu kulkee viestinsä ohi"
+
+[relay_hint]
+proxy = "hTTP-edustajan takana? anna palvelu {https_proxy} (ja {no_proxy})"
+trust = "tLS-tarkastusasema (Zscaler ja muut vastaavat) asentaa juurisertifikaattinsa järjestelmän luottamuskauppaan (System keychain on macOS)"
+
+[ssh]
+encrypted = "salattu; lisää se {agent}:han"
+no_agent = "ei {agent} ({socket} unset tai {config})"
+security_key = "{agent}:n kautta merkitty turva-avainkyltti; lisää se sinne"
+short_rsa = "{bits}-bit RSA-avain ({minimum}-bittejä tai enemmän tarvitaan)"
+signature = "ssh-agentti vastasi käyttökelvottomaan {algorithm}- allekirjoitukseen"
+unreadable = "lukimaton julkinen avain: {error}"
+unsupported = "{algorithm}-avaimia ei tueta"
+
+[ssh_agent]
+malformed = "epämuodostunut ssh-agenttiviesti"
+refused = "agentti kieltäytyi allekirjoittamasta"
+too_large = "viesti liian suuri"
+
+[tailscale]
+json = "epämuodostunut JSON ({error}): {head}"
+local_api = "Paikallinen API {at}: {error}"
+malformed = "epämuodostunut vastaus: {head}"
+no_json = "ei JSON-vastauksessa: {head}"
+no_principal = "vertaisella ei ole sisäänkirjautumista tai taklausta"
+not_installed = "hännänvarjoa ei ole asennettu (ei paikallista APIa, ei CLI)"
+timeout = "hännänmittainen aikakatkaisu"
+too_large = "vastaa liian isosti"
+
+[tls]
+no_exporter = "ei avainmateriaalia tälle yhteydelle"
+
+[way]
+connect = "ei voi käynnistää yhteyttä"
+connection = "yhteys epäonnistui"
+no_address = "ei osoitetta"
+relay = "viesti ei päässyt solmuun"
+resolve = "{host} ei voi ratkaista"
+timeout = "{duration}:ssa ei vastausta"
+tls = "tLS-asetusta ei voi tehdä"
+wrong_key = "avain on {seen}, ei solmu {expected}'s"

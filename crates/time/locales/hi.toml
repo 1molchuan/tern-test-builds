@@ -1,0 +1,20 @@
+[ago]
+
+[ago.compact]
+now = "अभी"
+minute = "{count} मि."
+hour = "{count} घं."
+day = "{count} दि."
+week = "{count} सप्."
+month = "{count} मा."
+year = "{count} व."
+
+[ago.prose]
+now = "अभी-अभी"
+yesterday = "कल"
+minute = "{count, plural, one {# मिनट पहले} other {# मिनट पहले}}"
+hour = "{count, plural, one {# घंटे पहले} other {# घंटे पहले}}"
+day = "{count, plural, one {# दिन पहले} other {# दिन पहले}}"
+week = "{count, plural, one {# हफ़्ते पहले} other {# हफ़्ते पहले}}"
+month = "{count, plural, one {# महीने पहले} other {# महीने पहले}}"
+year = "{count, plural, one {# साल पहले} other {# साल पहले}}"

@@ -43,6 +43,9 @@ use std::{path::PathBuf, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(desktop, test))]
+mod i18n;
+
 #[cfg(desktop)]
 mod gpu;
 #[cfg(desktop)]
@@ -85,7 +88,7 @@ pub fn signal(pid: u32, signal: stencil_sys::process::Signal) -> std::io::Result
 	if synthetic() && is_synthetic(pid) {
 		return Err(std::io::Error::new(
 			std::io::ErrorKind::Unsupported,
-			"the synthetic processes take no signals",
+			stencil_i18n::tr!("signal.synthetic").into_owned(),
 		));
 	}
 	stencil_sys::process::signal(pid, signal)

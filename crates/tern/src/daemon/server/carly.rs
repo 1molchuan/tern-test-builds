@@ -281,7 +281,10 @@ impl Daemon {
 					backlog: park::Backlog::new(CARLY_BACKLOG),
 				});
 			},
-			Err(error) => say(CarlyReply::Failed(format!("Cannot start Carly: {error}"))),
+			Err(error) => say(CarlyReply::Failed(stencil_i18n::tr!(
+				"daemon.server_carly.start_carly",
+				error = stencil_i18n::Arg::display(&error),
+			))),
 		}
 	}
 

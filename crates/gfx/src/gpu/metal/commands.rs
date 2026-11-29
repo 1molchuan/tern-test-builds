@@ -664,10 +664,7 @@ impl backend::Commands<Metal> for Commands {
 			self
 				.shared
 				.faults
-				.raise(crate::gpu::types::Error::Gpu(format!(
-					"pass {}: Metal made no render encoder",
-					desc.label
-				)));
+				.raise(crate::gpu::types::Error::Gpu(stencil_i18n::tr!("error.pass_metal_made_no_render_encoder", detail = desc.label.to_string())));
 			return;
 		};
 		if let Some(label) = super::label(desc.label) {
@@ -995,7 +992,7 @@ impl Commands {
 				self
 					.shared
 					.faults
-					.raise(crate::gpu::types::Error::Gpu("Metal made no blit encoder".to_owned()));
+					.raise(crate::gpu::types::Error::Gpu(stencil_i18n::tr!("error.metal_made_no_blit_encoder").into_owned()));
 				return;
 			};
 			self.blit = Some(Obj(blit));

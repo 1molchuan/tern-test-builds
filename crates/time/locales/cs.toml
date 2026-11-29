@@ -1,0 +1,18 @@
+[ago.compact]
+now = "teď"
+minute = "{count}min"
+hour = "{count}h"
+day = "{count}d"
+week = "{count}týd."
+month = "{count}měs."
+year = "{count}r."
+
+[ago.prose]
+now = "právě teď"
+yesterday = "včera"
+minute = "{count, plural, one {před # minutou} few {před # minutami} many {před # minuty} other {před # minutami}}"
+hour = "{count, plural, one {před # hodinou} few {před # hodinami} many {před # hodiny} other {před # hodinami}}"
+day = "{count, plural, one {před # dnem} few {před # dny} many {před # dne} other {před # dny}}"
+week = "{count, plural, one {před # týdnem} few {před # týdny} many {před # týdne} other {před # týdny}}"
+month = "{count, plural, one {před # měsícem} few {před # měsíci} many {před # měsíce} other {před # měsíci}}"
+year = "{count, plural, one {před # rokem} few {před # lety} many {před # roku} other {před # lety}}"

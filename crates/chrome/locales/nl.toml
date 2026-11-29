@@ -1,0 +1,6 @@
+[controls]
+close = "Sluiten"
+full_screen = "Schermvullende weergave inschakelen"
+maximize = "Maximaliseren"
+minimize = "Minimaliseren"
+window = "Venster"

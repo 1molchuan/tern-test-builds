@@ -47,6 +47,7 @@ use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_textbuf::segment;
@@ -60,26 +61,30 @@ use crate::{
 };
 
 /// Presentation layers the options menu toggles, with their labels.
-const LAYERS: [(&str, &str); 5] = [
-	("color", "Color"),
-	("inline", "Inline vars"),
-	("idioms", "Idioms"),
-	("effects", "Effects"),
-	("unwrap", "Unwrap"),
-];
+fn layer_labels() -> [(&'static str, std::borrow::Cow<'static, str>); 5] {
+	[
+		("color", tr!("shell.color")),
+		("inline", tr!("shell.inline_vars")),
+		("idioms", tr!("shell.idioms")),
+		("effects", tr!("shell.effects")),
+		("unwrap", tr!("shell.unwrap")),
+	]
+}
 
 /// Replay controls the inspector offers, with their labels.
-const REPLAY: [(&str, &str); 9] = [
-	("Play", "play"),
-	("Pause", "pause"),
-	("Step", "step"),
-	("Reset", "reset"),
-	("Live", "live"),
-	("½×", "speed:0.5"),
-	("1×", "speed:1"),
-	("2×", "speed:2"),
-	("4×", "speed:4"),
-];
+fn replay_labels() -> [(std::borrow::Cow<'static, str>, &'static str); 9] {
+	[
+		(tr!("shell.play"), "play"),
+		(tr!("shell.pause"), "pause"),
+		(tr!("shell.step"), "step"),
+		(tr!("shell.reset"), "reset"),
+		(tr!("shell.live"), "live"),
+		(std::borrow::Cow::Borrowed("½×"), "speed:0.5"),
+		(std::borrow::Cow::Borrowed("1×"), "speed:1"),
+		(std::borrow::Cow::Borrowed("2×"), "speed:2"),
+		(std::borrow::Cow::Borrowed("4×"), "speed:4"),
+	]
+}
 
 /// Width the options menu opens at; it hangs from the trigger's right edge.
 const MENU_WIDTH: f32 = 200.0;
@@ -616,24 +621,31 @@ fn control<A: HasUi>(
 
 /// Labels the Raw/Pseudo switch with the view it shows.
 fn view_label<A: 'static>(ui: &mut Ui<A>, toggle: NodeId, raw: bool) {
-	ui.set_text(toggle, if raw { "Raw" } else { "Pseudo" });
+	ui.set_text(
+		toggle,
+		&if raw {
+			tr!("shell.raw")
+		} else {
+			tr!("shell.pseudo")
+		},
+	);
 	ui.set_attr(toggle, "aria-pressed", if raw { "true" } else { "false" });
 	ui.set_attr(
 		toggle,
 		"aria-label",
 		if raw {
-			"View: Raw; switch to Pseudo"
+			tr!("shell.view_raw_switch_to_pseudo")
 		} else {
-			"View: Pseudo; switch to Raw"
+			tr!("shell.view_pseudo_switch_to_raw")
 		},
 	);
 	ui.set_attr(
 		toggle,
 		"title",
 		if raw {
-			"Switch to Pseudo"
+			tr!("shell.switch_to_pseudo")
 		} else {
-			"Switch to Raw"
+			tr!("shell.switch_to_raw")
 		},
 	);
 }
@@ -646,7 +658,8 @@ fn show_menu<A: 'static>(ui: &mut Ui<A>, menu: NodeId, trigger: NodeId, open: bo
 
 fn mount<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, shell: &mut Shell, id: &str) {
 	cx.ui.set_attr(root, "role", "group");
-	cx.ui.set_attr(root, "aria-label", "Shell visualization");
+	cx.ui
+		.set_attr(root, "aria-label", tr!("shell.shell_visualization"));
 	let main = el(cx.ui, root, Tag::Div, "sf-shell-main");
 	let toolbar = el(cx.ui, main, Tag::Div, "sf-shell-toolbar");
 	let toggle = el(cx.ui, toolbar, Tag::Button, "sf-shell-view-toggle");
@@ -669,9 +682,9 @@ fn mount<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, shell: &mut Shell, id: &str
 	chips::append_icon(cx.ui, trigger, Icon::AlignJustify);
 	cx.ui.set_attr(trigger, "type", "button");
 	cx.ui
-		.set_attr(trigger, "aria-label", "Visualization options");
+		.set_attr(trigger, "aria-label", tr!("shell.visualization_options"));
 	cx.ui
-		.set_attr(trigger, "title", "Layers, split and inspector");
+		.set_attr(trigger, "title", tr!("shell.layers_split_and_inspector"));
 	cx.ui.set_attr(trigger, "aria-haspopup", "menu");
 	cx.ui.set_attr(trigger, "aria-expanded", "false");
 	let rc = Rc::clone(cx.rc);
@@ -759,7 +772,14 @@ fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<bool>) {
 		return;
 	};
 	ui.remove_class(more, "sf-hidden");
-	ui.append_text(more, if open { "Show less" } else { "Expand" });
+	ui.append_text(
+		more,
+		&if open {
+			tr!("shell.show_less")
+		} else {
+			tr!("shell.expand")
+		},
+	);
 	let chev = chips::append_icon(ui, more, Icon::Chev);
 	ui.add_class(chev, "chev");
 	ui.toggle_class(more, "open", open);
@@ -767,9 +787,9 @@ fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<bool>) {
 		more,
 		"title",
 		if open {
-			"Show fewer lines"
+			tr!("shell.show_fewer_lines")
 		} else {
-			"Show all lines"
+			tr!("shell.show_all_lines")
 		},
 	);
 	ui.set_attr(more, "aria-expanded", if open { "true" } else { "false" });
@@ -1055,7 +1075,8 @@ fn draw_menu<A: HasUi>(
 	let (Some(anchor), Some(trigger)) = (shell.menu, shell.menu_trigger) else {
 		return;
 	};
-	let on: Vec<bool> = LAYERS
+	let labels = layer_labels();
+	let on: Vec<bool> = labels
 		.iter()
 		.map(|(layer, _)| layers.is_some_and(|l| l.flag(layer)))
 		.collect();
@@ -1069,17 +1090,17 @@ fn draw_menu<A: HasUi>(
 	{
 		cx.ui.remove(pop);
 	}
-	let mut entries = vec![json!({"header": "Layers"})];
-	for ((layer, name), checked) in LAYERS.iter().zip(on) {
+	let mut entries = vec![json!({"header": tr!("shell.layers")})];
+	for ((layer, name), checked) in labels.into_iter().zip(on) {
 		entries.push(json!({"id": format!("layer:{layer}"), "label": name, "checked": checked}));
 	}
 	entries.push(json!("-"));
-	let mut split_row = json!({"id": "split", "label": "Split", "checked": split});
+	let mut split_row = json!({"id": "split", "label": tr!("shell.split"), "checked": split});
 	if raw {
-		split_row["disabled"] = json!("Raw is always a single exact-source pane");
+		split_row["disabled"] = json!(tr!("shell.raw_is_always_a_single_exact"));
 	}
 	entries.push(split_row);
-	entries.push(json!({"id": "inspect", "label": "Inspect"}));
+	entries.push(json!({"id": "inspect", "label": tr!("shell.inspect")}));
 	let key = id.to_owned();
 	let pick = move |st: &mut State, ui: &mut Ui<A>, act: &str, _| {
 		show_menu(ui, anchor, trigger, false);
@@ -1098,17 +1119,14 @@ fn mount_inspector<A: HasUi>(
 ) -> Inspector {
 	let replay = el(cx.ui, root, Tag::Div, "sf-shell-replay");
 	let replay_buttons = el(cx.ui, replay, Tag::Div, "sf-shell-controls");
-	for (name, value) in REPLAY {
-		control(cx, replay_buttons, id, name, value, &mut shell.buttons);
+	for (name, value) in replay_labels() {
+		control(cx, replay_buttons, id, &name, value, &mut shell.buttons);
 	}
 	let seek = el(cx.ui, replay, Tag::Div, "sf-shell-seek");
 	cx.ui.set_attr(seek, "role", "slider");
 	cx.ui.set_attr(seek, "tabindex", "0");
-	cx.ui.set_attr(
-		seek,
-		"aria-label",
-		"Replay position; arrows step, Home resets, End returns live",
-	);
+	cx.ui
+		.set_attr(seek, "aria-label", tr!("shell.replay_position_arrows_step_home_resets"));
 	let (local, key) = (Rc::clone(&shell.local), id.to_owned());
 	cx.on(seek, EventKind::Click, move |st: &mut State, ui, ev| {
 		let l = local.borrow();
@@ -1140,7 +1158,7 @@ fn mount_inspector<A: HasUi>(
 	let message = el(cx.ui, root, Tag::Div, "sf-shell-message");
 	let output = el(cx.ui, root, Tag::Div, "sf-shell-output");
 	cx.ui
-		.set_attr(output, "aria-label", "Visible output at replay cursor");
+		.set_attr(output, "aria-label", tr!("shell.visible_output_at_replay_cursor"));
 	Inspector { replay, seek, message, output }
 }
 
@@ -1245,7 +1263,7 @@ fn segments<A: HasUi>(
 			let glyph = el(cx.ui, parent, Tag::Span, "sf-shell-part-g");
 			cx.ui.set_text(glyph, "×");
 			cx.ui
-				.set_attr(glyph, "title", "Failed executable part; inspect for exit status");
+				.set_attr(glyph, "title", tr!("shell.failed_executable_part_inspect_for_exit"));
 			if let Some(node) = node {
 				failed.push(node);
 			}
@@ -1483,7 +1501,8 @@ fn patch_row<A: HasUi>(
 		if !original && !steps {
 			let inspect = el(cx.ui, drawn.gutter, Tag::Button, "sf-shell-node-select");
 			cx.ui.set_attr(inspect, "type", "button");
-			cx.ui.set_attr(inspect, "aria-label", "Inspect command");
+			cx.ui
+				.set_attr(inspect, "aria-label", tr!("shell.inspect_command"));
 			link(
 				cx,
 				inspect,
@@ -1767,8 +1786,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let Some(p) = props.obj("presentation") else {
 		if let Some(details) = shell.local.borrow().details {
-			cx.ui
-				.set_text(details, "Shell visualization unavailable: presentation is required.");
+			cx.ui.set_text(
+				details,
+				&tr!("shell.shell_visualization_unavailable_presentation_is_required"),
+			);
 			cx.ui.add_class(details, "open");
 		}
 		return;
@@ -1905,8 +1926,11 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		cx.ui
 			.set_attr(*button, "aria-disabled", if disabled { "true" } else { "false" });
 		if disabled {
-			cx.ui
-				.set_attr(*button, "title", "Replay unavailable: no retained execution history");
+			cx.ui.set_attr(
+				*button,
+				"title",
+				tr!("shell.replay_unavailable_no_retained_execution_history"),
+			);
 		} else {
 			cx.ui.remove_attr(*button, "title");
 		}
@@ -1936,13 +1960,13 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			if !text.is_empty() {
 				text.push_str(" · ");
 			}
-			text.push_str("Replay unavailable: no retained execution history");
+			text.push_str(&tr!("shell.replay_unavailable_no_retained_execution_history"));
 		}
 		if timeline.is_some_and(|timeline| timeline.flag("trimmed")) {
 			if !text.is_empty() {
 				text.push_str(" · ");
 			}
-			text.push_str("Retained execution history was truncated");
+			text.push_str(&tr!("shell.retained_execution_history_was_truncated"));
 		}
 		cx.ui.set_text(parts.message, &text);
 	}
@@ -1962,8 +1986,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let visual = el(cx.ui, body, Tag::Div, "sf-shell-visual");
 		shell.panes = [original, Some(visual)];
 		shell.titles = [
-			original.map(|pane| label(cx.ui, pane, "sf-shell-pane-title", "Original")),
-			split.then(|| label(cx.ui, visual, "sf-shell-pane-title", "Visualization")),
+			original.map(|pane| label(cx.ui, pane, "sf-shell-pane-title", &tr!("shell.original"))),
+			split.then(|| label(cx.ui, visual, "sf-shell-pane-title", &tr!("shell.visualization"))),
 		];
 		scroll_panes(cx, shell);
 	}

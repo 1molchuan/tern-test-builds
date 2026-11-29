@@ -134,7 +134,7 @@ fn post(shared: &Shared, notification: &Notification) -> Result<(), HostError> {
 		},
 		_ => {
 			tracing::debug!("notifications are blocked for this site");
-			Err(HostError::Failed("notifications are blocked for this site".to_owned()))
+			Err(HostError::Failed(stencil_i18n::tr!("notification_error.blocked").into_owned()))
 		},
 	}
 }

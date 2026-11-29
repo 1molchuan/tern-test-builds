@@ -11,6 +11,7 @@
 //! with a toast quoting what it said; one that dies again stays dead
 //! until a restart.
 
+use stencil_i18n::tr;
 use std::{
 	collections::HashMap,
 	fmt::Write as _,
@@ -73,8 +74,8 @@ pub fn note(app: &Tern, id: u64) -> Option<(String, String)> {
 	}
 	if on_this_machine(host) {
 		return Some((
-			String::from("This device can't run Python"),
-			String::from("Open the notebook from a remote host to run it."),
+			tr!("blocks.notebook.this_device_can_t_run_python").into_owned(),
+			tr!("blocks.notebook.open_the_notebook_from_a_remote_host_to_run").into_owned(),
 		));
 	}
 	let client = app.session.screen_client(host)?;
@@ -85,7 +86,7 @@ pub fn note(app: &Tern, id: u64) -> Option<(String, String)> {
 		.session
 		.host(host)
 		.map_or("The host", |h| h.name.as_str());
-	let old = crate::view::hosts::too_old(name, "run notebooks there");
+	let old = crate::view::hosts::too_old(name, &tr!("blocks.notebook.run_notebooks_there"));
 	Some((old.title, old.detail))
 }
 
@@ -94,7 +95,7 @@ pub fn note(app: &Tern, id: u64) -> Option<(String, String)> {
 fn cant_start(app: &Tern, id: u64) -> Option<String> {
 	let host = host_of(id);
 	if let Some((title, detail)) = note(app, id) {
-		return Some(format!("{title}\n{detail}"));
+		return Some(tr!("blocks.notebook.title_detail", title = stencil_i18n::Arg::display(&title), detail = stencil_i18n::Arg::display(&detail)));
 	}
 	if runs_here(host) || app.session.screen_client(host).is_some() {
 		return None;
@@ -103,7 +104,7 @@ fn cant_start(app: &Tern, id: u64) -> Option<String> {
 		.session
 		.host(host)
 		.map_or("The host", |h| h.name.as_str());
-	Some(format!("{name} isn't connected\nCells run there once it is back."))
+	Some(tr!("blocks.notebook.name_isn_t_connected_cells_run_there_once_it", name = stencil_i18n::Arg::display(&name)))
 }
 
 /// What the kernel chip shows.
@@ -303,20 +304,20 @@ impl Runner {
 			label,
 		);
 		let state = match chip {
-			Chip::NotStarted => "Not started: starts on the first run",
-			Chip::Starting => "Starting",
-			Chip::Idle => "Idle",
-			Chip::Busy => "Busy",
-			Chip::Dead => "Dead: restart to go on",
+			Chip::NotStarted => tr!("blocks.notebook.not_started_starts_on_the_first_run"),
+			Chip::Starting => tr!("blocks.notebook.starting_2"),
+			Chip::Idle => tr!("blocks.notebook.idle"),
+			Chip::Busy => tr!("blocks.notebook.busy"),
+			Chip::Dead => tr!("blocks.notebook.dead_restart_to_go_on"),
 		};
-		let mut title = format!("{label} — {state}");
+		let mut title = tr!("blocks.notebook.label_state", label = stencil_i18n::Arg::display(&label), state = stencil_i18n::Arg::display(&state));
 		if let Some(info) = &self.info {
 			let _ = write!(title, "\n{}", info.executable.display());
 		}
 		if let Some(why) = &self.dead {
 			let _ = write!(title, "\n{why}");
 		}
-		title.push_str("\nClick to change the interpreter");
+		title.push_str(&tr!("blocks.notebook.click_to_change_the_interpreter"));
 		(chip, label, title)
 	}
 
@@ -907,8 +908,8 @@ fn apply(view: &mut super::NotebookView, event: KernelEvent, record: bool) -> Op
 			tracing::warn!(?code, message = %message, "notebook kernel died");
 			return Some(if message.trim().is_empty() {
 				code.map_or_else(
-					|| String::from("The kernel exited."),
-					|c| format!("The kernel exited with {c}."),
+					|| tr!("blocks.notebook.the_kernel_exited").into_owned(),
+					|c| tr!("blocks.notebook.the_kernel_exited_with_c", c = stencil_i18n::Arg::display(&c)),
 				)
 			} else {
 				message
@@ -955,14 +956,14 @@ fn on_death(app: &mut Tern, id: u64, message: &str, was_running: bool) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"The kernel died and was restarted",
+			&tr!("blocks.notebook.the_kernel_died_and_was_restarted"),
 			&tail,
 		);
 		start(app, id);
 	} else if was_running {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "The kernel died again", &tail);
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("blocks.notebook.the_kernel_died_again"), &tail);
 	} else {
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "The kernel didn't start", &tail);
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("blocks.notebook.the_kernel_didn_t_start"), &tail);
 	}
 }
 
@@ -1027,19 +1028,19 @@ pub fn ask_restart(app: &mut Tern, id: u64, after: After) {
 		return;
 	}
 	let (message, button) = match after {
-		After::Nothing => ("Restart the kernel?", "Restart"),
-		After::Clear => ("Restart the kernel and clear every output?", "Restart"),
-		After::RunAll => ("Restart the kernel and run every cell?", "Restart"),
+		After::Nothing => (tr!("blocks.notebook.restart_the_kernel").into_owned(), tr!("blocks.notebook.restart_2").into_owned()),
+		After::Clear => (tr!("blocks.notebook.restart_the_kernel_and_clear_every_output").into_owned(), tr!("blocks.notebook.restart_2").into_owned()),
+		After::RunAll => (tr!("blocks.notebook.restart_the_kernel_and_run_every_cell").into_owned(), tr!("blocks.notebook.restart_2").into_owned()),
 	};
 	let dialog = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Restart kernel")),
+		title:    Some(tr!("blocks.notebook.restart_kernel").into_owned()),
 		message:  message.to_owned(),
-		detail:   Some(String::from("Every variable the notebook defined is lost.")),
-		buttons:  vec![String::from(button), String::from("Cancel")],
+		detail:   Some(tr!("blocks.notebook.every_variable_the_notebook_defined_is_lost").into_owned()),
+		buttons:  vec![button, tr!("blocks.notebook.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(1),
-		checkbox: Some((String::from("Don't ask again"), false)),
+		checkbox: Some((tr!("blocks.notebook.don_t_ask_again").into_owned(), false)),
 	};
 	io::ask_message(app, dialog, Ask::Restart(id, after));
 }
@@ -1134,21 +1135,21 @@ fn picker_items(
 			})
 			.collect(),
 		Err(why) => vec![
-			MenuItem::new("Couldn't list the interpreters")
+			MenuItem::new(tr!("blocks.notebook.couldn_t_list_the_interpreters"))
 				.sub(why)
 				.disabled(true),
 		],
 	};
 	if items.is_empty() {
-		items.push(MenuItem::new("No interpreters found").disabled(true));
+		items.push(MenuItem::new(tr!("blocks.notebook.no_interpreters_found")).disabled(true));
 	}
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new("Use automatic")
+		MenuItem::new(tr!("blocks.notebook.use_automatic"))
 			.checked(own.is_none())
 			.on_click(move |app: &mut Tern| set_python(app, id, None)),
 	);
-	items.push(MenuItem::new("Choose…").on_click(move |app: &mut Tern| choose(app, id)));
+	items.push(MenuItem::new(tr!("blocks.notebook.choose")).on_click(move |app: &mut Tern| choose(app, id)));
 	items
 }
 
@@ -1252,7 +1253,7 @@ fn choose(app: &mut Tern, id: u64) {
 	let host = host_of(id);
 	let (kind, filters) = if cfg!(windows) && on_this_machine(host) {
 		(PathKind::Open { exts: vec![String::from("exe")] }, vec![FileFilter {
-			name:       String::from("Programs (*.exe)"),
+			name:       tr!("blocks.notebook.programs_exe").into_owned(),
 			extensions: vec![String::from("exe")],
 		}])
 	} else {
@@ -1261,9 +1262,9 @@ fn choose(app: &mut Tern, id: u64) {
 	let ask = PathAsk {
 		host,
 		dir: None,
-		title: String::from("Choose a Python interpreter"),
+		title: tr!("blocks.notebook.choose_a_python_interpreter").into_owned(),
 		kind,
-		button: Some(String::from("Use")),
+		button: Some(tr!("blocks.notebook.use").into_owned()),
 		filters,
 	};
 	pathask::ask(app, ask, move |app, file| {

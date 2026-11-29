@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "diagnostiken är inte konfigurerad (`stencil_trace::init`)"
+no_log_directory = "ingen loggkatalog (ange {variable})"
+already_recording = "en inspelning pågår redan till {path}"
+finishing = "den senaste profilen håller fortfarande på att skrivas"
+no_writer = "ingen skrivtråd: {detail}"

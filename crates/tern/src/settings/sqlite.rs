@@ -42,6 +42,15 @@ impl Location {
 		}
 	}
 
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Remember => stencil_i18n::tr!("core.settings_location_label.remember_last_location"),
+			Self::Always => stencil_i18n::tr!("core.settings_location_label.always_use_this_location"),
+			Self::Session => stencil_i18n::tr!("core.settings_location_label.remember_last_location_for_this_session"),
+		}
+	}
+
 	/// Its name in `settings.json`.
 	pub const fn code(self) -> &'static str {
 		match self {
@@ -78,6 +87,16 @@ impl Wrap {
 			Self::Word => "At word boundaries",
 			Self::Character => "At character boundaries",
 			Self::Whitespace => "At whitespace boundaries",
+		}
+	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Never => stencil_i18n::tr!("core.settings_wrap_label.never"),
+			Self::Word => stencil_i18n::tr!("core.settings_wrap_label.at_word_boundaries"),
+			Self::Character => stencil_i18n::tr!("core.settings_wrap_label.at_character_boundaries"),
+			Self::Whitespace => stencil_i18n::tr!("core.settings_wrap_label.at_whitespace_boundaries"),
 		}
 	}
 

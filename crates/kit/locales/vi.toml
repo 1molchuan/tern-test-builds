@@ -1,0 +1,182 @@
+[action]
+cancel = "Hủy"
+close = "Đóng"
+
+[avatar]
+account = "Tài khoản"
+
+[breadcrumbs]
+label = "Đường dẫn"
+options_for = "Tùy chọn cho {item}"
+overflow = "Thêm đường dẫn"
+
+[browser]
+address = "Địa chỉ"
+address_prompt = "Tìm kiếm hoặc nhập địa chỉ"
+blank_help = "Nhập địa chỉ hoặc tìm kiếm ở trên"
+loading = "Đang tải…"
+loads_from = "Tải từ {via}"
+new_page = "Trang mới"
+open_default = "Mở trong trình duyệt mặc định"
+open_external = "Mở trong trình duyệt mặc định"
+predictions = "Tìm kiếm dự đoán"
+reload = "Tải lại"
+reloading = "{error} Đang tải lại…"
+security_key = "Trang này yêu cầu khóa bảo mật hoặc passkey, không thể dùng ở đây."
+stop = "Dừng"
+toolbar = "Trình duyệt"
+website_data = "Dữ liệu trang web: {label}"
+
+[caret]
+bar = "Thanh"
+blaze = "Rực lửa"
+block = "Khối"
+boom = "Nổ"
+box_boom = "Hộp nổ"
+box_ripple = "Hộp gợn sóng"
+comet = "Sao chổi"
+echo = "Vang"
+off = "Tắt"
+ripple = "Gợn sóng"
+soft = "Mềm"
+sparks = "Tia lửa"
+underline = "Gạch chân"
+warp = "Uốn cong"
+
+[cell]
+expected = "px (2, -1) hoặc phần trăm (\"20%\")"
+invalid = "cần px nguyên (2, -1) hoặc phần trăm (20%)"
+
+[color]
+colors = "Màu sắc"
+custom = "Màu tùy chỉnh"
+custom_help = "Màu tùy chỉnh  {horizontal} tông màu · {vertical} độ đậm"
+hex = "Màu hex"
+none = "Không có"
+picker = "Màu"
+recent = "Gần đây"
+recent_colors = "Màu gần đây"
+swatches = "Mẫu màu"
+
+[completion]
+more = "{count} mục khác · nhập để thu hẹp"
+
+[drag]
+canceled = "Đã hủy kéo"
+complete = "Đã thả"
+
+[field]
+clear = "Xóa"
+decrease = "Giảm"
+filter = "Lọc"
+increase = "Tăng"
+
+[form]
+required = "Bắt buộc"
+
+[grid]
+cell_value = "Giá trị ô"
+select_all = "Chọn tất cả"
+
+[json_tree]
+array = "Mảng({count})"
+copy_path = "Sao chép đường dẫn"
+copy_value = "Sao chép giá trị"
+show_more = "Hiển thị thêm {count} (còn {left})"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Quay lại"
+forward = "Tiếp"
+
+[pager]
+first = "Trang đầu"
+last = "Trang cuối"
+next = "Trang sau"
+numbered = "{label} {number}"
+page = "Trang"
+previous = "Trang trước"
+range = "{first, number} – {last, number} trong {total, number}"
+
+[palette]
+name = "Bảng lệnh"
+
+[prefs]
+add_shortcut = "Thêm phím tắt"
+add_shortcut_for = "Thêm phím tắt cho {label}"
+back_to = "Quay lại {title}"
+changed = "Đã thay đổi so với mặc định"
+changed_count = "{count} mục đã thay đổi so với mặc định"
+changed_default = "Đã thay đổi so với mặc định: {default}"
+close = "Đóng {title}"
+decrease = "Giảm {label}"
+disabled_page = "{title} · {reason}"
+done = "Xong"
+eyebrow = "{index} · {title}"
+hidden = "Ẩn"
+increase = "Tăng {label}"
+label_value = "{label}: {value}"
+open_section = "Mở {page} tại {section}"
+pages = "Trang"
+remove_shortcut = "Xóa {name}"
+remove_shortcut_from = "Xóa {name} khỏi {label}"
+reorder = "Kéo để sắp xếp lại"
+reset = "Đặt lại"
+reset_default = "Đặt lại về mặc định"
+search = "Tìm kiếm cài đặt"
+search_count = "Tìm kiếm · {count} {count, plural, other {cài đặt}}"
+search_hint = "Hãy thử từ ngắn hơn, hoặc tên của một trang."
+search_matches = "Cài đặt khớp với “{query}”"
+search_none = "Không có cài đặt nào khớp với “{query}”"
+shortcut_prompt = "Nhập phím tắt"
+shortcuts_changed = "Đã thay đổi so với mặc định"
+shortcuts_restore = "Khôi phục phím tắt mặc định"
+shortcuts_restore_for = "Khôi phục phím tắt mặc định của {label}"
+suggestions = "Gợi ý"
+suggestions_for = "Gợi ý cho {label}"
+type_value = "Nhập {label}"
+
+[search]
+label = "Tìm kiếm"
+no_matches = "Không có kết quả phù hợp"
+prompt = "Tìm kiếm…"
+
+[select]
+no_options = "Không có tùy chọn"
+prompt = "Chọn…"
+show_suggestions = "Hiển thị gợi ý"
+
+[slider]
+labeled_maximum = "{label}, tối đa"
+labeled_minimum = "{label}, tối thiểu"
+maximum = "Tối đa"
+milliseconds = "{value} ms"
+minimum = "Tối thiểu"
+minutes = "{value} phút"
+minutes_seconds = "{minutes} phút {seconds} giây"
+range = "{min} – {max}"
+seconds = "{value} giây"
+
+[split]
+reset = "{label}  Nhấp đúp để đặt lại"
+resize = "Thay đổi kích thước"
+
+[status]
+done = "Hoàn tất"
+idle = "Rảnh"
+live = "Trực tiếp"
+status = "Trạng thái"
+
+[tabs]
+close = "Đóng {tab}"
+
+[tree]
+collapse = "Thu gọn"
+expand = "Mở rộng"

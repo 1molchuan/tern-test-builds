@@ -11,6 +11,7 @@ stencil-hash.workspace = true
 parking_lot.workspace = true
 skrifa.workspace = true
 stencil-color.workspace = true
+stencil-i18n.workspace = true
 stencil-math.workspace = true
 tracing.workspace = true
 xutf.workspace = true

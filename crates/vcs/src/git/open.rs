@@ -24,7 +24,7 @@ impl GitRepo {
 		if self.info().is_reftable {
 			return Err(Error::backend(
 				"git open",
-				"reftable repository cannot be opened in-process; use the CLI fallback",
+				stencil_i18n::tr!("git.reftable_fallback"),
 			));
 		}
 		if let Some(repo) = self.gix.get() {

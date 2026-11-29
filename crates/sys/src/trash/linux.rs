@@ -36,11 +36,17 @@ pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 fn trash_one(path: &Path) -> io::Result<Trashed> {
 	let from = existing(path)?;
 	let name = from.file_name().ok_or_else(|| {
-		io::Error::new(io::ErrorKind::InvalidInput, format!("cannot trash {}", from.display()))
+		io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!("trash.cannot_trash", path = from.display().to_string()),
+		)
 	})?;
 	let device = fs::symlink_metadata(&from)?.dev();
 	let place = locate(&from, device, true)?.ok_or_else(|| {
-		io::Error::new(io::ErrorKind::Unsupported, format!("no trash for {}", from.display()))
+		io::Error::new(
+			io::ErrorKind::Unsupported,
+			stencil_i18n::tr!("trash.no_trash", path = from.display().to_string()),
+		)
 	})?;
 	let (files, info) = (place.dir.join("files"), place.dir.join("info"));
 	private_dirs().recursive(true).create(&files)?;
@@ -86,7 +92,10 @@ fn trash_one(path: &Path) -> io::Result<Trashed> {
 			},
 		}
 	}
-	Err(io::Error::other(format!("no free name in {}", files.display())))
+	Err(io::Error::other(stencil_i18n::tr!(
+		"trash.name_exhausted",
+		path = files.display().to_string(),
+	)))
 }
 
 /// Whether `path` (absolute) has a usable trash: the home trash's device,
@@ -233,7 +242,7 @@ fn own_dir(dir: &Path, uid: u32) -> io::Result<()> {
 	} else {
 		Err(io::Error::new(
 			io::ErrorKind::PermissionDenied,
-			format!("{} is not this user's trash directory", dir.display()),
+			stencil_i18n::tr!("trash.foreign_directory", path = dir.display().to_string()),
 		))
 	}
 }
@@ -309,5 +318,7 @@ fn record(path: &Path) -> String {
 /// `path` as a NUL-terminated C string.
 fn c_path(path: &Path) -> io::Result<CString> {
 	CString::new(path.as_os_str().as_bytes())
-		.map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte"))
+		.map_err(|_| {
+			io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("trash.nul").into_owned())
+		})
 }

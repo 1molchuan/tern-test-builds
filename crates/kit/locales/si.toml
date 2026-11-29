@@ -1,0 +1,182 @@
+[action]
+cancel = "අවලංගු කරන්න"
+close = "වසන්න"
+
+[avatar]
+account = "ගිණුම"
+
+[breadcrumbs]
+label = "සංචාලන මඟ"
+options_for = "{item} සඳහා විකල්ප"
+overflow = "තවත් මාර්ග සබැඳි"
+
+[browser]
+address = "ලිපිනය"
+address_prompt = "සොයන්න හෝ ලිපිනයක් ඇතුළත් කරන්න"
+blank_help = "ඉහළින් ලිපිනයක් හෝ සෙවුම් වචනයක් ටයිප් කරන්න"
+loading = "පූරණය වෙමින්…"
+loads_from = "{via} වෙතින් පූරණය වේ"
+new_page = "නව පිටුව"
+open_default = "පෙරනිමි බ්‍රවුසරයේ විවෘත කරන්න"
+open_external = "පෙරනිමි බ්‍රවුසරයේ විවෘත කරන්න"
+predictions = "යෝජිත සෙවුම්"
+reload = "යළි පූරණය කරන්න"
+reloading = "{error} යළි පූරණය වෙමින්…"
+security_key = "මේ පිටුව ආරක්ෂක යතුරක් හෝ පාස්කී එකක් ඉල්ලා සිටියා. ඒවා මෙහි භාවිත කළ නොහැක."
+stop = "නවත්වන්න"
+toolbar = "බ්‍රවුසරය"
+website_data = "වෙබ් අඩවි දත්ත: {label}"
+
+[caret]
+bar = "තීරුව"
+blaze = "ගිනි දැල්ල"
+block = "බ්ලොක් එක"
+boom = "පිපිරුම"
+box_boom = "කොටු පිපිරුම"
+box_ripple = "කොටු රැල්ල"
+comet = "වල්ගා තරුව"
+echo = "දෝංකාරය"
+off = "අක්‍රිය"
+ripple = "රැල්ල"
+soft = "මෘදු"
+sparks = "ගිනි පුපුරු"
+underline = "යටින් ඉරක් යොදන්න"
+warp = "විකෘතිය"
+
+[cell]
+expected = "px (2, -1) හෝ ප්‍රතිශතයක් (\"20%\")"
+invalid = "පූර්ණ සංඛ්‍යාවක් ලෙස px (2, -1) හෝ ප්‍රතිශතයක් (20%) අවශ්‍යයි"
+
+[color]
+colors = "වර්ණ"
+custom = "අභිරුචි වර්ණය"
+custom_help = "අභිරුචි වර්ණය  {horizontal} වර්ණභේදය · {vertical} තද පැහැය"
+hex = "Hex වර්ණය"
+none = "කිසිවක් නැත"
+picker = "වර්ණය"
+recent = "මෑතකාලීන"
+recent_colors = "මෑත වර්ණ"
+swatches = "වර්ණ සාම්පල"
+
+[completion]
+more = "තවත් {count} · ලැයිස්තුව කෙටි කිරීමට ටයිප් කරන්න"
+
+[drag]
+canceled = "ඇදීම අවලංගු කළා"
+complete = "අතහැරීම සම්පූර්ණයි"
+
+[field]
+clear = "හිස් කරන්න"
+decrease = "අඩු කරන්න"
+filter = "පෙරන්න"
+increase = "වැඩි කරන්න"
+
+[form]
+required = "අනිවාර්යයි"
+
+[grid]
+cell_value = "කොටුවේ අගය"
+select_all = "සියල්ල තෝරන්න"
+
+[json_tree]
+array = "අරාව({count})"
+copy_path = "මාර්ගය පිටපත් කරන්න"
+copy_value = "අගය පිටපත් කරන්න"
+show_more = "තවත් {count} පෙන්වන්න ({left} ඉතිරියි)"
+
+[key]
+command = "විධානය"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "ආපසු"
+forward = "ඉදිරියට"
+
+[pager]
+first = "පළමු පිටුව"
+last = "අවසාන පිටුව"
+next = "ඊළඟ පිටුව"
+numbered = "{label} {number}"
+page = "පිටුව"
+previous = "පෙර පිටුව"
+range = "{first, number} – {last, number} (මුළු ගණන {total, number})"
+
+[palette]
+name = "විධාන පැලට් එක"
+
+[prefs]
+add_shortcut = "කෙටිමඟක් එක් කරන්න"
+add_shortcut_for = "{label} සඳහා කෙටිමඟක් එක් කරන්න"
+back_to = "{title} වෙත ආපසු"
+changed = "පෙරනිමි අගයෙන් වෙනස් කර ඇත"
+changed_count = "පෙරනිමි අගයෙන් වෙනස් කළ සැකසුම් {count}"
+changed_default = "පෙරනිමි අගයෙන් වෙනස් කර ඇත: {default}"
+close = "{title} වසන්න"
+decrease = "{label} අඩු කරන්න"
+disabled_page = "{title} · {reason}"
+done = "හරි"
+eyebrow = "{index} · {title}"
+hidden = "සඟවා ඇත"
+increase = "{label} වැඩි කරන්න"
+label_value = "{label}: {value}"
+open_section = "{page} පිටුවේ {section} කොටස විවෘත කරන්න"
+pages = "පිටු"
+remove_shortcut = "{name} ඉවත් කරන්න"
+remove_shortcut_from = "{label} වෙතින් {name} ඉවත් කරන්න"
+reorder = "පිළිවෙළ වෙනස් කිරීමට අදින්න"
+reset = "යළි සකසන්න"
+reset_default = "පෙරනිමි අගයට යළි සකසන්න"
+search = "සැකසුම් සොයන්න"
+search_count = "සොයන්න · සැකසුම් {count}{count, plural, one {} other {}}"
+search_hint = "කෙටි වචනයක් හෝ පිටුවක නමක් යොදා බලන්න."
+search_matches = "“{query}” හා ගැළපෙන සැකසුම්"
+search_none = "“{query}” හා ගැළපෙන සැකසුම් නැත"
+shortcut_prompt = "කෙටිමඟේ යතුරු ඔබන්න"
+shortcuts_changed = "පෙරනිමි කෙටිමං වෙනස් කර ඇත"
+shortcuts_restore = "පෙරනිමි කෙටිමං යළි පිහිටුවන්න"
+shortcuts_restore_for = "{label} සඳහා පෙරනිමි කෙටිමං යළි පිහිටුවන්න"
+suggestions = "යෝජනා"
+suggestions_for = "{label} සඳහා යෝජනා"
+type_value = "{label} ටයිප් කරන්න"
+
+[search]
+label = "සොයන්න"
+no_matches = "ගැළපීම් නැත"
+prompt = "සොයන්න…"
+
+[select]
+no_options = "විකල්ප නැත"
+prompt = "තෝරන්න…"
+show_suggestions = "යෝජනා පෙන්වන්න"
+
+[slider]
+labeled_maximum = "{label}, උපරිමය"
+labeled_minimum = "{label}, අවමය"
+maximum = "උපරිමය"
+milliseconds = "{value} ms"
+minimum = "අවමය"
+minutes = "{value} මිනි."
+minutes_seconds = "{minutes} මිනි. {seconds} තත්."
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  යළි සැකසීමට දෙවරක් ක්ලික් කරන්න"
+resize = "ප්‍රමාණය වෙනස් කරන්න"
+
+[status]
+done = "හරි"
+idle = "නිෂ්ක්‍රීය"
+live = "සජීවී"
+status = "තත්ත්වය"
+
+[tabs]
+close = "{tab} වසන්න"
+
+[tree]
+collapse = "හකුළන්න"
+expand = "විහිදුවන්න"

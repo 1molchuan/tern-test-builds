@@ -1,0 +1,18 @@
+[ago.compact]
+now = "maintenant"
+minute = "{count} min"
+hour = "{count} h"
+day = "{count} j"
+week = "{count} sem."
+month = "{count} mois"
+year = "{count} a"
+
+[ago.prose]
+now = "à l’instant"
+yesterday = "hier"
+minute = "{count, plural, one {il y a # minute} other {il y a # minutes}}"
+hour = "{count, plural, one {il y a # heure} other {il y a # heures}}"
+day = "{count, plural, one {il y a # jour} other {il y a # jours}}"
+week = "{count, plural, one {il y a # semaine} other {il y a # semaines}}"
+month = "{count, plural, one {il y a # mois} other {il y a # mois}}"
+year = "{count, plural, one {il y a # an} other {il y a # ans}}"

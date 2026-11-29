@@ -1,0 +1,16 @@
+[fence]
+reset_view = "보기 초기화"
+reset_view_hint = "보기 초기화  두 번 클릭"
+model = "3D 모델"
+points = "{count, plural, other {점 #개}}"
+lines = "{count, plural, other {선 #개}}"
+triangles = "{count, plural, other {삼각형 #개}}"
+
+[navigation]
+examine = "둘러보기"
+walk = "걷기"
+fly = "비행"
+none = "없음"
+
+[texture]
+unrecognized_image = "지원하지 않는 이미지 형식입니다."

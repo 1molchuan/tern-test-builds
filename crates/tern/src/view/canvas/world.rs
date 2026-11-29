@@ -7,6 +7,7 @@
 //! until every edit reached the host. Points are the canvas's view px, from
 //! its top-left. `state.canvas_blocks` describes the blocks.
 
+use stencil_i18n::tr;
 use std::{fmt, str::FromStr};
 
 use stencil_canvas::{
@@ -95,7 +96,7 @@ impl FromStr for ToolId {
 	fn from_str(name: &str) -> Result<Self, String> {
 		Command::from_id(&format!("tool_{name}"))
 			.map(Self)
-			.ok_or_else(|| String::from("not a tool (draw, rect, arrow, text, …)"))
+			.ok_or_else(|| tr!("blocks.canvas.not_a_tool_draw_rect_arrow_text").into_owned())
 	}
 }
 
@@ -125,7 +126,7 @@ impl FromStr for Points {
 			.collect();
 		match points {
 			Some(points) if points.len() >= 2 => Ok(Self(points)),
-			_ => Err(String::from("not two or more X,Y points")),
+			_ => Err(tr!("blocks.canvas.not_two_or_more_x_y_points").into_owned()),
 		}
 	}
 }
@@ -215,7 +216,7 @@ impl FromStr for Chord {
 	fn from_str(id: &str) -> Result<Self, String> {
 		CanvasChord::from_id(id)
 			.map(Self)
-			.ok_or_else(|| String::from("not a canvas chord's id (undo, group, copy, …)"))
+			.ok_or_else(|| tr!("blocks.canvas.not_a_canvas_chord_s_id_undo_group_copy").into_owned())
 	}
 }
 
@@ -271,7 +272,7 @@ impl Script {
 					.ok_or_else(gone)?;
 				app.session
 					.open_canvas(hosts::host_of(id), CanvasBlock::new(block.canvas), Where::Beside)
-					.ok_or_else(|| CommandError::Failed(String::from("the host is not attached")))?;
+					.ok_or_else(|| CommandError::Failed(tr!("blocks.canvas.the_host_is_not_attached").into_owned()))?;
 				app.render();
 				return Ok(Settle::Until { done: ready, then: SETTLE_MS });
 			},
@@ -305,7 +306,7 @@ impl Script {
 					editing
 				});
 				if editing != Some(true) {
-					return Err(CommandError::Failed(String::from("the click started no text")));
+					return Err(CommandError::Failed(tr!("blocks.canvas.the_click_started_no_text").into_owned()));
 				}
 			},
 			Self::Key(KeyName::Chord(Chord(chord))) => super::run_chord(app, *chord),
@@ -327,12 +328,12 @@ impl Script {
 /// The focused canvas block.
 fn focused(app: &Tern) -> Result<u64, CommandError> {
 	super::focused(app)
-		.ok_or_else(|| CommandError::Failed(String::from("no canvas block has focus")))
+		.ok_or_else(|| CommandError::Failed(tr!("blocks.canvas.no_canvas_block_has_focus").into_owned()))
 }
 
 /// The error for a focused canvas block whose view went away.
 fn gone() -> CommandError {
-	CommandError::Failed(String::from("the canvas block has no view"))
+	CommandError::Failed(tr!("blocks.canvas.the_canvas_block_has_no_view").into_owned())
 }
 
 /// Runs `command` in block `id` (one that changes nothing, a tool already

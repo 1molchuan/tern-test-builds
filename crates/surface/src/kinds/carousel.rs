@@ -28,6 +28,7 @@
 //! (their buttons disabled). Inert surfaces draw but never move.
 
 use serde_json::json;
+use stencil_i18n::tr;
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, HasUi, NodeId, ScrollPhase, SwipeDirection, Tag, Ui};
@@ -248,10 +249,10 @@ fn height(p: Props<'_>) -> Option<String> {
 
 /// What a slide's dot and tile are called.
 fn dot_label(i: usize, title: Option<&str>) -> String {
-	match title.filter(|t| !t.is_empty()) {
-		Some(t) => format!("Slide {}: {t}", i + 1),
-		None => format!("Slide {}", i + 1),
-	}
+	title.filter(|t| !t.is_empty()).map_or_else(
+		|| tr!("carousel.slide", number = i + 1),
+		|t| tr!("carousel.slide_named", number = i + 1, title = t),
+	)
 }
 
 /// Builds the parts every variant draws from (the sheet shows the variant's).
@@ -269,18 +270,18 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str, c: &mut Carousel) {
 	ui.add_class(track, "sf-carousel-track");
 	ui.set_attr(track, "aria-live", "polite");
 	ui.append(view, track);
-	let arrow = |ui: &mut Ui<A>, class: &str, label: &'static str| {
+	let arrow = |ui: &mut Ui<A>, class: &str, label: std::borrow::Cow<'static, str>| {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "sf-carousel-arrow");
 		ui.add_class(b, class);
-		ui.set_attr(b, "aria-label", label);
+		ui.set_attr(b, "aria-label", label.clone());
 		ui.set_attr(b, "title", label);
 		chips::append_icon(ui, b, Icon::ChevR);
 		ui.append(stage, b);
 		b
 	};
-	let prev = arrow(ui, "prev", "Previous slide");
-	let next = arrow(ui, "next", "Next slide");
+	let prev = arrow(ui, "prev", tr!("carousel.previous_slide"));
+	let next = arrow(ui, "next", tr!("carousel.next_slide"));
 	let count = ui.create(Tag::Span);
 	ui.add_class(count, "sf-carousel-count");
 	ui.set_attr(count, "aria-hidden", "true");
@@ -294,27 +295,27 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str, c: &mut Carousel) {
 	let nav = ui.create(Tag::Span);
 	ui.add_class(nav, "sf-carousel-nav");
 	ui.append(foot, nav);
-	let step = |ui: &mut Ui<A>, class: &str, label: &'static str| {
+	let step = |ui: &mut Ui<A>, class: &str, label: std::borrow::Cow<'static, str>| {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "sf-carousel-step");
 		ui.add_class(b, class);
-		ui.set_attr(b, "aria-label", label);
+		ui.set_attr(b, "aria-label", label.clone());
 		ui.set_attr(b, "title", label);
 		chips::append_icon(ui, b, Icon::ChevR);
 		ui.append(nav, b);
 		b
 	};
-	let step_prev = step(ui, "prev", "Previous slide");
-	let step_next = step(ui, "next", "Next slide");
+	let step_prev = step(ui, "prev", tr!("carousel.previous_slide"));
+	let step_next = step(ui, "next", tr!("carousel.next_slide"));
 	let dots = ui.create(Tag::Div);
 	ui.add_class(dots, "sf-carousel-dots");
 	ui.set_attr(dots, "role", "group");
-	ui.set_attr(dots, "aria-label", "Slides");
+	ui.set_attr(dots, "aria-label", tr!("carousel.slides"));
 	ui.append(el, dots);
 	let strip = ui.create(Tag::Div);
 	ui.add_class(strip, "sf-carousel-strip");
 	ui.set_attr(strip, "role", "group");
-	ui.set_attr(strip, "aria-label", "Slides");
+	ui.set_attr(strip, "aria-label", tr!("carousel.slides"));
 	ui.append(el, strip);
 	for (button, to) in
 		[(prev, To::Prev), (next, To::Next), (step_prev, To::Prev), (step_next, To::Next)]

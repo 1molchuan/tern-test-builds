@@ -127,11 +127,7 @@ pub fn nodes(cx: &Dock<'_>) -> Vec<Node<Msg>> {
 /// The running-work counter (`omp.hud.pill`) with its agents segment, opening
 /// the roster.
 fn agents(count: usize) -> Node<Msg> {
-	let label = if count == 1 {
-		"1 agent running".to_owned()
-	} else {
-		format!("{count} agents running")
-	};
+	let label = stencil_i18n::tr!("view_dock.running_agents", count = count);
 	ui::row()
 		.gap("sm")
 		.justify("end")
@@ -187,10 +183,10 @@ fn working(busy: &Busy<'_>) -> Node<Msg> {
 				.gap("xs")
 				.key("stop")
 				.role("omp.working.stop")
-				.title("Stop  esc")
+				.title(stencil_i18n::tr!("view_dock.stop_esc").into_owned())
 				.on_click(msg(Action::Stop))
 				.child(ui::kbd(["esc"]).key("k"))
-				.child(ui::text("Stop").key("t")),
+				.child(ui::text(stencil_i18n::tr!("view_dock.stop").into_owned()).key("t")),
 		)
 		.into()
 }
@@ -203,8 +199,8 @@ fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
 	let last = queued.len().checked_sub(1).map(|i| steers + i);
 	let pills = steering
 		.into_iter()
-		.map(|t| (t, "Steering"))
-		.chain(queued.iter().map(|q| (q.text.as_str(), "Queued")));
+		.map(|t| (t, stencil_i18n::tr!("view_dock.steering").into_owned()))
+		.chain(queued.iter().map(|q| (q.text.as_str(), stencil_i18n::tr!("view_dock.queued").into_owned())));
 	ui::col()
 		.gap("xs")
 		.key("queue")
@@ -231,10 +227,10 @@ fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
 				);
 			if i == 0 && total > 1 {
 				row = row.child(
-					ui::badge(format!("{total} queued"))
+					ui::badge(stencil_i18n::tr!("view_dock.queued_count", count = total))
 						.key("n")
 						.role("omp.queue.count")
-						.title(format!("{total} messages queued")),
+						.title(stencil_i18n::tr!("view_dock.queued_title", count = total)),
 				);
 			}
 			if Some(i) == last {
@@ -244,10 +240,10 @@ fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
 						.gap("xs")
 						.key("edit")
 						.role("omp.queue.edit")
-						.title("Edit  ⌥↑")
+						.title(stencil_i18n::tr!("view_dock.edit").into_owned())
 						.on_click(msg(Action::Unqueue))
 						.child(ui::kbd(["alt", "up"]).key("k"))
-						.child(ui::text("Edit").key("t")),
+						.child(ui::text(stencil_i18n::tr!("view_dock.edit").into_owned()).key("t")),
 				);
 			}
 			row
@@ -291,7 +287,7 @@ fn composer(cx: &Dock<'_>) -> Node<Msg> {
 			.prop("composerPart", "attachments")
 			.wrap(true)
 			.children((0..attachments.len()).map(|i| {
-				ui::attachment(format!("Image {}", i + 1))
+				ui::attachment(stencil_i18n::tr!("view_dock.image_number", number = i + 1))
 					.key(format!("a{i}"))
 					.prop("variant", "pill")
 					.prop("mime", attachments[i].mime.as_str())
@@ -341,7 +337,7 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 				.key("model")
 				.role("omp.composer.model")
 				.prop("composerPart", "model")
-				.title(format!("Model: {} · click to switch", cx.model))
+				.title(stencil_i18n::tr!("view_dock.model_title", model = cx.model))
 				.on_click(msg(Action::Model))
 				.child(ui::icon("model").key("icon"))
 				.child(ui::text(cx.model).key("name").wrap("none"))
@@ -355,7 +351,7 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 				.key("effort")
 				.role("omp.composer.effort")
 				.prop("composerPart", "effort")
-				.title(format!("Thinking: {effort} · click to cycle"))
+				.title(stencil_i18n::tr!("view_dock.thinking_title", effort = effort))
 				.on_click(msg(Action::Effort))
 				.child(ui::effort(effort.to_ascii_lowercase()).key("glyph"))
 				.child(ui::text(effort).key("level").wrap("none")),
@@ -368,7 +364,7 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 				.gap("xs")
 				.key("mode")
 				.role("omp.composer.mode")
-				.title(format!("Mode: {mode} · click to switch  ⇧⇥"))
+				.title(stencil_i18n::tr!("view_dock.mode_title", mode = mode))
 				.on_click(msg(Action::Mode))
 				.child(ui::text(mode).key("name").wrap("none")),
 		);
@@ -381,8 +377,8 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 		.transparent(true);
 	if let Some(account) = cx.account {
 		let (label, style) = match account.kind {
-			AuthKind::None => ("Not signed in", "warning"),
-			_ => (account.label.as_str(), "muted"),
+			AuthKind::None => (stencil_i18n::tr!("view_dock.not_signed_in").into_owned(), "warning"),
+			_ => (account.label.clone(), "muted"),
 		};
 		let known: Vec<&str> = account
 			.account
@@ -391,7 +387,7 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 			.filter_map(|f| f.as_deref())
 			.collect();
 		let title = if known.is_empty() {
-			account.detail.clone().unwrap_or_else(|| label.to_owned())
+			account.detail.clone().unwrap_or_else(|| label.clone())
 		} else {
 			known.join(" · ")
 		};
@@ -407,11 +403,11 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 	if let Some((text, style)) = cx.limit.and_then(limit_fact) {
 		let mut seg = ui::seg(ui::span(text).style(style))
 			.icon("gauge")
-			.key("limit")
+			.key(stencil_i18n::tr!("view_dock.limit").into_owned())
 			.prop("priority", 5)
 			.role("omp.composer.fact");
 		if let Some(at) = cx.limit.and_then(|l| l.resets_at).and_then(reset_time) {
-			seg = seg.title(format!("Resets at {at}"));
+			seg = seg.title(stencil_i18n::tr!("view_dock.resets_at", time = at));
 		}
 		extras = extras.child(seg);
 	}
@@ -422,16 +418,16 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 				.key("usage")
 				.role("omp.composer.usage")
 				.prop("composerPart", "usage")
-				.title("Session cost")
+				.title(stencil_i18n::tr!("view_dock.session_cost").into_owned())
 				.wrap("none"),
 		);
 	}
 	if cx.busy.is_some() {
 		bar = bar.child(
-			ui::text("Stop")
+			ui::text(stencil_i18n::tr!("view_dock.stop").into_owned())
 				.key("stop")
 				.role("omp.composer.stop")
-				.title("Stop  esc")
+				.title(stencil_i18n::tr!("view_dock.stop_esc").into_owned())
 				.tone("error")
 				.on_click(msg(Action::Stop)),
 		);
@@ -440,7 +436,7 @@ fn bar(cx: &Dock<'_>) -> Node<Msg> {
 			ui::kbd(["enter"])
 				.key("send")
 				.role("omp.composer.send")
-				.title("Send  ⏎")
+				.title(stencil_i18n::tr!("view_dock.send").into_owned())
 				.on_click(msg(Action::Submit)),
 		);
 	}
@@ -456,15 +452,15 @@ fn limit_fact(limit: &RateLimit) -> Option<(String, &'static str)> {
 		None => what.to_owned(),
 	};
 	if limit.status == LimitStatus::Rejected {
-		return Some((named("limit reached"), "error"));
+		return Some((named(&stencil_i18n::tr!("view_dock.limit_reached")), "error"));
 	}
 	let used = limit.utilization.filter(|u| *u >= 0.8);
 	if limit.status != LimitStatus::Warning && used.is_none() {
 		return None;
 	}
 	let text = match limit.utilization {
-		Some(u) => format!("{}% of {}", (u * 100.0).round(), named("limit")),
-		None => format!("Near {}", named("limit")),
+		Some(u) => format!("{}% of {}", (u * 100.0).round(), named(&stencil_i18n::tr!("view_dock.limit"))),
+		None => format!("Near {}", named(&stencil_i18n::tr!("view_dock.limit"))),
 	};
 	Some((text, "warning"))
 }

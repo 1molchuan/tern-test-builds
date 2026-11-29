@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "saabus üle {limit} deskriptori"
+send_invalid = "deskriptoritega peab kaasas olema vähemalt 1 bait ja deskriptoreid võib olla kuni {limit}"
+
+[permissions]
+group = "kirjutusõigus on rühmal {gid}, kuhu kuulub peale kasutaja ka teisi liikmeid"
+others = "teistel on kirjutusõigus"
+owner = "omanik on UID-ga {uid} konto, mis ei ole kasutaja ega root"
+
+[watch]
+nul = "tee sisaldab NUL-baiti"
+operation = "toiming {operation} nurjus"
+root_encoding = "juurtee pole kodeeringus {encoding}"

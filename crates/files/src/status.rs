@@ -40,7 +40,7 @@ impl Status {
 		}
 	}
 
-	/// The word for it in accessible names ("modified").
+	/// The stable English status word. Use [`Self::localized_word`] for display.
 	pub const fn word(self) -> &'static str {
 		match self {
 			Self::Clean => "",
@@ -48,6 +48,17 @@ impl Status {
 			Self::Staged => "staged",
 			Self::Modified => "modified",
 			Self::Conflicted => "conflicted",
+		}
+	}
+
+	/// The localized word for the status in an accessible name.
+	pub fn localized_word(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Clean => std::borrow::Cow::Borrowed(""),
+			Self::Untracked => stencil_i18n::tr!("status.untracked"),
+			Self::Staged => stencil_i18n::tr!("status.staged"),
+			Self::Modified => stencil_i18n::tr!("status.modified"),
+			Self::Conflicted => stencil_i18n::tr!("status.conflicted"),
 		}
 	}
 }

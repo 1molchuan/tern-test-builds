@@ -99,7 +99,7 @@ impl RangeSpec {
 	/// The value text for `vals` (one value, or `lo – hi`).
 	fn value_text(&self, vals: [f64; 2], formatter: Option<&Formatter>) -> String {
 		if self.range {
-			format!("{} – {}", self.text(vals[0], formatter), self.text(vals[1], formatter))
+			stencil_i18n::tr!("slider.range", min = self.text(vals[0], formatter), max = self.text(vals[1], formatter))
 		} else {
 			self.text(vals[0], formatter)
 		}
@@ -176,17 +176,17 @@ fn duration(ms: f64) -> String {
 	if a == 0.0 {
 		"0".to_owned()
 	} else if a < 1000.0 {
-		format!("{} ms", trim(ms))
+		stencil_i18n::tr!("slider.milliseconds", value = trim(ms))
 	} else if a < 60_000.0 {
-		format!("{} s", trim(ms / 1000.0))
+		stencil_i18n::tr!("slider.seconds", value = trim(ms / 1000.0))
 	} else {
-		let sign = if ms < 0.0 { "-" } else { "" };
 		let mins = (a / 60_000.0).floor();
 		let secs = ((a - mins * 60_000.0) / 1000.0).round();
+		let mins = mins.copysign(ms);
 		if secs == 0.0 {
-			format!("{sign}{mins} min")
+			stencil_i18n::tr!("slider.minutes", value = mins)
 		} else {
-			format!("{sign}{mins} min {secs} s")
+			stencil_i18n::tr!("slider.minutes_seconds", minutes = mins, seconds = secs)
 		}
 	}
 }
@@ -464,12 +464,11 @@ impl RangeSlider {
 		}
 		for (i, thumb) in dom.thumbs.into_iter().enumerate() {
 			let name = match (self.spec.range, i, label) {
-				(false, _, "") => String::new(),
-				(false, _, l) => l.to_owned(),
-				(true, 0, "") => "Minimum".to_owned(),
-				(true, _, "") => "Maximum".to_owned(),
-				(true, 0, l) => format!("{l}, minimum"),
-				(true, _, l) => format!("{l}, maximum"),
+				(false, _, l) => std::borrow::Cow::Owned(l.to_owned()),
+				(true, 0, "") => stencil_i18n::tr!("slider.minimum"),
+				(true, _, "") => stencil_i18n::tr!("slider.maximum"),
+				(true, 0, l) => std::borrow::Cow::Owned(stencil_i18n::tr!("slider.labeled_minimum", label = l)),
+				(true, _, l) => std::borrow::Cow::Owned(stencil_i18n::tr!("slider.labeled_maximum", label = l)),
 			};
 			if name.is_empty() {
 				ui.remove_attr(thumb, "aria-label");

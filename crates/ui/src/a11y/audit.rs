@@ -2,6 +2,8 @@
 //! accessible name, and icon-only buttons, tabs and links without a `title`
 //! tooltip.
 
+use std::borrow::Cow;
+
 use accesskit::{Node, Role};
 use stencil_hash::HashMap;
 
@@ -19,10 +21,10 @@ pub enum Problem {
 
 impl Problem {
 	/// What is missing, in words (`no accessible name`).
-	pub const fn describe(self) -> &'static str {
+	pub fn describe(self) -> Cow<'static, str> {
 		match self {
-			Self::Unnamed => "no accessible name",
-			Self::Untitled => "icon-only, no title",
+			Self::Unnamed => stencil_i18n::tr!("accessibility.unnamed"),
+			Self::Untitled => stencil_i18n::tr!("accessibility.untitled"),
 		}
 	}
 }

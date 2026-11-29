@@ -1,0 +1,3 @@
+[error]
+cannot_parse_font_for_family = "{family} 글꼴 패밀리의 글꼴을 파싱할 수 없습니다: {message}"
+cannot_read_font = "글꼴을 읽을 수 없습니다: {path}: {source}"

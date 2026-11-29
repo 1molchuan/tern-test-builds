@@ -9,6 +9,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.security.GeneralSecurityException;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import javax.xml.parsers.DocumentBuilderFactory;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
 import org.json.JSONObject;
 
 /**
@@ -29,16 +35,19 @@ public final class LiveUpdateStateTest {
     private static byte[] key;
     private static byte[] nonce;
     private static String grant;
+    private static LiveUpdateState.Labels english;
 
     private LiveUpdateStateTest() {}
 
     /**
      * {@code args[0]} is the known answer of a content state (activity-v1.json),
-     * {@code args[1]} an empty directory for the stores.
+     * {@code args[1]} an empty directory for the stores, and
+     * {@code args[2]} the generated Android resource tree.
      */
     public static void main(String[] args) throws Exception {
         JSONObject vector = new JSONObject(
                 new String(Files.readAllBytes(Paths.get(args[0])), StandardCharsets.UTF_8));
+        english = labels(args[2], "values", Locale.ENGLISH);
         key = hex(vector.getString("key_hex"));
         nonce = hex(vector.getString("nonce_hex"));
         grant = vector.getString("grant");
@@ -48,12 +57,41 @@ public final class LiveUpdateStateTest {
         showsTheTextNotTheClearMembers(vector, keys);
         asksOnlyWhileTheTextSaysItWaits(vector, keys);
         wordsWhatTheTextLeavesOut(keys);
+        wordsFallbacksInFrench(keys, labels(args[2], "values-b+fr", Locale.FRENCH));
         namesTheHostAsTheKeyStoreDoes(new File(args[1], "live-hosts"));
         dropsWhatDoesNotOpen(vector, new File(args[1], "live-dropped"));
         ordersBySealedSeqOnly(new File(args[1], "live-sealed"));
         showsStatesInOrder(new File(args[1], "live-order"));
         keepsItsOrderOnceForgotten(new File(args[1], "live-forgotten"));
         System.out.println("Android live update checks passed");
+    }
+
+    private static LiveUpdateState.Labels labels(String root, String qualifier, Locale locale)
+            throws Exception {
+        File file = Paths.get(root, qualifier, "stencil_notifications.xml").toFile();
+        NodeList nodes = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+                .getElementsByTagName("string");
+        Map<String, String> strings = new HashMap<>();
+        for (int i = 0; i < nodes.getLength(); i++) {
+            Element element = (Element) nodes.item(i);
+            String text = element.getTextContent();
+            strings.put(element.getAttribute("name"), text.substring(1, text.length() - 1));
+        }
+        return (key, count) -> String.format(locale, strings.get("live_" + key), count);
+    }
+
+    private static LiveUpdateState readState(PushStore keys, String grant, String json, long now) {
+        return LiveUpdateState.read(keys, grant, json, now, english);
+    }
+
+    private static void wordsFallbacksInFrench(PushStore keys, LiveUpdateState.Labels french)
+            throws Exception {
+        String remote = "\"message\":\"Keep this exact text\",";
+        String plaintext = text(remote, "working", 2, 0, 4);
+        String json = beside(seal(grant, plaintext), "finished", 3);
+        LiveUpdateState state = LiveUpdateState.read(keys, grant, json, NOW, french);
+        check(state.title.equals("2 agents au travail") && state.text.equals("Keep this exact text"),
+                "French count fallback did not preserve the remote message: " + state.title);
     }
 
     private static void ownsOnlyItsGrantsUpdate() {
@@ -88,7 +126,7 @@ public final class LiveUpdateStateTest {
     private static void showsTheTextNotTheClearMembers(JSONObject vector, PushStore keys) {
         // The vector's clear members say: working, 9 of them, since 1, seq 3.
         JSONObject content = vector.getJSONObject("content_state");
-        LiveUpdateState state = LiveUpdateState.read(keys, grant, content.toString(), NOW);
+        LiveUpdateState state = readState(keys, grant, content.toString(), NOW);
         check(state != null, "the known answer was not read");
         check(state.phase == LiveUpdateState.Phase.WAITING && state.running(),
                 "the phase is not the text's");
@@ -107,7 +145,7 @@ public final class LiveUpdateStateTest {
             "{\"later\":[1,{\"a\":null}],\"sealed\":\"" + sealed + "\"}",
         };
         for (String json : besides) {
-            LiveUpdateState same = LiveUpdateState.read(keys, grant, json, NOW);
+            LiveUpdateState same = readState(keys, grant, json, NOW);
             check(same != null && said(same).equals(said(state)),
                     "the members beside the text changed what it says: " + json);
         }
@@ -118,24 +156,24 @@ public final class LiveUpdateStateTest {
         String waiting = vector.getJSONObject("content_state").toString();
         long expires = new JSONObject(vector.getString("plaintext"))
                 .getJSONObject("ask").getLong("expires");
-        check(LiveUpdateState.read(keys, grant, waiting, expires - 1).ask != null,
+        check(readState(keys, grant, waiting, expires - 1).ask != null,
                 "an approval was dropped before it expired");
-        check(LiveUpdateState.read(keys, grant, waiting, expires).ask == null,
+        check(readState(keys, grant, waiting, expires).ask == null,
                 "an expired approval can be answered");
 
         String ask = "\"message\":\"Allow edit?\",\"ask\":{\"id\":\"a1\",\"expires\":" + expires
                 + "},";
         // The members beside the text say an agent waits; the text, that none does.
         for (String phase : new String[] {"working", "finished", "failed"}) {
-            LiveUpdateState moved = LiveUpdateState.read(keys, grant,
+            LiveUpdateState moved = readState(keys, grant,
                     beside(seal(grant, text(LABEL + ask, phase, 1, 0, 1)), "waiting", 1), NOW);
             check(moved.ask == null, "an agent the text says is " + phase + " can be answered");
             check(moved.text.equals("Allow edit?"), "the message was lost with the approval");
         }
-        LiveUpdateState asked = LiveUpdateState.read(keys, grant,
+        LiveUpdateState asked = readState(keys, grant,
                 beside(seal(grant, text(LABEL + ask, "waiting", 0, 1, 1)), "working", 1), NOW);
         check("a1".equals(asked.ask), "an approval the text waits on cannot be answered");
-        LiveUpdateState silent = LiveUpdateState.read(keys, grant,
+        LiveUpdateState silent = readState(keys, grant,
                 beside(seal(grant, text(LABEL, "waiting", 0, 1, 1)), "waiting", 1), NOW);
         check(silent.ask == null, "a text without an approval asks");
     }
@@ -229,7 +267,7 @@ public final class LiveUpdateStateTest {
         };
         // Beside each, clear members that claim to be the newest state there is.
         for (String text : closed) {
-            check(LiveUpdateState.read(store, grant, beside(text, "waiting", Long.MAX_VALUE), NOW)
+            check(readState(store, grant, beside(text, "waiting", Long.MAX_VALUE), NOW)
                     == null, "a state whose text does not open was read: " + text);
         }
         String whole = beside(sealed, "waiting", Long.MAX_VALUE);
@@ -240,18 +278,18 @@ public final class LiveUpdateStateTest {
             whole.replace("\"sealed\"", "\"text\""),
         };
         for (String json : malformed) {
-            check(LiveUpdateState.read(store, grant, json, NOW) == null,
+            check(readState(store, grant, json, NOW) == null,
                     "what has no sealed text was read: " + json);
         }
-        check(LiveUpdateState.read(store, OTHER, whole, NOW) == null,
+        check(readState(store, OTHER, whole, NOW) == null,
                 "a state was read as another grant's");
-        check(LiveUpdateState.read(store, "unknown", whole, NOW) == null,
+        check(readState(store, "unknown", whole, NOW) == null,
                 "a state was read for a grant without a key");
         byte[] wrong = key.clone();
         wrong[0] ^= 1;
         PushStore rekeyed = new PushStore(new File(dir, "rekeyed"));
         rekeyed.setKeys(new String[] {grant}, wrong, new String[] {"devbox"});
-        check(LiveUpdateState.read(rekeyed, grant, whole, NOW) == null,
+        check(readState(rekeyed, grant, whole, NOW) == null,
                 "a state opened with another key");
 
         // None of them reached the ledger: nothing was recorded, so the lowest seq
@@ -287,7 +325,7 @@ public final class LiveUpdateStateTest {
         check(!shows(store, at(first)), "a repeated state was shown again");
         check(!shows(store, at(first - 1)), "an older state was shown");
         check(shows(store, at(first + 1)), "a newer state was dropped");
-        LiveUpdateState others = LiveUpdateState.read(store, OTHER,
+        LiveUpdateState others = readState(store, OTHER,
                 beside(seal(OTHER, text(LABEL, "working", 1, 0, 1)), "working", 1), NOW);
         check(others.newer(store, OTHER), "another grant's update shared this one's seq");
         // The update's states numbered far above the notifications', as by the
@@ -367,12 +405,12 @@ public final class LiveUpdateStateTest {
     private static LiveUpdateState read(PushStore keys, String plaintext)
             throws GeneralSecurityException {
         String json = beside(seal(grant, plaintext), "finished", 3);
-        return LiveUpdateState.read(keys, grant, json, NOW);
+        return readState(keys, grant, json, NOW);
     }
 
     /** Whether the grant's content state {@code json} is read and newer in {@code store}. */
     private static boolean shows(PushStore store, String json) throws IOException {
-        LiveUpdateState state = LiveUpdateState.read(store, grant, json, NOW);
+        LiveUpdateState state = readState(store, grant, json, NOW);
         check(state != null, "a state the host sealed was not read");
         return state.newer(store, grant);
     }

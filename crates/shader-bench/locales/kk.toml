@@ -1,0 +1,5 @@
+[cli]
+missing_or_unreadable_frame = "кадр жоқ немесе оны оқу мүмкін емес"
+sizes_differ = "өлшемдері әртүрлі"
+unknown_flag = "белгісіз жалауша: {flag}"
+usage = "Қолданылуы: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

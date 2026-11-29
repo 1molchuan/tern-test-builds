@@ -34,6 +34,7 @@
 //!
 //! [`Env::phone`]: crate::Env::phone
 
+use stencil_i18n::tr;
 use stencil_term::{
 	Document, Key, Kind, Node,
 	surface::part::{self, Chat},
@@ -254,16 +255,17 @@ fn mount_pad<A: HasUi>(cx: &mut Cx<'_, A>) -> Pad {
 	let steps = ui.create(Tag::Div);
 	ui.add_class(steps, "sf-rw-steps");
 	ui.set_attr(steps, "role", "group");
-	ui.set_attr(steps, "aria-label", "Step");
+	ui.set_attr(steps, "aria-label", tr!("rewind.step"));
 	ui.append(el, steps);
 	let mut steppers = Vec::with_capacity(2);
-	for (dir, icon, label) in [(Dir::Up, Icon::ChevUp, "Earlier"), (Dir::Down, Icon::Chev, "Later")]
+	for (dir, icon, label) in
+		[(Dir::Up, Icon::ChevUp, tr!("rewind.earlier")), (Dir::Down, Icon::Chev, tr!("rewind.later"))]
 	{
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "sf-rw-step");
 		ui.add_class(b, "tp-press");
 		ui.add_class(b, "tp-btn");
-		ui.set_attr(b, "aria-label", label);
+		ui.set_attr(b, "aria-label", label.clone());
 		ui.set_attr(b, "title", label);
 		chips::append_icon(ui, b, icon);
 		ui.append(steps, b);
@@ -275,7 +277,7 @@ fn mount_pad<A: HasUi>(cx: &mut Cx<'_, A>) -> Pad {
 	let seg = ui.create(Tag::Div);
 	ui.add_class(seg, "sf-rw-seg");
 	ui.set_attr(seg, "role", "radiogroup");
-	ui.set_attr(seg, "aria-label", "Step by");
+	ui.set_attr(seg, "aria-label", tr!("rewind.step_by"));
 	ui.append(el, seg);
 	let thumb = ui.create(Tag::Span);
 	ui.add_class(thumb, "sf-rw-thumb");
@@ -290,8 +292,8 @@ fn mount_pad<A: HasUi>(cx: &mut Cx<'_, A>) -> Pad {
 		ui.append(seg, b);
 		b
 	};
-	let prompts = option(ui, "Prompts");
-	let every = option(ui, "Every step");
+	let prompts = option(ui, &tr!("rewind.prompts"));
+	let every = option(ui, &tr!("rewind.every_step"));
 	let seg = [seg, prompts, every];
 	for (b, dir) in steppers {
 		cx.on(b, EventKind::Click, move |st, _, ev| {
@@ -349,7 +351,7 @@ fn sync_pills<A: HasUi>(cx: &mut Cx<'_, A>, strip: Option<&Node>) -> bool {
 		cx.ui.add_class(el, "sf-deco");
 		cx.ui.add_class(el, "sf-rw-pills");
 		cx.ui.set_attr(el, "role", "tablist");
-		cx.ui.set_attr(el, "aria-label", "Branches");
+		cx.ui.set_attr(el, "aria-label", tr!("rewind.branches"));
 		Pills { el, drawn: Vec::new(), nodes: Vec::new() }
 	});
 	if pills.drawn != branches {
@@ -446,7 +448,7 @@ fn position(doc: &Document, bar: &Node) -> String {
 		.map_or_default(|n| text::plain(&Props(n.props()).spans_or_text()));
 	let at = at.trim();
 	if is_position(at) {
-		format!("turn {at}")
+		tr!("rewind.rewind_turn", number = at)
 	} else {
 		at.to_owned()
 	}

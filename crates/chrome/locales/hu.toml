@@ -1,0 +1,6 @@
+[controls]
+close = "Bezárás"
+full_screen = "Váltás teljes képernyőre"
+maximize = "Teljes méret"
+minimize = "Kis méret"
+window = "Ablak"

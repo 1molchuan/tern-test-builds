@@ -20,6 +20,8 @@ pub mod change;
 pub mod encoding;
 pub mod fuzzy;
 pub mod history;
+/// Translations for text model errors and labels.
+pub mod i18n;
 pub mod lines;
 pub mod ot;
 pub mod rope;

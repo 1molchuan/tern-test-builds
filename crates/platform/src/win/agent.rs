@@ -117,10 +117,10 @@ pub fn register_command(label: &str, program: &Path, args: &[&str]) -> Result<()
 		.to_str()
 		.filter(|program| !program.contains('\0'))
 		.ok_or_else(|| {
-			failed(HostError::Failed(format!("unusable executable path {}", program.display())))
+			failed(HostError::Failed(stencil_i18n::tr!("association_error.unusable_executable_path", path = program.to_string_lossy())))
 		})?;
 	if args.iter().any(|arg| arg.contains('\0')) {
-		return Err(failed(HostError::Failed(String::from("an argument holds a NUL"))));
+		return Err(failed(HostError::Failed(stencil_i18n::tr!("association_error.nul_argument").into_owned())));
 	}
 	write(RUN, label, &Raw::sz(&command_line(program, args))).map_err(failed)?;
 	delete_value(APPROVED, label).map_err(failed)?;

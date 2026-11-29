@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} startar {app} i Windows-konsolen ({executable}). Kör {command} direkt här"

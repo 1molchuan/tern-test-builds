@@ -33,13 +33,19 @@ pub type Handler = Box<dyn Fn(&mut Cx<'_>) -> bool + Send + Sync>;
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ChordError {
 	/// The name has no key part.
-	#[error("key name {0:?} names no key")]
+	#[error("{}", stencil_i18n::tr!("chord.empty", name = format!("{:?}", .0)))]
 	Empty(String),
 	/// A part before the key is not a modifier.
-	#[error("unrecognized modifier {1:?} in key name {0:?}")]
+	#[error(
+		"{}",
+		stencil_i18n::tr!("chord.modifier", name = format!("{:?}", .0), modifier = format!("{:?}", .1))
+	)]
 	Modifier(String, String),
 	/// The key part is not a key this editor knows.
-	#[error("unrecognized key {1:?} in key name {0:?}")]
+	#[error(
+		"{}",
+		stencil_i18n::tr!("chord.key", name = format!("{:?}", .0), key = format!("{:?}", .1))
+	)]
 	Key(String, String),
 }
 

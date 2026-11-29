@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Görünümü sıfırla"
+reset_view_hint = "Görünümü sıfırla  Çift tıkla"
+model = "3B model"
+points = "{count, plural, one {# nokta} other {# nokta}}"
+lines = "{count, plural, one {# çizgi} other {# çizgi}}"
+triangles = "{count, plural, one {# üçgen} other {# üçgen}}"
+
+[navigation]
+examine = "İncele"
+walk = "Yürü"
+fly = "Uç"
+none = "Hiçbiri"
+
+[texture]
+unrecognized_image = "bu bir görüntü olarak okunamıyor"

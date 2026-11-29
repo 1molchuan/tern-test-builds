@@ -8,6 +8,7 @@
 //! Apply / Pop / Drop. Range: the selected commits and their combined
 //! files.
 
+use stencil_i18n::tr;
 use std::rc::Rc;
 
 use stencil_git::{
@@ -119,10 +120,10 @@ pub fn mount(app: &mut Tern, id: u64, c: &CommitFrame) {
 		return;
 	};
 	let (icon, label, tag) = match &c.stash {
-		Some(s) => (Icon::Stash, "Stash", format!("stash@{{{}}}", s.index)),
-		None => (Icon::Commit, "Commit", short(&c.id).to_owned()),
+		Some(s) => (Icon::Stash, tr!("git.inspector_detail.stash"), format!("stash@{{{}}}", s.index)),
+		None => (Icon::Commit, tr!("git.inspector_detail.commit"), short(&c.id).to_owned()),
 	};
-	let acts = super::mount_head(app, id, icon, label, &tag);
+	let acts = super::mount_head(app, id, icon, &label, &tag);
 	mount_head_actions(app, id, acts, c);
 	let detail = c.detail.as_ref().map(|d| Rc::clone(&d.0));
 
@@ -141,7 +142,7 @@ pub fn mount(app: &mut Tern, id: u64, c: &CommitFrame) {
 	}
 	ui!(&mut app.ui, sec => <h2 class="ki-subject">{subject}</h2>);
 	if c.commit.as_ref().is_some_and(|c| c.local) {
-		ui!(&mut app.ui, sec => <div class="ki-local"><i:push/>"Not pushed yet"</div>);
+		ui!(&mut app.ui, sec => <div class="ki-local"><i:push/>{tr!("git.inspector_detail.not_pushed_yet")}</div>);
 	}
 	if !body.trim().is_empty() {
 		mount_body(app, id, sec, body.trim_end());
@@ -214,9 +215,9 @@ pub fn mount_phone(app: &mut Tern, id: u64, c: &CommitFrame) {
 	let h = ui!(ui, head => <div class="gp-chead"><span class="gp-ctag">{tag}</span></div>).root;
 	if c.stash.is_none() && c.commit.is_some() {
 		for (label, icon, delta) in
-			[("Newer commit", Icon::ChevUp, -1), ("Older commit", Icon::Chev, 1)]
+			[(tr!("git.inspector_detail.newer_commit"), Icon::ChevUp, -1), (tr!("git.inspector_detail.older_commit"), Icon::Chev, 1)]
 		{
-			let b = ui!(ui, h => <button class="gp-step tp-press tp-btn" aria-label={label} title={label}/>).root;
+			let b = ui!(ui, h => <button class="gp-step tp-press tp-btn" aria-label={label.clone()} title={label}/>).root;
 			stencil_kit::decorative_icon(ui, icon, b);
 			ui.on(b, EventKind::Click, move |app: &mut Tern, _| {
 				git::with_repo(app, id, |repo, _| repo.step(delta));
@@ -251,7 +252,7 @@ pub fn mount_phone(app: &mut Tern, id: u64, c: &CommitFrame) {
 		}
 	}
 	if c.commit.as_ref().is_some_and(|c| c.local) {
-		ui!(&mut app.ui, chips => <span class="gp-np"><i:push/>"Not pushed"</span>);
+		ui!(&mut app.ui, chips => <span class="gp-np"><i:push/>{tr!("git.inspector_detail.not_pushed")}</span>);
 	}
 	if app.ui.children(chips).is_empty() {
 		app.ui.remove(chips);
@@ -270,9 +271,9 @@ pub fn mount_phone(app: &mut Tern, id: u64, c: &CommitFrame) {
 	if c.stash.is_none() {
 		let loading = c.ai.as_ref().is_some_and(|a| a.state == AiState::Loading);
 		let label = if loading {
-			"Explaining…"
+			tr!("git.inspector_detail.explaining")
 		} else {
-			"Explain with AI"
+			tr!("git.inspector_detail.explain_with_ai")
 		};
 		ui!(&mut app.ui, sec =>
 			<button class="gp-explain tp-press" class:busy={loading}
@@ -314,7 +315,7 @@ pub fn mount_phone(app: &mut Tern, id: u64, c: &CommitFrame) {
 	}
 	// The pill.
 	let pill = ui!(&mut app.ui, sheet =>
-		<div class="gp-pill gp-cpill" role="toolbar" aria-label={format!("{} actions", short(&c.id))}/>
+		<div class="gp-pill gp-cpill" role="toolbar" aria-label={tr!("git.inspector_detail.value_actions", value = short(&c.id))}/>
 	)
 	.root;
 	if let Some(stash) = &c.stash {
@@ -325,18 +326,18 @@ pub fn mount_phone(app: &mut Tern, id: u64, c: &CommitFrame) {
 				git::run(app, &o1, Op::StashApply(index));
 				crate::view::touch::haptic(app, crate::view::touch::Haptic::Success);
 				app.render();
-			}}><i:download/>"Apply"</button>
+			}}><i:download/>{tr!("git.inspector_detail.apply")}</button>
 		);
 		ui!(&mut app.ui, pill =>
 			<button class="gp-b gp-prim tp-press tp-btn" on:click={move |app: &mut Tern, _| {
 				git::run(app, &o2, Op::StashPop(index));
 				crate::view::touch::haptic(app, crate::view::touch::Haptic::Success);
 				git::phone_pop(app, id, 1);
-			}}><i:rewind/>"Pop"</button>
+			}}><i:rewind/>{tr!("git.inspector_detail.pop")}</button>
 		);
 		ui!(&mut app.ui, pill =>
 			<button class="gp-b gp-bad tp-press tp-btn"
-				on:click={move |app: &mut Tern, _| git::pages::drop_stash(app, id, index)}>"Drop…"</button>
+				on:click={move |app: &mut Tern, _| git::pages::drop_stash(app, id, index)}>{tr!("git.inspector_detail.drop")}</button>
 		);
 	} else {
 		let local = c.commit.as_ref().is_some_and(|c| c.local);
@@ -364,9 +365,9 @@ pub fn mount_phone(app: &mut Tern, id: u64, c: &CommitFrame) {
 					dialog::open(app, &o, Form::EditMessage { summary, body });
 				}
 			};
-			phone_btn(app, pill, Icon::Branch, "Branch", branch);
-			phone_btn(app, pill, Icon::Tag, "Tag", tag);
-			phone_btn(app, pill, Icon::Pen, "Reword", reword);
+			phone_btn(app, pill, Icon::Branch, &tr!("git.inspector_detail.branch"), branch);
+			phone_btn(app, pill, Icon::Tag, &tr!("git.inspector_detail.tag"), tag);
+			phone_btn(app, pill, Icon::Pen, &tr!("git.inspector_detail.reword"), reword);
 		} else {
 			let checkout = {
 				let (o, at) = (o.clone(), commit.clone());
@@ -385,15 +386,15 @@ pub fn mount_phone(app: &mut Tern, id: u64, c: &CommitFrame) {
 				}
 			};
 			if !c.head {
-				phone_btn(app, pill, Icon::Commit, "Checkout", checkout);
+				phone_btn(app, pill, Icon::Commit, &tr!("git.inspector_detail.checkout"), checkout);
 			}
-			phone_btn(app, pill, Icon::Branch, "Branch", branch);
+			phone_btn(app, pill, Icon::Branch, &tr!("git.inspector_detail.branch"), branch);
 			if !c.head {
-				phone_btn(app, pill, Icon::Cherry, "Cherry-pick", pick);
+				phone_btn(app, pill, Icon::Cherry, &tr!("git.inspector_detail.cherry_pick"), pick);
 			}
 		}
 		ui!(&mut app.ui, pill =>
-			<button class="gp-b gp-dots tp-press tp-btn" aria-label="More actions" title="More actions"
+			<button class="gp-b gp-dots tp-press tp-btn" aria-label={tr!("git.inspector_detail.more_actions")} title={tr!("git.inspector_detail.more_actions")}
 				on:click={move |app: &mut Tern, ev| {
 					let rect = app.ui.rect(ev.current);
 					let groups = git::pages::commit_actions(app, id, &commit);
@@ -427,8 +428,8 @@ fn mount_phone_meta(app: &mut Tern, id: u64, parent: NodeId, d: &CommitDetail, s
 	let sha = d.id.clone();
 	let r = ui!(&mut app.ui, parent =>
 		<section class="ki-sec gp-kv">
-			<button ref=sha class="gp-kvr tp-press" aria-label="Copy SHA">
-				<span class="k">"SHA"</span>
+			<button ref=sha class="gp-kvr tp-press" aria-label={tr!("git.inspector_detail.copy_sha")}>
+				<span class="k">{tr!("git.inspector_detail.sha")}</span>
 				<span class="v">{d.id.clone()}</span>
 				<span ref=glyph class="gp-kvi"><i:copy/></span>
 			</button>
@@ -455,7 +456,7 @@ fn mount_phone_meta(app: &mut Tern, id: u64, parent: NodeId, d: &CommitDetail, s
 	} else {
 		&d.parents[..]
 	};
-	let key = if stash { "Base" } else { "Parent" };
+	let key = if stash { tr!("git.inspector_detail.base") } else { tr!("git.inspector_detail.parent") };
 	let subjects: Vec<String> = shown
 		.iter()
 		.map(|p| {
@@ -467,9 +468,9 @@ fn mount_phone_meta(app: &mut Tern, id: u64, parent: NodeId, d: &CommitDetail, s
 	for (p, subject) in shown.iter().zip(subjects) {
 		let to = p.clone();
 		ui!(&mut app.ui, r.root =>
-			<button class="gp-kvr tp-press" title={format!("Open {p}")}
+			<button class="gp-kvr tp-press" title={tr!("git.inspector_detail.open_p", p = p)}
 				on:click={move |app: &mut Tern, _| git::pages::push_commit(app, id, &to)}>
-				<span class="k">{key}</span>
+				<span class="k">{key.as_ref()}</span>
 				<span class="v"><b>{short(p).to_owned()}</b>{subject}</span>
 				<span class="gp-kvi"><i:chev-r/></span>
 			</button>
@@ -482,13 +483,13 @@ fn mount_head_actions(app: &mut Tern, id: u64, acts: NodeId, c: &CommitFrame) {
 	let loading = c.ai.as_ref().is_some_and(|a| a.state == AiState::Loading);
 	let local = c.commit.as_ref().is_some_and(|c| c.local);
 	let title = if local {
-		"Improve this message with AI"
+		tr!("git.inspector_detail.improve_this_message_with_ai")
 	} else {
-		"Explain this commit with AI"
+		tr!("git.inspector_detail.explain_this_commit_with_ai")
 	};
 	let ui = &mut app.ui;
 	ui!(ui, acts =>
-		<button class="icon-btn ki-ai-btn" class:busy={loading} title={title} aria-label={title}
+		<button class="icon-btn ki-ai-btn" class:busy={loading} title={title.clone()} aria-label={title}
 			on:click={move |app: &mut Tern, _| {
 				if let Some(root) = git::root(app, id) {
 					app.session.repos.ask_ai_commit(&root);
@@ -502,7 +503,7 @@ fn mount_head_actions(app: &mut Tern, id: u64, acts: NodeId, c: &CommitFrame) {
 	if c.stash.is_none() && c.commit.is_some() {
 		let commit = c.id.clone();
 		ui!(ui, acts =>
-			<button class="icon-btn" title="Show in graph" aria-label="Show in graph"
+			<button class="icon-btn" title={tr!("git.inspector_detail.show_in_graph")} aria-label={tr!("git.inspector_detail.show_in_graph")}
 				on:click={move |app: &mut Tern, _| {
 					git::with_repo(app, id, |repo, _| {
 						repo.close_file();
@@ -514,7 +515,7 @@ fn mount_head_actions(app: &mut Tern, id: u64, acts: NodeId, c: &CommitFrame) {
 	}
 	let commit = c.id.clone();
 	ui!(ui, acts =>
-		<button class="icon-btn" title="Copy commit SHA" aria-label="Copy commit SHA"
+		<button class="icon-btn" title={tr!("git.inspector_detail.copy_commit_sha")} aria-label={tr!("git.inspector_detail.copy_commit_sha")}
 			on:click={move |app: &mut Tern, _| menus::copy(app, &commit)}><i:copy/></button>
 	);
 }
@@ -532,26 +533,26 @@ fn mount_stash_actions(app: &mut Tern, origin: &Origin, parent: NodeId, index: u
 	let (apply, pop, remove) = (origin.clone(), origin.clone(), origin.clone());
 	ui!(&mut app.ui, parent =>
 		<div class="ki-stash-acts">
-			<button class="btn sm" title="Apply the stash, keeping it"
+			<button class="btn sm" title={tr!("git.inspector_detail.apply_the_stash_keeping_it")}
 				on:click={move |app: &mut Tern, _| {
 					git::run(app, &apply, Op::StashApply(index));
 					app.render();
-				}}><i:download/>"Apply"</button>
-			<button class="btn sm" title="Apply the stash and drop it"
+				}}><i:download/>{tr!("git.inspector_detail.apply")}</button>
+			<button class="btn sm" title={tr!("git.inspector_detail.apply_the_stash_and_drop_it")}
 				on:click={move |app: &mut Tern, _| {
 					git::run(app, &pop, Op::StashPop(index));
 					app.render();
-				}}><i:rewind/>"Pop"</button>
-			<button class="btn sm quiet danger" title="Delete the stash"
+				}}><i:rewind/>{tr!("git.inspector_detail.pop")}</button>
+			<button class="btn sm quiet danger" title={tr!("git.inspector_detail.delete_the_stash")}
 				on:click={move |app: &mut Tern, _| {
 					dialog::open(app, &remove, Form::Confirm {
-						title:  format!("Drop stash@{{{index}}}?"),
-						body:   String::from("The stashed changes are deleted."),
-						action: String::from("Drop"),
+						title:  tr!("git.inspector_detail.drop_stash", stash = format!("stash@{{{index}}}")),
+						body:   tr!("git.inspector_detail.the_stashed_changes_are_deleted").into_owned(),
+						action: tr!("git.inspector_detail.drop_2").into_owned(),
 						danger: true,
 						op:     Op::StashDrop(index),
 					});
-				}}><i:trash/>"Drop…"</button>
+				}}><i:trash/>{tr!("git.inspector_detail.drop")}</button>
 		</div>
 	);
 }
@@ -571,8 +572,8 @@ fn mount_body(app: &mut Tern, id: u64, parent: NodeId, body: &str) {
 						m.height = None;
 					}
 					sync_message(app, id);
-				}}>"Show more"</button>
-				<div ref=grip class="ki-grip" title="Drag to resize · double-click to reset"><i/></div>
+				}}>{tr!("git.inspector_detail.show_more")}</button>
+				<div ref=grip class="ki-grip" title={tr!("git.inspector_detail.drag_to_resize_double_click_to")}><i/></div>
 			</div>
 		</div>
 	);
@@ -653,7 +654,7 @@ pub fn sync_message(app: &mut Tern, id: u64) {
 	let _ = ui.rect(body);
 	let overflow = ui.max_scroll(body)[1] > 0.5;
 	ui.toggle_class(more, "show", open || overflow);
-	ui.set_text(more, if open { "Show less" } else { "Show more" });
+	ui.set_text(more, &if open { tr!("git.inspector_detail.show_less") } else { tr!("git.inspector_detail.show_more") });
 	ui.set_attr(more, "aria-expanded", if open { "true" } else { "false" });
 }
 
@@ -665,7 +666,7 @@ fn person(app: &mut Tern, parent: NodeId, name: &str, email: &str, time: i64, si
 	ui!(&mut app.ui, row =>
 		<div class="who">
 			<div class="nm"><b>{name.to_owned()}</b><span class="em">{email.to_owned()}</span></div>
-			<div class="when" title={fmt::date(time)}>{format!("{} · {} ago", fmt::date(time), stencil_time::ago(now, time, stencil_time::Format::COMPACT))}</div>
+			<div class="when" title={fmt::date(time)}>{tr!("git.inspector_detail.value_value2_ago", value = fmt::date(time), value2 = stencil_time::ago(now, time, stencil_time::Format::COMPACT))}</div>
 		</div>
 	);
 }
@@ -675,7 +676,7 @@ fn mount_people(app: &mut Tern, parent: NodeId, d: &CommitDetail) {
 	let sec = ui!(&mut app.ui, parent => <section class="ki-sec ki-people"/>).root;
 	person(app, sec, &d.author, &d.email, d.time, "lg");
 	if d.committer != d.author || d.committer_email != d.email {
-		let row = ui!(&mut app.ui, sec => <div class="ki-committer"><span class="k">"Committed by"</span></div>).root;
+		let row = ui!(&mut app.ui, sec => <div class="ki-committer"><span class="k">{tr!("git.inspector_detail.committed_by")}</span></div>).root;
 		avatar::mount(app, row, &d.committer, &d.committer_email, "sm");
 		ui!(&mut app.ui, row =>
 			<span class="v" title={format!("{} <{}>", d.committer, d.committer_email)}>
@@ -684,7 +685,7 @@ fn mount_people(app: &mut Tern, parent: NodeId, d: &CommitDetail) {
 		);
 	} else if d.commit_time != d.time {
 		ui!(&mut app.ui, sec =>
-			<div class="ki-committer"><span class="k">"Committed"</span><span class="v">{fmt::date(d.commit_time)}</span></div>
+			<div class="ki-committer"><span class="k">{tr!("git.inspector_detail.committed")}</span><span class="v">{fmt::date(d.commit_time)}</span></div>
 		);
 	}
 }
@@ -695,19 +696,19 @@ fn mount_meta(app: &mut Tern, id: u64, parent: NodeId, d: &CommitDetail, stash: 
 	let r = ui!(&mut app.ui, parent =>
 		<section class="ki-sec ki-meta">
 			<div class="ki-kv">
-				<span class="k">"SHA"</span>
+				<span class="k">{tr!("git.inspector_detail.sha")}</span>
 				<span class="v sha">{d.id.clone()}</span>
-				<button class="ki-mini" title="Copy SHA" aria-label="Copy SHA"
+				<button class="ki-mini" title={tr!("git.inspector_detail.copy_sha")} aria-label={tr!("git.inspector_detail.copy_sha")}
 					on:click={move |app: &mut Tern, _| menus::copy(app, &sha)}><i:copy/></button>
 			</div>
 			<div class="ki-kv">
-				<span class="k">{if stash { "Base" } else if d.parents.len() > 1 { "Parents" } else { "Parent" }}</span>
+				<span class="k">{if stash { tr!("git.inspector_detail.base") } else if d.parents.len() > 1 { tr!("git.inspector_detail.parents") } else { tr!("git.inspector_detail.parent") }}</span>
 				<span ref=parents class="v chips"/>
 			</div>
 		</section>
 	);
 	if d.parents.is_empty() {
-		ui!(&mut app.ui, r.parents => <span class="ki-none">"None — root commit"</span>);
+		ui!(&mut app.ui, r.parents => <span class="ki-none">{tr!("git.inspector_detail.none_root_commit")}</span>);
 	}
 	let shown = if stash {
 		&d.parents[..d.parents.len().min(1)]
@@ -717,7 +718,7 @@ fn mount_meta(app: &mut Tern, id: u64, parent: NodeId, d: &CommitDetail, stash: 
 	for p in shown {
 		let to = p.clone();
 		ui!(&mut app.ui, r.parents =>
-			<button class="ki-sha" title={format!("Jump to {p}")} on:click={move |app: &mut Tern, _| {
+			<button class="ki-sha" title={tr!("git.inspector_detail.jump_to_p", p = p)} on:click={move |app: &mut Tern, _| {
 				git::with_repo(app, id, |repo, _| {
 					repo.close_file();
 					repo.jump(&to);
@@ -732,7 +733,7 @@ fn mount_meta(app: &mut Tern, id: u64, parent: NodeId, d: &CommitDetail, stash: 
 fn mount_conflicts(app: &mut Tern, parent: NodeId, conflicts: &[String]) {
 	let r = ui!(&mut app.ui, parent =>
 		<section class="ki-sec ki-conf">
-			<div class="ttl"><i:warn/>{fmt::count(conflicts.len(), "conflict", "conflicts")}" resolved in this merge"</div>
+			<div class="ttl"><i:warn/>{tr!("git.inspector_detail.conflicts_resolved_in_merge", count = conflicts.len())}</div>
 			<ul ref=list/>
 		</section>
 	);
@@ -744,8 +745,8 @@ fn mount_conflicts(app: &mut Tern, parent: NodeId, conflicts: &[String]) {
 /// The AI panel: spinner, explanation, proposed message or error.
 fn mount_ai(app: &mut Tern, id: u64, parent: NodeId, ai: &AiPanel, head: bool) {
 	let title = match ai.task {
-		AiAsk::Explain => "Explanation",
-		AiAsk::Recompose | AiAsk::Compose => "Suggested message",
+		AiAsk::Explain => tr!("git.inspector_detail.explanation"),
+		AiAsk::Recompose | AiAsk::Compose => tr!("git.inspector_detail.suggested_message"),
 	};
 	let explanation = match &ai.state {
 		AiState::Text(text) => Some(text.clone()),
@@ -756,10 +757,10 @@ fn mount_ai(app: &mut Tern, id: u64, parent: NodeId, ai: &AiPanel, head: bool) {
 			<div class="ki-ai-head">
 				<i:sparkle/><span class="ttl">{title}</span>
 				if let Some(text) = explanation {
-					<button class="ki-mini" title="Copy explanation as Markdown" aria-label="Copy explanation"
+					<button class="ki-mini" title={tr!("git.inspector_detail.copy_explanation_as_markdown")} aria-label={tr!("git.inspector_detail.copy_explanation")}
 						on:click={move |app: &mut Tern, _| menus::copy(app, &text)}><i:copy/></button>
 				}
-				<button class="ki-mini" title="Dismiss" aria-label="Dismiss" on:click={move |app: &mut Tern, _| {
+				<button class="ki-mini" title={tr!("git.inspector_detail.dismiss")} aria-label={tr!("git.inspector_detail.dismiss")} on:click={move |app: &mut Tern, _| {
 					git::with_repo(app, id, |repo, _| repo.dismiss_ai());
 					app.render();
 				}}><i:x/></button>
@@ -772,7 +773,7 @@ fn mount_ai(app: &mut Tern, id: u64, parent: NodeId, ai: &AiPanel, head: bool) {
 		AiState::Loading => {
 			ui!(&mut app.ui, body =>
 				<div class="ki-ai-wait">
-					<div class="row"><span class="ki-spin"/>"Reading the change…"</div>
+					<div class="row"><span class="ki-spin"/>{tr!("git.inspector_detail.reading_the_change")}</div>
 					<i class="bar w1"/><i class="bar w2"/><i class="bar w3"/>
 				</div>
 			);
@@ -801,17 +802,17 @@ fn mount_ai(app: &mut Tern, id: u64, parent: NodeId, ai: &AiPanel, head: bool) {
 			);
 			if head && let Some(origin) = Origin::block(app, id) {
 				ui!(&mut app.ui, r.acts =>
-					<button class="btn sm accent" title="Reword HEAD with this message" on:click={move |app: &mut Tern, _| {
+					<button class="btn sm accent" title={tr!("git.inspector_detail.reword_head_with_this_message")} on:click={move |app: &mut Tern, _| {
 						git::run(app, &origin, Op::Reword { summary: summary.clone(), body: text.clone() });
 						app.render();
-					}}><i:check/>"Apply"</button>
+					}}><i:check/>{tr!("git.inspector_detail.apply")}</button>
 				);
 			}
 			ui!(&mut app.ui, r.acts =>
-				<button class="btn sm" on:click={move |app: &mut Tern, _| menus::copy(app, &full)}><i:copy/>"Copy"</button>
+				<button class="btn sm" on:click={move |app: &mut Tern, _| menus::copy(app, &full)}><i:copy/>{tr!("git.inspector_detail.copy")}</button>
 			);
 			if !head {
-				ui!(&mut app.ui, r.acts => <span class="note">"Only HEAD can be reworded here"</span>);
+				ui!(&mut app.ui, r.acts => <span class="note">{tr!("git.inspector_detail.only_head_can_be_reworded_here")}</span>);
 			}
 		},
 		AiState::Failed(error) => {
@@ -834,7 +835,7 @@ fn mount_files_head(
 	let r = ui!(&mut app.ui, parent =>
 		<section class="ki-sec ki-fsec">
 			<div class="ki-fhead">
-				<span class="ki-ftitle">"Files"</span>
+				<span class="ki-ftitle">{tr!("git.inspector_detail.files")}</span>
 				<span class="ki-fn">{changed.to_string()}</span>
 				<span class="grow"/>
 				<span ref=tools class="ki-ftools"/>
@@ -844,12 +845,12 @@ fn mount_files_head(
 	);
 	if let Some((on, loading)) = all {
 		ui!(&mut app.ui, r.tools =>
-			<button class="ki-toggle" class:on={on} title="Show every file of the commit (unchanged dimmed)"
+			<button class="ki-toggle" class:on={on} title={tr!("git.inspector_detail.show_every_file_of_the_commit")}
 				on:click={move |app: &mut Tern, _| {
 					git::with_repo(app, id, |repo, _| repo.toggle_all_files());
 					app.render();
 				}}>
-				<span class="ki-cb" class:on={on}><i:check/></span>"All files"
+				<span class="ki-cb" class:on={on}><i:check/></span>{tr!("git.inspector_detail.all_files")}
 				if loading { <span class="ki-spin"/> }
 			</button>
 		);
@@ -909,7 +910,7 @@ pub fn mount_range(app: &mut Tern, id: u64, f: &RangeFrame) {
 	let n = f.ids.len();
 	let (newest, oldest) = (f.ids[0].clone(), f.ids[n - 1].clone());
 	let span = format!("{}..{}", short(&oldest), short(&newest));
-	super::mount_head(app, id, Icon::Layers, &format!("{n} commits"), &span);
+	super::mount_head(app, id, Icon::Layers, &tr!("git.inspector_detail.n_commits", n = n), &span);
 	let authors: HashSet<&str> = f.commits.iter().map(|c| c.email.as_str()).collect();
 	let (first, last) = (
 		f.commits.iter().map(|c| c.time).min().unwrap_or_default(),
@@ -923,11 +924,11 @@ pub fn mount_range(app: &mut Tern, id: u64, f: &RangeFrame) {
 	};
 	let r = ui!(&mut app.ui, scroll =>
 		<section class="ki-sec ki-msg ki-range">
-			<h2 class="ki-subject">{format!("{n} commits selected")}</h2>
+			<h2 class="ki-subject">{tr!("git.inspector_detail.n_commits_selected", n = n)}</h2>
 			<div class="ki-range-meta">
 				<span>{span.clone()}</span>
 				<span class="dot">"·"</span>
-				<span>{fmt::count(authors.len(), "author", "authors")}</span>
+				<span>{tr!("git.inspector_detail.count_plural_one_author_other_authors", count = authors.len())}</span>
 				<span class="dot">"·"</span>
 				<span>{when}</span>
 			</div>

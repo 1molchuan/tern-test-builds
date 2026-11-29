@@ -66,7 +66,7 @@ mod overlay;
 mod tests;
 mod wraps;
 
-use std::{cell::RefCell, fmt::Write as _, ops::Range, rc::Rc, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 pub(crate) use chrome::clipboard::{menu_command, menu_diagram};
 pub use find::find_chord;
@@ -184,10 +184,6 @@ pub struct MarkdownEditor {
 	wrapped:     Vec<NodeId>,
 }
 
-/// The key strip's keys ([`MarkdownEditor::set_touch`]): Tab and ⇧Tab, which
-/// a phone's keyboard lacks: whether it outdents, its label and its name.
-const STRIP: [(bool, &str, &str); 2] = [(false, "⇥", "Indent"), (true, "⇤", "Outdent")];
-
 /// Kit's hooks for block `id`: figures' Open shows the diagram large on
 /// hosts that do.
 fn hooks<A: EditorHost>(id: u64) -> Hooks<A> {
@@ -233,7 +229,7 @@ impl MarkdownEditor {
 	/// until [`Self::show`] and is read-only until [`Self::set_editable`].
 	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, waker: Wake) -> Self {
 		let r = ui!(ui, parent =>
-			<div class="mde" aria-label="Document" spellcheck="false">
+			<div class="mde" aria-label={stencil_i18n::tr!("markdown_editor.document")} spellcheck="false">
 				<div ref=col class="mde-col"/>
 			</div>
 		);
@@ -307,14 +303,18 @@ impl MarkdownEditor {
 		};
 		let id = self.id;
 		let r = ui!(ui, parent =>
-			<div class="ed-keys mde-keys" role="toolbar" aria-label="Markdown keys" hidden
+			<div class="ed-keys mde-keys" role="toolbar" aria-label={stencil_i18n::tr!("markdown_editor.markdown_keys")} hidden
 				on:pointerdown={|_app: &mut A, ev| {
 					// The keyboard stays up.
 					ev.keep_focus();
 					ev.stop();
 				}}/>
 		);
-		for (out, label, name) in STRIP {
+		// Tab and ⇧Tab are missing from the phone's keyboard.
+		for (out, label, name) in [
+			(false, "⇥", stencil_i18n::tr!("markdown_editor.indent")),
+			(true, "⇤", stencil_i18n::tr!("markdown_editor.outdent")),
+		] {
 			ui!(ui, r.root =>
 				<button class="ed-key tp-press tp-btn" aria-label={name}
 					on:click={move |app: &mut A, _| input::indent(app, id, out)}>{label}</button>
@@ -813,14 +813,13 @@ impl MarkdownEditor {
 		}
 		self.summary_of = Some(of);
 		let offsets = self.editor.selection_offsets();
-		self.summary.clear();
 		let state = self.editor.state();
 		let sel = state.selection;
 		if let Some(range) = blocks::block_selection(&state.doc, sel)
 			&& (sel.is_node() || range.end_index - range.start_index > 1)
 		{
 			let n = range.end_index - range.start_index;
-			let _ = write!(self.summary, "{n} block{} selected", if n == 1 { "" } else { "s" });
+			self.summary = stencil_i18n::tr!("markdown_status.blocks_selected", count = n);
 			return;
 		}
 		let kind = block_name(&state.doc, sel);
@@ -831,10 +830,15 @@ impl MarkdownEditor {
 			let line = doc.text.byte_to_line(head);
 			let start = doc.text.line_to_byte(line);
 			let col = doc.text.byte_to_char(head) - doc.text.byte_to_char(start) + 1;
-			let _ = write!(self.summary, "{kind} · Ln {}, Col {col}", line + 1);
+			self.summary = stencil_i18n::tr!(
+				"markdown_status.caret",
+				kind = kind,
+				line = line + 1,
+				column = col,
+			);
 		} else {
 			let n = doc.text.byte_to_char(anchor.max(head)) - doc.text.byte_to_char(anchor.min(head));
-			let _ = write!(self.summary, "{kind} · {n} selected");
+			self.summary = stencil_i18n::tr!("markdown_status.selected", kind = kind, count = n);
 		}
 	}
 
@@ -1156,44 +1160,44 @@ fn heading_slug(node: &Node) -> String {
 }
 
 /// The kind of block the selection is in, for the status summary.
-fn block_name(doc: &Node, sel: TreeSelection) -> &'static str {
+fn block_name(doc: &Node, sel: TreeSelection) -> Cow<'static, str> {
 	if let Some(node) = sel.selected_node(doc).filter(Node::is_block) {
 		return match node.kind() {
-			NodeType::CodeBlock if is_mermaid(&node) => "Diagram",
-			NodeType::CodeBlock | NodeType::FrontMatter => "Code",
-			NodeType::MathBlock => "Math",
-			NodeType::HtmlBlock => "HTML",
-			NodeType::HorizontalRule => "Divider",
-			NodeType::Table => "Table",
+			NodeType::CodeBlock if is_mermaid(&node) => stencil_i18n::tr!("markdown_block.diagram"),
+			NodeType::CodeBlock | NodeType::FrontMatter => stencil_i18n::tr!("markdown_block.code"),
+			NodeType::MathBlock => stencil_i18n::tr!("markdown_block.math"),
+			NodeType::HtmlBlock => stencil_i18n::tr!("markdown_block.html"),
+			NodeType::HorizontalRule => stencil_i18n::tr!("markdown_block.divider"),
+			NodeType::Table => stencil_i18n::tr!("markdown_block.table"),
 			NodeType::Heading | NodeType::Paragraph => text_name(&node, None),
-			_ => "Text",
+			_ => stencil_i18n::tr!("markdown_block.text"),
 		};
 	}
 	let rp = doc.resolve(sel.head());
 	let outer = rp.depth().checked_sub(1).map(|d| rp.node(d));
 	match rp.parent().kind() {
-		NodeType::CodeBlock if is_mermaid(rp.parent()) => "Diagram",
-		NodeType::CodeBlock | NodeType::FrontMatter => "Code",
-		NodeType::HtmlBlock => "HTML",
-		NodeType::TableCell | NodeType::TableHeader => "Table",
+		NodeType::CodeBlock if is_mermaid(rp.parent()) => stencil_i18n::tr!("markdown_block.diagram"),
+		NodeType::CodeBlock | NodeType::FrontMatter => stencil_i18n::tr!("markdown_block.code"),
+		NodeType::HtmlBlock => stencil_i18n::tr!("markdown_block.html"),
+		NodeType::TableCell | NodeType::TableHeader => stencil_i18n::tr!("markdown_block.table"),
 		_ => text_name(rp.parent(), outer),
 	}
 }
 
 /// The name of textblock `node` in `outer`.
-fn text_name(node: &Node, outer: Option<&Node>) -> &'static str {
+fn text_name(node: &Node, outer: Option<&Node>) -> Cow<'static, str> {
 	match node.attrs() {
-		Attrs::Heading { level: 1, .. } => return "Heading 1",
-		Attrs::Heading { level: 2, .. } => return "Heading 2",
-		Attrs::Heading { level: 3, .. } => return "Heading 3",
-		Attrs::Heading { .. } => return "Heading",
+		Attrs::Heading { level: 1, .. } => return stencil_i18n::tr!("markdown_block.heading_1"),
+		Attrs::Heading { level: 2, .. } => return stencil_i18n::tr!("markdown_block.heading_2"),
+		Attrs::Heading { level: 3, .. } => return stencil_i18n::tr!("markdown_block.heading_3"),
+		Attrs::Heading { .. } => return stencil_i18n::tr!("markdown_block.heading"),
 		_ => {},
 	}
 	match outer.map(|o| (o.kind(), o.attrs())) {
-		Some((NodeType::ListItem, Attrs::ListItem { checked: Some(_) })) => "To-do",
-		Some((NodeType::ListItem, _)) => "List item",
-		Some((NodeType::Blockquote, _)) => "Quote",
-		Some((NodeType::Callout, _)) => "Callout",
-		_ => "Text",
+		Some((NodeType::ListItem, Attrs::ListItem { checked: Some(_) })) => stencil_i18n::tr!("markdown_block.to_do"),
+		Some((NodeType::ListItem, _)) => stencil_i18n::tr!("markdown_block.list_item"),
+		Some((NodeType::Blockquote, _)) => stencil_i18n::tr!("markdown_block.quote"),
+		Some((NodeType::Callout, _)) => stencil_i18n::tr!("markdown_block.callout"),
+		_ => stencil_i18n::tr!("markdown_block.text"),
 	}
 }

@@ -8,7 +8,7 @@ use std::f64::consts::PI;
 use stencil_math::{DRect, DVec2};
 
 use crate::{
-	agents::reaction::{AgentReaction, Animation, Sound as ReactionSound},
+	agents::reaction::{AgentReaction, Animation, ReactionSpeech, Sound as ReactionSound},
 	motion::{
 		CuriosityModel, CursorTracking, EditPopSpawner, FrameRateTier, HeatModel, Hunting,
 		JumpSequence, KneadMotion, PoseControl, PurrState, ReactionMotion, ReleaseBlockers,
@@ -70,10 +70,8 @@ pub struct Motion {
 	pub last_frame_at:        Option<f64>,
 	/// A transient bubble shows until this time.
 	pub speech_until:         f64,
-	/// The transient bubble's text.
-	pub transient_speech:     Option<String>,
-	/// The transient bubble's kind.
-	pub transient_kind:       SpeechKind,
+	/// The source of an agent bubble, retained for locale changes.
+	pub(super) reaction_speech: Option<ReactionSpeech>,
 	/// Real input woke the cat: stretch after this frame.
 	pub pending_wake_stretch: bool,
 	/// The frame-rate tier picked by the last frame.
@@ -105,8 +103,7 @@ impl Motion {
 			last_nearby_mouse_at: f64::NEG_INFINITY,
 			last_frame_at:        None,
 			speech_until:         0.0,
-			transient_speech:     None,
-			transient_kind:       SpeechKind::Notice,
+			reaction_speech:      None,
 			pending_wake_stretch: false,
 			tier:                 FrameRateTier::Interactive,
 		}
@@ -154,14 +151,7 @@ impl Pet {
 		self.state.time = now;
 		self.state.yawn = self.demo.yawn_amount(now);
 		if now >= self.motion.speech_until {
-			self.motion.transient_speech = None;
-			self.motion.transient_kind = SpeechKind::Notice;
 			self.clear_speech();
-		} else {
-			if self.state.speech != self.motion.transient_speech {
-				self.state.speech.clone_from(&self.motion.transient_speech);
-			}
-			self.state.speech_kind = self.motion.transient_kind;
 		}
 
 		let m = &mut self.motion;
@@ -389,6 +379,7 @@ impl Pet {
 
 	/// Hides the bubble once no transient speech shows.
 	fn clear_speech(&mut self) {
+		self.motion.reaction_speech = None;
 		self.state.speech = None;
 		self.state.speech_kind = SpeechKind::Notice;
 	}
@@ -399,10 +390,9 @@ impl Pet {
 		if now < self.motion.speech_until && seconds <= SHORT_SPEECH {
 			return;
 		}
-		self.state.speech = Some(text.clone());
+		self.state.speech = Some(text);
 		self.state.speech_kind = kind;
-		self.motion.transient_speech = Some(text);
-		self.motion.transient_kind = kind;
+		self.motion.reaction_speech = None;
 		self.motion.speech_until = now + seconds;
 	}
 
@@ -420,7 +410,8 @@ impl Pet {
 			Animation::Jump => self.run_jump_sequence(),
 			animation => self.start_reaction(animation),
 		}
-		self.speak(reaction.speech, REACTION_SPEECH, reaction.bubble_kind);
+		self.speak(reaction.speech.text(), REACTION_SPEECH, reaction.bubble_kind);
+		self.motion.reaction_speech = Some(reaction.speech);
 	}
 
 	/// Starts a tilt, pop, shake or attention reaction.

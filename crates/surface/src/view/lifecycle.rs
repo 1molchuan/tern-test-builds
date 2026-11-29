@@ -1,6 +1,8 @@
 //! The view's entry points: mounting, [`View::sync`], [`View::fit`],
 //! [`View::tick`], failing to a crashed page and unmounting.
 
+use stencil_i18n::tr;
+
 use super::*;
 
 impl View {
@@ -876,19 +878,19 @@ fn notice<A: HasUi>(ui: &mut Ui<A>, main: NodeId, why: &str, reload: &Rc<Cell<bo
 		}
 	}
 	let title = node(ui, inner, Tag::H1, "sf-crash-title");
-	ui.append_text(title, "Aw, Snap!");
+	ui.append_text(title, &tr!("view_lifecycle.aw_snap"));
 	let text = node(ui, inner, Tag::Div, "sf-crash-copy");
 	// The phone's copy says what Reload keeps (crash.css).
-	ui.append_text(text, "This pane crashed. Reload it to try again");
+	ui.append_text(text, &tr!("view_lifecycle.this_pane_crashed_reload_it_to"));
 	let kept = node(ui, text, Tag::Span, "sf-crash-kept");
-	ui.append_text(kept, "; the shell's session and scrollback are kept");
+	ui.append_text(kept, &tr!("view_lifecycle.the_shell_s_session_and_scrollback"));
 	ui.append_text(text, ".");
 	let details = node(ui, inner, Tag::Div, "sf-crash-details");
 	ui.set_attr(details, "role", "status");
 	ui.append_text(details, why);
 	let button = node(ui, inner, Tag::Button, "sf-crash-reload");
-	ui.set_attr(button, "title", "Reload this pane");
-	ui.append_text(button, "Reload");
+	ui.set_attr(button, "title", tr!("view_lifecycle.reload_this_pane"));
+	ui.append_text(button, &tr!("view_lifecycle.reload"));
 	let reload = Rc::clone(reload);
 	ui.on(button, EventKind::Click, move |app: &mut A, ev| {
 		reload.set(true);

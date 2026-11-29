@@ -52,9 +52,12 @@ pub(super) const OVER_MOVED: &str =
 /// chord that hides them.
 fn stash_hint(keys: &str) -> String {
 	if keys.is_empty() {
-		String::from("They collapse into decks")
+		stencil_i18n::tr!("cli.session_pip.they_collapse_into_decks").into_owned()
 	} else {
-		format!("They collapse into decks; {keys} hides them all")
+		stencil_i18n::tr!(
+			"cli.session_pip.they_collapse_into_decks_hides_them_all",
+			keys = stencil_i18n::Arg::display(&keys),
+		)
 	}
 }
 
@@ -242,7 +245,11 @@ impl Session {
 			let name = self.pane(owner).map_or_default(Pane::label);
 			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Info,
-				text:  format!("{n} pictures in picture over {name}"),
+				text:  stencil_i18n::tr!(
+					"cli.session_pip.pictures_in_picture_over",
+					n = stencil_i18n::Arg::display(&n),
+					name = stencil_i18n::Arg::display(&name),
+				),
 				sub:   stash_hint(&crate::view::keymap::shown_label(
 					&crate::view::keymap::Action::Run(crate::view::commands::Command::PipStashAll),
 				)),
@@ -425,7 +432,10 @@ impl Session {
 				let name = self.pane(front).map_or_default(Pane::label);
 				self.out.toasts.push(Toast {
 					level: stencil_kit::ToastLevel::Info,
-					text:  format!("Kept {name} as a block"),
+					text:  stencil_i18n::tr!(
+						"cli.session_pip.kept_as_a_block",
+						name = stencil_i18n::Arg::display(&name),
+					),
 					sub:   String::from(why),
 					pane:  Some(front),
 				});
@@ -502,11 +512,14 @@ impl Session {
 		self.out.toasts.push(Toast {
 			level: stencil_kit::ToastLevel::Info,
 			text:  if n == 1 {
-				String::from("Kept a block as a picture in picture")
+				stencil_i18n::tr!("cli.session_pip.kept_a_block_as_a_picture_in").into_owned()
 			} else {
-				format!("Kept {n} blocks as pictures in picture")
+				stencil_i18n::tr!(
+					"cli.session_pip.kept_blocks_as_pictures_in_picture",
+					n = stencil_i18n::Arg::display(&n),
+				)
 			},
-			sub:   String::from("Another window left them in no tab"),
+			sub:   stencil_i18n::tr!("cli.session_pip.another_window_left_them_in_no_tab").into_owned(),
 			pane:  None,
 		});
 	}

@@ -46,9 +46,6 @@ use windows as host;
 
 use crate::limits::Limits;
 
-/// How `tern sandbox` is used, for a usage error.
-const USAGE: &str = "usage: tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]";
-
 /// Runs `tern sandbox …`: the program in its sandbox, exiting as it exits
 /// (on macOS also a tab's governor, `--govern NAME`, and the root helper,
 /// `--helper`).
@@ -68,7 +65,11 @@ pub fn main() -> ExitCode {
 	let args = match parse(std::env::args_os().skip(2)) {
 		Ok(args) => args,
 		Err(usage) => {
-			errln!("tern sandbox: {usage}\n{USAGE}");
+			errln!("{}", stencil_i18n::tr!(
+				"cli.sandbox_mod.tern_sandbox",
+				usage = stencil_i18n::Arg::display(&usage),
+				USAGE = stencil_i18n::tr!("cli.sandbox_mod.usage").into_owned(),
+			));
 			return ExitCode::from(2);
 		},
 	};
@@ -79,7 +80,10 @@ pub fn main() -> ExitCode {
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 fn run(args: Args) -> ExitCode {
 	host::run(args).unwrap_or_else(|error| {
-		errln!("tern sandbox: {error}");
+		errln!("{}", stencil_i18n::tr!(
+			"cli.sandbox_mod.tern_sandbox_2",
+			error = stencil_i18n::Arg::display(&error),
+		));
 		ExitCode::from(error.code())
 	})
 }
@@ -87,7 +91,7 @@ fn run(args: Args) -> ExitCode {
 /// Runs `args` in this host's sandbox: none here.
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn run(_args: Args) -> ExitCode {
-	errln!("tern sandbox: tab limits aren't supported on this system");
+	errln!("{}", stencil_i18n::tr!("cli.sandbox_mod.unsupported"));
 	ExitCode::FAILURE
 }
 
@@ -113,16 +117,16 @@ struct Args {
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum Usage {
 	/// An option this command doesn't take.
-	#[error("unknown option {0}")]
+	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.sandbox_mod.error_unknown", detail = detail.as_str()))(.0))]
 	Unknown(String),
 	/// An option at the end, without its value.
-	#[error("{0} needs a value")]
+	#[error("{}", (|detail: &&'static str| stencil_i18n::tr!("cli.sandbox_mod.error_no_value", detail = *detail))(.0))]
 	NoValue(&'static str),
 	/// An option given twice.
-	#[error("{0} is given twice")]
+	#[error("{}", (|detail: &&'static str| stencil_i18n::tr!("cli.sandbox_mod.error_twice", detail = *detail))(.0))]
 	Twice(&'static str),
 	/// A ceiling that isn't a whole number from 1 (or is too large).
-	#[error("{flag} wants a whole number from 1, not {value}")]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_mod.error_number", flag = stencil_i18n::Arg::display(flag), value = stencil_i18n::Arg::display(value)))]
 	Number {
 		/// The option.
 		flag:  &'static str,
@@ -130,13 +134,13 @@ enum Usage {
 		value: String,
 	},
 	/// A name that isn't ASCII letters, digits and `-`.
-	#[error("--name wants letters, digits and -, not {0}")]
+	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.sandbox_mod.error_name", detail = detail.as_str()))(.0))]
 	Name(String),
 	/// No `--name`.
-	#[error("--name is missing")]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_mod.error_no_name"))]
 	NoName,
 	/// No `--`, or nothing after it.
-	#[error("-- and the program to run are missing")]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_mod.error_no_program"))]
 	NoProgram,
 }
 

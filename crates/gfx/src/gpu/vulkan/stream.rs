@@ -142,7 +142,7 @@ fn ring(
 		// SAFETY: nothing uses the buffer yet.
 		unsafe { core.raw.destroy_buffer(raw, None) };
 		core.memory.free(&core.raw, &allocation);
-		return Err(Error::Gpu(format!("stream {label}: memory not mapped")));
+		return Err(Error::Gpu(stencil_i18n::tr!("error.stream_memory_not_mapped", label = label.to_string())));
 	}
 	Ok(Arc::new(RingBuffer { core: Arc::clone(core), raw, id: core.id(), allocation }))
 }
@@ -225,7 +225,7 @@ impl backend::Stream for Stream {
 		let region = self.region()?;
 		let base = region as u64 * self.stride;
 		let Some(mapped) = self.ring.allocation.mapped else {
-			return Err(Error::Gpu(format!("stream {}: memory not mapped", self.label)));
+			return Err(Error::Gpu(stencil_i18n::tr!("error.stream_memory_not_mapped_2", detail = self.label)));
 		};
 		// SAFETY: the region lies inside the buffer, which is mapped whole, and
 		// no submitted work reads it; only this stream writes it.

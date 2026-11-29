@@ -13,6 +13,8 @@
 
 use std::io::Read;
 
+use stencil_i18n::{Arg, tr};
+
 use crate::{Client, Error, Result, Sandboxes, encode, expect, response_bytes};
 
 /// A machine and its credential, sufficient for envd file access.
@@ -63,7 +65,7 @@ impl Client {
 			return match response_bytes(response) {
 				Err(Error::NotFound) => Ok(None),
 				Err(error) => Err(error),
-				Ok(_) => Err(Error::Malformed("unexpected envd status".into())),
+				Ok(_) => Err(Error::Malformed(tr!("error.unexpected-envd-status").into_owned())),
 			};
 		}
 		expect(response.status().as_u16(), 200)?;
@@ -72,7 +74,7 @@ impl Client {
 			.into_body()
 			.into_reader()
 			.read_to_end(&mut bytes)
-			.map_err(|error| Error::Unreachable(format!("could not read the file: {error}")))?;
+			.map_err(|error| Error::Unreachable(tr!("error.read-file", error = Arg::display(&error))))?;
 		Ok(Some(bytes))
 	}
 

@@ -18,10 +18,10 @@ console-luau = ["dep:mlua"]
 # tree's web badge and the properties' web view row.
 webview = ["dep:stencil-webview"]
 
-# On the web (wasm32) the crate is the FPS meter alone (`fps`): stencil-ui is
-# all it needs.
+# On the web (wasm32) the crate is the FPS meter alone (`fps`).
 [dependencies]
 stencil-hash.workspace = true
+stencil-i18n.workspace = true
 stencil-math.workspace = true
 stencil-ui.workspace = true
 

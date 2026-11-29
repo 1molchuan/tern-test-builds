@@ -1,5 +1,6 @@
 //! World commands for themes, scrolling and copying (see `world`).
 
+use stencil_i18n::tr;
 use stencil_harness::CommandError;
 use stencil_window::grammar::Grammar;
 
@@ -76,7 +77,7 @@ impl Qol {
 			},
 			Self::Scroll(lines) => {
 				let Some(id) = app.session.focus_id() else {
-					return Err(CommandError::Failed(String::from("no pane has focus")));
+					return Err(CommandError::Failed(tr!("stage.qol.no_pane_has_focus").into_owned()));
 				};
 				let Tern { ui, session, stage, .. } = app;
 				if let (Some(term), Some(grid)) =

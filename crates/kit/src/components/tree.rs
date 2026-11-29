@@ -309,8 +309,12 @@ impl DisclosureRow {
 	pub fn set_open<A: 'static>(&self, ui: &mut Ui<A>, open: bool) {
 		ui.toggle_class(self.node, "shut", !open);
 		ui.set_attr(self.node, "aria-expanded", if open { "true" } else { "false" });
-		let label = if open { "Collapse" } else { "Expand" };
-		ui.set_attr(self.toggle, "title", label);
+		let label = if open {
+			stencil_i18n::tr!("tree.collapse")
+		} else {
+			stencil_i18n::tr!("tree.expand")
+		};
+		ui.set_attr(self.toggle, "title", label.clone());
 		ui.set_attr(self.toggle, "aria-label", label);
 	}
 }
@@ -834,7 +838,7 @@ pub struct TreePane<A: 'static> {
 
 impl<A: 'static> Default for TreePane<A> {
 	fn default() -> Self {
-		Self { placeholder: "Filter".to_owned(), tree: Tree::default() }
+		Self { placeholder: stencil_i18n::tr!("field.filter").into_owned(), tree: Tree::default() }
 	}
 }
 

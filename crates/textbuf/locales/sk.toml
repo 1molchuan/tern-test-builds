@@ -1,0 +1,19 @@
+# Slovenčina
+
+[change]
+base_len = "sada zmien očakáva {expected} bajtov, text má {actual}"
+char_boundary = "pozícia {at} nie je na hranici znaku"
+out_of_bounds = "úprava {range} presahuje koniec textu ({base_len} bajtov)"
+unordered = "úprava {range} je v nesprávnom poradí alebo sa prekrýva s inou úpravou"
+
+[encoding]
+mixed = "Zmiešané"
+restart = "nie je to {assumed}: dekódovať znova ako {fallback}"
+
+[ot]
+base_len = "zmena očakáva {actual} bajtov, text mal {expected}"
+future = "základná verzia {base} je novšia ako verzia {version}"
+stale = "základná verzia {base} je staršia ako {oldest}"
+
+[search]
+multiline = "vzory sa zhodujú len v rámci jedného riadka"

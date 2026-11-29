@@ -15,6 +15,7 @@
 //! change run, as [`crate::diff::align`] shows them) picks the whole pair.
 
 use stencil_diff::patch::{FilePatch, LineKind, PatchHunk, PatchLine};
+use stencil_i18n::tr;
 
 use crate::{
 	GitError, Repo,
@@ -104,11 +105,11 @@ fn partial(
 	let sections = diff::sections(source);
 	let patch = diff::parse(diff::pick(&sections, path));
 	if patch.binary {
-		return Err(GitError::Invalid(format!("{path} is binary: lines cannot be picked")));
+		return Err(GitError::Invalid(tr!("error.binary-lines", path = path)));
 	}
 	let picked: Vec<Vec<bool>> = patch.hunks.iter().map(|hunk| picks(hunk, sel)).collect();
 	if !picked.iter().flatten().any(|&pick| pick) {
-		return Err(GitError::Invalid(format!("no changed lines of {path} are selected")));
+		return Err(GitError::Invalid(tr!("error.no-selected-lines", path = path)));
 	}
 	let whole = patch.hunks.iter().zip(&picked).all(|(hunk, picked)| {
 		hunk

@@ -20,6 +20,7 @@ mod grid;
 mod model;
 mod thumbs;
 
+use stencil_i18n::tr;
 use std::{cell::Cell, fs, rc::Rc, sync::Arc};
 
 use jiff::Timestamp;
@@ -39,18 +40,16 @@ use stencil_window::{Chrome, Doc, GpuPolicy, Shared, Size, WindowOptions};
 
 use self::{
 	grid::GridLook,
-	model::{BRUSH_SIZES, ColorSlot, EditorModel, SWATCHES, normalize_hex, part_title},
+	model::{BRUSH_SIZES, ColorSlot, EditorModel, SWATCHES, Status, normalize_hex, part_title},
 	thumbs::{Thumb, Thumbs},
 };
 use crate::{
-	pattern::{PatternPart, PresetStore, presets::export_filename},
+	pattern::{PatternPart, PatternPreset, PresetStore, presets::export_filename},
 	shared::Data,
 };
 
 /// The editor's stylesheet.
 const SHEET: Sheet = sheet!("editor.css", "../../styles/editor.css");
-/// The window title.
-const TITLE: &str = "Clawdi Pattern Editor";
 /// Longest preset name the name field accepts, in characters.
 const MAX_NAME: usize = 60;
 /// How long a stroke's changes wait before the pet shows them, in ms.
@@ -59,12 +58,12 @@ const PREVIEW_DELAY_MS: f64 = 16.0;
 const HEADLESS_EPOCH_S: i64 = 1_767_225_600;
 
 /// A dialog waiting for its answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 enum Pending {
 	/// The import file picker.
 	Import,
 	/// The export save panel for the preset called this.
-	Export(String),
+	Export(Status),
 	/// An OK / Cancel confirmation.
 	Confirm(Confirm),
 	/// An error alert (its answer changes nothing).
@@ -148,10 +147,39 @@ struct PresetRow {
 	id:     String,
 	/// The `<button>`.
 	button: NodeId,
+	/// Its name and kind captions.
+	name: NodeId,
+	caption: NodeId,
+}
+
+impl PresetRow {
+	fn localize(&self, ui: &mut Ui<PatternEditor>, preset: &PatternPreset) {
+		let name = preset.display_name();
+		let (kind, label) = if preset.built_in {
+			(tr!("editor.preset.built-in"), tr!("editor.preset.built-in-label", name = &name))
+		} else {
+			(tr!("editor.preset.custom"), tr!("editor.preset.custom-label", name = &name))
+		};
+		ui.set_attr(self.button, "aria-label", label);
+		ui.set_text(self.name, &name);
+		ui.set_attr(self.button, "title", name.into_owned());
+		ui.set_text(self.caption, &kind);
+	}
 }
 
 /// The mounted controls the editor updates.
 struct Refs {
+	// Additional chrome retained for locale changes.
+	title: NodeId,
+	presets_heading: NodeId,
+	brush_caption: NodeId,
+	swatch_heading: NodeId,
+	save: ButtonHandle,
+	import: ButtonHandle,
+	clear_all: ButtonHandle,
+	name_cancel: ButtonHandle,
+	clear_part: ButtonHandle,
+	brush_color_caption: NodeId,
 	/// The preset buttons' scroller.
 	list:        NodeId,
 	/// "Rename".
@@ -173,7 +201,7 @@ struct Refs {
 	/// The part picker.
 	part:        SegmentedHandle,
 	/// The coat color wells, in [`ColorSlot::ALL`] order.
-	wells:       Vec<ColorWellHandle<PatternEditor>>,
+	wells:       Vec<(ColorWellHandle<PatternEditor>, NodeId)>,
 	/// The odd-eye toggle.
 	odd_eye:     CheckboxHandle,
 	/// The per-eye colors' row.
@@ -236,7 +264,7 @@ impl PatternEditor {
 	/// The editor window: titled, resizable, 920×720.
 	pub fn options() -> WindowOptions {
 		WindowOptions {
-			title: TITLE.into(),
+			title: tr!("editor.title").into_owned(),
 			size: Size::new(920.0, 720.0),
 			min_size: Size::new(860.0, 660.0),
 			chrome: Chrome::Integrated,
@@ -280,6 +308,7 @@ impl PatternEditor {
 			preview_at: None,
 			clock,
 		};
+		editor.localize();
 		editor.render();
 		editor
 	}
@@ -287,6 +316,64 @@ impl PatternEditor {
 	/// Shares the host's live rendering settings with the pet.
 	pub(crate) fn set_render_options(&mut self, options: Rc<Cell<RenderOptions>>) {
 		self.options = Some(options);
+	}
+
+	/// Updates editor chrome without remounting controls or changing focus.
+	fn localize(&mut self) {
+		let ui = &mut self.ui;
+		let refs = &self.refs;
+		ui.set_text(refs.title, &tr!("editor.title"));
+		ui.set_text(refs.presets_heading, &tr!("editor.presets.heading"));
+		ui.set_text(refs.brush_caption, &tr!("editor.brush.caption"));
+		ui.set_text(refs.swatch_heading, &tr!("editor.swatches"));
+		refs.save.set_label(ui, &tr!("editor.button.save-custom"));
+		refs.import.set_label(ui, &tr!("editor.button.import"));
+		refs.rename.set_label(ui, &tr!("editor.button.rename"));
+		refs.delete.set_label(ui, &tr!("editor.button.delete"));
+		refs.export.set_label(ui, &tr!("editor.button.export"));
+		refs.clear_all.set_label(ui, &tr!("editor.button.clear-all"));
+		refs.name_cancel.set_label(ui, &tr!("editor.dialog.cancel"));
+		refs.clear_part.set_label(ui, &tr!("editor.button.clear-part"));
+		ui.set_attr(refs.list, "aria-label", tr!("editor.presets.heading").into_owned());
+		ui.set_attr(refs.part.root, "aria-label", tr!("editor.part.label").into_owned());
+		ui.set_attr(refs.brush.root, "aria-label", tr!("editor.brush.size").into_owned());
+		refs.odd_eye.set_label(ui, &tr!("editor.odd-eye"));
+		refs.erase.set_label(ui, &tr!("editor.erase"));
+		let name = tr!("editor.name.field");
+		ui.set_attr(refs.name_field.input, "aria-label", name.clone());
+		ui.set_attr(refs.name_field.input, "placeholder", name);
+		for (index, part) in PatternPart::ALL.into_iter().enumerate() {
+			let node = ui.children(refs.part.root)[index + 1]; // the thumb comes first
+			ui.set_text(node, &part_title(part));
+		}
+		let locale = stencil_i18n::active_locale();
+		for (index, size) in BRUSH_SIZES.into_iter().enumerate() {
+			let node = ui.children(refs.brush.root)[index + 1]; // the thumb comes first
+			ui.set_text(node, &stencil_i18n::format_int(&locale, i64::from(size)));
+		}
+		for (slot, (well, caption)) in ColorSlot::ALL.into_iter().zip(&refs.wells) {
+			let label = slot.label();
+			ui.set_text(*caption, &label);
+			ui.set_attr(well.root(), "aria-label", label.into_owned());
+		}
+		let brush_color = tr!("editor.brush.color");
+		ui.set_text(refs.brush_color_caption, &brush_color);
+		ui.set_attr(refs.brush_color.root(), "aria-label", brush_color.into_owned());
+		for &(node, hex) in &refs.swatches {
+			ui.set_attr(node, "aria-label", tr!("editor.brush.color-value", hex = hex));
+		}
+		self.localize_naming();
+	}
+
+	/// Updates the name form's wording without touching its input value.
+	fn localize_naming(&mut self) {
+		let (title, action) = if matches!(self.naming, Some(Naming::Rename(_))) {
+			(tr!("editor.name.rename"), tr!("editor.button.rename"))
+		} else {
+			(tr!("editor.name.save"), tr!("editor.button.save"))
+		};
+		self.ui.set_text(self.refs.name_title, &title);
+		self.refs.name_ok.set_label(&mut self.ui, &action);
 	}
 
 	/// Brings every control in line with the model.
@@ -312,17 +399,17 @@ impl PatternEditor {
 		set_enabled(&mut self.ui, self.refs.rename.root, custom);
 		set_enabled(&mut self.ui, self.refs.delete.root, custom);
 		set_enabled(&mut self.ui, self.refs.export.root, exportable);
-		self.ui.set_text(self.refs.status, &self.model.status);
-		set_hidden(&mut self.ui, self.refs.status, self.model.status.is_empty());
+		self.ui.set_text(self.refs.status, &self.model.status.as_ref().map_or_default(Status::text));
+		set_hidden(&mut self.ui, self.refs.status, self.model.status.is_none());
 		set_hidden(&mut self.ui, self.refs.name_form, self.naming.is_none());
 
 		let pattern = &self.model.pattern;
 		self.refs.part.set_value(&mut self.ui, self.model.part.id());
-		for (slot, well) in ColorSlot::ALL.iter().zip(&self.refs.wells) {
+		for (slot, (well, _)) in ColorSlot::ALL.iter().zip(&self.refs.wells) {
 			let hex = slot.get(pattern);
 			self
 				.ui
-				.set_attr(well.root(), "title", format!("{} {hex}", slot.label()));
+				.set_attr(well.root(), "title", tr!("editor.color.tooltip", label = slot.label(), hex = &hex));
 			well.set_value(&mut self.ui, Some(hex.to_lowercase()));
 		}
 		self.refs.odd_eye.set_state(&mut self.ui, pattern.odd_eye);
@@ -330,7 +417,7 @@ impl PatternEditor {
 		let brush = &self.model.brush_color;
 		self
 			.ui
-			.set_attr(self.refs.brush_color.root(), "title", format!("Brush color {brush}"));
+			.set_attr(self.refs.brush_color.root(), "title", tr!("editor.brush.color-value", hex = brush));
 		self
 			.refs
 			.brush_color
@@ -357,19 +444,8 @@ impl PatternEditor {
 		self.rows.clear();
 		for preset in presets.all() {
 			let thumb = self.thumbs.get(preset);
-			let kind = if preset.built_in {
-				"Built-in"
-			} else {
-				"Custom"
-			};
 			let button = Button::default().mount(&mut self.ui, self.refs.list).root;
 			self.ui.add_class(button, "ed-pre");
-			self.ui.set_attr(
-				button,
-				"aria-label",
-				format!("{}, {}", preset.name, kind.to_lowercase()),
-			);
-			self.ui.set_attr(button, "title", preset.name.clone());
 			let image = self.ui.create(Tag::Span);
 			self.ui.add_class(image, "ed-thumb");
 			self.ui.set_attr(image, "aria-hidden", "true");
@@ -379,18 +455,18 @@ impl PatternEditor {
 			self.ui.add_class(text, "ed-pre-t");
 			let name = self.ui.create(Tag::Span);
 			self.ui.add_class(name, "nm");
-			self.ui.append_text(name, &preset.name);
 			self.ui.append(text, name);
 			let caption = self.ui.create(Tag::Span);
 			self.ui.add_class(caption, "cap");
-			self.ui.append_text(caption, kind);
 			self.ui.append(text, caption);
 			self.ui.append(button, text);
 			let id = preset.id.clone();
 			self
 				.ui
 				.on(button, EventKind::Click, move |app: &mut Self, _| app.apply_preset(&id));
-			self.rows.push(PresetRow { id: preset.id.clone(), button });
+			let row = PresetRow { id: preset.id.clone(), button, name, caption };
+			row.localize(&mut self.ui, preset);
+			self.rows.push(row);
 		}
 		self.thumbs.retain(presets.all());
 		self.shown_list = Some(revision);
@@ -415,7 +491,7 @@ impl PatternEditor {
 			self.shown_part = Some(part);
 			self
 				.ui
-				.set_attr(grid, "aria-label", format!("{} paint grid", part_title(part)));
+				.set_attr(grid, "aria-label", tr!("editor.grid.label", part = part_title(part)));
 		}
 		if self
 			.ui
@@ -502,14 +578,9 @@ impl PatternEditor {
 
 	/// Opens the inline name field for `naming`, filled with `name`.
 	fn open_naming(&mut self, naming: Naming, name: &str) {
-		let (title, action) = match naming {
-			Naming::Save => ("Save custom preset", "Save"),
-			Naming::Rename(_) => ("Rename preset", "Rename"),
-		};
-		self.ui.set_text(self.refs.name_title, title);
-		self.refs.name_ok.set_label(&mut self.ui, action);
-		self.refs.name_field.set_value(&mut self.ui, name);
+				self.refs.name_field.set_value(&mut self.ui, name);
 		self.naming = Some(naming);
+		self.localize_naming();
 		self.render();
 		self.refs.name_field.focus(&mut self.ui);
 	}
@@ -551,12 +622,12 @@ impl PatternEditor {
 		{
 			Ok(preset) => {
 				self.model.apply_preset(&preset);
-				self.model.status = format!("Saved {}", preset.name);
+				self.model.status = Some(Status::Saved(preset.name));
 				self.commit();
 			},
 			Err(error) => {
 				tracing::warn!(%error, "could not save a preset");
-				self.alert("Could not save preset.");
+				self.alert(&tr!("editor.error.save"));
 			},
 		}
 	}
@@ -570,12 +641,12 @@ impl PatternEditor {
 		{
 			Ok(true) => {
 				self.model.selected_preset_id = Some(id.to_owned());
-				"Renamed preset".clone_into(&mut self.model.status);
+				self.model.status = Some(Status::Renamed);
 			},
-			Ok(false) => self.alert("Could not rename preset."),
+			Ok(false) => self.alert(&tr!("editor.error.rename")),
 			Err(error) => {
 				tracing::warn!(%error, "could not rename a preset");
-				self.alert("Could not rename preset.");
+				self.alert(&tr!("editor.error.rename"));
 			},
 		}
 	}
@@ -591,7 +662,7 @@ impl PatternEditor {
 			return;
 		};
 		let confirm = Confirm::Delete { id: preset.id.clone(), name: preset.name.clone() };
-		let message = format!("Delete “{}”?", preset.name);
+		let message = tr!("editor.dialog.delete", name = &preset.name);
 		drop(data);
 		self.confirm(message, confirm);
 	}
@@ -604,12 +675,12 @@ impl PatternEditor {
 		{
 			Ok(()) => {
 				self.model.deselect();
-				self.model.status = format!("Deleted {name}");
+				self.model.status = Some(Status::Deleted(name.to_owned()));
 				self.commit();
 			},
 			Err(error) => {
 				tracing::warn!(%error, "could not delete a preset");
-				self.alert("Could not delete preset.");
+				self.alert(&tr!("editor.error.delete"));
 			},
 		}
 	}
@@ -617,7 +688,7 @@ impl PatternEditor {
 	/// Opens the import file picker.
 	fn ask_import(&mut self) {
 		let dialog = OpenDialog {
-			title: Some("Import preset".to_owned()),
+			title: Some(tr!("editor.dialog.import").into_owned()),
 			filters: vec![json_filter()],
 			..OpenDialog::default()
 		};
@@ -634,7 +705,7 @@ impl PatternEditor {
 			Ok(bytes) => bytes,
 			Err(error) => {
 				tracing::warn!(%error, path = %path.display(), "could not read a preset file");
-				self.alert("Could not import preset.");
+				self.alert(&tr!("editor.error.import"));
 				return;
 			},
 		};
@@ -652,20 +723,16 @@ impl PatternEditor {
 				if let Some(preset) = preset {
 					self.model.apply_preset(&preset);
 				}
-				self.model.status = if imported.len() == 1 {
-					"Imported preset".to_owned()
-				} else {
-					format!("Imported {} presets", imported.len())
-				};
+				self.model.status = Some(Status::Imported(imported.len()));
 				self.commit();
 			},
 			Ok(Err(error)) => {
 				tracing::warn!(%error, path = %path.display(), "no preset to import");
-				self.alert("Could not import preset.");
+				self.alert(&tr!("editor.error.import"));
 			},
 			Err(error) => {
 				tracing::warn!(%error, "could not save imported presets");
-				self.alert("Could not import preset.");
+				self.alert(&tr!("editor.error.import"));
 			},
 		}
 	}
@@ -683,10 +750,11 @@ impl PatternEditor {
 			return;
 		};
 		let name = preset.name.clone();
+		let built_in_id = preset.built_in.then(|| preset.id.clone());
 		drop(data);
 		let contents: Arc<[u8]> = Arc::from(json.into_bytes());
 		let dialog = SaveDialog {
-			title: Some("Export preset".to_owned()),
+			title: Some(tr!("editor.dialog.export").into_owned()),
 			name: Some(export_filename(&name)),
 			filters: vec![json_filter()],
 			..SaveDialog::default()
@@ -694,7 +762,7 @@ impl PatternEditor {
 		self
 			.system
 			.save_file_then(dialog, contents, move |editor: &mut Self, result| {
-				editor.answered(Pending::Export(name), &result);
+				editor.answered(Pending::Export(Status::Exported { name, built_in_id }), &result);
 			});
 	}
 
@@ -702,9 +770,9 @@ impl PatternEditor {
 	fn confirm(&mut self, message: String, confirm: Confirm) {
 		let question = MessageBox {
 			kind: MessageKind::None,
-			title: Some(TITLE.to_owned()),
+			title: Some(tr!("editor.title").into_owned()),
 			message,
-			buttons: vec!["OK".to_owned(), "Cancel".to_owned()],
+			buttons: vec![tr!("editor.dialog.ok").into_owned(), tr!("editor.dialog.cancel").into_owned()],
 			default: 0,
 			cancel: Some(1),
 			..MessageBox::default()
@@ -720,7 +788,7 @@ impl PatternEditor {
 	fn alert(&mut self, message: &str) {
 		let alert = MessageBox {
 			kind: MessageKind::Warning,
-			title: Some(TITLE.to_owned()),
+			title: Some(tr!("editor.title").into_owned()),
 			message: message.to_owned(),
 			..MessageBox::default()
 		};
@@ -739,12 +807,12 @@ impl PatternEditor {
 					self.import(&path.clone());
 				}
 			},
-			(Pending::Export(name), DialogResult::Written(Ok(true))) => {
-				self.model.status = format!("Exported {name}");
+			(Pending::Export(status), DialogResult::Written(Ok(true))) => {
+				self.model.status = Some(status);
 			},
 			(Pending::Export(_), DialogResult::Written(Err(error))) => {
 				tracing::warn!(%error, "could not write a preset export");
-				self.alert("Could not export preset.");
+				self.alert(&tr!("editor.error.export"));
 			},
 			(Pending::Confirm(confirm), DialogResult::Message { button: 0, .. }) => match confirm {
 				Confirm::ClearAll => {
@@ -828,13 +896,12 @@ fn button(
 fn well(
 	ui: &mut Ui<PatternEditor>,
 	parent: NodeId,
-	label: &str,
 	on_change: impl Fn(&mut PatternEditor, &Option<String>) + 'static,
-) -> ColorWellHandle<PatternEditor> {
+) -> (ColorWellHandle<PatternEditor>, NodeId) {
 	let field = div(ui, parent, "ed-color");
-	let caption = text(ui, field, "ed-lbl", label);
+	let caption = text(ui, field, "ed-lbl", "");
 	ui.set_attr(caption, "aria-hidden", "true");
-	Component::mount(ColorWell::default().label(label).on_change(on_change), ui, field)
+	(Component::mount(ColorWell::default().on_change(on_change), ui, field), caption)
 }
 
 /// Mounts the editor's chrome and controls.
@@ -843,27 +910,26 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	let shell = div(ui, body, "ed");
 	ui.set_attr(shell, "id", "root");
 	let top = div(ui, shell, "ed-top");
-	text(ui, top, "ed-title", TITLE);
+	let title = text(ui, top, "ed-title", "");
 	let panel = div(ui, shell, "ed-panel");
 
 	// Presets.
 	let side = div(ui, panel, "ed-side");
 	let heading = ui.create(Tag::H2);
 	ui.add_class(heading, "ed-h");
-	ui.append_text(heading, "Presets");
+	let presets_heading = heading;
 	ui.append(side, heading);
 	let list = div(ui, side, "ed-list");
 	ui.set_attr(list, "role", "group");
-	ui.set_attr(list, "aria-label", "Presets");
 	let acts = div(ui, side, "ed-acts");
 	let row = div(ui, acts, "ed-act-row");
-	button(ui, row, "ed-save", "Save custom", |app| {
+	let save = button(ui, row, "ed-save", "", |app| {
 		let name = app.model.save_name(app.shared.borrow().presets());
 		app.open_naming(Naming::Save, &name);
 	});
-	button(ui, row, "ed-import", "Import", PatternEditor::ask_import);
+	let import = button(ui, row, "ed-import", "", PatternEditor::ask_import);
 	let row = div(ui, acts, "ed-act-row");
-	let rename = button(ui, row, "ed-rename", "Rename", |app| {
+	let rename = button(ui, row, "ed-rename", "", |app| {
 		let data = app.shared.borrow();
 		let Some(preset) = app
 			.model
@@ -876,20 +942,18 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 		drop(data);
 		app.open_naming(Naming::Rename(id), &name);
 	});
-	let delete = button(ui, row, "ed-delete", "Delete", PatternEditor::ask_delete);
+	let delete = button(ui, row, "ed-delete", "", PatternEditor::ask_delete);
 	let row = div(ui, acts, "ed-act-row");
-	let export = button(ui, row, "ed-export", "Export selected", PatternEditor::ask_export);
+	let export = button(ui, row, "ed-export", "", PatternEditor::ask_export);
 	let row = div(ui, acts, "ed-act-row");
-	button(ui, row, "ed-clear-all", "Clear all", |app| {
-		app.confirm("Clear all painted spots?".to_owned(), Confirm::ClearAll);
+	let clear_all = button(ui, row, "ed-clear-all", "", |app| {
+		app.confirm(tr!("editor.dialog.clear-all").into_owned(), Confirm::ClearAll);
 	});
 
 	let name_form = div(ui, side, "ed-name");
-	let name_title = text(ui, name_form, "ed-name-t", "Save custom preset");
+	let name_title = text(ui, name_form, "ed-name-t", "");
 	let name_field = Component::mount(
 		TextField::default()
-			.label("Preset name")
-			.placeholder("Preset name")
 			.sm(true)
 			.on_commit(|app: &mut PatternEditor, _| app.finish_naming()),
 		ui,
@@ -903,9 +967,9 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 		}
 	});
 	let row = div(ui, name_form, "ed-act-row");
-	let name_ok = button(ui, row, "ed-name-ok", "Save", PatternEditor::finish_naming);
+	let name_ok = button(ui, row, "ed-name-ok", "", PatternEditor::finish_naming);
 	ui.add_class(name_ok.root, "accent");
-	button(ui, row, "ed-name-cancel", "Cancel", PatternEditor::close_naming);
+	let name_cancel = button(ui, row, "ed-name-cancel", "", PatternEditor::close_naming);
 
 	let status = text(ui, side, "ed-status", "");
 	ui.set_attr(status, "role", "status");
@@ -922,23 +986,22 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 		}
 	});
 	for part in PatternPart::ALL {
-		parts = parts.option(part.id(), part_title(part));
+		parts = parts.option(part.id(), "");
 	}
 	let part = Component::mount(parts, ui, main);
 	ui.add_class(part.root, "mode-seg");
 	ui.add_class(part.root, "ed-parts");
-	ui.set_attr(part.root, "aria-label", "Part");
 
 	let colors = div(ui, main, "ed-row");
 	let mut wells = Vec::new();
 	for slot in [ColorSlot::Base, ColorSlot::Eyes, ColorSlot::EyeBg, ColorSlot::Outline] {
-		wells.push(well(ui, colors, slot.label(), move |app, color| {
+		wells.push(well(ui, colors, move |app, color| {
 			app.set_color(slot, color.as_deref());
 		}));
 	}
 	let odd_eye = Component::mount(
 		Checkbox::default()
-			.label("Odd-eye")
+			.label("")
 			.on_change(|app: &mut PatternEditor, &on| {
 				app.model.set_odd_eye(on);
 				app.commit();
@@ -950,21 +1013,21 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	ui.set_attr(odd_eye.root, "id", "ed-odd-eye");
 	let odd_row = div(ui, main, "ed-row");
 	for slot in [ColorSlot::EyeLeft, ColorSlot::EyeRight] {
-		wells.push(well(ui, odd_row, slot.label(), move |app, color| {
+		wells.push(well(ui, odd_row, move |app, color| {
 			app.set_color(slot, color.as_deref());
 		}));
 	}
 
 	let brushes = div(ui, main, "ed-row");
-	let brush_color = well(ui, brushes, "Brush color", |app, color| {
+	let (brush_color, brush_color_caption) = well(ui, brushes, |app, color| {
 		if let Some(hex) = color.as_deref().and_then(normalize_hex) {
 			app.model.brush_color = hex;
 		}
 		app.render();
 	});
 	let brush_field = div(ui, brushes, "ed-color");
-	let caption = text(ui, brush_field, "ed-lbl", "Brush");
-	ui.set_attr(caption, "aria-hidden", "true");
+	let brush_caption = text(ui, brush_field, "ed-lbl", "");
+	ui.set_attr(brush_caption, "aria-hidden", "true");
 	let mut sizes = Segmented::default().on_change(|app: &mut PatternEditor, size: &str| {
 		if let Ok(size) = size.parse() {
 			app.model.brush = size;
@@ -977,10 +1040,9 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	let brush = Component::mount(sizes, ui, brush_field);
 	ui.add_class(brush.root, "mode-seg");
 	ui.add_class(brush.root, "ed-sizes");
-	ui.set_attr(brush.root, "aria-label", "Brush size");
 	let erase = Component::mount(
 		Checkbox::default()
-			.label("Erase")
+			.label("")
 			.on_change(|app: &mut PatternEditor, &on| {
 				app.model.erasing = on;
 				app.render();
@@ -989,9 +1051,9 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 		brushes,
 	);
 	ui.set_attr(erase.root, "id", "ed-erase");
-	button(ui, brushes, "ed-clear-part", "Clear part", |app| {
+	let clear_part = button(ui, brushes, "ed-clear-part", "", |app| {
 		let part = app.model.part;
-		app.confirm(format!("Clear {} spots?", part_title(part)), Confirm::ClearPart(part));
+		app.confirm(tr!("editor.dialog.clear-part", part = part_title(part)), Confirm::ClearPart(part));
 	});
 
 	let scroller = div(ui, main, "ed-grid-wrap");
@@ -1014,8 +1076,8 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	ui.on(grid, EventKind::PointerCancel, |app: &mut PatternEditor, _| app.end_stroke());
 
 	let palette = div(ui, main, "ed-palette");
-	let heading = text(ui, palette, "ed-lbl", "Swatches");
-	ui.set_attr(heading, "id", "ed-swatches");
+	let swatch_heading = text(ui, palette, "ed-lbl", "");
+	ui.set_attr(swatch_heading, "id", "ed-swatches");
 	let swatch_grid = div(ui, palette, "ed-swatches");
 	ui.set_attr(swatch_grid, "role", "group");
 	ui.set_attr(swatch_grid, "aria-labelledby", "ed-swatches");
@@ -1025,7 +1087,6 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 			let node = Button::default().mount(ui, swatch_grid).root;
 			ui.add_class(node, "ed-sw");
 			ui.style(node).var("--c", hex);
-			ui.set_attr(node, "aria-label", format!("Brush color {hex}"));
 			ui.set_attr(node, "title", hex);
 			ui.on(node, EventKind::Click, move |app: &mut PatternEditor, _| {
 				app.model.pick_swatch(hex);
@@ -1036,6 +1097,16 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 		.collect();
 
 	Refs {
+		title,
+		presets_heading,
+		brush_caption,
+		swatch_heading,
+		save,
+		import,
+		clear_all,
+		name_cancel,
+		clear_part,
+		brush_color_caption,
 		list,
 		rename,
 		delete,
@@ -1113,6 +1184,22 @@ impl Doc for PatternEditor {
 		false
 	}
 
+	fn locale_changed(&mut self) {
+		self.ui.sync_locale();
+		self.localize();
+		self.system.set_title(&tr!("editor.title"));
+		{
+			let data = self.shared.borrow();
+			for row in &self.rows {
+				if let Some(preset) = data.presets().get(&row.id) {
+					row.localize(&mut self.ui, preset);
+				}
+			}
+		}
+		self.shown_part = None;
+		self.render();
+	}
+
 	/// Follows the system appearance.
 	fn preferences(&mut self, system: stencil_ui::Preferences) -> stencil_ui::Preferences {
 		stencil_kit::Theme::follow(&mut self.ui, system)
@@ -1127,7 +1214,7 @@ impl HasSystem for PatternEditor {
 	fn system_event(&mut self, event: &SystemEvent) {
 		if let SystemEvent::Failed { call, error } = event {
 			tracing::warn!(?call, %error, "a system call failed");
-			self.model.status = error.to_string();
+			self.model.status = Some(Status::SystemError(error.clone()));
 			self.render();
 		}
 	}
@@ -1136,6 +1223,26 @@ impl HasSystem for PatternEditor {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn locale_change_updates_editor_labels_without_replacing_controls() {
+		use stencil_i18n::{Locale, with_locale};
+
+		with_locale(Locale::EN, || {
+			let mut editor = PatternEditor::new(Shared::new(Data::ephemeral()));
+			let row = editor.rows[0].button;
+			let grid = editor.refs.grid;
+			let field = editor.refs.name_field;
+			editor.open_naming(Naming::Save, "My unfinished preset");
+			let grid_label = editor.ui.attr(grid, "aria-label").cloned();
+			let row_label = editor.ui.attr(row, "aria-label").cloned();
+			with_locale(Locale::EN_XA, || editor.locale_changed());
+			assert_eq!(editor.rows[0].button, row);
+			assert_ne!(editor.ui.attr(row, "aria-label").cloned(), row_label);
+			assert_ne!(editor.ui.attr(grid, "aria-label").cloned(), grid_label);
+			assert_eq!(field.value(&editor.ui), "My unfinished preset");
+		});
+	}
 
 	#[test]
 	fn dropping_mid_stroke_saves_the_stroke() {

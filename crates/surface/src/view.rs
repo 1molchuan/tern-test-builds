@@ -103,6 +103,7 @@ use std::{
 
 use serde_json::{Value, json};
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_kit::motion::{Frame, frames, timing};
 use stencil_markdown_view::OnImage;
 use stencil_math::{Size, Vec2};
@@ -269,32 +270,31 @@ impl Checkout {
 		let mut text = match (&self.branch, &self.commit) {
 			(Some(branch), _) => branch.clone(),
 			(None, Some(commit)) => {
-				format!("Detached at {}", commit.chars().take(7).collect::<String>())
+				tr!("view.detached_commit", commit = commit.chars().take(7).collect::<String>())
 			},
-			(None, None) => String::from("No commits yet"),
+			(None, None) => tr!("view.no_commits").into_owned(),
 		};
 		let counts: Vec<String> = [
-			(self.conflicted, "conflicted"),
-			(self.modified, "modified"),
-			(self.staged, "staged"),
-			(self.untracked, "untracked"),
+			(self.conflicted > 0).then(|| tr!("view.conflicted", count = self.conflicted)),
+			(self.modified > 0).then(|| tr!("view.modified", count = self.modified)),
+			(self.staged > 0).then(|| tr!("view.staged", count = self.staged)),
+			(self.untracked > 0).then(|| tr!("view.untracked", count = self.untracked)),
 		]
 		.into_iter()
-		.filter(|(n, _)| *n > 0)
-		.map(|(n, what)| format!("{n} {what}"))
+		.flatten()
 		.collect();
 		if counts.is_empty() {
-			text.push_str(" · clean");
+			text.push_str(&tr!("view.clean"));
 		} else {
 			let _ = write!(text, " · {}", counts.join(", "));
 		}
-		let _ = match (&self.upstream, self.ahead, self.behind) {
-			(None, ..) => write!(text, " · no upstream"),
-			(Some(up), 0, 0) => write!(text, " · up to date with {up}"),
-			(Some(up), a, 0) => write!(text, " · {a} ahead of {up}"),
-			(Some(up), 0, b) => write!(text, " · {b} behind {up}"),
-			(Some(up), a, b) => write!(text, " · {a} ahead, {b} behind {up}"),
-		};
+		text.push_str(&match (&self.upstream, self.ahead, self.behind) {
+			(None, ..) => tr!("view.no_upstream").into_owned(),
+			(Some(up), 0, 0) => tr!("view.up_to_date", refname = up),
+			(Some(up), a, 0) => tr!("view.ahead", ahead = a, refname = up),
+			(Some(up), 0, b) => tr!("view.behind", behind = b, refname = up),
+			(Some(up), a, b) => tr!("view.diverged", ahead = a, behind = b, refname = up),
+		});
 		text
 	}
 }
@@ -531,11 +531,11 @@ impl Chat {
 	pub const ALL: [Self; 3] = [Self::Reader, Self::Spine, Self::Console];
 
 	/// The name users see.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Reader => "Reader",
-			Self::Spine => "Spine",
-			Self::Console => "Console",
+			Self::Reader => tr!("view.reader"),
+			Self::Spine => tr!("view.spine"),
+			Self::Console => tr!("view.console"),
 		}
 	}
 
@@ -607,11 +607,11 @@ impl ChatWidth {
 	pub const ALL: [Self; 3] = [Self::Standard, Self::Wide, Self::Full];
 
 	/// The name users see.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Standard => "Standard",
-			Self::Wide => "Wide",
-			Self::Full => "Full width",
+			Self::Standard => tr!("view.standard"),
+			Self::Wide => tr!("view.wide"),
+			Self::Full => tr!("view.full_width"),
 		}
 	}
 

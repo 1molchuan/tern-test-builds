@@ -4,6 +4,7 @@
 //! Web views) beside the chosen one; JSON sections show in a [`JsonTree`].
 //! The toolbar refreshes now (⌘R) and turns auto refresh on and off.
 
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{Empty, EmptySize, JsonAction, JsonTree, Tab as KitTab, Tabs, TabsHandle};
 use stencil_ui::{Component, EventKind, Key, NodeId, Tag, Ui, ui};
@@ -16,10 +17,10 @@ use crate::{
 
 /// The sidebar's sections.
 const SECTIONS: [(&str, &str); 4] = [
-	("App state", "What the app reports as its state (the state control command)"),
-	("Menus", "The document's native menus"),
-	("System", "Notifications, dialogs, badge, global shortcuts and keychain accounts"),
-	("Web views", "Elements showing web pages"),
+	("application.app_state", "application.app_state_hint"),
+	("application.menus", "application.menus_hint"),
+	("application.system", "application.system_hint"),
+	("application.web_views", "application.web_views_hint"),
 ];
 
 /// The mounted Application panel.
@@ -58,12 +59,12 @@ impl Panel {
 						<span ref=title class="dt-app-title"/>
 						<span class="dt-fill"/>
 						<button ref=auto class="dt-tool sm on" aria-pressed="true"
-							title="Auto refresh every second" aria-label="Auto refresh"
+							title={tr!("application.auto_refresh_title")} aria-label={tr!("application.auto_refresh")}
 							on:click={|dt: &mut Front, _| {
 								let on = !dt.model().application.auto;
 								dt.send(Top::Application(Request::Auto(on)));
 							}}><i:repeat/></button>
-						<button class="dt-tool sm" title="Refresh  ⌘R" aria-label="Refresh"
+						<button class="dt-tool sm" title={tr!("application.refresh_shortcut")} aria-label={tr!("application.refresh")}
 							on:click={|dt: &mut Front, _| dt.send(Top::Application(Request::Refresh))}>
 							<i:refresh/></button>
 					</div>
@@ -74,12 +75,12 @@ impl Panel {
 		let tabs = SECTIONS
 			.iter()
 			.enumerate()
-			.map(|(i, (label, _))| KitTab::new(i.to_string(), *label))
+			.map(|(i, (label, _))| KitTab::new(i.to_string(), tr!(*label)))
 			.collect();
 		let nav = Tabs::<Front>::default()
 			.tabs(tabs)
 			.selected("0")
-			.label("Application sections")
+			.label(tr!("application.sections"))
 			.class("dt-app-nav")
 			.tab_class("dt-app-row")
 			.on_select(|dt, value| {
@@ -92,21 +93,21 @@ impl Panel {
 		ui.insert_before(r.root, nav.root, Some(r.side));
 		ui.remove(r.side);
 		for (row, (_, hint)) in nav.tabs.iter().zip(SECTIONS) {
-			ui.set_attr(*row, "title", hint);
+			ui.set_attr(*row, "title", tr!(hint));
 		}
 		let mut bodies = Vec::new();
 		for (label, _) in SECTIONS {
 			let body = ui.create(Tag::Div);
 			ui.add_class(body, "dt-app-sec");
 			ui.set_attr(body, "role", "tabpanel");
-			ui.set_attr(body, "aria-label", label);
+			ui.set_attr(body, "aria-label", tr!(label));
 			ui.append(r.body, body);
 			bodies.push(body);
 		}
 		let trees = [
-			JsonTree::mount(ui, bodies[0], "App state"),
-			JsonTree::mount(ui, bodies[1], "Menus"),
-			JsonTree::mount(ui, bodies[2], "System"),
+			JsonTree::mount(ui, bodies[0], &tr!("application.app_state")),
+			JsonTree::mount(ui, bodies[1], &tr!("application.menus")),
+			JsonTree::mount(ui, bodies[2], &tr!("application.system")),
 		];
 		let webviews = ui.create(Tag::Div);
 		ui.add_class(webviews, "dt-app-web");
@@ -171,7 +172,7 @@ impl Panel {
 		for (i, body) in self.bodies.iter().enumerate() {
 			ui.toggle_class(*body, "on", i == at);
 		}
-		ui.set_text(self.title, SECTIONS[at].0);
+		ui.set_text(self.title, &tr!(SECTIONS[at].0));
 	}
 
 	/// Renders what the agent published.
@@ -248,7 +249,7 @@ fn render_webviews(ui: &mut Ui<Front>, list: NodeId, webviews: &[WebView]) {
 	ui.clear_children(list);
 	if webviews.is_empty() {
 		Empty::<Front>::default()
-			.body("This document shows no web pages.")
+			.body(tr!("application.no_web_views"))
 			.size(EmptySize::Inline)
 			.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
 			.mount(ui, list);
@@ -262,20 +263,17 @@ fn render_webviews(ui: &mut Ui<Front>, list: NodeId, webviews: &[WebView]) {
 		ui.add_class(head, "dt-app-wv-head");
 		let title = ui.create(Tag::Span);
 		ui.add_class(title, "dt-app-wv-title");
-		ui.append_text(
-			title,
-			if w.title.is_empty() {
-				"Untitled page"
-			} else {
-				&w.title
-			},
-		);
+		if w.title.is_empty() {
+			ui.append_text(title, &tr!("application.untitled_page"));
+		} else {
+			ui.append_text(title, &w.title);
+		}
 		ui.append(head, title);
-		for (on, flag) in [(w.hidden, "hidden"), (w.focused, "focused")] {
+		for (on, flag) in [(w.hidden, "application.hidden"), (w.focused, "application.focused")] {
 			if on {
 				let chip = ui.create(Tag::Span);
 				ui.add_class(chip, "dt-chip");
-				ui.append_text(chip, flag);
+				ui.append_text(chip, &tr!(flag));
 				ui.append(head, chip);
 			}
 		}
@@ -283,14 +281,11 @@ fn render_webviews(ui: &mut Ui<Front>, list: NodeId, webviews: &[WebView]) {
 		let url = ui.create(Tag::Div);
 		ui.add_class(url, "dt-app-wv-url");
 		ui.add_class(url, "dt-code");
-		ui.append_text(
-			url,
-			if w.url.is_empty() {
-				"(nothing loaded)"
-			} else {
-				&w.url
-			},
-		);
+		if w.url.is_empty() {
+			ui.append_text(url, &tr!("application.nothing_loaded"));
+		} else {
+			ui.append_text(url, &w.url);
+		}
 		ui.append(row, url);
 		let meta = ui.create(Tag::Div);
 		ui.add_class(meta, "dt-app-wv-meta");
@@ -299,12 +294,15 @@ fn render_webviews(ui: &mut Ui<Front>, list: NodeId, webviews: &[WebView]) {
 		ui.add_class(link, "dt-link");
 		ui.add_class(link, "dt-tag");
 		ui.set_attr(link, "data-wv", i.to_string());
-		ui.set_attr(link, "title", "Reveal in Elements");
+		ui.set_attr(link, "title", tr!("application.reveal_in_elements"));
 		ui.append_text(link, &w.label);
 		ui.append(meta, link);
 		let r = w.rect;
 		let geo = ui.create(Tag::Span);
-		ui.append_text(geo, &format!("{:.0} × {:.0} at {:.0}, {:.0}", r.w, r.h, r.x, r.y));
+		ui.append_text(
+			geo,
+			&tr!("application.geometry", width = format!("{:.0}", r.w), height = format!("{:.0}", r.h), x = format!("{:.0}", r.x), y = format!("{:.0}", r.y)),
+		);
 		ui.append(meta, geo);
 		ui.append(row, meta);
 		ui.append(list, row);

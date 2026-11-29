@@ -447,6 +447,12 @@ pub struct Tern {
 	pub ui:             Ui<Self>,
 	/// App state.
 	pub session:        Session,
+	/// The locale revision last applied to the document and plugins.
+	locale_rev:         u64,
+	/// The last active language tag announced to plugins.
+	last_locale:        stencil_i18n::Locale,
+	/// The setting last applied; harness overrides can change independently.
+	language:           stencil_i18n::LanguagePref,
 	/// The applied theme.
 	pub theme:          Theme,
 	/// The system appearance is dark (for [`ThemePref::System`]).
@@ -896,8 +902,18 @@ impl Tern {
 
 	/// Boots the document over `session`: design system, stylesheets, the
 	/// shell and every view, then the first render.
-	pub fn new(session: Session) -> Self {
+	pub fn new(mut session: Session) -> Self {
+		if session.ephemeral() {
+			crate::i18n::init();
+		} else {
+			crate::i18n::init_locale(&session.settings.language);
+		}
+		let language = session.settings.language.clone();
+		let locale_rev = stencil_i18n::revision();
+		let last_locale = stencil_i18n::active_locale();
+		session.set_plugin_locale(&last_locale);
 		let mut ui = <Self as stencil_window::App>::new_ui();
+		ui.sync_locale();
 		ui.set_reversible_animations(&["dockFace"]);
 		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_shell::PRODUCT]);
 		stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
@@ -915,6 +931,9 @@ impl Tern {
 		let mut app = Self {
 			ui,
 			session,
+			locale_rev,
+			last_locale,
+			language,
 			theme: Theme::Light,
 			dark: false,
 			regions: Regions::default(),
@@ -1066,6 +1085,25 @@ impl Tern {
 		app
 	}
 
+	/// Picks and saves the interface language, applying even in a headless run.
+	pub fn set_language(&mut self, language: stencil_i18n::LanguagePref) {
+		if self.session.settings.language != language {
+			self.session.settings.language = language;
+			self.session.save_settings();
+		}
+		self.apply_language();
+		self.render();
+	}
+
+	/// Applies a changed setting without clearing an unrelated harness override.
+	fn apply_language(&mut self) {
+		self.language = self.session.settings.language.clone();
+		let locale = stencil_i18n::apply_preference(&self.language);
+		if self.session.ephemeral() || stencil_i18n::pinned().is_some() {
+			stencil_i18n::set_harness_locale(Some(locale));
+		}
+	}
+
 	/// Re-renders every view from the session and shows queued toasts and
 	/// clipboard writes; waits a frame while the power-off captures the
 	/// last one ([`power_off::hold`]).
@@ -1085,7 +1123,9 @@ impl Tern {
 			return;
 		}
 		self.wakes.screens_stale = false;
-		self.render_host_and_theme();
+		if !self.render_host_and_theme() {
+			return;
+		}
 		self.render_chrome_layout();
 		self.render_stage();
 		self.render_chrome_details();
@@ -1093,8 +1133,16 @@ impl Tern {
 	}
 
 	/// Sets the host config and the appearance the settings and the system
-	/// select, syncs the plugin CSS and applies the phone shell.
-	fn render_host_and_theme(&mut self) {
+	/// select, syncs the plugin CSS and applies the phone shell. Returns false
+	/// if the locale hook already performed the render.
+	fn render_host_and_theme(&mut self) -> bool {
+		if self.language != self.session.settings.language {
+			self.apply_language();
+		}
+		if stencil_i18n::revision() != self.locale_rev {
+			stencil_window::Doc::locale_changed(self);
+			return false;
+		}
 		let settings = &self.session.settings;
 		let host = stencil_ui::HostConfig {
 			prefs: stencil_ui::HostPrefs {
@@ -1111,6 +1159,7 @@ impl Tern {
 		self.apply_theme(true);
 		plugins::sync_css(self);
 		phone::apply(self);
+		true
 	}
 
 	/// Syncs the chrome's layout views (shell, zoom, pickers, tabs, sidebar,
@@ -1834,7 +1883,7 @@ pub(crate) fn follow_link(
 		if written && crate::session::hosts::on_this_machine(host) && !path.exists() {
 			app.session.out.toast(crate::session::Toast {
 				level: stencil_kit::ToastLevel::Error,
-				text:  String::from("File not found"),
+				text:  stencil_i18n::tr!("core.view.file_not_found").into_owned(),
 				sub:   path.display().to_string(),
 				pane:  Some(id),
 			});

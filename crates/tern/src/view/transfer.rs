@@ -37,6 +37,7 @@ use std::{
 };
 
 use flume::{Receiver, Sender};
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 
 use super::{Tern, upload};
@@ -235,9 +236,13 @@ fn what(names: &[String]) -> String {
 pub fn pick_upload(app: &mut Tern, host: HostId, dir: String, reply: Option<Replier>) {
 	let to = upload::host_name(app, host);
 	let dialog = stencil_system::OpenDialog {
-		title: Some(format!("Upload to {to}")),
-		message: Some(format!("Pick files and folders to upload into {dir} on {to}.")),
-		button: Some(String::from("Upload")),
+		title: Some(tr!("stage.transfer.upload_to", to = AsRef::<str>::as_ref(&to))),
+		message: Some(tr!(
+			"stage.transfer.pick_files_and_folders_to_upload_into",
+			dir = AsRef::<str>::as_ref(&dir),
+			to = AsRef::<str>::as_ref(&to),
+		)),
+		button: Some(tr!("stage.transfer.upload").into_owned()),
 		pick: stencil_system::Pick::Both,
 		multiple: true,
 		..stencil_system::OpenDialog::default()
@@ -247,7 +252,7 @@ pub fn pick_upload(app: &mut Tern, host: HostId, dir: String, reply: Option<Repl
 			stencil_system::DialogResult::Open { files, .. } if !files.is_empty() => {
 				upload(app, host, files, dir, reply);
 			},
-			_ => refuse(reply, "no files were picked"),
+			_ => refuse(reply, &tr!("stage.transfer.no_files_were_picked")),
 		});
 }
 
@@ -262,22 +267,32 @@ pub fn upload(
 	reply: Option<Replier>,
 ) {
 	if files.is_empty() {
-		refuse(reply, "no files to upload");
+		refuse(reply, &tr!("stage.transfer.no_files_to_upload"));
 		return;
 	}
 	let name = upload::host_name(app, host);
 	let client = match upload::client(app, host, "upload") {
 		Ok(client) => client,
 		Err(why) => {
-			let what = format!("Couldn't upload files to {name}");
+			let what = tr!(
+				"stage.transfer.couldn_t_upload_files_to",
+				name = AsRef::<str>::as_ref(&name),
+			);
 			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &what, &why);
 			refuse(reply, &why);
 			return;
 		},
 	};
 	let names: Vec<String> = files.iter().map(|p| upload::name_of(p)).collect();
-	let label = format!("{} to {name}", what(&names));
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &format!("Uploading {label}…"), "");
+	let label = tr!(
+		"stage.transfer.to",
+		what_names = stencil_i18n::Arg::display(&(what(&names))),
+		name = AsRef::<str>::as_ref(&name),
+	);
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!(
+		"stage.transfer.uploading",
+		label = AsRef::<str>::as_ref(&label),
+	), "");
 	let job = add(app, label, name, reply, None);
 	let tx = app.desktop.transfers.tx.clone();
 	let wake = app.source_wake(super::woken::Source::Upload);
@@ -302,7 +317,7 @@ pub fn upload(
 		});
 	if let Err(error) = spawned {
 		tracing::warn!(%error, "cannot start the transfer worker");
-		failed(app, job, Failure::new("the files", error));
+		failed(app, job, Failure::new(&tr!("stage.transfer.file_upload"), error));
 	}
 }
 
@@ -311,20 +326,30 @@ pub fn upload(
 /// where they went.
 pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<Replier>) {
 	if files.is_empty() {
-		refuse(reply, "no files to download");
+		refuse(reply, &tr!("stage.transfer.no_files_to_download"));
 		return;
 	}
 	let name = upload::host_name(app, host);
 	let Some(client) = app.session.files_client(host) else {
-		let why = format!("{name} isn't connected");
-		let what = format!("Couldn't download files from {name}");
+		let why = tr!("stage.transfer.isn_t_connected", name = AsRef::<str>::as_ref(&name));
+		let what = tr!(
+			"stage.transfer.couldn_t_download_files_from",
+			name = AsRef::<str>::as_ref(&name),
+		);
 		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &what, &why);
 		refuse(reply, &why);
 		return;
 	};
 	let names: Vec<String> = files.iter().map(|f| remote_name(&f.path)).collect();
-	let label = format!("{} from {name}", what(&names));
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &format!("Downloading {label}…"), "");
+	let label = tr!(
+		"stage.transfer.from",
+		what_names = stencil_i18n::Arg::display(&(what(&names))),
+		name = AsRef::<str>::as_ref(&name),
+	);
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!(
+		"stage.transfer.downloading",
+		label = AsRef::<str>::as_ref(&label),
+	), "");
 	let fetch = Fetch {
 		host,
 		queue: VecDeque::new(),
@@ -349,7 +374,7 @@ pub fn download(app: &mut Tern, host: HostId, files: Vec<Remote>, reply: Option<
 		});
 	if let Err(error) = spawned {
 		tracing::warn!(%error, "cannot start the transfer worker");
-		failed(app, job, Failure::new("the files", error));
+		failed(app, job, Failure::new(&tr!("stage.transfer.file_upload"), error));
 	}
 }
 
@@ -383,9 +408,13 @@ pub fn open_copy(app: &mut Tern, file: &FileRef) {
 		shown_at: 0.0,
 		open:     true,
 	};
-	let job = add(app, format!("{name} from {host}"), host, None, Some(fetch));
+	let job = add(app, tr!(
+		"stage.transfer.from_2",
+		name = AsRef::<str>::as_ref(&name),
+		host = AsRef::<str>::as_ref(&host),
+	), host, None, Some(fetch));
 	let Some(to) = to else {
-		failed(app, job, Failure::new(&name, "this device has no cache folder"));
+		failed(app, job, Failure::new(&name, tr!("stage.transfer.cache_missing")));
 		return;
 	};
 	super::file::stat(app, file, move |app, stat| {
@@ -409,8 +438,8 @@ pub fn open_copy(app: &mut Tern, file: &FileRef) {
 				next(app, job);
 				return;
 			},
-			Ok(stat) if stat.kind == EntryKind::Dir => String::from("it is a folder"),
-			Ok(stat) if stat.kind == EntryKind::Other => String::from("it is not a file"),
+			Ok(stat) if stat.kind == EntryKind::Dir => tr!("stage.transfer.it_is_a_folder").into_owned(),
+			Ok(stat) if stat.kind == EntryKind::Other => tr!("stage.transfer.it_is_not_a_file").into_owned(),
 			Ok(stat) => format!(
 				"it is {}, over the {} a copy to open may be: download it instead",
 				human(stat.size),
@@ -462,9 +491,13 @@ pub fn poll(app: &mut Tern) {
 				let Some(j) = app.desktop.transfers.jobs.get(&job) else {
 					continue;
 				};
-				let text = format!("Uploading {}…", j.label);
+				let text = tr!("stage.transfer.uploading_2", j_label = j.label.as_str());
 				let human = stencil_editor::file::human_size;
-				let sub = format!("{} of {}", human(sent), human(total));
+				let sub = tr!(
+					"stage.transfer.of",
+					human_sent = stencil_i18n::Arg::display(&(human(sent))),
+					human_total = stencil_i18n::Arg::display(&(human(total))),
+				);
 				stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &text, &sub);
 			},
 			News::Uploaded { job, paths } => {
@@ -475,7 +508,10 @@ pub fn poll(app: &mut Tern) {
 					.first()
 					.and_then(|p| Path::new(p).parent())
 					.map_or_default(|p| p.to_string_lossy().into_owned());
-				stencil_kit::toast(&mut app.ui, &format!("Uploaded {}", j.label), &into);
+				stencil_kit::toast(&mut app.ui, &tr!(
+					"stage.transfer.uploaded",
+					j_label = j.label.as_str(),
+				), &into);
 				if let Some(reply) = j.reply.as_mut() {
 					reply.send(&Reply::Transferred { paths });
 				}
@@ -491,7 +527,7 @@ pub fn poll(app: &mut Tern) {
 fn planned(app: &mut Tern, job: u64, tops: &[Top]) {
 	let downloads = downloads_dir();
 	if let Err(error) = fs::create_dir_all(&downloads) {
-		failed(app, job, Failure::new("the Downloads folder", error));
+		failed(app, job, Failure::new(&tr!("stage.transfer.download_folder"), error));
 		return;
 	}
 	let steps = plan(&downloads, tops, |p| p.symlink_metadata().is_ok());
@@ -603,11 +639,21 @@ pub fn piece(app: &mut Tern, job: u64, ticket: u64, bytes: &[u8], size: u64, las
 	let human = stencil_editor::file::human_size;
 	let (at, of) = (human(done), human(size));
 	let sub = if fetch.files > 1 {
-		format!("{} of {} files · {at} of {of}", fetch.done + 1, fetch.files)
+		tr!(
+			"stage.transfer.of_files_of",
+			fetch_done_1 = fetch.done + 1,
+			fetch_files = fetch.files,
+			at = stencil_i18n::Arg::display(&at),
+			of = stencil_i18n::Arg::display(&of),
+		)
 	} else {
-		format!("{at} of {of}")
+		tr!(
+			"stage.transfer.of_2",
+			at = stencil_i18n::Arg::display(&at),
+			of = stencil_i18n::Arg::display(&of),
+		)
 	};
-	let text = format!("Downloading {}…", j.label);
+	let text = tr!("stage.transfer.downloading_2", j_label = j.label.as_str());
 	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &text, &sub);
 	true
 }
@@ -639,15 +685,15 @@ fn finished(app: &mut Tern, job: u64) {
 		stencil_kit::toast_action(
 			&mut app.ui,
 			ToastLevel::Info,
-			&format!("Opened a copy of {}", j.label),
-			"Changes stay on this device",
-			REVEAL_LABEL,
+			&tr!("stage.transfer.opened_a_copy_of", j_label = j.label.as_str()),
+			&tr!("stage.transfer.changes_stay_on_this_device"),
+			&stencil_platform::in_file_manager_label(&tr!("stage.transfer.show")),
 			"",
 			move |app: &mut Tern| app.system.reveal_path(copy.clone()),
 		);
 		return;
 	}
-	let text = format!("Downloaded {}", j.label);
+	let text = tr!("stage.transfer.downloaded", j_label = j.label.as_str());
 	let sub = match tops.as_slice() {
 		[one] => crate::session::display_path(one),
 		_ => crate::session::display_path(&downloads_dir()),
@@ -668,14 +714,11 @@ fn finished(app: &mut Tern, job: u64) {
 		ToastLevel::Success,
 		&text,
 		&sub,
-		REVEAL_LABEL,
+		&stencil_platform::in_file_manager_label(&tr!("stage.transfer.show")),
 		"",
 		move |app: &mut Tern| app.system.reveal_path(first.clone()),
 	);
 }
-
-/// The toast button that shows a file in Finder (the file manager).
-const REVEAL_LABEL: &str = stencil_platform::in_file_manager!("Show");
 
 /// Job `job` failed on `failure`: an error toast says so, its command
 /// hears why, and a download's half-written file goes.
@@ -685,9 +728,21 @@ fn failed(app: &mut Tern, job: u64, failure: Failure) {
 	};
 	let Failure { name, error } = failure;
 	let text = match &j.fetch {
-		Some(f) if f.open => format!("Couldn't open a copy of {name} from {}", j.host),
-		Some(_) => format!("Couldn't download {name} from {}", j.host),
-		None => format!("Couldn't upload {name} to {}", j.host),
+		Some(f) if f.open => tr!(
+			"stage.transfer.couldn_t_open_a_copy_of_from",
+			name = AsRef::<str>::as_ref(&name),
+			j_host = j.host.as_str(),
+		),
+		Some(_) => tr!(
+			"stage.transfer.couldn_t_download_from",
+			name = AsRef::<str>::as_ref(&name),
+			j_host = j.host.as_str(),
+		),
+		None => tr!(
+			"stage.transfer.couldn_t_upload_to",
+			name = AsRef::<str>::as_ref(&name),
+			j_host = j.host.as_str(),
+		),
 	};
 	if let Some(current) = j.fetch.as_mut().and_then(|f| f.current.take()) {
 		drop(current.file);
@@ -722,7 +777,7 @@ fn send(
 	for (path, name) in files.iter().zip(&names) {
 		walk(path, name, 0, &mut local).map_err(|(at, e)| Failure::new(&upload::name_of(&at), e))?;
 		if local.len() > MAX_FILES {
-			return Err(Failure::new(&upload::name_of(path), "it holds too many files"));
+			return Err(Failure::new(&upload::name_of(path), tr!("stage.transfer.too_many_files")));
 		}
 	}
 	let total = local.iter().map(|l| l.size).sum();
@@ -774,7 +829,7 @@ fn walk(
 		return Ok(());
 	}
 	if depth >= MAX_DEPTH || out.len() > MAX_FILES {
-		return Err(fail(io::Error::other("its folders go too deep or hold too many files")));
+		return Err(fail(io::Error::other(tr!("stage.transfer.deep_or_many").into_owned())));
 	}
 	let mut entries: Vec<_> = fs::read_dir(path)
 		.and_then(|d| {
@@ -832,13 +887,13 @@ fn list(client: &Client, files: &[Remote]) -> Result<Vec<Top>, Failure> {
 					.into_owned();
 				if entry.dir {
 					if depth + 1 >= MAX_DEPTH {
-						return Err(Failure::new(&top.name, "its folders go too deep"));
+						return Err(Failure::new(&top.name, tr!("stage.transfer.folders_too_deep")));
 					}
 					folders.push_back((at.clone(), below.clone(), depth + 1));
 				}
 				count += 1;
 				if count > MAX_FILES {
-					return Err(Failure::new(&top.name, "it holds too many files"));
+					return Err(Failure::new(&top.name, tr!("stage.transfer.too_many_files")));
 				}
 				top.inside.push((below, at, entry.dir));
 			}

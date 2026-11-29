@@ -15,6 +15,7 @@
 //! writer changed since, and is saved at once; a save that finds the file
 //! changed on disk merges the board's change into it once.
 
+use stencil_i18n::tr;
 use std::borrow::Cow;
 
 use stencil_board::Board;
@@ -35,10 +36,8 @@ use crate::{
 };
 
 /// Why a board shows no cards for a file the hub holds as binary.
-const BINARY: &str = "holds binary content";
 
 /// Why a board takes no change to a file whose bytes didn't all decode.
-const LOSSY: &str = "Some of its bytes aren't text in its encoding";
 
 /// The board's change waiting for the hub to save it.
 pub(super) struct Unsaved {
@@ -131,7 +130,7 @@ pub(super) fn unbind(app: &mut Tern, id: u64) {
 /// What the Failed card says for the hub's reason.
 fn unreadable(error: &wire::Error) -> String {
 	match error {
-		wire::Error::Binary(_) => String::from(BINARY),
+		wire::Error::Binary(_) => tr!("blocks.board.holds_binary_content").into_owned(),
 		error => error.to_string(),
 	}
 }
@@ -177,7 +176,7 @@ pub(super) fn follow(app: &mut Tern, id: u64) -> bool {
 		return false;
 	}
 	let Some(text) = state.text else {
-		return fail(view, String::from(BINARY));
+		return fail(view, tr!("blocks.board.holds_binary_content").into_owned());
 	};
 	let ready = view.phase == Phase::Ready;
 	let deleted = ready && state.missing && !view.missing;
@@ -253,7 +252,7 @@ pub(super) fn read_only(app: &Tern, id: u64) -> Option<String> {
 	let state = file::document(app, handle(app, id)?)?;
 	state
 		.read_only
-		.or_else(|| state.lossy.then(|| String::from(LOSSY)))
+		.or_else(|| state.lossy.then(|| tr!("blocks.board.some_of_its_bytes_aren_t_text_in_its").into_owned()))
 }
 
 /// Whether block `id`'s file takes changes; one that doesn't says why in a
@@ -266,7 +265,7 @@ pub(super) fn writable(app: &mut Tern, id: u64) -> bool {
 	let name = name_of(app, id);
 	app.session.out.toast(Toast {
 		level: ToastLevel::Error,
-		text:  format!("Can't change {name}"),
+		text:  tr!("blocks.board.can_t_change_name", name = stencil_i18n::Arg::display(&name)),
 		sub:   why,
 		pane:  Some(id),
 	});
@@ -279,7 +278,7 @@ fn save_failed(app: &mut Tern, id: u64, why: &str) {
 	let name = name_of(app, id);
 	app.session.out.toast(Toast {
 		level: ToastLevel::Error,
-		text:  format!("Couldn't save {name}"),
+		text:  tr!("blocks.board.couldn_t_save_name", name = stencil_i18n::Arg::display(&name)),
 		sub:   why.to_owned(),
 		pane:  Some(id),
 	});
@@ -304,14 +303,14 @@ fn rebase(base: &Rope, mine: &Rope, current: &Rope) -> ChangeSet {
 /// The board hasn't loaded, or the document took no change (a toast says
 /// why).
 pub(super) fn write(app: &mut Tern, id: u64) -> Result<bool, String> {
-	let h = handle(app, id).ok_or("board has not loaded")?;
+	let h = handle(app, id).ok_or(tr!("blocks.board.board_has_not_loaded"))?;
 	let state = file::document(app, h)
 		.filter(|s| s.load == Load::Ready)
-		.ok_or("board has not loaded")?;
-	let current = state.text.clone().ok_or("board has not loaded")?;
-	let view = app.stage.board(id).ok_or("board view disappeared")?;
+		.ok_or(tr!("blocks.board.board_has_not_loaded"))?;
+	let current = state.text.clone().ok_or(tr!("blocks.board.board_has_not_loaded"))?;
+	let view = app.stage.board(id).ok_or(tr!("blocks.board.board_view_disappeared"))?;
 	if view.phase != Phase::Ready {
-		return Err("board has not loaded".into());
+		return Err(tr!("blocks.board.board_has_not_loaded").into());
 	}
 	let mine = Rope::from(view.board.to_markdown());
 	let rebased = state.version != view.seen;
@@ -391,7 +390,7 @@ pub(super) fn settle(app: &mut Tern, id: u64) -> bool {
 				let sub = file_of(app, id).map_or_default(|f| crate::session::display_path(&f.path));
 				app.session.out.toast(Toast {
 					level: ToastLevel::Success,
-					text: format!("Created {name}"),
+					text: tr!("blocks.board.created_name", name = stencil_i18n::Arg::display(&name)),
 					sub,
 					pane: None,
 				});
@@ -427,9 +426,9 @@ pub(super) fn settle(app: &mut Tern, id: u64) -> bool {
 			stencil_kit::toast_action(
 				&mut app.ui,
 				ToastLevel::Error,
-				&format!("{name} changed on disk; open it as Markdown to resolve it"),
+				&tr!("blocks.board.name_changed_on_disk_open_it_as_markdown_to", name = stencil_i18n::Arg::display(&name)),
 				&sub,
-				"Open as Markdown",
+				&tr!("blocks.board.open_as_markdown"),
 				"",
 				move |app: &mut Tern| {
 					super::chord_in(app, id, crate::view::keymap::BoardChord::OpenMarkdown);
@@ -499,10 +498,10 @@ fn merge(app: &mut Tern, id: u64, h: DocHandle) -> bool {
 #[cfg(native)]
 pub(super) fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
 	let Some(view) = app.stage.board(id) else {
-		return Some(Err(String::from("board view disappeared")));
+		return Some(Err(tr!("blocks.board.board_view_disappeared").into_owned()));
 	};
 	let Some((_, h)) = &view.doc else {
-		return Some(Err(String::from("board has no file")));
+		return Some(Err(tr!("blocks.board.board_has_no_file").into_owned()));
 	};
 	let unsaved = view.unsaved.as_ref();
 	if unsaved.is_some_and(|u| u.merging.is_some()) {
@@ -514,7 +513,7 @@ pub(super) fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
 		SaveState::Failed(why) => Some(Err(why)),
 		// [`settle`] merges it next.
 		SaveState::Changed(_) if unsaved.is_some_and(|u| !u.others && !u.retried) => None,
-		SaveState::Changed(_) => Some(Err(format!("{} changed on disk", name_of(app, id)))),
+		SaveState::Changed(_) => Some(Err(tr!("blocks.board.name_changed_on_disk", name = name_of(app, id)))),
 	}
 }
 
@@ -543,13 +542,13 @@ pub(super) fn open_dialog(app: &mut Tern) {
 		PathAsk {
 			host,
 			dir,
-			title: String::from("Open board"),
+			title: tr!("blocks.board.open_board").into_owned(),
 			kind: PathKind::Open { exts: markdown.clone() },
-			button: Some(String::from("Open")),
+			button: Some(tr!("blocks.board.open").into_owned()),
 			filters: vec![
-				FileFilter { name: String::from("Markdown (*.md)"), extensions: markdown },
+				FileFilter { name: tr!("blocks.board.markdown_md").into_owned(), extensions: markdown },
 				FileFilter {
-					name:       String::from("All files (*)"),
+					name:       tr!("blocks.board.all_files").into_owned(),
 					extensions: vec![String::from("*")],
 				},
 			],

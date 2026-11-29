@@ -10,6 +10,7 @@
 //! the window cannot give, Open in terminal: a tab on this machine running
 //! `tern remote setup` where ssh can ask.
 
+use stencil_i18n::tr;
 use stencil_kit::Kbd;
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ui};
@@ -21,13 +22,15 @@ use crate::{
 };
 
 /// The steps in order, with what the dialog calls them.
-const STEPS: [(SetupStep, &str); 5] = [
-	(SetupStep::Login, "Log in"),
-	(SetupStep::Inspect, "Check the host"),
-	(SetupStep::Install, "Install Tern"),
-	(SetupStep::Service, "Start the service"),
-	(SetupStep::Route, "Connect"),
-];
+fn steps() -> [(SetupStep, std::borrow::Cow<'static, str>); 5] {
+	[
+	(SetupStep::Login, tr!("blocks.hosts.log_in")),
+	(SetupStep::Inspect, tr!("blocks.hosts.check_the_host")),
+	(SetupStep::Install, tr!("blocks.hosts.install_tern")),
+	(SetupStep::Service, tr!("blocks.hosts.start_the_service")),
+	(SetupStep::Route, tr!("blocks.hosts.connect")),
+	]
+}
 
 /// What the setup step shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,7 +62,7 @@ pub(super) struct Panel {
 	root:     NodeId,
 	/// Its heading.
 	title:    NodeId,
-	/// The steps' rows, in [`STEPS`] order.
+	/// The steps' rows, in [`steps()`] order.
 	rows:     Vec<NodeId>,
 	/// Their note lines.
 	notes:    Vec<NodeId>,
@@ -92,10 +95,10 @@ pub(super) fn mount(app: &mut Tern, card: NodeId, foot: Option<NodeId>) {
 				<span class="tn-hd-ic" aria-hidden="true"><i:terminal/></span>
 				<div>
 					<div ref=title class="tn-hd-t"/>
-					<div class="tn-hd-s">"Tern logs in with ssh, installs itself there for your user if it needs to, starts its service and pins the host's key."</div>
+					<div class="tn-hd-s">{tr!("blocks.hosts.tern_logs_in_with_ssh_installs_itself_there_for")}</div>
 				</div>
 			</div>
-			<ol ref=list class="tn-hd-steps" aria-label="Setup steps"/>
+			<ol ref=list class="tn-hd-steps" aria-label={tr!("blocks.hosts.setup_steps")}/>
 			<div ref=error class="tn-hd-err" role="alert" hidden/>
 		</div>
 	);
@@ -103,9 +106,9 @@ pub(super) fn mount(app: &mut Tern, card: NodeId, foot: Option<NodeId>) {
 	let (cancel, terminal, retry, foot) = if let Some(foot) = foot {
 		let f = ui!(ui, foot =>
 			<div class="tn-hs-foot" hidden>
-				<button ref=cancel class="tn-hs-pill tp-press" on:click={|app: &mut Tern, _| back(app)}>"Back"</button>
-				<button ref=terminal class="tn-hs-pill tp-press" hidden on:click={|app: &mut Tern, _| open_terminal(app)}><i:terminal/>"Open in terminal"</button>
-				<button ref=retry class="ps-primary tp-press" hidden on:click={|app: &mut Tern, _| retry(app)}><i:refresh/>"Retry"</button>
+				<button ref=cancel class="tn-hs-pill tp-press" on:click={|app: &mut Tern, _| back(app)}>{tr!("blocks.hosts.back")}</button>
+				<button ref=terminal class="tn-hs-pill tp-press" hidden on:click={|app: &mut Tern, _| open_terminal(app)}><i:terminal/>{tr!("blocks.hosts.open_in_terminal")}</button>
+				<button ref=retry class="ps-primary tp-press" hidden on:click={|app: &mut Tern, _| retry(app)}><i:refresh/>{tr!("blocks.hosts.retry")}</button>
 			</div>
 		);
 		(f.cancel, f.terminal, f.retry, Some(f.root))
@@ -113,15 +116,15 @@ pub(super) fn mount(app: &mut Tern, card: NodeId, foot: Option<NodeId>) {
 		let f = ui!(ui, r.root =>
 			<div class="tn-hd-foot">
 				<span class="grow"/>
-				<button ref=cancel class="btn sm quiet" on:click={|app: &mut Tern, _| back(app)}>"Cancel"<Kbd key="esc"/></button>
-				<button ref=terminal class="btn sm" hidden title="Run tern remote setup in a new tab, where ssh can ask for a password" on:click={|app: &mut Tern, _| open_terminal(app)}>"Open in terminal"<Kbd key="↵"/></button>
-				<button ref=retry class="btn sm tn-hd-retry" hidden on:click={|app: &mut Tern, _| retry(app)}>"Retry"<Kbd key="↵"/></button>
+				<button ref=cancel class="btn sm quiet" on:click={|app: &mut Tern, _| back(app)}>{tr!("blocks.hosts.cancel")}<Kbd key="esc"/></button>
+				<button ref=terminal class="btn sm" hidden title={tr!("blocks.hosts.run_tern_remote_setup_in_a_new_tab_where")} on:click={|app: &mut Tern, _| open_terminal(app)}>{tr!("blocks.hosts.open_in_terminal")}<Kbd key="↵"/></button>
+				<button ref=retry class="btn sm tn-hd-retry" hidden on:click={|app: &mut Tern, _| retry(app)}>{tr!("blocks.hosts.retry")}<Kbd key="↵"/></button>
 			</div>
 		);
 		(f.cancel, f.terminal, f.retry, None)
 	};
 	let (mut rows, mut notes) = (Vec::new(), Vec::new());
-	for (_, label) in STEPS {
+	for (_, label) in steps() {
 		let row = ui!(ui, r.list =>
 			<li class="tn-hd-stp">
 				<span class="mk" aria-hidden="true"><i:check class="ok"/><i:x class="no"/></span>
@@ -173,7 +176,7 @@ fn destination(address: &str) -> String {
 pub(super) fn start_typed(app: &mut Tern) {
 	let typed = address(app);
 	if typed.is_empty() {
-		show_error(app, "Type a host name or pick one below");
+		show_error(app, &tr!("blocks.hosts.type_a_host_name_or_pick_one_below"));
 		return;
 	}
 	if let Some(id) = app.hosts.dialog.pending.take()
@@ -195,7 +198,7 @@ fn start(app: &mut Tern, destination: &str) {
 	let access = super::account::access(app).filter(|_| super::account::signed_in(app));
 	let wake = app.source_wake(crate::view::woken::Source::Hosts);
 	let started = crate::daemon::remote::known_hosts_path()
-		.ok_or_else(|| String::from("Tern has no config directory to pin the host's key in"))
+		.ok_or_else(|| tr!("blocks.hosts.tern_has_no_config_directory_to_pin_the_host").into_owned())
 		.and_then(|known_hosts| {
 			let options = SetupOptions { access, interactive: false, known_hosts };
 			Setup::start(destination, options, wake).map_err(|e| e.to_string())
@@ -274,7 +277,7 @@ pub(super) fn apply(app: &mut Tern, events: Vec<SetupEvent>) {
 			SetupEvent::Done(SetupDone { spec, name }) => {
 				run.setup = None;
 				view.step = SetupStep::Route;
-				view.note = format!("Connecting to {name}…");
+				view.note = tr!("blocks.hosts.connecting_to_name", name = stencil_i18n::Arg::display(&name));
 				match app.session.add_set_up_host(&spec, &name) {
 					Ok(id) => {
 						view.done = true;
@@ -330,7 +333,7 @@ pub(super) fn retry(app: &mut Tern) {
 	{
 		if let Some(run) = app.hosts.dialog.setup.run.as_mut() {
 			run.view.failed = None;
-			run.view.note = String::from("Connecting…");
+			run.view.note = tr!("blocks.hosts.connecting").into_owned();
 		}
 		app.session.retry_host(id);
 		app.render();
@@ -415,16 +418,17 @@ pub(super) fn sync(app: &mut Tern, hidden: bool) {
 		return;
 	};
 	let title = if view.failed.is_some() {
-		format!("Could not set up {}", view.destination)
+		tr!("blocks.hosts.could_not_set_up_host", host = &view.destination)
 	} else {
-		format!("Setting up {}", view.destination)
+		tr!("blocks.hosts.setting_up_host", host = &view.destination)
 	};
 	ui.set_text(panel.title, &title);
-	let at = STEPS
+	let steps = steps();
+	let at = steps
 		.iter()
 		.position(|(s, _)| *s == view.step)
 		.unwrap_or_default();
-	for (i, (_, label)) in STEPS.iter().enumerate() {
+	for (i, (_, label)) in steps.iter().enumerate() {
 		let (row, note) = (panel.rows[i], panel.notes[i]);
 		let state = match i.cmp(&at) {
 			std::cmp::Ordering::Less => "done",
@@ -436,12 +440,12 @@ pub(super) fn sync(app: &mut Tern, hidden: bool) {
 			ui.toggle_class(row, class, class == state);
 		}
 		let said = match state {
-			"done" => "done",
-			"fail" => "failed",
-			"act" => "in progress",
-			_ => "to do",
+			"done" => tr!("blocks.hosts.done"),
+			"fail" => tr!("blocks.hosts.failed"),
+			"act" => tr!("blocks.hosts.in_progress"),
+			_ => tr!("blocks.hosts.to_do"),
 		};
-		ui.set_attr(row, "aria-label", format!("{label}, {said}"));
+		ui.set_attr(row, "aria-label", tr!("blocks.hosts.label_said", label = label, said = &said));
 		ui.set_attr(row, "aria-current", if state == "act" { "step" } else { "false" });
 		let text = if state == "act" {
 			view.note.as_str()

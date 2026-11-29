@@ -51,7 +51,7 @@ associations = []
 # Status items, notification-area icons, status notifier items (KDE Plasma's tray) and the Dock
 # menu (`Host::set_tray`, `Event::TrayClick`).
 tray = []
-# The user's number and clock formats (`number_format`, `hour12`).
+# The user's languages and regional formats (`preferred_languages`, `number_format`, `hour12`).
 locale = []
 
 [dependencies]
@@ -62,6 +62,7 @@ parking_lot.workspace = true
 serde.workspace = true
 stencil-color.workspace = true
 stencil-encoding.workspace = true
+stencil-i18n.workspace = true
 stencil-input.workspace = true
 stencil-math.workspace = true
 thiserror.workspace = true

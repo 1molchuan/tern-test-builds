@@ -1,0 +1,16 @@
+[fence]
+reset_view = "คืนค่ามุมมอง"
+reset_view_hint = "รีเซ็ตมุมมอง  ดับเบิลคลิก"
+model = "โมเดล 3 มิติ"
+points = "{count, plural, other {# จุด}}"
+lines = "{count, plural, other {# เส้น}}"
+triangles = "{count, plural, other {# รูปสามเหลี่ยม}}"
+
+[navigation]
+examine = "สำรวจ"
+walk = "เดิน"
+fly = "บิน"
+none = "ไม่มี"
+
+[texture]
+unrecognized_image = "ไม่ใช่รูปภาพที่รองรับ"

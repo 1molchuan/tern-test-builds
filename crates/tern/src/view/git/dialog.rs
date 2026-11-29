@@ -16,6 +16,7 @@
 //! Paths use the [`pathpick`](super::pathpick) picker kept open under the
 //! field (create, clone into, save patch).
 
+use stencil_i18n::tr;
 use std::{
 	path::{Path, PathBuf},
 	rc::Rc,
@@ -267,7 +268,7 @@ pub fn demo(app: &mut Tern, origin: &Origin, name: &str) -> bool {
 		"rename" => Form::RenameBranch { name: branch },
 		"tag" => Form::CreateTag { at: id },
 		"message" => {
-			Form::EditMessage { summary: subject, body: String::from("Explain the why here.") }
+			Form::EditMessage { summary: subject, body: tr!("git.dialog.explain_the_why_here").into_owned() }
 		},
 		"remote" | "remote-url" => Form::AddRemote,
 		"init" => Form::InitRepo,
@@ -275,11 +276,9 @@ pub fn demo(app: &mut Tern, origin: &Origin, name: &str) -> bool {
 		"patch" => Form::SavePatch { id },
 		"stash" => Form::Stash,
 		"confirm" => Form::Confirm {
-			title:  format!("Delete {branch}?"),
-			body:   String::from(
-				"The branch is removed locally; its commits stay reachable from other refs.",
-			),
-			action: String::from("Delete branch"),
+			title:  tr!("git.dialog.delete_branch_2", branch = stencil_i18n::Arg::display(&branch)),
+			body: tr!("git.dialog.the_branch_is_removed_locally_its").into_owned(),
+			action: tr!("git.dialog.delete_branch").into_owned(),
 			danger: true,
 			op:     Op::DeleteBranches(vec![branch]),
 		},
@@ -428,9 +427,9 @@ fn start_dir(app: &Tern) -> String {
 /// Create), where the desktop's footer button names the object too.
 fn spec(app: &Tern, form: &Form) -> Spec {
 	let phone = crate::view::phone::on(app);
-	let verb = |desktop: &'static str, phone_verb: &'static str| {
-		if phone { phone_verb } else { desktop }
-	};
+	fn verb<'a>(phone: bool, desktop: &'a str, mobile: &'a str) -> &'a str {
+		if phone { mobile } else { desktop }
+	}
 	let base = |icon, title: &str, sub: String, action: &str| Spec {
 		icon,
 		title: title.to_owned(),
@@ -444,26 +443,26 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 	match form {
 		Form::CreateBranch { at } => {
 			let sub = at.as_deref().map_or_else(
-				|| format!("From HEAD · {}", head_label(app)),
-				|id| format!("At {}", commit_line(app, id)),
+				|| tr!("git.dialog.from_head_value", value = head_label(app)),
+				|id| tr!("git.dialog.at_value", value = commit_line(app, id)),
 			);
 			Spec {
-				note: Some((Icon::Check, String::from("Checked out right after it is created."))),
-				..base(Icon::Branch, "New branch", sub, verb("Create branch", "Create"))
+				note: Some((Icon::Check, tr!("git.dialog.checked_out_right_after_it_is").into_owned())),
+				..base(Icon::Branch, &tr!("git.dialog.new_branch"), sub, verb(phone, &tr!("git.dialog.create_branch"), &tr!("git.dialog.create")))
 			}
 		},
-		Form::RenameBranch { name } => base(Icon::Pen, "Rename branch", name.clone(), "Rename"),
+		Form::RenameBranch { name } => base(Icon::Pen, &tr!("git.dialog.rename_branch"), name.clone(), &tr!("git.dialog.rename")),
 		Form::CreateTag { at } => {
 			let signed = app.session.settings.git.sign_tags_by_default;
 			Spec {
 				note: signed.then(|| {
-					(Icon::Lock, String::from("Signed with your GPG key (Preferences › Git)."))
+					(Icon::Lock, tr!("git.dialog.signed_with_your_gpg_key_preferences").into_owned())
 				}),
 				..base(
 					Icon::Tag,
-					"New tag",
-					format!("At {}", commit_line(app, at)),
-					verb("Create tag", "Create"),
+					&tr!("git.dialog.new_tag"),
+					tr!("git.dialog.at_value", value = commit_line(app, at)),
+					verb(phone, &tr!("git.dialog.create_tag"), &tr!("git.dialog.create")),
 				)
 			}
 		},
@@ -474,49 +473,49 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			Spec {
 				note: Some((
 					Icon::Info,
-					String::from("Rewrites HEAD; pushed history needs a force push."),
+					tr!("git.dialog.rewrites_head_pushed_history_needs_a").into_owned(),
 				)),
 				..base(
 					Icon::Message,
-					"Edit commit message",
-					format!("HEAD · {}", head.unwrap_or_default()),
-					verb("Save message", "Save"),
+					&tr!("git.dialog.edit_commit_message"),
+					tr!("git.dialog.head_value", value = stencil_i18n::Arg::display(&head.unwrap_or_default())),
+					verb(phone, &tr!("git.dialog.save_message"), &tr!("git.dialog.save")),
 				)
 			}
 		},
 		Form::AddRemote => {
 			let name = repo(app).map_or_default(|r| r.snap.name.clone());
-			base(Icon::Globe, "Add remote", name, verb("Add remote", "Add"))
+			base(Icon::Globe, &tr!("git.dialog.add_remote"), name, verb(phone, &tr!("git.dialog.add_remote"), &tr!("git.dialog.add")))
 		},
 		Form::InitRepo => {
 			let branch = app.session.settings.git.default_branch_name.clone();
 			Spec {
 				wide: true,
-				note: Some((Icon::Info, String::from("Missing folders are created."))),
+				note: Some((Icon::Info, tr!("git.dialog.missing_folders_are_created").into_owned())),
 				..base(
 					Icon::Plus,
-					"Create repository",
-					format!("git init · first branch {branch}"),
-					"Create",
+					&tr!("git.dialog.create_repository"),
+					tr!("git.dialog.git_init_first_branch", branch = &branch),
+					&tr!("git.dialog.create"),
 				)
 			}
 		},
 		Form::Clone => Spec {
 			wide: true,
-			..base(Icon::Download, "Clone repository", String::from("HTTPS or SSH"), "Clone")
+			..base(Icon::Download, &tr!("git.dialog.clone_repository"), tr!("git.dialog.https_or_ssh").into_owned(), &tr!("git.dialog.clone"))
 		},
 		Form::SavePatch { id } => {
-			Spec { wide: true, ..base(Icon::File, "Save patch", commit_line(app, id), "Save") }
+			Spec { wide: true, ..base(Icon::File, &tr!("git.dialog.save_patch"), commit_line(app, id), &tr!("git.dialog.save")) }
 		},
 		Form::Stash => {
 			let n = repo(app).map_or_default(|r| r.snap.working.files.len());
 			Spec {
-				note: Some((Icon::Info, String::from("Untracked files are included."))),
+				note: Some((Icon::Info, tr!("git.dialog.untracked_files_are_included").into_owned())),
 				..base(
 					Icon::Stash,
-					"Stash changes",
-					super::fmt::count(n, "changed file", "changed files"),
-					"Stash",
+					&tr!("git.dialog.stash_changes"),
+					tr!("git.dialog.count_plural_one_changed_file_other", count = n),
+					&tr!("git.dialog.stash"),
 				)
 			}
 		},
@@ -530,16 +529,13 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			Spec {
 				note: Some((
 					Icon::Info,
-					String::from(
-						"Each hunk and new file is judged against your words; only clear matches are \
-						 staged.",
-					),
+					tr!("git.dialog.ai_stage_hint").into_owned(),
 				)),
 				..base(
 					Icon::Wand,
-					"Stage with AI",
-					super::fmt::count(n, "unstaged file", "unstaged files"),
-					verb("Stage matches", "Stage"),
+					&tr!("git.dialog.stage_with_ai"),
+					tr!("git.dialog.count_plural_one_unstaged_file_other", count = n),
+					verb(phone, &tr!("git.dialog.stage_matches"), &tr!("git.dialog.stage")),
 				)
 			}
 		},
@@ -549,12 +545,12 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 				.map_or_default(|o| (o.line_selection().len(), o.request.path.clone()));
 			Spec {
 				danger: true,
-				body: Some(String::from("The picked lines are reverted in the working tree.")),
+				body: Some(tr!("git.dialog.the_picked_lines_are_reverted_in").into_owned()),
 				..base(
 					Icon::Trash,
-					&format!("Discard {}?", super::fmt::count(n, "line", "lines")),
+					&tr!("git.dialog.discard_count", count = n),
 					path,
-					"Discard",
+					&tr!("git.dialog.discard"),
 				)
 			}
 		},
@@ -666,23 +662,23 @@ fn header_actions(ui: &mut Ui<Tern>, handle: &DialogHandle) {
 fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 	match form {
 		Form::CreateBranch { at } => {
-			input(app, parent, F::Name, "Branch name", "feature/my-change", "");
+			input(app, parent, F::Name, &tr!("git.dialog.branch_name"), &tr!("git.dialog.feature_my_change"), "");
 			if crate::view::phone::on(app) {
 				phone_branch_extras(app, parent, at.as_deref());
 			}
 			false
 		},
 		Form::RenameBranch { name } => {
-			input(app, parent, F::Name, "New name", "", name);
+			input(app, parent, F::Name, &tr!("git.dialog.new_name"), "", name);
 			false
 		},
 		Form::CreateTag { .. } => {
-			input(app, parent, F::Name, "Tag name", "v1.0.0", "");
-			textarea(app, parent, F::Message, "Message", "Optional: makes an annotated tag", "");
+			input(app, parent, F::Name, &tr!("git.dialog.tag_name"), "v1.0.0", "");
+			textarea(app, parent, F::Message, &tr!("git.dialog.message"), &tr!("git.dialog.optional_makes_an_annotated_tag"), "");
 			true
 		},
 		Form::EditMessage { summary, body } => {
-			let node = input(app, parent, F::Summary, "Summary", "Describe the change", summary);
+			let node = input(app, parent, F::Summary, &tr!("git.dialog.summary"), &tr!("git.dialog.describe_the_change"), summary);
 			let ui = &mut app.ui;
 			let field = ui.closest(node, ".dlg-field").unwrap_or(parent);
 			let lbl = ui.children(field).first().copied().unwrap_or(field);
@@ -692,8 +688,8 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 				app,
 				parent,
 				F::Body,
-				"Description",
-				"Why, and anything reviewers should know",
+				&tr!("git.dialog.description"),
+				&tr!("git.dialog.why_and_anything_reviewers_should_know"),
 				body,
 			);
 			true
@@ -704,7 +700,7 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 		},
 		Form::InitRepo => {
 			let source = host_source(app);
-			picker(app, parent, F::Path, "Folder", "~/", Kind::Dir, source);
+			picker(app, parent, F::Path, &tr!("git.dialog.folder"), "~/", Kind::Dir, source);
 			false
 		},
 		Form::Clone if crate::view::phone::on(app) => {
@@ -712,20 +708,20 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 			false
 		},
 		Form::Clone => {
-			input(app, parent, F::Url, "Repository URL", "https://github.com/owner/repo.git", "");
+			input(app, parent, F::Url, &tr!("git.dialog.repository_url"), "https://github.com/owner/repo.git", "");
 			let start = start_dir(app);
 			let source = host_source(app);
-			picker(app, parent, F::Dest, "Clone into", &start, Kind::Dir, source);
+			picker(app, parent, F::Dest, &tr!("git.dialog.clone_into"), &start, Kind::Dir, source);
 			false
 		},
 		Form::SavePatch { id } => {
 			let file = format!("~/{}", patch_file(short(id), &subject_of(app, id)));
-			picker(app, parent, F::Path, "Save to", &file, Kind::File, Source::Local);
+			picker(app, parent, F::Path, &tr!("git.dialog.save_to"), &file, Kind::File, Source::Local);
 			false
 		},
 		Form::Stash => {
 			let head = head_label(app);
-			input(app, parent, F::Message, "Message", &format!("WIP on {head}"), "");
+			input(app, parent, F::Message, &tr!("git.dialog.message"), &tr!("git.dialog.wip_on_head", head = stencil_i18n::Arg::display(&head)), "");
 			false
 		},
 		Form::AiStage => {
@@ -733,8 +729,8 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 				app,
 				parent,
 				F::Message,
-				"What should be staged?",
-				"e.g. the login redirect fix and its tests",
+				&tr!("git.dialog.what_should_be_staged"),
+				&tr!("git.dialog.e_g_the_login_redirect_fix"),
 				"",
 			);
 			true
@@ -772,18 +768,18 @@ fn phone_branch_extras(app: &mut Tern, parent: NodeId, at: Option<&str>) {
 	let r = ui!(ui, parent =>
 		<div class="gp-fx">
 			<div ref=chips class="gp-fchips"/>
-			<div class="dlg-lbl">"Starts at"</div>
+			<div class="dlg-lbl">{tr!("git.dialog.starts_at")}</div>
 			<div class="gp-fcard">
 				<div class="gp-frow"><i:commit/><span>{start}</span></div>
 				<button ref=sw class="gp-frow gp-fsw" role="switch"
 					aria-checked={if on { "true" } else { "false" }}>
-					<span>"Check out after creating"</span><span class="ps-sw" aria-hidden="true"><i/></span>
+					<span>{tr!("git.dialog.check_out_after_creating")}</span><span class="ps-sw" aria-hidden="true"><i/></span>
 				</button>
 			</div>
 		</div>
 	);
 	for prefix in prefixes.into_iter().map(Some).chain([None]) {
-		let label = prefix.clone().unwrap_or_else(|| String::from("Clear"));
+		let label = prefix.clone().unwrap_or_else(|| tr!("git.dialog.clear").into_owned());
 		let chip = ui!(ui, r.chips => <button class="gp-fchip tp-press tp-btn">{label}</button>).root;
 		ui.on(chip, EventKind::Click, move |app: &mut Tern, _| {
 			let Some(node) = field(app, F::Name) else {
@@ -818,7 +814,7 @@ fn phone_branch_extras(app: &mut Tern, parent: NodeId, at: Option<&str>) {
 fn remote_fields(app: &mut Tern, parent: NodeId) {
 	provider_strip(app, parent);
 	let name = drafted(app, F::Name, "");
-	input(app, parent, F::Name, "Name", "origin", &name);
+	input(app, parent, F::Name, &tr!("git.dialog.name"), "origin", &name);
 	provider_fields(app, parent, false);
 }
 
@@ -832,11 +828,11 @@ fn phone_clone_fields(app: &mut Tern, parent: NodeId) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, parent =>
 		<div class="dlg-field">
-			<div class="dlg-lbl">"Clone into"</div>
+			<div class="dlg-lbl">{tr!("git.dialog.clone_into")}</div>
 			<button ref=row class="gp-fcard gp-into tp-press tp-btn">
 				<span class="gp-into-ic"><i:folder/></span>
 				<span ref=path class="gp-into-p"/>
-				<span class="gp-into-c">"Change"<i:chev-r/></span>
+				<span class="gp-into-c">{tr!("git.dialog.change")}<i:chev-r/></span>
 			</button>
 			<input ref=input class="gp-into-in" tabindex="-1" aria-hidden="true"/>
 		</div>
@@ -868,7 +864,7 @@ fn phone_clone_fields(app: &mut Tern, parent: NodeId) {
 fn provider_strip(app: &mut Tern, parent: NodeId) {
 	let current = app.git.dialog.provider;
 	let ui = &mut app.ui;
-	let strip = ui!(ui, parent => <div class="dlg-seg" role="tablist" aria-label="Provider"/>).root;
+	let strip = ui!(ui, parent => <div class="dlg-seg" role="tablist" aria-label={tr!("git.dialog.provider")}/>).root;
 	for provider in Provider::ALL {
 		let icon = match provider {
 			Provider::Url => Icon::Link,
@@ -891,23 +887,23 @@ fn provider_fields(app: &mut Tern, parent: NodeId, clone: bool) {
 		Provider::Url if clone => {
 			let url = drafted(app, F::Url, "");
 			let placeholder = "https://github.com/owner/repo.git";
-			input(app, parent, F::Url, "Repository URL", placeholder, &url);
+			input(app, parent, F::Url, &tr!("git.dialog.repository_url"), placeholder, &url);
 		},
 		Provider::Url => {
 			let url = drafted(app, F::Url, "");
-			input(app, parent, F::Url, "Fetch URL", "https://host/owner/repo.git", &url);
+			input(app, parent, F::Url, &tr!("git.dialog.fetch_url"), "https://host/owner/repo.git", &url);
 			let push = drafted(app, F::PushUrl, "");
-			input(app, parent, F::PushUrl, "Push URL", "Optional: same as fetch", &push);
+			input(app, parent, F::PushUrl, &tr!("git.dialog.push_url"), &tr!("git.dialog.optional_same_as_fetch"), &push);
 		},
 		Provider::GitHub => {
 			let slug = drafted(app, F::Slug, "");
-			input(app, parent, F::Slug, "Repository", "owner/repo", &slug);
+			input(app, parent, F::Slug, &tr!("git.dialog.repository"), "owner/repo", &slug);
 		},
 		Provider::Gitea => {
 			let host = drafted(app, F::Host, "");
-			input(app, parent, F::Host, "Host", "https://gitea.example.com", &host);
+			input(app, parent, F::Host, &tr!("git.dialog.host"), "https://gitea.example.com", &host);
 			let slug = drafted(app, F::Slug, "");
-			input(app, parent, F::Slug, "Repository", "owner/repo", &slug);
+			input(app, parent, F::Slug, &tr!("git.dialog.repository"), "owner/repo", &slug);
 		},
 	}
 	if current != Provider::Url {
@@ -925,19 +921,19 @@ fn provider_url(app: &Tern) -> Option<Result<String, Problem>> {
 		Provider::GitHub => {
 			let slug = value(app, F::Slug);
 			if slug.is_empty() {
-				return Some(Err(blank("Enter owner/repo")));
+				return Some(Err(blank(tr!("git.dialog.enter_owner_repo"))));
 			}
-			github_url(&slug).ok_or_else(|| bad("Use the owner/repo form"))
+			github_url(&slug).ok_or_else(|| bad(tr!("git.dialog.use_the_owner_repo_form")))
 		},
 		Provider::Gitea => {
 			let (host, slug) = (value(app, F::Host), value(app, F::Slug));
 			if host.is_empty() {
-				return Some(Err(blank("Enter the Gitea host")));
+				return Some(Err(blank(tr!("git.dialog.enter_the_gitea_host"))));
 			}
 			if slug.is_empty() {
-				return Some(Err(blank("Enter owner/repo")));
+				return Some(Err(blank(tr!("git.dialog.enter_owner_repo"))));
 			}
-			gitea_url(&host, &slug).ok_or_else(|| bad("Use the owner/repo form"))
+			gitea_url(&host, &slug).ok_or_else(|| bad(tr!("git.dialog.use_the_owner_repo_form")))
 		},
 	})
 }
@@ -985,7 +981,7 @@ fn input(
 	let ui = &mut app.ui;
 	let r = ui!(ui, parent =>
 		<div class="dlg-field">
-			<div class="dlg-lbl">{label.to_owned()}if optional { <em>"optional"</em> }</div>
+			<div class="dlg-lbl">{label.to_owned()}if optional { <em>{tr!("git.dialog.optional")}</em> }</div>
 		</div>
 	);
 	let field = TextField::default()
@@ -1171,8 +1167,8 @@ struct Problem {
 }
 
 /// A missing required value.
-fn blank(text: &str) -> Problem {
-	Problem { text: text.to_owned(), blank: true }
+fn blank(text: impl Into<String>) -> Problem {
+	Problem { text: text.into(), blank: true }
 }
 
 /// An invalid value.
@@ -1201,28 +1197,28 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 	match form {
 		Form::CreateBranch { at } => {
 			let name = value(app, F::Name);
-			ref_name(&name, "Name the branch")?;
+			ref_name(&name, &tr!("git.dialog.name_the_branch"))?;
 			if local_exists(&name) {
-				return Err(bad(format!("A branch named {name} already exists")));
+				return Err(bad(tr!("git.dialog.a_branch_named_name_already_exists", name = &name)));
 			}
 			Ok(Submit::Op(Op::CreateBranch { name, at: at.clone() }))
 		},
 		Form::RenameBranch { name: from } => {
 			let to = value(app, F::Name);
-			ref_name(&to, "Enter the new name")?;
+			ref_name(&to, &tr!("git.dialog.enter_the_new_name"))?;
 			if to == *from {
-				return Err(blank("Enter a different name"));
+				return Err(blank(tr!("git.dialog.enter_a_different_name")));
 			}
 			if local_exists(&to) {
-				return Err(bad(format!("A branch named {to} already exists")));
+				return Err(bad(tr!("git.dialog.a_branch_named_to_already_exists", to = &to)));
 			}
 			Ok(Submit::Op(Op::RenameBranch { from: from.clone(), to }))
 		},
 		Form::CreateTag { at } => {
 			let name = value(app, F::Name);
-			ref_name(&name, "Name the tag")?;
+			ref_name(&name, &tr!("git.dialog.name_the_tag"))?;
 			if repo.is_some_and(|r| r.snap.tags.iter().any(|t| t.name == name)) {
-				return Err(bad(format!("A tag named {name} already exists")));
+				return Err(bad(tr!("git.dialog.a_tag_named_name_already_exists", name = &name)));
 			}
 			let message = value(app, F::Message);
 			let message = (!message.is_empty()).then_some(message);
@@ -1231,7 +1227,7 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 		Form::EditMessage { .. } => {
 			let summary = value(app, F::Summary);
 			if summary.is_empty() {
-				return Err(blank("Write a summary"));
+				return Err(blank(tr!("git.dialog.write_a_summary")));
 			}
 			let body =
 				field(app, F::Body).map_or_default(|n| app.ui.input_value(n).trim_end().to_owned());
@@ -1240,7 +1236,7 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 		Form::AddRemote => {
 			let name = value(app, F::Name);
 			let name = if name.is_empty() {
-				String::from("origin")
+				"origin".to_owned()
 			} else {
 				name
 			};
@@ -1248,18 +1244,18 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 				return Err(bad(problem));
 			}
 			if repo.is_some_and(|r| r.snap.remotes.iter().any(|x| x.name == name)) {
-				return Err(bad(format!("A remote named {name} already exists")));
+				return Err(bad(tr!("git.dialog.a_remote_named_name_already_exists", name = &name)));
 			}
 			let (url, push_url) = if let Some(url) = provider_url(app) {
 				(url?, None)
 			} else {
 				let url = value(app, F::Url);
 				if url.is_empty() {
-					return Err(blank("Enter the fetch URL"));
+					return Err(blank(tr!("git.dialog.enter_the_fetch_url")));
 				}
 				let push = value(app, F::PushUrl);
 				if url.contains(char::is_whitespace) || push.contains(char::is_whitespace) {
-					return Err(bad("URLs can't contain spaces"));
+					return Err(bad(tr!("git.dialog.urls_can_t_contain_spaces")));
 				}
 				(url, (!push.is_empty()).then_some(push))
 			};
@@ -1267,15 +1263,15 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 		},
 		Form::InitRepo => {
 			if value(app, F::Path).is_empty() {
-				return Err(blank("Choose a folder"));
+				return Err(blank(tr!("git.dialog.choose_a_folder")));
 			}
 			let dir = host_path(F::Path);
 			// A remote host checks its own disk.
 			if here && dir.is_file() {
-				return Err(bad("That is a file"));
+				return Err(bad(tr!("git.dialog.that_is_a_file")));
 			}
 			if here && pathpick::is_repo(&dir) {
-				return Err(bad("Already a git repository: open it instead"));
+				return Err(bad(tr!("git.dialog.already_a_git_repository_open_it")));
 			}
 			Ok(Submit::Init(Place::new(host(app), dir)))
 		},
@@ -1285,37 +1281,34 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 				None => value(app, F::Url),
 			};
 			if url.is_empty() {
-				return Err(blank("Enter the repository URL"));
+				return Err(blank(tr!("git.dialog.enter_the_repository_url")));
 			}
 			if url.contains(char::is_whitespace) {
-				return Err(bad("URLs can't contain spaces"));
+				return Err(bad(tr!("git.dialog.urls_can_t_contain_spaces")));
 			}
 			if value(app, F::Dest).is_empty() {
-				return Err(blank("Choose where to clone"));
+				return Err(blank(tr!("git.dialog.choose_where_to_clone")));
 			}
 			let dest = host_path(F::Dest);
 			// A remote host refuses a non-empty destination itself.
 			if here
 				&& (dest.is_file() || std::fs::read_dir(&dest).is_ok_and(|mut d| d.next().is_some()))
 			{
-				return Err(bad(format!(
-					"{} exists and is not empty",
-					pathpick::tilde(&dest, home.as_deref())
-				)));
+				return Err(bad(tr!("git.dialog.value_exists_and_is_not_empty", value = pathpick::tilde(&dest, home.as_deref()))));
 			}
 			Ok(Submit::Clone(url, Place::new(host(app), dest)))
 		},
 		Form::SavePatch { id } => {
 			let text = value(app, F::Path);
 			if text.is_empty() || text.ends_with('/') {
-				return Err(blank("Name the patch file"));
+				return Err(blank(tr!("git.dialog.name_the_patch_file")));
 			}
 			let dest = path(F::Path);
 			if dest.is_dir() {
-				return Err(bad("That is a folder: name a file inside it"));
+				return Err(bad(tr!("git.dialog.that_is_a_folder_name_a")));
 			}
 			if !dest.parent().is_some_and(Path::is_dir) {
-				return Err(bad("The folder does not exist"));
+				return Err(bad(tr!("git.dialog.the_folder_does_not_exist")));
 			}
 			Ok(Submit::Op(Op::SavePatch { id: id.clone(), dest }))
 		},
@@ -1328,7 +1321,7 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 		Form::AiStage => {
 			let instruction = value(app, F::Message);
 			if instruction.is_empty() {
-				return Err(blank("Describe the changes to stage"));
+				return Err(blank(tr!("git.dialog.describe_the_changes_to_stage")));
 			}
 			Ok(Submit::AiStage(instruction))
 		},
@@ -1346,36 +1339,36 @@ fn ref_name(name: &str, missing: &str) -> Result<(), Problem> {
 
 /// Why `name` is not a valid branch, tag or remote name (`git
 /// check-ref-format` rules), or `None` when it is.
-pub fn ref_name_error(name: &str) -> Option<&'static str> {
+pub fn ref_name_error(name: &str) -> Option<std::borrow::Cow<'static, str>> {
 	if name.is_empty() {
-		return Some("Enter a name");
+		return Some(tr!("git.dialog.enter_a_name"));
 	}
 	if name.chars().any(char::is_whitespace) {
-		return Some("Names can't contain spaces");
+		return Some(tr!("git.dialog.names_can_t_contain_spaces"));
 	}
 	if name
 		.chars()
 		.any(|c| c.is_control() || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\'))
 	{
-		return Some("Names can't contain ~ ^ : ? * [ or \\");
+		return Some(tr!("git.dialog.names_can_t_contain_or"));
 	}
 	if name.starts_with('-') {
-		return Some("Names can't start with -");
+		return Some(tr!("git.dialog.names_can_t_start_with"));
 	}
 	if name.starts_with('/') || name.ends_with('/') || name.contains("//") {
-		return Some("Slashes only go between words");
+		return Some(tr!("git.dialog.slashes_only_go_between_words"));
 	}
 	if name.contains("..") {
-		return Some("Names can't contain ..");
+		return Some(tr!("git.dialog.names_can_t_contain"));
 	}
 	if name == "@" || name.contains("@{") {
-		return Some("Names can't contain @{");
+		return Some(tr!("git.dialog.names_can_t_contain_2", token = "@{").into());
 	}
 	if name.ends_with('.') {
-		return Some("Names can't end with .");
+		return Some(tr!("git.dialog.names_can_t_end_with"));
 	}
 	if name.split('/').any(|part| part.starts_with('.')) {
-		return Some("Parts can't start with .");
+		return Some(tr!("git.dialog.parts_can_t_start_with"));
 	}
 	// Git rejects exactly `.lock` (case-sensitive), not a file extension.
 	#[expect(
@@ -1384,7 +1377,7 @@ pub fn ref_name_error(name: &str) -> Option<&'static str> {
 	)]
 	let locked = name.split('/').any(|part| part.ends_with(".lock"));
 	if locked {
-		return Some("Parts can't end with .lock");
+		return Some(tr!("git.dialog.parts_can_t_end_with_lock"));
 	}
 	None
 }
@@ -1488,7 +1481,7 @@ fn revalidate(app: &mut Tern) {
 		};
 		let empty = url.is_none();
 		app.ui
-			.set_text(preview, &url.unwrap_or_else(|| String::from("The resolved URL shows here")));
+			.set_text(preview, &url.unwrap_or_else(|| tr!("git.dialog.the_resolved_url_shows_here").into_owned()));
 		if let Some(line) = app.ui.closest(preview, ".dlg-preview") {
 			app.ui.toggle_class(line, "empty", empty);
 		}
@@ -1665,7 +1658,7 @@ mod tests {
 		] {
 			assert!(ref_name_error(bad).is_some(), "{bad:?} should be rejected");
 		}
-		assert_eq!(ref_name_error("my branch"), Some("Names can't contain spaces"));
+		assert_eq!(ref_name_error("my branch").as_deref(), Some("Names can't contain spaces"));
 	}
 
 	#[test]

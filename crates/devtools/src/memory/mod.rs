@@ -12,6 +12,7 @@
 
 pub mod view;
 
+use stencil_i18n::tr;
 use stencil_hash::{HashMap, HashSet};
 use stencil_ui::{Document, NodeId, NodeKind, gfx::CanvasMemory};
 
@@ -108,19 +109,19 @@ impl GpuSnapshot {
 		self.canvases().total() + self.recycler + self.glyphs + self.images + self.free_images
 	}
 
-	/// What holds the counted bytes, by kind.
+	/// What holds the counted bytes, by kind's translation key.
 	pub fn kinds(&self) -> [(&'static str, u64); 9] {
 		let c = self.canvases();
 		[
-			("Frame targets", c.frames),
-			("Layer caches", c.cache),
-			("Pool targets", c.pool),
-			("Free targets", self.recycler),
-			("Glyph atlas", self.glyphs),
-			("Images", self.images + self.free_images),
-			("Frame data", c.frame_data),
-			("Backdrops", c.backdrops),
-			("MSAA", c.msaa),
+			("memory.frame_targets", c.frames),
+			("memory.layer_caches", c.cache),
+			("memory.pool_targets", c.pool),
+			("memory.free_targets", self.recycler),
+			("memory.glyph_atlas", self.glyphs),
+			("memory.images", self.images + self.free_images),
+			("memory.frame_data", c.frame_data),
+			("memory.backdrops", c.backdrops),
+			("memory.msaa", c.msaa),
 		]
 	}
 
@@ -350,7 +351,7 @@ fn gpu(doc: &Document, memory: stencil_window::GpuMemory) -> GpuSnapshot {
 			GpuCanvas {
 				node:        root.map(|r| r.0),
 				description: root
-					.map_or_else(|| "(no element)".to_owned(), |r| node::describe(doc, r.0)),
+					.map_or_else(|| tr!("memory.no_element").into_owned(), |r| node::describe(doc, r.0)),
 				px:          f.px,
 				on_screen:   f.on_screen,
 				windowed:    root.is_some_and(|r| r.2),
@@ -539,7 +540,7 @@ mod tests {
 		assert_eq!(gpu.counted(), 3_500);
 		let kinds = gpu.kinds();
 		let of = |kind: &str| kinds.iter().find(|(k, _)| *k == kind).unwrap().1;
-		assert_eq!(of("Frame targets"), 3_000);
+		assert_eq!(of("memory.frame_targets"), 3_000);
 		assert_eq!(gpu.uncounted(), Some(6_500));
 	}
 }

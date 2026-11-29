@@ -20,6 +20,7 @@
 //! [`CellView::sync`] compares what it shows ([`Shown`]) and touches only
 //! what changed; code views and outputs follow their own documents.
 
+use stencil_i18n::tr;
 use std::path::Path;
 
 use stencil_code::{CodeView, Layout, WrapMode};
@@ -169,7 +170,7 @@ pub fn prompt(cell: &Cell) -> String {
 pub fn duration(d: std::time::Duration) -> String {
 	let ms = d.as_millis();
 	if ms < 1000 {
-		format!("{ms}ms")
+		tr!("blocks.notebook.ms_ms", ms = ms as u16)
 	} else if ms < 60_000 {
 		format!("{:.1}s", d.as_secs_f64())
 	} else {
@@ -194,7 +195,7 @@ impl CellView {
 					<div class="nb-ch">
 						<span ref=count class="nb-ch-n"/>
 						<span class="nb-sp"/>
-						<button class="nb-ch-b nb-ch-grip tp-press tp-btn" type="button" aria-label="Drag to move the cell"
+						<button class="nb-ch-b nb-ch-grip tp-press tp-btn" type="button" aria-label={tr!("blocks.notebook.drag_to_move_the_cell")}
 							on:pointerdown={move |app: &mut Tern, ev| super::drag::down(app, block, key, ev)}
 							on:pointermove={move |app: &mut Tern, ev| super::drag::moved(app, block, ev)}
 							on:pointerup={move |app: &mut Tern, ev| super::drag::up(app, block, ev)}
@@ -203,7 +204,7 @@ impl CellView {
 							on:click={move |app: &mut Tern, _| super::phone::run_cell(app, block, key)}>
 							<span class="nb-ch-go"><i:play/></span><span class="nb-ch-st"><i:stop/></span><span ref=run_l/>
 						</button>
-						<button ref=more class="nb-ch-b nb-ch-more tp-press tp-btn" type="button" aria-label="Cell actions"
+						<button ref=more class="nb-ch-b nb-ch-more tp-press tp-btn" type="button" aria-label={tr!("blocks.notebook.cell_actions")}
 							aria-haspopup="menu"
 							on:click={move |app: &mut Tern, _| super::phone::cell_menu(app, block, key, false)}><i:more/></button>
 					</div>
@@ -212,29 +213,29 @@ impl CellView {
 						on:pointermove={move |app: &mut Tern, ev| super::drag::moved(app, block, ev)}
 						on:pointerup={move |app: &mut Tern, ev| super::drag::up(app, block, ev)}
 						on:pointercancel={move |app: &mut Tern, _| { super::drag::cancel(app, block); }}>
-						<button ref=caret class="nb-caret" tabindex="-1" aria-label="Collapse section" title="Collapse section"
+						<button ref=caret class="nb-caret" tabindex="-1" aria-label={tr!("blocks.notebook.collapse_section")} title={tr!("blocks.notebook.collapse_section")}
 							on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 							on:click={move |app: &mut Tern, _| super::ops::toggle_heading(app, block, key)}><i:chev/></button>
 						<span ref=prompt class="nb-prompt"/>
 					</div>
-					<div class="nb-bar-in" title="Collapse input"
+					<div class="nb-bar-in" title={tr!("blocks.notebook.collapse_input")}
 						on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 						on:click={move |app: &mut Tern, _| super::ops::toggle_input(app, block, key)}/>
 					<div ref=src class="nb-src">
-						<button ref=ine class="nb-ellipsis" title="Show input"
+						<button ref=ine class="nb-ellipsis" title={tr!("blocks.notebook.show_input")}
 							on:click={move |app: &mut Tern, _| super::ops::toggle_input(app, block, key)}>
-							<i:more/><span>"Input hidden"</span>
+							<i:more/><span>{tr!("blocks.notebook.input_hidden")}</span>
 						</button>
 					</div>
 				</div>
 				<div ref=meta class="nb-meta"/>
 				<div ref=outs class="nb-outs">
-					<div class="nb-bar-out" title="Collapse output"
+					<div class="nb-bar-out" title={tr!("blocks.notebook.collapse_output")}
 						on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 						on:click={move |app: &mut Tern, _| super::ops::toggle_output(app, block, key)}/>
-					<button ref=oute class="nb-ellipsis" title="Show output"
+					<button ref=oute class="nb-ellipsis" title={tr!("blocks.notebook.show_output")}
 						on:click={move |app: &mut Tern, _| super::ops::toggle_output(app, block, key)}>
-						<i:more/><span>"Output hidden"</span>
+						<i:more/><span>{tr!("blocks.notebook.output_hidden")}</span>
 					</button>
 				</div>
 				<div ref=stdin class="nb-stdin">
@@ -276,9 +277,9 @@ impl CellView {
 	fn mount_code(&mut self, ui: &mut Ui<Tern>, block: u64, cell: &Cell, cx: &Cx<'_>) {
 		let mut code = CodeView::mount(ui, self.src, code_id(block, self.key), 0, Layout::Inline);
 		let label = match cell.kind {
-			CellKind::Code => "Code cell",
-			CellKind::Markdown => "Markdown cell",
-			CellKind::Raw => "Raw cell",
+			CellKind::Code => tr!("blocks.notebook.code_cell"),
+			CellKind::Markdown => tr!("blocks.notebook.markdown_cell"),
+			CellKind::Raw => tr!("blocks.notebook.raw_cell"),
 		};
 		ui.set_attr(code.root(), "aria-label", label);
 		code.set_font(ui, cx.font);
@@ -428,18 +429,18 @@ impl CellView {
 		ui.set_text(self.prompt, &shown.prompt);
 		ui.toggle_class(self.prompt, "live", shown.run != Run::Idle);
 		let count = match cell.kind {
-			CellKind::Code => shown.prompt.trim_end_matches(':'),
-			CellKind::Markdown => "Markdown",
-			CellKind::Raw => "Raw",
+			CellKind::Code => std::borrow::Cow::Borrowed(shown.prompt.trim_end_matches(':')),
+			CellKind::Markdown => tr!("blocks.notebook.markdown"),
+			CellKind::Raw => tr!("blocks.notebook.raw"),
 		};
-		ui.set_text(self.count, count);
+		ui.set_text(self.count, &count);
 		ui.toggle_class(self.count, "live", shown.run != Run::Idle);
 		let (run, run_name) = if shown.run == Run::Idle {
-			("Run", "Run cell")
+			(tr!("blocks.notebook.run"), tr!("blocks.notebook.run_cell"))
 		} else {
-			("Stop", "Interrupt the kernel")
+			(tr!("blocks.notebook.stop"), tr!("blocks.notebook.interrupt_the_kernel"))
 		};
-		ui.set_text(self.run_label, run);
+		ui.set_text(self.run_label, &run);
 		ui.set_attr(self.run, "aria-label", run_name);
 		ui.toggle_class(root, "sel", shown.sel);
 		ui.toggle_class(root, "active", shown.active);
@@ -452,9 +453,9 @@ impl CellView {
 		ui.toggle_class(root, "open", shown.open);
 		ui.set_attr(root, "aria-selected", if shown.sel { "true" } else { "false" });
 		let label = match cell.kind {
-			CellKind::Code => format!("Code cell {}", shown.prompt.trim_end_matches(':')),
-			CellKind::Markdown => String::from("Markdown cell"),
-			CellKind::Raw => String::from("Raw cell"),
+			CellKind::Code => tr!("blocks.notebook.code_cell_prompt", prompt = shown.prompt.trim_end_matches(':')),
+			CellKind::Markdown => tr!("blocks.notebook.markdown_cell").into_owned(),
+			CellKind::Raw => tr!("blocks.notebook.raw_cell").into_owned(),
 		};
 		ui.set_attr(root, "aria-label", label);
 		if let Some(code) = &mut self.code {
@@ -490,7 +491,7 @@ impl CellView {
 				if let Some(md) = &self.md {
 					ui.toggle_class(md.root, "nb-placeholder", source.trim().is_empty());
 					if source.trim().is_empty() {
-						ui.set_text(md.root, "Double-click to write Markdown");
+						ui.set_text(md.root, &tr!("blocks.notebook.double_click_to_write_markdown"));
 					}
 				}
 			} else if let Some(md) = self.md.take() {
@@ -521,7 +522,7 @@ impl CellView {
 			ui.clear_children(self.meta);
 			let (took, tags) = &shown.meta;
 			if let Some(took) = took {
-				let t = ui!(ui, self.meta => <span class="nb-took" title="Last run took"/>).root;
+				let t = ui!(ui, self.meta => <span class="nb-took" title={tr!("blocks.notebook.last_run_took")}/>).root;
 				ui.set_text(t, took);
 			}
 			for tag in tags {
@@ -537,9 +538,9 @@ impl CellView {
 			ui.toggle_class(root, "h-collapsed", collapsed);
 			ui.set_attr(self.caret, "aria-expanded", if collapsed { "false" } else { "true" });
 			let title = if collapsed {
-				format!("Expand section ({hides} hidden)")
+				tr!("blocks.notebook.expand_section_hides_hidden", hides = hides)
 			} else {
-				String::from("Collapse section")
+				tr!("blocks.notebook.collapse_section").into_owned()
 			};
 			ui.set_attr(self.caret, "title", title.clone());
 			ui.set_attr(self.caret, "aria-label", title);
@@ -557,7 +558,7 @@ impl CellView {
 					self.stdin_field,
 					"aria-label",
 					if prompt.trim().is_empty() {
-						String::from("Input")
+						tr!("blocks.notebook.input").into_owned()
 					} else {
 						prompt.trim().to_owned()
 					},

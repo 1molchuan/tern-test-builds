@@ -26,6 +26,7 @@
 //! assert!(matrices.clip.is_finite());
 //! ```
 
+mod i18n;
 mod fbx;
 mod gltf;
 mod gzip;
@@ -194,28 +195,28 @@ pub enum Input {
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
 	/// A complete input without any triangle, line or point.
-	#[error("the model has no geometry")]
+	#[error("{}", stencil_i18n::tr!("error.the_model_has_no_geometry"))]
 	Empty,
 	/// The bytes do not start with the PLY signature.
-	#[error("not a ply file")]
+	#[error("{}", stencil_i18n::tr!("error.not_a_ply_file"))]
 	NotPly,
 	/// The PLY header is malformed or unsupported.
-	#[error("invalid ply header: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.invalid_ply_header", detail = .0.as_str()))]
 	Header(String),
 	/// A complete binary file (PLY, STL, FBX, 3DS, glTF) ends before any of
 	/// its geometry could be read.
-	#[error("the file ends early")]
+	#[error("{}", stencil_i18n::tr!("error.the_file_ends_early"))]
 	Truncated,
 	/// A format version this crate does not read (`"VRML 1.0"`).
-	#[error("{0} is not supported")]
+	#[error("{}", stencil_i18n::tr!("error.is_not_supported", detail = .0.as_str()))]
 	Unsupported(String),
 	/// Gzip-compressed bytes ([`inflate`]) that are corrupt, end early or
 	/// inflate past [`MAX_INFLATED`]: why.
-	#[error("cannot decompress the model: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.cannot_decompress_the_model", detail = gzip::detail(.0)))]
 	Gzip(&'static str),
 	/// A binary or structured file (glTF, FBX, USD, USDZ, 3DS, STL) whose
 	/// structure is broken before any geometry could be read: why.
-	#[error("the file is malformed: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.the_file_is_malformed", detail = .0.as_str()))]
 	Malformed(String),
 }
 

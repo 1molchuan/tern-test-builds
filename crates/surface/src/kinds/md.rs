@@ -88,6 +88,7 @@ use std::{
 };
 
 use stencil_diagram_view::figure;
+use stencil_i18n::tr;
 use stencil_markdown::{Block, Definitions, Options};
 use stencil_markdown_view::{MarkdownHandle, MarkdownView, OnImage};
 use stencil_term::{Document, Kind, Node};
@@ -905,7 +906,7 @@ fn footnote_runs(prose: &str) -> Vec<(&str, Option<&str>)> {
 fn footnote_ref<A: 'static>(ui: &mut Ui<A>, parent: NodeId, n: &str) {
 	let el = ui.create(Tag::Span);
 	ui.add_class(el, "sf-fnref");
-	ui.set_attr(el, "title", format!("Source {n}"));
+	ui.set_attr(el, "title", tr!("md.source_number", number = n));
 	ui.append_text(el, n);
 	ui.append(parent, el);
 }

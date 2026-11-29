@@ -58,13 +58,14 @@ mod ws;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
 use std::{
+	collections::HashMap,
 	fs::{self, File},
 	io::{self, Read as _, Write as _},
 	net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
 	path::{Path, PathBuf},
 	process::ExitCode,
 	sync::{
-		Arc,
+		Arc, LazyLock, OnceLock,
 		atomic::{AtomicUsize, Ordering},
 	},
 	thread,
@@ -108,8 +109,9 @@ const WRITE_STALL: Duration = Duration::from_secs(60);
 /// The token file in Tern's config directory.
 const TOKEN_FILE: &str = "web-token";
 /// The command line.
-const USAGE: &str = "usage: tern web serve [--listen ADDR:PORT] [--token FILE] [--assets DIR] \
-                     [--allow-origin ORIGIN]... [--access FILE]";
+fn usage() -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!("daemon.web.usage")
+}
 /// What `/` answers when there is no web client to serve.
 const NO_CLIENT: &str =
 	"No web client here: build it with `just tern-web`, or pass --assets DIR.\n";
@@ -126,12 +128,18 @@ const INDEX: &str = include_str!("../../../tern-web/index.html");
 	expect(dead_code, reason = "the built-in shell's; tested in every build")
 )]
 const WASM_LINK: &str = r#"href="pkg/stencil_tern_web_bg.wasm""#;
+/// The manifest template; the bootstrap selects a localized description.
+const MANIFEST: &str = include_str!("../../../tern-web/manifest.webmanifest");
+/// Browser shell copy shared by the two Wasm hosts.
+const BOOTSTRAP_COPY: &str = include_str!("../../../web/bootstrap.json");
 /// The built-in shell's files beside its page (`/` and `/index.html`), by
 /// path.
 #[cfg(tern_web_cdn)]
-const SHELL: [(&str, &[u8]); 8] = [
+const SHELL: [(&str, &[u8]); 10] = [
 	("/pkg/stencil_tern_web.js", include_bytes!(concat!(env!("OUT_DIR"), "/stencil_tern_web.js"))),
-	("/manifest.webmanifest", include_bytes!("../../../tern-web/manifest.webmanifest")),
+	("/manifest.webmanifest", MANIFEST.as_bytes()),
+	("/bootstrap.json", BOOTSTRAP_COPY.as_bytes()),
+	("/bootstrap.js", include_bytes!("../../../web/bootstrap.js")),
 	("/apple-touch-icon.png", include_bytes!("../../assets/icon/web/apple-touch-icon.png")),
 	("/favicon-32.png", include_bytes!("../../assets/icon/web/favicon-32.png")),
 	("/favicon.svg", include_bytes!("../../assets/icon/web/favicon.svg")),
@@ -146,7 +154,7 @@ pub fn main() -> ExitCode {
 	match args.split_first() {
 		Some((command, rest)) if command == "serve" => serve_main(rest),
 		_ => {
-			errln!("{USAGE}");
+			errln!("{}", usage());
 			ExitCode::from(2)
 		},
 	}
@@ -177,16 +185,25 @@ fn parse(args: &[String]) -> Result<Args, String> {
 	};
 	let mut it = args.iter();
 	while let Some(arg) = it.next() {
-		let mut value = || it.next().ok_or_else(|| format!("{arg} needs a value"));
+		let mut value = || it.next().ok_or_else(|| stencil_i18n::tr!(
+			"daemon.web.needs_value",
+			arg = stencil_i18n::Arg::display(&arg),
+		));
 		match arg.as_str() {
-			"--listen" => out.listen = value()?.parse().map_err(|e| format!("--listen: {e}"))?,
+			"--listen" => out.listen = value()?.parse().map_err(|e| stencil_i18n::tr!(
+				"daemon.web.listen",
+				e = stencil_i18n::Arg::display(&e),
+			))?,
 			"--token" => out.token = Some(PathBuf::from(value()?)),
 			"--assets" => out.assets = Some(PathBuf::from(value()?)),
 			"--allow-origin" => out
 				.allow_origin
 				.push(value()?.trim_end_matches('/').to_owned()),
 			"--access" => out.access = Some(PathBuf::from(value()?)),
-			other => return Err(format!("unknown argument {other}")),
+			other => return Err(stencil_i18n::tr!(
+				"daemon.web.unknown_argument",
+				other = stencil_i18n::Arg::display(&other),
+			)),
 		}
 	}
 	if cfg!(not(unix)) && out.access.is_some() {
@@ -217,13 +234,20 @@ struct Server {
 fn serve_main(args: &[String]) -> ExitCode {
 	let fail = |message: &str| {
 		tracing::error!(error = message, "web server startup failed");
-		errln!("tern web serve: {message}");
+		errln!("{}", stencil_i18n::tr!(
+			"daemon.web.web_serve",
+			message = stencil_i18n::Arg::display(&message),
+		));
 		ExitCode::FAILURE
 	};
 	let args = match parse(args) {
 		Ok(args) => args,
 		Err(error) => {
-			errln!("tern web serve: {error}\n{USAGE}");
+			errln!("{}", stencil_i18n::tr!(
+				"daemon.web.web_serve_2",
+				error = stencil_i18n::Arg::display(&error),
+				USAGE = stencil_i18n::Arg::display(&usage()),
+			));
 			return ExitCode::from(2);
 		},
 	};
@@ -242,7 +266,11 @@ fn serve_main(args: &[String]) -> ExitCode {
 	};
 	let token = match load_or_create_token(&token_path) {
 		Ok(token) => token,
-		Err(error) => return fail(&format!("token {}: {error}", token_path.display())),
+		Err(error) => return fail(&stencil_i18n::tr!(
+			"daemon.web.token",
+			token_path = stencil_i18n::Arg::display(&token_path.display()),
+			error = stencil_i18n::Arg::display(&error),
+		)),
 	};
 	let client = args
 		.assets
@@ -250,17 +278,29 @@ fn serve_main(args: &[String]) -> ExitCode {
 		.map_or_else(Client::builtin, Client::Dir);
 	let listener = match TcpListener::bind(args.listen) {
 		Ok(listener) => listener,
-		Err(error) => return fail(&format!("listen on {}: {error}", args.listen)),
+		Err(error) => return fail(&stencil_i18n::tr!(
+			"daemon.web.listen_2",
+			listen = stencil_i18n::Arg::display(&args.listen),
+			error = stencil_i18n::Arg::display(&error),
+		)),
 	};
 	if let Err(error) = listener.set_nonblocking(true) {
-		return fail(&format!("listen on {}: {error}", args.listen));
+		return fail(&stencil_i18n::tr!(
+			"daemon.web.listen_2",
+			listen = stencil_i18n::Arg::display(&args.listen),
+			error = stencil_i18n::Arg::display(&error),
+		));
 	}
 	let local = listener.local_addr().map_or_default(|a| a.to_string());
 	let url = format!("http://{local}/?token={token}");
 	outln!("{}", serde_json::json!({ "listening": local, "url": url }));
 	let _ = io::stdout().flush();
 	let source = client.source();
-	errln!("tern web serve: open {url} (web client from {source})");
+	errln!("{}", stencil_i18n::tr!(
+		"daemon.web.web_serve_open_web_client",
+		url = stencil_i18n::Arg::display(&url),
+		source = stencil_i18n::Arg::display(&source),
+	));
 	tracing::info!(address = %local, source = %source, "web server started");
 	let server = Arc::new(Server {
 		socket,
@@ -389,8 +429,15 @@ fn default_assets() -> PathBuf {
 fn log(peer: Option<SocketAddr>, message: &str) {
 	tracing::info!(peer = ?peer, "{message}");
 	match peer {
-		Some(peer) => errln!("tern web serve: {peer}: {message}"),
-		None => errln!("tern web serve: {message}"),
+		Some(peer) => errln!("{}", stencil_i18n::tr!(
+			"daemon.web.web_serve_3",
+			peer = stencil_i18n::Arg::display(&peer),
+			message = stencil_i18n::Arg::display(&message),
+		)),
+		None => errln!("{}", stencil_i18n::tr!(
+			"daemon.web.web_serve",
+			message = stencil_i18n::Arg::display(&message),
+		)),
 	}
 }
 
@@ -408,19 +455,25 @@ fn load_or_create_token(path: &Path) -> io::Result<String> {
 		Ok(file) => {
 			#[cfg(unix)]
 			if file.metadata()?.permissions().mode() & 0o077 != 0 {
-				return Err(invalid(String::from("others may read it (chmod 600 it)")));
+				return Err(invalid(stencil_i18n::tr!(
+					"daemon.web.others_may_read_chmod_600",
+				).into_owned()));
 			}
 			let mut text = String::new();
 			file.take(1024).read_to_string(&mut text)?;
 			let token = text.trim();
 			if token.len() < 16 {
-				return Err(invalid(String::from("a token has at least 16 characters")));
+				return Err(invalid(stencil_i18n::tr!(
+					"daemon.web.token_has_least_16_characters",
+				).into_owned()));
 			}
 			if !token
 				.bytes()
 				.all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
 			{
-				return Err(invalid(String::from("a token is letters, digits and -._~ only")));
+				return Err(invalid(stencil_i18n::tr!(
+					"daemon.web.token_letters_digits_only",
+				).into_owned()));
 			}
 			Ok(token.to_owned())
 		},
@@ -661,16 +714,58 @@ async fn handle(server: Arc<Server>, stream: TcpStream, pending: Pending) -> io:
 			("GET" | "HEAD", path) if path == "/fonts" || path.starts_with("/fonts/") => {
 				Ok(fonts::serve(&server, &head, peer, local))
 			},
-			("GET" | "HEAD", _) => match &server.client {
-				Client::Dir(root) => serve_file(root, &head),
-				#[cfg(tern_web_cdn)]
-				Client::Shell { index, .. } => Ok(serve_shell(index, &head)),
+			("GET" | "HEAD", _) => {
+				if let Some(manifest) = boot_manifest(&head) {
+					return Ok(manifest);
+				}
+				match &server.client {
+					Client::Dir(root) => serve_file(root, &head),
+					#[cfg(tern_web_cdn)]
+					Client::Shell { index, .. } => Ok(serve_shell(index, &head)),
+				}
 			},
 			_ => Ok(respond("405 Method Not Allowed", "Allow: GET, HEAD\r\n", "GET only\n")),
 		})
 		.await
 		.map_err(io::Error::other)??;
 	response.write(&mut out).await
+}
+
+/// A localized install description and its rendered manifest, built on demand.
+#[derive(serde::Deserialize)]
+struct InstallCopy {
+	/// Text shown in the browser's install prompt.
+	description: String,
+	/// Manifest for this language, unchanged for the life of the server.
+	#[serde(skip)]
+	manifest:    OnceLock<Bytes>,
+}
+
+/// The packaged page opts in by adding its negotiated locale to the manifest URL.
+fn boot_manifest(head: &Head) -> Option<Response> {
+	if head.path != "/manifest.webmanifest" {
+		return None;
+	}
+	let language = head.param("language")?;
+	static COPY: LazyLock<HashMap<&str, InstallCopy>> =
+		LazyLock::new(|| serde_json::from_str(BOOTSTRAP_COPY).expect("valid bootstrap copy"));
+	let copy = COPY.get(language)?;
+	let body = copy.manifest.get_or_init(|| {
+		let locale = stencil_i18n::Locale::parse(language).expect("a compiled language tag");
+		let mut manifest: serde_json::Value =
+			serde_json::from_str(MANIFEST).expect("valid web app manifest");
+		manifest["description"] = copy.description.as_str().into();
+		manifest["lang"] = locale.tag().into();
+		manifest["dir"] = locale.direction().as_attr().into();
+		Bytes::from(manifest.to_string())
+	});
+	Some(send(
+		"application/manifest+json",
+		"Cache-Control: no-cache\r\n",
+		body.len() as u64,
+		Body::Bytes(body.clone()),
+		head,
+	))
 }
 
 /// Serves the web client's file `head` names (a directory: its
@@ -809,14 +904,14 @@ impl Server {
 			return if token_matches(given, &self.token) {
 				Ok(None)
 			} else {
-				Err(String::from("a wrong token"))
+				Err(stencil_i18n::tr!("daemon.web.wrong_token").into_owned())
 			};
 		}
 		let Some(access) = &self.access else {
-			return Err(String::from("no token"));
+			return Err(stencil_i18n::tr!("daemon.web.no_token").into_owned());
 		};
 		if !head.header("host").is_some_and(unrebindable) {
-			return Err(String::from("no token, and a Host that is no address or tailnet name"));
+			return Err(stencil_i18n::tr!("daemon.web.no_token_host_no_address_tailnet").into_owned());
 		}
 		tailnet_identity(access, peer, local).map(Some)
 	}
@@ -832,7 +927,7 @@ fn tailnet_identity(access: &Path, peer: SocketAddr, local: IpAddr) -> Result<Id
 /// Tailscale admission needs a Unix host (`parse` refuses `--access`).
 #[cfg(not(unix))]
 fn tailnet_identity(_access: &Path, _peer: SocketAddr, _local: IpAddr) -> Result<Identity, String> {
-	Err(String::from("no token"))
+	Err(stencil_i18n::tr!("daemon.web.no_token").into_owned())
 }
 
 /// Upgrades the request `head` to the WebSocket it names, once its origin
@@ -1033,8 +1128,8 @@ async fn forward(
 			// A browser tab drives no pages (scripts' browser ops never go to
 			// it), runs no control lines, never stops or restarts the daemon
 			// its host runs, has none of that host's windows show anything,
-			// and gives it no gateway to push to (the daemon would refuse one
-			// from a window anyway).
+			// changes no host plugin locale, and gives it no gateway to
+			// push to (the daemon would refuse one from a window anyway).
 			Ok(
 				Request::Browsers
 				| Request::Controls
@@ -1043,6 +1138,7 @@ async fn forward(
 				| Request::Relaunches
 				| Request::Shutdown { .. }
 				| Request::Show { .. }
+				| Request::PluginLocale(_)
 				| Request::PushGrant { .. }
 				| Request::PushRevoke { .. },
 			) => {},
@@ -1090,6 +1186,25 @@ mod tests {
 		assert!(page.contains(
 			r#"<link id="wasm" rel="preload" as="fetch" crossorigin href="https://build.stencil.so/web/tern/1.2.3/stencil_tern_web_bg.wasm" integrity="sha384-abc">"#
 		));
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn the_boot_manifest_translates_metadata_without_changing_the_installed_app() {
+		let request = b"GET /manifest.webmanifest?language=ar HTTP/1.1\r\n\r\n";
+		let head = read_head(&mut request.as_slice()).await.unwrap();
+		let response = boot_manifest(&head).unwrap();
+		assert!(response.head.contains("Content-Type: application/manifest+json\r\n"));
+		let Some(Body::Bytes(body)) = response.body else {
+			panic!("expected a manifest body");
+		};
+		let manifest: serde_json::Value = serde_json::from_slice(&body).unwrap();
+		let original: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+		assert_eq!(manifest["lang"], "ar");
+		assert_eq!(manifest["dir"], "rtl");
+		assert_ne!(manifest["description"], original["description"]);
+		for key in ["name", "short_name", "start_url", "scope", "icons"] {
+			assert_eq!(manifest[key], original[key]);
+		}
 	}
 
 	#[test]

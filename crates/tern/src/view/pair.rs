@@ -10,6 +10,7 @@ mod sheet;
 
 #[cfg(desktop)]
 pub use sheet::{Script, Sheet, Step, is_open, open, poll, state};
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 
 use super::Tern;
@@ -48,8 +49,8 @@ fn ask(app: &mut Tern, link: Link, url: &str) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't ask before pairing",
-			"Tern asks in its phone layout here. Open the code again once Tern shows it.",
+			&tr!("stage.pair.couldn_t_ask_before_pairing"),
+			&tr!("stage.pair.tern_asks_in_its_phone_layout_here"),
 		);
 	} else {
 		super::ask::pair(app, link);
@@ -74,7 +75,7 @@ pub fn pair(app: &mut Tern, link: &Link) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			&format!("Could not pair with {}", link.name),
+			&tr!("stage.pair.could_not_pair_with", link_name = AsRef::<str>::as_ref(&link.name)),
 			&error,
 		);
 	}
@@ -88,8 +89,11 @@ fn read(app: &mut Tern, url: &str) -> Option<Link> {
 		Err(error) => {
 			tracing::warn!(error = %error, "not a pairing link Tern takes");
 			let why = capitalized(&error.to_string());
-			let sub = format!("{why}. Show a new one on your computer and scan it again.");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Tern can't use this code", &sub);
+			let sub = tr!(
+				"stage.pair.show_a_new_one_on_your_computer",
+				why = AsRef::<str>::as_ref(&why),
+			);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.pair.tern_can_t_use_this_code"), &sub);
 			None
 		},
 	}

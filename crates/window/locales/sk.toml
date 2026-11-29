@@ -1,0 +1,64 @@
+# Slovenčina
+
+[bundle]
+executable = "Cesta {path} neodkazuje na spustiteľný súbor"
+helper = "Pre {helper} zadajte spustiteľný súbor pomocou --helper PATH"
+icon = "ikona dokumentu {path}: {error}"
+not_a_bundle = "Cesta {path} existuje, ale neodkazuje na balík aplikácie"
+not_a_file = "nejde o súbor"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} neprijíma žiadne argumenty"
+associate_done = "{app}: {done} {name} ({id}) pre tohto používateľa:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  priečinky"
+associate_handler = "  predvolená aplikácia pre {scheme}://: {answer}"
+associate_nothing = "{app}: príkaz {verb} nemá čo spracovať"
+associate_terminal = "  emulátor terminálu"
+associate_unavailable = "{verb}: zostavené bez funkcie `associations`"
+bundle_argument = "bundle: neočakávaný argument {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: tento spustiteľný súbor sa nenašiel: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: ikona aplikácie sa vkladá iba do zostavení pre macOS; súbor .icns zadajte pomocou --icns FILE"
+bundle_macos_only = "bundle: balíky aplikácií obsahujú spustiteľný súbor pre macOS; zostavenie pre macOS zadajte pomocou --exe PATH"
+bundle_written = "{app}: zapísané do {path} ({id} {version})"
+current_handler = "táto aplikácia"
+failure = "{app}: {error}"
+help_arguments = "help neprijíma žiadne argumenty: {arguments}"
+missing_flag_value = "{flag} vyžaduje hodnotu"
+other_handler = "iná aplikácia (alebo žiadna)"
+registered = "zaregistrované:"
+unregistered = "registrácia zrušená:"
+usage = "použitie: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
+usage_failure = "{name}: {msg}\npozrite si `{name} {topic}`"
+
+[control]
+no_channel = "{line}: toto okno nemá riadiaci kanál"
+no_extension = "V tomto okne žiadne rozšírenie nespúšťa `{set}`"
+no_other_window = "Tento hostiteľ nemá ďalšie okno"
+unknown_extension_command = "{head}: toto rozšírenie nepozná tento príkaz"
+
+[gpu]
+preference = "STENCIL_GPU={value}: očakáva sa `high-performance`, `low-power` alebo `cpu`"
+rendering_on = "stencil-window: vykresľovanie na {gpu}"
+timestamps_unavailable = "stencil-window: časové značky GPU nie sú dostupné; uvádzajú sa len údaje z CPU"
+unavailable = "GPU nie je dostupná: {error}"
+
+[grammar]
+argument_missing = "{command}: chýba argument"
+arity = "{command}: očakávaný počet argumentov: {n}, zadaný počet: {count}"
+bad_number = "{command}: neplatné číslo {text}"
+expected_alternatives = "Očakáva sa {rest} alebo {last}"
+expected_nothing = "Neočakáva sa žiadna hodnota"
+expected_number = "{command}: pre {what} sa očakáva číslo, zadané: {got}"
+expected_one = "Očakáva sa {last}"
+expected_switch = "{command}: očakáva sa on|off, zadané: {value}"
+invalid_argument = "{command}<{name}>: {error} (zadané: {text})"
+nothing = "nič"
+unterminated_string = "neukončený reťazec"
+
+[hung_gpu]
+invalid_list = "`hung` nie je zoznam"
+invalid_name = "nejde o názov"

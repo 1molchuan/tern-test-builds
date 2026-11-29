@@ -21,6 +21,7 @@
 use std::sync::Arc;
 
 use parking_lot::Mutex;
+use stencil_i18n::tr;
 use stencil_encoding::base64::{Engine as _, URL_SAFE_NO_PAD};
 use stencil_platform::camera::{self, Camera, CameraConfig, CameraError, Crop, Frame};
 use stencil_tern_icons::Icon;
@@ -335,11 +336,11 @@ pub fn poll(app: &mut Tern) {
 	}
 	if other {
 		let text = if app.scan.phone.is_some() {
-			"That's not a Tern code"
+			tr!("stage.scan.that_s_not_a_tern_code")
 		} else {
-			"That's not a Tern pairing code"
+			tr!("stage.scan.that_s_not_a_tern_pairing_code")
 		};
-		app.ui.set_text(hint, text);
+		app.ui.set_text(hint, &text);
 		app.ui.add_class(hint, "other");
 		if let Some(timer) = app.scan.other.take() {
 			app.ui.cancel_timer(timer);
@@ -410,15 +411,15 @@ fn close(app: &mut Tern) {
 }
 
 /// What the phase says over the frame while there is no picture.
-const fn status(phase: &Phase) -> &str {
+fn status(phase: &Phase) -> std::borrow::Cow<'_, str> {
 	match phase {
-		Phase::Asking => "Allow Tern to use the camera to scan the code",
-		Phase::Starting => "Starting the camera…",
-		Phase::Live => "",
+		Phase::Asking => tr!("stage.scan.ask_for_camera"),
+		Phase::Starting => tr!("stage.scan.starting_camera"),
+		Phase::Live => "".into(),
 		Phase::Denied => {
-			"Tern isn't allowed to use the camera. Turn it on for Tern in Settings, then try again."
+			tr!("stage.scan.camera_denied")
 		},
-		Phase::Failed(why) => why.as_str(),
+		Phase::Failed(why) => why.as_str().into(),
 	}
 }
 
@@ -432,14 +433,14 @@ fn sync(app: &mut Tern) {
 		return;
 	};
 	let phase = app.scan.phase.clone();
-	app.ui.set_text(n.status, status(&phase));
+	app.ui.set_text(n.status, &status(&phase));
 	app.ui.set_attr(n.status, "hidden", phase == Phase::Live);
 	app.ui.toggle_class(n.feed, "live", phase == Phase::Live);
 	app.ui.set_attr(n.tip, "hidden", phase != Phase::Live);
 	app.ui
 		.toggle_class(n.status, "bad", matches!(phase, Phase::Denied | Phase::Failed(_)));
 	if app.scan.other.is_none() {
-		app.ui.set_text(n.hint, "Hold the code inside the frame");
+		app.ui.set_text(n.hint, &tr!("stage.scan.hold_the_code_inside_the_frame"));
 		app.ui.remove_class(n.hint, "other");
 	}
 	let retry = matches!(phase, Phase::Denied | Phase::Failed(_)) && camera::SUPPORTED;
@@ -455,20 +456,20 @@ fn mounted(app: &mut Tern) -> Nodes {
 	let body = ui.body();
 	let r = ui!(ui, body =>
 		<div id="scandlg" class="tn-sc-back" hidden>
-			<div ref=dialog class="tn-sc" role="dialog" aria-label="Scan a pairing code">
+			<div ref=dialog class="tn-sc" role="dialog" aria-label={tr!("stage.scan.scan_a_pairing_code")}>
 				<div class="tn-sc-view">
-					<div ref=feed class="tn-sc-feed" role="img" aria-label="Camera"/>
+					<div ref=feed class="tn-sc-feed" role="img" aria-label={tr!("stage.scan.camera")}/>
 					<span class="tn-sc-aim" aria-hidden="true"/>
 					<div ref=status class="tn-sc-status" role="status"/>
 					<div ref=tip class="tn-sc-tip"><span ref=hint class="tn-sc-hint" aria-live="polite"/></div>
 				</div>
 				<div class="tn-sc-body">
-					<div class="tn-sc-t">"Scan a code"</div>
-					<div class="tn-sc-s">"On your computer, choose "<b>"Connect from mobile…"</b>" in Tern's command palette."</div>
+					<div class="tn-sc-t">{tr!("stage.scan.scan_a_code")}</div>
+					<div class="tn-sc-s">{tr!("stage.scan.on_your_computer_choose")}<b>{tr!("stage.scan.connect_from_mobile")}</b>{tr!("stage.scan.in_tern_s_command_palette")}</div>
 				</div>
 				<div class="tn-sc-foot">
-					<button ref=close class="btn" on:click={|app: &mut Tern, _| close(app)}>"Cancel"</button>
-					<button ref=retry class="btn accent" hidden on:click={|app: &mut Tern, _| start(app)}>"Try again"</button>
+					<button ref=close class="btn" on:click={|app: &mut Tern, _| close(app)}>{tr!("stage.scan.cancel")}</button>
+					<button ref=retry class="btn accent" hidden on:click={|app: &mut Tern, _| start(app)}>{tr!("stage.scan.try_again")}</button>
 				</div>
 			</div>
 		</div>
@@ -505,7 +506,7 @@ fn mount_phone(app: &mut Tern) -> bool {
 	if app.scan.phone.is_some() {
 		return false;
 	}
-	let spec = Spec::new("Pair a computer")
+	let spec = Spec::new(tr!("stage.scan.pair_a_computer"))
 		.large_only()
 		.class("tn-pp")
 		.on_close(closed_phone);
@@ -536,12 +537,12 @@ fn build_phone(app: &mut Tern, parts: phone_sheet::Parts) {
 	let (page, foot) = (parts.page, parts.foot);
 	let v = ui!(ui, page =>
 		<div class="tn-pp-view">
-			<div ref=feed class="tn-pp-feed" role="img" aria-label="Camera"/>
+			<div ref=feed class="tn-pp-feed" role="img" aria-label={tr!("stage.scan.camera")}/>
 			<span ref=aim class="tn-pp-aim" aria-hidden="true"/>
 			<div ref=status class="tn-pp-status" role="status">
 				<p ref=why class="tn-pp-why"/>
 				<button ref=retry class="tn-pp-retry tp-press tp-btn" type="button" hidden
-					on:click={|app: &mut Tern, _| start(app)}>"Try again"</button>
+					on:click={|app: &mut Tern, _| start(app)}>{tr!("stage.scan.try_again")}</button>
 			</div>
 			<div ref=pill class="tn-pp-pill" hidden>
 				<span ref=seek class="tn-pp-pi" aria-hidden="true"><i:scan-qr/></span>
@@ -552,20 +553,20 @@ fn build_phone(app: &mut Tern, parts: phone_sheet::Parts) {
 	);
 	let s = ui!(ui, page =>
 		<div class="tn-pp-steps">
-			<div class="tn-pp-step"><span class="tn-pp-n">"1"</span><span>"On your computer, open Tern and choose "<b>"Connect from mobile…"</b>" (Settings › Hosts, or the palette)."</span></div>
-			<div class="tn-pp-step"><span class="tn-pp-n">"2"</span><span>"Point this phone at the code. It works once, for 10 minutes."</span></div>
+			<div class="tn-pp-step"><span class="tn-pp-n">"1"</span><span>{tr!("stage.scan.on_your_computer_open_tern_and_choose")}<b>{tr!("stage.scan.connect_from_mobile")}</b>{tr!("stage.scan.settings_hosts_or_the_palette")}</span></div>
+			<div class="tn-pp-step"><span class="tn-pp-n">"2"</span><span>{tr!("stage.scan.point_this_phone_at_the_code_it")}</span></div>
 		</div>
 	);
 	let f = ui!(ui, foot =>
 		<button class="tn-pp-alt tp-press" type="button" on:click={|app: &mut Tern, _| by_address(app)}>
-			<i:server/>"Add a host by address"
+			<i:server/>{tr!("stage.scan.add_host")}
 		</button>
 	);
 	let c = ui!(ui, foot =>
 		<div class="tn-pp-confirm" hidden>
-			<button class="tn-pp-alt tp-press" type="button" on:click={|app: &mut Tern, _| cancel(app)}>"Cancel"</button>
+			<button class="tn-pp-alt tp-press" type="button" on:click={|app: &mut Tern, _| cancel(app)}>{tr!("stage.scan.cancel")}</button>
 			<button ref=pair class="ps-primary tn-pp-pair" type="button" on:click={|app: &mut Tern, _| pair(app)}>
-				<i:link/>"Pair"
+				<i:link/>{tr!("stage.scan.pair_action")}
 			</button>
 		</div>
 	);
@@ -606,7 +607,7 @@ fn sync_phone(app: &mut Tern) {
 	let found = app.scan.found.as_ref().map(|f| f.card);
 	let live = phase == Phase::Live || found.is_some();
 	let ui = &mut app.ui;
-	ui.set_text(p.why, status(&phase));
+	ui.set_text(p.why, &status(&phase));
 	ui.set_attr(p.status, "hidden", live);
 	ui.toggle_class(p.status, "bad", matches!(phase, Phase::Denied | Phase::Failed(_)));
 	let retry = matches!(phase, Phase::Denied | Phase::Failed(_)) && camera::SUPPORTED;
@@ -622,7 +623,7 @@ fn sync_phone(app: &mut Tern) {
 	ui.set_attr(p.add, "hidden", found.is_some());
 	ui.set_attr(p.confirm, "hidden", found.is_none());
 	if found.is_none() && app.scan.other.is_none() {
-		ui.set_text(p.hint, "Looking for a Tern code…");
+		ui.set_text(p.hint, &tr!("stage.scan.looking_for_a_tern_code"));
 		ui.remove_class(p.hint, "other");
 	}
 }
@@ -655,27 +656,30 @@ fn found(app: &mut Tern, url: String) {
 	touch::haptic(app, Haptic::Medium);
 	let Link { name, user, fingerprint, expires, .. } = link;
 	let ui = &mut app.ui;
-	ui.set_text(p.hint, &format!("{name}'s code"));
+	ui.set_text(p.hint, &tr!("stage.scan.s_code", name = AsRef::<str>::as_ref(&name)));
 	ui.remove_class(p.hint, "other");
 	let r = ui!(ui, p.page =>
-		<div class="tn-pp-card" role="group" aria-label={format!("Pair with {name}?")}>
+		<div class="tn-pp-card" role="group" aria-label={tr!(
+			"stage.scan.pair_with",
+			name = AsRef::<str>::as_ref(&name),
+		)}>
 			<div class="tn-pp-who">
 				<span class="tn-pp-ic" aria-hidden="true"><i:laptop/></span>
 				<div class="tn-pp-id">
-					<div class="tn-pp-t">{format!("Pair with {name}?")}</div>
+					<div class="tn-pp-t">{tr!("stage.scan.pair_with", name = &name)}</div>
 					<div class="tn-pp-m">{format!("{user}@{name}")}</div>
 				</div>
 			</div>
 			<div ref=rows class="ps-group tn-pp-rows">
-				<div class="ps-row"><span class="ps-lbl">"Acts as"</span><span class="ps-val">{user}</span></div>
-				<div class="ps-row"><span class="ps-lbl">"Host key"</span><span class="ps-val">{short_key(&fingerprint)}</span></div>
+				<div class="ps-row"><span class="ps-lbl">{tr!("stage.scan.acts_as")}</span><span class="ps-val">{user}</span></div>
+				<div class="ps-row"><span class="ps-lbl">{tr!("stage.scan.host_key")}</span><span class="ps-val">{short_key(&fingerprint)}</span></div>
 			</div>
-			<p class="tn-pp-note">{format!("This phone acts as you on {name}. Remove it any time from Hosts on either side.")}</p>
+			<p class="tn-pp-note">{tr!("stage.scan.phone_access", name = &name)}</p>
 		</div>
 	);
 	let left = expires.map(|_| {
 		ui!(ui, r.rows =>
-			<div class="ps-row"><span class="ps-lbl">"Code"</span><span ref=left class="ps-val tn-pp-left"/></div>
+			<div class="ps-row"><span class="ps-lbl">{tr!("stage.scan.code")}</span><span ref=left class="ps-val tn-pp-left"/></div>
 		)
 		.left
 	});
@@ -726,7 +730,7 @@ fn countdown(app: &mut Tern) {
 	};
 	let rest = expires - now;
 	if rest <= 0 {
-		app.ui.set_text(left, "Expired");
+		app.ui.set_text(left, &tr!("stage.scan.expired"));
 		app.ui.add_class(left, "out");
 		app.ui.set_attr(p.pair, "disabled", true);
 		return;
@@ -789,7 +793,7 @@ fn by_address(app: &mut Tern) {
 /// Off the phone shell, or when `address` is not `user@name`.
 pub fn stage_code(app: &mut Tern, address: &str, left: u64) -> Result<(), String> {
 	if !super::phone::on(app) {
-		return Err(String::from("the phone's scanner only"));
+		return Err(tr!("stage.scan.phone_scanner_only").into_owned());
 	}
 	let (user, name) = address
 		.split_once('@')

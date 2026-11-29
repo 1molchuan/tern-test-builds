@@ -41,7 +41,7 @@ fn instant(lua: &Lua, date: &Table, zone: &TimeZone) -> mlua::Result<Option<Time
 	let field = |key: &str, default: Option<i64>| match lua.coerce_number(date.raw_get(key)?)? {
 		Some(n) => Ok(n as i64),
 		None => {
-			default.ok_or_else(|| mlua::Error::runtime(format!("field '{key}' missing in date table")))
+			default.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("vm_static.date_field", key = key)))
 		},
 	};
 	let (year, month, day) = (field("year", None)?, field("month", None)?, field("day", None)?);

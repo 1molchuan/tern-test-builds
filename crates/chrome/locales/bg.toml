@@ -1,0 +1,6 @@
+[controls]
+close = "Затвори"
+full_screen = "Премини на цял екран"
+maximize = "Максимизирай"
+minimize = "Минимизирай"
+window = "Прозорец"

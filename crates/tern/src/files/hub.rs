@@ -1418,7 +1418,7 @@ impl State {
 		}
 		c.sink.send(Reply::Refused {
 			handle,
-			reason: String::from("this host lets you only view files"),
+			reason: stencil_i18n::tr!("cli.files_hub.this_host_lets_you_only_view_files").into_owned(),
 		});
 		false
 	}
@@ -1492,7 +1492,10 @@ impl State {
 					Some(encoding) => self.check(handle, CheckKind::Revert(Some(encoding))),
 					None => sink.send(Reply::Refused {
 						handle,
-						reason: format!("unknown encoding {encoding:?}"),
+						reason: stencil_i18n::tr!(
+							"cli.files_hub.unknown_encoding",
+							encoding_formatted = format!("{:?}", encoding),
+						),
 					}),
 				}
 			},
@@ -1574,7 +1577,10 @@ impl State {
 		let tx = self.tx.clone();
 		if path.starts_with(NOTE_PREFIX) {
 			let Some(note) = note_id(path).map(str::to_owned) else {
-				let error = Error::Io(format!("{path:?} does not name a note"));
+				let error = Error::Io(stencil_i18n::tr!(
+					"cli.files_hub.does_not_name_a_note",
+					path_formatted = format!("{:?}", path),
+				));
 				return self.send(conn, Reply::Failed { id, error });
 			};
 			let file = self.notes.file(&note);
@@ -1939,7 +1945,10 @@ impl State {
 			Ok(changes) => changes,
 			Err(error) => {
 				tracing::warn!(id = handle, error = %error, "file change is out of step");
-				let reason = format!("change out of step with the file: {error}");
+				let reason = stencil_i18n::tr!(
+					"cli.files_hub.change_out_of_step_with_the_file",
+					error = stencil_i18n::Arg::display(&error),
+				);
 				return self.send(conn, Reply::Refused { handle, reason });
 			},
 		};

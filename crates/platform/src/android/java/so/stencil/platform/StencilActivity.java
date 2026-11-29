@@ -165,6 +165,13 @@ public final class StencilActivity extends NativeActivity {
 
     private static native void nativeLiveUpdateAnswer(String grant, String ask, String answer);
 
+    /** Resolves a live update label on the native thread showing the update. */
+    private static native String nativeLiveText(String key, long count);
+
+    private static String liveLabel(String key, long count) {
+        return nativeLiveText("live_activity.android." + key, count);
+    }
+
     private static native void nativePushToken(String token, String error);
 
     private static native void nativePicked(
@@ -201,6 +208,8 @@ public final class StencilActivity extends NativeActivity {
     // What that request waits for: the request code of its picker's result, or
     // CAPTURE_PERMISSION while the user is asked for the camera.
     private int pickAwaits;
+    // The localized name for a result with no name from its provider.
+    private String pickName;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -268,12 +277,13 @@ public final class StencilActivity extends NativeActivity {
      * Makes {@code id} the native request a picker answers (UI thread), waiting for
      * {@code awaits}; a request still open is answered with nothing first.
      */
-    private void beginPick(long id, int awaits) {
+    private void beginPick(long id, int awaits, String name) {
         if (pickRequest != 0) {
             pickedNothing(pickRequest);
         }
         pickRequest = id;
         pickAwaits = awaits;
+        pickName = name;
     }
 
     /** Answers the open request with nothing (UI thread): no picker shows for it. */
@@ -309,8 +319,8 @@ public final class StencilActivity extends NativeActivity {
      * once read, one of a type programs don't read (HEIC) as JPEG; a request still
      * open is answered with none first.
      */
-    public void pickPhotos(long id, boolean multiple) {
-        beginPick(id, PICK_PHOTOS);
+    public void pickPhotos(long id, boolean multiple, String name) {
+        beginPick(id, PICK_PHOTOS, name);
         Intent intent;
         if (Build.VERSION.SDK_INT >= 33) {
             intent = new Intent(ACTION_PICK_IMAGES);
@@ -335,8 +345,8 @@ public final class StencilActivity extends NativeActivity {
      * permission (the pairing scanner's), and the system refuses the capture to an
      * app that declares it without holding it: the user is asked for it first.
      */
-    public void takePhoto(long id) {
-        beginPick(id, CAPTURE_PERMISSION);
+    public void takePhoto(long id, String name) {
+        beginPick(id, CAPTURE_PERMISSION, name);
         if (!getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
             endPick();
         } else if (checkSelfPermission(CAMERA_PERMISSION) == PackageManager.PERMISSION_GRANTED) {
@@ -373,8 +383,8 @@ public final class StencilActivity extends NativeActivity {
      * documents chosen come back through nativePicked as they are once read; a
      * request still open is answered with none first.
      */
-    public void pickDocuments(long id, boolean multiple, String[] extensions) {
-        beginPick(id, PICK_DOCUMENTS);
+    public void pickDocuments(long id, boolean multiple, String[] extensions, String name) {
+        beginPick(id, PICK_DOCUMENTS, name);
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -536,13 +546,14 @@ public final class StencilActivity extends NativeActivity {
             return;
         }
         final long id = pickRequest;
+        final String name = pickName;
         pickRequest = 0;
         if (request == TAKE_PHOTO) {
             revokeUriPermission(StencilCaptureProvider.uri(this),
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             final File file = StencilCaptureProvider.file(this);
             final boolean taken = result == RESULT_OK;
-            new Thread(() -> readCapture(id, file, taken), "stencil-picker").start();
+            new Thread(() -> readCapture(id, file, taken, name), "stencil-picker").start();
             return;
         }
         final ArrayList<Uri> uris = new ArrayList<>();
@@ -561,7 +572,7 @@ public final class StencilActivity extends NativeActivity {
         }
         final ContentResolver resolver = getContentResolver();
         final boolean photos = request == PICK_PHOTOS;
-        new Thread(() -> readPicked(resolver, id, uris, photos), "stencil-picker").start();
+        new Thread(() -> readPicked(resolver, id, uris, photos, name), "stencil-picker").start();
     }
 
     /**
@@ -571,7 +582,8 @@ public final class StencilActivity extends NativeActivity {
      * documents pass as they are.
      */
     private static void readPicked(
-            ContentResolver resolver, long id, ArrayList<Uri> uris, boolean photos) {
+            ContentResolver resolver, long id, ArrayList<Uri> uris, boolean photos,
+            String fallbackName) {
         ArrayList<String> names = new ArrayList<>();
         ArrayList<String> mimes = new ArrayList<>();
         ArrayList<byte[]> data = new ArrayList<>();
@@ -579,7 +591,7 @@ public final class StencilActivity extends NativeActivity {
             try {
                 String mime = resolver.getType(uri);
                 byte[] bytes = readAll(resolver, uri);
-                String name = displayName(resolver, uri, photos ? "Photo" : "Document");
+                String name = displayName(resolver, uri, fallbackName);
                 if (photos && !isPictureType(mime)) {
                     Bitmap bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
                     if (bitmap != null) {
@@ -608,7 +620,7 @@ public final class StencilActivity extends NativeActivity {
      * answer (off the UI thread), its pixels upright, and deletes the file; nothing
      * when no picture was {@code taken} or the file holds none.
      */
-    private static void readCapture(long id, File file, boolean taken) {
+    private static void readCapture(long id, File file, boolean taken, String name) {
         byte[] jpeg = null;
         if (taken) {
             try (InputStream in = new FileInputStream(file)) {
@@ -621,7 +633,7 @@ public final class StencilActivity extends NativeActivity {
         if (jpeg == null || jpeg.length == 0) {
             pickedNothing(id);
         } else {
-            nativePicked(id, new String[] {"Photo.jpg"}, new String[] {"image/jpeg"},
+            nativePicked(id, new String[] {name}, new String[] {"image/jpeg"},
                     new byte[][] {jpeg});
         }
     }
@@ -885,7 +897,7 @@ public final class StencilActivity extends NativeActivity {
      * its arguments and answer.
      */
     public int showLiveUpdate(String grant, String state, boolean alert) {
-        return LiveUpdate.show(this, grant, state, alert);
+        return LiveUpdate.show(this, grant, state, alert, StencilActivity::liveLabel);
     }
 
     /**
@@ -893,7 +905,7 @@ public final class StencilActivity extends NativeActivity {
      * its arguments.
      */
     public void endLiveUpdate(String grant, String state, long seconds) {
-        LiveUpdate.end(this, grant, state, seconds);
+        LiveUpdate.end(this, grant, state, seconds, StencilActivity::liveLabel);
     }
 
     /**
@@ -916,13 +928,14 @@ public final class StencilActivity extends NativeActivity {
     public void registerPush() {
         pushWanted = true;
         try {
-            Class.forName(PUSH_SERVICE).getDeclaredMethod("requestToken").invoke(null);
+            Class.forName(PUSH_SERVICE).getDeclaredMethod("requestToken", Context.class)
+                    .invoke(null, getApplicationContext());
         } catch (ClassNotFoundException absent) {
-            pushToken(null, "this build has no push service");
+            pushToken(null, getString(R.string.push_unavailable));
         } catch (ReflectiveOperationException error) {
             Throwable cause = error.getCause() != null ? error.getCause() : error;
             Log.w(TAG, "cannot ask for the push token", cause);
-            pushToken(null, "the push service failed: " + cause.getMessage());
+            pushToken(null, getString(R.string.push_failed, cause.getMessage()));
         }
     }
 

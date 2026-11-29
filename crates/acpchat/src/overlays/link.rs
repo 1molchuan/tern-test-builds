@@ -33,7 +33,7 @@ impl Link {
 	pub fn new(agent: &str, id: Value, message: String, url: acp::ElicitationUrlMode) -> Self {
 		let message = message.trim().to_owned();
 		let head = if message.is_empty() || device_code(&message).is_some() {
-			format!("Sign in to {agent}")
+			stencil_i18n::tr!("overlays_link.sign_in_to", agent = agent)
 		} else {
 			message.lines().next().unwrap_or_default().to_owned()
 		};
@@ -92,7 +92,7 @@ impl Link {
 						ui::text(ui::span(code).style(""))
 							.key("value")
 							.role("omp.login.code")
-							.title("Copy code")
+							.title(stencil_i18n::tr!("overlays_link.copy_code").into_owned())
 							.actions(ui::Actions::new().click("copy"))
 							.prop("href", code),
 					)
@@ -152,8 +152,8 @@ impl Overlay for Link {
 					.gap("sm")
 					.key("links")
 					.role("omp.actions")
-					.child(button("openLink", "open", url, "Open sign-in page ↗"))
-					.child(button("copyLink", "copy", "Copy the sign-in link", "Copy link")),
+					.child(button("openLink", "open", url, &stencil_i18n::tr!("overlays_link.open_sign_in_page")))
+					.child(button("copyLink", "copy", &stencil_i18n::tr!("overlays_link.copy_the_sign_in_link"), &stencil_i18n::tr!("overlays_link.copy_link"))),
 			)
 			.child(
 				ui::text(ui::span(url).style("dim").href(url))
@@ -179,7 +179,7 @@ impl Overlay for Link {
 					.child(
 						ui::spinner()
 							.key("spinner")
-							.label("Waiting for the browser…")
+							.label(stencil_i18n::tr!("overlays_link.waiting_for_the_browser").into_owned())
 							.tone("muted"),
 					),
 			);
@@ -201,9 +201,9 @@ impl Overlay for Link {
 			.key("actions")
 			.role("omp.actions")
 			.child(ui::spacer().grow(1.0).key("fill"))
-			.child(btn("cancel", "Cancel", "escape"));
+			.child(btn("cancel", &stencil_i18n::tr!("overlays_link.cancel"), "escape"));
 		if !self.answered {
-			actions = actions.child(btn("continue", "Continue", "enter").tone("accent"));
+			actions = actions.child(btn("continue", &stencil_i18n::tr!("overlays_link.continue"), "enter").tone("accent"));
 		}
 		ui::overlay()
 			.anchor(ui::Anchor::Center)

@@ -1,0 +1,209 @@
+[manifest]
+relative_path = '{field} {path} muss ein relativer Pfad innerhalb des Plugins sein'
+entry_extension = '{field} {path} muss eine .luau- oder .lua-Datei sein'
+manifest_size = 'plugin.toml ist größer als 64 KiB'
+missing_schema = 'schema fehlt'
+unsupported_schema = 'Nicht unterstütztes Schema {schema}'
+integer_schema = 'schema muss eine Ganzzahl sein'
+invalid_id = 'Ungültige ID {id} (1–32 Zeichen: Kleinbuchstaben, Ziffern und -)'
+reserved_id = 'Die Plugin-ID "tern" ist für native Blöcke reserviert'
+name_length = 'name muss 1–64 Zeichen lang sein'
+needs_entry = 'Ein Eintrag host oder window ist erforderlich'
+blocks_need_host = 'Blöcke erfordern einen host-Eintrag'
+lenses_need_host = 'Linsen erfordern einen host-Eintrag'
+invalid_block_id = 'Ungültige Block-ID {id}'
+duplicate_block_id = 'Doppelte Block-ID {id}'
+invalid_lens_id = 'Ungültige Linsen-ID {id}'
+duplicate_lens_id = 'Doppelte Linsen-ID {id}'
+lens_missing_pattern = 'Linse {id} benötigt mindestens ein Suchmuster'
+invalid_locale = '{field} {tag} muss ein gültiges Sprach-Tag sein'
+duplicate_id = 'Doppelte ID {id}'
+too_many_plugins = 'Zu viele Plugins'
+read_link = 'Verknüpfung kann nicht gelesen werden: {error}'
+relative_link = 'Verknüpfungsziel {target} ist kein absoluter Pfad'
+link_not_dir = 'Verknüpfungsziel {target} ist kein Ordner'
+no_manifest = 'plugin.toml fehlt'
+read_manifest = 'plugin.toml kann nicht gelesen werden: {error}'
+missing_entry = 'Eintrag {entry} fehlt'
+read_style = 'Stil {style} kann nicht gelesen werden: {error}'
+styles_size = 'Stile sind größer als 256 KiB'
+
+[i18n]
+relative_dir = 'tern.i18n.load_dir: {path} muss ein relativer Pfad innerhalb des Plugins sein'
+outside_package = 'tern.i18n.load_dir: {path} verweist auf einen Ort außerhalb des Plugins'
+too_many_files = 'tern.i18n.load_dir: mehr als 64 Sprachdateien'
+catalog_error = 'tern.i18n.load_dir {path}: {error}'
+invalid_locale = 'tern.i18n: ungültige Spracheinstellung {tag}'
+invalid_bytes = 'tern.i18n.number: Byteanzahl muss endlich, nicht negativ und kleiner als 2^64 sein'
+invalid_decimals = 'tern.i18n.number: höchstens 100 Nachkommastellen zulässig'
+invalid_form = 'tern.i18n.ago: form muss „compact“ oder „prose“ sein'
+invalid_list_style = 'tern.i18n.list: style muss „and“, „or“ oder „unit“ sein'
+catalog_depth = 'tern.i18n.load: Übersetzungstabellen sind zu tief verschachtelt oder enthalten zyklische Verweise'
+catalog_value = 'tern.i18n.load: {key} muss eine Zeichenfolge oder eine Tabelle sein'
+duplicate_message = 'tern.i18n.load: doppelter Nachrichteneintrag {key}'
+duplicate_locale = 'tern.i18n.load: doppelte Spracheinstellung'
+
+[vm]
+hard_slice = 'tern: Lua hat das feste Limit von {ms} ms pro Zeitscheibe überschritten'
+hook_failed = 'Plugin {plugin}: {hook} fehlgeschlagen'
+read_entry = '{path} kann nicht gelesen werden: {error}'
+paused_hook = 'tern: {hook} wird nach Überschreiten des Zeitlimits für {seconds} s pausiert'
+lua_budget = 'tern: {hook} hat das Zeitlimit von {ms} ms überschritten'
+cpu_budget = 'tern: {hook} hat das CPU-Zeitlimit von {ms} ms überschritten, einschließlich nativer Aufrufe'
+wall_budget = 'tern: {hook} hat das Laufzeitlimit von {ms} ms überschritten, einschließlich blockierter nativer Aufrufe'
+
+[host]
+worker_stopped = "Der Worker des Plugins wurde beendet"
+worker_start = "Der Worker des Plugins kann nicht gestartet werden: {error}"
+no_block = 'Blocktyp {kind} ist auf diesem Host nicht verfügbar'
+missing_block = 'Block {id} ist in plugin.toml deklariert, aber nicht mit tern.block.define definiert'
+missing_lens = 'Linse {id} ist in plugin.toml deklariert, aber nicht mit tern.lens.define definiert'
+spawn_result = 'spawn muss eine Spezifikationstabelle oder nil zurückgeben; erhalten: {kind}'
+reopen_result = 'reopen muss eine Befehlszeile oder nil zurückgeben; erhalten: {kind}'
+reopen_blank = 'reopen muss eine Befehlszeile ohne Steuerzeichen zurückgeben, die nicht leer ist und nicht nur aus Leerraum besteht'
+
+[async_api]
+vm_gone = "Die VM ist nicht mehr verfügbar"
+already_taken = "Das Ergebnis des Awaitable-Objekts wurde bereits abgerufen"
+sleep_invalid = "tern.sleep: ms muss endlich und nicht negativ sein"
+sleep_too_large = "tern.sleep: Dauer ist zu lang"
+
+[timer]
+invalid_time = "tern.timer: ms muss endlich sein"
+plugin_gone = "Das Plugin ist nicht mehr verfügbar"
+too_large = "tern.timer: ms ist zu groß"
+
+[process]
+empty_argv = '{call}: argv ist leer'
+io = '{call} {program}: {error}'
+kill_signal = 'tern.process.spawn: kill akzeptiert "terminate", "interrupt" oder "kill", nicht {signal}'
+split = '{call}: split muss "lines" oder "chunks" sein, nicht {mode}'
+run_arguments = "tern.process.run(argv, opts?, cb): ungültige Argumente"
+carly_spawn = "tern.process.spawn ist für Carly nicht verfügbar"
+unavailable = "tern.process ist unter iOS nicht verfügbar"
+stdin_closed = "tern.process.spawn: stdin des Kindprozesses ist geschlossen"
+
+[fetch]
+stopped = 'Gestoppt'
+io = 'tern.fetch {url}: {reason}'
+arguments = "tern.fetch(url, opts?, cb): ungültige Argumente"
+carly_stream = "tern.fetch: stream ist für Carly nicht verfügbar"
+invalid_url = "Keine absolute http- oder https-URL"
+
+[fs]
+io = 'tern.fs.{verb} {path}: {error}'
+invalid_bound = 'tern.fs.read: max_bytes muss eine nicht negative Ganzzahl im Wertebereich von usize sein'
+disk_file = "Datei auf einem Datenträger erwartet"
+regular_file = "Reguläre Datei erwartet, kein symbolischer Link"
+over_bound = "Datei überschreitet max_bytes"
+invalid_write_path = "tern.fs: ungültiger Schreibpfad"
+write_outside_workspace = "tern.fs: Schreibzugriff außerhalb des zulässigen Arbeitsbereichs"
+
+[vm_static]
+date_field = "Feld '{key}' fehlt in der Datumstabelle"
+no_module = "Kein Modul"
+
+[host_api]
+undeclared_block = 'tern.block.define: Block {id} ist nicht in plugin.toml deklariert'
+undeclared_lens = 'tern.lens.define: Linse {id} ist nicht in plugin.toml deklariert'
+unknown_event = 'tern.on: Unbekanntes Host-Ereignis {name} ({hooks})'
+require_function = '{api}: {id}: `{name}` muss eine Funktion sein'
+block_feature = 'tern.block.define: {id}: Unbekannte Funktion {name} ({choices})'
+block_mode = 'tern.block.define: {id}: Unbekannter Modus {name} ({choices})'
+block_chat = 'tern.block.define: {id}: `chat` muss ein boolescher Wert sein, nicht {kind}'
+block_font = 'tern.block.define: {id}: Unbekannte Schriftart {name} ({choices})'
+status = 'cx:status: {error}'
+unknown_state = 'Unbekannter Zustand {state} ({choices})'
+unknown_kind = 'Unbekannter Typ {kind} ({choices})'
+progress = 'Fortschritt {progress} liegt außerhalb des Bereichs von 0 bis 100'
+status_size = 'msg ist {bytes} Byte groß und überschreitet das Limit von {limit} Byte'
+refresh_from_formatter = "tern.chrome.refresh: Aufruf nicht aus einem Formatierer"
+frame_list = "cx:frame: ops muss eine Liste sein"
+status_multiline = "msg muss aus einer Zeile ohne Steuerzeichen bestehen"
+
+[canvas]
+string_field = 'Canvas-Feld {key} muss eine Zeichenfolge sein'
+state_field = 'Im Canvas-Zustand fehlt {key}'
+invalid_path = 'Ungültiger Canvas-Pfad {path}'
+unknown_path = 'Unbekannter Canvas-Pfad {path}'
+unknown_parent = 'Unbekanntes übergeordnetes Canvas-Element in {path}'
+unknown_kind = 'Unbekannter Canvas-Typ {kind}'
+unsupported_kind = 'Canvas-Typ {kind} wird nicht unterstützt'
+missing_view = 'Canvas hat keine Ansicht, die aktualisiert werden kann'
+replacement_node = 'Das Ersatzelement im Canvas muss ein Knoten sein'
+props_table = 'Canvas-Feld props muss eine Tabelle sein'
+change_size = "Canvas-Änderung überschreitet 256 KiB"
+change_md_and_view = "Eine Canvas-Änderung darf nicht sowohl md als auch view enthalten"
+state_version = "Nicht unterstützte Version des Canvas-Zustands"
+owner_mismatch = "Canvas-Eigentümer stimmt nicht überein"
+root_key = "Der Canvas-Wurzelschlüssel __canvas ist reserviert"
+set_null = "Zum Entfernen mit Canvas-set false statt null verwenden"
+owner_id = "Der Canvas-Eigentümer muss eine Plugin-ID oder carly sein"
+title_limit = "Der Canvas-Titel überschreitet 80 Zeichen"
+about_limit = "Die Canvas-Beschreibung überschreitet 2000 Zeichen"
+node_limit = "Canvas enthält mehr als 2000 Knoten"
+depth_limit = "Canvas überschreitet die maximale Tiefe von 32"
+empty_path = "Leerer Canvas-Pfad"
+change_table = "Eine Canvas-Änderung muss eine Tabelle sein"
+missing_owner = "Der Canvas-Eigentümer ist erforderlich"
+set_table = "Canvas-Feld set muss eine Tabelle mit Pfaden sein"
+missing_kind = "Ein Canvas-Knoten benötigt k als Zeichenfolge"
+parent_node = "Das übergeordnete Canvas-Element ist kein Knoten"
+children_list = "Untergeordnete Canvas-Elemente müssen als Liste angegeben werden"
+
+[widget]
+id = 'tern.chrome.widget: Ungültige ID `{id}` (ein Kleinbuchstabe, gefolgt von bis zu 31 Kleinbuchstaben, Ziffern oder `-`)'
+spec = 'tern.chrome.widget `{id}`: {reason}'
+icon = 'Unbekanntes Symbol `{name}`'
+style = 'Unbekannter Stil `{style}` (text, bar, ring oder graph)'
+view_field = "`{key}` einer Widget-Ansicht ist {kind}"
+string = 'eine Zeichenfolge'
+number = 'eine Zahl'
+numbers = 'eine Liste von Zahlen'
+rows = 'eine Liste von Zeilen'
+no_name = "Kein Name"
+no_render = "Keine render-Funktion"
+no_styles = "Keine Stile"
+render_table = "Die render-Funktion eines Widgets gibt eine Ansichtstabelle oder nil zurück"
+view_text = "`text` einer Widget-Ansicht ist eine Zeichenfolge"
+
+[base64]
+decode = 'tern.base64.decode: {reason}'
+
+[json]
+at_path = '{path}: {error}'
+cyclic = '{path}: Zyklische Tabelle'
+value_kind = 'Ein Wert vom Typ {kind} kann nicht als JSON kodiert werden'
+key_kind = 'Ein Schlüssel vom Typ {kind} kann nicht als JSON kodiert werden'
+number = '{number} kann nicht als JSON kodiert werden'
+nested_at_path = '{path}: Tabellen mit dieser Verschachtelungstiefe können nicht als JSON kodiert werden'
+nested = 'Tabellen mit dieser Verschachtelungstiefe oder mit zyklischen Verweisen können nicht als JSON kodiert werden'
+decode = 'tern.json.decode: {error}'
+
+[parse]
+error = 'tern.parse.{function}: {message}'
+string = '{arg}: String erwartet, {kind} erhalten'
+lines = 'lines: Liste von Strings erwartet, {kind} erhalten'
+
+[ui]
+error = "tern.ui.{function}: {message}"
+expected = "{arg}: Erwartet: {want}; erhalten: {kind}"
+cwd = "opts.cwd: Ordnerpfad erwartet, {cwd} erhalten"
+whole = "{arg}: Ganzzahl im Bereich {min}..={max} erwartet, {n} erhalten"
+span = "{arg}: Span erwartet (eine Tabelle mit einem String `t`)"
+node_list = "{arg}: Liste von Knoten erwartet, einzelnen Knoten erhalten (in {{}} einschließen)"
+node = "{arg}: Knoten erwartet (eine Tabelle mit einem String `k`)"
+one_of = "{arg}: Einer der Werte {names} erwartet, {value} erhalten"
+align = "{arg}: Unbekannter Wert für align: {value} (start|center|end)"
+truncate = "{arg}: Unbekannter Wert für truncate: {value} (end|start|middle)"
+severity = "{arg}: Unbekannter Schweregrad: {value} (error|warning|note|help)"
+boolean = "ein boolescher Wert"
+table = "eine Tabelle"
+list = "eine Liste"
+string = "eine Zeichenfolge"
+number = "eine Zahl"
+props = "eine Tabelle mit Props"
+span_or_string = "ein Span oder ein String"
+boolean_or_reason = "ein boolescher Wert oder eine Begründung als String"
+pair = "{arg}: Paar {{a, b}} erwartet, {kind} erhalten"
+triple = "{arg}: Tripel {{message, line, code}} erwartet, {kind} erhalten"

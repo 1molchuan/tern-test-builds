@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "تعذّر تشغيل خادم بروتوكول اختبار الأداء"
+serving = "البروتوكول {protocol} يستمع على udp ‏{bound}؛ للإيقاف اضغط Ctrl-C"
+udp_way = "يجب أن يحدّد {flag} طريقة اتصال من نوع {scheme}"
+
+[cli]
+bind = "تعذّر ربط العقدة بعنوان محلي"
+cause = "  السبب: {error}"
+cold_connects = "عدد الاتصالات دون تهيئة مسبقة بالعقدة {node} عبر {way}: {samples}"
+connect = "تعذّر الاتصال بالخادم"
+echoes = "عدد ردود الصدى عبر اتصال واحد: {samples}"
+field_help = "قيمة WAY هي {udp} أو {relay} (تُفسَّر القيمة القديمة {iroh} على أنها {relay}). العميل الذي يتصل عبر\n{relay} دون {relay_flag} يستخدم وسيط Stencil؛ ويثبّت {ca_flag} شهادة DER أو PEM بدلًا من\nمخزن الثقة في نظام التشغيل؛ وعنوان الوسيط {http} (وسيط اختبار) يستخدم اتصالًا غير مشفّر.\nيمنح {name_flag} العملية اسمًا يستخدمه دليل التشغيل لإنهائها، ويُستخدم الاسم أيضًا لتسمية أسطر مخرجات الصف."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "يجب ألا تقل قيمة {flag} عن 1"
+key = "تعذّر إنشاء مفتاح العقدة أو تحميله"
+needs_value = "يتطلب الخيار {flag} قيمة"
+no_command = "لم يُحدَّد أي أمر"
+one_of = "يأخذ {flag} إحدى القيم التالية: {choices}"
+receive_bytes = "عدد البايتات المستلَمة من الخادم عبر تدفّق واحد: {bytes}"
+required = "يتطلّب {command} الخيار {flag}"
+runtime = "تعذّر بدء بيئة التشغيل: {error}"
+send_bytes = "{bytes} بايت عبر تدفق واحد"
+stream = "تعذّر فتح تدفق"
+unexpected = "{flag} غير متوقع"
+unknown_command = "أمر غير معروف: {command}"
+unknown_flag = "خيار غير معروف: {flag}"
+usage = "الاستخدام:"
+
+[cli.field]
+alpns = "قيمة {flag} من 1 إلى {maximum}"
+blob_interval = "يجب أن تكون قيمة {flag} أكبر من 0"
+cert_file = "تعذّرت قراءة الشهادة {path} أو كتابتها"
+cert_pem = "لا توجد شهادة في {path}"
+frame_limit = "حجم الإطار لا يتجاوز {size} بايت"
+link_down = "لم يُنشأ الرابط خلال {duration}"
+listen = "تعذّر تقديم خدمة عبر بروتوكول"
+metrics = "تعذّرت كتابة ملف المقاييس"
+no_peers = "لا يوجد نظراء"
+only_none = "{flag} {value}: لا يُقبل سوى {none}"
+pause = "يجب أن ينتهي التوقف المؤقت قبل {flag}"
+peer_no_way = "لا يوجد مسار إلى {node}"
+peers_file = "تعذّرت قراءة ملف النظراء {path}"
+proxy_bind = "تعذّر ربط الخادم الوكيل بالعنوان"
+relay = "تعذّر تشغيل مُرحّل UDP"
+send_bytes = "{bytes} بايت عبر تدفق واحد، لمدة لا تتجاوز {limit}"
+silent = "لم يصل شيء عبر الرابط خلال {duration}"
+stdout = "تعذّرت الكتابة إلى المخرج القياسي"
+task = "فشل أحد القياسات"
+tried = "  جرت محاولة استخدام {way}: {error}"
+
+[connect]
+busy = "النظير مشغول على {alpn}"
+closed = "هذه العقدة متوقفة"
+no_protocol = "النظير لا يدعم {alpn}"
+no_ways = "لا يوجد مسار معروف إلى العقدة"
+not_serving = "النظير لا يقدّم خدمة عبر {alpn} حاليًا"
+refused = "رفض النظير الاتصال: {reason}"
+unreachable = "تعذّر الوصول عبر المسارات التي جُرّبت ({count})"
+
+[frame]
+too_large = "الإطار أكبر من الحد المسموح"
+
+[join]
+denied = "رفضت الوجهة الطلب: {reason}"
+exporter = "لا تتوفر آلية تصدير مفاتيح TLS على الاتصال"
+malformed = "أرسلت الوجهة رسالة غير سليمة البنية"
+sign = "تعذّر التوقيع بالمفتاح"
+stream = "فشل تدفق الانضمام"
+unexpected = "ردّت الوجهة في غير دورها"
+
+[listen]
+already_claimed = "يتولّى مستمع نشط بالفعل تقديم الخدمة عبر هذا البروتوكول"
+closed = "العقدة متوقفة"
+not_declared = "لم يُعلَن عن البروتوكول عند ربط العقدة"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "معرّف عقدة: 64 خانة سداسية عشرية أو 32 بايت"
+invalid_encoding = "ليس معرّف عقدة (64 خانة سداسية عشرية أو 52 محرف base32)"
+invalid_key = "ليس معرّف عقدة (لا يوجد مفتاح Ed25519 عام)"
+not_ed25519 = "ليس مفتاح Ed25519"
+
+[parse_way]
+expected = "مسار: {udp} أو {relay}"
+invalid = "يجب أن يكون المسار {udp} أو {relay}"
+invalid_host = "ليس مضيفًا صالحًا (يوضع عنوان IPv6 بين قوسين مربعين)"
+invalid_port = "ليس منفذًا صالحًا"
+iroh_id = "ما بعد {prefix} ليس معرّف عقدة"
+no_host = "لا يوجد مضيف قبل المنفذ"
+no_port = "لا يوجد منفذ بعد المضيف"
+zero_port = "لا يمكن الاتصال بالمنفذ 0"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} ليست بصمة من نوع {prefix}"
+no_file_name = "مسار ملف المضيفين المعروفين لا يتضمن اسم ملف"
+not_directory = "{path} ليس مجلدًا"
+not_regular = "{path} ليس ملفًا عاديًا"
+owned_by_other = "مملوك لمستخدم آخر"
+owned_by_uid = "مملوك للمستخدم ذي المعرّف uid {uid}"
+writable_by_others = "يمكن للآخرين الكتابة إليه (وضع الأذونات {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "سياسة الوصول ({rules})"
+missing = "{path} (غير موجود: تُرفض جميع محاولات تسجيل الدخول)"
+no_rules = "لا توجد قواعد {directive}: تُرفض جميع محاولات تسجيل الدخول"
+one_rule = "قاعدة {directive} واحدة"
+own_keys = "السياسة المضمّنة لوضع المستخدم (أي مفتاح في ملفك {file})"
+rules = "عدد قواعد {directive}: {count}"
+
+[proxy]
+invalid = "لا يحدّد {var} عنوان URL لخادم وكيل"
+scheme = "{var}={proxy}: لا تُدعم إلا الخوادم الوكيلة من نوع {http} أو {https}"
+
+[relay]
+bad_url = "عنوان URL للمُرحّل {url} لا يستخدم {https} (أو {http} لمُرحّل اختباري)"
+broken = "انقطع الرابط مع المُرحّل"
+closed = "أغلق المُرحّل الرابط ({reason})"
+ended = "أنهى المُرحّل الرابط"
+https_proxy = "يستخدم الخادم الوكيل {proxy} بروتوكول {https}؛ لا يمكن تمرير رابط المُرحّل إلا عبر خادم وكيل يستخدم {http}"
+no_id = "يتطلب المسار عبر المُرحّل معرّف العقدة المقصودة"
+no_peer = "لا يوجد رابط بين العقدة {node} والمُرحّل"
+no_relay = "لا يوجد مُرحّل لهذه العقدة"
+protocol = "خالف المُرحّل البروتوكول"
+proxy = "رفض الخادم الوكيل إنشاء النفق: {status}"
+proxy_no_answer = "لا ردّ"
+proxy_setting = "لا يمكن استخدام إعداد الخادم الوكيل"
+timeout = "لم يردّ المُرحّل خلال {duration}"
+tls = "فشلت مصافحة TLS مع المُرحّل"
+unreachable = "تعذّر الوصول إلى {at}"
+untrusted = "شهادة المُرحّل غير موثوق بها (هل يفحص الخادم الوكيل حركة TLS من دون تثبيت شهادته الجذرية؟)"
+upgrade = "رفض المُرحّل الترقية إلى WebSocket"
+
+[relay_frame]
+bad_body = "محتوى إطار المُرحّل من النوع {kind} غير سليم البنية"
+truncated = "يتجاوز إطار الترحيل نهاية رسالته"
+
+[relay_hint]
+proxy = "هل تستخدم وكيل HTTP؟ اضبط {https_proxy} (و{no_proxy}) للخدمة"
+trust = "هل تستخدم وكيلًا يفحص TLS (مثل Zscaler)؟ ثبّت شهادته الجذرية في مخزن الثقة بالنظام (سلسلة مفاتيح النظام على macOS)"
+
+[ssh]
+encrypted = "مشفّر؛ أضفه إلى {agent}"
+no_agent = "لا يوجد {agent} ({socket} غير مضبوط أو {config})"
+security_key = "يوقّع مفتاح الأمان عبر {agent}؛ أضفه إليه"
+short_rsa = "مفتاح RSA بطول {bits} بت (الحد الأدنى {minimum} بت)"
+signature = "أعاد ssh-agent توقيع {algorithm} غير قابل للاستخدام"
+unreadable = "تعذّرت قراءة المفتاح العام: {error}"
+unsupported = "مفاتيح {algorithm} غير مدعومة"
+
+[ssh_agent]
+malformed = "رسالة ssh-agent غير سليمة"
+refused = "رفض الوكيل التوقيع"
+too_large = "الرسالة أكبر من الحد المسموح"
+
+[tailscale]
+json = "JSON غير سليم ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "استجابة غير سليمة: {head}"
+no_json = "لا تتضمن الاستجابة JSON: {head}"
+no_principal = "ليس للنظير اسم تسجيل دخول ولا وسم"
+not_installed = "‏tailscale غير مثبّت (لا تتوفر LocalAPI ولا CLI)"
+timeout = "انتهت مهلة tailscale"
+too_large = "الاستجابة أكبر من الحد المسموح"
+
+[tls]
+no_exporter = "لا تتوفر مادة مفاتيح لهذا الاتصال"
+
+[way]
+connect = "تعذّر بدء الاتصال"
+connection = "فشل الاتصال"
+no_address = "لا يوجد عنوان"
+relay = "تعذّر على المرحّل الوصول إلى العقدة"
+resolve = "تعذّر تحديد عنوان {host}"
+timeout = "لم تصل استجابة خلال {duration}"
+tls = "تعذّر إنشاء تهيئة TLS"
+wrong_key = "المفتاح الموجود هو {seen}، وليس مفتاح العقدة {expected}"

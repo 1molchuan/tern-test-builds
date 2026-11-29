@@ -11,6 +11,7 @@
 
 pub mod view;
 
+use stencil_i18n::tr;
 use stencil_math::{Mat4, Vec3};
 use stencil_ui::{
 	Document,
@@ -58,35 +59,35 @@ impl Layer {
 	pub fn reasons(&self) -> String {
 		let mut out = Vec::new();
 		if self.opacity < 1.0 {
-			out.push("opacity");
+			out.push(tr!("layers.reason_opacity"));
 		}
 		if self.transform.is_some() {
-			out.push("transform");
+			out.push(tr!("layers.reason_transform"));
 		}
 		if self.clip.is_some() || self.shape {
-			out.push("clip");
+			out.push(tr!("layers.reason_clip"));
 		}
 		if self.mask.is_some() {
-			out.push("mask");
+			out.push(tr!("layers.reason_mask"));
 		}
 		if !self.filters.is_empty() {
-			out.push("filter");
+			out.push(tr!("layers.reason_filter"));
 		}
 		if !self.backdrop.is_empty() {
-			out.push("backdrop");
+			out.push(tr!("layers.reason_backdrop"));
 		}
 		if self.blend != "Normal" {
-			out.push("blend");
+			out.push(tr!("layers.reason_blend"));
 		}
 		if out.is_empty() {
-			out.push("group");
+			out.push(tr!("layers.reason_group"));
 		}
 		out.join(" · ")
 	}
 
 	/// `rect` as a highlight label (`Layer 3 · opacity`).
 	pub fn label(&self, index: usize) -> String {
-		format!("Layer {} · {}", index + 1, self.reasons())
+		tr!("layers.named_reasons", number = index + 1, reasons = self.reasons())
 	}
 }
 

@@ -39,13 +39,13 @@ const ENVELOPE_VERSION: u64 = 2;
 #[derive(Debug, thiserror::Error)]
 pub enum StxError {
 	/// Not JSON.
-	#[error("malformed canvas file: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.stx", error = _0.to_string()))]
 	Json(#[from] serde_json::Error),
 	/// JSON, but not a canvas either engine wrote.
-	#[error("not a Stencil canvas file")]
+	#[error("{}", stencil_i18n::tr!("error.not_stx"))]
 	Unrecognized,
 	/// A canvas file from a version newer than any engine this reads.
-	#[error("canvas file version {0} is newer than this version reads")]
+	#[error("{}", stencil_i18n::tr!("error.stx_version", version = *_0))]
 	Version(u64),
 }
 

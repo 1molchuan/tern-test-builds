@@ -191,7 +191,7 @@ impl Portal {
 		.map_err(|e| {
 			Failure::new(
 				FailureKind::Unsupported,
-				format!("Cannot reach the desktop session's D-Bus: {e}"),
+				stencil_i18n::tr!("portal.dbus_unreachable", error = stencil_i18n::Arg::display(&e)),
 			)
 		})?;
 		let sender = conn
@@ -203,13 +203,23 @@ impl Portal {
 			.path_namespace(PATH)
 			.build()
 			.and_then(|rule| wait(MessageStream::for_match_rule(rule, &conn, NonZeroUsize::new(1024))))
-			.map_err(|e| portal_error("cannot watch the desktop portal", &e))?;
+			.map_err(|e| {
+				Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!("portal.watch", error = stencil_i18n::Arg::display(&e)),
+				)
+			})?;
 		let (responses_tx, responses) = flume::unbounded();
 		let session = Arc::new(OnceLock::new());
 		let watched = session.clone();
 		let signals = stencil_thread::Builder::new("stencil-screen-portal", Qos::User)
 			.spawn(move || route(messages, &responses_tx, &watched, &status, &chores))
-			.map_err(|e| Failure::new(FailureKind::Other, format!("Cannot start a thread: {e}")))?;
+			.map_err(|e| {
+				Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!("capture.thread_start", error = stencil_i18n::Arg::display(&e)),
+				)
+			})?;
 		let signals = Mutex::new(Some(signals));
 		Ok(Self { conn, sender, responses, session, signals })
 	}
@@ -221,10 +231,7 @@ impl Portal {
 	/// [`FailureKind::Unsupported`] without the `ScreenCast` interface.
 	pub fn plan(&self) -> Result<Plan, Failure> {
 		let screen_cast = self.version(SCREEN_CAST).ok_or_else(|| {
-			Failure::new(
-				FailureKind::Unsupported,
-				"This host's desktop portal cannot share its screen (no ScreenCast portal)",
-			)
+			Failure::new(FailureKind::Unsupported, stencil_i18n::tr!("portal.no_screencast"))
 		})?;
 		let remote = self.version(REMOTE_DESKTOP);
 		let clipboard = remote.is_some() && self.version(CLIPBOARD).is_some();
@@ -322,7 +329,7 @@ impl Portal {
 		let stream = *started
 			.streams
 			.first()
-			.ok_or_else(|| Failure::new(FailureKind::Other, "The desktop portal shared no screen"))?;
+			.ok_or_else(|| Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.no_screen")))?;
 		Ok(Session {
 			path,
 			stream,
@@ -340,9 +347,8 @@ impl Portal {
 			("session_handle_token", Variant::from(session_token.as_str())),
 		]);
 		let created = self.request(iface, "CreateSession", &token, &(options,))?;
-		let path = session_handle(&created).ok_or_else(|| {
-			Failure::new(FailureKind::Other, "The desktop portal created no session")
-		})?;
+		let path = session_handle(&created)
+			.ok_or_else(|| Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.no_session")))?;
 		let _ = self.session.set(path.clone());
 		Ok(path)
 	}
@@ -351,11 +357,18 @@ impl Portal {
 	pub fn pipewire_remote(&self, session: &OwnedObjectPath) -> Result<OwnedFd, Failure> {
 		let reply = self
 			.call(PATH, SCREEN_CAST, "OpenPipeWireRemote", &(session, options()))
-			.map_err(|e| portal_error("cannot open the screen's PipeWire stream", &e))?;
-		let fd: zbus::OwnedFd = reply
-			.body()
-			.deserialize()
-			.map_err(|e| portal_error("cannot open the screen's PipeWire stream", &e))?;
+			.map_err(|e| {
+				Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!("portal.open_stream", error = stencil_i18n::Arg::display(&e)),
+				)
+			})?;
+		let fd: zbus::OwnedFd = reply.body().deserialize().map_err(|e| {
+			Failure::new(
+				FailureKind::Other,
+				stencil_i18n::tr!("portal.open_stream", error = stencil_i18n::Arg::display(&e)),
+			)
+		})?;
 		Ok(fd.into())
 	}
 
@@ -374,7 +387,12 @@ impl Portal {
 		self
 			.call(PATH, CLIPBOARD, "SetSelection", &(session, options))
 			.map(drop)
-			.map_err(|e| portal_error("cannot set the host's clipboard", &e))
+			.map_err(|e| {
+				Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!("portal.set_clipboard", error = stencil_i18n::Arg::display(&e)),
+				)
+			})
 	}
 
 	/// A clone of the connection, for the chores thread.
@@ -431,7 +449,7 @@ impl Portal {
 		let handle: OwnedObjectPath = self
 			.call(PATH, iface, method, body)
 			.and_then(|reply| reply.body().deserialize())
-			.map_err(|e| portal_error(&format!("{method} failed"), &e))?;
+			.map_err(|e| request_error(method, &e))?;
 		let deadline = Instant::now() + ANSWER_TIMEOUT;
 		loop {
 			let left = deadline.saturating_duration_since(Instant::now());
@@ -439,7 +457,7 @@ impl Portal {
 				Ok(response) if response.code == SESSION_CLOSED => {
 					return Err(Failure::new(
 						FailureKind::DisplayGone,
-						"Screen sharing ended on the host",
+						stencil_i18n::tr!("portal.ended"),
 					));
 				},
 				Ok(response)
@@ -454,14 +472,11 @@ impl Portal {
 					let _ = send(&self.conn, handle.as_str(), REQUEST, "Close", &());
 					return Err(Failure::new(
 						FailureKind::CapturePermission,
-						"Nobody answered the screen sharing dialog on the host",
+						stencil_i18n::tr!("portal.timeout"),
 					));
 				},
 				Err(_) => {
-					return Err(Failure::new(
-						FailureKind::Other,
-						"The connection to the desktop portal closed",
-					));
+					return Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.closed")));
 				},
 			}
 		}
@@ -499,7 +514,12 @@ where
 {
 	wait(conn.call_method(Some(DESTINATION), PATH, Some(REMOTE_DESKTOP), method, body))
 		.map(drop)
-		.map_err(|e| portal_error("cannot send input to the desktop portal", &e))
+		.map_err(|e| {
+			Failure::new(
+				FailureKind::Other,
+				stencil_i18n::tr!("portal.send_input", error = stencil_i18n::Arg::display(&e)),
+			)
+		})
 }
 
 /// Calls the portal's `method` on `path` without waiting for an answer.
@@ -636,13 +656,10 @@ fn persist_options<'a>(options: &mut HashMap<&str, Variant<'a>>, restore: Option
 fn answer(method: &str, code: u32, results: Results) -> Result<Results, Failure> {
 	match code {
 		0 => Ok(results),
-		1 => Err(Failure::new(
-			FailureKind::CapturePermission,
-			"Screen sharing was declined on the host",
-		)),
+		1 => Err(Failure::new(FailureKind::CapturePermission, stencil_i18n::tr!("portal.declined"))),
 		_ => Err(Failure::new(
 			FailureKind::Other,
-			format!("The desktop portal ended the screen sharing request ({method})"),
+			stencil_i18n::tr!("portal.request_ended", method = method),
 		)),
 	}
 }
@@ -656,12 +673,15 @@ fn view_only_instead(failure: &Failure) -> bool {
 }
 
 /// A portal call's error, for people.
-fn portal_error(what: &str, error: &dyn std::fmt::Display) -> Failure {
-	let mut what = what.to_owned();
-	if let Some(first) = what.get_mut(..1) {
-		first.make_ascii_uppercase();
-	}
-	Failure::new(FailureKind::Other, format!("{what}: {error}"))
+fn request_error(method: &str, error: &impl std::fmt::Display) -> Failure {
+	Failure::new(
+		FailureKind::Other,
+		stencil_i18n::tr!(
+			"portal.request_failed",
+			method = method,
+			error = stencil_i18n::Arg::display(error)
+		),
+	)
 }
 
 /// The value inside any variants wrapping `value`.
@@ -896,12 +916,12 @@ mod tests {
 		// backend lacks `org.freedesktop.impl.portal.RemoteDesktop`.
 		let ended = answer("CreateSession", 2, Results::new()).expect_err("ended");
 		assert!(view_only_instead(&ended));
-		let failed = portal_error("CreateSession failed", &"No such interface");
+		let failed = request_error("CreateSession", &"No such interface");
 		assert!(view_only_instead(&failed));
 		// The host's own answers stand.
 		let declined = answer("CreateSession", 1, Results::new()).expect_err("declined");
 		assert!(!view_only_instead(&declined));
-		let gone = Failure::new(FailureKind::DisplayGone, "Screen sharing ended on the host");
+		let gone = Failure::new(FailureKind::DisplayGone, stencil_i18n::tr!("portal.ended"));
 		assert!(!view_only_instead(&gone));
 	}
 

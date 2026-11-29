@@ -665,7 +665,7 @@ impl<A: HasUi> NodeViews<A> for KitNodeViews<'_, A> {
 					&& let Some(head) = child_with(ui, dom, "code-head")
 					&& let Some(&label) = ui.children(head).first()
 				{
-					ui.set_text(label, "text");
+					ui.set_text(label, &stencil_i18n::tr!("markdown_language.plain_chip"));
 				}
 				self.kit.drawn.insert(dom, Drawn::Code);
 			},

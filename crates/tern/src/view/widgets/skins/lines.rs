@@ -13,6 +13,7 @@
 //! narrow, fixed shape. A pane without a terminal (an image or model block)
 //! shows what the generic face says of it, and an empty scrollback nothing.
 
+use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use stencil_tern_icons::Icon;
@@ -29,9 +30,9 @@ use crate::{
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "rail", label: "Rail" },
-	StyleDef { word: "count", label: "Count" },
-	StyleDef { word: "commands", label: "Commands" },
+	StyleDef { word: "rail", label: "widgets.skins_lines.rail" },
+	StyleDef { word: "count", label: "widgets.skins_lines.count" },
+	StyleDef { word: "commands", label: "widgets.skins_lines.commands" },
 	Style::Text.def(),
 ];
 
@@ -203,10 +204,13 @@ fn rail(k: &Kept) -> Vec<El> {
 /// The text: how many lines, in the room of the most it keeps.
 fn text(k: &Kept) -> Vec<El> {
 	let lines = match k.lines {
-		1 => String::from("1 line"),
-		n => format!("{n} lines"),
+		1 => tr!("widgets.skins_lines.label_1_line").into_owned(),
+		n => tr!("widgets.skins_lines.lines_2", n = stencil_i18n::Arg::display(&n)),
 	};
-	vec![reading("wg-lines-t", lines, format!("{} lines", k.limit))]
+	vec![reading("wg-lines-t", lines, tr!(
+		"widgets.skins_lines.lines",
+		value = stencil_i18n::Arg::display(&k.limit),
+	))]
 }
 
 /// The count: the list icon, the compact count, and how far back the view
@@ -253,7 +257,11 @@ fn commands(k: &Kept) -> Vec<El> {
 /// commands.
 fn title(k: &Kept) -> String {
 	let mut t =
-		format!("Scrollback: {} {}", grouped(k.lines), if k.lines == 1 { "line" } else { "lines" });
+		tr!(
+			"widgets.skins_lines.scrollback",
+			value1 = stencil_i18n::Arg::display(&(grouped(k.lines))),
+			value2 = stencil_i18n::Arg::display(&(if k.lines == 1 { "line" } else { "lines" })),
+		);
 	if k.lines >= k.limit {
 		let _ = write!(t, ", full at {} (the oldest go)", grouped(k.limit));
 	} else {
@@ -291,10 +299,21 @@ fn title(k: &Kept) -> String {
 fn compact(n: usize) -> String {
 	match n {
 		0..1_000 => n.to_string(),
-		1_000..10_000 => format!("{}.{}k", n / 1_000, n % 1_000 / 100),
-		10_000..1_000_000 => format!("{}k", n / 1_000),
-		1_000_000..10_000_000 => format!("{}.{}M", n / 1_000_000, n % 1_000_000 / 100_000),
-		_ => format!("{}M", n / 1_000_000),
+		1_000..10_000 => tr!(
+			"widgets.skins_lines.k_2",
+			value1 = stencil_i18n::Arg::display(&(n / 1_000)),
+			value2 = stencil_i18n::Arg::display(&(n % 1_000 / 100)),
+		),
+		10_000..1_000_000 => tr!(
+			"widgets.skins_lines.k",
+			value = stencil_i18n::Arg::display(&(n / 1_000)),
+		),
+		1_000_000..10_000_000 => tr!(
+			"widgets.skins_lines.m_2",
+			value1 = stencil_i18n::Arg::display(&(n / 1_000_000)),
+			value2 = stencil_i18n::Arg::display(&(n % 1_000_000 / 100_000)),
+		),
+		_ => tr!("widgets.skins_lines.m", value = stencil_i18n::Arg::display(&(n / 1_000_000))),
 	}
 }
 

@@ -208,7 +208,7 @@ impl Sheet {
 pub(super) fn withdrawn_error() -> RpcError {
 	RpcError {
 		code:    RpcError::REQUEST_CANCELLED,
-		message: "Request cancelled".to_owned(),
+		message: stencil_i18n::tr!("app_requests.request_cancelled").into_owned(),
 		data:    None,
 	}
 }

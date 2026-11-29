@@ -326,12 +326,7 @@ impl Task for Decode {
 					};
 					let pixels = u64::from(info.width) * u64::from(info.height);
 					if pixels > IMAGE_PIXELS {
-						let detail = format!(
-							"{} × {} px is over the {}-megapixel limit",
-							info.width,
-							info.height,
-							IMAGE_PIXELS / 1_000_000
-						);
+						let detail = stencil_i18n::tr!("media_image.megapixel_limit", width = info.width, height = info.height, limit = IMAGE_PIXELS / 1_000_000);
 						out.push(Decoded::Failed(failure(
 							FailureKind::TooLarge(self.bytes.len() as u64),
 							detail,

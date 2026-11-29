@@ -27,6 +27,7 @@
 //! `PgDn` move a page and ⏎ moves focus into the inspector (Esc there comes
 //! back). Esc in the search field closes it, focus returning to the list.
 
+use stencil_i18n::tr;
 use std::{
 	cell::Cell,
 	path::{Path, PathBuf},
@@ -506,14 +507,14 @@ impl Chip {
 		};
 		match self.kind {
 			ChipKind::Local if self.remotes.is_empty() => {
-				format!("{} — double-click to check out", self.name)
+				tr!("git.graph.value_double_click_to_check_out", value = &self.name)
 			},
-			ChipKind::Local => format!("{} · {} — double-click to check out", self.name, remotes()),
-			ChipKind::Remote => format!("{} — double-click to check out", remotes()),
-			ChipKind::Tag => format!("Tag {} — double-click to check out", self.name),
-			ChipKind::Worktree => format!("Worktree {} — double-click to open", self.name),
-			ChipKind::Checkout => format!("ovnfs checkout {} — double-click to open", self.name),
-			ChipKind::Detached => String::from("Detached HEAD"),
+			ChipKind::Local => tr!("git.graph.value_value2_double_click_to_check", value = &self.name, value2 = remotes()),
+			ChipKind::Remote => tr!("git.graph.value_double_click_to_check_out", value = remotes()),
+			ChipKind::Tag => tr!("git.graph.tag_value_double_click_to_check", value = &self.name),
+			ChipKind::Worktree => tr!("git.graph.worktree_value_double_click_to_open", value = &self.name),
+			ChipKind::Checkout => tr!("git.graph.ovnfs_checkout_value_double_click_to", value = &self.name),
+			ChipKind::Detached => tr!("git.graph.detached_head").into_owned(),
 		}
 	}
 
@@ -613,7 +614,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 		<div class="kg">
 			<div class="kg-search">
 				<i:search/>
-				<input ref=input placeholder="Search commits by message, author or SHA" autocomplete="off" spellcheck="false"
+				<input ref=input placeholder={tr!("git.graph.search_commits_by_message_author_or")} autocomplete="off" spellcheck="false"
 					on:input={move |app: &mut Tern, ev| {
 						let q = app.ui.input_value(ev.target).to_owned();
 						super::with_repo(app, id, |repo, _| repo.set_search(&q));
@@ -621,24 +622,24 @@ pub fn mount(app: &mut Tern, id: u64) {
 					}}
 					on:keydown={move |app: &mut Tern, ev| search_key(app, id, ev)}/>
 				<span ref=count class="kg-count"/>
-				<button class="icon-btn" title={super::spelled("Previous match", "shift+enter")} aria-label="Previous match"
+				<button class="icon-btn" title={super::spelled(&tr!("git.graph.previous_match"), "shift+enter")} aria-label={tr!("git.graph.previous_match")}
 					on:click={move |app: &mut Tern, _| step_search(app, id, -1)}><i:chev-up/></button>
-				<button class="icon-btn" title={super::spelled("Next match", "enter")} aria-label="Next match"
+				<button class="icon-btn" title={super::spelled(&tr!("git.graph.next_match"), "enter")} aria-label={tr!("git.graph.next_match")}
 					on:click={move |app: &mut Tern, _| step_search(app, id, 1)}><i:chev/></button>
-				<button class="icon-btn" title="Close  esc" aria-label="Close search"
+				<button class="icon-btn" title={tr!("git.graph.close_esc")} aria-label={tr!("git.graph.close_search")}
 					on:click={move |app: &mut Tern, _| close_search(app, id)}><i:x/></button>
 			</div>
 			<div class="kg-head">
 				<div ref=track class="kg-track">
-					<div class="kg-h kg-refs"><span>"Branch / Tag"</span><span ref=g_refs class="kg-grip"/></div>
-					<div class="kg-h kg-lanes"><span>"Graph"</span><span ref=g_lanes class="kg-grip"/></div>
-					<div class="kg-h kg-msg"><span>"Commit message"</span><span ref=g_msg class="kg-grip"/></div>
-					<div class="kg-h kg-author"><span>"Author"</span></div>
-					<div class="kg-h kg-date"><span>"Date"</span></div>
-					<div class="kg-h kg-sha"><span>"SHA"</span></div>
+					<div class="kg-h kg-refs"><span>{tr!("git.graph.branch_tag")}</span><span ref=g_refs class="kg-grip"/></div>
+					<div class="kg-h kg-lanes"><span>{tr!("git.graph.graph")}</span><span ref=g_lanes class="kg-grip"/></div>
+					<div class="kg-h kg-msg"><span>{tr!("git.graph.commit_message")}</span><span ref=g_msg class="kg-grip"/></div>
+					<div class="kg-h kg-author"><span>{tr!("git.graph.author")}</span></div>
+					<div class="kg-h kg-date"><span>{tr!("git.graph.date")}</span></div>
+					<div class="kg-h kg-sha"><span>{tr!("git.graph.sha")}</span></div>
 				</div>
 			</div>
-			<div ref=scroller class="kg-scroll" tabindex="0" role="grid" aria-label="Commit history"
+			<div ref=scroller class="kg-scroll" tabindex="0" role="grid" aria-label={tr!("git.graph.commit_history")}
 				on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}>
 				<div ref=rows class="kg-rows"/>
 				<div ref=foot class="kg-foot"/>
@@ -861,10 +862,11 @@ fn sync_search(app: &mut Tern, id: u64) {
 	let search = super::repo(app, id).and_then(|r| r.search.as_ref());
 	let open = search.is_some();
 	let query = search.map_or_default(|s| s.query.clone());
+	let no_matches = search.is_some_and(|s| !s.query.trim().is_empty() && s.hits.is_empty());
 	let count = match search {
 		Some(s) if s.query.trim().is_empty() => String::new(),
-		Some(s) if s.hits.is_empty() => String::from("No matches"),
-		Some(s) => format!("{} of {}", s.cur + 1, s.hits.len()),
+		Some(s) if s.hits.is_empty() => tr!("git.graph.no_matches").into_owned(),
+		Some(s) => tr!("git.graph.value_of_count", value = s.cur + 1, count = s.hits.len()),
 		None => String::new(),
 	};
 	let Some(g) = graph_mut(&mut app.stage, id) else {
@@ -875,7 +877,7 @@ fn sync_search(app: &mut Tern, id: u64) {
 	}
 	g.search = open;
 	app.ui.toggle_class(g.root, "searching", open);
-	app.ui.toggle_class(g.count, "none", count == "No matches");
+	app.ui.toggle_class(g.count, "none", no_matches);
 	app.ui.set_text(g.count, &count);
 }
 
@@ -1079,8 +1081,8 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot) {
 			ui.add_class(node, "empty");
 			let empty = Empty::default()
 				.icon(Icon::Commit)
-				.title("No commits yet")
-				.body("Stage files and write a message to make the first commit.")
+				.title(tr!("git.graph.no_commits_yet"))
+				.body(tr!("git.graph.stage_files_and_write_a_message"))
 				.skin(stencil_kit::EmptySkin {
 					root: "kg-empty",
 					icon: "kg-empty-mark",
@@ -1091,16 +1093,16 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot) {
 				.mount(ui, node);
 			let go = ui!(ui, empty.actions =>
 				<button class="btn sm accent"
-					on:click={move |app: &mut Tern, _| select_tree(app, id, None)}><i:diff/>"Review changes"</button>
+					on:click={move |app: &mut Tern, _| select_tree(app, id, None)}><i:diff/>{tr!("git.graph.review_changes")}</button>
 			).root;
 			if !dirty {
 				ui.set_attr(go, "disabled", true);
-				ui.set_attr(go, "title", "The working tree is clean");
+				ui.set_attr(go, "title", tr!("git.graph.the_working_tree_is_clean"));
 			}
 		},
 		Foot::Loading => {
 			ui.add_class(node, "paging");
-			ui!(ui, node => <div class="kg-note"><span class="kg-spin"/>"Loading older commits…"</div>);
+			ui!(ui, node => <div class="kg-note"><span class="kg-spin"/>{tr!("git.graph.loading_older_commits")}</div>);
 		},
 		Foot::More => {
 			ui.add_class(node, "paging");
@@ -1108,12 +1110,12 @@ fn set_foot(app: &mut Tern, id: u64, foot: Foot) {
 				<button class="btn sm kg-more" on:click={move |app: &mut Tern, _| {
 					super::with_repo(app, id, |repo, _| repo.load_more());
 					app.render();
-				}}><i:download/>"Load more commits"</button>
+				}}><i:download/>{tr!("git.graph.load_more_commits")}</button>
 			);
 		},
 		Foot::End(n) => {
 			ui.add_class(node, "paging");
-			let label = format!("Beginning of history · {}", fmt::count(*n, "commit", "commits"));
+			let label = tr!("git.graph.beginning_of_history_count", count = *n);
 			ui!(ui, node => <div class="kg-note end"><span class="kg-end-dot"/>{label}</div>);
 		},
 	}
@@ -1358,7 +1360,7 @@ fn fill_wip(app: &mut Tern, id: u64, slot: Slot, wip: &Wip, links: Vec<Dashed>) 
 	match &wip.linked {
 		None => {
 			let label = if wip.name.is_empty() {
-				String::from("Working tree")
+				tr!("git.graph.working_tree").into_owned()
 			} else {
 				wip.name.clone()
 			};
@@ -1366,15 +1368,15 @@ fn fill_wip(app: &mut Tern, id: u64, slot: Slot, wip: &Wip, links: Vec<Dashed>) 
 			ui!(ui, slot.msg => <span class="kg-subj">{label}</span>);
 			let counts = ui!(ui, slot.msg => <span class="kg-counts"/>).root;
 			if wip.conflicts > 0 {
-				ui!(ui, counts => <span class="cnt cf">{fmt::count(wip.conflicts, "conflict", "conflicts")}</span>);
+				ui!(ui, counts => <span class="cnt cf">{tr!("git.graph.count_plural_one_conflict_other_conflicts", count = wip.conflicts)}</span>);
 			}
 			if wip.staged > 0 {
-				ui!(ui, counts => <span class="cnt st">{format!("{} staged", wip.staged)}</span>);
+				ui!(ui, counts => <span class="cnt st">{tr!("git.graph.value_staged", value = wip.staged)}</span>);
 			}
 			if wip.unstaged > 0 {
-				ui!(ui, counts => <span class="cnt un">{format!("{} unstaged", wip.unstaged)}</span>);
+				ui!(ui, counts => <span class="cnt un">{tr!("git.graph.value_unstaged", value = wip.unstaged)}</span>);
 			}
-			ui.set_attr(slot.root, "title", "Working tree — click to review and commit");
+			ui.set_attr(slot.root, "title", tr!("git.graph.working_tree_click_to_review_and"));
 		},
 		Some(path) => {
 			let chip = Chip {
@@ -1388,17 +1390,14 @@ fn fill_wip(app: &mut Tern, id: u64, slot: Slot, wip: &Wip, links: Vec<Dashed>) 
 			let (icon, what) = (chip.icon(), noun(wip.kind));
 			let ui = &mut app.ui;
 			ui!(ui, slot.msg => <span class="kg-wip-ic wt">{icon}</span>);
-			ui!(ui, slot.msg => <span class="kg-subj">{format!("Uncommitted changes in {}", wip.name)}</span>);
+			ui!(ui, slot.msg => <span class="kg-subj">{tr!("git.graph.uncommitted_changes_in_value", value = &wip.name)}</span>);
 			ui!(ui, slot.msg =>
-				<span class="kg-counts"><span class="cnt wt">{fmt::count(wip.staged, "change", "changes")}</span></span>
+				<span class="kg-counts"><span class="cnt wt">{tr!("git.graph.count_plural_one_change_other_changes", count = wip.staged)}</span></span>
 			);
 			ui.set_attr(
 				slot.root,
 				"title",
-				format!(
-					"{} — click to review and commit, double-click to open this {what}",
-					path.display()
-				),
+				tr!("git.graph.value_click_to_review_and_commit", value = stencil_i18n::Arg::display(&path.display()), what = &what),
 			);
 		},
 	}
@@ -1466,7 +1465,7 @@ fn fill_commit(
 	ui.set_attr(slot.date, "title", fmt::date(commit.time));
 	ui.set_text(slot.sha, short(&commit.id));
 	if commit.local {
-		ui.set_attr(slot.root, "title", "Not pushed to any remote");
+		ui.set_attr(slot.root, "title", tr!("git.graph.not_pushed_to_any_remote"));
 	}
 }
 
@@ -1587,10 +1586,10 @@ fn wire_chip(app: &mut Tern, id: u64, el: NodeId, chip: &Chip, commit: &str) {
 }
 
 /// What the UI calls a working tree of `kind`.
-const fn noun(kind: WorktreeKind) -> &'static str {
+fn noun(kind: WorktreeKind) -> std::borrow::Cow<'static, str> {
 	match kind {
-		WorktreeKind::Linked => "worktree",
-		WorktreeKind::Checkout => "checkout",
+		WorktreeKind::Linked => tr!("git.graph.worktree"),
+		WorktreeKind::Checkout => tr!("git.graph.checkout"),
 	}
 }
 
@@ -1652,10 +1651,10 @@ fn chip_menu(app: &mut Tern, id: u64, chip: &Chip, x: f32, y: f32) {
 			};
 			let open = path.clone();
 			let items = vec![
-				MenuItem::new(format!("Open {}", noun(kind)))
+				MenuItem::new(tr!("git.graph.open_value", value = noun(kind)))
 					.lead(Icon::Open)
 					.on_click(move |app: &mut Tern| open_worktree(app, id, &open)),
-				MenuItem::new("Copy path")
+				MenuItem::new(tr!("git.graph.copy_path"))
 					.lead(Icon::Copy)
 					.on_click(move |app: &mut Tern| {
 						menus::copy(app, &path.display().to_string());
@@ -1686,7 +1685,7 @@ fn more_menu(app: &mut Tern, id: u64, anchor: NodeId, hidden: &[Chip], commit: &
 	items.push(MenuItem::separator());
 	let commit = commit.to_owned();
 	items.push(
-		MenuItem::new("Commit actions…")
+		MenuItem::new(tr!("git.graph.commit_actions"))
 			.lead(Icon::Commit)
 			.on_click(move |app: &mut Tern| {
 				if let Some(origin) = Origin::block(app, id) {

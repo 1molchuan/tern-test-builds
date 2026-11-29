@@ -65,11 +65,7 @@ impl Altered {
 		if self.failed.is_empty() {
 			return None;
 		}
-		let mut text = String::from(
-			"Restoring some of the objects associated with this table failed. This is most likely \
-			 because some column names changed. Here's the SQL statement which you might want to fix \
-			 and execute manually:\n\n",
-		);
+		let mut text = stencil_i18n::tr!("alter.restore_objects").into_owned();
 		for sql in &self.failed {
 			text.push_str(sql);
 			text.push('\n');
@@ -107,9 +103,10 @@ pub fn alter_table(
 			.relation(&ObjectId::new(new_schema, new_table.name.as_str()))
 			.is_some()
 	{
-		return Err(Error::Message(format!(
-			"A table with the name '{}' already exists in schema '{new_schema}'.",
-			new_table.name
+		return Err(Error::Message(stencil_i18n::tr!(
+			"alter.table_exists",
+			table = &new_table.name,
+			schema = new_schema
 		)));
 	}
 	let mut old_table = conn
@@ -117,14 +114,18 @@ pub fn alter_table(
 		.table(&ObjectId::new(schema, table.name.as_str()))
 		.cloned()
 		.ok_or_else(|| {
-			Error::Message(format!("No table with name '{}' exists in schema '{schema}'.", table.name))
+			Error::Message(stencil_i18n::tr!(
+				"database.missing_table",
+				table = &table.name,
+				schema = schema
+			))
 		})?;
 	let mut track: Vec<Track> = track.to_vec();
 	for entry in &track {
 		if let Some(old) = &entry.old
 			&& old_table.find_field(old).is_none()
 		{
-			return Err(Error::Message(format!("Cannot find column {old}.")));
+			return Err(Error::Message(stencil_i18n::tr!("alter.missing_column", column = old)));
 		}
 	}
 	for field in &old_table.fields {
@@ -139,7 +140,7 @@ pub fn alter_table(
 		if let Some(new) = &entry.new
 			&& new_table.find_field(new).is_none()
 		{
-			return Err(Error::Message(format!("Cannot find column {new}.")));
+			return Err(Error::Message(stencil_i18n::tr!("alter.missing_column", column = new)));
 		}
 	}
 	if !moving && old_table == *new_table {
@@ -147,9 +148,9 @@ pub fn alter_table(
 	}
 	conn.set_savepoint(RESTOREPOINT)?;
 	let savepoint = generate_savepoint_name("renamecolumn");
-	conn
-		.set_savepoint(&savepoint)
-		.map_err(|error| Error::Message(format!("Creating savepoint failed. DB says: {error}")))?;
+	conn.set_savepoint(&savepoint).map_err(|error| {
+		Error::Message(stencil_i18n::tr!("alter.create_savepoint", error = error.to_string()))
+	})?;
 	match rebuild(conn, schema, new_schema, &mut old_table, new_table, track, &savepoint) {
 		Ok(altered) => {
 			conn.reload_schema()?;
@@ -212,7 +213,7 @@ fn rebuild(
 			ident::quote(new)
 		);
 		conn.exec(&sql, Source::App).map_err(|error| {
-			Error::Message(format!("Renaming the column failed. DB says:\n{error}"))
+			Error::Message(stencil_i18n::tr!("alter.rename_column", error = error.to_string()))
 		})?;
 		if let Some(column) = columns.iter_mut().find(|c| *c == old) {
 			column.clone_from(new);
@@ -221,14 +222,15 @@ fn rebuild(
 	}
 	conn.reload_schema()?;
 	*old_table = conn.schema().table(&renamed).cloned().ok_or_else(|| {
-		Error::Message(format!(
-			"No table with name '{}' exists in schema '{schema}'.",
-			new_table.name
+		Error::Message(stencil_i18n::tr!(
+			"database.missing_table",
+			table = &new_table.name,
+			schema = schema
 		))
 	})?;
 	if !moving && *old_table == *new_table {
 		conn.release_savepoint(savepoint).map_err(|error| {
-			Error::Message(format!("Releasing savepoint failed. DB says: {error}"))
+			Error::Message(stencil_i18n::tr!("alter.release_savepoint", error = error.to_string()))
 		})?;
 		return Ok(Altered::default());
 	}
@@ -238,7 +240,9 @@ fn rebuild(
 	temp.name = conn.temporary_table_name(new_schema);
 	conn
 		.exec(&temp.sql(new_schema, Create::Plain), Source::App)
-		.map_err(|error| Error::Message(format!("Creating new table failed. DB says: {error}")))?;
+		.map_err(|error| {
+			Error::Message(stencil_i18n::tr!("alter.create_table", error = error.to_string()))
+		})?;
 	let mut from = Vec::new();
 	let mut to = Vec::new();
 	for entry in &track {
@@ -265,7 +269,7 @@ fn rebuild(
 			ident::quote(&old_table.name)
 		);
 		conn.exec(&sql, Source::App).map_err(|error| {
-			Error::Message(format!("Copying data to new table failed. DB says:\n{error}"))
+			Error::Message(stencil_i18n::tr!("alter.copy_table", error = error.to_string()))
 		})?;
 	}
 	let saved = related_objects(conn, schema, new_schema, &old_table.name, &track);
@@ -279,7 +283,9 @@ fn rebuild(
 			&format!("DROP TABLE {}.{}", ident::quote(schema), ident::quote(&old_table.name)),
 			Source::App,
 		)
-		.map_err(|error| Error::Message(format!("Deleting old table failed. DB says: {error}")))?;
+		.map_err(|error| {
+			Error::Message(stencil_i18n::tr!("alter.delete_table", error = error.to_string()))
+		})?;
 	// Views and other tables' triggers still name the dropped table, so
 	// SQLite's rename check would fail on them; the legacy rename leaves
 	// them alone, and they name the rebuilt table once it has the name.
@@ -298,9 +304,9 @@ fn rebuild(
 			altered.failed.push(sql);
 		}
 	}
-	conn
-		.release_savepoint(savepoint)
-		.map_err(|error| Error::Message(format!("Releasing savepoint failed. DB says: {error}")))?;
+	conn.release_savepoint(savepoint).map_err(|error| {
+		Error::Message(stencil_i18n::tr!("alter.release_savepoint", error = error.to_string()))
+	})?;
 	Ok(altered)
 }
 

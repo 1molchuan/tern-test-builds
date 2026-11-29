@@ -93,7 +93,7 @@ impl ExternalView {
 	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64) -> Self {
 		let r = ui!(ui, parent =>
 			<div class="ed-ext">
-				<div ref=page class="ed-ext-page" role="document" aria-label="File"
+				<div ref=page class="ed-ext-page" role="document" aria-label={stencil_i18n::tr!("media_external.file")}
 					on:native={move |app: &mut A, ev| {
 						let Some(event) = WebEvent::of(ev) else {
 							return;

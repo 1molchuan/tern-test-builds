@@ -321,9 +321,9 @@ fn watch(conn: &Rc<Conn>, started: f64, delay: Duration) {
 		if quiet >= HANDSHAKE {
 			conn.fail(String::from("the session daemon did not answer"));
 		} else if now - started >= WELCOME_MOST.as_secs_f64() * 1000.0 {
-			conn.fail(format!(
-				"the session daemon was still sending the session after {} s",
-				WELCOME_MOST.as_secs()
+			conn.fail(stencil_i18n::tr!(
+				"daemon.websocket.session_still_sending_session_after_s",
+				as_secs = stencil_i18n::Arg::display(&WELCOME_MOST.as_secs()),
 			));
 		} else {
 			watch(&conn, started, (HANDSHAKE - quiet).max(Duration::from_millis(1)));

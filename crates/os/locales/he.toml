@@ -1,0 +1,14 @@
+[descriptor]
+receive_limit = "התקבלו יותר מ־{limit} מתארים"
+send_invalid = "מתארים נשלחים עם בית אחד לפחות; מותר לשלוח לכל היותר {limit} מתארים"
+
+[permissions]
+group = "הרשאת כתיבה לקבוצה {gid}, שבה חברים משתמשים נוספים"
+others = "קיימת הרשאת כתיבה לאחרים"
+owner = "בבעלות uid {uid}, שאינו המשתמש ואינו root"
+
+[watch]
+nul = "הנתיב מכיל בית NUL"
+operation = "הפעולה {operation} נכשלה"
+root_encoding = "נתיב הבסיס אינו בקידוד {encoding}"
+

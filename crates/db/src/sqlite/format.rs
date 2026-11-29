@@ -28,7 +28,7 @@ pub struct Preset {
 	/// Stable key (`epoch`, `hex`…).
 	pub key:   &'static str,
 	/// The menu label.
-	pub label: &'static str,
+	label_key: &'static str,
 	/// The menu group; a separator goes between groups.
 	pub group: u8,
 	/// Builds the expression from the quoted column.
@@ -36,6 +36,11 @@ pub struct Preset {
 }
 
 impl Preset {
+	/// The menu label.
+	pub fn label(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.label_key)
+	}
+
 	/// The expression for `column` (a column name, quoted here).
 	pub fn expr(&self, column: &str) -> String {
 		(self.build)(&ident::quote(column))
@@ -55,14 +60,18 @@ pub const DEFAULT: &str = "default";
 pub const CUSTOM: &str = "custom";
 
 /// The menu label of [`DEFAULT`].
-pub const DEFAULT_LABEL: &str = "Default";
+pub fn default_label() -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!("display.default")
+}
 
 /// The menu label of [`CUSTOM`].
-pub const CUSTOM_LABEL: &str = "Custom";
+pub fn custom_label() -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!("display.custom")
+}
 
 macro_rules! preset {
 	($key:literal, $label:literal, $group:literal, | $c:ident | $body:expr) => {
-		Preset { key: $key, label: $label, group: $group, build: |$c: &str| $body }
+		Preset { key: $key, label_key: $label, group: $group, build: |$c: &str| $body }
 	};
 }
 
@@ -72,39 +81,43 @@ macro_rules! preset {
 /// JSON). The expressions are DB4S's, byte for byte, so formats saved by DB4S
 /// are recognized ([`recognize`]).
 pub const PRESETS: [Preset; 21] = [
-	preset!("decimal", "Decimal number", 1, |c| format!("printf('%d', {c})")),
-	preset!("exponent", "Exponent notation", 1, |c| format!("printf('%e', {c})")),
-	preset!("hexblob", "Hex blob", 1, |c| format!("hex({c})")),
-	preset!("hex", "Hex number", 1, |c| format!("printf('0x%x', {c})")),
-	preset!("octal", "Octal number", 1, |c| format!("printf('%o', {c})")),
-	preset!("round", "Round number", 1, |c| format!("round({c})")),
-	preset!("appleDate", "Apple NSDate to date", 2, |c| format!(
+	preset!("decimal", "display_preset.decimal_number", 1, |c| format!("printf('%d', {c})")),
+	preset!("exponent", "display_preset.exponent_notation", 1, |c| format!("printf('%e', {c})")),
+	preset!("hexblob", "display_preset.hex_blob", 1, |c| format!("hex({c})")),
+	preset!("hex", "display_preset.hex_number", 1, |c| format!("printf('0x%x', {c})")),
+	preset!("octal", "display_preset.octal_number", 1, |c| format!("printf('%o', {c})")),
+	preset!("round", "display_preset.round_number", 1, |c| format!("round({c})")),
+	preset!("appleDate", "display_preset.apple_nsdate_to_date", 2, |c| format!(
 		"datetime('2001-01-01', {c} || ' seconds')"
 	)),
-	preset!("javaEpoch", "Java epoch (milliseconds) to date", 2, |c| {
+	preset!("javaEpoch", "display_preset.java_epoch_milliseconds_to_date", 2, |c| {
 		format!("strftime('%Y-%m-%d %H:%M:%S.', {c}/1000, 'unixepoch') || ({c}%1000)")
 	}),
-	preset!("dotNetTicks", ".NET DateTime.Ticks to date", 2, |c| {
+	preset!("dotNetTicks", "display_preset.net_datetime_ticks_to_date", 2, |c| {
 		format!("datetime({c} / 10000000 - 62135596800, 'unixepoch')")
 	}),
-	preset!("julian", "Julian day to date", 2, |c| format!("datetime({c})")),
-	preset!("epoch", "Unix epoch to date", 2, |c| format!("datetime({c}, 'unixepoch')")),
-	preset!("epochLocalTime", "Unix epoch to local time", 2, |c| format!(
+	preset!("julian", "display_preset.julian_day_to_date", 2, |c| format!("datetime({c})")),
+	preset!("epoch", "display_preset.unix_epoch_to_date", 2, |c| format!(
+		"datetime({c}, 'unixepoch')"
+	)),
+	preset!("epochLocalTime", "display_preset.unix_epoch_to_local_time", 2, |c| format!(
 		"datetime({c}, 'unixepoch', 'localtime')"
 	)),
-	preset!("webkitEpoch", "WebKit / Chromium epoch to date", 2, |c| {
+	preset!("webkitEpoch", "display_preset.webkit_chromium_epoch_to_date", 2, |c| {
 		format!("datetime({c} / 1e6 - 11644473600, 'unixepoch')")
 	}),
-	preset!("webkitEpochLocalTime", "WebKit / Chromium epoch to local time", 2, |c| {
+	preset!("webkitEpochLocalTime", "display_preset.webkit_chromium_epoch_to_local_time", 2, |c| {
 		format!("datetime({c} / 1e6 - 11644473600, 'unixepoch', 'localtime')")
 	}),
-	preset!("winDate", "Windows DATE to date", 2, |c| format!(
+	preset!("winDate", "display_preset.windows_date_to_date", 2, |c| format!(
 		"datetime('1899-12-30', {c} || ' days')"
 	)),
-	preset!("ddmmyyyyDate", "Date as dd/mm/yyyy", 2, |c| format!("strftime('%d/%m/%Y', {c})")),
-	preset!("lower", "Lower case", 3, |c| format!("lower({c})")),
-	preset!("upper", "Upper case", 3, |c| format!("upper({c})")),
-	preset!("guid", "Binary GUID to text", 4, |c| {
+	preset!("ddmmyyyyDate", "display_preset.date_as_dd_mm_yyyy", 2, |c| format!(
+		"strftime('%d/%m/%Y', {c})"
+	)),
+	preset!("lower", "display_preset.lower_case", 3, |c| format!("lower({c})")),
+	preset!("upper", "display_preset.upper_case", 3, |c| format!("upper({c})")),
+	preset!("guid", "display_preset.binary_guid_to_text", 4, |c| {
 		format!(
 			"substr(hex({c}), 7, 2) || substr(hex({c}), 5, 2) || substr(hex({c}), 3, 2) || \
 			 substr(hex({c}), 1, 2) || '-' || substr(hex({c}), 11, 2) || substr(hex({c}), 9, 2) || \
@@ -112,7 +125,7 @@ pub const PRESETS: [Preset; 21] = [
 			 17, 4) || '-' || substr(hex({c}), 21, 12)"
 		)
 	}),
-	preset!("geomToSVG", "SpatiaLite Geometry to SVG", 4, |c| {
+	preset!("geomToSVG", "display_preset.spatialite_geometry_to_svg", 4, |c| {
 		format!(
 			"'<svg xmlns=\"http://www.w3.org/2000/svg\">'\n|| '<path d=\"'\n|| AsSVG(\n        \
 			 ScaleCoords(\n            ST_Translate({c}, -St_MinX({c}), -St_MaxY({c}), 0)\n        , \
@@ -120,7 +133,7 @@ pub const PRESETS: [Preset; 21] = [
 			 '\" stroke=\"darkblue\" fill=\"#b5cfed\" stroke-width=\"1\"/>'\n|| '</svg>'"
 		)
 	}),
-	preset!("json", "JSON", 5, |c| format!("json({c})")),
+	preset!("json", "display_preset.json", 5, |c| format!("json({c})")),
 ];
 
 /// The preset with `key`.
@@ -195,23 +208,22 @@ pub fn check_custom(
 	expr: &str,
 ) -> crate::sqlite::Result<()> {
 	if !custom_shape_ok(column, expr) {
-		return Err(crate::sqlite::Error::Message(format!(
-			"Custom display format must contain a function call applied to {}",
-			ident::quote(column)
+		return Err(crate::sqlite::Error::Message(stencil_i18n::tr!(
+			"display.missing_function",
+			column = ident::quote(column)
 		)));
 	}
 	let sql = format!("SELECT {expr} FROM {} LIMIT 1", table.qualified());
 	conn.log().push(Source::App, sql.as_str());
 	let columns = run_once(conn.raw()?, &sql).map_err(|e| {
-		crate::sqlite::Error::Message(format!(
-			"Error in custom display format. Message from database engine:\n\n{e}"
-		))
+		crate::sqlite::Error::Message(stencil_i18n::tr!("display.invalid_sql", error = e.to_string()))
 	})?;
 	if columns == 1 {
 		Ok(())
 	} else {
-		Err(crate::sqlite::Error::Message(format!(
-			"Custom display format must return only one column but it returned {columns}."
+		Err(crate::sqlite::Error::Message(stencil_i18n::tr!(
+			"display.column_count",
+			columns = columns
 		)))
 	}
 }
@@ -265,12 +277,12 @@ impl Align {
 	}
 
 	/// The menu label.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Left => "Left",
-			Self::Right => "Right",
-			Self::Center => "Center",
-			Self::Justify => "Justify",
+			Self::Left => stencil_i18n::tr!("alignment.left"),
+			Self::Right => stencil_i18n::tr!("alignment.right"),
+			Self::Center => stencil_i18n::tr!("alignment.center"),
+			Self::Justify => stencil_i18n::tr!("alignment.justify"),
 		}
 	}
 }

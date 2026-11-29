@@ -1,0 +1,30 @@
+[grid]
+label = "Terminal"
+input = "Input ng terminal"
+copied = "Nakopya na"
+back_to_live = "Bumalik sa live na screen"
+latest = "Pinakabago"
+lines_below = "{count, plural, one {{count} linya sa ibaba} other {{count} linya sa ibaba}}"
+turn = "turn {count}"
+turn_of = "turn {turn} sa {total}"
+
+[prompt]
+toolbar = "Mga prompt"
+previous = "Nakaraang prompt"
+next = "Susunod na prompt"
+live = "Live"
+new_lines = "{count} bago"
+failed = "Nabigo ang command"
+failed_actions = "Nabigo ang command: iba pang aksyon"
+fold = "{count, plural, other {{digits} linya · Itago}}"
+unfold = "{count, plural, other {{digits} nakatagong linya · Ipakita}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds}.{tenths}s"
+minutes_seconds = "{minutes}m {seconds}s"
+
+[link]
+open_command = "{url}  ⌘-click para buksan"
+open_control = "{url}  Ctrl-click para buksan"

@@ -1,0 +1,18 @@
+[ago.compact]
+now = "зараз"
+minute = "{count} хв"
+hour = "{count} год"
+day = "{count} дн"
+week = "{count} тиж"
+month = "{count} міс"
+year = "{count} р"
+
+[ago.prose]
+now = "щойно"
+yesterday = "вчора"
+minute = "{count, plural, one {# хвилину тому} few {# хвилини тому} many {# хвилин тому} other {# хвилини тому}}"
+hour = "{count, plural, one {# годину тому} few {# години тому} many {# годин тому} other {# години тому}}"
+day = "{count, plural, one {# день тому} few {# дні тому} many {# днів тому} other {# дня тому}}"
+week = "{count, plural, one {# тиждень тому} few {# тижні тому} many {# тижнів тому} other {# тижня тому}}"
+month = "{count, plural, one {# місяць тому} few {# місяці тому} many {# місяців тому} other {# місяця тому}}"
+year = "{count, plural, one {# рік тому} few {# роки тому} many {# років тому} other {# року тому}}"

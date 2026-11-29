@@ -25,6 +25,7 @@
 //! [`Command::EditDraft`]: super::commands::Command::EditDraft
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_code::{DocMut, Document, FileMeta, Kind, MenuContext, Mode};
 use stencil_editor::{
 	ContextCommand, EditorHost, EditorMut, FileAction, FileView, Load, Position, Prefs, Status,
@@ -157,24 +158,25 @@ pub fn open(app: &mut Tern, pane: u64) -> bool {
 	// The caret a third of the way down the editor, as a jump shows it.
 	let y = app.ui.rect(stage).h * glimpse::RECT.h / 3.0;
 	let now = app.ui.now;
-	let label = format!("{NAME}, {program}");
+	let name = tr!("stage.draft.draft");
+	let label = tr!("stage.draft.draft_program", name = &name, program = program.as_str());
 	let ui = &mut app.ui;
 	let r = ui!(ui, stage =>
 		<section class="tn-pane file glimpse headed on tn-float-card tn-draft" role="dialog"
 			aria-label={label}>
 			<header class="tn-head">
 				<span class="tn-glyph" aria-hidden="true"><i:markdown/></span>
-				<span class="tn-title">{NAME}</span>
+				<span class="tn-title">{name}</span>
 				<span class="tn-cwd">{program}</span>
 				<span class="tn-sp"/>
-				<button class="icon-btn tn-hb tn-close" title="Back to the composer" aria-label="Close"
+				<button class="icon-btn tn-hb tn-close" title={tr!("stage.draft.back_to_the_composer")} aria-label={tr!("stage.draft.close")}
 					on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
 					on:click={|app: &mut Tern, _: &mut Event| { close(app); }}><i:x/></button>
 			</header>
 			<div ref=body class="tn-body"/>
 			<footer ref=foot class="tn-gl-foot tn-draft-foot">
-				<div ref=strip class="tn-draft-strip" role="list" aria-label="Attachments"/>
-				<span class="tn-draft-hint">"Click outside or press"<Kbd key="esc"/>"to put it back in the composer"</span>
+				<div ref=strip class="tn-draft-strip" role="list" aria-label={tr!("stage.draft.attachments")}/>
+				<span class="tn-draft-hint">{tr!("stage.draft.click_outside_or_press")}<Kbd key="esc"/>{tr!("stage.draft.to_put_it_back_in_the_composer")}</span>
 			</footer>
 		</section>
 	);
@@ -439,15 +441,15 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, at: &MenuContext) {
 		MenuContext::Text { selection, .. } => {
 			let mut items = Vec::new();
 			if *selection {
-				items.push(edit("Cut", Icon::Scissors, "cmd+x", ContextCommand::Cut));
-				items.push(edit("Copy", Command::Copy.icon(), "cmd+c", ContextCommand::Copy));
+				items.push(edit(&tr!("stage.draft.cut"), Icon::Scissors, "cmd+x", ContextCommand::Cut));
+				items.push(edit(&tr!("stage.draft.copy"), Command::Copy.icon(), "cmd+c", ContextCommand::Copy));
 			}
-			items.push(edit("Paste", Command::Paste.icon(), "cmd+v", ContextCommand::Paste));
-			items.push(edit("Select All", Icon::Selection, "cmd+a", ContextCommand::SelectAll));
+			items.push(edit(&tr!("stage.draft.paste"), Command::Paste.icon(), "cmd+v", ContextCommand::Paste));
+			items.push(edit(&tr!("stage.draft.select_all"), Icon::Selection, "cmd+a", ContextCommand::SelectAll));
 			if *selection {
 				items.push(MenuItem::separator());
 				items.push(edit(
-					"Use Selection for Find",
+					&tr!("stage.draft.use_selection_for_find"),
 					Icon::Search,
 					"cmd+e",
 					ContextCommand::FindSelection,
@@ -464,10 +466,10 @@ pub fn menu(app: &mut Tern, x: f32, y: f32, at: &MenuContext) {
 					.on_click(move |app: &mut Tern| mode(app, m))
 			};
 			let items = vec![
-				show("Source", Mode::Source),
-				show("Rendered", Mode::Rendered),
+				show(&tr!("stage.draft.source"), Mode::Source),
+				show(&tr!("stage.draft.rendered"), Mode::Rendered),
 				MenuItem::separator(),
-				MenuItem::new("Wrap Lines")
+				MenuItem::new(tr!("stage.draft.wrap_lines"))
 					.checked(wraps)
 					.on_click(|app: &mut Tern| action(app, FileAction::ToggleWrap)),
 			];

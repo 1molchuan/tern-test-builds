@@ -47,6 +47,7 @@
 //! While it is open the hand reads its panes again every [`REFRESH_MS`]: a
 //! chat is read once per version of its document ([`Chat`]).
 
+use stencil_i18n::tr;
 use std::{fmt::Write as _, path::PathBuf};
 
 use jiff::Timestamp;
@@ -419,19 +420,19 @@ pub(super) fn mount(app: &mut Tern) {
 	let panel = app.regions.panel;
 	let ui = &mut app.ui;
 	let r = ui!(ui, panel =>
-		<div class="pk-hand" tabindex="-1" aria-label="Parked panes" on:keydown={keydown}>
-			<div ref=away class="pk-away" title="Back to the terminal  Esc"
+		<div class="pk-hand" tabindex="-1" aria-label={tr!("blocks.park.parked_panes")} on:keydown={keydown}>
+			<div ref=away class="pk-away" title={tr!("blocks.park.back_to_the_terminal_esc")}
 				on:click={|app: &mut Tern, _| close(app)}/>
 			<div ref=table class="pk-table">
 				<div ref=layer class="pk-tz">
 					<div ref=heads class="pk-heads" aria-hidden="true"/>
-					<div ref=cards class="pk-cards" role="listbox" aria-label="Parked panes"/>
+					<div ref=cards class="pk-cards" role="listbox" aria-label={tr!("blocks.park.parked_panes")}/>
 					<div class="pk-keys" aria-hidden="true">
-						<span><Kbd key="←"/><Kbd key="→"/>"column"</span>
-						<span><Kbd key="↑"/><Kbd key="↓"/>"card"</span>
-						<span><Kbd key="⏎"/>"deal into this tab"</span>
-						<span><Kbd key="⌫"/>"close pane"</span>
-						<span><Kbd key="esc"/>"put away"</span>
+						<span><Kbd key="←"/><Kbd key="→"/>{tr!("blocks.park.column")}</span>
+						<span><Kbd key="↑"/><Kbd key="↓"/>{tr!("blocks.park.card")}</span>
+						<span><Kbd key="⏎"/>{tr!("blocks.park.deal_into_this_tab")}</span>
+						<span><Kbd key="⌫"/>{tr!("blocks.park.close_pane")}</span>
+						<span><Kbd key="esc"/>{tr!("blocks.park.put_away")}</span>
 					</div>
 					<div ref=look class="pk-look" aria-hidden="true">
 						<div class="pk-lc"><b ref=lookname/><span ref=lookplace/></div>
@@ -1013,7 +1014,7 @@ fn mount_card(app: &mut Tern, pane: u64) -> Card {
 						<span ref=calls class="pk-calls"/>
 					</div>
 					<div ref=context class="pk-ctx">
-						<span class="pk-cx">"ctx"</span>
+						<span class="pk-cx">{tr!("blocks.park.ctx")}</span>
 						<span class="pk-cb"><i ref=fill/></span>
 						<span ref=full class="pk-cp"/>
 					</div>
@@ -1107,7 +1108,7 @@ fn fill(ui: &mut Ui<Tern>, card: &Card, shown: &Shown) {
 	ui.set_text(parts.label, &plan.label);
 	// The block.
 	ui.set_text(parts.head, &digest.head);
-	ui.set_text(parts.percent, &digest.percent.map_or_default(|p| format!("{p}%")));
+	ui.set_text(parts.percent, &digest.percent.map_or_default(|p| tr!("blocks.park.p", p = p)));
 	ui.set_text(parts.line, &digest.line);
 	ui.set_attr(parts.line, "title", digest.line.clone());
 	// The trail.
@@ -1125,15 +1126,14 @@ fn fill(ui: &mut Ui<Tern>, card: &Card, shown: &Shown) {
 	ui.toggle_class(parts.trail, "off", digest.trail.is_empty());
 	let calls = match digest.calls {
 		0 => String::new(),
-		1 => String::from("1 call"),
-		n => format!("{n} calls"),
+		n => tr!("blocks.park.call_count", count = n),
 	};
 	ui.set_text(parts.calls, &calls);
 	ui.toggle_class(parts.context, "off", digest.context.is_none());
 	if let Some(context) = digest.context {
 		let percent = (context * 100.0).round();
 		ui.style(parts.fill).set(P::Width, Length::Percent(percent));
-		ui.set_text(parts.full, &format!("{percent}%"));
+		ui.set_text(parts.full, &tr!("blocks.park.percent", percent = percent));
 		let level = match context {
 			c if c >= 0.9 => "bad",
 			c if c >= 0.75 => "warn",

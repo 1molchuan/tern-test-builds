@@ -1,0 +1,13 @@
+[error]
+render = "échec du rendu mermaid : {reason}"
+no_diagram = "la source ne contient aucun diagramme mermaid"
+xml = "le SVG du diagramme est mal formé : {reason}"
+view_box = "le SVG du diagramme ne contient pas de {attribute} exploitable"
+svg = "SVG du diagramme rejeté par {library} : {reason}"
+raster_size = "impossible d’allouer une image matricielle de {width}x{height}"
+
+[example]
+unnamed_fixture = "jeu de données de test sans nom"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}) : {reason}"
+failed = "Échec du rendu pour {count} diagramme(s)"

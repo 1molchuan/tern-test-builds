@@ -4,6 +4,8 @@
 //!   or solid) and the density (islands or compact). Arrowing previews the
 //!   highlighted option across the whole window, ↵ (or a click) keeps it, Esc
 //!   or a press outside restores what was there.
+//! - **Change language**: follow the system or choose an available
+//!   interface language by its native name, English name or tag. ↵ applies it.
 //! - **Go to directory** (⇧⌘G) and **Insert path** (⌥⌘P): one file browser
 //!   ([`crate::browse`]) with two entry points. It starts in the focused pane's
 //!   directory. With no query it lists the directory's children; typing
@@ -52,6 +54,7 @@
 //! navigation and activation; a popover layer owns outside dismissal and
 //! Escape.
 
+use stencil_i18n::tr;
 use std::{
 	borrow::Cow,
 	cell::RefCell,
@@ -59,9 +62,10 @@ use std::{
 	rc::Rc,
 };
 
+use stencil_i18n::{LanguagePref, Locale, available_locales, system_locales};
 use stencil_kit::{
 	AttachedPopover, Empty, EmptyKind, EmptySize, Kbd, Listbox, ListboxHandle, ListboxReveal,
-	ListboxRow, Popover, PopoverDismiss, Theme, mark_hits,
+	ListboxRow, Popover, PopoverDismiss, SelectOption, Theme, mark_hits,
 };
 use stencil_tern_icons::Icon;
 use stencil_textbuf::fuzzy::fuzzy;
@@ -212,6 +216,8 @@ pub type Reply = Box<dyn FnOnce(Option<Answer>)>;
 enum Mode {
 	/// Change interface style; the style to restore on Esc.
 	Style(Style),
+	/// Change language; the options shown by Settings › General too.
+	Language(Rc<[SelectOption<LanguagePref>]>),
 	/// The file browser.
 	Browse {
 		/// Which way in.
@@ -248,6 +254,8 @@ enum Mode {
 enum Pick {
 	/// Apply a style option.
 	Style(StyleOption),
+	/// Commit a language preference.
+	Language(LanguagePref),
 	/// The browsed directory itself.
 	Here,
 	/// Its parent.
@@ -379,10 +387,10 @@ pub fn mount(app: &mut Tern) {
 	let body = ui.body();
 	let r = ui!(ui, body =>
 		<div id="pick" class="tn-pick" hidden>
-			<div ref=card class="cmdk tn-cmdk tn-pk" role="dialog" aria-label="Picker">
+			<div ref=card class="cmdk tn-cmdk tn-pk" role="dialog" aria-label={tr!("stage.picker.picker")}>
 				<div ref=top class="ck-top">
 					<span ref=icon class="tn-pk-ic"/>
-					<input ref=input autocomplete="off" spellcheck="false" aria-label="Filter"
+					<input ref=input autocomplete="off" spellcheck="false" aria-label={tr!("stage.picker.filter")}
 						on:input={|app: &mut Tern, _| query_changed(app)}
 						on:keydown={keydown}/>
 					<Kbd key="esc"/>
@@ -411,9 +419,9 @@ pub fn mount(app: &mut Tern) {
 			let content = empty_content.borrow();
 			if !content.text {
 				let (text, kind) = if content.walking {
-					("Looking…", EmptyKind::Loading)
+					(tr!("stage.picker.looking"), EmptyKind::Loading)
 				} else {
-					("Nothing matches", EmptyKind::Empty)
+					(tr!("stage.picker.no_matches"), EmptyKind::Empty)
 				};
 				let empty = Empty::default()
 					.title(text)
@@ -431,7 +439,7 @@ pub fn mount(app: &mut Tern) {
 		.mount(ui, r.card);
 	ui.insert_before(r.card, listbox.root, Some(r.foot));
 	ui.add_class(listbox.root, "tn-pl-list");
-	ui.set_attr(listbox.root, "aria-label", "Choices");
+	ui.set_attr(listbox.root, "aria-label", tr!("stage.picker.choices"));
 	app.picker = Picker {
 		root: r.root,
 		card: r.card,
@@ -516,10 +524,60 @@ pub fn open_style(app: &mut Tern) {
 		app,
 		Mode::Style(before),
 		Icon::Layers,
-		"Change interface style",
-		"Layout, material, density…",
+		&tr!("stage.picker.change_interface_style"),
+		&tr!("stage.picker.layout_material_density"),
 	);
 	legend(app, &[(&["↑", "↓"], "preview"), (&["↵"], "keep"), (&["esc"], "restore")]);
+}
+
+/// Opens Change language on the current preference.
+pub fn open_language(app: &mut Tern) {
+	open(
+		app,
+		Mode::Language(language_choices().into()),
+		Icon::Globe,
+		&tr!("language.command"),
+		&tr!("language.search"),
+	);
+	language_legend(app);
+	highlight_language(app, None);
+}
+
+/// Updates an open language picker without losing the query or selection.
+pub(super) fn locale_changed(app: &mut Tern) {
+	let chosen = selected(app).and_then(|i| match app.picker.picks.get(i) {
+		Some(Pick::Language(pref)) => Some(pref.clone()),
+		_ => None,
+	});
+	let Some(Mode::Language(choices)) = &mut app.picker.mode else {
+		return;
+	};
+	*choices = language_choices().into();
+	app.ui.set_attr(app.picker.card, "aria-label", tr!("language.command").into_owned());
+	app.ui.set_attr(app.picker.input, "placeholder", tr!("language.search").into_owned());
+	language_legend(app);
+	render(app);
+	if chosen.is_some() || app.ui.input_value(app.picker.input).is_empty() {
+		highlight_language(app, chosen.as_ref());
+	}
+}
+
+/// Shows the language picker's commit key.
+fn language_legend(app: &mut Tern) {
+	legend(app, &[(&["↵"], &tr!("language.apply"))]);
+}
+
+/// Highlights `pref` or, if absent, the current setting.
+fn highlight_language(app: &mut Tern, pref: Option<&LanguagePref>) {
+	let pref = pref.unwrap_or(&app.session.settings.language);
+	let index = app
+		.picker
+		.picks
+		.iter()
+		.position(|pick| matches!(pick, Pick::Language(value) if value == pref));
+	if let (Some(list), Some(index)) = (app.picker.listbox, index) {
+		list.select(app, Some(index), ListboxReveal::Nearest);
+	}
 }
 
 /// Opens the file browser `kind` in the focused pane's directory.
@@ -530,17 +588,21 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 	let (origin, id) = (pane.dir.path.clone(), pane.id);
 	let host = app.session.remote_host_of(id).map(|h| h.name.clone());
 	let (icon, label, placeholder) = match kind {
-		Browse::Goto => (Icon::Folder, "Go to directory", "Go to a directory"),
-		Browse::Insert => (Icon::File, "Insert path", "Insert a path"),
+		Browse::Goto => (Icon::Folder, tr!("stage.picker.go_to_directory"), tr!("stage.picker.goto_placeholder")),
+		Browse::Insert => (Icon::File, tr!("stage.picker.insert_path"), tr!("stage.picker.insert_placeholder")),
 		// Host path asks open through `pick_path`.
 		Browse::Pick => return,
 	};
 	let placeholder = match &host {
-		Some(host) => format!("{placeholder} on {host}…"),
-		None => format!("{placeholder}…"),
+		Some(host) => tr!(
+			"stage.picker.on",
+			placeholder = AsRef::<str>::as_ref(&placeholder),
+			host = AsRef::<str>::as_ref(&host),
+		),
+		None => tr!("stage.picker.local_placeholder", placeholder = &placeholder),
 	};
 	let mode = Mode::Browse { kind, dir: origin.clone(), origin, pane: id };
-	open(app, mode, icon, label, &placeholder);
+	open(app, mode, icon, &label, &placeholder);
 	app.picker.source = app.session.source_of(id);
 	app.picker.host = host.map_or_default(|h| format!("{h}:"));
 	let root = app.picker.root;
@@ -549,12 +611,12 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 	super::dock::sync_queries(app);
 	match kind {
 		Browse::Goto => legend(app, &[
-			(&["/"], "open folder"),
-			(&["⌫"], "up"),
-			(&["↵"], "new tab"),
+			(&["/"], &tr!("stage.picker.open_folder")),
+			(&["⌫"], &tr!("stage.picker.hint_up")),
+			(&["↵"], &tr!("stage.picker.new_tab")),
 			(&["⌘", "↵"], "split"),
 		]),
-		Browse::Insert => legend(app, &[(&["/"], "open folder"), (&["⌫"], "up"), (&["↵"], "insert")]),
+		Browse::Insert => legend(app, &[(&["/"], &tr!("stage.picker.open_folder")), (&["⌫"], &tr!("stage.picker.hint_up")), (&["↵"], &tr!("stage.picker.hint_insert"))]),
 		Browse::Pick => {},
 	}
 	enter_dir(app, None);
@@ -568,8 +630,8 @@ pub fn open_move(app: &mut Tern) {
 	let Some(pane) = app.session.focus_id() else {
 		return;
 	};
-	open(app, Mode::MoveTo(pane), Icon::Split, "Move pane to tab", "Move the pane to…");
-	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "move"), (&["esc"], "cancel")]);
+	open(app, Mode::MoveTo(pane), Icon::Split, &tr!("stage.picker.move_pane_to_tab"), &tr!("stage.picker.move_the_pane_to"));
+	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], &tr!("stage.picker.hint_move")), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
 }
 
 /// Opens Move pane to session for the focused pane.
@@ -578,18 +640,18 @@ pub fn open_move_to_session(app: &mut Tern) {
 		return;
 	};
 	let mode = Mode::MoveToSession(pane);
-	open(app, mode, Icon::Layers, "Move pane to session", "Move the pane to a new tab in…");
-	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "move"), (&["esc"], "cancel")]);
+	open(app, mode, Icon::Layers, &tr!("stage.picker.move_pane_to_session"), &tr!("stage.picker.move_the_pane_to_a_new_tab"));
+	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], &tr!("stage.picker.hint_move")), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
 }
 
 /// Opens Move pane to window… (or Move tab to window…) for `moving`.
 pub fn open_move_to_window(app: &mut Tern, moving: Moving) {
 	let (label, placeholder) = match moving {
-		Moving::Pane(_) => ("Move pane to window", "Move the pane to…"),
-		Moving::Tab(_) => ("Move tab to window", "Move the tab to…"),
+		Moving::Pane(_) => (tr!("stage.picker.move_pane_to_window"), tr!("stage.picker.move_the_pane_to")),
+		Moving::Tab(_) => (tr!("stage.picker.move_tab_to_window"), tr!("stage.picker.move_tab_placeholder")),
 	};
-	open(app, Mode::MoveToWindow(moving), Icon::Monitor, label, placeholder);
-	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "move"), (&["esc"], "cancel")]);
+	open(app, Mode::MoveToWindow(moving), Icon::Monitor, &label, &placeholder);
+	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], &tr!("stage.picker.hint_move")), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
 }
 
 /// Opens Switch host window… for remote host `host`.
@@ -603,16 +665,19 @@ pub fn open_host_windows(app: &mut Tern, host: HostId) {
 	let feed = match app.session.follow_host_windows(host) {
 		Ok(feed) => feed,
 		Err(why) => {
-			let title = format!("Couldn't list the windows of {name}");
+			let title = tr!(
+				"stage.picker.couldn_t_list_the_windows_of",
+				name = AsRef::<str>::as_ref(&name),
+			);
 			stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &title, why);
 			return;
 		},
 	};
-	let label = format!("Windows of {name}");
-	open(app, Mode::HostWindows(host), Icon::Monitor, &label, "Show the host's window…");
+	let label = tr!("stage.picker.windows_of", name = AsRef::<str>::as_ref(&name));
+	open(app, Mode::HostWindows(host), Icon::Monitor, &label, &tr!("stage.picker.show_the_host_s_window"));
 	app.picker.windows = Some(HostWindows { feed, summary: None });
 	app.picker.walking = true;
-	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "show"), (&["esc"], "cancel")]);
+	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], "show"), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
 	render(app);
 }
 
@@ -621,16 +686,16 @@ pub fn open_pip_over(app: &mut Tern) {
 	let Some(pane) = app.session.focus_id() else {
 		return;
 	};
-	open(app, Mode::PipOver(pane), Icon::Pip, "Picture in picture over", "Float the block over…");
-	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "float"), (&["esc"], "cancel")]);
+	open(app, Mode::PipOver(pane), Icon::Pip, &tr!("stage.picker.picture_in_picture_over"), &tr!("stage.picker.float_the_block_over"));
+	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], "float"), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
 }
 
 /// Opens Send selection to agent for `snippet`: the session's agent blocks
 /// ([`super::file::send::targets`]), the most recent highlighted.
 pub fn open_send(app: &mut Tern, snippet: super::file::send::Snippet) {
 	let mode = Mode::SendTo(Rc::new(snippet));
-	open(app, mode, Icon::Send, "Send selection to agent", "Send the selection to…");
-	legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], "send"), (&["esc"], "cancel")]);
+	open(app, mode, Icon::Send, &tr!("stage.picker.send_selection_to_agent"), &tr!("stage.picker.send_the_selection_to"));
+	legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], &tr!("stage.picker.hint_send")), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
 }
 
 /// Asks a plugin's question over the focused pane; `reply` takes the answer
@@ -645,11 +710,11 @@ pub fn ask(app: &mut Tern, ask: Ask, reply: impl FnOnce(Option<Answer>) + 'stati
 		Question::Text(value) => (Mode::Text, Some(value)),
 	};
 	let label = match (&value, placeholder.is_empty()) {
-		(_, false) => placeholder.as_str(),
-		(None, true) => "Choose",
-		(Some(_), true) => "Enter text",
+		(_, false) => Cow::Borrowed(placeholder.as_str()),
+		(None, true) => tr!("stage.picker.choose"),
+		(Some(_), true) => tr!("stage.picker.enter_text"),
 	};
-	open(app, mode, icon, label, &placeholder);
+	open(app, mode, icon, &label, &placeholder);
 	app.picker.reply = Some(Box::new(reply));
 	let (root, input, list) = (app.picker.root, app.picker.input, app.picker.list);
 	match value {
@@ -657,9 +722,9 @@ pub fn ask(app: &mut Tern, ask: Ask, reply: impl FnOnce(Option<Answer>) + 'stati
 			app.ui.set_attr(list, "hidden", true);
 			app.ui.set_input_value(input, &value);
 			app.ui.select_input(input);
-			legend(app, &[(&["↵"], &action), (&["esc"], "cancel")]);
+			legend(app, &[(&["↵"], &action), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
 		},
-		None => legend(app, &[(&["↑", "↓"], "choose"), (&["↵"], &action), (&["esc"], "cancel")]),
+		None => legend(app, &[(&["↑", "↓"], &tr!("stage.picker.hint_choose")), (&["↵"], &action), (&["esc"], &tr!("stage.picker.hint_cancel"))]),
 	}
 	app.ui.add_class(root, "anchored");
 	if !app
@@ -685,8 +750,8 @@ pub fn pick_path(
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Error,
-			"Couldn't browse the host",
-			"It isn't connected.",
+			&tr!("stage.picker.couldn_t_browse_the_host"),
+			&tr!("stage.picker.it_isn_t_connected"),
 		);
 		reply(app, None);
 		return;
@@ -703,9 +768,9 @@ pub fn pick_path(
 		PathKind::Open { .. } | PathKind::File => None,
 	};
 	let placeholder = match (&saving, &name) {
-		(Some(_), _) => String::from("File name"),
-		(None, Some(host)) => format!("Find a file on {host}…"),
-		(None, None) => String::from("Find a file…"),
+		(Some(_), _) => tr!("stage.picker.file_name").into_owned(),
+		(None, Some(host)) => tr!("stage.picker.find_a_file_on", host = AsRef::<str>::as_ref(&host)),
+		(None, None) => tr!("stage.picker.find_a_file").into_owned(),
 	};
 	let mode = Mode::Browse { kind: Browse::Pick, dir: dir.clone(), origin: dir, pane: 0 };
 	open(app, mode, Icon::File, &title, &placeholder);
@@ -716,9 +781,9 @@ pub fn pick_path(
 	match &saving {
 		Some(name) => {
 			app.ui.set_input_value(input, name);
-			legend(app, &[(&["/"], "open folder"), (&["↵"], "save"), (&["esc"], "cancel")]);
+			legend(app, &[(&["/"], &tr!("stage.picker.open_folder")), (&["↵"], &tr!("stage.picker.hint_save")), (&["esc"], &tr!("stage.picker.hint_cancel"))]);
 		},
-		None => legend(app, &[(&["/"], "open folder"), (&["⌫"], "up"), (&["↵"], "open")]),
+		None => legend(app, &[(&["/"], &tr!("stage.picker.open_folder")), (&["⌫"], &tr!("stage.picker.hint_up")), (&["↵"], &tr!("stage.picker.hint_open"))]),
 	}
 	enter_dir(app, None);
 	if saving.is_some() {
@@ -948,6 +1013,7 @@ pub fn state(app: &Tern) -> Option<serde_json::Value> {
 	let mode = p.mode.as_ref()?;
 	let (kind, dir) = match mode {
 		Mode::Style(_) => ("style", None),
+		Mode::Language(_) => ("language", None),
 		Mode::Browse { kind: Browse::Goto, dir, .. } => ("goto", Some(display_path(dir))),
 		Mode::Browse { kind: Browse::Insert, dir, .. } => ("insert", Some(display_path(dir))),
 		Mode::Browse { kind: Browse::Pick, dir, .. } => ("path", Some(display_path(dir))),
@@ -1028,7 +1094,7 @@ fn take_listed(app: &mut Tern) -> bool {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Error,
-				"Could not list the folder",
+				&tr!("stage.picker.could_not_list_the_folder"),
 				&error,
 			);
 		}
@@ -1197,8 +1263,8 @@ fn browse_rows(p: &Picker, kind: Browse, dir: &Path, query: &str) -> Vec<Row> {
 	});
 	if query.is_empty() || save.is_some() {
 		let here = match kind {
-			Browse::Goto => Some("Open here"),
-			Browse::Insert => Some("This directory"),
+			Browse::Goto => Some(tr!("stage.picker.open_here")),
+			Browse::Insert => Some(tr!("stage.picker.current_directory")),
 			Browse::Pick => None,
 		};
 		let mut rows: Vec<Row> = here
@@ -1305,9 +1371,19 @@ fn save_row(host: &str, ask: &PathPick, exts: &[String], dir: &Path, typed: &str
 	let name = save_name(typed, exts)?;
 	let replacing = ask.replace.as_deref() == Some(dir.join(&name).as_path());
 	let (label, sub) = if replacing {
-		(format!("Replace “{name}”"), String::from("it already exists; ↵ replaces it"))
+		(tr!(
+			"stage.picker.replace",
+			name = AsRef::<str>::as_ref(&name),
+		), tr!("stage.picker.it_already_exists_replaces_it").into_owned())
 	} else {
-		(format!("Save “{name}”"), format!("in {host}{}", display_path(dir)))
+		(tr!(
+			"stage.picker.save_file",
+			name = &name,
+		), tr!(
+			"stage.picker.save_location",
+			host = host,
+			path = display_path(dir),
+		))
 	};
 	Some(Row {
 		pick: Pick::Save,
@@ -1392,13 +1468,13 @@ fn place(app: &mut Tern, left: f32, top: f32) {
 fn style_rows(current: Style, query: &str) -> Vec<Row> {
 	let layouts = Layout::ALL
 		.into_iter()
-		.map(|l| (StyleOption::Layout(l), "Layout", l.label(), Icon::Layers));
+		.map(|l| (StyleOption::Layout(l), tr!("stage.picker.layout_group"), l.label(), Icon::Layers));
 	let materials = Material::ALL
 		.into_iter()
-		.map(|m| (StyleOption::Material(m), "Material", m.label(), Icon::Sparkle));
+		.map(|m| (StyleOption::Material(m), tr!("stage.picker.material_group"), m.label(), Icon::Sparkle));
 	let densities = Density::ALL
 		.into_iter()
-		.map(|d| (StyleOption::Density(d), "Density", d.label(), Icon::Split));
+		.map(|d| (StyleOption::Density(d), tr!("stage.picker.density_group"), d.label(), Icon::Split));
 	layouts
 		.chain(materials)
 		.chain(densities)
@@ -1406,12 +1482,12 @@ fn style_rows(current: Style, query: &str) -> Vec<Row> {
 			let hits = fuzzy(query, label)?.hits;
 			Some(Row {
 				pick: Pick::Style(option),
-				group: Cow::Borrowed(group),
+				group,
 				icon,
 				dim: String::new(),
 				label: label.to_owned(),
 				hits,
-				sub: style_detail(option).to_owned(),
+				sub: style_detail(option).into_owned(),
 				check: current.has(option),
 				deck: None,
 			})
@@ -1420,18 +1496,18 @@ fn style_rows(current: Style, query: &str) -> Vec<Row> {
 }
 
 /// One line on what a style option looks like.
-const fn style_detail(option: StyleOption) -> &'static str {
+fn style_detail(option: StyleOption) -> std::borrow::Cow<'static, str> {
 	match option {
-		StyleOption::Layout(Layout::Rail) => "tabs down the left edge",
-		StyleOption::Layout(Layout::Float) => "a glass pill that hides while you type",
-		StyleOption::Layout(Layout::Tiles) => "every pane its own card",
-		StyleOption::Layout(Layout::Studio) => "tab pills in the titlebar, a header on every pane",
-		StyleOption::Layout(Layout::Dock) => "tabs and a command field in one capsule at the foot",
-		StyleOption::Material(Material::Glass) => "translucent, the desktop shows through",
-		StyleOption::Material(Material::Clear) => "the desktop blurred, without the system tint",
-		StyleOption::Material(Material::Solid) => "opaque system colors",
-		StyleOption::Density(Density::Islands) => "padded pane cards with a gutter",
-		StyleOption::Density(Density::Compact) => "flush panes, hairline dividers",
+		StyleOption::Layout(Layout::Rail) => tr!("stage.picker.rail_hint"),
+		StyleOption::Layout(Layout::Float) => tr!("stage.picker.float_hint"),
+		StyleOption::Layout(Layout::Tiles) => tr!("stage.picker.tiles_hint"),
+		StyleOption::Layout(Layout::Studio) => tr!("stage.picker.studio_hint"),
+		StyleOption::Layout(Layout::Dock) => tr!("stage.picker.dock_hint"),
+		StyleOption::Material(Material::Glass) => tr!("stage.picker.glass_hint"),
+		StyleOption::Material(Material::Clear) => tr!("stage.picker.clear_hint"),
+		StyleOption::Material(Material::Solid) => tr!("stage.picker.solid_hint"),
+		StyleOption::Density(Density::Islands) => tr!("stage.picker.islands_hint"),
+		StyleOption::Density(Density::Compact) => tr!("stage.picker.compact_hint"),
 	}
 }
 
@@ -1445,6 +1521,68 @@ fn apply(app: &mut Tern, style: Style) {
 	app.render();
 }
 
+// ------------------------------------------------------------- language
+
+/// System default, then every locale registered by the app and its overlays.
+pub(super) fn language_choices() -> Vec<SelectOption<LanguagePref>> {
+	let locales = available_locales();
+	let system = LanguagePref::Auto.resolve(&system_locales(), &locales);
+	let name = system.native_name().unwrap_or_else(|| system.tag());
+	let system = SelectOption::new(LanguagePref::Auto, tr!("language.system", name = name));
+	std::iter::once(system).chain(locales.into_iter().map(fixed_language_choice)).collect()
+}
+
+/// A fixed language named in its own language, with an English name and tag.
+fn fixed_language_choice(locale: Locale) -> SelectOption<LanguagePref> {
+	let tag = locale.tag();
+	let name = locale.native_name().unwrap_or(tag).to_owned();
+	let detail = locale
+		.english_name()
+		.map_or_else(|| tag.to_owned(), |english| format!("{english} · {tag}"));
+	SelectOption::new(LanguagePref::Fixed(locale), name).detail(detail)
+}
+
+/// Matches both the native name and the trailing English name and tag.
+fn language_rows(
+	choices: &[SelectOption<LanguagePref>],
+	current: &LanguagePref,
+	query: &str,
+) -> Vec<Row> {
+	let mut rows: Vec<_> = choices
+		.iter()
+		.filter_map(|choice| {
+			let hits = fuzzy(query, &choice.label).map(|m| m.hits);
+			let sub = choice.detail.as_deref().unwrap_or_default();
+			if hits.is_none() {
+				fuzzy(query, sub)?;
+			}
+			Some(Row {
+				pick: Pick::Language(choice.value.clone()),
+				group: Cow::Borrowed(""),
+				icon: if choice.value == LanguagePref::Auto { Icon::Laptop } else { Icon::Globe },
+				dim: String::new(),
+				label: choice.label.clone(),
+				hits: hits.unwrap_or_default(),
+				sub: sub.to_owned(),
+				check: &choice.value == current,
+				deck: None,
+			})
+		})
+		.collect();
+	// An exact name or tag beats a fuzzy match, including the resolved system label.
+	if let Some(index) = rows.iter().position(|row| match &row.pick {
+		Pick::Language(LanguagePref::Fixed(locale)) => {
+			locale.tag().eq_ignore_ascii_case(query)
+				|| row.label.eq_ignore_ascii_case(query)
+				|| locale.english_name().is_some_and(|name| name.eq_ignore_ascii_case(query))
+		},
+		_ => false,
+	}) {
+		rows[..=index].rotate_right(1);
+	}
+	rows
+}
+
 // -------------------------------------------------------------- listing
 
 /// The rows for the mode and query.
@@ -1453,6 +1591,7 @@ fn rows(app: &Tern, query: &str) -> Vec<Row> {
 	match &p.mode {
 		None => Vec::new(),
 		Some(Mode::Style(before)) => style_rows(*before, query),
+		Some(Mode::Language(choices)) => language_rows(choices, &app.session.settings.language, query),
 		Some(Mode::Browse { kind, dir, .. }) => browse_rows(p, *kind, dir, query),
 		Some(Mode::MoveTo(pane)) => move_rows(app, *pane, query),
 		Some(Mode::MoveToSession(pane)) => session_rows(app, *pane, query),
@@ -1548,7 +1687,7 @@ fn agent_rows(app: &Tern, query: &str) -> Vec<Row> {
 			let sub = s.place(pane).label;
 			Some(Row {
 				pick: Pick::Block(id),
-				group: Cow::Borrowed(if i == 0 { "Used last" } else { "Other agents" }),
+				group: if i == 0 { tr!("stage.picker.used_last") } else { tr!("stage.picker.other_agents") },
 				icon: pane.icon(),
 				dim: String::new(),
 				label,
@@ -1591,15 +1730,15 @@ fn move_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 		.filter_map(|i| row(i, "Tabs", String::new()))
 		.collect();
 	let alone = s.tab().is_some_and(|t| t.root.leaves().len() < 2);
-	if !alone && let Some(m) = fuzzy(query, "New tab") {
+	if !alone && let Some(m) = fuzzy(query, &tr!("stage.picker.new_tab_2")) {
 		out.push(Row {
 			pick:  Pick::NewTab,
-			group: Cow::Borrowed("Tabs"),
+			group: tr!("stage.picker.tabs"),
 			icon:  Icon::Plus,
 			dim:   String::new(),
-			label: String::from("New tab"),
+			label: tr!("stage.picker.new_tab_2").into_owned(),
 			hits:  m.hits,
-			sub:   String::from("break the pane out"),
+			sub:   tr!("stage.picker.break_the_pane_out").into_owned(),
 			check: false,
 			deck:  None,
 		});
@@ -1626,7 +1765,7 @@ fn session_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 			let tabs = s.space_tabs(space.id).len();
 			Some(Row {
 				pick: Pick::Space(space.id),
-				group: Cow::Borrowed("Sessions"),
+				group: tr!("stage.picker.sessions"),
 				icon: Icon::Layers,
 				dim: String::new(),
 				label: space.name.clone(),
@@ -1673,20 +1812,20 @@ fn window_rows(app: &Tern, query: &str) -> Vec<Row> {
 		.filter_map(|other| {
 			let pick = Pick::OpenWindow(other.slot);
 			let name = windows::name(&other.key);
-			window_row(pick, Cow::Borrowed("Windows"), name, other.title, query)
+			window_row(pick, tr!("stage.picker.windows"), name, other.title, query)
 		})
 		.collect();
 	if windows::can_open(app)
-		&& let Some(m) = fuzzy(query, "New window")
+		&& let Some(m) = fuzzy(query, &tr!("stage.picker.new_window"))
 	{
 		out.push(Row {
 			pick:  Pick::NewWindow,
-			group: Cow::Borrowed("Windows"),
+			group: tr!("stage.picker.windows"),
 			icon:  Icon::Plus,
 			dim:   String::new(),
-			label: String::from("New window"),
+			label: tr!("stage.picker.new_window").into_owned(),
 			hits:  m.hits,
-			sub:   String::from("a window of its own"),
+			sub:   tr!("stage.picker.a_window_of_its_own").into_owned(),
 			check: false,
 			deck:  None,
 		});
@@ -1723,10 +1862,7 @@ fn host_window_rows(app: &Tern, host: HostId, query: &str) -> Vec<Row> {
 				.filter(|p| p.window == key)
 				.map(|p| p.label.as_str())
 				.collect();
-			let mut sub = vec![match panes.len() {
-				1 => String::from("1 pane"),
-				n => format!("{n} panes"),
-			}];
+			let mut sub = vec![tr!("stage.picker.pane_count", count = panes.len())];
 			let mut named: Vec<&str> = Vec::new();
 			for label in panes.into_iter().filter(|l| !l.is_empty()) {
 				if !named.contains(&label) && named.len() < 3 {
@@ -1736,10 +1872,10 @@ fn host_window_rows(app: &Tern, host: HostId, query: &str) -> Vec<Row> {
 			if !named.is_empty() {
 				sub.push(named.join(", "));
 			}
-			sub.push(String::from(if open { "open" } else { "no window open" }));
+			sub.push(if open { tr!("stage.picker.window_open").into_owned() } else { tr!("stage.picker.no_window_open").into_owned() });
 			let pick = Pick::HostWindow(key.to_owned());
 			let mut row =
-				window_row(pick, Cow::Borrowed("Windows"), windows::name(key), sub.join(" · "), query)?;
+				window_row(pick, tr!("stage.picker.windows"), windows::name(key), sub.join(" · "), query)?;
 			row.check = key == shown;
 			Some(row)
 		})
@@ -1819,7 +1955,7 @@ fn fill_row(ui: &mut Ui<Tern>, root: NodeId, row: &Row) {
 		ui!(ui, label => <span class="ck-sub">{row.sub.clone()}</span>);
 	}
 	if row.check {
-		ui!(ui, root => <span class="tn-pk-check" aria-label="Current"><i:check/></span>);
+		ui!(ui, root => <span class="tn-pk-check" aria-label={tr!("stage.picker.current")}><i:check/></span>);
 	}
 }
 
@@ -1844,6 +1980,10 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 			apply(app, before.with(option));
 			app.session.save_settings();
 			close(app);
+		},
+		(Mode::Language(_), Pick::Language(pref)) => {
+			close(app);
+			app.set_language(pref);
 		},
 		(Mode::Browse { .. }, Pick::Up) => up(app),
 		(Mode::Browse { kind: Browse::Pick, dir, .. }, pick) => choose_path(app, &dir, pick),
@@ -2055,10 +2195,37 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 mod tests {
 	use std::path::{Path, PathBuf};
 
+	use stencil_i18n::{LanguagePref, Locale};
+	use stencil_kit::SelectOption;
+
 	use super::{
-		Browse, Entry, PathKind, PathPick, Pick, Picker, browse_rows, glass_alpha, path_line,
-		save_name,
+		Browse, Entry, PathKind, PathPick, Pick, Picker, browse_rows, fixed_language_choice,
+		glass_alpha, language_rows, path_line, save_name,
 	};
+
+	#[test]
+	fn language_rows_match_native_and_english_names_and_prioritize_tags() {
+		let german = Locale::parse("de").unwrap();
+		let french = Locale::parse("fr").unwrap();
+		let current = LanguagePref::Fixed(german.clone());
+		let choices = [
+			SelectOption::new(LanguagePref::Auto, "System default (English)"),
+			fixed_language_choice(german),
+			fixed_language_choice(Locale::EN),
+			fixed_language_choice(french.clone()),
+		];
+		for query in ["Deutsch", "German", "de"] {
+			let rows = language_rows(&choices, &current, query);
+			assert_eq!(rows[0].pick, Pick::Language(current.clone()));
+			assert!(rows[0].check);
+		}
+		for query in ["English", "en"] {
+			let rows = language_rows(&choices, &current, query);
+			assert_eq!(rows[0].pick, Pick::Language(LanguagePref::Fixed(Locale::EN)));
+		}
+		let rows = language_rows(&choices, &current, "fr");
+		assert_eq!(rows[0].pick, Pick::Language(LanguagePref::Fixed(french)));
+	}
 
 	/// A picker answering a host path ask of `kind`, browsing `children`
 	/// on host `devbox`.

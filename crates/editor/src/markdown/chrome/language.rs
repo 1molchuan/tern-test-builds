@@ -71,11 +71,6 @@ pub(in crate::markdown) struct Menu {
 	pos:   usize,
 }
 
-/// The label of language `lang`.
-const fn label(lang: &str) -> &str {
-	if lang.is_empty() { "Plain text" } else { lang }
-}
-
 /// A press in the document: on a code block's chip it opens the menu, or
 /// closes it when it is that block's; on the menu it is the menu's.
 pub(super) fn press<A: EditorHost>(
@@ -127,8 +122,8 @@ pub(super) fn hover<A: EditorHost>(ed: &MarkdownEditor, ui: &mut Ui<A>, target: 
 		ui.add_class(chip, "mde-chip");
 		ui.set_attr(chip, "role", "button");
 		ui.set_attr(chip, "aria-haspopup", "listbox");
-		ui.set_attr(chip, "aria-label", format!("Language: {lang}"));
-		ui.set_attr(chip, "title", "Language");
+		ui.set_attr(chip, "aria-label", stencil_i18n::tr!("markdown_language.current", lang = lang));
+		ui.set_attr(chip, "title", stencil_i18n::tr!("markdown_language.language"));
 	}
 }
 
@@ -151,8 +146,8 @@ pub(in crate::markdown) fn open<A: EditorHost>(
 	}
 	let id = ed.id;
 	let r = ui!(ui, ed.col =>
-		<div class="pop mde-langs" role="dialog" aria-label="Language">
-			<div ref=list class="mde-langs-list" role="listbox" aria-label="Language" tabindex="-1"/>
+		<div class="pop mde-langs" role="dialog" aria-label={stencil_i18n::tr!("markdown_language.language")}>
+			<div ref=list class="mde-langs-list" role="listbox" aria-label={stencil_i18n::tr!("markdown_language.language")} tabindex="-1"/>
 		</div>
 	);
 	ui.remove(r.list);
@@ -163,7 +158,11 @@ pub(in crate::markdown) fn open<A: EditorHost>(
 	let rows = langs
 		.iter()
 		.map(|lang| ListboxRow {
-			label: label(lang).to_owned(),
+			label: if lang.is_empty() {
+				stencil_i18n::tr!("markdown_language.plain_text").into_owned()
+			} else {
+				lang.clone()
+			},
 			selected: lang.eq_ignore_ascii_case(&current),
 			..ListboxRow::default()
 		})
@@ -181,7 +180,7 @@ pub(in crate::markdown) fn open<A: EditorHost>(
 			});
 		})
 		.mount(ui, r.root);
-	ui.set_attr(list.root, "aria-label", "Language");
+	ui.set_attr(list.root, "aria-label", stencil_i18n::tr!("markdown_language.language"));
 	ui.set_attr(list.root, "tabindex", "-1");
 	ui.on(r.root, EventKind::KeyDown, move |app: &mut A, ev| keydown(app, id, list, ev));
 	let head = ui.closest(chip, ".code-head").unwrap_or(chip);

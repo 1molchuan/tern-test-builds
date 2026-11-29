@@ -1,0 +1,17 @@
+[change]
+base_len = "zestaw zmian oczekuje {expected} bajtów, tekst ma {actual}"
+char_boundary = "przesunięcie {at} nie jest granicą znaku"
+out_of_bounds = "edycja {range} wykracza poza koniec ({base_len} bajtów)"
+unordered = "edycja {range} jest poza kolejnością lub się nakłada"
+
+[encoding]
+mixed = "Mieszane"
+restart = "nie {assumed}: zdekoduj ponownie jako {fallback}"
+
+[ot]
+base_len = "zmiana oczekuje {actual} bajtów, tekst miał {expected}"
+future = "baza {base} wyprzedza wersję {version}"
+stale = "baza {base} jest starsza niż {oldest}"
+
+[search]
+multiline = "wzorce dopasowują się w obrębie jednego wiersza"

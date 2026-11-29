@@ -4,6 +4,7 @@
 //! their skins (`super::skins`), which build on the generic faces here
 //! ([`builtin`], [`usage`]).
 
+use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use jiff::Timestamp;
@@ -156,7 +157,11 @@ fn system(history: &std::collections::VecDeque<Vitals>, b: Builtin) -> Option<Me
 				value: Some(v),
 				series: of(|s| s.cpu / 100.0),
 				text: percent(v),
-				title: format!("CPU {} across {} cores", percent(v), now.cores),
+				title: tr!(
+					"widgets.face.cpu_across_cores",
+					value1 = stencil_i18n::Arg::display(&(percent(v))),
+					value2 = stencil_i18n::Arg::display(&now.cores),
+				),
 				level: level(v, levels(b)),
 				..Meter::default()
 			}
@@ -167,11 +172,11 @@ fn system(history: &std::collections::VecDeque<Vitals>, b: Builtin) -> Option<Me
 				value: Some(v),
 				series: of(|s| share(s.memory_used, s.memory_total)),
 				text: percent(v),
-				title: format!(
-					"Memory {} in use of {} ({})",
-					units::size(now.memory_used),
-					units::size(now.memory_total),
-					percent(v)
+				title: tr!(
+					"widgets.face.memory_in_use_of",
+					value1 = stencil_i18n::Arg::display(&(units::size(now.memory_used))),
+					value2 = stencil_i18n::Arg::display(&(units::size(now.memory_total))),
+					value3 = stencil_i18n::Arg::display(&(percent(v))),
 				),
 				level: level(v, levels(b)),
 				..Meter::default()
@@ -183,7 +188,7 @@ fn system(history: &std::collections::VecDeque<Vitals>, b: Builtin) -> Option<Me
 				value: Some(v),
 				series: of(|s| s.gpu.unwrap_or(0.0) / 100.0),
 				text: percent(v),
-				title: format!("GPU {}", percent(v)),
+				title: tr!("widgets.face.gpu", value = stencil_i18n::Arg::display(&(percent(v)))),
 				level: level(v, levels(b)),
 				..Meter::default()
 			}
@@ -193,11 +198,11 @@ fn system(history: &std::collections::VecDeque<Vitals>, b: Builtin) -> Option<Me
 			Meter {
 				value: Some(v),
 				text: percent(v),
-				title: format!(
-					"Home volume {} used of {}, {} free",
-					units::size(now.disk_used),
-					units::size(now.disk_total),
-					units::size(now.disk_total.saturating_sub(now.disk_used))
+				title: tr!(
+					"widgets.face.home_volume_used_of_free",
+					value1 = stencil_i18n::Arg::display(&(units::size(now.disk_used))),
+					value2 = stencil_i18n::Arg::display(&(units::size(now.disk_total))),
+					value3 = stencil_i18n::Arg::display(&(units::size(now.disk_total.saturating_sub(now.disk_used)))),
 				),
 				level: level(v, levels(b)),
 				..Meter::default()
@@ -211,7 +216,7 @@ fn system(history: &std::collections::VecDeque<Vitals>, b: Builtin) -> Option<Me
 			let speed = |n: u64| {
 				let rate = units::rate(n);
 				if rate.is_empty() {
-					String::from("0 B/s")
+					tr!("widgets.face.label_0_b_s").into_owned()
 				} else {
 					rate
 				}
@@ -219,7 +224,11 @@ fn system(history: &std::collections::VecDeque<Vitals>, b: Builtin) -> Option<Me
 			Meter {
 				series: history.iter().map(|s| share(total(s), peak)).collect(),
 				text: format!("↓ {} ↑ {}", speed(now.net_rx), speed(now.net_tx)),
-				title: format!("Network: {} down, {} up", speed(now.net_rx), speed(now.net_tx)),
+				title: tr!(
+					"widgets.face.network_down_up",
+					value1 = stencil_i18n::Arg::display(&(speed(now.net_rx))),
+					value2 = stencil_i18n::Arg::display(&(speed(now.net_tx))),
+				),
 				..Meter::default()
 			}
 		},
@@ -229,7 +238,10 @@ fn system(history: &std::collections::VecDeque<Vitals>, b: Builtin) -> Option<Me
 				.map_or_else(|| String::from("—"), |[a, b, c]| format!("{a:.2} {b:.2} {c:.2}"));
 			Meter {
 				text,
-				title: format!("Load average over 1, 5 and 15 minutes, on {} cores", now.cores),
+				title: tr!(
+					"widgets.face.load_average_over_1_5_and_15_minutes_on_cores",
+					value = stencil_i18n::Arg::display(&now.cores),
+				),
 				..Meter::default()
 			}
 		},
@@ -276,12 +288,12 @@ fn agents(app: &Tern) -> Meter {
 	Meter {
 		icon: Some(Glyph::Icon(Icon::Sparkle)),
 		text: if idle {
-			String::from("No agents at work")
+			tr!("widgets.face.no_agents_at_work").into_owned()
 		} else {
 			parts.join(" · ")
 		},
 		title: if idle {
-			String::from("No agent is working or waiting")
+			tr!("widgets.face.no_agent_is_working_or_waiting").into_owned()
 		} else {
 			title.trim_end().to_owned()
 		},
@@ -327,7 +339,10 @@ pub(super) fn version(app: &Tern, build: bool) -> Meter {
 		return Meter {
 			icon: Some(Glyph::Icon(Icon::Download)),
 			text: format!("{this} → {}", release.version),
-			title: format!("Tern {} is ready · Restart to update", release.label()),
+			title: tr!(
+				"widgets.face.tern_is_ready_restart_to_update",
+				value = stencil_i18n::Arg::display(&(release.label())),
+			),
 			tone: Some(String::from("accent")),
 			..Meter::default()
 		};
@@ -337,7 +352,7 @@ pub(super) fn version(app: &Tern, build: bool) -> Meter {
 	Meter {
 		icon: Some(Glyph::Icon(Icon::Tern)),
 		text: this,
-		title: format!("Tern {}", crate::this_build()),
+		title: tr!("widgets.face.tern", value = stencil_i18n::Arg::display(&(crate::this_build()))),
 		..Meter::default()
 	}
 }
@@ -348,17 +363,17 @@ pub(super) fn version(app: &Tern, build: bool) -> Meter {
 /// (`cards::usage`) tells each account's and refreshes.
 pub(super) fn usage(cx: &Cx<'_>, id: &str, style: Style) -> Face {
 	let feeds = &cx.app.widgets.feeds;
-	let icon = Some(Glyph::Named(format!("provider:{id}")));
+	let icon = Some(Glyph::Named(tr!("widgets.face.provider", id = stencil_i18n::Arg::display(&id))));
 	let Some(report) = &feeds.usage else {
 		let (text, title) = match &feeds.failed {
 			Some(why) => (String::from("—"), why.clone()),
-			None => (String::from("…"), String::from("Reading usage from omp…")),
+			None => (String::from("…"), tr!("widgets.face.reading_usage_from_omp").into_owned()),
 		};
 		let tone = Some(String::from("muted"));
 		return Face::Meter(Meter { icon, text, title, tone, ..Meter::default() }, style);
 	};
 	let Some(p) = report.provider(id) else {
-		return Face::Blank(format!("{id} usage"));
+		return Face::Blank(tr!("widgets.face.usage", id = stencil_i18n::Arg::display(&id)));
 	};
 	let peak = p.peak();
 	let meter = Meter {
@@ -403,7 +418,10 @@ pub fn usage_text(p: &Provider, now: Timestamp) -> String {
 /// with its share, accounts and reset; `failed`: why the last refresh
 /// brought nothing new.
 fn usage_title(p: &Provider, now: Timestamp, failed: Option<&str>) -> String {
-	let mut out = format!("{} usage, as omp reports it", p.name);
+	let mut out = tr!(
+		"widgets.face.usage_as_omp_reports_it",
+		value = stencil_i18n::Arg::display(&p.name),
+	);
 	for w in &p.windows {
 		let name = match &w.meter {
 			Some(_) => format!("{} ({})", w.label, p.window_name(w, false)),

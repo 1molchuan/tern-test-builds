@@ -267,6 +267,9 @@ pub enum Event {
 	/// The window will enter (`true`) or exit (`false`) full screen; on the
 	/// web, the canvas became or stopped being the fullscreen element.
 	Fullscreen(bool),
+	/// The browser's preferred languages changed (`languagechange`).
+	#[cfg(target_arch = "wasm32")]
+	LanguagesChanged,
 	/// The effective appearance (web: `prefers-color-scheme`) changed.
 	Appearance {
 		/// Dark Aqua (web: the dark color scheme) is in effect.

@@ -1,0 +1,13 @@
+[error]
+render = "Mermaid 렌더링에 실패했습니다: {reason}"
+no_diagram = "소스에 Mermaid 다이어그램이 없습니다."
+xml = "다이어그램 SVG의 형식이 올바르지 않습니다: {reason}"
+view_box = "다이어그램 SVG에 사용할 수 있는 {attribute} 속성이 없습니다."
+svg = "{library}에서 다이어그램 SVG를 거부했습니다: {reason}"
+raster_size = "{width}x{height} 크기의 래스터를 할당할 수 없습니다."
+
+[example]
+unnamed_fixture = "이름 없는 픽스처"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "다이어그램 {count}개를 렌더링하지 못했습니다."

@@ -1,0 +1,30 @@
+[grid]
+label = "Terminal"
+input = "Intrare în terminal"
+copied = "Copiat"
+back_to_live = "Revino la afișarea în timp real"
+latest = "Cea mai recentă versiune"
+lines_below = "{count, plural, one {{count} linie mai jos} few {{count} linii mai jos} other {{count} de linii mai jos}}"
+turn = "Runda {count}"
+turn_of = "Runda {turn} din {total}"
+
+[prompt]
+toolbar = "Prompturi"
+previous = "Promptul anterior"
+next = "Promptul următor"
+live = "În direct"
+new_lines = "Linii noi: {count}"
+failed = "Comanda a eșuat"
+failed_actions = "Comanda a eșuat: mai multe acțiuni"
+fold = "{count, plural, one {{digits} linie · Restrânge} few {{digits} linii · Restrânge} other {{digits} de linii · Restrânge}}"
+unfold = "{count, plural, one {{digits} linie ascunsă · Extinde} few {{digits} linii ascunse · Extinde} other {{digits} de linii ascunse · Extinde}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds}.{tenths}s"
+minutes_seconds = "{minutes}m {seconds}s"
+
+[link]
+open_command = "{url}  Dă clic ținând apăsată tasta ⌘ pentru a deschide"
+open_control = "{url}  Dă clic ținând apăsată tasta Ctrl pentru a deschide"

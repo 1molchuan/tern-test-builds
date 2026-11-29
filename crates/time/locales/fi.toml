@@ -1,0 +1,18 @@
+[ago.compact]
+now = "nyt"
+minute = "{count} min"
+hour = "{count} t"
+day = "{count} pv"
+week = "{count} vk"
+month = "{count} kk"
+year = "{count} v"
+
+[ago.prose]
+now = "juuri nyt"
+yesterday = "eilen"
+minute = "{count, plural, one {# minuutti sitten} other {# minuuttia sitten}}"
+hour = "{count, plural, one {# tunti sitten} other {# tuntia sitten}}"
+day = "{count, plural, one {# päivä sitten} other {# päivää sitten}}"
+week = "{count, plural, one {# viikko sitten} other {# viikkoa sitten}}"
+month = "{count, plural, one {# kuukausi sitten} other {# kuukautta sitten}}"
+year = "{count, plural, one {# vuosi sitten} other {# vuotta sitten}}"

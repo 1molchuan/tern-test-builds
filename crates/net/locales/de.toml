@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "Benchmark-Protokoll kann nicht bereitgestellt werden"
+serving = "{protocol} läuft über UDP auf {bound}; Ctrl-C beendet den Dienst"
+udp_way = "{flag} muss einen Verbindungsweg mit dem Schema {scheme} angeben"
+
+[cli]
+bind = "Der Knoten kann nicht gebunden werden"
+cause = "  Grund: {error}"
+cold_connects = "{samples} Verbindungsaufbauten ohne Vorwärmen zu {node} über {way}"
+connect = "Verbindung zum Server nicht möglich"
+echoes = "{samples} Echos über eine Verbindung"
+field_help = "Für WAY sind {udp} und {relay} zulässig (das veraltete {iroh} wird als {relay} interpretiert). Ein Client, der sich über\n{relay} ohne {relay_flag} verbindet, nutzt das Relay von Stencil. Mit {ca_flag} wird statt des Zertifikatsspeichers des Betriebssystems\nfest ein DER- oder PEM-Zertifikat verwendet. Eine {http}-Relay-URL (Test-Relay) führt zu einer unverschlüsselten Verbindung.\n{name_flag} kennzeichnet einen Prozess für das Runbook, das ihn anhand dieser Kennung beendet, und benennt die Ausgabezeilen eines Eintrags."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag} muss mindestens 1 sein"
+key = "Der Knotenschlüssel kann nicht erstellt oder geladen werden"
+needs_value = "{flag} erfordert einen Wert"
+no_command = "Kein Befehl angegeben"
+one_of = "Zulässige Werte für {flag}: {choices}"
+receive_bytes = "{bytes} Byte vom Server über einen einzigen Stream empfangen"
+required = "{command} erfordert {flag}"
+runtime = "Laufzeitumgebung konnte nicht gestartet werden: {error}"
+send_bytes = "{bytes} Byte über einen Stream"
+stream = "Stream konnte nicht geöffnet werden"
+unexpected = "Unerwartete Option {flag}"
+unknown_command = "Unbekannter Befehl {command}"
+unknown_flag = "Unbekannte Option {flag}"
+usage = "Aufruf:"
+
+[cli.field]
+alpns = "{flag} muss zwischen 1 und {maximum} liegen"
+blob_interval = "{flag} muss größer als 0 sein"
+cert_file = "Zertifikat {path} konnte nicht gelesen oder geschrieben werden"
+cert_pem = "Kein Zertifikat in {path}"
+frame_limit = "Ein Frame ist höchstens {size} Byte groß"
+link_down = "Die Verbindung wurde nicht innerhalb von {duration} aufgebaut"
+listen = "Protokoll konnte nicht bereitgestellt werden"
+metrics = "Metrikdatei konnte nicht geschrieben werden"
+no_peers = "Keine Peers"
+only_none = "{flag} {value}: Nur {none} ist zulässig"
+pause = "Die Pause muss vor {flag} enden"
+peer_no_way = "Kein Verbindungsweg zu {node}"
+peers_file = "Peer-Datei {path} konnte nicht gelesen werden"
+proxy_bind = "Proxy konnte nicht gebunden werden"
+relay = "UDP-Relay konnte nicht gestartet werden"
+send_bytes = "{bytes} Byte über einen Stream, für höchstens {limit}"
+silent = "Innerhalb von {duration} wurde nichts über die Verbindung empfangen"
+stdout = "Schreiben in die Standardausgabe fehlgeschlagen"
+task = "Eine Messung ist fehlgeschlagen"
+tried = "  Versuch über {way}: {error}"
+
+[connect]
+busy = "Der Peer ist für {alpn} ausgelastet"
+closed = "Dieser Knoten ist heruntergefahren"
+no_protocol = "Der Peer unterstützt {alpn} nicht"
+no_ways = "Kein Verbindungsweg zum Knoten bekannt"
+not_serving = "Der Peer stellt {alpn} derzeit nicht bereit"
+refused = "Vom Peer abgelehnt: {reason}"
+unreachable = "Über keinen der {count} Verbindungswege erreichbar"
+
+[frame]
+too_large = "Frame zu groß"
+
+[join]
+denied = "Vom Ziel abgelehnt: {reason}"
+exporter = "Kein TLS-Exporter für diese Verbindung"
+malformed = "Das Ziel hat eine fehlerhaft formatierte Nachricht gesendet"
+sign = "Mit dem Schlüssel konnte nicht signiert werden"
+stream = "Beitrittsstream fehlgeschlagen"
+unexpected = "Die Antwort des Ziels kam nicht in der erwarteten Reihenfolge"
+
+[listen]
+already_claimed = "Ein aktiver Listener stellt das Protokoll bereits bereit"
+closed = "Der Knoten ist heruntergefahren"
+not_declared = "Das Protokoll wurde beim Binden des Knotens nicht deklariert"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "Knoten-ID erwartet: 64 Hexadezimalziffern oder 32 Byte"
+invalid_encoding = "Ungültige Knoten-ID (64 Hexadezimalziffern oder 52 Base32-Zeichen erwartet)"
+invalid_key = "Ungültige Knoten-ID (kein öffentlicher Ed25519-Schlüssel)"
+not_ed25519 = "Kein Ed25519-Schlüssel"
+
+[parse_way]
+expected = "Verbindungsweg erwartet: {udp} oder {relay}"
+invalid = "Als Verbindungsweg ist nur {udp} oder {relay} zulässig"
+invalid_host = "Ungültiger Host (IPv6-Adressen müssen in eckigen Klammern stehen)"
+invalid_port = "Ungültiger Port"
+iroh_id = "Ungültige Knoten-ID nach {prefix}"
+no_host = "Host vor dem Port fehlt"
+no_port = "Port nach dem Host fehlt"
+zero_port = "Port 0 ist als Zielport nicht zulässig"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} ist kein {prefix}-Fingerabdruck"
+no_file_name = "Der Pfad zur Datei mit bekannten Hosts enthält keinen Dateinamen"
+not_directory = "{path} ist kein Ordner"
+not_regular = "{path} ist keine reguläre Datei"
+owned_by_other = "Gehört einem anderen Benutzer"
+owned_by_uid = "Gehört dem Benutzer mit UID {uid}"
+writable_by_others = "Für andere beschreibbar (Modus {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "Die Zugriffsrichtlinie ({rules})"
+missing = "{path} (fehlt: alle Anmeldungen werden abgelehnt)"
+no_rules = "Keine {directive}-Regeln: Alle Anmeldungen werden abgelehnt"
+one_rule = "1 {directive}-Regel"
+own_keys = "Integrierte Richtlinie für den Benutzermodus (jeder Schlüssel in der eigenen Datei {file})"
+rules = "{count} {directive}-Regeln"
+
+[proxy]
+invalid = "In {var} ist keine Proxy-URL angegeben"
+scheme = "{var}={proxy}: Nur {http}- und {https}-Proxys werden unterstützt"
+
+[relay]
+bad_url = "Die Relay-URL {url} verwendet weder {https} noch {http} (nur bei Test-Relays zulässig)"
+broken = "Die Verbindung zum Relay ist abgebrochen"
+closed = "Das Relay hat die Verbindung geschlossen ({reason})"
+ended = "Das Relay hat die Verbindung beendet"
+https_proxy = "Der Proxy {proxy} verwendet {https}; die Relay-Verbindung ist nur über einen {http}-Proxy möglich"
+no_id = "Für eine Verbindung über ein Relay ist die ID des Zielknotens erforderlich"
+no_peer = "Knoten {node} hat keine Verbindung zum Relay"
+no_relay = "Für diesen Knoten ist kein Relay vorhanden"
+protocol = "Das Relay hat gegen das Protokoll verstoßen"
+proxy = "Der Proxy hat den Tunnel abgelehnt: {status}"
+proxy_no_answer = "Keine Antwort"
+proxy_setting = "Die Proxy-Einstellung kann nicht verwendet werden"
+timeout = "Das Relay hat nicht innerhalb von {duration} geantwortet"
+tls = "Der TLS-Handshake mit dem Relay ist fehlgeschlagen"
+unreachable = "{at} ist nicht erreichbar"
+untrusted = "Das Zertifikat des Relays ist nicht vertrauenswürdig (prüft ein Proxy den TLS-Verkehr, ohne dass sein Stammzertifikat installiert ist?)"
+upgrade = "Das Relay hat das WebSocket-Upgrade abgelehnt"
+
+[relay_frame]
+bad_body = "Relay-Frame vom Typ {kind} hat ungültige Nutzdaten"
+truncated = "Ein Relay-Frame reicht über das Ende seiner Nachricht hinaus"
+
+[relay_hint]
+proxy = "Bei Verwendung eines HTTP-Proxys: {https_proxy} (und {no_proxy}) für den Dienst festlegen"
+trust = "Bei einem Proxy mit TLS-Inspektion (z. B. Zscaler): Das Stammzertifikat im Vertrauensspeicher des Systems installieren (unter macOS im Schlüsselbund „System“)"
+
+[ssh]
+encrypted = "Verschlüsselt; Schlüssel zu {agent} hinzufügen"
+no_agent = "Kein {agent} ({socket} nicht gesetzt oder {config})"
+security_key = "Der Sicherheitsschlüssel signiert über {agent}; den Schlüssel dort hinzufügen"
+short_rsa = "RSA-Schlüssel mit {bits} Bit (mindestens {minimum} Bit erforderlich)"
+signature = "ssh-agent hat eine unbrauchbare {algorithm}-Signatur zurückgegeben"
+unreadable = "Öffentlicher Schlüssel nicht lesbar: {error}"
+unsupported = "Schlüssel vom Typ {algorithm} werden nicht unterstützt"
+
+[ssh_agent]
+malformed = "Fehlerhaft formatierte ssh-agent-Nachricht"
+refused = "Der Agent hat das Signieren abgelehnt"
+too_large = "Nachricht zu groß"
+
+[tailscale]
+json = "Ungültiges JSON ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "Fehlerhaft formatierte Antwort: {head}"
+no_json = "Kein JSON in der Antwort: {head}"
+no_principal = "Die Gegenstelle hat weder eine Anmeldekennung noch ein Tag"
+not_installed = "tailscale ist nicht installiert (keine LocalAPI, keine CLI)"
+timeout = "Zeitüberschreitung bei tailscale"
+too_large = "Antwort zu groß"
+
+[tls]
+no_exporter = "Für diese Verbindung ist kein Schlüsselmaterial verfügbar"
+
+[way]
+connect = "Der Verbindungsaufbau konnte nicht gestartet werden"
+connection = "Die Verbindung ist fehlgeschlagen"
+no_address = "Keine Adresse"
+relay = "Das Relay konnte den Knoten nicht erreichen"
+resolve = "{host} konnte nicht aufgelöst werden"
+timeout = "Keine Antwort innerhalb von {duration}"
+tls = "Die TLS-Konfiguration konnte nicht erstellt werden"
+wrong_key = "Der vorgefundene Schlüssel ist {seen} und stimmt nicht mit dem Schlüssel von Knoten {expected} überein"

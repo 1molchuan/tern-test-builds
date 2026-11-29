@@ -324,15 +324,15 @@ impl TableView {
 	/// end `end`.
 	pub fn mount<A: EditorHost>(ui: &mut Ui<A>, parent: NodeId, id: u64, end: NodeId) -> Self {
 		let r = ui!(ui, parent =>
-			<div class="ed-tbl" role="table" aria-label="Table">
+			<div class="ed-tbl" role="table" aria-label={stencil_i18n::tr!("data_table.region")}>
 				<div ref=find class="tb-find" hidden>
 					<i:search/>
 					<input ref=find_in class="tb-find-in" type="search" autocomplete="off"
-						spellcheck="false" placeholder="Filter rows" aria-label="Filter rows"
+						spellcheck="false" placeholder={stencil_i18n::tr!("data_table.filter")} aria-label={stencil_i18n::tr!("data_table.filter")}
 						on:input={move |app: &mut A, _| filtered(app, id)}/>
 					<span ref=find_n class="tb-find-n"/>
 					<button class="tb-find-done tp-press tp-btn" type="button"
-						on:click={move |app: &mut A, _| close_find(app, id)}>"Done"</button>
+						on:click={move |app: &mut A, _| close_find(app, id)}>{stencil_i18n::tr!("data_table.done")}</button>
 				</div>
 				<div class="tb-scroll">
 					<div ref=head class="tb-head" role="row"/>
@@ -341,7 +341,7 @@ impl TableView {
 			</div>
 		);
 		let add = ui!(ui, end =>
-			<button class="ed-tb-add tp-press tp-btn" type="button" aria-label="Add a row" hidden
+			<button class="ed-tb-add tp-press tp-btn" type="button" aria-label={stencil_i18n::tr!("data_table.add")} hidden
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}
 				on:click={move |app: &mut A, _| add(app, id)}><i:plus/></button>
 		)
@@ -399,7 +399,7 @@ impl TableView {
 			.map(|c| {
 				let name = self.records.first().map_or("", |r| r.value(c));
 				if name.is_empty() {
-					format!("column {}", c + 1)
+					stencil_i18n::tr!("data_table.column", column = c + 1)
 				} else {
 					name.to_owned()
 				}
@@ -486,7 +486,7 @@ impl TableView {
 			ui.style(node).set(P::MinWidth, total);
 		}
 		ui.clear_children(self.head);
-		ui!(ui, self.head => <span class="tb-hn" role="columnheader" aria-label="Row">"#"</span>);
+		ui!(ui, self.head => <span class="tb-hn" role="columnheader" aria-label={stencil_i18n::tr!("data_table.row")}>{stencil_i18n::tr!("data_table.row_number")}</span>);
 		let names = self.columns();
 		for (c, name) in names.iter().enumerate() {
 			if self.hidden[c] {
@@ -529,7 +529,7 @@ impl TableView {
 		let count = if self.query.is_empty() {
 			String::new()
 		} else {
-			format!("{n} of {all}")
+			stencil_i18n::tr!("data_table.count", n = n, all = all)
 		};
 		ui.set_text(self.find_n, &count);
 	}
@@ -647,7 +647,7 @@ fn header_menu<A: EditorHost>(app: &mut A, id: u64, col: usize, invoker: NodeId)
 	}) else {
 		return;
 	};
-	let mut items = vec![MenuItem::new("Copy column").on_click(move |app: &mut A| {
+	let mut items = vec![MenuItem::new(stencil_i18n::tr!("data_table.copy_column")).on_click(move |app: &mut A| {
 		with(app, id, |ui, t| {
 			let mut text = String::new();
 			for &r in std::iter::once(&0).chain(t.shown.iter()) {
@@ -660,7 +660,7 @@ fn header_menu<A: EditorHost>(app: &mut A, id: u64, col: usize, invoker: NodeId)
 		});
 	})];
 	if visible > 1 {
-		items.push(MenuItem::new("Hide").on_click(move |app: &mut A| {
+		items.push(MenuItem::new(stencil_i18n::tr!("data_table.hide")).on_click(move |app: &mut A| {
 			with(app, id, |ui, t| {
 				t.hidden[col] = true;
 				if t.sort.is_some_and(|(c, _)| c == col) {
@@ -671,7 +671,7 @@ fn header_menu<A: EditorHost>(app: &mut A, id: u64, col: usize, invoker: NodeId)
 		}));
 	}
 	if hidden {
-		items.push(MenuItem::new("Show all columns").on_click(move |app: &mut A| {
+		items.push(MenuItem::new(stencil_i18n::tr!("data_table.show_columns")).on_click(move |app: &mut A| {
 			with(app, id, |ui, t| {
 				t.hidden.iter_mut().for_each(|h| *h = false);
 				t.relayout(ui);

@@ -1,0 +1,24 @@
+[fs]
+junction_absolute = "odredište spojne točke zadano je apsolutnom putanjom"
+junction_long = "putanja odredišta spojne točke preduga je"
+link_not_followed = "poveznica nije praćena"
+
+[process]
+not_found = "proces ne postoji"
+permission = "nije dopušteno"
+pid_range = "PID je izvan raspona"
+windows_signal = "signal nije podržan u sustavu Windows"
+
+[trash]
+android_unsupported = "Android nema koš za smeće"
+canceled = "{path}: otkazano"
+cannot_trash = "nije moguće premjestiti {path} u koš za smeće"
+foreign_directory = "{path} nije mapa koša za smeće ovog korisnika"
+name_exhausted = "nema slobodnog naziva u {path}"
+no_trash = "za {path} nema koša za smeće"
+not_file_path = "nije putanja do datoteke: {path}"
+not_run = "nije izvršeno"
+nul = "putanja sadrži bajt NUL"
+occupied = "{path} već postoji"
+permanent = "trajno izbrisano: koš za smeće nije mogao primiti stavku pa je nije moguće vratiti"
+unknown_location = "{path}: koš za smeće nije prijavio odredište"

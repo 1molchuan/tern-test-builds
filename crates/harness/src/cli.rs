@@ -80,7 +80,7 @@ struct Opts {
 
 /// Parses `WxH`, `WxH@S` or `@S`.
 fn parse_size(spec: &str) -> Result<SizeOverride, Usage> {
-	let bad = || Usage(format!("--size: expected WxH[@S], got {spec:?}"));
+	let bad = || Usage(stencil_i18n::tr!("cli.size", spec = format!("{spec:?}")));
 	let (size, scale) = match spec.split_once('@') {
 		Some((size, scale)) => (size, Some(parse_scale(scale).map_err(|_| bad())?)),
 		None => (spec, None),
@@ -102,7 +102,7 @@ fn parse_scale(s: &str) -> Result<f32, Usage> {
 	s.parse::<f32>()
 		.ok()
 		.filter(|s| *s > 0.0)
-		.ok_or_else(|| Usage(format!("--scale: expected a positive number, got {s:?}")))
+		.ok_or_else(|| Usage(stencil_i18n::tr!("cli.scale", scale = format!("{s:?}"))))
 }
 
 /// Splits `args` into runtime options, positionals and app arguments. Only
@@ -131,8 +131,9 @@ fn parse<A: Harness>(args: Vec<String>, ours: &[&str]) -> Result<Opts, Usage> {
 						"dark" => vec![true],
 						"both" => vec![false, true],
 						other => {
-							return Err(Usage(format!(
-								"--theme: expected light|dark|both, got {other:?}"
+							return Err(Usage(stencil_i18n::tr!(
+								"cli.theme",
+								other = format!("{other:?}"),
 							)));
 						},
 					};
@@ -142,13 +143,17 @@ fn parse<A: Harness>(args: Vec<String>, ours: &[&str]) -> Result<Opts, Usage> {
 				"--css" => {
 					let dir = value()?;
 					opts.css =
-						Some(std::path::absolute(&dir).map_err(|e| Usage(format!("--css: {dir}: {e}")))?);
+						Some(std::path::absolute(&dir).map_err(|e| Usage(stencil_i18n::tr!(
+							"cli.css_path",
+							path = dir,
+							error = e.to_string(),
+						)))?);
 				},
 				"--jobs" => {
 					let v = value()?;
 					let n =
 						v.parse().ok().filter(|&n: &usize| n > 0).ok_or_else(|| {
-							Usage(format!("--jobs: expected a positive number, got {v:?}"))
+							Usage(stencil_i18n::tr!("cli.jobs", jobs = format!("{v:?}")))
 						})?;
 					opts.jobs = Some(n);
 				},
@@ -179,14 +184,18 @@ fn scenario_files<A: Harness>(arg: &str) -> Result<Vec<PathBuf>, Usage> {
 			.map(|dir| dir.join(format!("{arg}.txt")))
 			.filter(|p| p.exists())
 			.ok_or_else(|| {
-				Usage(format!("no scenario {arg:?} (not a file, directory or goldens name)"))
+				Usage(stencil_i18n::tr!("cli.scenario_not_found", arg = format!("{arg:?}")))
 			})?
 	};
 	if !path.is_dir() {
 		return Ok(vec![path]);
 	}
 	let entries = std::fs::read_dir(&path)
-		.map_err(|e| Usage(format!("cannot list {}: {e}", path.display())))?;
+		.map_err(|e| Usage(stencil_i18n::tr!(
+			"cli.list_failed",
+			path = path.to_string_lossy(),
+			error = e.to_string(),
+		)))?;
 	let mut files: Vec<PathBuf> = entries
 		.filter_map(Result::ok)
 		.map(|e| e.path())
@@ -277,7 +286,7 @@ fn shot<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		if A::DEFAULT_SHOTS.is_empty() {
 			let dir = A::goldens()
 				.map_err(|e| Usage(e.to_string()))?
-				.ok_or_else(|| Usage("shot: which scenarios?".to_owned()))?;
+				.ok_or_else(|| Usage(stencil_i18n::tr!("cli.shot_scenarios").into_owned()))?;
 			files = scenario_files::<A>(&dir.to_string_lossy())?;
 		} else {
 			for name in A::DEFAULT_SHOTS {
@@ -302,16 +311,30 @@ fn shot<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 				out.join(file.file_stem().unwrap_or_default())
 			};
 			match session::run_file(&mut session, file, dir.clone(), opts.sizing, dark, suffix) {
-				Ok(shots) => outln!("  → {} shot(s) in {}", shots.len(), dir.display()),
+				Ok(shots) => outln!(
+					"{}",
+					stencil_i18n::tr!(
+						"cli.shots_in_dir",
+						count = shots.len(),
+						path = dir.to_string_lossy(),
+					),
+				),
 				Err(err) => {
-					errln!("error: {err}");
+					errln!("{}", stencil_i18n::tr!("cli.error", error = err.to_string()));
 					failed += 1;
 				},
 			}
 		}
 	}
 	if failed > 0 {
-		errln!("{failed} of {} run(s) failed", files.len() * opts.themes.len());
+		errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"cli.runs_failed",
+				failed = failed,
+				count = files.len() * opts.themes.len(),
+			),
+		);
 		return Ok(ExitCode::FAILURE);
 	}
 	Ok(ExitCode::SUCCESS)
@@ -354,13 +377,17 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	if files.is_empty() {
 		let dir = A::goldens()
 			.map_err(|e| Usage(e.to_string()))?
-			.ok_or_else(|| Usage("audit: which scenarios?".to_owned()))?;
+			.ok_or_else(|| Usage(stencil_i18n::tr!("cli.audit_scenarios").into_owned()))?;
 		files = scenario_files::<A>(&dir.to_string_lossy())?;
 	}
 	let prelude = match &opts.prelude {
 		Some(path) => {
 			let source = std::fs::read_to_string(path)
-				.map_err(|e| Usage(format!("--prelude: {}: {e}", path.display())))?;
+				.map_err(|e| Usage(stencil_i18n::tr!(
+					"cli.prelude_path",
+					path = path.to_string_lossy(),
+					error = e.to_string(),
+				)))?;
 			Some((source, path.display().to_string()))
 		},
 		None => None,
@@ -387,7 +414,7 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 			if let Some((source, file)) = &prelude {
 				session
 					.set_prelude(source, file)
-					.map_err(|e| format!("--prelude: {e}"))?;
+					.map_err(|e| stencil_i18n::tr!("cli.prelude", error = e.to_string()))?;
 			}
 			for (file, dark) in &todo {
 				let suffix = if dark { "-dark" } else { "" };
@@ -401,11 +428,14 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		let spawned = stencil_thread::Builder::new(format!("audit-{i}"), stencil_thread::Qos::User)
 			.spawn(move || {
 				if let Err(err) = worker() {
-					errln!("error: audit session {i}: {err}");
+					errln!("{}", stencil_i18n::tr!("cli.audit_session", index = i, error = err));
 				}
 			});
 		if let Err(err) = spawned {
-			return Ok(fail::<A>(format!("cannot start an audit session: {err}")));
+			return Ok(fail::<A>(stencil_i18n::tr!(
+				"cli.start_audit_session",
+				error = err.to_string(),
+			)));
 		}
 	}
 	drop(report);
@@ -414,12 +444,12 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	for (audited, err) in &results {
 		shots.extend(audited);
 		if let Some(err) = err {
-			errln!("error: {err}");
+			errln!("{}", stencil_i18n::tr!("cli.error", error = &err));
 			failed.push(err);
 		}
 	}
 	if shots.is_empty() && !todo.is_empty() {
-		return Ok(fail::<A>("no audit session ran".to_owned()));
+		return Ok(fail::<A>(stencil_i18n::tr!("cli.no_audit_session").into_owned()));
 	}
 	shots.sort_by(|a, b| (&a.scenario, &a.shot).cmp(&(&b.scenario, &b.shot)));
 	let summary = crate::touch::summary(&shots, 25);
@@ -429,10 +459,20 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		.and_then(|()| std::fs::write(out.join("touch.json"), report.to_string()))
 		.and_then(|()| std::fs::write(out.join("touch.txt"), &summary));
 	if let Err(e) = written {
-		errln!("error: cannot write the report into {}: {e}", out.display());
+		errln!(
+			"{}",
+			stencil_i18n::tr!(
+				"cli.write_report",
+				directory = out.to_string_lossy(),
+				error = e.to_string(),
+			),
+		);
 		return Ok(ExitCode::FAILURE);
 	}
-	outln!("report: {}", out.join("touch.json").display());
+	outln!(
+		"{}",
+		stencil_i18n::tr!("cli.report_path", path = out.join("touch.json").to_string_lossy()),
+	);
 	Ok(ExitCode::SUCCESS)
 }
 
@@ -469,7 +509,7 @@ fn serve<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	};
 	listener.announce(A::NAME);
 	let endpoint = listener.endpoint.clone();
-	errln!("{}: serving (`{} ctl quit` stops)", A::NAME, A::NAME);
+	errln!("{}", stencil_i18n::tr!("cli.serving", app = A::NAME));
 	let requests = listener.spawn(stencil_thread::Wake::Noop);
 	loop {
 		let request = match requests.recv_timeout(SERVE_IDLE) {
@@ -490,7 +530,11 @@ fn serve<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		}
 	}
 	if let Err(err) = Listener::remove(&endpoint) {
-		return Ok(fail::<A>(format!("{endpoint}: {err}")));
+		return Ok(fail::<A>(stencil_i18n::tr!(
+			"cli.endpoint_failed",
+			endpoint = endpoint.to_string(),
+			error = err.to_string(),
+		)));
 	}
 	Ok(ExitCode::SUCCESS)
 }
@@ -508,14 +552,14 @@ fn ctl<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 			"--control" if words.is_empty() => {
 				let Ok(ep) = it
 					.next()
-					.ok_or_else(|| Usage("--control needs a value".to_owned()))?
+					.ok_or_else(|| Usage(stencil_i18n::tr!("cli.control_value").into_owned()))?
 					.parse();
 				endpoint = Some(ep);
 			},
 			"--file" if words.is_empty() => {
 				file = Some(PathBuf::from(
 					it.next()
-						.ok_or_else(|| Usage("--file needs a value".to_owned()))?,
+						.ok_or_else(|| Usage(stencil_i18n::tr!("cli.file_value").into_owned()))?,
 				));
 			},
 			_ => words.push(arg),
@@ -524,11 +568,17 @@ fn ctl<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let script = match (file, words.is_empty()) {
 		(Some(file), true) => match std::fs::read_to_string(&file) {
 			Ok(source) => Some(source),
-			Err(err) => return Ok(fail::<A>(format!("{}: {err}", file.display()))),
+			Err(err) => return Ok(fail::<A>(stencil_i18n::tr!(
+				"cli.path_error",
+				path = file.to_string_lossy(),
+				error = err.to_string(),
+			))),
 		},
 		(None, false) => None,
-		(Some(_), false) => return Err(Usage("ctl: --file takes no command".to_owned())),
-		(None, true) => return Err(Usage("ctl: missing command".to_owned())),
+		(Some(_), false) => return Err(Usage(stencil_i18n::tr!(
+			"cli.ctl_file_arguments",
+		).into_owned())),
+		(None, true) => return Err(Usage(stencil_i18n::tr!("cli.ctl_no_command").into_owned())),
 	};
 	let routed = if endpoint.is_none() {
 		A::CONTROL_SOURCES
@@ -545,8 +595,13 @@ fn ctl<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 			match control::connect(&endpoint) {
 				Ok(channel) => channel,
 				Err(err) => {
-					let hint = format!("is `{} serve` running?", A::NAME);
-					return Ok(fail::<A>(format!("{endpoint}: {err} ({hint})")));
+					let hint = stencil_i18n::tr!("cli.serve_hint", app = A::NAME);
+					return Ok(fail::<A>(stencil_i18n::tr!(
+						"cli.endpoint_failed_hint",
+						endpoint = endpoint.to_string(),
+						error = err.to_string(),
+						hint = hint,
+					)));
 				},
 			}
 		},
@@ -558,7 +613,11 @@ fn ctl<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	Ok(match sent {
 		Ok(true) => ExitCode::SUCCESS,
 		Ok(false) => ExitCode::FAILURE,
-		Err(err) => fail::<A>(format!("{channel}: {err}")),
+		Err(err) => fail::<A>(stencil_i18n::tr!(
+			"cli.channel_failed",
+			channel = channel.to_string(),
+			error = err.to_string(),
+		)),
 	})
 }
 
@@ -567,7 +626,10 @@ fn help<A: Harness>(args: &[String]) -> Result<ExitCode, Usage> {
 	let text = match args {
 		[] => crate::help::page::<A>(crate::help::color()),
 		[topic] if topic == "dev" => crate::help::dev::<A>(crate::help::color()),
-		_ => return Err(Usage(format!("help takes nothing or `dev`, not {:?}", args.join(" ")))),
+		_ => return Err(Usage(stencil_i18n::tr!(
+			"cli.help_arguments",
+			arguments = format!("{:?}", args.join(" ")),
+		))),
 	};
 	// A pager or `head` that quit early is no failure.
 	let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), text.as_bytes());

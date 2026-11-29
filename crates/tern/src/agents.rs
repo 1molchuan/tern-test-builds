@@ -34,7 +34,7 @@ const PATH_POLL: Duration = Duration::from_millis(100);
 /// What an agent block runs to chat with ACP agent `id` (the palette's
 /// Agents rows, Settings › Agents › Default's choices).
 pub fn acp_command(id: &str) -> String {
-	format!("tern acp {id}")
+	stencil_i18n::tr!("cli.agents.tern_acp", id = stencil_i18n::Arg::display(&id))
 }
 
 /// An install or removal Settings started.
@@ -239,7 +239,10 @@ impl Agents {
 			return;
 		};
 		let path = self.path.clone().unwrap_or_default();
-		self.spawn_job(id, format!("Installing {}…", agent.name), move |dirs, progress| {
+		self.spawn_job(id, stencil_i18n::tr!(
+			"cli.agents.installing",
+			value_1 = stencil_i18n::Arg::display(&agent.name),
+		), move |dirs, progress| {
 			install::ensure(&agent, dirs, &path, progress)
 				.map(drop)
 				.map_err(|e| e.to_string())
@@ -284,7 +287,7 @@ impl Agents {
 						};
 						work(&dirs, &mut progress).err()
 					},
-					None => Some(String::from("No state directory for agents")),
+					None => Some(stencil_i18n::tr!("cli.agents.no_state_directory_for_agents").into_owned()),
 				};
 				if tx.send(Msg::Done { id, error }).is_ok() {
 					wake.wake();

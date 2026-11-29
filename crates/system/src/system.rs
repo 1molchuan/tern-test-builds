@@ -689,7 +689,7 @@ impl System {
 		self.events.push(SystemEvent::Haptic {
 			id,
 			feedback,
-			result: Err(HostError::Failed(String::from("haptic feedback is disabled by the app"))),
+			result: Err(HostError::Failed(stencil_i18n::tr!("error.haptic_disabled").into_owned())),
 		});
 		true
 	}
@@ -1473,9 +1473,9 @@ impl System {
 				.haptics
 				.iter()
 				.position(|(pending, _)| pending.0 == id)
-				.ok_or_else(|| format!("haptic-reply: no pending haptic {id}"))?,
+				.ok_or_else(|| stencil_i18n::tr!("error.haptic_reply_unknown_id", id = id))?,
 			None if self.haptics.is_empty() => {
-				return Err(String::from("haptic-reply: no pending haptic"));
+				return Err(stencil_i18n::tr!("error.haptic_reply_missing").into_owned());
 			},
 			None => 0,
 		};
@@ -1500,12 +1500,12 @@ impl System {
 			.iter()
 			.rev()
 			.find(|(shown, pending)| id.is_none_or(|id| pending.0 == id) && showing(*shown))
-			.ok_or_else(|| "dialog: no dialog is showing".to_owned())?;
+			.ok_or_else(|| stencil_i18n::tr!("error.dialog_not_showing").into_owned())?;
 		let (_, dialog) = self
 			.pending
 			.iter()
 			.find(|(pending, _)| *pending == id)
-			.ok_or_else(|| "dialog: no dialog is showing".to_owned())?;
+			.ok_or_else(|| stencil_i18n::tr!("error.dialog_not_showing").into_owned())?;
 		dialog.validate(id.0, answer)?;
 		Ok((id, shown))
 	}
@@ -1528,8 +1528,10 @@ impl System {
 				.pending
 				.iter()
 				.position(|(p, _)| p.0 == n)
-				.ok_or_else(|| format!("dialog: no pending dialog {n}"))?,
-			None if self.pending.is_empty() => return Err("dialog: no pending dialog".to_owned()),
+				.ok_or_else(|| stencil_i18n::tr!("error.dialog_pending_unknown_id", id = n))?,
+			None if self.pending.is_empty() => return Err(stencil_i18n::tr!(
+				"error.dialog_pending_missing",
+			).into_owned()),
 			None => 0,
 		};
 		let (id, dialog) = &self.pending[at];
@@ -1545,11 +1547,15 @@ impl System {
 			.posted
 			.iter()
 			.find(|n| n.id == id)
-			.ok_or_else(|| format!("notification-click: no notification `{id}`"))?;
+			.ok_or_else(|| stencil_i18n::tr!("error.notification_missing", id = id))?;
 		if let Some(action) = action
 			&& !posted.actions.iter().any(|a| a.id == action)
 		{
-			return Err(format!("notification-click: notification `{id}` has no action `{action}`"));
+			return Err(stencil_i18n::tr!(
+				"error.notification_action_missing",
+				id = id,
+				action = action,
+			));
 		}
 		Ok(SystemEvent::NotificationClicked {
 			id:     id.to_owned(),
@@ -1687,11 +1693,11 @@ impl Dialog {
 	}
 
 	/// The scenario commands that answer it.
-	const fn answers(&self) -> &'static str {
+	fn answers(&self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Open(_) => "`dialog open PATH...` or `dialog cancel`",
-			Self::Save(_) | Self::SaveFile(..) => "`dialog save PATH` or `dialog cancel`",
-			Self::Message(_) => "`dialog button N` or `dialog cancel`",
+			Self::Open(_) => stencil_i18n::tr!("error.dialog_open_answers"),
+			Self::Save(_) | Self::SaveFile(..) => stencil_i18n::tr!("error.dialog_save_answers"),
+			Self::Message(_) => stencil_i18n::tr!("error.dialog_message_answers"),
 		}
 	}
 
@@ -1700,30 +1706,36 @@ impl Dialog {
 		match (self, answer) {
 			(Self::Open(dialog), DialogAnswer::Open(files)) => {
 				if files.len() > 1 && !dialog.multiple {
-					return Err(format!("dialog: dialog {n} picks one item, got {}", files.len()));
+					return Err(stencil_i18n::tr!("error.dialog_multiple", id = n, count = files.len()));
 				}
 			},
 			(Self::Message(message), DialogAnswer::Button { index, checked }) => {
 				let count = message.buttons.len().max(1);
 				if *index >= count {
-					return Err(format!("dialog: dialog {n} has {count} button(s), got {index}"));
+					return Err(stencil_i18n::tr!(
+						"error.dialog_buttons",
+						id = n,
+						count = count,
+						index = index.to_string(),
+					));
 				}
 				if checked.is_some() && message.checkbox.is_none() {
-					return Err(format!("dialog: dialog {n} has no checkbox"));
+					return Err(stencil_i18n::tr!("error.dialog_no_checkbox", id = n));
 				}
 			},
 			(Self::Message(message), DialogAnswer::Cancel) => {
 				if message.cancel.is_none() {
-					return Err(format!("dialog: dialog {n} has no cancel button"));
+					return Err(stencil_i18n::tr!("error.dialog_no_cancel", id = n));
 				}
 			},
 			(_, DialogAnswer::Cancel)
 			| (Self::Save(_) | Self::SaveFile(..), DialogAnswer::Save(_)) => {},
 			(dialog, _) => {
-				return Err(format!(
-					"dialog: dialog {n} is a {} dialog (answer it with {})",
-					dialog.kind(),
-					dialog.answers()
+				return Err(stencil_i18n::tr!(
+					"error.dialog_answer_kind",
+					id = n,
+					kind = dialog.kind(),
+					answers = dialog.answers(),
 				));
 			},
 		}
@@ -1756,15 +1768,16 @@ impl Dialog {
 			(Self::Message(message), DialogAnswer::Cancel) => {
 				let button = message
 					.cancel
-					.ok_or_else(|| format!("dialog: dialog {n} has no cancel button"))?;
+					.ok_or_else(|| stencil_i18n::tr!("error.dialog_no_cancel", id = n))?;
 				let checked = message.checkbox.as_ref().is_some_and(|(_, on)| *on);
 				DialogResult::Message { button, checked }
 			},
 			(dialog, _) => {
-				return Err(format!(
-					"dialog: dialog {n} is a {} dialog (answer it with {})",
-					dialog.kind(),
-					dialog.answers()
+				return Err(stencil_i18n::tr!(
+					"error.dialog_answer_kind",
+					id = n,
+					kind = dialog.kind(),
+					answers = dialog.answers(),
 				));
 			},
 		})

@@ -60,6 +60,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 #[cfg(target_os = "macos")]
@@ -95,10 +96,10 @@ pub fn ask(app: &mut Tern) {
 	app.daemon_ux.asking = true;
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Session daemon")),
-		message:  String::from("Replace the session daemon from an older Tern?"),
+		title:    Some(tr!("stage.daemon.session_daemon").into_owned()),
+		message:  tr!("stage.daemon.replace_the_session_daemon_from_an_older").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![String::from("Replace"), String::from("Keep")],
+		buttons:  vec![tr!("stage.daemon.replace").into_owned(), tr!("stage.daemon.keep").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -242,17 +243,16 @@ pub fn offer(app: &mut Tern) {
 /// daemon's programs keep running, as it says).
 fn offer_restart(app: &mut Tern, keeps_programs: bool) {
 	let sub = if keeps_programs {
-		"Restart it to finish updating: everything keeps running"
+		tr!("stage.daemon.update_keeps_programs")
 	} else {
-		"Restart it to finish updating: omp sessions resume, agents and editors start again, other \
-		 programs end"
+		tr!("stage.daemon.update_restarts_programs")
 	};
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Info,
-		"The session daemon runs an older Tern",
-		sub,
-		"Restart",
+		&tr!("stage.daemon.the_session_daemon_runs_an_older_tern"),
+		&sub,
+		&tr!("stage.daemon.restart"),
 		"",
 		move |app: &mut Tern| restart_with(app, told(keeps_programs)),
 	);
@@ -262,21 +262,17 @@ fn offer_restart(app: &mut Tern, keeps_programs: bool) {
 /// programs keep running, as it says).
 fn ask_restart(app: &mut Tern, keeps_programs: bool) {
 	let ends = if keeps_programs {
-		"Everything it runs keeps running."
+		tr!("stage.daemon.keeps_everything")
 	} else {
-		"Restarting it ends the programs it runs: omp sessions resume, agents and editors start \
-		 again, other panes come back as shells with their scrollback."
+		tr!("stage.daemon.restarts_shells")
 	};
-	let detail = format!(
-		"It runs an older Tern, which starts new panes with that version's code. {ends} Restart \
-		 session daemon in the command palette does it later."
-	);
+	let detail = tr!("stage.daemon.restart_detail", ends = &ends);
 	let question = MessageBox {
 		kind:     MessageKind::Info,
-		title:    Some(String::from("Session daemon")),
-		message:  String::from("Restart the session daemon to finish updating?"),
+		title:    Some(tr!("stage.daemon.session_daemon").into_owned()),
+		message:  tr!("stage.daemon.restart_the_session_daemon_to_finish_updating").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![String::from("Restart"), String::from("Later")],
+		buttons:  vec![tr!("stage.daemon.restart").into_owned(), tr!("stage.daemon.later").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -293,21 +289,23 @@ fn ask_restart(app: &mut Tern, keeps_programs: bool) {
 /// can't become this build without (`kept`: why keeping them just failed);
 /// Restart does it ([`Programs::MayEnd`]).
 fn ask_ending(app: &mut Tern, kept: Option<&str>) {
-	const ENDS: &str = "Restarting it ends the programs it runs: omp sessions resume, agents and \
-	                    editors start again, other panes come back as shells with their scrollback.";
+	let ends = tr!("stage.daemon.restarts_shells");
 	let detail = match kept {
 		Some(why) => format!(
 			"It couldn't switch to this build and keep them ({why}), so it kept running as it was. \
-			 {ENDS}"
+			 {ends}"
 		),
-		None => format!("It can't switch to this build and keep them. {ENDS}"),
+		None => tr!(
+			"stage.daemon.it_can_t_switch_to_this_build",
+			ENDS = ends,
+		),
 	};
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Session daemon")),
-		message:  String::from("Restart the session daemon and end its programs?"),
+		title:    Some(tr!("stage.daemon.session_daemon").into_owned()),
+		message:  tr!("stage.daemon.restart_the_session_daemon_and_end_its").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![String::from("Restart"), String::from("Cancel")],
+		buttons:  vec![tr!("stage.daemon.restart").into_owned(), tr!("stage.daemon.cancel").into_owned()],
 		// Cancel: the Return that chose the restart can't also end them.
 		default:  1,
 		cancel:   Some(1),
@@ -329,9 +327,9 @@ pub fn refuse_window(app: &mut Tern) {
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Info,
-		"Couldn't open a new window",
-		"The session daemon runs an older Tern: restart it first",
-		"Restart",
+		&tr!("stage.daemon.couldn_t_open_a_new_window"),
+		&tr!("stage.daemon.the_session_daemon_runs_an_older_tern_2"),
+		&tr!("stage.daemon.restart"),
 		"",
 		restart,
 	);
@@ -414,29 +412,25 @@ pub fn renew(app: &mut Tern) {
 fn mount_renew(app: &mut Tern) -> NodeId {
 	let stack = super::banners::root(app);
 	let programs = if app.session.daemon_renews_keeping_programs() {
-		"Restarting it keeps everything it runs."
+		tr!("stage.daemon.renew_keeps_everything")
 	} else {
-		"Restarting it ends the programs it runs: omp sessions resume, agents and editors start \
-		 again, other panes come back as shells."
+		tr!("stage.daemon.renew_restarts_shells")
 	};
-	let body = format!(
-		"It runs an older copy of Tern than this window, so macOS may keep its programs out of \
-		 Documents and other folders. {programs}"
-	);
+	let body = tr!("stage.daemon.renew_detail", programs = &programs);
 	let ui = &mut app.ui;
 	let r = ui!(ui, stack =>
 		<div class="tn-bn tn-renew">
 			<div class="tn-bn-in">
-				<div ref=card class="tn-bn-card" role="alert" aria-label="Restart the session daemon">
+				<div ref=card class="tn-bn-card" role="alert" aria-label={tr!("stage.daemon.restart_the_session_daemon")}>
 					<span class="tn-bn-ic tn-renew-ic" aria-hidden="true"><i:warn/></span>
 					<div class="tn-bn-tx">
 						<div class="tn-bn-hd">
-							<span class="tn-bn-t">"Restart the session daemon"</span>
+							<span class="tn-bn-t">{tr!("stage.daemon.restart_the_session_daemon")}</span>
 						</div>
 						<div class="tn-renew-b">{body}</div>
 						<div class="tn-renew-do">
-							<button class="btn sm quiet" on:click={|app: &mut Tern, _| later(app)}>"Later"</button>
-							<button class="btn sm accent" on:click={|app: &mut Tern, _| renew_daemon(app)}>"Restart"</button>
+							<button class="btn sm quiet" on:click={|app: &mut Tern, _| later(app)}>{tr!("stage.daemon.later")}</button>
+							<button class="btn sm accent" on:click={|app: &mut Tern, _| renew_daemon(app)}>{tr!("stage.daemon.restart")}</button>
 						</div>
 					</div>
 				</div>
@@ -490,16 +484,20 @@ fn renew_ending(app: &mut Tern, kept: Option<&str>) {
 	                    them: omp sessions resume, agents and editors start again, other panes \
 	                    come back as shells with their scrollback.";
 	let detail = match kept {
-		Some(why) => format!("It couldn't hand them to a new process ({why}). {ENDS}"),
+		Some(why) => tr!(
+			"stage.daemon.it_couldn_t_hand_them_to_a",
+			why = AsRef::<str>::as_ref(&why),
+			ENDS = AsRef::<str>::as_ref(&ENDS),
+		),
 		None => String::from(ENDS),
 	};
 	app.daemon_ux.renew.asking = true;
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Session daemon")),
-		message:  String::from("Restart the session daemon and end its programs?"),
+		title:    Some(tr!("stage.daemon.session_daemon").into_owned()),
+		message:  tr!("stage.daemon.restart_the_session_daemon_and_end_its").into_owned(),
 		detail:   Some(detail),
-		buttons:  vec![String::from("Restart"), String::from("Cancel")],
+		buttons:  vec![tr!("stage.daemon.restart").into_owned(), tr!("stage.daemon.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,

@@ -19,6 +19,8 @@ use stencil_window::{Json, Mode, Shared};
 pub mod agents;
 pub mod assets;
 pub mod features;
+#[allow(dead_code, reason = "the catalog macro also generates explicit-locale helpers")]
+mod i18n;
 pub mod motion;
 pub mod pattern;
 pub mod pet;
@@ -67,7 +69,7 @@ pub fn open_data(dir: &Path) -> Result<Shared<Data>, StoreError> {
 )]
 pub fn boot(_args: &[String], mode: Mode) -> Result<Pet, String> {
 	if mode == Mode::Window {
-		return Err("Clawdi opens in Tern: run the palette's Desktop pet command".to_owned());
+		return Err(stencil_i18n::tr!("pet.standalone_error").into_owned());
 	}
 	Ok(Pet::new(Shared::new(Data::ephemeral()), mode))
 }

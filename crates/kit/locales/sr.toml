@@ -1,0 +1,182 @@
+[action]
+cancel = "Откажи"
+close = "Затвори"
+
+[avatar]
+account = "Налог"
+
+[breadcrumbs]
+label = "Путања навигације"
+options_for = "Опције за {item}"
+overflow = "Још ставки у путањи"
+
+[browser]
+address = "Адреса"
+address_prompt = "Претражи или унеси адресу"
+blank_help = "Унеси адресу или упит за претрагу у поље изнад"
+loading = "Учитавање…"
+loads_from = "Учитава се са {via}"
+new_page = "Нова страница"
+open_default = "Отвори у подразумеваном прегледачу"
+open_external = "Отвори у подразумеваном прегледачу"
+predictions = "Предлози за претрагу"
+reload = "Учитај поново"
+reloading = "{error} Поновно учитавање…"
+security_key = "Ова страница је затражила безбедносни или приступни кључ, али се они овде не могу користити."
+stop = "Заустави"
+toolbar = "Прегледач"
+website_data = "Подаци веб-сајта: {label}"
+
+[caret]
+bar = "Трака"
+blaze = "Пламен"
+block = "Блок"
+boom = "Прасак"
+box_boom = "Прасак оквира"
+box_ripple = "Талас оквира"
+comet = "Комета"
+echo = "Одјек"
+off = "Искључено"
+ripple = "Талас"
+soft = "Благи ефекат"
+sparks = "Варнице"
+underline = "Подвуци"
+warp = "Изобличење"
+
+[cell]
+expected = "px (2, -1) или проценат (\"20%\")"
+invalid = "очекује се цео број у px (2, -1) или проценат (20%)"
+
+[color]
+colors = "Боје"
+custom = "Прилагођена боја"
+custom_help = "Прилагођена боја  {horizontal} тон · {vertical} нијанса"
+hex = "Хексадекадна боја"
+none = "Ништа"
+picker = "Боја"
+recent = "Недавно"
+recent_colors = "Недавне боје"
+swatches = "Узорци боја"
+
+[completion]
+more = "Још {count} · куцај за ужи избор"
+
+[drag]
+canceled = "Превлачење је отказано"
+complete = "Испуштање је завршено"
+
+[field]
+clear = "Обриши"
+decrease = "Смањи"
+filter = "Филтрирај"
+increase = "Повећај"
+
+[form]
+required = "Обавезно"
+
+[grid]
+cell_value = "Вредност ћелије"
+select_all = "Изабери све"
+
+[json_tree]
+array = "Низ({count})"
+copy_path = "Копирај путању"
+copy_value = "Копирај вредност"
+show_more = "Прикажи још {count} (преостало: {left})"
+
+[key]
+command = "Наредба"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Назад"
+forward = "Напред"
+
+[pager]
+first = "Прва страница"
+last = "Последња страница"
+next = "Следећа страница"
+numbered = "{label} {number}"
+page = "Страница"
+previous = "Претходна страница"
+range = "{first, number} – {last, number} од {total, number}"
+
+[palette]
+name = "Палета наредби"
+
+[prefs]
+add_shortcut = "Додај пречицу"
+add_shortcut_for = "Додај пречицу за „{label}”"
+back_to = "Назад на {title}"
+changed = "Разликује се од подразумеване вредности"
+changed_count = "Број подешавања која се разликују од подразумеваних: {count}"
+changed_default = "Измењено (подразумевано: {default})"
+close = "Затвори „{title}”"
+decrease = "Смањи „{label}”"
+disabled_page = "{title} · {reason}"
+done = "Готово"
+eyebrow = "{index} · {title}"
+hidden = "Скривено"
+increase = "Повећај „{label}”"
+label_value = "{label}: {value}"
+open_section = "Отвори одељак „{section}” на страници „{page}”"
+pages = "Странице"
+remove_shortcut = "Уклони {name}"
+remove_shortcut_from = "Уклони пречицу {name} за „{label}”"
+reorder = "Превуци да промениш редослед"
+reset = "Врати на почетно"
+reset_default = "Врати подразумевану вредност"
+search = "Претражи подешавања"
+search_count = "Претрага · {count} {count, plural, one {подешавање} few {подешавања} other {подешавања}}"
+search_hint = "Пробај краћу реч или назив странице."
+search_matches = "Подешавања која одговарају упиту „{query}”"
+search_none = "Ниједно подешавање не одговара упиту „{query}”"
+shortcut_prompt = "Притисни тастере за пречицу"
+shortcuts_changed = "Разликују се од подразумеваних пречица"
+shortcuts_restore = "Врати подразумеване пречице"
+shortcuts_restore_for = "Врати подразумеване пречице за „{label}”"
+suggestions = "Предлози"
+suggestions_for = "Предлози за „{label}”"
+type_value = "Унеси „{label}”"
+
+[search]
+label = "Претрага"
+no_matches = "Нема подударања"
+prompt = "Претражи…"
+
+[select]
+no_options = "Нема опција"
+prompt = "Изабери…"
+show_suggestions = "Прикажи предлоге"
+
+[slider]
+labeled_maximum = "{label}, максимум"
+labeled_minimum = "{label}, минимум"
+maximum = "Максимум"
+milliseconds = "{value} ms"
+minimum = "Минимум"
+minutes = "{value} мин"
+minutes_seconds = "{minutes} мин {seconds} с"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  Кликни двапут да вратиш почетну величину"
+resize = "Промени величину"
+
+[status]
+done = "Готово"
+idle = "Неактивно"
+live = "Уживо"
+status = "Статус"
+
+[tabs]
+close = "Затвори картицу „{tab}”"
+
+[tree]
+collapse = "Скупи"
+expand = "Прошири"

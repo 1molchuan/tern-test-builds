@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} is {app}'s Windows console launcher ({executable}); run {command} itself here"

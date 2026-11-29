@@ -1,0 +1,157 @@
+[pet]
+title = "Clawdi"
+standalone_error = "Clawdi opent in Tern: voer de opdracht Bureaubladhuisdier uit via het opdrachtenpalet"
+
+[pet_menu]
+stretch = "Uitrekken"
+stretch_now = "Nu uitrekken"
+stretch_interval = "Elke {count} min"
+off = "Uit"
+pattern_editor = "Patrooneditor…"
+character = "Personage"
+task_complete_sound = "Geluid na voltooiing van een taak"
+size = "Grootte"
+smaller = "Kleiner"
+larger = "Groter"
+reset_size = "Herstellen"
+size_pixels = "{count} px"
+hide = "Clawdi verbergen"
+
+[character]
+cat = "Kat"
+flower_claude = "Claude met bloemen"
+
+[reaction]
+finished = "{agent} is klaar."
+finished_title = "\"{title}\" is afgerond."
+question = "{agent} heeft een vraag."
+question_title = "{agent} heeft een vraag: {title}."
+plan = "{agent} wil dat je het plan goedkeurt."
+plan_title = "{agent} wil dat je het plan goedkeurt: {title}."
+permission = "{agent} heeft je toestemming nodig."
+permission_title = "{agent} heeft je toestemming nodig: {title}."
+
+[chrome]
+count_ceiling = "{count}+"
+lines_added = "+{count}"
+lines_removed = "-{count}"
+
+[permissions]
+title = "Clawdi heeft toestemming voor Toegankelijkheid nodig"
+detail = "Geef Tern toestemming onder Toegankelijkheid, zodat Clawdi overal kan reageren op typen en scrollen. Wordt typen daarna nog steeds niet geregistreerd? Geef Tern dan ook toestemming onder Invoercontrole."
+open_accessibility = "Toegankelijkheid openen"
+open_input_monitoring = "Invoercontrole openen"
+later = "Later"
+
+[control]
+dragging = "Clawdi wordt versleept"
+no_work_area = "er is geen werkgebied op het scherm beschikbaar"
+headless_only = "{cursor} en {pet} werken alleen in headlessmodus; op het scherm volgt Clawdi de echte muisaanwijzer"
+unknown_ask = "onbekend verzoek `{name}`: verwacht {values}"
+unknown_reaction = "onbekende reactie `{name}`: verwacht {values}"
+unknown_skin = "onbekende skin `{name}`: verwacht {values}"
+no_preset = "geen voorinstelling `{id}`"
+yawn_duration = "de gaapduur moet tussen 0,1 en 10 seconden liggen"
+edit_flight = "de vluchtduur bij bewerken moet tussen 0,1 en 10 seconden liggen"
+edit_rise = "de stijghoogte bij bewerken moet tussen 0 en 2 keer de hoogte van Clawdi liggen"
+bad_file_stat = "ongeldige bestandsstatus `{entry}`: verwacht {syntax}"
+
+[store]
+create = "{path} aanmaken: {error}"
+write = "{path} schrijven: {error}"
+replace = "{path} vervangen: {error}"
+encode = "JSON coderen: {error}"
+
+[editor.brush]
+caption = "Penseel"
+color = "Penseelkleur"
+color-value = "Penseelkleur {hex}"
+size = "Penseelgrootte"
+
+[editor.button]
+clear-all = "Alles wissen"
+clear-part = "Onderdeel wissen"
+delete = "Verwijderen"
+export = "Selectie exporteren"
+import = "Importeren"
+rename = "Naam wijzigen"
+save = "Opslaan"
+save-custom = "Eigen patroon opslaan"
+
+[editor.color]
+base = "Basiskleur"
+eye-bg = "Oogachtergrond"
+eye-left = "Linkeroog"
+eye-right = "Rechteroog"
+eyes = "Ogen"
+outline = "Omtrek"
+tooltip = "{label} {hex}"
+
+[editor.dialog]
+cancel = "Annuleren"
+clear-all = "Alle ingekleurde vakjes wissen?"
+clear-part = "{part} vakjes wissen?"
+delete = "‘{name}’ verwijderen?"
+export = "Voorinstelling exporteren"
+import = "Voorinstelling importeren"
+ok = "OK"
+
+[editor]
+erase = "Gummen"
+odd-eye = "Verschillende oogkleuren"
+swatches = "Kleurstalen"
+title = "Clawdi-patrooneditor"
+
+[editor.error]
+delete = "Kon de voorinstelling niet verwijderen."
+export = "Kon de voorinstelling niet exporteren."
+import = "Kon de voorinstelling niet importeren."
+rename = "Kon de naam van de voorinstelling niet wijzigen."
+save = "Kon de voorinstelling niet opslaan."
+
+[editor.grid]
+label = "{part} tekenraster"
+
+[editor.name]
+default = "Eigen"
+field = "Naam van voorinstelling"
+rename = "Naam van voorinstelling wijzigen"
+save = "Eigen voorinstelling opslaan"
+
+[editor.part]
+body = "Lijf"
+ear-l = "Oor L"
+ear-r = "Oor R"
+front-l = "Voorpoot L"
+front-r = "Voorpoot R"
+head = "Kop"
+label = "Onderdeel"
+rear-l = "Achterpoot L"
+rear-r = "Achterpoot R"
+tail = "Staart"
+
+[editor.preset]
+black-cat = "Zwarte kat"
+brown-tabby = "Bruine tabby"
+built-in = "Ingebouwd"
+built-in-label = "{name}, ingebouwd"
+calico-cat = "Lapjeskat"
+cheese-cat = "Kaaskat"
+custom = "Eigen"
+custom-label = "{name}, eigen"
+default-name = "Mijn voorinstelling"
+mackerel-tabby = "Gestreepte tabby"
+russian-blue = "Blauwe Rus"
+siamese-cat = "Siamese kat"
+white-cat = "Witte kat"
+
+[editor.presets]
+heading = "Voorinstellingen"
+
+[editor.status]
+applied = "{name} toegepast"
+deleted = "{name} verwijderd"
+exported = "{name} geëxporteerd"
+imported = "{count, plural, one {Voorinstelling geïmporteerd} other {{count} voorinstellingen geïmporteerd}}"
+renamed = "Naam van voorinstelling gewijzigd"
+saved = "{name} opgeslagen"

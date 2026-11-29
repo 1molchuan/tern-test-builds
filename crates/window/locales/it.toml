@@ -1,0 +1,62 @@
+[bundle]
+executable = "{path} non indica alcun eseguibile"
+helper = "Specificare l’eseguibile di {helper}: --helper PATH"
+icon = "icona del documento {path}: {error}"
+not_a_bundle = "{path} esiste, ma non è un bundle di applicazione"
+not_a_file = "non è un file"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} non accetta argomenti"
+associate_done = "{app}: {name} ({id}) {done} per questo utente:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  cartelle"
+associate_handler = "  gestore predefinito per {scheme}://: {answer}"
+associate_nothing = "{app}: nessun elemento su cui eseguire {verb}"
+associate_terminal = "  emulatore di terminale"
+associate_unavailable = "{verb}: compilazione senza la funzionalità `associations`"
+bundle_argument = "bundle: argomento imprevisto {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: impossibile trovare questo eseguibile: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: solo le build per macOS incorporano l’icona dell’app; specificare il relativo file .icns con --icns FILE"
+bundle_macos_only = "bundle: i bundle di applicazione contengono un eseguibile per macOS; specificare la build per macOS con --exe PATH"
+bundle_written = "{app}: scrittura di {path} completata ({id} {version})"
+current_handler = "questa app"
+failure = "{app}: {error}"
+help_arguments = "help non accetta argomenti, nemmeno {arguments}"
+missing_flag_value = "{flag} richiede un valore"
+other_handler = "un’altra app (o nessuna)"
+registered = "registrato"
+unregistered = "rimosso dal registro"
+usage = "uso: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
+usage_failure = "{name}: {msg}\nconsultare `{name} {topic}`"
+
+[control]
+no_channel = "{line}: questa finestra non dispone di un canale di controllo"
+no_extension = "nessuna estensione esegue `{set}` in questa finestra"
+no_other_window = "questo host non ha altre finestre"
+unknown_extension_command = "{head}: non è un comando di questa estensione"
+
+[gpu]
+preference = "STENCIL_GPU={value}: valore previsto: `high-performance`, `low-power` o `cpu`"
+rendering_on = "stencil-window: rendering su {gpu}"
+timestamps_unavailable = "stencil-window: timestamp della GPU non disponibili; vengono riportati solo quelli della CPU"
+unavailable = "nessuna GPU: {error}"
+
+[grammar]
+argument_missing = "{command}: argomento mancante"
+arity = "{command}: numero di argomenti previsto: {n}; ricevuto: {count}"
+bad_number = "{command}: numero non valido: {text}"
+expected_alternatives = "valore previsto: {rest} o {last}"
+expected_nothing = "non era previsto nulla"
+expected_number = "{command}: era previsto un numero per {what}; ricevuto: {got}"
+expected_one = "valore previsto: {last}"
+expected_switch = "{command}: valore previsto: on|off; ricevuto: {value}"
+invalid_argument = "{command}<{name}>: {error} (valore ricevuto: {text})"
+nothing = "nulla"
+unterminated_string = "stringa senza delimitatore di chiusura"
+
+[hung_gpu]
+invalid_list = "`hung` non è un elenco"
+invalid_name = "non è un nome"

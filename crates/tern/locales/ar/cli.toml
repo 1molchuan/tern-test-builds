@@ -1,0 +1,756 @@
+[cli.account_tcp]
+connection_refused = "رُفض الاتصال"
+
+[cli.acp_args]
+usage = "الاستخدام: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
+typed_needs_command = "يتطلب --typed= كتابة الأمر"
+handoff_requires_fork = "يُستخدم --handoff مع --fork"
+needs_a_value = "يتطلب {flag} قيمة"
+is_no_handoff_token = "{token} ليس رمز تسليم"
+unknown_option = "خيار غير معروف: {arg}"
+unexpected_argument = "وسيطة غير متوقعة: {arg}"
+which_agent_s_session_is_agent_session = "إلى أي وكيل تنتمي الجلسة {token}؟ (<agent>:<session>)"
+only_one_of_resume_fork_continue_and = "استخدم خيارًا واحدًا فقط من --resume و--fork و--continue و--sessions"
+
+[cli.acp_fork]
+fork_rejected = "تعذّر إنشاء جلسة متفرعة"
+handoff_file_has_no_name = "تعذّر تسليم الجلسة المتفرعة: لا يوجد لملفها اسم صالح للاستخدام"
+fork_needs_mac_or_linux = "يتطلب تفريع الجلسة macOS أو Linux"
+outside_tern_pane = "لست داخل جزء من Tern"
+can_t_hand_the_fork_over = "تعذّر تسليم الجلسة المتفرعة: {error}"
+can_t_reach_tern = "تعذّر الاتصال بـ Tern: {error}"
+can_t_reach_tern_2 = "تعذّر الاتصال بـ Tern: {value_1}"
+tern_didn_t_answer = "لم يستجب Tern: {value_1}"
+tern_didn_t_answer_the_fork = "لم يستجب Tern لطلب التفريع: {value_1}"
+not_a_json_object = "ليس كائن JSON"
+
+[cli.acp_mod]
+arguments_must_be_utf8 = "tern acp: يجب أن يكون ترميز الوسائط UTF-8"
+no_home_directory = "tern acp: لا يوجد دليل رئيسي لحفظ الوكلاء"
+handoff_gone = "tern acp: لم تعد بيانات تسليم هذه الجلسة المتفرعة متاحة؛ أعد التفريع"
+tern_acp = "tern acp: {error}"
+tern_acp_no_agent_named_settings_agents = "tern acp: لا يوجد وكيل باسم {id} (الإعدادات › الوكلاء)"
+tern_acp_s_chat_needs_a_tern = "tern acp: تتطلب محادثة {name} جزءًا من Tern خارج tmux وscreen وzellij"
+tern_acp_has_no_interface_of_its = "tern acp: لا يملك {name} واجهة خاصة به"
+tern_acp_no_working_directory = "tern acp: لا يوجد دليل عمل: {error}"
+tern_acp_cannot_find_tern_itself = "tern acp: تعذّر العثور على tern نفسه: {error}"
+tern_command_not_found = "tern: {cli}: الأمر غير موجود"
+
+[cli.acp_typed]
+tern_node_js_or_bun_is_needed = "tern: يلزم Node.js أو Bun لفتح {value_1} في محادثة Tern؛ يجري تشغيل واجهته الخاصة"
+
+[cli.agents]
+tern_acp = "tern acp {id}"
+installing = "جارٍ تثبيت {value_1}…"
+no_state_directory_for_agents = "لا يوجد دليل لحفظ حالة الوكلاء"
+
+[cli.ask]
+tern_ask = "tern ask: {error}"
+needs_a_value = "يتطلب {flag} قيمة"
+unknown_flag = "خيار غير معروف: {flag}"
+
+[cli.canvas_client]
+the_host_s_tern_is_too_old = "إصدار Tern على المضيف أقدم من أن يدعم لوحات الرسم (يلزم مستوى البروتوكول {CANVAS_LEVEL})"
+
+[cli.canvas_store]
+format_is_newer_than_this_version_reads = "التنسيق {value_1} أحدث من التنسيق الذي يدعمه هذا الإصدار ({FORMAT})"
+
+[cli.crashlog]
+the_details_were_written_to = "\n\nكُتبت التفاصيل في {value_1}."
+tern_stopped_unexpectedly = "توقف Tern بشكل غير متوقع: {info}{report}"
+
+[cli.device]
+this_device_s_key_is_in_a = "مفتاح هذا الجهاز محفوظ في سلسلة مفاتيح مقفلة هنا ({error}). نفّذ هذا في جزء من Tern أو في طرفية على الجهاز نفسه؛ لا يمكن فتح القفل من جلسة SSH"
+this_device_s_key_is_unavailable = "مفتاح هذا الجهاز غير متاح: {error}"
+is_encrypted = "{value_1} مشفّر"
+
+[cli.files_client]
+the_host_s_link_is_down = "رابط المضيف معطّل"
+the_host_is_not_connected = "المضيف غير متصل"
+
+[cli.files_disk]
+too_many_levels_of_symbolic_links = "عدد مستويات الروابط الرمزية أكبر من المسموح به"
+not_a_regular_file = "ليس ملفًا عاديًا"
+no_directory = "لا يوجد دليل"
+
+[cli.files_git]
+not_in_a_git_repository = "الموقع ليس داخل مستودع Git"
+outside_the_repository_s_checkout = "الموقع خارج نسخة العمل للمستودع"
+
+[cli.files_hub]
+this_host_lets_you_only_view_files = "يتيح لك هذا المضيف عرض الملفات فقط"
+unknown_encoding = "ترميز غير معروف: {encoding_formatted}"
+does_not_name_a_note = "لا يشير {path_formatted} إلى ملاحظة"
+change_out_of_step_with_the_file = "التغيير غير متزامن مع الملف: {error}"
+
+[cli.files_journal]
+deflate_failed = "فشل الضغط باستخدام deflate: {error_formatted}"
+deflate_made_no_progress = "لم تُحرز عملية deflate أي تقدم"
+inflate_failed = "فشل فك الضغط باستخدام inflate: {error_formatted}"
+journal_is_not_utf = "السجل ليس بترميز UTF-8"
+journal_ends_mid_character = "ينتهي السجل في منتصف محرف"
+
+[cli.filetree_mod]
+with_errors = "{value_1} (مع وجود أخطاء)"
+
+[cli.inbox]
+finished = "اكتمل"
+failed = "فشل"
+exit = "رمز الخروج {status}"
+exit_2 = "{line} · رمز الخروج {status}"
+exit_3 = "رمز الخروج {status} · {place}"
+rang_the_bell = "صدر تنبيه صوتي"
+failed_with = "فشل بالرمز {status}"
+exited_with = "انتهى برمز الخروج {status}"
+waiting_for_you = "بانتظارك"
+
+[cli.lib]
+development_build = "{VERSION} · بنية تطويرية"
+
+[cli.limits]
+cannot_find_tern_to_start_the_tab = "تعذّر العثور على tern لبدء بيئة العزل لعلامة التبويب: {e}"
+
+[cli.managed]
+the_build_service_s_answer_is_not = "ردّ خدمة البناء ليس بنية لـ {name}: {e}"
+the_build_service_named_an_version_tern = "حدّدت خدمة البناء إصدارًا من {name} لن يكتبه Tern."
+the_build_service_sent_no_sha_for = "لم ترسل خدمة البناء بصمة SHA-256 لـ {name}."
+could_not_reach = "تعذّر الاتصال بـ {base}: {e}"
+could_not_read_the_answer_from = "تعذّرت قراءة الرد من {base}: {e}"
+the_build_service_answered = "ردّت خدمة البناء بالحالة {status}."
+the_executable_made_doesn_t_match_its = "الملف التنفيذي الناتج لا يطابق مجموعه الاختباري"
+version_can_t_be_installed = "يتعذّر تثبيت الإصدار {version_formatted} من {tool}"
+has_no_build_for = "لا تتوفر بنية من {tool} {version} للهدف {target}"
+the_at_hand_isn_t_the_patch = "{value_1} المتاح ليس الأساس الذي يستند إليه التصحيح"
+
+[cli.managed_global]
+the_path_is_too_long = "قيمة Path طويلة جدًا"
+
+[cli.managed_unpack]
+error_corrupt = "الأرشيف تالف: {detail}"
+error_unsafe = "يحتوي الأرشيف على {detail}، ولن يستخرجه Tern."
+error_too_big = "حجم الأرشيف يتجاوز الحد المسموح به للمحرّك"
+error_no_host = "لا يحتوي الأرشيف على abkit/{detail}"
+the_build_is_larger_than_tern_installs = "حجم بنية {title} يتجاوز الحد الأقصى الذي يسمح به Tern للتثبيت."
+the_build_can_t_be_installed = "يتعذّر تثبيت بنية {title}: {e}"
+
+[cli.notebook_host]
+no_python_interpreter_found_install_python_or = "لم يُعثر على مفسّر Python: ثبّت Python 3 أو اختر مفسّرًا من قائمة النواة."
+
+[cli.omp]
+omp_not_found_carly_runs_on_omp = "لم يُعثر على omp: يعمل Carly باستخدام omp، فثبّته من omp.sh"
+omp_not_found_on_carly_runs_on = "لم يُعثر على omp على {value_1}: يعتمد Carly على omp هناك، فثبّته من omp.sh"
+
+[cli.plugins_cli]
+catalog_head = "{id} {version} {name} — {blocks, plural, zero {لا كتل} one {كتلة واحدة} two {كتلتان} few {{blocks} كتل} many {{blocks} كتلةً} other {{blocks} كتلة}}، {lenses, plural, zero {لا عدسات} one {عدسة واحدة} two {عدستان} few {{lenses} عدسات} many {{lenses} عدسةً} other {{lenses} عدسة}}{window}  "
+apply_next_start = "لا توجد خدمة خلفية قيد التشغيل؛ ستُطبَّق التغييرات عند بدء التشغيل التالي"
+ready = "جاهز"
+disabled = "معطّل"
+window_suffix = "، نافذة"
+plain_http = "يستخدم {url} بروتوكول http غير المشفّر، ويمكن لأي شخص على الشبكة تعديل بياناته؛ يُفضَّل استخدام https://"
+no_config_directory_for_plugins = "لا يوجد دليل إعدادات للإضافات"
+no_daemon_running = "لا توجد خدمة خلفية قيد التشغيل"
+the_daemon_did_not_reload_its_plugins = "لم تُعِد الخدمة الخلفية تحميل إضافاتها: {error}"
+no_plugins = "لا توجد إضافات"
+problem = "مشكلة {value_1}: {value_2}"
+paused_over_budget = "{value_1}{status}، أُوقف مؤقتًا لتجاوز الحد المسموح: {value_3}"
+is_linked_use_unlink_first = "‏{id} مرتبط ({at})؛ استخدم unlink أولًا"
+is_already_installed_force_replaces_it = "‏{id} مثبّت بالفعل ({at})؛ استخدم --force لاستبداله"
+is_linked_use_unlink = "‏{id} مرتبط؛ استخدم unlink"
+is_already_installed = "‏{id} مثبّت بالفعل ({value_2})"
+is_not_utf = "‏{value_1} ليس بترميز UTF-8"
+is_installed_not_linked_use_remove = "‏{id} مثبّت وليس مرتبطًا؛ استخدم remove"
+no_directory_in = "لا يوجد دليل باسم {dir} في {url}"
+is_not_a_directory_in = "‏{dir} ليس دليلًا في {url}"
+installing_from_git_needs_git = "يتطلب التثبيت من Git توفّر git"
+no_directory = "لا يوجد دليل عند المسار {path}: {e}"
+is_not_a_directory = "‏{path} ليس دليلًا"
+is_not_a_plugin = "‏{value_1} ليس إضافة: {why}"
+no_plugin_id = "لا يوجد معرّف إضافة بالقيمة {id}"
+no_plugin_in = "لا توجد إضافة بالمعرّف {id} في {value_2}"
+
+[cli.plugins_cx_actions]
+unknown_action = "الإجراء `{id}` غير معروف."
+
+[cli.plugins_cx_agents]
+agent_must_be_a_pane_id_resolve = "يجب أن تكون قيمة agent معرّف جزء أو مواصفة resolve أو مرجعًا من cx.agents:get"
+agent_not_found = "لم يُعثر على الوكيل"
+pane_runs_no_agent = "لا يشغّل الجزء أي وكيل"
+tocarly_unknown_event_finished = "tocarly: الحدث `{event}` غير معروف (finished)"
+tocarly_message_must_not_be_blank = "tocarly: يجب ألا تكون الرسالة فارغة"
+agent_runs_no_program = "لا يشغّل الوكيل أي برنامج"
+timeout_is_too_large = "المهلة أطول من الحد المسموح"
+agent_is_gone = "لم يعد الوكيل متاحًا"
+agent_exited_before_becoming_idle = "خرج الوكيل قبل أن يصبح خاملًا"
+
+[cli.plugins_cx_ask]
+cx_pick_items_is_missing = "cx:pick: الحقل items مفقود"
+cx_pick_item_is_not_a_table = "cx:pick: العنصر {value_1} ليس جدولًا"
+cx_pick_item_has_no_label = "cx:pick: لا توجد تسمية للعنصر {value_1}"
+cx_pick_items_is_empty = "cx:pick: الحقل items فارغ"
+
+[cli.plugins_cx_board]
+how_must_be_default_beside_below_tab = "يجب أن تكون قيمة how إحدى القيم التالية: default أو beside أو below أو tab أو pip أو preview"
+this_machine_is_not_attached = "هذا الجهاز غير متصل"
+no_focused_pane_for_relative_board_path = "لا يوجد جزء نشط لتحديد مسار اللوحة النسبي"
+use_an_absolute_local_board_path_from = "استخدم مسارًا محليًا مطلقًا للوحة عند العمل من جزء بعيد"
+no_such_board_pane = "لا يوجد جزء لوحة مطابق"
+board_must_be_a_path_or_board = "يجب أن تكون قيمة board مسارًا أو معرّف جزء لوحة"
+board_pane_closed = "أُغلق جزء اللوحة"
+
+[cli.plugins_cx_browser]
+browser_op_names_the_operation = "browser: يحدّد `op` اسم العملية"
+
+[cli.plugins_cx_canvas]
+canvas = "مساحة الرسم"
+canvas_specification_must_be_a_table_of = "يجب أن تكون مواصفة مساحة الرسم جدولًا من الحقول"
+canvas_change_has_no_field = "لا يتضمن تعديل مساحة الرسم الحقل `{key}` ({value_2})"
+unknown_canvas_placement = "موضع مساحة الرسم غير معروف"
+this_host_s_tern_has_no_canvas = "لا تتوفر كتل مساحة الرسم في Tern على هذا المضيف"
+canvas_change_is_empty_give_title_about = "تعديل مساحة الرسم فارغ: حدّد title أو about أو view أو md أو dock أو set"
+only_the_canvas_owner_may_set_it = "لا يجوز ضبط مساحة الرسم إلا من قِبل مالكها"
+pane_is_not_a_canvas = "الجزء ليس مساحة رسم"
+the_canvas_shows_no_heading = "لا تعرض مساحة الرسم العنوان #{fragment}"
+canvas_reveal_has_no_field_heading_anchor = "لا يقبل إجراء إظهار الموضع في مساحة الرسم الحقل `{key}` (heading, anchor)"
+canvas_reveal_takes_a_heading_or_an = "يقبل إجراء إظهار الموضع في مساحة الرسم عنوانًا أو مرساة"
+
+[cli.plugins_cx_carly]
+id_expected_an_integer_from_to = "id: يلزم عدد صحيح من 0 إلى 4294967295"
+cx_ask_carly_needs_a_question = "يتطلب cx:ask_carly سؤالًا"
+missing_plugin_id = "معرّف الإضافة مفقود"
+missing_export_name = "اسم العنصر المُصدَّر مفقود"
+plugin_id_and_export_name_must_be = "يجب أن يكون معرّف الإضافة واسم العنصر المُصدَّر سلسلتين نصيتين"
+
+[cli.plugins_cx_db]
+db_unknown_connection_in_this_vm = "db: اتصال غير معروف في هذه الآلة الافتراضية"
+db_connection_ids_exhausted = "db: نفدت معرّفات الاتصال"
+db_the_engine_answered_something_else = "db: أعاد المحرّك ردًا غير متوقّع"
+db_no_table_or_view = "db: لا يوجد جدول أو طريقة عرض باسم `{table}`"
+return_cx_db_exec_create_table_t = "return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"
+return_cx_db_query_select_a_from = "return cx.db:query({id}, 'SELECT a FROM t')"
+
+[cli.plugins_cx_docs]
+line_is_one_based = "يبدأ ترقيم line من 1"
+unknown_document_placement = "موضع المستند غير معروف"
+document_did_not_open = "تعذّر فتح المستند"
+note_title_must_be_one_nonempty_line = "يجب أن يكون عنوان الملاحظة سطرًا واحدًا غير فارغ"
+current_host_is_not_attached = "المضيف الحالي غير متصل"
+from_is_one_based = "يبدأ ترقيم from من 1"
+query_must_not_be_empty = "يجب ألا يكون query فارغًا"
+choose_find_line_or_heading = "اختر find أو line أو heading"
+find_must_not_be_empty = "يجب ألا يكون find فارغًا"
+document_path_must_not_be_empty = "يجب ألا يكون مسار المستند فارغًا"
+document_changed_on_disk_retry_the_edit = "تغيّر المستند على القرص؛ أعد محاولة التعديل"
+document_was_closed = "أُغلق المستند"
+line_is_past_document_end = "رقم السطر يتجاوز نهاية المستند"
+find_text_was_not_found = "لم يُعثر على نص البحث"
+heading_was_not_found = "لم يُعثر على العنوان"
+heading_is_ambiguous = "العنوان يطابق أكثر من نتيجة"
+document_is_binary_not_text = "المستند ثنائي وليس نصيًا"
+document_is_read_only = "المستند للقراءة فقط"
+
+[cli.plugins_cx_git]
+git_log_limit_must_be_at_most = "يجب ألا يتجاوز الحد في git log القيمة 100000"
+git_diff_takes_staged_or_rev_not = "يقبل git diff الوسيط staged أو rev، لا كليهما"
+unknown_git_block_placement = "موضع كتلة Git غير معروف"
+git_operates_on_local_repositories = "يعمل Git على المستودعات المحلية"
+git_no_such_pane = "git: لا يوجد جزء مطابق"
+git_no_repository_or_pane = "git: لا يوجد مستودع أو جزء باسم `{text}`"
+relative_git_paths_need_a_local_pane = "تتطلب مسارات Git النسبية جزءًا محليًا؛ استخدم مسارًا محليًا مطلقًا"
+git_expects_a_repository_path_pane_id = "يتوقع Git مستودعًا أو مسارًا أو معرّف جزء أو مواصفة جزء"
+unknown_revision = "المراجعة `{rev}` غير معروفة"
+git_repository_discovery_timed_out = "انتهت مهلة البحث عن مستودع Git"
+git_repository_loading_timed_out = "انتهت مهلة تحميل مستودع Git"
+
+[cli.plugins_cx_layout]
+could_not_start = "تعذّر تشغيل {value_1}"
+the_focused_directory_is_on_which_is = "الدليل النشط موجود على {name}، وهو غير متصل بـ Tern. صِل هذا المضيف قبل فتح طرفية عليه."
+unknown_direction_right_down_left_or_up = "الاتجاه `{name}` غير معروف (right أو down أو left أو up)"
+
+[cli.plugins_cx_layout_ext]
+ratio_must_be_between_and = "يجب أن تكون قيمة ratio بين 0 و1"
+no_focused_pane_to_open_beside = "لا يوجد جزء نشط يمكن الفتح بجانبه"
+no_pane_in_any_tab = "لا يوجد جزء بالمعرّف {value_1} في أي علامة تبويب"
+target_and_dir_open_a_split_beside = "يفتح الوسيطان target وdir جزءًا جديدًا بجانب جزء موجود ضمن عرض مقسّم: استخدمهما مع how بالقيمة beside (أو استخدم target وحده مع over)"
+unknown_block_session_sole_block_already_there = "الكتلة أو الجلسة غير معروفة، أو أن الكتلة الوحيدة موجودة هناك بالفعل، أو أنها على مضيف آخر"
+unknown_corner_tl_tr_bl_br = "الزاوية `{name}` غير معروفة (tl, tr, bl, br)"
+unknown_session = "الجلسة غير معروفة"
+session_must_be_an_id_or_name = "يجب أن تكون قيمة session معرّفًا أو اسمًا"
+rest_must_be_keep_or_last = "يجب أن تكون قيمة rest إما keep أو last"
+tab_must_be_an_id_or_tab = "يجب أن يكون tab معرّفًا أو مواصفات علامة تبويب"
+blocks_must_contain_ids_or_block_specs = "يجب أن يحتوي blocks على معرّفات أو مواصفات كتل"
+
+[cli.plugins_cx_mod]
+no_cx_namespace = "لا يوجد نطاق أسماء cx باسم `{name}`"
+tern_carly_needs_a_scoped_window_callback = "tern.carly: يلزم تابع استدعاء ضمن نطاق نافذة"
+cx_is_already_in_use = "cx قيد الاستخدام بالفعل"
+unknown_toast_level_success_info_or_error = "مستوى الإشعار المنبثق `{name}` غير معروف (success أو info أو error)"
+no_program_runs_in_that_pane = "لا يعمل أي برنامج في ذلك الجزء"
+unknown_command = "الأمر `{id}` غير معروف"
+unknown_how = "قيمة how غير معروفة: `{name}`"
+
+[cli.plugins_cx_notebook]
+could_not_open_notebook = "تعذّر فتح دفتر الملاحظات"
+notebook_run_needs_exactly_one_of_cell = "يتطلب notebook.run تحديد أحد الخيارين فقط: cell أو all=true"
+cell_kinds_code_markdown_raw = "أنواع الخلايا: code, markdown, raw"
+
+[cli.plugins_cx_places]
+host_disconnected = "انقطع الاتصال بالمضيف"
+session_needs_an_id_name_or_current = "تتطلب الجلسة معرّفًا أو اسمًا أو @current"
+unknown_host_use_cx_hosts_list = "المضيف غير معروف؛ استخدم cx.hosts:list()"
+fingerprint_does_not_match = "البصمة غير مطابقة"
+host_is_not_waiting_for_key_verification = "المضيف لا ينتظر التحقق من المفتاح"
+cannot_disconnect_local_host = "لا يمكن قطع الاتصال بالمضيف المحلي"
+could_not_open_terminal = "تعذّر فتح الطرفية"
+
+[cli.plugins_cx_procs]
+port_filtering_is_unavailable_the_sampler_has = "التصفية حسب المنفذ غير متاحة: لا يوفّر آخذ العينات بيانات المنافذ"
+unknown_process_sort = "طريقة ترتيب العمليات `{sort}` غير معروفة"
+process_limit_must_be = "يجب أن يكون الحد الأقصى لعدد العمليات ضمن النطاق 1..5000"
+process_sampling_is_unavailable_on_this_platform = "أخذ عينات من العمليات غير متاح على هذه المنصة."
+requires_a_positive_u32_process_id = "يلزم معرّف عملية موجب من النوع u32"
+find_takes_a_process_name_or_positive = "يقبل find اسم عملية أو PID موجبًا"
+profile_seconds_must_be = "يجب أن تكون مدة تحليل الأداء بالثواني ضمن النطاق 1..3600"
+process = "العملية {pid}"
+profile_block_closed = "أُغلقت كتلة تحليل الأداء {pane}"
+profile_recording_interrupted = "انقطع تسجيل بيانات الأداء"
+
+[cli.plugins_cx_read]
+pane_must_be_an_id_or_resolve = "يجب أن يكون pane معرّفًا أو مواصفةً من النوع الذي يقبله resolve"
+pane_not_found = "لم يُعثر على الجزء"
+no_program_runs_in_that_pane = "لا يعمل أي برنامج في ذلك الجزء"
+
+[cli.plugins_cx_screen]
+screen_pane_not_found = "لم يُعثر على جزء الشاشة"
+how_must_be_view_or_control = "يجب أن تكون قيمة how إما view أو control"
+display_discovery_unavailable = "اكتشاف الشاشات غير متاح"
+
+[cli.plugins_cx_settings]
+expected_a_table = "كان المتوقّع جدولًا"
+
+[cli.plugins_cx_whiteboard]
+unknown_whiteboard_placement = "موضع اللوحة البيضاء غير معروف"
+this_host_is_not_attached = "هذا المضيف غير متصل"
+read_options_are_a_table_of_fields = "خيارات القراءة عبارة عن جدول حقول"
+edits_are_a_list_of_edit_tables = "التعديلات عبارة عن قائمة من جداول التعديل"
+pane_not_found = "لم يُعثر على الجزء"
+
+[cli.plugins_cx_workspace]
+ratio_must_be_between_zero_and_one = "يجب أن تكون النسبة بين صفر وواحد"
+
+[cli.plugins_mod]
+nothing_handles_here = "لا شيء يعالج «{act}» هنا"
+canvas_action_must_be_an_object = "يجب أن يكون إجراء مساحة الرسم كائنًا"
+nothing_handles_here_2 = "لا شيء يعالج «{value_1}» هنا"
+
+[cli.plugins_ops_actions]
+new_block = "كتلة جديدة من نوع {value_1}"
+ran = "نُفّذ {action}."
+unknown_action_actions_lists_action_ids = "الإجراء `{action}` غير معروف. يعرض actions معرّفات الإجراءات."
+ambiguous_action_label_use_its_id = "تسمية الإجراء `{action}` ملتبسة؛ استخدم معرّفه."
+ran_2 = "نُفّذ {value_1}."
+no_ready_plugin_here_defines_block_type = "لا توجد هنا إضافة في حالة Ready تعرّف نوع الكتلة `{kind}`."
+action_is_no_longer_registered = "الإجراء `{id}` لم يعد مسجّلًا."
+unknown_command_commands = "الأمر `{id}` غير معروف. الأوامر: {value_2}"
+
+[cli.plugins_ops_agents]
+agent_gone = "لم يعد الوكيل متاحًا"
+how_must_be_split_tab_or_replace = "يجب أن تكون قيمة how إحدى القيم split أو tab أو replace_if_alone"
+agent_command_cwd_and_prompt_must_not = "يجب ألا يكون أمر الوكيل أو cwd أو الموجّه فارغًا"
+agent_prompt_must_not_be_blank = "يجب ألا يكون موجّه الوكيل فارغًا"
+agent_has_exited = "أنهى الوكيل عمله"
+agent_already_has_a_pending_prompt = "لدى الوكيل بالفعل موجّه قيد الانتظار"
+
+[cli.plugins_ops_layout]
+unknown_how = "قيمة how غير معروفة: `{name}`"
+no_tab = "لا توجد علامة تبويب بالمعرّف {id}"
+unknown_tab_color = "لون علامة التبويب `{name}` غير معروف"
+unknown_grouping = "التجميع `{name}` غير معروف"
+
+[cli.plugins_ops_places]
+session_name_cannot_be_blank = "لا يمكن ترك اسم الجلسة فارغًا."
+rename_requires_a_nonblank_name = "يتطلب rename اسمًا غير فارغ."
+unknown_session_operation = "عملية الجلسة `{operation}` غير معروفة."
+unknown_session = "الجلسة {value} غير معروفة."
+
+[cli.plugins_ops_procs]
+signal_requires_a_positive_u32_process_id = "يتطلب signal معرّف عملية موجبًا من النوع u32."
+unknown_process_signal = "إشارة العملية `{name}` غير معروفة."
+process = "العملية {pid}"
+process_signaling_is_unavailable_on_this_platform = "إرسال الإشارات إلى العمليات غير متاح على هذه المنصة."
+
+[cli.plugins_ops_settings]
+unknown_preference = "التفضيل `{key}` غير معروف."
+settings_must_serialize_as_an_object = "يجب أن يكون ناتج تسلسل الإعدادات كائنًا"
+no_setting_starts_with = "لا يبدأ أي إعداد بـ `{prefix}`."
+prompt_parts_collapse_must_be_a_boolean = "يجب أن تكون قيمة prompt_parts.collapse منطقية"
+is_null_or_a_boolean = "قيمة {key} هي null أو قيمة منطقية"
+unknown_describe_lists_its_values_or_custom = "القيمة المحددة لـ {key} غير معروفة؛ يعرض describe القيم المتاحة (أو custom:<one or two columns>)."
+unknown_describe_lists_its_values = "القيمة المحددة لـ {key} غير معروفة؛ يعرض describe القيم المتاحة."
+unknown_prompt_segment_describe_prompt_parts_layout = "مقطع الموجّه `{name}` غير معروف؛ يعرض describe prompt_parts.layout المقاطع المتاحة."
+unknown_layout = "التخطيط `{layout}` غير معروف."
+unknown_keymap = "تعيين المفاتيح `{keymap}` غير معروف."
+unknown_cloud_size = "حجم السحابة `{size}` غير معروف."
+each_widget_needs_a_non_empty_string = "تتطلب كل أداة مصغّرة سلسلة نصية غير فارغة للحقل `id`."
+a_widget_s_style_is_the_word = "يجب أن تكون قيمة `style` اسم أحد الأنماط التي تدعمها الأداة المصغّرة (مثل \"graph\")، لا {style}."
+takes_whole_px_or_a_percentage = "يقبل {key} عددًا صحيحًا بوحدة px ‏(2, -1) أو نسبة مئوية (\"20%\")."
+unknown_prompt_style_describe_lists_its_values = "قيمة prompt_style غير معروفة؛ يعرض describe القيم المتاحة."
+unknown_theme_inspect_object_settings_and_cx = "السمة `{name}` غير معروفة. يعرض كل من inspect object=settings وcx.settings:themes() السمات."
+overlapping_preference = "التفضيل `{key}` يتداخل مع تفضيل آخر."
+overlapping_preference_2 = "التفضيل `{value_1}` يتداخل مع تفضيل آخر."
+must_be = "يجب أن تكون قيمة {key} ضمن النطاق {value_2}–{value_3}."
+is_the_window_s_setting_not_the = "الإعداد `{key}` خاص بالنافذة لا بالمضيف: اضبطه دون تحديد host."
+lost_its_connection_before_it_answered = "انقطع اتصال {value_1} قبل أن يرد."
+did_not_answer_within_seconds = "لم يرد {value_1} خلال المهلة المحددة بالثواني: {value_2}."
+did_not_say_its_settings = "لم يفصح {name} عن إعداداته."
+kept_at_its_tern_may_not_know = "أبقى {name} قيمة `{key}` على {value}: قد لا يتعرّف إصدار Tern لديه على هذا الإعداد."
+
+[cli.plugins_pending]
+lua_state_reset = "أُعيد ضبط حالة Lua"
+timed_out = "انتهت مهلة {value_1}"
+
+[cli.plugins_window]
+widget = "الأداة المصغّرة {widget}"
+tern_command_bad_id_letters_digits_and = "tern.command: المعرّف `{cmd}` غير صالح (يُسمح بالأحرف والأرقام و`_` و`-`؛ ولا يُسمح بـ `bind`)"
+tern_bind_the_action_is_a_name = "tern.bind: يجب أن يكون الإجراء اسمًا أو دالة"
+tern_override_unknown_command = "tern.override: الأمر `{command}` غير معروف"
+tern_chrome_program_icon_empty_program = "tern.chrome.program_icon: اسم البرنامج فارغ"
+tern_chrome_program_icon_unknown_icon = "tern.chrome.program_icon: الأيقونة `{name}` غير معروفة"
+tern_chrome_refresh_not_from_a_formatter = "tern.chrome.refresh: لم يُستدعَ من دالة تنسيق"
+tern_files_button_bad_id_letters_digits = "tern.files.button: المعرّف `{id}` غير صالح (يُسمح بالأحرف والأرقام و`_` و`-`)"
+tern_css_bad_name_letters_digits_and = "tern.css: الاسم `{sheet}` غير صالح (يُسمح بالأحرف والأرقام و`_` و`-`؛ ولا يُسمح بـ `styles`)"
+tern_on_unknown_window_event = "tern.on: حدث النافذة `{event}` غير معروف"
+a_title_formatter_returns_a_string_or = "تُرجع دالة تنسيق العنوان سلسلة نصية أو nil"
+a_status_formatter_returns_a_list_of = "تُرجع دالة تنسيق الحالة قائمة مقاطع أو nil"
+a_route_returns_a_decision_table_or = "يُرجع المسار جدول قرار أو nil"
+a_route_decision_has_an_unknown_how = "يتضمن قرار المسار قيمة how غير معروفة: `{how}`"
+a_route_decision_sets_block_url_path = "يعيّن قرار المسار قيمة لأحد الحقول block أو url أو path، أو يضبط handled = true"
+pane_information_is_not_a_table = "معلومات الجزء ليست جدولًا"
+plugin_failed_to_load = "تعذّر تحميل الإضافة {value_1}"
+bind = "ربط {n}"
+command = "الأمر {what}"
+files_button = "زر الملفات {id}"
+override = "تجاوز {id}"
+available = "متاح: {value_1}"
+
+[cli.plugins_window_carly]
+plugin_export_timed_out = "انتهت مهلة استدعاء الدالة التي تصدّرها الإضافة"
+export_value_exceeds_mib = "القيمة المصدّرة تتجاوز 1 MiB"
+bytes_cut = "\n[… اقتُطع {cut} بايت]"
+tern_carly_export_sig_and_doc_need = "tern.carly.export: يجب أن يتراوح حجم كل من sig وdoc بين 1 و1024 بايت"
+tern_carly_export_at_most_exports_per = "tern.carly.export: الحد الأقصى 16 عنصرًا مصدّرًا لكل إضافة"
+plugin_is_not_loaded = "الإضافة `{id}` غير محمّلة"
+no_export_plugins = "لا يوجد عنصر مصدّر باسم plugins.{id}.{name}"
+plugins_too_many_arguments = "plugins.{id}.{name}: وسائط أكثر من اللازم"
+export = "العنصر المصدّر {name}"
+plugin_export_returned_no_answer = "لم تُرجع الدالة التي تصدّرها الإضافة أي رد"
+lua_call_cancelled = "أُلغي استدعاء Lua"
+plugin_reloaded_before_answering = "أُعيد تحميل الإضافة `{value_1}` قبل أن ترد"
+
+[cli.plugins_window_secrets]
+tern_secrets_set_the_value_is_bytes = "tern.secrets.set: حجم القيمة {value_1} بايت، وهو أكبر من {MAX_VALUE}"
+
+[cli.profiling_cpuprofile]
+invalid_cpu_profile = "ملف تعريف أداء المعالج غير صالح: {message}"
+no_nodes = "لا توجد عقد"
+duplicate_node_id = "معرّف عقدة مكرّر"
+unknown_child_node = "عقدة فرعية غير معروفة"
+node_has_multiple_parents = "للعقدة أكثر من عقدة أصل"
+no_root_node = "لا توجد عقدة جذر"
+multiple_root_nodes = "هناك أكثر من عقدة جذر"
+tree_too_deep = "الشجرة أعمق من الحد المسموح"
+disconnected_or_cyclic_nodes = "عقد منفصلة أو داخلة في دورات"
+sample_and_time_delta_counts_differ = "عدد العينات لا يطابق عدد الفواصل الزمنية"
+unknown_sampled_node = "عقدة غير معروفة في العينات"
+sample_weight_overflow = "تجاوز وزن العيّنة الحد العددي"
+total_weight_overflow = "تجاوز الوزن الإجمالي الحد العددي"
+invalid_recording_times = "أوقات التسجيل غير صالحة"
+profile_too_large = "ملف تعريف الأداء أكبر من الحد المسموح"
+
+[cli.profiling_folded]
+line_is_not_folded_stacks = "السطر {value_1} ليس بتنسيق مكدسات الاستدعاء المطوية: “{line}”"
+
+[cli.profiling_linux]
+perf_record = "perf record: {err}"
+cannot_read_perf_script = "تعذّرت قراءة مخرجات perf script: {err}"
+perf_script = "perf script: {err}"
+perf_is_not_allowed_to_watch_this = "لا يُسمح لـ perf بمراقبة هذه العملية."
+perf_failed = "فشل perf ({status})."
+cannot_run = "تعذّر تشغيل {what}: {err}"
+cannot_start = "تعذّر بدء {what}: {err}"
+
+[cli.profiling_mac]
+is_missing_it_comes_with_macos = "لم يُعثر على {value_1}، وهو مرفق مع macOS."
+cannot_start = "تعذّر بدء {value_1}: {err}"
+sample_wrote_no_report = "لم يكتب sample أي تقرير."
+sample_exited_with_status = "انتهى sample بحالة الخروج {value_1}."
+
+[cli.profiling_record]
+cannot_start_the_recording_thread = "تعذّر بدء خيط التسجيل: {err}"
+this_system_has_no_process_profiler = "لا توجد أداة لتحليل أداء العمليات على هذا النظام."
+
+[cli.profiling_sample]
+the_sample_report_has_no_call_graph = "لا يتضمن تقرير sample رسمًا بيانيًا للاستدعاءات."
+main_thread = "الخيط الرئيسي"
+several_threads = "عدة خيوط"
+thread = "الخيط {id}"
+
+[cli.profiling_win]
+tern_can_t_sample_itself_on_windows = "لا يستطيع Tern أخذ عينات من أدائه على Windows."
+process = "العملية {value_1}"
+it_runs_as_another_user_or_elevated = "تعمل العملية باسم مستخدم آخر أو بصلاحيات مرتفعة؛ شغّل Tern كمسؤول لتحليل أدائها."
+cannot_open_the_process = "تعذّر فتح العملية: {value_1}"
+it_is_a_bit_process_tern_can = "هذه عملية 32 بت؛ لا يمكن لـ Tern تحليل أداء سوى عمليات 64 بت على Windows."
+cannot_load_the_process_s_symbols = "تعذّر تحميل رموز العملية: {value_1}"
+thread = "الخيط {tid}"
+
+[cli.pulls]
+fix_flaky_park_tests = "إصلاح اختبارات park غير المستقرة"
+
+[cli.push_gateway]
+error_gone = "لم تعد بوابة الإشعارات الفورية تتعرّف على هذا الجهاز"
+error_not_url = "عنوان بوابة الإشعارات الفورية `{detail}` ليس عنوان URL"
+error_insecure = "يجب أن يبدأ عنوان بوابة الإشعارات الفورية بـ https:// (لا يُسمح بـ http:// إلا مع 127.0.0.1 أو localhost)"
+error_not_origin = "يجب أن يكون عنوان بوابة الإشعارات الفورية عنوان أصل، ولا يجوز أن يُضاف إليه سوى مسار اختياري"
+the_push_gateway_answered = "ردّت بوابة الإشعارات الفورية بـ {status}{value_2}"
+the_push_gateway_s_answer_names_no = "ردّ بوابة الإشعارات الفورية لا يذكر {key}"
+could_not_reach_the_push_gateway = "تعذّر الوصول إلى بوابة الإشعارات الفورية: {e}"
+could_not_read_the_push_gateway_s = "تعذّرت قراءة ردّ بوابة الإشعارات الفورية: {e}"
+
+[cli.push_mod]
+error_not_an_answer = "`{detail}` ليس ردًا على طلب موافقة"
+error_unheld = "هذا التفويض غير موجود على الهاتف"
+error_seal = "تعذّر ختم الرد: {detail}"
+the_push_gateway_forgot_the_device_it = "لم تعد بوابة الإشعارات الفورية تتعرّف على الجهاز الذي سجّلته للتو"
+cannot_read_the_push_state = "تعذّرت قراءة حالة الإشعارات الفورية: {e}"
+cannot_keep_the_push_state = "تعذّر حفظ حالة الإشعارات الفورية: {e}"
+cannot_make_a_push_key = "تعذّر إنشاء مفتاح للإشعارات الفورية: {e}"
+did_not_take_its_push_grant = "لم يتسلّم {value_1} تفويض الإشعارات الفورية: {error}"
+
+[cli.record]
+error_recording = "التسجيل جارٍ بالفعل في {detail}"
+error_idle = "لا يوجد تسجيل جارٍ"
+error_thread = "تعذّر بدء كاتب التسجيل: {detail}"
+a_recording_is_there_already = "يوجد تسجيل بالفعل في هذا الموضع"
+a_recording_thread_panicked = "توقّف أحد خيوط التسجيل بخطأ فادح"
+
+[cli.report]
+tern_keeps_no_logs_on_this_machine = "لا يحتفظ Tern بأي سجلات على هذا الجهاز"
+the_report_has_no_fields = "لا يحتوي التقرير على أي حقول"
+answered = "ردّ {value_1} بـ {status}"
+
+[cli.reviews]
+line = "السطر {end}"
+lines = "الأسطر {start}–{end}"
+
+[cli.sandbox_helper]
+tern_sandbox_helper = "tern sandbox --helper: {error}"
+tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: تعذّر تقديم الخدمة لمنظّم الموارد: {error}"
+unknown_request = "طلب غير معروف"
+no_such_process = "لا توجد عملية بهذا المعرّف"
+not_your_process = "هذه العملية لا تخصّك"
+a_system_process_or_one_that_changed = "عملية تابعة للنظام أو عملية غيّرت بيانات اعتمادها"
+another_process_has_that_id_now = "هذا المعرّف يخصّ الآن عملية أخرى"
+
+[cli.sandbox_linux]
+error_no_systemd = "عند فرض حدود على علامة التبويب، تُشغَّل ضمن نطاق مستخدم في systemd، لكن {detail} غير مثبّت"
+error_no_manager = "تتطلب حدود علامة التبويب مدير المستخدم في systemd، لكن يتعذّر الوصول إليه: {detail}"
+error_no_cache = "لا يوجد دليل للتخزين المؤقت لحفظ قفل بيئة العزل"
+error_not_in_scope = "هذا الجزء خارج نطاق بيئة العزل (مجموعة cgroup الخاصة به هي {detail})"
+tern_sandbox_this_system_doesn_t_let = "tern sandbox: لا يسمح هذا النظام لحسابك بتقييد استخدام المعالج (لا يفوّض systemd صلاحية إدارة وحدة التحكّم cpu)؛ لا يُفرض حدّ {cpus} vCPU على علامة التبويب"
+tern_sandbox_this_system_doesn_t_let_2 = "tern sandbox: لا يسمح هذا النظام لحسابك بتقييد استخدام الذاكرة (لا يفوّض systemd صلاحية إدارة وحدة التحكّم memory)؛ لا يُفرض حدّ {memory} MiB على علامة التبويب"
+
+[cli.sandbox_macos]
+error_no_cache = "لا يوجد دليل للتخزين المؤقت لحفظ حالة بيئة العزل"
+error_governor = "لم يبدأ منظّم موارد بيئة العزل: {detail}"
+error_program = "لم يبدأ البرنامج {program}: {source}"
+it_exited_at_once = "انتهى فورًا"
+
+[cli.sandbox_mod]
+error_unknown = "خيار غير معروف: {detail}"
+error_no_value = "يتطلّب {detail} قيمة"
+error_twice = "ذُكر {detail} مرتين"
+error_number = "يتطلّب {flag} عددًا صحيحًا لا يقلّ عن 1، لا {value}"
+error_name = "يقبل --name الحروف والأرقام والشرطة (-) فقط، لا {detail}"
+error_no_name = "الخيار --name مفقود"
+error_no_program = "لم يُحدّد -- ولا البرنامج المطلوب تشغيله"
+usage = "الاستخدام: tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]"
+unsupported = "tern sandbox: لا يدعم هذا النظام فرض حدود على علامات التبويب"
+tern_sandbox = "tern sandbox: {usage}\n{USAGE}"
+tern_sandbox_2 = "tern sandbox: {error}"
+
+[cli.session]
+command = "الأمر"
+not_connected_to = "لا يوجد اتصال بـ {name}"
+this_tab_s_resource_limits_need_a = "تتطلب حدود الموارد لعلامة التبويب هذه إصدارًا أحدث من خدمة الجلسات: نفّذ أمر «Restart session daemon»"
+could_not_start_the_shell = "تعذّر بدء الصدفة"
+runs_no_programs = "لا يشغّل {name} أي برامج"
+needs_a_newer_session_daemon_run_restart = "يلزم إصدار أحدث من خدمة الجلسات: نفّذ أمر «Restart session daemon»"
+tern_runs_no_programs_here = "لا يشغّل Tern أي برامج هنا"
+panes_can_t_move_to_another_host = "لا يمكن نقل الأجزاء إلى مضيف آخر"
+ignoring_notification_filter = "يُتجاهل عامل تصفية الإشعارات {rule_formatted}"
+could_not_save_settings = "تعذّر حفظ الإعدادات"
+exit = "رمز الخروج {status} · {value_2}"
+
+[cli.session_arrangement]
+unknown_tab_in_session = "علامة التبويب {spec} غير معروفة في الجلسة {space}"
+is_a_block_in_tab = "{why}: ‏{spec} كتلة في علامة التبويب {value_3}"
+it_is_a_tab_of_session = "{why}: إنها علامة تبويب تابعة للجلسة {value_2}"
+its_tabs = "{why}؛ علامات التبويب التابعة لها: {value_2}"
+unknown_block = "الكتلة {spec} غير معروفة"
+is_a_tab_holding_blocks = "{why}: ‏{spec} علامة تبويب تحتوي على الكتل {value_3}"
+unknown_session = "جلسة غير معروفة"
+unknown_session_2 = "الجلسة {space} غير معروفة"
+tab_occurs_in_two_groups = "علامة التبويب {id} موجودة في مجموعتين"
+block_occurs_in_two_groups = "الكتلة {id} موجودة في مجموعتين"
+block_is_on_another_host = "الكتلة {id} موجودة على مضيف آخر"
+an_empty_group_needs_an_existing_tab = "تتطلب المجموعة الفارغة علامة تبويب موجودة"
+block = "الكتلة `{value_1}`"
+
+[cli.session_attach]
+restore_skipped = "{count, plural, zero {لم تفشل استعادة أي كتلة} one {تعذّرت استعادة كتلة واحدة} two {تعذّرت استعادة كتلتين} few {تعذّرت استعادة {count} كتل} many {تعذّرت استعادة {count} كتلة} other {تعذّرت استعادة {count} كتلة}}"
+ephemeral = "مؤقت:"
+reconnected = "أُعيد الاتصال"
+waiting_for_the_session_daemon = "بانتظار خدمة الجلسات"
+it_is_busy_this_window_s_sessions = "الخدمة مشغولة · ستُفتح جلسات هذه النافذة حالما تستجيب"
+restarted_the_session_daemon = "أُعيد تشغيل خدمة الجلسات"
+the_session_daemon_couldn_t_switch_to = "تعذّر على خدمة الجلسات التبديل إلى نسخة البرنامج هذه"
+every_program_kept_running = "{why} · ظلّت جميع البرامج قيد التشغيل"
+couldn_t_restart_the_session_daemon = "تعذّرت إعادة تشغيل خدمة الجلسات"
+only_one_saved_window_was_opened = "فُتحت نافذة محفوظة واحدة فقط"
+your_other_sessions_are_kept_use_tern = "بقيت جلساتك الأخرى محفوظة. استخدم `tern reopen KEY` لفتح إحداها."
+could_not_start_the = "تعذّر بدء {what}"
+couldn_t_restart_tern = "تعذّرت إعادة تشغيل Tern"
+the_session_daemon_stopped = "توقفت خدمة الجلسات"
+lost_the_connection_to = "انقطع الاتصال بـ {name}"
+lost_the_session_daemon = "انقطع الاتصال بخدمة الجلسات"
+lost = "انقطع الاتصال بـ {name}"
+its_programs_keep_running_there_retry_from = "تظل برامجه قيد التشغيل هناك · أعد المحاولة من قائمة المضيف"
+the_session_daemon_is_back = "عادت خدمة الجلسات إلى العمل"
+the_session_daemon_answered = "استجابت خدمة الجلسات"
+this_window_s_sessions_are_open = "جلسات هذه النافذة مفتوحة"
+the_session_daemon_did_not_answer_within = "لم تستجب خدمة الجلسات خلال {value_1} ث"
+browser_block = "كتلة المتصفح {url}"
+file_block = "كتلة الملف {value_1}"
+git_block = "كتلة Git ‏{value_1}"
+in = "{kind} في {value_2}"
+
+[cli.session_control]
+the_window_could_not_take_the_command = "تعذّر على النافذة قبول الأمر: {error}"
+
+[cli.session_file]
+not_a_request = "ليس طلبًا: {error}"
+
+[cli.session_host_prefs]
+no_remote_host = "لا يوجد مضيف بعيد بهذا الاسم؛ يعرض inspect object=hosts قائمة المضيفين البعيدين."
+is_not_connected = "لا يوجد اتصال بـ {value_1}."
+runs_a_tern_too_old_to_share = "يشغّل {value_1} إصدارًا من Tern أقدم من أن يدعم مشاركة إعداداته."
+its_settings_did_not_decode = "تعذّر فك ترميز إعداداته: {error}"
+
+[cli.session_hosts]
+connected = "متصل"
+connecting = "جارٍ الاتصال…"
+resuming = "جارٍ الاستئناف…"
+disconnected = "انقطع الاتصال: {error}"
+waiting_for_you_to_verify_its_key = "بانتظار تحقّقك من مفتاح المضيف"
+no_answer_for_a_few_seconds_typing = "لم يصل رد منذ بضع ثوانٍ؛ يُحتفظ بما تكتبه"
+reconnecting_attempt = "جارٍ إعادة الاتصال (المحاولة {attempt})…"
+the_connection_closed = "أُغلق الاتصال"
+the_host_is_not_connected = "المضيف غير متصل"
+is_not_connected = "لا يوجد اتصال بـ {name}"
+paired_with = "تم الاقتران بـ {name}"
+could_not_save_the_host_s_name = "تعذّر حفظ اسم المضيف"
+too_many_hosts = "عدد المضيفين يتجاوز الحد المسموح"
+permission_denied = "رُفض الإذن"
+could_not_pin_its_key = "تعذّر تثبيت مفتاحه: {error}"
+could_not_trust = "تعذّر اعتماد {name} كمضيف موثوق"
+could_not_trust_s_new_key = "تعذّر اعتماد المفتاح الجديد للمضيف {name}"
+could_not_remember_the_host = "تعذّر حفظ المضيف"
+is_gone_its_cloud_machine_was_discarded = "لم يعد {name} موجودًا؛ أُزيل جهازه السحابي"
+could_not_forget = "تعذّرت إزالة {value_1} من القائمة"
+could_not_move = "تعذّر نقل {value_1}"
+the_computer_refused_the_pairing_code = "رفض الكمبيوتر رمز الاقتران"
+your_computer_refused_this_code = "رفض كمبيوترك هذا الرمز"
+codes_work_once_for_minutes_if_a = "كل رمز صالح لمدة 10 دقائق ويُستخدم مرة واحدة. إذا رُفض رمز جديد أيضًا، فحدّث Tern على كمبيوترك واعرض رمزًا جديدًا."
+this_machine_s_cloud_provider_no_longer = "لم يعد مزوّد الخدمة السحابية لهذا الجهاز يطابق إعداداتك"
+could_not_connect_to = "تعذّر الاتصال بـ {name}"
+
+[cli.session_pip]
+they_collapse_into_decks = "تتجمّع في رُزم"
+they_collapse_into_decks_hides_them_all = "تتجمّع في رُزم؛ ويخفيها {keys} كلها"
+pictures_in_picture_over = "{n} من نوافذ «صورة داخل صورة» فوق {name}"
+kept_as_a_block = "تم الإبقاء على {name} ككتلة"
+kept_a_block_as_a_picture_in = "تم الإبقاء على كتلة في وضع «صورة داخل صورة»"
+kept_blocks_as_pictures_in_picture = "تم الإبقاء على {n} من الكتل في وضع «صورة داخل صورة»"
+another_window_left_them_in_no_tab = "تركتها نافذة أخرى بلا علامة تبويب"
+
+[cli.session_plugin]
+canvas = "مساحة الرسم"
+catalog_problems = "{count, plural, zero {لا مشاكل في الإضافات} one {توجد مشاكل في إضافة واحدة} two {توجد مشاكل في إضافتين} few {توجد مشاكل في {count} إضافات} many {توجد مشاكل في {count} إضافة} other {توجد مشاكل في {count} إضافة}}"
+no_plugin_on_defines_block_type = "لا توجد إضافة على {name} تعرّف نوع الكتلة {kind}"
+could_not_open_the_block = "تعذّر فتح الكتلة"
+no_block_type_on_this_host = "نوع الكتلة {value_1} غير موجود على هذا المضيف"
+could_not_start_the_block = "تعذّر بدء الكتلة"
+
+[cli.session_poll]
+exited_with = "انتهى تشغيل {what} برمز الخروج {status}"
+
+[cli.snippet]
+the_directory_doesn_t_exist = "الدليل {value_1} غير موجود"
+couldn_t_start = "تعذّر تشغيل {program}: {e}"
+lost_the_program = "انقطع الاتصال بالبرنامج: {error}"
+
+[cli.update_tree]
+the_update_s_patch = "تصحيح التحديث: {e}"
+it_doesn_t_match_its_checksum = "لا يطابق مجموعه الاختباري"
+couldn_t_make_from_the_patch = "تعذّر إنشاء {path} من التصحيح: {e}"
+too_short = "أقصر من اللازم"
+not_a_tree_patch = "ليس تصحيحًا للشجرة"
+its_manifest_overruns_it = "يتجاوز ملف البيان حدود التصحيح"
+its_manifest_is_invalid = "ملف البيان غير صالح: {e}"
+it_names_a_path_tern_won_t = "يحدّد مسارًا لن يكتب فيه Tern: {path_formatted}"
+comes_before_its_folder = "يَرِد {path} قبل المجلد الذي يحتويه"
+it_lists_twice = "يَذكر {path} مرتين"
+links_to_nothing = "لا يشير {path} إلى أي وجهة"
+has_no_sha = "لا توجد بصمة SHA-256 لـ {path}"
+starts_from_a_path_tern_won_t = "يبدأ {path} من مسار لن يقرأه Tern: {value_2_formatted}"
+s_blob_overruns_the_patch = "تتجاوز كتلة البيانات الخاصة بـ {path} حدود التصحيح"
+has_no_contents = "{path} بلا محتوى"
+isn_t_installed_here = "{value_1} غير مثبّت هنا"
+isn_t_the_file_the_patch_starts = "{value_1} ليس الملف الذي يبدأ منه التصحيح"
+it_has_no_contents = "لا محتوى فيه"
+seek_before_the_start = "محاولة الانتقال إلى موضع قبل البداية"
+
+[cli.usage]
+error_json = "ليس بتنسيق JSON: {detail}"
+error_not_object = "ليس تقرير استخدام: البيانات ليست كائن JSON"
+omp_disabled_its_credentials = "عطّل omp بيانات اعتماده"
+can_t_run_omp = "تعذّر تشغيل omp"
+omp_usage_stopped = "توقّف جلب بيانات الاستخدام من omp"
+omp_s_usage_report_didn_t_read = "تعذّرت قراءة تقرير استخدام omp"
+can_t_run_omp_2 = "تعذّر تشغيل omp: {error}"
+omp_didn_t_answer = "لم يستجب omp"
+omp_failed = "فشل omp ({status})"
+
+[cli.web_fonts]
+no_window = "لا توجد نافذة"
+status = "الحالة {value_1}"
+
+[cli.session_pane]
+untitled_note = "ملاحظة بلا عنوان"
+processes = "العمليات"
+canvas = "مساحة الرسم"
+screen = "الشاشة"
+carly = "Carly"
+new_block = "كتلة جديدة"
+
+[cli.sealed]
+error_random = "لا توجد قيمة عشوائية أحادية الاستخدام"
+error_too_long = "النص أطول من أن يُختم"
+
+[cli.themes_css]
+error_import = "يجب تحديد اسم السمة في @import كسلسلة نصية: @import \"dark-nord\";"
+
+[cli.session_webdata]
+shared = "مشترك"
+private = "خاص"
+session = "الجلسة"

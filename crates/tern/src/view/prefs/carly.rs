@@ -42,13 +42,12 @@ struct Editor {
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
-	let sec = section(app, "Agent");
+	let sec = section(app, &stencil_i18n::tr!("prefs.carly.agent"));
 	text(
 		app,
 		sec,
-		"Model",
-		"The omp model Carly thinks with: a role (@smol, @default) or a model name. She runs on \
-		 your omp's sign-ins.",
+		&stencil_i18n::tr!("prefs.carly.model"),
+		&stencil_i18n::tr!("prefs.carly.the_omp_model_carly_thinks_with_a"),
 		DEFAULT_MODEL,
 		|s| s.carly.model.clone(),
 		|s, v| v.trim().clone_into(&mut s.carly.model),
@@ -56,18 +55,16 @@ pub fn build(app: &mut Tern) {
 	let ctl = actions(
 		app,
 		sec,
-		"Memory",
-		"Markdown Carly reads at the start of every conversation and writes as she learns: who she \
-		 is (SOUL.md), you (USER.md), what lasts (MEMORY.md), daily notes, and the heartbeat's \
-		 checklist (HEARTBEAT.md).",
+		&stencil_i18n::tr!("prefs.carly.memory"),
+		&stencil_i18n::tr!("prefs.carly.markdown_carly_reads_at_the_start_of"),
 	);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
-		<button class="btn sm" on:click={|app: &mut Tern, _| open_memory(app)}><i:folder/>"Open memory"</button>
+		<button class="btn sm" on:click={|app: &mut Tern, _| open_memory(app)}><i:folder/>{stencil_i18n::tr!("prefs.carly.open_memory")}</button>
 	);
 	ui!(ui, ctl =>
 		<button class="btn sm" title={Command::CarlyNewConversation.title()}
-			on:click={|app: &mut Tern, _| Command::CarlyNewConversation.run(app)}><i:sparkle/>"New conversation"</button>
+			on:click={|app: &mut Tern, _| Command::CarlyNewConversation.run(app)}><i:sparkle/>{stencil_i18n::tr!("prefs.carly.new_conversation")}</button>
 	);
 
 	// The realtime voice runs on omp's machine: only a Carly in this process
@@ -76,31 +73,28 @@ pub fn build(app: &mut Tern) {
 		voice(app);
 	}
 
-	let sec = section(app, "Scheduled");
+	let sec = section(app, &stencil_i18n::tr!("prefs.carly.scheduled"));
 	app.ui.set_attr(sec, "id", "carly-scheduled");
 	scheduled(app, sec);
 }
 
 /// Builds the Voice section.
 fn voice(app: &mut Tern) {
-	let sec = section(app, "Voice");
+	let sec = section(app, &stencil_i18n::tr!("prefs.carly.voice"));
 	text(
 		app,
 		sec,
-		"Voice",
-		"The realtime voice the microphone talks to (on Codex: arbor, breeze, cove, ember, juniper, \
-		 maple, sol, spruce, vale). Empty uses omp's. Voice needs omp signed in to ChatGPT (Codex), \
-		 or omp's live.endpoint set to your own realtime server.",
-		"omp's voice",
+		&stencil_i18n::tr!("prefs.carly.voice"),
+		&stencil_i18n::tr!("prefs.carly.the_realtime_voice_the_microphone_talks_to"),
+		&stencil_i18n::tr!("prefs.carly.omp_s_voice"),
 		|s| s.carly.voice.clone(),
 		|s, v| v.trim().clone_into(&mut s.carly.voice),
 	);
 	switch(
 		app,
 		sec,
-		"Start with voice",
-		"Opening Carly turns the microphone on, so you can talk right away. Either way, the \
-		 microphone or ↵ in an empty field turns it on and off.",
+		&stencil_i18n::tr!("prefs.carly.start_with_voice"),
+		&stencil_i18n::tr!("prefs.carly.opening_carly_turns_the_microphone_on_so"),
 		|s| s.carly.voice_on_open,
 		|s, v| s.carly.voice_on_open = v,
 	);
@@ -111,18 +105,13 @@ fn heartbeat(app: &mut Tern, sec: NodeId) {
 	stepper(
 		app,
 		sec,
-		"Every",
-		"Carly goes through HEARTBEAT.md this often and speaks up only when something needs you. \
-		 Nothing runs while the checklist is empty.",
+		&stencil_i18n::tr!("prefs.carly.every"),
+		&stencil_i18n::tr!("prefs.carly.carly_goes_through_heartbeat_md_this_often"),
 		|s| i64::from(s.carly.heartbeat),
 		|s, v| s.carly.heartbeat = u32::try_from(v.max(0)).unwrap_or(0),
-		Steps {
-			min:  0,
-			max:  i64::from(MAX_HEARTBEAT_MINUTES),
-			step: 5,
-			unit: "min",
-			zero: Some("Off"),
-		},
+		Steps::new(0, i64::from(MAX_HEARTBEAT_MINUTES), 5)
+			.unit(stencil_i18n::tr!("prefs.units.min"))
+			.zero(stencil_i18n::tr!("prefs.zero.off")),
 	);
 }
 
@@ -138,7 +127,7 @@ fn scheduled(app: &mut Tern, sec: NodeId) {
 		stencil_kit::prefs::empty(
 			&mut app.ui,
 			sec,
-			"Ask Carly to schedule a reminder or watch for a change.",
+			&stencil_i18n::tr!("prefs.carly.ask_carly_to_schedule_a_reminder_or"),
 		);
 	}
 }
@@ -151,7 +140,7 @@ fn task(app: &mut Tern, list: NodeId, row: TaskRow) {
 	let line = row.state.clone().unwrap_or_else(|| {
 		row.next
 			.as_ref()
-			.map_or_else(|| row.trigger.clone(), |n| format!("{} · next {n}", row.trigger))
+			.map_or_else(|| row.trigger.clone(), |n| stencil_i18n::tr!("prefs.carly.trigger_next_n", trigger = stencil_i18n::Arg::display(&(row.trigger)), n = stencil_i18n::Arg::display(&(n))))
 	});
 	if super::super::phone::on(app) {
 		let details = phone_card(app, list, &row, &line, expanded);
@@ -165,7 +154,7 @@ fn task(app: &mut Tern, list: NodeId, row: TaskRow) {
 		<li class="tn-ct" data-task={id.0.to_string()}>
 			<div class="tn-ct-head">
 				<button class="tn-ct-title" aria-expanded={expanded.to_string()}
-					title={format!("Run history for {}", row.title)}
+					title={stencil_i18n::tr!("prefs.carly.run_history_for_title", title = stencil_i18n::Arg::display(&(row.title)))}
 					on:click={move |app: &mut Tern, _| {
 						if !app.prefs.carly.expanded.remove(&id) {
 							app.prefs.carly.expanded.insert(id);
@@ -177,7 +166,7 @@ fn task(app: &mut Tern, list: NodeId, row: TaskRow) {
 				<span class="dim">{if row.window_here {
 					String::new()
 				} else {
-					format!("· window {}", if row.window.is_empty() { "1" } else { &row.window })
+					stencil_i18n::tr!("prefs.carly.window_window", window = stencil_i18n::Arg::display(&(if row.window.is_empty() { "1" } else { &row.window })))
 				}}</span>
 			</div>
 			<div class="tn-ct-meta">{line}</div>
@@ -191,34 +180,34 @@ fn task(app: &mut Tern, list: NodeId, row: TaskRow) {
 	}
 	let paused = row.paused;
 	ui!(&mut app.ui, r.acts =>
-		<button class="btn quiet sm" title="Run this task now"
+		<button class="btn quiet sm" title={stencil_i18n::tr!("prefs.carly.run_this_task_now")}
 			on:click={move |app: &mut Tern, _| {
 				tasks::run_now(app, id);
 				app.render();
-			}}>"Run now"</button>
+			}}>{stencil_i18n::tr!("prefs.carly.run_now")}</button>
 	);
 	ui!(&mut app.ui, r.acts =>
-		<button class="btn quiet sm" title="Pause or resume this task"
+		<button class="btn quiet sm" title={stencil_i18n::tr!("prefs.carly.pause_or_resume_this_task")}
 			on:click={move |app: &mut Tern, _| {
 				tasks::set_paused(app, id, !paused);
 				app.render();
 			}}>
-			{if paused { "Resume" } else { "Pause" }}</button>
+			{if paused { stencil_i18n::tr!("prefs.carly.resume") } else { stencil_i18n::tr!("prefs.carly.pause") }}</button>
 	);
 	if id == TaskId(0) {
 		heartbeat(app, r.details);
 	} else {
 		ui!(&mut app.ui, r.acts =>
-			<button class="btn quiet sm" title="Edit this task"
-				on:click={move |app: &mut Tern, _| start_edit(app, id)}>"Edit"</button>
+			<button class="btn quiet sm" title={stencil_i18n::tr!("prefs.carly.edit_this_task")}
+				on:click={move |app: &mut Tern, _| start_edit(app, id)}>{stencil_i18n::tr!("prefs.carly.edit")}</button>
 		);
 		ui!(&mut app.ui, r.acts =>
-			<button class="btn quiet sm" title="Delete this scheduled task"
+			<button class="btn quiet sm" title={stencil_i18n::tr!("prefs.carly.delete_this_scheduled_task")}
 				on:click={move |app: &mut Tern, _| {
 					app.prefs.carly.deleting = Some(id);
 					stencil_kit::prefs::refresh(app);
 					app.render();
-				}}>"Delete"</button>
+				}}>{stencil_i18n::tr!("prefs.carly.delete")}</button>
 		);
 	}
 	task_details(app, id, r.details, row.runs, expanded, editing);
@@ -241,12 +230,12 @@ fn phone_card(app: &mut Tern, list: NodeId, row: &TaskRow, line: &str, expanded:
 				<div class="tn-ct-tx">
 					<div class="tn-ct-name">
 						<span class="tn-ct-title">{title.clone()}</span>
-						if failing { <span class="tn-ct-bad">"Failing"</span> }
+						if failing { <span class="tn-ct-bad">{stencil_i18n::tr!("prefs.carly.failing")}</span> }
 					</div>
 					<div class="tn-ct-meta">{line.to_owned()}</div>
 				</div>
 				<button class="pf-sw tn-ct-sw" class:on={active} role="switch"
-					aria-checked={active.to_string()} aria-label={format!("{title} active")}
+					aria-checked={active.to_string()} aria-label={stencil_i18n::tr!("prefs.carly.title_active", title = stencil_i18n::Arg::display(&(title)))}
 					on:click={move |app: &mut Tern, _| {
 						touch::haptic(app, Haptic::Selection);
 						tasks::set_paused(app, id, active);
@@ -256,17 +245,17 @@ fn phone_card(app: &mut Tern, list: NodeId, row: &TaskRow, line: &str, expanded:
 			</div>
 			<div ref=last class="tn-ct-last"/>
 			<div class="tn-ct-acts">
-				<button class="tn-ct-run tp-press tp-btn" title="Run this task now"
+				<button class="tn-ct-run tp-press tp-btn" title={stencil_i18n::tr!("prefs.carly.run_this_task_now")}
 					on:click={move |app: &mut Tern, _| {
 						touch::haptic(app, Haptic::Light);
 						tasks::run_now(app, id);
 						app.render();
-					}}>"▷ Run now"</button>
+					}}>{stencil_i18n::tr!("prefs.carly.run_now_2")}</button>
 				if id != TaskId(0) {
-					<button class="tn-ct-edit tp-press tp-btn" title="Edit this task"
-						on:click={move |app: &mut Tern, _| start_edit(app, id)}>"Edit ›"</button>
+					<button class="tn-ct-edit tp-press tp-btn" title={stencil_i18n::tr!("prefs.carly.edit_this_task")}
+						on:click={move |app: &mut Tern, _| start_edit(app, id)}>{stencil_i18n::tr!("prefs.carly.edit_2")}</button>
 				}
-				<button class="tn-ct-more tp-press tp-btn" aria-label={format!("More for {title}")}
+				<button class="tn-ct-more tp-press tp-btn" aria-label={stencil_i18n::tr!("prefs.carly.more_for_title", title = stencil_i18n::Arg::display(&(title)))}
 					aria-haspopup="menu"
 					on:click={move |app: &mut Tern, ev: &mut Event| more_menu(app, ev.current, id, expanded)}>
 					<i:more/></button>
@@ -289,9 +278,9 @@ fn more_menu(app: &mut Tern, anchor: NodeId, id: TaskId, expanded: bool) {
 		.find(|r| r.id == id)
 		.map_or_default(|r| r.title);
 	let history = MenuItem::new(if expanded {
-		"Hide run history"
+		stencil_i18n::tr!("prefs.carly.hide_run_history")
 	} else {
-		"Show run history"
+		stencil_i18n::tr!("prefs.carly.show_run_history")
 	});
 	let mut items = vec![history.on_click(move |app: &mut Tern| {
 		if !app.prefs.carly.expanded.remove(&id) {
@@ -301,7 +290,7 @@ fn more_menu(app: &mut Tern, anchor: NodeId, id: TaskId, expanded: bool) {
 		app.render();
 	})];
 	if id != TaskId(0) {
-		items.push(MenuItem::new(format!("Delete \u{201c}{title}\u{201d}…")).on_click(
+		items.push(MenuItem::new(stencil_i18n::tr!("prefs.carly.delete_title_ellipsis", title = stencil_i18n::Arg::display(&(title)))).on_click(
 			move |app: &mut Tern| {
 				touch::haptic(app, Haptic::Warning);
 				app.prefs.carly.deleting = Some(id);
@@ -326,8 +315,8 @@ fn task_details(
 	let r_details = details;
 	if app.prefs.carly.deleting == Some(id) {
 		ui!(&mut app.ui, r_details =>
-			<div class="tn-ct-editor" role="group" aria-label="Confirm task deletion">
-				<p>"Delete this task? It will no longer run."</p>
+			<div class="tn-ct-editor" role="group" aria-label={stencil_i18n::tr!("prefs.carly.confirm_task_deletion")}>
+				<p>{stencil_i18n::tr!("prefs.carly.delete_this_task_it_will_no_longer")}</p>
 				<div class="tn-ct-acts">
 					<button class="btn sm" on:click={move |app: &mut Tern, _| {
 						app.prefs.carly.deleting = None;
@@ -337,23 +326,23 @@ fn task_details(
 						tasks::remove(app, id);
 						stencil_kit::prefs::refresh(app);
 						app.render();
-					}}>"Delete task"</button>
+					}}>{stencil_i18n::tr!("prefs.carly.delete_task")}</button>
 					<button class="btn quiet sm" on:click={|app: &mut Tern, _| {
 						app.prefs.carly.deleting = None;
 						stencil_kit::prefs::refresh(app);
 						app.render();
-					}}>"Keep task"</button>
+					}}>{stencil_i18n::tr!("prefs.carly.keep_task")}</button>
 				</div>
 			</div>
 		);
 	}
 	if expanded {
 		let history = ui!(&mut app.ui, r_details =>
-			<ul class="tn-ct-history" aria-label="Recent runs"/>
+			<ul class="tn-ct-history" aria-label={stencil_i18n::tr!("prefs.carly.recent_runs")}/>
 		)
 		.root;
 		if runs.is_empty() {
-			ui!(&mut app.ui, history => <li class="dim">"No runs yet."</li>);
+			ui!(&mut app.ui, history => <li class="dim">{stencil_i18n::tr!("prefs.carly.no_runs_yet")}</li>);
 		}
 		for run in runs {
 			ui!(&mut app.ui, history => <li>{run}</li>);
@@ -389,13 +378,13 @@ fn editor(app: &mut Tern, parent: NodeId) {
 	let values = [e.title.clone(), e.when.clone(), e.prompt.clone(), e.check.clone()];
 	let error = e.error.clone();
 	let form = ui!(&mut app.ui, parent => <div class="tn-ct-editor"/>).root;
-	for (index, (label, value)) in ["Title", "When", "Prompt", "Check"]
+	for (index, (label, value)) in [stencil_i18n::tr!("prefs.carly.title"), stencil_i18n::tr!("prefs.carly.when"), stencil_i18n::tr!("prefs.carly.prompt"), stencil_i18n::tr!("prefs.carly.check")]
 		.into_iter()
 		.zip(values)
 		.enumerate()
 	{
 		let wrap = ui!(&mut app.ui, form =>
-			<label class="tn-ct-field"><span>{label}</span></label>
+			<label class="tn-ct-field"><span>{label.as_ref()}</span></label>
 		)
 		.root;
 		let input = if index < 2 {
@@ -421,12 +410,12 @@ fn editor(app: &mut Tern, parent: NodeId) {
 	}
 	ui!(&mut app.ui, form =>
 		<div class="tn-ct-acts">
-			<button class="btn sm" on:click={|app: &mut Tern, _| save(app)}>"Save"</button>
+			<button class="btn sm" on:click={|app: &mut Tern, _| save(app)}>{stencil_i18n::tr!("prefs.carly.save")}</button>
 			<button class="btn quiet sm" on:click={|app: &mut Tern, _| {
 				app.prefs.carly.editor = None;
 				stencil_kit::prefs::refresh(app);
 				app.render();
-			}}>"Cancel"</button>
+			}}>{stencil_i18n::tr!("prefs.carly.cancel")}</button>
 		</div>
 	);
 }
@@ -498,8 +487,8 @@ fn open_memory(app: &mut Tern) {
 			None => stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Info,
-				"Carly's memory is not open yet",
-				"She opens on her host first.",
+				&stencil_i18n::tr!("prefs.carly.carly_s_memory_is_not_open_yet"),
+				&stencil_i18n::tr!("prefs.carly.she_opens_on_her_host_first"),
 			),
 		}
 	}
@@ -517,7 +506,7 @@ fn open_local_memory(app: &mut Tern) {
 		Err(e) => stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Error,
-			"Could not open Carly's memory",
+			&stencil_i18n::tr!("prefs.carly.could_not_open_carly_s_memory"),
 			&e.to_string(),
 		),
 	}

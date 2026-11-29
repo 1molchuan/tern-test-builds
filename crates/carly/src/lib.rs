@@ -34,6 +34,8 @@
 //! processes and a disk, so it is not built for wasm32; the window's types
 //! build everywhere.
 
+mod i18n;
+
 #[cfg(native)]
 pub mod agent;
 pub mod event;

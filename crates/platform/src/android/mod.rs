@@ -50,6 +50,8 @@
 #[cfg(feature = "associations")]
 pub mod associations;
 mod boot;
+#[cfg(feature = "locale")]
+pub(crate) use boot::property;
 #[cfg(feature = "camera")]
 pub(crate) mod camera;
 mod clipboard;

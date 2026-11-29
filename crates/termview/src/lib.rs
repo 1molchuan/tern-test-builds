@@ -171,6 +171,7 @@ mod cursor;
 mod dock;
 mod draw;
 mod fit;
+mod i18n;
 mod images;
 mod inline;
 mod keys;
@@ -1467,20 +1468,23 @@ impl Grid {
 				on:pointerup={move |app: &mut A, ev| pointerup(app, id, ev)}
 				on:wheel={move |app: &mut A, ev| wheel(app, id, ev)}>
 				<div ref=body class="tv-grid">
-					<div ref=rows class="tv-rows" aria-label="Terminal"/>
+					<div ref=rows class="tv-rows" aria-label={stencil_i18n::tr!("grid.label")}/>
 					<div ref=pbars class="tv-pbars" aria-hidden="true"/>
 					<div ref=blocks class="tv-blocks"/>
 					<div ref=flashes class="tv-flashes" aria-hidden="true"/>
-					<span ref=chip class="tv-copied" aria-hidden="true"><i:check/>"Copied"</span>
+					<span ref=chip class="tv-copied" aria-hidden="true">
+						<i:check/>{stencil_i18n::tr!("grid.copied")}
+					</span>
 					<div ref=pulse class="tv-hitpulse" aria-hidden="true"/>
 					<div ref=fx class="tv-fx" aria-hidden="true"/>
 					<div ref=cursor class="tv-cursor gone"/>
-					<textarea ref=input class="tv-input" aria-label="Terminal input" spellcheck="false"
+					<textarea ref=input class="tv-input"
+						aria-label={stencil_i18n::tr!("grid.input")} spellcheck="false"
 						autocomplete="off"
 						on:keydown={move |app: &mut A, ev| keydown(app, id, ev)}
 						on:input={move |app: &mut A, ev| input(app, id, ev)}/>
 				</div>
-				<button ref=pill class="tv-back" aria-label="Back to the live screen"
+				<button ref=pill class="tv-back" aria-label={stencil_i18n::tr!("grid.back_to_live")}
 					on:pointerdown={|_app: &mut A, ev| ev.stop()}
 					on:click={move |app: &mut A, ev| {
 						if let Some(GridMut { ui, grid, term: Some(term) }) = app.grid(id) {
@@ -1492,7 +1496,8 @@ impl Grid {
 						}
 					}}>
 					<i:arrow-down/><span ref=back class="lbl"/>
-					<span class="latest">"Latest"</span><span ref=turn class="turn"/>
+					<span class="latest">{stencil_i18n::tr!("grid.latest")}</span>
+					<span ref=turn class="turn"/>
 				</button>
 				<div ref=dock class="tv-dock"/>
 				<div ref=fx_top class="tv-fx top" aria-hidden="true"/>

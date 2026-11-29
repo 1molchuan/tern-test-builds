@@ -27,7 +27,10 @@ pub fn main() -> ExitCode {
 	let request = match parse(std::env::args().skip(2), |name| std::env::var(name).ok()) {
 		Ok(request) => request,
 		Err(error) => {
-			stencil_trace::errln!("tern ask: {error}");
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"cli.ask.tern_ask",
+				error = stencil_i18n::Arg::display(&error),
+			));
 			return ExitCode::from(2);
 		},
 	};
@@ -36,7 +39,10 @@ pub fn main() -> ExitCode {
 		Ok(End::Dismissed) => ExitCode::from(130),
 		Ok(End::Failed) => ExitCode::FAILURE,
 		Err(error) => {
-			stencil_trace::errln!("tern ask: {error}");
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"cli.ask.tern_ask",
+				error = stencil_i18n::Arg::display(&error),
+			));
 			ExitCode::FAILURE
 		},
 	}
@@ -74,7 +80,10 @@ fn parse(
 			inline
 				.clone()
 				.or_else(|| args.next())
-				.ok_or_else(|| format!("{flag} needs a value"))
+				.ok_or_else(|| stencil_i18n::tr!(
+					"cli.ask.needs_a_value",
+					flag = stencil_i18n::Arg::display(&flag),
+				))
 		};
 		match flag.as_str() {
 			"--model" => request.model = value()?,
@@ -90,7 +99,10 @@ fn parse(
 				);
 			},
 			"--out" => request.out = Some(PathBuf::from(value()?)),
-			_ if flag.starts_with("--") => return Err(format!("unknown flag {flag}")),
+			_ if flag.starts_with("--") => return Err(stencil_i18n::tr!(
+				"cli.ask.unknown_flag",
+				flag = stencil_i18n::Arg::display(&flag),
+			)),
 			_ => words.push(arg),
 		}
 	}

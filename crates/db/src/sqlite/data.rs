@@ -382,35 +382,34 @@ pub fn human_size(bytes: u64) -> String {
 	format!("{size:.2} YiB")
 }
 
-/// `n thing` or `n things`.
-fn plural(n: usize, thing: &str) -> String {
-	if n == 1 {
-		format!("1 {thing}")
-	} else {
-		format!("{n} {thing}s")
-	}
-}
-
 /// The size part of Edit Cell's status line: characters for text, bytes
 /// for binary, pixels and bytes for images.
 pub fn size_text(kind: Kind, bytes: &[u8]) -> String {
 	match kind {
-		Kind::Null => String::from("0 bytes"),
+		Kind::Null => stencil_i18n::tr!("data.bytes", count = 0),
 		Kind::Text | Kind::RtlText | Kind::Xml | Kind::Json => {
-			plural(String::from_utf8_lossy(bytes).chars().count(), "character")
+			stencil_i18n::tr!(
+				"data.characters",
+				count = String::from_utf8_lossy(bytes).chars().count()
+			)
 		},
 		Kind::Svg { width, height } => {
-			format!(
-				"{}x{} pixel(s), {}",
-				width.round(),
-				height.round(),
-				human_size(bytes.len() as u64)
+			stencil_i18n::tr!(
+				"data.image_size",
+				width = width.round(),
+				height = height.round(),
+				bytes = human_size(bytes.len() as u64)
 			)
 		},
 		Kind::Image(image) => {
-			format!("{}x{} pixel(s), {}", image.width, image.height, human_size(bytes.len() as u64))
+			stencil_i18n::tr!(
+				"data.image_size",
+				width = image.width,
+				height = image.height,
+				bytes = human_size(bytes.len() as u64)
+			)
 		},
-		Kind::Binary => plural(bytes.len(), "byte"),
+		Kind::Binary => stencil_i18n::tr!("data.bytes", count = bytes.len()),
 	}
 }
 
@@ -419,13 +418,13 @@ pub fn size_text(kind: Kind, bytes: &[u8]) -> String {
 pub fn info_text(kind: Kind, bytes: &[u8]) -> String {
 	let ty = match kind {
 		Kind::Null => String::from("NULL"),
-		Kind::Text | Kind::RtlText | Kind::Xml => String::from("Text / Numeric"),
-		Kind::Json => String::from("Valid JSON"),
-		Kind::Svg { .. } => String::from("SVG Image"),
-		Kind::Image(image) => format!("{} Image", image.format.label()),
-		Kind::Binary => String::from("Binary"),
+		Kind::Text | Kind::RtlText | Kind::Xml => stencil_i18n::tr!("data.text").into_owned(),
+		Kind::Json => stencil_i18n::tr!("data.json").into_owned(),
+		Kind::Svg { .. } => stencil_i18n::tr!("data.svg").into_owned(),
+		Kind::Image(image) => stencil_i18n::tr!("data.image_type", format = image.format.label()),
+		Kind::Binary => stencil_i18n::tr!("data.binary").into_owned(),
 	};
-	format!("Type: {ty}; Size: {}", size_text(kind, bytes))
+	stencil_i18n::tr!("data.info", ty = ty, size = size_text(kind, bytes))
 }
 
 /// `bytes` as a hex dump, 16 per line: address, hex bytes and ASCII with
@@ -506,7 +505,12 @@ impl Invalid {
 
 impl fmt::Display for Invalid {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		write!(f, "line {}, column {}: {}", self.line, self.column, self.message)
+		f.write_str(&stencil_i18n::tr!(
+			"data.invalid_position",
+			line = self.line,
+			column = self.column,
+			message = &self.message
+		))
 	}
 }
 

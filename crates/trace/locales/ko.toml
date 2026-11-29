@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "진단이 초기화되지 않았습니다 (`stencil_trace::init`)."
+no_log_directory = "로그 디렉터리가 없습니다. {variable}을(를) 설정하세요."
+already_recording = "이미 {path}에 기록 중입니다."
+finishing = "이전 프로파일을 아직 저장 중입니다."
+no_writer = "기록 스레드가 없습니다: {detail}"

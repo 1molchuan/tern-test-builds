@@ -1,0 +1,182 @@
+[action]
+cancel = "취소"
+close = "닫기"
+
+[avatar]
+account = "계정"
+
+[breadcrumbs]
+label = "탐색 경로"
+options_for = "{item} 옵션"
+overflow = "경로 더 보기"
+
+[browser]
+address = "주소"
+address_prompt = "검색 또는 주소 입력"
+blank_help = "위에 주소나 검색어를 입력하세요."
+loading = "불러오는 중…"
+loads_from = "불러오는 위치: {via}"
+new_page = "새 페이지"
+open_default = "기본 브라우저에서 열기"
+open_external = "기본 브라우저에서 열기"
+predictions = "추천 검색어"
+reload = "새로 고침"
+reloading = "{error} 다시 불러오는 중…"
+security_key = "이 페이지에서 보안 키 또는 패스키를 요청했지만, 여기서는 사용할 수 없습니다."
+stop = "중지"
+toolbar = "브라우저"
+website_data = "웹사이트 데이터: {label}"
+
+[caret]
+bar = "막대"
+blaze = "불꽃"
+block = "블록"
+boom = "폭발"
+box_boom = "사각형 폭발"
+box_ripple = "사각형 물결"
+comet = "혜성"
+echo = "잔상"
+off = "끔"
+ripple = "물결"
+soft = "부드러운 효과"
+sparks = "불티"
+underline = "밑줄"
+warp = "왜곡"
+
+[cell]
+expected = "px 값 (2, -1) 또는 백분율 (\"20%\")"
+invalid = "정수 px 값 (2, -1) 또는 백분율 (20%)을 입력하세요."
+
+[color]
+colors = "색상 목록"
+custom = "사용자 지정 색상"
+custom_help = "사용자 지정 색상  {horizontal} 색조 · {vertical} 명암"
+hex = "16진수 색상"
+none = "없음"
+picker = "색상"
+recent = "최근 사용"
+recent_colors = "최근 색상"
+swatches = "색상 견본"
+
+[completion]
+more = "외 {count}개 · 입력하여 결과 좁히기"
+
+[drag]
+canceled = "드래그가 취소되었습니다."
+complete = "드롭 완료"
+
+[field]
+clear = "지우기"
+decrease = "감소"
+filter = "필터"
+increase = "증가"
+
+[form]
+required = "필수"
+
+[grid]
+cell_value = "셀 값"
+select_all = "모두 선택"
+
+[json_tree]
+array = "배열({count})"
+copy_path = "경로 복사"
+copy_value = "값 복사"
+show_more = "{count}개 더 보기 ({left}개 남음)"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "뒤로"
+forward = "앞으로"
+
+[pager]
+first = "첫 페이지"
+last = "마지막 페이지"
+next = "다음 페이지"
+numbered = "{label} {number}"
+page = "페이지"
+previous = "이전 페이지"
+range = "전체 {total, number}개 중 {first, number} – {last, number}"
+
+[palette]
+name = "명령 팔레트"
+
+[prefs]
+add_shortcut = "단축키 추가"
+add_shortcut_for = "{label}에 단축키 추가"
+back_to = "{title}(으)로 돌아가기"
+changed = "기본값에서 변경됨"
+changed_count = "{count}개 항목이 기본값에서 변경됨"
+changed_default = "기본값에서 변경됨 (기본값: {default})"
+close = "{title} 닫기"
+decrease = "{label} 줄이기"
+disabled_page = "{title} · {reason}"
+done = "완료"
+eyebrow = "{index} · {title}"
+hidden = "숨김"
+increase = "{label} 늘리기"
+label_value = "{label}: {value}"
+open_section = "{page}의 {section} 열기"
+pages = "페이지"
+remove_shortcut = "{name} 제거"
+remove_shortcut_from = "{label}에서 {name} 제거"
+reorder = "드래그하여 순서 변경"
+reset = "초기화"
+reset_default = "기본값으로 재설정"
+search = "설정 검색"
+search_count = "검색 · {count}{count, plural, other {개 설정}}"
+search_hint = "더 짧은 단어나 페이지 이름으로 검색해 보세요."
+search_matches = "“{query}”에 해당하는 설정"
+search_none = "“{query}”에 해당하는 설정이 없습니다."
+shortcut_prompt = "단축키를 입력하세요."
+shortcuts_changed = "기본값에서 변경됨"
+shortcuts_restore = "기본 단축키 복원"
+shortcuts_restore_for = "{label}의 기본 단축키 복원"
+suggestions = "추천"
+suggestions_for = "{label} 추천 항목"
+type_value = "{label} 입력"
+
+[search]
+label = "검색"
+no_matches = "일치 항목 없음"
+prompt = "검색…"
+
+[select]
+no_options = "옵션 없음"
+prompt = "선택…"
+show_suggestions = "추천 항목 표시"
+
+[slider]
+labeled_maximum = "{label}, 최댓값"
+labeled_minimum = "{label}, 최솟값"
+maximum = "최댓값"
+milliseconds = "{value} ms"
+minimum = "최솟값"
+minutes = "{value}분"
+minutes_seconds = "{minutes}분 {seconds}초"
+range = "{min} – {max}"
+seconds = "{value}초"
+
+[split]
+reset = "{label}  두 번 클릭하여 초기화"
+resize = "크기 조절"
+
+[status]
+done = "완료"
+idle = "대기 중"
+live = "실시간"
+status = "상태"
+
+[tabs]
+close = "{tab} 닫기"
+
+[tree]
+collapse = "접기"
+expand = "펼치기"

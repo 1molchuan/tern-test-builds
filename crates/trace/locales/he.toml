@@ -1,0 +1,7 @@
+[profile]
+not_initialized = "כלי האבחון לא הוגדרו (`stencil_trace::init`)"
+no_log_directory = "אין תיקיית יומנים (יש להגדיר את {variable})"
+already_recording = "כבר מתבצעת הקלטה אל {path}"
+finishing = "הפרופיל האחרון עדיין נכתב"
+no_writer = "אין תהליכון כתיבה: {detail}"
+

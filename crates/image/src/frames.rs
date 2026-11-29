@@ -404,7 +404,7 @@ impl<B: AsRef<[u8]>> Gif<B> {
 			.decoder
 			.next_frame_info()
 			.map_err(malformed)?
-			.ok_or_else(|| malformed("GIF ended before its last frame"))?;
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.gif_ended_before_its_last_frame")))?;
 		let (left, top) = (u32::from(frame.left), u32::from(frame.top));
 		let (fw, fh) = (u32::from(frame.width), u32::from(frame.height));
 		let delay_ms = playable_delay(u32::from(frame.delay) * 10);
@@ -452,7 +452,7 @@ impl<B: AsRef<[u8]>> Apng<B> {
 		decoder.set_transformations(png::Transformations::normalize_to_color8());
 		let mut reader = decoder.read_info().map_err(malformed)?;
 		if reader.info().animation_control.is_none() {
-			return Err(malformed("APNG without acTL"));
+			return Err(malformed(stencil_i18n::tr!("error.apng_without_actl")));
 		}
 		// A default image without its own `fcTL` is not part of the animation.
 		if reader.info().frame_control.is_none() {
@@ -471,7 +471,7 @@ impl<B: AsRef<[u8]>> Apng<B> {
 			.reader
 			.info()
 			.frame_control()
-			.ok_or_else(|| malformed("APNG frame without fcTL"))?;
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.apng_frame_without_fctl")))?;
 		let placed = PixelRect::new(control.x_offset, control.y_offset, output.width, output.height);
 		let rect = placed.intersect(self.canvas.bounds());
 		let dispose = match control.dispose_op {
@@ -527,7 +527,7 @@ impl<B: AsRef<[u8]>> Webp<B> {
 		let (_, frames) = info::webp(bytes.as_ref())?;
 		let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).map_err(malformed)?;
 		if decoder.dimensions() != (w, h) || !decoder.is_animated() {
-			return Err(malformed("inconsistent WebP headers"));
+			return Err(malformed(stencil_i18n::tr!("error.inconsistent_webp_headers")));
 		}
 		// Browsers clear disposed frames to transparent, whatever the file's
 		// background color hint; `image-webp` only clears with a color set.
@@ -541,7 +541,7 @@ impl<B: AsRef<[u8]>> Webp<B> {
 		let header = *self
 			.frames
 			.get(index)
-			.ok_or_else(|| malformed("WebP frame without ANMF"))?;
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.webp_frame_without_anmf")))?;
 		let size = self.decoder.output_buffer_size().ok_or(Error::TooLarge)?;
 		let delay = if self.decoder.has_alpha() {
 			out.resize(size / 4, Rgba8::TRANSPARENT);

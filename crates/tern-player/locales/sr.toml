@@ -1,0 +1,17 @@
+[web]
+no_player = "tern-player: нема плејера за покретање"
+corrupt_keyframe = "оштећен кључни кадар: {error}"
+
+[render]
+empty_clip = "празан снимак"
+bad_header = "заглавље: {error}"
+unsupported_version = "снимак није у формату ompcast v2"
+bad_size = "неисправна величина"
+malformed_event = "догађај {index}: неисправан формат"
+bad_event = "догађај {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: непознат аргумент {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: нема графичког процесора: {error}"
+time_error = "render: на {time} мс: {error}"
+result = "{path} ({width}×{height} CSS px, окно {pane_width}×{pane_height})"

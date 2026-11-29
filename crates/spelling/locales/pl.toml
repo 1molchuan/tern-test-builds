@@ -1,0 +1,9 @@
+[command]
+empty_line = "pusty wiersz"
+spelling = "sprawdź pisownię pól tekstowych dokumentu docelowego względem słownika, w którym dokładnie WORDy są zapisane błędnie (GUESSes: ich propozycje; off: bez sprawdzania pisowni)"
+unknown = "{command}: to nie jest polecenie stencil-spelling"
+
+[menu]
+ignore = "Ignoruj pisownię"
+learn = "Naucz się pisowni"
+no_guesses = "Nie znaleziono propozycji"

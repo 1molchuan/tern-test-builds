@@ -50,8 +50,15 @@ pub fn install(window: bool) {
 		let caught = crate::unwind::isolating() || stencil_surface::view::isolating();
 		if window && !caught && std::thread::current().name() == Some("main") {
 			let report = logged
-				.map_or_default(|path| format!("\n\nThe details were written to {}.", path.display()));
-			let message = format!("Tern stopped unexpectedly: {info}{report}");
+				.map_or_default(|path| stencil_i18n::tr!(
+					"cli.crashlog.the_details_were_written_to",
+					value_1 = stencil_i18n::Arg::display(&(path.display())),
+				));
+			let message = stencil_i18n::tr!(
+				"cli.crashlog.tern_stopped_unexpectedly",
+				info = stencil_i18n::Arg::display(&info),
+				report = stencil_i18n::Arg::display(&report),
+			);
 			// On a thread of its own: the box's message loop would run this
 			// thread's window procedure, which the panic may have interrupted
 			// with the window's state borrowed.

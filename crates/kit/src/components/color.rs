@@ -185,12 +185,12 @@ impl<A: 'static> ColorSpectrum<A> {
 		Self {
 			classes,
 			root_role: Some("dialog".into()),
-			label: "Colors".into(),
-			swatches_label: "Swatches".into(),
-			field_label: "Custom color".into(),
-			field_title: Some("Custom color  ←→ hue · ↑↓ shade".into()),
-			recent_label: "Recent colors".into(),
-			recent_text: "Recent".into(),
+			label: stencil_i18n::tr!("color.colors").into(),
+			swatches_label: stencil_i18n::tr!("color.swatches").into(),
+			field_label: stencil_i18n::tr!("color.custom").into(),
+			field_title: Some(stencil_i18n::tr!("color.custom_help", horizontal = "←→", vertical = "↑↓")),
+			recent_label: stencil_i18n::tr!("color.recent_colors").into(),
+			recent_text: stencil_i18n::tr!("color.recent").into(),
 			on_preview: None,
 			on_commit: None,
 			on_cancel: None,
@@ -383,7 +383,7 @@ fn show_spectrum<A: 'static>(ui: &mut Ui<A>, handle: ColorSpectrumHandle, point:
 		ui.set_attr(handle.field, "aria-valuetext", color);
 	} else {
 		ui.set_attr(handle.knob, "hidden", true);
-		ui.set_attr(handle.field, "aria-valuetext", "None");
+		ui.set_attr(handle.field, "aria-valuetext", stencil_i18n::tr!("color.none"));
 	}
 }
 
@@ -695,7 +695,7 @@ impl<A: HasUi> ColorPicker<A> {
 		ui.add_class(root, "pop");
 		ui.add_class(root, "cp");
 		ui.set_attr(root, "role", "dialog");
-		ui.set_attr(root, "aria-label", "Color");
+		ui.set_attr(root, "aria-label", stencil_i18n::tr!("color.picker"));
 		ui.set_attr(root, "tabindex", "-1");
 		let body = ui.body();
 		ui.append(body, root);
@@ -751,7 +751,7 @@ impl<A: HasUi> ColorPicker<A> {
 		if !recent.is_empty() {
 			let t = ui.create(Tag::Div);
 			ui.add_class(t, "cp-sec");
-			ui.append_text(t, "Recent");
+			ui.append_text(t, &stencil_i18n::tr!("color.recent"));
 			ui.append(root, t);
 			let line = ui.create(Tag::Div);
 			ui.add_class(line, "cp-row");
@@ -776,7 +776,7 @@ impl<A: HasUi> ColorPicker<A> {
 		ui.append(hexrow, prev);
 		let field = Component::mount(
 			super::TextField::<A>::default()
-				.label("Hex color")
+				.label(stencil_i18n::tr!("color.hex"))
 				.placeholder("#rrggbb")
 				.sm(true)
 				.value(current.clone().unwrap_or_default()),

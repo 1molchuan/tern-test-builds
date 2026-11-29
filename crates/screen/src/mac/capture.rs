@@ -128,7 +128,7 @@ impl Capture {
 		match rx.recv_timeout(super::ANSWER) {
 			Ok(Handoff(None)) => Ok(capture),
 			Ok(Handoff(Some(error))) => Err(stop_failure(&error, id)),
-			Err(_) => Err(Failure::new(FailureKind::Other, "The screen capture did not start")),
+			Err(_) => Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("mac.did_not_start"))),
 		}
 	}
 }

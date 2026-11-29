@@ -88,7 +88,7 @@ impl Syntax {
 				let names: &'static [&'static str] = names;
 				Value::Idents(input.parse_comma_separated(|i| ident(i, names).map(str::to_owned))?)
 			},
-			Self::Pair(_) | Self::List(_) => return invalid("unsupported registered syntax"),
+			Self::Pair(_) | Self::List(_) => return invalid(stencil_i18n::tr!("error.unsupported_registered_syntax")),
 			Self::Native { parse, .. } => parse(input)?,
 		})
 	}
@@ -120,7 +120,7 @@ impl Syntax {
 /// Parses a `<length>`: a `<length-percentage>` but a bare percentage.
 fn length(input: &mut Parser<'_>) -> PResult<Length> {
 	match values::length(input, false)? {
-		Length::Percent(_) => invalid("expected a length, not a percentage"),
+		Length::Percent(_) => invalid(stencil_i18n::tr!("error.expected_a_length_not_a_percentage")),
 		l => Ok(l),
 	}
 }
@@ -130,7 +130,7 @@ fn ident(input: &mut Parser<'_>, names: &'static [&'static str]) -> PResult<&'st
 	let name = values::ident_lower(input)?;
 	match names.iter().find(|&&n| n == name) {
 		Some(&n) => Ok(n),
-		None => invalid(format!("unexpected identifier `{name}`")),
+		None => invalid(stencil_i18n::tr!("error.unexpected_identifier", name = &*name)),
 	}
 }
 

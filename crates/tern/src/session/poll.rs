@@ -451,7 +451,11 @@ impl Session {
 				};
 				toasts.push(Toast {
 					level: ToastLevel::Error,
-					text:  format!("{what} exited with {status}"),
+					text:  stencil_i18n::tr!(
+						"cli.session_poll.exited_with",
+						what = stencil_i18n::Arg::display(&what),
+						status = stencil_i18n::Arg::display(&status),
+					),
 					sub:   place,
 					pane:  Some(id),
 				});

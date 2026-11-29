@@ -1,0 +1,32 @@
+[name]
+required = "Ett namn krävs"
+separator = "Namn får inte innehålla \"/\""
+nul = "Namn får inte innehålla NUL-tecken"
+dots = "\".\" och \"..\" är inte giltiga namn"
+copy = "kopia"
+
+[operation]
+move = "Det går inte att flytta \"{path}\""
+move_into_itself = "Det går inte att flytta \"{name}\" till sig själv"
+copy = "Det går inte att kopiera \"{path}\""
+copy_into_itself = "Det går inte att kopiera \"{name}\" till sig själv"
+not_in_trash = "\"{name}\" finns inte längre i papperskorgen"
+special_file = "Det går inte att kopiera en specialfil"
+already_exists = "\"{name}\" finns redan"
+no_longer_exists = "\"{name}\" finns inte längre"
+
+[listing]
+permission_denied = "Behörighet saknas"
+not_found = "Filen eller katalogen finns inte"
+not_a_folder = "Inte en mapp"
+loop = "Upprepa"
+
+[protocol]
+malformed = "felaktigt formaterat filmeddelande"
+newer = "filmeddelande från en nyare protokollversion"
+
+[status]
+untracked = "ospårad"
+staged = "stagad"
+modified = "ändrad"
+conflicted = "i konflikt"

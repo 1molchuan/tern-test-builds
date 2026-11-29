@@ -32,7 +32,8 @@ pub(crate) mod awaitable;
 mod backlog;
 mod base64;
 pub(crate) mod fetch;
-mod fs;
+pub(crate) mod fs;
+mod i18n;
 pub mod json;
 pub(crate) mod kv;
 mod log;
@@ -131,6 +132,7 @@ pub(crate) fn install(lua: &Lua, state: &Rc<State>) -> mlua::Result<Table> {
 		})?,
 	)?;
 
+	i18n::install(lua, &tern, state)?;
 	log::install(lua, &tern, state)?;
 	json::install(lua, &tern)?;
 	base64::install(lua, &tern)?;

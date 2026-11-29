@@ -10,25 +10,23 @@
 //! }
 //! ```
 
+use std::fmt;
+
 use serde::Deserialize;
+use stencil_i18n::tr;
 
 /// A failed E2B or envd request.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
 	/// The supplied credential was refused, including after a bearer refresh.
-	#[error("unauthorized")]
 	Unauthorized,
 	/// The sandbox, template or file does not exist.
-	#[error("not found")]
 	NotFound,
 	/// The operation conflicts with the resource's current state.
-	#[error("conflict: {0}")]
 	Conflict(String),
 	/// The provider's rate or resource limit was reached.
-	#[error("limit reached: {0}")]
 	Limit(String),
 	/// Another API refusal, preserving its HTTP status and E2B envelope.
-	#[error("E2B HTTP {status} ({code}): {message}")]
 	Api {
 		/// HTTP response status.
 		status:  u16,
@@ -38,12 +36,28 @@ pub enum Error {
 		message: String,
 	},
 	/// A transport, response-body or token-source failure.
-	#[error("unreachable: {0}")]
 	Unreachable(String),
 	/// A successful response has an unexpected status or invalid JSON shape.
-	#[error("malformed response: {0}")]
 	Malformed(String),
 }
+
+impl fmt::Display for Error {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Unauthorized => f.write_str(&tr!("error.unauthorized")),
+			Self::NotFound => f.write_str(&tr!("error.not-found")),
+			Self::Conflict(message) => f.write_str(&tr!("error.conflict", message = message)),
+			Self::Limit(message) => f.write_str(&tr!("error.limit", message = message)),
+			Self::Api { status, code, message } => {
+				f.write_str(&tr!("error.api", status = *status, code = *code, message = message))
+			},
+			Self::Unreachable(message) => f.write_str(&tr!("error.unreachable", message = message)),
+			Self::Malformed(message) => f.write_str(&tr!("error.malformed", message = message)),
+		}
+	}
+}
+
+impl std::error::Error for Error {}
 
 /// The result of an E2B or envd operation.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -69,8 +83,7 @@ impl Error {
 				ureq::http::StatusCode::from_u16(status)
 					.ok()
 					.and_then(|status| status.canonical_reason())
-					.unwrap_or("Unknown HTTP status")
-					.to_owned()
+					.map_or_else(|| tr!("error.unknown-http-status").into_owned(), str::to_owned)
 			});
 		match status {
 			401 => Self::Unauthorized,

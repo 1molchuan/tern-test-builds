@@ -24,6 +24,7 @@
 //! command mode) takes a Replace back, and a Replace all, however many
 //! cells it changed, in one step. Output matches are found, never replaced.
 
+use stencil_i18n::tr;
 use std::ops::Range;
 
 use stencil_code::find::{
@@ -244,7 +245,7 @@ impl Find {
 			return String::new();
 		}
 		if self.hits.is_empty() {
-			return String::from("No results");
+			return tr!("blocks.notebook.no_results").into_owned();
 		}
 		let total = if self.hits.len() >= CAP {
 			format!("{}+", thousands(CAP))
@@ -434,15 +435,15 @@ fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Bar {
 	let find = FindBar::mount(ui, parent, id, Target, FindSkin::EDITOR);
 	let nodes = find.nodes();
 	ui.add_class(nodes.root, "nb-find");
-	ui.set_attr(nodes.root, "aria-label", "Find in notebook");
-	ui.set_attr(nodes.query, "placeholder", "Find in notebook");
-	ui.set_attr(nodes.query, "aria-label", "Find in notebook");
+	ui.set_attr(nodes.root, "aria-label", tr!("blocks.notebook.find_in_notebook"));
+	ui.set_attr(nodes.query, "placeholder", tr!("blocks.notebook.find_in_notebook"));
+	ui.set_attr(nodes.query, "aria-label", tr!("blocks.notebook.find_in_notebook"));
 	ui.remove_attr(nodes.within, "disabled");
-	ui.set_attr(nodes.within, "title", "Search outputs too");
-	ui.set_text(nodes.within, "Out");
+	ui.set_attr(nodes.within, "title", tr!("blocks.notebook.search_outputs_too"));
+	ui.set_text(nodes.within, &tr!("blocks.notebook.out"));
 	let first = ui.children(nodes.row).first().copied();
 	let more = ui!(ui, nodes.row =>
-		<button class="ed-fb nb-find-more" title="Toggle replace  ⌥⌘F" aria-label="Toggle replace"
+		<button class="ed-fb nb-find-more" title={tr!("blocks.notebook.toggle_replace_f")} aria-label={tr!("blocks.notebook.toggle_replace")}
 			aria-expanded="false"
 			on:click={move |app: &mut Tern, _| toggle_replace(app, id)}><i:chev-r/></button>
 	)

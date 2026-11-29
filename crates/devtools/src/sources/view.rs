@@ -21,6 +21,7 @@
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 use stencil_code::{CodeView, Diagnostic, Document, FileMeta, Kind, Layout};
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{
 	Empty, InlineEdit, Split, Tab as KitTab, Tabs, Tree, TreeItem, TreePane, TreePaneHandle,
@@ -136,16 +137,16 @@ impl Panel {
 			Split::<Front>::default()
 				.fraction(0.22)
 				.min(160.0, 320.0)
-				.label("Resize navigator"),
+				.label(tr!("sources.resize_navigator")),
 			ui,
 			root,
 		);
 		let tree = Component::mount(
 			TreePane::<Front>::default()
-				.placeholder("Filter sources")
+				.placeholder(tr!("sources.filter"))
 				.tree(
 					Tree::default()
-						.label("Sources")
+						.label(tr!("sources.tree_label"))
 						.on_select(|dt: &mut Front, id: &str| select(dt, id))
 						.on_activate(|dt: &mut Front, id: &str| {
 							select(dt, id);
@@ -156,8 +157,8 @@ impl Panel {
 			split.first,
 		);
 		ui!(ui, tree.foot =>
-			<button class="dt-src-new" title="New snippet" aria-label="New snippet"
-				on:click={|dt: &mut Front, _| new_snippet(dt)}><i:plus/><span>"New snippet"</span></button>
+			<button class="dt-src-new" title={tr!("sources.new_snippet")} aria-label={tr!("sources.new_snippet")}
+				on:click={|dt: &mut Front, _| new_snippet(dt)}><i:plus/><span>{tr!("sources.new_snippet")}</span></button>
 		);
 		let r = ui!(ui, split.second =>
 			<div class="dt-src-main">
@@ -166,15 +167,15 @@ impl Panel {
 					<span ref=path class="dt-src-path"/>
 					<span ref=status class="dt-src-status" role="status"/>
 					<span class="dt-fill"/>
-					<button class="dt-tool sm dt-src-run" title="Run snippet  ⌘⏎" aria-label="Run snippet"
+					<button class="dt-tool sm dt-src-run" title={tr!("sources.run_snippet_shortcut")} aria-label={tr!("sources.run_snippet")}
 						on:click={|dt: &mut Front, _| run(dt)}><i:play/></button>
-					<button class="dt-tool sm dt-src-ren" title="Rename snippet" aria-label="Rename snippet"
+					<button class="dt-tool sm dt-src-ren" title={tr!("sources.rename_snippet")} aria-label={tr!("sources.rename_snippet")}
 						on:click={|dt: &mut Front, _| start_rename(dt)}><i:type/></button>
-					<button class="dt-tool sm dt-src-del" title="Delete snippet" aria-label="Delete snippet"
+					<button class="dt-tool sm dt-src-del" title={tr!("sources.delete_snippet")} aria-label={tr!("sources.delete_snippet")}
 						on:click={|dt: &mut Front, _| delete_snippet(dt)}><i:trash/></button>
-					<button class="dt-tool sm dt-src-reveal" title={stencil_platform::REVEAL} aria-label={stencil_platform::REVEAL}
+					<button class="dt-tool sm dt-src-reveal" title={stencil_platform::reveal_label()} aria-label={stencil_platform::reveal_label()}
 						on:click={|dt: &mut Front, _| reveal_in_finder(dt)}><i:folder-open/></button>
-					<button class="dt-tool sm dt-src-save" title="Save  ⌘S" aria-label="Save"
+					<button class="dt-tool sm dt-src-save" title={tr!("sources.save_shortcut")} aria-label={tr!("sources.save")}
 						on:click={|dt: &mut Front, _| save(dt)}><i:save/></button>
 				</div>
 				<div ref=body class="dt-src-body"/>
@@ -182,10 +183,9 @@ impl Panel {
 			</div>
 		);
 		Empty::<Front>::default()
-			.title("No file open")
+			.title(tr!("sources.empty_title"))
 			.body(
-				"Pick a stylesheet or a snippet in the navigator. Edits apply to the page as you \
-				 type; ⌘S saves them to the source file.",
+				tr!("sources.empty_body"),
 			)
 			.skin(stencil_kit::EmptySkin {
 				root: "dt-src-empty",
@@ -253,10 +253,42 @@ impl Panel {
 			render_tree(dt);
 		}
 		if any_found {
-			render_head(dt);
+			render_head(&mut dt.ui, &dt.panels.sources);
 		}
 		changes::render(dt);
 	}
+}
+
+/// Keeps the working documents and the live apply when the shell is remounted.
+pub(crate) fn preserve_for_locale(dt: &mut Front, new: &mut Panel) {
+	let ui = &mut dt.ui;
+	let old = &mut dt.panels.sources;
+	new.files = std::mem::take(&mut old.files);
+	new.active = old.active;
+	new.next_id = old.next_id;
+	new.snippets = std::mem::take(&mut old.snippets);
+	new.next_snippet = old.next_snippet;
+	new.paths = std::mem::take(&mut old.paths);
+	std::mem::swap(&mut new.finder, &mut old.finder);
+	std::mem::swap(&mut new.waker, &mut old.waker);
+	std::mem::swap(&mut new.wake, &mut old.wake);
+	new.timer = old.timer.take();
+	new.pending = old.pending.take();
+	for file in &mut new.files {
+		if file.doc.read_only() {
+			file.doc.meta.read_only = Some(tr!("sources.user_agent_read_only").into_owned());
+			ui.set_attr(file.view.root(), "aria-label", tr!("sources.read_only_label", label = &file.label));
+		}
+		ui.append(new.body, file.pane);
+	}
+	if new.active.is_some() {
+		ui.toggle_class(new.empty, "hidden", true);
+	}
+	let filter = ui.input_value(old.tree.input).to_owned();
+	ui.set_input_value(new.tree.input, &filter);
+	new.tree.tree.set_filter(ui, &filter);
+	render_tabs(ui, new);
+	render_head(ui, new);
 }
 
 /// Advances the active editor (caret blink, highlighting, layout, a pending
@@ -327,7 +359,7 @@ fn open(dt: &mut Front, key: Key) -> Option<usize> {
 	let mut meta = FileMeta::new(label.clone(), Kind::Code, size, encoding::Meta::default(), false);
 	meta.language = Some(language.to_owned());
 	if read_only {
-		meta.read_only = Some(String::from("The user-agent stylesheet is read-only"));
+		meta.read_only = Some(tr!("sources.user_agent_read_only").into_owned());
 	}
 	let doc = Document::new(Rope::from(&*text), meta, &p.waker);
 	let id = p.next_id;
@@ -339,7 +371,7 @@ fn open(dt: &mut Front, key: Key) -> Option<usize> {
 	let editor = view.root();
 	ui.set_edit_context(editor, Some(EditContext { multiline: true, read_only }));
 	let name = if read_only {
-		format!("{label} (read-only)")
+		tr!("sources.read_only_label", label = &label)
 	} else {
 		label.clone()
 	};
@@ -366,16 +398,14 @@ fn open(dt: &mut Front, key: Key) -> Option<usize> {
 		goto: None,
 	});
 	let i = p.files.len() - 1;
-	render_tabs(dt);
+	render_tabs(&mut dt.ui, &mut dt.panels.sources);
 	sync_errors(dt, i);
 	activate(dt, i);
 	Some(i)
 }
 
 /// Rebuilds the open-file strip while preserving the editor panes.
-fn render_tabs(dt: &mut Front) {
-	let Front { ui, panels, .. } = dt;
-	let p = &mut panels.sources;
+fn render_tabs(ui: &mut Ui<Front>, p: &mut Panel) {
 	ui.clear_children(p.tabs);
 	let items = p
 		.files
@@ -393,7 +423,7 @@ fn render_tabs(dt: &mut Front) {
 	let tabs = Tabs::<Front>::default()
 		.tabs(items)
 		.selected(selected)
-		.label("Open files")
+		.label(tr!("sources.open_files"))
 		.class("dt-src-tabs")
 		.tab_class("dt-src-tab")
 		.on_select(|dt, value| {
@@ -429,7 +459,7 @@ fn render_tabs(dt: &mut Front) {
 			ui.toggle_class(item, "on", p.active == Some(index));
 		}
 		let name = if file.dirty() {
-			format!("{}, unsaved changes", file.label)
+			tr!("sources.unsaved_label", label = &file.label)
 		} else {
 			file.label.clone()
 		};
@@ -479,7 +509,7 @@ fn activate(dt: &mut Front, i: usize) {
 			p.paths.insert(name, Lookup::Missing);
 		}
 	}
-	render_head(dt);
+	render_head(&mut dt.ui, &dt.panels.sources);
 }
 
 /// Focuses the active editor.
@@ -509,14 +539,14 @@ fn close(dt: &mut Front, i: usize) {
 		Some(a) if a == i => Some(i.min(p.files.len() - 1)),
 		other => other,
 	};
-	render_tabs(dt);
+	render_tabs(&mut dt.ui, &mut dt.panels.sources);
 	if let Some(a) = dt.panels.sources.active {
 		activate(dt, a);
 	} else {
 		let p = &mut dt.panels.sources;
 		dt.ui.toggle_class(p.empty, "hidden", false);
 		p.tree.tree.select(&mut dt.ui, None);
-		render_head(dt);
+		render_head(&mut dt.ui, &dt.panels.sources);
 	}
 }
 
@@ -646,7 +676,7 @@ fn mark_tab(dt: &mut Front, i: usize) {
 	}
 	let label = file.label.clone();
 	let name = if dirty {
-		format!("{label}, unsaved changes")
+		tr!("sources.unsaved_label", label = &label)
 	} else {
 		label
 	};
@@ -668,22 +698,22 @@ pub(super) fn save(dt: &mut Front) {
 				snippet.text = file.doc.text.to_string();
 			}
 			file.saved = file.doc.version;
-			String::from("Kept for this session")
+			tr!("sources.kept").into_owned()
 		},
-		Key::Sheet(_) if file.doc.read_only() => String::from("Read-only"),
+		Key::Sheet(_) if file.doc.read_only() => tr!("sources.read_only").into_owned(),
 		Key::Sheet(name) => match p.paths.get(name) {
 			Some(Lookup::Found(path)) => match std::fs::write(path, file.doc.text.to_string()) {
 				Ok(()) => {
 					file.saved = file.doc.version;
-					String::from("Saved")
+					tr!("sources.saved").into_owned()
 				},
 				Err(err) => {
 					tracing::warn!(path = %path.display(), %err, "devtools could not save a sheet");
-					format!("Could not save: {err}")
+					tr!("sources.save_failed", error = err.to_string())
 				},
 			},
-			Some(Lookup::Searching) => String::from("Applied · still looking for the source file"),
-			_ => String::from("Applied to the page · no source file on disk"),
+			Some(Lookup::Searching) => tr!("sources.applied_searching").into_owned(),
+			_ => tr!("sources.applied_no_file").into_owned(),
 		},
 	};
 	let status = p.status;
@@ -704,23 +734,21 @@ pub(super) fn reveal_in_finder(dt: &mut Front) {
 }
 
 /// Header: what the active tab is, where it lives, which actions apply.
-fn render_head(dt: &mut Front) {
-	let Front { ui, panels, .. } = dt;
-	let p = &panels.sources;
+fn render_head(ui: &mut Ui<Front>, p: &Panel) {
 	let key = p.active.map(|i| p.files[i].key.clone());
 	let read_only = p.active.is_some_and(|i| p.files[i].doc.read_only());
 	let (path, found) = match &key {
 		None => (String::new(), false),
 		Some(Key::Snippet(_)) => {
-			(String::from("Snippet · Luau, kept in memory for this session"), false)
+			(tr!("sources.snippet_details").into_owned(), false)
 		},
 		Some(Key::Sheet(name)) if read_only => {
-			(format!("{name} · user-agent stylesheet, read-only"), false)
+			(tr!("sources.user_agent_details", name = name.as_str()), false)
 		},
 		Some(Key::Sheet(name)) => match p.paths.get(name) {
 			Some(Lookup::Found(path)) => (path.display().to_string(), true),
-			Some(Lookup::Searching) => (format!("{name} · looking for the source file…"), false),
-			_ => (format!("{name} · no source file on disk"), false),
+			Some(Lookup::Searching) => (tr!("sources.searching_details", name = name.as_str()), false),
+			_ => (tr!("sources.no_file_details", name = name.as_str()), false),
 		},
 	};
 	ui.set_text(p.path, &path);
@@ -773,14 +801,17 @@ fn render_tree(dt: &mut Front) {
 			.map(|s| TreeItem::new(Key::Snippet(s.n).item_id(), s.name.clone()).icon(Icon::Code))
 			.collect();
 		vec![
-			TreeItem::section("page", "Page").children(groups),
-			TreeItem::section("snippets", "Snippets")
+			TreeItem::section("page", tr!("sources.page")).children(groups),
+			TreeItem::section("snippets", tr!("sources.snippets"))
 				.spaced()
 				.children(snippets),
 		]
 	};
 	let p = &mut dt.panels.sources;
 	p.tree.tree.set_items(&mut dt.ui, &items);
+	if let Some(file) = p.active.and_then(|i| p.files.get(i)) {
+		p.tree.tree.select(&mut dt.ui, Some(&file.key.item_id()));
+	}
 	p.tree_seen = Some(version);
 	p.snippets_dirty = false;
 }
@@ -802,8 +833,8 @@ pub(super) fn new_snippet(dt: &mut Front) {
 	p.next_snippet += 1;
 	p.snippets.push(Snippet {
 		n,
-		name: format!("Snippet #{n}"),
-		text: String::from("-- Luau, run against the inspected document (⌘⏎)\n"),
+		name: tr!("sources.default_snippet", n = n),
+		text: tr!("sources.starter_snippet").into_owned(),
 	});
 	p.snippets_dirty = true;
 	render_tree(dt);
@@ -849,7 +880,7 @@ fn start_rename(dt: &mut Front) {
 	dt.ui.add_class(head, "renaming");
 	let edit = InlineEdit::<Front>::default()
 		.value(name)
-		.label("Snippet name")
+		.label(tr!("sources.snippet_name"))
 		.class("dt-src-rename")
 		.on_commit(|dt, name| finish_rename(dt, Some(name)))
 		.on_cancel(|dt| {
@@ -888,7 +919,7 @@ pub(super) fn rename_snippet(dt: &mut Front, name: &str) {
 	name.clone_into(&mut file.label);
 	ui.set_attr(file.view.root(), "aria-label", name.to_owned());
 	p.snippets_dirty = true;
-	render_tabs(dt);
+	render_tabs(&mut dt.ui, &mut dt.panels.sources);
 	mark_tab(dt, i);
 	render_tree(dt);
 }

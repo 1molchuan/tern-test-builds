@@ -25,21 +25,21 @@ const GRAPH: &str = "@○◆●◉×◌│├┤┬┴┼─╭╮╯╰~ ";
 
 /// GitHub's CLI and Jujutsu.
 pub const FAMILY: Family = Family {
-	title: "GitHub and Jujutsu",
+	title_key: "families.github_and_jujutsu",
 	lenses: &[
 		Builtin {
 			id:       "gh.list",
-			name:     "GitHub lists",
-			commands: "gh pr list, gh issue list, gh run list, gh repo list, gh release list",
+			name_key:     "builtins.gh_list_name",
+			commands_key: "builtins.gh_list_commands",
 		},
 		Builtin {
 			id:       "gh.view",
-			name:     "GitHub details",
-			commands: "gh pr view, gh issue view, gh pr checks, gh run view",
+			name_key:     "builtins.gh_view_name",
+			commands_key: "builtins.gh_view_commands",
 		},
-		Builtin { id: "jj.log", name: "Jujutsu log", commands: "jj log" },
-		Builtin { id: "jj.status", name: "Jujutsu status", commands: "jj status" },
-		Builtin { id: "jj.diff", name: "Jujutsu diffs", commands: "jj diff --git" },
+		Builtin { id: "jj.log", name_key: "builtins.jj_log_name", commands_key: "builtins.jj_log_commands" },
+		Builtin { id: "jj.status", name_key: "builtins.jj_status_name", commands_key: "builtins.jj_status_commands" },
+		Builtin { id: "jj.diff", name_key: "builtins.jj_diff_name", commands_key: "builtins.jj_diff_commands" },
 	],
 	open,
 };
@@ -307,7 +307,7 @@ fn gh_checks(lines: &[OutputLine], status: Option<i32>, _ctx: &Ctx) -> Option<No
 		[_, 0, p] if p > 0 => (format!("{p} pending"), "pending"),
 		[s, ..] => (format!("{s} passed"), "success"),
 	};
-	let head = vec![span(summary.unwrap_or_else(|| "Checks".into()), "strong")];
+	let head = vec![span(summary.unwrap_or_else(|| stencil_i18n::tr!("forge.checks").into_owned()), "strong")];
 	let mut out = Vec::new();
 	let items = capped(items, &mut out);
 	out.insert(0, build::list(items));
@@ -512,12 +512,12 @@ fn jj_log(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node
 	}
 	let cols = vec![
 		Col::new("graph", ""),
-		Col { priority: 1, ..Col::new("change", "Change") },
-		Col { grow: 1.0, priority: 1, ..Col::new("desc", "Description") },
-		Col::new("author", "Author"),
-		Col::new("time", "Time"),
-		Col::new("bookmarks", "Bookmarks"),
-		Col::new("commit", "Commit"),
+		Col { priority: 1, ..Col::new("change", stencil_i18n::tr!("forge.change")) },
+		Col { grow: 1.0, priority: 1, ..Col::new("desc", stencil_i18n::tr!("forge.description")) },
+		Col::new("author", stencil_i18n::tr!("forge.author")),
+		Col::new("time", stencil_i18n::tr!("forge.time")),
+		Col::new("bookmarks", stencil_i18n::tr!("forge.bookmarks")),
+		Col::new("commit", stencil_i18n::tr!("forge.commit")),
 	];
 	let mut tail = Vec::new();
 	let rows = capped(rows, &mut tail);
@@ -612,11 +612,11 @@ fn jj_status(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Nod
 			.collect();
 		let mut body = vec![build::row(badges), build::list(items)];
 		body.extend(tail);
-		out.push(build::section(vec![span("Working copy changes", "strong")], body));
+		out.push(build::section(vec![span(stencil_i18n::tr!("forge.working_copy_changes"), "strong")], body));
 	}
 	if !conflicts.is_empty() {
 		out.push(
-			build::section(vec![span("Conflicts", "strong")], vec![build::list(conflicts)])
+			build::section(vec![span(stencil_i18n::tr!("forge.conflicts"), "strong")], vec![build::list(conflicts)])
 				.tone("error"),
 		);
 	}

@@ -1,0 +1,5 @@
+[error]
+not_enough_memory_to_process_the_patch = "nincs elég memória a javítócsomag feldolgozásához"
+patch_i_o_failed = "a javítócsomag olvasása vagy írása sikertelen: {detail}"
+the_patch_is_compressed_with_an_unsupported_method = "a javítócsomagot nem támogatott módszerrel tömörítették"
+the_patch_is_damaged_or_does_not_fit = "a javítócsomag sérült, vagy nem illik a korábbi adatokhoz"

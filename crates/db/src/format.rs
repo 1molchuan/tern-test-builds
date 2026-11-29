@@ -13,7 +13,7 @@ use std::path::Path;
 #[derive(Debug)]
 pub struct Format {
 	/// What it is called, singular (`Parquet file`).
-	pub name:       &'static str,
+	name_key:       &'static str,
 	/// The file extensions it goes by, lowercase without the dot.
 	pub extensions: &'static [&'static str],
 	/// Its MIME types.
@@ -52,7 +52,7 @@ pub struct TableFormat {
 
 /// SQLite database files.
 pub const SQLITE: Format = Format {
-	name:       "SQLite database",
+	name_key:   "file_format.sqlite_database",
 	extensions: &["db", "sqlite", "sqlite3", "db3"],
 	mime:       &["application/vnd.sqlite3", "application/x-sqlite3"],
 	magic:      b"SQLite format 3\0",
@@ -62,7 +62,7 @@ pub const SQLITE: Format = Format {
 
 /// Apache Parquet files (`PAR1`; encrypted footers, `PARE`, aren't read).
 pub const PARQUET: Format = Format {
-	name:       "Parquet file",
+	name_key:   "file_format.parquet_file",
 	extensions: &["parquet"],
 	mime:       &["application/vnd.apache.parquet"],
 	magic:      b"PAR1",
@@ -78,7 +78,7 @@ pub const PARQUET: Format = Format {
 
 /// Comma-, tab-, semicolon- or pipe-separated text.
 pub const CSV: Format = Format {
-	name:       "CSV or TSV file",
+	name_key:   "file_format.csv_or_tsv_file",
 	extensions: &["csv", "tsv", "tab"],
 	mime:       &["text/csv", "text/tab-separated-values"],
 	magic:      b"",
@@ -99,6 +99,11 @@ pub static FORMATS: [&Format; 3] = [&SQLITE, &PARQUET, &CSV];
 pub const HEAD: usize = 16;
 
 impl Format {
+	/// The format name shown in dialogs and file associations.
+	pub fn name(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.name_key)
+	}
+
 	/// Whether `path`'s extension is one of this format's.
 	pub fn names(&self, path: &Path) -> bool {
 		path
@@ -170,11 +175,11 @@ mod tests {
 		let dir = tempfile::tempdir().unwrap();
 		let disguised = dir.path().join("export.csv");
 		std::fs::write(&disguised, b"PAR1\x15\x04").unwrap();
-		assert_eq!(detect(&disguised).map(|f| f.name), Some(PARQUET.name));
+		assert_eq!(detect(&disguised).map(|f| f.name()), Some(PARQUET.name()));
 		let sqlite = dir.path().join("plain");
 		std::fs::write(&sqlite, b"SQLite format 3\0rest").unwrap();
-		assert_eq!(detect(&sqlite).map(|f| f.name), Some(SQLITE.name));
-		assert_eq!(detect(&dir.path().join("missing.TSV")).map(|f| f.name), Some(CSV.name));
+		assert_eq!(detect(&sqlite).map(|f| f.name()), Some(SQLITE.name()));
+		assert_eq!(detect(&dir.path().join("missing.TSV")).map(|f| f.name()), Some(CSV.name()));
 		assert!(detect(&dir.path().join("notes.txt")).is_none());
 	}
 

@@ -20,7 +20,7 @@ pub const CAP: usize = 500;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
 	/// Creating the directory or writing or renaming the file failed.
-	#[error("writing {}: {source}", .path.display())]
+	#[error("{}", stencil_i18n::tr!("sessions.writing", path = path.display().to_string(), error = source.to_string()))]
 	Io {
 		/// The file or directory.
 		path:   PathBuf,
@@ -28,7 +28,7 @@ pub enum Error {
 		source: io::Error,
 	},
 	/// The index didn't serialize.
-	#[error("encoding the session index: {0}")]
+	#[error("{}", stencil_i18n::tr!("sessions.encoding", error = _0.to_string()))]
 	Json(#[from] serde_json::Error),
 }
 

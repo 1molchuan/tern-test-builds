@@ -66,10 +66,10 @@ impl Pet {
 			},
 		};
 		if self.dragging() {
-			return Err("Clawdi is being dragged".to_owned());
+			return Err(stencil_i18n::tr!("control.dragging").into_owned());
 		}
 		if displays.is_empty() {
-			return Err("no display work area is available".to_owned());
+			return Err(stencil_i18n::tr!("control.no_work_area").into_owned());
 		}
 		let pet_size = self.applied.pet_size;
 		let frame = if let Some(at) = origin {
@@ -181,13 +181,14 @@ impl WorldCmd for World {
 	type App = Pet;
 
 	fn run(&self, pet: &mut Pet) -> Result<Settle<Pet>, CommandError> {
+		use stencil_i18n::tr;
 		if pet.mode == Mode::Window
 			&& matches!(
 				self,
 				Self::CursorHead | Self::CursorNear | Self::Cursor { .. } | Self::Stroke(_)
 			) {
 			return Err(failed(
-				"cursor and pet are headless only; live Clawdi follows the real pointer".to_owned(),
+				tr!("control.headless_only", cursor = "cursor", pet = "pet"),
 			));
 		}
 		match self {
@@ -207,8 +208,10 @@ impl WorldCmd for World {
 					"plan" => Ask::Plan,
 					"permission" => Ask::Permission,
 					other => {
-						return Err(failed(format!(
-							"unknown ask `{other}`: expected question|plan|permission"
+						return Err(failed(tr!(
+							"control.unknown_ask",
+							name = other,
+							values = "question|plan|permission",
 						)));
 					},
 				};
@@ -225,8 +228,10 @@ impl WorldCmd for World {
 					"shake" => Animation::Shake,
 					"none" => Animation::None,
 					other => {
-						return Err(failed(format!(
-							"unknown reaction `{other}`: expected jump|tilt|pop|shake|none"
+						return Err(failed(tr!(
+							"control.unknown_reaction",
+							name = other,
+							values = "jump|tilt|pop|shake|none",
 						)));
 					},
 				};
@@ -255,7 +260,11 @@ impl WorldCmd for World {
 					.into_iter()
 					.find(|skin| skin_key(*skin) == name)
 					.ok_or_else(|| {
-						failed(format!("unknown skin `{name}`: expected cat|flower-claude"))
+						failed(tr!(
+							"control.unknown_skin",
+							name = name.as_str(),
+							values = "cat|flower-claude",
+						))
 					})?;
 				pet.edit_settings(|s| s.skin = skin);
 			},
@@ -266,7 +275,7 @@ impl WorldCmd for World {
 					let preset = data
 						.presets()
 						.get(id)
-						.ok_or_else(|| failed(format!("no preset `{id}`")))?;
+						.ok_or_else(|| failed(tr!("control.no_preset", id = id.as_str())))?;
 					let mut pattern = preset.pattern.clone();
 					pattern.selected_preset_id = Some(preset.id.clone());
 					pattern
@@ -282,17 +291,17 @@ impl WorldCmd for World {
 			Self::Yawn(seconds) => {
 				let seconds = seconds.unwrap_or(1.5);
 				if !seconds.is_finite() || !(0.1..=10.0).contains(&seconds) {
-					return Err(failed("yawn duration must be between 0.1 and 10 seconds".to_owned()));
+					return Err(failed(tr!("control.yawn_duration").into_owned()));
 				}
 				pet.demo.yawn = Some((pet.now, seconds));
 			},
 			Self::Demo(demo) => {
 				if let Demo::Edit { flight, rise } = demo {
 					if flight.is_some_and(|n| !(0.1..=10.0).contains(&n)) {
-						return Err(failed("edit flight must be between 0.1 and 10 seconds".to_owned()));
+						return Err(failed(tr!("control.edit_flight").into_owned()));
 					}
 					if rise.is_some_and(|n| !(0.0..=2.0).contains(&n)) {
-						return Err(failed("edit rise must be between 0 and 2 pet heights".to_owned()));
+						return Err(failed(tr!("control.edit_rise").into_owned()));
 					}
 				}
 				pet.demo.reel = None;
@@ -443,7 +452,13 @@ fn files(spec: &str) -> Result<Vec<FileEdit>, CommandError> {
 					.unwrap_or("0")
 					.trim_start_matches(['+', '-'])
 					.parse()
-					.map_err(|_| failed(format!("bad file stat `{entry}`: expected path:+A:-R")))
+					.map_err(|_| {
+						failed(stencil_i18n::tr!(
+							"control.bad_file_stat",
+							entry = entry,
+							syntax = "path:+A:-R",
+						))
+					})
 			};
 			let added = count()?;
 			let removed = count()?;

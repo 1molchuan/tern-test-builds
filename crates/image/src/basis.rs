@@ -88,11 +88,11 @@ impl Codec {
 				let (width, height) = ASTC[format - 19];
 				Ok(Self::Astc { width, height })
 			},
-			2 => Err(malformed("UASTC HDR 4×4 Basis files are not supported")),
-			3 | 4 => Err(malformed("ASTC HDR 6×6 Basis files are not supported")),
-			5..=18 => Err(malformed("XUASTC Basis files are not supported")),
-			33 => Err(malformed("XUBC7 Basis files are not supported")),
-			_ => Err(malformed(format_args!("unknown Basis texture format {format}"))),
+			2 => Err(malformed(stencil_i18n::tr!("error.uastc_hdr_4_4_basis_files_are_not"))),
+			3 | 4 => Err(malformed(stencil_i18n::tr!("error.astc_hdr_6_6_basis_files_are_not"))),
+			5..=18 => Err(malformed(stencil_i18n::tr!("error.xuastc_basis_files_are_not_supported"))),
+			33 => Err(malformed(stencil_i18n::tr!("error.xubc7_basis_files_are_not_supported"))),
+			_ => Err(malformed(stencil_i18n::tr!("error.unknown_basis_texture_format", format = format.to_string()))),
 		}
 	}
 
@@ -163,7 +163,7 @@ impl Slice {
 			.offset
 			.checked_add(self.len)
 			.and_then(|end| bytes.get(self.offset..end))
-			.ok_or_else(|| malformed("Basis slice data is truncated"))
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.basis_slice_data_is_truncated")))
 	}
 }
 
@@ -183,28 +183,28 @@ struct File {
 /// image's largest mip level.
 fn read(bytes: &[u8]) -> Result<File, Error> {
 	if !sniff(bytes) {
-		return Err(malformed("not a Basis file"));
+		return Err(malformed(stencil_i18n::tr!("error.not_a_basis_file")));
 	}
-	let short = || malformed("truncated Basis header");
+	let short = || malformed(stencil_i18n::tr!("error.truncated_basis_header"));
 	let field = |at: usize, n: usize| uint(bytes, at, n).ok_or_else(short);
 	let data_size = field(8, 4)?;
 	if bytes.len() - HEADER < data_size {
-		return Err(malformed("Basis file is truncated"));
+		return Err(malformed(stencil_i18n::tr!("error.basis_file_is_truncated")));
 	}
 	let (slices, images) = (field(14, 3)?, field(17, 3)?);
 	if slices == 0 || images == 0 || images > slices {
-		return Err(malformed("Basis file has no images"));
+		return Err(malformed(stencil_i18n::tr!("error.basis_file_has_no_images")));
 	}
 	let codec = Codec::new(field(20, 1)?)?;
 	let flags = field(21, 2)?;
 	if (codec == Codec::Etc1s) != (flags & FLAG_ETC1S != 0) {
-		return Err(malformed("Basis header flags contradict its format"));
+		return Err(malformed(stencil_i18n::tr!("error.basis_header_flags_contradict_its_format")));
 	}
 	let descs = field(65, 4)?;
 	let slice = |index: usize| -> Result<Slice, Error> {
 		let at = descs.checked_add(index * SLICE).ok_or_else(short)?;
 		let get = |offset: usize, n: usize| {
-			uint(bytes, at + offset, n).ok_or_else(|| malformed("truncated Basis slice table"))
+			uint(bytes, at + offset, n).ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_basis_slice_table")))
 		};
 		Ok(Slice {
 			flags:  get(4, 1)?,
@@ -222,7 +222,7 @@ fn read(bytes: &[u8]) -> Result<File, Error> {
 			let at = descs.saturating_add(index * SLICE);
 			uint(bytes, at, 3) == Some(0) && uint(bytes, at + 3, 1) == Some(0)
 		})
-		.ok_or_else(|| malformed("Basis file lacks its first image"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.basis_file_lacks_its_first_image")))?;
 	let color = slice(index)?;
 	let (bw, bh) = codec.footprint();
 	if !(1..=MAX_SIDE).contains(&color.width)
@@ -230,18 +230,18 @@ fn read(bytes: &[u8]) -> Result<File, Error> {
 		|| color.across != color.width.div_ceil(bw)
 		|| color.down != color.height.div_ceil(bh)
 	{
-		return Err(malformed("invalid Basis slice size"));
+		return Err(malformed(stencil_i18n::tr!("error.invalid_basis_slice_size")));
 	}
 	let alpha = if codec == Codec::Etc1s && flags & FLAG_ALPHA != 0 {
 		if index + 1 >= slices {
-			return Err(malformed("Basis alpha slice is missing"));
+			return Err(malformed(stencil_i18n::tr!("error.basis_alpha_slice_is_missing")));
 		}
 		let alpha = slice(index + 1)?;
 		if color.flags & SLICE_ALPHA != 0
 			|| alpha.flags & SLICE_ALPHA == 0
 			|| (alpha.across, alpha.down) != (color.across, color.down)
 		{
-			return Err(malformed("Basis alpha slice is missing"));
+			return Err(malformed(stencil_i18n::tr!("error.basis_alpha_slice_is_missing")));
 		}
 		Some(alpha)
 	} else {
@@ -258,17 +258,17 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	let mut pixels = match file.codec {
 		Codec::Etc1s => {
 			if file.flags & FLAG_GLOBAL_CODEBOOK != 0 {
-				return Err(malformed("Basis files with global codebooks are not supported"));
+				return Err(malformed(stencil_i18n::tr!("error.basis_files_with_global_codebooks_are_not_supported")));
 			}
 			let section = |at: usize, len_bytes: usize| -> Result<&[u8], Error> {
 				let field = |at: usize, n: usize| {
-					uint(bytes, at, n).ok_or_else(|| malformed("truncated Basis header"))
+					uint(bytes, at, n).ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_basis_header")))
 				};
 				let (offset, len) = (field(at, 4)?, field(at + 4, len_bytes)?);
 				offset
 					.checked_add(len)
 					.and_then(|end| bytes.get(offset..end))
-					.ok_or_else(|| malformed("Basis codebook is truncated"))
+					.ok_or_else(|| malformed(stencil_i18n::tr!("error.basis_codebook_is_truncated")))
 			};
 			let codebooks = etc1s::Codebooks::new(
 				uint(bytes, 39, 2).unwrap_or(0),

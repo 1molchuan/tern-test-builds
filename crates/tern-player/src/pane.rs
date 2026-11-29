@@ -183,6 +183,15 @@ impl Pane {
 		self.grid.draw(ui, &mut self.term);
 	}
 
+	/// Rebuilds localized surface content, keeping the recording and grid in place.
+	pub fn locale_changed<A: HasUi>(&mut self, ui: &mut Ui<A>) {
+		for m in self.views.mounted.drain(..) {
+			drop(m.view.unmount(ui));
+		}
+		self.views.docked = None;
+		self.sync(ui);
+	}
+
 	/// App logic: the grid's motion and the views' timers (Tern's
 	/// `stage::tick` for a pane); true while frames are needed.
 	pub fn tick<A: TermHost>(&mut self, ui: &mut Ui<A>) -> bool {

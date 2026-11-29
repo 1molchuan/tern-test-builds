@@ -84,6 +84,7 @@ mod palette;
 mod pasteboard;
 mod textedit;
 
+use stencil_i18n::tr;
 use std::{
 	cell::{Ref, RefCell},
 	rc::Rc,
@@ -222,7 +223,7 @@ pub enum CanvasEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MoreFacts {
 	/// The drawing tools the tool dock leaves out: tool, icon, label.
-	pub tools:  Vec<(Tool, stencil_icons::Icon, &'static str)>,
+	pub tools:  Vec<(Tool, stencil_icons::Icon, std::borrow::Cow<'static, str>)>,
 	/// The tool in use.
 	pub tool:   Tool,
 	/// Insert image is left out of the dock too.
@@ -412,7 +413,7 @@ impl CanvasView {
 	/// Mounts canvas `key` editing `editor` under `parent` (which it fills).
 	///
 	/// DOM: `<div class="cv"><div class="cv-surface" tabindex=0
-	/// role=application aria-label="Canvas">` (the painter) `<textarea
+	/// role=application aria-label={tr!("chrome.canvas")}>` (the painter) `<textarea
 	/// class="cv-text">` (in-place text) `<div class="cv-hint">` (empty
 	/// state), then with chrome `.cv-tools` (bottom center), `.cv-nav`
 	/// (bottom left), `.cv-mini` (the minimap, over the pill), `.cv-style`
@@ -424,17 +425,21 @@ impl CanvasView {
 		editor: Editor,
 		options: Options,
 	) -> Self {
+		crate::i18n::init();
+		// Keep the keycap as its own node, wherever it falls in the translated sentence.
+		let hint = tr!("chrome.rectangle_hint", key = "\0");
+		let (before, after) = hint.split_once('\0').unwrap_or((&hint, ""));
 		let r = ui!(ui, parent =>
 			<div class="cv">
 				<div ref=surface class="cv-surface" tabindex="0" role="application"
-					aria-label="Canvas" aria-roledescription="canvas"/>
-				<textarea ref=text class="cv-text" hidden aria-label="Text" autocomplete="off"/>
+					aria-label={tr!("chrome.canvas")} aria-roledescription={tr!("chrome.canvas_role")}/>
+				<textarea ref=text class="cv-text" hidden aria-label={tr!("chrome.text")} autocomplete="off"/>
 				<div ref=hint class="cv-hint" aria-hidden="true">
 					<span class="cv-hint-keys">
-						<span>"Draw, or press "</span><span ref=hint_key class="kbd"/>
-						<span>" for a rectangle"</span>
+						<span>{before}</span><span ref=hint_key class="kbd"/>
+						<span>{after}</span>
 					</span>
-					<span class="cv-hint-touch">"Draw with your finger or Apple Pencil"</span>
+					<span class="cv-hint-touch">{tr!("chrome.draw_with_your_finger_or_apple_pencil")}</span>
 				</div>
 			</div>
 		);
@@ -776,12 +781,15 @@ impl CanvasView {
 		app.canvas(key).map_or_else(String::new, |v| {
 			let editor = v.editor();
 			let ids = editor.selection();
-			match ids {
-				[only] => editor
+			if let [only] = ids {
+				editor
 					.doc()
 					.shape(*only)
-					.map_or_else(|| "1 shape".to_owned(), |s| format!("1 {}", chrome::noun(&s.kind))),
-				_ => format!("{} shapes", ids.len()),
+					.map_or_else(|| tr!("selection.1_shape"), |s| chrome::single_selection(&s.kind))
+					.into_owned()
+			} else {
+				let count = ids.len();
+				tr!("selection.shapes", count = count, digits = count)
 			}
 		})
 	}
@@ -844,7 +852,7 @@ impl CanvasView {
 			Self::menu_command(app, key, command);
 		});
 		Menu::default()
-			.label("Canvas")
+			.label(tr!("chrome.canvas"))
 			.items(items)
 			.open_at(app.ui(), x, y);
 	}

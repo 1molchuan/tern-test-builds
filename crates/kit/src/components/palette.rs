@@ -142,7 +142,7 @@ impl<A: 'static> Palette<A> {
 		Self {
 			source:      Rc::new(source),
 			placeholder: String::new(),
-			label:       "Command palette".into(),
+			label:       stencil_i18n::tr!("palette.name").into(),
 			top:         None,
 			lead:        None,
 			foot:        None,
@@ -479,7 +479,7 @@ impl<A: HasUi> Component<A> for Palette<A> {
 		ui.set_attr(input, "autocomplete", "off");
 		ui.set_attr(input, "spellcheck", "false");
 		ui.set_attr(input, "placeholder", self.placeholder);
-		ui.set_attr(input, "aria-label", "Search");
+		ui.set_attr(input, "aria-label", stencil_i18n::tr!("search.label"));
 		ui.set_attr(input, "role", "combobox");
 		ui.set_attr(input, "aria-autocomplete", "list");
 		ui.append(top, input);

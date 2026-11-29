@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "bilangan deskriptor yang diterima melebihi {limit}"
+send_invalid = "penghantaran mesti mengandungi sekurang-kurangnya 1 bait dan tidak lebih daripada {limit} deskriptor"
+
+[permissions]
+group = "boleh ditulis oleh kumpulan {gid}, yang turut mempunyai ahli selain pengguna ini"
+others = "boleh ditulis oleh pengguna lain"
+owner = "dimiliki oleh uid {uid}, bukan pengguna ini mahupun root"
+
+[watch]
+nul = "laluan mengandungi bait NUL"
+operation = "{operation} gagal"
+root_encoding = "laluan akar tidak menggunakan pengekodan {encoding}"

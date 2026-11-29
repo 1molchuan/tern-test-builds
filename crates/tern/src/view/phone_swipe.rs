@@ -42,7 +42,7 @@ const RUBBER: f32 = 0.35;
 /// One action under a row.
 pub struct Act {
 	/// Its label.
-	label: &'static str,
+	label: std::borrow::Cow<'static, str>,
 	/// Its tone class (`park`, `close`, …; `phone.css`).
 	tone:  &'static str,
 	/// What it does.
@@ -51,8 +51,8 @@ pub struct Act {
 
 impl Act {
 	/// An action labelled `label`, toned `tone`, running `run`.
-	pub fn new(label: &'static str, tone: &'static str, run: impl Fn(&mut Tern) + 'static) -> Self {
-		Self { label, tone, run: Rc::new(run) }
+	pub fn new(label: impl Into<std::borrow::Cow<'static, str>>, tone: &'static str, run: impl Fn(&mut Tern) + 'static) -> Self {
+		Self { label: label.into(), tone, run: Rc::new(run) }
 	}
 }
 

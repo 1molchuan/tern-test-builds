@@ -1,0 +1,104 @@
+[capture]
+disconnected = "התצוגה המשותפת נותקהName"
+thread_start = "אין אפשרות להפעיל חוט: {error}"
+
+[linux]
+no_desktop = "אין אפשרות לחלוק את הגרפיקה: אף אחד לא נרשם לשולחן עבודה במארח זה"
+
+[mac]
+accessibility_permission = "מאק הזה לא מרשה Tern פתח הגדרות מערכת □ גישה לבטיחות וגישה Tern."
+clipboard_refused = "לוח העריכה של המארח סירב לטקסט"
+did_not_start = "לכידת המסך לא התחילה"
+disconnected = "התצוגה כבר לא מחוברת."
+display_name = "תצוגה {number}"
+display_stopped = "התצוגה נעצרה (מחוברת, ישנה או נעולה)"
+follow_pointer = "אין אפשרות לעקוב אחר המצביע: {error}"
+no_display = "למאק הזה אין שום תצוגה לחלוק."
+recording_permission = "מאק הזה לא מרשה Tern כדי להקליט את המסך שלו. הגדרות המערכת הפתוחות □ פרטיות ואבטחה Ternאז נסה שוב."
+sck_empty = "ערכת CreenCapture לא ציינה דבר"
+sck_no_answer = "ערכת CreenCapture לא ענתה"
+sharing_stopped = "שיתוף נעצר על המארח"
+
+[pipewire]
+bad_format = "זרם המסך של המארח שלח תבנית Stencil לא יכול לקרוא"
+connect_stream = "אין אפשרות להתחבר לזרם המסך (){error})"
+context = "אין אפשרות ליצור הקשר של PipeWire"
+create_stream = "אין אפשרות ליצור זרם פייפוויר"
+ended = "זרם המסך של המארח הסתיים"
+missing = "שיתוף מסך Wayland צריך PipeWire, אשר המארח הזה חסר ({error})"
+no_format = "אין תבנית פיקסל במסך המארח Stencil יכול לקרוא"
+remote = "אין אפשרות להתחבר לשלט של PipeWire"
+stream_failed = "זרם המסך של המארח נכשל: {error}"
+stream_name = "Stencil שיתוף מסך"
+thread = "אין אפשרות להפעיל את חוט הצנרת"
+thread_loop = "אין אפשרות ליצור את לולאת החוט של PipeWire"
+unknown_error = "שגיאה לא ידועה"
+
+[portal]
+closed = "החיבור לשער שולחן העבודה נסגר"
+dbus_unreachable = "אין אפשרות להגיע ל- D- Bus של שולחן העבודה: {error}"
+declined = "שיתוף המסך נדחה על המארח"
+display_name = "המסך נבחר על המארח"
+ended = "שיתוף המסך הסתיים במארח"
+keyboard_denied = "המארח לא הרשה שליטה במקלדת שלו."
+no_clipboard = "שער שולחן העבודה של המארח אינו חולק את לוח העריכה"
+no_screen = "שער שולחן העבודה לא היה שותף למסך"
+no_screencast = "שער שולחן העבודה של המארח הזה אינו יכול לחלוק את המסך (אין פורטל מסך)"
+no_session = "שער שולחן העבודה לא יצר הפעלה"
+open_stream = "אין אפשרות לפתוח את זרם פייפוויר של המסך: {error}"
+pointer_denied = "המארח לא הרשה שליטה על מצביעיו"
+request_ended = "שער שולחן העבודה סיים את בקשת שיתוף המסך (){method})"
+request_failed = "{method} נכשל: {error}"
+send_input = "אין אפשרות לשלוח קלט לשער שולחן העבודה: {error}"
+set_clipboard = "אין אפשרות לקבוע את לוח העריכה של המארח: {error}"
+timeout = "אף אחד לא ענה על דו־ שיח שיתוף המסך במארח"
+view_only = "שער שולחן העבודה של המארח הזה לא מציע קלט מרוחק: ההפעלה היא תצוגה בלבד"
+watch = "אין אפשרות לצפות בשער שולחן העבודה: {error}"
+
+[protocol]
+malformed = "הודעת מסך שגויה"
+newer = "הודעת מסך של פרוטוקול חדש יותר"
+
+[session]
+display_gone = "התצוגה המשותפת נעלמה."
+no_display = "המארח לא צריך לחלוק תצוגה."
+unsupported = "שיתוף המסך אינו זמין במארח זה"
+
+[synthetic]
+display_name = "תצוגה סינטטית"
+
+[windows]
+bad_format = "Windows כף יד תמונה זו בתצוגה לא יכולה לקרוא"
+capture_failed = "אין אפשרות ללכוד את התצוגה: {error}"
+clipboard_held = "יישום נוסף הוא החזקת הלוח"
+clipboard_write = "אין אפשרות לכתוב ללוח העריכה"
+clipboard_write_error = "אין אפשרות לכתוב ללוח העריכה: {error}"
+input_blocked = "Windows חסם את הקלט: חלון הפועל כמנהל (או UAC Speed, או מסך המנעול) יש מיקוד, ו Tern לא פועל כמנהל"
+input_partial = "Windows תפוס {sent} מ {total} אירועי קלט (איבר) {code})"
+list_failed = "אין אפשרות לציין את התצוגה: {error}"
+no_d3d_device = "Direct3D יצר שום התקן"
+no_display = "אין תצוגה לחלוק: שום דבר לא מחובר לשולחן עבודה זה (שירות, או הפעלה מרוחקת)"
+start_failed = "אין אפשרות להפעיל את לכידת המסך: {error}"
+stopped_while_starting = "לכידת המסך נעצרה בעת ההתחלה"
+too_many_apps = "יותר מדי אפליקציות לוכדות את התצוגה הזו; סוגרות אחת וחולקות שוב"
+unsupported_mode = "Windows אינו יכול ללכוד תצוגה זו במצב הנוכחי שלה או עם נהג הגרפיקה הזה: {error}"
+
+[x11]
+clipboard_held = "תוכנית אחרת מחזיקה בלוח העריכה"
+clipboard_unavailable = "שרת ה־ X לא מסר את לוח העריכה"
+connection_failed = "אין אפשרות להגיע לשרת X: {target}: {error}"
+connection_lost = "איבדנו את הקשר לשרת האקס: {error}"
+display_gone = "התצוגה {id} כבר לא מחובר"
+display_name = "מסך"
+eventfd_failed = "אין אפשרות ליצור קובץ: {error}"
+no_ids = "לשרת X אין יותר תעודות זהות עבור החיבור הזה"
+no_screen = "אין מסך כזה"
+no_server = "אין שרת X זמין"
+no_spare_key = "למיפוי המקלדת אין מפתח רזרבי להקליד את הדמות הזו"
+no_xtest = "שרת X אינו מקבל קלט מוזרק (אין הרחבה של XTEST)"
+pixel_depth = "עומק {depth}, סיביות {bpp} לפיקסל"
+pixels_unsupported = "אין אפשרות לחלוק את פיקסלים X של המסך: {detail}"
+request_refused = "שרת האקס סירב לבקשה: {error}"
+start_failed = "אין אפשרות להתחיל את הלכידה: {error}"
+stopped = "לכידת המסך נעצרה"
+

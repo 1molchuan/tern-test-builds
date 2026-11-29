@@ -162,7 +162,10 @@ fn space<'scope, 'env>(
 		"agents" => scope.create_userdata(agents::AgentsCx { app, caller }),
 		#[cfg(hosts)]
 		"procs" => scope.create_userdata(procs::ProcsCx { app }),
-		_ => Err(mlua::Error::runtime(format!("no cx namespace `{name}`"))),
+		_ => Err(mlua::Error::runtime(stencil_i18n::tr!(
+			"cli.plugins_cx_mod.no_cx_namespace",
+			name = stencil_i18n::Arg::display(&name),
+		))),
 	}
 }
 
@@ -196,13 +199,13 @@ pub fn scoped<R>(
 /// The current scoped window, never a context saved by plugin code.
 pub fn current(lua: &Lua) -> mlua::Result<AnyUserData> {
 	lua.named_registry_value::<Option<AnyUserData>>("tern.window.cx")?
-		.ok_or_else(|| mlua::Error::runtime("tern.carly: needs a scoped window callback"))
+		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_mod.tern_carly_needs_a_scoped_window_callback").into_owned()))
 }
 
 /// The window, unless the `cx` is already in use further up the stack.
 fn borrow<'b, 'a>(app: &'b Shared<'a>) -> mlua::Result<RefMut<'b, &'a mut Tern>> {
 	app.try_borrow_mut()
-		.map_err(|_| mlua::Error::runtime("cx is already in use"))
+		.map_err(|_| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_mod.cx_is_already_in_use").into_owned()))
 }
 
 /// The pane string `spec` names: a Lua id written out ([`app_id`]: what
@@ -225,7 +228,10 @@ fn level(name: &str) -> mlua::Result<ToastLevel> {
 		"info" => Ok(ToastLevel::Info),
 		"error" => Ok(ToastLevel::Error),
 		_ => {
-			Err(mlua::Error::runtime(format!("unknown toast level `{name}` (success, info or error)")))
+			Err(mlua::Error::runtime(stencil_i18n::tr!(
+				"cli.plugins_cx_mod.unknown_toast_level_success_info_or_error",
+				name = stencil_i18n::Arg::display(&name),
+			)))
 		},
 	}
 }
@@ -260,11 +266,11 @@ impl UserData for Cx<'_> {
 			let pane = app
 				.session
 				.pane_mut(app_id(pane))
-				.ok_or_else(|| mlua::Error::runtime("no program runs in that pane"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_mod.no_program_runs_in_that_pane").into_owned()))?;
 			let term = pane
 				.term
 				.as_mut()
-				.ok_or_else(|| mlua::Error::runtime("no program runs in that pane"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_mod.no_program_runs_in_that_pane").into_owned()))?;
 			term.write(text.as_bytes());
 			// A line Carly submits to an agent is her prompt.
 			if cx.caller.is_carly() && text.ends_with('\r') && !text.trim().is_empty() {
@@ -290,7 +296,10 @@ impl UserData for Cx<'_> {
 		);
 		methods.add_method("command", |_, cx, id: String| {
 			let command = Command::from_id(&id)
-				.ok_or_else(|| mlua::Error::runtime(format!("unknown command `{id}`")))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_cx_mod.unknown_command",
+					id = stencil_i18n::Arg::display(&id),
+				)))?;
 			let mut app = borrow(&cx.app)?;
 			command.run(&mut app);
 			Ok(())
@@ -327,7 +336,10 @@ impl UserData for Cx<'_> {
 				let how = match how.as_deref() {
 					None => file::Where::Default,
 					Some(name) => super::how(name, focus)
-						.ok_or_else(|| mlua::Error::runtime(format!("unknown how `{name}`")))?,
+						.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!(
+							"cli.plugins_cx_mod.unknown_how",
+							name = stencil_i18n::Arg::display(&name),
+						)))?,
 				};
 				let how = placement.place(&app.session, how)?;
 				let host = app.session.current_host();
@@ -383,7 +395,9 @@ mod tests {
 		std::fs::create_dir_all(&dir.0).expect("VM dir");
 		let vm = Vm::new(Setup {
 			context: Context::Window,
-			owner:   Owner { id: "test".into(), name: "Test".into(), dir: dir.0.clone() },
+			owner:   Owner {
+				id: "test".into(), name: "Test".into(), dir: dir.0.clone(), ..Owner::default()
+			},
 			data:    dir.0.join("data"),
 			wake:    stencil_thread::Wake::Noop,
 			clock:   Clock::default(),

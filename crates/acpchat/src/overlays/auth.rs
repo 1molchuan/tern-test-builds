@@ -283,7 +283,7 @@ impl Auth {
 			.join(" ");
 		self.entries.insert(0, Entry {
 			name:   label.into(),
-			detail: Some(format!("Runs `{shown}` in the terminal")),
+			detail: Some(stencil_i18n::tr!("overlays_auth.runs_in_the_terminal", command = shown)),
 			method: Method::Terminal { program: PathBuf::from(program), args, env: Vec::new() },
 		});
 		self.selected = 0;
@@ -327,7 +327,7 @@ impl Auth {
 			return Step::Stay;
 		};
 		if key.is_empty() {
-			self.error = Some("Paste the API key first.".to_owned());
+			self.error = Some(stencil_i18n::tr!("overlays_auth.paste_the_api_key_first").into_owned());
 			return Step::Stay;
 		}
 		let method =
@@ -349,9 +349,12 @@ impl Auth {
 
 	/// The key step's body rows for API-key entry `entry`.
 	fn key_rows(&self, entry: &Entry, prompt: &ApiKeyPrompt) -> Vec<Node<Msg>> {
-		let label = match prompt.provider.as_deref() {
-			Some(provider) => format!("{} · {provider} API key", entry.name),
-			None => format!("{} · API key", entry.name),
+		let label = if let Some(provider) = prompt.provider.as_deref() {
+			stencil_i18n::tr!(
+				"overlays_auth.provider_key", method = entry.name.as_str(), provider = provider,
+			)
+		} else {
+			stencil_i18n::tr!("overlays_auth.api_key", method = entry.name.as_str())
 		};
 		let mut rows: Vec<Node<Msg>> = vec![
 			ui::text(ui::span(label).style("strong"))
@@ -373,7 +376,7 @@ impl Auth {
 				.role("omp.ask.input")
 				.text("•".repeat(self.key.text.encode_utf16().count()))
 				.cursor(self.key.cursor)
-				.placeholder("Paste the API key")
+				.placeholder(stencil_i18n::tr!("overlays_auth.paste_the_api_key").into_owned())
 				.on_edit(|e| msg(KEY, Action::Edit(e.clone())))
 				.on_undo(msg(KEY, Action::Undo))
 				.into(),
@@ -393,7 +396,7 @@ impl Overlay for Auth {
 
 	fn node(&self, id: &str) -> Node<Msg> {
 		let mut body = ui::col().gap("md").key("body").child(
-			ui::md(format!("Sign in to {}", self.agent))
+			ui::md(stencil_i18n::tr!("overlays_auth.sign_in_to", agent = self.agent.as_str()))
 				.key("question")
 				.role("omp.ask.question"),
 		);
@@ -415,7 +418,7 @@ impl Overlay for Auth {
 			body = body.children(self.key_rows(entry, prompt));
 		} else if self.entries.is_empty() {
 			body = body.child(
-				ui::text(format!("{} offers no way to sign in from here.", self.agent))
+				ui::text(stencil_i18n::tr!("overlays_auth.offers_no_way_to_sign_in_from_here", agent = self.agent.as_str()))
 					.key("none")
 					.wrap("word"),
 			);
@@ -450,7 +453,7 @@ impl Overlay for Auth {
 					.gap("sm")
 					.key("waiting")
 					.child(ui::spinner().key("spinner"))
-					.child(ui::text("Signing in…").key("label")),
+					.child(ui::text(stencil_i18n::tr!("overlays_auth.signing_in").into_owned()).key("label")),
 			);
 		}
 		if let Some(error) = &self.error {
@@ -465,14 +468,14 @@ impl Overlay for Auth {
 			[
 				Button {
 					act:     "back",
-					label:   "Back",
+					label:   &stencil_i18n::tr!("overlays_auth.back"),
 					keys:    &["escape"],
 					hint:    "escape",
 					primary: false,
 				},
 				Button {
 					act:     "sign-in",
-					label:   "Sign in",
+					label:   &stencil_i18n::tr!("overlays_auth.sign_in"),
 					keys:    &["enter"],
 					hint:    "enter",
 					primary: true,
@@ -482,16 +485,16 @@ impl Overlay for Auth {
 			[
 				Button {
 					act:     "later",
-					label:   "Not now",
+					label:   &stencil_i18n::tr!("overlays_auth.not_now"),
 					keys:    &["escape"],
 					hint:    "escape",
 					primary: false,
 				},
 				Button {
 					act:     "sign-in",
-					label:   "Sign in",
+					label:   &stencil_i18n::tr!("overlays_auth.sign_in"),
 					keys:    &["enter"],
-					hint:    "enter · 1–9 pick",
+					hint:    &stencil_i18n::tr!("overlays_auth.enter_1_9_pick"),
 					primary: true,
 				},
 			]
@@ -606,7 +609,7 @@ impl Overlay for SignOut {
 				.child(ui::kbd([key]).key("keys"))
 		};
 		let mut body = ui::col().gap("md").key("body").child(
-			ui::md(format!("Sign out of {}?", self.agent))
+			ui::md(stencil_i18n::tr!("overlays_auth.sign_out_of", agent = self.agent.as_str()))
 				.key("question")
 				.role("omp.ask.question"),
 		);
@@ -619,8 +622,8 @@ impl Overlay for SignOut {
 			.key("actions")
 			.role("omp.actions")
 			.child(ui::spacer().grow(1.0).key("fill"))
-			.child(button("cancel", "Cancel", "escape"))
-			.child(button("sign-out", "Sign out", "enter").tone("error"));
+			.child(button("cancel", &stencil_i18n::tr!("overlays_auth.cancel"), "escape"))
+			.child(button("sign-out", &stencil_i18n::tr!("overlays_auth.sign_out"), "enter").tone("error"));
 		ui::overlay()
 			.anchor(ui::Anchor::Bottom)
 			.size("md")

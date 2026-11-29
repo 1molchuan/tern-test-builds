@@ -66,7 +66,7 @@ pub fn play(owner: &StencilView, key: &'static str, sound: Sound) -> Result<(), 
 			player.setVolume(sound.clamped_volume());
 			player.play()
 		};
-		played.ok_or_else(|| HostError::Failed(format!("cannot play sound `{key}`")))
+		played.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("sound_error.cannot_play", key = key)))
 	})
 }
 

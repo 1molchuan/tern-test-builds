@@ -211,7 +211,7 @@ fn depth_state(
 	desc.setDepthCompareFunction(compare);
 	desc.setDepthWriteEnabled(write);
 	raw.newDepthStencilStateWithDescriptor(&desc)
-		.ok_or_else(|| Error::Device("Metal made no depth state".to_owned()))
+		.ok_or_else(|| Error::Device(stencil_i18n::tr!("error.metal_made_no_depth_state").into_owned()))
 }
 
 impl Device {
@@ -258,7 +258,7 @@ impl Device {
 			let raw = Retained::clone(raw);
 			let queue = raw
 				.newCommandQueueWithMaxCommandBufferCount(MAX_COMMAND_BUFFERS)
-				.ok_or_else(|| Error::Device(format!("{}: no command queue", raw.name())))?;
+				.ok_or_else(|| Error::Device(stencil_i18n::tr!("error.no_command_queue", detail = raw.name().to_string())))?;
 			// Only macOS has managed storage: the iOS simulator's device,
 			// which says it has no unified memory, takes shared buffers too.
 			let unified = raw.hasUnifiedMemory() || cfg!(not(target_os = "macos"));
@@ -407,7 +407,7 @@ impl Shared {
 		if made.is_none() {
 			self.release_command_buffer();
 		}
-		made.ok_or_else(|| Error::Gpu("Metal made no command buffer".to_owned()))
+		made.ok_or_else(|| Error::Gpu(stencil_i18n::tr!("error.metal_made_no_command_buffer").into_owned()))
 	}
 
 	/// A command buffer [`Self::command_buffer`] made completed, or went
@@ -427,7 +427,7 @@ impl Shared {
 			.raw
 			.newBufferWithLength_options(len.max(1), MTLResourceOptions::StorageModeShared)
 			.map(Obj)
-			.ok_or_else(|| Error::OutOfMemory(format!("readback of {len} bytes")))
+			.ok_or_else(|| Error::OutOfMemory(stencil_i18n::tr!("error.readback_of_bytes", len = len.to_string())))
 	}
 
 	/// Keeps `staging`, which no readback uses any more, for the next one:
@@ -465,7 +465,7 @@ impl Shared {
 		let buffer = self.command_buffer()?;
 		let Some(blit) = buffer.blitCommandEncoder() else {
 			self.release_command_buffer();
-			return Err(Error::Gpu("Metal made no blit encoder".to_owned()));
+			return Err(Error::Gpu(stencil_i18n::tr!("error.metal_made_no_blit_encoder").into_owned()));
 		};
 		// SAFETY: the rect lies inside mip 0 of the texture (the caller checked),
 		// and the buffer holds at least `height` rows of `stride` bytes.
@@ -486,7 +486,7 @@ impl Shared {
 		done::commit(self, &buffer, Done::default());
 		buffer.waitUntilCompleted();
 		if buffer.status() != MTLCommandBufferStatus::Completed {
-			return Err(Error::Gpu("the readback's command buffer failed".to_owned()));
+			return Err(Error::Gpu(stencil_i18n::tr!("error.the_readback_s_command_buffer_failed").into_owned()));
 		}
 		let mut texels = Vec::with_capacity(row * height as usize);
 		// SAFETY: the copy completed, and nothing else writes the buffer while
@@ -664,7 +664,7 @@ impl backend::Device<Metal> for Device {
 			shared.flush_uploads();
 			let [x, y, width, height] = rect;
 			if !texture.holds([x, y], [width, height], 0..1, 0) {
-				return Err(Error::Gpu(format!("a readback of {rect:?} past the texture")));
+				return Err(Error::Gpu(stencil_i18n::tr!("error.a_readback_of_past_the_texture", rect = format!("{:?}", rect))));
 			}
 			let texel = texture.format().texel_bytes() as usize;
 			let row = width as usize * texel;

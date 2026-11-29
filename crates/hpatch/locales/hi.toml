@@ -1,0 +1,5 @@
+[error]
+not_enough_memory_to_process_the_patch = "पैच प्रोसेस करने के लिए पर्याप्त मेमोरी नहीं है"
+patch_i_o_failed = "पैच का I/O विफल रहा: {detail}"
+the_patch_is_compressed_with_an_unsupported_method = "पैच को ऐसी विधि से कंप्रेस किया गया है जो समर्थित नहीं है"
+the_patch_is_damaged_or_does_not_fit = "पैच क्षतिग्रस्त है या पुराने डेटा से मेल नहीं खाता"

@@ -39,6 +39,7 @@
 //! back; a long press offers Open, Dismiss and Mute this tab. One waiting on
 //! you arrives with a warning haptic, a failure with an error one.
 
+use stencil_i18n::tr;
 use stencil_kit::{
 	MenuItem,
 	banners::{self, Banner, BannerHost, BannerTimes, Stack},
@@ -160,7 +161,7 @@ pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let root = ui!(ui, body =>
-		<div id="banners" class="tn-bn-stack" role="region" aria-label="Notifications" aria-live="polite"/>
+		<div id="banners" class="tn-bn-stack" role="region" aria-label={tr!("phone.banners.notifications")} aria-live="polite"/>
 	)
 	.root;
 	app.banners.stack = Stack::new(root, TIMES);
@@ -413,16 +414,16 @@ fn card_menu(app: &mut Tern, slot: NodeId, x: f32, y: f32) {
 	};
 	touch::haptic(app, Haptic::Medium);
 	let items = vec![
-		MenuItem::new("Open pane")
+		MenuItem::new(tr!("phone.banners.open_pane"))
 			.lead(Icon::Open)
 			.on_click(move |app: &mut Tern| {
 				app.session.focus(pane);
 				app.render();
 			}),
-		MenuItem::new("Dismiss")
+		MenuItem::new(tr!("phone.banners.dismiss"))
 			.lead(Icon::X)
 			.on_click(move |app: &mut Tern| banners::dismiss(app, slot)),
-		MenuItem::new("Mute this tab")
+		MenuItem::new(tr!("phone.banners.mute_this_tab"))
 			.lead(Icon::Bell)
 			.on_click(move |app: &mut Tern| {
 				if let Some(tab) = app.session.pane_tab(pane).map(|t| t.id) {
@@ -450,7 +451,7 @@ fn create(app: &mut Tern, e: &Entry) -> NodeId {
 						</div>
 						<div ref=body class="tn-bn-b"/>
 					</div>
-					<button ref=x class="tn-bn-x" tabindex="-1" aria-label="Dismiss" title="Dismiss"><i:x/></button>
+					<button ref=x class="tn-bn-x" tabindex="-1" aria-label={tr!("phone.banners.dismiss")} title={tr!("phone.banners.dismiss")}><i:x/></button>
 				</div>
 			</div>
 		</div>
@@ -519,7 +520,11 @@ fn fill(app: &mut Tern, slot: NodeId) {
 	} else {
 		ui.set_text(body, &line);
 	}
-	ui.set_attr(card, "aria-label", format!("{label}: {line}"));
+	ui.set_attr(card, "aria-label", tr!(
+		"phone.banners.notification_item",
+		label = &label,
+		line = &line,
+	));
 	if let Some(b) = app.banners.stack.get_mut(slot) {
 		b.data.shown = Some(want);
 	}

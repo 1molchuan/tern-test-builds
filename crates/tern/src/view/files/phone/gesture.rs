@@ -94,18 +94,18 @@ pub enum Act {
 
 impl Act {
 	/// Its label.
-	const fn label(self) -> &'static str {
+	fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Insert => "Insert path",
-			Self::Move => "Move",
-			Self::Delete => "Delete",
-			Self::Stage => "Stage",
-			Self::Unstage => "Unstage",
-			Self::Discard => "Discard",
-			Self::More => "More",
-			Self::Checkout => "Check out",
-			Self::Remove => "Delete",
-			Self::Apply => "Apply",
+			Self::Insert => stencil_i18n::tr!("files_carly.files_phone_gesture.insert_path"),
+			Self::Move => stencil_i18n::tr!("files_carly.files_phone_gesture.move"),
+			Self::Delete => stencil_i18n::tr!("files_carly.files_phone_gesture.delete"),
+			Self::Stage => stencil_i18n::tr!("files_carly.files_phone_gesture.stage"),
+			Self::Unstage => stencil_i18n::tr!("files_carly.files_phone_gesture.unstage"),
+			Self::Discard => stencil_i18n::tr!("files_carly.files_phone_gesture.discard"),
+			Self::More => stencil_i18n::tr!("files_carly.files_phone_gesture.more"),
+			Self::Checkout => stencil_i18n::tr!("files_carly.files_phone_gesture.check_out"),
+			Self::Remove => stencil_i18n::tr!("files_carly.files_phone_gesture.delete"),
+			Self::Apply => stencil_i18n::tr!("files_carly.files_phone_gesture.apply"),
 		}
 	}
 

@@ -1,0 +1,13 @@
+[error]
+render = "Не удалось отрисовать диаграмму Mermaid: {reason}"
+no_diagram = "В исходном тексте нет диаграммы Mermaid"
+xml = "Нарушена структура SVG диаграммы: {reason}"
+view_box = "В SVG диаграммы нет корректного атрибута {attribute}"
+svg = "Библиотека {library} отклонила SVG диаграммы: {reason}"
+raster_size = "Не удалось выделить память для растра {width}x{height}"
+
+[example]
+unnamed_fixture = "Тестовый пример без имени"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "Не удалось построить диаграммы: {count}"

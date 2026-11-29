@@ -9,6 +9,7 @@
 //! once (a deliberate change cross-fades the whole window from a capture,
 //! [`Tern::show_theme`]).
 
+use stencil_i18n::tr;
 use stencil_color::Rgba;
 use stencil_kit::{
 	AttachedPopover, Empty, Kbd, Listbox, ListboxHandle, ListboxQuery, ListboxReveal, ListboxRow,
@@ -59,20 +60,20 @@ pub fn mount(app: &mut Tern) {
 	let body = ui.body();
 	let r = ui!(ui, body =>
 		<div id="thm" class="tn-thm-layer" hidden>
-			<div ref=card class="cmdk tn-thm" role="dialog" aria-label="Themes">
+			<div ref=card class="cmdk tn-thm" role="dialog" aria-label={tr!("stage.theme_picker.themes")}>
 				<div ref=top class="ck-top">
 					<i:sun/>
-					<input ref=input autocomplete="off" spellcheck="false" placeholder="Filter themes…"
-						aria-label="Filter themes"
+					<input ref=input autocomplete="off" spellcheck="false" placeholder={tr!("stage.theme_picker.filter_themes")}
+						aria-label={tr!("stage.theme_picker.filter_themes_2")}
 						on:input={|app: &mut Tern, _| { list(app); preview_selected(app); }}
 						on:keydown={keydown}/>
 					<span ref=mode class="tn-thm-mode"/>
 				</div>
 				<div ref=list></div>
 				<div class="ck-foot">
-					<span><Kbd key="↑"/><Kbd key="↓"/>"preview"</span>
-					<span><Kbd key="↵"/>"apply"</span>
-					<span class="grow"><Kbd key="esc"/>"restore"</span>
+					<span><Kbd key="↑"/><Kbd key="↓"/>{tr!("stage.theme_picker.preview")}</span>
+					<span><Kbd key="↵"/>{tr!("stage.theme_picker.apply")}</span>
+					<span class="grow"><Kbd key="esc"/>{tr!("stage.theme_picker.restore")}</span>
 				</div>
 			</div>
 		</div>
@@ -303,7 +304,7 @@ fn list(app: &mut Tern) {
 	let host = app.theme_picker.list;
 	app.theme_picker.drawn = Some(dark);
 	app.ui
-		.set_text(app.theme_picker.mode, if dark { "Dark" } else { "Light" });
+		.set_text(app.theme_picker.mode, &if dark { tr!("stage.theme_picker.dark") } else { tr!("stage.theme_picker.light") });
 	app.ui.clear_children(host);
 	let handle = Listbox::new(rows)
 		.input(app.theme_picker.input)
@@ -321,8 +322,11 @@ fn list(app: &mut Tern) {
 		.empty(move |ui, parent| {
 			let empty = Empty::default()
 				.icon(Icon::Search)
-				.title(format!("No theme matches “{query}”"))
-				.body("Try a name like nord, dracula or catppuccin.")
+				.title(tr!(
+					"stage.theme_picker.no_theme_matches",
+					query = AsRef::<str>::as_ref(&query),
+				))
+				.body(tr!("stage.theme_picker.try_a_name_like_nord_dracula_or"))
 				.skin(stencil_kit::EmptySkin {
 					root: "tn-pl-empty",
 					icon: "tn-pl-empty-ic",
@@ -355,19 +359,19 @@ fn list(app: &mut Tern) {
 					root,
 					"title",
 					if theme_dark {
-						"Dark theme"
+						tr!("stage.theme_picker.dark_theme")
 					} else {
-						"Light theme"
+						tr!("stage.theme_picker.light_theme")
 					},
 				);
 			}
 			if current {
-				ui!(ui, root => <span class="tn-thm-cur" title="Saved theme"><i:check/></span>);
+				ui!(ui, root => <span class="tn-thm-cur" title={tr!("stage.theme_picker.saved_theme")}><i:check/></span>);
 			}
 		})
 		.mount(&mut app.ui, host);
 	app.ui.add_class(handle.root, "ck-list");
-	app.ui.set_attr(handle.root, "aria-label", "Themes");
+	app.ui.set_attr(handle.root, "aria-label", tr!("stage.theme_picker.themes"));
 	app.theme_picker.rows = indices;
 	app.theme_picker.box_handle = Some(handle);
 }

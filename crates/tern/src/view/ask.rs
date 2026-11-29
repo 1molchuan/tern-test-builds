@@ -20,6 +20,7 @@
 //! [`Settings::clipboard_write`]: crate::settings::Settings::clipboard_write
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
 
+use stencil_i18n::tr;
 use stencil_kit::{Dialog, DialogHandle};
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 use stencil_term::ClipboardTarget;
@@ -169,15 +170,19 @@ pub fn sync(app: &mut Tern) {
 		}
 		let name = app.session.pane(pane).map_or_default(Pane::label);
 		let what = match target {
-			ClipboardTarget::Clipboard => "clipboard",
-			ClipboardTarget::PrimarySelection => "primary selection",
+			ClipboardTarget::Clipboard => tr!("stage.ask.clipboard"),
+			ClipboardTarget::PrimarySelection => tr!("stage.ask.primary_selection"),
 		};
 		let question = MessageBox {
 			kind:     MessageKind::Warning,
-			title:    Some(String::from("Allow copy?")),
-			message:  format!("{name} wants to replace the {what}."),
+			title:    Some(tr!("stage.ask.allow_copy").into_owned()),
+			message:  tr!(
+				"stage.ask.wants_to_replace_the",
+				name = AsRef::<str>::as_ref(&name),
+				what = AsRef::<str>::as_ref(&what),
+			),
 			detail:   Some(preview(&text)),
-			buttons:  vec![String::from("Copy"), String::from("Don't Copy")],
+			buttons:  vec![tr!("stage.ask.copy").into_owned(), tr!("stage.ask.don_t_copy").into_owned()],
 			default:  1,
 			cancel:   Some(1),
 			checkbox: None,
@@ -197,10 +202,10 @@ pub fn hyperlink(app: &mut Tern, url: &str, open: impl FnOnce(&mut Tern) + 'stat
 		Permission::Ask => {
 			let question = MessageBox {
 				kind:     MessageKind::Question,
-				title:    Some(String::from("Hyperlink activated")),
-				message:  String::from("Open this link?"),
+				title:    Some(tr!("stage.ask.hyperlink_activated").into_owned()),
+				message:  tr!("stage.ask.open_this_link").into_owned(),
 				detail:   Some(paste::replace_controls(url)),
-				buttons:  vec![String::from("Open"), String::from("Copy Link"), String::from("Cancel")],
+				buttons:  vec![tr!("stage.ask.open").into_owned(), tr!("stage.ask.copy_link").into_owned(), tr!("stage.ask.cancel").into_owned()],
 				default:  0,
 				cancel:   Some(2),
 				checkbox: None,
@@ -231,24 +236,24 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8
 				return;
 			},
 			Paste::Dangerous { text, sanitized } => (
-				"The text to paste holds control codes or line breaks.",
-				"A program that does not expect them can run them as commands.",
-				vec!["Sanitize and Paste", "Paste Anyway", "Cancel"],
+				tr!("stage.ask.the_text_to_paste_holds_control_codes"),
+				tr!("stage.ask.a_program_that_does_not_expect_them"),
+				vec![tr!("stage.ask.sanitize_and_paste"), tr!("stage.ask.paste_anyway"), tr!("stage.ask.cancel")],
 				vec![sanitized, text],
 			),
 			Paste::Large(text) => (
-				"The text to paste is very large.",
-				"Pasting this much into a shell can be slow.",
-				vec!["Paste", "Cancel"],
+				tr!("stage.ask.the_text_to_paste_is_very_large"),
+				tr!("stage.ask.pasting_this_much_into_a_shell_can"),
+				vec![tr!("stage.ask.paste"), tr!("stage.ask.cancel")],
 				vec![text],
 			),
 		};
 	let cancel = choices.len();
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Allow paste?")),
-		message:  message.to_owned(),
-		detail:   Some(detail.to_owned()),
+		title:    Some(tr!("stage.ask.allow_paste").into_owned()),
+		message:  message.into_owned(),
+		detail:   Some(detail.into_owned()),
 		buttons:  buttons.into_iter().map(String::from).collect(),
 		default:  0,
 		cancel:   Some(cancel),
@@ -261,37 +266,42 @@ pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8
 /// `force` to force quit them: Quit (SIGTERM), Force Quit (SIGKILL) or
 /// Cancel; a force question offers only Force Quit and Cancel.
 pub fn quit(app: &mut Tern, host: HostId, targets: Vec<(u32, String)>, force: bool) {
-	let verb = if force { "Force quit" } else { "Quit" };
+	let verb = if force { tr!("stage.ask.force_quit") } else { tr!("stage.ask.quit") };
 	// A remote host's processes are named with it: the same id here is
 	// another process.
 	let on = app
 		.session
 		.host(host)
 		.filter(|h| !h.is_local())
-		.map_or_default(|h| format!(" on {}", h.name));
+		.map_or_default(|h| tr!("stage.ask.on", h_name = AsRef::<str>::as_ref(&h.name)));
 	let message = match targets.as_slice() {
 		[(pid, name)] => format!("{verb} “{name}” ({pid}){on}?"),
-		many => format!("{verb} {} processes{on}?", many.len()),
+		many => tr!(
+			"stage.ask.quit_processes",
+			verb = AsRef::<str>::as_ref(&verb),
+			many_len = many.len(),
+			on = AsRef::<str>::as_ref(&on),
+		),
 	};
 	let own = hosts::on_this_machine(host).then(std::process::id);
 	let detail = if targets.iter().any(|(pid, _)| Some(*pid) == own) {
-		"This is Tern itself: this window closes."
+		tr!("stage.ask.this_is_tern_itself_this_window_closes")
 	} else if force {
-		"They end at once, without saving anything."
+		tr!("stage.ask.they_end_at_once_without_saving_anything")
 	} else {
-		"They are asked to quit and may save first. Force Quit ends them at once, without saving."
+		tr!("stage.ask.they_are_asked_to_quit_and_may")
 	};
 	let buttons = if force {
-		vec![String::from("Force Quit"), String::from("Cancel")]
+		vec![tr!("stage.ask.force_quit_2").into_owned(), tr!("stage.ask.cancel").into_owned()]
 	} else {
-		vec![String::from("Quit"), String::from("Force Quit"), String::from("Cancel")]
+		vec![tr!("stage.ask.quit").into_owned(), tr!("stage.ask.force_quit_2").into_owned(), tr!("stage.ask.cancel").into_owned()]
 	};
 	let cancel = buttons.len() - 1;
 	let question = MessageBox {
 		kind: MessageKind::Warning,
-		title: Some(String::from(if force { "Force quit?" } else { "Quit?" })),
+		title: Some(if force { tr!("stage.ask.force_quit_question").into_owned() } else { tr!("stage.ask.quit_question").into_owned() }),
 		message,
-		detail: Some(detail.to_owned()),
+		detail: Some(detail.into_owned()),
 		buttons,
 		default: 0,
 		cancel: Some(cancel),
@@ -312,29 +322,29 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 	};
 	let message = match running {
 		[] => None,
-		[one] => Some(format!("“{one}” is running.")),
-		many => Some(format!("{} programs are running.", many.len())),
+		[one] => Some(tr!("stage.ask.is_running", one = AsRef::<str>::as_ref(&one))),
+		many => Some(tr!("stage.ask.programs_running", many_len = many.len())),
 	};
 	// Closing the last window quits the app, which keeps its programs; any
 	// other window ends them ([`super::windows::close`]).
 	let keeps = target == guard::Target::Window && !super::windows::close_ends_sessions(app);
 	let detail = if keeps {
-		"Its programs keep running in the background; reopening Tern brings them back."
+		tr!("stage.ask.keeps_programs")
 	} else if running.is_empty() {
-		"Its shells end."
+		tr!("stage.ask.shells_end")
 	} else {
-		"They end at once, without saving anything."
+		tr!("stage.ask.programs_end")
 	};
 	if let Some(open) = app.asks.closing.take() {
 		open.close(&mut app.ui);
 	}
 	let ends = !keeps && !running.is_empty();
 	let panel = app.regions.panel;
-	let handle = Dialog::<Tern>::new(format!("Close {what}?"))
+	let handle = Dialog::<Tern>::new(tr!("stage.ask.close", what = AsRef::<str>::as_ref(&what)))
 		.alert()
 		.icon(if ends { Icon::Warn } else { Icon::Info })
 		.danger(ends)
-		.primary("Close", move |app: &mut Tern| {
+		.primary(tr!("stage.ask.close_action"), move |app: &mut Tern| {
 			if let Some(open) = app.asks.closing.take() {
 				open.close(&mut app.ui);
 			}
@@ -358,13 +368,21 @@ pub fn close(app: &mut Tern, target: guard::Target, running: &[String]) {
 /// its `running` programs (labels, at least one): Restart or Cancel.
 pub fn limit(app: &mut Tern, tab: u64, limits: Limits, running: &[String]) {
 	let goal = if limits.is_none() {
-		"remove the limits"
+		tr!("stage.ask.remove_the_limits")
 	} else {
-		"apply the limits"
+		tr!("stage.ask.apply_the_limits")
 	};
 	let (message, ends) = match running {
-		[one] => (format!("Restart “{one}” to {goal}?"), "It ends"),
-		many => (format!("Restart {} programs to {goal}?", many.len()), "They end"),
+		[one] => (tr!(
+			"stage.ask.restart_to",
+			one = AsRef::<str>::as_ref(&one),
+			goal = AsRef::<str>::as_ref(&goal),
+		), tr!("stage.ask.it_ends")),
+		many => (tr!(
+			"stage.ask.restart_programs_count",
+			many_len = many.len(),
+			goal = AsRef::<str>::as_ref(&goal),
+		), tr!("stage.ask.they_end")),
 	};
 	let list = if running.len() > 1 {
 		format!("{}\n\n", running.join("\n"))
@@ -373,12 +391,10 @@ pub fn limit(app: &mut Tern, tab: u64, limits: Limits, running: &[String]) {
 	};
 	let question = MessageBox {
 		kind: MessageKind::Warning,
-		title: Some(String::from("Restart programs?")),
+		title: Some(tr!("stage.ask.restart_programs").into_owned()),
 		message,
-		detail: Some(format!(
-			"{list}{ends} at once, without saving anything, and the tab's blocks start again."
-		)),
-		buttons: vec![String::from("Restart"), String::from("Cancel")],
+		detail: Some(tr!("stage.ask.restart_detail", list = &list, ends = &ends)),
+		buttons: vec![tr!("stage.ask.restart").into_owned(), tr!("stage.ask.cancel").into_owned()],
 		default: 0,
 		cancel: Some(1),
 		checkbox: None,
@@ -391,21 +407,21 @@ pub fn limit(app: &mut Tern, tab: u64, limits: Limits, running: &[String]) {
 /// keep running in its daemon, unless it runs them itself.
 pub fn quit_tern(app: &mut Tern, running: &[String]) {
 	let message = match running {
-		[] => String::from("Quit Tern?"),
-		[one] => format!("Quit Tern? “{one}” is running."),
-		many => format!("Quit Tern? {} programs are running.", many.len()),
+		[] => tr!("stage.ask.quit_tern").into_owned(),
+		[one] => tr!("stage.ask.quit_tern_is_running", one = AsRef::<str>::as_ref(&one)),
+		many => tr!("stage.ask.quit_with_programs", many_len = many.len()),
 	};
 	let detail = if app.session.attached() {
-		"Programs keep running in the background; reopening Tern brings them back."
+		tr!("stage.ask.programs_keep_running_in_the_background_reopening")
 	} else {
-		"Programs on this machine end at once, without saving anything."
+		tr!("stage.ask.programs_on_this_machine_end_at_once")
 	};
 	let question = MessageBox {
 		kind: MessageKind::Warning,
-		title: Some(String::from("Quit Tern?")),
+		title: Some(tr!("stage.ask.quit_tern").into_owned()),
 		message,
-		detail: Some(detail.to_owned()),
-		buttons: vec![String::from("Quit"), String::from("Cancel")],
+		detail: Some(detail.into_owned()),
+		buttons: vec![tr!("stage.ask.quit").into_owned(), tr!("stage.ask.cancel").into_owned()],
 		default: 0,
 		cancel: Some(1),
 		checkbox: None,
@@ -419,13 +435,13 @@ pub fn quit_tern(app: &mut Tern, running: &[String]) {
 pub fn discard(app: &mut Tern, host: HostId, machine: String, name: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Discard machine?")),
+		title:    Some(tr!("stage.ask.discard_machine").into_owned()),
 		message:  format!(
 			"Disconnecting discards {name}: the machine and everything on it that isn't pushed is \
 			 deleted."
 		),
 		detail:   None,
-		buttons:  vec![String::from("Discard machine"), String::from("Cancel")],
+		buttons:  vec![tr!("stage.ask.discard_machine_2").into_owned(), tr!("stage.ask.cancel").into_owned()],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -438,10 +454,13 @@ pub fn discard(app: &mut Tern, host: HostId, machine: String, name: &str) {
 pub fn stop_cloud(app: &mut Tern, name: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Question,
-		title:    Some(String::from("Stop sending to cloud?")),
-		message:  format!("Stop sending to cloud {name}? Its cloud machine is discarded."),
+		title:    Some(tr!("stage.ask.stop_sending_to_cloud").into_owned()),
+		message:  tr!(
+			"stage.ask.stop_sending_to_cloud_its_cloud_machine",
+			name = AsRef::<str>::as_ref(&name),
+		),
 		detail:   None,
-		buttons:  vec![String::from("Stop"), String::from("Keep Going")],
+		buttons:  vec![tr!("stage.ask.stop").into_owned(), tr!("stage.ask.keep_going").into_owned()],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -455,10 +474,10 @@ pub fn stop_cloud(app: &mut Tern, name: &str) {
 pub fn send_programs(app: &mut Tern, tab: u64, programs: &[String]) {
 	let question = MessageBox {
 		kind:     MessageKind::Question,
-		title:    Some(String::from("Send to cloud?")),
-		message:  String::from("These stop here and start fresh on the machine:"),
+		title:    Some(tr!("stage.ask.send_to_cloud").into_owned()),
+		message:  tr!("stage.ask.these_stop_here_and_start_fresh_on").into_owned(),
 		detail:   Some(programs.join("\n")),
-		buttons:  vec![String::from("Send"), String::from("Cancel")],
+		buttons:  vec![tr!("stage.ask.send").into_owned(), tr!("stage.ask.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -471,13 +490,13 @@ pub fn send_programs(app: &mut Tern, tab: u64, programs: &[String]) {
 pub fn bring_back(app: &mut Tern, tab: u64, name: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Question,
-		title:    Some(String::from("Bring back from cloud")),
-		message:  format!("Bring {name} back?"),
+		title:    Some(tr!("stage.ask.bring_back_from_cloud").into_owned()),
+		message:  tr!("stage.ask.bring_back", name = AsRef::<str>::as_ref(&name)),
 		detail:   None,
 		buttons:  vec![
-			String::from("Bring back and discard the machine"),
-			String::from("Bring back and keep it paused"),
-			String::from("Cancel"),
+			tr!("stage.ask.bring_back_and_discard_the_machine").into_owned(),
+			tr!("stage.ask.bring_back_and_keep_it_paused").into_owned(),
+			tr!("stage.ask.cancel").into_owned(),
 		],
 		default:  0,
 		cancel:   Some(2),
@@ -491,16 +510,16 @@ pub fn bring_back(app: &mut Tern, tab: u64, name: &str) {
 #[cfg(desktop)]
 pub fn cloud_busy(app: &mut Tern, count: usize) {
 	let message = if count == 1 {
-		String::from("omp is still working. Send now or wait until it finishes?")
+		tr!("stage.ask.omp_is_still_working_send_now_or").into_owned()
 	} else {
-		format!("{count} omp sessions are still working. Send now or wait until they finish?")
+		tr!("stage.ask.busy_omp_sessions", count = count)
 	};
 	let question = MessageBox {
 		kind: MessageKind::Question,
-		title: Some(String::from("Send to cloud")),
+		title: Some(tr!("stage.ask.send_to_cloud_2").into_owned()),
 		message,
-		detail: Some(String::from("Sending now ends the turn where it is.")),
-		buttons: vec![String::from("Send Now"), String::from("Wait")],
+		detail: Some(tr!("stage.ask.sending_now_ends_the_turn_where_it").into_owned()),
+		buttons: vec![tr!("stage.ask.send_now").into_owned(), tr!("stage.ask.wait").into_owned()],
 		default: 1,
 		cancel: Some(1),
 		checkbox: None,
@@ -515,13 +534,10 @@ pub fn cloud_busy(app: &mut Tern, count: usize) {
 pub fn discover_sign_ins(app: &mut Tern, root: std::path::PathBuf, fix: bool) {
 	let question = MessageBox {
 		kind:     MessageKind::Question,
-		title:    Some(String::from("Set up cloud environment")),
-		message:  String::from(
-			"Discovery runs omp on the machine, so it needs your model sign-ins there. Send them \
-			 this time?",
-		),
+		title:    Some(tr!("stage.ask.set_up_cloud_environment").into_owned()),
+		message:  tr!("stage.ask.discover_consent").into_owned(),
 		detail:   None,
-		buttons:  vec![String::from("Send sign-ins"), String::from("Cancel")],
+		buttons:  vec![tr!("stage.ask.send_sign_ins").into_owned(), tr!("stage.ask.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -535,13 +551,10 @@ pub fn discover_sign_ins(app: &mut Tern, root: std::path::PathBuf, fix: bool) {
 pub fn discard_discovery(app: &mut Tern, sandbox: String, name: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Question,
-		title:    Some(String::from("Discard the discovery machine?")),
-		message:  format!(
-			"The environment is saved and builds on its own. Discard {name}'s discovery machine and \
-			 everything on it that isn't pushed?"
-		),
+		title:    Some(tr!("stage.ask.discard_the_discovery_machine").into_owned()),
+		message:  tr!("stage.ask.discard_discovery_detail", name = name),
 		detail:   None,
-		buttons:  vec![String::from("Discard"), String::from("Keep")],
+		buttons:  vec![tr!("stage.ask.discard").into_owned(), tr!("stage.ask.keep").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -555,12 +568,13 @@ pub fn discard_discovery(app: &mut Tern, sandbox: String, name: &str) {
 pub fn clear_web_data(app: &mut Tern, profile: WebProfile, label: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Clear website data?")),
-		message:  format!("Clear the cookies, storage and caches of “{label}”?"),
-		detail:   Some(String::from(
-			"Sites using it sign you out and forget their settings. Pages using it reload.",
-		)),
-		buttons:  vec![String::from("Clear"), String::from("Cancel")],
+		title:    Some(tr!("stage.ask.clear_website_data").into_owned()),
+		message:  tr!(
+			"stage.ask.clear_the_cookies_storage_and_caches_of",
+			label = AsRef::<str>::as_ref(&label),
+		),
+		detail:   Some(tr!("stage.ask.clear_data_detail").into_owned()),
+		buttons:  vec![tr!("stage.ask.clear").into_owned(), tr!("stage.ask.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -574,12 +588,13 @@ pub fn clear_web_data(app: &mut Tern, profile: WebProfile, label: &str) {
 pub fn delete_profile(app: &mut Tern, name: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Delete profile?")),
-		message:  format!("Delete the profile “{name}” and its cookies, storage and caches?"),
-		detail:   Some(String::from(
-			"Browser blocks using it keep it until you pick another; it starts empty.",
-		)),
-		buttons:  vec![String::from("Delete"), String::from("Cancel")],
+		title:    Some(tr!("stage.ask.delete_profile").into_owned()),
+		message:  tr!(
+			"stage.ask.delete_the_profile_and_its_cookies_storage",
+			name = AsRef::<str>::as_ref(&name),
+		),
+		detail:   Some(tr!("stage.ask.delete_profile_detail").into_owned()),
+		buttons:  vec![tr!("stage.ask.delete").into_owned(), tr!("stage.ask.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -595,14 +610,10 @@ pub fn delete_profile(app: &mut Tern, name: &str) {
 pub fn resume_session(app: &mut Tern, host: HostId, file: String, on: &str) {
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Resume omp session?")),
-		message:  format!("Resume this omp session in a new tab on {on}?"),
-		detail:   Some(format!(
-			"{}\n\nA link opened outside Tern asks to run omp --resume with this file. Resume only a \
-			 session you expect.",
-			paste::replace_controls(&file)
-		)),
-		buttons:  vec![String::from("Resume"), String::from("Cancel")],
+		title:    Some(tr!("stage.ask.resume_omp_session").into_owned()),
+		message:  tr!("stage.ask.resume_this_omp_session_in_a_new", on = AsRef::<str>::as_ref(&on)),
+		detail:   Some(tr!("stage.ask.resume_link_detail", file = paste::replace_controls(&file))),
+		buttons:  vec![tr!("stage.ask.resume").into_owned(), tr!("stage.ask.cancel").into_owned()],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -620,23 +631,27 @@ pub fn resume_session(app: &mut Tern, host: HostId, file: String, on: &str) {
 #[cfg(native)]
 pub fn pair(app: &mut Tern, link: crate::daemon::remote::pair::Link) {
 	let name = paste::replace_controls(&link.name);
-	let mut facts = vec![format!("Address: {}", link.spec())];
+	let mut facts = vec![tr!(
+		"stage.ask.address",
+		link_spec = stencil_i18n::Arg::display(&(link.spec())),
+	)];
 	if !link.addrs.is_empty() {
 		let addrs: Vec<String> = link.addrs.iter().map(ToString::to_string).collect();
-		facts.push(format!("Network: {}", addrs.join(", ")));
+		facts.push(tr!(
+			"stage.ask.network",
+			addrs_join = stencil_i18n::Arg::display(&(addrs.join(", "))),
+		));
 	}
-	facts.push(format!("Host key: {}", link.fingerprint));
+	facts.push(tr!(
+		"stage.ask.host_key",
+		link_fingerprint = stencil_i18n::Arg::display(&link.fingerprint),
+	));
 	let question = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Pair with computer?")),
-		message:  format!("Pair with “{name}”?"),
-		detail:   Some(format!(
-			"{}\n\nTern trusts this host key for {name}, saves the host and connects as {} with your \
-			 keys. Pair only with a computer showing you this code now.",
-			facts.join("\n"),
-			paste::replace_controls(&link.user)
-		)),
-		buttons:  vec![String::from("Pair"), String::from("Cancel")],
+		title:    Some(tr!("stage.ask.pair_with_computer").into_owned()),
+		message:  tr!("stage.ask.pair_with", name = AsRef::<str>::as_ref(&name)),
+		detail:   Some(tr!("stage.ask.pairing_detail", facts = facts.join("\n"), name = &name, user = paste::replace_controls(&link.user))),
+		buttons:  vec![tr!("stage.ask.pair").into_owned(), tr!("stage.ask.cancel").into_owned()],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -660,18 +675,18 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 	if matches!(result, DialogResult::Unshown) {
 		let unasked = match ask {
 			Ask::Paste { .. } => Some((
-				"Couldn't ask before pasting",
-				"Install zenity or kdialog, or turn off Settings › Terminal › Confirm risky pastes.",
+				&tr!("stage.ask.paste_prompt_missing"),
+				&tr!("stage.ask.paste_prompt_install"),
 			)),
 			#[cfg(desktop)]
 			Ask::Resume { .. } => Some((
-				"Couldn't ask before resuming the session",
-				"Install zenity or kdialog so Tern can ask before it acts on a link.",
+				&tr!("stage.ask.resume_prompt_missing"),
+				&tr!("stage.ask.link_prompt_install"),
 			)),
 			#[cfg(native)]
 			Ask::Pair(_) => Some((
-				"Couldn't ask before pairing",
-				"Install zenity or kdialog so Tern can ask before it acts on a link.",
+				&tr!("stage.ask.pair_prompt_missing"),
+				&tr!("stage.ask.link_prompt_install"),
 			)),
 			_ => None,
 		};
@@ -748,7 +763,7 @@ fn preview(text: &str) -> String {
 	let count = text.chars().count();
 	let shown = paste::replace_controls(&text.chars().take(PREVIEW).collect::<String>());
 	if count > PREVIEW {
-		format!("{shown}…\n\n{count} characters")
+		tr!("stage.ask.truncated_preview", shown = AsRef::<str>::as_ref(&shown), count = count)
 	} else {
 		shown
 	}

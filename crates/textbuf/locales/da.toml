@@ -1,0 +1,17 @@
+[change]
+base_len = "ændringssættet forventer {expected} byte, men teksten har {actual}"
+char_boundary = "forskydningen {at} ligger ikke på grænsen mellem tegn"
+out_of_bounds = "redigeringen {range} ligger efter slutningen ({base_len} byte)"
+unordered = "redigeringen {range} er i forkert rækkefølge eller overlapper"
+
+[encoding]
+mixed = "Blandet"
+restart = "ikke {assumed}: afkod igen som {fallback}"
+
+[ot]
+base_len = "ændringen forventer {actual} byte, men teksten havde {expected}"
+future = "grundversionen {base} er nyere end version {version}"
+stale = "grundversionen {base} er ældre end {oldest}"
+
+[search]
+multiline = "mønstre matcher inden for én linje"

@@ -73,10 +73,7 @@ fn runtime_dir(session: &SessionEnv) -> PathBuf {
 
 /// Neither protocol reaches a graphical session.
 fn no_session() -> Failure {
-	Failure::new(
-		FailureKind::Unsupported,
-		"No graphical session to share: nobody is signed in to a desktop on this host",
-	)
+	Failure::new(FailureKind::Unsupported, stencil_i18n::tr!("linux.no_desktop"))
 }
 
 #[cfg(test)]

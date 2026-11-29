@@ -139,7 +139,7 @@ fn parse(i: &mut Parser<'_>) -> PResult<Vec<Value>> {
 				|| t[1] == t[2]
 				|| t[0] == t[2]
 		}) {
-		return invalid("mesh needs >=3 vertices and valid, distinct triangle indices");
+		return invalid(stencil_i18n::tr!("css.mesh-topology"));
 	}
 	Ok(vec![Value::Native(NativeValue::new(MeshGradient { vertices, triangles }))])
 }

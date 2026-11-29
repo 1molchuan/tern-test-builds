@@ -23,6 +23,7 @@
 use std::{fmt::Write as _, time::Duration};
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 
 /// The gateway path chat completions are posted to.
 pub const CHAT_PATH: &str = "/v1/chat/completions";
@@ -195,10 +196,10 @@ pub enum AiEvent {
 #[derive(Debug, thiserror::Error)]
 pub enum AiError {
 	/// The reply carried no text.
-	#[error("omp replied with nothing")]
+	#[error("{}", tr!("ai.no-content"))]
 	NoContent,
 	/// The reply held no usable commit summary.
-	#[error("AI reply has no commit summary")]
+	#[error("{}", tr!("ai.no-summary"))]
 	NoSummary,
 }
 

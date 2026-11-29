@@ -40,7 +40,9 @@ const ENCODINGS: [&str; 4] = ["UTF-8", "UTF-16", "UTF-16le", "UTF-16be"];
 const FIELD_TYPES: [&str; 5] = ["INTEGER", "TEXT", "BLOB", "REAL", "NUMERIC"];
 
 /// The font sizes the steppers allow (pt).
-const FONT: Steps = Steps { min: 6, max: 40, step: 1, unit: "pt", zero: None };
+fn font_steps() -> Steps {
+	Steps::new(6, 40, 1).unit(stencil_i18n::tr!("prefs.units.pt"))
+}
 
 /// What an open dialog picks for the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,13 +97,17 @@ pub fn discrete(settings: &SqliteSettings) -> SqliteSettings {
 /// General: where file dialogs start, the recent list, restoring and
 /// projects.
 fn general(app: &mut Tern) {
-	let sec = section(app, "General");
+	let sec = section(app, &stencil_i18n::tr!("prefs.databases.general"));
+	let labels = Location::ALL.map(Location::localized_label);
+	let locations = std::array::from_fn::<_, { Location::ALL.len() }, _>(|i| {
+		(Location::ALL[i], labels[i].as_ref())
+	});
 	select(
 		app,
 		sec,
-		"Default location",
-		"Where New database and Open database start.",
-		&Location::ALL.map(|l| (l, l.label())),
+		&stencil_i18n::tr!("prefs.databases.default_location"),
+		&stencil_i18n::tr!("prefs.databases.where_new_database_and_open_database_start"),
+		&locations,
 		|s| s.sqlite.location,
 		|s, v| s.sqlite.location = v,
 	);
@@ -109,16 +115,16 @@ fn general(app: &mut Tern) {
 	stepper(
 		app,
 		sec,
-		"Recent files",
-		"How many databases Open recent lists.",
+		&stencil_i18n::tr!("prefs.databases.recent_files"),
+		&stencil_i18n::tr!("prefs.databases.how_many_databases_open_recent_lists"),
 		|s| i64::from(s.sqlite.max_recent),
 		|s, v| s.sqlite.max_recent = u8::try_from(v).unwrap_or(MAX_RECENT),
-		Steps { min: 1, max: i64::from(MAX_RECENT), step: 1, unit: "", zero: None },
+		Steps::new(1, i64::from(MAX_RECENT), 1),
 	);
 	switch(
 		app,
 		sec,
-		"Read-only recent shortcuts",
+		&stencil_i18n::tr!("prefs.databases.read_only_recent_shortcuts"),
 		&format!(
 			"{}–9 open recent databases with read-only inverted, as {}–9 open them.",
 			flipped_keys(ToolsKey::RecentFlipped(0)),
@@ -130,27 +136,27 @@ fn general(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Reopen databases on restore",
-		"Restored database blocks open their file at once. Off, they wait for Open.",
+		&stencil_i18n::tr!("prefs.databases.reopen_databases_on_restore"),
+		&stencil_i18n::tr!("prefs.databases.restored_database_blocks_open_their_file_at"),
 		|s| s.sqlite.reopen_on_restore,
 		|s, v| s.sqlite.reopen_on_restore = v,
 	);
 	switch(
 		app,
 		sec,
-		"Ask about SQL tabs",
-		"Saving a project asks whether to keep each SQL tab's text in it.",
+		&stencil_i18n::tr!("prefs.databases.ask_about_sql_tabs"),
+		&stencil_i18n::tr!("prefs.databases.saving_a_project_asks_whether_to_keep"),
 		|s| s.sqlite.ask_sql_tabs,
 		|s, v| s.sqlite.ask_sql_tabs = v,
 	);
 }
 
 /// An identifier quote style's label on this page.
-const fn quotes_label(quotes: Quotes) -> &'static str {
+fn quotes_label(quotes: Quotes) -> std::borrow::Cow<'static, str> {
 	match quotes {
-		Quotes::Double => "\"Double quotes\" — standard SQL",
-		Quotes::Grave => "`Grave accents` — MySQL",
-		Quotes::Brackets => "[Square brackets] — SQL Server",
+		Quotes::Double => stencil_i18n::tr!("prefs.databases.double_quotes_standard_sql"),
+		Quotes::Grave => stencil_i18n::tr!("prefs.databases.grave_accents_mysql"),
+		Quotes::Brackets => stencil_i18n::tr!("prefs.databases.square_brackets_sql_server"),
 	}
 }
 
@@ -170,14 +176,13 @@ fn folder(app: &mut Tern, sec: NodeId) {
 	let ctl = row(
 		app,
 		sec,
-		"Folder",
-		"Where Always use this location starts, and where each launch starts for this session's \
-		 location.",
+		&stencil_i18n::tr!("prefs.databases.folder"),
+		&stencil_i18n::tr!("prefs.databases.where_always_use_this_location_starts_and"),
 	);
 	stack(app, ctl);
 	let ui = &mut app.ui;
 	let shown = if dir.is_empty() {
-		String::from("Home")
+		stencil_i18n::tr!("prefs.databases.home").into_owned()
 	} else {
 		dir.clone()
 	};
@@ -186,7 +191,7 @@ fn folder(app: &mut Tern, sec: NodeId) {
 	);
 	if !dir.is_empty() {
 		ui!(ui, ctl =>
-			<button class="icon-btn" title="Use home" aria-label="Use home"
+			<button class="icon-btn" title={stencil_i18n::tr!("prefs.databases.use_home")} aria-label={stencil_i18n::tr!("prefs.databases.use_home")}
 				on:click={|app: &mut Tern, _| {
 					app.session.settings.sqlite.location_dir.clear();
 					kit::refresh(app);
@@ -200,8 +205,8 @@ fn folder(app: &mut Tern, sec: NodeId) {
 				.filter(|d| !d.is_empty())
 				.map(Into::into);
 			let dialog = OpenDialog {
-				title: Some(String::from("Default location")),
-				button: Some(String::from("Choose")),
+				title: Some(stencil_i18n::tr!("prefs.databases.default_location").into_owned()),
+				button: Some(stencil_i18n::tr!("prefs.databases.choose").into_owned()),
 				directory,
 				pick: Pick::Directories,
 				..OpenDialog::default()
@@ -209,40 +214,40 @@ fn folder(app: &mut Tern, sec: NodeId) {
 			app.system.open_dialog_then(dialog, |app: &mut Tern, result| {
 				picked(app, Picking::Folder, &result);
 			});
-		}}><i:folder-open/>"Choose…"</button>
+		}}><i:folder-open/>{stencil_i18n::tr!("prefs.databases.choose_2")}</button>
 	);
 }
 
 /// General › Database file types: DB4S's extension manager, each type a
 /// description and its patterns, to add, remove and reorder.
 fn file_types(app: &mut Tern) {
-	let sec = section(app, "Database file types");
+	let sec = section(app, &stencil_i18n::tr!("prefs.databases.database_file_types"));
 	let ctl = actions(
 		app,
 		sec,
-		"File types",
-		"What the open and save dialogs offer before All files. Patterns are separated by spaces.",
+		&stencil_i18n::tr!("prefs.databases.file_types"),
+		&stencil_i18n::tr!("prefs.databases.what_the_open_and_save_dialogs_offer"),
 	);
 	let types = app.session.settings.sqlite.file_types.clone();
 	let ui = &mut app.ui;
-	kit::EditableList::add(ui, ctl, Icon::Plus, "Add", |app: &mut Tern| {
+	kit::EditableList::add(ui, ctl, Icon::Plus, &stencil_i18n::tr!("prefs.databases.add"), |app: &mut Tern| {
 		app.session.settings.sqlite.file_types.push(FileType {
-			description: String::from("Description"),
-			patterns:    vec![String::from("*.extension")],
+			description: stencil_i18n::tr!("prefs.databases.description").into_owned(),
+			patterns:    vec![stencil_i18n::tr!("prefs.databases.extension").into_owned()],
 		});
 		kit::refresh(app);
 		kit::save(app, At::Client);
 	});
 	let list =
-		kit::EditableList::mount(ui, sec, types.len(), "No file types: the dialogs offer all files.");
+		kit::EditableList::mount(ui, sec, types.len(), &stencil_i18n::tr!("prefs.databases.no_file_types_the_dialogs_offer_all"));
 	ui.add_class(list.root, "pf-db-list");
 	let last = types.len().saturating_sub(1);
 	for (i, t) in types.iter().enumerate() {
 		let row = list.row(ui, "pf-db-ft");
 		let r = ui!(ui, row =>
 				<div class="pf-db-ft-in">
-					<input ref=name class="pf-in" placeholder="Description" autocomplete="off" spellcheck="false"
-						aria-label="Description"
+					<input ref=name class="pf-in" placeholder={stencil_i18n::tr!("prefs.databases.description")} autocomplete="off" spellcheck="false"
+						aria-label={stencil_i18n::tr!("prefs.databases.description")}
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();
 							if let Some(t) = app.session.settings.sqlite.file_types.get_mut(i) {
@@ -250,8 +255,8 @@ fn file_types(app: &mut Tern) {
 								kit::save_soon(app, At::Client);
 							}
 						}}/>
-					<input ref=patterns class="pf-in" placeholder="*.db *.sqlite" autocomplete="off" spellcheck="false"
-						aria-label="Patterns"
+					<input ref=patterns class="pf-in" placeholder={stencil_i18n::tr!("prefs.databases.db_sqlite")} autocomplete="off" spellcheck="false"
+						aria-label={stencil_i18n::tr!("prefs.databases.patterns")}
 						on:input={move |app: &mut Tern, ev: &mut Event| {
 							let v = app.ui.input_value(ev.current).to_owned();
 							if let Some(t) = app.session.settings.sqlite.file_types.get_mut(i) {
@@ -265,21 +270,21 @@ fn file_types(app: &mut Tern) {
 			ui,
 			row,
 			Icon::ChevUp,
-			"Move up",
-			"Move up",
+			&stencil_i18n::tr!("prefs.databases.move_up"),
+			&stencil_i18n::tr!("prefs.databases.move_up"),
 			move |app: &mut Tern| move_type(app, i, i.wrapping_sub(1)),
 		);
 		let down = kit::EditableList::action(
 			ui,
 			row,
 			Icon::Chev,
-			"Move down",
-			"Move down",
+			&stencil_i18n::tr!("prefs.databases.move_down"),
+			&stencil_i18n::tr!("prefs.databases.move_down"),
 			move |app: &mut Tern| move_type(app, i, i + 1),
 		);
 		ui.set_attr(up, "disabled", i == 0);
 		ui.set_attr(down, "disabled", i == last);
-		kit::EditableList::action(ui, row, Icon::Trash, "Remove", "Remove", move |app: &mut Tern| {
+		kit::EditableList::action(ui, row, Icon::Trash, &stencil_i18n::tr!("prefs.databases.remove"), &stencil_i18n::tr!("prefs.databases.remove"), move |app: &mut Tern| {
 			let types = &mut app.session.settings.sqlite.file_types;
 			if i < types.len() {
 				types.remove(i);
@@ -304,12 +309,12 @@ fn move_type(app: &mut Tern, a: usize, b: usize) {
 
 /// Database: how databases open and what new ones get.
 fn database(app: &mut Tern) {
-	let sec = section(app, "Database");
+	let sec = section(app, &stencil_i18n::tr!("prefs.databases.database"));
 	select(
 		app,
 		sec,
-		"Default encoding",
-		"The text encoding new databases get.",
+		&stencil_i18n::tr!("prefs.databases.default_encoding"),
+		&stencil_i18n::tr!("prefs.databases.the_text_encoding_new_databases_get"),
 		&ENCODINGS.map(|e| (e, e)),
 		|s| {
 			ENCODINGS
@@ -322,24 +327,24 @@ fn database(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Foreign keys",
-		"Turn on foreign key checks when a database opens.",
+		&stencil_i18n::tr!("prefs.databases.foreign_keys"),
+		&stencil_i18n::tr!("prefs.databases.turn_on_foreign_key_checks_when_a"),
 		|s| s.sqlite.foreign_keys,
 		|s, v| s.sqlite.foreign_keys = v,
 	);
 	switch(
 		app,
 		sec,
-		"Remove line breaks in schema",
-		"The structure shows each CREATE statement on one line.",
+		&stencil_i18n::tr!("prefs.databases.remove_line_breaks_in_schema"),
+		&stencil_i18n::tr!("prefs.databases.the_structure_shows_each_create_statement_on"),
 		|s| s.sqlite.hide_line_breaks,
 		|s, v| s.sqlite.hide_line_breaks = v,
 	);
 	number(
 		app,
 		sec,
-		"Prefetch block size",
-		"Rows the data browser fetches at a time.",
+		&stencil_i18n::tr!("prefs.databases.prefetch_block_size"),
+		&stencil_i18n::tr!("prefs.databases.rows_the_data_browser_fetches_at_a"),
 		|s| s.sqlite.prefetch,
 		|s, v| s.sqlite.prefetch = v,
 		1,
@@ -348,8 +353,8 @@ fn database(app: &mut Tern) {
 	select(
 		app,
 		sec,
-		"Default field type",
-		"The type new fields get in Edit table.",
+		&stencil_i18n::tr!("prefs.databases.default_field_type"),
+		&stencil_i18n::tr!("prefs.databases.the_type_new_fields_get_in_edit"),
 		&FIELD_TYPES.map(|t| (t, t)),
 		|s| {
 			FIELD_TYPES
@@ -362,34 +367,33 @@ fn database(app: &mut Tern) {
 	stepper(
 		app,
 		sec,
-		"Structure font size",
-		"The size of the structure's text at the default font size; it scales with Tern's font size.",
+		&stencil_i18n::tr!("prefs.databases.structure_font_size"),
+		&stencil_i18n::tr!("prefs.databases.the_size_of_the_structure_s_text"),
 		|s| i64::from(s.sqlite.structure_font),
 		|s, v| s.sqlite.structure_font = font(v),
-		FONT,
+		font_steps(),
 	);
 	switch(
 		app,
 		sec,
-		"Refresh read-only databases",
-		"A database opened read-only reloads when its file changes on disk.",
+		&stencil_i18n::tr!("prefs.databases.refresh_read_only_databases"),
+		&stencil_i18n::tr!("prefs.databases.a_database_opened_read_only_reloads_when"),
 		|s| s.sqlite.watch_read_only,
 		|s, v| s.sqlite.watch_read_only = v,
 	);
 	switch(
 		app,
 		sec,
-		"Don't ask about collations",
-		"A database using a collation SQLite doesn't know gets a stand-in that sorts shorter text \
-		 first, without asking.",
+		&stencil_i18n::tr!("prefs.databases.don_t_ask_about_collations"),
+		&stencil_i18n::tr!("prefs.databases.a_database_using_a_collation_sqlite_doesn"),
 		|s| s.sqlite.dont_ask_collation,
 		|s, v| s.sqlite.dont_ask_collation = v,
 	);
 	let ctl = row(
 		app,
 		sec,
-		"SQL to run after opening",
-		"Runs on every database opened for writing, such as PRAGMA statements.",
+		&stencil_i18n::tr!("prefs.databases.sql_to_run_after_opening"),
+		&stencil_i18n::tr!("prefs.databases.runs_on_every_database_opened_for_writing"),
 	);
 	stack(app, ctl);
 	let sql = app.session.settings.sqlite.startup_sql.clone();
@@ -398,7 +402,7 @@ fn database(app: &mut Tern) {
 		stencil_kit::TextArea::default()
 			.value(sql)
 			.placeholder("PRAGMA journal_mode = WAL;")
-			.label("SQL to run after opening")
+			.label(stencil_i18n::tr!("prefs.databases.sql_to_run_after_opening"))
 			.spellcheck(false)
 			.min_rows(4)
 			.submit_policy(stencil_kit::SubmitPolicy::Never)
@@ -416,31 +420,30 @@ fn database(app: &mut Tern) {
 /// Data browser: the grid's text, limits and filters, its cells' colors,
 /// Edit Cell, and what dragging from the structure writes.
 fn browser(app: &mut Tern) {
-	let sec = section(app, "Data browser");
+	let sec = section(app, &stencil_i18n::tr!("prefs.databases.data_browser"));
 	text(
 		app,
 		sec,
-		"Font",
-		"The grid's font family. Empty uses Tern's monospace face.",
-		"Monospace",
+		&stencil_i18n::tr!("prefs.databases.font"),
+		&stencil_i18n::tr!("prefs.databases.the_grid_s_font_family_empty_uses"),
+		&stencil_i18n::tr!("prefs.databases.monospace"),
 		|s| s.sqlite.browse_font.clone(),
 		|s, v| s.sqlite.browse_font = v,
 	);
 	stepper(
 		app,
 		sec,
-		"Font size",
-		"The size of the grid's and Edit Cell's text at the default font size; it scales with the \
-		 UI font size.",
+		&stencil_i18n::tr!("prefs.databases.font_size"),
+		&stencil_i18n::tr!("prefs.databases.the_size_of_the_grid_s_and"),
 		|s| i64::from(s.sqlite.browse_font_size),
 		|s, v| s.sqlite.browse_font_size = font(v),
-		FONT,
+		font_steps(),
 	);
 	number(
 		app,
 		sec,
-		"Row limit",
-		"Most rows a table or query shows in the grid.",
+		&stencil_i18n::tr!("prefs.databases.row_limit"),
+		&stencil_i18n::tr!("prefs.databases.most_rows_a_table_or_query_shows"),
 		|s| u32::try_from(s.sqlite.rows_limit).unwrap_or(u32::MAX),
 		|s, v| s.sqlite.rows_limit = usize::try_from(v).unwrap_or(usize::MAX),
 		1,
@@ -449,8 +452,8 @@ fn browser(app: &mut Tern) {
 	number(
 		app,
 		sec,
-		"Symbol limit in cell",
-		"Characters a cell shows before it cuts its text short.",
+		&stencil_i18n::tr!("prefs.databases.symbol_limit_in_cell"),
+		&stencil_i18n::tr!("prefs.databases.characters_a_cell_shows_before_it_cuts"),
 		|s| s.sqlite.symbol_limit,
 		|s, v| s.sqlite.symbol_limit = v,
 		1,
@@ -459,8 +462,8 @@ fn browser(app: &mut Tern) {
 	number(
 		app,
 		sec,
-		"Completion threshold",
-		"Past this many rows, filters stop completing values and the grid stops summing columns.",
+		&stencil_i18n::tr!("prefs.databases.completion_threshold"),
+		&stencil_i18n::tr!("prefs.databases.past_this_many_rows_filters_stop_completing"),
 		|s| s.sqlite.complete_threshold,
 		|s, v| s.sqlite.complete_threshold = v,
 		1,
@@ -469,33 +472,33 @@ fn browser(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Show images in cells",
-		"Cells holding an image show it.",
+		&stencil_i18n::tr!("prefs.databases.show_images_in_cells"),
+		&stencil_i18n::tr!("prefs.databases.cells_holding_an_image_show_it"),
 		|s| s.sqlite.image_preview,
 		|s, v| s.sqlite.image_preview = v,
 	);
 	switch(
 		app,
 		sec,
-		"Wrap text in cells",
-		"Long text wraps onto more lines in its cell.",
+		&stencil_i18n::tr!("prefs.databases.wrap_text_in_cells"),
+		&stencil_i18n::tr!("prefs.databases.long_text_wraps_onto_more_lines_in"),
 		|s| s.sqlite.cell_word_wrap,
 		|s, v| s.sqlite.cell_word_wrap = v,
 	);
 	stepper(
 		app,
 		sec,
-		"Filter delay",
-		"How long after typing stops a filter applies.",
+		&stencil_i18n::tr!("prefs.databases.filter_delay"),
+		&stencil_i18n::tr!("prefs.databases.how_long_after_typing_stops_a_filter"),
 		|s| i64::from(s.sqlite.filter_delay_ms),
 		|s, v| s.sqlite.filter_delay_ms = u32::try_from(v).unwrap_or(0),
-		Steps { min: 0, max: 5_000, step: 50, unit: "ms", zero: None },
+		Steps::new(0, 5_000, 50).unit(stencil_i18n::tr!("prefs.units.ms")),
 	);
 	text(
 		app,
 		sec,
-		"Escape character",
-		"Put before % or _ in a filter to match it literally.",
+		&stencil_i18n::tr!("prefs.databases.escape_character"),
+		&stencil_i18n::tr!("prefs.databases.put_before_or_in_a_filter_to"),
 		"\\",
 		|s| s.sqlite.filter_escape.clone(),
 		|s, v| s.sqlite.filter_escape = v,
@@ -503,104 +506,104 @@ fn browser(app: &mut Tern) {
 	text(
 		app,
 		sec,
-		"NULL text",
-		"What cells holding NULL read.",
-		"NULL",
+		&stencil_i18n::tr!("prefs.databases.null_text"),
+		&stencil_i18n::tr!("prefs.databases.what_cells_holding_null_read"),
+		&stencil_i18n::tr!("prefs.databases.null"),
 		|s| s.sqlite.null_text.clone(),
 		|s, v| s.sqlite.null_text = v,
 	);
 	text(
 		app,
 		sec,
-		"BLOB text",
-		"What cells holding binary data read.",
-		"BLOB",
+		&stencil_i18n::tr!("prefs.databases.blob_text"),
+		&stencil_i18n::tr!("prefs.databases.what_cells_holding_binary_data_read"),
+		&stencil_i18n::tr!("prefs.databases.blob"),
 		|s| s.sqlite.blob_text.clone(),
 		|s, v| s.sqlite.blob_text = v,
 	);
 
-	let sec = section(app, "Cell colors");
-	colors(app, sec, "NULL cells", [
+	let sec = section(app, &stencil_i18n::tr!("prefs.databases.cell_colors"));
+	colors(app, sec, ("prefs.databases.null_cells", "prefs.databases.null_cells_about"), [
 		(|s| s.sqlite.null_colors.fg.clone(), |s, v| s.sqlite.null_colors.fg = v),
 		(|s| s.sqlite.null_colors.bg.clone(), |s, v| s.sqlite.null_colors.bg = v),
 	]);
-	colors(app, sec, "BLOB cells", [
+	colors(app, sec, ("prefs.databases.blob_cells", "prefs.databases.blob_cells_about"), [
 		(|s| s.sqlite.blob_colors.fg.clone(), |s, v| s.sqlite.blob_colors.fg = v),
 		(|s| s.sqlite.blob_colors.bg.clone(), |s, v| s.sqlite.blob_colors.bg = v),
 	]);
-	colors(app, sec, "Regular cells", [
+	colors(app, sec, ("prefs.databases.regular_cells", "prefs.databases.regular_cells_about"), [
 		(|s| s.sqlite.regular_colors.fg.clone(), |s, v| s.sqlite.regular_colors.fg = v),
 		(|s| s.sqlite.regular_colors.bg.clone(), |s, v| s.sqlite.regular_colors.bg = v),
 	]);
-	colors(app, sec, "Formatted cells", [
+	colors(app, sec, ("prefs.databases.formatted_cells", "prefs.databases.formatted_cells_about"), [
 		(|s| s.sqlite.formatted_colors.fg.clone(), |s, v| s.sqlite.formatted_colors.fg = v),
 		(|s| s.sqlite.formatted_colors.bg.clone(), |s, v| s.sqlite.formatted_colors.bg = v),
 	]);
 
-	let sec = section(app, "Edit cell");
+	let sec = section(app, &stencil_i18n::tr!("prefs.databases.edit_cell"));
 	switch(
 		app,
 		sec,
-		"Compact indent",
-		"JSON and XML indent with fewer spaces.",
+		&stencil_i18n::tr!("prefs.databases.compact_indent"),
+		&stencil_i18n::tr!("prefs.databases.json_and_xml_indent_with_fewer_spaces"),
 		|s| s.sqlite.indent_compact,
 		|s, v| s.sqlite.indent_compact = v,
 	);
 	switch(
 		app,
 		sec,
-		"Sort JSON keys",
-		"Formatting JSON orders each object's keys.",
+		&stencil_i18n::tr!("prefs.databases.sort_json_keys"),
+		&stencil_i18n::tr!("prefs.databases.formatting_json_orders_each_object_s_keys"),
 		|s| s.sqlite.sort_keys,
 		|s, v| s.sqlite.sort_keys = v,
 	);
 	switch(
 		app,
 		sec,
-		"Switch mode automatically",
-		"The editor picks text, JSON, XML or image to suit the cell.",
+		&stencil_i18n::tr!("prefs.databases.switch_mode_automatically"),
+		&stencil_i18n::tr!("prefs.databases.the_editor_picks_text_json_xml_or"),
 		|s| s.sqlite.auto_switch_mode,
 		|s, v| s.sqlite.auto_switch_mode = v,
 	);
 	switch(
 		app,
 		sec,
-		"Wrap text",
-		"Long lines wrap in the cell editor.",
+		&stencil_i18n::tr!("prefs.databases.wrap_text"),
+		&stencil_i18n::tr!("prefs.databases.long_lines_wrap_in_the_cell_editor"),
 		|s| s.sqlite.editor_word_wrap,
 		|s, v| s.sqlite.editor_word_wrap = v,
 	);
 
-	let sec = section(app, "Dragging from the structure");
+	let sec = section(app, &stencil_i18n::tr!("prefs.databases.dragging_from_the_structure"));
 	switch(
 		app,
 		sec,
-		"Write a SELECT",
-		"Dropping a table or its columns writes a query of them.",
+		&stencil_i18n::tr!("prefs.databases.write_a_select"),
+		&stencil_i18n::tr!("prefs.databases.dropping_a_table_or_its_columns_writes"),
 		|s| s.sqlite.drop.select_query,
 		|s, v| s.sqlite.drop.select_query = v,
 	);
 	switch(
 		app,
 		sec,
-		"Write an INSERT",
-		"Dropping writes an INSERT of them.",
+		&stencil_i18n::tr!("prefs.databases.write_an_insert"),
+		&stencil_i18n::tr!("prefs.databases.dropping_writes_an_insert_of_them"),
 		|s| s.sqlite.drop.insert,
 		|s, v| s.sqlite.drop.insert = v,
 	);
 	switch(
 		app,
 		sec,
-		"Qualified names",
-		"Names come with their schema: main.users.",
+		&stencil_i18n::tr!("prefs.databases.qualified_names"),
+		&stencil_i18n::tr!("prefs.databases.names_come_with_their_schema_main_users"),
 		|s| s.sqlite.drop.qualified,
 		|s, v| s.sqlite.drop.qualified = v,
 	);
 	switch(
 		app,
 		sec,
-		"Quoted names",
-		"Names come quoted as the SQL page's identifier quotes say.",
+		&stencil_i18n::tr!("prefs.databases.quoted_names"),
+		&stencil_i18n::tr!("prefs.databases.names_come_quoted_as_the_sql_page"),
 		|s| s.sqlite.drop.quoted,
 		|s, v| s.sqlite.drop.quoted = v,
 	);
@@ -609,109 +612,113 @@ fn browser(app: &mut Tern) {
 /// SQL: the editor's text, indenting and wrapping, quoting, completion and
 /// layout.
 fn sql(app: &mut Tern) {
-	let sec = section(app, "SQL editor");
+	let sec = section(app, &stencil_i18n::tr!("prefs.databases.sql_editor"));
 	text(
 		app,
 		sec,
-		"Font",
-		"The SQL editor's font family. Empty uses Tern's monospace face.",
-		"Monospace",
+		&stencil_i18n::tr!("prefs.databases.font"),
+		&stencil_i18n::tr!("prefs.databases.the_sql_editor_s_font_family_empty"),
+		&stencil_i18n::tr!("prefs.databases.monospace"),
 		|s| s.sqlite.editor_font.clone(),
 		|s, v| s.sqlite.editor_font = v,
 	);
 	stepper(
 		app,
 		sec,
-		"Font size",
-		"The size of the SQL editor's text at the default font size; it scales with the UI font \
-		 size.",
+		&stencil_i18n::tr!("prefs.databases.font_size"),
+		&stencil_i18n::tr!("prefs.databases.the_size_of_the_sql_editor_s"),
 		|s| i64::from(s.sqlite.editor_font_size),
 		|s, v| s.sqlite.editor_font_size = font(v),
-		FONT,
+		font_steps(),
 	);
 	stepper(
 		app,
 		sec,
-		"Results font size",
-		"The size of query messages and the SQL Log at the default font size; it scales with Tern's \
-		 font size.",
+		&stencil_i18n::tr!("prefs.databases.results_font_size"),
+		&stencil_i18n::tr!("prefs.databases.the_size_of_query_messages_and_the"),
 		|s| i64::from(s.sqlite.results_font_size),
 		|s, v| s.sqlite.results_font_size = font(v),
-		FONT,
+		font_steps(),
 	);
 	stepper(
 		app,
 		sec,
-		"Tab size",
-		"Columns per tab stop.",
+		&stencil_i18n::tr!("prefs.databases.tab_size"),
+		&stencil_i18n::tr!("prefs.databases.columns_per_tab_stop"),
 		|s| i64::from(s.sqlite.tab_size),
 		|s, v| s.sqlite.tab_size = u8::try_from(v).unwrap_or(4),
-		Steps { min: 1, max: 16, step: 1, unit: "", zero: None },
+		Steps::new(1, 16, 1),
 	);
 	switch(
 		app,
 		sec,
-		"Indent with tabs",
-		"Tab inserts a tab. Off, it inserts spaces.",
+		&stencil_i18n::tr!("prefs.databases.indent_with_tabs"),
+		&stencil_i18n::tr!("prefs.databases.tab_inserts_a_tab_off_it_inserts"),
 		|s| s.sqlite.indent_tabs,
 		|s, v| s.sqlite.indent_tabs = v,
 	);
+	let labels = Wrap::ALL.map(Wrap::localized_label);
+	let wraps = std::array::from_fn::<_, { Wrap::ALL.len() }, _>(|i| {
+		(Wrap::ALL[i], labels[i].as_ref())
+	});
 	select(
 		app,
 		sec,
-		"Wrap lines",
-		"How long lines in the SQL editor wrap.",
-		&Wrap::ALL.map(|w| (w, w.label())),
+		&stencil_i18n::tr!("prefs.databases.wrap_lines"),
+		&stencil_i18n::tr!("prefs.databases.how_long_lines_in_the_sql_editor"),
+		&wraps,
 		|s| s.sqlite.wrap,
 		|s, v| s.sqlite.wrap = v,
 	);
+	let labels = Quotes::ALL.map(quotes_label);
+	let options = std::array::from_fn::<_, 3, _>(|i| (Quotes::ALL[i], labels[i].as_ref()));
 	select(
 		app,
 		sec,
-		"Identifier quotes",
-		"How generated SQL quotes table and column names.",
-		&Quotes::ALL.map(|q| (q, quotes_label(q))),
+		&stencil_i18n::tr!("prefs.databases.identifier_quotes"),
+		&stencil_i18n::tr!("prefs.databases.how_generated_sql_quotes_table_and_column"),
+		&options,
 		|s| s.sqlite.quotes,
 		|s, v| s.sqlite.quotes = v,
 	);
 	switch(
 		app,
 		sec,
-		"Code completion",
-		"The editor completes keywords, tables and columns as you type.",
+		&stencil_i18n::tr!("prefs.databases.code_completion"),
+		&stencil_i18n::tr!("prefs.databases.the_editor_completes_keywords_tables_and_columns"),
 		|s| s.sqlite.completion,
 		|s, v| s.sqlite.completion = v,
 	);
 	segmented(
 		app,
 		sec,
-		"Keyword case",
-		"How completion writes keywords.",
-		&[(KeywordCase::Upper, "SELECT"), (KeywordCase::Lower, "select")],
+		&stencil_i18n::tr!("prefs.databases.keyword_case"),
+		&stencil_i18n::tr!("prefs.databases.how_completion_writes_keywords"),
+		&[(KeywordCase::Upper, &stencil_i18n::tr!("prefs.databases.select")), (KeywordCase::Lower, "select")],
 		|s| s.sqlite.keyword_case,
 		|s, v| s.sqlite.keyword_case = v,
 	);
 	switch(
 		app,
 		sec,
-		"Error indicators",
-		"The editor marks the statement that failed.",
+		&stencil_i18n::tr!("prefs.databases.error_indicators"),
+		&stencil_i18n::tr!("prefs.databases.the_editor_marks_the_statement_that_failed"),
 		|s| s.sqlite.error_indicators,
 		|s, v| s.sqlite.error_indicators = v,
 	);
 	switch(
 		app,
 		sec,
-		"Side-by-side results",
-		"The editor and its results sit side by side. Off, results go below.",
+		&stencil_i18n::tr!("prefs.databases.side_by_side_results"),
+		&stencil_i18n::tr!("prefs.databases.the_editor_and_its_results_sit_side"),
 		|s| s.sqlite.horizontal_tiling,
 		|s, v| s.sqlite.horizontal_tiling = v,
 	);
 	switch(
 		app,
 		sec,
-		"Close buttons on tabs",
-		"SQL tabs show a close button.",
+		&stencil_i18n::tr!("prefs.databases.close_buttons_on_tabs"),
+		&stencil_i18n::tr!("prefs.databases.sql_tabs_show_a_close_button"),
 		|s| s.sqlite.close_buttons,
 		|s, v| s.sqlite.close_buttons = v,
 	);
@@ -720,17 +727,17 @@ fn sql(app: &mut Tern) {
 /// Extensions: the libraries every database loads, `REGEXP`, and
 /// `load_extension()`.
 fn extensions(app: &mut Tern) {
-	let sec = section(app, "Extensions");
-	let ctl = actions(app, sec, "Extensions", "Libraries loaded into every database opened.");
+	let sec = section(app, &stencil_i18n::tr!("prefs.databases.extensions"));
+	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.databases.extensions"), &stencil_i18n::tr!("prefs.databases.libraries_loaded_into_every_database_opened"));
 	let paths = app.session.settings.sqlite.extensions.clone();
 	let ui = &mut app.ui;
 	kit::EditableList::add(ui, ctl, Icon::Plus, "Add…", |app: &mut Tern| {
 		let dialog = OpenDialog {
-			title: Some(String::from("Add extensions")),
-			button: Some(String::from("Add")),
+			title: Some(stencil_i18n::tr!("prefs.databases.add_extensions").into_owned()),
+			button: Some(stencil_i18n::tr!("prefs.databases.add").into_owned()),
 			multiple: true,
 			filters: vec![FileFilter {
-				name:       String::from("SQLite extensions"),
+				name:       stencil_i18n::tr!("prefs.databases.sqlite_extensions").into_owned(),
 				extensions: ["dylib", "so", "dll"].map(String::from).to_vec(),
 			}],
 			..OpenDialog::default()
@@ -744,7 +751,7 @@ fn extensions(app: &mut Tern) {
 		ui,
 		sec,
 		paths.len(),
-		"No extensions: databases open with SQLite's built-in functions.",
+		&stencil_i18n::tr!("prefs.databases.no_extensions_databases_open_with_sqlite_s"),
 	);
 	ui.add_class(list.root, "pf-db-list");
 	for (i, path) in paths.into_iter().enumerate() {
@@ -763,16 +770,16 @@ fn extensions(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Disable REGEXP",
-		"Databases get no REGEXP function, so an extension can bring its own.",
+		&stencil_i18n::tr!("prefs.databases.disable_regexp"),
+		&stencil_i18n::tr!("prefs.databases.databases_get_no_regexp_function_so_an"),
 		|s| s.sqlite.disable_regex,
 		|s, v| s.sqlite.disable_regex = v,
 	);
 	switch(
 		app,
 		sec,
-		"Allow load_extension from SQL",
-		"SQL may load extension libraries itself. Only turn on for databases you trust.",
+		&stencil_i18n::tr!("prefs.databases.allow_load_extension_from_sql"),
+		&stencil_i18n::tr!("prefs.databases.sql_may_load_extension_libraries_itself_only"),
 		|s| s.sqlite.load_extension,
 		|s, v| s.sqlite.load_extension = v,
 	);
@@ -905,31 +912,28 @@ type ColorField = (Get<Tern, Option<String>>, Set<Tern, Option<String>>);
 
 /// A cell kind's text and background colors, each a `#rrggbb` field with
 /// its swatch; empty keeps the theme's.
-fn colors(app: &mut Tern, sec: NodeId, label: &str, fields: [ColorField; 2]) {
+fn colors(app: &mut Tern, sec: NodeId, (label, about): (&str, &str), fields: [ColorField; 2]) {
+	let label = stencil_i18n::tr!(label);
 	if super::super::phone::on(app) {
-		phone_colors(app, sec, label, fields);
+		let about = stencil_i18n::tr!(about);
+		phone_colors(app, sec, &label, &about, fields);
 		return;
 	}
-	let ctl = row(app, sec, label, "Text and background, as #rrggbb. Empty keeps the theme's.");
+	let ctl = row(app, sec, &label, &stencil_i18n::tr!("prefs.databases.text_and_background_as_rrggbb_empty_keeps"));
 	stack(app, ctl);
-	for ((get, set), what) in fields.into_iter().zip(["Text", "Background"]) {
-		color(app, ctl, &format!("{label} {}", what.to_lowercase()), what, get, set);
+	for ((get, set), what) in fields.into_iter().zip(color_parts()) {
+		color(app, ctl, &color_label(&label, &what), &what, get, set);
 	}
 }
 
 /// The phone's row for a cell kind's colors: a swatch of its text on its
 /// background, its name, what it colors and the text's hex (else Theme);
 /// a tap opens the editor under it (the `#rrggbb` fields).
-fn phone_colors(app: &mut Tern, sec: NodeId, label: &str, fields: [ColorField; 2]) {
-	let about = match label {
-		"NULL cells" => "Cells holding NULL",
-		"BLOB cells" => "Binary data cells",
-		"Regular cells" => "Every other cell",
-		_ => "Cells a display format changes",
-	};
+fn phone_colors(app: &mut Tern, sec: NodeId, label: &str, about: &str, fields: [ColorField; 2]) {
+	let group = stencil_i18n::tr!("prefs.databases.cell_type_colors", label = label);
 	let ui = &mut app.ui;
 	let r = ui!(ui, sec =>
-		<div class="pf-db-crow" data-q={format!("{label} colors {about}").to_lowercase()}>
+		<div class="pf-db-crow" data-q={format!("{group} {about}").to_lowercase()}>
 			<button ref=head class="pf-db-chead tp-press" aria-expanded="false"
 				on:click={|app: &mut Tern, ev: &mut Event| {
 					let open = app.ui.attr(ev.current, "aria-expanded").and_then(|v| v.text())
@@ -940,7 +944,7 @@ fn phone_colors(app: &mut Tern, sec: NodeId, label: &str, fields: [ColorField; 2
 					}
 					app.render();
 				}}>
-				<i ref=sw class="pf-db-big" aria-hidden="true">"Aa"</i>
+				<i ref=sw class="pf-db-big" aria-hidden="true">{stencil_i18n::tr!("prefs.databases.aa")}</i>
 				<span class="tx">
 					<span class="t">{label.to_owned()}</span>
 					<span class="d">{about}</span>
@@ -948,7 +952,7 @@ fn phone_colors(app: &mut Tern, sec: NodeId, label: &str, fields: [ColorField; 2
 				<span ref=hex class="hex"/>
 				<i:chev-r/>
 			</button>
-			<div ref=ed class="pf-db-ced" role="group" aria-label={format!("{label} colors")}/>
+			<div ref=ed class="pf-db-ced" role="group" aria-label={group}/>
 		</div>
 	);
 	let (sw, hex) = (r.sw, r.hex);
@@ -967,17 +971,31 @@ fn phone_colors(app: &mut Tern, sec: NodeId, label: &str, fields: [ColorField; 2
 		ui.toggle_class(sw, "none", f.is_none() && b.is_none());
 		let shown = f
 			.or(b)
-			.map_or_else(|| String::from("Theme"), |c| c.to_uppercase());
+			.map_or_else(|| stencil_i18n::tr!("prefs.databases.theme").into_owned(), |c| c.to_uppercase());
 		ui.set_text(hex, &shown);
 	};
 	paint(app);
-	for ((get, set), what) in fields.into_iter().zip(["Text", "Background"]) {
-		let field =
-			ui!(&mut app.ui, r.ed => <label class="pf-db-cf"><span class="pf-db-cl">{what}</span></label>).root;
-		color(app, field, &format!("{label} {}", what.to_lowercase()), "Theme", get, set);
+	let theme = stencil_i18n::tr!("prefs.databases.theme");
+	for ((get, set), what) in fields.into_iter().zip(color_parts()) {
+		let field = ui!(&mut app.ui, r.ed =>
+			<label class="pf-db-cf"><span class="pf-db-cl">{what.as_ref()}</span></label>
+		)
+		.root;
+		color(app, field, &color_label(label, &what), &theme, get, set);
 	}
 	app.ui
 		.on(r.ed, EventKind::Input, move |app: &mut Tern, _: &mut Event| paint(app));
+}
+
+fn color_parts() -> [std::borrow::Cow<'static, str>; 2] {
+	[
+		stencil_i18n::tr!("prefs.databases.color_text"),
+		stencil_i18n::tr!("prefs.databases.color_background"),
+	]
+}
+
+fn color_label(label: &str, part: &str) -> String {
+	stencil_i18n::tr!("prefs.databases.cell_color_label", label = label, part = part.to_lowercase())
 }
 
 /// A `#rrggbb` field with its swatch under `parent`.

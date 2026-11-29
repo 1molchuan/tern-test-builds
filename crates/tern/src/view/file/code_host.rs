@@ -344,8 +344,8 @@ impl CodeHost for Tern {
 		stencil_kit::toast_level(
 			&mut self.ui,
 			stencil_kit::ToastLevel::Info,
-			&format!("{name} is read-only"),
-			"Save As… to keep changes  ⌥⇧⌘S",
+			&stencil_i18n::tr!("files_carly.file_code_host.name_is_read_only", name = stencil_i18n::Arg::display(&name)),
+			&stencil_i18n::tr!("files_carly.file_code_host.save_as_to_keep_changes_s"),
 		);
 	}
 }

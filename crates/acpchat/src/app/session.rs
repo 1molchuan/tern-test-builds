@@ -129,9 +129,9 @@ impl App {
 			return picker;
 		}
 		let note = if self.launch.agent.id == CLAUDE {
-			"This deletes its transcript."
+			stencil_i18n::tr!("app_session.this_deletes_its_transcript")
 		} else {
-			""
+			std::borrow::Cow::Borrowed("")
 		};
 		picker.deletable(note)
 	}
@@ -160,7 +160,7 @@ impl App {
 				} else {
 					self.transcript.notice(
 						Tone::Warning,
-						format!("{} can't fork sessions; this is a new one", self.name()),
+						stencil_i18n::tr!("app_session.can_t_fork_sessions_this_is_a_new_one", agent = self.name()),
 					);
 					self.new_session();
 				}
@@ -220,11 +220,7 @@ impl App {
 			self.session.noticed.mcp = true;
 			self.transcript.notice(
 				Tone::Info,
-				format!(
-					"{} can't reach these MCP servers' transports; left out: {}",
-					self.launch.agent.name,
-					left_out.join(", ")
-				),
+				stencil_i18n::tr!("app_session.mcp_excluded", agent = self.name(), servers = left_out.join(", ")),
 			);
 		}
 		if !add_dirs.is_empty() && !self.session.noticed.dirs {
@@ -232,16 +228,13 @@ impl App {
 				self.session.noticed.dirs = true;
 				self.transcript.notice(
 					Tone::Info,
-					format!(
-						"{} doesn't take extra directories; --add-dir is ignored",
-						self.launch.agent.name
-					),
+					stencil_i18n::tr!("app_session.no_extra_dirs", agent = self.name()),
 				);
 			} else if !unusable.is_empty() {
 				self.session.noticed.dirs = true;
 				self.transcript.notice(
 					Tone::Warning,
-					format!("Not an existing absolute directory, left out: {}", unusable.join(", ")),
+					stencil_i18n::tr!("app_session.not_an_existing_absolute_directory_left_out", paths = unusable.join(", ")),
 				);
 			}
 		}
@@ -284,7 +277,7 @@ impl App {
 		} else {
 			self.transcript.notice(
 				Tone::Warning,
-				format!("{} can't reopen sessions; this is a new one", self.name()),
+				stencil_i18n::tr!("app_session.can_t_reopen_sessions_this_is_a_new_one", agent = self.name()),
 			);
 			self.new_session();
 		}
@@ -456,7 +449,7 @@ impl App {
 			(None, None) => {
 				self
 					.transcript
-					.notice(Tone::Warning, format!("{} has no model named {model}", self.name()));
+					.notice(Tone::Warning, stencil_i18n::tr!("app_session.has_no_model_named", agent = self.name(), model = model));
 			},
 		}
 	}
@@ -506,7 +499,7 @@ impl App {
 			None => {
 				self
 					.transcript
-					.notice(Tone::Warning, format!("{} has no mode named {mode}", self.name()));
+					.notice(Tone::Warning, stencil_i18n::tr!("app_session.has_no_mode_named", agent = self.name(), mode = mode));
 			},
 		}
 	}

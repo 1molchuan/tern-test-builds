@@ -173,13 +173,19 @@ impl Source for Host {
 			let data = GlobalLock(memory).cast::<u16>();
 			if data.is_null() {
 				let _ = GlobalFree(Some(memory));
-				return Err(Failure::new(FailureKind::Other, "Cannot write to the clipboard"));
+				return Err(Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!("windows.clipboard_write"),
+				));
 			}
 			std::ptr::copy_nonoverlapping(units.as_ptr(), data, units.len());
 			let _ = GlobalUnlock(memory);
 			let Some(open) = Opened::open() else {
 				let _ = GlobalFree(Some(memory));
-				return Err(Failure::new(FailureKind::Other, "Another app is holding the clipboard"));
+				return Err(Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!("windows.clipboard_held"),
+				));
 			};
 			let set = EmptyClipboard()
 				.and_then(|()| SetClipboardData(u32::from(CF_UNICODETEXT.0), Some(HANDLE(memory.0))));
@@ -224,7 +230,13 @@ impl Drop for Opened {
 
 /// The clipboard refused text.
 fn clipboard_failure(error: &windows::core::Error) -> Failure {
-	Failure::new(FailureKind::Other, format!("Cannot write to the clipboard: {error}"))
+	Failure::new(
+		FailureKind::Other,
+		stencil_i18n::tr!(
+			"windows.clipboard_write_error",
+			error = stencil_i18n::Arg::display(&error)
+		),
+	)
 }
 
 /// A mouse input.
@@ -273,12 +285,11 @@ fn send(inputs: &[INPUT]) -> Result<(), Failure> {
 	if sent == 0 || error == ERROR_ACCESS_DENIED {
 		return Err(Failure::new(
 			FailureKind::InputPermission,
-			"Windows blocked the input: a window running as administrator (or a UAC prompt, or the \
-			 lock screen) has focus, and Tern is not running as administrator",
+			stencil_i18n::tr!("windows.input_blocked"),
 		));
 	}
 	Err(Failure::new(
 		FailureKind::Other,
-		format!("Windows took {sent} of {} input events (error {})", inputs.len(), error.0),
+		stencil_i18n::tr!("windows.input_partial", sent = sent, total = inputs.len(), code = error.0),
 	))
 }

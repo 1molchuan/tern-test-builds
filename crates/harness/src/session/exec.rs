@@ -195,6 +195,16 @@ impl<A: Harness> Session<A> {
 				self.frame();
 			},
 			Op::Appearance(dark) => self.set_media(|m| m.dark = *dark),
+			Op::Locale(tag) => {
+				let locale = scenario::locale_override(tag).map_err(|err| err.to_string())?;
+				stencil_i18n::set_harness_locale(locale);
+				for hosted in &mut self.docs {
+					hosted.pane.get(&mut self.app).locale_changed();
+					hosted.slot.frame_state.invalidate();
+				}
+				self.pacing.wants = true;
+				self.frame();
+			},
 			Op::ReduceMotion(on) => self.set_media(|m| m.reduce_motion = *on),
 			Op::Battery(on) => {
 				self.media.battery = *on;
@@ -244,7 +254,11 @@ impl<A: Harness> Session<A> {
 			Op::Target(name) => {
 				self.target = self
 					.shown(name)
-					.ok_or_else(|| format!("no document `{name}` (have {})", self.names()))?;
+					.ok_or_else(|| stencil_i18n::tr!(
+						"session.doc_not_found",
+						name = name,
+						documents = self.names(),
+					))?;
 			},
 			Op::Menu(id) => {
 				tracing::debug!(%id, "menu action");
@@ -261,14 +275,14 @@ impl<A: Harness> Session<A> {
 						self.dismiss_popup();
 						self.target().menu_action(id);
 					},
-					None => return Err(format!("no enabled menu item `{id}`")),
+					None => return Err(stencil_i18n::tr!("control.menu_item_missing", id = id)),
 				}
 				self.pacing.wants = true;
 				self.frame();
 			},
 			Op::MenuClose => {
 				if !self.dismiss_popup() {
-					return Err("menu-close: no open context menu".to_owned());
+					return Err(stencil_i18n::tr!("control.close_menu_missing").into_owned());
 				}
 			},
 			Op::A11y { action, selector, data } => {
@@ -276,7 +290,10 @@ impl<A: Harness> Session<A> {
 				let performed = self.a11y(&request);
 				self.frame();
 				if !performed {
-					return Err(format!("{op}: not performed (not exposed, or no such action)"));
+					return Err(stencil_i18n::tr!(
+						"control.a11y_not_performed",
+						command = op.to_string(),
+					));
 				}
 			},
 			Op::Drop { target, data, op, hold } => {
@@ -284,7 +301,7 @@ impl<A: Harness> Session<A> {
 			},
 			Op::DragEnd(op) => {
 				if self.target().doc().input().drag_out().is_none() {
-					return Err("drag-end: no drag out of the window in progress".to_owned());
+					return Err(stencil_i18n::tr!("control.no_drag").into_owned());
 				}
 				// The release the system's drag loop swallowed, as the hosts
 				// deliver it.
@@ -422,19 +439,19 @@ impl<A: Harness> Session<A> {
 				.as_ref()
 				.map(Perf::summary)
 				.map(Some)
-				.ok_or_else(|| "perf: timing is off (`perf on`)".to_owned()),
+				.ok_or_else(|| stencil_i18n::tr!("control.perf_off").into_owned()),
 			Control::Perf(PerfCmd::Mark) => match &mut self.profile.perf {
 				Some(perf) => {
 					perf.mark();
 					Ok(None)
 				},
-				None => Err("perf: timing is off (`perf on`)".to_owned()),
+				None => Err(stencil_i18n::tr!("control.perf_off").into_owned()),
 			},
 			Control::Perf(PerfCmd::Since) => self
 				.profile
 				.perf
 				.as_ref()
-				.ok_or_else(|| "perf: timing is off (`perf on`)".to_owned())
+				.ok_or_else(|| stencil_i18n::tr!("control.perf_off").into_owned())
 				.and_then(Perf::since)
 				.map(Some),
 			Control::Perf(cmd) => {

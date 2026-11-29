@@ -50,13 +50,13 @@ pub enum Progress {
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
 	/// Neither npm (with node) nor bun is on `PATH`.
-	#[error("Node.js (npm) or Bun is needed to install {package}")]
+	#[error("{}", stencil_i18n::tr!("error.runner_needed", package = package.as_str()))]
 	NoRunner {
 		/// The npm package.
 		package: String,
 	},
 	/// npm or bun failed.
-	#[error("Installing the adapter failed ({status}):\n{output}")]
+	#[error("{}", stencil_i18n::tr!("error.install_failed", status = status.to_string(), output = output.as_str()))]
 	Npm {
 		/// How it exited.
 		status: ExitStatus,
@@ -64,7 +64,7 @@ pub enum InstallError {
 		output: String,
 	},
 	/// The agent has no adapter for Tern to install.
-	#[error("{name} has no adapter to install")]
+	#[error("{}", stencil_i18n::tr!("error.no_adapter", name = name.as_str()))]
 	Unsupported {
 		/// The agent's name.
 		name: String,
@@ -172,14 +172,14 @@ fn npm(
 	} else {
 		return Err(InstallError::NoRunner { package: package.to_owned() });
 	};
-	progress(Progress::Step(format!("Installing {spec}")));
+	progress(Progress::Step(stencil_i18n::tr!("install.progress", package = spec.as_str())));
 	command.env("PATH", path).current_dir(dir);
 	let (status, output) = run(command, progress)?;
 	if !status.success() {
 		return Err(InstallError::Npm { status, output });
 	}
 	let bin = bin_of(&dir.join("node_modules").join(package), package).ok_or_else(|| {
-		io::Error::new(io::ErrorKind::InvalidData, format!("{package} has no bin to run"))
+		io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!("error.missing_bin", package = package))
 	})?;
 	Ok(Installed {
 		version: version.to_owned(),

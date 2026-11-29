@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "jumlah deskriptor yang diterima melebihi {limit}"
+send_invalid = "pengiriman deskriptor memerlukan minimal 1 byte dan dibatasi hingga {limit} deskriptor"
+
+[permissions]
+group = "dapat ditulis oleh grup {gid}, yang juga beranggotakan pengguna lain"
+others = "dapat ditulis oleh pengguna lain"
+owner = "dimiliki oleh UID {uid}, bukan pengguna ini maupun root"
+
+[watch]
+nul = "jalur berisi byte NUL"
+operation = "{operation} gagal"
+root_encoding = "jalur root tidak menggunakan pengodean {encoding}"

@@ -1,0 +1,62 @@
+[bundle]
+executable = "Ties {path} nėra vykdomojo failo"
+helper = "Reikia nurodyti {helper} vykdomąjį failą: --helper PATH"
+icon = "Dokumento piktograma {path}: {error}"
+not_a_bundle = "{path} yra, bet tai ne programos paketas"
+not_a_file = "Tai ne failas"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} nepriima argumentų"
+associate_done = "{app}: {done} {name} ({id}) šiam naudotojui:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  aplankai"
+associate_handler = "  numatytoji {scheme}:// apdorojimo programa: {answer}"
+associate_nothing = "{app}: nėra kam taikyti komandos {verb}"
+associate_terminal = "  terminalo emuliatorius"
+associate_unavailable = "{verb}: programa sukompiliuota be funkcijos `associations`"
+bundle_argument = "bundle: netikėtas argumentas {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: nepavyko rasti šio vykdomojo failo: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: programos piktograma įterpiama tik į macOS versijas; .icns failą nurodykite naudodami --icns FILE"
+bundle_macos_only = "bundle: programos pakete turi būti macOS vykdomasis failas; jį nurodykite naudodami --exe PATH"
+bundle_written = "{app}: įrašyta į {path} ({id} {version})"
+current_handler = "ši programa"
+failure = "{app}: {error}"
+help_arguments = "help nepriima argumentų; pateikta: {arguments}"
+missing_flag_value = "Parinkčiai {flag} reikia reikšmės"
+other_handler = "kita programa (arba jokios)"
+registered = "užregistruota"
+unregistered = "išregistruota"
+usage = "Naudojimas: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
+usage_failure = "{name}: {msg}\nŽr. `{name} {topic}`"
+
+[control]
+no_channel = "{line}: šis langas neturi valdymo kanalo"
+no_extension = "Šiame lange joks plėtinys nevykdo komandos `{set}`"
+no_other_window = "Šiame pagrindiniame kompiuteryje nėra kito lango"
+unknown_extension_command = "{head}: tai ne šio plėtinio komanda"
+
+[gpu]
+preference = "STENCIL_GPU={value}: turi būti `high-performance`, `low-power` arba `cpu`"
+rendering_on = "stencil-window: vaizdas atvaizduojamas naudojant {gpu}"
+timestamps_unavailable = "stencil-window: GPU laiko žymos nepasiekiamos; pateikiami tik CPU duomenys"
+unavailable = "GPU nepasiekiamas: {error}"
+
+[grammar]
+argument_missing = "{command}: trūksta argumento"
+arity = "{command}: reikiamas argumentų skaičius – {n}, gauta – {count}"
+bad_number = "{command}: netinkamas skaičius {text}"
+expected_alternatives = "Turi būti {rest} arba {last}"
+expected_nothing = "Nieko neturi būti"
+expected_number = "{command}: laukui {what} reikia skaičiaus, gauta: {got}"
+expected_one = "Turi būti {last}"
+expected_switch = "{command}: turi būti on|off, gauta: {value}"
+invalid_argument = "{command}<{name}>: {error} (gauta: {text})"
+nothing = "nieko"
+unterminated_string = "Neužbaigta eilutė"
+
+[hung_gpu]
+invalid_list = "`hung` nėra sąrašas"
+invalid_name = "Tai ne pavadinimas"

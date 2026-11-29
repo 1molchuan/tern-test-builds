@@ -87,12 +87,12 @@ impl Roster {
 	/// The action bar: Open, Stop for a stoppable selection, Close.
 	fn actions(&self) -> Value {
 		let mut actions = vec![
-			json!({"id": "open", "keys": ["enter"], "label": "Open transcript", "primary": true}),
+			json!({"id": "open", "keys": ["enter"], "label": stencil_i18n::tr!("overlays_roster.open_transcript").into_owned(), "primary": true}),
 		];
 		if self.stoppable().is_some() {
-			actions.push(json!({"id": "stop", "keys": ["x"], "label": "Stop"}));
+			actions.push(json!({"id": "stop", "keys": ["x"], "label": stencil_i18n::tr!("overlays_roster.stop").into_owned()}));
 		}
-		actions.push(json!({"end": true, "id": "close", "keys": ["esc"], "label": "Close"}));
+		actions.push(json!({"end": true, "id": "close", "keys": ["esc"], "label": stencil_i18n::tr!("overlays_roster.close").into_owned()}));
 		Value::Array(actions)
 	}
 }
@@ -103,12 +103,12 @@ const fn can_stop(row: &SubagentRow) -> bool {
 }
 
 /// A status badge: its text and tone.
-const fn badge(status: ToolStatus) -> (&'static str, &'static str) {
+fn badge(status: ToolStatus) -> (std::borrow::Cow<'static, str>, &'static str) {
 	match status {
-		ToolStatus::Pending | ToolStatus::Running => ("running", "accent"),
-		ToolStatus::Done => ("done", "success"),
-		ToolStatus::Error => ("failed", "error"),
-		ToolStatus::Cancelled => ("cancelled", "warning"),
+		ToolStatus::Pending | ToolStatus::Running => (stencil_i18n::tr!("overlays_roster.running"), "accent"),
+		ToolStatus::Done => (stencil_i18n::tr!("overlays_roster.done"), "success"),
+		ToolStatus::Error => (stencil_i18n::tr!("overlays_roster.failed"), "error"),
+		ToolStatus::Cancelled => (stencil_i18n::tr!("overlays_roster.cancelled"), "warning"),
 	}
 }
 
@@ -116,17 +116,16 @@ const fn badge(status: ToolStatus) -> (&'static str, &'static str) {
 /// subagent has said so far.
 fn preview(row: &SubagentRow) -> String {
 	let (status, _) = badge(row.status);
-	let noun = if row.tools == 1 { "tool" } else { "tools" };
-	let mut md = format!("### {}\n\n*{status}* · {} {noun}\n\n", row.name, row.tools);
+	let mut md = stencil_i18n::tr!("overlays_roster.summary", name = row.name.as_str(), status = status, count = row.tools);
 	if !row.task.is_empty() {
-		md.push_str("**Task**\n\n");
+		md.push_str(&stencil_i18n::tr!("overlays_roster.task"));
 		md.push_str(&row.task);
 		md.push_str("\n\n");
 	}
 	if row.output.is_empty() {
-		md.push_str("*No output yet.*");
+		md.push_str(&stencil_i18n::tr!("overlays_roster.no_output_yet"));
 	} else {
-		md.push_str("**Output**\n\n");
+		md.push_str(&stencil_i18n::tr!("overlays_roster.output"));
 		md.push_str(&row.output);
 	}
 	md
@@ -152,7 +151,7 @@ impl Overlay for Roster {
 		let on = |action: Action| Msg::Overlay(Self::KEY.to_owned(), action);
 		let mut picker = ui::picker()
 			.key(Self::KEY)
-			.prop("title", "Agents")
+			.prop("title", stencil_i18n::tr!("overlays_roster.agents").into_owned())
 			.prop("icon", "users")
 			.prop("noun", "agents")
 			.prop("layout", "tree")
@@ -165,7 +164,7 @@ impl Overlay for Roster {
 				"columns",
 				json!([{"format": "num", "id": "tools"}, {"format": "elapsed", "id": "time"}]),
 			)
-			.prop("empty", "No subagents yet")
+			.prop("empty", stencil_i18n::tr!("overlays_roster.no_subagents_yet").into_owned())
 			.prop("total", self.rows.len())
 			.prop("actions", self.actions())
 			.on_select(move |item| on(Action::Select(item.to_owned())))

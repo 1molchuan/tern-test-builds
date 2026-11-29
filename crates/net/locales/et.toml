@@ -1,0 +1,184 @@
+[cli]
+bind = "sõlme ei saa aadressiga siduda"
+cause = "  põhjus: {error}"
+cold_connects = "{samples} külmkäivitusega ühendust sõlmega {node} ühendustee {way} kaudu"
+connect = "serveriga ei saa ühendust luua"
+echoes = "{samples} kajavastust ühe ühenduse kaudu"
+field_help = "WAY on {udp} või {relay} (vananenud väärtust {iroh} tõlgendatakse kui {relay}). Kui klient loob\nühenduse {relay} kaudu ilma võtmeta {relay_flag}, kasutab ta Stencili vahendusserverit; {ca_flag} määrab\noperatsioonisüsteemi usaldussalve asemel kindla DER- või PEM-sertifikaadi; vahendusserveri {http}-URL-i\nkorral kasutatakse krüptimata ühendust (testserveri jaoks).\n{name_flag} märgistab protsessi käitusjuhendi jaoks (protsess lõpetatakse selle märgise järgi) ja annab rea väljundiridadele nime."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag} väärtus peab olema vähemalt 1"
+key = "sõlme võtit ei saa luua ega laadida"
+needs_value = "{flag} vajab väärtust"
+no_command = "käsk puudub"
+one_of = "{flag} lubatud väärtused: {choices}"
+receive_bytes = "serverilt saadi ühe voo kaudu tagasi {bytes} baiti"
+required = "käsk {command} vajab võtit {flag}"
+runtime = "käituskeskkonda ei saa käivitada: {error}"
+send_bytes = "{bytes} baiti ühe voo kaudu"
+stream = "voogu ei saa avada"
+unexpected = "ootamatu võti {flag}"
+unknown_command = "tundmatu käsk {command}"
+unknown_flag = "tundmatu võti {flag}"
+usage = "kasutus:"
+
+[cli.bench]
+listen = "protokolli bench ei saa teenindada"
+serving = "protokolli {protocol} teenindatakse aadressil udp {bound}; peatamiseks vajutage Ctrl-C"
+udp_way = "{flag} väärtus peab olema {scheme}-ühendustee"
+
+[cli.field]
+alpns = "{flag} väärtus peab olema vahemikus 1 kuni {maximum}"
+blob_interval = "{flag} väärtus peab olema suurem kui 0"
+cert_file = "sertifikaati {path} ei saa lugeda ega kirjutada"
+cert_pem = "failis {path} pole sertifikaati"
+frame_limit = "kaadri suurus on kuni {size} baiti"
+link_down = "ühendus ei tekkinud ettenähtud aja jooksul ({duration})"
+listen = "protokolli ei saa teenindada"
+metrics = "mõõdikute faili ei saa kirjutada"
+no_peers = "teised sõlmed puuduvad"
+only_none = "{flag} {value}: lubatud on ainult {none}"
+pause = "paus peab lõppema enne võtmega {flag} määratud aega"
+peer_no_way = "sõlmeni {node} pole ühendusteed"
+peers_file = "sõlmede faili {path} ei saa lugeda"
+proxy_bind = "proksit ei saa aadressiga siduda"
+relay = "UDP-vahendusserverit ei saa käivitada"
+send_bytes = "{bytes} baiti ühe voo kaudu, maksimaalselt {limit} jooksul"
+silent = "ühenduse kaudu ei saadud ettenähtud aja jooksul ({duration}) midagi"
+stdout = "standardväljundisse ei saa kirjutada"
+task = "mõõtmine ebaõnnestus"
+tried = "  prooviti ühendusteed {way}: {error}"
+
+[connect]
+busy = "teine sõlm on protokolliga {alpn} hõivatud"
+closed = "see sõlm on välja lülitatud"
+no_protocol = "teine sõlm ei toeta protokolli {alpn}"
+no_ways = "sõlmeni pole teada ühtegi ühendusteed"
+not_serving = "teine sõlm ei teeninda praegu protokolli {alpn}"
+refused = "teine sõlm keeldus ühendusest: {reason}"
+unreachable = "ühendust ei õnnestunud luua ühegi proovitud ühendustee kaudu ({count})"
+
+[frame]
+too_large = "kaader on liiga suur"
+
+[join]
+denied = "sihtsõlm keeldus: {reason}"
+exporter = "ühendusel puudub TLS-i eksportija"
+malformed = "sihtsõlm saatis vigase vorminguga sõnumi"
+sign = "võtmega ei õnnestunud allkirjastada"
+stream = "liitumisvoos tekkis tõrge"
+unexpected = "sihtsõlm vastas valel ajal"
+
+[listen]
+already_claimed = "protokolli teenindab juba aktiivne kuulaja"
+closed = "sõlm on välja lülitatud"
+not_declared = "protokolli ei deklareeritud sõlme aadressiga sidumisel"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "oodati sõlme ID-d: 64 kuueteistkümnendnumbrit või 32 baiti"
+invalid_encoding = "see pole sõlme ID (64 kuueteistkümnendnumbrit või 52 base32 märki)"
+invalid_key = "see pole sõlme ID (puudub Ed25519 avalik võti)"
+not_ed25519 = "see pole Ed25519 võti"
+
+[parse_way]
+expected = "oodati ühendusteed: {udp} või {relay}"
+invalid = "ühendustee peab olema {udp} või {relay}"
+invalid_host = "vigane host (IPv6-aadress tuleb panna nurksulgudesse)"
+invalid_port = "vigane port"
+iroh_id = "prefiksile {prefix} ei järgne sõlme ID-d"
+no_host = "pordi ees puudub host"
+no_port = "hosti järel puudub port"
+zero_port = "pordiga 0 ei saa ühendust luua"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} pole {prefix}-sõrmejälg"
+no_file_name = "tuntud hostide faili tees puudub failinimi"
+not_directory = "{path} pole kataloog"
+not_regular = "{path} pole tavapärane fail"
+owned_by_other = "omanik on teine kasutaja"
+owned_by_uid = "omaniku uid on {uid}"
+writable_by_others = "teistel on kirjutusõigus (režiim {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "juurdepääsupoliitika ({rules})"
+missing = "{path} (puudub: ükski sisselogimine pole lubatud)"
+no_rules = "{directive}-reegleid pole: ükski sisselogimine pole lubatud"
+one_rule = "1 {directive}-reegel"
+own_keys = "sisseehitatud kasutajarežiimi reeglistik (mis tahes võti teie enda failis {file})"
+rules = "{count} reeglit (direktiiv {directive})"
+
+[proxy]
+invalid = "muutuja {var} ei määra puhverserveri URL-i"
+scheme = "{var}={proxy}: toetatud on ainult {http}- ja {https}-puhverserverid"
+
+[relay]
+bad_url = "vahendusserveri URL {url} peab kasutama skeemi {https} (testserveri puhul sobib ka {http})"
+broken = "ühendus vahendusserveriga katkes"
+closed = "vahendusserver sulges ühenduse ({reason})"
+ended = "vahendusserver lõpetas ühenduse"
+https_proxy = "puhverserver {proxy} kasutab skeemi {https}; ühendust vahendusserveriga saab luua ainult {http}-puhverserveri kaudu"
+no_id = "vahendusserveri kaudu ühenduse loomiseks on vaja sihtsõlme ID-d"
+no_peer = "sõlmel {node} pole vahendusserveriga ühendust"
+no_relay = "sellel sõlmel pole vahendusserverit"
+protocol = "vahendusserver rikkus protokolli nõudeid"
+proxy = "puhverserver keeldus tunnelit loomast: {status}"
+proxy_no_answer = "vastust ei tulnud"
+proxy_setting = "puhverserveri seadistust ei saa kasutada"
+timeout = "vahendusserver ei vastanud {duration} jooksul"
+tls = "TLS-kätlus vahendusserveriga nurjus"
+unreachable = "sihtkohaga {at} ei saa ühendust"
+untrusted = "vahendusserveri sertifikaati ei usaldata (kas TLS-liiklust kontrolliva puhverserveri juursertifikaat on paigaldamata?)"
+upgrade = "vahendusserver keeldus WebSocketi protokollile üle minemast"
+
+[relay_frame]
+bad_body = "vahendusserveri kaadri (tüüp {kind}) sisu on vigane"
+truncated = "vahendusserveri kaader ulatub üle sõnumi lõpu"
+
+[relay_hint]
+proxy = "Kas kasutate HTTP-puhverserverit? Määrake teenuse jaoks {https_proxy} (ja {no_proxy})"
+trust = "Kas kasutate TLS-liiklust kontrollivat puhverserverit (nt Zscalerit)? Paigaldage selle juursertifikaat süsteemi usaldushoidlasse (macOS-is võtmehoidlasse System)"
+
+[ssh]
+encrypted = "krüptitud; lisage see agendile {agent}"
+no_agent = "agent {agent} pole saadaval ({socket} on määramata või {config})"
+security_key = "turvavõti allkirjastab agendi {agent} kaudu; lisage võti sellele agendile"
+short_rsa = "{bits}-bitine RSA-võti (vaja on vähemalt {minimum} bitti)"
+signature = "ssh-agent tagastas kasutuskõlbmatu allkirja (algoritm {algorithm})"
+unreadable = "avalikku võtit ei saa lugeda: {error}"
+unsupported = "algoritmi {algorithm} võtmeid ei toetata"
+
+[ssh_agent]
+malformed = "ssh-agent saatis vigase sõnumi"
+refused = "agent keeldus allkirjastamast"
+too_large = "sõnum on liiga suur"
+
+[tailscale]
+json = "vigane JSON ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "vigane vastus: {head}"
+no_json = "vastus ei sisalda JSON-i: {head}"
+no_principal = "partnersõlmel pole kasutajatunnust ega silti"
+not_installed = "tailscale pole paigaldatud (LocalAPI ja CLI puuduvad)"
+timeout = "tailscale’i ooteaeg sai täis"
+too_large = "vastus on liiga suur"
+
+[tls]
+no_exporter = "selle ühenduse jaoks pole võtmematerjali"
+
+[way]
+connect = "ühenduse loomist ei saa alustada"
+connection = "ühendus nurjus"
+no_address = "aadress puudub"
+relay = "vahendusserver ei saanud sõlmega ühendust"
+resolve = "hostinime {host} ei saa lahendada"
+timeout = "{duration} jooksul vastust ei tulnud"
+tls = "TLS-i seadistust ei saa luua"
+wrong_key = "seal on võti {seen}, mitte sõlme {expected} võti"

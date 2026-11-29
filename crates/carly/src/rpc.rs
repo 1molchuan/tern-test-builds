@@ -147,7 +147,7 @@ async fn run(
 ) -> Result<(), String> {
 	let command = tokio::task::spawn_blocking(move || launcher())
 		.await
-		.map_err(|e| format!("cannot start omp: {e}"))??;
+		.map_err(|e| stencil_i18n::tr!("error.start", error = e.to_string()))??;
 	let mut command = tokio::process::Command::from(command);
 	command
 		.args(args)
@@ -157,13 +157,13 @@ async fn run(
 		.stderr(Stdio::piped());
 	let mut child = command
 		.spawn()
-		.map_err(|e| format!("cannot run omp: {e}"))?;
+		.map_err(|e| stencil_i18n::tr!("error.run", error = e.to_string()))?;
 	let (Some(stdin), Some(stdout), Some(stderr)) =
 		(child.stdin.take(), child.stdout.take(), child.stderr.take())
 	else {
 		let _ = child.start_kill();
 		let _ = child.wait().await;
-		return Err(String::from("omp's pipes are missing"));
+		return Err(String::from(stencil_i18n::tr!("error.pipes")));
 	};
 	tracing::debug!(pid = child.id(), "carly's omp started");
 	*shared.child.lock() = Some(child);
@@ -223,18 +223,18 @@ fn exit_reason(ready: bool, said: &VecDeque<String>) -> String {
 		.find(|line| !line.is_empty())
 		.map(|line| line.strip_prefix("Error: ").unwrap_or(line));
 	match (ready, line) {
-		(true, Some(line)) => format!("omp stopped: {line}"),
-		(true, None) => String::from("omp stopped"),
+		(true, Some(line)) => stencil_i18n::tr!("error.stopped_detail", line = line),
+		(true, None) => String::from(stencil_i18n::tr!("error.stopped")),
 		(false, None) => {
-			String::from("omp could not start; Carly needs an omp with RPC mode (`omp update`)")
+			String::from(stencil_i18n::tr!("error.start_update"))
 		},
 		(false, Some(line)) if rejected_flag(line) => {
-			format!("omp could not start: {line}; Carly needs an omp with RPC mode (`omp update`)")
+			stencil_i18n::tr!("error.start_update_detail", line = line)
 		},
 		// Something else stopped it (a version manager's shim that cannot
 		// resolve omp, a broken install): its own words, without a hint that
 		// would send the user to update an omp that may well have RPC mode.
-		(false, Some(line)) => format!("omp could not start: {line}"),
+		(false, Some(line)) => stencil_i18n::tr!("error.start_detail", line = line),
 	}
 }
 

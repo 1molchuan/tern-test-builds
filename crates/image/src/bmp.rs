@@ -104,7 +104,7 @@ pub fn sniff(bytes: &[u8]) -> bool {
 /// Reads the DIB header at the start of `bytes`; `icon`: an ICO entry,
 /// whose stated height covers its AND mask too.
 pub fn dib(bytes: &[u8], icon: bool) -> Result<Dib, Error> {
-	let short = || malformed("truncated BMP header");
+	let short = || malformed(stencil_i18n::tr!("error.truncated_bmp_header"));
 	let size = u32_at(bytes, 0).ok_or_else(short)? as usize;
 	let (width, height, top_down, bpp, compression, colors, pixels_per_m);
 	if size == 12 {
@@ -117,7 +117,7 @@ pub fn dib(bytes: &[u8], icon: bool) -> Result<Dib, Error> {
 		let w = i32_at(bytes, 4).ok_or_else(short)?;
 		let h = i32_at(bytes, 8).ok_or_else(short)?;
 		if w <= 0 || h == 0 || h == i32::MIN {
-			return Err(malformed("the BMP has no pixels"));
+			return Err(malformed(stencil_i18n::tr!("error.the_bmp_has_no_pixels")));
 		}
 		width = w.unsigned_abs();
 		(height, top_down) = (h.unsigned_abs(), h < 0);
@@ -139,7 +139,7 @@ pub fn dib(bytes: &[u8], icon: bool) -> Result<Dib, Error> {
 			0
 		};
 	} else {
-		return Err(malformed("unknown BMP header"));
+		return Err(malformed(stencil_i18n::tr!("error.unknown_bmp_header")));
 	}
 	let height = if icon { height / 2 } else { height };
 	let mut masks = match bpp {
@@ -185,11 +185,11 @@ pub fn dib(bytes: &[u8], icon: bool) -> Result<Dib, Error> {
 /// A BMP file's header and its pixels.
 fn file(bytes: &[u8]) -> Result<(Dib, &[u8]), Error> {
 	if !bytes.starts_with(b"BM") {
-		return Err(malformed("not a BMP image"));
+		return Err(malformed(stencil_i18n::tr!("error.not_a_bmp_image")));
 	}
 	let dib_bytes = bytes
 		.get(14..)
-		.ok_or_else(|| malformed("truncated BMP header"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_bmp_header")))?;
 	let header = dib(dib_bytes, false)?;
 	// The file header's pixel offset, unless it points into the headers or
 	// past the end.
@@ -298,11 +298,11 @@ fn pixels(dib: &Dib, data: &[u8], limits: Limits, icon: bool) -> Result<Bitmap, 
 		RLE8 if dib.bpp == 8 => return Ok(rle(dib, data, w, h, false)),
 		RLE4 if dib.bpp == 4 => return Ok(rle(dib, data, w, h, true)),
 		RGB | BITFIELDS | ALPHA_BITFIELDS => {},
-		other => return Err(malformed(format!("unsupported BMP compression {other}"))),
+		other => return Err(malformed(stencil_i18n::tr!("error.unsupported_bmp_compression", other = other.to_string()))),
 	}
 	let bpp = usize::from(dib.bpp);
 	if !matches!(bpp, 1 | 2 | 4 | 8 | 16 | 24 | 32) {
-		return Err(malformed(format!("unsupported BMP depth {bpp}")));
+		return Err(malformed(stencil_i18n::tr!("error.unsupported_bmp_depth", bpp = bpp.to_string())));
 	}
 	let stride = dib.stride().ok_or(Error::TooLarge)?;
 	let rows = |y: usize| {

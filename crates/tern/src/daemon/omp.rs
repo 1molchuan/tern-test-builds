@@ -63,22 +63,31 @@ pub enum OmpReply {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
 pub enum OmpFailure {
 	/// No omp on the host.
-	#[error("omp not found: AI help runs through omp, install it from omp.sh")]
+	#[error("{}", stencil_i18n::tr!("daemon.omp.omp_found_ai_help_runs_through"))]
 	Missing,
 	/// The host cannot run it.
-	#[error("cannot run omp: {0}")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.omp.run_omp",
+		value_1 = stencil_i18n::Arg::display(&_0),
+	))]
 	Start(String),
 	/// It ended before answering (why, from its stderr).
 	#[error("{0}")]
 	Exited(String),
 	/// No answer within the post's deadline.
-	#[error("omp did not answer within {} s", .ms / 1000)]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.omp.omp_did_answer_within_s",
+		value_1 = stencil_i18n::Arg::display(&(ms / 1000)),
+	))]
 	Timeout {
 		/// The deadline, in milliseconds.
 		ms: u64,
 	},
 	/// omp answered with an error status (the provider's or gateway's).
-	#[error("omp: {message}")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.omp.omp",
+		message = stencil_i18n::Arg::display(&message),
+	))]
 	Status {
 		/// HTTP-style status.
 		status:  u16,
@@ -86,7 +95,7 @@ pub enum OmpFailure {
 		message: String,
 	},
 	/// The link to the host dropped with the post in flight (window-side).
-	#[error("the connection to the host dropped before omp answered")]
+	#[error("{}", stencil_i18n::tr!("daemon.omp.connection_host_dropped_before_omp_answered"))]
 	Lost,
 	/// Over a per-client cap, or a host that cannot run omp.
 	#[error("{0}")]

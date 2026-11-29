@@ -5,6 +5,7 @@
 //! (instant, with Undo: nothing is written until Write). + Record pushes it
 //! empty, with Insert.
 
+use stencil_i18n::tr;
 use std::collections::HashMap;
 
 use stencil_db::sqlite::{
@@ -113,7 +114,7 @@ struct Shown {
 /// Mounts block `id`'s row page into the Browse area `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> RowPage {
 	let r = ui!(ui, parent =>
-		<div class="sqp-page sqp-row" aria-label="Record">
+		<div class="sqp-page sqp-row" aria-label={tr!("sqlite.phone_row.record")}>
 			<div class="sqp-head">
 				<span class="sqp-hb-w"/>
 				<div class="sqp-ht-w">
@@ -121,9 +122,9 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> RowPage {
 					<div ref=sub class="sqp-hs"/>
 				</div>
 				<span class="sqp-hb-w end">
-					<button ref=up class="sqp-hb tp-press tp-btn" type="button" aria-label="Previous row"
+					<button ref=up class="sqp-hb tp-press tp-btn" type="button" aria-label={tr!("sqlite.phone_row.previous_row")}
 						on:click={move |app: &mut Tern, _| step(app, id, -1)}><i:chev-up/></button>
-					<button ref=down class="sqp-hb tp-press tp-btn" type="button" aria-label="Next row"
+					<button ref=down class="sqp-hb tp-press tp-btn" type="button" aria-label={tr!("sqlite.phone_row.next_row")}
 						on:click={move |app: &mut Tern, _| step(app, id, 1)}><i:chev/></button>
 				</span>
 			</div>
@@ -131,7 +132,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> RowPage {
 				<div class="sqp-sec-h row">
 					<span ref=count/>
 					<button class="sqp-link tp-press" type="button"
-						on:click={move |app: &mut Tern, _| copy_sql(app, id)}>"Copy as SQL"</button>
+						on:click={move |app: &mut Tern, _| copy_sql(app, id)}>{tr!("sqlite.phone_row.copy_as_sql")}</button>
 				</div>
 				<div ref=fields class="sqp-group sqp-fields" role="list"/>
 				<div ref=error class="sqp-err" role="alert"/>
@@ -187,7 +188,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 	}
 	let page = &view.phone.row;
 	let (title, sub) = if level.new {
-		(String::from("New record"), format!("{} · not inserted yet", tab.table.name))
+		(tr!("sqlite.phone_row.new_record").into_owned(), tr!("sqlite.phone_row.value_not_inserted_yet", value = stencil_i18n::Arg::display(&(tab.table.name))))
 	} else {
 		let rowid = tab
 			.model
@@ -197,7 +198,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 			RowCount::Complete(n) | RowCount::Partial(n) => browse::thousands(n),
 			RowCount::Unknown => String::from("…"),
 		};
-		(title_of(tab, level.row), format!("rowid {rowid} · {} of {of}", level.row + 1))
+		(title_of(tab, level.row), tr!("sqlite.phone_row.rowid_rowid_value_of_of", rowid = stencil_i18n::Arg::display(&(rowid)), value = stencil_i18n::Arg::display(&(level.row + 1)), of = stencil_i18n::Arg::display(&(of))))
 	};
 	ui.set_text(page.title, &title);
 	ui.set_text(page.sub, &sub);
@@ -211,7 +212,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 		}
 	}
 	let n = tab.meta.columns.len();
-	ui.set_text(page.count, &format!("{n} column{}", if n == 1 { "" } else { "s" }));
+	ui.set_text(page.count, &tr!("sqlite.phone_row.n_column_value", n = stencil_i18n::Arg::display(&n), value = stencil_i18n::Arg::display(&(if n == 1 { "" } else { "s" }))));
 	let error = view
 		.phone
 		.draft
@@ -304,7 +305,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 			};
 			let b = ui!(ui, r.end =>
 				<button class="sqp-fk tp-press" type="button"
-					aria-label={format!("Open {label} in {}", ref_table.name)}>
+					aria-label={tr!("sqlite.phone_row.open_label_in_value", label = stencil_i18n::Arg::display(&(label)), value = stencil_i18n::Arg::display(&(ref_table.name)))}>
 					<span>{label}</span><i:chev-r/>
 				</button>
 			)
@@ -361,10 +362,10 @@ fn ask_name(view: &mut SqliteView, key: RowName) {
 fn acts(id: u64, new: bool) -> Vec<Act> {
 	if new {
 		return vec![
-			Act::new("Cancel")
+			Act::new(tr!("sqlite.phone_row.cancel"))
 				.key("cancel")
 				.on_click(move |app| super::phone_pop(app, id, 1)),
-			Act::new("Insert")
+			Act::new(tr!("sqlite.phone_row.insert"))
 				.icon(Icon::Plus)
 				.primary()
 				.key("insert")
@@ -372,15 +373,15 @@ fn acts(id: u64, new: bool) -> Vec<Act> {
 		];
 	}
 	vec![
-		Act::new("Duplicate")
+		Act::new(tr!("sqlite.phone_row.duplicate"))
 			.icon(Icon::Copy)
 			.key("duplicate")
 			.on_click(move |app| duplicate(app, id)),
-		Act::new("Filter like this")
+		Act::new(tr!("sqlite.phone_row.filter_like_this"))
 			.icon(Icon::Funnel)
 			.key("filter")
 			.on_click(move |app| filter_like(app, id)),
-		Act::new("Delete")
+		Act::new(tr!("sqlite.phone_row.delete"))
 			.icon(Icon::Trash)
 			.bare()
 			.key("delete")
@@ -395,12 +396,9 @@ fn title_of(tab: &browse::Tab, row: usize) -> String {
 		.filter(|v| !v.is_null())
 		.map(|v| v.text().chars().take(60).collect::<String>());
 	text.unwrap_or_else(|| {
-		format!(
-			"Row {}",
-			tab.model
+		tr!("sqlite.phone_row.row_value", value = stencil_i18n::Arg::display(&(tab.model
 				.lead(row, 0)
-				.map_or_default(|v| v.text().into_owned())
-		)
+				.map_or_default(|v| v.text().into_owned()))))
 	})
 }
 
@@ -444,7 +442,7 @@ pub fn push_new(app: &mut Tern, id: u64) {
 	});
 	view.phone.rows.push(RowLevel {
 		row:   DRAFT_ROW,
-		title: String::from("New record"),
+		title: tr!("sqlite.phone_row.new_record").into_owned(),
 		jump:  None,
 		new:   true,
 	});
@@ -557,7 +555,7 @@ pub fn edit_field(app: &mut Tern, id: u64, name: &str) -> bool {
 	}
 	sub.push(tab.table.name.clone());
 	if !level.new {
-		sub.push(format!("rowid {}", cell.key.text()));
+		sub.push(tr!("sqlite.phone_row.rowid_value", value = stencil_i18n::Arg::display(&(cell.key.text()))));
 	}
 	let sub = sub.join(" · ");
 	if !level.new && level.jump.is_none() {
@@ -670,16 +668,16 @@ fn field_menu(app: &mut Tern, id: u64, name: &str, x: f32, y: f32) {
 	let (n1, v1, v2) = (name.to_owned(), value.clone(), value);
 	let items = vec![
 		MenuItem::section(name.to_owned()),
-		MenuItem::new("Edit…")
+		MenuItem::new(tr!("sqlite.phone_row.edit"))
 			.lead(Icon::Pen)
 			.disabled(!can)
 			.on_click(move |app: &mut Tern| {
 				edit_field(app, id, &n1);
 			}),
-		MenuItem::new("Copy")
+		MenuItem::new(tr!("sqlite.phone_row.copy"))
 			.lead(Icon::Copy)
 			.on_click(move |app: &mut Tern| app.ui.copy(v1.text().into_owned())),
-		MenuItem::new("Set to NULL")
+		MenuItem::new(tr!("sqlite.phone_row.set_to_null"))
 			.lead(Icon::SlashCircle)
 			.disabled(!can)
 			.on_click(move |app: &mut Tern| {
@@ -692,7 +690,7 @@ fn field_menu(app: &mut Tern, id: u64, name: &str, x: f32, y: f32) {
 					edit::write_cell(app, id, row, i + 1, &key, Value::Null);
 				}
 			}),
-		MenuItem::new("Use as filter")
+		MenuItem::new(tr!("sqlite.phone_row.use_as_filter"))
 			.lead(Icon::Funnel)
 			.on_click(move |app: &mut Tern| {
 				let text = match &v2 {
@@ -736,7 +734,7 @@ fn copy_sql(app: &mut Tern, id: u64) {
 		values.join(", ")
 	);
 	app.ui.copy(sql);
-	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, "Copied as SQL", "");
+	stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, &tr!("sqlite.phone_row.copied_as_sql"), "");
 }
 
 /// Duplicate: a copy of the record (pending until Write).
@@ -788,7 +786,7 @@ fn delete(app: &mut Tern, id: u64) {
 	records::delete(app, id);
 	super::phone_pop(app, id, 1);
 	touch::haptic(app, Haptic::Light);
-	phone_sheet::undo_toast(app, "Deleted a record", move |app| super::super::undo(app, id));
+	phone_sheet::undo_toast(app, &tr!("sqlite.phone_row.deleted_a_record"), move |app| super::super::undo(app, id));
 }
 
 /// Insert: the new record's values go in (pending until Write); SQLite's
@@ -821,7 +819,7 @@ fn insert(app: &mut Tern, id: u64) {
 	columns::submit(view, Op::Insert { sql }, move |app: &mut Tern, reply: Reply| {
 		let failed = match reply {
 			Reply::Landed(landed) => landed.result.err(),
-			other => Some(format!("unexpected reply: {other:?}")),
+			other => Some(tr!("sqlite.phone_row.unexpected_reply_other", other = format!("{:?}", other))),
 		};
 		let Some(view) = app.stage.sqlite_mut(id) else {
 			return;
@@ -829,7 +827,7 @@ fn insert(app: &mut Tern, id: u64) {
 		match failed {
 			None => {
 				view.submit("", true, Op::Refresh { schema: false });
-				super::noted_change(view, &oid, "Inserted a record");
+				super::noted_change(view, &oid, tr!("sqlite.phone_row.inserted_a_record"));
 				super::phone_pop(app, id, 1);
 				touch::haptic(app, Haptic::Light);
 			},

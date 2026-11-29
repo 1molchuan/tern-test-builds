@@ -1,0 +1,17 @@
+[change]
+base_len = "Änderungssatz erwartet {expected} Byte, der Text hat {actual} Byte"
+char_boundary = "Offset {at} liegt nicht auf einer Zeichengrenze"
+out_of_bounds = "Bearbeitung {range} reicht über das Textende hinaus ({base_len} Byte)"
+unordered = "Bearbeitung {range} ist falsch einsortiert oder überschneidet sich mit einer anderen"
+
+[encoding]
+mixed = "Gemischt"
+restart = "Nicht {assumed}: erneut als {fallback} dekodieren"
+
+[ot]
+base_len = "Änderung erwartet {actual} Byte, der Text hatte {expected} Byte"
+future = "Basisversion {base} ist neuer als Version {version}"
+stale = "Basisversion {base} ist älter als die älteste verfügbare Version ({oldest})"
+
+[search]
+multiline = "Suchmuster liefern nur Treffer innerhalb einer Zeile"

@@ -39,6 +39,7 @@
 use std::collections::HashSet;
 
 use serde_json::Value;
+use stencil_i18n::tr;
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -305,10 +306,10 @@ fn draw_checklist<A: HasUi>(
 				});
 			let words = active.map_or_else(
 				|| {
-					vec![Span::plain(if total > 0 && done == total {
-						"All done"
+					vec![Span::plain(&if total > 0 && done == total {
+						tr!("work.all_done")
 					} else {
-						"Todos"
+						tr!("work.todos")
 					})]
 				},
 				|item| item.text.clone(),
@@ -329,7 +330,11 @@ fn draw_checklist<A: HasUi>(
 			// The count changes as text, so a CSS text effect can roll it.
 			ui.set_text(pill.n, &format!("{done}/{total}"));
 			ui.set_attr(pill.el, "aria-expanded", if open { "true" } else { "false" });
-			ui.set_attr(pill.el, "aria-label", format!("Todos, {done} of {total} done"));
+			ui.set_attr(
+				pill.el,
+				"aria-label",
+				tr!("work.completed_todos", done = done, total = total),
+			);
 			let pop = el(ui, root, Tag::Div, "sf-ck-pop");
 			ui.toggle_class(pop, "sf-hidden", !open);
 			full(ui, pop, &phases, &folds, &fresh, id, rc);
@@ -376,7 +381,7 @@ fn draw_checklist<A: HasUi>(
 		_ => full(ui, root, &phases, &folds, &fresh, id, rc),
 	}
 	ui.set_attr(root, "role", "group");
-	ui.set_attr(root, "aria-label", format!("Todos, {done} of {total} done"));
+	ui.set_attr(root, "aria-label", tr!("work.completed_todos", done = done, total = total));
 	swapped
 }
 
@@ -770,7 +775,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	if enters {
 		ui.set_attr(row, "data-agent", crate::agents::agent_id(name));
 		ui.set_attr(row, "role", "button");
-		ui.set_attr(row, "aria-label", format!("Open {name}"));
+		ui.set_attr(row, "aria-label", tr!("work.open_named", name = name));
 	} else {
 		ui.remove_attr(row, "data-agent");
 		ui.remove_attr(row, "aria-label");

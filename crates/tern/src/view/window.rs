@@ -268,7 +268,7 @@ fn build_menu_bar(app: &Tern, mac: bool) -> Menu {
 		let settings =
 			named_cmd_item(SETTINGS_ITEM, Command::Preferences.label(), Command::Preferences);
 		let app_menu = update_item(app).map_or_else(Menu::new, |update| Menu::new().item(update));
-		let secure = Action::new(SECURE_ITEM, "Secure Keyboard Entry")
+		let secure = Action::new(SECURE_ITEM, stencil_i18n::tr!("core.window.secure_keyboard_entry"))
 			.checked(app.session.settings.secure_keyboard_entry);
 		bar = bar.item(Submenu::app_menu(app_menu.item(settings).separator().item(secure)));
 	}
@@ -280,11 +280,11 @@ fn build_menu_bar(app: &Tern, mac: bool) -> Menu {
 			Menu::new()
 				.item(cmd_item(Command::NewTab))
 				.item(
-					named_cmd_item(NEW_WINDOW_ITEM, "New Window", Command::NewWindow)
+					named_cmd_item(NEW_WINDOW_ITEM, stencil_i18n::tr!("core.window.new_window"), Command::NewWindow)
 						.enabled(super::windows::can_open(app)),
 				)
-				.item(named_cmd_item(NEW_NOTE_ITEM, "New Note", Command::NewNote))
-				.item(named_cmd_item(REOPEN_TAB_ITEM, "Reopen Closed Tab", Command::ReopenClosedTab))
+				.item(named_cmd_item(NEW_NOTE_ITEM, stencil_i18n::tr!("core.window.new_note"), Command::NewNote))
+				.item(named_cmd_item(REOPEN_TAB_ITEM, stencil_i18n::tr!("core.window.reopen_closed_tab"), Command::ReopenClosedTab))
 				.separator(),
 		),
 	)
@@ -315,9 +315,9 @@ fn build_menu_bar(app: &Tern, mac: bool) -> Menu {
 			named_cmd_item(
 				SIDEBAR_ITEM,
 				if sidebar == Some(true) {
-					"Show Sidebar"
+					stencil_i18n::tr!("core.window.show_sidebar")
 				} else {
-					"Hide Sidebar"
+					stencil_i18n::tr!("core.window.hide_sidebar")
 				},
 				Command::Sidebar,
 			)
@@ -327,9 +327,9 @@ fn build_menu_bar(app: &Tern, mac: bool) -> Menu {
 			named_cmd_item(
 				WIDGET_BAR_ITEM,
 				if widget_bar == Some(true) {
-					"Show Widget Bar"
+					stencil_i18n::tr!("core.window.show_widget_bar")
 				} else {
-					"Hide Widget Bar"
+					stencil_i18n::tr!("core.window.hide_widget_bar")
 				},
 				Command::WidgetBar,
 			)
@@ -339,23 +339,23 @@ fn build_menu_bar(app: &Tern, mac: bool) -> Menu {
 			named_cmd_item(FILES_ITEM, super::files::toggle_label(files), Command::Files)
 				.checked(files),
 		)
-		.item(named_cmd_item(REVEAL_ITEM, "Reveal Active File", Command::RevealActiveFile))
+		.item(named_cmd_item(REVEAL_ITEM, stencil_i18n::tr!("core.window.reveal_active_file"), Command::RevealActiveFile))
 		.separator()
 		.item(named_cmd_item(CARLY_ITEM, Command::Carly.label(), Command::Carly))
 		.separator()
 		.role(Role::ToggleFullScreen);
 
-	let mut help_menu = Menu::new().item(named_cmd_item(HELP_ITEM, "Tern Help", Command::Help));
+	let mut help_menu = Menu::new().item(named_cmd_item(HELP_ITEM, stencil_i18n::tr!("core.window.tern_help"), Command::Help));
 	if !mac && let Some(update) = update_item(app) {
 		help_menu = help_menu.separator().item(update);
 	}
 
-	bar.submenu("&File", file_menu)
+	bar.submenu(stencil_i18n::tr!("core.window.file"), file_menu)
 		.item(Submenu::edit_menu())
-		.submenu("&Shell", shell_menu)
-		.submenu("&View", view_menu)
+		.submenu(stencil_i18n::tr!("core.window.shell"), shell_menu)
+		.submenu(stencil_i18n::tr!("core.window.view"), view_menu)
 		.item(Submenu::window_menu())
-		.item(Submenu::new("&Help", help_menu).kind(SubmenuKind::Help))
+		.item(Submenu::new(stencil_i18n::tr!("core.window.help"), help_menu).kind(SubmenuKind::Help))
 }
 
 /// `menu` with the File menu's database items after it (New Database…,
@@ -375,9 +375,9 @@ fn notebook_items(app: &Tern, menu: Menu) -> Menu {
 #[cfg(desktop)]
 fn update_item(app: &Tern) -> Option<Action> {
 	let label = if super::update::pending(app).is_some() {
-		"Restart to Update"
+		stencil_i18n::tr!("core.window.restart_to_update")
 	} else {
-		"Check for Updates…"
+		stencil_i18n::tr!("core.window.check_for_updates")
 	};
 	super::update::applies(app).then(|| Action::new(UPDATE_ITEM, label))
 }
@@ -394,7 +394,7 @@ fn cmd_item(command: Command) -> Action {
 }
 
 /// A menu item for `command` with a stable item `id` and custom `label`.
-fn named_cmd_item(id: &str, label: &str, command: Command) -> Action {
+fn named_cmd_item(id: &str, label: impl Into<String>, command: Command) -> Action {
 	with_keys(Action::new(id, label), command)
 }
 
@@ -834,6 +834,37 @@ fn paste_held(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) -> bool
 impl Doc for Tern {
 	const SERVICES: &'static [stencil_window::Service] =
 		&[stencil_webview::service::<Self>(), stencil_system::service::<Self>()];
+
+	#[cfg(wasm)]
+	fn browser_languages_changed(&mut self) {
+		// A fixed interface language still keeps the browser's regional conventions.
+		stencil_i18n::apply_preference(&self.session.settings.language);
+		self.session.set_surface_hour12(stencil_platform::hour12().unwrap_or(false));
+	}
+
+	fn locale_changed(&mut self) {
+		let revision = stencil_i18n::revision();
+		if self.locale_rev == revision {
+			return;
+		}
+		self.locale_rev = revision;
+		self.ui.sync_locale();
+		self.bar.set_bar(menu_bar(self));
+
+		let next = stencil_i18n::active_locale();
+		let prev = std::mem::take(&mut self.last_locale);
+		if prev != next {
+			self.session.set_plugin_locale(&next);
+		}
+		crate::plugins::locale_changed(self, &prev, &next);
+		self.last_locale = next;
+		let body = self.ui.body();
+		stencil_markdown_view::refresh_locale(&mut self.ui, body);
+		super::palette::locale_changed(self);
+		super::picker::locale_changed(self);
+		super::prefs::refresh(self);
+		self.render();
+	}
 
 	fn menus(&mut self) -> Option<&mut Menus> {
 		Some(&mut self.bar)
@@ -1327,15 +1358,15 @@ impl HasSystem for Tern {
 			return;
 		};
 		let title = match call {
-			Call::OpenPath(_) => "Could not open the file",
-			Call::OpenUrl(_) => "Could not open the link",
-			Call::RegisterShortcut(_) => "Could not set the global hotkey",
-			_ => "The system refused",
+			Call::OpenPath(_) => stencil_i18n::tr!("core.window.could_not_open_the_file"),
+			Call::OpenUrl(_) => stencil_i18n::tr!("core.window.could_not_open_the_link"),
+			Call::RegisterShortcut(_) => stencil_i18n::tr!("core.window.could_not_set_the_global_hotkey"),
+			_ => stencil_i18n::tr!("core.window.the_system_refused"),
 		};
 		stencil_kit::toast_level(
 			&mut self.ui,
 			stencil_kit::ToastLevel::Error,
-			title,
+			&title,
 			&error.to_string(),
 		);
 	}
@@ -1365,14 +1396,14 @@ impl GpuPolicy for Tern {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn refused(&mut self, _info: &stencil_ui::gfx::GpuInfo, refusal: stencil_window::Refusal) {
 		let why = match refusal {
-			stencil_window::Refusal::OutOfMemory => "The GPU ran out of memory.",
-			stencil_window::Refusal::Failed => "The GPU couldn't set it up.",
+			stencil_window::Refusal::OutOfMemory => stencil_i18n::tr!("core.window.the_gpu_ran_out_of_memory"),
+			stencil_window::Refusal::Failed => stencil_i18n::tr!("core.window.the_gpu_couldn_t_set_it_up"),
 		};
 		stencil_kit::toast_level(
 			&mut self.ui,
 			stencil_kit::ToastLevel::Error,
-			"A window couldn't open",
-			&format!("{why} Its sessions keep running and reopen at the next launch."),
+			&stencil_i18n::tr!("core.window.a_window_couldn_t_open"),
+			&stencil_i18n::tr!("core.window.why_its_sessions_keep_running_and_reopen_at_the", why = why.as_ref()),
 		);
 	}
 

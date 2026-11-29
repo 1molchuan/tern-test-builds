@@ -1,0 +1,18 @@
+[ago.compact]
+now = "දැන්"
+minute = "{count}වි"
+hour = "{count}පැ"
+day = "{count}දි"
+week = "{count}සති"
+month = "{count}මා"
+year = "{count}අවු"
+
+[ago.prose]
+now = "දැන් මොහොතකට පෙර"
+yesterday = "ඊයේ"
+minute = "{count, plural, one {විනාඩි #කට පෙර} other {විනාඩි #කට පෙර}}"
+hour = "{count, plural, one {පැය #කට පෙර} other {පැය #කට පෙර}}"
+day = "{count, plural, one {දින #කට පෙර} other {දින #කට පෙර}}"
+week = "{count, plural, one {සති #කට පෙර} other {සති #කට පෙර}}"
+month = "{count, plural, one {මාස #කට පෙර} other {මාස #කට පෙර}}"
+year = "{count, plural, one {වසර #කට පෙර} other {වසර #කට පෙර}}"

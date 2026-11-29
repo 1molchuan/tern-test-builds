@@ -70,14 +70,14 @@ impl Default for Options {
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
 	/// The selection, or the document, paints nothing.
-	#[error("nothing to export")]
+	#[error("{}", stencil_i18n::tr!("error.empty"))]
 	Empty,
 	/// The written SVG, or a text block's while outlining its glyphs, did not
 	/// parse (a bug in the SVG writer).
-	#[error("cannot draw the canvas: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.svg", error = _0.to_string()))]
 	Svg(#[from] usvg::Error),
 	/// The raster could not be allocated.
-	#[error("cannot rasterize the canvas at {width}×{height} px")]
+	#[error("{}", stencil_i18n::tr!("error.raster", width = *width, height = *height))]
 	Raster {
 		/// Width asked for.
 		width:  u32,
@@ -85,7 +85,7 @@ pub enum ExportError {
 		height: u32,
 	},
 	/// PNG encoding failed.
-	#[error("cannot encode the PNG: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.encode", error = _0.to_string()))]
 	Encode(#[from] std::io::Error),
 	/// A format 3 file whose snapshot does not decode.
 	#[error(transparent)]
@@ -94,7 +94,7 @@ pub enum ExportError {
 	#[error(transparent)]
 	Import(#[from] StxError),
 	/// A canvas file from a newer Stencil.
-	#[error("canvas file format {0} is newer than this version reads ({FORMAT})")]
+	#[error("{}", stencil_i18n::tr!("error.export_version", version = *_0, format = FORMAT))]
 	Version(u64),
 }
 

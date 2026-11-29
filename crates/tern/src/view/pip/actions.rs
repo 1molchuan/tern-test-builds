@@ -1,6 +1,7 @@
 //! Commands and queries on the `PiPs`: pop out and dock, expand, keyed resizes,
 //! stash, the menu, state.
 
+use stencil_i18n::tr;
 use super::*;
 
 /// ⌃⌘P: pops the focused split pane out, or docks the focused `PiP` back.
@@ -24,8 +25,8 @@ pub fn toggle(app: &mut Tern) {
 	if !app.session.can_float(id) {
 		stencil_kit::toast(
 			&mut app.ui,
-			"Picture in picture needs a second block",
-			"Split first (⌘D), then ⌃⌘P floats a block over the other",
+			&tr!("blocks.pip.picture_in_picture_needs_a_second_block"),
+			&tr!("blocks.pip.split_first_d_then_p_floats_a_block_over"),
 		);
 		return;
 	}
@@ -156,16 +157,13 @@ pub fn rect_of(app: &Tern, id: u64) -> Option<Rect> {
 /// it does not float, the window has not laid out yet (a share), or no
 /// terminal has measured its cell yet (cells).
 #[cfg(native)]
-pub fn requested_size(app: &Tern, pane: u64, want: Size) -> Result<Size, &'static str> {
-	let tab = app
+pub fn requested_size(app: &Tern, pane: u64, want: Size) -> Result<Size, Cow<'static, str>> {
+	let (tab, owner) = app
 		.session
 		.tab_of(pane)
 		.map(|at| &app.session.tabs[at])
-		.ok_or("size not applied: block is not floating")?;
-	let owner = tab
-		.pip(pane)
-		.ok_or("size not applied: block is not floating")?
-		.owner;
+		.and_then(|tab| tab.pip(pane).map(|pip| (tab, pip.owner)))
+		.ok_or_else(|| tr!("blocks.pip.size_not_floating"))?;
 	let gfx::Size { w: sw, h: sh } = app.ui.box_size(app.stage.root());
 	let frame = (sw > 0.0 && sh > 0.0).then(|| {
 		let rects = laid_rects(tab);
@@ -188,16 +186,16 @@ pub(super) fn sized(
 	frame: Option<Size>,
 	cell: Option<Size>,
 	strip: f32,
-) -> Result<Size, &'static str> {
+) -> Result<Size, Cow<'static, str>> {
 	let axis = |v: f32, span: Option<f32>, unit: Option<f32>, pad: f32| {
 		if v <= 1.0 {
 			span
 				.map(|f| (v * f).round())
-				.ok_or("size not applied: the window has not laid out yet")
+				.ok_or_else(|| tr!("blocks.pip.size_no_layout"))
 		} else {
 			unit
 				.map(|c| v.mul_add(c, pad).round())
-				.ok_or("size not applied: no terminal has measured its cell yet")
+				.ok_or_else(|| tr!("blocks.pip.size_no_cell"))
 		}
 	};
 	Ok(Size::new(
@@ -229,7 +227,7 @@ pub fn new_browser(app: &mut Tern, url: &str) {
 	let _span = tracing::debug_span!("pip_browser_open").entered();
 	crate::view::browser::navigating(0, url);
 	if app.session.new_browser_pip(url).is_none() {
-		stencil_kit::toast(&mut app.ui, "No block to float over", "Open a tab first (⌘T)");
+		stencil_kit::toast(&mut app.ui, &tr!("blocks.pip.no_block_to_float_over"), &tr!("blocks.pip.open_a_tab_first_t"));
 		return;
 	}
 	tracing::debug!("browser picture in picture opened");
@@ -316,7 +314,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 	let Some(p) = app.session.pip(id).cloned() else {
 		return;
 	};
-	let item = |label: &str, icon: Icon, keys: String, f: Box<dyn Fn(&mut Tern)>| {
+	let item = |label: Cow<'static, str>, icon: Icon, keys: String, f: Box<dyn Fn(&mut Tern)>| {
 		MenuItem::new(label)
 			.lead(icon)
 			.sub(menus::glyphs(&keys))
@@ -324,7 +322,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 	};
 	let mut items = vec![
 		item(
-			"Focus",
+			tr!("blocks.pip.focus"),
 			Icon::Expand,
 			Command::NextPane.shortcut(),
 			Box::new(move |app| {
@@ -333,7 +331,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 			}),
 		),
 		item(
-			"Return to split",
+			tr!("blocks.pip.return_to_split"),
 			Icon::PipExit,
 			Command::Pip.shortcut(),
 			Box::new(move |app| {
@@ -396,7 +394,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 		items.push(MenuItem::separator());
 	}
 	items.push(item(
-		"Close block",
+		tr!("blocks.pip.close_block"),
 		Icon::X,
 		Command::ClosePane.shortcut(),
 		Box::new(move |app| {
@@ -452,4 +450,38 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		.collect()
 }
 
-// ------------------------------------------------------------ scripts
+#[cfg(all(test, native))]
+mod tests {
+	use stencil_i18n::{Locale, with_locale};
+
+	use super::{requested_size, sized, *};
+	use crate::{session::Session, settings::Settings};
+
+	#[test]
+	fn i18n_sizing_errors_follow_the_active_locale() {
+		let app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let pane = app.session.focus_id().expect("a focused tiled pane");
+		let errors = || {
+			[
+				requested_size(&app, pane, Size::new(0.5, 0.5)).unwrap_err(),
+				sized(Size::new(0.5, 0.5), None, None, 24.0).unwrap_err(),
+				sized(Size::new(80.0, 24.0), None, None, 24.0).unwrap_err(),
+			]
+		};
+		assert_eq!(with_locale(Locale::EN, errors), [
+			"size not applied: block is not floating",
+			"size not applied: the window has not laid out yet",
+			"size not applied: no terminal has measured its cell yet",
+		]);
+		assert_eq!(with_locale(Locale::parse("ja").unwrap(), errors), [
+			"サイズを適用できません：ブロックがフローティング表示されていません",
+			"サイズを適用できません：ウィンドウのレイアウトがまだ完了していません",
+			"サイズを適用できません：セルの大きさを計測したターミナルがまだありません",
+		]);
+		assert!(
+			with_locale(Locale::EN_XA, errors)
+				.iter()
+				.all(|error| error.starts_with('[') && error.ends_with(']'))
+		);
+	}
+}

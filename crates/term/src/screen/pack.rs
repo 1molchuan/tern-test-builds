@@ -41,7 +41,7 @@ pub struct Corrupt;
 
 impl std::fmt::Display for Corrupt {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str("corrupt screen snapshot")
+		f.write_str(&stencil_i18n::tr!("screen_pack.corrupt_screen_snapshot"))
 	}
 }
 

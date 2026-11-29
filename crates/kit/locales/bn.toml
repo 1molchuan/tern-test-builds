@@ -1,0 +1,182 @@
+[action]
+cancel = "বাতিল"
+close = "বন্ধ করুন"
+
+[avatar]
+account = "অ্যাকাউন্ট"
+
+[breadcrumbs]
+label = "ব্রেডক্রাম্ব"
+options_for = "{item}-এর অপশন"
+overflow = "আরও ব্রেডক্রাম্ব"
+
+[browser]
+address = "ঠিকানা"
+address_prompt = "ঠিকানা খুঁজুন বা লিখুন"
+blank_help = "উপরে একটি ঠিকানা বা অনুসন্ধান লিখুন"
+loading = "লোড হচ্ছে…"
+loads_from = "{via} থেকে লোড হয়"
+new_page = "নতুন পৃষ্ঠা"
+open_default = "ডিফল্ট ব্রাউজারে খুলুন"
+open_external = "ডিফল্ট ব্রাউজারে খুলুন"
+predictions = "পূর্বাভাসিত অনুসন্ধান"
+reload = "রিলোড"
+reloading = "{error} রিলোড হচ্ছে…"
+security_key = "এই পৃষ্ঠাটি একটি সিকিউরিটি কী বা পাসকি চেয়েছে, যা এখানে ব্যবহার করা যাবে না।"
+stop = "থামুন"
+toolbar = "ব্রাউজার"
+website_data = "ওয়েবসাইট ডেটা: {label}"
+
+[caret]
+bar = "বার"
+blaze = "ব্লেজ"
+block = "ব্লক"
+boom = "বুম"
+box_boom = "বক্স বুম"
+box_ripple = "বক্স রিপল"
+comet = "কমেট"
+echo = "ইকো"
+off = "বন্ধ"
+ripple = "রিপল"
+soft = "সফট"
+sparks = "স্পার্কস"
+underline = "আন্ডারলাইন"
+warp = "ওয়ার্প"
+
+[cell]
+expected = "px (2, -1) অথবা একটি শতাংশ (\"20%\")"
+invalid = "প্রত্যাশিত পূর্ণ px (2, -1) বা একটি শতাংশ (20%)"
+
+[color]
+colors = "রঙ"
+custom = "কাস্টম রঙ"
+custom_help = "কাস্টম রঙ  {horizontal} হিউ · {vertical} শেড"
+hex = "হেক্স রঙ"
+none = "কোনোটিই না"
+picker = "রং"
+recent = "সাম্প্রতিক"
+recent_colors = "সাম্প্রতিক রঙ"
+swatches = "সোয়াচ"
+
+[completion]
+more = "{count} আরও · সংকীর্ণ করতে টাইপ করুন"
+
+[drag]
+canceled = "ড্র্যাগ বাতিল হয়েছে"
+complete = "ড্রপ সম্পন্ন"
+
+[field]
+clear = "সাফ করুন"
+decrease = "কমান"
+filter = "ফিল্টার"
+increase = "বাড়ান"
+
+[form]
+required = "আবশ্যক"
+
+[grid]
+cell_value = "সেল মান"
+select_all = "সব নির্বাচন করুন"
+
+[json_tree]
+array = "অ্যারে({count})"
+copy_path = "পাথ কপি করুন"
+copy_value = "মান কপি করুন"
+show_more = "{count} আরও দেখান ({left} বাকি)"
+
+[key]
+command = "কমান্ড"
+control = "Control"
+escape = "Escape"
+option = "অপশন"
+return = "রিটার্ন"
+shift = "Shift"
+
+[navigation]
+back = "পিছনে"
+forward = "ফরওয়ার্ড"
+
+[pager]
+first = "প্রথম পৃষ্ঠা"
+last = "শেষ পৃষ্ঠা"
+next = "পরবর্তী পৃষ্ঠা"
+numbered = "{label} {number}"
+page = "পৃষ্ঠা"
+previous = "পূর্ববর্তী পৃষ্ঠা"
+range = "{first, number} – {last, number}, মোট {total, number}"
+
+[palette]
+name = "কমান্ড প্যালেট"
+
+[prefs]
+add_shortcut = "একটি শর্টকাট যোগ করুন"
+add_shortcut_for = "{label}-এর জন্য একটি শর্টকাট যোগ করুন"
+back_to = "{title}-এ ফিরে যান"
+changed = "ডিফল্ট থেকে পরিবর্তিত"
+changed_count = "{count}টি ডিফল্ট থেকে পরিবর্তিত"
+changed_default = "ডিফল্ট থেকে পরিবর্তিত: {default}"
+close = "{title} বন্ধ করুন"
+decrease = "{label} কমান"
+disabled_page = "{title} · {reason}"
+done = "সম্পন্ন"
+eyebrow = "{index} · {title}"
+hidden = "লুকানো"
+increase = "{label} বাড়ান"
+label_value = "{label}: {value}"
+open_section = "{section}-এ {page} খুলুন"
+pages = "পৃষ্ঠাগুলি"
+remove_shortcut = "{name} সরান"
+remove_shortcut_from = "{label} থেকে {name} সরান"
+reorder = "পুনর্বিন্যাস করতে ড্র্যাগ করুন"
+reset = "রিসেট"
+reset_default = "ডিফল্টে রিসেট করুন"
+search = "সেটিংস অনুসন্ধান করুন"
+search_count = "অনুসন্ধান · {count} {count, plural, one {সেটিং} other {সেটিংস}}"
+search_hint = "আরও ছোট শব্দ, অথবা একটি পেজের নাম চেষ্টা করুন।"
+search_matches = "“{query}” এর সাথে মিলে যাওয়া সেটিংস"
+search_none = "“{query}” এর সাথে কোনো সেটিংস মেলে না"
+shortcut_prompt = "একটি শর্টকাট টাইপ করুন"
+shortcuts_changed = "ডিফল্ট থেকে পরিবর্তিত"
+shortcuts_restore = "ডিফল্ট শর্টকাটগুলি পুনরুদ্ধার করুন"
+shortcuts_restore_for = "{label} এর ডিফল্ট শর্টকাটগুলি পুনরুদ্ধার করুন"
+suggestions = "পরামর্শ"
+suggestions_for = "{label} এর পরামর্শ"
+type_value = "{label} টাইপ করুন"
+
+[search]
+label = "খুঁজুন"
+no_matches = "কোনও মিল নেই"
+prompt = "খুঁজুন…"
+
+[select]
+no_options = "কোনো অপশন নেই"
+prompt = "নির্বাচন করুন…"
+show_suggestions = "পরামর্শ দেখান"
+
+[slider]
+labeled_maximum = "{label}, সর্বোচ্চ"
+labeled_minimum = "{label}, সর্বনিম্ন"
+maximum = "সর্বোচ্চ"
+milliseconds = "{value} ms"
+minimum = "সর্বনিম্ন"
+minutes = "{value} মিনিট"
+minutes_seconds = "{minutes} মিনিট {seconds} সেকেন্ড"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  রিসেট করতে ডাবল-ক্লিক করুন"
+resize = "আকার পরিবর্তন করুন"
+
+[status]
+done = "সম্পন্ন"
+idle = "নিষ্ক্রিয়"
+live = "লাইভ"
+status = "অবস্থা"
+
+[tabs]
+close = "{tab} বন্ধ করুন"
+
+[tree]
+collapse = "সংকুচিত করুন"
+expand = "প্রসারিত করুন"

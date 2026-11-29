@@ -27,6 +27,19 @@ fn saves_only_values_off_their_defaults() {
 }
 
 #[test]
+fn i18n_language_preference_round_trips_and_auto_is_omitted() {
+	let settings = Settings::parse(br#"{"language":"pt-br"}"#);
+	assert_eq!(settings.language.as_str(), "pt-BR");
+	let changes = settings.changes().expect("json");
+	assert_eq!(changes, serde_json::json!({"language": "pt-BR"}));
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
+
+	let auto = Settings::parse(br#"{"language":"auto"}"#);
+	assert_eq!(auto.language, LanguagePref::Auto);
+	assert_eq!(auto.changes().expect("json"), serde_json::json!({}));
+}
+
+#[test]
 fn font_keys_move_both_sizes_and_keep_their_gap() {
 	let mut s = Settings::default();
 	s.zoom_font(16);

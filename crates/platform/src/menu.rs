@@ -41,6 +41,8 @@
 //! `stencil-window` for the context menus it draws in the document on Linux,
 //! where Wayland has no native ones.
 
+use stencil_i18n::tr;
+
 #[cfg(feature = "share")]
 use crate::ShareMenu;
 use crate::{Accelerator, Image, Key, Keymap, Modifiers};
@@ -265,9 +267,9 @@ impl Menu {
 	pub fn standard() -> Self {
 		Self::new()
 			.item(Submenu::app_menu(Self::new()))
-			.submenu("&File", Self::new().role(Role::Close))
+			.submenu(tr!("menu.file"), Self::new().role(Role::Close))
 			.item(Submenu::edit_menu())
-			.submenu("&View", Self::new().role(Role::ToggleFullScreen))
+			.submenu(tr!("menu.view"), Self::new().role(Role::ToggleFullScreen))
 			.item(Submenu::window_menu())
 	}
 
@@ -400,7 +402,7 @@ impl Submenu {
 			.role(Role::Copy)
 			.role(Role::Paste)
 			.role(Role::SelectAll);
-		Self::new("&Edit", menu)
+		Self::new(tr!("menu.edit"), menu)
 	}
 
 	/// The standard Window menu (Electron's `windowMenu`): Minimize, Zoom ·
@@ -411,7 +413,7 @@ impl Submenu {
 			.role(Role::Zoom)
 			.separator()
 			.role(Role::BringAllToFront);
-		Self::new("&Window", menu).kind(SubmenuKind::Window)
+		Self::new(tr!("menu.window"), menu).kind(SubmenuKind::Window)
 	}
 }
 
@@ -621,7 +623,7 @@ pub fn resolve(menu: &Menu, target: Target, app: &str) -> Vec<Entry> {
 				Entry::Branch(Branch {
 					label:   custom
 						.as_deref()
-						.map_or_else(|| "Services".to_owned(), |l| label(l, target)),
+						.map_or_else(|| tr!("menu.services").into_owned(), |l| label(l, target)),
 					enabled: true,
 					kind:    BranchKind::Services,
 					entries: Vec::new(),
@@ -724,36 +726,42 @@ fn role_default(role: Role, target: Target, app: &str) -> Option<(String, Option
 	let windows = target == Target::Windows;
 	let linux = target == Target::Linux;
 	let (label, accel): (String, Option<Accelerator>) = match role {
-		About if mac => (format!("About {app}"), None),
-		About if windows => (format!("&About {app}"), None),
-		Hide if mac => (format!("Hide {app}"), keys("Cmd+H")),
-		HideOthers if mac => ("Hide Others".into(), keys("Cmd+Alt+H")),
-		ShowAll if mac => ("Show All".into(), None),
-		Quit if mac => (format!("Quit {app}"), keys("Cmd+Q")),
-		Quit if windows => ("E&xit".into(), None),
-		Quit if linux => ("Quit".into(), keys("CmdOrCtrl+Q")),
-		Undo => (label("&Undo", target), keys("CmdOrCtrl+Z")),
+		About if mac => (tr!("menu.about", app = app), None),
+		About if windows => (tr!("menu.about_windows", app = app), None),
+		Hide if mac => (tr!("menu.hide", app = app), keys("Cmd+H")),
+		HideOthers if mac => (tr!("menu.hide_others").into_owned(), keys("Cmd+Alt+H")),
+		ShowAll if mac => (tr!("menu.show_all").into_owned(), None),
+		Quit if mac => (tr!("menu.quit_app", app = app), keys("Cmd+Q")),
+		Quit if windows => (tr!("menu.exit_windows").into_owned(), None),
+		Quit if linux => (tr!("menu.quit").into_owned(), keys("CmdOrCtrl+Q")),
+		Undo => (label(&tr!("menu.undo"), target), keys("CmdOrCtrl+Z")),
 		Redo => {
 			let accel = match target.keymap() {
 				Keymap::Apple => keys("CmdOrCtrl+Shift+Z"),
 				Keymap::Pc => keys("CmdOrCtrl+Y"),
 			};
-			(label("&Redo", target), accel)
+			(label(&tr!("menu.redo"), target), accel)
 		},
-		Cut => (label("Cu&t", target), keys("CmdOrCtrl+X")),
-		Copy => (label("&Copy", target), keys("CmdOrCtrl+C")),
-		Paste if !matches!(target, Target::Web(_)) => (label("&Paste", target), keys("CmdOrCtrl+V")),
-		SelectAll => (label("Select &All", target), keys("CmdOrCtrl+A")),
-		Minimize if mac || windows || linux => (label("Mi&nimize", target), keys("CmdOrCtrl+M")),
-		Zoom if mac => ("Zoom".into(), None),
-		Close if mac => ("Close Window".into(), keys("Cmd+W")),
-		Close if windows => ("&Close".into(), keys("CmdOrCtrl+W")),
-		Close if linux => ("Close".into(), keys("CmdOrCtrl+W")),
-		BringAllToFront if mac => ("Bring All to Front".into(), None),
-		ToggleFullScreen if mac => ("Enter Full Screen".into(), keys("Cmd+Ctrl+F")),
-		ToggleFullScreen if windows => ("Toggle &Full Screen".into(), keys("F11")),
-		ToggleFullScreen if linux => ("Toggle Full Screen".into(), keys("F11")),
-		ToggleFullScreen => ("Toggle Full Screen".into(), None),
+		Cut => (label(&tr!("menu.cut"), target), keys("CmdOrCtrl+X")),
+		Copy => (label(&tr!("menu.copy"), target), keys("CmdOrCtrl+C")),
+		Paste if !matches!(target, Target::Web(_)) => {
+			(label(&tr!("menu.paste"), target), keys("CmdOrCtrl+V"))
+		},
+		SelectAll => (label(&tr!("menu.select_all"), target), keys("CmdOrCtrl+A")),
+		Minimize if mac || windows || linux => {
+			(label(&tr!("menu.minimize"), target), keys("CmdOrCtrl+M"))
+		},
+		Zoom if mac => (tr!("menu.zoom").into_owned(), None),
+		Close if mac => (tr!("menu.close_window").into_owned(), keys("Cmd+W")),
+		Close if windows => (tr!("menu.close_windows").into_owned(), keys("CmdOrCtrl+W")),
+		Close if linux => (tr!("menu.close").into_owned(), keys("CmdOrCtrl+W")),
+		BringAllToFront if mac => (tr!("menu.bring_all_to_front").into_owned(), None),
+		ToggleFullScreen if mac => (tr!("menu.enter_full_screen").into_owned(), keys("Cmd+Ctrl+F")),
+		ToggleFullScreen if windows => {
+			(tr!("menu.toggle_full_screen_windows").into_owned(), keys("F11"))
+		},
+		ToggleFullScreen if linux => (tr!("menu.toggle_full_screen").into_owned(), keys("F11")),
+		ToggleFullScreen => (tr!("menu.toggle_full_screen").into_owned(), None),
 		_ => return None,
 	};
 	Some((label, accel))

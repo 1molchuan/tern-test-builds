@@ -356,7 +356,7 @@ impl Display {
 		// SAFETY: the caller's contract.
 		let hdc = unsafe { GetDC(Some(hwnd)) };
 		if hdc.is_invalid() {
-			return Err(Error::CreateSurface("GetDC failed".to_owned()));
+			return Err(Error::CreateSurface(stencil_i18n::tr!("error.getdc_failed").into_owned()));
 		}
 		let surface = WindowSurface { hwnd, hdc };
 		// A window's pixel format is set once and kept: one set before (by
@@ -365,7 +365,7 @@ impl Display {
 		if unsafe { GetPixelFormat(hdc) } == 0 {
 			// SAFETY: as above; the descriptor describes `format`.
 			unsafe { SetPixelFormat(hdc, self.format, &self.descriptor) }
-				.map_err(|e| Error::CreateSurface(format!("SetPixelFormat: {e}")))?;
+				.map_err(|e| Error::CreateSurface(stencil_i18n::tr!("error.setpixelformat", e = e.to_string())))?;
 		}
 		Ok(surface)
 	}

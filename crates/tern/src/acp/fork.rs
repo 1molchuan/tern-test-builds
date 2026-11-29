@@ -80,7 +80,10 @@ fn hand_over(
 	} else {
 		let entry = leave(handoff).map_err(|error| {
 			tracing::warn!(error = %error, "cannot hand the fork over");
-			format!("Can't hand the fork over: {error}")
+			stencil_i18n::tr!(
+				"cli.acp_fork.can_t_hand_the_fork_over",
+				error = stencil_i18n::Arg::display(&error),
+			)
 		})?;
 		Some(entry)
 	};
@@ -94,7 +97,7 @@ fn hand_over(
 			else {
 				remove(entry, "cannot remove a misnamed fork handoff");
 				tracing::warn!(entry = %entry.display(), "fork handoff named no token");
-				return Err("Can't hand the fork over: its file has no usable name".to_owned());
+				return Err(stencil_i18n::tr!("cli.acp_fork.handoff_file_has_no_name").into_owned());
 			};
 			Some(token)
 		},
@@ -201,18 +204,18 @@ fn ask_daemon(token: Option<&str>) -> Result<(), String> {
 	use crate::daemon::identity::{PANE_ENV, PANE_SOCKET_ENV};
 	let socket = std::env::var_os(PANE_SOCKET_ENV)
 		.filter(|socket| !socket.is_empty())
-		.ok_or("Not inside a Tern pane")?;
+		.ok_or_else(|| stencil_i18n::tr!("cli.acp_fork.outside_tern_pane").into_owned())?;
 	let block = std::env::var(PANE_ENV)
 		.ok()
 		.and_then(|pane| pane.parse().ok())
-		.ok_or("Not inside a Tern pane")?;
+		.ok_or_else(|| stencil_i18n::tr!("cli.acp_fork.outside_tern_pane").into_owned())?;
 	unix::fork(Path::new(&socket), block, token)
 }
 
 /// Forking needs the daemon's Unix socket.
 #[cfg(not(unix))]
 fn ask_daemon(_token: Option<&str>) -> Result<(), String> {
-	Err("Forking needs macOS or Linux".to_owned())
+	Err(stencil_i18n::tr!("cli.acp_fork.fork_needs_mac_or_linux").into_owned())
 }
 
 #[cfg(test)]
@@ -361,17 +364,29 @@ mod unix {
 		let _span = tracing::debug_span!("acp_fork", block).entered();
 		let deadline = Instant::now() + CONNECT_TIMEOUT;
 		let mut stream =
-			UnixStream::connect(socket).map_err(|error| format!("Can't reach Tern: {error}"))?;
+			UnixStream::connect(socket).map_err(|error| stencil_i18n::tr!(
+				"cli.acp_fork.can_t_reach_tern",
+				error = stencil_i18n::Arg::display(&error),
+			))?;
 		stream
 			.set_write_timeout(Some(CONNECT_TIMEOUT))
-			.map_err(|error| format!("Can't reach Tern: {error}"))?;
+			.map_err(|error| stencil_i18n::tr!(
+				"cli.acp_fork.can_t_reach_tern",
+				error = stencil_i18n::Arg::display(&error),
+			))?;
 		send(&mut stream, &json!({ "hello": {} }))
-			.map_err(|error| format!("Can't reach Tern: {}", describe(&error)))?;
+			.map_err(|error| stencil_i18n::tr!(
+				"cli.acp_fork.can_t_reach_tern_2",
+				value_1 = stencil_i18n::Arg::display(&(describe(&error))),
+			))?;
 		let ops = loop {
 			let reply = receive(&mut stream, deadline).map_err(|error| match error.kind() {
 				// A daemon from before the JSON protocol hangs up on the hello.
 				io::ErrorKind::UnexpectedEof => NO_FORK.to_owned(),
-				_ => format!("Tern didn't answer: {}", describe(&error)),
+				_ => stencil_i18n::tr!(
+					"cli.acp_fork.tern_didn_t_answer",
+					value_1 = stencil_i18n::Arg::display(&(describe(&error))),
+				),
 			})?;
 			if let Some(welcome) = reply.get("welcome") {
 				break welcome.get("ops").cloned().unwrap_or_default();
@@ -388,11 +403,17 @@ mod unix {
 			op["handoff"] = token.into();
 		}
 		send(&mut stream, &json!({ "id": 1, "fork": op }))
-			.map_err(|error| format!("Can't reach Tern: {}", describe(&error)))?;
+			.map_err(|error| stencil_i18n::tr!(
+				"cli.acp_fork.can_t_reach_tern_2",
+				value_1 = stencil_i18n::Arg::display(&(describe(&error))),
+			))?;
 		let deadline = Instant::now() + ANSWER_TIMEOUT;
 		loop {
 			let reply = receive(&mut stream, deadline)
-				.map_err(|error| format!("Tern didn't answer the fork: {}", describe(&error)))?;
+				.map_err(|error| stencil_i18n::tr!(
+					"cli.acp_fork.tern_didn_t_answer_the_fork",
+					value_1 = stencil_i18n::Arg::display(&(describe(&error))),
+				))?;
 			let Some(answer) = reply
 				.get("fork")
 				.filter(|_| reply.get("id").and_then(Value::as_u64) == Some(1))
@@ -411,9 +432,10 @@ mod unix {
 			};
 			let message = text("message")
 				.or_else(|| text("kind"))
-				.unwrap_or("The fork failed");
-			tracing::warn!(block, message, "fork refused");
-			return Err(message.to_owned());
+				.map(std::borrow::Cow::Borrowed)
+				.unwrap_or_else(|| stencil_i18n::tr!("cli.acp_fork.fork_rejected"));
+			tracing::warn!(block, %message, "fork refused");
+			return Err(message.into_owned());
 		}
 	}
 
@@ -437,7 +459,7 @@ mod unix {
 		let value: Value = serde_json::from_slice(&payload)
 			.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
 		if !value.is_object() {
-			return Err(io::Error::new(io::ErrorKind::InvalidData, "not a JSON object"));
+			return Err(io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!("cli.acp_fork.not_a_json_object").into_owned()));
 		}
 		Ok(value)
 	}

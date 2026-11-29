@@ -75,6 +75,39 @@ fn received(rx: &Frames) -> impl Iterator<Item = Reply> {
 	})
 }
 
+#[cfg(hosts)]
+#[test]
+fn only_windows_that_own_host_looks_change_the_plugin_locale() {
+	use stencil_i18n::Locale;
+
+	let (_, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let mut connect = |id: u64, kind, identity| {
+		let frames = join(&mut daemon, id);
+		daemon.request(id, Request::Hello {
+			version: wire::VERSION,
+			identity,
+			kind,
+			window:  id.to_string(),
+			fresh:   false,
+		});
+		frames
+	};
+	let _cli = connect(1, ClientKind::Cli, None);
+	let _remote = connect(2, ClientKind::Window, Some(Identity::local()));
+	let _local = connect(3, ClientKind::Window, None);
+
+	daemon.request(1, Request::PluginLocale(Locale::EN_XA));
+	daemon.request(2, Request::PluginLocale(Locale::AR_XB));
+	assert_eq!(daemon.hubs.plugin_locale, None);
+	daemon.request(3, Request::PluginLocale(Locale::EN_XA));
+	assert_eq!(daemon.hubs.plugin_locale, Some(Locale::EN_XA));
+
+	daemon.note(Note::Gone(3));
+	daemon.request(2, Request::PluginLocale(Locale::AR_XB));
+	assert_eq!(daemon.hubs.plugin_locale, Some(Locale::AR_XB));
+}
+
 #[test]
 fn live_credit_travels_with_output_only_to_windows_that_parse_it() {
 	let (_, notes) = channel().unwrap();

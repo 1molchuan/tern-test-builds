@@ -33,9 +33,29 @@ pub fn parse(src: &[u8], partial: bool, names: &mut Names) -> Result<Parsed, Err
 				tracing::debug!(line, what = fail.what, "usda syntax error; keeping what was read");
 				Ok(Parsed { layer: parser.layer, damaged: true })
 			} else {
-				Err(Error::Malformed(format!("usda: {} on line {line}", fail.what)))
+				Err(Error::Malformed(stencil_i18n::tr!("error.usda_on_line", detail = expectation(fail.what), line = line)))
 			}
 		},
+	}
+}
+
+fn expectation(what: &str) -> std::borrow::Cow<'_, str> {
+	match what {
+		"a closing bracket" => stencil_i18n::tr!("error.usda_expected_a_closing_bracket"),
+		"a name" => stencil_i18n::tr!("error.usda_expected_a_name"),
+		"a number" => stencil_i18n::tr!("error.usda_expected_a_number"),
+		"a path" => stencil_i18n::tr!("error.usda_expected_a_path"),
+		"a reference" => stencil_i18n::tr!("error.usda_expected_a_reference"),
+		"a string" => stencil_i18n::tr!("error.usda_expected_a_string"),
+		"a value" => stencil_i18n::tr!("error.usda_expected_a_value"),
+		"a variant name" => stencil_i18n::tr!("error.usda_expected_a_variant_name"),
+		"an integer" => stencil_i18n::tr!("error.usda_expected_an_integer"),
+		"less nesting" => stencil_i18n::tr!("error.usda_expected_less_nesting"),
+		"more input" => stencil_i18n::tr!("error.usda_expected_more_input"),
+		"the asset path's end" => stencil_i18n::tr!("error.usda_expected_the_asset_path_s_end"),
+		"the path's end" => stencil_i18n::tr!("error.usda_expected_the_path_s_end"),
+		"the string's end" => stencil_i18n::tr!("error.usda_expected_the_string_s_end"),
+		_ => std::borrow::Cow::Borrowed(what),
 	}
 }
 

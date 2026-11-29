@@ -32,9 +32,9 @@ pub(super) fn offer(app: &mut Tern, id: u64, slot: u32, what: Undoable) {
 /// The toast's words for `what` in file `name`.
 fn scope(what: Undoable, name: &str) -> String {
 	match what {
-		Undoable::Replaced(n) => format!("Replaced {n} in {name}"),
-		Undoable::Reverted(1) => format!("Reverted 1 line in {name}"),
-		Undoable::Reverted(n) => format!("Reverted {n} lines in {name}"),
+		Undoable::Replaced(n) => stencil_i18n::tr!("files_carly.file_undo.replaced_n_in_name", n = n, name = stencil_i18n::Arg::display(&name)),
+		Undoable::Reverted(1) => stencil_i18n::tr!("files_carly.file_undo.reverted_1_line_in_name", name = stencil_i18n::Arg::display(&name)),
+		Undoable::Reverted(n) => stencil_i18n::tr!("files_carly.file_undo.reverted_n_lines_in_name", n = n, name = stencil_i18n::Arg::display(&name)),
 	}
 }
 

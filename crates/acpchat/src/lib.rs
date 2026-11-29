@@ -8,6 +8,7 @@ mod app;
 mod composer;
 mod files;
 mod history;
+mod i18n;
 mod model;
 mod msg;
 mod osc;

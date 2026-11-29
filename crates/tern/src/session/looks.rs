@@ -36,10 +36,20 @@ impl Session {
 	/// when the appearance flips, and a `features` event when the agents
 	/// tray is turned on or off.
 	pub fn set_surface_view(&mut self, dark: bool) {
+		self.set_surface_look(dark, self.looks.surfaces.hour12);
+	}
+
+	/// Updates the time convention offered to surface programs when the browser changes it.
+	#[cfg(wasm)]
+	pub(crate) fn set_surface_hour12(&mut self, hour12: bool) {
+		self.set_surface_look(self.looks.surfaces.dark, hour12);
+	}
+
+	fn set_surface_look(&mut self, dark: bool, hour12: bool) {
 		let env = stencil_term::SurfaceEnv {
 			enabled: self.settings.native_surfaces,
 			dark,
-			hour12: self.looks.surfaces.hour12,
+			hour12,
 			lenses: self.settings.command_lenses,
 			complete: self.settings.native_completion,
 			fold_lines: NonZeroU32::new(self.settings.fold_output_lines),

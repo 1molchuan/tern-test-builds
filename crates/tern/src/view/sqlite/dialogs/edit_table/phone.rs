@@ -17,6 +17,7 @@
 //! written until Save, which for an existing table first shows the rebuild
 //! ("Rebuilds albums: 25 rows copied").
 
+use stencil_i18n::tr;
 use stencil_db::sqlite::{
 	ops::{Op, Reply},
 	schema::{Conflict, Constraint},
@@ -135,12 +136,12 @@ pub fn levels(db: String, d: &EditTable) -> Vec<String> {
 	out
 }
 
-/// The table page's Back label: "Modify albums" or "Create table".
+/// The table page's Back label: "Modify albums" or tr!("sqlite.dialogs_edit_table_phone.create_table").
 fn page_title(d: &EditTable) -> String {
 	if d.model.new {
-		String::from("Create table")
+		tr!("sqlite.dialogs_edit_table_phone.create_table").into_owned()
 	} else {
-		format!("Modify {}", d.model.table.name)
+		tr!("sqlite.dialogs_edit_table_phone.modify_value", value = stencil_i18n::Arg::display(&(d.model.table.name)))
 	}
 }
 
@@ -193,9 +194,9 @@ pub fn render(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 		let acts = if d.ph.col.is_some() {
 			Vec::new()
 		} else {
-			let label = if d.model.new { "Create" } else { "Save" };
+			let label = if d.model.new { tr!("sqlite.dialogs_edit_table_phone.create") } else { tr!("sqlite.dialogs_edit_table_phone.save") };
 			vec![
-				Act::new("SQL")
+				Act::new(tr!("sqlite.dialogs_edit_table_phone.sql"))
 					.icon(stencil_tern_icons::Icon::Code)
 					.key("sql")
 					.on_click(move |app| ph(app, id, |d| d.ph.sql = !d.ph.sql)),
@@ -214,18 +215,18 @@ pub fn render(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 /// The table page: its header, the segment and the segment's list.
 fn table_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, root: NodeId) {
 	let title = if d.model.table.name.is_empty() {
-		String::from("New table")
+		tr!("sqlite.dialogs_edit_table_phone.new_table").into_owned()
 	} else {
 		d.model.table.name.clone()
 	};
 	let sub = if d.model.new {
-		"Create table"
+		tr!("sqlite.dialogs_edit_table_phone.create_table")
 	} else {
-		"Modify table"
+		tr!("sqlite.dialogs_edit_table_phone.modify_table")
 	};
-	phone_query::head(ui, root, &title, sub);
-	let seg = ui!(ui, root => <div class="sqq-seg" role="tablist" aria-label="Table"/>).root;
-	for (s, label) in [(Seg::Columns, "Columns"), (Seg::Keys, "Keys"), (Seg::Options, "Options")] {
+	phone_query::head(ui, root, &title, &sub);
+	let seg = ui!(ui, root => <div class="sqq-seg" role="tablist" aria-label={tr!("sqlite.dialogs_edit_table_phone.table")}/>).root;
+	for (s, label) in [(Seg::Columns, tr!("sqlite.dialogs_edit_table_phone.columns")), (Seg::Keys, tr!("sqlite.dialogs_edit_table_phone.keys")), (Seg::Options, tr!("sqlite.dialogs_edit_table_phone.options"))] {
 		let on = d.ph.seg == s;
 		ui!(ui, seg =>
 			<button class="sqq-seg-b tp-press" class:on={on} type="button" role="tab"
@@ -246,7 +247,7 @@ fn table_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, root: NodeId) {
 		Seg::Options => options(ui, id, d, body),
 	}
 	if d.ph.sql {
-		ui!(ui, body => <pre class="sqq-et-sql" aria-label="CREATE statement">{d.model.sql()}</pre>);
+		ui!(ui, body => <pre class="sqq-et-sql" aria-label={tr!("sqlite.dialogs_edit_table_phone.create_statement")}>{d.model.sql()}</pre>);
 	}
 }
 
@@ -262,14 +263,14 @@ fn columns(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
 	let order = d.ph.order;
 	ui!(ui, body =>
 		<div class="sqq-et-bar">
-			<span class="sqq-et-count">{format!("{n} column{}", if n == 1 { "" } else { "s" })}</span>
+			<span class="sqq-et-count">{tr!("sqlite.dialogs_edit_table_phone.n_column_value", n = stencil_i18n::Arg::display(&n), value = stencil_i18n::Arg::display(&(if n == 1 { "" } else { "s" })))}</span>
 			<button class="sqq-link tp-press" type="button" data-key="edit-order"
 				on:click={move |app: &mut Tern, _| ph(app, id, |d| d.ph.order = !d.ph.order)}>
-				{if order { "Done" } else { "Edit order" }}
+				{if order { tr!("sqlite.dialogs_edit_table_phone.done") } else { tr!("sqlite.dialogs_edit_table_phone.edit_order") }}
 			</button>
 		</div>
 	);
-	let g = ui!(ui, body => <div class="sqq-g" role="list" aria-label="Columns"/>).root;
+	let g = ui!(ui, body => <div class="sqq-g" role="list" aria-label={tr!("sqlite.dialogs_edit_table_phone.columns")}/>).root;
 	for (i, f) in d.model.table.fields.iter().enumerate() {
 		let mut line = f.ty.clone();
 		if let Some(fk) = d.model.table.foreign_key_for(&f.name) {
@@ -277,7 +278,7 @@ fn columns(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
 			line = format!("{line} → {}.{col}", fk.table);
 		}
 		if let Some(def) = f.default_value() {
-			line = format!("{line} · default {def}");
+			line = tr!("sqlite.dialogs_edit_table_phone.line_default_def", line = stencil_i18n::Arg::display(&(line)), def = stencil_i18n::Arg::display(&(def)));
 		}
 		let swiped = d.ph.swiped == Some(i);
 		let r = ui!(ui, g =>
@@ -293,7 +294,7 @@ fn columns(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
 					<span ref=trail class="sqq-col-tr"/>
 				</div>
 				<button class="sqq-col-rm" type="button" data-key="remove"
-					on:click={move |app: &mut Tern, _| remove(app, id, i)}><i:trash/>"Remove"</button>
+					on:click={move |app: &mut Tern, _| remove(app, id, i)}><i:trash/>{tr!("sqlite.dialogs_edit_table_phone.remove")}</button>
 			</div>
 		);
 		if order {
@@ -323,7 +324,7 @@ fn columns(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
 			chip(ui, r.flags, "U", "dim");
 		}
 		if order {
-			for (to, label, icon_up) in [(Move::Up, "Move up", true), (Move::Down, "Move down", false)]
+			for (to, label, icon_up) in [(Move::Up, tr!("sqlite.dialogs_edit_table_phone.move_up"), true), (Move::Down, tr!("sqlite.dialogs_edit_table_phone.move_down"), false)]
 			{
 				let b = ui!(ui, r.trail =>
 					<button class="sqq-hb tp-press tp-btn" type="button" aria-label={format!("{label} {}", f.name)}
@@ -360,14 +361,14 @@ fn columns(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
 	}
 	ui!(ui, g =>
 		<button class="sqq-add tp-press" type="button" data-key="add-column"
-			on:click={move |app: &mut Tern, _| add_column(app, id)}><i:plus/>"Add column"</button>
+			on:click={move |app: &mut Tern, _| add_column(app, id)}><i:plus/>{tr!("sqlite.dialogs_edit_table_phone.add_column")}</button>
 	);
 	if let Some((_, name)) = &d.ph.undo {
 		ui!(ui, body =>
 			<div class="sqq-undo" role="status">
-				<span>{format!("Removed {name}")}</span>
+				<span>{tr!("sqlite.dialogs_edit_table_phone.removed_name", name = stencil_i18n::Arg::display(&(name)))}</span>
 				<button class="sqq-link tp-press" type="button" data-key="undo"
-					on:click={move |app: &mut Tern, _| undo(app, id)}>"Undo"</button>
+					on:click={move |app: &mut Tern, _| undo(app, id)}>{tr!("sqlite.dialogs_edit_table_phone.undo")}</button>
 			</div>
 		);
 	}
@@ -526,20 +527,20 @@ fn row_up(app: &mut Tern, id: u64) {
 fn column_menu(app: &mut Tern, id: u64, i: usize, x: f32, y: f32) {
 	let n = super::super::get::<EditTable>(app, id).map_or(0, |d| d.model.table.fields.len());
 	let items = vec![
-		MenuItem::new("Edit column…").on_click(move |app: &mut Tern| {
+		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.edit_column")).on_click(move |app: &mut Tern| {
 			ph(app, id, |d| {
 				d.ph.col = Some(i);
 				d.selected = Some(i);
 			});
 		}),
-		MenuItem::new("Move up")
+		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.move_up"))
 			.disabled(i == 0)
 			.on_click(move |app: &mut Tern| move_field(app, id, i, Move::Up)),
-		MenuItem::new("Move down")
+		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.move_down"))
 			.disabled(i + 1 >= n)
 			.on_click(move |app: &mut Tern| move_field(app, id, i, Move::Down)),
 		MenuItem::separator(),
-		MenuItem::new("Remove")
+		MenuItem::new(tr!("sqlite.dialogs_edit_table_phone.remove"))
 			.danger()
 			.on_click(move |app: &mut Tern| remove(app, id, i)),
 	];
@@ -602,19 +603,19 @@ fn add_column(app: &mut Tern, id: u64) {
 /// The Keys segment: keys, foreign keys and checks as rows; a key row
 /// picks its columns, a foreign key row its target.
 fn keys(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
-	let titles = ["Keys", "Foreign keys", "Checks"];
+	let titles = [tr!("sqlite.dialogs_edit_table_phone.keys"), tr!("sqlite.dialogs_edit_table_phone.foreign_keys"), tr!("sqlite.dialogs_edit_table_phone.checks")];
 	for (kind, title) in titles.into_iter().enumerate() {
-		ui!(ui, body => <h3 class="sqq-gt">{title}</h3>);
-		let g = ui!(ui, body => <div class="sqq-g" role="list" aria-label={title}/>).root;
+		ui!(ui, body => <h3 class="sqq-gt">{title.as_ref()}</h3>);
+		let g = ui!(ui, body => <div class="sqq-g" role="list" aria-label={title.clone()}/>).root;
 		for (row, ci) in d.model.of_kind(kind).into_iter().enumerate() {
 			let Some(c) = d.model.table.constraints.get(ci) else {
 				continue;
 			};
 			let label = match c {
-				Constraint::PrimaryKey(_) => String::from("Primary key"),
-				Constraint::Unique(_) => String::from("Unique"),
+				Constraint::PrimaryKey(_) => tr!("sqlite.dialogs_edit_table_phone.primary_key").into_owned(),
+				Constraint::Unique(_) => tr!("sqlite.dialogs_edit_table_phone.unique").into_owned(),
 				Constraint::ForeignKey(fk) => format!("→ {}", fk.table),
-				Constraint::Check(_) => String::from("Check"),
+				Constraint::Check(_) => tr!("sqlite.dialogs_edit_table_phone.check").into_owned(),
 			};
 			let r = ui!(ui, g =>
 				<div class="sqq-key" role="listitem">
@@ -624,7 +625,7 @@ fn keys(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
 							<span class="sqq-col-t">{c.sql()}</span>
 						</span>
 					</button>
-					<button class="sqq-hb tp-press tp-btn" type="button" aria-label={format!("Remove {title}")}
+					<button class="sqq-hb tp-press tp-btn" type="button" aria-label={tr!("sqlite.dialogs_edit_table_phone.remove_title", title = stencil_i18n::Arg::display(&(title)))}
 						on:click={move |app: &mut Tern, _| {
 							super::super::with::<EditTable, _>(app, id, |_, d| d.chosen[kind] = Some(row));
 							super::remove_chosen(app, id, kind);
@@ -638,12 +639,15 @@ fn keys(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
 				_ => {},
 			});
 		}
-		let adds: &[(&str, u8)] = match kind {
-			0 => &[("Primary key", 0), ("Unique key", 1)],
-			1 => &[("Foreign key", 2)],
-			_ => &[("Check", 3)],
+		let adds = match kind {
+			0 => [
+				Some((tr!("sqlite.dialogs_edit_table_phone.primary_key"), 0)),
+				Some((tr!("sqlite.dialogs_edit_table_phone.unique_key"), 1)),
+			],
+			1 => [Some((tr!("sqlite.dialogs_edit_table_phone.foreign_key"), 2)), None],
+			_ => [Some((tr!("sqlite.dialogs_edit_table_phone.check"), 3)), None],
 		};
-		for &(label, what) in adds {
+		for (label, what) in adds.into_iter().flatten() {
 			ui!(ui, g =>
 				<button class="sqq-add tp-press" type="button"
 					on:click={move |app: &mut Tern, _| match what {
@@ -660,9 +664,9 @@ fn keys(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
 /// The Options segment: the table's name, WITHOUT ROWID, STRICT and the
 /// primary key's ON CONFLICT.
 fn options(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
-	ui!(ui, body => <h3 class="sqq-gt">"Name"</h3>);
+	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.name")}</h3>);
 	let input = ui!(ui, body =>
-		<input class="sqq-field" type="text" aria-label="Table name" placeholder="table name"
+		<input class="sqq-field" type="text" aria-label={tr!("sqlite.dialogs_edit_table_phone.table_name")} placeholder={tr!("sqlite.dialogs_edit_table_phone.table_name_2")}
 			autocapitalize="off" data-key="table-name"
 			on:blur={move |app: &mut Tern, ev: &mut Event| {
 				let v = app.ui.input_value(ev.current).trim().to_owned();
@@ -672,29 +676,29 @@ fn options(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
 	)
 	.root;
 	ui.set_input_value(input, &d.model.table.name);
-	ui!(ui, body => <h3 class="sqq-gt">"Options"</h3>);
-	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label="Options"/>).root;
+	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.options")}</h3>);
+	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.options")}/>).root;
 	let t = &d.model.table;
 	switch(
 		ui,
 		g,
-		"Without rowid",
-		"The primary key is the storage key",
+		"sw-without-rowid", &tr!("sqlite.dialogs_edit_table_phone.without_rowid"),
+		&tr!("sqlite.dialogs_edit_table_phone.the_primary_key_is_the_storage_key"),
 		t.without_rowid,
 		move |app, on| {
 			super::update(app, id, move |d| d.model.set_without_rowid(on));
 		},
 	);
-	switch(ui, g, "Strict", "Values must match the column types", t.strict, move |app, on| {
+	switch(ui, g, "sw-strict", &tr!("sqlite.dialogs_edit_table_phone.strict"), &tr!("sqlite.dialogs_edit_table_phone.values_must_match_the_column_types"), t.strict, move |app, on| {
 		super::update(app, id, move |d| {
 			d.model.set_strict(on);
 			Ok(())
 		});
 	});
-	ui!(ui, body => <h3 class="sqq-gt">"On conflict"</h3>);
+	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.on_conflict")}</h3>);
 	let current = t.primary_key().and_then(|pk| pk.conflict);
 	let chips =
-		ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label="On conflict"/>).root;
+		ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.on_conflict")}/>).root;
 	let mut all = vec![None];
 	all.extend(Conflict::ALL.iter().copied().map(Some));
 	for c in all {
@@ -709,13 +713,14 @@ fn options(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
 				}}>{label}</button>
 		);
 	}
-	ui!(ui, body => <p class="sqq-help">"The primary key's ON CONFLICT: what a write that breaks it does."</p>);
+	ui!(ui, body => <p class="sqq-help">{tr!("sqlite.dialogs_edit_table_phone.the_primary_key_s_on_conflict_what")}</p>);
 }
 
 /// A switch row labeled `label` over `sub`.
 fn switch(
 	ui: &mut Ui<Tern>,
 	g: NodeId,
+	key: &'static str,
 	label: &str,
 	sub: &str,
 	on: bool,
@@ -723,7 +728,7 @@ fn switch(
 ) -> NodeId {
 	let row = ui!(ui, g =>
 		<button class="sqq-row tp-press" type="button" role="switch"
-			aria-checked={if on { "true" } else { "false" }} data-key={format!("sw-{}", label.to_lowercase().replace(' ', "-"))}>
+			aria-checked={if on { "true" } else { "false" }} data-key={key}>
 			<span class="sqq-col-l">
 				<span class="sqq-row-l">{label.to_owned()}</span>
 				<span class="sqq-row-s">{sub.to_owned()}</span>
@@ -744,7 +749,7 @@ fn text_row(ui: &mut Ui<Tern>, g: NodeId, id: u64, i: usize, label: &str, what: 
 	let r = ui!(ui, g =>
 		<label class="sqq-row sqq-trow">
 			<span class="sqq-row-l">{label.to_owned()}</span>
-			<input ref=input class="sqq-tin" type="text" placeholder="none" autocapitalize="off"
+			<input ref=input class="sqq-tin" type="text" placeholder={tr!("sqlite.dialogs_edit_table_phone.none")} autocapitalize="off"
 				aria-label={label.to_owned()}
 				on:blur={move |app: &mut Tern, ev: &mut Event| {
 					let v = app.ui.input_value(ev.current).to_owned();
@@ -779,11 +784,11 @@ fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId
 	let f = &d.model.table.fields[i];
 	let n = d.model.table.fields.len();
 	let page = ui!(ui, root => <div class="sqq-et-page sqq-push"/>).root;
-	phone_query::head(ui, page, &f.name, &format!("column {} of {n}", i + 1));
+	phone_query::head(ui, page, &f.name, &tr!("sqlite.dialogs_edit_table_phone.column_value_of_n", value = stencil_i18n::Arg::display(&(i + 1)), n = stencil_i18n::Arg::display(&n)));
 	let body = ui!(ui, page => <div class="sqq-et-body"/>).root;
-	ui!(ui, body => <h3 class="sqq-gt">"Name"</h3>);
+	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.name")}</h3>);
 	let name = ui!(ui, body =>
-		<input class="sqq-field" type="text" aria-label="Column name" autocapitalize="off"
+		<input class="sqq-field" type="text" aria-label={tr!("sqlite.dialogs_edit_table_phone.column_name")} autocapitalize="off"
 			data-key="column-name"
 			on:blur={move |app: &mut Tern, ev: &mut Event| {
 				let v = app.ui.input_value(ev.current).trim().to_owned();
@@ -792,8 +797,8 @@ fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId
 	)
 	.root;
 	ui.set_input_value(name, &f.name);
-	ui!(ui, body => <h3 class="sqq-gt">"Type"</h3>);
-	let chips = ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label="Type"/>).root;
+	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.type")}</h3>);
+	let chips = ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.type")}/>).root;
 	let mut types: Vec<String> = AFFINITIES.iter().map(|t| (*t).to_owned()).collect();
 	if !f.ty.is_empty() && !types.iter().any(|t| t.eq_ignore_ascii_case(&f.ty)) {
 		types.push(f.ty.clone());
@@ -811,16 +816,16 @@ fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId
 				}}>{t}</button>
 		);
 	}
-	ui!(ui, body => <h3 class="sqq-gt">"Constraints"</h3>);
-	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label="Constraints"/>).root;
+	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.constraints")}</h3>);
+	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.constraints")}/>).root;
 	let m = &d.model;
 	let flags = [
-		(Flag::NotNull, "Not null", "Every row needs a value"),
-		(Flag::PrimaryKey, "Primary key", "Identifies each row"),
-		(Flag::Unique, "Unique", "No two rows share a value"),
+		(Flag::NotNull, "sw-not-null", tr!("sqlite.dialogs_edit_table_phone.not_null"), tr!("sqlite.dialogs_edit_table_phone.every_row_needs_a_value")),
+		(Flag::PrimaryKey, "sw-primary-key", tr!("sqlite.dialogs_edit_table_phone.primary_key"), tr!("sqlite.dialogs_edit_table_phone.identifies_each_row")),
+		(Flag::Unique, "sw-unique", tr!("sqlite.dialogs_edit_table_phone.unique"), tr!("sqlite.dialogs_edit_table_phone.no_two_rows_share_a_value")),
 	];
-	for (flag, label, sub) in flags {
-		switch(ui, g, label, sub, m.flag(i, flag), move |app, on| {
+	for (flag, key, label, sub) in flags {
+		switch(ui, g, key, &label, &sub, m.flag(i, flag), move |app, on| {
 			super::set_flag(app, id, i, flag, on);
 		});
 	}
@@ -828,13 +833,13 @@ fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId
 		switch(
 			ui,
 			g,
-			"Autoincrement",
-			"New rows count up, ids never reused",
+			"sw-autoincrement", &tr!("sqlite.dialogs_edit_table_phone.autoincrement"),
+			&tr!("sqlite.dialogs_edit_table_phone.new_rows_count_up_ids_never_reused"),
 			m.flag(i, Flag::AutoIncrement),
 			move |app, on| super::set_flag(app, id, i, Flag::AutoIncrement, on),
 		);
 	}
-	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label="Values"/>).root;
+	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.values")}/>).root;
 	text_row(
 		ui,
 		g,
@@ -845,16 +850,16 @@ fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId
 		&f.default_value().map_or_default(super::default_shown),
 	);
 	text_row(ui, g, id, i, "Check", Text::Check, f.check_expr().unwrap_or_default());
-	ui!(ui, body => <h3 class="sqq-gt">"Foreign key"</h3>);
+	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.foreign_key")}</h3>);
 	let fk = m.table.foreign_key_for(&f.name);
 	let (target, clauses) = fk.map_or_else(
-		|| (String::from("None"), String::from("Points at another table's row")),
+		|| (tr!("sqlite.dialogs_edit_table_phone.none_2").into_owned(), tr!("sqlite.dialogs_edit_table_phone.points_at_another_table_s_row").into_owned()),
 		|fk| {
 			let col = fk.target_columns.first().cloned().unwrap_or_default();
 			(format!("{}.{col}", fk.table), fk.clauses.clone())
 		},
 	);
-	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label="Foreign key"/>).root;
+	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.foreign_key")}/>).root;
 	ui!(ui, g =>
 		<button class="sqq-row tp-press" type="button" data-key="fk"
 			on:click={move |app: &mut Tern, _| ph(app, id, |d| d.ph.fk = true)}>
@@ -869,11 +874,11 @@ fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId
 		let table = d.model.table.name.clone();
 		ui!(ui, body => <p class="sqq-help">{meaning(&table, &fk.table, &fk.clauses)}</p>);
 	}
-	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label="Remove"/>).root;
+	let g = ui!(ui, body => <div class="sqq-g" role="group" aria-label={tr!("sqlite.dialogs_edit_table_phone.remove")}/>).root;
 	ui!(ui, g =>
 		<button class="sqq-row bad tp-press" type="button" data-key="remove-column"
 			on:click={move |app: &mut Tern, _| remove(app, id, i)}>
-			<span class="sqq-row-l">"Remove column"</span>
+			<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.remove_column")}</span>
 		</button>
 	);
 }
@@ -882,7 +887,7 @@ fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId
 /// one).
 fn action(clauses: &str, what: &str) -> &'static str {
 	let up = clauses.to_uppercase();
-	let key = format!("ON {what} ");
+	let key = tr!("sqlite.dialogs_edit_table_phone.on_what", what = stencil_i18n::Arg::display(&(what)));
 	up.find(&key)
 		.map(|at| &up[at + key.len()..])
 		.and_then(|rest| ACTIONS.iter().find(|a| rest.starts_with(**a)).copied())
@@ -893,17 +898,15 @@ fn action(clauses: &str, what: &str) -> &'static str {
 fn meaning(table: &str, parent: &str, clauses: &str) -> String {
 	let rows = capitalized(table);
 	match action(clauses, "DELETE") {
-		"CASCADE" => format!("{rows} rows are deleted with their {parent} row."),
+		"CASCADE" => tr!("sqlite.dialogs_edit_table_phone.rows_rows_are_deleted_with_their_parent", rows = stencil_i18n::Arg::display(&(rows)), parent = stencil_i18n::Arg::display(&(parent))),
 		"SET NULL" => {
-			format!("Deleting a {parent} row leaves its {table} rows pointing at nothing (NULL).")
+			tr!("sqlite.dialogs_edit_table_phone.deleting_a_parent_row_leaves_its_table", parent = stencil_i18n::Arg::display(&(parent)), table = stencil_i18n::Arg::display(&(table)))
 		},
 		"SET DEFAULT" => {
-			format!("Deleting a {parent} row sets its {table} rows back to their default.")
+			tr!("sqlite.dialogs_edit_table_phone.deleting_a_parent_row_sets_its_table", parent = stencil_i18n::Arg::display(&(parent)), table = stencil_i18n::Arg::display(&(table)))
 		},
-		"RESTRICT" => format!("A {parent} row can't be deleted while {table} rows point at it."),
-		_ => format!(
-			"Deleting a {parent} row that {table} rows point at fails when foreign keys are on."
-		),
+		"RESTRICT" => tr!("sqlite.dialogs_edit_table_phone.a_parent_row_can_t_be_deleted", parent = stencil_i18n::Arg::display(&(parent)), table = stencil_i18n::Arg::display(&(table))),
+		_ => tr!("sqlite.dialogs_edit_table_phone.deleting_a_parent_row_that_table_rows", parent = stencil_i18n::Arg::display(&(parent)), table = stencil_i18n::Arg::display(&(table))),
 	}
 }
 
@@ -920,7 +923,7 @@ fn fk_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId) {
 	let f = &d.model.table.fields[i];
 	let (cur_table, cur_col, clauses) = super::current_of(d.model.table.foreign_key_for(&f.name));
 	let page = ui!(ui, root => <div class="sqq-et-page sqq-push"/>).root;
-	phone_query::head(ui, page, "Foreign key", &f.name);
+	phone_query::head(ui, page, &tr!("sqlite.dialogs_edit_table_phone.foreign_key"), &f.name);
 	let body = ui!(ui, page => <div class="sqq-et-body"/>).root;
 	let tables = super::editor_tables(d);
 	let set = move |app: &mut Tern, target: Option<(String, String, String)>| {
@@ -930,8 +933,8 @@ fn fk_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId) {
 			Ok(())
 		});
 	};
-	ui!(ui, body => <h3 class="sqq-gt">"Table"</h3>);
-	let chips = ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label="Table"/>).root;
+	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.table")}</h3>);
+	let chips = ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.table")}/>).root;
 	for (t, _) in &tables {
 		let on = *t == cur_table;
 		let (t2, cl) = (t.clone(), clauses.clone());
@@ -942,9 +945,9 @@ fn fk_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId) {
 		);
 	}
 	if let Some((_, cols)) = tables.iter().find(|(t, _)| *t == cur_table) {
-		ui!(ui, body => <h3 class="sqq-gt">"Column"</h3>);
+		ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.column")}</h3>);
 		let chips =
-			ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label="Column"/>).root;
+			ui!(ui, body => <div class="sqq-chips" role="radiogroup" aria-label={tr!("sqlite.dialogs_edit_table_phone.column")}/>).root;
 		for c in cols {
 			let on = *c == cur_col;
 			let (t2, c2, cl) = (cur_table.clone(), c.clone(), clauses.clone());
@@ -955,7 +958,7 @@ fn fk_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId) {
 			);
 		}
 		for what in ["DELETE", "UPDATE"] {
-			ui!(ui, body => <h3 class="sqq-gt">{format!("On {}", what.to_lowercase())}</h3>);
+			ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.on_value", value = stencil_i18n::Arg::display(&(what.to_lowercase())))}</h3>);
 			let seg = ui!(ui, body => <div class="sqq-chips" role="radiogroup"/>).root;
 			let now = action(&clauses, what);
 			for a in ACTIONS {
@@ -970,7 +973,7 @@ fn fk_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId) {
 							let mut parts = Vec::new();
 							for (w, v) in [(what, a), (other, keep)] {
 								if v != "NO ACTION" {
-									parts.push(format!("ON {w} {v}"));
+									parts.push(tr!("sqlite.dialogs_edit_table_phone.on_w_v", w = stencil_i18n::Arg::display(&(w)), v = stencil_i18n::Arg::display(&(v))));
 								}
 							}
 							set(app, Some((t2.clone(), c2.clone(), parts.join(" "))));
@@ -984,7 +987,7 @@ fn fk_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId) {
 		ui!(ui, g =>
 			<button class="sqq-row bad tp-press" type="button"
 				on:click={move |app: &mut Tern, _| set(app, None)}>
-				<span class="sqq-row-l">"Remove foreign key"</span>
+				<span class="sqq-row-l">{tr!("sqlite.dialogs_edit_table_phone.remove_foreign_key")}</span>
 			</button>
 		);
 	}
@@ -1018,15 +1021,15 @@ fn confirm_rebuild(app: &mut Tern, id: u64, table: &str, rows: Option<u64>) {
 		return;
 	};
 	let copied = match rows {
-		Some(1) => String::from("1 row copied"),
-		Some(n) => format!("{n} rows copied"),
-		None => String::from("its rows copied"),
+		Some(1) => tr!("sqlite.dialogs_edit_table_phone.1_row_copied").into_owned(),
+		Some(n) => tr!("sqlite.dialogs_edit_table_phone.n_rows_copied", n = stencil_i18n::Arg::display(&n)),
+		None => tr!("sqlite.dialogs_edit_table_phone.its_rows_copied").into_owned(),
 	};
 	let sql = d.model.sql();
-	let title = format!("Rebuilds {table}: {copied}");
+	let title = tr!("sqlite.dialogs_edit_table_phone.rebuilds_table_copied", table = stencil_i18n::Arg::display(&(table)), copied = stencil_i18n::Arg::display(&(copied)));
 	phone_sheet::open(
 		app,
-		Spec::new("Save table")
+		Spec::new(tr!("sqlite.dialogs_edit_table_phone.save_table"))
 			.sub(title.clone())
 			.dismiss(Dismiss::Cancel)
 			.at(Detent::Medium)
@@ -1034,7 +1037,7 @@ fn confirm_rebuild(app: &mut Tern, id: u64, table: &str, rows: Option<u64>) {
 		move |app, parts| {
 			let ui = &mut app.ui;
 			ui!(ui, parts.page =>
-				<p class="sqq-note" role="status">{format!("{title}. SQLite recreates the table with the new definition, copies the rows across and drops the old one. Nothing is written if it fails.")}</p>
+				<p class="sqq-note" role="status">{tr!("sqlite.dialogs_edit_table_phone.title_sqlite_recreates_the_table_with_the", title = stencil_i18n::Arg::display(&(title)))}</p>
 			);
 			ui!(ui, parts.page => <pre class="sqq-et-sql">{sql}</pre>);
 			phone_sheet::primary(ui, parts.foot, "Save", move |app| {

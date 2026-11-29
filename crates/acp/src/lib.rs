@@ -35,6 +35,7 @@ pub mod catalog;
 pub mod client;
 pub mod ext;
 pub mod host;
+mod i18n;
 pub mod install;
 pub mod launch;
 pub mod registry;

@@ -30,7 +30,7 @@ struct Segment {
 	/// The logo.
 	logo:  NodeId,
 	/// The count shown.
-	shown: u32,
+	shown: Option<u32>,
 }
 
 /// One edit-pop pill.
@@ -70,6 +70,8 @@ pub struct Chrome {
 	providers:        Vec<Segment>,
 	/// The pills, in pop order.
 	pops:             Vec<PopNode>,
+	/// Whether existing pills need their localized text redrawn.
+	pops_stale:       bool,
 	/// The hit geometry last laid out with every chrome element stowed.
 	quiet:            Option<(DRect, bool)>,
 	/// Text shown by the bubble.
@@ -112,10 +114,19 @@ impl Chrome {
 			dots,
 			providers,
 			pops: Vec::new(),
+			pops_stale: false,
 			quiet: None,
 			shown: String::new(),
 			hits,
 		}
+	}
+
+	/// Invalidates cached labels when the locale changes.
+	pub(super) fn refresh_labels(&mut self) {
+		for segment in &mut self.providers {
+			segment.shown = None;
+		}
+		self.pops_stale = true;
 	}
 
 	/// Places and fills every element for `s` with the resting cat square
@@ -186,7 +197,8 @@ impl Chrome {
 	/// their angle, peaking `rise` cat squares above it at mid-flight and
 	/// landing back at launch height, then fading in place.
 	fn update_pops(&mut self, ui: &mut Ui<Pet>, s: &RenderState, cat: DRect, view: DSize) {
-		let same = self.pops.len() == s.edit_pops.len()
+		let same = !std::mem::take(&mut self.pops_stale)
+			&& self.pops.len() == s.edit_pops.len()
 			&& self
 				.pops
 				.iter()
@@ -284,21 +296,24 @@ fn segment(ui: &mut Ui<Pet>, parent: NodeId, svg: &str) -> Segment {
 	let logo = div(ui, parent, "mark stowed");
 	let url = format!("url('data:image/svg+xml,{}')", escape_svg(svg));
 	ui.style(logo).text(P::BackgroundImage, &url);
-	Segment { count, logo, shown: 0 }
+	Segment { count, logo, shown: Some(0) }
 }
 
 /// Shows `count` (99+ past 99) with the logo; hidden at 0.
 fn update_segment(ui: &mut Ui<Pet>, segment: &mut Segment, count: u32) {
-	if segment.shown == count {
+	if segment.shown == Some(count) {
 		return;
 	}
-	segment.shown = count;
+	segment.shown = Some(count);
 	ui.toggle_class(segment.count, "stowed", count == 0);
 	ui.toggle_class(segment.logo, "stowed", count == 0);
+	if count == 0 {
+		return;
+	}
 	let text = if count > 99 {
-		"99+".to_owned()
+		stencil_i18n::tr!("chrome.count_ceiling", count = 99)
 	} else {
-		count.to_string()
+		stencil_i18n::format_uint(&stencil_i18n::active_locale(), u64::from(count))
 	};
 	ui.set_text(segment.count, &text);
 }
@@ -349,12 +364,15 @@ fn mount_pop(ui: &mut Ui<Pet>, parent: NodeId, pop: &EditPop) -> NodeId {
 		ui.append(el, label);
 		ui.set_text(label, &pop.label);
 	}
-	for (count, class, sign) in [(pop.added, "add", '+'), (pop.removed, "rem", '-')] {
+	for (count, class, key) in [
+		(pop.added, "add", "chrome.lines_added"),
+		(pop.removed, "rem", "chrome.lines_removed"),
+	] {
 		if count > 0 {
 			let run = ui.create(Tag::Span);
 			ui.add_class(run, class);
 			ui.append(el, run);
-			ui.set_text(run, &format!("{sign}{count}"));
+			ui.set_text(run, &stencil_i18n::tr!(key, count = count));
 		}
 	}
 	el

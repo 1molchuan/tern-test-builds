@@ -67,7 +67,7 @@ pub(super) fn record(job: &Job) -> Result<(), Error> {
 	if job.pid == unsafe { GetCurrentProcessId() } {
 		// Suspending our own threads could freeze one holding the allocator's
 		// lock.
-		return Err(Error::Failed(String::from("Tern can't sample itself on Windows.")));
+		return Err(Error::Failed(stencil_i18n::tr!("cli.profiling_win.tern_can_t_sample_itself_on_windows").into_owned()));
 	}
 	let process = open_process(job.pid)?;
 	refuse_wow64(process.0)?;
@@ -75,7 +75,10 @@ pub(super) fn record(job: &Job) -> Result<(), Error> {
 	let name = path
 		.as_deref()
 		.and_then(|p| p.rsplit(['\\', '/']).next())
-		.map_or_else(|| format!("Process {}", job.pid), str::to_owned);
+		.map_or_else(|| stencil_i18n::tr!(
+			"cli.profiling_win.process",
+			value_1 = stencil_i18n::Arg::display(&job.pid),
+		), str::to_owned);
 	let symbols = Symbols::new(process.0)?;
 
 	let started = local_time();
@@ -131,12 +134,10 @@ fn open_process(pid: u32) -> Result<Handle, Error> {
 	// SAFETY: no arguments.
 	match unsafe { GetLastError() } {
 		ERROR_INVALID_PARAMETER => Err(Error::Gone),
-		ERROR_ACCESS_DENIED => Err(Error::Denied(String::from(
-			"It runs as another user or elevated; run Tern as administrator to profile it.",
-		))),
-		code => Err(Error::Failed(format!(
-			"Cannot open the process: {}",
-			std::io::Error::from_raw_os_error(code.cast_signed())
+		ERROR_ACCESS_DENIED => Err(Error::Denied(stencil_i18n::tr!("cli.profiling_win.it_runs_as_another_user_or_elevated").into_owned())),
+		code => Err(Error::Failed(stencil_i18n::tr!(
+			"cli.profiling_win.cannot_open_the_process",
+			value_1 = stencil_i18n::Arg::display(&(std::io::Error::from_raw_os_error(code.cast_signed()))),
 		))),
 	}
 }
@@ -148,9 +149,7 @@ fn refuse_wow64(process: HANDLE) -> Result<(), Error> {
 	// SAFETY: both out pointers are valid locals.
 	let ok = unsafe { IsWow64Process2(process, &raw mut machine, &raw mut native) };
 	if ok != 0 && machine != IMAGE_FILE_MACHINE_UNKNOWN {
-		return Err(Error::Failed(String::from(
-			"It is a 32-bit process; Tern can only profile 64-bit processes on Windows.",
-		)));
+		return Err(Error::Failed(stencil_i18n::tr!("cli.profiling_win.it_is_a_bit_process_tern_can").into_owned()));
 	}
 	Ok(())
 }
@@ -202,9 +201,9 @@ impl Symbols {
 			SymInitializeW(process, std::ptr::null(), 1)
 		};
 		if ok == 0 {
-			return Err(Error::Failed(format!(
-				"Cannot load the process's symbols: {}",
-				std::io::Error::last_os_error()
+			return Err(Error::Failed(stencil_i18n::tr!(
+				"cli.profiling_win.cannot_load_the_process_s_symbols",
+				value_1 = stencil_i18n::Arg::display(&(std::io::Error::last_os_error())),
 			)));
 		}
 		Ok(Self { process })
@@ -314,7 +313,10 @@ fn refresh(pid: u32, threads: &mut HashMap<u32, Thread>, stacks: &mut Stacks) ->
 			if let Some(thread) = threads.get_mut(&tid) {
 				thread.seen = true;
 			} else if let Some(handle) = open_thread(tid) {
-				let name = thread_name(handle.0).unwrap_or_else(|| format!("Thread {tid}"));
+				let name = thread_name(handle.0).unwrap_or_else(|| stencil_i18n::tr!(
+					"cli.profiling_win.thread",
+					tid = stencil_i18n::Arg::display(&tid),
+				));
 				stacks.threads.push(name);
 				threads.insert(tid, Thread { handle, name: stacks.threads.len() - 1, seen: true });
 			}

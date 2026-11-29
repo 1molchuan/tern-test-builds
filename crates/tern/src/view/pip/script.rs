@@ -1,5 +1,6 @@
 //! The `pip` world command ([`Script`]) for scenarios and automation.
 
+use stencil_i18n::tr;
 use super::*;
 
 /// A `pip` world command (scenarios and automation). A command that takes
@@ -85,7 +86,7 @@ impl FromStr for Nth {
 		s.strip_prefix('#')
 			.and_then(|n| n.parse().ok())
 			.map(Self)
-			.ok_or_else(|| String::from("a picture in picture is #1, #2, …"))
+			.ok_or_else(|| tr!("blocks.pip.a_picture_in_picture_is_1_2").into_owned())
 	}
 }
 
@@ -123,15 +124,13 @@ impl Script {
 		app: &mut Tern,
 	) -> Result<stencil_harness::Settle<Tern>, stencil_harness::CommandError> {
 		use stencil_harness::{CommandError, Settle};
-		let missing = || CommandError::Failed(String::from("no picture in picture to act on"));
+		let missing = || CommandError::Failed(tr!("blocks.pip.no_picture_in_picture_to_act_on").into_owned());
 		app.render();
 		match self {
 			Self::Float(corner) => {
 				let id = app.session.focus_id().ok_or_else(missing)?;
 				if !app.session.float(id, None, *corner) {
-					return Err(CommandError::Failed(String::from(
-						"the focused block cannot float (it needs a second block)",
-					)));
+					return Err(CommandError::Failed(tr!("blocks.pip.the_focused_block_cannot_float_it_needs_a_second").into_owned()));
 				}
 				app.render();
 			},
@@ -186,7 +185,7 @@ impl Script {
 			},
 			Self::Release | Self::ReleaseAt(..) => {
 				let d = app.pip.drag.take().ok_or_else(|| {
-					CommandError::Failed(String::from("no picture in picture is held"))
+					CommandError::Failed(tr!("blocks.pip.no_picture_in_picture_is_held").into_owned())
 				})?;
 				let id = d.pane;
 				let v = match *self {
@@ -264,7 +263,7 @@ impl Script {
 #[cfg(native)]
 pub(super) fn grab(app: &mut Tern, id: u64) -> Result<(), stencil_harness::CommandError> {
 	let fail = || {
-		stencil_harness::CommandError::Failed(String::from("that picture in picture is not shown"))
+		stencil_harness::CommandError::Failed(tr!("blocks.pip.that_picture_in_picture_is_not_shown").into_owned())
 	};
 	let root = app.stage.pane_root(id).ok_or_else(fail)?;
 	let base = app

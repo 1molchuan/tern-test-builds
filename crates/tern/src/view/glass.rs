@@ -14,6 +14,7 @@
 //! a blur change there switches the material to [`Material::Clear`], whose
 //! window-server blur takes it.
 
+use stencil_i18n::tr;
 use stencil_kit::{Popover, PopoverDismiss, PopoverFocus, PopoverHandle};
 use stencil_ui::{
 	Event, InlineStyle, Key, NodeId, PointerButton,
@@ -41,10 +42,10 @@ impl Knob {
 	/// The sliders, top to bottom.
 	const ALL: [Self; 2] = [Self::Opacity, Self::Blur];
 
-	const fn label(self) -> &'static str {
+	fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Opacity => "Opacity",
-			Self::Blur => "Blur",
+			Self::Opacity => tr!("stage.glass.opacity"),
+			Self::Blur => tr!("stage.glass.blur"),
 		}
 	}
 
@@ -84,8 +85,8 @@ impl Knob {
 	fn text(self, v: u8) -> String {
 		match self {
 			Self::Opacity => format!("{v}%"),
-			Self::Blur if v == 0 => String::from("Off"),
-			Self::Blur if FIXED_BLUR => String::from("On"),
+			Self::Blur if v == 0 => tr!("stage.glass.off").into_owned(),
+			Self::Blur if FIXED_BLUR => tr!("stage.glass.on").into_owned(),
 			Self::Blur => format!("{v} pt"),
 		}
 	}
@@ -145,7 +146,7 @@ fn build(app: &mut Tern) {
 	let layer = Popover::new()
 		.dismiss(PopoverDismiss::Modal)
 		.focus(PopoverFocus::Restore)
-		.role("dialog", "Glass")
+		.role("dialog", tr!("stage.glass.glass"))
 		.on_close(close)
 		.open(ui);
 	let root = layer.root;
@@ -156,7 +157,7 @@ fn build(app: &mut Tern) {
 	}
 	let r = ui!(ui, root =>
 		<div class="tn-op-head">
-			<span class="tn-op-t">"Glass"</span>
+			<span class="tn-op-t">{tr!("stage.glass.glass")}</span>
 			<span ref=material class="tn-op-chip"/>
 		</div>
 	);
@@ -165,7 +166,7 @@ fn build(app: &mut Tern) {
 		let label = knob.label();
 		let s = ui!(ui, root =>
 			<div class="tn-op-knob" class:blur={knob == Knob::Blur}>
-				<div class="tn-op-label"><span class="nm">{label}</span><span ref=value class="v"/></div>
+				<div class="tn-op-label"><span class="nm">{&*label}</span><span ref=value class="v"/></div>
 				<div class="tn-op-row">
 					<i class="tn-op-end lo" aria-hidden="true"/>
 					<div ref=track class="tn-op-track" role="slider" tabindex="0" aria-label={label}
@@ -188,7 +189,7 @@ fn build(app: &mut Tern) {
 			Slider { root: s.root, track: s.track, bar: s.bar, fill: s.fill, value: s.value };
 	}
 	let note = ui!(ui, root =>
-		<div class="tn-op-note">"Liquid Glass blurs on its own; moving Blur switches to Clear."</div>
+		<div class="tn-op-note">{tr!("stage.glass.liquid_glass_blurs_on_its_own_moving")}</div>
 	)
 	.root;
 	stencil_kit::focus::contain(ui, root);
@@ -247,13 +248,13 @@ fn show(app: &mut Tern) {
 	let s = &app.session.settings;
 	let m = s.material;
 	let chip = match m {
-		Material::Glass => "Liquid Glass",
-		Material::Clear => "Clear",
-		Material::Solid => "Solid: always opaque",
+		Material::Glass => tr!("stage.glass.liquid_glass"),
+		Material::Clear => tr!("stage.glass.clear"),
+		Material::Solid => tr!("stage.glass.solid"),
 	};
 	let h = &app.glass;
 	let ui = &mut app.ui;
-	ui.set_text(h.material, chip);
+	ui.set_text(h.material, &chip);
 	ui.set_attr(h.note, "hidden", m != Material::Glass);
 	for knob in Knob::ALL {
 		let v = knob.get(s);

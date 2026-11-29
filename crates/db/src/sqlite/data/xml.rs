@@ -134,7 +134,11 @@ fn parse(text: &str) -> Result<Vec<Node>, Invalid> {
 			Event::GeneralRef(r) => {
 				let name = utf8(&r);
 				if !has_doctype && !known_reference(&name) {
-					return Err(Invalid::at(text, at, format!("undefined entity &{name};")));
+					return Err(Invalid::at(
+						text,
+						at,
+						stencil_i18n::tr!("xml.undefined_entity", name = name),
+					));
 				}
 				pending
 					.get_or_insert_with(|| (at, String::new()))
@@ -149,7 +153,7 @@ fn parse(text: &str) -> Result<Vec<Node>, Invalid> {
 		{
 			match stack.last_mut() {
 				Some(open) => open.2.push(Node::Text(chunk)),
-				None => return Err(Invalid::at(text, text_at, "text outside the root element")),
+				None => return Err(Invalid::at(text, text_at, stencil_i18n::tr!("xml.outside_root"))),
 			}
 		}
 		let node = match event {
@@ -157,7 +161,7 @@ fn parse(text: &str) -> Result<Vec<Node>, Invalid> {
 				if stack.is_empty() {
 					roots += 1;
 					if roots > 1 {
-						return Err(Invalid::at(text, at, "extra content at the end of the document"));
+						return Err(Invalid::at(text, at, stencil_i18n::tr!("xml.trailing_content")));
 					}
 				}
 				let (name, start) = start_tag(text, at, &e)?;
@@ -168,7 +172,7 @@ fn parse(text: &str) -> Result<Vec<Node>, Invalid> {
 				if stack.is_empty() {
 					roots += 1;
 					if roots > 1 {
-						return Err(Invalid::at(text, at, "extra content at the end of the document"));
+						return Err(Invalid::at(text, at, stencil_i18n::tr!("xml.trailing_content")));
 					}
 				}
 				let (name, start) = start_tag(text, at, &e)?;
@@ -177,13 +181,13 @@ fn parse(text: &str) -> Result<Vec<Node>, Invalid> {
 			Event::End(_) => {
 				// quick-xml has checked that the name matches.
 				let Some((name, start, children)) = stack.pop() else {
-					return Err(Invalid::at(text, at, "unexpected end tag"));
+					return Err(Invalid::at(text, at, stencil_i18n::tr!("xml.unexpected_end")));
 				};
 				Node::Element { name, start, children }
 			},
 			Event::CData(c) => {
 				if stack.is_empty() {
-					return Err(Invalid::at(text, at, "CDATA outside the root element"));
+					return Err(Invalid::at(text, at, stencil_i18n::tr!("xml.cdata_outside_root")));
 				}
 				Node::CData(utf8(&c))
 			},
@@ -193,7 +197,7 @@ fn parse(text: &str) -> Result<Vec<Node>, Invalid> {
 					return Err(Invalid::at(
 						text,
 						at,
-						"the XML declaration is allowed only at the start of the document",
+						stencil_i18n::tr!("xml.declaration_not_at_start"),
 					));
 				}
 				Node::Pi(utf8(&d))
@@ -201,11 +205,7 @@ fn parse(text: &str) -> Result<Vec<Node>, Invalid> {
 			Event::PI(p) => Node::Pi(utf8(&p)),
 			Event::DocType(d) => {
 				if roots > 0 || !stack.is_empty() {
-					return Err(Invalid::at(
-						text,
-						at,
-						"the document type must come before the root element",
-					));
+					return Err(Invalid::at(text, at, stencil_i18n::tr!("xml.doctype_after_root")));
 				}
 				has_doctype = true;
 				Node::DocType(utf8(&d).trim().to_owned())
@@ -215,11 +215,11 @@ fn parse(text: &str) -> Result<Vec<Node>, Invalid> {
 					return Err(Invalid::at(
 						text,
 						text.len(),
-						format!("unexpected end of document; missing </{name}>"),
+						stencil_i18n::tr!("xml.missing_end_tag", name = name),
 					));
 				}
 				if roots == 0 {
-					return Err(Invalid::at(text, text.len(), "the document has no root element"));
+					return Err(Invalid::at(text, text.len(), stencil_i18n::tr!("xml.missing_root")));
 				}
 				return Ok(top);
 			},

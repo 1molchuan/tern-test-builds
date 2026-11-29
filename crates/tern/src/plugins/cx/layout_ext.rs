@@ -1,6 +1,7 @@
 //! Focus-neutral arrangement operations shared by plugins and Carly.
 
 use mlua::{Lua, Table, UserData, UserDataMethods, Value};
+use stencil_i18n::tr;
 use stencil_math::Size;
 
 use super::{LayoutCx, SessionCx, app_id, borrow, layout::dir, lua_id, resolve_spec};
@@ -44,7 +45,7 @@ impl Placement {
 		};
 		let ratio = opts.get::<Option<f64>>("ratio")?;
 		if ratio.is_some_and(|r| r.is_nan() || r <= 0.0 || r >= 1.0) {
-			return Err(mlua::Error::runtime("ratio must be between 0 and 1"));
+			return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.ratio_must_be_between_and").into_owned()));
 		}
 		Ok(Self {
 			target: opts.get::<Option<i64>>("target")?.map(app_id),
@@ -69,17 +70,19 @@ impl Placement {
 			Some(target) => target,
 			None => session
 				.focus_id()
-				.ok_or_else(|| mlua::Error::runtime("no focused pane to open beside"))?,
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.no_focused_pane_to_open_beside").into_owned()))?,
 		};
 		if session.tab_of(target).is_none() {
-			return Err(mlua::Error::runtime(format!("no pane {} in any tab", lua_id(target))));
+			return Err(mlua::Error::runtime(stencil_i18n::tr!(
+				"cli.plugins_cx_layout_ext.no_pane_in_any_tab",
+				value_1 = stencil_i18n::Arg::display(&(lua_id(target))),
+			)));
 		}
 		match how {
 			Where::Over(_) if self.side.is_none() => Ok(Where::Over(target)),
 			Where::Tab | Where::Below | Where::Pip | Where::Over(_) | Where::Glimpse => {
 				Err(mlua::Error::runtime(
-					"target and dir open a split beside a pane: use them with how beside (or target \
-					 alone with over)",
+					stencil_i18n::tr!("cli.plugins_cx_layout_ext.target_and_dir_open_a_split_beside").into_owned(),
 				))
 			},
 			Where::Default | Where::Preview | Where::Beside | Where::Replace(_) | Where::Split(..) => {
@@ -167,7 +170,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 			Ok((
 				tab,
 				(!ok).then(|| {
-					String::from("unknown block/session, sole block already there, or another host")
+					stencil_i18n::tr!("cli.plugins_cx_layout_ext.unknown_block_session_sole_block_already_there").into_owned()
 				}),
 			))
 		},
@@ -197,7 +200,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 			};
 			if !ok {
 				finish(&mut app, shown, None);
-				let why = "picture in picture needs another tiled block on the same host";
+				let why = tr!("blocks.pip.float_needs_tiled_block");
 				return Ok((false, Some(why)));
 			}
 			// Its glance size; focusing still grows it.
@@ -227,7 +230,7 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 
 			let ok = app.session.dock_pip(pane, target.map(app_id), side, None);
 			finish(&mut app, shown, (ok && reveal).then_some(pane));
-			Ok((ok, (!ok).then_some("block is not floating, or target is not a leaf of its tab")))
+			Ok((ok, (!ok).then(|| tr!("blocks.pip.dock_needs_floating_block_and_leaf"))))
 		},
 	);
 	methods.add_method("park", |_, cx, pane: i64| {
@@ -427,7 +430,10 @@ fn parse_corner(name: &str) -> mlua::Result<Corner> {
 		"tr" => Ok(Corner::TopRight),
 		"bl" => Ok(Corner::BottomLeft),
 		"br" => Ok(Corner::BottomRight),
-		_ => Err(mlua::Error::runtime(format!("unknown corner `{name}` (tl, tr, bl, br)"))),
+		_ => Err(mlua::Error::runtime(stencil_i18n::tr!(
+			"cli.plugins_cx_layout_ext.unknown_corner_tl_tr_bl_br",
+			name = stencil_i18n::Arg::display(&name),
+		))),
 	}
 }
 
@@ -471,17 +477,17 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 		.map(|v| match v {
 			Value::String(name) => s
 				.find_space(&name.to_str()?)
-				.ok_or_else(|| mlua::Error::runtime("unknown session")),
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.unknown_session").into_owned())),
 			Value::Integer(id) => Ok(app_id(id)),
 			Value::Number(id) => Ok(app_id(id as i64)),
-			_ => Err(mlua::Error::runtime("session must be an id or name")),
+			_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.session_must_be_an_id_or_name").into_owned())),
 		})
 		.transpose()?;
 	let space = session.unwrap_or(s.space);
 	let rest = match table.get::<Option<String>>("rest")?.as_deref() {
 		None | Some("keep") => Rest::Keep,
 		Some("last") => Rest::Last,
-		_ => return Err(mlua::Error::runtime("rest must be keep or last")),
+		_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.rest_must_be_keep_or_last").into_owned())),
 	};
 	let mut tabs = Vec::new();
 	for group in table.get::<Table>("tabs")?.sequence_values::<Table>() {
@@ -496,7 +502,7 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 				},
 				Value::Integer(id) => Ok(app_id(id)),
 				Value::Number(id) => Ok(app_id(id as i64)),
-				_ => Err(mlua::Error::runtime("tab must be an id or tab spec")),
+				_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.tab_must_be_an_id_or_tab").into_owned())),
 			})
 			.transpose()?;
 		let mut blocks = Vec::new();
@@ -508,7 +514,7 @@ fn arrange_spec(s: &Session, table: &Table) -> mlua::Result<Arrange> {
 					let name = name.to_str()?;
 					resolve_spec(s, &name).ok_or_else(|| mlua::Error::runtime(s.no_block(&name)))?
 				},
-				_ => return Err(mlua::Error::runtime("blocks must contain ids or block specs")),
+				_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_layout_ext.blocks_must_contain_ids_or_block_specs").into_owned())),
 			});
 		}
 		let split = group
@@ -740,6 +746,7 @@ mod tests {
 				id:   String::from("test"),
 				name: String::from("Test"),
 				dir:  dir.0.clone(),
+				..Owner::default()
 			},
 			data:    dir.0.join("data"),
 			wake:    stencil_thread::Wake::Noop,
@@ -759,6 +766,35 @@ mod tests {
 				.exec()
 		})
 		.expect("browser awaitable");
+	}
+
+	#[test]
+	fn i18n_float_and_dock_report_localized_errors_to_lua() {
+		use stencil_i18n::{Locale, with_locale};
+
+		let mut app = app();
+		let pane = lua_id(app.session.focus_id().expect("a pane in its own tab"));
+		let caller = carly();
+		for (locale, errors) in [
+			(Locale::EN, [
+				"picture in picture needs another tiled block on the same host",
+				"block is not floating, or target is not a leaf of its tab",
+			]),
+			(Locale::parse("ja").unwrap(), [
+				"ピクチャ・イン・ピクチャには、同じホスト上に別のタイル表示のブロックが必要です",
+				"ブロックがフローティング表示されていないか、移動先が同じタブの末端ブロックではありません",
+			]),
+		] {
+			with_locale(locale, || {
+				for (method, expected) in [("float", errors[0]), ("dock", errors[1])] {
+					let code = format!(
+						"local ok, why = cx.layout:{method}({pane})
+						assert(ok == false and why == {expected:?}, tostring(why))"
+					);
+					run(&mut app, &caller, &code).expect(method);
+				}
+			});
+		}
 	}
 
 	/// A window of one tab split in two, laid out: its left and right leaves.

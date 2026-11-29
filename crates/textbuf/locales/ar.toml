@@ -1,0 +1,17 @@
+[change]
+base_len = "تتوقع مجموعة التغييرات {expected} بايت، لكن النص يحتوي على {actual}"
+char_boundary = "الإزاحة {at} لا تقع عند حدّ حرف"
+out_of_bounds = "يتجاوز التعديل {range} نهاية النص ({base_len} بايت)"
+unordered = "التعديل {range} خارج الترتيب أو متداخل مع تعديل آخر"
+
+[encoding]
+mixed = "مختلط"
+restart = "الترميز ليس {assumed}: أعد فك الترميز باستخدام {fallback}"
+
+[ot]
+base_len = "يتوقع التغيير {actual} بايت، لكن النص كان يحتوي على {expected}"
+future = "الإصدار الأساسي {base} أحدث من الإصدار {version}"
+stale = "الإصدار الأساسي {base} أقدم من {oldest}"
+
+[search]
+multiline = "تقتصر مطابقة الأنماط على سطر واحد"

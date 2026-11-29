@@ -34,7 +34,13 @@
 //! as [`Event::NotificationClicked`](crate::Event::NotificationClicked)
 //! with the id `<grant>.activity`.
 
-use jni::{jni_sig, jni_str, objects::JValue};
+use jni::{
+	EnvUnowned,
+	errors::ThrowRuntimeExAndDefault,
+	jni_sig, jni_str,
+	objects::{JClass, JString, JValue},
+	sys::{jlong, jstring},
+};
 
 use super::{notify::optional, storage::with_activity};
 use crate::{LiveActivity, LiveActivityEnd, LiveActivityError};
@@ -46,6 +52,28 @@ const DISABLED: i32 = 1;
 /// `LiveUpdate.show`'s answer for a state whose text the grant's key does
 /// not open.
 const MALFORMED: i32 = 2;
+
+/// Resolves a label while Java builds a live update on the calling native thread.
+/// Background push has no Rust context and keeps its own English labels.
+pub(super) extern "system" fn native_live_text<'local>(
+	mut env: EnvUnowned<'local>,
+	_class: JClass<'local>,
+	key: JString<'local>,
+	count: jlong,
+) -> jstring {
+	env.with_env(|env| -> jni::errors::Result<jstring> {
+		let key = key.mutf8_chars(env)?;
+		let key = key.to_str();
+		let label = match key.as_ref() {
+			"live_activity.android.working_count" | "live_activity.android.waiting_count" => {
+				stencil_i18n::tr!(key.as_ref(), count = count).into()
+			},
+			key => stencil_i18n::tr!(key),
+		};
+		Ok(env.new_string(label.as_ref())?.into_raw())
+	})
+	.resolve::<ThrowRuntimeExAndDefault>()
+}
 
 /// Whether a live update would show: the user allows the app's
 /// notifications and its channel (`StencilActivity.liveUpdatesEnabled`).

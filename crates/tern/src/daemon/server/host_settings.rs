@@ -49,7 +49,10 @@ impl Daemon {
 /// file; `settings` is what the file holds after, whatever the outcome.
 fn save(settings: &mut Settings, patch: &str) -> Result<(), String> {
 	let patch: Map<String, Value> =
-		serde_json::from_str(patch).map_err(|error| format!("Malformed settings: {error}"))?;
+		serde_json::from_str(patch).map_err(|error| stencil_i18n::tr!(
+			"daemon.server_host_settings.malformed_settings",
+			error = stencil_i18n::Arg::display(&error),
+		))?;
 	side::apply_host(settings, &patch)?;
 	settings.save_now().map_err(|error| {
 		*settings = Settings::load();

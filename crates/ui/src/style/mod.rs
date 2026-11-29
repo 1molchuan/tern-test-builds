@@ -2002,6 +2002,9 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 		// value as masks.
 		doc.mark_layout(node);
 	}
+	if name.is("dir") {
+		direction_changed(doc, node, name);
+	}
 	if matches!(tag, Tag::Td | Tag::Th) && name.is("colspan") {
 		// The table places and sizes its cells by it.
 		doc.mark_layout(node);
@@ -2018,9 +2021,10 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 		}
 	}
 	let tested = doc.styles.deps.selector_attrs.contains(&name);
-	if !tested && (name.is("title") || name.text().starts_with("aria-")) {
-		// Only the tooltip and the accessibility tree read it (ARIA: only
-		// the accessibility tree), both from the document as it is.
+	if !tested
+		&& (name.is("title") || name.is("lang") || name.is("dir") || name.text().starts_with("aria-"))
+	{
+		// Their consumers read these attributes directly, not as part of style.
 		doc.changed(node);
 	} else if !svg || tested {
 		doc.mark_style(node);
@@ -2028,6 +2032,22 @@ pub(crate) fn attr_changed(doc: &mut Document, node: NodeId, name: Atom) {
 		doc.mark_cascade(node);
 	} else {
 		doc.mark_paint(node);
+	}
+}
+
+/// Reshapes cached field text wherever it inherits the changed direction.
+fn direction_changed(doc: &mut Document, root: NodeId, name: Atom) {
+	let mut pending: SmallVec<[NodeId; 16]> = SmallVec::new();
+	pending.push(root);
+	while let Some(id) = pending.pop() {
+		let n = &doc.nodes[id];
+		if id != root && direction_attr(n.attr(name)).is_some() {
+			continue;
+		}
+		pending.extend_from_slice(&n.children);
+		if n.tag().is_some_and(Tag::is_text_field) {
+			doc.relayout(id);
+		}
 	}
 }
 
@@ -4443,20 +4463,26 @@ pub fn direction(doc: &Document, node: NodeId) -> text::Direction {
 	let mut at = Some(node);
 	while let Some(id) = at {
 		let n = &doc.nodes[id];
-		if let Some(value) = n.attr(name).and_then(AttrValue::text) {
-			if value.eq_ignore_ascii_case("rtl") {
-				return text::Direction::Rtl;
-			}
-			if value.eq_ignore_ascii_case("auto") {
-				return text::Direction::Auto;
-			}
-			if value.eq_ignore_ascii_case("ltr") {
-				return text::Direction::Ltr;
-			}
+		if let Some(direction) = direction_attr(n.attr(name)) {
+			return direction;
 		}
 		at = n.parent;
 	}
 	text::Direction::Ltr
+}
+
+/// The base direction named by an HTML `dir` attribute.
+pub(crate) fn direction_attr(value: Option<&AttrValue>) -> Option<text::Direction> {
+	let value = value?.text()?;
+	if value.eq_ignore_ascii_case("rtl") {
+		Some(text::Direction::Rtl)
+	} else if value.eq_ignore_ascii_case("auto") {
+		Some(text::Direction::Auto)
+	} else if value.eq_ignore_ascii_case("ltr") {
+		Some(text::Direction::Ltr)
+	} else {
+		None
+	}
 }
 
 /// `para` laid out in direction `direction` (from [`direction`]) with

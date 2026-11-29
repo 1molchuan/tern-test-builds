@@ -30,6 +30,7 @@
 
 use std::borrow::Cow;
 
+use stencil_i18n::tr;
 use stencil_math::{Size, Vec3};
 use stencil_term::{Kind, Node};
 use stencil_termview::mini::Mini;
@@ -282,9 +283,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		{
 			t.marked = lines.len();
 			cx.ui
-				.set_attr(mark, "title", format!("Fallback rows ({})", lines.len()));
+				.set_attr(mark, "title", tr!("term.fallback_rows", count = lines.len()));
 			cx.ui
-				.set_attr(mark, "aria-label", format!("Fallback rows ({})", lines.len()));
+				.set_attr(mark, "aria-label", tr!("term.fallback_rows", count = lines.len()));
 		}
 	} else {
 		refeed(panel, &mut t.fed, node.text(), true);
@@ -314,7 +315,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, rows: bool) {
 	if rows {
 		let mark = ui.create(Tag::Span);
 		ui.add_class(mark, "sf-rows-mark");
-		ui.append_text(mark, "fallback");
+		ui.append_text(mark, &tr!("term.fallback"));
 		ui.append(el, mark);
 		t.mark = Some(mark);
 	}
@@ -480,12 +481,10 @@ fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<(Note, bool)
 	};
 	ui.remove_class(more, "sf-hidden");
 	let label = match (note, tail) {
-		(Note::Less, _) => "Show less".to_owned(),
-		(Note::Open, _) => "Expand".to_owned(),
-		(Note::More(1), true) => "1 earlier line".to_owned(),
-		(Note::More(n), true) => format!("{n} earlier lines"),
-		(Note::More(1), false) => "1 more line".to_owned(),
-		(Note::More(n), false) => format!("{n} more lines"),
+		(Note::Less, _) => tr!("term.show_less").into_owned(),
+		(Note::Open, _) => tr!("term.expand").into_owned(),
+		(Note::More(n), true) => tr!("term.earlier_lines", count = n),
+		(Note::More(n), false) => tr!("term.more_lines", count = n),
 	};
 	let open = note == Note::Less;
 	ui.append_text(more, &label);
@@ -497,9 +496,9 @@ fn more_note<A: 'static>(ui: &mut Ui<A>, more: NodeId, note: Option<(Note, bool)
 		more,
 		"title",
 		if open {
-			"Collapse the output"
+			tr!("term.collapse_the_output")
 		} else {
-			"Show all output"
+			tr!("term.show_all_output")
 		},
 	);
 	ui.set_attr(more, "aria-expanded", if open { "true" } else { "false" });

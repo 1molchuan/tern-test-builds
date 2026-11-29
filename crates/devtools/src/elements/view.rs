@@ -120,7 +120,7 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 				let toggles = matches!(*label, "flex" | "grid");
 				if toggles {
 					ui.toggle_class(b, "on", outlined);
-					ui.set_attr(b, "title", format!("Toggle the {label} overlay"));
+					ui.set_attr(b, "title", stencil_i18n::tr!("inspect.elements.toggle_overlay", overlay = *label));
 				}
 				ui.append_text(b, label);
 				ui.append(slot.badges, b);
@@ -181,7 +181,7 @@ fn markup(ui: &mut Ui<Front>, line: NodeId, r: &Row) {
 				span(ui, line, "dt-tag", &format!("</{}>", r.tag));
 			} else if !r.open {
 				let more = span(ui, line, "dt-el-more", "…");
-				ui.set_attr(more, "title", "Expand  →");
+				ui.set_attr(more, "title", stencil_i18n::tr!("inspect.elements.expand"));
 				span(ui, line, "dt-tag", &format!("</{}>", r.tag));
 			}
 		},
@@ -265,13 +265,13 @@ impl Panel {
 		ui.add_class(tree, "dt-code");
 		ui.set_attr(tree, "role", "tree");
 		ui.set_attr(tree, "tabindex", 0);
-		ui.set_attr(tree, "aria-label", "DOM tree");
+		ui.set_attr(tree, "aria-label", stencil_i18n::tr!("inspect.elements.dom_tree"));
 		ui.append(root, tree);
 		let list = Rows::mount(ui, tree, ROW, "dt-rows", "tree-row", list, create_row, fill_row);
 		let find = mount_find(ui, root);
 		let crumbs = ui.create(Tag::Nav);
 		ui.add_class(crumbs, "dt-el-crumbs");
-		ui.set_attr(crumbs, "aria-label", "Ancestors");
+		ui.set_attr(crumbs, "aria-label", stencil_i18n::tr!("inspect.elements.ancestors"));
 		ui.append(root, crumbs);
 
 		ui.on(tree, EventKind::Click, tree_click);
@@ -350,8 +350,8 @@ fn mount_find(ui: &mut Ui<Front>, root: NodeId) -> Find {
 	ui.set_attr(bar, "role", "search");
 	ui.append(root, bar);
 	let field = SearchField::default()
-		.placeholder("Find by string, selector, or tag")
-		.label("Find in DOM tree")
+		.placeholder(stencil_i18n::tr!("inspect.elements.find_by_string_selector_or_tag"))
+		.label(stencil_i18n::tr!("inspect.elements.find_in_dom_tree"))
 		.status("")
 		.on_input(|dt: &mut Front, q| dt.send(Request::Elements(R::Search(q.to_owned()))))
 		.on_escape(close_find)
@@ -361,15 +361,15 @@ fn mount_find(ui: &mut Ui<Front>, root: NodeId) -> Find {
 		let b = ui.create(Tag::Button);
 		ui.add_class(b, "dt-tool");
 		ui.add_class(b, "sm");
-		ui.set_attr(b, "title", format!("{label}  {keys}"));
+		ui.set_attr(b, "title", stencil_i18n::tr!("inspect.elements.search_shortcut", label = label, keys = keys));
 		ui.set_attr(b, "aria-label", label.to_owned());
 		Component::<Front>::mount(icon, ui, b);
 		ui.append(bar, b);
 		b
 	};
-	let prev = button(ui, Icon::ChevUp, "Previous match", "⇧⏎");
-	let next = button(ui, Icon::Chev, "Next match", "⏎");
-	let close = button(ui, Icon::X, "Close search", "Esc");
+	let prev = button(ui, Icon::ChevUp, &stencil_i18n::tr!("inspect.elements.previous_match"), "⇧⏎");
+	let next = button(ui, Icon::Chev, &stencil_i18n::tr!("inspect.elements.next_match"), "⏎");
+	let close = button(ui, Icon::X, &stencil_i18n::tr!("inspect.elements.close_search"), "Esc");
 	ui.on(prev, EventKind::Click, |dt: &mut Front, _| {
 		dt.send(Request::Elements(R::SearchStep(false)));
 	});
@@ -451,9 +451,9 @@ fn render_tree(dt: &mut Front) {
 	let field = dt.panels.elements.find.field;
 	let text = match (search.query.is_empty(), search.count, search.current) {
 		(true, ..) => String::new(),
-		(false, 0, _) => "No matches".to_owned(),
-		(false, n, Some(c)) => format!("{} of {n}", c + 1),
-		(false, n, None) => format!("{n} matches"),
+		(false, 0, _) => stencil_i18n::tr!("inspect.elements.no_matches").into_owned(),
+		(false, n, Some(c)) => stencil_i18n::tr!("inspect.elements.match_position", current = c + 1, total = n),
+		(false, n, None) => stencil_i18n::tr!("inspect.elements.matches", count = n),
 	};
 	field.set_status(&mut dt.ui, &text);
 	if dt.panels.elements.shown != crumbs {
@@ -794,10 +794,10 @@ fn edit(dt: &mut Front, i: usize, field: Field) {
 	});
 	let ui = &mut dt.ui;
 	let label = match &field {
-		Field::Value(_) => "Attribute value",
-		Field::Name(_) => "Attribute name",
-		Field::Add => "New attribute",
-		Field::Text => "Text",
+		Field::Value(_) => stencil_i18n::tr!("inspect.elements.attribute_value"),
+		Field::Name(_) => stencil_i18n::tr!("inspect.elements.attribute_name"),
+		Field::Add => stencil_i18n::tr!("inspect.elements.new_attribute"),
+		Field::Text => stencil_i18n::tr!("inspect.elements.text"),
 	};
 	let input = InlineEdit::default()
 		.value(value)
@@ -960,14 +960,14 @@ fn context_menu(dt: &mut Front, i: usize, r: &Row, x: f32, y: f32) {
 			.on_click(move |dt: &mut Front| dt.send(Request::Elements(R::Copy(node, what))))
 	};
 	let menu = Menu::<Front>::default()
-		.label("Element")
+		.label(stencil_i18n::tr!("inspect.elements.element"))
 		.item(
-			MenuItem::new("Add attribute")
+			MenuItem::new(stencil_i18n::tr!("inspect.elements.add_attribute"))
 				.disabled(!element)
 				.on_click(move |dt: &mut Front| edit(dt, i, Field::Add)),
 		)
 		.item(
-			MenuItem::new("Edit attribute")
+			MenuItem::new(stencil_i18n::tr!("inspect.elements.edit_attribute"))
 				.keys("⏎")
 				.disabled(first.is_none())
 				.on_click(move |dt: &mut Front| {
@@ -977,57 +977,57 @@ fn context_menu(dt: &mut Front, i: usize, r: &Row, x: f32, y: f32) {
 				}),
 		)
 		.item(
-			MenuItem::new("Edit text")
+			MenuItem::new(stencil_i18n::tr!("inspect.elements.edit_text"))
 				.disabled(r.kind != RowKind::Text && (r.has_children || !element))
 				.on_click(move |dt: &mut Front| edit(dt, i, Field::Text)),
 		)
 		.item(
-			MenuItem::new("Duplicate element")
+			MenuItem::new(stencil_i18n::tr!("inspect.elements.duplicate_element"))
 				.disabled(!element)
 				.on_click(send(R::Duplicate)),
 		)
 		.item(
-			MenuItem::new("Hide element")
+			MenuItem::new(stencil_i18n::tr!("inspect.elements.hide_element"))
 				.sub("H")
 				.disabled(!element)
 				.on_click(send(R::ToggleHidden)),
 		)
 		.item(
-			MenuItem::new("Delete element")
+			MenuItem::new(stencil_i18n::tr!("inspect.elements.delete_element"))
 				.sub("⌫")
 				.danger()
 				.on_click(send(R::Remove)),
 		)
 		.item(MenuItem::separator())
-		.item(MenuItem::submenu("Force state", states).disabled(!element))
+		.item(MenuItem::submenu(stencil_i18n::tr!("inspect.elements.force_state"), states).disabled(!element))
 		.item(MenuItem::separator())
 		.item(
-			MenuItem::new("Expand recursively")
+			MenuItem::new(stencil_i18n::tr!("inspect.elements.expand_recursively"))
 				.keys("⌥→")
 				.disabled(!r.has_children)
 				.on_click(send(R::ExpandRecursive)),
 		)
 		.item(
-			MenuItem::new("Collapse children")
+			MenuItem::new(stencil_i18n::tr!("inspect.elements.collapse_children"))
 				.disabled(!r.has_children)
 				.on_click(send(R::CollapseChildren)),
 		)
-		.item(MenuItem::new("Scroll into view").on_click(send(R::ScrollIntoView)))
+		.item(MenuItem::new(stencil_i18n::tr!("inspect.elements.scroll_into_view")).on_click(send(R::ScrollIntoView)))
 		.item(
-			MenuItem::new("Focus")
+			MenuItem::new(stencil_i18n::tr!("inspect.elements.focus"))
 				.disabled(!element)
 				.on_click(send(R::Focus)),
 		)
 		.item(MenuItem::separator())
-		.item(MenuItem::submenu("Copy", vec![
-			copy("Copy element", Copy::Element),
-			copy("Copy selector", Copy::Selector),
-			copy("Copy Lua path", Copy::LuaPath),
+		.item(MenuItem::submenu(stencil_i18n::tr!("inspect.elements.copy"), vec![
+			copy(&stencil_i18n::tr!("inspect.elements.copy_element"), Copy::Element),
+			copy(&stencil_i18n::tr!("inspect.elements.copy_selector"), Copy::Selector),
+			copy(&stencil_i18n::tr!("inspect.elements.copy_lua_path"), Copy::LuaPath),
 		]))
-		.item(MenuItem::new("Store as global variable").on_click(move |dt: &mut Front| {
+		.item(MenuItem::new(stencil_i18n::tr!("inspect.elements.store_as_global_variable")).on_click(move |dt: &mut Front| {
 			dt.send(Request::Console(console::Request::Store(node)));
 		}))
-		.item(MenuItem::new("Reveal in Accessibility panel").on_click(move |dt: &mut Front| {
+		.item(MenuItem::new(stencil_i18n::tr!("inspect.elements.reveal_in_accessibility_panel")).on_click(move |dt: &mut Front| {
 			dt.send(Request::Select(Some(node)));
 			dt.show(Tab::Accessibility);
 		}));
@@ -1065,8 +1065,9 @@ fn kv(ui: &mut Ui<Front>, pane: NodeId, name: &str, value: &str, copy: bool) {
 		ui.add_class(b, "dt-tool");
 		ui.add_class(b, "sm");
 		ui.add_class(b, "dt-kv-copy");
-		ui.set_attr(b, "title", format!("Copy {name}"));
-		ui.set_attr(b, "aria-label", format!("Copy {name}"));
+		let label = stencil_i18n::tr!("inspect.elements.copy_property", name = name);
+		ui.set_attr(b, "title", label.clone());
+		ui.set_attr(b, "aria-label", label);
 		Component::<Front>::mount(Icon::Copy, ui, b);
 		ui.append(row, b);
 		let value = value.to_owned();
@@ -1081,16 +1082,16 @@ fn render_layout(dt: &mut Front) {
 	let pane = dt.panels.elements.layout;
 	let ui = &mut dt.ui;
 	ui.clear_children(pane);
-	heading(ui, pane, "Selected element");
+	heading(ui, pane, &stencil_i18n::tr!("inspect.elements.selected_element"));
 	if has_selection && !layout.facts.is_empty() {
 		for (k, v) in &layout.facts {
 			kv(ui, pane, k, v, false);
 		}
 	} else {
-		empty(ui, pane, "Select an element to see its layout");
+		empty(ui, pane, &stencil_i18n::tr!("inspect.elements.select_an_element_to_see_its_layout"));
 	}
-	for (grid, title) in [(true, "Grid"), (false, "Flexbox")] {
-		heading(ui, pane, title);
+	for (grid, title) in [(true, stencil_i18n::tr!("inspect.elements.grid")), (false, stencil_i18n::tr!("inspect.elements.flexbox"))] {
+		heading(ui, pane, &title);
 		let list: Vec<_> = layout
 			.containers
 			.iter()
@@ -1098,11 +1099,11 @@ fn render_layout(dt: &mut Front) {
 			.collect();
 		if list.is_empty() {
 			let none = if grid {
-				"No grid containers"
+				stencil_i18n::tr!("inspect.elements.no_grid_containers")
 			} else {
-				"No flex containers"
+				stencil_i18n::tr!("inspect.elements.no_flex_containers")
 			};
-			empty(ui, pane, none);
+			empty(ui, pane, &none);
 			continue;
 		}
 		for c in list {
@@ -1116,9 +1117,9 @@ fn render_layout(dt: &mut Front) {
 			ui.set_attr(
 				check,
 				"aria-label",
-				format!("Show the {} overlay of {}", if grid { "grid" } else { "flex" }, c.label),
+				stencil_i18n::tr!("inspect.elements.show_overlay_for", overlay = if grid { "grid" } else { "flex" }, element = &c.label),
 			);
-			ui.set_attr(check, "title", "Show overlay");
+			ui.set_attr(check, "title", stencil_i18n::tr!("inspect.elements.show_overlay"));
 			if let Some(color) = c.color {
 				ui.set_style(check, format!("--sw:{color}"));
 			}
@@ -1148,20 +1149,20 @@ fn render_listeners(dt: &mut Front) {
 	ui.add_class(check, "dt-check-label");
 	ui.set_attr(check, "role", "checkbox");
 	ui.set_attr(check, "aria-checked", if ls.ancestors { "true" } else { "false" });
-	ui.set_attr(check, "title", "List the ancestors' listeners too");
+	ui.set_attr(check, "title", stencil_i18n::tr!("inspect.elements.list_the_ancestors_listeners_too"));
 	span(ui, check, "dt-check", "");
-	ui.append_text(check, "Ancestors");
+	ui.append_text(check, &stencil_i18n::tr!("inspect.elements.ancestors"));
 	ui.append(bar, check);
 	let on = !ls.ancestors;
 	ui.on(check, EventKind::Click, move |dt: &mut Front, _| {
 		dt.send(Request::Elements(R::ListenerAncestors(on)));
 	});
 	if !has_selection {
-		empty(ui, pane, "Select an element to see its listeners");
+		empty(ui, pane, &stencil_i18n::tr!("inspect.elements.select_an_element_to_see_its_listeners"));
 		return;
 	}
 	if ls.groups.is_empty() {
-		empty(ui, pane, "No event listeners");
+		empty(ui, pane, &stencil_i18n::tr!("inspect.elements.no_event_listeners"));
 		return;
 	}
 	for g in &ls.groups {
@@ -1179,11 +1180,11 @@ fn render_listeners(dt: &mut Front) {
 			let link = span(ui, row, "dt-link", &l.label);
 			ui.add_class(link, "dt-code");
 			node_link(ui, link, l.node, false);
-			span(ui, row, "dt-ls-phase", if l.capture { "capture" } else { "bubble" });
+			span(ui, row, "dt-ls-phase", &if l.capture { stencil_i18n::tr!("inspect.elements.capture") } else { stencil_i18n::tr!("inspect.elements.bubble") });
 			let b = ui.create(Tag::Button);
 			ui.add_class(b, "dt-tool");
 			ui.add_class(b, "sm");
-			let label = format!("Remove {} listeners from {}", g.name, l.label);
+			let label = stencil_i18n::tr!("inspect.elements.remove_listeners", event = &g.name, element = &l.label);
 			ui.set_attr(b, "title", label.clone());
 			ui.set_attr(b, "aria-label", label);
 			Component::<Front>::mount(Icon::Trash, ui, b);
@@ -1203,11 +1204,11 @@ fn render_properties(dt: &mut Front) {
 	let ui = &mut dt.ui;
 	ui.clear_children(pane);
 	if sections.is_empty() {
-		empty(ui, pane, "Select an element to see its properties");
+		empty(ui, pane, &stencil_i18n::tr!("inspect.elements.select_an_element_to_see_its_properties"));
 		return;
 	}
 	for s in &sections {
-		heading(ui, pane, s.title);
+		heading(ui, pane, &s.title);
 		for (k, v) in &s.rows {
 			kv(ui, pane, k, v, true);
 		}

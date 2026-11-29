@@ -160,7 +160,7 @@ impl Task for AheadTask {
 					return true;
 				},
 				None if self.index == 0 => {
-					out.push(Ahead::Failed(String::from("the animation has no frames")));
+					out.push(Ahead::Failed(stencil_i18n::tr!("media_image.no_frames").into_owned()));
 					return true;
 				},
 				None => self.frames = None,

@@ -39,6 +39,7 @@ use std::{
 };
 
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, Key, Modifiers, NodeId, ScrollBlock, Tag, Ui};
 
@@ -154,7 +155,7 @@ pub fn open<A: HasUi>(rc: &Weak<RefCell<State>>, st: &mut State, ui: &mut Ui<A>,
 		ui.add_class(wrap, class);
 	}
 	ui.set_attr(wrap, "aria-pressed", "true".to_owned());
-	ui.append_text(wrap, "Wrap ✓");
+	ui.append_text(wrap, &tr!("page.wrap"));
 	let body = el(ui, root, Tag::Div, "sf-page-body");
 	ui.add_class(body, "wrap");
 	let bar = el(ui, root, Tag::Div, "sf-page-bar");
@@ -193,7 +194,7 @@ pub fn open<A: HasUi>(rc: &Weak<RefCell<State>>, st: &mut State, ui: &mut Ui<A>,
 			},
 			Content::Output { title: t, text } => {
 				let lines = xutf::lines_str(text, xutf::LineEnds::Lf).count();
-				ui.append_text(sub, &format!("output · {}", lines_label(lines)));
+				ui.append_text(sub, &tr!("page.output_lines", lines = lines_label(lines)));
 				for (i, line) in text.lines().enumerate() {
 					line_row(ui, &mut p, None, None, &(i + 1).to_string(), "", line);
 				}
@@ -207,7 +208,7 @@ pub fn open<A: HasUi>(rc: &Weak<RefCell<State>>, st: &mut State, ui: &mut Ui<A>,
 				ui.append_text(sub, " ");
 				let d = el(ui, sub, Tag::Span, "del");
 				ui.append_text(d, &format!("−{del}"));
-				ui.append_text(sub, " · unified diff");
+				ui.append_text(sub, &tr!("page.unified_diff"));
 				(t.clone(), unified(hunks), href.clone(), None)
 			},
 		}
@@ -223,18 +224,25 @@ pub fn open<A: HasUi>(rc: &Weak<RefCell<State>>, st: &mut State, ui: &mut Ui<A>,
 		ui.toggle_class(body, "wrap", on);
 		ui.toggle_class(wrap, "on", on);
 		ui.clear_children(wrap);
-		ui.append_text(wrap, if on { "Wrap ✓" } else { "Wrap" });
+		ui.append_text(
+			wrap,
+			&if on {
+				tr!("page.wrap")
+			} else {
+				tr!("page.wrap_off")
+			},
+		);
 		ui.set_attr(wrap, "aria-pressed", on.to_string());
 	});
 	gap_handlers(rc, &parts, ui);
-	let find_btn = button(ui, bar, Icon::Search, "Find");
+	let find_btn = button(ui, bar, Icon::Search, &tr!("page.find"));
 	let (find_parts, out) = (Rc::clone(&parts), sender(rc));
 	ui.on(find_btn, EventKind::Click, move |app: &mut A, ev| {
 		ev.stop();
 		open_find(app.ui(), &find_parts, &out);
 	});
 	if let Some(run) = run {
-		let run_btn = button(ui, bar, Icon::Play, "Run");
+		let run_btn = button(ui, bar, Icon::Play, &tr!("page.run"));
 		let rc = rc.clone();
 		ui.on(run_btn, EventKind::Click, move |app: &mut A, ev| {
 			ev.stop();
@@ -246,19 +254,19 @@ pub fn open<A: HasUi>(rc: &Weak<RefCell<State>>, st: &mut State, ui: &mut Ui<A>,
 			Ui::click(app, run);
 		});
 	}
-	let copy_btn = button(ui, bar, Icon::Copy, "Copy");
+	let copy_btn = button(ui, bar, Icon::Copy, &tr!("page.copy"));
 	let out = sender(rc);
 	ui.on(copy_btn, EventKind::Click, move |app: &mut A, ev| {
 		ev.stop();
 		let ui = app.ui();
 		ui.clear_children(copy_btn);
 		chips::append_icon(ui, copy_btn, Icon::Copy);
-		ui.append_text(copy_btn, "Copied");
+		ui.append_text(copy_btn, &tr!("page.copied"));
 		out(ui, Output::Copy { text: copy.clone(), node: None });
 		out(ui, Output::Haptic(Haptic::Light));
 	});
 	if let Some(target) = href {
-		let open_btn = button(ui, bar, Icon::Open, "Open file");
+		let open_btn = button(ui, bar, Icon::Open, &tr!("page.open_file"));
 		ui.add_class(open_btn, "primary");
 		let out = sender(rc);
 		ui.on(open_btn, EventKind::Click, move |app: &mut A, ev| {
@@ -316,7 +324,7 @@ fn still_holds(known: &[(usize, String)], text: &str) -> Result<Vec<String>, Str
 	if holds {
 		Ok(lines)
 	} else {
-		Err("the file changed since".to_owned())
+		Err(tr!("page.file_changed").into_owned())
 	}
 }
 
@@ -333,7 +341,7 @@ fn expand<A: 'static>(ui: &mut Ui<A>, p: &mut Parts, i: usize) -> bool {
 	let lines = match &p.lines {
 		Some(Ok(lines)) if from + n - 1 <= lines.len() => lines[from - 1..from - 1 + n].to_vec(),
 		Some(Ok(_)) => {
-			gap_note(ui, bar, "the file changed since");
+			gap_note(ui, bar, &tr!("page.file_changed"));
 			return false;
 		},
 		Some(Err(why)) => {
@@ -386,7 +394,7 @@ fn gap_handlers<A: HasUi>(rc: &Weak<RefCell<State>>, parts: &Rc<RefCell<Parts>>,
 			if let Some(gap) = p.gaps.get_mut(i) {
 				gap.waiting = true;
 			}
-			gap_note(ui, bar, "Reading…");
+			gap_note(ui, bar, &tr!("page.reading"));
 			ui.remove_class(bar, "off");
 			if std::mem::replace(&mut p.asked, true) {
 				return;
@@ -429,19 +437,19 @@ fn open_find<A: HasUi>(
 	ui.set_attr(f, "role", "search".to_owned());
 	let input = el(ui, f, Tag::Input, "sf-page-q");
 	ui.set_attr(input, "type", "search");
-	ui.set_attr(input, "placeholder", "Find in page");
-	ui.set_attr(input, "aria-label", "Find in page");
+	ui.set_attr(input, "placeholder", tr!("page.find_in_page"));
+	ui.set_attr(input, "aria-label", tr!("page.find_in_page"));
 	ui.set_attr(input, "spellcheck", "false");
 	ui.set_attr(input, "autocapitalize", "off");
 	let count = el(ui, f, Tag::Span, "sf-page-count");
 	let up = el(ui, f, Tag::Button, "sf-page-step");
-	ui.set_attr(up, "aria-label", "Previous match");
+	ui.set_attr(up, "aria-label", tr!("page.previous_match"));
 	chips::append_icon(ui, up, Icon::ChevUp);
 	let down = el(ui, f, Tag::Button, "sf-page-step");
-	ui.set_attr(down, "aria-label", "Next match");
+	ui.set_attr(down, "aria-label", tr!("page.next_match"));
 	chips::append_icon(ui, down, Icon::Chev);
 	let done = el(ui, f, Tag::Button, "sf-page-done");
-	ui.append_text(done, "Done");
+	ui.append_text(done, &tr!("page.done"));
 	for b in [up, down, done] {
 		ui.add_class(b, "tp-press");
 	}
@@ -519,8 +527,8 @@ fn search<A: 'static>(ui: &mut Ui<A>, p: &mut Parts, query: &str) {
 	ui.clear_children(find.count);
 	let label = match find.hits.len() {
 		0 if query.is_empty() => String::new(),
-		0 => "No matches".to_owned(),
-		n => format!("1 of {n}"),
+		0 => tr!("page.no_matches").into_owned(),
+		n => tr!("page.find_first", total = n),
 	};
 	ui.append_text(find.count, &label);
 	if let Some(&row) = find.hits.first() {
@@ -546,7 +554,7 @@ fn step<A: 'static>(ui: &mut Ui<A>, p: &mut Parts, delta: isize) -> bool {
 	ui.add_class(row, "cur");
 	ui.scroll_into_view(row, ScrollBlock::Center);
 	ui.clear_children(find.count);
-	ui.append_text(find.count, &format!("{} of {n}", find.at + 1));
+	ui.append_text(find.count, &tr!("page.find_counter", number = find.at + 1, total = n));
 	true
 }
 
@@ -595,11 +603,7 @@ pub fn close<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
 }
 
 fn lines_label(n: usize) -> String {
-	if n == 1 {
-		"1 line".to_owned()
-	} else {
-		format!("{n} lines")
-	}
+	tr!("page.lines", count = n)
 }
 
 fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> NodeId {
@@ -669,8 +673,7 @@ fn diff_rows<A: 'static>(ui: &mut Ui<A>, p: &mut Parts, hunks: &[Hunk]) -> (usiz
 			ui.add_class(bar, "sf-pl");
 			ui.add_class(bar, "gap");
 			ui.append(p.body, bar);
-			let s = if gap == 1 { "" } else { "s" };
-			let mut label = format!("⋯ {gap} unchanged line{s}");
+			let mut label = tr!("page.diff_gap", count = gap);
 			if !hunk.head.is_empty() {
 				label.push_str(" · ");
 				label.push_str(&hunk.head);
@@ -680,7 +683,7 @@ fn diff_rows<A: 'static>(ui: &mut Ui<A>, p: &mut Parts, hunks: &[Hunk]) -> (usiz
 			if p.file.is_some() {
 				ui.add_class(bar, "tp-press");
 				let x = el(ui, bar, Tag::Span, "sf-pl-x");
-				ui.append_text(x, "Expand");
+				ui.append_text(x, &tr!("page.expand"));
 				p.gaps.push(Gap {
 					el:      Some(bar),
 					from:    next_new,

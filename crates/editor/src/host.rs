@@ -15,6 +15,7 @@
 use std::path::PathBuf;
 
 use stencil_code::{CodeHost, CodeMut, DocMut, Mode};
+use stencil_i18n::tr;
 use stencil_kit::{MenuHandle, MenuItem};
 use stencil_textbuf::{ChangeSet, EditKind, Selections, Transaction};
 use stencil_thread::Wake;
@@ -351,9 +352,9 @@ pub fn encoding_entries(
 ) -> Vec<MenuEntry> {
 	crate::file::ENCODINGS
 		.iter()
-		.map(|&(label, name)| {
+		.map(|&(label, key)| {
 			let on = current.is_some_and(|c| c.name().eq_ignore_ascii_case(label));
-			MenuEntry::new(name, FileAction::ReopenWith(label)).checked(on)
+			MenuEntry::new(tr!(key), FileAction::ReopenWith(label)).checked(on)
 		})
 		.collect()
 }
@@ -361,7 +362,7 @@ pub fn encoding_entries(
 /// The line endings a convert offers, the current style checked.
 pub fn line_ending_entries(current: Option<stencil_textbuf::encoding::Eol>) -> Vec<MenuEntry> {
 	use stencil_textbuf::encoding::Eol;
-	[(Eol::Lf, "LF (macOS, Linux)"), (Eol::CrLf, "CRLF (Windows)")]
+	[(Eol::Lf, tr!("file_encoding.lf")), (Eol::CrLf, tr!("file_encoding.crlf"))]
 		.into_iter()
 		.map(|(eol, label)| {
 			MenuEntry::new(label, FileAction::LineEndings(eol)).checked(current == Some(eol))

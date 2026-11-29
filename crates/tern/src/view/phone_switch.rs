@@ -8,6 +8,7 @@
 //! later alone ([`open_parked`]); a session head's `⋯` opens its actions
 //! ([`session_actions`]).
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
 
@@ -28,9 +29,9 @@ pub fn open(app: &mut Tern) {
 	let leaves = tab.root.leaves();
 	let n = leaves.len();
 	let title = if n > 1 {
-		format!("{n} panes in this tab")
+		tr!("phone.switch.panes_in_tab_count", count = n)
 	} else {
-		String::from("Switch tab")
+		tr!("phone.switch.switch_tab").into_owned()
 	};
 	phone_sheet::open(app, Spec::new(title).class("pw-switch"), |app, parts| {
 		fill(app, parts.page);
@@ -41,7 +42,7 @@ pub fn open(app: &mut Tern) {
 pub fn open_parked(app: &mut Tern) {
 	phone_sheet::open(
 		app,
-		Spec::new("Parked for later")
+		Spec::new(tr!("phone.switch.parked_for_later"))
 			.class("pw-switch")
 			.at(phone_sheet::Detent::Medium),
 		|app, parts| parked(app, parts.page, false),
@@ -64,8 +65,13 @@ fn fill(app: &mut Tern, page: NodeId) {
 		.filter_map(|(i, &id)| {
 			let p = s.pane(id)?;
 			let sub = match p.commands.running.as_ref().filter(|_| p.busy()) {
-				Some(run) => format!("{} of {n} · {}", i + 1, run.line),
-				None => format!("{} of {n} · {}", i + 1, s.place(p).label),
+				Some(run) => tr!(
+					"phone.switch.pane_position",
+					position = i + 1,
+					count = n,
+					detail = &run.line,
+				),
+				None => tr!("phone.switch.pane_position", position = i + 1, count = n, detail = s.place(p).label),
 			};
 			Some((id, Card::of(s, p), p.label(), sub, id == tab.focus, p.busy()))
 		})
@@ -78,17 +84,17 @@ fn fill(app: &mut Tern, page: NodeId) {
 	let ui = &mut app.ui;
 	ui!(ui, page =>
 		<div class="pw-head">
-			<h3 class="ps-section">{if n > 1 { "Panes in this tab" } else { "This tab" }}</h3>
+			<h3 class="ps-section">{if n > 1 { tr!("phone.switch.panes_in_this_tab") } else { tr!("phone.switch.this_tab") }}</h3>
 			<button class="pw-add tp-press tp-btn" type="button" data-key="add-pane"
 				on:click={|app: &mut Tern, _| {
 					phone_sheet::close(app);
 					super::phone_new::open_in_tab(app);
-				}}><i:plus/>"Add pane"</button>
+				}}><i:plus/>{tr!("phone.switch.add_pane")}</button>
 		</div>
 	);
 	super::phone_peek::switch_row(app, page);
 	let ui = &mut app.ui;
-	let group = phone_sheet::group(ui, page, "Panes in this tab");
+	let group = phone_sheet::group(ui, page, &tr!("phone.switch.panes_in_this_tab"));
 	for (id, card, label, sub, on, busy) in panes {
 		let deck = Deck { cards: vec![card], ..Deck::default() };
 		let row = item(ui, group, &deck, &label, &sub, on, busy);
@@ -102,8 +108,8 @@ fn fill(app: &mut Tern, page: NodeId) {
 		});
 	}
 	if !others.is_empty() {
-		phone_sheet::section(ui, page, &format!("Other tabs in {space}"));
-		let group = phone_sheet::group(ui, page, "Other tabs");
+		phone_sheet::section(ui, page, &tr!("phone.switch.other_tabs_in", space = &space));
+		let group = phone_sheet::group(ui, page, &tr!("phone.switch.other_tabs"));
 		for row in others {
 			let index = row.index;
 			let sub = if row.sub == row.title {
@@ -140,25 +146,25 @@ fn parked(app: &mut Tern, page: NodeId, headed: bool) {
 	let ui = &mut app.ui;
 	if cards.is_empty() {
 		if !headed {
-			ui!(ui, page => <p class="pw-none">"Nothing is parked. Park a pane from ⋯ or a tab's swipe; it waits here."</p>);
+			ui!(ui, page => <p class="pw-none">{tr!("phone.switch.nothing_is_parked_park_a_pane_from_or")}</p>);
 		}
 		return;
 	}
 	if headed {
-		phone_sheet::section(ui, page, &format!("Parked for later · {}", cards.len()));
+		phone_sheet::section(ui, page, &tr!("phone.switch.parked_count", count = cards.len()));
 	}
-	let group = phone_sheet::group(ui, page, "Parked for later");
+	let group = phone_sheet::group(ui, page, &tr!("phone.switch.parked_for_later"));
 	for (id, card, label, sub) in cards {
 		let r = ui!(ui, group =>
 			<div class="ps-row lg pw-row pw-parked" role="group" aria-label={label.clone()}>
 				<span ref=dk class="pw-dk" aria-hidden="true"/>
 				<span class="pw-tx"><span class="pw-tt">{label.clone()}</span><span class="pw-sub">{sub}</span></span>
 				<button class="pw-deal tp-press tp-btn" type="button"
-					aria-label={format!("Open {label} as a tab")}
-					on:click={move |app: &mut Tern, _| unpark(app, id, true)}>"Open tab"</button>
+					aria-label={tr!("phone.switch.open_as_tab", label = &label)}
+					on:click={move |app: &mut Tern, _| unpark(app, id, true)}>{tr!("phone.switch.open_tab")}</button>
 				<button class="pw-deal pw-in tp-press tp-btn" type="button"
-					aria-label={format!("Open {label} in this tab")}
-					on:click={move |app: &mut Tern, _| unpark(app, id, false)}>"In tab"</button>
+					aria-label={tr!("phone.switch.open_in_tab", label = &label)}
+					on:click={move |app: &mut Tern, _| unpark(app, id, false)}>{tr!("phone.switch.in_tab")}</button>
 			</div>
 		);
 		deck::mount(ui, r.dk, &Deck { cards: vec![card], ..Deck::default() }, None);
@@ -190,7 +196,11 @@ fn item(
 	let r = ui!(ui, group =>
 		<button class="ps-row lg pw-row tp-press" class:on={on} type="button"
 			aria-current={if on { "true" } else { "false" }}
-			aria-label={if sub.is_empty() { title.to_owned() } else { format!("{title}, {sub}") }}>
+			aria-label={if sub.is_empty() { title.to_owned() } else { tr!(
+				"phone.switch.tab_description",
+				title = title,
+				sub = sub,
+			) }}>
 			<span ref=dk class="pw-dk" aria-hidden="true"/>
 			<span class="pw-tx"><span class="pw-tt">{title.to_owned()}</span><span ref=sub class="pw-sub">{sub.to_owned()}</span></span>
 			<span ref=live class="pw-live" aria-hidden="true"/>
@@ -222,13 +232,13 @@ pub fn session_actions(app: &mut Tern, id: u64) {
 	phone_sheet::open(
 		app,
 		Spec::new(name)
-			.sub("Session")
+			.sub(tr!("phone.switch.session"))
 			.at(phone_sheet::Detent::Medium)
 			.class("pw-space"),
 		move |app, parts| {
 			let ui = &mut app.ui;
-			let group = phone_sheet::group(ui, parts.page, "Session");
-			Row::new("Rename…")
+			let group = phone_sheet::group(ui, parts.page, &tr!("phone.switch.session"));
+			Row::new(tr!("phone.switch.rename"))
 				.icon(Icon::Pen)
 				.on_click(move |app| {
 					phone_sheet::close(app);
@@ -236,7 +246,7 @@ pub fn session_actions(app: &mut Tern, id: u64) {
 					super::menus::rename_session(app, id, anchor);
 				})
 				.mount(ui, group);
-			Row::new("Session note")
+			Row::new(tr!("phone.switch.session_note"))
 				.icon(Icon::Note)
 				.on_click(move |app| {
 					phone_sheet::close(app);
@@ -245,15 +255,15 @@ pub fn session_actions(app: &mut Tern, id: u64) {
 					Command::SessionNote.run(app);
 				})
 				.mount(ui, group);
-			Row::new("Locked")
+			Row::new(tr!("phone.switch.locked"))
 				.icon(Icon::Lock)
 				.switch(locked, move |app, on| {
 					app.session.set_locked(id, on);
 					app.render();
 				})
 				.mount(ui, group);
-			let group = phone_sheet::group(ui, parts.page, "Order");
-			Row::new("Move up")
+			let group = phone_sheet::group(ui, parts.page, &tr!("phone.switch.order"));
+			Row::new(tr!("phone.switch.move_up"))
 				.icon(Icon::ArrowUp)
 				.disabled(first)
 				.on_click(move |app| {
@@ -262,7 +272,7 @@ pub fn session_actions(app: &mut Tern, id: u64) {
 					app.render();
 				})
 				.mount(ui, group);
-			Row::new("Move down")
+			Row::new(tr!("phone.switch.move_down"))
 				.icon(Icon::ArrowDown)
 				.disabled(last)
 				.on_click(move |app| {
@@ -271,8 +281,8 @@ pub fn session_actions(app: &mut Tern, id: u64) {
 					app.render();
 				})
 				.mount(ui, group);
-			let group = phone_sheet::group(ui, parts.page, "Close");
-			Row::new("Close session…")
+			let group = phone_sheet::group(ui, parts.page, &tr!("phone.switch.close"));
+			Row::new(tr!("phone.switch.close_session"))
 				.icon(Icon::X)
 				.destructive()
 				.on_click(move |app| {

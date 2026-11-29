@@ -78,7 +78,7 @@ pub enum SearchError {
 impl fmt::Display for SearchError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::Multiline => f.write_str("patterns match within one line"),
+			Self::Multiline => f.write_str(&stencil_i18n::tr!("search.multiline")),
 			Self::Regex(e) => f.write_str(e),
 		}
 	}

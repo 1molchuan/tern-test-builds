@@ -207,17 +207,17 @@ impl Kind {
 	}
 
 	/// The kind's name in status facts and accessible labels.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Code => "Text",
-			Self::Markdown => "Markdown",
-			Self::Image => "Image",
-			Self::Vector => "SVG",
-			Self::Model => "3D model",
-			Self::Hex => "Binary",
-			Self::External => "Media",
-			Self::Unsupported => "File",
-			Self::Document => "Document",
+			Self::Code => stencil_i18n::tr!("kind.code"),
+			Self::Markdown => stencil_i18n::tr!("kind.markdown"),
+			Self::Image => stencil_i18n::tr!("kind.image"),
+			Self::Vector => stencil_i18n::tr!("kind.vector"),
+			Self::Model => stencil_i18n::tr!("kind.model"),
+			Self::Hex => stencil_i18n::tr!("kind.hex"),
+			Self::External => stencil_i18n::tr!("kind.external"),
+			Self::Unsupported => stencil_i18n::tr!("kind.unsupported"),
+			Self::Document => stencil_i18n::tr!("kind.document"),
 		}
 	}
 

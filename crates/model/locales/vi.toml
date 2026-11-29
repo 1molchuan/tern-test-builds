@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Đặt lại khung nhìn"
+reset_view_hint = "Đặt lại khung nhìn  Nháy đúp"
+model = "Mô hình 3D"
+points = "{count, plural, other {# điểm}}"
+lines = "{count, plural, other {# dòng}}"
+triangles = "{count, plural, other {# tam giác}}"
+
+[navigation]
+examine = "Khảo sát"
+walk = "Đi bộ"
+fly = "Bay"
+none = "Không"
+
+[texture]
+unrecognized_image = "không phải ảnh mà nó đọc được"

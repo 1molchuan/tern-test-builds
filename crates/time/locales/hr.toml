@@ -1,0 +1,18 @@
+[ago.compact]
+now = "sada"
+minute = "{count} min"
+hour = "{count} h"
+day = "{count} d"
+week = "{count} tj."
+month = "{count} mj."
+year = "{count} g."
+
+[ago.prose]
+now = "upravo sada"
+yesterday = "jučer"
+minute = "{count, plural, one {prije # minute} few {prije # minute} other {prije # minuta}}"
+hour = "{count, plural, one {prije # sata} few {prije # sata} other {prije # sati}}"
+day = "{count, plural, one {prije # dana} few {prije # dana} other {prije # dana}}"
+week = "{count, plural, one {prije # tjedna} few {prije # tjedna} other {prije # tjedana}}"
+month = "{count, plural, one {prije # mjeseca} few {prije # mjeseca} other {prije # mjeseci}}"
+year = "{count, plural, one {prije # godine} few {prije # godine} other {prije # godina}}"

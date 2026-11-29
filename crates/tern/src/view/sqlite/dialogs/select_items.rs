@@ -10,6 +10,7 @@
 //! move the highlight, ⏎/Space (or a double click) moves the item across, and
 //! ⌥↑/⌥↓ reorder the selected columns.
 
+use stencil_i18n::tr;
 use stencil_kit::{Empty, EmptySize, Select, SelectHandle, SelectOption, TextField, form};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, InlineStyle, Key, NodeId, Ui, css::Property as P, ui};
@@ -160,36 +161,36 @@ pub(super) fn open_items(
 ) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, card =>
-		<div class="sq-pop sq-items" role="dialog" aria-label="Choose columns"
+		<div class="sq-pop sq-items" role="dialog" aria-label={tr!("sqlite.dialogs_select_items.choose_columns")}
 			on:keydown={move |app: &mut Tern, ev| popover_key(app, id, ev)}>
-			<div class="sq-pop-head">"Columns"</div>
+			<div class="sq-pop-head">{tr!("sqlite.dialogs_select_items.columns")}</div>
 			<div class="sq-pick2">
 				<div class="col">
-					<span class="lbl">"Available"</span>
-					<div ref=left class="list" tabindex="0" role="listbox" aria-label="Available columns"
+					<span class="lbl">{tr!("sqlite.dialogs_select_items.available")}</span>
+					<div ref=left class="list" tabindex="0" role="listbox" aria-label={tr!("sqlite.dialogs_select_items.available_columns")}
 						on:keydown={move |app: &mut Tern, ev| list_key(app, id, 0, ev)}/>
 				</div>
 				<div class="mid">
-					<button class="icon-btn" title="Add  ⏎" aria-label="Add"
+					<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.add")} aria-label={tr!("sqlite.dialogs_select_items.add_2")}
 						on:click={move |app: &mut Tern, _| shift(app, id, 0)}><i:chev-r/></button>
-					<button class="icon-btn" title="Remove  ⏎" aria-label="Remove"
+					<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.remove")} aria-label={tr!("sqlite.dialogs_select_items.remove_2")}
 						on:click={move |app: &mut Tern, _| shift(app, id, 1)}><i:back/></button>
 				</div>
 				<div class="col">
-					<span class="lbl">"Selected"</span>
-					<div ref=right class="list" tabindex="0" role="listbox" aria-label="Selected columns"
+					<span class="lbl">{tr!("sqlite.dialogs_select_items.selected")}</span>
+					<div ref=right class="list" tabindex="0" role="listbox" aria-label={tr!("sqlite.dialogs_select_items.selected_columns")}
 						on:keydown={move |app: &mut Tern, ev| list_key(app, id, 1, ev)}/>
 				</div>
 				<div class="side">
-					<button class="icon-btn" title="Move up  ⌥↑" aria-label="Move up"
+					<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.move_up")} aria-label={tr!("sqlite.dialogs_select_items.move_up_2")}
 						on:click={move |app: &mut Tern, _| reorder(app, id, true)}><i:chev-up/></button>
-					<button class="icon-btn" title="Move down  ⌥↓" aria-label="Move down"
+					<button class="icon-btn" title={tr!("sqlite.dialogs_select_items.move_down")} aria-label={tr!("sqlite.dialogs_select_items.move_down_2")}
 						on:click={move |app: &mut Tern, _| reorder(app, id, false)}><i:chev/></button>
 				</div>
 			</div>
 			<div class="sq-pop-foot">
-				<button class="btn sm ghost" on:click={move |app: &mut Tern, _| { super::close_popover(app, id); app.render(); }}>"Cancel"</button>
-				<button class="btn sm" on:click={move |app: &mut Tern, _| apply_items(app, id)}>"Apply"</button>
+				<button class="btn sm ghost" on:click={move |app: &mut Tern, _| { super::close_popover(app, id); app.render(); }}>{tr!("sqlite.dialogs_select_items.cancel")}</button>
+				<button class="btn sm" on:click={move |app: &mut Tern, _| apply_items(app, id)}>{tr!("sqlite.dialogs_select_items.apply")}</button>
 			</div>
 		</div>
 	);
@@ -384,15 +385,15 @@ pub(super) fn open_fk(
 	let (table, column, clauses) = current;
 	let ui = &mut app.ui;
 	let r = ui!(ui, card =>
-		<div class="sq-pop sq-fk" role="dialog" aria-label="Foreign key"
+		<div class="sq-pop sq-fk" role="dialog" aria-label={tr!("sqlite.dialogs_select_items.foreign_key")}
 			on:keydown={move |app: &mut Tern, ev| popover_key(app, id, ev)}>
-			<div class="sq-pop-head"><i:link/>"Foreign key"</div>
+			<div class="sq-pop-head"><i:link/>{tr!("sqlite.dialogs_select_items.foreign_key")}</div>
 			<div ref=rows class="fm-rows"/>
 			<div class="sq-pop-foot">
-				<button class="btn sm ghost lead" title="No foreign key"
-					on:click={move |app: &mut Tern, _| apply_fk(app, id, true)}>"Clear"</button>
-				<button class="btn sm ghost" on:click={move |app: &mut Tern, _| { super::close_popover(app, id); app.render(); }}>"Cancel"</button>
-				<button class="btn sm" on:click={move |app: &mut Tern, _| apply_fk(app, id, false)}>"Apply"</button>
+				<button class="btn sm ghost lead" title={tr!("sqlite.dialogs_select_items.no_foreign_key")}
+					on:click={move |app: &mut Tern, _| apply_fk(app, id, true)}>{tr!("sqlite.dialogs_select_items.clear")}</button>
+				<button class="btn sm ghost" on:click={move |app: &mut Tern, _| { super::close_popover(app, id); app.render(); }}>{tr!("sqlite.dialogs_select_items.cancel")}</button>
+				<button class="btn sm" on:click={move |app: &mut Tern, _| apply_fk(app, id, false)}>{tr!("sqlite.dialogs_select_items.apply")}</button>
 			</div>
 		</div>
 	);
@@ -402,23 +403,23 @@ pub(super) fn open_fk(
 		.map(|(t, _)| {
 			let o = SelectOption::new(t.clone(), t.clone());
 			if *t == first {
-				o.detail("this table").icon(Icon::Grid)
+				o.detail(tr!("sqlite.dialogs_select_items.this_table")).icon(Icon::Grid)
 			} else {
 				o.icon(Icon::Grid)
 			}
 		})
 		.collect();
 	let rows = form::section(ui, r.rows, None);
-	let t_row = form::row(ui, rows, "Table");
+	let t_row = form::row(ui, rows, &tr!("sqlite.dialogs_select_items.table"));
 	let mut t_select = Select::<Tern, String>::default()
 		.options(table_options)
-		.placeholder("None")
+		.placeholder(tr!("sqlite.dialogs_select_items.none"))
 		.on_change(move |app: &mut Tern, t: &String| fk_table(app, id, t));
 	if !table.is_empty() {
 		t_select = t_select.value(table.clone());
 	}
 	Component::mount(t_select, ui, t_row.control);
-	let c_row = form::row(ui, rows, "Column");
+	let c_row = form::row(ui, rows, &tr!("sqlite.dialogs_select_items.column"));
 	let columns = Component::mount(
 		Select::<Tern, String>::default()
 			.options(column_options(&tables, &table))
@@ -435,7 +436,7 @@ pub(super) fn open_fk(
 		ui,
 		c_row.control,
 	);
-	let k_row = form::row(ui, rows, "Clauses");
+	let k_row = form::row(ui, rows, &tr!("sqlite.dialogs_select_items.clauses"));
 	let clauses_field = Component::mount(
 		TextField::<Tern>::default()
 			.mono(true)
@@ -459,7 +460,7 @@ pub(super) fn open_fk(
 /// Column choices of `table` among `tables`: the primary key (no column),
 /// then its columns.
 fn column_options(tables: &[(String, Vec<String>)], table: &str) -> Vec<SelectOption<String>> {
-	let mut out = vec![SelectOption::new(String::new(), "Primary key").detail("default")];
+	let mut out = vec![SelectOption::new(String::new(), tr!("sqlite.dialogs_select_items.primary_key")).detail("default")];
 	if let Some((_, columns)) = tables.iter().find(|(t, _)| t == table) {
 		out.extend(
 			columns

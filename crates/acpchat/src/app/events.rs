@@ -154,7 +154,7 @@ impl App {
 							id,
 							Err(RpcError {
 								code:    RpcError::INVALID_PARAMS,
-								message: "Tern doesn't know this elicitation mode".to_owned(),
+								message: stencil_i18n::tr!("app_events.tern_doesn_t_know_this_elicitation_mode").into_owned(),
 								data:    None,
 							}),
 						);
@@ -291,7 +291,7 @@ impl App {
 						id,
 						Err(RpcError {
 							code:    RpcError::METHOD_NOT_FOUND,
-							message: format!("Tern doesn't handle {method}"),
+							message: stencil_i18n::tr!("app_events.method_unsupported", method = method),
 							data:    None,
 						}),
 					);
@@ -308,7 +308,7 @@ impl App {
 					id,
 					Err(RpcError {
 						code:    RpcError::INVALID_PARAMS,
-						message: format!("Tern couldn't read this {method}"),
+						message: stencil_i18n::tr!("app_events.invalid_method", method = method),
 						data:    None,
 					}),
 				);
@@ -423,7 +423,7 @@ impl App {
 		let tail = stderr[stderr.len().saturating_sub(STDERR_LINES)..].join("\n");
 		self
 			.transcript
-			.error(format!("{} exited ({status})", self.name()), None, tail, vec![
+			.error(stencil_i18n::tr!("app_events.agent_exited", agent = self.name(), status = status), None, tail, vec![
 				CardAction::Restart,
 			]);
 	}

@@ -14,6 +14,7 @@
 //! refreshes dirty/undo and the schema, then does what [`Then`] says.
 //! Confirmations run their action through [`confirm`]'s continuation.
 
+use stencil_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use stencil_db::sqlite::{
@@ -208,7 +209,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			(Reply::Text(xml), Then::ProjectSaved { .. }) => xml,
 			(other, _) => {
 				tracing::warn!(id, ?other, "a tools job got an unexpected reply");
-				Err(String::from("The engine answered something else"))
+				Err(tr!("sqlite.tools.the_engine_answered_something_else").into_owned())
 			},
 		};
 		if task.changes {
@@ -279,11 +280,11 @@ pub fn compact(app: &mut Tern, id: u64) {
 	};
 	let (root, dirty, names) = (view.root, view.status.dirty, schemata(view));
 	close_dialogs(app, id);
-	let handle = Dialog::<Tern>::new("Compact database")
-		.subtitle("VACUUM rebuilds each file, reclaiming free space.")
+	let handle = Dialog::<Tern>::new(tr!("sqlite.tools.compact_database"))
+		.subtitle(tr!("sqlite.tools.vacuum_rebuilds_each_file_reclaiming_free_space"))
 		.icon(Icon::Database)
 		.size(DialogSize::Sm)
-		.primary("Compact", move |app: &mut Tern| compact_run(app, id))
+		.primary(tr!("sqlite.tools.compact"), move |app: &mut Tern| compact_run(app, id))
 		.on_close(move |app: &mut Tern| {
 			if let Some(v) = app.stage.sqlite_mut(id) {
 				v.structure.tools.vacuum = None;
@@ -293,12 +294,12 @@ pub fn compact(app: &mut Tern, id: u64) {
 	let ui = &mut app.ui;
 	if dirty {
 		ui!(ui, handle.body =>
-			<div class="sq-note warn"><i:warn/><span>"Compacting writes all your pending changes first."</span></div>
+			<div class="sq-note warn"><i:warn/><span>{tr!("sqlite.tools.compacting_writes_all_your_pending_changes_first")}</span></div>
 		);
 	}
-	let rows = form::section(ui, handle.body, Some("Databases to compact"));
+	let rows = form::section(ui, handle.body, Some(&tr!("sqlite.tools.databases_to_compact")));
 	let list =
-		ui!(ui, rows => <div class="sq-checks" role="group" aria-label="Databases to compact"/>).root;
+		ui!(ui, rows => <div class="sq-checks" role="group" aria-label={tr!("sqlite.tools.databases_to_compact")}/>).root;
 	let mut picks = Vec::new();
 	for name in names {
 		let label = match name.as_str() {
@@ -364,8 +365,8 @@ fn compact_run(app: &mut Tern, id: u64) {
 	let handle = view.structure.tools.vacuum.take().map(|v| v.handle);
 	run(
 		view,
-		String::from("Compacted the database"),
-		String::from("Couldn't compact the database"),
+		tr!("sqlite.tools.compacted_the_database").into_owned(),
+		tr!("sqlite.tools.couldn_t_compact_the_database").into_owned(),
 		Reload::Schema,
 		Op::Vacuum { schemas: picks },
 		Then::Nothing,
@@ -407,22 +408,22 @@ fn in_new_tab(app: &mut Tern, id: u64, title: &str, sql: &str) {
 
 /// Integrity Check: `PRAGMA integrity_check;` in a new tab.
 pub fn integrity_check(app: &mut Tern, id: u64) {
-	in_new_tab(app, id, "Integrity check", "PRAGMA integrity_check;");
+	in_new_tab(app, id, &tr!("sqlite.tools.integrity_check"), "PRAGMA integrity_check;");
 }
 
 /// Quick Integrity Check: `PRAGMA quick_check;`.
 pub fn quick_check(app: &mut Tern, id: u64) {
-	in_new_tab(app, id, "Quick integrity check", "PRAGMA quick_check;");
+	in_new_tab(app, id, &tr!("sqlite.tools.quick_integrity_check"), "PRAGMA quick_check;");
 }
 
 /// Foreign-Key Check: `PRAGMA foreign_key_check;` (no rows: none broken).
 pub fn foreign_key_check(app: &mut Tern, id: u64) {
-	in_new_tab(app, id, "Foreign-key check", "PRAGMA foreign_key_check;");
+	in_new_tab(app, id, &tr!("sqlite.tools.foreign_key_check"), "PRAGMA foreign_key_check;");
 }
 
 /// Optimize: `PRAGMA optimize;`.
 pub fn optimize(app: &mut Tern, id: u64) {
-	in_new_tab(app, id, "Optimize", "PRAGMA optimize;");
+	in_new_tab(app, id, &tr!("sqlite.tools.optimize"), "PRAGMA optimize;");
 }
 
 /// Show Row Counts: every table's and view's count in `main`, as one
@@ -437,8 +438,8 @@ pub fn row_counts(app: &mut Tern, id: u64) {
 		return;
 	};
 	match sql {
-		Some(sql) => in_new_tab(app, id, "Row counts", &format!("{sql};")),
-		None => stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "No tables to count", ""),
+		Some(sql) => in_new_tab(app, id, &tr!("sqlite.tools.row_counts"), &format!("{sql};")),
+		None => stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.tools.no_tables_to_count"), ""),
 	}
 }
 
@@ -453,15 +454,15 @@ pub fn ask_extension(app: &mut Tern, id: u64) {
 	let ask = PathAsk {
 		host,
 		dir: super::host_dialog_dir(app, host),
-		title: String::from("Load extension"),
+		title: tr!("sqlite.tools.load_extension").into_owned(),
 		kind: PathKind::Open { exts: ["so", "dylib", "dll"].map(String::from).to_vec() },
-		button: Some(String::from("Load")),
+		button: Some(tr!("sqlite.tools.load").into_owned()),
 		filters: vec![
 			FileFilter {
-				name:       String::from("Extensions (*.so *.dylib *.dll)"),
+				name:       tr!("sqlite.tools.extensions_so_dylib_dll").into_owned(),
 				extensions: ["so", "dylib", "dll"].map(String::from).to_vec(),
 			},
-			FileFilter { name: String::from("All files"), extensions: vec![String::from("*")] },
+			FileFilter { name: tr!("sqlite.tools.all_files").into_owned(), extensions: vec![String::from("*")] },
 		],
 	};
 	pathask::ask(app, ask, move |app: &mut Tern, file: Option<FileRef>| {
@@ -481,8 +482,8 @@ pub fn load_extension(app: &mut Tern, id: u64, path: &Path) {
 	let path = path.to_path_buf();
 	run(
 		view,
-		String::from("Loaded the extension"),
-		String::from("Couldn't load the extension"),
+		tr!("sqlite.tools.loaded_the_extension").into_owned(),
+		tr!("sqlite.tools.couldn_t_load_the_extension").into_owned(),
 		Reload::Schema,
 		Op::LoadExtension { path },
 		Then::Nothing,
@@ -501,9 +502,9 @@ pub fn ask_attach(app: &mut Tern, id: u64) {
 	let ask = PathAsk {
 		host,
 		dir: super::host_dialog_dir(app, host),
-		title: String::from("Attach database"),
+		title: tr!("sqlite.tools.attach_database").into_owned(),
 		kind: PathKind::Open { exts: super::database_exts(&app.session.settings.sqlite) },
-		button: Some(String::from("Choose")),
+		button: Some(tr!("sqlite.tools.choose").into_owned()),
 		filters: super::database_filters(&app.session.settings.sqlite),
 	};
 	pathask::ask(app, ask, move |app: &mut Tern, file: Option<FileRef>| {
@@ -524,11 +525,11 @@ pub fn attach_path(app: &mut Tern, id: u64, path: &Path) {
 	let (root, dirty) = (view.root, view.status.dirty);
 	close_dialogs(app, id);
 	let alias = default_alias(path);
-	let handle = Dialog::<Tern>::new("Attach database")
+	let handle = Dialog::<Tern>::new(tr!("sqlite.tools.attach_database"))
 		.subtitle(crate::session::display_path(path))
 		.icon(Icon::Database)
 		.size(DialogSize::Sm)
-		.primary("Attach", move |app: &mut Tern| attach_run(app, id))
+		.primary(tr!("sqlite.tools.attach"), move |app: &mut Tern| attach_run(app, id))
 		.on_close(move |app: &mut Tern| {
 			if let Some(v) = app.stage.sqlite_mut(id) {
 				v.structure.tools.attach = None;
@@ -537,7 +538,7 @@ pub fn attach_path(app: &mut Tern, id: u64, path: &Path) {
 		.open(&mut app.ui, root);
 	let ui = &mut app.ui;
 	let rows = form::section(ui, handle.body, None);
-	let row = form::row(ui, rows, "Name");
+	let row = form::row(ui, rows, &tr!("sqlite.tools.name"));
 	let field = Component::mount(
 		TextField::<Tern>::default()
 			.spellcheck(false)
@@ -546,10 +547,10 @@ pub fn attach_path(app: &mut Tern, id: u64, path: &Path) {
 		ui,
 		row.control,
 	);
-	form::help(ui, rows, "The name SQL reaches its tables by: SELECT * FROM name.table.");
+	form::help(ui, rows, &tr!("sqlite.tools.the_name_sql_reaches_its_tables_by"));
 	if dirty {
 		ui!(ui, handle.body =>
-			<div class="sq-note warn"><i:warn/><span>"Your pending changes are written first: SQLite can't attach inside a transaction."</span></div>
+			<div class="sq-note warn"><i:warn/><span>{tr!("sqlite.tools.your_pending_changes_are_written_first_sqlite")}</span></div>
 		);
 	}
 	field.focus(ui);
@@ -560,16 +561,16 @@ pub fn attach_path(app: &mut Tern, id: u64, path: &Path) {
 }
 
 /// Why `alias` can't name an attachment in `view`, if it can't.
-fn alias_problem(view: &SqliteView, alias: &str) -> Option<&'static str> {
+fn alias_problem(view: &SqliteView, alias: &str) -> Option<std::borrow::Cow<'static, str>> {
 	if alias.is_empty() {
-		Some("Give it a name")
+		Some(tr!("sqlite.tools.give_it_a_name"))
 	} else if view
 		.schema
 		.schemata
 		.keys()
 		.any(|s| s.eq_ignore_ascii_case(alias))
 	{
-		Some("A database is attached under that name already")
+		Some(tr!("sqlite.tools.a_database_is_attached_under_that_name"))
 	} else {
 		None
 	}
@@ -587,7 +588,7 @@ fn attach_changed(app: &mut Tern, id: u64) {
 	let problem = alias_problem(view, &alias);
 	let (handle, field) = (a.handle, a.field);
 	field.set_invalid(&mut app.ui, problem.is_some() && !alias.is_empty());
-	handle.set_error(&mut app.ui, problem.filter(|_| !alias.is_empty()));
+	handle.set_error(&mut app.ui, problem.as_deref().filter(|_| !alias.is_empty()));
 	handle.set_primary_enabled(&mut app.ui, problem.is_none());
 	app.render();
 }
@@ -615,8 +616,8 @@ fn attach_run(app: &mut Tern, id: u64) {
 	let path = a.path;
 	run(
 		view,
-		format!("Attached {alias}"),
-		String::from("Couldn't attach the database"),
+		tr!("sqlite.tools.attached_alias", alias = stencil_i18n::Arg::display(&(alias))),
+		tr!("sqlite.tools.couldn_t_attach_the_database").into_owned(),
 		Reload::Schema,
 		Op::Attach { path, alias },
 		Then::Nothing,
@@ -640,12 +641,10 @@ pub fn detach(app: &mut Tern, id: u64, alias: &str) {
 	}
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(format!("Detach {alias}?")),
-		message:  format!("Detach the database attached as “{alias}”?"),
-		detail:   Some(String::from(
-			"Your pending changes are written first: SQLite can't detach inside a transaction.",
-		)),
-		buttons:  vec![String::from("Write and detach"), String::from("Cancel")],
+		title:    Some(tr!("sqlite.tools.detach_alias", alias = stencil_i18n::Arg::display(&(alias)))),
+		message:  tr!("sqlite.tools.detach_the_database_attached_as_alias", alias = stencil_i18n::Arg::display(&(alias))),
+		detail:   Some(tr!("sqlite.tools.your_pending_changes_are_written_first_sqlite_2").into_owned()),
+		buttons:  vec![tr!("sqlite.tools.write_and_detach").into_owned(), tr!("sqlite.tools.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -661,8 +660,8 @@ fn detach_now(app: &mut Tern, id: u64, alias: &str) {
 	};
 	run(
 		view,
-		format!("Detached {alias}"),
-		String::from("Couldn't detach the database"),
+		tr!("sqlite.tools.detached_alias", alias = stencil_i18n::Arg::display(&(alias))),
+		tr!("sqlite.tools.couldn_t_detach_the_database").into_owned(),
 		Reload::Schema,
 		Op::Detach { alias: alias.to_owned() },
 		Then::Nothing,
@@ -718,13 +717,13 @@ pub fn drop_items(app: &Tern) -> Vec<MenuItem<Tern>> {
 		MenuItem::new(label).on_click(move |app: &mut Tern| drop_chord(app, chord))
 	};
 	vec![
-		MenuItem::section("Dropped or copied"),
-		row(Chord::DropSelect, "SELECT statement").radio(d.select_query),
-		row(Chord::DropInsert, "INSERT statement").radio(!d.select_query && d.insert),
-		row(Chord::DropNames, "Just names").radio(!d.select_query && !d.insert),
+		MenuItem::section(tr!("sqlite.tools.dropped_or_copied")),
+		row(Chord::DropSelect, &tr!("sqlite.tools.select_statement")).radio(d.select_query),
+		row(Chord::DropInsert, &tr!("sqlite.tools.insert_statement")).radio(!d.select_query && d.insert),
+		row(Chord::DropNames, &tr!("sqlite.tools.just_names")).radio(!d.select_query && !d.insert),
 		MenuItem::separator(),
-		row(Chord::DropQualified, "Qualified names").checked(d.qualified),
-		row(Chord::DropQuoted, "Quoted names").checked(d.quoted),
+		row(Chord::DropQualified, &tr!("sqlite.tools.qualified_names")).checked(d.qualified),
+		row(Chord::DropQuoted, &tr!("sqlite.tools.quoted_names")).checked(d.quoted),
 	]
 }
 
@@ -751,7 +750,7 @@ fn chord_row(
 /// The ⋯ Database menu's Attach database… row.
 pub fn attach_item(app: &Tern, id: u64) -> MenuItem<Tern> {
 	let open = app.stage.sqlite(id).is_some_and(SqliteView::is_open);
-	chord_row(Chord::Attach, "Attach database…", Some(Icon::FolderPlus), open, id)
+	chord_row(Chord::Attach, &tr!("sqlite.tools.attach_database_2"), Some(Icon::FolderPlus), open, id)
 }
 
 /// The ⋯ Database menu's Detach ▸ submenu: each attached database.
@@ -767,11 +766,11 @@ pub fn detach_item(app: &Tern, id: u64) -> MenuItem<Tern> {
 		})
 		.collect();
 	if items.is_empty() {
-		MenuItem::new("Detach database")
+		MenuItem::new(tr!("sqlite.tools.detach_database"))
 			.lead(Icon::FolderMinus)
 			.disabled(true)
 	} else {
-		MenuItem::submenu("Detach database", items).lead(Icon::FolderMinus)
+		MenuItem::submenu(tr!("sqlite.tools.detach_database"), items).lead(Icon::FolderMinus)
 	}
 }
 
@@ -780,16 +779,16 @@ pub fn tools_menu(app: &Tern, id: u64) -> MenuItem<Tern> {
 	let view = app.stage.sqlite(id);
 	let open = view.is_some_and(SqliteView::is_open);
 	let writable = view.is_some_and(SqliteView::writable);
-	MenuItem::submenu("Tools", vec![
-		chord_row(Chord::Compact, "Compact database…", Some(Icon::Shrink), writable, id),
+	MenuItem::submenu(tr!("sqlite.tools.tools"), vec![
+		chord_row(Chord::Compact, &tr!("sqlite.tools.compact_database_2"), Some(Icon::Shrink), writable, id),
 		MenuItem::separator(),
-		chord_row(Chord::IntegrityCheck, "Integrity check", Some(Icon::ListChecks), open, id),
-		chord_row(Chord::QuickCheck, "Quick integrity check", None, open, id),
-		chord_row(Chord::ForeignKeyCheck, "Foreign-key check", Some(Icon::Link), open, id),
-		chord_row(Chord::Optimize, "Optimize", Some(Icon::Gauge), open, id),
-		chord_row(Chord::RowCounts, "Show row counts", Some(Icon::Hash), open, id),
+		chord_row(Chord::IntegrityCheck, &tr!("sqlite.tools.integrity_check"), Some(Icon::ListChecks), open, id),
+		chord_row(Chord::QuickCheck, &tr!("sqlite.tools.quick_integrity_check"), None, open, id),
+		chord_row(Chord::ForeignKeyCheck, &tr!("sqlite.tools.foreign_key_check"), Some(Icon::Link), open, id),
+		chord_row(Chord::Optimize, &tr!("sqlite.tools.optimize"), Some(Icon::Gauge), open, id),
+		chord_row(Chord::RowCounts, &tr!("sqlite.tools.show_row_counts"), Some(Icon::Hash), open, id),
 		MenuItem::separator(),
-		chord_row(Chord::LoadExtension, "Load extension…", Some(Icon::Plug), open, id),
+		chord_row(Chord::LoadExtension, &tr!("sqlite.tools.load_extension_2"), Some(Icon::Plug), open, id),
 	])
 	.lead(Icon::Wrench)
 }
@@ -1035,7 +1034,7 @@ impl Script {
 		let run_ready = |app: &mut Tern, chord: Chord| {
 			let ready = app.stage.sqlite(id).is_some_and(|v| applies(app, v, chord));
 			if !ready {
-				return Err(failed(&format!("{} can't run now", chord.label())));
+				return Err(failed(&tr!("sqlite.tools.value_can_t_run_now", value = stencil_i18n::Arg::display(&(chord.label())))));
 			}
 			run_chord(app, id, chord);
 			Ok(())
@@ -1049,7 +1048,7 @@ impl Script {
 					.sqlite(id)
 					.and_then(|v| v.structure.tools.vacuum.as_ref())
 					.and_then(|v| v.picks.iter().find(|(n, _)| n == schema).map(|(_, c)| *c))
-					.ok_or_else(|| failed("no Compact dialog lists that schema"))?;
+					.ok_or_else(|| failed(&tr!("sqlite.tools.no_compact_dialog_lists_that_schema")))?;
 				check.set_state(&mut app.ui, on.on());
 				compact_changed(app, id);
 			},
@@ -1059,7 +1058,7 @@ impl Script {
 					.sqlite(id)
 					.and_then(|v| v.structure.tools.attach.as_ref())
 					.map(|a| a.field)
-					.ok_or_else(|| failed("the Attach dialog isn't open"))?;
+					.ok_or_else(|| failed(&tr!("sqlite.tools.the_attach_dialog_isn_t_open")))?;
 				field.set_value(&mut app.ui, name);
 				attach_changed(app, id);
 			},
@@ -1071,7 +1070,7 @@ impl Script {
 				match t {
 					Some((true, _)) => compact_run(app, id),
 					Some((_, true)) => attach_run(app, id),
-					_ => return Err(failed("no tools dialog is open")),
+					_ => return Err(failed(&tr!("sqlite.tools.no_tools_dialog_is_open"))),
 				}
 			},
 			Self::Cancel => close_dialogs(app, id),
@@ -1093,7 +1092,7 @@ impl Script {
 					.sqlite(id)
 					.is_some_and(|v| applies(app, v, Chord::SaveDatabaseAs));
 				if !ready {
-					return Err(failed("Save database as can't run now (unwritten changes?)"));
+					return Err(failed(&tr!("sqlite.tools.save_database_as_can_t_run_now")));
 				}
 				super::save_as(app, id, Path::new(path));
 			},

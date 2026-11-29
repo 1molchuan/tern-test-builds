@@ -1,0 +1,62 @@
+[bundle]
+executable = "{path} nie wskazuje pliku wykonywalnego"
+helper = "{helper} wymaga pliku wykonywalnego: --helper PATH"
+icon = "ikona dokumentu {path}: {error}"
+not_a_bundle = "{path} istnieje i nie jest pakietem aplikacji"
+not_a_file = "to nie jest plik"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} nie przyjmuje argumentów"
+associate_done = "{app}: {done} {name} ({id}) dla tego użytkownika:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  foldery"
+associate_handler = "  domyślny program obsługi {scheme}://: {answer}"
+associate_nothing = "{app}: nie ma nic do {verb}"
+associate_terminal = "  emulator terminala"
+associate_unavailable = "{verb}: skompilowano bez funkcji `associations`"
+bundle_argument = "bundle: nieoczekiwany argument {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: nie można znaleźć tego pliku wykonywalnego: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: tylko kompilacje dla macOS osadzają ikonę aplikacji; przekaż jej plik .icns za pomocą --icns FILE"
+bundle_macos_only = "bundle: pakiety aplikacji zawierają plik wykonywalny macOS; wskaż kompilację dla macOS za pomocą --exe PATH"
+bundle_written = "{app}: zapisano {path} ({id} {version})"
+current_handler = "ta aplikacja"
+failure = "{app}: {error}"
+help_arguments = "help nie przyjmuje niczego, nie {arguments}"
+missing_flag_value = "{flag} wymaga wartości"
+other_handler = "inna aplikacja (lub brak)"
+registered = "zarejestrowano"
+unregistered = "wyrejestrowano"
+usage = "użycie: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
+usage_failure = "{name}: {msg}\nzobacz `{name} {topic}`"
+
+[control]
+no_channel = "{line}: to okno nie ma kanału sterowania"
+no_extension = "żadne rozszerzenie nie uruchamia `{set}` w tym oknie"
+no_other_window = "ten host nie ma innego okna"
+unknown_extension_command = "{head}: to nie jest polecenie tego rozszerzenia"
+
+[gpu]
+preference = "STENCIL_GPU={value}: oczekiwano `high-performance`, `low-power` lub `cpu`"
+rendering_on = "stencil-window: renderowanie na {gpu}"
+timestamps_unavailable = "stencil-window: znaczniki czasu GPU niedostępne; raportowanie tylko CPU"
+unavailable = "brak GPU: {error}"
+
+[grammar]
+argument_missing = "{command}: brak argumentu"
+arity = "{command}: oczekiwano {n} argumentów, otrzymano {count}"
+bad_number = "{command}: nieprawidłowa liczba {text}"
+expected_alternatives = "oczekiwano {rest} lub {last}"
+expected_nothing = "oczekiwano niczego"
+expected_number = "{command}: oczekiwano liczby dla {what}, otrzymano {got}"
+expected_one = "oczekiwano {last}"
+expected_switch = "{command}: oczekiwano on|off, otrzymano {value}"
+invalid_argument = "{command}<{name}>: {error} (otrzymano {text})"
+nothing = "nic"
+unterminated_string = "niezakończony łańcuch"
+
+[hung_gpu]
+invalid_list = "`hung` nie jest listą"
+invalid_name = "to nie jest nazwa"

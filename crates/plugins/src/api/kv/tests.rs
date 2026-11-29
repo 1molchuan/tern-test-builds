@@ -23,6 +23,7 @@ impl Store {
 				id:   "kv-test".into(),
 				name: "KV Test".into(),
 				dir:  tmp.path().to_owned(),
+				..Owner::default()
 			},
 			profile: Profile::Plugin,
 			data:    data.clone(),

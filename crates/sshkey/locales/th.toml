@@ -1,0 +1,10 @@
+[error]
+malformed = "ข้อมูล SSH ผิดรูปแบบ"
+unsupported = "ไม่รองรับคีย์ {algorithm}"
+encrypted = "เข้ารหัสแล้ว"
+security-key = "คีย์ความปลอดภัยลงลายเซ็นผ่าน ssh-agent"
+mismatch = "คีย์ส่วนตัวไม่ตรงกับคีย์สาธารณะ"
+bad-signature = "ตรวจสอบลายเซ็นไม่ผ่าน"
+not-attested = "ไม่มีการแตะคีย์ความปลอดภัย หรือคีย์ไม่ได้ยืนยันตัวตนผู้ใช้"
+sign = "ลงลายเซ็นไม่ได้: {why}"
+rsa-bits = "RSA {bits} บิต"

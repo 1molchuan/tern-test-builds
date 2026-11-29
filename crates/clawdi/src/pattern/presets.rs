@@ -6,6 +6,9 @@
 //! `custom-presets.json` (and export files) is the host's job: after a
 //! mutation, persist [`PresetStore::custom_file_json`].
 
+use std::borrow::Cow;
+
+use stencil_i18n::tr;
 use jiff::Timestamp;
 use prost::Message as _;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -20,8 +23,6 @@ use crate::{
 
 /// Longest preset name, in characters.
 const MAX_NAME_CHARS: usize = 60;
-/// The name a preset gets when it has none.
-const DEFAULT_NAME: &str = "My preset";
 
 /// A named pattern.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -43,6 +44,29 @@ pub struct PatternPreset {
 }
 
 impl PatternPreset {
+	/// The UI name, distinct from the canonical name used in exports.
+	pub fn display_name(&self) -> Cow<'_, str> {
+		if self.built_in && let Some(name) = Self::built_in_name(&self.id) {
+			return name;
+		}
+		Cow::Borrowed(&self.name)
+	}
+
+	/// The localized name of a bundled preset, by its stable id.
+	pub(crate) fn built_in_name(id: &str) -> Option<Cow<'static, str>> {
+		match id {
+			"black-cat" => Some(tr!("editor.preset.black-cat")),
+			"white-cat" => Some(tr!("editor.preset.white-cat")),
+			"cheese-cat" => Some(tr!("editor.preset.cheese-cat")),
+			"siamese-cat" => Some(tr!("editor.preset.siamese-cat")),
+			"mackerel-tabby" => Some(tr!("editor.preset.mackerel-tabby")),
+			"brown-tabby" => Some(tr!("editor.preset.brown-tabby")),
+			"calico-cat" => Some(tr!("editor.preset.calico-cat")),
+			"russian-blue" => Some(tr!("editor.preset.russian-blue")),
+			_ => None,
+		}
+	}
+
 	/// A preset with a cleaned name and a sanitized pattern.
 	pub fn new(
 		id: String,
@@ -77,7 +101,7 @@ impl<'de> Deserialize<'de> for PatternPreset {
 		let raw = Raw::deserialize(deserializer)?;
 		Ok(Self {
 			id:         raw.id.unwrap_or_default(),
-			name:       clean_name(raw.name.as_deref().unwrap_or(DEFAULT_NAME)),
+			name:       clean_name(raw.name.as_deref().unwrap_or_default()),
 			created_at: raw.created_at.unwrap_or_default(),
 			updated_at: raw.updated_at.unwrap_or_default(),
 			pattern:    raw.pattern.unwrap_or_default().sanitized(),
@@ -89,8 +113,10 @@ impl<'de> Deserialize<'de> for PatternPreset {
 /// Trimmed, at most 60 characters, `My preset` when blank.
 pub fn clean_name(raw: &str) -> String {
 	let trimmed = raw.trim();
+	let default_name;
 	let name = if trimmed.is_empty() {
-		DEFAULT_NAME
+		default_name = tr!("editor.preset.default-name");
+		default_name.as_ref()
 	} else {
 		trimmed
 	};
@@ -472,7 +498,7 @@ impl PresetStore {
 					.unwrap_or_else(|| stamp.clone())
 			};
 			added.push(self.push_custom(
-				item.name.as_deref().unwrap_or(DEFAULT_NAME),
+				item.name.as_deref().unwrap_or_default(),
 				pick(item.created_at),
 				pick(item.updated_at),
 				&pattern,

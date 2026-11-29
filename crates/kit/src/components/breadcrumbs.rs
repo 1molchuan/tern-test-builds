@@ -29,7 +29,7 @@ pub struct Breadcrumbs<A: 'static> {
 	separator:      String,
 	overflow_label: String,
 	label:          String,
-	menu_label:     String,
+	menu_label:     Option<String>,
 	on_select:      Option<OnSelect<A>>,
 	on_menu:        Option<OnMenu<A>>,
 }
@@ -40,9 +40,9 @@ impl<A: 'static> Default for Breadcrumbs<A> {
 			items:          Vec::new(),
 			max:            usize::MAX,
 			separator:      "/".into(),
-			overflow_label: "More breadcrumbs".into(),
-			label:          "Breadcrumb".into(),
-			menu_label:     "Options for".into(),
+			overflow_label: stencil_i18n::tr!("breadcrumbs.overflow").into(),
+			label:          stencil_i18n::tr!("breadcrumbs.label").into(),
+			menu_label:     None,
 			on_select:      None,
 			on_menu:        None,
 		}
@@ -88,7 +88,7 @@ impl<A: 'static> Breadcrumbs<A> {
 	/// Sets the prefix for per-crumb menu button names.
 	#[must_use]
 	pub fn menu_label(mut self, label: impl Into<String>) -> Self {
-		self.menu_label = label.into();
+		self.menu_label = Some(label.into());
 		self
 	}
 
@@ -199,7 +199,12 @@ impl<A: HasUi> Breadcrumbs<A> {
 			if let Some(callback) = self.on_menu.clone() {
 				let menu = ui.create(Tag::Button);
 				ui.add_class(menu, "kit-crumb-menu");
-				ui.set_attr(menu, "aria-label", format!("{} {}", self.menu_label, item.label));
+				let name = if let Some(prefix) = &self.menu_label {
+					format!("{prefix} {}", item.label)
+				} else {
+					stencil_i18n::tr!("breadcrumbs.options_for", item = item.label.as_str())
+				};
+				ui.set_attr(menu, "aria-label", name);
 				ui.set_attr(menu, "aria-haspopup", "menu");
 				ui.append_text(menu, "…");
 				ui.append(root, menu);

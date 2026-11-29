@@ -25,6 +25,7 @@ use std::{
 };
 
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{EditCommand, Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
 
@@ -102,7 +103,7 @@ impl Parts {
 			ui.add_class(root, c);
 		}
 		ui.set_attr(root, "role", "dialog");
-		ui.set_attr(root, "aria-label", "File preview");
+		ui.set_attr(root, "aria-label", tr!("mention_phone.file_preview"));
 		let head = ui.create(Tag::Div);
 		ui.add_class(head, "ph-peek-h");
 		let name = ui.create(Tag::Span);
@@ -202,7 +203,7 @@ impl Peek {
 		let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
 		ui.set_text(self.name, name);
 		ui.set_text(self.dir, dir);
-		ui.set_text(self.code, "Reading…");
+		ui.set_text(self.code, &tr!("mention_phone.reading"));
 		ui.add_class(self.code, "loading");
 		ui.remove_class(self.root, "sf-hidden");
 		ui.add_class(self.card, "ph-peeking");
@@ -262,7 +263,7 @@ fn wait_read<A: HasUi>(
 			None if tries > 0 => wait_read(ui, state, shared, peek, id, tries - 1),
 			None => {
 				shared.borrow_mut().read = None;
-				peek.fill(ui, Err("No preview".to_owned()));
+				peek.fill(ui, Err(tr!("mention_phone.no_preview").into_owned()));
 			},
 		}
 	});

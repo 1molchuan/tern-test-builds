@@ -819,7 +819,7 @@ impl Inner {
 		let _span = tracing::debug_span!("web_call", call, kind = op_kind(&op)).entered();
 		tracing::debug!(id = self.id.0, call, kind = op_kind(&op), "web call");
 		let Some(web) = self.web() else {
-			return Some(Err(String::from("the page is not open")));
+			return Some(Err(stencil_i18n::tr!("web_error.page_not_open").into_owned()));
 		};
 		let done = Some(Ok(WebAnswer::Done));
 		match op {
@@ -916,13 +916,13 @@ impl Inner {
 					Some(held) => finish(held, accept, text)
 						.map(|()| WebAnswer::Done)
 						.map_err(|e| format!("dialog: {}", e.message())),
-					None => Err(String::from("dialog: no dialog is open")),
+					None => Err(stencil_i18n::tr!("web_error.no_open_dialog").into_owned()),
 				})
 			},
 			WebCall::Files(paths) => {
 				let held = self.state.borrow_mut().chooser.take();
 				let Some(node) = held else {
-					return Some(Err(String::from("files: no file chooser is open")));
+					return Some(Err(stencil_i18n::tr!("web_error.no_file_chooser").into_owned()));
 				};
 				let Some(paths) = paths else {
 					tracing::debug!("web file chooser canceled");

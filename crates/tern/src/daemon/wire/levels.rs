@@ -136,13 +136,19 @@ use super::*;
 /// pane (TSP `visible`), from what they say they show ([`Request::Shown`];
 /// a window out of sight shows nothing), so windows send none
 /// ([`SURFACE_SIGHT_LEVEL`]).
+/// 69: windows tell the daemon's host plugins their resolved locale
+/// ([`Request::PluginLocale`], [`PLUGIN_LOCALE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 68;
+pub const VERSION: u32 = 69;
+
+/// The first level whose daemons take a window's resolved locale for
+/// their host plugins ([`Request::PluginLocale`]).
+pub const PLUGIN_LOCALE_LEVEL: u32 = 69;
 
 /// The first level whose daemons on Unix hand their running programs to a
 /// new daemon process of the build replacing them

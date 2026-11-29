@@ -1,0 +1,17 @@
+[change]
+base_len = "变更集要求 {expected} 字节，文本实际有 {actual} 字节"
+char_boundary = "偏移量 {at} 不在字符边界上"
+out_of_bounds = "编辑范围 {range} 超出文本末尾（共 {base_len} 字节）"
+unordered = "编辑范围 {range} 顺序错误或有重叠"
+
+[encoding]
+mixed = "混合编码"
+restart = "不是 {assumed} 编码，改用 {fallback} 重新解码"
+
+[ot]
+base_len = "变更要求 {actual} 字节，文本原有 {expected} 字节"
+future = "基准版本 {base} 高于当前版本 {version}"
+stale = "基准版本 {base} 早于最早版本 {oldest}"
+
+[search]
+multiline = "匹配模式仅在单行内生效"

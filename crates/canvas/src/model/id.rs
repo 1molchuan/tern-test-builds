@@ -72,7 +72,7 @@ impl<'de> Deserialize<'de> for AssetId {
 		let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
 		u128::from_str_radix(&text, 16)
 			.map(Self)
-			.map_err(|_| D::Error::custom(format!("bad asset id {text:?}")))
+			.map_err(|_| D::Error::custom(stencil_i18n::tr!("error.asset_id", text = format!("{text:?}"))))
 	}
 }
 

@@ -36,6 +36,7 @@
 //! fails, a selection tick per ↑ ↓ move and segment, impact medium as a
 //! cell lifts for its menu, success when a restarted kernel is back.
 
+use stencil_i18n::tr;
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, ToastLevel};
 use stencil_notebook::{CellKind, kernel::RequestId};
 use stencil_platform::Key;
@@ -66,17 +67,19 @@ const CHIPS: usize = 8;
 
 /// The code key row's keys: what each shows, its name, what it types
 /// (`None`: Tab, pressed as the key).
-const KEYS: [(&str, &str, Option<char>); 9] = [
-	("Tab", "Tab", None),
-	("(", "Left parenthesis", Some('(')),
-	(")", "Right parenthesis", Some(')')),
-	("[", "Left bracket", Some('[')),
-	("]", "Right bracket", Some(']')),
-	(":", "Colon", Some(':')),
-	("=", "Equals", Some('=')),
-	("'", "Quote", Some('\'')),
-	("\"", "Double quote", Some('"')),
-];
+fn keys() -> [(&'static str, std::borrow::Cow<'static, str>, Option<char>); 9] {
+	[
+		("Tab", tr!("blocks.notebook.tab"), None),
+		("(", tr!("blocks.notebook.left_parenthesis"), Some('(')),
+		(")", tr!("blocks.notebook.right_parenthesis"), Some(')')),
+		("[", tr!("blocks.notebook.left_bracket"), Some('[')),
+		("]", tr!("blocks.notebook.right_bracket"), Some(']')),
+		(":", tr!("blocks.notebook.colon"), Some(':')),
+		("=", tr!("blocks.notebook.equals"), Some('=')),
+		("'", tr!("blocks.notebook.quote"), Some('\'')),
+		("\"", tr!("blocks.notebook.double_quote"), Some('"')),
+	]
+}
 
 /// A notebook block's phone chrome (a field of [`NotebookView`]).
 pub struct Phone {
@@ -198,18 +201,18 @@ struct Value {
 /// them all (`notebook-phone.css`).
 pub fn mount(ui: &mut Ui<Tern>, root: NodeId, before: NodeId, id: u64) -> Phone {
 	let c = ui!(ui, root =>
-		<div class="nb-pchips" role="toolbar" aria-label="Notebook">
+		<div class="nb-pchips" role="toolbar" aria-label={tr!("blocks.notebook.notebook")}>
 			<button ref=kernel class="nb-pc nb-pc-k tp-press tp-btn" type="button" aria-haspopup="dialog"
 				on:click={move |app: &mut Tern, _| kernel_sheet(app, id)}>
 				<span class="nb-pc-dot" aria-hidden="true"/><span ref=label class="nb-pc-l"/>
 			</button>
 			<button class="nb-pc nb-pc-o tp-press tp-btn" type="button" aria-haspopup="dialog"
 				on:click={move |app: &mut Tern, _| inspector(app, id, Pane::Outline)}>
-				<i:list/><span class="nb-pc-l">"Outline"</span>
+				<i:list/><span class="nb-pc-l">{tr!("blocks.notebook.outline")}</span>
 			</button>
 			<button class="nb-pc nb-pc-v tp-press tp-btn" type="button" aria-haspopup="dialog"
 				on:click={move |app: &mut Tern, _| inspector(app, id, Pane::Variables)}>
-				<i:braces/><span class="nb-pc-l">"Variables"</span>
+				<i:braces/><span class="nb-pc-l">{tr!("blocks.notebook.variables")}</span>
 			</button>
 		</div>
 	);
@@ -218,22 +221,22 @@ pub fn mount(ui: &mut Ui<Tern>, root: NodeId, before: NodeId, id: u64) -> Phone 
 	let pill = block_pill::mount(ui, root);
 	// A press on the key row leaves the editor focused: the keyboard stays.
 	let k = ui!(ui, root =>
-		<div class="nb-keys" role="toolbar" aria-label="Code keys" hidden
+		<div class="nb-keys" role="toolbar" aria-label={tr!("blocks.notebook.code_keys")} hidden
 			on:pointerdown={|_: &mut Tern, ev: &mut Event| ev.keep_focus()}>
-			<div ref=completes class="nb-kcmp" role="group" aria-label="Completions"/>
+			<div ref=completes class="nb-kcmp" role="group" aria-label={tr!("blocks.notebook.completions")}/>
 			<div ref=row class="nb-krow"><div ref=scroll class="nb-kscroll"/></div>
 		</div>
 	);
 	// The keys scroll sideways under a narrow width; Run stays pinned.
-	for (label, name, typed) in KEYS {
+	for (label, name, typed) in keys() {
 		ui!(ui, k.scroll =>
 			<button class="nb-k tp-press tp-btn" type="button" aria-label={name}
 				on:click={move |app: &mut Tern, _| key(app, typed)}>{label}</button>
 		);
 	}
 	ui!(ui, k.row =>
-		<button class="nb-k nb-k-run tp-press tp-btn" type="button" aria-label="Run cell"
-			on:click={move |app: &mut Tern, _| run_edited(app, id)}><i:play/>"Run"</button>
+		<button class="nb-k nb-k-run tp-press tp-btn" type="button" aria-label={tr!("blocks.notebook.run_cell")}
+			on:click={move |app: &mut Tern, _| run_edited(app, id)}><i:play/>{tr!("blocks.notebook.run")}</button>
 	);
 	Phone {
 		kernel: c.kernel,
@@ -328,14 +331,14 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, shown: &Shown) {
 		ui.toggle_class(phone.kernel, class, on);
 	}
 	ui.set_text(phone.label, label);
-	ui.set_attr(phone.kernel, "aria-label", format!("Kernel {label}: {}", state(*chip)));
+	ui.set_attr(phone.kernel, "aria-label", tr!("blocks.notebook.kernel_label_state", label = label, state = state(*chip)));
 	let run = if shown.busy {
-		Act::new("Interrupt")
+		Act::new(tr!("blocks.notebook.interrupt"))
 			.primary()
 			.key("interrupt")
 			.on_click(move |app| chord_in(app, id, Chord::Interrupt))
 	} else {
-		Act::new("Run")
+		Act::new(tr!("blocks.notebook.run"))
 			.icon(Icon::Play)
 			.primary()
 			.key("run")
@@ -344,18 +347,18 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, shown: &Shown) {
 			.on_hold(move |app| run_menu(app, id))
 	};
 	block_pill::set(ui, phone.pill, vec![
-		Act::new("Cell")
+		Act::new(tr!("blocks.notebook.cell"))
 			.icon(Icon::Plus)
 			.key("cell")
 			.off(view.phase != Phase::Ready)
 			.on_click(move |app| add_menu(app, id)),
-		Act::new("Move cell up")
+		Act::new(tr!("blocks.notebook.move_cell_up"))
 			.icon(Icon::ArrowUp)
 			.bare()
 			.key("up")
 			.off(!shown.ready || shown.first)
 			.on_click(move |app| move_cell(app, id, Chord::MoveUp)),
-		Act::new("Move cell down")
+		Act::new(tr!("blocks.notebook.move_cell_down"))
 			.icon(Icon::ArrowDown)
 			.bare()
 			.key("down")
@@ -368,13 +371,13 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, shown: &Shown) {
 }
 
 /// What the kernel chip's state is called.
-const fn state(chip: kernel::Chip) -> &'static str {
+fn state(chip: kernel::Chip) -> std::borrow::Cow<'static, str> {
 	match chip {
-		kernel::Chip::NotStarted => "not started, starts on the first run",
-		kernel::Chip::Starting => "starting",
-		kernel::Chip::Idle => "idle",
-		kernel::Chip::Busy => "busy",
-		kernel::Chip::Dead => "dead",
+		kernel::Chip::NotStarted => tr!("blocks.notebook.not_started_starts_on_the_first_run_2"),
+		kernel::Chip::Starting => tr!("blocks.notebook.starting_3"),
+		kernel::Chip::Idle => tr!("blocks.notebook.idle_2"),
+		kernel::Chip::Busy => tr!("blocks.notebook.busy_2"),
+		kernel::Chip::Dead => tr!("blocks.notebook.dead_2"),
 	}
 }
 
@@ -492,10 +495,10 @@ fn add_menu(app: &mut Tern, id: u64) {
 		}
 	};
 	let items = vec![
-		MenuItem::new("Code")
+		MenuItem::new(tr!("blocks.notebook.code"))
 			.lead(Icon::Code)
 			.on_click(insert(CellKind::Code)),
-		MenuItem::new("Markdown")
+		MenuItem::new(tr!("blocks.notebook.markdown"))
 			.lead(Icon::Markdown)
 			.on_click(insert(CellKind::Markdown)),
 	];
@@ -513,13 +516,13 @@ fn run_menu(app: &mut Tern, id: u64) {
 		}
 	};
 	let items = vec![
-		MenuItem::new("Run all")
+		MenuItem::new(tr!("blocks.notebook.run_all"))
 			.lead(Icon::Play)
 			.on_click(run(Chord::RunAll)),
-		MenuItem::new("Run above").on_click(run(Chord::RunAbove)),
-		MenuItem::new("Run below").on_click(run(Chord::RunBelow)),
+		MenuItem::new(tr!("blocks.notebook.run_above")).on_click(run(Chord::RunAbove)),
+		MenuItem::new(tr!("blocks.notebook.run_below")).on_click(run(Chord::RunBelow)),
 		MenuItem::separator(),
-		MenuItem::new("Restart and run all…")
+		MenuItem::new(tr!("blocks.notebook.restart_and_run_all"))
 			.lead(Icon::FastForward)
 			.on_click(move |app: &mut Tern| restart(app, id, kernel::After::RunAll)),
 	];
@@ -588,9 +591,9 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 	let tiles = ui.create(stencil_ui::Tag::Span);
 	ui.add_class(tiles, "nb-tiles");
 	for (label, icon, chord) in [
-		("Run", Icon::Play, Chord::Run),
-		("Run above", Icon::ArrowUp, Chord::RunAbove),
-		("Run below", Icon::ArrowDown, Chord::RunBelow),
+		(tr!("blocks.notebook.run"), Icon::Play, Chord::Run),
+		(tr!("blocks.notebook.run_above"), Icon::ArrowUp, Chord::RunAbove),
+		(tr!("blocks.notebook.run_below"), Icon::ArrowDown, Chord::RunBelow),
 	] {
 		let run = act(chord);
 		let tile = ui!(ui, tiles =>
@@ -613,17 +616,17 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 		}
 	};
 	let (turn, into) = if kind == CellKind::Code {
-		("Turn into Markdown", Chord::ToMarkdown)
+		(tr!("blocks.notebook.turn_into_markdown"), Chord::ToMarkdown)
 	} else {
-		("Turn into Code", Chord::ToCode)
+		(tr!("blocks.notebook.turn_into_code"), Chord::ToCode)
 	};
 	let mut items = vec![
-		MenuItem::bare_row("Run", tiles),
-		MenuItem::submenu("Insert cell below", vec![
-			MenuItem::new("Code")
+		MenuItem::bare_row(tr!("blocks.notebook.run"), tiles),
+		MenuItem::submenu(tr!("blocks.notebook.insert_cell_below"), vec![
+			MenuItem::new(tr!("blocks.notebook.code"))
 				.lead(Icon::Code)
 				.on_click(insert(CellKind::Code)),
-			MenuItem::new("Markdown")
+			MenuItem::new(tr!("blocks.notebook.markdown"))
 				.lead(Icon::Markdown)
 				.on_click(insert(CellKind::Markdown)),
 		]),
@@ -634,55 +637,55 @@ pub fn cell_menu(app: &mut Tern, id: u64, key: u32, held: bool) {
 				Icon::Code
 			})
 			.on_click(act(into)),
-		MenuItem::new("Move up")
+		MenuItem::new(tr!("blocks.notebook.move_up"))
 			.lead(Icon::ArrowUp)
 			.on_click(move |app: &mut Tern| {
 				select(app, id, key);
 				move_cell(app, id, Chord::MoveUp);
 			}),
-		MenuItem::new("Move down")
+		MenuItem::new(tr!("blocks.notebook.move_down"))
 			.lead(Icon::ArrowDown)
 			.on_click(move |app: &mut Tern| {
 				select(app, id, key);
 				move_cell(app, id, Chord::MoveDown);
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Copy")
+		MenuItem::new(tr!("blocks.notebook.copy"))
 			.lead(Icon::Copy)
 			.on_click(move |app: &mut Tern| {
 				select(app, id, key);
 				if ops::copy(app, id, false) {
-					stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Copied the cell", "");
+					stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("blocks.notebook.copied_the_cell"), "");
 				}
 			}),
 	];
 	if kind == CellKind::Code {
 		items.push(
-			MenuItem::new("Clear output")
+			MenuItem::new(tr!("blocks.notebook.clear_output"))
 				.lead(Icon::Eraser)
 				.on_click(act(Chord::ClearOutput)),
 		);
 	}
 	let what = match kind {
 		CellKind::Code => format!("cell {}", prompt.trim_end_matches(':')),
-		CellKind::Markdown => String::from("Markdown cell"),
-		CellKind::Raw => String::from("raw cell"),
+		CellKind::Markdown => tr!("blocks.notebook.markdown_cell").into_owned(),
+		CellKind::Raw => tr!("blocks.notebook.raw_cell_2").into_owned(),
 	};
 	items.extend([
-		MenuItem::new("Tags…")
+		MenuItem::new(tr!("blocks.notebook.tags"))
 			.lead(Icon::Tag)
 			.on_click(move |app: &mut Tern| {
 				select(app, id, key);
 				inspector(app, id, Pane::Cell);
 			}),
-		MenuItem::new("Delete cell")
+		MenuItem::new(tr!("blocks.notebook.delete_cell"))
 			.lead(Icon::Trash)
 			.danger()
 			.on_click(move |app: &mut Tern| {
 				select(app, id, key);
 				chord_in(app, id, Chord::Delete);
 				touch::haptic(app, Haptic::Light);
-				phone_sheet::undo_toast(app, &format!("Deleted {what}"), move |app| {
+				phone_sheet::undo_toast(app, &tr!("blocks.notebook.deleted_what", what = stencil_i18n::Arg::display(&what)), move |app| {
 					chord_in(app, id, Chord::Undo);
 				});
 			}),
@@ -757,17 +760,17 @@ pub fn kernel_sheet(app: &mut Tern, id: u64) {
 		.python
 		.as_ref()
 		.and_then(|p| p.file_name())
-		.map_or_else(|| String::from("Automatic"), |n| n.to_string_lossy().into_owned());
+		.map_or_else(|| tr!("blocks.notebook.automatic").into_owned(), |n| n.to_string_lossy().into_owned());
 	let sub = match chip {
-		kernel::Chip::NotStarted => String::from("Starts on the first run"),
-		kernel::Chip::Starting => String::from("Starting…"),
-		kernel::Chip::Idle => String::from("Idle"),
-		kernel::Chip::Busy => String::from("Busy"),
+		kernel::Chip::NotStarted => tr!("blocks.notebook.starts_on_the_first_run").into_owned(),
+		kernel::Chip::Starting => tr!("blocks.notebook.starting").into_owned(),
+		kernel::Chip::Idle => tr!("blocks.notebook.idle").into_owned(),
+		kernel::Chip::Busy => tr!("blocks.notebook.busy").into_owned(),
 		kernel::Chip::Dead => view
 			.kernel
 			.dead
 			.clone()
-			.unwrap_or_else(|| String::from("Dead")),
+			.unwrap_or_else(|| tr!("blocks.notebook.dead").into_owned()),
 	};
 	let spec = Spec::new(label)
 		.sub(sub)
@@ -775,8 +778,8 @@ pub fn kernel_sheet(app: &mut Tern, id: u64) {
 		.class("nb-ksheet");
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
-		let g = phone_sheet::group(ui, parts.page, "Kernel");
-		Row::new("Interrupt")
+		let g = phone_sheet::group(ui, parts.page, &tr!("blocks.notebook.kernel"));
+		Row::new(tr!("blocks.notebook.interrupt"))
 			.icon(Icon::Stop)
 			.key("interrupt")
 			.disabled(!busy)
@@ -785,7 +788,7 @@ pub fn kernel_sheet(app: &mut Tern, id: u64) {
 				chord_in(app, id, Chord::Interrupt);
 			})
 			.mount(ui, g);
-		Row::new("Restart…")
+		Row::new(tr!("blocks.notebook.restart"))
 			.icon(Icon::Repeat)
 			.key("restart")
 			.disabled(!started)
@@ -794,7 +797,7 @@ pub fn kernel_sheet(app: &mut Tern, id: u64) {
 				restart(app, id, kernel::After::Nothing);
 			})
 			.mount(ui, g);
-		Row::new("Restart and run all…")
+		Row::new(tr!("blocks.notebook.restart_and_run_all"))
 			.icon(Icon::FastForward)
 			.key("restart-run")
 			.on_click(move |app| {
@@ -802,8 +805,8 @@ pub fn kernel_sheet(app: &mut Tern, id: u64) {
 				restart(app, id, kernel::After::RunAll);
 			})
 			.mount(ui, g);
-		let g = phone_sheet::group(ui, parts.page, "Interpreter");
-		Row::new("Change kernel…")
+		let g = phone_sheet::group(ui, parts.page, &tr!("blocks.notebook.interpreter"));
+		Row::new(tr!("blocks.notebook.change_kernel"))
 			.icon(Icon::AppPython)
 			.key("change")
 			.value(python)
@@ -813,7 +816,7 @@ pub fn kernel_sheet(app: &mut Tern, id: u64) {
 				kernel::open_picker(app, id);
 			})
 			.mount(ui, g);
-		Row::new("Shut down")
+		Row::new(tr!("blocks.notebook.shut_down"))
 			.icon(Icon::Power)
 			.key("shutdown")
 			.destructive()
@@ -849,7 +852,7 @@ pub fn inspector(app: &mut Tern, id: u64, pane: Pane) {
 		.as_ref()
 		.and_then(|m| m.cells.iter().filter_map(|c| c.count).max());
 	let sub = match after {
-		Some(n) => format!("{label} · after [{n}]"),
+		Some(n) => tr!("blocks.notebook.label_after_n", label = stencil_i18n::Arg::display(&label), n = n),
 		None => label,
 	};
 	let spec = Spec::new(name)
@@ -867,9 +870,9 @@ pub fn inspector(app: &mut Tern, id: u64, pane: Pane) {
 		let head = ui!(ui, parts.page => <div class="nb-insp-head"/>).root;
 		let seg = Segmented::default()
 			.options(vec![
-				(Pane::Outline.code().to_owned(), String::from("Outline")),
-				(Pane::Variables.code().to_owned(), String::from("Variables")),
-				(Pane::Cell.code().to_owned(), String::from("Cell")),
+				(Pane::Outline.code().to_owned(), tr!("blocks.notebook.outline").into_owned()),
+				(Pane::Variables.code().to_owned(), tr!("blocks.notebook.variables").into_owned()),
+				(Pane::Cell.code().to_owned(), tr!("blocks.notebook.cell").into_owned()),
 			])
 			.value(pane.code())
 			.on_change(move |app: &mut Tern, value| {
@@ -879,9 +882,9 @@ pub fn inspector(app: &mut Tern, id: u64, pane: Pane) {
 			})
 			.mount(ui, head);
 		ui.add_class(seg.root, "mode-seg");
-		ui.set_attr(seg.root, "aria-label", "Inspector");
+		ui.set_attr(seg.root, "aria-label", tr!("blocks.notebook.inspector"));
 		let refresh = ui!(ui, head =>
-			<button class="nb-insp-refresh tp-press tp-btn" type="button" aria-label="Refresh variables"
+			<button class="nb-insp-refresh tp-press tp-btn" type="button" aria-label={tr!("blocks.notebook.refresh_variables")}
 				on:click={move |app: &mut Tern, _| refresh(app, id)}><i:refresh/></button>
 		)
 		.root;
@@ -982,12 +985,12 @@ fn sync_inspector(app: &mut Tern, id: u64) {
 		if value.shown != now {
 			value.shown = now;
 			let status = match peek {
-				None => "The kernel isn't running: run a cell first.",
-				Some(p) if !p.done => "Evaluating…",
-				Some(p) if p.outputs.items().is_empty() => "It shows nothing.",
-				Some(_) => "",
+				None => tr!("blocks.notebook.the_kernel_isn_t_running_run_a_cell_first"),
+				Some(p) if !p.done => tr!("blocks.notebook.evaluating"),
+				Some(p) if p.outputs.items().is_empty() => tr!("blocks.notebook.it_shows_nothing"),
+				Some(_) => std::borrow::Cow::Borrowed(""),
 			};
-			ui.set_text(value.status, status);
+			ui.set_text(value.status, &status);
 			ui.set_attr(value.status, "hidden", status.is_empty());
 			if let Some(p) = peek {
 				#[cfg(desktop)]
@@ -1039,10 +1042,10 @@ fn outline_key(view: &NotebookView) -> String {
 fn fill_outline(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, body: NodeId) {
 	let entries = view.model.as_ref().map_or_default(contents::model_entries);
 	if entries.is_empty() {
-		empty(ui, body, "No headings", "Markdown headings list here.");
+		empty(ui, body, &tr!("blocks.notebook.no_headings"), &tr!("blocks.notebook.markdown_headings_list_here"));
 		return;
 	}
-	let g = phone_sheet::group(ui, body, "Outline");
+	let g = phone_sheet::group(ui, body, &tr!("blocks.notebook.outline"));
 	for entry in entries.into_iter().filter(|e| !e.hidden) {
 		let cell = entry.cell;
 		let row = Row::new(entry.heading.text.clone())
@@ -1066,18 +1069,18 @@ fn variables_key(view: &NotebookView, ins: &Inspector) -> String {
 /// The variables: name, type and size; a press pushes the value.
 fn fill_variables(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, ins: &Inspector) {
 	if !view.kernel.started() {
-		empty(ui, ins.body, "No kernel yet", "Run a cell to see its variables.");
+		empty(ui, ins.body, &tr!("blocks.notebook.no_kernel_yet"), &tr!("blocks.notebook.run_a_cell_to_see_its_variables"));
 		return;
 	}
 	let Some((_, vars)) = view.kernel.variables.as_ref() else {
-		empty(ui, ins.body, "Listing the variables…", "");
+		empty(ui, ins.body, &tr!("blocks.notebook.listing_the_variables"), "");
 		return;
 	};
 	if vars.is_empty() {
-		empty(ui, ins.body, "No variables", "Run a cell that defines some.");
+		empty(ui, ins.body, &tr!("blocks.notebook.no_variables"), &tr!("blocks.notebook.run_a_cell_that_defines_some"));
 		return;
 	}
-	let g = phone_sheet::group(ui, ins.body, "Variables");
+	let g = phone_sheet::group(ui, ins.body, &tr!("blocks.notebook.variables"));
 	for v in vars {
 		let name = v.name.clone();
 		let value = match &v.size {
@@ -1136,20 +1139,20 @@ fn cell_key(view: &NotebookView) -> String {
 /// adds), its metadata.
 fn fill_cell(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, body: NodeId) {
 	let Some(cell) = view.model.as_ref().and_then(|m| m.get(m.selection.active)) else {
-		empty(ui, body, "No cell selected", "");
+		empty(ui, body, &tr!("blocks.notebook.no_cell_selected"), "");
 		return;
 	};
-	let g = phone_sheet::group(ui, body, "Cell");
+	let g = phone_sheet::group(ui, body, &tr!("blocks.notebook.cell"));
 	let kind = match cell.kind {
-		CellKind::Code => "Code",
-		CellKind::Markdown => "Markdown",
-		CellKind::Raw => "Raw",
+		CellKind::Code => tr!("blocks.notebook.code"),
+		CellKind::Markdown => tr!("blocks.notebook.markdown"),
+		CellKind::Raw => tr!("blocks.notebook.raw"),
 	};
-	Row::new("Type").value(kind).mount(ui, g);
-	let row = Row::new("ID").value(cell.id.clone()).mount(ui, g);
+	Row::new(tr!("blocks.notebook.type")).value(kind).mount(ui, g);
+	let row = Row::new(tr!("blocks.notebook.id_2")).value(cell.id.clone()).mount(ui, g);
 	ui.add_class(row, "nb-id");
-	phone_sheet::section(ui, body, "Tags");
-	let g = phone_sheet::group(ui, body, "Tags");
+	phone_sheet::section(ui, body, &tr!("blocks.notebook.tags_2"));
+	let g = phone_sheet::group(ui, body, &tr!("blocks.notebook.tags_2"));
 	for tag in cell.tags() {
 		let gone = tag.clone();
 		let row = Row::new(tag)
@@ -1158,14 +1161,14 @@ fn fill_cell(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, body: NodeId) {
 		ui.add_class(row, "nb-tag-row");
 		let x = ui.create(stencil_ui::Tag::Span);
 		ui.add_class(x, "nb-tag-x");
-		ui.set_attr(x, "aria-label", "Remove");
+		ui.set_attr(x, "aria-label", tr!("blocks.notebook.remove"));
 		stencil_kit::decorative_icon(ui, Icon::X, x);
 		ui.append(row, x);
 	}
-	let add = phone_sheet::control_row(ui, g, "Add", Some(Icon::Tag));
+	let add = phone_sheet::control_row(ui, g, &tr!("blocks.notebook.add"), Some(Icon::Tag));
 	let field = ui!(ui, add =>
-		<input class="nb-tag-f" placeholder="tag, another" autocomplete="off" spellcheck="false"
-			aria-label="Add tags" enterkeyhint="done"/>
+		<input class="nb-tag-f" placeholder={tr!("blocks.notebook.tag_another")} autocomplete="off" spellcheck="false"
+			aria-label={tr!("blocks.notebook.add_tags")} enterkeyhint="done"/>
 	)
 	.root;
 	ui.on(field, stencil_ui::EventKind::KeyDown, move |app: &mut Tern, ev| {
@@ -1178,7 +1181,7 @@ fn fill_cell(ui: &mut Ui<Tern>, view: &NotebookView, id: u64, body: NodeId) {
 		}
 	});
 	if !cell.metadata.is_empty() {
-		phone_sheet::section(ui, body, "Metadata");
+		phone_sheet::section(ui, body, &tr!("blocks.notebook.metadata"));
 		let text = serde_json::to_string_pretty(&cell.metadata).unwrap_or_default();
 		ui!(ui, body => <pre class="nb-meta-json">{text}</pre>);
 	}

@@ -171,10 +171,10 @@ pub fn stage(path: &Path, hunk: &str) -> Result<(), String> {
 	let repo = path
 		.parent()
 		.and_then(|dir| GitRepo::discover(dir).ok().flatten())
-		.ok_or_else(|| String::from("not in a git repository"))?;
+		.ok_or_else(|| stencil_i18n::tr!("cli.files_git.not_in_a_git_repository").into_owned())?;
 	let relative = path
 		.strip_prefix(repo.root())
-		.map_err(|_| String::from("outside the repository's checkout"))?;
+		.map_err(|_| stencil_i18n::tr!("cli.files_git.outside_the_repository_s_checkout").into_owned())?;
 	let name = relative
 		.components()
 		.map(|c| c.as_os_str().to_string_lossy())

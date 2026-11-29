@@ -1,0 +1,18 @@
+[ago.compact]
+now = "ngayon"
+minute = "{count}m"
+hour = "{count}h"
+day = "{count}d"
+week = "{count}w"
+month = "{count}mo"
+year = "{count}y"
+
+[ago.prose]
+now = "ngayon lang"
+yesterday = "kahapon"
+minute = "{count, plural, one {# minuto na ang nakalipas} other {# minuto na ang nakalipas}}"
+hour = "{count, plural, one {# oras na ang nakalipas} other {# oras na ang nakalipas}}"
+day = "{count, plural, one {# araw na ang nakalipas} other {# araw na ang nakalipas}}"
+week = "{count, plural, one {# linggo na ang nakalipas} other {# linggo na ang nakalipas}}"
+month = "{count, plural, one {# buwan na ang nakalipas} other {# buwan na ang nakalipas}}"
+year = "{count, plural, one {# taon na ang nakalipas} other {# taon na ang nakalipas}}"

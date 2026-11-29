@@ -227,12 +227,23 @@ fn spawn(
 	let program = shell.program();
 	let env = resolve(program, &["-c", code]);
 	if !cwd.is_dir() {
-		return Err(format!("the directory {} doesn't exist", cwd.display()));
+		return Err(stencil_i18n::tr!(
+			"cli.snippet.the_directory_doesn_t_exist",
+			value_1 = stencil_i18n::Arg::display(&(cwd.display())),
+		));
 	}
-	let (reader, writer) = io::pipe().map_err(|e| format!("couldn't start {program}: {e}"))?;
+	let (reader, writer) = io::pipe().map_err(|e| stencil_i18n::tr!(
+		"cli.snippet.couldn_t_start",
+		program = stencil_i18n::Arg::display(&program),
+		e = stencil_i18n::Arg::display(&e),
+	))?;
 	let stderr = writer
 		.try_clone()
-		.map_err(|e| format!("couldn't start {program}: {e}"))?;
+		.map_err(|e| stencil_i18n::tr!(
+			"cli.snippet.couldn_t_start",
+			program = stencil_i18n::Arg::display(&program),
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	let mut command = Command::new(program);
 	command
 		.arg("-c")
@@ -255,7 +266,11 @@ fn spawn(
 	}
 	let child = command
 		.spawn()
-		.map_err(|e| format!("couldn't start {program}: {e}"))?;
+		.map_err(|e| stencil_i18n::tr!(
+			"cli.snippet.couldn_t_start",
+			program = stencil_i18n::Arg::display(&program),
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	let started = Instant::now();
 	// The write ends go with the command: the read end then sees EOF once
 	// the group closes its copies.
@@ -300,7 +315,10 @@ fn reap(mut child: Child, group: &Mutex<Group>, started: Instant) -> End {
 	let took = started.elapsed();
 	match status {
 		Ok(status) => End::Exited { code: status.code(), took },
-		Err(error) => End::Failed(format!("lost the program: {error}")),
+		Err(error) => End::Failed(stencil_i18n::tr!(
+			"cli.snippet.lost_the_program",
+			error = stencil_i18n::Arg::display(&error),
+		)),
 	}
 }
 

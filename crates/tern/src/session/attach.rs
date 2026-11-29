@@ -796,8 +796,8 @@ impl Session {
 		});
 		self.out.toasts.push(Toast {
 			level: ToastLevel::Info,
-			text:  String::from("Waiting for the session daemon"),
-			sub:   String::from("It is busy · this window's sessions open once it answers"),
+			text:  stencil_i18n::tr!("cli.session_attach.waiting_for_the_session_daemon").into_owned(),
+			sub:   stencil_i18n::tr!("cli.session_attach.it_is_busy_this_window_s_sessions").into_owned(),
 			pane:  None,
 		});
 	}
@@ -1021,7 +1021,7 @@ impl Session {
 				};
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Success,
-					text:  String::from("Restarted the session daemon"),
+					text:  stencil_i18n::tr!("cli.session_attach.restarted_the_session_daemon").into_owned(),
 					sub:   String::from(sub),
 					pane:  None,
 				});
@@ -1030,8 +1030,11 @@ impl Session {
 				tracing::warn!(why = %why, "session daemon kept running its build");
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
-					text:  String::from("The session daemon couldn't switch to this build"),
-					sub:   format!("{why} · every program kept running"),
+					text:  stencil_i18n::tr!("cli.session_attach.the_session_daemon_couldn_t_switch_to").into_owned(),
+					sub:   stencil_i18n::tr!(
+						"cli.session_attach.every_program_kept_running",
+						why = stencil_i18n::Arg::display(&why),
+					),
 					pane:  None,
 				});
 				kept = Some(why);
@@ -1040,7 +1043,7 @@ impl Session {
 				tracing::warn!(error = %error, "cannot restart session daemon");
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
-					text:  String::from("Couldn't restart the session daemon"),
+					text:  stencil_i18n::tr!("cli.session_attach.couldn_t_restart_the_session_daemon").into_owned(),
 					sub:   error,
 					pane:  None,
 				});
@@ -1066,7 +1069,7 @@ impl Session {
 		tracing::warn!(error, "session daemon unavailable; running programs in window");
 		self.out.toasts.push(Toast {
 			level: ToastLevel::Info,
-			text:  String::from("Ephemeral:"),
+			text:  stencil_i18n::tr!("cli.session_attach.ephemeral").into_owned(),
 			sub:   error.to_owned(),
 			pane:  None,
 		});
@@ -1102,6 +1105,8 @@ impl Session {
 		if !cfg!(wasm) {
 			self.tell_looks(&client);
 		}
+		#[cfg(native)]
+		client.set_plugin_locale(&self.plugin.locale);
 		// Scripts on this machine send their browser ops to its desktop
 		// windows: those that drive pages (macOS, Linux, Windows) run them,
 		// the others answer `unsupported` (`crate::view::automation`) rather than
@@ -1201,10 +1206,8 @@ impl Session {
 			if self.attached.reopen.welcome(&self.window_key, kept) {
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Info,
-					text:  String::from("Only one saved window was opened"),
-					sub:   String::from(
-						"Your other sessions are kept. Use `tern reopen KEY` to open one.",
-					),
+					text:  stencil_i18n::tr!("cli.session_attach.only_one_saved_window_was_opened").into_owned(),
+					sub:   stencil_i18n::tr!("cli.session_attach.your_other_sessions_are_kept_use_tern").into_owned(),
 					pane:  None,
 				});
 			}
@@ -1904,11 +1907,10 @@ impl Session {
 	/// Tells the user which blocks a restore skipped ([`crate::unwind`]),
 	/// by `labels`.
 	fn note_skipped(&mut self, labels: &[String]) {
-		let text = match labels.len() {
-			0 => return,
-			1 => String::from("Couldn't restore a block"),
-			n => format!("Couldn't restore {n} blocks"),
-		};
+		if labels.is_empty() {
+			return;
+		}
+		let text = stencil_i18n::tr!("cli.session_attach.restore_skipped", count = labels.len());
 		self.out.toasts.push(Toast {
 			level: ToastLevel::Error,
 			text,
@@ -2332,7 +2334,10 @@ impl Session {
 					}
 					self.out.toasts.push(Toast {
 						level: ToastLevel::Error,
-						text:  format!("Could not start the {what}"),
+						text:  stencil_i18n::tr!(
+							"cli.session_attach.could_not_start_the",
+							what = stencil_i18n::Arg::display(&what),
+						),
 						sub:   error,
 						pane:  Some(tag(pane)),
 					});
@@ -2357,6 +2362,8 @@ impl Session {
 				},
 				Update::Link(link) => {
 					if self.link_changed(host, link) {
+						#[cfg(native)]
+						daemon.set_plugin_locale(&self.plugin.locale);
 						self.relist(host);
 					}
 				},
@@ -2384,7 +2391,7 @@ impl Session {
 						}
 						self.out.toasts.push(Toast {
 							level: ToastLevel::Error,
-							text:  String::from("Couldn't restart Tern"),
+							text:  stencil_i18n::tr!("cli.session_attach.couldn_t_restart_tern").into_owned(),
 							sub:   error,
 							pane:  None,
 						});
@@ -2462,9 +2469,12 @@ impl Session {
 			self.attached.redial = redial;
 		}
 		let error = if local {
-			String::from("The session daemon stopped")
+			stencil_i18n::tr!("cli.session_attach.the_session_daemon_stopped").into_owned()
 		} else {
-			format!("Lost the connection to {name}")
+			stencil_i18n::tr!(
+				"cli.session_attach.lost_the_connection_to",
+				name = stencil_i18n::Arg::display(&name),
+			)
 		};
 		self.drop_terminals(host, &error);
 		// A remote host whose notices are off shows the loss only in its
@@ -2475,7 +2485,7 @@ impl Session {
 		}
 		let (text, sub) = if local {
 			(
-				String::from("Lost the session daemon"),
+				stencil_i18n::tr!("cli.session_attach.lost_the_session_daemon").into_owned(),
 				// A browser tab has no programs of its own to restart.
 				String::from(if cfg!(wasm) {
 					"Reconnecting…"
@@ -2485,8 +2495,8 @@ impl Session {
 			)
 		} else {
 			(
-				format!("Lost {name}"),
-				String::from("Its programs keep running there · retry from the host's menu"),
+				stencil_i18n::tr!("cli.session_attach.lost", name = stencil_i18n::Arg::display(&name)),
+				stencil_i18n::tr!("cli.session_attach.its_programs_keep_running_there_retry_from").into_owned(),
 			)
 		};
 		self
@@ -2539,8 +2549,8 @@ impl Session {
 		self.join_host(LOCAL, client, welcome, true);
 		self.out.toasts.push(Toast {
 			level: ToastLevel::Success,
-			text:  String::from("Reconnected"),
-			sub:   String::from("The session daemon is back"),
+			text:  stencil_i18n::tr!("cli.session_attach.reconnected").into_owned(),
+			sub:   stencil_i18n::tr!("cli.session_attach.the_session_daemon_is_back").into_owned(),
 			pane:  None,
 		});
 		self.touch();
@@ -2567,13 +2577,16 @@ impl Session {
 				self.attach(client, welcome);
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Success,
-					text:  String::from("The session daemon answered"),
-					sub:   String::from("This window's sessions are open"),
+					text:  stencil_i18n::tr!("cli.session_attach.the_session_daemon_answered").into_owned(),
+					sub:   stencil_i18n::tr!("cli.session_attach.this_window_s_sessions_are_open").into_owned(),
 					pane:  None,
 				});
 			},
 			None => self
-				.no_daemon(&format!("the session daemon did not answer within {} s", AWAIT.as_secs())),
+				.no_daemon(&stencil_i18n::tr!(
+					"cli.session_attach.the_session_daemon_did_not_answer_within",
+					value_1 = stencil_i18n::Arg::display(&(AWAIT.as_secs())),
+				)),
 		}
 		self.start_waiting();
 		self.touch();
@@ -3083,13 +3096,22 @@ fn restore_pane(
 /// kind with its address, file, repository or directory.
 fn saved_label(saved: &SavedPane) -> String {
 	if let Some(url) = &saved.browser {
-		return format!("Browser block {url}");
+		return stencil_i18n::tr!(
+			"cli.session_attach.browser_block",
+			url = stencil_i18n::Arg::display(&url),
+		);
 	}
 	if let Some(file) = &saved.file {
-		return format!("File block {}", file.path);
+		return stencil_i18n::tr!(
+			"cli.session_attach.file_block",
+			value_1 = stencil_i18n::Arg::display(&file.path),
+		);
 	}
 	if let Some(git) = &saved.git {
-		return format!("Git block {}", git.root.display());
+		return stencil_i18n::tr!(
+			"cli.session_attach.git_block",
+			value_1 = stencil_i18n::Arg::display(&(git.root.display())),
+		);
 	}
 	let kind = if saved.plugin.is_some() {
 		"Plugin block"
@@ -3116,7 +3138,11 @@ fn saved_label(saved: &SavedPane) -> String {
 	} else {
 		"Shell block"
 	};
-	format!("{kind} in {}", saved.cwd.display())
+	stencil_i18n::tr!(
+		"cli.session_attach.in",
+		kind = stencil_i18n::Arg::display(&kind),
+		value_2 = stencil_i18n::Arg::display(&(saved.cwd.display())),
+	)
 }
 
 /// Seeds pane `pane`'s caption, directory and progress from the screen it

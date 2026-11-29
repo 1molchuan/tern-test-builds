@@ -17,6 +17,7 @@
 //! points and columns), so the bar updates in place. Nothing sampled yet,
 //! the widget is blank.
 
+use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use stencil_math::{DSize, DVec2};
@@ -35,10 +36,10 @@ use crate::widgets::Builtin;
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "graph", label: "Mirror" },
-	StyleDef { word: "text", label: "Speeds" },
-	StyleDef { word: "activity", label: "Activity" },
-	StyleDef { word: "bars", label: "Bars" },
+	StyleDef { word: "graph", label: "widgets.skins_network.mirror" },
+	StyleDef { word: "text", label: "widgets.skins_network.speeds" },
+	StyleDef { word: "activity", label: "widgets.skins_network.activity" },
+	StyleDef { word: "bars", label: "widgets.skins_network.bars" },
 ];
 
 /// The mirrored graph's box (user units = px).
@@ -224,7 +225,11 @@ fn speed(class: &str, rate: u64) -> El {
 
 /// The tooltip: the speeds now, and the window's peaks.
 fn title(history: &std::collections::VecDeque<Vitals>, now: &Vitals) -> String {
-	let mut title = format!("Network: {} down, {} up", rate(now.net_rx), rate(now.net_tx));
+	let mut title = tr!(
+		"widgets.skins_network.network_down_up",
+		value1 = stencil_i18n::Arg::display(&(rate(now.net_rx))),
+		value2 = stencil_i18n::Arg::display(&(rate(now.net_tx))),
+	);
 	let peak_rx = history.iter().map(|s| s.net_rx).max().unwrap_or(0);
 	let peak_tx = history.iter().map(|s| s.net_tx).max().unwrap_or(0);
 	let secs = history.len() as u64 * super::super::feeds::EVERY.as_secs();

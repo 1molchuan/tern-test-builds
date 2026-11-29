@@ -38,6 +38,7 @@
 //! [`Settings::quick_hotkey`]: crate::settings::Settings::quick_hotkey
 //! [`Settings::quick_autohide`]: crate::settings::Settings::quick_autohide
 
+use stencil_i18n::tr;
 use stencil_platform::{Chrome, Display, Host, Level, Material, Rect, Size, Vec2, WindowOptions};
 use stencil_term::Prompt;
 use stencil_ui::{Event, NodeId, ui};
@@ -134,7 +135,7 @@ struct Foot {
 /// ones included ([`Level::Status`]); elsewhere an ordinary toplevel.
 pub fn options() -> WindowOptions {
 	WindowOptions {
-		title: String::from("Quick Terminal"),
+		title: tr!("stage.quick.quick_terminal").into_owned(),
 		size: Size::new(960.0, 420.0),
 		min_size: MIN,
 		background: stencil_color::Rgba::TRANSPARENT,
@@ -164,14 +165,14 @@ pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let foot = ui!(ui, body =>
-		<div id="tn-quick-foot" role="toolbar" aria-label="Quick terminal">
-			<button class="btn sm quiet tn-qf-act" title="Keep this terminal as a tab of the main window"
+		<div id="tn-quick-foot" role="toolbar" aria-label={tr!("stage.quick.quick_terminal_2")}>
+			<button class="btn sm quiet tn-qf-act" title={tr!("stage.quick.keep_this_terminal_as_a_tab_of")}
 				on:click={|app: &mut Tern, _: &mut Event| Command::KeepQuick.run(app)}>
-				"Keep as a tab"<span ref=keep class="kbd">{keep_keys.as_str()}</span>
+				{tr!("stage.quick.keep_tab")}<span ref=keep class="kbd">{keep_keys.as_str()}</span>
 			</button>
-			<button class="btn sm quiet tn-qf-act" title="Clear the screen and scrollback"
+			<button class="btn sm quiet tn-qf-act" title={tr!("stage.quick.clear_the_screen_and_scrollback")}
 				on:click={|app: &mut Tern, _: &mut Event| Command::Clear.run(app)}>
-				"Clear"<span ref=clear class="kbd">{clear_keys.as_str()}</span>
+				{tr!("stage.quick.clear")}<span ref=clear class="kbd">{clear_keys.as_str()}</span>
 			</button>
 		</div>
 	);
@@ -267,8 +268,8 @@ pub fn keep(app: &mut Tern) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
-			"Couldn't keep it as a tab",
-			"Its program ended, follows tmux, or the session daemon needs a restart",
+			&tr!("stage.quick.couldn_t_keep_it_as_a_tab"),
+			&tr!("stage.quick.its_program_ended_follows_tmux_or_the"),
 		);
 		return;
 	};

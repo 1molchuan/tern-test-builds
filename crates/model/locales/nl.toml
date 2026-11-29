@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Weergave herstellen"
+reset_view_hint = "Weergave herstellen  Dubbelklik"
+model = "3D-model"
+points = "{count, plural, one {# punt} other {# punten}}"
+lines = "{count, plural, one {# lijn} other {# lijnen}}"
+triangles = "{count, plural, one {# driehoek} other {# driehoeken}}"
+
+[navigation]
+examine = "Bekijken"
+walk = "Lopen"
+fly = "Vliegen"
+none = "Geen"
+
+[texture]
+unrecognized_image = "niet-ondersteunde afbeelding"

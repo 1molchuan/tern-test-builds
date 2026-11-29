@@ -256,6 +256,17 @@ impl Default for Gitflow {
 	}
 }
 
+/// The commit a successful commit or amend made, including its optional push.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CommitOutcome {
+	/// The full commit ID.
+	pub id:    Oid,
+	/// Whether this rewrote the previous commit.
+	pub amend: bool,
+	/// The push result, or `None` when no push was attempted.
+	pub push:  Option<bool>,
+}
+
 /// What a successful [`Op`] reports.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Outcome {
@@ -263,4 +274,7 @@ pub struct Outcome {
 	pub message: String,
 	/// The journal record to push for undo, when the op is undoable.
 	pub record:  Option<Record>,
+	/// Commit details, independent of the localized message.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub commit:  Option<CommitOutcome>,
 }

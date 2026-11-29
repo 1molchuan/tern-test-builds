@@ -3,6 +3,8 @@
 
 use std::{fs, process::Command};
 
+use stencil_i18n::tr;
+
 use super::*;
 use crate::{
 	GitError, Repo, asset, formatting,
@@ -109,7 +111,7 @@ fn base(
 			let label = label(&parent);
 			(parent, label)
 		},
-		None => (EMPTY_TREE.to_owned(), String::from("empty")),
+		None => (EMPTY_TREE.to_owned(), tr!("diff.empty").into_owned()),
 	})
 }
 
@@ -126,8 +128,8 @@ pub fn diff(repo: &Repo, req: &DiffRequest) -> Result<DiffDoc, GitError> {
 		let (old_label, new_label) = match &req.scope {
 			Scope::Staged => (String::from("HEAD"), String::from("index")),
 			Scope::Unstaged => (String::from("index"), String::from("worktree")),
-			Scope::Commit(id) => (String::from("parent"), short(id).to_owned()),
-			Scope::Range { newest, .. } => (String::from("base"), short(newest).to_owned()),
+			Scope::Commit(id) => (tr!("diff.parent").into_owned(), short(id).to_owned()),
+			Scope::Range { newest, .. } => (tr!("diff.base").into_owned(), short(newest).to_owned()),
 			Scope::Compare { base, tip } => (short(base).to_owned(), short(tip).to_owned()),
 		};
 		return Ok(DiffDoc {

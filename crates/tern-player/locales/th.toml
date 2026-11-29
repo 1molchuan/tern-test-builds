@@ -1,0 +1,17 @@
+[web]
+no_player = "tern-player: ไม่มีโปรแกรมเล่นให้เริ่ม"
+corrupt_keyframe = "คีย์เฟรมเสียหาย: {error}"
+
+[render]
+empty_clip = "คลิปว่างเปล่า"
+bad_header = "ส่วนหัว: {error}"
+unsupported_version = "ไม่ใช่คลิป ompcast v2"
+bad_size = "ขนาดไม่ถูกต้อง"
+malformed_event = "เหตุการณ์ {index}: รูปแบบไม่ถูกต้อง"
+bad_event = "เหตุการณ์ {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: ไม่รู้จักอาร์กิวเมนต์ {argument}"
+file_error = "เรนเดอร์: {path}: {error}"
+no_gpu = "render: ไม่มี GPU: {error}"
+time_error = "render: ที่เวลา {time} ms: {error}"
+result = "{path} ({width}×{height} CSS px, พาเนล {pane_width}×{pane_height})"

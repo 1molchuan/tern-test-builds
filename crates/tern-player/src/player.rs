@@ -361,6 +361,11 @@ impl TermHost for Player {
 }
 
 impl Doc for Player {
+	fn locale_changed(&mut self) {
+		self.ui.sync_locale();
+		self.pane.locale_changed(&mut self.ui);
+	}
+
 	fn waker(&mut self, wake: Wake) {
 		self.shared.borrow_mut().wake = Some(wake);
 	}

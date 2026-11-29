@@ -193,7 +193,7 @@ impl WebViews {
 				};
 				Presenter::x11(x, toplevel.window, id).map(|presenter| (presenter, caps))
 			},
-			(None, None) => Err(String::from("the window has no display server")),
+			(None, None) => Err(stencil_i18n::tr!("web_error.no_display_server").into_owned()),
 		};
 		let (presenter, caps) = match made {
 			Ok(made) => made,
@@ -395,7 +395,7 @@ impl WebViews {
 		};
 		let Some(engine) = Engine::loaded() else {
 			tracing::debug!(id = id.0, call, "web call refused: no web engine");
-			return Some(Err(String::from("the page did not load: no web engine")));
+			return Some(Err(stencil_i18n::tr!("web_error.no_engine").into_owned()));
 		};
 		if web.driver.borrow().is_none() {
 			let events = Rc::clone(&self.events);
@@ -403,7 +403,7 @@ impl WebViews {
 			let clipboard = SystemClipboard(Rc::downgrade(&win.shared));
 			let Some(driver) = drive::Driver::new(engine, &web, clipboard, report) else {
 				tracing::warn!(id = id.0, "cannot start driving a web view");
-				return Some(Err(String::from("the page did not load")));
+				return Some(Err(stencil_i18n::tr!("web_error.not_loaded").into_owned()));
 			};
 			web.driver.replace(Some(driver));
 			if !web.visible.get() {

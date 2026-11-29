@@ -66,19 +66,19 @@ pub(crate) const COMMANDS: [&str; 29] = [
 /// --help` and a wrong call show them (`crate::completion` completes every
 /// flag they name).
 pub(crate) const SYNTAX: [(&str, &str); 41] = [
-	("ls", "tern ls [--json]                          sessions, tabs and blocks"),
-	("inspect", "tern inspect [--json]                     that, every pane and every client"),
-	("new", "tern new session NAME [LAUNCH]            a session with one tab"),
-	("new", "tern new tab [SESSION] [LAUNCH]           a tab (default: in the session shown)"),
-	("split", "tern split BLOCK right|down [LAUNCH]      a block beside BLOCK"),
-	("run", "tern run BLOCK COMMAND...                 types COMMAND and Enter"),
+	("ls", "tern ls [--json]                          "),
+	("inspect", "tern inspect [--json]                     "),
+	("new", "tern new session NAME [LAUNCH]            "),
+	("new", "tern new tab [SESSION] [LAUNCH]           "),
+	("split", "tern split BLOCK right|down [LAUNCH]      "),
+	("run", "tern run BLOCK COMMAND...                 "),
 	("move", "tern move BLOCK below|above|left-of|right-of BLOCK"),
 	("move", "tern move BLOCK tab N|new-tab"),
 	("move", "tern move BLOCK window KEY [--whole-tab]"),
 	("pip", "tern pip BLOCK [--over BLOCK] [--corner tl|tr|bl|br]"),
-	("dock", "tern dock BLOCK [left|right|up|down]      a picture in picture back into the split"),
-	("rename", "tern rename SESSION|BLOCK NAME            a session, or a block's tab"),
-	("focus", "tern focus BLOCK                          its window shows it"),
+	("dock", "tern dock BLOCK [left|right|up|down]      "),
+	("rename", "tern rename SESSION|BLOCK NAME            "),
+	("focus", "tern focus BLOCK                          "),
 	("close", "tern close BLOCK"),
 	("kill", "tern kill session SESSION"),
 	("wait", "tern wait BLOCK [--until exit|prompt|idle=MS] [--timeout SECONDS]"),
@@ -87,7 +87,7 @@ pub(crate) const SYNTAX: [(&str, &str); 41] = [
 	("send", "tern send BLOCK mouse press|release|move COL ROW [--button B] [--mods M]"),
 	("capture", "tern capture BLOCK [--html|--ansi] [--scrollback] [--surfaces]"),
 	("process", "tern process BLOCK [--json]"),
-	("events", "tern events [--filter KIND,...]           JSON lines until interrupted"),
+	("events", "tern events [--filter KIND,...]           "),
 	("open", "tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]..."),
 	(
 		"db",
@@ -96,210 +96,145 @@ pub(crate) const SYNTAX: [(&str, &str); 41] = [
 	),
 	(
 		"browser",
-		"tern browser JSON [--timeout SECONDS]     a browser automation op, its JSON answer",
+		"tern browser JSON [--timeout SECONDS]     ",
 	),
-	("plugin", "tern plugin list                          plugins, how they loaded, problems"),
-	("plugin", "tern plugin reload [ID]                   load every plugin again, or only ID"),
-	("plugin", "tern plugin dir                           where plugins are installed"),
-	("plugin", "tern plugin install SRC [--force]         from a git URL or a directory"),
+	("plugin", "tern plugin list                          "),
+	("plugin", "tern plugin reload [ID]                   "),
+	("plugin", "tern plugin dir                           "),
+	("plugin", "tern plugin install SRC [--force]         "),
 	("plugin", "tern plugin remove ID"),
-	("plugin", "tern plugin link DIR | unlink ID          use a plugin where it is"),
-	("plugin", "tern plugin types DIR                     writes DIR/tern.d.luau for luau-lsp"),
-	("plugin", "      every verb also takes [--json] [--window KEY]"),
-	("restart", "tern restart [--json]                     Tern again, as installed now"),
-	("reopen", "tern reopen [KEY...] [--json]             windows whose sessions Tern keeps"),
-	("quick", "tern quick                                shows the quick terminal, or hides it"),
+	("plugin", "tern plugin link DIR | unlink ID          "),
+	("plugin", "tern plugin types DIR                     "),
+	("plugin", "      "),
+	("restart", "tern restart [--json]                     "),
+	("reopen", "tern reopen [KEY...] [--json]             "),
+	("quick", "tern quick                                "),
 	(
 		"copy",
-		"tern copy [TEXT...]                       TEXT, else standard input, to the clipboard",
+		"tern copy [TEXT...]                       ",
 	),
-	("download", "tern download PATH...                     into Downloads where you sit"),
-	("upload", "tern upload [DIR]                         files you pick there into DIR here"),
-	("record", "tern record [DIR]                         records this window's session into DIR"),
-	("record", "tern record stop                          ends the recording, says where it is"),
+	("download", "tern download PATH...                     "),
+	("upload", "tern upload [DIR]                         "),
+	("record", "tern record [DIR]                         "),
+	("record", "tern record stop                          "),
+];
+
+/// Descriptions paired with the syntax entries, separate from completion words.
+const SYNTAX_DESCRIPTIONS: [Option<&str>; SYNTAX.len()] = [
+	Some("daemon.cli.ls_summary"),
+	Some("daemon.cli.inspect_summary"),
+	Some("daemon.cli.new_summary"),
+	Some("daemon.cli.new_summary_2"),
+	Some("daemon.cli.split_summary"),
+	Some("daemon.cli.run_summary"),
+	None,
+	None,
+	None,
+	None,
+	Some("daemon.cli.dock_summary"),
+	Some("daemon.cli.rename_summary"),
+	Some("daemon.cli.focus_summary"),
+	None,
+	None,
+	None,
+	None,
+	None,
+	None,
+	None,
+	None,
+	Some("daemon.cli.events_summary"),
+	None,
+	None,
+	Some("daemon.cli.browser_summary"),
+	Some("daemon.cli.plugin_summary"),
+	Some("daemon.cli.plugin_summary_2"),
+	Some("daemon.cli.plugin_summary_3"),
+	Some("daemon.cli.plugin_summary_4"),
+	None,
+	Some("daemon.cli.plugin_summary_5"),
+	Some("daemon.cli.plugin_summary_6"),
+	Some("daemon.cli.plugin_summary_7"),
+	Some("daemon.cli.restart_summary"),
+	Some("daemon.cli.reopen_summary"),
+	Some("daemon.cli.quick_summary"),
+	Some("daemon.cli.copy_summary"),
+	Some("daemon.cli.download_summary"),
+	Some("daemon.cli.upload_summary"),
+	Some("daemon.cli.record_summary"),
+	Some("daemon.cli.record_summary_2"),
 ];
 
 /// Which window's sessions a command works on.
-const WINDOW_NOTE: &str = "\
-Every command works on one window's sessions: --window KEY's, else the
-window of the pane it runs in (the window whose sessions hold $TERN_PANE
-now, else $TERN_WINDOW_KEY's), else the first window. `tern inspect`
-shows each window's key after its kind (window 2); the first window's key
-is empty: --window \"\".";
+fn window_note() -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!("daemon.cli.window_note")
+}
 
 /// What LAUNCH means, for commands that start a block.
-const LAUNCH_NOTE: &str = "\
-LAUNCH is [--cwd DIR] [--keep-open] [--end-on-success] [-- COMMAND...]; as
-in a window, a block whose program succeeds closes unless kept open. With
---end-on-success its program exiting with status 0 ends its whole session,
-and windows showing it go back to the session they showed before; another
-status leaves the block to read.";
+fn launch_note() -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!("daemon.cli.launch_note")
+}
 
 /// What BLOCK means, for commands that name one.
-const BLOCK_NOTE: &str = "\
-BLOCK is an id, @focused, a title or a program name, as SESSION/BLOCK to
-look in one session. --json prints what a command found or did as JSON.";
+fn block_note() -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!("daemon.cli.block_note")
+}
 
 /// Details of the commands that have more to say than their syntax.
 const DETAILS: [(&str, &str); 16] = [
 	(
 		"record",
-		"\
-`tern record` has the Tern window showing this terminal record what it
-takes in until `tern record stop`: everything each daemon sends it and it
-sends them, for every tab, pane and host, each pane as it was when the
-recording started (its whole scrollback, from a daemon that can say), your
-input (pointer, clicks, scrolls, keys) and window
-resizes, and the widgets' meters, usage and git facts it measures itself.
-DIR defaults to recordings/<time> in Tern's state directory. The recording
-holds whatever the panes showed and every key typed, passwords included:
-share it only with whom you would show your screen.",
+		"daemon.cli.record_details",
 	),
 	(
 		"move",
-		"\
-`tern move BLOCK window KEY` moves the block (with its pictures in
-picture) into a new tab of the window with that key (\"\" is the first),
-in the session it shows, and shows it there; --whole-tab moves its whole
-tab. Its programs keep running.",
+		"daemon.cli.move_details",
 	),
 	(
 		"download",
-		"\
-`tern download` copies the files and folders at PATH (relative to this
-directory) to the Downloads folder of the machine whose Tern window shows
-this terminal: in a block on a remote host, the machine you sit at. Taken
-names get a number, nothing is overwritten. It prints where each went.",
+		"daemon.cli.download_details",
 	),
 	(
 		"upload",
-		"\
-`tern upload` asks, in the Tern window showing this terminal, for files
-and folders of that window's machine and copies them into DIR on this host
-(default: this directory), under free names. It prints where each went;
-exit 1 when nothing was picked or a file failed.",
+		"daemon.cli.upload_details",
 	),
 	(
 		"copy",
-		"\
-`tern copy` puts TEXT, else what it reads from standard input, on the
-clipboard of the machine whose Tern window shows this terminal: in a
-block on a remote host, or over ssh, that is the machine you sit at, not
-the host. In blocks a remote connection opens on a macOS or Linux host,
-pbcopy does the same.",
+		"daemon.cli.copy_details",
 	),
-	("capture", "--surfaces includes surface main-region text in text and HTML; ANSI stays raw."),
+	("capture", "daemon.cli.capture_details"),
 	(
 		"quick",
-		"\
-`tern quick` shows the quick terminal, or hides it while it has focus, as
-its shortcut (Settings › Keyboard) does; with no Tern running it starts
-one. Bind it to a key where that shortcut can't reach (Linux).",
+		"daemon.cli.quick_details",
 	),
-	("wait", "`tern wait` exits with the program's status (124: out of time)."),
+	("wait", "daemon.cli.wait_details"),
 	(
 		"pip",
-		"\
-`tern pip` floats a block of a split as a picture in picture over another
-(by default the one taking its place, in its corner nearest it), or places
-one again.",
+		"daemon.cli.pip_details",
 	),
-	("dock", "`tern dock` with no side puts it back where it floated from."),
+	("dock", "daemon.cli.dock_details"),
 	(
 		"open",
-		"\
-`tern open` shows files in file blocks beside the block it runs in (else
-the focused one), the caret at LINE and COL; a file already open is
-focused instead, unless --split or --tab asks for a new block. --preview
-puts one file in the tab's preview block and keeps the focus. With no
-Tern running it starts one. --wait returns once every block it opened
-closes (or the last window does): 0 when each was saved or clean, 1 when
-unsaved changes were discarded; so EDITOR='tern open --wait' edits a git
-commit message beside the shell.",
+		"daemon.cli.open_details",
 	),
 	(
 		"db",
-		"\
-`tern db` opens a SQLite database (or a .sqbpro project) in a database
-block: read-only with --read-only; then each --sql file runs against it
-in order, --table shows that table in Browse, and --import-csv opens
-Import CSV with the files. --split right|down or --tab place it; a block
-already showing the database the same way takes the request instead.",
+		"daemon.cli.db_details",
 	),
 	(
 		"browser",
-		"\
-`tern browser` hands an op to a Tern window's browser automation and
-prints its answer: {\"ok\": …}, or {\"error\": {\"kind\", \"message\"}} and exit
-1; 124 when --timeout runs out. '{\"op\":\"open\",\"owner\":BLOCK,\"url\":URL}'
-opens a browser picture in picture over BLOCK and answers its block
-(\"show\":false opens it parked: never on screen, live at its page size;
-\"how\":\"beside\"|\"below\" docks it in a split by BLOCK and \"over\" in
-BLOCK's place until it closes, focused);
-{\"op\":\"blocks\"} lists every browser block of the window, the user's
-too ({block,url,title,owner,shown,driven}). state, goto, nav, events,
-close, eval, capture, input … take any of them; release hands one back
-(its settings reset, the block stays). A driven page out of sight stays
-live at its page size. snapshot reads its DOM without enabling Tern's
-dialog policy:
-{op:\"snapshot\",block,root?:REF_OR_CSS,depth?,nodes?:400,mode?:\"outline\",
-format?:\"tree\"}; mode also accepts \"text\", format also accepts \"text\".
-It returns URL/title, tree or text, omitted-node count and iframe addresses;
-password values are masked, element refs stay stable until navigation.
-act uses a snapshot ref: {op:\"act\",block,action,ref,text?,keys?,dx?,dy?}.
-Actions: click, fill (text), press (keys: a chord or array, e.g. \"Meta+a\"),
-select (text: option value), check, uncheck, hover, scroll (dy defaults 600).
-It returns {done:true,url,title}; a stale ref answers not_found.
-pick waits for the user to click an element of the page ({op:\"pick\",block};
-Escape cancels) and answers {picked:{ref,selector,tag,role,name?,text?,value?,
-box},url,title} or {cancelled:true,url,title}; act takes the picked ref.
-Both snapshot and act use native page calls: headless returns failed, other
-unsupported platforms return unsupported. Native calls install the platform
-browser driver even for a snapshot.",
+		"daemon.cli.browser_details",
 	),
 	(
 		"plugin",
-		"\
-`tern plugin` manages the plugins in the plugins directory (`tern plugin
-dir`). list shows the \
-		 running daemon's plugins, else the directory's.
-install copies a package there: SRC is an https://, \
-		 http://, git@ or
-ssh:// URL or github.com/OWNER/REPO[/PATH] (cloned with git; the package
-is directory \
-		 PATH of the clone, and the commit installed is printed and
-recorded in the copy; plain http:// \
-		 warns), else a directory (a leading
-~ is the home directory); --force replaces an installed copy,
-never a linked one. link uses a package where it is (a <id>.path file
-names it). Each change reloads the daemon's plugins; reload does so alone
-and exits 1 when a plugin fails or the directory has problems. --window
-KEY picks the window whose daemon list and reload ask; --json prints
-what a verb found or did as JSON.",
+		"daemon.cli.plugin_details",
 	),
 	(
 		"reopen",
-		"\
-`tern reopen KEY` opens the window of key KEY (\"\" is the first window's)
-again, in place: its sessions, tabs and programs as the session daemon
-keeps them while no window shows them, as the tray's Reopen Window does.
-Without KEY it reopens every window kept so; a window that shows KEY
-already comes to the front. `tern inspect --window KEY` shows what a key
-holds. With no Tern window open it starts Tern first.
---json: reopened (the keys), started.",
+		"daemon.cli.reopen_details",
 	),
 	(
 		"restart",
-		"\
-`tern restart` restarts Tern as it is installed now, leaving programs
-running in the session daemon. If more than eight windows would reopen,
-only the first opens; use `tern reopen KEY` for the others.
-A window that hangs, still open 10
-seconds later, is closed and counted apart (--json: relaunched, failed);
-start Tern to open it again. When a build was installed over the one the
-daemon started from (an update, a reinstall), the daemon then becomes it
-in place and every program keeps running (on Windows it keeps its build).
-With no Tern running it does nothing.",
+		"daemon.cli.restart_details",
 	),
 ];
 
@@ -308,12 +243,7 @@ With no Tern running it does nothing.",
 /// names instead of a syntax.
 fn usage(name: &str) -> String {
 	if name == "debug" {
-		return String::from(
-			"tern debug crash-pane\n\nCrashes this pane's surface view through its normal panic \
-			 boundary. Panes without a screen surface mount a full-pane view first. Reload restores \
-			 the view; the crashed page also offers a dino runner.\n\nDeveloper scenario: crash-pane \
-			 [PANE] (focused pane by default).",
-		);
+		return stencil_i18n::tr!("daemon.cli.debug_crash_pane_crashes_pane_s").into_owned();
 	}
 	let lines: Vec<&str> = SYNTAX
 		.iter()
@@ -321,33 +251,45 @@ fn usage(name: &str) -> String {
 		.map(|(_, l)| *l)
 		.collect();
 	let mut text = if lines.is_empty() {
-		format!("tern COMMAND, a COMMAND of {}", COMMANDS.join(", "))
+		stencil_i18n::tr!(
+			"daemon.cli.command_command",
+			value_1 = stencil_i18n::Arg::display(&COMMANDS.join(", ")),
+		)
 	} else {
-		lines.join("\n")
+		SYNTAX
+			.iter()
+			.zip(SYNTAX_DESCRIPTIONS)
+			.filter(|((command, _), _)| *command == name)
+			.map(|((_, syntax), key)| match key {
+				Some(key) => format!("{syntax}{}", crate::i18n::t(key)),
+				None => (*syntax).to_owned(),
+			})
+			.collect::<Vec<_>>()
+			.join("\n")
 	};
 	if lines.iter().any(|l| l.contains("LAUNCH")) {
 		text.push_str("\n\n");
-		text.push_str(LAUNCH_NOTE);
+		text.push_str(&launch_note());
 	}
 	if lines
 		.iter()
 		.any(|l| l.contains("BLOCK") || l.contains("SESSION"))
 	{
 		text.push_str("\n\n");
-		text.push_str(BLOCK_NOTE);
+		text.push_str(&block_note());
 	}
 	if let Some((_, details)) = DETAILS.iter().find(|(n, _)| *n == name) {
 		text.push_str("\n\n");
-		text.push_str(details);
+		text.push_str(&crate::i18n::tf(details, &[]));
 	}
 	// The plugins directory, restarts and the quick terminal are the
 	// machine's, not a window's, and reopen names its windows itself;
 	// transfers go to the window showing the pane.
 	if !matches!(name, "plugin" | "restart" | "reopen" | "quick" | "download" | "upload") {
 		text.push_str("\n\n");
-		text.push_str(WINDOW_NOTE);
+		text.push_str(&window_note());
 	}
-	text.push_str("\n\n`tern help` lists every command; `tern COMMAND --help` shows one.");
+	text.push_str(&stencil_i18n::tr!("daemon.cli.help_footer"));
 	text
 }
 
@@ -397,11 +339,20 @@ fn finish(name: &str, outcome: Result<ExitCode, Fail>) -> ExitCode {
 	match outcome {
 		Ok(code) => code,
 		Err(Fail::Usage(why)) => {
-			stencil_trace::errln!("tern {name}: {why}\n\n{}", usage(name));
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.cli.message_2",
+				name = stencil_i18n::Arg::display(&name),
+				why = stencil_i18n::Arg::display(&why),
+				usage = stencil_i18n::Arg::display(&usage(name)),
+			));
 			ExitCode::from(2)
 		},
 		Err(Fail::Io(error)) => {
-			stencil_trace::errln!("tern {name}: {error}");
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.cli.message_3",
+				name = stencil_i18n::Arg::display(&name),
+				error = stencil_i18n::Arg::display(&error),
+			));
 			ExitCode::from(if error.kind() == io::ErrorKind::TimedOut {
 				124
 			} else {
@@ -453,7 +404,10 @@ impl Args {
 			} else if let Some((name, value)) = arg.split_once('=') {
 				args.flags.push((name.to_owned(), Some(value.to_owned())));
 			} else if VALUED.contains(&arg.as_str()) {
-				let value = raw.next().ok_or_else(|| format!("{arg} takes a value"))?;
+				let value = raw.next().ok_or_else(|| stencil_i18n::tr!(
+					"daemon.cli.takes_value",
+					arg = stencil_i18n::Arg::display(&arg),
+				))?;
 				args.flags.push((arg, Some(value)));
 			} else {
 				args.flags.push((arg, None));
@@ -470,7 +424,10 @@ impl Args {
 			.find(|(name, _)| {
 				name != "--json" && name != "--window" && !allowed.contains(&name.as_str())
 			})
-			.map_or(Ok(()), |(name, _)| Err(Fail::Usage(format!("unknown flag {name}"))))
+			.map_or(Ok(()), |(name, _)| Err(Fail::Usage(stencil_i18n::tr!(
+				"daemon.cli.unknown_flag",
+				name = stencil_i18n::Arg::display(&name),
+			))))
 	}
 
 	/// The window key to work on: `--window`, else the [`script::window`]
@@ -560,7 +517,10 @@ impl Args {
 				s.parse::<f64>()
 					.ok()
 					.and_then(|secs| Duration::try_from_secs_f64(secs).ok())
-					.ok_or_else(|| Fail::Usage(format!("--timeout takes seconds, not {s}")))
+					.ok_or_else(|| Fail::Usage(stencil_i18n::tr!(
+						"daemon.cli.timeout_takes_seconds",
+						s = stencil_i18n::Arg::display(&s),
+					)))
 			})
 			.transpose()
 	}
@@ -584,7 +544,9 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 	match (name, words.as_slice()) {
 		("debug", ["crash-pane"]) => {
 			if !args.flags.is_empty() || !args.command.is_empty() {
-				return Err(Fail::Usage(String::from("crash-pane takes no flags or arguments")));
+				return Err(Fail::Usage(stencil_i18n::tr!(
+					"daemon.cli.crash_pane_takes_no_flags_arguments",
+				).into_owned()));
 			}
 			open::crash_pane()?;
 			Ok(ExitCode::SUCCESS)
@@ -631,7 +593,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let axis = match *dir {
 				"right" => Axis::Row,
 				"down" => Axis::Column,
-				_ => return Err(Fail::Usage(format!("split goes right or down, not {dir}"))),
+				_ => return Err(Fail::Usage(stencil_i18n::tr!(
+					"daemon.cli.split_goes_right_down",
+					dir = stencil_i18n::Arg::display(&dir),
+				))),
 			};
 			let mut script = args.script()?;
 			let block = script.resolve(block)?;
@@ -643,7 +608,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&[])?;
 			let command = args.text(1);
 			if command.is_empty() {
-				return Err(Fail::Usage(String::from("run takes a command")));
+				return Err(Fail::Usage(stencil_i18n::tr!("daemon.cli.run_takes_command").into_owned()));
 			}
 			let script = args.script()?;
 			let block = script.resolve(block)?;
@@ -658,7 +623,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let to = match to {
 				["tab", n] => Move::Tab(
 					n.parse()
-						.map_err(|_| Fail::Usage(format!("no tab number {n}")))?,
+						.map_err(|_| Fail::Usage(stencil_i18n::tr!(
+							"daemon.cli.no_tab_number",
+							n = stencil_i18n::Arg::display(&n),
+						)))?,
 				),
 				["new-tab"] => Move::NewTab,
 				["window", key] => {
@@ -672,13 +640,18 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 						"right-of" => Dir::Right,
 						_ => {
 							let why =
-								format!("a block goes below, above, left-of or right-of, not {side}");
+								stencil_i18n::tr!(
+									"daemon.cli.block_goes_below_above_left_right",
+									side = stencil_i18n::Arg::display(&side),
+								);
 							return Err(Fail::Usage(why));
 						},
 					};
 					Move::Beside(dir, script.resolve_near(target, Some(pane))?)
 				},
-				_ => return Err(Fail::Usage(String::from("move takes where the block goes"))),
+				_ => return Err(Fail::Usage(stencil_i18n::tr!(
+					"daemon.cli.move_takes_where_block_goes",
+				).into_owned())),
 			};
 			script.move_block(pane, to)?;
 			done(json, "block", pane)?;
@@ -689,7 +662,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let corner = args
 				.value("--corner")
 				.map(|c| {
-					let why = || Fail::Usage(format!("a corner is tl, tr, bl or br, not {c}"));
+					let why = || Fail::Usage(stencil_i18n::tr!(
+						"daemon.cli.corner_tl_tr_bl_br",
+						c = stencil_i18n::Arg::display(&c),
+					));
 					Corner::parse(c).ok_or_else(why)
 				})
 				.transpose()?;
@@ -713,7 +689,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 					"up" => Ok(Dir::Up),
 					"down" => Ok(Dir::Down),
 					_ => {
-						let why = format!("a block docks left, right, up or down, not {side}");
+						let why = stencil_i18n::tr!(
+							"daemon.cli.block_docks_left_right_up_down",
+							side = stencil_i18n::Arg::display(&side),
+						);
 						Err(Fail::Usage(why))
 					},
 				})
@@ -807,7 +786,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let on = match *on {
 				"on" => true,
 				"off" => false,
-				_ => return Err(Fail::Usage(format!("keep-open is on or off, not {on}"))),
+				_ => return Err(Fail::Usage(stencil_i18n::tr!(
+					"daemon.cli.keep_open_off",
+					on = stencil_i18n::Arg::display(&on),
+				))),
 			};
 			let script = args.script()?;
 			let block = script.resolve(block)?;
@@ -852,11 +834,16 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				(Some("right"), false, false) => Place::Right,
 				(Some("down"), false, false) => Place::Down,
 				(Some(dir), false, false) => {
-					return Err(Fail::Usage(format!("split goes right or down, not {dir}")));
+					return Err(Fail::Usage(stencil_i18n::tr!(
+						"daemon.cli.split_goes_right_down",
+						dir = stencil_i18n::Arg::display(&dir),
+					)));
 				},
 				(None, true, false) => Place::Tab,
 				(None, false, true) => Place::Preview,
-				_ => return Err(Fail::Usage(String::from("pick one of --split, --tab and --preview"))),
+				_ => return Err(Fail::Usage(stencil_i18n::tr!(
+					"daemon.cli.pick_one_split_tab_preview",
+				).into_owned())),
 			};
 			let cwd = std::env::current_dir()?;
 			let files: Vec<Target> = args
@@ -866,7 +853,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				.map(|word| Target::parse(word, &cwd))
 				.collect();
 			if files.is_empty() {
-				return Err(Fail::Usage(String::from("open takes a file")));
+				return Err(Fail::Usage(stencil_i18n::tr!("daemon.cli.open_takes_file").into_owned()));
 			}
 			args.check_window()?;
 			let opened = open::open(&files, place, args.has("--wait"), args.value("--window"))?;
@@ -894,10 +881,15 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				(Some("right"), false) => Place::Right,
 				(Some("down"), false) => Place::Down,
 				(Some(dir), false) => {
-					return Err(Fail::Usage(format!("split goes right or down, not {dir}")));
+					return Err(Fail::Usage(stencil_i18n::tr!(
+						"daemon.cli.split_goes_right_down",
+						dir = stencil_i18n::Arg::display(&dir),
+					)));
 				},
 				(None, true) => Place::Tab,
-				_ => return Err(Fail::Usage(String::from("pick one of --split and --tab"))),
+				_ => return Err(Fail::Usage(stencil_i18n::tr!(
+					"daemon.cli.pick_one_split_tab",
+				).into_owned())),
 			};
 			let cwd = std::env::current_dir()?;
 			let absolute = |p: &str| {
@@ -907,11 +899,13 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let path = match (words, args.value("--project")) {
 				([path], None) => absolute(path),
 				([], Some(project)) => absolute(project),
-				([], None) => return Err(Fail::Usage(String::from("db takes a database file"))),
+				([], None) => return Err(Fail::Usage(stencil_i18n::tr!(
+					"daemon.cli.db_takes_database_file",
+				).into_owned())),
 				_ => {
-					return Err(Fail::Usage(String::from(
-						"db takes one database file, or --project FILE",
-					)));
+					return Err(Fail::Usage(stencil_i18n::tr!(
+						"daemon.cli.db_takes_one_database_file_project",
+					).into_owned()));
 				},
 			};
 			let files =
@@ -936,7 +930,9 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		("capture", [block]) => {
 			args.allow(&["--html", "--ansi", "--scrollback", "--surfaces"])?;
 			let format = match (args.has("--html"), args.has("--ansi")) {
-				(true, true) => return Err(Fail::Usage(String::from("pick --html or --ansi"))),
+				(true, true) => return Err(Fail::Usage(stencil_i18n::tr!(
+					"daemon.cli.pick_html_ansi",
+				).into_owned())),
 				(true, false) => CaptureFormat::Html,
 				(false, true) => CaptureFormat::Ansi,
 				(false, false) => CaptureFormat::Text,
@@ -972,7 +968,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				Some(names) => names.split(',').try_fold(Events::NONE, |set, name| {
 					Events::named(name.trim())
 						.map(|kind| set.with(kind))
-						.ok_or_else(|| Fail::Usage(format!("no event is called {name}")))
+						.ok_or_else(|| Fail::Usage(stencil_i18n::tr!(
+							"daemon.cli.no_event_called",
+							name = stencil_i18n::Arg::display(&name),
+						)))
 				})?,
 				None => Events::ALL,
 			};
@@ -989,10 +988,9 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 					return Ok(ExitCode::SUCCESS);
 				}
 			}
-			Err(Fail::Io(io::Error::new(
-				io::ErrorKind::ConnectionAborted,
-				"the session daemon stopped",
-			)))
+			Err(Fail::Io(io::Error::new(io::ErrorKind::ConnectionAborted, stencil_i18n::tr!(
+				"daemon.cli.session_stopped",
+			).into_owned())))
 		},
 		("restart", []) => {
 			args.allow(&[])?;
@@ -1032,7 +1030,9 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				.map(|word| remote(&cwd, word))
 				.collect::<Result<Vec<_>, _>>()?;
 			if files.is_empty() {
-				return Err(Fail::Usage(String::from("download takes a file or folder")));
+				return Err(Fail::Usage(stencil_i18n::tr!(
+					"daemon.cli.download_takes_file_folder",
+				).into_owned()));
 			}
 			let paths = open::transfer(open::Transfer::Download { files })?;
 			transferred(&paths, json)
@@ -1044,7 +1044,10 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			let dir = dunce::canonicalize(&dir)
 				.map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", dir.display())))?;
 			if !dir.is_dir() {
-				return Err(Fail::Usage(format!("{} is not a folder", dir.display())));
+				return Err(Fail::Usage(stencil_i18n::tr!(
+					"daemon.cli.folder",
+					dir = stencil_i18n::Arg::display(&dir.display()),
+				)));
 			}
 			let dir = dir.to_string_lossy().into_owned();
 			let paths = open::transfer(open::Transfer::Upload { dir })?;
@@ -1095,7 +1098,11 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			args.allow(&["--force"])?;
 			let added = plugin::install(source, args.has("--force"))?;
 			if let Some(warning) = &added.warning {
-				stencil_trace::errln!("tern {name}: warning: {warning}");
+				stencil_trace::errln!("{}", stencil_i18n::tr!(
+					"daemon.cli.warning",
+					name = stencil_i18n::Arg::display(&name),
+					warning = stencil_i18n::Arg::display(&warning),
+				));
 			}
 			if json {
 				print_json(&added)?;
@@ -1104,11 +1111,12 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 					.commit
 					.as_deref()
 					.map_or_default(|c| format!(" ({})", crate::short_commit(c)));
-				out(&format!(
-					"installed {} {}{commit} → {}",
-					added.id,
-					added.version,
-					added.dir.display()
+				out(&stencil_i18n::tr!(
+					"daemon.cli.installed",
+					id = stencil_i18n::Arg::display(&added.id),
+					version = stencil_i18n::Arg::display(&added.version),
+					commit = stencil_i18n::Arg::display(&commit),
+					dir = stencil_i18n::Arg::display(&added.dir.display()),
 				));
 			}
 			reloaded(&args.window(), json);
@@ -1120,7 +1128,11 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			if json {
 				print_json(&serde_json::json!({ "removed": dir }))?;
 			} else {
-				out(&format!("removed {id} ({})", dir.display()));
+				out(&stencil_i18n::tr!(
+					"daemon.cli.removed",
+					id = stencil_i18n::Arg::display(&id),
+					dir = stencil_i18n::Arg::display(&dir.display()),
+				));
 			}
 			reloaded(&args.window(), json);
 			Ok(ExitCode::SUCCESS)
@@ -1131,7 +1143,12 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			if json {
 				print_json(&added)?;
 			} else {
-				out(&format!("linked {} {} → {}", added.id, added.version, added.dir.display()));
+				out(&stencil_i18n::tr!(
+					"daemon.cli.linked",
+					id = stencil_i18n::Arg::display(&added.id),
+					version = stencil_i18n::Arg::display(&added.version),
+					dir = stencil_i18n::Arg::display(&added.dir.display()),
+				));
 			}
 			reloaded(&args.window(), json);
 			Ok(ExitCode::SUCCESS)
@@ -1142,7 +1159,11 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			if json {
 				print_json(&serde_json::json!({ "removed": file }))?;
 			} else {
-				out(&format!("unlinked {id} ({})", file.display()));
+				out(&stencil_i18n::tr!(
+					"daemon.cli.unlinked",
+					id = stencil_i18n::Arg::display(&id),
+					file = stencil_i18n::Arg::display(&file.display()),
+				));
 			}
 			reloaded(&args.window(), json);
 			Ok(ExitCode::SUCCESS)
@@ -1153,14 +1174,20 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 			if json {
 				print_json(&serde_json::json!({ "file": file }))?;
 			} else {
-				out(&format!("wrote {}", file.display()));
+				out(&stencil_i18n::tr!(
+					"daemon.cli.wrote",
+					file = stencil_i18n::Arg::display(&file.display()),
+				));
 			}
 			Ok(ExitCode::SUCCESS)
 		},
 		_ => Err(Fail::Usage(if handles(name) {
-			format!("{name} takes other arguments")
+			stencil_i18n::tr!(
+				"daemon.cli.takes_other_arguments",
+				name = stencil_i18n::Arg::display(&name),
+			)
 		} else {
-			format!("no command {name}")
+			stencil_i18n::tr!("daemon.cli.no_command", name = stencil_i18n::Arg::display(&name))
 		})),
 	}
 }
@@ -1181,7 +1208,10 @@ fn reloaded(window: &str, json: bool) {
 /// What `--until` names: `exit`, `prompt` or `idle=MS`.
 fn until(word: &str) -> Result<Until, Fail> {
 	wire::until_named(word)
-		.ok_or_else(|| Fail::Usage(format!("--until is exit, prompt or idle=MS, not {word}")))
+		.ok_or_else(|| Fail::Usage(stencil_i18n::tr!(
+			"daemon.cli.until_exit_prompt_idle_ms",
+			word = stencil_i18n::Arg::display(&word),
+		)))
 }
 
 /// A mouse request's action, button, cell and modifiers.
@@ -1192,20 +1222,32 @@ type MouseArgs = (MouseAction, Option<MouseButton>, (u16, u16), Mods);
 /// (default none), with `--mods`.
 fn mouse(args: &Args, action: &str, (col, row): (&str, &str)) -> Result<MouseArgs, Fail> {
 	let action = wire::mouse_action_named(action)
-		.ok_or_else(|| Fail::Usage(format!("a mouse can press, release or move, not {action}")))?;
+		.ok_or_else(|| Fail::Usage(stencil_i18n::tr!(
+			"daemon.cli.mouse_press_release_move",
+			action = stencil_i18n::Arg::display(&action),
+		)))?;
 	let button = match args.value("--button") {
 		None if action == MouseAction::Motion => None,
 		None => Some(MouseButton::Left),
 		Some(name) => Some(
 			wire::mouse_button_named(name)
-				.ok_or_else(|| Fail::Usage(format!("no mouse button {name}")))?,
+				.ok_or_else(|| Fail::Usage(stencil_i18n::tr!(
+					"daemon.cli.no_mouse_button",
+					name = stencil_i18n::Arg::display(&name),
+				)))?,
 		),
 	};
 	let mods = args.value("--mods").unwrap_or_default();
-	let mods = wire::parse_mods(mods).ok_or_else(|| Fail::Usage(format!("no modifiers {mods}")))?;
+	let mods = wire::parse_mods(mods).ok_or_else(|| Fail::Usage(stencil_i18n::tr!(
+		"daemon.cli.no_modifiers",
+		mods = stencil_i18n::Arg::display(&mods),
+	)))?;
 	let cell = |s: &str| {
 		s.parse::<u16>()
-			.map_err(|_| Fail::Usage(format!("no cell {s}")))
+			.map_err(|_| Fail::Usage(stencil_i18n::tr!(
+				"daemon.cli.no_cell",
+				s = stencil_i18n::Arg::display(&s),
+			)))
 	};
 	Ok((action, button, (cell(col)?, cell(row)?), mods))
 }
@@ -1218,7 +1260,9 @@ const RESTARTED: Duration = Duration::from_secs(10);
 /// ([`Client::restart`]) and says what restarted, or that no Tern runs.
 fn restart(json: bool) -> Result<ExitCode, Fail> {
 	let socket = script::socket().ok_or_else(|| {
-		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+		io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
+			"daemon.cli.no_directory_s_socket",
+		).into_owned())
 	})?;
 	let (client, welcome) = match Client::connect_as(&socket, ClientKind::Cli, "") {
 		Ok(connected) => connected,
@@ -1228,18 +1272,16 @@ fn restart(json: bool) -> Result<ExitCode, Fail> {
 			if json {
 				print_json(&serde_json::json!({ "running": false }))?;
 			} else {
-				out("Tern isn't running");
+				out(&stencil_i18n::tr!("daemon.cli.isn_running"));
 			}
 			return Ok(ExitCode::SUCCESS);
 		},
 		Err(error) => return Err(error.into()),
 	};
 	if welcome.version < wire::RESTART_LEVEL {
-		return Err(Fail::Io(io::Error::new(
-			io::ErrorKind::Unsupported,
-			"the session daemon predates `tern restart`: run Restart session daemon from Tern's \
-			 palette first",
-		)));
+		return Err(Fail::Io(io::Error::new(io::ErrorKind::Unsupported, stencil_i18n::tr!(
+			"daemon.cli.session_predates_restart_run_restart_session",
+		).into_owned())));
 	}
 	// An older daemon answers at once, with how many windows it told.
 	let counts = welcome.version >= wire::RELAUNCHED_LEVEL;
@@ -1263,39 +1305,27 @@ fn restart(json: bool) -> Result<ExitCode, Fail> {
 		}))?;
 		return Ok(ExitCode::SUCCESS);
 	}
-	let count = |n: u32| {
-		if n == 1 {
-			String::from("1 window")
-		} else {
-			format!("{n} windows")
-		}
-	};
 	let mut said = Vec::new();
 	if told == 0 {
-		said.push(String::from("no window to restart"));
+		said.push(stencil_i18n::tr!("daemon.cli.no_window_restart").into_owned());
 	} else if !counts {
-		said.push(format!("restarting {}", count(told)));
+		said.push(stencil_i18n::tr!("daemon.cli.restart_pending", count = told));
 	} else {
 		if windows > 0 {
-			said.push(format!("restarted {}", count(windows)));
+			said.push(stencil_i18n::tr!("daemon.cli.restart_done", count = windows));
 		}
 		if failed > 0 {
-			let (were, them) = if failed == 1 {
-				("was", "it")
-			} else {
-				("were", "them")
-			};
-			said.push(format!(
-				"{} didn't respond and {were} closed: start Tern to open {them} again",
-				count(failed)
-			));
+			said.push(stencil_i18n::tr!("daemon.cli.restart_unresponsive", count = failed));
 		}
 	}
 	said.push(match kept {
 		None => {
-			String::from("the session daemon runs the build installed now, every program kept running")
+			stencil_i18n::tr!("daemon.cli.session_runs_build_installed_now_every").into_owned()
 		},
-		Some(why) => format!("the session daemon kept its build: {why}"),
+		Some(why) => stencil_i18n::tr!(
+			"daemon.cli.session_kept_build",
+			why = stencil_i18n::Arg::display(&why),
+		),
 	});
 	out(&said.join("; "));
 	Ok(ExitCode::SUCCESS)
@@ -1307,18 +1337,18 @@ fn restart(json: bool) -> Result<ExitCode, Fail> {
 /// ([`crate::record`]), and says where it goes.
 fn record(args: &Args, dir: Option<&Path>, stop: bool) -> Result<ExitCode, Fail> {
 	let socket = script::socket().ok_or_else(|| {
-		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+		io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
+			"daemon.cli.no_directory_s_socket",
+		).into_owned())
 	})?;
 	let key = args
 		.value("--window")
 		.map_or_else(script::window, str::to_owned);
 	let (client, welcome) = Client::connect_as(&socket, ClientKind::Cli, &key)?;
 	if welcome.version < wire::CONTROL_LEVEL {
-		return Err(Fail::Io(io::Error::new(
-			io::ErrorKind::Unsupported,
-			"the session daemon predates `tern record`: run Restart session daemon from Tern's \
-			 palette first",
-		)));
+		return Err(Fail::Io(io::Error::new(io::ErrorKind::Unsupported, stencil_i18n::tr!(
+			"daemon.cli.session_predates_record_run_restart_session",
+		).into_owned())));
 	}
 	// Each answer is the control protocol's JSON: `ok`, else its `error`.
 	let ask = |line: &str| -> Result<serde_json::Value, Fail> {
@@ -1339,7 +1369,10 @@ fn record(args: &Args, dir: Option<&Path>, stop: bool) -> Result<ExitCode, Fail>
 		if args.has("--json") {
 			print_json(&serde_json::json!({ "dir": dir }))?;
 		} else {
-			out(&format!("recorded into {dir}"));
+			out(&stencil_i18n::tr!(
+				"daemon.cli.recorded_into",
+				dir = stencil_i18n::Arg::display(&dir),
+			));
 		}
 		return Ok(ExitCode::SUCCESS);
 	}
@@ -1355,7 +1388,10 @@ fn record(args: &Args, dir: Option<&Path>, stop: bool) -> Result<ExitCode, Fail>
 	if args.has("--json") {
 		print_json(&serde_json::json!({ "dir": dir }))?;
 	} else {
-		out(&format!("recording into {dir}; `tern record stop` ends it"));
+		out(&stencil_i18n::tr!(
+			"daemon.cli.recording_into_record_stop_ends",
+			dir = stencil_i18n::Arg::display(&dir),
+		));
 	}
 	Ok(ExitCode::SUCCESS)
 }
@@ -1373,35 +1409,33 @@ const SUMMARY_WAIT: Duration = Duration::from_secs(10);
 /// starts Tern ([`launched`]) and sends the requested keys to it.
 fn reopen(keys: Vec<String>, json: bool) -> Result<ExitCode, Fail> {
 	let socket = script::socket().ok_or_else(|| {
-		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+		io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
+			"daemon.cli.no_directory_s_socket",
+		).into_owned())
 	})?;
 	let (client, welcome) = match Client::connect_as(&socket, ClientKind::Cli, "") {
 		Ok(connected) => connected,
 		Err(error)
 			if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) =>
 		{
-			return Err(Fail::Io(io::Error::new(
-				io::ErrorKind::NotFound,
-				"Tern isn't running: the session daemon keeps no window's sessions",
-			)));
+			return Err(Fail::Io(io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
+				"daemon.cli.isn_running_session_keeps_no_window",
+			).into_owned())));
 		},
 		Err(error) => return Err(error.into()),
 	};
 	if welcome.version < wire::TRAY_LEVEL {
-		return Err(Fail::Io(io::Error::new(
-			io::ErrorKind::Unsupported,
-			"the session daemon predates `tern reopen`: run Restart session daemon from Tern's \
-			 palette first",
-		)));
+		return Err(Fail::Io(io::Error::new(io::ErrorKind::Unsupported, stencil_i18n::tr!(
+			"daemon.cli.session_predates_reopen_run_restart_session",
+		).into_owned())));
 	}
 	let summary = client
 		.attend()
 		.and_then(|feed| feed.recv_timeout(SUMMARY_WAIT))
 		.ok_or_else(|| {
-			io::Error::new(
-				io::ErrorKind::TimedOut,
-				"the session daemon did not say which windows it keeps",
-			)
+			io::Error::new(io::ErrorKind::TimedOut, stencil_i18n::tr!(
+				"daemon.cli.session_did_say_which_windows_keeps",
+			).into_owned())
 		})?;
 	let held = |key: &String| summary.kept.contains(key) || summary.attached.contains(key);
 	let mut wanted = if keys.is_empty() {
@@ -1423,9 +1457,10 @@ fn reopen(keys: Vec<String>, json: bool) -> Result<ExitCode, Fail> {
 		known.dedup();
 		return Err(Fail::Io(io::Error::new(
 			io::ErrorKind::NotFound,
-			format!(
-				"no window of key {unknown:?}: the session daemon keeps windows {}",
-				known.join(", ")
+			stencil_i18n::tr!(
+				"daemon.cli.no_window_key_session_keeps_windows",
+				unknown = format!("{:?}", unknown),
+				known = stencil_i18n::Arg::display(&known.join(", ")),
 			),
 		)));
 	}
@@ -1439,9 +1474,9 @@ fn reopen(keys: Vec<String>, json: bool) -> Result<ExitCode, Fail> {
 		if !show(&client)? {
 			if started {
 				return Err(
-					io::Error::other(
-						"the Tern window closed before it could reopen the requested windows",
-					)
+					io::Error::other(stencil_i18n::tr!(
+						"daemon.cli.window_closed_before_reopen_requested_windows",
+					).into_owned())
 					.into(),
 				);
 			}
@@ -1457,18 +1492,24 @@ fn reopen(keys: Vec<String>, json: bool) -> Result<ExitCode, Fail> {
 		.iter()
 		.map(|key| {
 			if key.is_empty() {
-				String::from("window 1")
+				stencil_i18n::tr!("daemon.cli.window_1").into_owned()
 			} else {
-				format!("window {key}")
+				stencil_i18n::tr!("daemon.cli.window_2", key = stencil_i18n::Arg::display(&key))
 			}
 		})
 		.collect();
 	if names.is_empty() {
-		out("every window whose sessions Tern keeps is open");
+		out(&stencil_i18n::tr!("daemon.cli.every_window_whose_sessions_keeps_open"));
 	} else if started {
-		out(&format!("started Tern, which reopens {}", names.join(", ")));
+		out(&stencil_i18n::tr!(
+			"daemon.cli.started_which_reopens",
+			names = stencil_i18n::Arg::display(&names.join(", ")),
+		));
 	} else {
-		out(&format!("reopening {}", names.join(", ")));
+		out(&stencil_i18n::tr!(
+			"daemon.cli.reopening",
+			names = stencil_i18n::Arg::display(&names.join(", ")),
+		));
 	}
 	Ok(ExitCode::SUCCESS)
 }
@@ -1479,17 +1520,17 @@ fn reopen(keys: Vec<String>, json: bool) -> Result<ExitCode, Fail> {
 /// attaches (within [`crate::tray::LAUNCH_WAIT`]).
 fn quick() -> Result<ExitCode, Fail> {
 	let socket = script::socket().ok_or_else(|| {
-		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+		io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
+			"daemon.cli.no_directory_s_socket",
+		).into_owned())
 	})?;
 	let asked = |client: &Client| client.show(wire::Show::Quick).map_err(io::Error::other);
 	match Client::connect_as(&socket, ClientKind::Cli, "") {
 		Ok((client, welcome)) => {
 			if welcome.version < wire::QUICK_LEVEL {
-				return Err(Fail::Io(io::Error::new(
-					io::ErrorKind::Unsupported,
-					"the session daemon predates `tern quick`: run Restart session daemon from Tern's \
-					 palette first",
-				)));
+				return Err(Fail::Io(io::Error::new(io::ErrorKind::Unsupported, stencil_i18n::tr!(
+					"daemon.cli.session_predates_quick_run_restart_session",
+				).into_owned())));
 			}
 			if asked(&client)? {
 				return Ok(ExitCode::SUCCESS);
@@ -1526,7 +1567,9 @@ fn launched(socket: &Path, asked: impl Fn(&Client) -> io::Result<bool>) -> Resul
 		}
 		std::thread::sleep(Duration::from_millis(50));
 	}
-	Err(Fail::Io(io::Error::new(io::ErrorKind::TimedOut, "no Tern window attached in time")))
+	Err(Fail::Io(io::Error::new(io::ErrorKind::TimedOut, stencil_i18n::tr!(
+		"daemon.cli.no_window_attached_time",
+	).into_owned())))
 }
 
 /// Without a tray's launcher, `tern quick` with no window to ask only
@@ -1536,7 +1579,9 @@ fn launched(
 	_socket: &Path,
 	_asked: impl Fn(&Client) -> io::Result<bool>,
 ) -> Result<ExitCode, Fail> {
-	Err(Fail::Io(io::Error::new(io::ErrorKind::NotFound, "Tern isn't running")))
+	Err(Fail::Io(io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
+		"daemon.cli.isn_running",
+	).into_owned())))
 }
 
 /// `tern daemon stop`: stops the session daemon on `socket` for its user
@@ -1560,7 +1605,7 @@ fn stop_daemon(socket: &Path) -> Result<ExitCode, Fail> {
 		Err(error)
 			if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) =>
 		{
-			out("No session daemon is running");
+			out(&stencil_i18n::tr!("daemon.cli.no_session_running"));
 			return Ok(ExitCode::SUCCESS);
 		},
 		Err(error) => return Err(error.into()),
@@ -1569,7 +1614,9 @@ fn stop_daemon(socket: &Path) -> Result<ExitCode, Fail> {
 		wire::Stop::Stopping { programs, working } => out(&stops(programs, working)),
 		// A confirmed request is never asked to confirm.
 		wire::Stop::Confirm { .. } => {
-			return Err(io::Error::other("the session daemon asked again whether to stop").into());
+			return Err(io::Error::other(stencil_i18n::tr!(
+				"daemon.cli.session_asked_again_whether_stop",
+			).into_owned()).into());
 		},
 		wire::Stop::Refused { reason } => return Err(io::Error::other(reason).into()),
 	}
@@ -1580,14 +1627,13 @@ fn stop_daemon(socket: &Path) -> Result<ExitCode, Fail> {
 /// What stopping a daemon with `running` programs, `working` of them
 /// agents mid-turn, ends: the line `tern daemon stop` prints.
 fn stops(running: u32, working: u32) -> String {
-	let counted = |n: u32, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
 	match (running, working) {
-		(0, _) => String::from("Stops the session daemon; no program is running."),
-		(_, 0) => format!("Stops {}.", counted(running, "program", "programs")),
-		_ => format!(
-			"Stops {}, {} mid-turn.",
-			counted(running, "program", "programs"),
-			counted(working, "agent", "agents")
+		(0, _) => stencil_i18n::tr!("daemon.cli.stops_session_no_program_running").into_owned(),
+		(_, 0) => stencil_i18n::tr!("daemon.cli.stop_programs", running = running),
+		_ => stencil_i18n::tr!(
+			"daemon.cli.stop_programs_and_agents",
+			running = running,
+			working = working,
 		),
 	}
 }
@@ -1603,7 +1649,10 @@ fn reconnect(socket: &Path) -> io::Result<()> {
 		match Client::connect_as(socket, ClientKind::Cli, "") {
 			Ok(_) => return Ok(()),
 			Err(error) if Instant::now() >= deadline => {
-				let why = format!("the session daemon did not come back: {error}");
+				let why = stencil_i18n::tr!(
+					"daemon.cli.session_did_come_back",
+					error = stencil_i18n::Arg::display(&error),
+				);
 				return Err(io::Error::new(error.kind(), why));
 			},
 			Err(_) => std::thread::sleep(Duration::from_millis(20)),
@@ -1694,22 +1743,32 @@ fn block_line(block: &Block, detail: bool) -> String {
 		write!(line, "  {}×{}", block.cols, block.rows).ok();
 	}
 	if let Some(pip) = &block.pip {
-		write!(line, "  pip {} over {}", pip.corner, pip.owner).ok();
+		write!(line, "{}", stencil_i18n::tr!(
+			"daemon.cli.pip",
+			corner = stencil_i18n::Arg::display(&pip.corner),
+			owner = stencil_i18n::Arg::display(&pip.owner),
+		)).ok();
 		if let Some(side) = pip.stashed {
-			write!(line, "  stashed {side}").ok();
+			write!(line, "{}", stencil_i18n::tr!(
+				"daemon.cli.stashed",
+				side = stencil_i18n::Arg::display(&side),
+			)).ok();
 		}
 	}
 	if block.focused {
-		line.push_str("  focused");
+		line.push_str(&stencil_i18n::tr!("daemon.cli.focused"));
 	}
 	if let Some(status) = block.exited {
-		write!(line, "  exited {status}").ok();
+		write!(line, "{}", stencil_i18n::tr!(
+			"daemon.cli.exited",
+			status = stencil_i18n::Arg::display(&status),
+		)).ok();
 	}
 	if block.keep_open {
-		line.push_str("  keep-open");
+		line.push_str(&stencil_i18n::tr!("daemon.cli.keep_open"));
 	}
 	if block.end_on_success {
-		line.push_str("  end-on-success");
+		line.push_str(&stencil_i18n::tr!("daemon.cli.end_success"));
 	}
 	if !block.live
 		&& block.browser.is_none()
@@ -1722,7 +1781,7 @@ fn block_line(block: &Block, detail: bool) -> String {
 		&& block.profile.is_none()
 		&& !block.chooser
 	{
-		line.push_str("  gone");
+		line.push_str(&stencil_i18n::tr!("daemon.cli.gone"));
 	}
 	line
 }
@@ -1732,22 +1791,34 @@ fn block_line(block: &Block, detail: bool) -> String {
 fn tree_text(tree: &Tree, detail: bool) -> String {
 	let mut lines = Vec::new();
 	for session in &tree.sessions {
-		let shown = if session.shown { " (shown)" } else { "" };
+		let shown = if session.shown { stencil_i18n::tr!(
+			"daemon.cli.shown",
+		) } else { std::borrow::Cow::Borrowed("") };
 		lines.push(format!("{}{shown}", session.name));
 		for tab in &session.tabs {
 			let name = tab.name.as_ref().map_or_default(|n| format!(" \"{n}\""));
-			let shown = if tab.shown { " (shown)" } else { "" };
-			let zoomed = if tab.zoomed { " (zoomed)" } else { "" };
-			lines.push(format!("  tab {}{name}{shown}{zoomed}", tab.number));
+			let shown = if tab.shown { stencil_i18n::tr!(
+				"daemon.cli.shown",
+			) } else { std::borrow::Cow::Borrowed("") };
+			let zoomed = if tab.zoomed { stencil_i18n::tr!(
+				"daemon.cli.zoomed",
+			) } else { std::borrow::Cow::Borrowed("") };
+			lines.push(stencil_i18n::tr!(
+				"daemon.cli.tab",
+				number = stencil_i18n::Arg::display(&tab.number),
+				name = stencil_i18n::Arg::display(&name),
+				shown = stencil_i18n::Arg::display(&shown),
+				zoomed = stencil_i18n::Arg::display(&zoomed),
+			));
 			lines.extend(tab.blocks.iter().map(|b| block_line(b, detail)));
 		}
 	}
 	if !tree.detached.is_empty() {
-		lines.push(String::from("in no tab"));
+		lines.push(stencil_i18n::tr!("daemon.cli.no_tab").into_owned());
 		lines.extend(tree.detached.iter().map(|b| block_line(b, detail)));
 	}
 	if lines.is_empty() {
-		lines.push(String::from("no sessions"));
+		lines.push(stencil_i18n::tr!("daemon.cli.no_sessions").into_owned());
 	}
 	lines.join("\n")
 }
@@ -1758,26 +1829,41 @@ fn inspection_text(inspection: &Inspection) -> String {
 		.duration_since(SystemTime::UNIX_EPOCH)
 		.map_or_default(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
 	let mut text = tree_text(&inspection.tree, true);
-	text.push_str("\nclients");
+	text.push_str(&stencil_i18n::tr!("daemon.cli.clients"));
 	for client in &inspection.clients {
 		let kind = match client.kind {
-			ClientKind::Window => "window",
-			ClientKind::Cli => "script",
-			ClientKind::Remote => "remote",
-			ClientKind::Tray => "tray",
+			ClientKind::Window => stencil_i18n::tr!("daemon.cli.window"),
+			ClientKind::Cli => stencil_i18n::tr!("daemon.cli.script"),
+			ClientKind::Remote => stencil_i18n::tr!("daemon.cli.message"),
+			ClientKind::Tray => stencil_i18n::tr!("daemon.cli.tray"),
 		};
 		let secs = now.saturating_sub(client.since) / 1000;
 		let age = match secs {
-			0..60 => format!("{secs}s"),
-			60..3600 => format!("{}m{}s", secs / 60, secs % 60),
-			_ => format!("{}h{}m", secs / 3600, secs / 60 % 60),
+			0..60 => stencil_i18n::tr!("daemon.cli.s", secs = stencil_i18n::Arg::display(&secs)),
+			60..3600 => stencil_i18n::tr!(
+				"daemon.cli.ms",
+				value_1 = stencil_i18n::Arg::display(&(secs / 60)),
+				value_2 = stencil_i18n::Arg::display(&(secs % 60)),
+			),
+			_ => stencil_i18n::tr!(
+				"daemon.cli.hm",
+				value_1 = stencil_i18n::Arg::display(&(secs / 3600)),
+				value_2 = stencil_i18n::Arg::display(&(secs / 60 % 60)),
+			),
 		};
 		// The window key, as `--window` takes it.
 		let key = client
 			.window
 			.as_deref()
 			.map_or_default(|k| format!(" {}", script::spell_window(k)));
-		write!(text, "\n    {:>4}  {kind}{key}  {}  for {age}", client.conn, client.identity).ok();
+		write!(text, "{}", stencil_i18n::tr!(
+			"daemon.cli.message_4",
+			conn = format!("{:>4}", client.conn),
+			kind = stencil_i18n::Arg::display(&kind),
+			key = stencil_i18n::Arg::display(&key),
+			identity = stencil_i18n::Arg::display(&client.identity),
+			age = stencil_i18n::Arg::display(&age),
+		)).ok();
 	}
 	text
 }
@@ -1786,7 +1872,7 @@ fn inspection_text(inspection: &Inspection) -> String {
 fn process_text(process: &ProcessInfo) -> String {
 	let line = |label: &str, p: Option<&wire::Proc>| {
 		p.map_or_else(
-			|| format!("{label}  none"),
+			|| stencil_i18n::tr!("daemon.cli.none", label = stencil_i18n::Arg::display(&label)),
 			|p| {
 				let argv = if p.argv.is_empty() {
 					p.name.clone()
@@ -1803,8 +1889,8 @@ fn process_text(process: &ProcessInfo) -> String {
 	};
 	format!(
 		"{}\n{}",
-		line("program", process.child.as_ref()),
-		line("front  ", process.foreground.as_ref())
+		line(&stencil_i18n::tr!("daemon.cli.program"), process.child.as_ref()),
+		line(&stencil_i18n::tr!("daemon.cli.front"), process.foreground.as_ref())
 	)
 }
 
@@ -1826,6 +1912,13 @@ mod tests {
 		assert!(!send.contains("tern split") && !send.contains("LAUNCH is"));
 		assert!(usage("split").contains("LAUNCH is"));
 		assert!(usage("nope").starts_with("tern COMMAND, a COMMAND of ls, inspect"));
+	}
+
+	#[test]
+	fn i18n_browser_help_preserves_protocol_examples() {
+		let browser = usage("browser");
+		assert!(browser.contains(r#"{"error": {"kind", "message"}}"#));
+		assert!(!browser.contains("{{"));
 	}
 
 	#[test]

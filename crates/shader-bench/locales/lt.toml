@@ -1,0 +1,5 @@
+[cli]
+missing_or_unreadable_frame = "kadro nėra arba jo nepavyko nuskaityti"
+sizes_differ = "dydžiai nesutampa"
+unknown_flag = "nežinoma parinktis {flag}"
+usage = "Naudojimas: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

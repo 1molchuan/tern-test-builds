@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "ডায়াগনস্টিকস সেট আপ করা হয়নি (`stencil_trace::init`)"
+no_log_directory = "কোনো লগ ডিরেক্টরি নেই ({variable} সেট করুন)"
+already_recording = "ইতিমধ্যে {path}-এ রেকর্ডিং চলছে"
+finishing = "শেষ প্রোফাইলটি এখনও লেখা হচ্ছে"
+no_writer = "কোনো রাইটার থ্রেড নেই: {detail}"

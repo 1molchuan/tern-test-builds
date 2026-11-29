@@ -69,6 +69,7 @@
 //! [`Batch::repaint`]: stencil_canvas::editor::Batch::repaint
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_canvas::{
 	camera::{Camera, Frame},
 	doc::Doc,
@@ -128,23 +129,23 @@ const BADGE: f64 = 24.0;
 
 /// The bar's tools: tool, icon, name, key.
 const TOOLS: [(Tool, Icon, &str, char); 7] = [
-	(Tool::Select, Icon::Cursor, "Select", 'v'),
-	(Tool::Draw, Icon::Pen, "Pen", 'p'),
-	(Tool::Highlight, Icon::Highlighter, "Highlighter", 'h'),
-	(Tool::Arrow, Icon::ArrowDiag, "Arrow", 'a'),
-	(Tool::Geo(Form::Rect), Icon::Rect, "Rectangle", 'r'),
-	(Tool::Geo(Form::Ellipse), Icon::Ellipse, "Ellipse", 'o'),
-	(Tool::Text, Icon::Type, "Text", 't'),
+	(Tool::Select, Icon::Cursor, "stage.annotate.select", 'v'),
+	(Tool::Draw, Icon::Pen, "stage.annotate.pen", 'p'),
+	(Tool::Highlight, Icon::Highlighter, "stage.annotate.highlighter", 'h'),
+	(Tool::Arrow, Icon::ArrowDiag, "stage.annotate.arrow", 'a'),
+	(Tool::Geo(Form::Rect), Icon::Rect, "stage.annotate.rectangle", 'r'),
+	(Tool::Geo(Form::Ellipse), Icon::Ellipse, "stage.annotate.ellipse", 'o'),
+	(Tool::Text, Icon::Type, "stage.annotate.text", 't'),
 ];
 
 /// The bar's colors, keys 1–6: name, color.
 const COLORS: [(&str, Rgba8); 6] = [
-	("Red", Rgba8([255, 59, 48, 255])),
-	("Yellow", Rgba8([255, 204, 0, 255])),
-	("Green", Rgba8([52, 199, 89, 255])),
-	("Blue", Rgba8([10, 132, 255, 255])),
-	("Black", Rgba8([17, 17, 17, 255])),
-	("White", Rgba8([255, 255, 255, 255])),
+	("stage.annotate.red", Rgba8([255, 59, 48, 255])),
+	("stage.annotate.yellow", Rgba8([255, 204, 0, 255])),
+	("stage.annotate.green", Rgba8([52, 199, 89, 255])),
+	("stage.annotate.blue", Rgba8([10, 132, 255, 255])),
+	("stage.annotate.black", Rgba8([17, 17, 17, 255])),
+	("stage.annotate.white", Rgba8([255, 255, 255, 255])),
 ];
 
 /// The open annotator, if any.
@@ -282,8 +283,8 @@ pub fn open(app: &mut Tern, target: Target, bytes: &[u8], name: &str) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Can't annotate this image",
-			"Tern can't read its format",
+			&tr!("stage.annotate.can_t_annotate_this_image"),
+			&tr!("stage.annotate.tern_can_t_read_its_format"),
 		);
 		return;
 	};
@@ -303,12 +304,15 @@ pub fn open(app: &mut Tern, target: Target, bytes: &[u8], name: &str) {
 		ui.add_class(backdrop, "tn-an-layer");
 	}
 	let title = if name.is_empty() {
-		String::from("Annotate image")
+		tr!("stage.annotate.annotate_image").into_owned()
 	} else {
-		format!("Annotate {name}")
+		tr!("stage.annotate.annotate", name = AsRef::<str>::as_ref(&name))
 	};
 	let done_title =
-		format!("Attach the annotated image  {}", super::keymap::chord_label("cmd+enter"));
+		tr!(
+			"stage.annotate.attach_the_annotated_image",
+			shortcut = super::keymap::chord_label("cmd+enter"),
+		);
 	let r = ui!(ui, layer.root =>
 		<div class="tn-an" role="dialog" aria-label={title} data-theme="dark" tabindex="-1"
 			on:keydown={key}>
@@ -316,43 +320,47 @@ pub fn open(app: &mut Tern, target: Target, bytes: &[u8], name: &str) {
 				<div class="tn-an-edge"/>
 			</div>
 			<div ref=top class="tn-an-top">
-				<div ref=bar class="tn-an-bar" role="toolbar" aria-label="Annotate">
+				<div ref=bar class="tn-an-bar" role="toolbar" aria-label={tr!("stage.annotate.annotate_2")}>
 					<div ref=tools class="tn-an-group"/>
 					<div ref=ops class="tn-an-group"/>
-					<div ref=dots class="tn-an-group tn-an-dots" role="radiogroup" aria-label="Color"/>
+					<div ref=dots class="tn-an-group tn-an-dots" role="radiogroup" aria-label={tr!("stage.annotate.color")}/>
 					<div ref=edits class="tn-an-group"/>
-					<button ref=cancel class="btn sm quiet tn-an-cancel" title="Discard the drawing  Esc"
-						on:click={|app: &mut Tern, _| { close(app); }}>"Cancel"</button>
+					<button ref=cancel class="btn sm quiet tn-an-cancel" title={tr!("stage.annotate.discard_the_drawing_esc")}
+						on:click={|app: &mut Tern, _| { close(app); }}>{tr!("stage.annotate.cancel")}</button>
 					<button class="btn sm primary tn-an-done" title={done_title}
-						on:click={|app: &mut Tern, _| done(app)}>"Done"</button>
+						on:click={|app: &mut Tern, _| done(app)}>{tr!("stage.annotate.done")}</button>
 				</div>
 			</div>
 		</div>
 	);
 	let mut modes = Vec::with_capacity(TOOLS.len() + 3);
 	for (tool, icon, name, k) in TOOLS {
-		let title = format!("{name}  {}", k.to_ascii_uppercase());
+		let title = tr!(
+			"stage.annotate.tool_shortcut",
+			name = tr!(name),
+			key = k.to_ascii_uppercase().to_string(),
+		);
 		modes.push((tool_button(ui, r.tools, icon, &title, Mode::Tool(tool)), Mode::Tool(tool)));
 	}
 	for (icon, title, mode) in [
-		(Icon::ListOrdered, "Numbered steps: click to place 1, 2, 3…  N", Mode::Op(Op::Steps)),
-		(Icon::EyeOff, "Redact: drag over what the agent must not see  B", Mode::Op(Op::Redact)),
-		(Icon::Crop, "Crop  C", Mode::Crop),
+		(Icon::ListOrdered, tr!("stage.annotate.numbered_steps"), Mode::Op(Op::Steps)),
+		(Icon::EyeOff, tr!("stage.annotate.redact"), Mode::Op(Op::Redact)),
+		(Icon::Crop, tr!("stage.annotate.crop"), Mode::Crop),
 	] {
-		modes.push((tool_button(ui, r.ops, icon, title, mode), mode));
+		modes.push((tool_button(ui, r.ops, icon, &title, mode), mode));
 	}
 	let dots = COLORS
 		.iter()
 		.zip(1..)
-		.map(|(&(name, color), n)| (color_dot(ui, r.dots, name, n, color), color))
+		.map(|(&(name, color), n)| (color_dot(ui, r.dots, &tr!(name), n, color), color))
 		.collect();
 	let undo = IconButton::default()
 		.icon(Icon::Undo)
-		.title(format!("Undo  {}", super::keymap::chord_label("cmd+z")))
+		.title(tr!("stage.annotate.undo", shortcut = super::keymap::chord_label("cmd+z")))
 		.mount(ui, r.edits);
 	let redo = IconButton::default()
 		.icon(Icon::Redo)
-		.title(format!("Redo  {}", super::keymap::chord_label("shift+cmd+z")))
+		.title(tr!("stage.annotate.redo", shortcut = super::keymap::chord_label("shift+cmd+z")))
 		.mount(ui, r.edits);
 	for (button, command) in [(undo, Command::Undo), (redo, Command::Redo)] {
 		ui.add_class(button, "tn-an-tool");
@@ -432,7 +440,7 @@ fn color_dot(ui: &mut Ui<Tern>, parent: NodeId, name: &str, n: u8, color: Rgba8)
 	ui.add_class(dot, "tn-an-dot");
 	ui.set_attr(dot, "role", "radio");
 	ui.set_attr(dot, "aria-label", name.to_owned());
-	ui.set_attr(dot, "title", format!("{name}  {n}"));
+	ui.set_attr(dot, "title", tr!("stage.annotate.color_shortcut", name = name, key = n));
 	let swatch = ui.create(Tag::I);
 	ui.set_style(swatch, InlineStyle::new().with(P::BackgroundColor, Rgba::from(color)));
 	ui.append(dot, swatch);
@@ -965,7 +973,7 @@ fn redact(app: &mut Tern, area: DRect) {
 			return Ok(false);
 		};
 		let format = stencil_image::Format::sniff(&bytes)
-			.ok_or_else(|| String::from("Tern can't read the picture's format"))?;
+			.ok_or_else(|| tr!("stage.annotate.tern_can_t_read_the_picture_s").into_owned())?;
 		let mut bitmap = stencil_image::decode(format, &bytes, stencil_image::Limits::NONE)
 			.map_err(|error| error.to_string())?;
 		pixelate(&mut bitmap, pixels, block(pixels, scale));
@@ -987,7 +995,7 @@ fn redact(app: &mut Tern, area: DRect) {
 	});
 	if let Some(Err(error)) = done {
 		tracing::warn!(%error, "the picture was not redacted");
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Can't redact the picture", &error);
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.annotate.can_t_redact_the_picture"), &error);
 	}
 }
 
@@ -1122,7 +1130,7 @@ pub fn escape(app: &mut Tern) -> bool {
 	let drawn = shown.view.editor().history().can_undo();
 	if drawn && !shown.discard {
 		shown.discard = true;
-		app.ui.set_text(shown.cancel, "Discard");
+		app.ui.set_text(shown.cancel, &tr!("stage.annotate.discard"));
 		app.ui.add_class(shown.cancel, "armed");
 		return true;
 	}
@@ -1141,7 +1149,7 @@ pub fn canvas_event(app: &mut Tern, event: &CanvasEvent) -> bool {
 			if let Some(shown) = app.annotator.open.as_mut()
 				&& std::mem::take(&mut shown.discard)
 			{
-				app.ui.set_text(shown.cancel, "Cancel");
+				app.ui.set_text(shown.cancel, &tr!("stage.annotate.cancel"));
 				app.ui.remove_class(shown.cancel, "armed");
 			}
 			true
@@ -1184,8 +1192,8 @@ fn done(app: &mut Tern) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Can't attach the annotated image",
-			"The program that showed it is gone",
+			&tr!("stage.annotate.can_t_attach_the_annotated_image"),
+			&tr!("stage.annotate.the_program_that_showed_it_is_gone"),
 		);
 		return;
 	}
@@ -1195,7 +1203,7 @@ fn done(app: &mut Tern) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Can't attach the annotated image",
+				&tr!("stage.annotate.can_t_attach_the_annotated_image"),
 				&error,
 			);
 			return;
@@ -1219,11 +1227,11 @@ fn render(app: &mut Tern) -> Result<Value, String> {
 	let shown = annotator
 		.open
 		.as_ref()
-		.ok_or_else(|| String::from("The annotator closed"))?;
+		.ok_or_else(|| tr!("stage.annotate.the_annotator_closed").into_owned())?;
 	let editor = shown.view.editor();
 	let frame = editor
 		.frame(PICTURE)
-		.ok_or_else(|| String::from("The picture is gone"))?;
+		.ok_or_else(|| tr!("stage.annotate.the_picture_is_gone").into_owned())?;
 	// On whole pixels.
 	let scale = shown.scale;
 	let (x0, y0) = ((frame.x * scale).floor() / scale, (frame.y * scale).floor() / scale);
@@ -1234,7 +1242,7 @@ fn render(app: &mut Tern) -> Result<Value, String> {
 	let bitmap = export::raster(editor.doc(), None, false, &options, &mut ui.fonts, scale as f32)
 		.map_err(|error| error.to_string())?;
 	let (mime, bytes) = super::window::encoded(bitmap.width, bitmap.height, &bitmap.pixels, true)
-		.ok_or_else(|| String::from("The picture did not encode"))?;
+		.ok_or_else(|| tr!("stage.annotate.the_picture_did_not_encode").into_owned())?;
 	Ok(json!({"mime": mime, "data": STANDARD.encode(bytes), "w": bitmap.width, "h": bitmap.height}))
 }
 

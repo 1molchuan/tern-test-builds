@@ -1,0 +1,17 @@
+[web]
+no_player = "tern-player: شروع کرنے کے لیے کوئی پلیئر نہیں"
+corrupt_keyframe = "خراب کلیدی فریم: {error}"
+
+[render]
+empty_clip = "خالی کلپ"
+bad_header = "ہیڈر: {error}"
+unsupported_version = "یہ ompcast v2 کلپ نہیں ہے"
+bad_size = "غلط سائز"
+malformed_event = "ایونٹ {index}: ساخت غلط ہے"
+bad_event = "ایونٹ {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: نامعلوم آرگومنٹ {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: کوئی GPU نہیں: {error}"
+time_error = "render: {time} ms پر: {error}"
+result = "{path} ({width}×{height} CSS px، پین {pane_width}×{pane_height})"

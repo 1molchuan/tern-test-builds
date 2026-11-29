@@ -47,6 +47,7 @@
 //! `styles/extrakeys.css`). A press on it keeps typing engaged and the
 //! pane's input focused, so the keyboard stays up (`softkeys::types`).
 
+use stencil_i18n::tr;
 use serde_json::{Value, json};
 use stencil_platform::Key;
 use stencil_tern_icons::Icon;
@@ -101,14 +102,14 @@ impl Face {
 
 /// The row, in every layer: the four arrows after esc, tab, ctrl and alt.
 const ROW: [Face; 8] = [
-	Face::press("esc", "Escape", Key::Escape),
-	Face::press("tab", "Tab", Key::Tab),
-	Face { label: "ctrl", name: "Control", does: Does::Ctrl },
-	Face { label: "alt", name: "Alt", does: Does::Alt },
-	Face::press("←", "Left", Key::Left),
-	Face::press("↓", "Down", Key::Down),
-	Face::press("↑", "Up", Key::Up),
-	Face::press("→", "Right", Key::Right),
+	Face::press("esc", "phone.extrakeys.key_escape", Key::Escape),
+	Face::press("tab", "phone.extrakeys.key_tab", Key::Tab),
+	Face { label: "ctrl", name: "phone.extrakeys.key_control", does: Does::Ctrl },
+	Face { label: "alt", name: "phone.extrakeys.key_alt", does: Does::Alt },
+	Face::press("←", "phone.extrakeys.key_left", Key::Left),
+	Face::press("↓", "phone.extrakeys.key_down", Key::Down),
+	Face::press("↑", "phone.extrakeys.key_up", Key::Up),
+	Face::press("→", "phone.extrakeys.key_right", Key::Right),
 ];
 
 /// `↑`'s place in the row: held at a prompt, it opens History.
@@ -126,27 +127,27 @@ struct Chord {
 
 /// The ctrl layer, cap by cap (ctrl itself keeps its place).
 const CHORDS: [Option<Chord>; 8] = [
-	Some(Chord { letter: 'c', name: "stop" }),
-	Some(Chord { letter: 'd', name: "eof" }),
+	Some(Chord { letter: 'c', name: "phone.extrakeys.stop" }),
+	Some(Chord { letter: 'd', name: "phone.extrakeys.eof" }),
 	None,
-	Some(Chord { letter: 'r', name: "search" }),
-	Some(Chord { letter: 'l', name: "clear" }),
-	Some(Chord { letter: 'z', name: "suspend" }),
-	Some(Chord { letter: 'a', name: "start" }),
-	Some(Chord { letter: 'e', name: "end" }),
+	Some(Chord { letter: 'r', name: "phone.extrakeys.chord_search" }),
+	Some(Chord { letter: 'l', name: "phone.extrakeys.clear" }),
+	Some(Chord { letter: 'z', name: "phone.extrakeys.suspend" }),
+	Some(Chord { letter: 'a', name: "phone.extrakeys.chord_start" }),
+	Some(Chord { letter: 'e', name: "phone.extrakeys.chord_end" }),
 ];
 
 /// The ctrl layer in a chat, named by what omp does with each chord; the
 /// shell's clear and suspend leave, their caps' arrows going with Control.
 const CHAT_CHORDS: [Option<Chord>; 8] = [
-	Some(Chord { letter: 'c', name: "clear" }),
-	Some(Chord { letter: 'd', name: "exit" }),
+	Some(Chord { letter: 'c', name: "phone.extrakeys.clear" }),
+	Some(Chord { letter: 'd', name: "phone.extrakeys.chord_exit" }),
 	None,
-	Some(Chord { letter: 'r', name: "search" }),
+	Some(Chord { letter: 'r', name: "phone.extrakeys.chord_search" }),
 	None,
 	None,
-	Some(Chord { letter: 'a', name: "start" }),
-	Some(Chord { letter: 'e', name: "end" }),
+	Some(Chord { letter: 'a', name: "phone.extrakeys.chord_start" }),
+	Some(Chord { letter: 'e', name: "phone.extrakeys.chord_end" }),
 ];
 
 /// The modifiers held for the next key.
@@ -237,7 +238,7 @@ pub fn mount(app: &mut Tern) {
 	// A press on the row leaves focus in the pane's input: the keyboard
 	// stays up.
 	let row = ui!(ui, card =>
-		<div id="tn-ph-keys" role="toolbar" aria-label="Terminal keys" hidden
+		<div id="tn-ph-keys" role="toolbar" aria-label={tr!("phone.extrakeys.terminal_keys")} hidden
 			on:pointerdown={|_: &mut Tern, ev: &mut Event| ev.keep_focus()}/>
 	)
 	.root;
@@ -247,7 +248,7 @@ pub fn mount(app: &mut Tern) {
 		(*cap, *name) = mount_cap(ui, row, i);
 	}
 	let strip = ui!(ui, row =>
-		<div class="ek-mine" role="group" aria-label="Your keys" hidden/>
+		<div class="ek-mine" role="group" aria-label={tr!("phone.extrakeys.your_keys")} hidden/>
 	)
 	.root;
 	ui.on_capture(body, EventKind::KeyDown, held_key);
@@ -262,7 +263,7 @@ pub fn mount(app: &mut Tern) {
 fn mount_cap(ui: &mut Ui<Tern>, row: NodeId, i: usize) -> (NodeId, Option<NodeId>) {
 	let face = ROW[i];
 	let cap = ui!(ui, row =>
-		<button class="ek-k tp-press" aria-label={face.name}
+		<button class="ek-k tp-press" aria-label={crate::i18n::t(face.name)}
 			on:click={move |app: &mut Tern, ev: &mut Event| tap(app, i, ev.clicks)}/>
 	)
 	.root;
@@ -299,7 +300,7 @@ fn mount_cap(ui: &mut Ui<Tern>, row: NodeId, i: usize) -> (NodeId, Option<NodeId
 		ui!(ui, cap =>
 			<span class="ek-c">
 				<span class="ek-cc">{chord_label(chord)}</span>
-				<span ref=name class="ek-cn">{chord.name}</span>
+				<span ref=name class="ek-cn">{crate::i18n::t(chord.name)}</span>
 			</span>
 		)
 		.name
@@ -610,9 +611,9 @@ fn paint(app: &mut Tern) {
 	ui.toggle_class(row, "ek-chords", look.held.ctrl);
 	if chat_changed {
 		let aria = if look.chat {
-			"Chat keys"
+			tr!("phone.extrakeys.chat_keys")
 		} else {
-			"Terminal keys"
+			tr!("phone.extrakeys.terminal_keys")
 		};
 		ui.set_attr(row, "aria-label", aria);
 		// A cap with no chord in this layer (`.ek-nc`) keeps its face.
@@ -623,7 +624,7 @@ fn paint(app: &mut Tern) {
 			let chord = chord(look, i);
 			ui.toggle_class(cap, "ek-nc", chord.is_none());
 			if let Some(chord) = chord {
-				ui.set_text(name, chord.name);
+				ui.set_text(name, &crate::i18n::t(chord.name));
 			}
 		}
 	}
@@ -642,11 +643,11 @@ fn paint(app: &mut Tern) {
 fn label(look: Look, i: usize) -> String {
 	match chord(look, i) {
 		Some(chord) if look.held.ctrl => {
-			format!("Control-{}, {}", chord.letter.to_ascii_uppercase(), chord.name)
+			tr!("phone.extrakeys.control_chord", letter = chord.letter.to_ascii_uppercase().to_string(), name = crate::i18n::t(chord.name))
 		},
-		_ if i == CTRL && look.locked => String::from("Control, locked"),
-		_ if history_on(look, i) => format!("{}, hold for history", ROW[i].name),
-		_ => ROW[i].name.to_owned(),
+		_ if i == CTRL && look.locked => tr!("phone.extrakeys.control_locked").into_owned(),
+		_ if history_on(look, i) => tr!("phone.extrakeys.hold_for_history", key = crate::i18n::t(ROW[i].name)),
+		_ => crate::i18n::t(ROW[i].name).into_owned(),
 	}
 }
 

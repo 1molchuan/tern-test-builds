@@ -90,13 +90,15 @@ pub fn tokenize(line: &str) -> Result<Vec<Token>, String> {
 				let mut text = String::new();
 				loop {
 					match chars.next() {
-						None => return Err("unterminated string".to_owned()),
+						None => return Err(stencil_i18n::tr!("grammar.unterminated_string").into_owned()),
 						Some('"') => break,
 						Some('\\') => match chars.next() {
 							Some('n') => text.push('\n'),
 							Some('t') => text.push('\t'),
 							Some(d) => text.push(d),
-							None => return Err("unterminated string".to_owned()),
+							None => return Err(stencil_i18n::tr!(
+								"grammar.unterminated_string",
+							).into_owned()),
 						},
 						Some(d) => text.push(d),
 					}
@@ -299,8 +301,10 @@ pub enum Form {
 		head: &'static str,
 		/// The rest of its spelling (`open ["<address>"]|address`).
 		args: &'static str,
-		/// What it does.
+		/// Its description, or a message key with `translate`.
 		help: &'static str,
+		/// Resolves a description's message key.
+		translate: Option<fn(&str) -> std::borrow::Cow<'static, str>>,
 	},
 	/// Another grammar's forms in place (`#[op(flatten)]`).
 	Flat(&'static [Self]),
@@ -309,7 +313,17 @@ pub enum Form {
 impl Form {
 	/// A hand-written grammar's command ([`Form::Text`]).
 	pub const fn text(head: &'static str, args: &'static str, help: &'static str) -> Self {
-		Self::Text { head, args, help }
+		Self::Text { head, args, help, translate: None }
+	}
+
+	/// A hand-written command with a localized description; its syntax is unchanged.
+	pub const fn localized(
+		head: &'static str,
+		args: &'static str,
+		help: &'static str,
+		translate: fn(&str) -> std::borrow::Cow<'static, str>,
+	) -> Self {
+		Self::Text { head, args, help, translate: Some(translate) }
 	}
 
 	/// The word it starts with; `None` when it starts with an argument or
@@ -323,10 +337,11 @@ impl Form {
 	}
 
 	/// What it does; empty for [`Form::Flat`].
-	pub const fn help(&self) -> &'static str {
+	pub fn help(&self) -> std::borrow::Cow<'static, str> {
 		match *self {
-			Self::Line { help, .. } | Self::Text { help, .. } => help,
-			Self::Flat(_) => "",
+			Self::Text { help, translate: Some(translate), .. } => translate(help),
+			Self::Line { help, .. } | Self::Text { help, .. } => help.into(),
+			Self::Flat(_) => "".into(),
 		}
 	}
 
@@ -489,9 +504,13 @@ pub fn expected(forms: &'static [Form], tokens: &[Token]) -> String {
 	}
 	let spelled: Vec<String> = picked.iter().map(ToString::to_string).collect();
 	match spelled.split_last() {
-		None => String::from("expected nothing"),
-		Some((last, [])) => format!("expected {last}"),
-		Some((last, rest)) => format!("expected {} or {last}", rest.join(", ")),
+		None => stencil_i18n::tr!("grammar.expected_nothing").into_owned(),
+		Some((last, [])) => stencil_i18n::tr!("grammar.expected_one", last = last),
+		Some((last, rest)) => stencil_i18n::tr!(
+			"grammar.expected_alternatives",
+			rest = rest.join(", "),
+			last = last,
+		),
 	}
 }
 
@@ -686,7 +705,13 @@ impl Captures<'_, '_> {
 				out.push(' ');
 			}
 		}
-		format!("{out}<{name}>: {e} (got {text:?})")
+		stencil_i18n::tr!(
+			"grammar.invalid_argument",
+			command = out,
+			name = name,
+			error = e,
+			text = format!("{text:?}"),
+		)
 	}
 }
 
@@ -843,10 +868,21 @@ impl<'a> Args<'a> {
 			Some(a) if is_num(Some(a)) => a
 				.text
 				.parse()
-				.map_err(|_| format!("{}: bad number {:?}", self.head, a.text)),
+				.map_err(|_| stencil_i18n::tr!(
+					"grammar.bad_number",
+					command = self.head,
+					text = format!("{:?}", a.text),
+				)),
 			arg => {
-				let got = arg.map_or_else(|| "nothing".to_owned(), |a| format!("{:?}", a.text));
-				Err(format!("{}: expected number for {what}, got {got}", self.head))
+				let got = arg.map_or_else(|| stencil_i18n::tr!(
+					"grammar.nothing",
+				).into_owned(), |a| format!("{:?}", a.text));
+				Err(stencil_i18n::tr!(
+					"grammar.expected_number",
+					command = self.head,
+					what = what,
+					got = got,
+				))
 			},
 		}
 	}
@@ -861,7 +897,12 @@ impl<'a> Args<'a> {
 		if self.args.len() == n {
 			Ok(())
 		} else {
-			Err(format!("{}: expected {n} argument(s), got {}", self.head, self.args.len()))
+			Err(stencil_i18n::tr!(
+				"grammar.arity",
+				command = self.head,
+				n = n,
+				count = self.args.len(),
+			))
 		}
 	}
 
@@ -871,7 +912,11 @@ impl<'a> Args<'a> {
 		match self.args[0].text.as_str() {
 			"on" => Ok(true),
 			"off" => Ok(false),
-			v => Err(format!("{}: expected on|off, got {v:?}", self.head)),
+			v => Err(stencil_i18n::tr!(
+				"grammar.expected_switch",
+				command = self.head,
+				value = format!("{v:?}"),
+			)),
 		}
 	}
 
@@ -887,7 +932,7 @@ impl<'a> Args<'a> {
 			.join(" ");
 		let s = s.trim();
 		if s.is_empty() {
-			return Err(format!("{}: missing argument", self.head));
+			return Err(stencil_i18n::tr!("grammar.argument_missing", command = self.head));
 		}
 		Ok(s.to_owned())
 	}
@@ -1109,10 +1154,10 @@ mod tests {
 
 	#[test]
 	fn usage_lists_every_form_with_choices_spelled_out_and_flattened_grammars_inline() {
-		let rows: Vec<(String, &str)> = Cmd::usage().map(|f| (f.to_string(), f.help())).collect();
-		let rows: Vec<(&str, &str)> = rows
+		let forms: Vec<_> = Cmd::usage().map(|f| (f.to_string(), f.help())).collect();
+		let rows: Vec<(&str, &str)> = forms
 			.iter()
-			.map(|(form, help)| (form.as_str(), *help))
+			.map(|(form, help)| (form.as_str(), help.as_ref()))
 			.collect();
 		assert_eq!(rows, [
 			("split right|down", "Splits the pane."),

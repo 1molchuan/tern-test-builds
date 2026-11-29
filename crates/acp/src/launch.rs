@@ -40,13 +40,13 @@ impl Spec {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LaunchError {
 	/// Its adapter isn't installed.
-	#[error("The agent isn't installed yet")]
+	#[error("{}", stencil_i18n::tr!("error.not_installed"))]
 	NotInstalled,
 	/// Its adapter's runner (node or bun) isn't on `PATH`.
-	#[error("Node.js or Bun is needed to run this agent")]
+	#[error("{}", stencil_i18n::tr!("error.missing_runner"))]
 	NoRunner,
 	/// Its program isn't on `PATH`.
-	#[error("`{0}` wasn't found on PATH")]
+	#[error("{}", stencil_i18n::tr!("error.missing_program", program = _0.as_str()))]
 	NotFound(String),
 }
 

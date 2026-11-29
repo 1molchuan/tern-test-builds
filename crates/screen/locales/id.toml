@@ -1,0 +1,103 @@
+[capture]
+disconnected = "Layar yang dibagikan terputus"
+thread_start = "Tidak dapat memulai thread: {error}"
+
+[linux]
+no_desktop = "Tidak ada sesi grafis yang dapat dibagikan: tidak ada pengguna yang masuk ke desktop di host ini"
+
+[mac]
+accessibility_permission = "Mac ini tidak mengizinkan Tern mengontrolnya. Buka Pengaturan Sistem › Privasi & Keamanan › Aksesibilitas, lalu beri Tern izin."
+clipboard_refused = "Papan klip host menolak teks"
+did_not_start = "Perekaman layar tidak dimulai"
+disconnected = "Layar tidak lagi terhubung"
+display_name = "Layar {number}"
+display_stopped = "Layar berhenti berfungsi (terputus, dalam mode tidur, atau terkunci)"
+follow_pointer = "Tidak dapat mengikuti penunjuk: {error}"
+no_display = "Mac ini tidak memiliki layar untuk dibagikan"
+recording_permission = "Mac ini tidak mengizinkan Tern merekam layarnya. Buka Pengaturan Sistem › Privasi & Keamanan › Perekaman Layar & Audio Sistem, beri Tern izin, lalu coba lagi."
+sck_empty = "ScreenCaptureKit tidak menampilkan apa pun dalam daftar"
+sck_no_answer = "ScreenCaptureKit tidak merespons"
+sharing_stopped = "Berbagi layar dihentikan di host"
+
+[pipewire]
+bad_format = "Aliran layar host menggunakan format yang tidak dapat dibaca Stencil"
+connect_stream = "Tidak dapat terhubung ke aliran layar ({error})"
+context = "Tidak dapat membuat konteks PipeWire"
+create_stream = "Tidak dapat membuat aliran PipeWire"
+ended = "Aliran layar host berakhir"
+missing = "Berbagi layar Wayland memerlukan PipeWire, tetapi PipeWire tidak tersedia di host ini ({error})"
+no_format = "Aliran layar host tidak memiliki format piksel yang dapat dibaca Stencil"
+remote = "Tidak dapat terhubung ke server PipeWire untuk layar"
+stream_failed = "Aliran layar host gagal: {error}"
+stream_name = "Berbagi layar Stencil"
+thread = "Tidak dapat memulai thread PipeWire"
+thread_loop = "Tidak dapat membuat loop thread PipeWire"
+unknown_error = "kesalahan tidak diketahui"
+
+[portal]
+closed = "Koneksi ke portal desktop ditutup"
+dbus_unreachable = "Tidak dapat menghubungi D-Bus untuk sesi desktop: {error}"
+declined = "Permintaan berbagi layar ditolak di host"
+display_name = "Layar yang dipilih di host"
+ended = "Berbagi layar berakhir di host"
+keyboard_denied = "Host tidak mengizinkan kendali atas papan ketiknya"
+no_clipboard = "Portal desktop host ini tidak membagikan papan klipnya"
+no_screen = "Portal desktop tidak membagikan layar apa pun"
+no_screencast = "Portal desktop host ini tidak dapat berbagi layar (portal ScreenCast tidak tersedia)"
+no_session = "Portal desktop tidak membuat sesi"
+open_stream = "Tidak dapat membuka aliran PipeWire untuk layar: {error}"
+pointer_denied = "Host tidak mengizinkan kendali atas penunjuknya"
+request_ended = "Portal desktop mengakhiri permintaan berbagi layar ({method})"
+request_failed = "{method} gagal: {error}"
+send_input = "Tidak dapat mengirim input ke portal desktop: {error}"
+set_clipboard = "Tidak dapat mengisi papan klip host: {error}"
+timeout = "Tidak ada yang merespons dialog berbagi layar di host"
+view_only = "Portal desktop host ini tidak mendukung input jarak jauh: sesi hanya dapat dilihat"
+watch = "Tidak dapat memantau portal desktop: {error}"
+
+[protocol]
+malformed = "format pesan layar tidak valid"
+newer = "pesan layar menggunakan versi protokol yang lebih baru"
+
+[session]
+display_gone = "Layar yang dibagikan tidak lagi tersedia"
+no_display = "Host tidak memiliki layar untuk dibagikan"
+unsupported = "Berbagi layar tidak tersedia di host ini"
+
+[synthetic]
+display_name = "Layar Sintetis"
+
+[windows]
+bad_format = "Windows memberikan gambar layar ini dalam format yang tidak dapat dibaca oleh fitur berbagi layar"
+capture_failed = "Tidak dapat menangkap gambar layar: {error}"
+clipboard_held = "Papan klip sedang digunakan oleh aplikasi lain"
+clipboard_write = "Tidak dapat menulis ke papan klip"
+clipboard_write_error = "Tidak dapat menulis ke papan klip: {error}"
+input_blocked = "Windows memblokir input: fokus ada pada jendela yang berjalan sebagai administrator, dialog UAC, atau layar kunci, sementara Tern tidak berjalan sebagai administrator"
+input_partial = "Windows menerima {sent} dari {total} peristiwa input (galat {code})"
+list_failed = "Tidak dapat mengambil daftar layar: {error}"
+no_d3d_device = "Direct3D tidak membuat perangkat"
+no_display = "Tidak ada layar untuk dibagikan: tidak ada layar yang terhubung ke desktop ini (layanan atau sesi jarak jauh yang terputus)"
+start_failed = "Tidak dapat memulai penangkapan layar: {error}"
+stopped_while_starting = "Perekaman layar terhenti saat dimulai"
+too_many_apps = "Terlalu banyak aplikasi yang merekam layar ini. Tutup salah satunya, lalu bagikan layar lagi"
+unsupported_mode = "Windows tidak dapat merekam layar ini dalam mode saat ini atau dengan driver grafis ini: {error}"
+
+[x11]
+clipboard_held = "Papan klip masih dikuasai program lain"
+clipboard_unavailable = "Server X tidak menyerahkan akses ke papan klip"
+connection_failed = "Tidak dapat menjangkau server X {target}: {error}"
+connection_lost = "Koneksi ke server X terputus: {error}"
+display_gone = "Layar {id} tidak lagi terhubung"
+display_name = "layar"
+eventfd_failed = "Tidak dapat membuat eventfd: {error}"
+no_ids = "Server X kehabisan ID untuk koneksi ini"
+no_screen = "layar tidak ditemukan"
+no_server = "Tidak ada server X yang dapat dijangkau"
+no_spare_key = "Tidak ada tombol cadangan dalam pemetaan keyboard untuk mengetik karakter ini"
+no_xtest = "Server X tidak menerima injeksi input (tidak ada ekstensi XTEST)"
+pixel_depth = "kedalaman {depth}, {bpp} bit per piksel"
+pixels_unsupported = "Piksel layar X tidak dapat dibagikan: {detail}"
+request_refused = "Server X menolak permintaan: {error}"
+start_failed = "Tidak dapat memulai perekaman layar: {error}"
+stopped = "Perekaman layar berhenti"

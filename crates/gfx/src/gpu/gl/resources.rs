@@ -166,7 +166,7 @@ impl Stream for GlStream {
 				bytes,
 				spares: Arc::clone(&self.spares),
 			})
-			.map_err(|_| Error::Gpu("the OpenGL device is gone".to_owned()))
+			.map_err(|_| Error::Gpu(stencil_i18n::tr!("error.the_opengl_device_is_gone").into_owned()))
 	}
 }
 

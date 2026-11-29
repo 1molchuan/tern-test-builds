@@ -168,6 +168,9 @@ impl From<&Request> for pb::Request {
 			Request::PluginReload { id, plugin } => {
 				Kind::PluginReload(request::PluginReload { id: *id, plugin: plugin.clone() })
 			},
+			Request::PluginLocale(locale) => {
+				Kind::PluginLocale(request::PluginLocale { tag: locale.tag().to_owned() })
+			},
 			Request::BlockEvent { pane, block, event } => Kind::BlockEvent(request::BlockEvent {
 				pane:  *pane,
 				block: *block,
@@ -382,6 +385,9 @@ impl TryFrom<pb::Request> for Request {
 				},
 			},
 			Kind::PluginReload(m) => Self::PluginReload { id: m.id, plugin: m.plugin },
+			Kind::PluginLocale(m) => Self::PluginLocale(
+				stencil_i18n::Locale::parse(&m.tag).map_err(|_| DecodeError::Malformed)?,
+			),
 			Kind::BlockEvent(m) => Self::BlockEvent { pane: m.pane, block: m.block, event: m.event },
 			Kind::Open(m) => Self::Open { id: m.id, request: m.request },
 			Kind::OpenAnswer(m) => Self::OpenAnswer { call: m.call, reply: m.reply },

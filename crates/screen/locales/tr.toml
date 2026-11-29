@@ -1,0 +1,103 @@
+[capture]
+disconnected = "Paylaşılan ekranın bağlantısı kesildi"
+thread_start = "Bir iş parçacığı başlatılamıyor: {error}"
+
+[linux]
+no_desktop = "Paylaşılacak grafik oturumu yok: bu makinede hiç kimse bir masaüstünde oturum açmamış"
+
+[mac]
+accessibility_permission = "Bu Mac, Tern'in kendisini denetlemesine izin vermiyor. Sistem Ayarları › Gizlilik ve Güvenlik › Erişilebilirlik'i açın ve Tern'e izin verin."
+clipboard_refused = "Ana makinenin panosu metni reddetti"
+did_not_start = "Ekran yakalama başlamadı"
+disconnected = "Ekran artık bağlı değil"
+display_name = "Ekran {number}"
+display_stopped = "Ekran durdu (bağlantı kesildi, uyku modunda veya kilitli)"
+follow_pointer = "İşaretçi takip edilemiyor: {error}"
+no_display = "Bu Mac'in paylaşacak ekranı yok"
+recording_permission = "Bu Mac, Tern'in ekranını kaydetmesine izin vermiyor. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı'nı açın, Tern'e izin verin ve yeniden deneyin."
+sck_empty = "ScreenCaptureKit hiçbir şey listelemedi"
+sck_no_answer = "ScreenCaptureKit yanıt vermedi"
+sharing_stopped = "Ana makinede paylaşım durduruldu"
+
+[pipewire]
+bad_format = "Ana makinenin ekran akışı, Stencil'in okuyamadığı bir biçim gönderdi"
+connect_stream = "Ekranın akışına bağlanılamıyor ({error})"
+context = "Bir PipeWire bağlamı oluşturulamıyor"
+create_stream = "Bir PipeWire akışı oluşturulamıyor"
+ended = "Ana makinenin ekran akışı sona erdi"
+missing = "Wayland ekranını paylaşmak için PipeWire gerekir; bu makinede yok ({error})"
+no_format = "Ana makinenin ekran akışında Stencil'in okuyabileceği bir piksel biçimi yok"
+remote = "Ekranın PipeWire uzak bağlantısına bağlanılamıyor"
+stream_failed = "Ana makinenin ekran akışı başarısız oldu: {error}"
+stream_name = "Stencil ekran paylaşımı"
+thread = "PipeWire'ın iş parçacığı başlatılamıyor"
+thread_loop = "PipeWire'ın iş parçacığı döngüsü oluşturulamıyor"
+unknown_error = "bilinmeyen hata"
+
+[portal]
+closed = "Masaüstü portalıyla bağlantı kapandı"
+dbus_unreachable = "Masaüstü oturumunun D-Bus'una ulaşılamıyor: {error}"
+declined = "Ana makinede ekran paylaşımı reddedildi"
+display_name = "Ana makinede seçilen ekran"
+ended = "Ana makinede ekran paylaşımı sona erdi"
+keyboard_denied = "Ana makine, klavyesinin denetlenmesine izin vermedi"
+no_clipboard = "Bu makinenin masaüstü portalı panosunu paylaşmıyor"
+no_screen = "Masaüstü portalı hiçbir ekran paylaşmadı"
+no_screencast = "Bu makinenin masaüstü portalı ekranını paylaşamıyor (ScreenCast portalı yok)"
+no_session = "Masaüstü portalı hiçbir oturum oluşturmadı"
+open_stream = "Ekranın PipeWire akışı açılamıyor: {error}"
+pointer_denied = "Ana makine, işaretçisinin denetlenmesine izin vermedi"
+request_ended = "Masaüstü portalı ekran paylaşımı isteğini sona erdirdi ({method})"
+request_failed = "{method} başarısız oldu: {error}"
+send_input = "Masaüstü portalına girdi gönderilemiyor: {error}"
+set_clipboard = "Ana makinenin panosu ayarlanamıyor: {error}"
+timeout = "Ana makinede ekran paylaşımı iletişim kutusuna kimse yanıt vermedi"
+view_only = "Bu makinenin masaüstü portalı uzaktan girdi sunmuyor: oturum yalnızca görüntüleme"
+watch = "Masaüstü portalı izlenemiyor: {error}"
+
+[protocol]
+malformed = "hatalı ekran iletisi"
+newer = "daha yeni bir protokole ait ekran iletisi"
+
+[session]
+display_gone = "Paylaşılan ekran artık yok"
+no_display = "Ana makinenin paylaşacak ekranı yok"
+unsupported = "Bu makinede ekran paylaşımı kullanılamıyor"
+
+[synthetic]
+display_name = "Sanal Ekran"
+
+[windows]
+bad_format = "Windows bu ekranın görüntüsünü ekran paylaşımının okuyamadığı bir biçimde veriyor"
+capture_failed = "Ekran yakalanamıyor: {error}"
+clipboard_held = "Başka bir uygulama panoyu tutuyor"
+clipboard_write = "Panoya yazılamıyor"
+clipboard_write_error = "Panoya yazılamıyor: {error}"
+input_blocked = "Windows girdiyi engelledi: yönetici olarak çalışan bir pencere (veya bir UAC istemi ya da kilit ekranı) odakta ve Tern yönetici olarak çalışmıyor"
+input_partial = "Windows {total} girdi olayından {sent} tanesini aldı (hata {code})"
+list_failed = "Ekranlar listelenemiyor: {error}"
+no_d3d_device = "Direct3D hiçbir cihaz oluşturmadı"
+no_display = "Paylaşılacak ekran yok: bu masaüstüne hiçbir şey bağlı değil (bir hizmet veya bağlantısı kesilmiş bir uzak oturum)"
+start_failed = "Ekran yakalama başlatılamıyor: {error}"
+stopped_while_starting = "Ekran yakalama başlarken durdu"
+too_many_apps = "Bu ekranı çok fazla uygulama yakalıyor; birini kapatıp yeniden paylaşın"
+unsupported_mode = "Windows bu ekranı geçerli modunda veya bu grafik sürücüsüyle yakalayamıyor: {error}"
+
+[x11]
+clipboard_held = "Başka bir program panoyu elinde tutuyor"
+clipboard_unavailable = "X sunucusu panoyu devretmedi"
+connection_failed = "X sunucusuna ({target}) ulaşılamıyor: {error}"
+connection_lost = "X sunucusuyla bağlantı kaybedildi: {error}"
+display_gone = "{id} ekranı artık bağlı değil"
+display_name = "ekran"
+eventfd_failed = "Bir eventfd oluşturulamıyor: {error}"
+no_ids = "X sunucusunun bu bağlantı için başka kimliği yok"
+no_screen = "böyle bir ekran yok"
+no_server = "Ulaşılabilir X sunucusu yok"
+no_spare_key = "Klavye eşlemesinde bu karakteri yazmak için kullanılmayan bir tuş yok"
+no_xtest = "X sunucusu enjekte edilen girdiyi kabul etmiyor (XTEST uzantısı yok)"
+pixel_depth = "derinlik {depth}, piksel başına {bpp} bit"
+pixels_unsupported = "X ekranının pikselleri paylaşılamıyor: {detail}"
+request_refused = "X sunucusu bir isteği reddetti: {error}"
+start_failed = "Yakalama başlatılamıyor: {error}"
+stopped = "Ekran yakalama durdu"

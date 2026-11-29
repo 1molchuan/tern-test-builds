@@ -49,7 +49,7 @@ const CURSIVE: &str = "Apple Chancery";
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
 	/// The font file could not be read.
-	#[error("cannot read font {}: {source}", .path.display())]
+	#[error("{}", stencil_i18n::tr!("error.cannot_read_font", path = .path.display().to_string(), source = source.to_string()))]
 	Io {
 		/// File that failed.
 		path:   PathBuf,
@@ -57,7 +57,7 @@ pub enum Error {
 		source: std::io::Error,
 	},
 	/// The data is not a font harfrust/skrifa can parse.
-	#[error("cannot parse font for family {family}: {message}")]
+	#[error("{}", stencil_i18n::tr!("error.cannot_parse_font_for_family", family = family.as_str(), message = message.as_str()))]
 	Parse {
 		/// Family the font was registered for.
 		family:  String,

@@ -31,9 +31,11 @@
 //! ```
 
 use stencil_color::Rgba8;
+use stencil_i18n::tr;
 
 pub mod ast;
 mod font;
+mod i18n;
 mod layout;
 pub mod parse;
 mod symbols;
@@ -94,7 +96,7 @@ pub struct Error {
 
 impl std::fmt::Display for Error {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		write!(f, "{} at byte {}", self.message, self.offset)
+		f.write_str(&tr!("error.at_byte", reason = &self.message, offset = self.offset))
 	}
 }
 

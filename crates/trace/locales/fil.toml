@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "hindi naka-set up ang diagnostics (`stencil_trace::init`)"
+no_log_directory = "walang log directory (itakda ang {variable})"
+already_recording = "nagre-record na sa {path}"
+finishing = "isine-save pa ang huling profile"
+no_writer = "walang writer thread: {detail}"

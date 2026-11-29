@@ -2,6 +2,7 @@
 //! is shown (and filtered) through an SQL expression, one of DB4S's
 //! presets or a custom one the database vets before it is used.
 
+use stencil_i18n::tr;
 use stencil_db::sqlite::{
 	format,
 	ops::{Op, Reply},
@@ -30,13 +31,9 @@ pub struct Editor {
 
 /// The choices in DB4S's order: Default, the presets, Custom.
 fn options() -> Vec<SelectOption<&'static str>> {
-	let mut v = vec![SelectOption::new(format::DEFAULT, format::DEFAULT_LABEL)];
-	v.extend(
-		format::PRESETS
-			.iter()
-			.map(|p| SelectOption::new(p.key, p.label)),
-	);
-	v.push(SelectOption::new(format::CUSTOM, format::CUSTOM_LABEL));
+	let mut v = vec![SelectOption::new(format::DEFAULT, format::default_label())];
+	v.extend(format::PRESETS.iter().map(|p| SelectOption::new(p.key, p.label())));
+	v.push(SelectOption::new(format::CUSTOM, format::custom_label()));
 	v
 }
 
@@ -62,12 +59,12 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 		.unwrap_or_default();
 	let shown = format::recognize(&name, &stored);
 	close(app, id);
-	let dialog = Dialog::<Tern>::new(format!("Display format of \u{201c}{name}\u{201d}"))
-		.subtitle(format!("{} \u{b7} cells show, and filters match, the formatted value", table.name))
+	let dialog = Dialog::<Tern>::new(tr!("sqlite.browse_display.display_format_of_name", name = stencil_i18n::Arg::display(&(name))))
+		.subtitle(tr!("sqlite.browse_display.value_cells_show_and_filters_match_the", value = stencil_i18n::Arg::display(&(table.name))))
 		.icon(stencil_tern_icons::Icon::Type)
 		.size(DialogSize::Md)
-		.primary("Apply", move |app: &mut Tern| apply(app, id))
-		.cancel("Cancel")
+		.primary(tr!("sqlite.browse_display.apply"), move |app: &mut Tern| apply(app, id))
+		.cancel(tr!("sqlite.browse_display.cancel"))
 		.on_close(move |app: &mut Tern| {
 			if let Some(view) = app.stage.sqlite_mut(id) {
 				view.browse.columns.display = None;
@@ -76,17 +73,17 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 		.open(&mut app.ui, root);
 	let ui = &mut app.ui;
 	let rows = form::section(ui, dialog.body, None);
-	let row = form::row(ui, rows, "Format");
+	let row = form::row(ui, rows, &tr!("sqlite.browse_display.format"));
 	let choice = Select::<Tern, &'static str>::default()
-		.label("Display format")
+		.label(tr!("sqlite.browse_display.display_format"))
 		.options(options())
 		.value(shown.key)
 		.on_change(move |app: &mut Tern, key: &&'static str| chose(app, id, key))
 		.mount(ui, row.control);
-	let row = form::stack(ui, rows, "Expression");
+	let row = form::stack(ui, rows, &tr!("sqlite.browse_display.expression"));
 	let expr = TextField::<Tern>::default()
 		.mono(true)
-		.label("Expression")
+		.label(tr!("sqlite.browse_display.expression"))
 		.value(shown.expr)
 		.on_input(move |app: &mut Tern, _: &str| typed(app, id))
 		.mount(ui, row.control);
@@ -94,8 +91,7 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 	form::help(
 		ui,
 		dialog.body,
-		"A custom format must apply a function to the column, like upper(\"name\"), and return one \
-		 value.",
+		&tr!("sqlite.browse_display.a_custom_format_must_apply_a_function"),
 	);
 	dialog.focus_first(ui);
 	if let Some(view) = app.stage.sqlite_mut(id) {
@@ -189,7 +185,7 @@ fn apply(app: &mut Tern, id: u64) {
 		let message = match reply {
 			Reply::Text(Ok(_)) => return store(app, id, col, &expr),
 			Reply::Text(Err(message)) => message,
-			other => format!("unexpected reply: {other:?}"),
+			other => tr!("sqlite.browse_display.unexpected_reply_other", other = format!("{:?}", other)),
 		};
 		dialog.set_error(&mut app.ui, Some(&message));
 		dialog.shake(&mut app.ui);
@@ -225,7 +221,7 @@ fn store(app: &mut Tern, id: u64, col: usize, expr: &str) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Success,
-		"Set display format",
+		&tr!("sqlite.browse_display.set_display_format"),
 		&detail,
 	);
 }

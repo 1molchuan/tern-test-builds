@@ -123,8 +123,8 @@ impl FileView {
 					.unwrap_or(&status.path)
 			};
 			set_text(ui, self.head.loc_name, name);
-			ui.set_attr(self.head.loc, "title", format!("{}  ⌘L", status.path));
-			ui.set_attr(self.head.loc, "aria-label", format!("Location: {}", status.path));
+			ui.set_attr(self.head.loc, "title", tr!("file_toolbar.location_title", path = &status.path));
+			ui.set_attr(self.head.loc, "aria-label", tr!("file_toolbar.location_path", path = &status.path));
 			ui.toggle_class(self.head.loc, "preview", status.preview);
 			ui.toggle_class(self.head.loc, "note", status.note);
 			// A note's title names no file to browse beside.
@@ -140,15 +140,15 @@ impl FileView {
 				ui.set_attr(
 					self.head.loc_dot,
 					"aria-label",
-					if status.saving { "Saving" } else { "Edited" },
+					if status.saving { tr!("file_status.saving") } else { tr!("file_status.edited") },
 				);
 				ui.set_attr(
 					self.head.loc_dot,
 					"title",
 					if status.saving {
-						"Saving…"
+						tr!("file_status.saving_hint")
 					} else {
-						"Unsaved changes  ⌘S"
+						tr!("file_status.unsaved_hint")
 					},
 				);
 			} else {
@@ -377,12 +377,12 @@ impl FileView {
 				// A thumb reads words: Preview | Source, Picture | Source.
 				seg.option(mode.name(), touch_label(spec.kind, mode))
 			} else {
-				seg.icon_option(mode.name(), mode_icon(mode), mode_title(mode_label(mode), &keys))
+				seg.icon_option(mode.name(), mode_icon(mode), mode_title(&mode_label(mode), &keys))
 			};
 		}
 		let handle = seg.mount(ui, self.head.modes);
 		ui.add_class(handle.root, "mode-seg");
-		ui.set_attr(handle.root, "aria-label", "View");
+		ui.set_attr(handle.root, "aria-label", tr!("file_toolbar.view"));
 		self.head.seg = Some(handle);
 	}
 
@@ -396,7 +396,7 @@ impl FileView {
 			return;
 		};
 		let id = self.id;
-		let label = format!("Show {}", mode_label(next).to_lowercase());
+		let label = show_mode_label(next);
 		let title = mode_title(&label, keys);
 		let r = ui!(ui, self.head.mode_t =>
 			<button class="icon-btn" title={title} aria-label={label}
@@ -461,7 +461,9 @@ impl FileView {
 					// A phone opens elsewhere through the share sheet, and has no
 					// Finder to reveal in.
 					let (label, action) = match action {
-						FileAction::OpenOutside if self.touch.on => ("Open in…", FileAction::Share),
+						FileAction::OpenOutside if self.touch.on => {
+							(tr!("file_actions.open_in"), FileAction::Share)
+						},
 						action => (label, action),
 					};
 					if self.touch.on && action == FileAction::Reveal {
@@ -518,23 +520,21 @@ impl FileView {
 			.file_name()
 			.map_or_else(|| status.path.clone(), |n| n.to_string_lossy().into_owned());
 		let kind = Path::new(&status.path).extension().map_or_else(
-			|| String::from("File"),
-			|e| format!("{} file", e.to_string_lossy().to_uppercase()),
+			|| tr!("file_toolbar.file"),
+			|e| tr!("file_metadata.extension_kind", extension = e.to_string_lossy().to_uppercase()).into(),
 		);
 		let size = status.size.map_or_default(human_size);
 		let modified = status.modified.clone().unwrap_or_default();
 		let note = match reason {
 			Some(reason) if !reason.is_empty() && self.touch.on => {
-				format!("{}. Open it in another app, or read its bytes.", reason.trim_end_matches('.'))
+				tr!("file_metadata.phone_reason", reason = reason.trim_end_matches('.')).into()
 			},
 			Some(reason) if !reason.is_empty() => {
-				format!("{}. Opens in the default app.", reason.trim_end_matches('.'))
+				tr!("file_metadata.desktop_reason", reason = reason.trim_end_matches('.')).into()
 			},
-			_ if self.touch.on => {
-				String::from("Tern can't draw this. Open it in another app, or read its bytes.")
-			},
-			_ if self.kind == Kind::External => String::from("Opens in the default app."),
-			_ => String::from("No preview for this format."),
+			_ if self.touch.on => tr!("file_metadata.phone_unavailable"),
+			_ if self.kind == Kind::External => tr!("file_metadata.external"),
+			_ => tr!("file_metadata.no_preview"),
 		};
 		if self.touch.on {
 			// A phone has no default app or Finder: the share sheet's Open in…
@@ -544,14 +544,14 @@ impl FileView {
 					<span class="ed-meta-ic"><i:file/></span>
 					<div class="ed-meta-t">{name}</div>
 					<dl class="ed-meta-dl">
-						<dt>"Kind"</dt><dd>{kind}</dd>
-						<dt>"Size"</dt><dd>{size}</dd>
-						<dt>"Modified"</dt><dd>{modified}</dd>
+						<dt>{tr!("file_metadata.kind")}</dt><dd>{kind}</dd>
+						<dt>{tr!("file_metadata.size")}</dt><dd>{size}</dd>
+						<dt>{tr!("file_metadata.modified")}</dt><dd>{modified}</dd>
 					</dl>
 					<div class="ed-meta-note">{note}</div>
 					<div class="ed-err-row">
-						<button class="btn ed-ph-open tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Share)}>"Open in…"</button>
-						<button class="btn quiet tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>"View as hex"</button>
+						<button class="btn ed-ph-open tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Share)}>{tr!("file_actions.open_in")}</button>
+						<button class="btn quiet tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>{tr!("file_actions.view_as_hex")}</button>
 					</div>
 				</div>
 			);
@@ -562,15 +562,15 @@ impl FileView {
 				<span class="ed-meta-ic"><i:file/></span>
 				<div class="ed-meta-t">{name}</div>
 				<dl class="ed-meta-dl">
-					<dt>"Kind"</dt><dd>{kind}</dd>
-					<dt>"Size"</dt><dd>{size}</dd>
-					<dt>"Modified"</dt><dd>{modified}</dd>
+					<dt>{tr!("file_metadata.kind")}</dt><dd>{kind}</dd>
+					<dt>{tr!("file_metadata.size")}</dt><dd>{size}</dd>
+					<dt>{tr!("file_metadata.modified")}</dt><dd>{modified}</dd>
 				</dl>
 				<div class="ed-meta-note">{note}</div>
 				<div class="ed-err-row">
-					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::OpenOutside)}>"Open in default app"</button>
-					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Reveal)}>"Reveal"</button>
-					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>"View as hex"</button>
+					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::OpenOutside)}>{tr!("file_actions.open_in_default_app")}</button>
+					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Reveal)}>{tr!("file_actions.reveal")}</button>
+					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::ViewAsHex)}>{tr!("file_actions.view_as_hex")}</button>
 				</div>
 			</div>
 		);
@@ -590,20 +590,20 @@ impl FileView {
 			let r = ui!(ui, self.frame.bars =>
 				<div class="ed-conflict failed" role="alert">
 					<span class="ed-bar-ic"><i:warn/></span>
-					<span class="ed-bar-t">"Couldn't save."</span>
+					<span class="ed-bar-t">{tr!("file_failure.save")}</span>
 					<span class="ed-bar-d">{failed.message.clone()}</span>
 					<span class="ed-sp"/>
 					<span ref=fix/>
-					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::SaveAs)}>"Save As…"</button>
+					<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::SaveAs)}>{tr!("file_actions.save_as")}</button>
 				</div>
 			);
 			if failed.missing_parent {
 				ui!(ui, r.fix =>
-					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::CreateFolders)}>"Create folders"</button>
+					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::CreateFolders)}>{tr!("file_actions.create_folders")}</button>
 				);
 			} else {
 				ui!(ui, r.fix =>
-					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::Retry)}>"Retry"</button>
+					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::Retry)}>{tr!("file_actions.retry")}</button>
 				);
 			}
 		}
@@ -617,11 +617,11 @@ impl FileView {
 				ui!(ui, self.frame.bars =>
 					<div class="ed-conflict" role="alert">
 						<span class="ed-bar-ic"><i:warn/></span>
-						<span class="ed-bar-t">"Changed on disk since you edited it."</span>
+						<span class="ed-bar-t">{tr!("file_disk.conflict_bar")}</span>
 						<span class="ed-sp"/>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Compare)}>"Compare"</button>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::KeepMine)}>"Keep mine"</button>
-						<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::UseDisk)}>"Use disk version"</button>
+						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Compare)}>{tr!("file_actions.compare")}</button>
+						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::KeepMine)}>{tr!("file_actions.keep_mine")}</button>
+						<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::UseDisk)}>{tr!("file_actions.use_disk_version")}</button>
 					</div>
 				);
 			},
@@ -629,16 +629,16 @@ impl FileView {
 				let r = ui!(ui, self.frame.bars =>
 					<div class="ed-conflict deleted" role="alert">
 						<span class="ed-bar-ic"><i:trash/></span>
-						<span class="ed-bar-t">"Deleted on disk."</span>
+						<span class="ed-bar-t">{tr!("file_disk.deleted_bar")}</span>
 						<span class="ed-sp"/>
 						<span ref=keep/>
-						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Close)}>"Close"</button>
+						<button class="btn sm quiet" on:click={move |app: &mut A, _| app.action(id, FileAction::Close)}>{tr!("file_actions.close")}</button>
 					</div>
 				);
 				// Always offered (quiet while the buffer is clean): the text it
 				// holds can be written back either way.
 				let b = ui!(ui, r.keep =>
-					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::Recreate)}>"Recreate"<Kbds keys={&["⌘", "S"]}/></button>
+					<button class="btn sm" on:click={move |app: &mut A, _| app.action(id, FileAction::Recreate)}>{tr!("file_actions.recreate")}<Kbds keys={&["⌘", "S"]}/></button>
 				).root;
 				ui.toggle_class(b, "quiet", !dirty);
 			},
@@ -675,13 +675,13 @@ impl FileView {
 				.root;
 			ui.add_class(chip, "lock");
 			ui.set_attr(chip, "role", "img");
-			ui.set_attr(chip, "aria-label", "Read-only");
+			ui.set_attr(chip, "aria-label", tr!("file_status.read_only"));
 		}
 		if status.new_file {
 			Chip::default()
 				.class("ed-chip")
-				.label("New file")
-				.title("Saving creates it  ⌘S")
+				.label(tr!("file_status.new_file"))
+				.title(tr!("file_status.new_file_hint"))
 				.mount(ui, self.head.chips);
 		}
 		if let Some(name) = &status.fallback {
@@ -691,15 +691,15 @@ impl FileView {
 			.root;
 			Chip::<A>::default()
 				.tone(ChipTone::Warning)
-				.label(format!("Opened as {name}"))
-				.title("Not valid UTF-8: reopen with another encoding")
+				.label(tr!("file_status.opened_as", name = name))
+				.title(tr!("file_status.opened_as_hint"))
 				.mount_into(ui, chip);
 			Component::<A>::mount(Icon::Chev, ui, chip);
 		}
 		if let Some(reason) = &status.large {
 			Chip::default()
 				.class("ed-chip")
-				.label("Large file — some features off")
+				.label(tr!("file_status.large_file"))
 				.title(reason.clone())
 				.mount(ui, self.head.chips);
 		}
@@ -707,8 +707,8 @@ impl FileView {
 			let chip = Chip::default()
 				.class("ed-chip")
 				.tone(ChipTone::Accent)
-				.label("Restored unsaved changes")
-				.title("Unsaved changes kept from your last session · Discard in ⋯")
+				.label(tr!("file_status.restored"))
+				.title(tr!("file_status.restored_hint"))
 				.mount(ui, self.head.chips)
 				.root;
 			ui.add_class(chip, "accent");
@@ -716,7 +716,7 @@ impl FileView {
 		status.updated.then(|| {
 			let chip = Chip::default()
 				.class("ed-chip")
-				.label("Updated from disk")
+				.label(tr!("file_status.updated"))
 				.mount(ui, self.head.chips)
 				.root;
 			ui.add_class(chip, "updated");

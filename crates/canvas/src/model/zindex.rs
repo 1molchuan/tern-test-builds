@@ -79,7 +79,9 @@ impl ZIndex {
 impl<'de> Deserialize<'de> for ZIndex {
 	fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
 		let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
-		Self::parse(&text).ok_or_else(|| D::Error::custom(format!("bad paint-order key {text:?}")))
+		Self::parse(&text).ok_or_else(|| {
+			D::Error::custom(stencil_i18n::tr!("error.paint_order", text = format!("{text:?}")))
+		})
 	}
 }
 

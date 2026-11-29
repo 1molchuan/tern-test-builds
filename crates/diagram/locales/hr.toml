@@ -1,0 +1,13 @@
+[error]
+render = "Iscrtavanje Mermaid dijagrama nije uspjelo: {reason}"
+no_diagram = "Izvor ne sadrži Mermaid dijagram"
+xml = "SVG dijagrama nije ispravno oblikovan: {reason}"
+view_box = "SVG dijagrama nema upotrebljiv atribut {attribute}"
+svg = "Biblioteka {library} odbila je SVG dijagrama: {reason}"
+raster_size = "Nije moguće dodijeliti memoriju za raster veličine {width}x{height}"
+
+[example]
+unnamed_fixture = "testni primjer bez naziva"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "Broj neuspjelih dijagrama: {count}"

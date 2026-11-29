@@ -370,7 +370,7 @@ impl Agent {
 	/// reset reloads the workspace bootstrap before any subsequent request.
 	pub fn new_conversation(&mut self) {
 		for id in std::mem::take(&mut self.calls) {
-			self.answer(&id, Answer::err("Cancelled: starting a new conversation"));
+			self.answer(&id, Answer::err(stencil_i18n::tr!("status.cancelled")));
 			self
 				.events
 				.retain(|event| !matches!(event, Event::Call(call) if call.id == id));
@@ -394,7 +394,7 @@ impl Agent {
 			.into_iter()
 			.partition(|job| matches!(job, Job::Prompt(_, Origin::User | Origin::Action)));
 		self.queue = kept;
-		self.discard(dropped, "Stopped");
+		self.discard(dropped, &stencil_i18n::tr!("status.stopped"));
 		if let Some(child) = &mut self.child
 			&& (child.job.is_some() || child.turn.is_some())
 		{
@@ -495,7 +495,7 @@ impl Agent {
 			.and_then(|child| child.deadline)
 			.is_some_and(|at| now >= at)
 		{
-			self.retire("Task took too long");
+			self.retire(&stencil_i18n::tr!("status.timeout"));
 		}
 		if let Some(child) = &self.child {
 			let taken = child.process.take();
@@ -519,7 +519,7 @@ impl Agent {
 		if let Some((at, why)) = self.overdue()
 			&& now >= at
 		{
-			self.retire(why);
+			self.retire(&stencil_i18n::tr!(why));
 		}
 		if let Some(turn) = self.child.as_mut().and_then(|c| c.turn.as_mut())
 			&& turn.dirty
@@ -556,12 +556,12 @@ impl Agent {
 			return None;
 		}
 		if let Some(at) = child.aborted {
-			return Some((at, "Stopped"));
+			return Some((at, "status.stopped"));
 		}
 		self
 			.calls
 			.is_empty()
-			.then(|| (self.active + SILENCE, "omp stopped answering"))
+			.then(|| (self.active + SILENCE, "status.silent"))
 	}
 
 	/// Stops the child (the window closes).
@@ -766,12 +766,12 @@ impl Agent {
 		}
 		let state = &self.config.state;
 		fs::create_dir_all(state.join("sessions"))
-			.map_err(|e| format!("cannot prepare Carly's state: {e}"))?;
+			.map_err(|e| stencil_i18n::tr!("error.prepare", error = e.to_string()))?;
 		let system =
 			prompt::system(&self.config.host, &self.workspace, &self.workspace.bootstrap(today));
 		let system_file = state.join("system.md");
 		write_private(&system_file, &system)
-			.map_err(|e| format!("cannot write Carly's prompt: {e}"))?;
+			.map_err(|e| stencil_i18n::tr!("error.prompt", error = e.to_string()))?;
 		let mut args: Vec<String> = [
 			"--mode",
 			"rpc",
@@ -957,10 +957,7 @@ impl Agent {
 				// silently reconnecting it. Queued prompts still use the new child.
 				self.voice_resume = None;
 				self.voice = false;
-				self.events.push(Event::Voice(Voice::Ended(Some(format!(
-					"cannot restart Carly's voice: {}",
-					error()
-				)))));
+				self.events.push(Event::Voice(Voice::Ended(Some(stencil_i18n::tr!("error.voice_restart", error = error())))));
 			}
 			return;
 		}
@@ -972,7 +969,7 @@ impl Agent {
 				self.voice = false;
 				let error = error();
 				let error = if error.starts_with("Unknown command") {
-					String::from("Voice needs a newer omp (`omp update`)")
+					String::from(stencil_i18n::tr!("status.voice_update"))
 				} else {
 					error
 				};
@@ -1002,7 +999,7 @@ impl Agent {
 							.pointer("/data/messages")
 							.and_then(Value::as_array)
 							.map(|messages| history::exchanges(messages, |name| self.label(name)))
-							.ok_or_else(|| String::from("omp sent no messages"))
+							.ok_or_else(|| String::from(stencil_i18n::tr!("status.no_messages")))
 					} else {
 						Err(error())
 					};
@@ -1026,7 +1023,7 @@ impl Agent {
 			if command == "set_host_tools" {
 				self
 					.events
-					.push(Event::Failed(format!("omp refused Carly's tools: {}", error())));
+					.push(Event::Failed(stencil_i18n::tr!("error.tools", error = error())));
 			}
 		}
 	}
@@ -1050,10 +1047,9 @@ impl Agent {
 				frame
 					.pointer("/error/message")
 					.and_then(Value::as_str)
-					.unwrap_or("Carly's turn failed")
-					.to_owned(),
+					.map_or_else(|| stencil_i18n::tr!("status.turn_failed").into_owned(), str::to_owned),
 			),
-			Some("aborted") => Some(String::from("Stopped")),
+			Some("aborted") => Some(String::from(stencil_i18n::tr!("status.stopped"))),
 			_ => None,
 		};
 		self.settle(origin, turn, error);
@@ -1390,9 +1386,10 @@ impl Agent {
 			.config
 			.tools
 			.iter()
-			.chain(memory_tools().iter())
 			.find(|t| t.name == name)
-			.map_or_else(|| name.to_owned(), |t| t.label.clone().into_owned())
+			.map(|t| t.label.clone())
+			.or_else(|| memory_tool_label(name))
+			.map_or_else(|| name.to_owned(), Cow::into_owned)
 	}
 
 	/// The conversation's day.
@@ -1419,6 +1416,16 @@ impl Drop for Agent {
 	fn drop(&mut self) {
 		self.stop();
 	}
+}
+
+/// The display label for one of Carly's memory tools.
+pub fn memory_tool_label(name: &str) -> Option<Cow<'static, str>> {
+	Some(match name {
+		"memory_search" => stencil_i18n::tr!("tools.search"),
+		"memory_get" => stencil_i18n::tr!("tools.read"),
+		"memory_write" => stencil_i18n::tr!("tools.remember"),
+		_ => return None,
+	})
 }
 
 /// Carly's own tools: the memory.

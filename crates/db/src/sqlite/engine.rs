@@ -200,8 +200,8 @@ impl Session {
 			Op::Find { search, pattern, options } => {
 				let _span =
 					tracing::debug_span!("find", back = search.back, rows = search.rows).entered();
-				let matcher =
-					find::Matcher::new(&pattern, options).map_err(|e| format!("Bad pattern: {e}"));
+				let matcher = find::Matcher::new(&pattern, options)
+					.map_err(|e| stencil_i18n::tr!("database.bad_pattern", error = e));
 				Reply::Found(matcher.and_then(|matcher| {
 					find::find_next(c, &search, &matcher).map_err(|e| e.to_string())
 				}))
@@ -219,7 +219,7 @@ impl Session {
 			},
 			Op::ExecClean { sql, source } => {
 				let result = if c.read_only() {
-					Err(String::from("database is read-only"))
+					Err(stencil_i18n::tr!("database.write_read_only").into_owned())
 				} else {
 					c.execute_clean(&sql, source)
 						.map(|()| String::new())
@@ -230,7 +230,7 @@ impl Session {
 			// Group 5: find and replace
 			Op::ReplaceAll { search, pattern, options, with, columns, table, pseudo } => {
 				let result = find::Matcher::new(&pattern, options)
-					.map_err(|e| format!("Bad pattern: {e}"))
+					.map_err(|e| stencil_i18n::tr!("database.bad_pattern", error = e))
 					.and_then(|matcher| {
 						replace_all(c, &search, &matcher, &with, &columns, &table, &pseudo)
 							.map_err(|e| e.to_string())
@@ -527,7 +527,7 @@ fn open(
 	warnings.extend(
 		report
 			.startup_sql_error
-			.map(|e| format!("Startup SQL: {e}")),
+			.map(|e| stencil_i18n::tr!("database.startup_sql", error = e)),
 	);
 	let mut read = None;
 	if let Some((path, xml)) = project {
@@ -711,7 +711,7 @@ fn load_cell(c: &Conn, table: &ObjectId, column: &str, rowid: i64) -> Result<Cel
 		.rows
 		.into_iter()
 		.next()
-		.ok_or_else(|| format!("no row has rowid {rowid}"))?;
+		.ok_or_else(|| stencil_i18n::tr!("database.missing_row", rowid = rowid))?;
 	let mut values = row.into_iter();
 	let value = values.next().unwrap_or_default();
 	let row = match values.next() {
@@ -763,7 +763,9 @@ fn replace_all(
 		}
 	}
 	if writes.is_empty() {
-		return Err(crate::sqlite::Error::Message(String::from("No match")));
+		return Err(crate::sqlite::Error::Message(
+			stencil_i18n::tr!("database.no_match").into_owned(),
+		));
 	}
 	for (rowid, column, value) in &writes {
 		c.update_record(table, column, rowid, value, pseudo, encoding)?;
@@ -786,7 +788,7 @@ fn set_cells(
 		c.update_record(table, column, rowid, value, pseudo, encoding)?;
 	}
 	let count = cells.len();
-	Ok(format!("{} · {count} {}", table, if count == 1 { "cell" } else { "cells" }))
+	Ok(stencil_i18n::tr!("database.replaced", table = table.to_string(), count = count))
 }
 
 /// Duplicates each record; the last copy's rowid (a view, through its
@@ -902,30 +904,20 @@ fn data_check(
 				ident::quote(rowid)
 			))?;
 			if n > 0 {
-				return Err(String::from(
-					"There is at least one row with this field set to NULL. This makes it impossible \
-					 to set this flag. Please change the table data first.",
-				));
+				return Err(stencil_i18n::tr!("alter.not_null").into_owned());
 			}
 		},
 		DataFlag::AutoIncrement => {
 			let n = count(format!("SELECT COUNT(*) FROM {t} WHERE {col} <> CAST({col} AS INTEGER);"))?;
 			if n > 0 {
-				return Err(String::from(
-					"There is at least one row with a non-integer value in this field. This makes it \
-					 impossible to set the AI flag. Please change the table data first.",
-				));
+				return Err(stencil_i18n::tr!("alter.autoincrement").into_owned());
 			}
 		},
 		DataFlag::Unique => {
 			let all = count(format!("SELECT COUNT({col}) FROM {t};"))?;
 			let distinct = count(format!("SELECT COUNT(DISTINCT {col}) FROM {t};"))?;
 			if all != distinct {
-				return Err(format!(
-					"Column '{column}' has duplicate data.\nThis makes it impossible to enable the \
-					 'Unique' flag. Please remove the duplicate data, which will allow the 'Unique' \
-					 flag to then be enabled."
-				));
+				return Err(stencil_i18n::tr!("alter.duplicate_data", column = column));
 			}
 		},
 	}
@@ -939,7 +931,7 @@ fn table_commit(c: &mut Conn, commit: &TableCommit) -> TableReply {
 		None => c
 			.execute(&commit.create, Source::App)
 			.map(|()| None)
-			.map_err(|e| format!("Error creating table. Message from database engine:\n{e}")),
+			.map_err(|e| stencil_i18n::tr!("database.create_table", error = e.to_string())),
 		Some(orig) => {
 			let moved = (commit.schema != orig.schema).then_some(commit.schema.as_str());
 			alter::alter_table(c, orig, &commit.table, &commit.tracking, moved)
@@ -962,12 +954,11 @@ fn fk_finish(c: &mut Conn, schema: &str, accepted: bool) -> Option<String> {
 	let violated = check.as_ref().is_ok_and(|v| !matches!(v, Value::Null));
 	let warning = if violated {
 		let _ = c.revert_all();
-		Some(String::from(if accepted {
-			"Error checking foreign keys after table modification. The changes will be reverted."
+		Some(if accepted {
+			stencil_i18n::tr!("alter.fk_reverted").into_owned()
 		} else {
-			"This table did not pass a foreign-key check. You should run 'Tools ▸ Foreign-Key Check' \
-			 and fix the reported issues."
-		}))
+			stencil_i18n::tr!("alter.fk_check").into_owned()
+		})
 	} else {
 		c.release_all().err().map(|e| e.to_string())
 	};
@@ -983,10 +974,10 @@ fn fk_finish(c: &mut Conn, schema: &str, accepted: bool) -> Option<String> {
 fn index_save(c: &mut Conn, drop: Option<&str>, create: &str) -> Result<(), String> {
 	if let Some(drop) = drop {
 		c.execute(drop, Source::App)
-			.map_err(|e| format!("Deleting the old index failed:\n{e}"))?;
+			.map_err(|e| stencil_i18n::tr!("database.delete_index", error = e.to_string()))?;
 	}
 	c.execute(create, Source::App)
-		.map_err(|e| format!("Creating the index failed:\n{e}"))
+		.map_err(|e| stencil_i18n::tr!("database.create_index", error = e.to_string()))
 }
 
 // Group 9: pragmas

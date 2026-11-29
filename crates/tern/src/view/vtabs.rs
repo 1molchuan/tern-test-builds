@@ -222,7 +222,7 @@ pub struct Vtabs {
 pub fn mount_list(app: &mut Tern, side: NodeId) {
 	let ui = &mut app.ui;
 	let list =
-		ui!(ui, side => <nav class="tn-vt" aria-label="Tabs by session" on:keydown={list_key}/>).root;
+		ui!(ui, side => <nav class="tn-vt" aria-label={stencil_i18n::tr!("core.vtabs.tabs_by_session")} on:keydown={list_key}/>).root;
 	let ghosts = ui!(ui, side => <div class="tn-vt tn-vt-ghosts" aria-hidden="true"/>).root;
 	tabdrag::attach(ui, list, List::Vertical);
 	ui.on(list, EventKind::Wheel, wheel);
@@ -236,14 +236,14 @@ pub fn mount_filter(app: &mut Tern, side: NodeId) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, side =>
 		<div class="tn-vt-find">
-			<button class="icon-btn tn-vt-gear" title={super::commands::Command::Preferences.title()} aria-label="Preferences"
+			<button class="icon-btn tn-vt-gear" title={super::commands::Command::Preferences.title()} aria-label={stencil_i18n::tr!("core.vtabs.preferences")}
 				on:click={|app: &mut Tern, _| super::prefs::open(app, None)}><i:gear/></button>
 			<span ref=field class="tn-vt-q"/>
 		</div>
 	);
 	let field = SearchField::<Tern>::default()
-		.placeholder("Filter tabs")
-		.label("Filter tabs")
+		.placeholder(stencil_i18n::tr!("core.vtabs.filter_tabs"))
+		.label(stencil_i18n::tr!("core.vtabs.filter_tabs"))
 		.on_input(|app, _| sync(app))
 		.host_escape()
 		.mount(ui, r.field);
@@ -643,7 +643,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		let group_view = NavGroup::<Tern>::default()
 			.key(if group.current { "sp-cur" } else { "sp" })
 			.label(&group.name)
-			.action((Icon::Plus, "New tab", "New tab in this session"))
+			.action((Icon::Plus, &stencil_i18n::tr!("core.vtabs.new_tab"), &stencil_i18n::tr!("core.vtabs.new_tab_in_this_session")))
 			.on_action(move |app: &mut Tern| {
 				app.session.switch_space(space);
 				app.session.new_tab();
@@ -671,7 +671,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		handle.set_count(ui, group.total);
 		handle.set_collapsed(ui, shown.folded(space));
 		if group.rows.is_empty() {
-			ui!(ui, handle.items => <div class="tn-vt-none">"No tabs"</div>);
+			ui!(ui, handle.items => <div class="tn-vt-none">{stencil_i18n::tr!("core.vtabs.no_tabs")}</div>);
 		}
 		for row in &group.rows {
 			let super::tabrow::Row::Vertical(r) =
@@ -741,7 +741,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 		mount_head(ui, list, head);
 	}
 	if shown.groups.is_empty() {
-		let text = format!("No tabs match “{}”", shown.query);
+		let text = stencil_i18n::tr!("core.vtabs.no_tabs_match_value1", value1 = shown.query.as_str());
 		ui!(ui, list => <div class="tn-vt-none">{text}</div>);
 	}
 	// One Tab stop: the active row (else the first item); ↑↓ move inside.
@@ -918,19 +918,19 @@ fn move_session_key(app: &mut Tern, ev: &mut Event) -> bool {
 fn mount_head(ui: &mut stencil_ui::Ui<Tern>, list: NodeId, head: &Head) {
 	let host = head.host;
 	let (class, state) = match &head.state {
-		HostState::Connected if head.local => ("tn-vt-host", String::from(hosts::THIS_MACHINE_LABEL)),
+		HostState::Connected if head.local => ("tn-vt-host", hosts::this_machine_label().into_owned()),
 		HostState::Connected => ("tn-vt-host", String::new()),
 		HostState::Connecting | HostState::Resuming | HostState::Reconnecting { .. } => {
 			("tn-vt-host busy", head.state.describe())
 		},
-		HostState::Stalled => ("tn-vt-host busy", String::from("No answer…")),
-		HostState::Verify(_) => ("tn-vt-host", String::from("Verify its key")),
-		HostState::Failed(_) => ("tn-vt-host failed", String::from("Disconnected")),
+		HostState::Stalled => ("tn-vt-host busy", stencil_i18n::tr!("core.vtabs.no_answer").into_owned()),
+		HostState::Verify(_) => ("tn-vt-host", stencil_i18n::tr!("core.vtabs.verify_its_key").into_owned()),
+		HostState::Failed(_) => ("tn-vt-host failed", stencil_i18n::tr!("core.vtabs.disconnected").into_owned()),
 	};
-	let title = format!("{} · {} · Host details", head.name, head.state.describe());
+	let title = stencil_i18n::tr!("core.vtabs.value1_value2_host_details", value1 = head.name.as_str(), value2 = stencil_i18n::Arg::display(&(head.state.describe())));
 	let r = ui!(ui, list =>
 		<div class="tn-vt-host">
-			<button class="tn-vt-host-name" title={title} aria-label={format!("Host {}", head.name)} aria-haspopup="dialog"
+			<button class="tn-vt-host-name" title={title} aria-label={stencil_i18n::tr!("core.vtabs.host_value1", value1 = head.name.as_str())} aria-haspopup="dialog"
 				on:click={move |app: &mut Tern, ev: &mut Event| {
 					let r = app.ui.rect(ev.target);
 					super::hosts::open_popover(app, host, r.x, r.y + r.h + 4.0);
@@ -948,7 +948,7 @@ fn mount_head(ui: &mut stencil_ui::Ui<Tern>, list: NodeId, head: &Head) {
 	}
 	if matches!(head.state, HostState::Failed(_)) {
 		ui!(ui, root =>
-			<button class="tn-vt-host-retry" title={format!("Reconnect to {}", head.name)} aria-label="Retry"
+			<button class="tn-vt-host-retry" title={stencil_i18n::tr!("core.vtabs.reconnect_to_value1", value1 = head.name.as_str())} aria-label={stencil_i18n::tr!("core.vtabs.retry")}
 				on:click={move |app: &mut Tern, _| {
 					#[cfg(native)]
 					app.session.retry_host(host);

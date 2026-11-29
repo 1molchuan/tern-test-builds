@@ -333,6 +333,26 @@ pub const fn prompt_style_label(style: PromptStyle) -> &'static str {
 	}
 }
 
+/// The prompt style name in the active locale.
+pub fn localized_prompt_style_label(style: PromptStyle) -> std::borrow::Cow<'static, str> {
+	match style {
+		PromptStyle::Imported => stencil_i18n::tr!("core.settings_prompt_style.your_p10k_config"),
+		PromptStyle::Tern => stencil_i18n::tr!("core.settings_prompt_style.tern"),
+		PromptStyle::Lean => stencil_i18n::tr!("core.settings_prompt_style.lean"),
+		PromptStyle::Classic => stencil_i18n::tr!("core.settings_prompt_style.classic"),
+		PromptStyle::Rainbow => stencil_i18n::tr!("core.settings_prompt_style.rainbow"),
+		PromptStyle::Pure => stencil_i18n::tr!("core.settings_prompt_style.pure"),
+		PromptStyle::Starship => stencil_i18n::tr!("core.settings_prompt_style.starship"),
+		PromptStyle::Spaceship => stencil_i18n::tr!("core.settings_prompt_style.spaceship"),
+		PromptStyle::Robbyrussell => stencil_i18n::tr!("core.settings_prompt_style.robby_russell"),
+		PromptStyle::Agnoster => stencil_i18n::tr!("core.settings_prompt_style.agnoster"),
+		PromptStyle::Catppuccin => stencil_i18n::tr!("core.settings_prompt_style.catppuccin_powerline"),
+		PromptStyle::Gruvbox => stencil_i18n::tr!("core.settings_prompt_style.gruvbox_rainbow"),
+		PromptStyle::Pastel => stencil_i18n::tr!("core.settings_prompt_style.pastel_powerline"),
+		PromptStyle::Tokyonight => stencil_i18n::tr!("core.settings_prompt_style.tokyo_night"),
+	}
+}
+
 impl Settings {
 	/// The program local blocks run: [`Settings::shell`] with a leading `~/`
 	/// as this user's home, else the baked login shell.

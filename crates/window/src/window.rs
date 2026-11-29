@@ -150,6 +150,8 @@ pub struct DocWindow<D: Doc> {
 	/// copied onto the main thread's stack (1 MiB on iOS) by every frame that
 	/// builds or hands on the window.
 	pub(crate) doc:         Box<D>,
+	/// The locale and catalog revision already applied to the document.
+	locale_rev:             u64,
 	/// Name for the control protocol's `target` (`main` for the first).
 	pub(crate) name:        &'static str,
 	/// The window title: the accessibility tree's root name.
@@ -790,9 +792,12 @@ impl<D: Doc> DocWindow<D> {
 		tracing::info!(gpu = %gpu.info, "rendering");
 		let perf = perf::Perf::from_env();
 		if perf.printing() {
-			stencil_trace::errln!("stencil-window: rendering on {}", gpu.info);
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!("gpu.rendering_on", gpu = gpu.info.to_string()),
+			);
 			if !renderer.set_gpu_timing(&gpu, true) {
-				stencil_trace::errln!("stencil-window: GPU timestamps unavailable; reporting CPU only");
+				stencil_trace::errln!("{}", stencil_i18n::tr!("gpu.timestamps_unavailable"));
 			}
 		}
 		let setup = scope.end().map_or_else(Setup::Failed, |()| Setup::Pending);
@@ -810,6 +815,7 @@ impl<D: Doc> DocWindow<D> {
 			told: None,
 			held: None,
 			doc,
+			locale_rev: stencil_i18n::revision(),
 			name: crate::MAIN,
 			title: options.title.clone(),
 			a11y_full: false,
@@ -970,6 +976,18 @@ impl<D: Doc> DocWindow<D> {
 		media.apply(&mut *self.doc, &mut self.applied);
 	}
 
+	/// Applies changes to the active locale or translation catalogs.
+	pub(crate) fn sync_locale(&mut self) {
+		let revision = stencil_i18n::revision();
+		if self.locale_rev != revision {
+			self.locale_rev = revision;
+			self.doc.ui().sync_locale();
+			self.doc.locale_changed();
+			self.frame_state.invalidate();
+			self.held = None;
+		}
+	}
+
 	/// The document's frame at `now` ([`crate::update`]), then the
 	/// extensions ([`Extension::updated`](crate::Extension::updated)).
 	/// Returns whether another frame is needed.
@@ -1087,6 +1105,7 @@ impl<D: Doc> DocWindow<D> {
 	/// `drag-end`; on iOS and Android, which drag nothing out of the window,
 	/// the document carries a real press's drag itself ([`Ui::drag_inside`]).
 	fn sync(&mut self, host: &mut Host) {
+		self.sync_locale();
 		// Elsewhere there is no primary selection to paste: `push` drops the
 		// request.
 		#[cfg(target_os = "linux")]
@@ -1695,6 +1714,13 @@ impl<D: Doc> DocWindow<D> {
 			self.settings.focused = on;
 		}
 		match event {
+			#[cfg(wasm)]
+			Event::LanguagesChanged => {
+				crate::i18n::read_system_locale();
+				self.doc.browser_languages_changed();
+				self.sync_locale();
+				true
+			},
 			Event::ReduceMotion(on) => {
 				self.settings.reduce_motion = on;
 				self.sync_media();
@@ -1892,6 +1918,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			focused: self.doc.ui().window_focused(),
 		};
 		let ui: &mut stencil_ui::Document = self.doc.ui();
+		ui.sync_locale();
 		let caps = stencil_ui::HostCaps {
 			// Wayland ends touchpad scrolls at `axis_stop` without momentum,
 			// and UIKit an iPad trackpad's when the fingers lift: the document
@@ -2022,6 +2049,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		if matches!(self.setup, Setup::Refused) {
 			return;
 		}
+		self.sync_locale();
 		// The display has not taken the frames already presented: asking for
 		// a drawable would block the main thread, and input with it, until it
 		// does. One comes back as the display shows a frame, which can be

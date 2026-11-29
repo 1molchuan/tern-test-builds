@@ -1,0 +1,32 @@
+[name]
+required = "Nimi on kohustuslik"
+separator = "Nimi ei tohi sisaldada märki \"/\""
+nul = "Nimi ei tohi sisaldada märki NUL"
+dots = "\".\" ja \"..\" ei sobi nimeks"
+copy = "koopia"
+
+[operation]
+move = "Üksust \"{path}\" ei saa teisaldada"
+move_into_itself = "Üksust \"{name}\" ei saa iseendasse teisaldada"
+copy = "Üksust \"{path}\" ei saa kopeerida"
+copy_into_itself = "Üksust \"{name}\" ei saa iseendasse kopeerida"
+not_in_trash = "\"{name}\" ei ole enam prügikastis"
+special_file = "Erifaili ei saa kopeerida"
+already_exists = "\"{name}\" on juba olemas"
+no_longer_exists = "\"{name}\" ei ole enam olemas"
+
+[listing]
+permission_denied = "Juurdepääsuõigus puudub"
+not_found = "Sellist faili ega kataloogi pole"
+not_a_folder = "Pole kaust"
+loop = "Silmus"
+
+[protocol]
+malformed = "vigase vorminguga failisõnum"
+newer = "uuema protokolliversiooni failisõnum"
+
+[status]
+untracked = "jälgimata"
+staged = "kinnitamiseks lisatud"
+modified = "muudetud"
+conflicted = "konfliktis"

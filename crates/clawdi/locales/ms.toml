@@ -1,0 +1,157 @@
+[pet]
+title = "Clawdi"
+standalone_error = "Clawdi dibuka dalam Tern: jalankan arahan Haiwan peliharaan desktop dalam palet"
+
+[pet_menu]
+stretch = "Regangan"
+stretch_now = "Regang sekarang"
+stretch_interval = "Setiap {count} min"
+off = "Mati"
+pattern_editor = "Editor corak…"
+character = "Watak"
+task_complete_sound = "Bunyi apabila tugas selesai"
+size = "Saiz"
+smaller = "Kecilkan"
+larger = "Besarkan"
+reset_size = "Tetapkan semula"
+size_pixels = "{count} px"
+hide = "Sembunyikan Clawdi"
+
+[character]
+cat = "Kucing"
+flower_claude = "Claude Berbunga"
+
+[reaction]
+finished = "{agent} sudah selesai."
+finished_title = "\"{title}\" sudah selesai."
+question = "{agent} ada soalan."
+question_title = "{agent} ada soalan: {title}."
+plan = "{agent} meminta kelulusan pelan."
+plan_title = "{agent} meminta kelulusan pelan: {title}."
+permission = "{agent} memerlukan kebenaran anda."
+permission_title = "{agent} memerlukan kebenaran anda: {title}."
+
+[chrome]
+count_ceiling = "{count}+"
+lines_added = "+{count}"
+lines_removed = "-{count}"
+
+[permissions]
+title = "Clawdi memerlukan kebenaran Kebolehcapaian"
+detail = "Berikan kebenaran Kebolehcapaian kepada Tern supaya Clawdi boleh bertindak balas apabila anda menaip atau menatal di mana-mana. Jika taipan masih tidak dikesan selepas Kebolehcapaian didayakan, benarkan juga Tern dalam Pemantauan Input."
+open_accessibility = "Buka Kebolehcapaian"
+open_input_monitoring = "Buka Pemantauan Input"
+later = "Nanti"
+
+[control]
+dragging = "Clawdi sedang diseret"
+no_work_area = "tiada kawasan kerja paparan tersedia"
+headless_only = "{cursor} dan {pet} hanya tersedia dalam mod tanpa paparan; Clawdi dalam mod biasa mengikut penuding sebenar"
+unknown_ask = "permintaan `{name}` tidak dikenali: sepatutnya {values}"
+unknown_reaction = "reaksi `{name}` tidak dikenali: sepatutnya {values}"
+unknown_skin = "rupa `{name}` tidak dikenali: sepatutnya {values}"
+no_preset = "tiada pratetap `{id}`"
+yawn_duration = "tempoh menguap mestilah antara 0.1 hingga 10 saat"
+edit_flight = "tempoh penerbangan semasa penyuntingan mestilah antara 0.1 hingga 10 saat"
+edit_rise = "jarak naik semasa penyuntingan mestilah antara 0 hingga 2 kali tinggi haiwan peliharaan"
+bad_file_stat = "stat fail `{entry}` tidak sah: sepatutnya {syntax}"
+
+[store]
+create = "cipta {path}: {error}"
+write = "tulis ke {path}: {error}"
+replace = "ganti {path}: {error}"
+encode = "kodkan JSON: {error}"
+
+[editor.brush]
+caption = "Berus"
+color = "Warna berus"
+color-value = "Warna berus {hex}"
+size = "Saiz berus"
+
+[editor.button]
+clear-all = "Padam semua"
+clear-part = "Padam bahagian"
+delete = "Delete"
+export = "Import"
+import = "Namakan semula"
+rename = "Namakan semula"
+save = "Simpan"
+save-custom = "Simpan pratetap tersuai"
+
+[editor.color]
+base = "Asas"
+eye-bg = "Latar mata"
+eye-left = "Mata kiri"
+eye-right = "Mata kanan"
+eyes = "Mata"
+outline = "Garis luar"
+tooltip = "{label} {hex}"
+
+[editor.dialog]
+cancel = "Batal"
+clear-all = "Padam semua tompok yang dilukis?"
+clear-part = "Padam tompok pada {part}?"
+delete = "Padam “{name}”?"
+export = "Eksport pratetap"
+import = "Import pratetap"
+ok = "OK"
+
+[editor]
+erase = "Padam"
+odd-eye = "Mata berlainan warna"
+swatches = "Sampel warna"
+title = "Editor Corak Clawdi"
+
+[editor.error]
+delete = "Pratetap tidak dapat dipadam."
+export = "Pratetap tidak dapat dieksport."
+import = "Pratetap tidak dapat diimport."
+rename = "Pratetap tidak dapat dinamakan semula."
+save = "Pratetap tidak dapat disimpan."
+
+[editor.grid]
+label = "Grid lukisan untuk {part}"
+
+[editor.name]
+default = "Tersuai"
+field = "Nama pratetap"
+rename = "Namakan semula pratetap"
+save = "Simpan pratetap tersuai"
+
+[editor.part]
+body = "Badan"
+ear-l = "Telinga kiri"
+ear-r = "Telinga kanan"
+front-l = "Depan kiri"
+front-r = "Depan kanan"
+head = "Kepala"
+label = "Bahagian"
+rear-l = "Belakang kiri"
+rear-r = "Belakang kanan"
+tail = "Ekor"
+
+[editor.preset]
+black-cat = "Kucing hitam"
+brown-tabby = "Kucing tabby perang"
+built-in = "Terbina dalam"
+built-in-label = "{name}, terbina dalam"
+calico-cat = "Kucing tiga warna"
+cheese-cat = "Kucing keju"
+custom = "Tersuai"
+custom-label = "{name}, tersuai"
+default-name = "Pratetap saya"
+mackerel-tabby = "Kucing tabby belang sempit"
+russian-blue = "Russian Blue"
+siamese-cat = "Kucing Siam"
+white-cat = "Kucing putih"
+
+[editor.presets]
+heading = "Pratetap"
+
+[editor.status]
+applied = "{name} telah digunakan"
+deleted = "{name} telah dipadam"
+exported = "{name} telah dieksport"
+imported = "{count, plural, other {{count} pratetap telah diimport}}"
+renamed = "Pratetap telah dinamakan semula"
+saved = "{name} telah disimpan"

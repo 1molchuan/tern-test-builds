@@ -126,7 +126,7 @@ fn rejected(json: &[u8], error: &serde_json::Error) -> Error {
 		Ok(probe) if probe.asset.version.starts_with('1') => {
 			Error::Unsupported(format!("glTF {}", probe.asset.version))
 		},
-		_ => Error::Malformed(format!("invalid glTF JSON: {error}")),
+		_ => Error::Malformed(stencil_i18n::tr!("error.invalid_gltf_json", error = error.to_string())),
 	}
 }
 
@@ -137,7 +137,7 @@ fn glb(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), Error> {
 		return Err(Error::Truncated);
 	};
 	if version != 2 {
-		return Err(Error::Unsupported(format!("glTF binary version {version}")));
+		return Err(Error::Unsupported(stencil_i18n::tr!("error.gltf_binary_version", version = version.to_string())));
 	}
 	if length > bytes.len() {
 		return Err(Error::Truncated);
@@ -160,7 +160,7 @@ fn glb(bytes: &[u8]) -> Result<(&[u8], Option<&[u8]>), Error> {
 			break;
 		}
 	}
-	let json = json.ok_or_else(|| Error::Malformed(String::from("GLB without a JSON chunk")))?;
+	let json = json.ok_or_else(|| Error::Malformed(stencil_i18n::tr!("error.glb_without_a_json_chunk").into_owned()))?;
 	// Padding: spaces by the spec, NULs by some writers.
 	let end = json
 		.iter()

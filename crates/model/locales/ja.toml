@@ -1,0 +1,16 @@
+[fence]
+reset_view = "ビューをリセット"
+reset_view_hint = "ビューをリセット  ダブルクリック"
+model = "3Dモデル"
+points = "{count, plural, other {# 点}}"
+lines = "{count, plural, other {# 本の線}}"
+triangles = "{count, plural, other {# 個の三角形}}"
+
+[navigation]
+examine = "観察"
+walk = "歩行"
+fly = "飛行"
+none = "なし"
+
+[texture]
+unrecognized_image = "対応している画像形式ではありません"

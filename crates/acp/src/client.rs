@@ -261,7 +261,7 @@ impl Client {
 				},
 				HostTools::Refused => {
 					tracing::debug!(%method, "refused a host request this agent wasn't offered");
-					let message = format!("Tern doesn't serve {method} for this agent");
+					let message = stencil_i18n::tr!("error.unsupported_agent", method = method.as_str());
 					self
 						.conn
 						.respond(id, Err(RpcError::new(RpcError::METHOD_NOT_FOUND, message)));

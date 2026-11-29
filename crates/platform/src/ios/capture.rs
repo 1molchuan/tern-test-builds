@@ -121,7 +121,7 @@ impl CaptureDelegate {
 			}
 			let blobs = jpeg
 				.map(|bytes| Blob {
-					name:  String::from("Photo.jpg"),
+					name:  stencil_i18n::tr!("dialog.camera_photo").into_owned(),
 					mime:  String::from("image/jpeg"),
 					bytes: Arc::from(bytes),
 				})

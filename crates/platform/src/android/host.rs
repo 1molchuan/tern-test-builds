@@ -534,9 +534,9 @@ impl Host {
 
 	/// Answers [`DialogResult::Written`] with an error at once.
 	pub fn save_file(&mut self, _dialog: &SaveDialog, _contents: Contents) -> DialogId {
-		self.answer(DialogResult::Written(Err(String::from(
-			"saving files is not supported on Android yet",
-		))))
+		self.answer(DialogResult::Written(Err(
+			stencil_i18n::tr!("dialog.android_save_unsupported").into_owned(),
+		)))
 	}
 
 	/// Answers [`DialogResult::Message`] at once with the cancel button (else
@@ -611,7 +611,7 @@ impl Host {
 	#[cfg(feature = "share")]
 	pub fn share(&mut self, data: &ShareData, _anchor: Rect) -> Result<(), HostError> {
 		if data.is_empty() {
-			return Err(HostError::Failed(String::from("nothing to share")));
+			return Err(HostError::Failed(stencil_i18n::tr!("share.empty").into_owned()));
 		}
 		super::share::share(&self.state.activity, data);
 		Ok(())
@@ -979,7 +979,9 @@ impl Host {
 	/// Says the page has no Web Inspector: see [`Self::create_webview`].
 	#[cfg(feature = "webview")]
 	pub fn inspect_webview(&mut self, _id: WebViewId) -> Option<crate::WebInspector> {
-		Some(crate::WebInspector::Unavailable(String::from("Web pages do not show on Android yet")))
+		Some(crate::WebInspector::Unavailable(
+			stencil_i18n::tr!("webview.inspector.android").into_owned(),
+		))
 	}
 
 	/// No-op: there is no compositor transaction to open.

@@ -14,6 +14,7 @@
 //! from shared data without touching the DOM. ⌘E starts and stops a
 //! recording, ⇧⌘E clears.
 
+use stencil_i18n::tr;
 use std::{cell::RefCell, rc::Rc};
 
 use stencil_icons::Icon;
@@ -99,23 +100,26 @@ const fn list(dt: &mut Front) -> &mut Rows<Cells> {
 }
 
 /// The shared frames-table column declarations.
-fn frame_columns() -> [stencil_kit::table::Column<'static>; 12] {
+fn frame_labels() -> [std::borrow::Cow<'static, str>; 12] {
 	[
-		"#",
-		"At",
-		"Total",
-		"Input",
-		"Tick",
-		"Style",
-		"Layout",
-		"Paint",
-		"Render",
-		"GPU",
-		"Restyled / laid out",
-		"Why",
+		"#".into(),
+		tr!("perf.at"),
+		tr!("perf.total"),
+		tr!("perf.input"),
+		tr!("perf.tick"),
+		tr!("perf.style"),
+		tr!("perf.layout"),
+		tr!("perf.paint"),
+		tr!("perf.render"),
+		tr!("perf.gpu"),
+		tr!("perf.restyled_laid_out"),
+		tr!("perf.why"),
 	]
-	.map(|label| stencil_kit::table::Column {
-		label,
+}
+
+fn frame_columns<'a>(labels: &'a [std::borrow::Cow<'static, str>; 12]) -> [stencil_kit::table::Column<'a>; 12] {
+	std::array::from_fn(|i| stencil_kit::table::Column {
+		label: &labels[i],
 		class: "perf-c",
 		width: None,
 		grow: 0.0,
@@ -164,7 +168,7 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Cells, row: usize) {
 	ui.toggle_class(node, "over", total > BUDGET);
 	let texts = [
 		(row + 1).to_string(),
-		format!("{:.3} s", (f.at - start) / 1000.0),
+		tr!("perf.value_seconds", value = format!("{:.3}", (f.at - start) / 1000.0)),
 		ms(total),
 		ms(f.input),
 		ms(Phase::Tick.of(f)),
@@ -173,7 +177,7 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Cells, row: usize) {
 		ms(f.paint),
 		ms(f.render),
 		f.gpu.map_or_else(|| "—".to_owned(), ms),
-		format!("{} / {}", count(f.restyled), count(f.laid_out)),
+		tr!("perf.restyled_laid_out_values", restyled = count(f.restyled), laid_out = count(f.laid_out)),
 		Why::label(f),
 	];
 	for (cell, text) in slot.spans.iter().zip(texts) {
@@ -259,27 +263,28 @@ impl Panel {
 	/// Mounts the panel into its host.
 	pub fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
 		let host = hosts.panel(Tab::Performance);
+		let reveal_trace = stencil_platform::in_file_manager_label(&tr!("perf.reveal_trace"));
 		let r = ui!(ui, host =>
 			<div class="dt-perf">
-				<div class="dt-toolbar perf-bar" role="toolbar" aria-label="Performance">
-					<button ref=record class="dt-tool perf-rec" title="Record  ⌘E" aria-label="Record"
+				<div class="dt-toolbar perf-bar" role="toolbar" aria-label={tr!("perf.performance")}>
+					<button ref=record class="dt-tool perf-rec" title={tr!("perf.record_e")} aria-label={tr!("perf.record")}
 						aria-pressed="false"
 						on:click={|dt: &mut Front, _| toggle_recording(dt)}><i:record/></button>
-					<button class="dt-tool" title="Clear  ⇧⌘E" aria-label="Clear"
+					<button class="dt-tool" title={tr!("perf.clear_e")} aria-label={tr!("perf.clear")}
 						on:click={|dt: &mut Front, _| dt.send(Top::Perf(Request::Clear))}><i:trash/></button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<button ref=trace class="perf-trace" aria-pressed="false"
-						title="Record a Perfetto trace of every thread of the process"
+						title={tr!("perf.record_a_perfetto_trace_of_every_thread_of_the_process")}
 						on:click={|dt: &mut Front, _| {
 							let on = dt.model().perf.trace.recording.is_none();
 							dt.send(Top::Perf(Request::Trace(on)));
-						}}><i:activity/><span ref=trace_label>"Start trace"</span></button>
+						}}><i:activity/><span ref=trace_label>{tr!("perf.start_trace")}</span></button>
 					<span ref=saved class="perf-saved" hidden="true">
 						<span ref=saved_path class="perf-path"/>
 						<span ref=saved_size class="perf-size"/>
-						<button class="dt-tool sm" title={REVEAL_TRACE} aria-label={REVEAL_TRACE}
+						<button class="dt-tool sm" title={reveal_trace.clone()} aria-label={reveal_trace}
 							on:click={|dt: &mut Front, _| reveal(dt)}><i:folder-open/></button>
-						<button class="dt-tool sm" title="Open ui.perfetto.dev" aria-label="Open ui.perfetto.dev"
+						<button class="dt-tool sm" title={tr!("perf.open_ui_perfetto_dev")} aria-label={tr!("perf.open_ui_perfetto_dev")}
 							on:click={|dt: &mut Front, _| dt.effect(Effect::Open(PERFETTO.to_owned()))}><i:globe/></button>
 					</span>
 					<span ref=error class="perf-error" hidden="true"/>
@@ -287,44 +292,44 @@ impl Panel {
 					<span ref=status class="perf-status" role="status"/>
 				</div>
 				<div class="perf-body">
-					<section class="perf-live" aria-label="Frames">
+					<section class="perf-live" aria-label={tr!("perf.frames")}>
 						<div class="perf-head">
-							<span class="perf-big"><b ref=fps>"0"</b>" fps"</span>
-							<span class="perf-big"><b ref=frame_ms>"0"</b>" ms / frame"</span>
-							<span class="perf-big"><b ref=dropped>"0"</b>" over budget"</span>
+							<span class="perf-big"><b ref=fps>"0"</b>{tr!("perf.fps")}</span>
+							<span class="perf-big"><b ref=frame_ms>"0"</b>{tr!("perf.ms_frame")}</span>
+							<span class="perf-big"><b ref=dropped>"0"</b>{tr!("perf.over_budget")}</span>
 							<span class="dt-fill"/>
 							<div ref=legend class="perf-legend"/>
 						</div>
 						<div class="perf-plot">
 							<div ref=chart class="perf-chart" role="img"
-								aria-label="Frame times of the last 240 frames, stacked by phase"/>
-							<span ref=axis_top class="perf-axis top">"33 ms"</span>
+								aria-label={tr!("perf.frame_times_of_the_last_240_frames_stacked_by_phase")}/>
+							<span ref=axis_top class="perf-axis top">{tr!("perf.33_ms")}</span>
 							<span ref=axis_budget class="perf-axis budget">"16.7"</span>
 						</div>
 					</section>
-					<section ref=monitor class="perf-monitor" aria-label="Performance monitor"/>
-					<section ref=summary class="perf-summary" aria-label="Recording summary" hidden="true">
+					<section ref=monitor class="perf-monitor" aria-label={tr!("perf.performance_monitor")}/>
+					<section ref=summary class="perf-summary" aria-label={tr!("perf.recording_summary")} hidden="true">
 						<div ref=totals class="perf-totals"/>
 						<div class="perf-cols">
-							<div ref=stats class="perf-stats" role="grid" aria-label="Phases">
+							<div ref=stats class="perf-stats" role="grid" aria-label={tr!("perf.phases")}>
 								<div class="perf-sr head" role="row">
-									<span role="columnheader">"Phase"</span>
+									<span role="columnheader">{tr!("perf.phase")}</span>
 									<span role="columnheader">"p50"</span>
 									<span role="columnheader">"p95"</span>
-									<span role="columnheader">"max"</span>
+									<span role="columnheader">{tr!("perf.max")}</span>
 								</div>
 							</div>
 							<div class="perf-side">
-								<h3 class="perf-h">"Why frames ran"</h3>
+								<h3 class="perf-h">{tr!("perf.why_frames_ran")}</h3>
 								<div ref=why class="perf-why"/>
-								<h3 class="perf-h">"Slowest frames"</h3>
+								<h3 class="perf-h">{tr!("perf.slowest_frames")}</h3>
 								<div ref=worst class="perf-worst" role="list"/>
 							</div>
 						</div>
 					</section>
-					<section ref=frames class="perf-frames" aria-label="Recorded frames" hidden="true">
+					<section ref=frames class="perf-frames" aria-label={tr!("perf.recorded_frames")} hidden="true">
 						<div ref=head class="perf-row head"/>
-						<div ref=scroller class="perf-scroll" role="grid" aria-label="Frames" tabindex="0"/>
+						<div ref=scroller class="perf-scroll" role="grid" aria-label={tr!("perf.frames")} tabindex="0"/>
 					</section>
 				</div>
 			</div>
@@ -340,7 +345,7 @@ impl Panel {
 				let item = el(ui, r.legend, Tag::Span, "perf-key");
 				ui.set_attr(item, "data-phase", phase.key());
 				el(ui, item, Tag::Span, "perf-sw");
-				text(ui, item, "perf-kl", phase.label());
+				text(ui, item, "perf-kl", &phase.label());
 				text(ui, item, "perf-kv", "0")
 			})
 			.collect();
@@ -351,18 +356,18 @@ impl Panel {
 				ui.set_attr(card, "data-m", metric.key());
 				let top = el(ui, card, Tag::Div, "perf-mt");
 				el(ui, top, Tag::Span, "perf-sw");
-				text(ui, top, "perf-ml", metric.label());
+				text(ui, top, "perf-ml", &metric.label());
 				let value = text(ui, top, "perf-mv", "—");
 				let spark = el(ui, card, Tag::Div, "perf-spark");
 				ui.set_attr(spark, "role", "img");
-				ui.set_attr(spark, "aria-label", format!("{} over the last 30 s", metric.label()));
+				ui.set_attr(spark, "aria-label", tr!("perf.monitor_chart", metric = metric.label()));
 				let data = Rc::new(RefCell::new(Spark::default()));
 				ui.set_painted(spark, SparkPainted(Rc::clone(&data)));
 				Card { value, spark, data }
 			})
 			.collect();
 		let mut stats = Vec::new();
-		for (i, label) in std::iter::once("Total")
+		for (i, label) in std::iter::once(tr!("perf.total"))
 			.chain(Phase::ALL.iter().map(|p| p.label()))
 			.enumerate()
 		{
@@ -374,7 +379,7 @@ impl Panel {
 				ui.set_attr(row, "data-phase", Phase::ALL[i - 1].key());
 				el(ui, name, Tag::Span, "perf-sw");
 			}
-			ui.append_text(name, label);
+			ui.append_text(name, &label);
 			let cells = std::array::from_fn(|_| {
 				let cell = el(ui, row, Tag::Span, "perf-sv");
 				ui.set_attr(cell, "role", "gridcell");
@@ -382,12 +387,13 @@ impl Panel {
 			});
 			stats.push(cells);
 		}
-		let why = ["Input", "Animation", "Tick", "Wake", "Other"].map(|label| {
+		let why = [tr!("perf.input"), tr!("perf.animation"), tr!("perf.tick"), tr!("perf.wake"), tr!("perf.other")].map(|label| {
 			let chip = el(ui, r.why, Tag::Span, "perf-chip");
-			ui.append_text(chip, label);
+			ui.append_text(chip, &label);
 			text(ui, chip, "perf-chip-n", "0")
 		});
-		let columns = frame_columns();
+		let labels = frame_labels();
+		let columns = frame_columns(&labels);
 		let (_, list) = stencil_kit::Table::mount_cached(
 			ui,
 			r.head,
@@ -464,13 +470,13 @@ impl Panel {
 		ui.set_attr(self.record, "aria-pressed", if recording { "true" } else { "false" });
 		let status = model
 			.recording
-			.map_or_default(|n| format!("Recording · {} frames", count(n)));
+			.map_or_default(|n| tr!("perf.recording", frames = count(n)));
 		ui.set_text(self.status, &status);
 		ui.toggle_class(self.status, "on", recording);
 		let tracing = model.trace.recording.is_some();
 		ui.toggle_class(self.trace, "on", tracing);
 		ui.set_attr(self.trace, "aria-pressed", if tracing { "true" } else { "false" });
-		ui.set_text(self.trace_label, if tracing { "Stop trace" } else { "Start trace" });
+		ui.set_text(self.trace_label, &if tracing { tr!("perf.stop_trace") } else { tr!("perf.start_trace") });
 		let saved = model.trace.saved.as_ref().filter(|_| !tracing);
 		set_hidden(ui, self.saved, saved.is_none());
 		if let Some(saved) = saved
@@ -483,7 +489,7 @@ impl Panel {
 				.map_or_else(|| saved.path.display().to_string(), |n| n.to_string_lossy().into_owned());
 			ui.set_text(self.saved_path, &name);
 			ui.set_attr(self.saved_path, "title", saved.path.display().to_string());
-			let size = format!("{} · {} events", bytes(saved.bytes), count(saved.events));
+			let size = tr!("perf.saved_size", size = bytes(saved.bytes), events = count(saved.events));
 			ui.set_text(self.saved_size, &size);
 		}
 		let error = model.trace.error.as_deref();
@@ -516,7 +522,7 @@ impl Panel {
 			chart.scale = scale;
 		}
 		ui.mark_paint(self.chart);
-		ui.set_text(self.axis_top, &format!("{scale:.0} ms"));
+		ui.set_text(self.axis_top, &tr!("perf.value_ms", value = format!("{scale:.0}")));
 		let budget = (1.0 - BUDGET / scale) * 100.0;
 		ui.set_style(self.axis_budget, format!("top:{budget:.2}%").as_str());
 		let last = model.chart.last().copied().unwrap_or_default();
@@ -559,18 +565,20 @@ impl Panel {
 		};
 		set_hidden(ui, s.root, false);
 		set_hidden(ui, self.frames.root, model.recorded.is_empty());
-		let mut totals = format!(
-			"{} frames · {:.2} s · {:.1} fps · {} over budget · {} restyled · {} laid out",
-			count(summary.frames),
-			summary.span / 1000.0,
-			summary.fps,
-			count(summary.dropped),
-			count(summary.restyled),
-			count(summary.laid_out),
+		let summary_key = if summary.truncated {
+			"perf.summary_truncated"
+		} else {
+			"perf.summary"
+		};
+		let totals = tr!(
+			summary_key,
+			frames = count(summary.frames),
+			seconds = format!("{:.2}", summary.span / 1000.0),
+			fps = format!("{:.1}", summary.fps),
+			dropped = count(summary.dropped),
+			restyled = count(summary.restyled),
+			laid_out = count(summary.laid_out),
 		);
-		if summary.truncated {
-			totals.push_str(" · stopped keeping frames at the cap");
-		}
 		ui.set_text(s.totals, &totals);
 		for (cells, stat) in s
 			.stats
@@ -603,20 +611,14 @@ impl Panel {
 				let item = el(ui, worst, Tag::Button, "perf-w");
 				ui.set_attr(item, "role", "listitem");
 				ui.set_attr(item, "data-frame", i.to_string());
-				let label = format!(
-					"Frame {} at {:.3} s: {} ms ({})",
-					i + 1,
-					(f.at - first) / 1000.0,
-					ms(super::cost(f)),
-					Why::label(f),
-				);
+				let label = tr!("perf.worst_frame", number = i + 1, seconds = format!("{:.3}", (f.at - first) / 1000.0), duration = ms(super::cost(f)), reason = Why::label(f));
 				ui.set_attr(item, "aria-label", label.clone());
 				ui.set_attr(item, "title", label);
-				text(ui, item, "perf-wn", &format!("#{}", i + 1));
+				text(ui, item, "perf-wn", &tr!("perf.frame_number", number = i + 1));
 				let bar = el(ui, item, Tag::Span, "perf-wb");
 				let width = (super::cost(f) / summary.total.max.max(0.001) * 100.0).clamp(2.0, 100.0);
 				ui.set_style(bar, format!("width:{width:.1}%").as_str());
-				text(ui, item, "perf-wv", &format!("{} ms", ms(super::cost(f))));
+				text(ui, item, "perf-wv", &tr!("perf.value_ms", value = ms(super::cost(f))));
 				ui.on(item, EventKind::Click, move |dt: &mut Front, _| select_frame(dt, i, true));
 			}
 			self.frames.take += 1;
@@ -632,9 +634,6 @@ fn toggle_recording(dt: &mut Front) {
 	let on = dt.model().perf.recording.is_none();
 	dt.send(Top::Perf(Request::Record(on)));
 }
-
-/// The saved trace's reveal button label: "Reveal trace in Finder" on macOS.
-const REVEAL_TRACE: &str = stencil_platform::in_file_manager!("Reveal trace");
 
 /// Reveals the saved trace in Finder / Explorer.
 fn reveal(dt: &mut Front) {
@@ -827,12 +826,12 @@ pub(crate) fn bytes(n: u64) -> String {
 	#[expect(clippy::cast_precision_loss, reason = "a display value")]
 	let v = n as f64;
 	if v >= 1024.0 * 1024.0 * 1024.0 {
-		format!("{:.2} GB", v / (1024.0 * 1024.0 * 1024.0))
+		tr!("perf.bytes_gb", size = format!("{:.2}", v / (1024.0 * 1024.0 * 1024.0)))
 	} else if v >= 1024.0 * 1024.0 {
-		format!("{:.1} MB", v / (1024.0 * 1024.0))
+		tr!("perf.bytes_mb", size = format!("{:.1}", v / (1024.0 * 1024.0)))
 	} else if v >= 1024.0 {
-		format!("{:.1} KB", v / 1024.0)
+		tr!("perf.bytes_kb", size = format!("{:.1}", v / 1024.0))
 	} else {
-		format!("{n} B")
+		tr!("perf.bytes_b", size = n)
 	}
 }

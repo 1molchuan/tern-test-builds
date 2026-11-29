@@ -9,6 +9,7 @@
 //! show it, the desktop's dim under it (`was Split right`). Return runs the
 //! top hit; a row runs on a tap; Cancel (or Esc) gives the list back.
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, Ui, ui};
 
@@ -61,13 +62,13 @@ impl Pick {
 	const ALL: [Self; 5] = [Self::All, Self::Tabs, Self::Actions, Self::Files, Self::Git];
 
 	/// Its chip's label.
-	const fn label(self) -> &'static str {
+	fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::All => "All",
-			Self::Tabs => "Tabs",
-			Self::Actions => "Actions",
-			Self::Files => "Files",
-			Self::Git => "Git",
+			Self::All => tr!("phone.search.all"),
+			Self::Tabs => tr!("phone.search.tabs"),
+			Self::Actions => tr!("phone.search.actions"),
+			Self::Files => tr!("phone.search.files"),
+			Self::Git => tr!("phone.search.git"),
 		}
 	}
 
@@ -92,13 +93,13 @@ impl Pick {
 
 /// A command's name on the phone, where it has one, and the desktop's it
 /// stands for.
-const fn renamed(command: Command) -> Option<(&'static str, &'static str)> {
+fn renamed(command: Command) -> Option<(std::borrow::Cow<'static, str>, std::borrow::Cow<'static, str>)> {
 	match command {
-		Command::SplitRight | Command::SplitDown => Some(("Add pane to this tab", "Split")),
-		Command::Pip => Some(("Watch in corner", "Picture in picture")),
-		Command::ParkedPanes => Some(("Parked for later", "Parked panes")),
-		Command::MissionControl | Command::Peek => Some(("Show tabs as cards", "Overview")),
-		Command::Inbox => Some(("Needs you", "Inbox")),
+		Command::SplitRight | Command::SplitDown => Some((tr!("phone.search.add_pane_to_this_tab"), tr!("phone.search.split"))),
+		Command::Pip => Some((tr!("phone.search.watch_in_corner"), tr!("phone.search.picture_in_picture"))),
+		Command::ParkedPanes => Some((tr!("phone.search.parked_for_later"), tr!("phone.search.parked_panes"))),
+		Command::MissionControl | Command::Peek => Some((tr!("phone.search.show_tabs_as_cards"), tr!("phone.search.overview"))),
+		Command::Inbox => Some((tr!("phone.search.needs_you"), tr!("phone.search.inbox"))),
 		_ => None,
 	}
 }
@@ -120,10 +121,10 @@ pub fn open(app: &mut Tern) {
 	let r = ui!(ui, d.find =>
 		<div class="dw-q">
 			<i:search/>
-			<input ref=input type="search" class="dw-qi" placeholder="Search tabs, files, actions"
-				spellcheck="false" aria-label="Search" autocomplete="off"
+			<input ref=input type="search" class="dw-qi" placeholder={tr!("phone.search.search_tabs_files_actions")}
+				spellcheck="false" aria-label={tr!("phone.search.search")} autocomplete="off"
 				on:input={|app: &mut Tern, _| list(app)} on:keydown={key}/>
-			<button class="dw-qx tp-press" type="button" on:click={|app: &mut Tern, _| end(app)}>"Cancel"</button>
+			<button class="dw-qx tp-press" type="button" on:click={|app: &mut Tern, _| end(app)}>{tr!("phone.search.cancel")}</button>
 		</div>
 	);
 	ui.add_class(d.find, "searching");
@@ -186,8 +187,8 @@ fn list(app: &mut Tern) {
 		.collect();
 	for row in &mut rows {
 		if let Some((name, was)) = row.command().and_then(renamed) {
-			row.sub = format!("was {was}");
-			name.clone_into(&mut row.label);
+			row.sub = tr!("phone.search.previous_name", name = was);
+			row.label = name.into_owned();
 			row.marks.clear();
 		}
 	}
@@ -205,7 +206,7 @@ fn list(app: &mut Tern) {
 	let ui = &mut app.ui;
 	ui.clear_children(results);
 	let chips =
-		ui!(ui, results => <div class="dw-scopes" role="tablist" aria-label="Search in"/>).root;
+		ui!(ui, results => <div class="dw-scopes" role="tablist" aria-label={tr!("phone.search.search_in")}/>).root;
 	for p in Pick::ALL {
 		let on = p == pick;
 		ui!(ui, chips =>
@@ -224,9 +225,9 @@ fn list(app: &mut Tern) {
 	}
 	if rows.is_empty() {
 		let text = if query.trim().is_empty() {
-			"Type to find a tab, a file, an action or a branch."
+			tr!("phone.search.type_to_find_a_tab_a_file_an")
 		} else {
-			"Nothing matches."
+			tr!("phone.search.nothing_matches")
 		};
 		ui!(ui, results => <p class="dw-rnone">{text}</p>);
 	}
@@ -264,7 +265,7 @@ fn hit(ui: &mut Ui<Tern>, parent: NodeId, row: &Found, i: usize) {
 	let label = if row.sub.is_empty() {
 		row.label.clone()
 	} else {
-		format!("{}, {}", row.label, row.sub)
+		tr!("phone.search.result_description", label = &row.label, description = &row.sub)
 	};
 	ui.set_attr(r.root, "aria-label", label);
 }

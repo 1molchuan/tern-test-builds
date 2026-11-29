@@ -250,5 +250,5 @@ pub fn doc(owner: &str, field: &str) -> String {
 			}
 		}
 	}
-	String::from("Persisted Tern preference; uses the same validation and application as Settings.")
+	stencil_i18n::tr!("core.settings_schema.persisted_tern_preference_uses_the_same_validation_and_application").into_owned()
 }

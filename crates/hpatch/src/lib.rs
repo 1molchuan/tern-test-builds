@@ -33,6 +33,7 @@
 
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 
+mod i18n;
 mod diff;
 mod zstd;
 
@@ -45,17 +46,17 @@ const STEP_SLACK: u64 = 4 * 1024 * 1024;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
 	/// Reading or writing patch or file data failed.
-	#[error("patch I/O failed: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.patch_i_o_failed", detail = .0.to_string()))]
 	Io(#[from] io::Error),
 	/// The patch is damaged, not a single-stream patch, or made for other old
 	/// data.
-	#[error("the patch is damaged or does not fit the old data")]
+	#[error("{}", stencil_i18n::tr!("error.the_patch_is_damaged_or_does_not_fit"))]
 	Corrupt,
 	/// The patch is compressed with something other than zstd.
-	#[error("the patch is compressed with an unsupported method")]
+	#[error("{}", stencil_i18n::tr!("error.the_patch_is_compressed_with_an_unsupported_method"))]
 	Unsupported,
 	/// A patch generation or application buffer could not be allocated.
-	#[error("not enough memory to process the patch")]
+	#[error("{}", stencil_i18n::tr!("error.not_enough_memory_to_process_the_patch"))]
 	NoMemory,
 }
 

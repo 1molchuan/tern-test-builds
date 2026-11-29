@@ -211,7 +211,7 @@ impl App {
 		});
 		if let Err(err) = spawned {
 			self.transcript.error(
-				format!("Couldn't set up {}", self.name()),
+				stencil_i18n::tr!("app_agent.couldn_t_set_up", agent = self.name()),
 				None,
 				err.to_string(),
 				vec![CardAction::RetryInstall],
@@ -221,7 +221,7 @@ impl App {
 		self.agent.install = Some(rx);
 		self.agent.setup = Some(self.transcript.push(Entry::Setup {
 			name:   self.name().to_owned(),
-			step:   "Preparing".to_owned(),
+			step:   stencil_i18n::tr!("app_agent.preparing").into_owned(),
 			output: Vec::new(),
 			state:  SetupState::Running,
 		}));
@@ -261,7 +261,7 @@ impl App {
 									SetupState::Failed
 								};
 								if ok {
-									"Ready".clone_into(step);
+									*step = stencil_i18n::tr!("app_agent.ready").into_owned();
 								}
 							}
 						});
@@ -273,7 +273,7 @@ impl App {
 						{
 							self.transcript.notice(
 								Tone::Warning,
-								format!("Couldn't update {}'s adapter: {err}", self.name()),
+								stencil_i18n::tr!("app_agent.couldn_t_update_s_adapter", agent = self.name(), error = err.as_str()),
 							);
 							self.spawn();
 						},
@@ -283,7 +283,7 @@ impl App {
 								actions.push(CardAction::Passthrough);
 							}
 							self.transcript.error(
-								format!("Couldn't set up {}", self.name()),
+								stencil_i18n::tr!("app_agent.couldn_t_set_up", agent = self.name()),
 								None,
 								err,
 								actions,
@@ -343,7 +343,7 @@ impl App {
 	fn failed_to_start(&mut self, err: String) {
 		self
 			.transcript
-			.error(format!("{} couldn't start", self.name()), None, err, vec![CardAction::Restart]);
+			.error(stencil_i18n::tr!("app_agent.couldn_t_start", agent = self.name()), None, err, vec![CardAction::Restart]);
 		self.screen.dirty = true;
 	}
 

@@ -54,7 +54,9 @@ impl Attached {
 #[tracing::instrument(level = "debug", skip_all, name = "remote_attach")]
 pub(super) async fn own_daemon() -> io::Result<AsyncClientStream> {
 	let socket = crate::daemon::socket_path()
-		.ok_or_else(|| io::Error::other("no directory for the daemon's socket"))?;
+		.ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+			"daemon.remote_serve_attach.no_directory_s_socket",
+		).into_owned()))?;
 	match connect_daemon(&socket).await {
 		Ok(daemon) => return Ok(daemon),
 		// Another user's (or an elevated) daemon holds the pipe: one

@@ -22,6 +22,7 @@
 //! the view holds none of the canvas's shapes ([`lost`]). The pill's map
 //! button and the zoom menu's last row toggle the minimap ([`minimap`]).
 
+use stencil_i18n::tr;
 use stencil_icons::{Icon, IconHandle};
 use stencil_kit::{IconButton, Menu, MenuHandle, MenuItem, Segmented, SegmentedHandle};
 use stencil_math::DSize;
@@ -49,91 +50,91 @@ const SIZES: [f32; 5] = [14.0, 18.0, 24.0, 32.0, 48.0];
 pub(super) const INKS: [f32; 6] = [2.0, 4.0, 8.0, 12.0, 18.0, 24.0];
 /// The pen's brushes with their illustrations and names.
 pub(super) const BRUSHES: [(Brush, Icon, &str); 3] = [
-	(Brush::Pen, Icon::BrushPen, "Pen"),
-	(Brush::Monoline, Icon::BrushMonoline, "Monoline"),
-	(Brush::Fountain, Icon::BrushFountain, "Fountain pen"),
+	(Brush::Pen, Icon::BrushPen, "chrome.pen"),
+	(Brush::Monoline, Icon::BrushMonoline, "chrome.monoline"),
+	(Brush::Fountain, Icon::BrushFountain, "chrome.fountain_pen"),
 ];
 /// The fill styles with their icons and names (`None`: no fill).
 const FILLS: [(Option<FillStyle>, Icon, &str); 4] = [
-	(None, Icon::FillNone, "No fill"),
-	(Some(FillStyle::Semi), Icon::FillSemi, "Semi fill"),
-	(Some(FillStyle::Solid), Icon::FillSolid, "Solid fill"),
-	(Some(FillStyle::Pattern), Icon::FillPattern, "Pattern fill"),
+	(None, Icon::FillNone, "chrome.no_fill"),
+	(Some(FillStyle::Semi), Icon::FillSemi, "chrome.semi_fill"),
+	(Some(FillStyle::Solid), Icon::FillSolid, "chrome.solid_fill"),
+	(Some(FillStyle::Pattern), Icon::FillPattern, "chrome.pattern_fill"),
 ];
 /// Eraser diameters, view px.
 pub(super) const ERASERS: [f32; 4] = [12.0, 24.0, 40.0, 64.0];
 /// Eraser modes with their button text and accessible name.
 const ERASE_MODES: [(EraseMode, &str, &str); 2] = [
-	(EraseMode::Object, "Object", "Object eraser · erases whole shapes"),
-	(EraseMode::Partial, "Partial", "Partial eraser · erases only the ink under it"),
+	(EraseMode::Object, "chrome.object", "chrome.object_eraser_erases_whole_shapes"),
+	(EraseMode::Partial, "chrome.partial", "chrome.partial_eraser_erases_only_the_ink_under_it"),
 ];
 /// Arrowheads in menu order with their names.
 const HEADS: [(Head, &str); 6] = [
-	(Head::None, "None"),
-	(Head::Open, "Open"),
-	(Head::Filled, "Filled"),
-	(Head::Bar, "Bar"),
-	(Head::Dot, "Dot"),
-	(Head::Diamond, "Diamond"),
+	(Head::None, "chrome.none"),
+	(Head::Open, "chrome.open"),
+	(Head::Filled, "chrome.filled"),
+	(Head::Bar, "chrome.bar"),
+	(Head::Dot, "chrome.dot"),
+	(Head::Diamond, "chrome.diamond"),
 ];
 /// The tool bar's plain tools before the shapes button.
 const DRAWING: [(Tool, Icon, &str); 7] = [
-	(Tool::Select, Icon::Cursor, "Select"),
-	(Tool::Lasso, Icon::Lasso, "Lasso"),
-	(Tool::Hand, Icon::Hand, "Hand"),
-	(Tool::Draw, Icon::Pen, "Draw"),
-	(Tool::Highlight, Icon::Highlighter, "Highlighter"),
-	(Tool::Eraser, Icon::Eraser, "Eraser"),
-	(Tool::Laser, Icon::Laser, "Laser pointer"),
+	(Tool::Select, Icon::Cursor, "chrome.select"),
+	(Tool::Lasso, Icon::Lasso, "chrome.lasso"),
+	(Tool::Hand, Icon::Hand, "chrome.hand"),
+	(Tool::Draw, Icon::Pen, "chrome.draw"),
+	(Tool::Highlight, Icon::Highlighter, "chrome.highlighter"),
+	(Tool::Eraser, Icon::Eraser, "chrome.eraser"),
+	(Tool::Laser, Icon::Laser, "chrome.laser_pointer"),
 ];
 /// The shapes flyout, in groups split by separators: the basic forms, the
 /// diagram forms, the open ones, then the tools that place points.
 const SHAPES: [&[(Tool, Icon, &str)]; 4] = [
 	&[
-		(Tool::Geo(Form::Rect), Icon::Rect, "Rectangle"),
-		(Tool::Geo(Form::Ellipse), Icon::Ellipse, "Ellipse"),
-		(Tool::Geo(Form::Diamond), Icon::Diamond, "Diamond"),
-		(Tool::Geo(Form::Triangle), Icon::Triangle, "Triangle"),
+		(Tool::Geo(Form::Rect), Icon::Rect, "chrome.rectangle"),
+		(Tool::Geo(Form::Ellipse), Icon::Ellipse, "chrome.ellipse"),
+		(Tool::Geo(Form::Diamond), Icon::Diamond, "chrome.diamond"),
+		(Tool::Geo(Form::Triangle), Icon::Triangle, "chrome.triangle"),
 	],
 	&[
-		(Tool::Geo(Form::Hexagon), Icon::Hexagon, "Hexagon"),
-		(Tool::Geo(Form::Parallelogram), Icon::Parallelogram, "Parallelogram"),
-		(Tool::Geo(Form::Star), Icon::Star, "Star"),
-		(Tool::Geo(Form::Cylinder), Icon::Cylinder, "Cylinder"),
-		(Tool::Geo(Form::Pill), Icon::Pill, "Pill"),
+		(Tool::Geo(Form::Hexagon), Icon::Hexagon, "chrome.hexagon"),
+		(Tool::Geo(Form::Parallelogram), Icon::Parallelogram, "chrome.parallelogram"),
+		(Tool::Geo(Form::Star), Icon::Star, "chrome.star"),
+		(Tool::Geo(Form::Cylinder), Icon::Cylinder, "chrome.cylinder"),
+		(Tool::Geo(Form::Pill), Icon::Pill, "chrome.pill"),
 	],
 	&[
-		(Tool::Geo(Form::Bracket), Icon::Bracket, "Bracket"),
-		(Tool::Geo(Form::Brace), Icon::Brace, "Brace"),
+		(Tool::Geo(Form::Bracket), Icon::Bracket, "chrome.bracket"),
+		(Tool::Geo(Form::Brace), Icon::Brace, "chrome.brace"),
 	],
-	&[(Tool::Polygon, Icon::Polygon, "Polygon"), (Tool::Curve, Icon::Curve, "Curve")],
+	&[(Tool::Polygon, Icon::Polygon, "chrome.polygon"), (Tool::Curve, Icon::Curve, "chrome.curve")],
 ];
 /// The closed box forms a selected box shape can become, in flyout order.
 const FORMS: [(Form, Icon, &str); 9] = [
-	(Form::Rect, Icon::Rect, "Rectangle"),
-	(Form::Ellipse, Icon::Ellipse, "Ellipse"),
-	(Form::Diamond, Icon::Diamond, "Diamond"),
-	(Form::Triangle, Icon::Triangle, "Triangle"),
-	(Form::Hexagon, Icon::Hexagon, "Hexagon"),
-	(Form::Parallelogram, Icon::Parallelogram, "Parallelogram"),
-	(Form::Star, Icon::Star, "Star"),
-	(Form::Cylinder, Icon::Cylinder, "Cylinder"),
-	(Form::Pill, Icon::Pill, "Pill"),
+	(Form::Rect, Icon::Rect, "chrome.rectangle"),
+	(Form::Ellipse, Icon::Ellipse, "chrome.ellipse"),
+	(Form::Diamond, Icon::Diamond, "chrome.diamond"),
+	(Form::Triangle, Icon::Triangle, "chrome.triangle"),
+	(Form::Hexagon, Icon::Hexagon, "chrome.hexagon"),
+	(Form::Parallelogram, Icon::Parallelogram, "chrome.parallelogram"),
+	(Form::Star, Icon::Star, "chrome.star"),
+	(Form::Cylinder, Icon::Cylinder, "chrome.cylinder"),
+	(Form::Pill, Icon::Pill, "chrome.pill"),
 ];
 /// Vertical label placements with their icons and names.
 const VALIGNS: [(VAlign, Icon, &str); 3] = [
-	(VAlign::Top, Icon::ValignTop, "Label at the top"),
-	(VAlign::Middle, Icon::ValignMiddle, "Label in the middle"),
-	(VAlign::Bottom, Icon::ValignBottom, "Label at the bottom"),
+	(VAlign::Top, Icon::ValignTop, "chrome.label_at_the_top"),
+	(VAlign::Middle, Icon::ValignMiddle, "chrome.label_in_the_middle"),
+	(VAlign::Bottom, Icon::ValignBottom, "chrome.label_at_the_bottom"),
 ];
 /// Room between the shapes flyout and the tool bar, CSS px.
 const FLYOUT_GAP: f32 = 8.0;
 /// The tool bar's tools after the shapes button.
 const CONNECT: [(Tool, Icon, &str); 4] = [
-	(Tool::Arrow, Icon::ArrowDiag, "Arrow"),
-	(Tool::Line, Icon::Line, "Line"),
-	(Tool::Text, Icon::Type, "Text"),
-	(Tool::Geo(Form::Note), Icon::StickyNote, "Note"),
+	(Tool::Arrow, Icon::ArrowDiag, "chrome.arrow"),
+	(Tool::Line, Icon::Line, "chrome.line"),
+	(Tool::Text, Icon::Type, "chrome.text"),
+	(Tool::Geo(Form::Note), Icon::StickyNote, "chrome.note"),
 ];
 /// Views narrower than this (CSS px) take the narrow layout: the
 /// centered tool bar would run into the pill beside it.
@@ -343,7 +344,7 @@ pub(super) struct StylePanel {
 /// `label` with `command`'s shortcut, as a tooltip (`"Draw  D"`).
 pub(super) fn title(label: &str, command: Command) -> String {
 	match command.hint() {
-		Some(keys) => format!("{label}  {keys}"),
+		Some(keys) => tr!("chrome.shortcut_title", label = label, keys = keys),
 		None => label.to_owned(),
 	}
 }
@@ -441,27 +442,28 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 					pointer(app.ui(), &inner, kind);
 				}
 			}}>
-			<div ref=tools class="cv-bar cv-tools" role="toolbar" aria-label="Tools"
+			<div ref=tools class="cv-bar cv-tools" role="toolbar" aria-label={tr!("chrome.tools")}
 				data-tip-clear="bar"/>
-			<div ref=nav class="cv-bar cv-nav" role="toolbar" aria-label="View"
+			<div ref=nav class="cv-bar cv-nav" role="toolbar" aria-label={tr!("chrome.view")}
 				data-tip-clear="bar"/>
-			<div ref=more_bar class="cv-bar cv-more" role="toolbar" aria-label="More" hidden
+			<div ref=more_bar class="cv-bar cv-more" role="toolbar" aria-label={tr!("chrome.more")} hidden
 				data-tip-clear="bar"/>
-			<div ref=mini class="cv-bar cv-mini" role="img" aria-label="Minimap" hidden/>
+			<div ref=mini class="cv-bar cv-mini" role="img" aria-label={tr!("chrome.minimap")} hidden/>
 			<button ref=back class="cv-bar cv-back" hidden
 				data-tip-side="above" data-tip-clear="bar"
-				title={title("Back to content", Command::ZoomToFit)}
+				title={title(&tr!("chrome.back_to_content"), Command::ZoomToFit)}
 				on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
 				on:click={move |app: &mut A, _| { CanvasView::run(app, key, Command::ZoomToFit); }}>
 				<i:fit/>
-				<span>"Back to content"</span>
+				<span>{tr!("chrome.back_to_content")}</span>
 			</button>
-			<div ref=style class="cv-style" role="region" aria-label="Style" hidden/>
+			<div ref=style class="cv-style" role="region" aria-label={tr!("chrome.style")} hidden/>
 		</div>
 	);
 	let mut tool_buttons = Vec::new();
 	for (tool, icon, label) in DRAWING {
-		let b = icon_button(ui, r.tools, icon, label, &title(label, Command::Tool(tool)), {
+		let label = tr!(label);
+		let b = icon_button(ui, r.tools, icon, &label, &title(&label, Command::Tool(tool)), {
 			run(key, Command::Tool(tool))
 		});
 		if in_more(tool, Layout::Narrow) {
@@ -471,14 +473,16 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 		}
 		tool_buttons.push((tool, b));
 	}
+	let shapes_label = tr!("chrome.shapes");
 	let (shapes, shapes_icon) =
-		icon_button_with(ui, r.tools, SHAPES[0][0].1, "Shapes", "Shapes", move |app: &mut A| {
+		icon_button_with(ui, r.tools, SHAPES[0][0].1, &shapes_label, &shapes_label, move |app: &mut A| {
 			shapes_menu(app, key);
 		});
 	ui.set_attr(shapes, "aria-haspopup", "menu");
 	ui.add_class(shapes, "cv-flyout");
 	for (tool, icon, label) in CONNECT {
-		let b = icon_button(ui, r.tools, icon, label, &title(label, Command::Tool(tool)), {
+		let label = tr!(label);
+		let b = icon_button(ui, r.tools, icon, &label, &title(&label, Command::Tool(tool)), {
 			run(key, Command::Tool(tool))
 		});
 		if tool == Tool::Line {
@@ -490,13 +494,14 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 		ui,
 		r.tools,
 		Icon::Image,
-		"Insert image",
-		&title("Insert image", Command::InsertImage),
+		&tr!("chrome.insert_image"),
+		&title(&tr!("chrome.insert_image"), Command::InsertImage),
 		run(key, Command::InsertImage),
 	);
 	ui.add_class(image, "cv-drop-narrow");
 	ui!(ui, r.tools => <span class="cv-sep" aria-hidden="true"/>);
-	let styler = icon_button(ui, r.tools, Icon::Palette, "Style", "Style", move |app: &mut A| {
+	let styler_label = tr!("chrome.style");
+	let styler = icon_button(ui, r.tools, Icon::Palette, &styler_label, &styler_label, move |app: &mut A| {
 		toggle_style(app, key);
 	});
 	ui.add_class(styler, "cv-styler");
@@ -507,27 +512,44 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 		ui,
 		r.tools,
 		Icon::Unlock,
-		"Keep tool",
-		&title("Keep the tool after drawing", Command::ToggleToolLock),
+		&tr!("chrome.keep_tool"),
+		&title(&tr!("chrome.keep_the_tool_after_drawing"), Command::ToggleToolLock),
 		run(key, Command::ToggleToolLock),
 	);
 	ui.add_class(lock, "cv-drop-tiny");
 
-	let undo = icon_button(ui, r.nav, Icon::Undo, "Undo", &title("Undo", Command::Undo), {
-		run(key, Command::Undo)
-	});
-	let redo = icon_button(ui, r.nav, Icon::Redo, "Redo", &title("Redo", Command::Redo), {
-		run(key, Command::Redo)
-	});
+	let undo_label = tr!("chrome.undo");
+	let undo = icon_button(
+		ui,
+		r.nav,
+		Icon::Undo,
+		&undo_label,
+		&title(&undo_label, Command::Undo),
+		run(key, Command::Undo),
+	);
+	let redo_label = tr!("chrome.redo");
+	let redo = icon_button(
+		ui,
+		r.nav,
+		Icon::Redo,
+		&redo_label,
+		&title(&redo_label, Command::Redo),
+		run(key, Command::Redo),
+	);
 	ui!(ui, r.nav => <span class="cv-sep" aria-hidden="true"/>);
-	let out =
-		icon_button(ui, r.nav, Icon::Minus, "Zoom out", &title("Zoom out", Command::ZoomOut), {
-			run(key, Command::ZoomOut)
-		});
+	let out_label = tr!("chrome.zoom_out");
+	let out = icon_button(
+		ui,
+		r.nav,
+		Icon::Minus,
+		&out_label,
+		&title(&out_label, Command::ZoomOut),
+		run(key, Command::ZoomOut),
+	);
 	// The readout opens the zoom menu; a double click goes back to 100%, as
 	// tldraw's does.
 	let zoom = ui!(ui, r.nav =>
-		<button class="cv-opt cv-zoom" aria-label="Zoom" title="Zoom" aria-haspopup="menu"
+		<button class="cv-opt cv-zoom" aria-label={tr!("chrome.zoom")} title={tr!("chrome.zoom")} aria-haspopup="menu"
 			on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
 			on:click={move |app: &mut A, _| zoom_menu(app, key)}
 			on:dblclick={move |app: &mut A, _| {
@@ -535,22 +557,29 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 					close_menus(app.ui(), &inner);
 				}
 				CanvasView::run(app, key, Command::ZoomReset);
-			}}>"100%"</button>
+			}}>{tr!("chrome.initial_zoom")}</button>
 	)
 	.root;
-	let zin = icon_button(ui, r.nav, Icon::Plus, "Zoom in", &title("Zoom in", Command::ZoomIn), {
-		run(key, Command::ZoomIn)
-	});
+	let zin_label = tr!("chrome.zoom_in");
+	let zin = icon_button(
+		ui,
+		r.nav,
+		Icon::Plus,
+		&zin_label,
+		&title(&zin_label, Command::ZoomIn),
+		run(key, Command::ZoomIn),
+	);
 	let fit = icon_button(
 		ui,
 		r.nav,
 		Icon::Fit,
-		"Zoom to fit",
-		&title("Zoom to fit", Command::ZoomToFit),
+		&tr!("chrome.zoom_to_fit"),
+		&title(&tr!("chrome.zoom_to_fit"), Command::ZoomToFit),
 		{ run(key, Command::ZoomToFit) },
 	);
 	// The minimap's toggle (tldraw's sits at the end of its navigation panel).
-	let map = icon_button(ui, r.nav, Icon::Map, "Minimap", "Minimap", move |app: &mut A| {
+	let map_label = tr!("chrome.minimap");
+	let map = icon_button(ui, r.nav, Icon::Map, &map_label, &map_label, move |app: &mut A| {
 		minimap::toggle(app, key);
 	});
 	mark(ui, map, false);
@@ -558,7 +587,8 @@ pub(super) fn mount<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> Ch
 		ui.add_class(node, "cv-drop-tiny");
 	}
 	ui!(ui, r.nav => <span class="cv-sep" aria-hidden="true"/>);
-	let more = icon_button(ui, r.nav, Icon::More, "More", "More", move |app: &mut A| {
+	let more_label = tr!("chrome.more");
+	let more = icon_button(ui, r.nav, Icon::More, &more_label, &more_label, move |app: &mut A| {
 		more_menu(app, key);
 	});
 	ui.set_attr(more, "aria-haspopup", "menu");
@@ -599,34 +629,42 @@ pub(super) fn phone<A: 'static>(ui: &mut Ui<A>, inner: &Inner, on: bool) {
 /// ([`CanvasView::mount_style`]).
 pub(super) fn sheet_panel<A: CanvasHost>(ui: &mut Ui<A>, parent: NodeId, key: u64) -> StylePanel {
 	let root =
-		ui!(ui, parent => <div class="cv-style cv-sheet" role="region" aria-label="Style"/>).root;
+		ui!(ui, parent => <div class="cv-style cv-sheet" role="region" aria-label={tr!("chrome.style")}/>).root;
 	style_panel(ui, root, key)
 }
 
-/// What a shape of `kind` is called in a heading ("1 rectangle").
-pub(super) fn noun(kind: &Kind) -> String {
+/// The selection heading for a single shape of this kind.
+pub(super) fn single_selection(kind: &Kind) -> std::borrow::Cow<'static, str> {
 	match kind {
-		Kind::Geo(g) if g.form == Form::Note => "note".to_owned(),
-		Kind::Geo(g) => FORMS
-			.iter()
-			.find(|(f, ..)| *f == g.form)
-			.map_or_else(|| "shape".to_owned(), |(_, _, name)| name.to_lowercase()),
-		Kind::Line(_) => "line".to_owned(),
-		Kind::Arrow(_) => "arrow".to_owned(),
-		Kind::Polygon(_) => "polygon".to_owned(),
-		Kind::Curve(_) => "curve".to_owned(),
-		Kind::Ink(_) => "drawing".to_owned(),
-		Kind::Text(_) => "text".to_owned(),
-		Kind::Image(_) => "image".to_owned(),
-		Kind::Group => "group".to_owned(),
+		Kind::Geo(g) => match g.form {
+			Form::Note => tr!("selection.1_note"),
+			Form::Rect => tr!("selection.1_rectangle"),
+			Form::Ellipse => tr!("selection.1_ellipse"),
+			Form::Diamond => tr!("selection.1_diamond"),
+			Form::Triangle => tr!("selection.1_triangle"),
+			Form::Hexagon => tr!("selection.1_hexagon"),
+			Form::Parallelogram => tr!("selection.1_parallelogram"),
+			Form::Star => tr!("selection.1_star"),
+			Form::Cylinder => tr!("selection.1_cylinder"),
+			Form::Pill => tr!("selection.1_pill"),
+			Form::Bracket | Form::Brace => tr!("selection.1_shape"),
+		},
+		Kind::Line(_) => tr!("selection.1_line"),
+		Kind::Arrow(_) => tr!("selection.1_arrow"),
+		Kind::Polygon(_) => tr!("selection.1_polygon"),
+		Kind::Curve(_) => tr!("selection.1_curve"),
+		Kind::Ink(_) => tr!("selection.1_drawing"),
+		Kind::Text(_) => tr!("selection.1_text"),
+		Kind::Image(_) => tr!("selection.1_image"),
+		Kind::Group => tr!("selection.1_group"),
 	}
 }
 
 /// Builds the style panel's sections into `root`.
 fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePanel {
 	let tabs = Segmented::default()
-		.option("stroke", "Stroke")
-		.option("fill", "Fill")
+		.option("stroke", tr!("chrome.stroke"))
+		.option("fill", tr!("chrome.fill"))
 		.value("stroke")
 		.on_change(move |app: &mut A, value| {
 			set_target(
@@ -641,15 +679,15 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		})
 		.mount(ui, root);
 	ui.add_class(tabs.root, "cv-seg");
-	ui.set_attr(tabs.root, "aria-label", "Color of");
+	ui.set_attr(tabs.root, "aria-label", tr!("chrome.color_of"));
 	let buttons = ui.children(tabs.root).to_vec();
 	for &button in buttons.iter().skip(1) {
 		ui.add_class(button, "cv-tab");
 		ui.on(button, stencil_ui::EventKind::PointerDown, |_app: &mut A, ev| ev.keep_focus());
 	}
 	let c = ui!(ui, root =>
-		<div class="cv-colors" role="group" aria-label="Color">
-			<button ref=nofill class="cv-sw cv-none" aria-label="No fill" title="No fill"
+		<div class="cv-colors" role="group" aria-label={tr!("chrome.color")}>
+			<button ref=nofill class="cv-sw cv-none" aria-label={tr!("chrome.no_fill")} title={tr!("chrome.no_fill")}
 				on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
 				on:click={move |app: &mut A, _| CanvasView::set_style(app, key, StyleEdit::Fill(None))}>
 				<i:slash/>
@@ -659,18 +697,19 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 	let swatches = Swatch::ALL
 		.iter()
 		.map(|&s| {
-			swatch_button(ui, c.root, s.name(), Color::Swatch(s), move |app: &mut A| {
+			swatch_button(ui, c.root, &s.label(), Color::Swatch(s), move |app: &mut A| {
 				pick_color(app, key, Color::Swatch(s));
 			})
 		})
 		.collect();
 	let fills = {
-		let (row, opts) = row(ui, root, "Fill");
+		let (row, opts) = row(ui, root, &tr!("chrome.fill"));
 		let buttons = FILLS
 			.into_iter()
 			.map(|(fill, icon, label)| {
-				let tip = title(label, Command::Fill(fill));
-				let b = icon_button(ui, opts, icon, label, &tip, move |app: &mut A| {
+				let label = tr!(label);
+				let tip = title(&label, Command::Fill(fill));
+				let b = icon_button(ui, opts, icon, &label, &tip, move |app: &mut A| {
 					CanvasView::set_style(app, key, StyleEdit::FillStyle(fill));
 				});
 				ui.add_class(b, "cv-opt");
@@ -680,11 +719,12 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		(row, buttons)
 	};
 	let width = {
-		let (row, opts) = row(ui, root, "Width");
+		let (row, opts) = row(ui, root, &tr!("chrome.width"));
 		let buttons = WIDTHS
 			.iter()
 			.map(|&w| {
-				let b = style_button(ui, opts, key, &format!("Width {w}"), StyleEdit::Width(w));
+				let label = tr!("chrome.width_value", width = w);
+				let b = style_button(ui, opts, key, &label, StyleEdit::Width(w));
 				ui!(ui, b => <span class="cv-line" style={format!("height:{}px", w.min(6.0))}/>);
 				b
 			})
@@ -692,11 +732,11 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		(row, buttons)
 	};
 	let dash = {
-		let (row, opts) = row(ui, root, "Dash");
-		let buttons = [(Dash::Solid, "Solid"), (Dash::Dashed, "Dashed"), (Dash::Dotted, "Dotted")]
+		let (row, opts) = row(ui, root, &tr!("chrome.dash"));
+		let buttons = [(Dash::Solid, "chrome.solid"), (Dash::Dashed, "chrome.dashed"), (Dash::Dotted, "chrome.dotted")]
 			.iter()
 			.map(|&(d, name)| {
-				let b = style_button(ui, opts, key, name, StyleEdit::Dash(d));
+				let b = style_button(ui, opts, key, &tr!(name), StyleEdit::Dash(d));
 				let line = ui!(ui, b => <span class="cv-dash"/>).root;
 				match d {
 					Dash::Solid => {},
@@ -709,12 +749,13 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		(row, buttons)
 	};
 	let opacity = {
-		let (row, opts) = row(ui, root, "Opacity");
+		let (row, opts) = row(ui, root, &tr!("chrome.opacity"));
 		let buttons = OPACITIES
 			.iter()
 			.map(|&o| {
 				let pct = format!("{}", (o * 100.0).round());
-				let b = style_button(ui, opts, key, &format!("Opacity {pct}%"), StyleEdit::Opacity(o));
+				let label = tr!("chrome.opacity_value", percent = &pct);
+				let b = style_button(ui, opts, key, &label, StyleEdit::Opacity(o));
 				ui.set_text(b, &pct);
 				b
 			})
@@ -723,11 +764,12 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 	};
 	let size = {
 		// "Font", not "Size": ink sizes have that row when both show.
-		let (row, opts) = row(ui, root, "Font");
+		let (row, opts) = row(ui, root, &tr!("chrome.font"));
 		let buttons = SIZES
 			.iter()
 			.map(|&s| {
-				let b = style_button(ui, opts, key, &format!("Font size {s}"), StyleEdit::FontSize(s));
+				let label = tr!("chrome.font_size_value", size = s);
+				let b = style_button(ui, opts, key, &label, StyleEdit::FontSize(s));
 				ui.set_text(b, &format!("{s}"));
 				b
 			})
@@ -735,15 +777,16 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		(row, buttons)
 	};
 	let format = {
-		let (row, opts) = row(ui, root, "Text");
+		let (row, opts) = row(ui, root, &tr!("chrome.text"));
 		let mut buttons: Vec<NodeId> = [
-			(Align::Start, Icon::AlignLeft, "Align left"),
-			(Align::Center, Icon::AlignCenter, "Align center"),
-			(Align::End, Icon::AlignRight, "Align right"),
+			(Align::Start, Icon::AlignLeft, "chrome.align_left"),
+			(Align::Center, Icon::AlignCenter, "chrome.align_center"),
+			(Align::End, Icon::AlignRight, "chrome.align_right"),
 		]
 		.into_iter()
 		.map(|(a, icon, label)| {
-			let b = icon_button(ui, opts, icon, label, label, move |app: &mut A| {
+			let label = tr!(label);
+			let b = icon_button(ui, opts, icon, &label, &label, move |app: &mut A| {
 				CanvasView::set_style(app, key, StyleEdit::Align(a));
 			});
 			ui.add_class(b, "cv-opt");
@@ -751,11 +794,12 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		})
 		.collect();
 		for (icon, label, which) in [
-			(Icon::Bold, "Bold", 0_u8),
-			(Icon::Italic, "Italic", 1),
-			(Icon::Underline, "Underline", 2),
+			(Icon::Bold, "chrome.bold", 0_u8),
+			(Icon::Italic, "chrome.italic", 1),
+			(Icon::Underline, "chrome.underline", 2),
 		] {
-			let b = icon_button(ui, opts, icon, label, label, move |app: &mut A| {
+			let label = tr!(label);
+			let b = icon_button(ui, opts, icon, &label, &label, move |app: &mut A| {
 				toggle_text(app, key, which);
 			});
 			ui.add_class(b, "cv-opt");
@@ -764,11 +808,12 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		(row, buttons)
 	};
 	let valign = {
-		let (row, opts) = row(ui, root, "Label");
+		let (row, opts) = row(ui, root, &tr!("chrome.label"));
 		let buttons = VALIGNS
 			.into_iter()
 			.map(|(v, icon, label)| {
-				let b = icon_button(ui, opts, icon, label, label, move |app: &mut A| {
+				let label = tr!(label);
+				let b = icon_button(ui, opts, icon, &label, &label, move |app: &mut A| {
 					CanvasView::set_style(app, key, StyleEdit::VAlign(v));
 				});
 				ui.add_class(b, "cv-opt");
@@ -778,9 +823,10 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		(row, buttons)
 	};
 	let form = {
-		let (row, opts) = row(ui, root, "Shape");
+		let (row, opts) = row(ui, root, &tr!("chrome.shape"));
 		let b = ui!(ui, opts =>
-			<button class="cv-opt cv-pick" aria-label="Shape" title="Shape" aria-haspopup="menu"
+			<button class="cv-opt cv-pick" aria-label={tr!("chrome.shape")} title={tr!("chrome.shape")}
+				aria-haspopup="menu"
 				on:pointerdown={|_app: &mut A, ev| ev.keep_focus()}
 				on:click={move |app: &mut A, _| form_menu(app, key)}/>
 		)
@@ -790,12 +836,12 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		(row, b, icon, name)
 	};
 	let heads = {
-		let (row, opts) = row(ui, root, "Heads");
+		let (row, opts) = row(ui, root, &tr!("chrome.heads"));
 		let buttons = [false, true]
 			.into_iter()
 			.map(|end| {
-				let label = if end { "End head" } else { "Start head" };
-				let b = text_button(ui, opts, "", label, move |app: &mut A| heads_menu(app, key, end));
+				let label = if end { tr!("chrome.end_head") } else { tr!("chrome.start_head") };
+				let b = text_button(ui, opts, "", &label, move |app: &mut A| heads_menu(app, key, end));
 				ui.set_attr(b, "aria-haspopup", "menu");
 				ui.add_class(b, "cv-head");
 				b
@@ -804,15 +850,16 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		(row, buttons)
 	};
 	let route = {
-		let (row, opts) = row(ui, root, "Route");
+		let (row, opts) = row(ui, root, &tr!("chrome.route"));
 		let buttons = [
-			(Route::Straight, Icon::Line, "Straight"),
-			(Route::Curve, Icon::Curve, "Curved"),
-			(Route::Elbow, Icon::Elbow, "Elbow"),
+			(Route::Straight, Icon::Line, "chrome.straight"),
+			(Route::Curve, Icon::Curve, "chrome.curved"),
+			(Route::Elbow, Icon::Elbow, "chrome.elbow"),
 		]
 		.into_iter()
 		.map(|(route, icon, label)| {
-			let b = icon_button(ui, opts, icon, label, label, move |app: &mut A| {
+			let label = tr!(label);
+			let b = icon_button(ui, opts, icon, &label, &label, move |app: &mut A| {
 				CanvasView::set_style(app, key, StyleEdit::Route(route));
 			});
 			ui.add_class(b, "cv-opt");
@@ -822,11 +869,12 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		(row, buttons)
 	};
 	let spline = {
-		let (row, opts) = row(ui, root, "Spline");
-		let buttons = [(false, Icon::SplineLine, "Line"), (true, Icon::SplineCubic, "Cubic")]
+		let (row, opts) = row(ui, root, &tr!("chrome.spline"));
+		let buttons = [(false, Icon::SplineLine, "chrome.line"), (true, Icon::SplineCubic, "chrome.cubic")]
 			.into_iter()
 			.map(|(on, icon, label)| {
-				let b = icon_button(ui, opts, icon, label, label, move |app: &mut A| {
+				let label = tr!(label);
+				let b = icon_button(ui, opts, icon, &label, &label, move |app: &mut A| {
 					CanvasView::set_style(app, key, StyleEdit::Spline(on));
 				});
 				ui.add_class(b, "cv-opt");
@@ -836,11 +884,12 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 		(row, buttons)
 	};
 	let brush = {
-		let (row, opts) = row(ui, root, "Pen");
+		let (row, opts) = row(ui, root, &tr!("chrome.pen"));
 		let buttons = BRUSHES
 			.iter()
 			.map(|&(brush, icon, label)| {
-				let b = icon_button(ui, opts, icon, label, label, move |app: &mut A| {
+				let label = tr!(label);
+				let b = icon_button(ui, opts, icon, &label, &label, move |app: &mut A| {
 					CanvasView::set_style(app, key, StyleEdit::Brush(brush));
 				});
 				ui.add_class(b, "cv-opt");
@@ -849,15 +898,15 @@ fn style_panel<A: CanvasHost>(ui: &mut Ui<A>, root: NodeId, key: u64) -> StylePa
 			.collect();
 		(row, buttons)
 	};
-	let ink = dots(ui, root, key, "Size", &INKS, StyleEdit::InkSize);
-	let eraser = dots(ui, root, key, "Eraser", &ERASERS, StyleEdit::Eraser);
+	let ink = dots(ui, root, key, &tr!("chrome.size"), &INKS, StyleEdit::InkSize);
+	let eraser = dots(ui, root, key, &tr!("chrome.eraser"), &ERASERS, StyleEdit::Eraser);
 	let erase = {
-		let (row, opts) = row(ui, root, "Erases");
+		let (row, opts) = row(ui, root, &tr!("chrome.erases"));
 		let buttons = ERASE_MODES
 			.iter()
 			.map(|&(mode, text, label)| {
-				let b = style_button(ui, opts, key, label, StyleEdit::EraseMode(mode));
-				ui.set_text(b, text);
+				let b = style_button(ui, opts, key, &tr!(label), StyleEdit::EraseMode(mode));
+				ui.set_text(b, &tr!(text));
 				ui.add_class(b, "cv-word");
 				b
 			})
@@ -902,7 +951,8 @@ pub(super) fn dots<A: CanvasHost>(
 	let buttons = sizes
 		.iter()
 		.map(|&s| {
-			let b = style_button(ui, opts, key, &format!("{label} {s}"), edit(s));
+			let title = tr!("chrome.dot_size", label = label, size = s);
+			let b = style_button(ui, opts, key, &title, edit(s));
 			// Whole CSS px, so the dot stays round at any device scale.
 			let d = (3.0 + 11.0 * s / max).round();
 			ui!(ui, b => <span class="cv-dot" style={format!("width:{d}px;height:{d}px")}/>);
@@ -1090,12 +1140,12 @@ fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	}
 	// Narrow tool bars leave Line to the flyout, with the point tools.
 	let line: &[(Tool, Icon, &str)] = if layout.narrow() {
-		&[(Tool::Line, Icon::Line, "Line")]
+		&[(Tool::Line, Icon::Line, "chrome.line")]
 	} else {
 		&[]
 	};
 	let item = |&(tool, icon, label): &(Tool, Icon, &str)| {
-		let mut item = MenuItem::new(label)
+		let mut item = MenuItem::new(tr!(label))
 			.lead(icon)
 			.radio(current == tool)
 			.on_click(move |app: &mut A| {
@@ -1126,7 +1176,7 @@ fn shapes_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		0.0
 	};
 	let handle = Menu::default()
-		.label("Shapes")
+		.label(tr!("chrome.shapes"))
 		.class("cv-menu")
 		.items(items)
 		.invoker(button)
@@ -1172,6 +1222,7 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		let tools = DRAWING
 			.into_iter()
 			.filter(|&(t, ..)| in_more(t, layout))
+			.map(|(tool, icon, label)| (tool, icon, tr!(label)))
 			.collect();
 		app.canvas_event(
 			key,
@@ -1196,25 +1247,29 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		item
 	};
 	for (t, icon, label) in DRAWING.into_iter().filter(|&(t, ..)| in_more(t, layout)) {
-		items.push(item(label, Command::Tool(t)).lead(icon).radio(tool == t));
+		items.push(item(&tr!(label), Command::Tool(t)).lead(icon).radio(tool == t));
 	}
 	if layout.narrow() {
-		items.push(item("Insert image…", Command::InsertImage).lead(Icon::Image));
+		items.push(item(&tr!("chrome.insert_image_menu"), Command::InsertImage).lead(Icon::Image));
 	}
-	items.push(MenuItem::section("Look"));
-	for (look, label) in [(Look::Clean, "Clean"), (Look::Mono, "Mono"), (Look::Sketch, "Sketch")] {
+	items.push(MenuItem::section(tr!("chrome.look")));
+	for (look, label) in [
+		(Look::Clean, tr!("chrome.clean")),
+		(Look::Mono, tr!("chrome.mono")),
+		(Look::Sketch, tr!("chrome.sketch")),
+	] {
 		items.push(
 			MenuItem::new(label)
 				.radio(meta.look == look)
 				.on_click(run(key, Command::Look(look))),
 		);
 	}
-	items.push(MenuItem::section("Paper"));
+	items.push(MenuItem::section(tr!("chrome.paper")));
 	for (paper, label) in [
-		(Paper::Dots, "Dots"),
-		(Paper::Grid, "Grid"),
-		(Paper::Lines, "Lines"),
-		(Paper::None, "Blank"),
+		(Paper::Dots, tr!("chrome.dots")),
+		(Paper::Grid, tr!("chrome.grid")),
+		(Paper::Lines, tr!("chrome.lines")),
+		(Paper::None, tr!("chrome.blank")),
 	] {
 		items.push(
 			MenuItem::new(label)
@@ -1223,7 +1278,7 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 		);
 	}
 	items.push(MenuItem::separator());
-	let mut lock = MenuItem::new("Keep tool after drawing")
+	let mut lock = MenuItem::new(tr!("chrome.keep_tool_after_drawing"))
 		.checked(locked)
 		.on_click(run(key, Command::ToggleToolLock));
 	if let Some(keys) = Command::ToggleToolLock.hint() {
@@ -1232,9 +1287,9 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	items.push(lock);
 	items.push(MenuItem::separator());
 	for (export, label) in [
-		(Export::Png, "Export as PNG…"),
-		(Export::Svg, "Export as SVG…"),
-		(Export::Canvas, "Export canvas file…"),
+		(Export::Png, tr!("chrome.export_as_png")),
+		(Export::Svg, tr!("chrome.export_as_svg")),
+		(Export::Canvas, tr!("chrome.export_canvas_file")),
 	] {
 		items.push(
 			MenuItem::new(label)
@@ -1249,7 +1304,7 @@ fn more_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	let ui = app.ui();
 	let pill = ui.parent(chrome.more).unwrap_or(chrome.more);
 	let handle = Menu::default()
-		.label("Canvas")
+		.label(tr!("chrome.canvas"))
 		.class("cv-menu")
 		.items(items)
 		.invoker(chrome.more)
@@ -1274,15 +1329,15 @@ fn zoom_items<A: CanvasHost>(
 		item
 	};
 	let mut items = vec![
-		item("Zoom in", Command::ZoomIn),
-		item("Zoom out", Command::ZoomOut),
+		item(&tr!("chrome.zoom_in"), Command::ZoomIn),
+		item(&tr!("chrome.zoom_out"), Command::ZoomOut),
 		MenuItem::separator(),
-		item("Zoom to 100%", Command::ZoomReset),
-		item("Zoom to fit", Command::ZoomToFit),
-		item("Zoom to selection", Command::ZoomToSelection).disabled(!can_fit_selection),
+		item(&tr!("chrome.zoom_to_100"), Command::ZoomReset),
+		item(&tr!("chrome.zoom_to_fit"), Command::ZoomToFit),
+		item(&tr!("chrome.zoom_to_selection"), Command::ZoomToSelection).disabled(!can_fit_selection),
 	];
 	if let Some(on) = minimap {
-		let label = if on { "Hide minimap" } else { "Show minimap" };
+		let label = if on { tr!("chrome.hide_minimap") } else { tr!("chrome.show_minimap") };
 		items.push(MenuItem::separator());
 		items.push(MenuItem::new(label).on_click(move |app: &mut A| minimap::toggle(app, key)));
 	}
@@ -1308,7 +1363,7 @@ fn zoom_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	let ui = app.ui();
 	let pill = ui.parent(chrome.zoom).unwrap_or(chrome.zoom);
 	let handle = Menu::default()
-		.label("Zoom")
+		.label(tr!("chrome.zoom"))
 		.class("cv-menu")
 		.items(zoom_items(key, can, minimap))
 		.invoker(chrome.zoom)
@@ -1330,7 +1385,7 @@ fn form_menu<A: CanvasHost>(app: &mut A, key: u64) {
 	}
 	let current = inner.state.borrow().editor.inspect().form;
 	let items = FORMS.iter().map(|&(form, icon, name)| {
-		MenuItem::new(name)
+		MenuItem::new(tr!(name))
 			.lead(icon)
 			.radio(current == Some(form))
 			.on_click(move |app: &mut A| {
@@ -1338,7 +1393,7 @@ fn form_menu<A: CanvasHost>(app: &mut A, key: u64) {
 			})
 	});
 	let handle = Menu::default()
-		.label("Shape")
+		.label(tr!("chrome.shape"))
 		.class("cv-menu")
 		.items(items)
 		.invoker(anchor)
@@ -1361,7 +1416,7 @@ fn heads_menu<A: CanvasHost>(app: &mut A, key: u64, end: bool) {
 	let heads = inner.state.borrow().editor.inspect().heads;
 	let current = heads.map(|h| if end { h.end } else { h.start });
 	let items = HEADS.iter().map(|&(head, name)| {
-		MenuItem::new(name)
+		MenuItem::new(tr!(name))
 			.sub(glyph(head, end))
 			.radio(current == Some(head))
 			.on_click(move |app: &mut A| {
@@ -1374,7 +1429,7 @@ fn heads_menu<A: CanvasHost>(app: &mut A, key: u64, end: bool) {
 			})
 	});
 	let handle = Menu::default()
-		.label(if end { "End head" } else { "Start head" })
+		.label(if end { tr!("chrome.end_head") } else { tr!("chrome.start_head") })
 		.class("cv-menu")
 		.items(items)
 		.open_below(app.ui(), anchor);
@@ -1509,7 +1564,7 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	if let Some(icon) = shape.and_then(|s| SHAPES.iter().copied().flatten().find(|&&(t, ..)| t == s))
 	{
 		chrome.shapes.1.show(ui, icon.1);
-		ui.set_attr(chrome.shapes.0, "title", format!("Shapes · {}", icon.2));
+		ui.set_attr(chrome.shapes.0, "title", tr!("chrome.shapes_heading", name = tr!(icon.2)));
 	}
 	mark(ui, chrome.lock.0, shown.locked);
 	chrome.lock.1.show(
@@ -1524,7 +1579,7 @@ pub(super) fn sync<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	ui.set_attr(chrome.undo, "aria-disabled", if shown.undo { "false" } else { "true" });
 	ui.toggle_class(chrome.redo, "dis", !shown.redo);
 	ui.set_attr(chrome.redo, "aria-disabled", if shown.redo { "false" } else { "true" });
-	ui.set_text(chrome.zoom, &format!("{}%", shown.zoom));
+	ui.set_text(chrome.zoom, &tr!("chrome.zoom_percent", percent = shown.zoom));
 	ui.set_attr(chrome.back, "hidden", !shown.lost);
 	// The Style button wears the color the swatches would set.
 	let color = shown
@@ -1624,10 +1679,11 @@ fn sync_style<A: 'static>(ui: &mut Ui<A>, p: &StylePanel, shown: &Shown, open: b
 		let (icon, name) = FORMS
 			.iter()
 			.find(|&&(f, ..)| i.form == Some(f))
-			.map_or((Icon::Minus, "Mixed"), |&(_, icon, name)| (icon, name));
+			.map_or((Icon::Minus, "chrome.mixed"), |&(_, icon, name)| (icon, name));
 		p.form.2.show(ui, icon);
-		ui.set_text(p.form.3, name);
-		ui.set_attr(p.form.1, "title", format!("Shape · {name}"));
+		let name = tr!(name);
+		ui.set_text(p.form.3, &name);
+		ui.set_attr(p.form.1, "title", tr!("chrome.shape_heading", name = name));
 	}
 	for (end, &node) in [false, true].into_iter().zip(&p.heads.1) {
 		let head = i.heads.map(|h| if end { h.end } else { h.start });

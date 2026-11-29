@@ -42,6 +42,7 @@ mod phone;
 mod sheets;
 mod snippet;
 
+use stencil_i18n::tr;
 use stencil_git::{
 	model::Scope,
 	repo::{Open, OpenMode},
@@ -173,7 +174,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 			<header ref=head class="kd-head"/>
 			<div ref=body class="kd-body">
 				<aside class="kd-hist">
-					<div class="kd-hist-h">"History"</div>
+					<div class="kd-hist-h">{tr!("git.diff.history")}</div>
 					<div ref=hscr class="kd-hscr">
 						<div ref=hspace class="kd-hlist"/>
 					</div>
@@ -181,7 +182,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 				<div ref=view class="kd-view">
 					<div ref=pin class="kp-hpin none"/>
 					<div ref=cols class="kd-cols"/>
-					<div ref=scroll class="kd-scroll" tabindex="0" role="document" aria-label="Diff"
+					<div ref=scroll class="kd-scroll" tabindex="0" role="document" aria-label={tr!("git.diff.diff")}
 						on:scroll={move |app: &mut Tern, _| body::scrolled(app, id)}
 						on:wheel={move |app: &mut Tern, ev| body::wheel(app, id, ev)}
 						on:pointerdown={move |app: &mut Tern, ev| body::press(app, id, ev)}
@@ -218,7 +219,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 		},
 	);
 	let find = find.nodes();
-	ui.set_attr(find.query, "placeholder", "Find in diff");
+	ui.set_attr(find.query, "placeholder", tr!("git.diff.find_in_diff"));
 	ui.on(find.query, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
 		head::find_arrow(app, id, ev);
 	});

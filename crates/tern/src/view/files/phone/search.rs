@@ -73,8 +73,8 @@ pub fn bar(app: &mut Tern) {
 	let input = ui.create(Tag::Input);
 	ui.add_class(input, "fb-sin");
 	ui.set_attr(input, "type", "search");
-	ui.set_attr(input, "placeholder", "Search");
-	ui.set_attr(input, "aria-label", "Search files");
+	ui.set_attr(input, "placeholder", stencil_i18n::tr!("files_carly.files_phone_search.search"));
+	ui.set_attr(input, "aria-label", stencil_i18n::tr!("files_carly.files_phone_search.search_files"));
 	ui.set_attr(input, "spellcheck", "false");
 	ui.set_attr(input, "autocapitalize", "off");
 	ui.set_attr(input, "enterkeyhint", "open");
@@ -92,7 +92,7 @@ pub fn bar(app: &mut Tern) {
 		}
 	});
 	ui!(ui, bar =>
-		<button class="fb-cancel tp-press tp-btn" type="button" on:click={|app: &mut Tern, _| cancel(app)}>"Cancel"</button>
+		<button class="fb-cancel tp-press tp-btn" type="button" on:click={|app: &mut Tern, _| cancel(app)}>{stencil_i18n::tr!("files_carly.files_phone_search.cancel")}</button>
 	);
 	let was = app.tree.phone.search.as_ref().map(|s| s.input);
 	if let Some(s) = app.tree.phone.search.as_mut() {
@@ -128,11 +128,11 @@ fn chips(app: &mut Tern) {
 		ui.toggle_class(b, "on", on);
 		ui.set_attr(b, "aria-checked", if on { "true" } else { "false" });
 	};
-	add(ui, format!("All of {root}"), !here, |app| set_here(app, false));
+	add(ui, stencil_i18n::tr!("files_carly.files_phone_search.all_of_root", root = stencil_i18n::Arg::display(&root)), !here, |app| set_here(app, false));
 	if !at_root {
-		add(ui, format!("In {folder}/"), here, |app| set_here(app, true));
+		add(ui, stencil_i18n::tr!("files_carly.files_phone_search.in_folder", folder = stencil_i18n::Arg::display(&folder)), here, |app| set_here(app, true));
 	}
-	add(ui, String::from("+ Ignored"), ignored, |app| {
+	add(ui, stencil_i18n::tr!("files_carly.files_phone_search.ignored").into_owned(), ignored, |app| {
 		let s = &mut app.session.settings.file_tree;
 		s.search_ignored = !s.search_ignored;
 		app.session.save_settings();
@@ -218,24 +218,24 @@ pub fn sync(app: &mut Tern) {
 	let q = query.0;
 	let ui = &mut app.ui;
 	if q.is_empty() {
-		ui!(ui, list => <p class="fb-hint">"Type a name or part of a path"</p>);
+		ui!(ui, list => <p class="fb-hint">{stencil_i18n::tr!("files_carly.files_phone_search.type_a_name_or_part_of_a_path")}</p>);
 		return;
 	}
 	if found.is_empty() {
 		let text = if query.3 {
-			format!("Nothing matches “{q}”")
+			stencil_i18n::tr!("files_carly.files_phone_search.nothing_matches_q", q = stencil_i18n::Arg::display(&q))
 		} else {
-			String::from("Searching…")
+			stencil_i18n::tr!("files_carly.files_phone_search.searching").into_owned()
 		};
 		ui!(ui, list => <p class="fb-hint">{text}</p>);
 		return;
 	}
 	let head = ui!(ui, list =>
-		<div class="fb-sect"><span class="fb-sect-t">{format!("Names matching “{q}”")}</span><span class="fb-sect-n">{found.len().to_string()}</span></div>
+		<div class="fb-sect"><span class="fb-sect-t">{stencil_i18n::tr!("files_carly.files_phone_search.names_matching_q", q = stencil_i18n::Arg::display(&q))}</span><span class="fb-sect-n">{found.len().to_string()}</span></div>
 	)
 	.root;
 	let _ = head;
-	let group = ui!(ui, list => <div class="fb-grp" role="list" aria-label="Results"/>).root;
+	let group = ui!(ui, list => <div class="fb-grp" role="list" aria-label={stencil_i18n::tr!("files_carly.files_phone_search.results")}/>).root;
 	for (k, (rel, dir)) in found.into_iter().enumerate() {
 		let text = String::from_utf8_lossy(&rel).into_owned();
 		let (parent, name) = text
@@ -265,9 +265,9 @@ pub fn sync(app: &mut Tern) {
 		mark(ui, n, name, &q);
 		ui!(ui, tx => <span class="fb-sb">{if parent.is_empty() { String::from("./") } else { format!("{parent}/") }}</span>);
 		if k == 0 {
-			ui!(ui, slide => <span class="fb-tr"><span class="fb-kbd">"open"</span></span>);
+			ui!(ui, slide => <span class="fb-tr"><span class="fb-kbd">{stencil_i18n::tr!("files_carly.files_phone_search.open")}</span></span>);
 		}
-		ui.set_attr(node, "aria-label", format!("{name} in {parent}"));
+		ui.set_attr(node, "aria-label", stencil_i18n::tr!("files_carly.files_phone_search.name_in_parent", name = stencil_i18n::Arg::display(&name), parent = stencil_i18n::Arg::display(&parent)));
 		app.tree
 			.phone
 			.targets

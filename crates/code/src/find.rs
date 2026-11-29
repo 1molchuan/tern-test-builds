@@ -205,13 +205,13 @@ impl Hits {
 			return String::new();
 		};
 		if self.done && self.starts.is_empty() {
-			return "No results".to_owned();
+			return stencil_i18n::tr!("find.none").into_owned();
 		}
 		match &self.current {
 			Some(c) => {
 				let i = self.starts.partition_point(|&s| s < c.start);
 				let more = if self.done { "" } else { "…" };
-				format!("{} of {total}{more}", thousands(i + 1))
+				stencil_i18n::tr!("find.position", current = thousands(i + 1), total = total, more = more)
 			},
 			None => total,
 		}
@@ -423,45 +423,45 @@ impl FindBar {
 		skin: FindSkin,
 	) -> Self {
 		let r = ui!(ui, parent =>
-			<div class="find-bar ed-find" role="search" aria-label="Find"
+			<div class="find-bar ed-find" role="search" aria-label={stencil_i18n::tr!("find.find")}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}
 				on:keydown={move |app: &mut A, ev| bar_key(app, id, target, ev)}>
 				<div ref=row class="ed-find-row">
 					<span ref=count class="ed-find-count" aria-live="polite"/>
-					<button ref=case class="ed-tg" aria-pressed="false" title="Match case"
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Case)}><span class="find-sym">"Aa"</span><span class="find-lbl">"Case"</span></button>
-					<button ref=word class="ed-tg word" aria-pressed="false" title="Whole word"
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Word)}><span class="find-sym">"ab"</span><span class="find-lbl">"Word"</span></button>
-					<button ref=regex class="ed-tg" aria-pressed="false" title="Regular expression"
-						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Regex)}><span class="find-sym">".*"</span><span class="find-lbl">"Regex"</span></button>
-					<button ref=within class="ed-tg" aria-pressed="false" title="In selection"
+					<button ref=case class="ed-tg" aria-pressed="false" title={stencil_i18n::tr!("find.match_case")}
+						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Case)}><span class="find-sym">"Aa"</span><span class="find-lbl">{stencil_i18n::tr!("find.case")}</span></button>
+					<button ref=word class="ed-tg word" aria-pressed="false" title={stencil_i18n::tr!("find.whole_word")}
+						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Word)}><span class="find-sym">"ab"</span><span class="find-lbl">{stencil_i18n::tr!("find.word")}</span></button>
+					<button ref=regex class="ed-tg" aria-pressed="false" title={stencil_i18n::tr!("find.regular_expression")}
+						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Regex)}><span class="find-sym">".*"</span><span class="find-lbl">{stencil_i18n::tr!("find.regex")}</span></button>
+					<button ref=within class="ed-tg" aria-pressed="false" title={stencil_i18n::tr!("find.in_selection")}
 						on:click={move |app: &mut A, _| target.toggle(app, id, FindOption::Within)}>"⌶"</button>
-					<button ref=prev class="ed-fb" title="Previous match  ⇧⌘G" aria-label="Previous match"
+					<button ref=prev class="ed-fb" title={stencil_i18n::tr!("find.previous_title")} aria-label={stencil_i18n::tr!("find.previous")}
 						on:click={move |app: &mut A, _| target.step(app, id, FindDirection::Previous)}><i:chev-up/></button>
-					<button ref=next class="ed-fb down" title="Next match  ⌘G" aria-label="Next match"
+					<button ref=next class="ed-fb down" title={stencil_i18n::tr!("find.next_title")} aria-label={stencil_i18n::tr!("find.next")}
 						on:click={move |app: &mut A, _| target.step(app, id, FindDirection::Next)}><i:chev-up/></button>
-					<button ref=close class="ed-fb" title="Close  Esc" aria-label="Close"
+					<button ref=close class="ed-fb" title={stencil_i18n::tr!("find.close_title")} aria-label={stencil_i18n::tr!("find.close")}
 						on:click={move |app: &mut A, _| target.close(app, id)}><i:x/></button>
 				</div>
 				<div ref=replace_row class="ed-find-row ed-rep">
 					<i:swap class="find-ico"/>
-					<input ref=replace class="ed-find-q" placeholder="Replace" aria-label="Replace" spellcheck="false"
+					<input ref=replace class="ed-find-q" placeholder={stencil_i18n::tr!("find.replace")} aria-label={stencil_i18n::tr!("find.replace")} spellcheck="false"
 						autocomplete="off"
 						on:keydown={move |app: &mut A, ev| field_key(app, id, target, ev, true)}/>
-					<button ref=one class="ed-rb" title="Replace  ⏎"
-						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::Current)}>"Replace"</button>
-					<button ref=all class="ed-rb" title="Replace all  ⌥⌘⏎"
-						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::All)}>"All"</button>
+					<button ref=one class="ed-rb" title={stencil_i18n::tr!("find.replace_title")}
+						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::Current)}>{stencil_i18n::tr!("find.replace")}</button>
+					<button ref=all class="ed-rb" title={stencil_i18n::tr!("find.replace_all_title")}
+						on:click={move |app: &mut A, _| target.replace(app, id, ReplaceScope::All)}>{stencil_i18n::tr!("find.all")}</button>
 				</div>
 				<div ref=opts class="find-row find-opts">
 					<span ref=gap class="find-gap"/>
-					<button class="find-done" on:click={move |app: &mut A, _| target.close(app, id)}>"Done"</button>
+					<button class="find-done" on:click={move |app: &mut A, _| target.close(app, id)}>{stencil_i18n::tr!("find.done")}</button>
 				</div>
 			</div>
 		);
 		let query_field = SearchField::<A>::default()
-			.placeholder("Find")
-			.label("Find")
+			.placeholder(stencil_i18n::tr!("find.find"))
+			.label(stencil_i18n::tr!("find.find"))
 			.host_escape()
 			.on_input(move |app, _| target.changed(app, id))
 			.mount(ui, r.row);
@@ -648,10 +648,10 @@ impl FindBar {
 		ui.toggle_class(self.root, "goto", mode == Mode::Goto);
 		ui.toggle_class(self.root, "rep", self.replacing && mode == Mode::Find);
 		let placeholder = match mode {
-			Mode::Find => "Find",
-			Mode::Goto => "Go to line",
+			Mode::Find => stencil_i18n::tr!("find.find"),
+			Mode::Goto => stencil_i18n::tr!("find.go_to_line"),
 		};
-		ui.set_attr(self.query, "placeholder", placeholder);
+		ui.set_attr(self.query, "placeholder", placeholder.clone());
 		ui.set_attr(self.query, "aria-label", placeholder);
 		if mode == Mode::Goto && was != Mode::Goto {
 			self.query_field.set_value(ui, "");
@@ -695,9 +695,14 @@ impl FindBar {
 	}
 
 	/// Sets the go-to placeholder (the hex view asks for an offset).
-	pub fn set_goto_hint<A: 'static>(&self, ui: &mut Ui<A>, hint: &'static str) {
+	pub fn set_goto_hint<A: 'static>(
+		&self,
+		ui: &mut Ui<A>,
+		hint: impl Into<std::borrow::Cow<'static, str>>,
+	) {
 		if self.mode == Mode::Goto {
-			ui.set_attr(self.query, "placeholder", hint);
+			let hint = hint.into();
+			ui.set_attr(self.query, "placeholder", hint.clone());
 			ui.set_attr(self.query, "aria-label", hint);
 		}
 	}

@@ -1,0 +1,70 @@
+[bundle]
+executable = "{path} কোনো এক্সিকিউটেবলের নাম নয়"
+helper = "{helper}-এর এক্সিকিউটেবল প্রয়োজন: --helper PATH"
+icon = "ডকুমেন্ট আইকন {path}: {error}"
+not_a_bundle = "{path} বিদ্যমান এবং এটি অ্যাপ বান্ডল নয়"
+not_a_file = "ফাইল নয়"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} কোনো আর্গুমেন্ট নেয় না"
+associate_done = """
+{app}: {done} {name} ({id}) এই ব্যবহারকারীর জন্য:
+{associations}"""
+associate_failure = "{verb}: {error}"
+associate_folders = "  ফোল্ডার"
+associate_handler = "  {scheme}:// এর ডিফল্ট হ্যান্ডলার: {answer}"
+associate_nothing = "{app}: {verb} করার কিছু নেই"
+associate_terminal = "  টার্মিনাল এমুলেটর"
+associate_unavailable = "{verb}: `associations` ফিচার ছাড়া বিল্ট"
+bundle_argument = "bundle: অপ্রত্যাশিত আর্গুমেন্ট {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: এই এক্সিকিউটেবল খুঁজে পাওয়া যাচ্ছে না: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: শুধুমাত্র macOS বিল্ড অ্যাপ আইকন এমবেড করে; --icns FILE দিয়ে এর .icns পাস করুন"
+bundle_macos_only = "bundle: অ্যাপ বান্ডলে macOS এক্সিকিউটেবল থাকে; --exe PATH দিয়ে macOS বিল্ডের নাম দিন"
+bundle_written = "{app}: {path} লিখেছে ({id} {version})"
+current_handler = "এই অ্যাপ"
+failure = "{app}: {error}"
+help_arguments = "help কিছুই নেয় না, {arguments} নয়"
+missing_flag_value = "{flag}-এর একটি মান প্রয়োজন"
+other_handler = "অন্য অ্যাপ (বা কোনোটিই না)"
+registered = "রেজিস্টার্ড"
+unregistered = "আনরেজিস্টার্ড"
+usage = """
+ব্যবহার: {name} [{exit_flag}] [ARGS]
+       {name} register | unregister
+       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]
+       {name} help"""
+usage_failure = """
+{name}: {msg}
+`{name} {topic}` দেখুন"""
+
+[control]
+no_channel = "{line}: এই উইন্ডোর কোনো কন্ট্রোল চ্যানেল নেই"
+no_extension = "কোনো এক্সটেনশন এই উইন্ডোতে `{set}` চালায় না"
+no_other_window = "এই হোস্টের অন্য কোনো উইন্ডো নেই"
+unknown_extension_command = "{head}: এই এক্সটেনশনের কমান্ড নয়"
+
+[gpu]
+preference = "STENCIL_GPU={value}: প্রত্যাশিত `high-performance`, `low-power` বা `cpu`"
+rendering_on = "stencil-window: {gpu}-এ রেন্ডারিং চলছে"
+timestamps_unavailable = "stencil-window: GPU টাইমস্ট্যাম্প অনুপলব্ধ; শুধুমাত্র CPU রিপোর্ট করা হচ্ছে"
+unavailable = "কোনো GPU নেই: {error}"
+
+[grammar]
+argument_missing = "{command}: আর্গুমেন্ট অনুপস্থিত"
+arity = "{command}: প্রত্যাশিত {n} আর্গুমেন্ট, পাওয়া গেছে {count}"
+bad_number = "{command}: ভুল সংখ্যা {text}"
+expected_alternatives = "প্রত্যাশিত {rest} বা {last}"
+expected_nothing = "কিছুই প্রত্যাশিত নয়"
+expected_number = "{command}: {what}-এর জন্য সংখ্যা প্রত্যাশিত, পাওয়া গেছে {got}"
+expected_one = "প্রত্যাশিত {last}"
+expected_switch = "{command}: on|off প্রত্যাশিত, পাওয়া গেছে {value}"
+invalid_argument = "{command}<{name}>: {error} (পাওয়া গেছে {text})"
+nothing = "কিছুই না"
+unterminated_string = "অসমাপ্ত স্ট্রিং"
+
+[hung_gpu]
+invalid_list = "`hung` একটি তালিকা নয়"
+invalid_name = "নাম নয়"

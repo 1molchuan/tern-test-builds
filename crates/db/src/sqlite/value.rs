@@ -281,7 +281,9 @@ impl<'de> Deserialize<'de> for Value {
 				"inf" => f64::INFINITY,
 				"-inf" => f64::NEG_INFINITY,
 				"nan" => f64::NAN,
-				other => return Err(D::Error::custom(format!("not a real: {other}"))),
+				other => {
+					return Err(D::Error::custom(stencil_i18n::tr!("data.invalid_real", other = other)));
+				},
 			}),
 			WireValue::Text(s) => Self::Text(s),
 			WireValue::Blob(b) => Self::Blob(STANDARD.decode(b).map_err(D::Error::custom)?),

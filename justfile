@@ -432,7 +432,7 @@ cloud-dev:
 [group('web')]
 web:
     wasm-pack build crates/web --release --target web --no-pack --out-dir ../../target/web/pkg
-    cp crates/web/index.html target/web/index.html
+    cp crates/web/index.html crates/web/bootstrap.js crates/web/bootstrap.json target/web/
 
 # Serve target/web (the demo page embedding the app) on localhost; needs a WebGPU browser.
 [group('web')]
@@ -445,7 +445,7 @@ web-serve port="8080": web
 [group('web')]
 tern-web:
     wasm-pack build crates/tern-web --release --target web --no-pack --out-dir ../../target/tern-web/pkg
-    cp crates/tern-web/index.html crates/tern-web/manifest.webmanifest crates/tern/assets/icon/web/* target/tern-web/
+    cp crates/tern-web/index.html crates/tern-web/manifest.webmanifest crates/web/bootstrap.js crates/web/bootstrap.json crates/tern/assets/icon/web/* target/tern-web/
 
 # Build Tern's pane player (`stencil-tern-player`: `.ompcast` v2 recordings
 # on a WebGPU canvas) into target/tern-player/pkg and copy its module and

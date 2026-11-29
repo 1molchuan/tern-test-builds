@@ -133,7 +133,10 @@ impl Hosted {
 		let python = self
 			.python
 			.to_str()
-			.ok_or_else(|| format!("{} isn't UTF-8", self.python.display()))?;
+			.ok_or_else(|| stencil_i18n::tr!(
+				"daemon.server_notebooks.isn_utf_8",
+				python = stencil_i18n::Arg::display(&self.python.display()),
+			))?;
 		Ok(Running {
 			python:      python.to_owned(),
 			info:        self.info.clone(),
@@ -332,7 +335,10 @@ fn send_notebook(tx: &Outbox, id: u64, reply: &NotebookReply) {
 fn path_string(path: PathBuf) -> Result<String, String> {
 	path
 		.into_string()
-		.map_err(|path| format!("{} isn't UTF-8", path.display()))
+		.map_err(|path| stencil_i18n::tr!(
+			"daemon.server_notebooks.isn_utf_8_2",
+			path = stencil_i18n::Arg::display(&path.display()),
+		))
 }
 
 #[cfg(hosts)]

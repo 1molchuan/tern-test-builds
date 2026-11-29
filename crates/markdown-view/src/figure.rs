@@ -49,8 +49,11 @@ impl<A: HasUi> Builder<'_, A> {
 		}
 		let body = self.el(fig, Tag::Div, &["mfig-body", "sfig-body"]);
 		self.ui.set_attr(body, "role", "img");
-		let label = figure::label(source).unwrap_or_else(|| "SVG figure".to_owned());
-		self.ui.set_attr(body, "aria-label", label);
+		if let Some(label) = figure::label(source) {
+			self.ui.set_attr(body, "aria-label", label);
+		} else {
+			set_local_text(self.ui, body, LocalText::SvgLabel);
+		}
 		if !partial && let Some(f) = self.hooks.on_zoom.clone() {
 			self.ui.add_class(body, "mfig-zoom");
 			self

@@ -337,12 +337,12 @@ impl Ask {
 					let error = frame
 						.get("error")
 						.and_then(Value::as_str)
-						.unwrap_or("omp refused the question");
+						.map_or_else(|| stencil_i18n::tr!("error.refused"), std::borrow::Cow::Borrowed);
 					self.fail(error);
 				} else if ours
 					&& frame.pointer("/data/agentInvoked").and_then(Value::as_bool) == Some(false)
 				{
-					self.fail("omp ran this as one of its own commands");
+					self.fail(stencil_i18n::tr!("error.ran_command"));
 				}
 				None
 			},
@@ -352,10 +352,10 @@ impl Ask {
 						frame
 							.pointer("/error/message")
 							.and_then(Value::as_str)
-							.unwrap_or("omp failed")
-							.to_owned(),
+							.map_or_else(|| stencil_i18n::tr!("error.failed"), std::borrow::Cow::Borrowed)
+							.into_owned(),
 					),
-					Some("aborted") => Some(String::from("omp stopped")),
+					Some("aborted") => Some(String::from(stencil_i18n::tr!("error.stopped"))),
 					_ => None,
 				};
 				self.settle();
@@ -474,7 +474,7 @@ impl Ask {
 			self.entries[at] = Entry::Reply(reply);
 			self.phase = Phase::Over(End::Replied);
 		} else {
-			self.fail("omp ended without an answer");
+			self.fail(stencil_i18n::tr!("error.no_answer"));
 		}
 	}
 

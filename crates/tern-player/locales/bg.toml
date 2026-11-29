@@ -1,0 +1,17 @@
+[web]
+no_player = "tern-player: няма плейър за стартиране"
+corrupt_keyframe = "повреден ключов кадър: {error}"
+
+[render]
+empty_clip = "празен клип"
+bad_header = "заглавна част: {error}"
+unsupported_version = "това не е клип във формат ompcast v2"
+bad_size = "невалиден размер"
+malformed_event = "събитие {index}: неправилен формат"
+bad_event = "събитие {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: неизвестен аргумент {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: няма GPU: {error}"
+time_error = "render: при {time} ms: {error}"
+result = "{path} ({width}×{height} CSS px, панел {pane_width}×{pane_height})"

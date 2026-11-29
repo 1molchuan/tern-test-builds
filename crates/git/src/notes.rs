@@ -1,6 +1,8 @@
 //! Notifications: operation results, fetch reports and errors, queued for
 //! the host to show (Tern turns each into a toast).
 
+use crate::{ops::CommitOutcome, repos::Place};
+
 /// How a notification reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
@@ -21,6 +23,8 @@ pub struct Note {
 	pub text:  String,
 	/// Detail (git's message, a path, …).
 	pub sub:   String,
+	/// Commit details and the worktree they are for, if this is a commit result.
+	pub commit: Option<(Place, CommitOutcome)>,
 }
 
 /// The notifications not yet shown, oldest first.
@@ -37,7 +41,17 @@ impl Notes {
 		tracing::debug!(?level, pending = self.fresh.len() + 1, "note queued");
 		self
 			.fresh
-			.push(Note { level, text: text.into(), sub: sub.into() });
+			.push(Note { level, text: text.into(), sub: sub.into(), commit: None });
+	}
+
+	/// Queues a successful commit with its typed details.
+	pub(crate) fn committed(&mut self, place: Place, text: String, commit: CommitOutcome) {
+		self.fresh.push(Note {
+			level: Level::Success,
+			text,
+			sub: String::new(),
+			commit: Some((place, commit)),
+		});
 	}
 
 	/// How many notes wait to be shown.

@@ -53,7 +53,7 @@ impl FormSlots {
 		ui.add_class(label_icon, classes[7]);
 		let label_text = el(ui, label, Tag::Span, classes[2]);
 		let required = el(ui, label, Tag::Span, classes[3]);
-		ui.set_attr(required, "title", "Required");
+		ui.set_attr(required, "title", stencil_i18n::tr!("form.required"));
 		ui.append_text(required, "*");
 		let control = el(ui, root, Tag::Div, classes[4]);
 		let note = el(ui, root, Tag::Div, classes[5]);

@@ -46,21 +46,22 @@ fn read_bounded(path: &Path, max_bytes: usize) -> io::Result<Vec<u8>> {
 					})
 				});
 		if object_namespace || device_name {
-			return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a disk file"));
+			return Err(io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("fs.disk_file")));
 		}
 	}
 	let before = fs::symlink_metadata(path)?;
 	read_bounded_checked(path, max_bytes, &before)
 }
 
-fn read_bounded_checked(
+/// Reads a bounded regular file from a path whose namespace is already checked.
+pub(crate) fn read_bounded_checked(
 	path: &Path,
 	max_bytes: usize,
 	before: &fs::Metadata,
 ) -> io::Result<Vec<u8>> {
 	let rejected =
-		|| io::Error::new(io::ErrorKind::InvalidInput, "expected a regular, non-symlink file");
-	let oversized = || io::Error::new(io::ErrorKind::InvalidData, "file exceeds max_bytes");
+		|| io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("fs.regular_file"));
+	let oversized = || io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!("fs.over_bound"));
 	if !before.file_type().is_file() {
 		return Err(rejected());
 	}
@@ -106,7 +107,9 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 	};
 	let fail = |verb: &'static str| {
 		move |p: &PathBuf, e: std::io::Error| {
-			mlua::Error::runtime(format!("tern.fs.{verb} {}: {e}", p.display()))
+			mlua::Error::runtime(stencil_i18n::tr!(
+				"fs.io", verb = verb, path = p.to_string_lossy(), error = e.to_string()
+			))
 		}
 	};
 
@@ -123,7 +126,7 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 						|| bound >= usize::MAX as f64
 					{
 						return Err(mlua::Error::runtime(
-							"tern.fs.read: max_bytes must be a nonnegative integer fitting usize",
+							stencil_i18n::tr!("fs.invalid_bound"),
 						));
 					}
 					read_bounded(&p, bound as usize)
@@ -198,6 +201,7 @@ mod tests {
 				id:   "fs-test".into(),
 				name: "FS Test".into(),
 				dir:  tmp.path().to_owned(),
+				..Owner::default()
 			},
 			profile: Profile::Plugin,
 			data:    tmp.path().join("data"),

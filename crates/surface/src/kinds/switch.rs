@@ -20,6 +20,7 @@
 //! not listen take clicks without flipping.
 
 use serde_json::json;
+use stencil_i18n::tr;
 use stencil_kit::{SwitchLayout, SwitchParts};
 use stencil_term::Node;
 use stencil_ui::{EventKind, HasUi, NodeId, PointerButton, Ui};
@@ -68,7 +69,7 @@ fn look(p: Props<'_>) -> Look {
 		},
 		label:   p.str("label").unwrap_or_default().to_owned(),
 		hint:    p.str("hint").unwrap_or_default().to_owned(),
-		words:   [word(0, "Off"), word(1, "On")],
+		words:   [word(0, &tr!("switch.off")), word(1, &tr!("switch.on"))],
 	}
 }
 

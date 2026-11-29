@@ -5,6 +5,7 @@
 //! highlighted unless `nowait`; `file wait` and `file wait loaded` fail when
 //! the tab has no file block.
 
+use stencil_i18n::tr;
 use std::{
 	fmt,
 	io::Write,
@@ -914,7 +915,7 @@ fn path_of(app: &Tern, id: u64) -> Result<PathBuf, CommandError> {
 		.pane(id)
 		.and_then(Pane::file)
 		.map(|b| b.file.path.clone())
-		.ok_or_else(|| CommandError::Failed(String::from("no file block")))
+		.ok_or_else(|| CommandError::Failed(tr!("stage.fileworld.no_file_block").into_owned()))
 }
 
 /// Waits (real time) for a change on disk to reach the blocks

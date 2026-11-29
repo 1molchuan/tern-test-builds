@@ -34,13 +34,20 @@ pub(in crate::daemon) fn stop(pid: u32, socket: &Path) -> Result<(), String> {
 		if let Err(error) = signal(pid, sent)
 			&& error.kind() != io::ErrorKind::NotFound
 		{
-			return Err(format!("could not stop the old session daemon (pid {pid}): {error}"));
+			return Err(stencil_i18n::tr!(
+				"daemon.client_launch.stop_old_session_pid",
+				pid = stencil_i18n::Arg::display(&pid),
+				error = stencil_i18n::Arg::display(&error),
+			));
 		}
 		if gone_within(socket, STOP) {
 			return Ok(());
 		}
 	}
-	Err(format!("the old session daemon (pid {pid}) did not stop"))
+	Err(stencil_i18n::tr!(
+		"daemon.client_launch.old_session_pid_did_stop",
+		pid = stencil_i18n::Arg::display(&pid),
+	))
 }
 
 /// Keeps this process running through its pane's hang-up when it was

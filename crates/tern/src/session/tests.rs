@@ -1394,6 +1394,54 @@ fn random_space_names_are_two_words_distinct_and_fixed_when_ephemeral() {
 	}
 }
 
+#[cfg(desktop)]
+#[test]
+fn daemons_get_the_resolved_plugin_locale_on_attachment_and_on_changes() {
+	use stencil_i18n::Locale;
+
+	use crate::daemon::{
+		client::{self, Welcome},
+		identity::Identity,
+		wire::{PLUGIN_LOCALE_LEVEL, Request},
+	};
+
+	let attach = |session: &mut Session, level| {
+		let (client, sent) = client::recording(level, None);
+		session.attach(client, Welcome {
+			ids:      1 << 20,
+			layout:   None,
+			identity: Identity::local(),
+			conn:     1,
+			build:    None,
+			version:  level,
+			plugins:  None,
+			window:   Some(String::new()),
+		});
+		sent
+	};
+	let locales = |sent: &parking_lot::Mutex<Vec<Request>>| {
+		sent.lock()
+			.iter()
+			.filter_map(|request| match request {
+				Request::PluginLocale(locale) => Some(locale.clone()),
+				_ => None,
+			})
+			.collect::<Vec<_>>()
+	};
+	let mut s = session();
+	s.set_plugin_locale(&Locale::EN_XA);
+	let sent = attach(&mut s, PLUGIN_LOCALE_LEVEL);
+	assert_eq!(locales(&sent), [Locale::EN_XA]);
+	s.set_plugin_locale(&Locale::AR_XB);
+	s.set_plugin_locale(&Locale::AR_XB);
+	assert_eq!(locales(&sent), [Locale::EN_XA, Locale::AR_XB]);
+	assert_eq!(locales(&attach(&mut s, PLUGIN_LOCALE_LEVEL)), [Locale::AR_XB]);
+
+	let sent = attach(&mut s, PLUGIN_LOCALE_LEVEL - 1);
+	s.set_plugin_locale(&Locale::EN);
+	assert!(locales(&sent).is_empty());
+}
+
 /// A limited tab's programs start in its sandbox: its restarted pane
 /// and a split into it do, a new tab's pane doesn't, and lifting the
 /// limits restarts them unconfined. A daemon that would ignore the

@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "Kein Name für Hilfstechnologien"
+untitled = "Nur Symbol, kein Titel"
+
+[shortcut]
+insert = "Ins"
+space = "Leertaste"
+missing_key = "Keine Taste angegeben"
+unknown_modifier = "Unbekannte Modifikatortaste `{part}`"
+unknown_key = "Unbekannte Taste `{part}`"
+
+[touch]
+covered = "Die meisten Berührungen treffen das darüberliegende Element"
+cut = "Durch den Bildschirmrand oder einen nicht scrollbareren Ausschnitt abgeschnitten"
+tiny = "Weniger als 24 px breit (Mindestgröße nach WCAG 2.5.8)"
+small = "Weniger als 32 px breit"
+hidden = "Erst beim Überfahren mit dem Mauszeiger oder bei Fokus sichtbar"
+ghost = "Unsichtbar, reagiert aber auf Berührungen"
+overlap = "Text überlagert anderen Text"
+tiny_text = "Text kleiner als 11 px"
+key_hint = "Tastensymbol: Die Anweisung lässt sich auf einem Touchscreen nicht ausführen"
+grip = "Griff zur Größenänderung behindert die Fingereingabe"

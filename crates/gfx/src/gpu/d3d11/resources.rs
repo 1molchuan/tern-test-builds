@@ -335,7 +335,7 @@ pub(super) fn buffer_width(size: u64, uses: BufferUses) -> Result<u32, Error> {
 	u32::try_from(size.max(1))
 		.ok()
 		.and_then(|size| size.checked_next_multiple_of(align))
-		.ok_or_else(|| Error::OutOfMemory(format!("a buffer of {size} bytes")))
+		.ok_or_else(|| Error::OutOfMemory(stencil_i18n::tr!("error.a_buffer_of_bytes", size = size.to_string())))
 }
 
 /// A D3D box addressing the half-open byte range of a buffer.
@@ -553,7 +553,7 @@ fn raw_view(
 	offset: u64,
 	size: u64,
 ) -> Result<ID3D11ShaderResourceView, Error> {
-	let buffer = buffer.ok_or_else(|| Error::Gpu("a storage binding of a uniform buffer".into()))?;
+	let buffer = buffer.ok_or_else(|| Error::Gpu(stencil_i18n::tr!("error.a_storage_binding_of_a_uniform_buffer").into_owned()))?;
 	let view = raw_view_desc(offset, size);
 	let mut srv = None;
 	// SAFETY: a buffer made with raw views allowed, viewed within its bytes
@@ -579,7 +579,7 @@ pub(super) fn bindings(
 		.0
 		.groups
 		.get(group as usize)
-		.ok_or_else(|| Error::Gpu(format!("the layout has no group {group}")))?;
+		.ok_or_else(|| Error::Gpu(stencil_i18n::tr!("error.the_layout_has_no_group", group = group.to_string())))?;
 	let mut bound = Vec::with_capacity(binds.len());
 	for ((entry, bind), (class, local)) in entries
 		.iter()
@@ -606,7 +606,7 @@ pub(super) fn bindings(
 				Resource::View(texture.0.srv.clone())
 			},
 			(EntryKind::Sampler, Bind::Sampler(sampler)) => Resource::Sampler(sampler.0.clone()),
-			_ => return Err(Error::Gpu(format!("group {group}: a resource does not fit its entry"))),
+			_ => return Err(Error::Gpu(stencil_i18n::tr!("error.group_a_resource_does_not_fit_its_entry", group = group.to_string()))),
 		};
 		bound.push(Bound {
 			class,

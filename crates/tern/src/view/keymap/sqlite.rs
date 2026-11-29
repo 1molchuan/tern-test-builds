@@ -154,21 +154,21 @@ impl Chord {
 	}
 
 	/// What the palette and the Keyboard page call it.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Write => "Write changes",
-			Self::Revert => "Revert changes…",
-			Self::Undo => "Undo last change",
-			Self::Area(Area::Structure) => "Show database structure",
-			Self::Area(Area::Browse) => "Browse data",
-			Self::Area(Area::Execute) => "Execute SQL",
-			Self::Area(Area::Pragmas) => "Edit pragmas",
-			Self::Sheet(Sheet::Cell) => "Edit cell sheet",
-			Self::Sheet(Sheet::Plot) => "Plot sheet",
-			Self::Sheet(Sheet::Schema) => "Schema sheet",
-			Self::Log => "SQL log",
-			Self::ReadOnly => "Reopen read-only / writable",
-			Self::Close => "Close database",
+			Self::Write => stencil_i18n::tr!("files_carly.keymap_sqlite.write_changes"),
+			Self::Revert => stencil_i18n::tr!("files_carly.keymap_sqlite.revert_changes"),
+			Self::Undo => stencil_i18n::tr!("files_carly.keymap_sqlite.undo_last_change"),
+			Self::Area(Area::Structure) => stencil_i18n::tr!("files_carly.keymap_sqlite.show_database_structure"),
+			Self::Area(Area::Browse) => stencil_i18n::tr!("files_carly.keymap_sqlite.browse_data"),
+			Self::Area(Area::Execute) => stencil_i18n::tr!("files_carly.keymap_sqlite.execute_sql"),
+			Self::Area(Area::Pragmas) => stencil_i18n::tr!("files_carly.keymap_sqlite.edit_pragmas"),
+			Self::Sheet(Sheet::Cell) => stencil_i18n::tr!("files_carly.keymap_sqlite.edit_cell_sheet"),
+			Self::Sheet(Sheet::Plot) => stencil_i18n::tr!("files_carly.keymap_sqlite.plot_sheet"),
+			Self::Sheet(Sheet::Schema) => stencil_i18n::tr!("files_carly.keymap_sqlite.schema_sheet"),
+			Self::Log => stencil_i18n::tr!("files_carly.keymap_sqlite.sql_log"),
+			Self::ReadOnly => stencil_i18n::tr!("files_carly.keymap_sqlite.reopen_read_only_writable"),
+			Self::Close => stencil_i18n::tr!("files_carly.keymap_sqlite.close_database"),
 			Self::Structure(k) => k.label(),
 			Self::Browse(k) => k.label(),
 			Self::Execute(k) => k.label(),

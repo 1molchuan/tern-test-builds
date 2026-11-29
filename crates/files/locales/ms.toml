@@ -1,0 +1,32 @@
+[name]
+required = "Nama diperlukan"
+separator = "Nama tidak boleh mengandungi \"/\""
+nul = "Nama tidak boleh mengandungi aksara NUL"
+dots = "\".\" dan \"..\" bukan nama yang sah"
+copy = "salinan"
+
+[operation]
+move = "Tidak dapat mengalihkan \"{path}\""
+move_into_itself = "Tidak dapat mengalihkan \"{name}\" ke dalam dirinya sendiri"
+copy = "Tidak dapat menyalin \"{path}\""
+copy_into_itself = "Tidak dapat menyalin \"{name}\" ke dalam dirinya sendiri"
+not_in_trash = "\"{name}\" tiada lagi dalam Tong Sampah"
+special_file = "Tidak dapat menyalin fail khas"
+already_exists = "\"{name}\" sudah wujud"
+no_longer_exists = "\"{name}\" tidak lagi wujud"
+
+[listing]
+permission_denied = "Tiada kebenaran"
+not_found = "Fail atau direktori tidak wujud"
+not_a_folder = "Bukan folder"
+loop = "Ulang tayang"
+
+[protocol]
+malformed = "format mesej fail tidak sah"
+newer = "mesej fail daripada versi protokol yang lebih baharu"
+
+[status]
+untracked = "tidak dijejaki"
+staged = "dipentaskan"
+modified = "diubah suai"
+conflicted = "berkonflik"

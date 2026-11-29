@@ -1,0 +1,17 @@
+[web]
+no_player = "tern-player: Kein Player zum Starten vorhanden"
+corrupt_keyframe = "Beschädigtes Schlüsselbild: {error}"
+
+[render]
+empty_clip = "Leerer Clip"
+bad_header = "Header: {error}"
+unsupported_version = "Kein Clip im Format ompcast v2"
+bad_size = "Ungültige Größe"
+malformed_event = "Ereignis {index}: fehlerhaftes Format"
+bad_event = "Ereignis {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: Unbekanntes Argument {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: Keine GPU verfügbar: {error}"
+time_error = "render: bei {time} ms: {error}"
+result = "{path} ({width}×{height} CSS px, Bereich {pane_width}×{pane_height})"

@@ -115,7 +115,7 @@ impl CodeView {
 	pub fn summary(&self) -> String {
 		let frame = self.rows.frame.borrow();
 		if self.sels.len() > 1 {
-			return format!("{} selections", self.sels.len());
+			return stencil_i18n::tr!("editor.selections", count = self.sels.len());
 		}
 		let (line, col) = frame
 			.carets
@@ -124,7 +124,7 @@ impl CodeView {
 			// A row an edit re-marked has no line until it is painted again.
 			.filter(|&(line, _)| line != usize::MAX)
 			.unwrap_or((0, 0));
-		format!("Ln {}, Col {}", line + 1, col + 1)
+		stencil_i18n::tr!("editor.position", line = line + 1, column = col + 1)
 	}
 
 	/// The status facts.

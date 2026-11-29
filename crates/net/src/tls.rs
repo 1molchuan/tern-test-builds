@@ -35,6 +35,8 @@ use rustls::{
 use sha2::{Digest as _, Sha256};
 use stencil_encoding::base64::{Engine as _, STANDARD_NO_PAD};
 
+use stencil_i18n::tr;
+
 #[cfg(feature = "server")]
 use crate::NodeKey;
 use crate::{Conn, NodeId, ProofDomain, id::ED25519_SPKI};
@@ -590,7 +592,7 @@ impl ServerCertVerifier for Pinned {
 pub fn exporter(conn: &Conn, domain: &ProofDomain) -> io::Result<[u8; 32]> {
 	let mut out = [0; 32];
 	if !conn.export_keying_material(&mut out, domain.exporter_label, b"") {
-		return Err(io::Error::other("no keying material for this connection"));
+		return Err(io::Error::other(tr!("tls.no_exporter").into_owned()));
 	}
 	Ok(out)
 }

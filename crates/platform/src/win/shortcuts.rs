@@ -45,14 +45,14 @@ impl Shortcuts {
 			let registered = self.registered.borrow();
 			(1..=MAX_ID).find(|id| registered.iter().all(|&(taken, _)| taken != *id))
 		}
-		.ok_or_else(|| HostError::Failed("too many global shortcuts".to_owned()))?;
+		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("shortcut_error.too_many").into_owned()))?;
 		// SAFETY: registers a hot key for this thread's window.
 		if unsafe { RegisterHotKey(hwnd, id, mods | MOD_NOREPEAT, u32::from(key)) } == 0 {
 			let error = io::Error::last_os_error();
 			tracing::debug!(error = %error, "cannot register the global shortcut");
 			return Err(HostError::Failed(
 				if error.raw_os_error() == Some(ERROR_HOTKEY_ALREADY_REGISTERED as i32) {
-					format!("{accelerator} is already registered by another application")
+					stencil_i18n::tr!("shortcut_error.taken_windows", accelerator = accelerator.to_string())
 				} else {
 					format!("cannot register {accelerator}: {error}")
 				},

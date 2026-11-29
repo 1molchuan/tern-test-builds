@@ -33,9 +33,9 @@ use crate::widgets::{Builtin, Style};
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "bars", label: "Histogram" },
+	StyleDef { word: "bars", label: "widgets.skins_cpu.histogram" },
 	Style::Graph.def(),
-	StyleDef { word: "heat", label: "Heat" },
+	StyleDef { word: "heat", label: "widgets.skins_cpu.heat" },
 	Style::Bar.def(),
 	Style::Ring.def(),
 	Style::Text.def(),

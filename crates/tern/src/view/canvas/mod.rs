@@ -35,6 +35,7 @@ pub mod script;
 #[cfg(native)]
 pub mod world;
 
+use stencil_i18n::tr;
 use std::cell::Ref;
 
 use serde_json::{Value, json};
@@ -296,7 +297,7 @@ fn style_sheet(app: &mut Tern, key: u64, on: bool) {
 		return;
 	}
 	let sub = CanvasView::selection_name(app, key);
-	let spec = Spec::new("Style")
+	let spec = Spec::new(tr!("blocks.canvas.style"))
 		.sub(sub)
 		.dismiss(Dismiss::Done)
 		.at(Detent::Medium)
@@ -323,19 +324,23 @@ fn style_sheet(app: &mut Tern, key: u64, on: bool) {
 }
 
 /// The looks the phone's "…" sheet offers: value, look, label.
-const LOOKS: [(&str, Look, &str); 3] = [
-	("clean", Look::Clean, "Clean"),
-	("mono", Look::Mono, "Mono"),
-	("sketch", Look::Sketch, "Sketch"),
-];
+fn looks() -> [(&'static str, Look, std::borrow::Cow<'static, str>); 3] {
+	[
+		("clean", Look::Clean, tr!("blocks.canvas.clean")),
+		("mono", Look::Mono, tr!("blocks.canvas.mono")),
+		("sketch", Look::Sketch, tr!("blocks.canvas.sketch")),
+	]
+}
 
 /// The papers the phone's "…" sheet offers: value, paper, label.
-const PAPERS: [(&str, Paper, &str); 4] = [
-	("dots", Paper::Dots, "Dots"),
-	("grid", Paper::Grid, "Grid"),
-	("lines", Paper::Lines, "Lines"),
-	("none", Paper::None, "Blank"),
-];
+fn papers() -> [(&'static str, Paper, std::borrow::Cow<'static, str>); 4] {
+	[
+		("dots", Paper::Dots, tr!("blocks.canvas.dots")),
+		("grid", Paper::Grid, tr!("blocks.canvas.grid")),
+		("lines", Paper::Lines, tr!("blocks.canvas.lines")),
+		("none", Paper::None, tr!("blocks.canvas.blank")),
+	]
+}
 
 /// The phone's "…" sheet for canvas block `key` (the desktop popover's
 /// choices as 44 px rows and segments, no shortcuts): the tools the dock
@@ -343,11 +348,11 @@ const PAPERS: [(&str, Paper, &str); 4] = [
 /// copy as a picture. A tool, export or copy closes it; Look, Paper and
 /// the switch apply in place.
 fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
-	let spec = Spec::new("Canvas").class("cb-more");
+	let spec = Spec::new(tr!("blocks.canvas.canvas")).class("cb-more");
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
 		if !facts.tools.is_empty() || facts.image {
-			let group = phone_sheet::group(ui, parts.page, "Tools");
+			let group = phone_sheet::group(ui, parts.page, &tr!("blocks.canvas.tools"));
 			for (tool, icon, label) in facts.tools {
 				let row = Row::new(label)
 					.icon(Icon::from(icon))
@@ -362,7 +367,7 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 				}
 			}
 			if facts.image {
-				Row::new("Insert image…")
+				Row::new(tr!("blocks.canvas.insert_image"))
 					.icon(Icon::Image)
 					.on_click(move |app| {
 						phone_sheet::close(app);
@@ -371,36 +376,38 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 					.mount(ui, group);
 			}
 		}
-		let group = phone_sheet::group(ui, parts.page, "Page");
-		let look = LOOKS
+		let group = phone_sheet::group(ui, parts.page, &tr!("blocks.canvas.page"));
+		let look_options = looks();
+		let look = look_options
 			.iter()
 			.find(|l| l.1 == facts.look)
 			.map_or("clean", |l| l.0);
-		segment(ui, group, "Look", &LOOKS.map(|l| (l.0, l.2)), look, move |app, v| {
-			if let Some(&(_, look, _)) = LOOKS.iter().find(|l| l.0 == v) {
+		segment(ui, group, &tr!("blocks.canvas.look"), &look_options.map(|l| (l.0, l.2)), look, move |app, v| {
+			if let Some(&(_, look, _)) = looks().iter().find(|l| l.0 == v) {
 				CanvasView::run(app, key, Command::Look(look));
 			}
 		});
-		let paper = PAPERS
+		let paper_options = papers();
+		let paper = paper_options
 			.iter()
 			.find(|p| p.1 == facts.paper)
 			.map_or("dots", |p| p.0);
-		segment(ui, group, "Paper", &PAPERS.map(|p| (p.0, p.2)), paper, move |app, v| {
-			if let Some(&(_, paper, _)) = PAPERS.iter().find(|p| p.0 == v) {
+		segment(ui, group, &tr!("blocks.canvas.paper"), &paper_options.map(|p| (p.0, p.2)), paper, move |app, v| {
+			if let Some(&(_, paper, _)) = papers().iter().find(|p| p.0 == v) {
 				CanvasView::run(app, key, Command::Paper(paper));
 			}
 		});
-		Row::new("Keep tool after drawing")
+		Row::new(tr!("blocks.canvas.keep_tool_after_drawing"))
 			.icon(Icon::Lock)
 			.switch(facts.locked, move |app, _| {
 				CanvasView::run(app, key, Command::ToggleToolLock);
 			})
 			.mount(ui, group);
-		let group = phone_sheet::group(ui, parts.page, "Share");
+		let group = phone_sheet::group(ui, parts.page, &tr!("blocks.canvas.share"));
 		for (label, what) in [
-			("Export as PNG…", Export::Png),
-			("Export as SVG…", Export::Svg),
-			("Export canvas file…", Export::Canvas),
+			(tr!("blocks.canvas.export_as_png"), Export::Png),
+			(tr!("blocks.canvas.export_as_svg"), Export::Svg),
+			(tr!("blocks.canvas.export_canvas_file"), Export::Canvas),
 		] {
 			Row::new(label)
 				.icon(Icon::Download)
@@ -410,7 +417,7 @@ fn more_sheet(app: &mut Tern, key: u64, facts: MoreFacts) {
 				})
 				.mount(ui, group);
 		}
-		for (label, format) in [("Copy as PNG", ImageFormat::Png), ("Copy as SVG", ImageFormat::Svg)]
+		for (label, format) in [(tr!("blocks.canvas.copy_as_png"), ImageFormat::Png), (tr!("blocks.canvas.copy_as_svg"), ImageFormat::Svg)]
 		{
 			Row::new(label)
 				.icon(Icon::Copy)
@@ -433,14 +440,14 @@ fn segment(
 	ui: &mut Ui<Tern>,
 	group: NodeId,
 	label: &str,
-	options: &[(&'static str, &'static str)],
+	options: &[(&'static str, std::borrow::Cow<'static, str>)],
 	value: &'static str,
 	f: impl Fn(&mut Tern, &str) + 'static,
 ) {
 	let row = phone_sheet::control_row(ui, group, label, None);
 	let mut seg = stencil_kit::Segmented::default();
-	for &(v, l) in options {
-		seg = seg.option(v, l);
+	for (v, l) in options {
+		seg = seg.option(*v, l.as_ref());
 	}
 	let seg = seg
 		.value(value)
@@ -631,9 +638,9 @@ fn show_state(ui: &mut Ui<Tern>, id: u64, root: NodeId, card: NodeId, phase: &Ph
 		ui!(ui, card =>
 			<div class="cb-card" role="alert">
 				<span class="cb-ring"><i:sketch/></span>
-				<div class="cb-t">"Couldn't open this canvas"</div>
+				<div class="cb-t">{tr!("blocks.canvas.couldn_t_open_this_canvas")}</div>
 				<div class="cb-err">{reason}</div>
-				<button class="btn" on:click={move |app: &mut Tern, _| retry(app, id)}>"Try again"</button>
+				<button class="btn" on:click={move |app: &mut Tern, _| retry(app, id)}>{tr!("blocks.canvas.try_again")}</button>
 			</div>
 		);
 	}
@@ -731,15 +738,15 @@ fn needs_newer_daemon(app: &mut Tern, id: u64) {
 	};
 	#[cfg(native)]
 	if hosts::on_this_machine(host) {
-		let text = "This canvas change needs a newer session daemon";
-		let sub = "Run Restart session daemon";
+		let text = &tr!("blocks.canvas.this_canvas_change_needs_a_newer_session_daemon");
+		let sub = &tr!("blocks.canvas.run_restart_session_daemon");
 		if super::daemon::restartable(app) {
 			stencil_kit::toast_action(
 				&mut app.ui,
 				ToastLevel::Error,
 				text,
 				sub,
-				"Restart",
+				&tr!("blocks.canvas.restart"),
 				"",
 				super::daemon::restart,
 			);
@@ -749,14 +756,14 @@ fn needs_newer_daemon(app: &mut Tern, id: u64) {
 		return;
 	}
 	let name = app.session.host(host).map_or_default(|h| h.name.clone());
-	let old = super::hosts::too_old(&name, "keep this canvas change");
+	let old = super::hosts::too_old(&name, &tr!("blocks.canvas.keep_this_canvas_change"));
 	#[cfg(desktop)]
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Error,
 		&old.title,
 		&old.detail,
-		"Update",
+		&tr!("blocks.canvas.update"),
 		"",
 		move |app: &mut Tern| super::hosts::update::start(app, host),
 	);
@@ -918,11 +925,11 @@ pub fn editor(app: &Tern, id: u64) -> Result<Ref<'_, Editor>, String> {
 	let view = app
 		.stage
 		.canvas(id)
-		.ok_or_else(|| format!("block {id} is no canvas block"))?;
+		.ok_or_else(|| tr!("blocks.canvas.block_id_is_no_canvas_block", id = id))?;
 	match &view.phase {
 		Phase::Ready => Ok(view.view.editor()),
-		Phase::Loading => Err(format!("canvas block {id} is still opening")),
-		Phase::Failed(reason) => Err(format!("canvas block {id} can't open: {reason}")),
+		Phase::Loading => Err(tr!("blocks.canvas.canvas_block_id_is_still_opening", id = id)),
+		Phase::Failed(reason) => Err(tr!("blocks.canvas.canvas_block_id_can_t_open_reason", id = id, reason = stencil_i18n::Arg::display(&reason))),
 	}
 }
 
@@ -938,7 +945,7 @@ pub fn shot(app: &mut Tern, id: u64, area: DRect, scale: f32) -> Result<Vec<u8>,
 	let Tern { stage, ui, .. } = app;
 	let editor = stage
 		.canvas(id)
-		.ok_or_else(|| format!("block {id} is no canvas block"))?
+		.ok_or_else(|| tr!("blocks.canvas.block_id_is_no_canvas_block", id = id))?
 		.view
 		.editor();
 	let options = export::Options { frame: Some(area), ..export::Options::default() };
@@ -1118,11 +1125,11 @@ fn menu_command(app: &mut Tern, key: u64, command: MenuCommand) {
 /// Asks for an image to insert into block `id` at page point `at`.
 fn pick_image(app: &mut Tern, id: u64, at: DVec2) {
 	let dialog = OpenDialog {
-		title: Some(String::from("Insert image")),
-		button: Some(String::from("Insert")),
+		title: Some(tr!("blocks.canvas.insert_image_2").into_owned()),
+		button: Some(tr!("blocks.canvas.insert").into_owned()),
 		multiple: true,
 		filters: vec![FileFilter {
-			name:       String::from("Images"),
+			name:       tr!("blocks.canvas.images").into_owned(),
 			extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tiff"]
 				.map(String::from)
 				.to_vec(),
@@ -1147,15 +1154,15 @@ pub fn open(app: &mut Tern) {
 /// Open canvas file…: asks which `.stx` file.
 pub fn open_dialog(app: &mut Tern) {
 	let dialog = OpenDialog {
-		title: Some(String::from("Open canvas file")),
-		button: Some(String::from("Open")),
+		title: Some(tr!("blocks.canvas.open_canvas_file").into_owned()),
+		button: Some(tr!("blocks.canvas.open").into_owned()),
 		filters: vec![
 			FileFilter {
-				name:       String::from("Canvas files (*.stx)"),
+				name:       tr!("blocks.canvas.canvas_files_stx").into_owned(),
 				extensions: vec![String::from(export::EXTENSION), String::from("stencil")],
 			},
 			FileFilter {
-				name:       String::from("All files (*)"),
+				name:       tr!("blocks.canvas.all_files").into_owned(),
 				extensions: vec![String::from("*")],
 			},
 		],
@@ -1175,7 +1182,7 @@ pub fn import(app: &mut Tern, name: &str, bytes: &[u8]) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				&format!("Couldn't open {name}"),
+				&tr!("blocks.canvas.couldn_t_open_name", name = stencil_i18n::Arg::display(&name)),
 				&error.to_string(),
 			);
 			return;
@@ -1201,7 +1208,7 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 					Err(error) => stencil_kit::toast_level(
 						&mut app.ui,
 						ToastLevel::Error,
-						&format!("Couldn't open {name}"),
+						&tr!("blocks.canvas.couldn_t_open_name", name = stencil_i18n::Arg::display(&name)),
 						&error.to_string(),
 					),
 				}
@@ -1235,18 +1242,18 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 #[cfg(native)]
 fn export_dialog(app: &mut Tern, id: u64, what: Export) {
 	let (title, button, ext, kind) = match what {
-		Export::Png => ("Export as PNG", "Export", "png", "PNG image"),
-		Export::Svg => ("Export as SVG", "Export", "svg", "SVG image"),
-		Export::Canvas => ("Save as canvas file", "Save", export::EXTENSION, "Canvas file"),
+		Export::Png => (tr!("blocks.canvas.export_as_png_2").into_owned(), tr!("blocks.canvas.export").into_owned(), "png", tr!("blocks.canvas.png_image").into_owned()),
+		Export::Svg => (tr!("blocks.canvas.export_as_svg_2").into_owned(), tr!("blocks.canvas.export").into_owned(), "svg", tr!("blocks.canvas.svg_image").into_owned()),
+		Export::Canvas => (tr!("blocks.canvas.save_as_canvas_file_2").into_owned(), tr!("blocks.canvas.save").into_owned(), export::EXTENSION, tr!("blocks.canvas.canvas_file").into_owned()),
 	};
 	let dialog = stencil_system::SaveDialog {
-		title:       Some(String::from(title)),
+		title:       Some(title),
 		message:     None,
-		button:      Some(String::from(button)),
+		button:      Some(button),
 		directory:   Some(crate::session::home_dir()),
 		name:        Some(format!("{}.{ext}", model::TITLE)),
 		filters:     vec![FileFilter {
-			name:       format!("{kind} (*.{ext})"),
+			name:       tr!("blocks.canvas.kind_ext", kind = stencil_i18n::Arg::display(&kind), ext = stencil_i18n::Arg::display(&ext)),
 			extensions: vec![String::from(ext)],
 		}],
 		show_hidden: false,
@@ -1268,7 +1275,7 @@ fn export_bytes(app: &mut Tern, id: u64, what: Export) -> Result<Vec<u8>, String
 	let dark = app.theme == Theme::Dark;
 	let Tern { stage, annotator, ui, .. } = app;
 	let editor = view_of(stage, annotator, id)
-		.ok_or_else(|| String::from("The canvas closed."))?
+		.ok_or_else(|| tr!("blocks.canvas.the_canvas_closed").into_owned())?
 		.editor();
 	let selection = editor.selection().to_vec();
 	let ids = (!selection.is_empty()).then_some(selection.as_slice());
@@ -1298,7 +1305,7 @@ fn write_export(app: &mut Tern, id: u64, what: Export, path: &std::path::Path) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			&format!("Couldn't write {name}"),
+			&tr!("blocks.canvas.couldn_t_write_name", name = stencil_i18n::Arg::display(&name)),
 			&error,
 		);
 	}
@@ -1313,8 +1320,8 @@ fn copy_png(app: &mut Tern, id: u64) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Nothing to copy",
-			"The canvas is empty.",
+			&tr!("blocks.canvas.nothing_to_copy"),
+			&tr!("blocks.canvas.the_canvas_is_empty"),
 		);
 		return;
 	};
@@ -1342,23 +1349,23 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 				.disabled(disabled)
 				.on_click(move |app: &mut Tern| export_dialog(app, id, what))
 		};
-		items.push(export("Export as PNG…", Icon::Image, Export::Png, empty));
-		items.push(export("Export as SVG…", Icon::Download, Export::Svg, empty));
+		items.push(export(&tr!("blocks.canvas.export_as_png"), Icon::Image, Export::Png, empty));
+		items.push(export(&tr!("blocks.canvas.export_as_svg"), Icon::Download, Export::Svg, empty));
 		items.push(export(
-			"Save as canvas file…",
+			&tr!("blocks.canvas.save_as_canvas_file"),
 			Icon::Save,
 			Export::Canvas,
 			view.phase != Phase::Ready,
 		));
 	}
 	items.push(
-		MenuItem::new("Copy as PNG")
+		MenuItem::new(tr!("blocks.canvas.copy_as_png"))
 			.lead(Icon::Copy)
 			.disabled(empty)
 			.on_click(move |app: &mut Tern| copy_png(app, id)),
 	);
 	items.push(
-		MenuItem::new("Copy as SVG")
+		MenuItem::new(tr!("blocks.canvas.copy_as_svg"))
 			.lead(Icon::Copy)
 			.disabled(empty)
 			.on_click(move |app: &mut Tern| copy_svg(app, id)),
@@ -1386,8 +1393,8 @@ fn copy_svg(app: &mut Tern, id: u64) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Nothing to copy",
-			"The canvas is empty.",
+			&tr!("blocks.canvas.nothing_to_copy"),
+			&tr!("blocks.canvas.the_canvas_is_empty"),
 		);
 		return;
 	};
@@ -1432,9 +1439,9 @@ pub fn close_block(app: &mut Tern, id: u64) -> bool {
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Info,
-		"Canvas closed",
+		&tr!("blocks.canvas.canvas_closed"),
 		"",
-		"Undo",
+		&tr!("blocks.canvas.undo"),
 		&keys,
 		move |app: &mut Tern| reopen(app, &undo),
 	);

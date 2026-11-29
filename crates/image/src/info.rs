@@ -86,7 +86,7 @@ impl ColorType {
 /// Fails with [`Error::Malformed`] for data that is not an image
 /// [`Format::sniff`] recognizes, or whose headers are broken.
 pub fn info(bytes: &[u8]) -> Result<Info, Error> {
-	let format = Format::sniff(bytes).ok_or_else(|| malformed("not a recognized image format"))?;
+	let format = Format::sniff(bytes).ok_or_else(|| malformed(stencil_i18n::tr!("error.not_a_recognized_image_format")))?;
 	read(format, bytes)
 }
 
@@ -110,7 +110,7 @@ pub fn read(format: Format, bytes: &[u8]) -> Result<Info, Error> {
 		Format::Hdr => crate::hdr::info(bytes),
 	}?;
 	if info.width == 0 || info.height == 0 {
-		return Err(malformed("the image has no pixels"));
+		return Err(malformed(stencil_i18n::tr!("error.the_image_has_no_pixels")));
 	}
 	(info.width, info.height) = info.orientation.display_size(info.width, info.height);
 	if info.frames <= 1 {
@@ -320,14 +320,14 @@ fn jpeg(bytes: &[u8]) -> Result<Info, Error> {
 		}
 	}
 	let (precision, (width, height), count, ids) =
-		frame.ok_or_else(|| malformed("JPEG without a frame header"))?;
+		frame.ok_or_else(|| malformed(stencil_i18n::tr!("error.jpeg_without_a_frame_header")))?;
 	let color = match count {
 		1 => ColorType::Gray,
 		3 if adobe == Some(0) || ids == b"RGB" => ColorType::Rgb,
 		3 => ColorType::YCbCr,
 		4 if adobe == Some(2) => ColorType::Ycck,
 		4 => ColorType::Cmyk,
-		_ => return Err(malformed(format_args!("unsupported JPEG with {count} components"))),
+		_ => return Err(malformed(stencil_i18n::tr!("error.unsupported_jpeg_with_components", count = count.to_string()))),
 	};
 	let mut info = still(Format::Jpeg, u32::from(width), u32::from(height), precision, color);
 	info.density = jfif_density;
@@ -366,7 +366,7 @@ fn gif_keyed(bytes: &[u8]) -> Result<(Info, bool), Error> {
 			.map(|&b| u16::from_le_bytes(b))
 	};
 	let (Some(width), Some(height), Some(&packed)) = (le16(6), le16(8), bytes.get(10)) else {
-		return Err(malformed("truncated GIF header"));
+		return Err(malformed(stencil_i18n::tr!("error.truncated_gif_header")));
 	};
 	let mut info = still(Format::Gif, u32::from(width), u32::from(height), 8, ColorType::Indexed);
 	let table = |packed: u8| {
@@ -500,7 +500,7 @@ pub fn webp(bytes: &[u8]) -> Result<(Info, Vec<WebpFrame>), Error> {
 			.saturating_add(len)
 			.saturating_add(len & 1);
 	}
-	let (width, height) = size.ok_or_else(|| malformed("WebP without an image"))?;
+	let (width, height) = size.ok_or_else(|| malformed(stencil_i18n::tr!("error.webp_without_an_image")))?;
 	let mut info = still(
 		Format::Webp,
 		width,

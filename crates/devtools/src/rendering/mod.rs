@@ -16,6 +16,7 @@
 
 pub mod view;
 
+use stencil_i18n::tr;
 use std::{borrow::Cow, collections::VecDeque};
 
 use stencil_hash::HashSet;
@@ -67,26 +68,25 @@ impl Flag {
 		[Self::PaintFlashing, Self::LayoutFlashing, Self::LayerBorders, Self::FrameStats];
 
 	/// Its label.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::PaintFlashing => "Paint flashing",
-			Self::LayoutFlashing => "Layout flashing",
-			Self::LayerBorders => "Layer borders",
-			Self::FrameStats => "Frame rendering stats",
+			Self::PaintFlashing => tr!("rendering.paint_flashing"),
+			Self::LayoutFlashing => tr!("rendering.layout_flashing"),
+			Self::LayerBorders => tr!("rendering.layer_borders"),
+			Self::FrameStats => tr!("rendering.frame_rendering_stats"),
 		}
 	}
 
 	/// What it shows.
-	pub const fn description(self) -> &'static str {
+	pub fn description(self) -> std::borrow::Cow<'static, str> {
 		match self {
 			Self::PaintFlashing => {
-				"Flashes green over elements that were restyled or laid out again. Elements whose \
-				 ancestors changed alone stay dark."
+				tr!("rendering.paint_flashing_description")
 			},
-			Self::LayoutFlashing => "Flashes blue over boxes whose layout ran again.",
-			Self::LayerBorders => "Outlines every compositing layer in orange.",
+			Self::LayoutFlashing => tr!("rendering.flashes_blue_over_boxes_whose_layout_ran_again"),
+			Self::LayerBorders => tr!("rendering.outlines_every_compositing_layer_in_orange"),
 			Self::FrameStats => {
-				"Shows the frame rate and frame time in the top-right corner of the window."
+				tr!("rendering.shows_the_frame_rate_and_frame_time_in_the_top_right_corner_of_the_window")
 			},
 		}
 	}
@@ -249,7 +249,7 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model) {
 			fill:    Some(Cow::Borrowed("rgba(16,16,20,.82)")),
 			outline: Some(Cow::Borrowed("rgba(255,255,255,.16)")),
 			dashed:  false,
-			label:   Some(format!(" {fps:.0} fps · {} ms / frame", perf::view::ms(ms))),
+			label:   Some(tr!("rendering.frame_stats", fps = format!("{fps:.0}"), duration = perf::view::ms(ms))),
 			round:   false,
 		};
 		cx.core.overlay.marks(doc, HUD_LAYER, &[mark]);

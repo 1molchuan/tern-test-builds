@@ -11,6 +11,7 @@
 
 pub mod view;
 
+use stencil_i18n::tr;
 use std::{collections::VecDeque, path::PathBuf};
 
 use stencil_trace::profile::{self, Stopping};
@@ -60,15 +61,15 @@ impl Phase {
 		[Self::Input, Self::Tick, Self::Style, Self::Layout, Self::Paint, Self::Render, Self::Gpu];
 
 	/// The phase's label.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Input => "Input",
-			Self::Tick => "Tick",
-			Self::Style => "Style",
-			Self::Layout => "Layout",
-			Self::Paint => "Paint",
-			Self::Render => "Render",
-			Self::Gpu => "GPU",
+			Self::Input => tr!("perf.input"),
+			Self::Tick => tr!("perf.tick"),
+			Self::Style => tr!("perf.style"),
+			Self::Layout => tr!("perf.layout"),
+			Self::Paint => tr!("perf.paint"),
+			Self::Render => tr!("perf.render"),
+			Self::Gpu => tr!("perf.gpu"),
 		}
 	}
 
@@ -150,19 +151,19 @@ impl Why {
 	pub fn label(stats: &FrameStats) -> String {
 		let mut out = Vec::new();
 		if stats.events > 0 {
-			out.push("input");
+			out.push(tr!("perf.reason_input"));
 		}
 		if stats.animated {
-			out.push("animation");
+			out.push(tr!("perf.reason_animation"));
 		}
 		if stats.ticked {
-			out.push("tick");
+			out.push(tr!("perf.reason_tick"));
 		}
 		if stats.wakes > 0 {
-			out.push("wake");
+			out.push(tr!("perf.reason_wake"));
 		}
 		if out.is_empty() {
-			out.push("other");
+			out.push(tr!("perf.reason_other"));
 		}
 		out.join(", ")
 	}
@@ -292,14 +293,14 @@ impl Metric {
 		[Self::Fps, Self::Cpu, Self::Restyles, Self::Layouts, Self::Nodes, Self::Animations];
 
 	/// The series' label.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Fps => "Frame rate",
-			Self::Cpu => "CPU per frame",
-			Self::Restyles => "Restyles / s",
-			Self::Layouts => "Layouts / s",
-			Self::Nodes => "DOM nodes",
-			Self::Animations => "Animating",
+			Self::Fps => tr!("perf.frame_rate"),
+			Self::Cpu => tr!("perf.cpu_per_frame"),
+			Self::Restyles => tr!("perf.restyles_s"),
+			Self::Layouts => tr!("perf.layouts_s"),
+			Self::Nodes => tr!("perf.dom_nodes"),
+			Self::Animations => tr!("perf.animating"),
 		}
 	}
 
@@ -318,8 +319,8 @@ impl Metric {
 	/// `value` as the strip shows it.
 	pub fn format(self, value: f32) -> String {
 		match self {
-			Self::Fps => format!("{value:.0} fps"),
-			Self::Cpu => format!("{value:.1} ms"),
+			Self::Fps => tr!("perf.value_fps", value = format!("{value:.0}")),
+			Self::Cpu => tr!("perf.value_ms", value = format!("{value:.1}")),
 			Self::Restyles | Self::Layouts | Self::Nodes | Self::Animations => {
 				#[expect(
 					clippy::cast_possible_truncation,
@@ -478,7 +479,7 @@ fn trace(state: &mut State, model: &mut Model, on: bool) {
 				trace.saved = None;
 				state.stopping = Some(stopping);
 			},
-			None => trace.error = Some("no trace is recording".to_owned()),
+			None => trace.error = Some(tr!("perf.no_trace_is_recording").into_owned()),
 		}
 	}
 }
@@ -494,7 +495,7 @@ fn finish_trace(state: &mut State, model: &mut Model) -> bool {
 			model.trace.saved =
 				Some(Saved { path: done.path, events: done.events, bytes: done.bytes });
 		},
-		None => model.trace.error = Some("the trace was not finished".to_owned()),
+		None => model.trace.error = Some(tr!("perf.the_trace_was_not_finished").into_owned()),
 	}
 	true
 }

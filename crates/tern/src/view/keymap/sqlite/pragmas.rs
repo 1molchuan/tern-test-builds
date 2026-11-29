@@ -37,11 +37,11 @@ impl Key {
 	}
 
 	/// What the palette and the Keyboard page call it.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Save => "Save pragmas",
-			Self::Reset => "Reset pragma edits",
-			Self::Refresh => "Reload pragmas",
+			Self::Save => stencil_i18n::tr!("files_carly.keymap_sqlite_pragmas.save_pragmas"),
+			Self::Reset => stencil_i18n::tr!("files_carly.keymap_sqlite_pragmas.reset_pragma_edits"),
+			Self::Refresh => stencil_i18n::tr!("files_carly.keymap_sqlite_pragmas.reload_pragmas"),
 		}
 	}
 }

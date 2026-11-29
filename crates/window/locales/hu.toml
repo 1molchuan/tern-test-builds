@@ -1,0 +1,62 @@
+[bundle]
+executable = "{path} nem mutat futtatható fájlra"
+helper = "{helper}: a futtatható fájlt meg kell adni: --helper PATH"
+icon = "dokumentumikon ({path}): {error}"
+not_a_bundle = "{path} létezik, de nem alkalmazáscsomag"
+not_a_file = "nem fájl"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb}: nem fogad argumentumot"
+associate_done = "{app}: {name} ({id}) · {done} ennél a felhasználónál:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  mappák"
+associate_handler = "  a(z) {scheme}:// alapértelmezett kezelője: {answer}"
+associate_nothing = "{app}: nincs teendő ({verb})"
+associate_terminal = "  terminálemulátor"
+associate_unavailable = "{verb}: ez a build az `associations` funkció nélkül készült"
+bundle_argument = "bundle: váratlan argumentum: {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: nem található a futtatható fájl: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: csak a macOS-buildekbe kerül be az alkalmazásikon; az .icns-fájlt a --icns FILE kapcsolóval adja meg"
+bundle_macos_only = "bundle: az alkalmazáscsomagba macOS-en futtatható fájl kerül; a macOS-buildet a --exe PATH kapcsolóval adja meg"
+bundle_written = "{app}: elkészült: {path} ({id} {version})"
+current_handler = "ez az alkalmazás"
+failure = "{app}: {error}"
+help_arguments = "help: nem fogad argumentumot (kapott érték: {arguments})"
+missing_flag_value = "a(z) {flag} kapcsolóhoz értéket kell megadni"
+other_handler = "másik alkalmazás (vagy nincs kezelő)"
+registered = "regisztrálva"
+unregistered = "regisztráció törölve"
+usage = "használat: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
+usage_failure = "{name}: {msg}\nlásd: `{name} {topic}`"
+
+[control]
+no_channel = "{line}: ennek az ablaknak nincs vezérlőcsatornája"
+no_extension = "ebben az ablakban egyik bővítmény sem futtatja ezt: `{set}`"
+no_other_window = "ezen a gazdagépen nincs másik ablak"
+unknown_extension_command = "{head}: nem ennek a bővítménynek a parancsa"
+
+[gpu]
+preference = "STENCIL_GPU={value}: a megengedett értékek: `high-performance`, `low-power` vagy `cpu`"
+rendering_on = "stencil-window: megjelenítés ezen az eszközön: {gpu}"
+timestamps_unavailable = "stencil-window: a GPU-időbélyegek nem érhetők el; csak CPU-adatok jelennek meg"
+unavailable = "nincs GPU: {error}"
+
+[grammar]
+argument_missing = "{command}: hiányzó argumentum"
+arity = "{command}: {n} argumentum szükséges, de {count} érkezett"
+bad_number = "{command}: érvénytelen szám: {text}"
+expected_alternatives = "Várt érték: {rest} vagy {last}"
+expected_nothing = "Itt nem szerepelhet érték"
+expected_number = "{command}: a(z) {what} értékének számnak kell lennie; kapott érték: {got}"
+expected_one = "Várt érték: {last}"
+expected_switch = "{command}: várt érték: on|off; kapott érték: {value}"
+invalid_argument = "{command}<{name}>: {error} (kapott érték: {text})"
+nothing = "semmi"
+unterminated_string = "lezáratlan karakterlánc"
+
+[hung_gpu]
+invalid_list = "`hung` nem lista"
+invalid_name = "nem név"

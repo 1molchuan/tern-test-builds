@@ -14,6 +14,7 @@
 //! (.96→1 and a fade), pages slide; it hides while a handle is dragged and
 //! comes back when it is let go or the selection is tapped.
 
+use stencil_i18n::tr;
 use serde_json::{Value, json};
 use stencil_platform::ShareData;
 use stencil_termview::{GridMenu, GridMut, TermHost, TouchSelect};
@@ -114,12 +115,12 @@ fn show(app: &mut Tern, id: u64) {
 		let line = text.lines().next().unwrap_or_default().trim();
 		let short: String = line.chars().take(14).collect();
 		let more = line.chars().count() > 14 || text.trim_end().contains('\n');
-		format!("Find “{short}{}”", if more { "…" } else { "" })
+		tr!("phone.term_select.find_selection", short = short, suffix = if more { "…" } else { "" })
 	});
 	let ui = &mut app.ui;
 	let r = ui!(ui, anchor =>
 		<div class="ts-menu">
-			<div class="ts-pill" role="menu" aria-label="Edit"
+			<div class="ts-pill" role="menu" aria-label={tr!("phone.term_select.edit")}
 				on:pointerdown={|_app: &mut Tern, ev| ev.keep_focus()}>
 				<div ref=one class="ts-page"/>
 				<div ref=two class="ts-page"/>
@@ -127,30 +128,30 @@ fn show(app: &mut Tern, id: u64) {
 		</div>
 	);
 	let (one, two) = (r.one, r.two);
-	item(app, one, "Copy", "ts-copy", move |app| {
+	item(app, one, &tr!("phone.term_select.copy"), "ts-copy", move |app| {
 		if super::keys::copy(app, id) {
 			touch::haptic(app, Haptic::Success);
 		}
 		close(app);
 	});
-	item(app, one, "Paste", "ts-paste", move |app| {
+	item(app, one, &tr!("phone.term_select.paste"), "ts-paste", move |app| {
 		end(app, id);
 		Command::Paste.run(app);
 	});
-	item(app, one, "Select Line", "ts-line", move |app| {
+	item(app, one, &tr!("phone.term_select.select_line"), "ts-line", move |app| {
 		if let Some(GridMut { ui, grid, term: Some(term) }) = TermHost::grid(app, id) {
 			grid.touch_select_line(ui, term);
 		}
 	});
-	item(app, one, "Select Block", "ts-block", move |app| {
+	item(app, one, &tr!("phone.term_select.select_block"), "ts-block", move |app| {
 		if let Some(GridMut { ui, grid, term: Some(term) }) = TermHost::grid(app, id) {
 			grid.touch_select_block(ui, term);
 		}
 	});
-	arrow(app, one, "More", "next", move |app| page(app, 2));
-	arrow(app, two, "Back", "prev", move |app| page(app, 1));
+	arrow(app, one, &tr!("phone.term_select.more"), "next", move |app| page(app, 2));
+	arrow(app, two, &tr!("phone.term_select.back"), "prev", move |app| page(app, 1));
 	if let Some(quoted) = quote {
-		item(app, two, "Quote", "ts-quote", move |app| {
+		item(app, two, &tr!("phone.term_select.quote"), "ts-quote", move |app| {
 			end(app, id);
 			super::composer::reply(app, pane, &quoted);
 		});
@@ -164,7 +165,7 @@ fn show(app: &mut Tern, id: u64) {
 		});
 	}
 	if SHARES {
-		item(app, two, "Share…", "ts-share", move |app| {
+		item(app, two, &tr!("phone.term_select.share"), "ts-share", move |app| {
 			let Some(text) = super::read::selection(app, id) else {
 				return;
 			};
@@ -179,7 +180,7 @@ fn show(app: &mut Tern, id: u64) {
 				.share(ShareData { text: Some(text), ..ShareData::default() }, anchor);
 		});
 	}
-	item(app, two, "More Actions", "ts-more", move |app| {
+	item(app, two, &tr!("phone.term_select.more_actions"), "ts-more", move |app| {
 		let at = app
 			.phone_ui
 			.term_select

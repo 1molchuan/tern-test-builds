@@ -1,0 +1,30 @@
+[grid]
+label = "Terminal"
+input = "Terminalinput"
+copied = "Kopieret"
+back_to_live = "Tilbage til den aktuelle skærm"
+latest = "Seneste"
+lines_below = "{count, plural, one {{count} linje nedenfor} other {{count} linjer nedenfor}}"
+turn = "tur {count}"
+turn_of = "tur {turn} af {total}"
+
+[prompt]
+toolbar = "Prompter"
+previous = "Forrige prompt"
+next = "Næste prompt"
+live = "Live"
+new_lines = "{count} nye"
+failed = "Kommandoen mislykkedes"
+failed_actions = "Kommandoen mislykkedes: flere handlinger"
+fold = "{count, plural, other {{digits} linjer · Fold sammen}}"
+unfold = "{count, plural, other {{digits} linjer foldet sammen · Fold ud}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms} ms"
+seconds = "{seconds},{tenths} s"
+minutes_seconds = "{minutes}m {seconds}s"
+
+[link]
+open_command = "{url}  ⌘-klik for at åbne"
+open_control = "{url}  Ctrl-klik for at åbne"

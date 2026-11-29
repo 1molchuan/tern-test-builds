@@ -96,8 +96,8 @@ enum Shows {
 /// a file manager, an editor or `chezmoi cd`.
 pub struct Marker {
 	name:   &'static str,
-	title:  &'static str,
-	about:  &'static str,
+	title_key:  &'static str,
+	about_key:  &'static str,
 	/// The variable, as a one-element list (it is also the watch list).
 	env:    &'static [&'static str],
 	shows:  Shows,
@@ -124,12 +124,12 @@ impl Segment for Marker {
 		self.name
 	}
 
-	fn title(&self) -> &'static str {
-		self.title
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.title_key)
 	}
 
-	fn about(&self) -> &'static str {
-		self.about
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.about_key)
 	}
 
 	fn family(&self) -> Family {
@@ -155,8 +155,8 @@ impl Segment for Marker {
 /// `ranger`: the ranger nesting level when the shell was started from ranger.
 static RANGER: Marker = Marker {
 	name:   "ranger",
-	title:  "Ranger",
-	about:  "The ranger nesting level; hidden unless the shell was started from ranger.",
+	title_key:  "environment.ranger",
+	about_key:  "environment.the_ranger_nesting_level_hidden_unless_the_shell_was_started",
 	env:    &["RANGER_LEVEL"],
 	shows:  Shows::Value,
 	bg:     COLOR1,
@@ -168,8 +168,8 @@ static RANGER: Marker = Marker {
 /// `yazi`: the yazi nesting level when the shell was started from yazi.
 static YAZI: Marker = Marker {
 	name:   "yazi",
-	title:  "Yazi",
-	about:  "The yazi nesting level; hidden unless the shell was started from yazi.",
+	title_key:  "environment.yazi",
+	about_key:  "environment.the_yazi_nesting_level_hidden_unless_the_shell_was_started_f",
 	env:    &["YAZI_LEVEL"],
 	shows:  Shows::Value,
 	bg:     COLOR1,
@@ -181,8 +181,8 @@ static YAZI: Marker = Marker {
 /// `nnn`: the nnn nesting level when the shell was started from nnn.
 static NNN: Marker = Marker {
 	name:   "nnn",
-	title:  "nnn",
-	about:  "The nnn nesting level; hidden unless the shell was started from nnn.",
+	title_key:  "environment.nnn",
+	about_key:  "environment.the_nnn_nesting_level_hidden_unless_the_shell_was_started_fr",
 	env:    &["NNNLVL"],
 	shows:  Shows::NonZero,
 	bg:     "6",
@@ -194,8 +194,8 @@ static NNN: Marker = Marker {
 /// `lf`: the lf nesting level when the shell was started from lf.
 static LF: Marker = Marker {
 	name:   "lf",
-	title:  "lf",
-	about:  "The lf nesting level; hidden unless the shell was started from lf.",
+	title_key:  "environment.lf",
+	about_key:  "environment.the_lf_nesting_level_hidden_unless_the_shell_was_started_fro",
 	env:    &["LF_LEVEL"],
 	shows:  Shows::NonZero,
 	bg:     "6",
@@ -207,8 +207,8 @@ static LF: Marker = Marker {
 /// `xplr`: marks a shell started from xplr.
 static XPLR: Marker = Marker {
 	name:   "xplr",
-	title:  "xplr",
-	about:  "Marks a shell started from the xplr file manager; hidden otherwise.",
+	title_key:  "environment.xplr",
+	about_key:  "environment.marks_a_shell_started_from_the_xplr_file_manager_hidden_othe",
 	env:    &["XPLR_PID"],
 	shows:  Shows::Icon,
 	bg:     "6",
@@ -220,8 +220,8 @@ static XPLR: Marker = Marker {
 /// `vim_shell`: marks a shell started from vim (`:shell`, `:terminal`).
 static VIM_SHELL: Marker = Marker {
 	name:   "vim_shell",
-	title:  "Vim shell",
-	about:  "Marks a shell started from vim (:shell or :terminal); hidden otherwise.",
+	title_key:  "environment.vim_shell",
+	about_key:  "environment.marks_a_shell_started_from_vim_shell_or_terminal_hidden_othe",
 	env:    &["VIMRUNTIME"],
 	shows:  Shows::Icon,
 	bg:     "green",
@@ -233,8 +233,8 @@ static VIM_SHELL: Marker = Marker {
 /// `midnight_commander`: marks a shell started from Midnight Commander.
 static MIDNIGHT_COMMANDER: Marker = Marker {
 	name:   "midnight_commander",
-	title:  "Midnight Commander",
-	about:  "Marks a shell started from Midnight Commander; hidden otherwise.",
+	title_key:  "environment.midnight_commander",
+	about_key:  "environment.marks_a_shell_started_from_midnight_commander_hidden_otherwi",
 	env:    &["MC_TMPDIR"],
 	shows:  Shows::Icon,
 	bg:     COLOR1,
@@ -246,8 +246,8 @@ static MIDNIGHT_COMMANDER: Marker = Marker {
 /// `chezmoi_shell`: marks a shell started by `chezmoi cd`.
 static CHEZMOI_SHELL: Marker = Marker {
 	name:   "chezmoi_shell",
-	title:  "chezmoi shell",
-	about:  "Marks a shell started by `chezmoi cd`; hidden otherwise.",
+	title_key:  "environment.chezmoi_shell",
+	about_key:  "environment.marks_a_shell_started_by_chezmoi_cd_hidden_otherwise",
 	env:    &["CHEZMOI"],
 	shows:  Shows::Icon,
 	bg:     "blue",
@@ -266,12 +266,12 @@ impl NixShell {
 	/// The segment for `IN_NIX_SHELL`'s value (zsh shows only `pure` and
 	/// `impure`; other values draw the icon).
 	fn draw(kind: &str) -> Out {
-		let kind = if matches!(kind, "pure" | "impure") {
-			kind
-		} else {
-			""
+		let content = match kind {
+			"pure" => stencil_i18n::tr!("environment.pure"),
+			"impure" => stencil_i18n::tr!("environment.impure"),
+			_ => "".into(),
 		};
-		segment("", "4", COLOR1, "NIX_SHELL_ICON", kind)
+		segment("", "4", COLOR1, "NIX_SHELL_ICON", content)
 	}
 }
 
@@ -280,12 +280,12 @@ impl Segment for NixShell {
 		"nix_shell"
 	}
 
-	fn title(&self) -> &'static str {
-		"Nix shell"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.nix_shell")
 	}
 
-	fn about(&self) -> &'static str {
-		"Whether the nix shell is pure or impure; hidden outside a nix shell."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.whether_the_nix_shell_is_pure_or_impure_hidden_outside_a_nix")
 	}
 
 	fn family(&self) -> Family {
@@ -363,12 +363,12 @@ impl Segment for Toolbox {
 		"toolbox"
 	}
 
-	fn title(&self) -> &'static str {
-		"Toolbox"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.toolbox")
 	}
 
-	fn about(&self) -> &'static str {
-		"The toolbox or distrobox container the shell runs in; hidden outside one."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.the_toolbox_or_distrobox_container_the_shell_runs_in_hidden_")
 	}
 
 	fn family(&self) -> Family {
@@ -384,7 +384,13 @@ impl Segment for Toolbox {
 	}
 
 	fn sample(&self) -> Out {
-		segment("", COLOR1, "yellow", "TOOLBOX_ICON", "fedora-toolbox-40")
+		segment(
+			"",
+			COLOR1,
+			"yellow",
+			"TOOLBOX_ICON",
+			stencil_i18n::tr!("environment_preview.fedora_toolbox_40"),
+		)
 	}
 }
 
@@ -399,9 +405,9 @@ impl PerDirectoryHistory {
 	/// The segment for the global (`true`) or local history.
 	fn draw(global: bool) -> Out {
 		if global {
-			segment("GLOBAL", "3", COLOR1, "HISTORY_ICON", "global")
+			segment("GLOBAL", "3", COLOR1, "HISTORY_ICON", stencil_i18n::tr!("environment.global"))
 		} else {
-			segment("LOCAL", "5", COLOR1, "HISTORY_ICON", "local")
+			segment("LOCAL", "5", COLOR1, "HISTORY_ICON", stencil_i18n::tr!("environment.local"))
 		}
 	}
 }
@@ -411,13 +417,12 @@ impl Segment for PerDirectoryHistory {
 		"per_directory_history"
 	}
 
-	fn title(&self) -> &'static str {
-		"Per-directory history"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.per_directory_history")
 	}
 
-	fn about(&self) -> &'static str {
-		"Whether oh-my-zsh's per-directory-history uses the global or local history; hidden without \
-		 the plugin."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.whether_oh_my_zsh_s_per_directory_history_uses_the_global_or")
 	}
 
 	fn family(&self) -> Family {
@@ -457,12 +462,12 @@ impl Segment for Nordvpn {
 		"nordvpn"
 	}
 
-	fn title(&self) -> &'static str {
-		"NordVPN"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.nordvpn")
 	}
 
-	fn about(&self) -> &'static str {
-		"The NordVPN server while connected; never shown, as powerlevel10k disabled it."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.the_nordvpn_server_while_connected_never_shown_as_powerlevel")
 	}
 
 	fn family(&self) -> Family {
@@ -478,7 +483,13 @@ impl Segment for Nordvpn {
 	}
 
 	fn sample(&self) -> Out {
-		segment("CONNECTED", "blue", "white", "NORDVPN_ICON", "us8731.nordvpn.com")
+		segment(
+			"CONNECTED",
+			"blue",
+			"white",
+			"NORDVPN_ICON",
+			stencil_i18n::tr!("environment_preview.us8731_nordvpn_com"),
+		)
 	}
 }
 
@@ -559,13 +570,12 @@ impl Segment for Todo {
 		"todo"
 	}
 
-	fn title(&self) -> &'static str {
-		"todo.txt"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.todo_txt")
 	}
 
-	fn about(&self) -> &'static str {
-		"How many todo.txt tasks there are (shown/total when filtered); hidden without todo.sh and \
-		 its todo file."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.how_many_todo_txt_tasks_there_are_shown_total_when_filtered_")
 	}
 
 	fn family(&self) -> Family {
@@ -698,12 +708,12 @@ impl Segment for Timewarrior {
 		"timewarrior"
 	}
 
-	fn title(&self) -> &'static str {
-		"Timewarrior"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.timewarrior")
 	}
 
-	fn about(&self) -> &'static str {
-		"The tags of the interval timewarrior is tracking; hidden while nothing is tracked."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.the_tags_of_the_interval_timewarrior_is_tracking_hidden_whil")
 	}
 
 	fn family(&self) -> Family {
@@ -875,12 +885,12 @@ impl Segment for Taskwarrior {
 		"taskwarrior"
 	}
 
-	fn title(&self) -> &'static str {
-		"Taskwarrior"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.taskwarrior")
 	}
 
-	fn about(&self) -> &'static str {
-		"Taskwarrior's overdue and pending task counts (!overdue/pending); hidden with no tasks."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("environment.taskwarrior_s_overdue_and_pending_task_counts_overdue_pendin")
 	}
 
 	fn family(&self) -> Family {

@@ -30,6 +30,7 @@
 //! inside it ([`Cx::opened`]): whenever its open state flips they refit.
 
 use serde_json::Value;
+use stencil_i18n::tr;
 use stencil_kit::{Kbd, keycap};
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
@@ -116,10 +117,6 @@ struct Tool {
 
 /// The approval looks (`confirm`).
 const CONFIRMS: &[&str] = &["card", "strip", "scopes"];
-
-/// The default scopes of `confirm:"scopes"`.
-const SCOPES: &[(&str, &str)] =
-	&[("once", "Only this time"), ("session", "For this session"), ("always", "Always")];
 
 /// Statuses the head knows.
 const STATUSES: &[&str] = &["pending", "running", "done", "error", "cancelled", "ask"];
@@ -219,8 +216,8 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	ui.add_class(ask, "sf-hidden");
 	let copy = el(ui, head, Tag::Button, "sf-tool-copy");
 	ui.add_class(copy, "sf-hidden");
-	ui.set_attr(copy, "title", "Copy command");
-	ui.set_attr(copy, "aria-label", "Copy command");
+	ui.set_attr(copy, "title", tr!("tool.copy_command"));
+	ui.set_attr(copy, "aria-label", tr!("tool.copy_command"));
 	chips::append_icon(ui, copy, Icon::Copy);
 	let acts = el(ui, head, Tag::Span, "sf-tool-acts");
 	let body = el(ui, m.el, Tag::Div, "sf-tool-body");
@@ -453,7 +450,7 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		ui.add_class(chip, "st-error");
 		ui.add_class(chip, "sf-tool-exit");
 		stencil_kit::Chip::default()
-			.label(format!("exit {code}"))
+			.label(tr!("tool.exit_code", code = code))
 			.mount_into(ui, chip);
 	}
 	let confirm = p
@@ -464,7 +461,7 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		let chip = el(ui, line, Tag::Span, "sf-tool-askchip");
 		el(ui, chip, Tag::I, "dot");
 		stencil_kit::Chip::default()
-			.label("Needs your approval")
+			.label(tr!("tool.needs_your_approval"))
 			.mount_into(ui, chip);
 	}
 	if let Some(word) = p.str("approved").and_then(approved_word) {
@@ -560,12 +557,12 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 }
 
 /// The resolved approval's chip text.
-fn approved_word(approved: &str) -> Option<&'static str> {
+fn approved_word(approved: &str) -> Option<std::borrow::Cow<'static, str>> {
 	Some(match approved {
-		"once" => "Allowed once",
-		"session" => "Allowed this session",
-		"always" => "Always allowed",
-		"denied" => "Denied",
+		"once" => tr!("tool.allowed_once"),
+		"session" => tr!("tool.allowed_this_session"),
+		"always" => tr!("tool.always_allowed"),
+		"denied" => tr!("tool.denied"),
 		_ => return None,
 	})
 }
@@ -621,10 +618,14 @@ fn ask_panel<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, on: boo
 			})
 			.collect();
 		if given.is_empty() {
-			SCOPES
-				.iter()
-				.map(|(i, l)| ((*i).to_owned(), (*l).to_owned()))
-				.collect()
+			[
+				("once", tr!("tool.scope_once")),
+				("session", tr!("tool.scope_session")),
+				("always", tr!("tool.scope_always")),
+			]
+			.into_iter()
+			.map(|(id, label)| (id.to_owned(), label.into_owned()))
+			.collect()
 		} else {
 			given
 		}
@@ -661,20 +662,20 @@ fn ask_panel<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, on: boo
 				ui.set_attr(ic, "aria-hidden", "true");
 				chips::append_icon(ui, ic, Icon::Warn);
 				let t = el(ui, panel, Tag::Span, "sf-tool-ask-text");
-				ui.append_text(t, &label("text", "Allow this command?"));
+				ui.append_text(t, &label("text", &tr!("tool.allow_this_command")));
 				el(ui, panel, Tag::Span, "sf-tool-sp");
-				let deny = ask_button(ui, panel, &label("deny", "Deny"), "quiet", None);
-				let allow = ask_button(ui, panel, &label("allow", "Allow"), "primary", None);
+				let deny = ask_button(ui, panel, &label("deny", &tr!("tool.deny")), "quiet", None);
+				let allow = ask_button(ui, panel, &label("allow", &tr!("tool.allow")), "primary", None);
 				ui.set_attr(deny, "data-size", "sm");
 				ui.set_attr(allow, "data-size", "sm");
 				buttons.extend([(deny, "deny"), (allow, "allow")]);
 			},
 			"scopes" => {
 				let t = el(ui, panel, Tag::Div, "sf-tool-ask-text");
-				ui.append_text(t, &label("text", "Allow this?"));
+				ui.append_text(t, &label("text", &tr!("tool.allow_this")));
 				let group = el(ui, panel, Tag::Div, "sf-tool-scopes");
 				ui.set_attr(group, "role", "radiogroup");
-				ui.set_attr(group, "aria-label", label("text", "Allow this?"));
+				ui.set_attr(group, "aria-label", label("text", &tr!("tool.allow_this")));
 				let mut drawn = Vec::with_capacity(scopes.len());
 				for (sid, slabel) in &scopes {
 					let r = el(ui, group, Tag::Button, "sf-tool-scope");
@@ -687,8 +688,9 @@ fn ask_panel<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, on: boo
 				}
 				let foot = el(ui, panel, Tag::Div, "sf-tool-ask-foot");
 				el(ui, foot, Tag::Span, "sf-tool-sp");
-				let deny = ask_button(ui, foot, &label("deny", "Deny"), "quiet", None);
-				let allow = ask_button(ui, foot, &label("allow", "Allow"), "primary", Some("enter"));
+				let deny = ask_button(ui, foot, &label("deny", &tr!("tool.deny")), "quiet", None);
+				let allow =
+					ask_button(ui, foot, &label("allow", &tr!("tool.allow")), "primary", Some("enter"));
 				buttons.extend([(deny, "deny"), (allow, "allow")]);
 				for (sid, r) in &drawn {
 					let (key, sid) = (id.clone(), sid.clone());
@@ -717,14 +719,21 @@ fn ask_panel<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, on: boo
 				}
 				let ui = &mut *cx.ui;
 				let foot = el(ui, panel, Tag::Div, "sf-tool-ask-foot");
-				let deny = ask_button(ui, foot, &label("deny", "Deny"), "quiet", None);
+				let deny = ask_button(ui, foot, &label("deny", &tr!("tool.deny")), "quiet", None);
 				el(ui, foot, Tag::Span, "sf-tool-sp");
 				buttons.push((deny, "deny"));
 				if a.get("always") != Some(&Value::Bool(false)) {
-					let always = ask_button(ui, foot, &label("always", "Always"), "default", None);
+					let always = ask_button(
+						ui,
+						foot,
+						&label("always", &tr!("tool.scope_always")),
+						"default",
+						None,
+					);
 					buttons.push((always, "always"));
 				}
-				let allow = ask_button(ui, foot, &label("allow", "Allow"), "primary", Some("enter"));
+				let allow =
+					ask_button(ui, foot, &label("allow", &tr!("tool.allow")), "primary", Some("enter"));
 				buttons.push((allow, "allow"));
 			},
 		}
@@ -994,9 +1003,10 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) -
 	cx.ui.append_text(l, &label);
 	let sep = el(cx.ui, more, Tag::Span, "dot");
 	cx.ui.append_text(sep, "\u{b7}");
-	cx.ui.append_text(more, "Show all");
+	cx.ui.append_text(more, &tr!("tool.show_all"));
 	Component::<A>::mount(Kbd::default().key("\u{2303}O"), cx.ui, more);
-	cx.ui.set_attr(more, "title", format!("Show all  {label}"));
+	cx.ui
+		.set_attr(more, "title", tr!("tool.show_all_2", label = label));
 	lift
 }
 

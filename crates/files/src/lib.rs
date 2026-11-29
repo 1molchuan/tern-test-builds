@@ -22,6 +22,7 @@
 //! On wasm32 (the web client, where every tree is remote) only the model,
 //! the sort, the matcher, the protocol and search results build.
 
+mod i18n;
 #[cfg(native)]
 pub mod index;
 pub mod kind;

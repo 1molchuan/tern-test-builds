@@ -69,6 +69,7 @@
 //! output moved their window off everything it held while out of sight
 //! ([`stencil_surface::View::returned`]).
 
+use stencil_i18n::tr;
 use stencil_editor::FileView;
 use stencil_hash::{HashMap, HashSet};
 use stencil_kit::{
@@ -1261,8 +1262,8 @@ pub fn mount(app: &mut Tern) {
 	let r = ui!(ui, panel => <div class="tn-stage"></div>);
 	let empty = Empty::<Tern>::default()
 		.icon(Icon::Tern)
-		.title("No terminals open")
-		.body("Every tab closed. Open one to start a shell.")
+		.title(tr!("stage.stage.no_terminals_open"))
+		.body(tr!("stage.stage.every_tab_closed_open_one_to_start"))
 		.skin(stencil_kit::EmptySkin {
 			root: "tn-empty",
 			icon: "tn-ring",
@@ -1273,7 +1274,7 @@ pub fn mount(app: &mut Tern) {
 		.mount(ui, r.root);
 	ui!(ui, empty.actions =>
 		<button class="btn accent" on:click={|app: &mut Tern, _| { app.session.new_tab(); app.render(); }}>
-			<i:plus/>"New tab"<Kbds keys={&Command::NewTab.keys()}/>
+			<i:plus/>{tr!("stage.stage.new_tab")}<Kbds keys={&Command::NewTab.keys()}/>
 		</button>
 	);
 	app.stage.root = r.root;
@@ -1490,7 +1491,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let waker = stencil_editor::EditorHost::waker(app);
 	let ui = &mut app.ui;
 	let r = ui!(ui, root =>
-		<section class="tn-pane off" aria-label="Shell block">
+		<section class="tn-pane off" aria-label={tr!("stage.stage.shell_block")}>
 			<header ref=bar class="tn-head"
 				on:dblclick={move |app: &mut Tern, _| head_double_click(app, id)}
 				on:pointerdown={move |app: &mut Tern, ev| head_press(app, id, ev)}>
@@ -1501,21 +1502,21 @@ fn mount_pane(app: &mut Tern, id: u64) {
 				<span ref=git class="tn-git" style="display:none"/>
 				<span class="tn-sp"/>
 				<span ref=size class="tn-size"/>
-				<button class="icon-btn tn-hb tn-split" title={Command::SplitRight.title()} aria-label="Split right"
+				<button class="icon-btn tn-hb tn-split" title={Command::SplitRight.title()} aria-label={tr!("stage.stage.split_right")}
 					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 					on:click={move |app: &mut Tern, _| { app.session.focus(id); Command::SplitRight.run(app); }}><i:split/></button>
-				<button class="icon-btn tn-hb tn-split" title={Command::SplitDown.title()} aria-label="Split down"
+				<button class="icon-btn tn-hb tn-split" title={Command::SplitDown.title()} aria-label={tr!("stage.stage.split_down")}
 					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 					on:click={move |app: &mut Tern, _| { app.session.focus(id); Command::SplitDown.run(app); }}><i:split-down/></button>
-				<button ref=pipb class="icon-btn tn-hb tn-pipb" title={Command::Pip.title()} aria-label="Picture in picture"
+				<button ref=pipb class="icon-btn tn-hb tn-pipb" title={Command::Pip.title()} aria-label={tr!("stage.stage.picture_in_picture")}
 					data-tip-side="above"
 					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 					on:click={move |app: &mut Tern, _| { app.session.focus(id); Command::Pip.run(app); }}><i:pip/></button>
-				<button ref=zoom class="icon-btn tn-hb tn-zoomb" title={Command::Zoom.title()} aria-label="Zoom block"
+				<button ref=zoom class="icon-btn tn-hb tn-zoomb" title={Command::Zoom.title()} aria-label={tr!("stage.stage.zoom_block")}
 					data-tip-side="above"
 					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 					on:click={move |app: &mut Tern, _| { app.session.focus(id); Command::Zoom.run(app); }}><i:expand/></button>
-				<button class="icon-btn tn-hb tn-close" title={Command::ClosePane.title()} aria-label="Close block"
+				<button class="icon-btn tn-hb tn-close" title={Command::ClosePane.title()} aria-label={tr!("stage.stage.close_block")}
 					on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 					on:click={move |app: &mut Tern, _| { super::guard::close(app, super::guard::Target::Pane(id)); }}><i:x/></button>
 			</header>
@@ -1610,8 +1611,8 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		// (`.tn-pane.secure`, [`super::secure`]); a click opens its settings.
 		// Not focusable, so the keys stay with the password prompt.
 		ui!(ui, r.body =>
-			<span class="tn-secure" role="button" title={super::secure::BADGE}
-				aria-label={super::secure::BADGE} on:click={super::secure::open_settings}>
+			<span class="tn-secure" role="button" title={super::secure::badge()}
+				aria-label={super::secure::badge()} on:click={super::secure::open_settings}>
 				<span class="tn-secure-bloom" aria-hidden="true"><span class="tn-secure-band"/></span>
 				<span class="tn-secure-ring" aria-hidden="true"/>
 				<i:lock/>
@@ -3320,7 +3321,7 @@ fn sync_dividers(
 		for d in dividers {
 			let split = d.split;
 			let r = ui!(ui, app.stage.root =>
-				<div class="tn-div" title="Drag to resize · double-click to even out"
+				<div class="tn-div" title={tr!("stage.stage.drag_to_resize_double_click_to_even")}
 					on:pointerdown={move |app: &mut Tern, ev| drag_start(app, split, ev)}
 					on:pointermove={drag_move}
 					on:pointerup={drag_end}
@@ -3592,19 +3593,28 @@ fn sync_head(
 	}
 	ui.toggle_class(view.root, "agent", head.agent);
 	let label = match &head.file {
-		Some(f) if f.dirty => format!("File block, {}, edited", head.title),
-		Some(_) => format!("File block, {}", head.title),
-		None if web.is_some() => String::from("Browser block"),
-		None if pane.procs().is_some() => String::from("Task-manager block"),
-		None if pane.screen().is_some() => String::from("Screen block"),
-		None if pane.git().is_some() => String::from("Git block"),
-		None if pane.sqlite().is_some() => format!("SQLite block, {}", head.title),
-		None if pane.notebook().is_some() => format!("Notebook block, {}", head.title),
-		None if pane.profile().is_some() => format!("Profile block, {}", head.title),
-		None if pane.is_carly() => String::from("Carly block"),
-		None if pane.is_chooser() => String::from("Block chooser"),
-		None if head.agent => String::from("Agent block"),
-		None => String::from("Shell block"),
+		Some(f) if f.dirty => tr!("stage.stage.file_block_edited", head_title = head.title.as_str()),
+		Some(_) => tr!("stage.stage.file_block", head_title = head.title.as_str()),
+		None if web.is_some() => tr!("stage.stage.browser_block").into_owned(),
+		None if pane.procs().is_some() => tr!("stage.stage.task_manager_block").into_owned(),
+		None if pane.screen().is_some() => tr!("stage.stage.screen_block").into_owned(),
+		None if pane.git().is_some() => tr!("stage.stage.git_block").into_owned(),
+		None if pane.sqlite().is_some() => tr!(
+			"stage.stage.sqlite_block",
+			head_title = head.title.as_str(),
+		),
+		None if pane.notebook().is_some() => tr!(
+			"stage.stage.notebook_block",
+			head_title = head.title.as_str(),
+		),
+		None if pane.profile().is_some() => tr!(
+			"stage.stage.profile_block",
+			head_title = head.title.as_str(),
+		),
+		None if pane.is_carly() => tr!("stage.stage.carly_block").into_owned(),
+		None if pane.is_chooser() => tr!("stage.stage.block_chooser").into_owned(),
+		None if head.agent => tr!("stage.stage.agent_block").into_owned(),
+		None => tr!("stage.stage.shell_block").into_owned(),
 	};
 	ui.set_attr(view.root, "aria-label", label);
 	ui.toggle_class(view.title, "preview", head.file.as_ref().is_some_and(|f| f.preview));
@@ -3612,14 +3622,14 @@ fn sync_head(
 	if let Some(f) = head.file.as_ref().filter(|f| f.dirty || f.saving) {
 		let dot = ui!(ui, view.title => <span class="tn-dirty" role="img"/>).root;
 		ui.toggle_class(dot, "saving", f.saving);
-		ui.set_attr(dot, "aria-label", if f.saving { "Saving" } else { "Edited" });
+		ui.set_attr(dot, "aria-label", if f.saving { tr!("stage.stage.saving") } else { tr!("stage.stage.edited") });
 		ui.set_attr(
 			dot,
 			"title",
 			if f.saving {
-				"Saving…"
+				tr!("stage.stage.saving_progress")
 			} else {
-				"Unsaved changes  ⌘S"
+				tr!("stage.stage.unsaved_changes")
 			},
 		);
 	}
@@ -3651,32 +3661,38 @@ fn sync_head(
 	ui.set_text(view.size, &size);
 	ui.clear_children(view.status);
 	if head.agent {
-		ui!(ui, view.status => <span class="tn-kind" title="Agent block  ⇧⌘A"><i:sparkle/>"Agent"</span>);
+		ui!(ui, view.status => <span class="tn-kind" title={tr!("stage.stage.agent_block_a")}><i:sparkle/>{tr!("stage.stage.agent")}</span>);
 	}
 	if head.busy {
 		StatusDot::new(DotState::Live)
-			.title("Running")
+			.title(&tr!("stage.stage.running"))
 			.mount(ui, view.status);
 	} else if let Some(status) = head.failed {
-		ui!(ui, view.status => <span class="tn-exit">{format!("exit {status}")}</span>);
+		ui!(ui, view.status => <span class="tn-exit">{tr!(
+			"stage.stage.exit",
+			status = status,
+		)}</span>);
 	}
 	ui.clear_children(view.zoom);
 	let keys = Command::Zoom.shortcut();
 	let (icon, label, name) = match head.float {
 		Some(true) => (
 			stencil_tern_icons::Icon::Shrink,
-			format!("Restore picture in picture  {keys}"),
-			"Restore picture in picture",
+			tr!("stage.stage.restore_picture_in_picture", keys = AsRef::<str>::as_ref(&keys)),
+			tr!("stage.stage.restore_picture_in_picture_2"),
 		),
 		Some(false) => (
 			stencil_tern_icons::Icon::Expand,
-			format!("Expand picture in picture  {keys}"),
-			"Expand picture in picture",
+			tr!("stage.stage.expand_picture_in_picture", keys = AsRef::<str>::as_ref(&keys)),
+			tr!("stage.stage.expand_picture_in_picture_2"),
 		),
 		None if head.zoomed => {
-			(stencil_tern_icons::Icon::Shrink, format!("Restore pane  {keys}"), "Restore pane")
+			(stencil_tern_icons::Icon::Shrink, tr!(
+				"stage.stage.restore_pane",
+				keys = AsRef::<str>::as_ref(&keys),
+			), tr!("stage.stage.restore_pane_2"))
 		},
-		None => (stencil_tern_icons::Icon::Expand, Command::Zoom.title(), "Zoom block"),
+		None => (stencil_tern_icons::Icon::Expand, Command::Zoom.title(), tr!("stage.stage.zoom_block")),
 	};
 	Component::<Tern>::mount(icon, ui, view.zoom);
 	ui.set_attr(view.zoom, "title", label);
@@ -3685,9 +3701,12 @@ fn sync_head(
 	ui.clear_children(view.pipb);
 	let pip = Command::Pip.shortcut();
 	let (icon, label, name) = if head.float.is_some() {
-		(stencil_tern_icons::Icon::PipExit, format!("Return to split  {pip}"), "Return to split")
+		(stencil_tern_icons::Icon::PipExit, tr!(
+			"stage.stage.return_to_split",
+			pip = AsRef::<str>::as_ref(&pip),
+		), tr!("stage.stage.return_to_split_2"))
 	} else {
-		(stencil_tern_icons::Icon::Pip, Command::Pip.title(), "Picture in picture")
+		(stencil_tern_icons::Icon::Pip, Command::Pip.title(), tr!("stage.stage.picture_in_picture"))
 	};
 	Component::<Tern>::mount(icon, ui, view.pipb);
 	ui.set_attr(view.pipb, "title", label);
@@ -3735,12 +3754,15 @@ fn sync_card(
 			return;
 		},
 		Card::Exited(status, cwd) => {
-			(format!("Shell exited with code {status}"), cwd.clone(), "Restart")
+			(tr!(
+				"stage.stage.shell_exited_with_code",
+				status = *status,
+			), cwd.clone(), tr!("stage.stage.restart"))
 		},
 		Card::Error(error, block) => (
-			format!("Could not start the {}", if *block { "block" } else { "shell" }),
+			if *block { tr!("stage.stage.could_not_start_block").into_owned() } else { tr!("stage.stage.could_not_start_shell").into_owned() },
 			error.clone(),
-			"Retry",
+			tr!("stage.stage.retry"),
 		),
 	};
 	ui!(ui, view.card =>
@@ -3753,7 +3775,7 @@ fn sync_card(
 					<i:refresh/>{retry}<Kbds keys={&["↵"]}/>
 				</button>
 				<button class="btn sm quiet" on:click={move |app: &mut Tern, _| { super::guard::close(app, super::guard::Target::Pane(id)); }}>
-					"Close"<Kbds keys={&Command::ClosePane.keys()}/>
+					{tr!("stage.stage.close")}<Kbds keys={&Command::ClosePane.keys()}/>
 				</button>
 			</div>
 		</div>
@@ -3835,9 +3857,9 @@ fn sync_wait(ui: &mut stencil_ui::Ui<Tern>, view: &mut PaneView, wait: Option<Wa
 			);
 		}
 		let say = if w.link {
-			format!("Reconnecting to {}…", w.host)
+			tr!("stage.stage.reconnecting_to", w_host = w.host.as_str())
 		} else {
-			format!("Loading from {}…", w.host)
+			tr!("stage.stage.loading_from", w_host = w.host.as_str())
 		};
 		let chip = ui!(ui, view.wait =>
 			<div class="tn-wait-chip" role="status" title={say.clone()}>

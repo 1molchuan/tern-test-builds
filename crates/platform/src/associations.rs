@@ -69,7 +69,7 @@ pub struct Associations {
 
 /// The title of the action opening a folder with `app`: `Open in <name>`.
 pub fn folder_action(app: &AppIdentity) -> String {
-	format!("Open in {}", app.name)
+	stencil_i18n::tr!("association.open_in", app = &app.name)
 }
 
 /// A URL scheme (`example://…`).

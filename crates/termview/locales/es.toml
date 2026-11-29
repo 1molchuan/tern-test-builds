@@ -1,0 +1,30 @@
+[grid]
+label = "Terminal"
+input = "Entrada de terminal"
+copied = "Copiado"
+back_to_live = "Volver a la vista en directo"
+latest = "Más reciente"
+lines_below = "{count, plural, one {{count} línea más abajo} other {{count} líneas más abajo}}"
+turn = "turno {count}"
+turn_of = "turno {turn} de {total}"
+
+[prompt]
+toolbar = "Indicadores"
+previous = "Indicador anterior"
+next = "Indicador siguiente"
+live = "En vivo"
+new_lines = "{count} sin ver"
+failed = "El comando falló"
+failed_actions = "El comando falló: más acciones"
+fold = "{count, plural, other {{digits} líneas · Plegar}}"
+unfold = "{count, plural, other {{digits} líneas plegadas · Desplegar}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds},{tenths}s"
+minutes_seconds = "{minutes}m {seconds}s"
+
+[link]
+open_command = "{url}  ⌘-clic para abrir"
+open_control = "{url}  Ctrl-clic para abrir"

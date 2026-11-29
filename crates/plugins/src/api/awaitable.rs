@@ -68,7 +68,7 @@ impl Awaitable {
 fn state(lua: &Lua) -> mlua::Result<Rc<State>> {
 	lua.app_data_ref::<Weak<State>>()
 		.and_then(|state| state.upgrade())
-		.ok_or_else(|| mlua::Error::runtime("the VM is gone"))
+		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("async_api.vm_gone")))
 }
 
 impl UserData for Awaitable {
@@ -84,11 +84,11 @@ impl UserData for Awaitable {
 			let state = a
 				.state
 				.upgrade()
-				.ok_or_else(|| mlua::Error::runtime("the VM is gone"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("async_api.vm_gone")))?;
 			let mut awaits = state.awaits.borrow_mut();
 			let pending = awaits
 				.get_mut(&a.id)
-				.ok_or_else(|| mlua::Error::runtime("awaitable result was already taken"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("async_api.already_taken")))?;
 			if let Some(result) = pending.result.clone() {
 				drop(awaits);
 				queue(lua, &state, callback, state.callback_scope.get(), &result);
@@ -186,18 +186,18 @@ pub fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Result<()> {
 		"sleep",
 		lua.create_function(move |lua, ms: f64| {
 			if !ms.is_finite() || ms < 0.0 {
-				return Err(mlua::Error::runtime("tern.sleep: ms must be finite and nonnegative"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("async_api.sleep_invalid")));
 			}
 			let duration = Duration::try_from_secs_f64(ms / 1000.0)
-				.map_err(|_| mlua::Error::runtime("tern.sleep: duration is too large"))?;
+				.map_err(|_| mlua::Error::runtime(stencil_i18n::tr!("async_api.sleep_too_large")))?;
 			let state = weak
 				.upgrade()
-				.ok_or_else(|| mlua::Error::runtime("the VM is gone"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("async_api.vm_gone")))?;
 			let due = state
 				.clock
 				.now()
 				.checked_add(duration)
-				.ok_or_else(|| mlua::Error::runtime("tern.sleep: duration is too large"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("async_api.sleep_too_large")))?;
 			let value = hold(lua, &state, "sleep")?;
 			let id = value.borrow::<Awaitable>()?.id;
 			state.sleeps.borrow_mut().push((id, due));

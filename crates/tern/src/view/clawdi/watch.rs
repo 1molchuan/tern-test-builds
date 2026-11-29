@@ -20,6 +20,7 @@
 //! sets the baseline. The walk for tool cards visits only the subtrees that
 //! changed since the last look ([`Node::subtree`] stamps).
 
+use stencil_i18n::tr;
 use std::collections::{HashSet, hash_map::Entry};
 
 use stencil_clawdi::agents::{AgentNews, Ask, FileEdit};
@@ -472,7 +473,7 @@ fn name(pane: &Pane) -> String {
 		Program::Hermes => "Hermes",
 		Program::Omp => "omp",
 		program @ (Program::Claude | Program::Codex) => program.label(),
-		_ => "Your agent",
+		_ => return tr!("widgets.clawdi_watch.your_agent").into_owned(),
 	}
 	.to_owned()
 }

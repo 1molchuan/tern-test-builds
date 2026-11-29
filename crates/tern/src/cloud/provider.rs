@@ -26,19 +26,22 @@ pub const DEFAULT_CLOUD_URL: &str = "https://cloud.stencil.so";
 #[derive(Debug, thiserror::Error)]
 pub enum ProviderError {
 	/// Stencil requires a signed-in account.
-	#[error("Sign in to Stencil again")]
+	#[error("{}", stencil_i18n::tr!("daemon.cloud_provider.sign_stencil_again"))]
 	SignedOut,
 	/// The self-hosted API has no URL or domain.
-	#[error("Set your self-hosted E2B API URL or domain")]
+	#[error("{}", stencil_i18n::tr!("daemon.cloud_provider.set_self_hosted_e2b_api_url"))]
 	MissingUrl,
 	/// No self-hosted API key is stored.
-	#[error("Set your self-hosted E2B API key")]
+	#[error("{}", stencil_i18n::tr!("daemon.cloud_provider.set_self_hosted_e2b_api_key"))]
 	MissingKey,
 	/// The secret store could not supply a valid key.
-	#[error("Could not read your self-hosted E2B API key: {0}")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.cloud_provider.read_self_hosted_e2b_api_key",
+		value_1 = stencil_i18n::Arg::display(&_0),
+	))]
 	Key(String),
 	/// The selected template has not been built.
-	#[error("Build Tern's machine template on your server (see Tern docs: cloud/self-hosted)")]
+	#[error("{}", stencil_i18n::tr!("daemon.cloud_provider.build_s_machine_template_server_see"))]
 	TemplateMissing,
 	/// E2B rejected or could not complete the request.
 	#[error(transparent)]

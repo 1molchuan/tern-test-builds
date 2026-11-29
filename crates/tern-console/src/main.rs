@@ -26,10 +26,20 @@
 //! On other platforms `tern` is a console program already and this
 //! launcher only says so.
 
+use std::io::Write as _;
+
+use stencil_i18n::tr;
+
+mod i18n;
+
 #[cfg(windows)]
 fn main() {
 	let code = run().unwrap_or_else(|error| {
-		let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("tern: {error}\n"));
+		let _ = writeln!(
+			std::io::stderr(),
+			"{}",
+			tr!("error.launch", command = "tern", reason = error.to_string())
+		);
 		1
 	});
 	std::process::exit(code);
@@ -47,13 +57,19 @@ const DETACHED: &str = "detached";
 
 #[cfg(not(windows))]
 fn main() -> std::process::ExitCode {
-	let _ = std::io::Write::write_fmt(
-		&mut std::io::stderr(),
-		format_args!(
-			"tern-console is Tern's Windows console launcher (tern.com); run tern itself here\n"
-		),
-	);
+	let _ = writeln!(std::io::stderr(), "{}", unsupported_platform());
 	std::process::ExitCode::FAILURE
+}
+
+#[cfg(any(not(windows), test))]
+fn unsupported_platform() -> String {
+	tr!(
+		"error.unsupported_platform",
+		launcher = "tern-console",
+		app = "Tern",
+		executable = "tern.com",
+		command = "tern"
+	)
 }
 
 /// Runs the `tern.exe` beside this launcher with its arguments: in a
@@ -70,7 +86,8 @@ fn run() -> std::io::Result<i32> {
 
 	let exe = std::env::current_exe()?.with_file_name("tern.exe");
 	let named = |error: std::io::Error| {
-		std::io::Error::new(error.kind(), format!("{}: {error}", exe.display()))
+		let message = tr!("error.executable", path = exe.to_string_lossy(), reason = error.to_string());
+		std::io::Error::new(error.kind(), message)
 	};
 	let mut command = Command::new(&exe);
 	command.args(std::env::args_os().skip(1));

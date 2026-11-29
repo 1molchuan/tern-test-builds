@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "inget tillgänglighetsnamn"
+untitled = "bara en ikon, ingen titel"
+
+[shortcut]
+insert = "Ins"
+space = "Space"
+missing_key = "ingen tangent anges"
+unknown_modifier = "okänd modifierartangent `{part}`"
+unknown_key = "okänd tangent `{part}`"
+
+[touch]
+covered = "de flesta tryck träffar det som visas ovanpå elementet"
+cut = "klipps av skärmkanten eller av en yta som inte går att rulla"
+tiny = "mindre än 24 px tvärs över (minimikrav enligt WCAG 2.5.8)"
+small = "mindre än 32 px tvärs över"
+hidden = "syns bara när pekaren är över elementet eller när det har fokus"
+ghost = "osynligt men fångar ändå upp tryck"
+overlap = "text ligger ovanpå annan text"
+tiny_text = "text mindre än 11 px"
+key_hint = "en tangentikon: uppmaningen går inte att följa på en pekskärm"
+grip = "ett storlekshandtag är i vägen vid tryck"

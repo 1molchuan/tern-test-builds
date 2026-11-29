@@ -82,10 +82,10 @@ pub enum CameraError {
 impl fmt::Display for CameraError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::Unsupported => f.write_str("this device's camera is not supported yet"),
-			Self::Denied => f.write_str("the app isn't allowed to use the camera"),
-			Self::NoCamera => f.write_str("this device has no camera"),
-			Self::Failed(why) => write!(f, "the camera didn't start: {why}"),
+			Self::Unsupported => f.write_str(&stencil_i18n::tr!("camera.unsupported")),
+			Self::Denied => f.write_str(&stencil_i18n::tr!("camera.denied")),
+			Self::NoCamera => f.write_str(&stencil_i18n::tr!("camera.no_camera")),
+			Self::Failed(why) => f.write_str(&stencil_i18n::tr!("camera.failed", why = why)),
 		}
 	}
 }

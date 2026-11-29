@@ -1,0 +1,182 @@
+[action]
+cancel = "Болдырмау"
+close = "Жабу"
+
+[avatar]
+account = "Тіркелгі"
+
+[breadcrumbs]
+label = "Шарлау жолы"
+options_for = "{item} параметрлері"
+overflow = "Шарлау жолының басқа бөліктері"
+
+[browser]
+address = "Мекенжай"
+address_prompt = "Іздеңіз немесе мекенжай енгізіңіз"
+blank_help = "Жоғарыға мекенжайды немесе іздеу сұрауын енгізіңіз"
+loading = "Жүктелуде…"
+loads_from = "Дереккөзі: {via}"
+new_page = "Жаңа бет"
+open_default = "Әдепкі браузерде ашу"
+open_external = "Әдепкі браузерде ашу"
+predictions = "Ұсынылған іздеу сұраулары"
+reload = "Қайта жүктеу"
+reloading = "{error} Қайта жүктелуде…"
+security_key = "Бұл бет қауіпсіздік кілтін немесе кіру кілтін сұрады, бірақ оларды мұнда пайдалану мүмкін емес."
+stop = "Тоқтату"
+toolbar = "Браузер"
+website_data = "Сайт деректері: {label}"
+
+[caret]
+bar = "Тік сызық"
+blaze = "Жалын"
+block = "Блок"
+boom = "Жарылыс"
+box_boom = "Жақтаулы жарылыс"
+box_ripple = "Жақтаулы толқын"
+comet = "Құйрықты жұлдыз"
+echo = "Жаңғырық"
+off = "Өшірулі"
+ripple = "Толқын"
+soft = "Жұмсақ"
+sparks = "Ұшқындар"
+underline = "Астыңғы сызық"
+warp = "Майысу"
+
+[cell]
+expected = "px (2, -1) немесе пайыз (\"20%\")"
+invalid = "Бүтін px мәні (2, -1) немесе пайыз (20%) қажет"
+
+[color]
+colors = "Түстер"
+custom = "Өз түсіңіз"
+custom_help = "Өз түсіңіз  {horizontal} түс реңкі · {vertical} ашықтық"
+hex = "Түстің Hex коды"
+none = "Жоқ"
+picker = "Түс"
+recent = "Соңғы түстер"
+recent_colors = "Соңғы түстер"
+swatches = "Түс үлгілері"
+
+[completion]
+more = "Тағы {count} · тізімді тарылту үшін теріңіз"
+
+[drag]
+canceled = "Сүйреу болдырылмады"
+complete = "Орнына қойылды"
+
+[field]
+clear = "Тазарту"
+decrease = "Азайту"
+filter = "Сүзу"
+increase = "Арттыру"
+
+[form]
+required = "Міндетті"
+
+[grid]
+cell_value = "Ұяшық мәні"
+select_all = "Бәрін таңдау"
+
+[json_tree]
+array = "Массив({count})"
+copy_path = "Жолды көшіру"
+copy_value = "Мәнді көшіру"
+show_more = "Тағы {count} көрсету ({left} қалды)"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Артқа"
+forward = "Алға"
+
+[pager]
+first = "Бірінші бет"
+last = "Соңғы бет"
+next = "Келесі бет"
+numbered = "{label} {number}"
+page = "Бет"
+previous = "Алдыңғы бет"
+range = "Барлығы {total, number}, көрсетілгені: {first, number} – {last, number}"
+
+[palette]
+name = "Пәрмендер тақтасы"
+
+[prefs]
+add_shortcut = "Перне тіркесімін қосу"
+add_shortcut_for = "«{label}» үшін перне тіркесімін қосу"
+back_to = "«{title}» бетіне оралу"
+changed = "Әдепкі мәні өзгертілген"
+changed_count = "{count} баптаудың әдепкі мәні өзгертілген"
+changed_default = "Әдепкі мәні өзгертілген: {default}"
+close = "«{title}» терезесін жабу"
+decrease = "«{label}» мәнін азайту"
+disabled_page = "{title} · {reason}"
+done = "Дайын"
+eyebrow = "{index} · {title}"
+hidden = "Жасырылған"
+increase = "«{label}» мәнін арттыру"
+label_value = "{label}: {value}"
+open_section = "«{page}» бетіндегі «{section}» бөлімін ашу"
+pages = "Беттер"
+remove_shortcut = "«{name}» тіркесімін жою"
+remove_shortcut_from = "«{label}» үшін тағайындалған «{name}» тіркесімін жою"
+reorder = "Ретін өзгерту үшін сүйреңіз"
+reset = "Қалпына келтіру"
+reset_default = "Әдепкі мәнді қалпына келтіру"
+search = "Баптаулардан іздеу"
+search_count = "Іздеу · {count} {count, plural, one {баптау} other {баптау}}"
+search_hint = "Қысқарақ сөзді немесе бет атауын теріп көріңіз."
+search_matches = "“{query}” сұрауына сай баптаулар"
+search_none = "“{query}” сұрауына сай баптау табылмады"
+shortcut_prompt = "Перне тіркесімін басыңыз"
+shortcuts_changed = "Әдепкі перне тіркесімдері өзгертілген"
+shortcuts_restore = "Әдепкі перне тіркесімдерін қалпына келтіру"
+shortcuts_restore_for = "«{label}» үшін әдепкі перне тіркесімдерін қалпына келтіру"
+suggestions = "Ұсыныстар"
+suggestions_for = "«{label}» бойынша ұсыныстар"
+type_value = "«{label}» мәнін енгізіңіз"
+
+[search]
+label = "Іздеу"
+no_matches = "Сәйкестік табылмады"
+prompt = "Іздеу…"
+
+[select]
+no_options = "Таңдайтын нұсқа жоқ"
+prompt = "Таңдау…"
+show_suggestions = "Ұсыныстарды көрсету"
+
+[slider]
+labeled_maximum = "{label}, ең үлкен мән"
+labeled_minimum = "{label}, ең кіші мән"
+maximum = "Ең үлкен мән"
+milliseconds = "{value} мс"
+minimum = "Ең кіші мән"
+minutes = "{value} мин"
+minutes_seconds = "{minutes} мин {seconds} с"
+range = "{min} – {max}"
+seconds = "{value} с"
+
+[split]
+reset = "{label}  Бастапқы қалпына келтіру үшін екі рет басыңыз"
+resize = "Өлшемін өзгерту"
+
+[status]
+done = "Аяқталды"
+idle = "Әрекетсіз"
+live = "Тікелей"
+status = "Күйі"
+
+[tabs]
+close = "{tab} қойындысын жабу"
+
+[tree]
+collapse = "Жию"
+expand = "Жаю"

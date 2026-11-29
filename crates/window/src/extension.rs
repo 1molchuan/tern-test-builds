@@ -304,7 +304,7 @@ pub trait Extension<A: 'static>: 'static {
 		words: &[Token],
 	) -> Result<Option<Json>, String> {
 		let head = words.first().map_or("", |t| t.text.as_str());
-		Err(format!("{head}: not a command of this extension"))
+		Err(stencil_i18n::tr!("control.unknown_extension_command", head = head))
 	}
 
 	/// Whether the reply to the command it just ran ([`Extension::command`],

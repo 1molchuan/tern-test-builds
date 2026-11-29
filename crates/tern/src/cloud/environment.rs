@@ -56,16 +56,24 @@ fn deserialize_size<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Size, D::E
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum DefinitionError {
 	/// Setup must contain a command, not just whitespace.
-	#[error("environment setup must not be empty")]
+	#[error("{}", stencil_i18n::tr!("daemon.cloud_environment.environment_setup_must_empty"))]
 	EmptySetup,
 	/// Notes exceed the 16 KiB UTF-8 limit.
-	#[error("environment notes exceed 16 KiB ({0} bytes)")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.cloud_environment.environment_notes_exceed_16_kib_bytes",
+		value_1 = stencil_i18n::Arg::display(&_0),
+	))]
 	NotesTooLong(usize),
 	/// A directory must be absolute or start with the home shorthand `~/`.
-	#[error("environment directory must be absolute or home-relative")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.cloud_environment.environment_directory_must_absolute_home_relative",
+	))]
 	InvalidDir,
 	/// An environment key is not an ASCII shell identifier.
-	#[error("environment variable key {0:?} must match [A-Za-z_][A-Za-z0-9_]*")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.cloud_environment.environment_variable_key_must_match_za",
+		value_1 = format!("{:?}", _0),
+	))]
 	InvalidEnvKey(String),
 }
 
@@ -222,10 +230,13 @@ pub enum ProjectKeyError {
 	#[error(transparent)]
 	Git(#[from] GitError),
 	/// Send to cloud's upstream selection failed.
-	#[error("cannot determine project upstream: {0}")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.cloud_environment.determine_project_upstream",
+		value_1 = stencil_i18n::Arg::display(&_0),
+	))]
 	Upstream(String),
 	/// HEAD has no root commit.
-	#[error("project has no root commit")]
+	#[error("{}", stencil_i18n::tr!("daemon.cloud_environment.project_has_no_root_commit"))]
 	NoRootCommit,
 }
 

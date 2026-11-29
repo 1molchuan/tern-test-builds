@@ -226,6 +226,6 @@ mod platform {
 	}
 
 	fn unsupported() -> Failure {
-		Failure::new(FailureKind::Unsupported, "Screen sharing is not available on this host")
+		Failure::new(FailureKind::Unsupported, stencil_i18n::tr!("session.unsupported"))
 	}
 }

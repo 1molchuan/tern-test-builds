@@ -398,7 +398,7 @@ impl Surface<Gl> for GlSurface {
 			samples: 1,
 			tx:      self.tx.clone(),
 		});
-		let gone = || Error::Gpu("the OpenGL device is gone".to_owned());
+		let gone = || Error::Gpu(stencil_i18n::tr!("error.the_opengl_device_is_gone").into_owned());
 		let label = cfg!(debug_assertions).then(|| "surface frame".to_owned());
 		self
 			.tx

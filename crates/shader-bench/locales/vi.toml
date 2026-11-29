@@ -1,0 +1,5 @@
+[cli]
+missing_or_unreadable_frame = "khung hình bị thiếu hoặc không đọc được"
+sizes_differ = "kích thước khác nhau"
+unknown_flag = "cờ không xác định {flag}"
+usage = "Cách dùng: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

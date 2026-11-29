@@ -14,6 +14,7 @@
 //!   .nb-pane-empty    ring · title · line · [Start kernel]
 //! ```
 
+use stencil_i18n::tr;
 use stencil_notebook::{MimeBundle, kernel::RequestId};
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, Ui, ui};
@@ -143,9 +144,9 @@ fn showing(app: &Tern, id: u64) -> bool {
 /// Mounts the pane into `parent`.
 fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 	let r = ui!(ui, parent =>
-		<div class="nb-pane nb-help" role="region" aria-label="Contextual help">
+		<div class="nb-pane nb-help" role="region" aria-label={tr!("blocks.notebook.contextual_help")}>
 			<div class="nb-pane-head">
-				<span class="nb-pane-t">"Help"</span>
+				<span class="nb-pane-t">{tr!("blocks.notebook.help")}</span>
 				<span ref=name class="nb-pane-n nb-help-name"/>
 			</div>
 			<div ref=text class="nb-help-text nbo-text"/>
@@ -167,7 +168,7 @@ fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 	let start = ui!(ui, slots.actions =>
 		<button class="btn sm nb-help-start"
 			on:click={move |app: &mut Tern, _| { kernel::start(app, id); app.render(); }}>
-			<i:play/>"Start kernel"
+			<i:play/>{tr!("blocks.notebook.start_kernel")}
 		</button>
 	)
 	.root;
@@ -224,19 +225,19 @@ pub fn sync(app: &mut Tern, id: u64, shown: bool) {
 		},
 		Shown::Hint => {
 			ui.set_text(pane.name, "");
-			ui.set_text(pane.empty_t, "Help follows the cursor");
+			ui.set_text(pane.empty_t, &tr!("blocks.notebook.help_follows_the_cursor"));
 			ui.set_text(
 				pane.empty_s,
-				"Put the cursor on a function or object in a code cell to see its documentation.",
+				&tr!("blocks.notebook.put_the_cursor_on_a_function_or_object_in"),
 			);
 			ui.add_class(pane.start, "off");
 		},
 		Shown::NoKernel => {
 			ui.set_text(pane.name, "");
-			ui.set_text(pane.empty_t, "No kernel running");
+			ui.set_text(pane.empty_t, &tr!("blocks.notebook.no_kernel_running"));
 			ui.set_text(
 				pane.empty_s,
-				"Help comes from the kernel: start it, then put the cursor on an object.",
+				&tr!("blocks.notebook.help_comes_from_the_kernel_start_it_then_put"),
 			);
 			ui.remove_class(pane.start, "off");
 		},
@@ -331,7 +332,7 @@ pub fn answer(app: &mut Tern, id: u64, request: RequestId, found: bool, data: Mi
 	} else if let Some(name) = named {
 		// Asked by name and nothing found: say so instead of a blank pane.
 		view.help.found =
-			Some(Found { text: format!("No help found for {name}."), named: Some(name), serial });
+			Some(Found { text: tr!("blocks.notebook.no_help_found_for_name", name = stencil_i18n::Arg::display(&name)), named: Some(name), serial });
 	}
 	true
 }

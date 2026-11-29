@@ -23,9 +23,13 @@ use crate::session::{Alert, Session, Tab, duration};
 /// line and duration when known).
 pub fn done_detail(line: &str, status: i32, took: Option<Duration>) -> String {
 	let mut detail = if line.is_empty() {
-		format!("exit {status}")
+		stencil_i18n::tr!("cli.inbox.exit", status = stencil_i18n::Arg::display(&status))
 	} else {
-		format!("{line} · exit {status}")
+		stencil_i18n::tr!(
+			"cli.inbox.exit_2",
+			line = stencil_i18n::Arg::display(&line),
+			status = stencil_i18n::Arg::display(&status),
+		)
 	};
 	if let Some(took) = took {
 		detail.push_str(" · ");
@@ -51,20 +55,30 @@ pub fn done_parts(detail: &str) -> Option<(&str, i32, Option<&str>)> {
 
 /// The detail of a program that exited: `exit 130 · ~/src/app`.
 pub fn exited_detail(status: i32, place: &str) -> String {
-	format!("exit {status} · {place}")
+	stencil_i18n::tr!(
+		"cli.inbox.exit_3",
+		status = stencil_i18n::Arg::display(&status),
+		place = stencil_i18n::Arg::display(&place),
+	)
 }
 
 /// What an alert is, in words (tooltips and details that would only
 /// repeat the label).
 pub fn phrase(alert: Alert) -> String {
 	match alert {
-		Alert::Bell => String::from("Rang the bell"),
-		Alert::Done(0) => String::from("Finished"),
-		Alert::Done(status) => format!("Failed with {status}"),
-		Alert::Exited(status) => format!("Exited with {status}"),
-		Alert::Waiting => String::from("Waiting for you"),
-		Alert::Finished => String::from("Finished"),
-		Alert::Failed => String::from("Failed"),
+		Alert::Bell => stencil_i18n::tr!("cli.inbox.rang_the_bell").into_owned(),
+		Alert::Done(0) => stencil_i18n::tr!("cli.inbox.finished").into_owned(),
+		Alert::Done(status) => stencil_i18n::tr!(
+			"cli.inbox.failed_with",
+			status = stencil_i18n::Arg::display(&status),
+		),
+		Alert::Exited(status) => stencil_i18n::tr!(
+			"cli.inbox.exited_with",
+			status = stencil_i18n::Arg::display(&status),
+		),
+		Alert::Waiting => stencil_i18n::tr!("cli.inbox.waiting_for_you").into_owned(),
+		Alert::Finished => stencil_i18n::tr!("cli.inbox.finished").into_owned(),
+		Alert::Failed => stencil_i18n::tr!("cli.inbox.failed").into_owned(),
 	}
 }
 

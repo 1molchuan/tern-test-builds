@@ -1,6 +1,7 @@
 //! Floating block cards: retained pane hosts and mounted cards share chrome and
 //! hooks.
 
+use stencil_i18n::tr;
 use stencil_kit::{AttachedPopover, Kbd, Popover, PopoverDismiss};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, Tag, Ui, ui};
@@ -79,13 +80,13 @@ pub fn pane(ui: &mut Ui<Tern>, root: NodeId, actions: PaneActions) {
 		.find(|&n| ui.has_class(n, "tn-close"));
 	let grip = ui!(ui, header =>
 		<span class="tn-gl-grip" aria-hidden="true"
-			title="Drag onto a block, a tab or New tab to keep it there"><i:grip/></span>
+			title={tr!("stage.card.drag_onto_a_block_a_tab_or")}><i:grip/></span>
 	)
 	.root;
 	ui.insert_before(header, grip, first);
 	let beside = actions.beside;
 	let button = ui!(ui, header =>
-		<button class="icon-btn tn-hb tn-gl" title="Keep beside" aria-label="Keep beside"
+		<button class="icon-btn tn-hb tn-gl" title={tr!("stage.card.keep_beside")} aria-label={tr!("stage.card.keep_beside")}
 			on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
 			on:click={move |app: &mut Tern, _| beside(app)}><i:split/></button>
 	)
@@ -93,14 +94,14 @@ pub fn pane(ui: &mut Ui<Tern>, root: NodeId, actions: PaneActions) {
 	ui.insert_before(header, button, close);
 	let tab = actions.tab;
 	let button = ui!(ui, header =>
-		<button class="icon-btn tn-hb tn-gl" title="Keep in a new tab" aria-label="Keep in a new tab"
+		<button class="icon-btn tn-hb tn-gl" title={tr!("stage.card.keep_in_a_new_tab")} aria-label={tr!("stage.card.keep_in_a_new_tab")}
 			on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
 			on:click={move |app: &mut Tern, _| tab(app)}><i:tabs-h/></button>
 	)
 	.root;
 	ui.insert_before(header, button, close);
 	ui!(ui, root =>
-		<footer class="tn-gl-foot">"Click outside or press"<Kbd key="esc"/>"to close · drag the header to keep it"</footer>
+		<footer class="tn-gl-foot">{tr!("stage.card.click_outside_or_press")}<Kbd key="esc"/>{tr!("stage.card.to_close_drag_the_header_to_keep")}</footer>
 	);
 }
 

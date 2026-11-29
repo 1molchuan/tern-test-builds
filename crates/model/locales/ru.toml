@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Сбросить вид"
+reset_view_hint = "Сбросить вид  Двойной щелчок"
+model = "3D-модель"
+points = "{count, plural, one {# точка} few {# точки} many {# точек} other {# точки}}"
+lines = "{count, plural, one {# линия} few {# линии} many {# линий} other {# линии}}"
+triangles = "{count, plural, one {# треугольник} few {# треугольника} many {# треугольников} other {# треугольника}}"
+
+[navigation]
+examine = "Осмотр"
+walk = "Ходьба"
+fly = "Полёт"
+none = "Нет"
+
+[texture]
+unrecognized_image = "формат изображения не поддерживается"

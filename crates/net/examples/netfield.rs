@@ -77,12 +77,16 @@ use tokio::{
 };
 use url::Url;
 
+use stencil_i18n::tr;
+
 use crate::support::{BENCH, ECHO, mbit, measure, ms, percentile};
 
-/// How to call it.
+#[path = "support/i18n.rs"]
+mod i18n;
+
+/// The command synopsis, quoted literally.
 const USAGE: &str =
-	"usage:
-  netfield id --key-dir DIR
+	"  netfield id --key-dir DIR
   netfield serve --key-dir DIR --listen ADDR [--relay URL [--relay-ca \
 	 FILE]] [--idle SECS]
       [--direct none] [--name MARK]
@@ -106,14 +110,7 @@ const USAGE: &str =
 	 [--name ROW]
   netfield soak --key-dir DIR --listen ADDR --peers FILE --duration SECS --metrics \
 	 FILE
-      [--alpns N] [--rate BYTES_PER_S] [--blob-every SECS] [--blob-bytes N] [--name HOST]
-A \
-	 WAY is `udp:HOST:PORT` or `relay` (the retired `iroh:...` reads as `relay`). A client dialing
-`relay` \
-	 without `--relay` uses Stencil's relay; `--relay-ca` pins a DER or PEM certificate in
-place of the \
-	 OS trust store; an `http://` relay URL (a test relay) gets a plain link.
-`--name` marks a process for the runbook (which kills by it) and names a row's output lines.";
+      [--alpns N] [--rate BYTES_PER_S] [--blob-every SECS] [--blob-bytes N] [--name HOST]";
 
 /// The paths `--expect-path` takes ([`stencil_net::PathKind`]'s text).
 const PATHS: [&str; 2] = ["direct", "relayed"];
@@ -339,31 +336,31 @@ enum Error {
 	#[error("{0}")]
 	Usage(String),
 	/// The node key cannot be made or loaded.
-	#[error("cannot make or load the node key")]
+	#[error("{}", tr!("cli.key"))]
 	Key(#[source] io::Error),
 	/// The node cannot bind.
-	#[error("cannot bind the node")]
+	#[error("{}", tr!("cli.bind"))]
 	Bind(#[source] io::Error),
 	/// A protocol cannot be claimed.
-	#[error("cannot serve a protocol")]
+	#[error("{}", tr!("cli.field.listen"))]
 	Listen(#[source] ListenError),
 	/// The server cannot be reached.
-	#[error("cannot connect to the server")]
+	#[error("{}", tr!("cli.connect"))]
 	Connect(#[source] NetError),
 	/// A stream cannot be opened.
-	#[error("cannot open a stream")]
+	#[error("{}", tr!("cli.stream"))]
 	Stream(#[source] ConnectionError),
 	/// A measurement task panicked (an echo or the sink failed).
-	#[error("a measurement failed")]
+	#[error("{}", tr!("cli.field.task"))]
 	Task(#[source] tokio::task::JoinError),
 	/// A host name did not resolve.
-	#[error("cannot resolve {0}")]
+	#[error("{}", tr!("way.resolve", host = .0))]
 	Resolve(String, #[source] io::Error),
 	/// The UDP relay cannot bind.
-	#[error("cannot start the UDP relay")]
+	#[error("{}", tr!("cli.field.relay"))]
 	Relay(#[source] io::Error),
 	/// A certificate file cannot be read or written.
-	#[error("cannot read or write the certificate {}", .path.display())]
+	#[error("{}", tr!("cli.field.cert_file", path = .path.display().to_string()))]
 	CertFile {
 		/// The file (or its directory).
 		path:  PathBuf,
@@ -372,7 +369,7 @@ enum Error {
 		error: io::Error,
 	},
 	/// A PEM certificate file holds no certificate.
-	#[error("no certificate in {}", .path.display())]
+	#[error("{}", tr!("cli.field.cert_pem", path = .path.display().to_string()))]
 	CertPem {
 		/// The file.
 		path:  PathBuf,
@@ -381,16 +378,16 @@ enum Error {
 		error: rustls::pki_types::pem::Error,
 	},
 	/// The proxy cannot bind.
-	#[error("cannot bind the proxy")]
+	#[error("{}", tr!("cli.field.proxy_bind"))]
 	ProxyBind(#[source] io::Error),
 	/// A maintained link did not come up.
-	#[error("the link did not come up within {0:?}")]
+	#[error("{}", tr!("cli.field.link_down", duration = format!("{:?}", .0)))]
 	LinkDown(Duration),
 	/// A live link heard nothing.
-	#[error("nothing heard on the link within {0:?}")]
+	#[error("{}", tr!("cli.field.silent", duration = format!("{:?}", .0)))]
 	Silent(Duration),
 	/// The peers file cannot be read.
-	#[error("cannot read the peers file {}", .path.display())]
+	#[error("{}", tr!("cli.field.peers_file", path = .path.display().to_string()))]
 	PeersFile {
 		/// The file.
 		path:  PathBuf,
@@ -409,10 +406,10 @@ enum Error {
 		reason: String,
 	},
 	/// The metrics file cannot be written.
-	#[error("cannot write the metrics file")]
+	#[error("{}", tr!("cli.field.metrics"))]
 	Metrics(#[source] io::Error),
 	/// Standard output cannot be written.
-	#[error("cannot write to standard output")]
+	#[error("{}", tr!("cli.field.stdout"))]
 	Stdout(#[source] io::Error),
 }
 
@@ -462,7 +459,7 @@ impl<'a> Flags<'a> {
 		let mut args = args.iter();
 		while let Some(flag) = args.next() {
 			if !flag.starts_with("--") {
-				return Err(Error::Usage(format!("unexpected {flag}")));
+				return Err(Error::Usage(tr!("cli.unexpected", flag = flag)));
 			}
 			if SWITCHES.contains(&flag.as_str()) {
 				flags.insert(flag.as_str(), "true");
@@ -470,7 +467,7 @@ impl<'a> Flags<'a> {
 			}
 			let value = args
 				.next()
-				.ok_or_else(|| Error::Usage(format!("{flag} needs a value")))?;
+				.ok_or_else(|| Error::Usage(tr!("cli.needs_value", flag = flag)))?;
 			flags.insert(flag.as_str(), value.as_str());
 		}
 		Ok(Self(flags))
@@ -486,8 +483,15 @@ impl<'a> Flags<'a> {
 			.remove(flag)
 			.map(|value| {
 				value
-					.parse()
-					.map_err(|error| Error::Usage(format!("{flag} {value}: {error}")))
+					.parse::<T>()
+					.map_err(|error| {
+						Error::Usage(tr!(
+							"cli.invalid_value",
+							flag = flag,
+							value = value,
+							error = error.to_string(),
+						))
+					})
 			})
 			.transpose()
 	}
@@ -499,7 +503,7 @@ impl<'a> Flags<'a> {
 	{
 		self
 			.take(flag)?
-			.ok_or_else(|| Error::Usage(format!("{command} needs {flag}")))
+			.ok_or_else(|| Error::Usage(tr!("cli.required", command = command, flag = flag)))
 	}
 
 	/// `flag`'s value in seconds (fractions allowed), if given.
@@ -508,7 +512,7 @@ impl<'a> Flags<'a> {
 			.take::<f64>(flag)?
 			.map(|secs| {
 				Duration::try_from_secs_f64(secs)
-					.map_err(|error| Error::Usage(format!("{flag} {secs}: {error}")))
+					.map_err(|error| Error::Usage(tr!("cli.invalid_value", flag = flag, value = secs, error = error.to_string())))
 			})
 			.transpose()
 	}
@@ -517,7 +521,7 @@ impl<'a> Flags<'a> {
 	fn need_secs(&mut self, flag: &str, command: &str) -> Result<Duration, Error> {
 		self
 			.secs(flag)?
-			.ok_or_else(|| Error::Usage(format!("{command} needs {flag}")))
+			.ok_or_else(|| Error::Usage(tr!("cli.required", command = command, flag = flag)))
 	}
 
 	/// `--relay` and `--relay-ca`, if given.
@@ -526,7 +530,7 @@ impl<'a> Flags<'a> {
 		let ca = self.take::<PathBuf>("--relay-ca")?;
 		match (url, ca) {
 			(Some(url), ca) => Ok(Some(RelayFlags { url, ca })),
-			(None, Some(_)) => Err(Error::Usage("--relay-ca needs --relay".into())),
+			(None, Some(_)) => Err(Error::Usage(tr!("cli.required", command = "--relay-ca", flag = "--relay"))),
 			(None, None) => Ok(None),
 		}
 	}
@@ -546,7 +550,7 @@ impl<'a> Flags<'a> {
 	/// Fails on a flag nothing took.
 	fn finish(self) -> Result<(), Error> {
 		match self.0.keys().next() {
-			Some(flag) => Err(Error::Usage(format!("unknown flag {flag}"))),
+			Some(flag) => Err(Error::Usage(tr!("cli.unknown_flag", flag = *flag))),
 			None => Ok(()),
 		}
 	}
@@ -556,7 +560,7 @@ impl<'a> Flags<'a> {
 fn parse(args: &[String]) -> Result<Command, Error> {
 	let (command, rest) = args
 		.split_first()
-		.ok_or_else(|| Error::Usage("no command".into()))?;
+		.ok_or_else(|| Error::Usage(tr!("cli.no_command").into_owned()))?;
 	let mut flags = Flags::new(rest)?;
 	let command = match command.as_str() {
 		"id" => Command::Id { key_dir: flags.need("--key-dir", "id")? },
@@ -570,7 +574,7 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 					None => false,
 					Some("none") => true,
 					Some(other) => {
-						return Err(Error::Usage(format!("--direct {other}: only `none`")));
+						return Err(Error::Usage(tr!("cli.field.only_none", flag = "--direct", value = other, none = "`none`")));
 					},
 				},
 			};
@@ -591,20 +595,17 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 				row:            flags.row("connect")?,
 			};
 			if connect.samples == 0 {
-				return Err(Error::Usage("--samples must be at least 1".into()));
+				return Err(Error::Usage(tr!("cli.minimum_one", flag = "--samples")));
 			}
 			if let Some(path) = &connect.expect_path
 				&& !PATHS.contains(&path.as_str())
 			{
-				return Err(Error::Usage(format!("--expect-path is one of {}", PATHS.join(", "))));
+				return Err(Error::Usage(tr!("cli.one_of", flag = "--expect-path", choices = PATHS.join(", "))));
 			}
 			if let Some(network) = &connect.expect_network
 				&& !NETWORKS.contains(&network.as_str())
 			{
-				return Err(Error::Usage(format!(
-					"--expect-network is one of {}",
-					NETWORKS.join(", ")
-				)));
+				return Err(Error::Usage(tr!("cli.one_of", flag = "--expect-network", choices = NETWORKS.join(", "))));
 			}
 			Command::Connect(connect)
 		},
@@ -620,7 +621,7 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 			if let Some(pause_at) = relay.pause_at
 				&& pause_at + relay.pause_for > relay.duration
 			{
-				return Err(Error::Usage("the pause must end before --duration".into()));
+				return Err(Error::Usage(tr!("cli.field.pause", flag = "--duration")));
 			}
 			Command::Relay(relay)
 		},
@@ -654,7 +655,7 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 				.split(',')
 				.map(|way| {
 					way.parse::<Way>()
-						.map_err(|error| Error::Usage(format!("--to {way}: {error}")))
+						.map_err(|error| Error::Usage(tr!("cli.invalid_value", flag = "--to", value = way, error = error.to_string())))
 				})
 				.collect::<Result<Vec<_>, _>>()?;
 			Command::Roam(Roam {
@@ -683,28 +684,42 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 				name:       flags.row("node")?,
 			};
 			if !(1..=SOAK_ALPNS.len()).contains(&soak.alpns) {
-				return Err(Error::Usage(format!("--alpns is 1 to {}", SOAK_ALPNS.len())));
+				return Err(Error::Usage(tr!("cli.field.alpns", flag = "--alpns", maximum = SOAK_ALPNS.len())));
 			}
 			if soak.blob_bytes > MAX_FRAME || soak.rate / 10 > MAX_FRAME as u64 {
-				return Err(Error::Usage(format!("a frame is at most {MAX_FRAME} bytes")));
+				return Err(Error::Usage(tr!("cli.field.frame_limit", size = MAX_FRAME)));
 			}
 			if soak.blob_every.is_zero() {
-				return Err(Error::Usage("--blob-every must be more than 0".into()));
+				return Err(Error::Usage(tr!("cli.field.blob_interval", flag = "--blob-every")));
 			}
 			Command::Soak(soak)
 		},
-		other => return Err(Error::Usage(format!("unknown command {other}"))),
+		other => return Err(Error::Usage(tr!("cli.unknown_command", command = other))),
 	};
 	flags.finish()?;
 	Ok(command)
 }
 
 fn main() -> ExitCode {
+	i18n::use_system_locale();
 	let args: Vec<String> = std::env::args().skip(1).collect();
 	let command = match parse(&args) {
 		Ok(command) => command,
 		Err(error) => {
-			eprintln!("netfield: {error}\n{USAGE}");
+			eprintln!("netfield: {error}\n{}\n{USAGE}", tr!("cli.usage"));
+			eprintln!(
+				"{}",
+				tr!(
+					"cli.field_help",
+					udp = "`udp:HOST:PORT`",
+					relay = "`relay`",
+					iroh = "`iroh:...`",
+					relay_flag = "`--relay`",
+					ca_flag = "`--relay-ca`",
+					http = "`http://`",
+					name_flag = "`--name`",
+				),
+			);
 			return ExitCode::from(2);
 		},
 	};
@@ -714,7 +729,7 @@ fn main() -> ExitCode {
 	{
 		Ok(runtime) => runtime,
 		Err(error) => {
-			eprintln!("netfield: cannot start a runtime: {error}");
+			eprintln!("netfield: {}", tr!("cli.runtime", error = error.to_string()));
 			return ExitCode::FAILURE;
 		},
 	};
@@ -749,12 +764,12 @@ fn report(error: &Error) {
 	eprintln!("netfield: {error}");
 	if let Error::Connect(NetError::Unreachable { tried }) = error {
 		for (way, why) in tried {
-			eprintln!("  tried {way}: {}", chain(why));
+			eprintln!("{}", tr!("cli.field.tried", way = way.to_string(), error = chain(why)));
 		}
 	}
 	let mut cause = std::error::Error::source(error);
 	while let Some(error) = cause {
-		eprintln!("  because: {error}");
+		eprintln!("{}", tr!("cli.cause", error = error.to_string()));
 		cause = error.source();
 	}
 }
@@ -976,7 +991,7 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 	let local = local_for(std::slice::from_ref(&args.to));
 	let book: Arc<dyn PeerBook> = Arc::new(StaticBook::new([(args.id, vec![args.to.clone()])]));
 
-	println!("{} cold connects to {} over {}", args.samples, args.id, args.to);
+	println!("{}", tr!("cli.cold_connects", samples = args.samples, node = args.id.to_string(), way = args.to.to_string()));
 	let mut cold = Vec::with_capacity(args.samples);
 	let mut stages: [Vec<Duration>; 3] = Default::default();
 	for _ in 0..args.samples {
@@ -1004,7 +1019,7 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 		Some(within) => Some(upgrade(&conn, within).await),
 		None => None,
 	};
-	println!("{} echoes on one connection", args.samples);
+	println!("{}", tr!("cli.echoes", samples = args.samples));
 	let mut echoes = Vec::with_capacity(args.samples);
 	for _ in 0..args.samples {
 		let conn = conn.clone();
@@ -1015,7 +1030,7 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 		echoes.push(took);
 	}
 	let rtt = conn.rtt().unwrap_or_default();
-	println!("{} bytes over one stream, for at most {THROUGHPUT_LIMIT:?}", args.bytes);
+	println!("{}", tr!("cli.field.send_bytes", bytes = args.bytes, limit = format!("{THROUGHPUT_LIMIT:?}")));
 	let stream = conn.open_stream().await.map_err(Error::Stream)?;
 	let sink = support::sink(stream.send, stream.recv, args.bytes, Some(THROUGHPUT_LIMIT));
 	let (sent, took) = tokio::spawn(sink).await.map_err(Error::Task)?;
@@ -1310,7 +1325,7 @@ async fn resolve(way: &Way) -> Result<SocketAddr, Error> {
 		.await
 		.map_err(unresolved)?
 		.next()
-		.ok_or_else(|| unresolved(io::Error::new(io::ErrorKind::NotFound, "no address")))
+		.ok_or_else(|| unresolved(io::Error::new(io::ErrorKind::NotFound, tr!("way.no_address").into_owned())))
 }
 
 /// The outage, measured on the client: a link to the server through an
@@ -1975,12 +1990,12 @@ fn read_peers(path: &Path) -> Result<Vec<(NodeId, Vec<Way>)>, Error> {
 			})
 			.collect::<Result<Vec<_>, _>>()?;
 		if ways.is_empty() {
-			return Err(bad(format!("no way to {id}")));
+			return Err(bad(tr!("cli.field.peer_no_way", node = id.to_string())));
 		}
 		peers.push((id, ways));
 	}
 	if peers.is_empty() {
-		return Err(Error::Peers { path: path.to_owned(), line: 0, reason: "no peers".into() });
+		return Err(Error::Peers { path: path.to_owned(), line: 0, reason: tr!("cli.field.no_peers").into_owned() });
 	}
 	Ok(peers)
 }

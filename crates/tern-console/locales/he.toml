@@ -1,0 +1,5 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} הוא המפעיל של מסוף Windows עבור {app} ({executable}); כאן יש להפעיל את {command} ישירות"
+

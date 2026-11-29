@@ -5,6 +5,7 @@
 //! alphabet ([`Shortcut::pressed`]).
 
 use std::{
+	borrow::Cow,
 	fmt::{self, Write as _},
 	str::FromStr,
 };
@@ -72,11 +73,11 @@ const PHYSICAL: [(&str, Code, char); 48] = [
 	("backquote", Code::Backquote, '`'),
 ];
 
-/// Keys outside the main block: name, other accepted names, code, keycap.
+/// Keys outside the main block: name, other accepted names, code and keycap.
 /// Apple's Help key, which sat where a PC's Insert key does, reports
 /// Insert's code.
-const EDITING: [(&str, &[&str], Code, &str); 1] =
-	[("insert", &["ins", "help"], Code::Insert, "Ins")];
+const EDITING: [(&str, &[&str], Code, Keycap); 1] =
+	[("insert", &["ins", "help"], Code::Insert, Keycap::Localized("shortcut.insert"))];
 
 /// Letters, sliced into keycaps.
 const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -119,22 +120,38 @@ const SYMBOLS: [(char, &str); 33] = [
 	('§', "§"),
 ];
 
+/// A keycap is a fixed symbol or a translated word.
+#[derive(Clone, Copy)]
+enum Keycap {
+	Symbol(&'static str),
+	Localized(&'static str),
+}
+
+impl Keycap {
+	fn label(self) -> Cow<'static, str> {
+		match self {
+			Self::Symbol(glyph) => Cow::Borrowed(glyph),
+			Self::Localized(key) => stencil_i18n::tr!(key),
+		}
+	}
+}
+
 /// Named keys: canonical name, other accepted names, keycap.
-const NAMED: [(Key, &str, &[&str], &str); 14] = [
-	(Key::Enter, "enter", &["return"], "↵"),
-	(Key::Escape, "escape", &["esc"], "⎋"),
-	(Key::Tab, "tab", &[], "⇥"),
-	(Key::Backspace, "backspace", &[], "⌫"),
-	(Key::Delete, "delete", &["del"], "⌦"),
-	(Key::Left, "left", &["arrow_left"], "←"),
-	(Key::Right, "right", &["arrow_right"], "→"),
-	(Key::Up, "up", &["arrow_up"], "↑"),
-	(Key::Down, "down", &["arrow_down"], "↓"),
-	(Key::Home, "home", &[], "↖"),
-	(Key::End, "end", &[], "↘"),
-	(Key::PageUp, "page_up", &["pageup"], "⇞"),
-	(Key::PageDown, "page_down", &["pagedown"], "⇟"),
-	(Key::Space, "space", &[], "Space"),
+const NAMED: [(Key, &str, &[&str], Keycap); 14] = [
+	(Key::Enter, "enter", &["return"], Keycap::Symbol("↵")),
+	(Key::Escape, "escape", &["esc"], Keycap::Symbol("⎋")),
+	(Key::Tab, "tab", &[], Keycap::Symbol("⇥")),
+	(Key::Backspace, "backspace", &[], Keycap::Symbol("⌫")),
+	(Key::Delete, "delete", &["del"], Keycap::Symbol("⌦")),
+	(Key::Left, "left", &["arrow_left"], Keycap::Symbol("←")),
+	(Key::Right, "right", &["arrow_right"], Keycap::Symbol("→")),
+	(Key::Up, "up", &["arrow_up"], Keycap::Symbol("↑")),
+	(Key::Down, "down", &["arrow_down"], Keycap::Symbol("↓")),
+	(Key::Home, "home", &[], Keycap::Symbol("↖")),
+	(Key::End, "end", &[], Keycap::Symbol("↘")),
+	(Key::PageUp, "page_up", &["pageup"], Keycap::Symbol("⇞")),
+	(Key::PageDown, "page_down", &["pagedown"], Keycap::Symbol("⇟")),
+	(Key::Space, "space", &[], Keycap::Localized("shortcut.space")),
 ];
 
 /// No modifier held.
@@ -321,9 +338,13 @@ pub enum ShortcutError {
 impl fmt::Display for ShortcutError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::MissingKey => f.write_str("names no key"),
-			Self::UnknownModifier(part) => write!(f, "unknown modifier `{part}`"),
-			Self::UnknownKey(part) => write!(f, "unknown key `{part}`"),
+			Self::MissingKey => f.write_str(&stencil_i18n::tr!("shortcut.missing_key")),
+			Self::UnknownModifier(part) => {
+				f.write_str(&stencil_i18n::tr!("shortcut.unknown_modifier", part = part.as_str()))
+			},
+			Self::UnknownKey(part) => {
+				f.write_str(&stencil_i18n::tr!("shortcut.unknown_key", part = part.as_str()))
+			},
 		}
 	}
 }
@@ -386,14 +407,14 @@ impl Shortcut {
 	/// The chord as keycaps in macOS order (`["⌃", "⇧", "T"]`); a physical
 	/// key shows its US keycap. A character no keycap is known for shows as
 	/// `?`.
-	pub fn caps(&self) -> Vec<&'static str> {
+	pub fn caps(&self) -> Vec<Cow<'static, str>> {
 		let m = self.mods;
-		let mut caps: Vec<&'static str> =
+		let mut caps: Vec<_> =
 			[(m.secondary, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.primary, "⌘")]
 				.into_iter()
-				.filter_map(|(held, glyph)| held.then_some(glyph))
+				.filter_map(|(held, glyph)| held.then_some(Cow::Borrowed(glyph)))
 				.collect();
-		caps.push(keycap(self.key).unwrap_or("?"));
+		caps.push(keycap(self.key).unwrap_or(Keycap::Symbol("?")).label());
 		caps
 	}
 
@@ -453,16 +474,16 @@ fn snake(code: Code) -> impl Iterator<Item = char> {
 }
 
 /// The keycap of `key`, when it has one.
-fn keycap(key: Key) -> Option<&'static str> {
+fn keycap(key: Key) -> Option<Keycap> {
 	let slice = |set: &'static str, c: char| {
 		let upper = c.to_ascii_uppercase();
-		set.find(upper).map(|i| &set[i..i + upper.len_utf8()])
+		set.find(upper).map(|i| Keycap::Symbol(&set[i..i + upper.len_utf8()]))
 	};
 	match key {
 		Key::Char(c) if c.is_ascii_alphabetic() => slice(LETTERS, c),
 		Key::Char(c) if c.is_ascii_digit() => slice(DIGITS, c),
-		Key::Char(c) => SYMBOLS.iter().find(|&&(s, _)| s == c).map(|&(_, cap)| cap),
-		Key::F(n) => FUNCTION_CAPS.get(usize::from(n).checked_sub(1)?).copied(),
+		Key::Char(c) => SYMBOLS.iter().find(|&&(s, _)| s == c).map(|&(_, cap)| Keycap::Symbol(cap)),
+		Key::F(n) => FUNCTION_CAPS.get(usize::from(n).checked_sub(1)?).map(|&cap| Keycap::Symbol(cap)),
 		Key::Other(code) => PHYSICAL
 			.iter()
 			.find(|&&(_, at, _)| at == code)
@@ -473,7 +494,7 @@ fn keycap(key: Key) -> Option<&'static str> {
 					.find(|&&(.., at, _)| at == code)
 					.map(|&(.., cap)| cap)
 			})
-			.or_else(|| modifier_key(code).map(|(.., cap)| cap)),
+			.or_else(|| modifier_key(code).map(|(.., cap)| Keycap::Symbol(cap))),
 		named => NAMED
 			.iter()
 			.find(|&&(k, ..)| k == named)

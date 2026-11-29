@@ -1,0 +1,24 @@
+[fs]
+junction_absolute = "o destino da junção é um caminho absoluto"
+junction_long = "o destino da junção é demasiado longo"
+link_not_followed = "link não seguido"
+
+[process]
+not_found = "processo inexistente"
+permission = "não permitido"
+pid_range = "pid fora do intervalo"
+windows_signal = "sinal não compatível com o Windows"
+
+[trash]
+android_unsupported = "o Android não tem lixeira"
+canceled = "{path}: operação cancelada"
+cannot_trash = "não foi possível mover {path} para a lixeira"
+foreign_directory = "{path} não é a pasta da lixeira deste utilizador"
+name_exhausted = "nenhum nome disponível em {path}"
+no_trash = "não há lixeira para {path}"
+not_file_path = "não é um caminho de ficheiro: {path}"
+not_run = "não executado"
+nul = "o caminho contém um byte NUL"
+occupied = "{path} já existe"
+permanent = "eliminado permanentemente: não caberia na Reciclagem, pelo que não pode ser restaurado"
+unknown_location = "{path}: a Reciclagem não informou para onde o item foi movido"

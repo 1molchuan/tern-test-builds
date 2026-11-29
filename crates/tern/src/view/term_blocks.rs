@@ -13,6 +13,7 @@
 //! A long press on a commit's SHA in a git lens block ([`sha_menu`]) opens a
 //! menu with Open in Git ([`open_commit_in_git`]) and Copy SHA.
 
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_termview::Control;
 use stencil_tern_icons::Icon;
@@ -56,10 +57,10 @@ pub fn sha_menu(app: &mut Tern, pane: u64, x: f32, y: f32) -> bool {
 	touch::haptic(app, Haptic::Medium);
 	let open = sha.clone();
 	let items = vec![
-		MenuItem::new("Open in Git")
+		MenuItem::new(tr!("stage.term_blocks.open_in_git"))
 			.lead(Icon::Branch)
 			.on_click(move |app: &mut Tern| open_commit_in_git(app, pane, &open)),
-		MenuItem::new("Copy SHA")
+		MenuItem::new(tr!("stage.term_blocks.copy_sha"))
 			.lead(Icon::Hash)
 			.on_click(move |app: &mut Tern| {
 				app.ui.copy(sha.clone());

@@ -39,6 +39,7 @@
 //! mark as a pip on its corner. A mark that changes on a mounted icon
 //! ([`remark`]) eases in; icons mounted again show theirs at rest.
 
+use stencil_i18n::tr;
 use stencil_term::status::{Records, State};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -120,13 +121,13 @@ impl Mark {
 	}
 
 	/// Its words, as an accessible name adds them.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Waiting => "waiting for you",
-			Self::Failed => "failed",
-			Self::Working => "working",
-			Self::Done => "finished",
-			Self::Bell => "rang the bell",
+			Self::Waiting => tr!("stage.deck.waiting_for_you"),
+			Self::Failed => tr!("stage.deck.failed"),
+			Self::Working => tr!("stage.deck.working"),
+			Self::Done => tr!("stage.deck.finished"),
+			Self::Bell => tr!("stage.deck.rang_the_bell"),
 		}
 	}
 }
@@ -271,7 +272,7 @@ pub fn spoken(cards: &[Card]) -> String {
 		.iter()
 		.filter_map(|c| c.mark)
 		.min()
-		.map_or_default(|mark| format!(" · {}", mark.label()))
+		.map_or_default(|mark| tr!("stage.deck.mark_suffix", mark = mark.label()))
 }
 
 /// The class of a card `depth` cards back.

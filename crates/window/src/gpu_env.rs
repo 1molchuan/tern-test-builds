@@ -3,15 +3,29 @@
 //! `STENCIL_GPU_SPLIT` works around drivers that draw wrong. The runtime
 //! hands `stencil-gfx` what these say ([`GpuOptions`]).
 
+use std::fmt;
+
 use stencil_ui::gfx::{GpuChoice, GpuOptions};
 
 /// A GPU environment variable the runtime cannot read.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum GpuEnvError {
 	/// `STENCIL_GPU` names no known adapter preference.
-	#[error("STENCIL_GPU={0:?}: expected `high-performance`, `low-power` or `cpu`")]
 	Preference(String),
 }
+
+impl fmt::Display for GpuEnvError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Preference(value) => f.write_str(&stencil_i18n::tr!(
+				"gpu.preference",
+				value = format!("{value:?}"),
+			)),
+		}
+	}
+}
+
+impl std::error::Error for GpuEnvError {}
 
 /// The options a device opens with ([`stencil_ui::gfx::Gpu::with_options`]).
 ///

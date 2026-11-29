@@ -1,0 +1,13 @@
+[error]
+render = "не вдалося відтворити діаграму mermaid: {reason}"
+no_diagram = "у джерелі немає діаграми mermaid"
+xml = "SVG діаграми некоректно сформовано: {reason}"
+view_box = "у SVG діаграми немає придатного атрибута {attribute}"
+svg = "{library} відхилила SVG діаграми: {reason}"
+raster_size = "не вдалося виділити пам’ять для растра {width}x{height}"
+
+[example]
+unnamed_fixture = "тестові дані без назви"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "Не вдалося відтворити діаграм: {count}"

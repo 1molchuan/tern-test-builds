@@ -73,7 +73,7 @@ pub fn in_bands<J: Send>(
 		for (job, slot) in rest.into_iter().zip(&mut results) {
 			scope.spawn(move |_| {
 				*slot = catch_unwind(AssertUnwindSafe(|| band(job)))
-					.unwrap_or_else(|_| Err(malformed("JPEG band panicked")));
+					.unwrap_or_else(|_| Err(malformed(stencil_i18n::tr!("error.jpeg_band_panicked"))));
 			});
 		}
 		first = band(head);
@@ -133,16 +133,16 @@ fn reduced(
 	let mut walk = Walk::new(bytes)?;
 	let first = walk
 		.next_scan()?
-		.ok_or_else(|| malformed("JPEG without a scan"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.jpeg_without_a_scan")))?;
 	let frame = walk
 		.frame
 		.clone()
-		.ok_or_else(|| malformed("JPEG without a frame header"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.jpeg_without_a_frame_header")))?;
 	if !matches!(frame.marker, 0xc0..=0xc2) || frame.precision != 8 {
 		return Ok(None);
 	}
 	if frame.width == 0 || frame.height == 0 {
-		return Err(malformed("the image has no pixels"));
+		return Err(malformed(stencil_i18n::tr!("error.the_image_has_no_pixels")));
 	}
 	if !limits.allow(frame.width as u32, frame.height as u32) {
 		return Err(Error::TooLarge);
@@ -432,7 +432,7 @@ impl<'a> Walk<'a> {
 	/// A walk over `bytes`, which must start with `SOI`.
 	fn new(bytes: &'a [u8]) -> Result<Self, Error> {
 		if !bytes.starts_with(&[0xff, 0xd8]) {
-			return Err(malformed("not a JPEG"));
+			return Err(malformed(stencil_i18n::tr!("error.not_a_jpeg")));
 		}
 		Ok(Self {
 			bytes,
@@ -485,10 +485,10 @@ impl<'a> Walk<'a> {
 				.and_then(<[u8]>::first_chunk)
 				.map(|&b| usize::from(u16::from_be_bytes(b)))
 				.filter(|&len| len >= 2)
-				.ok_or_else(|| malformed("truncated JPEG segment"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_jpeg_segment")))?;
 			let seg = bytes
 				.get(self.at + 2..self.at + len)
-				.ok_or_else(|| malformed("truncated JPEG segment"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_jpeg_segment")))?;
 			self.at += len;
 			if !self.scanned && marker != 0xda {
 				self.segments.push((marker, start..self.at));
@@ -497,7 +497,7 @@ impl<'a> Walk<'a> {
 				0xc4 => self.dht(seg)?,
 				0xdb => self.dqt(seg)?,
 				0xdd => {
-					let b = seg.first_chunk().ok_or_else(|| malformed("short DRI"))?;
+					let b = seg.first_chunk().ok_or_else(|| malformed(stencil_i18n::tr!("error.short_dri")))?;
 					self.restart = usize::from(u16::from_be_bytes(*b));
 				},
 				0xc0..=0xcf if self.frame.is_none() => self.frame = Some(sof(marker, seg)?),
@@ -518,11 +518,11 @@ impl<'a> Walk<'a> {
 		while let Some((&pt, rest)) = seg.split_first() {
 			let (wide, t) = (pt >> 4 != 0, usize::from(pt & 15));
 			let size = if wide { 128 } else { 64 };
-			let values = rest.get(..size).ok_or_else(|| malformed("short DQT"))?;
+			let values = rest.get(..size).ok_or_else(|| malformed(stencil_i18n::tr!("error.short_dqt")))?;
 			let table = self
 				.qt
 				.get_mut(t)
-				.ok_or_else(|| malformed("bad DQT table"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.bad_dqt_table")))?;
 			for (k, &nat) in ZIGZAG.iter().enumerate() {
 				table[usize::from(nat)] = if wide {
 					u16::from_be_bytes([values[2 * k], values[2 * k + 1]])
@@ -538,17 +538,17 @@ impl<'a> Walk<'a> {
 	/// Huffman tables.
 	fn dht(&mut self, mut seg: &[u8]) -> Result<(), Error> {
 		while let Some((&tc, rest)) = seg.split_first() {
-			let counts: &[u8; 16] = rest.first_chunk().ok_or_else(|| malformed("short DHT"))?;
+			let counts: &[u8; 16] = rest.first_chunk().ok_or_else(|| malformed(stencil_i18n::tr!("error.short_dht")))?;
 			let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
 			let symbols = rest
 				.get(16..16 + total)
-				.ok_or_else(|| malformed("short DHT"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.short_dht")))?;
 			let table = Some(Box::new(Huff::new(counts, symbols)?));
 			let slot = match tc >> 4 {
 				0 => self.dc.get_mut(usize::from(tc & 15)),
 				_ => self.ac.get_mut(usize::from(tc & 15)),
 			};
-			*slot.ok_or_else(|| malformed("bad DHT table"))? = table;
+			*slot.ok_or_else(|| malformed(stencil_i18n::tr!("error.bad_dht_table")))? = table;
 			seg = &rest[16 + total..];
 		}
 		Ok(())
@@ -559,8 +559,8 @@ impl<'a> Walk<'a> {
 		let frame = self
 			.frame
 			.as_ref()
-			.ok_or_else(|| malformed("scan before the frame header"))?;
-		let bad = || malformed("bad JPEG scan header");
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.scan_before_the_frame_header")))?;
+		let bad = || malformed(stencil_i18n::tr!("error.bad_jpeg_scan_header"));
 		let n = usize::from(*seg.first().ok_or_else(bad)?);
 		if n == 0 || n > 4 || seg.len() < 1 + 2 * n + 3 {
 			return Err(bad());
@@ -591,7 +591,7 @@ impl<'a> Walk<'a> {
 
 /// A frame header.
 fn sof(marker: u8, seg: &[u8]) -> Result<Frame, Error> {
-	let bad = || malformed("bad JPEG frame header");
+	let bad = || malformed(stencil_i18n::tr!("error.bad_jpeg_frame_header"));
 	let &[precision, h0, h1, w0, w1, n] = seg.get(..6).ok_or_else(bad)? else {
 		return Err(bad());
 	};
@@ -729,7 +729,7 @@ impl Huff {
 			values:  [0; 256],
 		};
 		if symbols.len() > 256 {
-			return Err(malformed("bad Huffman table"));
+			return Err(malformed(stencil_i18n::tr!("error.bad_huffman_table")));
 		}
 		h.values[..symbols.len()].copy_from_slice(symbols);
 		let (mut code, mut k) = (0i32, 0usize);
@@ -738,7 +738,7 @@ impl Huff {
 			h.offset[len] = k as i32 - code;
 			for _ in 0..n {
 				if code >= 1 << len {
-					return Err(malformed("bad Huffman table"));
+					return Err(malformed(stencil_i18n::tr!("error.bad_huffman_table")));
 				}
 				if len <= FAST as usize {
 					let shift = FAST as usize - len;
@@ -876,10 +876,10 @@ impl<'a> Bits<'a> {
 					.values
 					.get((h.offset[len] + c) as usize)
 					.copied()
-					.ok_or_else(|| malformed("bad Huffman code"));
+					.ok_or_else(|| malformed(stencil_i18n::tr!("error.bad_huffman_code")));
 			}
 		}
-		Err(malformed("bad Huffman code"))
+		Err(malformed(stencil_i18n::tr!("error.bad_huffman_code")))
 	}
 
 	/// Skips to just past the next restart marker and clears the buffer.
@@ -1030,10 +1030,10 @@ fn sequential(
 				let p = &planes[c];
 				let dc = walk.dc[td]
 					.as_deref()
-					.ok_or_else(|| malformed("missing DC table"))?;
+					.ok_or_else(|| malformed(stencil_i18n::tr!("error.missing_dc_table")))?;
 				let ac = walk.ac[ta]
 					.as_deref()
-					.ok_or_else(|| malformed("missing AC table"))?;
+					.ok_or_else(|| malformed(stencil_i18n::tr!("error.missing_ac_table")))?;
 				let mut keep = [64u8; 64];
 				let mut last = 0;
 				for (k, &nat) in ZIGZAG.iter().enumerate() {
@@ -1064,7 +1064,7 @@ fn sequential(
 		for &(c, _, bv) in &layout.units {
 			let p = by_comp[c]
 				.take()
-				.ok_or_else(|| malformed("bad JPEG scan header"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.bad_jpeg_scan_header")))?;
 			let row = bv * p.ny * p.stride;
 			let mut rest = p.pixels.as_mut_slice();
 			for (cut, band) in cuts.iter_mut().zip(&bands) {
@@ -1144,7 +1144,7 @@ fn block(
 	bits.ensure();
 	let size = u32::from(bits.symbol(u.dc)?);
 	if size > 16 {
-		return Err(malformed("bad DC coefficient"));
+		return Err(malformed(stencil_i18n::tr!("error.bad_dc_coefficient")));
 	}
 	*pred = pred.wrapping_add(bits.receive(size));
 	coef[0] = pred.wrapping_mul(i32::from(u.q[0]));
@@ -1309,7 +1309,7 @@ fn dc_scan(walk: &Walk<'_>, frame: &Frame, s: &Scan, dcs: &mut [Vec<i32>]) -> Re
 		.map(|&(_, td, _)| walk.dc[td].as_deref())
 		.collect::<Option<Vec<&Huff>>>();
 	if s.ah == 0 && tables.is_none() {
-		return Err(malformed("missing DC table"));
+		return Err(malformed(stencil_i18n::tr!("error.missing_dc_table")));
 	}
 	let mut done = 0usize;
 	for row in 0..layout.rows {
@@ -1329,10 +1329,10 @@ fn dc_scan(walk: &Walk<'_>, frame: &Frame, s: &Scan, dcs: &mut [Vec<i32>]) -> Re
 							let table = tables
 								.as_ref()
 								.map(|t| t[i])
-								.ok_or_else(|| malformed("missing DC table"))?;
+								.ok_or_else(|| malformed(stencil_i18n::tr!("error.missing_dc_table")))?;
 							let size = u32::from(bits.symbol(table)?);
 							if size > 16 {
-								return Err(malformed("bad DC coefficient"));
+								return Err(malformed(stencil_i18n::tr!("error.bad_dc_coefficient")));
 							}
 							preds[i] = preds[i].wrapping_add(bits.receive(size));
 							preds[i].wrapping_shl(u32::from(s.al))

@@ -95,13 +95,16 @@ impl App {
 				.filter(|(_, s)| choices(s).len() > 1)
 				.and_then(|(_, s)| current_name(s)),
 		};
-		let label = self
-			.transcript
-			.working()
-			.unwrap_or(match &self.prompts.turn {
-				Some(turn) if turn.stopping => "Stopping…",
-				_ => "Working",
-			});
+		let label = self.transcript.working().map_or_else(
+			|| {
+				if self.prompts.turn.as_ref().is_some_and(|turn| turn.stopping) {
+					stencil_i18n::tr!("app_render.stopping")
+				} else {
+					stencil_i18n::tr!("app_render.working")
+				}
+			},
+			std::borrow::Cow::Borrowed,
+		);
 		let age = self.prompts.turn.as_mut().map(|turn| {
 			*turn
 				.age
@@ -110,7 +113,7 @@ impl App {
 		let usage = self.transcript.session.usage.as_ref();
 		let readonly =
 			self.agent.client.is_none() || self.sign_in.signed_out || self.agent.install.is_some();
-		let placeholder = format!("Ask {} — / commands · @ files", self.launch.agent.name);
+		let placeholder = stencil_i18n::tr!("app_render.ask_commands_files", agent = self.launch.agent.name.as_str());
 		let ghost = if modal {
 			String::new()
 		} else {
@@ -121,7 +124,7 @@ impl App {
 			placeholder: &placeholder,
 			sendable: self.session.id.is_some() && !readonly,
 			readonly,
-			busy: age.map(|age| dock::Busy { label, age }),
+			busy: age.map(|age| dock::Busy { label: &label, age }),
 			queued: &self.prompts.queue,
 			steering: self
 				.prompts

@@ -17,6 +17,7 @@
 //! Only macOS and Linux keep pages in stores of their choosing
 //! ([`STORES`]); elsewhere the chip stays hidden.
 
+use stencil_i18n::tr;
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
 use stencil_ui::NodeId;
@@ -127,14 +128,14 @@ pub fn menu(app: &mut Tern, id: u64, chip: NodeId) {
 	}
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new("New profile…")
+		MenuItem::new(tr!("stage.webdata.new_profile"))
 			.lead(Icon::Plus)
 			.on_click(move |app: &mut Tern| menus::new_profile(app, id, chip)),
 	);
 	if current != Store::Private {
 		let (profile, label) = (current.profile(), app.session.store_label(&current));
 		items.push(
-			MenuItem::new("Clear website data…")
+			MenuItem::new(tr!("stage.webdata.clear_website_data"))
 				.lead(Icon::Trash)
 				.danger()
 				.on_click(move |app: &mut Tern| ask::clear_web_data(app, profile.clone(), &label)),
@@ -163,8 +164,8 @@ pub fn new_profile(app: &mut Tern, id: u64, input: &str) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Error,
-			"Not a profile name",
-			"Profile names can't hold “:”.",
+			&tr!("stage.webdata.not_a_profile_name"),
+			&tr!("stage.webdata.profile_names_can_t_hold"),
 		);
 		return;
 	};

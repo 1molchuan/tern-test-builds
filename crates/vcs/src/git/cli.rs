@@ -289,9 +289,9 @@ fn spawn_error(cwd: &Path, err: std::io::Error) -> Error {
 		// A deleted cwd also surfaces as spawn ENOENT; only blame the binary
 		// when the working directory actually exists.
 		let message = if cwd.exists() {
-			"git is not installed.".to_owned()
+			stencil_i18n::tr!("git.not_installed").into_owned()
 		} else {
-			format!("working directory does not exist: {}", cwd.display())
+			stencil_i18n::tr!("git.missing_working_directory", path = cwd.to_string_lossy())
 		};
 		return Error::backend("git spawn", message);
 	}

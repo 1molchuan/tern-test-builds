@@ -630,7 +630,7 @@ impl<A: HasUi> ListboxHandle<A> {
 			} else {
 				let el = ui.create(Tag::Div);
 				ui.add_class(el, "ck-empty");
-				ui.append_text(el, "No matches");
+				ui.append_text(el, &stencil_i18n::tr!("search.no_matches"));
 				ui.append(self.root, el);
 			}
 		}

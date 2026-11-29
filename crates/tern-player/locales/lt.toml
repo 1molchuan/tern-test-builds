@@ -1,0 +1,17 @@
+[web]
+no_player = "tern-player: nėra leistuvo, kurį būtų galima paleisti"
+corrupt_keyframe = "sugadintas pagrindinis kadras: {error}"
+
+[render]
+empty_clip = "tuščias klipas"
+bad_header = "antraštė: {error}"
+unsupported_version = "tai ne ompcast v2 klipas"
+bad_size = "netinkamas dydis"
+malformed_event = "įvykis {index}: netinkamas formatas"
+bad_event = "įvykis {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: nežinomas argumentas {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: nėra GPU: {error}"
+time_error = "render: ties {time} ms: {error}"
+result = "{path} ({width}×{height} CSS px, sritis {pane_width}×{pane_height})"

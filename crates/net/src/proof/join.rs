@@ -46,6 +46,8 @@ use serde::{Deserialize, Serialize};
 use stencil_sshkey::{AuthorizedKey, PublicKey};
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use stencil_i18n::tr;
+
 use super::{
 	ProofDomain,
 	ssh::{self, Credential, Reject, transcript},
@@ -149,26 +151,26 @@ pub struct Accepted {
 #[derive(Debug, thiserror::Error)]
 pub enum JoinError {
 	/// The stream failed or ended.
-	#[error("the join stream failed")]
+	#[error("{}", tr!("join.stream"))]
 	Stream(#[source] io::Error),
 	/// The target sent something that is no message of this exchange.
-	#[error("the target sent a malformed message")]
+	#[error("{}", tr!("join.malformed"))]
 	Malformed(#[source] postcard::Error),
 	/// The target answered out of turn (a challenge after a proof, a key
 	/// the hello did not offer).
-	#[error("the target answered out of turn")]
+	#[error("{}", tr!("join.unexpected"))]
 	Unexpected,
 	/// The target refused.
-	#[error("the target refused: {reason}")]
+	#[error("{}", tr!("join.denied", reason = .reason))]
 	Denied {
 		/// What it said.
 		reason: String,
 	},
 	/// The connection has no TLS exporter to sign over.
-	#[error("no TLS exporter on the connection")]
+	#[error("{}", tr!("join.exporter"))]
 	Exporter(#[source] io::Error),
 	/// The key the target chose could not sign (an agent refused).
-	#[error("the key could not sign")]
+	#[error("{}", tr!("join.sign"))]
 	Sign(#[source] io::Error),
 }
 

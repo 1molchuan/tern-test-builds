@@ -11,22 +11,22 @@ pub enum StepError {
 	#[error(transparent)]
 	Replace(#[from] ReplaceError),
 	/// A structure step would overwrite content between its ends.
-	#[error("structure replace would overwrite content")]
+	#[error("{}", stencil_i18n::tr!("step.structure"))]
 	Structure,
 	/// A replace-around step's gap is not a flat range.
-	#[error("gap is not a flat range")]
+	#[error("{}", stencil_i18n::tr!("step.gap_not_flat"))]
 	GapNotFlat,
 	/// A replace-around step's gap content does not fit its slice.
-	#[error("content does not fit in gap")]
+	#[error("{}", stencil_i18n::tr!("step.gap_does_not_fit"))]
 	GapDoesNotFit,
 	/// No node at the step's position.
-	#[error("no node at position {0}")]
+	#[error("{}", stencil_i18n::tr!("step.no_node", position = *.0))]
 	NoNode(usize),
 	/// A block type change needs a textblock type.
-	#[error("{0:?} is not a textblock type")]
+	#[error("{}", stencil_i18n::tr!("step.not_textblock", node = format!("{:?}", .0)))]
 	NotTextblock(NodeType),
 	/// Wrappers that do not nest validly.
-	#[error("wrapper {0:?} does not form valid content of its parent wrapper")]
+	#[error("{}", stencil_i18n::tr!("step.invalid_wrapper", node = format!("{:?}", .0)))]
 	InvalidWrapper(NodeType),
 }
 

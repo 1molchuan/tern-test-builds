@@ -56,6 +56,8 @@
 pub mod catalog;
 pub mod effect;
 pub mod glob;
+#[cfg(native)]
+mod i18n;
 pub mod lens;
 pub mod widget;
 

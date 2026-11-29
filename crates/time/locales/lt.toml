@@ -1,0 +1,18 @@
+[ago.compact]
+now = "dabar"
+minute = "{count} min."
+hour = "{count} val."
+day = "{count} d."
+week = "{count} sav."
+month = "{count} mėn."
+year = "{count} m."
+
+[ago.prose]
+now = "ką tik"
+yesterday = "vakar"
+minute = "{count, plural, one {prieš # minutę} few {prieš # minutes} many {prieš # minutės} other {prieš # minučių}}"
+hour = "{count, plural, one {prieš # valandą} few {prieš # valandas} many {prieš # valandos} other {prieš # valandų}}"
+day = "{count, plural, one {prieš # dieną} few {prieš # dienas} many {prieš # dienos} other {prieš # dienų}}"
+week = "{count, plural, one {prieš # savaitę} few {prieš # savaites} many {prieš # savaitės} other {prieš # savaičių}}"
+month = "{count, plural, one {prieš # mėnesį} few {prieš # mėnesius} many {prieš # mėnesio} other {prieš # mėnesių}}"
+year = "{count, plural, one {prieš # metus} few {prieš # metus} many {prieš # metų} other {prieš # metų}}"

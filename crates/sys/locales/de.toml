@@ -1,0 +1,24 @@
+[fs]
+junction_absolute = "Zielpfad der Junction ist absolut"
+junction_long = "Zielpfad der Junction ist zu lang"
+link_not_followed = "Link wurde nicht verfolgt"
+
+[process]
+not_found = "Prozess nicht gefunden"
+permission = "Nicht zulässig"
+pid_range = "PID außerhalb des zulässigen Bereichs"
+windows_signal = "Signal wird unter Windows nicht unterstützt"
+
+[trash]
+android_unsupported = "Android hat keinen Papierkorb"
+canceled = "{path}: abgebrochen"
+cannot_trash = "{path} kann nicht in den Papierkorb verschoben werden"
+foreign_directory = "{path} ist nicht der Papierkorbordner des aktuellen Benutzers"
+name_exhausted = "Kein freier Name in {path}"
+no_trash = "Kein Papierkorb für {path} verfügbar"
+not_file_path = "Kein Dateipfad: {path}"
+not_run = "nicht ausgeführt"
+nul = "Pfad enthält ein NUL-Byte"
+occupied = "{path} ist bereits vorhanden"
+permanent = "Endgültig gelöscht: Im Papierkorb war nicht genug Platz. Eine Wiederherstellung ist nicht möglich."
+unknown_location = "{path}: Der Papierkorb hat den Ablageort nicht gemeldet"

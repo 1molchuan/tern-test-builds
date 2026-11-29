@@ -116,6 +116,30 @@ pub const THIS_MACHINE_LABEL: &str = if cfg!(target_os = "macos") {
 	"This computer"
 };
 
+/// Localized prose name for this machine mid-sentence ("this Mac", "this PC",
+/// else "this computer").
+pub fn this_machine() -> std::borrow::Cow<'static, str> {
+	if cfg!(target_os = "macos") {
+		stencil_i18n::tr!("core.machine.this_mac")
+	} else if cfg!(windows) {
+		stencil_i18n::tr!("core.machine.this_pc")
+	} else {
+		stencil_i18n::tr!("core.machine.this_computer")
+	}
+}
+
+/// Localized label for this machine starting a sentence or heading ("This Mac",
+/// "This PC", else "This computer").
+pub fn this_machine_label() -> std::borrow::Cow<'static, str> {
+	if cfg!(target_os = "macos") {
+		stencil_i18n::tr!("core.machine.this_mac_label")
+	} else if cfg!(windows) {
+		stencil_i18n::tr!("core.machine.this_pc_label")
+	} else {
+		stencil_i18n::tr!("core.machine.this_computer_label")
+	}
+}
+
 /// Whether host `host`'s programs run on this machine.
 ///
 /// This machine's own,
@@ -208,13 +232,16 @@ impl HostState {
 	/// One calm word or phrase for the state (tooltips, the popover).
 	pub fn describe(&self) -> String {
 		match self {
-			Self::Connecting => String::from("Connecting…"),
-			Self::Resuming => String::from("Resuming…"),
-			Self::Verify(_) => String::from("Waiting for you to verify its key"),
-			Self::Connected => String::from("Connected"),
-			Self::Stalled => String::from("No answer for a few seconds; typing is kept"),
-			Self::Reconnecting { attempt, .. } => format!("Reconnecting (attempt {attempt})…"),
-			Self::Failed(error) => format!("Disconnected: {error}"),
+			Self::Connecting => stencil_i18n::tr!("cli.session_hosts.connecting").into_owned(),
+			Self::Resuming => stencil_i18n::tr!("cli.session_hosts.resuming").into_owned(),
+			Self::Verify(_) => stencil_i18n::tr!("cli.session_hosts.waiting_for_you_to_verify_its_key").into_owned(),
+			Self::Connected => stencil_i18n::tr!("cli.session_hosts.connected").into_owned(),
+			Self::Stalled => stencil_i18n::tr!("cli.session_hosts.no_answer_for_a_few_seconds_typing").into_owned(),
+			Self::Reconnecting { attempt, .. } => stencil_i18n::tr!(
+				"cli.session_hosts.reconnecting_attempt",
+				attempt = stencil_i18n::Arg::display(&attempt),
+			),
+			Self::Failed(error) => stencil_i18n::tr!("cli.session_hosts.disconnected", error = error.as_str()),
 		}
 	}
 
@@ -455,7 +482,7 @@ impl HostLink {
 	pub(super) fn lose(&mut self, remote: bool) {
 		self.client = None;
 		if remote && !self.failed() {
-			self.state = HostState::Failed(String::from("the connection closed"));
+			self.state = HostState::Failed(stencil_i18n::tr!("cli.session_hosts.the_connection_closed").into_owned());
 		}
 	}
 
@@ -1159,7 +1186,7 @@ impl Session {
 		if let Some(host) = self.host_mut(id) {
 			host.git = None;
 		}
-		let gone = String::from("the host is not connected");
+		let gone = stencil_i18n::tr!("cli.session_hosts.the_host_is_not_connected").into_owned();
 		self.repos.set_gateway(id, Err(gone.clone()));
 		self.repos.set_link(id, Err(gone));
 		let current = self.current_host() == id;
@@ -1274,7 +1301,10 @@ impl Session {
 				let old = crate::view::hosts::too_old(name, "open git blocks on it");
 				Err(format!("{}. {}", old.title, old.detail))
 			},
-			None => Err(format!("{name} is not connected")),
+			None => Err(stencil_i18n::tr!(
+				"cli.session_hosts.is_not_connected",
+				name = stencil_i18n::Arg::display(&name),
+			)),
 		};
 		match link {
 			Ok(link) => {
@@ -1488,7 +1518,10 @@ impl Session {
 		self.switch_host(id);
 		self.out.toasts.push(Toast {
 			level: stencil_kit::ToastLevel::Success,
-			text:  format!("Paired with {name}"),
+			text:  stencil_i18n::tr!(
+				"cli.session_hosts.paired_with",
+				name = stencil_i18n::Arg::display(&name),
+			),
 			sub:   String::new(),
 			pane:  None,
 		});
@@ -1561,7 +1594,7 @@ impl Session {
 			tracing::warn!(host = id, error = %error, "cannot save remote host name");
 			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
-				text:  String::from("Could not save the host's name"),
+				text:  stencil_i18n::tr!("cli.session_hosts.could_not_save_the_host_s_name").into_owned(),
 				sub:   error.to_string(),
 				pane:  None,
 			});
@@ -1580,7 +1613,7 @@ impl Session {
 	) -> Result<HostId, String> {
 		let id = (1..=HostId::MAX)
 			.find(|slot| self.host(*slot).is_none())
-			.ok_or_else(|| String::from("too many hosts"))?;
+			.ok_or_else(|| stencil_i18n::tr!("cli.session_hosts.too_many_hosts").into_owned())?;
 		self.hosts.push(Host {
 			id,
 			plugins: HostPlugins::new(self.lenses.clone()),
@@ -1657,7 +1690,7 @@ impl Session {
 			keys:      Vec::new(),
 			tailscale: false,
 			stage:     remote::DenialStage::Hello,
-			reason:    String::from("permission denied"),
+			reason:    stencil_i18n::tr!("cli.session_hosts.permission_denied").into_owned(),
 		};
 		let result = Err(ConnectError::Denied(Box::new(denial)));
 		let _ = self
@@ -1699,11 +1732,17 @@ impl Session {
 			tracing::warn!(host = id, error = %error, "cannot pin remote host key");
 			let name = host.name.clone();
 			if let Some(host) = self.host_mut(id) {
-				host.link.state = HostState::Failed(format!("could not pin its key: {error}"));
+				host.link.state = HostState::Failed(stencil_i18n::tr!(
+					"cli.session_hosts.could_not_pin_its_key",
+					error = stencil_i18n::Arg::display(&error),
+				));
 			}
 			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
-				text:  format!("Could not trust {name}"),
+				text:  stencil_i18n::tr!(
+					"cli.session_hosts.could_not_trust",
+					name = stencil_i18n::Arg::display(&name),
+				),
 				sub:   error.to_string(),
 				pane:  None,
 			});
@@ -1728,7 +1767,10 @@ impl Session {
 			let name = host.name.clone();
 			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
-				text:  format!("Could not trust {name}'s new key"),
+				text:  stencil_i18n::tr!(
+					"cli.session_hosts.could_not_trust_s_new_key",
+					name = stencil_i18n::Arg::display(&name),
+				),
 				sub:   error.to_string(),
 				pane:  None,
 			});
@@ -1775,7 +1817,7 @@ impl Session {
 			tracing::warn!(host = id, error = %error, "cannot remember remote host");
 			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
-				text:  String::from("Could not remember the host"),
+				text:  stencil_i18n::tr!("cli.session_hosts.could_not_remember_the_host").into_owned(),
 				sub:   error.to_string(),
 				pane:  None,
 			});
@@ -2050,7 +2092,10 @@ impl Session {
 			self.disconnect_host(id);
 			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
-				text:  format!("{name} is gone; its cloud machine was discarded"),
+				text:  stencil_i18n::tr!(
+					"cli.session_hosts.is_gone_its_cloud_machine_was_discarded",
+					name = stencil_i18n::Arg::display(&name),
+				),
 				sub:   String::new(),
 				pane:  None,
 			});
@@ -2137,7 +2182,10 @@ impl Session {
 			tracing::warn!(host = id, error = %error, "cannot forget remote host");
 			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
-				text:  format!("Could not forget {}", host.name),
+				text:  stencil_i18n::tr!(
+					"cli.session_hosts.could_not_forget",
+					value_1 = stencil_i18n::Arg::display(&host.name),
+				),
 				sub:   error.to_string(),
 				pane:  None,
 			});
@@ -2177,7 +2225,10 @@ impl Session {
 			tracing::warn!(host = id, error = %error, "cannot reorder saved hosts");
 			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
-				text:  format!("Could not move {}", self.hosts[to].name),
+				text:  stencil_i18n::tr!(
+					"cli.session_hosts.could_not_move",
+					value_1 = stencil_i18n::Arg::display(&(self.hosts[to].name)),
+				),
 				sub:   error.to_string(),
 				pane:  None,
 			});
@@ -2313,7 +2364,7 @@ impl Session {
 						tracing::warn!(host, error = %error, "cannot remember remote host");
 						self.out.toasts.push(Toast {
 							level: stencil_kit::ToastLevel::Error,
-							text:  String::from("Could not remember the host"),
+							text:  stencil_i18n::tr!("cli.session_hosts.could_not_remember_the_host").into_owned(),
 							sub:   error.to_string(),
 							pane:  None,
 						});
@@ -2335,17 +2386,14 @@ impl Session {
 						reason = %denial.reason,
 						"pairing refused: no key taken for the code"
 					);
-					let why = String::from("the computer refused the pairing code");
+					let why = stencil_i18n::tr!("cli.session_hosts.the_computer_refused_the_pairing_code").into_owned();
 					if let Some(h) = self.host_mut(host) {
 						h.link.state = HostState::Failed(why);
 					}
 					self.out.toasts.push(Toast {
 						level: stencil_kit::ToastLevel::Error,
-						text:  String::from("Your computer refused this code"),
-						sub:   String::from(
-							"Codes work once, for 10 minutes. If a new one is refused too, update Tern \
-							 on your computer and show a new code.",
-						),
+						text:  stencil_i18n::tr!("cli.session_hosts.your_computer_refused_this_code").into_owned(),
+						sub:   stencil_i18n::tr!("cli.session_hosts.codes_work_once_for_minutes_if_a").into_owned(),
 						pane:  None,
 					});
 				},
@@ -2466,14 +2514,14 @@ fn cloud_recovery(
 		_ => false,
 	};
 	if !matches {
-		return Err(String::from("This machine's cloud provider no longer matches your settings"));
+		return Err(stencil_i18n::tr!("cli.session_hosts.this_machine_s_cloud_provider_no_longer").into_owned());
 	}
 	let worker =
 		crate::account::Worker::start(secrets, Wake::Noop).map_err(|error| error.to_string())?;
 	let provider =
 		Provider::new(&settings, Some(worker.access())).map_err(|error| error.to_string())?;
 	if provider.id != machine.provider {
-		return Err(String::from("This machine's cloud provider no longer matches your settings"));
+		return Err(stencil_i18n::tr!("cli.session_hosts.this_machine_s_cloud_provider_no_longer").into_owned());
 	}
 	let sandbox = machine.sandbox.clone();
 	Ok(Some(CloudRecovery { store, sandbox, provider }))
@@ -2544,7 +2592,10 @@ fn host_failed(session: &mut Session, id: HostId, error: String) {
 	}
 	session.out.toasts.push(Toast {
 		level: stencil_kit::ToastLevel::Error,
-		text:  format!("Could not connect to {name}"),
+		text:  stencil_i18n::tr!(
+			"cli.session_hosts.could_not_connect_to",
+			name = stencil_i18n::Arg::display(&name),
+		),
 		sub:   error,
 		pane:  None,
 	});

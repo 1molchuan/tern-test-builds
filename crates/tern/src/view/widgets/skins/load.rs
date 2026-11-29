@@ -13,6 +13,7 @@
 //! (`data-level`), as its card does. Where the OS keeps no load average it
 //! is blank.
 
+use stencil_i18n::tr;
 use std::collections::VecDeque;
 
 use stencil_math::{DSize, DVec2};
@@ -31,10 +32,10 @@ use crate::{
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "cores", label: "Cores" },
-	StyleDef { word: "bars", label: "Bars" },
-	StyleDef { word: "graph", label: "Graph" },
-	StyleDef { word: "text", label: "Numbers" },
+	StyleDef { word: "cores", label: "widgets.skins_load.cores" },
+	StyleDef { word: "bars", label: "widgets.skins_load.bars" },
+	StyleDef { word: "graph", label: "widgets.skins_load.graph" },
+	StyleDef { word: "text", label: "widgets.skins_load.numbers" },
 ];
 
 /// The share of every core busy past which it warns.
@@ -119,13 +120,14 @@ fn title([one, five, fifteen]: [f64; 3], cores: usize) -> String {
 		"down" => "falling",
 		_ => "steady",
 	};
-	format!(
-		"Load average {} · {} · {} over 1, 5 and 15 minutes on {cores} cores: {:.0}% of capacity, \
-		 {heading}",
-		figure(one),
-		figure(five),
-		figure(fifteen),
-		one / cores as f64 * 100.0,
+	tr!(
+		"widgets.skins_load.load_average_over_1_5_and_15_minutes_on_cores_of_capaci",
+		value1 = stencil_i18n::Arg::display(&(figure(one))),
+		value2 = stencil_i18n::Arg::display(&(figure(five))),
+		value3 = stencil_i18n::Arg::display(&(figure(fifteen))),
+		cores = stencil_i18n::Arg::display(&cores),
+		value4 = format!("{:.0}", one / cores as f64 * 100.0),
+		heading = stencil_i18n::Arg::display(&heading),
 	)
 }
 

@@ -59,6 +59,7 @@ pub mod review;
 pub mod toolbar;
 pub mod travel;
 
+use stencil_i18n::tr;
 use std::{cell::RefCell, fmt::Write as _, path::PathBuf, time::Duration};
 
 use stencil_git::{
@@ -268,7 +269,7 @@ pub fn mount_block(ui: &mut Ui<Tern>, body: NodeId, id: u64, root: Place) -> Git
 					<div ref=graph class="gb-graph"/>
 					<div ref=surface class="gb-surface"/>
 				</section>
-				<div class="gb-grip" title="Drag to resize"
+				<div class="gb-grip" title={tr!("git.mod.drag_to_resize")}
 					on:pointerdown={move |app: &mut Tern, ev| grip_start(app, id, ev)}
 					on:pointermove={move |app: &mut Tern, ev| grip_drag(app, id, ev)}
 					on:pointerup={move |app: &mut Tern, ev| grip_end(app, id, ev)}/>
@@ -635,7 +636,7 @@ fn sync_layout(app: &mut Tern, id: u64) {
 	let card = view
 		.failed
 		.as_ref()
-		.map(|error| (CANNOT_OPEN, error.clone()));
+		.map(|error| (cannot_open(), error.clone()));
 	ui.toggle_class(root, "stated", card.is_some());
 	ui.toggle_class(root, "loading", loading);
 	ui.clear_children(state);
@@ -821,7 +822,7 @@ fn checkout(app: &mut Tern) -> Option<Result<Place, String>> {
 	let pane = app.session.focused()?;
 	let is_block = pane.git().is_some();
 	let dir = if is_block {
-		root(app, pane.id).ok_or_else(|| String::from("the git block shows no repository"))
+		root(app, pane.id).ok_or_else(|| tr!("git.mod.the_git_block_shows_no_repository").into_owned())
 	} else {
 		pane_dir(app)
 	};
@@ -829,7 +830,7 @@ fn checkout(app: &mut Tern) -> Option<Result<Place, String>> {
 	Some(dir.and_then(|dir| {
 		let dir = if crate::session::hosts::on_this_machine(dir.host) && !is_block {
 			focused_root(app)
-				.ok_or_else(|| format!("{} is not inside a git repository", dir.root.display()))?
+				.ok_or_else(|| tr!("git.mod.value_is_not_inside_a_git", value = stencil_i18n::Arg::display(&dir.root.display())))?
 		} else {
 			dir
 		};
@@ -850,7 +851,7 @@ fn refuse(app: &mut Tern, error: String) {
 	}
 	app.session.out.toast(Toast {
 		level: ToastLevel::Info,
-		text:  String::from(CANNOT_OPEN),
+		text:  cannot_open().into_owned(),
 		sub:   error,
 		pane:  None,
 	});
@@ -858,7 +859,9 @@ fn refuse(app: &mut Tern, error: String) {
 
 /// The title of a git block, toast or tab that could not open its
 /// repository (the reason says which directory, and why).
-pub const CANNOT_OPEN: &str = "Cannot open the repository";
+pub fn cannot_open() -> std::borrow::Cow<'static, str> {
+	tr!("git.mod.cannot_open_the_repository")
+}
 
 /// Where the focused pane's directory is: on the pane's host, or, when its
 /// shell reported a directory on another machine (OSC 7 over ssh), on the
@@ -872,7 +875,7 @@ pub fn pane_dir(app: &Tern) -> Result<Place, String> {
 	let pane = app
 		.session
 		.focused()
-		.ok_or_else(|| String::from("no pane has focus"))?;
+		.ok_or_else(|| tr!("git.mod.no_pane_has_focus").into_owned())?;
 	let Some(name) = pane.dir.host.as_deref() else {
 		return Ok(Place::new(hosts::host_of(pane.id), pane.dir.path.clone()));
 	};
@@ -882,11 +885,7 @@ pub fn pane_dir(app: &Tern) -> Result<Place, String> {
 		.find(|host| hosts::names_machine_of(attached, host.id, name))
 		.map(|host| Place::new(host.id, pane.dir.path.clone()))
 		.ok_or_else(|| {
-			format!(
-				"{} is on {name}, which is not attached to Tern: attach it as a host to open its \
-				 repositories",
-				pane.dir.path.display()
-			)
+			tr!("git.mod.unattached_host", path = stencil_i18n::Arg::display(&pane.dir.path.display()), host = name)
 		})
 }
 
@@ -937,10 +936,10 @@ pub fn phone_crumbs(app: &Tern, id: u64) -> Vec<super::phone_nav::Crumb> {
 	};
 	let picked = match &repo.sel {
 		Selection::None => None,
-		Selection::Wip | Selection::Worktree(_) => Some(String::from("Changes")),
+		Selection::Wip | Selection::Worktree(_) => Some(tr!("git.mod.changes").into_owned()),
 		Selection::Commits { ids, .. } => Some(match ids.as_slice() {
 			[one] => stencil_git::model::short(one).to_owned(),
-			many => format!("{} commits", many.len()),
+			many => tr!("git.mod.count_commits", count = many.len()),
 		}),
 	};
 	let mut crumbs = pages::levels(app, id);
@@ -1000,14 +999,14 @@ pub fn phone_title(app: &Tern, id: u64) -> Option<(String, String)> {
 		}
 		let dir = if dir.is_empty() { "./" } else { dir };
 		let sub = if of > 0 {
-			format!("{dir} · {} of {of}", at + 1)
+			tr!("git.mod.dir_value_of_of", dir = dir, value = at + 1, of = of)
 		} else {
 			dir.to_owned()
 		};
 		return Some((name.to_owned(), sub));
 	}
 	matches!(repo.sel, Selection::Wip | Selection::Worktree(_))
-		.then(|| (String::from("Changes"), branch_line(repo)))
+		.then(|| (tr!("git.mod.changes").into_owned(), branch_line(repo)))
 }
 
 /// A tap on the top bar's title over git block `id`: over a working-tree
@@ -1032,7 +1031,7 @@ pub fn branch_line(repo: &RepoSession) -> String {
 			snap
 				.head
 				.oid()
-				.map_or("detached", stencil_git::model::short)
+				.map_or_else(|| tr!("git.mod.detached"), |oid| std::borrow::Cow::Borrowed(stencil_git::model::short(oid)))
 		);
 	};
 	let mut line = format!("⎇ {name}");
@@ -1084,8 +1083,8 @@ fn observe(
 			},
 			Err(_) => notes.push(
 				stencil_git::notes::Level::Info,
-				"Still loading the repository",
-				"try again in a moment",
+				tr!("git.mod.still_loading_the_repository"),
+				tr!("git.mod.try_again_in_a_moment"),
 			),
 		}
 	});

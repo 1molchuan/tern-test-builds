@@ -35,7 +35,10 @@ fn trash_all(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 					.trashItemAtURL_resultingItemURL_error(&url, Some(&mut out))
 					.map_err(|error| ns_error(&error))?;
 				out.and_then(|url| url.to_file_path()).ok_or_else(|| {
-					io::Error::other(format!("{}: the Trash did not say where it went", from.display()))
+					io::Error::other(stencil_i18n::tr!(
+						"trash.unknown_location",
+						path = from.display().to_string(),
+					))
 				})
 			})?;
 			Ok(Trashed { from, to })
@@ -81,13 +84,18 @@ pub const fn forget(_trashed: &Path) {}
 /// `path` as a NUL-terminated C string.
 fn c_path(path: &Path) -> io::Result<CString> {
 	CString::new(path.as_os_str().as_bytes())
-		.map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte"))
+		.map_err(|_| {
+			io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("trash.nul").into_owned())
+		})
 }
 
 /// The file URL of `path`.
 fn file_url(path: &Path) -> io::Result<Retained<NSURL>> {
 	NSURL::from_file_path(path).ok_or_else(|| {
-		io::Error::new(io::ErrorKind::InvalidInput, format!("not a file path: {}", path.display()))
+		io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!("trash.not_file_path", path = path.display().to_string()),
+		)
 	})
 }
 

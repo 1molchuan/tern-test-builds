@@ -139,7 +139,7 @@ impl<A: 'static> Dialog<A> {
 			tabs:                None,
 			primary:             None,
 			danger:              false,
-			cancel:              Some("Cancel".into()),
+			cancel:              Some(stencil_i18n::tr!("action.cancel").into()),
 			extras:              Vec::new(),
 			on_escape:           None,
 			dismiss_on_backdrop: false,
@@ -487,8 +487,9 @@ impl<A: HasUi> Dialog<A> {
 			let x = ui.create(Tag::Button);
 			ui.add_class(x, "icon-btn");
 			ui.add_class(x, "mdl-x");
-			ui.set_attr(x, "aria-label", "Close");
-			ui.set_attr(x, "title", "Close  Esc");
+			let close = stencil_i18n::tr!("action.close");
+			ui.set_attr(x, "title", format!("{close}  Esc"));
+			ui.set_attr(x, "aria-label", close);
 			super::decorative_glyph(ui, |g| g.close, x);
 			ui.append(head, x);
 			x

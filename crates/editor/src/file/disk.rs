@@ -13,6 +13,7 @@
 use std::ops::Range;
 
 use stencil_code::{Document, work::Handle};
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_textbuf::Rope;
 use stencil_ui::{NodeId, Ui, ui};
@@ -39,20 +40,15 @@ pub(super) struct DiskCard {
 }
 
 /// `lines` (0-based, of your text) as a place in a sentence.
-fn place(lines: &Range<usize>) -> String {
-	match lines.len() {
-		0 => format!("after line {}", lines.start),
-		1 => format!("line {}", lines.start + 1),
-		_ => format!("lines {}–{}", lines.start + 1, lines.end),
+fn place(lines: &Range<usize>, starts_sentence: bool) -> String {
+	match (starts_sentence, lines.len()) {
+		(false, 0) => tr!("file_disk.after_line", line = lines.start),
+		(false, 1) => tr!("file_disk.line", line = lines.start + 1),
+		(false, _) => tr!("file_disk.lines", start = lines.start + 1, end = lines.end),
+		(true, 0) => tr!("file_disk.start_after_line", line = lines.start),
+		(true, 1) => tr!("file_disk.start_line", line = lines.start + 1),
+		(true, _) => tr!("file_disk.start_lines", start = lines.start + 1, end = lines.end),
 	}
-}
-
-/// Capitalizes a sentence's first letter.
-fn capital(s: &str) -> String {
-	let mut chars = s.chars();
-	chars
-		.next()
-		.map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 /// What the card says about `hunks` (the disk version against your text):
@@ -60,7 +56,7 @@ fn capital(s: &str) -> String {
 /// on disk.
 pub fn describe(hunks: &[Hunk], caret: Option<usize>) -> String {
 	if hunks.is_empty() {
-		return String::from("The disk's text is the same as yours now.");
+		return tr!("file_disk.same_text").into_owned();
 	}
 	let at_caret = |h: &&Hunk| {
 		caret.is_some_and(|c| h.mine.contains(&c) || h.mine.start == c || h.mine.end == c)
@@ -72,15 +68,13 @@ pub fn describe(hunks: &[Hunk], caret: Option<usize>) -> String {
 		.collect();
 	let there = match theirs.as_slice() {
 		[] => String::new(),
-		[h] => format!("{} changed there. ", capital(&place(&h.mine))),
-		[a, b] => format!("{} and {} changed there. ", capital(&place(&a.mine)), place(&b.mine)),
-		[first, ..] => {
-			format!("{} places changed there, from {}. ", theirs.len(), place(&first.mine))
-		},
+		[h] => tr!("file_disk.changed_one", place = place(&h.mine, true)),
+		[a, b] => tr!("file_disk.changed_two", first = place(&a.mine, true), second = place(&b.mine, false)),
+		[first, ..] => tr!("file_disk.changed_many", count = theirs.len(), first = place(&first.mine, false)),
 	};
 	let mine = yours.map_or_else(
-		|| String::from("Your text stays until you choose."),
-		|h| format!("Your edit to {} stays until you choose.", place(&h.mine)),
+		|| tr!("file_disk.keep_text"),
+		|h| tr!("file_disk.keep_edit", place = place(&h.mine, false)).into(),
 	);
 	there + &mine
 }
@@ -109,18 +103,18 @@ impl FileView {
 				let note = card
 					.text
 					.clone()
-					.unwrap_or_else(|| String::from("Your text stays until you choose."));
+					.unwrap_or_else(|| tr!("file_disk.keep_text").into_owned());
 				let r = ui!(ui, self.frame.bars =>
 					<div class="ed-disk-card" role="alert">
 						<span class="ed-dc-ic"><i:warn/></span>
 						<div class="ed-dc-text">
-							<div class="ed-dc-t">"Changed on disk since you edited it"</div>
+							<div class="ed-dc-t">{tr!("file_disk.conflict_title")}</div>
 							<div ref=note class="ed-dc-d">{note}</div>
 						</div>
 						<div class="ed-dc-acts">
-							<button class="ed-dc-btn tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Compare)}>"Compare"</button>
-							<button class="ed-dc-btn tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::KeepMine)}>"Keep mine"</button>
-							<button class="ed-dc-btn primary tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::UseDisk)}>"Use disk"</button>
+							<button class="ed-dc-btn tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Compare)}>{tr!("file_actions.compare")}</button>
+							<button class="ed-dc-btn tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::KeepMine)}>{tr!("file_actions.keep_mine")}</button>
+							<button class="ed-dc-btn primary tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::UseDisk)}>{tr!("file_actions.use_disk")}</button>
 						</div>
 					</div>
 				);
@@ -128,20 +122,20 @@ impl FileView {
 			},
 			Bar::Deleted { dirty } => {
 				let note = if dirty {
-					"Your text is still here: save it to recreate the file, or close it."
+					tr!("file_disk.deleted_dirty")
 				} else {
-					"Save to recreate the file, or close it."
+					tr!("file_disk.deleted_clean")
 				};
 				ui!(ui, self.frame.bars =>
 					<div class="ed-disk-card deleted" role="alert">
 						<span class="ed-dc-ic"><i:warn/></span>
 						<div class="ed-dc-text">
-							<div class="ed-dc-t">"Deleted on disk"</div>
+							<div class="ed-dc-t">{tr!("file_disk.deleted_title")}</div>
 							<div class="ed-dc-d">{note}</div>
 						</div>
 						<div class="ed-dc-acts">
-							<button class="ed-dc-btn tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Close)}>"Close"</button>
-							<button class="ed-dc-btn primary tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Recreate)}>"Save to recreate"</button>
+							<button class="ed-dc-btn tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Close)}>{tr!("file_actions.close")}</button>
+							<button class="ed-dc-btn primary tp-press tp-btn" on:click={move |app: &mut A, _| app.action(id, FileAction::Recreate)}>{tr!("file_actions.save_to_recreate")}</button>
 						</div>
 					</div>
 				);

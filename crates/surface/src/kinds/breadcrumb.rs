@@ -31,6 +31,7 @@
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
@@ -162,7 +163,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let p = Props(node.props());
 	// The common props just set (or cleared) `aria-label` from `aria`.
 	if p.str("aria").is_none() {
-		cx.ui.set_attr(el, "aria-label", "Breadcrumb");
+		cx.ui
+			.set_attr(el, "aria-label", tr!("breadcrumb.breadcrumb"));
 	}
 	let look = Look::of(p);
 	let st = m.state::<BcState>();

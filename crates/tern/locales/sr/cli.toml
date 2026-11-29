@@ -1,0 +1,756 @@
+[cli.account_tcp]
+connection_refused = "Веза је одбијена"
+
+[cli.acp_args]
+usage = "употреба: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
+typed_needs_command = "после --typed= мораш да наведеш унету наредбу"
+handoff_requires_fork = "--handoff захтева --fork"
+needs_a_value = "опција {flag} захтева вредност"
+is_no_handoff_token = "{token} није токен за примопредају"
+unknown_option = "непозната опција {arg}"
+unexpected_argument = "Неочекиван аргумент {arg}"
+which_agent_s_session_is_agent_session = "ком агенту припада сесија {token}? (<agent>:<session>)"
+only_one_of_resume_fork_continue_and = "можеш да наведеш само једну од опција: --resume, --fork, --continue и --sessions"
+
+[cli.acp_fork]
+fork_rejected = "Гранање сесије није успело"
+handoff_file_has_no_name = "Није могуће предати рачву: њена датотека нема употребљиво име"
+fork_needs_mac_or_linux = "За рачвање је потребан macOS или Linux"
+outside_tern_pane = "Нисте у окну апликације Tern"
+can_t_hand_the_fork_over = "Није могуће предати рачву: {error}"
+can_t_reach_tern = "Није могуће успоставити везу са апликацијом Tern: {error}"
+can_t_reach_tern_2 = "Није могуће успоставити везу са апликацијом Tern: {value_1}"
+tern_didn_t_answer = "Tern није одговорио: {value_1}"
+tern_didn_t_answer_the_fork = "Tern није одговорио рачви: {value_1}"
+not_a_json_object = "није JSON објекат"
+
+[cli.acp_mod]
+arguments_must_be_utf8 = "tern acp: аргументи морају бити у кодирању UTF-8"
+no_home_directory = "tern acp: нема матичне фасцикле за чување агената"
+handoff_gone = "tern acp: подаци за предају ове рачве више нису доступни; поновите рачвање"
+tern_acp = "tern acp: {error}"
+tern_acp_no_agent_named_settings_agents = "tern acp: нема агента са именом {id} (Подешавања › Агенти)"
+tern_acp_s_chat_needs_a_tern = "tern acp: за разговор са агентом {name} потребно је окно апликације Tern (не унутар tmux, screen или zellij)"
+tern_acp_has_no_interface_of_its = "tern acp: {name} нема сопствени интерфејс"
+tern_acp_no_working_directory = "tern acp: нема радне фасцикле: {error}"
+tern_acp_cannot_find_tern_itself = "tern acp: није могуће пронаћи саму наредбу tern: {error}"
+tern_command_not_found = "tern: наредба {cli} није пронађена"
+
+[cli.acp_typed]
+tern_node_js_or_bun_is_needed = "tern: за отварање {value_1} у разговору у апликацији Tern потребан је Node.js или Bun; покреће се сопствени интерфејс"
+
+[cli.agents]
+tern_acp = "tern acp {id}"
+installing = "Инсталирање: {value_1}…"
+no_state_directory_for_agents = "Нема фасцикле за чување стања агената"
+
+[cli.ask]
+tern_ask = "tern ask: {error}"
+needs_a_value = "опција {flag} захтева вредност"
+unknown_flag = "непозната опција {flag}"
+
+[cli.canvas_client]
+the_host_s_tern_is_too_old = "верзија апликације Tern на домаћину је престара за платна (потребан је ниво протокола {CANVAS_LEVEL})"
+
+[cli.canvas_store]
+format_is_newer_than_this_version_reads = "формат {value_1} је новији од формата који ова верзија може да чита ({FORMAT})"
+
+[cli.crashlog]
+the_details_were_written_to = "\n\nДетаљи су уписани у {value_1}."
+tern_stopped_unexpectedly = "Tern је неочекивано престао да ради: {info}{report}"
+
+[cli.device]
+this_device_s_key_is_in_a = "Кључ овог уређаја налази се у складишту кључева које је овде закључано ({error}). Покрените ово у окну апликације Tern или у терминалу на самом рачунару: SSH сесија не може да откључа складиште"
+this_device_s_key_is_unavailable = "Кључ овог уређаја није доступан: {error}"
+is_encrypted = "{value_1} је шифровано"
+
+[cli.files_client]
+the_host_s_link_is_down = "веза са домаћином је прекинута"
+the_host_is_not_connected = "домаћин није повезан"
+
+[cli.files_disk]
+too_many_levels_of_symbolic_links = "превише нивоа симболичких веза"
+not_a_regular_file = "није обична датотека"
+no_directory = "нема фасцикле"
+
+[cli.files_git]
+not_in_a_git_repository = "није унутар git репозиторијума"
+outside_the_repository_s_checkout = "изван радне копије репозиторијума"
+
+[cli.files_hub]
+this_host_lets_you_only_view_files = "овај домаћин дозвољава само преглед датотека"
+unknown_encoding = "непознато кодирање {encoding_formatted}"
+does_not_name_a_note = "{path_formatted} не упућује на белешку"
+change_out_of_step_with_the_file = "измена није усклађена са стањем датотеке: {error}"
+
+[cli.files_journal]
+deflate_failed = "компримовање помоћу deflate није успело: {error_formatted}"
+deflate_made_no_progress = "нема напретка у компримовању помоћу deflate"
+inflate_failed = "распакивање помоћу inflate није успело: {error_formatted}"
+journal_is_not_utf = "дневник није у кодирању UTF-8"
+journal_ends_mid_character = "дневник се завршава усред знака"
+
+[cli.filetree_mod]
+with_errors = "{value_1} (са грешкама)"
+
+[cli.inbox]
+finished = "Завршено"
+failed = "Неуспешно"
+exit = "излазни код {status}"
+exit_2 = "{line} · излазни код {status}"
+exit_3 = "излазни код {status} · {place}"
+rang_the_bell = "Огласило се звоно"
+failed_with = "Неуспешно, са кодом {status}"
+exited_with = "Завршено са излазним кодом {status}"
+waiting_for_you = "Чека на вас"
+
+[cli.lib]
+development_build = "{VERSION} · Развојно издање"
+
+[cli.limits]
+cannot_find_tern_to_start_the_tab = "није могуће пронаћи tern ради покретања изолованог окружења картице: {e}"
+
+[cli.managed]
+the_build_service_s_answer_is_not = "Одговор сервиса за изградњу није издање за {name}: {e}"
+the_build_service_named_an_version_tern = "Сервис за изградњу је навео верзију за {name} коју Tern неће уписати."
+the_build_service_sent_no_sha_for = "Сервис за изградњу није послао контролну суму SHA-256 за {name}."
+could_not_reach = "Није било могуће успоставити везу са {base}: {e}"
+could_not_read_the_answer_from = "Није било могуће прочитати одговор са {base}: {e}"
+the_build_service_answered = "Сервис за изградњу је одговорио статусом {status}."
+the_executable_made_doesn_t_match_its = "контролна сума добијене извршне датотеке се не подудара са очекиваном"
+version_can_t_be_installed = "Није могуће инсталирати {tool}, верзију {version_formatted}"
+has_no_build_for = "За {tool} {version} нема издања за {target}"
+the_at_hand_isn_t_the_patch = "тренутно доступни {value_1} није основа за закрпу"
+
+[cli.managed_global]
+the_path_is_too_long = "вредност променљиве Path је предугачка"
+
+[cli.managed_unpack]
+error_corrupt = "архива је оштећена: {detail}"
+error_unsafe = "архива садржи {detail}, што Tern неће распаковати"
+error_too_big = "архива је превелика за један погон"
+error_no_host = "архива не садржи abkit/{detail}"
+the_build_is_larger_than_tern_installs = "Издање {title} премашује величину коју Tern може да инсталира."
+the_build_can_t_be_installed = "Није могуће инсталирати издање {title}: {e}"
+
+[cli.notebook_host]
+no_python_interpreter_found_install_python_or = "Није пронађен интерпретатор за Python: инсталирајте Python 3 или изаберите интерпретатор из менија језгра."
+
+[cli.omp]
+omp_not_found_carly_runs_on_omp = "omp није пронађен: Carly ради помоћу omp; инсталирајте га са omp.sh"
+omp_not_found_on_carly_runs_on = "omp није пронађен на {value_1}: тамо Carly ради помоћу omp; инсталирајте га са omp.sh"
+
+[cli.plugins_cli]
+catalog_head = "{id} {version} {name} — {blocks, plural, one {{blocks} блок} few {{blocks} блока} other {{blocks} блокова}}, {lenses, plural, one {{lenses} сочиво} few {{lenses} сочива} other {{lenses} сочива}}{window}  "
+apply_next_start = "демон није покренут; измене ће се применити при следећем покретању"
+ready = "спремно"
+disabled = "онемогућено"
+window_suffix = ", прозор"
+plain_http = "{url} користи нешифровани http, па свако на мрежи може да измени саобраћај; користите https:// кад год је могуће"
+no_config_directory_for_plugins = "нема фасцикле са подешавањима додатака"
+no_daemon_running = "демон није покренут"
+the_daemon_did_not_reload_its_plugins = "демон није поново учитао додатке: {error}"
+no_plugins = "нема додатака"
+problem = "проблем {value_1}: {value_2}"
+paused_over_budget = "{value_1}{status}, паузирано због прекорачења ограничења: {value_3}"
+is_linked_use_unlink_first = "{id} је повезан ({at}); прво употребите unlink"
+is_already_installed_force_replaces_it = "{id} је већ инсталиран ({at}); --force замењује постојећу инсталацију"
+is_linked_use_unlink = "{id} је повезан; употребите unlink"
+is_already_installed = "{id} је већ инсталиран ({value_2})"
+is_not_utf = "{value_1} није у кодирању UTF-8"
+is_installed_not_linked_use_remove = "{id} је инсталиран, а не повезан; употребите remove"
+no_directory_in = "у {url} нема фасцикле {dir}"
+is_not_a_directory_in = "{dir} није фасцикла у {url}"
+installing_from_git_needs_git = "за инсталацију из git репозиторијума потребан је git"
+no_directory = "нема фасцикле {path}: {e}"
+is_not_a_directory = "{path} није фасцикла"
+is_not_a_plugin = "{value_1} није додатак: {why}"
+no_plugin_id = "нема додатка са идентификатором {id}"
+no_plugin_in = "у {value_2} нема додатка {id}"
+
+[cli.plugins_cx_actions]
+unknown_action = "Непозната радња `{id}`."
+
+[cli.plugins_cx_agents]
+agent_must_be_a_pane_id_resolve = "агент мора бити задат идентификатором окна, спецификацијом за resolve или референцом коју враћа cx.agents:get"
+agent_not_found = "агент није пронађен"
+pane_runs_no_agent = "у окну не ради ниједан агент"
+tocarly_unknown_event_finished = "tocarly: непознат догађај `{event}` (завршено)"
+tocarly_message_must_not_be_blank = "tocarly: порука не сме бити празна"
+agent_runs_no_program = "агент не извршава ниједан програм"
+timeout_is_too_large = "временско ограничење је превелико"
+agent_is_gone = "агент више није доступан"
+agent_exited_before_becoming_idle = "агент је завршио рад пре него што је прешао у стање мировања"
+
+[cli.plugins_cx_ask]
+cx_pick_items_is_missing = "cx:pick: недостаје items"
+cx_pick_item_is_not_a_table = "cx:pick: ставка {value_1} није табела"
+cx_pick_item_has_no_label = "cx:pick: ставка {value_1} нема ознаку"
+cx_pick_items_is_empty = "cx:pick: items је празан"
+
+[cli.plugins_cx_board]
+how_must_be_default_beside_below_tab = "how мора бити default, beside, below, tab, pip или preview"
+this_machine_is_not_attached = "овај рачунар није повезан"
+no_focused_pane_for_relative_board_path = "ниједно окно није у фокусу за одређивање релативне путање до табле"
+use_an_absolute_local_board_path_from = "из удаљеног окна користите апсолутну локалну путању до табле"
+no_such_board_pane = "такво окно табле не постоји"
+board_must_be_a_path_or_board = "board мора бити путања или идентификатор окна са таблом"
+board_pane_closed = "окно са таблом је затворено"
+
+[cli.plugins_cx_browser]
+browser_op_names_the_operation = "browser: `op` задаје назив операције"
+
+[cli.plugins_cx_canvas]
+canvas = "Платно"
+canvas_specification_must_be_a_table_of = "спецификација платна мора бити табела поља"
+canvas_change_has_no_field = "измена платна нема поље `{key}` ({value_2})"
+unknown_canvas_placement = "непознат распоред платна"
+this_host_s_tern_has_no_canvas = "Tern на овом домаћину нема блокове платна"
+canvas_change_is_empty_give_title_about = "измена платна је празна: задајте title, about, view, md, dock или set"
+only_the_canvas_owner_may_set_it = "само власник платна може да га подеси"
+pane_is_not_a_canvas = "окно није платно"
+the_canvas_shows_no_heading = "на платну нема наслова #{fragment}"
+canvas_reveal_has_no_field_heading_anchor = "захтев за приказ дела платна нема поље `{key}` (heading, anchor)"
+canvas_reveal_takes_a_heading_or_an = "за приказ дела платна задајте наслов или сидро"
+
+[cli.plugins_cx_carly]
+id_expected_an_integer_from_to = "id: очекује се цео број од 0 до 4294967295"
+cx_ask_carly_needs_a_question = "cx:ask_carly захтева питање"
+missing_plugin_id = "недостаје идентификатор додатка"
+missing_export_name = "недостаје назив извоза"
+plugin_id_and_export_name_must_be = "идентификатор додатка и назив извоза морају бити ниске"
+
+[cli.plugins_cx_db]
+db_unknown_connection_in_this_vm = "db: непозната веза у овој виртуелној машини"
+db_connection_ids_exhausted = "db: нема више слободних идентификатора веза"
+db_the_engine_answered_something_else = "db: погон је вратио неочекиван одговор"
+db_no_table_or_view = "db: нема табеле ни погледа под именом `{table}`"
+return_cx_db_exec_create_table_t = "return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"
+return_cx_db_query_select_a_from = "return cx.db:query({id}, 'SELECT a FROM t')"
+
+[cli.plugins_cx_docs]
+line_is_one_based = "нумерација за line почиње од 1"
+unknown_document_placement = "непознат распоред документа"
+document_did_not_open = "документ није отворен"
+note_title_must_be_one_nonempty_line = "наслов белешке мора бити у једном реду и не сме бити празан"
+current_host_is_not_attached = "веза са тренутним домаћином није успостављена"
+from_is_one_based = "нумерација за from почиње од 1"
+query_must_not_be_empty = "упит не сме бити празан"
+choose_find_line_or_heading = "изаберите find, line или heading"
+find_must_not_be_empty = "find не сме бити празан"
+document_path_must_not_be_empty = "путања до документа не сме бити празна"
+document_changed_on_disk_retry_the_edit = "документ је измењен на диску; поновите измену"
+document_was_closed = "документ је затворен"
+line_is_past_document_end = "ред је изван граница документа"
+find_text_was_not_found = "тражени текст није пронађен"
+heading_was_not_found = "наслов није пронађен"
+heading_is_ambiguous = "наслов није једнозначан"
+document_is_binary_not_text = "документ је бинарни, а не текстуални"
+document_is_read_only = "документ је доступан само за читање"
+
+[cli.plugins_cx_git]
+git_log_limit_must_be_at_most = "ограничење за git log не сме бити веће од 100000"
+git_diff_takes_staged_or_rev_not = "git diff прихвата staged или rev, али не оба"
+unknown_git_block_placement = "непознат положај git блока"
+git_operates_on_local_repositories = "git ради са локалним репозиторијумима"
+git_no_such_pane = "git: такво окно не постоји"
+git_no_repository_or_pane = "git: не постоји репозиторијум ни окно `{text}`"
+relative_git_paths_need_a_local_pane = "релативне путање за git захтевају локално окно; користите апсолутну локалну путању"
+git_expects_a_repository_path_pane_id = "git очекује репозиторијум, путању, идентификатор окна или спецификацију окна"
+unknown_revision = "непозната ревизија `{rev}`"
+git_repository_discovery_timed_out = "истекло је време за проналажење git репозиторијума"
+git_repository_loading_timed_out = "истекло је време за учитавање git репозиторијума"
+
+[cli.plugins_cx_layout]
+could_not_start = "није могуће покренути {value_1}"
+the_focused_directory_is_on_which_is = "Фасцикла у фокусу налази се на домаћину {name}, који није повезан са Tern-ом. Повежите тог домаћина пре него што на њему отворите терминал."
+unknown_direction_right_down_left_or_up = "непознат смер `{name}` (right, down, left или up)"
+
+[cli.plugins_cx_layout_ext]
+ratio_must_be_between_and = "однос мора бити између 0 и 1"
+no_focused_pane_to_open_beside = "ниједно окно није у фокусу да би се ново отворило поред њега"
+no_pane_in_any_tab = "ни на једној картици нема окна {value_1}"
+target_and_dir_open_a_split_beside = "target и dir отварају ново окно поред постојећег: користите их уз how beside (или само target уз over)"
+unknown_block_session_sole_block_already_there = "непознат блок или сесија, једини блок је већ тамо или је у питању други домаћин"
+unknown_corner_tl_tr_bl_br = "непознат угао `{name}` (tl, tr, bl, br)"
+unknown_session = "непозната сесија"
+session_must_be_an_id_or_name = "session мора бити идентификатор или назив"
+rest_must_be_keep_or_last = "rest мора бити keep или last"
+tab_must_be_an_id_or_tab = "tab мора бити идентификатор или спецификација картице"
+blocks_must_contain_ids_or_block_specs = "blocks мора да садржи идентификаторе или спецификације блокова"
+
+[cli.plugins_cx_mod]
+no_cx_namespace = "не постоји cx именски простор `{name}`"
+tern_carly_needs_a_scoped_window_callback = "tern.carly: потребна је повратна функција чији је опсег ограничен на прозор"
+cx_is_already_in_use = "cx је већ у употреби"
+unknown_toast_level_success_info_or_error = "непознат ниво искачућег обавештења `{name}` (success, info или error)"
+no_program_runs_in_that_pane = "у том окну није покренут ниједан програм"
+unknown_command = "непозната наредба `{id}`"
+unknown_how = "непозната вредност параметра how: `{name}`"
+
+[cli.plugins_cx_notebook]
+could_not_open_notebook = "није могуће отворити бележницу"
+notebook_run_needs_exactly_one_of_cell = "notebook.run захтева тачно једно од следећег: cell или all=true"
+cell_kinds_code_markdown_raw = "типови ћелија: code, markdown, raw"
+
+[cli.plugins_cx_places]
+host_disconnected = "веза са домаћином је прекинута"
+session_needs_an_id_name_or_current = "session захтева идентификатор, назив или @current"
+unknown_host_use_cx_hosts_list = "непознат домаћин; користите cx.hosts:list()"
+fingerprint_does_not_match = "отисак кључа се не подудара"
+host_is_not_waiting_for_key_verification = "домаћин не чека проверу кључа"
+cannot_disconnect_local_host = "није могуће прекинути везу са локалним домаћином"
+could_not_open_terminal = "није могуће отворити терминал"
+
+[cli.plugins_cx_procs]
+port_filtering_is_unavailable_the_sampler_has = "филтрирање по портовима није доступно: прикупљени узорци не садрже податке о портовима"
+unknown_process_sort = "непознат начин сортирања процеса `{sort}`"
+process_limit_must_be = "ограничење броја процеса мора бити у опсегу 1..5000"
+process_sampling_is_unavailable_on_this_platform = "Узорковање процеса није доступно на овој платформи."
+requires_a_positive_u32_process_id = "потребан је позитиван идентификатор процеса типа u32"
+find_takes_a_process_name_or_positive = "find прихвата назив процеса или позитиван PID"
+profile_seconds_must_be = "трајање профилисања у секундама мора бити у опсегу 1..3600"
+process = "Процес {pid}"
+profile_block_closed = "блок за профилисање {pane} је затворен"
+profile_recording_interrupted = "снимање профила је прекинуто"
+
+[cli.plugins_cx_read]
+pane_must_be_an_id_or_resolve = "pane мора бити идентификатор или спецификација за проналажење окна"
+pane_not_found = "окно није пронађено"
+no_program_runs_in_that_pane = "у том окну није покренут ниједан програм"
+
+[cli.plugins_cx_screen]
+screen_pane_not_found = "окно за приказ екрана није пронађено"
+how_must_be_view_or_control = "how мора бити view или control"
+display_discovery_unavailable = "откривање екрана није доступно"
+
+[cli.plugins_cx_settings]
+expected_a_table = "очекивана је табела"
+
+[cli.plugins_cx_whiteboard]
+unknown_whiteboard_placement = "непознат положај беле табле"
+this_host_is_not_attached = "овај домаћин није повезан"
+read_options_are_a_table_of_fields = "опције за читање задају се као табела поља"
+edits_are_a_list_of_edit_tables = "измене се задају као листа табела са изменама"
+pane_not_found = "окно није пронађено"
+
+[cli.plugins_cx_workspace]
+ratio_must_be_between_zero_and_one = "однос мора бити између нуле и јединице"
+
+[cli.plugins_mod]
+nothing_handles_here = "Овде нема подршке за „{act}“"
+canvas_action_must_be_an_object = "радња на платну мора бити објекат"
+nothing_handles_here_2 = "Овде нема подршке за „{value_1}“"
+
+[cli.plugins_ops_actions]
+new_block = "Нови блок типа {value_1}"
+ran = "Извршено: {action}."
+unknown_action_actions_lists_action_ids = "Непозната радња `{action}`. Наредба actions приказује идентификаторе радњи."
+ambiguous_action_label_use_its_id = "Ознака радње `{action}` није једнозначна; користите њен идентификатор."
+ran_2 = "Извршено: {value_1}."
+no_ready_plugin_here_defines_block_type = "Овде ниједан додатак у стању Ready не дефинише тип блока `{kind}`."
+action_is_no_longer_registered = "Радња `{id}` више није регистрована."
+unknown_command_commands = "Непозната наредба `{id}`. Наредбе: {value_2}"
+
+[cli.plugins_ops_agents]
+agent_gone = "агент више није доступан"
+how_must_be_split_tab_or_replace = "how мора бити split, tab или replace_if_alone"
+agent_command_cwd_and_prompt_must_not = "наредба агента, cwd и упит не смеју бити празни"
+agent_prompt_must_not_be_blank = "упит за агента не сме бити празан"
+agent_has_exited = "агент је завршио рад"
+agent_already_has_a_pending_prompt = "агент већ има упит на чекању"
+
+[cli.plugins_ops_layout]
+unknown_how = "непозната вредност параметра how: `{name}`"
+no_tab = "не постоји картица {id}"
+unknown_tab_color = "непозната боја картице `{name}`"
+unknown_grouping = "непознат начин груписања `{name}`"
+
+[cli.plugins_ops_places]
+session_name_cannot_be_blank = "Назив сесије не може бити празан."
+rename_requires_a_nonblank_name = "rename захтева назив који није празан."
+unknown_session_operation = "Непозната операција над сесијом `{operation}`."
+unknown_session = "Непозната сесија {value}."
+
+[cli.plugins_ops_procs]
+signal_requires_a_positive_u32_process_id = "signal захтева позитиван идентификатор процеса типа u32."
+unknown_process_signal = "Непознат сигнал процеса `{name}`."
+process = "Процес {pid}"
+process_signaling_is_unavailable_on_this_platform = "Слање сигнала процесима није доступно на овој платформи."
+
+[cli.plugins_ops_settings]
+unknown_preference = "Непознато подешавање `{key}`."
+settings_must_serialize_as_an_object = "подешавања морају да се серијализују као објекат"
+no_setting_starts_with = "Ниједно подешавање не почиње са `{prefix}`."
+prompt_parts_collapse_must_be_a_boolean = "prompt_parts.collapse мора бити логичка вредност"
+is_null_or_a_boolean = "{key} прихвата null или логичку вредност"
+unknown_describe_lists_its_values_or_custom = "Непозната вредност за {key}; наредба describe приказује могуће вредности (или користите custom:<one or two columns>)."
+unknown_describe_lists_its_values = "Непозната вредност за {key}; наредба describe приказује могуће вредности."
+unknown_prompt_segment_describe_prompt_parts_layout = "Непознат сегмент упита `{name}`; наредба describe prompt_parts.layout приказује доступне сегменте."
+unknown_layout = "Непознат распоред `{layout}`."
+unknown_keymap = "Непознато мапирање тастера `{keymap}`."
+unknown_cloud_size = "Непозната величина облака `{size}`."
+each_widget_needs_a_non_empty_string = "За сваки виџет је потребан `id` у облику непразног низа знакова."
+a_widget_s_style_is_the_word = "Као вредност за `style` наведите назив стила који виџет нуди (\"graph\"), а не {style}."
+takes_whole_px_or_a_percentage = "{key} прихвата цео број пиксела (2, -1) или проценат (\"20%\")."
+unknown_prompt_style_describe_lists_its_values = "Непозната вредност за prompt_style; наредба describe приказује могуће вредности."
+unknown_theme_inspect_object_settings_and_cx = "Непозната тема `{name}`. Наредбе inspect object=settings и cx.settings:themes() приказују списак тема."
+overlapping_preference = "Подешавање `{key}` се преклапа са другим подешавањем."
+overlapping_preference_2 = "Подешавање `{value_1}` се преклапа са другим подешавањем."
+must_be = "{key} мора бити у опсегу {value_2}–{value_3}."
+is_the_window_s_setting_not_the = "`{key}` је подешавање прозора, а не домаћина: задајте га без параметра host."
+lost_its_connection_before_it_answered = "Веза са {value_1} је прекинута пре него што је стигао одговор."
+did_not_answer_within_seconds = "Одговор од {value_1} није стигао у року од {value_2} секунди."
+did_not_say_its_settings = "Подешавања од {name} нису стигла."
+kept_at_its_tern_may_not_know = "Код домаћина {name}, `{key}` је остало на вредности {value}: Tern на том домаћину можда не препознаје то подешавање."
+
+[cli.plugins_pending]
+lua_state_reset = "Стање Lua је ресетовано"
+timed_out = "истекло је време за {value_1}"
+
+[cli.plugins_window]
+widget = "виџет {widget}"
+tern_command_bad_id_letters_digits_and = "tern.command: неважећи идентификатор `{cmd}` (слова, цифре, `_` и `-`; не сме бити `bind`)"
+tern_bind_the_action_is_a_name = "tern.bind: радња мора бити назив или функција"
+tern_override_unknown_command = "tern.override: непозната наредба `{command}`"
+tern_chrome_program_icon_empty_program = "tern.chrome.program_icon: није наведен програм"
+tern_chrome_program_icon_unknown_icon = "tern.chrome.program_icon: непозната икона `{name}`"
+tern_chrome_refresh_not_from_a_formatter = "tern.chrome.refresh: позив не потиче из функције за форматирање"
+tern_files_button_bad_id_letters_digits = "tern.files.button: неважећи идентификатор `{id}` (слова, цифре, `_` и `-`)"
+tern_css_bad_name_letters_digits_and = "tern.css: неважећи назив `{sheet}` (слова, цифре, `_` и `-`; не сме бити `styles`)"
+tern_on_unknown_window_event = "tern.on: непознат догађај прозора `{event}`"
+a_title_formatter_returns_a_string_or = "функција за форматирање наслова враћа низ знакова или nil"
+a_status_formatter_returns_a_list_of = "функција за форматирање статуса враћа листу сегмената или nil"
+a_route_returns_a_decision_table_or = "рута враћа табелу са одлуком или nil"
+a_route_decision_has_an_unknown_how = "одлука о усмеравању садржи непознату вредност за how: `{how}`"
+a_route_decision_sets_block_url_path = "одлука о усмеравању задаје block, url, path или handled = true"
+pane_information_is_not_a_table = "подаци о окну нису у облику табеле"
+plugin_failed_to_load = "Није успело учитавање додатка {value_1}"
+bind = "везивање {n}"
+command = "наредба {what}"
+files_button = "дугме за датотеке {id}"
+override = "замена {id}"
+available = "доступно: {value_1}"
+
+[cli.plugins_window_carly]
+plugin_export_timed_out = "истекло је време за извоз из додатка"
+export_value_exceeds_mib = "вредност за извоз премашује 1 MiB"
+bytes_cut = "\n[… изостављено бајтова: {cut}]"
+tern_carly_export_sig_and_doc_need = "tern.carly.export: sig и doc морају имати по 1–1024 бајта"
+tern_carly_export_at_most_exports_per = "tern.carly.export: највише 16 извоза по додатку"
+plugin_is_not_loaded = "додатак `{id}` није учитан"
+no_export_plugins = "не постоји извоз plugins.{id}.{name}"
+plugins_too_many_arguments = "plugins.{id}.{name}: превише аргумената"
+export = "извоз {name}"
+plugin_export_returned_no_answer = "извоз из додатка није вратио одговор"
+lua_call_cancelled = "Позив у језику Lua је отказан"
+plugin_reloaded_before_answering = "додатак `{value_1}` је поново учитан пре него што је одговорио"
+
+[cli.plugins_window_secrets]
+tern_secrets_set_the_value_is_bytes = "tern.secrets.set: величина вредности је {value_1} бајтова, што премашује ограничење од {MAX_VALUE}"
+
+[cli.profiling_cpuprofile]
+invalid_cpu_profile = "Неважећи профил процесора: {message}"
+no_nodes = "нема чворова"
+duplicate_node_id = "идентификатор чвора се понавља"
+unknown_child_node = "непознат подређени чвор"
+node_has_multiple_parents = "чвор има више родитељских чворова"
+no_root_node = "нема коренског чвора"
+multiple_root_nodes = "више коренских чворова"
+tree_too_deep = "стабло је предубоко"
+disconnected_or_cyclic_nodes = "неповезани чворови или чворови у циклусу"
+sample_and_time_delta_counts_differ = "број узорака и број временских разлика се не подударају"
+unknown_sampled_node = "узорак упућује на непознат чвор"
+sample_weight_overflow = "прекорачење опсега тежине узорка"
+total_weight_overflow = "прекорачење опсега укупне тежине"
+invalid_recording_times = "неважећа времена снимања"
+profile_too_large = "профил је превелик"
+
+[cli.profiling_folded]
+line_is_not_folded_stacks = "Ред {value_1} није у формату сажетих стекова: „{line}“"
+
+[cli.profiling_linux]
+perf_record = "perf record: {err}"
+cannot_read_perf_script = "Не могу да прочитам излаз наредбе perf script: {err}"
+perf_script = "perf script: {err}"
+perf_is_not_allowed_to_watch_this = "Алат perf нема дозволу да прати овај процес."
+perf_failed = "Алат perf није успео ({status})."
+cannot_run = "Не могу да извршим {what}: {err}"
+cannot_start = "Не могу да покренем {what}: {err}"
+
+[cli.profiling_mac]
+is_missing_it_comes_with_macos = "Недостаје {value_1}; испоручује се уз macOS."
+cannot_start = "Не могу да покренем {value_1}: {err}"
+sample_wrote_no_report = "Алат sample није записао извештај."
+sample_exited_with_status = "Алат sample је завршио рад са статусом {value_1}."
+
+[cli.profiling_record]
+cannot_start_the_recording_thread = "Не могу да покренем нит за снимање: {err}"
+this_system_has_no_process_profiler = "На овом систему нема алата за профилисање процеса."
+
+[cli.profiling_sample]
+the_sample_report_has_no_call_graph = "Извештај алата sample не садржи граф позива."
+main_thread = "Главна нит"
+several_threads = "Више нити"
+thread = "Нит {id}"
+
+[cli.profiling_win]
+tern_can_t_sample_itself_on_windows = "На систему Windows Tern не може да узоркује сопствени процес."
+process = "Процес {value_1}"
+it_runs_as_another_user_or_elevated = "Процес ради под другим корисничким налогом или с повишеним овлашћењима. За профилисање покрени Tern као администратор."
+cannot_open_the_process = "Не могу да отворим процес: {value_1}"
+it_is_a_bit_process_tern_can = "Ово је 32-битни процес; на систему Windows Tern може да профилише само 64-битне процесе."
+cannot_load_the_process_s_symbols = "Не могу да учитам симболе процеса: {value_1}"
+thread = "Нит {tid}"
+
+[cli.pulls]
+fix_flaky_park_tests = "Поправи непоуздане тестове за park"
+
+[cli.push_gateway]
+error_gone = "мрежни пролаз за обавештења више не препознаје овај уређај"
+error_not_url = "адреса мрежног пролаза за обавештења `{detail}` није URL"
+error_insecure = "адреса мрежног пролаза за обавештења мора да почиње са https:// (http:// је дозвољен само за 127.0.0.1 или localhost)"
+error_not_origin = "адреса мрежног пролаза за обавештења мора да садржи само порекло и евентуално путању"
+the_push_gateway_answered = "мрежни пролаз за обавештења вратио је одговор {status}{value_2}"
+the_push_gateway_s_answer_names_no = "у одговору мрежног пролаза за обавештења нема поља {key}"
+could_not_reach_the_push_gateway = "не могу да се повежем с мрежним пролазом за обавештења: {e}"
+could_not_read_the_push_gateway_s = "не могу да прочитам одговор мрежног пролаза за обавештења: {e}"
+
+[cli.push_mod]
+error_not_an_answer = "`{detail}` није одговор на захтев за одобрење"
+error_unheld = "овај телефон нема такво овлашћење"
+error_seal = "не могу да запечатим одговор: {detail}"
+the_push_gateway_forgot_the_device_it = "мрежни пролаз за обавештења више не препознаје уређај који је управо регистровао"
+cannot_read_the_push_state = "не могу да прочитам стање потисних обавештења: {e}"
+cannot_keep_the_push_state = "не могу да сачувам стање потисних обавештења: {e}"
+cannot_make_a_push_key = "не могу да направим кључ за потисна обавештења: {e}"
+did_not_take_its_push_grant = "{value_1} није преузео своје овлашћење за потисна обавештења: {error}"
+
+[cli.record]
+error_recording = "снимање у {detail} је већ у току"
+error_idle = "снимање није у току"
+error_thread = "не могу да покренем уписивање снимка: {detail}"
+a_recording_is_there_already = "снимак већ постоји на том месту"
+a_recording_thread_panicked = "нит за снимање је прекинута због критичне грешке"
+
+[cli.report]
+tern_keeps_no_logs_on_this_machine = "Tern не чува дневнике на овом рачунару"
+the_report_has_no_fields = "извештај нема поља"
+answered = "{value_1} је вратио одговор {status}"
+
+[cli.reviews]
+line = "Ред {end}"
+lines = "Редови {start}–{end}"
+
+[cli.sandbox_helper]
+tern_sandbox_helper = "tern sandbox --helper: {error}"
+tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: не могу да опслужим регулатор: {error}"
+unknown_request = "непознат захтев"
+no_such_process = "такав процес не постоји"
+not_your_process = "процес не припада теби"
+a_system_process_or_one_that_changed = "системски процес или процес који је променио своје акредитиве"
+another_process_has_that_id_now = "тај идентификатор сада припада другом процесу"
+
+[cli.sandbox_linux]
+error_no_systemd = "ограничења ресурса захтевају да се картица покреће у корисничком опсегу система systemd, али {detail} није инсталиран"
+error_no_manager = "за ограничења ресурса картице потребан је кориснички управљач система systemd, који није доступан: {detail}"
+error_no_cache = "нема фасцикле кеша за датотеку за закључавање изолованог окружења"
+error_not_in_scope = "ово окно није у опсегу изолованог окружења (његов cgroup је {detail})"
+tern_sandbox_this_system_doesn_t_let = "tern sandbox: систем не дозвољава твом корисничком налогу да ограничи употребу процесора (systemd не делегира контролер cpu); ограничење картице на {cpus} vCPU се не примењује"
+tern_sandbox_this_system_doesn_t_let_2 = "tern sandbox: систем не дозвољава твом корисничком налогу да ограничи употребу меморије (systemd не делегира контролер memory); ограничење картице на {memory} MiB се не примењује"
+
+[cli.sandbox_macos]
+error_no_cache = "нема фасцикле кеша за стање изолованог окружења"
+error_governor = "регулатор изолованог окружења се није покренуо: {detail}"
+error_program = "програм се није покренуо: {program}: {source}"
+it_exited_at_once = "одмах је завршио рад"
+
+[cli.sandbox_mod]
+error_unknown = "непозната опција {detail}"
+error_no_value = "за {detail} је потребна вредност"
+error_twice = "{detail} је наведено двапут"
+error_number = "за {flag} је потребан цео број од 1 навише, а не {value}"
+error_name = "--name прихвата само слова, цифре и знак -, а не {detail}"
+error_no_name = "недостаје --name"
+error_no_program = "недостају -- и програм за покретање"
+usage = "употреба: tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]"
+unsupported = "tern sandbox: ограничења ресурса картице нису подржана на овом систему"
+tern_sandbox = "tern sandbox: {usage}\n{USAGE}"
+tern_sandbox_2 = "tern sandbox: {error}"
+
+[cli.session]
+command = "Наредба"
+not_connected_to = "Нема везе са одредиштем {name}"
+this_tab_s_resource_limits_need_a = "За ограничења ресурса ове картице потребан је новији демон сесије: изабери „Поново покрени демон сесије“"
+could_not_start_the_shell = "Није могуће покренути командну љуску"
+runs_no_programs = "{name} не покреће ниједан програм"
+needs_a_newer_session_daemon_run_restart = "Потребан је новији демон сесије: изабери „Поново покрени демон сесије“"
+tern_runs_no_programs_here = "Tern овде не покреће ниједан програм"
+panes_can_t_move_to_another_host = "Окна се не могу преместити на другог домаћина"
+ignoring_notification_filter = "Занемарује се филтер обавештења {rule_formatted}"
+could_not_save_settings = "Није могуће сачувати подешавања"
+exit = "излазни статус {status} · {value_2}"
+
+[cli.session_arrangement]
+unknown_tab_in_session = "непозната картица {spec} у сесији {space}"
+is_a_block_in_tab = "{why}: {spec} је блок у картици {value_3}"
+it_is_a_tab_of_session = "{why}: то је картица сесије {value_2}"
+its_tabs = "{why}; припадајуће картице: {value_2}"
+unknown_block = "непознат блок {spec}"
+is_a_tab_holding_blocks = "{why}: {spec} је картица која садржи блокове {value_3}"
+unknown_session = "непозната сесија"
+unknown_session_2 = "непозната сесија {space}"
+tab_occurs_in_two_groups = "картица {id} се појављује у две групе"
+block_occurs_in_two_groups = "блок {id} се појављује у две групе"
+block_is_on_another_host = "блок {id} је на другом домаћину"
+an_empty_group_needs_an_existing_tab = "за празну групу потребна је постојећа картица"
+block = "блок `{value_1}`"
+
+[cli.session_attach]
+restore_skipped = "{count, plural, one {Није било могуће вратити блок} few {Није било могуће вратити {count} блока} other {Није било могуће вратити {count} блокова}}"
+ephemeral = "Привремено:"
+reconnected = "Веза је поново успостављена"
+waiting_for_the_session_daemon = "Чека се демон сесије"
+it_is_busy_this_window_s_sessions = "Демон је заузет · сесије овог прозора отвориће се када одговори"
+restarted_the_session_daemon = "Демон сесије је поново покренут"
+the_session_daemon_couldn_t_switch_to = "Демон сесије није могао да пређе на ову верзију"
+every_program_kept_running = "{why} · сви програми су наставили да раде"
+couldn_t_restart_the_session_daemon = "Није било могуће поново покренути демон сесије"
+only_one_saved_window_was_opened = "Отворен је само један сачувани прозор"
+your_other_sessions_are_kept_use_tern = "Остале сесије су сачуване. Да отвориш неку од њих, употреби `tern reopen KEY`."
+could_not_start_the = "Није било могуће покренути {what}"
+couldn_t_restart_tern = "Није било могуће поново покренути Tern"
+the_session_daemon_stopped = "Демон сесије је престао да ради"
+lost_the_connection_to = "Прекинута је веза са одредиштем {name}"
+lost_the_session_daemon = "Изгубљена је веза са демоном сесије"
+lost = "Изгубљена је веза са одредиштем {name}"
+its_programs_keep_running_there_retry_from = "Програми и даље раде на том домаћину · покушај поново из менија домаћина"
+the_session_daemon_is_back = "Демон сесије је поново доступан"
+the_session_daemon_answered = "Демон сесије је одговорио"
+this_window_s_sessions_are_open = "Сесије овог прозора су отворене"
+the_session_daemon_did_not_answer_within = "демон сесије није одговорио у року од {value_1} с"
+browser_block = "Блок прегледача {url}"
+file_block = "Блок датотеке {value_1}"
+git_block = "Git блок {value_1}"
+in = "{kind} у {value_2}"
+
+[cli.session_control]
+the_window_could_not_take_the_command = "прозор није могао да прими наредбу: {error}"
+
+[cli.session_file]
+not_a_request = "није захтев: {error}"
+
+[cli.session_host_prefs]
+no_remote_host = "Такав удаљени домаћин не постоји; inspect object=hosts приказује списак удаљених домаћина."
+is_not_connected = "{value_1} није повезан."
+runs_a_tern_too_old_to_share = "На домаћину {value_1} ради верзија програма Tern која је престара да би делила подешавања."
+its_settings_did_not_decode = "Декодирање подешавања домаћина није успело: {error}"
+
+[cli.session_hosts]
+connected = "Повезано"
+connecting = "Повезивање…"
+resuming = "Настављање…"
+disconnected = "Веза је прекинута: {error}"
+waiting_for_you_to_verify_its_key = "Чека се да потврдите кључ домаћина"
+no_answer_for_a_few_seconds_typing = "Нема одговора већ неколико секунди; унос се чува"
+reconnecting_attempt = "Поновно повезивање (покушај {attempt})…"
+the_connection_closed = "веза је затворена"
+the_host_is_not_connected = "домаћин није повезан"
+is_not_connected = "{name} није повезан"
+paired_with = "Упаривање са домаћином {name} је успело"
+could_not_save_the_host_s_name = "Није могуће сачувати назив домаћина"
+too_many_hosts = "превише домаћина"
+permission_denied = "приступ је одбијен"
+could_not_pin_its_key = "није могуће фиксирати кључ домаћина: {error}"
+could_not_trust = "Није могуће означити домаћина {name} као поузданог"
+could_not_trust_s_new_key = "Није могуће означити нови кључ домаћина {name} као поуздан"
+could_not_remember_the_host = "Није могуће запамтити домаћина"
+is_gone_its_cloud_machine_was_discarded = "Домаћин {name} више није доступан; његова машина у облаку је уклоњена"
+could_not_forget = "Није могуће заборавити {value_1}"
+could_not_move = "Није могуће преместити {value_1}"
+the_computer_refused_the_pairing_code = "рачунар је одбио код за упаривање"
+your_computer_refused_this_code = "Ваш рачунар је одбио овај код"
+codes_work_once_for_minutes_if_a = "Кодови су једнократни и важе 10 минута. Ако рачунар одбије и нови код, ажурирајте Tern на њему и прикажите нови код."
+this_machine_s_cloud_provider_no_longer = "Пружалац услуга у облаку за ову машину више не одговара вашим подешавањима"
+could_not_connect_to = "Није могуће повезати се са домаћином {name}"
+
+[cli.session_pip]
+they_collapse_into_decks = "Скупљају се у групе"
+they_collapse_into_decks_hides_them_all = "Скупљају се у групе; пречица {keys} их све скрива"
+pictures_in_picture_over = "{n} приказа у режиму слике у слици преко {name}"
+kept_as_a_block = "{name} је задржан као блок"
+kept_a_block_as_a_picture_in = "Блок је задржан у режиму слике у слици"
+kept_blocks_as_pictures_in_picture = "Блокови су задржани у режиму слике у слици ({n})"
+another_window_left_them_in_no_tab = "После рада у другом прозору нису ни у једној картици"
+
+[cli.session_plugin]
+canvas = "Платно"
+catalog_problems = "{count, plural, one {{count} додатак има проблема} few {{count} додатка имају проблема} other {{count} додатака има проблема}}"
+no_plugin_on_defines_block_type = "Ниједан додатак на домаћину {name} не дефинише тип блока {kind}"
+could_not_open_the_block = "Није могуће отворити блок"
+no_block_type_on_this_host = "на овом домаћину нема типа блока {value_1}"
+could_not_start_the_block = "Није могуће покренути блок"
+
+[cli.session_poll]
+exited_with = "{what} је завршио рад са статусом {status}"
+
+[cli.snippet]
+the_directory_doesn_t_exist = "фасцикла {value_1} не постоји"
+couldn_t_start = "није могуће покренути {program}: {e}"
+lost_the_program = "веза са програмом је изгубљена: {error}"
+
+[cli.update_tree]
+the_update_s_patch = "Закрпа за ажурирање: {e}"
+it_doesn_t_match_its_checksum = "не поклапа се са својим контролним збиром"
+couldn_t_make_from_the_patch = "Није могуће направити {path} из закрпе: {e}"
+too_short = "прекратко"
+not_a_tree_patch = "није закрпа за стабло"
+its_manifest_overruns_it = "манифест прелази границе закрпе"
+its_manifest_is_invalid = "манифест закрпе није важећи: {e}"
+it_names_a_path_tern_won_t = "закрпа наводи путању на коју Tern неће уписивати: {path_formatted}"
+comes_before_its_folder = "{path} је наведен пре фасцикле којој припада"
+it_lists_twice = "закрпа двапут наводи {path}"
+links_to_nothing = "веза {path} нема одредиште"
+has_no_sha = "{path} нема SHA-256"
+starts_from_a_path_tern_won_t = "за {path} се полази од путање са које Tern неће читати: {value_2_formatted}"
+s_blob_overruns_the_patch = "бинарни подаци за {path} прелазе границе закрпе"
+has_no_contents = "{path} нема садржај"
+isn_t_installed_here = "{value_1} није инсталиран овде"
+isn_t_the_file_the_patch_starts = "{value_1} није полазна датотека закрпе"
+it_has_no_contents = "нема садржаја"
+seek_before_the_start = "померање положаја читања испред почетка"
+
+[cli.usage]
+error_json = "није JSON: {detail}"
+error_not_object = "није извештај о коришћењу: није JSON објекат"
+omp_disabled_its_credentials = "omp је онемогућио своје акредитиве"
+can_t_run_omp = "није могуће покренути omp"
+omp_usage_stopped = "праћење коришћења за omp је заустављено"
+omp_s_usage_report_didn_t_read = "није могуће прочитати извештај о коришћењу за omp"
+can_t_run_omp_2 = "није могуће покренути omp: {error}"
+omp_didn_t_answer = "omp није одговорио"
+omp_failed = "omp није успешно завршио рад ({status})"
+
+[cli.web_fonts]
+no_window = "нема прозора"
+status = "статус {value_1}"
+
+[cli.session_pane]
+untitled_note = "Белешка без наслова"
+processes = "Процеси"
+canvas = "Платно"
+screen = "Екран"
+carly = "Carly"
+new_block = "Нови блок"
+
+[cli.sealed]
+error_random = "недостаје случајно генерисана једнократна вредност"
+error_too_long = "текст је предугачак за запечаћивање"
+
+[cli.themes_css]
+error_import = "@import мора да наведе назив теме као ниску: @import \"dark-nord\";"
+
+[cli.session_webdata]
+shared = "Дељено"
+private = "Приватно"
+session = "Сесија"

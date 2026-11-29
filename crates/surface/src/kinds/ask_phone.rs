@@ -15,6 +15,7 @@
 //! `omp-phone.css`.
 
 use serde_json::json;
+use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{Event, EventKind, HasUi, NodeId, Tag, Ui};
 
@@ -127,7 +128,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	ui.add_class(b, "ph-ask-note");
 	ui.add_class(b, "tp-press");
 	ui.add_class(b, "tp-btn");
-	ui.set_text(b, "✎ Add note");
+	ui.set_text(b, &tr!("ask_phone.add_note"));
 	ui.append(item, b);
 	cx.on(b, EventKind::Click, move |st: &mut State, _ui: &mut Ui<A>, ev: &mut Event| {
 		ev.stop();

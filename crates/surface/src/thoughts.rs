@@ -28,6 +28,7 @@
 //! top-right corner, shown while the thought is hovered, folded or not.
 
 use stencil_hash::HashSet;
+use stencil_i18n::tr;
 use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
@@ -301,8 +302,8 @@ pub fn copy_button<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId) {
 	let ui = &mut *cx.ui;
 	let copy = ui.create(Tag::Button);
 	ui.add_class(copy, "sf-thought-copy");
-	ui.set_attr(copy, "title", "Copy thought");
-	ui.set_attr(copy, "aria-label", "Copy thought");
+	ui.set_attr(copy, "title", tr!("thoughts.copy_thought"));
+	ui.set_attr(copy, "aria-label", tr!("thoughts.copy_thought"));
 	chips::append_icon(ui, copy, Icon::Copy);
 	ui.append(el, copy);
 	let key = id.to_owned();
@@ -330,8 +331,10 @@ pub(crate) fn text(doc: &Document, node: &Node) -> String {
 /// one, under a minute), or "Thought" when no section says how long.
 fn label(took: Option<f64>) -> String {
 	match took {
-		None => String::from("Thought"),
-		Some(ms) if ms < 60_000.0 => format!("Thought for {}s", (ms / 1000.0).round().max(1.0)),
-		Some(ms) => format!("Thought for {}", clock::format(ms, Format::Short)),
+		None => tr!("thoughts.thought").into_owned(),
+		Some(ms) if ms < 60_000.0 => {
+			tr!("thoughts.thought_seconds", seconds = (ms / 1000.0).round().max(1.0))
+		},
+		Some(ms) => tr!("thoughts.thought_for", duration = clock::format(ms, Format::Short)),
 	}
 }

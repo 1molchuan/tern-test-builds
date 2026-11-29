@@ -1,0 +1,10 @@
+[error]
+malformed = "neispravno oblikovani SSH podaci"
+unsupported = "ključevi vrste {algorithm} nisu podržani"
+encrypted = "šifrirano"
+security-key = "sigurnosni ključ potpisuje putem ssh-agent"
+mismatch = "privatni ključ ne odgovara pripadajućem javnom ključu"
+bad-signature = "provjera potpisa nije uspjela"
+not-attested = "sigurnosni ključ nije dodirnut ili nije potvrdio identitet korisnika"
+sign = "potpisivanje nije moguće: {why}"
+rsa-bits = "RSA ({bits} bitova)"

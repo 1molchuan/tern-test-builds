@@ -34,7 +34,7 @@ pub fn sniff(bytes: &[u8]) -> bool {
 /// The entry shown: the largest, then the deepest.
 fn pick(bytes: &[u8]) -> Result<Entry<'_>, Error> {
 	if !bytes.starts_with(&[0, 0]) || !matches!(u16_at(bytes, 2), Some(1 | 2)) {
-		return Err(malformed("not an ICO image"));
+		return Err(malformed(stencil_i18n::tr!("error.not_an_ico_image")));
 	}
 	let count = usize::from(u16_at(bytes, 4).unwrap_or(0));
 	let side = |b: u8| if b == 0 { 256 } else { u32::from(b) };
@@ -62,7 +62,7 @@ fn pick(bytes: &[u8]) -> Result<Entry<'_>, Error> {
 			best = Some(entry);
 		}
 	}
-	best.ok_or_else(|| malformed("the icon has no images"))
+	best.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_icon_has_no_images")))
 }
 
 /// Whether an entry's image is a PNG.

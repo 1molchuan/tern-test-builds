@@ -85,11 +85,11 @@ pub fn build(app: &mut Tern) {
 	// Only a desktop serves its sessions: a browser tab and iOS are clients.
 	#[cfg(desktop)]
 	{
-		let sec = section(app, "Sharing");
+		let sec = section(app, &stencil_i18n::tr!("prefs.hosts.sharing"));
 		switch(
 			app,
 			sec,
-			"Share sessions",
+			&stencil_i18n::tr!("prefs.hosts.share_sessions"),
 			&if cfg!(windows) {
 				format!(
 					"Let tern web serve offer the sessions on {} to browsers. Off, it refuses to \
@@ -109,7 +109,7 @@ pub fn build(app: &mut Tern) {
 			|s, v| s.share_sessions = v,
 		);
 	}
-	let sec = section(app, "Connected");
+	let sec = section(app, &stencil_i18n::tr!("prefs.hosts.connected"));
 	let ui = &mut app.ui;
 	let list = ui!(ui, sec => <div class="pf-list tn-ph-list"/>).root;
 	let rows: Vec<Row> = app
@@ -136,14 +136,12 @@ pub fn build(app: &mut Tern) {
 	#[cfg(native)]
 	{
 		shared(app);
-		let sec = section(app, "Notices");
+		let sec = section(app, &stencil_i18n::tr!("prefs.hosts.notices"));
 		switch(
 			app,
 			sec,
-			"Connection notices",
-			"Say when a remote host can't be reached or its connection drops. Off, or for a host you \
-			 quiet with its bell, only its status shows it; a connection you start still says why it \
-			 failed.",
+			&stencil_i18n::tr!("prefs.hosts.connection_notices"),
+			&stencil_i18n::tr!("prefs.hosts.say_when_a_remote_host_can_t"),
 			|s| s.host_notices,
 			|s, v| s.host_notices = v,
 		);
@@ -151,15 +149,13 @@ pub fn build(app: &mut Tern) {
 	let ctl = actions(
 		app,
 		sec,
-		"Add a host",
-		"Set it up with tern remote install --allow you (your key in its authorized_keys and a rule \
-		 in its access.toml), then add it by hostname, IP[:port] or tailnet name over UDP 8376, or \
-		 from anywhere through the relay by the endpoint id it prints: no inbound UDP needed.",
+		&stencil_i18n::tr!("prefs.hosts.add_a_host"),
+		&stencil_i18n::tr!("prefs.hosts.set_it_up_with_tern_remote_install"),
 	);
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<button class="btn sm" title={Command::AddRemoteHost.title()}
-			on:click={|app: &mut Tern, _| Command::AddRemoteHost.run(app)}><i:plus/>"Add remote host…"</button>
+			on:click={|app: &mut Tern, _| Command::AddRemoteHost.run(app)}><i:plus/>{stencil_i18n::tr!("prefs.hosts.add_remote_host")}</button>
 	);
 	#[cfg(native)]
 	known(app);
@@ -171,7 +167,7 @@ pub fn build(app: &mut Tern) {
 fn host(app: &mut Tern, list: NodeId, row: &Row) {
 	let Row { ref name, ref address, ref state, ref identity, local, .. } = *row;
 	let where_ = if local {
-		String::from(crate::session::hosts::THIS_MACHINE_LABEL)
+		crate::session::hosts::this_machine_label().into_owned()
 	} else {
 		address.clone()
 	};
@@ -198,7 +194,13 @@ fn host(app: &mut Tern, list: NodeId, row: &Row) {
 		match (update::status(app, row.id), &row.service) {
 			(Some(status), _) => (update::describe(&status), upgrade),
 			(None, Some(service)) if upgrade.is_some() => (
-				format!("{line} · runs {}; this Mac runs {}", service.describe(), crate::this_build()),
+				stencil_i18n::tr!(
+					"prefs.hosts.runs_version",
+					line = line.as_str(),
+					service = service.describe(),
+					machine = crate::session::hosts::this_machine().as_ref(),
+					current = crate::this_build(),
+				),
 				upgrade,
 			),
 			_ => (line, upgrade),
@@ -211,15 +213,16 @@ fn host(app: &mut Tern, list: NodeId, row: &Row) {
 	if let Some(upgrade) = upgrade {
 		let id = row.id;
 		let title = match upgrade.command() {
-			None => format!(
-				"Install the newest Tern on {name}: its service starts again as it, your sessions \
-				 there carry on"
+			None => stencil_i18n::tr!("prefs.hosts.install_the_newest_tern_on_name_its", name = stencil_i18n::Arg::display(&name)),
+			Some(command) => stencil_i18n::tr!(
+				"prefs.hosts.run_command_on_host",
+				command = command,
+				name = name.as_str(),
 			),
-			Some(command) => format!("Run {command} on {name}, in a new tab there"),
 		};
 		ui!(ui, r.acts =>
 			<button class="btn sm" title={title}
-				on:click={move |app: &mut Tern, _| crate::view::hosts::update::start(app, id)}><i:download/>"Update"</button>
+				on:click={move |app: &mut Tern, _| crate::view::hosts::update::start(app, id)}><i:download/>{stencil_i18n::tr!("prefs.hosts.update")}</button>
 		);
 	}
 	// A browser tab has no remote hosts: its one host is the page's.
@@ -239,13 +242,13 @@ fn toggles(app: &mut Tern, acts: NodeId, address: &str, name: &str) {
 	let quiet = app.session.host_quiet(address);
 	let (label, title) = if quiet {
 		(
-			format!("Show notices for {name}"),
-			format!("{name}'s notices are quiet: its status alone says when it can't be reached"),
+			stencil_i18n::tr!("prefs.hosts.show_notices_for_name", name = stencil_i18n::Arg::display(&(name))),
+			stencil_i18n::tr!("prefs.hosts.name_s_notices_are_quiet_its_status", name = stencil_i18n::Arg::display(&(name))),
 		)
 	} else {
 		(
-			format!("Quiet notices for {name}"),
-			format!("Quiet {name}'s notices: no notice when it can't be reached or drops"),
+			stencil_i18n::tr!("prefs.hosts.quiet_notices_for_name", name = stencil_i18n::Arg::display(&(name))),
+			stencil_i18n::tr!("prefs.hosts.quiet_name_s_notices_no_notice_when", name = stencil_i18n::Arg::display(&(name))),
 		)
 	};
 	let target = address.to_owned();
@@ -268,7 +271,7 @@ fn toggles(app: &mut Tern, acts: NodeId, address: &str, name: &str) {
 		let private = app.session.host_private(address);
 		let (label, title) = if private {
 			(
-				format!("Share {name} with devices that connect here"),
+				stencil_i18n::tr!("prefs.hosts.share_name_with_devices_that_connect_here", name = stencil_i18n::Arg::display(&(name))),
 				format!(
 					"{name} stays on {}: phones and computers that connect here aren't offered it",
 					crate::session::hosts::THIS_MACHINE
@@ -277,10 +280,7 @@ fn toggles(app: &mut Tern, acts: NodeId, address: &str, name: &str) {
 		} else {
 			(
 				format!("Keep {name} to {}", crate::session::hosts::THIS_MACHINE),
-				format!(
-					"Phones and computers that connect here are offered {name} to connect to (its \
-					 address and name; no keys)"
-				),
+				stencil_i18n::tr!("prefs.hosts.phones_and_computers_that_connect_here_are", name = stencil_i18n::Arg::display(&name)),
 			)
 		};
 		let target = address.to_owned();
@@ -309,7 +309,7 @@ fn shared(app: &mut Tern) {
 	if offered.is_empty() {
 		return;
 	}
-	let sec = section(app, "From your hosts");
+	let sec = section(app, &stencil_i18n::tr!("prefs.hosts.from_your_hosts"));
 	let ui = &mut app.ui;
 	let list = ui!(ui, sec => <div class="pf-list tn-ph-list"/>).root;
 	for offer in offered {
@@ -323,7 +323,7 @@ fn shared(app: &mut Tern) {
 				<span class="tn-hdot" aria-hidden="true"/>
 				<div class="tn-ph-who">
 					<div class="t"><span class="nm">{offer.name.clone()}</span><span class="dim">{offer.address.clone()}</span></div>
-					<div class="s">{format!("Saved on {from}")}</div>
+					<div class="s">{stencil_i18n::tr!("prefs.hosts.saved_on_from", from = stencil_i18n::Arg::display(&(from)))}</div>
 				</div>
 				<div ref=acts class="tn-ph-acts"/>
 			</div>
@@ -331,11 +331,11 @@ fn shared(app: &mut Tern) {
 		ui!(ui, r.acts =>
 			<button class="btn sm" on:click={move |app: &mut Tern, _| {
 				if let Err(error) = app.session.add_shared_host(&offer) {
-					stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, "Could not connect", &error);
+					stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &stencil_i18n::tr!("prefs.hosts.could_not_connect"), &error);
 				}
 				refresh(app);
 				app.render();
-			}}><i:server/>"Connect"</button>
+			}}><i:server/>{stencil_i18n::tr!("prefs.hosts.connect")}</button>
 		);
 	}
 }
@@ -344,23 +344,23 @@ fn shared(app: &mut Tern) {
 #[cfg(native)]
 fn remote_actions(ui: &mut Ui<Tern>, acts: NodeId, id: HostId, name: &str, state: &HostState) {
 	let (label, icon_title) =
-		(format!("Disconnect {name}"), format!("Disconnect {name} and forget it"));
+		(stencil_i18n::tr!("prefs.hosts.disconnect_name", name = stencil_i18n::Arg::display(&(name))), stencil_i18n::tr!("prefs.hosts.disconnect_name_and_forget_it", name = stencil_i18n::Arg::display(&(name))));
 	match state {
 		HostState::Verify(_) => {
 			ui!(ui, acts =>
-				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.trust_host(id); app.render(); }}><i:key/>"Trust key"</button>
+				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.trust_host(id); app.render(); }}><i:key/>{stencil_i18n::tr!("prefs.hosts.trust_key")}</button>
 			);
 		},
 		HostState::Failed(_) => {
 			ui!(ui, acts =>
-				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.retry_host(id); app.render(); }}><i:rewind/>"Retry"</button>
+				<button class="btn sm" on:click={move |app: &mut Tern, _| { app.session.retry_host(id); app.render(); }}><i:rewind/>{stencil_i18n::tr!("prefs.hosts.retry")}</button>
 			);
 		},
 		_ => {},
 	}
 	let current = name.to_owned();
 	ui!(ui, acts =>
-		<button class="icon-btn" aria-label={format!("Rename {name}")} title={RENAME_TITLE}
+		<button class="icon-btn" aria-label={stencil_i18n::tr!("prefs.hosts.rename_name", name = stencil_i18n::Arg::display(&(name)))} title={RENAME_TITLE}
 			on:click={move |app: &mut Tern, ev| crate::view::menus::rename_host(app, ev.current, id, &current)}><i:pen/></button>
 	);
 	ui!(ui, acts =>
@@ -399,16 +399,16 @@ fn saved(app: &mut Tern, list: NodeId) {
 				<span class="tn-hdot" aria-hidden="true"/>
 				<div class="tn-ph-who">
 					<div class="t"><span class="nm">{name.clone()}</span><span class="dim">{address.clone()}</span></div>
-					<div class="s">"Saved, not connected"</div>
+					<div class="s">{stencil_i18n::tr!("prefs.hosts.saved_not_connected")}</div>
 				</div>
 				<div ref=acts class="tn-ph-acts"/>
 			</div>
 		);
 		let current = name.clone();
-		let label = format!("Rename {name}");
-		let forget = format!("Forget {name}");
+		let label = stencil_i18n::tr!("prefs.hosts.rename_name", name = stencil_i18n::Arg::display(&(name)));
+		let forget = stencil_i18n::tr!("prefs.hosts.forget_name", name = stencil_i18n::Arg::display(&(name)));
 		let forget_title =
-			format!("{forget}: it leaves your saved hosts and its host key is un-pinned");
+			stencil_i18n::tr!("prefs.hosts.forget_it_leaves_your_saved_hosts_and", forget = stencil_i18n::Arg::display(&(forget)));
 		let (gone, gone_name) = (spec.clone(), name.clone());
 		let target = spec;
 		toggles(app, r.acts, &address, &name);
@@ -420,10 +420,10 @@ fn saved(app: &mut Tern, list: NodeId) {
 		ui!(ui, r.acts =>
 			<button class="btn sm" on:click={move |app: &mut Tern, _| {
 				if let Err(error) = app.session.add_host(&address) {
-					stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, "Could not connect", &error);
+					stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &stencil_i18n::tr!("prefs.hosts.could_not_connect"), &error);
 				}
 				app.render();
-			}}><i:server/>"Connect"</button>
+			}}><i:server/>{stencil_i18n::tr!("prefs.hosts.connect")}</button>
 		);
 		ui!(ui, r.acts =>
 			<button class="icon-btn" aria-label={forget} title={forget_title}
@@ -449,77 +449,79 @@ pub(super) fn known_path(app: &Tern) -> Option<PathBuf> {
 #[cfg(cloud)]
 fn cloud(app: &mut Tern) {
 	use crate::settings::cloud::{MachineSize, PAUSE_MAX, PAUSE_MIN, Provider};
-	let sec = section(app, "Cloud");
+	let sec = section(app, &stencil_i18n::tr!("prefs.hosts.cloud"));
+	let labels = Provider::ALL.map(Provider::localized_label);
+	let providers = std::array::from_fn::<_, { Provider::ALL.len() }, _>(|i| {
+		(Provider::ALL[i], labels[i].as_ref())
+	});
 	segmented(
 		app,
 		sec,
-		"Provider",
-		"Who runs the machines Send to cloud starts",
-		&Provider::ALL.map(|p| (p, p.label())),
+		&stencil_i18n::tr!("prefs.hosts.provider"),
+		&stencil_i18n::tr!("prefs.hosts.who_runs_the_machines_send_to_cloud"),
+		&providers,
 		|s| s.cloud.provider,
 		|s, v| s.cloud.provider = v,
 	);
 	if app.session.settings.cloud.provider == Provider::SelfHosted {
 		self_hosted(app, sec);
 	}
+	let labels = MachineSize::ALL.map(MachineSize::localized_label);
+	let sizes = std::array::from_fn::<_, { MachineSize::ALL.len() }, _>(|i| {
+		(MachineSize::ALL[i], labels[i].as_ref())
+	});
 	segmented(
 		app,
 		sec,
-		"Machine size",
-		"What Send to cloud asks for",
-		&MachineSize::ALL.map(|s| (s, s.label())),
+		&stencil_i18n::tr!("prefs.hosts.machine_size"),
+		&stencil_i18n::tr!("prefs.hosts.what_send_to_cloud_asks_for"),
+		&sizes,
 		|s| s.cloud.size,
 		|s, v| s.cloud.size = v,
 	);
 	stepper(
 		app,
 		sec,
-		"Pause after",
-		"An idle machine pauses after this long and resumes when you open it",
+		&stencil_i18n::tr!("prefs.hosts.pause_after"),
+		&stencil_i18n::tr!("prefs.hosts.an_idle_machine_pauses_after_this_long"),
 		|s| i64::from(s.cloud.pause_after_min),
 		|s, v| s.cloud.pause_after_min = u32::try_from(v).unwrap_or(PAUSE_MIN),
-		Steps {
-			min:  i64::from(PAUSE_MIN),
-			max:  i64::from(PAUSE_MAX),
-			step: 5,
-			unit: "min",
-			zero: None,
-		},
+		Steps::new(i64::from(PAUSE_MIN), i64::from(PAUSE_MAX), 5)
+			.unit(stencil_i18n::tr!("prefs.units.min")),
 	);
 	switch(
 		app,
 		sec,
-		"Send my model sign-ins",
-		"So agents on the machine use your models. Providers that rotate sign-in tokens may sign \
-		 this computer out after the machine refreshes them",
+		&stencil_i18n::tr!("prefs.hosts.send_my_model_sign_ins"),
+		&stencil_i18n::tr!("prefs.hosts.so_agents_on_the_machine_use_your"),
 		|s| s.cloud.send_sign_ins,
 		|s, v| s.cloud.send_sign_ins = v,
 	);
 	switch(
 		app,
 		sec,
-		"Send GitHub sign-in",
-		"Your gh (else git credential) token, so clone, push and gh work on the machine",
+		&stencil_i18n::tr!("prefs.hosts.send_github_sign_in"),
+		&stencil_i18n::tr!("prefs.hosts.your_gh_else_git_credential_token_so"),
 		|s| s.cloud.github,
 		|s, v| s.cloud.github = v,
 	);
 	text(
 		app,
 		sec,
-		"Also send ignored files",
-		"Git-ignored files matching these globs travel too",
-		"**/.env **/.env.*",
+		&stencil_i18n::tr!("prefs.hosts.also_send_ignored_files"),
+		&stencil_i18n::tr!("prefs.hosts.git_ignored_files_matching_these_globs_travel"),
+		&stencil_i18n::tr!("prefs.hosts.env_env"),
 		|s| s.cloud.include.join(" "),
 		|s, v| s.cloud.include = v.split_whitespace().map(str::to_owned).collect(),
 	);
 	stepper(
 		app,
 		sec,
-		"Rebuild environments after",
-		"Self-hosted environment snapshots older than this rebuild after a Send",
+		&stencil_i18n::tr!("prefs.hosts.rebuild_environments_after"),
+		&stencil_i18n::tr!("prefs.hosts.self_hosted_environment_snapshots_older_than_this"),
 		|s| i64::from(s.cloud.rebuild_after_days),
 		|s, v| s.cloud.rebuild_after_days = u32::try_from(v).unwrap_or(1),
-		Steps { min: 1, max: 90, step: 1, unit: "days", zero: None },
+		Steps::new(1, 90, 1).unit(stencil_i18n::tr!("prefs.units.days")),
 	);
 }
 
@@ -530,8 +532,8 @@ fn self_hosted(app: &mut Tern, sec: NodeId) {
 	text(
 		app,
 		sec,
-		"Domain",
-		"Your E2B domain: the API at api.<domain>, machines under it",
+		&stencil_i18n::tr!("prefs.hosts.domain"),
+		&stencil_i18n::tr!("prefs.hosts.your_e2b_domain_the_api_at_api"),
 		"e2b.example.com",
 		|s| s.cloud.self_hosted.domain.clone(),
 		|s, v| v.trim().clone_into(&mut s.cloud.self_hosted.domain),
@@ -545,8 +547,8 @@ fn self_hosted(app: &mut Tern, sec: NodeId) {
 	text(
 		app,
 		sec,
-		"API URL",
-		"Optional, when the API is not at api.<domain>",
+		&stencil_i18n::tr!("prefs.hosts.api_url"),
+		&stencil_i18n::tr!("prefs.hosts.optional_when_the_api_is_not_at"),
 		&api,
 		|s| s.cloud.self_hosted.api_url.clone(),
 		|s, v| v.trim().clone_into(&mut s.cloud.self_hosted.api_url),
@@ -554,8 +556,8 @@ fn self_hosted(app: &mut Tern, sec: NodeId) {
 	text(
 		app,
 		sec,
-		"Sandbox URL",
-		"Optional, when machines are not under the domain",
+		&stencil_i18n::tr!("prefs.hosts.sandbox_url"),
+		&stencil_i18n::tr!("prefs.hosts.optional_when_machines_are_not_under_the"),
 		&sandbox,
 		|s| s.cloud.self_hosted.sandbox_url.clone(),
 		|s, v| v.trim().clone_into(&mut s.cloud.self_hosted.sandbox_url),
@@ -568,20 +570,20 @@ fn self_hosted(app: &mut Tern, sec: NodeId) {
 	}
 	let (saved, busy) = (app.prefs.api_key.saved, app.prefs.api_key.running.is_some());
 	let hint = match saved {
-		Some(true) => "Saved in your keychain. Type a new one to replace it",
-		Some(false) => "Saved in your keychain, never in settings.json",
-		None => "Reading your keychain…",
+		Some(true) => stencil_i18n::tr!("prefs.hosts.saved_in_your_keychain_type_a_new"),
+		Some(false) => stencil_i18n::tr!("prefs.hosts.saved_in_your_keychain_never_in_settings"),
+		None => stencil_i18n::tr!("prefs.hosts.reading_your_keychain"),
 	};
-	let ctl = row(app, sec, "API key", hint);
+	let ctl = row(app, sec, &stencil_i18n::tr!("prefs.hosts.api_key"), &hint);
 	let placeholder = if saved == Some(true) {
-		"Saved · type to replace"
+		stencil_i18n::tr!("prefs.hosts.saved_type_to_replace")
 	} else {
-		"Paste key, then ↵"
+		stencil_i18n::tr!("prefs.hosts.paste_key_then")
 	};
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
 		<input class="pf-in" type="password" placeholder={placeholder.to_owned()} autocomplete="off"
-			spellcheck="false" aria-label="API key" title="API key  ↵"
+			spellcheck="false" aria-label={stencil_i18n::tr!("prefs.hosts.api_key")} title={stencil_i18n::tr!("prefs.hosts.api_key_2")}
 			on:keydown={move |app: &mut Tern, ev: &mut Event| {
 				if ev.key != Some(Key::Enter) {
 					return;
@@ -597,15 +599,15 @@ fn self_hosted(app: &mut Tern, sec: NodeId) {
 	);
 	if saved == Some(true) && !busy {
 		ui!(ui, ctl =>
-			<button class="btn sm" title="Clear the saved API key" aria-label="Clear API key"
-				on:click={|app: &mut Tern, _| key_op(app, KeyOp::Clear)}>"Clear"</button>
+			<button class="btn sm" title={stencil_i18n::tr!("prefs.hosts.clear_the_saved_api_key")} aria-label={stencil_i18n::tr!("prefs.hosts.clear_api_key")}
+				on:click={|app: &mut Tern, _| key_op(app, KeyOp::Clear)}>{stencil_i18n::tr!("prefs.hosts.clear")}</button>
 		);
 	}
 	text(
 		app,
 		sec,
-		"Machine template",
-		"The template's alias. vmon teams write <team>/tern",
+		&stencil_i18n::tr!("prefs.hosts.machine_template"),
+		&stencil_i18n::tr!("prefs.hosts.the_template_s_alias_vmon_teams_write"),
 		"tern",
 		|s| s.cloud.self_hosted.template.clone(),
 		|s, v| v.trim().clone_into(&mut s.cloud.self_hosted.template),
@@ -613,7 +615,7 @@ fn self_hosted(app: &mut Tern, sec: NodeId) {
 	if app.session.settings.cloud.self_hosted.insecure() {
 		let ui = &mut app.ui;
 		ui!(ui, sec =>
-			<div class="pf-status warn" role="note"><i:warn/><span>"Plain http:// sends your API key and code unencrypted"</span></div>
+			<div class="pf-status warn" role="note"><i:warn/><span>{stencil_i18n::tr!("prefs.hosts.plain_http_sends_your_api_key_and")}</span></div>
 		);
 	}
 }
@@ -679,7 +681,7 @@ pub fn poll(app: &mut Tern) {
 	let result = match rx.try_recv() {
 		Ok(result) => result,
 		Err(flume::TryRecvError::Empty) => return,
-		Err(_) => Err(String::from("the keychain call stopped")),
+		Err(_) => Err(stencil_i18n::tr!("prefs.hosts.the_keychain_call_stopped").into_owned()),
 	};
 	app.prefs.api_key.running = None;
 	match result {
@@ -691,7 +693,7 @@ pub fn poll(app: &mut Tern) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Error,
-				"Cannot reach your keychain",
+				&stencil_i18n::tr!("prefs.hosts.cannot_reach_your_keychain"),
 				&error,
 			);
 		},
@@ -704,7 +706,7 @@ pub fn poll(app: &mut Tern) {
 #[cfg(native)]
 fn known(app: &mut Tern) {
 	use stencil_net::pins::KnownHosts;
-	let sec = section(app, "Host keys");
+	let sec = section(app, &stencil_i18n::tr!("prefs.hosts.host_keys"));
 	let path = known_path(app);
 	let entries = path
 		.as_ref()
@@ -714,11 +716,10 @@ fn known(app: &mut Tern) {
 		ui,
 		sec,
 		entries.len(),
-		"No keys pinned yet. Tern shows a host's fingerprint the first time you connect and \
-		 remembers it once you trust it.",
+		&stencil_i18n::tr!("prefs.hosts.no_keys_pinned_yet_tern_shows_a"),
 	);
 	for (authority, fingerprint) in entries {
-		let (label, forget) = (format!("Forget the key of {authority}"), authority.clone());
+		let (label, forget) = (stencil_i18n::tr!("prefs.hosts.forget_the_key_of_authority", authority = stencil_i18n::Arg::display(&(authority))), authority.clone());
 		let path = path.clone();
 		let row = list.row(ui, "tn-pk");
 		ui!(ui, row => <i:key/>);
@@ -737,7 +738,7 @@ fn known(app: &mut Tern) {
 					stencil_kit::toast_level(
 						&mut app.ui,
 						stencil_kit::ToastLevel::Error,
-						"Could not forget the key",
+						&stencil_i18n::tr!("prefs.hosts.could_not_forget_the_key"),
 						&error.to_string(),
 					);
 				}

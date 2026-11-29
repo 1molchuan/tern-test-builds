@@ -1,10 +1,11 @@
 //! The surface header, the find bar and the floating bar for picked lines.
 
+use stencil_i18n::tr;
 use stencil_code::find::{FindDirection, FindOption, FindTarget};
 use stencil_git::{
 	model::{Scope, Whitespace},
 	ops::Op,
-	repo::{OpenMode, RowAction},
+	repo::{OpenMode, PendingKind, RowAction},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, ui};
@@ -52,7 +53,7 @@ struct HeadKey {
 	/// Long lines wrap.
 	wrap:     bool,
 	/// The change is media or binary (`Media`, `Binary`, `LFS`).
-	kind:     Option<&'static str>,
+	kind:     Option<std::borrow::Cow<'static, str>>,
 	/// The worktree file can be edited (in a file block).
 	can_edit: bool,
 	/// The block is a review: its sheet switches sides, and closing the
@@ -106,11 +107,10 @@ fn key(app: &Tern, id: u64) -> Option<HeadKey> {
 		let file = repo.snap.working.files.iter().find(|f| f.path == req.path);
 		file.map_or_default(|f| (f.staged.is_some(), f.unstaged.is_some()))
 	});
-	let busy = repo.running.iter().any(|p| {
-		p.label.starts_with("Stage")
-			|| p.label.starts_with("Unstage")
-			|| p.label.starts_with("Discard")
-	});
+	let busy = repo
+		.running
+		.iter()
+		.any(|p| repo.pending_kind(p.ticket) == Some(PendingKind::Worktree));
 	let file_mode = open.mode == OpenMode::File;
 	let hunks = if file_mode {
 		editor::change_position(app, id).unwrap_or((0, 0))
@@ -190,9 +190,9 @@ pub fn sync(app: &mut Tern, id: u64) {
 		</div>
 	);
 	if let Some(from) = &next.from {
-		ui!(ui, r.from => <span class="kd-w"><span class="old" title={format!("Renamed from {from}")}>{from.clone()}</span><i:chev-r/></span>);
+		ui!(ui, r.from => <span class="kd-w"><span class="old" title={tr!("git.diff_head.renamed_from_from", from = from)}>{from.clone()}</span><i:chev-r/></span>);
 	}
-	match (next.kind, next.stats) {
+	match (next.kind.as_deref(), next.stats) {
 		(Some(kind), _) => {
 			ui!(ui, r.stat => <span class="kd-kind">{kind}</span>);
 		},
@@ -215,9 +215,9 @@ pub fn sync(app: &mut Tern, id: u64) {
 		.find(|(mode, _)| *mode == next.mode)
 		.map_or("Diff", |(_, label)| *label);
 	let seg = stencil_kit::Segmented::default()
-		.option("Diff", "Diff")
-		.option("File", "File")
-		.option("History", "History")
+		.option("Diff", tr!("git.diff_head.diff"))
+		.option("File", tr!("git.diff_head.file"))
+		.option("History", tr!("git.diff_head.history"))
 		.value(selected)
 		.on_change(move |app: &mut Tern, value| {
 			let mode = match value {
@@ -229,7 +229,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 		})
 		.mount(ui, r.seg);
 	ui.add_class(seg.root, "kd-seg");
-	ui.set_attr(seg.root, "aria-label", "View");
+	ui.set_attr(seg.root, "aria-label", tr!("git.diff_head.view"));
 	tools(app, id, r.tools, r.nav, &next);
 	actions(app, id, r.acts, &next);
 	git::refocus(&mut app.ui, head, kept);
@@ -246,8 +246,8 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 		let on_staged = next.scope == Scope::Staged;
 		let other = if on_staged { unstaged } else { staged };
 		let sides = stencil_kit::Segmented::default()
-			.option("unstaged", "Unstaged")
-			.option("staged", "Staged")
+			.option("unstaged", tr!("git.diff_head.unstaged"))
+			.option("staged", tr!("git.diff_head.staged"))
 			.value(if on_staged { "staged" } else { "unstaged" })
 			.on_change(move |app: &mut Tern, value| {
 				if other {
@@ -265,14 +265,14 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 			.mount(ui, tools);
 		ui.add_class(sides.root, "kd-sides");
 		ui.toggle_class(sides.root, "locked", !other);
-		ui.set_attr(sides.root, "aria-label", "Side");
+		ui.set_attr(sides.root, "aria-label", tr!("git.diff_head.side"));
 		ui.set_attr(
 			sides.root,
 			"title",
 			if other {
-				"Switch between the staged and unstaged change"
+				tr!("git.diff_head.switch_between_the_staged_and_unstaged")
 			} else {
-				"This file has no change on the other side"
+				tr!("git.diff_head.this_file_has_no_change_on")
 			},
 		);
 		if !other {
@@ -281,31 +281,31 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 	}
 	if next.mode == OpenMode::File {
 		ui!(ui, tools =>
-			<button class="kd-chip" class:on={next.wrap} aria-pressed={if next.wrap { "true" } else { "false" }} title="Wrap long lines  W" aria-label="Wrap long lines"
-				on:click={move |app: &mut Tern, _| toggle_wrap(app, id)}>"Wrap"</button>
+			<button class="kd-chip" class:on={next.wrap} aria-pressed={if next.wrap { "true" } else { "false" }} title={tr!("git.diff_head.wrap_long_lines_w")} aria-label={tr!("git.diff_head.wrap_long_lines")}
+				on:click={move |app: &mut Tern, _| toggle_wrap(app, id)}>{tr!("git.diff_head.wrap")}</button>
 		);
 	} else {
 		let split = next.split;
 		let formatting = next.ws == Whitespace::IgnoreFormatting;
-		let ws_title = format!("Whitespace: {}  B", next.ws.label());
+		let ws_title = tr!("git.diff_head.whitespace_value_b", value = next.ws.label());
 		ui!(ui, tools =>
 			<span class="kd-w">
 				<button class="kd-chip" class:on={next.ws != Whitespace::Exact} title={ws_title}
-					aria-label="Cycle whitespace handling"
+					aria-label={tr!("git.diff_head.cycle_whitespace_handling")}
 					on:click={move |app: &mut Tern, _| cycle_whitespace(app, id)}>
 					"¶"
 					if formatting { <b>"+"</b> }
 					<span class="lbl">{ws_short(next.ws)}</span>
 				</button>
-				<button class="kd-chip" class:on={next.wrap} aria-pressed={if next.wrap { "true" } else { "false" }} title="Wrap long lines  W" aria-label="Wrap long lines"
-					on:click={move |app: &mut Tern, _| toggle_wrap(app, id)}>"Wrap"</button>
+				<button class="kd-chip" class:on={next.wrap} aria-pressed={if next.wrap { "true" } else { "false" }} title={tr!("git.diff_head.wrap_long_lines_w")} aria-label={tr!("git.diff_head.wrap_long_lines")}
+					on:click={move |app: &mut Tern, _| toggle_wrap(app, id)}>{tr!("git.diff_head.wrap")}</button>
 			</span>
 		);
 		ui!(ui, g =>
 			<span class="kd-w">
-				<button class="icon-btn kd-lay-u" class:on={!split} aria-pressed={if split { "false" } else { "true" }} title="Unified" aria-label="Unified view"
+				<button class="icon-btn kd-lay-u" class:on={!split} aria-pressed={if split { "false" } else { "true" }} title={tr!("git.diff_head.unified")} aria-label={tr!("git.diff_head.unified_view")}
 					on:click={move |app: &mut Tern, _| set_split(app, false)}><i:unified/></button>
-				<button class="icon-btn kd-lay-s" class:on={split} aria-pressed={if split { "true" } else { "false" }} title="Side by side" aria-label="Split view"
+				<button class="icon-btn kd-lay-s" class:on={split} aria-pressed={if split { "true" } else { "false" }} title={tr!("git.diff_head.side_by_side")} aria-label={tr!("git.diff_head.split_view")}
 					on:click={move |app: &mut Tern, _| set_split(app, true)}><i:split/></button>
 				<span class="kd-sep"/>
 			</span>
@@ -322,27 +322,27 @@ fn tools(app: &mut Tern, id: u64, tools: NodeId, g: NodeId, next: &HeadKey) {
 	ui!(ui, g =>
 		<span class="kd-w">
 			<button class="icon-btn" title={crate::view::git::titled(
-				"Previous change (rolls into the previous file)",
+				&tr!("git.diff_head.previous_change_rolls_into_the_previous"),
 				crate::view::keymap::GitKey::PrevHunk,
-			)} aria-label="Previous change"
+			)} aria-label={tr!("git.diff_head.previous_change")}
 				on:click={move |app: &mut Tern, _| hunk(app, id, -1)}><i:chev-up/></button>
-			<span class="kd-hn" title="Current change">{label}</span>
+			<span class="kd-hn" title={tr!("git.diff_head.current_change")}>{label}</span>
 			<button class="icon-btn" title={crate::view::git::titled(
-				"Next change (rolls into the next file)",
+				&tr!("git.diff_head.next_change_rolls_into_the_next"),
 				crate::view::keymap::GitKey::NextHunk,
-			)} aria-label="Next change"
+			)} aria-label={tr!("git.diff_head.next_change")}
 				on:click={move |app: &mut Tern, _| hunk(app, id, 1)}><i:chev/></button>
 		</span>
 	);
 	let find_label = if next.mode == OpenMode::File {
-		"Find in file"
+		tr!("git.diff_head.find_in_file")
 	} else {
-		"Find in diff"
+		tr!("git.diff_head.find_in_diff")
 	};
 	ui!(ui, g =>
 		<span class="kd-w">
 			<span class="kd-sep"/>
-			<button class="icon-btn" title={crate::view::git::titled(find_label, crate::view::keymap::GitKey::Find)} aria-label={find_label}
+			<button class="icon-btn" title={crate::view::git::titled(&find_label, crate::view::keymap::GitKey::Find)} aria-label={find_label}
 				on:click={move |app: &mut Tern, _| super::open_search(app, id)}><i:search/></button>
 		</span>
 	);
@@ -359,16 +359,16 @@ fn actions(app: &mut Tern, id: u64, acts: NodeId, next: &HeadKey) {
 	if next.can_edit {
 		let (o, p) = (origin.clone(), path.clone());
 		ui!(ui, acts =>
-			<button class="btn sm kd-edit-btn" title="Edit the file in a file block  E"
-				on:click={move |app: &mut Tern, _| editor::start(app, &o, &p)}><i:pen/>"Edit"</button>
+			<button class="btn sm kd-edit-btn" title={tr!("git.diff_head.edit_the_file_in_a_file")}
+				on:click={move |app: &mut Tern, _| editor::start(app, &o, &p)}><i:pen/>{tr!("git.diff_head.edit")}</button>
 		);
 	}
 	match next.scope {
 		Scope::Unstaged => {
 			let (o, p) = (origin.clone(), path.clone());
 			let b = ui!(ui, acts =>
-				<button class="btn sm kd-stage" title="Stage the whole file"
-					on:click={move |app: &mut Tern, _| run(app, &o, Op::Stage(vec![p.clone()]))}><i:plus/>"Stage file"</button>
+				<button class="btn sm kd-stage" title={tr!("git.diff_head.stage_the_whole_file")}
+					on:click={move |app: &mut Tern, _| run(app, &o, Op::Stage(vec![p.clone()]))}><i:plus/>{tr!("git.diff_head.stage_file")}</button>
 			)
 			.root;
 			if next.busy {
@@ -378,8 +378,8 @@ fn actions(app: &mut Tern, id: u64, acts: NodeId, next: &HeadKey) {
 		Scope::Staged => {
 			let (o, p) = (origin.clone(), path.clone());
 			let b = ui!(ui, acts =>
-				<button class="btn sm kd-stage" title="Unstage the whole file"
-					on:click={move |app: &mut Tern, _| run(app, &o, Op::Unstage(vec![p.clone()]))}><i:minus/>"Unstage file"</button>
+				<button class="btn sm kd-stage" title={tr!("git.diff_head.unstage_the_whole_file")}
+					on:click={move |app: &mut Tern, _| run(app, &o, Op::Unstage(vec![p.clone()]))}><i:minus/>{tr!("git.diff_head.unstage_file")}</button>
 			)
 			.root;
 			if next.busy {
@@ -393,7 +393,7 @@ fn actions(app: &mut Tern, id: u64, acts: NodeId, next: &HeadKey) {
 	#[cfg(desktop)]
 	if menus::here(&origin) {
 		ui!(ui, w =>
-			<button class="icon-btn" title="Open in editor" aria-label="Open in editor"
+			<button class="icon-btn" title={tr!("git.diff_head.open_in_editor")} aria-label={tr!("git.diff_head.open_in_editor")}
 				on:click={move |app: &mut Tern, _| menus::external_editor(app, &origin, Some(&path))}><i:open/></button>
 		);
 	}
@@ -401,7 +401,7 @@ fn actions(app: &mut Tern, id: u64, acts: NodeId, next: &HeadKey) {
 	let _ = (origin, path);
 	if !next.review {
 		ui!(ui, w =>
-			<button class="icon-btn kd-x" title="Close  Esc" aria-label="Close"
+			<button class="icon-btn kd-x" title={tr!("git.diff_head.close_esc")} aria-label={tr!("git.diff_head.close")}
 				on:click={move |app: &mut Tern, _| { git::with_repo(app, id, |repo, _| repo.close_file()); app.render(); }}><i:x/></button>
 		);
 	}
@@ -517,11 +517,11 @@ pub fn toggle_wrap(app: &mut Tern, _id: u64) {
 }
 
 /// The whitespace chip's short label.
-const fn ws_short(ws: Whitespace) -> &'static str {
+fn ws_short(ws: Whitespace) -> std::borrow::Cow<'static, str> {
 	match ws {
-		Whitespace::Exact => "Exact",
-		Whitespace::IgnoreSpace => "No WS",
-		Whitespace::IgnoreFormatting => "No fmt",
+		Whitespace::Exact => tr!("git.diff_head.exact"),
+		Whitespace::IgnoreSpace => tr!("git.diff_head.no_ws"),
+		Whitespace::IgnoreFormatting => tr!("git.diff_head.no_fmt"),
 	}
 }
 
@@ -548,7 +548,7 @@ fn sync_find(app: &mut Tern, id: u64) {
 		let (cur, total) = k.at;
 		let label = match total {
 			_ if k.query.is_empty() => String::new(),
-			0 => String::from("No matches"),
+			0 => tr!("git.diff_head.no_matches").into_owned(),
 			_ => format!("{}/{total}", cur + 1),
 		};
 		ui.set_text(n.count, &label);
@@ -676,42 +676,42 @@ pub fn sync_bar(app: &mut Tern, id: u64) {
 	let Some(k) = next else {
 		return;
 	};
-	let lines = fmt::count(k.lines, "line", "lines");
+	let lines = tr!("git.diff_head.count_plural_one_line_other_lines", count = k.lines);
 	let r = ui!(ui, foot =>
 		<div ref=bar class="kd-bar" class:again={was}>
-			<span class="kd-bar-n"><b>{k.lines.to_string()}</b>{if k.lines == 1 { " line picked" } else { " lines picked" }}</span>
+			<span class="kd-bar-n"><b>{k.lines.to_string()}</b>{tr!("git.diff_head.line_picked", count = k.lines)}</span>
 			<span ref=acts class="kd-bar-acts"/>
 		</div>
 	);
 	if let Some(staged) = k.staged.filter(|_| k.lines > 0) {
 		if staged {
 			ui!(ui, r.acts =>
-				<button class="btn sm" title={format!("Unstage {lines}")}
-					on:click={move |app: &mut Tern, _| apply(app, id, RowAction::Unstage)}><i:minus/>"Unstage lines"</button>
+				<button class="btn sm" title={tr!("git.diff_head.unstage_lines_2", lines = &lines)}
+					on:click={move |app: &mut Tern, _| apply(app, id, RowAction::Unstage)}><i:minus/>{tr!("git.diff_head.unstage_lines")}</button>
 			);
 		} else {
 			ui!(ui, r.acts =>
 				<span class="kd-w">
-					<button class="btn sm" title={format!("Stage {lines}")}
-						on:click={move |app: &mut Tern, _| apply(app, id, RowAction::Stage)}><i:plus/>"Stage lines"</button>
-					<button class="btn sm quiet kd-bad" title={format!("Discard {lines} from the working tree")}
-						on:click={move |app: &mut Tern, _| dialog::open(app, &origin, dialog::Form::DiscardRows)}><i:revert/>"Discard"</button>
+					<button class="btn sm" title={tr!("git.diff_head.stage_lines_2", lines = &lines)}
+						on:click={move |app: &mut Tern, _| apply(app, id, RowAction::Stage)}><i:plus/>{tr!("git.diff_head.stage_lines")}</button>
+					<button class="btn sm quiet kd-bad" title={tr!("git.diff_head.discard_lines_from_the_working_tree", lines = &lines)}
+						on:click={move |app: &mut Tern, _| dialog::open(app, &origin, dialog::Form::DiscardRows)}><i:revert/>{tr!("git.diff_head.discard")}</button>
 				</span>
 			);
 		}
 	}
 	if review {
 		ui!(ui, r.acts =>
-			<button class="btn sm quiet" title="Comment on the picked lines  C"
-				on:click={move |app: &mut Tern, _| super::comment(app, id)}><i:message/>"Comment"</button>
+			<button class="btn sm quiet" title={tr!("git.diff_head.comment_on_the_picked_lines_c")}
+				on:click={move |app: &mut Tern, _| super::comment(app, id)}><i:message/>{tr!("git.diff_head.comment")}</button>
 		);
 	}
 	ui!(ui, r.acts =>
 		<span class="kd-w">
-			<button class="btn sm quiet" title="Copy the picked lines"
-				on:click={move |app: &mut Tern, _| { let text = super::picked_text(app, id); menus::copy(app, &text); }}><i:copy/>"Copy"</button>
+			<button class="btn sm quiet" title={tr!("git.diff_head.copy_the_picked_lines")}
+				on:click={move |app: &mut Tern, _| { let text = super::picked_text(app, id); menus::copy(app, &text); }}><i:copy/>{tr!("git.diff_head.copy")}</button>
 			<span class="kd-sep"/>
-			<button class="icon-btn" title="Clear the pick" aria-label="Clear the pick"
+			<button class="icon-btn" title={tr!("git.diff_head.clear_the_pick")} aria-label={tr!("git.diff_head.clear_the_pick")}
 				on:click={move |app: &mut Tern, _| { git::with_repo(app, id, |repo, _| repo.clear_rows()); app.render(); }}><i:x/></button>
 		</span>
 	);

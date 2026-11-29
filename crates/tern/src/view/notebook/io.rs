@@ -12,6 +12,7 @@
 //! it; with unsaved changes it asks. Unsaved edits stay in the window's
 //! model: the hub's buffer only changes as a save writes it.
 
+use stencil_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use stencil_editor::Load;
@@ -152,10 +153,10 @@ pub enum Ask {
 fn notebook_filters() -> Vec<FileFilter> {
 	vec![
 		FileFilter {
-			name:       String::from("Jupyter notebooks (*.ipynb)"),
+			name:       tr!("blocks.notebook.jupyter_notebooks_ipynb").into_owned(),
 			extensions: vec![String::from("ipynb")],
 		},
-		FileFilter { name: String::from("All files (*)"), extensions: vec![String::from("*")] },
+		FileFilter { name: tr!("blocks.notebook.all_files").into_owned(), extensions: vec![String::from("*")] },
 	]
 }
 
@@ -253,7 +254,7 @@ pub fn load(app: &mut Tern, id: u64) -> bool {
 			state
 				.failed
 				.as_ref()
-				.map_or_else(|| String::from("The file isn't text."), ToString::to_string),
+				.map_or_else(|| tr!("blocks.notebook.the_file_isn_t_text").into_owned(), ToString::to_string),
 		),
 		(_, Some(text)) => {
 			let text = text.to_string();
@@ -372,7 +373,7 @@ pub fn save(app: &mut Tern, id: u64, checkpoint_too: bool) {
 			})
 	});
 	if theirs {
-		ask_overwrite(app, id, again, None, "has unsaved changes in another view of it.");
+		ask_overwrite(app, id, again, None, &tr!("blocks.notebook.has_unsaved_changes_in_another_view_of_it"));
 		return;
 	}
 	write(app, id, again, None);
@@ -458,13 +459,13 @@ fn saved(app: &mut Tern, id: u64, state: SaveState) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't save the notebook",
+				&tr!("blocks.notebook.couldn_t_save_the_notebook"),
 				&message,
 			);
 		},
 		SaveState::Changed(disk) => {
 			unsaved(app, id, json);
-			ask_overwrite(app, id, again, Some(disk.hash), "changed on disk since it was opened.");
+			ask_overwrite(app, id, again, Some(disk.hash), &tr!("blocks.notebook.changed_on_disk_since_it_was_opened"));
 		},
 		SaveState::Idle | SaveState::Saving => {},
 	}
@@ -488,11 +489,7 @@ fn unsaved(app: &mut Tern, id: u64, json: String) {
 /// a rename removes the old file and its checkpoint.
 fn moved(app: &mut Tern, id: u64, to: PathBuf, rename: Option<FileRef>) {
 	app.session.set_notebook_path(id, to.clone());
-	let verb = if rename.is_some() {
-		"Renamed to"
-	} else {
-		"Saved as"
-	};
+	let renamed = rename.is_some();
 	if let Some(old) = rename.filter(|old| old.path != to) {
 		remove(app, old);
 	}
@@ -502,7 +499,11 @@ fn moved(app: &mut Tern, id: u64, to: PathBuf, rename: Option<FileRef>) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		ToastLevel::Info,
-		&format!("{verb} {shown}"),
+		&if renamed {
+			tr!("blocks.notebook.renamed_to_name", name = &shown)
+		} else {
+			tr!("blocks.notebook.saved_as_name", name = &shown)
+		},
 		&crate::session::display_path(&to),
 	);
 }
@@ -555,18 +556,21 @@ pub(super) fn ask_host(
 	request: impl FnOnce(u64) -> NotebookRequest,
 ) -> bool {
 	let Tern { session, notebooks, ui, .. } = app;
-	let name = session.host(host).map_or("The host", |h| h.name.as_str());
+	let name = match session.host(host) {
+		Some(host) => std::borrow::Cow::Borrowed(host.name.as_str()),
+		None => tr!("blocks.notebook.the_host"),
+	};
 	let Some(client) = session.screen_client(host) else {
 		stencil_kit::toast_level(
 			ui,
 			ToastLevel::Error,
-			&format!("{name} isn't connected"),
-			"Reconnect to it and try again.",
+			&tr!("blocks.notebook.name_isn_t_connected", name = &name),
+			&tr!("blocks.notebook.reconnect_to_it_and_try_again"),
 		);
 		return false;
 	};
 	if !client.runs_notebooks() {
-		let old = crate::view::hosts::too_old(name, "run notebooks there");
+		let old = crate::view::hosts::too_old(&name, &tr!("blocks.notebook.run_notebooks_there"));
 		stencil_kit::toast_level(ui, ToastLevel::Error, &old.title, &old.detail);
 		return false;
 	}
@@ -618,7 +622,7 @@ pub fn poll_hosts(app: &mut Tern) -> bool {
 					(Some(HostAsk::Untitled(_)), Err(e)) => stencil_kit::toast_level(
 						&mut app.ui,
 						ToastLevel::Error,
-						"Couldn't make a notebook",
+						&tr!("blocks.notebook.couldn_t_make_a_notebook"),
 						&e,
 					),
 					_ => {},
@@ -629,7 +633,7 @@ pub fn poll_hosts(app: &mut Tern) -> bool {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
-					"Notebook request refused",
+					&tr!("blocks.notebook.notebook_request_refused"),
 					&why,
 				);
 			},
@@ -694,12 +698,12 @@ fn ask_overwrite(app: &mut Tern, id: u64, again: Again, over: Option<u64>, what:
 	let name = name_of(app, id);
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("File changed on disk")),
-		message:  format!("“{name}” {what}"),
+		title:    Some(tr!("blocks.notebook.file_changed_on_disk").into_owned()),
+		message:  tr!("blocks.notebook.name_what", name = stencil_i18n::Arg::display(&name), what = stencil_i18n::Arg::display(&what)),
 		detail:   Some(String::from(
-			"Overwriting replaces what the other program wrote; reloading drops your unsaved changes.",
+			tr!("blocks.notebook.overwriting_replaces_what_the_other_program_wrote_reloading_drops").into_owned(),
 		)),
-		buttons:  vec![String::from("Overwrite"), String::from("Reload"), String::from("Cancel")],
+		buttons:  vec![tr!("blocks.notebook.overwrite").into_owned(), tr!("blocks.notebook.reload").into_owned(), tr!("blocks.notebook.cancel").into_owned()],
 		default:  2,
 		cancel:   Some(2),
 		checkbox: None,
@@ -742,13 +746,13 @@ pub fn ask_save_as(app: &mut Tern, id: u64, rename: bool) {
 	let ask = PathAsk {
 		host:    host_of(id),
 		dir:     dialog_dir(app, host_of(id), Some(id)),
-		title:   String::from(if rename {
-			"Rename notebook"
+		title:   (if rename {
+			tr!("blocks.notebook.rename_notebook")
 		} else {
-			"Save notebook as"
-		}),
+			tr!("blocks.notebook.save_notebook_as_2")
+		}).into_owned(),
 		kind:    PathKind::Save { name, exts: vec![String::from("ipynb")] },
-		button:  rename.then(|| String::from("Rename")),
+		button:  rename.then(|| tr!("blocks.notebook.rename").into_owned()),
 		filters: notebook_filters(),
 	};
 	pathask::ask(app, ask, move |app, file| {
@@ -799,8 +803,8 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"No checkpoint yet",
-			"Saving (⌘S) writes one.",
+			&tr!("blocks.notebook.no_checkpoint_yet"),
+			&tr!("blocks.notebook.saving_s_writes_one"),
 		);
 		return;
 	};
@@ -808,12 +812,10 @@ pub fn ask_revert(app: &mut Tern, id: u64) {
 		.map_or_default(|t| t.strftime("%Y-%m-%d %H:%M").to_string());
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Revert to checkpoint")),
-		message:  format!("Revert “{}” to its checkpoint?", name_of(app, id)),
-		detail:   Some(format!(
-			"The checkpoint from {modified} replaces the cells; save to keep it."
-		)),
-		buttons:  vec![String::from("Revert"), String::from("Cancel")],
+		title:    Some(tr!("blocks.notebook.revert_to_checkpoint").into_owned()),
+		message:  tr!("blocks.notebook.revert_name_to_its_checkpoint", name = name_of(app, id)),
+		detail:   Some(tr!("blocks.notebook.the_checkpoint_from_modified_replaces_the_cells_save_to", modified = &modified)),
+		buttons:  vec![tr!("blocks.notebook.revert").into_owned(), tr!("blocks.notebook.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -861,7 +863,7 @@ fn poll_revert(app: &mut Tern, id: u64) -> bool {
 				.as_ref()
 				.map_or_else(|| failure.detail.clone(), ToString::to_string),
 		),
-		(_, None) => Err(String::from("The checkpoint isn't text.")),
+		(_, None) => Err(tr!("blocks.notebook.the_checkpoint_isn_t_text").into_owned()),
 		(_, Some(text)) => Notebook::parse(&text.to_string()).map_err(|e| e.to_string()),
 	};
 	if let Some(f) = file_mut(app, id) {
@@ -879,14 +881,14 @@ fn poll_revert(app: &mut Tern, id: u64) -> bool {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Info,
-				"Reverted to the checkpoint",
-				"Save (⌘S) to keep it.",
+				&tr!("blocks.notebook.reverted_to_the_checkpoint"),
+				&tr!("blocks.notebook.save_s_to_keep_it"),
 			);
 		},
 		Err(e) => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't read the checkpoint",
+			&tr!("blocks.notebook.couldn_t_read_the_checkpoint"),
 			&e,
 		),
 	}
@@ -905,10 +907,10 @@ pub fn ask_reload(app: &mut Tern, id: u64) {
 	}
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
-		title:    Some(String::from("Reload notebook")),
-		message:  format!("Reload “{}” from disk?", name_of(app, id)),
-		detail:   Some(String::from("Your unsaved changes are lost.")),
-		buttons:  vec![String::from("Reload"), String::from("Cancel")],
+		title:    Some(tr!("blocks.notebook.reload_notebook").into_owned()),
+		message:  tr!("blocks.notebook.reload_name_from_disk", name = name_of(app, id)),
+		detail:   Some(tr!("blocks.notebook.your_unsaved_changes_are_lost").into_owned()),
+		buttons:  vec![tr!("blocks.notebook.reload").into_owned(), tr!("blocks.notebook.cancel").into_owned()],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -949,19 +951,19 @@ pub fn ask_export(app: &mut Tern, id: u64, what: Export) {
 		.and_then(|b| b.path.file_stem().map(|s| s.to_string_lossy().into_owned()))
 		.unwrap_or_else(|| String::from("notebook"));
 	let (title, kind) = match what {
-		Export::Python => ("Export as Python", "Python"),
-		Export::Markdown => ("Export as Markdown", "Markdown"),
-		Export::Html => ("Export as HTML", "HTML"),
+		Export::Python => (tr!("blocks.notebook.export_as_python"), tr!("blocks.notebook.python")),
+		Export::Markdown => (tr!("blocks.notebook.export_as_markdown"), tr!("blocks.notebook.markdown")),
+		Export::Html => (tr!("blocks.notebook.export_as_html"), tr!("blocks.notebook.html")),
 	};
 	let ext = what.extension();
 	let ask = PathAsk {
 		host:    host_of(id),
 		dir:     dialog_dir(app, host_of(id), Some(id)),
-		title:   String::from(title),
+		title:   title.into_owned(),
 		kind:    PathKind::Save { name: format!("{name}.{ext}"), exts: vec![String::from(ext)] },
-		button:  Some(String::from("Export")),
+		button:  Some(tr!("blocks.notebook.export").into_owned()),
 		filters: vec![FileFilter {
-			name:       format!("{kind} (*.{ext})"),
+			name:       tr!("blocks.notebook.kind_ext", kind = &kind, ext = ext),
 			extensions: vec![String::from(ext)],
 		}],
 	};
@@ -1039,18 +1041,13 @@ fn exported(app: &mut Tern, path: &Path, result: std::io::Result<()>) {
 		Ok(()) => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			&format!(
-				"Exported {}",
-				path
-					.file_name()
-					.map_or_default(|n| n.to_string_lossy().into_owned())
-			),
+			&tr!("blocks.notebook.exported_name", name = path.file_name().map_or_default(|n| n.to_string_lossy())),
 			&crate::session::display_path(path),
 		),
 		Err(e) => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't export the notebook",
+			&tr!("blocks.notebook.couldn_t_export_the_notebook"),
 			&e.to_string(),
 		),
 	}
@@ -1130,7 +1127,7 @@ pub fn open_dialog(app: &mut Tern) {
 	let ask = PathAsk {
 		host,
 		dir: dialog_dir(app, host, super::focused(app)),
-		title: String::from("Open notebook"),
+		title: tr!("blocks.notebook.open_notebook").into_owned(),
 		kind: PathKind::Open { exts: vec![String::from("ipynb")] },
 		button: None,
 		filters: notebook_filters(),
@@ -1218,10 +1215,10 @@ fn poll_disk(app: &mut Tern, id: u64, h: DocHandle) -> bool {
 		let name = name_of(app, id);
 		let message = MessageBox {
 			kind:     MessageKind::Warning,
-			title:    Some(String::from("File changed on disk")),
-			message:  format!("“{name}” changed on disk."),
-			detail:   Some(String::from("Reload it (dropping your unsaved changes), or keep yours.")),
-			buttons:  vec![String::from("Reload"), String::from("Keep Mine")],
+			title:    Some(tr!("blocks.notebook.file_changed_on_disk").into_owned()),
+			message:  tr!("blocks.notebook.name_changed_on_disk", name = stencil_i18n::Arg::display(&name)),
+			detail:   Some(tr!("blocks.notebook.reload_it_dropping_your_unsaved_changes_or_keep_yours").into_owned()),
+			buttons:  vec![tr!("blocks.notebook.reload").into_owned(), tr!("blocks.notebook.keep_mine").into_owned()],
 			default:  1,
 			cancel:   Some(1),
 			checkbox: None,
@@ -1292,20 +1289,20 @@ pub fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 	}
 	let (message, detail) = match dirty.as_slice() {
 		[(_, name)] => (
-			format!("Save the changes to “{name}” before closing?"),
-			String::from("Your changes are lost if you don't save them."),
+			tr!("blocks.notebook.save_the_changes_to_name_before_closing", name = stencil_i18n::Arg::display(&name)),
+			tr!("blocks.notebook.your_changes_are_lost_if_you_don_t_save").into_owned(),
 		),
 		many => (
-			format!("{} notebooks have unsaved changes. Save them before closing?", many.len()),
-			String::from("Your changes are lost if you don't save them."),
+			tr!("blocks.notebook.count_plural_one_notebook_has_unsaved_changes_save_it", count = many.len()),
+			tr!("blocks.notebook.your_changes_are_lost_if_you_don_t_save").into_owned(),
 		),
 	};
 	let message = MessageBox {
 		kind: MessageKind::Warning,
-		title: Some(String::from("Unsaved changes")),
+		title: Some(tr!("blocks.notebook.unsaved_changes").into_owned()),
 		message,
 		detail: Some(detail),
-		buttons: vec![String::from("Save"), String::from("Don't Save"), String::from("Cancel")],
+		buttons: vec![tr!("blocks.notebook.save").into_owned(), tr!("blocks.notebook.don_t_save").into_owned(), tr!("blocks.notebook.cancel").into_owned()],
 		default: 0,
 		cancel: Some(2),
 		checkbox: None,

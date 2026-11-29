@@ -20,6 +20,7 @@ pub mod view;
 
 use std::collections::VecDeque;
 
+use stencil_i18n::tr;
 use stencil_hash::HashMap;
 use stencil_ui::NodeId;
 
@@ -199,7 +200,7 @@ impl State {
 				Ok(repl) => self.repl = Some(repl),
 				Err(why) => {
 					self.failed = true;
-					let text = format!("cannot start Luau: {why}");
+					let text = tr!("console.start_failed", reason = why.to_string());
 					self.push(model, log_entry(Level::Error, "console", text));
 				},
 			}
@@ -280,7 +281,7 @@ impl State {
 	fn unavailable(&mut self, model: &mut Model) {
 		if !self.failed {
 			self.failed = true;
-			let text = "cannot start Luau: built without the `console-luau` feature".to_owned();
+			let text = tr!("console.unavailable").into_owned();
 			self.push(model, log_entry(Level::Error, "console", text));
 		}
 	}

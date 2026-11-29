@@ -28,6 +28,7 @@
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, NodeId, Tag, Ui};
@@ -234,10 +235,10 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			"summary" => vec![Span::plain(&derived(st, took.or(age)))],
 			_ if !title.is_empty() => title,
 			_ if !live => match took.or(age) {
-				Some(ms) => vec![Span::plain(&format!("Thought for {}", human(ms)))],
-				None => vec![Span::plain("Reasoning")],
+				Some(ms) => vec![Span::plain(&tr!("trace.thought_for", duration = human(ms)))],
+				None => vec![Span::plain(&tr!("trace.reasoning"))],
 			},
-			_ => vec![Span::plain("Reasoning")],
+			_ => vec![Span::plain(&tr!("trace.reasoning"))],
 		};
 		if st == "running" {
 			text::effect(ui, t, "shimmer");
@@ -248,8 +249,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 				status_glyph(ui, g, st, None);
 				if !lines.is_empty() {
 					let n = el(ui, h, Tag::Span, "sf-trace-n");
-					let steps = if lines.len() == 1 { "step" } else { "steps" };
-					ui.append_text(n, &format!("\u{b7} {} {steps}", lines.len()));
+					ui.append_text(n, &tr!("trace.steps", count = lines.len()));
 				}
 			},
 			"card" => {
@@ -566,7 +566,7 @@ fn sources<A: 'static>(
 	let row = el(ui, parent, Tag::Div, "sf-trace-srcs");
 	if label {
 		let l = el(ui, row, Tag::Span, "sf-trace-srcs-l");
-		ui.append_text(l, "Sources");
+		ui.append_text(l, &tr!("trace.sources"));
 	}
 	for src in items {
 		let href = src.str("href").unwrap_or_default();
@@ -590,7 +590,7 @@ fn sources<A: 'static>(
 		if !tip.is_empty() {
 			ui.set_attr(chip, "title", tip);
 		}
-		ui.set_attr(chip, "aria-label", format!("Open {name}"));
+		ui.set_attr(chip, "aria-label", tr!("trace.open_named", name = name));
 	}
 	linked
 }
@@ -628,11 +628,11 @@ fn human(ms: f64) -> String {
 /// The summary line a `summary` trace derives from its status and time.
 fn derived(status: &str, ms: Option<f64>) -> String {
 	match (status, ms) {
-		("running", _) => "Working".to_owned(),
-		("pending", _) => "Queued".to_owned(),
-		("error", Some(ms)) => format!("Failed after {}", human(ms)),
-		("error", None) => "Failed".to_owned(),
-		(_, Some(ms)) => format!("Worked for {}", human(ms)),
-		_ => "Done".to_owned(),
+		("running", _) => tr!("trace.working").into_owned(),
+		("pending", _) => tr!("trace.queued").into_owned(),
+		("error", Some(ms)) => tr!("trace.failed_after", duration = human(ms)),
+		("error", None) => tr!("trace.failed").into_owned(),
+		(_, Some(ms)) => tr!("trace.worked_for", duration = human(ms)),
+		_ => tr!("trace.done").into_owned(),
 	}
 }

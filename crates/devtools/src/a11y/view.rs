@@ -91,7 +91,7 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 	ui.toggle_class(slot.name, "none", r.name.is_empty());
 	ui.set_text(slot.name, if r.name.is_empty() { "" } else { &r.name });
 	ui.set_text(slot.state, &r.states);
-	ui.set_attr(node, "aria-label", format!("{} {}", r.role, r.name).trim().to_owned());
+	ui.set_attr(node, "aria-label", stencil_i18n::tr!("inspect.a11y.row_label", role = &r.role, name = &r.name).trim().to_owned());
 	slot.shown = Some((r.clone(), sel));
 }
 
@@ -131,12 +131,12 @@ impl Panel {
 		let r = ui!(ui, host =>
 			<div class="dt-ax">
 				<div class="dt-toolbar">
-					<span class="dt-ax-title">"Accessibility tree"</span>
+					<span class="dt-ax-title">{stencil_i18n::tr!("inspect.a11y.accessibility_tree")}</span>
 					<span class="dt-fill"/>
 					<span ref=count class="dt-ax-count"/>
 				</div>
 				<div ref=tree class="dt-ax-tree dt-code" role="tree" tabindex="0"
-					aria-label="Accessibility tree"/>
+					aria-label={stencil_i18n::tr!("inspect.a11y.accessibility_tree")}/>
 			</div>
 		);
 		let list = Rows::mount(ui, r.tree, STRIDE, "dt-rows", "tree-row", list, create_row, fill_row);
@@ -258,7 +258,7 @@ impl Panel {
 		} else {
 			p.selection.clear();
 		}
-		let count = format!("{} nodes", p.rows.len());
+		let count = stencil_i18n::tr!("inspect.a11y.node_count", count = p.rows.len());
 		dt.ui.set_text(p.count, &count);
 		p.list.set_len(&mut dt.ui, p.rows.len());
 		p.list.pin(&mut dt.ui, selected);
@@ -329,12 +329,12 @@ fn render_pane(ui: &mut Ui<Front>, pane: NodeId, detail: Option<&Detail>) {
 	ui.clear_children(pane);
 	let Some(d) = detail else {
 		Empty::<Front>::default()
-			.body("Select an element to see its accessibility node.")
+			.body(stencil_i18n::tr!("inspect.a11y.select_an_element_to_see_its_accessibility_node"))
 			.skin(stencil_kit::EmptySkin { root: "dt-empty", ..Default::default() })
 			.mount(ui, pane);
 		return;
 	};
-	let head = section(ui, pane, "Accessibility tree");
+	let head = section(ui, pane, &stencil_i18n::tr!("inspect.a11y.accessibility_tree"));
 	let path = ui.create(Tag::Div);
 	ui.add_class(path, "dt-ax-path");
 	ui.set_attr(path, "role", "list");
@@ -356,7 +356,7 @@ fn render_pane(ui: &mut Ui<Front>, pane: NodeId, detail: Option<&Detail>) {
 		if crumb.node.is_some() && !last {
 			ui.add_class(link, "dt-link");
 			ui.set_attr(link, "data-crumb", i.to_string());
-			ui.set_attr(link, "title", "Select this element");
+			ui.set_attr(link, "title", stencil_i18n::tr!("inspect.a11y.select_this_element"));
 		}
 		ui.append_text(link, &crumb.role);
 		ui.append(row, link);
@@ -369,14 +369,13 @@ fn render_pane(ui: &mut Ui<Front>, pane: NodeId, detail: Option<&Detail>) {
 		ui.toggle_class(row, "cur", last && d.exposed);
 		ui.append(path, row);
 	}
-	let props = section(ui, pane, "Computed properties");
+	let props = section(ui, pane, &stencil_i18n::tr!("inspect.a11y.computed_properties"));
 	if !d.exposed {
 		let note = ui.create(Tag::Div);
 		ui.add_class(note, "dt-ax-note");
 		ui.append_text(
 			note,
-			"Not exposed: assistive technology skips this element (generic, hidden or aria-hidden); \
-			 its content joins the nearest exposed ancestor above.",
+			&stencil_i18n::tr!("inspect.a11y.not_exposed"),
 		);
 		ui.append(props, note);
 		return;
@@ -401,27 +400,27 @@ fn render_pane(ui: &mut Ui<Front>, pane: NodeId, detail: Option<&Detail>) {
 			(format!("\"{s}\""), false)
 		}
 	};
-	prop(ui, "Role", &d.role, false);
+	prop(ui, &stencil_i18n::tr!("inspect.a11y.role"), &d.role, false);
 	let (name, dim) = or_none(&d.name);
-	prop(ui, "Name", &name, dim);
+	prop(ui, &stencil_i18n::tr!("inspect.a11y.name"), &name, dim);
 	let (desc, dim) = or_none(&d.description);
-	prop(ui, "Description", &desc, dim);
+	prop(ui, &stencil_i18n::tr!("inspect.a11y.description"), &desc, dim);
 	let (value, dim) = or_none(&d.value);
-	prop(ui, "Value", &value, dim);
+	prop(ui, &stencil_i18n::tr!("inspect.a11y.value"), &value, dim);
 	let states = if d.states.is_empty() {
 		"—".to_owned()
 	} else {
 		d.states.join(", ")
 	};
-	prop(ui, "States", &states, d.states.is_empty());
+	prop(ui, &stencil_i18n::tr!("inspect.a11y.states"), &states, d.states.is_empty());
 	let actions = if d.actions.is_empty() {
 		"—".to_owned()
 	} else {
 		d.actions.join(", ")
 	};
-	prop(ui, "Actions", &actions, d.actions.is_empty());
+	prop(ui, &stencil_i18n::tr!("inspect.a11y.actions"), &actions, d.actions.is_empty());
 	if let Some(b) = d.bounds {
-		prop(ui, "Bounds", &format!("{:.0}, {:.0}  {:.0} × {:.0}", b.x, b.y, b.w, b.h), false);
+		prop(ui, &stencil_i18n::tr!("inspect.a11y.bounds"), &format!("{:.0}, {:.0}  {:.0} × {:.0}", b.x, b.y, b.w, b.h), false);
 	}
 }
 

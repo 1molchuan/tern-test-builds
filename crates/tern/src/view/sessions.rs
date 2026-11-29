@@ -28,7 +28,7 @@ pub fn mount(app: &mut Tern) {
 	let tabs = tabbar::tabs_host(app);
 	let ui = &mut app.ui;
 	let bar = ui!(ui, tabs =>
-		<button class="tn-session-tab" title={title} aria-label="Switch session" aria-haspopup="dialog"
+		<button class="tn-session-tab" title={title} aria-label={stencil_i18n::tr!("core.sessions.switch_session")} aria-haspopup="dialog"
 			on:click={open}>
 			<i:stack/>
 			<span ref=label class="nm"/>

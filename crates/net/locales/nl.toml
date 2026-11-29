@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "kan het benchmarkprotocol niet aanbieden"
+serving = "biedt {protocol} aan op udp {bound}; stoppen met Ctrl-C"
+udp_way = "{flag} moet een {scheme}-route zijn"
+
+[cli]
+bind = "kan het knooppunt niet binden"
+cause = "  reden: {error}"
+cold_connects = "{samples} koude verbindingen met {node} via {way}"
+connect = "kan geen verbinding maken met de server"
+echoes = "{samples} echo's via één verbinding"
+field_help = "Een WAY is {udp} of {relay} (het vervallen {iroh} wordt gelezen als {relay}). Een client die verbinding maakt met\n{relay} zonder {relay_flag}, gebruikt de relay van Stencil; {ca_flag} zet een DER- of PEM-certificaat vast in\nplaats van de vertrouwensopslag van het besturingssysteem te gebruiken; een {http}-relay-URL (een testrelay) krijgt een onversleutelde verbinding.\n{name_flag} markeert een proces voor het draaiboek (dat het daarmee beëindigt) en geeft de uitvoerregels van een rij een naam."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag} moet minstens 1 zijn"
+key = "kan de sleutel van het knooppunt niet maken of laden"
+needs_value = "{flag} vereist een waarde"
+no_command = "geen opdracht"
+one_of = "{flag} is een van de volgende: {choices}"
+receive_bytes = "{bytes} bytes terug van de server via één stream"
+required = "{command} vereist {flag}"
+runtime = "kan geen runtime starten: {error}"
+send_bytes = "{bytes} bytes via één stream"
+stream = "kan geen stream openen"
+unexpected = "onverwacht: {flag}"
+unknown_command = "onbekende opdracht {command}"
+unknown_flag = "onbekende optie {flag}"
+usage = "gebruik:"
+
+[cli.field]
+alpns = "{flag} ligt tussen 1 en {maximum}"
+blob_interval = "{flag} moet groter zijn dan 0"
+cert_file = "kan het certificaat {path} niet lezen of schrijven"
+cert_pem = "geen certificaat in {path}"
+frame_limit = "een frame is maximaal {size} bytes groot"
+link_down = "de verbinding kwam niet binnen {duration} tot stand"
+listen = "kan geen protocol aanbieden"
+metrics = "kan het bestand met meetgegevens niet schrijven"
+no_peers = "geen peers"
+only_none = "{flag} {value}: alleen {none}"
+pause = "de pauze moet eindigen vóór {flag}"
+peer_no_way = "geen route naar {node}"
+peers_file = "kan het peerbestand {path} niet lezen"
+proxy_bind = "kan de proxy niet binden"
+relay = "kan de UDP-relay niet starten"
+send_bytes = "{bytes} bytes via één stream, gedurende maximaal {limit}"
+silent = "binnen {duration} niets ontvangen via de verbinding"
+stdout = "kan niet naar de standaarduitvoer schrijven"
+task = "een meting is mislukt"
+tried = "  geprobeerd: {way}: {error}"
+
+[connect]
+busy = "de peer is bezet op {alpn}"
+closed = "dit knooppunt is afgesloten"
+no_protocol = "de peer ondersteunt {alpn} niet"
+no_ways = "er is geen route naar het knooppunt bekend"
+not_serving = "de peer biedt {alpn} momenteel niet aan"
+refused = "geweigerd door de peer: {reason}"
+unreachable = "onbereikbaar via {count} routes"
+
+[frame]
+too_large = "frame te groot"
+
+[join]
+denied = "het doelknooppunt heeft de aanvraag geweigerd: {reason}"
+exporter = "geen TLS-exporter op de verbinding"
+malformed = "het doelknooppunt heeft een ongeldig bericht verzonden"
+sign = "ondertekenen met de sleutel is mislukt"
+stream = "de aanmeldstream is mislukt"
+unexpected = "het doelknooppunt antwoordde voor zijn beurt"
+
+[listen]
+already_claimed = "een actieve listener biedt het protocol al aan"
+closed = "het knooppunt is afgesloten"
+not_declared = "het protocol is niet opgegeven bij het binden van het knooppunt"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "een knooppunt-ID: 64 hexadecimale cijfers of 32 bytes"
+invalid_encoding = "geen knooppunt-ID (64 hexadecimale cijfers of 52 base32-tekens)"
+invalid_key = "geen knooppunt-ID (geen openbare Ed25519-sleutel)"
+not_ed25519 = "geen Ed25519-sleutel"
+
+[parse_way]
+expected = "een route: {udp} of {relay}"
+invalid = "een route is {udp} of {relay}"
+invalid_host = "geen geldige host (zet een IPv6-adres tussen vierkante haken)"
+invalid_port = "geen geldig poortnummer"
+iroh_id = "geen geldige knooppunt-ID na {prefix}"
+no_host = "geen host vóór de poort"
+no_port = "geen poort na de host"
+zero_port = "poort 0 kan niet als doelpoort dienen"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} is geen {prefix}-vingerafdruk"
+no_file_name = "het pad naar het bestand met bekende hosts bevat geen bestandsnaam"
+not_directory = "{path} is geen map"
+not_regular = "{path} is geen regulier bestand"
+owned_by_other = "eigendom van een andere gebruiker"
+owned_by_uid = "eigendom van uid {uid}"
+writable_by_others = "schrijfbaar voor anderen (modus {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "het toegangsbeleid ({rules})"
+missing = "{path} (ontbreekt: alle aanmeldingen worden geweigerd)"
+no_rules = "geen {directive}-regels: alle aanmeldingen worden geweigerd"
+one_rule = "1 {directive}-regel"
+own_keys = "het ingebouwde beleid voor de gebruikersmodus (elke sleutel in je eigen {file})"
+rules = "{count} {directive}-regels"
+
+[proxy]
+invalid = "{var} geeft geen proxy-URL op"
+scheme = "{var}={proxy}: alleen {http}- en {https}-proxy’s worden ondersteund"
+
+[relay]
+bad_url = "de relay-URL {url} is geen {https} (of {http} voor een testrelay)"
+broken = "de verbinding met de relay is verbroken"
+closed = "de relay heeft de verbinding gesloten ({reason})"
+ended = "de relay heeft de verbinding beëindigd"
+https_proxy = "de proxy {proxy} is {https}; de verbinding met de relay kan alleen via een {http}-proxy lopen"
+no_id = "voor een route via een relay is de ID van het doelknooppunt nodig"
+no_peer = "knooppunt {node} heeft geen verbinding met de relay"
+no_relay = "dit knooppunt heeft geen relay"
+protocol = "de relay heeft het protocol geschonden"
+proxy = "de proxy heeft de tunnel geweigerd: {status}"
+proxy_no_answer = "geen antwoord"
+proxy_setting = "de proxy-instelling is niet bruikbaar"
+timeout = "de relay heeft niet binnen {duration} geantwoord"
+tls = "de TLS-handshake met de relay is mislukt"
+unreachable = "{at} is niet bereikbaar"
+untrusted = "het certificaat van de relay wordt niet vertrouwd (een proxy met TLS-inspectie waarvan het basiscertificaat niet is geïnstalleerd?)"
+upgrade = "de relay heeft de WebSocket-upgrade geweigerd"
+
+[relay_frame]
+bad_body = "een relayframe van type {kind} heeft een ongeldige inhoud"
+truncated = "een relayframe loopt door tot voorbij het einde van het bericht"
+
+[relay_hint]
+proxy = "achter een HTTP-proxy? geef {https_proxy} (en {no_proxy}) op voor de service"
+trust = "een proxy met TLS-inspectie (zoals Zscaler)? installeer het basiscertificaat van de proxy in de systeemopslag voor vertrouwde certificaten (de sleutelhanger ‘Systeem’ op macOS)"
+
+[ssh]
+encrypted = "versleuteld; voeg de sleutel toe aan {agent}"
+no_agent = "geen {agent} ({socket} niet ingesteld of {config})"
+security_key = "een beveiligingssleutel ondertekent via {agent}; voeg de sleutel daar toe"
+short_rsa = "RSA-sleutel van {bits} bits (minstens {minimum} bits vereist)"
+signature = "ssh-agent gaf een onbruikbare {algorithm}-handtekening terug"
+unreadable = "onleesbare openbare sleutel: {error}"
+unsupported = "sleutels van type {algorithm} worden niet ondersteund"
+
+[ssh_agent]
+malformed = "ongeldig ssh-agent-bericht"
+refused = "de agent heeft geweigerd te ondertekenen"
+too_large = "bericht te groot"
+
+[tailscale]
+json = "ongeldige JSON ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "ongeldig antwoord: {head}"
+no_json = "geen JSON in het antwoord: {head}"
+no_principal = "de peer heeft geen aanmeldnaam of tag"
+not_installed = "tailscale is niet geïnstalleerd (geen LocalAPI, geen CLI)"
+timeout = "tailscale heeft niet op tijd geantwoord"
+too_large = "antwoord te groot"
+
+[tls]
+no_exporter = "geen sleutelmateriaal voor deze verbinding"
+
+[way]
+connect = "kan geen verbinding starten"
+connection = "de verbinding is mislukt"
+no_address = "geen adres"
+relay = "de relay kon het knooppunt niet bereiken"
+resolve = "kan {host} niet omzetten naar een adres"
+timeout = "geen antwoord binnen {duration}"
+tls = "kan de TLS-configuratie niet aanmaken"
+wrong_key = "de sleutel daar is {seen}, niet die van knooppunt {expected}"

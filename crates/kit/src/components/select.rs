@@ -546,10 +546,10 @@ impl<O: SelectViewOption> SelectView<'_, O> {
 			ui.add_class(value, "ph");
 			ui.append_text(
 				value,
-				if self.placeholder.is_empty() {
-					"Select…"
+				&if self.placeholder.is_empty() {
+					stencil_i18n::tr!("select.prompt")
 				} else {
-					self.placeholder
+					std::borrow::Cow::Borrowed(self.placeholder)
 				},
 			);
 		}
@@ -575,13 +575,13 @@ impl<O: SelectViewOption> SelectView<'_, O> {
 		if self.options.is_empty() {
 			let empty = select_view_add(ui, rows, Tag::Div, "sf-select-empty");
 			let text = if !self.empty.is_empty() {
-				self.empty
+				std::borrow::Cow::Borrowed(self.empty)
 			} else if self.search && !self.query.is_empty() {
-				"No matches"
+				stencil_i18n::tr!("search.no_matches")
 			} else {
-				"No options"
+				stencil_i18n::tr!("select.no_options")
 			};
-			ui.append_text(empty, text);
+			ui.append_text(empty, &text);
 			return;
 		}
 		let mut group = None;
@@ -640,10 +640,10 @@ impl<O: SelectViewOption> SelectView<'_, O> {
 			let ph = select_view_add(ui, field, Tag::Span, "sf-select-ph");
 			ui.append_text(
 				ph,
-				if self.placeholder.is_empty() {
-					"Search…"
+				&if self.placeholder.is_empty() {
+					stencil_i18n::tr!("search.prompt")
 				} else {
-					self.placeholder
+					std::borrow::Cow::Borrowed(self.placeholder)
 				},
 			);
 			return;
@@ -1399,7 +1399,7 @@ impl<A: HasUi> Component<A> for Combo<A> {
 		ui.set_attr(field.input, "aria-expanded", "false");
 		let drop = ui.create(Tag::Button);
 		ui.add_class(drop, "fld-drop");
-		ui.set_attr(drop, "aria-label", "Show suggestions");
+		ui.set_attr(drop, "aria-label", stencil_i18n::tr!("select.show_suggestions"));
 		ui.set_attr(drop, "tabindex", "-1");
 		super::decorative_glyph(ui, |g| g.chev, drop);
 		ui.append(root, drop);

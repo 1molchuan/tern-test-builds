@@ -571,6 +571,8 @@ struct Names {
 	aria_valuenow:        Atom,
 	/// `aria-valuetext`.
 	aria_valuetext:       Atom,
+	/// `dir`.
+	dir:                  Atom,
 	/// `disabled`.
 	disabled:             Atom,
 	/// `for`.
@@ -581,6 +583,8 @@ struct Names {
 	id:                   Atom,
 	/// `inert`.
 	inert:                Atom,
+	/// `lang`.
+	lang:                 Atom,
 	/// `placeholder`.
 	placeholder:          Atom,
 	/// `readonly`.
@@ -636,11 +640,13 @@ impl Names {
 			aria_valuemin:        Atom::new("aria-valuemin"),
 			aria_valuenow:        Atom::new("aria-valuenow"),
 			aria_valuetext:       Atom::new("aria-valuetext"),
+			dir:                  Atom::new("dir"),
 			disabled:             Atom::new("disabled"),
 			for_:                 Atom::new("for"),
 			href:                 Atom::new("href"),
 			id:                   Atom::new("id"),
 			inert:                Atom::new("inert"),
+			lang:                 Atom::new("lang"),
 			placeholder:          Atom::new("placeholder"),
 			readonly:             Atom::new("readonly"),
 			required:             Atom::new("required"),

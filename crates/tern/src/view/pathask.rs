@@ -10,6 +10,7 @@
 
 use std::path::PathBuf;
 
+use stencil_i18n::tr;
 use stencil_system::{DialogResult, FileFilter, OpenDialog, SaveDialog};
 
 use super::Tern;
@@ -131,7 +132,7 @@ fn filters(exts: &[String], all: bool) -> Vec<FileFilter> {
 	let mut out = vec![FileFilter { name, extensions: exts.to_vec() }];
 	if all {
 		out.push(FileFilter {
-			name:       String::from("All files (*)"),
+			name:       tr!("stage.pathask.all_files").into_owned(),
 			extensions: vec![String::from("*")],
 		});
 	}

@@ -80,7 +80,7 @@ impl<D: Doc> DocWindow<D> {
 		words: &[Token],
 	) -> Result<Option<Json>, String> {
 		let Some(i) = self.extensions.find(set) else {
-			return Err(format!("no extension runs `{set}` on this window"));
+			return Err(stencil_i18n::tr!("control.no_extension", set = set));
 		};
 		let mut extension = self.extensions.take(i);
 		let result = extension.command(&mut WindowDriver::new(self, host), line, words);
@@ -266,7 +266,7 @@ impl<D: Doc> Driver for WindowDriver<'_, D> {
 
 	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 	fn open(&mut self, _opening: Opening) -> Result<(), String> {
-		Err("this host has no other window".to_owned())
+		Err(stencil_i18n::tr!("control.no_other_window").into_owned())
 	}
 
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]

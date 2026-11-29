@@ -16,7 +16,7 @@
 //! [`Link`] ([`Repos::set_link`], [`LOCAL`] included: a browser tab's one
 //! host) finds and runs its repositories there; [`LOCAL`] without one runs
 //! them in process once [`Repos::run_here`] said so; anything else fails
-//! ([`NO_GIT_HERE`] for [`LOCAL`]). Jobs and events are the same either way.
+//! ([`no_git_here`] for [`LOCAL`]). Jobs and events are the same either way.
 //! AI help for a repository asks its host's omp: the gateway
 //! [`Repos::set_gateway`] gave that host, or this machine's for
 //! [`Repos::run_here`].
@@ -30,6 +30,7 @@ use std::{
 
 use parking_lot::Mutex;
 use serde_json::Value;
+use stencil_i18n::tr;
 use web_time::Instant;
 
 use crate::{
@@ -116,7 +117,9 @@ pub const LOCAL: u8 = 0;
 
 /// Why [`LOCAL`]'s repositories cannot open: no link, and this build runs no
 /// git of its own ([`Repos::run_here`]).
-pub const NO_GIT_HERE: &str = "This device runs git on attached hosts: open the repository on one";
+pub fn no_git_here() -> std::borrow::Cow<'static, str> {
+	tr!("error.no-git-here")
+}
 
 /// Where a repository is: the host it is on ([`LOCAL`], or a remote host's
 /// slot) and its worktree root (or a directory in it, while being found)
@@ -472,8 +475,8 @@ impl Repos {
 		}
 		match self.links.get(&host) {
 			Some(Linked { missing, .. }) if !missing.is_empty() => Err(missing.clone()),
-			_ if host == LOCAL => Err(String::from(NO_GIT_HERE)),
-			_ => Err(String::from("the host is not connected")),
+			_ if host == LOCAL => Err(no_git_here().into_owned()),
+			_ => Err(tr!("error.host-disconnected").into_owned()),
 		}
 	}
 
@@ -763,14 +766,14 @@ impl Repos {
 	pub fn init(&mut self, dir: Place) {
 		let branch = self.settings.default_branch_name.clone();
 		tracing::debug!(host = dir.host, dir = %dir.root.display(), "creating a repository");
-		self.creating = Some(format!("Creating {}", dir.root.display()));
+		self.creating = Some(tr!("repo.creating", path = stencil_i18n::Arg::display(&dir.root.display())));
 		self.create(dir.host, Create::Init { dir: dir.root, branch });
 	}
 
 	/// Clones `url` into `dest` (on its host); [`Self::poll`] opens it.
 	pub fn clone_repo(&mut self, url: String, dest: Place) {
 		tracing::debug!(host = dest.host, dest = %dest.root.display(), "cloning a repository");
-		self.creating = Some(format!("Cloning {url}"));
+		self.creating = Some(tr!("repo.cloning", url = &url));
 		self.create(dest.host, Create::Clone { url, dest: dest.root });
 	}
 
@@ -812,7 +815,7 @@ impl Repos {
 			self.creating = None;
 			self
 				.notes
-				.push(Level::Error, "Could not create the repository", error);
+				.push(Level::Error, tr!("repo.create-failed"), error);
 		}
 		self.touch();
 	}
@@ -900,7 +903,7 @@ impl Repos {
 				|| entry.idle_since.is_some()
 				|| entry.auto_fetch.elapsed().as_secs() < minutes * 60
 				|| !repo.ready
-				|| repo.running.iter().any(|p| p.label.starts_with("Fetch"))
+				|| repo.fetch_pending()
 			{
 				continue;
 			}
@@ -1028,7 +1031,7 @@ impl Repos {
 					Err(error) => {
 						self
 							.notes
-							.push(Level::Error, "Could not create the repository", error);
+							.push(Level::Error, tr!("repo.create-failed"), error);
 					},
 				}
 				polled.changed = true;
@@ -1076,10 +1079,14 @@ impl Repos {
 		for (root, entry) in &mut self.entries {
 			let repo = &mut entry.repo;
 			let version = repo.version;
+			let why_unavailable;
 			let gateway: Result<&dyn Gateway, &str> = match self.gateways.get(&root.host) {
 				Some(Ok(gateway)) => Ok(&**gateway),
 				Some(Err(why)) => Err(why.as_str()),
-				None => Err(NO_AI_HERE),
+				None => {
+					why_unavailable = tr!("error.no-ai-here");
+					Err(why_unavailable.as_ref())
+				},
 			};
 			for patch in repo.poll(&mut self.notes, quiet) {
 				let Some(task) = ai_task(repo, patch) else {
@@ -1109,9 +1116,6 @@ impl Repos {
 		changed
 	}
 }
-
-/// Why a repository's host answers no AI help: it has no gateway (yet).
-const NO_AI_HERE: &str = "AI help is not available on this host";
 
 /// The AI panel state an AI answer shows.
 fn ai_state(event: AiEvent) -> AiState {
@@ -1400,7 +1404,12 @@ mod tests {
 		let checkouts = Checkouts::new();
 		let here = checkouts.add("r");
 		let mut repos = Repos::new(&GitSettings::default(), stencil_thread::Later::default());
-		assert_eq!(repos.open(&here), Opening::Failed(String::from(NO_GIT_HERE)));
+		assert_eq!(
+			repos.open(&here),
+			Opening::Failed(String::from(
+				"This device runs git on attached hosts: open the repository on one"
+			))
+		);
 		repos.set_link(LOCAL, Ok(Box::new(Loopback)));
 		assert!(repos.linked(LOCAL));
 		assert_eq!(repos.open(&here), Opening::Finding);

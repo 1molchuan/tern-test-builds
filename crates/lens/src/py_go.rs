@@ -62,24 +62,24 @@ const PYTEST_DECLINE: &[&str] = &[
 
 /// Python and Go tooling.
 pub const FAMILY: Family = Family {
-	title: "Python and Go",
+	title_key: "families.python_and_go",
 	lenses: &[
-		Builtin { id: "py.test", name: "Python tests", commands: "pytest" },
+		Builtin { id: "py.test", name_key: "builtins.py_test_name", commands_key: "builtins.py_test_commands" },
 		Builtin {
 			id:       "py.lint",
-			name:     "Python checks",
-			commands: "ruff check, mypy, pyright, flake8",
+			name_key:     "builtins.py_lint_name",
+			commands_key: "builtins.py_lint_commands",
 		},
 		Builtin {
 			id:       "py.pkg",
-			name:     "Python packages",
-			commands: "pip list, pip show, pip install, uv tree, uv sync",
+			name_key:     "builtins.py_pkg_name",
+			commands_key: "builtins.py_pkg_commands",
 		},
-		Builtin { id: "go.test", name: "Go tests", commands: "go test" },
+		Builtin { id: "go.test", name_key: "builtins.go_test_name", commands_key: "builtins.go_test_commands" },
 		Builtin {
 			id:       "go.build",
-			name:     "Go builds",
-			commands: "go build, go vet, go install, go mod tidy",
+			name_key:     "builtins.go_build_name",
+			commands_key: "builtins.go_build_commands",
 		},
 	],
 	open,
@@ -461,7 +461,7 @@ fn pytest(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> 
 	{
 		let done = t.passed + t.failed + t.skipped;
 		c.push(build::progress(Some(f64::from(done) / f64::from(total)), vec![span(
-			format!("{done}/{total} tests"),
+			stencil_i18n::tr!("py_go.tests", done = done, total = total),
 			"muted",
 		)]));
 	}
@@ -526,12 +526,12 @@ fn failure_card(
 
 /// Per-file pass/fail/skip counts.
 fn files_table(files: &[FileRow], base: Option<&Path>) -> Node {
-	let num = |id: &'static str, head: &str| Col { align: Align::End, ..Col::new(id, head) };
+	let num = |id: &'static str, head: std::borrow::Cow<'static, str>| Col { align: Align::End, ..Col::new(id, head) };
 	let cols = vec![
-		Col { grow: 1.0, ..Col::new("file", "File") },
-		num("passed", "Passed"),
-		num("failed", "Failed"),
-		num("skipped", "Skipped"),
+		Col { grow: 1.0, ..Col::new("file", stencil_i18n::tr!("py_go.file")) },
+		num("passed", stencil_i18n::tr!("py_go.passed")),
+		num("failed", stencil_i18n::tr!("py_go.failed")),
+		num("skipped", stencil_i18n::tr!("py_go.skipped")),
 	];
 	let rows = files
 		.iter()
@@ -657,7 +657,7 @@ fn pip_freeze(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<
 			if let Some(url) = t.strip_prefix("-e ") {
 				let name = url.rsplit_once("#egg=").map_or(url, |(_, egg)| egg);
 				return Some(vec![vec![span(name, "strong")], vec![
-					span("editable ", "muted"),
+					span(stencil_i18n::tr!("py_go.editable"), "muted"),
 					span(url, "path"),
 				]]);
 			}
@@ -673,7 +673,7 @@ fn pip_freeze(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<
 	}
 	let len = rows.len();
 	let cols =
-		vec![Col::new("package", "Package"), Col { grow: 1.0, ..Col::new("version", "Version") }];
+		vec![Col::new("package", stencil_i18n::tr!("py_go.package")), Col { grow: 1.0, ..Col::new("version", stencil_i18n::tr!("py_go.version")) }];
 	Some(with_overflow(build::table(cols, rows.into_iter().take(MAX_ROWS).collect()), len))
 }
 
@@ -705,7 +705,7 @@ fn pip_show(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Nod
 			r.iter()
 				.map(|(k, v, more)| {
 					let value = match k.as_str() {
-						_ if *more > 0 => vec![span(format!("{more} entries"), "muted")],
+						_ if *more > 0 => vec![span(stencil_i18n::tr!("py_go.entries", more = *more), "muted")],
 						_ if v.is_empty() => vec![span("—", "muted")],
 						"Location" | "Editable project location" => vec![build::path(v.clone(), cwd)],
 						"Home-page" if v.contains("://") => vec![build::link(v.clone(), v.clone(), "")],
@@ -906,21 +906,21 @@ fn install(lines: &[OutputLine], status: Option<i32>, _ctx: &Ctx) -> Option<Node
 			},
 			Change::Reinstalled { name, version } => Item {
 				label: vec![span(name.clone(), "strong")],
-				detail: vec![span("reinstalled", "muted")],
+				detail: vec![span(stencil_i18n::tr!("py_go.reinstalled"), "muted")],
 				value: vec![span(version.clone(), "")],
 				tone: Some("info"),
 				..Item::default()
 			},
 			Change::Already { name, version } => Item {
 				label: vec![span(name.clone(), "")],
-				detail: vec![span("already satisfied", "muted")],
+				detail: vec![span(stencil_i18n::tr!("py_go.already_satisfied"), "muted")],
 				value: vec![span(version.clone(), "muted")],
 				tone: Some("muted"),
 				..Item::default()
 			},
 			Change::Collecting(name) if status.is_none() && !settled(name) => Item {
 				label: vec![span(name.clone(), "")],
-				detail: vec![span("collecting", "muted")],
+				detail: vec![span(stencil_i18n::tr!("py_go.collecting"), "muted")],
 				tone: Some("pending"),
 				..Item::default()
 			},
@@ -1216,12 +1216,11 @@ fn diag_view(
 	}
 	let (text, tone) = summary.unwrap_or_else(|| {
 		let files = groups.iter().filter(|(p, _)| p.is_some()).count();
-		let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
 		let text = format!(
 			"{}, {} in {}",
-			plural(errors, "error"),
-			plural(warnings, "warning"),
-			plural(files, "file")
+			stencil_i18n::tr!("counts.errors", count = errors),
+			stencil_i18n::tr!("counts.warnings", count = warnings),
+			stencil_i18n::tr!("counts.files", count = files)
 		);
 		let tone = if errors > 0 {
 			"error"
@@ -1481,9 +1480,9 @@ fn go_test(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node
 	}
 	if !g.pkgs.is_empty() {
 		let cols = vec![
-			Col::new("status", "Status"),
-			Col { grow: 1.0, ..Col::new("package", "Package") },
-			Col { align: Align::End, ..Col::new("time", "Time") },
+			Col::new("status", stencil_i18n::tr!("py_go.status")),
+			Col { grow: 1.0, ..Col::new("package", stencil_i18n::tr!("py_go.package")) },
+			Col { align: Align::End, ..Col::new("time", stencil_i18n::tr!("py_go.time")) },
 		];
 		let rows = g
 			.pkgs

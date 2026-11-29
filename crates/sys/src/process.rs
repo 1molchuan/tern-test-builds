@@ -60,7 +60,12 @@ fn process_id(pid: u32) -> io::Result<libc::pid_t> {
 	libc::pid_t::try_from(pid)
 		.ok()
 		.filter(|&p| p > 0)
-		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "pid out of range"))
+		.ok_or_else(|| {
+			io::Error::new(
+				io::ErrorKind::InvalidInput,
+				stencil_i18n::tr!("process.pid_range").into_owned(),
+			)
+		})
 }
 
 /// `kill(target, signal)`, its failures as [`io::ErrorKind`]s.
@@ -72,8 +77,14 @@ fn kill(target: libc::pid_t, signal: Signal) -> io::Result<()> {
 	}
 	let err = io::Error::last_os_error();
 	Err(match err.raw_os_error() {
-		Some(libc::ESRCH) => io::Error::new(io::ErrorKind::NotFound, "no such process"),
-		Some(libc::EPERM) => io::Error::new(io::ErrorKind::PermissionDenied, "not permitted"),
+		Some(libc::ESRCH) => io::Error::new(
+			io::ErrorKind::NotFound,
+			stencil_i18n::tr!("process.not_found").into_owned(),
+		),
+		Some(libc::EPERM) => io::Error::new(
+			io::ErrorKind::PermissionDenied,
+			stencil_i18n::tr!("process.permission").into_owned(),
+		),
 		_ => err,
 	})
 }
@@ -122,14 +133,17 @@ pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
 			error = "signal unsupported on Windows",
 			"cannot signal the process"
 		);
-		return Err(io::Error::new(io::ErrorKind::Unsupported, "signal unsupported on Windows"));
+		return Err(io::Error::new(
+			io::ErrorKind::Unsupported,
+			stencil_i18n::tr!("process.windows_signal").into_owned(),
+		));
 	}
 	// SAFETY: opens a terminate-only handle; checked below.
 	let process = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
 	if process.is_null() {
 		let err = io::Error::last_os_error();
 		let err = if err.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
-			io::Error::new(io::ErrorKind::NotFound, "no such process")
+			io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("process.not_found").into_owned())
 		} else {
 			err
 		};

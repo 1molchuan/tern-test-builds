@@ -1,0 +1,756 @@
+[cli.account_tcp]
+connection_refused = "Připojení odmítnuto"
+
+[cli.acp_args]
+usage = "použití: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
+typed_needs_command = "--typed= vyžaduje zadaný příkaz"
+handoff_requires_fork = "--handoff vyžaduje --fork"
+needs_a_value = "{flag} vyžaduje hodnotu"
+is_no_handoff_token = "{token} není token pro předání"
+unknown_option = "neznámá volba {arg}"
+unexpected_argument = "neočekávaný argument {arg}"
+which_agent_s_session_is_agent_session = "kterému agentovi patří relace {token}? (<agent>:<session>)"
+only_one_of_resume_fork_continue_and = "lze použít jen jednu z voleb --resume, --fork, --continue a --sessions"
+
+[cli.acp_fork]
+fork_rejected = "Relaci se nepodařilo odvětvit"
+handoff_file_has_no_name = "Odvětvenou relaci nelze předat: její soubor nemá použitelný název"
+fork_needs_mac_or_linux = "Odvětvení relace vyžaduje macOS nebo Linux"
+outside_tern_pane = "Příkaz neběží v panelu Ternu"
+can_t_hand_the_fork_over = "Odvětvenou relaci nelze předat: {error}"
+can_t_reach_tern = "S Ternem se nelze spojit: {error}"
+can_t_reach_tern_2 = "S Ternem se nelze spojit: {value_1}"
+tern_didn_t_answer = "Tern neodpověděl: {value_1}"
+tern_didn_t_answer_the_fork = "Tern neodpověděl na požadavek na odvětvení relace: {value_1}"
+not_a_json_object = "nejde o objekt JSON"
+
+[cli.acp_mod]
+arguments_must_be_utf8 = "tern acp: argumenty musí být v kódování UTF-8"
+no_home_directory = "tern acp: chybí domovská složka pro uložení agentů"
+handoff_gone = "tern acp: předání této odvětvené relace už není dostupné; odvětvěte relaci znovu"
+tern_acp = "tern acp: {error}"
+tern_acp_no_agent_named_settings_agents = "tern acp: agent s názvem {id} neexistuje (Nastavení › Agenti)"
+tern_acp_s_chat_needs_a_tern = "tern acp: chat agenta {name} vyžaduje panel Ternu (mimo tmux, screen a zellij)"
+tern_acp_has_no_interface_of_its = "tern acp: {name} nemá vlastní rozhraní"
+tern_acp_no_working_directory = "tern acp: pracovní složka není dostupná: {error}"
+tern_acp_cannot_find_tern_itself = "tern acp: nelze najít samotný příkaz tern: {error}"
+tern_command_not_found = "tern: {cli}: příkaz nenalezen"
+
+[cli.acp_typed]
+tern_node_js_or_bun_is_needed = "tern: k otevření agenta {value_1} v chatu Ternu je potřeba Node.js nebo Bun; spouští se vlastní rozhraní agenta"
+
+[cli.agents]
+tern_acp = "tern acp {id}"
+installing = "Instaluje se {value_1}…"
+no_state_directory_for_agents = "Chybí složka pro ukládání stavu agentů"
+
+[cli.ask]
+tern_ask = "tern ask: {error}"
+needs_a_value = "{flag} vyžaduje hodnotu"
+unknown_flag = "neznámý parametr {flag}"
+
+[cli.canvas_client]
+the_host_s_tern_is_too_old = "verze Ternu na hostiteli je pro práci s plátny příliš stará (je vyžadována úroveň protokolu {CANVAS_LEVEL})"
+
+[cli.canvas_store]
+format_is_newer_than_this_version_reads = "formát {value_1} je novější než formát, který tato verze umí načíst ({FORMAT})"
+
+[cli.crashlog]
+the_details_were_written_to = "\n\nPodrobnosti byly zapsány do {value_1}."
+tern_stopped_unexpectedly = "Tern se neočekávaně ukončil: {info}{report}"
+
+[cli.device]
+this_device_s_key_is_in_a = "Klíč tohoto zařízení je v klíčence, která je zde zamčená ({error}). Spusťte příkaz v panelu Ternu nebo v terminálu přímo na tomto počítači: z relace SSH nelze klíčenku odemknout"
+this_device_s_key_is_unavailable = "Klíč tohoto zařízení není dostupný: {error}"
+is_encrypted = "{value_1} je v zašifrované podobě"
+
+[cli.files_client]
+the_host_s_link_is_down = "spojení s hostitelem je přerušené"
+the_host_is_not_connected = "Hostitel není připojený"
+
+[cli.files_disk]
+too_many_levels_of_symbolic_links = "příliš mnoho úrovní symbolických odkazů"
+not_a_regular_file = "nejde o běžný soubor"
+no_directory = "složka neexistuje"
+
+[cli.files_git]
+not_in_a_git_repository = "není součástí repozitáře Git"
+outside_the_repository_s_checkout = "mimo pracovní kopii repozitáře"
+
+[cli.files_hub]
+this_host_lets_you_only_view_files = "tento hostitel umožňuje soubory pouze prohlížet"
+unknown_encoding = "neznámé kódování {encoding_formatted}"
+does_not_name_a_note = "{path_formatted} neodkazuje na poznámku"
+change_out_of_step_with_the_file = "změna neodpovídá aktuálnímu stavu souboru: {error}"
+
+[cli.files_journal]
+deflate_failed = "komprese selhala: {error_formatted}"
+deflate_made_no_progress = "komprese nepokročila"
+inflate_failed = "dekomprese selhala: {error_formatted}"
+journal_is_not_utf = "žurnál není v kódování UTF-8"
+journal_ends_mid_character = "žurnál končí uprostřed znaku"
+
+[cli.filetree_mod]
+with_errors = "{value_1} (s chybami)"
+
+[cli.inbox]
+finished = "Dokončeno"
+failed = "Selhalo"
+exit = "návratový kód {status}"
+exit_2 = "{line} · návratový kód {status}"
+exit_3 = "návratový kód {status} · {place}"
+rang_the_bell = "Zazněl zvonek"
+failed_with = "Selhalo s kódem {status}"
+exited_with = "Ukončeno s kódem {status}"
+waiting_for_you = "Čeká na vaši reakci"
+
+[cli.lib]
+development_build = "{VERSION} · Vývojové sestavení"
+
+[cli.limits]
+cannot_find_tern_to_start_the_tab = "nelze najít příkaz tern pro spuštění izolovaného prostředí karty: {e}"
+
+[cli.managed]
+the_build_service_s_answer_is_not = "Odpověď sestavovací služby neobsahuje platné sestavení pro {name}: {e}"
+the_build_service_named_an_version_tern = "Sestavovací služba uvedla verzi nástroje {name}, kterou Tern nepovoluje zapsat."
+the_build_service_sent_no_sha_for = "Sestavovací služba neposlala kontrolní součet SHA-256 pro {name}."
+could_not_reach = "Nepodařilo se spojit s {base}: {e}"
+could_not_read_the_answer_from = "Nepodařilo se přečíst odpověď z {base}: {e}"
+the_build_service_answered = "Sestavovací služba odpověděla stavovým kódem {status}."
+the_executable_made_doesn_t_match_its = "kontrolní součet vytvořeného spustitelného souboru nesouhlasí"
+version_can_t_be_installed = "nástroj {tool} ve verzi {version_formatted} nelze nainstalovat"
+has_no_build_for = "pro {tool} {version} není k dispozici sestavení pro {target}"
+the_at_hand_isn_t_the_patch = "dostupná položka {value_1} neodpovídá výchozí verzi záplaty"
+
+[cli.managed_global]
+the_path_is_too_long = "proměnná Path je příliš dlouhá"
+
+[cli.managed_unpack]
+error_corrupt = "archiv je poškozený: {detail}"
+error_unsafe = "archiv obsahuje položku {detail}, kterou Tern nerozbalí"
+error_too_big = "archiv překračuje maximální velikost instalačního balíčku enginu"
+error_no_host = "archiv neobsahuje abkit/{detail}"
+the_build_is_larger_than_tern_installs = "Sestavení {title} překračuje velikostní limit pro instalaci v Ternu."
+the_build_can_t_be_installed = "Sestavení {title} nelze nainstalovat: {e}"
+
+[cli.notebook_host]
+no_python_interpreter_found_install_python_or = "Interpret Pythonu nebyl nalezen: nainstalujte Python 3 nebo vyberte interpret z nabídky jader."
+
+[cli.omp]
+omp_not_found_carly_runs_on_omp = "omp nebyl nalezen: Carly vyžaduje omp; nainstalujte ho z omp.sh"
+omp_not_found_on_carly_runs_on = "na {value_1} nebyl nalezen omp: Carly ho tam potřebuje; nainstalujte ho z omp.sh"
+
+[cli.plugins_cli]
+catalog_head = "{id} {version} {name} — {blocks, plural, one {{blocks} blok} few {{blocks} bloky} other {{blocks} bloků}}, {lenses, plural, one {{lenses} čočka} few {{lenses} čočky} other {{lenses} čoček}}{window}  "
+apply_next_start = "démon neběží; změny se projeví při příštím spuštění"
+ready = "připraveno"
+disabled = "neaktivní"
+window_suffix = ", okno"
+plain_http = "{url} používá nešifrované http, takže přenášená data může kdokoli v síti pozměnit; použijte raději https://"
+no_config_directory_for_plugins = "chybí složka pro nastavení zásuvných modulů"
+no_daemon_running = "démon neběží"
+the_daemon_did_not_reload_its_plugins = "démon znovu nenačetl zásuvné moduly: {error}"
+no_plugins = "žádné zásuvné moduly"
+problem = "problém {value_1}: {value_2}"
+paused_over_budget = "{value_1}{status}, pozastaveno kvůli překročení limitu: {value_3}"
+is_linked_use_unlink_first = "modul {id} je připojený ({at}); nejprve použijte unlink"
+is_already_installed_force_replaces_it = "modul {id} je už nainstalovaný ({at}); volba --force ho nahradí"
+is_linked_use_unlink = "modul {id} je připojený; použijte unlink"
+is_already_installed = "modul {id} je už nainstalovaný ({value_2})"
+is_not_utf = "{value_1} není v kódování UTF-8"
+is_installed_not_linked_use_remove = "modul {id} je nainstalovaný, nikoli připojený; použijte remove"
+no_directory_in = "v {url} není složka {dir}"
+is_not_a_directory_in = "položka {dir} v {url} není složka"
+installing_from_git_needs_git = "instalace z Gitu vyžaduje git"
+no_directory = "složka {path} neexistuje: {e}"
+is_not_a_directory = "{path} není složka"
+is_not_a_plugin = "{value_1} není zásuvný modul: {why}"
+no_plugin_id = "identifikátor zásuvného modulu {id} nebyl nalezen"
+no_plugin_in = "v {value_2} není zásuvný modul {id}"
+
+[cli.plugins_cx_actions]
+unknown_action = "Neznámá akce `{id}`."
+
+[cli.plugins_cx_agents]
+agent_must_be_a_pane_id_resolve = "agent musí být identifikátor panelu, specifikace pro vyhledání nebo reference získaná z cx.agents:get"
+agent_not_found = "agent nebyl nalezen"
+pane_runs_no_agent = "v panelu neběží žádný agent"
+tocarly_unknown_event_finished = "tocarly: neznámá událost `{event}` (finished)"
+tocarly_message_must_not_be_blank = "tocarly: zpráva nesmí být prázdná"
+agent_runs_no_program = "agent nespouští žádný program"
+timeout_is_too_large = "časový limit je příliš dlouhý"
+agent_is_gone = "agent už není k dispozici"
+agent_exited_before_becoming_idle = "agent skončil dřív, než přešel do klidového stavu"
+
+[cli.plugins_cx_ask]
+cx_pick_items_is_missing = "cx:pick: chybí položka items"
+cx_pick_item_is_not_a_table = "cx:pick: položka {value_1} není tabulka"
+cx_pick_item_has_no_label = "cx:pick: položka {value_1} nemá popisek"
+cx_pick_items_is_empty = "cx:pick: seznam items je prázdný"
+
+[cli.plugins_cx_board]
+how_must_be_default_beside_below_tab = "how musí mít hodnotu default, beside, below, tab, pip nebo preview"
+this_machine_is_not_attached = "tento počítač není připojený"
+no_focused_pane_for_relative_board_path = "relativní cesta k tabuli vyžaduje aktivní panel"
+use_an_absolute_local_board_path_from = "ve vzdáleném panelu použijte absolutní místní cestu k tabuli"
+no_such_board_pane = "Takový panel nástěnky neexistuje"
+board_must_be_a_path_or_board = "board musí být cesta nebo identifikátor panelu s tabulí"
+board_pane_closed = "panel s tabulí byl zavřen"
+
+[cli.plugins_cx_browser]
+browser_op_names_the_operation = "browser: `op` určuje operaci"
+
+[cli.plugins_cx_canvas]
+canvas = "Plátno"
+canvas_specification_must_be_a_table_of = "specifikace plátna musí být tabulka polí"
+canvas_change_has_no_field = "změna plátna neobsahuje pole `{key}` ({value_2})"
+unknown_canvas_placement = "neznámé umístění plátna"
+this_host_s_tern_has_no_canvas = "Tern na tomto hostiteli nemá žádné bloky plátna"
+canvas_change_is_empty_give_title_about = "změna plátna je prázdná: zadejte title, about, view, md, dock nebo set"
+only_the_canvas_owner_may_set_it = "plátno může nastavovat jen jeho vlastník"
+pane_is_not_a_canvas = "panel není plátno"
+the_canvas_shows_no_heading = "na plátně není nadpis #{fragment}"
+canvas_reveal_has_no_field_heading_anchor = "při přechodu na místo na plátně nelze použít pole `{key}` (povolená pole: heading, anchor)"
+canvas_reveal_takes_a_heading_or_an = "pro přechod na místo na plátně zadejte nadpis nebo kotvu"
+
+[cli.plugins_cx_carly]
+id_expected_an_integer_from_to = "id: očekává se celé číslo od 0 do 4294967295"
+cx_ask_carly_needs_a_question = "cx:ask_carly vyžaduje otázku"
+missing_plugin_id = "chybí identifikátor zásuvného modulu"
+missing_export_name = "chybí název exportu"
+plugin_id_and_export_name_must_be = "identifikátor zásuvného modulu a název exportu musí být řetězce"
+
+[cli.plugins_cx_db]
+db_unknown_connection_in_this_vm = "db: neznámé připojení v tomto VM"
+db_connection_ids_exhausted = "db: identifikátory připojení byly vyčerpány"
+db_the_engine_answered_something_else = "db: databázový stroj vrátil neočekávanou odpověď"
+db_no_table_or_view = "db: tabulka ani pohled `{table}` neexistuje"
+return_cx_db_exec_create_table_t = "return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"
+return_cx_db_query_select_a_from = "return cx.db:query({id}, 'SELECT a FROM t')"
+
+[cli.plugins_cx_docs]
+line_is_one_based = "řádky se číslují od 1"
+unknown_document_placement = "neznámé umístění dokumentu"
+document_did_not_open = "dokument se nepodařilo otevřít"
+note_title_must_be_one_nonempty_line = "název poznámky musí tvořit jeden neprázdný řádek"
+current_host_is_not_attached = "aktuální hostitel není připojen"
+from_is_one_based = "hodnoty from se počítají od 1"
+query_must_not_be_empty = "query nesmí být prázdné"
+choose_find_line_or_heading = "zvolte find, line nebo heading"
+find_must_not_be_empty = "find nesmí být prázdné"
+document_path_must_not_be_empty = "cesta k dokumentu nesmí být prázdná"
+document_changed_on_disk_retry_the_edit = "dokument se na disku změnil; zkuste úpravu provést znovu"
+document_was_closed = "dokument byl zavřen"
+line_is_past_document_end = "číslo řádku přesahuje konec dokumentu"
+find_text_was_not_found = "hledaný text nebyl nalezen"
+heading_was_not_found = "nadpis nebyl nalezen"
+heading_is_ambiguous = "nadpis není jednoznačný"
+document_is_binary_not_text = "dokument je binární, nikoli textový"
+document_is_read_only = "dokument je jen pro čtení"
+
+[cli.plugins_cx_git]
+git_log_limit_must_be_at_most = "limit pro git log nesmí překročit 100000"
+git_diff_takes_staged_or_rev_not = "pro git diff lze zadat staged nebo rev, ne obojí"
+unknown_git_block_placement = "neznámé umístění bloku Gitu"
+git_operates_on_local_repositories = "Git pracuje s místními repozitáři"
+git_no_such_pane = "git: takový panel neexistuje"
+git_no_repository_or_pane = "git: repozitář ani panel `{text}` neexistuje"
+relative_git_paths_need_a_local_pane = "relativní cesty v Gitu vyžadují místní panel; použijte absolutní místní cestu"
+git_expects_a_repository_path_pane_id = "Git očekává repozitář, cestu, identifikátor panelu nebo jeho specifikaci"
+unknown_revision = "neznámá revize `{rev}`"
+git_repository_discovery_timed_out = "vypršel časový limit pro vyhledání repozitáře Gitu"
+git_repository_loading_timed_out = "vypršel časový limit pro načtení repozitáře Gitu"
+
+[cli.plugins_cx_layout]
+could_not_start = "nepodařilo se spustit {value_1}"
+the_focused_directory_is_on_which_is = "Aktivní složka je na hostiteli {name}, který není připojený k Ternu. Než tam otevřete terminál, připojte hostitele."
+unknown_direction_right_down_left_or_up = "neznámý směr `{name}` (right, down, left nebo up)"
+
+[cli.plugins_cx_layout_ext]
+ratio_must_be_between_and = "ratio musí být v rozsahu od 0 do 1"
+no_focused_pane_to_open_beside = "není aktivní žádný panel, vedle kterého by se dal otevřít nový"
+no_pane_in_any_tab = "panel {value_1} není v žádné kartě"
+target_and_dir_open_a_split_beside = "target a dir otevřou nový panel vedle stávajícího: použijte je s hodnotou beside v how (s hodnotou over použijte jen target)"
+unknown_block_session_sole_block_already_there = "blok nebo relace nejsou známé, jediný blok už je na cílovém místě nebo je cíl na jiném hostiteli"
+unknown_corner_tl_tr_bl_br = "neznámý roh `{name}` (tl, tr, bl, br)"
+unknown_session = "neznámá relace"
+session_must_be_an_id_or_name = "session musí být identifikátor nebo název"
+rest_must_be_keep_or_last = "rest musí mít hodnotu keep nebo last"
+tab_must_be_an_id_or_tab = "tab musí být identifikátor karty nebo její specifikace"
+blocks_must_contain_ids_or_block_specs = "blocks musí obsahovat identifikátory nebo specifikace bloků"
+
+[cli.plugins_cx_mod]
+no_cx_namespace = "jmenný prostor cx s názvem `{name}` neexistuje"
+tern_carly_needs_a_scoped_window_callback = "tern.carly: vyžaduje funkci zpětného volání vázanou na konkrétní okno"
+cx_is_already_in_use = "cx se už používá"
+unknown_toast_level_success_info_or_error = "neznámá úroveň oznámení `{name}` (success, info nebo error)"
+no_program_runs_in_that_pane = "v tomto panelu neběží žádný program"
+unknown_command = "neznámý příkaz `{id}`"
+unknown_how = "neznámá hodnota how: `{name}`"
+
+[cli.plugins_cx_notebook]
+could_not_open_notebook = "poznámkový blok se nepodařilo otevřít"
+notebook_run_needs_exactly_one_of_cell = "notebook.run vyžaduje buď cell, nebo all=true, ne obojí"
+cell_kinds_code_markdown_raw = "typy buněk: code, markdown, raw"
+
+[cli.plugins_cx_places]
+host_disconnected = "hostitel byl odpojen"
+session_needs_an_id_name_or_current = "session vyžaduje identifikátor, název nebo @current"
+unknown_host_use_cx_hosts_list = "neznámý hostitel; použijte cx.hosts:list()"
+fingerprint_does_not_match = "otisk klíče se neshoduje"
+host_is_not_waiting_for_key_verification = "hostitel nečeká na ověření klíče"
+cannot_disconnect_local_host = "místního hostitele nelze odpojit"
+could_not_open_terminal = "terminál se nepodařilo otevřít"
+
+[cli.plugins_cx_procs]
+port_filtering_is_unavailable_the_sampler_has = "filtrování podle portů není dostupné: při vzorkování se porty nezjišťují"
+unknown_process_sort = "neznámý způsob řazení procesů `{sort}`"
+process_limit_must_be = "limit počtu procesů musí být v rozsahu 1..5000"
+process_sampling_is_unavailable_on_this_platform = "Vzorkování procesů není na této platformě dostupné."
+requires_a_positive_u32_process_id = "je vyžadováno kladné ID procesu typu u32"
+find_takes_a_process_name_or_positive = "find očekává název procesu nebo kladné PID"
+profile_seconds_must_be = "délka profilování v sekundách musí být v rozsahu 1..3600"
+process = "Proces {pid}"
+profile_block_closed = "blok profilování {pane} byl zavřen"
+profile_recording_interrupted = "záznam profilu byl přerušen"
+
+[cli.plugins_cx_read]
+pane_must_be_an_id_or_resolve = "panel je nutné určit pomocí ID nebo výběrového výrazu"
+pane_not_found = "panel nebyl nalezen"
+no_program_runs_in_that_pane = "v tomto panelu neběží žádný program"
+
+[cli.plugins_cx_screen]
+screen_pane_not_found = "panel obrazovky nebyl nalezen"
+how_must_be_view_or_control = "parametr how musí mít hodnotu view nebo control"
+display_discovery_unavailable = "vyhledávání displejů není dostupné"
+
+[cli.plugins_cx_settings]
+expected_a_table = "očekávána tabulka"
+
+[cli.plugins_cx_whiteboard]
+unknown_whiteboard_placement = "neznámé umístění tabule"
+this_host_is_not_attached = "tento hostitel není připojen"
+read_options_are_a_table_of_fields = "volby čtení se zadávají jako tabulka polí"
+edits_are_a_list_of_edit_tables = "úpravy se zadávají jako seznam tabulek s úpravami"
+pane_not_found = "panel nebyl nalezen"
+
+[cli.plugins_cx_workspace]
+ratio_must_be_between_zero_and_one = "poměr musí být mezi nulou a jedničkou"
+
+[cli.plugins_mod]
+nothing_handles_here = "„{act}“ zde nic neobsluhuje"
+canvas_action_must_be_an_object = "akce plátna musí být objekt"
+nothing_handles_here_2 = "„{value_1}“ zde nic neobsluhuje"
+
+[cli.plugins_ops_actions]
+new_block = "Nový blok typu {value_1}"
+ran = "Provedeno: {action}."
+unknown_action_actions_lists_action_ids = "Neznámá akce `{action}`. Příkaz actions vypíše ID akcí."
+ambiguous_action_label_use_its_id = "Nejednoznačný název akce `{action}`. Použijte její ID."
+ran_2 = "Provedeno: {value_1}."
+no_ready_plugin_here_defines_block_type = "Žádný zdejší doplněk ve stavu Ready nedefinuje typ bloku `{kind}`."
+action_is_no_longer_registered = "Akce `{id}` už není zaregistrovaná."
+unknown_command_commands = "Neznámý příkaz `{id}`. Příkazy: {value_2}"
+
+[cli.plugins_ops_agents]
+agent_gone = "agent už není k dispozici"
+how_must_be_split_tab_or_replace = "parametr how musí mít hodnotu split, tab nebo replace_if_alone"
+agent_command_cwd_and_prompt_must_not = "příkaz agenta, cwd ani zadání nesmí být prázdné"
+agent_prompt_must_not_be_blank = "zadání pro agenta nesmí být prázdné"
+agent_has_exited = "agent ukončil činnost"
+agent_already_has_a_pending_prompt = "agent už má jedno nevyřízené zadání"
+
+[cli.plugins_ops_layout]
+unknown_how = "neznámá hodnota how: `{name}`"
+no_tab = "karta {id} neexistuje"
+unknown_tab_color = "neznámá barva karty `{name}`"
+unknown_grouping = "neznámý způsob seskupení `{name}`"
+
+[cli.plugins_ops_places]
+session_name_cannot_be_blank = "Název relace nesmí být prázdný."
+rename_requires_a_nonblank_name = "Příkaz rename vyžaduje neprázdný název."
+unknown_session_operation = "Neznámá operace s relací `{operation}`."
+unknown_session = "Neznámá relace {value}."
+
+[cli.plugins_ops_procs]
+signal_requires_a_positive_u32_process_id = "Příkaz signal vyžaduje kladné ID procesu typu u32."
+unknown_process_signal = "Neznámý signál procesu `{name}`."
+process = "Proces {pid}"
+process_signaling_is_unavailable_on_this_platform = "Odesílání signálů procesům není na této platformě dostupné."
+
+[cli.plugins_ops_settings]
+unknown_preference = "Neznámá předvolba `{key}`."
+settings_must_serialize_as_an_object = "nastavení se musí serializovat jako objekt"
+no_setting_starts_with = "Žádná položka nastavení nezačíná na `{prefix}`."
+prompt_parts_collapse_must_be_a_boolean = "prompt_parts.collapse musí být logická hodnota"
+is_null_or_a_boolean = "{key} má hodnotu null nebo logickou hodnotu"
+unknown_describe_lists_its_values_or_custom = "Neznámá hodnota pro {key}. Příkaz describe vypíše přípustné hodnoty (lze také použít custom:<one or two columns>)."
+unknown_describe_lists_its_values = "Neznámá hodnota pro {key}. Příkaz describe vypíše přípustné hodnoty."
+unknown_prompt_segment_describe_prompt_parts_layout = "Neznámý segment příkazové výzvy `{name}`. Příkaz describe prompt_parts.layout vypíše dostupné segmenty."
+unknown_layout = "Neznámé rozložení `{layout}`."
+unknown_keymap = "Neznámá mapa kláves `{keymap}`."
+unknown_cloud_size = "Neznámá velikost cloudu `{size}`."
+each_widget_needs_a_non_empty_string = "Každý widget musí mít neprázdný řetězec `id`."
+a_widget_s_style_is_the_word = "Pole `style` musí obsahovat název stylu, který widget nabízí (například „graph“), nikoli {style}."
+takes_whole_px_or_a_percentage = "{key} přijímá celé hodnoty v px (2, -1) nebo procenta (\"20%\")."
+unknown_prompt_style_describe_lists_its_values = "Neznámá hodnota prompt_style. Příkaz describe vypíše přípustné hodnoty."
+unknown_theme_inspect_object_settings_and_cx = "Neznámý motiv `{name}`. Seznam motivů vypíšou inspect object=settings a cx.settings:themes()."
+overlapping_preference = "Předvolba `{key}` se překrývá s jinou předvolbou."
+overlapping_preference_2 = "Předvolba `{value_1}` se překrývá s jinou předvolbou."
+must_be = "{key} musí být v rozsahu {value_2}–{value_3}."
+is_the_window_s_setting_not_the = "`{key}` je nastavení okna, nikoli hostitele: nastavte ho bez parametru host."
+lost_its_connection_before_it_answered = "Spojení s {value_1} se přerušilo ještě před odpovědí."
+did_not_answer_within_seconds = "Od {value_1} nepřišla odpověď do {value_2} s."
+did_not_say_its_settings = "Od {name} nepřišly údaje o nastavení."
+kept_at_its_tern_may_not_know = "U {name} zůstalo `{key}` na hodnotě {value}: tamní Tern tuto předvolbu možná nezná."
+
+[cli.plugins_pending]
+lua_state_reset = "stav Lua byl resetován"
+timed_out = "vypršel časový limit pro {value_1}"
+
+[cli.plugins_window]
+widget = "widget {widget}"
+tern_command_bad_id_letters_digits_and = "tern.command: neplatné ID `{cmd}` (povolena jsou písmena, číslice, `_` a `-`, nikoli však `bind`)"
+tern_bind_the_action_is_a_name = "tern.bind: akce se zadává názvem nebo funkcí"
+tern_override_unknown_command = "tern.override: neznámý příkaz `{command}`"
+tern_chrome_program_icon_empty_program = "tern.chrome.program_icon: chybí název programu"
+tern_chrome_program_icon_unknown_icon = "tern.chrome.program_icon: neznámá ikona `{name}`"
+tern_chrome_refresh_not_from_a_formatter = "tern.chrome.refresh: volání nepochází z formátovací funkce"
+tern_files_button_bad_id_letters_digits = "tern.files.button: neplatné ID `{id}` (povolena jsou písmena, číslice, `_` a `-`)"
+tern_css_bad_name_letters_digits_and = "tern.css: neplatný název `{sheet}` (povolena jsou písmena, číslice, `_` a `-`, nikoli však `styles`)"
+tern_on_unknown_window_event = "tern.on: neznámá událost okna `{event}`"
+a_title_formatter_returns_a_string_or = "funkce pro formátování titulku vrací řetězec nebo nil"
+a_status_formatter_returns_a_list_of = "funkce pro formátování stavu vrací seznam segmentů nebo nil"
+a_route_returns_a_decision_table_or = "směrovací funkce vrací tabulku s rozhodnutím nebo nil"
+a_route_decision_has_an_unknown_how = "rozhodnutí o směrování obsahuje neznámou hodnotu how `{how}`"
+a_route_decision_sets_block_url_path = "rozhodnutí o směrování nastavuje block, url, path nebo handled = true"
+pane_information_is_not_a_table = "údaje o panelu nejsou tabulka"
+plugin_failed_to_load = "Doplněk {value_1} se nepodařilo načíst"
+bind = "přiřazení {n}"
+command = "příkaz {what}"
+files_button = "tlačítko souborů {id}"
+override = "přepsání příkazu {id}"
+available = "k dispozici: {value_1}"
+
+[cli.plugins_window_carly]
+plugin_export_timed_out = "vypršel časový limit exportu doplňku"
+export_value_exceeds_mib = "hodnota exportu přesahuje 1 MiB"
+bytes_cut = "\n[… vynecháno bajtů: {cut}]"
+tern_carly_export_sig_and_doc_need = "tern.carly.export: sig a doc musí mít 1–1024 bajtů"
+tern_carly_export_at_most_exports_per = "tern.carly.export: nejvýše 16 exportů na doplněk"
+plugin_is_not_loaded = "doplněk `{id}` není načten"
+no_export_plugins = "export plugins.{id}.{name} neexistuje"
+plugins_too_many_arguments = "plugins.{id}.{name}: příliš mnoho argumentů"
+export = "export {name}"
+plugin_export_returned_no_answer = "export doplňku nevrátil odpověď"
+lua_call_cancelled = "Volání Lua bylo zrušeno"
+plugin_reloaded_before_answering = "plugin `{value_1}` byl znovu načten, než stihl odpovědět"
+
+[cli.plugins_window_secrets]
+tern_secrets_set_the_value_is_bytes = "tern.secrets.set: velikost hodnoty v bajtech je {value_1}, což překračuje limit {MAX_VALUE}"
+
+[cli.profiling_cpuprofile]
+invalid_cpu_profile = "Neplatný profil CPU: {message}"
+no_nodes = "žádné uzly"
+duplicate_node_id = "duplicitní ID uzlu"
+unknown_child_node = "neznámý podřízený uzel"
+node_has_multiple_parents = "uzel má více nadřazených uzlů"
+no_root_node = "chybí kořenový uzel"
+multiple_root_nodes = "více kořenových uzlů"
+tree_too_deep = "strom je příliš hluboký"
+disconnected_or_cyclic_nodes = "odpojené uzly nebo uzly v cyklu"
+sample_and_time_delta_counts_differ = "počty vzorků a časových rozdílů se neshodují"
+unknown_sampled_node = "vzorek odkazuje na neznámý uzel"
+sample_weight_overflow = "přetečení váhy vzorku"
+total_weight_overflow = "přetečení celkové váhy"
+invalid_recording_times = "neplatné časy záznamu"
+profile_too_large = "profil je příliš velký"
+
+[cli.profiling_folded]
+line_is_not_folded_stacks = "Řádek {value_1} není ve formátu sloučených zásobníků: „{line}“"
+
+[cli.profiling_linux]
+perf_record = "perf record: {err}"
+cannot_read_perf_script = "Nelze přečíst výstup příkazu perf script: {err}"
+perf_script = "perf script: {err}"
+perf_is_not_allowed_to_watch_this = "Nástroj perf nemá oprávnění sledovat tento proces."
+perf_failed = "Nástroj perf selhal ({status})."
+cannot_run = "Nelze spustit {what}: {err}"
+cannot_start = "Nepodařilo se spustit {what}: {err}"
+
+[cli.profiling_mac]
+is_missing_it_comes_with_macos = "Chybí {value_1}. Tento nástroj je součástí macOS."
+cannot_start = "Nelze spustit {value_1}: {err}"
+sample_wrote_no_report = "Nástroj sample nevytvořil žádnou zprávu."
+sample_exited_with_status = "Nástroj sample skončil se stavem {value_1}."
+
+[cli.profiling_record]
+cannot_start_the_recording_thread = "Nelze spustit vlákno záznamu: {err}"
+this_system_has_no_process_profiler = "Tento systém nemá nástroj pro profilování procesů."
+
+[cli.profiling_sample]
+the_sample_report_has_no_call_graph = "Zpráva nástroje sample neobsahuje graf volání."
+main_thread = "Hlavní vlákno"
+several_threads = "Více vláken"
+thread = "Vlákno {id}"
+
+[cli.profiling_win]
+tern_can_t_sample_itself_on_windows = "Ve Windows nemůže Tern profilovat vlastní proces."
+process = "Proces {value_1}"
+it_runs_as_another_user_or_elevated = "Proces běží pod jiným účtem nebo se zvýšenými oprávněními. Chcete-li ho profilovat, spusťte Tern jako správce."
+cannot_open_the_process = "Nelze otevřít proces: {value_1}"
+it_is_a_bit_process_tern_can = "Jde o 32bitový proces. Tern ve Windows dokáže profilovat pouze 64bitové procesy."
+cannot_load_the_process_s_symbols = "Nelze načíst symboly procesu: {value_1}"
+thread = "Vlákno {tid}"
+
+[cli.pulls]
+fix_flaky_park_tests = "Opravit nestabilní testy funkce park"
+
+[cli.push_gateway]
+error_gone = "brána push oznámení už toto zařízení nezná"
+error_not_url = "adresa brány push oznámení `{detail}` není platná URL"
+error_insecure = "adresa brány push oznámení musí začínat https:// (http:// je povoleno jen pro 127.0.0.1 nebo localhost)"
+error_not_origin = "adresa brány push oznámení smí obsahovat jen schéma, hostitele, případně port a cestu"
+the_push_gateway_answered = "brána push oznámení vrátila stav {status}{value_2}"
+the_push_gateway_s_answer_names_no = "v odpovědi brány push oznámení chybí {key}"
+could_not_reach_the_push_gateway = "nepodařilo se spojit s bránou push oznámení: {e}"
+could_not_read_the_push_gateway_s = "nepodařilo se přečíst odpověď brány push oznámení: {e}"
+
+[cli.push_mod]
+error_not_an_answer = "`{detail}` není odpověď na žádost o schválení"
+error_unheld = "tento telefon nemá takové oprávnění"
+error_seal = "odpověď nelze zapečetit: {detail}"
+the_push_gateway_forgot_the_device_it = "brána push oznámení už nezná zařízení, které právě zaregistrovala"
+cannot_read_the_push_state = "nelze načíst stav push oznámení: {e}"
+cannot_keep_the_push_state = "nelze uložit stav push oznámení: {e}"
+cannot_make_a_push_key = "nelze vytvořit klíč pro push oznámení: {e}"
+did_not_take_its_push_grant = "{value_1} nepřevzal přidělené oprávnění pro push oznámení: {error}"
+
+[cli.record]
+error_recording = "záznam do {detail} už probíhá"
+error_idle = "žádný záznam neprobíhá"
+error_thread = "nelze spustit zápis záznamu: {detail}"
+a_recording_is_there_already = "záznam už existuje"
+a_recording_thread_panicked = "vlákno záznamu havarovalo"
+
+[cli.report]
+tern_keeps_no_logs_on_this_machine = "Tern na tomto počítači neukládá protokoly"
+the_report_has_no_fields = "zpráva neobsahuje žádná pole"
+answered = "{value_1} vrátil stav {status}"
+
+[cli.reviews]
+line = "Řádek {end}"
+lines = "Řádky {start}–{end}"
+
+[cli.sandbox_helper]
+tern_sandbox_helper = "tern sandbox --helper: {error}"
+tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: nelze obsloužit správce prostředků: {error}"
+unknown_request = "neznámý požadavek"
+no_such_process = "takový proces neexistuje"
+not_your_process = "proces nepatří vašemu účtu"
+a_system_process_or_one_that_changed = "jde o systémový proces nebo o proces, který změnil své přihlašovací údaje"
+another_process_has_that_id_now = "toto ID teď patří jinému procesu"
+
+[cli.sandbox_linux]
+error_no_systemd = "omezení prostředků vyžaduje spuštění karty v uživatelské jednotce typu scope v systemd, ale {detail} není nainstalován"
+error_no_manager = "omezení prostředků karty vyžaduje dostupného správce uživatelské instance systemd: {detail}"
+error_no_cache = "chybí složka mezipaměti pro zámek izolovaného prostředí"
+error_not_in_scope = "tento panel nespadá do rozsahu izolovaného prostředí (jeho cgroup je {detail})"
+tern_sandbox_this_system_doesn_t_let = "tern sandbox: systém vašemu účtu neumožňuje omezit využití CPU (systemd nedeleguje řadič cpu); limit karty {cpus} vCPU se nevynucuje"
+tern_sandbox_this_system_doesn_t_let_2 = "tern sandbox: systém vašemu účtu neumožňuje omezit využití paměti (systemd nedeleguje řadič memory); limit karty {memory} MiB se nevynucuje"
+
+[cli.sandbox_macos]
+error_no_cache = "chybí složka mezipaměti pro stav izolovaného prostředí"
+error_governor = "správce prostředků izolovaného prostředí se nespustil: {detail}"
+error_program = "program {program} se nespustil: {source}"
+it_exited_at_once = "proces se ihned ukončil"
+
+[cli.sandbox_mod]
+error_unknown = "neznámá volba {detail}"
+error_no_value = "volba {detail} vyžaduje hodnotu"
+error_twice = "volba {detail} je uvedena dvakrát"
+error_number = "volba {flag} vyžaduje celé číslo od 1, nikoli {value}"
+error_name = "volba --name přijímá pouze písmena, číslice a spojovníky (-), nikoli {detail}"
+error_no_name = "chybí volba --name"
+error_no_program = "chybí -- a program, který se má spustit"
+usage = "použití: tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]"
+unsupported = "tern sandbox: tento systém nepodporuje omezení prostředků karet"
+tern_sandbox = "tern sandbox: {usage}\n{USAGE}"
+tern_sandbox_2 = "tern sandbox: {error}"
+
+[cli.session]
+command = "Příkaz"
+not_connected_to = "Bez připojení k {name}"
+this_tab_s_resource_limits_need_a = "Omezení prostředků této karty vyžaduje novějšího démona relace. Použijte příkaz „Restartovat démona relace“"
+could_not_start_the_shell = "Nepodařilo se spustit shell"
+runs_no_programs = "{name} nespouští žádné programy"
+needs_a_newer_session_daemon_run_restart = "Je potřeba novější démon relace. Použijte příkaz „Restartovat démona relace“"
+tern_runs_no_programs_here = "Tern zde nespouští žádné programy"
+panes_can_t_move_to_another_host = "Panely nelze přesunout na jiného hostitele"
+ignoring_notification_filter = "Filtr oznámení {rule_formatted} se nepoužije"
+could_not_save_settings = "Nastavení se nepodařilo uložit"
+exit = "Ukončeno se stavem {status} · {value_2}"
+
+[cli.session_arrangement]
+unknown_tab_in_session = "Neznámá karta {spec} v relaci {space}"
+is_a_block_in_tab = "{why}: {spec} je blok na kartě {value_3}"
+it_is_a_tab_of_session = "{why}: jde o kartu relace {value_2}"
+its_tabs = "{why}; karty této relace: {value_2}"
+unknown_block = "Neznámý blok {spec}"
+is_a_tab_holding_blocks = "{why}: {spec} je karta obsahující bloky {value_3}"
+unknown_session = "neznámá relace"
+unknown_session_2 = "Neznámá relace {space}"
+tab_occurs_in_two_groups = "Karta {id} je ve dvou skupinách"
+block_occurs_in_two_groups = "Blok {id} je ve dvou skupinách"
+block_is_on_another_host = "Blok {id} je na jiném hostiteli"
+an_empty_group_needs_an_existing_tab = "Prázdná skupina vyžaduje existující kartu"
+block = "Blok `{value_1}`"
+
+[cli.session_attach]
+restore_skipped = "{count, plural, one {Nepodařilo se obnovit jeden blok} few {Nepodařilo se obnovit {count} bloky} other {Nepodařilo se obnovit {count} bloků}}"
+ephemeral = "Dočasné:"
+reconnected = "Připojení obnoveno"
+waiting_for_the_session_daemon = "Čeká se na démona relací"
+it_is_busy_this_window_s_sessions = "Démon je zaneprázdněný · relace tohoto okna se otevřou, jakmile odpoví"
+restarted_the_session_daemon = "Démon relací byl restartován"
+the_session_daemon_couldn_t_switch_to = "Démon relací nemohl přejít na toto sestavení"
+every_program_kept_running = "{why} · všechny programy běžely dál"
+couldn_t_restart_the_session_daemon = "Démona relací se nepodařilo restartovat"
+only_one_saved_window_was_opened = "Otevřelo se jen jedno uložené okno"
+your_other_sessions_are_kept_use_tern = "Ostatní relace zůstaly uložené. Některou z nich otevřete příkazem `tern reopen KEY`."
+could_not_start_the = "Nepodařilo se spustit: {what}"
+couldn_t_restart_tern = "Tern se nepodařilo restartovat"
+the_session_daemon_stopped = "Démon relací se zastavil"
+lost_the_connection_to = "Spojení s {name} se přerušilo"
+lost_the_session_daemon = "Spojení s démonem relací se přerušilo"
+lost = "Ztráta spojení: {name}"
+its_programs_keep_running_there_retry_from = "Programy na hostiteli běží dál · zkuste se znovu připojit z nabídky hostitele"
+the_session_daemon_is_back = "Démon relací je opět dostupný"
+the_session_daemon_answered = "Démon relací odpověděl"
+this_window_s_sessions_are_open = "Relace tohoto okna jsou otevřené"
+the_session_daemon_did_not_answer_within = "Démon relací neodpověděl do {value_1} s"
+browser_block = "Blok prohlížeče {url}"
+file_block = "Blok souboru {value_1}"
+git_block = "Blok Gitu {value_1}"
+in = "{kind} v {value_2}"
+
+[cli.session_control]
+the_window_could_not_take_the_command = "Okno nemohlo přijmout příkaz: {error}"
+
+[cli.session_file]
+not_a_request = "Nejde o požadavek: {error}"
+
+[cli.session_host_prefs]
+no_remote_host = "Takový vzdálený hostitel neexistuje. Jejich seznam zobrazíte příkazem inspect object=hosts."
+is_not_connected = "{value_1} není připojen."
+runs_a_tern_too_old_to_share = "Na hostiteli {value_1} běží příliš stará verze Ternu, která neumí sdílet nastavení."
+its_settings_did_not_decode = "Nastavení hostitele se nepodařilo dekódovat: {error}"
+
+[cli.session_hosts]
+connected = "Připojeno"
+connecting = "Připojování…"
+resuming = "Obnovuje se připojení…"
+disconnected = "Odpojeno: {error}"
+waiting_for_you_to_verify_its_key = "Čeká se na ověření klíče hostitele"
+no_answer_for_a_few_seconds_typing = "Několik sekund bez odpovědi; zadaný text se neztratí"
+reconnecting_attempt = "Obnovuje se připojení (pokus {attempt})…"
+the_connection_closed = "Spojení se uzavřelo"
+the_host_is_not_connected = "Hostitel není připojený"
+is_not_connected = "{name} není připojen"
+paired_with = "Spárováno s {name}"
+could_not_save_the_host_s_name = "Název hostitele se nepodařilo uložit"
+too_many_hosts = "Příliš mnoho hostitelů"
+permission_denied = "Přístup odepřen"
+could_not_pin_its_key = "Klíč hostitele se nepodařilo připnout: {error}"
+could_not_trust = "Hostitele {name} se nepodařilo označit za důvěryhodného"
+could_not_trust_s_new_key = "Nový klíč hostitele {name} se nepodařilo označit za důvěryhodný"
+could_not_remember_the_host = "Hostitele se nepodařilo uložit"
+is_gone_its_cloud_machine_was_discarded = "Hostitel {name} už není dostupný; jeho cloudový stroj byl odstraněn"
+could_not_forget = "Nepodařilo se zapomenout {value_1}"
+could_not_move = "Nepodařilo se přesunout {value_1}"
+the_computer_refused_the_pairing_code = "Počítač odmítl párovací kód"
+your_computer_refused_this_code = "Váš počítač tento kód odmítl"
+codes_work_once_for_minutes_if_a = "Každý kód platí 10 minut a lze ho použít jen jednou. Pokud počítač odmítne i nový kód, aktualizujte na něm Tern a zobrazte další kód."
+this_machine_s_cloud_provider_no_longer = "Poskytovatel cloudu tohoto stroje už neodpovídá nastavení"
+could_not_connect_to = "K hostiteli {name} se nepodařilo připojit"
+
+[cli.session_pip]
+they_collapse_into_decks = "Sbalují se do stohů"
+they_collapse_into_decks_hides_them_all = "Sbalují se do stohů; stisknutím {keys} je všechny skryjete"
+pictures_in_picture_over = "Obraz v obraze nad {name} · počet: {n}"
+kept_as_a_block = "{name} zůstává jako blok"
+kept_a_block_as_a_picture_in = "Blok zůstal v režimu obrazu v obraze"
+kept_blocks_as_pictures_in_picture = "V režimu obrazu v obraze zůstaly bloky (počet: {n})"
+another_window_left_them_in_no_tab = "Jiné okno je nezařadilo do žádné karty"
+
+[cli.session_plugin]
+canvas = "Plátno"
+catalog_problems = "{count, plural, one {{count} rozšíření má potíže} few {{count} rozšíření mají potíže} other {{count} rozšíření má potíže}}"
+no_plugin_on_defines_block_type = "Na hostiteli {name} žádné rozšíření nedefinuje typ bloku {kind}"
+could_not_open_the_block = "Blok se nepodařilo otevřít"
+no_block_type_on_this_host = "Na tomto hostiteli není typ bloku {value_1}"
+could_not_start_the_block = "Blok se nepodařilo spustit"
+
+[cli.session_poll]
+exited_with = "{what}: ukončeno se stavem {status}"
+
+[cli.snippet]
+the_directory_doesn_t_exist = "Složka {value_1} neexistuje"
+couldn_t_start = "Nepodařilo se spustit {program}: {e}"
+lost_the_program = "Ztráta spojení s programem: {error}"
+
+[cli.update_tree]
+the_update_s_patch = "Záplata aktualizace: {e}"
+it_doesn_t_match_its_checksum = "Kontrolní součet nesouhlasí"
+couldn_t_make_from_the_patch = "Ze záplaty se nepodařilo vytvořit {path}: {e}"
+too_short = "Příliš krátké"
+not_a_tree_patch = "Nejde o záplatu stromu souborů"
+its_manifest_overruns_it = "Manifest přesahuje konec záplaty"
+its_manifest_is_invalid = "Manifest záplaty je neplatný: {e}"
+it_names_a_path_tern_won_t = "Záplata uvádí cestu, na kterou Tern nezapisuje: {path_formatted}"
+comes_before_its_folder = "{path} je uvedena před nadřazenou složkou"
+it_lists_twice = "Záplata uvádí {path} dvakrát"
+links_to_nothing = "Odkaz {path} nemá cíl"
+has_no_sha = "Pro {path} chybí SHA-256"
+starts_from_a_path_tern_won_t = "{path} vychází z cesty, ze které Tern nečte: {value_2_formatted}"
+s_blob_overruns_the_patch = "Datový blok pro {path} přesahuje konec záplaty"
+has_no_contents = "{path} nemá žádný obsah"
+isn_t_installed_here = "{value_1} zde není nainstalováno"
+isn_t_the_file_the_patch_starts = "{value_1} není výchozí soubor záplaty"
+it_has_no_contents = "Nemá žádný obsah"
+seek_before_the_start = "Posun před začátek"
+
+[cli.usage]
+error_json = "nejde o JSON: {detail}"
+error_not_object = "nejde o přehled využití: chybí objekt JSON"
+omp_disabled_its_credentials = "omp deaktivoval své přihlašovací údaje"
+can_t_run_omp = "nelze spustit omp"
+omp_usage_stopped = "zjišťování využití v omp se zastavilo"
+omp_s_usage_report_didn_t_read = "přehled využití z omp se nepodařilo načíst"
+can_t_run_omp_2 = "nelze spustit omp: {error}"
+omp_didn_t_answer = "omp neodpověděl"
+omp_failed = "omp selhal ({status})"
+
+[cli.web_fonts]
+no_window = "žádné okno"
+status = "stav {value_1}"
+
+[cli.session_pane]
+untitled_note = "Poznámka bez názvu"
+processes = "Procesy"
+canvas = "Plátno"
+screen = "Obrazovka"
+carly = "Carly"
+new_block = "Nový blok"
+
+[cli.sealed]
+error_random = "chybí náhodná jednorázová hodnota"
+error_too_long = "text je příliš dlouhý na zapečetění"
+
+[cli.themes_css]
+error_import = "@import musí uvádět název motivu jako řetězec: @import \"dark-nord\";"
+
+[cli.session_webdata]
+shared = "Sdílené"
+private = "Soukromé"
+session = "Relace"

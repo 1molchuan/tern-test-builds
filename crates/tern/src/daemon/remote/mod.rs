@@ -472,33 +472,14 @@ pub fn main() -> ExitCode {
 			// A Windows host has no system service: it serves the user who
 			// runs it, `--user` or not.
 			#[cfg(windows)]
-			stencil_trace::errln!(
-				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
-				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       tern \
-				 remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
-				 [--state-dir DIR]\n       tern remote update [HOST]\n       tern remote trust \
-				 HOST[:PORT] SHA256:…\n       tern remote setup [user@]HOST[:SSH-PORT]\n       tern \
-				 remote doctor [user@]HOST | --host [--state-dir DIR] [--access FILE] \
-				 [--authorized-keys FILE] [--port PORT] [--key SHA256:…]\n       tern remote hosts | \
-				 discover\n       tern remote forget ADDRESS"
-			);
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.remote.usage_serve_user_listen_addr_port",
+			));
 			#[cfg(not(windows))]
-			stencil_trace::errln!(
-				"usage: tern remote serve [--user] [--listen ADDR:PORT] [--state-dir DIR] [--access \
-				 FILE] [--authorized-keys FILE] [--relay URL|none] [--relay-ca FILE]\n       tern \
-				 remote host-key [--user | --state-dir DIR]\n       tern remote install [--user] \
-				 {start} [--prefix DIR] [--state-dir DIR] [--allow USER]...\n       tern remote \
-				 update [HOST]\n       tern remote trust HOST[:PORT] SHA256:…\n       tern remote \
-				 setup [user@]HOST[:SSH-PORT]\n       tern remote doctor [user@]HOST | --host [--mode \
-				 system|user] [--state-dir DIR] [--access FILE] [--authorized-keys FILE] [--port \
-				 PORT] [--key SHA256:…] [--user NAME]\n       tern remote hosts | discover\n       \
-				 tern remote forget ADDRESS",
-				start = if cfg!(target_os = "macos") {
-					"[--start | --at-boot]"
-				} else {
-					"[--start]"
-				}
-			);
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.remote.usage_serve_user_listen_addr_port_2",
+				start = if cfg!(target_os = "macos") { "[--start | --at-boot]" } else { "[--start]" },
+			));
 			ExitCode::from(2)
 		},
 	}
@@ -552,7 +533,10 @@ pub(super) fn tailnet_identity(
 	{
 		return Err(String::from("not a Tailscale connection the policy lets in"));
 	}
-	let who = stencil_net::tailscale::whois(peer).map_err(|e| format!("tailscale whois: {e}"))?;
+	let who = stencil_net::tailscale::whois(peer).map_err(|e| stencil_i18n::tr!(
+		"daemon.remote.tailscale_whois",
+		e = stencil_i18n::Arg::display(&e),
+	))?;
 	let account =
 		stencil_sys::user::Account::current().ok_or("this user has no password database entry")?;
 	let privilege = stencil_net::policy::Privilege::of(account.uid);
@@ -562,7 +546,11 @@ pub(super) fn tailnet_identity(
 		&account.name,
 		privilege,
 	) {
-		return Err(format!("tailscale identity {} may not act as {}", who.principal, account.name));
+		return Err(stencil_i18n::tr!(
+			"daemon.remote.tailscale_identity_may_act",
+			principal = stencil_i18n::Arg::display(&who.principal),
+			name = stencil_i18n::Arg::display(&account.name),
+		));
 	}
 	let from = peer.ip().to_canonical().to_string();
 	let node = who.node.split('.').next().unwrap_or_default();
@@ -582,20 +570,26 @@ pub(super) fn tailnet_identity(
 #[cfg(native)]
 fn forget_main(args: &[String]) -> ExitCode {
 	let [address] = args else {
-		stencil_trace::errln!("usage: tern remote forget ADDRESS");
+		stencil_trace::errln!("{}", stencil_i18n::tr!("daemon.remote.usage_forget_address"));
 		return ExitCode::from(2);
 	};
 	let spec = match address.parse::<HostSpec>() {
 		Ok(spec) => spec,
 		Err(error) => {
-			stencil_trace::errln!("tern remote forget: {error}");
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.remote.forget",
+				error = stencil_i18n::Arg::display(&error),
+			));
 			return ExitCode::from(2);
 		},
 	};
 	match forget_host(&spec) {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(error) => {
-			stencil_trace::errln!("tern remote forget: {error}");
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.remote.forget",
+				error = stencil_i18n::Arg::display(&error),
+			));
 			ExitCode::FAILURE
 		},
 	}
@@ -607,24 +601,28 @@ fn forget_main(args: &[String]) -> ExitCode {
 #[cfg(native)]
 fn trust_main(args: &[String]) -> ExitCode {
 	let [host, fingerprint] = args else {
-		stencil_trace::errln!(
-			"usage: tern remote trust HOST[:PORT] SHA256:…\nRun on the device that connects: pins \
-			 the host's key, the SHA256: fingerprint `tern remote host-key` prints on the host \
-			 (`sudo tern remote host-key` for the system service)."
-		);
+		stencil_trace::errln!("{}", stencil_i18n::tr!(
+			"daemon.remote.usage_trust_host_port_sha256_run",
+		));
 		return ExitCode::from(2);
 	};
 	let spec = match host.parse::<HostSpec>() {
 		Ok(spec) => spec,
 		Err(error) => {
-			stencil_trace::errln!("tern remote trust: {error}");
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.remote.trust",
+				error = stencil_i18n::Arg::display(&error),
+			));
 			return ExitCode::from(2);
 		},
 	};
 	match trust(&spec, fingerprint) {
 		Ok(()) => ExitCode::SUCCESS,
 		Err(error) => {
-			stencil_trace::errln!("tern remote trust: {error}");
+			stencil_trace::errln!("{}", stencil_i18n::tr!(
+				"daemon.remote.trust",
+				error = stencil_i18n::Arg::display(&error),
+			));
 			ExitCode::FAILURE
 		},
 	}

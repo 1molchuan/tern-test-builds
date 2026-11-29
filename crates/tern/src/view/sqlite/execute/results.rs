@@ -12,6 +12,7 @@
 //! message pane under it reads DB4S's status text in mono, tinted when
 //! the run failed.
 
+use stencil_i18n::tr;
 use std::{borrow::Cow, ops::Range};
 
 use stencil_db::sqlite::{Value, conn::Rows, ops::Engine};
@@ -190,21 +191,21 @@ pub struct Pane {
 /// block `id`.
 pub fn mount(ui: &mut Ui<Tern>, top: NodeId, bottom: NodeId, id: u64) -> Pane {
 	let r = ui!(ui, top =>
-		<div class="sq-x-res" aria-label="Results">
+		<div class="sq-x-res" aria-label={tr!("sqlite.execute_results.results")}>
 			<div class="sq-x-res-head">
-				<span class="sq-x-res-t">"Results"</span>
+				<span class="sq-x-res-t">{tr!("sqlite.execute_results.results")}</span>
 				<span ref=count class="sq-x-count"/>
 				<span class="sq-sp"/>
-				<button ref=save class="btn sm quiet sq-x-save" title="Save the results"
-					on:click={move |app: &mut Tern, ev| save_menu(app, id, ev)}><i:download/>"Save results"<i:chev/></button>
+				<button ref=save class="btn sm quiet sq-x-save" title={tr!("sqlite.execute_results.save_the_results")}
+					on:click={move |app: &mut Tern, ev| save_menu(app, id, ev)}><i:download/>{tr!("sqlite.execute_results.save_results")}<i:chev/></button>
 			</div>
 			<div ref=grid_box class="sq-x-grid"/>
 			<div ref=empty class="sq-x-empty"/>
 		</div>
 	);
 	stencil_kit::Empty::<Tern>::default()
-		.title("No results yet")
-		.body("Statements that return rows show them here.")
+		.title(tr!("sqlite.execute_results.no_results_yet"))
+		.body(tr!("sqlite.execute_results.statements_that_return_rows_show_them_here"))
 		.skin(stencil_kit::EmptySkin {
 			root: "sq-x-empty",
 			title: "sq-x-empty-t",
@@ -213,7 +214,7 @@ pub fn mount(ui: &mut Ui<Tern>, top: NodeId, bottom: NodeId, id: u64) -> Pane {
 		})
 		.mount_into(ui, r.empty);
 	let m = ui!(ui, bottom =>
-		<div class="sq-x-msg" aria-label="Messages" title="Results of the last executed statements">
+		<div class="sq-x-msg" aria-label={tr!("sqlite.execute_results.messages")} title={tr!("sqlite.execute_results.results_of_the_last_executed_statements")}>
 			<pre ref=text class="sq-x-msg-t mono" role="status" aria-live="polite"/>
 		</div>
 	);
@@ -464,10 +465,10 @@ pub fn count_text(results: &Results) -> String {
 	match (results, results.count()) {
 		(Results::None, _) => String::new(),
 		(_, Some(1)) => String::from("1 row"),
-		(_, Some(n)) => format!("{n} rows"),
+		(_, Some(n)) => tr!("sqlite.execute_results.n_rows", n = stencil_i18n::Arg::display(&n)),
 		(Results::Query { model, .. }, None) => match model.count() {
-			RowCount::Partial(n) => format!("{n}+ rows · counting…"),
-			_ => String::from("Determining row count…"),
+			RowCount::Partial(n) => tr!("sqlite.execute_results.n_rows_counting", n = stencil_i18n::Arg::display(&n)),
+			_ => tr!("sqlite.execute_results.determining_row_count").into_owned(),
 		},
 		(Results::Rows(_), None) => String::new(),
 	}
@@ -622,10 +623,10 @@ fn view_name_dialog(app: &mut Tern, id: u64, name: String, error: Option<&str>) 
 	};
 	let field = std::rc::Rc::new(std::cell::Cell::new(None::<stencil_kit::FieldHandle>));
 	let f = std::rc::Rc::clone(&field);
-	let handle = stencil_kit::Dialog::<Tern>::new("Save as view")
-		.subtitle("Please specify the view name")
+	let handle = stencil_kit::Dialog::<Tern>::new(tr!("sqlite.execute_results.save_as_view"))
+		.subtitle(tr!("sqlite.execute_results.please_specify_the_view_name"))
 		.size(stencil_kit::DialogSize::Sm)
-		.primary("Save View", move |app: &mut Tern| {
+		.primary(tr!("sqlite.execute_results.save_view"), move |app: &mut Tern| {
 			let Some(h) = f.get() else { return };
 			let name = h.value(&app.ui).trim().to_owned();
 			save_view(app, id, &name);
@@ -633,7 +634,7 @@ fn view_name_dialog(app: &mut Tern, id: u64, name: String, error: Option<&str>) 
 		.body(move |ui, body| {
 			let h = stencil_kit::TextField::<Tern>::default()
 				.value(name.clone())
-				.placeholder("View name")
+				.placeholder(tr!("sqlite.execute_results.view_name"))
 				.spellcheck(false)
 				.mount(ui, body);
 			field.set(Some(h));
@@ -667,7 +668,7 @@ pub fn save_view_named(app: &mut Tern, id: u64, name: &str) {
 			app,
 			id,
 			name.to_owned(),
-			Some("There is already an object with that name. Please choose a different name."),
+			Some(&tr!("sqlite.execute_results.there_is_already_an_object_with_that")),
 		);
 	} else {
 		save_view(app, id, name);
@@ -721,7 +722,7 @@ fn save_view(app: &mut Tern, id: u64, name: &str) {
 		if let Some(d) = dialog {
 			d.set_error(
 				&mut app.ui,
-				Some("There is already an object with that name. Please choose a different name."),
+				Some(&tr!("sqlite.execute_results.there_is_already_an_object_with_that")),
 			);
 			d.shake(&mut app.ui);
 		}
@@ -739,7 +740,7 @@ fn save_view(app: &mut Tern, id: u64, name: &str) {
 	);
 	if let Some(view) = app.stage.sqlite_mut(id) {
 		view.execute.view_dialog = None;
-		view.submit("View successfully created.", true, stencil_db::sqlite::ops::Op::Exec {
+		view.submit(tr!("sqlite.execute_results.view_successfully_created"), true, stencil_db::sqlite::ops::Op::Exec {
 			sql:    create,
 			source: stencil_db::sqlite::conn::Source::App,
 			points: stencil_db::sqlite::ops::Points::Undo,
@@ -767,9 +768,9 @@ fn save_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			.on_click(move |app: &mut Tern| super::chord(app, id, k))
 	};
 	vec![
-		row(Chord::ExportCsv, "Export to CSV…"),
-		row(Chord::ExportJson, "Export to JSON…"),
-		row(Chord::SaveView, "Save as view…"),
+		row(Chord::ExportCsv, &tr!("sqlite.execute_results.export_to_csv")),
+		row(Chord::ExportJson, &tr!("sqlite.execute_results.export_to_json")),
+		row(Chord::SaveView, &tr!("sqlite.execute_results.save_as_view_2")),
 	]
 }
 
@@ -789,12 +790,12 @@ fn grid_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 			})
 	};
 	let mut items = vec![
-		copy_row("Copy", crate::view::menus::glyphs("⌘C"), CopyMode::Plain),
-		copy_row("Copy with Headers", super::chord_sub(Chord::CopyHeaders), CopyMode::Headers),
-		copy_row("Copy as SQL", super::chord_sub(Chord::CopySql), CopyMode::Sql),
+		copy_row(&tr!("sqlite.execute_results.copy"), crate::view::menus::glyphs("⌘C"), CopyMode::Plain),
+		copy_row(&tr!("sqlite.execute_results.copy_with_headers"), super::chord_sub(Chord::CopyHeaders), CopyMode::Headers),
+		copy_row(&tr!("sqlite.execute_results.copy_as_sql"), super::chord_sub(Chord::CopySql), CopyMode::Sql),
 		MenuItem::separator(),
 	];
-	items.push(MenuItem::submenu("Save results", save_items(app, id)));
+	items.push(MenuItem::submenu(tr!("sqlite.execute_results.save_results"), save_items(app, id)));
 	crate::view::menus::open_at(app, x, y, items);
 }
 

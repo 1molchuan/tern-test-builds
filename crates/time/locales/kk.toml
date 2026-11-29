@@ -1,0 +1,18 @@
+[ago.compact]
+now = "қазір"
+minute = "{count} мин"
+hour = "{count} сағ"
+day = "{count} күн"
+week = "{count} апта"
+month = "{count} ай"
+year = "{count} жыл"
+
+[ago.prose]
+now = "жаңа ғана"
+yesterday = "кеше"
+minute = "{count, plural, one {# минут бұрын} other {# минут бұрын}}"
+hour = "{count, plural, one {# сағат бұрын} other {# сағат бұрын}}"
+day = "{count, plural, one {# күн бұрын} other {# күн бұрын}}"
+week = "{count, plural, one {# апта бұрын} other {# апта бұрын}}"
+month = "{count, plural, one {# ай бұрын} other {# ай бұрын}}"
+year = "{count, plural, one {# жыл бұрын} other {# жыл бұрын}}"

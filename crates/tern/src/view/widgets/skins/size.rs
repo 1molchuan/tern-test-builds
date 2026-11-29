@@ -14,6 +14,7 @@
 //! an image or a 3D model in focus the widget shows its readout (zoom,
 //! primitives) as text instead.
 
+use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use stencil_math::Size;
@@ -30,10 +31,10 @@ use crate::{
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "map", label: "Map" },
+	StyleDef { word: "map", label: "widgets.skins_size.map" },
 	Style::Text.def(),
-	StyleDef { word: "cols", label: "Columns" },
-	StyleDef { word: "pixels", label: "Pixels" },
+	StyleDef { word: "cols", label: "widgets.skins_size.columns" },
+	StyleDef { word: "pixels", label: "widgets.skins_size.pixels" },
 ];
 
 /// The size programs have long assumed: columns, rows.
@@ -55,12 +56,12 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 			El::span("wg-v wg-size-n")
 				.class_if("short", short.0)
 				.text(cols.to_string()),
-			El::span("wg-size-u").text("cols"),
+			El::span("wg-size-u").text(tr!("widgets.skins_size.cols")),
 		],
 		"pixels" => match grid.px {
 			Some((w, h)) => pair(w.to_string(), h.to_string(), (false, false))
 				.into_iter()
-				.chain([El::span("wg-size-u").text("px")])
+				.chain([El::span("wg-size-u").text(tr!("widgets.skins_size.px"))])
 				.collect(),
 			None => vec![El::span("wg-v wg-size-n").text("—")],
 		},
@@ -69,7 +70,11 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 			.chain(pair(cols.to_string(), rows.to_string(), short))
 			.collect(),
 	};
-	let mut title = format!("{cols} columns × {rows} rows");
+	let mut title = tr!(
+		"widgets.skins_size.columns_rows",
+		cols = stencil_i18n::Arg::display(&cols),
+		rows = stencil_i18n::Arg::display(&rows),
+	);
 	if let Some((w, h)) = grid.px {
 		let _ = write!(title, " · {w} × {h} px");
 	}

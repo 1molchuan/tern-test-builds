@@ -98,8 +98,11 @@ enum Block {
 struct Entry {
 	/// The section it is listed under while nothing is typed.
 	section: &'static str,
-	/// The label.
-	label:   &'static str,
+	/// The label’s catalog key.
+	label_key: &'static str,
+	/// The expected English label for the slash menu fixtures.
+	#[cfg(test)]
+	label: &'static str,
 	/// Extra words the filter matches.
 	words:   &'static str,
 	/// The icon.
@@ -111,42 +114,47 @@ struct Entry {
 	block:   Block,
 }
 
-/// An entry.
-const fn e(
-	section: &'static str,
-	label: &'static str,
-	words: &'static str,
-	icon: Icon,
-	syntax: &'static str,
-	block: Block,
-) -> Entry {
-	Entry { section, label, words, icon, syntax, block }
+/// An entry. The English fixture is only part of the test build.
+macro_rules! entry {
+	($section:literal, $label_key:literal, $label:literal, $words:literal, $icon:expr, $syntax:literal, $block:expr $(,)?) => {
+		Entry {
+			section: $section,
+			label_key: $label_key,
+			#[cfg(test)]
+			label: $label,
+			words: $words,
+			icon: $icon,
+			syntax: $syntax,
+			block: $block,
+		}
+	};
 }
 
 /// The entries, in order, by section.
 const ENTRIES: [Entry; 19] = [
-	e("Text", "Text", "paragraph plain", Icon::Type, "", Block::Text),
-	e("Text", "Heading 1", "h1 title", Icon::Heading1, "#", Block::Heading(1)),
-	e("Text", "Heading 2", "h2", Icon::Heading2, "##", Block::Heading(2)),
-	e("Text", "Heading 3", "h3", Icon::Heading3, "###", Block::Heading(3)),
-	e("Lists", "Bulleted list", "ul bullet", Icon::List, "-", Block::Bullet),
-	e("Lists", "Numbered list", "ol ordered", Icon::ListOrdered, "1.", Block::Numbered),
-	e("Lists", "To-do list", "task checkbox todo", Icon::ListChecks, "[ ]", Block::Todo),
-	e("Blocks", "Quote", "blockquote", Icon::TextQuote, ">", Block::Quote),
-	e("Blocks", "Code", "snippet fence", Icon::Code, "```", Block::Code),
-	e("Blocks", "Math block", "equation tex latex", Icon::Sigma, "$$", Block::Math),
-	e("Blocks", "Mermaid diagram", "chart flowchart graph", Icon::Diagram, "", Block::Mermaid),
-	e("Blocks", "Table", "grid", Icon::Table, "|", Block::Table),
-	e("Blocks", "Divider", "rule hr line", Icon::Minus, "---", Block::Divider),
-	e("Blocks", "Image", "picture photo", Icon::Image, "![]", Block::Image),
-	e("Callouts", "Note", "callout admonition", Icon::Info, "", Block::Callout(CalloutKind::Note)),
-	e("Callouts", "Tip", "callout", Icon::Lightbulb, "", Block::Callout(CalloutKind::Tip)),
-	e("Callouts", "Important", "callout", Icon::Message, "", Block::Callout(CalloutKind::Important)),
-	e("Callouts", "Warning", "callout", Icon::Warn, "", Block::Callout(CalloutKind::Warning)),
-	e(
-		"Callouts",
+	entry!("markdown_slash.text_group", "markdown_block.text", "Text", "markdown_slash.text_keywords", Icon::Type, "", Block::Text),
+	entry!("markdown_slash.text_group", "markdown_block.heading_1", "Heading 1", "markdown_slash.heading_1_keywords", Icon::Heading1, "#", Block::Heading(1)),
+	entry!("markdown_slash.text_group", "markdown_block.heading_2", "Heading 2", "markdown_slash.heading_2_keywords", Icon::Heading2, "##", Block::Heading(2)),
+	entry!("markdown_slash.text_group", "markdown_block.heading_3", "Heading 3", "markdown_slash.heading_3_keywords", Icon::Heading3, "###", Block::Heading(3)),
+	entry!("markdown_slash.lists_group", "markdown_block.bulleted_list", "Bulleted list", "markdown_slash.bulleted_list_keywords", Icon::List, "-", Block::Bullet),
+	entry!("markdown_slash.lists_group", "markdown_block.numbered_list", "Numbered list", "markdown_slash.numbered_list_keywords", Icon::ListOrdered, "1.", Block::Numbered),
+	entry!("markdown_slash.lists_group", "markdown_block.to_do_list", "To-do list", "markdown_slash.to_do_list_keywords", Icon::ListChecks, "[ ]", Block::Todo),
+	entry!("markdown_slash.blocks_group", "markdown_block.quote", "Quote", "markdown_slash.quote_keywords", Icon::TextQuote, ">", Block::Quote),
+	entry!("markdown_slash.blocks_group", "markdown_block.code", "Code", "markdown_slash.code_keywords", Icon::Code, "```", Block::Code),
+	entry!("markdown_slash.blocks_group", "markdown_block.math_block", "Math block", "markdown_slash.math_block_keywords", Icon::Sigma, "$$", Block::Math),
+	entry!("markdown_slash.blocks_group", "markdown_block.mermaid_diagram", "Mermaid diagram", "markdown_slash.mermaid_diagram_keywords", Icon::Diagram, "", Block::Mermaid),
+	entry!("markdown_slash.blocks_group", "markdown_block.table", "Table", "markdown_slash.table_keywords", Icon::Table, "|", Block::Table),
+	entry!("markdown_slash.blocks_group", "markdown_block.divider", "Divider", "markdown_slash.divider_keywords", Icon::Minus, "---", Block::Divider),
+	entry!("markdown_slash.blocks_group", "markdown_block.image", "Image", "markdown_slash.image_keywords", Icon::Image, "![]", Block::Image),
+	entry!("markdown_slash.callouts_group", "markdown_block.note", "Note", "markdown_slash.note_keywords", Icon::Info, "", Block::Callout(CalloutKind::Note)),
+	entry!("markdown_slash.callouts_group", "markdown_block.tip", "Tip", "markdown_slash.tip_keywords", Icon::Lightbulb, "", Block::Callout(CalloutKind::Tip)),
+	entry!("markdown_slash.callouts_group", "markdown_block.important", "Important", "markdown_slash.important_keywords", Icon::Message, "", Block::Callout(CalloutKind::Important)),
+	entry!("markdown_slash.callouts_group", "markdown_block.warning", "Warning", "markdown_slash.warning_keywords", Icon::Warn, "", Block::Callout(CalloutKind::Warning)),
+	entry!(
+		"markdown_slash.callouts_group",
+		"markdown_block.caution",
 		"Caution",
-		"callout danger",
+		"markdown_slash.caution_keywords",
 		Icon::OctagonAlert,
 		"",
 		Block::Callout(CalloutKind::Caution),
@@ -165,9 +173,9 @@ fn matching(query: &str) -> Vec<usize> {
 		.iter()
 		.enumerate()
 		.filter_map(|(k, e)| {
-			let label = fuzzy(q, e.label).map(|m| m.score + 1.0);
+			let label = fuzzy(q, &stencil_i18n::tr!(e.label_key)).map(|m| m.score + 1.0);
 			label
-				.or_else(|| fuzzy(q, e.words).map(|m| m.score))
+				.or_else(|| fuzzy(q, &stencil_i18n::tr!(e.words)).map(|m| m.score))
 				.map(|s| (s, k))
 		})
 		.collect();
@@ -389,7 +397,7 @@ fn light_dismiss<A: EditorHost>(ui: &mut Ui<A>, id: u64, root: NodeId, pop: Node
 fn mount<A: EditorHost>(ui: &mut Ui<A>, col: NodeId, id: u64) -> (NodeId, NodeId) {
 	let r = stencil_ui::ui!(ui, col =>
 		<div class="pop mde-slash">
-			<div ref=list class="mde-slash-list" role="listbox" aria-label="Insert block"/>
+			<div ref=list class="mde-slash-list" role="listbox" aria-label={stencil_i18n::tr!("markdown_slash.insert_block")}/>
 		</div>
 	);
 	let pop = r.root;
@@ -417,12 +425,12 @@ fn fill<A: EditorHost>(ui: &mut Ui<A>, open: &mut Open) {
 			let e = &ENTRIES[entry];
 			ListboxRow {
 				group: if grouped {
-					e.section.to_owned()
+					stencil_i18n::tr!(e.section).into_owned()
 				} else {
 					String::new()
 				},
 				icon: Some(e.icon.any()),
-				label: e.label.to_owned(),
+				label: stencil_i18n::tr!(e.label_key).into_owned(),
 				detail: e.syntax.to_owned(),
 				..ListboxRow::default()
 			}
@@ -431,7 +439,7 @@ fn fill<A: EditorHost>(ui: &mut Ui<A>, open: &mut Open) {
 	let completion = Completion::mount_with_pointer(
 		ui,
 		"mde-slash-completion",
-		"Insert block",
+		&stencil_i18n::tr!("markdown_slash.insert_block"),
 		&rows,
 		Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 },
 		ENTRIES.len(),
@@ -451,13 +459,13 @@ fn fill<A: EditorHost>(ui: &mut Ui<A>, open: &mut Open) {
 	open.rows.clear();
 	open.heads.clear();
 	let mut previous = None;
-	for (k, &entry) in open.shown.iter().enumerate() {
+	for (k, (&entry, data)) in open.shown.iter().zip(rows).enumerate() {
 		let row = completion
 			.row(k)
 			.expect("completion mounted every entry")
 			.root;
 		ui.add_class(row, "mi");
-		ui.set_attr(row, "aria-label", ENTRIES[entry].label);
+		ui.set_attr(row, "aria-label", data.label);
 		let head = if grouped && previous != Some(ENTRIES[entry].section) {
 			previous = Some(ENTRIES[entry].section);
 			ui.children(list)
@@ -475,7 +483,7 @@ fn fill<A: EditorHost>(ui: &mut Ui<A>, open: &mut Open) {
 		let none = ui.create(Tag::Div);
 		ui.add_class(none, "mde-slash-none");
 		ui.set_attr(none, "role", "presentation");
-		ui.append_text(none, "No blocks match");
+		ui.append_text(none, &stencil_i18n::tr!("markdown_slash.no_blocks_match"));
 		ui.append(list, none);
 	}
 	ui.set_state(open.pop, completion);

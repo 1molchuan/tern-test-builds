@@ -1,0 +1,182 @@
+[action]
+cancel = "Annuller"
+close = "Luk"
+
+[avatar]
+account = "Konto"
+
+[breadcrumbs]
+label = "Brødkrummesti"
+options_for = "Indstillinger for {item}"
+overflow = "Flere brødkrummer"
+
+[browser]
+address = "Adresse"
+address_prompt = "Søg, eller indtast en adresse"
+blank_help = "Indtast en adresse eller et søgeord ovenfor"
+loading = "Indlæser…"
+loads_from = "Indlæses fra {via}"
+new_page = "Ny side"
+open_default = "Åbn i standardbrowseren"
+open_external = "Åbn i standardbrowseren"
+predictions = "Søgeforslag"
+reload = "Genindlæs"
+reloading = "{error} Genindlæser…"
+security_key = "Denne side bad om en sikkerhedsnøgle eller adgangsnøgle, men ingen af delene kan bruges her."
+stop = "Stop"
+toolbar = "Browser"
+website_data = "Webstedsdata: {label}"
+
+[caret]
+bar = "Stang"
+blaze = "Flamme"
+block = "Blok"
+boom = "Eksplosion"
+box_boom = "Firkantet eksplosion"
+box_ripple = "Firkantet bølge"
+comet = "Komet"
+echo = "Ekko"
+off = "Fra"
+ripple = "Bølge"
+soft = "Blød"
+sparks = "Gnister"
+underline = "Understregning"
+warp = "Forvrængning"
+
+[cell]
+expected = "px (2, -1) eller en procentværdi (\"20%\")"
+invalid = "forventede et helt antal px (2, -1) eller en procentværdi (20%)"
+
+[color]
+colors = "Farver"
+custom = "Brugerdefineret farve"
+custom_help = "Brugerdefineret farve  {horizontal} farvetone · {vertical} nuance"
+hex = "Hex-farve"
+none = "Ingen"
+picker = "Farve"
+recent = "Seneste"
+recent_colors = "Senest brugte farver"
+swatches = "Farveprøver"
+
+[completion]
+more = "{count} flere · skriv for at indsnævre"
+
+[drag]
+canceled = "Træk annulleret"
+complete = "Slip fuldført"
+
+[field]
+clear = "Ryd"
+decrease = "Reducér"
+filter = "Filter"
+increase = "Forøg"
+
+[form]
+required = "Påkrævet"
+
+[grid]
+cell_value = "Celleværdi"
+select_all = "Markér alt"
+
+[json_tree]
+array = "Array({count})"
+copy_path = "Kopiér sti"
+copy_value = "Kopiér værdi"
+show_more = "Vis {count} flere ({left} tilbage)"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Alternativ"
+return = "Retur"
+shift = "Skift"
+
+[navigation]
+back = "Tilbage"
+forward = "Frem"
+
+[pager]
+first = "Første side"
+last = "Sidste side"
+next = "Næste side"
+numbered = "{label} {number}"
+page = "Side"
+previous = "Forrige side"
+range = "{first, number} – {last, number} af {total, number}"
+
+[palette]
+name = "Kommandopalet"
+
+[prefs]
+add_shortcut = "Tilføj en genvej"
+add_shortcut_for = "Tilføj en genvej til {label}"
+back_to = "Tilbage til {title}"
+changed = "Afviger fra standarden"
+changed_count = "{count} afviger fra standarden"
+changed_default = "Afviger fra standarden: {default}"
+close = "Luk {title}"
+decrease = "Sænk {label}"
+disabled_page = "{title} · {reason}"
+done = "Færdig"
+eyebrow = "{index} · {title}"
+hidden = "Skjult"
+increase = "Hæv {label}"
+label_value = "{label}: {value}"
+open_section = "Åbn {page} ved afsnittet {section}"
+pages = "Sider"
+remove_shortcut = "Fjern {name}"
+remove_shortcut_from = "Fjern {name} fra {label}"
+reorder = "Træk for at ændre rækkefølgen"
+reset = "Nulstil"
+reset_default = "Nulstil til standard"
+search = "Søg i indstillinger"
+search_count = "Søg · {count} {count, plural, one {indstilling} other {indstillinger}}"
+search_hint = "Prøv et kortere ord eller navnet på en side."
+search_matches = "Indstillinger, der matcher “{query}”"
+search_none = "Ingen indstillinger matcher “{query}”"
+shortcut_prompt = "Tryk på tasterne til genvejen"
+shortcuts_changed = "Afviger fra standardgenvejene"
+shortcuts_restore = "Gendan standardgenvejene"
+shortcuts_restore_for = "Gendan standardgenvejene for {label}"
+suggestions = "Forslag"
+suggestions_for = "Forslag til {label}"
+type_value = "Indtast {label}"
+
+[search]
+label = "Søg"
+no_matches = "Ingen træffere"
+prompt = "Søg…"
+
+[select]
+no_options = "Ingen valgmuligheder"
+prompt = "Vælg…"
+show_suggestions = "Vis forslag"
+
+[slider]
+labeled_maximum = "{label}, maksimum"
+labeled_minimum = "{label}, minimum"
+maximum = "Maksimum"
+milliseconds = "{value} ms"
+minimum = "Minimum"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  Dobbeltklik for at nulstille"
+resize = "Skift størrelse"
+
+[status]
+done = "Færdig"
+idle = "Inaktiv"
+live = "Live"
+status = "Status"
+
+[tabs]
+close = "Luk {tab}"
+
+[tree]
+collapse = "Fold sammen"
+expand = "Fold ud"

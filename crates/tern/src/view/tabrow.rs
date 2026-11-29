@@ -1,5 +1,6 @@
 //! Shared tab-row chrome and layout-specific content slots.
 
+use stencil_i18n::tr;
 use stencil_kit::{NavGroup, NavGroupHandle, NavRow};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, NodeId, Ui, ui};
@@ -84,8 +85,14 @@ pub(super) fn group(ui: &mut Ui<Tern>, parent: NodeId, layout: GroupLayout<'_>) 
 							<span class="meta">{count.to_string()}</span>
 							<span class="dw-chev" aria-hidden="true"><i:chev/></span>
 						</button>
-						<button ref=add class="icon-btn dw-sadd" aria-label={format!("New tab in {name}")}
-							title={format!("New tab in {name}")}><i:plus/></button>
+						<button ref=add class="icon-btn dw-sadd" aria-label={tr!(
+							"stage.tabrow.new_tab_in",
+							name = AsRef::<str>::as_ref(&name),
+						)}
+							title={tr!(
+								"stage.tabrow.new_tab_in",
+								name = AsRef::<str>::as_ref(&name),
+							)}><i:plus/></button>
 					</div>
 					<div ref=tabs class="dw-tabs" role="list"/>
 				</section>
@@ -94,10 +101,13 @@ pub(super) fn group(ui: &mut Ui<Tern>, parent: NodeId, layout: GroupLayout<'_>) 
 		},
 		GroupLayout::Overview { name, counts } => {
 			let r = ui!(ui, parent =>
-				<section class="tp-group" aria-label={format!("Session {name}")}>
+				<section class="tp-group" aria-label={tr!(
+					"stage.tabrow.session",
+					name = AsRef::<str>::as_ref(&name),
+				)}>
 					<h3 class="tp-gh">
 						<span class="tp-gn">{name.to_owned()}</span>
-						<span ref=current class="tp-gc">"current"</span>
+						<span ref=current class="tp-gc">{tr!("stage.tabrow.current")}</span>
 						<span ref=machine class="tp-gm">
 							<span ref=dot aria-hidden="true"/><span ref=host class="nm"/>
 						</span>

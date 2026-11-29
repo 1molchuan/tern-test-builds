@@ -32,7 +32,7 @@ pub(super) fn spec(table: &Table) -> mlua::Result<TabSpec> {
 		None
 	};
 	if ratio.is_some_and(|r| !r.is_finite() || !(0.0..1.0).contains(&r) || r == 0.0) {
-		return Err(mlua::Error::runtime("ratio must be between zero and one"));
+		return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_workspace.ratio_must_be_between_zero_and_one").into_owned()));
 	}
 	Ok(TabSpec { cwd, name: table.get("name")?, split, ratio, launch: leaf, sides })
 }

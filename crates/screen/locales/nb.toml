@@ -1,0 +1,103 @@
+[capture]
+disconnected = "Den delte skjermen ble koblet fra"
+thread_start = "Kan ikke starte en tråd: {error}"
+
+[linux]
+no_desktop = "Ingen grafisk økt å dele: Ingen er logget på et skrivebord på denne vertsmaskinen"
+
+[mac]
+accessibility_permission = "Tern har ikke tillatelse til å styre denne Macen. Åpne Systeminnstillinger › Personvern og sikkerhet › Tilgjengelighet og gi Tern tilgang."
+clipboard_refused = "Utklippstavlen på vertsmaskinen avviste teksten"
+did_not_start = "Skjermopptaket startet ikke"
+disconnected = "Skjermen er ikke lenger tilkoblet"
+display_name = "Skjerm {number}"
+display_stopped = "Skjermen ble utilgjengelig (frakoblet, i dvale eller låst)"
+follow_pointer = "Kan ikke følge pekeren: {error}"
+no_display = "Denne Macen har ingen skjerm å dele"
+recording_permission = "Denne Macen tillater ikke at Tern tar opp skjermen. Åpne Systeminnstillinger › Personvern og sikkerhet › Opptak av skjerm og systemlyd, gi Tern tilgang og prøv igjen."
+sck_empty = "ScreenCaptureKit returnerte en tom liste"
+sck_no_answer = "ScreenCaptureKit svarte ikke"
+sharing_stopped = "Delingen ble stoppet på vertsmaskinen"
+
+[pipewire]
+bad_format = "Skjermstrømmen fra vertsmaskinen brukte et format Stencil ikke kan lese"
+connect_stream = "Kan ikke koble til skjermstrømmen ({error})"
+context = "Kan ikke opprette en PipeWire-kontekst"
+create_stream = "Kan ikke opprette en PipeWire-strøm"
+ended = "Skjermstrømmen fra vertsmaskinen ble avsluttet"
+missing = "Deling av en Wayland-skjerm krever PipeWire, som mangler på denne vertsmaskinen ({error})"
+no_format = "Skjermstrømmen fra vertsmaskinen har ikke noe pikselformat Stencil kan lese"
+remote = "Kan ikke koble til PipeWire-tjeneren for skjermen"
+stream_failed = "Feil i skjermstrømmen fra vertsmaskinen: {error}"
+stream_name = "Stencil-skjermdeling"
+thread = "Kan ikke starte PipeWire-tråden"
+thread_loop = "Kan ikke opprette en trådløkke for PipeWire"
+unknown_error = "ukjent feil"
+
+[portal]
+closed = "Tilkoblingen til skrivebordsportalen ble lukket"
+dbus_unreachable = "Får ikke kontakt med D-Bus for skrivebordsøkten: {error}"
+declined = "Skjermdeling ble avslått på vertsmaskinen"
+display_name = "Skjerm valgt på vertsmaskinen"
+ended = "Skjermdelingen ble avsluttet på vertsmaskinen"
+keyboard_denied = "Verten tillot ikke fjernstyring av tastaturet"
+no_clipboard = "Skrivebordsportalen på denne verten deler ikke utklippstavlen"
+no_screen = "Skrivebordsportalen delte ingen skjerm"
+no_screencast = "Skrivebordsportalen på denne verten kan ikke dele skjermen (ingen ScreenCast-portal)"
+no_session = "Skrivebordsportalen opprettet ingen økt"
+open_stream = "Kan ikke åpne skjermens PipeWire-strøm: {error}"
+pointer_denied = "Verten tillot ikke fjernstyring av pekeren"
+request_ended = "Skrivebordsportalen avsluttet forespørselen om skjermdeling ({method})"
+request_failed = "{method} mislyktes: {error}"
+send_input = "Kan ikke sende inndata til skrivebordsportalen: {error}"
+set_clipboard = "Kan ikke endre innholdet på vertens utklippstavle: {error}"
+timeout = "Ingen svarte på dialogboksen for skjermdeling på verten"
+view_only = "Skrivebordsportalen på denne verten støtter ikke fjernstyring: Økten er bare for visning"
+watch = "Kan ikke overvåke skrivebordsportalen: {error}"
+
+[protocol]
+malformed = "ugyldig format på skjermmeldingen"
+newer = "skjermmelding fra en nyere protokollversjon"
+
+[session]
+display_gone = "Den delte skjermen er ikke lenger tilgjengelig"
+no_display = "Verten har ingen skjerm å dele"
+unsupported = "Skjermdeling er ikke tilgjengelig på denne verten"
+
+[synthetic]
+display_name = "Syntetisk skjerm"
+
+[windows]
+bad_format = "Windows leverer bildet fra denne skjermen i et format skjermdelingen ikke kan lese"
+capture_failed = "Kan ikke ta opp fra skjermen: {error}"
+clipboard_held = "En annen app har låst utklippstavlen"
+clipboard_write = "Kan ikke skrive til utklippstavlen"
+clipboard_write_error = "Kan ikke skrive til utklippstavlen: {error}"
+input_blocked = "Windows blokkerte inndataene: Et vindu som kjører med administratorrettigheter (eller en UAC-forespørsel eller låseskjermen) har fokus, og Tern kjører ikke med administratorrettigheter"
+input_partial = "Windows godtok {sent} av {total} inndatahendelser (feil {code})"
+list_failed = "Kan ikke liste opp skjermene: {error}"
+no_d3d_device = "Direct3D opprettet ingen enhet"
+no_display = "Ingen skjerm å dele: Ingen skjerm er koblet til dette skrivebordet (en tjeneste eller en frakoblet ekstern økt)"
+start_failed = "Kan ikke starte skjermopptak: {error}"
+stopped_while_starting = "Skjermopptaket stoppet under oppstart"
+too_many_apps = "For mange apper tar opp denne skjermen. Lukk én av dem og del skjermen på nytt"
+unsupported_mode = "Windows kan ikke ta opp denne skjermen i gjeldende modus eller med denne grafikkdriveren: {error}"
+
+[x11]
+clipboard_held = "Et annet program har fortsatt kontroll over utklippstavlen"
+clipboard_unavailable = "X-serveren ga ikke fra seg utklippstavlen"
+connection_failed = "Kan ikke nå X-serveren {target}: {error}"
+connection_lost = "Mistet forbindelsen til X-serveren: {error}"
+display_gone = "Skjermen {id} er ikke lenger tilkoblet"
+display_name = "skjerm"
+eventfd_failed = "Kan ikke opprette en eventfd: {error}"
+no_ids = "X-serveren har ingen ledige ID-er for denne forbindelsen"
+no_screen = "ingen slik skjerm"
+no_server = "Ingen X-server kan nås"
+no_spare_key = "Tastaturoppsettet har ingen ledig tast for å skrive dette tegnet"
+no_xtest = "X-serveren godtar ikke simulerte inndata (mangler XTEST-utvidelsen)"
+pixel_depth = "dybde {depth}, {bpp} biter per piksel"
+pixels_unsupported = "Pikslene på X-skjermen kan ikke deles: {detail}"
+request_refused = "X-serveren avviste en forespørsel: {error}"
+start_failed = "Kan ikke starte skjermopptak: {error}"
+stopped = "Skjermopptaket stoppet"

@@ -210,7 +210,7 @@ pub fn node(tool: &Tool, cx: &Cx<'_>) -> Node<Msg> {
 		_ => generic::generic(tool, cx),
 	};
 	if tool.status == ToolStatus::Error && card.body.is_empty() {
-		let message = error_message(tool).unwrap_or_else(|| format!("{} failed", card.title));
+		let message = error_message(tool).unwrap_or_else(|| stencil_i18n::tr!("view_tools_mod.tool_failed", tool = card.title.as_str()));
 		fail(&mut card, &message);
 	}
 	// Calls nested under a call that isn't an agent card (fast-agent's
@@ -318,7 +318,10 @@ fn finish(card: Card, head: &Head<'_>, cx: &Cx<'_>) -> Node<Msg> {
 	}
 	let note = card
 		.note
-		.or_else(|| (status == ToolStatus::Cancelled).then(|| "cancelled".to_owned()));
+		.or_else(|| {
+			(status == ToolStatus::Cancelled)
+				.then(|| stencil_i18n::tr!("view_tools_mod.cancelled").into_owned())
+		});
 	if let Some(note) = note {
 		n = n.note(note);
 	}
@@ -832,7 +835,7 @@ fn numbered_code(lines: &[NumLine<'_>], lang: Option<&str>) -> Option<Node<Msg>>
 /// (chip: the match count) and its [`numbered_code`].
 fn search_file(path: &str, href: Option<String>, lines: &[NumLine<'_>]) -> Node<Msg> {
 	let count = lines.iter().filter(|l| l.mark).count();
-	let chip = (count > 0).then(|| (count.to_string(), Some(plural(count, "match", "matches"))));
+	let chip = (count > 0).then(|| (count.to_string(), Some(stencil_i18n::tr!("counts.matches", count = count))));
 	let row =
 		file_row(path, FileRow { chip, href, key: Some("file".to_owned()), ..FileRow::default() });
 	let lang = lang_of(Path::new(path));
@@ -886,11 +889,6 @@ fn args_summary(args: &Value, max: usize) -> Option<String> {
 		pairs += 1;
 	}
 	(!out.is_empty()).then_some(out)
-}
-
-/// `1 line`, `3 lines`.
-fn plural(n: usize, one: &str, many: &str) -> String {
-	format!("{n} {}", if n == 1 { one } else { many })
 }
 
 /// omp's `statsText`: a muted `a · b · c` line (role `omp.tool.stats`);

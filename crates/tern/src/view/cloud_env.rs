@@ -25,6 +25,7 @@ use std::{
 
 use flume::{Receiver, Sender, TryRecvError};
 use jiff::Timestamp;
+use stencil_i18n::tr;
 use stencil_kit::{
 	Chip, Dialog, DialogHandle, DialogSize, Empty, EmptyKind, FieldHandle, Segmented,
 	SegmentedHandle, SubmitPolicy, TextArea, TextField, ToastLevel, form,
@@ -252,16 +253,19 @@ impl Problem {
 	/// What the inline error line says.
 	fn message(&self) -> String {
 		match self {
-			Self::Rows(RowsError::Unnamed(_)) => String::from("Name every variable that has a value"),
-			Self::Rows(RowsError::Duplicate { key, .. }) => format!("{key} is set twice"),
+			Self::Rows(RowsError::Unnamed(_)) => tr!("stage.cloud_env.name_every_variable_that_has_a_value").into_owned(),
+			Self::Rows(RowsError::Duplicate { key, .. }) => tr!(
+				"stage.cloud_env.is_set_twice",
+				key = AsRef::<str>::as_ref(&key),
+			),
 			Self::Definition(DefinitionError::EmptySetup) => {
-				String::from("Setup needs at least one command")
+				tr!("stage.cloud_env.setup_needs_at_least_one_command").into_owned()
 			},
 			Self::Definition(DefinitionError::NotesTooLong(_)) => {
-				String::from("Notes are longer than 16 KiB")
+				tr!("stage.cloud_env.notes_are_longer_than_16_kib").into_owned()
 			},
 			Self::Definition(DefinitionError::InvalidDir) => {
-				String::from("The directory must be absolute or start with ~/")
+				tr!("stage.cloud_env.the_directory_must_be_absolute_or_start").into_owned()
 			},
 			Self::Definition(DefinitionError::InvalidEnvKey(key)) => format!(
 				"{key:?} can't name a variable: letters, digits and _, not starting with a digit"
@@ -299,7 +303,11 @@ fn rows_to_map(rows: &[(String, String)]) -> Result<BTreeMap<String, String>, Ro
 /// the limit: UTF-8 bytes, as [`Definition::validate`] counts them.
 fn notes_count(notes: &str) -> (String, bool) {
 	let n = notes.len();
-	(format!("{} / {} bytes", grouped(n), grouped(NOTES_MAX)), n > NOTES_MAX)
+	(tr!(
+		"stage.cloud_env.bytes",
+		grouped_n = grouped(n),
+		grouped_notes_max = grouped(NOTES_MAX),
+	), n > NOTES_MAX)
 }
 
 /// `n` with thousands separators.
@@ -319,9 +327,9 @@ fn grouped(n: usize) -> String {
 /// `Ready · 1a2b3c4 · 3h ago` (no commit part without one) or `Failed`.
 fn chip_text(status: &EnvStatus, commit: Option<&str>, now: Timestamp) -> String {
 	match status {
-		EnvStatus::NotBuilt => String::from("Not built"),
-		EnvStatus::Building => String::from("Building…"),
-		EnvStatus::Failed { .. } => String::from("Failed"),
+		EnvStatus::NotBuilt => tr!("stage.cloud_env.not_built").into_owned(),
+		EnvStatus::Building => tr!("stage.cloud_env.building").into_owned(),
+		EnvStatus::Failed { .. } => tr!("stage.cloud_env.failed").into_owned(),
 		EnvStatus::Ready { built_at } => {
 			let age = match stencil_time::ago(
 				now.as_second(),
@@ -330,12 +338,16 @@ fn chip_text(status: &EnvStatus, commit: Option<&str>, now: Timestamp) -> String
 			)
 			.as_str()
 			{
-				"now" => String::from("just now"),
-				age => format!("{age} ago"),
+				"now" => tr!("stage.cloud_env.just_now").into_owned(),
+				age => tr!("stage.cloud_env.ago", age = AsRef::<str>::as_ref(&age)),
 			};
 			match commit.map(|c| c.get(..7).unwrap_or(c)) {
-				Some(short) => format!("Ready · {short} · {age}"),
-				None => format!("Ready · {age}"),
+				Some(short) => tr!(
+					"stage.cloud_env.ready",
+					short = AsRef::<str>::as_ref(&short),
+					age = AsRef::<str>::as_ref(&age),
+				),
+				None => tr!("stage.cloud_env.ready_2", age = AsRef::<str>::as_ref(&age)),
 			}
 		},
 	}
@@ -378,7 +390,7 @@ pub fn open(app: &mut Tern) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Cloud environments need a local pane in a git repository",
+			&tr!("stage.cloud_env.cloud_environments_need_a_local_pane_in"),
 			"",
 		);
 		return;
@@ -418,7 +430,7 @@ fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Optio
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't open the cloud environment",
+			&tr!("stage.cloud_env.couldn_t_open_the_cloud_environment"),
 			&error.to_string(),
 		);
 		return;
@@ -428,12 +440,12 @@ fn start(app: &mut Tern, root: PathBuf, project: Option<ProjectKey>, seed: Optio
 		.as_ref()
 		.map_or_else(|| crate::session::display_path(&root), ToString::to_string);
 	let panel = app.regions.panel;
-	let handle = Dialog::<Tern>::new("Cloud environment")
+	let handle = Dialog::<Tern>::new(tr!("stage.cloud_env.cloud_environment"))
 		.subtitle(subtitle)
 		.icon(Icon::Box)
 		.size(DialogSize::Lg)
-		.cancel("Close")
-		.primary("Save", save)
+		.cancel(tr!("stage.cloud_env.close"))
+		.primary(tr!("stage.cloud_env.save"), save)
 		.on_close(closed)
 		.open(&mut app.ui, panel);
 	let nodes = mount(&mut app.ui, handle, choice);
@@ -470,10 +482,10 @@ fn mount(ui: &mut Ui<Tern>, handle: DialogHandle, choice: Choice) -> Nodes {
 			</div>
 			<p ref=failure class="ce-fail" hidden/>
 			<p ref=github class="ce-hint warn" hidden>
-				<i:warn/><span>"Install the Stencil GitHub App so the cloud can fetch this repo"</span>
+				<i:warn/><span>{tr!("stage.cloud_env.install_the_stencil_github_app_so_the")}</span>
 			</p>
 			<p ref=stale class="ce-hint" hidden>
-				<i:info/><span>"This snapshot is out of date: it rebuilds after the next Send, or Rebuild now"</span>
+				<i:info/><span>{tr!("stage.cloud_env.this_snapshot_is_out_of_date_it")}</span>
 			</p>
 			<p ref=empty class="ce-hint" hidden/>
 		</div>
@@ -488,7 +500,7 @@ fn mount(ui: &mut Ui<Tern>, handle: DialogHandle, choice: Choice) -> Nodes {
 		.mount_into(ui, head.empty);
 	let chip = Chip::<Tern>::default()
 		.class("ce-chip")
-		.label("Reading…")
+		.label(tr!("stage.cloud_env.reading"))
 		.mount(ui, head.chip_slot);
 	ui.add_class(chip.root, "none");
 	ui.set_attr(chip.root, "role", "status");
@@ -504,7 +516,7 @@ fn mount(ui: &mut Ui<Tern>, handle: DialogHandle, choice: Choice) -> Nodes {
 	Empty::<Tern>::default()
 		.skin(stencil_kit::EmptySkin { root: "ce-loading", ..Default::default() })
 		.kind(EmptyKind::Loading)
-		.body("Reading this project's environment…")
+		.body(tr!("stage.cloud_env.reading_this_project_s_environment"))
 		.mount_into(ui, body.loading);
 	let error = form::error_line(ui, handle.body);
 	let lead = ui
@@ -514,14 +526,14 @@ fn mount(ui: &mut Ui<Tern>, handle: DialogHandle, choice: Choice) -> Nodes {
 		.unwrap_or(handle.foot);
 	let buttons = ui!(ui, lead =>
 		<div class="ce-acts">
-			<button ref=rebuild class="btn sm quiet" aria-label="Rebuild"
-				title="Build the saved environment again from the default branch"
-				on:click={|app: &mut Tern, _| rebuild(app)}><i:refresh/>"Rebuild"</button>
-			<button ref=view_log class="btn sm quiet" aria-label="View log"
-				title="The last build's output"
-				on:click={|app: &mut Tern, _| read_log(app)}><i:list/>"View log"</button>
-			<button ref=agent class="btn sm quiet" aria-label="Set up with agent" hidden
-				on:click={|app: &mut Tern, _| agent(app)}><i:sparkle/><span ref=agent_lbl>"Set up with agent"</span></button>
+			<button ref=rebuild class="btn sm quiet" aria-label={tr!("stage.cloud_env.rebuild")}
+				title={tr!("stage.cloud_env.build_the_saved_environment_again_from_the")}
+				on:click={|app: &mut Tern, _| rebuild(app)}><i:refresh/>{tr!("stage.cloud_env.rebuild")}</button>
+			<button ref=view_log class="btn sm quiet" aria-label={tr!("stage.cloud_env.view_log")}
+				title={tr!("stage.cloud_env.the_last_build_s_output")}
+				on:click={|app: &mut Tern, _| read_log(app)}><i:list/>{tr!("stage.cloud_env.view_log")}</button>
+			<button ref=agent class="btn sm quiet" aria-label={tr!("stage.cloud_env.set_up_with_agent")} hidden
+				on:click={|app: &mut Tern, _| agent(app)}><i:sparkle/><span ref=agent_lbl>{tr!("stage.cloud_env.set_up_with_agent")}</span></button>
 		</div>
 	);
 	Nodes {
@@ -620,7 +632,7 @@ pub fn poll(app: &mut Tern) {
 					open.busy = None;
 					let handle = open.handle;
 					handle.set_busy(&mut app.ui, false);
-					handle.set_error(&mut app.ui, Some("The cloud environment worker stopped"));
+					handle.set_error(&mut app.ui, Some(&tr!("stage.cloud_env.the_cloud_environment_worker_stopped")));
 					sync(app);
 				}
 				return;
@@ -656,7 +668,7 @@ fn apply(app: &mut Tern, reply: Reply) {
 		Reply::Opened(Err(error)) => {
 			tracing::warn!(%error, "cloud environment: cannot read the project's environment");
 			app.ui
-				.set_text(open.nodes.loading, "Couldn't read this project's environment");
+				.set_text(open.nodes.loading, &tr!("stage.cloud_env.couldn_t_read_this_project_s_environment"));
 			handle.set_error(&mut app.ui, Some(&error));
 			return;
 		},
@@ -670,8 +682,8 @@ fn apply(app: &mut Tern, reply: Reply) {
 				Ok(None) => stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Info,
-					"No build log yet",
-					"A build leaves its output here once it runs",
+					&tr!("stage.cloud_env.no_build_log_yet"),
+					&tr!("stage.cloud_env.a_build_leaves_its_output_here_once"),
 				),
 				Err(error) => {
 					tracing::warn!(%error, "cloud environment: cannot read the build log");
@@ -760,20 +772,20 @@ fn build_editor(app: &mut Tern) {
 	ui.remove_attr(form_node, "hidden");
 
 	let rows = form::section(ui, form_node, None);
-	let mut row = form::row(ui, rows, "Directory");
-	row.set_help(ui, Some("Where the checkout lands on the machine: absolute, or ~/ for its home"));
+	let mut row = form::row(ui, rows, &tr!("stage.cloud_env.directory"));
+	row.set_help(ui, Some(&tr!("stage.cloud_env.where_the_checkout_lands_on_the_machine")));
 	let dir = TextField::<Tern>::default()
-		.label("Directory on the machine")
-		.placeholder("~/project")
+		.label(tr!("stage.cloud_env.directory_on_the_machine"))
+		.placeholder(tr!("stage.cloud_env.project"))
 		.value(draft.dir.clone())
 		.on_input(|app: &mut Tern, v: &str| edit(app, |d| v.clone_into(&mut d.dir)))
 		.mount(ui, row.control);
-	let mut size_row = form::row(ui, rows, "Machine size");
+	let mut size_row = form::row(ui, rows, &tr!("stage.cloud_env.machine_size"));
 	let size: SegmentedHandle = Segmented::<Tern>::default()
 		.options(
 			Size::ALL
 				.iter()
-				.map(|s| (s.wire().to_owned(), size_name(*s).to_owned()))
+				.map(|s| (s.wire().to_owned(), size_name(*s).into_owned()))
 				.collect(),
 		)
 		.value(draft.size.wire())
@@ -792,7 +804,7 @@ fn build_editor(app: &mut Tern) {
 			}
 		})
 		.mount(ui, size_row.control);
-	ui.set_attr(size.root, "aria-label", "Machine size");
+	ui.set_attr(size.root, "aria-label", tr!("stage.cloud_env.machine_size"));
 	let segments: Vec<NodeId> = ui
 		.children(size.root)
 		.iter()
@@ -804,13 +816,12 @@ fn build_editor(app: &mut Tern) {
 	}
 	size_row.set_help(ui, Some(draft.size.label()));
 
-	let rows = form::section(ui, form_node, Some("Scripts"));
+	let rows = form::section(ui, form_node, Some(&tr!("stage.cloud_env.scripts")));
 	let setup = area(
 		ui,
 		rows,
-		("Setup", "Setup script"),
-		"Required and idempotent: runs in the directory with bash -euo pipefail, services up; the \
-		 machine it leaves is the snapshot every Send starts from",
+		(&tr!("stage.cloud_env.setup"), &tr!("stage.cloud_env.setup_script")),
+		&tr!("stage.cloud_env.setup_hint"),
 		"npm ci",
 		(draft.setup.as_str(), Text::Setup),
 	);
@@ -818,38 +829,38 @@ fn build_editor(app: &mut Tern) {
 	area(
 		ui,
 		rows,
-		("Maintenance", "Maintenance script"),
-		"A quick incremental step after every Send's checkout, such as installing dependencies",
+		(&tr!("stage.cloud_env.maintenance"), &tr!("stage.cloud_env.maintenance_script")),
+		&tr!("stage.cloud_env.a_quick_incremental_step_after_every_send"),
 		"npm install",
 		(draft.maintenance.as_str(), Text::Maintenance),
 	);
 	area(
 		ui,
 		rows,
-		("Start", "Start script"),
-		"Starts the project's services once the checkout is in place",
+		(&tr!("stage.cloud_env.start"), &tr!("stage.cloud_env.start_script")),
+		&tr!("stage.cloud_env.starts_the_project_s_services_once_the"),
 		"npm run dev",
 		(draft.start.as_str(), Text::Start),
 	);
 
-	let rows = form::section(ui, form_node, Some("Environment"));
-	let mut row = form::stack(ui, rows, "Variables");
-	row.set_help(ui, Some("Not secret: saved with the environment and set on every machine"));
+	let rows = form::section(ui, form_node, Some(&tr!("stage.cloud_env.environment")));
+	let mut row = form::stack(ui, rows, &tr!("stage.cloud_env.variables"));
+	row.set_help(ui, Some(&tr!("stage.cloud_env.not_secret_saved_with_the_environment_and")));
 	let env = ui!(ui, row.control =>
-		<div class="ce-env" role="group" aria-label="Environment variables"/>
+		<div class="ce-env" role="group" aria-label={tr!("stage.cloud_env.environment_variables")}/>
 	)
 	.root;
 	ui!(ui, row.control =>
-		<button class="btn sm quiet ce-add" aria-label="Add variable" title="Add a variable"
-			on:click={|app: &mut Tern, _| add_row(app)}><i:plus/>"Add variable"</button>
+		<button class="btn sm quiet ce-add" aria-label={tr!("stage.cloud_env.add_variable")} title={tr!("stage.cloud_env.add_a_variable")}
+			on:click={|app: &mut Tern, _| add_row(app)}><i:plus/>{tr!("stage.cloud_env.add_variable")}</button>
 	);
 
-	let rows = form::section(ui, form_node, Some("Notes"));
+	let rows = form::section(ui, form_node, Some(&tr!("stage.cloud_env.notes")));
 	let notes = area(
 		ui,
 		rows,
-		("Notes", "Notes"),
-		"What agents on the machine should know: how to test and run the project",
+		(&tr!("stage.cloud_env.notes"), &tr!("stage.cloud_env.notes")),
+		&tr!("stage.cloud_env.notes_hint"),
 		"",
 		(draft.notes.as_str(), Text::Notes),
 	);
@@ -861,11 +872,11 @@ fn build_editor(app: &mut Tern) {
 }
 
 /// A size's name on its segment.
-const fn size_name(size: Size) -> &'static str {
+fn size_name(size: Size) -> std::borrow::Cow<'static, str> {
 	match size {
-		Size::Small => "Small",
-		Size::Default => "Default",
-		Size::Large => "Large",
+		Size::Small => tr!("stage.cloud_env.small"),
+		Size::Default => tr!("stage.cloud_env.default"),
+		Size::Large => tr!("stage.cloud_env.large"),
 	}
 }
 
@@ -922,8 +933,8 @@ fn render_rows(app: &mut Tern, focus: Option<usize>) {
 		let line = ui!(ui, editor.env => <div class="ce-env-row"/>).root;
 		let name = TextField::<Tern>::default()
 			.sm(true)
-			.label(format!("Variable {n} name"))
-			.placeholder("NAME")
+			.label(tr!("stage.cloud_env.variable_name", n = n))
+			.placeholder(tr!("stage.cloud_env.name"))
 			.value(key.clone())
 			.on_input(move |app: &mut Tern, v: &str| {
 				edit(app, |d| {
@@ -936,8 +947,8 @@ fn render_rows(app: &mut Tern, focus: Option<usize>) {
 		ui.add_class(name.root, "ce-key");
 		let val = TextField::<Tern>::default()
 			.sm(true)
-			.label(format!("Variable {n} value"))
-			.placeholder("value")
+			.label(tr!("stage.cloud_env.variable_value", n = n))
+			.placeholder(tr!("stage.cloud_env.value"))
 			.value(value.clone())
 			.on_input(move |app: &mut Tern, v: &str| {
 				edit(app, |d| {
@@ -949,7 +960,10 @@ fn render_rows(app: &mut Tern, focus: Option<usize>) {
 			.mount(ui, line);
 		ui.add_class(val.root, "ce-val");
 		ui!(ui, line =>
-			<button class="icon-btn ce-rm" aria-label={format!("Remove variable {n}")} title="Remove variable"
+			<button class="icon-btn ce-rm" aria-label={tr!(
+				"stage.cloud_env.remove_variable",
+				n = n,
+			)} title={tr!("stage.cloud_env.remove_variable_2")}
 				on:click={move |app: &mut Tern, _| remove_row(app, i)}><i:x/></button>
 		);
 		editor.rows.push((name, val));
@@ -1093,9 +1107,17 @@ fn sync(app: &mut Tern) {
 		ui.set_text(n.chip_lbl, &text);
 		let title = match (status, env.map(|e| e.version)) {
 			(EnvStatus::Ready { built_at }, Some(version)) => {
-				format!("Version {version} · built {}", fmt::date(built_at.as_second()))
+				tr!(
+					"stage.cloud_env.version_built",
+					version = version,
+					date = fmt::date(built_at.as_second()),
+				)
 			},
-			(_, Some(version)) => format!("Version {version} · {text}"),
+			(_, Some(version)) => tr!(
+				"stage.cloud_env.version",
+				version = version,
+				text = AsRef::<str>::as_ref(&text),
+			),
 			(_, None) => text,
 		};
 		ui.set_attr(n.chip, "title", title);
@@ -1130,19 +1152,18 @@ fn sync(app: &mut Tern) {
 	show(ui, n.empty, loaded && env.is_none());
 	let agent = match status {
 		EnvStatus::NotBuilt if loaded => Some((
-			"Set up with agent",
-			"omp works out this project's setup on a fresh machine while you watch; its draft opens \
-			 here",
+			tr!("stage.cloud_env.agent_start"),
+			tr!("stage.cloud_env.agent_start_hint"),
 		)),
 		EnvStatus::Failed { .. } => Some((
-			"Fix with agent",
-			"omp fixes setup on a fresh machine from the failed build's log; its draft opens here",
+			tr!("stage.cloud_env.agent_fix"),
+			tr!("stage.cloud_env.agent_fix_hint"),
 		)),
 		_ => None,
 	};
 	show(ui, n.agent, agent.is_some());
 	if let Some((label, title)) = agent {
-		ui.set_text(n.agent_lbl, label);
+		ui.set_text(n.agent_lbl, &label);
 		ui.set_attr(n.agent, "aria-label", label);
 		ui.set_attr(n.agent, "title", title);
 	}
@@ -1233,11 +1254,11 @@ fn show_log(app: &mut Tern, text: String) {
 	}
 	let subtitle = open.project.as_ref().map_or_default(ToString::to_string);
 	let panel = app.regions.panel;
-	let handle = Dialog::<Tern>::new("Build log")
+	let handle = Dialog::<Tern>::new(tr!("stage.cloud_env.build_log"))
 		.subtitle(subtitle)
 		.icon(Icon::List)
 		.size(DialogSize::Lg)
-		.cancel("Close")
+		.cancel(tr!("stage.cloud_env.close"))
 		.on_close(|app: &mut Tern| {
 			if let Some(open) = &mut app.desktop.cloud_env.open {
 				open.log = None;
@@ -1247,7 +1268,7 @@ fn show_log(app: &mut Tern, text: String) {
 	let ui = &mut app.ui;
 	ui.add_class(handle.card, "ce-logd");
 	let pre = ui!(ui, handle.body =>
-		<pre class="ce-log mono" role="log" tabindex="0" aria-label="Build log">{text}</pre>
+		<pre class="ce-log mono" role="log" tabindex="0" aria-label={tr!("stage.cloud_env.build_log")}>{text}</pre>
 	)
 	.root;
 	ui.focus(pre);

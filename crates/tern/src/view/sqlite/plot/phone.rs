@@ -19,6 +19,7 @@
 //! a fiftieth of it, with a rigid tap at either limit; the Reset zoom chip is
 //! its twin.
 
+use stencil_i18n::tr;
 use stencil_db::sqlite::project::{LineStyle, PointShape};
 use stencil_kit::MenuItem;
 use stencil_tern_icons::Icon;
@@ -94,22 +95,22 @@ pub struct Phone {
 pub fn mount(ui: &mut Ui<Tern>, root: NodeId, id: u64) -> Phone {
 	let r = ui!(ui, root =>
 		<div class="sqq-pl">
-			<div ref=chips class="sqq-pl-chips" role="toolbar" aria-label="Axes and series"/>
-			<div ref=side class="sqq-pl-side" role="img" aria-label="Plot"
+			<div ref=chips class="sqq-pl-chips" role="toolbar" aria-label={tr!("sqlite.plot_phone.axes_and_series")}/>
+			<div ref=side class="sqq-pl-side" role="img" aria-label={tr!("sqlite.plot_phone.plot")}
 				on:pointerdown={move |app: &mut Tern, ev| hold(app, id, ev)}
 				on:pointermove={move |app: &mut Tern, ev| slide(app, id, ev)}
 				on:pointerup={move |app: &mut Tern, _| release(app, id)}
 				on:pointercancel={move |app: &mut Tern, _| release(app, id)}/>
 			<div ref=slot class="sqq-pl-slot"/>
 			<div ref=readout class="sqq-pl-rd" role="status" hidden=""/>
-			<div ref=seg class="sqq-seg" role="radiogroup" aria-label="Chart type"/>
+			<div ref=seg class="sqq-seg" role="radiogroup" aria-label={tr!("sqlite.plot_phone.chart_type")}/>
 		</div>
 	);
 	ui.on(r.slot, EventKind::Magnify, move |app: &mut Tern, ev| pinch(app, id, ev));
 	let head = phone_query::head(ui, r.root, "Plot", "");
 	let first = ui.children(r.root).first().copied();
 	ui.insert_before(r.root, head.root, first);
-	phone_query::head_button(ui, head, Icon::More, "Plot options", move |app, ev| {
+	phone_query::head_button(ui, head, Icon::More, &tr!("sqlite.plot_phone.plot_options"), move |app, ev| {
 		super::options_menu(app, id, ev);
 	});
 	let pill = block_pill::mount(ui, r.root);
@@ -155,8 +156,8 @@ pub fn sync(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	plot.phone.shown = Some(key);
 	let (loaded, total) = plot.loaded;
 	let rows = match total {
-		Some(t) if t > loaded => format!("{loaded} of {t} rows"),
-		_ => format!("{loaded} row{}", if loaded == 1 { "" } else { "s" }),
+		Some(t) if t > loaded => tr!("sqlite.plot_phone.loaded_of_t_rows", loaded = stencil_i18n::Arg::display(&(loaded)), t = stencil_i18n::Arg::display(&(t))),
+		_ => tr!("sqlite.plot_phone.loaded_row_value", loaded = stencil_i18n::Arg::display(&(loaded)), value = stencil_i18n::Arg::display(&(if loaded == 1 { "" } else { "s" }))),
 	};
 	ui.set_text(plot.phone.head.sub, &rows);
 	ui.toggle_class(plot.phone.root, "sideways", bars);
@@ -187,18 +188,18 @@ pub fn sync(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 	let partial = total.is_some_and(|t| t > loaded);
 	let drawn = plot.data.is_some();
 	block_pill::set(ui, plot.phone.pill, vec![
-		Act::new("Load all")
+		Act::new(tr!("sqlite.plot_phone.load_all"))
 			.icon(Icon::Download)
 			.key("load-all")
 			.off(!partial)
 			.on_click(move |app| super::load_all(app, id)),
-		Act::new("Copy")
+		Act::new(tr!("sqlite.plot_phone.copy"))
 			.icon(Icon::Copy)
 			.bare()
 			.key("copy")
 			.off(!drawn)
 			.on_click(move |app| super::copy_image(app, id)),
-		Act::new("Save")
+		Act::new(tr!("sqlite.plot_phone.save"))
 			.icon(Icon::Save)
 			.key("save")
 			.off(!drawn)
@@ -219,7 +220,7 @@ fn chips(ui: &mut Ui<Tern>, plot: &PlotView, id: u64) {
 	};
 	let xb = ui!(ui, c =>
 		<button class="sqq-pchip x tp-press" type="button" data-key="x" aria-haspopup="menu"
-			aria-label={format!("X axis: {x_label}")}>
+			aria-label={tr!("sqlite.plot_phone.x_axis_x_label", x_label = stencil_i18n::Arg::display(&(x_label)))}>
 			<span class="sqq-pchip-k">"X"</span><span>{x_label}</span><i:chev/>
 		</button>
 	)
@@ -276,9 +277,9 @@ fn chips(ui: &mut Ui<Tern>, plot: &PlotView, id: u64) {
 			let n1 = name.clone();
 			let n2 = name.clone();
 			let to = if axis == YAxis::Y2 {
-				"Move to Y1"
+				tr!("sqlite.plot_phone.move_to_y1")
 			} else {
-				"Move to Y2"
+				tr!("sqlite.plot_phone.move_to_y2")
 			};
 			let other = if axis == YAxis::Y2 {
 				YAxis::Y1
@@ -297,7 +298,7 @@ fn chips(ui: &mut Ui<Tern>, plot: &PlotView, id: u64) {
 	if plot.zoom != Zoom::default() {
 		ui!(ui, c =>
 			<button class="sqq-pchip tp-press" type="button" data-key="reset-zoom"
-				on:click={move |app: &mut Tern, _| super::reset_view(app, id)}><i:fit/>"Reset zoom"</button>
+				on:click={move |app: &mut Tern, _| super::reset_view(app, id)}><i:fit/>{tr!("sqlite.plot_phone.reset_zoom")}</button>
 		);
 	}
 }
@@ -326,7 +327,7 @@ fn x_menu(app: &mut Tern, id: u64, ev: &Event) {
 			let name = c.name.clone();
 			MenuItem::new(c.name.clone())
 				.checked(c.name == plot.settings.x_axis)
-				.sub(c.ty.label())
+				.sub(c.ty.display_label())
 				.on_click(move |app: &mut Tern| {
 					touch::haptic(app, Haptic::Selection);
 					if app
@@ -404,7 +405,7 @@ fn sideways(ui: &mut Ui<Tern>, plot: &PlotView) {
 		return;
 	};
 	if data.series.is_empty() {
-		ui!(ui, side => <p class="sqq-help">"Choose a series to plot."</p>);
+		ui!(ui, side => <p class="sqq-help">{tr!("sqlite.plot_phone.choose_a_series_to_plot")}</p>);
 		return;
 	}
 	let kind = if plot.settings.stacked_bars && plot.phone.kind == Kind::Bars {
@@ -484,7 +485,7 @@ fn sideways(ui: &mut Ui<Tern>, plot: &PlotView) {
 		Some(r) => {
 			ui.remove_attr(rd, "hidden");
 			let model = plot.rows.get(r).copied().unwrap_or(r) + 1;
-			ui!(ui, rd => <div class="sqq-pl-rt"><b>{data.labels[r].clone()}</b><span>{format!(" · row {model}")}</span></div>);
+			ui!(ui, rd => <div class="sqq-pl-rt"><b>{data.labels[r].clone()}</b><span>{tr!("sqlite.plot_phone.row_model", model = stencil_i18n::Arg::display(&(model)))}</span></div>);
 			let line = data
 				.series
 				.iter()

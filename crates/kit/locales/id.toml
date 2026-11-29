@@ -1,0 +1,182 @@
+[action]
+cancel = "Batal"
+close = "Tutup"
+
+[avatar]
+account = "Akun"
+
+[breadcrumbs]
+label = "Jejak navigasi"
+options_for = "Opsi untuk {item}"
+overflow = "Jejak navigasi lainnya"
+
+[browser]
+address = "Alamat"
+address_prompt = "Cari atau masukkan alamat"
+blank_help = "Ketik alamat atau kata kunci di atas"
+loading = "Memuat…"
+loads_from = "Dimuat dari {via}"
+new_page = "Halaman baru"
+open_default = "Buka di browser bawaan"
+open_external = "Buka di browser bawaan"
+predictions = "Saran pencarian"
+reload = "Muat ulang"
+reloading = "{error} Memuat ulang…"
+security_key = "Halaman ini meminta kunci keamanan atau passkey, tetapi keduanya tidak dapat digunakan di sini."
+stop = "Hentikan"
+toolbar = "Peramban"
+website_data = "Data situs web: {label}"
+
+[caret]
+bar = "Garis tegak"
+blaze = "Kobaran"
+block = "Blok"
+boom = "Ledakan"
+box_boom = "Ledakan kotak"
+box_ripple = "Riak kotak"
+comet = "Komet"
+echo = "Gema"
+off = "Nonaktif"
+ripple = "Riak"
+soft = "Lembut"
+sparks = "Percikan"
+underline = "Garis bawah"
+warp = "Distorsi"
+
+[cell]
+expected = "px (2, -1) atau persentase (\"20%\")"
+invalid = "Masukkan bilangan bulat dalam px (2, -1) atau persentase (20%)"
+
+[color]
+colors = "Warna"
+custom = "Warna kustom"
+custom_help = "Warna kustom  {horizontal} rona · {vertical} gelap-terang"
+hex = "Warna heksadesimal"
+none = "Tidak ada"
+picker = "Warna"
+recent = "Baru digunakan"
+recent_colors = "Warna yang baru digunakan"
+swatches = "Contoh warna"
+
+[completion]
+more = "{count} lainnya · ketik untuk mempersempit hasil"
+
+[drag]
+canceled = "Penyeretan dibatalkan"
+complete = "Berhasil dilepas"
+
+[field]
+clear = "Kosongkan"
+decrease = "Kurangi"
+filter = "Saring"
+increase = "Tambah"
+
+[form]
+required = "Wajib diisi"
+
+[grid]
+cell_value = "Nilai sel"
+select_all = "Pilih semua"
+
+[json_tree]
+array = "Array({count})"
+copy_path = "Salin jalur"
+copy_value = "Salin nilai"
+show_more = "Tampilkan {count} lagi (tersisa {left})"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Kembali"
+forward = "Maju"
+
+[pager]
+first = "Halaman pertama"
+last = "Halaman terakhir"
+next = "Halaman berikutnya"
+numbered = "{label} {number}"
+page = "Halaman"
+previous = "Halaman sebelumnya"
+range = "{first, number} – {last, number} dari {total, number}"
+
+[palette]
+name = "Palet perintah"
+
+[prefs]
+add_shortcut = "Tambahkan pintasan"
+add_shortcut_for = "Tambahkan pintasan untuk {label}"
+back_to = "Kembali ke {title}"
+changed = "Berbeda dari setelan bawaan"
+changed_count = "{count} setelan berbeda dari bawaan"
+changed_default = "Berbeda dari bawaan: {default}"
+close = "Tutup {title}"
+decrease = "Kurangi {label}"
+disabled_page = "{title} · {reason}"
+done = "Selesai"
+eyebrow = "{index} · {title}"
+hidden = "Tersembunyi"
+increase = "Tambah {label}"
+label_value = "{label}: {value}"
+open_section = "Buka {page} di bagian {section}"
+pages = "Halaman"
+remove_shortcut = "Hapus {name}"
+remove_shortcut_from = "Hapus {name} dari {label}"
+reorder = "Seret untuk mengubah urutan"
+reset = "Atur ulang"
+reset_default = "Kembalikan ke bawaan"
+search = "Cari setelan"
+search_count = "Pencarian · {count} {count, plural, other {setelan}}"
+search_hint = "Coba kata yang lebih pendek atau nama halaman."
+search_matches = "Setelan yang cocok dengan “{query}”"
+search_none = "Tidak ada setelan yang cocok dengan “{query}”"
+shortcut_prompt = "Tekan kombinasi tombol pintasan"
+shortcuts_changed = "Berbeda dari bawaan"
+shortcuts_restore = "Pulihkan pintasan bawaan"
+shortcuts_restore_for = "Pulihkan pintasan bawaan untuk {label}"
+suggestions = "Saran"
+suggestions_for = "Saran untuk {label}"
+type_value = "Ketik {label}"
+
+[search]
+label = "Cari"
+no_matches = "Tidak ada hasil yang cocok"
+prompt = "Cari…"
+
+[select]
+no_options = "Tidak ada pilihan"
+prompt = "Pilih…"
+show_suggestions = "Tampilkan saran"
+
+[slider]
+labeled_maximum = "{label}, maksimum"
+labeled_minimum = "{label}, minimum"
+maximum = "Maksimum"
+milliseconds = "{value} ms"
+minimum = "Minimum"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  Klik dua kali untuk mengatur ulang"
+resize = "Ubah ukuran"
+
+[status]
+done = "Selesai"
+idle = "Tidak aktif"
+live = "Aktif"
+status = "Status"
+
+[tabs]
+close = "Tutup {tab}"
+
+[tree]
+collapse = "Ciutkan"
+expand = "Bentangkan"

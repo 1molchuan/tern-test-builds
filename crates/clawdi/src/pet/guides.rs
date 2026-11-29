@@ -15,18 +15,19 @@ use super::Pet;
 /// The Accessibility guide alert (Swift's text and buttons).
 #[cfg(target_os = "macos")]
 fn accessibility_guide() -> stencil_system::MessageBox {
-	let buttons = ["Open Accessibility", "Open Input Monitoring", "Later"];
+	use stencil_i18n::tr;
+	let buttons = [
+		tr!("permissions.open_accessibility"),
+		tr!("permissions.open_input_monitoring"),
+		tr!("permissions.later"),
+	];
+	let cancel = Some(buttons.len() - 1);
 	stencil_system::MessageBox {
-		message: "Clawdi needs Accessibility permission".to_owned(),
-		detail: Some(
-			"Grant Tern Accessibility permission so Clawdi can react to typing and scrolling \
-			 anywhere. If typing still does not register after Accessibility is enabled, also allow \
-			 Tern under Input Monitoring."
-				.to_owned(),
-		),
-		buttons: buttons.map(str::to_owned).into(),
+		message: tr!("permissions.title").into_owned(),
+		detail: Some(tr!("permissions.detail").into_owned()),
+		buttons: buttons.map(std::borrow::Cow::into_owned).into(),
 		default: 0,
-		cancel: Some(buttons.len() - 1),
+		cancel,
 		..stencil_system::MessageBox::default()
 	}
 }

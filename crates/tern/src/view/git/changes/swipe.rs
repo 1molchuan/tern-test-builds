@@ -13,6 +13,7 @@
 //! engine pans the list then and the row only sees a cancel; a sideways
 //! move stays the row's.
 
+use stencil_i18n::tr;
 use stencil_git::ops::Op;
 use stencil_math::Vec2;
 use stencil_tern_icons::Icon;
@@ -189,11 +190,11 @@ fn layer(app: &mut Tern, s: &mut Swipe) {
 	let ui = &mut app.ui;
 	let l = if lead {
 		let label = if s.staged {
-			"Unstage"
+			tr!("git.changes_swipe.unstage")
 		} else if s.conflict {
-			"Resolved"
+			tr!("git.changes_swipe.resolved")
 		} else {
-			"Stage"
+			tr!("git.changes_swipe.stage")
 		};
 		ui!(ui, slot => <div class="kp-swl" aria-hidden="true"><span class="kp-swa ok">{label}</span></div>).root
 	} else {
@@ -202,7 +203,7 @@ fn layer(app: &mut Tern, s: &mut Swipe) {
 				<button class="kp-swa more" tabindex="-1" on:click={move |app: &mut Tern, ev| {
 					ev.stop();
 					stash(app, sheet, &path);
-				}}><i:stash/>"Stash"</button>
+				}}><i:stash/>{tr!("git.changes_swipe.stash")}</button>
 			</div>
 		);
 		if !s.staged {
@@ -211,7 +212,7 @@ fn layer(app: &mut Tern, s: &mut Swipe) {
 				<button class="kp-swa bad" tabindex="-1" on:click={move |app: &mut Tern, ev| {
 					ev.stop();
 					discard(app, sheet, &path);
-				}}><i:trash/>"Discard"</button>
+				}}><i:trash/>{tr!("git.changes_swipe.discard")}</button>
 			);
 		}
 		r.root

@@ -1020,9 +1020,10 @@ fn html_cell(out: &mut String, cell: &Cell) {
 	match cell.kind {
 		CellKind::Code => {
 			if !removes_source(cell) {
-				out.push_str("<div class=\"prompt\">In&nbsp;[");
-				prompt_count(out, cell.execution_count);
-				out.push_str("]:</div><pre class=\"source\"><code>");
+				out.push_str("<div class=\"prompt\">");
+				let count = prompt_count(cell.execution_count);
+				push_prompt(out, &stencil_i18n::tr!("export.input_prompt", count = count));
+				out.push_str("</div><pre class=\"source\"><code>");
 				escape(out, &cell.source);
 				out.push_str("</code></pre>\n");
 			}
@@ -1055,12 +1056,17 @@ fn html_cell(out: &mut String, cell: &Cell) {
 }
 
 /// An execution count inside a prompt (a blank when there is none).
-fn prompt_count(out: &mut String, count: Option<u32>) {
-	match count {
-		Some(count) => {
-			let _ = write!(out, "{count}");
-		},
-		None => out.push_str("&nbsp;"),
+fn prompt_count(count: Option<u32>) -> stencil_i18n::Arg<'static> {
+	count.map_or_else(|| "\u{a0}".into(), Into::into)
+}
+
+/// Escape a translated prompt, keeping nbconvert's nonbreaking spaces.
+fn push_prompt(out: &mut String, prompt: &str) {
+	for (i, part) in prompt.split('\u{a0}').enumerate() {
+		if i != 0 {
+			out.push_str("&nbsp;");
+		}
+		escape(out, part);
 	}
 }
 
@@ -1096,9 +1102,8 @@ fn markdown_html(
 fn html_output(out: &mut String, output: &Output) {
 	out.push_str("<div class=\"prompt\">");
 	if let Output::ExecuteResult { count, .. } = output {
-		out.push_str("Out[");
-		prompt_count(out, *count);
-		out.push_str("]:");
+		let count = prompt_count(*count);
+		push_prompt(out, &stencil_i18n::tr!("export.output_prompt", count = count));
 	}
 	out.push_str("</div><div class=\"output\">");
 	match output {

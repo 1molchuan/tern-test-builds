@@ -1,0 +1,17 @@
+[change]
+base_len = "পরিবর্তন সেট {expected} বাইট প্রত্যাশা করে, টেক্সটে {actual} আছে"
+char_boundary = "অফসেট {at} কোনো অক্ষর সীমানা নয়"
+out_of_bounds = "এডিট {range} শেষের পরে ({base_len} বাইট)"
+unordered = "এডিট {range} ক্রমবহির্ভূত অথবা ওভারল্যাপ করে"
+
+[encoding]
+mixed = "মিশ্র"
+restart = "{assumed} নয়: {fallback} হিসেবে আবার ডিকোড করুন"
+
+[ot]
+base_len = "পরিবর্তন {actual} বাইট প্রত্যাশা করে, টেক্সটে {expected} ছিল"
+future = "বেস {base} সংস্করণ {version}-এর চেয়ে এগিয়ে আছে"
+stale = "বেস {base} {oldest}-এর চেয়ে পুরোনো"
+
+[search]
+multiline = "প্যাটার্নগুলো এক লাইনের মধ্যে মেলে"

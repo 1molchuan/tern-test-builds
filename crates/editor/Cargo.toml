@@ -23,6 +23,7 @@ stencil-icons.workspace = true
 stencil-image.workspace = true
 stencil-diagram-view.workspace = true
 stencil-highlight.workspace = true
+stencil-i18n.workspace = true
 stencil-kit.workspace = true
 stencil-math.workspace = true
 stencil-markdown-view.workspace = true
@@ -30,7 +31,7 @@ stencil-markdown = { workspace = true, features = ["editor"] }
 stencil-mesh.workspace = true
 stencil-model.workspace = true
 # `Keymap`: the host's keyboard conventions (shortcut labels, ⌃-click, drop
-# copy) and the file manager's name (`REVEAL`); `path::file_url` for the
+# copy) and the file manager's label (`reveal_label`); `path::file_url` for the
 # external view's page.
 stencil-platform.workspace = true
 stencil-os.workspace = true

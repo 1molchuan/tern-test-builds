@@ -60,9 +60,16 @@ fn sample(tool: &Path, job: &Job) -> Result<(), Error> {
 		.spawn()
 		.map_err(|err| match err.kind() {
 			std::io::ErrorKind::NotFound => {
-				Error::Missing(format!("{} is missing; it comes with macOS.", tool.display()))
+				Error::Missing(stencil_i18n::tr!(
+					"cli.profiling_mac.is_missing_it_comes_with_macos",
+					value_1 = stencil_i18n::Arg::display(&(tool.display())),
+				))
 			},
-			_ => Error::Failed(format!("Cannot start {}: {err}", tool.display())),
+			_ => Error::Failed(stencil_i18n::tr!(
+				"cli.profiling_mac.cannot_start",
+				value_1 = stencil_i18n::Arg::display(&(tool.display())),
+				err = stencil_i18n::Arg::display(&err),
+			)),
 		})?;
 	let (progress, said) = watch(child.stderr.take());
 	let spawned = Instant::now();
@@ -102,7 +109,7 @@ fn sample(tool: &Path, job: &Job) -> Result<(), Error> {
 		return Err(failure(&stderr, status.code()));
 	}
 	if !job.out.exists() {
-		return Err(Error::Failed(String::from("sample wrote no report.")));
+		return Err(Error::Failed(stencil_i18n::tr!("cli.profiling_mac.sample_wrote_no_report").into_owned()));
 	}
 	Ok(())
 }
@@ -164,9 +171,9 @@ fn failure(stderr: &str, code: Option<i32>) -> Error {
 		return Error::Denied(message.to_owned());
 	}
 	if message.is_empty() {
-		return Error::Failed(format!(
-			"sample exited with status {}.",
-			code.map_or_else(|| String::from("unknown"), |c| c.to_string())
+		return Error::Failed(stencil_i18n::tr!(
+			"cli.profiling_mac.sample_exited_with_status",
+			value_1 = stencil_i18n::Arg::display(&(code.map_or_else(|| String::from("unknown"), |c| c.to_string()))),
 		));
 	}
 	Error::Failed(message.to_owned())

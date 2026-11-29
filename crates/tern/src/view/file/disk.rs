@@ -149,7 +149,7 @@ pub(super) fn use_disk(app: &mut Tern, id: u64) {
 	let Some(mine) = mine else {
 		return;
 	};
-	phone_sheet::undo_toast(app, "Using the disk version", move |app| {
+	phone_sheet::undo_toast(app, &stencil_i18n::tr!("files_carly.file_disk.using_the_disk_version"), move |app| {
 		let Some(len) = app
 			.files
 			.doc_of_block(id)
@@ -195,24 +195,24 @@ pub(super) fn staged(app: &mut Tern, id: u64) {
 		touch::haptic(app, Haptic::Error);
 		app.session.out.toast(Toast {
 			level: ToastLevel::Error,
-			text:  format!("Couldn't stage {name}"),
+			text:  stencil_i18n::tr!("files_carly.file_disk.couldn_t_stage_name", name = stencil_i18n::Arg::display(&name)),
 			sub:   why,
 			pane:  Some(id),
 		});
 	};
 	if !crate::session::hosts::on_this_machine(file.host) {
-		fail(app, String::from("Stage it from Changes on its host"));
+		fail(app, stencil_i18n::tr!("files_carly.file_disk.stage_it_from_changes_on_its_host").into_owned());
 		return;
 	}
 	let Some(root) = crate::gitinfo::root_of(&file.path) else {
-		fail(app, String::from("It isn't in a git repository"));
+		fail(app, stencil_i18n::tr!("files_carly.file_disk.it_isn_t_in_a_git_repository").into_owned());
 		return;
 	};
 	// Spelled as the repositories resolve roots (symlinks followed).
 	let root = dunce::canonicalize(&root).unwrap_or(root);
 	let path = dunce::canonicalize(&file.path).unwrap_or_else(|_| file.path.clone());
 	let Ok(rel) = path.strip_prefix(&root) else {
-		fail(app, String::from("It isn't in its repository's worktree"));
+		fail(app, stencil_i18n::tr!("files_carly.file_disk.it_isn_t_in_its_repository_s_worktree").into_owned());
 		return;
 	};
 	let rel = rel.to_string_lossy().replace('\\', "/");
@@ -220,7 +220,7 @@ pub(super) fn staged(app: &mut Tern, id: u64) {
 	let root = match app.session.repos.open(&place) {
 		Opening::Open(root) => root,
 		Opening::Finding => {
-			fail(app, String::from("Its repository is still being opened; try again"));
+			fail(app, stencil_i18n::tr!("files_carly.file_disk.its_repository_is_still_being_opened_try_again").into_owned());
 			return;
 		},
 		Opening::Failed(why) => {
@@ -238,7 +238,7 @@ pub(super) fn staged(app: &mut Tern, id: u64) {
 	touch::haptic(app, Haptic::Success);
 	app.session.out.toast(Toast {
 		level: ToastLevel::Success,
-		text:  format!("{name} resolved · staged"),
+		text:  stencil_i18n::tr!("files_carly.file_disk.name_resolved_staged", name = stencil_i18n::Arg::display(&name)),
 		sub:   String::new(),
 		pane:  None,
 	});
@@ -257,16 +257,16 @@ pub fn subtitle(app: &Tern, id: u64) -> Option<String> {
 		return Some(summary);
 	}
 	if view.disk_card_shown() {
-		return Some(String::from("⚠ Changed on disk"));
+		return Some(stencil_i18n::tr!("files_carly.file_disk.changed_on_disk").into_owned());
 	}
 	let (left, resolved) = view.conflicts()?;
 	let left = match left {
 		0 => String::from("✓ no conflicts left"),
 		1 => String::from("! 1 conflict"),
-		n => format!("! {n} conflicts"),
+		n => stencil_i18n::tr!("files_carly.file_disk.n_conflicts", n = n),
 	};
 	Some(if resolved > 0 {
-		format!("{left} · {resolved} resolved")
+		stencil_i18n::tr!("files_carly.file_disk.left_resolved_resolved", left = stencil_i18n::Arg::display(&left), resolved = resolved)
 	} else {
 		left
 	})

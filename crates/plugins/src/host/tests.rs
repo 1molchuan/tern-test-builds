@@ -1112,6 +1112,75 @@ end)
 	assert_eq!(rt.widgets(), [], "the new version offers none");
 }
 
+#[test]
+fn locale_changes_reach_workers_and_rerender_widgets_and_blocks() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	plugin(
+		&plugins,
+		"greeting",
+		"locales = 'translations'\ndefault_locale = 'ar'\n[[blocks]]\nid = 'hello'\n\
+		 title = 'Hello'\n[l10n.ar.blocks.hello]\ntitle = 'مرحبا'\n",
+		r#"local tern = require("tern")
+local i18n = tern.i18n
+local changed = "startup"
+assert(i18n.t("fallback") == "default")
+tern.on("locale", function(ev)
+	assert(i18n.locale() == ev.locale and i18n.dir() == ev.dir)
+	changed = ev.prev .. ">" .. ev.locale .. ":" .. ev.dir
+end)
+tern.chrome.widget("greeting", {
+	name = "Greeting",
+	render = function()
+		return { text = i18n.locale() .. " " .. changed }
+	end,
+})
+tern.block.define("hello", {
+	init = function() return {} end,
+	view = function()
+		return { main = tern.ui.text({ tern.ui.span(i18n.t("greeting")) }) }
+	end,
+})
+"#,
+	);
+	let locales = plugins.join("greeting/translations");
+	fs::create_dir(&locales).unwrap();
+	fs::write(locales.join("en.toml"), "greeting = 'Hello'").unwrap();
+	fs::write(locales.join("ar.toml"), "greeting = 'مرحبا بالعالم'\nfallback = 'default'").unwrap();
+	let mut rt = stencil_i18n::with_locale(Locale::EN, || runtime(&plugins, &tmp.path().join("data")));
+	ready(&rt, "greeting");
+	let launch = BlockLaunch { kind: "greeting.hello".into(), ..BlockLaunch::default() };
+	let _link = rt.start_block(9, &launch, 80, 24).unwrap();
+	let text = || {
+		rt.widgets().into_iter().next().and_then(|w| w.view).map(|v| v.text)
+	};
+	let initial = collect(&rt, Duration::from_secs(2), |outs| {
+		text().as_deref() == Some("en startup") && bytes(outs, 9).contains("tsp;f;")
+	});
+	let started = bytes(&initial, 9);
+	assert!(started.contains("\"t\":\"Hello\""), "{started:?}; {:?}", toasts(&initial));
+	assert_eq!(text().as_deref(), Some("en startup"));
+
+	let ar = Locale::parse("ar").unwrap();
+	rt.set_locale(ar);
+	let outs = collect(&rt, Duration::from_secs(2), |outs| {
+		text().as_deref() == Some("ar en>ar:rtl") && bytes(outs, 9).contains("tsp;f;")
+	});
+	let rendered = bytes(&outs, 9);
+	assert!(rendered.contains("\"t\":\"مرحبا بالعالم\""), "{rendered:?}");
+	assert!(rendered.contains("\x1b]2;مرحبا\x1b\\"), "{rendered:?}");
+	assert!(outs.contains(&Out::Widgets));
+	assert_eq!(text().as_deref(), Some("ar en>ar:rtl"));
+
+	rt.reload_one("greeting", Switches::default());
+	let outs = collect(&rt, Duration::from_secs(2), |outs| outs.contains(&Out::Widgets));
+	assert!(outs.contains(&Out::Widgets), "{outs:?}");
+	assert_eq!(
+		rt.widgets()[0].view.as_ref().map(|view| view.text.as_str()),
+		Some("ar startup"),
+	);
+}
+
 /// A click on a button of a host widget's card reaches the plugin's
 /// `widget_action` hooks with the widget's, the row's and the button's ids
 /// and the clicking window's key; the card's rows cross to the owner.

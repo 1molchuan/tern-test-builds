@@ -681,7 +681,7 @@ impl Dest {
 	pub fn path(&self) -> Result<&std::path::Path, String> {
 		match self {
 			Self::File(path) => Ok(path),
-			Self::Window(_) => Err(String::from("The export's destination isn't on this host.")),
+			Self::Window(_) => Err(stencil_i18n::tr!("export.unstaged").into_owned()),
 		}
 	}
 }

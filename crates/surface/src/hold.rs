@@ -32,6 +32,7 @@
 //! `(button.sf-hold-row > i.ico + span.sf-hold-label + span.sf-hold-value)…`
 //! `+ div.sf-hold-foot | div.sf-hold-text)`.
 
+use stencil_i18n::tr;
 use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
@@ -242,10 +243,10 @@ fn menu<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, press: &Press) -> Option<Menu>
 			&& let Some(CodeAt { lang, code, run }) = code_at(cx.ui, press.el, m.el)
 		{
 			let rows = vec![
-				row(Icon::Copy, "Copy code", None, Choice::Copy(code.clone())),
+				row(Icon::Copy, &tr!("hold.copy_code"), None, Choice::Copy(code.clone())),
 				row(
 					Icon::Open,
-					"Open full screen",
+					&tr!("hold.open_full_screen"),
 					None,
 					Choice::Page(Content::Code {
 						title: String::new(),
@@ -495,17 +496,19 @@ fn turn<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, node: &Node, user: bool) -> Me
 				return false;
 			}
 			let label = match act {
-				"copy-message" => "Copy message",
-				"copy-answer" => "Copy reply",
-				"rewind" => "Rewind…",
-				_ => p.str("aria").or_else(|| p.str("title")).unwrap_or(act),
+				"copy-message" => tr!("hold.copy_message"),
+				"copy-answer" => tr!("hold.copy_reply"),
+				"rewind" => tr!("hold.rewind"),
+				_ => {
+					std::borrow::Cow::Borrowed(p.str("aria").or_else(|| p.str("title")).unwrap_or(act))
+				},
 			};
 			let icon = match act {
 				"rewind" => Icon::Rewind,
 				_ if act.starts_with("copy") => Icon::Copy,
 				_ => Icon::ChevR,
 			};
-			rows.push(row(icon, label, None, Choice::Act {
+			rows.push(row(icon, &label, None, Choice::Act {
 				id:  n.id().to_owned(),
 				act: act.to_owned(),
 			}));
@@ -518,8 +521,8 @@ fn turn<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, node: &Node, user: bool) -> Me
 		// Into the toolbars too: their icons are the rows (above).
 		true
 	});
-	rows.push(row(Icon::AlignJustify, "Select text…", None, Choice::Select));
-	let mut head = format!("Turn {n} of {of}");
+	rows.push(row(Icon::AlignJustify, &tr!("hold.select_text"), None, Choice::Select));
+	let mut head = tr!("hold.turn_of", turn = n, total = of);
 	if let Some(time) = time {
 		head.push_str(" · ");
 		head.push_str(time.trim());
@@ -593,10 +596,10 @@ fn tool<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, node: &Node) -> Menu {
 	});
 	let mut rows = Vec::new();
 	if let Some(cmd) = &command {
-		rows.push(row(Icon::Copy, "Copy command", None, Choice::Copy(cmd.clone())));
+		rows.push(row(Icon::Copy, &tr!("hold.copy_command"), None, Choice::Copy(cmd.clone())));
 	}
 	if let Some(out) = &output {
-		rows.push(row(Icon::Copy, "Copy output", None, Choice::Copy(out.clone())));
+		rows.push(row(Icon::Copy, &tr!("hold.copy_output"), None, Choice::Copy(out.clone())));
 		if content.is_none() {
 			content = Some(Content::Output {
 				title: command.clone().unwrap_or_else(|| target.clone()),
@@ -605,13 +608,18 @@ fn tool<A: HasUi>(cx: &Cx<'_, A>, doc: &Document, node: &Node) -> Menu {
 		}
 	}
 	if let Some(href) = &href {
-		rows.push(row(Icon::File, "Open file", None, Choice::Open(href.clone())));
+		rows.push(row(Icon::File, &tr!("hold.open_file"), None, Choice::Open(href.clone())));
 		if href.starts_with("file://") || href.starts_with('/') {
-			rows.push(row(Icon::Folder, "Show in Files", None, Choice::Files(href.clone())));
+			rows.push(row(
+				Icon::Folder,
+				&tr!("hold.show_in_files"),
+				None,
+				Choice::Files(href.clone()),
+			));
 		}
 	}
 	if let Some(content) = content {
-		rows.push(row(Icon::Open, "Open full screen", None, Choice::Page(content)));
+		rows.push(row(Icon::Open, &tr!("hold.open_full_screen"), None, Choice::Page(content)));
 	}
 	if p.flag("collapsible") {
 		let label = if cx.collapsed(node) {
@@ -670,7 +678,7 @@ fn open<A: HasUi>(
 	let pane = ui.rect(layer);
 	let root = el(ui, layer, Tag::Div, "sf-hold");
 	ui.set_attr(root, "role", "dialog".to_owned());
-	ui.set_attr(root, "aria-label", "Actions".to_owned());
+	ui.set_attr(root, "aria-label", tr!("hold.actions"));
 	let scrim = el(ui, root, Tag::Div, "sf-hold-scrim");
 	let card = el(ui, root, Tag::Div, "sf-hold-card");
 	if let Some(head) = head {

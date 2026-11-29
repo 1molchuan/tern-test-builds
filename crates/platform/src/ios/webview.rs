@@ -60,12 +60,9 @@ const PLUGIN_HANDLES: isize = 204;
 
 /// `WebKitErrorFrameLoadInterruptedByPolicyChange`: the response is nothing
 /// the view shows (a download, a file it cannot display), so the navigation
-/// was dropped and the page stays: reported as [`UNSHOWN`], which the app
-/// shows without losing the page it shows.
+/// was dropped and the page stays: the app shows the reason without losing
+/// the page it shows.
 const INTERRUPTED: isize = 102;
-
-/// Why a dropped navigation ([`INTERRUPTED`]) went nowhere.
-const UNSHOWN: &str = "This address leads to a file the page cannot show";
 
 /// `NSKeyValueObservingOptionNew`.
 const OBSERVE_NEW: usize = 1;
@@ -351,7 +348,7 @@ impl Watcher {
 			self
 				.ivars()
 				.target
-				.report(WebViewEvent::Failed(String::from(UNSHOWN)));
+				.report(WebViewEvent::Failed(stencil_i18n::tr!("webview.unshown").into_owned()));
 		} else if error.code() != CANCELED && !plugin {
 			tracing::debug!(code = error.code(), "web view navigation failed");
 			let message = error.localizedDescription().to_string();
@@ -413,7 +410,7 @@ impl WebView {
 		let Some(address) = NSURL::URLWithString(&NSString::from_str(url)) else {
 			self
 				.ivars()
-				.report(WebViewEvent::Failed(format!("Not a web address: {url}")));
+				.report(WebViewEvent::Failed(stencil_i18n::tr!("webview.invalid_address", url = url)));
 			return;
 		};
 		if address.isFileURL() {
@@ -877,10 +874,7 @@ impl WebViews {
 	/// but Safari on a Mac inspects the page (the view is inspectable).
 	pub fn inspect(&self, id: WebViewId) -> Option<WebInspector> {
 		self.get(id)?;
-		Some(WebInspector::Unavailable(String::from(
-			"Inspect it from Safari on a Mac: turn on Web Inspector in Settings › Apps › Safari › \
-			 Advanced, then pick this device in Safari's Develop menu",
-		)))
+		Some(WebInspector::Unavailable(stencil_i18n::tr!("webview.inspector.ios").into_owned()))
 	}
 
 	/// Gives web view `id` keyboard focus, or hands it back to the app.

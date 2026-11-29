@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "bench ප්‍රොටෝකෝලයට සේවය සැපයිය නොහැක"
+serving = "udp {bound} හරහා {protocol} සේවය ක්‍රියාත්මකයි; නැවැත්වීමට Ctrl-C ඔබන්න"
+udp_way = "{flag} සඳහා {scheme} සම්බන්ධතා මාර්ගයක් අවශ්‍යයි"
+
+[cli]
+bind = "නෝඩය බැඳිය නොහැක"
+cause = "  හේතුව: {error}"
+cold_connects = "{way} හරහා {node} වෙත අලුතින් පිහිටුවූ සම්බන්ධතා {samples}ක්"
+connect = "සේවාදායකයට සම්බන්ධ විය නොහැක"
+echoes = "එකම සම්බන්ධතාවකින් ආපසු ලැබුණු ප්‍රතිචාර {samples}ක්"
+field_help = "WAY යනු {udp} හෝ {relay} යි (භාවිතයෙන් ඉවත් කළ {iroh}, {relay} ලෙස සැලකේ). සේවාලාභියෙක්\n{relay} වෙත {relay_flag} නොදී සම්බන්ධ වන විට Stencil රිලේ එක භාවිත කරයි; {ca_flag} මඟින් OS සහතික ගබඩාව වෙනුවට DER හෝ PEM සහතිකයක්\nපින් කරයි; {http} රිලේ URL එකක් (පරීක්ෂණ රිලේ එකක්) සඳහා සංකේතනය නොකළ සබැඳියක් භාවිත වේ.\n{name_flag} මඟින් ක්‍රියාපටිපාටි පොතට ක්‍රියාවලියක් හඳුනාගැනීමට ලකුණක් යොදයි (එම ලකුණෙන් ක්‍රියාවලිය නවතයි), එමෙන්ම පේළියක ප්‍රතිදාන පේළි නම් කරයි."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag} අවම වශයෙන් 1 විය යුතුයි"
+key = "නෝඩ යතුර සෑදීමට හෝ පූරණය කිරීමට නොහැක"
+needs_value = "{flag} සඳහා අගයක් අවශ්‍යයි"
+no_command = "විධානයක් නැත"
+one_of = "{flag} සඳහා වලංගු අගයන්: {choices}"
+receive_bytes = "එක් ස්ට්‍රීම් එකකින් සේවාදායකයෙන් ආපසු ලැබුණු බයිට් {bytes}ක්"
+required = "{command} සඳහා {flag} අවශ්‍යයි"
+runtime = "ධාවන පරිසරය ආරම්භ කළ නොහැක: {error}"
+send_bytes = "එක් ස්ට්‍රීම් එකක් හරහා බයිට් {bytes}ක්"
+stream = "ස්ට්‍රීම් එකක් විවෘත කළ නොහැක"
+unexpected = "අනපේක්ෂිත {flag}"
+unknown_command = "නොදන්නා විධානය {command}"
+unknown_flag = "නොහඳුනන ෆ්ලැගය: {flag}"
+usage = "භාවිතය:"
+
+[cli.field]
+alpns = "{flag} සඳහා පරාසය 1 සිට {maximum} දක්වායි"
+blob_interval = "{flag} අගය 0 ට වඩා වැඩි විය යුතුයි"
+cert_file = "{path} සහතිකය කියවීමට හෝ ලිවීමට නොහැක"
+cert_pem = "{path} තුළ සහතිකයක් නැත"
+frame_limit = "ෆ්‍රේම් එකකට උපරිම බයිට් {size}යි"
+link_down = "{duration} ඇතුළත සබැඳිය සක්‍රිය වූයේ නැත"
+listen = "ප්‍රොටෝකෝලයකට සේවය සැපයිය නොහැක"
+metrics = "මිනුම් ගොනුව ලිවිය නොහැක"
+no_peers = "සම නෝඩ නැත"
+only_none = "{flag} {value}: {none} පමණයි"
+pause = "විරාමය {flag} ට පෙර අවසන් විය යුතුයි"
+peer_no_way = "{node} වෙත සම්බන්ධ වීමට මාර්ගයක් නැත"
+peers_file = "සම නෝඩ ලැයිස්තුව ඇති {path} ගොනුව කියවිය නොහැක"
+proxy_bind = "ප්‍රොක්සිය බැඳිය නොහැක"
+relay = "UDP රිලේ එක ආරම්භ කළ නොහැක"
+send_bytes = "එක් ස්ට්‍රීම් එකක් හරහා බයිට් {bytes}ක්, උපරිම කාලය {limit}"
+silent = "{duration} ඇතුළත සබැඳියෙන් කිසිවක් ලැබුණේ නැත"
+stdout = "සම්මත ප්‍රතිදානයට ලිවිය නොහැක"
+task = "මිනුමක් අසාර්ථක විය"
+tried = "  {way} හරහා උත්සාහ කළා: {error}"
+
+[connect]
+busy = "සම නෝඩය {alpn} මත කාර්යබහුලයි"
+closed = "මේ නෝඩය වසා දමා ඇත"
+no_protocol = "සම නෝඩය {alpn} ප්‍රොටෝකෝලය භාවිත නොකරයි"
+no_ways = "නෝඩයට සම්බන්ධ විය හැකි මාර්ගයක් දන්නේ නැත"
+not_serving = "සම නෝඩය දැනට {alpn} සේවය සපයන්නේ නැත"
+refused = "සම නෝඩය ප්‍රතික්ෂේප කළා: {reason}"
+unreachable = "මාර්ග {count}කින් උත්සාහ කළත් සම්බන්ධ විය නොහැක"
+
+[frame]
+too_large = "ෆ්‍රේම් එක විශාල වැඩියි"
+
+[join]
+denied = "ඉලක්කය ප්‍රතික්ෂේප කළා: {reason}"
+exporter = "සම්බන්ධතාවේ TLS එක්ස්පෝටරයක් නැත"
+malformed = "ඉලක්කය වැරදි ආකෘතියක පණිවිඩයක් එව්වා"
+sign = "යතුරෙන් අත්සන් කළ නොහැකි විය"
+stream = "එක්වීමේ ස්ට්‍රීම් එක අසාර්ථක විය"
+unexpected = "ඉලක්කය නියමිත අනුපිළිවෙළින් පිටත පිළිතුරු දුන්නා"
+
+[listen]
+already_claimed = "සක්‍රිය ලිස්නරයක් දැනටමත් මේ ප්‍රොටෝකෝලයට සේවය සපයයි"
+closed = "නෝඩය වසා දමා ඇත"
+not_declared = "නෝඩය බැඳීමේදී ප්‍රොටෝකෝලය ප්‍රකාශ කර තිබුණේ නැත"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "නෝඩ ID එකක්: hex ඉලක්කම් 64ක් හෝ බයිට් 32ක්"
+invalid_encoding = "නෝඩ ID එකක් නොවේ (hex ඉලක්කම් 64ක් හෝ base32 අක්ෂර 52ක් අවශ්‍යයි)"
+invalid_key = "නෝඩ ID එකක් නොවේ (Ed25519 පොදු යතුරක් නැත)"
+not_ed25519 = "Ed25519 යතුරක් නොවේ"
+
+[parse_way]
+expected = "සම්බන්ධතා මාර්ගයක්: {udp} හෝ {relay}"
+invalid = "සම්බන්ධතා මාර්ගය {udp} හෝ {relay} විය යුතුයි"
+invalid_host = "හොස්ට් එකක් නොවේ (IPv6 ලිපිනයක් කොටු වරහන් තුළ යොදන්න)"
+invalid_port = "පෝට් එකක් නොවේ"
+iroh_id = "{prefix} ට පසු නෝඩ ID එකක් නැත"
+no_host = "පෝට් එකට පෙර හොස්ට් එකක් නැත"
+no_port = "හොස්ට් එකට පසු පෝට් එකක් නැත"
+zero_port = "පෝට් 0 වෙත සම්බන්ධ විය නොහැක"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} යනු {prefix} ෆින්ගර්ප්‍රින්ට් එකක් නොවේ"
+no_file_name = "හඳුනන හොස්ට් ලැයිස්තුවේ මාර්ගයට ගොනු නමක් නැත"
+not_directory = "{path} ෆෝල්ඩරයක් නොවේ"
+not_regular = "{path} සාමාන්‍ය ගොනුවක් නොවේ"
+owned_by_other = "වෙනත් පරිශීලකයෙකුට අයත්"
+owned_by_uid = "uid {uid} ට අයත්"
+writable_by_others = "වෙනත් අයට ලිවිය හැක (ප්‍රකාරය {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "ප්‍රවේශ ප්‍රතිපත්තිය ({rules})"
+missing = "{path} (නැත: සියලු පිවිසුම් ප්‍රතික්ෂේප වේ)"
+no_rules = "{directive} නීති නැත: සියලු පිවිසුම් ප්‍රතික්ෂේප වේ"
+one_rule = "{directive} නීතිය 1ක්"
+own_keys = "පරිශීලක ප්‍රකාරයට අන්තර්ගත ප්‍රතිපත්තිය (ඔබේම {file} ගොනුවේ ඕනෑම යතුරක්)"
+rules = "{directive} නීති {count}ක්"
+
+[proxy]
+invalid = "{var} මඟින් ප්‍රොක්සි URL එකක් දක්වා නැත"
+scheme = "{var}={proxy}: සහාය දක්වන්නේ {http} සහ {https} ප්‍රොක්සි සඳහා පමණයි"
+
+[relay]
+bad_url = "රිලේ URL එක {url} යි; එය {https} නොවේ (පරීක්ෂණ රිලේ එකක් සඳහා {http} ද භාවිත කළ හැක)"
+broken = "රිලේ එකට තිබූ සබැඳිය බිඳ වැටුණා"
+closed = "රිලේ එක සබැඳිය වැසුවා ({reason})"
+ended = "රිලේ එක සබැඳිය අවසන් කළා"
+https_proxy = "{proxy} ප්‍රොක්සිය {https} යි; රිලේ සබැඳිය ගෙන යා හැක්කේ {http} ප්‍රොක්සියකට පමණයි"
+no_id = "රිලේ මාර්ගයක් සඳහා සම්බන්ධ විය යුතු නෝඩයේ ID එක අවශ්‍යයි"
+no_peer = "{node} නෝඩයට රිලේ එක වෙත සබැඳියක් නැත"
+no_relay = "මේ නෝඩයට රිලේ එකක් නැත"
+protocol = "රිලේ එක ප්‍රොටෝකෝලය උල්ලංඝනය කළා"
+proxy = "ප්‍රොක්සිය ටනලය ප්‍රතික්ෂේප කළා: {status}"
+proxy_no_answer = "පිළිතුරක් නැත"
+proxy_setting = "ප්‍රොක්සි සැකසුම භාවිත කළ නොහැක"
+timeout = "{duration} ඇතුළත රිලේ සේවාවෙන් පිළිතුරක් ලැබුණේ නැත"
+tls = "රිලේ සේවාව සමඟ TLS අතට අත දීම අසාර්ථක විය"
+unreachable = "{at} වෙත ළඟා විය නොහැක"
+untrusted = "රිලේ සේවාවේ සහතිකය විශ්වාස කළ නොහැක (TLS පරීක්ෂා කරන ප්‍රොක්සියක මූල සහතිකය ස්ථාපනය කර නැද්ද?)"
+upgrade = "රිලේ සේවාව WebSocket උත්ශ්‍රේණි කිරීම ප්‍රතික්ෂේප කළේය"
+
+[relay_frame]
+bad_body = "{kind} වර්ගයේ රිලේ රාමුවේ අන්තර්ගත ආකෘතිය වැරදියි"
+truncated = "රිලේ රාමුවක් එහි පණිවිඩයේ අවසානයෙන් ඔබ්බට විහිදෙයි"
+
+[relay_hint]
+proxy = "HTTP ප්‍රොක්සියක් හරහා සම්බන්ධ වෙනවාද? සේවාවට {https_proxy} (සහ {no_proxy}) සකසන්න"
+trust = "TLS පරීක්ෂා කරන ප්‍රොක්සියක් (Zscaler වැනි) භාවිත කරනවාද? එහි මූල සහතිකය පද්ධතියේ විශ්වාස ගබඩාවට ස්ථාපනය කරන්න (macOS හි System යතුරු දාමය)"
+
+[ssh]
+encrypted = "සංකේතනය කර ඇත; එය {agent} වෙත එක් කරන්න"
+no_agent = "{agent} නැත ({socket} සකසා නැත, නැතහොත් {config})"
+security_key = "ආරක්ෂක යතුර අත්සන් කරන්නේ {agent} හරහාය; යතුර එයට එක් කරන්න"
+short_rsa = "බිටු {bits}ක RSA යතුරකි (අවම වශයෙන් බිටු {minimum}ක් අවශ්‍යයි)"
+signature = "ssh-agent භාවිත කළ නොහැකි {algorithm} අත්සනක් ලබා දුන්නේය"
+unreadable = "පොදු යතුර කියවිය නොහැක: {error}"
+unsupported = "{algorithm} යතුරු සඳහා සහාය නැත"
+
+[ssh_agent]
+malformed = "ssh-agent පණිවිඩයේ ආකෘතිය වැරදියි"
+refused = "නියෝජිතයා අත්සන් කිරීම ප්‍රතික්ෂේප කළේය"
+too_large = "පණිවිඩය විශාල වැඩියි"
+
+[tailscale]
+json = "වැරදි ආකෘතියක් සහිත JSON ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "පිළිතුරේ ආකෘතිය වැරදියි: {head}"
+no_json = "පිළිතුරේ JSON නැත: {head}"
+no_principal = "අනෙක් අන්තයට පිවිසුම් අනන්‍යතාවක් හෝ ටැගයක් නැත"
+not_installed = "tailscale ස්ථාපනය කර නැත (LocalAPI හෝ CLI නැත)"
+timeout = "tailscale සඳහා පොරොත්තු කාලය ඉක්ම ගියේය"
+too_large = "පිළිතුර විශාල වැඩියි"
+
+[tls]
+no_exporter = "මෙම සම්බන්ධතාව සඳහා යතුරු සෑදීමට අවශ්‍ය දත්ත නැත"
+
+[way]
+connect = "සම්බන්ධතාවක් ආරම්භ කළ නොහැක"
+connection = "සම්බන්ධතාව අසාර්ථක විය"
+no_address = "ලිපිනයක් නැත"
+relay = "රිලේ සේවාවට නෝඩය වෙත ළඟා විය නොහැකි විය"
+resolve = "{host} සඳහා ලිපිනය සොයාගත නොහැක"
+timeout = "{duration} ඇතුළත පිළිතුරක් ලැබුණේ නැත"
+tls = "TLS සැකසුම සකස් කළ නොහැක"
+wrong_key = "එහි ඇති යතුර {seen} යි, {expected} නෝඩයේ යතුර නොවේ"

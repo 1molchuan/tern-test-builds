@@ -1,0 +1,756 @@
+[cli.account_tcp]
+connection_refused = "Verbindung abgelehnt"
+
+[cli.acp_args]
+usage = "Aufruf: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
+typed_needs_command = "Nach --typed= muss der Befehl so stehen, wie er eingegeben wurde"
+handoff_requires_fork = "--handoff erfordert --fork"
+needs_a_value = "{flag} benötigt einen Wert"
+is_no_handoff_token = "{token} ist kein Übergabe-Token"
+unknown_option = "Unbekannte Option {arg}"
+unexpected_argument = "Unerwartetes Argument {arg}"
+which_agent_s_session_is_agent_session = "Zu welchem Agenten gehört die Sitzung {token}? (<agent>:<session>)"
+only_one_of_resume_fork_continue_and = "Nur eine der Optionen --resume, --fork, --continue und --sessions ist zulässig"
+
+[cli.acp_fork]
+fork_rejected = "Abzweigen der Sitzung fehlgeschlagen"
+handoff_file_has_no_name = "Die abgezweigte Sitzung kann nicht übergeben werden: Ihre Datei hat keinen brauchbaren Namen"
+fork_needs_mac_or_linux = "Sitzungen lassen sich nur unter macOS oder Linux abzweigen"
+outside_tern_pane = "Nicht in einem Tern-Bereich"
+can_t_hand_the_fork_over = "Abgezweigte Sitzung kann nicht übergeben werden: {error}"
+can_t_reach_tern = "Tern ist nicht erreichbar: {error}"
+can_t_reach_tern_2 = "Tern ist nicht erreichbar: {value_1}"
+tern_didn_t_answer = "Tern hat nicht geantwortet: {value_1}"
+tern_didn_t_answer_the_fork = "Tern hat auf die Anfrage zum Abzweigen nicht geantwortet: {value_1}"
+not_a_json_object = "Kein JSON-Objekt"
+
+[cli.acp_mod]
+arguments_must_be_utf8 = "tern acp: Argumente müssen UTF-8-kodiert sein"
+no_home_directory = "tern acp: Kein Benutzerverzeichnis zum Speichern der Agenten vorhanden"
+handoff_gone = "tern acp: Die Übergabedaten für diese abgezweigte Sitzung sind nicht mehr vorhanden. Zweige die Sitzung erneut ab."
+tern_acp = "tern acp: {error}"
+tern_acp_no_agent_named_settings_agents = "tern acp: Kein Agent namens {id} (Einstellungen › Agenten)"
+tern_acp_s_chat_needs_a_tern = "tern acp: Der Chat von {name} benötigt einen Tern-Bereich (nicht in tmux, screen oder zellij)"
+tern_acp_has_no_interface_of_its = "tern acp: {name} hat keine eigene Oberfläche"
+tern_acp_no_working_directory = "tern acp: Kein Arbeitsverzeichnis: {error}"
+tern_acp_cannot_find_tern_itself = "tern acp: tern selbst nicht gefunden: {error}"
+tern_command_not_found = "tern: {cli}: Befehl nicht gefunden"
+
+[cli.acp_typed]
+tern_node_js_or_bun_is_needed = "tern: Zum Öffnen von {value_1} im Tern-Chat ist Node.js oder Bun nötig; stattdessen wird die agenteneigene Oberfläche gestartet"
+
+[cli.agents]
+tern_acp = "tern acp {id}"
+installing = "{value_1} wird installiert …"
+no_state_directory_for_agents = "Kein Verzeichnis zum Speichern des Agentenzustands"
+
+[cli.ask]
+tern_ask = "tern ask: {error}"
+needs_a_value = "{flag} benötigt einen Wert"
+unknown_flag = "Unbekannte Option {flag}"
+
+[cli.canvas_client]
+the_host_s_tern_is_too_old = "Tern auf dem Host ist zu alt für Arbeitsflächen (Protokollstufe {CANVAS_LEVEL} erforderlich)"
+
+[cli.canvas_store]
+format_is_newer_than_this_version_reads = "Format {value_1} ist neuer als das von dieser Version unterstützte Format ({FORMAT})"
+
+[cli.crashlog]
+the_details_were_written_to = "\n\nDie Details wurden in {value_1} gespeichert."
+tern_stopped_unexpectedly = "Tern wurde unerwartet beendet: {info}{report}"
+
+[cli.device]
+this_device_s_key_is_in_a = "Der Schlüssel dieses Geräts liegt in einem Schlüsselbund, der hier gesperrt ist ({error}). Führe den Befehl in einem Tern-Bereich oder direkt auf dem Rechner in einem Terminal aus: Eine SSH-Sitzung kann den Schlüsselbund nicht entsperren"
+this_device_s_key_is_unavailable = "Der Schlüssel dieses Geräts ist nicht verfügbar: {error}"
+is_encrypted = "{value_1} ist verschlüsselt"
+
+[cli.files_client]
+the_host_s_link_is_down = "Die Verbindung zum Host ist unterbrochen"
+the_host_is_not_connected = "Der Host ist nicht verbunden"
+
+[cli.files_disk]
+too_many_levels_of_symbolic_links = "Zu viele Ebenen symbolischer Links"
+not_a_regular_file = "Keine reguläre Datei"
+no_directory = "Kein Verzeichnis"
+
+[cli.files_git]
+not_in_a_git_repository = "Nicht in einem Git-Repository"
+outside_the_repository_s_checkout = "Außerhalb des Arbeitsbaums des Repositorys"
+
+[cli.files_hub]
+this_host_lets_you_only_view_files = "Auf diesem Host kannst du Dateien nur ansehen"
+unknown_encoding = "Unbekannte Kodierung {encoding_formatted}"
+does_not_name_a_note = "{path_formatted} verweist auf keine Notiz"
+change_out_of_step_with_the_file = "Änderung passt nicht zum aktuellen Dateistand: {error}"
+
+[cli.files_journal]
+deflate_failed = "Komprimieren fehlgeschlagen: {error_formatted}"
+deflate_made_no_progress = "Beim Komprimieren gab es keinen Fortschritt"
+inflate_failed = "Dekomprimieren fehlgeschlagen: {error_formatted}"
+journal_is_not_utf = "Journal ist nicht UTF-8-kodiert"
+journal_ends_mid_character = "Journal endet mitten in einem Zeichen"
+
+[cli.filetree_mod]
+with_errors = "{value_1} (mit Fehlern)"
+
+[cli.inbox]
+finished = "Abgeschlossen"
+failed = "Fehlgeschlagen"
+exit = "Exit-Code {status}"
+exit_2 = "{line} · Exit-Code {status}"
+exit_3 = "Exit-Code {status} · {place}"
+rang_the_bell = "Signalton ausgelöst"
+failed_with = "Fehlgeschlagen mit Exit-Code {status}"
+exited_with = "Beendet mit Exit-Code {status}"
+waiting_for_you = "Wartet auf dich"
+
+[cli.lib]
+development_build = "{VERSION} · Entwicklungsbuild"
+
+[cli.limits]
+cannot_find_tern_to_start_the_tab = "Die Sandbox des Tabs kann nicht gestartet werden, weil tern nicht gefunden wurde: {e}"
+
+[cli.managed]
+the_build_service_s_answer_is_not = "Die Antwort des Build-Dienstes ist kein Build für {name}: {e}"
+the_build_service_named_an_version_tern = "Der Build-Dienst hat für {name} eine Version angegeben, die Tern nicht speichert."
+the_build_service_sent_no_sha_for = "Der Build-Dienst hat keine SHA-256-Prüfsumme für {name} gesendet."
+could_not_reach = "{base} konnte nicht erreicht werden: {e}"
+could_not_read_the_answer_from = "Die Antwort von {base} konnte nicht gelesen werden: {e}"
+the_build_service_answered = "Der Build-Dienst hat mit {status} geantwortet."
+the_executable_made_doesn_t_match_its = "Die erzeugte Programmdatei stimmt nicht mit ihrer Prüfsumme überein"
+version_can_t_be_installed = "{tool} in Version {version_formatted} kann nicht installiert werden"
+has_no_build_for = "Für {tool} {version} gibt es keinen Build für {target}"
+the_at_hand_isn_t_the_patch = "Das vorliegende {value_1} ist nicht die Basis des Patches"
+
+[cli.managed_global]
+the_path_is_too_long = "Die Umgebungsvariable Path ist zu lang"
+
+[cli.managed_unpack]
+error_corrupt = "Das Archiv ist beschädigt: {detail}"
+error_unsafe = "Das Archiv enthält {detail}. Tern entpackt diesen Eintrag nicht."
+error_too_big = "Das Archiv überschreitet die zulässige Größe für eine Engine"
+error_no_host = "Das Archiv enthält kein abkit/{detail}"
+the_build_is_larger_than_tern_installs = "Der Build für {title} ist zu groß, um von Tern installiert zu werden."
+the_build_can_t_be_installed = "Der Build für {title} kann nicht installiert werden: {e}"
+
+[cli.notebook_host]
+no_python_interpreter_found_install_python_or = "Kein Python-Interpreter gefunden. Installiere Python 3 oder wähle einen Interpreter im Kernel-Menü aus."
+
+[cli.omp]
+omp_not_found_carly_runs_on_omp = "omp nicht gefunden: Carly benötigt omp. Installiere omp über omp.sh."
+omp_not_found_on_carly_runs_on = "omp auf {value_1} nicht gefunden: Carly benötigt dort omp. Installiere omp über omp.sh."
+
+[cli.plugins_cli]
+catalog_head = "{id} {version} {name} — {blocks, plural, one {{blocks} Block} other {{blocks} Blöcke}}, {lenses, plural, one {{lenses} Linse} other {{lenses} Linsen}}{window}  "
+apply_next_start = "Kein Daemon aktiv. Änderungen gelten ab dem nächsten Start."
+ready = "bereit"
+disabled = "deaktiviert"
+window_suffix = ", Fenster"
+plain_http = "{url} verwendet unverschlüsseltes http. Jeder im Netzwerk kann die übertragenen Daten verändern. Verwende nach Möglichkeit https://"
+no_config_directory_for_plugins = "Kein Konfigurationsverzeichnis für Plugins"
+no_daemon_running = "Kein Daemon aktiv"
+the_daemon_did_not_reload_its_plugins = "Der Daemon hat seine Plugins nicht neu geladen: {error}"
+no_plugins = "Keine Plugins"
+problem = "Problem {value_1}: {value_2}"
+paused_over_budget = "{value_1}{status}, wegen Budgetüberschreitung pausiert: {value_3}"
+is_linked_use_unlink_first = "{id} ist verknüpft ({at}). Verwende zuerst unlink."
+is_already_installed_force_replaces_it = "{id} ist bereits installiert ({at}). Verwende --force, um es zu ersetzen."
+is_linked_use_unlink = "{id} ist verknüpft. Verwende unlink."
+is_already_installed = "{id} ist bereits installiert ({value_2})"
+is_not_utf = "{value_1} ist nicht als UTF-8 kodiert"
+is_installed_not_linked_use_remove = "{id} ist installiert, aber nicht verknüpft. Verwende remove."
+no_directory_in = "Kein Verzeichnis {dir} in {url}"
+is_not_a_directory_in = "{dir} ist kein Verzeichnis in {url}"
+installing_from_git_needs_git = "Für die Installation aus einem Git-Repository ist Git erforderlich"
+no_directory = "Kein Verzeichnis {path}: {e}"
+is_not_a_directory = "{path} ist kein Verzeichnis"
+is_not_a_plugin = "{value_1} ist kein Plugin: {why}"
+no_plugin_id = "Keine Plugin-ID {id}"
+no_plugin_in = "Kein Plugin {id} in {value_2}"
+
+[cli.plugins_cx_actions]
+unknown_action = "Unbekannte Aktion `{id}`."
+
+[cli.plugins_cx_agents]
+agent_must_be_a_pane_id_resolve = "agent muss eine Bereichs-ID, eine Resolve-Spezifikation oder ein Handle von cx.agents:get sein"
+agent_not_found = "Agent nicht gefunden"
+pane_runs_no_agent = "In diesem Bereich läuft kein Agent"
+tocarly_unknown_event_finished = "tocarly: unbekanntes Ereignis `{event}` (finished)"
+tocarly_message_must_not_be_blank = "tocarly: Die Nachricht darf nicht leer sein"
+agent_runs_no_program = "Der Agent führt kein Programm aus"
+timeout_is_too_large = "Das Zeitlimit ist zu hoch"
+agent_is_gone = "Der Agent ist nicht mehr verfügbar"
+agent_exited_before_becoming_idle = "Der Agent hat sich beendet, bevor er in den Leerlauf wechselte"
+
+[cli.plugins_cx_ask]
+cx_pick_items_is_missing = "cx:pick: items fehlt"
+cx_pick_item_is_not_a_table = "cx:pick: Eintrag {value_1} ist keine Tabelle"
+cx_pick_item_has_no_label = "cx:pick: Eintrag {value_1} hat keine Beschriftung"
+cx_pick_items_is_empty = "cx:pick: items ist leer"
+
+[cli.plugins_cx_board]
+how_must_be_default_beside_below_tab = "how muss default, beside, below, tab, pip oder preview sein"
+this_machine_is_not_attached = "Dieser Rechner ist nicht verbunden"
+no_focused_pane_for_relative_board_path = "Kein fokussierter Bereich zum Auflösen des relativen Board-Pfads"
+use_an_absolute_local_board_path_from = "Verwende von einem Remote-Bereich aus einen absoluten lokalen Board-Pfad"
+no_such_board_pane = "Board-Bereich nicht gefunden"
+board_must_be_a_path_or_board = "board muss ein Pfad oder die ID eines Board-Bereichs sein"
+board_pane_closed = "Board-Bereich geschlossen"
+
+[cli.plugins_cx_browser]
+browser_op_names_the_operation = "browser: `op` gibt die Operation an"
+
+[cli.plugins_cx_canvas]
+canvas = "Canvas"
+canvas_specification_must_be_a_table_of = "Die Canvas-Spezifikation muss eine Tabelle mit Feldern sein"
+canvas_change_has_no_field = "Die Canvas-Änderung hat kein Feld `{key}` ({value_2})"
+unknown_canvas_placement = "Unbekannte Canvas-Position"
+this_host_s_tern_has_no_canvas = "Tern auf diesem Host hat keine Canvas-Blöcke"
+canvas_change_is_empty_give_title_about = "Die Canvas-Änderung ist leer: Gib title, about, view, md, dock oder set an"
+only_the_canvas_owner_may_set_it = "Nur der Besitzer des Canvas darf den Wert festlegen"
+pane_is_not_a_canvas = "Der Bereich ist kein Canvas"
+the_canvas_shows_no_heading = "Der Canvas zeigt keine Überschrift #{fragment} an"
+canvas_reveal_has_no_field_heading_anchor = "Die Canvas-Operation reveal hat kein Feld `{key}` (heading, anchor)"
+canvas_reveal_takes_a_heading_or_an = "Die Canvas-Operation reveal erwartet eine Überschrift oder einen Anker"
+
+[cli.plugins_cx_carly]
+id_expected_an_integer_from_to = "id: Erwartet wird eine Ganzzahl von 0 bis 4294967295"
+cx_ask_carly_needs_a_question = "cx:ask_carly benötigt eine Frage"
+missing_plugin_id = "Plugin-ID fehlt"
+missing_export_name = "Exportname fehlt"
+plugin_id_and_export_name_must_be = "Plugin-ID und Exportname müssen Zeichenketten sein"
+
+[cli.plugins_cx_db]
+db_unknown_connection_in_this_vm = "db: Unbekannte Verbindung in dieser VM"
+db_connection_ids_exhausted = "db: Keine Verbindungs-IDs mehr verfügbar"
+db_the_engine_answered_something_else = "db: Die Datenbank-Engine lieferte eine unerwartete Antwort"
+db_no_table_or_view = "db: Keine Tabelle oder Sicht namens `{table}`"
+return_cx_db_exec_create_table_t = "return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"
+return_cx_db_query_select_a_from = "return cx.db:query({id}, 'SELECT a FROM t')"
+
+[cli.plugins_cx_docs]
+line_is_one_based = "Zeilennummern beginnen bei 1"
+unknown_document_placement = "Unbekannte Dokumentposition"
+document_did_not_open = "Das Dokument konnte nicht geöffnet werden"
+note_title_must_be_one_nonempty_line = "Der Notiztitel muss aus genau einer nicht leeren Zeile bestehen"
+current_host_is_not_attached = "Der aktuelle Host ist nicht verbunden"
+from_is_one_based = "Die Nummerierung für from beginnt bei 1"
+query_must_not_be_empty = "query darf nicht leer sein"
+choose_find_line_or_heading = "Wähle find, line oder heading"
+find_must_not_be_empty = "find darf nicht leer sein"
+document_path_must_not_be_empty = "Der Dokumentpfad darf nicht leer sein"
+document_changed_on_disk_retry_the_edit = "Das Dokument wurde auf dem Datenträger geändert. Versuche die Bearbeitung erneut."
+document_was_closed = "Das Dokument wurde geschlossen"
+line_is_past_document_end = "Die Zeilennummer liegt nach dem Ende des Dokuments"
+find_text_was_not_found = "Suchtext nicht gefunden"
+heading_was_not_found = "Überschrift nicht gefunden"
+heading_is_ambiguous = "Die Überschrift ist nicht eindeutig"
+document_is_binary_not_text = "Das Dokument liegt im Binärformat vor, nicht als Text"
+document_is_read_only = "Das Dokument ist schreibgeschützt"
+
+[cli.plugins_cx_git]
+git_log_limit_must_be_at_most = "Der Grenzwert für git log darf höchstens 100000 betragen"
+git_diff_takes_staged_or_rev_not = "git diff akzeptiert entweder staged oder rev, nicht beides"
+unknown_git_block_placement = "Unbekannte Position für den Git-Block"
+git_operates_on_local_repositories = "Git arbeitet mit lokalen Repositories"
+git_no_such_pane = "git: Bereich nicht gefunden"
+git_no_repository_or_pane = "git: Weder Repository noch Bereich für `{text}` gefunden"
+relative_git_paths_need_a_local_pane = "Relative Git-Pfade erfordern einen lokalen Bereich. Verwende einen absoluten lokalen Pfad."
+git_expects_a_repository_path_pane_id = "git erwartet ein Repository, einen Pfad, eine Bereichs-ID oder eine Bereichsspezifikation"
+unknown_revision = "Unbekannte Revision `{rev}`"
+git_repository_discovery_timed_out = "Zeitüberschreitung bei der Suche nach dem Git-Repository"
+git_repository_loading_timed_out = "Zeitüberschreitung beim Laden des Git-Repositorys"
+
+[cli.plugins_cx_layout]
+could_not_start = "{value_1} konnte nicht gestartet werden"
+the_focused_directory_is_on_which_is = "Das Verzeichnis im Fokus liegt auf {name}. Dieser Host ist nicht mit Tern verbunden. Verbinde ihn, bevor du dort ein Terminal öffnest."
+unknown_direction_right_down_left_or_up = "Unbekannte Richtung `{name}` (right, down, left oder up)"
+
+[cli.plugins_cx_layout_ext]
+ratio_must_be_between_and = "ratio muss zwischen 0 und 1 liegen"
+no_focused_pane_to_open_beside = "Kein Bereich im Fokus, neben dem ein neuer Bereich geöffnet werden kann"
+no_pane_in_any_tab = "Bereich {value_1} in keinem Tab gefunden"
+target_and_dir_open_a_split_beside = "Mit target und dir öffnest du einen neuen Bereich neben einem vorhandenen Bereich. Setze dazu how auf beside. Mit how auf over gibst du nur target an."
+unknown_block_session_sole_block_already_there = "Block oder Sitzung unbekannt, einziger Block bereits am Ziel oder anderer Host"
+unknown_corner_tl_tr_bl_br = "Unbekannte Ecke `{name}` (tl, tr, bl, br)"
+unknown_session = "Unbekannte Sitzung"
+session_must_be_an_id_or_name = "session muss eine ID oder ein Name sein"
+rest_must_be_keep_or_last = "rest muss keep oder last sein"
+tab_must_be_an_id_or_tab = "tab muss eine ID oder eine Tab-Spezifikation sein"
+blocks_must_contain_ids_or_block_specs = "blocks muss IDs oder Blockspezifikationen enthalten"
+
+[cli.plugins_cx_mod]
+no_cx_namespace = "Kein cx-Namensraum `{name}`"
+tern_carly_needs_a_scoped_window_callback = "tern.carly: Eine Rückruffunktion mit Fensterkontext ist erforderlich"
+cx_is_already_in_use = "cx wird bereits verwendet"
+unknown_toast_level_success_info_or_error = "Unbekannte Meldungsstufe `{name}` (success, info oder error)"
+no_program_runs_in_that_pane = "In diesem Bereich läuft kein Programm"
+unknown_command = "Unbekannter Befehl `{id}`"
+unknown_how = "Unbekannter Wert für how: `{name}`"
+
+[cli.plugins_cx_notebook]
+could_not_open_notebook = "Notebook konnte nicht geöffnet werden"
+notebook_run_needs_exactly_one_of_cell = "Für notebook.run ist genau eine der beiden Angaben erforderlich: cell oder all=true"
+cell_kinds_code_markdown_raw = "Zelltypen: code, markdown, raw"
+
+[cli.plugins_cx_places]
+host_disconnected = "Host getrennt"
+session_needs_an_id_name_or_current = "Für session ist eine ID, ein Name oder @current erforderlich"
+unknown_host_use_cx_hosts_list = "Unbekannter Host; cx.hosts:list() verwenden"
+fingerprint_does_not_match = "Fingerabdruck stimmt nicht überein"
+host_is_not_waiting_for_key_verification = "Der Host wartet nicht auf eine Schlüsselprüfung"
+cannot_disconnect_local_host = "Der lokale Host kann nicht getrennt werden"
+could_not_open_terminal = "Terminal konnte nicht geöffnet werden"
+
+[cli.plugins_cx_procs]
+port_filtering_is_unavailable_the_sampler_has = "Portfilter nicht verfügbar: Die Prozesserfassung liefert keine Portdaten"
+unknown_process_sort = "Unbekanntes Sortierkriterium für Prozesse: `{sort}`"
+process_limit_must_be = "Das Prozesslimit muss im Bereich 1..5000 liegen"
+process_sampling_is_unavailable_on_this_platform = "Die Prozesserfassung ist auf dieser Plattform nicht verfügbar."
+requires_a_positive_u32_process_id = "Eine positive Prozess-ID vom Typ u32 ist erforderlich"
+find_takes_a_process_name_or_positive = "find erwartet einen Prozessnamen oder eine positive PID"
+profile_seconds_must_be = "Die Dauer der Profilaufzeichnung muss im Bereich 1..3600 Sekunden liegen"
+process = "Prozess {pid}"
+profile_block_closed = "Profilblock {pane} geschlossen"
+profile_recording_interrupted = "Profilaufzeichnung unterbrochen"
+
+[cli.plugins_cx_read]
+pane_must_be_an_id_or_resolve = "Für pane ist eine ID oder eine Angabe zur Bereichsauswahl erforderlich"
+pane_not_found = "Bereich nicht gefunden"
+no_program_runs_in_that_pane = "In diesem Bereich läuft kein Programm"
+
+[cli.plugins_cx_screen]
+screen_pane_not_found = "Bildschirmbereich nicht gefunden"
+how_must_be_view_or_control = "Für how sind nur view und control zulässig"
+display_discovery_unavailable = "Bildschirmerkennung nicht verfügbar"
+
+[cli.plugins_cx_settings]
+expected_a_table = "Tabelle erwartet"
+
+[cli.plugins_cx_whiteboard]
+unknown_whiteboard_placement = "Unbekannte Whiteboard-Platzierung"
+this_host_is_not_attached = "Dieser Host ist nicht verbunden"
+read_options_are_a_table_of_fields = "Die Leseoptionen werden als Tabelle mit Feldern angegeben"
+edits_are_a_list_of_edit_tables = "Die Änderungen werden als Liste von Änderungstabellen angegeben"
+pane_not_found = "Bereich nicht gefunden"
+
+[cli.plugins_cx_workspace]
+ratio_must_be_between_zero_and_one = "ratio muss zwischen null und eins liegen"
+
+[cli.plugins_mod]
+nothing_handles_here = "„{act}“ wird hier nicht unterstützt"
+canvas_action_must_be_an_object = "Die Aktion für die Arbeitsfläche muss ein Objekt sein"
+nothing_handles_here_2 = "„{value_1}“ wird hier nicht unterstützt"
+
+[cli.plugins_ops_actions]
+new_block = "Neuer Block: {value_1}"
+ran = "{action} ausgeführt."
+unknown_action_actions_lists_action_ids = "Unbekannte Aktion `{action}`. actions listet die Aktions-IDs auf."
+ambiguous_action_label_use_its_id = "Die Aktionsbezeichnung `{action}` ist mehrdeutig. Verwende stattdessen die zugehörige ID."
+ran_2 = "{value_1} ausgeführt."
+no_ready_plugin_here_defines_block_type = "Kein Plugin mit dem Status Ready definiert hier den Blocktyp `{kind}`."
+action_is_no_longer_registered = "Die Aktion `{id}` ist nicht mehr registriert."
+unknown_command_commands = "Unbekannter Befehl `{id}`. Befehle: {value_2}"
+
+[cli.plugins_ops_agents]
+agent_gone = "Der Agent ist nicht mehr verfügbar"
+how_must_be_split_tab_or_replace = "Für how sind nur split, tab und replace_if_alone zulässig"
+agent_command_cwd_and_prompt_must_not = "Befehl, Arbeitsverzeichnis und Prompt des Agenten dürfen nicht leer sein"
+agent_prompt_must_not_be_blank = "Der Prompt des Agenten darf nicht leer sein"
+agent_has_exited = "Der Agent läuft nicht mehr"
+agent_already_has_a_pending_prompt = "Für den Agenten steht bereits ein Prompt zur Verarbeitung an"
+
+[cli.plugins_ops_layout]
+unknown_how = "Unbekannter Wert für how: `{name}`"
+no_tab = "Kein Tab mit der ID {id}"
+unknown_tab_color = "Unbekannte Tab-Farbe `{name}`"
+unknown_grouping = "Unbekannte Gruppierung `{name}`"
+
+[cli.plugins_ops_places]
+session_name_cannot_be_blank = "Der Sitzungsname darf nicht leer sein."
+rename_requires_a_nonblank_name = "Bei rename darf der Name nicht leer sein."
+unknown_session_operation = "Unbekannte Sitzungsoperation `{operation}`."
+unknown_session = "Unbekannte Sitzung {value}."
+
+[cli.plugins_ops_procs]
+signal_requires_a_positive_u32_process_id = "signal benötigt eine positive Prozess-ID vom Typ u32."
+unknown_process_signal = "Unbekanntes Prozesssignal `{name}`."
+process = "Prozess {pid}"
+process_signaling_is_unavailable_on_this_platform = "Auf dieser Plattform können keine Signale an Prozesse gesendet werden."
+
+[cli.plugins_ops_settings]
+unknown_preference = "Unbekannte Einstellung `{key}`."
+settings_must_serialize_as_an_object = "Die Einstellungen müssen als Objekt serialisiert werden."
+no_setting_starts_with = "Keine Einstellung beginnt mit `{prefix}`."
+prompt_parts_collapse_must_be_a_boolean = "prompt_parts.collapse muss ein boolescher Wert sein"
+is_null_or_a_boolean = "{key} ist null oder ein boolescher Wert"
+unknown_describe_lists_its_values_or_custom = "Unbekannter Wert für {key}. describe listet die zulässigen Werte auf (alternativ custom:<eine oder zwei Spalten>)."
+unknown_describe_lists_its_values = "Unbekannter Wert für {key}. describe listet die zulässigen Werte auf."
+unknown_prompt_segment_describe_prompt_parts_layout = "Unbekanntes Prompt-Segment `{name}`. describe prompt_parts.layout listet die verfügbaren Segmente auf."
+unknown_layout = "Unbekanntes Layout `{layout}`."
+unknown_keymap = "Unbekannte Tastenbelegung `{keymap}`."
+unknown_cloud_size = "Unbekannte Cloud-Größe `{size}`."
+each_widget_needs_a_non_empty_string = "Jedes Widget braucht eine nicht leere Zeichenfolge als `id`."
+a_widget_s_style_is_the_word = "`style` muss einer der vom Widget angebotenen Werte sein (z. B. \"graph\"), nicht {style}."
+takes_whole_px_or_a_percentage = "{key} erwartet eine Ganzzahl in px (2, -1) oder eine Prozentangabe (\"20%\")."
+unknown_prompt_style_describe_lists_its_values = "Unbekannter Wert für prompt_style. describe listet die zulässigen Werte auf."
+unknown_theme_inspect_object_settings_and_cx = "Unbekanntes Farbschema `{name}`. inspect object=settings und cx.settings:themes() listen die verfügbaren Farbschemata auf."
+overlapping_preference = "Die Voreinstellung `{key}` überschneidet sich mit einer anderen."
+overlapping_preference_2 = "Die Voreinstellung `{value_1}` überschneidet sich mit einer anderen."
+must_be = "{key} muss im Bereich {value_2}–{value_3} liegen."
+is_the_window_s_setting_not_the = "`{key}` ist eine Fenstereinstellung, keine Host-Einstellung. Ohne Angabe eines Hosts konfigurieren."
+lost_its_connection_before_it_answered = "{value_1} hat die Verbindung vor der Antwort verloren."
+did_not_answer_within_seconds = "{value_1} hat nicht innerhalb von {value_2} Sekunden geantwortet."
+did_not_say_its_settings = "{name} hat seine Einstellungen nicht gemeldet."
+kept_at_its_tern_may_not_know = "{name} hat `{key}` bei {value} belassen. Möglicherweise kennt seine Tern-Version die Einstellung nicht."
+
+[cli.plugins_pending]
+lua_state_reset = "Lua-Zustand zurückgesetzt"
+timed_out = "Zeitlimit für {value_1} überschritten"
+
+[cli.plugins_window]
+widget = "Widget {widget}"
+tern_command_bad_id_letters_digits_and = "tern.command: ungültige ID `{cmd}` (Buchstaben, Ziffern, `_` und `-`; nicht `bind`)"
+tern_bind_the_action_is_a_name = "tern.bind: Die Aktion muss ein Name oder eine Funktion sein"
+tern_override_unknown_command = "tern.override: unbekannter Befehl `{command}`"
+tern_chrome_program_icon_empty_program = "tern.chrome.program_icon: kein Programm angegeben"
+tern_chrome_program_icon_unknown_icon = "tern.chrome.program_icon: unbekanntes Symbol `{name}`"
+tern_chrome_refresh_not_from_a_formatter = "tern.chrome.refresh: darf nicht aus einer Formatierungsfunktion aufgerufen werden"
+tern_files_button_bad_id_letters_digits = "tern.files.button: ungültige ID `{id}` (Buchstaben, Ziffern, `_` und `-`)"
+tern_css_bad_name_letters_digits_and = "tern.css: ungültiger Name `{sheet}` (Buchstaben, Ziffern, `_` und `-`; nicht `styles`)"
+tern_on_unknown_window_event = "tern.on: unbekanntes Fensterereignis `{event}`"
+a_title_formatter_returns_a_string_or = "Eine Titelformatierungsfunktion gibt eine Zeichenfolge oder nil zurück"
+a_status_formatter_returns_a_list_of = "Eine Statusformatierungsfunktion gibt eine Liste von Segmenten oder nil zurück"
+a_route_returns_a_decision_table_or = "Eine Route gibt die Entscheidung als Tabelle oder nil zurück"
+a_route_decision_has_an_unknown_how = "Die Routing-Entscheidung enthält einen unbekannten Wert für how: `{how}`"
+a_route_decision_sets_block_url_path = "Eine Routing-Entscheidung setzt block, url, path oder handled = true"
+pane_information_is_not_a_table = "Die Bereichsinformationen liegen nicht als Tabelle vor"
+plugin_failed_to_load = "Plugin {value_1} konnte nicht geladen werden"
+bind = "Tastenzuordnung {n}"
+command = "Befehl {what}"
+files_button = "Schaltfläche {id} in der Dateiansicht"
+override = "Überschreibung {id}"
+available = "Verfügbar: {value_1}"
+
+[cli.plugins_window_carly]
+plugin_export_timed_out = "Zeitlimit für Plugin-Export überschritten"
+export_value_exceeds_mib = "Exportwert überschreitet 1 MiB"
+bytes_cut = "\n[… {cut} Byte abgeschnitten]"
+tern_carly_export_sig_and_doc_need = "tern.carly.export: sig und doc müssen jeweils 1–1024 Byte lang sein"
+tern_carly_export_at_most_exports_per = "tern.carly.export: höchstens 16 Exporte pro Plugin"
+plugin_is_not_loaded = "Plugin `{id}` ist nicht geladen"
+no_export_plugins = "Export plugins.{id}.{name} nicht vorhanden"
+plugins_too_many_arguments = "plugins.{id}.{name}: zu viele Argumente"
+export = "Export {name}"
+plugin_export_returned_no_answer = "Plugin-Export hat keine Antwort geliefert"
+lua_call_cancelled = "Lua-Aufruf abgebrochen"
+plugin_reloaded_before_answering = "Plugin `{value_1}` wurde vor der Antwort neu geladen"
+
+[cli.plugins_window_secrets]
+tern_secrets_set_the_value_is_bytes = "tern.secrets.set: Der Wert ist {value_1} Byte lang und überschreitet das Limit von {MAX_VALUE} Byte"
+
+[cli.profiling_cpuprofile]
+invalid_cpu_profile = "Ungültiges CPU-Profil: {message}"
+no_nodes = "keine Knoten"
+duplicate_node_id = "doppelte Knoten-ID"
+unknown_child_node = "unbekannter Kindknoten"
+node_has_multiple_parents = "Knoten hat mehrere Elternknoten"
+no_root_node = "kein Wurzelknoten"
+multiple_root_nodes = "mehrere Wurzelknoten"
+tree_too_deep = "Baum zu tief"
+disconnected_or_cyclic_nodes = "nicht verbundene Knoten oder Knoten in Zyklen"
+sample_and_time_delta_counts_differ = "Die Anzahl der Stichproben stimmt nicht mit der Anzahl der Zeitdifferenzen überein"
+unknown_sampled_node = "unbekannter Knoten in einer Stichprobe"
+sample_weight_overflow = "Überlauf beim Stichprobengewicht"
+total_weight_overflow = "Überlauf beim Gesamtgewicht"
+invalid_recording_times = "ungültige Aufzeichnungszeiten"
+profile_too_large = "Profil zu groß"
+
+[cli.profiling_folded]
+line_is_not_folded_stacks = "Zeile {value_1} hat kein gültiges Folded-Stack-Format: „{line}“"
+
+[cli.profiling_linux]
+perf_record = "perf record: {err}"
+cannot_read_perf_script = "Ausgabe von perf script kann nicht gelesen werden: {err}"
+perf_script = "perf script: {err}"
+perf_is_not_allowed_to_watch_this = "perf darf diesen Prozess nicht überwachen."
+perf_failed = "perf ist fehlgeschlagen ({status})."
+cannot_run = "{what} kann nicht ausgeführt werden: {err}"
+cannot_start = "{what} kann nicht gestartet werden: {err}"
+
+[cli.profiling_mac]
+is_missing_it_comes_with_macos = "{value_1} fehlt, gehört aber zu macOS."
+cannot_start = "{value_1} kann nicht gestartet werden: {err}"
+sample_wrote_no_report = "sample hat keinen Bericht erstellt."
+sample_exited_with_status = "sample endete mit Status {value_1}."
+
+[cli.profiling_record]
+cannot_start_the_recording_thread = "Der Aufzeichnungsthread kann nicht gestartet werden: {err}"
+this_system_has_no_process_profiler = "Auf diesem System ist kein Prozess-Profiler verfügbar."
+
+[cli.profiling_sample]
+the_sample_report_has_no_call_graph = "Der Bericht von sample enthält keinen Aufrufgraphen."
+main_thread = "Hauptthread"
+several_threads = "Mehrere Threads"
+thread = "Thread {id}"
+
+[cli.profiling_win]
+tern_can_t_sample_itself_on_windows = "Tern kann unter Windows keine Stichproben des eigenen Prozesses erfassen."
+process = "Prozess {value_1}"
+it_runs_as_another_user_or_elevated = "Der Prozess läuft unter einem anderen Benutzerkonto oder mit erhöhten Rechten. Starte Tern als Administrator, um ein Profil des Prozesses zu erstellen."
+cannot_open_the_process = "Der Prozess kann nicht geöffnet werden: {value_1}"
+it_is_a_bit_process_tern_can = "Dies ist ein 32-Bit-Prozess. Tern kann unter Windows nur Profile für 64-Bit-Prozesse erstellen."
+cannot_load_the_process_s_symbols = "Die Symbole des Prozesses können nicht geladen werden: {value_1}"
+thread = "Thread {tid}"
+
+[cli.pulls]
+fix_flaky_park_tests = "Sporadisch fehlschlagende Tests für park korrigieren"
+
+[cli.push_gateway]
+error_gone = "Das Push-Gateway kennt dieses Gerät nicht mehr"
+error_not_url = "Die Angabe `{detail}` für das Push-Gateway ist keine URL"
+error_insecure = "Für das Push-Gateway ist https:// erforderlich (http:// nur für 127.0.0.1 oder localhost)"
+error_not_origin = "Die URL des Push-Gateways darf nur aus einem Origin und optional einem Pfad bestehen"
+the_push_gateway_answered = "Das Push-Gateway antwortete mit {status}{value_2}"
+the_push_gateway_s_answer_names_no = "Die Antwort des Push-Gateways enthält kein Feld {key}"
+could_not_reach_the_push_gateway = "Das Push-Gateway war nicht erreichbar: {e}"
+could_not_read_the_push_gateway_s = "Die Antwort des Push-Gateways konnte nicht gelesen werden: {e}"
+
+[cli.push_mod]
+error_not_an_answer = "`{detail}` ist keine Antwort auf eine Freigabeanfrage"
+error_unheld = "Dieses Smartphone verfügt nicht über eine solche Berechtigung"
+error_seal = "Die Antwort kann nicht versiegelt werden: {detail}"
+the_push_gateway_forgot_the_device_it = "Das Push-Gateway kennt das gerade registrierte Gerät nicht mehr"
+cannot_read_the_push_state = "Der Push-Status kann nicht gelesen werden: {e}"
+cannot_keep_the_push_state = "Der Push-Status kann nicht gespeichert werden: {e}"
+cannot_make_a_push_key = "Der Push-Schlüssel kann nicht erstellt werden: {e}"
+did_not_take_its_push_grant = "{value_1} hat die Push-Berechtigung nicht angenommen: {error}"
+
+[cli.record]
+error_recording = "Es wird bereits in {detail} aufgezeichnet"
+error_idle = "Keine Aufzeichnung aktiv"
+error_thread = "Der Schreibthread für die Aufzeichnung kann nicht gestartet werden: {detail}"
+a_recording_is_there_already = "Dort ist bereits eine Aufzeichnung vorhanden"
+a_recording_thread_panicked = "Ein Aufzeichnungsthread ist mit einer Panic abgebrochen"
+
+[cli.report]
+tern_keeps_no_logs_on_this_machine = "Tern führt auf diesem Rechner keine Protokolle"
+the_report_has_no_fields = "Der Bericht enthält keine Felder"
+answered = "{value_1} antwortete mit {status}"
+
+[cli.reviews]
+line = "Zeile {end}"
+lines = "Zeilen {start}–{end}"
+
+[cli.sandbox_helper]
+tern_sandbox_helper = "tern sandbox --helper: {error}"
+tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: Der Ressourcencontroller kann nicht betreut werden: {error}"
+unknown_request = "Unbekannte Anfrage"
+no_such_process = "Prozess nicht gefunden"
+not_your_process = "Der Prozess gehört dir nicht"
+a_system_process_or_one_that_changed = "Der Prozess ist ein Systemprozess oder hat seine Benutzer- oder Gruppenkennungen geändert"
+another_process_has_that_id_now = "Die ID gehört jetzt einem anderen Prozess"
+
+[cli.sandbox_linux]
+error_no_systemd = "Für Tab-Limits wird der Tab in einem systemd-Benutzer-Scope ausgeführt, aber {detail} ist nicht installiert"
+error_no_manager = "Für Tab-Limits wird deine systemd-Benutzerinstanz benötigt, sie ist jedoch nicht erreichbar: {detail}"
+error_no_cache = "Kein Cache-Verzeichnis für die Sperre der Sandbox"
+error_not_in_scope = "Dieser Terminalbereich liegt außerhalb des Sandbox-Scopes (cgroup: {detail})"
+tern_sandbox_this_system_doesn_t_let = "tern sandbox: Dein Benutzerkonto darf die CPU-Nutzung auf diesem System nicht begrenzen (systemd delegiert den Controller cpu nicht). Das Tab-Limit von {cpus} vCPU wird nicht durchgesetzt"
+tern_sandbox_this_system_doesn_t_let_2 = "tern sandbox: Dein Benutzerkonto darf die Speichernutzung auf diesem System nicht begrenzen (systemd delegiert den Controller memory nicht). Das Tab-Limit von {memory} MiB wird nicht durchgesetzt"
+
+[cli.sandbox_macos]
+error_no_cache = "Kein Cache-Verzeichnis für den Sandbox-Status"
+error_governor = "Der Ressourcencontroller der Sandbox wurde nicht gestartet: {detail}"
+error_program = "Das Programm wurde nicht gestartet: {program}: {source}"
+it_exited_at_once = "Das Programm endete sofort"
+
+[cli.sandbox_mod]
+error_unknown = "Unbekannte Option {detail}"
+error_no_value = "Für {detail} fehlt ein Wert"
+error_twice = "{detail} wurde zweimal angegeben"
+error_number = "{flag} erwartet eine ganze Zahl ab 1, nicht {value}"
+error_name = "--name erlaubt nur Buchstaben, Ziffern und das Zeichen -, nicht {detail}"
+error_no_name = "--name fehlt"
+error_no_program = "-- und das auszuführende Programm fehlen"
+usage = "Aufruf: tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]"
+unsupported = "tern sandbox: Dieses System unterstützt keine Ressourcenlimits für Tabs"
+tern_sandbox = "tern sandbox: {usage}\n{USAGE}"
+tern_sandbox_2 = "tern sandbox: {error}"
+
+[cli.session]
+command = "Befehl"
+not_connected_to = "Nicht mit {name} verbunden"
+this_tab_s_resource_limits_need_a = "Die Ressourcenlimits dieses Tabs erfordern einen neueren Sitzungsdaemon. Führe „Restart session daemon“ aus."
+could_not_start_the_shell = "Die Shell konnte nicht gestartet werden"
+runs_no_programs = "{name} führt keine Programme aus"
+needs_a_newer_session_daemon_run_restart = "Ein neuerer Sitzungsdaemon ist erforderlich. Führe „Restart session daemon“ aus."
+tern_runs_no_programs_here = "Tern führt hier keine Programme aus"
+panes_can_t_move_to_another_host = "Bereiche lassen sich nicht auf einen anderen Host verschieben"
+ignoring_notification_filter = "Benachrichtigungsfilter {rule_formatted} wird ignoriert"
+could_not_save_settings = "Die Einstellungen konnten nicht gespeichert werden"
+exit = "Beendet mit Status {status} · {value_2}"
+
+[cli.session_arrangement]
+unknown_tab_in_session = "Unbekannter Tab {spec} in Sitzung {space}"
+is_a_block_in_tab = "{why}: {spec} ist ein Block in Tab {value_3}"
+it_is_a_tab_of_session = "{why}: Es ist ein Tab der Sitzung {value_2}"
+its_tabs = "{why}; zugehörige Tabs: {value_2}"
+unknown_block = "Unbekannter Block {spec}"
+is_a_tab_holding_blocks = "{why}: {spec} ist ein Tab mit den Blöcken {value_3}"
+unknown_session = "Unbekannte Sitzung"
+unknown_session_2 = "Unbekannte Sitzung {space}"
+tab_occurs_in_two_groups = "Tab {id} kommt in zwei Gruppen vor"
+block_occurs_in_two_groups = "Block {id} kommt in zwei Gruppen vor"
+block_is_on_another_host = "Block {id} befindet sich auf einem anderen Host"
+an_empty_group_needs_an_existing_tab = "Eine leere Gruppe braucht einen vorhandenen Tab"
+block = "Block `{value_1}`"
+
+[cli.session_attach]
+restore_skipped = "{count, plural, one {Ein Block konnte nicht wiederhergestellt werden} other {{count} Blöcke konnten nicht wiederhergestellt werden}}"
+ephemeral = "Temporär:"
+reconnected = "Wieder verbunden"
+waiting_for_the_session_daemon = "Warte auf den Sitzungsdaemon"
+it_is_busy_this_window_s_sessions = "Der Sitzungsdaemon ist ausgelastet · Die Sitzungen dieses Fensters werden geöffnet, sobald er antwortet"
+restarted_the_session_daemon = "Sitzungsdaemon neu gestartet"
+the_session_daemon_couldn_t_switch_to = "Der Sitzungsdaemon konnte nicht auf diesen Build wechseln"
+every_program_kept_running = "{why} · Alle Programme liefen weiter"
+couldn_t_restart_the_session_daemon = "Der Sitzungsdaemon konnte nicht neu gestartet werden"
+only_one_saved_window_was_opened = "Nur ein gespeichertes Fenster wurde geöffnet"
+your_other_sessions_are_kept_use_tern = "Deine anderen Sitzungen bleiben erhalten. Mit `tern reopen KEY` öffnest du eine davon."
+could_not_start_the = "Start fehlgeschlagen: {what}"
+couldn_t_restart_tern = "Tern konnte nicht neu gestartet werden"
+the_session_daemon_stopped = "Der Sitzungsdaemon läuft nicht mehr"
+lost_the_connection_to = "Verbindung zu {name} verloren"
+lost_the_session_daemon = "Verbindung zum Sitzungsdaemon verloren"
+lost = "{name} nicht mehr erreichbar"
+its_programs_keep_running_there_retry_from = "Die Programme laufen dort weiter · Erneut über das Hostmenü versuchen"
+the_session_daemon_is_back = "Der Sitzungsdaemon ist wieder erreichbar"
+the_session_daemon_answered = "Der Sitzungsdaemon hat geantwortet"
+this_window_s_sessions_are_open = "Die Sitzungen dieses Fensters sind geöffnet"
+the_session_daemon_did_not_answer_within = "Der Sitzungsdaemon hat nicht innerhalb von {value_1} s geantwortet"
+browser_block = "Browserblock {url}"
+file_block = "Dateiblock {value_1}"
+git_block = "Git-Block {value_1}"
+in = "{kind} in {value_2}"
+
+[cli.session_control]
+the_window_could_not_take_the_command = "Das Fenster konnte den Befehl nicht entgegennehmen: {error}"
+
+[cli.session_file]
+not_a_request = "Keine Anfrage: {error}"
+
+[cli.session_host_prefs]
+no_remote_host = "Unbekannter Remote-Host. `inspect object=hosts` listet die verfügbaren Hosts auf."
+is_not_connected = "{value_1} ist nicht verbunden."
+runs_a_tern_too_old_to_share = "Die Tern-Version auf {value_1} ist zu alt, um ihre Einstellungen bereitzustellen."
+its_settings_did_not_decode = "Die Einstellungen konnten nicht dekodiert werden: {error}"
+
+[cli.session_hosts]
+connected = "Verbunden"
+connecting = "Verbindung wird hergestellt…"
+resuming = "Verbindung wird wiederhergestellt…"
+disconnected = "Verbindung getrennt: {error}"
+waiting_for_you_to_verify_its_key = "Warte auf die Bestätigung des Hostschlüssels"
+no_answer_for_a_few_seconds_typing = "Seit einigen Sekunden keine Antwort; Eingaben bleiben erhalten"
+reconnecting_attempt = "Verbindung wird wiederhergestellt (Versuch {attempt})…"
+the_connection_closed = "die Verbindung wurde geschlossen"
+the_host_is_not_connected = "der Host ist nicht verbunden"
+is_not_connected = "{name} ist nicht verbunden"
+paired_with = "Mit {name} gekoppelt"
+could_not_save_the_host_s_name = "Der Name des Hosts konnte nicht gespeichert werden"
+too_many_hosts = "zu viele Hosts"
+permission_denied = "Zugriff verweigert"
+could_not_pin_its_key = "der Schlüssel des Hosts konnte nicht fest hinterlegt werden: {error}"
+could_not_trust = "{name} konnte nicht als vertrauenswürdig markiert werden"
+could_not_trust_s_new_key = "Der neue Schlüssel von {name} konnte nicht als vertrauenswürdig markiert werden"
+could_not_remember_the_host = "Der Host konnte nicht gespeichert werden"
+is_gone_its_cloud_machine_was_discarded = "{name} ist nicht mehr verfügbar; die Cloud-Instanz wurde gelöscht"
+could_not_forget = "{value_1} konnte nicht aus den gespeicherten Hosts entfernt werden"
+could_not_move = "{value_1} konnte nicht verschoben werden"
+the_computer_refused_the_pairing_code = "der Computer hat den Kopplungscode abgelehnt"
+your_computer_refused_this_code = "Dein Computer hat diesen Code abgelehnt"
+codes_work_once_for_minutes_if_a = "Codes sind 10 Minuten gültig und nur einmal verwendbar. Wird auch ein neuer Code abgelehnt, aktualisiere Tern auf deinem Computer und zeige einen neuen Code an."
+this_machine_s_cloud_provider_no_longer = "Der Cloud-Anbieter dieses Rechners stimmt nicht mehr mit deinen Einstellungen überein"
+could_not_connect_to = "Verbindung zu {name} konnte nicht hergestellt werden"
+
+[cli.session_pip]
+they_collapse_into_decks = "Sie werden zu Stapeln zusammengefasst"
+they_collapse_into_decks_hides_them_all = "Sie werden zu Stapeln zusammengefasst; mit {keys} blendest du sie alle aus"
+pictures_in_picture_over = "{n} Bild-in-Bild-Ansichten über {name}"
+kept_as_a_block = "{name} als Block beibehalten"
+kept_a_block_as_a_picture_in = "Einen Block als Bild-in-Bild-Ansicht beibehalten"
+kept_blocks_as_pictures_in_picture = "{n} Blöcke als Bild-in-Bild-Ansichten beibehalten"
+another_window_left_them_in_no_tab = "Ein anderes Fenster hat sie keinem Tab zugeordnet"
+
+[cli.session_plugin]
+canvas = "Arbeitsfläche"
+catalog_problems = "{count, plural, one {Ein Plugin hat Probleme} other {{count} Plugins haben Probleme}}"
+no_plugin_on_defines_block_type = "Auf {name} definiert kein Plugin den Blocktyp {kind}"
+could_not_open_the_block = "Der Block konnte nicht geöffnet werden"
+no_block_type_on_this_host = "kein Blocktyp {value_1} auf diesem Host"
+could_not_start_the_block = "Der Block konnte nicht gestartet werden"
+
+[cli.session_poll]
+exited_with = "{what} endete mit Status {status}"
+
+[cli.snippet]
+the_directory_doesn_t_exist = "das Verzeichnis {value_1} existiert nicht"
+couldn_t_start = "{program} konnte nicht gestartet werden: {e}"
+lost_the_program = "Verbindung zum Programm verloren: {error}"
+
+[cli.update_tree]
+the_update_s_patch = "Patch des Updates: {e}"
+it_doesn_t_match_its_checksum = "stimmt nicht mit der Prüfsumme überein"
+couldn_t_make_from_the_patch = "{path} konnte nicht aus dem Patch erstellt werden: {e}"
+too_short = "zu kurz"
+not_a_tree_patch = "kein Verzeichnisbaum-Patch"
+its_manifest_overruns_it = "das Manifest reicht über das Ende des Patches hinaus"
+its_manifest_is_invalid = "das Manifest ist ungültig: {e}"
+it_names_a_path_tern_won_t = "der Patch nennt einen Pfad, unter dem Tern nicht schreibt: {path_formatted}"
+comes_before_its_folder = "{path} ist vor dem zugehörigen Ordner aufgeführt"
+it_lists_twice = "{path} ist doppelt aufgeführt"
+links_to_nothing = "{path} verweist ins Leere"
+has_no_sha = "{path} hat keine SHA-256-Prüfsumme"
+starts_from_a_path_tern_won_t = "{path} verwendet als Ausgangspunkt einen Pfad, von dem Tern nicht liest: {value_2_formatted}"
+s_blob_overruns_the_patch = "der Blob von {path} reicht über das Ende des Patches hinaus"
+has_no_contents = "{path} hat keinen Inhalt"
+isn_t_installed_here = "{value_1} ist hier nicht installiert"
+isn_t_the_file_the_patch_starts = "{value_1} ist nicht die Ausgangsdatei des Patches"
+it_has_no_contents = "kein Inhalt vorhanden"
+seek_before_the_start = "Positionierung vor dem Dateianfang"
+
+[cli.usage]
+error_json = "kein JSON: {detail}"
+error_not_object = "kein Nutzungsbericht: kein JSON-Objekt"
+omp_disabled_its_credentials = "omp hat seine Zugangsdaten deaktiviert"
+can_t_run_omp = "omp kann nicht ausgeführt werden"
+omp_usage_stopped = "Nutzung von omp beendet"
+omp_s_usage_report_didn_t_read = "Der Nutzungsbericht von omp konnte nicht gelesen werden"
+can_t_run_omp_2 = "omp kann nicht ausgeführt werden: {error}"
+omp_didn_t_answer = "omp hat nicht geantwortet"
+omp_failed = "omp ist fehlgeschlagen ({status})"
+
+[cli.web_fonts]
+no_window = "kein Fenster"
+status = "Status {value_1}"
+
+[cli.session_pane]
+untitled_note = "Notiz ohne Titel"
+processes = "Prozesse"
+canvas = "Zeichenfläche"
+screen = "Bildschirm"
+carly = "Carly"
+new_block = "Neuer Block"
+
+[cli.sealed]
+error_random = "Keine zufällige Nonce"
+error_too_long = "Der Text ist zu lang, um ihn zu versiegeln"
+
+[cli.themes_css]
+error_import = "@import muss den Namen eines Designs als Zeichenfolge angeben: @import \"dark-nord\";"
+
+[cli.session_webdata]
+shared = "Geteilt"
+private = "Privat"
+session = "Sitzung"

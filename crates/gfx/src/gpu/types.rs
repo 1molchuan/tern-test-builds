@@ -893,23 +893,23 @@ pub enum Lap {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Error {
 	/// No adapter runs the renderer.
-	#[error("no GPU adapter: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.no_gpu_adapter", detail = .0.as_str()))]
 	Adapter(String),
 	/// The adapter refused a device.
-	#[error("device request failed: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.device_request_failed", detail = .0.as_str()))]
 	Device(String),
 	/// The `CAMetalLayer`, window or canvas could not back a surface.
-	#[error("surface creation failed: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.surface_creation_failed", detail = .0.as_str()))]
 	CreateSurface(String),
 	/// The surface offers neither [`Format::Bgra8`] nor [`Format::Rgba8`].
-	#[error("surface supports no 8-bit non-sRGB format")]
+	#[error("{}", stencil_i18n::tr!("error.surface_supports_no_8_bit_non_srgb_format"))]
 	NoSurfaceFormat,
 	/// The GPU ran out of memory.
-	#[error("out of GPU memory: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.out_of_gpu_memory", detail = .0.as_str()))]
 	OutOfMemory(String),
 	/// The GPU or its driver refused the work: a shader that does not
 	/// compile, a resource it cannot make, a lost device.
-	#[error("GPU error: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.gpu_error", detail = .0.as_str()))]
 	Gpu(String),
 }
 

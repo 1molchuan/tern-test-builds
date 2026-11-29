@@ -56,7 +56,7 @@ const MAX_TITLE: usize = 120;
 
 /// A recording reached the clip's limits: it takes nothing more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("the recording reached the clip's limits")]
+#[error("{}", stencil_i18n::tr!("daemon.server_cast.recording_reached_clip_s_limits"))]
 pub(super) struct Full;
 
 /// The clip's limits ([`Encoder`]).

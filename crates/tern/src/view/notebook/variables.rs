@@ -19,6 +19,7 @@
 //! `PgUp` `PgDn` move between them, ↑ on the first goes back to the filter, ⏎
 //! or Space opens the row's menu.
 
+use stencil_i18n::tr;
 use std::{
 	cell::{Cell, RefCell},
 	rc::Rc,
@@ -90,16 +91,16 @@ impl Pane {
 /// Mounts the pane into `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 	let r = ui!(ui, parent =>
-		<div class="nb-pane nb-vars" role="region" aria-label="Variables">
+		<div class="nb-pane nb-vars" role="region" aria-label={tr!("blocks.notebook.variables")}>
 			<div class="nb-pane-head">
 				<span ref=count class="nb-pane-n"/>
 				<span class="nb-sp"/>
-				<button class="icon-btn nb-hb" aria-label="Refresh variables" title="Refresh variables"
+				<button class="icon-btn nb-hb" aria-label={tr!("blocks.notebook.refresh_variables")} title={tr!("blocks.notebook.refresh_variables")}
 					on:click={move |app: &mut Tern, _| refresh(app, id)}><i:repeat/></button>
 			</div>
 			<div class="nb-vars-table">
 				<div ref=head class="nb-vars-row head"/>
-				<div ref=scroller class="nb-vars-scroll" aria-label="Variables"/>
+				<div ref=scroller class="nb-vars-scroll" aria-label={tr!("blocks.notebook.variables")}/>
 			</div>
 			<div ref=empty/>
 		</div>
@@ -112,7 +113,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 	let mount_focus = Rc::clone(&focus_pending);
 	let columns = [
 		Column {
-			label:    "Name",
+			label:    &tr!("blocks.notebook.name"),
 			class:    "",
 			width:    None,
 			grow:     1.1,
@@ -120,7 +121,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 			sortable: false,
 		},
 		Column {
-			label:    "Type",
+			label:    &tr!("blocks.notebook.type"),
 			class:    "",
 			width:    None,
 			grow:     1.0,
@@ -128,7 +129,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 			sortable: false,
 		},
 		Column {
-			label:    "Size",
+			label:    &tr!("blocks.notebook.size"),
 			class:    "",
 			width:    None,
 			grow:     0.7,
@@ -136,7 +137,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 			sortable: false,
 		},
 		Column {
-			label:    "Value",
+			label:    &tr!("blocks.notebook.value"),
 			class:    "",
 			width:    None,
 			grow:     2.0,
@@ -208,7 +209,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 	let slot = table.filter_slot(ui).expect("table filter slot");
 	ui.add_class(slot, "nb-vars-find");
 	let filter = SearchField::default()
-		.label("Filter variables")
+		.label(tr!("blocks.notebook.filter_variables"))
 		.on_input(|app: &mut Tern, _| app.render())
 		.mount(ui, slot);
 	ui.add_class(filter.input, "nb-vars-filter");
@@ -321,24 +322,20 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &mut NotebookView, opened:
 	let vars: Vec<Variable> =
 		listing.map_or_default(|(_, v)| v.iter().filter(|v| passes(v, &filter)).cloned().collect());
 	let total = listing.map_or_default(|(_, v)| v.len());
-	ui.set_text(pane.count, &match total {
-		0 => String::new(),
-		1 => String::from("1 variable"),
-		n => format!("{n} variables"),
-	});
+	ui.set_text(pane.count, &if total == 0 { String::new() } else { tr!("blocks.notebook.count_plural_one_variable_other_variables", count = total) });
 	let (title, line) = if !started {
-		("No kernel yet", "Run a cell to see its variables.")
+		(tr!("blocks.notebook.no_kernel_yet"), tr!("blocks.notebook.run_a_cell_to_see_its_variables"))
 	} else if listing.is_none() {
-		("Loading variables…", "")
+		(tr!("blocks.notebook.loading_variables"), std::borrow::Cow::Borrowed(""))
 	} else if total == 0 {
-		("No variables yet", "Run a cell to see its variables.")
+		(tr!("blocks.notebook.no_variables_yet"), tr!("blocks.notebook.run_a_cell_to_see_its_variables"))
 	} else if vars.is_empty() {
-		("No matches", "No variable's name or type has that text.")
+		(tr!("blocks.notebook.no_matches"), tr!("blocks.notebook.no_variable_s_name_or_type_has_that_text"))
 	} else {
-		("", "")
+		(std::borrow::Cow::Borrowed(""), std::borrow::Cow::Borrowed(""))
 	};
-	ui.set_text(pane.empty_t, title);
-	ui.set_text(pane.empty_s, line);
+	ui.set_text(pane.empty_t, &title);
+	ui.set_text(pane.empty_s, &line);
 	ui.toggle_class(pane.root, "none", vars.is_empty());
 	*pane.rows.borrow_mut() = vars;
 	let rows = pane.rows.borrow();
@@ -507,7 +504,7 @@ fn row_press(app: &mut Tern, id: u64, name: &str, value: &str, ev: &mut Event) {
 
 /// A variable's context menu at (`x`, `y`).
 fn row_menu(app: &mut Tern, id: u64, name: &str, value: &str, x: f32, y: f32) {
-	let copy = |label: &'static str, text: String| {
+	let copy = |label: std::borrow::Cow<'static, str>, text: String| {
 		MenuItem::new(label).on_click(move |app: &mut Tern| {
 			app.system.set_clipboard(stencil_window::ClipboardData {
 				text: Some(text.clone()),
@@ -517,10 +514,10 @@ fn row_menu(app: &mut Tern, id: u64, name: &str, value: &str, x: f32, y: f32) {
 	};
 	let inspect = name.to_owned();
 	let items = vec![
-		copy("Copy Name", name.to_owned()),
-		copy("Copy Value", value.to_owned()),
+		copy(tr!("blocks.notebook.copy_name"), name.to_owned()),
+		copy(tr!("blocks.notebook.copy_value"), value.to_owned()),
 		MenuItem::separator(),
-		MenuItem::new("Inspect")
+		MenuItem::new(tr!("blocks.notebook.inspect"))
 			.sub(crate::view::menus::glyphs("⇧Tab"))
 			.on_click(move |app: &mut Tern| {
 				super::help::inspect(app, id, &inspect);

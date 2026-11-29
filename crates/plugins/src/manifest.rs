@@ -3,14 +3,18 @@
 //! linked package directory (`tern plugin link`).
 
 use std::{
-	collections::HashSet,
+	collections::{BTreeMap, HashSet},
 	fs,
 	path::{Component, Path, PathBuf},
 };
 
 use serde::Deserialize;
+use stencil_i18n::{Locale, tr};
 
-use crate::catalog::{BlockType, Entry, LensRule, Problem, Status};
+use crate::{
+	catalog::{BlockType, Entry, EntryL10n, LensRule, Problem, Status},
+	i18n::disk,
+};
 
 /// Largest `plugin.toml`.
 const MANIFEST_MAX: u64 = 64 << 10;
@@ -54,6 +58,39 @@ pub struct Manifest {
 	/// Command lenses (`tern.lens.define` in the host entry).
 	#[serde(default)]
 	pub lenses:      Vec<LensDecl>,
+	/// Translation catalog directory, relative to the package.
+	#[serde(default)]
+	pub locales: Option<String>,
+	/// Default language tag for plugin messages (English when omitted).
+	#[serde(default)]
+	pub default_locale: Option<String>,
+	/// Localized display metadata by language tag.
+	#[serde(default)]
+	pub l10n: BTreeMap<String, ManifestL10n>,
+}
+
+/// A `[l10n.<locale>]` table.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestL10n {
+	/// Localized plugin name.
+	#[serde(default)]
+	pub name: Option<String>,
+	/// Localized plugin description.
+	#[serde(default)]
+	pub description: Option<String>,
+	/// Localized block metadata, keyed by declared block id.
+	#[serde(default)]
+	pub blocks: BTreeMap<String, BlockL10n>,
+}
+
+/// A `[l10n.<locale>.blocks.<id>]` table.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockL10n {
+	/// Localized block title.
+	#[serde(default)]
+	pub title: Option<String>,
 }
 
 /// A `[[blocks]]` table.
@@ -131,6 +168,10 @@ pub struct Package {
 	pub manifest: Manifest,
 	/// Its `styles`, concatenated (≤ 256 KiB).
 	pub css:      String,
+	/// The translation catalog directory, relative to this package.
+	pub locales_dir: Option<PathBuf>,
+	/// The default language tag for plugin messages.
+	pub default_locale: Locale,
 }
 
 /// What the plugins directory holds.
@@ -166,7 +207,7 @@ impl Package {
 	pub fn entry(&self, status: Status) -> Entry {
 		let m = &self.manifest;
 		let icon = icon(m.icon.as_deref());
-		Entry {
+		let mut entry = Entry {
 			id: m.id.clone(),
 			name: m.name.clone(),
 			version: m.version.clone(),
@@ -184,6 +225,7 @@ impl Package {
 						.map_or_else(|| icon.clone(), |i| self::icon(Some(i))),
 					files:   b.files.clone(),
 					palette: b.palette,
+					titles: BTreeMap::new(),
 				})
 				.collect(),
 			lenses: m
@@ -196,7 +238,49 @@ impl Package {
 			status,
 			icon,
 			paused: Vec::new(),
+			l10n: BTreeMap::new(),
+		};
+		if let Some(dir) = disk::discover(&self.dir, self.locales_dir.as_deref()) {
+			match disk::load(&self.dir, dir) {
+				Ok(locales) => {
+					for (locale, mut catalog) in locales {
+						let name = catalog.messages.remove("manifest.name");
+						let description = catalog.messages.remove("manifest.description");
+						if name.is_some() || description.is_some() {
+							entry.l10n.insert(locale.tag().to_owned(), EntryL10n { name, description });
+						}
+						for block in &mut entry.blocks {
+							let title = format!("manifest.blocks.{}.title", block.id);
+							if let Some(title) = catalog.messages.remove(&title) {
+								block.titles.insert(locale.tag().to_owned(), title);
+							}
+						}
+					}
+				},
+				Err(error) => tracing::warn!(plugin = self.id(), %error, "cannot load localized metadata"),
+			}
 		}
+		for (tag, localized) in &m.l10n {
+			let Ok(locale) = Locale::parse(tag) else {
+				continue;
+			};
+			let tag = locale.tag();
+			if localized.name.is_some() || localized.description.is_some() {
+				let metadata = entry.l10n.entry(tag.to_owned()).or_default();
+				if let Some(name) = &localized.name {
+					metadata.name = Some(name.clone());
+				}
+				if let Some(description) = &localized.description {
+					metadata.description = Some(description.clone());
+				}
+			}
+			for block in &mut entry.blocks {
+				if let Some(title) = localized.blocks.get(&block.id).and_then(|block| block.title.as_ref()) {
+					block.titles.insert(tag.to_owned(), title.clone());
+				}
+			}
+		}
+		entry
 	}
 }
 
@@ -225,7 +309,7 @@ fn relative(what: &str, path: &str) -> Result<(), String> {
 			.components()
 			.all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 	{
-		return Err(format!("{what} {path:?} must be a relative path inside the plugin"));
+		return Err(tr!("manifest.relative_path", field = what, path = format!("{path:?}")));
 	}
 	Ok(())
 }
@@ -235,7 +319,7 @@ fn entry_path(what: &str, path: &str) -> Result<(), String> {
 	relative(what, path)?;
 	match Path::new(path).extension().and_then(|e| e.to_str()) {
 		Some("luau" | "lua") => Ok(()),
-		_ => Err(format!("{what} {path:?} must be a .luau or .lua file")),
+		_ => Err(tr!("manifest.entry_extension", field = what, path = format!("{path:?}"))),
 	}
 }
 
@@ -246,28 +330,28 @@ fn entry_path(what: &str, path: &str) -> Result<(), String> {
 /// The first rule `text` breaks.
 pub fn parse(text: &str) -> Result<Manifest, String> {
 	if text.len() as u64 > MANIFEST_MAX {
-		return Err("plugin.toml is larger than 64 KiB".into());
+		return Err(tr!("manifest.manifest_size").into_owned());
 	}
 	let table: toml::Table = toml::from_str(text).map_err(|e| e.message().to_owned())?;
 	match table.get("schema") {
-		None => return Err("missing schema".into()),
+		None => return Err(tr!("manifest.missing_schema").into_owned()),
 		Some(toml::Value::Integer(1)) => {},
-		Some(toml::Value::Integer(n)) => return Err(format!("unsupported schema {n}")),
-		Some(_) => return Err("schema must be an integer".into()),
+		Some(toml::Value::Integer(n)) => return Err(tr!("manifest.unsupported_schema", schema = n.to_string())),
+		Some(_) => return Err(tr!("manifest.integer_schema").into_owned()),
 	}
 	let m: Manifest = toml::from_str(text).map_err(|e| e.message().to_owned())?;
 	if !valid_id(&m.id) {
-		return Err(format!("invalid id {:?} (lowercase letters, digits and -, 1-32 long)", m.id));
+		return Err(tr!("manifest.invalid_id", id = format!("{:?}", m.id)));
 	}
 	if m.id == "tern" {
-		return Err("plugin id \"tern\" is reserved for native blocks".into());
+		return Err(tr!("manifest.reserved_id").into_owned());
 	}
 	let name_len = m.name.chars().count();
 	if !(1..=64).contains(&name_len) {
-		return Err("name must be 1-64 characters".into());
+		return Err(tr!("manifest.name_length").into_owned());
 	}
 	if m.host.is_none() && m.window.is_none() {
-		return Err("needs a host or window entry".into());
+		return Err(tr!("manifest.needs_entry").into_owned());
 	}
 	if let Some(host) = &m.host {
 		entry_path("host", host)?;
@@ -278,34 +362,47 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 	for style in &m.styles {
 		relative("style", style)?;
 	}
+	if let Some(locales) = &m.locales {
+		relative("locales", locales)?;
+	}
+	if let Some(locale) = &m.default_locale {
+		parse_locale("default_locale", locale)?;
+	}
+	for locale in m.l10n.keys() {
+		parse_locale("l10n", locale)?;
+	}
 	if m.host.is_none() && !m.blocks.is_empty() {
-		return Err("blocks need a host entry".into());
+		return Err(tr!("manifest.blocks_need_host").into_owned());
 	}
 	if m.host.is_none() && !m.lenses.is_empty() {
-		return Err("lenses need a host entry".into());
+		return Err(tr!("manifest.lenses_need_host").into_owned());
 	}
 	let mut seen = HashSet::new();
 	for block in &m.blocks {
 		if !valid_id(&block.id) {
-			return Err(format!("invalid block id {:?}", block.id));
+			return Err(tr!("manifest.invalid_block_id", id = format!("{:?}", block.id)));
 		}
 		if !seen.insert(&block.id) {
-			return Err(format!("duplicate block id {:?}", block.id));
+			return Err(tr!("manifest.duplicate_block_id", id = format!("{:?}", block.id)));
 		}
 	}
 	let mut seen = HashSet::new();
 	for lens in &m.lenses {
 		if !valid_id(&lens.id) {
-			return Err(format!("invalid lens id {:?}", lens.id));
+			return Err(tr!("manifest.invalid_lens_id", id = format!("{:?}", lens.id)));
 		}
 		if !seen.insert(&lens.id) {
-			return Err(format!("duplicate lens id {:?}", lens.id));
+			return Err(tr!("manifest.duplicate_lens_id", id = format!("{:?}", lens.id)));
 		}
 		if lens.patterns.is_empty() {
-			return Err(format!("lens {:?} needs at least one match pattern", lens.id));
+			return Err(tr!("manifest.lens_missing_pattern", id = format!("{:?}", lens.id)));
 		}
 	}
 	Ok(m)
+}
+
+fn parse_locale(field: &str, tag: &str) -> Result<Locale, String> {
+	Locale::parse(tag).map_err(|_| tr!("manifest.invalid_locale", field = field, tag = format!("{tag:?}")))
 }
 
 /// The packages in `plugins_dir`: subdirectories with a `plugin.toml`
@@ -344,7 +441,7 @@ pub fn load(plugins_dir: &Path) -> Installed {
 			Ok(package) if packages.iter().any(|p| p.id() == package.id()) => {
 				installed
 					.problems
-					.push(problem(&dir, format!("duplicate id {}", package.id())));
+					.push(problem(&dir, tr!("manifest.duplicate_id", id = package.id())));
 			},
 			Ok(package) => packages.push(package),
 			Err(error) => installed.problems.push(problem(&dir, error)),
@@ -354,7 +451,7 @@ pub fn load(plugins_dir: &Path) -> Installed {
 	for extra in packages.drain(PLUGINS_MAX.min(packages.len())..) {
 		installed
 			.problems
-			.push(problem(&extra.dir, "too many plugins".into()));
+			.push(problem(&extra.dir, tr!("manifest.too_many_plugins").into_owned()));
 	}
 	installed.packages = packages;
 	installed
@@ -367,13 +464,13 @@ fn problem(dir: &Path, error: String) -> Problem {
 
 /// The package directory a `.path` file names.
 fn link(file: &Path) -> Result<PathBuf, String> {
-	let text = fs::read_to_string(file).map_err(|e| format!("cannot read link: {e}"))?;
+	let text = fs::read_to_string(file).map_err(|e| tr!("manifest.read_link", error = e.to_string()))?;
 	let dir = PathBuf::from(text.trim());
 	if !dir.is_absolute() {
-		return Err(format!("link target {:?} is not an absolute path", text.trim()));
+		return Err(tr!("manifest.relative_link", target = format!("{:?}", text.trim())));
 	}
 	if !dir.is_dir() {
-		return Err(format!("link target {} is not a directory", dir.display()));
+		return Err(tr!("manifest.link_not_dir", target = dir.to_string_lossy()));
 	}
 	Ok(dir)
 }
@@ -386,30 +483,36 @@ fn link(file: &Path) -> Result<PathBuf, String> {
 /// missing, or a style cannot be read or the styles are too large.
 pub fn package(dir: &Path) -> Result<Package, String> {
 	let file = dir.join("plugin.toml");
-	let meta = fs::metadata(&file).map_err(|_| "no plugin.toml".to_owned())?;
+	let meta = fs::metadata(&file).map_err(|_| tr!("manifest.no_manifest").into_owned())?;
 	if meta.len() > MANIFEST_MAX {
-		return Err("plugin.toml is larger than 64 KiB".into());
+		return Err(tr!("manifest.manifest_size").into_owned());
 	}
-	let text = fs::read_to_string(&file).map_err(|e| format!("cannot read plugin.toml: {e}"))?;
+	let text = fs::read_to_string(&file)
+		.map_err(|e| tr!("manifest.read_manifest", error = e.to_string()))?;
 	let manifest = parse(&text)?;
 	for entry in [&manifest.host, &manifest.window].into_iter().flatten() {
 		if !dir.join(entry).is_file() {
-			return Err(format!("missing entry {entry}"));
+			return Err(tr!("manifest.missing_entry", entry = entry.as_str()));
 		}
 	}
 	let mut css = String::new();
 	for style in &manifest.styles {
 		let text = fs::read_to_string(dir.join(style))
-			.map_err(|e| format!("cannot read style {style}: {e}"))?;
+			.map_err(|e| tr!("manifest.read_style", style = style.as_str(), error = e.to_string()))?;
 		if css.len() + text.len() > STYLES_MAX {
-			return Err("styles are larger than 256 KiB".into());
+			return Err(tr!("manifest.styles_size").into_owned());
 		}
 		if !css.is_empty() && !css.ends_with('\n') {
 			css.push('\n');
 		}
 		css.push_str(&text);
 	}
-	Ok(Package { dir: dir.to_path_buf(), manifest, css })
+	let locales_dir = disk::discover(dir, manifest.locales.as_deref().map(Path::new)).map(Path::to_owned);
+	let default_locale = manifest
+		.default_locale
+		.as_deref()
+		.map_or(Ok(Locale::EN), |tag| parse_locale("default_locale", tag))?;
+	Ok(Package { dir: dir.to_path_buf(), manifest, css, locales_dir, default_locale })
 }
 
 #[cfg(test)]
@@ -453,12 +556,75 @@ match = ["kubectl get *", "k get *"]
 		assert!(!m.blocks[1].palette);
 		assert_eq!(m.lenses[0].patterns, ["kubectl get *", "k get *"]);
 
-		let package = Package { dir: "/p/k8s".into(), manifest: m, css: ".a{}".into() };
+		let package = Package {
+			dir: "/p/k8s".into(), manifest: m, css: ".a{}".into(), ..Package::default()
+		};
 		let entry = package.entry(Status::Ready);
 		assert_eq!(entry.blocks[1].icon, DEFAULT_ICON);
 		assert_eq!(entry.blocks[0].icon, entry.icon);
 		assert!(entry.host && entry.window);
 		assert_eq!(entry.lenses[0].id, "get");
+	}
+
+	#[test]
+	fn localized_metadata_merges_with_locale_fallback() {
+		let tmp = tempfile::tempdir().unwrap();
+		let dir = tmp.path();
+		write_package(
+			dir,
+			"k8s",
+			r#"locales = "translations"
+default_locale = "ja"
+[[blocks]]
+id = "pods"
+title = "Pods"
+[l10n.ja]
+name = "クラスター"
+[l10n.ja.blocks.pods]
+title = "ポッド"
+[l10n.fr]
+description = "Une grappe"
+"#,
+		);
+		fs::create_dir(dir.join("translations")).unwrap();
+		fs::write(
+			dir.join("translations/ja.toml"),
+			"[manifest]\nname = 'Kubernetes 日本'\ndescription = '日本語'\n",
+		)
+		.unwrap();
+		fs::write(
+			dir.join("translations/fr.json"),
+			r#"{"manifest":{"name":"Kubernetes FR","blocks":{"pods":{"title":"Pods FR"}}}}"#,
+		)
+		.unwrap();
+		let loaded = package(dir).unwrap();
+		assert_eq!(loaded.locales_dir.as_deref(), Some(Path::new("translations")));
+		assert_eq!(loaded.default_locale.tag(), "ja");
+		assert_eq!(loaded.manifest.l10n["ja"].name.as_deref(), Some("クラスター"));
+
+		let entry = loaded.entry(Status::Ready);
+		stencil_i18n::with_locale(Locale::parse("ja-JP").unwrap(), || {
+			assert_eq!(entry.localized_name(), "クラスター");
+			assert_eq!(entry.localized_description(), "日本語");
+			assert_eq!(entry.blocks[0].localized_title(), "ポッド");
+		});
+		let fr = Locale::parse("fr-CA").unwrap();
+		assert_eq!(entry.localized_name_for(&fr), "Kubernetes FR");
+		assert_eq!(entry.localized_description_for(&fr), "Une grappe");
+		assert_eq!(entry.blocks[0].localized_title_for(&fr), "Pods FR");
+		assert_eq!(entry.localized_name_for(&Locale::EN), "k8s");
+		assert_eq!(entry.localized_description_for(&Locale::EN), "");
+		assert_eq!(entry.blocks[0].localized_title_for(&Locale::EN), "Pods");
+		let catalog = crate::catalog::Catalog { plugins: vec![entry], ..Default::default() };
+		let replica = crate::catalog::Catalog::from_json(&catalog.to_json()).unwrap();
+		assert_eq!(replica, catalog);
+
+		write_package(dir, "k8s", "");
+		fs::rename(dir.join("translations"), dir.join("locales")).unwrap();
+		let auto = package(dir).unwrap();
+		assert_eq!(auto.locales_dir.as_deref(), Some(Path::new("locales")));
+		assert_eq!(auto.default_locale, Locale::EN);
+		assert_eq!(auto.entry(Status::Ready).localized_name_for(&fr), "Kubernetes FR");
 	}
 
 	fn rejects(text: &str, needle: &str) {
@@ -494,6 +660,9 @@ match = ["kubectl get *", "k get *"]
 			),
 			"lenses need a host",
 		);
+		rejects(&format!("{base}locales = \"../locales\"\n"), "relative path");
+		rejects(&format!("{base}default_locale = \"!\"\n"), "valid language tag");
+		rejects(&format!("{base}[l10n.\"!\"]\nname = \"X\"\n"), "valid language tag");
 		rejects(&format!("{base}color = \"red\"\n"), "unknown field");
 		rejects(
 			&format!("{base}[[blocks]]\nid = \"b\"\ntitle = \"B\"\nshape = 1\n"),

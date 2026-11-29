@@ -90,14 +90,14 @@ impl RpcError {
 /// `params` as the request type `T`; `-32602` when they do not fit.
 pub(crate) fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, RpcError> {
 	serde_json::from_value(params)
-		.map_err(|error| RpcError::new(RpcError::INVALID_PARAMS, format!("invalid params: {error}")))
+		.map_err(|error| RpcError::new(RpcError::INVALID_PARAMS, stencil_i18n::tr!("error.invalid_params", error = error.to_string())))
 }
 
 /// Why an agent could not be started.
 #[derive(Debug, thiserror::Error)]
 pub enum SpawnError {
 	/// Its program did not start.
-	#[error("couldn't start {program}: {source}")]
+	#[error("{}", stencil_i18n::tr!("error.spawn", program = program.as_str(), source = source.to_string()))]
 	Program {
 		/// The program, as the command named it.
 		program: String,
@@ -198,7 +198,7 @@ pub fn spawn(mut command: Command, wake: Wake) -> Result<Connection, SpawnError>
 		stencil_io::io(Qos::Background).spawn(async move {
 			let _ = child.wait().await;
 		});
-		let source = io::Error::other("its pipes are missing");
+		let source = io::Error::other(stencil_i18n::tr!("error.missing_pipes").into_owned());
 		return Err(SpawnError::Program { program, source });
 	};
 	tracing::debug!(pid = child.id(), program, "agent started");
@@ -545,7 +545,7 @@ fn response(id: &Value, fields: &mut Map<String, Value>) -> Option<Incoming> {
 		(Some(error), _) if !error.is_null() => {
 			Err(RpcError::deserialize(&error).unwrap_or_else(|_| RpcError {
 				code:    RpcError::INTERNAL,
-				message: String::from("the agent sent a malformed error"),
+				message: String::from(stencil_i18n::tr!("error.malformed")),
 				data:    Some(error),
 			}))
 		},

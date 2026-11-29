@@ -128,7 +128,7 @@ fn present(
 				let (label, entries) = (branch.label.clone(), branch.entries.clone());
 				add(
 					&sheet,
-					&format!("{} ›", branch.label),
+					&stencil_i18n::tr!("menu.submenu", label = &branch.label),
 					uikit::ACTION_STYLE_DEFAULT,
 					branch.enabled,
 					move || {
@@ -158,7 +158,9 @@ fn present(
 		}
 	}
 	let cancel = target.clone();
-	add(&sheet, "Cancel", uikit::ACTION_STYLE_CANCEL, true, move || finish(&cancel, None));
+	add(&sheet, &stencil_i18n::tr!("dialog.cancel"), uikit::ACTION_STYLE_CANCEL, true, move || {
+		finish(&cancel, None);
+	});
 	anchor(&sheet, view, DRect::from_origin_size(at, DSize::new(1.0, 1.0)));
 	OPEN.with_borrow_mut(|open| *open = Some(sheet.clone()));
 	// SAFETY: presenting a fresh controller from the window's root.

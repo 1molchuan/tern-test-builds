@@ -1,0 +1,9 @@
+[command]
+empty_line = "ایک خالی سطر"
+spelling = "ہدف دستاویز کے متنی خانوں کا املا ایسی لغت سے جانچیں جس میں صرف WORDs کا املا غلط ہو (GUESSes: ان کے لیے تجاویز؛ off: املا کی جانچ نہیں)"
+unknown = "{command}: یہ stencil-spelling کی کمانڈ نہیں ہے"
+
+[menu]
+ignore = "املا نظر انداز کریں"
+learn = "املا یاد رکھیں"
+no_guesses = "کوئی تجویز نہیں ملی"

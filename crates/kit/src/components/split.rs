@@ -61,7 +61,7 @@ impl<A: 'static> Default for Split<A> {
 			fraction:  0.5,
 			default:   None,
 			min:       Vec2::new(80.0, 80.0),
-			label:     "Resize".into(),
+			label:     stencil_i18n::tr!("split.resize").into(),
 			on_resize: None,
 		}
 	}
@@ -452,7 +452,7 @@ impl<A: HasUi> Component<A> for Split<A> {
 		ui.add_class(second, "b");
 		ui.set_attr(grip, "tabindex", "0");
 		ui.set_attr(grip, "aria-label", self.label.clone());
-		ui.set_attr(grip, "title", format!("{}  Double-click to reset", self.label));
+		ui.set_attr(grip, "title", stencil_i18n::tr!("split.reset", label = self.label.as_str()));
 		ui.set_attr(grip, "aria-orientation", if col { "horizontal" } else { "vertical" });
 		ui.set_attr(grip, "aria-valuemin", "0");
 		ui.set_attr(grip, "aria-valuemax", "100");

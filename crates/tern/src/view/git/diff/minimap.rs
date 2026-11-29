@@ -8,6 +8,7 @@
 //! under the pointer as it moves and making the hunk there current. The
 //! whole file (File mode) hides it: the code view shows its own rail.
 
+use stencil_i18n::tr;
 use std::rc::Rc;
 
 use stencil_diff::layout::Vis;
@@ -45,7 +46,7 @@ struct Run {
 /// Installs the rail on block `id`'s minimap.
 pub fn install(app: &mut Tern, id: u64) {
 	if let Some(n) = nodes(app, id) {
-		rail::install(&mut app.ui, n.mini, Some("Changes — click to jump"));
+		rail::install(&mut app.ui, n.mini, Some(&tr!("git.diff_minimap.changes_click_to_jump")));
 	}
 }
 
@@ -68,7 +69,7 @@ pub fn rebuild(app: &mut Tern, id: u64) {
 		let starts: Vec<usize> = doc.hunks.iter().map(|h| layout.at(h.row)).collect();
 		let n = starts.len();
 		let labels: Vec<Rc<str>> = (1..=n)
-			.map(|k| Rc::from(format!("Change {k} of {n}")))
+			.map(|k| Rc::from(tr!("git.diff_minimap.change_k_of_n", k = k, n = n)))
 			.collect();
 		model::bands(layout.len(), |i| model::band(doc, layout.vis[i]))
 			.into_iter()

@@ -48,6 +48,7 @@ mod paint;
 #[cfg(native)]
 pub mod world;
 
+use stencil_i18n::tr;
 use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
 use stencil_kit::{MenuItem, Segmented, SegmentedHandle, SubmitPolicy, TextArea};
@@ -310,10 +311,10 @@ impl ScreenView {
 /// Mounts screen block `id`'s view into its pane body.
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> ScreenView {
 	let r = ui!(ui, body =>
-		<div class="tn-screen" role="region" aria-label="Screen"
+		<div class="tn-screen" role="region" aria-label={tr!("widgets.screen.screen")}
 			on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}>
 			<div class="sc-bar">
-				<button ref=pick class="btn sm quiet sc-pick" aria-haspopup="menu" title="Display"
+				<button ref=pick class="btn sm quiet sc-pick" aria-haspopup="menu" title={tr!("widgets.screen.display")}
 					on:click={move |app: &mut Tern, ev| display_menu(app, id, ev.current)}>
 					<i:monitor/><span ref=picked class="lbl"/><i:chev/>
 				</button>
@@ -326,7 +327,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 				<span ref=status class="sc-status"/>
 			</div>
 			<div ref=stage class="sc-stage">
-				<div ref=canvas class="sc-canvas" role="img" aria-label="Shared screen"
+				<div ref=canvas class="sc-canvas" role="img" aria-label={tr!("widgets.screen.shared_screen")}
 					on:pointerdown={move |app: &mut Tern, ev| input::pointer_down(app, id, ev)}
 					on:pointermove={move |app: &mut Tern, ev| input::pointer_move(app, id, ev)}
 					on:pointerup={move |app: &mut Tern, ev| input::pointer_up(app, id, ev)}
@@ -340,7 +341,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 		</div>
 	);
 	let input = TextArea::default()
-		.label("Keyboard input for the shared screen")
+		.label(tr!("widgets.screen.keyboard_input_for_the_shared_screen"))
 		.spellcheck(false)
 		.submit_policy(SubmitPolicy::Never)
 		.mount(ui, r.input_host)
@@ -352,8 +353,8 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 	ui.on(input, EventKind::Blur, move |app: &mut Tern, _| input::blurred(app, id));
 	ui.on(r.canvas, EventKind::PointerCancel, move |app: &mut Tern, _| input::lost(app, id));
 	let mode = Segmented::default()
-		.option("fit", "Fit")
-		.option("actual", "Actual size")
+		.option("fit", tr!("widgets.screen.fit"))
+		.option("actual", tr!("widgets.screen.actual_size"))
 		.value(if block.actual { "actual" } else { "fit" })
 		.on_change(move |app: &mut Tern, value| {
 			app.session.set_screen_actual(id, value == "actual");
@@ -361,7 +362,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 		})
 		.mount(ui, r.modes);
 	ui.add_class(mode.root, "mode-seg");
-	ui.set_attr(mode.root, "aria-label", "Size");
+	ui.set_attr(mode.root, "aria-label", tr!("widgets.screen.size"));
 	let scene = Rc::new(RefCell::new(Scene { actual: block.actual, ..Scene::default() }));
 	ui.set_painted(r.canvas, paint::Canvas(Rc::clone(&scene)));
 	ScreenView {
@@ -487,7 +488,7 @@ fn reach(app: &Tern, host: HostId) -> Reach {
 	}
 	match app.session.host(host).map(|h| &h.link.state) {
 		Some(state) if host != hosts::LOCAL => Reach::Lost(state.describe()),
-		_ => Reach::Lost(String::from("Reconnecting to the session daemon…")),
+		_ => Reach::Lost(tr!("widgets.screen.reconnecting_to_the_session_daemon").into_owned()),
 	}
 }
 
@@ -565,7 +566,10 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 				},
 				Err(error) => {
 					view.phase =
-						Phase::Failed(Failure::new(FailureKind::Other, format!("cannot start: {error}")));
+						Phase::Failed(Failure::new(FailureKind::Other, tr!(
+							"widgets.screen.cannot_start",
+							error = stencil_i18n::Arg::display(&error),
+						)));
 					return;
 				},
 			}
@@ -887,7 +891,7 @@ fn face(app: &Tern, id: u64, block: &ScreenBlock, reach: &Reach) -> Option<Face>
 				None => d.primary,
 			})
 		})
-		.map_or_else(|| String::from("Display"), |d| d.name.clone());
+		.map_or_else(|| tr!("widgets.screen.display").into_owned(), |d| d.name.clone());
 	let mut status = name.clone();
 	if let Some(d) = &view.display {
 		status.push_str(" · ");
@@ -940,8 +944,14 @@ fn show(ui: &mut Ui<Tern>, view: &mut ScreenView, face: Option<Face>) {
 	let before = view.face.take();
 	let was = |f: fn(&Face) -> bool| before.as_ref().map(f);
 	ui.set_text(view.picked, &face.display);
-	ui.set_attr(view.pick, "title", format!("Display: {}", face.display));
-	ui.set_attr(view.pick, "aria-label", format!("Display: {}", face.display));
+	ui.set_attr(view.pick, "title", tr!(
+		"widgets.screen.display_2",
+		value = stencil_i18n::Arg::display(&face.display),
+	));
+	ui.set_attr(view.pick, "aria-label", tr!(
+		"widgets.screen.display_2",
+		value = stencil_i18n::Arg::display(&face.display),
+	));
 	ui.set_text(view.status, &face.status);
 	ui.set_attr(view.status, "title", face.status.clone());
 	if was(|f| f.actual) != Some(face.actual) {
@@ -955,23 +965,23 @@ fn show(ui: &mut Ui<Tern>, view: &mut ScreenView, face: Option<Face>) {
 	{
 		let (icon, label, title) = if face.control {
 			let title = if face.release.is_empty() {
-				String::from("Control: the pointer and keys go to the screen")
+				tr!("widgets.screen.control_the_pointer_and_keys_go_to_the_screen").into_owned()
 			} else {
-				format!(
-					"Control: the pointer and keys go to the screen ({} for view only)",
-					face.release
+				tr!(
+					"widgets.screen.control_the_pointer_and_keys_go_to_the_screen_for_view",
+					value = stencil_i18n::Arg::display(&face.release),
 				)
 			};
-			(Icon::Cursor, "Control", title)
+			(Icon::Cursor, tr!("widgets.screen.control"), title)
 		} else {
-			(Icon::Eye, "View only", String::from("View only: the pointer and keys stay here"))
+			(Icon::Eye, tr!("widgets.screen.view_only"), tr!("widgets.screen.view_only_the_pointer_and_keys_stay_here").into_owned())
 		};
 		ui.clear_children(view.glyph);
 		Component::<Tern>::mount(icon, ui, view.glyph);
-		ui.set_text(view.said, label);
+		ui.set_text(view.said, &label);
 		ui.set_attr(view.control, "title", title);
 		ui.set_attr(view.control, "aria-checked", if face.control { "true" } else { "false" });
-		ui.set_attr(view.control, "aria-label", "Control");
+		ui.set_attr(view.control, "aria-label", tr!("widgets.screen.control"));
 		ui.toggle_class(view.root, "ctl", face.control);
 	}
 	if let Some([w, h]) = face.frame {
@@ -1004,16 +1014,16 @@ fn show_note(ui: &mut Ui<Tern>, view: &ScreenView, note: &Note) {
 		Note::Connecting { host } => (
 			Icon::Monitor,
 			false,
-			format!("Connecting to {host}…"),
-			String::from("The screen shows once its first frame arrives."),
+			tr!("widgets.screen.connecting_to", host = stencil_i18n::Arg::display(&host)),
+			tr!("widgets.screen.the_screen_shows_once_its_first_frame_arrives").into_owned(),
 		),
 		Note::Lost { host, detail } => (
 			Icon::Plug,
 			false,
 			if host == hosts::THIS_MACHINE_LABEL {
-				String::from("Lost the session daemon")
+				tr!("widgets.screen.lost_the_session_daemon").into_owned()
 			} else {
-				format!("Lost the connection to {host}")
+				tr!("widgets.screen.lost_the_connection_to", host = stencil_i18n::Arg::display(&host))
 			},
 			detail.clone(),
 		),
@@ -1064,8 +1074,8 @@ fn show_note(ui: &mut Ui<Tern>, view: &ScreenView, note: &Note) {
 	}
 	let acts = card.actions;
 	let settings = match failure.kind {
-		FailureKind::CapturePermission => Some(("Open Screen Recording settings", SCREEN_RECORDING)),
-		FailureKind::InputPermission => Some(("Open Accessibility settings", ACCESSIBILITY)),
+		FailureKind::CapturePermission => Some((tr!("widgets.screen.open_screen_recording_settings"), SCREEN_RECORDING)),
+		FailureKind::InputPermission => Some((tr!("widgets.screen.open_accessibility_settings"), ACCESSIBILITY)),
 		_ => None,
 	}
 	.filter(|_| *here && cfg!(target_os = "macos") && os.is_none_or(|os| os == Os::Mac));
@@ -1076,11 +1086,11 @@ fn show_note(ui: &mut Ui<Tern>, view: &ScreenView, note: &Note) {
 	}
 	if failure.kind == FailureKind::DisplayGone {
 		ui!(ui, acts =>
-			<button class="btn sm quiet" on:click={move |app: &mut Tern, _| main_display(app, id)}>"Show the main display"</button>
+			<button class="btn sm quiet" on:click={move |app: &mut Tern, _| main_display(app, id)}>{tr!("widgets.screen.show_the_main_display")}</button>
 		);
 	}
 	ui!(ui, acts =>
-		<button class="btn sm quiet" on:click={move |app: &mut Tern, _| retry(app, id)}>"Try again"</button>
+		<button class="btn sm quiet" on:click={move |app: &mut Tern, _| retry(app, id)}>{tr!("widgets.screen.try_again")}</button>
 	);
 }
 
@@ -1095,42 +1105,40 @@ fn failure_text(failure: &Failure, host: &str, os: Option<Os>, here: bool) -> (S
 				.next()
 				.map_or_default(|c| c.to_uppercase().chain(chars).collect())
 		} else {
-			format!("On {host}, {what}")
+			tr!(
+				"widgets.screen.on",
+				host = stencil_i18n::Arg::display(&host),
+				what = stencil_i18n::Arg::display(&what),
+			)
 		}
 	};
 	let mac = os.is_none_or(|os| os == Os::Mac) && (!here || cfg!(target_os = "macos"));
 	match failure.kind {
 		FailureKind::CapturePermission if mac => (
-			String::from("Screen Recording is off for Tern"),
-			fix(
-				"allow Tern in System Settings › Privacy & Security › Screen & System Audio \
-				 Recording, then try again.",
-			),
+			tr!("widgets.screen.screen_recording_is_off_for_tern").into_owned(),
+			fix(&tr!("widgets.screen.allow_tern_in_system_settings_privacy_security_screen_s")),
 		),
 		FailureKind::CapturePermission => (
-			format!("{host} declined to share its screen"),
-			fix(
-				"accept the screen sharing request (or allow screen capture in its privacy settings), \
-				 then try again.",
-			),
+			tr!("widgets.screen.declined_to_share_its_screen", host = stencil_i18n::Arg::display(&host)),
+			fix(&tr!("widgets.screen.accept_the_screen_sharing_request_or_allow_screen_captu")),
 		),
 		FailureKind::InputPermission if mac => (
-			String::from("Tern can't control this screen"),
-			fix("allow Tern in System Settings › Privacy & Security › Accessibility, then try again."),
+			tr!("widgets.screen.tern_can_t_control_this_screen").into_owned(),
+			fix(&tr!("widgets.screen.allow_tern_in_system_settings_privacy_security_accessib")),
 		),
 		FailureKind::InputPermission => (
-			String::from("Tern can't control this screen"),
-			fix("allow remote control in the screen sharing request, then try again."),
+			tr!("widgets.screen.tern_can_t_control_this_screen").into_owned(),
+			fix(&tr!("widgets.screen.allow_remote_control_in_the_screen_sharing_request_then")),
 		),
 		FailureKind::Unsupported => (
-			format!("{host} can't share its screen"),
-			String::from("It has no graphical session Tern can capture."),
+			tr!("widgets.screen.can_t_share_its_screen", host = stencil_i18n::Arg::display(&host)),
+			tr!("widgets.screen.it_has_no_graphical_session_tern_can_capture").into_owned(),
 		),
 		FailureKind::DisplayGone => (
-			String::from("The display went away"),
-			String::from("It was unplugged, or the session on it locked or ended."),
+			tr!("widgets.screen.the_display_went_away").into_owned(),
+			tr!("widgets.screen.it_was_unplugged_or_the_session_on_it_locked_or_ended").into_owned(),
 		),
-		FailureKind::Other => (String::from("Screen sharing stopped"), String::new()),
+		FailureKind::Other => (tr!("widgets.screen.screen_sharing_stopped").into_owned(), String::new()),
 	}
 }
 
@@ -1145,14 +1153,14 @@ fn show_banner(ui: &mut Ui<Tern>, view: &ScreenView, banner: Option<&(String, bo
 	let pill = ui!(ui, view.banner =>
 		<div class="sc-pill" title={reason.clone()}>
 			<i:eye-off/>
-			<span class="sc-pill-t">"View only"</span>
+			<span class="sc-pill-t">{tr!("widgets.screen.view_only")}</span>
 			<span class="sc-pill-s">{reason.clone()}</span>
 		</div>
 	)
 	.root;
 	if *fixable {
 		ui!(ui, pill =>
-			<button class="btn sm quiet" on:click={|app: &mut Tern, _| app.system.open_url(ACCESSIBILITY)}>"Open Accessibility settings"</button>
+			<button class="btn sm quiet" on:click={|app: &mut Tern, _| app.system.open_url(ACCESSIBILITY)}>{tr!("widgets.screen.open_accessibility_settings")}</button>
 		);
 	}
 }
@@ -1226,7 +1234,7 @@ fn display_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 		})
 		.collect();
 	if items.is_empty() {
-		items.push(MenuItem::new("Waiting for the host's displays…"));
+		items.push(MenuItem::new(tr!("widgets.screen.waiting_for_the_host_s_displays")));
 	}
 	menus::toggle_below(app, anchor, items);
 }
@@ -1238,14 +1246,14 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 		return Vec::new();
 	};
 	let (size, actual) = if block.actual {
-		("Fit to block", false)
+		(tr!("widgets.screen.fit_to_block"), false)
 	} else {
-		("Actual size", true)
+		(tr!("widgets.screen.actual_size"), true)
 	};
 	let (mode, control) = if block.control {
-		("View only", false)
+		(tr!("widgets.screen.view_only"), false)
 	} else {
-		("Control", true)
+		(tr!("widgets.screen.control"), true)
 	};
 	let mut toggle = MenuItem::new(mode)
 		.lead(if control { Icon::Cursor } else { Icon::Eye })
@@ -1268,7 +1276,7 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 				app.render();
 			}),
 		toggle,
-		MenuItem::new("Reconnect")
+		MenuItem::new(tr!("widgets.screen.reconnect"))
 			.lead(Icon::Repeat)
 			.on_click(move |app: &mut Tern| reconnect(app, id)),
 		MenuItem::separator(),

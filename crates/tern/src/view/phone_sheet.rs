@@ -27,6 +27,7 @@
 //! [`undo_toast`] puts an Undo toast at the bottom, over a terminal's key
 //! row or a chat's composer.
 
+use stencil_i18n::tr;
 use std::{cell::Cell, rc::Rc};
 
 use serde_json::{Value, json};
@@ -401,7 +402,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 			<header class="ps-head">
 				<span ref=start class="ps-side ps-start">
 					<button ref=cancel class="ps-cancel" type="button" hidden
-						on:click={|app: &mut Tern, _| close(app)}>"Cancel"</button>
+						on:click={|app: &mut Tern, _| close(app)}>{tr!("phone.sheet.cancel")}</button>
 					<button ref=back class="ps-back" type="button" hidden
 						on:click={|app: &mut Tern, _| {
 							pop(app);
@@ -416,7 +417,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 				</span>
 				<span ref=end class="ps-side ps-end">
 					<button ref=done class="ps-done" type="button"
-						on:click={|app: &mut Tern, _| close(app)}>"Done"</button>
+						on:click={|app: &mut Tern, _| close(app)}>{tr!("phone.sheet.done")}</button>
 				</span>
 			</header>
 			<div ref=scroller class="ps-body" on:wheel={wheel}>
@@ -667,7 +668,7 @@ fn show_head(ui: &mut Ui<Tern>, o: &Open) {
 	ui.set_attr(h.cancel, "hidden", pushed || o.dismiss != Dismiss::Cancel);
 	if let Some(under) = pushed.then(|| &o.pages[n - 2]) {
 		ui.set_text(h.back_t, &under.title);
-		ui.set_attr(h.back, "aria-label", format!("Back to {}", under.title));
+		ui.set_attr(h.back, "aria-label", tr!("phone.sheet.back_to", page = &under.title));
 	}
 }
 
@@ -1318,10 +1319,10 @@ pub fn stepper(
 ) -> Stepper {
 	let r = ui!(ui, parent =>
 		<span class="ps-step">
-			<button ref=minus class="ps-step-b" type="button" aria-label={format!("Less {label}")}
+			<button ref=minus class="ps-step-b" type="button" aria-label={tr!("phone.sheet.less", label = label)}
 				on:click={move |app: &mut Tern, _| minus(app)}><i:minus/></button>
 			<span ref=value class="ps-step-v" role="status" aria-live="polite">{value.to_owned()}</span>
-			<button ref=plus class="ps-step-b" type="button" aria-label={format!("More {label}")}
+			<button ref=plus class="ps-step-b" type="button" aria-label={tr!("phone.sheet.more", label = label)}
 				on:click={move |app: &mut Tern, _| plus(app)}><i:plus/></button>
 		</span>
 	);
@@ -1358,7 +1359,7 @@ pub fn undo_toast(app: &mut Tern, text: &str, undo: impl Fn(&mut Tern) + 'static
 		ToastLevel::Success,
 		text,
 		"",
-		"Undo",
+		&tr!("phone.sheet.undo"),
 		"",
 		move |app: &mut Tern| {
 			touch::haptic(app, Haptic::Selection);

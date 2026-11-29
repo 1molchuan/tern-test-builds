@@ -62,19 +62,19 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 		card.badges.push(BadgeSpec {
 			text:  "background".into(),
 			tone:  None,
-			title: Some(format!("Backgrounded as job {job}")),
+			title: Some(stencil_i18n::tr!("view_tools_shell.background_job", job = job)),
 		});
 	} else if input_bool(tool, "run_in_background") == Some(true) {
 		card.badges.push(BadgeSpec {
 			text:  "background".into(),
 			tone:  None,
-			title: Some("Runs in the background".into()),
+			title: Some(stencil_i18n::tr!("view_tools_shell.runs_in_the_background").into_owned()),
 		});
 	}
 	let settled = tool.status.settled();
 	let timed_out = settled && field("timedOutAfterMs").is_some_and(|v| !v.is_null());
 	if timed_out {
-		card.note = Some("timed out".into());
+		card.note = Some(stencil_i18n::tr!("view_tools_shell.timeout_notice").into_owned());
 		if tool.status == ToolStatus::Error {
 			card.tone = Some("warning");
 		}
@@ -97,7 +97,7 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let trimmed = output.trim_end();
 	let (head, last) = trimmed.rsplit_once('\n').unwrap_or(("", trimmed));
 	if let Some(inner) = last.strip_circumfix("[Output truncated", ']') {
-		notice = Some(format!("Output truncated{inner}"));
+		notice = Some(stencil_i18n::tr!("view_tools_shell.output_truncated", detail = inner));
 		output = head;
 	}
 	let output = output.trim_end();
@@ -128,22 +128,22 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 	if started {
 		let state = if !settled {
 			if job.is_some() {
-				("In background".to_owned(), "pending")
+				(stencil_i18n::tr!("view_tools_shell.in_background").into_owned(), "pending")
 			} else {
-				("Running".to_owned(), "pending")
+				(stencil_i18n::tr!("view_tools_shell.running").into_owned(), "pending")
 			}
 		} else if timed_out {
-			("Timed out".to_owned(), "warning")
+			(stencil_i18n::tr!("view_tools_shell.timed_out").into_owned(), "warning")
 		} else if tool.status == ToolStatus::Cancelled {
-			("Cancelled".to_owned(), "muted")
+			(stencil_i18n::tr!("view_tools_shell.cancelled").into_owned(), "muted")
 		} else if let Some(code) = run.exit.filter(|&c| c != 0) {
-			(format!("exit {code}"), "error")
+			(stencil_i18n::tr!("view_tools_shell.exit_code", code = code), "error")
 		} else if tool.status == ToolStatus::Error {
-			("Failed".to_owned(), "error")
+			(stencil_i18n::tr!("view_tools_shell.failed").into_owned(), "error")
 		} else if job.is_some() {
-			("In background".to_owned(), "pending")
+			(stencil_i18n::tr!("view_tools_shell.in_background").into_owned(), "pending")
 		} else {
-			("Done".to_owned(), "success")
+			(stencil_i18n::tr!("view_tools_shell.done").into_owned(), "success")
 		};
 		let mut foot: Vec<Node<Msg>> = vec![
 			ui::text(vec![Span::new(state.0)])
@@ -166,7 +166,7 @@ pub(super) fn bash(tool: &Tool, cx: &Cx<'_>) -> Card {
 		let mut facts: Vec<Span> = Vec::new();
 		let interpretation = field("returnCodeInterpretation").and_then(Value::as_str);
 		for (text, style) in job
-			.map(|j| (format!("job {j}"), "muted"))
+			.map(|j| (stencil_i18n::tr!("view_tools_shell.job", id = j), "muted"))
 			.into_iter()
 			.chain(interpretation.map(|t| (t.to_owned(), "muted")))
 			.chain(notice.map(|t| (t, "warning")))
@@ -230,7 +230,7 @@ pub(super) fn proc(tool: &Tool, cx: &Cx<'_>) -> Card {
 /// Codex `write_stdin`: input to a running unified-exec process (its stdin
 /// echoes into the output).
 fn stdin(tool: &Tool, cx: &Cx<'_>) -> Card {
-	let mut card = Card::new("Proc stdin", "command");
+	let mut card = Card::new(stencil_i18n::tr!("view_tools_shell.proc_stdin").into_owned(), "command");
 	card.target = Some(command_line(tool, cx));
 	card.lang = Some("bash");
 	let run = run(tool, cx);
@@ -250,7 +250,7 @@ fn stdin(tool: &Tool, cx: &Cx<'_>) -> Card {
 
 /// Claude `KillShell` / `KillBash`.
 fn kill(tool: &Tool) -> Card {
-	let mut card = Card::new("Proc kill", "text");
+	let mut card = Card::new(stencil_i18n::tr!("view_tools_shell.proc_kill").into_owned(), "text");
 	card.target = job_id(tool);
 	if tool.status == ToolStatus::Done {
 		card.tone = Some("warning");
@@ -270,7 +270,7 @@ fn kill(tool: &Tool) -> Card {
 
 /// Claude `BashOutput` / `TaskOutput`: a background job's state and log.
 fn job(tool: &Tool) -> Card {
-	let mut card = Card::new("Proc", "text");
+	let mut card = Card::new(stencil_i18n::tr!("view_tools_shell.proc").into_owned(), "text");
 	card.target = job_id(tool);
 	if tool.status == ToolStatus::Error {
 		return card;
@@ -313,7 +313,7 @@ fn job(tool: &Tool) -> Card {
 				.into(),
 		);
 	} else if tool.status.settled() && tool.status != ToolStatus::Cancelled {
-		card.body.push(note_text("(no output)"));
+		card.body.push(note_text(stencil_i18n::tr!("view_tools_shell.no_output")));
 	}
 	card
 }

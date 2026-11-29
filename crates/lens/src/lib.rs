@@ -42,6 +42,7 @@ pub use self::collect::{Ctx, Incremental, collect, collect_done, stream};
 use self::command::Command;
 
 pub mod build;
+mod i18n;
 mod collect;
 pub mod command;
 pub mod parse;
@@ -69,7 +70,7 @@ type Open = fn(&Command<'_>) -> Option<Box<dyn Lens>>;
 #[derive(Clone, Copy, Debug)]
 pub struct Family {
 	/// Its section's title (`Git history`).
-	pub title:  &'static str,
+	title_key:  &'static str,
 	/// Every lens it opens, in the order Settings lists them.
 	pub lenses: &'static [Builtin],
 	/// Its lens for a command, or `None`.
@@ -77,6 +78,12 @@ pub struct Family {
 }
 
 impl Family {
+	/// The localized section title.
+	#[must_use]
+	pub fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.title_key)
+	}
+
 	/// Whether it lists lens `id`.
 	fn lists(&self, id: &str) -> bool {
 		self.lenses.iter().any(|lens| lens.id == id)
@@ -89,9 +96,23 @@ pub struct Builtin {
 	/// Its [`Lens::id`] (`git.log`): what [`Registry::set_off`] takes.
 	pub id:       &'static str,
 	/// What it shows (`Log`).
-	pub name:     &'static str,
+	name_key:     &'static str,
 	/// The commands it reads, as typed (`git log`).
-	pub commands: &'static str,
+	commands_key: &'static str,
+}
+
+impl Builtin {
+	/// The localized display name.
+	#[must_use]
+	pub fn name(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.name_key)
+	}
+
+	/// The commands it reads, as typed.
+	#[must_use]
+	pub fn commands(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!(self.commands_key)
+	}
 }
 
 /// Every family, in the order they are asked: the first to recognize a
@@ -164,7 +185,7 @@ impl Lenses for Registry {
 		debug_assert!(
 			family.lists(lens.id()),
 			"{} opens {}, which it doesn't list",
-			family.title,
+			family.title_key,
 			lens.id()
 		);
 		if self.off.read().iter().any(|id| id == lens.id()) {

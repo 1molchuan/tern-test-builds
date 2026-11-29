@@ -75,7 +75,6 @@ final class LiveUpdate {
 
     private static final String TAG = "stencil";
     private static final String CHANNEL = "live-update";
-    private static final String CHANNEL_NAME = "Live Update";
     // Apart from the app's other notifications, which a system that groups by
     // itself would otherwise file it with.
     private static final String GROUP = "live-update";
@@ -84,8 +83,6 @@ final class LiveUpdate {
     // What Notification.Builder.setRequestPromotedOngoing sets, a method only
     // Android 16 QPR1's SDK has: Android 16 reads the extra all the same.
     private static final String REQUEST_PROMOTED = "android.requestPromotedOngoing";
-    // The chip's text while an approval waits; under seven characters, so whole.
-    private static final String ASKS = "Allow?";
     // post's timeout for an update that has not ended.
     private static final long LIVE = -1;
 
@@ -109,17 +106,18 @@ final class LiveUpdate {
      * it or replacing what it showed, with sound and a heads-up when {@code alert}:
      * SHOWN, DISABLED or MALFORMED.
      */
-    static synchronized int show(Context context, String grant, String json, boolean alert) {
+    static synchronized int show(Context context, String grant, String json, boolean alert,
+            LiveUpdateState.Labels labels) {
         if (!enabled(context)) {
             return DISABLED;
         }
         PushStore store = StencilActivity.pushStore(context);
-        LiveUpdateState state = read(store, grant, json);
+        LiveUpdateState state = LiveUpdateState.read(store, grant, json, now(), labels);
         if (state == null) {
             return MALFORMED;
         }
         if (newer(store, grant, state)) {
-            post(context, grant, state, alert, LIVE);
+            post(context, grant, state, alert, LIVE, labels);
         }
         return SHOWN;
     }
@@ -130,7 +128,8 @@ final class LiveUpdate {
      * shows the content state {@code json}, or what it showed when that is null,
      * does not open or is not newer. No-op without one.
      */
-    static synchronized void end(Context context, String grant, String json, long seconds) {
+    static synchronized void end(Context context, String grant, String json, long seconds,
+            LiveUpdateState.Labels labels) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         String id = LiveUpdateState.id(grant);
         if (seconds <= 0) {
@@ -142,9 +141,10 @@ final class LiveUpdate {
             return;
         }
         PushStore store = StencilActivity.pushStore(context);
-        LiveUpdateState state = json == null ? null : read(store, grant, json);
+        LiveUpdateState state = json == null ? null
+                : LiveUpdateState.read(store, grant, json, now(), labels);
         if (state != null && newer(store, grant, state)) {
-            post(context, grant, state, false, seconds * 1000);
+            post(context, grant, state, false, seconds * 1000, labels);
             return;
         }
         // The same words, as an update that ended: nothing counts, runs or asks.
@@ -184,7 +184,9 @@ final class LiveUpdate {
         }
         PushStore store = StencilActivity.pushStore(context);
         String json = data.get("state");
-        LiveUpdateState state = json == null ? null : read(store, grant, json);
+        LiveUpdateState.Labels labels = (key, count) -> androidLabel(context, key, count);
+        LiveUpdateState state = json == null ? null
+                : LiveUpdateState.read(store, grant, json, now(), labels);
         if (state == null) {
             Log.w(TAG, "pushed live update dropped: its state does not open as its grant's");
             return;
@@ -199,7 +201,7 @@ final class LiveUpdate {
         }
         boolean alert = "1".equals(data.get("alert"));
         if (!"end".equals(data.get("event"))) {
-            post(context, grant, state, alert, LIVE);
+            post(context, grant, state, alert, LIVE, labels);
             return;
         }
         NotificationManager manager = context.getSystemService(NotificationManager.class);
@@ -208,13 +210,34 @@ final class LiveUpdate {
         if (seconds <= 0) {
             manager.cancel(id, 0);
         } else if (shown(manager, id) != null) {
-            post(context, grant, state, alert, seconds * 1000);
+            post(context, grant, state, alert, seconds * 1000, labels);
         }
     }
 
-    /** What the content state {@code json} says of {@code grant}'s host now, or null. */
-    private static LiveUpdateState read(PushStore store, String grant, String json) {
-        return LiveUpdateState.read(store, grant, json, System.currentTimeMillis() / 1000);
+    /** Resolves labels in the service's current Android resource configuration. */
+    private static String androidLabel(Context context, String key, long count) {
+        switch (key) {
+            case "channel": return context.getString(R.string.live_channel);
+            case "allow": return context.getString(R.string.live_allow);
+            case "deny": return context.getString(R.string.live_deny);
+            case "ask": return context.getString(R.string.live_ask);
+            case "working_title": return context.getString(R.string.live_working_title);
+            case "waiting_title": return context.getString(R.string.live_waiting_title);
+            case "finished_title": return context.getString(R.string.live_finished_title);
+            case "failed_title": return context.getString(R.string.live_failed_title);
+            case "working_detail": return context.getString(R.string.live_working_detail);
+            case "waiting_detail": return context.getString(R.string.live_waiting_detail);
+            case "finished_detail": return context.getString(R.string.live_finished_detail);
+            case "failed_detail": return context.getString(R.string.live_failed_detail);
+            case "working_count": return context.getString(R.string.live_working_count, count);
+            case "waiting_count": return context.getString(R.string.live_waiting_count, count);
+            default: throw new IllegalArgumentException(key);
+        }
+    }
+
+    /** The clock used to decide whether an approval can still be answered. */
+    private static long now() {
+        return System.currentTimeMillis() / 1000;
     }
 
     /**
@@ -257,11 +280,13 @@ final class LiveUpdate {
      * promoted.
      */
     private static void post(Context context, String grant, LiveUpdateState state,
-            boolean alert, long timeout) {
+            boolean alert, long timeout, LiveUpdateState.Labels labels) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         // The system keeps an existing channel as the user set it up.
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL, CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_HIGH));
+        NotificationChannel channel = new NotificationChannel(CHANNEL, labels.get("channel", 0),
+                NotificationManager.IMPORTANCE_HIGH);
+        channel.setDescription(context.getString(R.string.live_channel_description));
+        manager.createNotificationChannel(channel);
         String id = LiveUpdateState.id(grant);
         boolean running = timeout == LIVE && state.running();
         Notification.Builder builder =
@@ -276,11 +301,13 @@ final class LiveUpdate {
             builder.setTimeoutAfter(timeout);
         }
         if (running && state.ask != null) {
-            builder.addAction(answer(context, grant, state.ask, "allow-once", "Allow"))
-                    .addAction(answer(context, grant, state.ask, "deny", "Deny"));
+            builder.addAction(answer(context, grant, state.ask, "allow-once",
+                    labels.get("allow", 0)))
+                    .addAction(answer(context, grant, state.ask, "deny",
+                            labels.get("deny", 0)));
         }
         if (running && Build.VERSION.SDK_INT >= PROMOTED_SDK) {
-            Promoted.request(builder, state);
+            Promoted.request(builder, state, labels);
         }
         manager.notify(id, 0, builder.build());
     }
@@ -338,10 +365,11 @@ final class LiveUpdate {
          * shows its time, or that an approval waits, and a working agent's bar runs
          * in place of the expanded text.
          */
-        static void request(Notification.Builder builder, LiveUpdateState state) {
+        static void request(Notification.Builder builder, LiveUpdateState state,
+                LiveUpdateState.Labels labels) {
             builder.getExtras().putBoolean(REQUEST_PROMOTED, true);
             if (state.ask != null) {
-                builder.setShortCriticalText(ASKS);
+                builder.setShortCriticalText(labels.get("ask", 0));
             }
             if (state.phase == LiveUpdateState.Phase.WORKING) {
                 builder.setStyle(new Notification.ProgressStyle().setProgressIndeterminate(true));

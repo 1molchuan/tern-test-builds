@@ -115,7 +115,7 @@ fn recycle(owner: Option<HWND>, paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 					Err(error) => io::Error::other(format!("{}: {}", from.display(), error.message())),
 					Ok(()) => io::Error::new(
 						io::ErrorKind::Interrupted,
-						format!("{}: canceled", from.display()),
+						stencil_i18n::tr!("trash.canceled", path = from.display().to_string()),
 					),
 				}),
 			});
@@ -123,7 +123,9 @@ fn recycle(owner: Option<HWND>, paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 	}
 	results
 		.into_iter()
-		.map(|result| result.unwrap_or_else(|| Err(io::Error::other("not run"))))
+		.map(|result| {
+			result.unwrap_or_else(|| Err(io::Error::other(stencil_i18n::tr!("trash.not_run").into_owned())))
+		})
 		.collect()
 }
 
@@ -314,7 +316,7 @@ impl IFileOperationProgressSink_Impl for Progress_Impl {
 			}
 		} else {
 			Err(io::Error::other(
-				"deleted permanently: the Recycle Bin could not hold it, so it cannot be put back",
+				stencil_i18n::tr!("trash.permanent").into_owned(),
 			))
 		};
 		*self.slot.borrow_mut() = Some(outcome);

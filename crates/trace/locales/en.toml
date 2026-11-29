@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "diagnostics are not set up (`stencil_trace::init`)"
+no_log_directory = "no log directory (set {variable})"
+already_recording = "already recording to {path}"
+finishing = "the last profile is still being written"
+no_writer = "no writer thread: {detail}"

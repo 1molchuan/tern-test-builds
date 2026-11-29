@@ -54,7 +54,7 @@ pub fn decode(format: Format, bytes: &[u8], limits: Limits) -> Result<Bitmap, Er
 	}?;
 	let len = u64::from(bitmap.width) * u64::from(bitmap.height);
 	if bitmap.pixels.len() as u64 != len {
-		return Err(malformed("decoded pixels do not match the image size"));
+		return Err(malformed(stencil_i18n::tr!("error.decoded_pixels_do_not_match_the_image_size")));
 	}
 	let bitmap = orient(bitmap, orientation);
 	span
@@ -74,7 +74,7 @@ fn orientation(block: Option<&[u8]>) -> Orientation {
 /// `limits`.
 pub fn admit(width: usize, height: usize, limits: Limits) -> Result<(u32, u32), Error> {
 	if width == 0 || height == 0 {
-		return Err(malformed("the image has no pixels"));
+		return Err(malformed(stencil_i18n::tr!("error.the_image_has_no_pixels")));
 	}
 	let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
 		return Err(Error::TooLarge);
@@ -118,7 +118,7 @@ fn png(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Error> {
 		png::ColorType::Rgb => expand::<3>(&buffer),
 		png::ColorType::GrayscaleAlpha => expand::<2>(&buffer),
 		png::ColorType::Grayscale => expand::<1>(&buffer),
-		png::ColorType::Indexed => return Err(malformed("unexpanded PNG palette")),
+		png::ColorType::Indexed => return Err(malformed(stencil_i18n::tr!("error.unexpanded_png_palette"))),
 	};
 	Ok((Bitmap { width, height, pixels }, orientation))
 }
@@ -155,16 +155,16 @@ fn jpeg_in(
 	let orientation = orientation(decoder.exif().map(Vec::as_slice));
 	let (width, height) = decoder
 		.dimensions()
-		.ok_or_else(|| malformed("JPEG without dimensions"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.jpeg_without_dimensions")))?;
 	let (width, height) = admit(width, height, limits)?;
 	let space = decoder
 		.input_colorspace()
-		.ok_or_else(|| malformed("JPEG without a color space"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.jpeg_without_a_color_space")))?;
 	if !matches!(
 		space,
 		ColorSpace::YCbCr | ColorSpace::Luma | ColorSpace::RGB | ColorSpace::CMYK | ColorSpace::YCCK
 	) {
-		return Err(malformed(format_args!("unsupported JPEG color space {space:?}")));
+		return Err(malformed(stencil_i18n::tr!("error.unsupported_jpeg_color_space", space = format!("{:?}", space))));
 	}
 	let (w, h) = (width as usize, height as usize);
 	let mut pixels = vec![Rgba8::TRANSPARENT; w * h];
@@ -187,7 +187,7 @@ fn jpeg_in(
 				decoder.decode_headers().map_err(malformed)?;
 				if decoder.dimensions() != Some((w, rows)) || decoder.input_colorspace() != Some(space)
 				{
-					return Err(malformed("JPEG restart band does not match the image"));
+					return Err(malformed(stencil_i18n::tr!("error.jpeg_restart_band_does_not_match_the_image")));
 				}
 				jpeg_into(decoder, options, space, out)
 			};
@@ -221,7 +221,7 @@ fn jpeg_into(
 		_ => 4,
 	};
 	if samples.len() != out.len() * channels {
-		return Err(malformed("decoded pixels do not match the image size"));
+		return Err(malformed(stencil_i18n::tr!("error.decoded_pixels_do_not_match_the_image_size")));
 	}
 	match space {
 		ColorSpace::Luma => {
@@ -276,7 +276,7 @@ fn gif(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	let frame = decoder
 		.read_next_frame()
 		.map_err(malformed)?
-		.ok_or_else(|| malformed("GIF without frames"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.gif_without_frames")))?;
 	let mut pixels = vec![Rgba8::TRANSPARENT; screen_w * screen_h];
 	let (left, top, frame_w) =
 		(usize::from(frame.left), usize::from(frame.top), usize::from(frame.width));

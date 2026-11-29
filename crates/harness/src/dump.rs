@@ -414,7 +414,11 @@ pub fn layout_json(header: &Header<'_>, elements: &[Element]) -> String {
 pub fn query(doc: &mut Document, selector: &str) -> Result<Vec<NodeId>, String> {
 	doc.flush();
 	doc.query_all(selector)
-		.map_err(|e| format!("bad selector `{selector}`: {}", e.message))
+		.map_err(|e| stencil_i18n::tr!(
+			"control.bad_selector",
+			selector = selector,
+			error = e.message,
+		))
 }
 
 /// Whether `node`'s border box has area.
@@ -438,7 +442,7 @@ pub fn center_of(doc: &mut Document, selector: &str) -> Result<Vec2, String> {
 		.copied()
 		.find(|&n| visible(doc, n))
 		.or_else(|| nodes.first().copied())
-		.ok_or_else(|| format!("no element matches `{selector}`"))?;
+		.ok_or_else(|| stencil_i18n::tr!("control.element_missing", selector = selector))?;
 	let r = doc.rect(node);
 	let c = r.center();
 	let hit = doc.hit_test(c.x, c.y);
@@ -467,7 +471,7 @@ pub fn a11y_request(
 	let node = query(doc, selector)?
 		.first()
 		.copied()
-		.ok_or_else(|| format!("no element matches `{selector}`"))?;
+		.ok_or_else(|| stencil_i18n::tr!("control.element_missing", selector = selector))?;
 	let data = match data {
 		A11yData::None => None,
 		A11yData::Offset(at) => {
@@ -476,7 +480,7 @@ pub fn a11y_request(
 		A11yData::Text(text) => Some(accesskit::ActionData::Value(text.as_str().into())),
 		A11yData::Selection(anchor, focus) => {
 			let selection = a11y::field_selection(doc, node, *anchor, *focus)
-				.ok_or_else(|| format!("`{selector}` is not a text field"))?;
+				.ok_or_else(|| stencil_i18n::tr!("control.not_text_field", selector = selector))?;
 			Some(accesskit::ActionData::SetTextSelection(selection))
 		},
 	};

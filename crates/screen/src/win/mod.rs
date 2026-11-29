@@ -33,17 +33,16 @@ pub fn displays() -> Result<Vec<Display>, Failure> {
 	let _span = tracing::debug_span!("screen_displays").entered();
 	let _dpi = output::DpiAware::enter();
 	let failed = |e: windows::core::Error| {
-		Failure::new(FailureKind::Other, format!("Cannot list the displays: {e}"))
+		Failure::new(
+			FailureKind::Other,
+			stencil_i18n::tr!("windows.list_failed", error = stencil_i18n::Arg::display(&e)),
+		)
 	};
 	// SAFETY: plain factory creation.
 	let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.map_err(failed)?;
 	let displays = output::displays(&factory).map_err(failed)?;
 	if displays.is_empty() {
-		return Err(Failure::new(
-			FailureKind::Unsupported,
-			"No display to share: nothing is attached to this desktop (a service, or a disconnected \
-			 remote session)",
-		));
+		return Err(Failure::new(FailureKind::Unsupported, stencil_i18n::tr!("windows.no_display")));
 	}
 	Ok(displays)
 }

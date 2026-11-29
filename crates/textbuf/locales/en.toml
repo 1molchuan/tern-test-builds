@@ -1,0 +1,17 @@
+[change]
+base_len = "change set expects {expected} bytes, text has {actual}"
+char_boundary = "offset {at} is not a char boundary"
+out_of_bounds = "edit {range} is past the end ({base_len} bytes)"
+unordered = "edit {range} is out of order or overlaps"
+
+[encoding]
+mixed = "Mixed"
+restart = "not {assumed}: decode again as {fallback}"
+
+[ot]
+base_len = "change expects {actual} bytes, text had {expected}"
+future = "base {base} is ahead of version {version}"
+stale = "base {base} is older than {oldest}"
+
+[search]
+multiline = "patterns match within one line"

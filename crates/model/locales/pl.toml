@@ -1,0 +1,16 @@
+[fence]
+reset_view = "Resetuj widok"
+reset_view_hint = "Resetuj widok  Kliknij dwukrotnie"
+model = "Model 3D"
+points = "{count, plural, one {# punkt} few {# punkty} many {# punktów} other {# punktu}}"
+lines = "{count, plural, one {# linia} few {# linie} many {# linii} other {# linii}}"
+triangles = "{count, plural, one {# trójkąt} few {# trójkąty} many {# trójkątów} other {# trójkąta}}"
+
+[navigation]
+examine = "Oglądanie"
+walk = "Spacer"
+fly = "Lot"
+none = "Brak"
+
+[texture]
+unrecognized_image = "to nie jest obraz, który można odczytać"

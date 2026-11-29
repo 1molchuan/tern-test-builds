@@ -77,7 +77,9 @@ impl Daemon {
 fn save(png: &[u8]) -> io::Result<PathBuf> {
 	let dir = Env::current()
 		.cache_dir("Tern")
-		.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no cache folder"))?
+		.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
+			"daemon.server_paste.no_cache_folder",
+		).into_owned()))?
 		.join("pastes");
 	stencil_sys::fs::private_dirs()
 		.recursive(true)

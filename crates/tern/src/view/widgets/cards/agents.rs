@@ -22,7 +22,8 @@
 //! remounting the tiles, whose working pips keep breathing), and rebuilds
 //! the list when one comes, goes or changes group.
 
-use std::fmt::Write as _;
+use stencil_i18n::tr;
+use std::{borrow::Cow, fmt::Write as _};
 
 use jiff::Timestamp;
 use stencil_kit::Kbds;
@@ -62,7 +63,7 @@ struct Row {
 	/// What to call it, without the session icon its tile wears.
 	title: String,
 	/// A waiting agent's blocker, as a tag before the line.
-	tag:   Option<&'static str>,
+	tag:   Option<std::borrow::Cow<'static, str>>,
 	/// What it does, waits on or finished; else where it works.
 	line:  String,
 	/// How long it has been at it, or how long ago it stopped; progress
@@ -87,7 +88,7 @@ struct Model {
 	/// Every agent, grouped in [`Group::ALL`]'s order.
 	rows: Vec<Row>,
 	/// The New agent block chord's keycaps.
-	keys: Vec<&'static str>,
+	keys: Vec<Cow<'static, str>>,
 }
 
 impl Model {
@@ -145,7 +146,7 @@ struct Agents {
 	/// The counts the tally shows.
 	tally: Vec<(Group, usize)>,
 	/// The keycaps the foot shows.
-	keys:  Vec<&'static str>,
+	keys:  Vec<Cow<'static, str>>,
 }
 
 impl Card for Agents {
@@ -259,7 +260,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Skeleton {
 	let head = ui!(ui, body =>
 		<div class="wgc-head">
 			<span class="wgc-ico" aria-hidden="true"><i:sparkle/></span>
-			<span class="wgc-title">"Agents"</span>
+			<span class="wgc-title">{tr!("widgets.cards_agents.agents")}</span>
 			<span ref=count class="wgc-meta"/>
 		</div>
 	);
@@ -272,17 +273,17 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Skeleton {
 	let list = ui!(ui, body => <div class="wgc-agents-list"/>).root;
 	let empty = ui!(ui, body =>
 		<div class="wgc-empty wgc-agents-empty">
-			<span class="wgc-agents-et">"No agents in any tab"</span>
-			<span class="wgc-agents-es">"Agent blocks, and omp or Claude started in a shell, show here with what they do and wait on."</span>
+			<span class="wgc-agents-et">{tr!("widgets.cards_agents.no_agents_in_any_tab")}</span>
+			<span class="wgc-agents-es">{tr!("widgets.cards_agents.agent_blocks_and_omp_or_claude_started_in_a_shell_show")}</span>
 		</div>
 	)
 	.root;
 	let foot = ui!(ui, body =>
 		<div class="wgc-foot">
-			<span class="wgc-hint">"Click an agent to go to it"</span>
+			<span class="wgc-hint">{tr!("widgets.cards_agents.click_an_agent_to_go_to_it")}</span>
 			<button ref=new class="wgc-btn" type="button">
 				<i:plus/>
-				<span>"New agent"</span>
+				<span>{tr!("widgets.cards_agents.new_agent")}</span>
 				<span ref=keys class="wgc-agents-keys"/>
 			</button>
 		</div>
@@ -340,13 +341,13 @@ fn mount_row(ui: &mut Ui<Tern>, sec: NodeId, row: &Row) -> Drawn {
 /// Writes `row`'s texts into the row drawn as `drawn`.
 fn fill(ui: &mut Ui<Tern>, drawn: &mut Drawn, row: &Row) {
 	ui.set_text(drawn.title, &row.title);
-	ui.set_text(drawn.tag, row.tag.unwrap_or_default());
+	ui.set_text(drawn.tag, row.tag.as_deref().unwrap_or_default());
 	ui.toggle_class(drawn.tag, "none", row.tag.is_none());
 	ui.set_text(drawn.line, &row.line);
 	ui.set_text(drawn.at, &row.at);
 	ui.set_text(drawn.place, &row.place);
 	let mut label = format!("{}, {}", row.title, row.group.heading().to_lowercase());
-	for part in [row.tag.unwrap_or_default(), &row.line, &row.at, &row.place] {
+	for part in [row.tag.as_deref().unwrap_or_default(), &row.line, &row.at, &row.place] {
 		if !part.is_empty() {
 			let _ = write!(label, ", {part}");
 		}
@@ -404,18 +405,21 @@ fn row(s: &Session, p: &Pane, now: Timestamp, here: bool) -> Row {
 		.then(|| record.and_then(|r| r.blocker))
 		.flatten()
 		.map(|b| match b {
-			Blocker::Permission => "Approval",
-			Blocker::Question => "Question",
-			Blocker::Auth => "Sign-in",
+			Blocker::Permission => tr!("widgets.cards_agents.approval"),
+			Blocker::Question => tr!("widgets.cards_agents.question"),
+			Blocker::Auth => tr!("widgets.cards_agents.sign_in"),
 		});
 	let said = |fallback: &str| msg.clone().unwrap_or_else(|| fallback.to_owned());
 	let line = match group {
-		Group::Waiting => said(if tag.is_some() { "" } else { "Waiting for you" }),
+		Group::Waiting => if tag.is_some() { said("") } else { said(&tr!("widgets.cards_agents.waiting_for_you")) },
 		Group::Failed => msg.clone().unwrap_or_else(|| failed(p)),
-		Group::Done => said("Finished"),
+		Group::Done => said(&tr!("widgets.cards_agents.finished")),
 		Group::Working | Group::Idle => match (&msg, p.exited) {
 			(Some(msg), None) if group == Group::Working => msg.clone(),
-			(_, Some(status)) => format!("Exited with {status}"),
+			(_, Some(status)) => tr!(
+				"widgets.cards_agents.exited_with",
+				status = stencil_i18n::Arg::display(&status),
+			),
 			_ => s.place(p).label,
 		},
 	};
@@ -436,7 +440,7 @@ fn row(s: &Session, p: &Pane, now: Timestamp, here: bool) -> Row {
 fn failed(p: &Pane) -> String {
 	match (p.exited, p.signals.alert) {
 		(Some(status), _) | (_, Some(Alert::Exited(status) | Alert::Done(status))) => {
-			format!("Exited with {status}")
+			tr!("widgets.cards_agents.exited_with", status = stencil_i18n::Arg::display(&status))
 		},
 		_ => String::from("Failed"),
 	}
@@ -459,7 +463,7 @@ fn place(s: &Session, p: &Pane, here: bool) -> String {
 			.filter(|t| t.space == tab.space)
 			.position(|t| t.id == tab.id)
 			.map_or(1, |at| at + 1);
-		format!("Tab {n}")
+		tr!("widgets.cards_agents.tab", n = stencil_i18n::Arg::display(&n))
 	});
 	if tab.space != s.space
 		&& let Some(space) = s.space_of(tab.space)

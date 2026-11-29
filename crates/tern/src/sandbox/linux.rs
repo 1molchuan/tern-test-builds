@@ -31,10 +31,10 @@ use crate::limits::Limits;
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Error {
 	/// No `systemctl` or `systemd-run`.
-	#[error("tab limits run the tab in a systemd user scope, and {0} isn't installed")]
+	#[error("{}", (|detail: &&'static str| stencil_i18n::tr!("cli.sandbox_linux.error_no_systemd", detail = *detail))(.0))]
 	NoSystemd(&'static str),
 	/// The user's service manager can't be reached.
-	#[error("tab limits need your systemd user manager, which isn't reachable: {0}")]
+	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.sandbox_linux.error_no_manager", detail = detail.as_str()))(.0))]
 	NoManager(String),
 	/// A `systemctl` or `systemd-run` step failed.
 	#[error("{what}: {why}")]
@@ -45,7 +45,7 @@ pub(super) enum Error {
 		why:  String,
 	},
 	/// No cache directory for the sandbox's lock.
-	#[error("no cache directory for the sandbox's lock")]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_linux.error_no_cache"))]
 	NoCache,
 	/// A system call or file operation failed.
 	#[error("{what}: {source}")]
@@ -57,7 +57,7 @@ pub(super) enum Error {
 		source: io::Error,
 	},
 	/// This run isn't in the sandbox's scope.
-	#[error("this pane isn't in the sandbox's scope (its cgroup is {0})")]
+	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.sandbox_linux.error_not_in_scope", detail = detail.as_str()))(.0))]
 	NotInScope(String),
 }
 
@@ -232,10 +232,10 @@ fn check(name: &str, limits: Limits) -> Result<(), Error> {
 				Some(quota == u64::from(cpus.get()) * period)
 			});
 		if enforced != Some(true) {
-			errln!(
-				"tern sandbox: this system doesn't let your user cap CPU (systemd doesn't delegate \
-				 the cpu controller); the tab's {cpus} vCPU limit isn't enforced"
-			);
+			errln!("{}", stencil_i18n::tr!(
+				"cli.sandbox_linux.tern_sandbox_this_system_doesn_t_let",
+				cpus = stencil_i18n::Arg::display(&cpus),
+			));
 		}
 	}
 	if let Some(memory) = limits.memory_mib {
@@ -244,10 +244,10 @@ fn check(name: &str, limits: Limits) -> Result<(), Error> {
 			.and_then(|max| max.trim().parse::<u64>().ok())
 			== Some(u64::from(memory.get()) << 20);
 		if !enforced {
-			errln!(
-				"tern sandbox: this system doesn't let your user cap memory (systemd doesn't delegate \
-				 the memory controller); the tab's {memory} MiB limit isn't enforced"
-			);
+			errln!("{}", stencil_i18n::tr!(
+				"cli.sandbox_linux.tern_sandbox_this_system_doesn_t_let_2",
+				memory = stencil_i18n::Arg::display(&memory),
+			));
 		}
 	}
 	Ok(())

@@ -19,7 +19,7 @@
 
 mod phone;
 
-#[cfg(native)]
+use stencil_i18n::tr;
 use std::{convert::Infallible, fmt, num::NonZero, str::FromStr};
 
 use stencil_db::sqlite::{
@@ -261,7 +261,7 @@ impl Model {
 	/// pins while others reference it); constraints and tracking follow.
 	pub fn rename_field(&mut self, i: usize, name: &str) -> Result<(), String> {
 		let Some(old) = self.table.fields.get(i).map(|f| f.name.clone()) else {
-			return Err(String::from("That field isn't there."));
+			return Err(tr!("sqlite.dialogs_edit_table.that_field_isn_t_there").into_owned());
 		};
 		if name == old {
 			return Ok(());
@@ -304,7 +304,7 @@ impl Model {
 		}
 		let strict = self.table.strict;
 		let Some(f) = self.table.fields.get_mut(i) else {
-			return Err(String::from("That field isn't there."));
+			return Err(tr!("sqlite.dialogs_edit_table.that_field_isn_t_there").into_owned());
 		};
 		Ok(match what {
 			Text::Name => unreachable_name(),
@@ -530,12 +530,12 @@ impl Model {
 	/// name and columns.
 	pub fn set_key_kind(&mut self, ci: usize, pk: bool) -> Result<(), String> {
 		let Some(c) = self.table.constraints.get(ci) else {
-			return Err(String::from("That key isn't there."));
+			return Err(tr!("sqlite.dialogs_edit_table.that_key_isn_t_there").into_owned());
 		};
 		let (name, columns, is_pk) = match c {
 			Constraint::PrimaryKey(k) => (k.name.clone(), k.columns.clone(), true),
 			Constraint::Unique(k) => (k.name.clone(), k.columns.clone(), false),
-			_ => return Err(String::from("That isn't a key.")),
+			_ => return Err(tr!("sqlite.dialogs_edit_table.that_isn_t_a_key").into_owned()),
 		};
 		if is_pk == pk {
 			return Ok(());
@@ -822,8 +822,8 @@ pub(super) fn open(app: &mut Tern, id: u64, table: Option<ObjectId>) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Can't modify",
-			&format!("No table is called {obj}."),
+			&tr!("sqlite.dialogs_edit_table.can_t_modify"),
+			&tr!("sqlite.dialogs_edit_table.no_table_is_called_obj", obj = stencil_i18n::Arg::display(&(obj))),
 		);
 		return;
 	}
@@ -841,12 +841,10 @@ pub(super) fn open(app: &mut Tern, id: u64, table: Option<ObjectId>) {
 				id,
 				MessageBox {
 					kind:     stencil_system::MessageKind::Question,
-					title:    Some(String::from("Modify table")),
-					message:  String::from(
-						"Editing the table requires to save all pending changes now.",
-					),
-					detail:   Some(String::from("Are you sure you want to save the database?")),
-					buttons:  vec![String::from("Save"), String::from("Cancel")],
+					title:    Some(tr!("sqlite.dialogs_edit_table.modify_table").into_owned()),
+					message:  tr!("sqlite.dialogs_edit_table.editing_the_table_requires_to_save_all").into_owned(),
+					detail:   Some(tr!("sqlite.dialogs_edit_table.are_you_sure_you_want_to_save").into_owned()),
+					buttons:  vec![tr!("sqlite.dialogs_edit_table.save").into_owned(), tr!("sqlite.dialogs_edit_table.cancel").into_owned()],
 					default:  0,
 					cancel:   Some(1),
 					checkbox: None,
@@ -870,10 +868,10 @@ fn prepare(app: &mut Tern, id: u64, table: Option<ObjectId>, fk_on: bool) {
 			Reply::Table(TableReply::Begun { failed, collations, schema }) => {
 				(failed, collations, schema)
 			},
-			other => (Some(format!("unexpected reply: {other:?}")), Vec::new(), Box::default()),
+			other => (Some(tr!("sqlite.dialogs_edit_table.unexpected_reply_other", other = format!("{:?}", other))), Vec::new(), Box::default()),
 		};
 		if let Some(e) = failed {
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Can't edit the table", &e);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.dialogs_edit_table.can_t_edit_the_table"), &e);
 			return;
 		}
 		build(app, id, table, &schema, savepoint, fk_on, collations);
@@ -919,12 +917,12 @@ fn build(
 	schemata.sort_by_key(|n| (n != "main", n != "temp", n.to_lowercase()));
 	let tables = fk_tables(schema, &in_schema, &model.table.name);
 	let title = match &original {
-		Some(o) => format!("Edit table {o}"),
-		None => String::from("Create table"),
+		Some(o) => tr!("sqlite.dialogs_edit_table.edit_table_o", o = stencil_i18n::Arg::display(&(o))),
+		None => tr!("sqlite.dialogs_edit_table.create_table").into_owned(),
 	};
 	let tabs = vec![
-		(String::from("fields"), String::from("Fields")),
-		(String::from("constraints"), String::from("Constraints")),
+		(String::from("fields"), tr!("sqlite.dialogs_edit_table.fields").into_owned()),
+		(String::from("constraints"), tr!("sqlite.dialogs_edit_table.constraints").into_owned()),
 	];
 	let dialog = Dialog::<Tern>::new(title)
 		.subtitle(if new {
@@ -945,7 +943,7 @@ fn build(
 				},
 			);
 		})
-		.primary(if new { "Create" } else { "Save" }, move |app: &mut Tern| accept(app, id));
+		.primary(if new { tr!("sqlite.dialogs_edit_table.create") } else { tr!("sqlite.dialogs_edit_table.save") }, move |app: &mut Tern| accept(app, id));
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;
 	};
@@ -965,7 +963,7 @@ fn build(
 	if !fully_parsed {
 		ui!(ui, handle.body =>
 			<div class="sq-callout"><i:warn/>
-				<span>"This table's CREATE statement couldn't be fully parsed. Editing it may drop what wasn't understood; check the SQL before saving."</span>
+				<span>{tr!("sqlite.dialogs_edit_table.this_table_s_create_statement_couldn_t")}</span>
 			</div>
 		);
 		let last = ui.children(handle.body).last().copied();
@@ -1014,18 +1012,18 @@ fn mount_body(
 ) -> Nodes {
 	let head = ui!(ui, handle.body => <div class="sq-et-head"/>);
 	let [left, right] = form::columns(ui, head.root);
-	let name_row = form::row(ui, left, "Name");
+	let name_row = form::row(ui, left, &tr!("sqlite.dialogs_edit_table.name"));
 	let name = Component::mount(
 		TextField::<Tern>::default()
 			.value(model.table.name.clone())
-			.placeholder("table name")
+			.placeholder(tr!("sqlite.dialogs_edit_table.table_name"))
 			.on_input(move |app: &mut Tern, v: &str| set_table_name(app, id, v)),
 		ui,
 		name_row.control,
 	);
 	#[cfg(wasm)]
 	let _ = name;
-	let schema_row = form::row(ui, left, "Schema");
+	let schema_row = form::row(ui, left, &tr!("sqlite.dialogs_edit_table.schema"));
 	let schema = Component::mount(
 		Select::<Tern, String>::default()
 			.options(
@@ -1045,10 +1043,10 @@ fn mount_body(
 		ui,
 		schema_row.control,
 	);
-	let opts = form::row(ui, right, "Options");
+	let opts = form::row(ui, right, &tr!("sqlite.dialogs_edit_table.options"));
 	let rowid = Component::mount(
 		Checkbox::<Tern>::default()
-			.label("Without rowid")
+			.label(tr!("sqlite.dialogs_edit_table.without_rowid"))
 			.checked(model.table.without_rowid)
 			.title(
 				"WITHOUT ROWID: the primary key is the storage key (needs a primary key without \
@@ -1062,9 +1060,9 @@ fn mount_body(
 	);
 	let strict = Component::mount(
 		Checkbox::<Tern>::default()
-			.label("Strict")
+			.label(tr!("sqlite.dialogs_edit_table.strict"))
 			.checked(model.table.strict)
-			.title("STRICT: values must match the column types (INT, INTEGER, TEXT, BLOB, REAL, ANY)")
+			.title(tr!("sqlite.dialogs_edit_table.strict_values_must_match_the_column_types"))
 			.on_change(move |app: &mut Tern, &on| {
 				update(app, id, move |d| {
 					d.model.set_strict(on);
@@ -1074,8 +1072,8 @@ fn mount_body(
 		ui,
 		opts.control,
 	);
-	let conflict_row = form::row(ui, right, "On conflict");
-	let mut conflicts = vec![SelectOption::new(String::new(), "Default").detail("ABORT")];
+	let conflict_row = form::row(ui, right, &tr!("sqlite.dialogs_edit_table.on_conflict"));
+	let mut conflicts = vec![SelectOption::new(String::new(), tr!("sqlite.dialogs_edit_table.default")).detail("ABORT")];
 	conflicts.extend(
 		Conflict::ALL
 			.iter()
@@ -1105,57 +1103,57 @@ fn mount_body(
 				<i:info/><span ref=notice_t/>
 				<span class="acts"><button class="btn sm ghost" on:click={move |app: &mut Tern, _| notify(app, id, None)}>"OK"</button></span>
 			</div>
-			<section ref=fields class="sq-et-pane" aria-label="Fields">
-				<div ref=field_tools class="sq-tools" aria-label="Fields">
-					<button class="btn sm" title="Add field" on:click={move |app: &mut Tern, _| add_field(app, id)}><i:plus/>"Add"</button>
-					<button ref=remove class="btn sm ghost" title="Remove the selected field"
-						on:click={move |app: &mut Tern, _| ask_remove(app, id)}><i:minus/>"Remove"</button>
+			<section ref=fields class="sq-et-pane" aria-label={tr!("sqlite.dialogs_edit_table.fields")}>
+				<div ref=field_tools class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.fields")}>
+					<button class="btn sm" title={tr!("sqlite.dialogs_edit_table.add_field")} on:click={move |app: &mut Tern, _| add_field(app, id)}><i:plus/>{tr!("sqlite.dialogs_edit_table.add")}</button>
+					<button ref=remove class="btn sm ghost" title={tr!("sqlite.dialogs_edit_table.remove_the_selected_field")}
+						on:click={move |app: &mut Tern, _| ask_remove(app, id)}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
 					<span class="sq-tool-div"/>
-					<button ref=top class="icon-btn" title="Move to top" aria-label="Move to top"
+					<button ref=top class="icon-btn" title={tr!("sqlite.dialogs_edit_table.move_to_top")} aria-label={tr!("sqlite.dialogs_edit_table.move_to_top")}
 						on:click={move |app: &mut Tern, _| move_selected(app, id, Move::Top)}><i:arrow-down class="flip"/></button>
-					<button ref=up class="icon-btn" title="Move up" aria-label="Move up"
+					<button ref=up class="icon-btn" title={tr!("sqlite.dialogs_edit_table.move_up")} aria-label={tr!("sqlite.dialogs_edit_table.move_up")}
 						on:click={move |app: &mut Tern, _| move_selected(app, id, Move::Up)}><i:chev-up/></button>
-					<button ref=down class="icon-btn" title="Move down" aria-label="Move down"
+					<button ref=down class="icon-btn" title={tr!("sqlite.dialogs_edit_table.move_down")} aria-label={tr!("sqlite.dialogs_edit_table.move_down")}
 						on:click={move |app: &mut Tern, _| move_selected(app, id, Move::Down)}><i:chev/></button>
-					<button ref=bottom class="icon-btn" title="Move to bottom" aria-label="Move to bottom"
+					<button ref=bottom class="icon-btn" title={tr!("sqlite.dialogs_edit_table.move_to_bottom")} aria-label={tr!("sqlite.dialogs_edit_table.move_to_bottom")}
 						on:click={move |app: &mut Tern, _| move_selected(app, id, Move::Bottom)}><i:arrow-down/></button>
 					<span class="sq-sp"/>
-					<span class="sq-hint">"NN not null · PK primary key · AI autoincrement · U unique"</span>
+					<span class="sq-hint">{tr!("sqlite.dialogs_edit_table.nn_not_null_pk_primary_key_ai")}</span>
 				</div>
-				<div ref=rows class="sq-lt sq-et-fields" role="grid" aria-label="Fields"/>
+				<div ref=rows class="sq-lt sq-et-fields" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.fields")}/>
 			</section>
-			<section ref=cons class="sq-et-pane" aria-label="Constraints" hidden="">
+			<section ref=cons class="sq-et-pane" aria-label={tr!("sqlite.dialogs_edit_table.constraints")} hidden="">
 				<div class="sq-et-group">
-					<div ref=key_tools class="sq-tools" aria-label="Keys">
-						<span class="sq-et-gt">"Keys"</span>
+					<div ref=key_tools class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.keys")}>
+						<span class="sq-et-gt">{tr!("sqlite.dialogs_edit_table.keys")}</span>
 						<span class="sq-sp"/>
-						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_key(app, id, true)}><i:key/>"Primary key"</button>
-						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_key(app, id, false)}><i:plus/>"Unique"</button>
-						<button ref=rm_key class="btn sm ghost" on:click={move |app: &mut Tern, _| remove_chosen(app, id, 0)}><i:minus/>"Remove"</button>
+						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_key(app, id, true)}><i:key/>{tr!("sqlite.dialogs_edit_table.primary_key")}</button>
+						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_key(app, id, false)}><i:plus/>{tr!("sqlite.dialogs_edit_table.unique")}</button>
+						<button ref=rm_key class="btn sm ghost" on:click={move |app: &mut Tern, _| remove_chosen(app, id, 0)}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
 					</div>
-					<div ref=keys class="sq-lt sq-et-keys" role="grid" aria-label="Keys"/>
+					<div ref=keys class="sq-lt sq-et-keys" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.keys")}/>
 				</div>
 				<div class="sq-et-group">
-					<div ref=fk_tools class="sq-tools" aria-label="Foreign keys">
-						<span class="sq-et-gt">"Foreign keys"</span>
+					<div ref=fk_tools class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.foreign_keys")}>
+						<span class="sq-et-gt">{tr!("sqlite.dialogs_edit_table.foreign_keys")}</span>
 						<span class="sq-sp"/>
-						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_fk(app, id)}><i:link/>"Foreign key"</button>
-						<button ref=rm_fk class="btn sm ghost" on:click={move |app: &mut Tern, _| remove_chosen(app, id, 1)}><i:minus/>"Remove"</button>
+						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_fk(app, id)}><i:link/>{tr!("sqlite.dialogs_edit_table.foreign_key")}</button>
+						<button ref=rm_fk class="btn sm ghost" on:click={move |app: &mut Tern, _| remove_chosen(app, id, 1)}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
 					</div>
-					<div ref=fks class="sq-lt sq-et-fks" role="grid" aria-label="Foreign keys"/>
+					<div ref=fks class="sq-lt sq-et-fks" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.foreign_keys")}/>
 				</div>
 				<div class="sq-et-group">
-					<div ref=check_tools class="sq-tools" aria-label="Checks">
-						<span class="sq-et-gt">"Checks"</span>
+					<div ref=check_tools class="sq-tools" aria-label={tr!("sqlite.dialogs_edit_table.checks")}>
+						<span class="sq-et-gt">{tr!("sqlite.dialogs_edit_table.checks")}</span>
 						<span class="sq-sp"/>
-						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_check(app, id)}><i:check/>"Check"</button>
-						<button ref=rm_check class="btn sm ghost" on:click={move |app: &mut Tern, _| remove_chosen(app, id, 2)}><i:minus/>"Remove"</button>
+						<button class="btn sm ghost" on:click={move |app: &mut Tern, _| add_check(app, id)}><i:check/>{tr!("sqlite.dialogs_edit_table.check")}</button>
+						<button ref=rm_check class="btn sm ghost" on:click={move |app: &mut Tern, _| remove_chosen(app, id, 2)}><i:minus/>{tr!("sqlite.dialogs_edit_table.remove")}</button>
 					</div>
-					<div ref=checks class="sq-lt sq-et-checks" role="grid" aria-label="Checks"/>
+					<div ref=checks class="sq-lt sq-et-checks" role="grid" aria-label={tr!("sqlite.dialogs_edit_table.checks")}/>
 				</div>
 			</section>
 			<div class="sq-sql-label">"SQL"</div>
-			<pre ref=sql class="sq-sql" aria-label="CREATE statement"/>
+			<pre ref=sql class="sq-sql" aria-label={tr!("sqlite.dialogs_edit_table.create_statement")}/>
 		</div>
 	);
 	for root in [r.field_tools, r.key_tools, r.fk_tools, r.check_tools] {
@@ -1296,10 +1294,10 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	ui.style(list).var("--sq-cols", FIELD_COLS);
 	ui!(ui, list =>
 		<div class="sq-lt-head" role="row">
-			<span>"Name"</span><span>"Type"</span>
-			<span class="c" title="Not null">"NN"</span><span class="c" title="Primary key">"PK"</span>
-			<span class="c" title="Autoincrement">"AI"</span><span class="c" title="Unique">"U"</span>
-			<span>"Default"</span><span>"Check"</span><span>"Collation"</span><span>"Foreign key"</span>
+			<span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>{tr!("sqlite.dialogs_edit_table.type")}</span>
+			<span class="c" title={tr!("sqlite.dialogs_edit_table.not_null")}>"NN"</span><span class="c" title={tr!("sqlite.dialogs_edit_table.primary_key")}>"PK"</span>
+			<span class="c" title={tr!("sqlite.dialogs_edit_table.autoincrement")}>"AI"</span><span class="c" title={tr!("sqlite.dialogs_edit_table.unique")}>"U"</span>
+			<span>{tr!("sqlite.dialogs_edit_table.default")}</span><span>{tr!("sqlite.dialogs_edit_table.check")}</span><span>{tr!("sqlite.dialogs_edit_table.collation")}</span><span>{tr!("sqlite.dialogs_edit_table.foreign_key")}</span>
 		</div>
 	);
 	if d.model.table.fields.is_empty() {
@@ -1307,7 +1305,7 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 			Empty::<Tern>::default()
 				.size(EmptySize::Inline)
 				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-				.body("No fields yet. Add one to start the table."),
+				.body(tr!("sqlite.dialogs_edit_table.no_fields_yet_add_one_to_start")),
 			ui,
 			list,
 		);
@@ -1348,22 +1346,22 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 					.value(f.ty.clone())
 					.suggestions(types)
 					.sm(true)
-					.placeholder("none")
+					.placeholder(tr!("sqlite.dialogs_edit_table.none"))
 					.on_change(move |app: &mut Tern, t: &str| set_text(app, id, i, Text::Type, t)),
 				ui,
 				ty_cell,
 			);
 		}
-		for (flag, label) in [
-			(Flag::NotNull, "Not null"),
-			(Flag::PrimaryKey, "Primary key"),
-			(Flag::AutoIncrement, "Autoincrement"),
-			(Flag::Unique, "Unique"),
+		for (flag, key, label) in [
+			(Flag::NotNull, "Not null", tr!("sqlite.dialogs_edit_table.not_null")),
+			(Flag::PrimaryKey, "Primary key", tr!("sqlite.dialogs_edit_table.primary_key")),
+			(Flag::AutoIncrement, "Autoincrement", tr!("sqlite.dialogs_edit_table.autoincrement")),
+			(Flag::Unique, "Unique", tr!("sqlite.dialogs_edit_table.unique")),
 		] {
-			let cell = ui!(ui, row => <div class="c" data-k={format!("f{i}.{label}")}/>).root;
+			let cell = ui!(ui, row => <div class="c" data-k={format!("f{i}.{key}")}/>).root;
 			Component::mount(
 				Checkbox::<Tern>::default()
-					.aria_label(format!("{label} ({})", f.name))
+					.aria_label(tr!("sqlite.dialogs_edit_table.label_name", label = &label, name = &f.name))
 					.title(label)
 					.checked(d.model.flag(i, flag))
 					.on_change(move |app: &mut Tern, &on| set_flag(app, id, i, flag, on)),
@@ -1389,7 +1387,7 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 			.map(|c| SelectOption::new(c.clone(), if c.is_empty() { "—" } else { c.as_str() }))
 			.collect();
 		if !d.collations.contains(&current) {
-			options.push(SelectOption::new(current.clone(), current.clone()).detail("not registered"));
+			options.push(SelectOption::new(current.clone(), current.clone()).detail(tr!("sqlite.dialogs_edit_table.not_registered")));
 		}
 		Component::mount(
 			Select::<Tern, String>::default()
@@ -1408,9 +1406,9 @@ fn render_fields(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 		let empty = fk.is_none();
 		let pick = ui!(ui, row =>
 			<button class="sq-pick" class:empty={empty} data-k={format!("f{i}.fk")}
-				title="Choose the referenced table and column"
+				title={tr!("sqlite.dialogs_edit_table.choose_the_referenced_table_and_column")}
 				on:click={move |app: &mut Tern, ev| open_field_fk(app, id, i, ev.current)}>
-				<i:link/><span>{fk.unwrap_or_else(|| String::from("None"))}</span>
+				<i:link/><span>{fk.unwrap_or_else(|| tr!("sqlite.dialogs_edit_table.none_2").into_owned())}</span>
 			</button>
 		);
 		let _ = pick;
@@ -1458,14 +1456,14 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	ui.clear_children(list);
 	ui.style(list)
 		.var("--sq-cols", "minmax(150px,1.2fr) 140px minmax(110px,1fr) minmax(200px,2fr)");
-	ui!(ui, list => <div class="sq-lt-head" role="row"><span>"Columns"</span><span>"Type"</span><span>"Name"</span><span>"SQL"</span></div>);
+	ui!(ui, list => <div class="sq-lt-head" role="row"><span>{tr!("sqlite.dialogs_edit_table.columns")}</span><span>{tr!("sqlite.dialogs_edit_table.type")}</span><span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>"SQL"</span></div>);
 	let keys = model.of_kind(0);
 	if keys.is_empty() {
 		Component::mount(
 			Empty::<Tern>::default()
 				.size(EmptySize::Inline)
 				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-				.body("No primary key or unique keys over several columns."),
+				.body(tr!("sqlite.dialogs_edit_table.no_primary_key_or_unique_keys_over")),
 			ui,
 			list,
 		);
@@ -1478,7 +1476,7 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 		let cell = ui!(ui, r => <div data-k={format!("k{row}.type")}/>).root;
 		Component::mount(
 			Select::<Tern, bool>::default()
-				.option(true, "Primary key")
+				.option(true, tr!("sqlite.dialogs_edit_table.primary_key"))
 				.option(false, "Unique")
 				.value(pk)
 				.sm(true)
@@ -1499,14 +1497,14 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 		"--sq-cols",
 		"minmax(140px,1fr) minmax(100px,.8fr) minmax(180px,1.6fr) minmax(200px,2fr)",
 	);
-	ui!(ui, list => <div class="sq-lt-head" role="row"><span>"Columns"</span><span>"Name"</span><span>"References"</span><span>"SQL"</span></div>);
+	ui!(ui, list => <div class="sq-lt-head" role="row"><span>{tr!("sqlite.dialogs_edit_table.columns")}</span><span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>{tr!("sqlite.dialogs_edit_table.references")}</span><span>"SQL"</span></div>);
 	let fks = model.of_kind(1);
 	if fks.is_empty() {
 		Component::mount(
 			Empty::<Tern>::default()
 				.size(EmptySize::Inline)
 				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-				.body("No foreign keys."),
+				.body(tr!("sqlite.dialogs_edit_table.no_foreign_keys")),
 			ui,
 			list,
 		);
@@ -1528,7 +1526,7 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 		ui!(ui, r =>
 			<button class="sq-pick" class:empty={empty} data-k={format!("fk{row}.ref")}
 				on:click={move |app: &mut Tern, ev| open_fk_target(app, id, ci, ev.current)}>
-				<i:link/><span>{target.unwrap_or_else(|| String::from("Choose…"))}</span>
+				<i:link/><span>{target.unwrap_or_else(|| tr!("sqlite.dialogs_edit_table.choose").into_owned())}</span>
 			</button>
 		);
 		ui!(ui, r => <span class="sq-sqlcell" title={c.sql()}>{c.sql()}</span>);
@@ -1538,14 +1536,14 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 	ui.clear_children(list);
 	ui.style(list)
 		.var("--sq-cols", "minmax(220px,2fr) minmax(100px,.8fr) minmax(200px,2fr)");
-	ui!(ui, list => <div class="sq-lt-head" role="row"><span>"Check"</span><span>"Name"</span><span>"SQL"</span></div>);
+	ui!(ui, list => <div class="sq-lt-head" role="row"><span>{tr!("sqlite.dialogs_edit_table.check")}</span><span>{tr!("sqlite.dialogs_edit_table.name")}</span><span>"SQL"</span></div>);
 	let checks = model.of_kind(2);
 	if checks.is_empty() {
 		Component::mount(
 			Empty::<Tern>::default()
 				.size(EmptySize::Inline)
 				.skin(stencil_kit::EmptySkin { root: "sq-lt-empty", ..Default::default() })
-				.body("No table checks."),
+				.body(tr!("sqlite.dialogs_edit_table.no_table_checks")),
 			ui,
 			list,
 		);
@@ -1557,8 +1555,8 @@ fn render_constraints(ui: &mut Ui<Tern>, id: u64, d: &EditTable) {
 		let c = &model.table.constraints[ci];
 		let r = constraint_row(ui, id, list, 2, row, d.chosen[2] == Some(row));
 		let expr = ui!(ui, r =>
-			<input class="sq-in mono" data-k={format!("c{row}.expr")} spellcheck="false" placeholder="expression"
-				aria-label="Check expression"
+			<input class="sq-in mono" data-k={format!("c{row}.expr")} spellcheck="false" placeholder={tr!("sqlite.dialogs_edit_table.expression")}
+				aria-label={tr!("sqlite.dialogs_edit_table.check_expression")}
 				on:keydown={move |app: &mut Tern, ev: &mut Event| {
 					if ev.key == Some(Key::Enter) {
 						let v = app.ui.input_value(ev.current).to_owned();
@@ -1604,9 +1602,9 @@ fn columns_pick(
 ) {
 	let empty = columns.is_empty();
 	ui!(ui, row =>
-		<button class="sq-pick" class:empty={empty} data-k={key} title="Choose the columns"
+		<button class="sq-pick" class:empty={empty} data-k={key} title={tr!("sqlite.dialogs_edit_table.choose_the_columns")}
 			on:click={move |app: &mut Tern, ev| open_columns(app, id, target, ev.current)}>
-			<i:columns/><span>{if empty { String::from("Choose…") } else { columns.to_owned() }}</span>
+			<i:columns/><span>{if empty { tr!("sqlite.dialogs_edit_table.choose").into_owned() } else { columns.to_owned() }}</span>
 		</button>
 	);
 }
@@ -1614,7 +1612,7 @@ fn columns_pick(
 /// A constraint's name input.
 fn name_input(ui: &mut Ui<Tern>, id: u64, row: NodeId, ci: usize, name: &str, key: String) {
 	let input = ui!(ui, row =>
-		<input class="sq-in" data-k={key} spellcheck="false" placeholder="unnamed" aria-label="Constraint name"
+		<input class="sq-in" data-k={key} spellcheck="false" placeholder={tr!("sqlite.dialogs_edit_table.unnamed")} aria-label={tr!("sqlite.dialogs_edit_table.constraint_name")}
 			on:keydown={move |app: &mut Tern, ev: &mut Event| {
 				if ev.key == Some(Key::Enter) {
 					let v = app.ui.input_value(ev.current).to_owned();
@@ -1824,7 +1822,7 @@ fn set_flag(app: &mut Tern, id: u64, i: usize, flag: Flag, on: bool) {
 	super::query(app, id, op, move |app: &mut Tern, id: u64, reply| {
 		let verdict = match reply {
 			Reply::Table(TableReply::Checked(verdict)) => verdict,
-			other => Err(format!("unexpected reply: {other:?}")),
+			other => Err(tr!("sqlite.dialogs_edit_table.unexpected_reply_other", other = format!("{:?}", other))),
 		};
 		update(app, id, move |d| {
 			verdict?;
@@ -1873,10 +1871,10 @@ fn ask_remove(app: &mut Tern, id: u64) {
 		id,
 		MessageBox {
 			kind:     stencil_system::MessageKind::Warning,
-			title:    Some(String::from("Remove field")),
-			message:  format!("Are you sure you want to delete the field '{name}'?"),
-			detail:   Some(String::from("All data currently stored in this field will be lost.")),
-			buttons:  vec![String::from("Delete"), String::from("Cancel")],
+			title:    Some(tr!("sqlite.dialogs_edit_table.remove_field").into_owned()),
+			message:  tr!("sqlite.dialogs_edit_table.are_you_sure_you_want_to_delete", name = stencil_i18n::Arg::display(&(name))),
+			detail:   Some(tr!("sqlite.dialogs_edit_table.all_data_currently_stored_in_this_field").into_owned()),
+			buttons:  vec![tr!("sqlite.dialogs_edit_table.delete").into_owned(), tr!("sqlite.dialogs_edit_table.cancel").into_owned()],
 			default:  1,
 			cancel:   Some(1),
 			checkbox: None,
@@ -2075,7 +2073,7 @@ pub(super) fn accept(app: &mut Tern, id: u64) {
 	super::query(app, id, op, move |app: &mut Tern, id: u64, reply| {
 		let (result, warning) = match reply {
 			Reply::Table(TableReply::Committed { result, warning }) => (result, warning),
-			other => (Err(format!("unexpected reply: {other:?}")), None),
+			other => (Err(tr!("sqlite.dialogs_edit_table.unexpected_reply_other", other = format!("{:?}", other))), None),
 		};
 		match result {
 			Ok(altered) => {
@@ -2106,10 +2104,10 @@ fn notice_box(app: &mut Tern, id: u64, kind: stencil_system::MessageKind, text: 
 		id,
 		MessageBox {
 			kind,
-			title: Some(String::from("Edit table")),
+			title: Some(tr!("sqlite.dialogs_edit_table.edit_table").into_owned()),
 			message: text.to_owned(),
 			detail: None,
-			buttons: vec![String::from("OK")],
+			buttons: vec![tr!("sqlite.dialogs_edit_table.ok").into_owned()],
 			default: 0,
 			cancel: Some(0),
 			checkbox: None,
@@ -2129,7 +2127,7 @@ pub(super) fn cancelled(app: &mut Tern, id: u64, d: &EditTable) {
 	super::query(app, id, op, |app: &mut Tern, id: u64, reply| {
 		let warning = match reply {
 			Reply::Table(TableReply::Cancelled(warning)) => warning,
-			other => Some(format!("unexpected reply: {other:?}")),
+			other => Some(tr!("sqlite.dialogs_edit_table.unexpected_reply_other", other = format!("{:?}", other))),
 		};
 		if let Some(text) = warning {
 			notice_box(app, id, MessageKind::Warning, &text);
@@ -2408,7 +2406,7 @@ enum Verb {
 #[cfg(native)]
 pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), String> {
 	let verb: Verb = words.read()?;
-	let d = super::get::<EditTable>(app, id).ok_or("Edit Table isn't open")?;
+	let d = super::get::<EditTable>(app, id).ok_or_else(|| tr!("sqlite.dialogs_edit_table.edit_table_isn_t_open").into_owned())?;
 	let fields = d.model.table.fields.len();
 	let kinds = [d.model.of_kind(0), d.model.of_kind(1), d.model.of_kind(2)];
 	let (name_input, card, rows_node) = (d.n.name.input, d.handle.card, d.n.rows);
@@ -2433,7 +2431,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 	let pick_columns = |app: &mut Tern, kind: usize, n| -> Result<(), String> {
 		let ci = nth(kind, n)?;
 		let key = format!("{}{}.cols", if kind == 0 { "k" } else { "fk" }, row(kind, n)?);
-		let anchor = find_key(&app.ui, card, &key).ok_or("that row isn't shown")?;
+		let anchor = find_key(&app.ui, card, &key).ok_or_else(|| tr!("sqlite.dialogs_edit_table.that_row_isn_t_shown").into_owned())?;
 		open_columns(app, id, Target::Columns(ci), anchor);
 		Ok(())
 	};
@@ -2444,7 +2442,7 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 		},
 		Verb::Schema(s) => {
 			if !schemata.contains(&s) {
-				return Err(format!("no schema is called {s}"));
+				return Err(tr!("sqlite.dialogs_edit_table.no_schema_is_called_s", s = stencil_i18n::Arg::display(&(s))));
 			}
 			update(app, id, move |d| {
 				d.model.schema = s;
@@ -2532,18 +2530,18 @@ pub(super) fn command(app: &mut Tern, id: u64, words: &Words) -> Result<(), Stri
 		Verb::PopoverFk(n) => {
 			let ci = nth(1, n)?;
 			let key = format!("fk{}.ref", row(1, n)?);
-			let anchor = find_key(&app.ui, card, &key).ok_or("that row isn't shown")?;
+			let anchor = find_key(&app.ui, card, &key).ok_or_else(|| tr!("sqlite.dialogs_edit_table.that_row_isn_t_shown").into_owned())?;
 			open_fk_target(app, id, ci, anchor);
 		},
 		Verb::PopoverFieldFk(n) => {
 			let i = field(n)?;
 			let anchor =
-				find_key(&app.ui, rows_node, &format!("f{i}.fk")).ok_or("that row isn't shown")?;
+				find_key(&app.ui, rows_node, &format!("f{i}.fk")).ok_or_else(|| tr!("sqlite.dialogs_edit_table.that_row_isn_t_shown").into_owned())?;
 			open_field_fk(app, id, i, anchor);
 		},
 		Verb::Columns(columns) => {
 			if !select_items::apply_columns(app, id, columns.0) {
-				return Err(String::from("no column picker is open"));
+				return Err(tr!("sqlite.dialogs_edit_table.no_column_picker_is_open").into_owned());
 			}
 		},
 	}

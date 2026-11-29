@@ -35,6 +35,8 @@ pub use proto::ProtoError;
 use rustls::pki_types::CertificateDer;
 use url::Url;
 
+use stencil_i18n::tr;
+
 use crate::{
 	NodeId, NodeKey,
 	direct::{Candidates, Direct, Permits},
@@ -206,26 +208,32 @@ impl RelayTarget {
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum RelayError {
 	/// The node has no relay.
-	#[error("this node has no relay")]
+	#[error("{}", tr!("relay.no_relay"))]
 	NoRelay,
 	/// A way through the relay was dialed without the node it is to.
-	#[error("a relay way needs the id of the node to reach")]
+	#[error("{}", tr!("relay.no_id"))]
 	NoId,
 	/// The relay URL is not `https://host[:port]` (or `http://`).
-	#[error("the relay URL {0} is not https://host[:port] (or http:// for a test relay)")]
+	#[error(
+		"{}",
+		tr!(
+			"relay.bad_url",
+			url = .0.as_str(), https = "https://host[:port]", http = "http://",
+		)
+	)]
 	BadUrl(Url),
 	/// The proxy the environment names cannot carry the link.
-	#[error("the proxy setting cannot be used")]
+	#[error("{}", tr!("relay.proxy_setting"))]
 	ProxySetting(#[from] ProxyError),
 	/// The proxy is an `https://` one: TLS to the proxy itself is not
 	/// supported.
-	#[error("the proxy {proxy} is https://; only an http:// proxy can carry the relay link")]
+	#[error("{}", tr!("relay.https_proxy", proxy = .proxy, https = "https://", http = "http://"))]
 	HttpsProxy {
 		/// The proxy, without its credentials.
 		proxy: String,
 	},
 	/// TCP to the relay (or its proxy) failed.
-	#[error("cannot reach {at}")]
+	#[error("{}", tr!("relay.unreachable", at = .at))]
 	Unreachable {
 		/// The host and port dialed.
 		at:    String,
@@ -234,25 +242,23 @@ pub enum RelayError {
 		error: Arc<io::Error>,
 	},
 	/// The proxy refused the tunnel, or answered something else.
-	#[error("the proxy refused the tunnel: {status}")]
+	#[error("{}", tr!("relay.proxy", status = .status))]
 	Proxy {
 		/// Its status line (or what came instead).
 		status: String,
 	},
 	/// The relay's certificate is not trusted: often a TLS-inspecting
 	/// proxy whose root is not installed in the OS trust store.
-	#[error(
-		"the relay's certificate is not trusted (a TLS-inspecting proxy without its root installed?)"
-	)]
+	#[error("{}", tr!("relay.untrusted"))]
 	Untrusted(#[source] Arc<io::Error>),
 	/// The TLS handshake failed otherwise.
-	#[error("the TLS handshake with the relay failed")]
+	#[error("{}", tr!("relay.tls"))]
 	Tls(#[source] Arc<io::Error>),
 	/// The WebSocket upgrade failed.
-	#[error("the relay refused the WebSocket upgrade")]
+	#[error("{}", tr!("relay.upgrade"))]
 	Upgrade(#[source] Arc<tokio_websockets::Error>),
 	/// The relay ended the link, and asked to wait `retry_after`.
-	#[error("the relay closed the link ({reason})")]
+	#[error("{}", tr!("relay.closed", reason = *.reason))]
 	Closed {
 		/// Why ([`proto::Reason`]'s name).
 		reason:      &'static str,
@@ -260,19 +266,19 @@ pub enum RelayError {
 		retry_after: Duration,
 	},
 	/// The link broke (the TCP stream or the WebSocket failed).
-	#[error("the link to the relay broke")]
+	#[error("{}", tr!("relay.broken"))]
 	Broken(#[source] Arc<tokio_websockets::Error>),
 	/// The relay ended the link without saying why.
-	#[error("the relay ended the link")]
+	#[error("{}", tr!("relay.ended"))]
 	Ended,
 	/// The relay sent something the protocol does not allow.
-	#[error("the relay broke the protocol")]
+	#[error("{}", tr!("relay.protocol"))]
 	Protocol(#[from] ProtoError),
 	/// The peer has no link to the relay.
-	#[error("node {0} has no link to the relay")]
+	#[error("{}", tr!("relay.no_peer", node = .0.to_string()))]
 	NoPeer(NodeId),
 	/// No answer in time.
-	#[error("the relay did not answer within {0:?}")]
+	#[error("{}", tr!("relay.timeout", duration = format!("{:?}", .0)))]
 	Timeout(Duration),
 }
 

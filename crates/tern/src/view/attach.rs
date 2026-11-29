@@ -20,6 +20,7 @@
 use std::{fs::File, io::Read as _, path::Path};
 use std::{io, path::PathBuf};
 
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 #[cfg(native)]
 use stencil_kit::{Menu, MenuItem};
@@ -42,7 +43,6 @@ const TYPES: [(stencil_image::Format, &str, &[&str]); 4] = [
 ];
 
 /// What a picker's choice that is no picture programs read is told.
-const NO_PICTURE: &str = "Only PNG, JPEG, GIF and WebP pictures can be attached";
 
 /// Opens the + menu of pane `pane`'s composer over its button `anchor`
 /// (which toggles it): Photo Library, Take Photo and Choose Files, each
@@ -56,9 +56,9 @@ pub fn menu(app: &mut Tern, pane: u64, anchor: NodeId) {
 	};
 	// Its rows are a thumb's (`.tn-attach-menu`, phone.css).
 	let menu = Menu::default().class("tn-attach-menu").items([
-		item("Photo Library", Icon::Image, PickSource::Photos),
-		item("Take Photo", Icon::Camera, PickSource::Camera),
-		item("Choose Files", Icon::Folder, PickSource::Files),
+		item(&tr!("stage.attach.photo_library"), Icon::Image, PickSource::Photos),
+		item(&tr!("stage.attach.take_photo"), Icon::Camera, PickSource::Camera),
+		item(&tr!("stage.attach.choose_files"), Icon::Folder, PickSource::Files),
 	]);
 	if menus::toggle_above(app, anchor, menu).is_some() {
 		super::touch::haptic(app, Haptic::Light);
@@ -77,7 +77,7 @@ pub fn menu(app: &mut Tern, pane: u64, _anchor: NodeId) {
 /// picker.
 fn pick(app: &mut Tern, pane: u64, source: PickSource) {
 	let pictures = || FileFilter {
-		name:       String::from("Images"),
+		name:       tr!("stage.attach.images").into_owned(),
 		extensions: TYPES
 			.iter()
 			.flat_map(|(_, _, exts)| exts.iter().map(|&e| String::from(e)))
@@ -85,15 +85,15 @@ fn pick(app: &mut Tern, pane: u64, source: PickSource) {
 	};
 	let dialog = match source {
 		PickSource::Files => OpenDialog {
-			title: Some(String::from("Attach files")),
-			button: Some(String::from("Attach")),
+			title: Some(tr!("stage.attach.attach_files").into_owned()),
+			button: Some(tr!("stage.attach.attach").into_owned()),
 			multiple: true,
 			source,
 			..OpenDialog::default()
 		},
 		PickSource::Photos | PickSource::Camera => OpenDialog {
-			title: Some(String::from("Attach image")),
-			button: Some(String::from("Attach")),
+			title: Some(tr!("stage.attach.attach_image").into_owned()),
+			button: Some(tr!("stage.attach.attach").into_owned()),
 			filters: vec![pictures()],
 			source,
 			..OpenDialog::default()
@@ -137,7 +137,7 @@ fn picked(app: &mut Tern, pane: u64, source: PickSource, result: &DialogResult) 
 			super::touch::haptic(app, Haptic::Success);
 		},
 		Some((name, Err(why))) => failed(app, &name, &why.to_string()),
-		Some((name, Ok(None))) if source != PickSource::Files => failed(app, &name, NO_PICTURE),
+		Some((name, Ok(None))) if source != PickSource::Files => failed(app, &name, &tr!("stage.attach.unsupported_picture")),
 		_ => files(app, pane, paths, blobs),
 	}
 }
@@ -157,7 +157,7 @@ fn files(app: &mut Tern, pane: u64, paths: &[PathBuf], blobs: &[Blob]) {
 	};
 	let host = hosts::host_of(pane);
 	if hosts::on_this_machine(host) {
-		failed(app, &first.name, "It has no path on this machine to attach it by");
+		failed(app, &first.name, &tr!("stage.attach.it_has_no_path_on_this_machine"));
 		return;
 	}
 	let target = super::upload::Target::Pane { pane, paste: true };
@@ -169,7 +169,7 @@ fn files(app: &mut Tern, pane: u64, paths: &[PathBuf], blobs: &[Blob]) {
 #[cfg(wasm)]
 fn files(app: &mut Tern, _pane: u64, _: &[PathBuf], blobs: &[Blob]) {
 	if let Some(first) = blobs.first() {
-		failed(app, &first.name, NO_PICTURE);
+		failed(app, &first.name, &tr!("stage.attach.unsupported_picture"));
 	}
 }
 
@@ -178,7 +178,7 @@ fn failed(app: &mut Tern, name: &str, why: &str) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		ToastLevel::Error,
-		&format!("Couldn't attach {name}"),
+		&tr!("stage.attach.couldn_t_attach", name = AsRef::<str>::as_ref(&name)),
 		why,
 	);
 	super::touch::haptic(app, Haptic::Error);

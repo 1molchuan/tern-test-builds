@@ -654,7 +654,7 @@ impl Engine {
 			)
 		};
 		if manager.is_null() {
-			return Err(String::from("WebKitGTK cannot make a website data manager"));
+			return Err(stencil_i18n::tr!("web_error.gtk_data_manager").into_owned());
 		}
 		// SAFETY: a live manager, which the context keeps a reference to;
 		// ours is released.
@@ -664,7 +664,7 @@ impl Engine {
 			context
 		};
 		if context.is_null() {
-			return Err(String::from("WebKitGTK cannot make a web context"));
+			return Err(stencil_i18n::tr!("web_error.gtk_context").into_owned());
 		}
 		self
 			.contexts
@@ -768,7 +768,7 @@ impl Engine {
 				self.glib.unref(context);
 			}
 			if raw.is_null() {
-				return Err(String::from("WebKitGTK cannot make a web view"));
+				return Err(stencil_i18n::tr!("web_error.gtk_view").into_owned());
 			}
 			let raw = (self.glib.api.g_object_ref_sink)(raw);
 			let settings = (self.webkit.webkit_web_view_get_settings)(raw);
@@ -790,7 +790,7 @@ impl Engine {
 		let window = unsafe {
 			let window = (gtk.gtk_offscreen_window_new)();
 			if window.is_null() {
-				return Err(String::from("GTK cannot make an offscreen window"));
+				return Err(stencil_i18n::tr!("web_error.gtk_window").into_owned());
 			}
 			(gtk.gtk_container_add)(window, raw);
 			(gtk.gtk_widget_set_size_request)(raw, 1, 1);

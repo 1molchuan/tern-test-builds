@@ -29,6 +29,7 @@ use mlua::{
 };
 use parking_lot::RwLock;
 use serde_json::Value as Json;
+use stencil_i18n::{Locale, active_locale, tr, with_locale};
 use stencil_lens::{Invocation, OutputLine, command::Command};
 use stencil_term::LENS_TICK;
 use stencil_thread::{Builder, Qos, Wake};
@@ -44,7 +45,7 @@ use crate::{
 		self,
 		input::{Input, Key},
 	},
-	catalog::{Catalog, Status},
+	catalog::{Catalog, Entry},
 	clock::Member,
 	effect::Effect,
 	manifest::Package,
@@ -60,7 +61,7 @@ const RENDER: Duration = Duration::from_millis(4);
 /// calling `cx:render` would loop forever).
 const QUEUE_ROUNDS: usize = 8;
 /// Hooks `tern.on` accepts in the host context.
-const HOOKS: [&str; 10] = [
+const HOOKS: [&str; 11] = [
 	"spawn",
 	"reopen",
 	"command_started",
@@ -71,6 +72,7 @@ const HOOKS: [&str; 10] = [
 	"process_exit",
 	"widget_action",
 	"unload",
+	"locale",
 ];
 /// Block events a block's `event` handler hears (the rest are protocol
 /// traffic: acks, resizes, theme and visibility changes, errors), and `send`
@@ -97,6 +99,7 @@ pub(super) struct Spawned {
 /// When the thread cannot start.
 pub(super) fn spawn(
 	package: Package,
+	entry: Entry,
 	data: PathBuf,
 	shared: Shared,
 	children: Children,
@@ -111,10 +114,14 @@ pub(super) fn spawn(
 			let wake = Wake::new(move || {
 				let _ = poke.send(Msg::Poke);
 			});
-			match Worker::load(&package, data, shared, wake, flag, &children) {
+			let locale = shared.locale.read().clone();
+			let loaded = with_locale(locale, || {
+				Worker::load(&package, entry, data, shared, wake, flag, &children)
+			});
+			match loaded {
 				Ok(mut worker) => {
 					let _ = report.send(Ok(worker.vm.jit()));
-					worker.flush();
+					with_locale(worker.vm.locale(), || worker.flush());
 					worker.serve(&rx);
 				},
 				Err(error) => {
@@ -122,7 +129,7 @@ pub(super) fn spawn(
 				},
 			}
 		})
-		.map_err(|e| format!("cannot start the plugin's worker: {e}"))?;
+		.map_err(|e| tr!("host.worker_start", error = e.to_string()))?;
 	Ok(Spawned { tx, filters, thread, loaded })
 }
 
@@ -219,8 +226,8 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 		"define",
 		lua.create_function(move |_, (id, def): (String, Table)| {
 			if !h.declared_blocks.contains(&id) {
-				return Err(mlua::Error::runtime(format!(
-					"tern.block.define: block {id:?} is not declared in plugin.toml"
+				return Err(mlua::Error::runtime(tr!(
+					"host_api.undeclared_block", id = format!("{id:?}")
 				)));
 			}
 			require_functions("tern.block.define", &id, &def, &["init", "view"])?;
@@ -237,8 +244,8 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 		"define",
 		lua.create_function(move |_, (id, def): (String, Table)| {
 			if !h.declared_lenses.contains(&id) {
-				return Err(mlua::Error::runtime(format!(
-					"tern.lens.define: lens {id:?} is not declared in plugin.toml"
+				return Err(mlua::Error::runtime(tr!(
+					"host_api.undeclared_lens", id = format!("{id:?}")
 				)));
 			}
 			require_functions("tern.lens.define", &id, &def, &["open", "line", "finish", "view"])?;
@@ -253,9 +260,8 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 		"on",
 		lua.create_function(move |_, (name, f): (String, Function)| {
 			if !HOOKS.contains(&name.as_str()) {
-				return Err(mlua::Error::runtime(format!(
-					"tern.on: unknown host event {name:?} ({})",
-					HOOKS.join(", ")
+				return Err(mlua::Error::runtime(tr!(
+					"host_api.unknown_event", name = format!("{name:?}"), hooks = HOOKS.join(", ")
 				)));
 			}
 			if let Some(filter) = Filter::named(&name) {
@@ -319,7 +325,7 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 		"refresh",
 		lua.create_function(move |_, ()| {
 			if h.rendering.get() {
-				return Err(mlua::Error::runtime("tern.chrome.refresh: not from a formatter"));
+				return Err(mlua::Error::runtime(tr!("host_api.refresh_from_formatter")));
 			}
 			h.widgets_due.set(true);
 			Ok(())
@@ -332,7 +338,9 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 fn require_functions(api: &str, id: &str, def: &Table, names: &[&str]) -> mlua::Result<()> {
 	for name in names {
 		if !matches!(def.get::<Value>(*name)?, Value::Function(_)) {
-			return Err(mlua::Error::runtime(format!("{api}: {id}: `{name}` must be a function")));
+			return Err(mlua::Error::runtime(tr!(
+				"host_api.require_function", api = api, id = id, name = *name
+			)));
 		}
 	}
 	Ok(())
@@ -359,9 +367,9 @@ fn block_features(id: &str, def: &Table) -> mlua::Result<Vec<&'static str>> {
 	for name in list.sequence_values::<String>() {
 		let name = name?;
 		let Some(&feature) = block::FEATURES.iter().find(|f| **f == name) else {
-			return Err(mlua::Error::runtime(format!(
-				"tern.block.define: {id}: unknown feature {name:?} ({})",
-				block::FEATURES.join(", ")
+			return Err(mlua::Error::runtime(tr!(
+				"host_api.block_feature", id = id, name = format!("{name:?}"),
+				choices = block::FEATURES.join(", ")
 			)));
 		};
 		if !out.contains(&feature) {
@@ -383,9 +391,9 @@ fn block_mode(id: &str, def: &Table) -> mlua::Result<Option<&'static str>> {
 		.copied()
 		.map(Some)
 		.ok_or_else(|| {
-			mlua::Error::runtime(format!(
-				"tern.block.define: {id}: unknown mode {name:?} ({})",
-				block::MODES.join(", ")
+			mlua::Error::runtime(tr!(
+				"host_api.block_mode", id = id, name = format!("{name:?}"),
+				choices = block::MODES.join(", ")
 			))
 		})
 }
@@ -396,9 +404,8 @@ fn block_chat(id: &str, def: &Table) -> mlua::Result<bool> {
 	match def.get::<Value>("chat")? {
 		Value::Nil => Ok(false),
 		Value::Boolean(chat) => Ok(chat),
-		other => Err(mlua::Error::runtime(format!(
-			"tern.block.define: {id}: `chat` must be a boolean, not {}",
-			other.type_name()
+		other => Err(mlua::Error::runtime(tr!(
+			"host_api.block_chat", id = id, kind = other.type_name()
 		))),
 	}
 }
@@ -415,9 +422,9 @@ fn block_font(id: &str, def: &Table) -> mlua::Result<Option<&'static str>> {
 		.copied()
 		.map(Some)
 		.ok_or_else(|| {
-			mlua::Error::runtime(format!(
-				"tern.block.define: {id}: unknown font {name:?} ({})",
-				block::FONTS.join(", ")
+			mlua::Error::runtime(tr!(
+				"host_api.block_font", id = id, name = format!("{name:?}"),
+				choices = block::FONTS.join(", ")
 			))
 		})
 }
@@ -545,7 +552,7 @@ impl UserData for BlockCx {
 		});
 		methods.add_method("frame", |_, this, ops: Value| {
 			let Json::Array(ops) = to_json(&ops)? else {
-				return Err(mlua::Error::runtime("cx:frame: ops must be a list"));
+				return Err(mlua::Error::runtime(tr!("host_api.frame_list")));
 			};
 			this.host.push(Cmd::Frame(this.pane, ops));
 			Ok(())
@@ -572,12 +579,14 @@ impl UserData for BlockCx {
 /// The status `cx:status(state, opts)` reports; errors on an unknown state
 /// or kind, a progress outside 0–100, or a `msg` OSC 7501 would discard.
 fn block_status(state: &str, opts: Option<&Table>) -> mlua::Result<block::Status> {
-	let fail = |what: String| mlua::Error::runtime(format!("cx:status: {what}"));
+	let fail = |what: String| mlua::Error::runtime(tr!("host_api.status", error = what));
 	let state = block::STATES
 		.iter()
 		.find(|s| **s == state)
 		.copied()
-		.ok_or_else(|| fail(format!("unknown state {state:?} ({})", block::STATES.join(", "))))?;
+		.ok_or_else(|| fail(tr!(
+			"host_api.unknown_state", state = format!("{state:?}"), choices = block::STATES.join(", ")
+		)))?;
 	let Some(opts) = opts else {
 		return Ok(block::Status { state, kind: None, progress: None, msg: None });
 	};
@@ -588,14 +597,17 @@ fn block_status(state: &str, opts: Option<&Table>) -> mlua::Result<block::Status
 				.find(|k| **k == kind)
 				.copied()
 				.ok_or_else(|| {
-					fail(format!("unknown kind {kind:?} ({})", block::BLOCKERS.join(", ")))
+					fail(tr!(
+						"host_api.unknown_kind", kind = format!("{kind:?}"),
+						choices = block::BLOCKERS.join(", ")
+					))
 				})?,
 		),
 		None => None,
 	};
 	let progress = match opts.get::<Option<f64>>("progress")? {
 		Some(progress) if (0.0..=100.0).contains(&progress) => Some(progress.round() as u8),
-		Some(progress) => return Err(fail(format!("progress {progress} is outside 0-100"))),
+		Some(progress) => return Err(fail(tr!("host_api.progress", progress = progress.to_string()))),
 		None => None,
 	};
 	let msg = opts
@@ -603,10 +615,13 @@ fn block_status(state: &str, opts: Option<&Table>) -> mlua::Result<block::Status
 		.filter(|msg| !msg.is_empty());
 	if let Some(msg) = &msg {
 		if msg.len() > block::STATUS_MSG {
-			return Err(fail(format!("msg is {} bytes, over {}", msg.len(), block::STATUS_MSG)));
+			return Err(fail(tr!(
+				"host_api.status_size", bytes = msg.len().to_string(),
+				limit = block::STATUS_MSG.to_string()
+			)));
 		}
 		if msg.chars().any(char::is_control) {
-			return Err(fail("msg must be one line without control characters".into()));
+			return Err(fail(tr!("host_api.status_multiline").into_owned()));
 		}
 	}
 	Ok(block::Status { state, kind, progress, msg })
@@ -681,8 +696,6 @@ struct Worker {
 	out:     Vec<Out>,
 	/// Whether a reload replaced this worker.
 	retired: bool,
-	/// The block titles `plugin.toml` declares.
-	titles:  HashMap<String, String>,
 	/// Its place on the VM's clock, which wakes it at its next deadline.
 	member:  Member,
 	/// Its generation: a later worker of the plugin wins over its widgets.
@@ -708,6 +721,7 @@ impl Worker {
 	/// a declared block or lens undefined.
 	fn load(
 		package: &Package,
+		entry: Entry,
 		data: PathBuf,
 		shared: Shared,
 		wake: Wake,
@@ -723,6 +737,7 @@ impl Worker {
 			wake,
 			clock: shared.clock.clone(),
 		})?;
+		vm.set_locale(active_locale());
 		vm.join(children);
 		let manifest = &package.manifest;
 		let host = Rc::new(HostState {
@@ -742,7 +757,7 @@ impl Worker {
 		let serial = shared.generation();
 		let worker = Self {
 			plugin: package.id().to_owned(),
-			claims: Catalog { plugins: vec![package.entry(Status::Ready)], ..Catalog::default() },
+			claims: Catalog { plugins: vec![entry], ..Catalog::default() },
 			shared,
 			host,
 			blocks: HashMap::new(),
@@ -750,11 +765,6 @@ impl Worker {
 			used: 0,
 			out: Vec::new(),
 			retired: false,
-			titles: manifest
-				.blocks
-				.iter()
-				.map(|b| (b.id.clone(), b.title.clone()))
-				.collect(),
 			member,
 			serial,
 			told: false,
@@ -765,16 +775,12 @@ impl Worker {
 		worker.vm.run(&package.path(entry))?;
 		for id in &worker.host.declared_blocks {
 			if !worker.host.blocks.borrow().contains_key(id) {
-				return Err(format!(
-					"block {id} is declared in plugin.toml but not defined with tern.block.define"
-				));
+				return Err(tr!("host.missing_block", id = id.as_str()));
 			}
 		}
 		for id in &worker.host.declared_lenses {
 			if !worker.host.lenses.borrow().contains_key(id) {
-				return Err(format!(
-					"lens {id} is declared in plugin.toml but not defined with tern.lens.define"
-				));
+				return Err(tr!("host.missing_lens", id = id.as_str()));
 			}
 		}
 		Ok(worker)
@@ -814,39 +820,88 @@ impl Worker {
 				Some(wait) => rx.recv_timeout(wait),
 				None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
 			};
-			let mut synced = None;
-			match msg {
-				Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => {
-					break;
-				},
-				Ok(Msg::Retire(ack)) => {
-					self.retired = true;
-					self.blocks.clear();
-					self.host.queue.borrow_mut().clear();
-					self.unload();
-					self.flush();
-					let _ = ack.send(());
-				},
-				Ok(Msg::In(input)) => self.handle(input),
-				Ok(Msg::Sync(ack)) => synced = Some(ack),
-				Ok(Msg::Poke) | Err(RecvTimeoutError::Timeout) => {},
+			if matches!(msg, Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected)) {
+				break;
 			}
-			for ready in self.vm.ready() {
-				let Some(ready) = self.vm.unpaused(ready) else {
-					continue;
-				};
-				let args = MultiValue::from_vec(ready.args);
-				let _: Option<()> = self.call(ready.hook, Target::All, &ready.func, args);
-			}
-			for exit in self.vm.exits() {
-				self.process_exit(&exit);
-			}
-			self.tick_lenses();
-			self.flush();
-			if let Some(ack) = synced {
+			let locale = match &msg {
+				Ok(Msg::SetLocale(locale)) => locale.clone(),
+				_ => self.vm.locale(),
+			};
+			with_locale(locale, || self.step(msg));
+		}
+	}
+
+	/// Applies a request and delivers pending callbacks on the worker's locale.
+	fn step(&mut self, msg: Result<Msg, RecvTimeoutError>) {
+		let mut synced = None;
+		match msg {
+			Ok(Msg::Retire(ack)) => {
+				self.retired = true;
+				self.blocks.clear();
+				self.host.queue.borrow_mut().clear();
+				self.unload();
+				self.flush();
 				let _ = ack.send(());
+			},
+			Ok(Msg::In(input)) => self.handle(input),
+			Ok(Msg::SetLocale(locale)) => self.set_locale(locale),
+			Ok(Msg::Sync(ack)) => synced = Some(ack),
+			_ => {},
+		}
+		for ready in self.vm.ready() {
+			let Some(ready) = self.vm.unpaused(ready) else {
+				continue;
+			};
+			let args = MultiValue::from_vec(ready.args);
+			let _: Option<()> = self.call(ready.hook, Target::All, &ready.func, args);
+		}
+		for exit in self.vm.exits() {
+			self.process_exit(&exit);
+		}
+		self.tick_lenses();
+		self.flush();
+		if let Some(ack) = synced {
+			let _ = ack.send(());
+		}
+	}
+
+	/// Updates the VM, notifies the plugin and renders its open surfaces again.
+	fn set_locale(&mut self, locale: Locale) {
+		let prev = self.vm.locale();
+		if locale == prev {
+			return;
+		}
+		let handlers = self.host.handlers("locale");
+		let ev = (!handlers.is_empty()).then(|| {
+			let table = self.vm.lua().create_table()?;
+			table.set("locale", locale.tag())?;
+			table.set("prev", prev.tag())?;
+			table.set("dir", locale.direction().as_attr())?;
+			Ok::<_, mlua::Error>(table)
+		});
+		self.vm.set_locale(locale);
+		if let Some(Ok(ev)) = ev {
+			for f in handlers {
+				let _: Option<()> = self.call("locale", Target::All, &f, ev.clone());
 			}
 		}
+		let now = self.vm.locale();
+		for (&pane, b) in &self.blocks {
+			if b.title.is_none()
+				&& let Some(ty) = self.claims.plugins[0].blocks.iter().find(|ty| ty.id == b.id)
+			{
+				let title = ty.localized_title_for(&now);
+				if title != ty.localized_title_for(&prev) {
+					let mut bytes = Vec::new();
+					block::title(&mut bytes, title);
+					self.out.push(Out::PaneBytes { pane, bytes });
+				}
+			}
+		}
+		for pane in self.blocks.keys().copied().collect::<Vec<_>>() {
+			self.render(pane);
+		}
+		self.host.widgets_due.set(true);
 	}
 
 	/// Runs the `unload` handlers: a reload replaces the plugin, or it was
@@ -934,7 +989,7 @@ impl Worker {
 			error = failure.message,
 			"plugin handler failed"
 		);
-		let (text, sub) = failure.toast(self.vm.name());
+		let (text, sub) = failure.toast(self.claims.plugins[0].localized_name());
 		self.host.push(Cmd::Effect(target, Effect::Toast {
 			level: "error".into(),
 			text,
@@ -1035,7 +1090,8 @@ impl Worker {
 	) {
 		self.blocks.remove(&pane);
 		let id = kind.split_once('.').map_or(kind, |(_, id)| id).to_owned();
-		let title = self.titles.get(&id).cloned().unwrap_or_else(|| id.clone());
+		let ty = self.claims.plugins[0].blocks.iter().find(|ty| ty.id == id);
+		let title = ty.map_or(id.as_str(), crate::catalog::BlockType::localized_title);
 		let def = self.host.blocks.borrow().get(&id).cloned();
 		// Checked by `tern.block.define`; a later change to the table may break
 		// it.
@@ -1046,12 +1102,12 @@ impl Worker {
 		let bytes = block::start(&block::Start {
 			plugin:  &self.plugin,
 			block:   &id,
-			title:   &title,
+			title,
 			options: &options,
 		});
 		self.out.push(Out::PaneBytes { pane, bytes });
 		let Some(def) = def else {
-			self.end_block(pane, 1, Some(&format!("no block type {kind} on this host")));
+			self.end_block(pane, 1, Some(&tr!("host.no_block", kind = kind)));
 			return;
 		};
 		let lua = self.vm.lua();
@@ -1120,7 +1176,8 @@ impl Worker {
 				.push(Out::PaneBytes { pane, bytes: block::CLEAR.to_vec() });
 			return;
 		}
-		let title = self.titles.get(&b.id).unwrap_or(&b.id);
+		let ty = self.claims.plugins[0].blocks.iter().find(|ty| ty.id == b.id);
+		let title = ty.map_or(b.id.as_str(), crate::catalog::BlockType::localized_title);
 		let mut bytes = Vec::new();
 		block::open(&mut bytes, &block::Start {
 			plugin: &self.plugin,
@@ -1575,7 +1632,7 @@ impl Worker {
 				Some(Value::Nil) | None => {},
 				Some(other) => self.bad_value(
 					"spawn",
-					&format!("spawn must return a spec table or nil, got {}", other.type_name()),
+					&tr!("host.spawn_result", kind = other.type_name()),
 					Target::All,
 				),
 			}
@@ -1600,14 +1657,14 @@ impl Worker {
 					},
 					_ => self.bad_value(
 						"reopen",
-						"reopen must return a non-blank command line without control characters",
+						&tr!("host.reopen_blank"),
 						target.clone(),
 					),
 				},
 				Some(Value::Nil) | None => {},
 				Some(other) => self.bad_value(
 					"reopen",
-					&format!("reopen must return a command line or nil, got {}", other.type_name()),
+					&tr!("host.reopen_result", kind = other.type_name()),
 					target.clone(),
 				),
 			}

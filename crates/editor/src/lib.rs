@@ -8,6 +8,7 @@ pub mod docx;
 pub mod file;
 pub mod hex;
 mod host;
+mod i18n;
 pub mod markdown;
 pub mod media;
 mod pictures;

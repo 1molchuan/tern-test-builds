@@ -32,7 +32,7 @@ impl UserData for GitCx<'_> {
 		methods.add_method("log", |lua, cx, (repo, opts): (Value, Option<Table>)| {
 			let limit = option::<usize>(opts.as_ref(), "limit")?.unwrap_or(50);
 			if limit > stencil_git::repo::MAX_LIMIT {
-				return Err(mlua::Error::runtime("git log limit must be at most 100000"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_git.git_log_limit_must_be_at_most").into_owned()));
 			}
 			background(lua, cx, repo, Read::Log { limit, path: option(opts.as_ref(), "path")? })
 		});
@@ -40,7 +40,7 @@ impl UserData for GitCx<'_> {
 			let rev: Option<String> = option(opts.as_ref(), "rev")?;
 			let staged = option::<bool>(opts.as_ref(), "staged")?.unwrap_or(false);
 			if staged && rev.is_some() {
-				return Err(mlua::Error::runtime("git diff takes staged or rev, not both"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_git.git_diff_takes_staged_or_rev_not").into_owned()));
 			}
 			background(lua, cx, repo, Read::Diff { path: option(opts.as_ref(), "path")?, rev, staged })
 		});
@@ -93,7 +93,7 @@ impl UserData for GitCx<'_> {
 			let how =
 				option::<String>(opts.as_ref(), "how")?.unwrap_or_else(|| String::from("default"));
 			let how = crate::plugins::how(&how, app.session.focus_id())
-				.ok_or_else(|| mlua::Error::runtime("unknown git block placement"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_git.unknown_git_block_placement").into_owned()))?;
 			pending::hold(lua, &mut app, "git open", Some(deadline()), move |app, _| {
 				match app.session.repos.open(&dir) {
 					Opening::Finding => None,
@@ -118,12 +118,12 @@ fn option<T: mlua::FromLua>(opts: Option<&Table>, key: &str) -> mlua::Result<Opt
 fn directory(app: &Tern, target: Value) -> mlua::Result<PathBuf> {
 	let pane = |id| {
 		if hosts::host_of(id) != hosts::LOCAL {
-			return Err(mlua::Error::runtime("git operates on local repositories"));
+			return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_git.git_operates_on_local_repositories").into_owned()));
 		}
 		let pane = app
 			.session
 			.pane(id)
-			.ok_or_else(|| mlua::Error::runtime("git: no such pane"))?;
+			.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_git.git_no_such_pane").into_owned()))?;
 		Ok(pane
 			.git()
 			.map_or_else(|| pane.dir.path.clone(), |g| g.root.clone()))
@@ -142,7 +142,10 @@ fn directory(app: &Tern, target: Value) -> mlua::Result<PathBuf> {
 				return pane(id);
 			}
 			if text.starts_with('@') || text.is_empty() {
-				return Err(mlua::Error::runtime(format!("git: no repository or pane `{text}`")));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_cx_git.git_no_repository_or_pane",
+					text = stencil_i18n::Arg::display(&text),
+				)));
 			}
 			let path = PathBuf::from(text.as_ref());
 			if path.is_absolute() {
@@ -154,7 +157,7 @@ fn directory(app: &Tern, target: Value) -> mlua::Result<PathBuf> {
 					.is_some_and(|p| hosts::host_of(p.id) != hosts::LOCAL)
 				{
 					return Err(mlua::Error::runtime(
-						"relative git paths need a local pane; use an absolute local path",
+						stencil_i18n::tr!("cli.plugins_cx_git.relative_git_paths_need_a_local_pane").into_owned(),
 					));
 				}
 				let base = app
@@ -164,7 +167,7 @@ fn directory(app: &Tern, target: Value) -> mlua::Result<PathBuf> {
 				Ok(base.join(path))
 			}
 		},
-		_ => Err(mlua::Error::runtime("git expects a repository, path, pane id or pane spec")),
+		_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_git.git_expects_a_repository_path_pane_id").into_owned())),
 	}
 }
 
@@ -232,7 +235,10 @@ fn read_at(dir: PathBuf, config: GitConfig, request: Read) -> Result<Json, stenc
 		Read::Diff { path, rev, staged } => {
 			let scope = match rev {
 				Some(rev) => Scope::Commit(repo.vcs()?.resolve_ref(&rev)?.ok_or_else(|| {
-					stencil_git::GitError::Invalid(format!("unknown revision `{rev}`"))
+					stencil_git::GitError::Invalid(stencil_i18n::tr!(
+						"cli.plugins_cx_git.unknown_revision",
+						rev = stencil_i18n::Arg::display(&rev),
+					))
 				})?),
 				None if staged => Scope::Staged,
 				None => Scope::Unstaged,
@@ -279,7 +285,7 @@ fn mutate(lua: &Lua, cx: &GitCx<'_>, target: Value, op: Op) -> mlua::Result<AnyU
 			let root = match app.session.repos.open(&dir) {
 				Opening::Finding => {
 					return (now.duration_since(starting) > Duration::from_secs(120))
-						.then(|| Err(String::from("git repository discovery timed out")));
+						.then(|| Err(stencil_i18n::tr!("cli.plugins_cx_git.git_repository_discovery_timed_out").into_owned()));
 				},
 				Opening::Failed(error) => return Some(Err(error)),
 				Opening::Open(root) => root,
@@ -287,7 +293,7 @@ fn mutate(lua: &Lua, cx: &GitCx<'_>, target: Value, op: Op) -> mlua::Result<AnyU
 			let repo = app.session.repos.get_mut(&root)?;
 			if !repo.ready {
 				return (now.duration_since(starting) > Duration::from_secs(120))
-					.then(|| Err(String::from("git repository loading timed out")));
+					.then(|| Err(stencil_i18n::tr!("cli.plugins_cx_git.git_repository_loading_timed_out").into_owned()));
 			}
 			match repo.run_observed(op.take().expect("mutation queued once")) {
 				Ok(answer) => receiver = Some(answer),

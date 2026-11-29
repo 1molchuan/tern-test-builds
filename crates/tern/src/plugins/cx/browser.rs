@@ -18,7 +18,7 @@ impl UserData for BrowserCx<'_> {
 			let mut op = json::to_json(&mlua::Value::Table(op))?;
 			op.get("op")
 				.and_then(serde_json::Value::as_str)
-				.ok_or_else(|| mlua::Error::runtime("browser: `op` names the operation"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_browser.browser_op_names_the_operation").into_owned()))?;
 			for field in ["block", "owner"] {
 				if let Some(id) = op.get(field).and_then(serde_json::Value::as_i64) {
 					op[field] = serde_json::json!(app_id(id));

@@ -82,7 +82,13 @@ pub fn displays(session: &SessionEnv) -> Result<Vec<Display>, Failure> {
 	let mut displays = Vec::with_capacity(monitors.len());
 	for monitor in monitors {
 		let id = monitor_id(&x.conn, monitor.name)?;
-		let name = product_name(&x.conn, &monitor.outputs).unwrap_or_else(|| id.clone());
+		let name = product_name(&x.conn, &monitor.outputs).unwrap_or_else(|| {
+			if monitor.name == x11rb::NONE {
+				stencil_i18n::tr!("x11.display_name").into_owned()
+			} else {
+				id.clone()
+			}
+		});
 		displays.push(Display {
 			id,
 			name,
@@ -114,7 +120,7 @@ pub fn open(
 	let Some(monitor) = monitor else {
 		return Err(Failure::new(
 			FailureKind::DisplayGone,
-			format!("The display {} is no longer connected", display.id),
+			stencil_i18n::tr!("x11.display_gone", id = &display.id),
 		));
 	};
 	let (requests, inbox) = flume::unbounded();
@@ -129,7 +135,12 @@ pub fn open(
 	let events = capture::Capture::new(x, monitor, known, sink, Arc::clone(&shared))?;
 	Builder::new("x11-screen", Qos::User)
 		.spawn(move || events.run())
-		.map_err(|e| Failure::new(FailureKind::Other, format!("Cannot start capturing: {e}")))?;
+		.map_err(|e| {
+			Failure::new(
+				FailureKind::Other,
+				stencil_i18n::tr!("x11.start_failed", error = stencil_i18n::Arg::display(&e)),
+			)
+		})?;
 	tracing::debug!("x11 capture started");
 	Ok(Box::new(X11Source { input, shared, requests }))
 }
@@ -192,11 +203,18 @@ impl X {
 	/// Connects to `session`'s [`target`].
 	fn connect(session: &SessionEnv) -> Result<Self, Failure> {
 		let Some(target) = target(session) else {
-			return Err(Failure::new(FailureKind::Unsupported, "No X server is reachable"));
+			return Err(Failure::new(FailureKind::Unsupported, stencil_i18n::tr!("x11.no_server")));
 		};
 		let (conn, screen) = RustConnection::connect(Some(&target)).map_err(|e| {
 			forget();
-			Failure::new(FailureKind::Unsupported, format!("Cannot reach the X server {target}: {e}"))
+			Failure::new(
+				FailureKind::Unsupported,
+				stencil_i18n::tr!(
+					"x11.connection_failed",
+					target = &target,
+					error = stencil_i18n::Arg::display(&e)
+				),
+			)
 		})?;
 		let root = conn.setup().roots[screen].root;
 		let local = unix_socket(&conn);
@@ -356,7 +374,10 @@ fn scale(conn: &RustConnection) -> f32 {
 /// The connection to the X server broke (the server exited, the session
 /// ended).
 fn gone(error: impl fmt::Display) -> Failure {
-	Failure::new(FailureKind::DisplayGone, format!("Lost the connection to the X server: {error}"))
+	Failure::new(
+		FailureKind::DisplayGone,
+		stencil_i18n::tr!("x11.connection_lost", error = stencil_i18n::Arg::display(&error)),
+	)
 }
 
 /// A request that expected a reply failed.
@@ -365,7 +386,7 @@ fn failed(error: ReplyError) -> Failure {
 		ReplyError::ConnectionError(error) => gone(error),
 		ReplyError::X11Error(error) => Failure::new(
 			FailureKind::Other,
-			format!("The X server refused a request: {:?}", error.error_kind),
+			stencil_i18n::tr!("x11.request_refused", error = format!("{:?}", error.error_kind)),
 		),
 	}
 }
@@ -376,7 +397,7 @@ fn failed_id(error: ReplyOrIdError) -> Failure {
 		ReplyOrIdError::ConnectionError(error) => gone(error),
 		ReplyOrIdError::X11Error(error) => failed(ReplyError::X11Error(error)),
 		ReplyOrIdError::IdsExhausted => {
-			Failure::new(FailureKind::Other, "The X server has no more ids for this connection")
+			Failure::new(FailureKind::Other, stencil_i18n::tr!("x11.no_ids"))
 		},
 	}
 }
@@ -415,7 +436,7 @@ impl Waker {
 			let error = std::io::Error::last_os_error();
 			return Err(Failure::new(
 				FailureKind::Other,
-				format!("Cannot create an eventfd: {error}"),
+				stencil_i18n::tr!("x11.eventfd_failed", error = stencil_i18n::Arg::display(&error)),
 			));
 		}
 		// SAFETY: `fd` is a new descriptor nothing else owns.
@@ -476,14 +497,14 @@ impl Source for X11Source {
 
 	fn set_clipboard(&mut self, text: &str) -> Result<(), Failure> {
 		let (done, answer) = flume::bounded(1);
-		let stopped = || Failure::new(FailureKind::Other, "Screen capture stopped");
+		let stopped = || Failure::new(FailureKind::Other, stencil_i18n::tr!("x11.stopped"));
 		self
 			.requests
 			.send(SetClipboard { text: text.to_owned(), done })
 			.map_err(|_| stopped())?;
 		self.shared.waker.wake();
 		answer.recv_timeout(SET_CLIPBOARD_TIMEOUT).map_err(|_| {
-			Failure::new(FailureKind::Other, "The X server did not hand over the clipboard")
+			Failure::new(FailureKind::Other, stencil_i18n::tr!("x11.clipboard_unavailable"))
 		})?
 	}
 }

@@ -113,7 +113,7 @@ impl Texture {
 		let _span = tracing::debug_span!("model_texture", bytes = bytes.len()).entered();
 		let format = stencil_image::Format::sniff(bytes)
 			.or_else(|| hint(name).and_then(|ext| stencil_image::Format::from_extension(&ext)))
-			.ok_or("not an image this reads")?;
+			.ok_or_else(|| stencil_i18n::tr!("texture.unrecognized_image").into_owned())?;
 		let bitmap =
 			stencil_image::decode(format, bytes, DECODE_LIMITS).map_err(|e| e.to_string())?;
 		let mut bitmap = bitmap.premultiply();

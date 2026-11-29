@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} হল {app}-এর Windows কনসোল লঞ্চার ({executable}); এখানে {command} নিজেই চালান"

@@ -135,30 +135,30 @@ impl Key {
 	}
 
 	/// What the palette and the Keyboard page call it.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Compact => "Compact database…",
-			Self::IntegrityCheck => "Integrity check",
-			Self::QuickCheck => "Quick integrity check",
-			Self::ForeignKeyCheck => "Foreign-key check",
-			Self::Optimize => "Optimize database",
-			Self::RowCounts => "Show row counts in a SQL tab",
-			Self::LoadExtension => "Load extension…",
-			Self::Attach => "Attach database…",
-			Self::Detach => "Detach database…",
-			Self::OpenProject => "Open project…",
-			Self::SaveProject => "Save project",
-			Self::SaveProjectAs => "Save project as…",
-			Self::SaveAll => "Save all",
-			Self::CloseProject => "Close project",
-			Self::SaveDatabaseAs => "Save database as…",
-			Self::Recent(n) => RECENT_LABELS[slot(n)],
-			Self::RecentFlipped(n) => FLIPPED_LABELS[slot(n)],
-			Self::DropSelect => "Schema drops: SELECT statement",
-			Self::DropInsert => "Schema drops: INSERT statement",
-			Self::DropNames => "Schema drops: just names",
-			Self::DropQualified => "Schema drops: qualified names",
-			Self::DropQuoted => "Schema drops: quoted names",
+			Self::Compact => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.compact_database"),
+			Self::IntegrityCheck => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.integrity_check"),
+			Self::QuickCheck => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.quick_integrity_check"),
+			Self::ForeignKeyCheck => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.foreign_key_check"),
+			Self::Optimize => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.optimize_database"),
+			Self::RowCounts => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.show_row_counts_in_a_sql_tab"),
+			Self::LoadExtension => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.load_extension"),
+			Self::Attach => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.attach_database"),
+			Self::Detach => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.detach_database"),
+			Self::OpenProject => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.open_project"),
+			Self::SaveProject => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.save_project"),
+			Self::SaveProjectAs => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.save_project_as"),
+			Self::SaveAll => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.save_all"),
+			Self::CloseProject => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.close_project"),
+			Self::SaveDatabaseAs => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.save_database_as"),
+			Self::Recent(n) => RECENT_LABELS[slot(n)].into(),
+			Self::RecentFlipped(n) => FLIPPED_LABELS[slot(n)].into(),
+			Self::DropSelect => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.schema_drops_select_statement"),
+			Self::DropInsert => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.schema_drops_insert_statement"),
+			Self::DropNames => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.schema_drops_just_names"),
+			Self::DropQualified => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.schema_drops_qualified_names"),
+			Self::DropQuoted => stencil_i18n::tr!("files_carly.keymap_sqlite_tools.schema_drops_quoted_names"),
 		}
 	}
 }

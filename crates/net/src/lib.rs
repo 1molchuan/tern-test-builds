@@ -52,6 +52,8 @@ pub mod frame;
 #[cfg(feature = "server")]
 pub mod gate;
 mod id;
+#[doc(hidden)]
+pub mod i18n;
 pub mod infra;
 #[cfg(feature = "iroh")]
 pub mod legacy;

@@ -1,0 +1,103 @@
+[capture]
+disconnected = "Der freigegebene Bildschirm wurde getrennt"
+thread_start = "Thread kann nicht gestartet werden: {error}"
+
+[linux]
+no_desktop = "Keine grafische Sitzung zur Freigabe: Auf diesem Host ist niemand am Desktop angemeldet"
+
+[mac]
+accessibility_permission = "Tern darf diesen Mac nicht steuern. Unter Systemeinstellungen › Datenschutz & Sicherheit › Bedienungshilfen den Zugriff für Tern erlauben."
+clipboard_refused = "Die Zwischenablage des Hosts hat den Text abgelehnt"
+did_not_start = "Die Bildschirmaufnahme wurde nicht gestartet"
+disconnected = "Der Bildschirm ist nicht mehr verbunden"
+display_name = "Bildschirm {number}"
+display_stopped = "Der Bildschirm ist nicht mehr verfügbar (getrennt, im Ruhezustand oder gesperrt)"
+follow_pointer = "Dem Mauszeiger kann nicht gefolgt werden: {error}"
+no_display = "Dieser Mac hat keinen Bildschirm, der freigegeben werden kann"
+recording_permission = "Tern darf den Bildschirm dieses Mac nicht aufnehmen. Unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme den Zugriff für Tern erlauben und es erneut versuchen."
+sck_empty = "ScreenCaptureKit hat keine Einträge geliefert"
+sck_no_answer = "ScreenCaptureKit hat nicht geantwortet"
+sharing_stopped = "Die Freigabe wurde auf dem Host beendet"
+
+[pipewire]
+bad_format = "Der Bildschirmstream des Hosts hat Daten in einem Format gesendet, das Stencil nicht lesen kann"
+connect_stream = "Verbindung zum Bildschirmstream fehlgeschlagen ({error})"
+context = "PipeWire-Kontext kann nicht erstellt werden"
+create_stream = "PipeWire-Stream kann nicht erstellt werden"
+ended = "Der Bildschirmstream des Hosts wurde beendet"
+missing = "Für die Bildschirmfreigabe unter Wayland ist PipeWire erforderlich. Auf diesem Host fehlt PipeWire ({error})"
+no_format = "Der Bildschirmstream des Hosts bietet kein für Stencil lesbares Pixelformat"
+remote = "Verbindung zur PipeWire-Gegenstelle des Bildschirmstreams fehlgeschlagen"
+stream_failed = "Fehler im Bildschirmstream des Hosts: {error}"
+stream_name = "Stencil-Bildschirmfreigabe"
+thread = "PipeWire-Thread kann nicht gestartet werden"
+thread_loop = "PipeWire-Thread-Schleife kann nicht erstellt werden"
+unknown_error = "unbekannter Fehler"
+
+[portal]
+closed = "Die Verbindung zum Desktop-Portal wurde geschlossen"
+dbus_unreachable = "Der D-Bus der Desktop-Sitzung ist nicht erreichbar: {error}"
+declined = "Die Bildschirmfreigabe wurde auf dem Host abgelehnt"
+display_name = "Auf dem Host ausgewählter Bildschirm"
+ended = "Die Bildschirmfreigabe wurde auf dem Host beendet"
+keyboard_denied = "Der Host hat die Tastatursteuerung nicht erlaubt"
+no_clipboard = "Das Desktop-Portal dieses Hosts gibt die Zwischenablage nicht frei"
+no_screen = "Das Desktop-Portal hat keinen Bildschirm freigegeben"
+no_screencast = "Das Desktop-Portal dieses Hosts unterstützt keine Bildschirmfreigabe (kein ScreenCast-Portal)"
+no_session = "Das Desktop-Portal hat keine Sitzung erstellt"
+open_stream = "Der PipeWire-Stream des Bildschirms kann nicht geöffnet werden: {error}"
+pointer_denied = "Der Host hat die Mauszeigersteuerung nicht erlaubt"
+request_ended = "Das Desktop-Portal hat die Anfrage zur Bildschirmfreigabe beendet ({method})"
+request_failed = "{method} fehlgeschlagen: {error}"
+send_input = "Eingaben können nicht an das Desktop-Portal gesendet werden: {error}"
+set_clipboard = "In die Zwischenablage des Hosts kann nicht geschrieben werden: {error}"
+timeout = "Der Dialog zur Bildschirmfreigabe auf dem Host blieb unbeantwortet"
+view_only = "Das Desktop-Portal dieses Hosts erlaubt keine Ferneingaben. Die Sitzung ist nur zum Ansehen verfügbar"
+watch = "Das Desktop-Portal kann nicht überwacht werden: {error}"
+
+[protocol]
+malformed = "fehlerhaft formatierte Bildschirmnachricht"
+newer = "Bildschirmnachricht aus einer neueren Protokollversion"
+
+[session]
+display_gone = "Der freigegebene Bildschirm ist nicht mehr verfügbar"
+no_display = "Der Host hat keinen Bildschirm, der freigegeben werden kann"
+unsupported = "Auf diesem Host ist keine Bildschirmfreigabe verfügbar"
+
+[synthetic]
+display_name = "Synthetischer Bildschirm"
+
+[windows]
+bad_format = "Windows liefert das Bild dieses Bildschirms in einem Format, das die Bildschirmfreigabe nicht lesen kann"
+capture_failed = "Der Bildschirm kann nicht aufgenommen werden: {error}"
+clipboard_held = "Eine andere App blockiert die Zwischenablage"
+clipboard_write = "In die Zwischenablage kann nicht geschrieben werden"
+clipboard_write_error = "In die Zwischenablage kann nicht geschrieben werden: {error}"
+input_blocked = "Windows hat die Eingabe blockiert: Ein Fenster mit Administratorrechten, eine UAC-Abfrage oder der Sperrbildschirm hat den Fokus, und Tern wird nicht mit Administratorrechten ausgeführt"
+input_partial = "Windows hat {sent} von {total} Eingabeereignissen angenommen (Fehler {code})"
+list_failed = "Bildschirme können nicht aufgelistet werden: {error}"
+no_d3d_device = "Direct3D hat kein Gerät erstellt"
+no_display = "Kein Bildschirm zum Freigeben: Mit diesem Desktop ist kein Bildschirm verbunden (Dienst oder getrennte Remotesitzung)"
+start_failed = "Bildschirmaufnahme kann nicht gestartet werden: {error}"
+stopped_while_starting = "Bildschirmaufnahme wurde beim Start beendet"
+too_many_apps = "Zu viele Apps nehmen diesen Bildschirm auf. Eine davon schließen und den Bildschirm erneut freigeben"
+unsupported_mode = "Windows kann diesen Bildschirm im aktuellen Modus oder mit diesem Grafiktreiber nicht aufnehmen: {error}"
+
+[x11]
+clipboard_held = "Ein anderes Programm blockiert die Zwischenablage"
+clipboard_unavailable = "Der X-Server hat die Zwischenablage nicht übergeben"
+connection_failed = "Der X-Server {target} ist nicht erreichbar: {error}"
+connection_lost = "Verbindung zum X-Server verloren: {error}"
+display_gone = "Bildschirm {id} ist nicht mehr verbunden"
+display_name = "Bildschirm"
+eventfd_failed = "eventfd kann nicht erstellt werden: {error}"
+no_ids = "Der X-Server hat keine freien IDs mehr für diese Verbindung"
+no_screen = "Bildschirm nicht vorhanden"
+no_server = "Kein X-Server erreichbar"
+no_spare_key = "In der Tastaturbelegung ist keine Taste für die Eingabe dieses Zeichens frei"
+no_xtest = "Der X-Server akzeptiert keine simulierten Eingaben (keine XTEST-Erweiterung)"
+pixel_depth = "Farbtiefe {depth}, {bpp} Bit pro Pixel"
+pixels_unsupported = "Die Pixeldaten des X-Bildschirms können nicht freigegeben werden: {detail}"
+request_refused = "Der X-Server hat eine Anfrage abgelehnt: {error}"
+start_failed = "Aufnahme kann nicht gestartet werden: {error}"
+stopped = "Bildschirmaufnahme beendet"

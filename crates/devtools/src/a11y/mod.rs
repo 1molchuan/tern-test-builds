@@ -314,27 +314,27 @@ fn states(node: &Node) -> Vec<String> {
 			out.push(name.to_owned());
 		}
 	};
-	flag(node.supports_action(Action::Focus), "focusable");
-	flag(node.is_disabled(), "disabled");
-	flag(node.is_hidden(), "hidden");
-	flag(node.is_read_only(), "readonly");
-	flag(node.is_required(), "required");
-	flag(node.is_modal(), "modal");
-	flag(node.is_busy(), "busy");
+	flag(node.supports_action(Action::Focus), &stencil_i18n::tr!("inspect.a11y.focusable"));
+	flag(node.is_disabled(), &stencil_i18n::tr!("inspect.a11y.disabled"));
+	flag(node.is_hidden(), &stencil_i18n::tr!("inspect.a11y.hidden"));
+	flag(node.is_read_only(), &stencil_i18n::tr!("inspect.a11y.readonly"));
+	flag(node.is_required(), &stencil_i18n::tr!("inspect.a11y.required"));
+	flag(node.is_modal(), &stencil_i18n::tr!("inspect.a11y.modal"));
+	flag(node.is_busy(), &stencil_i18n::tr!("inspect.a11y.busy"));
 	if let Some(open) = node.is_expanded() {
-		out.push(if open { "expanded" } else { "collapsed" }.to_owned());
+		out.push(if open { stencil_i18n::tr!("inspect.a11y.expanded") } else { stencil_i18n::tr!("inspect.a11y.collapsed") }.into_owned());
 	}
 	if node.is_selected() == Some(true) {
-		out.push("selected".to_owned());
+		out.push(stencil_i18n::tr!("inspect.a11y.selected").into_owned());
 	}
 	match node.toggled() {
-		Some(Toggled::True) => out.push("checked".to_owned()),
-		Some(Toggled::Mixed) => out.push("mixed".to_owned()),
-		Some(Toggled::False) => out.push("unchecked".to_owned()),
+		Some(Toggled::True) => out.push(stencil_i18n::tr!("inspect.a11y.checked").into_owned()),
+		Some(Toggled::Mixed) => out.push(stencil_i18n::tr!("inspect.a11y.mixed").into_owned()),
+		Some(Toggled::False) => out.push(stencil_i18n::tr!("inspect.a11y.unchecked").into_owned()),
 		None => {},
 	}
 	if let Some(level) = node.level() {
-		out.push(format!("level {level}"));
+		out.push(stencil_i18n::tr!("inspect.a11y.level", level = level));
 	}
 	out
 }

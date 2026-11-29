@@ -65,6 +65,7 @@
 //!
 //! and `div.gr-empty` over the center, its card while there is no file.
 
+use stencil_i18n::tr;
 use std::{fmt::Write as _, path::Path, rc::Rc};
 
 use stencil_git::{
@@ -269,7 +270,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 	};
 	let ui = &mut app.ui;
 	let r = ui!(ui, regions.inspector =>
-		<div class="ki gr" role="region" aria-label="Files to review">
+		<div class="ki gr" role="region" aria-label={tr!("git.review.files_to_review")}>
 			<div ref=srcs class="gr-srcs"/>
 			<div ref=head class="ki-head"/>
 			<div ref=scroll class="ki-scroll"/>
@@ -719,7 +720,7 @@ pub(in crate::view::git) fn ask_agent(
 		},
 		Err(error) => {
 			tracing::warn!(id, error = %error, "review could not ask an agent");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't ask the agent", &error);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("git.review.couldn_t_ask_the_agent"), &error);
 			app.render();
 		},
 	}
@@ -745,11 +746,11 @@ fn request_edits(app: &mut Tern, id: u64) {
 	}
 	comments.sort_by(|a, b| (a.path.as_str(), a.start).cmp(&(b.path.as_str(), b.start)));
 	let what = match &source {
-		reviews::Source::Worktree => String::from("my uncommitted changes"),
-		reviews::Source::Branch { name } => format!("branch {name}"),
-		reviews::Source::Commit { id: commit } => format!("commit {}", short(commit)),
+		reviews::Source::Worktree => tr!("git.review.my_uncommitted_changes").into_owned(),
+		reviews::Source::Branch { name } => tr!("git.review.branch_name", name = name),
+		reviews::Source::Commit { id: commit } => tr!("git.review.commit_value", value = short(commit)),
 		reviews::Source::Range { oldest, newest } => {
-			format!("commits {}..{}", short(oldest), short(newest))
+			tr!("git.review.commits_value_value2", value = short(oldest), value2 = short(newest))
 		},
 	};
 	tracing::debug!(id, comments = comments.len(), "review comments sent to an agent");
@@ -771,9 +772,9 @@ fn edits_prompt(what: &str, comments: &[reviews::Comment], root: &Place, cwd: &P
 			reviews::Side::New => "new",
 		};
 		let lines = if c.start == c.end {
-			format!("{side} line {}", c.end)
+			tr!("git.review.side_line_value", side = side, value = c.end)
 		} else {
-			format!("{side} lines {}-{}", c.start, c.end)
+			tr!("git.review.side_lines_value_value3", side = side, value = c.start, value3 = c.end)
 		};
 		let _ = write!(
 			out,
@@ -867,9 +868,9 @@ fn source_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 	let pick =
 		|source: Option<ReviewSource>| move |app: &mut Tern| set_source(app, id, source.clone());
 	let mut items = vec![
-		MenuItem::new("Working tree")
+		MenuItem::new(tr!("git.review.working_tree"))
 			.lead(Icon::Diff)
-			.detail("Unstaged and staged changes")
+			.detail(tr!("git.review.unstaged_and_staged_changes"))
 			.radio(now.is_none())
 			.on_click(pick(None)),
 	];
@@ -877,9 +878,9 @@ fn source_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 	if let Some(branch) = repo.snap.head.branch() {
 		let source = ReviewSource::Branch { tip: branch.to_owned(), base: None };
 		items.push(
-			MenuItem::new(format!("Branch {branch}"))
+			MenuItem::new(tr!("git.review.branch_branch", branch = stencil_i18n::Arg::display(&branch)))
 				.lead(Icon::Branch)
-				.detail("Since it left the default branch")
+				.detail(tr!("git.review.since_it_left_the_default_branch"))
 				.radio(now.as_ref() == Some(&source))
 				.on_click(pick(Some(source.clone()))),
 		);
@@ -887,7 +888,7 @@ fn source_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 	}
 	if let Some((number, title, source)) = pull_request(app, id) {
 		items.push(
-			MenuItem::new(format!("Pull request #{number}"))
+			MenuItem::new(tr!("git.review.pull_request_number", number = number))
 				.lead(Icon::Merge)
 				.detail(title)
 				.radio(now.as_ref() == Some(&source))
@@ -903,7 +904,7 @@ fn source_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 		.map(|c| (c.id.clone(), c.subject.clone()))
 		.collect();
 	if !commits.is_empty() {
-		items.push(MenuItem::section("Commits"));
+		items.push(MenuItem::section(tr!("git.review.commits")));
 	}
 	for (commit, subject) in commits {
 		let source = ReviewSource::Commit(commit.clone());
@@ -930,34 +931,34 @@ fn source_label(app: &Tern, id: u64) -> (Icon, String, String) {
 	let Some(source) = source_of(app, id) else {
 		return (
 			Icon::Diff,
-			String::from("Working tree"),
-			String::from("Unstaged and staged changes"),
+			tr!("git.review.working_tree").into_owned(),
+			tr!("git.review.unstaged_and_staged_changes").into_owned(),
 		);
 	};
 	let detail = detail_of(app, id, &source);
-	let commits = detail.map(|d| git::fmt::count(d.commits as usize, "commit", "commits"));
+	let commits = detail.map(|d| tr!("git.review.count_plural_one_commit_other_commits", count = d.commits as usize));
 	match &source {
 		ReviewSource::Branch { tip, .. } => {
 			let pull = pull_request(app, id).filter(|(_, _, s)| *s == source);
 			let base = detail.and_then(|d| d.base.clone());
 			let more = match (base, commits) {
-				(Some(base), Some(commits)) => format!("{commits} since {base}"),
-				_ => String::from("Since it left its base branch"),
+				(Some(base), Some(commits)) => tr!("git.review.commits_since_base", commits = &commits, base = &base),
+				_ => tr!("git.review.since_it_left_its_base_branch").into_owned(),
 			};
 			match pull {
-				Some((number, ..)) => (Icon::Merge, format!("Pull request #{number}"), more),
-				None => (Icon::Branch, format!("Branch {tip}"), more),
+				Some((number, ..)) => (Icon::Merge, tr!("git.review.pull_request_number", number = number), more),
+				None => (Icon::Branch, tr!("git.review.branch_tip", tip = tip), more),
 			}
 		},
 		ReviewSource::Commit(commit) => {
 			let subject = git::repo(app, id)
 				.and_then(|r| r.snap.commits.iter().find(|c| c.id == *commit))
 				.map_or_default(|c| c.subject.clone());
-			(Icon::Commit, format!("Commit {}", short(commit)), subject)
+			(Icon::Commit, tr!("git.review.commit_value_2", value = short(commit)), subject)
 		},
 		ReviewSource::Range { oldest, newest } => (
 			Icon::History,
-			format!("Commits {}…{}", short(oldest), short(newest)),
+			tr!("git.review.commits_value_value2_2", value = short(oldest), value2 = short(newest)),
 			commits.unwrap_or_default(),
 		),
 	}
@@ -1095,7 +1096,7 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 	ui.clear_children(head);
 	ui.clear_children(scroll);
 	ui!(ui, n.srcs =>
-		<button class="gr-src" title="What to review" aria-haspopup="menu"
+		<button class="gr-src" title={tr!("git.review.what_to_review")} aria-haspopup="menu"
 			on:click={move |app: &mut Tern, ev| source_menu(app, id, ev.current)}>
 			<span class="gr-src-ic">{icon}</span>
 			<span class="gr-src-t">
@@ -1109,7 +1110,7 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 		Reading::Side(side) => side_switch(ui, head, id, *side, f.counts),
 		Reading::Source(_) => {
 			ui!(ui, head =>
-				<span class="gr-files">"Files"<span class="gr-n">{f.count().to_string()}</span></span>
+				<span class="gr-files">{tr!("git.review.files")}<span class="gr-n">{f.count().to_string()}</span></span>
 			);
 		},
 	}
@@ -1130,14 +1131,14 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 			<section class="ki-sec gr-sum">
 				<div ref=counts class="ki-counts"/>
 				<div class="gr-read" class:all={f.read == f.count()}>
-					<i:check/>{format!("{} of {} reviewed", f.read, f.count())}
+					<i:check/>{tr!("git.review.value_of_value2_reviewed", value = f.read, value2 = f.count())}
 				</div>
 			</section>
 		);
 		if f.notes > 0 {
-			let label = format!("Send {} to agent", git::fmt::count(f.notes, "comment", "comments"));
+			let label = tr!("git.review.send_count_to_agent", count = f.notes);
 			ui!(&mut app.ui, sum.root =>
-				<button class="btn sm gr-ask" title="Ask an agent in this repository to address every comment"
+				<button class="btn sm gr-ask" title={tr!("git.review.ask_an_agent_in_this_repository")}
 					on:click={move |app: &mut Tern, _| request_edits(app, id)}><i:sparkle/>{label}</button>
 			);
 		}
@@ -1158,8 +1159,8 @@ fn rebuild(app: &mut Tern, id: u64, f: &Frame, moved: bool) {
 /// of review `id`, on `side`, into its sheet's `head`.
 fn side_switch(ui: &mut Ui<Tern>, head: NodeId, id: u64, side: Side, counts: (usize, usize)) {
 	let seg = Segmented::default()
-		.option(Side::Unstaged.value(), "Unstaged")
-		.option(Side::Staged.value(), "Staged")
+		.option(Side::Unstaged.value(), tr!("git.review.unstaged"))
+		.option(Side::Staged.value(), tr!("git.review.staged"))
 		.value(side.value())
 		.on_change(move |app: &mut Tern, value| {
 			let side = if value == Side::Staged.value() {
@@ -1172,17 +1173,17 @@ fn side_switch(ui: &mut Ui<Tern>, head: NodeId, id: u64, side: Side, counts: (us
 		.mount(ui, head);
 	ui.add_class(seg.root, "ki-seg");
 	ui.add_class(seg.root, "gr-side");
-	ui.set_attr(seg.root, "aria-label", "Side");
+	ui.set_attr(seg.root, "aria-label", tr!("git.review.side"));
 	let buttons = ui.children(seg.root).to_vec();
 	for (&button, (label, count)) in buttons[1..]
 		.iter()
-		.zip([("Unstaged", counts.0), ("Staged", counts.1)])
+		.zip([(tr!("git.review.unstaged"), counts.0), (tr!("git.review.staged"), counts.1)])
 	{
 		ui!(ui, button => <span class="gr-n">{count.to_string()}</span>);
 		ui.set_attr(
 			button,
 			"aria-label",
-			format!("{label}, {}", git::fmt::count(count, "file", "files")),
+			format!("{label}, {}", tr!("git.review.count_plural_one_file_other_files", count = count)),
 		);
 	}
 }
@@ -1215,17 +1216,17 @@ fn hints(app: &mut Tern, keys: NodeId, side: Option<Side>) {
 			.collect()
 	};
 	let mut rows = vec![
-		("Line", chords(GitKey::NextLine, 2), chords(GitKey::PrevLine, 2)),
-		("Change", chords(GitKey::NextHunk, 2), chords(GitKey::PrevHunk, 2)),
-		("File", chords(GitKey::NextFile, 2), chords(GitKey::PrevFile, 2)),
+		(tr!("git.review.line"), chords(GitKey::NextLine, 2), chords(GitKey::PrevLine, 2)),
+		(tr!("git.review.change"), chords(GitKey::NextHunk, 2), chords(GitKey::PrevHunk, 2)),
+		(tr!("git.review.file"), chords(GitKey::NextFile, 2), chords(GitKey::PrevFile, 2)),
 	];
 	match side {
-		Some(Side::Unstaged) => rows.push(("Stage", chords(GitKey::Stage, 1), Vec::new())),
-		Some(Side::Staged) => rows.push(("Unstage", chords(GitKey::Stage, 1), Vec::new())),
+		Some(Side::Unstaged) => rows.push((tr!("git.review.stage"), chords(GitKey::Stage, 1), Vec::new())),
+		Some(Side::Staged) => rows.push((tr!("git.review.unstage"), chords(GitKey::Stage, 1), Vec::new())),
 		None => {},
 	}
-	rows.push(("Comment", chords(GitKey::Comment, 1), Vec::new()));
-	rows.push(("Reviewed", chords(GitKey::MarkReviewed, 1), Vec::new()));
+	rows.push((tr!("git.review.comment"), chords(GitKey::Comment, 1), Vec::new()));
+	rows.push((tr!("git.review.reviewed"), chords(GitKey::MarkReviewed, 1), Vec::new()));
 	let ui = &mut app.ui;
 	ui.clear_children(keys);
 	for (what, ahead, back) in rows {
@@ -1259,22 +1260,22 @@ fn empty(app: &mut Tern, host: NodeId, f: &Frame, label: &str) {
 	let (icon, title, body) = match &f.reading {
 		Reading::Side(Side::Unstaged) if f.counts.1 > 0 => (
 			Icon::Check,
-			String::from("No unstaged changes"),
-			format!("{} staged.", git::fmt::count(f.counts.1, "file is", "files are")),
+			tr!("git.review.no_unstaged_changes").into_owned(),
+			tr!("git.review.count_staged", count = f.counts.1),
 		),
 		Reading::Side(Side::Unstaged) => (
 			Icon::Check,
-			String::from("No unstaged changes"),
-			String::from("The working tree is clean."),
+			tr!("git.review.no_unstaged_changes").into_owned(),
+			tr!("git.review.the_working_tree_is_clean").into_owned(),
 		),
 		Reading::Side(Side::Staged) => {
-			(Icon::Check, String::from("Nothing staged"), String::from("Files you stage show here."))
+			(Icon::Check, tr!("git.review.nothing_staged").into_owned(), tr!("git.review.files_you_stage_show_here").into_owned())
 		},
 		Reading::Source(_) => match (&f.error, &f.detail) {
-			(Some(error), _) => (Icon::Warn, format!("Can't review {label}"), error.clone()),
-			(None, None) => (Icon::History, format!("Reading {label}…"), String::new()),
+			(Some(error), _) => (Icon::Warn, tr!("git.review.can_t_review_label", label = label), error.clone()),
+			(None, None) => (Icon::History, tr!("git.review.reading_label", label = label), String::new()),
 			(None, Some(_)) => {
-				(Icon::Check, String::from("No changes"), format!("{label} changes no files."))
+				(Icon::Check, tr!("git.review.no_changes").into_owned(), tr!("git.review.label_changes_no_files", label = label))
 			},
 		},
 	};

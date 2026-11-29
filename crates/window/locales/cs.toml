@@ -1,0 +1,62 @@
+[bundle]
+executable = "{path} neodkazuje na žádný spustitelný soubor"
+helper = "{helper} vyžaduje vlastní spustitelný soubor: --helper PATH"
+icon = "Ikona dokumentu {path}: {error}"
+not_a_bundle = "{path} existuje, ale není balíčkem aplikace"
+not_a_file = "Nejde o soubor"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} nepřijímá žádné argumenty"
+associate_done = "{app}: {name} ({id}) – {done} pro tohoto uživatele:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  složky"
+associate_handler = "  výchozí aplikace pro {scheme}://: {answer}"
+associate_nothing = "{app}: není co {verb}"
+associate_terminal = "  emulátor terminálu"
+associate_unavailable = "{verb}: sestaveno bez funkce `associations`"
+bundle_argument = "bundle: neočekávaný argument {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: tento spustitelný soubor se nepodařilo najít: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: ikonu aplikace lze vložit jen do sestavení pro macOS; soubor .icns zadejte pomocí --icns FILE"
+bundle_macos_only = "bundle: balíček aplikace obsahuje spustitelný soubor pro macOS; zadejte cestu k sestavení pro macOS pomocí --exe PATH"
+bundle_written = "{app}: zapsáno do {path} ({id} {version})"
+current_handler = "Tato aplikace"
+failure = "{app}: {error}"
+help_arguments = "help nepřijímá žádné argumenty, tedy ani {arguments}"
+missing_flag_value = "{flag} vyžaduje hodnotu"
+other_handler = "Jiná aplikace (nebo žádná)"
+registered = "zaregistrováno"
+unregistered = "registrace zrušena"
+usage = "Použití: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
+usage_failure = "{name}: {msg}\nViz `{name} {topic}`"
+
+[control]
+no_channel = "{line}: toto okno nemá řídicí kanál"
+no_extension = "V tomto okně žádné rozšíření nespouští `{set}`"
+no_other_window = "Tento hostitel nemá žádné další okno"
+unknown_extension_command = "{head}: toto rozšíření takový příkaz nemá"
+
+[gpu]
+preference = "STENCIL_GPU={value}: očekává se `high-performance`, `low-power` nebo `cpu`"
+rendering_on = "stencil-window: vykreslování na {gpu}"
+timestamps_unavailable = "stencil-window: časové údaje GPU nejsou k dispozici; uvádějí se jen údaje CPU"
+unavailable = "GPU není k dispozici: {error}"
+
+[grammar]
+argument_missing = "{command}: chybí argument"
+arity = "{command}: očekávaný počet argumentů: {n}, zadaný počet: {count}"
+bad_number = "{command}: neplatné číslo {text}"
+expected_alternatives = "Očekává se {rest} nebo {last}"
+expected_nothing = "Nic se neočekává"
+expected_number = "{command}: pro {what} se očekává číslo, zadáno {got}"
+expected_one = "Očekává se {last}"
+expected_switch = "{command}: očekává se on|off, zadáno {value}"
+invalid_argument = "{command}<{name}>: {error} (zadáno {text})"
+nothing = "Nic"
+unterminated_string = "neukončený řetězec"
+
+[hung_gpu]
+invalid_list = "`hung` není seznam"
+invalid_name = "Nejde o název"

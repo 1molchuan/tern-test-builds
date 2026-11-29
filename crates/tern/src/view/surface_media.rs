@@ -66,6 +66,7 @@ use std::{
 };
 
 use smallvec::SmallVec;
+use stencil_i18n::tr;
 use stencil_code::{Kind, limits::FULL};
 use stencil_editor::{
 	EditorHost, ImageMut, MediaMut, MediaView, SNIFF_LEN,
@@ -423,7 +424,7 @@ fn add(app: &mut Tern, pane: u64, key: SurfaceId, node: String, el: NodeId, aske
 			<span ref=name class="tn-smedia-name"/>
 			<span ref=rev class="tn-smedia-rev"/>
 			<span ref=tools class="tn-smedia-tools"/>
-			<button ref=full class="icon-btn tn-smedia-full off" title="Expand" aria-label="Expand image"
+			<button ref=full class="icon-btn tn-smedia-full off" title={tr!("stage.surface_media.expand")} aria-label={tr!("stage.surface_media.expand_image")}
 				on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 				on:click={move |app: &mut Tern, _| { expand(app, id); }}><i:expand/></button>
 		</div>
@@ -540,7 +541,7 @@ pub(super) fn place(app: &Tern, pane: u64) -> Result<(HostId, PathBuf), String> 
 	let p = app
 		.session
 		.pane(pane)
-		.ok_or_else(|| String::from("Its pane closed"))?;
+		.ok_or_else(|| tr!("stage.surface_media.its_pane_closed").into_owned())?;
 	let Some(name) = p.dir.host.as_deref() else {
 		return Ok((hosts::host_of(pane), p.dir.path.clone()));
 	};
@@ -549,7 +550,10 @@ pub(super) fn place(app: &Tern, pane: u64) -> Result<(HostId, PathBuf), String> 
 		.iter()
 		.find(|host| hosts::names_machine_of(attached, host.id, name))
 		.map(|host| (host.id, p.dir.path.clone()))
-		.ok_or_else(|| format!("It is on {name}, which is not attached to Tern"))
+		.ok_or_else(|| tr!(
+			"stage.surface_media.it_is_on_which_is_not_attached",
+			name = AsRef::<str>::as_ref(&name),
+		))
 }
 
 /// (Re)loads viewer `at`'s file: resolves it, then asks its hub or its
@@ -568,7 +572,7 @@ fn load(app: &mut Tern, at: usize) {
 	h.shot = None;
 	h.load = Load::Done;
 	let file = match resolved {
-		Ok(_) if h.asked.path.is_empty() => Err(String::from("The node names no file")),
+		Ok(_) if h.asked.path.is_empty() => Err(tr!("stage.surface_media.the_node_names_no_file").into_owned()),
 		Ok((host, cwd)) => {
 			Ok(FileRef { host, path: file::resolve_at(host, Path::new(&h.asked.path), || cwd) })
 		},
@@ -579,7 +583,7 @@ fn load(app: &mut Tern, at: usize) {
 		Ok(file) => file,
 		Err(why) => {
 			h.file = None;
-			card(app, id, Icon::Warn, "Can't show this file", &why);
+			card(app, id, Icon::Warn, &tr!("stage.surface_media.can_t_show_this_file"), &why);
 			return;
 		},
 	};
@@ -778,13 +782,17 @@ fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Er
 /// reader or player for the host's files (nor files of its own to copy
 /// them to).
 fn not_in_browser(app: &mut Tern, id: u64) {
-	card(app, id, Icon::File, "No preview", "Files on the host don't open in the browser");
+	card(app, id, Icon::File, &tr!("stage.surface_media.no_preview"), &tr!("stage.surface_media.files_on_the_host_don_t_open"));
 }
 
 /// The "Too large" card for a file of `size` bytes.
 fn too_large(app: &mut Tern, id: u64, size: u64) {
-	let detail = format!("{} is over the {} a viewer reads", human_size(size), human_size(FULL));
-	card(app, id, Icon::Warn, "Too large", &detail);
+	let detail = tr!(
+		"stage.surface_media.is_over_the_a_viewer_reads",
+		human_size_size = human_size(size),
+		human_size_full = human_size(FULL),
+	);
+	card(app, id, Icon::Warn, &tr!("stage.surface_media.too_large"), &detail);
 }
 
 /// Viewer `id`'s file could not be read (`error`): a card says why.
@@ -799,9 +807,9 @@ pub fn unread(app: &mut Tern, id: u64, error: &wire::Error) {
 	let path = app.surface_media.hosted[at].label();
 	tracing::debug!(id, path, error = %error, "surface media unread");
 	match error {
-		wire::Error::NotFound => card(app, id, Icon::File, "Not found", &path),
-		wire::Error::Directory => card(app, id, Icon::Folder, "No preview", "A folder"),
-		other => card(app, id, Icon::Warn, "Can't read the file", &other.to_string()),
+		wire::Error::NotFound => card(app, id, Icon::File, &tr!("stage.surface_media.not_found"), &path),
+		wire::Error::Directory => card(app, id, Icon::Folder, &tr!("stage.surface_media.no_preview"), &tr!("stage.surface_media.a_folder")),
+		other => card(app, id, Icon::Warn, &tr!("stage.surface_media.can_t_read_the_file"), &other.to_string()),
 	}
 }
 
@@ -878,7 +886,7 @@ fn open_repo(app: &mut Tern, id: u64, dir: Place) {
 				app.surface_media.hosted[at].load = Load::Finding(dir);
 			}
 		},
-		Opening::Failed(why) => card(app, id, Icon::Folder, "Not in a git repository", &why),
+		Opening::Failed(why) => card(app, id, Icon::Folder, &tr!("stage.surface_media.not_in_a_git_repository"), &why),
 	}
 }
 
@@ -906,13 +914,17 @@ fn read_blob(app: &mut Tern, id: u64, root: Place) {
 		return;
 	};
 	let Some(rel) = in_repo(&root, &file.path) else {
-		let detail = format!("{} is outside {}", file.path.display(), root.root.display());
-		card(app, id, Icon::Folder, "Not in the repository", &detail);
+		let detail = tr!(
+			"stage.surface_media.is_outside",
+			file_path_display = stencil_i18n::Arg::display(&(file.path.display())),
+			root_root_display = stencil_i18n::Arg::display(&(root.root.display())),
+		);
+		card(app, id, Icon::Folder, &tr!("stage.surface_media.not_in_the_repository"), &detail);
 		return;
 	};
 	let spec = format!("{rev}:{rel}");
 	let Some(repo) = app.session.repos.get_mut(&root) else {
-		card(app, id, Icon::Warn, "Can't read the file", "The repository closed");
+		card(app, id, Icon::Warn, &tr!("stage.surface_media.can_t_read_the_file"), &tr!("stage.surface_media.the_repository_closed"));
 		return;
 	};
 	tracing::debug!(id, spec, "surface media reads a revision");
@@ -931,16 +943,24 @@ fn arrived(app: &mut Tern, id: u64, blob: Blob) {
 		Blob::Bytes { bytes, .. } => show_bytes(app, id, &bytes),
 		Blob::Missing => {
 			let path = find(app, id).map(|at| app.surface_media.hosted[at].label());
-			let detail = format!("{} at {rev}", path.unwrap_or_default());
-			card(app, id, Icon::File, "Not found", &detail);
+			let detail = tr!(
+				"stage.surface_media.at",
+				path_unwrap_or_default = stencil_i18n::Arg::display(&(path.unwrap_or_default())),
+				rev = stencil_i18n::Arg::display(&rev),
+			);
+			card(app, id, Icon::File, &tr!("stage.surface_media.not_found"), &detail);
 		},
 		Blob::TooLarge { size } => too_large(app, id, size),
 		Blob::LfsMissing { oid, size } => {
 			let short = oid.get(..10).unwrap_or(&oid);
-			let detail = format!("{short} · {} (git lfs pull fetches it)", human_size(size));
-			card(app, id, Icon::Database, "LFS object not fetched", &detail);
+			let detail = tr!(
+				"stage.surface_media.git_lfs_pull_fetches_it",
+				short = AsRef::<str>::as_ref(&short),
+				human_size_size = human_size(size),
+			);
+			card(app, id, Icon::Database, &tr!("stage.surface_media.lfs_object_not_fetched"), &detail);
 		},
-		Blob::Failed(why) => card(app, id, Icon::Warn, "Can't read the file", &why),
+		Blob::Failed(why) => card(app, id, Icon::Warn, &tr!("stage.surface_media.can_t_read_the_file"), &why),
 	}
 }
 
@@ -964,7 +984,7 @@ pub fn poll(app: &mut Tern) {
 				Opening::Open(root) => read_blob(app, id, root),
 				Opening::Finding => {},
 				Opening::Failed(why) => {
-					card(app, id, Icon::Folder, "Not in a git repository", &why);
+					card(app, id, Icon::Folder, &tr!("stage.surface_media.not_in_a_git_repository"), &why);
 				},
 			},
 			Load::Blob { root, ticket } => match app.session.repos.get_mut(&root) {
@@ -1002,7 +1022,7 @@ fn poll_assets(app: &mut Tern, id: u64) {
 			answers.extend(
 				h.assets
 					.drain(..)
-					.map(|(_, path)| (path, Err(String::from("The repository closed")))),
+					.map(|(_, path)| (path, Err(tr!("stage.surface_media.the_repository_closed").into_owned()))),
 			);
 		},
 		Some(repo) => h.assets.retain(|(ticket, path)| {
@@ -1011,9 +1031,12 @@ fn poll_assets(app: &mut Tern, id: u64) {
 			};
 			let answer = match blob {
 				Blob::Bytes { bytes, .. } => Ok(bytes),
-				Blob::Missing => Err(String::from("Not in this revision")),
-				Blob::TooLarge { size } => Err(format!("Too large ({})", human_size(size))),
-				Blob::LfsMissing { .. } => Err(String::from("LFS object not fetched")),
+				Blob::Missing => Err(tr!("stage.surface_media.not_in_this_revision").into_owned()),
+				Blob::TooLarge { size } => Err(tr!(
+					"stage.surface_media.too_large_2",
+					human_size_size = human_size(size),
+				)),
+				Blob::LfsMissing { .. } => Err(tr!("stage.surface_media.lfs_object_not_fetched").into_owned()),
 				Blob::Failed(why) => Err(why),
 			};
 			answers.push((path.clone(), answer));
@@ -1075,12 +1098,12 @@ pub fn asset(app: &mut Tern, id: u64, path: &str) {
 		return;
 	};
 	let answer = match in_repo(&root, &sibling) {
-		None => Err(String::from("Outside the repository")),
+		None => Err(tr!("stage.surface_media.outside_the_repository").into_owned()),
 		Some(rel) => {
 			let spec = format!("{rev}:{rel}");
 			match app.session.repos.get_mut(&root) {
 				Some(repo) => Ok(repo.read_blob(spec)),
-				None => Err(String::from("The repository closed")),
+				None => Err(tr!("stage.surface_media.the_repository_closed").into_owned()),
 			}
 		},
 	};
@@ -1097,14 +1120,14 @@ pub fn asset(app: &mut Tern, id: u64, path: &str) {
 /// side's.
 pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, pixel: bool) {
 	let mut items = vec![
-		MenuItem::new("Copy image")
+		MenuItem::new(tr!("stage.surface_media.copy_image"))
 			.lead(Icon::Copy)
 			.sub(crate::view::menus::glyphs("⌘C"))
 			.on_click(move |app: &mut Tern| media::copy_image(app, id)),
 	];
 	if pixel {
 		items.push(
-			MenuItem::new("Copy color")
+			MenuItem::new(tr!("stage.surface_media.copy_color"))
 				.lead(Icon::Image)
 				.sub(crate::view::menus::glyphs("⇧⌘C"))
 				.on_click(move |app: &mut Tern| media::copy_color(app, id)),
@@ -1119,13 +1142,13 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, pixel: bool) {
 	};
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new("Fit")
+		MenuItem::new(tr!("stage.surface_media.fit"))
 			.lead(Icon::Fit)
 			.sub(crate::view::menus::glyphs("⌘0"))
 			.on_click(zoom(Zoom::Fit)),
 	);
 	items.push(
-		MenuItem::new("Actual size")
+		MenuItem::new(tr!("stage.surface_media.actual_size"))
 			.lead(Icon::ZoomIn)
 			.on_click(zoom(Zoom::Hundred)),
 	);

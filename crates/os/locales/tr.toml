@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "gelen tanımlayıcılar {limit} taneden fazla"
+send_invalid = "tanımlayıcılar en az 1 bayt ile gönderilir; en fazla {limit} tanesi gönderilebilir"
+
+[permissions]
+group = "{gid} grubu tarafından yazılabilir; bu grubun kullanıcı dışında üyeleri var"
+others = "diğerleri tarafından yazılabilir"
+owner = "sahibi uid {uid}; ne kullanıcı ne de root"
+
+[watch]
+nul = "yol bir NUL baytı içeriyor"
+operation = "{operation} başarısız oldu"
+root_encoding = "kök {encoding} değil"

@@ -75,7 +75,7 @@ fn parse_follow(input: &mut Parser<'_>) -> PResult<Value> {
 	let follow = input.parse_nested_block(|i| {
 		let frequency = grammar::nonnegative(i)?;
 		if frequency == 0.0 {
-			return invalid("follow frequency must be positive");
+			return invalid(stencil_i18n::tr!("css.follow-frequency", function = "follow"));
 		}
 		Ok(Follow { frequency, damping: grammar::nonnegative(i)?, response: css_grammar::number(i)? })
 	})?;
@@ -91,7 +91,7 @@ fn parse_target(input: &mut Parser<'_>) -> PResult<Value> {
 fn parse_squash(input: &mut Parser<'_>) -> PResult<Value> {
 	let n = css_grammar::number(input)?;
 	if !(0.0..=0.15).contains(&n) {
-		return invalid("squash must be in [0, 0.15]");
+		return invalid(stencil_i18n::tr!("css.squash-range"));
 	}
 	Ok(Value::Number(n))
 }

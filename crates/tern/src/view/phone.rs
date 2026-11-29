@@ -63,6 +63,7 @@
 //! The bell and the settings sheet move into place when the shell comes and
 //! back when it goes ([`apply`]), so each keeps its one set of handlers.
 
+use stencil_i18n::tr;
 use serde_json::{Value, json};
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
@@ -333,7 +334,7 @@ struct Sheet {
 	/// `@user` there, when known.
 	user:   Option<String>,
 	/// The connection, for a remote host: its words, tone and detail.
-	link:   Option<(&'static str, &'static str, String)>,
+	link:   Option<(std::borrow::Cow<'static, str>, &'static str, String)>,
 	/// Whether it offers Retry: a remote host whose link is stalled,
 	/// reconnecting or failed.
 	retry:  bool,
@@ -425,8 +426,8 @@ pub fn mount(app: &mut Tern) {
 	// and the present pass draws them all itself.
 	ui.set_retention(win, Retention::FRAGMENT);
 	let t = ui!(ui, win =>
-		<header id="tn-ph-top" aria-label="Tab">
-			<button ref=menu class="icon-btn ph-menu tp-press tp-btn" aria-label="Menu" title="Menu"
+		<header id="tn-ph-top" aria-label={tr!("phone.shell.tab")}>
+			<button ref=menu class="icon-btn ph-menu tp-press tp-btn" aria-label={tr!("phone.shell.menu")} title={tr!("phone.shell.menu")}
 				aria-haspopup="dialog" aria-expanded="false"
 				on:click={|app: &mut Tern, _| toggle(app)}>
 				<span ref=dk class="ph-dk"/><i:align-left/>
@@ -451,11 +452,11 @@ pub fn mount(app: &mut Tern) {
 			<span class="ph-sp"/>
 			<span ref=page class="ph-page-tools"/>
 			<span ref=tools class="ph-tools">
-				<button ref=more class="icon-btn ph-more tp-press tp-btn" aria-label="Pane and tab actions"
-					title="Pane and tab actions" aria-haspopup="dialog"
+				<button ref=more class="icon-btn ph-more tp-press tp-btn" aria-label={tr!("phone.shell.pane_and_tab_actions")}
+					title={tr!("phone.shell.pane_and_tab_actions")} aria-haspopup="dialog"
 					on:click={|app: &mut Tern, _| super::phone_actions::open(app)}><i:more/></button>
-				<button class="icon-btn ph-add tp-press tp-btn" aria-label="New"
-					title="New tab or block · hold to ask Carly" aria-haspopup="dialog"
+				<button class="icon-btn ph-add tp-press tp-btn" aria-label={tr!("phone.shell.new")}
+					title={tr!("phone.shell.new_tab_or_block_hold_to_ask_carly")} aria-haspopup="dialog"
 					on:click={|app: &mut Tern, _| super::phone_new::open(app)}
 					on:pointerdown={add_hold}><i:plus/></button>
 			</span>
@@ -465,7 +466,7 @@ pub fn mount(app: &mut Tern) {
 	// chrome again. Its own updates still damage this small retained canvas.
 	ui.set_retention(t.root, Retention::FRAGMENT);
 	let dot = StatusDot::new(DotState::Live)
-		.title("Running")
+		.title(&tr!("phone.shell.running"))
 		.mount(ui, t.run)
 		.root;
 	ui.insert_before(t.run, dot, Some(t.say));
@@ -476,7 +477,7 @@ pub fn mount(app: &mut Tern) {
 	)
 	.root;
 	let d = ui!(ui, body =>
-		<aside id="tn-drawer" role="dialog" aria-modal="false" aria-label="Menu" tabindex="-1"
+		<aside id="tn-drawer" role="dialog" aria-modal="false" aria-label={tr!("phone.shell.menu")} tabindex="-1"
 			aria-hidden="true" hidden on:keydown={drawer_key}
 			on:pointerdown={press} on:pointermove={press_move} on:pointerup={release}
 			on:pointercancel={cancel}>
@@ -497,25 +498,25 @@ pub fn mount(app: &mut Tern) {
 				<div ref=find class="dw-find">
 					<button class="dw-search tp-press"
 						on:click={|app: &mut Tern, _| super::phone_search::open(app)}>
-						<i:search/><span class="lbl">"Jump to tab, file, action…"</span>
+						<i:search/><span class="lbl">{tr!("phone.shell.jump_to_tab_file_action")}</span>
 					</button>
 					<button ref=look class="icon-btn dw-look tp-press tp-btn" aria-pressed="false"
-						aria-label="Show tabs as cards" title="Show tabs as cards"
+						aria-label={tr!("phone.shell.show_tabs_as_cards")} title={tr!("phone.shell.show_tabs_as_cards")}
 						on:click={|app: &mut Tern, _| toggle_cards(app)}><i:grid/></button>
 				</div>
 			</header>
-			<nav ref=nav class="dw-nav" aria-label="Menu">
+			<nav ref=nav class="dw-nav" aria-label={tr!("phone.shell.menu")}>
 				<button ref=needs class="dw-needs tp-press" hidden
 					on:click={|app: &mut Tern, _| {
 						close(app);
 						inbox::open(app);
 					}}>
-					<i:bell/><span class="lbl">"Needs you"</span><span ref=ncount class="dw-ncount"/>
+					<i:bell/><span class="lbl">{tr!("phone.shell.needs_you")}</span><span ref=ncount class="dw-ncount"/>
 					<i:chev-r class="dw-go"/>
 				</button>
 				<div ref=spaces class="dw-spaces"/>
 				<button class="dw-row dw-new tp-press" on:click={|app: &mut Tern, _| run(app, Command::NewSession)}>
-					<i:stack/><span class="lbl">"New session"</span>
+					<i:stack/><span class="lbl">{tr!("phone.shell.new_session")}</span>
 				</button>
 				<div class="dw-sep"/>
 				<button ref=parked class="dw-row tp-press" aria-haspopup="dialog"
@@ -523,25 +524,25 @@ pub fn mount(app: &mut Tern) {
 						close(app);
 						super::phone_switch::open_parked(app);
 					}}>
-					<i:cards/><span class="lbl">"Parked for later"</span><span ref=pcount class="meta"/>
+					<i:cards/><span class="lbl">{tr!("phone.shell.parked_for_later")}</span><span ref=pcount class="meta"/>
 				</button>
 				<button class="dw-row tp-press" on:click={|app: &mut Tern, _| run(app, Command::Carly)}>
-					<i:sparkle/><span class="lbl">"Carly"</span>
+					<i:sparkle/><span class="lbl">{tr!("phone.shell.carly")}</span>
 				</button>
 				<button class="dw-row dw-files tp-press" on:click={|app: &mut Tern, _| run(app, Command::Files)}>
-					<i:files/><span class="dw-tx"><span class="lbl">"Files"</span><span ref=fmeta class="dw-sub"/></span>
+					<i:files/><span class="dw-tx"><span class="lbl">{tr!("phone.shell.files")}</span><span ref=fmeta class="dw-sub"/></span>
 				</button>
 				<button class="dw-row tp-press" on:click={|app: &mut Tern, _| {
 					close(app);
 					prefs::open(app, None);
 				}}>
-					<i:gear/><span class="lbl">"Settings"</span>
+					<i:gear/><span class="lbl">{tr!("phone.shell.settings")}</span>
 				</button>
 			</nav>
 			<div ref=results class="dw-results" hidden/>
 			<footer class="dw-foot">
-				<div ref=theme class="dw-theme" role="radiogroup" aria-label="Appearance"/>
-				<span class="dw-ver">{format!("Tern {}", crate::VERSION)}</span>
+				<div ref=theme class="dw-theme" role="radiogroup" aria-label={tr!("phone.shell.appearance")}/>
+				<span class="dw-ver">{tr!("phone.shell.version", version = crate::VERSION)}</span>
 			</footer>
 		</aside>
 	);
@@ -556,14 +557,14 @@ pub fn mount(app: &mut Tern) {
 	);
 	let panel = app.regions.panel;
 	let step = if stencil_platform::camera::SUPPORTED {
-		"Scan the code it shows. That's it: your sessions appear here."
+		tr!("phone.shell.scan_the_code_it_shows_that_s_it")
 	} else {
-		"Point this device's Camera at the code and open it in Tern."
+		tr!("phone.shell.point_this_device_s_camera_at_the_code")
 	};
 	let hello = ui!(ui, panel =>
 		<section class="tn-hello" aria-labelledby="tn-hello-t" hidden>
-			<nav class="hl-nav" aria-label="Connect">
-				<button class="hl-hosts tp-press tp-btn" aria-label="Hosts" title="Hosts"
+			<nav class="hl-nav" aria-label={tr!("phone.shell.connect")}>
+				<button class="hl-hosts tp-press tp-btn" aria-label={tr!("phone.shell.hosts")} title={tr!("phone.shell.hosts")}
 					on:click={|app: &mut Tern, _| {
 						// A tablet's wide window has no Hosts page: the
 						// palette's host switcher lists them instead.
@@ -573,17 +574,17 @@ pub fn mount(app: &mut Tern) {
 							Command::SwitchHost.run(app);
 						}
 					}}>
-					<i:back/>"Hosts"
+					<i:back/>{tr!("phone.shell.hosts")}
 				</button>
-				<button class="icon-btn hl-gear tp-press tp-btn" aria-label="Settings" title="Settings"
+				<button class="icon-btn hl-gear tp-press tp-btn" aria-label={tr!("phone.shell.settings")} title={tr!("phone.shell.settings")}
 					on:click={|app: &mut Tern, _| prefs::open(app, None)}><i:gear/></button>
 			</nav>
 			<div ref=card class="hl-card">
 				<span class="hl-ring" aria-hidden="true"><span class="hl-mark"><i:tern/></span></span>
-				<h1 id="tn-hello-t" class="hl-t">"Connect your computer"</h1>
-				<p class="hl-lead">"Tern here runs the sessions on your computer."</p>
+				<h1 id="tn-hello-t" class="hl-t">{tr!("phone.shell.connect_your_computer")}</h1>
+				<p class="hl-lead">{tr!("phone.shell.tern_here_runs_the_sessions_on_your_computer")}</p>
 				<ol class="hl-steps">
-					<li><span class="hl-n">"1"</span><span class="hl-step">"On your computer, open Tern and choose "<b>"Connect from mobile…"</b>" in the command palette."</span></li>
+					<li><span class="hl-n">"1"</span><span class="hl-step">{tr!("phone.shell.on_your_computer_open_tern_and_choose")}<b>{tr!("phone.shell.connect_from_mobile")}</b>{tr!("phone.shell.in_the_command_palette")}</span></li>
 					<li><span class="hl-n">"2"</span><span class="hl-step">{step}</span></li>
 				</ol>
 				<div class="hl-acts">
@@ -593,10 +594,10 @@ pub fn mount(app: &mut Tern) {
 						#[cfg(wasm)]
 						let _ = app;
 					}}>
-						<i:scan-qr/>"Scan the code"
+						<i:scan-qr/>{tr!("phone.shell.scan_the_code")}
 					</button>
 					<button class="btn hl-add hl-addr tp-press tp-btn" on:click={|app: &mut Tern, _| Command::AddRemoteHost.run(app)}>
-						<i:server/>"Add a host by address"
+						<i:server/>{tr!("phone.shell.add_a_host_by_address")}
 					</button>
 				</div>
 			</div>
@@ -801,9 +802,9 @@ fn sync_hello(app: &mut Tern) {
 	);
 	if let Some((name, failed)) = &waits {
 		let said = if *failed {
-			format!("Couldn't reach {name}")
+			tr!("phone.shell.cannot_reach", name = name)
 		} else {
-			format!("Connecting to {name}…")
+			tr!("phone.shell.connecting_to", name = name)
 		};
 		ui.set_text(title, &said);
 	}
@@ -965,11 +966,11 @@ fn sync_top(app: &mut Tern) {
 		ui.set_text(b.count, of);
 	}
 	let what = match &of {
-		Some(of) => format!("{title}, pane {of}"),
+		Some(of) => tr!("phone.shell.pane_position", title = title, position = of),
 		None => title.to_owned(),
 	};
-	ui.set_attr(b.head, "title", format!("{what} · Switch pane or tab"));
-	ui.set_attr(b.head, "aria-label", format!("{what}, switch pane or tab"));
+	ui.set_attr(b.head, "title", tr!("phone.shell.switch_pane_title", what = &what));
+	ui.set_attr(b.head, "aria-label", tr!("phone.shell.switch_pane_aria", what = &what));
 	match top.page.as_ref().and_then(|p| p.tone) {
 		Some(tone) => ui.set_attr(b.sub, "data-tone", tone),
 		None => ui.remove_attr(b.sub, "data-tone"),
@@ -1008,7 +1009,7 @@ fn lead(
 	ui.set_attr(b.back, "hidden", parent.is_none());
 	if let Some(parent) = parent {
 		ui.set_text(b.to, &parent.label);
-		let label = format!("Back to {}", parent.label);
+		let label = tr!("phone.shell.back_to", label = &parent.label);
 		ui.set_attr(b.back, "title", label.clone());
 		ui.set_attr(b.back, "aria-label", label);
 	}
@@ -1132,12 +1133,12 @@ fn mark(s: &crate::session::Session, tab: &crate::session::Tab) -> Option<Mark> 
 		.min_by_key(rank);
 	let words = |words: &str, tone| Some(Mark { words: words.to_owned(), tone });
 	match alert {
-		Some(Alert::Done(n) | Alert::Exited(n)) if n != 0 => words(&format!("exit {n}"), "bad"),
-		Some(Alert::Failed) => words("failed", "bad"),
-		Some(Alert::Waiting) => words("waiting", "pen"),
-		Some(Alert::Bell) => words("bell", "warn"),
-		Some(Alert::Done(_) | Alert::Exited(_) | Alert::Finished) => words("done", "ok"),
-		None if leaves.iter().any(|&p| s.pane(p).is_some_and(Pane::busy)) => words("running", "live"),
+		Some(Alert::Done(n) | Alert::Exited(n)) if n != 0 => words(&tr!("phone.shell.exit_status", status = n), "bad"),
+		Some(Alert::Failed) => words(&tr!("phone.shell.mark_failed"), "bad"),
+		Some(Alert::Waiting) => words(&tr!("phone.shell.mark_waiting"), "pen"),
+		Some(Alert::Bell) => words(&tr!("phone.shell.mark_bell"), "warn"),
+		Some(Alert::Done(_) | Alert::Exited(_) | Alert::Finished) => words(&tr!("phone.shell.mark_done"), "ok"),
+		None if leaves.iter().any(|&p| s.pane(p).is_some_and(Pane::busy)) => words(&tr!("phone.shell.mark_running"), "live"),
 		None => None,
 	}
 }
@@ -1168,13 +1169,13 @@ pub(super) const fn hostless(app: &Tern) -> bool {
 }
 
 /// A remote host's connection in a word or two, and its tone (`phone.css`).
-pub(super) const fn link(state: &HostState) -> (&'static str, &'static str) {
+pub(super) fn link(state: &HostState) -> (std::borrow::Cow<'static, str>, &'static str) {
 	match state {
-		HostState::Connected => ("Connected", "ok"),
-		HostState::Connecting | HostState::Resuming => ("Connecting…", "wait"),
-		HostState::Stalled | HostState::Reconnecting { .. } => ("Reconnecting…", "wait"),
-		HostState::Verify(_) => ("Verify its key", "wait"),
-		HostState::Failed(_) => ("Disconnected", "bad"),
+		HostState::Connected => (tr!("phone.shell.connected"), "ok"),
+		HostState::Connecting | HostState::Resuming => (tr!("phone.shell.connecting"), "wait"),
+		HostState::Stalled | HostState::Reconnecting { .. } => (tr!("phone.shell.reconnecting"), "wait"),
+		HostState::Verify(_) => (tr!("phone.shell.verify_its_key"), "wait"),
+		HostState::Failed(_) => (tr!("phone.shell.disconnected"), "bad"),
 	}
 }
 
@@ -1197,48 +1198,50 @@ fn sync_drawer(app: &mut Tern) {
 	let d = app.phone_ui.bar.drawer;
 	let ui = &mut app.ui;
 	ui.set_text(d.host, &next.host);
-	ui.set_attr(d.card, "aria-label", format!("{}, hosts", next.host));
-	ui.set_attr(d.card, "title", "Hosts");
+	ui.set_attr(d.card, "aria-label", tr!("phone.shell.host_card", host = &next.host));
+	ui.set_attr(d.card, "title", tr!("phone.shell.hosts"));
 	ui.clear_children(d.handle);
 	if let Some(user) = &next.user {
 		ui!(ui, d.handle => <span class="dw-user">{user.clone()}</span>);
 	}
 	if let Some((words, tone, detail)) = &next.link {
-		ui!(ui, d.handle => <span class="dw-link" data-tone={*tone} title={detail.clone()}>{*words}</span>);
+		ui!(ui, d.handle => <span class="dw-link" data-tone={*tone} title={detail.clone()}>{words.as_ref()}</span>);
 	}
 	ui.set_attr(d.hosts, "hidden", next.hosts < 2);
-	ui.set_text(d.hosts, &format!("{} hosts", next.hosts));
+	ui.set_text(d.hosts, &tr!("phone.shell.host_count", count = next.hosts));
 	ui.clear_children(d.retry);
 	if next.retry {
 		ui!(ui, d.retry =>
-			<button class="dw-retry tp-press tp-btn" title={format!("Reconnect to {}", next.host)}
+			<button class="dw-retry tp-press tp-btn" title={tr!("phone.shell.reconnect_to", host = &next.host)}
 				on:click={|app: &mut Tern, _| {
 					#[cfg(native)]
 					app.session.retry_host(app.session.current_host());
 					app.render();
-				}}>"Retry"</button>
+				}}>{tr!("phone.shell.retry")}</button>
 		);
 	}
 	ui.clear_children(d.counts);
 	let [tabs, sessions, running] = next.counts;
-	for (n, one, many) in
-		[(tabs, "tab", "tabs"), (sessions, "session", "sessions"), (running, "running", "running")]
-	{
+	for (count, label) in [
+		(tabs, tr!("phone.shell.tab_noun", count = tabs)),
+		(sessions, tr!("phone.shell.session_noun", count = sessions)),
+		(running, tr!("phone.shell.running_count_label").into_owned()),
+	] {
 		ui!(ui, d.counts =>
-			<span class="dw-count"><b>{n.to_string()}</b>{if n == 1 { one } else { many }}</span>
+			<span class="dw-count"><b>{count.to_string()}</b>{label}</span>
 		);
 	}
 	ui.set_attr(d.needs, "hidden", next.needs == 0);
 	ui.set_text(d.ncount, &next.needs.to_string());
-	ui.set_attr(d.needs, "aria-label", format!("Needs you: {}", next.needs));
+	ui.set_attr(d.needs, "aria-label", tr!("phone.shell.needs_count", count = next.needs));
 	ui.toggle_class(d.look, "on", next.cards);
 	ui.set_attr(d.look, "aria-pressed", if next.cards { "true" } else { "false" });
 	let look = if next.cards {
-		"Show tabs as a list"
+		tr!("phone.shell.show_tabs_as_a_list")
 	} else {
-		"Show tabs as cards"
+		tr!("phone.shell.show_tabs_as_cards")
 	};
-	ui.set_attr(d.look, "aria-label", look);
+	ui.set_attr(d.look, "aria-label", look.clone());
 	ui.set_attr(d.look, "title", look);
 	ui.toggle_class(d.spaces, "dw-cards", next.cards);
 	ui.clear_children(d.spaces);
@@ -1250,13 +1253,13 @@ fn sync_drawer(app: &mut Tern) {
 	ui.set_text(d.fmeta, next.files.as_deref().unwrap_or_default());
 	ui.clear_children(d.theme);
 	for (pref, label) in
-		[(ThemePref::System, "Auto"), (ThemePref::Dark, "Dark"), (ThemePref::Light, "Light")]
+		[(ThemePref::System, tr!("phone.shell.auto")), (ThemePref::Dark, tr!("phone.shell.dark")), (ThemePref::Light, tr!("phone.shell.light"))]
 	{
 		let on = next.theme == pref;
 		ui!(ui, d.theme =>
 			<button class="dw-th tp-press" class:on={on} role="radio"
 				aria-checked={if on { "true" } else { "false" }}
-				title={format!("Appearance: {label}")}
+				title={tr!("phone.shell.appearance_title", label = &label)}
 				on:click={move |app: &mut Tern, _| set_theme(app, pref)}>{label}</button>
 		);
 	}
@@ -1298,9 +1301,9 @@ fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space, cards:
 		select,
 		"title",
 		if space.folded {
-			"Show its tabs"
+			tr!("phone.shell.show_its_tabs")
 		} else {
-			"Fold its tabs"
+			tr!("phone.shell.fold_its_tabs")
 		},
 	);
 	ui.on(select, stencil_ui::EventKind::Click, move |app: &mut Tern, _| fold(app, id));
@@ -1310,7 +1313,7 @@ fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space, cards:
 	if let Some(head) = ui.parent(add) {
 		let more = ui!(ui, head =>
 			<button class="icon-btn dw-smore tp-press tp-btn" aria-haspopup="dialog"
-				aria-label={format!("Actions for {name}")} title={format!("Actions for {name}")}
+				aria-label={tr!("phone.shell.actions_for", name = &name)} title={tr!("phone.shell.actions_for", name = &name)}
 				on:click={move |app: &mut Tern, _| super::phone_switch::session_actions(app, id)}>
 				<i:more/>
 			</button>
@@ -1319,7 +1322,7 @@ fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space, cards:
 		ui.insert_before(head, more, Some(add));
 	}
 	if space.locked {
-		ui!(ui, select => <span class="dw-lock" title="Locked" aria-label="locked"><i:lock/></span>);
+		ui!(ui, select => <span class="dw-lock" title={tr!("phone.shell.locked")} aria-label={tr!("phone.shell.locked_2")}><i:lock/></span>);
 	}
 	if let Some(section) = ui.parent(tabs) {
 		ui.toggle_class(section, "folded", space.folded);
@@ -1332,15 +1335,15 @@ fn list_space(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, space: &Space, cards:
 			card(ui, tabs, tab);
 		}
 		ui!(ui, tabs =>
-			<button class="dw-ncard tp-press" aria-label={format!("New tab in {}", space.name)}
+			<button class="dw-ncard tp-press" aria-label={tr!("phone.shell.new_tab_in", space = &space.name)}
 				on:click={move |app: &mut Tern, _| new_tab_in(app, id)}>
-				<i:plus/><span>"New tab"</span>
+				<i:plus/><span>{tr!("phone.shell.new_tab")}</span>
 			</button>
 		);
 		return;
 	}
 	if count == 0 {
-		ui!(ui, tabs => <div class="dw-none">"No tabs"</div>);
+		ui!(ui, tabs => <div class="dw-none">{tr!("phone.shell.no_tabs")}</div>);
 	}
 	for tab in &space.tabs {
 		tab_row(ui, tabs, tab);
@@ -1387,8 +1390,8 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 		}
 	});
 	super::phone_swipe::actions(ui, wrap, root, vec![
-		super::phone_swipe::Act::new("Park", "park", move |app| park_tab(app, tab_id)),
-		super::phone_swipe::Act::new("Close", "close", move |app| {
+		super::phone_swipe::Act::new(tr!("phone.shell.park"), "park", move |app| park_tab(app, tab_id)),
+		super::phone_swipe::Act::new(tr!("phone.shell.close"), "close", move |app| {
 			close_swiped(app, Target::Tab(tab_id))
 		}),
 	]);
@@ -1397,10 +1400,10 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	let mut label = if sub.is_empty() {
 		row.title.clone()
 	} else {
-		format!("{}, {sub}", row.title)
+		tr!("phone.shell.tab_description", title = &row.title, sub = sub)
 	};
 	if let Some(m) = &tab.mark {
-		label = format!("{label}, {}", m.words);
+		label = tr!("phone.shell.tab_status", label = &label, status = &m.words);
 	}
 	ui.set_attr(root, "aria-label", label);
 	for pane in &tab.panes {
@@ -1408,7 +1411,7 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 		let wrap = super::phone_swipe::wrap(ui, tabs);
 		let p = ui!(ui, wrap =>
 			<button class="dw-pane tp-press" class:on={pane.on && row.on} role="listitem"
-				aria-label={format!("{}, pane of {}", pane.label, row.title)}
+				aria-label={tr!("phone.shell.pane_of_tab", pane = &pane.label, tab = &row.title)}
 				on:click={move |app: &mut Tern, _| {
 					if !super::phone_swipe::swallow(app) {
 						show_pane(app, index, id);
@@ -1422,8 +1425,8 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 		ui.set_attr(p.live, "hidden", !pane.busy);
 		deck::mount(ui, p.dk, &Deck { cards: vec![pane.card], ..Deck::default() }, None);
 		super::phone_swipe::actions(ui, wrap, p.root, vec![
-			super::phone_swipe::Act::new("Park", "park", move |app| park_panes(app, &[id])),
-			super::phone_swipe::Act::new("Close", "close", move |app| {
+			super::phone_swipe::Act::new(tr!("phone.shell.park"), "park", move |app| park_panes(app, &[id])),
+			super::phone_swipe::Act::new(tr!("phone.shell.close"), "close", move |app| {
 				close_swiped(app, Target::Pane(id))
 			}),
 		]);
@@ -1443,8 +1446,13 @@ fn card(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 		<button class="dw-tcard tp-press" class:on={row.on} data-tab={row.id.to_string()}
 			aria-current={if row.on { "true" } else { "false" }}
 			aria-label={match &tab.mark {
-				Some(m) => format!("{}, {sub}, {}", row.title, m.words),
-				None => format!("{}, {sub}", row.title),
+				Some(m) => tr!(
+					"phone.shell.tab_description_with_status",
+					title = &row.title,
+					sub = sub,
+					status = &m.words,
+				),
+				None => tr!("phone.shell.tab_description", title = &row.title, sub = sub),
 			}}
 			on:click={move |app: &mut Tern, _| show_tab(app, index)}>
 			<span ref=shot class="dw-shot" class:blank={!tab.shot}><span ref=big class="dw-big"/></span>
@@ -1463,7 +1471,7 @@ fn card(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 		ui!(ui, c.shot => <span class="dw-mark" data-tone={m.tone}>{m.words.clone()}</span>);
 	}
 	if row.panes > 1 {
-		ui!(ui, c.shot => <span class="dw-np" title={format!("{} panes", row.panes)}>{row.panes.to_string()}</span>);
+		ui!(ui, c.shot => <span class="dw-np" title={tr!("phone.shell.pane_count", count = row.panes)}>{row.panes.to_string()}</span>);
 	}
 	deck::mount(ui, c.dk, &row.deck, None);
 	if !tab.shot {

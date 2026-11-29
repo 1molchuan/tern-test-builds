@@ -23,7 +23,7 @@ pub(super) fn elsewhere(app: &mut Tern, file: &FileRef) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Info,
-		"The file is on another host",
+		&stencil_i18n::tr!("files_carly.file_actions.the_file_is_on_another_host"),
 		&file.path.to_string_lossy(),
 	);
 }
@@ -87,8 +87,8 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Info,
-				"A note has no file",
-				"Save As… to make it one  ⌥⇧⌘S",
+				&stencil_i18n::tr!("files_carly.file_actions.a_note_has_no_file"),
+				&stencil_i18n::tr!("files_carly.file_actions.save_as_to_make_it_one_s"),
 			);
 		},
 		FileAction::Reveal if local => app.system.reveal_path(&file.path),
@@ -221,7 +221,7 @@ pub fn has_changes(app: &Tern, id: u64) -> bool {
 /// Puts `text` on the clipboard with the copy feedback.
 pub(super) fn copy_text(app: &mut Tern, text: &str) {
 	app.ui.copy(text.to_owned());
-	stencil_kit::toast(&mut app.ui, "Copied", text);
+	stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("files_carly.file_actions.copied"), text);
 }
 
 /// Turns soft wrap on or off for block `id`'s kind (code or prose) and

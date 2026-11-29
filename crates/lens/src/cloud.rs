@@ -94,47 +94,47 @@ const SERVICE_TONES: [&str; 6] = ["accent", "info", "num", "path", "mark", "em"]
 
 /// Containers, Kubernetes, Helm, Terraform and cloud CLIs.
 pub const FAMILY: Family = Family {
-	title: "Containers and cloud",
+	title_key: "families.containers_and_cloud",
 	lenses: &[
 		Builtin {
 			id:       "docker.table",
-			name:     "Containers and images",
-			commands: "docker ps, docker images, docker compose ps",
+			name_key:     "builtins.docker_table_name",
+			commands_key: "builtins.docker_table_commands",
 		},
 		Builtin {
 			id:       "docker.build",
-			name:     "Container builds",
-			commands: "docker build, docker pull, docker push, docker compose up",
+			name_key:     "builtins.docker_build_name",
+			commands_key: "builtins.docker_build_commands",
 		},
 		Builtin {
 			id:       "docker.logs",
-			name:     "Container logs",
-			commands: "docker logs, kubectl logs",
+			name_key:     "builtins.docker_logs_name",
+			commands_key: "builtins.docker_logs_commands",
 		},
 		Builtin {
 			id:       "k8s.get",
-			name:     "Kubernetes resources",
-			commands: "kubectl get, kubectl top",
+			name_key:     "builtins.k8s_get_name",
+			commands_key: "builtins.k8s_get_commands",
 		},
 		Builtin {
 			id:       "k8s.describe",
-			name:     "Kubernetes details",
-			commands: "kubectl describe, kubectl get -o yaml",
+			name_key:     "builtins.k8s_describe_name",
+			commands_key: "builtins.k8s_describe_commands",
 		},
 		Builtin {
 			id:       "k8s.helm",
-			name:     "Helm releases",
-			commands: "helm list, helm status",
+			name_key:     "builtins.k8s_helm_name",
+			commands_key: "builtins.k8s_helm_commands",
 		},
 		Builtin {
 			id:       "tf.plan",
-			name:     "Terraform plans",
-			commands: "terraform plan, terraform apply, terraform destroy",
+			name_key:     "builtins.tf_plan_name",
+			commands_key: "builtins.tf_plan_commands",
 		},
 		Builtin {
 			id:       "cloud.json",
-			name:     "Cloud CLIs",
-			commands: "aws, gcloud --format json, az",
+			name_key:     "builtins.cloud_json_name",
+			commands_key: "builtins.cloud_json_commands",
 		},
 	],
 	open,
@@ -330,7 +330,7 @@ fn with_overflow(node: Node, total: usize) -> Node {
 
 /// A collapsed section holding the raw JSON tree, beside a table read from it.
 fn tree_toggle(tree: Node) -> Node {
-	build::section(vec![span("JSON", "muted")], vec![tree]).collapsed(true)
+	build::section(vec![span(stencil_i18n::tr!("cloud.json"), "muted")], vec![tree]).collapsed(true)
 }
 
 /// A number with an optional unit suffix (`250m`, `2011Mi`, `12.58MB`,
@@ -634,7 +634,7 @@ fn tables(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node
 		.filter_map(|g| {
 			let c = parse::columns(g)?;
 			let node = table_node(&c)?;
-			Some((resource_kind(&c).unwrap_or_else(|| "Resources".into()), c.rows.len(), node))
+			Some((resource_kind(&c).unwrap_or_else(|| stencil_i18n::tr!("cloud.resources").into_owned()), c.rows.len(), node))
 		})
 		.collect();
 	match parts.len() {
@@ -900,10 +900,10 @@ fn k8s_json(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<No
 		return Some(tree);
 	};
 	let cols = vec![
-		Col { priority: 10, grow: 1.0, ..Col::new("name", "Name") },
-		Col::new("kind", "Kind"),
-		Col::new("namespace", "Namespace"),
-		Col { priority: 8, ..Col::new("status", "Status") },
+		Col { priority: 10, grow: 1.0, ..Col::new("name", stencil_i18n::tr!("cloud.name")) },
+		Col::new("kind", stencil_i18n::tr!("cloud.kind")),
+		Col::new("namespace", stencil_i18n::tr!("cloud.namespace")),
+		Col { priority: 8, ..Col::new("status", stencil_i18n::tr!("cloud.status")) },
 	];
 	let rows: Vec<Vec<Vec<Span>>> = items
 		.iter()
@@ -963,7 +963,7 @@ fn helm_status(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option
 	if let Some(at) = notes_at {
 		let notes = texts[at + 1..].join("\n");
 		if !notes.trim().is_empty() {
-			out.push(build::section(vec![span("Notes", "strong")], vec![build::md(notes.trim_end())]));
+			out.push(build::section(vec![span(stencil_i18n::tr!("cloud.notes"), "strong")], vec![build::md(notes.trim_end())]));
 		}
 	}
 	Some(build::col(out))
@@ -996,12 +996,12 @@ impl Level {
 	}
 
 	/// Badge text and span tone.
-	const fn badge(self) -> (&'static str, &'static str) {
+	fn badge(self) -> (std::borrow::Cow<'static, str>, &'static str) {
 		match self {
-			Self::Error => ("ERROR", "error"),
-			Self::Warn => ("WARN", "warning"),
-			Self::Info => ("INFO", "info"),
-			Self::Debug => ("DEBUG", "muted"),
+			Self::Error => (stencil_i18n::tr!("levels.error"), "error"),
+			Self::Warn => (stencil_i18n::tr!("levels.warn"), "warning"),
+			Self::Info => (stencil_i18n::tr!("levels.info"), "info"),
+			Self::Debug => (stencil_i18n::tr!("levels.debug"), "muted"),
 		}
 	}
 }
@@ -1192,13 +1192,13 @@ fn log_table_with(entries: &[Entry], extra: &[Entry]) -> Option<Node> {
 	}
 	let mut cols = Vec::new();
 	if has_time {
-		cols.push(Col::new("time", "Time"));
+		cols.push(Col::new("time", stencil_i18n::tr!("cloud.time")));
 	}
 	if has_service {
-		cols.push(Col { priority: 6, ..Col::new("service", "Service") });
+		cols.push(Col { priority: 6, ..Col::new("service", stencil_i18n::tr!("cloud.service")) });
 	}
-	cols.push(Col { priority: 8, ..Col::new("level", "Level") });
-	cols.push(Col { priority: 10, grow: 1.0, ..Col::new("message", "Message") });
+	cols.push(Col { priority: 8, ..Col::new("level", stencil_i18n::tr!("cloud.level")) });
+	cols.push(Col { priority: 10, grow: 1.0, ..Col::new("message", stencil_i18n::tr!("cloud.message")) });
 	let skip = total.saturating_sub(MAX_ROWS);
 	let rows: Vec<Vec<Vec<Span>>> = all()
 		.skip(skip)
@@ -1310,10 +1310,10 @@ impl Step {
 	const fn tone(&self, status: Option<i32>) -> (&'static str, Option<&'static str>) {
 		match self.state {
 			State::Done => ("success", None),
-			State::Cached => ("muted", Some("cached")),
-			State::Canceled => ("muted", Some("canceled")),
-			State::Failed => ("error", Some("error")),
-			State::Running if status.is_some() => ("muted", Some("unfinished")),
+			State::Cached => ("muted", Some("cloud.cached_step")),
+			State::Canceled => ("muted", Some("cloud.canceled_step")),
+			State::Failed => ("error", Some("cloud.error_step")),
+			State::Running if status.is_some() => ("muted", Some("cloud.unfinished_step")),
 			State::Running => ("pending", None),
 		}
 	}
@@ -1324,7 +1324,7 @@ impl Step {
 		let internal = !self.stage && self.label.starts_with('[');
 		let mut detail = Vec::new();
 		if let Some(w) = word {
-			detail.push(span(w, &style(tone, "strong")));
+			detail.push(span(stencil_i18n::tr!(w), &style(tone, "strong")));
 		}
 		if let Some(d) = &self.detail {
 			if !detail.is_empty() {
@@ -1656,23 +1656,23 @@ fn build_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 			}
 			b.error(s);
 		} else if let Some(x) = s.strip_prefix("Successfully built ") {
-			b.summary.push(("Built".into(), x.into()));
+			b.summary.push((stencil_i18n::tr!("cloud.built").into_owned(), x.into()));
 		} else if let Some(x) = s.strip_prefix("Successfully tagged ") {
-			b.summary.push(("Tagged".into(), x.into()));
+			b.summary.push((stencil_i18n::tr!("cloud.tagged").into_owned(), x.into()));
 		} else if let Some((id, st)) = layer_line(s) {
 			b.layer(id, st);
 		} else if let Some(x) = s.strip_prefix("Digest: ") {
-			b.summary.push(("Digest".into(), x.into()));
+			b.summary.push((stencil_i18n::tr!("cloud.digest").into_owned(), x.into()));
 		} else if let Some(x) = s.strip_prefix("Status: ") {
-			b.summary.push(("Status".into(), x.into()));
+			b.summary.push((stencil_i18n::tr!("cloud.status").into_owned(), x.into()));
 		} else if let Some((tag, from)) = s.split_once(": Pulling from ") {
-			b.summary.push(("From".into(), format!("{from}:{tag}")));
+			b.summary.push((stencil_i18n::tr!("cloud.from").into_owned(), format!("{from}:{tag}")));
 		} else if let Some(repo) = s.strip_prefix("The push refers to repository ") {
 			b.summary
-				.push(("Repository".into(), repo.trim_matches(['[', ']']).into()));
+				.push((stencil_i18n::tr!("cloud.repository").into_owned(), repo.trim_matches(['[', ']']).into()));
 		} else if let Some((_, rest)) = s.split_once(": digest: ") {
 			b.summary
-				.push(("Digest".into(), rest.split_whitespace().next().unwrap_or(rest).into()));
+				.push((stencil_i18n::tr!("cloud.digest").into_owned(), rest.split_whitespace().next().unwrap_or(rest).into()));
 		} else if let Some(rest) = s.strip_prefix("[+] ") {
 			b.counter = rest
 				.split(|c: char| c.is_whitespace() || c == '(' || c == ')')
@@ -1692,12 +1692,12 @@ fn build_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 				service: Some(service.to_string()),
 				time:    None,
 				level:   Some(if failed { Level::Error } else { Level::Info }),
-				message: format!("exited with code {code}"),
+				message: stencil_i18n::tr!("cloud.exit_code", code = code),
 			});
 		} else if compose && service_prefix(t).is_some() {
 			b.logs.push(entry(t, true));
 		} else if image_ref(s) {
-			b.summary.push(("Image".into(), s.into()));
+			b.summary.push((stencil_i18n::tr!("cloud.image").into_owned(), s.into()));
 		} else if let Some(step) = b.steps.last_mut().filter(|s| s.state == State::Running) {
 			step.detail = Some(s.to_string());
 		}
@@ -1719,7 +1719,7 @@ fn build_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 	if let Some((done, n)) = progress {
 		out.push(build::progress(Some(done as f64 / n as f64), vec![
 			span(format!("{done}/{n}"), "num"),
-			span(" steps", "muted"),
+			span(stencil_i18n::tr!("cloud.steps"), "muted"),
 		]));
 	}
 	if !b.steps.is_empty() {
@@ -1767,7 +1767,7 @@ fn build_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 		));
 	}
 	if let Some(table) = log_table(&b.logs) {
-		out.push(build::section(vec![span("Logs", "strong")], vec![table]));
+		out.push(build::section(vec![span(stencil_i18n::tr!("cloud.logs"), "strong")], vec![table]));
 	}
 	(!out.is_empty()).then(|| build::col(out))
 }
@@ -1857,11 +1857,11 @@ fn attr_spans(line: &str) -> Vec<Span> {
 			spans.push(span(part, &line_style));
 		}
 		if parts.peek().is_some() {
-			spans.push(span("(known after apply)", "muted em mono"));
+			spans.push(span(stencil_i18n::tr!("cloud.known_after_apply"), "muted em mono"));
 		}
 	}
 	if forces {
-		spans.push(span(" # forces replacement", "error mono"));
+		spans.push(span(stencil_i18n::tr!("cloud.forces_replacement"), "error mono"));
 	}
 	spans
 }
@@ -1890,7 +1890,7 @@ fn attr_nodes(body: &[&str]) -> Vec<Node> {
 
 /// `Plan: 2 to add, …` / `Resources: 1 added, …` as toned count badges after
 /// `head`.
-fn counts(head: &str, rest: &str) -> Node {
+fn counts(head: impl Into<String>, rest: &str) -> Node {
 	let mut kids = vec![build::text(vec![span(head, "strong")])];
 	for part in rest.trim_end_matches('.').split(", ") {
 		let n = part
@@ -2055,10 +2055,10 @@ fn plan(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 				i += 1;
 			}
 		} else if let Some(rest) = s.strip_prefix("Plan: ") {
-			summary = Some(counts("Plan", rest));
+			summary = Some(counts(stencil_i18n::tr!("cloud.plan"), rest));
 		} else if let Some(rest) = s.strip_prefix("No changes.") {
 			summary = Some(build::row(vec![
-				build::badge("No changes", "success"),
+				build::badge(stencil_i18n::tr!("cloud.no_changes"), "success"),
 				build::text(vec![span(rest.trim(), "muted")]),
 			]));
 		} else if let Some((head, rest)) = s.split_once(" Resources: ") {
@@ -2096,7 +2096,7 @@ fn plan(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 		out.push(build::overflow(changes.len() - MAX_ROWS));
 	}
 	if !outputs.is_empty() {
-		out.push(build::section(vec![span("Changes to Outputs", "strong")], attr_nodes(&outputs)));
+		out.push(build::section(vec![span(stencil_i18n::tr!("cloud.changes_to_outputs"), "strong")], attr_nodes(&outputs)));
 	}
 	if !ops.is_empty() {
 		let items = ops
@@ -2159,7 +2159,7 @@ fn scalar_spans(key: &str, v: Option<&Value>) -> Vec<Span> {
 		Some(Value::String(s)) => vec![span(s.as_str(), "")],
 		Some(Value::Number(n)) => vec![span(n.to_string(), "num")],
 		Some(Value::Bool(b)) => vec![span(b.to_string(), "accent")],
-		Some(Value::Null) => vec![span("null", "muted")],
+		Some(Value::Null) => vec![span(stencil_i18n::tr!("cloud.null"), "muted")],
 		_ => Vec::new(),
 	}
 }

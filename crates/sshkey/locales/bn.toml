@@ -1,0 +1,10 @@
+[error]
+malformed = "বিকৃত SSH ডেটা"
+unsupported = "{algorithm} কী সমর্থিত নয়"
+encrypted = "এনক্রিপ্ট করা"
+security-key = "একটি সিকিউরিটি কী ssh-agent-এর মাধ্যমে সাইন করে"
+mismatch = "প্রাইভেট কীটি তার পাবলিক কী-এর সাথে মেলে না"
+bad-signature = "স্বাক্ষর যাচাই হয় না"
+not-attested = "সিকিউরিটি কীটি স্পর্শ করা হয়নি, অথবা ব্যবহারকারীকে যাচাই করেনি"
+sign = "সাইন করা যাচ্ছে না: {why}"
+rsa-bits = "{bits}-বিট RSA"

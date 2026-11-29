@@ -36,6 +36,7 @@ pub mod commands;
 pub mod control;
 pub mod dump;
 mod help;
+mod i18n;
 mod live;
 mod record;
 pub mod scenario;

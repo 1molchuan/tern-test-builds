@@ -1,0 +1,24 @@
+[fs]
+junction_absolute = "el destino del punto de unión es una ruta absoluta"
+junction_long = "la ruta de destino del punto de unión es demasiado larga"
+link_not_followed = "no se siguió el enlace"
+
+[process]
+not_found = "el proceso no existe"
+permission = "operación no permitida"
+pid_range = "PID fuera de rango"
+windows_signal = "Windows no admite esta señal"
+
+[trash]
+android_unsupported = "Android no tiene papelera"
+canceled = "{path}: operación cancelada"
+cannot_trash = "no se puede mover {path} a la papelera"
+foreign_directory = "{path} no es la carpeta de la papelera de este usuario"
+name_exhausted = "no hay nombres disponibles en {path}"
+no_trash = "no hay papelera para {path}"
+not_file_path = "no es una ruta de archivo: {path}"
+not_run = "sin ejecutar"
+nul = "la ruta contiene un byte NUL"
+occupied = "{path} ya existe"
+permanent = "se eliminó permanentemente: no cabía en la papelera de reciclaje y no se puede restaurar"
+unknown_location = "{path}: la papelera no indicó dónde se guardó"

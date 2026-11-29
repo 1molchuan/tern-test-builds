@@ -16,6 +16,7 @@ stencil-cfg.workspace = true
 # the examples render recordings with it headlessly.
 [dependencies]
 stencil-effects.workspace = true
+stencil-i18n.workspace = true
 stencil-kit.workspace = true
 stencil-markdown-view.workspace = true
 stencil-math.workspace = true

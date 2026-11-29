@@ -89,7 +89,7 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 			let state = &runs;
 			state.check(Cap::Process)?;
 			let (opts, cb) = super::opts_and_callback(opts, cb).ok_or_else(|| {
-				mlua::Error::runtime("tern.process.run(argv, opts?, cb): bad arguments")
+				mlua::Error::runtime(stencil_i18n::tr!("process.run_arguments"))
 			})?;
 			let value = if cb.is_none() {
 				Some(super::awaitable::hold(lua, state, "process")?)
@@ -113,7 +113,7 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 		lua.create_function(move |lua, (argv, opts): (Vec<String>, Option<Table>)| {
 			let state = &spawns;
 			if state.profile == Profile::Carly {
-				return Err(mlua::Error::runtime("tern.process.spawn is not available to Carly"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("process.carly_spawn")));
 			}
 			state.check(Cap::Process)?;
 			spawn(lua, state, &argv, opts.as_ref())
@@ -136,7 +136,7 @@ pub(super) fn table(lua: &Lua, exit: &Exit) -> mlua::Result<Table> {
 /// Why `tern.process` raises on iOS.
 #[cfg(not(hosts))]
 fn unavailable() -> mlua::Error {
-	mlua::Error::runtime("tern.process is not available on iOS")
+	mlua::Error::runtime(stencil_i18n::tr!("process.unavailable"))
 }
 
 #[cfg(not(hosts))]
@@ -177,7 +177,7 @@ fn command(
 
 	let (program, args) = argv
 		.split_first()
-		.ok_or_else(|| mlua::Error::runtime(format!("{call}: argv is empty")))?;
+		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("process.empty_argv", call = call)))?;
 	let (cwd, vars) = match opts {
 		Some(opts) => (opts.get::<Option<String>>("cwd")?, opts.get::<Option<Table>>("env")?),
 		None => (None, None),
@@ -238,8 +238,10 @@ fn start(cmd: std::process::Command, call: &str) -> mlua::Result<tokio::process:
 	let mut cmd = tokio::process::Command::from(cmd);
 	let _runtime = stencil_io::io(Qos::User).enter();
 	cmd.spawn().map_err(|e| {
-		let program = cmd.as_std().get_program().display();
-		mlua::Error::runtime(format!("{call} {program}: {e}"))
+		let program = cmd.as_std().get_program().to_string_lossy();
+		mlua::Error::runtime(stencil_i18n::tr!(
+			"process.io", call = call, program = program, error = e.to_string()
+		))
 	})
 }
 
@@ -396,7 +398,7 @@ impl UserData for Child {
 
 	fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
 		methods.add_method("write", |_, child, data: mlua::LuaString| {
-			let closed = || mlua::Error::runtime("tern.process.spawn: the child's stdin is closed");
+			let closed = || mlua::Error::runtime(stencil_i18n::tr!("process.stdin_closed"));
 			let state = child.state.upgrade().ok_or_else(closed)?;
 			let spawned = state.spawned.borrow();
 			let stdin = spawned
@@ -423,9 +425,8 @@ impl UserData for Child {
 				Some("interrupt") => Signal::Interrupt,
 				Some("kill") => Signal::Kill,
 				Some(other) => {
-					return Err(mlua::Error::runtime(format!(
-						"tern.process.spawn: kill takes \"terminate\", \"interrupt\" or \"kill\", not \
-						 {other:?}"
+					return Err(mlua::Error::runtime(stencil_i18n::tr!(
+						"process.kill_signal", signal = format!("{other:?}")
 					)));
 				},
 			};
@@ -676,8 +677,8 @@ fn spawn(
 			None | Some("lines") => Split::Lines,
 			Some("chunks") => Split::Chunks,
 			Some(other) => {
-				return Err(mlua::Error::runtime(format!(
-					"{CALL}: split must be \"lines\" or \"chunks\", not {other:?}"
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"process.split", call = CALL, mode = format!("{other:?}")
 				)));
 			},
 		};

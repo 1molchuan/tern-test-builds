@@ -83,7 +83,7 @@ const FRAME_SETTLE_MS: f64 = 250.0;
 /// Hidden until [`Doc::attached`] places it.
 pub fn options() -> WindowOptions {
 	WindowOptions {
-		title: "Clawdi".to_owned(),
+		title: stencil_i18n::tr!("pet.title").into_owned(),
 		size: place::window_size(crate::features::settings::Settings::default().pet_size).as_size(),
 		min_size: stencil_platform::Size::new(1.0, 1.0),
 		background: Rgba::TRANSPARENT,
@@ -705,6 +705,18 @@ impl Doc for Pet {
 		self.frame_tick();
 		self.render();
 		self.schedule_next_frame()
+	}
+
+	fn locale_changed(&mut self) {
+		self.ui.sync_locale();
+		self.system.set_title(&stencil_i18n::tr!("pet.title"));
+		// Native context menus are ephemeral; the next open builds fresh rows.
+		self.menus.close_popup();
+		if let Some(speech) = &self.motion.reaction_speech {
+			self.state.speech = Some(speech.text());
+		}
+		self.chrome.refresh_labels();
+		self.render();
 	}
 
 	fn refresh(&mut self) {

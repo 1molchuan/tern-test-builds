@@ -43,6 +43,7 @@
 //! `span.sf-deco.sf-effort[data-role=omp.composer.model.effort]` leading the
 //! model chip; `--sf-caption-end` on the caption.
 
+use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
 	Atom, EventKind, HasUi, NodeId, Tag, Ui,
@@ -419,7 +420,7 @@ fn glyph<A: HasUi>(cx: &mut Cx<'_, A>) -> NodeId {
 	cx.ui.add_class(el, "sf-deco");
 	cx.ui.add_class(el, "sf-effort");
 	cx.ui.set_attr(el, "data-role", "omp.composer.model.effort");
-	cx.ui.set_attr(el, "aria-label", "Thinking effort");
+	cx.ui.set_attr(el, "aria-label", tr!("bar.thinking_effort"));
 	cx.on(el, EventKind::Click, |st, ui, ev| {
 		let Some(id) = st.composer.bar.merged.as_ref().map(|m| m.effort.clone()) else {
 			return;

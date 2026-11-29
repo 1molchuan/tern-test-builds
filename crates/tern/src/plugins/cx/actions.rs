@@ -27,7 +27,10 @@ impl UserData for ActionsCx<'_> {
 			let row = list(&mut app, None)
 				.into_iter()
 				.find(|row| row["id"] == id)
-				.ok_or_else(|| mlua::Error::runtime(format!("Unknown action `{id}`.")))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_cx_actions.unknown_action",
+					id = stencil_i18n::Arg::display(&id),
+				)))?;
 			from_json(lua, &row)
 		});
 		methods.add_method("keys", |lua, _, ()| from_json(lua, &keys()));

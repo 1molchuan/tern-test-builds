@@ -1,0 +1,4 @@
+[columns]
+doing = "进行中"
+done = "已完成"
+todo = "待办"

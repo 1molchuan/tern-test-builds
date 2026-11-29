@@ -1,0 +1,182 @@
+[action]
+cancel = "Zrušit"
+close = "Zavřít"
+
+[avatar]
+account = "Účet"
+
+[breadcrumbs]
+label = "Drobečková navigace"
+options_for = "Možnosti položky {item}"
+overflow = "Další položky navigační cesty"
+
+[browser]
+address = "Adresa"
+address_prompt = "Vyhledat nebo zadat adresu"
+blank_help = "Do pole nahoře zadejte adresu nebo hledaný výraz"
+loading = "Načítání…"
+loads_from = "Načítá se z: {via}"
+new_page = "Nová stránka"
+open_default = "Otevřít ve výchozím prohlížeči"
+open_external = "Otevřít ve výchozím prohlížeči"
+predictions = "Návrhy vyhledávání"
+reload = "Načíst znovu"
+reloading = "{error} Načítá se znovu…"
+security_key = "Tato stránka požaduje bezpečnostní nebo přístupový klíč. Tady ho nelze použít."
+stop = "Zastavit"
+toolbar = "Prohlížeč"
+website_data = "Data webu: {label}"
+
+[caret]
+bar = "Příčka"
+blaze = "Plamen"
+block = "Blok"
+boom = "Výbuch"
+box_boom = "Výbuch z rámečku"
+box_ripple = "Vlnění rámečku"
+comet = "Kometa"
+echo = "Ozvěna"
+off = "Vypnuto"
+ripple = "Vlnění"
+soft = "Jemný"
+sparks = "Jiskry"
+underline = "Podtržení"
+warp = "Deformace"
+
+[cell]
+expected = "px (2, -1) nebo procenta (\"20%\")"
+invalid = "Očekává se celé číslo v px (2, -1) nebo hodnota v procentech (20%)"
+
+[color]
+colors = "Barvy"
+custom = "Vlastní barva"
+custom_help = "Vlastní barva  {horizontal} odstín · {vertical} světlost"
+hex = "Barva v hexadecimálním zápisu"
+none = "Žádné"
+picker = "Barva"
+recent = "Nedávné"
+recent_colors = "Nedávné barvy"
+swatches = "Vzorník barev"
+
+[completion]
+more = "Ještě {count} · psaním zúžíte výběr"
+
+[drag]
+canceled = "Přetažení zrušeno"
+complete = "Přetažení dokončeno"
+
+[field]
+clear = "Vymazat"
+decrease = "Snížit"
+filter = "Filtrovat"
+increase = "Zvýšit"
+
+[form]
+required = "Povinné"
+
+[grid]
+cell_value = "Hodnota buňky"
+select_all = "Vybrat vše"
+
+[json_tree]
+array = "Pole({count})"
+copy_path = "Zkopírovat cestu"
+copy_value = "Zkopírovat hodnotu"
+show_more = "Zobrazit ještě {count} (zbývá {left})"
+
+[key]
+command = "Příkaz"
+control = "Ovládání"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Zpět"
+forward = "Vpřed"
+
+[pager]
+first = "První stránka"
+last = "Poslední stránka"
+next = "Další stránka"
+numbered = "{label} {number}"
+page = "Stránka"
+previous = "Předchozí stránka"
+range = "{first, number} – {last, number} z {total, number}"
+
+[palette]
+name = "Paleta příkazů"
+
+[prefs]
+add_shortcut = "Přidat klávesovou zkratku"
+add_shortcut_for = "Přidat klávesovou zkratku pro „{label}“"
+back_to = "Zpět na „{title}“"
+changed = "Odlišné od výchozího nastavení"
+changed_count = "Počet položek změněných oproti výchozímu nastavení: {count}"
+changed_default = "Změněno (výchozí hodnota: {default})"
+close = "Zavřít „{title}“"
+decrease = "Snížit hodnotu „{label}“"
+disabled_page = "{title} · {reason}"
+done = "Hotovo"
+eyebrow = "{index} · {title}"
+hidden = "Skryté"
+increase = "Zvýšit hodnotu „{label}“"
+label_value = "{label}: {value}"
+open_section = "Otevřít „{page}“ v části „{section}“"
+pages = "Stránky"
+remove_shortcut = "Odebrat zkratku {name}"
+remove_shortcut_from = "Odebrat zkratku {name} z položky „{label}“"
+reorder = "Přetažením změnit pořadí"
+reset = "Obnovit"
+reset_default = "Obnovit výchozí hodnotu"
+search = "Hledat v nastavení"
+search_count = "Hledat · {count} {count, plural, one {položka nastavení} few {položky nastavení} other {položek nastavení}}"
+search_hint = "Zkuste kratší slovo nebo název stránky."
+search_matches = "Nastavení odpovídající výrazu „{query}“"
+search_none = "Výrazu „{query}“ neodpovídá žádná položka nastavení"
+shortcut_prompt = "Stiskněte klávesy zkratky"
+shortcuts_changed = "Odlišné od výchozích zkratek"
+shortcuts_restore = "Obnovit výchozí klávesové zkratky"
+shortcuts_restore_for = "Obnovit výchozí klávesové zkratky pro „{label}“"
+suggestions = "Návrhy"
+suggestions_for = "Návrhy pro „{label}“"
+type_value = "Zadejte hodnotu pro „{label}“"
+
+[search]
+label = "Hledat"
+no_matches = "Žádné shody"
+prompt = "Hledat…"
+
+[select]
+no_options = "Žádné možnosti"
+prompt = "Vybrat…"
+show_suggestions = "Zobrazit návrhy"
+
+[slider]
+labeled_maximum = "{label}, maximum"
+labeled_minimum = "{label}, minimum"
+maximum = "Maximum"
+milliseconds = "{value} ms"
+minimum = "Minimum"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  Dvojklikem obnovíte výchozí nastavení"
+resize = "Změnit velikost"
+
+[status]
+done = "Hotovo"
+idle = "Nečinné"
+live = "Živě"
+status = "Stav"
+
+[tabs]
+close = "Zavřít kartu {tab}"
+
+[tree]
+collapse = "Sbalit"
+expand = "Rozbalit"

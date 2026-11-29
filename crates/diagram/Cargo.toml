@@ -19,6 +19,7 @@ resvg.workspace = true
 serde_json.workspace = true
 skrifa.workspace = true
 stencil-color.workspace = true
+stencil-i18n.workspace = true
 stencil-math.workspace = true
 # Font matching and fallback for characters the page fonts lack, as for the
 # UI's text.

@@ -19,6 +19,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
+use stencil_i18n::tr;
 use stencil_thread::{Builder, Qos};
 
 use crate::{
@@ -483,11 +484,11 @@ fn align(
 ) -> Result<Option<DiffDoc>, GitError> {
 	let (old_label, newest) = match &req.scope {
 		Scope::Commit(id) => match diff::first_parent(repo, id)? {
-			None => (String::from("empty"), id),
+			None => (tr!("diff.empty").into_owned(), id),
 			Some(parent) => (short(&parent).to_owned(), id),
 		},
 		Scope::Range { oldest, newest } => match diff::first_parent(repo, oldest)? {
-			None => (String::from("empty"), newest),
+			None => (tr!("diff.empty").into_owned(), newest),
 			Some(_) => (format!("{}^", short(oldest)), newest),
 		},
 		Scope::Compare { base, tip } => (short(base).to_owned(), tip),

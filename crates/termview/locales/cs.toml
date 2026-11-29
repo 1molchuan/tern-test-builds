@@ -1,0 +1,30 @@
+[grid]
+label = "Terminál"
+input = "Vstup terminálu"
+copied = "Zkopírováno"
+back_to_live = "Zpět na živé zobrazení"
+latest = "Nejnovější"
+lines_below = "{count, plural, one {{count} řádek níže} few {{count} řádky níže} other {{count} řádků níže}}"
+turn = "tah {count}"
+turn_of = "tah {turn} z {total}"
+
+[prompt]
+toolbar = "Výzvy"
+previous = "Předchozí výzva"
+next = "Další výzva"
+live = "Živě"
+new_lines = "Nové řádky: {count}"
+failed = "Příkaz selhal"
+failed_actions = "Příkaz selhal: další akce"
+fold = "{count, plural, one {{digits} řádek · Sbalit} few {{digits} řádky · Sbalit} other {{digits} řádků · Sbalit}}"
+unfold = "{count, plural, one {{digits} sbalený řádek · Rozbalit} few {{digits} sbalené řádky · Rozbalit} other {{digits} sbalených řádků · Rozbalit}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds},{tenths}s"
+minutes_seconds = "{minutes}min {seconds}s"
+
+[link]
+open_command = "{url}  Otevřít kliknutím s ⌘"
+open_control = "{url}  Otevřít kliknutím s Ctrl"

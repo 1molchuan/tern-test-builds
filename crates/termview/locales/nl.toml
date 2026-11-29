@@ -1,0 +1,30 @@
+[grid]
+label = "Terminal"
+input = "Terminalinvoer"
+copied = "Gekopieerd"
+back_to_live = "Terug naar de liveweergave"
+latest = "Meest recente"
+lines_below = "{count, plural, one {{count} regel hieronder} other {{count} regels hieronder}}"
+turn = "beurt {count}"
+turn_of = "beurt {turn} van {total}"
+
+[prompt]
+toolbar = "Prompts"
+previous = "Vorige prompt"
+next = "Volgende prompt"
+live = "Live"
+new_lines = "{count} nieuw"
+failed = "Opdracht mislukt"
+failed_actions = "Opdracht mislukt: meer acties"
+fold = "{count, plural, other {{digits} regels · Invouwen}}"
+unfold = "{count, plural, other {{digits} regels ingevouwen · Uitvouwen}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds},{tenths}s"
+minutes_seconds = "{minutes}m {seconds}s"
+
+[link]
+open_command = "{url}  ⌘-klik om te openen"
+open_control = "{url}  Ctrl-klik om te openen"

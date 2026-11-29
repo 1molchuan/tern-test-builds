@@ -1,0 +1,62 @@
+[bundle]
+executable = "{path} ei viita käivitatavale failile"
+helper = "{helper} vajab käivitatavat faili: --helper PATH"
+icon = "dokumendi ikoon {path}: {error}"
+not_a_bundle = "{path} on olemas, kuid pole rakendusepakett"
+not_a_file = "pole fail"
+write = "{path}: {error}"
+
+[cli]
+associate_arguments = "{verb} ei võta argumente"
+associate_done = "{app}: {done} {name} ({id}) selle kasutaja jaoks:\n{associations}"
+associate_failure = "{verb}: {error}"
+associate_folders = "  kaustad"
+associate_handler = "  {scheme}:// vaikekäsitleja: {answer}"
+associate_nothing = "{app}: käsul {verb} pole midagi teha"
+associate_terminal = "  terminaliemulaator"
+associate_unavailable = "{verb}: kompileeritud ilma funktsioonita `associations`"
+bundle_argument = "bundle: ootamatu argument {other}"
+bundle_error = "bundle: {error}"
+bundle_executable = "bundle: käivitatavat faili ei leitud: {error}"
+bundle_file = "bundle: {file}: {error}"
+bundle_icon = "bundle: rakenduse ikooni saab manustada ainult macOS-i järkudesse; määra .icns-fail suvandiga --icns FILE"
+bundle_macos_only = "bundle: rakendusepakett sisaldab macOS-i käivitatavat faili; määra macOS-i järk suvandiga --exe PATH"
+bundle_written = "{app}: kirjutati {path} ({id} {version})"
+current_handler = "see rakendus"
+failure = "{app}: {error}"
+help_arguments = "help ei võta argumente, kuid sai {arguments}"
+missing_flag_value = "{flag} vajab väärtust"
+other_handler = "muu rakendus (või puudub)"
+registered = "registreeriti"
+unregistered = "eemaldati registrist:"
+usage = "kasutus: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
+usage_failure = "{name}: {msg}\nvt `{name} {topic}`"
+
+[control]
+no_channel = "{line}: sellel aknal pole juhtkanalit"
+no_extension = "ükski laiendus ei käivita selles aknas käsku `{set}`"
+no_other_window = "sellel hostil pole teist akent"
+unknown_extension_command = "{head}: see pole selle laienduse käsk"
+
+[gpu]
+preference = "STENCIL_GPU={value}: oodati väärtust `high-performance`, `low-power` või `cpu`"
+rendering_on = "stencil-window: renderdamiseks kasutatakse GPU-d {gpu}"
+timestamps_unavailable = "stencil-window: GPU ajatemplid pole saadaval; kuvatakse ainult CPU andmed"
+unavailable = "GPU pole saadaval: {error}"
+
+[grammar]
+argument_missing = "{command}: argument puudub"
+arity = "{command}: oodatud argumentide arv: {n}, tegelik: {count}"
+bad_number = "{command}: vigane arv {text}"
+expected_alternatives = "oodati üht järgmistest: {rest} või {last}"
+expected_nothing = "midagi ei oodatud"
+expected_number = "{command}: {what} jaoks oodati arvu, saadi {got}"
+expected_one = "oodati {last}"
+expected_switch = "{command}: oodati on|off, saadi {value}"
+invalid_argument = "{command}<{name}>: {error} (saadi {text})"
+nothing = "mitte midagi"
+unterminated_string = "lõpetamata sõne"
+
+[hung_gpu]
+invalid_list = "`hung` pole loend"
+invalid_name = "pole nimi"

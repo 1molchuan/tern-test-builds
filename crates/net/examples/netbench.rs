@@ -53,11 +53,15 @@ use stencil_net::{
 	testing::{AllowAll, StaticBook},
 };
 
+use stencil_i18n::tr;
+
 use crate::support::{BENCH, mbit, measure, ms, percentile};
 
-/// How to call it.
-const USAGE: &str = "usage:
-  netbench serve [--listen ADDR] [--key-dir DIR]
+#[path = "support/i18n.rs"]
+mod i18n;
+
+/// The command synopsis, quoted literally.
+const USAGE: &str = "  netbench serve [--listen ADDR] [--key-dir DIR]
   netbench connect --to udp:HOST:PORT --id NODE_ID [--samples N] [--bytes N] [--download-bytes N]";
 
 /// What to run.
@@ -91,19 +95,19 @@ enum Error {
 	#[error("{0}")]
 	Usage(String),
 	/// The node key cannot be made or loaded.
-	#[error("cannot make or load the node key")]
+	#[error("{}", tr!("cli.key"))]
 	Key(#[source] io::Error),
 	/// The node cannot bind.
-	#[error("cannot bind the node")]
+	#[error("{}", tr!("cli.bind"))]
 	Bind(#[source] io::Error),
 	/// The bench protocol cannot be claimed.
-	#[error("cannot serve the bench protocol")]
+	#[error("{}", tr!("cli.bench.listen"))]
 	Listen(#[source] ListenError),
 	/// The server cannot be reached.
-	#[error("cannot connect to the server")]
+	#[error("{}", tr!("cli.connect"))]
 	Connect(#[source] NetError),
 	/// A stream cannot be opened.
-	#[error("cannot open a stream")]
+	#[error("{}", tr!("cli.stream"))]
 	Stream(#[source] ConnectionError),
 }
 
@@ -118,7 +122,7 @@ impl<'a> Flags<'a> {
 		while let Some(flag) = args.next() {
 			let value = args
 				.next()
-				.ok_or_else(|| Error::Usage(format!("{flag} needs a value")))?;
+				.ok_or_else(|| Error::Usage(tr!("cli.needs_value", flag = flag)))?;
 			flags.insert(flag.as_str(), value.as_str());
 		}
 		Ok(Self(flags))
@@ -134,8 +138,15 @@ impl<'a> Flags<'a> {
 			.remove(flag)
 			.map(|value| {
 				value
-					.parse()
-					.map_err(|error| Error::Usage(format!("{flag} {value}: {error}")))
+					.parse::<T>()
+					.map_err(|error| {
+						Error::Usage(tr!(
+							"cli.invalid_value",
+							flag = flag,
+							value = value,
+							error = error.to_string(),
+						))
+					})
 			})
 			.transpose()
 	}
@@ -143,7 +154,7 @@ impl<'a> Flags<'a> {
 	/// Fails on a flag nothing took.
 	fn finish(self) -> Result<(), Error> {
 		match self.0.keys().next() {
-			Some(flag) => Err(Error::Usage(format!("unknown flag {flag}"))),
+			Some(flag) => Err(Error::Usage(tr!("cli.unknown_flag", flag = *flag))),
 			None => Ok(()),
 		}
 	}
@@ -153,7 +164,7 @@ impl<'a> Flags<'a> {
 fn parse(args: &[String]) -> Result<Command, Error> {
 	let (command, rest) = args
 		.split_first()
-		.ok_or_else(|| Error::Usage("no command".into()))?;
+		.ok_or_else(|| Error::Usage(tr!("cli.no_command").into_owned()))?;
 	let mut flags = Flags::new(rest)?;
 	let command = match command.as_str() {
 		"serve" => Command::Serve {
@@ -165,34 +176,35 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 		"connect" => {
 			let to = flags
 				.take("--to")?
-				.ok_or_else(|| Error::Usage("connect needs --to".into()))?;
+				.ok_or_else(|| Error::Usage(tr!("cli.required", command = "connect", flag = "--to")))?;
 			let id = flags
 				.take::<String>("--id")?
-				.ok_or_else(|| Error::Usage("connect needs --id".into()))?;
-			let id = NodeId::parse(&id).map_err(|error| Error::Usage(format!("--id: {error}")))?;
+				.ok_or_else(|| Error::Usage(tr!("cli.required", command = "connect", flag = "--id")))?;
+			let id = NodeId::parse(&id).map_err(|error| Error::Usage(tr!("cli.flag_error", flag = "--id", error = error.to_string())))?;
 			let samples = flags.take("--samples")?.unwrap_or(200);
 			if samples == 0 {
-				return Err(Error::Usage("--samples must be at least 1".into()));
+				return Err(Error::Usage(tr!("cli.minimum_one", flag = "--samples")));
 			}
 			let bytes = flags.take("--bytes")?.unwrap_or(1 << 30);
 			let download = flags.take("--download-bytes")?;
 			if download == Some(0) {
-				return Err(Error::Usage("--download-bytes must be at least 1".into()));
+				return Err(Error::Usage(tr!("cli.minimum_one", flag = "--download-bytes")));
 			}
 			Command::Connect { to, id, samples, bytes, download }
 		},
-		other => return Err(Error::Usage(format!("unknown command {other}"))),
+		other => return Err(Error::Usage(tr!("cli.unknown_command", command = other))),
 	};
 	flags.finish()?;
 	Ok(command)
 }
 
 fn main() -> ExitCode {
+	i18n::use_system_locale();
 	let args: Vec<String> = std::env::args().skip(1).collect();
 	let command = match parse(&args) {
 		Ok(command) => command,
 		Err(error) => {
-			eprintln!("netbench: {error}\n{USAGE}");
+			eprintln!("netbench: {error}\n{}\n{USAGE}", tr!("cli.usage"));
 			return ExitCode::from(2);
 		},
 	};
@@ -202,7 +214,7 @@ fn main() -> ExitCode {
 	{
 		Ok(runtime) => runtime,
 		Err(error) => {
-			eprintln!("netbench: cannot start a runtime: {error}");
+			eprintln!("netbench: {}", tr!("cli.runtime", error = error.to_string()));
 			return ExitCode::FAILURE;
 		},
 	};
@@ -220,7 +232,7 @@ fn main() -> ExitCode {
 			eprintln!("netbench: {error}");
 			let mut cause = std::error::Error::source(&error);
 			while let Some(error) = cause {
-				eprintln!("  because: {error}");
+				eprintln!("{}", tr!("cli.cause", error = error.to_string()));
 				cause = error.source();
 			}
 			ExitCode::FAILURE
@@ -243,7 +255,7 @@ async fn serve(listen: SocketAddr, key_dir: Option<PathBuf>) -> Result<ExitCode,
 		.map_err(Error::Listen)?;
 	let bound = net.local_addr().map_err(Error::Bind)?;
 	println!("node {}", net.id());
-	println!("serving {} on udp {bound}; Ctrl-C stops", BENCH.escape_ascii());
+	println!("{}", tr!("cli.bench.serving", protocol = BENCH.escape_ascii().to_string(), bound = bound.to_string()));
 	for way in net.local_ways() {
 		println!("way {way}");
 	}
@@ -329,12 +341,12 @@ async fn connect(
 		},
 		Way::Direct { .. } => SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0)),
 		Way::Relay => {
-			return Err(Error::Usage("--to must be a udp: way".into()));
+			return Err(Error::Usage(tr!("cli.bench.udp_way", flag = "--to", scheme = "udp:")));
 		},
 	};
 	let book: Arc<dyn PeerBook> = Arc::new(StaticBook::new([(id, vec![to.clone()])]));
 
-	println!("{samples} cold connects to {id} over {to}");
+	println!("{}", tr!("cli.cold_connects", samples = samples, node = id.to_string(), way = to.to_string()));
 	let mut cold = Vec::with_capacity(samples);
 	for _ in 0..samples {
 		let net = client(&book, local)?;
@@ -347,18 +359,18 @@ async fn connect(
 
 	let net = client(&book, local)?;
 	let conn = net.connect(id, BENCH).await.map_err(Error::Connect)?;
-	println!("{samples} echoes on one connection");
+	println!("{}", tr!("cli.echoes", samples = samples));
 	let mut echoes = Vec::with_capacity(samples);
 	for _ in 0..samples {
 		echoes.push(support::echo(&conn).await);
 	}
 	let rtt = conn.rtt().unwrap_or_default();
-	println!("{bytes} bytes over one stream");
+	println!("{}", tr!("cli.send_bytes", bytes = bytes));
 	let stream = conn.open_stream().await.map_err(Error::Stream)?;
 	let (sent, took) = support::sink(stream.send, stream.recv, bytes, None).await;
 	let downloaded = match download {
 		Some(bytes) => {
-			println!("{bytes} bytes back from the server over one stream");
+			println!("{}", tr!("cli.receive_bytes", bytes = bytes));
 			let before = conn.path_stats();
 			let stream = conn.open_stream().await.map_err(Error::Stream)?;
 			let downloaded = support::download(stream.send, stream.recv, bytes).await;

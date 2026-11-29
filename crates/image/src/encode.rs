@@ -54,14 +54,14 @@ pub fn encode_bmp(
 	let _span = tracing::debug_span!("encode_bmp", width, height).entered();
 	let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidInput, why.to_owned());
 	let (Ok(w), Ok(h)) = (i32::try_from(width), i32::try_from(height)) else {
-		return Err(invalid("a BMP side is at most 2147483647 px"));
+		return Err(invalid(&stencil_i18n::tr!("error.a_bmp_side_is_at_most_2147483647_px")));
 	};
 	if width == 0 || height == 0 {
-		return Err(invalid("a BMP has at least one pixel"));
+		return Err(invalid(&stencil_i18n::tr!("error.a_bmp_has_at_least_one_pixel")));
 	}
 	let (wu, hu) = (width as usize, height as usize);
 	if wu.checked_mul(hu) != Some(pixels.len()) {
-		return Err(invalid("the pixels do not fill the image"));
+		return Err(invalid(&stencil_i18n::tr!("error.the_pixels_do_not_fill_the_image")));
 	}
 	let alpha = pixels.iter().any(|p| p.0[3] != 255);
 	let (bytes_pp, info): (usize, u32) = if alpha { (4, 108) } else { (3, 40) };
@@ -72,7 +72,7 @@ pub fn encode_bmp(
 		.and_then(|d| u32::try_from(d).ok())
 		.and_then(|d| Some((d, d.checked_add(offset)?)))
 	else {
-		return Err(invalid("a BMP is at most 4 GiB"));
+		return Err(invalid(&stencil_i18n::tr!("error.a_bmp_is_at_most_4_gib")));
 	};
 	let mut head = Vec::with_capacity(offset as usize);
 	head.extend_from_slice(b"BM");
@@ -188,14 +188,14 @@ pub fn encode_jpeg(
 	let _span = tracing::debug_span!("encode_jpeg", width, height, quality).entered();
 	let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidInput, why.to_owned());
 	let (Ok(w16), Ok(h16)) = (u16::try_from(width), u16::try_from(height)) else {
-		return Err(invalid("a JPEG side is at most 65535 px"));
+		return Err(invalid(&stencil_i18n::tr!("error.a_jpeg_side_is_at_most_65535_px")));
 	};
 	if width == 0 || height == 0 {
-		return Err(invalid("a JPEG has at least one pixel"));
+		return Err(invalid(&stencil_i18n::tr!("error.a_jpeg_has_at_least_one_pixel")));
 	}
 	let (w, h) = (width as usize, height as usize);
 	if pixels.len() != w * h {
-		return Err(invalid("the pixels do not fill the image"));
+		return Err(invalid(&stencil_i18n::tr!("error.the_pixels_do_not_fill_the_image")));
 	}
 	let luma_q = scaled_table(&LUMA_Q, quality);
 	let chroma_q = scaled_table(&CHROMA_Q, quality);

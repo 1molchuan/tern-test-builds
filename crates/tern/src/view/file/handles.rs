@@ -230,9 +230,9 @@ pub(super) fn flush_handles(app: &mut Tern) -> bool {
 			Load::Failed(_) => Some(
 				doc.error
 					.as_ref()
-					.map_or_else(|| String::from("The file could not be read"), ToString::to_string),
+					.map_or_else(|| stencil_i18n::tr!("files_carly.file_handles.the_file_could_not_be_read").into_owned(), ToString::to_string),
 			),
-			Load::Ready if doc.text.is_none() => Some(String::from("The file is not text")),
+			Load::Ready if doc.text.is_none() => Some(stencil_i18n::tr!("files_carly.file_handles.the_file_is_not_text").into_owned()),
 			Load::Ready => doc.read_only.clone(),
 		};
 		let text = doc.text.clone();

@@ -100,7 +100,7 @@ pub fn displays() -> Result<Vec<Display>, Failure> {
 	let size = LAST_SIZE.load(Ordering::Relaxed);
 	Ok(vec![Display {
 		id:      PORTAL_DISPLAY.to_owned(),
-		name:    "Screen chosen on the host".to_owned(),
+		name:    stencil_i18n::tr!("portal.display_name").into_owned(),
 		width:   (size >> 32) as u32,
 		height:  size as u32,
 		scale:   1.0,
@@ -148,7 +148,12 @@ pub fn open(display: &Display, env: &SessionEnv, sink: Sink) -> Result<Box<dyn S
 	};
 	let handshake = Builder::new("stencil-screen-portal-start", Qos::User)
 		.spawn(move || handshake.run())
-		.map_err(|e| Failure::new(FailureKind::Other, format!("Cannot start a thread: {e}")))?;
+		.map_err(|e| {
+			Failure::new(
+				FailureKind::Other,
+				stencil_i18n::tr!("capture.thread_start", error = stencil_i18n::Arg::display(&e)),
+			)
+		})?;
 	Ok(Box::new(Wayland {
 		portal,
 		status,
@@ -197,7 +202,7 @@ impl Handshake {
 				drop(started);
 				self
 					.status
-					.fail(Failure::new(FailureKind::DisplayGone, "Screen sharing ended on the host"));
+					.fail(Failure::new(FailureKind::DisplayGone, stencil_i18n::tr!("portal.ended")));
 			},
 			Ok(started) => {
 				if started.clipboard
@@ -233,7 +238,12 @@ impl Handshake {
 		let (tx, rx) = self.chores.clone();
 		let chores =
 			chores::Chores::start(self.portal.connection(), session.path.clone(), clipboard, tx, rx)
-				.map_err(|e| Failure::new(FailureKind::Other, format!("Cannot start a thread: {e}")))?;
+				.map_err(|e| {
+				Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!("capture.thread_start", error = stencil_i18n::Arg::display(&e)),
+				)
+			})?;
 		tracing::debug!(
 			node,
 			devices = ?session.devices,
@@ -314,7 +324,7 @@ impl Status {
 	fn session_closed(&self) {
 		self.closed.store(true, Ordering::SeqCst);
 		if self.live.load(Ordering::SeqCst) {
-			self.fail(Failure::new(FailureKind::DisplayGone, "Screen sharing ended on the host"));
+			self.fail(Failure::new(FailureKind::DisplayGone, stencil_i18n::tr!("portal.ended")));
 		}
 	}
 
@@ -368,12 +378,8 @@ impl Wayland {
 		device: u32,
 		inject: impl FnOnce(&Live) -> Result<(), Failure>,
 	) -> Result<(), Failure> {
-		let view_only = || {
-			Failure::new(
-				FailureKind::InputPermission,
-				"This host's desktop portal offers no remote input: the session is view only",
-			)
-		};
+		let view_only =
+			|| Failure::new(FailureKind::InputPermission, stencil_i18n::tr!("portal.view_only"));
 		if !self.remote {
 			return Err(view_only());
 		}
@@ -385,15 +391,12 @@ impl Wayland {
 			return Err(view_only());
 		};
 		if devices & device == 0 {
-			let what = if device == DEVICE_POINTER {
-				"pointer"
+			let message = if device == DEVICE_POINTER {
+				stencil_i18n::tr!("portal.pointer_denied")
 			} else {
-				"keyboard"
+				stencil_i18n::tr!("portal.keyboard_denied")
 			};
-			return Err(Failure::new(
-				FailureKind::InputPermission,
-				format!("The host did not allow controlling its {what}"),
-			));
+			return Err(Failure::new(FailureKind::InputPermission, message));
 		}
 		inject(live)
 	}
@@ -475,12 +478,8 @@ impl Source for Wayland {
 	}
 
 	fn set_clipboard(&mut self, text: &str) -> Result<(), Failure> {
-		let unsupported = || {
-			Failure::new(
-				FailureKind::Unsupported,
-				"This host's desktop portal does not share its clipboard",
-			)
-		};
+		let unsupported =
+			|| Failure::new(FailureKind::Unsupported, stencil_i18n::tr!("portal.no_clipboard"));
 		let clipboard = self.clipboard.as_ref().ok_or_else(unsupported)?;
 		let live = self.live.lock();
 		match live.as_ref() {

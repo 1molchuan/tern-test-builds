@@ -42,10 +42,11 @@ window half with two windows open hears each window event once per window.
 | `unload` | `(cx)` | None |
 | `spawn` | `(spec) -> spec?` | See [The spawn filter](#the-spawn-filter) |
 | `reopen` | `(ev) -> string?` | See [The reopen filter](#the-reopen-filter) |
+| `locale` | `(ev)` | `{locale: string, prev: string, dir: "ltr" \| "rtl"}` |
 
 Any other name raises `tern.on: unknown host event "<name>" (spawn, reopen,
 command_started, command_finished, cwd, title, pane_exited, process_exit,
-widget_action, unload)`.
+widget_action, unload, locale)`.
 
 ### `command_started`
 
@@ -106,6 +107,15 @@ exit.
 | --- | --- |
 | `pane` | The pane |
 | `status` | The exit status (a plugin block's `cx:exit` code, `1` when it failed) |
+
+### `locale`
+
+Fires when the host changes its active language tag, not on startup.
+`ev.locale` is the new tag, `ev.prev` the previous tag, and `ev.dir` the
+new reading direction (`"ltr"` or `"rtl"`). Calls to
+[`tern.i18n`](api-shared.md#localization) already use the new locale inside
+the handler. The host rerenders the plugin's widgets and open blocks after
+delivering the event.
 
 ### Delivery and ordering
 

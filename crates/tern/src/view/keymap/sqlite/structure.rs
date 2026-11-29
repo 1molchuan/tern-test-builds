@@ -95,19 +95,19 @@ impl Key {
 	}
 
 	/// What the palette and the Keyboard page call it.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Refresh => "Refresh structure",
-			Self::Browse => "Browse selected table",
-			Self::Modify => "Modify selected object…",
-			Self::Delete => "Delete selected object…",
-			Self::CopyCreate => "Copy create statement",
-			Self::CopyName => "Copy name",
-			Self::CopyDrop => "Copy for the SQL editor",
-			Self::Menu => "Selected object's menu",
-			Self::RowCounts => "Show row counts in the structure",
-			Self::UnfoldAll => "Unfold all objects",
-			Self::FoldAll => "Fold all objects",
+			Self::Refresh => stencil_i18n::tr!("files_carly.keymap_sqlite_structure.refresh_structure"),
+			Self::Browse => stencil_i18n::tr!("files_carly.keymap_sqlite_structure.browse_selected_table"),
+			Self::Modify => stencil_i18n::tr!("files_carly.keymap_sqlite_structure.modify_selected_object"),
+			Self::Delete => stencil_i18n::tr!("files_carly.keymap_sqlite_structure.delete_selected_object"),
+			Self::CopyCreate => stencil_i18n::tr!("files_carly.keymap_sqlite_structure.copy_create_statement"),
+			Self::CopyName => stencil_i18n::tr!("files_carly.keymap_sqlite_structure.copy_name"),
+			Self::CopyDrop => stencil_i18n::tr!("files_carly.keymap_sqlite_structure.copy_for_the_sql_editor"),
+			Self::Menu => stencil_i18n::tr!("files_carly.keymap_sqlite_structure.selected_object_s_menu"),
+			Self::RowCounts => stencil_i18n::tr!("files_carly.keymap_sqlite_structure.show_row_counts_in_the_structure"),
+			Self::UnfoldAll => stencil_i18n::tr!("files_carly.keymap_sqlite_structure.unfold_all_objects"),
+			Self::FoldAll => stencil_i18n::tr!("files_carly.keymap_sqlite_structure.fold_all_objects"),
 		}
 	}
 }

@@ -55,7 +55,7 @@ impl Element {
 pub fn parse(src: &[u8], names: &mut Names) -> Result<Layer, Error> {
 	let elements = read(src)?;
 	let Some(root) = elements.first().filter(|e| e.tag == "materialx") else {
-		return Err(Error::Malformed(String::from("mtlx: no <materialx> root")));
+		return Err(Error::Malformed(stencil_i18n::tr!("error.mtlx_no_materialx_root").into_owned()));
 	};
 	let mut doc = Doc {
 		elements: &elements,
@@ -80,14 +80,14 @@ pub fn parse(src: &[u8], names: &mut Names) -> Result<Layer, Error> {
 /// Reads the element tree (element 0 the root).
 fn read(src: &[u8]) -> Result<Vec<Element>, Error> {
 	let text = std::str::from_utf8(src.strip_prefix(b"\xef\xbb\xbf").unwrap_or(src))
-		.map_err(|_| Error::Malformed(String::from("mtlx: not UTF-8")))?;
+		.map_err(|_| Error::Malformed(stencil_i18n::tr!("error.mtlx_not_utf_8").into_owned()))?;
 	let mut reader = Reader::from_str(text);
 	let mut elements: Vec<Element> = Vec::new();
 	let mut open: Vec<usize> = Vec::new();
 	loop {
 		let event = reader
 			.read_event()
-			.map_err(|error| Error::Malformed(format!("mtlx: {error}")))?;
+			.map_err(|error| Error::Malformed(stencil_i18n::tr!("error.mtlx", error = error.to_string())))?;
 		let (start, empty) = match &event {
 			Event::Start(start) => (start, false),
 			Event::Empty(start) => (start, true),
@@ -99,7 +99,7 @@ fn read(src: &[u8]) -> Result<Vec<Element>, Error> {
 			_ => continue,
 		};
 		if elements.len() >= MAX_ELEMENTS || open.len() >= MAX_NESTING {
-			return Err(Error::Malformed(String::from("mtlx: too many elements")));
+			return Err(Error::Malformed(stencil_i18n::tr!("error.mtlx_too_many_elements").into_owned()));
 		}
 		let tag = start.local_name().as_ref().to_owned();
 		let mut attrs = Vec::new();

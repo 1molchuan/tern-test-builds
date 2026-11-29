@@ -1,0 +1,6 @@
+[controls]
+close = "關閉"
+full_screen = "進入全螢幕"
+maximize = "最大化"
+minimize = "最小化"
+window = "視窗"

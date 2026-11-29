@@ -227,12 +227,12 @@ impl Segment for Kubecontext {
 		"kubecontext"
 	}
 
-	fn title(&self) -> &'static str {
-		"Kubernetes context"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.kubernetes_context")
 	}
 
-	fn about(&self) -> &'static str {
-		"The current kubectl context and namespace; hidden without kubectl or a current context."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.the_current_kubectl_context_and_namespace_hidden_without_kub")
 	}
 
 	fn family(&self) -> Family {
@@ -254,7 +254,13 @@ impl Segment for Kubecontext {
 	}
 
 	fn sample(&self) -> Out {
-		one("", "magenta", "white", "KUBERNETES_ICON", "prod/default")
+		one(
+			"",
+			"magenta",
+			"white",
+			"KUBERNETES_ICON",
+			stencil_i18n::tr!("cloud_preview.prod_default"),
+		)
 	}
 }
 
@@ -270,12 +276,12 @@ impl Segment for Terraform {
 		"terraform"
 	}
 
-	fn title(&self) -> &'static str {
-		"Terraform workspace"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.terraform_workspace")
 	}
 
-	fn about(&self) -> &'static str {
-		"The selected Terraform workspace; hidden for `default` and outside Terraform directories."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.the_selected_terraform_workspace_hidden_for_default_and_outs")
 	}
 
 	fn family(&self) -> Family {
@@ -306,7 +312,7 @@ impl Segment for Terraform {
 	}
 
 	fn sample(&self) -> Out {
-		one("", COLOR1, "blue", "TERRAFORM_ICON", "staging")
+		one("", COLOR1, "blue", "TERRAFORM_ICON", stencil_i18n::tr!("cloud_preview.staging"))
 	}
 }
 
@@ -325,12 +331,12 @@ impl Segment for TerraformVersion {
 		"terraform_version"
 	}
 
-	fn title(&self) -> &'static str {
-		"Terraform version"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.terraform_version")
 	}
 
-	fn about(&self) -> &'static str {
-		"The Terraform version, honoring `.terraform-version`; hidden without terraform."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.the_terraform_version_honoring_terraform_version_hidden_with")
 	}
 
 	fn family(&self) -> Family {
@@ -364,7 +370,7 @@ impl Segment for TerraformVersion {
 	}
 
 	fn sample(&self) -> Out {
-		one("", COLOR1, "blue", "TERRAFORM_ICON", "1.9.5")
+		one("", COLOR1, "blue", "TERRAFORM_ICON", stencil_i18n::tr!("cloud_preview.1_9_5"))
 	}
 }
 
@@ -425,12 +431,12 @@ impl Segment for Aws {
 		"aws"
 	}
 
-	fn title(&self) -> &'static str {
-		"AWS profile"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.aws_profile")
 	}
 
-	fn about(&self) -> &'static str {
-		"The active AWS profile and its region; hidden when no profile is selected."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.the_active_aws_profile_and_its_region_hidden_when_no_profile")
 	}
 
 	fn family(&self) -> Family {
@@ -474,7 +480,7 @@ impl Segment for Aws {
 	}
 
 	fn sample(&self) -> Out {
-		one("", "red", "white", "AWS_ICON", "dev us-east-1")
+		one("", "red", "white", "AWS_ICON", stencil_i18n::tr!("cloud_preview.dev_us_east_1"))
 	}
 }
 
@@ -494,12 +500,12 @@ impl Segment for AwsEbEnv {
 		"aws_eb_env"
 	}
 
-	fn title(&self) -> &'static str {
-		"AWS Elastic Beanstalk"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.aws_elastic_beanstalk")
 	}
 
-	fn about(&self) -> &'static str {
-		"The project's selected Elastic Beanstalk environment; hidden outside `eb` projects."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.the_project_s_selected_elastic_beanstalk_environment_hidden_")
 	}
 
 	fn family(&self) -> Family {
@@ -527,7 +533,7 @@ impl Segment for AwsEbEnv {
 	}
 
 	fn sample(&self) -> Out {
-		one("", "black", "green", "AWS_EB_ICON", "web-prod")
+		one("", "black", "green", "AWS_EB_ICON", stencil_i18n::tr!("cloud_preview.web_prod"))
 	}
 }
 
@@ -560,12 +566,12 @@ impl Segment for Azure {
 		"azure"
 	}
 
-	fn title(&self) -> &'static str {
-		"Azure subscription"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.azure_subscription")
 	}
 
-	fn about(&self) -> &'static str {
-		"The default Azure subscription; hidden without the az CLI or a signed-in account."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.the_default_azure_subscription_hidden_without_the_az_cli_or_")
 	}
 
 	fn family(&self) -> Family {
@@ -600,7 +606,7 @@ impl Segment for Azure {
 	}
 
 	fn sample(&self) -> Out {
-		one("", "blue", "white", "AZURE_ICON", "Pay-As-You-Go")
+		one("", "blue", "white", "AZURE_ICON", stencil_i18n::tr!("cloud_preview.pay_as_you_go"))
 	}
 }
 
@@ -635,13 +641,12 @@ impl Segment for DockerContext {
 		"docker_context"
 	}
 
-	fn title(&self) -> &'static str {
-		"Docker context"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.docker_context")
 	}
 
-	fn about(&self) -> &'static str {
-		"The Docker context or host in directories with a Dockerfile or compose file; hidden for the \
-		 default context."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.the_docker_context_or_host_in_directories_with_a_dockerfile_")
 	}
 
 	fn family(&self) -> Family {
@@ -697,7 +702,7 @@ impl Segment for DockerContext {
 	}
 
 	fn sample(&self) -> Out {
-		one("", DOCKER_BG, "white", DOCKER_ICON, "orbstack")
+		one("", DOCKER_BG, "white", DOCKER_ICON, stencil_i18n::tr!("cloud_preview.orbstack"))
 	}
 }
 
@@ -738,13 +743,12 @@ impl Segment for Gcloud {
 		"gcloud"
 	}
 
-	fn title(&self) -> &'static str {
-		"Google Cloud"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.google_cloud")
 	}
 
-	fn about(&self) -> &'static str {
-		"The active gcloud configuration's account and project; hidden without gcloud or a \
-		 configured account."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.the_active_gcloud_configuration_s_account_and_project_hidden")
 	}
 
 	fn family(&self) -> Family {
@@ -810,7 +814,13 @@ impl Segment for Gcloud {
 	}
 
 	fn sample(&self) -> Out {
-		one("COMPLETE", "blue", "white", "GCLOUD_ICON", "me@example.com:my-project")
+		one(
+			"COMPLETE",
+			"blue",
+			"white",
+			"GCLOUD_ICON",
+			stencil_i18n::tr!("cloud_preview.me_example_com_my_project"),
+		)
 	}
 }
 
@@ -842,13 +852,12 @@ impl Segment for GoogleAppCred {
 		"google_app_cred"
 	}
 
-	fn title(&self) -> &'static str {
-		"Google credentials"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.google_credentials")
 	}
 
-	fn about(&self) -> &'static str {
-		"The type, project and client email of $GOOGLE_APPLICATION_CREDENTIALS; hidden when it is \
-		 not set."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("cloud.the_type_project_and_client_email_of_google_application_cred")
 	}
 
 	fn family(&self) -> Family {

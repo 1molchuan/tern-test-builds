@@ -152,19 +152,42 @@ enum Inner {
 }
 
 /// Why a control endpoint could not be bound.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum BindError {
 	/// Something other than a socket occupies the path.
-	#[error("{} exists and is not a socket", .0.display())]
 	Occupied(PathBuf),
 	/// Binding or cleaning up failed.
-	#[error("{endpoint}: {source}")]
 	Io {
 		/// The endpoint.
 		endpoint: Endpoint,
 		/// The I/O error.
 		source:   io::Error,
 	},
+}
+
+impl fmt::Display for BindError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Occupied(path) => f.write_str(&stencil_i18n::tr!(
+				"control.socket_occupied",
+				path = path.to_string_lossy(),
+			)),
+			Self::Io { endpoint, source } => f.write_str(&stencil_i18n::tr!(
+				"cli.endpoint_failed",
+				endpoint = endpoint.to_string(),
+				error = source.to_string(),
+			)),
+		}
+	}
+}
+
+impl std::error::Error for BindError {
+	fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+		match self {
+			Self::Io { source, .. } => Some(source),
+			Self::Occupied(_) => None,
+		}
+	}
 }
 
 impl Listener {
@@ -205,7 +228,14 @@ impl Listener {
 					json!({ "control": { "host": "127.0.0.1", "port": port } })
 				);
 			},
-			Endpoint::Unix(path) => stencil_trace::errln!("{name}: control on {}", path.display()),
+			Endpoint::Unix(path) => stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!(
+					"control.socket_listening",
+					name = name,
+					path = path.to_string_lossy(),
+				),
+			),
 		}
 	}
 
@@ -420,7 +450,9 @@ impl Channel for Socket {
 		writeln!(self.write, "{line}")?;
 		let mut reply = String::new();
 		if self.read.read_line(&mut reply)? == 0 {
-			return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "closed without a reply"));
+			return Err(io::Error::new(io::ErrorKind::UnexpectedEof, stencil_i18n::tr!(
+				"control.closed_without_reply",
+			).into_owned()));
 		}
 		Ok(reply.trim_end().to_owned())
 	}
@@ -620,7 +652,7 @@ impl Control {
 			if rest.is_empty() {
 				Ok(cmd)
 			} else {
-				Err(format!("{head}: takes no arguments"))
+				Err(stencil_i18n::tr!("control.no_arguments", head = head))
 			}
 		};
 		Some(match head {
@@ -628,13 +660,13 @@ impl Control {
 			"tree" => Ok(Self::Tree(selector())),
 			"pick" => match numbers().as_deref() {
 				Some(&[x, y]) => Ok(Self::Pick(stencil_platform::Vec2::new(x, y))),
-				_ => Err("pick: expected x y".to_owned()),
+				_ => Err(stencil_i18n::tr!("control.pick_coordinates").into_owned()),
 			},
 			"resize" => match numbers().as_deref() {
 				Some(&[w, h]) if w >= 1.0 && h >= 1.0 => {
 					Ok(Self::Resize(stencil_platform::Size::new(w, h)))
 				},
-				_ => Err("resize: expected W H (positive)".to_owned()),
+				_ => Err(stencil_i18n::tr!("control.resize_dimensions").into_owned()),
 			},
 			"state" => bare(Self::State),
 			"stats" => bare(Self::Stats),
@@ -662,7 +694,7 @@ impl Control {
 				"reset" => Ok(Self::Perf(PerfCmd::Reset)),
 				"mark" => Ok(Self::Perf(PerfCmd::Mark)),
 				"since" => Ok(Self::Perf(PerfCmd::Since)),
-				_ => Err("perf: expected [on|off|reset|mark|since]".to_owned()),
+				_ => Err(stencil_i18n::tr!("control.perf_usage").into_owned()),
 			},
 			"trace" => match rest.split_once(char::is_whitespace).unwrap_or((rest, "")) {
 				("", _) => Ok(Self::Trace(TraceCmd::Status)),
@@ -671,7 +703,7 @@ impl Control {
 					Ok(Self::Trace(TraceCmd::Start(Some(directives.trim().to_owned()))))
 				},
 				("stop", "") => Ok(Self::Trace(TraceCmd::Stop)),
-				_ => Err("trace: expected [start [DIRECTIVES]|stop]".to_owned()),
+				_ => Err(stencil_i18n::tr!("control.trace_usage").into_owned()),
 			},
 			_ => return None,
 		})
@@ -689,7 +721,7 @@ pub fn trace_json(cmd: &TraceCmd) -> Result<Option<Value>, String> {
 		TraceCmd::Status => Ok(Some(json!({ "recording": profile::recording() }))),
 		TraceCmd::Start(directives) => profile::start(directives.as_deref())
 			.map(|path| Some(json!({ "path": path })))
-			.map_err(|why| format!("trace: {why}")),
+			.map_err(|why| stencil_i18n::tr!("control.trace_failed", why = why)),
 		TraceCmd::Stop => stopped_json(stop_trace()?.wait()),
 	}
 }
@@ -697,7 +729,7 @@ pub fn trace_json(cmd: &TraceCmd) -> Result<Option<Value>, String> {
 /// `trace stop`: stops the recording profile, whose writer finishes the
 /// file on its own thread.
 pub fn stop_trace() -> Result<Stopping, String> {
-	profile::stop().ok_or_else(|| "trace: no profile is recording (`trace start`)".to_owned())
+	profile::stop().ok_or_else(|| stencil_i18n::tr!("control.trace_not_recording").into_owned())
 }
 
 /// `trace stop`'s reply once the profile's writer is done:
@@ -705,7 +737,7 @@ pub fn stop_trace() -> Result<Stopping, String> {
 pub fn stopped_json(done: Option<Recorded>) -> Result<Option<Value>, String> {
 	done
 		.map(|done| Some(json!({ "path": done.path, "events": done.events, "bytes": done.bytes })))
-		.ok_or_else(|| "trace: the profile was not finished".to_owned())
+		.ok_or_else(|| stencil_i18n::tr!("control.trace_unfinished").into_owned())
 }
 
 /// The last frame's compositing layers of `doc` in paint order (depth,
@@ -995,8 +1027,12 @@ pub fn reload_sheets(
 			.ancestors()
 			.map(|dir| dir.join(file))
 			.find(|path| path.is_file())
-			.ok_or_else(|| format!("not found from {}", from.display()))?;
-		fs::read_to_string(&found).map_err(|e| format!("{}: {e}", found.display()))
+			.ok_or_else(|| stencil_i18n::tr!("control.css_not_found", path = from.to_string_lossy()))?;
+		fs::read_to_string(&found).map_err(|e| stencil_i18n::tr!(
+			"cli.path_error",
+			path = found.to_string_lossy(),
+			error = e.to_string(),
+		))
 	})
 }
 
@@ -1015,9 +1051,17 @@ pub fn reload_sheets(
 pub fn css_json(doc: &mut stencil_ui::Document, cmd: &CssCmd) -> Result<Value, String> {
 	match cmd {
 		CssCmd::Load { name, path } => {
-			let src = fs::read_to_string(path).map_err(|e| format!("css: {}: {e}", path.display()))?;
+			let src = fs::read_to_string(path).map_err(|e| stencil_i18n::tr!(
+				"control.css_failed",
+				path = path.to_string_lossy(),
+				error = e.to_string(),
+			))?;
 			let file =
-				std::path::absolute(path).map_err(|e| format!("css: {}: {e}", path.display()))?;
+				std::path::absolute(path).map_err(|e| stencil_i18n::tr!(
+					"control.css_failed",
+					path = path.to_string_lossy(),
+					error = e.to_string(),
+				))?;
 			let errors = doc.load_sheet(name, &src, file);
 			let rules = doc
 				.sheets()
@@ -1031,7 +1075,10 @@ pub fn css_json(doc: &mut stencil_ui::Document, cmd: &CssCmd) -> Result<Value, S
 		CssCmd::Reload(from) => {
 			let from = match from {
 				Some(dir) => dir.clone(),
-				None => std::env::current_dir().map_err(|e| format!("css: cwd: {e}"))?,
+				None => std::env::current_dir().map_err(|e| stencil_i18n::tr!(
+					"control.css_cwd",
+					error = e.to_string(),
+				))?,
 			};
 			let files = doc.sheets().iter().filter(|s| s.file.is_some()).count();
 			let reloads = reload_sheets(doc, &from);

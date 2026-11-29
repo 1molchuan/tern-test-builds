@@ -3,6 +3,8 @@
 
 use std::io;
 
+use stencil_i18n::tr;
+
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 /// Reads one frame of at most `max` bytes.
@@ -14,7 +16,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 pub async fn read_frame(r: &mut (impl AsyncRead + Unpin), max: usize) -> io::Result<Vec<u8>> {
 	let len = usize::try_from(r.read_u32_le().await?).unwrap_or(usize::MAX);
 	if len > max {
-		return Err(io::Error::new(io::ErrorKind::InvalidData, "frame too large"));
+		return Err(io::Error::new(io::ErrorKind::InvalidData, tr!("frame.too_large").into_owned()));
 	}
 	let mut payload = vec![0; len];
 	r.read_exact(&mut payload).await?;
@@ -39,7 +41,7 @@ pub async fn write_frame(w: &mut (impl AsyncWrite + Unpin), payload: &[u8]) -> i
 /// # Errors
 /// When `len` does not fit a `u32`.
 pub fn prefix(len: usize) -> io::Result<[u8; 4]> {
-	let len = u32::try_from(len).map_err(|_| io::Error::other("frame too large"))?;
+	let len = u32::try_from(len).map_err(|_| io::Error::other(tr!("frame.too_large").into_owned()))?;
 	Ok(len.to_le_bytes())
 }
 

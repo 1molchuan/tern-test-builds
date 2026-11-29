@@ -1,0 +1,24 @@
+[fs]
+junction_absolute = "ジャンクションの参照先が絶対パスです"
+junction_long = "ジャンクションの参照先のパスが長すぎます"
+link_not_followed = "リンクをたどりませんでした"
+
+[process]
+not_found = "該当するプロセスがありません"
+permission = "許可されていません"
+pid_range = "PID が範囲外です"
+windows_signal = "Windows ではこのシグナルはサポートされていません"
+
+[trash]
+android_unsupported = "Android にはごみ箱がありません"
+canceled = "{path}：キャンセルされました"
+cannot_trash = "{path} をごみ箱に移動できません"
+foreign_directory = "{path} はこのユーザーのごみ箱ディレクトリではありません"
+name_exhausted = "{path} に使用できる名前がありません"
+no_trash = "{path} で利用できるごみ箱がありません"
+not_file_path = "ファイルパスではありません：{path}"
+not_run = "未実行"
+nul = "パスにNULバイトが含まれています"
+occupied = "{path}はすでに存在します"
+permanent = "ごみ箱に入らなかったため完全に削除されました。元に戻せません"
+unknown_location = "{path}：ごみ箱から移動先が通知されませんでした"

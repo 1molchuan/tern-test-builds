@@ -128,38 +128,37 @@ impl Statement {
 	/// its first page took.
 	pub fn status(&self, rows: Option<u64>, fetch: Duration) -> String {
 		match &self.outcome {
-			Outcome::Rows { .. } => {
-				format!(
-					"{} rows returned in {}ms",
-					rows.unwrap_or(0),
-					(self.elapsed + fetch).as_millis()
-				)
-			},
-			Outcome::Returned { rows } => {
-				format!("{} rows returned in {}ms", rows.rows.len(), self.elapsed.as_millis())
-			},
-			Outcome::Changed { rows_affected } => {
-				format!(
-					"query executed successfully. Took {}ms, {rows_affected} rows affected",
-					self.elapsed.as_millis()
-				)
-			},
-			Outcome::Ok => format!("query executed successfully. Took {}ms", self.elapsed.as_millis()),
+			Outcome::Rows { .. } => stencil_i18n::tr!(
+				"run.returned",
+				rows = rows.unwrap_or(0),
+				ms = (self.elapsed + fetch).as_millis().to_string()
+			),
+			Outcome::Returned { rows } => stencil_i18n::tr!(
+				"run.returned",
+				rows = rows.rows.len(),
+				ms = self.elapsed.as_millis().to_string()
+			),
+			Outcome::Changed { rows_affected } => stencil_i18n::tr!(
+				"run.changed",
+				ms = self.elapsed.as_millis().to_string(),
+				rows = *rows_affected
+			),
+			Outcome::Ok => stencil_i18n::tr!("run.ok", ms = self.elapsed.as_millis().to_string()),
 			Outcome::Error { message, .. } => message.clone(),
-			Outcome::Interrupted => String::from("interrupted"),
+			Outcome::Interrupted => stencil_i18n::tr!("database.interrupted").into_owned(),
 		}
 	}
 
 	/// The message pane's text after this statement:
 	/// `Result: <status>\nAt line N:\n<sql>`.
 	pub fn result_text(&self, status: &str) -> String {
-		format!("Result: {status}\nAt line {}:\n{}", self.line, self.sql)
+		stencil_i18n::tr!("run.result", status = status, line = self.line, sql = &self.sql)
 	}
 
 	/// The statement's entry in the user's SQL log:
 	/// `-- At line N:\n<sql>\n-- Result: <status>`.
 	pub fn log_text(&self, status: &str) -> String {
-		format!("-- At line {}:\n{}\n-- Result: {status}", self.line, self.sql)
+		stencil_i18n::tr!("run.log", status = status, line = self.line, sql = &self.sql)
 	}
 }
 
@@ -170,9 +169,9 @@ impl Statement {
 /// `last`'s [`Statement::result_text`] for `status`.
 pub fn finished_text(last: &Statement, status: &str) -> String {
 	let head = if last.ok() {
-		"Execution finished without errors."
+		stencil_i18n::tr!("run.finished")
 	} else {
-		"Execution finished with errors."
+		stencil_i18n::tr!("run.finished_with_errors")
 	};
 	format!("{head}\n{}", last.result_text(status))
 }

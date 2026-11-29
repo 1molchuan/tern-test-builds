@@ -1,0 +1,17 @@
+[change]
+base_len = "變更集要求 {expected} 位元組，文字實際有 {actual} 位元組"
+char_boundary = "偏移量 {at} 不在字元邊界上"
+out_of_bounds = "編輯範圍 {range} 超出文字末尾（共 {base_len} 位元組）"
+unordered = "編輯範圍 {range} 順序錯誤或有重疊"
+
+[encoding]
+mixed = "混合編碼"
+restart = "不是 {assumed} 編碼，改用 {fallback} 重新解碼"
+
+[ot]
+base_len = "變更要求 {actual} 位元組，文字原有 {expected} 位元組"
+future = "基準版本 {base} 高於目前版本 {version}"
+stale = "基準版本 {base} 早於最早版本 {oldest}"
+
+[search]
+multiline = "匹配模式僅在單行內生效"

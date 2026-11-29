@@ -66,8 +66,17 @@ impl Speed {
 		}
 	}
 
-	/// `100%`, `25%`, `10%`.
-	pub const fn label(self) -> &'static str {
+	/// The speed's percentage as shown in the controls.
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Normal => stencil_i18n::tr!("inspect.animations.speed_normal"),
+			Self::Quarter => stencil_i18n::tr!("inspect.animations.speed_quarter"),
+			Self::Tenth => stencil_i18n::tr!("inspect.animations.speed_tenth"),
+		}
+	}
+
+	/// Stable identifier for the speed control's options.
+	pub(crate) const fn key(self) -> &'static str {
 		match self {
 			Self::Normal => "100%",
 			Self::Quarter => "25%",
@@ -138,11 +147,11 @@ pub enum Kind {
 
 impl Kind {
 	/// How the panel names the kind.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Transition => "CSS transition",
-			Self::Css => "CSS animation",
-			Self::Waapi => "Web animation",
+			Self::Transition => stencil_i18n::tr!("inspect.animations.css_transition"),
+			Self::Css => stencil_i18n::tr!("inspect.animations.css_animation"),
+			Self::Waapi => stencil_i18n::tr!("inspect.animations.web_animation"),
 		}
 	}
 
@@ -641,9 +650,9 @@ pub fn ms_text(ms: f64) -> String {
 		return String::from("0");
 	}
 	if ms.abs() < 1000.0 {
-		return format!("{}ms", round_to(ms, 1.0));
+		return stencil_i18n::tr!("inspect.animations.milliseconds", value = round_to(ms, 1.0).to_string());
 	}
-	format!("{}s", round_to(ms / 1000.0, 0.01))
+	stencil_i18n::tr!("inspect.animations.seconds", value = round_to(ms / 1000.0, 0.01).to_string())
 }
 
 /// `x` rounded to a multiple of `step`, without float noise in its text.

@@ -1,0 +1,24 @@
+[fs]
+junction_absolute = "kuntaliitoksen tavoite on ehdoton"
+junction_long = "kuntaliitoksen tavoite on liian pitkä"
+link_not_followed = "linkki, ei seuraa"
+
+[process]
+not_found = "ei tällaista prosessia"
+permission = "ei sallittu"
+pid_range = "pid pois kantamasta"
+windows_signal = "signaali ilman tukea Windowsissa"
+
+[trash]
+android_unsupported = "Androidilla ei ole roskaa"
+canceled = "{path}: peruttu"
+cannot_trash = "ei voi roskata {path}"
+foreign_directory = "{path} ei ole tämän käyttäjän roskahakemisto"
+name_exhausted = "{path}:ssa ei ilmaista nimeä"
+no_trash = "{path} ei roskaa"
+not_file_path = "ei tiedostopolkua: {path}"
+not_run = "ei juosta"
+nul = "polku sisältää NUL-tavun"
+occupied = "{path} on jo olemassa"
+permanent = "poistettu pysyvästi: Recycle Bin ei pystynyt pidättelemään sitä, joten sitä ei voi laittaa takaisin"
+unknown_location = "{path}: Trash ei kertonut, mihin se meni"

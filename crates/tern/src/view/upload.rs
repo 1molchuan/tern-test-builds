@@ -21,6 +21,7 @@ use std::{
 };
 
 use flume::{Receiver, Sender};
+use stencil_i18n::tr;
 use stencil_hash::{StableHasher, stable_hash};
 use stencil_kit::ToastLevel;
 use stencil_ui::{Blob, NodeId};
@@ -70,7 +71,7 @@ impl Local {
 			Self::Path(path) => name_of(path),
 			Self::Blob(blob) => Some(name_of(Path::new(&blob.name)))
 				.filter(|name| !name.is_empty())
-				.unwrap_or_else(|| String::from("Document")),
+				.unwrap_or_else(|| tr!("stage.upload.document").into_owned()),
 		}
 	}
 }
@@ -141,10 +142,17 @@ impl Failure {
 /// can't do, "attach" files from this machine).
 pub fn client(app: &Tern, host: HostId, verb: &str) -> Result<Client, String> {
 	let Some(client) = app.session.files_client(host) else {
-		return Err(format!("{} isn't connected", host_name(app, host)));
+		return Err(tr!(
+			"stage.upload.isn_t_connected",
+			host_name_app_host = stencil_i18n::Arg::display(&(host_name(app, host))),
+		));
 	};
 	if !client.takes_put() {
-		let to = format!("{verb} files from {}", hosts::THIS_MACHINE);
+		let to = tr!(
+			"stage.upload.files_from",
+			verb = AsRef::<str>::as_ref(&verb),
+			hosts_this_machine = hosts::this_machine().as_ref(),
+		);
 		let old = super::hosts::too_old(&host_name(app, host), &to);
 		return Err(format!("{}. {}", old.title, old.detail));
 	}
@@ -155,7 +163,7 @@ pub fn client(app: &Tern, host: HostId, verb: &str) -> Result<Client, String> {
 pub(super) fn host_name(app: &Tern, host: HostId) -> String {
 	app.session
 		.host(host)
-		.map_or_else(|| String::from("the other host"), |h| h.name.clone())
+		.map_or_else(|| tr!("stage.upload.the_other_host").into_owned(), |h| h.name.clone())
 }
 
 /// Copies `files` (on this machine) to remote host `host` on a worker
@@ -179,19 +187,33 @@ fn begin(app: &mut Tern, host: HostId, files: Vec<Local>, target: Target) {
 	let client = match client(app, host, "attach") {
 		Ok(client) => client,
 		Err(why) => {
-			let what = format!("Couldn't attach files on {}", host_name(app, host));
+			let what = tr!(
+				"stage.upload.couldn_t_attach_files_on",
+				host_name_app_host = stencil_i18n::Arg::display(&(host_name(app, host))),
+			);
 			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &what, &why);
 			return;
 		},
 	};
 	let host = host_name(app, host);
 	let label = match files.as_slice() {
-		[one] => format!("{} to {host}", one.name()),
-		many => format!("{} files to {host}", many.len()),
+		[one] => tr!(
+			"stage.upload.to",
+			one_name = stencil_i18n::Arg::display(&(one.name())),
+			host = AsRef::<str>::as_ref(&host),
+		),
+		many => tr!(
+			"stage.upload.many_len_plural_one_other_files_to",
+			many_len = many.len(),
+			host = AsRef::<str>::as_ref(&host),
+		),
 	};
 	let tx = app.uploads.tx.clone();
 	let wake = app.source_wake(super::woken::Source::Upload);
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &format!("Uploading {label}…"), "");
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!(
+		"stage.upload.uploading",
+		label = AsRef::<str>::as_ref(&label),
+	), "");
 	let spawned =
 		stencil_thread::Builder::new("tern-upload", stencil_thread::Qos::User).spawn(move || {
 			let tell = |news: News| {
@@ -216,7 +238,7 @@ fn begin(app: &mut Tern, host: HostId, files: Vec<Local>, target: Target) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't upload the files",
+			&tr!("stage.upload.couldn_t_upload_the_files"),
 			&error.to_string(),
 		);
 	}
@@ -229,22 +251,33 @@ pub fn poll(app: &mut Tern) {
 		match news {
 			News::Sent { label, sent, total } => {
 				let human = stencil_editor::file::human_size;
-				let sub = format!("{} of {}", human(sent), human(total));
+				let sub = tr!(
+					"stage.upload.of",
+					human_sent = stencil_i18n::Arg::display(&(human(sent))),
+					human_total = stencil_i18n::Arg::display(&(human(total))),
+				);
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Info,
-					&format!("Uploading {label}…"),
+					&tr!("stage.upload.uploading", label = AsRef::<str>::as_ref(&label)),
 					&sub,
 				);
 			},
 			News::Done { label, target, paths } => {
-				stencil_kit::toast(&mut app.ui, &format!("Uploaded {label}"), "");
+				stencil_kit::toast(&mut app.ui, &tr!(
+					"stage.upload.uploaded",
+					label = AsRef::<str>::as_ref(&label),
+				), "");
 				hand(app, target, &paths);
 			},
 			News::Failed { host, name, error } => stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				&format!("Couldn't upload {name} to {host}"),
+				&tr!(
+					"stage.upload.couldn_t_upload_to",
+					name = AsRef::<str>::as_ref(&name),
+					host = AsRef::<str>::as_ref(&host),
+				),
 				&error,
 			),
 		}
@@ -286,7 +319,7 @@ fn send(
 			Local::Path(path) => {
 				let meta = fs::metadata(path).map_err(|e| Failure::new(&name, e))?;
 				if meta.is_dir() {
-					return Err(Failure::new(&name, "Folders can't be attached"));
+					return Err(Failure::new(&name, tr!("stage.upload.no_folder_attachment")));
 				}
 				meta.len()
 			},
@@ -338,7 +371,7 @@ pub(super) fn listed(client: &Client, dir: &str) -> io::Result<(String, Vec<Entr
 			break;
 		}
 		if Instant::now() >= deadline {
-			return Err(io::Error::new(io::ErrorKind::TimedOut, "the host did not answer"));
+			return Err(io::Error::new(io::ErrorKind::TimedOut, tr!("stage.upload.host_timed_out").into_owned()));
 		}
 		std::thread::sleep(LIST_POLL);
 	}
@@ -346,7 +379,7 @@ pub(super) fn listed(client: &Client, dir: &str) -> io::Result<(String, Vec<Entr
 		io::Error::other(
 			listing
 				.error()
-				.unwrap_or_else(|| String::from("the host did not answer")),
+				.unwrap_or_else(|| tr!("stage.upload.the_host_did_not_answer").into_owned()),
 		)
 	})?;
 	Ok((root, names))

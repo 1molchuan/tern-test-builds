@@ -1,6 +1,7 @@
 //! The cards on the stage: mounted and wired, synced to the plan, styled, and
 //! put at rest.
 
+use stencil_i18n::tr;
 use super::*;
 
 /// Mounts the drag guides and the stash tabs' host into the stage, and the
@@ -50,9 +51,9 @@ pub(super) fn wire(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
 		magnify: pinch,
 	});
 	for (axis, axes, label) in [
-		("c", (true, true), "Resize picture in picture"),
-		("x", (true, false), "Resize picture in picture width"),
-		("y", (false, true), "Resize picture in picture height"),
+		("c", (true, true), tr!("blocks.pip.resize_picture_in_picture")),
+		("x", (true, false), tr!("blocks.pip.resize_picture_in_picture_width")),
+		("y", (false, true), tr!("blocks.pip.resize_picture_in_picture_height")),
 	] {
 		let grip = ui!(ui, root => <div class="tn-pip-grip" aria-label={label}/>).root;
 		ui.add_class(grip, axis);
@@ -355,7 +356,7 @@ pub(super) fn classes(app: &mut Tern, root: NodeId, p: &Placed) {
 	let label = format!("{name}, {}, {place} {owner}{away}", p.corner.label());
 	let ui = &mut app.ui;
 	ui.set_attr(root, "role", "group");
-	ui.set_attr(root, "aria-roledescription", "picture in picture");
+	ui.set_attr(root, "aria-roledescription", tr!("blocks.pip.picture_in_picture"));
 	ui.set_attr(root, "aria-label", label);
 }
 

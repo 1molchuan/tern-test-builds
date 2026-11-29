@@ -36,7 +36,7 @@
 //! and a tap shows the animation strip. Secondary click asks the host for
 //! the context menu with the pixel under the pointer.
 
-use std::{any::Any, fmt::Write as _, path::Path, sync::Arc};
+use std::{any::Any, borrow::Cow, path::Path, sync::Arc};
 
 use stencil_code::{
 	MenuContext, within,
@@ -120,14 +120,14 @@ impl ImageFacts {
 		if self.depth == 0 {
 			return self.format.to_owned();
 		}
-		format!("{} · {}-bit {}", self.format, self.depth, self.color)
+		stencil_i18n::tr!("media_image.kind", format = self.format, depth = self.depth, color = meta::color_label(self.color))
 	}
 
 	/// `812, 330  #3B6CFFFF` for the pixel under the pointer.
 	pub fn readout(&self) -> Option<String> {
 		self
 			.pointer
-			.map(|(x, y, c)| format!("{x}, {y}  {}", hex(c)))
+			.map(|(x, y, c)| stencil_i18n::tr!("media_image.pixel_readout", x = x, y = y, color = hex(c)))
 	}
 }
 
@@ -326,8 +326,6 @@ pub struct ImageView {
 	/// The root's `strip` and `paused` classes as [`Self::sync_chrome`]
 	/// last wrote them for an animation (nothing else writes them).
 	shown_strip: Option<(bool, bool)>,
-	/// Scratch text for the labels that change per frame.
-	label:       String,
 	/// The draw list being built (swapped with the scene's on change).
 	scratch:     Vec<paint::Draw>,
 	/// Keeps the view's share of the GPU budget.
@@ -352,7 +350,7 @@ impl ImageView {
 			<div class="ed-img"
 				on:keydown={move |app: &mut A, ev| key(app, id, ev)}
 				on:keyup={move |app: &mut A, ev| key_up(app, id, ev)}>
-				<div ref=stage class="ed-img-stage" role="img" aria-label="Image" tabindex="0"
+				<div ref=stage class="ed-img-stage" role="img" aria-label={stencil_i18n::tr!("media_image.image")} tabindex="0"
 					on:pointerdown={move |app: &mut A, ev| down(app, id, ev)}
 					on:pointermove={move |app: &mut A, ev| moved(app, id, ev)}
 					on:pointerup={move |app: &mut A, ev| up(app, id, ev)}
@@ -363,7 +361,7 @@ impl ImageView {
 					on:wheel={move |app: &mut A, ev| wheel(app, id, ev)}/>
 				<div ref=ph class="ed-img-ph" aria-hidden="true"/>
 				<div ref=err class="ed-img-err" role="status"/>
-				<div ref=strip class="ed-anim" role="toolbar" aria-label="Animation"
+				<div ref=strip class="ed-anim" role="toolbar" aria-label={stencil_i18n::tr!("media_image.animation")}
 					on:pointerdown={|_app: &mut A, ev| ev.stop()}>
 					<span ref=previous_slot/>
 					<span ref=play_slot/>
@@ -375,12 +373,12 @@ impl ImageView {
 		);
 		let previous = IconButton::default()
 			.icon(Icon::FramePrev)
-			.title("Previous frame  ←")
+			.title(stencil_i18n::tr!("media_image.previous_frame"))
 			.mount(ui, r.previous_slot);
 		ui.on(previous, EventKind::Click, move |app: &mut A, _| step(app, id, false));
 		let play_btn = IconButton::default()
 			.icon(Icon::Pause)
-			.title("Play or pause  Space")
+			.title(stencil_i18n::tr!("media_image.play_pause"))
 			.mount(ui, r.play_slot);
 		ui.add_class(play_btn, "ed-play");
 		let play_icon = Component::<A>::mount(Icon::Play, ui, play_btn).root;
@@ -389,12 +387,12 @@ impl ImageView {
 		ui.on(play_btn, EventKind::Click, move |app: &mut A, ev| play(app, id, ev.time));
 		let next = IconButton::default()
 			.icon(Icon::FrameNext)
-			.title("Next frame  →")
+			.title(stencil_i18n::tr!("media_image.next_frame"))
 			.mount(ui, r.next_slot);
 		ui.on(next, EventKind::Click, move |app: &mut A, _| step(app, id, true));
 		let repeat_btn = IconButton::default()
 			.icon(Icon::Repeat)
-			.label("Loop")
+			.label(stencil_i18n::tr!("media_image.loop"))
 			.mount(ui, r.repeat_slot);
 		ui.add_class(repeat_btn, "ed-loop");
 		ui.set_attr(repeat_btn, "aria-pressed", "false");
@@ -405,7 +403,7 @@ impl ImageView {
 		});
 		let t = ui!(ui, tools =>
 			<span class="ed-img-tools">
-				<button ref=zoom class="ed-zoom" title="Zoom  ⌘+ · ⌘− · ⌘0" aria-label="Zoom" aria-haspopup="menu"
+				<button ref=zoom class="ed-zoom" title={stencil_i18n::tr!("media_image.zoom_hint")} aria-label={stencil_i18n::tr!("media_image.zoom")} aria-haspopup="menu"
 					on:pointerdown={|_app: &mut A, ev| ev.stop()}
 					on:click={move |app: &mut A, ev| zoom_menu(app, id, ev)}>
 					<span ref=zoom_t class="ed-zoom-t"/><i:chev/>
@@ -415,7 +413,7 @@ impl ImageView {
 		);
 		let info_btn = IconButton::default()
 			.icon(Icon::Info)
-			.title("Info  I")
+			.title(stencil_i18n::tr!("media_common.info_hint"))
 			.mount(ui, t.info_slot);
 		ui.add_class(info_btn, "ed-info-btn");
 		ui.set_attr(info_btn, "aria-expanded", "false");
@@ -424,7 +422,7 @@ impl ImageView {
 			info(app, id);
 		});
 		// Until the size is known the image will open fitted.
-		ui.set_text(t.zoom_t, "Fit");
+		ui.set_text(t.zoom_t, &stencil_i18n::tr!("media_image.fit"));
 		let scene = Shared::default();
 		ui.set_painted(r.stage, paint::StagePainted::new(&scene));
 		Self {
@@ -480,7 +478,6 @@ impl ImageView {
 			shown_pan: None,
 			shown_strip: None,
 			scratch: Vec::new(),
-			label: String::with_capacity(16),
 			_live: Live::new(),
 		}
 	}
@@ -710,7 +707,7 @@ impl ImageView {
 		if f.width == 0 {
 			String::new()
 		} else {
-			format!("{} × {}", f.width, f.height)
+			stencil_i18n::tr!("media_common.dimensions", width = f.width, height = f.height)
 		}
 	}
 
@@ -1019,16 +1016,18 @@ impl ImageView {
 	fn sync_chrome<A: 'static>(&mut self, ui: &mut Ui<A>, now: f64) {
 		if let Some(cam) = &self.camera {
 			let pct = (cam.zoom() * 1000.0).round() as i32;
-			if pct != self.shown_zoom {
+			let zoom_text = if pct == self.shown_zoom {
+				None
+			} else {
 				self.shown_zoom = pct;
-				self.label.clear();
-				write_percent(&mut self.label, cam.zoom());
-				ui.set_text(self.zoom_t, &self.label);
+				let text = percent(cam.zoom());
+				ui.set_text(self.zoom_t, &text);
 				if let Some(p) = self.touch_parts {
-					ui.set_text(p.hud, &self.label);
+					ui.set_text(p.hud, &text);
 				}
 				self.facts_dirty = true;
-			}
+				Some(text)
+			};
 			// The chip reads Fit while fitted, else the zoom.
 			let chip = (cam.is_fit(), if cam.is_fit() { 0 } else { pct });
 			if let Some(p) = self.touch_parts
@@ -1036,11 +1035,15 @@ impl ImageView {
 			{
 				self.shown_chip = Some(chip);
 				let text = if chip.0 {
-					String::from("Fit")
+					stencil_i18n::tr!("media_image.fit")
 				} else {
-					percent(cam.zoom())
+					Cow::Owned(zoom_text.unwrap_or_else(|| percent(cam.zoom())))
 				};
-				ui.set_attr(p.chip, "aria-label", format!("Zoom {text}"));
+				ui.set_attr(
+					p.chip,
+					"aria-label",
+					stencil_i18n::tr!("media_image.zoom_value", text = &text),
+				);
 				ui.set_text(p.chip_t, &text);
 			}
 			// Written when it changes: an idle tick interns no class name.
@@ -1066,9 +1069,8 @@ impl ImageView {
 				let frame = Some((p.index() + 1, p.count));
 				if frame != self.shown_frame {
 					self.shown_frame = frame;
-					self.label.clear();
-					let _ = write!(self.label, "{} / {}", p.index() + 1, p.count);
-					ui.set_text(self.count, &self.label);
+					let label = stencil_i18n::tr!("media_image.frame_counter", frame = p.index() + 1, total = p.count);
+					ui.set_text(self.count, &label);
 					self.facts_dirty = true;
 				}
 			} else if p.playing {
@@ -1107,13 +1109,11 @@ impl ImageView {
 					ui.set_attr(
 						self.stage,
 						"aria-label",
-						format!(
-							"{}, {} by {}{}",
-							self.name,
-							info.width,
-							info.height,
-							if info.frames > 1 { ", animated" } else { "" }
-						),
+						if info.frames > 1 {
+							stencil_i18n::tr!("media_image.animated_stage", name = &self.name, width = info.width, height = info.height)
+						} else {
+							stencil_i18n::tr!("media_image.stage", name = &self.name, width = info.width, height = info.height)
+						},
 					);
 					self.info = Some(info);
 					self.facts_dirty = true;
@@ -1183,7 +1183,12 @@ impl ImageView {
 				ui.set_attr(
 					self.stage,
 					"aria-label",
-					format!("{}, {} by {}", self.name, size.w.round(), size.h.round()),
+					stencil_i18n::tr!(
+						"media_image.stage",
+						name = &self.name,
+						width = size.w.round().to_string(),
+						height = size.h.round().to_string(),
+					),
 				);
 				ui.set_text(self.err, "");
 				ui.remove_class(self.err, "on");
@@ -1191,7 +1196,7 @@ impl ImageView {
 			},
 			Some(Err(err)) if matches!(self.content, Content::Vector(_)) => {
 				// A live edit that does not parse: the last drawing stays.
-				ui.set_text(self.err, &format!("SVG error: {err}"));
+				ui.set_text(self.err, &stencil_i18n::tr!("media_image.svg_error", error = &err));
 				ui.add_class(self.err, "on");
 			},
 			Some(Err(err)) => self.fail(ui, Failure { kind: FailureKind::Unsupported, detail: err }),
@@ -1298,19 +1303,12 @@ impl ImageView {
 
 /// The zoom menu's label: `25%`, `33%`, `1600%`.
 fn percent(zoom: f32) -> String {
-	let mut out = String::new();
-	write_percent(&mut out, zoom);
-	out
-}
-
-/// Writes [`percent`] into `out`.
-fn write_percent(out: &mut String, zoom: f32) {
 	let p = zoom * 100.0;
-	let _ = if p < 10.0 {
-		write!(out, "{p:.1}%")
+	if p < 10.0 {
+		stencil_i18n::tr!("media_image.percent", value = format!("{p:.1}"))
 	} else {
-		write!(out, "{}%", p.round())
-	};
+		stencil_i18n::tr!("media_image.percent", value = p.round())
+	}
 }
 
 /// A host callback put off until worker results land.
@@ -1347,7 +1345,7 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 		return;
 	};
 	app.copy_image(id, &bitmap);
-	toast(app.ui(), "Copied image", &format!("{} × {}", bitmap.width, bitmap.height));
+	toast(app.ui(), &stencil_i18n::tr!("media_image.copied_image"), &stencil_i18n::tr!("media_common.dimensions", width = bitmap.width, height = bitmap.height));
 }
 
 /// Copies mermaid diagram `source` as an image (Copy Image on a figure):
@@ -1362,7 +1360,7 @@ pub fn copy_diagram<A: EditorHost>(app: &mut A, id: u64, source: &str) {
 	let pixels = raster.pixels.iter().map(|p| p.unpremultiply()).collect();
 	let bitmap = Bitmap { width: raster.width, height: raster.height, pixels };
 	app.copy_image(id, &bitmap);
-	toast(app.ui(), "Copied image", &format!("{} × {}", bitmap.width, bitmap.height));
+	toast(app.ui(), &stencil_i18n::tr!("media_image.copied_image"), &stencil_i18n::tr!("media_common.dimensions", width = bitmap.width, height = bitmap.height));
 }
 
 /// Copies the color under the pointer as `#RRGGBBAA` (⇧⌘C, Copy color).
@@ -1372,7 +1370,7 @@ pub fn copy_color<A: EditorHost>(app: &mut A, id: u64) {
 	};
 	let ui = app.ui();
 	ui.copy(hex.clone());
-	toast(ui, "Copied color", &hex);
+	toast(ui, &stencil_i18n::tr!("media_image.copied_color"), &hex);
 }
 
 /// The image's keys (see the module docs).
@@ -1686,14 +1684,14 @@ fn magnify<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 fn mount_touch<A: EditorHost>(ui: &mut Ui<A>, root: NodeId, tools: NodeId, id: u64) -> TouchParts {
 	let t = ui!(ui, tools =>
 		<span class="ed-ph ed-img-pill">
-			<button class="ed-img-info" aria-label="Info"
+			<button class="ed-img-info" aria-label={stencil_i18n::tr!("media_image.info")}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}
 				on:click={move |app: &mut A, _| app.action(id, crate::FileAction::Info)}><i:info/></button>
-			<button ref=chip class="ed-zchip" aria-label="Zoom"
+			<button ref=chip class="ed-zchip" aria-label={stencil_i18n::tr!("media_image.zoom")}
 				on:pointerdown={|_app: &mut A, ev| ev.stop()}
 				on:click={move |app: &mut A, _| {
 					with(app, id, |ui, v| v.chip(ui));
-				}}><i:fit/><span ref=chip_t class="ed-zchip-t">"Fit"</span></button>
+				}}><i:fit/><span ref=chip_t class="ed-zchip-t">{stencil_i18n::tr!("media_image.fit")}</span></button>
 		</span>
 	);
 	// Before the other tools: `ⓘ` leads the pill.
@@ -1778,9 +1776,9 @@ fn zoom_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 		})
 	};
 	let mut items = vec![
-		item(String::from("Fit"), fit, Zoom::Fit).keys("⌘0"),
-		item(String::from("100%"), !fit && near(1.0), Zoom::Hundred),
-		item(String::from("Actual pixels"), !fit && near(actual) && !near(1.0), Zoom::Actual),
+		item(stencil_i18n::tr!("media_image.fit").into_owned(), fit, Zoom::Fit).keys("⌘0"),
+		item(stencil_i18n::tr!("media_image.hundred_percent").into_owned(), !fit && near(1.0), Zoom::Hundred),
+		item(stencil_i18n::tr!("media_image.actual_pixels").into_owned(), !fit && near(actual) && !near(1.0), Zoom::Actual),
 		MenuItem::separator(),
 	];
 	items.extend(

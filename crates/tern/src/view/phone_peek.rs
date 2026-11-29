@@ -25,6 +25,7 @@
 //! snippet in stencil · zsh`, `Snippet failed · exit 1`) with a success or
 //! error haptic, and its Peek scrolls the chat to the block's output.
 
+use stencil_i18n::tr;
 use stencil_kit::{
 	ToastLevel,
 	motion::{Frame, OUT, frames, timing},
@@ -115,8 +116,8 @@ pub fn switch_row(app: &mut Tern, page: NodeId) {
 	if others(app).is_none() {
 		return;
 	}
-	let group = phone_sheet::group(&mut app.ui, page, "Peek");
-	phone_sheet::Row::new("Peek at other panes")
+	let group = phone_sheet::group(&mut app.ui, page, &tr!("phone.peek.peek"));
+	phone_sheet::Row::new(tr!("phone.peek.peek_at_other_panes"))
 		.icon(Icon::Eye)
 		.on_click(|app| {
 			phone_sheet::close(app);
@@ -157,8 +158,8 @@ pub fn open(app: &mut Tern) {
 		.pane(chat)
 		.map(Program::of)
 		.filter(|p| p.is_chat_agent())
-		.map(|p| format!("Quote in {}", p.label()));
-	let spec = Spec::new("Panes").class("pe-sheet").on_close(unpeek);
+		.map(|p| tr!("phone.peek.quote_in", pane = p.label()));
+	let spec = Spec::new(tr!("phone.peek.panes")).class("pe-sheet").on_close(unpeek);
 	phone_sheet::open(app, spec, move |app, parts| {
 		build(app, parts, tab, chat, &rest, quote);
 	});
@@ -174,24 +175,24 @@ fn build(app: &mut Tern, parts: Parts, tab: u64, chat: u64, rest: &[u64], quote:
 	let ui = &mut app.ui;
 	let switch = ui!(ui, parts.root =>
 		<button class="pe-switch tp-press tp-btn" type="button"
-			title="Show this pane instead of the chat"
-			on:click={|app: &mut Tern, _| switch(app)}>"Switch"<i:arrow-diag/></button>
+			title={tr!("phone.peek.show_this_pane_instead_of_the_chat")}
+			on:click={|app: &mut Tern, _| switch(app)}>{tr!("phone.peek.switch")}<i:arrow-diag/></button>
 	)
 	.root;
 	ui.insert_before(parts.end, switch, Some(parts.done));
 	let tabs = ui!(ui, parts.page =>
-		<div class="pe-tabs" role="tablist" aria-label="Panes"/>
+		<div class="pe-tabs" role="tablist" aria-label={tr!("phone.peek.panes")}/>
 	)
 	.root;
 	let frame = ui!(ui, parts.page =>
-		<div class="pe-frame" role="tabpanel" aria-label="Pane"
+		<div class="pe-frame" role="tabpanel" aria-label={tr!("phone.peek.pane")}
 			on:pointerdown={|_: &mut Tern, ev| ev.stop()}/>
 	)
 	.root;
 	let r = ui!(ui, parts.foot =>
 		<button class="pe-act tp-press tp-btn" type="button"
 			on:click={|app: &mut Tern, _| copy(app)}>
-			<i:copy/><span ref=copied>"Copy last output"</span>
+			<i:copy/><span ref=copied>{tr!("phone.peek.copy_last_output")}</span>
 		</button>
 	);
 	if let Some(label) = quote {
@@ -414,7 +415,7 @@ fn last_output(app: &Tern) -> Option<String> {
 fn copy(app: &mut Tern) {
 	let Some(out) = last_output(app) else {
 		touch::haptic(app, Haptic::Warning);
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "No command output yet", "");
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("phone.peek.no_command_output_yet"), "");
 		return;
 	};
 	app.ui.copy(out);
@@ -422,10 +423,10 @@ fn copy(app: &mut Tern) {
 	let Some(label) = app.phone_ui.peek.open.as_ref().map(|o| o.copied) else {
 		return;
 	};
-	app.ui.set_text(label, "Copied");
+	app.ui.set_text(label, &tr!("phone.peek.copied"));
 	app.ui.after(COPIED_MS, move |app: &mut Tern| {
 		if app.ui.contains(label) {
-			app.ui.set_text(label, "Copy last output");
+			app.ui.set_text(label, &tr!("phone.peek.copy_last_output"));
 		}
 	});
 }
@@ -438,7 +439,7 @@ fn quote_in(app: &mut Tern) {
 	};
 	let Some(out) = last_output(app) else {
 		touch::haptic(app, Haptic::Warning);
-		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "No command output yet", "");
+		stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("phone.peek.no_command_output_yet"), "");
 		return;
 	};
 	touch::haptic(app, Haptic::Light);
@@ -500,18 +501,18 @@ pub fn run_ended(app: &mut Tern, end: RunEnd) {
 	let place = format!("{dir} · {}", shell.program());
 	let (level, text, sub, feel) = match how {
 		RunHow::Exited(Some(0)) => {
-			(ToastLevel::Success, format!("Ran snippet in {place}"), String::new(), Haptic::Success)
+			(ToastLevel::Success, tr!("phone.peek.ran_snippet", place = &place), String::new(), Haptic::Success)
 		},
 		RunHow::Exited(Some(code)) => {
-			(ToastLevel::Error, format!("Snippet failed · exit {code}"), place, Haptic::Error)
+			(ToastLevel::Error, tr!("phone.peek.snippet_exit", code = code), place, Haptic::Error)
 		},
 		RunHow::Exited(None) => {
-			(ToastLevel::Info, "Snippet stopped".to_owned(), place, Haptic::Warning)
+			(ToastLevel::Info, tr!("phone.peek.snippet_stopped").into_owned(), place, Haptic::Warning)
 		},
-		RunHow::Failed(why) => (ToastLevel::Error, "Snippet failed".to_owned(), why, Haptic::Error),
+		RunHow::Failed(why) => (ToastLevel::Error, tr!("phone.peek.snippet_failed").into_owned(), why, Haptic::Error),
 	};
 	touch::haptic(app, feel);
-	stencil_kit::toast_action(&mut app.ui, level, &text, &sub, "Peek", "", move |app: &mut Tern| {
+	stencil_kit::toast_action(&mut app.ui, level, &text, &sub, &tr!("phone.peek.peek"), "", move |app: &mut Tern| {
 		reveal_run(app, pane, surface, id);
 	});
 	// One row under the top bar, Peek a thumb's target at its end.

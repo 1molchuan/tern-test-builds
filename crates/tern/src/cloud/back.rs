@@ -100,11 +100,16 @@ pub fn integrate(
 	git: GitConfig,
 ) -> Result<Vec<PathBuf>, String> {
 	if machine.checkouts.len() != back.checkouts.len() {
-		return Err(String::from("The returned tab has a different number of checkouts"));
+		return Err(stencil_i18n::tr!(
+			"daemon.cloud_back.returned_tab_has_different_number_checkouts",
+		).into_owned());
 	}
 	for (sent, checkout) in machine.checkouts.iter().zip(&back.checkouts) {
 		if sent.dir != checkout.dir {
-			return Err(format!("The returned checkout does not match {}", sent.dir));
+			return Err(stencil_i18n::tr!(
+				"daemon.cloud_back.returned_checkout_does_match",
+				dir = stencil_i18n::Arg::display(&sent.dir),
+			));
 		}
 	}
 	let mut landed = Vec::with_capacity(back.checkouts.len());
@@ -267,11 +272,15 @@ fn unique_worktree(repo: &Repo, branch: Option<&str>) -> Result<(String, PathBuf
 	let parent = repo
 		.root
 		.parent()
-		.ok_or_else(|| String::from("The checkout has no parent folder"))?;
+		.ok_or_else(|| stencil_i18n::tr!(
+			"daemon.cloud_back.checkout_has_no_parent_folder",
+		).into_owned())?;
 	let name = repo
 		.root
 		.file_name()
-		.ok_or_else(|| String::from("The checkout has no folder name"))?;
+		.ok_or_else(|| stencil_i18n::tr!(
+			"daemon.cloud_back.checkout_has_no_folder_name",
+		).into_owned())?;
 	let branch = branch.unwrap_or("tern");
 	for n in 1_u64.. {
 		let suffix = if n == 1 {
@@ -286,7 +295,11 @@ fn unique_worktree(repo: &Repo, branch: Option<&str>) -> Result<(String, PathBuf
 		let available = match fs::symlink_metadata(&root) {
 			Ok(_) => false,
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-			Err(error) => return Err(format!("Cannot inspect {}: {error}", root.display())),
+			Err(error) => return Err(stencil_i18n::tr!(
+				"daemon.cloud_back.inspect",
+				root = stencil_i18n::Arg::display(&root.display()),
+				error = stencil_i18n::Arg::display(&error),
+			)),
 		};
 		if available
 			&& optional(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")])?
@@ -295,7 +308,7 @@ fn unique_worktree(repo: &Repo, branch: Option<&str>) -> Result<(String, PathBuf
 			return Ok((branch, root));
 		}
 	}
-	Err(String::from("No unused cloud branch or worktree name"))
+	Err(stencil_i18n::tr!("daemon.cloud_back.no_unused_branch_worktree_name").into_owned())
 }
 
 fn git_text(repo: &Repo, args: &[&str]) -> Result<String, String> {
@@ -404,12 +417,16 @@ pub fn download(
 	static NEXT: AtomicU64 = AtomicU64::new(1);
 	const CHUNK: u64 = 1024 * 1024;
 	let mut file =
-		fs::File::create(local).map_err(|e| format!("cannot create {}: {e}", local.display()))?;
+		fs::File::create(local).map_err(|e| stencil_i18n::tr!(
+			"daemon.cloud_back.create",
+			local = stencil_i18n::Arg::display(&local.display()),
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	let mut offset = 0u64;
 	let mut size = None;
 	loop {
 		if cancel.load(Ordering::Relaxed) {
-			return Err(String::from("bring back cancelled"));
+			return Err(stencil_i18n::tr!("daemon.cloud_back.bring_back_cancelled").into_owned());
 		}
 		let id = NEXT.fetch_add(1, Ordering::Relaxed);
 		let start = offset;
@@ -417,23 +434,36 @@ pub fn download(
 		let deadline = Instant::now() + Duration::from_secs(120);
 		loop {
 			if cancel.load(Ordering::Relaxed) {
-				return Err(String::from("bring back cancelled"));
+				return Err(stencil_i18n::tr!("daemon.cloud_back.bring_back_cancelled").into_owned());
 			}
 			let remaining = deadline.saturating_duration_since(Instant::now());
 			if remaining.is_zero() {
-				return Err(format!("timed out downloading {remote}"));
+				return Err(stencil_i18n::tr!(
+					"daemon.cloud_back.timed_out_downloading",
+					remote = stencil_i18n::Arg::display(&remote),
+				));
 			}
 			let inbound = match replies.recv_timeout(remaining.min(Duration::from_millis(100))) {
 				Ok(inbound) => inbound,
 				Err(flume::RecvTimeoutError::Timeout) => continue,
 				Err(flume::RecvTimeoutError::Disconnected) => {
-					return Err(format!("connection lost downloading {remote}"));
+					return Err(stencil_i18n::tr!(
+						"daemon.cloud_back.connection_lost_downloading",
+						remote = stencil_i18n::Arg::display(&remote),
+					));
 				},
 			};
 			match inbound {
-				Inbound::Lost => return Err(format!("connection lost downloading {remote}")),
+				Inbound::Lost => return Err(stencil_i18n::tr!(
+					"daemon.cloud_back.connection_lost_downloading",
+					remote = stencil_i18n::Arg::display(&remote),
+				)),
 				Inbound::Reply(Reply::Failed { id: answer, error }) if answer == id => {
-					return Err(format!("cannot download {remote}: {error:?}"));
+					return Err(stencil_i18n::tr!(
+						"daemon.cloud_back.download",
+						remote = stencil_i18n::Arg::display(&remote),
+						error = format!("{:?}", error),
+					));
 				},
 				Inbound::Reply(Reply::Bytes { id: answer, offset: at, bytes, size: total, last })
 					if answer == id =>
@@ -443,12 +473,19 @@ pub fn download(
 						|| bytes.len() as u64 > total.saturating_sub(offset)
 						|| offset.saturating_add(bytes.len() as u64) > start.saturating_add(CHUNK)
 					{
-						return Err(format!("inconsistent byte range downloading {remote}"));
+						return Err(stencil_i18n::tr!(
+							"daemon.cloud_back.inconsistent_byte_range_downloading",
+							remote = stencil_i18n::Arg::display(&remote),
+						));
 					}
 					size = Some(total);
 					file
 						.write_all(&bytes)
-						.map_err(|e| format!("cannot write {}: {e}", local.display()))?;
+						.map_err(|e| stencil_i18n::tr!(
+							"daemon.cloud_back.write",
+							local = stencil_i18n::Arg::display(&local.display()),
+							e = stencil_i18n::Arg::display(&e),
+						))?;
 					offset += bytes.len() as u64;
 					progress(offset, total);
 					if last {
@@ -456,7 +493,10 @@ pub fn download(
 							return Ok(());
 						}
 						if offset == start {
-							return Err(format!("no bytes received downloading {remote}"));
+							return Err(stencil_i18n::tr!(
+								"daemon.cloud_back.no_bytes_received_downloading",
+								remote = stencil_i18n::Arg::display(&remote),
+							));
 						}
 						break;
 					}
@@ -589,13 +629,13 @@ fn return_run(
 	};
 	let check = || {
 		if cancel.load(std::sync::atomic::Ordering::Relaxed) {
-			Err(String::from("Bring back canceled"))
+			Err(stencil_i18n::tr!("daemon.cloud_back.bring_back_canceled").into_owned())
 		} else {
 			Ok(())
 		}
 	};
 	check()?;
-	emit(Event::Step(String::from("Resuming cloud machine…")));
+	emit(Event::Step(stencil_i18n::tr!("daemon.cloud_back.resuming_machine").into_owned()));
 	if order
 		.provider
 		.client
@@ -614,7 +654,10 @@ fn return_run(
 		.machine
 		.host
 		.parse()
-		.map_err(|e| format!("Invalid cloud host: {e}"))?;
+		.map_err(|e| stencil_i18n::tr!(
+			"daemon.cloud_back.invalid_host",
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	let options =
 		remote::Options { window: String::from(super::WORK_WINDOW), ..remote::Options::default() };
 	let deadline = Instant::now() + Duration::from_secs(90);
@@ -631,7 +674,10 @@ fn return_run(
 	let look = || {
 		client
 			.inspect()
-			.map_err(|e| format!("Cloud daemon didn't answer: {e}"))
+			.map_err(|e| stencil_i18n::tr!(
+				"daemon.cloud_back.didn_answer",
+				e = stencil_i18n::Arg::display(&e),
+			))
 	};
 	let collect = |listed: &wire::Inspect| -> Vec<(usize, super::job::Ended, bool)> {
 		order
@@ -662,11 +708,13 @@ fn return_run(
 			match answers.recv_timeout(Duration::from_secs(1)) {
 				Ok(answer) => break answer,
 				Err(flume::RecvTimeoutError::Timeout) => {},
-				Err(_) => return Err(String::from("Bring back question closed")),
+				Err(_) => return Err(stencil_i18n::tr!(
+					"daemon.cloud_back.bring_back_question_closed",
+				).into_owned()),
 			}
 		};
 		if answer == super::job::Answer::Wait {
-			emit(Event::Step(String::from("Waiting for omp to finish…")));
+			emit(Event::Step(stencil_i18n::tr!("daemon.cloud_back.waiting_omp_finish").into_owned()));
 			while omp.iter().any(|(_, _, busy)| *busy) {
 				check()?;
 				std::thread::sleep(Duration::from_secs(1));
@@ -708,12 +756,16 @@ fn return_run(
 				break;
 			}
 			if Instant::now() >= deadline {
-				return Err(String::from("omp didn't end in time; try bring back after it exits"));
+				return Err(stencil_i18n::tr!(
+					"daemon.cloud_back.omp_didn_end_time_try_bring",
+				).into_owned());
 			}
 			std::thread::sleep(Duration::from_millis(200));
 		}
 	}
-	emit(Event::Step(String::from("Packing cloud checkouts and conversations…")));
+	emit(Event::Step(stencil_i18n::tr!(
+		"daemon.cloud_back.packing_checkouts_conversations",
+	).into_owned()));
 	let local = super::capture::temp_dir()?;
 	struct Temp(PathBuf);
 	impl Drop for Temp {
@@ -772,13 +824,19 @@ fn return_run(
 						surfaces:   false,
 					})
 					.unwrap_or_default();
-				return Err(format!("Cloud packing failed ({status}): {}", text.trim()));
+				return Err(stencil_i18n::tr!(
+					"daemon.cloud_back.packing_failed",
+					status = stencil_i18n::Arg::display(&status),
+					trim = stencil_i18n::Arg::display(&text.trim()),
+				));
 			}
 			break;
 		}
 		for update in client.updates() {
 			match update {
-				Update::Lost => return Err(String::from("Cloud connection was lost")),
+				Update::Lost => return Err(stencil_i18n::tr!(
+					"daemon.cloud_back.connection_lost",
+				).into_owned()),
 				Update::Failed { pane: failed, error } if failed == pane => return Err(error),
 				_ => {},
 			}
@@ -791,7 +849,10 @@ fn return_run(
 	})));
 	let download_file = |name: &str| -> Result<(), String> {
 		if Path::new(name).components().count() != 1 || name == "." || name == ".." {
-			return Err(format!("Invalid cloud artifact name: {name}"));
+			return Err(stencil_i18n::tr!(
+				"daemon.cloud_back.invalid_artifact_name",
+				name = stencil_i18n::Arg::display(&name),
+			));
 		}
 		download(
 			&client,
@@ -800,10 +861,11 @@ fn return_run(
 			&local.join(name),
 			cancel,
 			&mut |done, size| {
-				emit(Event::Step(format!(
-					"Downloading {name} · {}/{} MB…",
-					done / 1_000_000,
-					size / 1_000_000
+				emit(Event::Step(stencil_i18n::tr!(
+					"daemon.cloud_back.downloading_mb",
+					name = stencil_i18n::Arg::display(&name),
+					value_1 = stencil_i18n::Arg::display(&(done / 1_000_000)),
+					value_2 = stencil_i18n::Arg::display(&(size / 1_000_000)),
 				)));
 			},
 		)
@@ -811,7 +873,10 @@ fn return_run(
 	download_file("back.json")?;
 	let back: super::pack::Back =
 		serde_json::from_slice(&std::fs::read(local.join("back.json")).map_err(|e| e.to_string())?)
-			.map_err(|e| format!("Invalid cloud return manifest: {e}"))?;
+			.map_err(|e| stencil_i18n::tr!(
+				"daemon.cloud_back.invalid_return_manifest",
+				e = stencil_i18n::Arg::display(&e),
+			))?;
 	for checkout in &back.checkouts {
 		download_file(&checkout.bundle)?;
 	}
@@ -819,7 +884,9 @@ fn return_run(
 		download_file(&conversation.archive)?;
 	}
 	check()?;
-	emit(Event::Step(String::from("Restoring checkouts locally…")));
+	emit(Event::Step(stencil_i18n::tr!(
+		"daemon.cloud_back.restoring_checkouts_locally",
+	).into_owned()));
 	let landed = integrate(&order.machine, &back, &local, order.git)?;
 	let mut sessions = std::collections::BTreeMap::new();
 	for conversation in &back.conversations {
@@ -829,10 +896,14 @@ fn return_run(
 			.tab
 			.panes
 			.get(conversation.pane)
-			.ok_or_else(|| String::from("Cloud conversation names an unknown pane"))?;
+			.ok_or_else(|| stencil_i18n::tr!(
+				"daemon.cloud_back.conversation_names_unknown_pane",
+			).into_owned())?;
 		let cwd = map_cwd(&order.machine, &landed, &pane.dir);
 		let mut omp = crate::omp::command()
-			.ok_or_else(|| String::from("omp isn't installed on this computer"))?;
+			.ok_or_else(|| stencil_i18n::tr!(
+				"daemon.cloud_back.omp_isn_installed_computer",
+			).into_owned())?;
 		let output = omp
 			.arg("session")
 			.arg("unpack")
@@ -840,11 +911,14 @@ fn return_run(
 			.arg("--cwd")
 			.arg(&cwd)
 			.output()
-			.map_err(|e| format!("Couldn't unpack omp conversation: {e}"))?;
+			.map_err(|e| stencil_i18n::tr!(
+				"daemon.cloud_back.unpack_omp_conversation",
+				e = stencil_i18n::Arg::display(&e),
+			))?;
 		if !output.status.success() {
-			return Err(format!(
-				"omp session unpack failed: {}",
-				String::from_utf8_lossy(&output.stderr).trim()
+			return Err(stencil_i18n::tr!(
+				"daemon.cloud_back.omp_session_unpack_failed",
+				value_1 = stencil_i18n::Arg::display(&(String::from_utf8_lossy(&output.stderr).trim())),
 			));
 		}
 		let file = String::from_utf8(output.stdout)
@@ -852,11 +926,14 @@ fn return_run(
 			.trim()
 			.to_owned();
 		if file.is_empty() {
-			return Err(String::from("omp session unpack returned no session file"));
+			return Err(stencil_i18n::tr!(
+				"daemon.cloud_back.omp_session_unpack_returned_no_session",
+			).into_owned());
 		}
 		if super::resume_line(Some(""), &file).is_none() {
-			return Err(format!(
-				"Tern doesn't know how your shell quotes {file}. Resume it with omp yourself."
+			return Err(stencil_i18n::tr!(
+				"daemon.cloud_back.doesn_know_how_shell_quotes_resume",
+				file = stencil_i18n::Arg::display(&file),
 			));
 		}
 		sessions.insert(conversation.pane, file);
@@ -867,7 +944,7 @@ fn return_run(
 		match finished.recv_timeout(Duration::from_secs(1)) {
 			Ok(discard) => break discard,
 			Err(flume::RecvTimeoutError::Timeout) => {},
-			Err(_) => return Err(String::from("Local tab was not opened")),
+			Err(_) => return Err(stencil_i18n::tr!("daemon.cloud_back.local_tab_opened").into_owned()),
 		}
 	};
 	match disposition(discard) {

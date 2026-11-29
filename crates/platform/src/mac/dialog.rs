@@ -97,7 +97,7 @@ pub fn answer(
 	answer: DialogResponse<'_>,
 ) -> Result<(), HostError> {
 	if !is_showing(view, id) {
-		return Err(HostError::Failed("no dialog is showing".into()));
+		return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()));
 	}
 	let sheet = SHOWING.with(|showing| {
 		showing
@@ -112,15 +112,15 @@ pub fn answer(
 			})
 			.map(|entry| entry.sheet.clone())
 	});
-	let sheet = sheet.ok_or_else(|| HostError::Failed("no dialog is showing".into()))?;
+	let sheet = sheet.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()))?;
 	let (window, response) = match (&sheet, answer) {
 		(Sheet::Open(panel, forced), DialogResponse::Open(paths)) => {
 			if paths.len() > 1 && !panel.allowsMultipleSelection() {
-				return Err(HostError::Failed("the open dialog picks one item".into()));
+				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.single_selection").into_owned()));
 			}
 			let window = panel.sheetParent();
 			if window.is_none() {
-				return Err(HostError::Failed("no dialog is showing".into()));
+				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()));
 			}
 			*forced.borrow_mut() = Some(paths.to_vec());
 			(window, NSModalResponseOK)
@@ -135,14 +135,14 @@ pub fn answer(
 			};
 			let name = path
 				.file_name()
-				.ok_or_else(|| HostError::Failed("save answer needs a file name".into()))?;
+				.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.missing_filename").into_owned()))?;
 			let directory = path
 				.parent()
 				.and_then(NSURL::from_directory_path)
-				.ok_or_else(|| HostError::Failed("save answer needs a directory".into()))?;
+				.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.missing_directory").into_owned()))?;
 			let window = panel.sheetParent();
 			if window.is_none() {
-				return Err(HostError::Failed("no dialog is showing".into()));
+				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()));
 			}
 			panel.setDirectoryURL(Some(&directory));
 			panel.setNameFieldStringValue(&NSString::from_str(&name.to_string_lossy()));
@@ -151,14 +151,18 @@ pub fn answer(
 		},
 		(Sheet::Message(alert, count, _), DialogResponse::Button { index, checked }) => {
 			if index >= *count {
-				return Err(HostError::Failed(format!("alert has {count} button(s), got {index}")));
+				return Err(HostError::Failed(stencil_i18n::tr!(
+					"dialog_error.invalid_button",
+					count = *count,
+					index = index,
+				)));
 			}
 			if checked.is_some() && !alert.showsSuppressionButton() {
-				return Err(HostError::Failed("alert has no checkbox".into()));
+				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.no_checkbox").into_owned()));
 			}
 			let window = alert.window().sheetParent();
 			if window.is_none() {
-				return Err(HostError::Failed("no dialog is showing".into()));
+				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()));
 			}
 			if let Some(checked) = checked
 				&& let Some(checkbox) = alert.suppressionButton()
@@ -179,13 +183,13 @@ pub fn answer(
 		},
 		(Sheet::Message(alert, _, cancel), DialogResponse::Cancel) => {
 			if cancel.is_none() {
-				return Err(HostError::Failed("alert has no cancel button".into()));
+				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.no_cancel").into_owned()));
 			}
 			(alert.window().sheetParent(), NSModalResponseCancel)
 		},
-		_ => return Err(HostError::Failed("answer does not match the showing dialog".into())),
+		_ => return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.wrong_answer").into_owned())),
 	};
-	let window = window.ok_or_else(|| HostError::Failed("no dialog is showing".into()))?;
+	let window = window.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()))?;
 	match sheet {
 		Sheet::Open(panel, _) => {
 			window.endSheet_returnCode(&panel, response);
@@ -330,7 +334,7 @@ pub fn message_box(view: &StencilView, message: &MessageBox) -> DialogId {
 			alert.setInformativeText(&NSString::from_str(detail));
 		}
 		let labels = if message.buttons.is_empty() {
-			vec![String::from("OK")]
+			vec![stencil_i18n::tr!("dialog.ok").into_owned()]
 		} else {
 			message
 				.buttons

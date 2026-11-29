@@ -22,6 +22,7 @@
 
 use std::time::Duration;
 
+use stencil_i18n::tr;
 use stencil_hash::HashMap;
 use stencil_kit::ToastLevel;
 use stencil_tern_icons::Icon;
@@ -119,7 +120,7 @@ impl Pill {
 			return;
 		};
 		let r = ui!(ui, self.host =>
-			<div class="tn-rec" role="toolbar" aria-label="Recording"
+			<div class="tn-rec" role="toolbar" aria-label={tr!("stage.record.recording")}
 				on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
 				<span class="tn-rec-dot" aria-hidden="true"/>
 				<span ref=time class="tn-rec-time" role="timer"/>
@@ -127,25 +128,25 @@ impl Pill {
 			</div>
 		);
 		let (class, note) = match look {
-			Look::Recording => ("on", ""),
-			Look::Paused => ("paused", "Paused"),
-			Look::Full => ("full", "Limit reached"),
-			Look::Uploading => ("uploading", "Uploading…"),
+			Look::Recording => ("on", std::borrow::Cow::Borrowed("")),
+			Look::Paused => ("paused", tr!("stage.record.paused")),
+			Look::Full => ("full", tr!("stage.record.limit_reached")),
+			Look::Uploading => ("uploading", tr!("stage.record.uploading")),
 		};
 		ui.add_class(r.root, class);
-		ui.set_text(r.note, note);
+		ui.set_text(r.note, &note);
 		match look {
 			Look::Recording => {
 				ui!(ui, r.root =>
-					<button class="tn-rec-btn" type="button" title="Pause recording"
-						aria-label="Pause recording"
+					<button class="tn-rec-btn" type="button" title={tr!("stage.record.pause_recording")}
+						aria-label={tr!("stage.record.pause_recording")}
 						on:click={move |app: &mut Tern, _| act(app, id, RecordAction::Pause)}><i:pause/></button>
 				);
 			},
 			Look::Paused => {
 				ui!(ui, r.root =>
-					<button class="tn-rec-btn" type="button" title="Resume recording"
-						aria-label="Resume recording"
+					<button class="tn-rec-btn" type="button" title={tr!("stage.record.resume_recording")}
+						aria-label={tr!("stage.record.resume_recording")}
 						on:click={move |app: &mut Tern, _| act(app, id, RecordAction::Resume)}><i:play/></button>
 				);
 			},
@@ -153,8 +154,8 @@ impl Pill {
 		}
 		if look != Look::Uploading {
 			ui!(ui, r.root =>
-				<button class="tn-rec-btn tn-rec-stop" type="button" title="Stop recording and upload"
-					aria-label="Stop recording"
+				<button class="tn-rec-btn tn-rec-stop" type="button" title={tr!("stage.record.stop_recording_and_upload")}
+					aria-label={tr!("stage.record.stop_recording")}
 					on:click={move |app: &mut Tern, _| act(app, id, RecordAction::Stop)}><i:stop/></button>
 			);
 		}
@@ -247,8 +248,8 @@ fn start(app: &mut Tern, id: u64) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Sign in to record panes",
-			"Recordings upload to live.omp.sh with your Stencil account",
+			&tr!("stage.record.sign_in_to_record_panes"),
+			&tr!("stage.record.recordings_upload_to_live_omp_sh_with"),
 		);
 		super::account::sign_in(app, false);
 		return;
@@ -268,7 +269,7 @@ fn act(app: &mut Tern, id: u64, action: RecordAction) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Can't record this pane",
+				&tr!("stage.record.can_t_record_this_pane"),
 				&error.to_string(),
 			);
 		},
@@ -276,8 +277,8 @@ fn act(app: &mut Tern, id: u64, action: RecordAction) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Can't record this pane",
-				"Its host is not connected",
+				&tr!("stage.record.can_t_record_this_pane"),
+				&tr!("stage.record.its_host_is_not_connected"),
 			);
 		},
 	}
@@ -367,7 +368,7 @@ fn finished(app: &mut Tern, id: u64, recorded: Recorded) {
 		},
 		Err(error) => {
 			tracing::warn!(pane = id, %error, "pane recording failed");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Recording failed", &error);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.record.recording_failed"), &error);
 		},
 	}
 }
@@ -415,7 +416,7 @@ fn upload(app: &mut Tern, id: u64, cast: bytes::Bytes) {
 		.map(Bearer::Access)
 		.or_else(|| super::account::scripted_in(app).then_some(Bearer::Scripted));
 	let Some(bearer) = bearer else {
-		failed_upload(app, id, &cast, String::from("Sign in to Stencil to upload recordings"));
+		failed_upload(app, id, &cast, tr!("stage.record.sign_in_to_stencil_to_upload_recordings").into_owned());
 		return;
 	};
 	let (tx, rx) = flume::bounded(1);
@@ -454,7 +455,7 @@ fn failed_upload(app: &mut Tern, id: u64, cast: &[u8], error: String) {
 /// toast says where.
 #[cfg(all(native, not(desktop)))]
 fn upload(app: &mut Tern, id: u64, cast: bytes::Bytes) {
-	failed_upload(app, id, &cast, String::from("Uploading recordings needs Tern for the desktop"));
+	failed_upload(app, id, &cast, tr!("stage.record.uploading_recordings_needs_tern_for_the_desktop").into_owned());
 }
 
 /// A browser tab keeps no files: the clip is dropped, and a toast says so.
@@ -463,8 +464,8 @@ fn upload(app: &mut Tern, _id: u64, _cast: bytes::Bytes) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		ToastLevel::Error,
-		"Couldn't keep the recording",
-		"Stop recordings in Tern for the desktop to upload them",
+		&tr!("stage.record.couldn_t_keep_the_recording"),
+		&tr!("stage.record.stop_recordings_in_tern_for_the_desktop"),
 	);
 }
 
@@ -491,12 +492,20 @@ fn post(bearer: &Bearer, cast: &[u8]) -> Result<String, String> {
 		.header("Content-Encoding", "gzip")
 		.header("Accept", "application/json")
 		.send(cast)
-		.map_err(|e| format!("Could not reach {origin}: {e}"))?;
+		.map_err(|e| tr!(
+			"stage.record.could_not_reach",
+			origin = AsRef::<str>::as_ref(&origin),
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	let status = response.status().as_u16();
 	let body = response
 		.body_mut()
 		.read_to_vec()
-		.map_err(|e| format!("Could not read the answer from {origin}: {e}"))?;
+		.map_err(|e| tr!(
+			"stage.record.could_not_read_the_answer_from",
+			origin = AsRef::<str>::as_ref(&origin),
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	answer(status, &body)
 }
 
@@ -515,20 +524,23 @@ fn answer(status: u16, body: &[u8]) -> Result<String, String> {
 	if (200..300).contains(&status) {
 		return field("url")
 			.filter(|url| url.starts_with("https://") || url.starts_with("http://"))
-			.ok_or_else(|| String::from("The clip service gave no link"));
+			.ok_or_else(|| tr!("stage.record.the_clip_service_gave_no_link").into_owned());
 	}
-	Err(field("error").unwrap_or_else(|| format!("The clip service answered {status}")))
+	Err(field("error").unwrap_or_else(|| tr!(
+		"stage.record.the_clip_service_answered",
+		status = status,
+	)))
 }
 
 /// Saves clip `cast` under the state directory's `recordings/`: its path.
 #[cfg(native)]
 fn save(cast: &[u8]) -> Result<std::path::PathBuf, String> {
 	let dir = crate::daemon::state_dir()
-		.ok_or_else(|| String::from("Tern has no state directory"))?
+		.ok_or_else(|| tr!("stage.record.tern_has_no_state_directory").into_owned())?
 		.join("recordings");
 	std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 	let stamp = jiff::Timestamp::now().strftime("%Y%m%d-%H%M%S");
-	let mut path = dir.join(format!("tern-{stamp}.ompcast.gz"));
+	let mut path = dir.join(format!("Tern-{stamp}.ompcast.gz"));
 	let mut n = 1;
 	while path.exists() {
 		n += 1;
@@ -576,19 +588,27 @@ fn report(app: &mut Tern, id: u64, clip: Clip) {
 			stencil_kit::toast_action(
 				&mut app.ui,
 				ToastLevel::Success,
-				"Clip uploaded",
-				&format!("Link copied · {url}"),
-				"Open",
+				&tr!("stage.record.clip_uploaded"),
+				&tr!("stage.record.link_copied", url = AsRef::<str>::as_ref(&url)),
+				&tr!("stage.record.open"),
 				"",
 				move |app: &mut Tern| app.system.open_url(open.clone()),
 			);
 		},
 		Err((error, saved)) => {
 			let sub = match saved {
-				Ok(path) => format!("{error} · saved to {}", path.display()),
-				Err(why) => format!("{error} · not saved: {why}"),
+				Ok(path) => tr!(
+					"stage.record.saved_to",
+					error = stencil_i18n::Arg::display(&error),
+					path_display = stencil_i18n::Arg::display(&(path.display())),
+				),
+				Err(why) => tr!(
+					"stage.record.not_saved",
+					error = stencil_i18n::Arg::display(&error),
+					why = stencil_i18n::Arg::display(&why),
+				),
 			};
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't upload the clip", &sub);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.record.couldn_t_upload_the_clip"), &sub);
 		},
 	}
 }

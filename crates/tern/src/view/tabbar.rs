@@ -297,7 +297,7 @@ pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
 				color: t.color,
 				limits: t.limits,
 				sub: if panes > 1 {
-					format!("{cwd} · {panes} panes")
+					stencil_i18n::tr!("core.tabbar.panes", cwd = cwd.as_str(), count = panes)
 				} else {
 					cwd
 				},
@@ -454,15 +454,15 @@ pub fn meta(ui: &mut stencil_ui::Ui<Tern>, host: NodeId, hint: &str) {
 /// whole GiB, else `512 MB`.
 pub fn memory_text(mib: u32) -> String {
 	if mib.is_multiple_of(1024) {
-		format!("{} GB", mib / 1024)
+		stencil_i18n::tr!("core.tabbar.value1_gb", value1 = stencil_i18n::Arg::display(&(mib / 1024)))
 	} else {
-		format!("{mib} MB")
+		stencil_i18n::tr!("core.tabbar.mib_mb", mib = mib)
 	}
 }
 
 /// What `limits` hold a tab to (`4 vCPU · 8 GB`); `None` without any.
 pub fn limits_text(limits: &Limits) -> Option<String> {
-	let cpus = limits.cpus.map(|n| format!("{n} vCPU"));
+	let cpus = limits.cpus.map(|n| stencil_i18n::tr!("core.tabbar.n_vcpu", n = stencil_i18n::Arg::display(&n)));
 	let memory = limits.memory_mib.map(|m| memory_text(m.get()));
 	match (cpus, memory) {
 		(Some(c), Some(m)) => Some(format!("{c} · {m}")),
@@ -473,7 +473,7 @@ pub fn limits_text(limits: &Limits) -> Option<String> {
 /// What a tab row's accessible name adds for its [`limits_text`]
 /// (`, limited to 4 vCPU`); nothing without limits.
 pub fn spoken_limits(limited: Option<&str>) -> String {
-	limited.map_or_default(|l| format!(", limited to {l}"))
+	limited.map_or_default(|l| stencil_i18n::tr!("core.tabbar.limited_to_l", l = l))
 }
 
 /// Mounts the gauge a limited tab row shows (`.tn-lim`, titled with its
@@ -488,7 +488,7 @@ pub fn limits_gauge(ui: &mut stencil_ui::Ui<Tern>, row: NodeId, before: NodeId, 
 
 /// A limited tab's gauge's tooltip.
 fn gauge_title(limited: &str) -> String {
-	format!("Limited to {limited}")
+	stencil_i18n::tr!("core.tabbar.limited_to_limited", limited = limited)
 }
 
 /// Ends tab row `row` with its close button (`.tn-tx`).
@@ -499,7 +499,7 @@ fn gauge_title(limited: &str) -> String {
 /// ([`close_tab`]). It is no Tab stop of its own: the keys close tabs.
 pub fn close_button(ui: &mut stencil_ui::Ui<Tern>, row: NodeId, id: u64) {
 	ui!(ui, row =>
-		<button class="tn-tx" tabindex="-1" title="Close tab" aria-label="Close tab"
+		<button class="tn-tx" tabindex="-1" title={stencil_i18n::tr!("core.tabbar.close_tab")} aria-label={stencil_i18n::tr!("core.tabbar.close_tab")}
 			on:pointerdown={|_app: &mut Tern, ev| ev.stop()}
 			on:click={move |app: &mut Tern, ev| { ev.stop(); close_tab(app, id); }}><i:x/></button>
 	);
@@ -736,46 +736,46 @@ pub fn mount(app: &mut Tern) {
 	let files = super::files::is_open(app);
 	let ui = &mut app.ui;
 	let r = ui!(ui, body =>
-		<nav id="tabbar" aria-label="Tabs">
+		<nav id="tabbar" aria-label={stencil_i18n::tr!("core.tabbar.tabs")}>
 			<div ref=inner class="tb-in">
 				<div ref=tabs class="tb-tabs"/>
-				<button ref=add class="icon-btn tb-row tb-add" title={Command::NewTab.title()} aria-label="New tab"
+				<button ref=add class="icon-btn tb-row tb-add" title={Command::NewTab.title()} aria-label={stencil_i18n::tr!("core.tabbar.new_tab")}
 					on:click={super::addstrip::click}>
-					<i:plus ref=add_icon/><span class="lbl">"New tab"</span><Kbds keys={&Command::NewTab.keys()}/>
+					<i:plus ref=add_icon/><span class="lbl">{stencil_i18n::tr!("core.tabbar.new_tab")}</span><Kbds keys={&Command::NewTab.keys()}/>
 				</button>
-				<div ref=blocks class="tb-blocks" role="toolbar" aria-label="New tab with"/>
-				<button class="icon-btn tb-row tb-files tn-files-t" title={super::files::toggle_title(files)} aria-label="Files"
+				<div ref=blocks class="tb-blocks" role="toolbar" aria-label={stencil_i18n::tr!("core.tabbar.new_tab_with")}/>
+				<button class="icon-btn tb-row tb-files tn-files-t" title={super::files::toggle_title(files)} aria-label={stencil_i18n::tr!("core.tabbar.files")}
 					aria-pressed={if files { "true" } else { "false" }}
 					on:click={|app: &mut Tern, _| Command::Files.run(app)}>
-					<i:files/><span class="lbl">"Files"</span><Kbds keys={&Command::Files.keys()}/>
+					<i:files/><span class="lbl">{stencil_i18n::tr!("core.tabbar.files")}</span><Kbds keys={&Command::Files.keys()}/>
 				</button>
 				<button ref=prefs_row class="icon-btn tb-row tb-set" title={Command::Preferences.title()}
-					aria-label="Settings" aria-pressed="false" on:click={toggle_prefs}>
-					<i:gear/><span class="lbl">"Settings"</span><Kbds keys={&Command::Preferences.keys()}/>
+					aria-label={stencil_i18n::tr!("core.tabbar.settings")} aria-pressed="false" on:click={toggle_prefs}>
+					<i:gear/><span class="lbl">{stencil_i18n::tr!("core.tabbar.settings")}</span><Kbds keys={&Command::Preferences.keys()}/>
 				</button>
 				<span class="tb-sp"/>
-				<button ref=cmd class="tb-cmd" aria-label="Run a command"
+				<button ref=cmd class="tb-cmd" aria-label={stencil_i18n::tr!("core.tabbar.run_a_command")}
 					on:click={|app: &mut Tern, _| palette::open(app)}>
-					<i:search/><span class="lbl">"Run a command"</span>
+					<i:search/><span class="lbl">{stencil_i18n::tr!("core.tabbar.run_a_command")}</span>
 					<Kbds keys={&keymap::shown_caps(&keymap::Action::Palette)}/>
 				</button>
-				<div class="tb-tools" role="group" aria-label="Blocks">
-					<button class="icon-btn tn-files-t" title={super::files::toggle_title(files)} aria-label="Files"
+				<div class="tb-tools" role="group" aria-label={stencil_i18n::tr!("core.tabbar.blocks")}>
+					<button class="icon-btn tn-files-t" title={super::files::toggle_title(files)} aria-label={stencil_i18n::tr!("core.tabbar.files")}
 						aria-pressed={if files { "true" } else { "false" }}
 						on:click={|app: &mut Tern, _| Command::Files.run(app)}><i:files/></button>
-					<button class="icon-btn" title={Command::SplitRight.title()} aria-label="Split right"
+					<button class="icon-btn" title={Command::SplitRight.title()} aria-label={stencil_i18n::tr!("core.tabbar.split_right")}
 						on:click={|app: &mut Tern, _| Command::SplitRight.run(app)}><i:split/></button>
-					<button class="icon-btn" title={Command::SplitDown.title()} aria-label="Split down"
+					<button class="icon-btn" title={Command::SplitDown.title()} aria-label={stencil_i18n::tr!("core.tabbar.split_down")}
 						on:click={|app: &mut Tern, _| Command::SplitDown.run(app)}><i:split-down/></button>
-					<button ref=find class="icon-btn" title={Command::Find.title()} aria-label="Find"
+					<button ref=find class="icon-btn" title={Command::Find.title()} aria-label={stencil_i18n::tr!("core.tabbar.find")}
 						aria-pressed="false"
 						on:click={|app: &mut Tern, _| Command::Find.run(app)}><i:search/></button>
 					<button class="icon-btn tb-cmdk"
-						title={format!("Run a command…  {}", keymap::shown_label(&keymap::Action::Palette))}
-						aria-label="Run a command"
+						title={stencil_i18n::tr!("core.tabbar.run_a_command_value1", value1 = stencil_i18n::Arg::display(&(keymap::shown_label(&keymap::Action::Palette))))}
+						aria-label={stencil_i18n::tr!("core.tabbar.run_a_command")}
 						on:click={|app: &mut Tern, _| palette::open(app)}><i:slash/></button>
 					<button ref=prefs class="icon-btn tb-prefs" title={Command::Preferences.title()}
-						aria-label="Settings" aria-pressed="false" on:click={toggle_prefs}><i:gear/></button>
+						aria-label={stencil_i18n::tr!("core.tabbar.settings")} aria-pressed="false" on:click={toggle_prefs}><i:gear/></button>
 				</div>
 			</div>
 		</nav>
@@ -791,7 +791,7 @@ pub fn mount(app: &mut Tern) {
 	tabdrag::attach(ui, r.tabs, List::Bar);
 	// One Tab stop (the active tab); ← → Home End move to another, ⏎ / Space
 	// select it (`strip_key`).
-	stencil_kit::Tabs::<Tern>::attach_manual(ui, r.tabs, "Tabs");
+	stencil_kit::Tabs::<Tern>::attach_manual(ui, r.tabs, &stencil_i18n::tr!("core.tabbar.tabs"));
 	ui.on(r.tabs, EventKind::KeyDown, strip_key);
 	ui.on(r.tabs, EventKind::Wheel, sideways);
 	// Settings' click-away scrim ends at the stage. A press on the dock is

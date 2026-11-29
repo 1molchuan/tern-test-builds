@@ -25,6 +25,7 @@
 //! Back named for the level above ([`crumbs`], [`pop`]). Each pushed page
 //! slides in from the right on a smooth spring ([`push_in`]).
 
+use stencil_i18n::tr;
 use stencil_db::sqlite::ident::ObjectId;
 use stencil_kit::DialogHandle;
 use stencil_tern_icons::Icon;
@@ -155,7 +156,7 @@ pub fn crumbs(app: &Tern, id: u64) -> Option<Vec<Crumb>> {
 		Area::Pragmas => {
 			let mut levels = vec![crumb(db)];
 			if super::pragmas::phone_picking(app, id) {
-				levels.push(crumb(String::from("Pragmas")));
+				levels.push(crumb(tr!("sqlite.phone_query.pragmas").into_owned()));
 			}
 			Some(levels)
 		},
@@ -277,12 +278,12 @@ pub fn open_db_sheet(app: &mut Tern, id: u64) {
 			.class("sqq-dbs"),
 		move |app, parts| {
 			let ui = &mut app.ui;
-			let g = phone_sheet::group(ui, parts.page, "Database");
+			let g = phone_sheet::group(ui, parts.page, &tr!("sqlite.phone_query.database"));
 			let changed = match pragmas {
 				0 => String::new(),
-				n => format!("{n} changed"),
+				n => tr!("sqlite.phone_query.n_changed", n = stencil_i18n::Arg::display(&n)),
 			};
-			Row::new("Pragmas")
+			Row::new(tr!("sqlite.phone_query.pragmas"))
 				.icon(Icon::Sliders)
 				.value(changed)
 				.chevron()
@@ -293,7 +294,7 @@ pub fn open_db_sheet(app: &mut Tern, id: u64) {
 					open_pragmas(app, id);
 				})
 				.mount(ui, g);
-			Row::new("SQL log")
+			Row::new(tr!("sqlite.phone_query.sql_log"))
 				.icon(Icon::History)
 				.value(if logged == 0 {
 					String::new()
@@ -308,30 +309,30 @@ pub fn open_db_sheet(app: &mut Tern, id: u64) {
 					open_log(app, id);
 				})
 				.mount(ui, g);
-			let g = phone_sheet::group(ui, parts.page, "Import and export");
-			Row::new("Import CSV…")
+			let g = phone_sheet::group(ui, parts.page, &tr!("sqlite.phone_query.import_and_export"));
+			Row::new(tr!("sqlite.phone_query.import_csv"))
 				.icon(Icon::Download)
 				.key("import-csv")
 				.disabled(!writable)
 				.on_click(move |app| super::dialogs::phone_import_csv(app, id))
 				.mount(ui, g);
-			Row::new("Export data…")
+			Row::new(tr!("sqlite.phone_query.export_data"))
 				.icon(Icon::Share)
 				.key("export-data")
 				.disabled(!open)
-				.title("CSV or JSON, tables and views")
+				.title(tr!("sqlite.phone_query.csv_or_json_tables_and_views"))
 				.on_click(move |app| {
 					super::dialogs::phone_export_data(app, id, super::dialogs::DataKind::Csv);
 				})
 				.mount(ui, g);
-			Row::new("Export SQL…")
+			Row::new(tr!("sqlite.phone_query.export_sql"))
 				.icon(Icon::Code)
 				.key("export-sql")
 				.disabled(!open)
 				.on_click(move |app| super::dialogs::phone_export_sql(app, id))
 				.mount(ui, g);
-			let g = phone_sheet::group(ui, parts.page, "File");
-			Row::new("Attach database…")
+			let g = phone_sheet::group(ui, parts.page, &tr!("sqlite.phone_query.file"));
+			Row::new(tr!("sqlite.phone_query.attach_database"))
 				.icon(Icon::Link)
 				.key("attach")
 				.disabled(!open)
@@ -340,12 +341,12 @@ pub fn open_db_sheet(app: &mut Tern, id: u64) {
 					super::tools::ask_attach(app, id);
 				})
 				.mount(ui, g);
-			Row::new("Compact…")
+			Row::new(tr!("sqlite.phone_query.compact"))
 				.icon(Icon::Database)
-				.value(if pending { "writes changes" } else { "" })
+				.value(if pending { tr!("sqlite.phone_query.writes_changes") } else { std::borrow::Cow::Borrowed("") })
 				.key("compact")
 				.disabled(!writable)
-				.title("VACUUM rebuilds main and scratch")
+				.title(tr!("sqlite.phone_query.vacuum_rebuilds_main_and_scratch"))
 				.on_click(move |app| compact_sheet(app, id))
 				.mount(ui, g);
 		},
@@ -392,24 +393,24 @@ fn compact_sheet(app: &mut Tern, id: u64) {
 	let picks = std::rc::Rc::new(std::cell::RefCell::new(vec![String::from("main")]));
 	phone_sheet::open(
 		app,
-		Spec::new("Compact database")
-			.sub("VACUUM rebuilds each file, reclaiming free space")
+		Spec::new(tr!("sqlite.phone_query.compact_database"))
+			.sub(tr!("sqlite.phone_query.vacuum_rebuilds_each_file_reclaiming_free_space"))
 			.dismiss(Dismiss::Cancel)
 			.at(Detent::Medium)
 			.class("sqq-compact"),
 		move |app, parts| {
 			let ui = &mut app.ui;
-			phone_sheet::section(ui, parts.page, "Databases to compact");
-			let g = phone_sheet::group(ui, parts.page, "Databases to compact");
+			phone_sheet::section(ui, parts.page, &tr!("sqlite.phone_query.databases_to_compact"));
+			let g = phone_sheet::group(ui, parts.page, &tr!("sqlite.phone_query.databases_to_compact"));
 			let note = ui!(ui, parts.page => <p class="sqq-note" role="status"/>).root;
 			let say = move |ui: &mut Ui<Tern>, picks: &[String]| {
 				let what = match picks {
-					[] => String::from("Choose a database to compact."),
-					[one] => format!("Compact {one}."),
-					many => format!("Compact {}.", many.join(" and ")),
+					[] => tr!("sqlite.phone_query.choose_a_database_to_compact").into_owned(),
+					[one] => tr!("sqlite.phone_query.compact_one", one = stencil_i18n::Arg::display(&(one))),
+					many => tr!("sqlite.phone_query.compact_value", value = stencil_i18n::Arg::display(&(many.join(" and ")))),
 				};
 				let text = if pending && !picks.is_empty() {
-					format!("{what} Your pending changes are written first.")
+					tr!("sqlite.phone_query.what_your_pending_changes_are_written_first", what = stencil_i18n::Arg::display(&(what)))
 				} else {
 					what
 				};
@@ -442,8 +443,8 @@ fn compact_sheet(app: &mut Tern, id: u64) {
 				if let Some(view) = app.stage.sqlite_mut(id).filter(|v| v.writable()) {
 					super::tools::run(
 						view,
-						String::from("Compacted the database"),
-						String::from("Couldn't compact the database"),
+						tr!("sqlite.phone_query.compacted_the_database").into_owned(),
+						tr!("sqlite.phone_query.couldn_t_compact_the_database").into_owned(),
 						super::Reload::Schema,
 						stencil_db::sqlite::ops::Op::Vacuum { schemas },
 						super::tools::Then::Nothing,

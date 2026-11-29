@@ -15,6 +15,8 @@
 
 pub mod controls;
 mod drawn_menu;
+#[allow(dead_code, reason = "the catalog macro also generates explicit-locale helpers")]
+mod i18n;
 
 use stencil_kit::TooltipLayer;
 use stencil_platform::{Event, Vec2, menu::Entry};

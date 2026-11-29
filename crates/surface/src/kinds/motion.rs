@@ -36,6 +36,7 @@ use std::{
 	hash::{Hash, Hasher},
 };
 
+use stencil_i18n::tr;
 use stencil_math::Vec2;
 use stencil_term::{
 	Document, Kind, Node,
@@ -241,7 +242,7 @@ fn spinner<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, p: Props<'_>, m: &mut Moun
 			el,
 			"aria-label",
 			if name.is_empty() {
-				"Working".to_owned()
+				tr!("motion.working").into_owned()
 			} else {
 				name
 			},

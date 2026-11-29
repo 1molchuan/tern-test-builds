@@ -7,6 +7,12 @@ use super::*;
 pub struct Outbox {
 	/// Toasts to show, oldest first ([`Self::take_toasts`]).
 	pub(super) toasts:         Vec<Toast>,
+	/// Commit metadata keyed by the toast's position in `toasts`.
+	pub(super) commit_toasts: Vec<(
+		usize,
+		stencil_git::repos::Place,
+		stencil_git::ops::CommitOutcome,
+	)>,
 	/// Text a program (or a view, [`Self::copy`]) copied for the view to put
 	/// on the clipboard ([`Self::take_clipboard`]).
 	pub(super) clipboard:      Option<String>,
@@ -130,14 +136,22 @@ impl Outbox {
 	/// The toasts queued since the last call, oldest first: the view shows
 	/// each.
 	pub fn take_toasts(&mut self) -> Vec<Toast> {
+		self.commit_toasts.clear();
 		std::mem::take(&mut self.toasts)
 	}
 
-	/// Takes the oldest queued toast `pick` accepts, leaving the others
-	/// queued: a view turns a note it recognises into its own toast.
-	pub fn take_toast(&mut self, pick: impl FnMut(&Toast) -> bool) -> Option<Toast> {
-		let at = self.toasts.iter().position(pick)?;
-		Some(self.toasts.remove(at))
+	/// Takes a worktree's oldest commit toast so its composer can replace it.
+	pub fn take_commit_toast(
+		&mut self,
+		place: &stencil_git::repos::Place,
+	) -> Option<stencil_git::ops::CommitOutcome> {
+		let index = self.commit_toasts.iter().position(|(_, root, _)| root == place)?;
+		let (at, _, commit) = self.commit_toasts.remove(index);
+		self.toasts.remove(at);
+		for (next, _, _) in &mut self.commit_toasts[index..] {
+			*next -= 1;
+		}
+		Some(commit)
 	}
 
 	/// Puts `text` on the clipboard when the view next takes it, replacing

@@ -61,24 +61,24 @@ impl UserData for DocsCx<'_> {
 				.transpose()?
 				.flatten();
 			if line == Some(0) {
-				return Err(mlua::Error::runtime("line is one-based"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_docs.line_is_one_based").into_owned()));
 			}
 			let mut app = borrow(&cx.app)?;
 			let how = super::super::how(how.as_deref().unwrap_or("default"), app.session.focus_id())
-				.ok_or_else(|| mlua::Error::runtime("unknown document placement"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_docs.unknown_document_placement").into_owned()))?;
 			crate::plugins::ops::layout::begin(&mut app, &cx.caller);
 			let id = file::open(&mut app, Open { file: FileRef::local(path), line, col: None, how })
-				.ok_or_else(|| mlua::Error::runtime("document did not open"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_docs.document_did_not_open").into_owned()))?;
 			Ok(lua_id(id))
 		});
 		methods.add_method("new_note", |_, cx, (title, markdown): (String, String)| {
 			if title.trim().is_empty() || title.contains(['\n', '\r']) {
-				return Err(mlua::Error::runtime("note title must be one nonempty line"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_docs.note_title_must_be_one_nonempty_line").into_owned()));
 			}
 			let mut app = borrow(&cx.app)?;
 			crate::plugins::ops::layout::begin(&mut app, &cx.caller);
 			let id = file::seeded_note(&mut app, format!("# {title}\n\n{markdown}"))
-				.map_err(|_| mlua::Error::runtime("current host is not attached"))?;
+				.map_err(|_| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_docs.current_host_is_not_attached").into_owned()))?;
 			Ok(lua_id(id))
 		});
 		methods.add_method("read", |lua, cx, (path, opts): (String, Option<Table>)| {
@@ -94,7 +94,7 @@ impl UserData for DocsCx<'_> {
 				.transpose()?
 				.flatten();
 			if from == 0 {
-				return Err(mlua::Error::runtime("from is one-based"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_docs.from_is_one_based").into_owned()));
 			}
 			let mut app = borrow(&cx.app)?;
 			start(lua, &mut app, &path, Operation::Read { from, lines })
@@ -105,7 +105,7 @@ impl UserData for DocsCx<'_> {
 		});
 		methods.add_method("search", |lua, cx, (path, query): (String, String)| {
 			if query.is_empty() {
-				return Err(mlua::Error::runtime("query must not be empty"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_docs.query_must_not_be_empty").into_owned()));
 			}
 			let mut app = borrow(&cx.app)?;
 			start(lua, &mut app, &path, Operation::Search(query))
@@ -127,11 +127,11 @@ impl UserData for DocsCx<'_> {
 				+ usize::from(heading.is_some())
 				!= 1
 			{
-				return Err(mlua::Error::runtime("choose find, line or heading"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_docs.choose_find_line_or_heading").into_owned()));
 			}
 			let edit = if let Some(find) = find {
 				if find.is_empty() {
-					return Err(mlua::Error::runtime("find must not be empty"));
+					return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_docs.find_must_not_be_empty").into_owned()));
 				}
 				Edit::Replace {
 					find,
@@ -140,7 +140,7 @@ impl UserData for DocsCx<'_> {
 				}
 			} else if let Some(line) = line {
 				if line == 0 {
-					return Err(mlua::Error::runtime("line is one-based"));
+					return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_docs.line_is_one_based").into_owned()));
 				}
 				Edit::Insert { line, text: spec.get("insert")? }
 			} else {
@@ -164,7 +164,7 @@ struct Prepared {
 
 fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<AnyUserData> {
 	if path.is_empty() {
-		return Err(mlua::Error::runtime("document path must not be empty"));
+		return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_docs.document_path_must_not_be_empty").into_owned()));
 	}
 	let mut target = FileRef::local(path);
 	target.path = file::resolve(app, &target);
@@ -212,9 +212,7 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 									}
 									.and_then(|current| {
 										if current != expected {
-											return Err(String::from(
-												"document changed on disk; retry the edit",
-											));
+											return Err(stencil_i18n::tr!("cli.plugins_cx_docs.document_changed_on_disk_retry_the_edit").into_owned());
 										}
 										atomic_write(&path, &text, &meta).map_err(|e| e.to_string())
 									})
@@ -244,7 +242,7 @@ fn start(lua: &Lua, app: &mut Tern, path: &str, op: Operation) -> mlua::Result<A
 			pane = pane.or_else(|| file::document_pane(app, &target));
 			if let Some(id) = pane {
 				if app.session.pane(id).is_none() {
-					return Some(Err(String::from("document was closed")));
+					return Some(Err(stencil_i18n::tr!("cli.plugins_cx_docs.document_was_closed").into_owned()));
 				}
 				let snapshot = match file::document_snapshot(app, id) {
 					Ok(None) => return None,
@@ -352,7 +350,7 @@ fn edits(text: &Rope, edit: &Edit) -> Result<ChangeSet, String> {
 		Edit::Append(value) => ChangeSet::insert(len, len, value.clone()),
 		Edit::Insert { line, text: value } => {
 			if *line > text.len_lines() + 1 {
-				return Err(String::from("line is past document end"));
+				return Err(stencil_i18n::tr!("cli.plugins_cx_docs.line_is_past_document_end").into_owned());
 			}
 			ChangeSet::insert(len, text.line_to_byte(line - 1), value.clone())
 		},
@@ -360,7 +358,7 @@ fn edits(text: &Rope, edit: &Edit) -> Result<ChangeSet, String> {
 			let source = text.text(0..len);
 			let mut matches = source.match_indices(find).peekable();
 			if matches.peek().is_none() {
-				return Err(String::from("find text was not found"));
+				return Err(stencil_i18n::tr!("cli.plugins_cx_docs.find_text_was_not_found").into_owned());
 			}
 			let replacement: Arc<str> = Arc::from(replace.as_str());
 			let mut builder = ChangeSet::builder(len);
@@ -381,9 +379,9 @@ fn edits(text: &Rope, edit: &Edit) -> Result<ChangeSet, String> {
 				.collect();
 			let [(index, selected)] = found.as_slice() else {
 				return Err(if found.is_empty() {
-					String::from("heading was not found")
+					stencil_i18n::tr!("cli.plugins_cx_docs.heading_was_not_found").into_owned()
 				} else {
-					String::from("heading is ambiguous")
+					stencil_i18n::tr!("cli.plugins_cx_docs.heading_is_ambiguous").into_owned()
 				});
 			};
 			let at = outline[index + 1..]
@@ -435,7 +433,7 @@ fn on_disk(path: &Path, op: &Operation) -> Result<Prepared, String> {
 	};
 	let bytes = original.as_deref().unwrap_or_default();
 	if stencil_textbuf::encoding::sniff_binary(bytes) {
-		return Err(String::from("document is binary, not text"));
+		return Err(stencil_i18n::tr!("cli.plugins_cx_docs.document_is_binary_not_text").into_owned());
 	}
 	let decoded = stencil_textbuf::encoding::decode(bytes);
 	let mut prepared = prepare(&decoded.rope, op)?;
@@ -465,7 +463,7 @@ fn atomic_write(
 			if permissions.readonly() {
 				return Err(std::io::Error::new(
 					std::io::ErrorKind::PermissionDenied,
-					"document is read-only",
+					stencil_i18n::tr!("cli.plugins_cx_docs.document_is_read_only").into_owned(),
 				));
 			}
 			output.set_permissions(permissions)?;

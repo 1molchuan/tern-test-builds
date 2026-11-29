@@ -22,7 +22,9 @@ use stencil_ui::Event;
 use super::{Tern, prefs};
 
 /// The badge's tooltip and accessible name.
-pub const BADGE: &str = "Secure Keyboard Entry is on: other apps can't read what you type";
+pub fn badge() -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!("core.secure.secure_keyboard_entry_is_on_other_apps_can_t")
+}
 
 /// The lock chip's click: Settings › Keyboard, where its switches are.
 pub fn open_settings(app: &mut Tern, _: &mut Event) {

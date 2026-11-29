@@ -42,6 +42,8 @@ use std::{
 
 use bytes::{BufMut, BytesMut};
 
+use stencil_i18n::tr;
+
 use super::RelayIdentity;
 use crate::NodeId;
 
@@ -314,10 +316,10 @@ impl Frame<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProtoError {
 	/// A frame's header or body runs past the message.
-	#[error("a relay frame runs past the end of its message")]
+	#[error("{}", tr!("relay_frame.truncated"))]
 	Truncated,
 	/// A frame's body is too short for its type, or malformed.
-	#[error("relay frame type {kind:#04x} has a malformed body")]
+	#[error("{}", tr!("relay_frame.bad_body", kind = format!("{:#04x}", .kind)))]
 	Body {
 		/// The frame's type byte.
 		kind: u8,

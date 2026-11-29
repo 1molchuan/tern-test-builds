@@ -30,7 +30,11 @@ pub fn rows(app: &Tern) -> Vec<Value> {
 		for entry in host.plugins.catalog.ready() {
 			for block in entry.blocks.iter().filter(|block| block.palette) {
 				rows.push(json!({ "id": format!("{BLOCK}{}.{}", entry.id, block.id),
-					"label": format!("New {} block", block.title), "group": entry.name,
+					"label": stencil_i18n::tr!(
+						"cli.plugins_ops_actions.new_block",
+						value_1 = stencil_i18n::Arg::display(&(block.localized_title())),
+					),
+					"group": entry.localized_name(),
 					"kind": "plugin", "icon": block.icon }));
 			}
 		}
@@ -72,11 +76,20 @@ pub fn run(app: &mut Tern, action: &str) -> Result<String, String> {
 			[row] => row,
 			[] => {
 				if crate::plugins::run_action(app, action) {
-					return Ok(format!("Ran {action}."));
+					return Ok(stencil_i18n::tr!(
+						"cli.plugins_ops_actions.ran",
+						action = stencil_i18n::Arg::display(&action),
+					));
 				}
-				return Err(format!("Unknown action `{action}`. actions lists action ids."));
+				return Err(stencil_i18n::tr!(
+					"cli.plugins_ops_actions.unknown_action_actions_lists_action_ids",
+					action = stencil_i18n::Arg::display(&action),
+				));
 			},
-			_ => return Err(format!("Ambiguous action label `{action}`; use its id.")),
+			_ => return Err(stencil_i18n::tr!(
+				"cli.plugins_ops_actions.ambiguous_action_label_use_its_id",
+				action = stencil_i18n::Arg::display(&action),
+			)),
 		}
 	};
 	let id = row["id"].as_str().unwrap_or_default();
@@ -90,14 +103,26 @@ pub fn run(app: &mut Tern, action: &str) -> Result<String, String> {
 			.new_plugin_block(host, kind, Vec::new(), None, Where::Default);
 		app.render();
 		return match opened {
-			Some(_) => Ok(format!("Ran {}.", row["label"].as_str().unwrap_or(id))),
-			None => Err(format!("No Ready plugin here defines block type `{kind}`.")),
+			Some(_) => Ok(stencil_i18n::tr!(
+				"cli.plugins_ops_actions.ran_2",
+				value_1 = stencil_i18n::Arg::display(&(row["label"].as_str().unwrap_or(id))),
+			)),
+			None => Err(stencil_i18n::tr!(
+				"cli.plugins_ops_actions.no_ready_plugin_here_defines_block_type",
+				kind = stencil_i18n::Arg::display(&kind),
+			)),
 		};
 	}
 	if crate::plugins::run_action(app, id) {
-		Ok(format!("Ran {}.", row["label"].as_str().unwrap_or(id)))
+		Ok(stencil_i18n::tr!(
+			"cli.plugins_ops_actions.ran_2",
+			value_1 = stencil_i18n::Arg::display(&(row["label"].as_str().unwrap_or(id))),
+		))
 	} else {
-		Err(format!("Action `{id}` is no longer registered."))
+		Err(stencil_i18n::tr!(
+			"cli.plugins_ops_actions.action_is_no_longer_registered",
+			id = stencil_i18n::Arg::display(&id),
+		))
 	}
 }
 
@@ -118,11 +143,18 @@ pub fn run_command(app: &mut Tern, id: &str) -> Result<String, String> {
 			Command::CloseSession => app.session.close_space(app.session.space),
 			_ => command.run(app),
 		}
-		return Ok(format!("Ran {}.", command.label()));
+		return Ok(stencil_i18n::tr!(
+			"cli.plugins_ops_actions.ran_2",
+			value_1 = stencil_i18n::Arg::display(&(command.label())),
+		));
 	}
 	let ids: Vec<_> = Command::ALL
 		.into_iter()
 		.map(|c| format!("{} ({})", c.id(), c.label()))
 		.collect();
-	Err(format!("Unknown command `{id}`. Commands: {}", ids.join(", ")))
+	Err(stencil_i18n::tr!(
+		"cli.plugins_ops_actions.unknown_command_commands",
+		id = stencil_i18n::Arg::display(&id),
+		value_2 = stencil_i18n::Arg::display(&(ids.join(", "))),
+	))
 }

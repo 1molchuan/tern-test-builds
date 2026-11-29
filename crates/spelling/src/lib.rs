@@ -56,6 +56,7 @@
 #[cfg(native)]
 mod dictionary;
 mod extension;
+mod i18n;
 mod menu;
 #[cfg(native)]
 mod worker;

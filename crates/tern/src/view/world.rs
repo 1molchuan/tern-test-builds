@@ -510,7 +510,7 @@ impl Arg for Opacity {}
 pub struct Adjust(CellAdjust);
 
 impl FromStr for Adjust {
-	type Err = &'static str;
+	type Err = <CellAdjust as FromStr>::Err;
 
 	fn from_str(word: &str) -> Result<Self, Self::Err> {
 		word.parse().map(Self)
@@ -620,18 +620,16 @@ impl scenario::World for World {
 			Self::LinkHold(text) => {
 				let id = s
 					.focus_id()
-					.ok_or_else(|| CommandError::Failed(String::from("link-hold: no pane has focus")))?;
+					.ok_or_else(|| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.link_hold_no_pane_has_focus").into_owned()))?;
 				let held = super::termlinks::mark_point(app, id, text)
 					.is_some_and(|p| super::path_preview::hold(app, id, p.x, p.y));
 				if !held {
-					return Err(CommandError::Failed(format!(
-						"link-hold: no marked link holds {text:?}"
-					)));
+					return Err(CommandError::Failed(stencil_i18n::tr!("core.world_scenario.link_hold_no_match", text = format!("{text:?}"))));
 				}
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Run { command: line, done } => {
-				let no_shell = || CommandError::Failed(String::from("no running shell has focus"));
+				let no_shell = || CommandError::Failed(stencil_i18n::tr!("core.world_scenario.no_running_shell_has_focus").into_owned());
 				let id = s.focus_id().ok_or_else(no_shell)?;
 				#[allow(
 					clippy::literal_string_with_formatting_args,
@@ -639,7 +637,7 @@ impl scenario::World for World {
 				)]
 				let line = if line.contains("{fixtures}") {
 					let fixtures = staged_fixtures(line)
-						.map_err(|e| CommandError::Failed(format!("staging fixtures: {e}")))?;
+						.map_err(|e| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.staging_fixtures_e", e = stencil_i18n::Arg::display(&(e)))))?;
 					// Below the home as `$HOME/…`, which the shell expands and a
 					// title shows the same in every session.
 					let home = crate::session::home_dir();
@@ -658,7 +656,7 @@ impl scenario::World for World {
 			},
 			Self::Expect(text) | Self::ExpectGone(text) | Self::ExpectCursor(text) => {
 				if s.focused().and_then(|p| p.term.as_ref()).is_none() {
-					return Err(CommandError::Failed(String::from("expect: no terminal has focus")));
+					return Err(CommandError::Failed(stencil_i18n::tr!("core.world_scenario.expect_no_terminal_has_focus").into_owned()));
 				}
 				app.script.expect = Some(text.clone());
 				let done: fn(&Tern) -> bool = match self {
@@ -714,7 +712,7 @@ impl scenario::World for World {
 				)]
 				let query = if query.contains("{fixtures}") {
 					let fixtures = staged_fixtures(query)
-						.map_err(|e| CommandError::Failed(format!("staging fixtures: {e}")))?;
+						.map_err(|e| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.staging_fixtures_e", e = stencil_i18n::Arg::display(&(e)))))?;
 					// Typed as a person would: `~/…`.
 					let shown = crate::session::display_path(&fixtures);
 					std::borrow::Cow::Owned(query.replace("{fixtures}", &shown))
@@ -822,7 +820,7 @@ impl scenario::World for World {
 			},
 			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 			Self::Quick(_) => {
-				return Err(CommandError::Failed(String::from("quick: no quick terminal here")));
+				return Err(CommandError::Failed(stencil_i18n::tr!("core.world_scenario.quick_no_quick_terminal_here").into_owned()));
 			},
 			Self::Alert(seed) => seed.apply(app).map_err(CommandError::Failed)?,
 			Self::Inbox(op) => {
@@ -851,7 +849,7 @@ impl scenario::World for World {
 			},
 			Self::CrashPane(pane) => {
 				let pane = pane.or_else(|| s.focus_id()).ok_or_else(|| {
-					CommandError::Failed(String::from("crash-pane: no pane has focus"))
+					CommandError::Failed(stencil_i18n::tr!("core.world_scenario.crash_pane_no_pane_has_focus").into_owned())
 				})?;
 				super::stage::crash_pane(app, pane, "Developer-triggered pane crash")
 					.map_err(CommandError::Failed)?;
@@ -859,7 +857,7 @@ impl scenario::World for World {
 			},
 			Self::GpuHang(adapter) => {
 				let mut info = super::prefs::gpu(app).cloned().ok_or_else(|| {
-					CommandError::Failed(String::from("gpu-hang: no device reported yet"))
+					CommandError::Failed(stencil_i18n::tr!("core.world_scenario.gpu_hang_no_device_reported_yet").into_owned())
 				})?;
 				info.name.clone_from(adapter);
 				info.software = false;
@@ -868,11 +866,11 @@ impl scenario::World for World {
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::RecordStart(dir) => {
-				let failed = |why: String| CommandError::Failed(format!("session-record: {why}"));
+				let failed = |why: String| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.session_record_why", why = stencil_i18n::Arg::display(&(why))));
 				let dir = match dir {
 					Some(dir) => std::path::PathBuf::from(dir),
 					None => crate::record::default_dir()
-						.ok_or_else(|| failed(String::from("no state directory to record into")))?,
+						.ok_or_else(|| failed(stencil_i18n::tr!("core.world_scenario.no_state_directory_to_record_into").into_owned()))?,
 				};
 				let (hosts, panes) = app.session.recording_start();
 				let s = &app.session;
@@ -890,13 +888,13 @@ impl scenario::World for World {
 			},
 			Self::RecordStop => {
 				crate::record::stop()
-					.map_err(|e| CommandError::Failed(format!("session-record: {e}")))?;
+					.map_err(|e| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.session_record_e", e = stencil_i18n::Arg::display(&(e)))))?;
 				return Ok(Settle::After(0.0));
 			},
 			#[cfg(native)]
 			Self::Replay(dir) => {
 				super::replay::start(app, dir.path())
-					.map_err(|e| CommandError::Failed(format!("session-replay: {e}")))?;
+					.map_err(|e| CommandError::Failed(stencil_i18n::tr!("core.world_scenario.session_replay_e", e = stencil_i18n::Arg::display(&(e)))))?;
 				app.render();
 				return Ok(Settle::Until { done: ready, then: 0.0 });
 			},
@@ -982,9 +980,7 @@ impl scenario::World for World {
 			Self::Carly(script) => return script.run(app),
 			Self::Plugins(Plugins::Fixtures) => {
 				if app.session.attached() {
-					return Err(CommandError::Failed(String::from(
-						"plugins fixtures: a daemon runs this machine's panes, with its own plugins",
-					)));
+					return Err(CommandError::Failed(stencil_i18n::tr!("core.world_scenario.plugins_fixtures_a_daemon_runs_this_machine_s_panes").into_owned()));
 				}
 				let fixtures = stencil_harness::fixture_root!()
 					.map_err(|e| CommandError::Failed(e.to_string()))?
@@ -1392,86 +1388,72 @@ fn printed(text: &str) -> Vec<u8> {
 /// before the runtime, and the environment (`tern help dev` adds the
 /// [`World`] forms).
 pub(super) const HELP: stencil_harness::Help = stencil_harness::Help {
-	about:       "a multiplexing terminal",
+	about:       "core.help.about",
 	commands:    &[
 		(
 			"tern [DIR]",
-			"open a window with a tab in DIR, beside the sessions the daemon keeps (also --dir DIR, \
-			 which only a fresh session starts in; default: the current directory when typed in a \
-			 shell, on Windows also Explorer's address bar or Run, or the folder a Linux file \
-			 manager starts it in; else no tab, a fresh session at home)",
+			"core.help.directory",
 		),
-		("tern FILE[:LINE[:COL]]", "open a window in FILE's directory, FILE in a tab"),
+		("tern FILE[:LINE[:COL]]", "core.help.file"),
 		(
 			"tern -e COMMAND [ARGS...]",
-			"open a window with a tab running COMMAND in the current directory (first argument \
-			 only: how desktops start a terminal for a command)",
+			"core.help.execute",
 		),
 		(
 			"tern open [--split right|down|--tab|--preview] [--wait] PATH[:LINE[:COL]]...",
-			"show files in file blocks beside the block it runs in, starting Tern when none runs; \
-			 --wait returns once they close, so EDITOR='tern open --wait' works",
+			"core.help.open",
 		),
 		(
 			"tern ls|inspect|new|split|run|move|pip|dock|rename|focus|close|kill|wait|keep-open|send|\
 			 capture|process|events|browser ...",
-			"script sessions from the command line, every window following live, with Tern \
-			 running or inside a Tern pane (`tern COMMAND --help` shows a command's arguments)",
+			"core.help.scripting",
 		),
 		(
 			"tern restart [--json]",
-			"restart Tern as installed now: every window opens again, and the session daemon \
-			 becomes a build installed over its own, every program running on",
+			"core.help.restart",
 		),
-		("tern whoami [--json]", "the identity chain of the pane it runs in"),
+		("tern whoami [--json]", "core.help.whoami"),
 		(
 			"tern ctl COMMAND...",
-			"in a Tern pane, a control command (`tern help dev`) for the window showing it, such as \
-			 css reload, state or clawdi help (--control EP: a window or serve started with that \
-			 endpoint)",
+			"core.help.ctl",
 		),
 		(
 			"tern ssh [SSH ARGUMENTS...]",
-			"ssh as Tern's shells run it, copying Tern's terminfo entry to a host that lacks it \
-			 (else TERM=xterm-256color there), for scripts, tmux bindings and `command ssh`",
+			"core.help.ssh",
 		),
-		("tern --version", "this build's version and commit (also -V)"),
+		("tern --version", "core.help.version"),
 		(
 			"tern plugin list|reload|dir|install|remove|link|unlink|types ...",
-			"manage the plugins in the plugins directory (`tern plugin --help`)",
+			"core.help.plugin",
 		),
 		(
 			"tern daemon [--socket PATH] [--login]",
-			"the session daemon keeping panes' programs alive between windows (windows start it; \
-			 --login starts it in the background unless it runs, as Start at login does)",
+			"core.help.daemon",
 		),
 		(
 			"tern remote serve|install|login|trust|hosts|discover ...",
-			"remoting: the network service in front of session daemons, and its tools",
+			"core.help.remote",
 		),
 		(
 			"tern web serve [--listen ADDR:PORT] [--token FILE] [--assets DIR] [--allow-origin \
 			 ORIGIN]... [--access FILE]",
-			"serve the web client and the daemon to browsers",
+			"core.help.web",
 		),
 	],
 	environment: &[
-		("TERN_CONFIG_DIR=DIR", "where settings.json and the rest of Tern's state live"),
-		("TERN_DAEMON_SOCKET=PATH", "the session daemon's socket"),
+		("TERN_CONFIG_DIR=DIR", "core.help.config_dir"),
+		("TERN_DAEMON_SOCKET=PATH", "core.help.daemon_socket"),
 		(
 			"TERN_AUTH_URL=ORIGIN",
-			"sign in to the Stencil account at ORIGIN (default https://auth.stencil.so)",
+			"core.help.auth_url",
 		),
 		(
 			"TERN_BUILD_URL=ORIGIN",
-			"take updates from the build service at ORIGIN (default https://build.stencil.so)",
+			"core.help.build_url",
 		),
 		(
 			"STENCIL_TRACE=1",
-			"record a profile from launch, for ui.perfetto.dev, into the logs folder (Settings › \
-			 Advanced › Open logs; %LOCALAPPDATA%\\Tern\\Logs on Windows), where tern.log has \
-			 every launch's startup line: ms since start at each step to the first frame. Quit \
-			 Tern first: a running Tern takes the launch",
+			"core.help.trace",
 		),
 	],
 };
@@ -1908,7 +1890,7 @@ pub(super) fn second_launch(app: &mut Tern, args: &[String], cwd: &Path) {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					stencil_kit::ToastLevel::Error,
-					"Couldn't open what Tern was started with",
+					&stencil_i18n::tr!("core.world.couldn_t_open_what_tern_was_started_with"),
 					&error,
 				);
 				app.render();
@@ -1921,7 +1903,7 @@ pub(super) fn second_launch(app: &mut Tern, args: &[String], cwd: &Path) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Error,
-			"Couldn't open what Tern was started with",
+			&stencil_i18n::tr!("core.world.couldn_t_open_what_tern_was_started_with"),
 			&error,
 		);
 	}

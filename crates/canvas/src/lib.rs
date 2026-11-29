@@ -23,6 +23,8 @@
 //! - [`freeform`]: Apple Freeform pasteboard data as shapes.
 //! - [`view`]: the `stencil-ui` widget: input, in-place text, chrome.
 
+mod i18n;
+
 pub mod camera;
 pub mod doc;
 pub mod editor;

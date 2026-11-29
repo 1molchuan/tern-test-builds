@@ -80,7 +80,7 @@ pub fn cancel(app: &mut Tern, lua: &Lua) {
 	let pending = std::mem::take(&mut app.carly.pending);
 	for pending in pending {
 		if pending.lua.current_thread() == lua.current_thread() {
-			Awaitable::settle(&pending.lua, pending.id, Err(String::from("Lua state reset")));
+			Awaitable::settle(&pending.lua, pending.id, Err(stencil_i18n::tr!("cli.plugins_pending.lua_state_reset").into_owned()));
 		} else {
 			app.carly.pending.push(pending);
 		}
@@ -96,7 +96,10 @@ pub fn poll(app: &mut Tern) {
 		let result = match (pending.check)(app, now) {
 			Some(result) => result,
 			None if pending.deadline.is_some_and(|at| now >= at) => {
-				Err(format!("{} timed out", pending.kind))
+				Err(stencil_i18n::tr!(
+					"cli.plugins_pending.timed_out",
+					value_1 = stencil_i18n::Arg::display(&pending.kind),
+				))
 			},
 			None => {
 				app.carly.pending.push(pending);

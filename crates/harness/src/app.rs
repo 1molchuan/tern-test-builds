@@ -28,8 +28,7 @@ pub fn fixture_root(developer: Option<SourceCrate>) -> std::io::Result<PathBuf> 
 		.ok_or_else(|| {
 			std::io::Error::new(
 				std::io::ErrorKind::NotFound,
-				"set STENCIL_FIXTURE_ROOT to the app crate directory containing goldens, or supply an \
-				 explicit path",
+				stencil_i18n::tr!("cli.fixture_root").into_owned(),
 			)
 		})
 }
@@ -140,20 +139,32 @@ impl<A> Settle<A> {
 }
 
 /// A world command the app cannot run.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommandError {
 	/// Not implemented (yet); scenario files skip it with a warning.
-	#[error("`{0}` is not supported")]
 	Unsupported(&'static str),
 	/// The command failed.
-	#[error("{0}")]
 	Failed(String),
 	/// The rest of the scenario does not apply (a precondition does not
 	/// hold, such as a step that needs a chapter the document lacks): a
 	/// scenario file stops there without failing.
-	#[error("stopped: {0}")]
 	Stop(String),
 }
+
+impl std::fmt::Display for CommandError {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Unsupported(what) => f.write_str(&stencil_i18n::tr!(
+				"session.unsupported",
+				what = *what,
+			)),
+			Self::Failed(message) => f.write_str(message),
+			Self::Stop(reason) => f.write_str(&stencil_i18n::tr!("session.stopped", reason = reason)),
+		}
+	}
+}
+
+impl std::error::Error for CommandError {}
 
 /// A second document an app runs next to its main one (e.g. a popup), for
 /// headless sessions; windows open their own and name them through

@@ -47,7 +47,7 @@ fn fixture_on(files: &[(&str, &str)], profile: Profile, clock: Clock) -> Fixture
 			host: Some("host.luau".into()),
 			..Manifest::default()
 		},
-		css:      String::new(),
+		..Package::default()
 	};
 	let wakes = Arc::new(AtomicUsize::new(0));
 	let counter = Arc::clone(&wakes);
@@ -69,6 +69,96 @@ fn fixture_on(files: &[(&str, &str)], profile: Profile, clock: Clock) -> Fixture
 		#[cfg(unix)]
 		wakes,
 	}
+}
+
+#[test]
+fn translation_bundle_and_formatting_are_available_in_each_vm() {
+	let files = [
+		("locales/en.toml", "welcome = 'Welcome {name}'\n"),
+		("locales/fr.json", r#"{"welcome":"Salut {name}","only_fr":"Seulement"}"#),
+		("extra/de.toml", "welcome = 'Hallo {name}'"),
+		("extra/de.json", r#"{"extra":"Extra"}"#),
+	];
+	let script = r##"
+local i18n = require("tern").i18n
+assert(i18n.locale() == "fr-CA" and i18n.dir() == "ltr")
+assert(table.concat(i18n.fallback_chain(), ",") == "fr-CA,fr,en")
+assert(table.concat(i18n.locales(), ",") == "en,fr")
+assert(i18n.t("welcome", { name = "Ada" }) == "Salut Ada")
+assert(i18n.t("welcome", { locale = "en", name = "Ada" }) == "Welcome Ada")
+assert(i18n.has("only_fr") and not i18n.has("only_fr", "en") and not i18n.has("missing"))
+assert(i18n.t("missing") == "missing")
+assert(i18n.t("missing", { default = "Fallback" }) == "Fallback")
+assert(i18n.load({
+	en = {
+		actions = {
+			items = { ["=0"] = "nothing", one = "# item", other = "# items" },
+			state = "{active, select, true {on} other {off}}",
+			icu = "{count, plural, one {# person} other {# people}}",
+			value = "Value: {value}",
+		},
+	},
+}) == 4)
+assert(i18n.t("actions.items", { count = 0, locale = "en" }) == "nothing")
+assert(i18n.t("actions.items", { count = 1, locale = "en" }) == "1 item")
+assert(i18n.t("actions.items", { count = 2, locale = "en" }) == "2 items")
+assert(i18n.t("actions.state", { active = true }) == "on")
+assert(i18n.t("actions.state", { active = false }) == "off")
+assert(i18n.t("actions.icu", { count = 2, locale = "en" }) == "2 people")
+assert(i18n.t("actions.value", { value = 0.5, locale = "en" }) == "Value: 0.5")
+assert(i18n.load_dir() == 2)
+assert(i18n.load_dir("extra") == 1)
+assert(i18n.t("welcome", { locale = "de-AT", name = "Ada" }) == "Hallo Ada")
+assert(i18n.t("extra", { locale = "de" }) == "Extra")
+assert(table.concat(i18n.locales(), ",") == "de,en,fr")
+local ok, err = pcall(i18n.load_dir, "../secret")
+assert(not ok and string.find(tostring(err), "relative path", 1, true), tostring(err))
+assert(not pcall(i18n.load_dir, tern.plugin.dir))
+assert(i18n.plural(0) == "one")
+assert(i18n.plural(3, { ordinal = true, locale = "en" }) == "few")
+assert(i18n.number(1234.5, { decimals = 2, locale = "de" }) == "1.234,50")
+assert(i18n.number(0.5, { percent = true, locale = "en" }) == "50%")
+assert(i18n.number(1536, { bytes = true, locale = "en" }) == "1.5 KiB")
+assert(i18n.ago(100, { now = 220, locale = "en" }) == "2m")
+assert(i18n.ago(100, { form = "prose", now = 220, locale = "en" }) == "2 minutes ago")
+assert(i18n.list({ "a", "b" }, { style = "or", locale = "de" }) == "a oder b")
+assert(i18n.list({ "a", "b" }, { style = "unit", locale = "en" }) == "a, b")
+assert(i18n.list({ "a", "b" }, { locale = "en" }) == "a and b")
+assert(i18n.host_t("stencil-plugins", "manifest.missing_entry", { entry = "host.luau" }) == "missing entry host.luau")
+assert(i18n.host_t("stencil-plugins", "missing") == nil)
+assert(i18n.host_t("unregistered", "missing") == nil)
+"##;
+	for profile in [Profile::Plugin, Profile::Carly] {
+		let f = fixture_profile(&files, profile);
+		stencil_i18n::with_locale(Locale::parse("fr-CA").unwrap(), || {
+			eval::<()>(&f.vm, script).unwrap();
+		});
+		stencil_i18n::with_locale(Locale::parse("ar").unwrap(), || {
+			eval::<()>(&f.vm, r#"assert(tern.i18n.locale() == "ar" and tern.i18n.dir() == "rtl")"#)
+				.unwrap();
+		});
+		f.vm.set_locale(Locale::EN);
+		assert_eq!(eval::<String>(&f.vm, "return tern.i18n.locale()").unwrap(), "en");
+	}
+}
+
+#[cfg(unix)]
+#[test]
+fn translation_directory_rejects_escaping_symlinks() {
+	let f = fixture(&[("extra/en.toml", "safe = 'safe'")]);
+	let outside = f.tmp.path().join("secret");
+	fs::create_dir(&outside).unwrap();
+	fs::write(outside.join("fr.toml"), "secret = 'outside'").unwrap();
+	std::os::unix::fs::symlink(&outside, f.dir.join("linked")).unwrap();
+	std::os::unix::fs::symlink(outside.join("fr.toml"), f.dir.join("extra/fr.toml")).unwrap();
+	eval::<()>(&f.vm, r#"
+local i18n = tern.i18n
+for _, path in { "linked", "extra" } do
+	local ok, err = pcall(i18n.load_dir, path)
+	assert(not ok and string.find(tostring(err), "resolves outside", 1, true), tostring(err))
+end
+assert(not i18n.has("secret", "fr") and not i18n.has("safe", "en"))
+"#).unwrap();
 }
 
 /// Budget of calls a test needs to finish: a tight one would trip on a

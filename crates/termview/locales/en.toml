@@ -1,0 +1,30 @@
+[grid]
+label = "Terminal"
+input = "Terminal input"
+copied = "Copied"
+back_to_live = "Back to the live screen"
+latest = "Latest"
+lines_below = "{count, plural, one {{count} line below} other {{count} lines below}}"
+turn = "turn {count}"
+turn_of = "turn {turn} of {total}"
+
+[prompt]
+toolbar = "Prompts"
+previous = "Previous prompt"
+next = "Next prompt"
+live = "Live"
+new_lines = "{count} new"
+failed = "Command failed"
+failed_actions = "Command failed: more actions"
+fold = "{count, plural, other {{digits} lines · Fold}}"
+unfold = "{count, plural, other {{digits} lines folded · Unfold}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds}.{tenths}s"
+minutes_seconds = "{minutes}m {seconds}s"
+
+[link]
+open_command = "{url}  ⌘-click to open"
+open_control = "{url}  Ctrl-click to open"

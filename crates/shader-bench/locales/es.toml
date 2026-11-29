@@ -1,0 +1,5 @@
+[cli]
+missing_or_unreadable_frame = "fotograma ausente o ilegible"
+sizes_differ = "los tamaños no coinciden"
+unknown_flag = "opción desconocida: {flag}"
+usage = "uso: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

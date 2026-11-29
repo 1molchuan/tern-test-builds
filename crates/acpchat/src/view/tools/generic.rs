@@ -30,13 +30,13 @@ pub(super) fn generic(tool: &Tool, _cx: &Cx<'_>) -> Card {
 		Some((server, name)) => format!("{server}/{name}"),
 		// Image generation (Cursor's `generate_image`): role `omp.tool.image`
 		// draws the image icon.
-		None if tool.name == "image" => "Generate image".to_owned(),
+		None if tool.name == "image" => stencil_i18n::tr!("view_tools_generic.generate_image").into_owned(),
 		None => tool
 			.given
 			.clone()
 			.filter(|g| !g.is_empty())
 			.or_else(|| plain_title(tool))
-			.unwrap_or_else(|| "Tool".to_owned()),
+			.unwrap_or_else(|| stencil_i18n::tr!("view_tools_generic.tool").into_owned()),
 	};
 	let mut card = Card::new(title, "text");
 	card.target = args(tool)
@@ -62,7 +62,7 @@ pub(super) fn generic(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	}
 	card.body = body(tool);
 	if card.body.is_empty() && tool.status.settled() {
-		card.body.push(note_text("(no output)"));
+		card.body.push(note_text(stencil_i18n::tr!("view_tools_generic.no_output")));
 	}
 	card
 }

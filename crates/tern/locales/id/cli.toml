@@ -1,0 +1,756 @@
+[cli.account_tcp]
+connection_refused = "Koneksi ditolak"
+
+[cli.acp_args]
+usage = "penggunaan: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
+typed_needs_command = "Isi --typed= dengan perintah yang diketik"
+handoff_requires_fork = "Gunakan --handoff bersama --fork"
+needs_a_value = "{flag} memerlukan nilai"
+is_no_handoff_token = "{token} bukan token serah terima"
+unknown_option = "opsi {arg} tidak dikenal"
+unexpected_argument = "argumen {arg} tidak diharapkan"
+which_agent_s_session_is_agent_session = "{token} adalah sesi milik agen mana? (<agent>:<session>)"
+only_one_of_resume_fork_continue_and = "Pilih hanya satu dari --resume, --fork, --continue, dan --sessions"
+
+[cli.acp_fork]
+fork_rejected = "Gagal membuat fork"
+handoff_file_has_no_name = "Tidak dapat menyerahkan fork: nama berkasnya tidak dapat digunakan"
+fork_needs_mac_or_linux = "Pembuatan fork memerlukan macOS atau Linux"
+outside_tern_pane = "Tidak berada di dalam panel Tern"
+can_t_hand_the_fork_over = "Tidak dapat menyerahkan fork: {error}"
+can_t_reach_tern = "Tidak dapat terhubung ke Tern: {error}"
+can_t_reach_tern_2 = "Tidak dapat terhubung ke Tern: {value_1}"
+tern_didn_t_answer = "Tern tidak merespons: {value_1}"
+tern_didn_t_answer_the_fork = "Tern tidak menanggapi permintaan fork: {value_1}"
+not_a_json_object = "bukan objek JSON"
+
+[cli.acp_mod]
+arguments_must_be_utf8 = "tern acp: argumen harus berformat UTF-8"
+no_home_directory = "tern acp: tidak ada folder home untuk menyimpan agen"
+handoff_gone = "tern acp: data serah terima fork ini sudah tidak tersedia; buat fork lagi"
+tern_acp = "tern acp: {error}"
+tern_acp_no_agent_named_settings_agents = "tern acp: tidak ada agen bernama {id} (Setelan › Agen)"
+tern_acp_s_chat_needs_a_tern = "tern acp: obrolan dengan {name} memerlukan panel Tern (bukan di dalam tmux, screen, atau zellij)"
+tern_acp_has_no_interface_of_its = "tern acp: {name} tidak memiliki antarmuka sendiri"
+tern_acp_no_working_directory = "tern acp: tidak ada folder kerja: {error}"
+tern_acp_cannot_find_tern_itself = "tern acp: tidak dapat menemukan program tern: {error}"
+tern_command_not_found = "tern: {cli}: perintah tidak ditemukan"
+
+[cli.acp_typed]
+tern_node_js_or_bun_is_needed = "tern: Node.js atau Bun diperlukan untuk membuka {value_1} di obrolan Tern; sebagai gantinya, antarmuka bawaannya akan dijalankan"
+
+[cli.agents]
+tern_acp = "tern acp {id}"
+installing = "Memasang {value_1}…"
+no_state_directory_for_agents = "Tidak ada folder untuk menyimpan status agen"
+
+[cli.ask]
+tern_ask = "tern ask: {error}"
+needs_a_value = "{flag} memerlukan nilai"
+unknown_flag = "flag {flag} tidak dikenal"
+
+[cli.canvas_client]
+the_host_s_tern_is_too_old = "versi Tern di host terlalu lama untuk mendukung kanvas (memerlukan protokol level {CANVAS_LEVEL})"
+
+[cli.canvas_store]
+format_is_newer_than_this_version_reads = "format {value_1} lebih baru daripada format yang didukung versi ini ({FORMAT})"
+
+[cli.crashlog]
+the_details_were_written_to = "\n\nRincian telah ditulis ke {value_1}."
+tern_stopped_unexpectedly = "Tern berhenti tiba-tiba: {info}{report}"
+
+[cli.device]
+this_device_s_key_is_in_a = "Kunci perangkat ini tersimpan di keychain yang terkunci di sini ({error}). Jalankan perintah ini di panel Tern atau terminal langsung di perangkat tersebut: sesi SSH tidak dapat membuka keychain"
+this_device_s_key_is_unavailable = "Kunci perangkat ini tidak tersedia: {error}"
+is_encrypted = "{value_1} terenkripsi"
+
+[cli.files_client]
+the_host_s_link_is_down = "koneksi ke host terputus"
+the_host_is_not_connected = "host tidak terhubung"
+
+[cli.files_disk]
+too_many_levels_of_symbolic_links = "terlalu banyak tingkat tautan simbolis"
+not_a_regular_file = "bukan berkas biasa"
+no_directory = "tidak ada folder"
+
+[cli.files_git]
+not_in_a_git_repository = "tidak berada di dalam repositori Git"
+outside_the_repository_s_checkout = "di luar checkout repositori"
+
+[cli.files_hub]
+this_host_lets_you_only_view_files = "host ini hanya mengizinkan Anda melihat berkas"
+unknown_encoding = "pengodean {encoding_formatted} tidak dikenal"
+does_not_name_a_note = "{path_formatted} tidak merujuk ke catatan"
+change_out_of_step_with_the_file = "perubahan tidak selaras dengan isi berkas: {error}"
+
+[cli.files_journal]
+deflate_failed = "kompresi deflate gagal: {error_formatted}"
+deflate_made_no_progress = "kompresi deflate tidak berjalan lebih lanjut"
+inflate_failed = "dekompresi inflate gagal: {error_formatted}"
+journal_is_not_utf = "jurnal tidak berformat UTF-8"
+journal_ends_mid_character = "jurnal berakhir dengan karakter yang tidak lengkap"
+
+[cli.filetree_mod]
+with_errors = "{value_1} (dengan kesalahan)"
+
+[cli.inbox]
+finished = "Selesai"
+failed = "Gagal"
+exit = "keluar dengan status {status}"
+exit_2 = "{line} · keluar dengan status {status}"
+exit_3 = "keluar dengan status {status} · {place}"
+rang_the_bell = "Bel terminal berbunyi"
+failed_with = "Gagal dengan status {status}"
+exited_with = "Keluar dengan status {status}"
+waiting_for_you = "Menunggu Anda"
+
+[cli.lib]
+development_build = "{VERSION} · Build pengembangan"
+
+[cli.limits]
+cannot_find_tern_to_start_the_tab = "tidak dapat menemukan tern untuk memulai sandbox tab: {e}"
+
+[cli.managed]
+the_build_service_s_answer_is_not = "Respons dari layanan build bukan build {name}: {e}"
+the_build_service_named_an_version_tern = "Layanan build menyebutkan versi {name} yang tidak akan ditulis oleh Tern."
+the_build_service_sent_no_sha_for = "Layanan build tidak mengirimkan SHA-256 untuk {name}."
+could_not_reach = "Tidak dapat terhubung ke {base}: {e}"
+could_not_read_the_answer_from = "Tidak dapat membaca respons dari {base}: {e}"
+the_build_service_answered = "Layanan build merespons dengan status {status}."
+the_executable_made_doesn_t_match_its = "berkas eksekusi yang dihasilkan tidak cocok dengan checksum-nya"
+version_can_t_be_installed = "{tool} versi {version_formatted} tidak dapat dipasang"
+has_no_build_for = "{tool} {version} tidak memiliki build untuk {target}"
+the_at_hand_isn_t_the_patch = "{value_1} yang tersedia bukan versi dasar untuk patch ini"
+
+[cli.managed_global]
+the_path_is_too_long = "variabel Path terlalu panjang"
+
+[cli.managed_unpack]
+error_corrupt = "arsip rusak: {detail}"
+error_unsafe = "Tern tidak akan mengekstrak arsip yang berisi {detail}"
+error_too_big = "arsip melebihi batas ukuran mesin"
+error_no_host = "arsip tidak berisi abkit/{detail}"
+the_build_is_larger_than_tern_installs = "Ukuran build {title} melebihi batas pemasangan Tern."
+the_build_can_t_be_installed = "Build {title} tidak dapat dipasang: {e}"
+
+[cli.notebook_host]
+no_python_interpreter_found_install_python_or = "Interpreter Python tidak ditemukan: pasang Python 3 atau pilih interpreter dari menu kernel."
+
+[cli.omp]
+omp_not_found_carly_runs_on_omp = "omp tidak ditemukan: Carly berjalan di atas omp. Pasang omp dari omp.sh"
+omp_not_found_on_carly_runs_on = "omp tidak ditemukan di {value_1}: Carly memerlukan omp di sana. Pasang omp dari omp.sh"
+
+[cli.plugins_cli]
+catalog_head = "{id} {version} {name} — {blocks, plural, other {{blocks} blok}}, {lenses, plural, other {{lenses} lensa}}{window}  "
+apply_next_start = "tidak ada daemon yang berjalan; perubahan berlaku saat daemon dijalankan lagi"
+ready = "siap"
+disabled = "nonaktif"
+window_suffix = ", jendela"
+plain_http = "{url} menggunakan http tanpa enkripsi sehingga siapa pun di jaringan dapat mengubah lalu lintasnya; sebaiknya gunakan https://"
+no_config_directory_for_plugins = "tidak ada folder konfigurasi untuk plugin"
+no_daemon_running = "tidak ada daemon yang berjalan"
+the_daemon_did_not_reload_its_plugins = "daemon tidak memuat ulang pluginnya: {error}"
+no_plugins = "tidak ada plugin"
+problem = "masalah {value_1}: {value_2}"
+paused_over_budget = "{value_1}{status}, dijeda karena melampaui batas: {value_3}"
+is_linked_use_unlink_first = "{id} tertaut ({at}); gunakan unlink terlebih dahulu"
+is_already_installed_force_replaces_it = "{id} sudah terpasang ({at}); gunakan --force untuk menggantinya"
+is_linked_use_unlink = "{id} tertaut; gunakan unlink"
+is_already_installed = "{id} sudah terpasang ({value_2})"
+is_not_utf = "{value_1} bukan UTF-8"
+is_installed_not_linked_use_remove = "{id} terpasang, bukan tertaut; gunakan remove"
+no_directory_in = "folder {dir} tidak ditemukan di {url}"
+is_not_a_directory_in = "{dir} bukan folder di {url}"
+installing_from_git_needs_git = "pemasangan dari Git memerlukan Git"
+no_directory = "folder {path} tidak ditemukan: {e}"
+is_not_a_directory = "{path} bukan folder"
+is_not_a_plugin = "{value_1} bukan plugin: {why}"
+no_plugin_id = "tidak ada plugin dengan ID {id}"
+no_plugin_in = "plugin {id} tidak ditemukan di {value_2}"
+
+[cli.plugins_cx_actions]
+unknown_action = "Tindakan `{id}` tidak dikenal."
+
+[cli.plugins_cx_agents]
+agent_must_be_a_pane_id_resolve = "agent harus berupa ID panel, spesifikasi resolve, atau handle cx.agents:get"
+agent_not_found = "agen tidak ditemukan"
+pane_runs_no_agent = "tidak ada agen yang berjalan di panel"
+tocarly_unknown_event_finished = "tocarly: peristiwa `{event}` tidak dikenal (finished)"
+tocarly_message_must_not_be_blank = "tocarly: pesan tidak boleh kosong"
+agent_runs_no_program = "agen tidak menjalankan program apa pun"
+timeout_is_too_large = "batas waktu terlalu besar"
+agent_is_gone = "agen sudah tidak tersedia"
+agent_exited_before_becoming_idle = "agen berhenti sebelum masuk ke status siaga"
+
+[cli.plugins_cx_ask]
+cx_pick_items_is_missing = "cx:pick: items belum diberikan"
+cx_pick_item_is_not_a_table = "cx:pick: item {value_1} bukan tabel"
+cx_pick_item_has_no_label = "cx:pick: item {value_1} tidak memiliki label"
+cx_pick_items_is_empty = "cx:pick: items kosong"
+
+[cli.plugins_cx_board]
+how_must_be_default_beside_below_tab = "how harus bernilai default, beside, below, tab, pip, atau preview"
+this_machine_is_not_attached = "mesin ini tidak terhubung"
+no_focused_pane_for_relative_board_path = "tidak ada panel aktif untuk menentukan jalur relatif papan"
+use_an_absolute_local_board_path_from = "gunakan jalur absolut ke papan lokal dari panel jarak jauh"
+no_such_board_pane = "panel papan tidak ditemukan"
+board_must_be_a_path_or_board = "board harus berupa jalur atau ID panel papan"
+board_pane_closed = "panel papan sudah ditutup"
+
+[cli.plugins_cx_browser]
+browser_op_names_the_operation = "browser: `op` menentukan operasi yang akan dijalankan"
+
+[cli.plugins_cx_canvas]
+canvas = "Kanvas"
+canvas_specification_must_be_a_table_of = "spesifikasi kanvas harus berupa tabel berisi field"
+canvas_change_has_no_field = "perubahan kanvas tidak memiliki field `{key}` ({value_2})"
+unknown_canvas_placement = "penempatan kanvas tidak dikenal"
+this_host_s_tern_has_no_canvas = "Tern di host ini tidak memiliki blok kanvas"
+canvas_change_is_empty_give_title_about = "perubahan kanvas kosong: isi title, about, view, md, dock, atau set"
+only_the_canvas_owner_may_set_it = "hanya pemilik kanvas yang boleh mengaturnya"
+pane_is_not_a_canvas = "panel ini bukan kanvas"
+the_canvas_shows_no_heading = "tidak ada judul #{fragment} di kanvas"
+canvas_reveal_has_no_field_heading_anchor = "operasi reveal pada kanvas tidak memiliki field `{key}` (heading, anchor)"
+canvas_reveal_takes_a_heading_or_an = "operasi reveal pada kanvas memerlukan heading atau anchor"
+
+[cli.plugins_cx_carly]
+id_expected_an_integer_from_to = "id: harus berupa bilangan bulat dari 0 hingga 4294967295"
+cx_ask_carly_needs_a_question = "cx:ask_carly memerlukan pertanyaan"
+missing_plugin_id = "ID plugin belum diberikan"
+missing_export_name = "nama ekspor belum diberikan"
+plugin_id_and_export_name_must_be = "ID plugin dan nama ekspor harus berupa string"
+
+[cli.plugins_cx_db]
+db_unknown_connection_in_this_vm = "db: koneksi tidak dikenal di VM ini"
+db_connection_ids_exhausted = "db: tidak ada lagi ID koneksi yang tersedia"
+db_the_engine_answered_something_else = "db: mesin mengembalikan respons yang tidak sesuai"
+db_no_table_or_view = "db: tabel atau view `{table}` tidak ditemukan"
+return_cx_db_exec_create_table_t = "return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"
+return_cx_db_query_select_a_from = "return cx.db:query({id}, 'SELECT a FROM t')"
+
+[cli.plugins_cx_docs]
+line_is_one_based = "nomor baris dimulai dari 1"
+unknown_document_placement = "penempatan dokumen tidak dikenal"
+document_did_not_open = "dokumen gagal dibuka"
+note_title_must_be_one_nonempty_line = "judul catatan harus terdiri dari satu baris yang tidak kosong"
+current_host_is_not_attached = "host saat ini belum terhubung"
+from_is_one_based = "indeks from dimulai dari 1"
+query_must_not_be_empty = "kueri tidak boleh kosong"
+choose_find_line_or_heading = "pilih find, line, atau heading"
+find_must_not_be_empty = "find tidak boleh kosong"
+document_path_must_not_be_empty = "jalur dokumen tidak boleh kosong"
+document_changed_on_disk_retry_the_edit = "dokumen di disk telah berubah; coba sunting lagi"
+document_was_closed = "dokumen telah ditutup"
+line_is_past_document_end = "nomor baris melewati akhir dokumen"
+find_text_was_not_found = "teks yang dicari tidak ditemukan"
+heading_was_not_found = "judul bagian tidak ditemukan"
+heading_is_ambiguous = "ada lebih dari satu judul bagian yang cocok"
+document_is_binary_not_text = "dokumen berformat biner, bukan teks"
+document_is_read_only = "dokumen hanya bisa dibaca"
+
+[cli.plugins_cx_git]
+git_log_limit_must_be_at_most = "batas git log tidak boleh melebihi 100000"
+git_diff_takes_staged_or_rev_not = "git diff menerima staged atau rev, bukan keduanya"
+unknown_git_block_placement = "posisi blok Git tidak dikenal"
+git_operates_on_local_repositories = "Git beroperasi pada repositori lokal"
+git_no_such_pane = "git: panel tidak ditemukan"
+git_no_repository_or_pane = "git: repositori atau panel `{text}` tidak ditemukan"
+relative_git_paths_need_a_local_pane = "jalur relatif Git memerlukan panel lokal; gunakan jalur lokal absolut"
+git_expects_a_repository_path_pane_id = "Git memerlukan repositori, jalur, ID panel, atau spesifikasi panel"
+unknown_revision = "revisi `{rev}` tidak dikenal"
+git_repository_discovery_timed_out = "waktu pencarian repositori Git habis"
+git_repository_loading_timed_out = "waktu pemuatan repositori Git habis"
+
+[cli.plugins_cx_layout]
+could_not_start = "gagal memulai {value_1}"
+the_focused_directory_is_on_which_is = "Folder yang sedang difokuskan berada di {name}, yang belum terhubung ke Tern. Hubungkan host tersebut sebelum membuka terminal di sana."
+unknown_direction_right_down_left_or_up = "arah `{name}` tidak dikenal (right, down, left, atau up)"
+
+[cli.plugins_cx_layout_ext]
+ratio_must_be_between_and = "rasio harus antara 0 dan 1"
+no_focused_pane_to_open_beside = "tidak ada panel aktif untuk membuka panel baru di sebelahnya"
+no_pane_in_any_tab = "panel {value_1} tidak ditemukan di tab mana pun"
+target_and_dir_open_a_split_beside = "target dan dir membuka panel baru di sebelah panel yang dituju: gunakan keduanya dengan how bernilai beside (atau gunakan target saja dengan over)"
+unknown_block_session_sole_block_already_there = "blok atau sesi tidak dikenal, satu-satunya blok sudah ada di sana, atau host berbeda"
+unknown_corner_tl_tr_bl_br = "sudut `{name}` tidak dikenal (tl, tr, bl, br)"
+unknown_session = "sesi tidak dikenal"
+session_must_be_an_id_or_name = "session harus berupa ID atau nama"
+rest_must_be_keep_or_last = "rest harus bernilai keep atau last"
+tab_must_be_an_id_or_tab = "tab harus berupa ID atau spesifikasi tab"
+blocks_must_contain_ids_or_block_specs = "blocks harus berisi ID atau spesifikasi blok"
+
+[cli.plugins_cx_mod]
+no_cx_namespace = "namespace cx `{name}` tidak ditemukan"
+tern_carly_needs_a_scoped_window_callback = "tern.carly: memerlukan callback dengan cakupan jendela"
+cx_is_already_in_use = "cx sudah digunakan"
+unknown_toast_level_success_info_or_error = "tingkat notifikasi `{name}` tidak dikenal (success, info, atau error)"
+no_program_runs_in_that_pane = "tidak ada program yang berjalan di panel itu"
+unknown_command = "perintah `{id}` tidak dikenal"
+unknown_how = "nilai how `{name}` tidak dikenal"
+
+[cli.plugins_cx_notebook]
+could_not_open_notebook = "gagal membuka notebook"
+notebook_run_needs_exactly_one_of_cell = "notebook.run memerlukan tepat satu dari cell atau all=true"
+cell_kinds_code_markdown_raw = "jenis sel: code, markdown, raw"
+
+[cli.plugins_cx_places]
+host_disconnected = "koneksi ke host terputus"
+session_needs_an_id_name_or_current = "sesi memerlukan ID, nama, atau @current"
+unknown_host_use_cx_hosts_list = "host tidak dikenal; gunakan cx.hosts:list()"
+fingerprint_does_not_match = "sidik jari tidak cocok"
+host_is_not_waiting_for_key_verification = "host tidak sedang menunggu verifikasi kunci"
+cannot_disconnect_local_host = "koneksi ke host lokal tidak dapat diputus"
+could_not_open_terminal = "gagal membuka terminal"
+
+[cli.plugins_cx_procs]
+port_filtering_is_unavailable_the_sampler_has = "filter port tidak tersedia: pengambil sampel tidak memiliki data port"
+unknown_process_sort = "urutan proses `{sort}` tidak dikenal"
+process_limit_must_be = "batas jumlah proses harus dalam rentang 1..5000"
+process_sampling_is_unavailable_on_this_platform = "Pengambilan sampel proses tidak tersedia di platform ini."
+requires_a_positive_u32_process_id = "memerlukan ID proses positif bertipe u32"
+find_takes_a_process_name_or_positive = "find menerima nama proses atau PID positif"
+profile_seconds_must_be = "durasi pembuatan profil harus dalam rentang 1..3600 detik"
+process = "Proses {pid}"
+profile_block_closed = "blok profil {pane} telah ditutup"
+profile_recording_interrupted = "perekaman profil terhenti"
+
+[cli.plugins_cx_read]
+pane_must_be_an_id_or_resolve = "pane harus berupa ID atau spesifikasi resolve"
+pane_not_found = "panel tidak ditemukan"
+no_program_runs_in_that_pane = "tidak ada program yang berjalan di panel itu"
+
+[cli.plugins_cx_screen]
+screen_pane_not_found = "panel layar tidak ditemukan"
+how_must_be_view_or_control = "how harus bernilai view atau control"
+display_discovery_unavailable = "deteksi layar tidak tersedia"
+
+[cli.plugins_cx_settings]
+expected_a_table = "nilai harus berupa tabel"
+
+[cli.plugins_cx_whiteboard]
+unknown_whiteboard_placement = "posisi papan tulis tidak dikenal"
+this_host_is_not_attached = "host ini belum terhubung"
+read_options_are_a_table_of_fields = "opsi baca harus berupa tabel berisi field"
+edits_are_a_list_of_edit_tables = "perubahan harus berupa daftar tabel penyuntingan"
+pane_not_found = "panel tidak ditemukan"
+
+[cli.plugins_cx_workspace]
+ratio_must_be_between_zero_and_one = "rasio harus antara nol dan satu"
+
+[cli.plugins_mod]
+nothing_handles_here = "Tidak ada yang menangani “{act}” di sini"
+canvas_action_must_be_an_object = "Aksi kanvas harus berupa objek"
+nothing_handles_here_2 = "Tidak ada yang menangani “{value_1}” di sini"
+
+[cli.plugins_ops_actions]
+new_block = "Blok {value_1} baru"
+ran = "{action} telah dijalankan."
+unknown_action_actions_lists_action_ids = "Aksi `{action}` tidak dikenal. Gunakan actions untuk melihat daftar ID aksi."
+ambiguous_action_label_use_its_id = "Label aksi `{action}` ambigu; gunakan ID-nya."
+ran_2 = "{value_1} telah dijalankan."
+no_ready_plugin_here_defines_block_type = "Tidak ada plugin berstatus siap di sini yang mendefinisikan jenis blok `{kind}`."
+action_is_no_longer_registered = "Aksi `{id}` tidak lagi terdaftar."
+unknown_command_commands = "Perintah `{id}` tidak dikenal. Perintah yang tersedia: {value_2}"
+
+[cli.plugins_ops_agents]
+agent_gone = "Agen sudah tidak ada"
+how_must_be_split_tab_or_replace = "how harus bernilai split, tab, atau replace_if_alone"
+agent_command_cwd_and_prompt_must_not = "Perintah, cwd, dan prompt agen tidak boleh kosong"
+agent_prompt_must_not_be_blank = "Prompt agen tidak boleh kosong"
+agent_has_exited = "Agen telah berhenti"
+agent_already_has_a_pending_prompt = "Agen sudah memiliki prompt yang tertunda"
+
+[cli.plugins_ops_layout]
+unknown_how = "Nilai how `{name}` tidak dikenal"
+no_tab = "Tab {id} tidak ada"
+unknown_tab_color = "Warna tab `{name}` tidak dikenal"
+unknown_grouping = "Pengelompokan `{name}` tidak dikenal"
+
+[cli.plugins_ops_places]
+session_name_cannot_be_blank = "Nama sesi tidak boleh kosong."
+rename_requires_a_nonblank_name = "rename memerlukan nama yang tidak kosong."
+unknown_session_operation = "Operasi sesi `{operation}` tidak dikenal."
+unknown_session = "Sesi {value} tidak dikenal."
+
+[cli.plugins_ops_procs]
+signal_requires_a_positive_u32_process_id = "signal memerlukan ID proses bertipe u32 yang lebih besar dari nol."
+unknown_process_signal = "Sinyal proses `{name}` tidak dikenal."
+process = "Proses {pid}"
+process_signaling_is_unavailable_on_this_platform = "Pengiriman sinyal ke proses tidak tersedia di platform ini."
+
+[cli.plugins_ops_settings]
+unknown_preference = "Preferensi `{key}` tidak dikenal."
+settings_must_serialize_as_an_object = "Setelan harus diserialisasi sebagai objek"
+no_setting_starts_with = "Tidak ada setelan yang diawali dengan `{prefix}`."
+prompt_parts_collapse_must_be_a_boolean = "prompt_parts.collapse harus berupa nilai boolean"
+is_null_or_a_boolean = "{key} bernilai null atau boolean"
+unknown_describe_lists_its_values_or_custom = "{key} tidak dikenal; describe menampilkan nilai yang tersedia (atau gunakan custom:<one or two columns>)."
+unknown_describe_lists_its_values = "{key} tidak dikenal; gunakan describe untuk melihat nilai yang tersedia."
+unknown_prompt_segment_describe_prompt_parts_layout = "Segmen prompt `{name}` tidak dikenal; gunakan describe prompt_parts.layout untuk melihat daftarnya."
+unknown_layout = "Tata letak `{layout}` tidak dikenal."
+unknown_keymap = "Pemetaan tombol `{keymap}` tidak dikenal."
+unknown_cloud_size = "Ukuran cloud `{size}` tidak dikenal."
+each_widget_needs_a_non_empty_string = "Setiap widget memerlukan `id` berupa string yang tidak kosong."
+a_widget_s_style_is_the_word = "`style` widget harus berupa nama gaya yang didukungnya (misalnya \"graph\"), bukan {style}."
+takes_whole_px_or_a_percentage = "{key} menerima nilai px berupa bilangan bulat (2, -1) atau persentase (\"20%\")."
+unknown_prompt_style_describe_lists_its_values = "prompt_style tidak dikenal; gunakan describe untuk melihat nilai yang tersedia."
+unknown_theme_inspect_object_settings_and_cx = "Tema `{name}` tidak dikenal. Gunakan inspect object=settings atau cx.settings:themes() untuk melihat daftar tema."
+overlapping_preference = "Preferensi `{key}` tumpang tindih."
+overlapping_preference_2 = "Preferensi `{value_1}` tumpang tindih."
+must_be = "{key} harus berada dalam rentang {value_2}–{value_3}."
+is_the_window_s_setting_not_the = "`{key}` adalah setelan jendela, bukan setelan host. Konfigurasikan tanpa menyertakan host."
+lost_its_connection_before_it_answered = "Koneksi {value_1} terputus sebelum sempat merespons."
+did_not_answer_within_seconds = "{value_1} tidak merespons dalam {value_2} detik."
+did_not_say_its_settings = "{name} tidak melaporkan setelannya."
+kept_at_its_tern_may_not_know = "{name} mempertahankan `{key}` pada {value}: Tern di sana mungkin tidak mengenali setelan ini."
+
+[cli.plugins_pending]
+lua_state_reset = "Konteks Lua diatur ulang"
+timed_out = "Waktu tunggu {value_1} habis"
+
+[cli.plugins_window]
+widget = "widget {widget}"
+tern_command_bad_id_letters_digits_and = "tern.command: ID `{cmd}` tidak valid (gunakan huruf, angka, `_`, dan `-`; jangan gunakan `bind`)"
+tern_bind_the_action_is_a_name = "tern.bind: aksi harus berupa nama atau fungsi"
+tern_override_unknown_command = "tern.override: perintah `{command}` tidak dikenal"
+tern_chrome_program_icon_empty_program = "tern.chrome.program_icon: nama program kosong"
+tern_chrome_program_icon_unknown_icon = "tern.chrome.program_icon: ikon `{name}` tidak dikenal"
+tern_chrome_refresh_not_from_a_formatter = "tern.chrome.refresh: tidak dipanggil dari fungsi pemformat"
+tern_files_button_bad_id_letters_digits = "tern.files.button: ID `{id}` tidak valid (gunakan huruf, angka, `_`, dan `-`)"
+tern_css_bad_name_letters_digits_and = "tern.css: nama `{sheet}` tidak valid (gunakan huruf, angka, `_`, dan `-`; jangan gunakan `styles`)"
+tern_on_unknown_window_event = "tern.on: peristiwa jendela `{event}` tidak dikenal"
+a_title_formatter_returns_a_string_or = "Fungsi pemformat judul mengembalikan string atau nil"
+a_status_formatter_returns_a_list_of = "Fungsi pemformat status mengembalikan daftar segmen atau nil"
+a_route_returns_a_decision_table_or = "Rute mengembalikan tabel keputusan atau nil"
+a_route_decision_has_an_unknown_how = "Keputusan rute memuat nilai how yang tidak dikenal: `{how}`"
+a_route_decision_sets_block_url_path = "Keputusan rute menetapkan block, url, path, atau handled = true"
+pane_information_is_not_a_table = "Informasi panel bukan tabel"
+plugin_failed_to_load = "Plugin {value_1} gagal dimuat"
+bind = "pengikatan tombol {n}"
+command = "perintah {what}"
+files_button = "tombol berkas {id}"
+override = "penggantian {id}"
+available = "tersedia: {value_1}"
+
+[cli.plugins_window_carly]
+plugin_export_timed_out = "Waktu tunggu ekspor plugin habis"
+export_value_exceeds_mib = "Nilai ekspor melebihi 1 MiB"
+bytes_cut = "\n[… {cut} byte dipotong]"
+tern_carly_export_sig_and_doc_need = "tern.carly.export: sig dan doc harus berukuran 1–1024 byte"
+tern_carly_export_at_most_exports_per = "tern.carly.export: maksimal 16 ekspor per plugin"
+plugin_is_not_loaded = "Plugin `{id}` tidak dimuat"
+no_export_plugins = "tidak ada ekspor plugins.{id}.{name}"
+plugins_too_many_arguments = "plugins.{id}.{name}: terlalu banyak argumen"
+export = "ekspor {name}"
+plugin_export_returned_no_answer = "ekspor plugin tidak mengembalikan respons"
+lua_call_cancelled = "pemanggilan Lua dibatalkan"
+plugin_reloaded_before_answering = "plugin `{value_1}` dimuat ulang sebelum merespons"
+
+[cli.plugins_window_secrets]
+tern_secrets_set_the_value_is_bytes = "tern.secrets.set: ukuran nilai {value_1} byte, melebihi {MAX_VALUE} byte"
+
+[cli.profiling_cpuprofile]
+invalid_cpu_profile = "Profil CPU tidak valid: {message}"
+no_nodes = "tidak ada simpul"
+duplicate_node_id = "ID simpul duplikat"
+unknown_child_node = "simpul anak tidak dikenal"
+node_has_multiple_parents = "simpul memiliki lebih dari satu induk"
+no_root_node = "tidak ada simpul akar"
+multiple_root_nodes = "ada lebih dari satu simpul akar"
+tree_too_deep = "pohon terlalu dalam"
+disconnected_or_cyclic_nodes = "ada simpul yang tidak terhubung atau membentuk siklus"
+sample_and_time_delta_counts_differ = "jumlah sampel dan jumlah entri selisih waktu tidak sama"
+unknown_sampled_node = "simpul yang disampel tidak dikenal"
+sample_weight_overflow = "bobot sampel melampaui batas"
+total_weight_overflow = "bobot total melampaui batas"
+invalid_recording_times = "waktu perekaman tidak valid"
+profile_too_large = "profil terlalu besar"
+
+[cli.profiling_folded]
+line_is_not_folded_stacks = "Baris {value_1} tidak berformat folded stacks: “{line}”"
+
+[cli.profiling_linux]
+perf_record = "perf record: {err}"
+cannot_read_perf_script = "Tidak dapat membaca keluaran perf script: {err}"
+perf_script = "perf script: {err}"
+perf_is_not_allowed_to_watch_this = "perf tidak diizinkan memantau proses ini."
+perf_failed = "perf gagal ({status})."
+cannot_run = "Tidak dapat menjalankan {what}: {err}"
+cannot_start = "Tidak dapat memulai {what}: {err}"
+
+[cli.profiling_mac]
+is_missing_it_comes_with_macos = "{value_1} tidak ditemukan, padahal sudah disertakan di macOS."
+cannot_start = "Tidak dapat memulai {value_1}: {err}"
+sample_wrote_no_report = "sample tidak menghasilkan laporan."
+sample_exited_with_status = "sample berhenti dengan status {value_1}."
+
+[cli.profiling_record]
+cannot_start_the_recording_thread = "Tidak dapat memulai thread perekaman: {err}"
+this_system_has_no_process_profiler = "Sistem ini tidak memiliki alat pemrofilan proses."
+
+[cli.profiling_sample]
+the_sample_report_has_no_call_graph = "Laporan sample tidak memuat graf pemanggilan."
+main_thread = "Thread utama"
+several_threads = "Beberapa thread"
+thread = "Thread {id}"
+
+[cli.profiling_win]
+tern_can_t_sample_itself_on_windows = "Tern tidak dapat mengambil sampel dari prosesnya sendiri di Windows."
+process = "Proses {value_1}"
+it_runs_as_another_user_or_elevated = "Proses ini berjalan sebagai pengguna lain atau dengan hak akses lebih tinggi. Jalankan Tern sebagai administrator untuk membuat profilnya."
+cannot_open_the_process = "Tidak dapat membuka proses: {value_1}"
+it_is_a_bit_process_tern_can = "Proses ini 32-bit. Di Windows, Tern hanya dapat membuat profil proses 64-bit."
+cannot_load_the_process_s_symbols = "Tidak dapat memuat simbol proses: {value_1}"
+thread = "Thread {tid}"
+
+[cli.pulls]
+fix_flaky_park_tests = "Perbaiki pengujian park yang kadang gagal"
+
+[cli.push_gateway]
+error_gone = "gateway push tidak lagi mengenali perangkat ini"
+error_not_url = "gateway push `{detail}` bukan URL"
+error_insecure = "gateway push harus menggunakan https:// (http:// hanya untuk 127.0.0.1 atau localhost)"
+error_not_origin = "URL gateway push hanya boleh berisi origin dan, jika perlu, path"
+the_push_gateway_answered = "gateway push merespons dengan {status}{value_2}"
+the_push_gateway_s_answer_names_no = "respons gateway push tidak mencantumkan {key}"
+could_not_reach_the_push_gateway = "tidak dapat menghubungi gateway push: {e}"
+could_not_read_the_push_gateway_s = "tidak dapat membaca respons gateway push: {e}"
+
+[cli.push_mod]
+error_not_an_answer = "`{detail}` bukan respons atas permintaan persetujuan"
+error_unheld = "ponsel ini tidak memiliki izin tersebut"
+error_seal = "tidak dapat menyegel respons: {detail}"
+the_push_gateway_forgot_the_device_it = "gateway push tidak mengenali perangkat yang baru saja didaftarkannya"
+cannot_read_the_push_state = "tidak dapat membaca status push: {e}"
+cannot_keep_the_push_state = "tidak dapat menyimpan status push: {e}"
+cannot_make_a_push_key = "tidak dapat membuat kunci push: {e}"
+did_not_take_its_push_grant = "{value_1} tidak menerima izin push yang diberikan: {error}"
+
+[cli.record]
+error_recording = "sudah merekam ke {detail}"
+error_idle = "tidak sedang merekam"
+error_thread = "tidak dapat memulai komponen penulisan rekaman: {detail}"
+a_recording_is_there_already = "rekaman sudah ada"
+a_recording_thread_panicked = "thread perekaman mengalami panic"
+
+[cli.report]
+tern_keeps_no_logs_on_this_machine = "Tern tidak menyimpan log di perangkat ini"
+the_report_has_no_fields = "laporan tidak memuat bidang data apa pun"
+answered = "{value_1} merespons dengan {status}"
+
+[cli.reviews]
+line = "Baris {end}"
+lines = "Baris {start}–{end}"
+
+[cli.sandbox_helper]
+tern_sandbox_helper = "tern sandbox --helper: {error}"
+tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: tidak dapat melayani pengendali sandbox: {error}"
+unknown_request = "permintaan tidak dikenal"
+no_such_process = "proses tidak ditemukan"
+not_your_process = "proses ini bukan milik Anda"
+a_system_process_or_one_that_changed = "proses sistem atau proses yang telah mengubah kredensialnya"
+another_process_has_that_id_now = "ID itu sekarang digunakan oleh proses lain"
+
+[cli.sandbox_linux]
+error_no_systemd = "Untuk menerapkan batas tab, tab dijalankan dalam scope pengguna systemd, tetapi {detail} tidak terpasang"
+error_no_manager = "batas sumber daya tab memerlukan manajer pengguna systemd, tetapi manajer itu tidak dapat dihubungi: {detail}"
+error_no_cache = "tidak ada direktori cache untuk kunci sandbox"
+error_not_in_scope = "panel ini tidak berada dalam scope sandbox (cgroup panel ini adalah {detail})"
+tern_sandbox_this_system_doesn_t_let = "tern sandbox: sistem ini tidak mengizinkan pengguna Anda membatasi CPU (systemd tidak mendelegasikan pengontrol cpu); batas {cpus} vCPU untuk tab tidak diterapkan"
+tern_sandbox_this_system_doesn_t_let_2 = "tern sandbox: sistem ini tidak mengizinkan pengguna Anda membatasi memori (systemd tidak mendelegasikan pengontrol memory); batas {memory} MiB untuk tab tidak diterapkan"
+
+[cli.sandbox_macos]
+error_no_cache = "tidak ada direktori cache untuk menyimpan status sandbox"
+error_governor = "pengendali sandbox gagal dijalankan: {detail}"
+error_program = "program gagal dijalankan: {program}: {source}"
+it_exited_at_once = "program langsung berhenti"
+
+[cli.sandbox_mod]
+error_unknown = "opsi tidak dikenal: {detail}"
+error_no_value = "{detail} memerlukan nilai"
+error_twice = "{detail} dicantumkan dua kali"
+error_number = "{flag} memerlukan bilangan bulat minimal 1, bukan {value}"
+error_name = "--name hanya menerima huruf, angka, dan tanda -, bukan {detail}"
+error_no_name = "--name belum dicantumkan"
+error_no_program = "-- dan program yang akan dijalankan belum dicantumkan"
+usage = "penggunaan: tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]"
+unsupported = "tern sandbox: sistem ini tidak mendukung batas sumber daya tab"
+tern_sandbox = "tern sandbox: {usage}\n{USAGE}"
+tern_sandbox_2 = "tern sandbox: {error}"
+
+[cli.session]
+command = "Perintah"
+not_connected_to = "Tidak terhubung ke {name}"
+this_tab_s_resource_limits_need_a = "Batas sumber daya tab ini memerlukan daemon sesi yang lebih baru: jalankan Mulai ulang daemon sesi"
+could_not_start_the_shell = "Gagal menjalankan shell"
+runs_no_programs = "{name} tidak menjalankan program apa pun"
+needs_a_newer_session_daemon_run_restart = "Perlu daemon sesi yang lebih baru: jalankan Mulai ulang daemon sesi"
+tern_runs_no_programs_here = "Tern tidak menjalankan program apa pun di sini"
+panes_can_t_move_to_another_host = "Panel tidak dapat dipindahkan ke host lain"
+ignoring_notification_filter = "Mengabaikan filter notifikasi {rule_formatted}"
+could_not_save_settings = "Gagal menyimpan setelan"
+exit = "keluar {status} · {value_2}"
+
+[cli.session_arrangement]
+unknown_tab_in_session = "tab {spec} tidak dikenal dalam sesi {space}"
+is_a_block_in_tab = "{why}: {spec} adalah blok di tab {value_3}"
+it_is_a_tab_of_session = "{why}: tab tersebut ada di sesi {value_2}"
+its_tabs = "{why}; daftar tab: {value_2}"
+unknown_block = "blok {spec} tidak dikenal"
+is_a_tab_holding_blocks = "{why}: {spec} adalah tab yang berisi blok {value_3}"
+unknown_session = "sesi tidak dikenal"
+unknown_session_2 = "sesi {space} tidak dikenal"
+tab_occurs_in_two_groups = "tab {id} muncul di dua grup"
+block_occurs_in_two_groups = "blok {id} muncul di dua grup"
+block_is_on_another_host = "blok {id} berada di host lain"
+an_empty_group_needs_an_existing_tab = "grup kosong memerlukan tab yang sudah ada"
+block = "blok `{value_1}`"
+
+[cli.session_attach]
+restore_skipped = "{count, plural, other {Gagal memulihkan {count} blok}}"
+ephemeral = "Sementara:"
+reconnected = "Terhubung kembali"
+waiting_for_the_session_daemon = "Menunggu daemon sesi"
+it_is_busy_this_window_s_sessions = "Daemon sedang sibuk · sesi di jendela ini akan dibuka setelah daemon merespons"
+restarted_the_session_daemon = "Daemon sesi telah dimulai ulang"
+the_session_daemon_couldn_t_switch_to = "Daemon sesi gagal beralih ke build ini"
+every_program_kept_running = "{why} · semua program tetap berjalan"
+couldn_t_restart_the_session_daemon = "Gagal memulai ulang daemon sesi"
+only_one_saved_window_was_opened = "Hanya satu jendela tersimpan yang dibuka"
+your_other_sessions_are_kept_use_tern = "Sesi lainnya tetap tersimpan. Gunakan `tern reopen KEY` untuk membuka salah satunya."
+could_not_start_the = "Gagal menjalankan {what}"
+couldn_t_restart_tern = "Gagal memulai ulang Tern"
+the_session_daemon_stopped = "Daemon sesi berhenti"
+lost_the_connection_to = "Koneksi ke {name} terputus"
+lost_the_session_daemon = "Koneksi ke daemon sesi terputus"
+lost = "Koneksi ke {name} terputus"
+its_programs_keep_running_there_retry_from = "Programnya tetap berjalan di sana · coba lagi dari menu host"
+the_session_daemon_is_back = "Daemon sesi kembali aktif"
+the_session_daemon_answered = "Daemon sesi telah merespons"
+this_window_s_sessions_are_open = "Sesi di jendela ini sudah terbuka"
+the_session_daemon_did_not_answer_within = "daemon sesi tidak merespons dalam {value_1} s"
+browser_block = "Blok peramban {url}"
+file_block = "Blok berkas {value_1}"
+git_block = "Blok Git {value_1}"
+in = "{kind} di {value_2}"
+
+[cli.session_control]
+the_window_could_not_take_the_command = "jendela gagal menerima perintah: {error}"
+
+[cli.session_file]
+not_a_request = "bukan permintaan: {error}"
+
+[cli.session_host_prefs]
+no_remote_host = "Host jarak jauh tersebut tidak ditemukan; gunakan inspect object=hosts untuk melihat daftarnya."
+is_not_connected = "{value_1} tidak terhubung."
+runs_a_tern_too_old_to_share = "{value_1} menggunakan versi Tern yang terlalu lama untuk berbagi setelan."
+its_settings_did_not_decode = "Setelannya gagal didekode: {error}"
+
+[cli.session_hosts]
+connected = "Terhubung"
+connecting = "Menghubungkan…"
+resuming = "Melanjutkan…"
+disconnected = "Terputus: {error}"
+waiting_for_you_to_verify_its_key = "Menunggu Anda memverifikasi kunci host"
+no_answer_for_a_few_seconds_typing = "Tidak ada respons selama beberapa detik; ketikan tetap disimpan"
+reconnecting_attempt = "Menyambungkan kembali (percobaan ke-{attempt})…"
+the_connection_closed = "koneksi terputus"
+the_host_is_not_connected = "host tidak terhubung"
+is_not_connected = "{name} tidak terhubung"
+paired_with = "Dipasangkan dengan {name}"
+could_not_save_the_host_s_name = "Tidak dapat menyimpan nama host"
+too_many_hosts = "terlalu banyak host"
+permission_denied = "izin ditolak"
+could_not_pin_its_key = "tidak dapat menyematkan kunci host: {error}"
+could_not_trust = "Tidak dapat memercayai {name}"
+could_not_trust_s_new_key = "Tidak dapat memercayai kunci baru {name}"
+could_not_remember_the_host = "Tidak dapat mengingat host"
+is_gone_its_cloud_machine_was_discarded = "{name} sudah tidak tersedia; mesin cloud-nya telah dihapus"
+could_not_forget = "Tidak dapat melupakan {value_1}"
+could_not_move = "Tidak dapat memindahkan {value_1}"
+the_computer_refused_the_pairing_code = "komputer menolak kode pemasangan"
+your_computer_refused_this_code = "Komputer Anda menolak kode ini"
+codes_work_once_for_minutes_if_a = "Kode berlaku selama 10 menit dan hanya dapat digunakan sekali. Jika kode baru juga ditolak, perbarui Tern di komputer Anda, lalu tampilkan kode baru."
+this_machine_s_cloud_provider_no_longer = "Penyedia cloud untuk mesin ini tidak lagi sesuai dengan setelan Anda"
+could_not_connect_to = "Tidak dapat terhubung ke {name}"
+
+[cli.session_pip]
+they_collapse_into_decks = "Semuanya diciutkan menjadi tumpukan"
+they_collapse_into_decks_hides_them_all = "Semuanya diciutkan menjadi tumpukan; {keys} menyembunyikan semuanya"
+pictures_in_picture_over = "{n} tampilan gambar dalam gambar di atas {name}"
+kept_as_a_block = "{name} dipertahankan sebagai blok"
+kept_a_block_as_a_picture_in = "Satu blok dipertahankan dalam mode gambar dalam gambar"
+kept_blocks_as_pictures_in_picture = "{n} blok dipertahankan dalam mode gambar dalam gambar"
+another_window_left_them_in_no_tab = "Jendela lain membuat item tersebut tidak berada di tab mana pun"
+
+[cli.session_plugin]
+canvas = "Kanvas"
+catalog_problems = "{count, plural, other {{count} plugin bermasalah}}"
+no_plugin_on_defines_block_type = "Tidak ada plugin di {name} yang mendefinisikan jenis blok {kind}"
+could_not_open_the_block = "Tidak dapat membuka blok"
+no_block_type_on_this_host = "tidak ada jenis blok {value_1} di host ini"
+could_not_start_the_block = "Tidak dapat memulai blok"
+
+[cli.session_poll]
+exited_with = "{what} berhenti dengan status {status}"
+
+[cli.snippet]
+the_directory_doesn_t_exist = "folder {value_1} tidak ada"
+couldn_t_start = "tidak dapat memulai {program}: {e}"
+lost_the_program = "kehilangan kontak dengan program: {error}"
+
+[cli.update_tree]
+the_update_s_patch = "Patch pembaruan: {e}"
+it_doesn_t_match_its_checksum = "checksum tidak cocok"
+couldn_t_make_from_the_patch = "Tidak dapat membuat {path} dari patch: {e}"
+too_short = "terlalu pendek"
+not_a_tree_patch = "bukan patch struktur folder"
+its_manifest_overruns_it = "manifes melampaui batas patch"
+its_manifest_is_invalid = "manifes tidak valid: {e}"
+it_names_a_path_tern_won_t = "patch mencantumkan jalur yang tidak akan ditulisi Tern: {path_formatted}"
+comes_before_its_folder = "{path} tercantum sebelum folder induknya"
+it_lists_twice = "patch mencantumkan {path} dua kali"
+links_to_nothing = "{path} tidak mengarah ke mana pun"
+has_no_sha = "{path} tidak memiliki SHA-256"
+starts_from_a_path_tern_won_t = "{path} menggunakan jalur sumber yang tidak akan dibaca Tern: {value_2_formatted}"
+s_blob_overruns_the_patch = "blob untuk {path} melampaui batas patch"
+has_no_contents = "{path} tidak memiliki isi"
+isn_t_installed_here = "{value_1} tidak terpasang di sini"
+isn_t_the_file_the_patch_starts = "{value_1} bukan berkas sumber patch"
+it_has_no_contents = "tidak memiliki isi"
+seek_before_the_start = "posisi yang dituju berada sebelum awal data"
+
+[cli.usage]
+error_json = "bukan JSON: {detail}"
+error_not_object = "bukan laporan penggunaan: bukan objek JSON"
+omp_disabled_its_credentials = "omp menonaktifkan kredensialnya"
+can_t_run_omp = "tidak dapat menjalankan omp"
+omp_usage_stopped = "pelaporan penggunaan omp terhenti"
+omp_s_usage_report_didn_t_read = "laporan penggunaan omp tidak dapat dibaca"
+can_t_run_omp_2 = "tidak dapat menjalankan omp: {error}"
+omp_didn_t_answer = "omp tidak merespons"
+omp_failed = "omp gagal ({status})"
+
+[cli.web_fonts]
+no_window = "tidak ada jendela"
+status = "status {value_1}"
+
+[cli.session_pane]
+untitled_note = "Catatan tanpa judul"
+processes = "Proses"
+canvas = "Kanvas"
+screen = "Layar"
+carly = "Carly"
+new_block = "Blok baru"
+
+[cli.sealed]
+error_random = "tidak ada nonce acak"
+error_too_long = "teks terlalu panjang untuk disegel"
+
+[cli.themes_css]
+error_import = "@import harus mencantumkan nama tema sebagai string: @import \"dark-nord\";"
+
+[cli.session_webdata]
+shared = "Bersama"
+private = "Pribadi"
+session = "Sesi"

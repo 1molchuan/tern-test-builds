@@ -48,14 +48,14 @@ impl UserData for BoardCx<'_> {
 				Some("preview") => Where::Preview,
 				Some(_) => {
 					return Err(mlua::Error::runtime(
-						"how must be default, beside, below, tab, pip or preview",
+						stencil_i18n::tr!("cli.plugins_cx_board.how_must_be_default_beside_below_tab").into_owned(),
 					));
 				},
 			};
 			let file = FileRef { host: hosts::LOCAL, path };
 			board::open_path(&mut app, &file, how)
 				.map(lua_id)
-				.ok_or_else(|| mlua::Error::runtime("this machine is not attached"))
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_board.this_machine_is_not_attached").into_owned()))
 		});
 		methods.add_method("boards", |lua, cx, ()| {
 			let mut app = borrow(&cx.app)?;
@@ -184,9 +184,9 @@ fn path_in(app: &Tern, text: &str) -> mlua::Result<PathBuf> {
 		let pane = app
 			.session
 			.focused()
-			.ok_or_else(|| mlua::Error::runtime("no focused pane for relative board path"))?;
+			.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_board.no_focused_pane_for_relative_board_path").into_owned()))?;
 		if !hosts::on_this_machine(hosts::host_of(pane.id)) {
-			return Err(mlua::Error::runtime("use an absolute local board path from a remote pane"));
+			return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_board.use_an_absolute_local_board_path_from").into_owned()));
 		}
 		pane.dir.path.join(path)
 	};
@@ -220,7 +220,7 @@ fn board_pane(app: &Tern, id: u64) -> mlua::Result<u64> {
 		.pane(id)
 		.filter(|p| p.board().is_some())
 		.map(|p| p.id)
-		.ok_or_else(|| mlua::Error::runtime("no such board pane"))
+		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_board.no_such_board_pane").into_owned()))
 }
 
 /// Runs mounted edits at once and holds the call until their save settles;
@@ -241,7 +241,7 @@ fn call(
 			let path = path_in(&app, &text.to_str()?)?;
 			(api::pane(&app, &path), Some(path))
 		},
-		_ => return Err(mlua::Error::runtime("board must be a path or board pane id")),
+		_ => return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_board.board_must_be_a_path_or_board").into_owned())),
 	};
 	if let Some(id) = mounted {
 		let op = op.to_string();
@@ -254,7 +254,7 @@ fn call(
 			Some(Instant::now() + Duration::from_secs(30)),
 			move |app, _| {
 				if app.session.pane(id).is_none() {
-					return Some(Err("board pane closed".into()));
+					return Some(Err(stencil_i18n::tr!("cli.plugins_cx_board.board_pane_closed").into_owned().into()));
 				}
 				if let Some(value) = &done {
 					return api::saved(app, id).map(|saved| saved.map(|()| value.clone()));
@@ -277,7 +277,7 @@ fn call(
 		);
 	}
 	let Some(path) = path else {
-		return Err(mlua::Error::runtime("no such board pane"));
+		return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_board.no_such_board_pane").into_owned()));
 	};
 	let files = Arc::clone(&app.boards.files);
 	let op = op.to_string();

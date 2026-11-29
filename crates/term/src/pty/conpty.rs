@@ -112,7 +112,7 @@ impl Console {
 		let api = API.as_ref().ok_or_else(|| {
 			io::Error::new(
 				io::ErrorKind::Unsupported,
-				"this Windows has no pseudoconsoles (Windows 10 1809 and later have)",
+				stencil_i18n::tr!("pty_conpty.this_windows_has_no_pseudoconsoles_windows_10_1809_and_later").into_owned(),
 			)
 		})?;
 		let mut handle = 0;
@@ -463,7 +463,7 @@ fn resolve(program: &str, env: &[(OsString, OsString)]) -> PathBuf {
 fn wide(text: &OsStr) -> Result<Vec<u16>, String> {
 	let mut wide: Vec<u16> = text.encode_wide().collect();
 	if wide.contains(&0) {
-		return Err(format!("{} holds a NUL", text.display()));
+		return Err(stencil_i18n::tr!("pty_conpty.text_contains_nul", text = text.display().to_string()));
 	}
 	wide.push(0);
 	Ok(wide)
@@ -482,7 +482,7 @@ fn command_line(program: &Path, args: &[String]) -> Result<Vec<u16>, String> {
 		push_word(&mut line, OsStr::new(arg));
 	}
 	if line.contains(&0) {
-		return Err("an argument holds a NUL".to_owned());
+		return Err(stencil_i18n::tr!("pty_conpty.an_argument_holds_a_nul").into_owned());
 	}
 	line.push(0);
 	Ok(line)
@@ -538,7 +538,7 @@ fn environment_block(env: &[(OsString, OsString)]) -> Result<Vec<u16>, String> {
 		block.push(u16::from(b'='));
 		block.extend(value.encode_wide());
 		if block[start..].contains(&0) {
-			return Err(format!("the variable {} holds a NUL", name.display()));
+			return Err(stencil_i18n::tr!("pty_conpty.variable_contains_nul", name = name.display().to_string()));
 		}
 		block.push(0);
 	}

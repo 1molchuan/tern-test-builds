@@ -15,6 +15,7 @@
 //! (when hovering opened it) the pointer leaving folds it back. The morph
 //! itself is CSS (`styles/layouts.css`, `.tb-add.open`, `.tb-blocks.open`).
 
+use stencil_i18n::tr;
 use stencil_icons::IconHandle;
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, TimerId, Ui, ui};
 
@@ -38,16 +39,16 @@ const LEAVE_MS: f64 = 250.0;
 /// The blocks the strip offers, in its order: one icon per block type (no
 /// agents), + standing for the first ([`LEAD`]).
 pub const BLOCKS: [(&str, Command); 10] = [
-	("Terminal", Command::NewShellBlock),
-	("Browser", Command::NewBrowserBlock),
-	("Note", Command::NewNote),
-	("Database", Command::NewMemoryDatabase),
-	("Notebook", Command::NewNotebook),
-	("Board", Command::NewBoardBlock),
-	("Canvas", Command::NewCanvasBlock),
-	("Task manager", Command::NewTaskManagerBlock),
-	("Screen", Command::NewScreenBlock),
-	("Git", Command::NewGitBlock),
+	("stage.addstrip.terminal", Command::NewShellBlock),
+	("stage.addstrip.browser", Command::NewBrowserBlock),
+	("stage.addstrip.note", Command::NewNote),
+	("stage.addstrip.database", Command::NewMemoryDatabase),
+	("stage.addstrip.notebook", Command::NewNotebook),
+	("stage.addstrip.board", Command::NewBoardBlock),
+	("stage.addstrip.canvas", Command::NewCanvasBlock),
+	("stage.addstrip.task_manager", Command::NewTaskManagerBlock),
+	("stage.addstrip.screen", Command::NewScreenBlock),
+	("stage.addstrip.git", Command::NewGitBlock),
 ];
 
 /// The block + turns into while the strip is out, what a new tab holds by
@@ -80,9 +81,10 @@ pub struct AddStrip {
 /// button `button`, whose icon is `icon` ([`click`] stays its click
 /// handler).
 pub fn mount(ui: &mut Ui<Tern>, button: NodeId, icon: IconHandle, strip: NodeId) -> AddStrip {
-	for (i, &(name, command)) in BLOCKS[1..].iter().enumerate() {
+	for (i, &(key, command)) in BLOCKS[1..].iter().enumerate() {
+		let name = tr!(key);
 		let r = ui!(ui, strip =>
-			<button class="icon-btn tb-blk" aria-label={name} title={title(name, command)}
+			<button class="icon-btn tb-blk" aria-label={name.clone()} title={title(&name, command)}
 				on:pointerdown={move |app: &mut Tern, ev: &mut Event| {
 					panedrag::arm(app, Dragged::Block(command), ev);
 				}}
@@ -227,14 +229,15 @@ fn open(app: &mut Tern, hovered: bool) {
 		let available = command.available(app);
 		app.ui.toggle_class(child, "off", !available);
 	}
-	let (name, lead) = LEAD;
+	let (key, lead) = LEAD;
+	let name = tr!(key);
 	icon.show(&mut app.ui, lead.icon());
 	app.ui.add_class(button, "open");
 	app.ui.add_class(strip, "open");
 	app.ui.remove_attr(strip, "inert");
 	app.ui.set_attr(button, "aria-expanded", "true");
-	app.ui.set_attr(button, "aria-label", name);
-	app.ui.set_attr(button, "title", title(name, lead));
+	app.ui.set_attr(button, "aria-label", name.clone());
+	app.ui.set_attr(button, "title", title(&name, lead));
 	app.ui.light_dismiss(strip, Some(button), close);
 	let add = &mut app.tabbar.add;
 	add.open = true;
@@ -260,7 +263,7 @@ fn close(app: &mut Tern) {
 	app.ui.set_attr(strip, "inert", true);
 	icon.show(&mut app.ui, Command::NewTab.icon());
 	app.ui.set_attr(button, "aria-expanded", "false");
-	app.ui.set_attr(button, "aria-label", "New tab");
+	app.ui.set_attr(button, "aria-label", tr!("stage.addstrip.new_tab"));
 	app.ui.set_attr(button, "title", Command::NewTab.title());
 	let add = &mut app.tabbar.add;
 	add.open = false;

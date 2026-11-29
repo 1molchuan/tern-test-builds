@@ -56,10 +56,10 @@ pub(super) fn merge(host: &[Entry], window: &[Entry]) -> Vec<Entry> {
 /// The badge's tone and text for `status`.
 fn badge(status: &Status) -> (&'static str, String) {
 	match status {
-		Status::Ready => ("ok", String::from("Ready")),
-		Status::Disabled => ("", String::from("Off")),
+		Status::Ready => ("ok", stencil_i18n::tr!("prefs.plugins.ready").into_owned()),
+		Status::Disabled => ("", stencil_i18n::tr!("prefs.plugins.off").into_owned()),
 		Status::Failed(error) => {
-			("bad", format!("Failed: {}", error.lines().next().unwrap_or_default()))
+			("bad", stencil_i18n::tr!("prefs.plugins.failed_error", error = error.lines().next().unwrap_or_default()))
 		},
 	}
 }
@@ -72,10 +72,11 @@ fn plugin_row(app: &mut Tern, sec: NodeId, entry: &Entry, editable: bool) {
 	} else {
 		format!("{} · {}", entry.version, entry.id)
 	};
-	let ctl = row(app, sec, &entry.name, &hint);
+	let name = entry.localized_name();
+	let ctl = row(app, sec, name, &hint);
 	let (tone, mut text) = badge(&entry.status);
 	if entry.status == Status::Ready && !entry.paused.is_empty() {
-		text = format!("Ready · paused: {}", entry.paused.join(", "));
+		text = stencil_i18n::tr!("prefs.plugins.ready_paused_plugins", plugins = entry.paused.join(", "));
 	}
 	let ui = &mut app.ui;
 	let b = ui!(ui, ctl => <span class="tn-pf-badge">{text}</span>).root;
@@ -83,18 +84,18 @@ fn plugin_row(app: &mut Tern, sec: NodeId, entry: &Entry, editable: bool) {
 		ui.add_class(b, tone);
 	}
 	if editable {
-		super::off_switch(app, ctl, &entry.name, entry.id.clone(), |s| &mut s.plugins_disabled);
+		super::off_switch(app, ctl, name, entry.id.clone(), |s| &mut s.plugins_disabled);
 	}
 }
 
 /// Builds the page.
 pub fn build(app: &mut Tern) {
-	let sec = section(app, "Plugins");
+	let sec = section(app, &stencil_i18n::tr!("prefs.plugins.plugins"));
 	switch(
 		app,
 		sec,
-		"Load plugins",
-		"Plugins in the plugins folder add blocks, lenses, commands and styles. Off loads none.",
+		&stencil_i18n::tr!("prefs.plugins.load_plugins"),
+		&stencil_i18n::tr!("prefs.plugins.plugins_in_the_plugins_folder_add_blocks"),
 		|s| s.plugins,
 		|s, v| s.plugins = v,
 	);
@@ -105,7 +106,7 @@ pub fn build(app: &mut Tern) {
 	let entries = merge(&host, &app.plugins.loaded());
 	if entries.is_empty() {
 		let ui = &mut app.ui;
-		ui!(ui, sec => <div class="pf-status"><i:info/><span>"No plugins installed"</span></div>);
+		ui!(ui, sec => <div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.plugins.no_plugins_installed")}</span></div>);
 	}
 	for entry in &entries {
 		plugin_row(app, sec, entry, true);
@@ -133,14 +134,14 @@ fn folder(app: &mut Tern, sec: NodeId) {
 	let ctl = actions(
 		app,
 		sec,
-		"Plugins folder",
-		"Reload picks up plugins added, removed or edited, in this window and the session daemon.",
+		&stencil_i18n::tr!("prefs.plugins.plugins_folder"),
+		&stencil_i18n::tr!("prefs.plugins.reload_picks_up_plugins_added_removed_or"),
 	);
 	let ui = &mut app.ui;
 	let btns = ui!(ui, ctl =>
 		<div class="pf-btns">
 			<button class="btn sm" title={Command::ReloadPlugins.title()}
-				on:click={|app: &mut Tern, _| Command::ReloadPlugins.run(app)}><i:rewind/>"Reload"</button>
+				on:click={|app: &mut Tern, _| Command::ReloadPlugins.run(app)}><i:rewind/>{stencil_i18n::tr!("prefs.plugins.reload")}</button>
 		</div>
 	)
 	.root;
@@ -150,21 +151,21 @@ fn folder(app: &mut Tern, sec: NodeId) {
 	{
 		let ui = &mut app.ui;
 		ui!(ui, btns =>
-			<button class="btn sm" on:click={|app: &mut Tern, _| open_folder(app)}><i:open/>"Open plugins folder"</button>
+			<button class="btn sm" on:click={|app: &mut Tern, _| open_folder(app)}><i:open/>{stencil_i18n::tr!("prefs.plugins.open_plugins_folder")}</button>
 		);
 	}
 	#[cfg(target_os = "ios")]
 	{
 		let ui = &mut app.ui;
 		ui!(ui, sec =>
-			<div class="pf-status"><i:info/><span>"Add plugins in the Files app: On My iPhone or On My iPad › Tern › Plugins"</span></div>
+			<div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.plugins.add_plugins_in_the_files_app_on")}</span></div>
 		);
 	}
 	#[cfg(target_os = "android")]
 	{
 		let ui = &mut app.ui;
 		ui!(ui, sec =>
-			<div class="pf-status"><i:info/><span>"Add plugins to Tern's Documents › Plugins folder"</span></div>
+			<div class="pf-status"><i:info/><span>{stencil_i18n::tr!("prefs.plugins.add_plugins_to_tern_s_documents_plugins")}</span></div>
 		);
 	}
 	#[cfg(desktop)]
@@ -180,15 +181,15 @@ fn open_folder(app: &mut Tern) {
 			Err(error) => stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Error,
-				"Cannot create the plugins folder",
+				&stencil_i18n::tr!("prefs.plugins.cannot_create_the_plugins_folder"),
 				&error.to_string(),
 			),
 		},
 		None => stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
-			"Tern keeps no plugins here",
-			"There is no config folder to keep them in",
+			&stencil_i18n::tr!("prefs.plugins.tern_keeps_no_plugins_here"),
+			&stencil_i18n::tr!("prefs.plugins.there_is_no_config_folder_to_keep"),
 		),
 	}
 }
@@ -199,20 +200,20 @@ fn install_row(app: &mut Tern, sec: NodeId) {
 	let ctl = actions(
 		app,
 		sec,
-		"Install…",
-		"A plugin directory or a git URL, copied into the plugins folder.",
+		&stencil_i18n::tr!("prefs.plugins.install"),
+		&stencil_i18n::tr!("prefs.plugins.a_plugin_directory_or_a_git_url"),
 	);
 	let busy = app.prefs.install.running.is_some();
 	let source = app.prefs.install.source.clone();
 	let ui = &mut app.ui;
 	let r = ui!(ui, ctl =>
 		<div class="pf-btns">
-			<input ref=input class="pf-in tn-pf-in" placeholder="~/src/plugin or github.com/…"
-				autocomplete="off" spellcheck="false" aria-label="Plugin to install"
+			<input ref=input class="pf-in tn-pf-in" placeholder={stencil_i18n::tr!("prefs.plugins.src_plugin_or_github_com")}
+				autocomplete="off" spellcheck="false" aria-label={stencil_i18n::tr!("prefs.plugins.plugin_to_install")}
 				on:input={|app: &mut Tern, ev: &mut Event| {
 					app.prefs.install.source = app.ui.input_value(ev.current).to_owned();
 				}}/>
-			<button ref=go class="btn sm" on:click={|app: &mut Tern, _| install(app)}><i:plus/>"Install"</button>
+			<button ref=go class="btn sm" on:click={|app: &mut Tern, _| install(app)}><i:plus/>{stencil_i18n::tr!("prefs.plugins.install_2")}</button>
 		</div>
 	);
 	ui.set_input_value(r.input, &source);
@@ -241,7 +242,7 @@ fn install(app: &mut Tern) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Error,
-			"Couldn't install the plugin",
+			&stencil_i18n::tr!("prefs.plugins.couldn_t_install_the_plugin"),
 			&error.to_string(),
 		);
 		return;
@@ -261,13 +262,13 @@ pub fn poll(app: &mut Tern) {
 	let result = match rx.try_recv() {
 		Ok(result) => result,
 		Err(flume::TryRecvError::Empty) => return,
-		Err(_) => Err(String::from("the install stopped")),
+		Err(_) => Err(stencil_i18n::tr!("prefs.plugins.the_install_stopped").into_owned()),
 	};
 	app.prefs.install.running = None;
 	match result {
 		Ok(added) => {
 			app.prefs.install.source.clear();
-			let title = format!("Installed {} {}", added.id, added.version);
+			let title = stencil_i18n::tr!("prefs.plugins.installed_id_version", id = &added.id, version = added.version.to_string());
 			match &added.warning {
 				Some(warning) => {
 					stencil_kit::toast_level(
@@ -285,7 +286,7 @@ pub fn poll(app: &mut Tern) {
 		Err(error) => stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Error,
-			"Cannot install the plugin",
+			&stencil_i18n::tr!("prefs.plugins.cannot_install_the_plugin"),
 			&error,
 		),
 	}

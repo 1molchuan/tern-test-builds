@@ -1,0 +1,30 @@
+[grid]
+label = "টার্মিনাল"
+input = "টার্মিনাল ইনপুট"
+copied = "কপি হয়েছে"
+back_to_live = "লাইভ স্ক্রিনে ফিরে যান"
+latest = "সর্বশেষ"
+lines_below = "{count, plural, one {{count} লাইন নিচে} other {{count} লাইন নিচে}}"
+turn = "টার্ন {count}"
+turn_of = "টার্ন {turn} / {total}"
+
+[prompt]
+toolbar = "প্রম্পট"
+previous = "পূর্ববর্তী প্রম্পট"
+next = "পরবর্তী প্রম্পট"
+live = "লাইভ"
+new_lines = "{count} নতুন"
+failed = "কমান্ড ব্যর্থ হয়েছে"
+failed_actions = "কমান্ড ব্যর্থ হয়েছে: আরও অ্যাকশন"
+fold = "{count, plural, other {{digits} লাইন · ভাঁজ}}"
+unfold = "{count, plural, other {{digits} লাইন ভাঁজ করা · ভাঁজ খুলুন}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds}.{tenths}s"
+minutes_seconds = "{minutes}মিন {seconds}সে"
+
+[link]
+open_command = "{url}  ⌘-ক্লিক করে খুলুন"
+open_control = "{url}  Ctrl-ক্লিক করে খুলুন"

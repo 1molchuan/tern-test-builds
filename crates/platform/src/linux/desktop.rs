@@ -106,7 +106,7 @@ pub fn open_url(url: &str) -> Result<(), HostError> {
 				.chars()
 				.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 	}) {
-		return Err(HostError::Failed(format!("not a URL: {url}")));
+		return Err(HostError::Failed(stencil_i18n::tr!("shell.not_url", url = url)));
 	}
 	spawn("xdg-open", &[url])
 }
@@ -114,7 +114,7 @@ pub fn open_url(url: &str) -> Result<(), HostError> {
 /// Opens `path` with its default app (`xdg-open`).
 pub fn open_path(path: &Path) -> Result<(), HostError> {
 	if !path.exists() {
-		return Err(HostError::Failed(format!("{} does not exist", path.display())));
+		return Err(HostError::Failed(stencil_i18n::tr!("shell.missing_file", path = path.to_string_lossy())));
 	}
 	spawn("xdg-open", &[&path.to_string_lossy()])
 }
@@ -124,7 +124,7 @@ pub fn open_path(path: &Path) -> Result<(), HostError> {
 /// its folder instead.
 pub fn reveal_path(desktop: Option<&Desktop>, path: &Path) -> Result<(), HostError> {
 	if !path.exists() {
-		return Err(HostError::Failed(format!("{} does not exist", path.display())));
+		return Err(HostError::Failed(stencil_i18n::tr!("shell.missing_file", path = path.to_string_lossy())));
 	}
 	let path = std::path::absolute(path)
 		.map_err(|err| HostError::Failed(format!("{}: {err}", path.display())))?;
@@ -217,7 +217,7 @@ impl Desktop {
 		self
 			.requests
 			.send(Request::Notify(window, notification.clone()))
-			.map_err(|_| HostError::Failed(String::from("no session D-Bus")))
+			.map_err(|_| HostError::Failed(stencil_i18n::tr!("desktop_error.no_dbus").into_owned()))
 	}
 
 	/// Closes this process's notification `id`, if it is showing.
@@ -457,7 +457,8 @@ impl State {
 			Some(subtitle) => format!("{} — {subtitle}", notification.title),
 			None => notification.title.clone(),
 		};
-		let mut actions = vec!["default", "Open"];
+		let open = stencil_i18n::tr!("notification.open");
+		let mut actions = vec!["default", open.as_ref()];
 		for action in &notification.actions {
 			actions.extend([action.id.as_str(), action.label.as_str()]);
 		}

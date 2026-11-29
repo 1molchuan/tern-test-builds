@@ -213,7 +213,7 @@ pub fn sync(app: &mut Tern) {
 	}
 	let waiting = phase == Phase::Waiting;
 	let scope = app.ui.body();
-	let dialog = Dialog::new("Stencil account")
+	let dialog = Dialog::new(stencil_i18n::tr!("core.account_view.stencil_account"))
 		.no_cancel()
 		.on_close(|app: &mut Tern| {
 			app.account.dialog = None;
@@ -301,109 +301,103 @@ fn build(
 	let by = |ui: &mut stencil_ui::Ui<Tern>| {
 		ui!(ui, card =>
 			<div class="tn-signin-by">
-				"Stencil account"<span class="sep" aria-hidden="true">"·"</span><span class="host">{issuer.clone()}</span>
+				{stencil_i18n::tr!("core.account_view.stencil_account")}<span class="sep" aria-hidden="true">"·"</span><span class="host">{issuer.clone()}</span>
 			</div>
 		);
 	};
 	match phase {
 		Phase::Off => {},
 		Phase::Welcome => {
-			head(ui, "brand", Icon::Tern, "Welcome");
+			head(ui, "brand", Icon::Tern, &stencil_i18n::tr!("core.account_view.welcome"));
 			body(
 				ui,
-				"Sign in to Stencil",
-				String::from(
-					"Tern works without an account. Signed in, it keeps itself up to date and sends \
-					 work to Stencil Cloud. You can sign in later from the palette.",
-				),
+				&stencil_i18n::tr!("core.account_view.sign_in_to_stencil"),
+				stencil_i18n::tr!("core.account_view.tern_works_without_an_account_signed_in_it_keeps").into_owned(),
 			);
 			ui!(ui, card =>
 				<div class="tn-signin-acts">
-					<Button accent icon={Some(Icon::LogIn)} label="Sign in with Stencil"
+					<Button accent icon={Some(Icon::LogIn)} label={stencil_i18n::tr!("core.account_view.sign_in_with_stencil")}
 						on:click={|app: &mut Tern, _| sign_in(app, false)}/>
 				</div>
 			);
 			by(ui);
 		},
 		Phase::Waiting => {
-			head(ui, "brand live", Icon::Tern, "Signing in");
+			head(ui, "brand live", Icon::Tern, &stencil_i18n::tr!("core.account_view.signing_in"));
 			body(
 				ui,
-				"Finish signing in in your browser",
-				format!(
-					"Tern opened {issuer} in your browser. Approve Tern there, then come back to this \
-					 window."
-				),
+				&stencil_i18n::tr!("core.account_view.finish_signing_in_in_your_browser"),
+				stencil_i18n::tr!("core.account_view.tern_opened_issuer_in_your_browser_approve_tern_there", issuer = issuer.as_str()),
 			);
 			ui!(ui, card =>
 				<div class="tn-signin-wait" role="status">
-					<StatusDot state={DotState::Live}/>"Waiting for your browser…"
+					<StatusDot state={DotState::Live}/>{stencil_i18n::tr!("core.account_view.waiting_for_your_browser")}
 				</div>
 			);
 			ui!(ui, card =>
 				<div class="tn-signin-acts">
-					<button class="btn" on:click={|app: &mut Tern, _| cancel(app)}>"Cancel"<Kbd key="esc"/></button>
+					<button class="btn" on:click={|app: &mut Tern, _| cancel(app)}>{stencil_i18n::tr!("core.account_view.cancel")}<Kbd key="esc"/></button>
 				</div>
 			);
 			ui!(ui, card =>
 				<div class="tn-signin-alt">
-					"Browser didn't open?"
-					<button class="tn-signin-link" title="Open the sign-in page again" on:click={|app: &mut Tern, _| reopen(app)}>
-						"Open the page again"<i:open/>
+					{stencil_i18n::tr!("core.account_view.browser_didn_t_open")}
+					<button class="tn-signin-link" title={stencil_i18n::tr!("core.account_view.open_the_sign_in_page_again")} on:click={|app: &mut Tern, _| reopen(app)}>
+						{stencil_i18n::tr!("core.account_view.open_the_page_again")}<i:open/>
 					</button>
 				</div>
 			);
 			by(ui);
 		},
 		Phase::Waitlisted => {
-			head(ui, "wait", Icon::Clock, "On the waitlist");
-			ui!(ui, card => <h1 id="signin-title" class="tn-signin-t">"You're on the waitlist"</h1>);
+			head(ui, "wait", Icon::Clock, &stencil_i18n::tr!("core.account_view.on_the_waitlist"));
+			ui!(ui, card => <h1 id="signin-title" class="tn-signin-t">{stencil_i18n::tr!("core.account_view.you_re_on_the_waitlist")}</h1>);
 			let lead = ui!(ui, card => <p class="tn-signin-s"/>).root;
 			match handle {
 				Some(h) => {
 					ui!(ui, lead => <span class="who">{h}</span>);
-					ui.append_text(lead, " doesn't have beta access yet.");
+					ui.append_text(lead, &stencil_i18n::tr!("core.account_view.doesn_t_have_beta_access_yet"));
 				},
 				None => {
-					ui.append_text(lead, "This Stencil account doesn't have beta access yet.");
+					ui.append_text(lead, &stencil_i18n::tr!("core.account_view.this_stencil_account_doesn_t_have_beta_access_yet"));
 				},
 			}
 			ui.append_text(
 				lead,
-				" Tern works without it, but updates and Stencil Cloud wait until you're in.",
+				&stencil_i18n::tr!("core.account_view.tern_works_without_it_but_updates_and_stencil_cloud"),
 			);
 			ui!(ui, card =>
 				<div class="tn-signin-acts">
-					<Button accent icon={Some(Icon::Open)} label="Join the waitlist"
+					<Button accent icon={Some(Icon::Open)} label={stencil_i18n::tr!("core.account_view.join_the_waitlist")}
 						on:click={|app: &mut Tern, _| {
 							let url = waitlist_url();
 							app.system.open_url(url);
 						}}/>
-					<Button icon={Some(Icon::Repeat)} label="Check again"
+					<Button icon={Some(Icon::Repeat)} label={stencil_i18n::tr!("core.account_view.check_again")}
 						on:click={|app: &mut Tern, _| sign_in(app, false)}/>
 				</div>
 			);
 			ui!(ui, card =>
 				<div class="tn-signin-alt">
-					"Access on another account?"
-					<button class="tn-signin-link" title="Sign in with another Stencil account" on:click={|app: &mut Tern, _| sign_in(app, true)}>
-						"Use another account"
+					{stencil_i18n::tr!("core.account_view.access_on_another_account")}
+					<button class="tn-signin-link" title={stencil_i18n::tr!("core.account_view.sign_in_with_another_stencil_account")} on:click={|app: &mut Tern, _| sign_in(app, true)}>
+						{stencil_i18n::tr!("core.account_view.use_another_account")}
 					</button>
 				</div>
 			);
 			by(ui);
 		},
 		Phase::Failed(message) => {
-			head(ui, "bad", Icon::Warn, "Not signed in");
+			head(ui, "bad", Icon::Warn, &stencil_i18n::tr!("core.account_view.not_signed_in"));
 			body(
 				ui,
-				"Couldn't sign in",
-				String::from("Tern couldn't finish signing you in to Stencil."),
+				&stencil_i18n::tr!("core.account_view.couldn_t_sign_in"),
+				stencil_i18n::tr!("core.account_view.tern_couldn_t_finish_signing_you_in_to_stencil").into_owned(),
 			);
 			ui!(ui, card => <div class="tn-signin-err">{message}</div>);
 			ui!(ui, card =>
 				<div class="tn-signin-acts">
-					<Button accent icon={Some(Icon::LogIn)} label="Try again"
+					<Button accent icon={Some(Icon::LogIn)} label={stencil_i18n::tr!("core.account_view.try_again")}
 						on:click={|app: &mut Tern, _| sign_in(app, false)}/>
 				</div>
 			);
@@ -420,7 +414,7 @@ pub fn sign_in(app: &mut Tern, prompt_login: bool) {
 	#[cfg(not(desktop))]
 	{
 		let _ = prompt_login;
-		app.account.phase = Phase::Failed(String::from("Signing in needs Tern for the desktop."));
+		app.account.phase = Phase::Failed(stencil_i18n::tr!("core.account_view.signing_in_needs_tern_for_the_desktop").into_owned());
 	}
 	app.render();
 }
@@ -437,7 +431,7 @@ fn start(app: &mut Tern, prompt_login: bool) {
 	}
 	let Some(worker) = &app.account.worker else {
 		app.account.phase =
-			Phase::Failed(String::from("Tern isn't ready to sign in yet. Try again in a moment."));
+			Phase::Failed(stencil_i18n::tr!("core.account_view.tern_isn_t_ready_to_sign_in_yet_try").into_owned());
 		return;
 	};
 	app.account.flow += 1;
@@ -457,7 +451,7 @@ fn start(app: &mut Tern, prompt_login: bool) {
 		Err(e) => {
 			tracing::warn!(error = %e, "cannot listen for account sign in");
 			app.account.phase =
-				Phase::Failed(format!("Tern couldn't listen for the browser on 127.0.0.1: {e}"));
+				Phase::Failed(stencil_i18n::tr!("core.account_view.tern_couldn_t_listen_for_the_browser_on_127", e = stencil_i18n::Arg::display(&e)));
 		},
 	}
 }
@@ -512,7 +506,7 @@ pub fn sign_out(app: &mut Tern) {
 	let outcome = if app.account.scripted {
 		Ok(())
 	} else {
-		Err(String::from("The account worker is not running."))
+		Err(stencil_i18n::tr!("core.account_view.the_account_worker_is_not_running").into_owned())
 	};
 	sign_out_finished(app, outcome);
 	app.render();
@@ -525,13 +519,13 @@ fn sign_out_finished(app: &mut Tern, outcome: Result<(), String>) {
 			app.account.signed_in = false;
 			app.account.handle = None;
 			app.account.picture = None;
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Signed out of Stencil", "");
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &stencil_i18n::tr!("core.account_view.signed_out_of_stencil"), "");
 		},
 		Err(error) => {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't sign out of Stencil",
+				&stencil_i18n::tr!("core.account_view.couldn_t_sign_out_of_stencil"),
 				&error,
 			);
 		},
@@ -645,12 +639,12 @@ pub fn poll(app: &mut Tern) {
 				},
 				Check::Denied => {
 					app.account.signed_in = false;
-					let who = app.account.handle.as_deref().unwrap_or("This account");
-					let why = format!("{who} no longer has Tern access");
+					let who = app.account.handle.as_deref().map_or_else(|| stencil_i18n::tr!("core.account_view.this_account"), std::borrow::Cow::Borrowed);
+					let why = stencil_i18n::tr!("core.account_view.who_no_longer_has_tern_access", who = who.as_ref());
 					stencil_kit::toast_level(
 						&mut app.ui,
 						ToastLevel::Info,
-						"Signed out of Stencil",
+						&stencil_i18n::tr!("core.account_view.signed_out_of_stencil"),
 						&why,
 					);
 				},
@@ -661,8 +655,8 @@ pub fn poll(app: &mut Tern) {
 					stencil_kit::toast_level(
 						&mut app.ui,
 						ToastLevel::Info,
-						"Signed out of Stencil",
-						"Sign in again from the palette",
+						&stencil_i18n::tr!("core.account_view.signed_out_of_stencil"),
+						&stencil_i18n::tr!("core.account_view.sign_in_again_from_the_palette"),
 					);
 				},
 				Check::Unreachable(_) => {
@@ -701,13 +695,13 @@ fn finished(app: &mut Tern, outcome: SignIn) {
 			app.account.handle = account.handle();
 			app.account.picture = picture_of(&account);
 			let who = app.account.handle.clone().unwrap_or_default();
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Signed in to Stencil", &who);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &stencil_i18n::tr!("core.account_view.signed_in_to_stencil"), &who);
 			if let Some(error) = saved {
 				tracing::warn!(error = %error, "cannot store account sign in");
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
-					"Tern couldn't keep you signed in",
+					&stencil_i18n::tr!("core.account_view.tern_couldn_t_keep_you_signed_in"),
 					&error,
 				);
 			}
@@ -716,7 +710,7 @@ fn finished(app: &mut Tern, outcome: SignIn) {
 		SignIn::Waitlisted => Phase::Waitlisted,
 		SignIn::Failed(message) => Phase::Failed(message),
 		SignIn::TimedOut => {
-			Phase::Failed(String::from("The browser didn't come back within 10 minutes."))
+			Phase::Failed(stencil_i18n::tr!("core.account_view.the_browser_didn_t_come_back_within_10_minutes").into_owned())
 		},
 	};
 	app.account.cancel = None;

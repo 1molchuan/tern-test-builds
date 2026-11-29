@@ -20,16 +20,22 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 		let icon = icon(Some(&opts))?;
 		let list: Table = opts
 			.get::<Option<Table>>("items")?
-			.ok_or_else(|| mlua::Error::runtime("cx:pick: items is missing"))?;
+			.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_ask.cx_pick_items_is_missing").into_owned()))?;
 		let mut items = Vec::new();
 		let mut tables = Vec::new();
 		for (n, value) in list.sequence_values::<Value>().enumerate() {
 			let Value::Table(table) = value? else {
-				return Err(mlua::Error::runtime(format!("cx:pick: item {} is not a table", n + 1)));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_cx_ask.cx_pick_item_is_not_a_table",
+					value_1 = stencil_i18n::Arg::display(&(n + 1)),
+				)));
 			};
 			let label = table
 				.get::<Option<String>>("label")?
-				.ok_or_else(|| mlua::Error::runtime(format!("cx:pick: item {} has no label", n + 1)))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_cx_ask.cx_pick_item_has_no_label",
+					value_1 = stencil_i18n::Arg::display(&(n + 1)),
+				)))?;
 			items.push(Item {
 				label,
 				detail: table.get::<Option<String>>("detail")?.unwrap_or_default(),
@@ -40,7 +46,7 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 			tables.push(table);
 		}
 		if items.is_empty() {
-			return Err(mlua::Error::runtime("cx:pick: items is empty"));
+			return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_ask.cx_pick_items_is_empty").into_owned()));
 		}
 		let ask = Ask {
 			placeholder: text(Some(&opts), "placeholder")?.unwrap_or_default(),
@@ -143,7 +149,9 @@ mod tests {
 		std::fs::create_dir_all(&dir.0).expect("VM dir");
 		let vm = Vm::new(Setup {
 			context: Context::Window,
-			owner:   Owner { id: "test".into(), name: "Test".into(), dir: dir.0.clone() },
+			owner:   Owner {
+				id: "test".into(), name: "Test".into(), dir: dir.0.clone(), ..Owner::default()
+			},
 			data:    dir.0.join("data"),
 			wake:    stencil_thread::Wake::Noop,
 			clock:   Clock::default(),

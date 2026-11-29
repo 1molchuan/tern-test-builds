@@ -76,6 +76,15 @@ pub fn color() -> bool {
 		&& (cfg!(not(windows)) || set("WT_SESSION") || set("TERM"))
 }
 
+/// Looks up `text` in the app's registered `stencil-<name>` catalog, falling
+/// back to `text` verbatim when the catalog is unregistered or lacks the key.
+fn app_text<'a>(app: &str, text: &'a str) -> std::borrow::Cow<'a, str> {
+	let domain = format!("stencil-{app}");
+	let locale = stencil_i18n::active_locale();
+	stencil_i18n::lookup_domain(&domain, &locale, text, &[])
+		.map_or(std::borrow::Cow::Borrowed(text), std::borrow::Cow::Owned)
+}
+
 /// `<app> help`: what the app's users run, styled when `color`.
 pub fn page<A: Harness>(color: bool) -> String {
 	let (name, help) = (A::NAME, A::HELP);
@@ -83,29 +92,44 @@ pub fn page<A: Harness>(color: bool) -> String {
 	if !help.about.is_empty() {
 		w.put(ACCENT, A::DISPLAY_NAME);
 		w.put(DIM, " — ");
-		w.out.push_str(help.about);
+		w.out.push_str(&app_text(name, help.about));
 		w.out.push_str("\n\n");
 	}
-	let register = format!("{name} register");
-	let unregister = format!("{name} unregister");
-	let handler =
-		format!("make {} this user's handler of its URL schemes and file types", A::DISPLAY_NAME);
 	let usage = format!("{name} help [dev]");
+	let description = stencil_i18n::tr!("help.user_help");
 	let associations = (A::BUNDLE.associations)();
-	let mut rows: Vec<(&str, &str)> = help.commands.to_vec();
+	let (register, unregister, handler, undo);
+	let translated_cmds: Vec<(&str, std::borrow::Cow<'_, str>)> = help
+		.commands
+		.iter()
+		.map(|&(cmd, desc)| (cmd, app_text(name, desc)))
+		.collect();
+	let mut rows: Vec<(&str, &str)> = translated_cmds
+		.iter()
+		.map(|(cmd, desc)| (*cmd, desc.as_ref()))
+		.collect();
 	if !associations.schemes.is_empty() || !associations.file_types.is_empty() {
+		register = format!("{name} register");
+		unregister = format!("{name} unregister");
+		handler = stencil_i18n::tr!("help.register", app = A::DISPLAY_NAME);
+		undo = stencil_i18n::tr!("help.unregister");
 		rows.push((&register, &handler));
-		rows.push((&unregister, "undo `register`"));
+		rows.push((&unregister, &undo));
 	}
-	rows.push((
-		&usage,
-		"this help, or the developer tooling's: shots, headless sessions, the control endpoint and \
-		 the scenario commands",
-	));
-	w.section("usage", &rows, Ink::Grammar);
+	rows.push((&usage, &description));
+	w.section(&stencil_i18n::tr!("help.usage"), &rows, Ink::Grammar);
 	if !help.environment.is_empty() {
 		w.out.push('\n');
-		w.section("environment", help.environment, Ink::Env);
+		let translated_env: Vec<(&str, std::borrow::Cow<'_, str>)> = help
+			.environment
+			.iter()
+			.map(|&(var, desc)| (var, app_text(name, desc)))
+			.collect();
+		let env_rows: Vec<(&str, &str)> = translated_env
+			.iter()
+			.map(|(var, desc)| (*var, desc.as_ref()))
+			.collect();
+		w.section(&stencil_i18n::tr!("help.environment"), &env_rows, Ink::Env);
 	}
 	w.out
 }
@@ -115,7 +139,7 @@ pub fn page<A: Harness>(color: bool) -> String {
 pub fn dev<A: Harness>(color: bool) -> String {
 	let name = A::NAME;
 	let shots = if A::DEFAULT_SHOTS.is_empty() {
-		String::from("every golden")
+		stencil_i18n::tr!("help.all_goldens").into_owned()
 	} else {
 		A::DEFAULT_SHOTS.join(", ")
 	};
@@ -135,85 +159,42 @@ pub fn dev<A: Harness>(color: bool) -> String {
 		format!("{name} ctl [--control EP] --file SCENARIO"),
 		format!("{name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]"),
 	];
-	let shot = format!(
-		"render scenarios offscreen: a PNG and its layout JSON per `shot` command, into \
-		 DIR/<scenario>/ (--flat: DIR itself). SCENARIO is a .txt file, a directory of them or a \
-		 goldens name (default: {shots}); --theme both shoots each light, then dark (`-dark` \
-		 names); --css DIR reads the style sheets of the app's documents (companions included) \
-		 again before each scenario, each file looked up from DIR and its parents (CSS edited since \
-		 the build, as `css reload DIR`)"
-	);
-	let bundle = format!(
-		"write DIR/{}.app around this executable, versioned V (defaults: target/bundle, the \
-		 workspace version); off macOS around the macOS build PATH, with the app icon FILE; \
-		 --helper PATH: the executable of the app's helper app",
-		A::DISPLAY_NAME
-	);
+	let shot = stencil_i18n::tr!("help.shot", shots = shots);
+	let bundle = stencil_i18n::tr!("help.bundle", app = A::DISPLAY_NAME);
 	let descriptions = [
-		"open the window with a control endpoint `ctl` talks to",
-		"open the window, print the launch marks (JSON, ms since main) and exit 0 once the first \
-		 frame is presented and input is taken",
-		&shot,
-		"play scenarios as shot does (default: every golden) and report, at every shot, what a \
-		 finger can't use: covered, cut-off, tiny and invisible controls, colliding and tiny text, \
-		 keycaps, resize handles. FILE plays first in every scenario (a phone to emulate); N \
-		 sessions (default: the cores, at most 8) play side by side on threads of this process. \
-		 Each shot gets <shot>.touch.png outlining its findings and <shot>.touch.json; DIR (default \
-		 target/audit/<app>) gets touch.json and the ranked summary touch.txt",
-		"a headless session on a control endpoint, until `quit`; --css DIR reads the style sheets \
-		 again from DIR as it starts, as shot does",
-		"send one command to `serve` or a window",
-		"send a scenario's commands, paced by the replies",
-		&bundle,
+		stencil_i18n::tr!("help.window"),
+		stencil_i18n::tr!("help.first_frame"),
+		shot.into(),
+		stencil_i18n::tr!("help.audit"),
+		stencil_i18n::tr!("help.serve"),
+		stencil_i18n::tr!("help.ctl"),
+		stencil_i18n::tr!("help.ctl_file"),
+		bundle.into(),
 	];
 	let rows: Vec<(&str, &str)> = commands
 		.iter()
 		.map(String::as_str)
-		.zip(descriptions)
+		.zip(descriptions.iter().map(AsRef::as_ref))
 		.collect();
 
 	let mut w = Writer { out: String::new(), color };
 	w.put(ACCENT, A::DISPLAY_NAME);
-	w.out.push_str(" developer tooling\n\n");
-	w.section("usage", &rows, Ink::Grammar);
+	w.out.push_str(&stencil_i18n::tr!("help.tooling_title"));
+	w.section(&stencil_i18n::tr!("help.usage"), &rows, Ink::Grammar);
 	w.out.push('\n');
-	w.paragraph(&format!(
-		"EP is a Unix-domain socket path or a TCP port on 127.0.0.1 (0: any free port); serve \
-		 defaults to {}, and so does ctl unless the app routes it elsewhere (`{name} help` says \
-		 where). ctl sends css paths absolute, against the directory it runs in. Shots go to \
-		 target/shots/{name} unless --out says otherwise. ARGS go to the app. The window, shot and \
-		 serve take --open-url URL and --open-file PATH, delivered to the app as system events once \
-		 it runs: how registered links and files launch it.",
-		Endpoint::socket(name)
+	w.paragraph(&stencil_i18n::tr!(
+		"help.endpoints",
+		socket = Endpoint::socket(name).to_string(),
+		name = name,
 	));
 	w.out.push('\n');
-	w.paragraph(
-		"Scenarios hold one command per line (`#` comments, \"quoted\" strings): the scenario \
-		 commands (documented in crates/harness/src/scenario.rs), the extensions' and the app's \
-		 world commands. ctl takes those and the control commands.",
-	);
+	w.paragraph(&stencil_i18n::tr!("help.scenarios"));
 	w.out.push('\n');
-	w.paragraph(
-		"`record start NAME [fps N] [speed X]` films the target document into NAME.mp4 beside the \
-		 shots (shot and serve; ffmpeg encodes it): a frame every X × 1000 / N ms of app time \
-		 (default 60 fps at speed 1, real time; speed 20 is a time-lapse, 0.25 slow motion). \
-		 `record speed X` changes the pace, `record stop` (or the scenario's end) finishes the \
-		 file. A served session leaves its quiet time between commands out.",
-	);
+	w.paragraph(&stencil_i18n::tr!("help.recording"));
 	w.out.push('\n');
-	w.paragraph(
-		"Time: `shot` waits, while the timeline runs, for finite CSS/WAAPI motion that ends within \
-		 2 s, the timers ending exits and (up to 600 ms) the app's ticked motion; endless \
-		 animations and later-ending motion are shot as they stand. `wait MS` moves the app clock \
-		 and the document timeline together. `freeze-anims` stops the timeline (style motion, the \
-		 app's tick motion and its timers stand still). `motion-at MS` holds every CSS and WAAPI \
-		 animation and screen effect MS into its run; headless, the app's own motion and timers \
-		 first move to MS past the last input or world command (forward only). `advance MS` moves \
-		 the app clock and its timers on with style motion held still: delayed states (skeletons, \
-		 busy indicators) arrive. `record` films every kind of motion at its real pace.",
-	);
+	w.paragraph(&stencil_i18n::tr!("help.timing"));
 	for (owner, set) in Commands::of::<A>().sets() {
-		let forms: Vec<(String, &str)> = Form::lines(set.forms)
+		let forms: Vec<_> = Form::lines(set.forms)
 			.map(|form| (form.to_string(), form.help()))
 			.collect();
 		if forms.is_empty() {
@@ -221,56 +202,33 @@ pub fn dev<A: Harness>(color: bool) -> String {
 		}
 		let rows: Vec<(&str, &str)> = forms
 			.iter()
-			.map(|(form, help)| (form.as_str(), *help))
+			.map(|(form, help)| (form.as_str(), help.as_ref()))
 			.collect();
 		let title = match owner {
-			Owner::Control => String::from("control commands (ctl only)"),
-			Owner::Scenario => String::from("scenario commands"),
-			Owner::Extension(set) => format!("{set} commands"),
-			Owner::World => format!("{name} world commands"),
+			Owner::Control => stencil_i18n::tr!("help.control_commands"),
+			Owner::Scenario => stencil_i18n::tr!("help.scenario_commands"),
+			Owner::Extension(set) => stencil_i18n::tr!("help.extension_commands", set = set).into(),
+			Owner::World => stencil_i18n::tr!("help.world_commands", name = name).into(),
 		};
 		w.out.push('\n');
 		w.section(&title, &rows, Ink::Grammar);
 	}
 	w.out.push('\n');
-	w.section("environment", ENVIRONMENT, Ink::Env);
+	let environment = ENVIRONMENT.map(|(spec, key)| (spec, stencil_i18n::tr!(key)));
+	let rows = environment.each_ref().map(|(spec, description)| (*spec, description.as_ref()));
+	w.section(&stencil_i18n::tr!("help.environment"), &rows, Ink::Env);
 	w.out
 }
 
 /// The runtime's environment variables.
-const ENVIRONMENT: &[(&str, &str)] = &[
-	(
-		"STENCIL_GPU=high-performance|low-power|cpu",
-		"adapter preference (default: the system's pick); cpu draws without the GPU (not on macOS; \
-		 on Linux with Mesa's lavapipe or llvmpipe)",
-	),
-	(
-		"STENCIL_GPU_API=d3d11|vulkan|gl[,...]",
-		"the graphics APIs, in order of preference, with no fallback to others: vulkan or gl on \
-		 Linux and Android (default: a hardware adapter on either; on Linux OpenGL for Intel \
-		 integrated GPUs, else Vulkan), d3d11, vulkan or gl on Windows (default: Direct3D 11; \
-		 Vulkan, then OpenGL, only without a Direct3D 11 adapter; windows are translucent only with \
-		 Direct3D 11)",
-	),
-	("STENCIL_PERF=1|N", "the GPU adapter, then frame timing reports every 120 (N) frames"),
-	(
-		"STENCIL_PERF_NODES=1",
-		"`perf since` names the elements each frame restyled, laid out and wrote (headless)",
-	),
-	(
-		"STENCIL_LOG=DIRECTIVES",
-		"what the log file and stderr show, e.g. debug or warn,stencil_term=trace (default \
-		 warn,stencil=info to the file, warnings to stderr)",
-	),
-	(
-		"STENCIL_TRACE=1|DIRECTIVES",
-		"record a Chrome trace from launch into the log directory (`trace start` at run time)",
-	),
-	(
-		"STENCIL_LOG_DIR=DIR",
-		"where logs and traces go (default ~/Library/Logs/<App> on macOS, \
-		 %LOCALAPPDATA%\\<App>\\Logs on Windows, $XDG_STATE_HOME/<app>/logs elsewhere)",
-	),
+const ENVIRONMENT: [(&str, &str); 7] = [
+	("STENCIL_GPU=high-performance|low-power|cpu", "help.env_gpu"),
+	("STENCIL_GPU_API=d3d11|vulkan|gl[,...]", "help.env_gpu_api"),
+	("STENCIL_PERF=1|N", "help.env_perf"),
+	("STENCIL_PERF_NODES=1", "help.env_perf_nodes"),
+	("STENCIL_LOG=DIRECTIVES", "help.env_log"),
+	("STENCIL_TRACE=1|DIRECTIVES", "help.env_trace"),
+	("STENCIL_LOG_DIR=DIR", "help.env_log_dir"),
 ];
 
 /// How [`Writer::wrap`] paints a text.

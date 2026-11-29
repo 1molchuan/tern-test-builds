@@ -1,0 +1,209 @@
+[manifest]
+relative_path = "{field} {path} ต้องเป็นพาธสัมพัทธ์ภายในปลั๊กอิน"
+entry_extension = "{field} {path} ต้องเป็นไฟล์ .luau หรือ .lua"
+manifest_size = "plugin.toml มีขนาดเกิน 64 KiB"
+missing_schema = "ไม่ได้ระบุ schema"
+unsupported_schema = "ไม่รองรับ schema {schema}"
+integer_schema = "schema ต้องเป็นจำนวนเต็ม"
+invalid_id = "ID {id} ไม่ถูกต้อง (ใช้ตัวอักษรอังกฤษพิมพ์เล็ก ตัวเลข และ - ความยาว 1–32 อักขระ)"
+reserved_id = "ID ปลั๊กอิน \"tern\" สงวนไว้สำหรับบล็อกในตัว"
+name_length = "ชื่อต้องมีความยาว 1–64 อักขระ"
+needs_entry = "ต้องระบุจุดเริ่มต้น host หรือ window"
+blocks_need_host = "บล็อกต้องมีจุดเริ่มต้น host"
+lenses_need_host = "เลนส์ต้องมีจุดเริ่มต้น host"
+invalid_block_id = "ID บล็อก {id} ไม่ถูกต้อง"
+duplicate_block_id = "ID บล็อก {id} ซ้ำ"
+invalid_lens_id = "ID เลนส์ {id} ไม่ถูกต้อง"
+duplicate_lens_id = "ID เลนส์ {id} ซ้ำ"
+lens_missing_pattern = "เลนส์ {id} ต้องมีรูปแบบสำหรับจับคู่อย่างน้อยหนึ่งรูปแบบ"
+invalid_locale = "{field} {tag} ต้องเป็นแท็กภาษาที่ถูกต้อง"
+duplicate_id = "ID {id} ซ้ำ"
+too_many_plugins = "มีปลั๊กอินมากเกินไป"
+read_link = "อ่านลิงก์ไม่ได้: {error}"
+relative_link = "ปลายทางลิงก์ {target} ไม่ใช่พาธสัมบูรณ์"
+link_not_dir = "ปลายทางลิงก์ {target} ไม่ใช่ไดเรกทอรี"
+no_manifest = "ไม่พบ plugin.toml"
+read_manifest = "อ่าน plugin.toml ไม่ได้: {error}"
+missing_entry = "ไม่พบจุดเริ่มต้น {entry}"
+read_style = "อ่านสไตล์ {style} ไม่ได้: {error}"
+styles_size = "สไตล์มีขนาดรวมเกิน 256 KiB"
+
+[i18n]
+relative_dir = "tern.i18n.load_dir: {path} ต้องเป็นพาธสัมพัทธ์ภายในปลั๊กอิน"
+outside_package = "tern.i18n.load_dir: {path} ชี้ไปยังตำแหน่งนอกปลั๊กอิน"
+too_many_files = "tern.i18n.load_dir: มีไฟล์ภาษามากกว่า 64 ไฟล์"
+catalog_error = 'tern.i18n.load_dir {path}: {error}'
+invalid_locale = "tern.i18n: รหัสภาษา {tag} ไม่ถูกต้อง"
+invalid_bytes = "tern.i18n.number: จำนวนไบต์ต้องมีค่าจำกัด ไม่ติดลบ และน้อยกว่า 2^64"
+invalid_decimals = "tern.i18n.number: decimals ต้องไม่เกิน 100"
+invalid_form = "tern.i18n.ago: form ต้องเป็น compact หรือ prose"
+invalid_list_style = "tern.i18n.list: style ต้องเป็น and, or หรือ unit"
+catalog_depth = "tern.i18n.load: ตารางคำแปลซ้อนกันลึกเกินไปหรืออ้างอิงวนกัน"
+catalog_value = "tern.i18n.load: {key} ต้องเป็นสตริงหรือตาราง"
+duplicate_message = "tern.i18n.load: ข้อความ {key} ซ้ำ"
+duplicate_locale = "tern.i18n.load: รหัสภาษาซ้ำ"
+
+[vm]
+hard_slice = "tern: Lua ใช้เวลาทำงานต่อรอบเกินขีดจำกัด {ms} ms"
+hook_failed = "ปลั๊กอิน {plugin}: {hook} ทำงานไม่สำเร็จ"
+read_entry = "อ่าน {path} ไม่ได้: {error}"
+paused_hook = "tern: พักการทำงานของ {hook} เป็นเวลา {seconds} วินาที เพราะใช้เวลาเกินกำหนด"
+lua_budget = "tern: {hook} ใช้เวลาเกิน {ms} ms"
+cpu_budget = "tern: {hook} ใช้เวลา CPU เกิน {ms} ms รวมเวลาที่เรียกใช้โค้ดเนทีฟ"
+wall_budget = "tern: {hook} ใช้เวลาจริงเกิน {ms} ms รวมเวลาที่การเรียกใช้โค้ดเนทีฟถูกบล็อก"
+
+[host]
+worker_stopped = "ตัวประมวลผลของปลั๊กอินหยุดทำงาน"
+worker_start = "เริ่มตัวประมวลผลของปลั๊กอินไม่ได้: {error}"
+no_block = "ไม่มีบล็อกชนิด {kind} บนโฮสต์นี้"
+missing_block = "ประกาศบล็อก {id} ไว้ใน plugin.toml แต่ไม่ได้กำหนดด้วย tern.block.define"
+missing_lens = "ประกาศเลนส์ {id} ไว้ใน plugin.toml แต่ไม่ได้กำหนดด้วย tern.lens.define"
+spawn_result = "spawn ต้องคืนค่าตาราง spec หรือ nil แต่ได้ {kind}"
+reopen_result = "reopen ต้องคืนค่าบรรทัดคำสั่งหรือ nil แต่ได้ {kind}"
+reopen_blank = "reopen ต้องคืนค่าบรรทัดคำสั่งที่ไม่ว่างและไม่มีอักขระควบคุม"
+
+[async_api]
+vm_gone = "ไม่มี VM แล้ว"
+already_taken = "มีการรับผลลัพธ์ของงานที่รอได้ไปแล้ว"
+sleep_invalid = "tern.sleep: ms ต้องมีค่าจำกัดและไม่ติดลบ"
+sleep_too_large = "tern.sleep: ระยะเวลานานเกินไป"
+
+[timer]
+invalid_time = "tern.timer: ms ต้องมีค่าจำกัด"
+plugin_gone = "ไม่มีปลั๊กอินแล้ว"
+too_large = "tern.timer: ms มีค่ามากเกินไป"
+
+[process]
+empty_argv = "{call}: argv ว่างเปล่า"
+io = '{call} {program}: {error}'
+kill_signal = "tern.process.spawn: kill รับเฉพาะ \"terminate\", \"interrupt\" หรือ \"kill\" ไม่ใช่ {signal}"
+split = "{call}: split ต้องเป็น \"lines\" หรือ \"chunks\" ไม่ใช่ {mode}"
+run_arguments = "tern.process.run(argv, opts?, cb): อาร์กิวเมนต์ไม่ถูกต้อง"
+carly_spawn = "Carly ใช้ tern.process.spawn ไม่ได้"
+unavailable = "ใช้ tern.process บน iOS ไม่ได้"
+stdin_closed = "tern.process.spawn: stdin ของโปรเซสลูกปิดแล้ว"
+
+[fetch]
+stopped = "หยุดอยู่"
+io = 'tern.fetch {url}: {reason}'
+arguments = "tern.fetch(url, opts?, cb): อาร์กิวเมนต์ไม่ถูกต้อง"
+carly_stream = "tern.fetch: Carly ใช้ stream ไม่ได้"
+invalid_url = "ไม่ใช่ URL แบบสัมบูรณ์ที่ใช้ http หรือ https"
+
+[fs]
+io = 'tern.fs.{verb} {path}: {error}'
+invalid_bound = "tern.fs.read: max_bytes ต้องเป็นจำนวนเต็มไม่ติดลบที่อยู่ในช่วงค่าของ usize"
+disk_file = "ต้องเป็นไฟล์บนดิสก์"
+regular_file = "ต้องเป็นไฟล์ปกติที่ไม่ใช่ลิงก์สัญลักษณ์"
+over_bound = "ไฟล์มีขนาดเกิน max_bytes"
+invalid_write_path = "tern.fs: พาธสำหรับเขียนไฟล์ไม่ถูกต้อง"
+write_outside_workspace = "tern.fs: เขียนไฟล์นอกเวิร์กสเปซที่อนุญาตไม่ได้"
+
+[vm_static]
+date_field = "ไม่มีฟิลด์ '{key}' ในตารางวันที่"
+no_module = "ไม่พบโมดูล"
+
+[host_api]
+undeclared_block = "tern.block.define: ไม่ได้ประกาศบล็อก {id} ใน plugin.toml"
+undeclared_lens = "tern.lens.define: ไม่ได้ประกาศเลนส์ {id} ใน plugin.toml"
+unknown_event = "tern.on: ไม่รู้จักเหตุการณ์ของโฮสต์ {name} ({hooks})"
+require_function = "{api}: {id}: `{name}` ต้องเป็นฟังก์ชัน"
+block_feature = "tern.block.define: {id}: ไม่รู้จักฟีเจอร์ {name} ({choices})"
+block_mode = "tern.block.define: {id}: ไม่รู้จักโหมด {name} ({choices})"
+block_chat = "tern.block.define: {id}: `chat` ต้องเป็นค่าบูลีน ไม่ใช่ {kind}"
+block_font = "tern.block.define: {id}: ไม่รู้จักฟอนต์ {name} ({choices})"
+status = 'cx:status: {error}'
+unknown_state = "ไม่รู้จักสถานะ {state} ({choices})"
+unknown_kind = "ไม่รู้จักชนิด {kind} ({choices})"
+progress = "ค่าความคืบหน้า {progress} อยู่นอกช่วง 0-100"
+status_size = "msg มีขนาด {bytes} ไบต์ เกินขีดจำกัด {limit} ไบต์"
+refresh_from_formatter = "tern.chrome.refresh: ไม่ได้เรียกจากตัวจัดรูปแบบ"
+frame_list = "cx:frame: ops ต้องเป็นรายการ"
+status_multiline = "msg ต้องมีบรรทัดเดียวและไม่มีอักขระควบคุม"
+
+[canvas]
+string_field = "{key} ของแคนวาสต้องเป็นสตริง"
+state_field = "สถานะแคนวาสต้องมี {key}"
+invalid_path = "พาธแคนวาส {path} ไม่ถูกต้อง"
+unknown_path = "ไม่รู้จักพาธแคนวาส {path}"
+unknown_parent = "ไม่พบโหนดแม่ของแคนวาสใน {path}"
+unknown_kind = "ไม่รู้จักแคนวาสชนิด {kind}"
+unsupported_kind = "ไม่รองรับแคนวาสชนิด {kind}"
+missing_view = "แคนวาสไม่มีมุมมองให้อัปเดต"
+replacement_node = "ค่าที่ใช้แทนในแคนวาสต้องเป็นโหนด"
+props_table = "props ของแคนวาสต้องเป็นตาราง"
+change_size = "การเปลี่ยนแปลงแคนวาสมีขนาดเกิน 256 KiB"
+change_md_and_view = "การเปลี่ยนแปลงแคนวาสมีทั้ง md และ view พร้อมกันไม่ได้"
+state_version = "ไม่รองรับเวอร์ชันของสถานะแคนวาส"
+owner_mismatch = "เจ้าของแคนวาสไม่ตรงกัน"
+root_key = "คีย์ราก __canvas ของแคนวาสเป็นคีย์สงวน"
+set_null = "หากต้องการลบด้วย set ของแคนวาส ให้ใช้ false ไม่ใช่ null"
+owner_id = "เจ้าของแคนวาสต้องเป็น ID ของปลั๊กอินหรือ carly"
+title_limit = "ชื่อแคนวาสยาวเกิน 80 อักขระ"
+about_limit = "คำอธิบายแคนวาสยาวเกิน 2000 อักขระ"
+node_limit = "แคนวาสมีโหนดเกิน 2000 โหนด"
+depth_limit = "แคนวาสซ้อนกันเกิน 32 ระดับ"
+empty_path = "พาธแคนวาสว่างเปล่า"
+change_table = "ข้อมูลการเปลี่ยนแปลงแคนวาสต้องเป็นตาราง"
+missing_owner = "ต้องระบุเจ้าของแคนวาส"
+set_table = "set ของแคนวาสต้องเป็นตารางพาธ"
+missing_kind = "โหนดแคนวาสต้องมี k เป็นสตริง"
+parent_node = "องค์ประกอบแม่ของแคนวาสไม่ใช่โหนด"
+children_list = "องค์ประกอบลูกของแคนวาสต้องอยู่ในรูปแบบรายการ"
+
+[widget]
+id = "tern.chrome.widget: ID `{id}` ไม่ถูกต้อง (ต้องขึ้นต้นด้วยตัวอักษรภาษาอังกฤษพิมพ์เล็ก ตามด้วยตัวอักษรภาษาอังกฤษพิมพ์เล็ก ตัวเลข หรือ `-` ได้อีกไม่เกิน 31 ตัว)"
+spec = 'tern.chrome.widget `{id}`: {reason}'
+icon = "ไม่รู้จักไอคอน `{name}`"
+style = "ไม่รู้จักสไตล์ `{style}` (text, bar, ring หรือ graph)"
+view_field = "`{key}` ของมุมมองวิดเจ็ตต้องเป็น{kind}"
+string = "สตริง"
+number = "ตัวเลข"
+numbers = "รายการตัวเลข"
+rows = "รายการแถว"
+no_name = "ไม่มีชื่อ"
+no_render = "ไม่มีฟังก์ชัน render"
+no_styles = "ไม่มีสไตล์"
+render_table = "render ของวิดเจ็ตต้องคืนค่าตารางมุมมองหรือ nil"
+view_text = "`text` ของมุมมองวิดเจ็ตต้องเป็นสตริง"
+
+[base64]
+decode = 'tern.base64.decode: {reason}'
+
+[json]
+at_path = '{path}: {error}'
+cyclic = "{path}: ตารางมีการอ้างอิงแบบวนซ้ำ"
+value_kind = "เข้ารหัสค่าชนิด {kind} เป็น JSON ไม่ได้"
+key_kind = "เข้ารหัสคีย์ชนิด {kind} เป็น JSON ไม่ได้"
+number = "เข้ารหัส {number} เป็น JSON ไม่ได้"
+nested_at_path = "{path}: เข้ารหัสตารางที่ซ้อนกันลึกขนาดนี้เป็น JSON ไม่ได้"
+nested = "เข้ารหัสตารางที่ซ้อนกันลึกขนาดนี้ (หรืออ้างอิงแบบวนซ้ำ) เป็น JSON ไม่ได้"
+decode = 'tern.json.decode: {error}'
+
+[parse]
+error = 'tern.parse.{function}: {message}'
+string = "{arg}: ต้องเป็นสตริง แต่ได้รับ {kind}"
+lines = "lines: ต้องเป็นรายการสตริง แต่ได้รับ {kind}"
+
+[ui]
+error = "tern.ui.{function}: {message}"
+expected = "{arg}: ต้องเป็น{want} แต่ได้รับ {kind}"
+cwd = "opts.cwd: ต้องเป็นพาธโฟลเดอร์ แต่ได้รับ {cwd}"
+whole = "{arg}: ต้องเป็นจำนวนเต็มในช่วง {min}..={max} แต่ได้รับ {n}"
+span = "{arg}: ต้องเป็น span (ตารางที่มี `t` เป็นสตริง)"
+node_list = "{arg}: ต้องเป็นรายการโหนด แต่ได้รับโหนดเดียว (ให้ครอบโหนดด้วย {{}})"
+node = "{arg}: ต้องเป็นโหนด (ตารางที่มี `k` เป็นสตริง)"
+one_of = "{arg}: ต้องเป็นค่าใดค่าหนึ่งจาก {names} แต่ได้รับ {value}"
+align = "{arg}: ไม่รู้จักค่า align {value} (start|center|end)"
+truncate = "{arg}: ไม่รู้จักค่า truncate {value} (end|start|middle)"
+severity = "{arg}: ไม่รู้จักค่า severity {value} (error|warning|note|help)"
+boolean = "ค่าบูลีน"
+table = "ตาราง"
+list = "รายการ"
+string = "สตริง"
+number = "ตัวเลข"
+props = "ตาราง props"
+span_or_string = "span หรือสตริง"
+boolean_or_reason = "ค่าบูลีนหรือสตริงที่ระบุเหตุผล"
+pair = "{arg}: ต้องเป็นคู่ค่า {{a, b}} แต่ได้รับ {kind}"
+triple = "{arg}: ต้องเป็นชุดสามค่า {{message, line, code}} แต่ได้รับ {kind}"

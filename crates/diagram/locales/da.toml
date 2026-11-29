@@ -1,0 +1,13 @@
+[error]
+render = "Mermaid-gengivelse mislykkedes: {reason}"
+no_diagram = "kilden indeholder intet Mermaid-diagram"
+xml = "diagrammets SVG er ikke velformet: {reason}"
+view_box = "diagrammets SVG har ingen brugbar {attribute}"
+svg = "diagrammets SVG blev afvist af {library}: {reason}"
+raster_size = "kan ikke allokere et raster på {width}x{height}"
+
+[example]
+unnamed_fixture = "testdata uden navn"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "Diagrammer, der mislykkedes: {count}"

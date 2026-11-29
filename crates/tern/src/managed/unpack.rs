@@ -60,16 +60,16 @@ pub(super) enum UnpackError {
 	#[error("{0}")]
 	Io(#[from] io::Error),
 	/// The archive is corrupt or not of its format.
-	#[error("the archive is corrupt: {0}")]
+	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.managed_unpack.error_corrupt", detail = detail.as_str()))(.0))]
 	Corrupt(String),
 	/// An entry Tern won't write.
-	#[error("the archive holds {0}, which Tern won't unpack")]
+	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.managed_unpack.error_unsafe", detail = detail.as_str()))(.0))]
 	Unsafe(String),
 	/// It unpacks past [`MAX_UNPACKED`] or holds more than [`MAX_ENTRIES`].
-	#[error("the archive is larger than an engine")]
+	#[error("{}", stencil_i18n::tr!("cli.managed_unpack.error_too_big"))]
 	TooBig,
 	/// The engine's host isn't there.
-	#[error("the archive holds no abkit/{0}")]
+	#[error("{}", (|detail: &&'static str| stencil_i18n::tr!("cli.managed_unpack.error_no_host", detail = *detail))(.0))]
 	NoHost(&'static str),
 }
 
@@ -92,7 +92,10 @@ pub(super) fn fetch(
 		return Ok(None);
 	}
 	if offer.size > MAX_ARCHIVE {
-		return Err(format!("The {title} build is larger than Tern installs."));
+		return Err(stencil_i18n::tr!(
+			"cli.managed_unpack.the_build_is_larger_than_tern_installs",
+			title = stencil_i18n::Arg::display(&title),
+		));
 	}
 	let versions = root.versions();
 	let pid = std::process::id();
@@ -104,7 +107,11 @@ pub(super) fn fetch(
 	let made = (|| {
 		update::download(&offer.download, offer.size, &offer.sha256, &archive, progress)?;
 		unpack(&archive, FORMAT, &staged, root.tool.exe)
-			.map_err(|e| format!("The {title} build can't be installed: {e}"))?;
+			.map_err(|e| stencil_i18n::tr!(
+				"cli.managed_unpack.the_build_can_t_be_installed",
+				title = stencil_i18n::Arg::display(&title),
+				e = stencil_i18n::Arg::display(&e),
+			))?;
 		let version = staged.join("VERSION");
 		match fs::remove_file(&version) {
 			Err(error) if error.kind() != io::ErrorKind::NotFound => {

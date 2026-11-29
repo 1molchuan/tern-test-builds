@@ -58,32 +58,32 @@ const NETSTAT_OTHER: &[&str] = &[
 
 /// Processes, disks, the environment and the machine.
 pub const FAMILY: Family = Family {
-	title: "System",
+	title_key: "families.system",
 	lenses: &[
-		Builtin { id: "sys.ps", name: "Processes", commands: "ps, pgrep -l" },
-		Builtin { id: "sys.df", name: "Disks", commands: "df" },
+		Builtin { id: "sys.ps", name_key: "builtins.sys_ps_name", commands_key: "builtins.sys_ps_commands" },
+		Builtin { id: "sys.df", name_key: "builtins.sys_df_name", commands_key: "builtins.sys_df_commands" },
 		Builtin {
 			id:       "sys.env",
-			name:     "Environment",
-			commands: "env, printenv, export -p",
+			name_key:     "builtins.sys_env_name",
+			commands_key: "builtins.sys_env_commands",
 		},
-		Builtin { id: "sys.sockets", name: "Sockets", commands: "lsof -i, netstat, ss" },
+		Builtin { id: "sys.sockets", name_key: "builtins.sys_sockets_name", commands_key: "builtins.sys_sockets_commands" },
 		Builtin {
 			id:       "sys.load",
-			name:     "Load and memory",
-			commands: "uptime, free, vm_stat",
+			name_key:     "builtins.sys_load_name",
+			commands_key: "builtins.sys_load_commands",
 		},
 		Builtin {
 			id:       "sys.info",
-			name:     "System info",
-			commands: "uname -a, sw_vers, hostnamectl, lsb_release",
+			name_key:     "builtins.sys_info_name",
+			commands_key: "builtins.sys_info_commands",
 		},
-		Builtin { id: "sys.history", name: "Shell history", commands: "history, fc -l" },
-		Builtin { id: "sys.cal", name: "Calendar", commands: "cal" },
+		Builtin { id: "sys.history", name_key: "builtins.sys_history_name", commands_key: "builtins.sys_history_commands" },
+		Builtin { id: "sys.cal", name_key: "builtins.sys_cal_name", commands_key: "builtins.sys_cal_commands" },
 		Builtin {
 			id:       "sys.brew",
-			name:     "Homebrew",
-			commands: "brew list, brew outdated, brew info, brew search, brew install",
+			name_key:     "builtins.sys_brew_name",
+			commands_key: "builtins.sys_brew_commands",
 		},
 	],
 	open,
@@ -387,11 +387,11 @@ fn pgrep(texts: &[&str]) -> Option<Node> {
 	if rows.is_empty() {
 		return None;
 	}
-	let cols = vec![Col { align: Align::End, priority: 3, ..Col::new("pid", "PID") }, Col {
+	let cols = vec![Col { align: Align::End, priority: 3, ..Col::new("pid", stencil_i18n::tr!("system.pid")) }, Col {
 		grow: 1.0,
 		truncate: Truncate::Middle,
 		priority: 3,
-		..Col::new("command", "COMMAND")
+		..Col::new("command", stencil_i18n::tr!("system.command"))
 	}];
 	Some(capped(build::table(cols, rows), texts.len()))
 }
@@ -740,13 +740,13 @@ fn sockets(lines: &[OutputLine], _: Option<i32>, ctx: &Ctx) -> Option<Node> {
 	}
 	let procs = socks.iter().any(|s| s.process.is_some());
 	let mut cols = vec![
-		Col { priority: 1, ..Col::new("proto", "Proto") },
-		Col { priority: 3, grow: 1.0, truncate: Truncate::Start, ..Col::new("local", "Local") },
-		Col { priority: 2, grow: 1.0, truncate: Truncate::Start, ..Col::new("remote", "Remote") },
-		Col { priority: 3, ..Col::new("state", "State") },
+		Col { priority: 1, ..Col::new("proto", stencil_i18n::tr!("system.proto")) },
+		Col { priority: 3, grow: 1.0, truncate: Truncate::Start, ..Col::new("local", stencil_i18n::tr!("system.local")) },
+		Col { priority: 2, grow: 1.0, truncate: Truncate::Start, ..Col::new("remote", stencil_i18n::tr!("system.remote")) },
+		Col { priority: 3, ..Col::new("state", stencil_i18n::tr!("system.state")) },
 	];
 	if procs {
-		cols.push(Col { priority: 2, ..Col::new("process", "Process") });
+		cols.push(Col { priority: 2, ..Col::new("process", stencil_i18n::tr!("system.process")) });
 	}
 	let rows = socks
 		.iter()
@@ -1031,12 +1031,12 @@ fn uptime(line: &str) -> Option<Node> {
 		.collect::<Vec<_>>()
 		.join(", ");
 	let mut items = vec![
-		(vec![span("Time", "")], vec![span(time, "num")]),
-		(vec![span("Up", "")], vec![span(up, "")]),
+		(vec![span(stencil_i18n::tr!("system.time"), "")], vec![span(time, "num")]),
+		(vec![span(stencil_i18n::tr!("system.up"), "")], vec![span(up, "")]),
 	];
 	if let Some(u) = users {
 		let n = u.split_whitespace().next().unwrap_or(u);
-		items.push((vec![span("Users", "")], vec![span(n, "num")]));
+		items.push((vec![span(stencil_i18n::tr!("system.users"), "")], vec![span(n, "num")]));
 	}
 	Some(build::col(vec![build::kv(items), loads(l)]))
 }
@@ -1086,7 +1086,7 @@ fn free(texts: &[&str], args: &[String]) -> Option<Node> {
 	let share = |v: u64| v as f64 / total as f64;
 	let mut out = vec![
 		build::meter(share(used), vec![
-			span("Memory", "strong"),
+			span(stencil_i18n::tr!("system.memory"), "strong"),
 			span(
 				format!(
 					"  {} used · {} buff/cache · {} total",
@@ -1109,7 +1109,7 @@ fn free(texts: &[&str], args: &[String]) -> Option<Node> {
 		let swap_used = get("Swap", "used").unwrap_or(0);
 		out.push(
 			build::meter(swap_used as f64 / swap as f64, vec![
-				span("Swap", "strong"),
+				span(stencil_i18n::tr!("system.swap"), "strong"),
 				span(format!("  {} of {}", human(swap_used), human(swap)), "muted"),
 			])
 			.prop("thresholds", json!({"warn": 0.5, "bad": 0.8})),
@@ -1190,7 +1190,7 @@ fn vm_stat(texts: &[&str]) -> Option<Node> {
 		let share = |v: u64| v as f64 / total as f64;
 		out.push(
 			build::meter(share(wired + active + compressed), vec![
-				span("Memory", "strong"),
+				span(stencil_i18n::tr!("system.memory"), "strong"),
 				span(
 					format!(
 						"  {} in use · {} free of {}",
@@ -1572,7 +1572,7 @@ fn brew_names(texts: &[&str]) -> Option<Node> {
 				.iter()
 				.map(|(h, names)| {
 					let head = vec![
-						span(h.unwrap_or("Formulae"), "strong"),
+						span(h.map_or_else(|| stencil_i18n::tr!("system.formulae"), std::borrow::Cow::Borrowed), "strong"),
 						span(format!("  {}", names.len()), "muted"),
 					];
 					build::section(head, vec![grid(names)])
@@ -1601,9 +1601,9 @@ fn brew_versions(texts: &[&str]) -> Option<Node> {
 	if rows.is_empty() {
 		return None;
 	}
-	let cols = vec![Col { priority: 3, ..Col::new("name", "Name") }, Col {
+	let cols = vec![Col { priority: 3, ..Col::new("name", stencil_i18n::tr!("system.name")) }, Col {
 		grow: 1.0,
-		..Col::new("versions", "Versions")
+		..Col::new("versions", stencil_i18n::tr!("system.versions"))
 	}];
 	Some(capped(build::table(cols, rows), texts.len()))
 }
@@ -1641,10 +1641,10 @@ fn brew_outdated(texts: &[&str]) -> Option<Node> {
 		return None;
 	}
 	let versions = rows.iter().any(|r| r.1.is_some());
-	let mut cols = vec![Col { priority: 3, grow: 1.0, ..Col::new("name", "Name") }];
+	let mut cols = vec![Col { priority: 3, grow: 1.0, ..Col::new("name", stencil_i18n::tr!("system.name")) }];
 	if versions {
-		cols.push(Col { priority: 1, ..Col::new("current", "Installed") });
-		cols.push(Col { priority: 2, ..Col::new("latest", "Latest") });
+		cols.push(Col { priority: 1, ..Col::new("current", stencil_i18n::tr!("system.installed")) });
+		cols.push(Col { priority: 2, ..Col::new("latest", stencil_i18n::tr!("system.latest")) });
 	}
 	let total = rows.len();
 	let rows = rows

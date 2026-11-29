@@ -20,6 +20,7 @@ editor = [
 ]
 
 [dependencies]
+stencil-i18n.workspace = true
 stencil-hash = { workspace = true, optional = true }
 memchr.workspace = true
 smallvec = { workspace = true, optional = true }

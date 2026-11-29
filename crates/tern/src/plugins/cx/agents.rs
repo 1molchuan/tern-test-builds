@@ -202,13 +202,13 @@ fn resolve(app: &Tern, spec: Value) -> mlua::Result<u64> {
 		Value::UserData(agent) if agent.is::<Agent>() => Some(agent.borrow::<Agent>()?.pane),
 		_ => {
 			return Err(mlua::Error::runtime(
-				"agent must be a pane id, resolve spec or cx.agents:get handle",
+				stencil_i18n::tr!("cli.plugins_cx_agents.agent_must_be_a_pane_id_resolve").into_owned(),
 			));
 		},
 	}
-	.ok_or_else(|| mlua::Error::runtime("agent not found"))?;
+	.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.agent_not_found").into_owned()))?;
 	if app.session.pane(id).is_none_or(|pane| !pane.is_agent()) {
-		return Err(mlua::Error::runtime("pane runs no agent"));
+		return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.pane_runs_no_agent").into_owned()));
 	}
 	Ok(id)
 }
@@ -245,13 +245,14 @@ impl UserData for AgentsCx<'_> {
 		// whose prompt is `message`.
 		methods.add_method("_tocarly", |_, cx, (spec, event, message): (Value, String, String)| {
 			if event != "finished" {
-				return Err(mlua::Error::runtime(format!(
-					"tocarly: unknown event `{event}` (finished)"
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_cx_agents.tocarly_unknown_event_finished",
+					event = stencil_i18n::Arg::display(&event),
 				)));
 			}
 			let message = message.trim();
 			if message.is_empty() {
-				return Err(mlua::Error::runtime("tocarly: message must not be blank"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.tocarly_message_must_not_be_blank").into_owned()));
 			}
 			let mut app = borrow(&cx.app)?;
 			let pane = resolve(&app, spec)?;
@@ -297,7 +298,7 @@ impl UserData for AgentsCx<'_> {
 				.pane_mut(id)
 				.filter(|pane| pane.alive())
 				.and_then(|pane| pane.term.as_mut())
-				.ok_or_else(|| mlua::Error::runtime("agent runs no program"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.agent_runs_no_program").into_owned()))?;
 			term.write(b"\x03");
 			Ok(())
 		});
@@ -356,7 +357,7 @@ fn wait_idle(
 ) -> mlua::Result<mlua::AnyUserData> {
 	let deadline = Instant::now()
 		.checked_add(Duration::from_millis(timeout))
-		.ok_or_else(|| mlua::Error::runtime("timeout is too large"))?;
+		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_agents.timeout_is_too_large").into_owned()))?;
 	let awaiting_submission = app
 		.session
 		.pane(id)
@@ -371,7 +372,7 @@ fn wait_idle(
 	};
 	crate::plugins::pending::hold(lua, app, "agent_wait", Some(deadline), move |app, _| {
 		let Some(pane) = app.session.pane(id) else {
-			return Some(Err(String::from("agent is gone")));
+			return Some(Err(stencil_i18n::tr!("cli.plugins_cx_agents.agent_is_gone").into_owned()));
 		};
 		if let Some(error) = &pane.agent.error {
 			return Some(Err(error.clone()));
@@ -390,7 +391,7 @@ fn wait_idle(
 				}
 				Some(Ok(json!(message)))
 			},
-			"exited" => Some(Err(String::from("agent exited before becoming idle"))),
+			"exited" => Some(Err(stencil_i18n::tr!("cli.plugins_cx_agents.agent_exited_before_becoming_idle").into_owned())),
 			_ => None,
 		}
 	})
@@ -1014,7 +1015,9 @@ mod tests {
 		std::fs::create_dir_all(&dir.0).expect("VM dir");
 		let vm = Vm::new(Setup {
 			context: Context::Window,
-			owner:   Owner { id: "test".into(), name: "Test".into(), dir: dir.0.clone() },
+			owner:   Owner {
+				id: "test".into(), name: "Test".into(), dir: dir.0.clone(), ..Owner::default()
+			},
 			data:    dir.0.join("data"),
 			wake:    stencil_thread::Wake::Noop,
 			clock:   Clock::default(),

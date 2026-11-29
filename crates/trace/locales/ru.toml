@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "Диагностика не настроена (`stencil_trace::init`)"
+no_log_directory = "Каталог журналов не задан (задайте {variable})"
+already_recording = "Уже идёт запись в {path}"
+finishing = "Запись предыдущего профиля ещё не завершена"
+no_writer = "Нет потока записи: {detail}"

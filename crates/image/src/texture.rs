@@ -184,7 +184,7 @@ pub fn blocks(block: Block, width: u32, height: u32, data: &[u8]) -> Result<Vec<
 	let size = block.size(width, height).ok_or(Error::TooLarge)?;
 	let data = data
 		.get(..size)
-		.ok_or_else(|| malformed("texture data is truncated"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.texture_data_is_truncated")))?;
 	let (w, h) = (width as usize, height as usize);
 	let len = w.checked_mul(h).ok_or(Error::TooLarge)?;
 	let footprint = block.footprint();
@@ -221,7 +221,7 @@ pub fn blocks(block: Block, width: u32, height: u32, data: &[u8]) -> Result<Vec<
 		Block::Astc { width: bw, height: bh, srgb } => {
 			let n = footprint.0 * footprint.1;
 			if !(4..=12).contains(&bw) || !(4..=12).contains(&bh) {
-				return Err(malformed(format_args!("invalid ASTC block size {bw}×{bh}")));
+				return Err(malformed(stencil_i18n::tr!("error.invalid_astc_block_size", bw = bw.to_string(), bh = bh.to_string())));
 			}
 			tile::<16, 144, _>(out, w, footprint, data, |b, t| {
 				crate::astc::decode(b, bw, bh, srgb, &mut t[..n]);
@@ -276,18 +276,18 @@ pub fn plain(
 	let texel = layout.bytes();
 	let row = w.checked_mul(texel).ok_or(Error::TooLarge)?;
 	if texel == 0 || texel > 16 || stride < row {
-		return Err(malformed("invalid texel layout"));
+		return Err(malformed(stencil_i18n::tr!("error.invalid_texel_layout")));
 	}
 	let size = stride
 		.checked_mul(
 			h.checked_sub(1)
-				.ok_or_else(|| malformed("the image has no pixels"))?,
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_image_has_no_pixels")))?,
 		)
 		.and_then(|size| size.checked_add(row))
 		.ok_or(Error::TooLarge)?;
 	let data = data
 		.get(..size)
-		.ok_or_else(|| malformed("texture data is truncated"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.texture_data_is_truncated")))?;
 	let len = w.checked_mul(h).ok_or(Error::TooLarge)?;
 	let rows = (0..h).map(|y| &data[y * stride..y * stride + row]);
 	if layout.is_float() {

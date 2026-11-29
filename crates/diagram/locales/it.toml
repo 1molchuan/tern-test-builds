@@ -1,0 +1,13 @@
+[error]
+render = "Rendering Mermaid non riuscito: {reason}"
+no_diagram = "Il sorgente non contiene alcun diagramma Mermaid"
+xml = "L’SVG del diagramma non è ben formato: {reason}"
+view_box = "L’SVG del diagramma non contiene un attributo {attribute} utilizzabile"
+svg = "SVG del diagramma rifiutato da {library}: {reason}"
+raster_size = "Impossibile allocare un raster di {width}x{height}"
+
+[example]
+unnamed_fixture = "Dati di test senza nome"
+rendered = "{path} ({width}x{height})"
+render_error = "{name} ({theme}): {reason}"
+failed = "Diagrammi non riusciti: {count}"

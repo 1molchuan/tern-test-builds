@@ -99,16 +99,19 @@ pub enum ChangeError {
 
 impl fmt::Display for ChangeError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
+		use stencil_i18n::tr;
+
+		let message = match self {
 			Self::OutOfBounds { range, base_len } => {
-				write!(f, "edit {range:?} is past the end ({base_len} bytes)")
+				tr!("change.out_of_bounds", range = format!("{range:?}"), base_len = *base_len)
 			},
-			Self::Unordered { range } => write!(f, "edit {range:?} is out of order or overlaps"),
-			Self::NotCharBoundary { at } => write!(f, "offset {at} is not a char boundary"),
+			Self::Unordered { range } => tr!("change.unordered", range = format!("{range:?}")),
+			Self::NotCharBoundary { at } => tr!("change.char_boundary", at = *at),
 			Self::BaseLen { expected, actual } => {
-				write!(f, "change set expects {expected} bytes, text has {actual}")
+				tr!("change.base_len", expected = *expected, actual = *actual)
 			},
-		}
+		};
+		f.write_str(&message)
 	}
 }
 

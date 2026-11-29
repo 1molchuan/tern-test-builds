@@ -54,7 +54,7 @@ use crate::{
 	settings::{
 		Settings,
 		prompt::{Part, Pick, with},
-		prompt_style_label,
+		localized_prompt_style_label,
 	},
 	view::zoom,
 };
@@ -283,8 +283,8 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 	let spaced = switch(
 		app,
 		sec,
-		"Blank line",
-		"A blank line above each prompt, between one command's output and the next prompt.",
+		&stencil_i18n::tr!("prefs.prompt.blank_line"),
+		&stencil_i18n::tr!("prefs.prompt.a_blank_line_above_each_prompt_between"),
 		|s| s.prompt_config().resolve().spaced,
 		set_spaced,
 	);
@@ -299,9 +299,8 @@ pub fn build_collapse(app: &mut Tern, sec: NodeId) {
 	let collapse = switch(
 		app,
 		sec,
-		"Collapse past prompts",
-		"Earlier prompts shrink to their prompt character, like powerlevel10k's transient prompt. \
-		 Off keeps a dim copy of each bar.",
+		&stencil_i18n::tr!("prefs.prompt.collapse_past_prompts"),
+		&stencil_i18n::tr!("prefs.prompt.earlier_prompts_shrink_to_their_prompt_character"),
 		|s| s.prompt_parts.collapse,
 		|s, v| s.prompt_parts.collapse = v,
 	);
@@ -320,11 +319,8 @@ fn set_spaced(settings: &mut Settings, on: bool) {
 
 /// The preset row: every [`PromptStyle`] as it comes.
 fn build_presets(app: &mut Tern, sec: NodeId) {
-	const HINT: &str = "Where the parts below start. Picking a preset puts every part back to its \
-	                    own. Your p10k config takes over only where zsh runs powerlevel10k; the \
-	                    others work in zsh, bash, fish, nushell and PowerShell, with nothing to \
-	                    install.";
-	let ctl = row(app, sec, "Start from", HINT);
+	let hint = stencil_i18n::tr!("prefs.prompt.hint");
+	let ctl = row(app, sec, &stencil_i18n::tr!("prefs.prompt.start_from"), &hint);
 	stack(app, ctl);
 	let settings = &app.session.settings;
 	let (chosen, collapse) = (settings.prompt_style, settings.prompt_parts.collapse);
@@ -333,23 +329,23 @@ fn build_presets(app: &mut Tern, sec: NodeId) {
 	let holder = ui.parent(ctl);
 	if let Some(holder) = holder {
 		// Search finds the presets by name too.
-		let names = PromptStyle::ALL.map(prompt_style_label).join(" ");
-		let q = format!("prompt preset style {HINT} {names}").to_lowercase();
+		let names = PromptStyle::ALL.map(localized_prompt_style_label).join(" ");
+		let q = format!("prompt preset style {hint} {names}").to_lowercase();
 		ui.set_attr(holder, "data-q", q);
 	}
 	let state = ui!(ui, ctl => <div class="tn-pp-state"/>).root;
 	let list = ui!(ui, ctl =>
-		<div class="tn-ps" role="radiogroup" aria-label="Start from" on:keydown={key}
+		<div class="tn-ps" role="radiogroup" aria-label={stencil_i18n::tr!("prefs.prompt.start_from")} on:keydown={key}
 			on:pointerleave={leave} on:focusout={focus_out}/>
 	)
 	.root;
 	let mut styles = Vec::with_capacity(PromptStyle::ALL.len());
 	for style in PromptStyle::ALL {
 		let on = style == chosen;
-		let label = prompt_style_label(style);
+		let label = localized_prompt_style_label(style);
 		let r = ui!(ui, list =>
 			<button class="tn-ps-o" class:on={on} role="radio" aria-checked={on.to_string()}
-				aria-label={label} data-style={style.name()}
+				aria-label={label.clone()} data-style={style.name()}
 				on:pointerenter={move |app: &mut Tern, _| hover_preset(app, style, false)}
 				on:focus={move |app: &mut Tern, _| hover_preset(app, style, true)}
 				on:click={move |app: &mut Tern, _| pick_preset(app, style)}>
@@ -358,9 +354,9 @@ fn build_presets(app: &mut Tern, sec: NodeId) {
 			</button>
 		);
 		if style == PromptStyle::Imported {
-			ui!(ui, r.head => <span class="cap">"as your ~/.p10k.zsh draws it"</span>);
+			ui!(ui, r.head => <span class="cap">{stencil_i18n::tr!("prefs.prompt.as_your_p10k_zsh_draws_it")}</span>);
 		}
-		ui!(ui, r.head => <span class="tag">"Custom"</span>);
+		ui!(ui, r.head => <span class="tag">{stencil_i18n::tr!("prefs.prompt.custom")}</span>);
 		ui!(ui, r.head => <i:check/>);
 		let swatch = Swatch::mount(ui, r.sw, preset_bar(style, collapse, dark), zoom, resized);
 		styles.push((r.root, swatch));
@@ -375,7 +371,9 @@ fn build_presets(app: &mut Tern, sec: NodeId) {
 
 /// `part`'s row.
 fn build_part(app: &mut Tern, sec: NodeId, part: Part) {
-	let ctl = row(app, sec, part.title(), part.hint());
+	let title = part.localized_title();
+	let hint = part.localized_hint();
+	let ctl = row(app, sec, &title, &hint);
 	stack(app, ctl);
 	let config = app.session.settings.prompt_config();
 	let design = config.resolve();
@@ -389,13 +387,13 @@ fn build_part(app: &mut Tern, sec: NodeId, part: Part) {
 	let ui = &mut app.ui;
 	let holder = ui.parent(ctl);
 	if let Some(holder) = holder {
-		let names: Vec<String> = picks.iter().map(Pick::title).collect();
-		let q = format!("prompt {} {} {}", part.title(), part.hint(), names.join(" "));
+		let names: Vec<_> = picks.iter().map(Pick::title).collect();
+		let q = format!("prompt {title} {hint} {}", names.join(" "));
 		ui.set_attr(holder, "data-q", q.to_lowercase());
 		ui.set_attr(holder, "data-part", part.name());
 	}
 	let list = ui!(ui, ctl =>
-		<div class="tn-ps tn-psh" role="radiogroup" aria-label={part.title()} data-part={part.name()}
+		<div class="tn-ps tn-psh" role="radiogroup" aria-label={title} data-part={part.name()}
 			on:keydown={key} on:pointerleave={leave} on:focusout={focus_out}/>
 	)
 	.root;
@@ -404,13 +402,13 @@ fn build_part(app: &mut Tern, sec: NodeId, part: Part) {
 		let label = pick.title();
 		let (hover, focus, click) = (pick.clone(), pick.clone(), pick.clone());
 		let r = ui!(ui, list =>
-			<button class="tn-ps-o" role="radio" aria-checked="false" aria-label={label.clone()}
+			<button class="tn-ps-o" role="radio" aria-checked="false" aria-label={label.to_string()}
 				data-pick={pick.name()}
 				on:pointerenter={move |app: &mut Tern, _| hover_pick(app, &hover, false)}
 				on:focus={move |app: &mut Tern, _| hover_pick(app, &focus, true)}
 				on:click={move |app: &mut Tern, _| pick_part(app, &click)}>
 				<span class="tn-ps-h">
-					<span class="nm">{label}</span><span class="own">"preset"</span><i:check/>
+					<span class="nm">{label.as_ref()}</span><span class="own">"preset"</span><i:check/>
 				</span>
 				<span ref=sw class="tn-ps-sw"/>
 			</button>
@@ -442,10 +440,10 @@ fn build_own_char(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, list =>
 		<label class="tn-pp-own">
-			<span class="t">"Your own"</span>
-			<input ref=input class="pf-in mono" placeholder="One or two columns: »" autocomplete="off"
-				spellcheck="false" aria-label="Your own prompt character" on:input={own_char}/>
-			<span class="err">"Use one or two columns, such as » or ▸▸"</span>
+			<span class="t">{stencil_i18n::tr!("prefs.prompt.your_own")}</span>
+			<input ref=input class="pf-in mono" placeholder={stencil_i18n::tr!("prefs.prompt.one_or_two_columns")} autocomplete="off"
+				spellcheck="false" aria-label={stencil_i18n::tr!("prefs.prompt.your_own_prompt_character")} on:input={own_char}/>
+			<span class="err">{stencil_i18n::tr!("prefs.prompt.use_one_or_two_columns_such_as")}</span>
 		</label>
 	);
 	ui.set_input_value(r.input, &own);
@@ -466,7 +464,7 @@ fn refresh(app: &mut Tern) {
 	let imported = config.style == PromptStyle::Imported;
 	let off = !settings.native_prompt;
 	let custom = !config.parts.is_preset();
-	let label = prompt_style_label(config.style);
+	let label = localized_prompt_style_label(config.style);
 	let Picker { dark, .. } = app.prefs.prompt;
 	let ui = &mut app.ui;
 	let picker = &mut app.prefs.prompt;
@@ -482,9 +480,9 @@ fn refresh(app: &mut Tern) {
 	if let Some(state) = picker.state {
 		ui.clear_children(state);
 		if custom && !imported {
-			let reset = format!("Reset to {label}");
+			let reset = stencil_i18n::tr!("prefs.prompt.reset_to_label", label = stencil_i18n::Arg::display(&(label)));
 			ui!(ui, state =>
-				<span class="cap">{format!("Your parts over {label}")}</span>
+				<span class="cap">{stencil_i18n::tr!("prefs.prompt.your_parts_over_label", label = stencil_i18n::Arg::display(&(label)))}</span>
 			);
 			ui!(ui, state =>
 				<button class="btn sm" title={reset.clone()} on:click={reset_parts}><i:undo/>{reset}</button>

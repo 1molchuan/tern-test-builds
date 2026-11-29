@@ -20,9 +20,9 @@ pub trait Segment: Send + Sync + 'static {
 	/// p10k's element name (`vcs`, `kubecontext`, `battery`, …); unique.
 	fn name(&self) -> &'static str;
 	/// The designer's name for it ("Kubernetes context").
-	fn title(&self) -> &'static str;
+	fn title(&self) -> std::borrow::Cow<'static, str>;
 	/// One line for the designer: what it shows and when it hides.
-	fn about(&self) -> &'static str;
+	fn about(&self) -> std::borrow::Cow<'static, str>;
 	/// The designer's group.
 	fn family(&self) -> Family;
 	/// What makes its value stale.
@@ -179,13 +179,13 @@ impl Family {
 
 	/// The designer's heading.
 	#[must_use]
-	pub const fn title(self) -> &'static str {
+	pub fn title(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Core => "Core",
-			Self::Languages => "Languages",
-			Self::Cloud => "Cloud",
-			Self::System => "System",
-			Self::Environment => "Environment",
+			Self::Core => stencil_i18n::tr!("family.core"),
+			Self::Languages => stencil_i18n::tr!("family.languages"),
+			Self::Cloud => stencil_i18n::tr!("family.cloud"),
+			Self::System => stencil_i18n::tr!("family.system"),
+			Self::Environment => stencil_i18n::tr!("family.environment"),
 		}
 	}
 }

@@ -271,7 +271,11 @@ fn next(me: &'static str) -> Option<Request> {
 						Ok(None)
 					},
 					Ok(Some(Op::Target(name))) => {
-						Err(format!("no window `{name}` (have {})", names(hub)))
+						Err(stencil_i18n::tr!(
+							"control.window_not_found",
+							name = name,
+							windows = names(hub),
+						))
 					},
 					_ => Ok(None),
 				};
@@ -298,7 +302,11 @@ fn next(me: &'static str) -> Option<Request> {
 				return None;
 			}
 			let request = hub.queue.pop_front()?;
-			let error = format!("no window `{window}` (have {})", names(hub));
+			let error = stencil_i18n::tr!(
+				"control.window_not_found",
+				name = window,
+				windows = names(hub),
+			);
 			let _ = request.reply.send(control::reply(Err(error)));
 		}
 	})
@@ -352,13 +360,13 @@ fn erase<A: 'static>(done: fn(&A) -> bool) -> Cond {
 fn run_world<A: Harness>(app: &mut dyn Any, line: &[Token]) -> Result<Settled, String> {
 	let app = app
 		.downcast_mut::<A>()
-		.ok_or("world commands run on the app's own windows")?;
+		.ok_or_else(|| stencil_i18n::tr!("control.world_main_only").into_owned())?;
 	let settle = match A::World::from_tokens(line) {
 		Some(Ok(world)) => world.run(app).map_err(|e| e.to_string())?,
 		Some(Err(message)) => return Err(message),
 		None => {
 			let head = line.first().map_or("", |t| t.text.as_str());
-			return Err(format!("unknown command {head:?}"));
+			return Err(stencil_i18n::tr!("control.unknown_command", command = format!("{head:?}")));
 		},
 	};
 	Ok(match settle {
@@ -521,7 +529,7 @@ fn run_for_extension(
 ) -> Result<Value, String> {
 	let head = line.split_whitespace().next().unwrap_or("");
 	if head == "target" {
-		return Err(format!("{head}: not from an extension"));
+		return Err(stencil_i18n::tr!("control.not_extension", head = head));
 	}
 	let (result, wait) = run(window, host, line);
 	if let Some(wait) = wait
@@ -735,7 +743,7 @@ fn settle(window: &mut dyn ChannelWindow, host: &mut Host, mut busy: Busy) -> Op
 					return None;
 				}
 				if now > busy.deadline {
-					let error = format!("timed out after {}s", live(window).timeout);
+					let error = stencil_i18n::tr!("control.timeout", seconds = live(window).timeout);
 					let _ = busy.reply.send(control::reply(Err(error)));
 					return None;
 				}
@@ -754,7 +762,7 @@ fn settle(window: &mut dyn ChannelWindow, host: &mut Host, mut busy: Busy) -> Op
 				}
 			},
 			_ if now > busy.deadline => {
-				let error = format!("timed out after {}s", live(window).timeout);
+				let error = stencil_i18n::tr!("control.timeout", seconds = live(window).timeout);
 				let _ = busy.reply.send(control::reply(Err(error)));
 				return None;
 			},
@@ -789,7 +797,10 @@ fn run(window: &mut dyn ChannelWindow, host: &mut Host, line: &str) -> Done {
 			}
 			return match scenario::parse_op(line) {
 				Ok(Some(op)) => self::op(window, host, &op),
-				Ok(None) => (Err(format!("unknown command {head:?}")), None),
+				Ok(None) => (Err(stencil_i18n::tr!(
+					"control.unknown_command",
+					command = format!("{head:?}"),
+				)), None),
 				Err(message) => (Err(message), None),
 			};
 		},
@@ -803,9 +814,9 @@ fn run(window: &mut dyn ChannelWindow, host: &mut Host, line: &str) -> Done {
 	};
 	let Some(world) = world else {
 		return if live(window).world.is_some() {
-			(Err(format!("unknown command {head:?}")), None)
+			(Err(stencil_i18n::tr!("control.unknown_command", command = format!("{head:?}"))), None)
 		} else {
-			(Err(format!("{line:?}: not a command this window runs")), None)
+			(Err(stencil_i18n::tr!("control.not_window_command", line = format!("{line:?}"))), None)
 		};
 	};
 	match world(window.pane().lent().any(), &tokens) {
@@ -884,7 +895,9 @@ fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) ->
 			Err(error) => now(Err(error)),
 		},
 		Control::Trace(cmd) => now(control::trace_json(&cmd)),
-		Control::Quit if cfg!(not(hosts)) => now(Err("quit: a phone app does not quit".to_owned())),
+		Control::Quit if cfg!(not(hosts)) => now(Err(stencil_i18n::tr!(
+			"control.phone_quit",
+		).into_owned())),
 		Control::Quit => {
 			tracing::info!(window = window.name(), "quit requested over the control channel");
 			live(window).quit = Quit::Asked;
@@ -911,7 +924,9 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			(Ok(None), after(host, RESIZE_MS))
 		},
 		Op::Wait(ms) => (Ok(None), after(host, *ms)),
-		Op::EstimateFrameCosts => done(Err("estimate-frame-costs: headless only".to_owned())),
+		Op::EstimateFrameCosts => done(Err(stencil_i18n::tr!(
+			"control.estimate_headless",
+		).into_owned())),
 		Op::Move { x, y } => {
 			let held = live(window).held;
 			move_to(window, host, Vec2::new(*x, *y), MOVE_STEPS, held);
@@ -1067,6 +1082,18 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			window.inject(host, Event::Appearance { dark: *dark });
 			done(Ok(None))
 		},
+		Op::Locale(tag) => {
+			match scenario::locale_override(tag) {
+				Ok(Some(locale)) => stencil_i18n::set_locale(locale),
+				Ok(None) => {
+					stencil_i18n::apply_preference(&stencil_i18n::LanguagePref::Auto);
+				},
+				Err(err) => return done(Err(err.to_string())),
+			}
+			window.sync_locale();
+			host.request_frame();
+			done(Ok(None))
+		},
 		Op::ReduceMotion(on) => {
 			window.inject(host, Event::ReduceMotion(*on));
 			done(Ok(None))
@@ -1115,7 +1142,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 				window.inject(host, Event::Menu(id.clone()));
 				done(Ok(None))
 			},
-			None => done(Err(format!("no enabled menu item `{id}`"))),
+			None => done(Err(stencil_i18n::tr!("control.menu_item_missing", id = id))),
 		},
 		Op::MenuClose => {
 			if window
@@ -1126,7 +1153,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 				window.close_popup(host);
 				done(Ok(None))
 			} else {
-				done(Err("menu-close: no open context menu".to_owned()))
+				done(Err(stencil_i18n::tr!("control.close_menu_missing").into_owned()))
 			}
 		},
 		Op::A11y { action, selector, data } => {
@@ -1137,7 +1164,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			if window.inject(host, Event::AccessibilityAction(request)) {
 				done(Ok(Some(json!({ "focused": dump::focused_json(window.pane().doc()) }))))
 			} else {
-				done(Err(format!("{op}: not performed (not exposed, or no such action)")))
+				done(Err(stencil_i18n::tr!("control.a11y_not_performed", command = op.to_string())))
 			}
 		},
 		Op::Drop { target, data, op, hold } => {
@@ -1164,7 +1191,7 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 		},
 		Op::DragEnd(op) => {
 			if window.pane().doc().input().drag_out().is_none() {
-				return done(Err("drag-end: no drag out of the window in progress".to_owned()));
+				return done(Err(stencil_i18n::tr!("control.no_drag").into_owned()));
 			}
 			// The window releases the button the drag loop swallowed.
 			window.inject(host, Event::DragEnded(*op));
@@ -1177,14 +1204,10 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 		})),
 		Op::Shot(name) => done(shot(window, name)),
 		Op::Advance(_) => done(Err(
-			"advance: headless only (a window's app clock is the wall clock; `wait` moves it with \
-			 the timeline)"
-				.to_owned(),
+			stencil_i18n::tr!("control.advance_headless").into_owned(),
 		)),
 		Op::Record(_) => done(Err(
-			"record: headless only (`shot` and `serve` film on their virtual clock); film a window \
-			 with the system's screen recording"
-				.to_owned(),
+			stencil_i18n::tr!("control.record_headless").into_owned(),
 		)),
 		// Routed to the hub, never here.
 		Op::Target(_) => done(Ok(None)),
@@ -1321,7 +1344,7 @@ fn press(
 /// `shot <name>`: brings the document up to date and renders it at the
 /// window's pixel size to `<out>/<name>.png` plus its layout dump.
 fn shot(window: &mut dyn ChannelWindow, name: &str) -> Result<Option<Value>, String> {
-	let (out, page) = shot_target().ok_or("no control hub")?;
+	let (out, page) = shot_target().ok_or_else(|| stencil_i18n::tr!("control.no_hub").into_owned())?;
 	window.update();
 	let (transparent, now) = (window.transparent(), window.now());
 	let (gpu, renderer, pane) = window.gpu();

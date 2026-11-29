@@ -13,6 +13,7 @@
 //! surface's view or its code block ([`forget`]); Stop interrupts it
 //! ([`stop`]). Windows, iOS and the browser run nothing: Run reports why.
 
+use stencil_i18n::tr;
 use stencil_surface::{Ran, RunId, Shell};
 use stencil_term::SurfaceId;
 use stencil_thread::Wake;
@@ -26,8 +27,6 @@ use crate::{
 };
 
 /// What a Run asked of a pane that doesn't offer it reports.
-const ELSEWHERE: &str = "code runs only for programs on this machine";
-
 /// The window's runs.
 #[derive(Default)]
 pub struct Runs {
@@ -116,7 +115,10 @@ pub fn start(
 				let home = Session::shell_home(hosts::host_of(pane));
 				crate::pathlink::resolve(&mut cwd, named, &base, &home);
 				if !cwd.is_dir() {
-					let why = format!("no folder {}", cwd.display());
+					let why = tr!(
+						"stage.runs.no_folder",
+						cwd_display = stencil_i18n::Arg::display(&(cwd.display())),
+					);
 					report(app, pane, surface, id, Ran::Failed(&why));
 					return;
 				}
@@ -138,7 +140,7 @@ pub fn start(
 	}
 	#[cfg(not(all(unix, hosts)))]
 	let _ = (shell, code, named);
-	report(app, pane, surface, id, Ran::Failed(ELSEWHERE));
+	report(app, pane, surface, id, Ran::Failed(&tr!("stage.runs.elsewhere")));
 }
 
 /// Interrupts run `id` of surface `surface` of pane `pane` (Stop).

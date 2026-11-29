@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Interface languages**: Tern follows your system language or switches live in Settings › General › Language, with 43 languages built in.
+- The browser startup page and Android background notifications now follow your language even before Tern loads.
+- **Plugin localization**: plugins can ship `locales/*.toml` or `.json` files (or `[l10n.<locale>]` in `plugin.toml`), translate and format through `tern.i18n`, and react to language switches with `tern.on("locale", …)`
+
 ### Changed
 
 - Close empty sessions (Settings › Sessions › Closing) is on by default: a session closes along with its last tab unless you turned the setting off

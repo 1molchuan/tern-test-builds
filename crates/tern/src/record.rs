@@ -78,10 +78,10 @@ const FLUSH: Duration = Duration::from_secs(1);
 #[derive(Debug, thiserror::Error)]
 pub enum RecordError {
 	/// One is already under way.
-	#[error("already recording into {0}")]
+	#[error("{}", (|detail: &PathBuf| stencil_i18n::tr!("cli.record.error_recording", detail = stencil_i18n::Arg::display(&detail.display())))(.0))]
 	Recording(PathBuf),
 	/// None is.
-	#[error("not recording")]
+	#[error("{}", stencil_i18n::tr!("cli.record.error_idle"))]
 	Idle,
 	/// The directory or a file in it could not be written.
 	#[error("{path}: {source}")]
@@ -92,7 +92,7 @@ pub enum RecordError {
 		source: io::Error,
 	},
 	/// The writer thread could not start.
-	#[error("cannot start the recording's writer: {0}")]
+	#[error("{}", (|detail: &io::Error| stencil_i18n::tr!("cli.record.error_thread", detail = stencil_i18n::Arg::display(detail)))(.0))]
 	Thread(io::Error),
 }
 
@@ -250,7 +250,7 @@ pub fn start(dir: &Path, start: Start) -> Result<(), RecordError> {
 	if dir.join("meta.json").exists() {
 		return Err(RecordError::Write {
 			path:   dir.join("meta.json"),
-			source: io::Error::new(io::ErrorKind::AlreadyExists, "a recording is there already"),
+			source: io::Error::new(io::ErrorKind::AlreadyExists, stencil_i18n::tr!("cli.record.a_recording_is_there_already").into_owned()),
 		});
 	}
 	// The mirrors now, which the saver replaces with their daemons' saves.
@@ -320,7 +320,7 @@ pub fn stop() -> Result<PathBuf, RecordError> {
 	let joined = |thread: JoinHandle<io::Result<()>>| {
 		thread
 			.join()
-			.unwrap_or_else(|_| Err(io::Error::other("a recording thread panicked")))
+			.unwrap_or_else(|_| Err(io::Error::other(stencil_i18n::tr!("cli.record.a_recording_thread_panicked").into_owned())))
 	};
 	let (saved, written) = (joined(saver), joined(writer));
 	saved

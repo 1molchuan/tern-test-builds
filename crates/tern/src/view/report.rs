@@ -30,6 +30,7 @@
 use std::{path::PathBuf, time::Duration};
 
 use flume::Receiver;
+use stencil_i18n::tr;
 use stencil_image::{Bitmap, PremulBitmap};
 use stencil_kit::{
 	Dialog, DialogHandle, DialogSize, SubmitPolicy, TextArea, TextAreaHandle, ToastLevel,
@@ -175,7 +176,7 @@ pub fn performance(app: &mut Tern) {
 		Ok(profile) => profile,
 		Err(error) => {
 			tracing::warn!(%error, "cannot start profiling");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Can't profile Tern", &error);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.report.can_t_profile_tern"), &error);
 			return;
 		},
 	};
@@ -183,25 +184,28 @@ pub fn performance(app: &mut Tern) {
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let pill = ui!(ui, body =>
-		<div class="tn-perf" role="status" aria-label="Profiling Tern"
+		<div class="tn-perf" role="status" aria-label={tr!("stage.report.profiling_tern")}
 			on:pointerdown={|_app: &mut Tern, ev| ev.stop()}>
 			<span class="tn-perf-dot" aria-hidden="true"/>
-			<span ref=label class="tn-perf-label">"Profiling"</span>
+			<span ref=label class="tn-perf-label">{tr!("stage.report.profiling")}</span>
 			<span ref=time class="tn-perf-time" role="timer"/>
-			<button class="tn-perf-btn" type="button" title="Finish now"
-				aria-label="Finish profiling now"
+			<button class="tn-perf-btn" type="button" title={tr!("stage.report.finish_now")}
+				aria-label={tr!("stage.report.finish_profiling_now")}
 				on:click={|app: &mut Tern, _| finish(app)}><i:stop/></button>
-			<button class="tn-perf-btn" type="button" title="Cancel profiling"
-				aria-label="Cancel profiling"
+			<button class="tn-perf-btn" type="button" title={tr!("stage.report.cancel_profiling")}
+				aria-label={tr!("stage.report.cancel_profiling")}
 				on:click={|app: &mut Tern, _| cancel(app)}><i:x/></button>
 		</div>
 	);
-	let lead = format!("Tern is profiling itself for {} seconds", PROFILE_MS / 1000.0);
+	let lead = tr!(
+		"stage.report.tern_is_profiling_itself_for_seconds",
+		seconds = PROFILE_MS / 1000.0,
+	);
 	let notice = ui!(ui, body =>
 		<div class="tn-perf-notice-layer">
 			<div class="tn-perf-notice" role="status" aria-live="polite">
 				<span class="tn-perf-notice-ic" aria-hidden="true"><i:activity/></span>
-				<div class="tn-perf-notice-t">"Reproduce the slowness now"</div>
+				<div class="tn-perf-notice-t">{tr!("stage.report.reproduce_the_slowness_now")}</div>
 				<div class="tn-perf-notice-s">{lead}</div>
 			</div>
 		</div>
@@ -293,19 +297,19 @@ fn finish(app: &mut Tern) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Profiling stopped early",
-			"Something else stopped Tern's profile",
+			&tr!("stage.report.profiling_stopped_early"),
+			&tr!("stage.report.something_else_stopped_tern_s_profile"),
 		);
 		return;
 	};
 	tracing::info!(trace = %trace.path().display(), secs = took.as_secs_f64(), "profiling finished");
 	app.ui.add_class(pill, "filing");
 	let saying = if report::sends() {
-		"Sending report…"
+		tr!("stage.report.sending_report")
 	} else {
-		"Saving report…"
+		tr!("stage.report.saving_report")
 	};
-	app.ui.set_text(label, saying);
+	app.ui.set_text(label, &saying);
 	let draft = Draft {
 		kind: Kind::Performance,
 		message: String::new(),
@@ -392,9 +396,9 @@ pub fn feedback(app: &mut Tern) {
 	}
 	let kind = Kind::Issue;
 	let (subtitle, send) = if report::sends() {
-		("To the Tern team", "Send")
+		(tr!("stage.report.to_the_tern_team"), tr!("stage.report.send"))
 	} else {
-		("Saved in the logs folder", "Save")
+		(tr!("stage.report.saved_in_the_logs_folder"), tr!("stage.report.save"))
 	};
 	let ui = &mut app.ui;
 	let scope = ui.body();
@@ -404,8 +408,8 @@ pub fn feedback(app: &mut Tern) {
 		.size(DialogSize::Md)
 		.tabs(
 			vec![
-				(Kind::Issue.id().to_owned(), String::from("Issue")),
-				(Kind::Feature.id().to_owned(), String::from("Feature request")),
+				(Kind::Issue.id().to_owned(), tr!("stage.report.issue").into_owned()),
+				(Kind::Feature.id().to_owned(), tr!("stage.report.feature_request").into_owned()),
 			],
 			kind.id(),
 			set_kind,
@@ -416,7 +420,7 @@ pub fn feedback(app: &mut Tern) {
 	ui.add_class(handle.card, "tn-fb");
 	let area = TextArea::default()
 		.placeholder(placeholder(kind))
-		.label("Report")
+		.label(tr!("stage.report.report"))
 		.min_rows(6)
 		.max_rows(14)
 		.submit_policy(SubmitPolicy::Never)
@@ -430,12 +434,12 @@ pub fn feedback(app: &mut Tern) {
 		.mount(ui, handle.body);
 	let add = ui!(ui, area.bottom =>
 		<button class="btn sm quiet tn-fb-add" type="button"
-			title="Attach a screenshot of this window"
-			on:click={|app: &mut Tern, _| shoot(app)}><i:plus/>"Screenshot"</button>
+			title={tr!("stage.report.attach_a_screenshot_of_this_window")}
+			on:click={|app: &mut Tern, _| shoot(app)}><i:plus/>{tr!("stage.report.screenshot")}</button>
 	)
 	.root;
 	ui!(ui, handle.body =>
-		<p class="tn-fb-note">"Tern adds its version, your system and its recent log."</p>
+		<p class="tn-fb-note">{tr!("stage.report.tern_adds_its_version_your_system_and")}</p>
 	);
 	handle.set_primary_enabled(ui, false);
 	area.focus(ui);
@@ -443,18 +447,18 @@ pub fn feedback(app: &mut Tern) {
 }
 
 /// The dialog's title for `kind`.
-const fn title(kind: Kind) -> &'static str {
+fn title(kind: Kind) -> std::borrow::Cow<'static, str> {
 	match kind {
-		Kind::Feature => "Request a feature",
-		_ => "Report an issue",
+		Kind::Feature => tr!("stage.report.request_feature"),
+		_ => tr!("stage.report.report_issue"),
 	}
 }
 
 /// The text box's placeholder for `kind`.
-const fn placeholder(kind: Kind) -> &'static str {
+fn placeholder(kind: Kind) -> std::borrow::Cow<'static, str> {
 	match kind {
-		Kind::Feature => "What should Tern do, and what would it help you with?",
-		_ => "What happened, and what did you expect?",
+		Kind::Feature => tr!("stage.report.feature_prompt"),
+		_ => tr!("stage.report.issue_prompt"),
 	}
 }
 
@@ -468,7 +472,7 @@ fn set_kind(app: &mut Tern, value: &str) {
 	} else {
 		Kind::Issue
 	};
-	dialog.handle.set_title(&mut app.ui, title(dialog.kind));
+	dialog.handle.set_title(&mut app.ui, &title(dialog.kind));
 	app.ui
 		.set_attr(dialog.area.input, "placeholder", placeholder(dialog.kind));
 	dialog.area.focus(&mut app.ui);
@@ -519,9 +523,9 @@ fn attach(app: &mut Tern, image: gfx::Image) {
 	let ui = &mut app.ui;
 	let r = ui!(ui, dialog.area.leading =>
 		<div class="tn-fb-shot">
-			<span ref=img class="tn-fb-img" role="img" aria-label="Screenshot of this window"/>
-			<button class="tn-fb-x" type="button" title="Remove screenshot"
-				aria-label="Remove screenshot"
+			<span ref=img class="tn-fb-img" role="img" aria-label={tr!("stage.report.screenshot_of_this_window")}/>
+			<button class="tn-fb-x" type="button" title={tr!("stage.report.remove_screenshot")}
+				aria-label={tr!("stage.report.remove_screenshot")}
 				on:click={|app: &mut Tern, _| detach(app)}><i:x/></button>
 		</div>
 	);
@@ -617,7 +621,7 @@ fn file(app: &mut Tern, mut draft: Draft, profile: Option<(Stopping, Duration)>)
 		if let Some((trace, _)) = profile {
 			trace.discard();
 		}
-		filed(app, kind, Filed::Lost(String::from("This session keeps no files")));
+		filed(app, kind, Filed::Lost(tr!("stage.report.this_session_keeps_no_files").into_owned()));
 		return;
 	}
 	let access = super::account::access(app);
@@ -668,33 +672,33 @@ fn filed(app: &mut Tern, kind: Kind, filed: Filed) {
 			level,
 			text,
 			sub,
-			stencil_platform::REVEAL,
+			&stencil_platform::reveal_label(),
 			"",
 			move |app: &mut Tern| app.system.reveal_path(dir.clone()),
 		);
 	};
 	match filed {
 		Filed::Sent(_) => {
-			stencil_kit::toast(&mut app.ui, "Report sent", "Thanks for helping make Tern better");
+			stencil_kit::toast(&mut app.ui, &tr!("stage.report.report_sent"), &tr!("stage.report.thanks_for_helping_make_tern_better"));
 		},
 		Filed::Saved(dir) => {
 			let sub = dir.display().to_string();
-			reveal(app, ToastLevel::Info, "Report saved", &sub, dir);
+			reveal(app, ToastLevel::Info, &tr!("stage.report.report_saved"), &sub, dir);
 		},
 		Filed::Later(_, why) => {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Info,
-				"Report not sent yet",
-				&format!("{why} · Tern sends it at a later launch"),
+				&tr!("stage.report.report_not_sent_yet"),
+				&tr!("stage.report.tern_sends_it_at_a_later_launch", why = &why),
 			);
 		},
 		Filed::Refused(dir, status) => {
-			let sub = format!("The build service answered {status} · it is saved in the logs folder");
-			reveal(app, ToastLevel::Error, "The report was not accepted", &sub, dir);
+			let sub = tr!("stage.report.the_build_service_answered_it_is_saved", status = status);
+			reveal(app, ToastLevel::Error, &tr!("stage.report.the_report_was_not_accepted"), &sub, dir);
 		},
 		Filed::Lost(why) => {
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't save the report", &why);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("stage.report.couldn_t_save_the_report"), &why);
 		},
 	}
 }

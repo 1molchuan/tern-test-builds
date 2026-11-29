@@ -50,7 +50,6 @@ const TAG_LEN: usize = 16;
 /// Envelope bytes around the ciphertext: version, nonce and tag.
 const OVERHEAD: usize = 1 + NONCE_LEN + TAG_LEN;
 /// What [`decrypt`] reports for input [`encrypt`] did not produce.
-const FOREIGN: &str = "not encrypted by this app";
 
 /// An AES-256 key.
 type Key = [u8; 32];
@@ -142,7 +141,7 @@ pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 			result
 				.downcast::<CFData>()
 				.map(|data| Some(data.to_vec()))
-				.map_err(|_| HostError::Failed("the keychain returned no data".into()))
+				.map_err(|_| HostError::Failed(stencil_i18n::tr!("secret_error.no_data").into_owned()))
 		},
 		NOT_FOUND => Ok(None),
 		// The keychain would not hand it over: the user canceled or failed its
@@ -269,7 +268,7 @@ fn key(service: &str, create: bool) -> Result<Option<Key>, HostError> {
 	let parse = |stored: Option<Vec<u8>>| {
 		stored
 			.and_then(|stored| Key::try_from(stored.as_slice()).ok())
-			.ok_or_else(|| HostError::Failed(format!("the {KEY_ACCOUNT} key of {service} is corrupt")))
+			.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("secret_error.corrupt_key", account = KEY_ACCOUNT, service = service)))
 	};
 	let key = match get(service, KEY_ACCOUNT)? {
 		Some(stored) => parse(Some(stored))?,
@@ -297,14 +296,14 @@ fn seal(key: &Key, nonce: [u8; NONCE_LEN], plain: &[u8]) -> Result<Vec<u8>, Host
 	sealed.extend_from_slice(plain);
 	let tag = Aes256Gcm::new(key.into())
 		.encrypt_inout_detached(&nonce.into(), &[VERSION], (&mut sealed[1 + NONCE_LEN..]).into())
-		.map_err(|_| HostError::Failed("the message is too long to encrypt".into()))?;
+		.map_err(|_| HostError::Failed(stencil_i18n::tr!("secret_error.message_too_long").into_owned()))?;
 	sealed.extend_from_slice(&tag);
 	Ok(sealed)
 }
 
 /// The plaintext of the envelope `sealed` under `key`.
 fn open(key: &Key, sealed: &[u8]) -> Result<Vec<u8>, HostError> {
-	let foreign = || HostError::Failed(FOREIGN.into());
+	let foreign = || HostError::Failed(stencil_i18n::tr!("secret_error.foreign").into_owned());
 	if sealed.len() < OVERHEAD || sealed[0] != VERSION {
 		return Err(foreign());
 	}
@@ -323,7 +322,7 @@ fn open(key: &Key, sealed: &[u8]) -> Result<Vec<u8>, HostError> {
 /// Encrypts `plain` with `service`'s key (created on first use).
 pub fn encrypt(service: &str, plain: &[u8]) -> Result<Vec<u8>, HostError> {
 	let key =
-		key(service, true)?.ok_or_else(|| HostError::Failed(format!("no {KEY_ACCOUNT} key")))?;
+		key(service, true)?.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("secret_error.no_key", account = KEY_ACCOUNT)))?;
 	let mut nonce = [0; NONCE_LEN];
 	random(&mut nonce)?;
 	seal(&key, nonce, plain)
@@ -332,9 +331,9 @@ pub fn encrypt(service: &str, plain: &[u8]) -> Result<Vec<u8>, HostError> {
 /// Decrypts what [`encrypt`] returned for `service`.
 pub fn decrypt(service: &str, cipher: &[u8]) -> Result<Vec<u8>, HostError> {
 	if cipher.len() < OVERHEAD || cipher[0] != VERSION {
-		return Err(HostError::Failed(FOREIGN.into()));
+		return Err(HostError::Failed(stencil_i18n::tr!("secret_error.foreign").into_owned()));
 	}
-	let key = key(service, false)?.ok_or_else(|| HostError::Failed(FOREIGN.into()))?;
+	let key = key(service, false)?.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("secret_error.foreign").into_owned()))?;
 	open(&key, cipher)
 }
 
@@ -360,7 +359,7 @@ mod tests {
 	fn foreign_envelopes_are_rejected() {
 		let sealed = seal(&KEY, NONCE, b"hunter2").unwrap();
 		let rejected = |cipher: &[u8], key: &Key| {
-			assert_eq!(open(key, cipher), Err(HostError::Failed(FOREIGN.into())));
+			assert_eq!(open(key, cipher), Err(HostError::Failed("not encrypted by this app".into())));
 		};
 		rejected(&sealed, &[8; 32]);
 		rejected(&sealed[..OVERHEAD - 1], &KEY);

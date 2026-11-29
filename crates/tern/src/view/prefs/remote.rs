@@ -184,10 +184,10 @@ fn mark(app: &mut Tern, ctl: NodeId, key: &str, side: Side) -> At {
 	if side.host() && side.viewer() {
 		let key = key.to_owned();
 		let seg = ui!(ui, lbl =>
-			<div class="tn-at pf-seg sm" role="radiogroup" aria-label="Applies at"/>
+			<div class="tn-at pf-seg sm" role="radiogroup" aria-label={stencil_i18n::tr!("prefs.remote.applies_at")}/>
 		)
 		.root;
-		for (choice, name) in [(At::Host, "At host"), (At::Client, "At client")] {
+		for (choice, name) in [(At::Host, stencil_i18n::tr!("prefs.remote.at_host")), (At::Client, stencil_i18n::tr!("prefs.remote.at_client"))] {
 			let key = key.clone();
 			let on = choice == at;
 			ui!(ui, seg =>
@@ -202,9 +202,9 @@ fn mark(app: &mut Tern, ctl: NodeId, key: &str, side: Side) -> At {
 		stencil_kit::slide_thumb(ui, seg);
 	} else {
 		let name = if at == At::Host {
-			"At host"
+			stencil_i18n::tr!("prefs.remote.at_host")
 		} else {
-			"At client"
+			stencil_i18n::tr!("prefs.remote.at_client")
 		};
 		ui!(ui, lbl => <div class="tn-at"><span class="tn-at-tag">{name}</span></div>);
 	}

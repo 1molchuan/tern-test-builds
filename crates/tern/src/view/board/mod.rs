@@ -52,6 +52,7 @@ mod render;
 #[cfg(native)]
 pub mod world;
 
+use stencil_i18n::tr;
 use std::{
 	collections::{HashMap, HashSet},
 	path::{Path, PathBuf},
@@ -399,7 +400,7 @@ pub fn palette_chords(app: &Tern) -> Vec<BoardChord> {
 fn chord_title(chord: BoardChord) -> String {
 	let caps = keymap::shown_caps(&keymap::Action::Board(chord));
 	if caps.is_empty() {
-		chord.label().to_owned()
+		chord.label().into_owned()
 	} else {
 		format!("{}  {}", chord.label(), caps.concat())
 	}
@@ -480,13 +481,13 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			&& hosts::on_this_machine(hosts::host_of(id));
 		let reveal = path.clone();
 		items.push(
-			MenuItem::new(stencil_platform::REVEAL)
+			MenuItem::new(stencil_platform::reveal_label())
 				.lead(Icon::Folder)
 				.disabled(!exists)
 				.on_click(move |app: &mut Tern| app.system.reveal_path(reveal.clone())),
 		);
 		items.push(
-			MenuItem::new("Copy path")
+			MenuItem::new(tr!("blocks.board.copy_path"))
 				.lead(Icon::Copy)
 				.on_click(move |app: &mut Tern| {
 					app.session.out.copy(path.to_string_lossy().into_owned());
@@ -496,7 +497,7 @@ fn more_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	}
 	items.push(MenuItem::separator());
 	items.push(
-		MenuItem::new("Close board")
+		MenuItem::new(tr!("blocks.board.close_board"))
 			.lead(Icon::X)
 			.on_click(move |app: &mut Tern| {
 				guard::close(app, guard::Target::Pane(id));

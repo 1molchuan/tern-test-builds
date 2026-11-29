@@ -826,13 +826,23 @@ fn parse_patch(patch: serde_json::Value) -> Option<FilePatch> {
 fn parse_offer(tool: &Tool, body: &[u8]) -> Result<Offer, String> {
 	let name = tool.name;
 	let latest: Latest = serde_json::from_slice(body)
-		.map_err(|e| format!("The build service's answer is not an {name} build: {e}"))?;
+		.map_err(|e| stencil_i18n::tr!(
+			"cli.managed.the_build_service_s_answer_is_not",
+			name = stencil_i18n::Arg::display(&name),
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	if !plain(&latest.build.version) {
-		return Err(format!("The build service named an {name} version Tern won't write."));
+		return Err(stencil_i18n::tr!(
+			"cli.managed.the_build_service_named_an_version_tern",
+			name = stencil_i18n::Arg::display(&name),
+		));
 	}
 	let sha256 = latest.file.sha256.to_ascii_lowercase();
 	if !update::is_sha256(&sha256) {
-		return Err(format!("The build service sent no SHA-256 for {name}."));
+		return Err(stencil_i18n::tr!(
+			"cli.managed.the_build_service_sent_no_sha_for",
+			name = stencil_i18n::Arg::display(&name),
+		));
 	}
 	Ok(Offer {
 		version: latest.build.version,
@@ -890,16 +900,27 @@ fn ask(
 		.query_pairs(query.iter().copied())
 		.header("Accept", "application/json")
 		.call()
-		.map_err(|e| format!("Could not reach {base}: {e}"))?;
+		.map_err(|e| stencil_i18n::tr!(
+			"cli.managed.could_not_reach",
+			base = stencil_i18n::Arg::display(&base),
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	let status = response.status().as_u16();
 	let body = response
 		.body_mut()
 		.read_to_vec()
-		.map_err(|e| format!("Could not read the answer from {base}: {e}"))?;
+		.map_err(|e| stencil_i18n::tr!(
+			"cli.managed.could_not_read_the_answer_from",
+			base = stencil_i18n::Arg::display(&base),
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	match status {
 		200 => parse_offer(tool, &body).map(Some),
 		404 => Ok(None),
-		_ => Err(format!("The build service answered {status}.")),
+		_ => Err(stencil_i18n::tr!(
+			"cli.managed.the_build_service_answered",
+			status = stencil_i18n::Arg::display(&status),
+		)),
 	}
 }
 
@@ -947,7 +968,7 @@ fn written(out: Hashing<BufWriter<File>>, size: u64, offer: &Offer) -> Result<()
 	let file = inner.into_inner().map_err(|e| e.into_error().to_string())?;
 	file.sync_all().map_err(io)?;
 	if size != offer.size || hex::encode(&hasher.finalize()) != offer.sha256 {
-		return Err(String::from("the executable made doesn't match its checksum"));
+		return Err(stencil_i18n::tr!("cli.managed.the_executable_made_doesn_t_match_its").into_owned());
 	}
 	Ok(())
 }
@@ -1225,12 +1246,21 @@ fn pin(
 	let tool = root.tool.name;
 	let _span = tracing::debug_span!("tool_pin", tool, version).entered();
 	if !plain(version) {
-		return Err(format!("{tool} version {version:?} can't be installed"));
+		return Err(stencil_i18n::tr!(
+			"cli.managed.version_can_t_be_installed",
+			tool = stencil_i18n::Arg::display(&tool),
+			version_formatted = format!("{:?}", version),
+		));
 	}
 	let lock_error = |e: io::Error| format!("{}: {e}", root.dir().display());
 	let _lock = root.lock(CHECK_LOCK).map_err(lock_error)?;
 	let offer = published(root.tool, base, target, version)?
-		.ok_or_else(|| format!("{tool} {version} has no build for {target}"))?;
+		.ok_or_else(|| stencil_i18n::tr!(
+			"cli.managed.has_no_build_for",
+			tool = stencil_i18n::Arg::display(&tool),
+			version = stencil_i18n::Arg::display(&version),
+			target = stencil_i18n::Arg::display(&target),
+		))?;
 	let state = root.load();
 	let current = state
 		.installed
@@ -1272,7 +1302,10 @@ fn apply_patch(
 	// it is.
 	let base = sha256_file(old).map_err(|e| format!("{}: {e}", old.display()))?;
 	if base != patch.from_sha256 {
-		return Err(format!("the {} at hand isn't the patch's base", root.tool.name));
+		return Err(stencil_i18n::tr!(
+			"cli.managed.the_at_hand_isn_t_the_patch",
+			value_1 = stencil_i18n::Arg::display(&root.tool.name),
+		));
 	}
 	let file = root
 		.versions()

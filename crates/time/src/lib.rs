@@ -1,7 +1,11 @@
 //! Shared relative-time formatting, elapsed durations and the process's
 //! pinnable wall clock ([`clock`]).
 
+use stencil_i18n::Locale;
+
 pub mod clock;
+
+mod i18n;
 
 /// How a relative age is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,21 +69,40 @@ impl Format {
 /// elapsed time before rounding; for example, 59m 59s rounded to nearest is
 /// `60m`, not `1h`. Months and years are fixed spans, not calendar units.
 pub fn ago(now: i64, then: i64, format: Format) -> String {
+	let (key, count) = age_message(now, then, format);
+	match count {
+		Some(count) => stencil_i18n::tr!(key, count = count),
+		None => stencil_i18n::tr!(key).into_owned(),
+	}
+}
+
+/// Formats a relative age in the given locale instead of the active one.
+///
+/// Uses the same units and rounding as [`ago`].
+pub fn ago_for(locale: &Locale, now: i64, then: i64, format: Format) -> String {
+	let (key, count) = age_message(now, then, format);
+	match count {
+		Some(count) => i18n::tf_for(locale, key, &[("count", count.into())]),
+		None => i18n::t_for(locale, key).into_owned(),
+	}
+}
+
+fn age_message(now: i64, then: i64, format: Format) -> (&'static str, Option<i64>) {
 	let secs = now.saturating_sub(then).max(0);
 	if secs < 60 {
-		return match format.form {
-			Form::Compact => "now",
-			Form::Prose => "just now",
-		}
-		.to_owned();
+		let key = match format.form {
+			Form::Compact => "ago.compact.now",
+			Form::Prose => "ago.prose.now",
+		};
+		return (key, None);
 	}
 	const UNITS: [(Unit, i64, &str, &str); 6] = [
-		(Unit::Year, 31_536_000, "y", "year"),
-		(Unit::Month, 2_592_000, "mo", "month"),
-		(Unit::Week, 604_800, "w", "week"),
-		(Unit::Day, 86_400, "d", "day"),
-		(Unit::Hour, 3_600, "h", "hour"),
-		(Unit::Minute, 60, "m", "minute"),
+		(Unit::Year, 31_536_000, "ago.compact.year", "ago.prose.year"),
+		(Unit::Month, 2_592_000, "ago.compact.month", "ago.prose.month"),
+		(Unit::Week, 604_800, "ago.compact.week", "ago.prose.week"),
+		(Unit::Day, 86_400, "ago.compact.day", "ago.prose.day"),
+		(Unit::Hour, 3_600, "ago.compact.hour", "ago.prose.hour"),
+		(Unit::Minute, 60, "ago.compact.minute", "ago.prose.minute"),
 	];
 	let (unit, per, compact, prose) = UNITS
 		.into_iter()
@@ -89,9 +112,9 @@ pub fn ago(now: i64, then: i64, format: Format) -> String {
 	let rem = secs % per;
 	let n = whole + i64::from(format.rounding == Rounding::Nearest && rem >= per - rem);
 	match format.form {
-		Form::Compact => format!("{n}{compact}"),
-		Form::Prose if unit == Unit::Day && n == 1 => "yesterday".to_owned(),
-		Form::Prose => format!("{n} {prose}{} ago", if n == 1 { "" } else { "s" }),
+		Form::Compact => (compact, Some(n)),
+		Form::Prose if unit == Unit::Day && n == 1 => ("ago.prose.yesterday", None),
+		Form::Prose => (prose, Some(n)),
 	}
 }
 

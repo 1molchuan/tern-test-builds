@@ -18,6 +18,7 @@
 //! General.
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Event, Key, NodeId, ScrollBlock, Ui, ui};
 
@@ -61,7 +62,7 @@ impl Entry {
 			format!("{name}  {keys}")
 		};
 		let words = std::iter::once(command.label())
-			.chain(command.keywords().iter().copied())
+			.chain(command.keywords().iter().map(|&key| std::borrow::Cow::Borrowed(key)))
 			.collect::<Vec<_>>()
 			.join(" ");
 		Self {
@@ -90,12 +91,13 @@ pub fn entries(app: &Tern) -> Vec<Entry> {
 	let builtin = lead
 		.iter()
 		.copied()
-		.chain([("Agent", Command::NewAgentBlock)])
-		.chain(rest.iter().copied())
-		.chain([("Carly", Command::NewCarlyBlock)]);
+		.map(|(key, command)| (tr!(key), command))
+		.chain([(tr!("stage.chooser.agent"), Command::NewAgentBlock)])
+		.chain(rest.iter().map(|&(key, command)| (tr!(key), command)))
+		.chain([(tr!("stage.chooser.carly"), Command::NewCarlyBlock)]);
 	let mut out: Vec<Entry> = builtin
 		.filter(|(_, command)| command.available(app))
-		.map(|(name, command)| Entry::command(name, command))
+		.map(|(name, command)| Entry::command(&name, command))
 		.collect();
 	let s = &app.session;
 	if let Some(host) = s.host(s.current_host()) {
@@ -109,10 +111,12 @@ pub fn entries(app: &Tern) -> Vec<Entry> {
 			if !block.palette {
 				continue;
 			}
+			let title = block.localized_title();
+			let plugin = entry.localized_name();
 			out.push(Entry {
-				name:   block.title.clone(),
-				words:  entry.name.clone(),
-				title:  format!("{} · {}", block.title, entry.name),
+				name:   title.to_owned(),
+				words:  plugin.to_owned(),
+				title:  format!("{title} · {plugin}"),
 				icon:   stencil_surface::icons::named(&block.icon).unwrap_or(Icon::Puzzle),
 				choice: Choice::Plugin(format!("{}.{}", entry.id, block.id)),
 			});
@@ -201,24 +205,24 @@ fn tile_id(id: u64, i: usize) -> String {
 pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, entries: Vec<Entry>) -> ChooserView {
 	let list_id = format!("ch-{id}-list");
 	let r = ui!(ui, body =>
-		<div class="tn-chooser" role="group" aria-label="Choose a block"
+		<div class="tn-chooser" role="group" aria-label={tr!("stage.chooser.choose_a_block")}
 			on:keydown={move |app: &mut Tern, ev: &mut Event| key(app, id, ev)}>
 			<div class="ch-in">
-				<h2 class="ch-title">"Open a block here"</h2>
+				<h2 class="ch-title">{tr!("stage.chooser.open_a_block_here")}</h2>
 				<label class="ch-search">
 					<i:search/>
-					<input ref=field class="ch-q" type="search" placeholder="Filter block types"
-						aria-label="Filter block types" role="combobox" aria-expanded="true"
+					<input ref=field class="ch-q" type="search" placeholder={tr!("stage.chooser.filter_block_types")}
+						aria-label={tr!("stage.chooser.filter_block_types")} role="combobox" aria-expanded="true"
 						aria-autocomplete="list" spellcheck="false" autocapitalize="off"
 						autocomplete="off" on:input={move |app: &mut Tern, _| filter(app, id)}/>
 				</label>
-				<div ref=list class="ch-list" role="listbox" aria-label="Block types"/>
-				<p ref=empty class="ch-empty">"No block type matches"</p>
+				<div ref=list class="ch-list" role="listbox" aria-label={tr!("stage.chooser.block_types")}/>
+				<p ref=empty class="ch-empty">{tr!("stage.chooser.no_block_type_matches")}</p>
 				<p class="ch-note">
-					"Choose what new tabs and splits open in "
+					{tr!("stage.chooser.settings_hint")}
 					<button class="ch-link" type="button"
 						on:click={|app: &mut Tern, _| prefs::open(app, Some(prefs::Page::General))}>
-						"Settings › General"
+						{tr!("stage.chooser.settings_general")}
 					</button>
 				</p>
 			</div>

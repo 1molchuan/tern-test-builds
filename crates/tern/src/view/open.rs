@@ -12,6 +12,8 @@
 //! way and go to [`super::transfer`], which answers once the files are in
 //! place; the files of this machine's own panes are here already.
 
+use stencil_i18n::tr;
+
 use super::{Tern, file};
 use crate::{
 	daemon::open::{Incoming, Place, Replier, Reply, Request, Transfer, Watch},
@@ -90,7 +92,10 @@ fn answer(app: &mut Tern, host: HostId, Incoming { request, mut reply }: Incomin
 /// `reply` hears where the files went, or why not.
 fn start_transfer(app: &mut Tern, host: HostId, transfer: Transfer, mut reply: Replier) {
 	if hosts::on_this_machine(host) {
-		let error = format!("the pane's files are on {} already", hosts::THIS_MACHINE);
+		let error = tr!(
+			"stage.open.the_pane_s_files_are_on_already",
+			hosts_this_machine = hosts::this_machine().as_ref(),
+		);
 		reply.send(&Reply::Failed { error });
 		return;
 	}
@@ -102,7 +107,7 @@ fn start_transfer(app: &mut Tern, host: HostId, transfer: Transfer, mut reply: R
 	#[cfg(not(hosts))]
 	{
 		let _ = (app, transfer);
-		let error = String::from("Tern on a phone or tablet can't transfer files");
+		let error = tr!("stage.open.tern_on_a_phone_or_tablet_can").into_owned();
 		reply.send(&Reply::Failed { error });
 	}
 }
@@ -117,7 +122,7 @@ fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<Watch>, S
 	if let Some(why) = &request.crash {
 		let pane = request
 			.pane
-			.ok_or_else(|| String::from("crash-pane needs a pane"))?;
+			.ok_or_else(|| tr!("stage.open.crash_pane_needs_a_pane").into_owned())?;
 		super::stage::crash_pane(app, pane, why)?;
 		// It shows no file; `tern debug crash-pane` never waits.
 		return Ok(vec![Watch::new(pane, "")]);
@@ -141,10 +146,13 @@ fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<Watch>, S
 			how,
 		)
 		.map(|id| vec![Watch::new(id, &db.path)])
-		.ok_or_else(|| format!("{} cannot open in a SQLite block", db.path));
+		.ok_or_else(|| tr!(
+			"stage.open.cannot_open_in_a_sqlite_block",
+			db_path = stencil_i18n::Arg::display(&db.path),
+		));
 	}
 	if request.place == Place::Preview && request.files.len() > 1 {
-		return Err(String::from("a preview shows one file"));
+		return Err(tr!("stage.open.a_preview_shows_one_file").into_owned());
 	}
 	let near = request.pane.filter(|&p| app.session.pane(p).is_some());
 	let mut blocks: Vec<Watch> = Vec::with_capacity(request.files.len());
@@ -168,7 +176,10 @@ fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<Watch>, S
 			// A plugin's route took it: nothing more for Tern to open.
 			file::Opened::Routed => {},
 			file::Opened::Failed => {
-				return Err(format!("{} cannot open in a file block", target.path));
+				return Err(tr!(
+					"stage.open.cannot_open_in_a_file_block",
+					target_path = stencil_i18n::Arg::display(&target.path),
+				));
 			},
 		}
 	}

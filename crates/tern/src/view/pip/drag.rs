@@ -1,6 +1,7 @@
 //! Pointer and keys on a card: press, drag, dock bands, release, hover, and
 //! dodging the caret while typing.
 
+use stencil_i18n::tr;
 use super::*;
 
 /// A press on `PiP` `id` (`head`: on its head strip): a glance card lifts
@@ -360,14 +361,14 @@ pub(super) fn set_armed(app: &mut Tern, armed: Option<(u64, Dir, f32)>) {
 			Dir::Down => Rect { y: r.y + r.h * (1.0 - share), h: r.h * share, ..r },
 		};
 		let label = match dir {
-			Dir::Left => "Dock left",
-			Dir::Right => "Dock right",
-			Dir::Up => "Dock top",
-			Dir::Down => "Dock bottom",
+			Dir::Left => tr!("blocks.pip.dock_left"),
+			Dir::Right => tr!("blocks.pip.dock_right"),
+			Dir::Up => tr!("blocks.pip.dock_top"),
+			Dir::Down => tr!("blocks.pip.dock_bottom"),
 		};
 		Some((z, label))
 	});
-	crate::view::panedrag::show_zone(app, zone);
+	crate::view::panedrag::show_zone(app, zone.as_ref().map(|(rect, label)| (*rect, label.as_ref())));
 }
 
 /// The press on `PiP` `id` ends: a click, or a throw that lands somewhere.

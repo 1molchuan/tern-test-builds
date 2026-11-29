@@ -22,6 +22,7 @@
 //! `thinking.set` action (the level as `value`). Styles:
 //! `omp-phone-pickers.css`.
 
+use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node, surface::part};
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui,
@@ -154,7 +155,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	let p = Props(node.props());
 	if p.str("aria").is_none() {
-		cx.ui.set_attr(m.el, "aria-label", "Thinking effort");
+		cx.ui
+			.set_attr(m.el, "aria-label", tr!("effort.thinking_effort"));
 	}
 	paint(cx.ui, m.el, m.state::<Glyph>(), p.str("level").unwrap_or_default(), false);
 	if cx.env.phone {
@@ -198,7 +200,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let menu = ui.create(Tag::Div);
 	ui.add_class(menu, "sf-eff-menu");
 	ui.set_attr(menu, "role", "menu");
-	ui.set_attr(menu, "aria-label", "Thinking level");
+	ui.set_attr(menu, "aria-label", tr!("effort.thinking_level"));
 	ui.append(root, menu);
 	let opts = LEVELS
 		.iter()

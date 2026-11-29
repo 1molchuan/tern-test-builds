@@ -42,6 +42,7 @@
 //! }
 //! ```
 
+use std::fmt;
 #[cfg(windows)]
 use std::path::Path;
 use std::path::PathBuf;
@@ -122,22 +123,31 @@ impl Daemon {
 
 /// Why [`start_agent`] did not start an agent, or a login agent's
 /// registration failed.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentError {
 	/// The system has no agents, or this process runs from no bundle that
 	/// carries this one (a development build, an older bundle), or (Linux)
 	/// there is no config directory.
-	#[error("no launch agent in this app's bundle")]
 	Unavailable,
 	/// The user turned the app's background items off (System Settings ›
 	/// General › Login Items & Extensions).
-	#[error("the app's background items are turned off in Login Items")]
 	Disabled,
 	/// The system refused to register, start or unregister it; what failed
 	/// and why.
-	#[error("{0}")]
 	Failed(String),
 }
+
+impl fmt::Display for AgentError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::Unavailable => f.write_str(&stencil_i18n::tr!("agent.unavailable")),
+			Self::Disabled => f.write_str(&stencil_i18n::tr!("agent.disabled")),
+			Self::Failed(message) => f.write_str(message),
+		}
+	}
+}
+
+impl std::error::Error for AgentError {}
 
 /// Has the system start the app's `agent`, registering it the first time.
 ///

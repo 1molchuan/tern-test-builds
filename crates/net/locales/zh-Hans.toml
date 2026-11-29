@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "无法提供 bench 协议服务"
+serving = "正在 udp {bound} 上提供 {protocol} 服务；按 Ctrl-C 停止"
+udp_way = "{flag} 必须使用 {scheme} 连接方式"
+
+[cli]
+bind = "无法绑定节点"
+cause = "  原因：{error}"
+cold_connects = "通过 {way} 向 {node} 发起 {samples} 次冷连接"
+connect = "无法连接到服务器"
+echoes = "在同一连接上回显 {samples} 次"
+field_help = "WAY 可以是 {udp} 或 {relay}（已弃用的 {iroh} 按 {relay} 处理）。客户端连接\n{relay} 时，如果未指定 {relay_flag}，则使用 Stencil 的中继；{ca_flag} 固定使用 DER 或 PEM 证书，\n而非操作系统的信任库；{http} 中继 URL（用于测试）使用明文连接。\n{name_flag} 为进程设置标记，供运行手册按标记终止进程，也用来命名该行对应的输出行。"
+flag_error = "{flag}：{error}"
+invalid_value = "{flag} {value}：{error}"
+minimum_one = "{flag} 必须至少为 1"
+key = "无法创建或加载节点密钥"
+needs_value = "{flag} 需要一个值"
+no_command = "未指定命令"
+one_of = "{flag} 可取以下值之一：{choices}"
+receive_bytes = "通过单个流从服务器收到 {bytes} 字节"
+required = "{command} 需要 {flag}"
+runtime = "无法启动运行时：{error}"
+send_bytes = "通过单个流发送 {bytes} 字节"
+stream = "无法打开流"
+unexpected = "不应出现 {flag}"
+unknown_command = "未知命令 {command}"
+unknown_flag = "未知选项 {flag}"
+usage = "用法："
+
+[cli.field]
+alpns = "{flag} 的取值范围为 1 到 {maximum}"
+blob_interval = "{flag} 必须大于 0"
+cert_file = "无法读取或写入证书 {path}"
+cert_pem = "{path} 中没有证书"
+frame_limit = "每帧最多 {size} 字节"
+link_down = "未能在 {duration} 内建立链路"
+listen = "无法提供协议服务"
+metrics = "无法写入指标文件"
+no_peers = "没有对等节点"
+only_none = "{flag} {value}：仅支持 {none}"
+pause = "暂停必须在 {flag} 之前结束"
+peer_no_way = "没有可连接到 {node} 的方式"
+peers_file = "无法读取对等节点文件 {path}"
+proxy_bind = "无法绑定代理"
+relay = "无法启动 UDP 中继"
+send_bytes = "通过单个流发送 {bytes} 字节，最长用时 {limit}"
+silent = "在 {duration} 内未收到链路上的任何消息"
+stdout = "无法写入标准输出"
+task = "一次测量失败"
+tried = "  已尝试 {way}：{error}"
+
+[connect]
+busy = "对等节点的 {alpn} 服务正忙"
+closed = "此节点已关闭"
+no_protocol = "对等节点不支持 {alpn}"
+no_ways = "没有已知的方式可连接到该节点"
+not_serving = "对等节点当前未提供 {alpn} 服务"
+refused = "对等节点已拒绝：{reason}"
+unreachable = "尝试了 {count} 种连接方式，均无法到达"
+
+[frame]
+too_large = "帧过大"
+
+[join]
+denied = "目标已拒绝：{reason}"
+exporter = "此连接没有 TLS 导出器"
+malformed = "目标发送的消息格式有误"
+sign = "无法使用该密钥签名"
+stream = "加入流程使用的流发生故障"
+unexpected = "目标在非预期步骤作出了响应"
+
+[listen]
+already_claimed = "已有活动的监听器提供此协议服务"
+closed = "节点已关闭"
+not_declared = "绑定节点时未声明此协议"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "节点 ID：64 位十六进制数字或 32 字节"
+invalid_encoding = "不是有效的节点 ID（应为 64 位十六进制数字或 52 个 base32 字符）"
+invalid_key = "不是有效的节点 ID（缺少 Ed25519 公钥）"
+not_ed25519 = "不是 Ed25519 密钥"
+
+[parse_way]
+expected = "连接方式：{udp} 或 {relay}"
+invalid = "连接方式必须是 {udp} 或 {relay}"
+invalid_host = "主机无效（IPv6 地址须用方括号括起）"
+invalid_port = "端口无效"
+iroh_id = "{prefix} 后不是有效的节点 ID"
+no_host = "端口前缺少主机"
+no_port = "主机后缺少端口"
+zero_port = "不能连接到端口 0"
+
+[paths]
+error = "{path}：{error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} 不是有效的 {prefix} 指纹"
+no_file_name = "已知主机文件的路径中没有文件名"
+not_directory = "{path} 不是目录"
+not_regular = "{path} 不是常规文件"
+owned_by_other = "归其他用户所有"
+owned_by_uid = "归 uid 为 {uid} 的用户所有"
+writable_by_others = "其他用户可写入（权限模式 {mode}）"
+
+[policy]
+file = "{path}（{rules}）"
+inline = "访问策略（{rules}）"
+missing = "{path}（文件缺失：拒绝所有登录）"
+no_rules = "没有 {directive} 规则：拒绝所有登录"
+one_rule = "1 条 {directive} 规则"
+own_keys = "内置用户模式策略（允许使用您自己的 {file} 中的任意密钥）"
+rules = "{count} 条 {directive} 规则"
+
+[proxy]
+invalid = "{var} 未指定代理 URL"
+scheme = "{var}={proxy}：仅支持 {http} 和 {https} 代理"
+
+[relay]
+bad_url = "中继 URL {url} 未使用 {https}（测试中继可使用 {http}）"
+broken = "与中继的连接已中断"
+closed = "中继已关闭连接（{reason}）"
+ended = "中继已终止连接"
+https_proxy = "代理 {proxy} 使用 {https}；中继连接只能通过 {http} 代理"
+no_id = "通过中继连接时，必须指定目标节点的 ID"
+no_peer = "节点 {node} 未连接到中继"
+no_relay = "此节点没有中继"
+protocol = "中继违反了协议"
+proxy = "代理拒绝建立隧道：{status}"
+proxy_no_answer = "无响应"
+proxy_setting = "无法使用此代理设置"
+timeout = "中继未在 {duration} 内响应"
+tls = "与中继的 TLS 握手失败"
+unreachable = "无法连接到 {at}"
+untrusted = "中继证书不受信任（是否使用了进行 TLS 检查的代理，但未安装其根证书？）"
+upgrade = "中继拒绝升级到 WebSocket"
+
+[relay_frame]
+bad_body = "类型为 {kind} 的中继帧正文格式错误"
+truncated = "中继帧超出了所在消息的末尾"
+
+[relay_hint]
+proxy = "如果服务位于 HTTP 代理后，请为其设置 {https_proxy}（以及 {no_proxy}）"
+trust = "如果使用了 Zscaler 等进行 TLS 检查的代理，请将其根证书安装到系统信任存储区（macOS 上为“系统”钥匙串）"
+
+[ssh]
+encrypted = "密钥已加密；请将其添加到 {agent}"
+no_agent = "无可用的 {agent}（{socket} 未设置，或 {config}）"
+security_key = "安全密钥通过 {agent} 签名；请将其添加到 {agent}"
+short_rsa = "{bits} 位 RSA 密钥（至少需要 {minimum} 位）"
+signature = "ssh-agent 返回了无法使用的 {algorithm} 签名"
+unreadable = "无法读取公钥：{error}"
+unsupported = "不支持 {algorithm} 密钥"
+
+[ssh_agent]
+malformed = "ssh-agent 消息格式错误"
+refused = "SSH 代理拒绝签名"
+too_large = "消息过大"
+
+[tailscale]
+json = "JSON 格式错误（{error}）：{head}"
+local_api = "LocalAPI {at}：{error}"
+malformed = "响应格式错误：{head}"
+no_json = "响应中没有 JSON：{head}"
+no_principal = "对端没有登录名或标签"
+not_installed = "未安装 tailscale（无 LocalAPI，也无 CLI）"
+timeout = "tailscale 超时"
+too_large = "响应过大"
+
+[tls]
+no_exporter = "此连接没有密钥材料"
+
+[way]
+connect = "无法发起连接"
+connection = "连接失败"
+no_address = "无地址"
+relay = "中继无法连接到该节点"
+resolve = "无法解析 {host}"
+timeout = "在 {duration} 内未收到响应"
+tls = "无法创建 TLS 配置"
+wrong_key = "对端密钥为 {seen}，并非节点 {expected} 的密钥"

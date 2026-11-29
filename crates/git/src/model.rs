@@ -5,6 +5,7 @@
 //! 40-hex strings ([`Oid`]); times are Unix seconds.
 
 use serde::{Deserialize, Serialize};
+use stencil_i18n::tr;
 
 /// A full hex object id.
 pub type Oid = String;
@@ -255,7 +256,7 @@ pub enum OperationKind {
 }
 
 impl OperationKind {
-	/// Lowercase display name (`cherry-pick`).
+	/// Git subcommand and machine-readable name (`cherry-pick`).
 	pub const fn as_str(self) -> &'static str {
 		match self {
 			Self::Merge => "merge",
@@ -263,6 +264,16 @@ impl OperationKind {
 			Self::CherryPick => "cherry-pick",
 			Self::Revert => "revert",
 		}
+	}
+
+	/// The localized label for display.
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
+		tr!(match self {
+			Self::Merge => "operation.merge",
+			Self::Rebase => "operation.rebase",
+			Self::CherryPick => "operation.cherry-pick",
+			Self::Revert => "operation.revert",
+		})
 	}
 }
 
@@ -372,7 +383,7 @@ impl Change {
 		}
 	}
 
-	/// Lowercase name for CSS classes and tooltips (`added`, …).
+	/// Stable lowercase name for CSS classes and structured output (`added`, …).
 	pub const fn as_str(self) -> &'static str {
 		match self {
 			Self::Added => "added",
@@ -384,6 +395,20 @@ impl Change {
 			Self::Conflicted => "conflicted",
 			Self::Untracked => "untracked",
 		}
+	}
+
+	/// The localized label for display.
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
+		tr!(match self {
+			Self::Added => "change.added",
+			Self::Modified => "change.modified",
+			Self::Deleted => "change.deleted",
+			Self::Renamed => "change.renamed",
+			Self::Copied => "change.copied",
+			Self::TypeChanged => "change.type-changed",
+			Self::Conflicted => "change.conflicted",
+			Self::Untracked => "change.untracked",
+		})
 	}
 }
 
@@ -692,12 +717,12 @@ impl Whitespace {
 	}
 
 	/// A short label for toolbars (`Exact`, `Ignore whitespace`, …).
-	pub const fn label(self) -> &'static str {
-		match self {
-			Self::Exact => "Exact",
-			Self::IgnoreSpace => "Ignore whitespace",
-			Self::IgnoreFormatting => "Ignore formatting",
-		}
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
+		tr!(match self {
+			Self::Exact => "whitespace.exact",
+			Self::IgnoreSpace => "whitespace.ignore-space",
+			Self::IgnoreFormatting => "whitespace.ignore-formatting",
+		})
 	}
 }
 
@@ -875,13 +900,13 @@ impl PullMode {
 		[Self::FetchAll, Self::FastForward, Self::FastForwardOnly, Self::Rebase];
 
 	/// The menu label.
-	pub const fn label(self) -> &'static str {
-		match self {
-			Self::FetchAll => "Fetch all",
-			Self::FastForward => "Fast-forward if possible",
-			Self::FastForwardOnly => "Fast-forward only",
-			Self::Rebase => "Rebase",
-		}
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
+		tr!(match self {
+			Self::FetchAll => "pull-mode.fetch-all",
+			Self::FastForward => "pull-mode.fast-forward",
+			Self::FastForwardOnly => "pull-mode.fast-forward-only",
+			Self::Rebase => "pull-mode.rebase",
+		})
 	}
 }
 
@@ -1012,27 +1037,45 @@ pub struct Upstream {
 impl Record {
 	/// Toast text for undoing (`Undid commit`).
 	pub fn undo_label(&self) -> String {
-		format!("Undid {}", self.noun())
+		self.action_label(false)
 	}
 
 	/// Toast text for redoing (`Redid commit`).
 	pub fn redo_label(&self) -> String {
-		format!("Redid {}", self.noun())
+		self.action_label(true)
 	}
 
-	/// What the record changed, as a noun phrase.
-	fn noun(&self) -> String {
+	fn action_label(&self, redo: bool) -> String {
 		match self {
-			Self::Head { label, .. } => label.clone(),
+			Self::Head { label, .. } => {
+				let name = match label.as_str() {
+					"amend" => tr!("record.amend"),
+					"commit" => tr!("record.commit"),
+					"reword" => tr!("record.reword"),
+					"fast-forward" => tr!("record.fast-forward"),
+					"merge" => tr!("operation.merge"),
+					"rebase" => tr!("operation.rebase"),
+					"cherry-pick" => tr!("operation.cherry-pick"),
+					"revert" => tr!("operation.revert"),
+					"reset" => tr!("record.reset"),
+					"pull" => tr!("record.pull"),
+					other => std::borrow::Cow::Borrowed(other),
+				};
+				tr!("record.head", redo = redo, name = name)
+			},
 			Self::Checkout { target, .. } => {
-				format!("checkout of {}", short(target))
+				tr!("record.checkout", redo = redo, target = short(target))
 			},
-			Self::BranchCreate { branch, .. } => format!("create branch {branch}"),
+			Self::BranchCreate { branch, .. } => {
+				tr!("record.create-branch", redo = redo, branch = branch)
+			},
 			Self::BranchDelete { branches, .. } => match branches.as_slice() {
-				[(branch, _)] => format!("delete branch {branch}"),
-				all => format!("delete {} branches", all.len()),
+				[(branch, _)] => tr!("record.delete-branch", redo = redo, branch = branch),
+				all => tr!("record.delete-branches", redo = redo, count = all.len()),
 			},
-			Self::BranchRename { from, to } => format!("rename {from} → {to}"),
+			Self::BranchRename { from, to } => {
+				tr!("record.rename", redo = redo, from = from, to = to)
+			},
 		}
 	}
 }

@@ -1,0 +1,5 @@
+[cli]
+missing_or_unreadable_frame = "brakująca lub nieczytelna klatka"
+sizes_differ = "rozmiary się różnią"
+unknown_flag = "nieznana flaga {flag}"
+usage = "użycie: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

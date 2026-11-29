@@ -105,7 +105,7 @@ pub fn sync(app: &mut Tern) {
 					} else {
 						doc.local.as_ref().map(|c| c.0.as_path())
 					};
-					view.show_external(ui, local, "Files on the host don't open in the browser");
+					view.show_external(ui, local, &stencil_i18n::tr!("files_carly.file_bind.files_on_the_host_don_t_open_in_the_browser"));
 				},
 				Mode::Hex if doc.bytes.is_none() && doc.pages.is_none() && doc.fetch.is_none() => {
 					want_hex.push(doc.id);

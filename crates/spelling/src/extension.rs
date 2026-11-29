@@ -26,11 +26,11 @@ use crate::{dictionary::Dictionary, worker::Worker};
 
 /// The extension's command word.
 #[cfg(native)]
-const COMMANDS: CommandSet = CommandSet::new("spelling", &[Form::text(
+const COMMANDS: CommandSet = CommandSet::new("spelling", &[Form::localized(
 	"spelling",
 	"[WORD[=GUESS,…]…] | off",
-	"spell-check the target document's text fields against a dictionary in which exactly the WORDs \
-	 are misspelled (GUESSes: their suggestions; off: no spell checking)",
+	"command.spelling",
+	crate::i18n::t,
 )]);
 
 /// Spell checking of every document a driver shows, as an extension the app
@@ -118,9 +118,9 @@ impl<A: 'static> Extension<A> for Spelling {
 /// The line is empty or not a `spelling` line.
 #[cfg(native)]
 fn parse(words: &[Token]) -> Result<Option<Vec<String>>, String> {
-	let a = Args::new(words).ok_or_else(|| String::from("an empty line"))?;
+	let a = Args::new(words).ok_or_else(|| stencil_i18n::tr!("command.empty_line").into_owned())?;
 	if a.head != "spelling" {
-		return Err(format!("{}: not a command of stencil-spelling", a.head));
+		return Err(stencil_i18n::tr!("command.unknown", command = a.head));
 	}
 	Ok(match a.args {
 		[token] if token.text == "off" => None,

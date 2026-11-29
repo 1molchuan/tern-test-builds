@@ -4,6 +4,7 @@
 //!
 //! `state.git_blocks.blocks[]` describes the blocks ([`state`]).
 
+use stencil_i18n::tr;
 use std::{fmt, path::PathBuf, rc::Rc, str::FromStr};
 
 use serde_json::{Value, json};
@@ -399,7 +400,7 @@ impl Git {
 				let mode = git::repo(app, id)
 					.and_then(|r| r.open.as_ref())
 					.map(|o| o.mode)
-					.ok_or_else(|| CommandError::Failed(String::from("git find: no file is open")))?;
+					.ok_or_else(|| CommandError::Failed(tr!("stage.gitworld.git_find_no_file_is_open").into_owned()))?;
 				if mode == OpenMode::File {
 					editor::search(app, id, query);
 					// The match count runs on a worker.
@@ -414,7 +415,7 @@ impl Git {
 					.and_then(|r| r.open.as_ref())
 					.and_then(|o| o.doc.as_deref())
 					.map(|doc| changed_rows(doc, *n))
-					.ok_or_else(|| CommandError::Failed(String::from("git pick: no diff is open")))?;
+					.ok_or_else(|| CommandError::Failed(tr!("stage.gitworld.git_pick_no_diff_is_open").into_owned()))?;
 				git::with_repo(app, id, |repo, _| {
 					for row in rows {
 						repo.pick_row(row, false, true);
@@ -429,7 +430,7 @@ impl Git {
 			},
 			Self::ContextMore | Self::ContextAll => {
 				if git::repo(app, id).and_then(|r| r.open.as_ref()).is_none() {
-					return Err(CommandError::Failed(String::from("git context: no diff is open")));
+					return Err(CommandError::Failed(tr!("stage.gitworld.git_context_no_diff_is_open").into_owned()));
 				}
 				if matches!(self, Self::ContextAll) {
 					diff::toggle_all_context(app, id);
@@ -481,9 +482,9 @@ impl Git {
 			Self::Peek => {
 				app.render();
 				let commit = shown_commit(app, id)
-					.ok_or_else(|| CommandError::Failed(String::from("git peek: no commits")))?;
+					.ok_or_else(|| CommandError::Failed(tr!("stage.gitworld.git_peek_no_commits").into_owned()))?;
 				let row = graph::row_of(app, id, &commit).ok_or_else(|| {
-					CommandError::Failed(String::from("git peek: the commit's row is not drawn"))
+					CommandError::Failed(tr!("stage.gitworld.git_peek_the_commit_s_row").into_owned())
 				})?;
 				let r = app.ui.rect(row);
 				if !peek::open(app, id, &commit, row, r.x + r.w * 0.3) {
@@ -517,7 +518,7 @@ fn block(app: &Tern) -> Option<u64> {
 fn need(app: &Tern) -> Result<(u64, Origin), CommandError> {
 	block(app)
 		.and_then(|id| Origin::block(app, id).map(|origin| (id, origin)))
-		.ok_or_else(|| CommandError::Failed(String::from("no git block (git open first)")))
+		.ok_or_else(|| CommandError::Failed(tr!("stage.gitworld.no_git_block_git_open_first").into_owned()))
 }
 
 /// What `git review` asks of `repo` reviews (`None`: its working tree).
@@ -534,7 +535,7 @@ fn review_source(repo: &RepoSession, of: &ReviewOf) -> Result<Option<ReviewSourc
 		ReviewOf::Wip => None,
 		ReviewOf::Branch => {
 			let tip = repo.snap.head.branch().ok_or_else(|| {
-				CommandError::Failed(String::from("git review branch: HEAD is detached"))
+				CommandError::Failed(tr!("stage.gitworld.git_review_branch_head_is_detached").into_owned())
 			})?;
 			Some(ReviewSource::Branch { tip: tip.to_owned(), base: None })
 		},
@@ -548,7 +549,7 @@ fn review_source(repo: &RepoSession, of: &ReviewOf) -> Result<Option<ReviewSourc
 
 /// The error for a block whose repository is not open.
 fn not_open() -> CommandError {
-	CommandError::Failed(String::from("the git block's repository is not open"))
+	CommandError::Failed(tr!("stage.gitworld.the_git_block_s_repository_is").into_owned())
 }
 
 /// `git open`: a git block on the repository containing `dir` (one in the
@@ -750,7 +751,7 @@ fn ai(app: &mut Tern, id: u64, origin: &Origin, canned: Ai) -> Result<Settle<Ter
 	};
 	let head = git::repo(app, id)
 		.and_then(|r| r.snap.head.oid().map(str::to_owned))
-		.ok_or_else(|| CommandError::Failed(String::from("git ai: HEAD has no commit")))?;
+		.ok_or_else(|| CommandError::Failed(tr!("stage.gitworld.git_ai_head_has_no_commit").into_owned()))?;
 	git::with_repo(app, id, |repo, _| {
 		repo.close_file();
 		repo.select_commit(&head, false, false);

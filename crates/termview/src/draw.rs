@@ -370,8 +370,7 @@ impl Grid {
 		if up != self.pill.up {
 			self.state_class(ui, "scrolled", up > 0);
 			if up > 0 {
-				let lines = if up == 1 { "line" } else { "lines" };
-				ui.set_text(self.pill.back, &format!("{up} {lines} below"));
+				ui.set_text(self.pill.back, &stencil_i18n::tr!("grid.lines_below", count = up));
 			}
 			self.pill.up = up;
 		}
@@ -443,7 +442,7 @@ impl Grid {
 		if turns != self.pill.turns {
 			ui.toggle_class(self.root, "live", turns > 0);
 			if turns > 0 {
-				ui.set_text(self.pill.turn, &format!("turn {turns}"));
+				ui.set_text(self.pill.turn, &stencil_i18n::tr!("grid.turn", count = turns));
 			}
 			self.pill.turns = turns;
 		}

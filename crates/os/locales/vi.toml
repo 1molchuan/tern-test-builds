@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "số descriptor nhận được nhiều hơn {limit}"
+send_invalid = "descriptor phải đi kèm ít nhất 1 byte, tối đa {limit} descriptor"
+
+[permissions]
+group = "có thể ghi bởi nhóm {gid}, nhóm này có thành viên khác ngoài người dùng"
+others = "có thể ghi bởi người khác"
+owner = "thuộc sở hữu của uid {uid}, không phải người dùng cũng không phải root"
+
+[watch]
+nul = "đường dẫn chứa byte NUL"
+operation = "{operation} thất bại"
+root_encoding = "root không phải {encoding}"

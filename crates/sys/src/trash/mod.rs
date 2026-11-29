@@ -119,7 +119,10 @@ pub fn untrash(trashed: &Trashed) -> io::Result<()> {
 /// The error for a put-back onto an existing path.
 #[cfg(native)]
 fn occupied(path: &Path) -> io::Error {
-	io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", path.display()))
+	io::Error::new(
+		io::ErrorKind::AlreadyExists,
+		stencil_i18n::tr!("trash.occupied", path = path.display().to_string()),
+	)
 }
 
 /// `path` made absolute and checked to exist (without following a final

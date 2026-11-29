@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "ricevuti più di {limit} descrittori"
+send_invalid = "inviare al massimo {limit} descrittori, accompagnati da almeno 1 byte"
+
+[permissions]
+group = "il gruppo {gid} ha accesso in scrittura e include altri membri oltre all’utente"
+others = "altri utenti hanno accesso in scrittura"
+owner = "il proprietario ha UID {uid} e non è né l’utente né root"
+
+[watch]
+nul = "il percorso contiene un byte NUL"
+operation = "operazione non riuscita: {operation}"
+root_encoding = "la radice non è codificata in {encoding}"

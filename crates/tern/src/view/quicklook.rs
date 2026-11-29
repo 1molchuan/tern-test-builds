@@ -45,6 +45,7 @@
 
 use std::sync::Arc;
 
+use stencil_i18n::tr;
 use stencil_code::{DocMut, Document, FileMeta, Kind, Mode, OpenTarget, work};
 use stencil_editor::{
 	EditorMut, Failure, FileView, Load, Status, human_size as human, markdown::Parsed,
@@ -314,7 +315,11 @@ fn ready(bytes: Vec<u8>, path: String, kind: Kind, size: u64) -> Ready {
 		let meta = FileMeta::new(path, kind, size, decoded.meta, decoded.lossy);
 		Ready::Text { text: decoded.rope, meta, size, cut }
 	} else {
-		let note = cut.then(|| format!("The first {} of {}", human(HEX_BYTES), human(size)));
+		let note = cut.then(|| tr!(
+			"stage.quicklook.the_first_of",
+			human_hex_bytes = human(HEX_BYTES),
+			human_size = human(size),
+		));
 		Ready::Bytes(Arc::from(bytes), note)
 	}
 }
@@ -445,11 +450,11 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		},
 	};
 	let body = app.ui.body();
-	let label = format!("Quick Look: {name}");
+	let label = tr!("stage.quicklook.quick_look", name = AsRef::<str>::as_ref(&name));
 	let title = format!("{dir}{name}{at_text}");
 	let open_title = match target {
-		Target::File(..) => "Open  ⏎ · Beside  ⌥⏎",
-		Target::Url(_) => "Open in your browser  ⏎ · In a browser block  ⌥⏎",
+		Target::File(..) => tr!("stage.quicklook.open_file_shortcuts"),
+		Target::Url(_) => tr!("stage.quicklook.open_url_shortcuts"),
 	};
 	let ui = &mut app.ui;
 	let r = super::card::mount(ui, body, "dialog", &label, CARD_SKIN, |ui, root| {
@@ -459,7 +464,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 				<span class="tn-ql-path"><span class="tn-ql-dir">{dir}</span><span class="tn-ql-name">{name}</span><span class="tn-ql-at">{at_text}</span></span>
 				<button class="btn sm tn-ql-open" title={open_title}
 					on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
-					on:click={|app: &mut Tern, ev: &mut Event| go(app, ev.mods.alt)}>"Open"<span class="kbd">"⏎"</span></button>
+					on:click={|app: &mut Tern, ev: &mut Event| go(app, ev.mods.alt)}>{tr!("stage.quicklook.open")}<span class="kbd">"⏎"</span></button>
 			</div>
 		);
 		head.icon
@@ -576,7 +581,7 @@ fn fill_head(
 		<span class="tn-ql-path"><span class="tn-ql-dir">{dir}</span><span class="tn-ql-name">{name}</span></span>
 	);
 	let stat = ui!(ui, head => <span class="tn-ql-stat"/>).root;
-	ui!(ui, head => <span class="tn-ql-chip">"Peek"</span>);
+	ui!(ui, head => <span class="tn-ql-chip">{tr!("stage.quicklook.peek")}</span>);
 	(icon, stat)
 }
 
@@ -645,7 +650,7 @@ fn show_row(
 		.rsplit_once('/')
 		.map_or_else(|| (String::new(), path.clone()), |(d, n)| (format!("{d}/"), n.to_owned()));
 	let kind = Kind::guess(&file.path);
-	let label = format!("Peek: {name}");
+	let label = tr!("stage.quicklook.peek_2", name = AsRef::<str>::as_ref(&name));
 	let rendered = app.session.settings.files.markdown_rendered;
 	let mode = kind.default_mode(rendered);
 	let ui = &mut app.ui;
@@ -927,7 +932,7 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 		// The platform's reader plays it from disk; another host's file
 		// would have to be copied here first: its card says so.
 		Kind::External => {
-			let reason = "Files on another host play when opened";
+			let reason = &tr!("stage.quicklook.remote_media");
 			let path = file.path.clone();
 			let Tern { ui, quicklook, .. } = app;
 			if let Some(view) = quicklook.pop.as_mut().and_then(|p| p.view.as_mut()) {
@@ -960,7 +965,7 @@ pub fn fetched(app: &mut Tern, n: u64, bytes: Vec<u8>, size: u64) {
 	set_kind(app, kind);
 	let cut = (bytes.len() as u64) < size;
 	if cut && matches!(kind, Kind::Image | Kind::Model | Kind::Unsupported | Kind::Document) {
-		let reason = format!("{} is too large to peek at", human(size));
+		let reason = tr!("stage.quicklook.is_too_large_to_peek_at", human_size = human(size));
 		status(app, Load::Ready, Some(reason));
 		return;
 	}
@@ -1080,7 +1085,7 @@ fn present_text(
 	parsed: Option<Parsed>,
 ) {
 	let kind = meta.kind;
-	meta.read_only = Some(String::from("A peek is read-only: open it to edit  ⏎"));
+	meta.read_only = Some(tr!("stage.quicklook.a_peek_is_read_only_open_it").into_owned());
 	let waker = stencil_editor::EditorHost::waker(app);
 	let settings = &app.session.settings;
 	let scale = app.ui.scale;
@@ -1126,7 +1131,11 @@ fn present_text(
 	let now = app.ui.now;
 	app.ui.wake_at(now);
 	let note = cut
-		.then(|| format!("The first {} of {}: open it for the rest", human(TEXT_BYTES), human(size)));
+		.then(|| tr!(
+			"stage.quicklook.the_first_of_open_it_for_the",
+			human_text_bytes = human(TEXT_BYTES),
+			human_size = human(size),
+		));
 	status(app, Load::Ready, note);
 }
 
@@ -1142,7 +1151,7 @@ fn status(app: &mut Tern, load: Load, note: Option<String>) {
 		let status = Status {
 			path: file.path.to_string_lossy().into_owned(),
 			load,
-			read_only: Some(String::from("Peek")),
+			read_only: Some(tr!("stage.quicklook.peek").into_owned()),
 			..Status::default()
 		};
 		view.status(ui, &status, now);
@@ -1417,7 +1426,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"owner": pop.owner,
 		"target": target,
 		"line": line,
-		"kind": pop.kind.label(),
+		"kind": pop.kind.label().as_ref(),
 		"lines": text,
 		"mode": pop.view.as_ref().map(|v| v.mode().name()),
 	})

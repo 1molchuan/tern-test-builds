@@ -486,11 +486,10 @@ fn link_title(url: &str, plain: bool) -> String {
 	if plain {
 		return url.to_owned();
 	}
-	let key = match Keymap::HOST {
-		Keymap::Apple => "⌘",
-		Keymap::Pc => "Ctrl",
-	};
-	format!("{url}  {key}-click to open")
+	match Keymap::HOST {
+		Keymap::Apple => stencil_i18n::tr!("link.open_command", url = url),
+		Keymap::Pc => stencil_i18n::tr!("link.open_control", url = url),
+	}
 }
 
 /// Shows the arrow while the program tracks the mouse (`.tv.grabbed`), as

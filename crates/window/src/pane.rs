@@ -33,6 +33,8 @@ pub trait Pane {
 	fn update(&mut self, now_ms: f64) -> bool;
 	/// [`Doc::refresh`].
 	fn refresh(&mut self);
+	/// [`Doc::locale_changed`], after applying the active locale to the document.
+	fn locale_changed(&mut self);
 	/// Delivers the events stencil-ui queued ([`Ui::dispatch_pending`]);
 	/// returns whether a handler ran.
 	fn dispatch_pending(&mut self) -> bool;
@@ -108,6 +110,11 @@ impl<D: Doc> Pane for D {
 
 	fn refresh(&mut self) {
 		Doc::refresh(self);
+	}
+
+	fn locale_changed(&mut self) {
+		self.ui().sync_locale();
+		Doc::locale_changed(self);
 	}
 
 	fn dispatch_pending(&mut self) -> bool {

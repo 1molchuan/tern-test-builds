@@ -1,0 +1,5 @@
+[error]
+not_enough_memory_to_process_the_patch = "پیچ پر کارروائی کے لیے کافی میموری نہیں"
+patch_i_o_failed = "پیچ کی I/O کارروائی ناکام: {detail}"
+the_patch_is_compressed_with_an_unsupported_method = "پیچ کو ایسے طریقے سے کمپریس کیا گیا ہے جو معاونت یافتہ نہیں"
+the_patch_is_damaged_or_does_not_fit = "پیچ خراب ہے یا پرانے ڈیٹا سے مطابقت نہیں رکھتا"

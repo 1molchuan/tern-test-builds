@@ -525,6 +525,9 @@ struct Hubs {
 	/// The host halves of this machine's plugins (`None`: none load here).
 	#[cfg(hosts)]
 	plugins:    Option<stencil_plugins::host::Runtime>,
+	/// The last locale accepted from a window, also used if plugins load later.
+	#[cfg(hosts)]
+	plugin_locale: Option<stencil_i18n::Locale>,
 	/// The writer thread's queue for [`Request::Put`] chunks (`None` until
 	/// the first).
 	puts:       Option<Sender<PutJob>>,
@@ -1022,6 +1025,8 @@ impl Daemon {
 				relay: Relay::default(),
 				#[cfg(hosts)]
 				plugins: None,
+				#[cfg(hosts)]
+				plugin_locale: None,
 				puts: None,
 			},
 			prompts: crate::session::prompt::Prompts::in_dir(prompt::control_dir(socket)),
@@ -2375,6 +2380,7 @@ impl Daemon {
 				}
 			},
 			Request::PluginReload { id, plugin } => self.reload_plugins(from, id, &plugin),
+			Request::PluginLocale(locale) => self.set_plugin_locale(from, locale),
 			Request::BlockEvent { pane, block, event } => {
 				self.block_event(from, pane, block, event);
 			},
@@ -3506,6 +3512,7 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Stop => "stop",
 		Request::Upgrade { .. } => "upgrade",
 		Request::PluginReload { .. } => "plugin_reload",
+		Request::PluginLocale(_) => "plugin_locale",
 		Request::BlockEvent { .. } => "block_event",
 		Request::Open { .. } => "open",
 		Request::OpenAnswer { .. } => "open_answer",

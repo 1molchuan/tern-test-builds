@@ -141,15 +141,15 @@ fn parse_image(text: &str) -> Option<stencil_markdown::edit::Image> {
 }
 
 /// The popover's title and its field's name.
-fn label_of(kind: Kind, node: &Node) -> &'static str {
+fn labels_of(kind: Kind, node: &Node) -> (&'static str, &'static str) {
 	match kind {
-		Kind::Math(_) => "Math",
-		Kind::Image => "Image",
-		Kind::Html => "HTML",
+		Kind::Math(_) => ("markdown_block.math", "markdown_source.math_source"),
+		Kind::Image => ("markdown_block.image", "markdown_source.image_source"),
+		Kind::Html => ("markdown_block.html", "markdown_source.html_source"),
 		Kind::Figure => match node.attrs().language() {
-			Some(l) if l.eq_ignore_ascii_case("mermaid") => "Diagram",
-			Some(l) if l.eq_ignore_ascii_case("svg") => "SVG",
-			_ => "Model",
+			Some(l) if l.eq_ignore_ascii_case("mermaid") => ("markdown_block.diagram", "markdown_source.diagram_source"),
+			Some(l) if l.eq_ignore_ascii_case("svg") => ("markdown_block.svg", "markdown_source.svg_source"),
+			_ => ("markdown_block.model", "markdown_source.model_source"),
 		},
 	}
 }
@@ -170,12 +170,14 @@ pub(in crate::markdown) fn open_at<A: EditorHost>(
 	let _span = tracing::debug_span!("md_source_open", pos).entered();
 	remove(ed, ui);
 	let node = ed.editor.state().doc.node_at(pos).expect("found above");
-	let label = label_of(kind, &node);
+	let (label_key, source_key) = labels_of(kind, &node);
+	let label = stencil_i18n::tr!(label_key);
+	let source = stencil_i18n::tr!(source_key);
 	let id = ed.id;
 	let r = ui!(ui, ed.col =>
-		<div class="pop mde-src" role="dialog" aria-label={format!("{label} source")}>
-			<div class="mde-src-head">{label}<span class="mde-src-keys">"⌘⏎ done · Esc revert"</span></div>
-			<textarea ref=input class="mde-src-in" spellcheck="false" aria-label={format!("{label} source")}/>
+		<div class="pop mde-src" role="dialog" aria-label={source.clone()}>
+			<div class="mde-src-head">{label}<span class="mde-src-keys">{stencil_i18n::tr!("markdown_source.shortcuts")}</span></div>
+			<textarea ref=input class="mde-src-in" spellcheck="false" aria-label={source}/>
 			<div ref=error class="mde-src-err" role="status"/>
 		</div>
 	);
@@ -361,7 +363,7 @@ fn check<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, text: &str) {
 			.err()
 			.map(|e| e.to_string()),
 		Kind::Image if parse_image(text).is_none() => {
-			Some("An image is written ![alt](path or URL) or <img src=\"…\">".to_owned())
+			Some(stencil_i18n::tr!("markdown_source.invalid_image").into_owned())
 		},
 		_ => None,
 	};

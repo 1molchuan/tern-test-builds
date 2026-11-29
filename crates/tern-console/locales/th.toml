@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} เป็นตัวเรียกใช้ {app} สำหรับคอนโซล Windows ({executable}) ให้รัน {command} โดยตรงที่นี่"

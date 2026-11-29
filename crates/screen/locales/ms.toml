@@ -1,0 +1,103 @@
+[capture]
+disconnected = "Sambungan ke paparan yang dikongsi terputus"
+thread_start = "Tidak dapat memulakan bebenang: {error}"
+
+[linux]
+no_desktop = "Tiada sesi grafik untuk dikongsi: tiada pengguna yang log masuk ke desktop pada hos ini"
+
+[mac]
+accessibility_permission = "Mac ini tidak membenarkan Tern mengawalnya. Buka Tetapan Sistem › Privasi & Keselamatan › Kebolehcapaian dan benarkan Tern."
+clipboard_refused = "Papan klip hos menolak teks"
+did_not_start = "Tangkapan skrin tidak bermula"
+disconnected = "Paparan tidak lagi bersambung"
+display_name = "Paparan {number}"
+display_stopped = "Paparan terhenti (sambungan terputus, dalam mod tidur atau dikunci)"
+follow_pointer = "Tidak dapat mengekori penuding: {error}"
+no_display = "Mac ini tiada paparan untuk dikongsi"
+recording_permission = "Mac ini tidak membenarkan Tern merakam skrinnya. Buka Tetapan Sistem › Privasi & Keselamatan › Rakaman Skrin & Audio Sistem, benarkan Tern, kemudian cuba lagi."
+sck_empty = "ScreenCaptureKit tidak menyenaraikan apa-apa"
+sck_no_answer = "ScreenCaptureKit tidak memberikan respons"
+sharing_stopped = "Perkongsian dihentikan pada hos"
+
+[pipewire]
+bad_format = "Strim skrin hos menghantar data dalam format yang tidak dapat dibaca oleh Stencil"
+connect_stream = "Tidak dapat menyambung ke strim skrin ({error})"
+context = "Tidak dapat mencipta konteks PipeWire"
+create_stream = "Tidak dapat mencipta strim PipeWire"
+ended = "Strim skrin hos telah tamat"
+missing = "Perkongsian skrin Wayland memerlukan PipeWire, tetapi PipeWire tiada pada hos ini ({error})"
+no_format = "Strim skrin hos tidak mempunyai format piksel yang dapat dibaca oleh Stencil"
+remote = "Tidak dapat menyambung ke tika jauh PipeWire untuk skrin"
+stream_failed = "Strim skrin hos gagal: {error}"
+stream_name = "Perkongsian skrin Stencil"
+thread = "Tidak dapat memulakan bebenang PipeWire"
+thread_loop = "Tidak dapat mencipta gelung bebenang PipeWire"
+unknown_error = "ralat tidak diketahui"
+
+[portal]
+closed = "Sambungan ke portal desktop ditutup"
+dbus_unreachable = "Tidak dapat menghubungi D-Bus sesi desktop: {error}"
+declined = "Perkongsian skrin ditolak pada hos"
+display_name = "Skrin yang dipilih pada hos"
+ended = "Perkongsian skrin tamat pada hos"
+keyboard_denied = "Hos tidak membenarkan kawalan papan kekuncinya"
+no_clipboard = "Portal desktop hos ini tidak berkongsi papan klipnya"
+no_screen = "Portal desktop tidak berkongsi sebarang skrin"
+no_screencast = "Portal desktop hos ini tidak dapat berkongsi skrinnya (tiada portal ScreenCast)"
+no_session = "Portal desktop tidak mencipta sebarang sesi"
+open_stream = "Tidak dapat membuka strim PipeWire untuk skrin: {error}"
+pointer_denied = "Hos tidak membenarkan kawalan penudingnya"
+request_ended = "Portal desktop menamatkan permintaan perkongsian skrin ({method})"
+request_failed = "{method} gagal: {error}"
+send_input = "Tidak dapat menghantar input ke portal desktop: {error}"
+set_clipboard = "Tidak dapat menetapkan kandungan papan klip hos: {error}"
+timeout = "Tiada sesiapa menjawab dialog perkongsian skrin pada hos"
+view_only = "Portal desktop hos ini tidak menyokong input jauh: sesi ini hanya untuk paparan"
+watch = "Tidak dapat memantau portal desktop: {error}"
+
+[protocol]
+malformed = "format mesej skrin tidak sah"
+newer = "mesej skrin menggunakan versi protokol yang lebih baharu"
+
+[session]
+display_gone = "Paparan yang dikongsi tidak lagi tersedia"
+no_display = "Hos tidak mempunyai paparan untuk dikongsi"
+unsupported = "Perkongsian skrin tidak tersedia pada hos ini"
+
+[synthetic]
+display_name = "Paparan Sintetik"
+
+[windows]
+bad_format = "Windows membekalkan imej paparan ini dalam format yang tidak dapat dibaca oleh ciri perkongsian skrin"
+capture_failed = "Tidak dapat menangkap imej paparan: {error}"
+clipboard_held = "Aplikasi lain sedang menggunakan papan klip"
+clipboard_write = "Tidak dapat menulis ke papan klip"
+clipboard_write_error = "Tidak dapat menulis ke papan klip: {error}"
+input_blocked = "Windows menyekat input: tetingkap yang berjalan sebagai pentadbir (atau gesaan UAC, atau skrin kunci) sedang menerima fokus, dan Tern tidak berjalan sebagai pentadbir"
+input_partial = "Windows menerima {sent} daripada {total} peristiwa input (ralat {code})"
+list_failed = "Tidak dapat menyenaraikan paparan: {error}"
+no_d3d_device = "Direct3D tidak mencipta sebarang peranti"
+no_display = "Tiada paparan untuk dikongsi: tiada paparan disambungkan ke desktop ini (perkhidmatan atau sesi jauh yang terputus)"
+start_failed = "Tidak dapat memulakan tangkapan skrin: {error}"
+stopped_while_starting = "Tangkapan skrin terhenti semasa dimulakan"
+too_many_apps = "Terlalu banyak aplikasi sedang menangkap paparan ini; tutup satu aplikasi dan kongsi semula"
+unsupported_mode = "Windows tidak dapat menangkap paparan ini dalam mod semasa atau dengan pemacu grafik ini: {error}"
+
+[x11]
+clipboard_held = "Program lain sedang menguasai papan klip"
+clipboard_unavailable = "Pelayan X tidak menyerahkan papan klip"
+connection_failed = "Tidak dapat menghubungi pelayan X {target}: {error}"
+connection_lost = "Sambungan ke pelayan X terputus: {error}"
+display_gone = "Paparan {id} tidak lagi disambungkan"
+display_name = "skrin"
+eventfd_failed = "Tidak dapat mencipta eventfd: {error}"
+no_ids = "Pelayan X kehabisan ID untuk sambungan ini"
+no_screen = "skrin tersebut tidak wujud"
+no_server = "Tiada pelayan X yang dapat dihubungi"
+no_spare_key = "Pemetaan papan kekunci tidak mempunyai kekunci yang belum diperuntukkan untuk menaip aksara ini"
+no_xtest = "Pelayan X tidak menerima input yang disuntik (tiada sambungan XTEST)"
+pixel_depth = "kedalaman {depth}, {bpp} bit setiap piksel"
+pixels_unsupported = "Piksel skrin X tidak dapat dikongsi: {detail}"
+request_refused = "Pelayan X menolak permintaan: {error}"
+start_failed = "Tidak dapat mula menangkap skrin: {error}"
+stopped = "Tangkapan skrin terhenti"

@@ -28,6 +28,7 @@ mod row;
 mod sheets;
 mod table;
 
+use stencil_i18n::tr;
 use stencil_db::sqlite::{Class, ObjectId, Value, project::BrowseSettings, query::Query};
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
@@ -607,7 +608,7 @@ fn sync_capsule(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 				};
 				(format!("“{}”", last.label), format!("{place} · {n} unsaved"))
 			},
-			None => (String::from("Unsaved changes"), block.name().to_owned()),
+			None => (tr!("sqlite.phone.unsaved_changes").into_owned(), block.name().to_owned()),
 		};
 		(text, sub, e.revert, writing, e.error.clone())
 	});
@@ -640,9 +641,9 @@ fn sync_capsule(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 			.commit("Write", move |app| super::write(app, id))
 			.busy(writing);
 		cap = if revert {
-			cap.undo("Revert…", move |app| ask_revert(app, id))
+			cap.undo(tr!("sqlite.phone.revert"), move |app| ask_revert(app, id))
 		} else {
-			cap.undo("Undo", move |app| super::undo(app, id))
+			cap.undo(tr!("sqlite.phone.undo"), move |app| super::undo(app, id))
 		};
 		if let Some(message) = &error {
 			cap = cap.error(message.clone());
@@ -667,18 +668,14 @@ fn ask_revert(app: &mut Tern, id: u64) {
 		[one] => (*one).to_owned(),
 		many => format!("{} tables", many.len()),
 	};
-	let changes = if n == 1 {
-		String::from("1 unsaved change")
-	} else {
-		format!("{n} unsaved changes")
-	};
-	let question = format!("Revert {changes} in {scope}?");
+	let changes = tr!("sqlite.phone.n_unsaved_changes", count = n);
+	let question = tr!("sqlite.phone.revert_changes_in_scope", changes = stencil_i18n::Arg::display(&(changes)), scope = stencil_i18n::Arg::display(&(scope)));
 	let message = stencil_system::MessageBox {
 		kind:     stencil_system::MessageKind::Warning,
 		title:    Some(question.clone()),
 		message:  question,
-		detail:   Some(String::from("Nothing was written yet: the database stays as it was.")),
-		buttons:  vec![String::from("Revert"), String::from("Cancel")],
+		detail:   Some(tr!("sqlite.phone.nothing_was_written_yet_the_database_stays").into_owned()),
+		buttons:  vec![tr!("sqlite.phone.revert_2").into_owned(), tr!("sqlite.phone.cancel").into_owned()],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,
@@ -740,34 +737,34 @@ impl Script {
 					.sqlite(id)
 					.and_then(|v| v.schema.browsables().into_iter().find(|t| t.name == *name));
 				let Some(table) = table else {
-					return fail(format!("no table or view {name}"));
+					return fail(tr!("sqlite.phone.no_table_or_view_name", name = stencil_i18n::Arg::display(&(name))));
 				};
 				open_table(app, id, &table);
 			},
 			Self::Row(n) => open_row(app, id, n.saturating_sub(1)),
 			Self::Swipe(name) => {
 				if !db::reveal(app, id, name) {
-					return fail(format!("no table row {name}"));
+					return fail(tr!("sqlite.phone.no_table_row_name", name = stencil_i18n::Arg::display(&(name))));
 				}
 			},
 			Self::Menu(name) => {
 				if !db::menu_of(app, id, name) {
-					return fail(format!("no object {name}"));
+					return fail(tr!("sqlite.phone.no_object_name", name = stencil_i18n::Arg::display(&(name))));
 				}
 			},
 			Self::Column(name) => {
 				if !table::column_menu(app, id, name) {
-					return fail(format!("no column {name}"));
+					return fail(tr!("sqlite.phone.no_column_name", name = stencil_i18n::Arg::display(&(name))));
 				}
 			},
 			Self::Cell(name) => {
 				if !row::edit_field(app, id, name) {
-					return fail(format!("no field {name}"));
+					return fail(tr!("sqlite.phone.no_field_name", name = stencil_i18n::Arg::display(&(name))));
 				}
 			},
 			Self::Set { name, value } => {
 				if !row::set_field(app, id, name, value) {
-					return fail(format!("no field {name}"));
+					return fail(tr!("sqlite.phone.no_field_name", name = stencil_i18n::Arg::display(&(name))));
 				}
 			},
 			Self::Filter(name) => {
@@ -778,7 +775,7 @@ impl Script {
 					.and_then(|t| t.meta.columns.iter().position(|c| c.name == *name))
 					.map(|i| i + 1);
 				if col.is_none() {
-					return fail(format!("no column {name}"));
+					return fail(tr!("sqlite.phone.no_column_name", name = stencil_i18n::Arg::display(&(name))));
 				}
 				open_filter(app, id, col);
 			},

@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "impossible de servir le protocole de test de performance"
+serving = "écoute de {protocol} en UDP sur {bound} ; Ctrl-C pour arrêter"
+udp_way = "{flag} doit utiliser le mode {scheme}"
+
+[cli]
+bind = "impossible de lier le nœud à son adresse"
+cause = "  cause : {error}"
+cold_connects = "{samples} connexions à froid à {node} via {way}"
+connect = "impossible de se connecter au serveur"
+echoes = "{samples} échos sur une seule connexion"
+field_help = "WAY vaut {udp} ou {relay} (l’ancien {iroh} est interprété comme {relay}). Un client qui se connecte via\n{relay} sans {relay_flag} utilise le relais de Stencil ; {ca_flag} impose un certificat DER ou PEM à la\nplace du magasin de confiance du système ; une URL de relais {http} (relais de test) utilise une liaison non chiffrée.\n{name_flag} identifie le processus pour que le script d’exécution puisse l’arrêter et nomme les lignes de sortie de l’entrée."
+flag_error = "{flag} : {error}"
+invalid_value = "{flag} {value} : {error}"
+minimum_one = "{flag} doit valoir au moins 1"
+key = "impossible de créer ou de charger la clé du nœud"
+needs_value = "{flag} nécessite une valeur"
+no_command = "aucune commande"
+one_of = "{flag} doit être l’une des valeurs suivantes : {choices}"
+receive_bytes = "{bytes} octets renvoyés par le serveur sur un seul flux"
+required = "{command} nécessite {flag}"
+runtime = "impossible de démarrer un environnement d’exécution : {error}"
+send_bytes = "{bytes} octets sur un seul flux"
+stream = "impossible d’ouvrir un flux"
+unexpected = "option inattendue : {flag}"
+unknown_command = "commande inconnue {command}"
+unknown_flag = "option inconnue {flag}"
+usage = "utilisation :"
+
+[cli.field]
+alpns = "{flag} doit être compris entre 1 et {maximum}"
+blob_interval = "{flag} doit être supérieur à 0"
+cert_file = "impossible de lire ou d’écrire le certificat {path}"
+cert_pem = "aucun certificat dans {path}"
+frame_limit = "une trame ne peut pas dépasser {size} octets"
+link_down = "la liaison n’a pas été établie dans le délai de {duration}"
+listen = "impossible de mettre un protocole en écoute"
+metrics = "impossible d’écrire le fichier de métriques"
+no_peers = "aucun pair"
+only_none = "{flag} {value} : seule la valeur {none} est autorisée"
+pause = "la pause doit se terminer avant {flag}"
+peer_no_way = "aucune route vers {node}"
+peers_file = "impossible de lire le fichier des pairs {path}"
+proxy_bind = "impossible de mettre le proxy en écoute"
+relay = "impossible de démarrer le relais UDP"
+send_bytes = "{bytes} octets sur un seul flux, pendant au plus {limit}"
+silent = "rien reçu sur la liaison dans un délai de {duration}"
+stdout = "impossible d’écrire sur la sortie standard"
+task = "une mesure a échoué"
+tried = "  tentative via {way} : {error}"
+
+[connect]
+busy = "le pair est occupé sur {alpn}"
+closed = "ce nœud est arrêté"
+no_protocol = "le pair ne prend pas en charge {alpn}"
+no_ways = "aucune route connue vers ce nœud"
+not_serving = "le pair ne propose pas {alpn} pour le moment"
+refused = "refusé par le pair : {reason}"
+unreachable = "injoignable par les {count} routes essayées"
+
+[frame]
+too_large = "trame trop volumineuse"
+
+[join]
+denied = "la cible a opposé un refus : {reason}"
+exporter = "aucun exportateur TLS sur la connexion"
+malformed = "la cible a envoyé un message mal formé"
+sign = "impossible de signer avec la clé"
+stream = "le flux d’adhésion a échoué"
+unexpected = "la cible a répondu dans le désordre"
+
+[listen]
+already_claimed = "le protocole est déjà pris en charge par un service d’écoute actif"
+closed = "le nœud est arrêté"
+not_declared = "le protocole n’a pas été déclaré lors de la mise en écoute du nœud"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "identifiant de nœud : 64 chiffres hexadécimaux ou 32 octets"
+invalid_encoding = "identifiant de nœud invalide (64 chiffres hexadécimaux ou 52 caractères en base32)"
+invalid_key = "identifiant de nœud invalide (pas de clé publique Ed25519)"
+not_ed25519 = "ce n’est pas une clé Ed25519"
+
+[parse_way]
+expected = "route : {udp} ou {relay}"
+invalid = "une route doit être de la forme {udp} ou {relay}"
+invalid_host = "hôte invalide (placez toute adresse IPv6 entre crochets)"
+invalid_port = "port invalide"
+iroh_id = "identifiant de nœud invalide après {prefix}"
+no_host = "aucun hôte avant le port"
+no_port = "aucun port après l’hôte"
+zero_port = "impossible de se connecter au port 0"
+
+[paths]
+error = "{path} : {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} n’est pas une empreinte {prefix}"
+no_file_name = "le chemin du fichier des hôtes connus ne contient pas de nom de fichier"
+not_directory = "{path} n’est pas un répertoire"
+not_regular = "{path} n’est pas un fichier ordinaire"
+owned_by_other = "appartient à un autre utilisateur"
+owned_by_uid = "appartient à l’utilisateur d’UID {uid}"
+writable_by_others = "modifiable par d’autres utilisateurs (mode {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "la stratégie d’accès ({rules})"
+missing = "{path} (fichier manquant : toute authentification est refusée)"
+no_rules = "aucune règle {directive} : toute authentification est refusée"
+one_rule = "1 règle {directive}"
+own_keys = "la stratégie intégrée du mode utilisateur (toute clé de votre fichier {file})"
+rules = "{count} règles {directive}"
+
+[proxy]
+invalid = "{var} ne contient pas d’URL de proxy"
+scheme = "{var}={proxy} : seuls les proxys {http} et {https} sont pris en charge"
+
+[relay]
+bad_url = "l’URL {url} du relais doit utiliser {https} (ou {http} pour un relais de test)"
+broken = "la liaison avec le relais a été interrompue"
+closed = "le relais a fermé la liaison ({reason})"
+ended = "le relais a mis fin à la liaison"
+https_proxy = "le proxy {proxy} utilise {https} ; seul un proxy {http} peut acheminer la liaison avec le relais"
+no_id = "une route via un relais nécessite l’identifiant du nœud à joindre"
+no_peer = "le nœud {node} n’est pas connecté au relais"
+no_relay = "ce nœud n’a pas de relais"
+protocol = "le relais n’a pas respecté le protocole"
+proxy = "le proxy a refusé le tunnel : {status}"
+proxy_no_answer = "aucune réponse"
+proxy_setting = "le paramètre de proxy est inutilisable"
+timeout = "le relais n’a pas répondu dans un délai de {duration}"
+tls = "la négociation TLS avec le relais a échoué"
+unreachable = "impossible de joindre {at}"
+untrusted = "le certificat du relais n’est pas approuvé (proxy d’inspection TLS dont le certificat racine n’est pas installé ?)"
+upgrade = "le relais a refusé le passage à WebSocket"
+
+[relay_frame]
+bad_body = "la trame de relais de type {kind} a un corps mal formé"
+truncated = "une trame de relais dépasse la fin de son message"
+
+[relay_hint]
+proxy = "vous utilisez un proxy HTTP ? Définissez {https_proxy} (et {no_proxy}) pour le service"
+trust = "vous utilisez un proxy d’inspection TLS (Zscaler ou équivalent) ? Installez son certificat racine dans le magasin de certificats de confiance du système (le trousseau Système sur macOS)"
+
+[ssh]
+encrypted = "clé chiffrée ; ajoutez-la à {agent}"
+no_agent = "aucun {agent} ({socket} non défini ou {config})"
+security_key = "une clé de sécurité signe via {agent} ; ajoutez-la à cet agent"
+short_rsa = "clé RSA de {bits} bits (au moins {minimum} bits requis)"
+signature = "ssh-agent a renvoyé une signature {algorithm} inutilisable"
+unreadable = "clé publique illisible : {error}"
+unsupported = "Les clés {algorithm} ne sont pas prises en charge"
+
+[ssh_agent]
+malformed = "message ssh-agent mal formé"
+refused = "l’agent a refusé de signer"
+too_large = "message trop volumineux"
+
+[tailscale]
+json = "JSON mal formé ({error}) : {head}"
+local_api = "LocalAPI {at} : {error}"
+malformed = "réponse mal formée : {head}"
+no_json = "aucun JSON dans la réponse : {head}"
+no_principal = "le pair n’a ni identifiant de connexion ni étiquette"
+not_installed = "tailscale n’est pas installé (ni LocalAPI ni CLI)"
+timeout = "délai d’attente dépassé pour tailscale"
+too_large = "réponse trop volumineuse"
+
+[tls]
+no_exporter = "aucun matériel de clés pour cette connexion"
+
+[way]
+connect = "impossible d’initier une connexion"
+connection = "la connexion a échoué"
+no_address = "aucune adresse"
+relay = "le relais n’a pas pu joindre le nœud"
+resolve = "impossible de résoudre {host}"
+timeout = "aucune réponse dans un délai de {duration}"
+tls = "impossible de créer la configuration TLS"
+wrong_key = "la clé reçue est {seen}, et non celle du nœud {expected}"

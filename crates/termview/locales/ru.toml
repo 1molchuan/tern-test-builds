@@ -1,0 +1,30 @@
+[grid]
+label = "Терминал"
+input = "Ввод в терминале"
+copied = "Скопировано"
+back_to_live = "Вернуться к текущему выводу"
+latest = "Последний вывод"
+lines_below = "{count, plural, one {{count} строка ниже} few {{count} строки ниже} many {{count} строк ниже} other {{count} строки ниже}}"
+turn = "Ход {count}"
+turn_of = "Ход {turn} из {total}"
+
+[prompt]
+toolbar = "Приглашения командной строки"
+previous = "Предыдущее приглашение"
+next = "Следующее приглашение"
+live = "Текущий вывод"
+new_lines = "Новых строк: {count}"
+failed = "Не удалось выполнить команду"
+failed_actions = "Не удалось выполнить команду: дополнительные действия"
+fold = "{count, plural, one {{digits} строка · Свернуть} few {{digits} строки · Свернуть} many {{digits} строк · Свернуть} other {{digits} строки · Свернуть}}"
+unfold = "{count, plural, one {Свёрнута {digits} строка · Развернуть} few {Свёрнуто {digits} строки · Развернуть} many {Свёрнуто {digits} строк · Развернуть} other {Свёрнуто {digits} строки · Развернуть}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms} мс"
+seconds = "{seconds},{tenths} с"
+minutes_seconds = "{minutes} мин {seconds} с"
+
+[link]
+open_command = "{url}  Щёлкните с зажатой ⌘, чтобы открыть"
+open_control = "{url}  Щёлкните с зажатой Ctrl, чтобы открыть"

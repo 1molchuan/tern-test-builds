@@ -153,7 +153,7 @@ pub(super) fn node_dom<A: 'static>(ui: &mut Ui<A>, node: &Node) -> (NodeId, Opti
 		},
 		NodeType::FrontMatter => {
 			let dom = el(ui, Tag::Div, &["code", "meta"]);
-			ui.set_attr(dom, "aria-label", "Front matter");
+			ui.set_attr(dom, "aria-label", stencil_i18n::tr!("view.front_matter"));
 			let pre = child(ui, dom, Tag::Pre, &[]);
 			let code = child(ui, pre, Tag::Code, &[]);
 			(dom, Some(code))

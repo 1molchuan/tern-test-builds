@@ -68,7 +68,7 @@ impl Process {
 				python: spec.python,
 				source: std::io::Error::new(
 					std::io::ErrorKind::NotFound,
-					format!("the working directory {} doesn't exist", spec.cwd.display()),
+					stencil_i18n::tr!("kernel.missing_directory", path = spec.cwd.display().to_string()),
 				),
 			});
 		}
@@ -88,7 +88,7 @@ impl Process {
 			});
 			return Err(Error::Spawn {
 				python: spec.python,
-				source: std::io::Error::other("the kernel's pipes are missing"),
+				source: std::io::Error::other(stencil_i18n::tr!("kernel.missing_pipes").into_owned()),
 			});
 		};
 		let pid = child
@@ -480,17 +480,17 @@ fn died_message(tail: &[u8], status: Option<ExitStatus>) -> String {
 		return text;
 	}
 	let Some(status) = status else {
-		return "The kernel closed its output and stopped responding.".to_owned();
+		return stencil_i18n::tr!("kernel.closed_output").into_owned();
 	};
 	if let Some(code) = status.code() {
-		return format!("The kernel exited with status {code}.");
+		return stencil_i18n::tr!("kernel.exit_status", code = code);
 	}
 	#[cfg(unix)]
 	{
 		use std::os::unix::process::ExitStatusExt;
 		if let Some(signal) = status.signal() {
-			return format!("The kernel was killed by signal {signal}.");
+			return stencil_i18n::tr!("kernel.exit_signal", signal = signal);
 		}
 	}
-	"The kernel exited.".to_owned()
+	stencil_i18n::tr!("kernel.exited").into_owned()
 }

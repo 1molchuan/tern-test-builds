@@ -27,6 +27,7 @@
 //! `.wgc-sec.wgc-cpu-top` (`.wgc-row.wgc-cpu-pr` rows), `.wgc-foot`
 //! (`.wgc-hint.wgc-cpu-up`, `button.wgc-btn`). Styles: `styles/cards/cpu.css`.
 
+use stencil_i18n::tr;
 use std::sync::LazyLock;
 #[cfg(desktop)]
 use std::time::Duration;
@@ -239,8 +240,8 @@ impl Card for CpuCard {
 			cores: latest.map_or(0, |v| v.cores),
 			chip: if fixed {
 				Chip {
-					brand: String::from("Apple M3 Pro"),
-					kinds: String::from("6 performance · 6 efficiency"),
+					brand: tr!("widgets.cards_cpu.apple_m3_pro").into_owned(),
+					kinds: tr!("widgets.cards_cpu.label_6_performance_6_efficiency").into_owned(),
 				}
 			} else if let Some(host) = super::super::feeds::remote(cx.app) {
 				Chip { brand: host.to_owned(), kinds: String::new() }
@@ -369,9 +370,17 @@ fn uptime(secs: u64) -> String {
 	let (d, h, m) = (secs / 86_400, secs / 3600 % 24, secs / 60 % 60);
 	match (d, h) {
 		_ if secs == 0 => String::new(),
-		(0, 0) => format!("{m}m"),
-		(0, _) => format!("{h}h {m}m"),
-		_ => format!("{d}d {h}h"),
+		(0, 0) => tr!("widgets.cards_cpu.m", m = stencil_i18n::Arg::display(&m)),
+		(0, _) => tr!(
+			"widgets.cards_cpu.h_m",
+			h = stencil_i18n::Arg::display(&h),
+			m = stencil_i18n::Arg::display(&m),
+		),
+		_ => tr!(
+			"widgets.cards_cpu.d_h",
+			d = stencil_i18n::Arg::display(&d),
+			h = stencil_i18n::Arg::display(&h),
+		),
 	}
 }
 
@@ -458,8 +467,14 @@ fn perf_levels() -> Vec<(String, u32)> {
 	}
 	(0..levels)
 		.filter_map(|i| {
-			let name = sysctl_string(&format!("hw.perflevel{i}.name"))?;
-			let count = sysctl_u32(&format!("hw.perflevel{i}.logicalcpu"))?;
+			let name = sysctl_string(&tr!(
+				"widgets.cards_cpu.hw_perflevel_name",
+				i = stencil_i18n::Arg::display(&i),
+			))?;
+			let count = sysctl_u32(&tr!(
+				"widgets.cards_cpu.hw_perflevel_logicalcpu",
+				i = stencil_i18n::Arg::display(&i),
+			))?;
 			Some((name, count))
 		})
 		.collect()
@@ -516,7 +531,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 	let head = ui!(ui, body =>
 		<div class="wgc-head">
 			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span class="wgc-title">"CPU"</span>
+			<span class="wgc-title">{tr!("widgets.cards_cpu.cpu")}</span>
 			<span ref=chip class="wgc-cpu-chip"/>
 		</div>
 	);
@@ -524,7 +539,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 		<div class="wgc-hero">
 			<span ref=num class="wgc-num"/>
 			<span ref=unit class="wgc-unit"/>
-			<span ref=cap class="wgc-cap"><span ref=ll class="wgc-cpu-ll">"Load"</span><span ref=load/></span>
+			<span ref=cap class="wgc-cap"><span ref=ll class="wgc-cpu-ll">{tr!("widgets.cards_cpu.load")}</span><span ref=load/></span>
 		</div>
 	);
 	let chart = ui!(ui, body =>
@@ -537,9 +552,9 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 			<div class="wgc-cpu-axis">
 				<span ref=span/>
 				<span ref=stats class="wgc-cpu-stats">
-					<span class="wgc-cpu-sk">"avg"</span>
+					<span class="wgc-cpu-sk">{tr!("widgets.cards_cpu.avg")}</span>
 					<span ref=mean class="wgc-cpu-sv"/>
-					<span class="wgc-cpu-sk">"peak"</span>
+					<span class="wgc-cpu-sk">{tr!("widgets.cards_cpu.peak")}</span>
 					<span ref=peak class="wgc-cpu-sv"/>
 				</span>
 			</div>
@@ -556,22 +571,25 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 	);
 	let top = ui!(ui, body =>
 		<div class="wgc-sec wgc-cpu-top">
-			<div class="wgc-sh"><span>"Top processes"</span><span class="wgc-cpu-col">"% CPU"</span></div>
+			<div class="wgc-sh"><span>{tr!("widgets.cards_cpu.top_processes")}</span><span class="wgc-cpu-col">{tr!("widgets.cards_cpu.cpu_2")}</span></div>
 			<div ref=list class="wgc-cpu-list"/>
-			<div ref=note class="wgc-cpu-note">"Reading processes…"</div>
+			<div ref=note class="wgc-cpu-note">{tr!("widgets.cards_cpu.reading_processes")}</div>
 		</div>
 	);
 	let foot = ui!(ui, body =>
 		<div class="wgc-foot">
 			<span ref=uptime class="wgc-hint wgc-cpu-up"/>
-			<button ref=open class="wgc-btn" title="New task-manager block">
+			<button ref=open class="wgc-btn" title={tr!("widgets.cards_cpu.new_task_manager_block")}>
 				<i:activity/>
-				<span>"Task manager"</span>
+				<span>{tr!("widgets.cards_cpu.task_manager")}</span>
 			</button>
 		</div>
 	);
 	glyph_into(ui, head.ico, &Glyph::Icon(Builtin::Cpu.icon()));
-	ui.set_text(chart.span, &format!("Last {} s", SPAN * STEP_SECS));
+	ui.set_text(chart.span, &tr!(
+		"widgets.cards_cpu.last_s",
+		value = stencil_i18n::Arg::display(&(SPAN * STEP_SECS)),
+	));
 	ui.on(foot.open, EventKind::Click, |app: &mut Tern, ev: &mut Event| {
 		ev.stop();
 		super::close(app);
@@ -616,7 +634,7 @@ fn draw(ui: &mut Ui<Tern>, p: &mut Parts, s: &Shown) {
 		ui.set_text(p.unit, "");
 	}
 	let load = match (s.now, s.load) {
-		(None, _) => String::from("Measuring…"),
+		(None, _) => tr!("widgets.cards_cpu.measuring").into_owned(),
 		(Some(_), Some([one, five, fifteen])) => format!("{one:.2} {five:.2} {fifteen:.2}"),
 		(Some(_), None) => String::new(),
 	};
@@ -624,7 +642,7 @@ fn draw(ui: &mut Ui<Tern>, p: &mut Parts, s: &Shown) {
 	let loaded = s.now.is_some() && s.load.is_some();
 	ui.set_attr(p.ll, "hidden", !loaded);
 	if loaded {
-		ui.set_attr(p.cap, "title", "Load average over 1, 5 and 15 minutes");
+		ui.set_attr(p.cap, "title", tr!("widgets.cards_cpu.load_average_over_1_5_and_15_minutes"));
 	} else {
 		ui.remove_attr(p.cap, "title");
 	}
@@ -647,8 +665,8 @@ fn draw(ui: &mut Ui<Tern>, p: &mut Parts, s: &Shown) {
 	// The cores.
 	ui.set_text(p.count, &match s.cores {
 		0 => String::from("Cores"),
-		1 => String::from("1 core"),
-		n => format!("{n} cores"),
+		1 => tr!("widgets.cards_cpu.label_1_core").into_owned(),
+		n => tr!("widgets.cards_cpu.cores", n = stencil_i18n::Arg::display(&n)),
 	});
 	ui.set_text(p.kinds, &s.chip.kinds);
 	let sample = match &s.procs {
@@ -684,10 +702,10 @@ fn draw(ui: &mut Ui<Tern>, p: &mut Parts, s: &Shown) {
 	ui.set_attr(p.note, "hidden", sample.is_some_and(|x| !x.top.is_empty()));
 	ui.set_text(
 		p.note,
-		if sample.is_some() {
-			"Nothing is busy."
+		&if sample.is_some() {
+			tr!("widgets.cards_cpu.nothing_is_busy")
 		} else {
-			"Reading processes…"
+			tr!("widgets.cards_cpu.reading_processes")
 		},
 	);
 	let list = p.list;
@@ -730,7 +748,7 @@ fn draw(ui: &mut Ui<Tern>, p: &mut Parts, s: &Shown) {
 		&if up.is_empty() {
 			String::new()
 		} else {
-			format!("up {up}")
+			tr!("widgets.cards_cpu.up", up = stencil_i18n::Arg::display(&up))
 		},
 	);
 }

@@ -21,6 +21,7 @@
 //! ([`SHEET`]), so any app rule beats it: an app restyles the meter with
 //! `[data-devtools="fps"]`.
 
+use stencil_i18n::tr;
 use stencil_ui::{Document, NodeId, SheetOrigin, Tag};
 
 use crate::ATTR;
@@ -89,7 +90,7 @@ pub fn toggle(doc: &mut Document) {
 	doc.set_attr(root, ATTR, "fps");
 	doc.set_attr(root, "aria-hidden", "true");
 	let value = doc.create(Tag::Span);
-	doc.append_text(value, "– fps");
+	doc.append_text(value, &tr!("fps.idle"));
 	doc.append(root, value);
 	let body = doc.body();
 	doc.append(body, root);
@@ -140,7 +141,7 @@ pub fn tick(doc: &mut Document) -> bool {
 	let fps = f64::from(counted) * 1000.0 / (now - since).max(1.0);
 	let meter = doc.ext::<Meter>();
 	(meter.since, meter.frames, meter.last) = (Some(now), 0, now);
-	doc.set_text(value, &format!("{fps:.0} fps"));
+	doc.set_text(value, &tr!("fps.value", rate = format!("{fps:.0}")));
 	doc.wake_at(now + SAMPLE_MS);
 	true
 }

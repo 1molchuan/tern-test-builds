@@ -7,6 +7,7 @@
 use std::{fmt::Write as _, rc::Rc};
 
 use stencil_diff::{Hunk, structured_patch_hunks};
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::Empty;
 use stencil_ui::{NodeId, Ui, ui};
@@ -56,18 +57,18 @@ impl Drawer {
 				<div class="dt-chg-bar">
 					<span ref=count class="dt-chg-count"/>
 					<span class="dt-fill"/>
-					<button ref=copy class="dt-chg-btn" title="Copy all changes as a unified diff"
-						aria-label="Copy all changes"
-						on:click={|dt: &mut Front, _| copy_all(dt)}><i:copy/><span>"Copy all changes"</span></button>
+					<button ref=copy class="dt-chg-btn" title={tr!("changes.copy_all_title")}
+						aria-label={tr!("changes.copy_all")}
+						on:click={|dt: &mut Front, _| copy_all(dt)}><i:copy/><span>{tr!("changes.copy_all")}</span></button>
 				</div>
-				<div ref=list class="dt-chg-list" role="list" aria-label="Changed stylesheets"/>
+				<div ref=list class="dt-chg-list" role="list" aria-label={tr!("changes.list_label")}/>
 				<div ref=empty/>
 			</div>
 		);
 		Empty::<Front>::default()
-			.title("No changes")
+			.title(tr!("changes.empty_title"))
 			.body(
-				"Stylesheet edits made in Styles or Sources show here as diffs you can copy or revert.",
+				tr!("changes.empty_body"),
 			)
 			.skin(stencil_kit::EmptySkin {
 				root: "dt-chg-empty",
@@ -139,8 +140,7 @@ pub(super) fn render(dt: &mut Front) {
 	});
 	let summary = match n {
 		0 => String::new(),
-		1 => format!("1 stylesheet changed · +{added} −{removed}"),
-		n => format!("{n} stylesheets changed · +{added} −{removed}"),
+		n => tr!("changes.summary", count = n, added = added, removed = removed),
 	};
 	ui.set_text(d.count, &summary);
 	ui.toggle_class(d.empty, "hidden", n > 0);
@@ -171,14 +171,14 @@ fn section(ui: &mut Ui<Front>, name: &str, original: &str, source: &str) -> Node
 	let r = ui!(ui, body =>
 		<section class="dt-chg-file" role="listitem" aria-label={name.to_owned()}>
 			<div class="dt-chg-head">
-				<button class="dt-chg-name" title="Open in Sources"
+				<button class="dt-chg-name" title={tr!("changes.open_in_sources")}
 					on:click={move |dt: &mut Front, _| dt.reveal_source(&open_name, first, 1)}>{name}</button>
 				<span class="dt-chg-stat"><span class="add">{format!("+{added}")}</span>" "<span class="del">{format!("−{removed}")}</span></span>
 				<span class="dt-fill"/>
-				<button class="dt-chg-btn" title="Revert changes to this stylesheet"
+				<button class="dt-chg-btn" title={tr!("changes.revert_title")}
 					on:click={move |dt: &mut Front, _| {
 						dt.send(LinkRequest::Sources(Request::Revert(revert_name.clone())));
-					}}><i:revert/><span>"Revert"</span></button>
+					}}><i:revert/><span>{tr!("changes.revert")}</span></button>
 			</div>
 			<div ref=diff class="dt-chg-diff"/>
 		</section>

@@ -164,16 +164,16 @@ fn duration(text: &str) -> Result<SignedDuration, ScheduleError> {
 				.parse::<Span>()?
 				.to_duration(SpanRelativeTo::days_are_24_hours())
 		})
-		.map_err(|_| invalid("when: invalid duration"))?;
+		.map_err(|_| invalid(stencil_i18n::tr!("schedule_error.invalid_duration")))?;
 	if value <= SignedDuration::ZERO {
-		return Err(invalid("when: duration must be positive"));
+		return Err(invalid(stencil_i18n::tr!("schedule_error.duration_must_be_positive")));
 	}
 	Ok(value)
 }
 
 fn after(at: Timestamp, every: SignedDuration) -> Result<Timestamp, ScheduleError> {
 	at.checked_add(every)
-		.map_err(|_| invalid("when: timestamp is out of range"))
+		.map_err(|_| invalid(stencil_i18n::tr!("schedule_error.timestamp_is_out_of_range")))
 }
 
 impl When {
@@ -186,7 +186,7 @@ impl When {
 		if let Some(rest) = text.strip_prefix("every ") {
 			let every = duration(rest)?;
 			if every < SignedDuration::from_mins(1) {
-				return Err(invalid("when: interval must be at least 1 minute"));
+				return Err(invalid(stencil_i18n::tr!("schedule_error.interval_must_be_at_least_minute")));
 			}
 			return Ok(Self::Every { every, from: after(now.timestamp(), every)? });
 		}
@@ -194,36 +194,36 @@ impl When {
 			let local = if rest.contains([' ', 'T']) {
 				rest
 					.parse::<civil::DateTime>()
-					.map_err(|_| invalid("when: expected date and time after at"))?
+					.map_err(|_| invalid(stencil_i18n::tr!("schedule_error.expected_date_and_time_after_at")))?
 			} else {
 				let at = rest
 					.parse::<civil::Time>()
-					.map_err(|_| invalid("when: expected time after at"))?;
+					.map_err(|_| invalid(stencil_i18n::tr!("schedule_error.expected_time_after_at")))?;
 				let mut date = now.date();
 				let today = date
 					.to_datetime(at)
 					.to_zoned(now.time_zone().clone())
-					.map_err(|_| invalid("when: invalid local time"))?;
+					.map_err(|_| invalid(stencil_i18n::tr!("schedule_error.invalid_local_time")))?;
 				if today.timestamp() <= now.timestamp() {
 					date = date
 						.checked_add(1.days())
-						.map_err(|_| invalid("when: date is out of range"))?;
+						.map_err(|_| invalid(stencil_i18n::tr!("schedule_error.date_is_out_of_range")))?;
 				}
 				date.to_datetime(at)
 			};
 			let at = local
 				.to_zoned(now.time_zone().clone())
-				.map_err(|_| invalid("when: invalid local date and time"))?
+				.map_err(|_| invalid(stencil_i18n::tr!("schedule_error.invalid_local_date_and_time")))?
 				.timestamp();
 			if at <= now.timestamp() {
-				return Err(invalid("when: date must be in the future"));
+				return Err(invalid(stencil_i18n::tr!("schedule_error.date_must_be_in_the_future")));
 			}
 			return Ok(Self::Once(at));
 		}
 		if let Some(rest) = text.strip_prefix("on ") {
 			let (event, expiry) = rest.split_once(" expires ").unwrap_or((rest, "12h"));
 			if !EVENTS.contains(&event) {
-				return Err(invalid("on: unknown window event"));
+				return Err(invalid(stencil_i18n::tr!("schedule_error.unknown_window_event")));
 			}
 			let expires = if let Ok(expires) = expiry.parse::<Timestamp>() {
 				expires
@@ -231,7 +231,7 @@ impl When {
 				after(now.timestamp(), duration(expiry)?)?
 			};
 			if expires.duration_since(now.timestamp()) > SignedDuration::from_secs(7 * 86400) {
-				return Err(invalid("expires: must be at most 7 days"));
+				return Err(invalid(stencil_i18n::tr!("schedule_error.must_be_at_most_days")));
 			}
 			return Ok(Self::On { event: event.to_owned(), expires });
 		}
@@ -240,7 +240,7 @@ impl When {
 		}
 		let (prefix, time) = text
 			.split_once(' ')
-			.ok_or_else(|| invalid("when: expected in, at, every, daily, weekdays or on"))?;
+			.ok_or_else(|| invalid(stencil_i18n::tr!("schedule_error.expected_in_at_every_daily_weekdays_or_on")))?;
 		let days = match prefix {
 			"daily" => Days::ALL,
 			"weekdays" => Days::WEEKDAYS,
@@ -250,7 +250,7 @@ impl When {
 					let day = WEEK
 						.iter()
 						.position(|day| name.eq_ignore_ascii_case(day))
-						.ok_or_else(|| invalid("when: invalid weekday list"))?;
+						.ok_or_else(|| invalid(stencil_i18n::tr!("schedule_error.invalid_weekday_list")))?;
 					bits |= 1 << day;
 				}
 				Days(bits)
@@ -258,20 +258,20 @@ impl When {
 		};
 		let at = time
 			.parse()
-			.map_err(|_| invalid("when: invalid daily time"))?;
+			.map_err(|_| invalid(stencil_i18n::tr!("schedule_error.invalid_daily_time")))?;
 		Ok(Self::Daily { at, days })
 	}
 
 	/// Describes the trigger for a settings row or task summary.
 	pub fn describe(&self) -> String {
 		match self {
-			Self::Once(at) => format!("at {}", at.to_zoned(stencil_time::clock::zone()).datetime()),
-			Self::Every { every, .. } => format!("every {every:#}"),
+			Self::Once(at) => stencil_i18n::tr!("schedule.once", time = at.to_zoned(stencil_time::clock::zone()).datetime().to_string()),
+			Self::Every { every, .. } => stencil_i18n::tr!("schedule.every", duration = format!("{every:#}")),
 			Self::Daily { at, days } => {
 				let prefix = if *days == Days::ALL {
-					"daily".to_owned()
+					stencil_i18n::tr!("schedule.daily").into_owned()
 				} else if *days == Days::WEEKDAYS {
-					"weekdays".to_owned()
+					stencil_i18n::tr!("schedule.weekdays").into_owned()
 				} else {
 					let mut names = String::new();
 					for (i, day) in WEEK.iter().enumerate() {
@@ -285,10 +285,10 @@ impl When {
 					}
 					names
 				};
-				format!("{prefix} {at}")
+				stencil_i18n::tr!("schedule.daily_time", prefix = prefix, time = at.to_string())
 			},
-			Self::On { event, expires } => format!("on {event} expires {expires}"),
-			Self::Heartbeat => "heartbeat".to_owned(),
+			Self::On { event, expires } => stencil_i18n::tr!("schedule.event", event = event, expiry = expires.to_string()),
+			Self::Heartbeat => stencil_i18n::tr!("schedule.heartbeat").into_owned(),
 		}
 	}
 
@@ -344,7 +344,7 @@ impl Task {
 	/// Validates task fields independently of the store's task count.
 	pub fn validate(&self) -> Result<(), ScheduleError> {
 		if self.title.trim().is_empty() || self.title.chars().count() > 60 {
-			return Err(invalid("title: must contain 1–60 characters"));
+			return Err(invalid(stencil_i18n::tr!("schedule_error.must_contain_characters")));
 		}
 		if let When::Every { every, .. } = self.when {
 			let minimum = if self.check.is_none() || self.prompt.is_some() {
@@ -353,24 +353,24 @@ impl Task {
 				1
 			};
 			if every < SignedDuration::from_mins(minimum) {
-				return Err(invalid(format!("when: interval must be at least {minimum} minutes")));
+				return Err(invalid(stencil_i18n::tr!("schedule.minimum", minimum = minimum)));
 			}
 		}
 		if let When::Daily { days, .. } = self.when
 			&& (days.0 == 0 || days.0 & !Days::ALL.0 != 0)
 		{
-			return Err(invalid("when: weekday mask must include a valid day"));
+			return Err(invalid(stencil_i18n::tr!("schedule_error.weekday_mask_must_include_a_valid_day")));
 		}
 		if let When::On { ref event, .. } = self.when {
 			if !EVENTS.contains(&event.as_str()) {
-				return Err(invalid("on: unknown window event"));
+				return Err(invalid(stencil_i18n::tr!("schedule_error.unknown_window_event")));
 			}
 			if self.check.is_none() && self.pane.is_none() {
-				return Err(invalid("on: event tasks need a check or pane"));
+				return Err(invalid(stencil_i18n::tr!("schedule_error.event_tasks_need_a_check_or_pane")));
 			}
 		}
 		if matches!(self.when, When::Heartbeat) && self.id != TaskId(0) {
-			return Err(invalid("when: heartbeat is reserved for task 0"));
+			return Err(invalid(stencil_i18n::tr!("schedule_error.heartbeat_is_reserved_for_task")));
 		}
 		Ok(())
 	}
@@ -379,7 +379,7 @@ impl Task {
 fn heartbeat() -> Task {
 	Task {
 		id:     TaskId(0),
-		title:  "Heartbeat".to_owned(),
+		title:  stencil_i18n::tr!("schedule.heartbeat_title").into_owned(),
 		when:   When::Heartbeat,
 		check:  None,
 		prompt: None,
@@ -760,12 +760,12 @@ impl Schedule {
 	}
 
 	/// The latest error when the task is currently failing.
-	pub fn failing(&self, id: TaskId) -> Option<&str> {
+	pub fn failing(&self, id: TaskId) -> Option<std::borrow::Cow<'_, str>> {
 		let state = self.runtime.get(&id)?;
 		if state.failures == 0 {
 			return None;
 		}
-		state.runs.first()?.text.as_deref().or(Some("check failed"))
+		Some(state.runs.first()?.text.as_deref().map_or_else(|| stencil_i18n::tr!("schedule.check_failed"), std::borrow::Cow::Borrowed))
 	}
 
 	/// The number of consecutive failures.
@@ -805,7 +805,7 @@ impl Schedule {
 			.tasks
 			.iter()
 			.any(|task| task.id == id)
-			.ok_or_else(|| invalid(format!("id: task {} not found", id.0)))
+			.ok_or_else(|| invalid(stencil_i18n::tr!("schedule.missing_task", id = id.0)))
 	}
 
 	/// Inserts `TaskId::NEW` or replaces an existing task without losing its
@@ -820,13 +820,13 @@ impl Schedule {
 	fn put(&mut self, mut task: Task, free: bool) -> Result<TaskId, ScheduleError> {
 		task.validate()?;
 		if task.id == TaskId(0) {
-			return Err(invalid("id: heartbeat is built in"));
+			return Err(invalid(stencil_i18n::tr!("schedule_error.heartbeat_is_built_in")));
 		}
 		if let When::On { expires, .. } = task.when
 			&& expires.duration_since(stencil_time::clock::now())
 				> SignedDuration::from_secs(7 * 86400)
 		{
-			return Err(invalid("expires: must be at most 7 days"));
+			return Err(invalid(stencil_i18n::tr!("schedule_error.must_be_at_most_days")));
 		}
 		let taken = self.defs.tasks.iter().any(|item| item.id == task.id);
 		if task.id == TaskId::NEW || (free && !taken) {
@@ -838,7 +838,7 @@ impl Schedule {
 				.count()
 				>= 50
 			{
-				return Err(invalid("tasks: at most 50 scheduled tasks"));
+				return Err(invalid(stencil_i18n::tr!("schedule_error.at_most_scheduled_tasks")));
 			}
 			let high = self
 				.defs
@@ -850,7 +850,7 @@ impl Schedule {
 			if task.id == TaskId::NEW {
 				let id = self.defs.next_id.max(high.saturating_add(1));
 				if id == u32::MAX {
-					return Err(invalid("id: task ids exhausted"));
+					return Err(invalid(stencil_i18n::tr!("schedule_error.task_ids_exhausted")));
 				}
 				task.id = TaskId(id);
 			}
@@ -908,7 +908,7 @@ impl Schedule {
 	pub fn remove(&mut self, id: TaskId) -> Result<(), ScheduleError> {
 		self.refresh(true)?;
 		if id == TaskId(0) {
-			return Err(invalid("id: heartbeat cannot be removed"));
+			return Err(invalid(stencil_i18n::tr!("schedule_error.heartbeat_cannot_be_removed")));
 		}
 		self.require(id)?;
 		self.defs.tasks.retain(|task| task.id != id);
@@ -1035,7 +1035,7 @@ impl Schedule {
 			if let Err(error) = self.record(id, Run {
 				at:      now,
 				outcome: Outcome::Missed,
-				text:    Some("Missed while Tern was closed".into()),
+				text:    Some(stencil_i18n::tr!("schedule.missed").into()),
 			}) {
 				tracing::warn!(%error, "recording missed Carly task");
 			}
@@ -1386,7 +1386,7 @@ mod tests {
 			schedule.record(id, run(now, Outcome::Failed)).unwrap();
 		}
 		assert_eq!(schedule.failure_count(id), 3);
-		assert_eq!(schedule.failing(id), Some("bad check"));
+		assert_eq!(schedule.failing(id).as_deref(), Some("bad check"));
 		assert!(
 			schedule
 				.tasks()

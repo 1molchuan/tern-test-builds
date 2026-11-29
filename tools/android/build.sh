@@ -136,7 +136,9 @@ trap 'rm -rf "$work"' EXIT
 
 # The JVM verifier component must match Cargo's resolved Android shim.
 # Keep these pins and checksums in step when that dependency changes.
-verifier_version=$(sed -n '/^name = "rustls-platform-verifier-android"$/ { n; s/^version = "\(.*\)"/\1/p; }' Cargo.lock)
+verifier_version=$(awk '/^name = "rustls-platform-verifier-android"$/ {
+	getline; split($0, fields, "\""); print fields[2]; exit
+}' Cargo.lock)
 if [[ $verifier_version != 0.2.0 ]]; then
 	echo "build.sh: update the pinned Android verifier artifacts for Cargo's version $verifier_version" >&2
 	exit 1
@@ -247,7 +249,8 @@ if [[ -n $push_strings ]]; then
 		aar=$work/aar/$artifact
 		unzip -q "$deps/$archive" -d "$aar"
 		push_jars+=("$aar/classes.jar")
-		if compgen -G "$aar/res/*/*" >/dev/null; then
+		aar_resources=("$aar"/res/*/*)
+		if [[ -e ${aar_resources[0]:-} ]]; then
 			"$tools/aapt2" compile --dir "$aar/res" -o "$aar/res.zip"
 			push_res+=("$aar/res.zip")
 			push_packages+=(--extra-packages
@@ -263,6 +266,9 @@ cp -R "$work/verifier/res" "$work/res"
 # Android 9+ uses adaptive vector layers; the launcher owns their mask and size.
 # ic_notification is the status bar's icon of the app's notifications.
 cp -R crates/tern/assets/icon/android/. "$work/res/"
+# Notification text is needed even when Firebase starts the process before Rust.
+# The resource generator needs Python 3.11+ (tomllib).
+python3 tools/android/notification-resources.py "$work/res"
 if [[ -n $push_strings ]]; then
 	mkdir -p "$work/res/values"
 	printf '%s\n' "$push_strings" >"$work/res/values/push.xml"
@@ -281,17 +287,15 @@ sed -e "s/@VERSION@/$version/g" -e "s/@VERSION_CODE@/$code/g" "${push_blocks[@]}
 	tools/android/AndroidManifest.xml >"$work/AndroidManifest.xml"
 
 "$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
-# With push, the AARs' resources are linked beside the app's. Their code reads
-# them through the R class of its own package (Firebase finds the project's ids
-# through play-services-basement's): aapt2 writes the app's R.java, and the
-# same once more under each of those packages (--extra-packages), for javac.
-link=()
-java_roots=(crates/platform/src/android/java)
+# Platform Java reads the app resources in either variant. With push,
+# aapt2 also writes R.java for each AAR package that reads resources there.
+mkdir -p "$work/gen"
+link=(--java "$work/gen" --custom-package so.stencil.platform)
+java_roots=(crates/platform/src/android/java "$work/gen")
 classpath=()
 if [[ -n $push_strings ]]; then
-	mkdir -p "$work/gen"
-	link=(--java "$work/gen" "${push_packages[@]}")
-	java_roots+=(crates/platform/src/android/java-push "$work/gen")
+	link+=("${push_packages[@]}")
+	java_roots+=(crates/platform/src/android/java-push)
 	classpath=(-classpath "$(IFS=:; echo "${push_jars[*]}")")
 fi
 "$tools/aapt2" link -o "$work/unsigned.apk" -I "$platform/android.jar" \

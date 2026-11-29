@@ -40,9 +40,9 @@ impl EditorHost for Tern {
 		{
 			if crate::session::hosts::on_this_machine(block.file.host) {
 				let dialog = SaveDialog {
-					title:       Some(String::from("Save As")),
+					title:       Some(stencil_i18n::tr!("files_carly.file_editor_host.save_as").into_owned()),
 					message:     None,
-					button:      Some(String::from("Save")),
+					button:      Some(stencil_i18n::tr!("files_carly.file_editor_host.save").into_owned()),
 					directory:   Some(if block.is_note() {
 						crate::session::home_dir()
 					} else {
@@ -184,7 +184,7 @@ impl EditorHost for Tern {
 		#[cfg(native)]
 		{
 			let Some(name) = save_pasted(self, id, &image) else {
-				stencil_kit::toast(&mut self.ui, "The pasted image can't be saved here", "");
+				stencil_kit::toast(&mut self.ui, &stencil_i18n::tr!("files_carly.file_editor_host.the_pasted_image_can_t_be_saved_here"), "");
 				return false;
 			};
 			let tx = self.editor(id).and_then(|EditorMut { ui, view, doc }| {

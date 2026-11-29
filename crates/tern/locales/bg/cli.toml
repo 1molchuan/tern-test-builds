@@ -1,0 +1,758 @@
+# Command line and daemon messages.
+
+[cli.account_tcp]
+connection_refused = "Връзката е отказана"
+
+[cli.acp_args]
+usage = "употреба: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
+typed_needs_command = "след --typed= трябва да се посочи въведената команда"
+handoff_requires_fork = "--handoff се използва с --fork"
+needs_a_value = "{flag} изисква стойност"
+is_no_handoff_token = "{token} не е токен за предаване"
+unknown_option = "непозната опция {arg}"
+unexpected_argument = "неочакван аргумент {arg}"
+which_agent_s_session_is_agent_session = "на кой агент е сесията {token}? (<agent>:<session>)"
+only_one_of_resume_fork_continue_and = "може да се използва само една от опциите --resume, --fork, --continue и --sessions"
+
+[cli.acp_fork]
+fork_rejected = "Разклоняването на сесията е неуспешно"
+handoff_file_has_no_name = "Разклонената сесия не може да се предаде: файлът ѝ няма използваемо име"
+fork_needs_mac_or_linux = "Разклоняването на сесии изисква macOS или Linux"
+outside_tern_pane = "Командата не се изпълнява в панел на Tern"
+can_t_hand_the_fork_over = "Разклонената сесия не може да се предаде: {error}"
+can_t_reach_tern = "Няма връзка с Tern: {error}"
+can_t_reach_tern_2 = "Няма връзка с Tern: {value_1}"
+tern_didn_t_answer = "Tern не отговори: {value_1}"
+tern_didn_t_answer_the_fork = "Tern не отговори на заявката за разклоняване: {value_1}"
+not_a_json_object = "не е JSON обект"
+
+[cli.acp_mod]
+arguments_must_be_utf8 = "tern acp: аргументите трябва да са в UTF-8"
+no_home_directory = "tern acp: няма домашна папка, в която да се съхраняват агентите"
+handoff_gone = "tern acp: данните за предаване на разклонената сесия вече не са налични; разклонете сесията отново"
+tern_acp = "tern acp: {error}"
+tern_acp_no_agent_named_settings_agents = "tern acp: няма агент с име {id} (Настройки › Агенти)"
+tern_acp_s_chat_needs_a_tern = "tern acp: чатът на {name} изисква панел на Tern (извън tmux, screen или zellij)"
+tern_acp_has_no_interface_of_its = "tern acp: {name} няма собствен интерфейс"
+tern_acp_no_working_directory = "tern acp: няма работна папка: {error}"
+tern_acp_cannot_find_tern_itself = "tern acp: самият tern не може да бъде намерен: {error}"
+tern_command_not_found = "tern: {cli}: командата не е намерена"
+
+[cli.acp_typed]
+tern_node_js_or_bun_is_needed = "tern: за отваряне на {value_1} в чата на Tern е нужен Node.js или Bun; стартира се собственият интерфейс"
+
+[cli.agents]
+tern_acp = "tern acp {id}"
+installing = "Инсталиране на {value_1}…"
+no_state_directory_for_agents = "Няма папка за състоянието на агентите"
+
+[cli.ask]
+tern_ask = "tern ask: {error}"
+needs_a_value = "{flag} изисква стойност"
+unknown_flag = "непознат флаг {flag}"
+
+[cli.canvas_client]
+the_host_s_tern_is_too_old = "версията на Tern на хоста е твърде стара за платна (изисква се ниво на протокола {CANVAS_LEVEL})"
+
+[cli.canvas_store]
+format_is_newer_than_this_version_reads = "форматът {value_1} е по-нов от поддържания от тази версия ({FORMAT})"
+
+[cli.crashlog]
+the_details_were_written_to = "\n\nПодробностите са записани в {value_1}."
+tern_stopped_unexpectedly = "Tern спря неочаквано: {info}{report}"
+
+[cli.device]
+this_device_s_key_is_in_a = "Ключът на това устройство е в хранилище за ключове, което е заключено в текущата сесия ({error}). Изпълнете командата в панел на Tern или в терминал на самата машина: SSH сесията не може да отключи хранилището"
+this_device_s_key_is_unavailable = "Ключът на това устройство не е достъпен: {error}"
+is_encrypted = "{value_1} е шифрован"
+
+[cli.files_client]
+the_host_s_link_is_down = "връзката с хоста е прекъсната"
+the_host_is_not_connected = "хостът не е свързан"
+
+[cli.files_disk]
+too_many_levels_of_symbolic_links = "твърде много нива на символни връзки"
+not_a_regular_file = "не е обикновен файл"
+no_directory = "няма папка"
+
+[cli.files_git]
+not_in_a_git_repository = "извън хранилище на Git"
+outside_the_repository_s_checkout = "извън работното копие на хранилището"
+
+[cli.files_hub]
+this_host_lets_you_only_view_files = "този хост позволява само преглед на файлове"
+unknown_encoding = "непознато кодиране {encoding_formatted}"
+does_not_name_a_note = "{path_formatted} не сочи към бележка"
+change_out_of_step_with_the_file = "промяната не съответства на текущото състояние на файла: {error}"
+
+[cli.files_journal]
+deflate_failed = "грешка при компресиране с deflate: {error_formatted}"
+deflate_made_no_progress = "компресирането с deflate не напредва"
+inflate_failed = "грешка при декомпресиране с inflate: {error_formatted}"
+journal_is_not_utf = "журналът не е в UTF-8"
+journal_ends_mid_character = "журналът завършва с непълен знак"
+
+[cli.filetree_mod]
+with_errors = "{value_1} (с грешки)"
+
+[cli.inbox]
+finished = "Завърши"
+failed = "Неуспешно"
+exit = "код на изход: {status}"
+exit_2 = "{line} · код на изход: {status}"
+exit_3 = "код на изход: {status} · {place}"
+rang_the_bell = "Подаде звуков сигнал"
+failed_with = "Неуспешно завършване с код {status}"
+exited_with = "Завърши с код {status}"
+waiting_for_you = "Очаква вашето действие"
+
+[cli.lib]
+development_build = "{VERSION} · Компилация за разработка"
+
+[cli.limits]
+cannot_find_tern_to_start_the_tab = "tern не може да бъде намерен, за да стартира изолираната среда на раздела: {e}"
+
+[cli.managed]
+the_build_service_s_answer_is_not = "Отговорът от услугата за компилиране не съдържа компилация на {name}: {e}"
+the_build_service_named_an_version_tern = "Услугата за компилиране посочи версия на {name}, която Tern няма да запише."
+the_build_service_sent_no_sha_for = "Услугата за компилиране не изпрати контролна сума SHA-256 за {name}."
+could_not_reach = "Неуспешно свързване с {base}: {e}"
+could_not_read_the_answer_from = "Отговорът от {base} не може да се прочете: {e}"
+the_build_service_answered = "Услугата за компилиране отговори с {status}."
+the_executable_made_doesn_t_match_its = "създаденият изпълним файл не съответства на контролната си сума"
+version_can_t_be_installed = "версия {version_formatted} на {tool} не може да се инсталира"
+has_no_build_for = "няма компилация на {tool} {version} за {target}"
+the_at_hand_isn_t_the_patch = "наличният {value_1} не е основата, за която е предназначена кръпката"
+
+[cli.managed_global]
+the_path_is_too_long = "Path е твърде дълга"
+
+[cli.managed_unpack]
+error_corrupt = "архивът е повреден: {detail}"
+error_unsafe = "архивът съдържа {detail}, което Tern няма да разопакова"
+error_too_big = "архивът надхвърля допустимия размер за двигател"
+error_no_host = "архивът не съдържа abkit/{detail}"
+the_build_is_larger_than_tern_installs = "Компилацията на {title} надхвърля максималния размер за инсталиране в Tern."
+the_build_can_t_be_installed = "Компилацията на {title} не може да се инсталира: {e}"
+
+[cli.notebook_host]
+no_python_interpreter_found_install_python_or = "Няма намерен интерпретатор на Python: инсталирайте Python 3 или изберете интерпретатор от менюто на ядрото."
+
+[cli.omp]
+omp_not_found_carly_runs_on_omp = "omp не е намерен: Carly работи с omp, инсталирайте го от omp.sh"
+omp_not_found_on_carly_runs_on = "omp не е намерен на {value_1}: Carly работи с omp там, инсталирайте го от omp.sh"
+
+[cli.plugins_cli]
+catalog_head = "{id} {version} {name} — {blocks, plural, one {{blocks} блок} other {{blocks} блока}}, {lenses, plural, one {{lenses} леща} other {{lenses} лещи}}{window}  "
+apply_next_start = "няма работещ демон; промените ще влязат в сила при следващото стартиране"
+ready = "в готовност"
+disabled = "изключен"
+window_suffix = ", прозорец"
+plain_http = "{url} използва нешифрован http и всеки в мрежата може да промени трафика; предпочитайте https://"
+no_config_directory_for_plugins = "няма папка за настройките на приставките"
+no_daemon_running = "няма работещ демон"
+the_daemon_did_not_reload_its_plugins = "демонът не презареди приставките си: {error}"
+no_plugins = "няма приставки"
+problem = "проблем {value_1}: {value_2}"
+paused_over_budget = "{value_1}{status}, на пауза поради превишен лимит: {value_3}"
+is_linked_use_unlink_first = "{id} е свързан ({at}); първо използвайте unlink"
+is_already_installed_force_replaces_it = "{id} вече е инсталиран ({at}); използвайте --force, за да го замените"
+is_linked_use_unlink = "{id} е свързан; използвайте unlink"
+is_already_installed = "{id} вече е инсталиран ({value_2})"
+is_not_utf = "{value_1} не е в UTF-8"
+is_installed_not_linked_use_remove = "{id} е инсталиран, но не е свързан; използвайте remove"
+no_directory_in = "в {url} няма папка {dir}"
+is_not_a_directory_in = "{dir} не е папка в {url}"
+installing_from_git_needs_git = "инсталирането от git изисква git"
+no_directory = "няма папка {path}: {e}"
+is_not_a_directory = "{path} не е папка"
+is_not_a_plugin = "{value_1} не е приставка: {why}"
+no_plugin_id = "няма приставка с идентификатор {id}"
+no_plugin_in = "в {value_2} няма приставка {id}"
+
+[cli.plugins_cx_actions]
+unknown_action = "Непознато действие `{id}`."
+
+[cli.plugins_cx_agents]
+agent_must_be_a_pane_id_resolve = "agent трябва да е идентификатор на панел, спецификация за намиране или референция от cx.agents:get"
+agent_not_found = "агентът не е намерен"
+pane_runs_no_agent = "в панела не работи агент"
+tocarly_unknown_event_finished = "tocarly: непознато събитие `{event}` (завършено)"
+tocarly_message_must_not_be_blank = "tocarly: съобщението не трябва да е празно"
+agent_runs_no_program = "агентът не изпълнява програма"
+timeout_is_too_large = "времето за изчакване е твърде дълго"
+agent_is_gone = "агентът вече не е наличен"
+agent_exited_before_becoming_idle = "агентът приключи, преди да премине в режим на изчакване"
+
+[cli.plugins_cx_ask]
+cx_pick_items_is_missing = "cx:pick: липсва items"
+cx_pick_item_is_not_a_table = "cx:pick: елементът {value_1} не е таблица"
+cx_pick_item_has_no_label = "cx:pick: елементът {value_1} няма етикет"
+cx_pick_items_is_empty = "cx:pick: items е празно"
+
+[cli.plugins_cx_board]
+how_must_be_default_beside_below_tab = "how трябва да е default, beside, below, tab, pip или preview"
+this_machine_is_not_attached = "тази машина не е свързана"
+no_focused_pane_for_relative_board_path = "няма панел на фокус, спрямо който да се определи пътят до таблото"
+use_an_absolute_local_board_path_from = "от отдалечен панел използвайте абсолютен локален път до таблото"
+no_such_board_pane = "няма такъв панел с табло"
+board_must_be_a_path_or_board = "board трябва да е път или идентификатор на панел с табло"
+board_pane_closed = "панелът с таблото е затворен"
+
+[cli.plugins_cx_browser]
+browser_op_names_the_operation = "browser: `op` задава името на операцията"
+
+[cli.plugins_cx_canvas]
+canvas = "Платно"
+canvas_specification_must_be_a_table_of = "спецификацията на платното трябва да е таблица с полета"
+canvas_change_has_no_field = "промяната на платното няма поле `{key}` ({value_2})"
+unknown_canvas_placement = "непознато разположение на платното"
+this_host_s_tern_has_no_canvas = "Tern на този хост няма блокове с платна"
+canvas_change_is_empty_give_title_about = "промяната на платното е празна: посочете title, about, view, md, dock или set"
+only_the_canvas_owner_may_set_it = "само собственикът на платното може да го променя"
+pane_is_not_a_canvas = "панелът не е платно"
+the_canvas_shows_no_heading = "на платното няма заглавие #{fragment}"
+canvas_reveal_has_no_field_heading_anchor = "показването на позиция в платното не приема поле `{key}` (heading, anchor)"
+canvas_reveal_takes_a_heading_or_an = "за показване на позиция в платното посочете заглавие или котва"
+
+[cli.plugins_cx_carly]
+id_expected_an_integer_from_to = "id: очаква се цяло число от 0 до 4294967295"
+cx_ask_carly_needs_a_question = "cx:ask_carly изисква въпрос"
+missing_plugin_id = "липсва идентификатор на приставката"
+missing_export_name = "липсва име за експортиране"
+plugin_id_and_export_name_must_be = "идентификаторът на приставката и името за експортиране трябва да са низове"
+
+[cli.plugins_cx_db]
+db_unknown_connection_in_this_vm = "db: непозната връзка в тази VM"
+db_connection_ids_exhausted = "db: идентификаторите на връзки са изчерпани"
+db_the_engine_answered_something_else = "db: ядрото върна неочакван отговор"
+db_no_table_or_view = "db: няма таблица или изглед `{table}`"
+return_cx_db_exec_create_table_t = "return cx.db:exec({id}, 'CREATE TABLE t(a); INSERT INTO t VALUES (7)')"
+return_cx_db_query_select_a_from = "return cx.db:query({id}, 'SELECT a FROM t')"
+
+[cli.plugins_cx_docs]
+line_is_one_based = "номерирането за line започва от 1"
+unknown_document_placement = "непознато разположение на документа"
+document_did_not_open = "документът не се отвори"
+note_title_must_be_one_nonempty_line = "заглавието на бележката трябва да е на един непразен ред"
+current_host_is_not_attached = "текущият хост не е свързан"
+from_is_one_based = "номерирането за from започва от 1"
+query_must_not_be_empty = "query не трябва да е празно"
+choose_find_line_or_heading = "изберете find, line или heading"
+find_must_not_be_empty = "find не трябва да е празно"
+document_path_must_not_be_empty = "пътят до документа не трябва да е празен"
+document_changed_on_disk_retry_the_edit = "документът е променен на диска; опитайте отново да го редактирате"
+document_was_closed = "документът беше затворен"
+line_is_past_document_end = "редът е след края на документа"
+find_text_was_not_found = "търсеният текст не е намерен"
+heading_was_not_found = "заглавието не е намерено"
+heading_is_ambiguous = "заглавието не е еднозначно"
+document_is_binary_not_text = "документът е двоичен, а не текстов"
+document_is_read_only = "документът е само за четене"
+
+[cli.plugins_cx_git]
+git_log_limit_must_be_at_most = "ограничението за git log не трябва да надвишава 100000"
+git_diff_takes_staged_or_rev_not = "git diff приема staged или rev, но не и двете"
+unknown_git_block_placement = "непознато разположение на блока за Git"
+git_operates_on_local_repositories = "git работи с локални хранилища"
+git_no_such_pane = "git: няма такъв панел"
+git_no_repository_or_pane = "git: няма хранилище или панел `{text}`"
+relative_git_paths_need_a_local_pane = "относителните пътища за git изискват локален панел; използвайте абсолютен локален път"
+git_expects_a_repository_path_pane_id = "git очаква хранилище, път, идентификатор или спецификация на панел"
+unknown_revision = "непозната ревизия `{rev}`"
+git_repository_discovery_timed_out = "времето за откриване на хранилището на Git изтече"
+git_repository_loading_timed_out = "времето за зареждане на хранилището на Git изтече"
+
+[cli.plugins_cx_layout]
+could_not_start = "неуспешно стартиране на {value_1}"
+the_focused_directory_is_on_which_is = "Папката на фокус е на {name}, който не е свързан с Tern. Свържете този хост, преди да отворите терминал на него."
+unknown_direction_right_down_left_or_up = "непозната посока `{name}` (right, down, left или up)"
+
+[cli.plugins_cx_layout_ext]
+ratio_must_be_between_and = "ratio трябва да е между 0 и 1"
+no_focused_pane_to_open_beside = "няма панел на фокус, до който да се отвори нов панел"
+no_pane_in_any_tab = "в нито един раздел няма панел {value_1}"
+target_and_dir_open_a_split_beside = "target и dir отварят нов панел до съществуващ: използвайте ги с how със стойност beside (или само target със стойност over за how)"
+unknown_block_session_sole_block_already_there = "непознат блок или сесия, единственият блок вече е там или е посочен друг хост"
+unknown_corner_tl_tr_bl_br = "непознат ъгъл `{name}` (tl, tr, bl, br)"
+unknown_session = "непозната сесия"
+session_must_be_an_id_or_name = "session трябва да е идентификатор или име"
+rest_must_be_keep_or_last = "rest трябва да е keep или last"
+tab_must_be_an_id_or_tab = "tab трябва да е идентификатор или спецификация на раздел"
+blocks_must_contain_ids_or_block_specs = "blocks трябва да съдържа идентификатори или спецификации на блокове"
+
+[cli.plugins_cx_mod]
+no_cx_namespace = "в cx няма пространство от имена `{name}`"
+tern_carly_needs_a_scoped_window_callback = "tern.carly: изисква функция за обратно извикване с обхват на прозореца"
+cx_is_already_in_use = "cx вече се използва"
+unknown_toast_level_success_info_or_error = "непознато ниво на известието `{name}` (success, info или error)"
+no_program_runs_in_that_pane = "в този панел не се изпълнява програма"
+unknown_command = "непозната команда `{id}`"
+unknown_how = "непозната стойност за how: `{name}`"
+
+[cli.plugins_cx_notebook]
+could_not_open_notebook = "неуспешно отваряне на бележника"
+notebook_run_needs_exactly_one_of_cell = "notebook.run изисква точно едно от следните: cell или all=true"
+cell_kinds_code_markdown_raw = "видове клетки: код, Markdown, необработен текст"
+
+[cli.plugins_cx_places]
+host_disconnected = "връзката с хоста е прекъсната"
+session_needs_an_id_name_or_current = "за сесията се изисква идентификатор, име или @current"
+unknown_host_use_cx_hosts_list = "непознат хост; използвайте cx.hosts:list()"
+fingerprint_does_not_match = "отпечатъкът не съвпада"
+host_is_not_waiting_for_key_verification = "хостът не очаква проверка на ключа"
+cannot_disconnect_local_host = "връзката с локалния хост не може да се прекъсне"
+could_not_open_terminal = "терминалът не можа да се отвори"
+
+[cli.plugins_cx_procs]
+port_filtering_is_unavailable_the_sampler_has = "филтрирането по портове не е налично: модулът за събиране на проби не предоставя портове"
+unknown_process_sort = "непознат критерий за сортиране на процесите `{sort}`"
+process_limit_must_be = "ограничението за броя на процесите трябва да е в диапазона 1..5000"
+process_sampling_is_unavailable_on_this_platform = "Събирането на проби от процеси не е налично на тази платформа."
+requires_a_positive_u32_process_id = "изисква се положителен идентификатор на процес от тип u32"
+find_takes_a_process_name_or_positive = "find приема име на процес или положителен PID"
+profile_seconds_must_be = "продължителността на профилирането в секунди трябва да е в диапазона 1..3600"
+process = "Процес {pid}"
+profile_block_closed = "блокът за профилиране {pane} е затворен"
+profile_recording_interrupted = "записът на профила е прекъснат"
+
+[cli.plugins_cx_read]
+pane_must_be_an_id_or_resolve = "панелът трябва да се зададе чрез идентификатор или спецификация за намирането му"
+pane_not_found = "панелът не е намерен"
+no_program_runs_in_that_pane = "в този панел не се изпълнява програма"
+
+[cli.plugins_cx_screen]
+screen_pane_not_found = "панелът за екрана не е намерен"
+how_must_be_view_or_control = "how трябва да е view или control"
+display_discovery_unavailable = "откриването на дисплеи не е налично"
+
+[cli.plugins_cx_settings]
+expected_a_table = "очаква се таблица"
+
+[cli.plugins_cx_whiteboard]
+unknown_whiteboard_placement = "непознато разположение на бялата дъска"
+this_host_is_not_attached = "този хост не е свързан"
+read_options_are_a_table_of_fields = "опциите за четене се задават като таблица с полета"
+edits_are_a_list_of_edit_tables = "редакциите се задават като списък от таблици с промени"
+pane_not_found = "панелът не е намерен"
+
+[cli.plugins_cx_workspace]
+ratio_must_be_between_zero_and_one = "съотношението трябва да е между нула и едно"
+
+[cli.plugins_mod]
+nothing_handles_here = "Тук нищо не обработва „{act}“"
+canvas_action_must_be_an_object = "действието върху платното трябва да е обект"
+nothing_handles_here_2 = "Тук нищо не обработва „{value_1}“"
+
+[cli.plugins_ops_actions]
+new_block = "Нов блок от тип {value_1}"
+ran = "Изпълнено действие: {action}."
+unknown_action_actions_lists_action_ids = "Непознато действие `{action}`. actions извежда идентификаторите на действията."
+ambiguous_action_label_use_its_id = "Нееднозначен етикет на действие `{action}`; използвайте идентификатора му."
+ran_2 = "Изпълнено действие: {value_1}."
+no_ready_plugin_here_defines_block_type = "Тук няма приставка със състояние Ready, която да дефинира тип блок `{kind}`."
+action_is_no_longer_registered = "Действието `{id}` вече не е регистрирано."
+unknown_command_commands = "Непозната команда `{id}`. Команди: {value_2}"
+
+[cli.plugins_ops_agents]
+agent_gone = "агентът вече не е наличен"
+how_must_be_split_tab_or_replace = "how трябва да е split, tab или replace_if_alone"
+agent_command_cwd_and_prompt_must_not = "командата на агента, cwd и подканата не трябва да са празни"
+agent_prompt_must_not_be_blank = "подканата към агента не трябва да е празна"
+agent_has_exited = "агентът приключи работа"
+agent_already_has_a_pending_prompt = "агентът вече има чакаща подкана"
+
+[cli.plugins_ops_layout]
+unknown_how = "непозната стойност за how: `{name}`"
+no_tab = "няма раздел {id}"
+unknown_tab_color = "непознат цвят на раздела `{name}`"
+unknown_grouping = "непознато групиране `{name}`"
+
+[cli.plugins_ops_places]
+session_name_cannot_be_blank = "Името на сесията не може да е празно."
+rename_requires_a_nonblank_name = "За преименуване се изисква непразно име."
+unknown_session_operation = "Непозната операция със сесия `{operation}`."
+unknown_session = "Непозната сесия {value}."
+
+[cli.plugins_ops_procs]
+signal_requires_a_positive_u32_process_id = "signal изисква положителен идентификатор на процес от тип u32."
+unknown_process_signal = "Непознат сигнал за процес `{name}`."
+process = "Процес {pid}"
+process_signaling_is_unavailable_on_this_platform = "Изпращането на сигнали към процеси не е налично на тази платформа."
+
+[cli.plugins_ops_settings]
+unknown_preference = "Непозната настройка `{key}`."
+settings_must_serialize_as_an_object = "настройките трябва да се сериализират като обект"
+no_setting_starts_with = "Няма настройка, която започва с `{prefix}`."
+prompt_parts_collapse_must_be_a_boolean = "prompt_parts.collapse трябва да е булева стойност"
+is_null_or_a_boolean = "{key} приема null или булева стойност"
+unknown_describe_lists_its_values_or_custom = "Непознато {key}; describe извежда допустимите стойности (или custom:<one or two columns>)."
+unknown_describe_lists_its_values = "Непозната стойност за {key}; използвайте describe за списък с допустимите стойности."
+unknown_prompt_segment_describe_prompt_parts_layout = "Непознат сегмент на командния ред `{name}`; describe prompt_parts.layout извежда списъка със сегменти."
+unknown_layout = "Непознато оформление `{layout}`."
+unknown_keymap = "Непозната клавишна схема `{keymap}`."
+unknown_cloud_size = "Непознат размер на облака `{size}`."
+each_widget_needs_a_non_empty_string = "Всяка джаджа трябва да има непразен низ `id`."
+a_widget_s_style_is_the_word = "`style` на джаджата трябва да е име на поддържан стил (\"graph\"), а не {style}."
+takes_whole_px_or_a_percentage = "{key} приема цял брой пиксели (2, -1) или процент (\"20%\")."
+unknown_prompt_style_describe_lists_its_values = "Непозната стойност за prompt_style; използвайте describe за списък с допустимите стойности."
+unknown_theme_inspect_object_settings_and_cx = "Непозната тема `{name}`. inspect object=settings и cx.settings:themes() извеждат списъка с теми."
+overlapping_preference = "Припокриваща се настройка `{key}`."
+overlapping_preference_2 = "Припокриваща се настройка `{value_1}`."
+must_be = "{key} трябва да е в диапазона {value_2}–{value_3}."
+is_the_window_s_setting_not_the = "`{key}` е настройка на прозореца, а не на хоста: задайте я без host."
+lost_its_connection_before_it_answered = "Връзката с {value_1} прекъсна, преди да се получи отговор."
+did_not_answer_within_seconds = "Няма отговор от {value_1} в рамките на {value_2} секунди."
+did_not_say_its_settings = "Не са получени настройки от {name}."
+kept_at_its_tern_may_not_know = "При {name} настройката `{key}` остана със стойност {value}: възможно е Tern на този хост да не я разпознава."
+
+[cli.plugins_pending]
+lua_state_reset = "състоянието на Lua е нулирано"
+timed_out = "времето за изчакване на {value_1} изтече"
+
+[cli.plugins_window]
+widget = "джаджа {widget}"
+tern_command_bad_id_letters_digits_and = "tern.command: невалиден идентификатор `{cmd}` (букви, цифри, `_` и `-`; без `bind`)"
+tern_bind_the_action_is_a_name = "tern.bind: действието се задава като име или функция"
+tern_override_unknown_command = "tern.override: непозната команда `{command}`"
+tern_chrome_program_icon_empty_program = "tern.chrome.program_icon: празно име на програма"
+tern_chrome_program_icon_unknown_icon = "tern.chrome.program_icon: непозната икона `{name}`"
+tern_chrome_refresh_not_from_a_formatter = "tern.chrome.refresh: извикването не е от функция за форматиране"
+tern_files_button_bad_id_letters_digits = "tern.files.button: невалиден идентификатор `{id}` (букви, цифри, `_` и `-`)"
+tern_css_bad_name_letters_digits_and = "tern.css: невалидно име `{sheet}` (букви, цифри, `_` и `-`; без `styles`)"
+tern_on_unknown_window_event = "tern.on: непознато събитие на прозореца `{event}`"
+a_title_formatter_returns_a_string_or = "функцията за форматиране на заглавие връща низ или nil"
+a_status_formatter_returns_a_list_of = "функцията за форматиране на състоянието връща списък от сегменти или nil"
+a_route_returns_a_decision_table_or = "функцията за маршрутизиране връща таблица с решение или nil"
+a_route_decision_has_an_unknown_how = "решението за маршрутизиране съдържа непозната стойност за how: `{how}`"
+a_route_decision_sets_block_url_path = "решението за маршрутизиране задава block, url, path или handled = true"
+pane_information_is_not_a_table = "информацията за панела не е таблица"
+plugin_failed_to_load = "Неуспешно зареждане на приставката {value_1}"
+bind = "обвързване {n}"
+command = "команда {what}"
+files_button = "бутон „Файлове“ {id}"
+override = "замени {id}"
+available = "налично: {value_1}"
+
+[cli.plugins_window_carly]
+plugin_export_timed_out = "времето за изчакване на експортираната функция на приставката изтече"
+export_value_exceeds_mib = "експортираната стойност надвишава 1 MiB"
+bytes_cut = "\n[… отрязани байтове: {cut}]"
+tern_carly_export_sig_and_doc_need = "tern.carly.export: sig и doc трябва да са с дължина 1–1024 байта"
+tern_carly_export_at_most_exports_per = "tern.carly.export: най-много 16 експортирани функции на приставка"
+plugin_is_not_loaded = "приставката `{id}` не е заредена"
+no_export_plugins = "няма експортирана функция plugins.{id}.{name}"
+plugins_too_many_arguments = "plugins.{id}.{name}: твърде много аргументи"
+export = "експортирана функция {name}"
+plugin_export_returned_no_answer = "експортираната функция на приставката не върна отговор"
+lua_call_cancelled = "извикването на Lua е отменено"
+plugin_reloaded_before_answering = "приставката `{value_1}` се презареди, преди да отговори"
+
+[cli.plugins_window_secrets]
+tern_secrets_set_the_value_is_bytes = "tern.secrets.set: стойността е {value_1} байта, което надвишава ограничението от {MAX_VALUE} байта"
+
+[cli.profiling_cpuprofile]
+invalid_cpu_profile = "Невалиден профил на процесора: {message}"
+no_nodes = "няма възли"
+duplicate_node_id = "повтарящ се идентификатор на възел"
+unknown_child_node = "непознат дъщерен възел"
+node_has_multiple_parents = "възелът има повече от един родител"
+no_root_node = "няма коренов възел"
+multiple_root_nodes = "има повече от един коренов възел"
+tree_too_deep = "дървото е твърде дълбоко"
+disconnected_or_cyclic_nodes = "несвързани възли или възли в цикъл"
+sample_and_time_delta_counts_differ = "броят на пробите и броят на времевите разлики не съвпадат"
+unknown_sampled_node = "непознат възел в проба"
+sample_weight_overflow = "препълване на теглото на пробата"
+total_weight_overflow = "препълване на общото тегло"
+invalid_recording_times = "невалидни времена на записа"
+profile_too_large = "профилът е твърде голям"
+
+[cli.profiling_folded]
+line_is_not_folded_stacks = "Ред {value_1} не е във формат за свити стекове: „{line}“"
+
+[cli.profiling_linux]
+perf_record = "perf record: {err}"
+cannot_read_perf_script = "Неуспешно прочитане на изхода от perf script: {err}"
+perf_script = "perf script: {err}"
+perf_is_not_allowed_to_watch_this = "perf няма разрешение да наблюдава този процес."
+perf_failed = "Неуспешно изпълнение на perf ({status})."
+cannot_run = "Неуспешно изпълнение на {what}: {err}"
+cannot_start = "Неуспешно стартиране на {what}: {err}"
+
+[cli.profiling_mac]
+is_missing_it_comes_with_macos = "{value_1} липсва, въпреки че е част от macOS."
+cannot_start = "Неуспешно стартиране на {value_1}: {err}"
+sample_wrote_no_report = "sample не създаде отчет."
+sample_exited_with_status = "sample завърши със статус {value_1}."
+
+[cli.profiling_record]
+cannot_start_the_recording_thread = "Неуспешно стартиране на нишката за запис: {err}"
+this_system_has_no_process_profiler = "В системата няма инструмент за профилиране на процеси."
+
+[cli.profiling_sample]
+the_sample_report_has_no_call_graph = "В отчета от sample няма граф на извикванията."
+main_thread = "Главна нишка"
+several_threads = "Няколко нишки"
+thread = "Нишка {id}"
+
+[cli.profiling_win]
+tern_can_t_sample_itself_on_windows = "В Windows Tern не може да взема проби от собствения си процес."
+process = "Процес {value_1}"
+it_runs_as_another_user_or_elevated = "Процесът се изпълнява от друг потребител или с повишени права. За да го профилирате, стартирайте Tern като администратор."
+cannot_open_the_process = "Неуспешно отваряне на процеса: {value_1}"
+it_is_a_bit_process_tern_can = "Процесът е 32-битов. В Windows Tern може да профилира само 64-битови процеси."
+cannot_load_the_process_s_symbols = "Неуспешно зареждане на символите на процеса: {value_1}"
+thread = "Нишка {tid}"
+
+[cli.pulls]
+fix_flaky_park_tests = "Поправи нестабилните тестове за park"
+
+[cli.push_gateway]
+error_gone = "шлюзът за push известия вече не разпознава това устройство"
+error_not_url = "адресът на шлюза за push известия `{detail}` не е URL"
+error_insecure = "адресът на шлюза за push известия трябва да започва с https:// (http:// е разрешено само за 127.0.0.1 или localhost)"
+error_not_origin = "адресът на шлюза за push известия трябва да съдържа само произход и евентуално път"
+the_push_gateway_answered = "шлюзът за push известия отговори с {status}{value_2}"
+the_push_gateway_s_answer_names_no = "в отговора на шлюза за push известия липсва {key}"
+could_not_reach_the_push_gateway = "неуспешно свързване с шлюза за push известия: {e}"
+could_not_read_the_push_gateway_s = "неуспешно прочитане на отговора от шлюза за push известия: {e}"
+
+[cli.push_mod]
+error_not_an_answer = "`{detail}` не е отговор на заявка за одобрение"
+error_unheld = "този телефон няма такова разрешение"
+error_seal = "неуспешно запечатване на отговора: {detail}"
+the_push_gateway_forgot_the_device_it = "шлюзът за push известия вече не разпознава току-що регистрираното устройство"
+cannot_read_the_push_state = "неуспешно прочитане на състоянието на push известията: {e}"
+cannot_keep_the_push_state = "неуспешно запазване на състоянието на push известията: {e}"
+cannot_make_a_push_key = "неуспешно създаване на ключ за push известия: {e}"
+did_not_take_its_push_grant = "{value_1} не прие разрешението си за push известия: {error}"
+
+[cli.record]
+error_recording = "вече се записва в {detail}"
+error_idle = "не се извършва запис"
+error_thread = "неуспешно стартиране на компонента за запис: {detail}"
+a_recording_is_there_already = "там вече има запис"
+a_recording_thread_panicked = "нишка за запис прекъсна с критична грешка"
+
+[cli.report]
+tern_keeps_no_logs_on_this_machine = "Tern не пази журнали на този компютър"
+the_report_has_no_fields = "отчетът няма полета"
+answered = "{value_1} отговори с {status}"
+
+[cli.reviews]
+line = "Ред {end}"
+lines = "Редове {start}–{end}"
+
+[cli.sandbox_helper]
+tern_sandbox_helper = "tern sandbox --helper: {error}"
+tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: не може да обслужи контролер на ресурси: {error}"
+unknown_request = "непозната заявка"
+no_such_process = "няма такъв процес"
+not_your_process = "процесът не е на текущия потребител"
+a_system_process_or_one_that_changed = "процесът е системен или е променил идентификационните си данни"
+another_process_has_that_id_now = "идентификаторът вече принадлежи на друг процес"
+
+[cli.sandbox_linux]
+error_no_systemd = "за да се приложат ограниченията, разделът се стартира в потребителски обхват на systemd, но {detail} не е инсталиран"
+error_no_manager = "ограниченията на раздела изискват потребителския мениджър на systemd, но той е недостъпен: {detail}"
+error_no_cache = "няма папка за кеша, в която да се постави заключването на изолираната среда"
+error_not_in_scope = "този панел не е в обхвата на изолираната среда (неговата cgroup е {detail})"
+tern_sandbox_this_system_doesn_t_let = "tern sandbox: системата не позволява на текущия потребител да ограничава процесорното време (systemd не делегира контролера cpu); ограничението от {cpus} vCPU за раздела не се прилага"
+tern_sandbox_this_system_doesn_t_let_2 = "tern sandbox: системата не позволява на текущия потребител да ограничава паметта (systemd не делегира контролера memory); ограничението от {memory} MiB за раздела не се прилага"
+
+[cli.sandbox_macos]
+error_no_cache = "няма папка за кеширане на състоянието на изолираната среда"
+error_governor = "контролерът на ресурсите на изолираната среда не се стартира: {detail}"
+error_program = "програмата не се стартира: {program}: {source}"
+it_exited_at_once = "приключи веднага"
+
+[cli.sandbox_mod]
+error_unknown = "непозната опция {detail}"
+error_no_value = "за {detail} е необходима стойност"
+error_twice = "{detail} е зададено два пъти"
+error_number = "{flag} изисква цяло число, не по-малко от 1, а не {value}"
+error_name = "--name допуска само букви, цифри и -, а не {detail}"
+error_no_name = "Липсва --name"
+error_no_program = "Липсват -- и програмата за изпълнение"
+usage = "употреба: tern sandbox --name NAME [--cpus N] [--memory MIB] -- PROGRAM [ARG…]"
+unsupported = "tern sandbox: тази система не поддържа ограничения за разделите"
+tern_sandbox = "tern sandbox: {usage}\n{USAGE}"
+tern_sandbox_2 = "tern sandbox: {error}"
+
+[cli.session]
+command = "Команда"
+not_connected_to = "Няма връзка с {name}"
+this_tab_s_resource_limits_need_a = "Ограниченията на ресурсите за този раздел изискват по-нов демон за сесии. Изпълнете „Рестартирай демона за сесии“"
+could_not_start_the_shell = "Командната обвивка не можа да се стартира"
+runs_no_programs = "На {name} не се изпълняват програми"
+needs_a_newer_session_daemon_run_restart = "Необходим е по-нов демон за сесии. Изпълнете „Рестартирай демона за сесии“"
+tern_runs_no_programs_here = "Тук Tern не изпълнява програми"
+panes_can_t_move_to_another_host = "Панелите не могат да се преместват на друг хост"
+ignoring_notification_filter = "Филтърът за известия {rule_formatted} се игнорира"
+could_not_save_settings = "Настройките не можаха да се запазят"
+exit = "код за изход {status} · {value_2}"
+
+[cli.session_arrangement]
+unknown_tab_in_session = "непознат раздел {spec} в сесията {space}"
+is_a_block_in_tab = "{why}: {spec} е блок в раздела {value_3}"
+it_is_a_tab_of_session = "{why}: това е раздел от сесията {value_2}"
+its_tabs = "{why}; раздели: {value_2}"
+unknown_block = "непознат блок {spec}"
+is_a_tab_holding_blocks = "{why}: {spec} е раздел, който съдържа блоковете {value_3}"
+unknown_session = "непозната сесия"
+unknown_session_2 = "непозната сесия {space}"
+tab_occurs_in_two_groups = "разделът {id} се среща в две групи"
+block_occurs_in_two_groups = "блокът {id} се среща в две групи"
+block_is_on_another_host = "блокът {id} е на друг хост"
+an_empty_group_needs_an_existing_tab = "за празна група е необходим съществуващ раздел"
+block = "блок `{value_1}`"
+
+[cli.session_attach]
+restore_skipped = "{count, plural, one {Един блок не можа да се възстанови} other {{count} блока не можаха да се възстановят}}"
+ephemeral = "Временно:"
+reconnected = "Връзката е възстановена"
+waiting_for_the_session_daemon = "Изчаква се демонът за сесии"
+it_is_busy_this_window_s_sessions = "Демонът е зает · сесиите в този прозорец ще се отворят, щом отговори"
+restarted_the_session_daemon = "Демонът за сесии е рестартиран"
+the_session_daemon_couldn_t_switch_to = "Демонът за сесии не можа да премине към тази компилация"
+every_program_kept_running = "{why} · всички програми продължиха да работят"
+couldn_t_restart_the_session_daemon = "Демонът за сесии не можа да се рестартира"
+only_one_saved_window_was_opened = "Отворен е само един запазен прозорец"
+your_other_sessions_are_kept_use_tern = "Другите ви сесии са запазени. Използвайте `tern reopen KEY`, за да отворите някоя от тях."
+could_not_start_the = "Неуспешно стартиране: {what}"
+couldn_t_restart_tern = "Tern не можа да се рестартира"
+the_session_daemon_stopped = "Демонът за сесии спря"
+lost_the_connection_to = "Връзката с {name} прекъсна"
+lost_the_session_daemon = "Връзката с демона за сесии прекъсна"
+lost = "Връзката с {name} прекъсна"
+its_programs_keep_running_there_retry_from = "Програмите му продължават да работят там · опитайте отново от менюто на хоста"
+the_session_daemon_is_back = "Демонът за сесии отново работи"
+the_session_daemon_answered = "Демонът за сесии отговори"
+this_window_s_sessions_are_open = "Сесиите в този прозорец са отворени"
+the_session_daemon_did_not_answer_within = "демонът за сесии не отговори в рамките на {value_1} сек."
+browser_block = "Блок на браузъра {url}"
+file_block = "Файлов блок {value_1}"
+git_block = "Git блок {value_1}"
+in = "{kind} в {value_2}"
+
+[cli.session_control]
+the_window_could_not_take_the_command = "прозорецът не можа да приеме командата: {error}"
+
+[cli.session_file]
+not_a_request = "не е заявка: {error}"
+
+[cli.session_host_prefs]
+no_remote_host = "Няма такъв отдалечен хост. Командата inspect object=hosts показва списък с хостовете."
+is_not_connected = "Няма връзка с {value_1}."
+runs_a_tern_too_old_to_share = "Версията на Tern на {value_1} е твърде стара, за да споделя настройки."
+its_settings_did_not_decode = "Неуспешно декодиране на настройките на хоста: {error}"
+
+[cli.session_hosts]
+connected = "Свързан"
+connecting = "Свързване…"
+resuming = "Възобновяване…"
+disconnected = "Връзката е прекъсната: {error}"
+waiting_for_you_to_verify_its_key = "Изчаква се да потвърдите ключа на хоста"
+no_answer_for_a_few_seconds_typing = "Няма отговор от няколко секунди. Въведеното се запазва"
+reconnecting_attempt = "Повторно свързване (опит {attempt})…"
+the_connection_closed = "връзката е затворена"
+the_host_is_not_connected = "няма връзка с хоста"
+is_not_connected = "Няма връзка с {name}"
+paired_with = "Сдвоен с {name}"
+could_not_save_the_host_s_name = "Името на хоста не можа да се запази"
+too_many_hosts = "твърде много хостове"
+permission_denied = "достъпът е отказан"
+could_not_pin_its_key = "ключът на хоста не можа да се фиксира: {error}"
+could_not_trust = "{name} не можа да се отбележи като доверен хост"
+could_not_trust_s_new_key = "Новият ключ на {name} не можа да се отбележи като доверен"
+could_not_remember_the_host = "Хостът не можа да се запамети"
+is_gone_its_cloud_machine_was_discarded = "{name} вече не е наличен. Облачната му машина е премахната"
+could_not_forget = "Неуспешно премахване от запомнените хостове: {value_1}"
+could_not_move = "Неуспешно преместване: {value_1}"
+the_computer_refused_the_pairing_code = "компютърът отхвърли кода за сдвояване"
+your_computer_refused_this_code = "Компютърът ви отхвърли този код"
+codes_work_once_for_minutes_if_a = "Кодовете са еднократни и важат 10 минути. Ако и новият код бъде отхвърлен, обновете Tern на компютъра си и покажете нов код."
+this_machine_s_cloud_provider_no_longer = "Облачният доставчик на тази машина вече не съответства на настройките ви"
+could_not_connect_to = "Неуспешно свързване с {name}"
+
+[cli.session_pip]
+they_collapse_into_decks = "Свиват се в купчини"
+they_collapse_into_decks_hides_them_all = "Свиват се в купчини. С {keys} ги скривате всички"
+pictures_in_picture_over = "{n} прозорци в режим „Картина в картината“ над {name}"
+kept_as_a_block = "{name} е запазен като блок"
+kept_a_block_as_a_picture_in = "Един блок е запазен в режим „Картина в картината“"
+kept_blocks_as_pictures_in_picture = "{n} блока са запазени в режим „Картина в картината“"
+another_window_left_them_in_no_tab = "Друг прозорец ги е оставил извън всички раздели"
+
+[cli.session_plugin]
+canvas = "Платно"
+catalog_problems = "{count, plural, one {{count} приставка има проблеми} other {{count} приставки имат проблеми}}"
+no_plugin_on_defines_block_type = "Нито една приставка на {name} не дефинира типа блок {kind}"
+could_not_open_the_block = "Блокът не можа да се отвори"
+no_block_type_on_this_host = "на този хост няма тип блок {value_1}"
+could_not_start_the_block = "Блокът не можа да се стартира"
+
+[cli.session_poll]
+exited_with = "{what} приключи с код {status}"
+
+[cli.snippet]
+the_directory_doesn_t_exist = "папката {value_1} не съществува"
+couldn_t_start = "неуспешно стартиране на {program}: {e}"
+lost_the_program = "връзката с програмата прекъсна: {error}"
+
+[cli.update_tree]
+the_update_s_patch = "Корекцията от обновлението: {e}"
+it_doesn_t_match_its_checksum = "не съвпада с контролната си сума"
+couldn_t_make_from_the_patch = "{path} не можа да бъде създаден от кръпката: {e}"
+too_short = "твърде кратко"
+not_a_tree_patch = "не е кръпка за дърво"
+its_manifest_overruns_it = "манифестът излиза извън границите на кръпката"
+its_manifest_is_invalid = "манифестът е невалиден: {e}"
+it_names_a_path_tern_won_t = "посочен е път, в който Tern няма да записва: {path_formatted}"
+comes_before_its_folder = "{path} е посочен преди папката си"
+it_lists_twice = "{path} е посочен два пъти"
+links_to_nothing = "връзката {path} не сочи към нищо"
+has_no_sha = "за {path} липсва SHA-256"
+starts_from_a_path_tern_won_t = "за {path} е посочен начален път, от който Tern няма да чете: {value_2_formatted}"
+s_blob_overruns_the_patch = "блокът с данни за {path} излиза извън границите на кръпката"
+has_no_contents = "{path} няма съдържание"
+isn_t_installed_here = "{value_1} не е инсталиран тук"
+isn_t_the_file_the_patch_starts = "{value_1} не е файлът, от който започва кръпката"
+it_has_no_contents = "няма съдържание"
+seek_before_the_start = "позициониране преди началото"
+
+[cli.usage]
+error_json = "не е JSON: {detail}"
+error_not_object = "не е отчет за използването: не е JSON обект"
+omp_disabled_its_credentials = "omp деактивира данните си за удостоверяване"
+can_t_run_omp = "omp не може да се стартира"
+omp_usage_stopped = "отчитането на използването от omp спря"
+omp_s_usage_report_didn_t_read = "отчетът за използването от omp не можа да бъде прочетен"
+can_t_run_omp_2 = "omp не може да се стартира: {error}"
+omp_didn_t_answer = "omp не отговори"
+omp_failed = "omp завърши с грешка ({status})"
+
+[cli.web_fonts]
+no_window = "няма прозорец"
+status = "състояние {value_1}"
+
+[cli.session_pane]
+untitled_note = "Бележка без заглавие"
+processes = "Процеси"
+canvas = "Платно"
+screen = "Екран"
+carly = "Carly"
+new_block = "Нов блок"
+
+[cli.sealed]
+error_random = "липсва случайна еднократна стойност"
+error_too_long = "текстът е твърде дълъг за запечатване"
+
+[cli.themes_css]
+error_import = "@import трябва да посочва тема като низ: @import \"dark-nord\";"
+
+[cli.session_webdata]
+shared = "Споделено"
+private = "Лично"
+session = "Сесия"

@@ -285,7 +285,7 @@ impl<A: HasUi> Component<A> for Tabs<A> {
 			if tab.close {
 				let close = ui.create(Tag::Button);
 				ui.add_class(close, "kit-tab-close");
-				ui.set_attr(close, "aria-label", format!("Close {}", tab.label));
+				ui.set_attr(close, "aria-label", stencil_i18n::tr!("tabs.close", tab = tab.label.as_str()));
 				ui.append_text(close, "×");
 				ui.append(holder, close);
 				let callback = self.on_close.clone();

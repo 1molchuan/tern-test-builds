@@ -1,0 +1,17 @@
+[change]
+base_len = "ändringsuppsättningen förväntar sig {expected} byte, men texten innehåller {actual}"
+char_boundary = "position {at} ligger inte på en teckengräns"
+out_of_bounds = "ändringen {range} ligger efter textens slut ({base_len} byte)"
+unordered = "ändringen {range} ligger i fel ordning eller överlappar en annan ändring"
+
+[encoding]
+mixed = "Blandat"
+restart = "inte {assumed}: avkoda på nytt som {fallback}"
+
+[ot]
+base_len = "ändringen förväntar sig {actual} byte, men texten innehöll {expected}"
+future = "basversionen {base} är nyare än version {version}"
+stale = "basversionen {base} är äldre än {oldest}"
+
+[search]
+multiline = "mönster matchar bara inom en och samma rad"

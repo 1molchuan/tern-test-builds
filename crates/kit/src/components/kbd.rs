@@ -118,15 +118,15 @@ pub fn written_caps(written: &str) -> Vec<&str> {
 pub fn spoken_key(key: &str) -> String {
 	let lower = key.to_ascii_lowercase();
 	let name = match lower.as_str() {
-		"ctrl" | "control" => "Control",
-		"alt" | "option" | "opt" => "Option",
-		"shift" => "Shift",
-		"cmd" | "command" | "meta" | "super" | "win" => "Command",
-		"enter" | "return" => "Return",
-		"esc" | "escape" => "Escape",
+		"ctrl" | "control" => stencil_i18n::tr!("key.control"),
+		"alt" | "option" | "opt" => stencil_i18n::tr!("key.option"),
+		"shift" => stencil_i18n::tr!("key.shift"),
+		"cmd" | "command" | "meta" | "super" | "win" => stencil_i18n::tr!("key.command"),
+		"enter" | "return" => stencil_i18n::tr!("key.return"),
+		"esc" | "escape" => stencil_i18n::tr!("key.escape"),
 		_ => return keycap(key),
 	};
-	name.to_owned()
+	name.into_owned()
 }
 
 impl Kbds {
@@ -135,8 +135,8 @@ impl Kbds {
 
 	/// Sets the keys in order.
 	#[must_use]
-	pub fn keys(mut self, keys: &[&str]) -> Self {
-		self.keys = keys.iter().map(|&k| k.to_owned()).collect();
+	pub fn keys(mut self, keys: &[impl AsRef<str>]) -> Self {
+		self.keys = keys.iter().map(|k| k.as_ref().to_owned()).collect();
 		self.literal_then = false;
 		self
 	}

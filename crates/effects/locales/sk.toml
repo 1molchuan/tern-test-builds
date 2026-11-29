@@ -1,0 +1,22 @@
+# Slovenčina
+
+[css]
+blur-mask = "{function} vyžaduje masku s prechodom alebo adresou URL"
+bridge-name = "Názvy mostov sa začínajú na --"
+bridge-side = "Očakávala sa strana mosta"
+field-anchor = "{function} vyžaduje kotvu"
+flux-heat = "Intenzita tepla pre {function} musí byť od 0 do 1"
+follow-frequency = "Frekvencia pre {function} musí byť kladná"
+intro-layer = "Neznáma vrstva pre {function}"
+intro-pattern = "Neznámy vzor pre {function}"
+length-nonnegative = "Dĺžka musí byť nezáporná (kladná, ak sa to vyžaduje)"
+mesh-topology = "Sieť vyžaduje >=3 vrcholy a platné, navzájom odlišné indexy trojuholníkov"
+number-nonnegative = "Číslo musí byť nezáporné"
+particle-distribution = "Neznáme rozloženie častíc"
+perimeter-positions = "Polohy zarážok na obvode musia byť konečné"
+round-rect-exponent = "Exponent pre {function} musí byť v intervale [2, 8]"
+squash-range = "Miera stlačenia musí byť v intervale [0, 0.15]"
+time-finite = "Čas musí byť konečný"
+time-nonnegative = "Čas musí byť konečný a nezáporný (kladný, ak sa to vyžaduje)"
+union-shape = "{function} vyžaduje tvar"
+unsigned-integer = "Očakávalo sa 32-bitové celé číslo bez znamienka"

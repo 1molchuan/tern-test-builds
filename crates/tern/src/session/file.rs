@@ -1201,7 +1201,10 @@ impl Session {
 			Ok(request) => request,
 			Err(error) => {
 				tracing::warn!(host, error = %error, "malformed relayed open request");
-				reply.send(&Reply::Failed { error: format!("not a request: {error}") });
+				reply.send(&Reply::Failed { error: stencil_i18n::tr!(
+					"cli.session_file.not_a_request",
+					error = stencil_i18n::Arg::display(&error),
+				) });
 				return;
 			},
 		};

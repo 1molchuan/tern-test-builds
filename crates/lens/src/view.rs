@@ -74,22 +74,22 @@ const JOINTS: &str = "┌┐└┘├┤┬┴┼╭╮╰╯╞╡╪+|│";
 
 /// Viewers of files and data.
 pub const FAMILY: Family = Family {
-	title: "Viewers",
+	title_key: "families.viewers",
 	lenses: &[
 		Builtin {
 			id:       "view.file",
-			name:     "File contents",
-			commands: "cat, bat, head, tail",
+			name_key:     "builtins.view_file_name",
+			commands_key: "builtins.view_file_commands",
 		},
-		Builtin { id: "view.follow", name: "Followed logs", commands: "tail -f" },
-		Builtin { id: "view.diff", name: "Diffs", commands: "diff -u" },
-		Builtin { id: "view.json", name: "JSON and YAML", commands: "jq, yq, gron" },
+		Builtin { id: "view.follow", name_key: "builtins.view_follow_name", commands_key: "builtins.view_follow_commands" },
+		Builtin { id: "view.diff", name_key: "builtins.view_diff_name", commands_key: "builtins.view_diff_commands" },
+		Builtin { id: "view.json", name_key: "builtins.view_json_name", commands_key: "builtins.view_json_commands" },
 		Builtin {
 			id:       "view.sql",
-			name:     "Query results",
-			commands: "sqlite3, psql, mysql, duckdb",
+			name_key:     "builtins.view_sql_name",
+			commands_key: "builtins.view_sql_commands",
 		},
-		Builtin { id: "view.table", name: "Tables", commands: "column -t, csvlook" },
+		Builtin { id: "view.table", name_key: "builtins.view_table_name", commands_key: "builtins.view_table_commands" },
 	],
 	open,
 };
@@ -381,7 +381,7 @@ fn one(mut nodes: Vec<Node>) -> Option<Node> {
 /// One file's text as its extension reads best.
 fn body_view(name: &str, lines: &[&str], show: &Show<'_>) -> Node {
 	if lines.is_empty() {
-		return text(vec![span("empty", "muted")]);
+		return text(vec![span(stencil_i18n::tr!("view.empty"), "muted")]);
 	}
 	let lines: Vec<String> = match show.deco {
 		Deco::Plain => lines.iter().map(|l| (*l).to_owned()).collect(),
@@ -711,11 +711,7 @@ fn grid(head: Vec<String>, rows: Vec<Vec<String>>) -> Option<Node> {
 	if count > MAX_ROWS {
 		out.push(overflow(count - MAX_ROWS));
 	}
-	let label = if count == 1 {
-		String::from("1 row")
-	} else {
-		format!("{count} rows")
-	};
+	let label = stencil_i18n::tr!("view.rows", count = count);
 	out.push(text(vec![span(label, "muted")]));
 	Some(col(out))
 }
@@ -821,13 +817,13 @@ impl Level {
 	}
 
 	/// The badge text.
-	const fn name(self) -> &'static str {
+	fn name(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Error => "ERROR",
-			Self::Warn => "WARN",
-			Self::Info => "INFO",
-			Self::Debug => "DEBUG",
-			Self::Trace => "TRACE",
+			Self::Error => stencil_i18n::tr!("levels.error"),
+			Self::Warn => stencil_i18n::tr!("levels.warn"),
+			Self::Info => stencil_i18n::tr!("levels.info"),
+			Self::Debug => stencil_i18n::tr!("levels.debug"),
+			Self::Trace => stencil_i18n::tr!("levels.trace"),
 		}
 	}
 

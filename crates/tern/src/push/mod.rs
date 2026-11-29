@@ -381,17 +381,17 @@ pub struct Pressed {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AnswerError {
 	/// The button is none of the three answers an approval takes.
-	#[error("`{0}` does not answer an approval")]
+	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.push_mod.error_not_an_answer", detail = detail.as_str()))(.0))]
 	NotAnAnswer(String),
 	/// This phone holds no such grant: nothing could seal the answer, and
 	/// no host would take it.
-	#[error("this phone holds no such grant")]
+	#[error("{}", stencil_i18n::tr!("cli.push_mod.error_unheld"))]
 	Unheld,
 	/// The push state, which has the grant's key, could not be read.
 	#[error("{0}")]
 	Store(String),
 	/// The answer could not be sealed.
-	#[error("cannot seal the answer: {0}")]
+	#[error("{}", (|detail: &SealError| stencil_i18n::tr!("cli.push_mod.error_seal", detail = stencil_i18n::Arg::display(detail)))(.0))]
 	Seal(#[from] SealError),
 	/// The gateway did not take it.
 	#[error(transparent)]
@@ -610,7 +610,7 @@ impl<S: Store> Machine<S> {
 				Err(GatewayError::Unavailable(why)) => return Err(why),
 			}
 		}
-		Err(String::from("the push gateway forgot the device it just registered"))
+		Err(stencil_i18n::tr!("cli.push_mod.the_push_gateway_forgot_the_device_it").into_owned())
 	}
 
 	/// Reads the stored state once. Bytes that do not parse count as
@@ -622,7 +622,10 @@ impl<S: Store> Machine<S> {
 		let bytes = self
 			.store
 			.read()
-			.map_err(|e| format!("cannot read the push state: {e}"))?;
+			.map_err(|e| stencil_i18n::tr!(
+				"cli.push_mod.cannot_read_the_push_state",
+				e = stencil_i18n::Arg::display(&e),
+			))?;
 		let stored = bytes.map_or_else(Stored::default, |bytes| {
 			serde_json::from_slice(&bytes).unwrap_or_else(|error| {
 				tracing::warn!(%error, "the stored push state does not parse; starting over");
@@ -647,7 +650,10 @@ impl<S: Store> Machine<S> {
 		self
 			.store
 			.write(&bytes)
-			.map_err(|e| format!("cannot keep the push state: {e}"))
+			.map_err(|e| stencil_i18n::tr!(
+				"cli.push_mod.cannot_keep_the_push_state",
+				e = stencil_i18n::Arg::display(&e),
+			))
 	}
 
 	/// Sets a registration aside that `want` no longer fits (another
@@ -857,7 +863,10 @@ impl<S: Store> Machine<S> {
 	/// Keeps the grant `minted` for `host` with a fresh random key.
 	fn keep<L>(&mut self, host: &HostWant<L>, minted: gateway::Made) -> Result<(), String> {
 		let mut key = [0; 32];
-		getrandom::fill(&mut key).map_err(|e| format!("cannot make a push key: {e}"))?;
+		getrandom::fill(&mut key).map_err(|e| stencil_i18n::tr!(
+			"cli.push_mod.cannot_make_a_push_key",
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 		self.state().grants.push(Grant {
 			host: host.address.clone(),
 			label: host.label.clone(),
@@ -942,7 +951,11 @@ impl<S: Store> Machine<S> {
 				},
 				Err(error) => {
 					failed.get_or_insert_with(|| {
-						format!("{} did not take its push grant: {error}", host.label)
+						stencil_i18n::tr!(
+							"cli.push_mod.did_not_take_its_push_grant",
+							value_1 = stencil_i18n::Arg::display(&host.label),
+							error = stencil_i18n::Arg::display(&error),
+						)
 					});
 				},
 			}

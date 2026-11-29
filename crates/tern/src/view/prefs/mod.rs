@@ -77,6 +77,7 @@ mod prompt;
 mod remote;
 mod segments;
 
+use std::borrow::Cow;
 #[cfg(native)]
 use std::path::PathBuf;
 
@@ -197,22 +198,22 @@ impl Page {
 impl kit::Page for Page {
 	type Icon = Icon;
 
-	fn title(self) -> &'static str {
+	fn title(self) -> Cow<'static, str> {
 		match self {
-			Self::General => "General",
-			Self::Agents => "Agents",
-			Self::Appearance => "Appearance",
-			Self::Terminal => "Terminal",
-			Self::Lenses => "Lenses",
-			Self::Databases => "Databases",
-			Self::Notebooks => "Notebooks",
-			Self::Carly => "Carly",
-			Self::Keyboard => "Keyboard",
-			Self::Git => "Git",
-			Self::Plugins => "Plugins",
-			Self::Sessions => "Sessions",
-			Self::Hosts => "Hosts",
-			Self::Advanced => "Advanced",
+			Self::General => stencil_i18n::tr!("prefs.pages.general_title"),
+			Self::Agents => stencil_i18n::tr!("prefs.pages.agents_title"),
+			Self::Appearance => stencil_i18n::tr!("prefs.pages.appearance_title"),
+			Self::Terminal => stencil_i18n::tr!("prefs.pages.terminal_title"),
+			Self::Lenses => stencil_i18n::tr!("prefs.pages.lenses_title"),
+			Self::Databases => stencil_i18n::tr!("prefs.pages.databases_title"),
+			Self::Notebooks => stencil_i18n::tr!("prefs.pages.notebooks_title"),
+			Self::Carly => stencil_i18n::tr!("prefs.pages.carly_title"),
+			Self::Keyboard => stencil_i18n::tr!("prefs.pages.keyboard_title"),
+			Self::Git => stencil_i18n::tr!("prefs.pages.git_title"),
+			Self::Plugins => stencil_i18n::tr!("prefs.pages.plugins_title"),
+			Self::Sessions => stencil_i18n::tr!("prefs.pages.sessions_title"),
+			Self::Hosts => stencil_i18n::tr!("prefs.pages.hosts_title"),
+			Self::Advanced => stencil_i18n::tr!("prefs.pages.advanced_title"),
 		}
 	}
 
@@ -235,84 +236,68 @@ impl kit::Page for Page {
 		}
 	}
 
-	fn headline(self) -> &'static str {
+	fn headline(self) -> Cow<'static, str> {
 		match self {
-			Self::General => "Shell, tabs and selection",
-			Self::Agents => "Coding agents",
-			Self::Appearance => "Themes and interface style",
-			Self::Terminal => "The terminal itself",
-			Self::Lenses => "Native views of commands",
-			Self::Databases => "SQLite databases",
-			Self::Notebooks => "Jupyter notebooks",
-			Self::Carly => "Your assistant",
-			Self::Keyboard if MOBILE => "The key row and shortcuts",
-			Self::Keyboard => "Keyboard shortcuts",
-			Self::Git => "Git blocks and repositories",
-			Self::Plugins => "Luau plugins",
-			Self::Sessions => "Sessions that outlive the window",
-			Self::Hosts => "Remote hosts",
-			Self::Advanced => "Rendering, files and first-run offers",
+			Self::General => stencil_i18n::tr!("prefs.pages.general_headline"),
+			Self::Agents => stencil_i18n::tr!("prefs.pages.agents_headline"),
+			Self::Appearance => stencil_i18n::tr!("prefs.pages.appearance_headline"),
+			Self::Terminal => stencil_i18n::tr!("prefs.pages.terminal_headline"),
+			Self::Lenses => stencil_i18n::tr!("prefs.pages.lenses_headline"),
+			Self::Databases => stencil_i18n::tr!("prefs.pages.databases_headline"),
+			Self::Notebooks => stencil_i18n::tr!("prefs.pages.notebooks_headline"),
+			Self::Carly => stencil_i18n::tr!("prefs.pages.carly_headline"),
+			Self::Keyboard if MOBILE => stencil_i18n::tr!("prefs.pages.keyboard_mobile_headline"),
+			Self::Keyboard => stencil_i18n::tr!("prefs.pages.keyboard_headline"),
+			Self::Git => stencil_i18n::tr!("prefs.pages.git_headline"),
+			Self::Plugins => stencil_i18n::tr!("prefs.pages.plugins_headline"),
+			Self::Sessions => stencil_i18n::tr!("prefs.pages.sessions_headline"),
+			Self::Hosts => stencil_i18n::tr!("prefs.pages.hosts_headline"),
+			Self::Advanced => stencil_i18n::tr!("prefs.pages.advanced_headline"),
 		}
 	}
 
-	fn lead(self) -> &'static str {
+	fn lead(self) -> Cow<'static, str> {
 		match self {
-			Self::General => "What new blocks run, where new tabs start, and what a selection does.",
+			Self::General => stencil_i18n::tr!("prefs.pages.general_lead"),
 			Self::Agents => {
-				"What agent blocks run and where they open, when agents notify you while Tern is in \
-				 the background, and the ACP agents Tern opens in its own chat."
+				stencil_i18n::tr!("prefs.pages.agents_lead")
 			},
 			Self::Appearance => {
-				"Hover a theme to try it on the whole window; click to keep it. Layout, material and \
-				 density change the chrome around the terminals."
+				stencil_i18n::tr!("prefs.pages.appearance_lead")
 			},
 			Self::Terminal => {
-				"How programs and the shell's prompt draw, and the profile Tern is built with."
+				stencil_i18n::tr!("prefs.pages.terminal_lead")
 			},
 			Self::Lenses => {
-				"Commands Tern recognizes show their output as native views, the raw output one click \
-				 away. Turn a lens off and its commands print plain text from their next run; Terminal \
-				 › Native command output turns them all off."
+				stencil_i18n::tr!("prefs.pages.lenses_lead")
 			},
-			Self::Databases => "How database blocks open, browse and edit SQLite files.",
+			Self::Databases => stencil_i18n::tr!("prefs.pages.databases_lead"),
 			Self::Notebooks => {
-				"Which Python notebook blocks run, and how cells edit, run, show their outputs and \
-				 save, as Jupyter does."
+				stencil_i18n::tr!("prefs.pages.notebooks_lead")
 			},
 			Self::Carly => {
-				"Carly (⌘ twice) runs on your omp: she reads and types into your blocks, switches \
-				 tabs, opens things and remembers what you tell her. The microphone talks to her out \
-				 loud."
+				stencil_i18n::tr!("prefs.pages.carly_lead")
 			},
 			Self::Keyboard if MOBILE => {
-				"Keys of your own on the row over the software keyboard, and whether it composes words \
-				 in terminals; with a hardware keyboard, every command and its shortcuts."
+				stencil_i18n::tr!("prefs.pages.keyboard_mobile_lead")
 			},
 			Self::Keyboard => {
-				"Every command and its shortcuts: Tern's, or another terminal's over them. Hover a \
-				 row: + records a shortcut (keys typed one after another make a sequence, like a \
-				 prefix then a key; a modifier tapped alone counts, like ⌘ twice), × on a chord \
-				 removes it. Search finds a command by name or by its keys."
+				stencil_i18n::tr!("prefs.pages.keyboard_lead")
 			},
 			Self::Git => {
-				"How git blocks talk to your remotes, how much history they read and how diffs show; \
-				 who commits are signed as; and the focused repository's git-flow, LFS and sparse \
-				 checkout."
+				stencil_i18n::tr!("prefs.pages.git_lead")
 			},
 			Self::Plugins => {
-				"Plugins add blocks, command lenses, commands and styles, on this machine and on the \
-				 hosts you connect to. Each one can be turned off."
+				stencil_i18n::tr!("prefs.pages.plugins_lead")
 			},
 			Self::Sessions => {
-				"A session daemon owns every program, so closing a window only disconnects it. It \
-				 quits by itself once no window and no program is left."
+				stencil_i18n::tr!("prefs.pages.sessions_lead")
 			},
 			Self::Hosts => {
-				"Machines running tern remote serve, whose sessions join this window, and the host \
-				 keys Tern trusts."
+				stencil_i18n::tr!("prefs.pages.hosts_lead")
 			},
 			Self::Advanced => {
-				"How the window draws, where Tern keeps its settings, and the offers it makes once."
+				stencil_i18n::tr!("prefs.pages.advanced_lead")
 			},
 		}
 	}
@@ -483,6 +468,10 @@ impl PrefsApp for Tern {
 
 	const OWN: At = At::Client;
 
+	fn title(&self) -> Option<std::borrow::Cow<'static, str>> {
+		Some(stencil_i18n::tr!("prefs.mod.settings"))
+	}
+
 	fn prefs(&mut self) -> &mut kit::Prefs<Self> {
 		&mut self.prefs.kit
 	}
@@ -609,7 +598,7 @@ impl PrefsApp for Tern {
 			.into_iter()
 			.filter(|p| !SYSTEM.contains(p))
 			.collect();
-		vec![Group::new("App", app), Group::new("System", SYSTEM.to_vec())]
+		vec![Group::new(stencil_i18n::tr!("prefs.mod.app"), app), Group::new(stencil_i18n::tr!("prefs.mod.system"), SYSTEM.to_vec())]
 	}
 
 	fn build(&mut self, page: Page) {
@@ -665,7 +654,7 @@ impl PrefsApp for Tern {
 		phone::nav_row(self, page, row);
 	}
 
-	fn nav_group(&mut self, label: &'static str, items: NodeId) {
+	fn nav_group(&mut self, label: &str, items: NodeId) {
 		phone::nav_group(self, label, items);
 	}
 
@@ -833,7 +822,11 @@ pub fn mount(app: &mut Tern) {
 		<div class="tn-pf-scrim" aria-hidden="true" on:click={|app: &mut Tern, _| close(app)}/>
 	)
 	.root;
-	kit::mount(app, stage, kit::Options { title: "Settings", search: true, form: Form::Sheet });
+	kit::mount(
+		app,
+		stage,
+		kit::Options { title: stencil_i18n::tr!("prefs.mod.settings").into(), search: true, form: Form::Sheet },
+	);
 	let root = app.prefs.kit.root();
 	phone::mount(app, root);
 	let Some(close) = appearance::find(&app.ui, root, "pf-close") else {
@@ -844,8 +837,8 @@ pub fn mount(app: &mut Tern) {
 	};
 	let ui = &mut app.ui;
 	let eye = ui!(ui, brand =>
-		<button class="icon-btn tn-pf-eye" title="Hold to see behind Settings"
-			aria-label="See behind Settings"
+		<button class="icon-btn tn-pf-eye" title={stencil_i18n::tr!("prefs.mod.hold_to_see_behind_settings")}
+			aria-label={stencil_i18n::tr!("prefs.mod.see_behind_settings")}
 			on:pointerdown={|app: &mut Tern, ev: &mut Event| {
 				if ev.button == PointerButton::Primary {
 					app.ui.set_pointer_capture(ev.current);
@@ -935,6 +928,14 @@ pub fn stage_resized(app: &mut Tern) {
 		kit::set_wide(app, wide);
 		app.render();
 	}
+}
+
+/// Rebuilds the mounted settings with the latest translations.
+pub(super) fn refresh(app: &mut Tern) {
+	if is_open(app) {
+		seen(app);
+	}
+	kit::refresh(app);
 }
 
 /// Shows the window's dim, gives the sheet its column of pages when there

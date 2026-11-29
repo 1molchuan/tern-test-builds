@@ -1,0 +1,9 @@
+[command]
+empty_line = "een lege regel"
+spelling = "controleer de spelling van de tekstvelden in het doeldocument met een woordenboek waarin alleen de opgegeven WORD-woorden als fout gelden (GUESS: bijbehorende suggesties; off: geen spellingcontrole)"
+unknown = "{command}: geen commando van stencil-spelling"
+
+[menu]
+ignore = "Spelling negeren"
+learn = "Spelling leren"
+no_guesses = "Geen suggesties gevonden"

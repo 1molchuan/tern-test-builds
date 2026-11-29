@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "hindi ma-serve ang bench protocol"
+serving = "sine-serve ang {protocol} sa udp {bound}; pindutin ang Ctrl-C para ihinto"
+udp_way = "dapat {scheme} ang scheme ng WAY na ibinigay sa {flag}"
+
+[cli]
+bind = "hindi ma-bind ang node"
+cause = "  dahil: {error}"
+cold_connects = "{samples} cold connect sa {node} sa pamamagitan ng {way}"
+connect = "hindi makakonekta sa server"
+echoes = "{samples} echo sa iisang koneksyon"
+field_help = "Ang WAY ay {udp} o {relay} (itinuturing na {relay} ang lumang {iroh}). Ang client na kumokonekta sa\n{relay} nang walang {relay_flag} ay gumagamit ng relay ng Stencil; nagpi-pin ang {ca_flag} ng DER o PEM certificate sa\nhalip na gamitin ang OS trust store; gumagamit ng link na walang encryption ang {http} relay URL (test relay).\nNilalagyan ng {name_flag} ng pangalan ang process para matukoy at ma-terminate ito ng runbook, at ginagamit din ang pangalan sa mga linya ng output ng row."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "dapat 1 o higit pa ang {flag}"
+key = "hindi magawa o ma-load ang key ng node"
+needs_value = "kailangan ng value ang {flag}"
+no_command = "walang command"
+one_of = "dapat isa sa {choices} ang {flag}"
+receive_bytes = "{bytes} byte na ibinalik ng server sa iisang stream"
+required = "kailangan ng {command} ang {flag}"
+runtime = "hindi masimulan ang runtime: {error}"
+send_bytes = "{bytes} byte sa iisang stream"
+stream = "hindi mabuksan ang stream"
+unexpected = "hindi inaasahang {flag}"
+unknown_command = "hindi kilalang command na {command}"
+unknown_flag = "hindi kilalang flag na {flag}"
+usage = "paggamit:"
+
+[cli.field]
+alpns = "mula 1 hanggang {maximum} ang {flag}"
+blob_interval = "dapat mas mataas sa 0 ang {flag}"
+cert_file = "hindi mabasa o maisulat ang certificate na {path}"
+cert_pem = "walang certificate sa {path}"
+frame_limit = "hanggang {size} byte lang bawat frame"
+link_down = "hindi na-establish ang link sa loob ng {duration}"
+listen = "hindi ma-serve ang protocol"
+metrics = "hindi maisulat ang metrics file"
+no_peers = "walang peer"
+only_none = "{flag} {value}: {none} lang"
+pause = "dapat matapos ang pause bago ang {flag}"
+peer_no_way = "walang paraan para kumonekta sa {node}"
+peers_file = "hindi mabasa ang peers file na {path}"
+proxy_bind = "hindi ma-bind ang proxy"
+relay = "hindi masimulan ang UDP relay"
+send_bytes = "{bytes} byte sa iisang stream, hanggang {limit} lang"
+silent = "walang natanggap sa link sa loob ng {duration}"
+stdout = "hindi makapagsulat sa standard output"
+task = "may nabigong pagsukat"
+tried = "  sinubukan ang {way}: {error}"
+
+[connect]
+busy = "abala ang peer sa {alpn}"
+closed = "naka-shut down ang node na ito"
+no_protocol = "hindi sinusuportahan ng peer ang {alpn}"
+no_ways = "walang alam na ruta papunta sa node"
+not_serving = "hindi kasalukuyang nagsi-serve ng {alpn} ang peer"
+refused = "tinanggihan ng peer: {reason}"
+unreachable = "hindi maabot gamit ang {count} ruta"
+
+[frame]
+too_large = "masyadong malaki ang frame"
+
+[join]
+denied = "tumanggi ang target: {reason}"
+exporter = "walang TLS exporter sa koneksyon"
+malformed = "nagpadala ang target ng mensaheng mali ang format"
+sign = "hindi nakapag-sign ang key"
+stream = "pumalya ang join stream"
+unexpected = "sumagot ang target nang wala sa tamang pagkakasunod-sunod"
+
+[listen]
+already_claimed = "sineserbisyuhan na ng aktibong listener ang protocol"
+closed = "naka-shut down ang node"
+not_declared = "hindi dineklara ang protocol noong nag-bind ang node"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "node ID: 64 na hex digit o 32 byte"
+invalid_encoding = "hindi node ID (64 na hex digit o 52 base32 character)"
+invalid_key = "hindi node ID (walang Ed25519 public key)"
+not_ed25519 = "hindi Ed25519 key"
+
+[parse_way]
+expected = "ruta: {udp} o {relay}"
+invalid = "ang ruta ay dapat {udp} o {relay}"
+invalid_host = "hindi host (ilagay sa bracket ang IPv6 address)"
+invalid_port = "hindi port"
+iroh_id = "hindi node ID ang kasunod ng {prefix}"
+no_host = "walang host bago ang port"
+no_port = "walang port pagkatapos ng host"
+zero_port = "hindi puwedeng kumonekta sa port 0"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "ang {fingerprint} ay hindi {prefix} fingerprint"
+no_file_name = "walang pangalan ng file sa path ng known hosts"
+not_directory = "hindi folder ang {path}"
+not_regular = "hindi regular na file ang {path}"
+owned_by_other = "pagmamay-ari ng ibang user"
+owned_by_uid = "pagmamay-ari ng uid {uid}"
+writable_by_others = "puwedeng sulatan ng ibang user (mode {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "ang access policy ({rules})"
+missing = "{path} (wala: tinatanggihan ang lahat ng pag-login)"
+no_rules = "walang rule para sa {directive}: tinatanggihan ang lahat ng pag-login"
+one_rule = "1 rule para sa {directive}"
+own_keys = "ang built-in na user-mode policy (anumang key sa sarili mong {file})"
+rules = "{count} rule para sa {directive}"
+
+[proxy]
+invalid = "walang proxy URL na tinutukoy ang {var}"
+scheme = "{var}={proxy}: mga {http} at {https} proxy lang ang sinusuportahan"
+
+[relay]
+bad_url = "hindi {https} ang relay URL na {url} ({http} kung test relay)"
+broken = "naputol ang link sa relay"
+closed = "isinara ng relay ang link ({reason})"
+ended = "tinapos ng relay ang link"
+https_proxy = "{https} ang proxy na {proxy}; sa {http} proxy lang puwedeng dumaan ang relay link"
+no_id = "kailangan ng rutang dumadaan sa relay ang ID ng node na kokonektahan"
+no_peer = "walang link sa relay ang node na {node}"
+no_relay = "walang relay ang node na ito"
+protocol = "lumabag ang relay sa protocol"
+proxy = "tinanggihan ng proxy ang tunnel: {status}"
+proxy_no_answer = "walang sagot"
+proxy_setting = "hindi magamit ang proxy setting"
+timeout = "hindi sumagot ang relay sa loob ng {duration}"
+tls = "pumalya ang TLS handshake sa relay"
+unreachable = "hindi maabot ang {at}"
+untrusted = "hindi pinagkakatiwalaan ang certificate ng relay (may proxy bang nag-iinspeksyon ng TLS na hindi pa naka-install ang root certificate?)"
+upgrade = "tinanggihan ng relay ang WebSocket upgrade"
+
+[relay_frame]
+bad_body = "mali ang format ng body ng relay frame na may type na {kind}"
+truncated = "lumampas ang relay frame sa dulo ng mensahe nito"
+
+[relay_hint]
+proxy = "nasa likod ng HTTP proxy? itakda ang {https_proxy} (at {no_proxy}) para sa service"
+trust = "may proxy bang nag-iinspeksyon ng TLS (Zscaler at mga katulad nito)? i-install ang root certificate nito sa system trust store (ang System keychain sa macOS)"
+
+[ssh]
+encrypted = "naka-encrypt; idagdag ito sa {agent}"
+no_agent = "walang {agent} (hindi nakatakda ang {socket} o {config})"
+security_key = "sa {agent} nagse-sign ang security key; idagdag ito roon"
+short_rsa = "{bits}-bit na RSA key (kailangan ng {minimum} bit o higit pa)"
+signature = "nagbalik ang ssh-agent ng {algorithm} signature na hindi magamit"
+unreadable = "hindi mabasa ang public key: {error}"
+unsupported = "hindi sinusuportahan ang mga {algorithm} key"
+
+[ssh_agent]
+malformed = "mali ang format ng mensahe ng ssh-agent"
+refused = "tumangging mag-sign ang agent"
+too_large = "masyadong malaki ang mensahe"
+
+[tailscale]
+json = "mali ang format ng JSON ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "mali ang format ng sagot: {head}"
+no_json = "walang JSON sa sagot: {head}"
+no_principal = "walang login o tag ang peer"
+not_installed = "hindi naka-install ang tailscale (walang LocalAPI, walang CLI)"
+timeout = "nag-timeout ang tailscale"
+too_large = "masyadong malaki ang sagot"
+
+[tls]
+no_exporter = "walang keying material para sa koneksyong ito"
+
+[way]
+connect = "hindi makapagsimula ng koneksyon"
+connection = "pumalya ang koneksyon"
+no_address = "walang address"
+relay = "hindi maabot ng relay ang node"
+resolve = "hindi ma-resolve ang {host}"
+timeout = "walang sagot sa loob ng {duration}"
+tls = "hindi magawa ang TLS configuration"
+wrong_key = "{seen} ang key doon, hindi ang key ng node na {expected}"

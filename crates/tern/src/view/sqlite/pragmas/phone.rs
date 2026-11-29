@@ -12,6 +12,7 @@
 //! Reset (it confirms, naming how many) and Save (the batch; a success
 //! notification once they are read back).
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
 
@@ -52,8 +53,8 @@ pub fn mount(ui: &mut Ui<Tern>, area: NodeId, id: u64) -> Phone {
 			<div class="sqq-pr-list">
 				<label class="sqp-filter sqq-pr-find">
 					<i:search/>
-					<input ref=find type="search" spellcheck="false" placeholder="Find a pragma"
-						aria-label="Find a pragma" on:input={move |app: &mut Tern, _| app.render()}/>
+					<input ref=find type="search" spellcheck="false" placeholder={tr!("sqlite.pragmas_phone.find_a_pragma")}
+						aria-label={tr!("sqlite.pragmas_phone.find_a_pragma")} on:input={move |app: &mut Tern, _| app.render()}/>
 				</label>
 				<div ref=rows class="sqq-pr-rows"/>
 			</div>
@@ -85,7 +86,7 @@ fn shown_value(control: Control, value: &str) -> String {
 		Control::Choice(choices) => choices
 			.iter()
 			.find(|(v, _)| *v == value)
-			.map_or_else(|| value.to_owned(), |(_, l)| (*l).to_owned()),
+			.map_or_else(|| value.to_owned(), |(_, l)| super::choice_label(l).into_owned()),
 		Control::Check | Control::Number { .. } => value.to_owned(),
 	}
 }
@@ -119,11 +120,11 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 	if let Some(pr) = picking {
 		ui.remove_attr(p.phone.picker, "hidden");
 		ui.add_class(p.phone.picker, "sqq-push");
-		let head = phone_query::head(ui, p.phone.picker, pr.label, pr.name);
+		let head = phone_query::head(ui, p.phone.picker, &(pr.label)(), pr.name);
 		let _ = head;
 		let current = value_of(pr.name);
 		let g =
-			ui!(ui, p.phone.picker => <div class="sqq-pr-g" role="radiogroup" aria-label={pr.label}/>)
+			ui!(ui, p.phone.picker => <div class="sqq-pr-g" role="radiogroup" aria-label={(pr.label)()}/>)
 				.root;
 		if let Control::Choice(choices) = pr.control {
 			for (value, label) in choices {
@@ -134,13 +135,13 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 					<button class="sqq-pr-opt tp-press" type="button" role="radio"
 						aria-checked={if on { "true" } else { "false" }} data-key={format!("pick-{value}")}
 						on:click={move |app: &mut Tern, _| pick(app, id, name, v.clone())}>
-						<span class="sqq-pr-ol">{*label}</span>
+						<span class="sqq-pr-ol">{super::choice_label(label)}</span>
 						<span class="sqq-pr-ck" class:on={on} aria-hidden="true"><i:check/></span>
 					</button>
 				);
 			}
 		}
-		ui!(ui, p.phone.picker => <p class="sqq-pr-help">{pr.help}</p>);
+		ui!(ui, p.phone.picker => <p class="sqq-pr-help">{(pr.help)()}</p>);
 	} else {
 		ui.set_attr(p.phone.picker, "hidden", "");
 	}
@@ -148,11 +149,11 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 	let list = p.phone.rows;
 	ui.clear_children(list);
 	if !writable {
-		ui!(ui, list => <p class="sqq-pr-note">"Opened read-only: pragmas can't be changed."</p>);
+		ui!(ui, list => <p class="sqq-pr-note">{tr!("sqlite.pragmas_phone.opened_read_only_pragmas_can_t_be")}</p>);
 	}
 	let hit = |pr: &super::Pragma| {
 		find.is_empty()
-			|| [pr.label, pr.name, pr.help]
+			|| [(pr.label)().as_ref(), pr.name, (pr.help)().as_ref()]
 				.iter()
 				.any(|t| t.to_lowercase().contains(&find))
 	};
@@ -163,8 +164,8 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 			continue;
 		}
 		found = true;
-		ui!(ui, list => <h3 class="sqq-pr-gt">{title}</h3>);
-		let g = ui!(ui, list => <div class="sqq-pr-g" role="group" aria-label={title}/>).root;
+		ui!(ui, list => <h3 class="sqq-pr-gt">{title()}</h3>);
+		let g = ui!(ui, list => <div class="sqq-pr-g" role="group" aria-label={title()}/>).root;
 		for pr in hits {
 			let value = value_of(pr.name);
 			let changed = p.edits.contains_key(pr.name);
@@ -173,12 +174,12 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 				<div class="sqq-pr-row" class:changed={changed} data-key={format!("pr-{name}")}>
 					<div ref=main class="sqq-pr-main">
 						<span class="sqq-pr-l">
-							<span class="sqq-pr-t"><i class="sqq-pr-dot" aria-hidden="true"/>{pr.label}</span>
+							<span class="sqq-pr-t"><i class="sqq-pr-dot" aria-hidden="true"/>{(pr.label)()}</span>
 							<span class="sqq-pr-n">{pr.name}</span>
 						</span>
 						<span ref=trail class="sqq-pr-v"/>
 					</div>
-					<p class="sqq-pr-help">{pr.help}</p>
+					<p class="sqq-pr-help">{(pr.help)()}</p>
 				</div>
 			);
 			match pr.control {
@@ -216,7 +217,7 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 					// the number pad.
 					ui.add_class(row.main, "num");
 					let input = ui!(ui, row.trail =>
-						<input class="sqq-pr-num" type="text" inputmode="numeric" aria-label={pr.label}
+						<input class="sqq-pr-num" type="text" inputmode="numeric" aria-label={(pr.label)()}
 							on:blur={move |app: &mut Tern, ev: &mut Event| {
 								let v = app.ui.input_value(ev.current).trim().to_owned();
 								if v.parse::<i64>().is_ok() {
@@ -236,20 +237,16 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 		}
 	}
 	if !found {
-		ui!(ui, list => <p class="sqq-pr-note">{format!("No pragma matches “{find}”.")}</p>);
+		ui!(ui, list => <p class="sqq-pr-note">{tr!("sqlite.pragmas_phone.no_pragma_matches_find", find = stencil_i18n::Arg::display(&(find)))}</p>);
 	}
 	// The capsule: the pending changes.
 	let n = p.edits.len();
 	let cap = (n > 0 && writable).then(|| {
-		let text = if n == 1 {
-			String::from("1 pragma changed")
-		} else {
-			format!("{n} pragmas changed")
-		};
+		let text = tr!("sqlite.pragmas_phone.n_pragmas_changed", count = n);
 		Capsule::new(text)
-			.sub("not saved yet")
-			.undo("Reset", move |app| ask_reset(app, id))
-			.commit("Save", move |app| {
+			.sub(tr!("sqlite.pragmas_phone.not_saved_yet"))
+			.undo(tr!("sqlite.pragmas_phone.reset"), move |app| ask_reset(app, id))
+			.commit(tr!("sqlite.pragmas_phone.save"), move |app| {
 				if let Some(v) = app.stage.sqlite_mut(id) {
 					v.pragmas.phone.saving = true;
 				}
@@ -263,17 +260,13 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 /// Reset: confirms with the count, then drops the edits.
 fn ask_reset(app: &mut Tern, id: u64) {
 	let n = app.stage.sqlite(id).map_or(0, |v| v.pragmas.edits.len());
-	let what = if n == 1 {
-		String::from("Reset 1 pragma")
-	} else {
-		format!("Reset {n} pragmas")
-	};
+	let what = tr!("sqlite.pragmas_phone.reset_n_pragmas", count = n);
 	let message = stencil_system::MessageBox {
 		kind:     stencil_system::MessageKind::Warning,
 		title:    Some(format!("{what}?")),
-		message:  String::from("The values go back to what the database holds."),
+		message:  tr!("sqlite.pragmas_phone.the_values_go_back_to_what_the").into_owned(),
 		detail:   None,
-		buttons:  vec![what, String::from("Cancel")],
+		buttons:  vec![what, tr!("sqlite.pragmas_phone.cancel").into_owned()],
 		default:  1,
 		cancel:   Some(1),
 		checkbox: None,

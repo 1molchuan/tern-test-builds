@@ -1,0 +1,32 @@
+[name]
+required = "Kailangan ng pangalan"
+separator = "Bawal ang \"/\" sa pangalan"
+nul = "Bawal ang NUL character sa pangalan"
+dots = "Hindi valid na pangalan ang \".\" at \"..\""
+copy = "kopya"
+
+[operation]
+move = "Hindi mailipat ang \"{path}\""
+move_into_itself = "Hindi mailipat ang \"{name}\" papunta sa sarili nito"
+copy = "Hindi makopya ang \"{path}\""
+copy_into_itself = "Hindi makopya ang \"{name}\" papunta sa sarili nito"
+not_in_trash = "Wala na sa Trash ang \"{name}\""
+special_file = "Hindi makopya ang isang special file"
+already_exists = "May \"{name}\" na"
+no_longer_exists = "Wala na ang \"{name}\""
+
+[listing]
+permission_denied = "Walang pahintulot"
+not_found = "Walang ganoong file o folder"
+not_a_folder = "Hindi folder"
+loop = "Loop"
+
+[protocol]
+malformed = "mali ang format ng files message"
+newer = "files message mula sa mas bagong protocol"
+
+[status]
+untracked = "hindi naka-track"
+staged = "naka-stage"
+modified = "nabago"
+conflicted = "may conflict"

@@ -40,15 +40,16 @@ fn change(lua: &Lua, spec: Table, caller: &Caller, fields: &[&str]) -> mlua::Res
 	let mut value: Value = lua.from_value(mlua::Value::Table(spec))?;
 	let object = value
 		.as_object_mut()
-		.ok_or_else(|| mlua::Error::runtime("canvas specification must be a table of fields"))?;
+		.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_canvas.canvas_specification_must_be_a_table_of").into_owned()))?;
 	if let Some(key) = object
 		.keys()
 		.filter(|key| !fields.contains(&key.as_str()))
 		.min()
 	{
-		return Err(mlua::Error::runtime(format!(
-			"canvas change has no field `{key}` ({})",
-			fields.join(", ")
+		return Err(mlua::Error::runtime(stencil_i18n::tr!(
+			"cli.plugins_cx_canvas.canvas_change_has_no_field",
+			key = stencil_i18n::Arg::display(&key),
+			value_2 = stencil_i18n::Arg::display(&(fields.join(", "))),
 		)));
 	}
 	object.insert(String::from("owner"), Value::String(owner(caller).to_owned()));
@@ -71,7 +72,7 @@ impl UserData for CanvasCx<'_> {
 			crate::plugins::ops::layout::begin(&mut app, &cx.caller);
 			let shown = super::layout_ext::Shown::capture(&app.session);
 			let how = super::super::how(how.as_deref().unwrap_or("beside"), before)
-				.ok_or_else(|| mlua::Error::runtime("unknown canvas placement"))?;
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_canvas.unknown_canvas_placement").into_owned()))?;
 			let how = placement.place(&app.session, how)?;
 			let host = app.session.current_host();
 
@@ -79,7 +80,7 @@ impl UserData for CanvasCx<'_> {
 				.session
 				.new_plugin_block(host, CANVAS, Vec::new(), None, how)
 			else {
-				return Ok((None, Some(String::from("this host's Tern has no canvas blocks"))));
+				return Ok((None, Some(stencil_i18n::tr!("cli.plugins_cx_canvas.this_host_s_tern_has_no_canvas").into_owned())));
 			};
 			placement.size(&mut app, pane, how);
 			if !focus {
@@ -92,7 +93,7 @@ impl UserData for CanvasCx<'_> {
 			let pane = app_id(pane);
 			if spec.is_empty() {
 				return Err(mlua::Error::runtime(
-					"canvas change is empty: give title, about, view, md, dock or set",
+					stencil_i18n::tr!("cli.plugins_cx_canvas.canvas_change_is_empty_give_title_about").into_owned(),
 				));
 			}
 			let mut update = change(lua, spec, &cx.caller, SET_FIELDS)?;
@@ -108,7 +109,7 @@ impl UserData for CanvasCx<'_> {
 			if matches!(cx.caller.as_ref(), Caller::Carly { .. }) {
 				update.owner.clone_from(&current.owner);
 			} else if current.owner != owner(&cx.caller) {
-				return Err(mlua::Error::runtime("only the canvas owner may set it"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_canvas.only_the_canvas_owner_may_set_it").into_owned()));
 			}
 			current
 				.apply(update.clone())
@@ -121,12 +122,15 @@ impl UserData for CanvasCx<'_> {
 			let fragment = reveal_target(&target)?;
 			let mut app = borrow(&cx.app)?;
 			if get(&app.session, pane).is_none() {
-				return Err(mlua::Error::runtime("pane is not a canvas"));
+				return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_canvas.pane_is_not_a_canvas").into_owned()));
 			}
 			if crate::view::reveal_heading(&mut app, pane, &fragment) {
 				Ok((true, None))
 			} else {
-				Ok((false, Some(format!("the canvas shows no heading #{fragment}"))))
+				Ok((false, Some(stencil_i18n::tr!(
+					"cli.plugins_cx_canvas.the_canvas_shows_no_heading",
+					fragment = stencil_i18n::Arg::display(&fragment),
+				))))
 			}
 		});
 		methods.add_method("get", |lua, cx, pane: i64| {
@@ -153,15 +157,16 @@ fn reveal_target(target: &Table) -> mlua::Result<String> {
 	for pair in target.clone().pairs::<String, mlua::Value>() {
 		let (key, _) = pair?;
 		if !matches!(key.as_str(), "heading" | "anchor") {
-			return Err(mlua::Error::runtime(format!(
-				"canvas reveal has no field `{key}` (heading, anchor)"
+			return Err(mlua::Error::runtime(stencil_i18n::tr!(
+				"cli.plugins_cx_canvas.canvas_reveal_has_no_field_heading_anchor",
+				key = stencil_i18n::Arg::display(&key),
 			)));
 		}
 	}
 	match (target.get::<Option<String>>("heading")?, target.get::<Option<String>>("anchor")?) {
 		(Some(heading), None) => Ok(stencil_markdown::anchor::slug(heading.trim())),
 		(None, Some(anchor)) if !anchor.trim_start_matches('#').is_empty() => Ok(anchor),
-		_ => Err(mlua::Error::runtime("canvas reveal takes a heading or an anchor")),
+		_ => Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_cx_canvas.canvas_reveal_takes_a_heading_or_an").into_owned())),
 	}
 }
 
@@ -248,7 +253,7 @@ fn read(session: &Session, pane: u64, content: Content) -> Option<Canvas> {
 				};
 				let c = state.get_or_insert_with(|| Canvas {
 					owner: update.owner.clone(),
-					title: String::from("Canvas"),
+					title: stencil_i18n::tr!("cli.plugins_cx_canvas.canvas").into_owned(),
 					about: String::new(),
 					view:  None,
 					dock:  None,
@@ -299,7 +304,8 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 			for entry in host.plugins.catalog.ready() {
 				for block in &entry.blocks {
 					out.push(lua.to_value(&json!({"kind": format!("{}.{}", entry.id, block.id),
-						"title": block.title, "icon": block.icon, "palette": block.palette}))?)?;
+						"title": block.localized_title(), "icon": block.icon,
+						"palette": block.palette}))?)?;
 				}
 			}
 		}

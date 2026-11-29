@@ -1,0 +1,24 @@
+# Slovenčina
+
+[accessibility]
+unnamed = "bez názvu pre čítačky obrazovky"
+untitled = "iba ikona, bez nadpisu"
+
+[shortcut]
+insert = "Ins"
+space = "Medzerník"
+missing_key = "neuvádza žiadny kláves"
+unknown_modifier = "neznámy modifikátor `{part}`"
+unknown_key = "neznámy kláves `{part}`"
+
+[touch]
+covered = "väčšina ťuknutí zasiahne prvok, ktorý ho prekrýva"
+cut = "orezané okrajom obrazovky alebo neposúvateľnou oblasťou orezania"
+tiny = "šírka menej ako 24 px (minimum podľa WCAG 2.5.8)"
+small = "šírka menej ako 32 px"
+hidden = "viditeľné až po prejdení kurzorom alebo získaní fokusu"
+ghost = "neviditeľné, no zachytáva ťuknutia"
+overlap = "text prekrýva iný text"
+tiny_text = "text menší ako 11 px"
+key_hint = "symbol klávesu: pokyn, ktorý sa na dotykovej obrazovke nedá splniť"
+grip = "úchyt na zmenu veľkosti prekáža pri ovládaní prstom"

@@ -7,6 +7,7 @@
 //! A tap on a row pushes its row page; a tap on a header steps its sort
 //! (↑ ↓ off); a long press on a header lifts the column menu.
 
+use stencil_i18n::tr;
 use stencil_db::sqlite::{
 	ObjectId,
 	query::{Direction, OrderBy},
@@ -99,16 +100,16 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, body: NodeId, id: u64) -> TableP
 					<div ref=sub class="sqp-hs"/>
 				</div>
 				<span class="sqp-hb-w end">
-					<button class="sqp-hb tp-press tp-btn" type="button" aria-label="Table actions"
+					<button class="sqp-hb tp-press tp-btn" type="button" aria-label={tr!("sqlite.phone_table.table_actions")}
 						on:click={move |app: &mut Tern, ev| more(app, id, ev)}><i:more/></button>
 				</span>
 			</div>
-			<div ref=chips class="sqp-chips" role="toolbar" aria-label="Filters and columns"/>
+			<div ref=chips class="sqp-chips" role="toolbar" aria-label={tr!("sqlite.phone_table.filters_and_columns")}/>
 		</div>
 	);
 	ui.insert_before(parent, r.root, Some(body));
 	let idx = ui!(ui, body =>
-		<div class="sqp-idx" role="button" tabindex="0" aria-label="Go to row"
+		<div class="sqp-idx" role="button" tabindex="0" aria-label={tr!("sqlite.phone_table.go_to_row")}
 			on:pointerdown={move |app: &mut Tern, ev| idx_down(app, id, ev)}
 			on:pointermove={move |app: &mut Tern, ev| idx_move(app, id, ev)}
 			on:pointerup={move |app: &mut Tern, _| idx_up(app, id)}
@@ -118,16 +119,16 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, body: NodeId, id: u64) -> TableP
 	);
 	let pill = block_pill::mount(ui, parent);
 	block_pill::set(ui, pill, vec![
-		Act::new("Find")
+		Act::new(tr!("sqlite.phone_table.find"))
 			.icon(Icon::Search)
 			.bare()
 			.key("find")
 			.on_click(move |app| browse::find::open(app, id, false)),
-		Act::new("Plot")
+		Act::new(tr!("sqlite.phone_table.plot"))
 			.icon(Icon::Chart)
 			.key("plot")
 			.on_click(move |app| phone_query::open_plot(app, id)),
-		Act::new("Record")
+		Act::new(tr!("sqlite.phone_table.record"))
 			.icon(Icon::Plus)
 			.primary()
 			.key("record")
@@ -172,10 +173,10 @@ pub fn sync(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 	let filtered = !tab.settings.filters.is_empty() || !tab.settings.global_filters.is_empty();
 	let sub = match (shown, total) {
 		(Some(n), Some(t)) if filtered && t as usize != n => {
-			format!("{} of {} rows", browse::thousands(n), browse::thousands(t as usize))
+			tr!("sqlite.phone_table.value_1_of_value_2_rows", value_1 = stencil_i18n::Arg::display(&(browse::thousands(n))), value_2 = stencil_i18n::Arg::display(&(browse::thousands(t as usize))))
 		},
 		(Some(n), _) => format!("{} rows", browse::thousands(n)),
-		(None, _) => String::from("counting rows…"),
+		(None, _) => tr!("sqlite.phone_table.counting_rows").into_owned(),
 	};
 	let page = &view.phone.table;
 	ui.set_text(page.title, &name);
@@ -212,7 +213,7 @@ fn chips(ui: &mut Ui<Tern>, host: NodeId, id: u64, key: &ChipsKey) {
 	let f = ui!(ui, host =>
 		<button class="sqp-chip tp-press tp-btn" type="button" data-key="filter"
 			on:click={move |app: &mut Tern, _| super::open_filter(app, id, None)}>
-			<i:funnel/><span>"Filter"</span>
+			<i:funnel/><span>{tr!("sqlite.phone_table.filter")}</span>
 		</button>
 	);
 	let _ = f;
@@ -225,7 +226,7 @@ fn chips(ui: &mut Ui<Tern>, host: NodeId, id: u64, key: &ChipsKey) {
 						let col = column_of(app, id, &c1);
 						super::sheets::open_filter(app, id, col, Some(t.clone()));
 					}}>{chip_text(column, text)}</button>
-				<button class="sqp-chip-x" type="button" aria-label={format!("Clear the filter on {column}")}
+				<button class="sqp-chip-x" type="button" aria-label={tr!("sqlite.phone_table.clear_the_filter_on_column", column = stencil_i18n::Arg::display(&(column)))}
 					on:click={move |app: &mut Tern, _| {
 						if let Some(col) = column_of(app, id, &c2) {
 							filters::set_filter(app, id, col, "");
@@ -247,7 +248,7 @@ fn chips(ui: &mut Ui<Tern>, host: NodeId, id: u64, key: &ChipsKey) {
 							header_tap(app, id, col);
 						}
 					}}>{label}</button>
-				<button class="sqp-chip-x" type="button" aria-label="Clear the sort"
+				<button class="sqp-chip-x" type="button" aria-label={tr!("sqlite.phone_table.clear_the_sort")}
 					on:click={move |app: &mut Tern, _| set_sort(app, id, Vec::new())}><i:x/></button>
 			</span>
 		);
@@ -256,7 +257,7 @@ fn chips(ui: &mut Ui<Tern>, host: NodeId, id: u64, key: &ChipsKey) {
 	ui!(ui, host =>
 		<button class="sqp-chip tp-press tp-btn" type="button" data-key="columns"
 			on:click={move |app: &mut Tern, _| super::sheets::open_columns(app, id)}>
-			<i:columns/><span>"Columns"</span><span class="n">{if shown == all { all.to_string() } else { format!("{shown}/{all}") }}</span>
+			<i:columns/><span>{tr!("sqlite.phone_table.columns")}</span><span class="n">{if shown == all { all.to_string() } else { format!("{shown}/{all}") }}</span>
 		</button>
 	);
 }
@@ -337,22 +338,22 @@ fn more(app: &mut Tern, id: u64, ev: &Event) {
 	let is_view = tab.meta.is_view;
 	let (t1, t2) = (table.clone(), table);
 	let items = vec![
-		MenuItem::new("Columns…")
+		MenuItem::new(tr!("sqlite.phone_table.columns_2"))
 			.lead(Icon::Columns)
 			.on_click(move |app: &mut Tern| super::sheets::open_columns(app, id)),
-		MenuItem::new("Clear filters")
+		MenuItem::new(tr!("sqlite.phone_table.clear_filters"))
 			.lead(Icon::FunnelX)
 			.on_click(move |app: &mut Tern| filters::clear(app, id)),
-		MenuItem::new("Refresh")
+		MenuItem::new(tr!("sqlite.phone_table.refresh"))
 			.lead(Icon::Repeat)
 			.on_click(move |app: &mut Tern| browse::refresh(app, id)),
 		MenuItem::separator(),
-		MenuItem::new("Export CSV / JSON…")
+		MenuItem::new(tr!("sqlite.phone_table.export_csv_json"))
 			.lead(Icon::Share)
 			.on_click(move |app: &mut Tern| {
 				dialogs::export_data(app, id, dialogs::DataKind::Csv, vec![t1.clone()]);
 			}),
-		MenuItem::new("Modify table…")
+		MenuItem::new(tr!("sqlite.phone_table.modify_table"))
 			.lead(Icon::Pen)
 			.disabled(is_view)
 			.on_click(move |app: &mut Tern| phone_query::open_schema(app, id, Some(t2.clone()))),

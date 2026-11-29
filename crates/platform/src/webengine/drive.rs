@@ -743,13 +743,13 @@ impl Inner {
 						self.answer_dialog(held, accept, text);
 						done
 					},
-					None => Some(Err(String::from("dialog: no dialog is open"))),
+					None => Some(Err(stencil_i18n::tr!("web_error.no_open_dialog").into_owned())),
 				}
 			},
 			WebCall::Files(paths) => {
 				let held = self.drive.borrow_mut().chooser.take();
 				let Some(request) = held else {
-					return Some(Err(String::from("files: no file chooser is open")));
+					return Some(Err(stencil_i18n::tr!("web_error.no_file_chooser").into_owned()));
 				};
 				self.answer_chooser(request, paths);
 				done

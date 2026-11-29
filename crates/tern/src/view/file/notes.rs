@@ -99,9 +99,9 @@ pub(super) fn close_note(app: &mut Tern, id: u64) {
 	stencil_kit::toast_action(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Info,
-		"Note closed",
+		&stencil_i18n::tr!("files_carly.file_notes.note_closed"),
 		block.name(),
-		"Undo",
+		&stencil_i18n::tr!("files_carly.file_notes.undo"),
 		&crate::view::keymap::shown_label(&crate::view::keymap::Action::Run(
 			crate::view::commands::Command::ReopenNote,
 		)),

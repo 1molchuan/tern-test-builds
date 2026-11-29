@@ -18,6 +18,7 @@
 //!
 //! Done, a swipe down, the scrim or Esc dismisses it.
 
+use stencil_i18n::tr;
 use serde_json::{Value, json};
 use stencil_tern_icons::Icon;
 use stencil_ui::{NodeId, ui};
@@ -33,10 +34,10 @@ use super::{
 
 /// The keys the sheet presses: label, accessible name, glyph and key.
 const KEYS: [(&str, &str, &str, stencil_platform::Key); 4] = [
-	("Home", "Home", "⇤", stencil_platform::Key::Home),
-	("End", "End", "⇥", stencil_platform::Key::End),
-	("PgUp", "Page up", "⇞", stencil_platform::Key::PageUp),
-	("PgDn", "Page down", "⇟", stencil_platform::Key::PageDown),
+	("Home", "phone.term_actions.key_home", "⇤", stencil_platform::Key::Home),
+	("End", "phone.term_actions.key_end", "⇥", stencil_platform::Key::End),
+	("PgUp", "phone.term_actions.key_pgup", "⇞", stencil_platform::Key::PageUp),
+	("PgDn", "phone.term_actions.key_pgdn", "⇟", stencil_platform::Key::PageDown),
 ];
 
 /// Whether a press on pane `id`'s content opens the sheet rather than the
@@ -64,7 +65,7 @@ pub fn open(app: &mut Tern, id: u64) {
 		app.session.focus(id);
 		app.render();
 	}
-	let spec = Spec::new("Terminal Actions")
+	let spec = Spec::new(tr!("phone.term_actions.terminal_actions"))
 		.at(Detent::Medium)
 		.class("ta-acts");
 	phone_sheet::open(app, spec, move |app, parts| build(app, parts.page, id));
@@ -75,11 +76,11 @@ fn build(app: &mut Tern, page: NodeId, id: u64) {
 	let facts = Facts::of(app, id);
 	let ui = &mut app.ui;
 	let tiles = phone_sheet::tiles(ui, page);
-	Tile::new("Paste", Icon::Clipboard)
+	Tile::new(tr!("phone.term_actions.paste"), Icon::Clipboard)
 		.key("paste")
 		.on_click(move |app| run(app, Command::Paste))
 		.mount(ui, tiles);
-	Tile::new("Select Output", Icon::Selection)
+	Tile::new(tr!("phone.term_actions.select_output"), Icon::Selection)
 		.key("select-output")
 		.disabled(!facts.blocks)
 		.on_click(move |app| {
@@ -87,59 +88,59 @@ fn build(app: &mut Tern, page: NodeId, id: u64) {
 			super::term_select::select_output(app, id);
 		})
 		.mount(ui, tiles);
-	Tile::new("Find", Icon::Search)
+	Tile::new(tr!("phone.term_actions.find"), Icon::Search)
 		.key("find")
 		.on_click(move |app| run(app, Command::Find))
 		.mount(ui, tiles);
-	let nav = ui!(ui, page => <div class="ta-nav" role="group" aria-label="Keys"/>).root;
+	let nav = ui!(ui, page => <div class="ta-nav" role="group" aria-label={tr!("phone.term_actions.keys")}/>).root;
 	for (label, name, glyph, key) in KEYS {
 		ui!(ui, nav =>
-			<button class="ta-key tp-press tp-btn" type="button" aria-label={name}
+			<button class="ta-key tp-press tp-btn" type="button" aria-label={crate::i18n::t(name)}
 				on:click={move |app: &mut Tern, _| press(app, key)}>
 				<span class="ta-glyph" aria-hidden="true">{glyph}</span>
 				<span aria-hidden="true">{label}</span>
 			</button>
 		);
 	}
-	let group = phone_sheet::group(ui, page, "Scrollback");
-	Row::new("Command History…")
+	let group = phone_sheet::group(ui, page, &tr!("phone.term_actions.scrollback"));
+	Row::new(tr!("phone.term_actions.command_history"))
 		.icon(Icon::History)
-		.value(format!("{} cmds", facts.commands))
+		.value(tr!("phone.term_actions.command_count", count = facts.commands))
 		.chevron()
 		.key("history")
 		.on_click(move |app| term_history::push(app, id))
 		.mount(ui, group);
-	Row::new("Insert Path…")
+	Row::new(tr!("phone.term_actions.insert_path"))
 		.icon(Icon::PathInsert)
 		.value(facts.folder.clone())
 		.key("insert-path")
 		.on_click(|app| run(app, Command::InsertPath))
 		.mount(ui, group);
-	Row::new("Open Scrollback in Editor")
+	Row::new(tr!("phone.term_actions.open_scrollback_in_editor"))
 		.icon(Icon::File)
-		.value(format!("{} ln", grouped(facts.lines)))
+		.value(tr!("phone.term_actions.line_count", count = grouped(facts.lines)))
 		.key("open-scrollback")
 		.disabled(!facts.live)
 		.on_click(|app| run(app, Command::OpenScrollback))
 		.mount(ui, group);
-	Row::new("Fold Long Output")
+	Row::new(tr!("phone.term_actions.fold_long_output"))
 		.icon(Icon::List)
 		.value("nearest")
 		.key("fold")
 		.disabled(!facts.blocks)
 		.on_click(|app| run(app, Command::FoldOutput))
 		.mount(ui, group);
-	let shell = phone_sheet::group(ui, page, "Shell");
-	Row::new("Clear Screen & Scrollback")
+	let shell = phone_sheet::group(ui, page, &tr!("phone.term_actions.shell"));
+	Row::new(tr!("phone.term_actions.clear_screen_scrollback"))
 		.icon(Icon::Eraser)
-		.value(format!("{} ln", grouped(facts.lines)))
+		.value(tr!("phone.term_actions.line_count", count = grouped(facts.lines)))
 		.key("clear")
 		.disabled(!facts.live)
 		.on_click(|app| run(app, Command::Clear))
 		.mount(ui, shell);
 	let running = facts.running.clone();
 	let name = facts.shell.clone();
-	Row::new("Restart Shell")
+	Row::new(tr!("phone.term_actions.restart_shell"))
 		.icon(Icon::Refresh)
 		.value(facts.shell)
 		.destructive()
@@ -158,14 +159,14 @@ fn restart(app: &mut Tern, name: &str, running: Option<&str>) {
 		return;
 	};
 	let ask =
-		term_run::Confirm::new("Restart the shell?", format!("Restart {name}"), |app: &mut Tern| {
+		term_run::Confirm::new(tr!("phone.term_actions.restart_shell_question"), tr!("phone.term_actions.restart", name = name), |app: &mut Tern| {
 			Command::Restart.run(app);
 		})
-		.prose("Ends ")
+		.prose(tr!("phone.term_actions.ends"))
 		.machine(line.to_owned())
-		.prose(", which is still running, and starts a fresh ")
+		.prose(tr!("phone.term_actions.which_is_still_running_and_starts_a_fresh"))
 		.machine(name.to_owned())
-		.prose(". The scrollback stays.");
+		.prose(tr!("phone.term_actions.scrollback_stays"));
 	term_run::confirm(app, ask);
 }
 
@@ -207,7 +208,7 @@ impl Facts {
 					.ok()
 					.and_then(|s| s.rsplit('/').next().map(str::to_owned))
 			})
-			.unwrap_or_else(|| String::from("shell"));
+			.unwrap_or_else(|| tr!("phone.term_actions.shell_fallback").into_owned());
 		let running = pane
 			.and_then(|p| p.commands.running.as_ref())
 			.map(|r| r.line.clone())

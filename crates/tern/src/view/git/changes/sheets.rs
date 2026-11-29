@@ -13,6 +13,7 @@
 //! - [`ai_stage`]: describe what to stage, then Stage matching
 //!   (git-changes-13); the outcome lands as the list's banner with Undo.
 
+use stencil_i18n::tr;
 use std::path::Path;
 
 use stencil_git::{
@@ -84,16 +85,15 @@ pub fn confirm(
 /// repository.
 pub fn discard_files(app: &mut Tern, origin: &Origin, paths: &[String]) {
 	let title = match paths {
-		[one] => format!("Discard changes to {one}?"),
-		_ => format!("Discard changes to {}?", fmt::count(paths.len(), "file", "files")),
+		[one] => tr!("git.changes_sheets.discard_changes_to_one", one = one),
+		_ => tr!("git.changes_sheets.discard_changes_to_count", count = paths.len()),
 	};
 	let (o, paths) = (origin.clone(), paths.to_vec());
 	confirm(
 		app,
 		&title,
-		"The files go back to their staged state, and untracked files are deleted. Discarded \
-		 changes can't be recovered.",
-		"Discard",
+		&tr!("git.changes_sheets.discard_files_warning"),
+		&tr!("git.changes_sheets.discard"),
 		move |app| git::run(app, &o, Op::Discard(paths.clone())),
 	);
 }
@@ -109,16 +109,29 @@ pub fn discard_rows(app: &mut Tern, id: u64) {
 	let name = fmt::split_path(&path).1.to_owned();
 	confirm(
 		app,
-		&format!("Discard {} in {name}?", fmt::count(n, "line", "lines")),
-		"The picked lines go back to their staged version in the working tree. Discarded lines \
-		 can't be recovered.",
-		&format!("Discard {}", fmt::count(n, "line", "lines")),
+		&tr!("git.changes_sheets.discard_count_in_name", count = n, name = &name),
+		&tr!("git.changes_sheets.discard_lines_warning"),
+		&tr!("git.changes_sheets.discard_count", count = n),
 		move |app| {
 			git::with_repo(app, id, |repo, notes| {
 				repo.apply_rows(stencil_git::repo::RowAction::Discard, notes);
 			});
 		},
 	);
+}
+
+/// The lowercase status shown in the peek header.
+fn status(change: Change) -> std::borrow::Cow<'static, str> {
+	match change {
+		Change::Added => tr!("git.changes_sheets.added"),
+		Change::Modified => tr!("git.changes_sheets.modified"),
+		Change::Deleted => tr!("git.changes_sheets.deleted"),
+		Change::Renamed => tr!("git.changes_sheets.renamed"),
+		Change::Copied => tr!("git.changes_sheets.copied"),
+		Change::TypeChanged => tr!("git.changes_sheets.typechange"),
+		Change::Conflicted => tr!("git.changes_sheets.conflicted"),
+		Change::Untracked => tr!("git.changes_sheets.untracked"),
+	}
 }
 
 /// A working-tree file's sheet (a long press on its row of `kind` in
@@ -167,8 +180,8 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 		});
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
-		let side = if staged { "Staged" } else { "Unstaged" };
-		let what = change.map_or("changed", |c| c.as_str());
+		let side = if staged { tr!("git.changes_sheets.staged") } else { tr!("git.changes_sheets.unstaged") };
+		let what = change.map_or_else(|| tr!("git.changes_sheets.changed"), status);
 		let r = ui!(ui, parts.page =>
 			<div class="kp-peek">
 				<div class="kp-peek-k">
@@ -177,7 +190,7 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 						<span class="kp-peek-st"><span class="a">{format!("+{a}")}</span><span class="d">{format!("−{d}")}</span></span>
 					}
 				</div>
-				<div ref=hunk class="kp-peek-h"><span class="kp-peek-m">"Reading the change…"</span></div>
+				<div ref=hunk class="kp-peek-h"><span class="kp-peek-m">{tr!("git.changes_sheets.reading_the_change")}</span></div>
 			</div>
 		);
 		// Read once a sheet open before has closed (and dropped its preview).
@@ -188,7 +201,7 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 		app.git.changes.peek = Some(PeekHost { root, host: r.hunk, shown: false });
 		sync_peek(app);
 		let ui = &mut app.ui;
-		let group = phone_sheet::group(ui, parts.page, "File");
+		let group = phone_sheet::group(ui, parts.page, &tr!("git.changes_sheets.file"));
 		let run = |op: Op| {
 			let o = origin.clone();
 			move |app: &mut Tern| {
@@ -199,22 +212,22 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 			}
 		};
 		if staged {
-			Row::new("Unstage file")
+			Row::new(tr!("git.changes_sheets.unstage_file"))
 				.icon(stencil_tern_icons::Icon::Minus)
 				.on_click(run(Op::Unstage(vec![path.clone()])))
 				.mount(ui, group);
 		} else {
 			let label = if change == Some(Change::Conflicted) {
-				"Mark resolved"
+				tr!("git.changes_sheets.mark_resolved")
 			} else {
-				"Stage file"
+				tr!("git.changes_sheets.stage_file")
 			};
 			Row::new(label)
 				.icon(stencil_tern_icons::Icon::Plus)
 				.on_click(run(Op::Stage(vec![path.clone()])))
 				.mount(ui, group);
 			let (o, p) = (origin.clone(), path.clone());
-			Row::new("Discard changes…")
+			Row::new(tr!("git.changes_sheets.discard_changes"))
 				.icon(stencil_tern_icons::Icon::Revert)
 				.destructive()
 				.on_click(move |app: &mut Tern| {
@@ -223,23 +236,23 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 				})
 				.mount(ui, group);
 		}
-		Row::new("Stash file")
+		Row::new(tr!("git.changes_sheets.stash_file"))
 			.icon(stencil_tern_icons::Icon::Stash)
 			.on_click(run(Op::StashFile(path.clone())))
 			.mount(ui, group);
-		let group = phone_sheet::group(ui, parts.page, "More");
-		Row::new("Ignore file")
+		let group = phone_sheet::group(ui, parts.page, &tr!("git.changes_sheets.more"));
+		Row::new(tr!("git.changes_sheets.ignore_file"))
 			.icon(stencil_tern_icons::Icon::Eye)
 			.on_click(run(Op::Ignore(path.clone())))
 			.mount(ui, group);
 		if let Some(ext) = Path::new(&path).extension().and_then(|e| e.to_str()) {
-			Row::new(format!("Ignore all .{ext} files"))
+			Row::new(tr!("git.changes_sheets.ignore_all_ext_files", ext = ext))
 				.icon(stencil_tern_icons::Icon::Eye)
 				.on_click(run(Op::Ignore(format!("*.{ext}"))))
 				.mount(ui, group);
 		}
 		let (o, p) = (origin.clone(), path.clone());
-		Row::new("File history")
+		Row::new(tr!("git.changes_sheets.file_history"))
 			.icon(stencil_tern_icons::Icon::History)
 			.on_click(move |app: &mut Tern| {
 				phone_sheet::close(app);
@@ -257,7 +270,7 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 			.mount(ui, group);
 		if can_edit {
 			let (o, p) = (origin.clone(), path.clone());
-			Row::new("Edit file")
+			Row::new(tr!("git.changes_sheets.edit_file"))
 				.icon(stencil_tern_icons::Icon::Pen)
 				.on_click(move |app: &mut Tern| {
 					phone_sheet::close(app);
@@ -268,7 +281,7 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 		let abs = stencil_files::proto::join(&origin.root.root, path.as_bytes())
 			.display()
 			.to_string();
-		Row::new("Copy file path")
+		Row::new(tr!("git.changes_sheets.copy_file_path"))
 			.icon(stencil_tern_icons::Icon::Copy)
 			.on_click(move |app: &mut Tern| {
 				phone_sheet::close(app);
@@ -276,9 +289,9 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 			})
 			.mount(ui, group);
 		if !staged {
-			let group = phone_sheet::group(ui, parts.page, "Delete");
+			let group = phone_sheet::group(ui, parts.page, &tr!("git.changes_sheets.delete"));
 			let (o, p, n) = (origin.clone(), path.clone(), name.clone());
-			Row::new("Delete file…")
+			Row::new(tr!("git.changes_sheets.delete_file"))
 				.icon(stencil_tern_icons::Icon::Trash)
 				.destructive()
 				.on_click(move |app: &mut Tern| {
@@ -286,9 +299,9 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 					let (o, p) = (o.clone(), p.clone());
 					confirm(
 						app,
-						&format!("Delete {n}?"),
-						"The file is removed from disk.",
-						"Delete",
+						&tr!("git.changes_sheets.delete_n", n = &n),
+						&tr!("git.changes_sheets.the_file_is_removed_from_disk"),
+						&tr!("git.changes_sheets.delete"),
 						move |app| git::run(app, &o, Op::DeleteFile(p.clone())),
 					);
 				})
@@ -376,10 +389,10 @@ fn peek_shown(peek: &stencil_git::repo::Peek) -> Option<Shown> {
 /// lines and a count of the rest; `Err` says why there is no text to show.
 fn first_hunk(doc: &DiffDoc) -> Result<Vec<(&'static str, &'static str, String)>, String> {
 	if doc.binary || doc.assets.is_some() {
-		return Err(String::from("No text preview for this file."));
+		return Err(tr!("git.changes_sheets.no_text_preview_for_this_file").into_owned());
 	}
 	let Some(hunk) = doc.hunks.first() else {
-		return Err(String::from("No line changes."));
+		return Err(tr!("git.changes_sheets.no_line_changes").into_owned());
 	};
 	let end = doc.hunks.get(1).map_or(doc.rows.len(), |h| h.row);
 	let mut body = Vec::new();
@@ -404,8 +417,7 @@ fn first_hunk(doc: &DiffDoc) -> Result<Vec<(&'static str, &'static str, String)>
 	lines.push(("hd", "", hunk.header.clone()));
 	lines.extend(body);
 	if rest > 0 {
-		let noun = if rest == 1 { "line" } else { "lines" };
-		lines.push(("more", "", format!("{rest} more {noun} in this hunk")));
+		lines.push(("more", "", tr!("git.changes_sheets.count_plural_one_more_line_other", count = rest)));
 	}
 	Ok(lines)
 }
@@ -419,8 +431,8 @@ pub fn ai_stage(app: &mut Tern, sheet: Sheet) {
 	let n = sheet
 		.repo(app)
 		.map_or_default(|r| r.snap.working.unstaged().count());
-	let spec = Spec::new("Stage with AI")
-		.sub(fmt::count(n, "unstaged file", "unstaged files"))
+	let spec = Spec::new(tr!("git.changes_sheets.stage_with_ai"))
+		.sub(tr!("git.changes_sheets.count_plural_one_unstaged_file_other", count = n))
 		.dismiss(Dismiss::Cancel)
 		.large_only()
 		.class("kp-ai");
@@ -428,9 +440,9 @@ pub fn ai_stage(app: &mut Tern, sheet: Sheet) {
 		let ui = &mut app.ui;
 		let r = ui!(ui, parts.page =>
 			<div class="kp-ai-f">
-				<textarea ref=field class="kp-ai-in" rows="3" placeholder="Describe what to stage: the README typo fix, the new graph lanes…"
-					aria-label="What to stage" spellcheck="true"/>
-				<p class="kp-ai-s">"Each hunk and new file is judged against your words; only clear matches are staged. Nothing is committed."</p>
+				<textarea ref=field class="kp-ai-in" rows="3" placeholder={tr!("git.changes_sheets.describe_what_to_stage_the_readme")}
+					aria-label={tr!("git.changes_sheets.what_to_stage")} spellcheck="true"/>
+				<p class="kp-ai-s">{tr!("git.changes_sheets.each_hunk_and_new_file_is")}</p>
 			</div>
 		);
 		let field = r.field;
@@ -443,7 +455,7 @@ pub fn ai_stage(app: &mut Tern, sheet: Sheet) {
 			app.session.repos.ai_stage(&root, &text);
 			app.render();
 		};
-		phone_sheet::primary(ui, parts.foot, "Stage matching", go.clone());
+		phone_sheet::primary(ui, parts.foot, &tr!("git.changes_sheets.stage_matching"), go.clone());
 		ui.on(field, EventKind::KeyDown, move |app: &mut Tern, ev: &mut stencil_ui::Event| {
 			if ev.key == Some(stencil_ui::Key::Enter) && !ev.mods.shift {
 				ev.prevent();

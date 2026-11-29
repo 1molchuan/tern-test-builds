@@ -60,6 +60,8 @@ pub trait ChannelWindow {
 	fn clock(&mut self) -> &mut DocClock;
 	/// Brings the document up to date at the current document time.
 	fn update(&mut self);
+	/// Applies the active locale and refreshes localized UI and menus.
+	fn sync_locale(&mut self);
 	/// Delivers `event` as the host would, as injected input (its pointer's
 	/// cursor shape is not pushed to the OS): whether it was handled.
 	fn inject(&mut self, host: &mut Host, event: Event) -> bool;
@@ -163,7 +165,7 @@ impl<D: Doc> DocWindow<D> {
 	pub(crate) fn run_for_extension(&mut self, host: &mut Host, line: &str) -> Result<Json, String> {
 		match self.hooks() {
 			Some(hooks) => (hooks.run)(self, host, line),
-			None => Err(format!("{line}: this window has no control channel")),
+			None => Err(stencil_i18n::tr!("control.no_channel", line = line)),
 		}
 	}
 }
@@ -200,6 +202,10 @@ impl<D: Doc> ChannelWindow for DocWindow<D> {
 	fn update(&mut self) {
 		let now = self.doc_now();
 		self.update_doc(now);
+	}
+
+	fn sync_locale(&mut self) {
+		Self::sync_locale(self);
 	}
 
 	fn inject(&mut self, host: &mut Host, event: Event) -> bool {

@@ -74,12 +74,12 @@ const JOURNAL_OTHER: &[&str] = &[
 
 /// Manual pages, help and services; asked last.
 pub const FAMILY: Family = Family {
-	title: "Documentation",
+	title_key: "families.documentation",
 	lenses: &[
-		Builtin { id: "docs.man", name: "Manual pages", commands: "man" },
-		Builtin { id: "docs.tldr", name: "tldr pages", commands: "tldr" },
-		Builtin { id: "docs.help", name: "Help", commands: "--help, -h, help" },
-		Builtin { id: "docs.systemd", name: "systemd", commands: "systemctl, journalctl" },
+		Builtin { id: "docs.man", name_key: "builtins.docs_man_name", commands_key: "builtins.docs_man_commands" },
+		Builtin { id: "docs.tldr", name_key: "builtins.docs_tldr_name", commands_key: "builtins.docs_tldr_commands" },
+		Builtin { id: "docs.help", name_key: "builtins.docs_help_name", commands_key: "builtins.docs_help_commands" },
+		Builtin { id: "docs.systemd", name_key: "builtins.docs_systemd_name", commands_key: "builtins.docs_systemd_commands" },
 	],
 	open,
 };
@@ -434,18 +434,18 @@ fn flush_tags(out: &mut Vec<Node>, tags: &mut Vec<(Vec<Span>, Vec<Span>)>, dash:
 		return;
 	}
 	let head = if std::mem::take(dash) {
-		"Option"
+		stencil_i18n::tr!("docs.option")
 	} else {
-		"Name"
+		stencil_i18n::tr!("docs.name")
 	};
 	out.push(two_cols(head, std::mem::take(tags)));
 }
 
 /// A two-column name / description table.
-fn two_cols(head: &str, rows: Vec<(Vec<Span>, Vec<Span>)>) -> Node {
+fn two_cols(head: impl Into<String>, rows: Vec<(Vec<Span>, Vec<Span>)>) -> Node {
 	let cols = vec![Col { priority: 1, ..Col::new("name", head) }, Col {
 		grow: 1.0,
-		..Col::new("desc", "Description")
+		..Col::new("desc", stencil_i18n::tr!("docs.description"))
 	}];
 	build::table(cols, rows.into_iter().map(|(a, b)| vec![a, b]).collect())
 }
@@ -668,14 +668,14 @@ fn help_block(block: Help, commands: bool) -> Node {
 				.into_iter()
 				.map(|(f, d)| (flag_spans(&f), vec![build::span(d, "")]))
 				.collect();
-			two_cols("Option", rows)
+			two_cols(stencil_i18n::tr!("docs.option"), rows)
 		},
 		Help::Entries(rows) => {
 			let rows = rows
 				.into_iter()
 				.map(|(n, d)| (vec![build::span(n, "mono accent")], vec![build::span(d, "")]))
 				.collect();
-			two_cols(if commands { "Command" } else { "Name" }, rows)
+			two_cols(if commands { stencil_i18n::tr!("docs.command") } else { stencil_i18n::tr!("docs.name") }, rows)
 		},
 	}
 }
@@ -913,7 +913,7 @@ fn unit_card(lines: &[OutputLine]) -> Node {
 	if !word.is_empty() {
 		let mut badge = vec![build::badge(word, tone)];
 		if !since.is_empty() {
-			badge.push(build::text(vec![build::span(format!("since {since}"), "muted")]));
+			badge.push(build::text(vec![build::span(stencil_i18n::tr!("docs.since", since = since), "muted")]));
 		}
 		c.push(build::row(badge));
 	}
@@ -921,7 +921,7 @@ fn unit_card(lines: &[OutputLine]) -> Node {
 		c.push(build::kv(kv));
 	}
 	if let Some((path, tree)) = cgroup {
-		let head = vec![build::span("CGroup ", "muted"), build::span(path, "")];
+		let head = vec![build::span(stencil_i18n::tr!("docs.cgroup"), "muted"), build::span(path, "")];
 		c.push(build::section(head, vec![build::tree(cgroup_tree(&tree))]));
 	}
 	let logs: Vec<&OutputLine> = lines[i..]
@@ -1023,11 +1023,11 @@ fn systemctl_units(lines: &[OutputLine], status: Option<i32>, _: &Ctx) -> Option
 		return None;
 	}
 	let cols = vec![
-		Col { priority: 2, ..Col::new("unit", "Unit") },
-		Col::new("load", "Load"),
-		Col { priority: 1, ..Col::new("active", "Active") },
-		Col { priority: 1, ..Col::new("sub", "Sub") },
-		Col { grow: 1.0, ..Col::new("desc", "Description") },
+		Col { priority: 2, ..Col::new("unit", stencil_i18n::tr!("docs.unit")) },
+		Col::new("load", stencil_i18n::tr!("docs.load")),
+		Col { priority: 1, ..Col::new("active", stencil_i18n::tr!("docs.active")) },
+		Col { priority: 1, ..Col::new("sub", stencil_i18n::tr!("docs.sub")) },
+		Col { grow: 1.0, ..Col::new("desc", stencil_i18n::tr!("docs.description")) },
 	];
 	Some(table_with_footer(build::table(cols, rows), hidden, &lines[end..]))
 }
@@ -1060,9 +1060,9 @@ fn systemctl_files(lines: &[OutputLine], status: Option<i32>, _: &Ctx) -> Option
 		return None;
 	}
 	let cols = vec![
-		Col { grow: 1.0, priority: 2, ..Col::new("unit", "Unit file") },
-		Col { priority: 1, ..Col::new("state", "State") },
-		Col::new("preset", "Preset"),
+		Col { grow: 1.0, priority: 2, ..Col::new("unit", stencil_i18n::tr!("docs.unit_file")) },
+		Col { priority: 1, ..Col::new("state", stencil_i18n::tr!("docs.state")) },
+		Col::new("preset", stencil_i18n::tr!("docs.preset")),
 	];
 	Some(table_with_footer(build::table(cols, rows), hidden, &lines[end..]))
 }
@@ -1277,9 +1277,9 @@ fn render_journal(committed: &[OwnedLogLine], extra: &[OwnedLogLine], many: bool
 			OwnedLogLine::Boot(id) => {
 				flush_log(&mut c, &mut rows, many);
 				let label = if id.is_empty() {
-					"Boot".to_owned()
+					stencil_i18n::tr!("docs.boot").into_owned()
 				} else {
-					format!("Boot {id}")
+					stencil_i18n::tr!("docs.boot_id", id = id)
 				};
 				c.push(build::rule(vec![build::span(label, "muted")]));
 			},
@@ -1315,12 +1315,12 @@ fn flush_log(out: &mut Vec<Node>, rows: &mut Vec<Vec<Vec<Span>>>, hosts: bool) {
 	if rows.is_empty() {
 		return;
 	}
-	let mut cols = vec![Col::new("time", "Time")];
+	let mut cols = vec![Col::new("time", stencil_i18n::tr!("docs.time"))];
 	if hosts {
-		cols.push(Col::new("host", "Host"));
+		cols.push(Col::new("host", stencil_i18n::tr!("docs.host")));
 	}
-	cols.push(Col { priority: 1, ..Col::new("unit", "Unit") });
-	cols.push(Col { grow: 1.0, priority: 2, ..Col::new("msg", "Message") });
+	cols.push(Col { priority: 1, ..Col::new("unit", stencil_i18n::tr!("docs.unit")) });
+	cols.push(Col { grow: 1.0, priority: 2, ..Col::new("msg", stencil_i18n::tr!("docs.message")) });
 	out.push(build::table(cols, std::mem::take(rows)).role("log"));
 }
 

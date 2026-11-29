@@ -1,0 +1,3 @@
+[error]
+cannot_parse_font_for_family = "{family} අකුරු පවුල සඳහා අකුරු රටාව විග්‍රහ කළ නොහැක: {message}"
+cannot_read_font = "{path} අකුරු රටා ගොනුව කියවිය නොහැක: {source}"

@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use stencil_i18n::tr;
+
 use super::{RelayError, link};
 use crate::infra::Infra;
 
@@ -19,6 +21,14 @@ pub const fn hint(error: &RelayError) -> &'static str {
 	match error {
 		RelayError::Untrusted(_) => TRUST_HINT,
 		_ => PROXY_HINT,
+	}
+}
+
+/// The relay hint in the active locale, for display to the user.
+pub fn hint_localized(error: &RelayError) -> std::borrow::Cow<'static, str> {
+	match error {
+		RelayError::Untrusted(_) => tr!("relay_hint.trust"),
+		_ => tr!("relay_hint.proxy", https_proxy = "HTTPS_PROXY", no_proxy = "NO_PROXY").into(),
 	}
 }
 

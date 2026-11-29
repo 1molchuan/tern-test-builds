@@ -1,0 +1,25 @@
+[fs]
+junction_absolute = "היעד של נקודת צירוף הוא נתיב מוחלט"
+junction_long = "היעד של נקודת צירוף ארוך מדי"
+link_not_followed = "קישור שלא נעקב"
+
+[process]
+not_found = "אין תהליך כזה"
+permission = "הפעולה אינה מותרת"
+pid_range = "‏pid מחוץ לטווח"
+windows_signal = "האות אינו נתמך ב־Windows"
+
+[trash]
+android_unsupported = "אין סל אשפה ב־Android"
+canceled = "{path}: בוטל"
+cannot_trash = "לא ניתן להעביר את {path} לסל האשפה"
+foreign_directory = "{path} אינו תיקיית האשפה של המשתמש הזה"
+name_exhausted = "אין שם פנוי ב־{path}"
+no_trash = "אין סל אשפה עבור {path}"
+not_file_path = "לא נתיב לקובץ: {path}"
+not_run = "לא הורץ"
+nul = "הנתיב מכיל בית NUL"
+occupied = "{path} כבר קיים"
+permanent = "נמחק לצמיתות: לא היה מקום בסל המיחזור ולכן אי אפשר לשחזר"
+unknown_location = "{path}: סל האשפה לא ציין לאן הפריט הועבר"
+

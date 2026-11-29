@@ -15,6 +15,7 @@
 //!
 //! Styles: `styles/skins/disk.css`.
 
+use stencil_i18n::tr;
 use std::f64::consts::TAU;
 
 use stencil_tern_icons::Icon;
@@ -34,9 +35,9 @@ use crate::{
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "free", label: "Free space" },
-	StyleDef { word: "capsule", label: "Capsule" },
-	StyleDef { word: "platter", label: "Platter" },
+	StyleDef { word: "free", label: "widgets.skins_disk.free_space" },
+	StyleDef { word: "capsule", label: "widgets.skins_disk.capsule" },
+	StyleDef { word: "platter", label: "widgets.skins_disk.platter" },
 	Style::Text.def(),
 ];
 
@@ -63,11 +64,11 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 	};
 	Face::Tree(Tree {
 		els,
-		title: format!(
-			"Home volume {} free of {} ({} used)",
-			units::size(free),
-			units::size(total),
-			percent(share)
+		title: tr!(
+			"widgets.skins_disk.home_volume_free_of_used",
+			value1 = stencil_i18n::Arg::display(&(units::size(free))),
+			value2 = stencil_i18n::Arg::display(&(units::size(total))),
+			value3 = stencil_i18n::Arg::display(&(percent(share))),
 		),
 		level: level(share),
 		tone: None,
@@ -84,7 +85,7 @@ fn free_space(free: u64, share: f64) -> Vec<El> {
 		El::span("wg-disk-stack").kids([
 			reading("wg-disk-num", figure, BYTES_MAX),
 			reading("wg-disk-unit", unit, "MB"),
-			El::span("wg-disk-word").text("free"),
+			El::span("wg-disk-word").text(tr!("widgets.skins_disk.free")),
 			El::span("wg-disk-track").kid(El::span("wg-disk-fill").style(width(share))),
 		]),
 	]

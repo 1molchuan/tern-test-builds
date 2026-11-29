@@ -8,6 +8,7 @@
 //! settled ([`super::settled`]).
 
 #[cfg(native)]
+use stencil_i18n::tr;
 use std::path::{Path, PathBuf};
 
 #[cfg(native)]
@@ -180,7 +181,7 @@ impl Script {
 			_ => {},
 		}
 		let id = super::focused(app)
-			.ok_or_else(|| CommandError::Failed(String::from("no SQLite block has focus")))?;
+			.ok_or_else(|| CommandError::Failed(tr!("sqlite.world.no_sqlite_block_has_focus").into_owned()))?;
 		match self {
 			Self::Fixture { .. } | Self::Open { .. } | Self::New(_) | Self::Memory => {},
 			Self::Area(area) => super::show_area(app, id, *area),
@@ -199,10 +200,10 @@ impl Script {
 					.sqlite_mut(id)
 					.filter(|v| v.writable())
 					.ok_or_else(|| {
-						CommandError::Failed(String::from("the database isn't open for writing"))
+						CommandError::Failed(tr!("sqlite.world.the_database_isn_t_open_for_writing").into_owned())
 					})?;
 				// As DB4S's runs do: Undo takes back this one.
-				view.submit("Ran the statements", true, stencil_db::sqlite::ops::Op::Batch {
+				view.submit(tr!("sqlite.world.ran_the_statements"), true, stencil_db::sqlite::ops::Op::Batch {
 					sql:        sql.clone(),
 					mode:       stencil_db::sqlite::run::Batch::Revertible,
 					undo_point: true,
@@ -225,7 +226,7 @@ impl Script {
 					.parse::<usize>()
 					.ok()
 					.and_then(|r| r.checked_sub(1))
-					.ok_or_else(|| CommandError::Failed(format!("not a row: {row}")))?;
+					.ok_or_else(|| CommandError::Failed(tr!("sqlite.world.not_a_row_row", row = stencil_i18n::Arg::display(&(row)))))?;
 				super::plot::phone_readout(app, id, Some(row));
 			},
 			Self::Structure(s) => return s.run(app, id),
@@ -274,7 +275,7 @@ fn fixture(name: &str) -> Result<PathBuf, String> {
 	for op in [Op::Batch { sql, mode: Batch::Revertible, undo_point: false }, Op::Write, Op::Close] {
 		match session.apply(0, op, &mut |_| {}) {
 			Reply::Landed(landed) => landed.result.map_err(|e| failed(&e))?,
-			other => return Err(failed(&format!("unexpected reply {other:?}"))),
+			other => return Err(failed(&tr!("sqlite.world.unexpected_reply_other", other = format!("{:?}", other)))),
 		};
 	}
 	Ok(path)

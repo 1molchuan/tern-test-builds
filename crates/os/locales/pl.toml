@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "przyszło więcej deskryptorów niż {limit}"
+send_invalid = "deskryptory idą z co najmniej 1 bajtem, co najwyżej {limit} z nich"
+
+[permissions]
+group = "zapisywalny dla grupy {gid}, która ma członków poza użytkownikiem"
+others = "zapisywalny dla pozostałych"
+owner = "właściciel to uid {uid}, ani użytkownik, ani root"
+
+[watch]
+nul = "ścieżka zawiera bajt NUL"
+operation = "operacja {operation} nie powiodła się"
+root_encoding = "katalog główny nie jest w kodowaniu {encoding}"

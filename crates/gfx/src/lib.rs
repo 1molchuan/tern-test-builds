@@ -67,6 +67,7 @@
 //! names the adapter, its API and why it was chosen,
 //! at info level.
 
+mod i18n;
 mod atlas;
 mod bins;
 mod bridge;
@@ -488,7 +489,7 @@ async fn pick(
 		tracing::warn!("the cpu renderer is unavailable; drawing on the system's pick");
 	}
 	if adapters.is_empty() {
-		return Err(Error::Adapter("no graphics driver runs the renderer".to_owned()));
+		return Err(Error::Adapter(stencil_i18n::tr!("error.no_graphics_driver_runs_the_renderer").into_owned()));
 	}
 	#[cfg(any(target_os = "macos", wasm))]
 	let (first, rest, cpu) = {
@@ -517,7 +518,7 @@ async fn pick(
 			Some(Candidate { adapter, reason })
 		});
 		let Some(mut first) = order.next() else {
-			return Err(Error::Adapter("no graphics driver runs the renderer".to_owned()));
+			return Err(Error::Adapter(stencil_i18n::tr!("error.no_graphics_driver_runs_the_renderer").into_owned()));
 		};
 		let mut rest: Vec<Candidate> = order.collect();
 		if first.reason == Reason::NvkNoGl {

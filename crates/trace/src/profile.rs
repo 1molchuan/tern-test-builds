@@ -89,20 +89,20 @@ pub struct Recorded {
 pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 	let home = HOME
 		.get()
-		.ok_or("diagnostics are not set up (`stencil_trace::init`)")?;
+		.ok_or_else(|| stencil_i18n::tr!("profile.not_initialized").into_owned())?;
 	let dir = home
 		.dir
 		.as_deref()
-		.ok_or_else(|| format!("no log directory (set {})", home.dir_var))?;
+		.ok_or_else(|| stencil_i18n::tr!("profile.no_log_directory", variable = &home.dir_var))?;
 	let directives = directives.unwrap_or(home.profile.as_str());
 	let filter = directives
 		.parse::<Targets>()
 		.map_err(|e| format!("{directives:?}: {e}"))?;
 	let mut open = OPEN.lock();
 	if let Some(open) = open.as_ref() {
-		return Err(format!("already recording to {}", open.path.display()));
+		return Err(stencil_i18n::tr!("profile.already_recording", path = open.path.display().to_string()));
 	}
-	let finishing = || String::from("the last profile is still being written");
+	let finishing = || stencil_i18n::tr!("profile.finishing").into_owned();
 	let mut capture = CAPTURE.try_lock().ok_or_else(finishing)?;
 	if capture.is_some() {
 		return Err(finishing());
@@ -139,7 +139,7 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 			if let Some(capture) = capture {
 				capture.finish();
 			}
-			Err(format!("no writer thread: {e}"))
+			Err(stencil_i18n::tr!("profile.no_writer", detail = e.to_string()))
 		},
 	}
 }

@@ -268,7 +268,7 @@ impl Clipboard {
 			self.owned = Some(Owned { text: request.text, since: time });
 			Ok(())
 		} else {
-			Err(Failure::new(FailureKind::Other, "Another program holds on to the clipboard"))
+			Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("x11.clipboard_held")))
 		};
 		let _ = request.done.send(result);
 		Ok(())

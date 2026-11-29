@@ -268,8 +268,8 @@ fn entries<'a>(
 		*budget -= 1;
 		let mut label = vec![key];
 		match value {
-			Value::Object(o) => label.push(span(format!(" {{…}} {}", count(o.len(), "key")), "muted")),
-			Value::Array(a) => label.push(span(format!(" […] {}", count(a.len(), "item")), "muted")),
+			Value::Object(o) => label.push(span(format!(" {{…}} {}", stencil_i18n::tr!("counts.keys", count = o.len())), "muted")),
+			Value::Array(a) => label.push(span(format!(" […] {}", stencil_i18n::tr!("counts.items", count = a.len())), "muted")),
 			scalar => {
 				label.push(span(": ", "muted"));
 				label.push(scalar_span(scalar));
@@ -283,15 +283,6 @@ fn entries<'a>(
 		});
 	}
 	out
-}
-
-/// `n` `noun`s, pluralized.
-fn count(n: usize, noun: &str) -> String {
-	if n == 1 {
-		format!("1 {noun}")
-	} else {
-		format!("{n} {noun}s")
-	}
 }
 
 /// A scalar JSON value as a typed span.

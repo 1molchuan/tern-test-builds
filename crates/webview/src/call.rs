@@ -139,7 +139,7 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 			args:     match op.get("args") {
 				None | Some(Json::Null) => String::from("[]"),
 				Some(args @ Json::Array(_)) => args.to_string(),
-				Some(_) => return Err(String::from("eval: `args` must be an array")),
+				Some(_) => return Err(stencil_i18n::tr!("call.eval_args").into_owned()),
 			},
 			world:    world(op)?,
 			frame:    opt_str(op, "frame")?.map(str::to_owned),
@@ -164,7 +164,10 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 					)]
 					ImageEncoding::Jpeg(quality.round() as u8)
 				},
-				other => return Err(format!("capture: unknown format {other:?} (png, jpeg)")),
+				other => return Err(stencil_i18n::tr!(
+					"call.capture_format",
+					other = format!("{other:?}"),
+				)),
 			},
 		},
 		"pdf" => WebCall::Pdf,
@@ -172,7 +175,7 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 			let events = op
 				.get("events")
 				.and_then(Json::as_array)
-				.ok_or("input: `events` must be an array")?;
+				.ok_or_else(|| stencil_i18n::tr!("call.input_events").into_owned())?;
 			WebCall::Input(events.iter().map(input).collect::<Result<_, _>>()?)
 		},
 		"edit" => WebCall::Edit(match str_field(op, "action")? {
@@ -182,11 +185,13 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 			"selectAll" => WebEdit::SelectAll,
 			"undo" => WebEdit::Undo,
 			"redo" => WebEdit::Redo,
-			other => return Err(format!("edit: unknown action {other:?}")),
+			other => return Err(stencil_i18n::tr!("call.edit_action", other = format!("{other:?}"))),
 		}),
 		"cookies" => WebCall::Cookies,
 		"setCookie" => {
-			WebCall::SetCookie(cookie(op.get("cookie").ok_or("setCookie: `cookie` is missing")?)?)
+			WebCall::SetCookie(cookie(op.get("cookie").ok_or_else(|| stencil_i18n::tr!(
+				"call.cookie_missing",
+			).into_owned())?)?)
 		},
 		"deleteCookie" => WebCall::DeleteCookie {
 			name:   str_field(op, "name")?.to_owned(),
@@ -197,7 +202,7 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 			let scripts = op
 				.get("scripts")
 				.and_then(Json::as_array)
-				.ok_or("scripts: `scripts` must be an array")?;
+				.ok_or_else(|| stencil_i18n::tr!("call.scripts_array").into_owned())?;
 			WebCall::Scripts(scripts.iter().map(script).collect::<Result<_, _>>()?)
 		},
 		"agent" => WebCall::Agent(opt_str(op, "value")?.map(str::to_owned)),
@@ -206,7 +211,7 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 			Some("dark") => Some(true),
 			Some("light") => Some(false),
 			Some(other) => {
-				return Err(format!("appearance: unknown value {other:?} (dark, light, null)"));
+				return Err(stencil_i18n::tr!("call.appearance", other = format!("{other:?}")));
 			},
 		}),
 		"media" => WebCall::Media(opt_str(op, "value")?.map(str::to_owned)),
@@ -223,11 +228,11 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 					.map(|p| {
 						p.as_str()
 							.map(PathBuf::from)
-							.ok_or("files: `paths` holds strings")
+							.ok_or_else(|| stencil_i18n::tr!("call.file_path").into_owned())
 					})
 					.collect::<Result<_, _>>()?,
 			),
-			Some(_) => return Err(String::from("files: `paths` must be an array or null")),
+			Some(_) => return Err(stencil_i18n::tr!("call.files_paths").into_owned()),
 		}),
 		"downloads" => WebCall::Downloads(opt_str(op, "dir")?.map(PathBuf::from)),
 		"allow" => WebCall::Allow(match op.get("hosts") {
@@ -238,25 +243,23 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 					.map(|h| {
 						h.as_str()
 							.map(str::to_owned)
-							.ok_or("allow: `hosts` holds strings")
+							.ok_or_else(|| stencil_i18n::tr!("call.allowed_host").into_owned())
 					})
 					.collect::<Result<_, _>>()?,
 			),
-			Some(_) => return Err(String::from("allow: `hosts` must be an array or null")),
+			Some(_) => return Err(stencil_i18n::tr!("call.allow_hosts").into_owned()),
 		}),
 		"credentials" => {
 			WebCall::Credentials(match (opt_str(op, "username")?, opt_str(op, "password")?) {
 				(Some(user), Some(password)) => Some((user.to_owned(), password.to_owned())),
 				(None, None) => None,
 				_ => {
-					return Err(String::from(
-						"credentials: give both `username` and `password`, or neither",
-					));
+					return Err(stencil_i18n::tr!("call.credentials_pair").into_owned());
 				},
 			})
 		},
 		"insecure" => WebCall::Insecure(bool_field(op, "value")?),
-		other => return Err(format!("unknown web call {other:?}")),
+		other => return Err(stencil_i18n::tr!("call.unknown", other = format!("{other:?}"))),
 	})
 }
 
@@ -377,12 +380,12 @@ fn script(value: &Json) -> Result<WebScript, String> {
 		all_frames: match opt_str(value, "frames")?.unwrap_or("main") {
 			"main" => false,
 			"all" => true,
-			other => return Err(format!("scripts: unknown frames {other:?} (main, all)")),
+			other => return Err(stencil_i18n::tr!("call.script_frames", other = format!("{other:?}"))),
 		},
 		at_end:     match opt_str(value, "at")?.unwrap_or("start") {
 			"start" => false,
 			"end" => true,
-			other => return Err(format!("scripts: unknown at {other:?} (start, end)")),
+			other => return Err(stencil_i18n::tr!("call.script_time", other = format!("{other:?}"))),
 		},
 	})
 }
@@ -397,13 +400,19 @@ fn input(value: &Json) -> Result<WebInput, String> {
 				"move" => PointerAction::Move,
 				"down" => PointerAction::Down,
 				"up" => PointerAction::Up,
-				other => return Err(format!("input: unknown mouse action {other:?} (move, down, up)")),
+				other => return Err(stencil_i18n::tr!(
+					"call.mouse_action",
+					other = format!("{other:?}"),
+				)),
 			};
 			let button = match opt_str(value, "button")?.unwrap_or("left") {
 				"left" => PointerButton::Primary,
 				"right" => PointerButton::Secondary,
 				"middle" => PointerButton::Auxiliary,
-				other => return Err(format!("input: unknown button {other:?} (left, right, middle)")),
+				other => return Err(stencil_i18n::tr!(
+					"call.mouse_button",
+					other = format!("{other:?}"),
+				)),
 			};
 			let clicks = opt_f64(value, "clicks")?.map_or_else(
 				|| u32::from(action != PointerAction::Move),
@@ -431,7 +440,7 @@ fn input(value: &Json) -> Result<WebInput, String> {
 			down: match str_field(value, "action")? {
 				"down" => true,
 				"up" => false,
-				other => return Err(format!("input: unknown key action {other:?} (down, up)")),
+				other => return Err(stencil_i18n::tr!("call.key_action", other = format!("{other:?}"))),
 			},
 			key:  str_field(value, "key")?.to_owned(),
 			code: opt_str(value, "code")?.map(str::to_owned),
@@ -439,7 +448,7 @@ fn input(value: &Json) -> Result<WebInput, String> {
 			mods: mods(value)?,
 		},
 		"text" => WebInput::Text(str_field(value, "text")?.to_owned()),
-		other => return Err(format!("input: unknown type {other:?} (mouse, wheel, key, text)")),
+		other => return Err(stencil_i18n::tr!("call.input_type", other = format!("{other:?}"))),
 	})
 }
 
@@ -449,15 +458,15 @@ fn mods(value: &Json) -> Result<Modifiers, String> {
 	let Some(names) = value.get("mods").filter(|m| !m.is_null()) else {
 		return Ok(mods);
 	};
-	let names = names.as_array().ok_or("input: `mods` must be an array")?;
+	let names = names.as_array().ok_or_else(|| stencil_i18n::tr!("call.input_mods").into_owned())?;
 	for name in names {
-		match name.as_str().ok_or("input: `mods` holds strings")? {
+		match name.as_str().ok_or_else(|| stencil_i18n::tr!("call.input_mod_name").into_owned())? {
 			"shift" => mods.shift = true,
 			"ctrl" | "control" => mods.secondary = true,
 			"alt" | "option" => mods.alt = true,
 			"meta" | "cmd" | "command" => mods.primary = true,
 			other => {
-				return Err(format!("input: unknown modifier {other:?} (shift, ctrl, alt, meta)"));
+				return Err(stencil_i18n::tr!("call.input_modifier", other = format!("{other:?}")));
 			},
 		}
 	}
@@ -479,7 +488,7 @@ fn world(value: &Json) -> Result<WebWorld, String> {
 	match opt_str(value, "world")?.unwrap_or("page") {
 		"page" => Ok(WebWorld::Page),
 		"isolated" => Ok(WebWorld::Isolated),
-		other => Err(format!("unknown world {other:?} (page, isolated)")),
+		other => Err(stencil_i18n::tr!("call.world", other = format!("{other:?}"))),
 	}
 }
 
@@ -496,7 +505,7 @@ fn str_field<'a>(value: &'a Json, key: &str) -> Result<&'a str, String> {
 	value
 		.get(key)
 		.and_then(Json::as_str)
-		.ok_or_else(|| format!("`{key}` must be a string"))
+		.ok_or_else(|| stencil_i18n::tr!("call.string_field", key = key))
 }
 
 /// `value`'s string field `key`, when present and not `null`.
@@ -504,7 +513,7 @@ fn opt_str<'a>(value: &'a Json, key: &str) -> Result<Option<&'a str>, String> {
 	match value.get(key) {
 		None | Some(Json::Null) => Ok(None),
 		Some(Json::String(s)) => Ok(Some(s)),
-		Some(_) => Err(format!("`{key}` must be a string")),
+		Some(_) => Err(stencil_i18n::tr!("call.string_field", key = key)),
 	}
 }
 
@@ -513,7 +522,7 @@ fn bool_field(value: &Json, key: &str) -> Result<bool, String> {
 	value
 		.get(key)
 		.and_then(Json::as_bool)
-		.ok_or_else(|| format!("`{key}` must be true or false"))
+		.ok_or_else(|| stencil_i18n::tr!("call.boolean_field", key = key))
 }
 
 /// `value`'s boolean field `key`, when present and not `null`.
@@ -521,7 +530,7 @@ fn opt_bool(value: &Json, key: &str) -> Result<Option<bool>, String> {
 	match value.get(key) {
 		None | Some(Json::Null) => Ok(None),
 		Some(Json::Bool(b)) => Ok(Some(*b)),
-		Some(_) => Err(format!("`{key}` must be true or false")),
+		Some(_) => Err(stencil_i18n::tr!("call.boolean_field", key = key)),
 	}
 }
 
@@ -530,7 +539,7 @@ fn f64_field(value: &Json, key: &str) -> Result<f64, String> {
 	value
 		.get(key)
 		.and_then(Json::as_f64)
-		.ok_or_else(|| format!("`{key}` must be a number"))
+		.ok_or_else(|| stencil_i18n::tr!("call.number_field", key = key))
 }
 
 /// `value`'s number field `key`, when present and not `null`.
@@ -540,7 +549,7 @@ fn opt_f64(value: &Json, key: &str) -> Result<Option<f64>, String> {
 		Some(n) => n
 			.as_f64()
 			.map(Some)
-			.ok_or_else(|| format!("`{key}` must be a number")),
+			.ok_or_else(|| stencil_i18n::tr!("call.number_field", key = key)),
 	}
 }
 

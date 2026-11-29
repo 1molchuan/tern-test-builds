@@ -1,0 +1,157 @@
+[pet]
+title = "Clawdi"
+standalone_error = "Clawdi dibuka di Tern: jalankan perintah Peliharaan desktop dari palet"
+
+[pet_menu]
+stretch = "Peregangan"
+stretch_now = "Lakukan peregangan sekarang"
+stretch_interval = "Setiap {count} min"
+off = "Nonaktif"
+pattern_editor = "Editor pola…"
+character = "Karakter"
+task_complete_sound = "Bunyi saat tugas selesai"
+size = "Ukuran"
+smaller = "Perkecil"
+larger = "Perbesar"
+reset_size = "Atur ulang"
+size_pixels = "{count} px"
+hide = "Sembunyikan Clawdi"
+
+[character]
+cat = "Kucing"
+flower_claude = "Claude Berbunga"
+
+[reaction]
+finished = "{agent} telah selesai."
+finished_title = "\"{title}\" telah selesai."
+question = "{agent} punya pertanyaan."
+question_title = "{agent} punya pertanyaan: {title}."
+plan = "{agent} meminta persetujuan atas rencananya."
+plan_title = "{agent} meminta persetujuan atas rencananya: {title}."
+permission = "{agent} memerlukan izin Anda."
+permission_title = "{agent} memerlukan izin Anda: {title}."
+
+[chrome]
+count_ceiling = "{count}+"
+lines_added = "+{count}"
+lines_removed = "-{count}"
+
+[permissions]
+title = "Clawdi memerlukan izin Aksesibilitas"
+detail = "Beri Tern izin Aksesibilitas agar Clawdi dapat merespons saat Anda mengetik dan menggulir di mana saja. Jika ketikan masih tidak terdeteksi setelah Aksesibilitas diaktifkan, beri Tern izin di Pemantauan Input juga."
+open_accessibility = "Buka Aksesibilitas"
+open_input_monitoring = "Buka Pemantauan Input"
+later = "Nanti"
+
+[control]
+dragging = "Clawdi sedang diseret"
+no_work_area = "tidak ada area kerja layar yang tersedia"
+headless_only = "{cursor} dan {pet} hanya tersedia dalam mode headless; Clawdi dalam mode biasa mengikuti penunjuk sebenarnya"
+unknown_ask = "permintaan `{name}` tidak dikenali: seharusnya salah satu dari {values}"
+unknown_reaction = "reaksi `{name}` tidak dikenali: seharusnya salah satu dari {values}"
+unknown_skin = "tampilan `{name}` tidak dikenali: seharusnya salah satu dari {values}"
+no_preset = "tidak ada preset `{id}`"
+yawn_duration = "durasi menguap harus antara 0,1 dan 10 detik"
+edit_flight = "durasi terbang saat mengedit harus antara 0,1 dan 10 detik"
+edit_rise = "jarak naik saat mengedit harus antara 0 dan 2 kali tinggi peliharaan"
+bad_file_stat = "statistik berkas `{entry}` tidak valid: format yang diharapkan adalah {syntax}"
+
+[store]
+create = "gagal membuat {path}: {error}"
+write = "gagal menulis {path}: {error}"
+replace = "gagal mengganti {path}: {error}"
+encode = "gagal mengodekan JSON: {error}"
+
+[editor]
+erase = "Hapus warna"
+odd-eye = "Warna mata berbeda"
+swatches = "Contoh warna"
+title = "Editor Pola Clawdi"
+
+[editor.brush]
+caption = "Kuas"
+color = "Warna kuas"
+color-value = "Warna kuas {hex}"
+size = "Ukuran kuas"
+
+[editor.button]
+clear-all = "Bersihkan semua"
+clear-part = "Bersihkan bagian"
+delete = "Hapus"
+export = "Ekspor pilihan"
+import = "Impor"
+rename = "Ganti nama"
+save = "Simpan"
+save-custom = "Simpan preset kustom"
+
+[editor.color]
+base = "Dasar"
+eye-bg = "Latar mata"
+eye-left = "Mata kiri"
+eye-right = "Mata kanan"
+eyes = "Mata"
+outline = "Garis tepi"
+tooltip = "{label} {hex}"
+
+[editor.dialog]
+cancel = "Batal"
+clear-all = "Hapus semua titik yang diwarnai?"
+clear-part = "Hapus titik yang diwarnai pada bagian {part}?"
+delete = "Hapus “{name}”?"
+export = "Ekspor preset"
+import = "Impor preset"
+ok = "OK"
+
+[editor.error]
+delete = "Gagal menghapus preset."
+export = "Gagal mengekspor preset."
+import = "Gagal mengimpor preset."
+rename = "Gagal mengganti nama preset."
+save = "Gagal menyimpan preset."
+
+[editor.grid]
+label = "Kisi pewarnaan bagian {part}"
+
+[editor.name]
+default = "Kustom"
+field = "Nama preset"
+rename = "Ubah nama preset"
+save = "Simpan preset kustom"
+
+[editor.part]
+body = "Badan"
+ear-l = "Telinga kiri"
+ear-r = "Telinga kanan"
+front-l = "Kaki depan kiri"
+front-r = "Kaki depan kanan"
+head = "Kepala"
+label = "Bagian"
+rear-l = "Kaki belakang kiri"
+rear-r = "Kaki belakang kanan"
+tail = "Ekor"
+
+[editor.preset]
+black-cat = "Kucing hitam"
+brown-tabby = "Tabby cokelat"
+built-in = "Bawaan"
+built-in-label = "{name}, bawaan"
+calico-cat = "Kucing tiga warna"
+cheese-cat = "Kucing Keju"
+custom = "Kustom"
+custom-label = "{name}, kustom"
+default-name = "Preset saya"
+mackerel-tabby = "Tabby belang tipis"
+russian-blue = "Russian Blue"
+siamese-cat = "Kucing Siam"
+white-cat = "Kucing putih"
+
+[editor.presets]
+heading = "Preset"
+
+[editor.status]
+applied = "{name} diterapkan"
+deleted = "{name} dihapus"
+exported = "{name} diekspor"
+imported = "{count, plural, other {{count} preset diimpor}}"
+renamed = "Nama preset diubah"
+saved = "{name} disimpan"

@@ -1,0 +1,24 @@
+[fs]
+junction_absolute = "la cible de la jonction est un chemin absolu"
+junction_long = "le chemin cible de la jonction est trop long"
+link_not_followed = "lien non suivi"
+
+[process]
+not_found = "processus introuvable"
+permission = "opération non autorisée"
+pid_range = "pid hors limites"
+windows_signal = "signal non pris en charge sous Windows"
+
+[trash]
+android_unsupported = "Android ne dispose pas de corbeille"
+canceled = "{path} : opération annulée"
+cannot_trash = "impossible de mettre {path} à la corbeille"
+foreign_directory = "{path} n’est pas le dossier de corbeille de cet utilisateur"
+name_exhausted = "aucun nom disponible dans {path}"
+no_trash = "aucune corbeille pour {path}"
+not_file_path = "ce n’est pas un chemin de fichier : {path}"
+not_run = "non exécuté"
+nul = "le chemin contient un octet NUL"
+occupied = "{path} existe déjà"
+permanent = "suppression définitive : la corbeille n’a pas pu accueillir l’élément, qui ne peut donc pas être restauré"
+unknown_location = "{path} : la corbeille n’a pas indiqué où l’élément a été placé"

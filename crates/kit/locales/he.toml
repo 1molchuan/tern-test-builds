@@ -1,0 +1,183 @@
+[action]
+cancel = "ביטול"
+close = "סגירה"
+
+[avatar]
+account = "חשבון"
+
+[breadcrumbs]
+label = "נתיב ניווט"
+options_for = "אפשרויות עבור {item}"
+overflow = "פריטים נוספים בנתיב הניווט"
+
+[browser]
+address = "כתובת"
+address_prompt = "חיפוש או הזנת כתובת"
+blank_help = "אפשר להזין כתובת או מונח לחיפוש בשדה שלמעלה"
+loading = "בטעינה…"
+loads_from = "מקור הטעינה: {via}"
+new_page = "דף חדש"
+open_default = "פתיחה בדפדפן ברירת המחדל"
+open_external = "פתיחה בדפדפן ברירת המחדל"
+predictions = "הצעות חיפוש"
+reload = "טעינה מחדש"
+reloading = "{error} בטעינה מחדש…"
+security_key = "הדף ביקש מפתח אבטחה או מפתח גישה, אבל אי אפשר להשתמש בהם כאן."
+stop = "עצירה"
+toolbar = "דפדפן"
+website_data = "נתוני אתר: {label}"
+
+[caret]
+bar = "פס"
+blaze = "Blaze"
+block = "בלוק"
+boom = "פיצוץ"
+box_boom = "התפוצצות מסגרת"
+box_ripple = "גלי מסגרת"
+comet = "שביט"
+echo = "הד"
+off = "כבוי"
+ripple = "אדווה"
+soft = "רך"
+sparks = "ניצוצות"
+underline = "קו תחתון"
+warp = "עיוות"
+
+[cell]
+expected = "ערך ב-px (2, -1) או באחוזים (\"20%\")"
+invalid = "נדרש מספר שלם ב-px (2, -1) או ערך באחוזים (20%)"
+
+[color]
+colors = "צבעים"
+custom = "צבע מותאם אישית"
+custom_help = "צבע מותאם אישית  {horizontal} גוון · {vertical} בהירות"
+hex = "צבע הקסדצימלי"
+none = "ללא"
+picker = "צבע"
+recent = "אחרונים"
+recent_colors = "צבעים אחרונים"
+swatches = "דוגמיות צבע"
+
+[completion]
+more = "עוד {count} · אפשר להקליד כדי לצמצם את התוצאות"
+
+[drag]
+canceled = "הסרה בוטלה"
+complete = "הורדה הושלמה"
+
+[field]
+clear = "ניקוי"
+decrease = "הקטנה"
+filter = "סינון"
+increase = "הגדלה"
+
+[form]
+required = "חובה"
+
+[grid]
+cell_value = "ערך התא"
+select_all = "בחירת הכול"
+
+[json_tree]
+array = "מערך({count})"
+copy_path = "העתקת הנתיב"
+copy_value = "העתקת הערך"
+show_more = "הצגת עוד {count} (נותרו {left})"
+
+[key]
+command = "פקודה"
+control = "Control"
+escape = "Esc"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "חזרה"
+forward = "קדימה"
+
+[pager]
+first = "העמוד הראשון"
+last = "העמוד האחרון"
+next = "העמוד הבא"
+numbered = "{label} {number}"
+page = "דף"
+previous = "העמוד הקודם"
+range = "{first, number} – {last, number} מתוך {total, number}"
+
+[palette]
+name = "לוח פקודות"
+
+[prefs]
+add_shortcut = "הוספת קיצור מקשים"
+add_shortcut_for = "הוספת קיצור מקשים עבור {label}"
+back_to = "חזרה אל {title}"
+changed = "שונה מברירת המחדל"
+changed_count = "{count} שונו ביחס לברירת המחדל"
+changed_default = "שונה מברירת המחדל: {default}"
+close = "סגירת {title}"
+decrease = "הקטנת {label}"
+disabled_page = "{title} · {reason}"
+done = "סיום"
+eyebrow = "{index} · {title}"
+hidden = "מוסתר"
+increase = "הגדלת {label}"
+label_value = "{label}: {value}"
+open_section = "פתיחת {page} במקטע {section}"
+pages = "עמודים"
+remove_shortcut = "הסרת {name}"
+remove_shortcut_from = "הסרת {name} מ-{label}"
+reorder = "אפשר לגרור כדי לשנות את הסדר"
+reset = "איפוס"
+reset_default = "אפס ברירת מחדל"
+search = "חיפוש בהגדרות"
+search_count = "חיפוש · {count} {count, plural, one {הגדרה} two {הגדרות} other {הגדרות}}"
+search_hint = "כדאי לנסות מילה קצרה יותר או שם של עמוד."
+search_matches = "הגדרות שמתאימות ל-“{query}”"
+search_none = "אין הגדרות שמתאימות ל-“{query}”"
+shortcut_prompt = "יש ללחוץ על מקשי הקיצור"
+shortcuts_changed = "שונו ביחס לברירות המחדל"
+shortcuts_restore = "שחזור קיצורי המקשים המוגדרים כברירת מחדל"
+shortcuts_restore_for = "שחזור קיצורי ברירת המחדל של {label}"
+suggestions = "הצעות"
+suggestions_for = "הצעות עבור {label}"
+type_value = "הקלדת {label}"
+
+[search]
+label = "חיפוש"
+no_matches = "אין התאמות"
+prompt = "חיפוש…"
+
+[select]
+no_options = "אין אפשרויות"
+prompt = "בחירה…"
+show_suggestions = "הצגת הצעות"
+
+[slider]
+labeled_maximum = "{label}, ערך מרבי"
+labeled_minimum = "{label}, ערך מזערי"
+maximum = "ערך מרבי"
+milliseconds = "{value} מ״ש"
+minimum = "ערך מזערי"
+minutes = "{value} דק׳"
+minutes_seconds = "{minutes} דק׳ {seconds} שנ׳"
+range = "{min} – {max}"
+seconds = "{value} שנ׳"
+
+[split]
+reset = "{label}  לחיצה כפולה לאיפוס"
+resize = "שינוי גודל"
+
+[status]
+done = "סיום"
+idle = "לא פעיל"
+live = "חי"
+status = "מצב"
+
+[tabs]
+close = "סגירת {tab}"
+
+[tree]
+collapse = "כיווץ"
+expand = "הרחבה"
+

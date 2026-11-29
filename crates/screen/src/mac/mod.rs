@@ -71,7 +71,8 @@ pub fn displays() -> Result<Vec<Display>, Failure> {
 		.enumerate()
 		.map(|(index, &id)| {
 			let geometry = Geometry::of(id);
-			let name = display_name(id).unwrap_or_else(|| format!("Display {}", index + 1));
+			let name = display_name(id)
+				.unwrap_or_else(|| stencil_i18n::tr!("mac.display_name", number = index + 1));
 			#[expect(clippy::cast_possible_truncation, reason = "a display's scale is a small number")]
 			let scale = geometry.scale as f32;
 			Display {
@@ -85,7 +86,7 @@ pub fn displays() -> Result<Vec<Display>, Failure> {
 		})
 		.collect();
 	if list.is_empty() {
-		return Err(Failure::new(FailureKind::Unsupported, "This Mac has no display to share"));
+		return Err(Failure::new(FailureKind::Unsupported, stencil_i18n::tr!("mac.no_display")));
 	}
 	Ok(list)
 }
@@ -275,7 +276,7 @@ fn shareable() -> Result<Shareable, Failure> {
 				Shareable { displays }
 			})),
 			(None, Some(error)) => Err(capture_failure(&error)),
-			(None, None) => Err(Failure::new(FailureKind::Other, "ScreenCaptureKit listed nothing")),
+			(None, None) => Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("mac.sck_empty"))),
 		};
 		let _ = tx.try_send(Handoff(result));
 	});
@@ -284,7 +285,7 @@ fn shareable() -> Result<Shareable, Failure> {
 	unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&handler) };
 	match rx.recv_timeout(ANSWER) {
 		Ok(Handoff(result)) => result,
-		Err(_) => Err(Failure::new(FailureKind::Other, "ScreenCaptureKit did not answer")),
+		Err(_) => Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("mac.sck_no_answer"))),
 	}
 }
 
@@ -305,16 +306,12 @@ fn capture_access() -> Result<(), Failure> {
 
 /// The failure of a process without Screen Recording consent.
 fn capture_denied() -> Failure {
-	Failure::new(
-		FailureKind::CapturePermission,
-		"This Mac does not allow Tern to record its screen. Open System Settings › Privacy & \
-		 Security › Screen & System Audio Recording, allow Tern, then try again.",
-	)
+	Failure::new(FailureKind::CapturePermission, stencil_i18n::tr!("mac.recording_permission"))
 }
 
 /// The failure of a display this Mac no longer has.
 fn gone() -> Failure {
-	Failure::new(FailureKind::DisplayGone, "The display is no longer connected")
+	Failure::new(FailureKind::DisplayGone, stencil_i18n::tr!("mac.disconnected"))
 }
 
 /// What a `ScreenCaptureKit` `error` means for sharing.
@@ -327,9 +324,9 @@ fn capture_failure(error: &NSError) -> Failure {
 	} else if ours
 		&& matches!(code, SCStreamErrorCode::NoCaptureSource | SCStreamErrorCode::SystemStoppedStream)
 	{
-		Failure::new(FailureKind::DisplayGone, "The display stopped (disconnected, asleep or locked)")
+		Failure::new(FailureKind::DisplayGone, stencil_i18n::tr!("mac.display_stopped"))
 	} else if ours && code == SCStreamErrorCode::UserStopped {
-		Failure::new(FailureKind::Other, "Sharing was stopped on the host")
+		Failure::new(FailureKind::Other, stencil_i18n::tr!("mac.sharing_stopped"))
 	} else {
 		Failure::new(FailureKind::Other, error.localizedDescription().to_string())
 	}

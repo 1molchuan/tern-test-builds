@@ -44,6 +44,7 @@ use std::{
 
 use stencil_cache::Lru;
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_image::{Format, Limits};
 use stencil_markdown_view::MarkdownHandle;
 use stencil_math::Size;
@@ -1189,9 +1190,9 @@ fn placeholder<A: 'static>(
 		},
 	);
 	ui.set_attr(card, "title", match why {
-		Missing::Absent => "The image data has not arrived",
-		Missing::Loading => "The image is loading",
-		Missing::Undecodable => "Not an image format Tern can show",
+		Missing::Absent => tr!("media.the_image_data_has_not_arrived"),
+		Missing::Loading => tr!("media.the_image_is_loading"),
+		Missing::Undecodable => tr!("media.not_an_image_format_tern_can"),
 	});
 	let icon = ui.create(Tag::Span);
 	ui.add_class(icon, "sf-img-ic");
@@ -1200,23 +1201,23 @@ fn placeholder<A: 'static>(
 	let text = ui.create(Tag::Span);
 	ui.add_class(text, "sf-img-alt");
 	let status = if why == Missing::Loading {
-		"image loading"
+		tr!("media.image_loading")
 	} else {
-		"image unavailable"
+		tr!("media.image_unavailable")
 	};
 	let label = if alt.is_empty() {
 		if why == Missing::Loading {
-			"Image loading"
+			tr!("media.image_loading_2")
 		} else {
-			"Image unavailable"
+			tr!("media.image_unavailable_2")
 		}
 	} else {
-		alt
+		std::borrow::Cow::Borrowed(alt)
 	};
-	ui.append_text(text, label);
+	ui.append_text(text, &label);
 	ui.append(card, text);
 	ui.insert_before(el, card, over);
-	ui.set_attr(card, "aria-label", format!("{label} ({status})"));
+	ui.set_attr(card, "aria-label", tr!("media.image_label", label = label, status = status));
 }
 
 /// Returns the image's upload reference to the view's idle cache.

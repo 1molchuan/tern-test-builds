@@ -235,7 +235,7 @@ mod tests {
 			Some(Pull {
 				number: 4821,
 				url:    String::from("https://github.com/o/r/pull/4821"),
-				title:  String::from("Fix flaky park tests"),
+				title:  stencil_i18n::tr!("cli.pulls.fix_flaky_park_tests").into_owned(),
 				base:   String::new(),
 			})
 		);

@@ -1,5 +1,6 @@
 //! The shared window API for notebook cells and asynchronous kernel work.
 
+use stencil_i18n::tr;
 use mlua::{AnyUserData, Lua};
 use serde_json::{Value, json};
 use stencil_notebook::{CellKind, Output};
@@ -15,10 +16,10 @@ fn view(app: &Tern, id: u64) -> Result<&NotebookView, String> {
 	let view = app
 		.stage
 		.notebook(id)
-		.ok_or_else(|| String::from("no notebook in that block"))?;
+		.ok_or_else(|| tr!("blocks.notebook.no_notebook_in_that_block").into_owned())?;
 	match &view.phase {
 		Phase::Ready => Ok(view),
-		Phase::Loading => Err(String::from("notebook is still loading")),
+		Phase::Loading => Err(tr!("blocks.notebook.notebook_is_still_loading").into_owned()),
 		Phase::Failed(message) => Err(message.clone()),
 	}
 }
@@ -28,7 +29,7 @@ fn model(app: &Tern, id: u64) -> Result<&Model, String> {
 	view(app, id)?
 		.model
 		.as_ref()
-		.ok_or_else(|| String::from("notebook is still loading"))
+		.ok_or_else(|| tr!("blocks.notebook.notebook_is_still_loading").into_owned())
 }
 
 /// A loaded notebook's mutable model.
@@ -37,7 +38,7 @@ fn model_mut(app: &mut Tern, id: u64) -> Result<&mut Model, String> {
 	app.stage
 		.notebook_mut(id)
 		.and_then(|v| v.model.as_mut())
-		.ok_or_else(|| String::from("notebook is still loading"))
+		.ok_or_else(|| tr!("blocks.notebook.notebook_is_still_loading").into_owned())
 }
 
 /// The complete output value, including rich MIME bundles and tracebacks.
@@ -92,7 +93,7 @@ pub fn add(
 		Some(key) => {
 			model
 				.index(key)
-				.ok_or_else(|| String::from("no cell with that id"))?
+				.ok_or_else(|| tr!("blocks.notebook.no_cell_with_that_id").into_owned())?
 				+ 1
 		},
 	};
@@ -108,9 +109,9 @@ pub fn edit(app: &mut Tern, id: u64, key: u32, source: &str) -> Result<(), Strin
 	let model = model_mut(app, id)?;
 	let index = model
 		.index(key)
-		.ok_or_else(|| String::from("no cell with that id"))?;
+		.ok_or_else(|| tr!("blocks.notebook.no_cell_with_that_id").into_owned())?;
 	if model.cells[index].run != Run::Idle {
-		return Err(String::from("cannot replace a queued or running cell"));
+		return Err(tr!("blocks.notebook.cannot_replace_a_queued_or_running_cell").into_owned());
 	}
 	model.rewrite(index..index + 1, |_, cell| source.clone_into(&mut cell.source));
 	app.render();
@@ -129,7 +130,7 @@ pub fn run(lua: &Lua, app: &mut Tern, id: u64, key: Option<u32>) -> mlua::Result
 	let model = model(app, id).map_err(mlua::Error::runtime)?;
 	let keys: Vec<u32> = match key {
 		Some(key) if model.get(key).is_some() => vec![key],
-		Some(_) => return Err(mlua::Error::runtime("no cell with that id")),
+		Some(_) => return Err(mlua::Error::runtime(tr!("blocks.notebook.no_cell_with_that_id").into_owned())),
 		None => model.cells.iter().map(|cell| cell.key).collect(),
 	};
 	let generations: Vec<u64> = keys
@@ -141,7 +142,7 @@ pub fn run(lua: &Lua, app: &mut Tern, id: u64, key: Option<u32>) -> mlua::Result
 		.iter()
 		.any(|key| model.get(*key).is_some_and(|cell| cell.run != Run::Idle))
 	{
-		return Err(mlua::Error::runtime("cell is already queued or running"));
+		return Err(mlua::Error::runtime(tr!("blocks.notebook.cell_is_already_queued_or_running").into_owned()));
 	}
 	kernel::run(app, id, &keys);
 	app.render();
@@ -155,17 +156,17 @@ pub fn run(lua: &Lua, app: &mut Tern, id: u64, key: Option<u32>) -> mlua::Result
 			return Some(Err(message.clone()));
 		}
 		if view.kernel.epoch != epoch {
-			return Some(Err(String::from("kernel stopped or restarted during execution")));
+			return Some(Err(tr!("blocks.notebook.kernel_stopped_or_restarted_during_execution").into_owned()));
 		}
 		let Some(model) = &view.model else {
 			return None;
 		};
 		for (&key, &generation) in keys.iter().zip(&generations) {
 			let Some(cell) = model.get(key) else {
-				return Some(Err(String::from("cell removed during execution")));
+				return Some(Err(tr!("blocks.notebook.cell_removed_during_execution").into_owned()));
 			};
 			if cell.generation != generation {
-				return Some(Err(String::from("cell replaced during execution")));
+				return Some(Err(tr!("blocks.notebook.cell_replaced_during_execution").into_owned()));
 			}
 			if cell.run != Run::Idle {
 				return None;
@@ -195,11 +196,11 @@ pub fn restart(lua: &Lua, app: &mut Tern, id: u64) -> mlua::Result<AnyUserData> 
 			return Some(Err(message.clone()));
 		}
 		if view.kernel.epoch != epoch {
-			return Some(Err(String::from("kernel stopped or restarted again")));
+			return Some(Err(tr!("blocks.notebook.kernel_stopped_or_restarted_again").into_owned()));
 		}
 		match view.kernel.chip().0 {
 			kernel::Chip::Idle => Some(Ok(view.kernel.state())),
-			kernel::Chip::Dead => Some(Err(String::from("kernel died during restart"))),
+			kernel::Chip::Dead => Some(Err(tr!("blocks.notebook.kernel_died_during_restart").into_owned())),
 			_ => None,
 		}
 	})

@@ -59,7 +59,9 @@ pub(super) struct Store {
 impl Store {
 	pub fn load() -> io::Result<Arc<Self>> {
 		let state = crate::daemon::state_dir()
-			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No Tern state directory"))?;
+			.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
+				"daemon.cloud_env_store.no_state_directory",
+			).into_owned()))?;
 		Self::at(state.join("cloud/environments.json"))
 	}
 

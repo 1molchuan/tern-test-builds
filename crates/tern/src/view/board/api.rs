@@ -2,6 +2,7 @@
 //! web client has neither: only the model generations are kept there).
 
 #[cfg(native)]
+use stencil_i18n::tr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -43,8 +44,8 @@ pub fn reference(path: &Path, epoch: u64, id: u64) -> Value {
 pub fn decode(value: &Value) -> Result<(PathBuf, u64, u64), String> {
 	let text = value
 		.as_str()
-		.ok_or("expected a card or lane id from board:read")?;
-	serde_json::from_str(text).map_err(|_| "expected a card or lane id from board:read".into())
+		.ok_or(tr!("blocks.board.expected_a_card_or_lane_id_from_board_read"))?;
+	serde_json::from_str(text).map_err(|_| tr!("blocks.board.expected_a_card_or_lane_id_from_board_read").into())
 }
 
 /// The mounted block showing this path on this machine (where string paths
@@ -79,14 +80,14 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value
 		.session
 		.pane(id)
 		.and_then(Pane::board)
-		.ok_or("no such board pane")?
+		.ok_or(tr!("blocks.board.no_such_board_pane"))?
 		.path
 		.clone();
-	let view = app.stage.board(id).ok_or("board is not mounted")?;
+	let view = app.stage.board(id).ok_or(tr!("blocks.board.board_is_not_mounted"))?;
 	if view.phase != Phase::Ready {
 		return Err(match &view.phase {
 			Phase::Failed(e) => e.clone(),
-			_ => "board has not loaded".into(),
+			_ => tr!("blocks.board.board_has_not_loaded").into_owned(),
 		});
 	}
 	let generation = view.epoch;
@@ -95,13 +96,13 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value
 		return Ok((references(value, &path, generation), false));
 	}
 	if let Some(why) = io::read_only(app, id) {
-		return Err(format!("board file takes no changes: {why}"));
+		return Err(tr!("blocks.board.board_file_takes_no_changes_why", why = stencil_i18n::Arg::display(&why)));
 	}
 	let (result, saving) =
 		ops::change_result(app, id, |board| apply(board, &path, generation, op, args))
-			.ok_or("board has not loaded")?;
+			.ok_or(tr!("blocks.board.board_has_not_loaded"))?;
 	app.render();
-	let saving = saving.map_err(|e| format!("board changed in memory but autosave failed: {e}"))?;
+	let saving = saving.map_err(|e| tr!("blocks.board.board_changed_in_memory_but_autosave_failed_e", e = stencil_i18n::Arg::display(&e)))?;
 	Ok((result?, saving))
 }
 
@@ -110,7 +111,7 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value
 #[cfg(native)]
 pub fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
 	io::saved(app, id)
-		.map(|saved| saved.map_err(|e| format!("board changed in memory but autosave failed: {e}")))
+		.map(|saved| saved.map_err(|e| tr!("blocks.board.board_changed_in_memory_but_autosave_failed_e", e = stencil_i18n::Arg::display(&e))))
 }
 
 /// Writes `bytes` to `path` as the file hub saves (symlinks followed, the
@@ -203,15 +204,15 @@ fn references(mut value: Value, path: &Path, epoch: u64) -> Value {
 fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, String> {
 	if let Ok((owner, generation, id)) = decode(spec) {
 		if owner != path || generation != epoch {
-			return Err("stale or foreign lane id; read the board again".into());
+			return Err(tr!("blocks.board.stale_or_foreign_lane_id_read_the_board_again").into());
 		}
 		return board
 			.lanes
 			.iter()
 			.position(|l| l.id.0 == id)
-			.ok_or_else(|| "no such lane".into());
+			.ok_or_else(|| tr!("blocks.board.no_such_lane").into());
 	}
-	let title = spec.as_str().ok_or("lane must be its exact title or id")?;
+	let title = spec.as_str().ok_or(tr!("blocks.board.lane_must_be_its_exact_title_or_id"))?;
 	let mut found = board
 		.lanes
 		.iter()
@@ -219,9 +220,9 @@ fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, S
 		.filter(|(_, l)| l.title.as_deref().unwrap_or("") == title);
 	let (i, _) = found
 		.next()
-		.ok_or_else(|| format!("no lane named {title:?}"))?;
+		.ok_or_else(|| tr!("blocks.board.no_lane_named_title", title = format!("{title:?}")))?;
 	if found.next().is_some() {
-		return Err("ambiguous lane title; use its id from read".into());
+		return Err(tr!("blocks.board.ambiguous_lane_title_use_its_id_from_read").into());
 	}
 	Ok(i)
 }
@@ -238,10 +239,10 @@ fn apply(
 	let card = || -> Result<CardId, String> {
 		let (owner, generation, id) = decode(&args["card"])?;
 		if owner != path || generation != epoch {
-			return Err("stale card id; read the board again".into());
+			return Err(tr!("blocks.board.stale_card_id_read_the_board_again").into());
 		}
 		let id = CardId(id);
-		board.card(id).ok_or("no such card")?;
+		board.card(id).ok_or(tr!("blocks.board.no_such_card"))?;
 		Ok(id)
 	};
 	match op {
@@ -265,7 +266,7 @@ fn apply(
 		},
 		"check" => {
 			let id = card()?;
-			let done = args["done"].as_bool().ok_or("done must be boolean")?;
+			let done = args["done"].as_bool().ok_or(tr!("blocks.board.done_must_be_boolean"))?;
 			board.set_done(id, done);
 			Ok(json!(true))
 		},
@@ -302,7 +303,7 @@ fn apply(
 			board.remove_lane(at);
 			Ok(json!(true))
 		},
-		_ => Err(format!("unknown board operation {op}")),
+		_ => Err(tr!("blocks.board.unknown_board_operation_op", op = stencil_i18n::Arg::display(&op))),
 	}
 }
 
@@ -312,7 +313,7 @@ fn title<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 	args[key]
 		.as_str()
 		.filter(|s| !s.trim().is_empty() && !s.contains(['\n', '\r']))
-		.ok_or_else(|| format!("{key} must be nonempty single-line text"))
+		.ok_or_else(|| tr!("blocks.board.key_must_be_nonempty_single_line_text", key = stencil_i18n::Arg::display(&key)))
 }
 
 /// Optional insertion position, one-based and counted without the moved card.
@@ -324,7 +325,7 @@ fn position(args: &Value) -> Result<Option<usize>, String> {
 			v.as_u64()
 				.filter(|n| *n > 0)
 				.and_then(|n| usize::try_from(n - 1).ok())
-				.ok_or_else(|| "position must be a positive integer".into())
+				.ok_or_else(|| tr!("blocks.board.position_must_be_a_positive_integer").into())
 		})
 		.transpose()
 }
@@ -335,13 +336,13 @@ fn metadata(text: &str, args: &Value) -> Result<String, String> {
 	let tags = args
 		.get("tags")
 		.map(|v| {
-			let values = v.as_array().ok_or("tags must be an array")?;
+			let values = v.as_array().ok_or(tr!("blocks.board.tags_must_be_an_array"))?;
 			values
 				.iter()
 				.map(|v| {
 					let tag = v
 						.as_str()
-						.ok_or("each tag must be text")?
+						.ok_or(tr!("blocks.board.each_tag_must_be_text"))?
 						.trim_start_matches('#');
 					if tag.is_empty()
 						|| !tag
@@ -349,7 +350,7 @@ fn metadata(text: &str, args: &Value) -> Result<String, String> {
 							.all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))
 						|| tag.chars().all(|c| c.is_ascii_digit())
 					{
-						return Err("invalid tag".to_string());
+						return Err(tr!("blocks.board.invalid_tag").into_owned());
 					}
 					Ok(tag.to_string())
 				})
@@ -365,7 +366,7 @@ fn metadata(text: &str, args: &Value) -> Result<String, String> {
 			v.as_str()
 				.and_then(Date::parse)
 				.map(Some)
-				.ok_or_else(|| String::from("due must be YYYY-MM-DD or false"))
+				.ok_or_else(|| tr!("blocks.board.due_must_be_yyyy_mm_dd_or_false").into_owned())
 		})
 		.transpose()?;
 	Ok(Meta::replace(text, tags.as_deref(), due))
@@ -378,7 +379,7 @@ fn subtasks(args: &Value) -> Result<Option<String>, String> {
 		.get("subtasks")
 		.map(|v| {
 			v.as_array()
-				.ok_or("subtasks must be an array")?
+				.ok_or(tr!("blocks.board.subtasks_must_be_an_array"))?
 				.iter()
 				.map(|v| {
 					let text = if let Some(s) = v.as_str() {
@@ -387,10 +388,10 @@ fn subtasks(args: &Value) -> Result<Option<String>, String> {
 						title(v, "text")?
 					};
 					if text.trim().is_empty() || text.contains(['\n', '\r']) {
-						return Err("subtask must be single-line text".into());
+						return Err(tr!("blocks.board.subtask_must_be_single_line_text").into());
 					}
 					let done = match v.get("done") {
-						Some(v) => v.as_bool().ok_or("subtask done must be boolean")?,
+						Some(v) => v.as_bool().ok_or(tr!("blocks.board.subtask_done_must_be_boolean"))?,
 						None => false,
 					};
 					Ok(format!("- [{}] {text}", if done { 'x' } else { ' ' }))

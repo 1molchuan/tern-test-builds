@@ -18,6 +18,7 @@
 use std::ops::{Deref, DerefMut};
 
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_ui::{NodeId, Ui};
 
 /// How an `elapsed` timer reads.
@@ -63,26 +64,26 @@ pub fn format(ms: f64, format: Format) -> String {
 		Format::Short | Format::Duration if secs < 60 => {
 			// Tenths, truncated so the display never runs ahead of time.
 			let tenths = (ms / 100.0).floor() / 10.0;
-			format!("{tenths:.1}s")
+			tr!("clock.tenths", seconds = format!("{tenths:.1}"))
 		},
-		Format::Short if h == 0 => format!("{m}m {s:02}s"),
-		Format::Short => format!("{h}h {m:02}m"),
+		Format::Short if h == 0 => {
+			tr!("clock.short_minutes", minutes = m, seconds = format!("{s:02}"))
+		},
+		Format::Short => tr!("clock.short_hours", hours = h, minutes = format!("{m:02}")),
 		Format::Clock if h == 0 => format!("{m}:{s:02}"),
 		Format::Clock => format!("{h}:{m:02}:{s:02}"),
-		Format::Brief if secs < 60 => format!("{s}s"),
-		Format::Brief if h == 0 => format!("{m}m"),
-		Format::Brief => format!("{h}h"),
+		Format::Brief if secs < 60 => tr!("clock.seconds", value = s),
+		Format::Brief if h == 0 => tr!("clock.minutes", value = m),
+		Format::Brief => tr!("clock.hours", value = h),
 		Format::Duration => {
 			// The two largest units, the smaller left out when zero.
-			let ((a, a_unit), (b, b_unit)) = match (h / 24, h % 24) {
-				(0, 0) => ((m, 'm'), (s, 's')),
-				(0, h) => ((h, 'h'), (m, 'm')),
-				(d, h) => ((d, 'd'), (h, 'h')),
-			};
-			if b == 0 {
-				format!("{a}{a_unit}")
-			} else {
-				format!("{a}{a_unit}{b}{b_unit}")
+			match (h / 24, h % 24, s, m) {
+				(0, 0, 0, _) => tr!("clock.minutes", value = m),
+				(0, 0, ..) => tr!("clock.duration_minutes", minutes = m, seconds = s),
+				(0, h, _, 0) => tr!("clock.hours", value = h),
+				(0, h, ..) => tr!("clock.duration_hours", hours = h, minutes = m),
+				(d, 0, ..) => tr!("clock.days", value = d),
+				(d, h, ..) => tr!("clock.duration_days", days = d, hours = h),
 			}
 		},
 	}

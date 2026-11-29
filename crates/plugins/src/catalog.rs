@@ -4,7 +4,10 @@
 //! `Welcome.plugins`), so windows, iOS and the web tab claim the same
 //! commands and list the same block types without running Lua.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+use stencil_i18n::{Locale, active_locale};
 use stencil_lens::command::Command;
 
 use crate::glob;
@@ -57,6 +60,55 @@ pub struct Entry {
 	/// `command <id>`, …); missing from older hosts.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub paused:      Vec<String>,
+	/// Localized metadata by canonical language tag.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub l10n:        BTreeMap<String, EntryL10n>,
+}
+
+/// Localized display metadata for one plugin and language tag.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryL10n {
+	/// Display name in this locale.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub name:        Option<String>,
+	/// Description in this locale.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub description: Option<String>,
+}
+
+impl Entry {
+	/// The display name in the active locale, or the manifest name.
+	#[must_use]
+	pub fn localized_name(&self) -> &str {
+		self.localized_name_for(&active_locale())
+	}
+
+	/// The display name for `locale`, or the manifest name.
+	#[must_use]
+	pub fn localized_name_for(&self, locale: &Locale) -> &str {
+		self.localized(locale, |entry| entry.name.as_deref())
+			.unwrap_or(&self.name)
+	}
+
+	/// The description in the active locale, or the manifest description.
+	#[must_use]
+	pub fn localized_description(&self) -> &str {
+		self.localized_description_for(&active_locale())
+	}
+
+	/// The description for `locale`, or the manifest description.
+	#[must_use]
+	pub fn localized_description_for(&self, locale: &Locale) -> &str {
+		self.localized(locale, |entry| entry.description.as_deref())
+			.unwrap_or(&self.description)
+	}
+
+	fn localized(&self, locale: &Locale, field: fn(&EntryL10n) -> Option<&str>) -> Option<&str> {
+		if self.l10n.is_empty() {
+			return None;
+		}
+		locale.fallback_chain().iter().find_map(|locale| field(self.l10n.get(locale.tag())?))
+	}
 }
 
 /// A plugin block type (kind `<plugin>.<id>`).
@@ -72,6 +124,30 @@ pub struct BlockType {
 	pub files:   Vec<String>,
 	/// Whether the palette offers "New <title> block".
 	pub palette: bool,
+	/// Localized titles by canonical language tag.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub titles:  BTreeMap<String, String>,
+}
+
+impl BlockType {
+	/// The title in the active locale, or the manifest title.
+	#[must_use]
+	pub fn localized_title(&self) -> &str {
+		self.localized_title_for(&active_locale())
+	}
+
+	/// The title for `locale`, or the manifest title.
+	#[must_use]
+	pub fn localized_title_for(&self, locale: &Locale) -> &str {
+		if self.titles.is_empty() {
+			return &self.title;
+		}
+		locale
+			.fallback_chain()
+			.iter()
+			.find_map(|locale| self.titles.get(locale.tag()))
+			.unwrap_or(&self.title)
+	}
 }
 
 /// A lens and the command globs it claims.
@@ -235,6 +311,7 @@ mod tests {
 			icon:    "boxes".into(),
 			files:   vec!["*.yaml".into()],
 			palette: true,
+			..BlockType::default()
 		}];
 		let mut off = ready.clone();
 		off.id = "off".into();

@@ -1,0 +1,18 @@
+[web]
+no_player = "tern-player: אין נגן להפעלה"
+corrupt_keyframe = "פריים מפתח פגום: {error}"
+
+[render]
+empty_clip = "קטע ריק"
+bad_header = "כותרת: {error}"
+unsupported_version = "הקטע אינו בפורמט ompcast v2"
+bad_size = "גודל לא תקין"
+malformed_event = "אירוע {index}: מבנה לא תקין"
+bad_event = "אירוע {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: ארגומנט לא מוכר {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: אין GPU: {error}"
+time_error = "render: בזמן {time} מ״ש: {error}"
+result = "{path} ({width}×{height} CSS px, חלונית {pane_width}×{pane_height})"
+

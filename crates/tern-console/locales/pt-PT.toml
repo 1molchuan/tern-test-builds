@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} é o iniciador da consola do {app} para Windows ({executable}); execute o próprio {command} aqui"

@@ -43,6 +43,7 @@
 
 mod hex;
 
+use stencil_i18n::tr;
 use std::{
 	fmt::{self, Write as _},
 	num::ParseIntError,
@@ -184,16 +185,16 @@ impl Mode {
 	];
 
 	/// What the combo calls it.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Text => "Text",
-			Self::RtlText => "RTL Text",
-			Self::Binary => "Binary",
-			Self::Image => "Image",
-			Self::Json => "JSON",
-			Self::Xml => "XML",
-			Self::Svg => "SVG",
-			Self::Evaluation => "Evaluation",
+			Self::Text => tr!("sqlite.cell.text"),
+			Self::RtlText => tr!("sqlite.cell.rtl_text"),
+			Self::Binary => tr!("sqlite.cell.binary"),
+			Self::Image => tr!("sqlite.cell.image"),
+			Self::Json => tr!("sqlite.cell.json"),
+			Self::Xml => tr!("sqlite.cell.xml"),
+			Self::Svg => tr!("sqlite.cell.svg"),
+			Self::Evaluation => tr!("sqlite.cell.evaluation"),
 		}
 	}
 
@@ -398,7 +399,7 @@ pub struct CellView {
 	/// Apply is refused.
 	read_only:  bool,
 	/// Why, for the refusal.
-	why:        &'static str,
+	why:        std::borrow::Cow<'static, str>,
 	/// The cell needs loading once the sheet shows.
 	stale:      bool,
 	/// The JSON or XML error Apply found.
@@ -428,7 +429,7 @@ pub struct CellView {
 /// Mounts block `id`'s Edit Cell sheet into `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 	let r = ui!(ui, parent =>
-		<section class="sq-sheet-pane sq-cell" aria-label="Edit Cell"
+		<section class="sq-sheet-pane sq-cell" aria-label={tr!("sqlite.cell.edit_cell")}
 			on:keydown={move |app: &mut Tern, ev| key_down(app, id, ev)}>
 			<div ref=empty/>
 			<div ref=main class="sq-ce">
@@ -437,27 +438,27 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 					<span ref=place class="sq-ce-place"/>
 					<span class="sq-sp"/>
 				</div>
-				<div ref=bar class="sq-ce-bar" aria-label="Edit cell">
+				<div ref=bar class="sq-ce-bar" aria-label={tr!("sqlite.cell.edit_cell_2")}>
 					<button ref=auto class="sq-ce-tg" role="switch" aria-checked="false"
-						title="Automatically adjust the editor mode to the loaded data type"
-						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::AutoSwitch)}><i:check/>"Auto"</button>
-					<button ref=wrap class="sq-ce-tg" role="switch" aria-checked="false" title="Word wrap"
-						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::Wrap)}><i:check/>"Wrap"</button>
+						title={tr!("sqlite.cell.automatically_adjust_the_editor_mode_to_the")}
+						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::AutoSwitch)}><i:check/>{tr!("sqlite.cell.auto")}</button>
+					<button ref=wrap class="sq-ce-tg" role="switch" aria-checked="false" title={tr!("sqlite.cell.word_wrap")}
+						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::Wrap)}><i:check/>{tr!("sqlite.cell.wrap")}</button>
 					<button ref=fmt class="sq-ce-tg" role="switch" aria-checked="false"
-						title="Auto-format: pretty print on loading, compact on saving."
-						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::Format)}><i:check/>"Format"</button>
+						title={tr!("sqlite.cell.auto_format_pretty_print_on_loading_compact")}
+						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::Format)}><i:check/>{tr!("sqlite.cell.format")}</button>
 					<button ref=sort class="sq-ce-tg" role="switch" aria-checked="false"
-						title="Sort Keys: when pretty print is on, will sort the json keys alphabetically."
-						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::SortKeys)}><i:check/>"Sort keys"</button>
+						title={tr!("sqlite.cell.sort_keys_when_pretty_print_is_on")}
+						on:click={move |app: &mut Tern, _| toggle(app, id, Toggle::SortKeys)}><i:check/>{tr!("sqlite.cell.sort_keys")}</button>
 					<span class="sq-sp"/>
 					<span ref=tools class="sq-ce-tools"/>
-					<button ref=import class="icon-btn sq-hb" aria-label="Import from file…"
+					<button ref=import class="icon-btn sq-hb" aria-label={tr!("sqlite.cell.import_from_file")}
 						on:click={move |app: &mut Tern, _| ask_import(app, id, false)}><i:download/></button>
-					<button ref=export class="icon-btn sq-hb" aria-label="Export to file…"
+					<button ref=export class="icon-btn sq-hb" aria-label={tr!("sqlite.cell.export_to_file")}
 						on:click={move |app: &mut Tern, _| ask_export(app, id, false)}><i:share/></button>
-					<button ref=null class="icon-btn sq-hb" aria-label="Set as NULL"
+					<button ref=null class="icon-btn sq-hb" aria-label={tr!("sqlite.cell.set_as_null")}
 						on:click={move |app: &mut Tern, _| set_null(app, id)}><i:slash-circle/></button>
-					<button class="icon-btn sq-hb" aria-label="More cell actions" title="More cell actions"
+					<button class="icon-btn sq-hb" aria-label={tr!("sqlite.cell.more_cell_actions")} title={tr!("sqlite.cell.more_cell_actions")}
 						on:click={move |app: &mut Tern, ev| more(app, id, ev)}><i:more/></button>
 				</div>
 				<div ref=body class="sq-ce-body">
@@ -473,19 +474,19 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 				<div ref=ext class="sq-ce-ext" role="status">
 					<i:open/>
 					<span ref=ext_t class="sq-ce-ext-t"/>
-					<button class="btn sm" on:click={move |app: &mut Tern, _| external_apply(app, id)}>"Apply from file"</button>
-					<button class="btn sm quiet" on:click={move |app: &mut Tern, _| external_cancel(app, id)}>"Cancel"</button>
+					<button class="btn sm" on:click={move |app: &mut Tern, _| external_apply(app, id)}>{tr!("sqlite.cell.apply_from_file")}</button>
+					<button class="btn sm quiet" on:click={move |app: &mut Tern, _| external_cancel(app, id)}>{tr!("sqlite.cell.cancel")}</button>
 				</div>
 				<div class="sq-ce-foot">
 					<span class="sq-ce-msgs">
 						<span ref=info class="sq-ce-info"/>
 						<span ref=error class="sq-ce-err" role="alert"/>
 					</span>
-					<button ref=ovr class="sq-chip sq-ce-ovr" title="Typing inserts; click (or press Insert) to overwrite instead"
-						on:click={move |app: &mut Tern, _| toggle_overwrite(app, id)}>"Insert"</button>
+					<button ref=ovr class="sq-chip sq-ce-ovr" title={tr!("sqlite.cell.typing_inserts_click_or_press_insert_to")}
+						on:click={move |app: &mut Tern, _| toggle_overwrite(app, id)}>{tr!("sqlite.cell.insert")}</button>
 					<button ref=apply class="btn sm sq-ce-apply"
 						on:click={move |app: &mut Tern, _| apply(app, id)}>
-						<span class="lbl">"Apply"</span><Kbds keys={&["⌘", "⏎"]}/>
+						<span class="lbl">{tr!("sqlite.cell.apply")}</span><Kbds keys={&["⌘", "⏎"]}/>
 					</button>
 				</div>
 			</div>
@@ -493,8 +494,8 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 	);
 	Empty::default()
 		.icon(Icon::Pen)
-		.title("No cell selected")
-		.body("Select a cell in Browse or in a result to see and edit its value here.")
+		.title(tr!("sqlite.cell.no_cell_selected"))
+		.body(tr!("sqlite.cell.select_a_cell_in_browse_or_in"))
 		.skin(stencil_kit::EmptySkin {
 			root: "sq-empty",
 			icon: "sq-ring",
@@ -504,14 +505,14 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 		})
 		.mount_into(ui, r.empty);
 	let ro = Chip::default()
-		.label("read-only")
+		.label(tr!("sqlite.cell.read_only"))
 		.class("sq-chip")
 		.mount(ui, r.head)
 		.root;
 	ui.add_class(ro, "ro");
 	Toolbar::attach(ui, r.bar);
 	let rtl = TextArea::default()
-		.label("Right-to-left text")
+		.label(tr!("sqlite.cell.right_to_left_text"))
 		.spellcheck(false)
 		.submit_policy(SubmitPolicy::Never)
 		.on_input(move |app: &mut Tern, _| rtl_input(app, id))
@@ -527,11 +528,11 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 				.collect(),
 		)
 		.value(Mode::Text)
-		.label("Mode")
+		.label(tr!("sqlite.cell.mode"))
 		.sm(true)
 		.on_change(move |app: &mut Tern, mode: &Mode| set_mode(app, id, *mode))
 		.mount(ui, r.mode_slot);
-	ui.set_attr(mode_sel.root(), "title", "Editor mode");
+	ui.set_attr(mode_sel.root(), "title", tr!("sqlite.cell.editor_mode"));
 	let editor_id = super::code_id(id, SLOT);
 	let code = CodeView::mount(ui, r.code_box, editor_id, 0, Layout::Block);
 	let hex = HexEditor::mount(ui, r.body, id);
@@ -544,7 +545,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 	] {
 		ui.set_attr(node, "title", title(chord));
 	}
-	ui.set_attr(r.apply, "title", "Apply data to cell  ⌘⏎");
+	ui.set_attr(r.apply, "title", tr!("sqlite.cell.apply_data_to_cell"));
 	CellView {
 		root: r.root,
 		empty: r.empty,
@@ -580,7 +581,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> CellView {
 		unshown: false,
 		modified: false,
 		read_only: true,
-		why: "No cell is selected",
+		why: tr!("sqlite.cell.no_cell_is_selected"),
 		stale: false,
 		invalid: None,
 		jobs: Vec::new(),
@@ -660,7 +661,7 @@ fn title(chord: Chord) -> String {
 		crate::view::keymap::SqliteChord::Cell(chord),
 	));
 	if caps.is_empty() {
-		chord.label().to_owned()
+		chord.label().into_owned()
 	} else {
 		format!("{}  {}", chord.label(), caps.concat())
 	}
@@ -779,14 +780,14 @@ fn ask_unsaved(app: &mut Tern, id: u64, next: Next, then: Option<Then>, cancel: 
 	let at = format!("row={}, column={}", cell.row + 1, cell.name);
 	cv.resolving = Some(Resolving { cell, next, then: then.into_iter().collect() });
 	tracing::debug!(block = id, cancel, "cell edits: asking apply or discard");
-	let mut buttons = vec![String::from("Apply"), String::from("Discard")];
+	let mut buttons = vec![tr!("sqlite.cell.apply").into_owned(), tr!("sqlite.cell.discard").into_owned()];
 	if cancel {
-		buttons.push(String::from("Cancel"));
+		buttons.push(tr!("sqlite.cell.cancel").into_owned());
 	}
 	let message = MessageBox {
 		kind: MessageKind::Question,
-		title: Some(String::from("Unsaved data in the cell editor")),
-		message: String::from("Unsaved data in the cell editor"),
+		title: Some(tr!("sqlite.cell.unsaved_data_in_the_cell_editor").into_owned()),
+		message: tr!("sqlite.cell.unsaved_data_in_the_cell_editor").into_owned(),
 		detail: Some(format!(
 			"The cell editor contains data not yet applied to the database.\nDo you want to apply \
 			 the edited data to {at}?"
@@ -914,16 +915,16 @@ fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: 
 		Mode::Image => match kind {
 			Kind::Image(image) => load_image(ui, cv, &bytes, image.format.extension()),
 			Kind::Svg { .. } => load_image(ui, cv, &bytes, "svg"),
-			Kind::Null => note(cv, ui, "NULL", "Import an image file to set one."),
+			Kind::Null => note(cv, ui, "NULL", &tr!("sqlite.cell.import_an_image_file_to_set_one")),
 			_ => note(
 				cv,
 				ui,
-				"Not an image",
-				"This data isn't an image Tern can show. Try switching to Binary or Text mode.",
+				&tr!("sqlite.cell.not_an_image"),
+				&tr!("sqlite.cell.this_data_isn_t_an_image_tern"),
 			),
 		},
 		Mode::Svg if matches!(kind, Kind::Image(_) | Kind::Binary) => {
-			note(cv, ui, "Not SVG", "This data isn't text. Try switching to Image or Binary mode.");
+			note(cv, ui, &tr!("sqlite.cell.not_svg"), &tr!("sqlite.cell.this_data_isn_t_text_try_switching"));
 		},
 		Mode::RtlText | Mode::Text | Mode::Json | Mode::Xml | Mode::Evaluation
 			if matches!(kind, Kind::Image(_)) =>
@@ -931,14 +932,14 @@ fn fill(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings, bytes: 
 			note(
 				cv,
 				ui,
-				"Image data can't be viewed in this mode",
-				"Try switching to Image or Binary mode.",
+				&tr!("sqlite.cell.image_data_can_t_be_viewed_in"),
+				&tr!("sqlite.cell.try_switching_to_image_or_binary_mode"),
 			);
 		},
 		Mode::RtlText | Mode::Text | Mode::Json | Mode::Xml | Mode::Evaluation
 			if kind == Kind::Binary =>
 		{
-			note(cv, ui, "Binary data can't be viewed in this mode", "Try switching to Binary mode.");
+			note(cv, ui, &tr!("sqlite.cell.binary_data_can_t_be_viewed_in"), &tr!("sqlite.cell.try_switching_to_binary_mode"));
 		},
 		Mode::RtlText => {
 			cv.bom = bom.to_vec();
@@ -987,7 +988,7 @@ const fn keys(settings: &SqliteSettings) -> json::Keys {
 fn load_image(ui: &mut Ui<Tern>, cv: &mut CellView, bytes: &[u8], ext: &str) {
 	let waker = cv.waker.clone();
 	cv.image
-		.load(ui, Arc::from(bytes), &format!("cell.{ext}"), &waker);
+		.load(ui, Arc::from(bytes), &tr!("sqlite.cell.cell_ext", ext = stencil_i18n::Arg::display(&(ext))), &waker);
 	cv.image.zoom(ui, Zoom::Fit, None);
 }
 
@@ -995,7 +996,7 @@ fn load_image(ui: &mut Ui<Tern>, cv: &mut CellView, bytes: &[u8], ext: &str) {
 /// changes; the view starts over either way).
 fn set_doc(ui: &mut Ui<Tern>, cv: &mut CellView, text: &str) {
 	let path = cv.mode.grammar_path();
-	let read_only = cv.read_only.then(|| String::from(cv.why));
+	let read_only = cv.read_only.then(|| cv.why.to_string());
 	match cv.doc.as_mut() {
 		Some(doc) if doc.meta.path == path => {
 			doc.reset(Rope::from(text));
@@ -1032,13 +1033,13 @@ fn show(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 		return;
 	};
 	let place = match (&cell.table, cell.source) {
-		(Some(t), _) => format!("{} · row {} · {}", t.name, cell.row + 1, cell.name),
-		(None, _) => format!("Result · row {} · {}", cell.row + 1, cell.name),
+		(Some(t), _) => tr!("sqlite.cell.value_1_row_value_2_value_3", value_1 = stencil_i18n::Arg::display(&(t.name)), value_2 = stencil_i18n::Arg::display(&(cell.row + 1)), value_3 = stencil_i18n::Arg::display(&(cell.name))),
+		(None, _) => tr!("sqlite.cell.result_row_value_1_value_2", value_1 = stencil_i18n::Arg::display(&(cell.row + 1)), value_2 = stencil_i18n::Arg::display(&(cell.name))),
 	};
 	ui.set_text(cv.place, &place);
-	ui.set_attr(cv.place, "title", format!("Editing row={}, column={}", cell.row + 1, cell.name));
+	ui.set_attr(cv.place, "title", tr!("sqlite.cell.editing_row_value_1_column_value_2", value_1 = stencil_i18n::Arg::display(&(cell.row + 1)), value_2 = stencil_i18n::Arg::display(&(cell.name))));
 	ui.toggle_class(cv.ro, "on", cv.read_only);
-	ui.set_attr(cv.ro, "title", cv.why);
+	ui.set_attr(cv.ro, "title", cv.why.clone());
 	cv.mode_sel.set_value(ui, Some(cv.mode));
 	let mode = cv.mode;
 	ui.set_attr(cv.main, "data-mode", mode.code());
@@ -1121,11 +1122,9 @@ fn show(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 			ui.set_text(
 				cv.ext_t,
 				&if ext.changed {
-					format!("{name} changed: apply the saved data to the cell, or cancel.")
+					tr!("sqlite.cell.name_changed_apply_the_saved_data_to", name = stencil_i18n::Arg::display(&(name)))
 				} else {
-					format!(
-						"Opened {name} in its default app. Edit and save it there, then apply it here."
-					)
+					tr!("sqlite.cell.opened_name_in_its_default_app_edit", name = stencil_i18n::Arg::display(&(name)))
 				},
 			);
 			ui.set_attr(cv.ext_t, "title", ext.path.to_string_lossy().into_owned());
@@ -1175,12 +1174,12 @@ pub fn sync(
 	let writable = view.writable();
 	let cv = &mut view.cell;
 	let (read_only, why) = match &cv.cell {
-		None => (true, "No cell is selected"),
-		Some(c) if c.source == Source::Execute => (true, "Query results are read-only"),
-		Some(_) if block.area != Area::Browse => (true, "Show Browse Data to edit its cells"),
-		Some(_) if !writable => (true, "The database is open read-only"),
-		Some(c) if !c.editable => (true, "This table or view can't be edited"),
-		Some(_) => (false, ""),
+		None => (true, tr!("sqlite.cell.no_cell_is_selected")),
+		Some(c) if c.source == Source::Execute => (true, tr!("sqlite.cell.query_results_are_read_only")),
+		Some(_) if block.area != Area::Browse => (true, tr!("sqlite.cell.show_browse_data_to_edit_its_cells")),
+		Some(_) if !writable => (true, tr!("sqlite.cell.the_database_is_open_read_only")),
+		Some(c) if !c.editable => (true, tr!("sqlite.cell.this_table_or_view_can_t_be")),
+		Some(_) => (false, std::borrow::Cow::Borrowed("")),
 	};
 	// DB4S `setReadOnly`: unapplied edits are applied or discarded before
 	// the editor turns read-only (`tick` asks); until then it stays as it
@@ -1193,13 +1192,13 @@ pub fn sync(
 			ui.wake_at(now);
 		}
 	}
-	if !hold && (read_only, why) != (cv.read_only, cv.why) {
-		tracing::debug!(block = view.id, read_only, why, "cell editor access");
+	if !hold && (read_only, &why) != (cv.read_only, &cv.why) {
+		tracing::debug!(block = view.id, read_only, why = %why, "cell editor access");
 		cv.read_only = read_only;
-		cv.why = why;
 		if let Some(doc) = cv.doc.as_mut() {
-			doc.meta.read_only = read_only.then(|| String::from(why));
+			doc.meta.read_only = read_only.then(|| why.to_string());
 		}
+		cv.why = why;
 	}
 	let phone = super::phone_query::on(ui);
 	let key = (settings.editor_word_wrap, settings.browse_font_size, phone);
@@ -1315,8 +1314,8 @@ pub const fn selection_changed(_app: &mut Tern, _id: u64) {}
 /// The user tried to edit a read-only cell (`CodeHost::refused`): says
 /// why.
 pub fn refused(app: &mut Tern, id: u64) {
-	let why = app.stage.sqlite(id).map_or_default(|v| v.cell.why);
-	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "This cell is read-only", why);
+	let why = app.stage.sqlite(id).map_or("", |v| v.cell.why.as_ref());
+	stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.cell.this_cell_is_read_only"), why);
 }
 
 /// The code view's context menu (`CodeHost::menu`).
@@ -1337,7 +1336,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	let mut items = vec![
 		command("Cut", Icon::Slash, "⌘X", stencil_ui::EditCommand::Cut, !selection || read_only),
 		command("Copy", Icon::Copy, "⌘C", stencil_ui::EditCommand::Copy, !selection),
-		MenuItem::new("Paste")
+		MenuItem::new(tr!("sqlite.cell.paste"))
 			.lead(Icon::Clipboard)
 			.sub(crate::view::menus::glyphs("⌘V"))
 			.disabled(read_only)
@@ -1358,12 +1357,12 @@ fn hex_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 		.sqlite(id)
 		.is_some_and(|v| !v.cell.hex.selection().is_empty());
 	let mut items = vec![
-		MenuItem::new("Copy")
+		MenuItem::new(tr!("sqlite.cell.copy"))
 			.lead(Icon::Copy)
 			.sub(crate::view::menus::glyphs("⌘C"))
 			.disabled(!selection)
 			.on_click(move |app: &mut Tern| hex::copy_selection(app, id)),
-		MenuItem::new("Select All")
+		MenuItem::new(tr!("sqlite.cell.select_all"))
 			.lead(Icon::Selection)
 			.sub(crate::view::menus::glyphs("⌘A"))
 			.on_click(move |app: &mut Tern| hex::select_all(app, id)),
@@ -1735,13 +1734,13 @@ fn apply_to(app: &mut Tern, id: u64, cell: CellRef) {
 				});
 				let message = MessageBox {
 					kind:     MessageKind::Warning,
-					title:    Some(String::from("Invalid data for this mode")),
-					message:  String::from("Invalid data for this mode"),
+					title:    Some(tr!("sqlite.cell.invalid_data_for_this_mode").into_owned()),
+					message:  tr!("sqlite.cell.invalid_data_for_this_mode").into_owned(),
 					detail:   Some(format!(
 						"The cell contains invalid {what} data. Reason: {reason}. Do you really want to \
 						 apply it to the cell?"
 					)),
-					buttons:  vec![String::from("Apply"), String::from("Cancel")],
+					buttons:  vec![tr!("sqlite.cell.apply").into_owned(), tr!("sqlite.cell.cancel").into_owned()],
 					default:  1,
 					cancel:   Some(1),
 					checkbox: None,
@@ -1825,8 +1824,8 @@ fn write(app: &mut Tern, id: u64, cell: &CellRef, value: Value) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			"Read-only database",
-			"Reopen it writable to edit.",
+			&tr!("sqlite.cell.read_only_database"),
+			&tr!("sqlite.cell.reopen_it_writable_to_edit"),
 		);
 		cancel_resolving(app, id);
 		return;
@@ -1887,9 +1886,9 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			})),
 			(Job::Eval(_, cell), Reply::Value(value)) => Err(Box::new((cell, value))),
 			#[cfg(native)]
-			(Job::Load(..), other) => Ok(Err(format!("unexpected reply: {other:?}"))),
+			(Job::Load(..), other) => Ok(Err(tr!("sqlite.cell.unexpected_reply_other", other = format!("{:?}", other)))),
 			(Job::Eval(_, cell), other) => {
-				Err(Box::new((cell, Err(format!("unexpected reply: {other:?}")))))
+				Err(Box::new((cell, Err(tr!("sqlite.cell.unexpected_reply_other", other = format!("{:?}", other))))))
 			},
 		});
 	}
@@ -1900,7 +1899,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			Ok(Err(message)) => stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't read the cell",
+				&tr!("sqlite.cell.couldn_t_read_the_cell"),
 				&message,
 			),
 			Err(eval) => match *eval {
@@ -1922,7 +1921,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 					stencil_kit::toast_level(
 						&mut app.ui,
 						ToastLevel::Error,
-						"Couldn't evaluate the expression",
+						&tr!("sqlite.cell.couldn_t_evaluate_the_expression"),
 						&message,
 					);
 					tracing::warn!(block = id, "cell expression failed to evaluate");
@@ -1948,17 +1947,17 @@ fn load_cell(
 	rowid: i64,
 	column: String,
 ) -> Result<(), String> {
-	let view = app.stage.sqlite_mut(id).ok_or("no SQLite block")?;
-	let db = view.db.as_ref().ok_or("the database isn't open")?;
+	let view = app.stage.sqlite_mut(id).ok_or_else(|| tr!("sqlite.cell.no_sqlite_block").into_owned())?;
+	let db = view.db.as_ref().ok_or_else(|| tr!("sqlite.cell.the_database_isn_t_open").into_owned())?;
 	let found = view
 		.schema
 		.table(&table)
-		.ok_or_else(|| format!("no table is called {:?}", table.name))?;
+		.ok_or_else(|| tr!("sqlite.cell.no_table_is_called_value", value = format!("{:?}", table.name)))?;
 	let index = found
 		.fields
 		.iter()
 		.position(|f| f.name == column)
-		.ok_or_else(|| format!("{} has no column {column:?}", table.name))?;
+		.ok_or_else(|| tr!("sqlite.cell.value_has_no_column_column", value = stencil_i18n::Arg::display(&(table.name)), column = format!("{:?}", column)))?;
 	let editable = view.writable() && !found.without_rowid;
 	let ticket = db.submit(Op::LoadCell { table: table.clone(), column: column.clone(), rowid });
 	let cell = CellRef {
@@ -2057,7 +2056,7 @@ pub fn import(app: &mut Tern, id: u64, path: &Path, reference: bool) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't import the file",
+				&tr!("sqlite.cell.couldn_t_import_the_file"),
 				&e.to_string(),
 			);
 		},
@@ -2072,8 +2071,8 @@ fn take_contents(app: &mut Tern, id: u64, shown: &str, bytes: Vec<u8>) {
 	take_bytes(app, id, bytes);
 	stencil_kit::toast(
 		&mut app.ui,
-		"Imported into the cell",
-		&format!("{shown} · {size} · Apply to write it"),
+		&tr!("sqlite.cell.imported_into_the_cell"),
+		&tr!("sqlite.cell.shown_size_apply_to_write_it", shown = stencil_i18n::Arg::display(&(shown)), size = stencil_i18n::Arg::display(&(size))),
 	);
 	app.render();
 }
@@ -2136,8 +2135,8 @@ pub fn ask_export(app: &mut Tern, id: u64, dump: bool) {
 		.as_ref()
 		.map_or_else(|| String::from("cell"), |c| c.name.clone());
 	let dialog = SaveDialog {
-		title: Some(String::from("Choose a filename to export data")),
-		button: Some(String::from("Export")),
+		title: Some(tr!("sqlite.cell.choose_a_filename_to_export_data").into_owned()),
+		button: Some(tr!("sqlite.cell.export").into_owned()),
 		name: Some(format!("{name}.{ext}")),
 		filters,
 		..SaveDialog::default()
@@ -2185,7 +2184,7 @@ pub fn export(app: &mut Tern, id: u64, path: &Path, dump: bool) {
 			tracing::info!(block = id, path = %path.display(), bytes = out.len(), "cell exported");
 			stencil_kit::toast(
 				&mut app.ui,
-				"Exported the cell",
+				&tr!("sqlite.cell.exported_the_cell"),
 				&format!("{} · {}", path.display(), data::human_size(out.len() as u64)),
 			);
 		},
@@ -2194,7 +2193,7 @@ pub fn export(app: &mut Tern, id: u64, path: &Path, dump: bool) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't export the cell",
+				&tr!("sqlite.cell.couldn_t_export_the_cell"),
 				&e.to_string(),
 			);
 		},
@@ -2222,7 +2221,7 @@ pub fn open_external(app: &mut Tern, id: u64) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Couldn't write a temporary file",
+			&tr!("sqlite.cell.couldn_t_write_a_temporary_file"),
 			&e.to_string(),
 		);
 		return;
@@ -2291,7 +2290,7 @@ pub fn external_apply(app: &mut Tern, id: u64) {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
-				"Couldn't read the file back",
+				&tr!("sqlite.cell.couldn_t_read_the_file_back"),
 				&e.to_string(),
 			);
 		},
@@ -2385,7 +2384,7 @@ pub fn open_default(app: &mut Tern, id: u64) {
 		None => stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Error,
-			"Value is not a valid URL or filename",
+			&tr!("sqlite.cell.value_is_not_a_valid_url_or"),
 			text.trim(),
 		),
 	}
@@ -2406,8 +2405,8 @@ pub fn copy_hex_ascii(app: &mut Tern, id: u64) {
 		.set_clipboard(stencil_window::ClipboardData { text: Some(dump), ..Default::default() });
 	stencil_kit::toast(
 		&mut app.ui,
-		"Copied hex and ASCII",
-		&format!("{lines} line{}", if lines == 1 { "" } else { "s" }),
+		&tr!("sqlite.cell.copied_hex_and_ascii"),
+		&tr!("sqlite.cell.lines_line_value", lines = stencil_i18n::Arg::display(&(lines)), value = stencil_i18n::Arg::display(&(if lines == 1 { "" } else { "s" }))),
 	);
 }
 
@@ -2480,11 +2479,11 @@ fn answer(app: &mut Tern, id: u64, asked: Asked, result: DialogResult) {
 		},
 		(Asked::Export { dump }, DialogResult::Save(Some(path))) => export(app, id, &path, dump),
 		(Asked::Saved, DialogResult::Written(Ok(true))) => {
-			stencil_kit::toast(&mut app.ui, "Exported the cell", "");
+			stencil_kit::toast(&mut app.ui, &tr!("sqlite.cell.exported_the_cell"), "");
 		},
 		(Asked::Saved, DialogResult::Written(Err(e))) => {
 			tracing::warn!(block = id, error = %e, "cell export failed");
-			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, "Couldn't export the cell", &e);
+			stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &tr!("sqlite.cell.couldn_t_export_the_cell"), &e);
 		},
 		_ => {},
 	}
@@ -2694,7 +2693,7 @@ impl Script {
 	pub fn run(&self, app: &mut Tern, id: u64) -> Result<Settle<Tern>, CommandError> {
 		let has_cell = app.stage.sqlite(id).is_some_and(|v| v.cell.cell.is_some());
 		if !matches!(self, Self::Load(..)) && !has_cell {
-			return Err(CommandError::Failed(String::from("the Edit Cell sheet has no cell")));
+			return Err(CommandError::Failed(tr!("sqlite.cell.the_edit_cell_sheet_has_no_cell").into_owned()));
 		}
 		match self {
 			Self::Load(table, rowid, column) => {
@@ -2705,7 +2704,7 @@ impl Script {
 			Self::Mode(mode) => set_mode(app, id, *mode),
 			Self::Type(text) => {
 				let Some((ui, cv, settings)) = parts(app, id) else {
-					return Err(CommandError::Failed(String::from("no sheet")));
+					return Err(CommandError::Failed(tr!("sqlite.cell.no_sheet").into_owned()));
 				};
 				if cv.read_only {
 					return Err(CommandError::Failed(format!("read-only: {}", cv.why)));
@@ -2720,7 +2719,7 @@ impl Script {
 							cv.image.set_svg_source(ui, text, &waker);
 						}
 					},
-					_ => return Err(CommandError::Failed(String::from("the mode has no text editor"))),
+					_ => return Err(CommandError::Failed(tr!("sqlite.cell.the_mode_has_no_text_editor").into_owned())),
 				}
 				cv.modified = true;
 				cv.null = false;
@@ -2729,17 +2728,17 @@ impl Script {
 			},
 			Self::HexGoto(offset) => {
 				let Some((ui, cv, _)) = parts(app, id) else {
-					return Err(CommandError::Failed(String::from("no sheet")));
+					return Err(CommandError::Failed(tr!("sqlite.cell.no_sheet").into_owned()));
 				};
 				cv.hex.goto(ui, offset.0);
 				update_info(ui, cv);
 			},
 			Self::HexType(digits) => {
 				let Some((ui, cv, settings)) = parts(app, id) else {
-					return Err(CommandError::Failed(String::from("no sheet")));
+					return Err(CommandError::Failed(tr!("sqlite.cell.no_sheet").into_owned()));
 				};
 				if cv.mode != Mode::Binary || cv.read_only {
-					return Err(CommandError::Failed(String::from("the hex editor isn't editable")));
+					return Err(CommandError::Failed(tr!("sqlite.cell.the_hex_editor_isn_t_editable").into_owned()));
 				}
 				cv.hex.type_text(ui, digits);
 				cv.modified = true;

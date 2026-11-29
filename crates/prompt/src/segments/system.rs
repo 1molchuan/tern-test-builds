@@ -397,12 +397,12 @@ impl Segment for Battery {
 		"battery"
 	}
 
-	fn title(&self) -> &'static str {
-		"Battery"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.battery")
 	}
 
-	fn about(&self) -> &'static str {
-		"Battery charge and time left, colored by charging state; hidden without a battery."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.battery_charge_and_time_left_colored_by_charging_state_hidde")
 	}
 
 	fn family(&self) -> Family {
@@ -564,12 +564,12 @@ impl Segment for Ram {
 		"ram"
 	}
 
-	fn title(&self) -> &'static str {
-		"Free memory"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.free_memory")
 	}
 
-	fn about(&self) -> &'static str {
-		"Memory available to programs (free plus reclaimable)."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.memory_available_to_programs_free_plus_reclaimable")
 	}
 
 	fn family(&self) -> Family {
@@ -602,12 +602,12 @@ impl Segment for Swap {
 		"swap"
 	}
 
-	fn title(&self) -> &'static str {
-		"Used swap"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.used_swap")
 	}
 
-	fn about(&self) -> &'static str {
-		"Swap space in use; hidden where the system reports none."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.swap_space_in_use_hidden_where_the_system_reports_none")
 	}
 
 	fn family(&self) -> Family {
@@ -769,12 +769,12 @@ impl Segment for DiskUsage {
 		"disk_usage"
 	}
 
-	fn title(&self) -> &'static str {
-		"Disk usage"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.disk_usage")
 	}
 
-	fn about(&self) -> &'static str {
-		"How full the current directory's disk is; yellow from 90 %, red from 95 %."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.how_full_the_current_directory_s_disk_is_yellow_from_90_red_")
 	}
 
 	fn family(&self) -> Family {
@@ -874,12 +874,12 @@ impl Segment for Load {
 		"load"
 	}
 
-	fn title(&self) -> &'static str {
-		"Load average"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.load_average")
 	}
 
-	fn about(&self) -> &'static str {
-		"The 5-minute load average, yellow above half the CPUs, red above 70 %; hidden on Windows."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.the_5_minute_load_average_yellow_above_half_the_cpus_red_abo")
 	}
 
 	fn family(&self) -> Family {
@@ -1038,12 +1038,12 @@ impl Segment for Wifi {
 		"wifi"
 	}
 
-	fn title(&self) -> &'static str {
-		"Wi-Fi"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.wi_fi")
 	}
 
-	fn about(&self) -> &'static str {
-		"The Wi-Fi transmit rate while connected (Linux with iw; macOS before 14.4)."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.the_wi_fi_transmit_rate_while_connected_linux_with_iw_macos_")
 	}
 
 	fn family(&self) -> Family {
@@ -1138,12 +1138,12 @@ impl Segment for Ip {
 		"ip"
 	}
 
-	fn title(&self) -> &'static str {
-		"IP address"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.ip_address")
 	}
 
-	fn about(&self) -> &'static str {
-		"The IPv4 address of the first connected Ethernet or Wi-Fi interface."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.the_ipv4_address_of_the_first_connected_ethernet_or_wi_fi_in")
 	}
 
 	fn family(&self) -> Family {
@@ -1177,13 +1177,12 @@ impl Segment for VpnIp {
 		"vpn_ip"
 	}
 
-	fn title(&self) -> &'static str {
-		"VPN address"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.vpn_address")
 	}
 
-	fn about(&self) -> &'static str {
-		"The IPv4 address of an up VPN interface (WireGuard, tun, Tailscale, ZeroTier); hidden \
-		 without one."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.the_ipv4_address_of_an_up_vpn_interface_wireguard_tun_tailsc")
 	}
 
 	fn family(&self) -> Family {
@@ -1301,13 +1300,12 @@ impl Segment for PublicIp {
 		"public_ip"
 	}
 
-	fn title(&self) -> &'static str {
-		"Public IP"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.public_ip")
 	}
 
-	fn about(&self) -> &'static str {
-		"The address the internet sees (dig, curl or wget), refreshed every 5 minutes; hidden \
-		 offline."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.the_address_the_internet_sees_dig_curl_or_wget_refreshed_eve")
 	}
 
 	fn family(&self) -> Family {
@@ -1396,12 +1394,12 @@ impl Segment for Proxy {
 		"proxy"
 	}
 
-	fn title(&self) -> &'static str {
-		"Proxy"
+	fn title(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.proxy")
 	}
 
-	fn about(&self) -> &'static str {
-		"The proxy host from http_proxy, https_proxy, all_proxy…; hidden when none is set."
+	fn about(&self) -> std::borrow::Cow<'static, str> {
+		stencil_i18n::tr!("system.the_proxy_host_from_http_proxy_https_proxy_all_proxy_hidden_")
 	}
 
 	fn family(&self) -> Family {

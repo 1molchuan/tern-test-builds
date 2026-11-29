@@ -18,6 +18,7 @@
 //!   .nb-pane-empty    No headings yet
 //! ```
 
+use stencil_i18n::tr;
 use stencil_kit::{
 	Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
 };
@@ -271,23 +272,23 @@ pub struct Pane {
 /// Mounts the pane into `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Pane {
 	let r = ui!(ui, parent =>
-		<div class="nb-pane nb-toc" role="navigation" aria-label="Table of contents">
+		<div class="nb-pane nb-toc" role="navigation" aria-label={tr!("blocks.notebook.table_of_contents")}>
 			<div class="nb-pane-head">
 				<span ref=count class="nb-pane-n"/>
 				<span class="nb-sp"/>
-				<button ref=numbers class="icon-btn nb-hb nb-tg" aria-pressed="false" title="Number headings"
-					aria-label="Number headings"
+				<button ref=numbers class="icon-btn nb-hb nb-tg" aria-pressed="false" title={tr!("blocks.notebook.number_headings")}
+					aria-label={tr!("blocks.notebook.number_headings")}
 					on:click={move |app: &mut Tern, _| toggle_numbers(app, id)}><i:hash/></button>
 			</div>
-			<div ref=list class="nb-toc-list" role="tree" aria-label="Headings"
+			<div ref=list class="nb-toc-list" role="tree" aria-label={tr!("blocks.notebook.headings")}
 				on:keydown={move |app: &mut Tern, ev| list_key(app, id, ev)}/>
 			<div ref=empty/>
 		</div>
 	);
 	stencil_kit::Empty::default()
 		.icon(Icon::List)
-		.title("No headings yet")
-		.body("Markdown headings (# Title) list here, nested by level.")
+		.title(tr!("blocks.notebook.no_headings_yet"))
+		.body(tr!("blocks.notebook.markdown_headings_title_list_here_nested_by_level"))
 		.skin(stencil_kit::EmptySkin {
 			root: "nb-pane-empty",
 			icon: "nb-pane-ring",
@@ -330,8 +331,7 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 	let n = entries.len();
 	ui.set_text(pane.count, &match n {
 		0 => String::new(),
-		1 => String::from("1 heading"),
-		n => format!("{n} headings"),
+		n => tr!("blocks.notebook.heading_count", count = n),
 	});
 	ui.toggle_class(pane.root, "none", entries.is_empty());
 	ui.toggle_class(pane.numbers, "on", *numbered);
@@ -345,14 +345,14 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 		let r = ui!(ui, pane.list =>
 			<div class="nb-toc-row" role="treeitem" tabindex="-1"
 				on:click={move |app: &mut Tern, _| go(app, id, cell)}>
-				<button ref=caret class="nb-toc-caret" tabindex="-1" aria-label="Collapse section" title="Collapse section"
+				<button ref=caret class="nb-toc-caret" tabindex="-1" aria-label={tr!("blocks.notebook.collapse_section")} title={tr!("blocks.notebook.collapse_section")}
 					on:click={move |app: &mut Tern, ev| {
 						ev.stop();
 						ops::toggle_heading(app, id, cell);
 					}}><i:chev/></button>
 				<span ref=num class="nb-toc-num"/>
 				<span ref=text class="nb-toc-t"/>
-				<span class="nb-toc-live" role="img" aria-label="Running"/>
+				<span class="nb-toc-live" role="img" aria-label={tr!("blocks.notebook.running")}/>
 			</div>
 		);
 		ui.style(r.root).var("--d", e.depth);
@@ -375,11 +375,11 @@ pub fn sync(ui: &mut Ui<Tern>, pane: &mut Pane, view: &NotebookView) {
 		if e.caret {
 			ui.set_attr(r.root, "aria-expanded", if e.collapsed { "false" } else { "true" });
 			let title = if e.collapsed {
-				"Expand section"
+				tr!("blocks.notebook.expand_section")
 			} else {
-				"Collapse section"
+				tr!("blocks.notebook.collapse_section")
 			};
-			ui.set_attr(r.caret, "title", title);
+			ui.set_attr(r.caret, "title", title.clone());
 			ui.set_attr(r.caret, "aria-label", title);
 		}
 		if e.current {

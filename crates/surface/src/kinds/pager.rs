@@ -40,6 +40,7 @@
 //! `listen: false` draws but sends nothing and does not page.
 
 use serde_json::json;
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
@@ -197,10 +198,14 @@ fn group(n: usize) -> String {
 
 /// The range text at `page`: a dim lead, the strong part and a dim tail
 /// (`("", "12–24", "of 312 rows")`, `("Page", "3", "of 26")`).
-fn range_text(m: &Model, page: usize) -> (&'static str, String, String) {
+fn range_text(m: &Model, page: usize) -> (std::borrow::Cow<'static, str>, String, String) {
 	let noun = m.noun();
 	match (m.total, m.per()) {
-		(Some(0), _) => ("", "0".to_owned(), format!("of 0{noun}")),
+		(Some(0), _) => (
+			std::borrow::Cow::Borrowed(""),
+			"0".to_owned(),
+			tr!("pager.of_count", digits = "0", noun = noun.as_str()),
+		),
 		(Some(total), Some(per)) => {
 			let start = page
 				.saturating_sub(1)
@@ -213,11 +218,19 @@ fn range_text(m: &Model, page: usize) -> (&'static str, String, String) {
 			} else {
 				format!("{}–{}", group(start), group(end))
 			};
-			("", cur, format!("of {}{noun}", group(total)))
+			(
+				std::borrow::Cow::Borrowed(""),
+				cur,
+				tr!("pager.of_count", digits = group(total), noun = noun.as_str()),
+			)
 		},
 		_ => match m.pages {
-			Some(pages) => ("Page", group(page), format!("of {}{noun}", group(pages))),
-			None => ("Page", group(page), noun.trim_start().to_owned()),
+			Some(pages) => (
+				tr!("pager.page"),
+				group(page),
+				tr!("pager.of_count", digits = group(pages), noun = noun.as_str()),
+			),
+			None => (tr!("pager.page"), group(page), noun.trim_start().to_owned()),
 		},
 	}
 }
@@ -282,7 +295,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		if model.variant == Variant::More {
 			ui.remove_attr(el, "aria-label");
 		} else {
-			ui.set_attr(el, "aria-label", "Pagination");
+			ui.set_attr(el, "aria-label", tr!("pager.pagination"));
 		}
 	}
 	if model.loading {
@@ -355,15 +368,15 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, pg: &mut Pager) {
 			Variant::Range => {
 				pg.dom.range = Some(span(ui, el, "sf-pager-range"));
 				let steps = span(ui, el, "sf-pager-steps");
-				pg.dom.prev = Some(step(ui, steps, "prev", "Previous page"));
+				pg.dom.prev = Some(step(ui, steps, "prev", tr!("pager.previous_page")));
 				let sep = span(ui, steps, "sf-pager-sep");
 				ui.set_attr(sep, "aria-hidden", "true");
-				pg.dom.next = Some(step(ui, steps, "next", "Next page"));
+				pg.dom.next = Some(step(ui, steps, "next", tr!("pager.next_page")));
 			},
 			Variant::Pages => {
-				pg.dom.prev = Some(step(ui, el, "prev", "Previous page"));
+				pg.dom.prev = Some(step(ui, el, "prev", tr!("pager.previous_page")));
 				pg.dom.list = Some(span(ui, el, "sf-pager-list"));
-				pg.dom.next = Some(step(ui, el, "next", "Next page"));
+				pg.dom.next = Some(step(ui, el, "next", tr!("pager.next_page")));
 			},
 			Variant::More => {},
 		}
@@ -392,7 +405,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, el: NodeId, pg: &mut Pager) {
 fn draw_range<A: 'static>(ui: &mut Ui<A>, range: NodeId, m: &Model, page: usize) {
 	ui.clear_children(range);
 	let (pre, cur, of) = range_text(m, page);
-	for (class, text) in [("pre", pre), ("cur", cur.as_str()), ("of", of.as_str())] {
+	for (class, text) in [("pre", pre.as_ref()), ("cur", cur.as_str()), ("of", of.as_str())] {
 		if !text.is_empty() {
 			let s = span(ui, range, class);
 			ui.append_text(s, text);
@@ -445,7 +458,7 @@ fn draw_pages<A: 'static>(
 				ui.toggle_class(el, "on", on);
 				ui.toggle_class(el, "busy", on && m.loading);
 				ui.set_attr(el, "role", "button");
-				ui.set_attr(el, "aria-label", format!("Page {n}"));
+				ui.set_attr(el, "aria-label", tr!("pager.page_number", number = n));
 				if on {
 					ui.set_attr(el, "aria-current", "page");
 					ui.remove_attr(el, "data-go");
@@ -477,8 +490,10 @@ fn draw_more<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &Model, page: usize) {
 	if left_items.or(left_pages) == Some(0) {
 		let done = span(ui, el, "sf-pager-done");
 		let text = match m.total {
-			Some(total) => format!("All {}{noun} shown", group(total)),
-			None => "All shown".to_owned(),
+			Some(total) => {
+				tr!("pager.all_noun_shown", count = total, digits = group(total), noun = noun.as_str())
+			},
+			None => tr!("pager.all_shown").into_owned(),
 		};
 		ui.append_text(done, &text);
 		return;
@@ -496,26 +511,21 @@ fn draw_more<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &Model, page: usize) {
 		chips::append_icon(ui, ic, Icon::Chev);
 	}
 	let text = if m.loading {
-		"Loading…".to_owned()
+		tr!("pager.loading").into_owned()
 	} else {
-		match per.map(|per| left_items.map_or(per, |left| per.min(left))) {
-			Some(n) => format!("Show {} more{noun}", group(n)),
-			None => format!("Show more{noun}"),
-		}
+		per.map_or_else(
+			|| tr!("pager.show_more", noun = noun.as_str()),
+			|per| {
+				let n = left_items.map_or(per, |left| per.min(left));
+				tr!("pager.show_count", count = n, digits = group(n), noun = noun.as_str())
+			},
+		)
 	};
 	let t = span(ui, more, "t");
 	ui.append_text(t, &text);
 	let left = left_items
-		.map(|n| format!("{} left", group(n)))
-		.or_else(|| {
-			left_pages.map(|n| {
-				if n == 1 {
-					"1 page left".to_owned()
-				} else {
-					format!("{} pages left", group(n))
-				}
-			})
-		});
+		.map(|n| tr!("pager.items_left", count = n, digits = group(n)))
+		.or_else(|| left_pages.map(|n| tr!("pager.pages_left", count = n, digits = group(n))));
 	if let Some(left) = left {
 		let row = span(ui, el, "sf-pager-left");
 		let dot = span(ui, row, "dot");
@@ -526,7 +536,12 @@ fn draw_more<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &Model, page: usize) {
 }
 
 /// Appends a ‹ or › step (`class` `prev` or `next`) to `parent`.
-fn step<A: 'static>(ui: &mut Ui<A>, parent: NodeId, class: &str, label: &'static str) -> NodeId {
+fn step<A: 'static>(
+	ui: &mut Ui<A>,
+	parent: NodeId,
+	class: &str,
+	label: std::borrow::Cow<'static, str>,
+) -> NodeId {
 	let el = span(ui, parent, "sf-pager-step");
 	ui.add_class(el, class);
 	ui.set_attr(el, "role", "button");

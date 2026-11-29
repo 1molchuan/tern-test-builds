@@ -18,6 +18,7 @@
 //! - a blank (nothing to show yet, or a widget this build doesn't know):
 //!   `span.wg-v` with what the editor calls it.
 
+use stencil_i18n::tr;
 use stencil_kit::{DotState, StatusDot};
 use stencil_math::{DSize, DVec2};
 use stencil_tern_icons::Icon;
@@ -302,7 +303,10 @@ fn fill(ui: &mut Ui<super::Tern>, root: NodeId, parts: Parts, was: Option<&Face>
 	match (parts, face) {
 		(Parts::Text(node), Face::Blank(name)) => {
 			ui.set_text(node, name);
-			ui.set_attr(root, "title", format!("{name}: not available"));
+			ui.set_attr(root, "title", tr!(
+				"widgets.draw.not_available",
+				name = stencil_i18n::Arg::display(&name),
+			));
 		},
 		(Parts::Text(node), Face::Cwd(line)) => {
 			ui.set_text(node, &line.text);

@@ -7,6 +7,7 @@
 //! applied), and moves land between shown cards: a card moved past a
 //! hidden one keeps it where it was.
 
+use stencil_i18n::tr;
 use stencil_board::{Board, CardId};
 use stencil_kit::{MenuItem, ToastLevel};
 use stencil_tern_icons::Icon;
@@ -514,15 +515,15 @@ fn delete(app: &mut Tern, id: u64) {
 		}
 	});
 	if crate::view::phone::on(app) {
-		phone::deleted(app, id, "Deleted card");
+		phone::deleted(app, id, &tr!("blocks.board.deleted_card"));
 		return;
 	}
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Info,
-		"Deleted card",
+		&tr!("blocks.board.deleted_card"),
 		&text,
-		"Undo",
+		&tr!("blocks.board.undo"),
 		"⌘Z",
 		move |app: &mut Tern| super::chord_in(app, id, BoardChord::Undo),
 	);
@@ -600,14 +601,14 @@ fn delete_lane(app: &mut Tern, id: u64) {
 		view.cursor = None;
 		view.touch();
 	}
-	let title = gone.title.unwrap_or_else(|| String::from(render::UNTITLED));
+	let title = gone.title.unwrap_or_else(|| render::untitled().into_owned());
 	let cards = gone.cards.len();
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Info,
-		"Deleted lane",
+		&tr!("blocks.board.deleted_lane"),
 		&format!("{title} · {cards} card{}", if cards == 1 { "" } else { "s" }),
-		"Undo",
+		&tr!("blocks.board.undo"),
 		"⌘Z",
 		move |app: &mut Tern| super::chord_in(app, id, BoardChord::Undo),
 	);
@@ -869,7 +870,7 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 				lane
 					.title
 					.clone()
-					.unwrap_or_else(|| String::from(render::UNTITLED)),
+					.unwrap_or_else(|| render::untitled().into_owned()),
 			)
 			.checked(l == here)
 			.on_click(move |app: &mut Tern| {
@@ -881,7 +882,7 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 		})
 		.collect();
 	let item = |chord: BoardChord, icon: Icon| super::chord_item(id, chord, Some(icon), false);
-	let toggle = MenuItem::new(if done { "Mark open" } else { "Mark done" })
+	let toggle = MenuItem::new(if done { tr!("blocks.board.mark_open") } else { tr!("blocks.board.mark_done") })
 		.lead(Icon::Check)
 		.sub(super::chord_keys(BoardChord::Toggle))
 		.on_click(move |app: &mut Tern| {
@@ -892,9 +893,9 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 		item(BoardChord::Edit, Icon::Pen),
 		item(BoardChord::Details, Icon::Note),
 		toggle,
-		MenuItem::submenu("Move to", lanes),
+		MenuItem::submenu(tr!("blocks.board.move_to"), lanes),
 		MenuItem::separator(),
-		MenuItem::new("Copy as Markdown")
+		MenuItem::new(tr!("blocks.board.copy_as_markdown"))
 			.lead(Icon::Copy)
 			.on_click(move |app: &mut Tern| {
 				super::copy(app, id);
@@ -943,7 +944,7 @@ pub(super) fn lane_menu(
 		super::chord_item(id, chord, icon, !enabled)
 	};
 	let items = vec![
-		MenuItem::new("New card")
+		MenuItem::new(tr!("blocks.board.new_card"))
 			.lead(Icon::Plus)
 			.on_click(move |app: &mut Tern| add_card(app, id, lane, 0)),
 		item(BoardChord::RenameLane, Some(Icon::Pen), true),
@@ -952,7 +953,7 @@ pub(super) fn lane_menu(
 		item(BoardChord::MoveLaneLeft, Some(Icon::ArrowLeft), lane > 0),
 		item(BoardChord::MoveLaneRight, Some(Icon::ArrowRight), lane + 1 < lanes),
 		MenuItem::new(BoardChord::DoneLane.label())
-			.sub(if by_name { "by its name" } else { "" })
+			.sub(if by_name { tr!("blocks.board.by_its_name") } else { std::borrow::Cow::Borrowed("") })
 			.checked(complete || by_name)
 			.disabled(by_name)
 			.on_click(move |app: &mut Tern| super::chord_in(app, id, BoardChord::DoneLane)),

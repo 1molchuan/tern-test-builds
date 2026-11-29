@@ -250,13 +250,16 @@ fn parse(input: &mut Parser<'_>) -> PResult<Value> {
 					2.0
 				};
 				if !(2.0..=8.0).contains(&exponent) {
-					return invalid("round-rect exponent must be in [2, 8]");
+					return invalid(stencil_i18n::tr!(
+						"css.round-rect-exponent",
+						function = "round-rect",
+					));
 				}
 				Ok(RoundRect { rect, radius, exponent })
 			})
 		})?;
 		if shapes.is_empty() {
-			return invalid("shape-union needs a shape");
+			return invalid(stencil_i18n::tr!("css.union-shape", function = "shape-union"));
 		}
 		Ok(ShapeUnion { smoothness, shapes })
 	})?;

@@ -1,0 +1,18 @@
+[ago.compact]
+now = "지금"
+minute = "{count}분"
+hour = "{count}시간"
+day = "{count}일"
+week = "{count}주"
+month = "{count}개월"
+year = "{count}년"
+
+[ago.prose]
+now = "방금 전"
+yesterday = "어제"
+minute = "{count, plural, other {#분 전}}"
+hour = "{count, plural, other {#시간 전}}"
+day = "{count, plural, other {#일 전}}"
+week = "{count, plural, other {#주 전}}"
+month = "{count, plural, other {#개월 전}}"
+year = "{count, plural, other {#년 전}}"

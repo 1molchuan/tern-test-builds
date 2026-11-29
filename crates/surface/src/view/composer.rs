@@ -2,13 +2,10 @@
 //! decos the view draws around it (caption, brand, + button, place and
 //! tag chips, the welcome card's slot, the bar's chips in an ask).
 
+use stencil_i18n::tr;
 use stencil_ui::VarValue;
 
 use super::*;
-
-/// What omp's viewing row calls its main session among the levels above a
-/// subagent ([`View::crumbs`]): its way back names no agent.
-const MAIN_LEVEL: &str = "Main";
 
 /// A level above the subagent omp shows ([`ancestors`]).
 pub struct Level {
@@ -39,7 +36,7 @@ pub fn ancestors(doc: &Document) -> Vec<Level> {
 			let exit = level == Some("exit");
 			let level = Level {
 				label: if exit {
-					MAIN_LEVEL.to_owned()
+					tr!("view_composer.main_session").into_owned()
 				} else {
 					p.str("text").unwrap_or_default().to_owned()
 				},
@@ -347,7 +344,7 @@ pub(super) fn draft(doc: &Document, col: &Node) -> String {
 /// neither name nor draft. True when the DOM changed.
 pub(super) fn sync_caption<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let name = if cx.env.phone {
-		Cow::Owned(format!("Message {}", crate::agents::addressee(cx)))
+		Cow::Owned(tr!("view_composer.message_recipient", name = crate::agents::addressee(cx)))
 	} else {
 		Cow::Borrowed(cx.env.caption)
 	};
@@ -634,8 +631,9 @@ pub(super) fn sync_attach<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let el = cx.ui.create(Tag::Button);
 		cx.ui.add_class(el, "sf-deco");
 		cx.ui.add_class(el, "sf-attach");
-		cx.ui.set_attr(el, "aria-label", "Attach");
-		cx.ui.set_attr(el, "title", "Attach");
+		cx.ui
+			.set_attr(el, "aria-label", tr!("view_composer.attach"));
+		cx.ui.set_attr(el, "title", tr!("view_composer.attach"));
 		cx.ui.set_attr(el, "aria-haspopup", "menu");
 		chips::append_icon(cx.ui, el, Icon::Plus);
 		// The keys stay in the prompt: its keyboard, and the composer on
@@ -696,8 +694,10 @@ pub(super) fn sync_expand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		let el = cx.ui.create(Tag::Button);
 		cx.ui.add_class(el, "sf-deco");
 		cx.ui.add_class(el, "sf-expand");
-		cx.ui.set_attr(el, "aria-label", "Open in editor");
-		cx.ui.set_attr(el, "title", "Open in editor");
+		cx.ui
+			.set_attr(el, "aria-label", tr!("view_composer.open_in_editor"));
+		cx.ui
+			.set_attr(el, "title", tr!("view_composer.open_in_editor"));
 		chips::append_icon(cx.ui, el, Icon::Expand);
 		// The keys stay in the composer until the editor takes them.
 		cx.on(el, EventKind::PointerDown, |_, _, ev| ev.keep_focus());
@@ -993,7 +993,7 @@ fn draw_tags<A: 'static>(ui: &mut Ui<A>, el: NodeId, tags: Tags<'_>) {
 		let t = ui.create(Tag::Span);
 		ui.append_text(t, tags.profile);
 		ui.append(s, t);
-		ui.set_attr(s, "title", format!("omp profile {}", tags.profile));
+		ui.set_attr(s, "title", tr!("view_composer.profile_named", name = tags.profile));
 		ui.append(el, s);
 	}
 	if let Some(git) = tags.git {
@@ -1009,11 +1009,11 @@ fn draw_tags<A: 'static>(ui: &mut Ui<A>, el: NodeId, tags: Tags<'_>) {
 		ui.append_text(t, &format!("#{}", pull.number));
 		ui.append(a, t);
 		let title = if pull.title.is_empty() {
-			format!("Pull request #{}: open it", pull.number)
+			tr!("view_composer.open_pull_request", number = pull.number)
 		} else {
 			format!("#{} {}", pull.number, pull.title)
 		};
-		ui.set_attr(a, "aria-label", format!("Pull request #{}", pull.number));
+		ui.set_attr(a, "aria-label", tr!("view_composer.pull_request", number = pull.number));
 		ui.set_attr(a, "title", title);
 		ui.append(el, a);
 	}
@@ -1194,7 +1194,7 @@ fn draw_ask_bar<A: 'static>(
 		}
 		ui.append(el, effort);
 	}
-	ui.set_attr(el, "title", "Model and thinking effort; change them once the question is answered");
+	ui.set_attr(el, "title", tr!("view_composer.model_and_thinking_effort_change_them"));
 }
 
 /// The drawn element of the composer's bar ([`composer_bar`]).
@@ -1232,7 +1232,7 @@ fn draw_caption<A: 'static>(ui: &mut Ui<A>, el: NodeId, name: &str, draft: &str)
 		ui.append(d, t);
 		ui.append(el, d);
 		if name.is_empty() {
-			format!("Draft: {draft}")
+			tr!("view_composer.draft_text", draft = draft)
 		} else {
 			format!("{name}\nDraft: {draft}")
 		}

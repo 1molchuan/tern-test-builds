@@ -113,7 +113,10 @@ pub fn reconstruct(
 ) -> Result<(), String> {
 	let _span = tracing::debug_span!("update_tree_patch").entered();
 	let mut file = File::open(patch).map_err(|e| format!("{}: {e}", patch.display()))?;
-	let (entries, blobs) = read(&mut file).map_err(|e| format!("The update's patch: {e}"))?;
+	let (entries, blobs) = read(&mut file).map_err(|e| stencil_i18n::tr!(
+		"cli.update_tree.the_update_s_patch",
+		e = stencil_i18n::Arg::display(&e),
+	))?;
 	let total = entries
 		.iter()
 		.filter_map(|entry| match entry {
@@ -152,10 +155,14 @@ pub fn reconstruct(
 						if len == *size && digest == *sha256 {
 							Ok(())
 						} else {
-							Err(String::from("it doesn't match its checksum"))
+							Err(stencil_i18n::tr!("cli.update_tree.it_doesn_t_match_its_checksum").into_owned())
 						}
 					})
-					.map_err(|e| format!("Couldn't make {path} from the patch: {e}"))?;
+					.map_err(|e| stencil_i18n::tr!(
+						"cli.update_tree.couldn_t_make_from_the_patch",
+						path = stencil_i18n::Arg::display(&path),
+						e = stencil_i18n::Arg::display(&e),
+					))?;
 				set_mode(&dest, *mode).map_err(|e| format!("{}: {e}", dest.display()))?;
 			},
 		}
@@ -176,18 +183,21 @@ fn read(file: &mut File) -> Result<(Vec<Entry>, u64), String> {
 	let mut head = [0; 12];
 	file
 		.read_exact(&mut head)
-		.map_err(|_| String::from("too short"))?;
+		.map_err(|_| stencil_i18n::tr!("cli.update_tree.too_short").into_owned())?;
 	if &head[..8] != MAGIC {
-		return Err(String::from("not a tree patch"));
+		return Err(stencil_i18n::tr!("cli.update_tree.not_a_tree_patch").into_owned());
 	}
 	let size = u32::from_le_bytes([head[8], head[9], head[10], head[11]]);
 	if size > MANIFEST_MAX || 12 + u64::from(size) > len {
-		return Err(String::from("its manifest overruns it"));
+		return Err(stencil_i18n::tr!("cli.update_tree.its_manifest_overruns_it").into_owned());
 	}
 	let mut json = vec![0; size as usize];
 	file.read_exact(&mut json).map_err(|e| e.to_string())?;
 	let manifest: Manifest =
-		serde_json::from_slice(&json).map_err(|e| format!("its manifest is invalid: {e}"))?;
+		serde_json::from_slice(&json).map_err(|e| stencil_i18n::tr!(
+			"cli.update_tree.its_manifest_is_invalid",
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	let blobs = 12 + u64::from(size);
 	check(&manifest.entries, len - blobs)?;
 	Ok((manifest.entries, blobs))
@@ -203,15 +213,24 @@ fn check(entries: &[Entry], blob_area: u64) -> Result<(), String> {
 			Entry::Dir { path, .. } | Entry::Symlink { path, .. } | Entry::File { path, .. } => path,
 		};
 		if !safe(path) {
-			return Err(format!("it names a path Tern won't write: {path:?}"));
+			return Err(stencil_i18n::tr!(
+				"cli.update_tree.it_names_a_path_tern_won_t",
+				path_formatted = format!("{:?}", path),
+			));
 		}
 		if let Some((parent, _)) = path.rsplit_once('/')
 			&& !dirs.contains(parent)
 		{
-			return Err(format!("{path} comes before its folder"));
+			return Err(stencil_i18n::tr!(
+				"cli.update_tree.comes_before_its_folder",
+				path = stencil_i18n::Arg::display(&path),
+			));
 		}
 		if !seen.insert(path.as_str()) {
-			return Err(format!("it lists {path} twice"));
+			return Err(stencil_i18n::tr!(
+				"cli.update_tree.it_lists_twice",
+				path = stencil_i18n::Arg::display(&path),
+			));
 		}
 		match entry {
 			Entry::Dir { .. } => {
@@ -219,17 +238,27 @@ fn check(entries: &[Entry], blob_area: u64) -> Result<(), String> {
 			},
 			Entry::Symlink { target, .. } => {
 				if target.is_empty() || target.contains('\0') {
-					return Err(format!("{path} links to nothing"));
+					return Err(stencil_i18n::tr!(
+						"cli.update_tree.links_to_nothing",
+						path = stencil_i18n::Arg::display(&path),
+					));
 				}
 			},
 			Entry::File { sha256, from, patch, .. } => {
 				if !is_sha256(sha256) || from.as_ref().is_some_and(|f| !is_sha256(&f.sha256)) {
-					return Err(format!("{path} has no SHA-256"));
+					return Err(stencil_i18n::tr!(
+						"cli.update_tree.has_no_sha",
+						path = stencil_i18n::Arg::display(&path),
+					));
 				}
 				if let Some(from) = from
 					&& !safe(&from.path)
 				{
-					return Err(format!("{path} starts from a path Tern won't read: {:?}", from.path));
+					return Err(stencil_i18n::tr!(
+						"cli.update_tree.starts_from_a_path_tern_won_t",
+						path = stencil_i18n::Arg::display(&path),
+						value_2_formatted = format!("{:?}", from.path),
+					));
 				}
 				match patch {
 					Some(blob)
@@ -238,9 +267,15 @@ fn check(entries: &[Entry], blob_area: u64) -> Result<(), String> {
 							.checked_add(blob.length)
 							.is_none_or(|end| end > blob_area) =>
 					{
-						return Err(format!("{path}'s blob overruns the patch"));
+						return Err(stencil_i18n::tr!(
+							"cli.update_tree.s_blob_overruns_the_patch",
+							path = stencil_i18n::Arg::display(&path),
+						));
 					},
-					None if from.is_none() => return Err(format!("{path} has no contents")),
+					None if from.is_none() => return Err(stencil_i18n::tr!(
+						"cli.update_tree.has_no_contents",
+						path = stencil_i18n::Arg::display(&path),
+					)),
 					_ => {},
 				}
 			},
@@ -274,11 +309,17 @@ fn write_file(
 	let old = match from {
 		Some(from) => {
 			let path =
-				source(&from.path).ok_or_else(|| format!("{} isn't installed here", from.path))?;
+				source(&from.path).ok_or_else(|| stencil_i18n::tr!(
+					"cli.update_tree.isn_t_installed_here",
+					value_1 = stencil_i18n::Arg::display(&from.path),
+				))?;
 			let mut old = File::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
 			let digest = sha256_of(&mut old).map_err(|e| format!("{}: {e}", path.display()))?;
 			if digest != from.sha256 {
-				return Err(format!("{} isn't the file the patch starts from", path.display()));
+				return Err(stencil_i18n::tr!(
+					"cli.update_tree.isn_t_the_file_the_patch_starts",
+					value_1 = stencil_i18n::Arg::display(&(path.display())),
+				));
 			}
 			old.rewind()
 				.map_err(|e| format!("{}: {e}", path.display()))?;
@@ -305,7 +346,7 @@ fn write_file(
 		(Some(mut old), None) => {
 			io::copy(&mut old, &mut out).map_err(|e| e.to_string())?;
 		},
-		(None, None) => return Err(String::from("it has no contents")),
+		(None, None) => return Err(stencil_i18n::tr!("cli.update_tree.it_has_no_contents").into_owned()),
 	}
 	out.flush().map_err(|e| e.to_string())?;
 	Ok((out.len, hex::encode(&out.hasher.finalize())))
@@ -411,7 +452,7 @@ impl Seek for Section<'_> {
 			SeekFrom::End(d) => self.len.checked_add_signed(d),
 			SeekFrom::Current(d) => self.pos.checked_add_signed(d),
 		}
-		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "seek before the start"))?;
+		.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("cli.update_tree.seek_before_the_start").into_owned()))?;
 		if pos != self.pos {
 			self.pos = pos;
 			self.there = false;

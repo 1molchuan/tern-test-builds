@@ -9,6 +9,7 @@
 //! `notebook wait` acts on the focused notebook block;
 //! `state.notebook_blocks` describes them.
 
+use stencil_i18n::tr;
 use std::{convert::Infallible, fmt, path::PathBuf, str::FromStr};
 
 use stencil_harness::{Awaiting, CommandError, Settle};
@@ -244,7 +245,7 @@ impl fmt::Display for Text {
 impl Arg for Text {
 	fn from_rest(tokens: &[Token]) -> Result<Self, String> {
 		if tokens.is_empty() {
-			return Err(String::from("the text is missing"));
+			return Err(tr!("blocks.notebook.the_text_is_missing").into_owned());
 		}
 		let words: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
 		let Ok(text) = words.join(" ").parse();
@@ -292,7 +293,7 @@ impl Script {
 			Self::Wait => return Ok(settle),
 			Self::Disk(name) => {
 				let id = super::focused(app)
-					.ok_or_else(|| CommandError::Failed(String::from("no notebook block has focus")))?;
+					.ok_or_else(|| CommandError::Failed(tr!("blocks.notebook.no_notebook_block_has_focus").into_owned()))?;
 				let path = app
 					.session
 					.pane(id)
@@ -307,7 +308,7 @@ impl Script {
 			_ => {},
 		}
 		let id = super::focused(app)
-			.ok_or_else(|| CommandError::Failed(String::from("no notebook block has focus")))?;
+			.ok_or_else(|| CommandError::Failed(tr!("blocks.notebook.no_notebook_block_has_focus").into_owned()))?;
 		let chord = |app: &mut Tern, chord: NotebookChord| super::chord_in(app, id, chord);
 		match self {
 			Self::Fixture(_) | Self::New | Self::Open(_) | Self::Wait | Self::Disk(_) => {},
@@ -345,7 +346,7 @@ impl Script {
 					.and_then(|v| v.model.as_ref())
 					.and_then(|m| m.cells.get(*n))
 					.map(|c| c.key)
-					.ok_or_else(|| CommandError::Failed(format!("no cell {n}")))?;
+					.ok_or_else(|| CommandError::Failed(tr!("blocks.notebook.no_cell_n", n = *n)))?;
 				kernel::run(app, id, &[key]);
 				app.render();
 				return Ok(settle);
@@ -396,7 +397,7 @@ impl Script {
 			},
 			Self::Accept => {
 				if app.stage.notebook(id).is_none_or(|v| !v.complete.is_open()) {
-					return Err(CommandError::Failed(String::from("no completion list is open")));
+					return Err(CommandError::Failed(tr!("blocks.notebook.no_completion_list_is_open").into_owned()));
 				}
 				super::complete::tab(app, id);
 				app.render();
@@ -445,7 +446,7 @@ fn disk_taken(app: &Tern) -> bool {
 
 /// The error of a command on a notebook still loading (or failed).
 fn not_loaded() -> CommandError {
-	CommandError::Failed(String::from("the notebook isn't loaded"))
+	CommandError::Failed(tr!("blocks.notebook.the_notebook_isn_t_loaded").into_owned())
 }
 
 /// Types `text` at the edited cell's carets of block `id`.
@@ -455,7 +456,7 @@ fn type_text(app: &mut Tern, id: u64, text: &str) -> Result<(), CommandError> {
 		.notebook(id)
 		.and_then(|v| v.editing(&app.ui))
 		.ok_or_else(|| {
-			CommandError::Failed(String::from("no cell is being edited (notebook edit)"))
+			CommandError::Failed(tr!("blocks.notebook.no_cell_is_being_edited_notebook_edit").into_owned())
 		})?;
 	let code = super::code_id(id, key);
 	let tx = {

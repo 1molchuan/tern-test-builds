@@ -269,7 +269,12 @@ fn create(app: &Tern) -> Result<State, String> {
 		.join("lua");
 	let vm = Rc::new(Vm::new(Setup {
 		context: Context::Window,
-		owner: Owner { id: String::from("carly"), name: String::from("Carly"), dir: snippets },
+		owner: Owner {
+			id: String::from("carly"),
+			name: String::from("Carly"),
+			dir: snippets,
+			..Owner::default()
+		},
 		data,
 		wake: app.carly.wake.clone(),
 		profile: Profile::Carly,
@@ -1250,6 +1255,7 @@ mod tests {
 				id:   String::from("carly"),
 				name: String::from("Carly"),
 				dir:  dir.path().to_path_buf(),
+				..Owner::default()
 			},
 			profile: Profile::Carly,
 			data:    dir.path().join("data"),

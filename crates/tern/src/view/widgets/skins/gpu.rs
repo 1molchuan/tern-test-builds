@@ -14,6 +14,7 @@
 //! Without a reading (no sample yet, a system without GPU figures) every
 //! style is the generic blank, which the bar hides.
 
+use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use stencil_ui::Tag;
@@ -32,9 +33,9 @@ use crate::{
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "memory", label: "With memory" },
-	StyleDef { word: "history", label: "History" },
-	StyleDef { word: "chip", label: "Chip" },
+	StyleDef { word: "memory", label: "widgets.skins_gpu.with_memory" },
+	StyleDef { word: "history", label: "widgets.skins_gpu.history" },
+	StyleDef { word: "chip", label: "widgets.skins_gpu.chip" },
 	Style::Graph.def(),
 	Style::Text.def(),
 ];
@@ -58,7 +59,7 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 		other => return other,
 	};
 	let memory = cx.app.widgets.feeds.latest().and_then(|v| v.gpu_memory);
-	let mut title = format!("GPU {} busy", m.text);
+	let mut title = tr!("widgets.skins_gpu.gpu_busy", value = stencil_i18n::Arg::display(&m.text));
 	if let Some(memory) = memory {
 		let _ = write!(title, ", {} of memory in use", units::size(memory));
 	}

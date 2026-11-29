@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "تجاوز عدد الواصفات المستلمة الحد {limit}"
+send_invalid = "تُرسل الواصفات مع بايت واحد على الأقل، ولا يجوز أن يتجاوز عددها {limit}"
+
+[permissions]
+group = "يمكن للمجموعة {gid} الكتابة إليه، وهي تضم أعضاء غير المستخدم"
+others = "يمكن للآخرين الكتابة إليه"
+owner = "المالك هو uid {uid}، وليس المستخدم ولا root"
+
+[watch]
+nul = "يحتوي المسار على بايت NUL"
+operation = "تعذّر تنفيذ {operation}"
+root_encoding = "ترميز الجذر ليس {encoding}"

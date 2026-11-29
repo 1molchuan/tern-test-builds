@@ -96,7 +96,7 @@ pub fn signal(app: &mut Tern, host: HostId, args: &Value) -> Result<Value, Value
 	else {
 		return Err(process_error(
 			"invalid_input",
-			String::from("signal requires a positive u32 process id."),
+			stencil_i18n::tr!("cli.plugins_ops_procs.signal_requires_a_positive_u32_process_id").into_owned(),
 			None,
 			None,
 		));
@@ -115,7 +115,10 @@ pub fn signal(app: &mut Tern, host: HostId, args: &Value) -> Result<Value, Value
 		_ => {
 			return Err(process_error(
 				"invalid_input",
-				format!("Unknown process signal `{name}`."),
+				stencil_i18n::tr!(
+					"cli.plugins_ops_procs.unknown_process_signal",
+					name = stencil_i18n::Arg::display(&name),
+				),
 				Some(pid),
 				Some(name),
 			));
@@ -129,7 +132,10 @@ pub fn signal(app: &mut Tern, host: HostId, args: &Value) -> Result<Value, Value
 			.procs
 			.latest_snapshot(host)
 			.and_then(|s| s.procs.iter().find(|p| p.pid == pid))
-			.map_or_else(|| format!("Process {pid}"), |p| p.name.clone());
+			.map_or_else(|| stencil_i18n::tr!(
+				"cli.plugins_ops_procs.process",
+				pid = stencil_i18n::Arg::display(&pid),
+			), |p| p.name.clone());
 		procs::signal(app, host, vec![(pid, process)], signal);
 		return Ok(json!({ "pid": pid, "signal": name, "signaled": true }));
 	}
@@ -140,7 +146,7 @@ pub fn signal(app: &mut Tern, host: HostId, args: &Value) -> Result<Value, Value
 		let _ = signal;
 		Err(std::io::Error::new(
 			std::io::ErrorKind::Unsupported,
-			"Process signaling is unavailable on this platform.",
+			stencil_i18n::tr!("cli.plugins_ops_procs.process_signaling_is_unavailable_on_this_platform").into_owned(),
 		))
 	};
 	match result {

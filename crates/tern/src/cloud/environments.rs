@@ -72,16 +72,21 @@ pub enum EnvSource {
 #[derive(Debug, thiserror::Error)]
 pub enum EnvError {
 	/// Account access is absent or was refused after refreshing.
-	#[error("Sign in to Stencil again")]
+	#[error("{}", stencil_i18n::tr!("daemon.cloud_environments.sign_stencil_again"))]
 	NotSignedIn,
 	/// A local builder requires an upstream URL and a local default branch.
-	#[error("The project needs an upstream remote and a local default branch")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.cloud_environments.project_needs_upstream_local_default_branch",
+	))]
 	NoRemoteOrDefaultBranch,
 	/// Portable instructions failed validation.
 	#[error(transparent)]
 	InvalidDefinition(#[from] DefinitionError),
 	/// The requested environment does not exist or conflicts with another write.
-	#[error("Environment conflict: {0}")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.cloud_environments.environment_conflict",
+		value_1 = stencil_i18n::Arg::display(&_0),
+	))]
 	Conflict(String),
 	/// A sandbox operation was refused or could not complete.
 	#[error(transparent)]
@@ -114,7 +119,9 @@ impl Environments {
 				provider
 					.keepalive_api
 					.strip_suffix("/api/e2b")
-					.ok_or_else(|| EnvError::Http("Invalid Stencil Cloud origin".into()))?
+					.ok_or_else(|| EnvError::Http(stencil_i18n::tr!(
+						"daemon.cloud_environments.invalid_stencil_origin",
+					).into_owned()))?
 					.into(),
 				provider
 					.environment_auth
@@ -369,7 +376,9 @@ impl WireEnv {
 					.as_ref()
 					.and_then(|b| b.finished_at)
 					.or_else(|| self.active_build.as_ref().map(|b| b.finished_at))
-					.ok_or_else(|| EnvError::Http("Ready build has no completion time".into()))?;
+					.ok_or_else(|| EnvError::Http(stencil_i18n::tr!(
+						"daemon.cloud_environments.ready_build_has_no_completion_time",
+					).into_owned()))?;
 				EnvStatus::Ready { built_at: timestamp(finished)? }
 			},
 			Some(other) if other != "superseded" && other != "dropped" => {
@@ -551,7 +560,9 @@ impl Cloud {
 		if status != 302 {
 			return Err(EnvError::Http(format!("Expected log redirect, got {status}")));
 		}
-		let location = location.ok_or_else(|| EnvError::Http("Missing log redirect".into()))?;
+		let location = location.ok_or_else(|| EnvError::Http(stencil_i18n::tr!(
+			"daemon.cloud_environments.missing_log_redirect",
+		).into_owned()))?;
 		let url = url::Url::parse(&self.base)
 			.and_then(|base| base.join(&location))
 			.map_err(|e| EnvError::Http(e.to_string()))?;
@@ -559,7 +570,9 @@ impl Cloud {
 			|| !url.username().is_empty()
 			|| url.password().is_some()
 		{
-			return Err(EnvError::Http("Invalid log URL".into()));
+			return Err(EnvError::Http(stencil_i18n::tr!(
+				"daemon.cloud_environments.invalid_log_url",
+			).into_owned()));
 		}
 		// The R2 URL is already signed: never forward the account bearer.
 		let response = self

@@ -20,6 +20,7 @@
 use std::{cell::Ref, path::PathBuf};
 
 use stencil_icons::Icon;
+use stencil_i18n::tr;
 use stencil_kit::{
 	Axis, Menu, MenuHandle, MenuItem, Split, SplitHandle, Tab as KitTab, Tabs, TabsHandle, Theme,
 };
@@ -126,6 +127,28 @@ pub struct Panels {
 	pub device:      device::view::Panel,
 }
 
+impl Panels {
+	fn mount(ui: &mut Ui<Front>, hosts: &Hosts) -> Self {
+		Self {
+			elements: elements::view::Panel::mount(ui, hosts),
+			styles: styles::view::Panel::mount(ui, hosts),
+			console: console::view::Panel::mount(ui, hosts),
+			#[cfg(feature = "sources")]
+			sources: sources::view::Panel::mount(ui, hosts),
+			perf: perf::view::Panel::mount(ui, hosts),
+			memory: memory::view::Panel::mount(ui, hosts),
+			application: application::view::Panel::mount(ui, hosts),
+			layers: layers::view::Panel::mount(ui, hosts),
+			a11y: a11y::view::Panel::mount(ui, hosts),
+			audits: audits::view::Panel::mount(ui, hosts),
+			recorder: recorder::view::Panel::mount(ui, hosts),
+			animations: animations::view::Panel::mount(ui, hosts),
+			rendering: rendering::view::Panel::mount(ui, hosts),
+			device: device::view::Panel::mount(ui, hosts),
+		}
+	}
+}
+
 /// The shell's elements.
 struct Shell {
 	/// `#dt`.
@@ -142,6 +165,8 @@ struct Shell {
 	side:     TabsHandle,
 	/// One tab per [`DrawerTab`].
 	drawer:   TabsHandle,
+	/// Elements tree │ sidebar.
+	sidebar:  SplitHandle,
 	/// Panels │ drawer.
 	body:     SplitHandle,
 	/// The settings button.
@@ -172,6 +197,8 @@ pub struct Front {
 	theme:           Option<bool>,
 	/// The core model version last rendered.
 	seen:            u64,
+	/// The translation revision last mounted.
+	locale:          u64,
 	/// The open menu: one at a time, closed by input outside it (kit
 	/// [`Menu`] light dismiss).
 	menu:            Option<OpenMenu>,
@@ -201,23 +228,10 @@ impl Front {
 		<stencil_highlight::Highlight as stencil_ui::Plugin>::register();
 		stencil_kit::add_sheets(&mut ui, SHEETS);
 		let (shell, hosts) = mount_shell(&mut ui);
-		let panels = Panels {
-			elements: elements::view::Panel::mount(&mut ui, &hosts),
-			styles: styles::view::Panel::mount(&mut ui, &hosts),
-			console: console::view::Panel::mount(&mut ui, &hosts),
-			#[cfg(feature = "sources")]
-			sources: sources::view::Panel::mount(&mut ui, &hosts),
-			perf: perf::view::Panel::mount(&mut ui, &hosts),
-			memory: memory::view::Panel::mount(&mut ui, &hosts),
-			application: application::view::Panel::mount(&mut ui, &hosts),
-			layers: layers::view::Panel::mount(&mut ui, &hosts),
-			a11y: a11y::view::Panel::mount(&mut ui, &hosts),
-			audits: audits::view::Panel::mount(&mut ui, &hosts),
-			recorder: recorder::view::Panel::mount(&mut ui, &hosts),
-			animations: animations::view::Panel::mount(&mut ui, &hosts),
-			rendering: rendering::view::Panel::mount(&mut ui, &hosts),
-			device: device::view::Panel::mount(&mut ui, &hosts),
-		};
+		let panels = Panels::mount(&mut ui, &hosts);
+		// Listen on the document root so keys also work with nothing focused.
+		let root = ui.root();
+		ui.on(root, EventKind::KeyDown, |dt: &mut Self, ev| dt.key(ev));
 		let mut dt = Self {
 			ui,
 			link,
@@ -227,6 +241,7 @@ impl Front {
 			system_dark: false,
 			theme: None,
 			seen: u64::MAX,
+			locale: stencil_i18n::revision(),
 			menu: None,
 		};
 		dt.refresh();
@@ -235,7 +250,7 @@ impl Front {
 
 	/// The window title: `DevTools — <inspected window>`.
 	pub fn title(&self) -> String {
-		format!("DevTools — {}", self.link.borrow().model.title)
+		tr!("shell.title", title = self.link.borrow().model.title.as_str())
 	}
 
 	/// Sets how the agent wakes this window.
@@ -252,6 +267,27 @@ impl Front {
 	/// Renders what the agent published since the last refresh (on every
 	/// wake).
 	pub fn refresh(&mut self) {
+		let revision = stencil_i18n::revision();
+		if self.locale != revision {
+			self.locale = revision;
+			self.ui.sync_locale();
+			self.close_menu();
+			styles::view::close_for_locale(self);
+			let drawer_fraction = self.shell.body.fraction(&self.ui);
+			let sidebar_fraction = self.shell.sidebar.fraction(&self.ui);
+			let (mut shell, hosts) = mount_shell(&mut self.ui);
+			shell.body.set_fraction(&mut self.ui, drawer_fraction);
+			shell.sidebar.set_fraction(&mut self.ui, sidebar_fraction);
+			shell.last = self.shell.last;
+			let mut panels = Panels::mount(&mut self.ui, &hosts);
+			#[cfg(feature = "sources")]
+			sources::view::preserve_for_locale(self, &mut panels.sources);
+			console::view::preserve_for_locale(self, &mut panels.console);
+			self.ui.remove(self.shell.root);
+			self.shell = shell;
+			self.panels = panels;
+			self.seen = u64::MAX;
+		}
 		let version = self.link.borrow().model.version;
 		if self.seen != version {
 			self.seen = version;
@@ -264,7 +300,7 @@ impl Front {
 			self.ui.set_attr(self.shell.pick, "aria-pressed", pressed);
 			self
 				.ui
-				.set_attr(self.shell.root, "aria-label", format!("DevTools — {title}"));
+				.set_attr(self.shell.root, "aria-label", tr!("shell.title", title = title.as_str()));
 		}
 		self.render_view();
 		elements::view::Panel::render(self);
@@ -466,7 +502,7 @@ impl Front {
 	/// The settings menu under the gear.
 	fn settings(&mut self) {
 		let theme = self.theme;
-		let pick = |label: &str, value: Option<bool>| {
+		let pick = |label: std::borrow::Cow<'static, str>, value: Option<bool>| {
 			MenuItem::new(label)
 				.radio(theme == value)
 				.on_click(move |dt: &mut Self| {
@@ -475,13 +511,13 @@ impl Front {
 				})
 		};
 		let menu = Menu::<Self>::default()
-			.item(MenuItem::section("Theme"))
-			.item(pick("System", None))
-			.item(pick("Light", Some(false)))
-			.item(pick("Dark", Some(true)))
+			.item(MenuItem::section(tr!("shell.theme")))
+			.item(pick(tr!("shell.theme_system"), None))
+			.item(pick(tr!("shell.theme_light"), Some(false)))
+			.item(pick(tr!("shell.theme_dark"), Some(true)))
 			.item(MenuItem::separator())
 			.item(
-				MenuItem::new("Close DevTools")
+				MenuItem::new(tr!("shell.close"))
 					.keys("⌥⌘I")
 					.on_click(Self::close),
 			);
@@ -492,7 +528,7 @@ impl Front {
 	/// cut them off.
 	fn more(&mut self) {
 		let view = self.view();
-		let mut menu = Menu::<Self>::default().item(MenuItem::section("Panels"));
+		let mut menu = Menu::<Self>::default().item(MenuItem::section(tr!("shell.panels")));
 		for &tab in Tab::ALL {
 			menu = menu.item(
 				MenuItem::new(tab.label())
@@ -502,7 +538,7 @@ impl Front {
 		}
 		menu = menu
 			.item(MenuItem::separator())
-			.item(MenuItem::section("Drawer"));
+			.item(MenuItem::section(tr!("shell.drawer")));
 		for &tab in DrawerTab::ALL {
 			menu = menu.item(
 				MenuItem::new(tab.label())
@@ -615,26 +651,27 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 	let body = ui.body();
 	let r = ui!(ui, body =>
 		<div id="dt" class="dt" role="application">
-			<header class="dt-bar" role="toolbar" aria-label="DevTools">
-				<button ref=pick class="dt-tool" title="Select an element to inspect  ⇧⌘C"
-					aria-label="Select an element to inspect" aria-pressed="false"
+			<header class="dt-bar" role="toolbar" aria-label={tr!("shell.name")}>
+				<button ref=pick class="dt-tool" title={tr!("shell.inspection_hint")}
+					aria-label={tr!("shell.inspection")} aria-pressed="false"
 					on:click={|dt: &mut Front, _| {
 						let picking = dt.model().picking;
 						dt.send(Request::Pick(!picking));
 					}}><i:cursor/></button>
-				<button ref=device class="dt-tool" title="Toggle device toolbar  ⇧⌘M"
-					aria-label="Toggle device toolbar"
+				<button ref=device class="dt-tool" title={tr!("shell.device_hint")}
+					aria-label={tr!("shell.device")}
 					on:click={|dt: &mut Front, _| {
 						let on = !dt.view().device;
 						dt.show_device(on);
 					}}><i:monitor/></button>
 				<span class="dt-sep" aria-hidden="true"/>
 				<span ref=tabs class="dt-tabs-host"/>
-				<button ref=more class="dt-tool" title="More panels" aria-label="More panels"
+				<button ref=more class="dt-tool" title={tr!("shell.more")} aria-label={tr!("shell.more")}
 					on:click={|dt: &mut Front, _| dt.more()}><i:more/></button>
 				<span class="dt-fill"/>
 				<span ref=issues class="dt-issues"/>
-				<button ref=gear class="dt-tool" title="Settings" aria-label="Settings"
+				<button ref=gear class="dt-tool"
+					title={tr!("shell.settings")} aria-label={tr!("shell.settings")}
 					on:click={|dt: &mut Front, _| dt.settings()}><i:gear/></button>
 			</header>
 			<div ref=device_bar class="dt-device"/>
@@ -646,7 +683,7 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 			.axis(Axis::Column)
 			.fraction(0.64)
 			.min(120.0, 96.0)
-			.label("Resize drawer"),
+			.label(tr!("shell.resize_drawer")),
 		ui,
 		r.main,
 	);
@@ -656,15 +693,15 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 			Tab::ALL
 				.iter()
 				.map(|tab| {
-					KitTab::new(tab.label(), tab.label()).controls(format!("dt-panel-{}", tab.index()))
+					KitTab::new(tab.key(), tab.label()).controls(format!("dt-panel-{}", tab.index()))
 				})
 				.collect(),
 		)
-		.label("Panels")
+		.label(tr!("shell.panels"))
 		.class("dt-tabs")
 		.tab_class("dt-tab")
 		.on_select(|dt, value| {
-			if let Some(&tab) = Tab::ALL.iter().find(|tab| tab.label() == value) {
+			if let Some(&tab) = Tab::ALL.iter().find(|tab| tab.key() == value) {
 				dt.show(tab);
 			}
 		})
@@ -672,22 +709,24 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 	let mut sections = Vec::new();
 	let mut panels = Vec::new();
 	let mut side_tabs = None;
+	let mut sidebar = None;
 	let mut side = Vec::new();
 	for &tab in Tab::ALL {
 		let sec = section(ui, panels_root, "dt-panel");
 		ui.set_attr(sec, "id", format!("dt-panel-{}", tab.index()));
 		ui.set_attr(sec, "role", "tabpanel");
-		ui.set_attr(sec, "data-tab", tab.label());
+		ui.set_attr(sec, "data-tab", tab.key());
 		sections.push(sec);
 		if tab == Tab::Elements {
 			let split = Component::mount(
 				Split::<Front>::default()
 					.fraction(0.6)
 					.min(240.0, 220.0)
-					.label("Resize sidebar"),
+					.label(tr!("shell.resize_sidebar")),
 				ui,
 				sec,
 			);
+			sidebar = Some(split);
 			panels.push(section(ui, split.first, "dt-el-main"));
 			let aside = section(ui, split.second, "dt-side");
 			side_tabs = Some(
@@ -696,16 +735,16 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 						SideTab::ALL
 							.iter()
 							.map(|pane| {
-								KitTab::new(pane.label(), pane.label())
+								KitTab::new(pane.key(), pane.label())
 									.controls(format!("dt-side-{}", side_key(*pane)))
 							})
 							.collect(),
 					)
-					.label("Element details")
+					.label(tr!("shell.element_details"))
 					.class("dt-subtabs")
 					.tab_class("dt-subtab")
 					.on_select(|dt, value| {
-						if let Some(&pane) = SideTab::ALL.iter().find(|pane| pane.label() == value) {
+						if let Some(&pane) = SideTab::ALL.iter().find(|pane| pane.key() == value) {
 							dt.show_side(pane);
 						}
 					})
@@ -729,16 +768,16 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 			DrawerTab::ALL
 				.iter()
 				.map(|tab| {
-					KitTab::new(tab.label(), tab.label())
+					KitTab::new(tab.key(), tab.label())
 						.controls(format!("dt-drawer-{}", drawer_key(*tab)))
 				})
 				.collect(),
 		)
-		.label("Drawer")
+		.label(tr!("shell.drawer"))
 		.class("dt-subtabs")
 		.tab_class("dt-subtab")
 		.on_select(|dt, value| {
-			if let Some(&tab) = DrawerTab::ALL.iter().find(|tab| tab.label() == value) {
+			if let Some(&tab) = DrawerTab::ALL.iter().find(|tab| tab.key() == value) {
 				dt.show_drawer(Some(tab));
 			}
 		})
@@ -755,13 +794,10 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 	}
 	section(ui, strip, "dt-fill");
 	ui!(ui, strip =>
-		<button class="dt-tool sm" title="Close drawer  Esc" aria-label="Close drawer"
+		<button class="dt-tool sm"
+			title={tr!("shell.close_drawer_hint")} aria-label={tr!("shell.close_drawer")}
 			on:click={|dt: &mut Front, _| dt.show_drawer(None)}><i:x/></button>
 	);
-	// On the document root: with nothing focused (a fresh window) keys
-	// target the body, outside the shell.
-	let root = ui.root();
-	ui.on(root, EventKind::KeyDown, |dt: &mut Front, ev| dt.key(ev));
 	let shell = Shell {
 		root: r.root,
 		pick: r.pick,
@@ -770,6 +806,7 @@ fn mount_shell(ui: &mut Ui<Front>) -> (Shell, Hosts) {
 		sections,
 		side: side_tabs.expect("Elements panel provides sidebar tabs"),
 		drawer: drawer_tabs,
+		sidebar: sidebar.expect("Elements panel provides sidebar split"),
 		body: split,
 		gear: r.gear,
 		more: r.more,
@@ -785,6 +822,37 @@ mod tests {
 	use stencil_ui::PointerButton::Primary;
 
 	use crate::testing::Pair;
+
+	#[test]
+	fn locale_refresh_rebuilds_shell_without_changing_panel_selection() {
+		use stencil_i18n::{Locale, with_locale};
+
+		let mut p = with_locale(Locale::EN, Pair::default);
+		p.front.show(super::Tab::Memory);
+		let panel = p.front.shell.sections[super::Tab::Memory.index()];
+
+		with_locale(Locale::EN_XA, || {
+			// Scoped locales do not advance the process-wide revision.
+			p.front.locale = stencil_i18n::revision().wrapping_add(1);
+			p.front.refresh();
+
+			let front = &p.front;
+			assert!(!front.ui.contains(panel));
+			assert_eq!(front.view().tab, super::Tab::Memory);
+			let panel = front.shell.sections[super::Tab::Memory.index()];
+			assert_eq!(
+				front.ui.attr(panel, "data-tab").and_then(stencil_ui::AttrValue::text).as_deref(),
+				Some("Memory"),
+			);
+			assert_eq!(
+				front.ui
+					.attr(front.shell.gear, "aria-label")
+					.and_then(stencil_ui::AttrValue::text)
+					.as_deref(),
+				Some(stencil_i18n::tr!("shell.settings").as_ref()),
+			);
+		});
+	}
 
 	#[test]
 	fn a_second_press_on_a_toolbar_button_closes_its_menu() {

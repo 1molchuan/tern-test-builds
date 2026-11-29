@@ -170,11 +170,11 @@ fn compare_utf16_ci(a: &str, b: &str) -> Ordering {
 
 /// The error a user function reports to SQLite.
 #[derive(Debug)]
-struct FunctionError(&'static str);
+struct FunctionError;
 
 impl std::fmt::Display for FunctionError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str(self.0)
+		f.write_str(&stencil_i18n::tr!("database.invalid_operand"))
 	}
 }
 
@@ -213,17 +213,14 @@ fn register_regexp(db: &rusqlite::Connection) -> rusqlite::Result<()> {
 						cache.push(hit);
 						return Ok(regex);
 					}
-					let compiled =
-						Arc::new(Regex::new(pattern).map_err(|_| FunctionError("invalid operand"))?);
+					let compiled = Arc::new(Regex::new(pattern).map_err(|_| FunctionError)?);
 					if cache.len() == REGEX_CACHE {
 						cache.remove(0);
 					}
 					cache.push((pattern.to_owned(), Arc::clone(&compiled)));
 					Ok(compiled)
 				})
-				.map_err(|_| {
-					rusqlite::Error::UserFunctionError(Box::new(FunctionError("invalid operand")))
-				})?;
+				.map_err(|_| rusqlite::Error::UserFunctionError(Box::new(FunctionError)))?;
 			match ctx.get_raw(1) {
 				rusqlite::types::ValueRef::Text(b) if let Ok(s) = std::str::from_utf8(b) => {
 					Ok(regex.is_match(s))
@@ -660,13 +657,12 @@ impl Conn {
 		let _span = tracing::debug_span!("sqlite_save_as").entered();
 		let source = self.raw()?;
 		if self.dirty() {
-			return Err(Error::Message(String::from(
-				"Write or revert your changes before saving the database under a new name.",
-			)));
+			return Err(Error::Message(stencil_i18n::tr!("database.save_dirty").into_owned()));
 		}
-		self
-			.log
-			.push(Source::App, format!("-- Saving the database as {}", path.display()));
+		self.log.push(
+			Source::App,
+			stencil_i18n::tr!("database.saving_as", path = path.display().to_string()),
+		);
 		let mut target = rusqlite::Connection::open_with_flags(
 			path,
 			OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -915,9 +911,7 @@ impl Conn {
 		self.log.push(Source::App, sql);
 		let mut stmt = self.raw()?.prepare(sql)?;
 		if !stmt.readonly() || stmt.column_count() == 0 {
-			return Err(Error::Message(String::from(
-				"query requires a read-only statement that returns columns",
-			)));
+			return Err(Error::Message(stencil_i18n::tr!("database.requires_result").into_owned()));
 		}
 		read_rows(&mut stmt, 0, Some(limit), None)
 	}
@@ -1123,9 +1117,10 @@ impl Conn {
 	/// The table `id` from the schema, or an error naming it.
 	fn table(&self, id: &ObjectId) -> Result<&Table> {
 		self.schema.table(id).ok_or_else(|| {
-			Error::Message(format!(
-				"No table with name '{}' exists in schema '{}'.",
-				id.name, id.schema
+			Error::Message(stencil_i18n::tr!(
+				"database.missing_table",
+				table = &id.name,
+				schema = &id.schema
 			))
 		})
 	}
@@ -1270,7 +1265,7 @@ impl Conn {
 	) -> Result<()> {
 		let pks = self.primary_key_for_editing(table, pseudo_pk);
 		if pks.is_empty() {
-			return Err(Error::Message(String::from("Cannot delete this object")));
+			return Err(Error::Message(stencil_i18n::tr!("database.cannot_delete").into_owned()));
 		}
 		let list: Vec<String> = rowids
 			.iter()
@@ -1304,7 +1299,7 @@ impl Conn {
 	) -> Result<()> {
 		let pks = self.primary_key_for_editing(table, pseudo_pk);
 		if pks.is_empty() {
-			return Err(Error::Message(String::from("Cannot set data on this object")));
+			return Err(Error::Message(stencil_i18n::tr!("database.cannot_set_data").into_owned()));
 		}
 		let sql = format!(
 			"UPDATE {} SET {}=? WHERE {}",
@@ -1359,7 +1354,7 @@ impl Conn {
 		pseudo_pk: &[String],
 		encoding: Option<&'static encoding_rs::Encoding>,
 	) -> Result<Option<Value>> {
-		let gone = || Error::Message(String::from("The record to duplicate is gone."));
+		let gone = || Error::Message(stencil_i18n::tr!("database.record_gone").into_owned());
 		let Some(t) = self.schema.table(table).cloned() else {
 			return self
 				.duplicate_view_record(table, rowid, pseudo_pk, encoding)
@@ -1407,12 +1402,13 @@ impl Conn {
 		encoding: Option<&'static encoding_rs::Encoding>,
 	) -> Result<()> {
 		if pseudo_pk.is_empty() {
-			return Err(Error::Message(String::from("Cannot duplicate this object")));
+			return Err(Error::Message(stencil_i18n::tr!("database.cannot_duplicate").into_owned()));
 		}
 		let relation = self.schema.relation(view).ok_or_else(|| {
-			Error::Message(format!(
-				"No table with name '{}' exists in schema '{}'.",
-				view.name, view.schema
+			Error::Message(stencil_i18n::tr!(
+				"database.missing_table",
+				table = &view.name,
+				schema = &view.schema
 			))
 		})?;
 		let columns: Vec<String> = relation
@@ -1480,8 +1476,11 @@ impl Conn {
 			ident::quote(to)
 		);
 		self.exec(&sql, Source::App).map_err(|error| {
-			Error::Message(format!(
-				"Error renaming table '{from}' to '{to}'.\nMessage from database engine:\n{error}"
+			Error::Message(stencil_i18n::tr!(
+				"alter.rename_table",
+				from = from,
+				to = to,
+				error = error.to_string()
 			))
 		})
 	}
@@ -1519,7 +1518,7 @@ impl Conn {
 	/// SQL's own `load_extension()` stays as the preference set it.
 	pub fn load_extension(&mut self, path: &Path, entry_point: Option<&str>) -> Result<()> {
 		if !path.exists() {
-			return Err(Error::Message(String::from("File not found.")));
+			return Err(Error::Message(stencil_i18n::tr!("database.file_not_found").into_owned()));
 		}
 		let db = self.raw()?;
 		self
@@ -1571,7 +1570,7 @@ fn check_pragma_name(name: &str) -> Result<()> {
 	if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
 		Ok(())
 	} else {
-		Err(Error::Message(format!("'{name}' is not a pragma")))
+		Err(Error::Message(stencil_i18n::tr!("database.invalid_pragma", name = name)))
 	}
 }
 

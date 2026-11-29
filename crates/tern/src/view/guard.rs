@@ -29,6 +29,7 @@
 //! setting decides whether a message box ([`super::ask::limit`]) asks first
 //! when busy programs would end.
 
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 
 use super::Tern;
@@ -170,8 +171,8 @@ fn refuse_locked(app: &mut Tern, space: u64) {
 	stencil_kit::toast_level(
 		&mut app.ui,
 		ToastLevel::Info,
-		&format!("“{name}” is locked"),
-		"Unlock the session to close it, its tabs or its blocks.",
+		&tr!("stage.guard.is_locked", name = AsRef::<str>::as_ref(&name)),
+		&tr!("stage.guard.unlock_the_session_to_close_it_its"),
 	);
 	app.render();
 }

@@ -138,7 +138,9 @@ impl Writer {
 				if closed {
 					let _ = frame
 						.done
-						.send(Err(io::Error::new(io::ErrorKind::BrokenPipe, "the WebSocket is closed")));
+						.send(Err(io::Error::new(io::ErrorKind::BrokenPipe, stencil_i18n::tr!(
+							"daemon.web_ws.websocket_closed",
+						).into_owned())));
 					continue;
 				}
 				closed = frame.opcode == CLOSE;
@@ -200,7 +202,9 @@ impl Writer {
 
 	/// Sends a daemon payload with its little-endian wire length prefix.
 	pub(super) async fn frame(&self, payload: Vec<u8>) -> io::Result<()> {
-		let len = u32::try_from(payload.len()).map_err(|_| io::Error::other("frame too large"))?;
+		let len = u32::try_from(payload.len()).map_err(|_| io::Error::other(stencil_i18n::tr!(
+			"daemon.web_ws.frame_too_large",
+		).into_owned()))?;
 		self.send(BINARY, &len.to_le_bytes(), payload.into()).await
 	}
 

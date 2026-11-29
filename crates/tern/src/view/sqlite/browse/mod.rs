@@ -33,6 +33,7 @@ pub mod formats;
 pub mod model;
 pub mod records;
 
+use stencil_i18n::tr;
 use std::{
 	fmt::{self, Write as _},
 	ops::Range,
@@ -385,7 +386,7 @@ pub fn tab_mut(view: &mut SqliteView) -> Option<&mut Tab> {
 fn title(chord: Chord) -> String {
 	let caps = keymap::shown_caps(&keymap::Action::Sqlite(keymap::SqliteChord::Browse(chord)));
 	if caps.is_empty() {
-		chord.label().to_owned()
+		chord.label().into_owned()
 	} else {
 		format!("{}  {}", chord.label(), caps.concat())
 	}
@@ -407,27 +408,27 @@ fn chord_item(id: u64, chord: Chord, icon: Option<Icon>, disabled: bool) -> Menu
 /// Mounts block `id`'s Browse Data area into `parent`.
 pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> BrowseView {
 	let r = ui!(ui, parent =>
-		<section class="sq-area sq-browse" aria-label="Browse Data">
+		<section class="sq-area sq-browse" aria-label={tr!("sqlite.browse.browse_data")}>
 			<div ref=tabstrip/>
-			<div ref=bar class="sq-br-bar sq-hbs" role="toolbar" aria-label="Browse Data">
+			<div ref=bar class="sq-br-bar sq-hbs" role="toolbar" aria-label={tr!("sqlite.browse.browse_data")}>
 				<span ref=picker class="sq-br-picker"/>
-				<button ref=refresh class="icon-btn sq-hb" aria-label="Refresh"
+				<button ref=refresh class="icon-btn sq-hb" aria-label={tr!("sqlite.browse.refresh")}
 					on:click={move |app: &mut Tern, _| run(app, id, Chord::Refresh)}><i:repeat/></button>
-				<button ref=add_tab class="icon-btn sq-hb" aria-label="New data browser"
+				<button ref=add_tab class="icon-btn sq-hb" aria-label={tr!("sqlite.browse.new_data_browser")}
 					on:click={move |app: &mut Tern, _| run(app, id, Chord::NewTab)}><i:plus/></button>
 				<span class="sq-div"/>
 				<button ref=new_btn class="btn sm quiet sq-br-new"
 					on:click={move |app: &mut Tern, _| run(app, id, Chord::NewRecord)}>
-					<i:file-plus/><span class="lbl">"New Record"</span>
+					<i:file-plus/><span class="lbl">{tr!("sqlite.browse.new_record")}</span>
 				</button>
-				<button ref=new_more class="icon-btn sq-hb sq-br-more" aria-label="New record options"
+				<button ref=new_more class="icon-btn sq-hb sq-br-more" aria-label={tr!("sqlite.browse.new_record_options")}
 					on:click={move |app: &mut Tern, ev| records::new_menu(app, id, ev.current)}><i:chev/></button>
-				<button ref=del_btn class="icon-btn sq-hb" aria-label="Delete records"
+				<button ref=del_btn class="icon-btn sq-hb" aria-label={tr!("sqlite.browse.delete_records")}
 					on:click={move |app: &mut Tern, _| run(app, id, Chord::DeleteRecords)}><i:trash/></button>
 				<span class="sq-div"/>
-				<button ref=find_btn class="icon-btn sq-hb" aria-label="Find"
+				<button ref=find_btn class="icon-btn sq-hb" aria-label={tr!("sqlite.browse.find")}
 					on:click={move |app: &mut Tern, _| find::open(app, id, false)}><i:search/></button>
-				<button ref=replace_btn class="icon-btn sq-hb" aria-label="Find and replace"
+				<button ref=replace_btn class="icon-btn sq-hb" aria-label={tr!("sqlite.browse.find_and_replace")}
 					on:click={move |app: &mut Tern, _| find::open(app, id, true)}><i:swap/></button>
 				<span ref=col_tools class="sq-br-coltools"/>
 			</div>
@@ -473,20 +474,20 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> BrowseView {
 	] {
 		ui.set_attr(node, "title", title(chord));
 	}
-	ui.set_attr(r.new_more, "title", "New Record · Insert Values…");
+	ui.set_attr(r.new_more, "title", tr!("sqlite.browse.new_record_insert_values"));
 	let picker = Select::<Tern, ObjectId>::default()
-		.placeholder("Pick a table")
-		.label("Table")
+		.placeholder(tr!("sqlite.browse.pick_a_table"))
+		.label(tr!("sqlite.browse.table"))
 		.sm(true)
 		.on_change(move |app: &mut Tern, table: &ObjectId| show_table(app, id, table))
 		.mount(ui, r.picker);
-	ui.set_attr(picker.root(), "title", format!("{}  ⌃⇞ ⌃⇟", "Table or view to browse"));
+	ui.set_attr(picker.root(), "title", format!("{}  ⌃⇞ ⌃⇟", tr!("sqlite.browse.table_or_view_to_browse")));
 	let goto = TextField::<Tern>::default()
-		.placeholder("Go to row")
+		.placeholder(tr!("sqlite.browse.go_to_row"))
 		.sm(true)
 		.on_commit(move |app: &mut Tern, text: &str| goto_text(app, id, text))
 		.mount(ui, pager.goto);
-	ui.set_attr(goto.input, "aria-label", "Go to row");
+	ui.set_attr(goto.input, "aria-label", tr!("sqlite.browse.go_to_row"));
 	ui.set_attr(goto.input, "spellcheck", "false");
 	let find = find::mount(ui, r.find, id);
 	BrowseView {
@@ -785,7 +786,7 @@ impl GridModel for Cells<'_> {
 
 	fn header(&self, col: usize) -> Header<'_> {
 		let Some(meta) = self.meta.column(col) else {
-			return Header::new(self.query.rowid_header()).title("The row's identity");
+			return Header::new(self.query.rowid_header()).title(tr!("sqlite.browse.the_row_s_identity"));
 		};
 		let mut header = Header::new(meta.name.as_str());
 		if let Some(sort) = columns::header_sort(self.query, col) {
@@ -797,7 +798,7 @@ impl GridModel for Cells<'_> {
 		if let Some((table, column)) = &meta.fk {
 			header = header
 				.italic()
-				.title(format!("References {}({column})\nHold ⌘⇧ and click to jump there", table.name));
+				.title(tr!("sqlite.browse.references_value_column_hold_and_click_to", value = stencil_i18n::Arg::display(&(table.name)), column = stencil_i18n::Arg::display(&(column))));
 		}
 		header
 	}
@@ -1264,12 +1265,12 @@ fn record_label(tab: &Tab) -> String {
 	};
 	let to = visible.end.min(rows);
 	match tab.model.count() {
-		RowCount::Unknown => String::from("determining row count…"),
+		RowCount::Unknown => tr!("sqlite.browse.determining_row_count").into_owned(),
 		RowCount::Partial(n) => {
 			format!("{} – {} of ≥ {}", thousands(from), thousands(to), thousands(n))
 		},
 		RowCount::Complete(n) => {
-			let mut text = format!("{} – {} of {}", thousands(from), thousands(to), thousands(n));
+			let mut text = tr!("sqlite.browse.value_1_value_2_of_value_3", value_1 = stencil_i18n::Arg::display(&(thousands(from))), value_2 = stencil_i18n::Arg::display(&(thousands(to))), value_3 = stencil_i18n::Arg::display(&(thousands(n))));
 			if tab.model.clipped() {
 				write!(text, " (clipped at {} rows)", thousands(rows)).ok();
 			}
@@ -1379,7 +1380,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 		let tabs = Tabs::<Tern>::default()
 			.class("sq-br-tabs")
 			.tab_class("sq-br-tab")
-			.label("Data browsers")
+			.label(tr!("sqlite.browse.data_browsers"))
 			.tabs(
 				titles
 					.iter()
@@ -1463,7 +1464,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 		if state == "error" {
 			let empty = Empty::<Tern>::default()
 				.icon(Icon::Warn)
-				.title("SQLite couldn't read the rows")
+				.title(tr!("sqlite.browse.sqlite_couldn_t_read_the_rows"))
 				.kind(stencil_kit::EmptyKind::Error)
 				.skin(stencil_kit::EmptySkin {
 					root: "sq-empty",
@@ -1476,7 +1477,7 @@ fn sync_chrome(ui: &mut Ui<Tern>, view: &mut SqliteView, block: &SqliteBlock) {
 			ui!(ui, empty.actions =>
 				<div>
 					<pre class="sq-br-msg">{error}</pre>
-					<div class="sq-empty-s">"Check the filters and display formats, then refresh (F5)."</div>
+					<div class="sq-empty-s">{tr!("sqlite.browse.check_the_filters_and_display_formats_then")}</div>
 				</div>
 			);
 		}
@@ -1517,14 +1518,13 @@ fn show_state(ui: &mut Ui<Tern>, browse: &BrowseView, state: &str, open: bool) {
 	ui.toggle_class(browse.state, "on", !state.is_empty() && open);
 	let (icon_title, sub) = match state {
 		"empty" => (
-			"No tables yet",
-			"Create one in Execute SQL with CREATE TABLE, or import a CSV file from the database \
-			 menu.",
+			tr!("sqlite.browse.no_tables_yet"),
+			tr!("sqlite.browse.create_one_in_execute_sql_with_create"),
 		),
-		"pick" => ("Pick a table to browse", "Its rows show here, ready to filter, sort and edit."),
-		"missing" => ("This table is gone", "It was dropped or renamed. Pick another table above."),
-		"norows" => ("No rows yet", "Add one with New Record (or press Tab past the last cell)."),
-		"nomatch" => ("No rows match the filters", "Clear the filters to see every row."),
+		"pick" => (tr!("sqlite.browse.pick_a_table_to_browse"), tr!("sqlite.browse.its_rows_show_here_ready_to_filter")),
+		"missing" => (tr!("sqlite.browse.this_table_is_gone"), tr!("sqlite.browse.it_was_dropped_or_renamed_pick_another")),
+		"norows" => (tr!("sqlite.browse.no_rows_yet"), tr!("sqlite.browse.add_one_with_new_record_or_press")),
+		"nomatch" => (tr!("sqlite.browse.no_rows_match_the_filters"), tr!("sqlite.browse.clear_the_filters_to_see_every_row")),
 		_ => return,
 	};
 	Empty::<Tern>::default()
@@ -1705,19 +1705,19 @@ pub fn rename_tab(app: &mut Tern, id: u64, i: usize) {
 	};
 	let field = std::rc::Rc::new(std::cell::Cell::new(None));
 	let slot = std::rc::Rc::clone(&field);
-	let handle = stencil_kit::Dialog::<Tern>::new("Rename data browser")
-		.subtitle("Leave it empty to follow the table's name.")
+	let handle = stencil_kit::Dialog::<Tern>::new(tr!("sqlite.browse.rename_data_browser"))
+		.subtitle(tr!("sqlite.browse.leave_it_empty_to_follow_the_table"))
 		.icon(Icon::Pen)
 		.size(stencil_kit::DialogSize::Sm)
 		.body(move |ui, body| {
 			let f = TextField::<Tern>::default()
 				.value(title)
-				.label("Title")
+				.label(tr!("sqlite.browse.title"))
 				.mount(ui, body);
 			ui.set_attr(f.input, "spellcheck", "false");
 			slot.set(Some(f));
 		})
-		.primary("Rename", move |app: &mut Tern| finish_rename(app, id, i))
+		.primary(tr!("sqlite.browse.rename"), move |app: &mut Tern| finish_rename(app, id, i))
 		.on_close(move |app: &mut Tern| {
 			if let Some(view) = app.stage.sqlite_mut(id) {
 				view.browse.rename = None;
@@ -1760,10 +1760,10 @@ fn finish_rename(app: &mut Tern, id: u64, i: usize) {
 fn tab_menu(app: &mut Tern, id: u64, i: usize, x: f32, y: f32) {
 	let items = vec![
 		chord_item(id, Chord::NewTab, Some(Icon::Plus), false),
-		MenuItem::new("Rename data browser…")
+		MenuItem::new(tr!("sqlite.browse.rename_data_browser_2"))
 			.lead(Icon::Pen)
 			.on_click(move |app: &mut Tern| rename_tab(app, id, i)),
-		MenuItem::new("Close data browser")
+		MenuItem::new(tr!("sqlite.browse.close_data_browser"))
 			.lead(Icon::X)
 			.on_click(move |app: &mut Tern| close_tab(app, id, i)),
 	];
@@ -1819,7 +1819,7 @@ fn goto_row(app: &mut Tern, id: u64, row: usize) {
 fn goto_text(app: &mut Tern, id: u64, text: &str) {
 	match text.trim().replace(',', "").parse::<usize>() {
 		Ok(n) => goto_row(app, id, n.saturating_sub(1)),
-		Err(_) => stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Type a row number", text),
+		Err(_) => stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.browse.type_a_row_number"), text),
 	}
 }
 
@@ -1869,7 +1869,7 @@ fn follow_link(app: &mut Tern, id: u64, row: usize, col: usize) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			&format!("Opened {}", table.name),
+			&tr!("sqlite.browse.opened_value", value = stencil_i18n::Arg::display(&(table.name))),
 			&format!("{column} {filter}"),
 		);
 	} else {
@@ -1884,7 +1884,7 @@ fn follow_link(app: &mut Tern, id: u64, row: usize, col: usize) {
 			if path.exists() {
 				app.system.open_path(path);
 			} else {
-				stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, "Not a link or a file", &text);
+				stencil_kit::toast_level(&mut app.ui, ToastLevel::Info, &tr!("sqlite.browse.not_a_link_or_a_file"), &text);
 			}
 		}
 	}
@@ -1908,14 +1908,14 @@ fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 		items.extend(edit::filter_items(id, p));
 	}
 	items.extend([
-		MenuItem::new("Edit cell…")
+		MenuItem::new(tr!("sqlite.browse.edit_cell"))
 			.lead(Icon::Pen)
 			.sub(crate::view::menus::glyphs("⌘E"))
 			.on_click(move |app: &mut Tern| open_cell(app, id, p.row, p.col)),
 		MenuItem::separator(),
 		chord_item(id, Chord::SetNull, Some(Icon::SlashCircle), !can),
 		chord_item(id, Chord::Cut, Some(Icon::Scissors), !can),
-		MenuItem::new("Copy")
+		MenuItem::new(tr!("sqlite.browse.copy"))
 			.lead(Icon::Copy)
 			.sub(crate::view::menus::glyphs("⌘C"))
 			.on_click(move |app: &mut Tern| {
@@ -1923,7 +1923,7 @@ fn cell_menu(app: &mut Tern, id: u64, p: Pos, x: f32, y: f32) {
 			}),
 		chord_item(id, Chord::CopyHeaders, Some(Icon::Table), false),
 		chord_item(id, Chord::CopySql, Some(Icon::Code), false),
-		MenuItem::new("Paste")
+		MenuItem::new(tr!("sqlite.browse.paste"))
 			.lead(Icon::Clipboard)
 			.sub(crate::view::menus::glyphs("⌘V"))
 			.disabled(!can)
@@ -1954,21 +1954,13 @@ fn record_menu(app: &mut Tern, id: u64, _row: usize, x: f32, y: f32) {
 		.sum::<usize>();
 	let adjust = view.browse.adjust_rows;
 	let items = vec![
-		MenuItem::new(if n > 1 {
-			"Duplicate records"
-		} else {
-			"Duplicate record"
-		})
+		MenuItem::new(tr!("sqlite.browse.duplicate_record", count = n))
 		.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
 			keymap::SqliteChord::Browse(Chord::DuplicateRecord),
 		))))
 		.disabled(!can)
 		.on_click(move |app: &mut Tern| run(app, id, Chord::DuplicateRecord)),
-		MenuItem::new(if n > 1 {
-			"Delete records"
-		} else {
-			"Delete record"
-		})
+		MenuItem::new(tr!("sqlite.browse.delete_record", count = n))
 		.lead(Icon::Trash)
 		.sub(crate::view::menus::chord(&keymap::shown_caps(&keymap::Action::Sqlite(
 			keymap::SqliteChord::Browse(Chord::DeleteRecords),
@@ -2143,10 +2135,10 @@ fn select_all(app: &mut Tern, id: u64) {
 	}
 	let message = stencil_system::MessageBox {
 		kind:     stencil_system::MessageKind::Question,
-		title:    Some(String::from("Load every row first?")),
-		message:  String::from("Not all rows are loaded. Load them all before selecting everything?"),
-		detail:   Some(String::from("Loading a big table can take a while and a lot of memory.")),
-		buttons:  vec![String::from("Load and Select All"), String::from("Cancel")],
+		title:    Some(tr!("sqlite.browse.load_every_row_first").into_owned()),
+		message:  tr!("sqlite.browse.not_all_rows_are_loaded_load_them").into_owned(),
+		detail:   Some(tr!("sqlite.browse.loading_a_big_table_can_take_a").into_owned()),
+		buttons:  vec![tr!("sqlite.browse.load_and_select_all").into_owned(), tr!("sqlite.browse.cancel").into_owned()],
 		default:  0,
 		cancel:   Some(1),
 		checkbox: None,
@@ -2407,8 +2399,8 @@ impl FromStr for CellAt {
 	type Err = String;
 
 	fn from_str(s: &str) -> Result<Self, String> {
-		let (row, col) = s.split_once(':').ok_or("expected ROW:COLUMN")?;
-		let row: usize = row.parse().map_err(|_| format!("bad row {row:?}"))?;
+		let (row, col) = s.split_once(':').ok_or_else(|| tr!("sqlite.browse.expected_row_column").into_owned())?;
+		let row: usize = row.parse().map_err(|_| tr!("sqlite.browse.bad_row_row", row = format!("{:?}", row)))?;
 		Ok(Self { row: row.max(1) - 1, col: col.to_owned() })
 	}
 }
@@ -2541,9 +2533,9 @@ impl Script {
 				.stage
 				.sqlite(id)
 				.and_then(tab)
-				.ok_or_else(|| fail(String::from("no table shows")))?;
+				.ok_or_else(|| fail(tr!("sqlite.browse.no_table_shows").into_owned()))?;
 			let col =
-				column_index(tab, &at.col).ok_or_else(|| fail(format!("no column {:?}", at.col)))?;
+				column_index(tab, &at.col).ok_or_else(|| fail(tr!("sqlite.browse.no_column_value", value = format!("{:?}", at.col))))?;
 			Ok(Pos::new(at.row, col))
 		};
 		match self {
@@ -2559,7 +2551,7 @@ impl Script {
 							.into_iter()
 							.find(|t| t.name == *name || t.to_string() == *name)
 					})
-					.ok_or_else(|| fail(format!("no table or view is called {name:?}")))?;
+					.ok_or_else(|| fail(tr!("sqlite.browse.no_table_or_view_is_called_name", name = format!("{:?}", name))))?;
 				show_table(app, id, &table);
 			},
 			Self::Select(a, b) => {
@@ -2593,7 +2585,7 @@ impl Script {
 				let chord = Chord::ALL
 					.into_iter()
 					.find(|c| c.id() == k)
-					.ok_or_else(|| fail(format!("no browse chord {k:?}")))?;
+					.ok_or_else(|| fail(tr!("sqlite.browse.no_browse_chord_k", k = format!("{:?}", k))))?;
 				focus_grid(app, id);
 				run(app, id, chord);
 			},
@@ -2605,7 +2597,7 @@ impl Script {
 				};
 				focus_grid(app, id);
 				if !copy_as(app, id, mode) {
-					return Err(fail(String::from("nothing selected to copy")));
+					return Err(fail(tr!("sqlite.browse.nothing_selected_to_copy").into_owned()));
 				}
 			},
 			Self::Paste(text) => {

@@ -129,7 +129,7 @@ pub(super) fn groups() -> Vec<stencil_kit::prefs::Group<Page>> {
 		.into_iter()
 		.filter(|&p| p != Page::Hosts && !(cfg!(wasm) && p == Page::Keyboard))
 		.collect();
-	vec![Group::new("Connections", vec![Page::Hosts]), Group::new("App", app)]
+	vec![Group::new(stencil_i18n::tr!("prefs.phone.connections"), vec![Page::Hosts]), Group::new(stencil_i18n::tr!("prefs.phone.app"), app)]
 }
 
 /// A list row was built: Hosts reads as Computers and hosts, with who is
@@ -153,20 +153,20 @@ pub(super) fn nav_row(app: &mut Tern, page: Page, row: NodeId) {
 		.filter(|h| matches!(h.link.state, HostState::Failed(_)))
 		.count();
 	let sub = match connected.as_slice() {
-		[] => String::from("No computer connected"),
-		names => format!("{} connected", names.join(", ")),
+		[] => stencil_i18n::tr!("prefs.phone.no_computer_connected").into_owned(),
+		names => stencil_i18n::tr!("prefs.phone.hosts_connected", names = names.join(", ")),
 	};
 	let chip = if verify > 0 {
-		Some((format!("{verify} to verify"), "warn"))
+		Some((stencil_i18n::tr!("prefs.phone.verify_to_verify", verify = verify), "warn"))
 	} else if failed > 0 {
-		Some((format!("{failed} not connected"), "bad"))
+		Some((stencil_i18n::tr!("prefs.phone.failed_not_connected", failed = failed), "bad"))
 	} else {
 		None
 	};
 	let ui = &mut app.ui;
 	for n in ui.query_all(".lbl").unwrap_or_default() {
 		if ui.ancestors(n).any(|a| a == row) {
-			ui.set_text(n, "Computers and hosts");
+			ui.set_text(n, &stencil_i18n::tr!("prefs.phone.computers_and_hosts"));
 		}
 	}
 	for n in ui.query_all(".pf-sub").unwrap_or_default() {
@@ -174,8 +174,8 @@ pub(super) fn nav_row(app: &mut Tern, page: Page, row: NodeId) {
 			ui.set_text(n, &sub);
 		}
 	}
-	ui.set_attr(row, "aria-label", "Computers and hosts");
-	ui.set_attr(row, "title", "Computers and hosts");
+	ui.set_attr(row, "aria-label", stencil_i18n::tr!("prefs.phone.computers_and_hosts"));
+	ui.set_attr(row, "title", stencil_i18n::tr!("prefs.phone.computers_and_hosts"));
 	if let Some((text, tone)) = chip {
 		let chev = ui
 			.children(row)
@@ -190,16 +190,16 @@ pub(super) fn nav_row(app: &mut Tern, page: Page, row: NodeId) {
 }
 
 /// A list group was built: Connections ends with Pair a computer.
-pub(super) fn nav_group(app: &mut Tern, label: &'static str, items: NodeId) {
-	if label != "Connections" {
+pub(super) fn nav_group(app: &mut Tern, label: &str, items: NodeId) {
+	if label != stencil_i18n::tr!("prefs.phone.connections") {
 		return;
 	}
 	let ui = &mut app.ui;
 	ui!(ui, items =>
-		<button class="nav-row tn-pf-pair" aria-label="Pair a computer"
+		<button class="nav-row tn-pf-pair" aria-label={stencil_i18n::tr!("prefs.phone.pair_a_computer")}
 			on:click={|app: &mut Tern, _| pair(app)}>
 			{Icon::ScanQr.any()}
-			<span class="pf-txt"><span class="lbl">"Pair a computer"</span><span class="pf-sub">"Scan the code Tern shows on your computer"</span></span>
+			<span class="pf-txt"><span class="lbl">{stencil_i18n::tr!("prefs.phone.pair_a_computer")}</span><span class="pf-sub">{stencil_i18n::tr!("prefs.phone.scan_the_code_tern_shows_on_your")}</span></span>
 			<span class="pf-chev" aria-hidden="true"><i:chev-r/></span>
 		</button>
 	);
@@ -227,14 +227,14 @@ pub(super) fn feel(app: &mut Tern, feel: Feel) {
 /// typed so far.
 pub(super) fn suggest(label: &str, value: &str) -> Vec<String> {
 	match label {
-		"Shell" => {
+		label if label == stencil_i18n::tr!("prefs.pages.shell") => {
 			#[cfg(native)]
 			let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
 			#[cfg(wasm)]
 			let listed = String::new();
 			shells(&listed, value)
 		},
-		"Start folder" => folders(value, &crate::session::home_dir(), subfolders),
+		label if label == stencil_i18n::tr!("prefs.pages.start_folder") => folders(value, &crate::session::home_dir(), subfolders),
 		_ => Vec::new(),
 	}
 }

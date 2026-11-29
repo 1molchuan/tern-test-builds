@@ -41,12 +41,9 @@ pub fn parse(bytes: &[u8], input: Input, files: &Files) -> Result<Mesh, Error> {
 	};
 	let first = archive
 		.first()
-		.ok_or_else(|| Error::Malformed(String::from("the USDZ package holds no files")))?;
+		.ok_or_else(|| Error::Malformed(stencil_i18n::tr!("error.the_usdz_package_holds_no_files").into_owned()))?;
 	if !is_layer(&first.name) {
-		return Err(Error::Malformed(format!(
-			"the USDZ package starts with {}, not a USD layer",
-			first.name
-		)));
+		return Err(Error::Malformed(stencil_i18n::tr!("error.the_usdz_package_starts_with_not_a_usd", detail = &first.name)));
 	}
 	let root = archive.read(first)?;
 	let id = format!("[{}]", first.name);

@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "tidak dapat menyediakan perkhidmatan protokol penanda aras"
+serving = "menyediakan perkhidmatan {protocol} pada udp {bound}; Ctrl-C untuk berhenti"
+udp_way = "{flag} mesti menggunakan laluan berskema {scheme}"
+
+[cli]
+bind = "tidak dapat mengikat nod"
+cause = "  sebab: {error}"
+cold_connects = "{samples} sambungan baharu ke {node} melalui {way}"
+connect = "tidak dapat menyambung ke pelayan"
+echoes = "{samples} gema melalui satu sambungan"
+field_help = "WAY ialah {udp} atau {relay} ({iroh} yang tidak lagi digunakan ditafsirkan sebagai {relay}). Klien yang menyambung melalui\n{relay} tanpa {relay_flag} menggunakan geganti Stencil; {ca_flag} menyematkan sijil DER atau PEM sebagai\nganti stor kepercayaan OS; URL geganti {http} (geganti ujian) menggunakan sambungan tanpa penyulitan.\n{name_flag} menandai proses supaya buku panduan operasi boleh menamatkannya dan menamakan baris output bagi setiap rekod."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag} mestilah sekurang-kurangnya 1"
+key = "tidak dapat mencipta atau memuatkan kunci nod"
+needs_value = "{flag} memerlukan nilai"
+no_command = "tiada perintah"
+one_of = "{flag} mestilah salah satu daripada {choices}"
+receive_bytes = "{bytes} bait diterima semula daripada pelayan melalui satu strim"
+required = "{command} memerlukan {flag}"
+runtime = "tidak dapat memulakan persekitaran masa jalan: {error}"
+send_bytes = "{bytes} bait melalui satu strim"
+stream = "tidak dapat membuka strim"
+unexpected = "{flag} tidak dijangka"
+unknown_command = "arahan tidak dikenali: {command}"
+unknown_flag = "bendera {flag} tidak dikenali"
+usage = "penggunaan:"
+
+[cli.field]
+alpns = "{flag} mestilah antara 1 hingga {maximum}"
+blob_interval = "{flag} mestilah lebih daripada 0"
+cert_file = "tidak dapat membaca atau menulis sijil {path}"
+cert_pem = "tiada sijil dalam {path}"
+frame_limit = "saiz maksimum bingkai ialah {size} bait"
+link_down = "sambungan tidak terjalin dalam tempoh {duration}"
+listen = "tidak dapat menyediakan perkhidmatan protokol"
+metrics = "tidak dapat menulis fail metrik"
+no_peers = "tiada nod rakan"
+only_none = "{flag} {value}: hanya {none}"
+pause = "jeda mesti tamat sebelum {flag}"
+peer_no_way = "tiada laluan ke {node}"
+peers_file = "tidak dapat membaca fail nod rakan {path}"
+proxy_bind = "tidak dapat mengikat proksi"
+relay = "tidak dapat memulakan geganti UDP"
+send_bytes = "{bytes} bait melalui satu strim, untuk tempoh maksimum {limit}"
+silent = "tiada apa-apa diterima melalui pautan dalam tempoh {duration}"
+stdout = "tidak dapat menulis ke output piawai"
+task = "satu pengukuran gagal"
+tried = "  telah mencuba {way}: {error}"
+
+[connect]
+busy = "rakan setara sibuk pada {alpn}"
+closed = "nod ini telah dimatikan"
+no_protocol = "rakan setara tidak menyokong {alpn}"
+no_ways = "tiada laluan yang diketahui ke nod itu"
+not_serving = "rakan setara tidak menyediakan perkhidmatan {alpn} buat masa ini"
+refused = "ditolak oleh rakan setara: {reason}"
+unreachable = "tidak dapat dicapai melalui {count} laluan"
+
+[frame]
+too_large = "bingkai terlalu besar"
+
+[join]
+denied = "sasaran menolak permintaan: {reason}"
+exporter = "tiada pengeksport TLS pada sambungan"
+malformed = "sasaran menghantar mesej yang tidak sah formatnya"
+sign = "kunci tidak dapat digunakan untuk menandatangani"
+stream = "aliran penyertaan gagal"
+unexpected = "sasaran membalas di luar giliran"
+
+[listen]
+already_claimed = "protokol sudah dikendalikan oleh pendengar aktif"
+closed = "nod telah dimatikan"
+not_declared = "protokol tidak diisytiharkan semasa nod membuat pengikatan"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "ID nod: 64 digit heksadesimal atau 32 bait"
+invalid_encoding = "bukan ID nod (64 digit heksadesimal atau 52 aksara base32)"
+invalid_key = "bukan ID nod (tiada kunci awam Ed25519)"
+not_ed25519 = "bukan kunci Ed25519"
+
+[parse_way]
+expected = "laluan: {udp} atau {relay}"
+invalid = "laluan mestilah {udp} atau {relay}"
+invalid_host = "bukan hos (alamat IPv6 mesti diapit tanda kurung siku)"
+invalid_port = "bukan port"
+iroh_id = "bukan ID nod selepas {prefix}"
+no_host = "tiada hos sebelum port"
+no_port = "tiada port selepas hos"
+zero_port = "port 0 tidak boleh digunakan sebagai port destinasi"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} bukan cap jari {prefix}"
+no_file_name = "laluan hos yang dikenali tidak mengandungi nama fail"
+not_directory = "{path} bukan direktori"
+not_regular = "{path} bukan fail biasa"
+owned_by_other = "dimiliki oleh pengguna lain"
+owned_by_uid = "dimiliki oleh uid {uid}"
+writable_by_others = "boleh ditulis oleh pengguna lain (mod {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "dasar akses ({rules})"
+missing = "{path} (tiada: semua percubaan log masuk ditolak)"
+no_rules = "tiada peraturan {directive}: semua percubaan log masuk ditolak"
+one_rule = "1 peraturan {directive}"
+own_keys = "dasar mod pengguna terbina dalam (mana-mana kunci dalam {file} anda sendiri)"
+rules = "{count} peraturan {directive}"
+
+[proxy]
+invalid = "{var} tidak menetapkan URL proksi"
+scheme = "{var}={proxy}: hanya proksi {http} dan {https} disokong"
+
+[relay]
+bad_url = "URL geganti {url} tidak menggunakan {https} (atau {http} untuk geganti ujian)"
+broken = "pautan ke geganti terputus"
+closed = "geganti menutup pautan ({reason})"
+ended = "geganti menamatkan pautan"
+https_proxy = "proksi {proxy} menggunakan {https}; hanya proksi {http} boleh digunakan untuk pautan geganti"
+no_id = "laluan melalui geganti memerlukan ID nod yang hendak dicapai"
+no_peer = "nod {node} tiada pautan ke geganti"
+no_relay = "nod ini tiada geganti"
+protocol = "geganti melanggar protokol"
+proxy = "proksi menolak terowong: {status}"
+proxy_no_answer = "tiada balasan"
+proxy_setting = "tetapan proksi tidak boleh digunakan"
+timeout = "geganti tidak membalas dalam tempoh {duration}"
+tls = "jabat tangan TLS dengan geganti gagal"
+unreachable = "tidak dapat mencapai {at}"
+untrusted = "sijil geganti tidak dipercayai (mungkin proksi memeriksa TLS tetapi sijil akarnya belum dipasang?)"
+upgrade = "geganti menolak naik taraf WebSocket"
+
+[relay_frame]
+bad_body = "kandungan bingkai geganti jenis {kind} tidak sah formatnya"
+truncated = "bingkai geganti melepasi penghujung mesejnya"
+
+[relay_hint]
+proxy = "di sebalik proksi HTTP? tetapkan {https_proxy} (dan {no_proxy}) untuk perkhidmatan"
+trust = "menggunakan proksi yang memeriksa TLS (Zscaler dan seumpamanya)? pasang sijil akarnya dalam stor amanah sistem (rantai kunci System pada macOS)"
+
+[ssh]
+encrypted = "disulitkan; tambahkannya pada {agent}"
+no_agent = "tiada {agent} ({socket} belum ditetapkan atau {config})"
+security_key = "kunci keselamatan menandatangani melalui {agent}; tambahkannya di situ"
+short_rsa = "kunci RSA {bits} bit (memerlukan sekurang-kurangnya {minimum} bit)"
+signature = "ssh-agent membalas dengan tandatangan {algorithm} yang tidak boleh digunakan"
+unreadable = "kunci awam tidak dapat dibaca: {error}"
+unsupported = "kunci {algorithm} tidak disokong"
+
+[ssh_agent]
+malformed = "format mesej ssh-agent tidak sah"
+refused = "ejen enggan menandatangani"
+too_large = "mesej terlalu besar"
+
+[tailscale]
+json = "format JSON tidak sah ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "format balasan tidak sah: {head}"
+no_json = "tiada JSON dalam balasan: {head}"
+no_principal = "rakan setara tiada log masuk atau tag"
+not_installed = "tailscale tidak dipasang (tiada LocalAPI, tiada CLI)"
+timeout = "masa menunggu tailscale tamat"
+too_large = "jawapan terlalu besar"
+
+[tls]
+no_exporter = "tiada bahan penguncian untuk sambungan ini"
+
+[way]
+connect = "tidak dapat memulakan sambungan"
+connection = "sambungan gagal"
+no_address = "tiada alamat"
+relay = "geganti tidak dapat menghubungi nod"
+resolve = "tidak dapat menyelesaikan nama hos {host}"
+timeout = "tiada jawapan dalam masa {duration}"
+tls = "tidak dapat menyediakan konfigurasi TLS"
+wrong_key = "kunci di situ ialah {seen}, bukan kunci nod {expected}"

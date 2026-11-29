@@ -1,0 +1,5 @@
+[error]
+not_enough_memory_to_process_the_patch = "ikke nok minne til å behandle oppdateringen"
+patch_i_o_failed = "kunne ikke lese eller skrive oppdateringen: {detail}"
+the_patch_is_compressed_with_an_unsupported_method = "oppdateringen er komprimert med en metode som ikke støttes"
+the_patch_is_damaged_or_does_not_fit = "oppdateringen er skadet eller passer ikke til de gamle dataene"

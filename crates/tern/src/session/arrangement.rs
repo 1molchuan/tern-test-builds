@@ -285,13 +285,26 @@ impl Session {
 	/// from: the tab holding `spec` when it is a block's id, the session of
 	/// the tab it names when that is another, else the session's tabs.
 	pub fn no_tab(&self, spec: &str, space: u64) -> String {
-		let why = format!("unknown tab {spec} in session {space}");
+		let why = stencil_i18n::tr!(
+			"cli.session_arrangement.unknown_tab_in_session",
+			spec = stencil_i18n::Arg::display(&spec),
+			space = stencil_i18n::Arg::display(&space),
+		);
 		let id = spec.trim().parse::<u64>().ok();
 		if let Some(at) = id.and_then(|id| self.tab_of(id)) {
-			return format!("{why}: {spec} is a block, in tab {}", self.tabs[at].id);
+			return stencil_i18n::tr!(
+				"cli.session_arrangement.is_a_block_in_tab",
+				why = stencil_i18n::Arg::display(&why),
+				spec = stencil_i18n::Arg::display(&spec),
+				value_3 = stencil_i18n::Arg::display(&(self.tabs[at].id)),
+			);
 		}
 		if let Some(tab) = id.and_then(|id| self.tab_by_id(id)) {
-			return format!("{why}: it is a tab of session {}", tab.space);
+			return stencil_i18n::tr!(
+				"cli.session_arrangement.it_is_a_tab_of_session",
+				why = stencil_i18n::Arg::display(&why),
+				value_2 = stencil_i18n::Arg::display(&tab.space),
+			);
 		}
 		let tabs = self
 			.tabs
@@ -300,14 +313,21 @@ impl Session {
 			.enumerate()
 			.map(|(n, t)| format!("{} [{}] \"{}\"", n + 1, t.id, self.tab_title(t)))
 			.collect::<Vec<_>>();
-		format!("{why}; its tabs: {}", tabs.join(", "))
+		stencil_i18n::tr!(
+			"cli.session_arrangement.its_tabs",
+			why = stencil_i18n::Arg::display(&why),
+			value_2 = stencil_i18n::Arg::display(&(tabs.join(", "))),
+		)
 	}
 
 	/// Why no open or parked block answers `spec` ([`Self::resolve`]), for
 	/// an error a script or Carly retries from: the blocks of the tab whose
 	/// id `spec` is, since a window outline lists tab ids beside block ids.
 	pub fn no_block(&self, spec: &str) -> String {
-		let why = format!("unknown block {spec}");
+		let why = stencil_i18n::tr!(
+			"cli.session_arrangement.unknown_block",
+			spec = stencil_i18n::Arg::display(&spec),
+		);
 		let Some(tab) = spec
 			.trim()
 			.parse::<u64>()
@@ -317,7 +337,12 @@ impl Session {
 			return why;
 		};
 		let blocks = tab.blocks().iter().map(u64::to_string).collect::<Vec<_>>();
-		format!("{why}: {spec} is a tab, holding blocks {}", blocks.join(", "))
+		stencil_i18n::tr!(
+			"cli.session_arrangement.is_a_tab_holding_blocks",
+			why = stencil_i18n::Arg::display(&why),
+			spec = stencil_i18n::Arg::display(&spec),
+			value_3 = stencil_i18n::Arg::display(&(blocks.join(", "))),
+		)
 	}
 
 	/// Finds a session by id, exact name, then case-insensitive name.
@@ -454,7 +479,7 @@ impl Session {
 	/// failed.
 	pub fn build_tab(&mut self, space: u64, spec: &TabSpec) -> (Option<u64>, Vec<String>) {
 		if self.space_of(space).is_none() {
-			return (None, vec![String::from("unknown session")]);
+			return (None, vec![stencil_i18n::tr!("cli.session_arrangement.unknown_session").into_owned()]);
 		}
 		let old_space = self.space;
 		self.space = space;
@@ -522,7 +547,10 @@ impl Session {
 	pub fn arrange(&mut self, spec: &Arrange) -> Result<Arranged, String> {
 		let space = spec.session.unwrap_or(self.space);
 		if self.space_of(space).is_none() {
-			return Err(format!("unknown session {space}"));
+			return Err(stencil_i18n::tr!(
+				"cli.session_arrangement.unknown_session_2",
+				space = stencil_i18n::Arg::display(&space),
+			));
 		}
 		let host = hosts::host_of(space);
 		let mut named = HashSet::new();
@@ -533,7 +561,10 @@ impl Session {
 					return Err(self.no_tab(&id.to_string(), space));
 				};
 				if !targets.insert(tab.id) {
-					return Err(format!("tab {id} occurs in two groups"));
+					return Err(stencil_i18n::tr!(
+						"cli.session_arrangement.tab_occurs_in_two_groups",
+						id = stencil_i18n::Arg::display(&id),
+					));
 				}
 			}
 			for &id in &group.blocks {
@@ -541,10 +572,16 @@ impl Session {
 					return Err(self.no_block(&id.to_string()));
 				}
 				if !named.insert(id) {
-					return Err(format!("block {id} occurs in two groups"));
+					return Err(stencil_i18n::tr!(
+						"cli.session_arrangement.block_occurs_in_two_groups",
+						id = stencil_i18n::Arg::display(&id),
+					));
 				}
 				if hosts::host_of(id) != host {
-					return Err(format!("block {id} is on another host"));
+					return Err(stencil_i18n::tr!(
+						"cli.session_arrangement.block_is_on_another_host",
+						id = stencil_i18n::Arg::display(&id),
+					));
 				}
 			}
 		}
@@ -569,7 +606,7 @@ impl Session {
 					.map(|t| t.id)
 			});
 			if chosen.is_none() && group.blocks.is_empty() {
-				return Err(String::from("an empty group needs an existing tab"));
+				return Err(stencil_i18n::tr!("cli.session_arrangement.an_empty_group_needs_an_existing_tab").into_owned());
 			}
 			if let Some(id) = chosen {
 				targets.insert(id);
@@ -801,7 +838,10 @@ fn parent(node: &Node, pane: u64) -> Option<u64> {
 }
 fn describe(launch: &Launch) -> String {
 	match (&launch.block, &launch.command) {
-		(Some(block), _) => format!("block `{}`", block.kind),
+		(Some(block), _) => stencil_i18n::tr!(
+			"cli.session_arrangement.block",
+			value_1 = stencil_i18n::Arg::display(&block.kind),
+		),
 		(None, Some(command)) => format!("`{command}`"),
 		(None, None) => String::from("a shell"),
 	}

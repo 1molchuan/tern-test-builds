@@ -18,6 +18,7 @@ stencil-color.workspace = true
 # The devtools extension (`devtools` feature).
 stencil-devtools = { workspace = true, optional = true }
 stencil-harness.workspace = true
+stencil-i18n.workspace = true
 stencil-kit.workspace = true
 stencil-math.workspace = true
 stencil-platform.workspace = true

@@ -53,6 +53,7 @@
 //! this process posted a notification about and has not shown since
 //! ([`own`]).
 
+use stencil_i18n::tr;
 use std::collections::HashMap;
 
 use stencil_system::{AppPhase, Notification, NotificationAction, NotificationChannel};
@@ -215,8 +216,8 @@ pub(super) fn asks_ahead(agents: &AgentSettings, hosts: &[Host]) -> bool {
 /// for a program waiting, Turn finished for the rest.
 fn channel(alert: Alert) -> NotificationChannel {
 	let (id, name, urgent) = match alert {
-		Alert::Waiting => ("needs-you", "Needs you", true),
-		_ => ("turns", "Turn finished", false),
+		Alert::Waiting => ("needs-you", tr!("phone.notices.needs_you"), true),
+		_ => ("turns", tr!("phone.notices.turn_finished"), false),
 	};
 	NotificationChannel { id: String::from(id), name: String::from(name), urgent }
 }
@@ -375,11 +376,11 @@ fn notification(s: &Session, e: &Entry) -> Option<Notification> {
 
 impl Answer {
 	/// What the notification says once answered.
-	const fn outcome(self) -> &'static str {
+	fn outcome(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Once => "Allowed once",
-			Self::Session => "Allowed for this session",
-			Self::Deny => "Denied",
+			Self::Once => tr!("phone.notices.allowed_once"),
+			Self::Session => tr!("phone.notices.allowed_for_this_session"),
+			Self::Deny => tr!("phone.notices.denied"),
 		}
 	}
 }
@@ -388,17 +389,17 @@ impl Approval {
 	/// The notification's buttons for it. The answers that let the program
 	/// go on need the device unlocked; denying and opening Tern do not.
 	fn actions(&self) -> Vec<NotificationAction> {
-		let action = |id: &str, label: &str, unlock| NotificationAction {
+		let action = |id: &str, label: std::borrow::Cow<'static, str>, unlock| NotificationAction {
 			id: String::from(id),
-			label: String::from(label),
+			label: label.into_owned(),
 			unlock,
 		};
-		let mut out = vec![action("allow-once", "Allow once", true)];
+		let mut out = vec![action("allow-once", tr!("phone.notices.allow_once"), true)];
 		if self.scopes {
-			out.push(action("allow-session", "Allow for this session", true));
+			out.push(action("allow-session", tr!("phone.notices.allow_for_this_session"), true));
 		}
-		out.push(action("deny", "Deny", false));
-		out.push(action("open", "Open in Tern", false));
+		out.push(action("deny", tr!("phone.notices.deny"), false));
+		out.push(action("open", tr!("phone.notices.open_in_tern"), false));
 		out
 	}
 }
@@ -423,7 +424,7 @@ fn answer_approval(app: &mut Tern, pane: u64, answer: Answer) -> bool {
 	let label = app.session.pane(pane).map_or_default(|p| p.label());
 	let body = match answer {
 		Answer::Deny => String::from(answer.outcome()),
-		_ => format!("{} · {label} continues", answer.outcome()),
+		_ => tr!("phone.notices.approval_continues", outcome = answer.outcome(), label = &label),
 	};
 	app.system.notify(Notification {
 		id: id(pane),

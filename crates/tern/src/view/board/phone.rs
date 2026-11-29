@@ -22,6 +22,7 @@
 //! - **The action pill** (`block_pill`): filter, hide done, white + Card (a
 //!   card at the top of the lane on screen).
 
+use stencil_i18n::tr;
 use stencil_board::{CardId, Date, Meta, Span};
 use stencil_kit::{MenuItem, Segmented};
 use stencil_tern_icons::Icon;
@@ -175,8 +176,8 @@ pub(super) fn mount(ui: &mut Ui<Tern>, id: u64, slots: Slots) -> Ph {
 	let r = ui!(ui, slots.add =>
 		<label class="bd-ph-addrow tp-press">
 			<i:plus/>
-			<input ref=input type="text" spellcheck="true" placeholder="Add subtask"
-				aria-label="Add subtask" enterkeyhint="done"/>
+			<input ref=input type="text" spellcheck="true" placeholder={tr!("blocks.board.add_subtask")}
+				aria-label={tr!("blocks.board.add_subtask")} enterkeyhint="done"/>
 		</label>
 	);
 	ui.on(r.input, EventKind::KeyDown, move |app: &mut Tern, ev| {
@@ -218,7 +219,7 @@ pub(super) fn sync(ui: &mut Ui<Tern>, view: &mut BoardView, block: &BoardBlock) 
 		.iter()
 		.enumerate()
 		.map(|(l, lane)| {
-			let title = lane.title.as_deref().unwrap_or(render::UNTITLED).to_owned();
+			let title = lane.title.clone().unwrap_or_else(|| render::untitled().into_owned());
 			(title, view.visible.get(l).map_or_default(Vec::len))
 		})
 		.collect();
@@ -257,7 +258,7 @@ pub(super) fn sync(ui: &mut Ui<Tern>, view: &mut BoardView, block: &BoardBlock) 
 	view.ph.pill_key = Some(key);
 	let acts = match page {
 		Some(done) => vec![
-			Act::new("Move")
+			Act::new(tr!("blocks.board.move"))
 				.icon(Icon::ArrowRight)
 				.key("move")
 				.on_click(move |app| {
@@ -265,7 +266,7 @@ pub(super) fn sync(ui: &mut Ui<Tern>, view: &mut BoardView, block: &BoardBlock) 
 						open_move(app, id, card);
 					}
 				}),
-			Act::new("Delete")
+			Act::new(tr!("blocks.board.delete"))
 				.icon(Icon::Trash)
 				.bare()
 				.key("delete")
@@ -274,7 +275,7 @@ pub(super) fn sync(ui: &mut Ui<Tern>, view: &mut BoardView, block: &BoardBlock) 
 						delete_card(app, id, card);
 					}
 				}),
-			Act::new(if done { "Mark open" } else { "Mark done" })
+			Act::new(if done { tr!("blocks.board.mark_open") } else { tr!("blocks.board.mark_done") })
 				.icon(Icon::Check)
 				.primary()
 				.key("done")
@@ -286,15 +287,15 @@ pub(super) fn sync(ui: &mut Ui<Tern>, view: &mut BoardView, block: &BoardBlock) 
 		],
 		None => vec![
 			Act::new(if view.ph.finding {
-				"Hide filter"
+				tr!("blocks.board.hide_filter")
 			} else {
-				"Filter"
+				tr!("blocks.board.filter")
 			})
 			.icon(Icon::Funnel)
 			.bare()
 			.key("filter")
 			.on_click(move |app| find(app, id)),
-			Act::new("Done")
+			Act::new(tr!("blocks.board.done"))
 				.icon(if block.hide_done {
 					Icon::Eye
 				} else {
@@ -302,7 +303,7 @@ pub(super) fn sync(ui: &mut Ui<Tern>, view: &mut BoardView, block: &BoardBlock) 
 				})
 				.key("hide-done")
 				.on_click(move |app| super::chord_in(app, id, BoardChord::HideDone)),
-			Act::new("Card")
+			Act::new(tr!("blocks.board.card"))
 				.icon(Icon::Plus)
 				.primary()
 				.key("card")
@@ -430,12 +431,12 @@ fn new_card(app: &mut Tern, id: u64) {
 /// Delete to its right.
 pub(super) fn dress(ui: &mut Ui<Tern>, card: NodeId) {
 	ui!(ui, card =>
-		<div class="bd-sw bd-sw-l" aria-hidden="true"><i:check/><span>"Done"</span></div>
+		<div class="bd-sw bd-sw-l" aria-hidden="true"><i:check/><span>{tr!("blocks.board.done")}</span></div>
 	);
 	ui!(ui, card =>
 		<div class="bd-sw bd-sw-r">
-			<button class="bd-sw-move" type="button" tabindex="-1"><i:arrow-right/><span>"Move"</span></button>
-			<button class="bd-sw-del" type="button" tabindex="-1"><i:trash/><span>"Delete"</span></button>
+			<button class="bd-sw-move" type="button" tabindex="-1"><i:arrow-right/><span>{tr!("blocks.board.move")}</span></button>
+			<button class="bd-sw-del" type="button" tabindex="-1"><i:trash/><span>{tr!("blocks.board.delete")}</span></button>
 		</div>
 	);
 }
@@ -863,25 +864,25 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 		.map_or_default(|v| v.iter().filter(|&&c| c != card).count());
 	let place = view.shown_at(card).map(|(_, i)| i);
 	let items = vec![
-		MenuItem::new("Open")
+		MenuItem::new(tr!("blocks.board.open"))
 			.lead(Icon::Note)
 			.on_click(move |app: &mut Tern| open_page(app, id, card)),
-		MenuItem::new(if done { "Mark open" } else { "Mark done" })
+		MenuItem::new(if done { tr!("blocks.board.mark_open") } else { tr!("blocks.board.mark_done") })
 			.lead(Icon::Check)
 			.on_click(move |app: &mut Tern| finish(app, id, card)),
-		MenuItem::new("Move…")
+		MenuItem::new(tr!("blocks.board.move_2"))
 			.lead(Icon::ArrowRight)
 			.on_click(move |app: &mut Tern| open_move(app, id, card)),
-		MenuItem::new("Move to top")
+		MenuItem::new(tr!("blocks.board.move_to_top"))
 			.lead(Icon::ArrowUp)
 			.disabled(place == Some(0))
 			.on_click(move |app: &mut Tern| shift(app, id, card, lane, 0)),
-		MenuItem::new("Move to bottom")
+		MenuItem::new(tr!("blocks.board.move_to_bottom"))
 			.lead(Icon::ArrowDown)
 			.disabled(place == Some(shown))
 			.on_click(move |app: &mut Tern| shift(app, id, card, lane, shown)),
 		MenuItem::separator(),
-		MenuItem::new("Copy")
+		MenuItem::new(tr!("blocks.board.copy"))
 			.lead(Icon::Copy)
 			.on_click(move |app: &mut Tern| {
 				if let Some(view) = app.stage.board_mut(id) {
@@ -890,7 +891,7 @@ pub(super) fn card_menu(app: &mut Tern, id: u64, card: CardId, x: f32, y: f32) {
 				super::copy(app, id);
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Delete")
+		MenuItem::new(tr!("blocks.board.delete"))
 			.lead(Icon::Trash)
 			.danger()
 			.on_click(move |app: &mut Tern| delete_card(app, id, card)),
@@ -940,7 +941,7 @@ pub(super) fn lane_menu(
 	};
 	let items = vec![
 		item(BoardChord::RenameLane, Icon::Pen, true),
-		MenuItem::new(if folded { "Unfold" } else { "Fold" })
+		MenuItem::new(if folded { tr!("blocks.board.unfold") } else { tr!("blocks.board.fold") })
 			.lead(Icon::Chev)
 			.on_click(move |app: &mut Tern| {
 				ops::fold(app, id, lane);
@@ -953,7 +954,7 @@ pub(super) fn lane_menu(
 			.disabled(by_name)
 			.on_click(move |app: &mut Tern| super::chord_in(app, id, BoardChord::DoneLane)),
 		MenuItem::separator(),
-		MenuItem::new("Delete lane…")
+		MenuItem::new(tr!("blocks.board.delete_lane"))
 			.lead(Icon::Trash)
 			.danger()
 			.on_click(move |app: &mut Tern| confirm_delete_lane(app, id, lane)),
@@ -976,24 +977,20 @@ fn confirm_delete_lane(app: &mut Tern, id: u64, lane: usize) {
 		Some((
 			l.title
 				.clone()
-				.unwrap_or_else(|| render::UNTITLED.to_owned()),
+				.unwrap_or_else(|| render::untitled().into_owned()),
 			l.cards.len(),
 		))
 	}) else {
 		return;
 	};
-	let what = match cards {
-		0 => String::from("Delete lane"),
-		1 => String::from("Delete lane and its card"),
-		n => format!("Delete lane and its {n} cards"),
-	};
-	let spec = Spec::new(format!("Delete “{title}”?"))
-		.sub("Undo brings it back")
+	let what = tr!("blocks.board.count_plural_0_delete_lane_one_delete_lane_and", count = cards);
+	let spec = Spec::new(tr!("blocks.board.delete_title", title = stencil_i18n::Arg::display(&title)))
+		.sub(tr!("blocks.board.undo_brings_it_back"))
 		.dismiss(Dismiss::Cancel)
 		.at(Detent::Medium)
 		.class("bd-ph-confirm");
 	phone_sheet::open(app, spec, move |app, parts| {
-		let group = phone_sheet::group(&mut app.ui, parts.page, "Delete lane");
+		let group = phone_sheet::group(&mut app.ui, parts.page, &tr!("blocks.board.delete_lane_2"));
 		Row::new(what)
 			.icon(Icon::Trash)
 			.destructive()
@@ -1031,19 +1028,19 @@ pub(super) fn open_move(app: &mut Tern, id: u64, card: CardId) {
 			let title = lane
 				.title
 				.clone()
-				.unwrap_or_else(|| render::UNTITLED.to_owned());
+				.unwrap_or_else(|| render::untitled().into_owned());
 			(title, view.visible.get(l).map_or_default(Vec::len))
 		})
 		.collect();
 	let top = view.ph.top;
-	let spec = Spec::new("Move card")
+	let spec = Spec::new(tr!("blocks.board.move_card"))
 		.sub(text)
 		.dismiss(Dismiss::Cancel)
 		.at(Detent::Medium)
 		.class("bd-move");
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
-		let group = phone_sheet::group(ui, parts.page, "Lanes");
+		let group = phone_sheet::group(ui, parts.page, &tr!("blocks.board.lanes"));
 		for (l, (title, count)) in lanes.into_iter().enumerate() {
 			let row = Row::new(title)
 				.value(
@@ -1061,8 +1058,8 @@ pub(super) fn open_move(app: &mut Tern, id: u64, card: CardId) {
 		}
 		let place = Segmented::default()
 			.options(vec![
-				(String::from("top"), String::from("To the top")),
-				(String::from("bottom"), String::from("To the bottom")),
+				(String::from("top"), tr!("blocks.board.to_the_top").into_owned()),
+				(String::from("bottom"), tr!("blocks.board.to_the_bottom").into_owned()),
 			])
 			.value(if top { "top" } else { "bottom" })
 			.on_change(move |app: &mut Tern, value| {
@@ -1074,7 +1071,7 @@ pub(super) fn open_move(app: &mut Tern, id: u64, card: CardId) {
 			.mount(ui, parts.page);
 		ui.add_class(place.root, "mode-seg");
 		ui.add_class(place.root, "bd-move-place");
-		ui.set_attr(place.root, "aria-label", "Place");
+		ui.set_attr(place.root, "aria-label", tr!("blocks.board.place"));
 	});
 }
 
@@ -1099,7 +1096,7 @@ fn move_card(app: &mut Tern, id: u64, card: CardId, lane: usize) {
 		.lanes
 		.get(lane)
 		.and_then(|l| l.title.clone())
-		.unwrap_or_else(|| render::UNTITLED.to_owned());
+		.unwrap_or_else(|| render::untitled().into_owned());
 	let before = view.board.find(card);
 	render::fly(app, id, render::Flight::card(card), |app| {
 		ops::move_to(app, id, card, lane, slot);
@@ -1111,7 +1108,7 @@ fn move_card(app: &mut Tern, id: u64, card: CardId, lane: usize) {
 		return;
 	}
 	touch::haptic(app, Haptic::Medium);
-	phone_sheet::undo_toast(app, &format!("Moved to {title}"), move |app: &mut Tern| {
+	phone_sheet::undo_toast(app, &tr!("blocks.board.moved_to_title", title = stencil_i18n::Arg::display(&title)), move |app: &mut Tern| {
 		super::chord_in(app, id, BoardChord::Undo);
 	});
 }
@@ -1152,7 +1149,7 @@ pub(super) fn crumbs(app: &Tern, id: u64) -> Vec<Crumb> {
 		.session
 		.pane(id)
 		.and_then(Pane::board)
-		.map_or_else(|| String::from("Board"), |b| b.name().to_owned());
+		.map_or_else(|| tr!("blocks.board.board").into_owned(), |b| b.name().to_owned());
 	vec![Crumb { label: name }]
 }
 
@@ -1205,12 +1202,12 @@ pub(super) fn fill_page(
 	ui.clear_children(chips);
 	let r = ui!(ui, chips =>
 		<button class="bd-ph-chip bd-ph-lane tp-press tp-btn" type="button" data-key="lane"
-			aria-label="Move to another lane"
+			aria-label={tr!("blocks.board.move_to_another_lane")}
 			on:click={move |app: &mut Tern, _| open_move(app, id, card)}>
 			<span ref=t class="t"/><i:chev/>
 		</button>
 	);
-	ui.set_text(r.t, &format!("In {lane}"));
+	ui.set_text(r.t, &tr!("blocks.board.in_lane", lane = stencil_i18n::Arg::display(&lane)));
 	let meta = c.meta();
 	for tag in &meta.tags {
 		let r = ui!(ui, chips =>
@@ -1219,12 +1216,12 @@ pub(super) fn fill_page(
 				<span ref=t class="t"/>
 			</button>
 		);
-		ui.set_text(r.t, &format!("#{tag}"));
+		ui.set_text(r.t, &tr!("blocks.board.tag_2", tag = stencil_i18n::Arg::display(&tag)));
 	}
 	ui!(ui, chips =>
 		<button class="bd-ph-chip bd-ph-quiet tp-press tp-btn" type="button" data-key="tag"
 			on:click={move |app: &mut Tern, _| open_tags(app, id, card)}>
-			<i:tag/><span class="t">"Tag"</span>
+			<i:tag/><span class="t">{tr!("blocks.board.tag")}</span>
 		</button>
 	);
 	let r = ui!(ui, chips =>
@@ -1238,12 +1235,12 @@ pub(super) fn fill_page(
 			ui.set_text(r.t, &render::due_label(due, today));
 			ui.add_class(r.root, "bd-due");
 		},
-		None => ui.set_text(r.t, "Due date"),
+		None => ui.set_text(r.t, &tr!("blocks.board.due_date")),
 	}
 	let subs = c.subtask_list();
 	let done = subs.iter().filter(|(d, _)| *d).count();
 	ui.clear_children(view.ph.subs_l);
-	ui!(ui, view.ph.subs_l => <span>"Subtasks"</span>);
+	ui!(ui, view.ph.subs_l => <span>{tr!("blocks.board.subtasks")}</span>);
 	if !subs.is_empty() {
 		let r = ui!(ui, view.ph.subs_l => <span class="n"/>);
 		ui.set_text(r.root, &format!("{done}/{}", subs.len()));
@@ -1255,12 +1252,12 @@ pub(super) fn fill_page(
 			<div class="bd-ph-sub" role="listitem">
 				<div class="bd-sw bd-sw-r">
 					<button class="bd-sw-del" type="button" tabindex="-1"
-						on:click={move |app: &mut Tern, _| drop_subtask(app, id, n)}><i:trash/><span>"Delete"</span></button>
+						on:click={move |app: &mut Tern, _| drop_subtask(app, id, n)}><i:trash/><span>{tr!("blocks.board.delete")}</span></button>
 				</div>
 				<button ref=ck class="bd-ck" role="checkbox" type="button"
 					on:click={move |app: &mut Tern, _| tick(app, id, n)}><i:check/></button>
 				<span ref=lbl class="lbl"/>
-				<span class="bd-ph-grip" role="button" aria-label="Reorder"><i:align-justify/></span>
+				<span class="bd-ph-grip" role="button" aria-label={tr!("blocks.board.reorder")}><i:align-justify/></span>
 			</div>
 		);
 		ui.set_text(r.lbl, text);
@@ -1312,7 +1309,7 @@ fn add_subtask(app: &mut Tern, id: u64) {
 fn drop_subtask(app: &mut Tern, id: u64, n: usize) {
 	set_open(app, id, None);
 	if rewrite(app, id, |notes| drop_task(notes, n)) {
-		deleted(app, id, "Deleted subtask");
+		deleted(app, id, &tr!("blocks.board.deleted_subtask"));
 	}
 }
 
@@ -1432,23 +1429,23 @@ fn sub_menu(app: &mut Tern, id: u64, n: usize, x: f32, y: f32) {
 	};
 	touch::haptic(app, Haptic::Medium);
 	let items = vec![
-		MenuItem::new(if done { "Mark open" } else { "Mark done" })
+		MenuItem::new(if done { tr!("blocks.board.mark_open") } else { tr!("blocks.board.mark_done") })
 			.lead(Icon::Check)
 			.on_click(move |app: &mut Tern| tick(app, id, n)),
-		MenuItem::new("Move up")
+		MenuItem::new(tr!("blocks.board.move_up"))
 			.lead(Icon::ArrowUp)
 			.disabled(n == 0)
 			.on_click(move |app: &mut Tern| {
 				rewrite(app, id, |notes| move_task(notes, n, n - 1));
 			}),
-		MenuItem::new("Move down")
+		MenuItem::new(tr!("blocks.board.move_down"))
 			.lead(Icon::ArrowDown)
 			.disabled(n + 1 >= count)
 			.on_click(move |app: &mut Tern| {
 				rewrite(app, id, |notes| move_task(notes, n, n + 1));
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Delete")
+		MenuItem::new(tr!("blocks.board.delete"))
 			.lead(Icon::Trash)
 			.danger()
 			.on_click(move |app: &mut Tern| drop_subtask(app, id, n)),
@@ -1469,7 +1466,7 @@ fn open_tags(app: &mut Tern, id: u64, card: CardId) {
 	else {
 		return;
 	};
-	let spec = Spec::new("Tags")
+	let spec = Spec::new(tr!("blocks.board.tags"))
 		.sub(title)
 		.dismiss(Dismiss::Done)
 		.at(Detent::Medium)
@@ -1477,12 +1474,12 @@ fn open_tags(app: &mut Tern, id: u64, card: CardId) {
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
 		if !tags.is_empty() {
-			let group = phone_sheet::group(ui, parts.page, "Tags");
+			let group = phone_sheet::group(ui, parts.page, &tr!("blocks.board.tags"));
 			for tag in &tags {
 				let gone = tag.clone();
-				Row::new(format!("#{tag}"))
+				Row::new(tr!("blocks.board.tag_2", tag = stencil_i18n::Arg::display(&tag)))
 					.icon(Icon::Hash)
-					.value("Remove")
+					.value(tr!("blocks.board.remove"))
 					.on_click(move |app: &mut Tern| {
 						set_tags(app, id, card, |tags| tags.retain(|t| *t != gone));
 						phone_sheet::close(app);
@@ -1490,12 +1487,12 @@ fn open_tags(app: &mut Tern, id: u64, card: CardId) {
 					.mount(ui, group);
 			}
 		}
-		phone_sheet::section(ui, parts.page, "New tag");
-		let group = phone_sheet::group(ui, parts.page, "New tag");
+		phone_sheet::section(ui, parts.page, &tr!("blocks.board.new_tag"));
+		let group = phone_sheet::group(ui, parts.page, &tr!("blocks.board.new_tag"));
 		let row = phone_sheet::control_row(ui, group, "", Some(Icon::Tag));
 		let r = ui!(ui, row =>
-			<input class="bd-ph-tag" type="text" spellcheck="false" placeholder="docs"
-				aria-label="New tag" enterkeyhint="done"/>
+			<input class="bd-ph-tag" type="text" spellcheck="false" placeholder={tr!("blocks.board.docs")}
+				aria-label={tr!("blocks.board.new_tag")} enterkeyhint="done"/>
 		);
 		let input = r.root;
 		let add = move |app: &mut Tern| {
@@ -1520,7 +1517,7 @@ fn open_tags(app: &mut Tern, id: u64, card: CardId) {
 				add(app);
 			}
 		});
-		phone_sheet::primary(ui, parts.foot, "Add tag", add);
+		phone_sheet::primary(ui, parts.foot, &tr!("blocks.board.add_tag"), add);
 	});
 }
 
@@ -1553,15 +1550,15 @@ fn open_due(app: &mut Tern, id: u64, card: CardId) {
 		return;
 	};
 	let today = render::today();
-	let spec = Spec::new("Due date")
+	let spec = Spec::new(tr!("blocks.board.due_date"))
 		.sub(title)
 		.dismiss(Dismiss::Done)
 		.at(Detent::Medium)
 		.class("bd-due-sheet");
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
-		let group = phone_sheet::group(ui, parts.page, "Due date");
-		for (label, days) in [("Today", 0), ("Tomorrow", 1), ("In a week", 7)] {
+		let group = phone_sheet::group(ui, parts.page, &tr!("blocks.board.due_date"));
+		for (label, days) in [(tr!("blocks.board.today"), 0), (tr!("blocks.board.tomorrow"), 1), (tr!("blocks.board.in_a_week"), 7)] {
 			let date = add_days(today, days);
 			Row::new(label)
 				.icon(Icon::Calendar)
@@ -1573,8 +1570,8 @@ fn open_due(app: &mut Tern, id: u64, card: CardId) {
 				.mount(ui, group);
 		}
 		if due.is_some() {
-			let group = phone_sheet::group(ui, parts.page, "Clear");
-			Row::new("No due date")
+			let group = phone_sheet::group(ui, parts.page, &tr!("blocks.board.clear"));
+			Row::new(tr!("blocks.board.no_due_date"))
 				.icon(Icon::X)
 				.destructive()
 				.on_click(move |app: &mut Tern| {

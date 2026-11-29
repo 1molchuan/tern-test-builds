@@ -111,28 +111,28 @@ impl Panel {
 		let host = hosts.drawer(DrawerTab::Animations);
 		let r = ui!(ui, host =>
 			<div class="dt-animations an">
-				<div ref=bar class="dt-toolbar an-bar" role="toolbar" aria-label="Animations">
-					<button class="dt-tool sm" title="Clear all" aria-label="Clear all"
+				<div ref=bar class="dt-toolbar an-bar" role="toolbar" aria-label={stencil_i18n::tr!("inspect.animations.animations")}>
+					<button class="dt-tool sm" title={stencil_i18n::tr!("inspect.animations.clear_all")} aria-label={stencil_i18n::tr!("inspect.animations.clear_all")}
 						on:click={|dt: &mut Front, _| send(dt, Request::Clear)}><i:slash-circle/></button>
-					<button ref=pause class="dt-tool sm an-pause-all" title="Pause all"
-						aria-label="Pause all" aria-pressed="false"
+					<button ref=pause class="dt-tool sm an-pause-all" title={stencil_i18n::tr!("inspect.animations.pause_all")}
+						aria-label={stencil_i18n::tr!("inspect.animations.pause_all")} aria-pressed="false"
 						on:click={|dt: &mut Front, _| {
 							let on = !dt.model().animations.paused;
 							send(dt, Request::PauseAll(on));
 						}}><i:pause class="pause"/><i:play class="play"/></button>
 					<span class="dt-sep" aria-hidden="true"/>
-					<span class="an-speed-label">"Speed"</span>
+					<span class="an-speed-label">{stencil_i18n::tr!("inspect.animations.speed")}</span>
 				</div>
-				<div ref=strip class="an-groups" role="listbox" aria-label="Animation groups"
+				<div ref=strip class="an-groups" role="listbox" aria-label={stencil_i18n::tr!("inspect.animations.animation_groups")}
 					aria-orientation="horizontal"/>
 				<div ref=empty class="dt-empty an-empty"/>
 				<div ref=timeline class="an-timeline" hidden>
 					<div class="an-head">
 						<div class="an-who">
-							<button ref=play class="dt-tool sm an-play" title="Pause group"
-								aria-label="Pause group"
+							<button ref=play class="dt-tool sm an-play" title={stencil_i18n::tr!("inspect.animations.pause_group")}
+								aria-label={stencil_i18n::tr!("inspect.animations.pause_group")}
 								on:click={|dt: &mut Front, _| toggle_group(dt)}><i:pause class="pause"/><i:play class="play"/></button>
-							<button class="dt-tool sm" title="Replay group" aria-label="Replay group"
+							<button class="dt-tool sm" title={stencil_i18n::tr!("inspect.animations.replay_group")} aria-label={stencil_i18n::tr!("inspect.animations.replay_group")}
 								on:click={|dt: &mut Front, _| {
 									let selected = dt.model().animations.selected;
 									if let Some(group) = selected {
@@ -141,19 +141,16 @@ impl Panel {
 								}}><i:refresh/></button>
 							<span ref=clock class="an-clock"/>
 						</div>
-						<div ref=ruler class="an-ruler" title="Drag to scrub  ← →"/>
+						<div ref=ruler class="an-ruler" title={stencil_i18n::tr!("inspect.animations.drag_to_scrub")}/>
 					</div>
-					<div ref=rows class="an-rows" role="list" aria-label="Animations in group"/>
+					<div ref=rows class="an-rows" role="list" aria-label={stencil_i18n::tr!("inspect.animations.animations_in_group")}/>
 					<div class="an-lane" aria-hidden="true"><i ref=playhead class="an-playhead"/></div>
 				</div>
 			</div>
 		);
 		Empty::<Front>::default()
-			.title("Listening for animations…")
-			.body(concat!(
-				"Transitions, CSS animations and animate() calls that start while this drawer ",
-				"is open show here."
-			))
+			.title(stencil_i18n::tr!("inspect.animations.listening_for_animations"))
+			.body(stencil_i18n::tr!("inspect.animations.listening_description"))
 			.skin(stencil_kit::EmptySkin {
 				root: "an-empty",
 				title: "an-empty-title",
@@ -164,10 +161,10 @@ impl Panel {
 		let speed = Component::mount(
 			Speed::ALL
 				.iter()
-				.fold(Segmented::<Front>::default(), |seg, s| seg.option(s.label(), s.label()))
-				.value(Speed::Normal.label())
+				.fold(Segmented::<Front>::default(), |seg, s| seg.option(s.key(), s.label()))
+				.value(Speed::Normal.key())
 				.on_change(|dt: &mut Front, value: &str| {
-					if let Some(speed) = Speed::ALL.into_iter().find(|s| s.label() == value) {
+					if let Some(speed) = Speed::ALL.into_iter().find(|s| s.key() == value) {
 						dt.panels.animations.speed_set = speed;
 						send(dt, Request::Speed(speed));
 					}
@@ -176,7 +173,7 @@ impl Panel {
 			r.bar,
 		);
 		ui.add_class(speed.root, "an-speed");
-		ui.set_attr(speed.root, "aria-label", "Playback speed");
+		ui.set_attr(speed.root, "aria-label", stencil_i18n::tr!("inspect.animations.playback_speed"));
 		let fill = ui.create(Tag::Span);
 		ui.add_class(fill, "dt-fill");
 		ui.append(r.bar, fill);
@@ -185,7 +182,7 @@ impl Panel {
 		ui.append(r.bar, count);
 
 		ui.on(r.strip, EventKind::KeyDown, |dt: &mut Front, ev| step_group(dt, ev));
-		let scrubber = Slider::<Front>::continuous("Playhead", 0.0, 0.0, 0.0)
+		let scrubber = Slider::<Front>::continuous(stencil_i18n::tr!("inspect.animations.playhead"), 0.0, 0.0, 0.0)
 			.on_input(|dt, &time| {
 				let selected = dt.model().animations.selected;
 				if let Some(group) = selected {
@@ -243,17 +240,16 @@ impl Panel {
 		let paused = model.paused;
 		ui.toggle_class(self.pause, "on", paused);
 		ui.set_attr(self.pause, "aria-pressed", if paused { "true" } else { "false" });
-		let label = if paused { "Resume all" } else { "Pause all" };
-		ui.set_attr(self.pause, "title", label);
+		let label = if paused { stencil_i18n::tr!("inspect.animations.resume_all") } else { stencil_i18n::tr!("inspect.animations.pause_all") };
+		ui.set_attr(self.pause, "title", label.clone());
 		ui.set_attr(self.pause, "aria-label", label);
 		if self.speed_set != model.speed {
 			self.speed_set = model.speed;
-			self.speed.set_value(ui, model.speed.label());
+			self.speed.set_value(ui, model.speed.key());
 		}
 		let count = match model.groups.len() {
 			0 => String::new(),
-			1 => String::from("1 group"),
-			n => format!("{n} groups"),
+			n => stencil_i18n::tr!("inspect.animations.group_count", count = n),
 		};
 		ui.set_text(self.count, &count);
 		let any = !model.groups.is_empty();
@@ -305,16 +301,23 @@ impl Panel {
 		let playing = group.running;
 		ui.toggle_class(self.play, "on", !playing);
 		let label = if playing {
-			"Pause group"
+			stencil_i18n::tr!("inspect.animations.pause_group")
 		} else if group.time >= group.span && !group.infinite {
-			"Replay group"
+			stencil_i18n::tr!("inspect.animations.replay_group")
 		} else {
-			"Play group"
+			stencil_i18n::tr!("inspect.animations.play_group")
 		};
-		ui.set_attr(self.play, "title", label);
+		ui.set_attr(self.play, "title", label.clone());
 		ui.set_attr(self.play, "aria-label", label);
 		let time = playhead(group);
-		ui.set_text(self.clock, &format!("{} / {}", ms_text(time), ms_text(group.span)));
+		ui.set_text(
+			self.clock,
+			&stencil_i18n::tr!(
+				"inspect.animations.timeline_clock",
+				elapsed = ms_text(time),
+				duration = ms_text(group.span)
+			),
+		);
 		self.scrubber.set_value(ui, time);
 		ui.set_attr(self.scrubber.track, "aria-valuemax", format!("{}", group.span.round()));
 		ui.set_attr(self.scrubber.track, "aria-valuenow", format!("{}", time.round()));
@@ -450,14 +453,22 @@ fn paint_card(ui: &mut Ui<Front>, card: &mut Card, group: &Group, selected: bool
 	ui.toggle_class(card.node, "running", group.running);
 	ui.set_attr(card.node, "aria-selected", if selected { "true" } else { "false" });
 	let n = group.effects.len();
-	let what = if n == 1 {
-		String::from("1 animation")
-	} else {
-		format!("{n} animations")
-	};
-	ui.set_attr(card.node, "title", format!("{what} · {}", ms_text(group.span)));
-	ui.set_attr(card.node, "aria-label", format!("{what}, {}", ms_text(group.span)));
-	ui.set_text(card.cap, &format!("{n} · {}", ms_text(group.span)));
+	let what = stencil_i18n::tr!("inspect.animations.animation_count", count = n);
+	let duration = ms_text(group.span);
+	ui.set_attr(
+		card.node,
+		"title",
+		stencil_i18n::tr!("inspect.animations.group_tooltip", summary = &what, duration = &duration),
+	);
+	ui.set_attr(
+		card.node,
+		"aria-label",
+		stencil_i18n::tr!("inspect.animations.group_label", summary = &what, duration = &duration),
+	);
+	ui.set_text(
+		card.cap,
+		&stencil_i18n::tr!("inspect.animations.group_caption", count = n, duration = &duration),
+	);
 	for (i, &bar) in card.bars.iter().enumerate() {
 		let Some(e) = group.effects.get(i) else {
 			ui.set_attr(bar, "hidden", true);
@@ -528,7 +539,7 @@ fn create_row(ui: &mut Ui<Front>, node: NodeId) -> Slot {
 	ui.set_attr(node, "role", "listitem");
 	let who = ui!(ui, node =>
 		<div class="an-who">
-			<button ref=label class="an-el dt-tag" title="Reveal in Elements"/>
+			<button ref=label class="an-el dt-tag" title={stencil_i18n::tr!("inspect.animations.reveal_in_elements")}/>
 			<span ref=name class="an-name"/>
 		</div>
 	);
@@ -585,7 +596,7 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 		ui.set_text(slot.label, &e.label);
 		ui.set_text(slot.name, &e.name);
 		ui.set_attr(node, "data-kind", e.kind.key());
-		ui.set_attr(node, "aria-label", format!("{} {}, {}", e.label, e.name, e.kind.label()));
+		ui.set_attr(node, "aria-label", stencil_i18n::tr!("inspect.animations.animation_label", element = &e.label, name = &e.name, kind = e.kind.label()));
 		ui.set_attr(slot.bar, "title", describe(e));
 	}
 	let p = stencil_ui::css::Property::Left;
@@ -634,9 +645,14 @@ fn describe(e: &Effect) -> String {
 	use std::fmt::Write as _;
 
 	use stencil_ui::anim::{Direction, Fill};
-	let mut out = format!("{} · {} {}", e.name, ms_text(e.duration), e.easing);
+	let mut out = stencil_i18n::tr!(
+		"inspect.animations.effect_summary",
+		name = &e.name,
+		duration = ms_text(e.duration),
+		easing = e.easing.to_string()
+	);
 	if e.delay != 0.0 {
-		let _ = write!(out, " · delay {}", ms_text(e.delay));
+		out.push_str(&stencil_i18n::tr!("inspect.animations.delay", duration = ms_text(e.delay)));
 	}
 	if e.iterations != 1.0 {
 		if e.iterations.is_finite() {
@@ -647,15 +663,15 @@ fn describe(e: &Effect) -> String {
 	}
 	match e.direction {
 		Direction::Normal => {},
-		Direction::Reverse => out.push_str(" reverse"),
-		Direction::Alternate => out.push_str(" alternate"),
-		Direction::AlternateReverse => out.push_str(" alternate-reverse"),
+		Direction::Reverse => out.push_str(&stencil_i18n::tr!("inspect.animations.reverse")),
+		Direction::Alternate => out.push_str(&stencil_i18n::tr!("inspect.animations.alternate")),
+		Direction::AlternateReverse => out.push_str(&stencil_i18n::tr!("inspect.animations.alternate_reverse")),
 	}
 	match e.fill {
 		Fill::None => {},
-		Fill::Forwards => out.push_str(" · fill forwards"),
-		Fill::Backwards => out.push_str(" · fill backwards"),
-		Fill::Both => out.push_str(" · fill both"),
+		Fill::Forwards => out.push_str(&stencil_i18n::tr!("inspect.animations.fill_forwards")),
+		Fill::Backwards => out.push_str(&stencil_i18n::tr!("inspect.animations.fill_backwards")),
+		Fill::Both => out.push_str(&stencil_i18n::tr!("inspect.animations.fill_both")),
 	}
 	out
 }

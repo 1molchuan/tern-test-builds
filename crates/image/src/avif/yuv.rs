@@ -127,11 +127,11 @@ impl Planes {
 		if (tile.depth, tile.monochrome, tile.subsampling)
 			!= (self.depth, self.monochrome, self.subsampling)
 		{
-			return Err(malformed("the AVIF grid tiles differ in format"));
+			return Err(malformed(stencil_i18n::tr!("error.the_avif_grid_tiles_differ_in_format")));
 		}
 		let (sx, sy) = self.subsampling;
 		if !x.is_multiple_of(1 << sx) || !y.is_multiple_of(1 << sy) {
-			return Err(malformed("the AVIF grid tiles split chroma samples"));
+			return Err(malformed(stencil_i18n::tr!("error.the_avif_grid_tiles_split_chroma_samples")));
 		}
 		let (x, y) = (x as usize, y as usize);
 		copy(&mut self.luma, self.width as usize, &tile.luma, tile.width as usize, x, y);

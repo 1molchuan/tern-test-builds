@@ -1,0 +1,182 @@
+[action]
+cancel = "Mégse"
+close = "Bezárás"
+
+[avatar]
+account = "Fiók"
+
+[breadcrumbs]
+label = "Útvonal"
+options_for = "{item} beállításai"
+overflow = "További útvonalelemek"
+
+[browser]
+address = "Cím"
+address_prompt = "Keresés vagy cím megadása"
+blank_help = "Írj be fent egy címet vagy keresőkifejezést"
+loading = "Betöltés…"
+loads_from = "Betöltés innen: {via}"
+new_page = "Új oldal"
+open_default = "Megnyitás az alapértelmezett böngészőben"
+open_external = "Megnyitás az alapértelmezett böngészőben"
+predictions = "Keresési javaslatok"
+reload = "Újratöltés"
+reloading = "{error} Újratöltés…"
+security_key = "Ez az oldal biztonsági kulcsot vagy hozzáférési kulcsot kért, de ezek itt nem használhatók."
+stop = "Leállítás"
+toolbar = "Böngésző"
+website_data = "Webhelyadatok: {label}"
+
+[caret]
+bar = "Sáv"
+blaze = "Láng"
+block = "Blokk"
+boom = "Robbanás"
+box_boom = "Keretrobbanás"
+box_ripple = "Kerethullám"
+comet = "Üstökös"
+echo = "Visszhang"
+off = "Ki"
+ripple = "Hullám"
+soft = "Lágy"
+sparks = "Szikrák"
+underline = "Aláhúzás"
+warp = "Térugrás"
+
+[cell]
+expected = "px (2, -1) vagy százalékos érték (\"20%\")"
+invalid = "Egész számú px (2, -1) vagy százalékos érték (20%) szükséges"
+
+[color]
+colors = "Színek"
+custom = "Egyéni szín"
+custom_help = "Egyéni szín  {horizontal} színezet · {vertical} árnyalat"
+hex = "Hexadecimális színkód"
+none = "Nincs"
+picker = "Szín"
+recent = "Legutóbbiak"
+recent_colors = "Legutóbbi színek"
+swatches = "Színminták"
+
+[completion]
+more = "Még {count} · gépeléssel szűkíthető"
+
+[drag]
+canceled = "A húzás megszakítva"
+complete = "Az elem elhelyezve"
+
+[field]
+clear = "Törlés"
+decrease = "Csökkentés"
+filter = "Szűrés"
+increase = "Növelés"
+
+[form]
+required = "Kötelező"
+
+[grid]
+cell_value = "Cellaérték"
+select_all = "Összes kijelölése"
+
+[json_tree]
+array = "Tömb({count})"
+copy_path = "Útvonal másolása"
+copy_value = "Érték másolása"
+show_more = "Még {count} megjelenítése ({left} van hátra)"
+
+[key]
+command = "Parancs"
+control = "Vezérlés"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Vissza"
+forward = "Előre"
+
+[pager]
+first = "Első oldal"
+last = "Utolsó oldal"
+next = "Következő oldal"
+numbered = "{number}. {label}"
+page = "Oldal"
+previous = "Előző oldal"
+range = "{first, number} – {last, number} / {total, number}"
+
+[palette]
+name = "Parancspaletta"
+
+[prefs]
+add_shortcut = "Billentyűparancs hozzáadása"
+add_shortcut_for = "Billentyűparancs hozzáadása ehhez: {label}"
+back_to = "Vissza ide: {title}"
+changed = "Eltér az alapértéktől"
+changed_count = "{count} beállítás eltér az alapértéktől"
+changed_default = "Eltér az alapértéktől ({default})"
+close = "Bezárás: {title}"
+decrease = "Csökkentés: {label}"
+disabled_page = "{title} · {reason}"
+done = "Kész"
+eyebrow = "{index} · {title}"
+hidden = "Rejtett"
+increase = "Növelés: {label}"
+label_value = "{label}: {value}"
+open_section = "Megnyitás: {page} → {section}"
+pages = "Oldalak"
+remove_shortcut = "Eltávolítás: {name}"
+remove_shortcut_from = "{name} eltávolítása innen: {label}"
+reorder = "Átrendezés húzással"
+reset = "Visszaállítás"
+reset_default = "Alapérték visszaállítása"
+search = "Keresés a beállításokban"
+search_count = "Keresés · {count} {count, plural, one {beállítás} other {beállítás}}"
+search_hint = "Próbálkozzon rövidebb szóval vagy egy oldal nevével."
+search_matches = "Beállítások erre a keresésre: „{query}”"
+search_none = "Nincs találat a beállítások között erre: „{query}”"
+shortcut_prompt = "Nyomja le a billentyűparancsot"
+shortcuts_changed = "Eltérnek az alapértelmezett billentyűparancsoktól"
+shortcuts_restore = "Alapértelmezett billentyűparancsok visszaállítása"
+shortcuts_restore_for = "Alapértelmezett billentyűparancsok visszaállítása ehhez: {label}"
+suggestions = "Javaslatok"
+suggestions_for = "Javaslatok ehhez: {label}"
+type_value = "Érték megadása: {label}"
+
+[search]
+label = "Keresés"
+no_matches = "Nincs találat"
+prompt = "Keresés…"
+
+[select]
+no_options = "Nincs választható elem"
+prompt = "Válasszon…"
+show_suggestions = "Javaslatok megjelenítése"
+
+[slider]
+labeled_maximum = "{label}, maximum"
+labeled_minimum = "{label}, minimum"
+maximum = "Maximum"
+milliseconds = "{value} ms"
+minimum = "Minimum"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  Visszaállítás dupla kattintással"
+resize = "Átméretezés"
+
+[status]
+done = "Kész"
+idle = "Tétlen"
+live = "Élő"
+status = "Állapot"
+
+[tabs]
+close = "Lap bezárása: {tab}"
+
+[tree]
+collapse = "Összecsukás"
+expand = "Kibontás"

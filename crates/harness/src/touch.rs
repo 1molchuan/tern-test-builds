@@ -124,10 +124,18 @@ fn kind_named(name: &str) -> Option<Kind> {
 /// # Errors
 /// The PNG can't be read, decoded or written.
 pub fn overlay(png: &Path, out: &Path, width: f32, lines: &[Line]) -> Result<(), String> {
-	let bytes = fs::read(png).map_err(|e| format!("{}: {e}", png.display()))?;
+	let bytes = fs::read(png).map_err(|e| stencil_i18n::tr!(
+		"cli.path_error",
+		path = png.to_string_lossy(),
+		error = e.to_string(),
+	))?;
 	let mut image =
 		stencil_image::decode(stencil_image::Format::Png, &bytes, stencil_image::Limits::NONE)
-			.map_err(|e| format!("{}: {e}", png.display()))?;
+			.map_err(|e| stencil_i18n::tr!(
+				"cli.path_error",
+				path = png.to_string_lossy(),
+				error = e.to_string(),
+			))?;
 	let scale = image.width as f32 / width.max(1.0);
 	let (w, h) = (image.width as i64, image.height as i64);
 	for line in lines {
@@ -160,7 +168,11 @@ pub fn overlay(png: &Path, out: &Path, width: f32, lines: &[Line]) -> Result<(),
 		}
 	}
 	stencil_image::write_png(out, image.width, image.height, &image.pixels)
-		.map_err(|e| format!("{}: {e}", out.display()))
+		.map_err(|e| stencil_i18n::tr!(
+			"cli.path_error",
+			path = out.to_string_lossy(),
+			error = e.to_string(),
+		))
 }
 
 /// Plays scenario `file` (shots into `dir`, `suffix` on their names) and
@@ -194,7 +206,7 @@ pub fn run_file<A: Harness>(
 		let (report, lines) = audit(doc);
 		let png = dir.join(format!("{name}.png"));
 		if let Err(e) = overlay(&png, &dir.join(format!("{name}.touch.png")), width, &lines) {
-			stencil_trace::errln!("  touch overlay: {e}");
+			stencil_trace::errln!("{}", stencil_i18n::tr!("audit.overlay_failed", error = e));
 		}
 		let shot = Shot {
 			scenario: scenario.clone(),
@@ -206,7 +218,10 @@ pub fn run_file<A: Harness>(
 		};
 		let json = dir.join(format!("{}.touch.json", shot.shot));
 		if let Err(e) = serde_json::to_string_pretty(&shot).map(|s| fs::write(&json, s)) {
-			stencil_trace::errln!("  touch report: {e}");
+			stencil_trace::errln!(
+				"{}",
+				stencil_i18n::tr!("audit.report_failed", error = e.to_string()),
+			);
 		}
 		shots.push(shot);
 	};
@@ -232,12 +247,15 @@ pub fn summary(shots: &[Shot], top: usize) -> String {
 	};
 	let _ = writeln!(
 		out,
-		"{} shot(s), {targets} reachable controls: {:.0}% under 24 px, {:.0}% under 32, {:.0}% \
-		 under 44\n",
-		shots.len(),
-		pct(under[0]),
-		pct(under[1]),
-		pct(under[2]),
+		"{}",
+		stencil_i18n::tr!(
+			"audit.target_summary",
+			shots = shots.len(),
+			targets = targets,
+			under24 = format!("{:.0}", pct(under[0])),
+			under32 = format!("{:.0}", pct(under[1])),
+			under44 = format!("{:.0}", pct(under[2])),
+		),
 	);
 	for kind in KINDS {
 		// signature → (shots it shows in, an example shot, an example measure)
@@ -259,20 +277,43 @@ pub fn summary(shots: &[Shot], top: usize) -> String {
 		if total == 0 {
 			continue;
 		}
-		let _ = writeln!(out, "## {} ({total}): {}", kind.name(), kind.describe());
+		let _ = writeln!(
+			out,
+			"{}",
+			stencil_i18n::tr!(
+				"audit.finding_section",
+				kind = kind.name(),
+				total = total,
+				description = kind.describe(),
+			),
+		);
 		let mut ranked: Vec<_> = by.into_iter().collect();
 		ranked.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
 		for (sig, (count, shot, measure)) in ranked.iter().take(top) {
-			let _ = writeln!(out, "  {count:>4} shot(s)  {sig}  (e.g. {shot}, {measure:.1})");
+			let _ = writeln!(
+				out,
+				"{}",
+				stencil_i18n::tr!(
+					"audit.finding_example",
+					count = format!("{count:>4}"),
+					sig = sig,
+					shot = shot,
+					measure = format!("{measure:.1}"),
+				),
+			);
 		}
 		if ranked.len() > top {
-			let _ = writeln!(out, "  … {} more", ranked.len() - top);
+			let _ = writeln!(
+				out,
+				"{}",
+				stencil_i18n::tr!("audit.more_findings", remaining = ranked.len() - top),
+			);
 		}
 		out.push('\n');
 	}
 	let mut worst: Vec<&Shot> = shots.iter().filter(|s| !s.lines.is_empty()).collect();
 	worst.sort_by_key(|s| std::cmp::Reverse(s.lines.len()));
-	let _ = writeln!(out, "## shots with the most findings");
+	let _ = writeln!(out, "{}", stencil_i18n::tr!("audit.worst_shots"));
 	for s in worst.iter().take(top) {
 		let _ = writeln!(out, "  {:>4}  {}/{}", s.lines.len(), s.scenario, s.shot);
 	}

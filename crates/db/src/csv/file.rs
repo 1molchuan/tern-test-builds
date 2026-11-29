@@ -79,14 +79,13 @@ pub fn open(path: &Path, options: &[(String, String)]) -> Result<Arc<dyn Table>,
 		match name.as_str() {
 			"separator" => separator = Some(separator_option(value)?),
 			"header" => {
-				let yes = rusqlite::vtab::parse_boolean(value)
-					.ok_or_else(|| Error::Usage(format!("header={value}: give yes or no")))?;
+				let yes = rusqlite::vtab::parse_boolean(value).ok_or_else(|| {
+					Error::Usage(stencil_i18n::tr!("csv.invalid_header", value = value))
+				})?;
 				header = Some(yes);
 			},
 			_ => {
-				return Err(Error::Usage(format!(
-					"the csv module takes separator and header, not `{name}`"
-				)));
+				return Err(Error::Usage(stencil_i18n::tr!("csv.invalid_option", name = name)));
 			},
 		}
 	}
@@ -99,7 +98,7 @@ fn separator_option(value: &str) -> Result<u8, Error> {
 		"tab" | "\\t" => Ok(b'\t'),
 		_ => match value.as_bytes() {
 			[b] if b.is_ascii() && !matches!(b, b'"' | b'\n' | b'\r') => Ok(*b),
-			_ => Err(Error::Usage(format!("separator={value}: give one ASCII character or tab"))),
+			_ => Err(Error::Usage(stencil_i18n::tr!("csv.invalid_separator", value = value))),
 		},
 	}
 }
@@ -155,7 +154,7 @@ impl File {
 			.bytes(0, input.len.min(HEAD as u64) as usize)
 			.map_err(io)?;
 		if head.starts_with(&[0xff, 0xfe]) || head.starts_with(&[0xfe, 0xff]) {
-			return Err(unreadable("it is UTF-16 text; save it as UTF-8"));
+			return Err(unreadable(&stencil_i18n::tr!("csv.utf16")));
 		}
 		let start = if head.starts_with(b"\xEF\xBB\xBF") {
 			3
@@ -169,7 +168,7 @@ impl File {
 		let cut = input.len > head.len() as u64;
 		let separator = separator.or_else(|| tabbed.then_some(b'\t'));
 		let (separator, first) = sniff(&head[start..], separator, cut);
-		let first = first.ok_or_else(|| unreadable("it holds no rows"))?;
+		let first = first.ok_or_else(|| unreadable(&stencil_i18n::tr!("csv.empty")))?;
 		let options = ParseOptions {
 			separator: Some(char::from(separator)),
 			quote:     Some('"'),

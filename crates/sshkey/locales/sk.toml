@@ -1,0 +1,12 @@
+# Slovenčina
+
+[error]
+malformed = "Neplatný formát údajov SSH"
+unsupported = "Kľúče typu {algorithm} nie sú podporované"
+encrypted = "Zašifrované"
+security-key = "Bezpečnostný kľúč podpisuje prostredníctvom ssh-agent"
+mismatch = "Súkromný kľúč nezodpovedá svojmu verejnému kľúču"
+bad-signature = "Podpis sa nepodarilo overiť"
+not-attested = "Bezpečnostného kľúča sa nikto nedotkol alebo kľúč neoveril používateľa"
+sign = "Nedá sa podpísať: {why}"
+rsa-bits = "{bits}-bitové RSA"

@@ -8,14 +8,14 @@ use stencil_encoding::base64::{Engine as _, STANDARD};
 pub(crate) enum KittenError {
 	/// The request is not `id=…:pwfile=…:pw=…` in base64 (kitty's wording,
 	/// which the bootstrap prints).
-	#[error("invalid ssh data request message")]
+	#[error("{}", stencil_i18n::tr!("kitten_answer.invalid_ssh_data_request_message"))]
 	Malformed,
 	/// The object is not one a kitten names.
 	#[cfg(unix)]
-	#[error("not a kitten object: {0}")]
+	#[error("{}", stencil_i18n::tr!("kitten_answer.not_a_kitten_object_0", detail = .0.as_str()))]
 	Name(String),
 	/// The object cannot be opened or mapped.
-	#[error("cannot open {name}: {source}")]
+	#[error("{}", stencil_i18n::tr!("kitten_answer.cannot_open_name_source", name = name.as_str(), source = source.to_string()))]
 	Open {
 		/// The object.
 		name:   String,
@@ -24,27 +24,27 @@ pub(crate) enum KittenError {
 	},
 	/// Someone else owns the object.
 	#[cfg(unix)]
-	#[error("incorrect owner on the data")]
+	#[error("{}", stencil_i18n::tr!("kitten_answer.incorrect_owner_on_the_data"))]
 	Owner,
 	/// The object is open to others.
 	#[cfg(unix)]
-	#[error("incorrect permissions on the data {0:o}")]
+	#[error("{}", stencil_i18n::tr!("kitten_answer.incorrect_permissions_on_the_data_0_o", detail = format!("{:o}", .0)))]
 	Mode(u32),
 	/// The object is smaller than the size it gives, or the answer does not
 	/// fit in it.
 	#[cfg(unix)]
-	#[error("the data does not fit its object")]
+	#[error("{}", stencil_i18n::tr!("kitten_answer.the_data_does_not_fit_its_object"))]
 	Size,
 	/// The data is not the JSON the kitten writes.
-	#[error("unreadable data: {0}")]
+	#[error("{}", stencil_i18n::tr!("kitten_answer.unreadable_data_0", detail = .0.to_string()))]
 	Json(#[from] serde_json::Error),
 	/// The JSON lacks a field the kitten writes.
 	#[cfg(unix)]
-	#[error("the data has no {0}")]
+	#[error("{}", stencil_i18n::tr!("kitten_answer.the_data_has_no_0", detail = *.0))]
 	Field(&'static str),
 	/// The password is not the object's.
 	#[cfg(unix)]
-	#[error("Incorrect password")]
+	#[error("{}", stencil_i18n::tr!("kitten_answer.incorrect_password"))]
 	Password,
 }
 

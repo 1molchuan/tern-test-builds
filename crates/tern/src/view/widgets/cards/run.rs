@@ -25,6 +25,7 @@
 //!
 //! Its look: `styles/cards/run.css` (`.wgc-run-*`).
 
+use stencil_i18n::tr;
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use jiff::Timestamp;
@@ -248,12 +249,12 @@ impl Parts {
 		);
 		let f = ui!(ui, body =>
 			<div class="wgc-foot">
-				<button ref=copy class="wgc-act" aria-label="Copy command" title="Copy command"><i:copy/></button>
-				<button ref=copy_out class="wgc-act" aria-label="Copy output" title="Copy output"><i:clipboard/></button>
+				<button ref=copy class="wgc-act" aria-label={tr!("widgets.cards_run.copy_command")} title={tr!("widgets.cards_run.copy_command")}><i:copy/></button>
+				<button ref=copy_out class="wgc-act" aria-label={tr!("widgets.cards_run.copy_output")} title={tr!("widgets.cards_run.copy_output")}><i:clipboard/></button>
 				<span class="wgc-hint"/>
-				<button ref=output class="wgc-btn" title="Scroll the pane to where its output starts"><i:corner-down-right/><span>{"Show output"}</span></button>
-				<button ref=again class="wgc-btn" title="Type the command on the prompt again and run it"><i:repeat/><span>{"Run again"}</span></button>
-				<button ref=stop class="wgc-btn danger" title="Send ^C to the program"><i:stop/><span>{"Interrupt"}</span><span class="wgc-run-kbd">{"⌃C"}</span></button>
+				<button ref=output class="wgc-btn" title={tr!("widgets.cards_run.scroll_the_pane_to_where_its_output_starts")}><i:corner-down-right/><span>{"Show output"}</span></button>
+				<button ref=again class="wgc-btn" title={tr!("widgets.cards_run.type_the_command_on_the_prompt_again_and_run_it")}><i:repeat/><span>{"Run again"}</span></button>
+				<button ref=stop class="wgc-btn danger" title={tr!("widgets.cards_run.send_c_to_the_program")}><i:stop/><span>{"Interrupt"}</span><span class="wgc-run-kbd">{"⌃C"}</span></button>
 			</div>
 		);
 		ui.on(f.again, EventKind::Click, |app: &mut Tern, _: &mut Event| {
@@ -345,24 +346,24 @@ impl Card for RunCard {
 		match &shell.now {
 			Now::Running(live) => {
 				badge(ui, p.badge, &mut self.shown, Badge::Dot(live.busy));
-				ui.set_text(p.title, "Running");
+				ui.set_text(p.title, &tr!("widgets.cards_run.running"));
 				ui.set_text(p.meta, &live.elapsed);
 				line_into(ui, p.line, &live.line);
 				let state = match live.progress {
 					Some((ProgressState::Set | ProgressState::Error | ProgressState::Paused, pct)) => {
 						format!("{pct}%")
 					},
-					_ if live.busy => String::from("Working"),
-					_ => String::from("Waiting"),
+					_ if live.busy => String::from(tr!("widgets.cards_run.working")),
+					_ => String::from(tr!("widgets.cards_run.waiting")),
 				};
 				let cells = [
-					("Started", live.started.as_str()),
-					("Elapsed", live.elapsed.as_str()),
+					(tr!("widgets.cards_run.started"), live.started.as_str()),
+					(tr!("widgets.cards_run.elapsed"), live.elapsed.as_str()),
 					(
 						if live.progress.is_some() {
-							"Progress"
+							tr!("widgets.cards_run.progress")
 						} else {
-							"State"
+							tr!("widgets.cards_run.state")
 						},
 						state.as_str(),
 					),
@@ -373,19 +374,19 @@ impl Card for RunCard {
 			Now::Ended(past) => {
 				let (word, tone) = verdict(past.status);
 				badge(ui, p.badge, &mut self.shown, Badge::End(tone));
-				ui.set_text(p.title, word);
+				ui.set_text(p.title, &word);
 				let ago = if past.ago == "now" {
-					String::from("just now")
+					tr!("widgets.cards_run.just_now").into_owned()
 				} else {
-					format!("{} ago", past.ago)
+					tr!("widgets.cards_run.ago", value = stencil_i18n::Arg::display(&past.ago))
 				};
 				ui.set_text(p.meta, &ago);
 				line_into(ui, p.line, &past.line);
 				let exit = exit_text(past.status);
 				let cells = [
-					("Exit status", exit.as_str()),
-					("Duration", past.took.as_str()),
-					("Finished", past.at.as_str()),
+					(tr!("widgets.cards_run.exit_status"), exit.as_str()),
+					(tr!("widgets.cards_run.duration"), past.took.as_str()),
+					(tr!("widgets.cards_run.finished"), past.at.as_str()),
 				];
 				stats_into(ui, &p, &cells, Some(tone));
 				progress_into(ui, &p, None);
@@ -510,10 +511,10 @@ fn line_into(ui: &mut Ui<Tern>, node: NodeId, line: &str) {
 	ui.toggle_class(node, "none", none);
 	ui.set_text(
 		node,
-		if none {
-			"The shell did not report the command line"
+		&if none {
+			tr!("widgets.cards_run.the_shell_did_not_report_the_command_line")
 		} else {
-			line
+			std::borrow::Cow::Borrowed(line)
 		},
 	);
 	ui.set_attr(node, "title", line.to_owned());
@@ -521,7 +522,7 @@ fn line_into(ui: &mut Ui<Tern>, node: NodeId, line: &str) {
 
 /// Shows the three facts `cells` under the command line, the first value in
 /// `tone` (the exit status).
-fn stats_into(ui: &mut Ui<Tern>, p: &Parts, cells: &[(&str, &str); 3], tone: Option<Tone>) {
+fn stats_into(ui: &mut Ui<Tern>, p: &Parts, cells: &[(std::borrow::Cow<'static, str>, &str); 3], tone: Option<Tone>) {
 	for (i, (k, v)) in cells.iter().enumerate() {
 		ui.set_text(p.keys[i], k);
 		ui.set_text(p.vals[i], v);
@@ -577,8 +578,8 @@ fn earlier_into(ui: &mut Ui<Tern>, p: &Parts, earlier: &[Past], ready: bool) {
 				<span class="wgc-run-took">{past.took.clone()}</span>
 				<span class="wgc-run-ago">{past.ago.clone()}</span>
 				<span class="wgc-run-tools">
-					<button ref=again class="wgc-act" aria-label="Run again" title="Run again"><i:repeat/></button>
-					<button ref=copy class="wgc-act" aria-label="Copy command" title="Copy command"><i:copy/></button>
+					<button ref=again class="wgc-act" aria-label={tr!("widgets.cards_run.run_again")} title={tr!("widgets.cards_run.run_again")}><i:repeat/></button>
+					<button ref=copy class="wgc-act" aria-label={tr!("widgets.cards_run.copy_command")} title={tr!("widgets.cards_run.copy_command")}><i:copy/></button>
 				</span>
 			</div>
 		);
@@ -678,7 +679,7 @@ fn show_output(app: &mut Tern, pane: u64, row: u64) {
 /// Puts command line `line` on the clipboard.
 fn copy_command(app: &mut Tern, line: &str) {
 	app.ui.copy(line.to_owned());
-	stencil_kit::toast(&mut app.ui, "Copied", line);
+	stencil_kit::toast(&mut app.ui, &tr!("widgets.cards_run.copied"), line);
 }
 
 /// Puts the focused pane's last command's output on the clipboard.
@@ -692,33 +693,29 @@ fn copy_output(app: &mut Tern) {
 	match text {
 		Some(text) => {
 			let lines = xutf::lines_str(text.trim_end(), xutf::LineEnds::Lf).count();
-			let sub = if lines == 1 {
-				String::from("1 line of output")
-			} else {
-				format!("{lines} lines of output")
-			};
+			let sub = tr!("widgets.cards_run.lines_of_output", lines = lines);
 			app.ui.copy(text);
-			stencil_kit::toast(&mut app.ui, "Copied", &sub);
+			stencil_kit::toast(&mut app.ui, &tr!("widgets.cards_run.copied"), &sub);
 		},
-		None => stencil_kit::toast(&mut app.ui, "No output to copy", "The command printed nothing"),
+		None => stencil_kit::toast(&mut app.ui, &tr!("widgets.cards_run.no_output_to_copy"), &tr!("widgets.cards_run.the_command_printed_nothing")),
 	}
 }
 
 /// How a command that ended with `status` reads: a word and its tone.
-const fn verdict(status: i32) -> (&'static str, Tone) {
+fn verdict(status: i32) -> (std::borrow::Cow<'static, str>, Tone) {
 	match status {
-		0 => ("Succeeded", Tone::Ok),
-		126 => ("Not executable", Tone::Bad),
-		127 => ("Command not found", Tone::Bad),
-		129 => ("Hung up", Tone::Warn),
-		130 => ("Interrupted", Tone::Warn),
-		131 => ("Quit", Tone::Warn),
-		134 => ("Aborted", Tone::Bad),
-		137 => ("Killed", Tone::Bad),
-		132 | 136 | 139 => ("Crashed", Tone::Bad),
-		141 => ("Broken pipe", Tone::Warn),
-		143 => ("Terminated", Tone::Warn),
-		_ => ("Failed", Tone::Bad),
+		0 => (tr!("widgets.cards_run.succeeded"), Tone::Ok),
+		126 => (tr!("widgets.cards_run.not_executable"), Tone::Bad),
+		127 => (tr!("widgets.cards_run.command_not_found"), Tone::Bad),
+		129 => (tr!("widgets.cards_run.hung_up"), Tone::Warn),
+		130 => (tr!("widgets.cards_run.interrupted"), Tone::Warn),
+		131 => (tr!("widgets.cards_run.quit"), Tone::Warn),
+		134 => (tr!("widgets.cards_run.aborted"), Tone::Bad),
+		137 => (tr!("widgets.cards_run.killed"), Tone::Bad),
+		132 | 136 | 139 => (tr!("widgets.cards_run.crashed"), Tone::Bad),
+		141 => (tr!("widgets.cards_run.broken_pipe"), Tone::Warn),
+		143 => (tr!("widgets.cards_run.terminated"), Tone::Warn),
+		_ => (tr!("widgets.cards_run.failed"), Tone::Bad),
 	}
 }
 
@@ -767,9 +764,9 @@ fn ago(at: Timestamp, now: Timestamp) -> String {
 	let s = now.duration_since(at).as_secs().max(0);
 	match s {
 		0..60 => String::from("now"),
-		60..3_600 => format!("{}m", s / 60),
-		3_600..86_400 => format!("{}h", s / 3_600),
-		_ => format!("{}d", s / 86_400),
+		60..3_600 => tr!("widgets.cards_run.m", value = stencil_i18n::Arg::display(&(s / 60))),
+		3_600..86_400 => tr!("widgets.cards_run.h", value = stencil_i18n::Arg::display(&(s / 3_600))),
+		_ => tr!("widgets.cards_run.d", value = stencil_i18n::Arg::display(&(s / 86_400))),
 	}
 }
 
@@ -840,11 +837,13 @@ mod tests {
 
 	#[test]
 	fn run_card_names_how_commands_ended() {
-		assert_eq!(verdict(0), ("Succeeded", Tone::Ok));
+		let (word, tone) = verdict(0);
+		assert_eq!((word.as_ref(), tone), ("Succeeded", Tone::Ok));
 		assert_eq!(verdict(1).0, "Failed");
 		assert_eq!(exit_text(1), "1");
 		assert_eq!(exit_text(130), "130 · SIGINT");
-		assert_eq!(verdict(130), ("Interrupted", Tone::Warn));
+		let (word, tone) = verdict(130);
+		assert_eq!((word.as_ref(), tone), ("Interrupted", Tone::Warn));
 		assert_eq!(exit_text(137), "137 · SIGKILL");
 		assert_eq!(exit_text(200), "200");
 		assert_eq!(elapsed(Duration::from_secs(7)), "0:07");

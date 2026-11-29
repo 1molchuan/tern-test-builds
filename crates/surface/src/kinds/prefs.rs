@@ -59,6 +59,7 @@
 
 use serde_json::{Map, Value, json};
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_kit::{Kbd, keycap, prefs};
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
@@ -291,10 +292,10 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	append_icon(ui, chrome.mark, Icon::PiMark);
 	let title = chrome.title;
 	ui.set_attr(chrome.close, "data-act", "close");
-	ui.set_attr(chrome.close, "title", "Close settings  esc");
-	ui.set_attr(chrome.close, "aria-label", "Close settings");
+	ui.set_attr(chrome.close, "title", tr!("prefs.close_settings_esc"));
+	ui.set_attr(chrome.close, "aria-label", tr!("prefs.close_settings"));
 	append_icon(ui, chrome.close, Icon::X);
-	ui.set_attr(chrome.search, "title", "Type to search");
+	ui.set_attr(chrome.search, "title", tr!("prefs.type_to_search"));
 	append_icon(ui, chrome.search, Icon::Search);
 	ui.append(chrome.search, chrome.query);
 	let query = chrome.query;
@@ -305,9 +306,9 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let scroll = frame.scroll;
 	let doc = frame.doc;
 	ui.set_attr(chrome.done, "data-act", "close");
-	ui.set_attr(chrome.done, "title", "Close settings");
+	ui.set_attr(chrome.done, "title", tr!("prefs.close_settings"));
 	Component::<A>::mount(Kbd::default().key("esc"), ui, chrome.done);
-	ui.append_text(chrome.done, "Close");
+	ui.append_text(chrome.done, &tr!("prefs.close"));
 	let editor = chrome.editor;
 	let (brand, search) = (frame.brand, chrome.search);
 	*m.state::<Pf>() = Pf {
@@ -364,8 +365,11 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slotted: &[
 	else {
 		return;
 	};
-	ui.set_text(title, p.str("title").unwrap_or("Settings"));
-	ui.set_attr(root, "aria-label", p.str("title").unwrap_or("Settings").to_owned());
+	let heading = p
+		.str("title")
+		.map_or_else(|| tr!("prefs.settings"), std::borrow::Cow::Borrowed);
+	ui.set_text(title, &heading);
+	ui.set_attr(root, "aria-label", heading.as_ref().to_owned());
 	// With a caret the program's search field has the keys: draw its text
 	// as typed, the caret inside it.
 	let cursor = p.count("cursor");
@@ -379,7 +383,7 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slotted: &[
 		caret_text(ui, qel, typed, cursor);
 	}
 	if shown.is_empty() {
-		ui.append_text(qel, "Search settings");
+		ui.append_text(qel, &tr!("prefs.search_settings"));
 	} else if cursor.is_none() {
 		ui.append_text(qel, shown);
 	}
@@ -449,7 +453,7 @@ fn patch<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, slotted: &[
 		}
 	}
 	if let Some(sheet) = pf.phone {
-		forms_phone::prefs_patch(ui, sheet, p.str("title").unwrap_or("Settings"), sections, &query);
+		forms_phone::prefs_patch(ui, sheet, &heading, sections, &query);
 	}
 	let focus = p.str("focus").map(str::to_owned);
 	if pf.focus.as_ref().map(|f| &f.0) != focus.as_ref() {
@@ -598,7 +602,12 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 				.and_then(Value::as_array)
 				.is_none_or(Vec::is_empty)
 		}) {
-			none(ui, doc, "Nothing to set here", "This page has no settings that apply right now.");
+			none(
+				ui,
+				doc,
+				&tr!("prefs.nothing_to_set_here"),
+				&tr!("prefs.this_page_has_no_settings_that"),
+			);
 		}
 		for sec in sections {
 			draw_section(ui, pf, doc, sec, &terms);
@@ -616,8 +625,8 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 	prefs::page_heading(
 		ui,
 		doc,
-		&format!("Search · {}", count(hits)),
-		&format!("Settings matching “{query}”"),
+		&tr!("prefs.search_count", total = count(hits)),
+		&tr!("prefs.settings_matching", query = query),
 		None,
 		true,
 	);
@@ -625,8 +634,8 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 		none(
 			ui,
 			doc,
-			&format!("No settings match “{query}”"),
-			"Try a shorter word, or the name of a page.",
+			&tr!("prefs.no_settings_match", query = query),
+			&tr!("prefs.try_a_shorter_word_or_the"),
 		);
 		return;
 	}
@@ -810,7 +819,12 @@ fn draw_row<A: 'static>(
 		"multi" if summary => forms_phone::multi(ui, slot, c),
 		"multi" => multi(ui, slot, c, edit.then_some(editing)),
 		"action" => {
-			let b = prefs::action_frame(ui, slot, c.str("label").unwrap_or("Edit…"));
+			let b = prefs::action_frame(
+				ui,
+				slot,
+				&c.str("label")
+					.map_or_else(|| tr!("prefs.edit"), std::borrow::Cow::Borrowed),
+			);
 			ui.set_attr(b, "data-act", "act");
 			ui.set_attr(b, "data-a", c.str("act").unwrap_or("edit").to_owned());
 		},
@@ -1059,7 +1073,14 @@ fn text_field<A: 'static>(
 		return;
 	}
 	let value = c.str("value").unwrap_or_default();
-	prefs::text_value(ui, f, value, c.str("placeholder").unwrap_or("Not set"), c.flag("secret"));
+	prefs::text_value(
+		ui,
+		f,
+		value,
+		&c.str("placeholder")
+			.map_or_else(|| tr!("prefs.not_set"), std::borrow::Cow::Borrowed),
+		c.flag("secret"),
+	);
 }
 
 /// A shortcut row's keycaps (kit `.pf-key`).

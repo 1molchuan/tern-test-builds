@@ -1,0 +1,16 @@
+[fence]
+reset_view = "දසුන යළි සකසන්න"
+reset_view_hint = "දසුන යළි සකසන්න  දෙවරක් ක්ලික් කරන්න"
+model = "3D ආකෘතිය"
+points = "{count, plural, one {ලක්ෂ්‍ය #} other {ලක්ෂ්‍ය #}}"
+lines = "{count, plural, one {රේඛා #} other {රේඛා #}}"
+triangles = "{count, plural, one {ත්‍රිකෝණ #} other {ත්‍රිකෝණ #}}"
+
+[navigation]
+examine = "පිරික්සන්න"
+walk = "ඇවිදින්න"
+fly = "පියාසර කරන්න"
+none = "කිසිවක් නැත"
+
+[texture]
+unrecognized_image = "මෙයට කියවිය හැකි රූපයක් නොවේ"

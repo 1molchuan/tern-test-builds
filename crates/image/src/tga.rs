@@ -76,7 +76,7 @@ impl Header {
 	fn read(bytes: &[u8]) -> Result<Self, Error> {
 		let head = bytes
 			.get(..HEADER)
-			.ok_or_else(|| malformed("truncated TGA header"))?;
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_tga_header")))?;
 		let (id_len, map_type, image_type) = (head[0], head[1], head[2]);
 		let (kind, rle) = match image_type {
 			1 => (Kind::Mapped, false),
@@ -85,11 +85,11 @@ impl Header {
 			9 => (Kind::Mapped, true),
 			10 => (Kind::True, true),
 			11 => (Kind::Gray, true),
-			0 => return Err(malformed("the TGA holds no image")),
-			other => return Err(malformed(format_args!("unsupported TGA image type {other}"))),
+			0 => return Err(malformed(stencil_i18n::tr!("error.the_tga_holds_no_image"))),
+			other => return Err(malformed(stencil_i18n::tr!("error.unsupported_tga_image_type", other = other.to_string()))),
 		};
 		if map_type > 1 || (kind == Kind::Mapped && map_type != 1) {
-			return Err(malformed("invalid TGA color map type"));
+			return Err(malformed(stencil_i18n::tr!("error.invalid_tga_color_map_type")));
 		}
 		let field = |at| usize::from(u16_at(head, at).unwrap_or(0));
 		let (map_first, map_len, map_depth) = (field(3), field(5), head[7]);
@@ -100,11 +100,11 @@ impl Header {
 			Kind::Gray => matches!(depth, 8 | 16),
 		};
 		if !depth_ok {
-			return Err(malformed(format_args!("unsupported TGA pixel depth {depth}")));
+			return Err(malformed(stencil_i18n::tr!("error.unsupported_tga_pixel_depth", depth = depth.to_string())));
 		}
 		let map_bytes = if map_type == 1 {
 			if !matches!(map_depth, 15 | 16 | 24 | 32) {
-				return Err(malformed(format_args!("unsupported TGA color map depth {map_depth}")));
+				return Err(malformed(stencil_i18n::tr!("error.unsupported_tga_color_map_depth", map_depth = map_depth.to_string())));
 			}
 			map_len * usize::from(map_depth.div_ceil(8))
 		} else {
@@ -239,7 +239,7 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 		let entry = usize::from(header.map_depth.div_ceil(8));
 		let map = bytes
 			.get(header.map_at..header.data_at)
-			.ok_or_else(|| malformed("truncated TGA color map"))?;
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_tga_color_map")))?;
 		map.chunks_exact(entry)
 			.map(|e| color(e, header.map_depth, alpha_bit))
 			.collect()
@@ -272,28 +272,28 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	let count = header.width * header.height;
 	let data = bytes
 		.get(header.data_at..)
-		.ok_or_else(|| malformed("truncated TGA image data"))?;
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_tga_image_data")))?;
 	let mut pixels = Vec::with_capacity(count);
 	if header.rle {
 		let mut at = 0;
 		while pixels.len() < count {
 			let &packet = data
 				.get(at)
-				.ok_or_else(|| malformed("truncated TGA image data"))?;
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_tga_image_data")))?;
 			at += 1;
 			let run = usize::from(packet & 0x7f) + 1;
 			let run = run.min(count - pixels.len());
 			if packet & 0x80 != 0 {
 				let px = data
 					.get(at..at + size)
-					.ok_or_else(|| malformed("truncated TGA image data"))?;
+					.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_tga_image_data")))?;
 				at += size;
 				let px = texel(px);
 				pixels.extend(std::iter::repeat_n(px, run));
 			} else {
 				let raw = data
 					.get(at..at + run * size)
-					.ok_or_else(|| malformed("truncated TGA image data"))?;
+					.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_tga_image_data")))?;
 				at += run * size;
 				pixels.extend(raw.chunks_exact(size).map(texel));
 			}
@@ -301,7 +301,7 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	} else {
 		let raw = data
 			.get(..count * size)
-			.ok_or_else(|| malformed("truncated TGA image data"))?;
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_tga_image_data")))?;
 		pixels.extend(raw.chunks_exact(size).map(texel));
 	}
 	let has_alpha = header.has_alpha();

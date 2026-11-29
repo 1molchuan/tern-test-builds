@@ -25,6 +25,7 @@ use std::{collections::HashMap, fmt::Write as _};
 use std::{io::Read as _, path::Path};
 
 use serde_json::{Value, json};
+use stencil_i18n::tr;
 
 #[cfg(desktop)]
 use crate::{Repo, lines};
@@ -114,23 +115,17 @@ impl Outcome {
 	/// `Staged 2 of 9 hunks + 1 whole file (2/5 files matched)`, or
 	/// `No changes matched "…"`.
 	pub fn message(&self, instruction: &str) -> String {
-		if !self.any() {
-			return format!("No changes matched \u{201c}{}\u{201d}", instruction.trim());
+		let staged = self.staged_hunks;
+		let hunks = self.total_hunks;
+		let whole = self.whole_files;
+		let matched = self.matched_files;
+		let total = self.total_files;
+		match (staged > 0, whole > 0) {
+			(false, false) => tr!("ai-stage.no-match", instruction = instruction.trim()),
+			(true, false) => tr!("ai-stage.hunks-staged", staged = staged, hunks = hunks, matched = matched, total = total),
+			(false, true) => tr!("ai-stage.files-staged", whole = whole, matched = matched, total = total),
+			(true, true) => tr!("ai-stage.hunks-and-files-staged", staged = staged, hunks = hunks, whole = whole, matched = matched, total = total),
 		}
-		let mut parts = Vec::new();
-		if self.staged_hunks > 0 {
-			parts.push(format!("{} of {} hunks", self.staged_hunks, self.total_hunks));
-		}
-		if self.whole_files > 0 {
-			let s = if self.whole_files == 1 { "" } else { "s" };
-			parts.push(format!("{} whole file{s}", self.whole_files));
-		}
-		format!(
-			"Staged {} ({}/{} files matched)",
-			parts.join(" + "),
-			self.matched_files,
-			self.total_files
-		)
 	}
 }
 
@@ -466,7 +461,7 @@ impl Judge {
 			in_flight: HashMap::new(),
 			settled: 0,
 			scores: None,
-			progress: format!("Judging 0/{total} changes…"),
+			progress: tr!("ai-stage.judging", settled = 0, total = total),
 		}
 	}
 
@@ -487,7 +482,7 @@ impl Judge {
 				Some(Slot::Unit(at)) => {
 					let score = ai::content(answer).and_then(|reply| {
 						parse_level(&reply, "part_of_it")
-							.ok_or_else(|| String::from("unreadable judgment"))
+							.ok_or_else(|| tr!("ai-stage.unreadable").into_owned())
 					});
 					self.results[at] = Some(score);
 					self.settled += 1;
@@ -510,14 +505,14 @@ impl Judge {
 				.post(gateway, ticket, &self.ai.chat(UNIT_SYSTEM, &prompt));
 			self.in_flight.insert(ticket, Slot::Unit(at));
 		}
-		self.progress = format!("Judging {}/{total} changes…", self.settled);
+		self.progress = tr!("ai-stage.judging", settled = self.settled, total = total);
 		if self.settled < total {
 			return None;
 		}
 		let results = self
 			.results
 			.iter_mut()
-			.map(|r| r.take().unwrap_or_else(|| Err(String::from("not judged"))))
+			.map(|r| r.take().unwrap_or_else(|| Err(tr!("ai-stage.not-judged").into_owned())))
 			.collect();
 		let scores = match verdicts(results) {
 			Ok(scores) => scores,
@@ -535,7 +530,7 @@ impl Judge {
 			.post(gateway, ticket, &self.ai.chat(UNIT_SYSTEM, &prompt));
 		self.in_flight.insert(ticket, Slot::Verify);
 		self.scores = Some(scores);
-		self.progress = String::from("Verifying…");
+		self.progress = tr!("ai-stage.verifying").into_owned();
 		None
 	}
 

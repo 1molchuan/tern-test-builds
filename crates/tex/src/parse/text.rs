@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 
+use stencil_i18n::tr;
 use xutf::IntoUnicodeNormalized;
 
 use super::{Cs, Open, Parser, Scope, Stop, commands::single_or_group, error, unexpected};
@@ -117,7 +118,7 @@ impl<'a> Parser<'a> {
 				self.pos += ch.len_utf8();
 				Ok(Node::Text { text: Cow::Borrowed(&self.src[at..self.pos]), font })
 			},
-			_ => Err(error(format!("missing argument for `{of}`"), at)),
+			_ => Err(error(tr!("error.missing_argument", command = of), at)),
 		}
 	}
 
@@ -132,7 +133,7 @@ impl<'a> Parser<'a> {
 		loop {
 			let at = self.pos;
 			let Some(ch) = self.peek() else {
-				return Err(error("missing `}`", open));
+				return Err(error(tr!("error.missing_token", token = "}"), open));
 			};
 			self.pos += ch.len_utf8();
 			match ch {

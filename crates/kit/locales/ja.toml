@@ -1,0 +1,182 @@
+[action]
+cancel = "キャンセル"
+close = "閉じる"
+
+[avatar]
+account = "アカウント"
+
+[breadcrumbs]
+label = "パンくずリスト"
+options_for = "{item} のオプション"
+overflow = "その他の階層を表示"
+
+[browser]
+address = "アドレス"
+address_prompt = "検索またはアドレスを入力"
+blank_help = "上の欄にアドレスまたは検索語を入力してください"
+loading = "読み込み中…"
+loads_from = "読み込み元：{via}"
+new_page = "新しいページ"
+open_default = "既定のブラウザーで開く"
+open_external = "既定のブラウザーで開く"
+predictions = "検索候補"
+reload = "再読み込み"
+reloading = "{error} 再読み込み中…"
+security_key = "このページはセキュリティキーまたはパスキーを要求しましたが、ここでは使用できません。"
+stop = "停止"
+toolbar = "ブラウザー"
+website_data = "ウェブサイトデータ：{label}"
+
+[caret]
+bar = "縦線"
+blaze = "ブレイズ"
+block = "ブロック"
+boom = "ブーム"
+box_boom = "ボックスブーム"
+box_ripple = "ボックスリップル"
+comet = "コメット"
+echo = "エコー"
+off = "オフ"
+ripple = "リップル"
+soft = "ソフト"
+sparks = "火花"
+underline = "下線"
+warp = "ワープ"
+
+[cell]
+expected = "ピクセル値（2、-1）またはパーセント値（\"20%\"）"
+invalid = "整数のピクセル値（2、-1）またはパーセント値（20%）を入力してください"
+
+[color]
+colors = "色"
+custom = "カスタムカラー"
+custom_help = "カスタムカラー（{horizontal}：色相、{vertical}：色の濃淡）"
+hex = "16進カラーコード"
+none = "なし"
+picker = "色"
+recent = "最近使った色"
+recent_colors = "最近使った色"
+swatches = "色見本"
+
+[completion]
+more = "ほか{count}件 · 入力して絞り込み"
+
+[drag]
+canceled = "ドラッグをキャンセルしました"
+complete = "ドロップが完了しました"
+
+[field]
+clear = "クリア"
+decrease = "減らす"
+filter = "絞り込み"
+increase = "増やす"
+
+[form]
+required = "必須"
+
+[grid]
+cell_value = "セルの値"
+select_all = "すべて選択"
+
+[json_tree]
+array = "配列({count})"
+copy_path = "パスをコピー"
+copy_value = "値をコピー"
+show_more = "さらに{count}件を表示（残り{left}件）"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "戻る"
+forward = "進む"
+
+[pager]
+first = "最初のページ"
+last = "最後のページ"
+next = "次のページ"
+numbered = "{label} {number}"
+page = "ページ"
+previous = "前のページ"
+range = "全{total, number}件中{first, number}〜{last, number}件"
+
+[palette]
+name = "コマンドパレット"
+
+[prefs]
+add_shortcut = "ショートカットを追加"
+add_shortcut_for = "「{label}」にショートカットを追加"
+back_to = "「{title}」に戻る"
+changed = "既定値から変更済み"
+changed_count = "既定値から変更済み：{count}件"
+changed_default = "既定値から変更済み（既定値：{default}）"
+close = "「{title}」を閉じる"
+decrease = "「{label}」の値を下げる"
+disabled_page = "{title} · {reason}"
+done = "完了"
+eyebrow = "{index} · {title}"
+hidden = "非表示"
+increase = "「{label}」の値を上げる"
+label_value = "{label}：{value}"
+open_section = "「{page}」の「{section}」を開く"
+pages = "ページ"
+remove_shortcut = "「{name}」を削除"
+remove_shortcut_from = "「{label}」から「{name}」を削除"
+reorder = "ドラッグして並べ替え"
+reset = "リセット"
+reset_default = "既定値に戻す"
+search = "設定を検索"
+search_count = "検索 · {count}{count, plural, other {件の設定}}"
+search_hint = "短い単語やページ名で検索してみてください。"
+search_matches = "「{query}」に一致する設定"
+search_none = "「{query}」に一致する設定はありません"
+shortcut_prompt = "ショートカットキーを押してください"
+shortcuts_changed = "既定のショートカットから変更済み"
+shortcuts_restore = "既定のショートカットに戻す"
+shortcuts_restore_for = "「{label}」のショートカットを既定に戻す"
+suggestions = "候補"
+suggestions_for = "「{label}」の候補"
+type_value = "「{label}」を入力"
+
+[search]
+label = "検索"
+no_matches = "一致する項目はありません"
+prompt = "検索…"
+
+[select]
+no_options = "選択肢がありません"
+prompt = "選択…"
+show_suggestions = "候補を表示"
+
+[slider]
+labeled_maximum = "{label}の最大値"
+labeled_minimum = "{label}の最小値"
+maximum = "最大値"
+milliseconds = "{value} ms"
+minimum = "最小値"
+minutes = "{value}分"
+minutes_seconds = "{minutes}分{seconds}秒"
+range = "{min}〜{max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label} · ダブルクリックでリセット"
+resize = "サイズ変更"
+
+[status]
+done = "完了"
+idle = "待機中"
+live = "ライブ"
+status = "ステータス"
+
+[tabs]
+close = "「{tab}」を閉じる"
+
+[tree]
+collapse = "折りたたむ"
+expand = "展開"

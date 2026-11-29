@@ -11,6 +11,7 @@
 //! click on a day copies its date; both go through [`Shared`], the state the
 //! card's handlers and the card keep together.
 
+use stencil_i18n::tr;
 use std::{
 	cell::{Cell, RefCell},
 	rc::Rc,
@@ -210,14 +211,22 @@ impl Model {
 		let name = local
 			.time_zone()
 			.iana_name()
-			.map_or_else(|| String::from("Local time"), str::to_owned);
+			.map_or_else(|| tr!("widgets.cards_clock.local_time").into_owned(), str::to_owned);
 		let utc = (seconds != 0).then(|| {
 			let utc = now.to_zoned(TimeZone::UTC);
 			let time = utc.strftime("%H:%M:%S").to_string();
 			match (utc.date() - today).get_days() {
 				0 => time,
-				d if d > 0 => format!("{time} +{d}d"),
-				d => format!("{time} −{}d", d.unsigned_abs()),
+				d if d > 0 => tr!(
+					"widgets.cards_clock.d_2",
+					time = stencil_i18n::Arg::display(&time),
+					d = stencil_i18n::Arg::display(&d),
+				),
+				d => tr!(
+					"widgets.cards_clock.d",
+					time = stencil_i18n::Arg::display(&time),
+					value = stencil_i18n::Arg::display(&(d.unsigned_abs())),
+				),
 			}
 		});
 		let this = today.first_of_month();
@@ -226,14 +235,17 @@ impl Model {
 			clock: local.strftime("%H:%M").to_string(),
 			seconds: local.strftime(":%S").to_string(),
 			date: local.strftime("%A, %-d %B").to_string(),
-			week: format!("Week {}", today.iso_week_date().week()),
+			week: tr!(
+				"widgets.cards_clock.week",
+				value = stencil_i18n::Arg::display(&(today.iso_week_date().week())),
+			),
 			offset: if abbr.is_empty() || abbr == off || name == "UTC" {
 				off
 			} else {
 				format!("{abbr} · {off}")
 			},
 			zone: if name == "UTC" {
-				String::from("Coordinated Universal Time")
+				tr!("widgets.cards_clock.coordinated_universal_time").into_owned()
 			} else {
 				name
 			},
@@ -278,13 +290,17 @@ impl Card for Clock {
 		ui.set_attr(value, "hidden", m.copied.is_none());
 		ui.toggle_class(text, "copied", m.copied.is_some());
 		if let Some(what) = &m.copied {
-			ui.set_text(text, "Copied");
+			ui.set_text(text, &tr!("widgets.cards_clock.copied"));
 			ui.set_text(value, what);
 		} else {
 			let (day, of) = m.day;
 			let left = of - day;
-			let plural = if left == 1 { "" } else { "s" };
-			let note = format!("Day {day} of {of} · {left} day{plural} left this year");
+			let note = tr!(
+				"widgets.cards_clock.day_of_left_plural_one_day_other_days_left_this_year",
+				day = day,
+				of = of,
+				left = left,
+			);
 			ui.set_text(text, &note);
 		}
 		if self.drawn != Some((m.month, m.today)) {
@@ -340,11 +356,11 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, shared: &Rc<Shared>) -> Nodes {
 			<div class="wgc-sh">
 				<span ref=month class="wgc-clock-month"/>
 				<span class="wgc-tools">
-					<button ref=prev class="wgc-act" title="Previous month" aria-label="Previous month"><i:back/></button>
-					<button ref=here class="wgc-act wgc-clock-here" title="This month" aria-label="This month">
+					<button ref=prev class="wgc-act" title={tr!("widgets.cards_clock.previous_month")} aria-label={tr!("widgets.cards_clock.previous_month")}><i:back/></button>
+					<button ref=here class="wgc-act wgc-clock-here" title={tr!("widgets.cards_clock.this_month")} aria-label={tr!("widgets.cards_clock.this_month")}>
 						<span class="wgc-clock-dot"/>
 					</button>
-					<button ref=next class="wgc-act wgc-clock-next" title="Next month" aria-label="Next month"><i:chev-r/></button>
+					<button ref=next class="wgc-act wgc-clock-next" title={tr!("widgets.cards_clock.next_month")} aria-label={tr!("widgets.cards_clock.next_month")}><i:chev-r/></button>
 				</span>
 			</div>
 			<div ref=grid class="wgc-clock-grid" role="grid"/>
@@ -354,8 +370,8 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, shared: &Rc<Shared>) -> Nodes {
 	step(ui, cal.here, shared, None);
 	step(ui, cal.next, shared, Some(1));
 	ui!(ui, cal.grid => <span class="wgc-clock-wk wgc-clock-wd" aria-hidden="true"/>);
-	for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
-		ui!(ui, cal.grid => <span class="wgc-clock-wd" role="columnheader">{name.to_owned()}</span>);
+	for name in [tr!("widgets.cards_clock.mo"), tr!("widgets.cards_clock.tu"), tr!("widgets.cards_clock.we"), tr!("widgets.cards_clock.th"), tr!("widgets.cards_clock.fr"), tr!("widgets.cards_clock.sa"), tr!("widgets.cards_clock.su")] {
+		ui!(ui, cal.grid => <span class="wgc-clock-wd" role="columnheader">{name}</span>);
 	}
 	let mut weeks = Vec::with_capacity(WEEKS);
 	let mut days = Vec::with_capacity(WEEKS * 7);
@@ -380,18 +396,18 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId, shared: &Rc<Shared>) -> Nodes {
 	}
 	let rows = ui!(ui, body =>
 		<div class="wgc-sec wgc-clock-forms">
-			<div ref=iso_row class="wgc-row wgc-clock-row" role="button" title="Copy ISO 8601">
-				<span class="wgc-k">"ISO 8601"</span>
+			<div ref=iso_row class="wgc-row wgc-clock-row" role="button" title={tr!("widgets.cards_clock.copy_iso_8601")}>
+				<span class="wgc-k">{tr!("widgets.cards_clock.iso_8601")}</span>
 				<span ref=iso class="wgc-v"/>
 				<span class="wgc-clock-cp" aria-hidden="true"><i:copy/></span>
 			</div>
-			<div ref=utc_row class="wgc-row wgc-clock-row" role="button" title="Copy UTC as ISO 8601">
-				<span class="wgc-k">"UTC"</span>
+			<div ref=utc_row class="wgc-row wgc-clock-row" role="button" title={tr!("widgets.cards_clock.copy_utc_as_iso_8601")}>
+				<span class="wgc-k">{tr!("widgets.cards_clock.utc")}</span>
 				<span ref=utc class="wgc-v"/>
 				<span class="wgc-clock-cp" aria-hidden="true"><i:copy/></span>
 			</div>
-			<div ref=unix_row class="wgc-row wgc-clock-row" role="button" title="Copy Unix seconds">
-				<span class="wgc-k">"Unix"</span>
+			<div ref=unix_row class="wgc-row wgc-clock-row" role="button" title={tr!("widgets.cards_clock.copy_unix_seconds")}>
+				<span class="wgc-k">{tr!("widgets.cards_clock.unix")}</span>
 				<span ref=unix class="wgc-v"/>
 				<span class="wgc-clock-cp" aria-hidden="true"><i:copy/></span>
 			</div>

@@ -1,0 +1,5 @@
+[error]
+not_enough_memory_to_process_the_patch = "หน่วยความจำไม่พอสำหรับประมวลผลแพตช์"
+patch_i_o_failed = "การอ่านหรือเขียนแพตช์ล้มเหลว: {detail}"
+the_patch_is_compressed_with_an_unsupported_method = "แพตช์ถูกบีบอัดด้วยวิธีที่ไม่รองรับ"
+the_patch_is_damaged_or_does_not_fit = "แพตช์เสียหายหรือใช้กับข้อมูลเดิมไม่ได้"

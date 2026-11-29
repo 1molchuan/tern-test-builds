@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "intet tilgængeligt navn"
+untitled = "kun ikon, ingen titel"
+
+[shortcut]
+insert = "Ins"
+space = "Mellemrum"
+missing_key = "angiver ingen tast"
+unknown_modifier = "ukendt modifikatortast `{part}`"
+unknown_key = "ukendt tast `{part}`"
+
+[touch]
+covered = "de fleste tryk rammer det, der ligger ovenpå"
+cut = "afskåret af skærmens kant eller en beskæringsboks, der ikke kan rulle"
+tiny = "under 24 px bred (minimum i WCAG 2.5.8)"
+small = "under 32 px bred"
+hidden = "usynlig, indtil markøren hviler over det, eller det får fokus"
+ghost = "usynlig, men opfanger tryk"
+overlap = "tekst tegnet oven på anden tekst"
+tiny_text = "tekst under 11 px"
+key_hint = "en tastetiket: en anvisning, der ikke kan udføres på en berøringsskærm"
+grip = "et størrelseshåndtag, der ligger i vejen for fingeren"

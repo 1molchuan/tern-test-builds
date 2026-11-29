@@ -1,0 +1,10 @@
+[error]
+malformed = "format data SSH tidak valid"
+unsupported = "kunci {algorithm} tidak didukung"
+encrypted = "terenkripsi"
+security-key = "kunci keamanan menandatangani melalui ssh-agent"
+mismatch = "kunci privat tidak cocok dengan kunci publiknya"
+bad-signature = "verifikasi tanda tangan gagal"
+not-attested = "kunci keamanan tidak disentuh atau tidak memverifikasi pengguna"
+sign = "tidak dapat menandatangani: {why}"
+rsa-bits = "RSA {bits}-bit"

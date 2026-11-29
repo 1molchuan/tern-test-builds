@@ -21,7 +21,8 @@ use std::{
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
-use stencil_tern_player::{Handle, Player};
+use stencil_i18n::tr;
+use stencil_tern_player::{Handle, Player, i18n};
 use stencil_ui::{HasUi, gfx, headless};
 use stencil_window::Doc;
 
@@ -55,22 +56,24 @@ struct Clip {
 /// player skips them.
 fn parse(text: &str) -> Result<Clip, String> {
 	let mut lines = text.lines();
-	let header: Value = serde_json::from_str(lines.next().ok_or("empty clip")?)
-		.map_err(|e| format!("header: {e}"))?;
+	let first = lines.next().ok_or_else(|| tr!("render.empty_clip"))?;
+	let header: Value =
+		serde_json::from_str(first).map_err(|e| tr!("render.bad_header", error = e.to_string()))?;
 	if header["ompcast"] != 2 {
-		return Err(String::from("not an ompcast v2 clip"));
+		return Err(tr!("render.unsupported_version").into_owned());
 	}
 	let dim = |v: &Value| {
 		v.as_u64()
 			.and_then(|n| u16::try_from(n).ok())
-			.ok_or("bad size")
+			.ok_or_else(|| tr!("render.bad_size"))
 	};
 	let size = (dim(&header["cols"])?, dim(&header["rows"])?);
 	let mut events = Vec::new();
 	for (n, line) in lines.enumerate().filter(|(_, l)| !l.trim().is_empty()) {
-		let bad = || format!("event {}: malformed", n + 1);
-		let event: Vec<Value> =
-			serde_json::from_str(line).map_err(|e| format!("event {}: {e}", n + 1))?;
+		let index = n + 1;
+		let bad = || tr!("render.malformed_event", index = index);
+		let event: Vec<Value> = serde_json::from_str(line)
+			.map_err(|e| tr!("render.bad_event", index = index, error = e.to_string()))?;
 		let ms = event.first().and_then(Value::as_u64).ok_or_else(bad)?;
 		let arg = |i: usize| event.get(i).ok_or_else(bad);
 		let base64 = |v: &Value| {
@@ -186,8 +189,9 @@ fn shoot(
 	} else {
 		first
 	};
-	stencil_image::write_png(path, image.width, image.height, &image.pixels)
-		.map_err(|e| format!("{}: {e}", path.display()))
+	stencil_image::write_png(path, image.width, image.height, &image.pixels).map_err(|e| {
+		tr!("render.path_error", path = path.display().to_string(), error = e.to_string())
+	})
 }
 
 fn main() -> ExitCode {
@@ -205,7 +209,7 @@ fn main() -> ExitCode {
 			"--width" => width = args.next().and_then(|w| w.parse().ok()).unwrap_or(width),
 			ms => {
 				let Ok(ms) = ms.parse() else {
-					eprintln!("render: unknown argument {ms}");
+					eprintln!("{}", tr!("render.unknown_argument", argument = ms));
 					return ExitCode::from(2);
 				};
 				times.push(ms);
@@ -219,7 +223,10 @@ fn main() -> ExitCode {
 	{
 		Ok(clip) => clip,
 		Err(e) => {
-			eprintln!("render: {}: {e}", clip_path.display());
+			eprintln!(
+				"{}",
+				tr!("render.file_error", path = clip_path.display().to_string(), error = e)
+			);
 			return ExitCode::FAILURE;
 		},
 	};
@@ -229,14 +236,17 @@ fn main() -> ExitCode {
 	let gpu = match gfx::Gpu::new() {
 		Ok(gpu) => gpu,
 		Err(e) => {
-			eprintln!("render: no GPU: {e}");
+			eprintln!("{}", tr!("render.no_gpu", error = e.to_string()));
 			return ExitCode::FAILURE;
 		},
 	};
 	let renderer = gfx::Renderer::new(&gpu);
 	let mut gfx = (gpu, renderer);
 	if let Err(e) = std::fs::create_dir_all(&out) {
-		eprintln!("render: {}: {e}", out.display());
+		eprintln!(
+			"{}",
+			tr!("render.file_error", path = out.display().to_string(), error = e.to_string())
+		);
 		return ExitCode::FAILURE;
 	}
 	for t in times {
@@ -244,7 +254,7 @@ fn main() -> ExitCode {
 		gfx.1.reset_caches();
 		let (mut player, handle) = Player::new(clip.size.0, clip.size.1, dark, SCALE);
 		if let Err(e) = seek(&handle, &clip, t) {
-			eprintln!("render: at {t} ms: {e}");
+			eprintln!("{}", tr!("render.time_error", time = t, error = e));
 			return ExitCode::FAILURE;
 		}
 		// The canvas: `width` CSS px at the pane's aspect after the seek,
@@ -256,10 +266,20 @@ fn main() -> ExitCode {
 		player.ui().set_viewport(width, height, SCALE);
 		let path = out.join(format!("t{t:05}.{}.png", if dark { "dark" } else { "light" }));
 		if let Err(e) = shoot(&mut player, &mut gfx, &path) {
-			eprintln!("render: at {t} ms: {e}");
+			eprintln!("{}", tr!("render.time_error", time = t, error = e));
 			return ExitCode::FAILURE;
 		}
-		println!("{} ({width}×{height} CSS px, pane {}×{})", path.display(), natural.w, natural.h);
+		println!(
+			"{}",
+			tr!(
+				"render.result",
+				path = path.display().to_string(),
+				width = width.to_string(),
+				height = height.to_string(),
+				pane_width = natural.w.to_string(),
+				pane_height = natural.h.to_string(),
+			)
+		);
 	}
 	ExitCode::SUCCESS
 }

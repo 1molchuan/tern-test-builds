@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "收到的描述符數量超過上限 {limit}"
+send_invalid = "傳送描述符時必須附帶至少 1 位元組的資料，且最多可傳送 {limit} 個描述符"
+
+[permissions]
+group = "組 {gid} 有寫權限，且組內還有其他使用者"
+others = "其他使用者有寫權限"
+owner = "所有者的 uid 為 {uid}，既不是目前使用者，也不是 root"
+
+[watch]
+nul = "路徑包含 NUL 位元組"
+operation = "{operation} 失敗"
+root_encoding = "根路徑未使用 {encoding} 編碼"

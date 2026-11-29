@@ -31,6 +31,9 @@ use std::{
 use p256::ecdsa::signature::{Signer as _, Verifier as _};
 use sha2::{Digest as _, Sha256, Sha512};
 use stencil_encoding::base64::{Engine as _, STANDARD, STANDARD_NO_PAD, decode_forgiving};
+use stencil_i18n::tr;
+
+mod i18n;
 
 /// Why SSH data cannot be read or a signature is not accepted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,16 +62,14 @@ pub enum Error {
 impl fmt::Display for Error {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::Malformed => f.write_str("malformed SSH data"),
-			Self::Unsupported(algorithm) => write!(f, "{algorithm} keys are not supported"),
-			Self::Encrypted => f.write_str("encrypted"),
-			Self::SecurityKey => f.write_str("a security key signs through ssh-agent"),
-			Self::Mismatch => f.write_str("the private key does not match its public key"),
-			Self::BadSignature => f.write_str("signature does not verify"),
-			Self::NotAttested => {
-				f.write_str("the security key was not touched, or did not verify the user")
-			},
-			Self::Sign(why) => write!(f, "cannot sign: {why}"),
+			Self::Malformed => f.write_str(&tr!("error.malformed")),
+			Self::Unsupported(algorithm) => f.write_str(&tr!("error.unsupported", algorithm = algorithm)),
+			Self::Encrypted => f.write_str(&tr!("error.encrypted")),
+			Self::SecurityKey => f.write_str(&tr!("error.security-key")),
+			Self::Mismatch => f.write_str(&tr!("error.mismatch")),
+			Self::BadSignature => f.write_str(&tr!("error.bad-signature")),
+			Self::NotAttested => f.write_str(&tr!("error.not-attested")),
+			Self::Sign(why) => f.write_str(&tr!("error.sign", why = why)),
 		}
 	}
 }
@@ -516,7 +517,7 @@ fn sk_signed(application: &str, r: &mut Reader<'_>, data: &[u8]) -> Result<(Vec<
 fn rsa_public(e: &[u8], n: &[u8]) -> Result<rsa::RsaPublicKey> {
 	let bits = bits(n);
 	if bits < MIN_RSA_BITS {
-		return Err(Error::Unsupported(format!("{bits}-bit RSA")));
+		return Err(Error::Unsupported(tr!("error.rsa-bits", bits = bits)));
 	}
 	rsa::RsaPublicKey::new_with_max_size(
 		rsa::BigUint::from_bytes_be(n),

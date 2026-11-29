@@ -75,6 +75,9 @@ ignored.
 | `host` | string | one of `host`, `window` | absent | Relative path inside the package, ending `.luau` or `.lua` |
 | `window` | string | one of `host`, `window` | absent | Relative path inside the package, ending `.luau` or `.lua` |
 | `styles` | array of strings | no | `[]` | Each a relative path inside the package; 256 KiB in total |
+| `locales` | string | no | `"locales"` if that directory exists | Relative catalog directory inside the package |
+| `default_locale` | string | no | `"en"` | Valid language tag; fallback for plugin messages |
+| `l10n` | table | no | `{}` | Localized plugin and block metadata by language tag |
 | `blocks` | array of tables (`[[blocks]]`) | no | `[]` | Requires `host` |
 | `lenses` | array of tables (`[[lenses]]`) | no | `[]` | Requires `host` |
 
@@ -165,6 +168,36 @@ whether or not it has one. See [Chrome and Styling](../guides/chrome.md).
 
 CSS parse errors are not manifest errors: the sheet installs and the window
 logs `plugin style sheet has errors`.
+
+### Localization
+
+Translation files are named `<locale>.toml` or `<locale>.json` (for example,
+`ja.toml` or `fr-CA.json`). The VM loads them into
+[`tern.i18n`](api-shared.md#localization). `locales` is relative to the
+package root and defaults to `locales/` when it exists. `default_locale`
+is a language tag, used as a fallback for messages in `tern.i18n`.
+
+Put localized metadata directly in `plugin.toml`:
+
+```toml
+locales = "translations"
+default_locale = "en"
+
+[l10n.ja]
+name = "クラスター"
+description = "クラスターの管理"
+
+[l10n.ja.blocks.pods]
+title = "ポッド"
+```
+
+Or place it in the translation files under `manifest.name`,
+`manifest.description`, and `manifest.blocks.<id>.title`. `plugin.toml`
+wins if both sources specify the same field and language tag. Missing
+metadata fields fall back independently through the active locale and its
+parents, then English, then the base `name`, `description` or `title`. The
+catalog includes these translations, so replicas do not need the plugin's
+files or a Lua VM to look them up.
 
 ## `[[blocks]]`
 
@@ -277,7 +310,7 @@ Syntax and type errors carry the TOML parser's message without a location:
 | `id = 5` | ``invalid type: integer `5`, expected a string`` |
 | `palette = "no"` | `invalid type: string "no", expected a boolean` |
 | `version` missing | ``missing field `version` `` |
-| `color = "red"` | ``unknown field `color`, expected one of `schema`, `id`, `name`, `version`, `description`, `icon`, `host`, `window`, `styles`, `blocks`, `lenses` `` |
+| `color = "red"` | ``unknown field `color`, expected one of `schema`, `id`, `name`, `version`, `description`, `icon`, `host`, `window`, `styles`, `blocks`, `lenses`, `locales`, `default_locale`, `l10n` `` |
 
 ## File and folder rules
 

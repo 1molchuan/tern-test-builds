@@ -52,13 +52,16 @@ pub enum OtError {
 
 impl fmt::Display for OtError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		match self {
-			Self::Future { base, version } => write!(f, "base {base} is ahead of version {version}"),
-			Self::Stale { base, oldest } => write!(f, "base {base} is older than {oldest}"),
+		use stencil_i18n::tr;
+
+		let message = match *self {
+			Self::Future { base, version } => tr!("ot.future", base = base, version = version),
+			Self::Stale { base, oldest } => tr!("ot.stale", base = base, oldest = oldest),
 			Self::BaseLen { expected, actual } => {
-				write!(f, "change expects {actual} bytes, text had {expected}")
+				tr!("ot.base_len", expected = expected, actual = actual)
 			},
-		}
+		};
+		f.write_str(&message)
 	}
 }
 

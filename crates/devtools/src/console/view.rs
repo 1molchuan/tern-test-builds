@@ -14,6 +14,7 @@
 use std::{collections::VecDeque, fmt::NumBuffer, rc::Rc};
 
 use stencil_highlight::{self as highlight, Grammar};
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{
 	Completion, Empty, HistoryDirection, KeyHandled, KeyOutcome, ListboxReveal, ListboxRow, Menu,
@@ -47,7 +48,7 @@ impl Default for Levels {
 
 impl Levels {
 	/// The menu's names, in order.
-	const NAMES: [&'static str; 4] = ["Verbose", "Info", "Warnings", "Errors"];
+	const NAME_KEYS: [&'static str; 4] = ["console.verbose", "console.info", "console.warnings", "console.errors"];
 
 	/// Whether `level` shows.
 	const fn allows(self, level: Level) -> bool {
@@ -55,14 +56,14 @@ impl Levels {
 	}
 
 	/// The button's label.
-	const fn label(self) -> &'static str {
+	fn label(self) -> std::borrow::Cow<'static, str> {
 		match self.0 {
-			[true, true, true, true] => "All levels",
-			[false, true, true, true] => "Default levels",
-			[false, false, false, true] => "Errors only",
-			[false, false, true, false] => "Warnings only",
-			[false, false, false, false] => "Hide all",
-			_ => "Custom levels",
+			[true, true, true, true] => tr!("console.all_levels"),
+			[false, true, true, true] => tr!("console.default_levels"),
+			[false, false, false, true] => tr!("console.errors_only"),
+			[false, false, true, false] => tr!("console.warnings_only"),
+			[false, false, false, false] => tr!("console.hide_all"),
+			_ => tr!("console.custom_levels"),
 		}
 	}
 }
@@ -175,32 +176,32 @@ impl Panel {
 		let tab_host = hosts.panel(Tab::Console);
 		let drawer_host = hosts.drawer(DrawerTab::Console);
 		let away = Empty::<Front>::default()
-			.title("The console is open in the main panel")
+			.title(tr!("console.open_elsewhere"))
 			.skin(stencil_kit::EmptySkin { root: "dc-away", ..Default::default() })
 			.mount(ui, drawer_host)
 			.root;
 		ui.add_class(away, "dt-empty");
 		let r = ui!(ui, tab_host =>
-			<div class="dt-console" role="region" aria-label="Console"
+			<div class="dt-console" role="region" aria-label={tr!("console.panel_label")}
 				on:keydown={|dt: &mut Front, ev| key(dt, ev)}>
-				<div class="dt-toolbar dc-bar" role="toolbar" aria-label="Console">
-					<button class="dt-tool" title="Clear console  ⌘K" aria-label="Clear console"
+				<div class="dt-toolbar dc-bar" role="toolbar" aria-label={tr!("console.panel_label")}>
+					<button class="dt-tool" title={tr!("console.clear_shortcut")} aria-label={tr!("console.clear")}
 						on:click={|dt: &mut Front, _| dt.send(Request::Clear.into())}><i:slash-circle/></button>
 					<span class="dt-sep" aria-hidden="true"/>
 					<span ref=search_host class="dc-search-host"/>
-					<button ref=levels_btn class="dc-levels" title="Log levels" aria-haspopup="menu"
+					<button ref=levels_btn class="dc-levels" title={tr!("console.log_levels")} aria-haspopup="menu"
 						on:click={|dt: &mut Front, _| levels_menu(dt)}>
-						<span class="dc-levels-l">"Default levels"</span><i:chev/></button>
+						<span class="dc-levels-l">{tr!("console.default_levels")}</span><i:chev/></button>
 					<span class="dt-fill"/>
 					<span ref=hidden class="dc-hidden"/>
-					<button ref=time_btn class="dt-tool" title="Show timestamps"
-						aria-label="Show timestamps" aria-pressed="false"
+					<button ref=time_btn class="dt-tool" title={tr!("console.show_timestamps")}
+						aria-label={tr!("console.show_timestamps")} aria-pressed="false"
 						on:click={|dt: &mut Front, _| toggle_time(dt)}><i:clock/></button>
-					<button ref=keep_btn class="dt-tool" title="Preserve log: clear() from code is refused"
-						aria-label="Preserve log" aria-pressed="false"
+					<button ref=keep_btn class="dt-tool" title={tr!("console.preserve_log_title")}
+						aria-label={tr!("console.preserve_log")} aria-pressed="false"
 						on:click={|dt: &mut Front, _| toggle_preserve(dt)}><i:pin/></button>
 				</div>
-				<div ref=list class="dc-list" role="log" aria-label="Console messages"
+				<div ref=list class="dc-list" role="log" aria-label={tr!("console.messages")}
 					on:scroll={|dt: &mut Front, _| scrolled(dt)}
 					on:click={|dt: &mut Front, ev| list_click(dt, ev)}>
 					<div ref=elided class="dc-elided"/>
@@ -209,14 +210,14 @@ impl Panel {
 			</div>
 		);
 		let filter = SearchField::<Front>::default()
-			.label("Filter messages")
+			.label(tr!("console.filter"))
 			.on_input(|dt, _| filtered(dt))
 			.mount(ui, r.search_host);
 		ui.add_class(filter.root, "dc-search");
 		ui.add_class(filter.input, "dc-filter");
 		let prompt = TextArea::<Front>::default()
-			.label("Console prompt")
-			.placeholder("Luau — help() lists the API")
+			.label(tr!("console.prompt"))
+			.placeholder(tr!("console.prompt_placeholder"))
 			.spellcheck(false)
 			.max_rows(PROMPT_LINES)
 			.on_key(prompt_key)
@@ -291,6 +292,25 @@ impl Panel {
 	}
 }
 
+/// Keeps the prompt and its history when the shell is remounted.
+pub(crate) fn preserve_for_locale(dt: &mut Front, new: &mut Panel) {
+	close_list(dt);
+	let ui = &mut dt.ui;
+	let old = &mut dt.panels.console;
+	new.history = std::mem::take(&mut old.history);
+	new.walking = old.walking;
+	new.draft = std::mem::take(&mut old.draft);
+	new.levels = old.levels;
+	new.query = std::mem::take(&mut old.query);
+	new.revealed = old.revealed;
+	let text = old.prompt.value(ui);
+	new.prompt.set_value(ui, &text);
+	let filter = ui.input_value(old.filter).to_owned();
+	ui.set_input_value(new.filter, &filter);
+	let label = first_child(ui, new.levels_btn);
+	ui.set_text(label, &new.levels.label());
+}
+
 impl From<Request> for crate::Request {
 	fn from(request: Request) -> Self {
 		Self::Console(request)
@@ -326,12 +346,12 @@ fn place(dt: &mut Front, main: bool, drawer: bool) {
 fn mount_issues(ui: &mut Ui<Front>, host: NodeId) -> ((NodeId, NodeId), (NodeId, NodeId)) {
 	let r = ui!(ui, host =>
 		<span class="dc-issues">
-			<button ref=warn class="dc-issue warn" title="Warnings · show in the Console"
-				aria-label="Warnings"
+			<button ref=warn class="dc-issue warn" title={tr!("console.warnings_title")}
+				aria-label={tr!("console.warnings")}
 				on:click={|dt: &mut Front, _| show_only(dt, Level::Warn)}>
 				<i:warn/><span ref=warn_n class="dc-issue-n"/></button>
-			<button ref=error class="dc-issue error" title="Errors · show in the Console"
-				aria-label="Errors"
+			<button ref=error class="dc-issue error" title={tr!("console.errors_title")}
+				aria-label={tr!("console.errors")}
 				on:click={|dt: &mut Front, _| show_only(dt, Level::Error)}>
 				<i:x-circle/><span ref=error_n class="dc-issue-n"/></button>
 		</span>
@@ -341,14 +361,15 @@ fn mount_issues(ui: &mut Ui<Front>, host: NodeId) -> ((NodeId, NodeId), (NodeId,
 
 /// Updates the toolbar's counters.
 fn counters(ui: &mut Ui<Front>, p: &Panel, model: &Model) {
-	for ((button, number), count, what) in
-		[(p.warn_issue, model.warnings, "warning"), (p.error_issue, model.errors, "error")]
+	for ((button, number), count, label, title) in [
+		(p.warn_issue, model.warnings, "console.warning_count", "console.warning_count_title"),
+		(p.error_issue, model.errors, "console.error_count", "console.error_count_title"),
+	]
 	{
 		ui.toggle_class(button, "on", count > 0);
 		ui.set_text(number, count.format_into(&mut NumBuffer::new()));
-		let plural = if count == 1 { "" } else { "s" };
-		ui.set_attr(button, "aria-label", format!("{count} {what}{plural}"));
-		ui.set_attr(button, "title", format!("{count} {what}{plural} · show in the Console"));
+		ui.set_attr(button, "aria-label", tr!(label, count = count));
+		ui.set_attr(button, "title", tr!(title, count = count));
 	}
 }
 
@@ -400,8 +421,7 @@ fn sync(ui: &mut Ui<Front>, p: &mut Panel, model: &Model) {
 	}
 	ui.toggle_class(p.elided, "on", model.dropped > 0);
 	if model.dropped > 0 {
-		let plural = if model.dropped == 1 { "" } else { "s" };
-		ui.set_text(p.elided, &format!("{} older message{plural} not shown", model.dropped));
+		ui.set_text(p.elided, &tr!("console.older_messages", count = model.dropped));
 	}
 	p.pending.resolve(|kids, id| match model.props.get(id) {
 		Some(props) => {
@@ -420,7 +440,7 @@ fn sync(ui: &mut Ui<Front>, p: &mut Panel, model: &Model) {
 				let none = ui.create(Tag::Div);
 				ui.add_class(none, "dc-prop");
 				ui.add_class(none, "dc-none");
-				ui.append_text(none, "no children (expired)");
+				ui.append_text(none, &tr!("console.expired_children"));
 				ui.append(kids, none);
 			}
 			true
@@ -547,7 +567,7 @@ fn value(ui: &mut Ui<Front>, parent: NodeId, v: &Remote) {
 		if let (ValueKind::Element, Some(node)) = (v.kind, v.node) {
 			let link = ui.create(Tag::Button);
 			ui.add_class(link, "dc-el");
-			ui.set_attr(link, "title", "Reveal in Elements");
+			ui.set_attr(link, "title", tr!("application.reveal_in_elements"));
 			label(ui, link);
 			element_events(ui, link, node);
 			ui.append(parent, link);
@@ -578,7 +598,7 @@ fn value(ui: &mut Ui<Front>, parent: NodeId, v: &Remote) {
 		toggle(dt, &tree, kids, id);
 	});
 	if let Some(node) = v.node {
-		ui.set_attr(r.head, "title", "Expand · double-click to reveal in Elements");
+		ui.set_attr(r.head, "title", tr!("console.expand_title"));
 		element_events(ui, r.head, node);
 	}
 }
@@ -663,7 +683,7 @@ fn refilter(dt: &mut Front) {
 		dt.ui.toggle_class(row.node, "off", !visible(p, row));
 	}
 	let label = first_child(&dt.ui, p.levels_btn);
-	dt.ui.set_text(label, p.levels.label());
+	dt.ui.set_text(label, &p.levels.label());
 	hidden_note(&mut dt.ui, p);
 }
 
@@ -672,7 +692,7 @@ fn hidden_note(ui: &mut Ui<Front>, p: &Panel) {
 	let hidden = p.rows.iter().filter(|r| !visible(p, r)).count();
 	ui.toggle_class(p.hidden, "on", hidden > 0);
 	if hidden > 0 {
-		ui.set_text(p.hidden, &format!("{hidden} hidden"));
+		ui.set_text(p.hidden, &tr!("console.hidden_count", count = hidden));
 	}
 }
 
@@ -691,9 +711,9 @@ fn filtered(dt: &mut Front) {
 /// The levels menu.
 fn levels_menu(dt: &mut Front) {
 	let levels = dt.panels.console.levels;
-	let mut menu = Menu::<Front>::default().label("Log levels");
-	for (i, name) in Levels::NAMES.iter().enumerate() {
-		menu = menu.item(MenuItem::new(*name).checked(levels.0[i]).on_click(
+	let mut menu = Menu::<Front>::default().label(tr!("console.log_levels"));
+	for (i, name) in Levels::NAME_KEYS.iter().enumerate() {
+		menu = menu.item(MenuItem::new(tr!(*name)).checked(levels.0[i]).on_click(
 			move |dt: &mut Front| {
 				let p = &mut dt.panels.console;
 				p.levels.0[i] = !p.levels.0[i];
@@ -703,7 +723,7 @@ fn levels_menu(dt: &mut Front) {
 	}
 	menu = menu
 		.item(MenuItem::separator())
-		.item(MenuItem::new("Default levels").on_click(|dt: &mut Front| {
+		.item(MenuItem::new(tr!("console.default_levels")).on_click(|dt: &mut Front| {
 			dt.panels.console.levels = Levels::default();
 			refilter(dt);
 		}));
@@ -902,7 +922,7 @@ fn complete(dt: &mut Front) {
 			let mut popup = Completion::mount_capped(
 				&mut dt.ui,
 				"dc-suggest",
-				"Completions",
+				&tr!("console.completions"),
 				&rows,
 				caret,
 				SUGGESTIONS,

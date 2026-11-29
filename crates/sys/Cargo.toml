@@ -8,6 +8,7 @@ authors.workspace = true
 
 [dependencies]
 serde.workspace = true
+stencil-i18n.workspace = true
 
 [build-dependencies]
 stencil-cfg.workspace = true

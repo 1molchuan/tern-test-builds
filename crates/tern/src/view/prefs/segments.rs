@@ -29,6 +29,8 @@
 //! and a tap on a row opens its bar of tap twins (Up, Down, Move to the
 //! other side, Remove). Catalog picks go to the side shown.
 
+use std::borrow::Cow;
+
 use stencil_kit::{
 	SearchField,
 	focus::{self, Axis},
@@ -55,7 +57,7 @@ use super::{
 	prompt::{self, Swatch},
 };
 use crate::{
-	settings::prompt_style_label,
+	settings::localized_prompt_style_label,
 	view::{
 		phone,
 		touch::{self, Haptic},
@@ -84,10 +86,10 @@ impl Side {
 	const BOTH: [Self; 2] = [Self::Left, Self::Right];
 
 	/// Its label.
-	const fn label(self) -> &'static str {
+	fn label(self) -> Cow<'static, str> {
 		match self {
-			Self::Left => "Left",
-			Self::Right => "Right",
+			Self::Left => stencil_i18n::tr!("prefs.segments.left"),
+			Self::Right => stencil_i18n::tr!("prefs.segments.right"),
 		}
 	}
 
@@ -194,16 +196,16 @@ fn segment(name: &str) -> Option<&'static dyn Segment> {
 
 /// What the designer shows for an element: its title, what it shows and
 /// its family; an element this Tern doesn't know keeps its name.
-fn describe(name: &str) -> (String, String, Option<Family>) {
+fn describe(name: &str) -> (Cow<'static, str>, Cow<'static, str>, Option<Family>) {
 	segment(name).map_or_else(
 		|| {
 			(
-				name.to_owned(),
-				String::from("Not a segment this Tern knows; kept for the Tern that added it."),
+				Cow::Owned(name.to_owned()),
+				stencil_i18n::tr!("prefs.segments.unknown_segment"),
 				None,
 			)
 		},
-		|s| (s.title().to_owned(), s.about().to_owned(), Some(s.family())),
+		|s| (s.title(), s.about(), Some(s.family())),
 	)
 }
 
@@ -403,10 +405,8 @@ pub struct Designer {
 
 /// Builds the designer's row into section `sec`.
 pub fn build(app: &mut Tern, sec: NodeId) {
-	const HINT: &str = "What the bar shows, left and right, in order: one set for every style. \
-	                    Drag to reorder or move a segment to the other side. Applies at once to \
-	                    every pane.";
-	let ctl = row(app, sec, "Prompt segments", HINT);
+	let hint = stencil_i18n::tr!("prefs.segments.hint");
+	let ctl = row(app, sec, &stencil_i18n::tr!("prefs.segments.prompt_segments"), &hint);
 	stack(app, ctl);
 	let side = app.prefs.segments.side;
 	let query = app.prefs.segments.query.clone();
@@ -419,31 +419,31 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 	let holder = ui.parent(ctl);
 	if let Some(holder) = holder {
 		// Search finds the segments by name too.
-		let names: Vec<&str> = Engine::catalog().iter().map(|s| s.title()).collect();
-		let q = format!("prompt segments {HINT} {}", names.join(" ")).to_lowercase();
+		let names: Vec<_> = Engine::catalog().iter().map(|s| s.title()).collect();
+		let q = format!("prompt segments {hint} {}", names.join(" ")).to_lowercase();
 		ui.set_attr(holder, "data-q", q);
 		ui.set_attr(holder, "id", ROW_ID);
 	}
 	let r = ui!(ui, ctl =>
 		<div class="tn-sd">
-			<div ref=pv class="tn-sd-pv" role="img" aria-label="Preview of the prompt bar">
+			<div ref=pv class="tn-sd-pv" role="img" aria-label={stencil_i18n::tr!("prefs.segments.preview_of_the_prompt_bar")}>
 				<span ref=sw class="tn-ps-sw tn-sd-sw"/>
 			</div>
 			<div ref=cols class="tn-sd-cols"/>
 			<div class="tn-sd-cat">
 				<div class="tn-sd-find">
 					<span ref=find_slot class="tn-sd-q"/>
-					<div ref=to class="pf-seg tn-sd-to" role="radiogroup" aria-label="Add to"/>
+					<div ref=to class="pf-seg tn-sd-to" role="radiogroup" aria-label={stencil_i18n::tr!("prefs.segments.add_to")}/>
 				</div>
-				<div ref=catalog class="tn-sd-catlist" role="listbox" aria-label="Segments to add"
+				<div ref=catalog class="tn-sd-catlist" role="listbox" aria-label={stencil_i18n::tr!("prefs.segments.segments_to_add")}
 					aria-multiselectable="true" on:keydown={catalog_key}/>
 			</div>
 			<div ref=foot class="tn-sd-foot"/>
 		</div>
 	);
 	let find = SearchField::default()
-		.label("Find segments")
-		.placeholder("Find segments")
+		.label(stencil_i18n::tr!("prefs.segments.find_segments"))
+		.placeholder(stencil_i18n::tr!("prefs.segments.find_segments"))
 		.value(&query)
 		.on_input(find_input)
 		.mount(ui, r.find_slot);
@@ -451,7 +451,7 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 	let mut lists = [None; 2];
 	let mut counts = [None; 2];
 	for each in Side::BOTH {
-		let label = format!("{} segments", each.label());
+		let label = stencil_i18n::tr!("prefs.segments.side_segments", side = stencil_i18n::Arg::display(&(each.label())));
 		let c = ui!(ui, r.cols =>
 			<div class="tn-sd-side" data-side={each.key()}>
 				<div class="tn-sd-sh"><span>{each.label()}</span><span ref=n class="n"/></div>
@@ -465,7 +465,7 @@ pub fn build(app: &mut Tern, sec: NodeId) {
 		let on = each == side;
 		ui!(ui, r.to =>
 			<button class:on={on} role="radio" aria-checked={on.to_string()}
-				title={format!("Picks go to the {} side", each.label().to_lowercase())}
+				title={stencil_i18n::tr!("prefs.segments.picks_go_to_the_side_side", side = stencil_i18n::Arg::display(&(each.label().to_lowercase())))}
 				on:click={move |app: &mut Tern, ev: &mut Event| choose_side(app, each, ev.current)}>
 				{each.label()}
 			</button>
@@ -515,7 +515,7 @@ fn phone_top(
 	ui.set_attr(root, "data-show", side.key());
 	let t = ui!(ui, root =>
 		<div class="tn-sd-top">
-			<div ref=tabs class="tn-sd-tabs" role="radiogroup" aria-label="Side shown"/>
+			<div ref=tabs class="tn-sd-tabs" role="radiogroup" aria-label={stencil_i18n::tr!("prefs.segments.side_shown")}/>
 		</div>
 	);
 	ui.insert_before(root, t.root, Some(cols));
@@ -533,7 +533,7 @@ fn phone_top(
 	focus::roving(ui, t.tabs, Axis::Row);
 	let h = ui!(ui, root =>
 		<div class="tn-sd-hint">
-			<span>"Drag ≡ or tap a row to move"</span>
+			<span>{stencil_i18n::tr!("prefs.segments.drag_or_tap_a_row_to_move")}</span>
 			<button class="tp-press tp-btn" on:click={|app: &mut Tern, _| add_segment(app)}>
 				"+ Add segment"
 			</button>
@@ -586,9 +586,10 @@ fn fill_catalog(app: &mut Tern) {
 	let ui = &mut app.ui;
 	ui.clear_children(catalog);
 	for family in Family::ALL {
+		let title = family.title();
 		let group = ui!(ui, catalog =>
-			<div class="tn-sd-fam" role="group" aria-label={family.title()} data-family={family.title()}>
-				<div ref=head class="tn-sd-fh" aria-hidden="true"><span>{family.title()}</span></div>
+			<div class="tn-sd-fam" role="group" aria-label={title.clone()} data-family={title.clone()}>
+				<div ref=head class="tn-sd-fh" aria-hidden="true"><span>{title}</span></div>
 			</div>
 		);
 		let icon = Component::<Tern>::mount(family_icon(Some(family)), ui, group.head).root;
@@ -597,14 +598,15 @@ fn fill_catalog(app: &mut Tern) {
 		ui.insert_before(group.head, icon, first);
 		for seg in Engine::catalog().iter().filter(|s| s.family() == family) {
 			let name = seg.name();
+			let (title, about) = (seg.title(), seg.about());
 			let r = ui!(ui, group.root =>
 				<div class="tn-sd-c" role="option" aria-selected="false" tabindex="-1"
-					aria-label={seg.title()} title={seg.about()} data-name={name}
+					aria-label={title.clone()} title={about.clone()} data-name={name}
 					on:click={move |app: &mut Tern, _| toggle(app, name)}>
 					<span ref=gl class="gl" aria-hidden="true"/>
 					<span class="tx">
-						<span class="t">{seg.title()}<span class="nm">{name}</span></span>
-						<span class="a">{seg.about()}</span>
+						<span class="t">{title}<span class="nm">{name}</span></span>
+						<span class="a">{about}</span>
 					</span>
 					<span class="at"/>
 				</div>
@@ -612,7 +614,7 @@ fn fill_catalog(app: &mut Tern) {
 			mount_glyph(ui, r.gl, name, Some(family));
 		}
 	}
-	ui!(ui, catalog => <div class="tn-sd-nomatch">"No segment matches"</div>);
+	ui!(ui, catalog => <div class="tn-sd-nomatch">{stencil_i18n::tr!("prefs.segments.no_segment_matches")}</div>);
 	filter(app);
 }
 
@@ -694,7 +696,7 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 		let names = side.of(&layout);
 		ui.set_text(count, names.len().format_into(&mut std::fmt::NumBuffer::new()));
 		if let Some(tab) = tabs[side.index()] {
-			ui.set_text(tab, &format!("{} side ({})", side.label(), names.len()));
+			ui.set_text(tab, &stencil_i18n::tr!("prefs.segments.side_side_count", side = stencil_i18n::Arg::display(&(side.label())), count = stencil_i18n::Arg::display(&(names.len()))));
 		}
 		ui.clear_children(list);
 		for (at, name) in names.iter().enumerate() {
@@ -706,7 +708,7 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 			}
 		}
 		if names.is_empty() {
-			let none = format!("Nothing on the {}", side.label().to_lowercase());
+			let none = stencil_i18n::tr!("prefs.segments.nothing_on_the_side", side = stencil_i18n::Arg::display(&(side.label().to_lowercase())));
 			ui!(ui, list => <div class="tn-sd-none" aria-hidden="true">{none}</div>);
 		}
 		focus::rove(ui, list);
@@ -721,7 +723,7 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 				ui.toggle_class(r, "on", at.is_some());
 				ui.set_attr(r, "aria-selected", at.is_some().to_string());
 				if let Some(&mark) = ui.children(r).last() {
-					ui.set_text(mark, at.map_or_default(Side::label));
+					ui.set_text(mark, &at.map_or_default(Side::label));
 				}
 			}
 		}
@@ -735,20 +737,20 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 	}
 	if let Some(foot) = foot {
 		ui.clear_children(foot);
-		let label = prompt_style_label(style);
+		let label = localized_prompt_style_label(style);
 		if style == PromptStyle::Imported {
 			ui!(ui, foot =>
-				<span class="cap">"Your p10k config picks its own segments; these show with the other styles."</span>
+				<span class="cap">{stencil_i18n::tr!("prefs.segments.your_p10k_config_picks_its_own_segments")}</span>
 			);
 		} else if custom {
-			let reset = format!("Reset to {label}'s segments");
+			let reset = stencil_i18n::tr!("prefs.segments.reset_to_label_s_segments", label = stencil_i18n::Arg::display(&(label)));
 			ui!(ui, foot =>
 				<button class="btn sm" title={reset.clone()} on:click={|app: &mut Tern, _| reset_layout(app)}>
 					<i:undo/>{reset}
 				</button>
 			);
 		} else {
-			ui!(ui, foot => <span class="cap">{format!("Showing {label}'s own segments")}</span>);
+			ui!(ui, foot => <span class="cap">{stencil_i18n::tr!("prefs.segments.showing_label_s_own_segments", label = stencil_i18n::Arg::display(&(label)))}</span>);
 		}
 	}
 	let (zoom, dark) = (zoom::factor(app), prompt::look(app));
@@ -771,7 +773,7 @@ fn refresh(app: &mut Tern, focus_at: Option<(Side, usize)>) {
 /// Mounts the item for segment `name` at index `at` of `side`'s `list`.
 fn item(ui: &mut Ui<Tern>, list: NodeId, side: Side, at: usize, name: &str) {
 	let (title, about, family) = describe(name);
-	let remove_label = format!("Remove {title}");
+	let remove_label = stencil_i18n::tr!("prefs.segments.remove_title", title = stencil_i18n::Arg::display(&(title)));
 	let other = format!("{}  ⌥{}", side.other().label(), if side == Side::Left { "→" } else { "←" });
 	let r = ui!(ui, list =>
 		<div class="tn-sd-it" role="option" aria-selected="false" tabindex="-1"
@@ -782,7 +784,7 @@ fn item(ui: &mut Ui<Tern>, list: NodeId, side: Side, at: usize, name: &str) {
 				<span class="t">{title.clone()}</span>
 				<span class="v">{sample_text(name)}</span>
 			</span>
-			<button class="mv" tabindex="-1" aria-label={format!("Move {title} to the {} side", side.other().label().to_lowercase())}
+			<button class="mv" tabindex="-1" aria-label={stencil_i18n::tr!("prefs.segments.move_title_to_the_side_side", title = stencil_i18n::Arg::display(&(title)), side = stencil_i18n::Arg::display(&(side.other().label().to_lowercase())))}
 				title={other}
 				on:click={move |app: &mut Tern, ev: &mut Event| {
 					ev.stop();
@@ -835,14 +837,14 @@ fn phone_item(
 	}
 	let other = side.other();
 	let b = ui!(ui, r.root =>
-		<div class="tn-sd-bar" role="toolbar" aria-label={format!("Move {title}")}>
+		<div class="tn-sd-bar" role="toolbar" aria-label={stencil_i18n::tr!("prefs.segments.move_title", title = stencil_i18n::Arg::display(&(title)))}>
 			<button ref=up class="tp-press tp-btn"
-				on:click={|app: &mut Tern, ev: &mut Event| bar_action(app, ev, Some(true))}>"↑ Up"</button>
+				on:click={|app: &mut Tern, ev: &mut Event| bar_action(app, ev, Some(true))}>{stencil_i18n::tr!("prefs.segments.up")}</button>
 			<button ref=down class="tp-press tp-btn"
-				on:click={|app: &mut Tern, ev: &mut Event| bar_action(app, ev, Some(false))}>"↓ Down"</button>
+				on:click={|app: &mut Tern, ev: &mut Event| bar_action(app, ev, Some(false))}>{stencil_i18n::tr!("prefs.segments.down")}</button>
 			<button class="tp-press tp-btn"
 				on:click={|app: &mut Tern, ev: &mut Event| bar_action(app, ev, None)}>
-				{if other == Side::Right { "→ Move Right" } else { "← Move Left" }}</button>
+				{if other == Side::Right { stencil_i18n::tr!("prefs.segments.move_right") } else { stencil_i18n::tr!("prefs.segments.move_left") }}</button>
 			<button class="tp-press tp-btn x"
 				on:click={|app: &mut Tern, ev: &mut Event| {
 					ev.stop();
@@ -851,7 +853,7 @@ fn phone_item(
 						touch::haptic(app, Haptic::Selection);
 						drop_segment(app, &name);
 					}
-				}}>"Remove"</button>
+				}}>{stencil_i18n::tr!("prefs.segments.remove")}</button>
 		</div>
 	);
 	ui.set_attr(b.up, "disabled", at == 0);

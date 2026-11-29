@@ -1,0 +1,184 @@
+[cli]
+bind = "uzel nelze navázat na síťovou adresu"
+cause = "  příčina: {error}"
+cold_connects = "počet navázání spojení s uzlem {node} po trase {way} bez předchozího spojení: {samples}"
+connect = "nelze se připojit k serveru"
+echoes = "počet ozvěn v jednom spojení: {samples}"
+field_help = "WAY je {udp} nebo {relay} (zastaralé {iroh} se vykládá jako {relay}). Klient, který se připojuje přes\n{relay} bez {relay_flag}, používá přeposílací server aplikace Stencil; {ca_flag} nastaví certifikát DER nebo PEM\njako jediný důvěryhodný místo úložiště certifikátů operačního systému; připojení k testovacímu přeposílacímu serveru s URL {http} není šifrované.\nParametr {name_flag} označuje proces pro provozní postup (který podle tohoto označení proces ukončí) a pojmenovává výstupní řádky dané položky."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag} musí být nejméně 1"
+key = "nelze vytvořit ani načíst klíč uzlu"
+needs_value = "{flag} vyžaduje hodnotu"
+no_command = "nebyl zadán příkaz"
+one_of = "{flag} musí mít jednu z těchto hodnot: {choices}"
+receive_bytes = "počet bajtů vrácených serverem v jednom proudu: {bytes}"
+required = "{command} vyžaduje {flag}"
+runtime = "nelze spustit běhové prostředí: {error}"
+send_bytes = "počet bajtů přenesených v jednom proudu: {bytes}"
+stream = "nelze otevřít proud"
+unexpected = "neočekávaný parametr {flag}"
+unknown_command = "Neznámý příkaz {command}"
+unknown_flag = "neznámý parametr {flag}"
+usage = "použití:"
+
+[cli.bench]
+listen = "nelze obsluhovat protokol měření výkonu"
+serving = "protokol {protocol} naslouchá na udp {bound}; ukončit pomocí Ctrl-C"
+udp_way = "{flag} musí být trasa se schématem {scheme}"
+
+[cli.field]
+alpns = "{flag} musí být v rozsahu 1 až {maximum}"
+blob_interval = "{flag} musí být větší než 0"
+cert_file = "certifikát {path} nelze přečíst nebo zapsat"
+cert_pem = "v {path} není žádný certifikát"
+frame_limit = "maximální velikost rámce v bajtech: {size}"
+link_down = "spojení se nepodařilo navázat do {duration}"
+listen = "nelze obsluhovat protokol"
+metrics = "nelze zapsat soubor s metrikami"
+no_peers = "žádné protistrany"
+only_none = "{flag} {value}: povoleno je pouze {none}"
+pause = "pauza musí skončit před {flag}"
+peer_no_way = "k uzlu {node} nevede žádná trasa"
+peers_file = "nelze přečíst soubor se seznamem protistran {path}"
+proxy_bind = "proxy server nelze navázat na síťovou adresu"
+relay = "nelze spustit přeposílací server UDP"
+send_bytes = "počet bajtů v jednom proudu: {bytes}, nejdéle po dobu {limit}"
+silent = "během {duration} nebylo po spojení nic přijato"
+stdout = "nelze zapisovat na standardní výstup"
+task = "měření se nezdařilo"
+tried = "  pokus o spojení po trase {way}: {error}"
+
+[connect]
+busy = "protistrana je zaneprázdněná obsluhou protokolu {alpn}"
+closed = "tento uzel je vypnutý"
+no_protocol = "protistrana nepodporuje protokol {alpn}"
+no_ways = "není známa žádná trasa k uzlu"
+not_serving = "protistrana momentálně neobsluhuje protokol {alpn}"
+refused = "protistrana spojení odmítla: {reason}"
+unreachable = "uzel je nedostupný; počet neúspěšných tras: {count}"
+
+[frame]
+too_large = "rámec je příliš velký"
+
+[join]
+denied = "cílový uzel připojení odmítl: {reason}"
+exporter = "spojení nemá exportér TLS"
+malformed = "cílový uzel odeslal zprávu v neplatném formátu"
+sign = "klíč nebylo možné použít k podepsání"
+stream = "proud pro připojení k uzlu selhal"
+unexpected = "cílový uzel odpověděl mimo pořadí"
+
+[listen]
+already_claimed = "protokol už obsluhuje aktivní naslouchající služba"
+closed = "uzel je vypnutý"
+not_declared = "protokol nebyl deklarován při navázání uzlu na síťovou adresu"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "ID uzlu: 64 šestnáctkových číslic nebo 32 bajtů"
+invalid_encoding = "neplatné ID uzlu (očekává se 64 šestnáctkových číslic nebo 52 znaků base32)"
+invalid_key = "neplatné ID uzlu (nejde o veřejný klíč Ed25519)"
+not_ed25519 = "nejde o klíč Ed25519"
+
+[parse_way]
+expected = "trasa: {udp} nebo {relay}"
+invalid = "trasa musí být {udp} nebo {relay}"
+invalid_host = "neplatný hostitel (adresa IPv6 se uvádí v hranatých závorkách)"
+invalid_port = "neplatný port"
+iroh_id = "za {prefix} není platné ID uzlu"
+no_host = "před portem chybí hostitel"
+no_port = "za hostitelem chybí port"
+zero_port = "k portu 0 se nelze připojit"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} není otisk typu {prefix}"
+no_file_name = "v cestě k souboru se známými hostiteli chybí název souboru"
+not_directory = "{path} není složka"
+not_regular = "{path} není běžný soubor"
+owned_by_other = "vlastníkem je jiný uživatel"
+owned_by_uid = "vlastníkem je uživatel s UID {uid}"
+writable_by_others = "ostatní uživatelé mají právo zápisu (režim {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "zásady přístupu ({rules})"
+missing = "{path} (soubor chybí: všechna přihlášení budou odmítnuta)"
+no_rules = "žádné pravidlo typu {directive}: všechna přihlášení budou odmítnuta"
+one_rule = "1 pravidlo typu {directive}"
+own_keys = "vestavěné zásady pro uživatelský režim (libovolný klíč z vlastního souboru {file})"
+rules = "počet pravidel typu {directive}: {count}"
+
+[proxy]
+invalid = "proměnná {var} neuvádí žádnou URL proxy serveru"
+scheme = "{var}={proxy}: podporovány jsou pouze proxy servery {http} a {https}"
+
+[relay]
+bad_url = "URL přeposílacího serveru {url} nepoužívá schéma {https} (ani {http}, které je povoleno u testovacího serveru)"
+broken = "spojení s přeposílacím serverem se přerušilo"
+closed = "přeposílací server uzavřel spojení ({reason})"
+ended = "přeposílací server ukončil spojení"
+https_proxy = "proxy server {proxy} používá {https}; spojení s přeposílacím serverem lze vést pouze přes proxy server {http}"
+no_id = "trasa přes přeposílací server vyžaduje ID cílového uzlu"
+no_peer = "uzel {node} není připojen k přeposílacímu serveru"
+no_relay = "tento uzel nemá přeposílací server"
+protocol = "přeposílací server porušil protokol"
+proxy = "proxy server odmítl tunel: {status}"
+proxy_no_answer = "bez odpovědi"
+proxy_setting = "nastavení proxy serveru nelze použít"
+timeout = "přeposílací server neodpověděl do {duration}"
+tls = "Navázání spojení TLS s přenosovým serverem selhalo"
+unreachable = "Nelze se spojit s {at}"
+untrusted = "Certifikát přenosového serveru není důvěryhodný (kontroluje proxy provoz TLS, aniž by byl nainstalován její kořenový certifikát?)"
+upgrade = "Přenosový server odmítl přechod na protokol WebSocket"
+
+[relay_frame]
+bad_body = "Tělo rámce typu {kind} z přenosového serveru má chybný formát"
+truncated = "Rámec z přenosového serveru přesahuje konec zprávy"
+
+[relay_hint]
+proxy = "Běží služba za proxy HTTP? Nastavte pro ni {https_proxy} (a {no_proxy})"
+trust = "Kontroluje proxy provoz TLS (například Zscaler)? Nainstalujte její kořenový certifikát do systémového úložiště důvěryhodných certifikátů (v macOS do klíčenky Systém)"
+
+[ssh]
+encrypted = "Klíč je šifrovaný. Přidejte ho do {agent}"
+no_agent = "Agent {agent} není k dispozici ({socket} není nastaven nebo {config})"
+security_key = "Bezpečnostní klíč podepisuje prostřednictvím {agent}. Přidejte ho tam"
+short_rsa = "Klíč RSA o délce {bits} bitů (požadované minimum: {minimum} bitů)"
+signature = "ssh-agent vrátil nepoužitelný podpis algoritmu {algorithm}"
+unreadable = "Veřejný klíč nelze přečíst: {error}"
+unsupported = "Klíče typu {algorithm} nejsou podporovány"
+
+[ssh_agent]
+malformed = "Zpráva ssh-agent má chybný formát"
+refused = "Agent odmítl podepsat"
+too_large = "Zpráva je příliš velká"
+
+[tailscale]
+json = "Chybný formát JSON ({error}): {head}"
+local_api = "LocalAPI na adrese {at}: {error}"
+malformed = "Odpověď má chybný formát: {head}"
+no_json = "Odpověď neobsahuje JSON: {head}"
+no_principal = "Protistrana nemá přihlašovací jméno ani štítek"
+not_installed = "tailscale není nainstalován (není dostupné LocalAPI ani CLI)"
+timeout = "Při čekání na tailscale vypršel časový limit"
+too_large = "Odpověď je příliš velká"
+
+[tls]
+no_exporter = "Pro toto spojení nejsou k dispozici data pro odvození klíčů"
+
+[way]
+connect = "Nelze zahájit připojování"
+connection = "Připojení se nezdařilo"
+no_address = "Chybí adresa"
+relay = "Přenosový server se nedokázal spojit s uzlem"
+resolve = "Nelze přeložit název hostitele {host}"
+timeout = "Do {duration} nepřišla žádná odpověď"
+tls = "Nelze vytvořit konfiguraci TLS"
+wrong_key = "Protistrana předložila klíč {seen} místo klíče uzlu {expected}"

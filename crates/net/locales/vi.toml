@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "không thể phục vụ giao thức bench"
+serving = "đang phục vụ {protocol} trên udp {bound}; Ctrl-C dừng"
+udp_way = "{flag} phải là một cách {scheme}"
+
+[cli]
+bind = "không thể liên kết nút"
+cause = "  vì: {error}"
+cold_connects = "{samples} kết nối nguội tới {node} qua {way}"
+connect = "không thể kết nối tới máy chủ"
+echoes = "{samples} phản hồi trên một kết nối"
+field_help = "Một WAY là {udp} hoặc {relay} ({iroh} đã ngừng dùng được hiểu là {relay}). Một máy khách quay số\n{relay} mà không có {relay_flag} sẽ dùng relay của Stencil; {ca_flag} ghim chứng chỉ DER hoặc PEM thay\ncho kho tin cậy của hệ điều hành; URL relay {http} (một relay thử nghiệm) nhận một liên kết thường.\n{name_flag} đánh dấu một tiến trình cho runbook (thứ giết theo nó) và đặt tên cho các dòng đầu ra của một hàng."
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag} phải ít nhất là 1"
+key = "không thể tạo hoặc tải khóa nút"
+needs_value = "{flag} cần một giá trị"
+no_command = "không có lệnh"
+one_of = "{flag} là một trong {choices}"
+receive_bytes = "{bytes} byte trả về từ máy chủ qua một luồng"
+required = "{command} cần {flag}"
+runtime = "không thể khởi động runtime: {error}"
+send_bytes = "{bytes} byte qua một luồng"
+stream = "không thể mở luồng"
+unexpected = "{flag} không mong đợi"
+unknown_command = "lệnh không xác định {command}"
+unknown_flag = "cờ không xác định {flag}"
+usage = "cách dùng:"
+
+[cli.field]
+alpns = "{flag} nằm trong khoảng 1 đến {maximum}"
+blob_interval = "{flag} phải lớn hơn 0"
+cert_file = "không thể đọc hoặc ghi chứng chỉ {path}"
+cert_pem = "không có chứng chỉ trong {path}"
+frame_limit = "một khung tối đa {size} byte"
+link_down = "liên kết không được thiết lập trong {duration}"
+listen = "không thể phục vụ một giao thức"
+metrics = "không thể ghi tệp số liệu"
+no_peers = "không có máy ngang hàng"
+only_none = "{flag} {value}: chỉ {none}"
+pause = "khoảng tạm dừng phải kết thúc trước {flag}"
+peer_no_way = "không có cách tới {node}"
+peers_file = "không thể đọc tệp peers {path}"
+proxy_bind = "không thể liên kết proxy"
+relay = "không thể khởi động trạm chuyển tiếp UDP"
+send_bytes = "{bytes} byte trên một luồng, tối đa {limit}"
+silent = "không nhận được gì trên liên kết trong vòng {duration}"
+stdout = "không thể ghi ra đầu ra chuẩn"
+task = "một phép đo đã thất bại"
+tried = "  đã thử {way}: {error}"
+
+[connect]
+busy = "nút ngang hàng đang bận trên {alpn}"
+closed = "nút này đã tắt"
+no_protocol = "nút ngang hàng không hỗ trợ {alpn}"
+no_ways = "không biết cách nào để tới nút"
+not_serving = "nút ngang hàng hiện không phục vụ {alpn}"
+refused = "bị nút ngang hàng từ chối: {reason}"
+unreachable = "không thể tới được trên {count} cách"
+
+[frame]
+too_large = "khung quá lớn"
+
+[join]
+denied = "mục tiêu đã từ chối: {reason}"
+exporter = "không có TLS exporter trên kết nối"
+malformed = "mục tiêu đã gửi một thông điệp sai định dạng"
+sign = "khóa không thể ký"
+stream = "luồng tham gia đã thất bại"
+unexpected = "mục tiêu đã trả lời sai lượt"
+
+[listen]
+already_claimed = "giao thức đã được phục vụ bởi một trình lắng nghe đang hoạt động"
+closed = "nút đã tắt"
+not_declared = "giao thức chưa được khai báo khi nút liên kết"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "một id nút: 64 chữ số hex hoặc 32 byte"
+invalid_encoding = "không phải là id nút (64 chữ số hex hoặc 52 ký tự base32)"
+invalid_key = "không phải là id nút (không có khóa công khai Ed25519)"
+not_ed25519 = "không phải là khóa Ed25519"
+
+[parse_way]
+expected = "một cách: {udp} hoặc {relay}"
+invalid = "một cách là {udp} hoặc {relay}"
+invalid_host = "không phải là máy chủ (địa chỉ IPv6 phải đặt trong dấu ngoặc vuông)"
+invalid_port = "không phải là cổng"
+iroh_id = "không phải là id nút sau {prefix}"
+no_host = "không có máy chủ trước cổng"
+no_port = "không có cổng sau máy chủ"
+zero_port = "cổng 0 không phải là cổng để kết nối"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} không phải là dấu vân tay {prefix}"
+no_file_name = "đường dẫn known hosts không có tên tệp"
+not_directory = "{path} không phải là thư mục"
+not_regular = "{path} không phải là tệp thông thường"
+owned_by_other = "thuộc sở hữu của người dùng khác"
+owned_by_uid = "thuộc sở hữu của uid {uid}"
+writable_by_others = "có thể ghi bởi người khác (chế độ {mode})"
+
+[policy]
+file = "{path} ({rules})"
+inline = "chính sách truy cập ({rules})"
+missing = "{path} (bị thiếu: mọi đăng nhập đều bị từ chối)"
+no_rules = "không có quy tắc {directive}: mọi đăng nhập đều bị từ chối"
+one_rule = "1 quy tắc {directive}"
+own_keys = "chính sách chế độ người dùng tích hợp (mọi khóa trong {file} của riêng bạn)"
+rules = "{count} quy tắc {directive}"
+
+[proxy]
+invalid = "{var} không chỉ định URL proxy nào"
+scheme = "{var}={proxy}: chỉ hỗ trợ proxy {http} và {https}"
+
+[relay]
+bad_url = "URL trạm chuyển tiếp {url} không phải là {https} (hoặc {http} đối với trạm chuyển tiếp thử nghiệm)"
+broken = "liên kết tới trạm chuyển tiếp đã hỏng"
+closed = "trạm chuyển tiếp đã đóng liên kết ({reason})"
+ended = "trạm chuyển tiếp đã kết thúc liên kết"
+https_proxy = "proxy {proxy} là {https}; chỉ proxy {http} mới có thể mang liên kết trạm chuyển tiếp"
+no_id = "một cách qua trạm chuyển tiếp cần id của nút cần tới"
+no_peer = "nút {node} không có liên kết tới trạm chuyển tiếp"
+no_relay = "nút này không có trạm chuyển tiếp"
+protocol = "trạm chuyển tiếp đã phá vỡ giao thức"
+proxy = "proxy từ chối đường hầm: {status}"
+proxy_no_answer = "không có phản hồi"
+proxy_setting = "không thể dùng cài đặt proxy"
+timeout = "máy chuyển tiếp không phản hồi trong {duration}"
+tls = "bắt tay TLS với máy chuyển tiếp thất bại"
+unreachable = "không thể tiếp cận {at}"
+untrusted = "chứng chỉ của máy chuyển tiếp không được tin cậy (proxy kiểm tra TLS nhưng chưa cài chứng chỉ gốc của nó?)"
+upgrade = "máy chuyển tiếp từ chối nâng cấp WebSocket"
+
+[relay_frame]
+bad_body = "khung chuyển tiếp loại {kind} có phần thân sai định dạng"
+truncated = "một khung chuyển tiếp vượt quá cuối thông điệp của nó"
+
+[relay_hint]
+proxy = "đang ở sau proxy HTTP? hãy cung cấp {https_proxy} cho dịch vụ (và {no_proxy})"
+trust = "proxy kiểm tra TLS (Zscaler và tương tự)? hãy cài chứng chỉ gốc của nó vào kho tin cậy hệ thống (keychain Hệ thống trên macOS)"
+
+[ssh]
+encrypted = "đã mã hóa; hãy thêm nó vào {agent}"
+no_agent = "không có {agent} ({socket} chưa đặt hoặc {config})"
+security_key = "khóa bảo mật ký thông qua {agent}; hãy thêm nó vào đó"
+short_rsa = "khóa RSA {bits} bit (cần từ {minimum} bit trở lên)"
+signature = "ssh-agent trả về chữ ký {algorithm} không dùng được"
+unreadable = "không đọc được khóa công khai: {error}"
+unsupported = "không hỗ trợ khóa {algorithm}"
+
+[ssh_agent]
+malformed = "thông điệp ssh-agent sai định dạng"
+refused = "tác nhân từ chối ký"
+too_large = "thông điệp quá lớn"
+
+[tailscale]
+json = "JSON sai định dạng ({error}): {head}"
+local_api = "LocalAPI {at}: {error}"
+malformed = "phản hồi sai định dạng: {head}"
+no_json = "không có JSON trong phản hồi: {head}"
+no_principal = "máy ngang hàng không có tên đăng nhập hoặc tag"
+not_installed = "tailscale chưa được cài đặt (không có LocalAPI, không có CLI)"
+timeout = "tailscale quá thời gian chờ"
+too_large = "phản hồi quá lớn"
+
+[tls]
+no_exporter = "không có nguyên liệu khóa cho kết nối này"
+
+[way]
+connect = "không thể bắt đầu kết nối"
+connection = "kết nối thất bại"
+no_address = "không có địa chỉ"
+relay = "máy chuyển tiếp không thể tiếp cận nút"
+resolve = "không thể phân giải {host}"
+timeout = "không có phản hồi trong {duration}"
+tls = "không thể tạo cấu hình TLS"
+wrong_key = "khóa ở đó là {seen}, không phải của nút {expected}"

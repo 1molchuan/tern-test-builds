@@ -16,6 +16,7 @@
 //! of the day; the card (`cards::clock`) tells the rest. Every style keeps
 //! one shape, so a minute's turn updates the text and hands in place.
 
+use stencil_i18n::tr;
 use jiff::{Zoned, tz::TimeZone};
 use stencil_ui::Tag;
 
@@ -24,11 +25,11 @@ use crate::view::widgets::{draw::Tree, tree::El};
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "date", label: "Date" },
-	StyleDef { word: "text", label: "Time" },
-	StyleDef { word: "twelve", label: "12-hour" },
-	StyleDef { word: "analog", label: "Analog" },
-	StyleDef { word: "day", label: "Day progress" },
+	StyleDef { word: "date", label: "widgets.skins_clock.date" },
+	StyleDef { word: "text", label: "widgets.skins_clock.time" },
+	StyleDef { word: "twelve", label: "widgets.skins_clock.label_12_hour" },
+	StyleDef { word: "analog", label: "widgets.skins_clock.analog" },
+	StyleDef { word: "day", label: "widgets.skins_clock.day_progress" },
 ];
 
 /// What it shows in style `style` (a word of [`STYLES`]).
@@ -52,7 +53,12 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 				El::span("wg-clock-track")
 					.kid(El::span("wg-clock-gone").style(format!("--v: {share:.4}"))),
 			]);
-			let title = format!("{time} · {date} · {:.0}% of the day gone", share * 100.0);
+			let title = tr!(
+				"widgets.skins_clock.of_the_day_gone",
+				time = stencil_i18n::Arg::display(&time),
+				date = stencil_i18n::Arg::display(&date),
+				value = format!("{:.0}", share * 100.0),
+			);
 			(vec![el], title)
 		},
 		_ => {

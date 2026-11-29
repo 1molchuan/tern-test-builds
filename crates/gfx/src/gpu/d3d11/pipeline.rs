@@ -259,7 +259,7 @@ pub(super) fn layout(desc: &LayoutDesc<'_>) -> Result<Layout, Error> {
 		})
 		.collect();
 	let registers =
-		Registers::new(&classes).map_err(|e| Error::Gpu(format!("layout {}: {e}", desc.label)))?;
+		Registers::new(&classes).map_err(|e| Error::Gpu(stencil_i18n::tr!("error.layout_2", detail = desc.label, e = e.to_string())))?;
 	let hash = stencil_hash::hash(&registers.entries);
 	let options = registers.options();
 	Ok(Layout(Arc::new(LayoutInner { registers, hash, options, groups })))
@@ -493,7 +493,7 @@ fn states(
 	made.map_err(|e| shared.error(&what, &e))?;
 	match (rasterizer, blend, depth) {
 		(Some(rasterizer), Some(blend), Some(depth)) => Ok((rasterizer, blend, depth)),
-		_ => Err(Error::Gpu(format!("{what}: the driver made no state"))),
+		_ => Err(Error::Gpu(stencil_i18n::tr!("error.the_driver_made_no_state", what = what.to_string()))),
 	}
 }
 
@@ -520,7 +520,7 @@ pub(super) fn pipeline(
 	};
 	made.map_err(|e| shared.error(&what, &e))?;
 	let (Some(vertex), Some(pixel)) = (vertex, pixel) else {
-		return Err(Error::Gpu(format!("{what}: the driver made no shader")));
+		return Err(Error::Gpu(stencil_i18n::tr!("error.the_driver_made_no_shader", what = what.to_string())));
 	};
 	let elements = input_elements(desc, &vs);
 	let input = if elements.is_empty() {

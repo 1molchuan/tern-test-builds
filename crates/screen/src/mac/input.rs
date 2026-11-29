@@ -171,8 +171,7 @@ impl Injector {
 		trusted.ok_or_else(|| {
 			Failure::new(
 				FailureKind::InputPermission,
-				"This Mac does not allow Tern to control it. Open System Settings › Privacy & \
-				 Security › Accessibility and allow Tern.",
+				stencil_i18n::tr!("mac.accessibility_permission"),
 			)
 		})
 	}

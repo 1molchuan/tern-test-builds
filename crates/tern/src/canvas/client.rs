@@ -652,8 +652,9 @@ impl Canvases {
 			return;
 		};
 		if !link.keeps_canvases() {
-			let error = Error::Io(format!(
-				"the host's Tern is too old for canvases (protocol level {CANVAS_LEVEL} needed)"
+			let error = Error::Io(stencil_i18n::tr!(
+				"cli.canvas_client.the_host_s_tern_is_too_old",
+				CANVAS_LEVEL = stencil_i18n::Arg::display(&CANVAS_LEVEL),
 			));
 			self.fail(doc, error);
 			return;

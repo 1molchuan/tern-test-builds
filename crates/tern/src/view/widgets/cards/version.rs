@@ -11,6 +11,7 @@
 //!
 //! Styles: `styles/cards/version.css`.
 
+use stencil_i18n::tr;
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, EventKind, NodeId, Ui, ui};
 
@@ -58,10 +59,10 @@ enum Update {
 
 impl Update {
 	/// The command it runs, its icon and its label.
-	const fn parts(self) -> (&'static str, Icon, &'static str) {
+	fn parts(self) -> (&'static str, Icon, std::borrow::Cow<'static, str>) {
 		match self {
-			Self::Check => ("check_for_updates", Icon::Fetch, "Check for updates"),
-			Self::Restart => ("restart_to_update", Icon::Download, "Restart to update"),
+			Self::Check => ("check_for_updates", Icon::Fetch, tr!("widgets.cards_version.check_for_updates")),
+			Self::Restart => ("restart_to_update", Icon::Download, tr!("widgets.cards_version.restart_to_update")),
 		}
 	}
 }
@@ -82,7 +83,7 @@ impl Model {
 	/// What the card shows now.
 	fn of(app: &Tern) -> Self {
 		let build = crate::commit().map_or_else(
-			|| String::from("Development build"),
+			|| tr!("widgets.cards_version.development_build").into_owned(),
 			|commit| crate::short_commit(commit).to_owned(),
 		);
 		#[cfg(desktop)]
@@ -133,7 +134,7 @@ impl Card for Version {
 			ui.clear_children(nodes.update);
 			if let Some((_, icon, label)) = m.update.map(Update::parts) {
 				Component::<Tern>::mount(icon, ui, nodes.update);
-				ui.append_text(nodes.update, label);
+				ui.append_text(nodes.update, &label);
 			}
 		}
 	}
@@ -144,7 +145,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
 	let head = ui!(ui, body =>
 		<div class="wgc-head">
 			<span ref=ico class="wgc-ico" aria-hidden="true"/>
-			<span class="wgc-title">"Tern"</span>
+			<span class="wgc-title">{tr!("widgets.cards_version.tern")}</span>
 		</div>
 	);
 	glyph_into(ui, head.ico, &Glyph::Icon(Builtin::Version.icon()));
@@ -162,7 +163,7 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
 	let foot = ui!(ui, body =>
 		<div class="wgc-foot">
 			<span class="wgc-hint"/>
-			<button ref=notes class="wgc-btn" title="What's new: release notes">
+			<button ref=notes class="wgc-btn" title={tr!("widgets.cards_version.what_s_new_release_notes")}>
 				<i:history/>"Release notes"
 			</button>
 			<button ref=update class="wgc-btn"/>

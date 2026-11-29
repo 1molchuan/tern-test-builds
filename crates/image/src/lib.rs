@@ -59,6 +59,7 @@
 //! assert_eq!(bitmap.pixels, [Rgba8::new(255, 0, 0, 128)]);
 //! ```
 
+mod i18n;
 #[cfg(target_vendor = "apple")]
 mod apple;
 mod astc;
@@ -379,7 +380,7 @@ pub enum Error {
 	#[error("{0}")]
 	Malformed(String),
 	/// The image exceeds the caller's [`Limits`] or the address space.
-	#[error("image too large")]
+	#[error("{}", stencil_i18n::tr!("error.image_too_large"))]
 	TooLarge,
 }
 

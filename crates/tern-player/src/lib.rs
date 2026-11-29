@@ -29,6 +29,8 @@
 //! On native targets the replay core builds too: `examples/render.rs`
 //! renders a recording at chosen times to PNGs with the same [`Player`].
 
+/// Messages used by the player and its recording tools.
+pub mod i18n;
 mod pane;
 mod player;
 #[cfg(wasm)]

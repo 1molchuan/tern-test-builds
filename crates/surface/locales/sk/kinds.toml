@@ -1,0 +1,441 @@
+# Slovenčina
+
+[ask_phone]
+add_note = "✎ Pridať poznámku"
+
+[attachment]
+cancel_upload = "Zrušiť nahrávanie"
+processing = "Spracúva sa"
+remove = "Odstrániť"
+retry = "Skúsiť znova"
+upload_failed = "Nahrávanie zlyhalo"
+uploading = "Nahráva sa"
+
+[block]
+command_failed = "Príkaz zlyhal"
+command_failed_more_actions = "Príkaz zlyhal: ďalšie akcie"
+copy_output = "Kopírovať výstup"
+exit_code = "Návratový kód: {code}"
+native = "Natívne"
+native_view = "Natívne zobrazenie"
+output = "Výstup"
+raw = "Nespracované"
+raw_output = "Nespracovaný výstup"
+
+[breadcrumb]
+breadcrumb = "Navigačná cesta"
+
+[calendar]
+between_dates = "{start} – {end}"
+choose_a_date = "Vybrať dátum"
+date_span = "{start} – {end}{year}"
+day_label = "{weekday}, {day}. {month} {year}"
+long_date = "{day}. {month} {year}"
+month_april = "apríl"
+month_august = "august"
+month_december = "december"
+month_february = "február"
+month_january = "január"
+month_july = "júl"
+month_june = "jún"
+month_march = "marec"
+month_may = "máj"
+month_november = "november"
+month_october = "október"
+month_september = "september"
+month_short_april = "apr."
+month_short_august = "aug."
+month_short_december = "dec."
+month_short_february = "feb."
+month_short_january = "jan."
+month_short_july = "júl"
+month_short_june = "jún"
+month_short_march = "mar."
+month_short_may = "máj"
+month_short_november = "nov."
+month_short_october = "okt."
+month_short_september = "sep."
+month_year = "{month} {year}"
+next_month = "Nasledujúci mesiac"
+pick_a_date = "Vybrať dátum"
+pick_dates = "Vybrať dátumy"
+previous_month = "Predchádzajúci mesiac"
+ranges = "Rozsahy"
+short_date = "{day}. {month}"
+weekday_friday = "piatok"
+weekday_letter_friday = "P"
+weekday_letter_monday = "P"
+weekday_letter_saturday = "S"
+weekday_letter_sunday = "N"
+weekday_letter_thursday = "Š"
+weekday_letter_tuesday = "U"
+weekday_letter_wednesday = "S"
+weekday_monday = "pondelok"
+weekday_saturday = "sobota"
+weekday_sunday = "nedeľa"
+weekday_thursday = "štvrtok"
+weekday_tuesday = "utorok"
+weekday_wednesday = "streda"
+year_suffix = ", {year}"
+
+[carousel]
+next_slide = "Nasledujúca snímka"
+previous_slide = "Predchádzajúca snímka"
+slide = "Snímka {number}"
+slide_named = "Snímka {number}: {title}"
+slides = "Snímky"
+
+[chrome]
+status = "Stav"
+
+[code]
+collapse = "zbaliť ▾"
+expand = "Rozbaliť"
+expand_2 = "rozbaliť ▸"
+line = "riadok {number}"
+line_range = "riadky {from}{dash}{to}"
+more_characters = "… {count, plural, one {{count} ďalší znak} few {{count} ďalšie znaky} many {{count} ďalšieho znaku} other {{count} ďalších znakov}}"
+more_lines = "{count, plural, one {{count} ďalší riadok} few {{count} ďalšie riadky} many {{count} ďalšieho riadka} other {{count} ďalších riadkov}}"
+show_all_lines = "Zobraziť všetky riadky"
+show_fewer_lines = "Zobraziť menej riadkov"
+show_less = "Zobraziť menej"
+
+[data]
+clear = "Vymazať"
+clear_the_selection = "Zrušiť výber"
+copy_row = "Kopírovať riadok"
+select_all_rows = "Vybrať všetky riadky"
+select_named = "Vybrať {id}"
+selection = "Výber"
+
+[diff]
+no_changes = "Žiadne zmeny"
+unchanged_lines = "⋯ {count, plural, one {{count} nezmenený riadok} few {{count} nezmenené riadky} many {{count} nezmeneného riadka} other {{count} nezmenených riadkov}}"
+
+[doc]
+comment = "Komentár"
+comments = "Komentáre"
+copy = "Kopírovať"
+delete_comment = "Odstrániť komentár"
+discard_comment = "Zahodiť komentár"
+document = "Dokument"
+edit_comment = "Upraviť komentár"
+
+[editor]
+clear = "Vymazať"
+decrement = "Znížiť"
+increment = "Zvýšiť"
+message = "Správa"
+mode_named = "Režim: {label}"
+password = "Heslo"
+search = "Hľadať"
+show = "Zobraziť"
+
+[effort]
+thinking_effort = "Intenzita uvažovania"
+thinking_level = "Úroveň uvažovania"
+
+[forms_phone]
+clear = "Vymazať"
+delete = "Odstrániť"
+done = "Hotovo"
+files = "Súbory"
+insert = "Vložiť"
+save_changes = "Uložiť zmeny"
+subject_length = "Predmet {count}/{max}"
+
+[layout]
+canceled = "Zrušené"
+done = "Hotovo"
+failed = "Zlyhalo"
+pending = "Čaká"
+running = "Prebieha"
+show_all = "Zobraziť všetko  {label}"
+
+[md]
+source_number = "Zdroj {number}"
+
+[media]
+image_label = "{label} ({status})"
+image_loading = "obrázok sa načítava"
+image_loading_2 = "Obrázok sa načítava"
+image_unavailable = "obrázok nie je dostupný"
+image_unavailable_2 = "Obrázok nie je dostupný"
+not_an_image_format_tern_can = "Tern nedokáže zobraziť obrázok v tomto formáte"
+the_image_data_has_not_arrived = "Údaje obrázka ešte neboli doručené"
+the_image_is_loading = "Obrázok sa načítava"
+
+[mention_phone]
+file_preview = "Ukážka súboru"
+no_preview = "Bez ukážky"
+reading = "Číta sa…"
+
+[menu]
+menu = "Menu"
+
+[message]
+message_actions = "Akcie so správou"
+reactions = "Reakcie"
+
+[motion]
+working = "Pracuje sa"
+
+[otp]
+character_empty = "Znak {number} z {length}"
+character_filled = "Znak {number} z {length}: vyplnený"
+character_visible = "Znak {number} z {length}: {c}"
+one_time_code = "Jednorazový kód"
+
+[pager]
+all_noun_shown = "Zobrazuje sa všetko ({count, plural, other {{digits}{noun}}})"
+all_shown = "Zobrazuje sa všetko"
+items_left = "{count, plural, other {Zostáva: {digits}}}"
+loading = "Načítava sa…"
+next_page = "Ďalšia strana"
+of_count = "z {digits}{noun}"
+page = "Strana"
+page_number = "Strana {number}"
+pages_left = "{count, plural, one {Zostáva {digits} strana} few {Zostávajú {digits} strany} many {Zostáva {digits} strany} other {Zostáva {digits} strán}}"
+pagination = "Stránkovanie"
+previous_page = "Predchádzajúca strana"
+show_count = "{count, plural, other {Zobraziť viac: {digits}{noun}}}"
+show_more = "Zobraziť viac{noun}"
+
+[panels_phone]
+add_note = "Pridať poznámku"
+cancel = "Zrušiť"
+cancel_job = "Zrušiť úlohu"
+continue = "Pokračovať"
+copy = "Kopírovať"
+copy_open_code = "Kopírovať kód a &otvoriť {site}"
+copy_plan = "Kopírovať plán"
+job = "Úloha"
+jobs = "Úlohy"
+later = "Neskôr"
+more = "Viac"
+open_page = "Otvoriť stránku"
+open_sign_in_page = "Otvoriť prihlasovaciu stránku"
+paste = "Prilepiť"
+plan = "Plán"
+plan_tokens = "Tokeny: {used}"
+pull_to_refresh = "Potiahnutím obnovíte"
+release_to_refresh = "Uvoľnením obnovíte"
+sign_in = "Prihlásiť sa"
+usage = "Využitie"
+
+[phone_sheet]
+all_commands = "Všetky príkazy"
+commands = "Príkazy"
+done = "Hotovo"
+
+[picker]
+close = "Zavrieť"
+nothing_to_preview = "Nie je čo zobraziť"
+
+[picker_bar]
+scopes = "Rozsahy"
+
+[picker_phone]
+add_fallback = "Pridať záložný model"
+add_to_the_model_cycle = "Pridať do cyklu modelov"
+behaviour = "Správanie"
+clear_model = "Zrušiť výber modelu"
+context = "Kontext"
+copy_id = "Kopírovať ID"
+done = "Hotovo"
+fallback_chain = "Reťazec záložných modelov"
+fallback_number = "záložný model {number}"
+in_the_model_cycle = "V cykle modelov"
+intelligence = "Inteligencia"
+leave_the_model_cycle = "Odstrániť z cyklu modelov"
+model_and_fallbacks = "Model a záložné modely"
+models = "Modely"
+more_actions = "Ďalšie akcie"
+move_down = "Presunúť nadol"
+move_up = "Presunúť nahor"
+pick_model = "Vybrať model"
+primary = "primárny"
+primary_thinking = "primárny · uvažovanie: {level}"
+protected = "chránený"
+protects_and_falls_back_to = "Chráni a v prípade potreby prepne na"
+remove = "Odstrániť"
+remove_chain = "Odstrániť reťazec"
+removed_model = "Odstránil sa model {model}"
+reorder = "Zmeniť poradie"
+replace = "Nahradiť"
+roles = "Roly"
+speed = "Rýchlosť"
+thinking_for = "Čas uvažovania: "
+thinking_level = "Úroveň uvažovania"
+undo = "Vrátiť späť"
+
+[picker_render]
+clear_search = "Vymazať vyhľadávanie"
+close_esc = "Zavrieť  esc"
+delete = "Odstrániť"
+keep = "Ponechať"
+keep_shortcut = "Ponechať  {keys}"
+no_items = "Zatiaľ nič v kategórii „{noun}“"
+no_matches = "V kategórii „{noun}“ sa pre „{query}“ nič nenašlo"
+scope = "Rozsah"
+search_noun = "Hľadať v kategórii „{noun}“…"
+
+[prefs]
+close = "Zavrieť"
+close_settings = "Zavrieť nastavenia"
+close_settings_esc = "Zavrieť nastavenia  esc"
+edit = "Upraviť…"
+no_settings_match = "Pre „{query}“ sa nenašli žiadne nastavenia"
+not_set = "Nenastavené"
+nothing_to_set_here = "Tu nie je čo nastaviť"
+search_count = "Hľadať · {total}"
+search_settings = "Hľadať v nastaveniach"
+settings = "Nastavenia"
+settings_matching = "Nastavenia pre „{query}“"
+this_page_has_no_settings_that = "Na tejto stránke momentálne nie sú žiadne použiteľné nastavenia."
+try_a_shorter_word_or_the = "Skúste kratšie slovo alebo názov stránky."
+type_to_search = "Začnite písať a vyhľadajte"
+
+[questions]
+answered = "Zodpovedané"
+back = "Späť"
+next = "Ďalej"
+skip = "Preskočiť"
+submit = "Odoslať"
+
+[run]
+clear_output = "Vymazať výstup"
+done = "Hotovo"
+exit_code = "návratový kód {code}"
+failed_to_start = "Nepodarilo sa spustiť: {reason}"
+killed = "Vynútene ukončené"
+run = "Spustiť"
+run_shell = "Spustiť pomocou {shell}"
+running = "Prebieha"
+stop = "Zastaviť"
+stop_interrupt_the_command = "Zastaviť: prerušiť príkaz"
+stopped = "Zastavené"
+stopping = "Zastavuje sa…"
+stopping_command = "Príkaz sa zastavuje"
+
+[scroll]
+jump_to_latest = "Prejsť na najnovšie"
+more = "viac"
+more_bare = "Viac"
+more_below_count = "Nižšie: {count} {items}. Posuňte sa nadol"
+more_below_scroll_down = "Ďalší obsah je nižšie. Posuňte sa nadol"
+more_noun = "ďalšie: {count, plural, one {{singular}} other {{plural}}}"
+new = "nové"
+new_count = "{count} {items}, prejsť na najnovšie"
+new_noun = "nové: {count, plural, one {{singular}} other {{plural}}}"
+scroll_down = "Posunúť nadol"
+
+[shell]
+color = "Farba"
+effects = "Efekty"
+expand = "Rozbaliť"
+failed_executable_part_inspect_for_exit = "Spustiteľná časť zlyhala. Skontrolujte jej návratový kód."
+idioms = "Idiómy"
+inline_vars = "Vnorené premenné"
+inspect = "Preskúmať"
+inspect_command = "Preskúmať príkaz"
+layers = "Vrstvy"
+layers_split_and_inspector = "Vrstvy, rozdelenie a inšpektor"
+live = "Naživo"
+original = "Pôvodné"
+pause = "Pozastaviť"
+play = "Prehrať"
+pseudo = "Pseudo"
+raw = "Surové"
+raw_is_always_a_single_exact = "Surové zobrazenie má vždy jediný panel s presným znením zdroja"
+replay_position_arrows_step_home_resets = "Poloha prehrávania: šípky posúvajú po krokoch, Home vráti na začiatok, End prepne späť na živé zobrazenie"
+replay_unavailable_no_retained_execution_history = "Prehrávanie nie je dostupné: história vykonávania sa neuchovala"
+reset = "Obnoviť"
+retained_execution_history_was_truncated = "Uchovaná história vykonávania bola skrátená"
+shell_visualization = "Vizualizácia shellu"
+shell_visualization_unavailable_presentation_is_required = "Vizualizácia shellu nie je dostupná: vyžaduje sa prezentácia."
+show_all_lines = "Zobraziť všetky riadky"
+show_fewer_lines = "Zobraziť menej riadkov"
+show_less = "Zobraziť menej"
+split = "Rozdeliť"
+step = "Krok"
+switch_to_pseudo = "Prepnúť na pseudozobrazenie"
+switch_to_raw = "Prepnúť na surové zobrazenie"
+unwrap = "Vypnúť zalamovanie"
+view_pseudo_switch_to_raw = "Zobrazenie: pseudo; prepnúť na surové zobrazenie"
+view_raw_switch_to_pseudo = "Zobrazenie: surové; prepnúť na pseudozobrazenie"
+visible_output_at_replay_cursor = "Výstup viditeľný na aktuálnej pozícii prehrávania"
+visualization = "Vizualizácia"
+visualization_options = "Možnosti vizualizácie"
+
+[skeleton]
+loading = "Načítava sa"
+
+[split]
+double_click_to_reset = "Obnoviť dvojitým kliknutím"
+resize_panes = "Zmeniť veľkosť panelov"
+
+[stacktrace]
+copy_trace = "Kopírovať výpis zásobníka"
+no_source_for_this_frame = "Zdrojový kód pre tento rámec nie je dostupný"
+
+[switch]
+off = "Vypnuté"
+on = "Zapnuté"
+
+[term]
+collapse_the_output = "Zbaliť výstup"
+earlier_lines = "{count, plural, one {{count} predchádzajúci riadok} few {{count} predchádzajúce riadky} many {{count} predchádzajúceho riadka} other {{count} predchádzajúcich riadkov}}"
+expand = "Rozbaliť"
+fallback = "náhradné zobrazenie"
+fallback_rows = "Náhradné riadky ({count})"
+more_lines = "{count, plural, one {{count} ďalší riadok} few {{count} ďalšie riadky} many {{count} ďalšieho riadka} other {{count} ďalších riadkov}}"
+show_all_output = "Zobraziť celý výstup"
+show_less = "Zobraziť menej"
+
+[tool]
+allow = "Povoliť"
+allow_this = "Povoliť?"
+allow_this_command = "Povoliť tento príkaz?"
+allowed_once = "Povolené jednorazovo"
+allowed_this_session = "Povolené pre túto reláciu"
+always_allowed = "Vždy povolené"
+copy_command = "Kopírovať príkaz"
+denied = "Zamietnuté"
+deny = "Zamietnuť"
+exit_code = "návratový kód {code}"
+needs_your_approval = "Vyžaduje sa vaše schválenie"
+scope_always = "Vždy"
+scope_once = "Len tentoraz"
+scope_session = "Pre túto reláciu"
+show_all = "Zobraziť všetko"
+show_all_2 = "Zobraziť všetko  {label}"
+
+[trace]
+done = "Hotovo"
+failed = "Zlyhalo"
+failed_after = "Zlyhalo po {duration}"
+open_named = "Otvoriť {name}"
+queued = "Vo fronte"
+reasoning = "Uvažovanie"
+sources = "Zdroje"
+steps = "· {count, plural, one {{count} krok} few {{count} kroky} many {{count} kroka} other {{count} krokov}}"
+thought_for = "Čas uvažovania: {duration}"
+worked_for = "Čas práce: {duration}"
+working = "Pracuje sa"
+
+[web]
+click_to_load = "Načítať kliknutím"
+click_to_load_the_page = "Načítať stránku kliknutím"
+click_to_use_the_page = "Kliknutím začať používať stránku"
+esc_returns_to_the_chat = "Kláves Esc vás vráti do četu"
+loading = "Načítava sa…"
+visit = "Navštíviť"
+web_page = "Webová stránka: {name}"
+web_page_default = "Webová stránka"
+
+[work]
+all_done = "Všetko je hotové"
+completed_todos = "Úlohy: hotových {done} z {total}"
+open_named = "Otvoriť {name}"
+todos = "Úlohy"

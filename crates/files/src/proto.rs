@@ -226,11 +226,30 @@ pub enum DecodeError {
 	Unknown,
 }
 
+// The listing protocol still transports strings rather than error kinds. Keep
+// these spellings on the wire; the front end localizes them when drawing.
+pub(crate) const LIST_PERMISSION_DENIED: &str = "No permission";
+pub(crate) const LIST_NOT_FOUND: &str = "No such file or directory";
+pub(crate) const LIST_NOT_A_FOLDER: &str = "Not a folder";
+pub(crate) const LIST_LOOP: &str = "Loop";
+
+/// Localizes a known listing or root-open error. Other messages come from
+/// the underlying OS and are passed through.
+pub fn listing_error_message(message: &str) -> std::borrow::Cow<'_, str> {
+	match message {
+		LIST_PERMISSION_DENIED => stencil_i18n::tr!("listing.permission_denied"),
+		LIST_NOT_FOUND => stencil_i18n::tr!("listing.not_found"),
+		LIST_NOT_A_FOLDER => stencil_i18n::tr!("listing.not_a_folder"),
+		LIST_LOOP => stencil_i18n::tr!("listing.loop"),
+		_ => std::borrow::Cow::Borrowed(message),
+	}
+}
+
 impl std::fmt::Display for DecodeError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str(match self {
-			Self::Malformed => "malformed files message",
-			Self::Unknown => "files message of a newer protocol",
+		f.write_str(&match self {
+			Self::Malformed => stencil_i18n::tr!("protocol.malformed"),
+			Self::Unknown => stencil_i18n::tr!("protocol.newer"),
 		})
 	}
 }

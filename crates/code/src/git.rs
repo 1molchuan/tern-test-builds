@@ -146,10 +146,10 @@ pub enum Baseline {
 
 impl Baseline {
 	/// The block chrome's chip text.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Index => "vs index",
-			Self::Head => "vs HEAD",
+			Self::Index => stencil_i18n::tr!("baseline.index"),
+			Self::Head => stencil_i18n::tr!("baseline.head"),
 		}
 	}
 }

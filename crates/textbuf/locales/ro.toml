@@ -1,0 +1,17 @@
+[change]
+base_len = "Setul de modificări necesită {expected} octeți, dar textul are {actual}"
+char_boundary = "Poziția {at} nu se află la limita dintre caractere"
+out_of_bounds = "Modificarea {range} depășește sfârșitul textului ({base_len} octeți)"
+unordered = "Modificarea {range} nu este în ordinea corectă sau se suprapune cu alta"
+
+[encoding]
+mixed = "Mixt"
+restart = "Codificarea nu este {assumed}: decodează din nou folosind {fallback}"
+
+[ot]
+base_len = "Modificarea necesită {actual} octeți, dar textul avea {expected}"
+future = "Baza {base} este mai recentă decât versiunea {version}"
+stale = "Baza {base} este mai veche decât {oldest}"
+
+[search]
+multiline = "Tiparele găsesc potriviri doar în cadrul unei singure linii"

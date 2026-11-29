@@ -504,6 +504,8 @@ pub struct PluginState {
 	pending_views:  Vec<plugin::PendingView>,
 	/// Canvas envelopes waiting for their pane's terminal transport.
 	pending_canvas: Vec<(u64, Vec<u8>)>,
+	/// The window's resolved locale, also for hosts that attach later.
+	locale:         stencil_i18n::Locale,
 	/// The host halves of this machine's plugins, run here while no daemon
 	/// runs this machine's panes (started with the first pane that runs
 	/// here).
@@ -607,6 +609,7 @@ impl Session {
 			themes,
 			out: Outbox {
 				toasts: Vec::new(),
+				commit_toasts: Vec::new(),
 				clipboard: None,
 				primary: None,
 				copy_asks: Vec::new(),
@@ -711,6 +714,7 @@ impl Session {
 				icons:                 Vec::new(),
 				pending_views:         Vec::new(),
 				pending_canvas:        Vec::new(),
+				locale:                stencil_i18n::active_locale(),
 				#[cfg(desktop)]
 				local:                 None,
 				#[cfg(desktop)]
@@ -1395,7 +1399,10 @@ impl Session {
 			return;
 		}
 		if unreachable {
-			pane.error = Some(format!("Not connected to {name}"));
+			pane.error = Some(stencil_i18n::tr!(
+				"cli.session.not_connected_to",
+				name = stencil_i18n::Arg::display(&name),
+			));
 			return;
 		}
 		// A block runs no program to confine.
@@ -1405,9 +1412,7 @@ impl Session {
 			&& !daemon.runs_limits()
 		{
 			pane.error = Some(if here {
-				String::from(
-					"This tab's resource limits need a newer session daemon: run Restart session daemon",
-				)
+				stencil_i18n::tr!("cli.session.this_tab_s_resource_limits_need_a").into_owned()
 			} else {
 				let old = crate::view::hosts::too_old(&name, "run this tab under its resource limits");
 				format!("{}. {}", old.title, old.detail)
@@ -1621,7 +1626,7 @@ impl Session {
 				pane.error = Some(text.clone());
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
-					text:  String::from("Could not start the shell"),
+					text:  stencil_i18n::tr!("cli.session.could_not_start_the_shell").into_owned(),
 					sub:   text,
 					pane:  Some(id),
 				});
@@ -3064,9 +3069,12 @@ impl Session {
 		match self.host(host).and_then(|h| h.link.client()) {
 			Some(client) if client.runs_limits() => client
 				.room()
-				.ok_or_else(|| format!("{name} runs no programs")),
+				.ok_or_else(|| stencil_i18n::tr!(
+					"cli.session.runs_no_programs",
+					name = stencil_i18n::Arg::display(&name),
+				)),
 			Some(_) if hosts::on_this_machine(host) => {
-				Err(String::from("Needs a newer session daemon: run Restart session daemon"))
+				Err(stencil_i18n::tr!("cli.session.needs_a_newer_session_daemon_run_restart").into_owned())
 			},
 			Some(_) => {
 				let old = crate::view::hosts::too_old(&name, "limit its tabs");
@@ -3076,9 +3084,12 @@ impl Session {
 			// does not depend on this one.
 			None if hosts::on_this_machine(host) && self.ephemeral => Ok(HEADLESS_ROOM),
 			None if hosts::on_this_machine(host) => {
-				crate::limits::this_room().ok_or_else(|| String::from("Tern runs no programs here"))
+				crate::limits::this_room().ok_or_else(|| stencil_i18n::tr!("cli.session.tern_runs_no_programs_here").into_owned())
 			},
-			None => Err(format!("Not connected to {name}")),
+			None => Err(stencil_i18n::tr!(
+				"cli.session.not_connected_to",
+				name = stencil_i18n::Arg::display(&name),
+			)),
 		}
 	}
 
@@ -3395,7 +3406,7 @@ impl Session {
 		let sub = format!("{} → {}", name(from), name(to));
 		self.out.toasts.push(Toast {
 			level: ToastLevel::Info,
-			text: String::from("Panes can't move to another host"),
+			text: stencil_i18n::tr!("cli.session.panes_can_t_move_to_another_host").into_owned(),
 			sub,
 			pane: None,
 		});
@@ -3895,7 +3906,10 @@ impl NotificationFilters {
 					Ok(filter) => self.parsed.push(filter),
 					Err(error) => toasts.push(Toast {
 						level: ToastLevel::Error,
-						text:  format!("Ignoring notification filter {rule:?}"),
+						text:  stencil_i18n::tr!(
+							"cli.session.ignoring_notification_filter",
+							rule_formatted = format!("{:?}", rule),
+						),
 						sub:   error.to_string(),
 						pane:  None,
 					}),
@@ -4024,7 +4038,7 @@ const fn splitmix(state: &mut u64) -> u64 {
 fn unsaved_toast(error: String) -> Toast {
 	Toast {
 		level: ToastLevel::Error,
-		text:  String::from("Could not save settings"),
+		text:  stencil_i18n::tr!("cli.session.could_not_save_settings").into_owned(),
 		sub:   error,
 		pane:  None,
 	}
@@ -4033,7 +4047,7 @@ fn unsaved_toast(error: String) -> Toast {
 /// The toast for a long command that finished out of sight in pane `id`.
 fn finished_toast(id: u64, line: &str, status: i32, took: Duration) -> Toast {
 	let name = if line.is_empty() {
-		String::from("Command")
+		stencil_i18n::tr!("cli.session.command").into_owned()
 	} else {
 		format!("“{line}”")
 	};
@@ -4042,7 +4056,11 @@ fn finished_toast(id: u64, line: &str, status: i32, took: Duration) -> Toast {
 	} else {
 		(ToastLevel::Error, format!("{name} failed"))
 	};
-	Toast { level, text, sub: format!("exit {status} · {}", duration(took)), pane: Some(id) }
+	Toast { level, text, sub: stencil_i18n::tr!(
+		"cli.session.exit",
+		status = stencil_i18n::Arg::display(&status),
+		value_2 = stencil_i18n::Arg::display(&(duration(took))),
+	), pane: Some(id) }
 }
 
 /// A short duration: `850ms`, `12.3s`, `4m 05s`, `1h 02m`.

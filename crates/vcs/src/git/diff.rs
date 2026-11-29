@@ -302,7 +302,10 @@ fn index_change(repo: &gix::Repository, change: gix::diff::index::Change) -> Res
 			..
 		} => {
 			if copy {
-				return Err(Error::backend("git diff --cached", "unexpected copy tracking"));
+				return Err(Error::backend(
+					"git diff --cached",
+					stencil_i18n::tr!("diff.unexpected_copy_tracking"),
+				));
 			}
 			let identical = source_id == id;
 			FileChange {
@@ -423,7 +426,7 @@ struct BudgetExceeded;
 
 impl std::fmt::Display for BudgetExceeded {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.write_str("diff render output exceeded the byte budget")
+		f.write_str(&stencil_i18n::tr!("diff.budget_exceeded"))
 	}
 }
 
@@ -528,12 +531,12 @@ fn render_change(
 	let old_kind = change
 		.old_mode
 		.or(change.new_mode)
-		.ok_or_else(|| Error::backend("git diff", "change has no file mode"))?
+		.ok_or_else(|| Error::backend("git diff", stencil_i18n::tr!("diff.missing_file_mode")))?
 		.kind();
 	let new_kind = change
 		.new_mode
 		.or(change.old_mode)
-		.ok_or_else(|| Error::backend("git diff", "change has no file mode"))?
+		.ok_or_else(|| Error::backend("git diff", stencil_i18n::tr!("diff.missing_file_mode")))?
 		.kind();
 	cache
 		.set_resource(
@@ -623,7 +626,7 @@ fn render_change(
 			Ok(text)
 		},
 		gix::diff::blob::platform::prepare_diff::Operation::ExternalCommand { .. } => {
-			Err(Error::backend("git diff", "external diff drivers cannot be rendered in-process"))
+			Err(Error::backend("git diff", stencil_i18n::tr!("diff.external_driver")))
 		},
 	}
 }
@@ -1219,7 +1222,7 @@ fn index_mode(mode: gix::index::entry::Mode) -> Result<Option<gix::objs::tree::E
 	mode
 		.to_tree_entry_mode()
 		.map(Some)
-		.ok_or_else(|| Error::backend("git diff", "invalid index entry mode"))
+		.ok_or_else(|| Error::backend("git diff", stencil_i18n::tr!("diff.invalid_index_mode")))
 }
 
 fn path_string(path: &BStr) -> String {

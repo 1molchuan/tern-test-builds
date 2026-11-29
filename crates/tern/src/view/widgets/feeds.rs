@@ -16,6 +16,7 @@
 //! `widgets fixture` ([`Feeds::fixture`]) stops them and lays out fixed
 //! data instead, so scenarios shoot the same pixels every run.
 
+use stencil_i18n::tr;
 use std::{collections::VecDeque, time::Duration};
 
 use jiff::Timestamp;
@@ -389,7 +390,7 @@ pub fn fetch(app: &mut Tern, fresh: bool) {
 	if ephemeral {
 		feeds
 			.failed
-			.get_or_insert_with(|| String::from("headless sessions don't run omp"));
+			.get_or_insert_with(|| tr!("widgets.feeds.headless_sessions_don_t_run_omp").into_owned());
 		return;
 	}
 	let wake = feeds.wake.clone();

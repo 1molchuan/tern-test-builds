@@ -16,21 +16,15 @@ use crate::{WebDocument, WebEvent, WebInspector, WebLayer, call::WebCall, extens
 
 /// The command words the web views own.
 pub const COMMANDS: CommandSet = CommandSet::new("webview", &[
-	Form::text(
-		"webview",
-		"SEL EVENT...",
-		"what the element's web view reports, as a page would: \
-		 title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \"TEXT\", \
-		 loading P, history BACK FORWARD, focus on|off, scrolled Y down|up, security-key or painted",
-	),
-	Form::text(
-		"webcall",
-		"SEL JSON",
-		"a web call on the element's native page, e.g. webcall .page \
-		 {\"op\":\"eval\",\"function\":\"() => document.title\"}",
-	),
-	Form::text("webreports", "SEL", "what the element's driven page reported lately"),
+	Form::localized("webview", "SEL EVENT...", "command.webview", crate::i18n::t),
+	Form::localized("webcall", "SEL JSON", "command.webcall", webcall_help),
+	Form::localized("webreports", "SEL", "command.webreports", crate::i18n::t),
 ]);
+
+/// Splices in the unchanged JSON example after translating the description.
+fn webcall_help(key: &str) -> std::borrow::Cow<'static, str> {
+	stencil_i18n::tr!(key, example = r#"{"op":"eval","function":"() => document.title"}"#).into()
+}
 
 /// `webview SELECTOR EVENT…` (`args`: the words after `webview`): the web
 /// view of the first element matching `SELECTOR` (one token: quote
@@ -62,21 +56,23 @@ pub fn webview(driver: &mut dyn Driver, args: &[Token]) -> Result<Option<Json>, 
 /// scrolled Y down|up`, `SELECTOR security-key` and `SELECTOR painted` (the
 /// words after `webview`).
 fn parse_webview(args: &[Token]) -> Result<(String, WebEvent), String> {
-	const USAGE: &str =
-		"webview: expected SELECTOR \
-		 title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \"TEXT\", \
-		 loading P, history BACK FORWARD, focus on|off, scrolled Y down|up, security-key or painted";
 	let [selector, kind, value @ ..] = args else {
-		return Err(USAGE.to_owned());
+		return Err(stencil_i18n::tr!("error.usage").into_owned());
 	};
 	let text = || match value {
 		[text] => Ok(text.text.clone()),
-		_ => Err(format!("webview {}: expected one \"TEXT\"", kind.text)),
+		_ => Err(stencil_i18n::tr!("error.event_text", kind = &kind.text)),
 	};
 	let flag = |t: &Token, yes: &str, no: &str| match t.text.as_str() {
 		w if w == yes => Ok(true),
 		w if w == no => Ok(false),
-		w => Err(format!("webview {}: expected {yes}|{no}, got {w:?}", kind.text)),
+		w => Err(stencil_i18n::tr!(
+			"error.event_flag",
+			kind = &kind.text,
+			yes = yes,
+			no = no,
+			word = format!("{w:?}"),
+		)),
 	};
 	let event = match kind.text.as_str() {
 		"title" => WebEvent::Title(text()?),
@@ -92,7 +88,7 @@ fn parse_webview(args: &[Token]) -> Result<(String, WebEvent), String> {
 			args.arity(1)?;
 			let p = args.num(0, "P")?;
 			if !(0.0..=1.0).contains(&p) {
-				return Err(format!("webview loading: P must be in [0, 1], got {p}"));
+				return Err(stencil_i18n::tr!("error.progress", p = p));
 			}
 			WebEvent::Progress(p)
 		},
@@ -101,18 +97,18 @@ fn parse_webview(args: &[Token]) -> Result<(String, WebEvent), String> {
 				back:    flag(back, "true", "false")?,
 				forward: flag(forward, "true", "false")?,
 			},
-			_ => return Err("webview history: expected BACK FORWARD (true|false)".to_owned()),
+			_ => return Err(stencil_i18n::tr!("error.history").into_owned()),
 		},
 		"focus" => match value {
 			[on] => WebEvent::Focus(flag(on, "on", "off")?),
-			_ => return Err("webview focus: expected on|off".to_owned()),
+			_ => return Err(stencil_i18n::tr!("error.focus").into_owned()),
 		},
 		"scrolled" => match value {
 			[y, way] => {
 				let y = Args { head: "webview scrolled", args: std::slice::from_ref(y) }.num(0, "Y")?;
 				WebEvent::Scrolled { y, down: flag(way, "down", "up")? }
 			},
-			_ => return Err("webview scrolled: expected Y down|up".to_owned()),
+			_ => return Err(stencil_i18n::tr!("error.scrolled").into_owned()),
 		},
 		"security-key" => {
 			Args { head: "webview security-key", args: value }.arity(0)?;
@@ -122,7 +118,7 @@ fn parse_webview(args: &[Token]) -> Result<(String, WebEvent), String> {
 			Args { head: "webview painted", args: value }.arity(0)?;
 			WebEvent::Painted
 		},
-		_ => return Err(USAGE.to_owned()),
+		_ => return Err(stencil_i18n::tr!("error.usage").into_owned()),
 	};
 	Ok((selector.text.clone(), event))
 }
@@ -144,10 +140,13 @@ pub fn parse_webcall(line: &str) -> Result<(String, WebCall), String> {
 	let rest = rest(line);
 	match rest.find('{') {
 		Some(at) if !rest[..at].trim().is_empty() => serde_json::from_str::<Json>(&rest[at..])
-			.map_err(|e| format!("webcall: bad JSON: {e}"))
-			.and_then(|call| crate::call::parse_call(&call).map_err(|e| format!("webcall: {e}")))
+			.map_err(|e| stencil_i18n::tr!("error.call_json", error = e.to_string()))
+			.and_then(|call| crate::call::parse_call(&call).map_err(|e| stencil_i18n::tr!(
+				"error.call_failed",
+				error = e,
+			)))
 			.map(|call| (rest[..at].trim().to_owned(), call)),
-		_ => Err("webcall: expected SELECTOR JSON".to_owned()),
+		_ => Err(stencil_i18n::tr!("error.webcall").into_owned()),
 	}
 }
 
@@ -157,7 +156,7 @@ pub fn parse_webcall(line: &str) -> Result<(String, WebCall), String> {
 /// No selector.
 pub fn parse_webreports(line: &str) -> Result<String, String> {
 	match rest(line) {
-		"" => Err("webreports: expected SELECTOR".to_owned()),
+		"" => Err(stencil_i18n::tr!("error.webreports").into_owned()),
 		selector => Ok(selector.to_owned()),
 	}
 }
@@ -171,7 +170,7 @@ pub fn web_target(doc: &mut Document, selector: &str) -> Result<NodeId, String> 
 	dump::query(doc, selector)?
 		.into_iter()
 		.find(|&n| doc.web_slot(n).is_some())
-		.ok_or_else(|| format!("no element matching `{selector}` has a web view"))
+		.ok_or_else(|| stencil_i18n::tr!("error.no_view", selector = selector))
 }
 
 /// The document's web views, in the order they were embedded.

@@ -106,13 +106,17 @@ impl WindowControls {
 			return;
 		}
 		let body = ui.body();
+		let minimize = stencil_i18n::tr!("controls.minimize");
+		let maximize = stencil_i18n::tr!("controls.maximize");
+		let close = stencil_i18n::tr!("controls.close");
 		let r = ui!(ui, body =>
-			<div class="csd-ctl" role="group" aria-label="Window">
-				<button class="icon-btn csd-min" title="Minimize" aria-label="Minimize"
+			<div class="csd-ctl" role="group" aria-label={stencil_i18n::tr!("controls.window")}>
+				<button class="icon-btn csd-min" title={minimize.clone()} aria-label={minimize}
 					on:click={|app: &mut A, _| ask(app, Action::Minimize)}><i:minus/></button>
-				<button ref=maximize class="icon-btn csd-max" title="Maximize" aria-label="Maximize"
+				<button ref=maximize class="icon-btn csd-max"
+					title={maximize.clone()} aria-label={maximize}
 					on:click={|app: &mut A, _| ask(app, Action::Maximize)}><i:expand/></button>
-				<button class="icon-btn csd-close" title="Close" aria-label="Close"
+				<button class="icon-btn csd-close" title={close.clone()} aria-label={close}
 					on:click={|app: &mut A, _| ask(app, Action::Close)}><i:x/></button>
 			</div>
 		);
@@ -126,13 +130,16 @@ impl WindowControls {
 			return;
 		}
 		let body = ui.body();
+		let close = stencil_i18n::tr!("controls.close");
+		let minimize = stencil_i18n::tr!("controls.minimize");
+		let full_screen = stencil_i18n::tr!("controls.full_screen");
 		let r = ui!(ui, body =>
-			<div class="csd-ctl tl-ctl" role="group" aria-label="Window">
-				<button ref=close class="tl tl-close" title="Close" aria-label="Close"
+			<div class="csd-ctl tl-ctl" role="group" aria-label={stencil_i18n::tr!("controls.window")}>
+				<button ref=close class="tl tl-close" title={close.clone()} aria-label={close}
 					on:click={|app: &mut A, _| ask(app, Action::Close)}><i:x/></button>
-				<button class="tl tl-min" title="Minimize" aria-label="Minimize"
+				<button class="tl tl-min" title={minimize.clone()} aria-label={minimize}
 					on:click={|app: &mut A, _| ask(app, Action::Minimize)}><i:minus/></button>
-				<button class="tl tl-zoom" title="Enter full screen" aria-label="Enter full screen"
+				<button class="tl tl-zoom" title={full_screen.clone()} aria-label={full_screen}
 					on:click={|app: &mut A, ev| {
 						ask(app, if ev.mods.alt { Action::Maximize } else { Action::FullScreen });
 					}}><i:full-screen/></button>

@@ -18,6 +18,7 @@
 //! when empty), so the bar updates in place; only an app icon changing
 //! mounts the tiles again.
 
+use stencil_i18n::tr;
 use std::fmt::Write as _;
 
 use stencil_tern_icons::Icon;
@@ -38,9 +39,9 @@ use crate::{
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "dots", label: "Dots" },
-	StyleDef { word: "tiles", label: "Tiles" },
-	StyleDef { word: "chips", label: "Chips" },
+	StyleDef { word: "dots", label: "widgets.skins_agents.dots" },
+	StyleDef { word: "tiles", label: "widgets.skins_agents.tiles" },
+	StyleDef { word: "chips", label: "widgets.skins_agents.chips" },
 	Style::Text.def(),
 ];
 
@@ -114,23 +115,22 @@ impl Group {
 	/// What `n` agents of it are, in words (`2 working`, `1 needs you`).
 	fn count(self, n: usize) -> String {
 		match self {
-			Self::Waiting if n == 1 => String::from("1 needs you"),
-			Self::Waiting => format!("{n} need you"),
-			Self::Failed => format!("{n} failed"),
-			Self::Working => format!("{n} working"),
-			Self::Done => format!("{n} done"),
-			Self::Idle => format!("{n} idle"),
+			Self::Waiting => tr!("widgets.skins_agents.need_you", n = n),
+			Self::Failed => tr!("widgets.skins_agents.failed", n = stencil_i18n::Arg::display(&n)),
+			Self::Working => tr!("widgets.skins_agents.working", n = stencil_i18n::Arg::display(&n)),
+			Self::Done => tr!("widgets.skins_agents.done", n = stencil_i18n::Arg::display(&n)),
+			Self::Idle => tr!("widgets.skins_agents.idle", n = stencil_i18n::Arg::display(&n)),
 		}
 	}
 
 	/// What one agent of it is doing, for the tooltip.
-	const fn phrase(self) -> &'static str {
+	fn phrase(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Waiting => "waiting on you",
-			Self::Failed => "failed",
-			Self::Working => "working",
-			Self::Done => "done",
-			Self::Idle => "idle",
+			Self::Waiting => tr!("widgets.skins_agents.phrase_waiting"),
+			Self::Failed => tr!("widgets.skins_agents.phrase_failed"),
+			Self::Working => tr!("widgets.skins_agents.phrase_working"),
+			Self::Done => tr!("widgets.skins_agents.phrase_done"),
+			Self::Idle => tr!("widgets.skins_agents.phrase_idle"),
 		}
 	}
 
@@ -211,7 +211,7 @@ fn neediest(agents: &[Agent]) -> Option<u64> {
 /// The tooltip: the counts, then each agent and what it does.
 fn title(agents: &[Agent]) -> String {
 	if agents.is_empty() {
-		return String::from("No agent in any tab");
+		return tr!("widgets.skins_agents.no_agent_in_any_tab").into_owned();
 	}
 	let mut out = Group::ALL
 		.into_iter()
@@ -230,7 +230,7 @@ fn title(agents: &[Agent]) -> String {
 /// when every agent rests, `No agents` without one.
 fn headline(agents: &[Agent]) -> (String, Option<Group>) {
 	let Some(top) = agents.first().map(|a| a.group) else {
-		return (String::from("No agents"), None);
+		return (tr!("widgets.skins_agents.no_agents").into_owned(), None);
 	};
 	match top {
 		Group::Idle => (String::from("idle"), Some(Group::Idle)),
@@ -278,7 +278,7 @@ fn dots(agents: &[Agent]) -> Vec<El> {
 /// then `+N`; the sparkle and `No agents` without one.
 fn tiles(agents: &[Agent]) -> Vec<El> {
 	if agents.is_empty() {
-		return vec![mark(), El::span("wg-v").text("No agents")];
+		return vec![mark(), El::span("wg-v").text(tr!("widgets.skins_agents.no_agents"))];
 	}
 	let row = El::span("wg-agents-tiles")
 		.attr("aria-hidden", "true")
@@ -311,7 +311,7 @@ fn chips(agents: &[Agent]) -> Vec<El> {
 			.class_if("off", agents.is_empty()),
 		El::span("wg-v")
 			.class_if("off", !agents.is_empty())
-			.text("No agents"),
+			.text(tr!("widgets.skins_agents.no_agents")),
 	]
 }
 

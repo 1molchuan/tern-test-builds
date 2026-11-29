@@ -10,6 +10,7 @@
 
 use std::path::PathBuf;
 
+use stencil_i18n::tr;
 use stencil_color::{Oklch, Rgb8};
 use stencil_kit::Theme;
 use stencil_math::{Size, Vec2};
@@ -169,21 +170,21 @@ fn taken(app: &mut Tern, image: gfx::Image) {
 	app.system
 		.set_clipboard(ClipboardData { image: Some(clip), ..ClipboardData::default() });
 	match saved {
-		None => stencil_kit::toast(&mut app.ui, "Screenshot copied", ""),
+		None => stencil_kit::toast(&mut app.ui, &tr!("stage.screenshot.screenshot_copied"), ""),
 		Some(Ok(path)) => {
 			let name = path
 				.file_name()
 				.unwrap_or_default()
 				.to_string_lossy()
 				.into_owned();
-			stencil_kit::toast(&mut app.ui, "Screenshot copied and saved", &name);
+			stencil_kit::toast(&mut app.ui, &tr!("stage.screenshot.screenshot_copied_and_saved"), &name);
 		},
 		Some(Err(error)) => {
 			tracing::warn!(error = %error, "cannot save screenshot");
 			stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Error,
-				"Screenshot copied, but not saved",
+				&tr!("stage.screenshot.screenshot_copied_but_not_saved"),
 				&error.to_string(),
 			);
 		},

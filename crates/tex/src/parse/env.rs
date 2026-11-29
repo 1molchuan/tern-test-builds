@@ -2,6 +2,8 @@
 //! `align` / `gather` / `equation` families), `\substack` and a formula
 //! whose top level has `\\` rows or `&` cells.
 
+use stencil_i18n::tr;
+
 use super::{Cs, Open, Parser, Scope, Stop, Stopped, error, unexpected};
 use crate::{
 	Error,
@@ -178,8 +180,8 @@ impl<'a> Parser<'a> {
 	pub(super) fn environment(&mut self, begin: Cs<'a>) -> Result<Node<'a>, Error> {
 		let (name, at) = self.raw_group(begin.raw)?;
 		let name = name.trim();
-		let env =
-			environment(name).ok_or_else(|| error(format!("unknown environment `{name}`"), at))?;
+		let env = environment(name)
+			.ok_or_else(|| error(tr!("error.unknown_environment", name = name), at))?;
 		let (mut columns, mut vlines) = (Vec::new(), vec![false]);
 		let mut pattern = match &env {
 			Environment::Grid(env) => env.columns,
@@ -194,20 +196,21 @@ impl<'a> Parser<'a> {
 				self.optional_raw()?;
 				let (count, at) = self.raw_group(begin.raw)?;
 				if count.trim().parse::<usize>().is_err() {
-					return Err(error(format!("invalid column count `{count}`"), at));
+					return Err(error(tr!("error.invalid_column_count", count = count), at));
 				}
 			},
 			Environment::Grid(Env { preamble: Preamble::Spec, .. }) => {
 				self.optional_raw()?;
 				let (spec, at) = self.raw_group(begin.raw)?;
 				column_spec(spec, &mut columns, &mut vlines)
-					.ok_or_else(|| error(format!("invalid column specification `{spec}`"), at))?;
+					.ok_or_else(|| error(tr!("error.invalid_column_spec", spec = spec), at))?;
 			},
 			Environment::Grid(Env { preamble: Preamble::Alignment, .. }) => {
 				if let Some((align, at)) = self.optional_raw()? {
 					pattern = Columns::Fixed(
-						alignment(align.trim())
-							.ok_or_else(|| error(format!("invalid column alignment `{align}`"), at))?,
+						alignment(align.trim()).ok_or_else(|| {
+							error(tr!("error.invalid_column_alignment", alignment = align), at)
+						})?,
 					);
 				}
 			},
@@ -231,7 +234,7 @@ impl<'a> Parser<'a> {
 		self.skip_space();
 		let open = self.pos;
 		if !self.eat('{') {
-			return Err(error(format!("missing argument for `{}`", cs.raw), open));
+			return Err(error(tr!("error.missing_argument", command = cs.raw), open));
 		}
 		let grid = self.grid(Scope::Group)?;
 		if grid.stopped.stop != Stop::Brace {

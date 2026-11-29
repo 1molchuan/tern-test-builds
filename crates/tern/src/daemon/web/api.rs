@@ -782,7 +782,9 @@ async fn wait_daemon(
 			.await?
 			.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
 		let Reply::Welcome { panes, .. } = reply else {
-			return Err(io::Error::new(io::ErrorKind::InvalidData, "the daemon did not say hello"));
+			return Err(io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!(
+				"daemon.web_api.did_say_hello",
+			).into_owned()));
 		};
 		for _ in 0..panes {
 			wire::read_frame_async(&mut stream).await?;
@@ -797,7 +799,9 @@ async fn wait_daemon(
 			.await?;
 		loop {
 			let payload = wire::read_frame_async(&mut stream).await.map_err(|_| {
-				io::Error::new(io::ErrorKind::ConnectionAborted, "the session daemon went away")
+				io::Error::new(io::ErrorKind::ConnectionAborted, stencil_i18n::tr!(
+					"daemon.web_api.session_went_away",
+				).into_owned())
 			})?;
 			match super::compute(move || Reply::decode(payload.into())).await? {
 				Ok(Reply::Waited { id: 1, status }) => {

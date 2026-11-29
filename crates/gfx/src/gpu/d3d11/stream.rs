@@ -184,7 +184,7 @@ impl backend::Stream for Stream {
 				if end > upload.len() {
 					upload
 						.try_reserve(end - upload.len())
-						.map_err(|_| Error::OutOfMemory(format!("stream upload: {end} bytes")))?;
+						.map_err(|_| Error::OutOfMemory(stencil_i18n::tr!("error.stream_upload_bytes", end = end.to_string())))?;
 					upload.resize(end, 0);
 				}
 				fill(&mut upload[..len]);

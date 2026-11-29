@@ -184,7 +184,10 @@ fn spawn(job: &Arc<Job>) {
 		move || run(&job)
 	});
 	if let Err(err) = started {
-		finish(job, Err(Error::Failed(format!("Cannot start the recording thread: {err}"))));
+		finish(job, Err(Error::Failed(stencil_i18n::tr!(
+			"cli.profiling_record.cannot_start_the_recording_thread",
+			err = stencil_i18n::Arg::display(&err),
+		))));
 	}
 }
 
@@ -224,7 +227,7 @@ fn record(job: &Job) -> Result<(), Error> {
 /// This system has no profiler.
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 fn record(_job: &Job) -> Result<(), Error> {
-	Err(Error::Missing(String::from("This system has no process profiler.")))
+	Err(Error::Missing(stencil_i18n::tr!("cli.profiling_record.this_system_has_no_process_profiler").into_owned()))
 }
 
 /// Hands `result` to the owner (or drops it with its file when the owner

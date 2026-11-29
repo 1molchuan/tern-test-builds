@@ -1,0 +1,182 @@
+[action]
+cancel = "Cancel"
+close = "Close"
+
+[avatar]
+account = "Account"
+
+[breadcrumbs]
+label = "Breadcrumb"
+options_for = "Options for {item}"
+overflow = "More breadcrumbs"
+
+[browser]
+address = "Address"
+address_prompt = "Search or enter an address"
+blank_help = "Type an address or a search above"
+loading = "Loading…"
+loads_from = "Loads from {via}"
+new_page = "New page"
+open_default = "Open in default browser"
+open_external = "Open in the default browser"
+predictions = "Predicted searches"
+reload = "Reload"
+reloading = "{error} Reloading…"
+security_key = "This page asked for a security key or passkey, which can't be used here."
+stop = "Stop"
+toolbar = "Browser"
+website_data = "Website data: {label}"
+
+[caret]
+bar = "Bar"
+blaze = "Blaze"
+block = "Block"
+boom = "Boom"
+box_boom = "Box boom"
+box_ripple = "Box ripple"
+comet = "Comet"
+echo = "Echo"
+off = "Off"
+ripple = "Ripple"
+soft = "Soft"
+sparks = "Sparks"
+underline = "Underline"
+warp = "Warp"
+
+[cell]
+expected = "px (2, -1) or a percentage (\"20%\")"
+invalid = "expected whole px (2, -1) or a percentage (20%)"
+
+[color]
+colors = "Colors"
+custom = "Custom color"
+custom_help = "Custom color  {horizontal} hue · {vertical} shade"
+hex = "Hex color"
+none = "None"
+picker = "Color"
+recent = "Recent"
+recent_colors = "Recent colors"
+swatches = "Swatches"
+
+[completion]
+more = "{count} more · type to narrow"
+
+[drag]
+canceled = "Drag canceled"
+complete = "Drop complete"
+
+[field]
+clear = "Clear"
+decrease = "Decrease"
+filter = "Filter"
+increase = "Increase"
+
+[form]
+required = "Required"
+
+[grid]
+cell_value = "Cell value"
+select_all = "Select all"
+
+[json_tree]
+array = "Array({count})"
+copy_path = "Copy path"
+copy_value = "Copy value"
+show_more = "Show {count} more ({left} left)"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Back"
+forward = "Forward"
+
+[pager]
+first = "First page"
+last = "Last page"
+next = "Next page"
+numbered = "{label} {number}"
+page = "Page"
+previous = "Previous page"
+range = "{first, number} – {last, number} of {total, number}"
+
+[palette]
+name = "Command palette"
+
+[prefs]
+add_shortcut = "Add a shortcut"
+add_shortcut_for = "Add a shortcut for {label}"
+back_to = "Back to {title}"
+changed = "Changed from default"
+changed_count = "{count} changed from default"
+changed_default = "Changed from default: {default}"
+close = "Close {title}"
+decrease = "Decrease {label}"
+disabled_page = "{title} · {reason}"
+done = "Done"
+eyebrow = "{index} · {title}"
+hidden = "Hidden"
+increase = "Increase {label}"
+label_value = "{label}: {value}"
+open_section = "Open {page} at {section}"
+pages = "Pages"
+remove_shortcut = "Remove {name}"
+remove_shortcut_from = "Remove {name} from {label}"
+reorder = "Drag to reorder"
+reset = "Reset"
+reset_default = "Reset to default"
+search = "Search settings"
+search_count = "Search · {count} {count, plural, one {setting} other {settings}}"
+search_hint = "Try a shorter word, or the name of a page."
+search_matches = "Settings matching “{query}”"
+search_none = "No settings match “{query}”"
+shortcut_prompt = "Type a shortcut"
+shortcuts_changed = "Changed from the defaults"
+shortcuts_restore = "Restore the default shortcuts"
+shortcuts_restore_for = "Restore the default shortcuts of {label}"
+suggestions = "Suggestions"
+suggestions_for = "{label} suggestions"
+type_value = "Type {label}"
+
+[search]
+label = "Search"
+no_matches = "No matches"
+prompt = "Search…"
+
+[select]
+no_options = "No options"
+prompt = "Select…"
+show_suggestions = "Show suggestions"
+
+[slider]
+labeled_maximum = "{label}, maximum"
+labeled_minimum = "{label}, minimum"
+maximum = "Maximum"
+milliseconds = "{value} ms"
+minimum = "Minimum"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  Double-click to reset"
+resize = "Resize"
+
+[status]
+done = "Done"
+idle = "Idle"
+live = "Live"
+status = "Status"
+
+[tabs]
+close = "Close {tab}"
+
+[tree]
+collapse = "Collapse"
+expand = "Expand"

@@ -403,7 +403,7 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, model: &mut Model, reque
 		},
 		Request::Selector { block: BlockRef::Rule { sheet, line, column }, text } => {
 			if css::parse_selectors(&text).is_err() && !text.contains('&') {
-				cx.log(Level::Warn, sheet.clone(), format!("invalid selector `{text}`"));
+				cx.log(Level::Warn, sheet.clone(), stencil_i18n::tr!("inspect.styles.invalid_selector", selector = &text));
 				return;
 			}
 			edit_rule(state, cx, &sheet, line, column, |run, _| run.selector(&text));
@@ -544,11 +544,11 @@ fn edit_rule(
 	edit: impl FnOnce(&source::Run, &str) -> Option<source::Splice>,
 ) {
 	let Some(text) = sheet_source(cx.doc(), name) else {
-		cx.log(Level::Warn, name, "the sheet is gone");
+		cx.log(Level::Warn, name, stencil_i18n::tr!("inspect.styles.the_sheet_is_gone"));
 		return;
 	};
 	let Some(run) = source::offset(&text, line, column).and_then(|at| source::run(&text, at)) else {
-		cx.log(Level::Warn, name, format!("no rule at {line}:{column}"));
+		cx.log(Level::Warn, name, stencil_i18n::tr!("inspect.styles.no_rule_at", line = line.to_string(), column = column.to_string()));
 		return;
 	};
 	let Some(splice) = edit(&run, &text) else {
@@ -1150,7 +1150,12 @@ fn trace_line(
 ) -> TraceLine {
 	let (label, sheet, line, column) = match block {
 		stencil_ui::TracedBlock::Inline => ("element.style".to_owned(), String::new(), 0, 0),
-		stencil_ui::TracedBlock::Hints => ("presentation attribute".to_owned(), String::new(), 0, 0),
+		stencil_ui::TracedBlock::Hints => (
+			stencil_i18n::tr!("inspect.styles.presentation_attribute").into_owned(),
+			String::new(),
+			0,
+			0,
+		),
 		stencil_ui::TracedBlock::Rule(rule) => {
 			let selector = rule
 				.selectors

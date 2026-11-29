@@ -22,6 +22,7 @@
 //!
 //! Styles: `styles/skins/cwd.css`.
 
+use stencil_i18n::tr;
 use std::path::Path;
 
 use stencil_tern_icons::Icon;
@@ -37,10 +38,10 @@ use crate::{
 
 /// Its styles, the default first.
 pub const STYLES: &[StyleDef] = &[
-	StyleDef { word: "place", label: "Place" },
-	StyleDef { word: "repo", label: "Repository" },
-	StyleDef { word: "leaf", label: "Folder" },
-	StyleDef { word: "path", label: "Full path" },
+	StyleDef { word: "place", label: "widgets.skins_cwd.place" },
+	StyleDef { word: "repo", label: "widgets.skins_cwd.repository" },
+	StyleDef { word: "leaf", label: "widgets.skins_cwd.folder" },
+	StyleDef { word: "path", label: "widgets.skins_cwd.full_path" },
 ];
 
 /// What it shows in style `style` (a word of [`STYLES`]).
@@ -73,7 +74,11 @@ pub fn face(cx: &Cx<'_>, style: &str) -> Face {
 		place.icon
 	};
 	let title = match &host {
-		Some(host) => format!("{} on {host}", place.path),
+		Some(host) => tr!(
+			"widgets.skins_cwd.on",
+			value = stencil_i18n::Arg::display(&place.path),
+			host = stencil_i18n::Arg::display(&host),
+		),
 		None => place.path.clone(),
 	};
 	let tag = El::span("wg-cwd-host")

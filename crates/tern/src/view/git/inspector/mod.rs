@@ -14,6 +14,7 @@
 
 mod detail;
 
+use stencil_i18n::tr;
 use std::{fmt, rc::Rc};
 
 use stencil_git::{model::WorktreeKind, repo::Selection, repos::Place};
@@ -244,12 +245,12 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 		Some(Frame::Range(r)) => detail::mount_range(app, id, r),
 		Some(Frame::Tree(t)) => {
 			let (icon, label) = match &t.linked {
-				Some((name, WorktreeKind::Linked)) => (Icon::Layers, name.as_str()),
-				Some((name, WorktreeKind::Checkout)) => (ref_label::CHECKOUT, name.as_str()),
-				None => (Icon::Diff, "Working tree"),
+				Some((name, WorktreeKind::Linked)) => (Icon::Layers, std::borrow::Cow::Borrowed(name.as_str())),
+				Some((name, WorktreeKind::Checkout)) => (ref_label::CHECKOUT, std::borrow::Cow::Borrowed(name.as_str())),
+				None => (Icon::Diff, tr!("git.inspector_mod.working_tree")),
 			};
 			let tag = t.branch.as_deref().unwrap_or_default();
-			let acts = mount_head(app, id, icon, label, tag);
+			let acts = mount_head(app, id, icon, &label, tag);
 			changes::mount_view(app, Sheet::Block(id), acts, &t.root, &t.view);
 		},
 	}
@@ -315,7 +316,7 @@ fn mount_head(app: &mut Tern, id: u64, icon: Icon, label: &str, tag: &str) -> No
 	let ui = &mut app.ui;
 	let acts = eyebrow(ui, head, icon, label, tag);
 	ui!(ui, head =>
-		<button class="icon-btn ki-close" title="Close  Esc" aria-label="Close inspector"
+		<button class="icon-btn ki-close" title={tr!("git.inspector.close_esc")} aria-label={tr!("git.inspector.close_inspector")}
 			on:click={move |app: &mut Tern, _| {
 				git::with_repo(app, id, |repo, _| repo.clear_selection());
 				app.render();

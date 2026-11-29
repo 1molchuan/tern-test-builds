@@ -1,0 +1,20 @@
+# Slovenčina
+
+[ago.compact]
+now = "teraz"
+minute = "{count}min"
+hour = "{count}h"
+day = "{count}d"
+week = "{count}t"
+month = "{count}mes."
+year = "{count}r"
+
+[ago.prose]
+now = "práve teraz"
+yesterday = "včera"
+minute = "{count, plural, one {pred # minútou} few {pred # minútami} many {pred # minútami} other {pred # minútami}}"
+hour = "{count, plural, one {pred # hodinou} few {pred # hodinami} many {pred # hodinami} other {pred # hodinami}}"
+day = "{count, plural, one {pred # dňom} few {pred # dňami} many {pred # dňami} other {pred # dňami}}"
+week = "{count, plural, one {pred # týždňom} few {pred # týždňami} many {pred # týždňami} other {pred # týždňami}}"
+month = "{count, plural, one {pred # mesiacom} few {pred # mesiacmi} many {pred # mesiacmi} other {pred # mesiacmi}}"
+year = "{count, plural, one {pred # rokom} few {pred # rokmi} many {pred # rokmi} other {pred # rokmi}}"

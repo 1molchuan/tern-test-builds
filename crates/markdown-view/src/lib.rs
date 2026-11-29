@@ -107,7 +107,9 @@
 //! block and which DOM node renders each run, so positions map between the
 //! DOM and the source.
 
-use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
+mod i18n;
+
+use std::{borrow::Cow, cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 mod embed;
 mod estimate;
@@ -122,7 +124,6 @@ use stencil_markdown::{
 	Align, Block, CalloutKind, Cell, Definitions, Document, ImageSize, Inline, LengthUnit, ListItem,
 	Options, RunKind, SourceMap,
 	markup::{self, Element},
-	mermaid_kind,
 };
 use stencil_tex::{Paint, Style};
 use stencil_ui::{
@@ -1024,6 +1025,96 @@ pub struct MarkdownHandle<A: 'static> {
 impl<A: 'static> Handle for MarkdownHandle<A> {
 	fn root(&self) -> NodeId {
 		self.root
+	}
+}
+
+impl<A: 'static> MarkdownHandle<A> {
+	/// Refreshes localized controls without rebuilding the view.
+	pub fn refresh_locale(&self, ui: &mut Ui<A>) {
+		refresh_locale(ui, self.root);
+	}
+}
+
+/// Refreshes Markdown's localized labels and tooltips within `root` in place.
+pub fn refresh_locale<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
+	fn walk<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
+		update_local_text(ui, node);
+		for i in 0..ui.children(node).len() {
+			let child = ui.children(node)[i];
+			walk(ui, child);
+		}
+	}
+
+	if ui.contains(root) {
+		walk(ui, root);
+	}
+}
+
+/// Localized chrome only; user text and explicitly labeled figures are not marked.
+enum LocalText {
+	Fence,
+	Copy { label: Option<NodeId>, copied: bool },
+	MermaidHeading(Option<Rc<str>>),
+	MermaidLabel(Option<Rc<str>>),
+	Open,
+	Source { label: NodeId, figure: NodeId },
+	SvgLabel,
+}
+
+fn set_local_text<A: 'static>(ui: &mut Ui<A>, node: NodeId, text: LocalText) {
+	ui.set_state(node, text);
+	update_local_text(ui, node);
+}
+
+fn update_local_text<A: 'static>(ui: &mut Ui<A>, node: NodeId) {
+	match ui.state::<LocalText>(node) {
+		Some(LocalText::Fence) => ui.set_text(node, &stencil_i18n::tr!("fence.text")),
+		Some(&LocalText::Copy { label, copied }) => {
+			let word = if copied {
+				stencil_i18n::tr!("controls.copied")
+			} else {
+				stencil_i18n::tr!("controls.copy")
+			};
+			if let Some(label) = label {
+				ui.set_text(label, &word);
+			} else {
+				ui.set_attr(node, "title", word.clone());
+				ui.set_attr(node, "aria-label", word);
+			}
+		},
+		Some(LocalText::MermaidHeading(kind)) => {
+			let kind = mermaid_kind(kind.as_deref());
+			let heading = stencil_i18n::tr!("figure.mermaid_heading", kind = kind);
+			ui.set_text(node, &heading);
+		},
+		Some(LocalText::MermaidLabel(kind)) => {
+			let label = mermaid_label(kind.as_deref());
+			ui.set_attr(node, "aria-label", label);
+		},
+		Some(LocalText::Open) => ui.set_text(node, &stencil_i18n::tr!("controls.open")),
+		Some(&LocalText::Source { label, figure }) => {
+			let title = source_title(ui.has_class(figure, "source"));
+			ui.set_text(label, &stencil_i18n::tr!("controls.source"));
+			ui.set_attr(node, "title", title);
+		},
+		Some(LocalText::SvgLabel) => ui.set_attr(node, "aria-label", stencil_i18n::tr!("figure.svg")),
+		None => {},
+	}
+}
+
+fn mermaid_kind(kind: Option<&str>) -> Cow<'_, str> {
+	kind.map_or_else(|| stencil_i18n::tr!("figure.diagram"), Cow::Borrowed)
+}
+
+fn mermaid_label(kind: Option<&str>) -> String {
+	stencil_i18n::tr!("figure.mermaid_label", kind = mermaid_kind(kind))
+}
+
+fn source_title(open: bool) -> Cow<'static, str> {
+	if open {
+		stencil_i18n::tr!("controls.show_drawing")
+	} else {
+		stencil_i18n::tr!("controls.show_source")
 	}
 }
 
@@ -2228,7 +2319,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let head = self.el(wrap, Tag::Div, &["code-head"]);
 		let label = self.el(head, Tag::Span, &[]);
 		let lang = lang.to_ascii_lowercase();
-		self.text(label, if lang.is_empty() { "text" } else { &lang });
+		if lang.is_empty() {
+			let text = self.ui.append_text(label, "");
+			set_local_text(self.ui, text, LocalText::Fence);
+		} else {
+			self.text(label, &lang);
+		}
 		let source_range = self.backing.and_then(|source| source.substr_range(text));
 		let full: Arc<str> = Arc::from(text);
 		let copied = 0..text.len();
@@ -2327,30 +2423,20 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		text: Arc<str>,
 		range: Range<usize>,
 	) -> ButtonHandle {
-		let mut button = Button::default()
-			.label(if bare { "" } else { "Copy" })
-			.icon(icon)
-			.sm(true)
-			.quiet(true);
-		if bare {
-			button = button.title("Copy");
-		}
+		let button = Button::default().icon(icon).sm(true).quiet(true);
 		let copy = Component::<A>::mount(button, self.ui, head);
 		if bare {
 			self.ui.add_class(copy.root, "code-icon");
 		}
+		let label = (!bare).then_some(copy.label);
+		set_local_text(self.ui, copy.root, LocalText::Copy { label, copied: false });
 		let on_copy = self.hooks.on_copy.clone();
 		self
 			.ui
 			.on(copy.root, EventKind::Click, move |app: &mut A, _| {
 				let ui = app.ui();
-				copied_look(ui, copy, bare, true);
-				ui.after(COPIED_MS, move |app: &mut A| {
-					let ui = app.ui();
-					if ui.contains(copy.root) {
-						copied_look(ui, copy, bare, false);
-					}
-				});
+				copied_look(ui, copy.root, true);
+				ui.after(COPIED_MS, move |app: &mut A| copied_look(app.ui(), copy.root, false));
 				if let Some(f) = &on_copy {
 					f(app, &text[range.clone()]);
 				}
@@ -2367,24 +2453,22 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		self.ui.set_attr(fig, "data-m", index.to_string());
 		let head = self.el(fig, Tag::Div, &["mfig-head"]);
 		self.icon(head, Icon::Diagram, &[]);
-		let kind = self.el(head, Tag::Span, &[]);
-		let kind_name = mermaid_kind(source);
-		self.text(kind, &format!("mermaid · {kind_name}"));
+		let kind = source.split_whitespace().next().map(Rc::<str>::from);
+		let heading = self.el(head, Tag::Span, &[]);
+		let heading = self.ui.append_text(heading, "");
+		set_local_text(self.ui, heading, LocalText::MermaidHeading(kind.clone()));
 		self.el(head, Tag::Span, &["grow"]);
 		self.figure_tools(fig, head, "mermaid", source);
 		let source: Arc<str> = Arc::from(source);
 		let on_open = self.hooks.on_open.clone();
 		if let Some(f) = on_open.clone() {
 			let open = Component::<A>::mount(
-				Button::default()
-					.label("Open")
-					.icon(Some(Icon::Open))
-					.sm(true)
-					.quiet(true),
+				Button::default().icon(Some(Icon::Open)).sm(true).quiet(true),
 				self.ui,
 				head,
 			);
 			self.ui.add_class(open.root, "mfig-open");
+			set_local_text(self.ui, open.label, LocalText::Open);
 			let source = Arc::clone(&source);
 			self
 				.ui
@@ -2398,7 +2482,9 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				.ui
 				.on(body, EventKind::Click, move |app: &mut A, _| f(app, index, &source, fig));
 		}
-		attach_fence(self.ui, body, Arc::clone(&source), format!("Mermaid {kind_name}"));
+		let label = mermaid_label(kind.as_deref());
+		attach_fence(self.ui, body, Arc::clone(&source), label);
+		self.ui.set_state(body, LocalText::MermaidLabel(kind));
 		self.out.figures.push(Figure { el: fig, source });
 		fig
 	}
@@ -2416,16 +2502,15 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		}
 		let toggle = Component::<A>::mount(
 			Button::default()
-				.label("Source")
 				.icon(Some(Icon::Code))
 				.sm(true)
 				.quiet(true)
-				.on(false)
-				.title("Show the source"),
+				.on(false),
 			self.ui,
 			head,
 		);
 		self.ui.add_class(toggle.root, "mfig-source");
+		set_local_text(self.ui, toggle.root, LocalText::Source { label: toggle.label, figure: fig });
 		let lang = lang.to_ascii_lowercase();
 		let source: Arc<str> = Arc::from(source.strip_suffix('\n').unwrap_or(source));
 		let copy =
@@ -2462,15 +2547,7 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				ui.toggle_class(fig, "source", on);
 				ui.toggle_class(toggle.root, "on", on);
 				ui.set_attr(toggle.root, "aria-pressed", if on { "true" } else { "false" });
-				ui.set_attr(
-					toggle.root,
-					"title",
-					if on {
-						"Show the drawing"
-					} else {
-						"Show the source"
-					},
-				);
+				ui.set_attr(toggle.root, "title", source_title(on));
 			});
 	}
 
@@ -2728,20 +2805,23 @@ impl<'b, A: HasUi> Builder<'b, A> {
 
 /// Shows Copy button `copy` as having `copied` (Copied, an icon-only one's
 /// check) or not (Copy).
-fn copied_look<A: 'static>(ui: &mut Ui<A>, copy: ButtonHandle, bare: bool, copied: bool) {
-	let word = if copied { "Copied" } else { "Copy" };
-	if !bare {
-		copy.set_label(ui, word);
+fn copied_look<A: 'static>(ui: &mut Ui<A>, node: NodeId, copied: bool) {
+	let Some(LocalText::Copy { label, copied: current }) = ui.state_mut(node) else {
+		return;
+	};
+	if *current == copied {
 		return;
 	}
-	for child in ui.children(copy.root).to_vec() {
-		if ui.has_class(child, "ico") {
-			ui.remove(child);
+	*current = copied;
+	let bare = label.is_none();
+	update_local_text(ui, node);
+	if bare {
+		let icon = ui.children(node).iter().copied().find(|&child| ui.has_class(child, "ico"));
+		if let Some(icon) = icon {
+			ui.remove(icon);
 		}
+		decorative_icon(ui, if copied { Icon::Check } else { Icon::Copy }, node);
 	}
-	decorative_icon(ui, if copied { Icon::Check } else { Icon::Copy }, copy.root);
-	ui.set_attr(copy.root, "title", word);
-	ui.set_attr(copy.root, "aria-label", word);
 }
 
 /// Whether `node` is written as HTML: a raw tag or comment, or an
@@ -2845,10 +2925,16 @@ fn with_children<'a>(node: &Inline<'a>, children: Vec<Inline<'a>>) -> Inline<'a>
 mod tests {
 	use std::borrow::Cow;
 
+	use stencil_i18n::{Locale, with_locale};
 	use stencil_markdown::Inline;
-	use stencil_ui::{Component, HasUi, NodeId, NodeKind, Plugin, Ui, css::parse_stylesheet};
+	use stencil_ui::{
+		Component, HasUi, InputEvent, Modifiers, NodeId, NodeKind, Plugin, Pointer, PointerButton,
+		TextPos, Ui, css::parse_stylesheet,
+		headless::{self, Phase},
+		input::selection_text,
+	};
 
-	use super::{Markdown, MarkdownHandle, MarkdownView, SHEETS, hoist_breaks};
+	use super::{Markdown, MarkdownHandle, MarkdownView, SHEETS, hoist_breaks, refresh_locale};
 
 	struct App {
 		ui: Ui<Self>,
@@ -2918,6 +3004,151 @@ mod tests {
 		handle.append(&mut app.ui, "");
 		assert!(!handle.holds_diagram());
 		assert!(!handle.figures.is_empty());
+	}
+
+	#[test]
+	fn locale_refresh_preserves_mounted_content_and_control_state() {
+		fn collect_nodes(ui: &Ui<App>, node: NodeId, nodes: &mut Vec<NodeId>) {
+			nodes.push(node);
+			for &child in ui.children(node) {
+				collect_nodes(ui, child, nodes);
+			}
+		}
+
+		fn attr(ui: &Ui<App>, node: NodeId, name: &str) -> String {
+			ui.attr(node, name).and_then(|v| v.text()).unwrap().into_owned()
+		}
+
+		const SVG: &str = r#"<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>"#;
+		const NAMED_SVG: &str =
+			r#"<svg aria-label="A circle" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>"#;
+		const MERMAID: &str = "graph TD\nA-->B";
+		let mut app = App { ui: Ui::new() };
+		Markdown::register();
+		let body = app.ui.body();
+		let (view, icons) = with_locale(Locale::EN, || {
+			let view = MarkdownView::default()
+				.source(format!(
+					"```\nplain code\n```\n\n```mermaid\n{MERMAID}\n```\n\n```mermaid\n```\n\n\
+					 ```svg\n{SVG}\n```\n\n```svg\n{NAMED_SVG}\n```"
+				))
+				.sources(true)
+				.on_open(|_, _, _, _| {})
+				.mount(&mut app.ui, body);
+			let icons = MarkdownView::default()
+				.source("```\nicon code\n```\n\n```text\nmore code\n```")
+				.code_icons(true)
+				.mount(&mut app.ui, body);
+			(view, icons)
+		});
+
+		let [copy, icon_copy, idle_icon]: [NodeId; 3] =
+			app.ui.query_all(".code-copy").unwrap().try_into().unwrap();
+		let labels = app.ui.query_all(".code-head > span").unwrap();
+		let headings = app.ui.query_all("[data-m] .mfig-head > span:not(.grow)").unwrap();
+		let [diagram, empty, svg, named_svg]: [NodeId; 4] =
+			app.ui.query_all(".mfig-body").unwrap().try_into().unwrap();
+		let source_buttons = app.ui.query_all(".mfig-source").unwrap();
+		let opened = app.ui.parent(diagram).unwrap();
+		assert!(Ui::click(&mut app, source_buttons[0]));
+		assert!(Ui::click(&mut app, copy));
+		assert!(Ui::click(&mut app, icon_copy));
+
+		headless::settle(Phase::Updates);
+		stencil_ui::run_callbacks(&mut app);
+		assert!(has_tag(&app.ui, diagram, "svg"));
+		assert!(has_tag(&app.ui, svg, "svg"));
+		let codes = app.ui.query_all(".code pre > code").unwrap();
+		let code_text = app.ui.children(app.ui.children(codes[0])[0])[0];
+		app.ui.set_viewport(640.0, 480.0, 1.0);
+		app.ui.update(0.0);
+		let word = app.ui.text_rects(TextPos::new(code_text, 0), TextPos::new(code_text, 5))[0];
+		let (x, y) = (word.x + word.w * 0.5, word.y + word.h * 0.5);
+		let (pointer, button, mods) = (Pointer::MOUSE, PointerButton::Primary, Modifiers::default());
+		Ui::handle_input(
+			&mut app,
+			InputEvent::PointerDown { x, y, button, clicks: 2, pointer, mods },
+		);
+		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		let selection = app.ui.input().selection();
+		assert!(selection.is_some());
+		assert_eq!(selection_text(&app.ui), "plain");
+		let mut original = Vec::new();
+		collect_nodes(&app.ui, body, &mut original);
+		let source = app.ui.query_all(".mfig-src").unwrap()[0];
+
+		for (tag, fence, copied, idle, open, source_label, drawing, show, fallback, svg_label) in [
+			(
+				"ja",
+				"テキスト",
+				"コピーしました",
+				"コピー",
+				"開く",
+				"ソース",
+				"図を表示",
+				"ソースを表示",
+				"図",
+				"SVG 図",
+			),
+			(
+				"de",
+				"Text",
+				"Kopiert",
+				"Kopieren",
+				"Öffnen",
+				"Quelle",
+				"Zeichnung anzeigen",
+				"Quelltext anzeigen",
+				"Diagramm",
+				"SVG-Abbildung",
+			),
+		] {
+			with_locale(Locale::parse(tag).unwrap(), || {
+				if tag == "ja" {
+					refresh_locale(&mut app.ui, body);
+				} else {
+					view.refresh_locale(&mut app.ui);
+					icons.refresh_locale(&mut app.ui);
+				}
+			});
+
+			let ui = &app.ui;
+			assert_eq!(ui.text_content(labels[0]), fence);
+			assert_eq!(ui.text_content(labels[1]), fence);
+			assert_eq!(ui.text_content(labels[2]), "text");
+			assert_eq!(ui.text_content(copy), copied);
+			assert!(ui.text_content(icon_copy).is_empty());
+			for name in ["title", "aria-label"] {
+				assert_eq!(attr(ui, icon_copy, name), copied);
+				assert_eq!(attr(ui, idle_icon, name), idle);
+			}
+			assert_eq!(ui.text_content(headings[0]), "mermaid · graph");
+			assert_eq!(ui.text_content(headings[1]), format!("mermaid · {fallback}"));
+			assert_eq!(attr(ui, diagram, "aria-label"), "Mermaid graph");
+			assert_eq!(attr(ui, empty, "aria-label"), format!("Mermaid {fallback}"));
+			assert_eq!(attr(ui, svg, "aria-label"), svg_label);
+			assert_eq!(attr(ui, named_svg, "aria-label"), "A circle");
+			for node in ui.query_all(".mfig-open").unwrap() {
+				assert_eq!(ui.text_content(node), open);
+			}
+			for node in ui.query_all(".mfig-copy").unwrap() {
+				assert_eq!(ui.text_content(node), idle);
+			}
+			for (i, &node) in source_buttons.iter().enumerate() {
+				assert_eq!(ui.text_content(node), source_label);
+				assert_eq!(attr(ui, node, "title"), if i == 0 { drawing } else { show });
+			}
+			assert!(ui.has_class(opened, "source"));
+			assert_eq!(attr(ui, source_buttons[0], "aria-pressed"), "true");
+			assert_eq!(ui.text_content(source), MERMAID);
+			assert_eq!(ui.text_content(codes[0]), "plain code");
+			assert_eq!(ui.text_content(codes[1]), "icon code");
+			assert_eq!(stencil_diagram_view::figure::source_at(ui, svg).as_deref(), Some(SVG));
+			assert_eq!(ui.input().selection(), selection);
+			let mut current = Vec::new();
+			collect_nodes(ui, body, &mut current);
+			assert_eq!(current, original);
+		}
 	}
 
 	#[test]

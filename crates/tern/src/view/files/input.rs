@@ -343,9 +343,10 @@ pub(super) fn set_title(app: &mut Tern, node: NodeId, i: usize) {
 			} else {
 				tree.status(row.tail)
 			};
-			if !st.word().is_empty() {
+			let word = st.localized_word();
+			if !word.is_empty() {
 				t.push_str(" · ");
-				t.push_str(st.word());
+				t.push_str(&word);
 			}
 			t
 		})
@@ -1001,7 +1002,7 @@ pub fn open_selection(app: &mut Tern, how: Where, focus_editor: bool) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			stencil_kit::ToastLevel::Info,
-			"Opened the first 20 files",
+			&stencil_i18n::tr!("files_carly.files_input.opened_the_first_20_files"),
 			"",
 		);
 	}

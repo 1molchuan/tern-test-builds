@@ -39,6 +39,7 @@
 
 use std::fmt::Write as _;
 
+use stencil_i18n::tr;
 use stencil_kit::motion::{Frame, Spring, clip_frame, px, timing};
 use stencil_ui::{
 	VarValue,
@@ -309,7 +310,7 @@ pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
 	let hot_n = el(ui, hot, Tag::Span, "pk-sb-n");
 	let row = el(ui, bar, Tag::Div, "pk-sb-row");
 	ui.set_attr(row, "role", "tablist");
-	ui.set_attr(row, "aria-label", "Scopes");
+	ui.set_attr(row, "aria-label", tr!("picker_bar.scopes"));
 	let shape = P::from_name("-stencil-shape");
 	ui.toggle_class(bar, "plain", shape.is_none());
 	Bar {

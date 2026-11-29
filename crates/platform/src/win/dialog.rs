@@ -147,14 +147,14 @@ pub fn answer(owner: HWND, id: DialogId, answer: DialogResponse<'_>) -> Result<(
 			.find(|entry| entry.id == id && entry.owner == owner)
 			.map(|entry| entry.native.clone())
 	});
-	match native.ok_or_else(|| HostError::Failed("no dialog is showing".into()))? {
+	match native.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()))? {
 		Native::Unsupported => Err(HostError::Unsupported),
 		Native::File { picker, chosen, save, multiple } => {
 			let response = match answer {
 				DialogResponse::Cancel => ERROR_CANCELLED.to_hresult(),
 				DialogResponse::Open(paths) if !save => {
 					if paths.len() > 1 && !multiple {
-						return Err(HostError::Failed("the open dialog picks one item".into()));
+						return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.single_selection").into_owned()));
 					}
 					*chosen.borrow_mut() = Some(Chosen::Open(paths.to_vec()));
 					S_OK
@@ -169,10 +169,10 @@ pub fn answer(owner: HWND, id: DialogId, answer: DialogResponse<'_>) -> Result<(
 					};
 					let name = path
 						.file_name()
-						.ok_or_else(|| HostError::Failed("save answer needs a file name".into()))?;
+						.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.missing_filename").into_owned()))?;
 					let directory = path
 						.parent()
-						.ok_or_else(|| HostError::Failed("save answer needs a directory".into()))?;
+						.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.missing_directory").into_owned()))?;
 					let directory = wide_path(directory);
 					let name = wide_path(Path::new(name));
 					// SAFETY: COM is initialized on this window's thread;
@@ -189,7 +189,7 @@ pub fn answer(owner: HWND, id: DialogId, answer: DialogResponse<'_>) -> Result<(
 					*chosen.borrow_mut() = Some(Chosen::Save(path));
 					S_OK
 				},
-				_ => return Err(HostError::Failed("answer does not match the showing dialog".into())),
+				_ => return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.wrong_answer").into_owned())),
 			};
 			// SAFETY: this is the live picker on its own UI thread. Close
 			// ends Show; Request::run delivers the resulting dialog event.
@@ -206,19 +206,17 @@ pub fn answer(owner: HWND, id: DialogId, answer: DialogResponse<'_>) -> Result<(
 			let (button, checked) = match answer {
 				DialogResponse::Button { index, checked } => {
 					if index >= count {
-						return Err(HostError::Failed(format!(
-							"alert has {count} button(s), got {index}"
-						)));
+						return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.invalid_button", count = count, index = index)));
 					}
 					if checked.is_some() && !checkbox {
-						return Err(HostError::Failed("alert has no checkbox".into()));
+						return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.no_checkbox").into_owned()));
 					}
 					(index, checked)
 				},
 				DialogResponse::Cancel => {
-					(cancel.ok_or_else(|| HostError::Failed("alert has no cancel button".into()))?, None)
+					(cancel.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.no_cancel").into_owned()))?, None)
 				},
-				_ => return Err(HostError::Failed("answer does not match the showing dialog".into())),
+				_ => return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.wrong_answer").into_owned())),
 			};
 			// SAFETY: hwnd is the task dialog's live window on this thread.
 			// These documented messages update verification then click.

@@ -53,6 +53,7 @@
 //! even with nothing parked; a drag over it opens it wide and dropping
 //! parks the pane. A card dragged out of the pile is refused there.
 
+use stencil_i18n::tr;
 use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	DropOp, Event, EventKind, NodeId, PointerButton, Ui,
@@ -297,7 +298,7 @@ pub fn mount(app: &mut Tern) {
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
 	let r = ui!(ui, stage =>
-		<div class="pk-pile" role="group" aria-label="Parked panes">
+		<div class="pk-pile" role="group" aria-label={tr!("blocks.park.parked_panes")}>
 			<div class="pk-pocket" aria-hidden="true"/>
 			<div ref=fan class="pk-fan"/>
 			<button ref=more class="pk-more off"
@@ -307,7 +308,7 @@ pub fn mount(app: &mut Tern) {
 						super::raise(app);
 					}
 				}}/>
-			<span class="pk-drop-l" aria-hidden="true">"Park"</span>
+			<span class="pk-drop-l" aria-hidden="true">{tr!("blocks.park.park")}</span>
 		</div>
 	);
 	let root = r.root;
@@ -454,8 +455,8 @@ fn show_left_out(app: &mut Tern, left_out: usize) {
 	let ui = &mut app.ui;
 	ui.toggle_class(node, "off", left_out == 0);
 	if left_out > 0 {
-		ui.set_text(node, &format!("+{left_out}"));
-		ui.set_attr(node, "aria-label", format!("{left_out} more parked panes"));
+		ui.set_text(node, &tr!("blocks.park.left_out", left_out = left_out));
+		ui.set_attr(node, "aria-label", tr!("blocks.park.left_out_more_parked_panes", left_out = left_out));
 		ui.set_attr(node, "title", Command::ParkedPanes.title());
 	}
 }

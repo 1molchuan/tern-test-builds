@@ -116,10 +116,10 @@ impl Snapshot {
 #[derive(Debug, thiserror::Error)]
 pub enum CodecError {
 	/// Not JSON of the expected shape.
-	#[error("malformed canvas data: {0}")]
+	#[error("{}", stencil_i18n::tr!("error.codec", error = _0.to_string()))]
 	Json(#[from] serde_json::Error),
 	/// Written in a newer format than this build reads.
-	#[error("canvas format {0} is newer than this version reads ({FORMAT})")]
+	#[error("{}", stencil_i18n::tr!("error.codec_version", version = *_0, format = FORMAT))]
 	Format(u32),
 }
 

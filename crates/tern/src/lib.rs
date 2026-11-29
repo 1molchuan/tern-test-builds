@@ -79,6 +79,7 @@ pub mod firstrun;
 pub mod gitinfo;
 #[cfg(native)]
 pub mod gpu;
+pub mod i18n;
 pub mod inbox;
 pub mod layout;
 pub mod limits;
@@ -183,7 +184,10 @@ pub fn short_commit(commit: &str) -> &str {
 /// baked commit ([`commit`]).
 pub fn this_build() -> String {
 	commit().map_or_else(
-		|| format!("{VERSION} · Development build"),
+		|| stencil_i18n::tr!(
+			"cli.lib.development_build",
+			VERSION = stencil_i18n::Arg::display(&VERSION),
+		),
 		|commit| format!("{VERSION} ({})", short_commit(commit)),
 	)
 }

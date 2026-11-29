@@ -19,8 +19,10 @@
 //! Under the phone shell the page is the key row and the input method
 //! alone: a phone has no keys to bind.
 
-use std::{collections::BTreeMap, rc::Rc};
+use std::{borrow::Cow, collections::BTreeMap, rc::Rc};
 
+use smallvec::SmallVec;
+use stencil_i18n::tr;
 use stencil_kit::{
 	ToastLevel,
 	prefs::{self as kit, KeyEdit, actions, keys, section, segmented, switch, text},
@@ -42,18 +44,18 @@ use crate::{
 
 /// The page's sections, in order.
 const TOPICS: &[&str] = &[
-	"Tabs and sessions",
-	"Blocks and splits",
-	"Scrollback, find and clipboard",
-	"Window",
-	"Typing",
-	"Editor",
-	"Databases",
-	"Notebooks",
+	"topic_tabs_and_sessions",
+	"topic_blocks_and_splits",
+	"topic_scrollback_find_and_clipboard",
+	"topic_window",
+	"topic_typing",
+	"topic_editor",
+	"topic_databases",
+	"topic_notebooks",
 	#[cfg(native)]
-	"Boards",
-	"Canvases",
-	"Git",
+	"topic_boards",
+	"topic_canvases",
+	"topic_git",
 ];
 
 /// What a row edits.
@@ -68,7 +70,7 @@ enum Target {
 /// tab-by-number row a whole digit row.
 struct Chord {
 	/// Its keycaps.
-	caps:  Vec<&'static str>,
+	caps:  Vec<Cow<'static, str>>,
 	/// The bindings its × removes.
 	binds: Vec<(Vec<Shortcut>, Action)>,
 }
@@ -118,21 +120,21 @@ pub fn build(app: &mut Tern) {
 	if cfg!(native) {
 		input_method(app);
 	}
-	let sec = section(app, "Preset");
-	let presets: Vec<(KeymapPreset, &str)> =
-		KeymapPreset::ALL.iter().map(|&p| (p, p.label())).collect();
+	let sec = section(app, &stencil_i18n::tr!("prefs.keyboard.preset"));
+	let labels = std::array::from_fn::<_, { KeymapPreset::ALL.len() }, _>(|i| KeymapPreset::ALL[i].localized_label());
+	let presets = std::array::from_fn::<_, { KeymapPreset::ALL.len() }, _>(|i| (KeymapPreset::ALL[i], labels[i].as_ref()));
 	segmented(
 		app,
 		sec,
-		"Shortcuts",
-		"Another terminal's default keys over Tern's: its chords take their keys, Tern's other \
-		 shortcuts stay. · keymap",
+		&stencil_i18n::tr!("prefs.keyboard.shortcuts"),
+		&stencil_i18n::tr!("prefs.keyboard.another_terminal_s_default_keys_over_tern"),
 		&presets,
 		|s| s.keymap,
 		|s, v| s.keymap = v,
 	);
 	if app.session.settings.keymap == KeymapPreset::Tmux {
 		let prefix = keymap::caps(&[keymap::prefix(&app.session.settings)]);
+		let prefix = cap_refs(&prefix);
 		let reset: fn(&mut Tern, &()) = reset_prefix;
 		let changed = app.session.settings.keymap_prefix != DEFAULT_PREFIX;
 		let edit = KeyEdit {
@@ -145,8 +147,8 @@ pub fn build(app: &mut Tern) {
 		keys(
 			app,
 			sec,
-			"Prefix",
-			"Press it, then a key of tmux's table; twice sends it to the program. · keymap_prefix",
+			&stencil_i18n::tr!("prefs.keyboard.prefix"),
+			&stencil_i18n::tr!("prefs.keyboard.press_it_then_a_key_of_tmux"),
 			&[prefix.as_slice()],
 			edit,
 		);
@@ -156,20 +158,20 @@ pub fn build(app: &mut Tern) {
 	if app.prefs.kit.wide() {
 		let ui = &mut app.ui;
 		ui!(ui, sec =>
-			<p class="tn-pf-hint">"Hover a command below: + records a shortcut, × on a keycap removes it. Keys typed one after another make a sequence, and a modifier tapped alone counts, like ⌘ twice."</p>
+			<p class="tn-pf-hint">{stencil_i18n::tr!("prefs.keyboard.hover_a_command_below_records_a_shortcut")}</p>
 		);
 	}
 	if !app.session.settings.keybinds.is_empty() {
-		let sec = section(app, "Your changes");
+		let sec = section(app, &stencil_i18n::tr!("prefs.keyboard.your_changes"));
 		let ctl = actions(
 			app,
 			sec,
-			"Changed shortcuts",
-			"Kept as keybinds in settings.json, over the preset. A dot marks each changed row.",
+			&stencil_i18n::tr!("prefs.keyboard.changed_shortcuts"),
+			&stencil_i18n::tr!("prefs.keyboard.kept_as_keybinds_in_settings_json_over"),
 		);
 		let ui = &mut app.ui;
 		ui!(ui, ctl =>
-			<button class="btn sm" on:click={|app: &mut Tern, _| reset_all(app)}><i:undo/>"Restore all defaults"</button>
+			<button class="btn sm" on:click={|app: &mut Tern, _| reset_all(app)}><i:undo/>{stencil_i18n::tr!("prefs.keyboard.restore_all_defaults")}</button>
 		);
 	}
 	let rows = rows(&app.session.settings);
@@ -178,9 +180,24 @@ pub fn build(app: &mut Tern) {
 		if mine.is_empty() {
 			continue;
 		}
-		let sec = section(app, title);
+		let title = match *title {
+			"topic_tabs_and_sessions" => stencil_i18n::tr!("prefs.keyboard.topic_tabs_and_sessions"),
+			"topic_blocks_and_splits" => stencil_i18n::tr!("prefs.keyboard.topic_blocks_and_splits"),
+			"topic_scrollback_find_and_clipboard" => stencil_i18n::tr!("prefs.keyboard.topic_scrollback_find_and_clipboard"),
+			"topic_window" => stencil_i18n::tr!("prefs.keyboard.topic_window"),
+			"topic_typing" => stencil_i18n::tr!("prefs.keyboard.topic_typing"),
+			"topic_editor" => stencil_i18n::tr!("prefs.keyboard.topic_editor"),
+			"topic_databases" => stencil_i18n::tr!("prefs.keyboard.topic_databases"),
+			"topic_notebooks" => stencil_i18n::tr!("prefs.keyboard.topic_notebooks"),
+			"topic_boards" => stencil_i18n::tr!("prefs.keyboard.topic_boards"),
+			"topic_canvases" => stencil_i18n::tr!("prefs.keyboard.topic_canvases"),
+			"topic_git" => stencil_i18n::tr!("prefs.keyboard.topic_git"),
+			_ => unreachable!("unknown shortcut topic"),
+		};
+		let sec = section(app, &title);
 		for row in mine {
-			let chords: Vec<&[&str]> = row.chords.iter().map(|c| c.caps.as_slice()).collect();
+			let labels: SmallVec<[_; 4]> = row.chords.iter().map(|c| cap_refs(&c.caps)).collect();
+			let chords: SmallVec<[_; 4]> = labels.iter().map(|c| c.as_slice()).collect();
 			let reset: fn(&mut Tern, &Rc<Row>) = reset;
 			let edit = KeyEdit {
 				key: Rc::clone(row),
@@ -194,17 +211,22 @@ pub fn build(app: &mut Tern) {
 	}
 }
 
+/// Borrows a chord's labels for the kit's shortcut editor.
+fn cap_refs<'a>(caps: &'a [Cow<'static, str>]) -> SmallVec<[&'a str; 8]> {
+	caps.iter().map(Cow::as_ref).collect()
+}
+
 /// Modifiers (macOS): which Option keys are Alt, and Ctrl and ⌘ swapped
 /// back for a keyboard the system swaps them on.
 fn modifiers(app: &mut Tern) {
-	let sec = section(app, "Modifiers");
-	let options: Vec<(OptionKey, &str)> = OptionKey::ALL.iter().map(|&o| (o, o.label())).collect();
+	let sec = section(app, &stencil_i18n::tr!("prefs.keyboard.modifiers"));
+	let labels = std::array::from_fn::<_, { OptionKey::ALL.len() }, _>(|i| OptionKey::ALL[i].localized_label());
+	let options = std::array::from_fn::<_, { OptionKey::ALL.len() }, _>(|i| (OptionKey::ALL[i], labels[i].as_ref()));
 	segmented(
 		app,
 		sec,
-		"Option as Alt",
-		"Which Option keys send Alt to programs; the others type the layout's characters. Auto: \
-		 both on U.S. layouts, neither on others. · option_as_alt",
+		&stencil_i18n::tr!("prefs.keyboard.option_as_alt"),
+		&stencil_i18n::tr!("prefs.keyboard.which_option_keys_send_alt_to_programs"),
 		&options,
 		|s| s.option_as_alt,
 		|s, v| s.option_as_alt = v,
@@ -212,10 +234,8 @@ fn modifiers(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Ctrl and ⌘ swapped",
-		"For a PC keyboard whose Ctrl and ⌘ Karabiner or Modifier Keys swap: Tern swaps them back \
-		 and reads keys as on Linux. Ctrl+C interrupts, Ctrl+Shift+C and Ctrl+Shift+V copy and \
-		 paste, and kitty's Ctrl+Shift shortcuts apply. · swap_ctrl_cmd",
+		&stencil_i18n::tr!("prefs.keyboard.ctrl_and_swapped"),
+		&stencil_i18n::tr!("prefs.keyboard.for_a_pc_keyboard_whose_ctrl_and"),
 		|s| s.swap_ctrl_cmd,
 		|s, v| s.swap_ctrl_cmd = v,
 	);
@@ -260,29 +280,25 @@ impl Hotkey {
 /// Tern to the front from any app or hides it, and that shows or hides the
 /// quick terminal (`super::super::windows`, `super::super::quick`).
 fn global_hotkeys(app: &mut Tern) {
-	let sec = section(app, "Global hotkeys");
+	let sec = section(app, &stencil_i18n::tr!("prefs.keyboard.global_hotkeys"));
 	let rows = [
 		(
 			Hotkey::Global,
-			"Show and hide Tern",
-			"From any app: brings Tern to the front, or hides it when it is in front. · global_hotkey",
+			&stencil_i18n::tr!("prefs.keyboard.show_and_hide_tern"),
+			&stencil_i18n::tr!("prefs.keyboard.from_any_app_brings_tern_to_the"),
 		),
 		(
 			Hotkey::Quick,
-			"Quick terminal",
-			"From any app: shows the quick terminal on the screen under the pointer, or hides it \
-			 when it has focus. · quick_hotkey",
+			&stencil_i18n::tr!("prefs.keyboard.quick_terminal"),
+			&stencil_i18n::tr!("prefs.keyboard.from_any_app_shows_the_quick_terminal"),
 		),
 	];
 	for (hotkey, label, hint) in rows {
 		let settings = &app.session.settings;
 		let chord = keymap::hotkey_chord(settings, hotkey.spelled(settings)).and_then(Result::ok);
 		let caps = chord.map_or_default(|chord| keymap::caps(&[chord]));
-		let chords: Vec<&[&str]> = if caps.is_empty() {
-			Vec::new()
-		} else {
-			vec![caps.as_slice()]
-		};
+		let caps = cap_refs(&caps);
+		let chords = (!caps.is_empty()).then_some(caps.as_slice());
 		let edit = KeyEdit {
 			key:    hotkey,
 			remove: Some(clear_hotkey),
@@ -290,7 +306,7 @@ fn global_hotkeys(app: &mut Tern) {
 			reset:  None,
 			then:   None,
 		};
-		keys(app, sec, label, hint, &chords, edit);
+		keys(app, sec, label, hint, chords.as_slice(), edit);
 	}
 }
 
@@ -302,17 +318,17 @@ fn set_hotkey(app: &mut Tern, hotkey: &Hotkey, presses: &[KeyPress]) -> Result<(
 		.and_then(Shortcut::recorded)
 		.ok_or_else(String::new)?;
 	if chord.tapped().is_some() {
-		return Err(String::from("The hotkey needs a key, not a modifier alone"));
+		return Err(stencil_i18n::tr!("prefs.keyboard.the_hotkey_needs_a_key_not_a").into_owned());
 	}
 	let m = chord.mods;
 	if !(m.secondary || m.alt || m.primary) {
-		return Err(String::from("Hold ⌃, ⌥ or ⌘ (Ctrl, Alt or Win) with the key"));
+		return Err(stencil_i18n::tr!("prefs.keyboard.hold_or_ctrl_alt_or_win_with").into_owned());
 	}
 	let spelled = keymap::spelled(std::slice::from_ref(&chord));
 	let settings = &mut app.session.settings;
 	let other = hotkey.other().spelled(settings);
 	if keymap::hotkey_chord(settings, other).and_then(Result::ok) == Some(chord) {
-		return Err(String::from("The other global hotkey already uses it"));
+		return Err(stencil_i18n::tr!("prefs.keyboard.the_other_global_hotkey_already_uses_it").into_owned());
 	}
 	*hotkey.setting(settings) = spelled;
 	Ok(())
@@ -328,22 +344,19 @@ fn clear_hotkey(app: &mut Tern, hotkey: &Hotkey, _: usize) {
 /// hides when it loses the focus. Linux has no global hotkeys: there the
 /// desktop's own shortcut runs `tern quick`.
 fn quick_terminal(app: &mut Tern) {
-	let sec = section(app, "Quick terminal");
-	let styles: Vec<(QuickStyle, &str)> = QuickStyle::ALL.iter().map(|&s| (s, s.label())).collect();
+	let sec = section(app, &stencil_i18n::tr!("prefs.keyboard.quick_terminal"));
+	let labels = std::array::from_fn::<_, { QuickStyle::ALL.len() }, _>(|i| QuickStyle::ALL[i].localized_label());
+	let styles = std::array::from_fn::<_, { QuickStyle::ALL.len() }, _>(|i| (QuickStyle::ALL[i], labels[i].as_ref()));
 	let how = if cfg!(target_os = "linux") {
-		"Bind `tern quick` to a key in your desktop's keyboard settings to show and hide it."
+		tr!("prefs.keyboard.quick_shortcut_linux")
 	} else {
-		"Global hotkeys › Quick terminal shows and hides it; so does `tern quick`."
+		tr!("prefs.keyboard.quick_shortcut")
 	};
 	segmented(
 		app,
 		sec,
-		"Style",
-		&format!(
-			"Drop hangs a card from the top of the screen; drag its edges to size it. Summon opens a \
-			 single line near the top, as Spotlight does, and grows with the output. {how} · \
-			 quick_style"
-		),
+		&stencil_i18n::tr!("prefs.keyboard.style"),
+		&tr!("prefs.keyboard.quick_style_hint", how = how),
 		&styles,
 		|s| s.quick_style,
 		|s, v| s.quick_style = v,
@@ -351,9 +364,8 @@ fn quick_terminal(app: &mut Tern) {
 	switch(
 		app,
 		sec,
-		"Hide when it loses focus",
-		"Clicking another app or window hides the quick terminal; off, it stays until you press its \
-		 hotkey again. · quick_autohide",
+		&stencil_i18n::tr!("prefs.keyboard.hide_when_it_loses_focus"),
+		&stencil_i18n::tr!("prefs.keyboard.clicking_another_app_or_window_hides_the"),
 		|s| s.quick_autohide,
 		|s, v| s.quick_autohide = v,
 	);
@@ -363,7 +375,7 @@ fn quick_terminal(app: &mut Tern) {
 /// keyboard, spelled as `keybinds` spells keys, a space between two; a
 /// key that names none is left off the row, and the hint says why.
 fn key_row(app: &mut Tern) {
-	let sec = section(app, "Key row");
+	let sec = section(app, &stencil_i18n::tr!("prefs.keyboard.key_row"));
 	let settings = &app.session.settings;
 	let wrong: Vec<String> = settings
 		.extra_keys
@@ -371,8 +383,7 @@ fn key_row(app: &mut Tern) {
 		.filter_map(|spelled| keymap::extra_key(settings, spelled).err())
 		.collect();
 	let mut hint = String::from(
-		"Keys of your own on a row over esc, tab, ctrl and alt, a space between two: a chord \
-		 (ctrl+alt+delete) or keys pressed in turn (ctrl+b>% splits tmux).",
+		stencil_i18n::tr!("prefs.keyboard.keys_of_your_own_on_a_row"),
 	);
 	if !wrong.is_empty() {
 		hint.push_str(" Left off: ");
@@ -383,9 +394,9 @@ fn key_row(app: &mut Tern) {
 	text(
 		app,
 		sec,
-		"Your keys",
+		&stencil_i18n::tr!("prefs.keyboard.your_keys"),
 		&hint,
-		"ctrl+b>% ctrl+alt+delete",
+		&stencil_i18n::tr!("prefs.keyboard.ctrl_b_ctrl_alt_delete"),
 		|s| s.extra_keys.join(" "),
 		|s, v| s.extra_keys = v.split_whitespace().map(str::to_owned).collect(),
 	);
@@ -394,23 +405,20 @@ fn key_row(app: &mut Tern) {
 /// Input method: whether input methods (IME) compose in terminals and in
 /// file blocks' editors.
 fn input_method(app: &mut Tern) {
-	let sec = section(app, "Input method");
+	let sec = section(app, &stencil_i18n::tr!("prefs.keyboard.input_method"));
 	switch(
 		app,
 		sec,
-		"In terminals",
-		"Japanese, Chinese, Korean and other input methods compose what you type in terminals and \
-		 programs' composers. Off, keys type the keyboard layout's characters there, and Android's \
-		 keyboard types each key at once instead of holding a word back until it's finished. · \
-		 terminal_ime",
+		&stencil_i18n::tr!("prefs.keyboard.in_terminals"),
+		&stencil_i18n::tr!("prefs.keyboard.japanese_chinese_korean_and_other_input_methods"),
 		|s| s.terminal_ime,
 		|s, v| s.terminal_ime = v,
 	);
 	switch(
 		app,
 		sec,
-		"In editors",
-		"The same in file blocks' code, text and Markdown editors. · editor_ime",
+		&stencil_i18n::tr!("prefs.keyboard.in_editors"),
+		&stencil_i18n::tr!("prefs.keyboard.the_same_in_file_blocks_code_text"),
 		|s| s.editor_ime,
 		|s, v| s.editor_ime = v,
 	);
@@ -419,32 +427,28 @@ fn input_method(app: &mut Tern) {
 /// Secure Keyboard Entry (macOS): when other apps are kept from reading
 /// the keys typed into Tern, and whether a badge says so.
 fn secure_input(app: &mut Tern) {
-	let sec = section(app, "Secure Keyboard Entry");
+	let sec = section(app, &stencil_i18n::tr!("prefs.keyboard.secure_keyboard_entry"));
 	switch(
 		app,
 		sec,
-		"At password prompts",
-		"While the focused pane waits for a password, other apps can't read what you type. · \
-		 auto_secure_input",
+		&stencil_i18n::tr!("prefs.keyboard.at_password_prompts"),
+		&stencil_i18n::tr!("prefs.keyboard.while_the_focused_pane_waits_for_a"),
 		|s| s.auto_secure_input,
 		|s, v| s.auto_secure_input = v,
 	);
 	switch(
 		app,
 		sec,
-		"Always",
-		"Other apps can't read what you type whenever a Tern window is focused, as Terminal's \
-		 Secure Keyboard Entry. Some tools that watch the keyboard stop working meanwhile. · \
-		 secure_keyboard_entry",
+		&stencil_i18n::tr!("prefs.keyboard.always"),
+		&stencil_i18n::tr!("prefs.keyboard.other_apps_can_t_read_what_you"),
 		|s| s.secure_keyboard_entry,
 		|s, v| s.secure_keyboard_entry = v,
 	);
 	switch(
 		app,
 		sec,
-		"Show a lock",
-		"A lock in the focused pane's corner while Secure Keyboard Entry is on. · \
-		 secure_input_indication",
+		&stencil_i18n::tr!("prefs.keyboard.show_a_lock"),
+		&stencil_i18n::tr!("prefs.keyboard.a_lock_in_the_focused_pane_s"),
 		|s| s.secure_input_indication,
 		|s, v| s.secure_input_indication = v,
 	);
@@ -463,7 +467,7 @@ fn set_prefix(app: &mut Tern, _: &(), presses: &[KeyPress]) -> Result<(), String
 		.and_then(Shortcut::recorded)
 		.ok_or_else(String::new)?;
 	if chord.tapped().is_some() {
-		return Err(String::from("The prefix needs a key, not a modifier alone"));
+		return Err(stencil_i18n::tr!("prefs.keyboard.the_prefix_needs_a_key_not_a").into_owned());
 	}
 	bindable(&chord)?;
 	let spelled = keymap::spelled(std::slice::from_ref(&chord));
@@ -534,11 +538,11 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 					let mut caps = keymap::caps(keys);
 					let digit = caps.pop();
 					// tmux numbers its windows from 0.
-					caps.push(if *n == 0 && digit == Some("0") {
+					caps.push(Cow::Borrowed(if *n == 0 && digit.as_deref() == Some("0") {
 						"0–9"
 					} else {
 						"1–9"
-					});
+					}));
 					tabs.push(Chord { caps, binds: vec![bind] });
 				}
 			}
@@ -566,7 +570,7 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 	rows.push(Row {
 		topic,
 		order,
-		label: String::from("Show tab by number"),
+		label: stencil_i18n::tr!("prefs.keyboard.show_tab_by_number").into_owned(),
 		hint: format!(
 			"Record modifiers with a digit; {} shows the tenth. · goto_tab:N",
 			keymap::shown_label(&Action::Tab(9))
@@ -619,13 +623,13 @@ fn add(app: &mut Tern, row: &Rc<Row>, presses: &[KeyPress]) -> Result<(), String
 	};
 	bindable(first)?;
 	if keymap::mixed(&keys) {
-		return Err(String::from("A modifier tapped alone goes only with more taps"));
+		return Err(stencil_i18n::tr!("prefs.keyboard.a_modifier_tapped_alone_goes_only_with").into_owned());
 	}
 	let keymap = keymap::current();
 	let binds: Vec<(Vec<Shortcut>, Action)> = match &row.target {
 		Target::One(action) => vec![(keys.clone(), action.clone())],
 		Target::Tabs => digit_row(press)
-			.ok_or_else(|| String::from("Hold modifiers and type a digit"))?
+			.ok_or_else(|| stencil_i18n::tr!("prefs.keyboard.hold_modifiers_and_type_a_digit").into_owned())?
 			.into_iter()
 			.enumerate()
 			.map(|(n, key)| {
@@ -638,7 +642,7 @@ fn add(app: &mut Tern, row: &Rc<Row>, presses: &[KeyPress]) -> Result<(), String
 	let mut caps = keymap::caps(&keys);
 	if matches!(row.target, Target::Tabs) {
 		caps.pop();
-		caps.push("1–9");
+		caps.push(Cow::Borrowed("1–9"));
 	}
 	let caps = keymap::label(&caps);
 	if binds.iter().all(|(k, a)| keymap.get(k).contains(a)) {
@@ -661,7 +665,7 @@ fn add(app: &mut Tern, row: &Rc<Row>, presses: &[KeyPress]) -> Result<(), String
 			ToastLevel::Info,
 			&format!("{caps} now runs {}", row.label),
 			&format!("Instead of {}", taken.join(", ")),
-			"Undo",
+			&stencil_i18n::tr!("prefs.keyboard.undo"),
 			"",
 			move |app: &mut Tern| restore(app, before.clone()),
 		);
@@ -754,9 +758,9 @@ fn reset_all(app: &mut Tern) {
 	toast_action(
 		&mut app.ui,
 		ToastLevel::Success,
-		"Restored the default shortcuts",
+		&stencil_i18n::tr!("prefs.keyboard.restored_the_default_shortcuts"),
 		"settings.json",
-		"Undo",
+		&stencil_i18n::tr!("prefs.keyboard.undo"),
 		"",
 		move |app: &mut Tern| restore(app, before.clone()),
 	);
@@ -782,30 +786,30 @@ fn words(id: &str) -> String {
 /// The row's name.
 fn label(action: &Action) -> String {
 	let way = |d: &Dir| match d {
-		Dir::Left => "left",
-		Dir::Right => "right",
-		Dir::Up => "up",
-		Dir::Down => "down",
+		Dir::Left => tr!("prefs.keyboard.direction_left"),
+		Dir::Right => tr!("prefs.keyboard.direction_right"),
+		Dir::Up => tr!("prefs.keyboard.direction_up"),
+		Dir::Down => tr!("prefs.keyboard.direction_down"),
 	};
 	match action {
-		Action::Run(command) => command.label().to_owned(),
-		Action::Palette => String::from("Command palette"),
-		Action::Tab(n) => format!("Show tab {}", n + 1),
-		Action::LastTab => String::from("Show the last tab"),
-		Action::Focus(d) => format!("Focus the block {}", way(d)),
-		Action::Resize(d) => format!("Move the divider {}", way(d)),
-		Action::FindStep(true) => String::from("Older find match"),
-		Action::FindStep(false) => String::from("Newer find match"),
-		Action::Edge(true) => String::from("Scroll to top"),
-		Action::Edge(false) => String::from("Scroll to bottom"),
+		Action::Run(command) => command.label().into_owned(),
+		Action::Palette => stencil_i18n::tr!("prefs.keyboard.command_palette").into_owned(),
+		Action::Tab(n) => tr!("prefs.keyboard.show_tab_number", n = n + 1),
+		Action::LastTab => stencil_i18n::tr!("prefs.keyboard.show_the_last_tab").into_owned(),
+		Action::Focus(d) => tr!("prefs.keyboard.focus_block_direction", direction = way(d)),
+		Action::Resize(d) => tr!("prefs.keyboard.move_divider_direction", direction = way(d)),
+		Action::FindStep(true) => stencil_i18n::tr!("prefs.keyboard.older_find_match").into_owned(),
+		Action::FindStep(false) => stencil_i18n::tr!("prefs.keyboard.newer_find_match").into_owned(),
+		Action::Edge(true) => stencil_i18n::tr!("prefs.keyboard.scroll_to_top").into_owned(),
+		Action::Edge(false) => stencil_i18n::tr!("prefs.keyboard.scroll_to_bottom").into_owned(),
 		Action::Send(bytes) => match &bytes[..] {
-			b"\x01" => String::from("Line start"),
-			b"\x05" => String::from("Line end"),
-			b"\x15" => String::from("Delete to line start"),
-			b"\x1bb" => String::from("Word left"),
-			b"\x1bf" => String::from("Word right"),
-			b"\x1b\r" => String::from("Send Esc ↵"),
-			_ => String::from("Send text"),
+			b"\x01" => stencil_i18n::tr!("prefs.keyboard.line_start").into_owned(),
+			b"\x05" => stencil_i18n::tr!("prefs.keyboard.line_end").into_owned(),
+			b"\x15" => stencil_i18n::tr!("prefs.keyboard.delete_to_line_start").into_owned(),
+			b"\x1bb" => stencil_i18n::tr!("prefs.keyboard.word_left").into_owned(),
+			b"\x1bf" => stencil_i18n::tr!("prefs.keyboard.word_right").into_owned(),
+			b"\x1b\r" => stencil_i18n::tr!("prefs.keyboard.send_esc").into_owned(),
+			_ => stencil_i18n::tr!("prefs.keyboard.send_text").into_owned(),
 		},
 		Action::Edit(_) => {
 			let name = action.to_string();
@@ -826,31 +830,28 @@ fn label(action: &Action) -> String {
 /// When the row's keys apply, if not always, and the action's keymap name.
 fn hint(action: &Action) -> String {
 	let when = match action {
-		Action::FindStep(_) => "While the find bar is open.",
-		Action::Edge(_) => "In a block, outside full-screen programs.",
-		Action::Send(_) => {
-			"In a block: what shells read for line editing, Option-arrows and Alt-Enter, also under \
-			 the kitty keyboard protocol."
-		},
-		Action::Edit(_) => "In editors and text fields.",
+		Action::FindStep(_) => tr!("prefs.keyboard.context_find"),
+		Action::Edge(_) => tr!("prefs.keyboard.context_block"),
+		Action::Send(_) => tr!("prefs.keyboard.context_shell"),
+		Action::Edit(_) => tr!("prefs.keyboard.context_text"),
 		Action::Code(
 			stencil_code::keys::Chord::Find(_)
 			| stencil_code::keys::Chord::FindStep(_)
 			| stencil_code::keys::Chord::UseSelection,
-		) => "In code and hex views and rendered Markdown.",
-		Action::Code(_) => "In code and hex views.",
-		Action::Markdown(_) => "In rendered Markdown.",
-		Action::Git(_) => "In git blocks and the Files pane's Changes and Refs tabs.",
-		Action::Browser(_) => "In browser blocks.",
-		Action::Sqlite(_) => "In SQLite blocks.",
-		Action::Notebook(_) => "In notebook blocks.",
-		Action::Board(_) => "In board blocks.",
-		Action::Canvas(_) => "In canvas blocks.",
-		Action::Plugin(_) => "A plugin's action.",
-		Action::Run(Command::KeepQuick) => "In the quick terminal.",
-		Action::Run(Command::SelectAll | Command::RecordPane) => "In terminals.",
-		Action::Run(Command::CopySessionLink) => "In omp chats.",
-		_ => "",
+		) => tr!("prefs.keyboard.context_code_and_markdown"),
+		Action::Code(_) => tr!("prefs.keyboard.context_code"),
+		Action::Markdown(_) => tr!("prefs.keyboard.context_markdown"),
+		Action::Git(_) => tr!("prefs.keyboard.context_git"),
+		Action::Browser(_) => tr!("prefs.keyboard.context_browser"),
+		Action::Sqlite(_) => tr!("prefs.keyboard.context_sqlite"),
+		Action::Notebook(_) => tr!("prefs.keyboard.context_notebook"),
+		Action::Board(_) => tr!("prefs.keyboard.context_board"),
+		Action::Canvas(_) => tr!("prefs.keyboard.context_canvas"),
+		Action::Plugin(_) => tr!("prefs.keyboard.context_plugin"),
+		Action::Run(Command::KeepQuick) => tr!("prefs.keyboard.context_quick"),
+		Action::Run(Command::SelectAll | Command::RecordPane) => tr!("prefs.keyboard.context_terminal"),
+		Action::Run(Command::CopySessionLink) => tr!("prefs.keyboard.context_omp"),
+		_ => Cow::Borrowed(""),
 	};
 	if when.is_empty() {
 		action.to_string()
@@ -881,9 +882,9 @@ fn place(action: &Action) -> (usize, usize) {
 		Action::Sqlite(_) => (6, 0),
 		Action::Notebook(_) => (7, 0),
 		// After Notebooks.
-		Action::Board(_) => (TOPICS.iter().position(|&t| t == "Boards").unwrap_or(7), 0),
-		Action::Canvas(_) => (TOPICS.iter().position(|&t| t == "Canvases").unwrap_or(7), 0),
-		Action::Git(_) => (TOPICS.iter().position(|&t| t == "Git").unwrap_or(9), 0),
+		Action::Board(_) => (TOPICS.iter().position(|&t| t == "topic_boards").unwrap_or(7), 0),
+		Action::Canvas(_) => (TOPICS.iter().position(|&t| t == "topic_canvases").unwrap_or(7), 0),
+		Action::Git(_) => (TOPICS.iter().position(|&t| t == "topic_git").unwrap_or(9), 0),
 		Action::Run(command) => (topic(*command), at(*command)),
 	}
 }

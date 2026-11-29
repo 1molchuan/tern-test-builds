@@ -12,6 +12,7 @@
 //! document and scroll into view, a switch of source or a Clear starts it
 //! over.
 
+use stencil_i18n::tr;
 use stencil_code::{
 	CodeMut, CodeView, DocMut, Document, FileMeta, Kind, Layout, MenuContext, WrapMode,
 	keys::Chord as CodeChord,
@@ -106,9 +107,9 @@ fn sync_phone(
 	ui.clear_children(log.ph_list);
 	let n = entries.len();
 	let count = match n {
-		0 => String::from("no entries"),
+		0 => tr!("sqlite.execute_log.no_entries").into_owned(),
 		1 => String::from("1 entry"),
-		n => format!("{n} entries"),
+		n => tr!("sqlite.execute_log.n_entries", n = stencil_i18n::Arg::display(&n)),
 	};
 	ui.set_text(log.ph_head.sub, &count);
 	if n == 0 {
@@ -141,17 +142,17 @@ fn sync_phone(
 			crate::view::touch::haptic(app, crate::view::touch::Haptic::Medium);
 			let (a, b, c) = (sql.clone(), sql.clone(), sql.clone());
 			let items = vec![
-				stencil_kit::MenuItem::new("Run again").on_click(move |app: &mut Tern| {
+				stencil_kit::MenuItem::new(tr!("sqlite.execute_log.run_again")).on_click(move |app: &mut Tern| {
 					super::tabs::open_sql(app, id, "Log", a.clone(), true);
 					crate::view::sqlite::phone_query::open_sql(app, id);
 				}),
-				stencil_kit::MenuItem::new("Copy").on_click(move |app: &mut Tern| {
+				stencil_kit::MenuItem::new(tr!("sqlite.execute_log.copy")).on_click(move |app: &mut Tern| {
 					app.system.set_clipboard(stencil_window::ClipboardData {
 						text: Some(b.clone()),
 						..stencil_window::ClipboardData::default()
 					});
 				}),
-				stencil_kit::MenuItem::new("Open in SQL").on_click(move |app: &mut Tern| {
+				stencil_kit::MenuItem::new(tr!("sqlite.execute_log.open_in_sql")).on_click(move |app: &mut Tern| {
 					super::tabs::open_sql(app, id, "Log", c.clone(), false);
 					crate::view::sqlite::phone_query::open_sql(app, id);
 				}),
@@ -192,11 +193,11 @@ fn source_of(code: &str) -> Source {
 }
 
 /// What the log says while `source` has no entries.
-const fn empty_text(source: Source) -> &'static str {
+fn empty_text(source: Source) -> std::borrow::Cow<'static, str> {
 	match source {
-		Source::User => "No statements yet. What you execute shows here.",
-		Source::App => "No statements yet.",
-		Source::Error => "No errors logged. SQLite reports its problems here.",
+		Source::User => tr!("sqlite.execute_log.no_statements_yet_what_you_execute_shows"),
+		Source::App => tr!("sqlite.execute_log.no_statements_yet"),
+		Source::Error => tr!("sqlite.execute_log.no_errors_logged_sqlite_reports_its_problems"),
 	}
 }
 
@@ -232,36 +233,36 @@ pub fn mount_log(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> LogView {
 	let r = ui!(ui, parent =>
 		<div class="sq-log empty">
 			<div ref=head class="sq-log-head">
-				<span class="sq-log-t">"SQL Log"</span>
+				<span class="sq-log-t">{tr!("sqlite.execute_log.sql_log")}</span>
 				<span ref=modes/>
 				<span class="sq-sp"/>
 				<span ref=count class="sq-log-n"/>
-				<button class="icon-btn sq-hb" aria-label="Find in the log" title="Find in the log  ⌘F"
+				<button class="icon-btn sq-hb" aria-label={tr!("sqlite.execute_log.find_in_the_log")} title={tr!("sqlite.execute_log.find_in_the_log_f")}
 					on:click={move |app: &mut Tern, _| {
 						find(app, id);
 					}}><i:search/></button>
-				<button class="btn sm quiet" title="Clear the entries shown"
-					on:click={move |app: &mut Tern, _| clear_log(app, id)}>"Clear"</button>
-				<button class="icon-btn sq-hb" aria-label="Close the log"
+				<button class="btn sm quiet" title={tr!("sqlite.execute_log.clear_the_entries_shown")}
+					on:click={move |app: &mut Tern, _| clear_log(app, id)}>{tr!("sqlite.execute_log.clear")}</button>
+				<button class="icon-btn sq-hb" aria-label={tr!("sqlite.execute_log.close_the_log")}
 					on:click={move |app: &mut Tern, _| crate::view::sqlite::toggle_log(app, id)}><i:x/></button>
 			</div>
 			<div class="sq-log-body">
-				<div ref=host class="sq-log-ed" role="log" aria-label="Log entries"/>
+				<div ref=host class="sq-log-ed" role="log" aria-label={tr!("sqlite.execute_log.log_entries")}/>
 				<div ref=none class="sq-log-none"/>
 			</div>
 		</div>
 	);
 	stencil_kit::Toolbar::attach(ui, r.head);
-	ui.set_attr(r.head, "aria-label", "SQL Log");
+	ui.set_attr(r.head, "aria-label", tr!("sqlite.execute_log.sql_log"));
 	let ph_head = crate::view::sqlite::phone_query::head(ui, r.root, "SQL log", "");
 	let first = ui.children(r.root).first().copied();
 	ui.insert_before(r.root, ph_head.root, first);
 	let ph_list =
-		ui!(ui, r.root => <div class="sqq-log-list" role="list" aria-label="Log entries"/>).root;
+		ui!(ui, r.root => <div class="sqq-log-list" role="list" aria-label={tr!("sqlite.execute_log.log_entries")}/>).root;
 	let modes = Segmented::default()
-		.option("user", "User")
-		.option("app", "Application")
-		.option("error", "Error log")
+		.option("user", tr!("sqlite.execute_log.user"))
+		.option("app", tr!("sqlite.execute_log.application"))
+		.option("error", tr!("sqlite.execute_log.error_log"))
 		.value("user")
 		.on_change(move |app: &mut Tern, value| {
 			if let Some(view) = app.stage.sqlite_mut(id) {
@@ -272,11 +273,11 @@ pub fn mount_log(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> LogView {
 		})
 		.mount(ui, r.modes);
 	ui.add_class(modes.root, "mode-seg");
-	ui.set_attr(modes.root, "aria-label", "Submitted by");
+	ui.set_attr(modes.root, "aria-label", tr!("sqlite.execute_log.submitted_by"));
 	ui.set_attr(
 		modes.root,
 		"title",
-		"Show what the user or the application submitted, or SQLite's error log",
+		tr!("sqlite.execute_log.show_what_the_user_or_the_application"),
 	);
 	stencil_kit::Empty::<Tern>::default()
 		.body(empty_text(Source::User))
@@ -295,7 +296,7 @@ pub fn mount_log(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> LogView {
 	let mut code =
 		CodeView::mount(ui, r.host, crate::view::sqlite::code_id(id, SLOT), 0, Layout::Block);
 	code.set_line_numbers(ui, false);
-	ui.set_attr(code.root(), "aria-label", "SQL Log");
+	ui.set_attr(code.root(), "aria-label", tr!("sqlite.execute_log.sql_log"));
 	LogView {
 		root: r.root,
 		modes,
@@ -329,7 +330,7 @@ pub fn prepare(app: &mut Tern) {
 		}
 		let mut meta = FileMeta::new("sql-log.sql", Kind::Code, 0, Default::default(), false);
 		meta.language = Some(String::from("SQL"));
-		meta.read_only = Some(String::from("The SQL Log is read-only"));
+		meta.read_only = Some(tr!("sqlite.execute_log.the_sql_log_is_read_only").into_owned());
 		let doc = Document::new(Rope::from(""), meta, &waker);
 		log.code.set_wrap(ui, &doc, WrapMode::Word);
 		log.code.show(ui, &doc);
@@ -402,11 +403,11 @@ pub fn sync_log(
 	};
 	log.rows = entries.len();
 	ui.toggle_class(log.root, "empty", entries.is_empty());
-	ui.set_text(log.none, empty_text(log.source));
+	ui.set_text(log.none, &empty_text(log.source));
 	let count = match entries.len() {
 		0 => String::new(),
 		1 => String::from("1 entry"),
-		n => format!("{n} entries"),
+		n => tr!("sqlite.execute_log.n_entries", n = stencil_i18n::Arg::display(&n)),
 	};
 	ui.set_text(log.count, &count);
 	log.code.show(ui, doc);
@@ -519,26 +520,26 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 	let code_id = crate::view::sqlite::code_id(id, SLOT);
 	let empty = app.stage.sqlite(id).is_none_or(|v| v.log.rows == 0);
 	let items = vec![
-		MenuItem::new("Copy")
+		MenuItem::new(tr!("sqlite.execute_log.copy"))
 			.sub(crate::view::menus::glyphs("⌘C"))
 			.disabled(!selection)
 			.on_click(move |app: &mut Tern| {
 				stencil_code::command(app, code_id, 0, stencil_ui::EditCommand::Copy);
 			}),
-		MenuItem::new("Select All")
+		MenuItem::new(tr!("sqlite.execute_log.select_all"))
 			.sub(crate::view::menus::glyphs("⌘A"))
 			.disabled(empty)
 			.on_click(move |app: &mut Tern| {
 				stencil_code::command(app, code_id, 0, stencil_ui::EditCommand::SelectAll);
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Find…")
+		MenuItem::new(tr!("sqlite.execute_log.find"))
 			.sub(crate::view::menus::glyphs("⌘F"))
 			.on_click(move |app: &mut Tern| {
 				stencil_code::run_chord(app, code_id, 0, CodeChord::Find(false));
 			}),
 		MenuItem::separator(),
-		MenuItem::new("Clear")
+		MenuItem::new(tr!("sqlite.execute_log.clear"))
 			.disabled(empty)
 			.on_click(move |app: &mut Tern| clear_log(app, id)),
 	];

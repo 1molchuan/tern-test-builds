@@ -15,6 +15,7 @@ pub mod view;
 
 use std::rc::Rc;
 
+use stencil_i18n::tr;
 use crate::{
 	agent::{Cx, Level},
 	link::{DrawerTab, Tab},
@@ -43,12 +44,12 @@ impl Group {
 	pub const ALL: &[Self] = &[Self::UserAgent, Self::Kit, Self::App, Self::Front];
 
 	/// The navigator's label.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::UserAgent => "user agent",
-			Self::Kit => "Kit",
-			Self::App => "App",
-			Self::Front => "DevTools",
+			Self::UserAgent => tr!("sources.user_agent"),
+			Self::Kit => tr!("sources.kit"),
+			Self::App => tr!("sources.app"),
+			Self::Front => tr!("sources.devtools"),
 		}
 	}
 
@@ -159,7 +160,7 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, model: &mut Model, reque
 				.iter()
 				.any(|s| s.name == sheet && s.user_agent);
 			if read_only {
-				cx.log(Level::Error, sheet, "the user-agent stylesheet is read-only");
+				cx.log(Level::Error, sheet, tr!("sources.apply_read_only"));
 				return;
 			}
 			let errors = cx.core.edits.replace(cx.target.document(), &sheet, &source);

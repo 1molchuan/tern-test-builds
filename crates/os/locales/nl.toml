@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "meer dan {limit} descriptors ontvangen"
+send_invalid = "voor het versturen van descriptors is minstens 1 byte vereist, met maximaal {limit} descriptors"
+
+[permissions]
+group = "schrijfbaar voor groep {gid}, die ook andere leden dan de gebruiker heeft"
+others = "schrijfbaar voor anderen"
+owner = "eigendom van uid {uid}, niet van de gebruiker of root"
+
+[watch]
+nul = "pad bevat een NUL-byte"
+operation = "{operation} mislukt"
+root_encoding = "hoofdmap is niet {encoding}"

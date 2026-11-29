@@ -1,0 +1,10 @@
+[error]
+malformed = "hibás formátumú SSH-adat"
+unsupported = "a(z) {algorithm} típusú kulcsok nem támogatottak"
+encrypted = "titkosított"
+security-key = "a biztonsági kulcs az ssh-agent segítségével ír alá"
+mismatch = "a privát kulcs nem egyezik a hozzá tartozó nyilvános kulccsal"
+bad-signature = "az aláírás ellenőrzése sikertelen"
+not-attested = "a biztonsági kulcsot nem érintették meg, vagy a kulcs nem ellenőrizte a felhasználó kilétét"
+sign = "Nem lehet aláírni: {why}"
+rsa-bits = "{bits} bites RSA"

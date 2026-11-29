@@ -52,6 +52,8 @@
 
 use std::path::{Path, PathBuf};
 
+use stencil_i18n::tr;
+
 use serde::Deserialize;
 
 /// The policy's file name in a server's state directory.
@@ -201,14 +203,14 @@ impl Policy {
 		match std::fs::read_to_string(path) {
 			Ok(text) => {
 				let (policy, rest) =
-					Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+					Self::parse(&text).map_err(|e| tr!("paths.error", path = path.display().to_string(), error = e))?;
 				Ok((Self { origin: Origin::File(path.to_owned()), ..policy }, rest))
 			},
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((
 				Self { origin: Origin::Missing(path.to_owned()), ..Self::default() },
 				toml::Table::new(),
 			)),
-			Err(error) => Err(format!("{}: {error}", path.display())),
+			Err(error) => Err(tr!("paths.error", path = path.display().to_string(), error = error.to_string())),
 		}
 	}
 
@@ -242,19 +244,19 @@ impl Policy {
 	/// Where it came from and how many rules it has, for the log, e.g.
 	/// `/etc/app/access.toml (no [[allow]] rules: every login is refused)`.
 	pub fn describe(&self) -> String {
-		let rules = match self.rules.len() {
-			_ if self.is_empty() => String::from("no [[allow]] rules: every login is refused"),
-			1 => String::from("1 [[allow]] rule"),
-			n => format!("{n} [[allow]] rules"),
+		let rules = || match self.rules.len() {
+			_ if self.is_empty() => tr!("policy.no_rules", directive = "[[allow]]"),
+			1 => tr!("policy.one_rule", directive = "[[allow]]"),
+			n => tr!("policy.rules", count = n, directive = "[[allow]]"),
 		};
 		match &self.origin {
-			Origin::Inline => format!("the access policy ({rules})"),
-			Origin::File(path) => format!("{} ({rules})", path.display()),
+			Origin::Inline => tr!("policy.inline", rules = rules()),
+			Origin::File(path) => tr!("policy.file", path = path.display().to_string(), rules = rules()),
 			Origin::Missing(path) => {
-				format!("{} (missing: every login is refused)", path.display())
+				tr!("policy.missing", path = path.display().to_string())
 			},
 			Origin::OwnKeys => {
-				String::from("the built-in user-mode policy (any key in your own authorized_keys)")
+				tr!("policy.own_keys", file = "authorized_keys")
 			},
 		}
 	}

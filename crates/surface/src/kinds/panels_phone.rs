@@ -37,6 +37,7 @@ use std::{
 };
 
 use serde_json::json;
+use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -284,7 +285,7 @@ fn build<A: HasUi>(
 	let bar = div(ui, "pp-bar");
 	ui.add_class(bar, "sf-hidden");
 	let more = button(ui, "pp-more");
-	ui.set_attr(more, "aria-label", "More");
+	ui.set_attr(more, "aria-label", tr!("panels_phone.more"));
 	chips::set_icon(ui, more, Some(Icon::More));
 	let quiet = button(ui, "pp-quiet");
 	let go = button(ui, "pp-go");
@@ -309,7 +310,7 @@ fn build<A: HasUi>(
 	ui.append(card, menu);
 	let paste = button(ui, "pp-paste");
 	ui.add_class(paste, "sf-deco");
-	ui.set_text(paste, "Paste");
+	ui.set_text(paste, &tr!("panels_phone.paste"));
 	let p = Parts {
 		el,
 		card,
@@ -416,10 +417,10 @@ fn pull_to_refresh<A: HasUi>(
 			ui.toggle_class(card, "pp-armed", armed);
 			ui.set_text(
 				pull,
-				if armed {
-					"Release to refresh"
+				&if armed {
+					tr!("panels_phone.release_to_refresh")
 				} else {
-					"Pull to refresh"
+					tr!("panels_phone.pull_to_refresh")
 				},
 			);
 			return armed;
@@ -431,7 +432,7 @@ fn pull_to_refresh<A: HasUi>(
 		let at_top = ui.node(body).scroll[1] <= 0.5;
 		if ev.button == PointerButton::Primary && at_top && r.borrow().refresh.is_some() {
 			f.set(Some(ev.y));
-			ui.set_text(pull, "Pull to refresh");
+			ui.set_text(pull, &tr!("panels_phone.pull_to_refresh"));
 		}
 	});
 	let f = Rc::clone(&from);
@@ -681,7 +682,7 @@ fn leaf(id: &str) -> &str {
 /// 200k)`) as its detail line, Refine with an ellipsis (it asks for more).
 fn exit_row(label: &str, act: Act) -> Row {
 	let (label, detail) = match label.strip_suffix(')').and_then(|l| l.rsplit_once(" (")) {
-		Some((head, tail)) => (head.to_owned(), Some(format!("{tail} tokens"))),
+		Some((head, tail)) => (head.to_owned(), Some(tr!("panels_phone.plan_tokens", used = tail))),
 		None => (label.to_owned(), None),
 	};
 	let label = if label.starts_with("Refine") {
@@ -708,9 +709,9 @@ fn plan<A: HasUi>(
 ) {
 	let doc = cx.doc();
 	let prompt = find(doc, node, "omp.plan.prompt").map(|n| shown(doc, n));
-	heading(cx.ui, p, "Plan", &plan_sub(prompt.as_deref().unwrap_or_default()));
+	heading(cx.ui, p, &tr!("panels_phone.plan"), &plan_sub(prompt.as_deref().unwrap_or_default()));
 	inner.trail = Some(Act::Escape);
-	label(cx.ui, p.trail, "Later");
+	label(cx.ui, p.trail, &tr!("panels_phone.later"));
 	// The plan's own heading tops the reading column.
 	let title = text::plain(&Props(node.props()).text("head"));
 	label(cx.ui, p.h1, &title);
@@ -737,7 +738,7 @@ fn plan<A: HasUi>(
 		}
 		if let Some(copy) = button_for(doc, node, "copyPlan") {
 			inner.more.push(Row {
-				label:  "Copy plan".to_owned(),
+				label:  tr!("panels_phone.copy_plan").into_owned(),
 				detail: None,
 				icon:   Some(Icon::Copy),
 				act:    Act::Action { id: copy.id().to_owned(), act: "copyPlan".to_owned() },
@@ -855,14 +856,14 @@ fn plan<A: HasUi>(
 				let mut rows = Vec::with_capacity(2);
 				if let Some(note) = note {
 					rows.push(Row {
-						label:  "Add note".to_owned(),
+						label:  tr!("panels_phone.add_note").into_owned(),
 						detail: None,
 						icon:   Some(Icon::Pen),
 						act:    note.clone(),
 					});
 				}
 				rows.push(Row {
-					label:  "Copy".to_owned(),
+					label:  tr!("panels_phone.copy").into_owned(),
 					detail: None,
 					icon:   Some(Icon::Copy),
 					act:    copy.clone(),
@@ -964,16 +965,16 @@ fn jobs<A: HasUi>(
 		let id = detail
 			.and_then(|d| find(doc, d, "omp.jobs.id"))
 			.map_or_default(|n| shown(doc, n));
-		heading(cx.ui, p, "Job", &id);
+		heading(cx.ui, p, &tr!("panels_phone.job"), &id);
 		inner.lead = Some(Act::Pop);
-		label(cx.ui, p.lead, "Jobs");
+		label(cx.ui, p.lead, &tr!("panels_phone.jobs"));
 		if let Some(cancel) = detail.and_then(|d| button_for(doc, d, "cancel")) {
 			inner.go = Some(Act::Action { id: cancel.id().to_owned(), act: "cancel".to_owned() });
-			label(cx.ui, p.go, "Cancel job");
+			label(cx.ui, p.go, &tr!("panels_phone.cancel_job"));
 		}
 	} else {
 		let summary = find(doc, node, "omp.jobs.summary").map(|n| shown(doc, n));
-		heading(cx.ui, p, "Jobs", summary.as_deref().unwrap_or_default());
+		heading(cx.ui, p, &tr!("panels_phone.jobs"), summary.as_deref().unwrap_or_default());
 	}
 	cx.ui.toggle_class(p.go, "danger", inner.pushed);
 	// Rows: status glyph, label, meta line, chevron; a tap pushes the detail.
@@ -1051,7 +1052,7 @@ fn usage<A: HasUi>(
 ) {
 	let doc = cx.doc();
 	// The subtitle holds omp's own freshness row (it ticks), not text.
-	label(cx.ui, p.title, "Usage");
+	label(cx.ui, p.title, &tr!("panels_phone.usage"));
 	let head = find(doc, node, "omp.usage.head");
 	inner.refresh = head
 		.and_then(|h| button_for(doc, h, "refresh"))
@@ -1140,13 +1141,13 @@ fn login<A: HasUi>(
 	let doc = cx.doc();
 	let head = text::plain(&Props(node.props()).text("head"));
 	let who = provider(&head).to_owned();
-	heading(cx.ui, p, "Sign in", &who);
+	heading(cx.ui, p, &tr!("panels_phone.sign_in"), &who);
 	inner.lead =
 		Some(button_for(doc, node, "cancel").map_or(Act::Escape, |c| Act::Action {
 			id:  c.id().to_owned(),
 			act: "cancel".to_owned(),
 		}));
-	label(cx.ui, p.lead, "Cancel");
+	label(cx.ui, p.lead, &tr!("panels_phone.cancel"));
 	let open = button_for(doc, node, "open")
 		.and_then(|n| Props(n.props()).str("href"))
 		.map(str::to_owned);
@@ -1154,21 +1155,23 @@ fn login<A: HasUi>(
 	let submit = button_for(doc, node, "submit");
 	if let Some(submit) = submit {
 		inner.go = Some(Act::Action { id: submit.id().to_owned(), act: "submit".to_owned() });
-		label(cx.ui, p.go, "Continue");
+		label(cx.ui, p.go, &tr!("panels_phone.continue"));
 		if let Some(href) = &open {
 			inner.quiet = Some(Act::Open { href: href.clone() });
-			label(cx.ui, p.quiet, "Open page");
+			label(cx.ui, p.quiet, &tr!("panels_phone.open_page"));
 		}
 	} else if let Some(href) = &open {
 		let (text, act) = match code.and_then(|c| Props(c.props()).str("href")) {
 			Some(code) => {
 				let short = who.split_whitespace().next().unwrap_or("page");
-				(format!("Copy code & open {short}"), Act::CopyOpen {
+				(tr!("panels_phone.copy_open_code", site = short), Act::CopyOpen {
 					code: code.to_owned(),
 					href: href.clone(),
 				})
 			},
-			None => ("Open sign-in page".to_owned(), Act::Open { href: href.clone() }),
+			None => {
+				(tr!("panels_phone.open_sign_in_page").into_owned(), Act::Open { href: href.clone() })
+			},
 		};
 		inner.go = Some(act);
 		label(cx.ui, p.go, &text);

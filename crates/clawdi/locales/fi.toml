@@ -1,0 +1,157 @@
+[pet]
+title = "Clawdi"
+standalone_error = "Clawdi avautuu Ternssa: pyöritä paletin pöytäkomentoa"
+
+[pet_menu]
+stretch = "Venytä"
+stretch_now = "Venytä nyt"
+stretch_interval = "Jokainen {count} min"
+off = "Pois"
+pattern_editor = "Mallieditori…"
+character = "Merkki"
+task_complete_sound = "Tehtävän täydellinen ääni"
+size = "Koko"
+smaller = "Pienempi"
+larger = "Suurempi"
+reset_size = "Palauta"
+size_pixels = "{count} px"
+hide = "Piilota Clawdi"
+
+[character]
+cat = "Kissa"
+flower_claude = "Flowery Claude"
+
+[reaction]
+finished = "{agent} lopetti."
+finished_title = "{title} on valmis."
+question = "{agent}:lla on kysymys."
+question_title = "{agent}lla on kysymys: {title}."
+plan = "{agent} haluaa suunnitelman hyväksynnän."
+plan_title = "{agent} haluaa suunnitelman hyväksynnän: {title}."
+permission = "{agent} tarvitsee lupasi."
+permission_title = "{agent} tarvitsee lupasi: {title}."
+
+[chrome]
+count_ceiling = "{count}+"
+lines_added = "+{count}"
+lines_removed = "-{count}"
+
+[permissions]
+title = "Clawdi tarvitsee pääsyluvan"
+detail = "Grant Tern Accessibility -lupa, jotta Clawdi voi reagoida kirjoittamiseen ja selaamiseen missä tahansa. Jos kirjoittaminen ei vieläkään kirjaudu sen jälkeen, kun saavutettavuus on käytössä, Tern on mahdollista myös tuloseurannassa."
+open_accessibility = "Avoin saavutettavuus"
+open_input_monitoring = "Avoin syöteseuranta"
+later = "Myöhemmin"
+
+[control]
+dragging = "Clawdi vedetään kiinni"
+no_work_area = "näyttötyöaluetta ei ole tarjolla"
+headless_only = "{cursor} ja {pet} ovat vain päättömiä; live Clawdi seuraa oikeaa osoitinta"
+unknown_ask = "tuntematon kysy `{name}`: odotettu {values}"
+unknown_reaction = "tuntematon reaktio `{name}`: odotettavissa {values}"
+unknown_skin = "tuntematon iho `{name}`: odotettavissa {values}"
+no_preset = "ei esiaseteltua `{id}`"
+yawn_duration = "haukottelun keston on oltava 0.1:n ja 10 sekunnin välillä"
+edit_flight = "editorilennon on oltava 0.1:n ja 10 sekunnin välillä"
+edit_rise = "edit-nousun tulee olla välillä 0-2 lemmikkien korkeutta"
+bad_file_stat = "bad file stat `{entry}`: odotettu {syntax}"
+
+[store]
+create = "luo {path}: {error}"
+write = "kirjoita {path}: {error}"
+replace = "korvaa {path}: {error}"
+encode = "koodi JSON: {error}"
+
+[editor.brush]
+caption = "Harja"
+color = "Harjaväri"
+color-value = "Harjaväri {hex}"
+size = "Harjan koko"
+
+[editor.button]
+clear-all = "Tyhjennä kaikki"
+clear-part = "Tyhjennä osa"
+delete = "Poista"
+export = "Vie valittu"
+import = "Tuonti"
+rename = "Nimeä uudelleen"
+save = "Tallenna"
+save-custom = "Tallenna custom"
+
+[editor.color]
+base = "Perus"
+eye-bg = "Silmän bg"
+eye-left = "Vasen silmä"
+eye-right = "Oikea silmä"
+eyes = "Silmät"
+outline = "Otsikko"
+tooltip = "{label} {hex}"
+
+[editor.dialog]
+cancel = "Peruuta"
+clear-all = "Tyhjennätkö kaikki maalatut paikat?"
+clear-part = "Tyhjennä {part}-paikat?"
+delete = "Poistaa {name}?"
+export = "Vie esiasetukset"
+import = "Tuo esiasetukset"
+ok = "OK"
+
+[editor]
+erase = "Poista"
+odd-eye = "Outosilmä"
+swatches = "Swatchit"
+title = "Kynsikuviomuokkain"
+
+[editor.error]
+delete = "Esiasetuksia ei voitu poistaa."
+export = "Esiasetuksia ei voitu viedä."
+import = "Esiasetuksia ei voitu tuoda."
+rename = "Presetiä ei voitu nimetä uudelleen."
+save = "Esiasetuksia ei voitu tallentaa."
+
+[editor.grid]
+label = "{part}-maaliverkko"
+
+[editor.name]
+default = "Mukautettu"
+field = "Aseta nimi"
+rename = "Nimeä esiasetukset uudelleen"
+save = "Tallenna omat esiasetukset"
+
+[editor.part]
+body = "Keho"
+ear-l = "Korva L"
+ear-r = "Korva R"
+front-l = "Etuosa L"
+front-r = "Etuosa R"
+head = "Pää"
+label = "Osa"
+rear-l = "Takana L"
+rear-r = "Takana R"
+tail = "Perä"
+
+[editor.preset]
+black-cat = "Musta kissa"
+brown-tabby = "Ruskea tabby"
+built-in = "Sisäänrakennettu"
+built-in-label = "{name}, sisäänrakennettu"
+calico-cat = "Calico-kissa"
+cheese-cat = "Juustokissa"
+custom = "Mukautettu"
+custom-label = "{name}, custom"
+default-name = "Esiasetteluni"
+mackerel-tabby = "Makrillivälilehti"
+russian-blue = "Venäjän sininen"
+siamese-cat = "Siamilainen kissa"
+white-cat = "Valkoinen kissa"
+
+[editor.presets]
+heading = "Esiasetukset"
+
+[editor.status]
+applied = "Sovellettu {name}"
+deleted = "Poistettu {name}"
+exported = "Viety {name}"
+imported = "{count, plural, one {Tuodut esiasetukset} other {Tuodut {count}-asetukset}}"
+renamed = "Nimetty uudelleen esiasetetuksi"
+saved = "Pelastaa {name}"

@@ -15,6 +15,7 @@
 
 use std::fmt::Write as _;
 
+use stencil_i18n::tr;
 use stencil_effects::glyph::DocumentGlyphEffects as _;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -119,29 +120,29 @@ fn name(s: &Summary) -> String {
 fn describe(s: &Summary) -> String {
 	let mut text = match &s.branch {
 		Some(branch) => branch.clone(),
-		None => format!("Detached at {}", name(s)),
+		None => tr!("stage.place.detached_at", name_s = stencil_i18n::Arg::display(&(name(s)))),
 	};
 	let counts: Vec<String> = [
-		(s.conflicted, "conflicted"),
-		(s.modified, "modified"),
-		(s.staged, "staged"),
-		(s.untracked, "untracked"),
+		(s.conflicted, "stage.place.conflicted_count"),
+		(s.modified, "stage.place.modified_count"),
+		(s.staged, "stage.place.staged_count"),
+		(s.untracked, "stage.place.untracked_count"),
 	]
 	.into_iter()
 	.filter(|(n, _)| *n > 0)
-	.map(|(n, what)| format!("{n} {what}"))
+	.map(|(count, key)| tr!(key, count = count))
 	.collect();
 	if counts.is_empty() {
-		text.push_str(" · clean");
+		text.push_str(&tr!("stage.place.clean"));
 	} else {
 		let _ = write!(text, " · {}", counts.join(", "));
 	}
 	if let Some(upstream) = &s.upstream {
 		let _ = match (s.ahead, s.behind) {
-			(0, 0) => write!(text, " · up to date with {upstream}"),
-			(a, 0) => write!(text, " · {a} ahead of {upstream}"),
-			(0, b) => write!(text, " · {b} behind {upstream}"),
-			(a, b) => write!(text, " · {a} ahead, {b} behind {upstream}"),
+			(0, 0) => write!(text, "{}", tr!("stage.place.up_to_date", upstream = upstream)),
+			(a, 0) => write!(text, "{}", tr!("stage.place.ahead", a = a, upstream = upstream)),
+			(0, b) => write!(text, "{}", tr!("stage.place.behind", b = b, upstream = upstream)),
+			(a, b) => write!(text, "{}", tr!("stage.place.diverged", a = a, b = b, upstream = upstream)),
 		};
 	}
 	text

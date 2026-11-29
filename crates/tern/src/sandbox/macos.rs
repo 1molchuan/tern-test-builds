@@ -100,7 +100,7 @@ const STOPPING: [libc::c_int; 3] = [libc::SIGHUP, libc::SIGTERM, libc::SIGINT];
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Error {
 	/// No cache directory for the sandbox's state.
-	#[error("no cache directory for the sandbox's state")]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_macos.error_no_cache"))]
 	NoCache,
 	/// A system call or file operation failed.
 	#[error("{what}: {source}")]
@@ -112,10 +112,10 @@ pub(super) enum Error {
 		source: io::Error,
 	},
 	/// The governor didn't start; what it said.
-	#[error("the sandbox's governor didn't start: {0}")]
+	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.sandbox_macos.error_governor", detail = detail.as_str()))(.0))]
 	Governor(String),
 	/// The program couldn't be run.
-	#[error("the program didn't start: {program}: {source}")]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_macos.error_program", program = stencil_i18n::Arg::display(program), source = stencil_i18n::Arg::display(source)))]
 	Program {
 		/// The program.
 		program: String,
@@ -269,7 +269,7 @@ fn spawn_governor(name: &str) -> Result<(), Error> {
 	let _ = child.wait();
 	match said.trim() {
 		READY => Ok(()),
-		"" => Err(Error::Governor(String::from("it exited at once"))),
+		"" => Err(Error::Governor(stencil_i18n::tr!("cli.sandbox_macos.it_exited_at_once").into_owned())),
 		why => Err(Error::Governor(why.to_owned())),
 	}
 }

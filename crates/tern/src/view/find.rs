@@ -36,6 +36,7 @@ use std::sync::{
 	atomic::{AtomicBool, Ordering},
 };
 
+use stencil_i18n::tr;
 use stencil_code::find::{FindBar, FindDirection, FindOption, FindSkin, FindTarget};
 use stencil_math::Vec2;
 use stencil_surface::find::{self as surface_find, Query};
@@ -177,8 +178,8 @@ pub fn mount(app: &mut Tern) {
 	// chat's) leaves it uncovered.
 	ui.set_native_hole(nodes.root, true);
 	ui.set_attr(nodes.root, "hidden", true);
-	ui.set_attr(nodes.query, "placeholder", "Find in scrollback");
-	ui.set_attr(nodes.query, "aria-label", "Find in scrollback");
+	ui.set_attr(nodes.query, "placeholder", tr!("stage.find.find_in_scrollback"));
+	ui.set_attr(nodes.query, "aria-label", tr!("stage.find.find_in_scrollback"));
 	for node in [nodes.case, nodes.word, nodes.regex, nodes.within, nodes.replace_row] {
 		ui.set_attr(node, "hidden", true);
 	}
@@ -186,12 +187,12 @@ pub fn mount(app: &mut Tern) {
 	// steps up the scrollback to older matches, ↓ down to newer ones.
 	ui!(ui, nodes.row =>
 		<span class="tn-find-ph">
-			<button class="tn-find-step tp-press tp-btn" aria-label="Previous match"
+			<button class="tn-find-step tp-press tp-btn" aria-label={tr!("stage.find.previous_match")}
 				on:click={|app: &mut Tern, _| step(app, true)}><i:chev-up/></button>
-			<button class="tn-find-step down tp-press tp-btn" aria-label="Next match"
+			<button class="tn-find-step down tp-press tp-btn" aria-label={tr!("stage.find.next_match")}
 				on:click={|app: &mut Tern, _| step(app, false)}><i:chev-up/></button>
 			<button class="tn-find-done tp-press tp-btn"
-				on:click={|app: &mut Tern, _| close(app)}>"Done"</button>
+				on:click={|app: &mut Tern, _| close(app)}>{tr!("stage.find.done")}</button>
 		</span>
 	);
 	ui.on(nodes.root, EventKind::KeyDown, bar_keydown);
@@ -674,9 +675,9 @@ fn show(app: &mut Tern, id: u64) {
 	let (n, current) = (app.find.hits.len(), app.find.current);
 	let (at_text, of_text) = match (query_empty, n, current) {
 		(true, ..) => (String::new(), String::new()),
-		(false, 0, _) => (String::new(), String::from("No matches")),
-		(false, n, Some(i)) => ((i + 1).to_string(), format!(" of {n}")),
-		(false, n, None) => (String::new(), format!("{n} matches")),
+		(false, 0, _) => (String::new(), tr!("stage.find.no_matches").into_owned()),
+		(false, n, Some(i)) => ((i + 1).to_string(), tr!("stage.find.of_total", count = n)),
+		(false, n, None) => (String::new(), tr!("stage.find.matches", count = n)),
 	};
 	let root = app.find.root;
 	app.ui

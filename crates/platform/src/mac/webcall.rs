@@ -467,7 +467,7 @@ impl Driver {
 	pub fn call(&self, call: u64, op: WebCall) -> Option<Result<WebAnswer, String>> {
 		let iv = self.ivars();
 		let Some(web) = iv.web.load() else {
-			return Some(Err(String::from("the page is gone")));
+			return Some(Err(stencil_i18n::tr!("web_error.page_gone").into_owned()));
 		};
 		let _span = tracing::trace_span!("web_call", id = iv.target.id(), call).entered();
 		let target = || iv.target.clone();
@@ -568,13 +568,13 @@ impl Driver {
 						held.answer(accept, text);
 						done
 					},
-					None => Some(Err(String::from("dialog: no dialog is open"))),
+					None => Some(Err(stencil_i18n::tr!("web_error.no_open_dialog").into_owned())),
 				}
 			},
 			WebCall::Files(paths) => {
 				let held = iv.drive.borrow_mut().chooser.take();
 				let Some(held) = held else {
-					return Some(Err(String::from("files: no file chooser is open")));
+					return Some(Err(stencil_i18n::tr!("web_error.no_file_chooser").into_owned()));
 				};
 				match paths {
 					Some(paths) => {

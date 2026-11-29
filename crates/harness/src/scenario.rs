@@ -118,6 +118,8 @@
 //!   without frames (quiet time between commands) are left out.
 //! - `appearance light|dark`: the system appearance every document follows
 //!   ([`Doc::preferences`](stencil_window::Doc::preferences)).
+//! - `locale <tag>|auto`: the language of the documents; `auto` clears the
+//!   headless override (returning to English) or follows system preferences live.
 //! - `reduce-motion on|off`: the system Reduce Motion setting every document
 //!   follows (animations and transitions jump to their end).
 //! - `battery on|off`: the machine runs on battery (or in a power-saving mode):
@@ -447,6 +449,8 @@ pub enum Op {
 	WindowFocus(bool),
 	/// `appearance light|dark`: the system appearance (`true`: dark).
 	Appearance(bool),
+	/// `locale <tag>|auto`: override the locale or restore the default.
+	Locale(String),
 	/// `reduce-motion on|off`: the system Reduce Motion setting.
 	ReduceMotion(bool),
 	/// `battery on|off`: the machine runs on battery (endless animations
@@ -560,7 +564,11 @@ impl ClipboardFill {
 			.map(|(kind, path)| {
 				std::fs::read(path)
 					.map(|bytes| (kind.clone(), bytes))
-					.map_err(|e| format!("clipboard: cannot read {}: {e}", path.display()))
+					.map_err(|e| stencil_i18n::tr!(
+						"scenario.clipboard_read",
+						path = path.to_string_lossy(),
+						error = e.to_string(),
+					))
 			})
 			.collect::<Result<_, _>>()?;
 		Ok(ClipboardData {
@@ -602,6 +610,7 @@ impl Op {
 			Self::SelectText { .. } => "select-text",
 			Self::WindowFocus(_) => "window-focus",
 			Self::Appearance(_) => "appearance",
+			Self::Locale(_) => "locale",
 			Self::ReduceMotion(_) => "reduce-motion",
 			Self::Battery(_) => "battery",
 			#[cfg(feature = "reduce-transparency")]
@@ -660,7 +669,7 @@ impl Op {
 		Ok(Some(match a.head {
 			"size" => {
 				if a.len() != 2 && a.len() != 3 {
-					return Err(format!("size: expected W H [scale], got {} argument(s)", a.len()));
+					return Err(stencil_i18n::tr!("scenario.size_arity", count = a.len()));
 				}
 				let scale = if a.len() == 3 {
 					Some(a.num32(2, "scale")?)
@@ -668,7 +677,7 @@ impl Op {
 					None
 				};
 				if scale.is_some_and(|s| s <= 0.0) {
-					return Err("size: scale must be positive".to_owned());
+					return Err(stencil_i18n::tr!("scenario.size_scale").into_owned());
 				}
 				Self::Size { w: a.num32(0, "W")?, h: a.num32(1, "H")?, scale }
 			},
@@ -688,7 +697,11 @@ impl Op {
 				let at = match a.len() {
 					0 => None,
 					2 => Some(a.point(0)?),
-					n => return Err(format!("{}: expected [x y], got {n} argument(s)", a.head)),
+					n => return Err(stencil_i18n::tr!(
+						"scenario.mouse_button_arity",
+						command = a.head,
+						count = n,
+					)),
 				};
 				if a.head == "down" {
 					Self::Down(at)
@@ -726,7 +739,7 @@ impl Op {
 				if a.head == "pinch" {
 					let scale = a.num32(2, "SCALE")?;
 					if scale <= 0.0 {
-						return Err(format!("pinch: SCALE must be positive, got {scale}"));
+						return Err(stencil_i18n::tr!("scenario.pinch_scale", scale = scale.to_string()));
 					}
 					Self::Pinch { at, scale, steps }
 				} else {
@@ -753,10 +766,7 @@ impl Op {
 				[text] => Self::Commit { text: text.text.clone(), key: None },
 				[text, key] => Self::Commit { text: text.text.clone(), key: Some(key.text.clone()) },
 				_ => {
-					return Err(format!(
-						"commit: expected \"<text>\" [<combo>], got {} argument(s)",
-						a.len()
-					));
+					return Err(stencil_i18n::tr!("scenario.commit_arity", count = a.len()));
 				},
 			},
 			"select-text" => {
@@ -765,7 +775,7 @@ impl Op {
 					a.num(i, name).and_then(|n| {
 						(n >= 0.0 && n.fract() == 0.0)
 							.then_some(n as usize)
-							.ok_or_else(|| format!("select-text: {name} must be a byte offset, got {n}"))
+							.ok_or_else(|| stencil_i18n::tr!("scenario.byte_offset", name = name, n = n))
 					})
 				};
 				Self::SelectText { anchor: offset(0, "ANCHOR")?, focus: offset(1, "FOCUS")? }
@@ -774,7 +784,12 @@ impl Op {
 			"appearance" => match a.text()?.as_str() {
 				"light" => Self::Appearance(false),
 				"dark" => Self::Appearance(true),
-				v => return Err(format!("appearance: expected light|dark, got {v:?}")),
+				v => return Err(stencil_i18n::tr!("scenario.appearance", value = format!("{v:?}"))),
+			},
+			"locale" => {
+				let tag = a.text()?;
+				locale_override(&tag).map_err(|err| err.to_string())?;
+				Self::Locale(tag)
 			},
 			"reduce-motion" => Self::ReduceMotion(a.on_off()?),
 			"battery" => Self::Battery(a.on_off()?),
@@ -794,7 +809,7 @@ impl Op {
 				a.arity(1)?;
 				let ms = a.num(0, "ms")?;
 				if ms < 0.0 {
-					return Err("motion-at: ms must not be negative".to_owned());
+					return Err(stencil_i18n::tr!("scenario.negative_motion").into_owned());
 				}
 				Self::MotionAt(ms)
 			},
@@ -802,7 +817,7 @@ impl Op {
 				a.arity(1)?;
 				let ms = a.num(0, "ms")?;
 				if ms < 0.0 {
-					return Err("advance: ms must not be negative".to_owned());
+					return Err(stencil_i18n::tr!("scenario.negative_advance").into_owned());
 				}
 				Self::Advance(ms)
 			},
@@ -821,19 +836,30 @@ impl Op {
 				1 => match a.args[0].text.as_str() {
 					"none" => Self::DragEnd(None),
 					word => Self::DragEnd(Some(drop_op(word).ok_or_else(|| {
-						format!("drag-end: expected copy|move|link|none, got {word:?}")
+						stencil_i18n::tr!("scenario.drag_end", word = format!("{word:?}"))
 					})?)),
 				},
 				n => {
-					return Err(format!(
-						"drag-end: expected [copy|move|link|none], got {n} argument(s)"
-					));
+					return Err(stencil_i18n::tr!("scenario.drag_end_arity", count = n));
 				},
 			},
 			"clipboard" => parse_clipboard(a)?,
 			_ => return Ok(None),
 		}))
 	}
+}
+
+/// Resolves a locale command's tag, or `None` to restore the default.
+pub(crate) fn locale_override(tag: &str) -> Result<Option<stencil_i18n::Locale>, crate::CommandError> {
+	if tag.eq_ignore_ascii_case("auto") {
+		return Ok(None);
+	}
+	stencil_i18n::Locale::parse(tag).map(Some).map_err(|_| {
+		crate::CommandError::Failed(stencil_i18n::tr!(
+			"scenario.invalid_locale",
+			tag = format!("{tag:?}"),
+		))
+	})
 }
 
 /// Canonical DSL spelling; parses back to the same command.
@@ -872,6 +898,10 @@ impl fmt::Display for Op {
 				write!(f, " {}", if *on { "on" } else { "off" })
 			},
 			Self::Appearance(dark) => write!(f, " {}", if *dark { "dark" } else { "light" }),
+			Self::Locale(tag) => {
+				f.write_str(" ")?;
+				word(f, tag)
+			},
 			Self::Hover(query) => write!(f, " {query}"),
 			Self::Move { x, y } => write!(f, " {x} {y}"),
 			Self::Down(at) | Self::Up(at) => match at {
@@ -1055,20 +1085,19 @@ fn file_stem(head: &str, name: String) -> Result<String, String> {
 	if valid {
 		Ok(name)
 	} else {
-		Err(format!("{head}: name must match [A-Za-z0-9_.-]+, got {name:?}"))
+		Err(stencil_i18n::tr!("scenario.invalid_file_stem", head = head, name = format!("{name:?}")))
 	}
 }
 
 /// Parses `record start NAME [fps N] [speed X]`, `record speed X` and
 /// `record stop`.
 fn parse_record(a: &Args<'_>) -> Result<Record, String> {
-	const USAGE: &str = "record: expected start NAME [fps N] [speed X], speed X or stop";
 	let speed = |i: usize| match a.num(i, "speed")? {
 		x if x > 0.0 && x.is_finite() => Ok(x),
-		x => Err(format!("record: speed must be positive, got {x}")),
+		x => Err(stencil_i18n::tr!("scenario.record_speed", speed = x)),
 	};
 	let Some((word, rest)) = a.args.split_first() else {
-		return Err(USAGE.to_owned());
+		return Err(stencil_i18n::tr!("scenario.record_usage").into_owned());
 	};
 	Ok(match (word.text.as_str(), rest) {
 		("stop", []) => Record::Stop,
@@ -1082,27 +1111,31 @@ fn parse_record(a: &Args<'_>) -> Result<Record, String> {
 					"fps" => {
 						let n = a.num(at, "fps")?;
 						if !(1.0..=f64::from(RECORD_FPS_MAX)).contains(&n) || n.fract() != 0.0 {
-							return Err(format!(
-								"record: fps must be a whole number from 1 to {RECORD_FPS_MAX}, got {n}"
+							return Err(stencil_i18n::tr!(
+								"scenario.record_fps",
+								max = RECORD_FPS_MAX,
+								fps = n,
 							));
 						}
 						fps = n as u32;
 					},
 					"speed" => pace = speed(at)?,
-					other => return Err(format!("record: unknown option {other:?}; {USAGE}")),
+					other => return Err(stencil_i18n::tr!(
+						"scenario.record_option",
+						other = format!("{other:?}"),
+						usage = stencil_i18n::tr!("scenario.record_usage"),
+					)),
 				}
 			}
 			Record::Start { name, fps, speed: pace }
 		},
-		_ => return Err(USAGE.to_owned()),
+		_ => return Err(stencil_i18n::tr!("scenario.record_usage").into_owned()),
 	})
 }
 
 /// Parses `clipboard [text "T"] [html "H"] [file PATH]... [flavor TYPE
 /// PATH]...` and `clipboard clear`.
 fn parse_clipboard(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str =
-		"clipboard: expected clear or [text \"T\"] [html \"H\"] [file PATH]... [flavor TYPE PATH]...";
 	if let [token] = a.args
 		&& token.text == "clear"
 		&& !token.quoted
@@ -1110,7 +1143,7 @@ fn parse_clipboard(a: &Args<'_>) -> Result<Op, String> {
 		return Ok(Op::Clipboard(ClipboardFill::default()));
 	}
 	if a.is_empty() {
-		return Err(USAGE.to_owned());
+		return Err(stencil_i18n::tr!("scenario.clipboard_usage").into_owned());
 	}
 	let mut fill = ClipboardFill::default();
 	let mut it = a.args.iter();
@@ -1119,22 +1152,30 @@ fn parse_clipboard(a: &Args<'_>) -> Result<Op, String> {
 		let mut value = || {
 			it.next()
 				.map(|v| v.text.clone())
-				.ok_or_else(|| format!("clipboard: {word} needs a value"))
+				.ok_or_else(|| stencil_i18n::tr!("scenario.clipboard_option_value", word = word))
 		};
 		match word {
-			"text" if fill.text.is_some() => return Err("clipboard: more than one text".to_owned()),
+			"text" if fill.text.is_some() => return Err(stencil_i18n::tr!(
+				"scenario.clipboard_text_twice",
+			).into_owned()),
 			"text" => fill.text = Some(value()?),
-			"html" if fill.html.is_some() => return Err("clipboard: more than one html".to_owned()),
+			"html" if fill.html.is_some() => return Err(stencil_i18n::tr!(
+				"scenario.clipboard_html_twice",
+			).into_owned()),
 			"html" => fill.html = Some(value()?),
 			"file" => fill.files.push(value()?.into()),
 			"flavor" => {
 				let kind = value()?;
 				let path = it
 					.next()
-					.ok_or_else(|| format!("clipboard: flavor {kind} needs a PATH"))?;
+					.ok_or_else(|| stencil_i18n::tr!("scenario.clipboard_flavor", kind = &kind))?;
 				fill.flavors.push((kind, path.text.clone().into()));
 			},
-			_ => return Err(format!("clipboard: unknown option {word:?}; {USAGE}")),
+			_ => return Err(stencil_i18n::tr!(
+				"scenario.clipboard_option",
+				word = format!("{word:?}"),
+				usage = stencil_i18n::tr!("scenario.clipboard_usage"),
+			)),
 		}
 	}
 	Ok(Op::Clipboard(fill))
@@ -1176,10 +1217,15 @@ fn opt_count(a: &Args<'_>, fixed: usize, name: &str, usage: &str) -> Result<u32,
 			if n >= 1.0 && n.fract() == 0.0 && n <= f64::from(u32::MAX) {
 				Ok(n as u32)
 			} else {
-				Err(format!("{}: {name} must be a whole number ≥ 1, got {n}", a.head))
+				Err(stencil_i18n::tr!(
+					"scenario.positive_integer",
+					command = a.head,
+					name = name,
+					value = n,
+				))
 			}
 		},
-		_ => Err(format!("{}: expected {usage}", a.head)),
+		_ => Err(stencil_i18n::tr!("scenario.expected_format", command = a.head, usage = usage)),
 	}
 }
 
@@ -1187,16 +1233,17 @@ fn opt_count(a: &Args<'_>, fixed: usize, name: &str, usage: &str) -> Result<u32,
 /// [to P] [hold]` / `swipe left|right [X Y] fingers [to P] [hold]` /
 /// `swipe up|down [X Y] discrete`.
 fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str = "swipe: expected left|right [X Y] [discrete], left|right [X Y] fingers [to \
-	                     P] [hold] or up|down [X Y] [to P] [hold|discrete]";
 	let Some((word, rest)) = a.args.split_first() else {
-		return Err(USAGE.to_owned());
+		return Err(stencil_i18n::tr!("scenario.swipe_usage").into_owned());
 	};
 	let direction = SWIPE_DIRECTIONS
 		.iter()
 		.find(|(name, _)| *name == word.text)
 		.map(|(_, d)| *d)
-		.ok_or_else(|| format!("swipe: expected left|right|up|down, got {:?}", word.text))?;
+		.ok_or_else(|| stencil_i18n::tr!(
+			"scenario.swipe_direction",
+			direction = format!("{:?}", word.text),
+		))?;
 	let (rest, discrete) = match rest {
 		[head @ .., last] if last.text == "discrete" && !last.quoted => (head, true),
 		_ => (rest, false),
@@ -1209,7 +1256,7 @@ fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
 		[head @ .., word, n] if word.text == "to" && !word.quoted => {
 			let to = Args { head: a.head, args: &rest[rest.len() - 2..] }.num(1, "to")?;
 			if !(to > 0.0 && to <= 1.0) {
-				return Err(format!("swipe: to must be in (0, 1], got {}", n.text));
+				return Err(stencil_i18n::tr!("scenario.swipe_progress", progress = &n.text));
 			}
 			(head, Some(to))
 		},
@@ -1222,11 +1269,11 @@ fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
 	let at = match rest {
 		[] => None,
 		[_, _] => Some(Args { head: a.head, args: rest }.point(0)?),
-		_ => return Err(USAGE.to_owned()),
+		_ => return Err(stencil_i18n::tr!("scenario.swipe_usage").into_owned()),
 	};
 	let vertical = matches!(direction, SwipeDirection::Up | SwipeDirection::Down);
 	if fingers && discrete {
-		return Err(USAGE.to_owned());
+		return Err(stencil_i18n::tr!("scenario.swipe_usage").into_owned());
 	}
 	if (vertical || fingers) && !discrete {
 		#[expect(clippy::cast_possible_truncation, reason = "a progress in (0, 1]")]
@@ -1234,7 +1281,7 @@ fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
 		return Ok(Op::FingerSwipe { direction, at, to, hold });
 	}
 	if to.is_some() || hold {
-		return Err(USAGE.to_owned());
+		return Err(stencil_i18n::tr!("scenario.swipe_usage").into_owned());
 	}
 	Ok(Op::Swipe { direction, at, discrete })
 }
@@ -1242,15 +1289,13 @@ fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
 /// Parses `touch down|move|up ID X Y [steps N]` / `touch cancel ID` /
 /// `touch tap ID X Y [taps N]`.
 fn parse_touch(a: &Args<'_>) -> Result<Op, String> {
-	const USAGE: &str =
-		"touch: expected down|up ID X Y, move ID X Y [steps N], tap ID X Y [taps N] or cancel ID";
 	let Some((verb, rest)) = a.args.split_first() else {
-		return Err(USAGE.to_owned());
+		return Err(stencil_i18n::tr!("scenario.touch_usage").into_owned());
 	};
 	let b = Args { head: a.head, args: rest };
 	let action = match verb.text.as_str() {
 		"cancel" if b.len() == 1 => TouchAction::Cancel,
-		"cancel" => return Err("touch: expected cancel ID".to_owned()),
+		"cancel" => return Err(stencil_i18n::tr!("scenario.touch_cancel").into_owned()),
 		"down" | "up" if b.len() == 3 => {
 			let at = b.point(1)?;
 			if verb.text == "down" {
@@ -1259,7 +1304,7 @@ fn parse_touch(a: &Args<'_>) -> Result<Op, String> {
 				TouchAction::Up(at)
 			}
 		},
-		"down" | "up" => return Err(format!("touch: expected {} ID X Y", verb.text)),
+		"down" | "up" => return Err(stencil_i18n::tr!("scenario.touch_position", verb = &verb.text)),
 		"move" => {
 			let steps = opt_steps(&b, 3, 1, "move ID X Y [steps N]")?;
 			TouchAction::Move { to: b.point(1)?, steps }
@@ -1268,11 +1313,11 @@ fn parse_touch(a: &Args<'_>) -> Result<Op, String> {
 			let taps = opt_count(&b, 3, "taps", "tap ID X Y [taps N]")?;
 			TouchAction::Tap { at: b.point(1)?, taps }
 		},
-		_ => return Err(USAGE.to_owned()),
+		_ => return Err(stencil_i18n::tr!("scenario.touch_usage").into_owned()),
 	};
 	let id = b.num(0, "ID")?;
 	if id < 0.0 || id.fract() != 0.0 || id > f64::from(u32::MAX) {
-		return Err(format!("touch: bad touch id {id}"));
+		return Err(stencil_i18n::tr!("scenario.touch_id", id = id));
 	}
 	Ok(Op::Touch { id: id as u32, action })
 }
@@ -1303,9 +1348,7 @@ fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
 			[selector, rest @ ..] => (ClickTarget::Selector(selector.text.clone()), rest),
 			[] => {
 				return Err(
-					"drop: expected TARGET [file PATH]... [text \"T\"] [url U]... [copy|move|link] \
-					 [hold]"
-						.to_owned(),
+					stencil_i18n::tr!("scenario.drop_usage").into_owned(),
 				);
 			},
 		}
@@ -1320,25 +1363,27 @@ fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
 		}
 		if let Some(o) = drop_op(word).filter(|_| !t.quoted) {
 			if op.replace(o).is_some() {
-				return Err("drop: more than one operation".to_owned());
+				return Err(stencil_i18n::tr!("scenario.drop_op_twice").into_owned());
 			}
 			continue;
 		}
 		let mut value = || {
 			it.next()
 				.map(|v| v.text.clone())
-				.ok_or_else(|| format!("drop: {word} needs a value"))
+				.ok_or_else(|| stencil_i18n::tr!("scenario.drop_option_value", word = word))
 		};
 		match word {
 			"file" => data.files.push(value()?.into()),
-			"text" if data.text.is_some() => return Err("drop: more than one text".to_owned()),
+			"text" if data.text.is_some() => return Err(stencil_i18n::tr!(
+				"scenario.drop_text_twice",
+			).into_owned()),
 			"text" => data.text = Some(value()?),
 			"url" => data.urls.push(value()?),
-			_ => return Err(format!("drop: unknown option {word:?}")),
+			_ => return Err(stencil_i18n::tr!("scenario.drop_option", word = format!("{word:?}"))),
 		}
 	}
 	if data == DragData::default() {
-		return Err("drop: the drag carries nothing (file, text or url)".to_owned());
+		return Err(stencil_i18n::tr!("scenario.drop_empty").into_owned());
 	}
 	Ok(Op::Drop { target, data, op, hold })
 }
@@ -1346,12 +1391,15 @@ fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
 /// Parses `a11y ACTION SELECTOR [VALUE]`.
 fn a11y(a: &Args<'_>) -> Result<Op, String> {
 	let [name, selector, value @ ..] = a.args else {
-		return Err("a11y: expected ACTION SELECTOR [VALUE]".to_owned());
+		return Err(stencil_i18n::tr!("scenario.a11y_usage").into_owned());
 	};
 	let (_, action) = A11Y_ACTIONS
 		.iter()
 		.find(|(n, _)| *n == name.text)
-		.ok_or_else(|| format!("a11y: unknown action {:?}", name.text))?;
+		.ok_or_else(|| stencil_i18n::tr!(
+			"scenario.a11y_action",
+			action = format!("{:?}", name.text),
+		))?;
 	let name = name.text.as_str();
 	let data = match action {
 		Action::SetScrollOffset => {
@@ -1363,13 +1411,13 @@ fn a11y(a: &Args<'_>) -> Result<Op, String> {
 			A11yData::Selection(anchor, focus)
 		},
 		Action::SetValue | Action::ReplaceSelectedText => match value {
-			[] => return Err(format!("a11y {name}: missing value")),
+			[] => return Err(stencil_i18n::tr!("scenario.a11y_value_missing", name = name)),
 			// One token verbatim: a quoted "" clears.
 			[text] => A11yData::Text(text.text.clone()),
 			_ => A11yData::Text(a.rest(2)?),
 		},
 		_ if value.is_empty() => A11yData::None,
-		_ => return Err(format!("a11y {name}: takes no value")),
+		_ => return Err(stencil_i18n::tr!("scenario.a11y_no_value", name = name)),
 	};
 	Ok(Op::A11y { action: *action, selector: selector.text.clone(), data })
 }
@@ -1391,11 +1439,20 @@ fn a11y_pair<T: std::str::FromStr>(
 		.collect();
 	let num = |s: &str| {
 		s.parse()
-			.map_err(|_| format!("a11y {name}: bad number {s:?}"))
+			.map_err(|_| stencil_i18n::tr!(
+				"scenario.a11y_number",
+				name = name,
+				value = format!("{s:?}"),
+			))
 	};
 	match parts[..] {
 		[x, y] => Ok((num(x)?, num(y)?)),
-		_ => Err(format!("a11y {name}: expected {what}, got {joined:?}")),
+		_ => Err(stencil_i18n::tr!(
+			"scenario.a11y_expected_value",
+			name = name,
+			what = what,
+			joined = format!("{joined:?}"),
+		)),
 	}
 }
 
@@ -1546,7 +1603,11 @@ fn wheel_opts(args: &[Token]) -> Result<WheelOpts, String> {
 					"changed" => ScrollPhase::Changed,
 					"ended" => ScrollPhase::Ended,
 					"canceled" => ScrollPhase::Canceled,
-					v => return Err(format!("wheel: bad {which} {v:?}")),
+					v => return Err(stencil_i18n::tr!(
+						"scenario.wheel_phase",
+						which = which,
+						value = format!("{v:?}"),
+					)),
 				};
 				if which == "phase" {
 					opts.phase = phase;
@@ -1554,7 +1615,7 @@ fn wheel_opts(args: &[Token]) -> Result<WheelOpts, String> {
 					opts.momentum = phase;
 				}
 			},
-			v => return Err(format!("wheel: unknown option {v:?}")),
+			v => return Err(stencil_i18n::tr!("scenario.wheel_option", value = format!("{v:?}"))),
 		}
 	}
 	Ok(opts)
@@ -1572,8 +1633,7 @@ pub struct Step<W> {
 }
 
 /// Parse failure with file/line context.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{file}:{line}: {message}")]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScenarioError {
 	/// Source name.
 	pub file:    String,
@@ -1582,6 +1642,19 @@ pub struct ScenarioError {
 	/// What is wrong.
 	pub message: String,
 }
+
+impl fmt::Display for ScenarioError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(&stencil_i18n::tr!(
+			"scenario.parse_error",
+			file = &self.file,
+			line = self.line,
+			message = &self.message,
+		))
+	}
+}
+
+impl std::error::Error for ScenarioError {}
 
 /// Parses one line of the app whose command sets are `commands` (and whose
 /// world commands are `W`): the set its first word belongs to reads it.
@@ -1598,19 +1671,25 @@ pub fn parse_line<W: World>(commands: &Commands, raw: &str) -> Result<Option<Com
 	match commands.owner(a.head) {
 		Some(Owner::Scenario) => match Op::parse(&a)? {
 			Some(op) => Ok(Some(Command::Op(op))),
-			None => Err(format!("unknown command {:?}", a.head)),
+			None => Err(stencil_i18n::tr!(
+				"control.unknown_command",
+				command = format!("{:?}", a.head),
+			)),
 		},
 		Some(Owner::Extension(set)) => {
 			Ok(Some(Command::Extension { set, line: raw.trim().to_owned() }))
 		},
 		Some(Owner::World) => match W::from_tokens(&tokens) {
 			Some(world) => world.map(|w| Some(Command::World(w))),
-			None => Err(format!("unknown command {:?}", a.head)),
+			None => Err(stencil_i18n::tr!(
+				"control.unknown_command",
+				command = format!("{:?}", a.head),
+			)),
 		},
 		Some(Owner::Control) => {
-			Err(format!("{}: a control command (ctl), not a scenario one", a.head))
+			Err(stencil_i18n::tr!("scenario.control_only", command = a.head))
 		},
-		None => Err(format!("unknown command {:?}", a.head)),
+		None => Err(stencil_i18n::tr!("control.unknown_command", command = format!("{:?}", a.head))),
 	}
 }
 
@@ -1701,6 +1780,32 @@ mod tests {
 	/// `source` read with [`Run`]'s command sets.
 	fn read_all(source: &str, file: &str) -> Result<Vec<Step<Run>>, ScenarioError> {
 		parse::<Run>(&Commands::world::<Run>(), source, file)
+	}
+
+	#[test]
+	fn locale_tags_round_trip_and_auto_restores_default() {
+		for (tag, canonical) in [
+			("ja", Some("ja")),
+			("ar", Some("ar")),
+			("en-XA", Some("en-XA")),
+			("auto", None),
+			("AUTO", None),
+		] {
+			let line = format!("locale {tag}");
+			let op = Op::Locale(tag.to_owned());
+			assert_eq!(read_line(&line).unwrap(), Some(Command::Op(op.clone())));
+			assert_eq!(op.to_string(), line);
+			assert_eq!(locale_override(tag).unwrap().as_ref().map(stencil_i18n::Locale::tag), canonical);
+		}
+	}
+
+	#[test]
+	fn invalid_locale_tag_is_a_command_error() {
+		stencil_i18n::with_locale(stencil_i18n::Locale::EN, || {
+			let message = String::from("locale: invalid locale tag \"en--XA\"");
+			assert_eq!(read_line("locale en--XA"), Err(message.clone()));
+			assert_eq!(locale_override("en--XA"), Err(crate::CommandError::Failed(message)));
+		});
 	}
 
 	#[test]

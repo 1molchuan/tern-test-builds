@@ -49,11 +49,11 @@ impl Decoder {
 	/// Decodes the first frame the AV1 temporal unit `data` shows.
 	pub fn frame(self, data: &[u8], limits: Limits) -> Result<Planes, Error> {
 		if data.is_empty() {
-			return Err(malformed("an AVIF image has no AV1 data"));
+			return Err(malformed(stencil_i18n::tr!("error.an_avif_image_has_no_av1_data")));
 		}
 		catch_unwind(AssertUnwindSafe(|| self.decode(data, limits))).unwrap_or_else(|_| {
 			tracing::debug!("the AV1 decoder panicked");
-			Err(malformed("the AV1 data does not decode"))
+			Err(malformed(stencil_i18n::tr!("error.the_av1_data_does_not_decode")))
 		})
 	}
 
@@ -90,13 +90,13 @@ fn frame(decoder: &mut rav1d::Decoder, data: &[u8], limits: Limits) -> Result<Pl
 			Err(_) => {},
 		}
 		match decoder.send_pending_data() {
-			Ok(()) if sent => return Err(malformed("the AV1 data holds no frame to show")),
+			Ok(()) if sent => return Err(malformed(stencil_i18n::tr!("error.the_av1_data_holds_no_frame_to_show"))),
 			Ok(()) => sent = true,
 			Err(e) if e.as_str() != AGAIN => return Err(failure(e.as_str())),
 			Err(_) => {},
 		}
 	}
-	Err(malformed("the AV1 decoder made no progress"))
+	Err(malformed(stencil_i18n::tr!("error.the_av1_decoder_made_no_progress")))
 }
 
 /// A rav1d error (by its message) as an error: out of memory or over the
@@ -104,7 +104,7 @@ fn frame(decoder: &mut rav1d::Decoder, data: &[u8], limits: Limits) -> Result<Pl
 fn failure(message: &str) -> Error {
 	match message {
 		"Not enough memory available" | "Out of range" => Error::TooLarge,
-		_ => malformed(format_args!("AV1 decoding failed: {message}")),
+		_ => malformed(stencil_i18n::tr!("error.av1_decoding_failed", message = message.to_string())),
 	}
 }
 
@@ -112,7 +112,7 @@ fn failure(message: &str) -> Error {
 fn planes(picture: &rav1d::Picture, limits: Limits) -> Result<Planes, Error> {
 	let (width, height) = admit(picture.width() as usize, picture.height() as usize, limits)?;
 	let Some(depth @ (8 | 10 | 12)) = picture.bits_per_component().map(|bits| bits.0) else {
-		return Err(malformed("unsupported AV1 bit depth"));
+		return Err(malformed(stencil_i18n::tr!("error.unsupported_av1_bit_depth")));
 	};
 	let (monochrome, subsampling) = match picture.pixel_layout() {
 		PixelLayout::I400 => (true, (1, 1)),
@@ -173,7 +173,7 @@ fn plane(
 		Some(width)
 	};
 	let row = row.ok_or(Error::TooLarge)?;
-	let short = || malformed("the AV1 picture's plane is too small");
+	let short = || malformed(stencil_i18n::tr!("error.the_av1_picture_s_plane_is_too_small"));
 	let mut samples = Vec::with_capacity(width.checked_mul(height).ok_or(Error::TooLarge)?);
 	for y in 0..height {
 		let start = y.checked_mul(stride).ok_or_else(short)?;

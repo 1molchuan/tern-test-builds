@@ -1,0 +1,184 @@
+# Slovenčina
+
+[action]
+cancel = "Zrušiť"
+close = "Zavrieť"
+
+[avatar]
+account = "Účet"
+
+[breadcrumbs]
+label = "Navigačná cesta"
+options_for = "Možnosti pre {item}"
+overflow = "Ďalšie položky navigačnej cesty"
+
+[browser]
+address = "Adresa"
+address_prompt = "Hľadať alebo zadať adresu"
+blank_help = "Vyššie zadajte adresu alebo hľadaný výraz"
+loading = "Načítava sa…"
+loads_from = "Načítava sa z {via}"
+new_page = "Nová stránka"
+open_default = "Otvoriť v predvolenom prehliadači"
+open_external = "Otvoriť v predvolenom prehliadači"
+predictions = "Návrhy vyhľadávania"
+reload = "Znova načítať"
+reloading = "{error} Načítava sa znova…"
+security_key = "Táto stránka požiadala o bezpečnostný alebo prístupový kľúč, ktorý sa tu nedá použiť."
+stop = "Zastaviť"
+toolbar = "Prehliadač"
+website_data = "Údaje webu: {label}"
+
+[caret]
+bar = "Zvislá čiara"
+blaze = "Plameň"
+block = "Blok"
+boom = "Výbuch"
+box_boom = "Výbuch rámčeka"
+box_ripple = "Vlnenie rámčeka"
+comet = "Kométa"
+echo = "Ozvena"
+off = "Vypnuté"
+ripple = "Vlnenie"
+soft = "Jemný"
+sparks = "Iskry"
+underline = "Podčiarknutie"
+warp = "Deformácia"
+
+[cell]
+expected = "px (2, -1) alebo percentá (\"20%\")"
+invalid = "očakáva sa celé číslo v px (2, -1) alebo hodnota v percentách (20%)"
+
+[color]
+colors = "Farby"
+custom = "Vlastná farba"
+custom_help = "Vlastná farba  {horizontal} odtieň · {vertical} tón"
+hex = "Hexadecimálny kód farby"
+none = "Žiadna"
+picker = "Farba"
+recent = "Nedávne"
+recent_colors = "Nedávno použité farby"
+swatches = "Vzorky farieb"
+
+[completion]
+more = "Ďalšie: {count} · písaním zúžite výber"
+
+[drag]
+canceled = "Presúvanie bolo zrušené"
+complete = "Položka bola presunutá"
+
+[field]
+clear = "Vymazať"
+decrease = "Znížiť"
+filter = "Filtrovať"
+increase = "Zvýšiť"
+
+[form]
+required = "Povinné"
+
+[grid]
+cell_value = "Hodnota bunky"
+select_all = "Vybrať všetko"
+
+[json_tree]
+array = "Pole({count})"
+copy_path = "Kopírovať cestu"
+copy_value = "Kopírovať hodnotu"
+show_more = "Zobraziť ďalšie položky ({count}) · zostáva {left}"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "Späť"
+forward = "Dopredu"
+
+[pager]
+first = "Prvá stránka"
+last = "Posledná stránka"
+next = "Nasledujúca stránka"
+numbered = "{label} {number}"
+page = "Stránka"
+previous = "Predchádzajúca stránka"
+range = "{first, number} – {last, number} z {total, number}"
+
+[palette]
+name = "Paleta príkazov"
+
+[prefs]
+add_shortcut = "Pridať klávesovú skratku"
+add_shortcut_for = "Pridať klávesovú skratku pre {label}"
+back_to = "Späť na {title}"
+changed = "Odlišné od predvoleného nastavenia"
+changed_count = "Počet zmien oproti predvoleným nastaveniam: {count}"
+changed_default = "Odlišné od predvolenej hodnoty: {default}"
+close = "Zavrieť {title}"
+decrease = "Znížiť {label}"
+disabled_page = "{title} · {reason}"
+done = "Hotovo"
+eyebrow = "{index} · {title}"
+hidden = "Skryté"
+increase = "Zvýšiť {label}"
+label_value = "{label}: {value}"
+open_section = "Otvoriť stránku {page} v časti {section}"
+pages = "Stránky"
+remove_shortcut = "Odstrániť {name}"
+remove_shortcut_from = "Odstrániť skratku {name} pre {label}"
+reorder = "Potiahnutím zmeníte poradie"
+reset = "Obnoviť"
+reset_default = "Obnoviť predvolenú hodnotu"
+search = "Hľadať v nastaveniach"
+search_count = "Vyhľadávanie · {count} {count, plural, one {nastavenie} few {nastavenia} many {nastavenia} other {nastavení}}"
+search_hint = "Skúste kratšie slovo alebo názov stránky."
+search_matches = "Nastavenia zodpovedajúce výrazu „{query}“"
+search_none = "Výrazu „{query}“ nezodpovedá žiadne nastavenie"
+shortcut_prompt = "Stlačte klávesovú skratku"
+shortcuts_changed = "Odlišné od predvolených skratiek"
+shortcuts_restore = "Obnoviť predvolené klávesové skratky"
+shortcuts_restore_for = "Obnoviť predvolené klávesové skratky pre {label}"
+suggestions = "Návrhy"
+suggestions_for = "Návrhy pre {label}"
+type_value = "Zadať {label}"
+
+[search]
+label = "Hľadať"
+no_matches = "Žiadne výsledky"
+prompt = "Hľadať…"
+
+[select]
+no_options = "Žiadne možnosti"
+prompt = "Vybrať…"
+show_suggestions = "Zobraziť návrhy"
+
+[slider]
+labeled_maximum = "{label}, maximum"
+labeled_minimum = "{label}, minimum"
+maximum = "Maximum"
+milliseconds = "{value} ms"
+minimum = "Minimum"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label}  Dvojitým kliknutím obnovíte pôvodnú veľkosť"
+resize = "Zmeniť veľkosť"
+
+[status]
+done = "Hotovo"
+idle = "Nečinné"
+live = "Naživo"
+status = "Stav"
+
+[tabs]
+close = "Zavrieť {tab}"
+
+[tree]
+collapse = "Zbaliť"
+expand = "Rozbaliť"

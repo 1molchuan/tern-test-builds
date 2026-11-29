@@ -58,22 +58,22 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 }
 
 /// A `tern.parse.<f>` error.
-fn err(f: &str, msg: impl std::fmt::Display) -> mlua::Error {
-	mlua::Error::runtime(format!("tern.parse.{f}: {msg}"))
+fn err(f: &str, msg: String) -> mlua::Error {
+	mlua::Error::runtime(stencil_i18n::tr!("parse.error", function = f, message = msg))
 }
 
 /// String argument `arg` of `f`.
 fn string(f: &str, arg: &str, v: &Value) -> mlua::Result<String> {
 	match v {
 		Value::String(s) => Ok(s.to_string_lossy()),
-		_ => Err(err(f, format!("{arg}: expected a string, got {}", v.type_name()))),
+		_ => Err(err(f, stencil_i18n::tr!("parse.string", arg = arg, kind = v.type_name()))),
 	}
 }
 
 /// The `lines` argument of `f`: a list of strings.
 fn strings(f: &str, v: &Value) -> mlua::Result<Vec<String>> {
 	let Value::Table(t) = v else {
-		return Err(err(f, format!("lines: expected a list of strings, got {}", v.type_name())));
+		return Err(err(f, stencil_i18n::tr!("parse.lines", kind = v.type_name())));
 	};
 	t.sequence_values::<Value>()
 		.enumerate()

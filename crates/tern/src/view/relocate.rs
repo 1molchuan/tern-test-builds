@@ -15,6 +15,7 @@
 //! [`Session::defer_daemon`]: crate::session::Session::defer_daemon
 //! [`Session::resume_daemon`]: crate::session::Session::resume_daemon
 
+use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 use stencil_system::{DialogResult, MessageBox, MessageKind};
 
@@ -26,12 +27,12 @@ pub fn ask(app: &mut Tern, from: Relocation) {
 	let question = MessageBox {
 		kind:     MessageKind::Question,
 		title:    None,
-		message:  String::from("Move Tern to Applications?"),
-		detail:   Some(String::from("Tern keeps itself up to date from the Applications folder.")),
-		buttons:  vec![String::from("Move to Applications"), String::from("Not Now")],
+		message:  tr!("stage.relocate.move_tern_to_applications").into_owned(),
+		detail:   Some(tr!("stage.relocate.tern_keeps_itself_up_to_date_from").into_owned()),
+		buttons:  vec![tr!("stage.relocate.move_to_applications").into_owned(), tr!("stage.relocate.not_now").into_owned()],
 		default:  0,
 		cancel:   Some(1),
-		checkbox: Some((String::from("Don't ask again"), false)),
+		checkbox: Some((tr!("stage.relocate.don_t_ask_again").into_owned(), false)),
 	};
 	app.system
 		.message_box_then(question, move |app: &mut Tern, result| answer(app, &from, &result));
@@ -61,7 +62,7 @@ fn answer(app: &mut Tern, from: &Relocation, result: &DialogResult) {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
-					"Couldn't move Tern to Applications",
+					&tr!("stage.relocate.couldn_t_move_tern_to_applications"),
 					&message,
 				);
 			},

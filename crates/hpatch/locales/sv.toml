@@ -1,0 +1,5 @@
+[error]
+not_enough_memory_to_process_the_patch = "minnet räcker inte för att bearbeta patchen"
+patch_i_o_failed = "I/O-fel vid hantering av patchen: {detail}"
+the_patch_is_compressed_with_an_unsupported_method = "patchen är komprimerad med en metod som inte stöds"
+the_patch_is_damaged_or_does_not_fit = "patchen är skadad eller stämmer inte överens med de gamla uppgifterna"

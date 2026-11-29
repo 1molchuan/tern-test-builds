@@ -9,6 +9,8 @@ use std::{
 	time::Instant,
 };
 
+use stencil_i18n::tr;
+
 use crate::{GitConfig, GitError, Repo, VcsKind};
 
 impl Repo {
@@ -30,7 +32,7 @@ impl Repo {
 		if top.is_empty() {
 			return Err(GitError::NotRepo {
 				path:   dir.to_path_buf(),
-				detail: Some(String::from("a bare repository or a git directory has no worktree")),
+				detail: Some(tr!("error.no-worktree").into_owned()),
 			});
 		}
 		Ok(Self { root: PathBuf::from(top), ..probe })

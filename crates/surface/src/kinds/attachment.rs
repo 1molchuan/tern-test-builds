@@ -28,6 +28,7 @@
 //! action). Inert surfaces draw but send nothing.
 
 use serde_json::Value;
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_ui::{EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui};
 
@@ -261,14 +262,14 @@ impl Look {
 			acts.push(Action {
 				act:   "retry".into(),
 				icon:  "refresh".into(),
-				title: "Retry".into(),
+				title: tr!("attachment.retry").into(),
 			});
 		}
 		if removable && !acts.iter().any(|a| a.act == "remove") {
 			let title = if phase.busy() {
-				"Cancel upload"
+				tr!("attachment.cancel_upload")
 			} else {
-				"Remove"
+				tr!("attachment.remove")
 			};
 			acts.push(Action { act: "remove".into(), icon: "x".into(), title: title.into() });
 		}
@@ -294,10 +295,10 @@ impl Look {
 			None => format!("{word}…"),
 		};
 		match self.phase {
-			Phase::Uploading => pct("Uploading"),
-			Phase::Processing => pct("Processing"),
+			Phase::Uploading => pct(&tr!("attachment.uploading")),
+			Phase::Processing => pct(&tr!("attachment.processing")),
 			Phase::Error if !self.error.is_empty() => self.error.clone(),
-			Phase::Error => "Upload failed".into(),
+			Phase::Error => tr!("attachment.upload_failed").into(),
 			_ => self.meta.clone(),
 		}
 	}

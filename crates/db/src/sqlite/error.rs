@@ -1,37 +1,61 @@
 //! The engine's errors.
 
 /// What went wrong in the engine.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum Error {
 	/// SQLite refused (its message, as `sqlite3_errmsg` words it).
 	#[cfg(native)]
-	#[error("{0}")]
 	Sqlite(rusqlite::Error),
 	/// Reading or writing a file.
-	#[error("{0}")]
-	Io(#[from] std::io::Error),
+	Io(std::io::Error),
 	/// SQL the engine could not parse (a `CREATE` statement, a filter).
-	#[error("{0}")]
 	Parse(String),
 	/// No database is open.
-	#[error("no database is open")]
 	Closed,
 	/// The operation was interrupted ([`crate::sqlite::Db::interrupt`]) or
 	/// canceled.
-	#[error("interrupted")]
 	Interrupted,
 	/// The database is open read-only and the operation would write
 	/// (setting a savepoint, as DB4S refuses it).
-	#[error("the database is read-only")]
 	ReadOnly,
 	/// A statement needs a collation SQLite doesn't have and the user has
 	/// not allowed its stand-in yet (DB4S's "Collation needed! Proceed?"):
 	/// ask, then [`crate::sqlite::conn::Conn::allow_collation`] and retry.
-	#[error("no such collation sequence: {0}")]
 	CollationNeeded(String),
 	/// Anything else, worded for people.
-	#[error("{0}")]
 	Message(String),
+}
+
+impl std::fmt::Display for Error {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			#[cfg(native)]
+			Self::Sqlite(error) => std::fmt::Display::fmt(error, f),
+			Self::Io(error) => std::fmt::Display::fmt(error, f),
+			Self::Parse(message) | Self::Message(message) => f.write_str(message),
+			Self::Closed => f.write_str(&stencil_i18n::tr!("database.closed")),
+			Self::Interrupted => f.write_str(&stencil_i18n::tr!("database.interrupted")),
+			Self::ReadOnly => f.write_str(&stencil_i18n::tr!("database.read_only")),
+			Self::CollationNeeded(name) => {
+				f.write_str(&stencil_i18n::tr!("database.missing_collation", name = name))
+			},
+		}
+	}
+}
+
+impl std::error::Error for Error {
+	fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+		match self {
+			Self::Io(error) => Some(error),
+			_ => None,
+		}
+	}
+}
+
+impl From<std::io::Error> for Error {
+	fn from(error: std::io::Error) -> Self {
+		Self::Io(error)
+	}
 }
 
 #[cfg(native)]

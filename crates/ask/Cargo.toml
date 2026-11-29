@@ -9,6 +9,7 @@ authors.workspace = true
 [dependencies]
 flume.workspace = true
 serde_json.workspace = true
+stencil-i18n.workspace = true
 stencil-thread.workspace = true
 tern-sdk.workspace = true
 thiserror.workspace = true

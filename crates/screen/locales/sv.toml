@@ -1,0 +1,103 @@
+[capture]
+disconnected = "Den delade bildskärmen kopplades från"
+thread_start = "Det går inte att starta en tråd: {error}"
+
+[linux]
+no_desktop = "Det finns ingen grafisk session att dela: ingen är inloggad i skrivbordsmiljön på den här värden"
+
+[mac]
+accessibility_permission = "Den här Macen tillåter inte att Tern styr den. Öppna Systeminställningar › Integritet och säkerhet › Hjälpmedel och ge Tern behörighet."
+clipboard_refused = "Texten kunde inte läggas i värdens urklipp"
+did_not_start = "Skärminspelningen startade inte"
+disconnected = "Bildskärmen är inte längre ansluten"
+display_name = "Bildskärm {number}"
+display_stopped = "Bildskärmen är inte längre tillgänglig (frånkopplad, i viloläge eller låst)"
+follow_pointer = "Det går inte att följa pekaren: {error}"
+no_display = "Den här Macen har ingen bildskärm att dela"
+recording_permission = "Den här Macen tillåter inte att Tern spelar in skärmen. Öppna Systeminställningar › Integritet och säkerhet › Skärm- och systemljudinspelning, ge Tern behörighet och försök igen."
+sck_empty = "ScreenCaptureKit hittade inget att dela"
+sck_no_answer = "ScreenCaptureKit svarade inte"
+sharing_stopped = "Delningen stoppades på värden"
+
+[pipewire]
+bad_format = "Värdens skärmström använde ett format som Stencil inte kan läsa"
+connect_stream = "Det går inte att ansluta till skärmströmmen ({error})"
+context = "Det går inte att skapa en PipeWire-kontext"
+create_stream = "Det går inte att skapa en PipeWire-ström"
+ended = "Värdens skärmström avslutades"
+missing = "Skärmdelning med Wayland kräver PipeWire, men det saknas på den här värden ({error})"
+no_format = "Värdens skärmström har inget pixelformat som Stencil kan läsa"
+remote = "Det går inte att upprätta skärmens fjärranslutning till PipeWire"
+stream_failed = "Fel i värdens skärmström: {error}"
+stream_name = "Skärmdelning i Stencil"
+thread = "Det går inte att starta PipeWire-tråden"
+thread_loop = "Det går inte att skapa PipeWires trådloop"
+unknown_error = "okänt fel"
+
+[portal]
+closed = "Anslutningen till skrivbordsportalen stängdes"
+dbus_unreachable = "Kan inte nå skrivbordssessionens D-Bus: {error}"
+declined = "Skärmdelningen nekades på värden"
+display_name = "Skärm vald på värden"
+ended = "Skärmdelningen avslutades på värden"
+keyboard_denied = "Värden tillät inte fjärrstyrning av tangentbordet"
+no_clipboard = "Värdens skrivbordsportal delar inte urklippet"
+no_screen = "Skrivbordsportalen delade ingen skärm"
+no_screencast = "Värdens skrivbordsportal kan inte dela skärmen (ScreenCast-portalen saknas)"
+no_session = "Skrivbordsportalen skapade ingen session"
+open_stream = "Kan inte öppna skärmens PipeWire-ström: {error}"
+pointer_denied = "Värden tillät inte fjärrstyrning av pekaren"
+request_ended = "Skrivbordsportalen avslutade begäran om skärmdelning ({method})"
+request_failed = "{method} misslyckades: {error}"
+send_input = "Kan inte skicka inmatning till skrivbordsportalen: {error}"
+set_clipboard = "Kan inte skriva till värdens urklipp: {error}"
+timeout = "Ingen svarade på frågan om skärmdelning på värden"
+view_only = "Värdens skrivbordsportal stöder inte fjärrinmatning: sessionen kan bara visas"
+watch = "Kan inte bevaka skrivbordsportalen: {error}"
+
+[protocol]
+malformed = "felaktigt formaterat skärmmeddelande"
+newer = "skärmmeddelande från en nyare protokollversion"
+
+[session]
+display_gone = "Den delade skärmen är inte längre tillgänglig"
+no_display = "Värden har ingen skärm att dela"
+unsupported = "Skärmdelning är inte tillgänglig på den här värden"
+
+[synthetic]
+display_name = "Syntetisk skärm"
+
+[windows]
+bad_format = "Windows levererar skärmbilden i ett format som inte stöds av skärmdelningen"
+capture_failed = "Kan inte fånga skärmbilden: {error}"
+clipboard_held = "En annan app håller urklippet låst"
+clipboard_write = "Kan inte skriva till urklippet"
+clipboard_write_error = "Kan inte skriva till urklippet: {error}"
+input_blocked = "Windows blockerade inmatningen: fokus ligger på ett fönster som körs med administratörsbehörighet, en UAC-dialogruta eller låsskärmen, och Tern körs inte som administratör"
+input_partial = "Windows tog emot {sent} av {total} inmatningshändelser (fel {code})"
+list_failed = "Kan inte lista skärmarna: {error}"
+no_d3d_device = "Direct3D skapade ingen enhet"
+no_display = "Ingen skärm att dela: ingen skärm är ansluten till skrivbordet (en tjänst eller en frånkopplad fjärrsession)"
+start_failed = "Kan inte starta skärminspelningen: {error}"
+stopped_while_starting = "Skärminspelningen avbröts under starten"
+too_many_apps = "För många appar fångar bilden från den här skärmen. Stäng en av dem och försök dela igen"
+unsupported_mode = "Windows kan inte fånga skärmbilden i det aktuella läget eller med den här grafikdrivrutinen: {error}"
+
+[x11]
+clipboard_held = "Ett annat program håller urklippet låst"
+clipboard_unavailable = "X-servern lämnade inte över urklippet"
+connection_failed = "Kan inte nå X-servern {target}: {error}"
+connection_lost = "Anslutningen till X-servern bröts: {error}"
+display_gone = "Skärmen {id} är inte längre ansluten"
+display_name = "skärm"
+eventfd_failed = "Kan inte skapa en eventfd: {error}"
+no_ids = "X-servern har inga fler ID:n för den här anslutningen"
+no_screen = "det finns ingen sådan skärm"
+no_server = "Det går inte att nå någon X-server"
+no_spare_key = "Det finns ingen ledig tangent i tangentbordsmappningen för att skriva det här tecknet"
+no_xtest = "X-servern godtar inte simulerad inmatning (XTEST-tillägget saknas)"
+pixel_depth = "djup {depth}, {bpp} bitar per pixel"
+pixels_unsupported = "X-skärmens pixlar kan inte delas: {detail}"
+request_refused = "X-servern avvisade en begäran: {error}"
+start_failed = "Kan inte börja fånga skärmbilden: {error}"
+stopped = "Skärminspelningen stoppades"

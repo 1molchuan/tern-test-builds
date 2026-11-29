@@ -53,6 +53,8 @@
 //! assert_eq!(board.to_markdown(), "## Todo\n\n## Done\n\n- [x] Write docs #docs\n");
 //! ```
 
+mod i18n;
+
 mod date;
 mod edit;
 mod history;
@@ -145,7 +147,15 @@ impl Board {
 
 	/// A new board's file: lanes *Todo*, *Doing* and *Done*.
 	pub fn template() -> Self {
-		Self::parse("## Todo\n\n## Doing\n\n## Done\n")
+		let todo = stencil_i18n::tr!("columns.todo");
+		let doing = stencil_i18n::tr!("columns.doing");
+		let done = stencil_i18n::tr!("columns.done");
+		let mut board = Self::parse(&format!("## {todo}\n\n## {doing}\n\n## {done}\n"));
+		// A translated title may not identify the done lane on another machine.
+		if !is_done_title(&done) {
+			board.set_complete(2, true);
+		}
+		board
 	}
 
 	/// The lane done cards belong in: the first lane marked complete, else

@@ -1,0 +1,182 @@
+[action]
+cancel = "إلغاء"
+close = "إغلاق"
+
+[avatar]
+account = "الحساب"
+
+[breadcrumbs]
+label = "مسار التنقل"
+options_for = "خيارات {item}"
+overflow = "المزيد من عناصر مسار التنقل"
+
+[browser]
+address = "العنوان"
+address_prompt = "ابحث أو أدخل عنوانًا"
+blank_help = "أدخل عنوانًا أو عبارة بحث أعلاه"
+loading = "جارٍ التحميل…"
+loads_from = "يُحمَّل من {via}"
+new_page = "صفحة جديدة"
+open_default = "فتح في المتصفح الافتراضي"
+open_external = "فتح في المتصفح الافتراضي"
+predictions = "اقتراحات البحث"
+reload = "إعادة تحميل"
+reloading = "{error} جارٍ إعادة التحميل…"
+security_key = "طلبت هذه الصفحة مفتاح أمان أو مفتاح مرور، ولا يمكن استخدامهما هنا."
+stop = "إيقاف"
+toolbar = "المتصفح"
+website_data = "بيانات الموقع: {label}"
+
+[caret]
+bar = "شريط"
+blaze = "لهيب"
+block = "كتلي"
+boom = "انفجار"
+box_boom = "انفجار مربّع"
+box_ripple = "تموّج مربّع"
+comet = "مذنّب"
+echo = "صدى"
+off = "معطّل"
+ripple = "تموّج"
+soft = "ناعم"
+sparks = "شرارات"
+underline = "خط سفلي"
+warp = "تشوّه"
+
+[cell]
+expected = "قيمة بوحدة px ‏(2, -1) أو نسبة مئوية (\"20%\")"
+invalid = "المتوقع عدد صحيح بوحدة px ‏(2, -1) أو نسبة مئوية (20%)"
+
+[color]
+colors = "ألوان"
+custom = "لون مخصص"
+custom_help = "لون مخصص  {horizontal} تدرّج اللون · {vertical} درجة اللون"
+hex = "لون بالترميز السداسي عشري"
+none = "بلا لون"
+picker = "لون"
+recent = "الأخيرة"
+recent_colors = "الألوان الأخيرة"
+swatches = "عينات الألوان"
+
+[completion]
+more = "{count} إضافية · اكتب لتضييق النتائج"
+
+[drag]
+canceled = "أُلغي السحب"
+complete = "اكتمل الإفلات"
+
+[field]
+clear = "مسح"
+decrease = "إنقاص"
+filter = "تصفية"
+increase = "زيادة"
+
+[form]
+required = "مطلوب"
+
+[grid]
+cell_value = "قيمة الخلية"
+select_all = "تحديد الكل"
+
+[json_tree]
+array = "مصفوفة({count})"
+copy_path = "نسخ المسار"
+copy_value = "نسخ القيمة"
+show_more = "إظهار {count} إضافية (المتبقي: {left})"
+
+[key]
+command = "Command"
+control = "Control"
+escape = "Escape"
+option = "Option"
+return = "Return"
+shift = "Shift"
+
+[navigation]
+back = "رجوع"
+forward = "إلى الأمام"
+
+[pager]
+first = "الصفحة الأولى"
+last = "الصفحة الأخيرة"
+next = "الصفحة التالية"
+numbered = "{label} {number}"
+page = "صفحة"
+previous = "الصفحة السابقة"
+range = "{first, number} – {last, number} من {total, number}"
+
+[palette]
+name = "لوحة الأوامر"
+
+[prefs]
+add_shortcut = "إضافة اختصار"
+add_shortcut_for = "إضافة اختصار لـ {label}"
+back_to = "العودة إلى {title}"
+changed = "يختلف عن القيمة الافتراضية"
+changed_count = "عدد الإعدادات التي تختلف عن قيمها الافتراضية: {count}"
+changed_default = "يختلف عن القيمة الافتراضية: {default}"
+close = "إغلاق {title}"
+decrease = "إنقاص {label}"
+disabled_page = "{title} · {reason}"
+done = "تم"
+eyebrow = "{index} · {title}"
+hidden = "مخفي"
+increase = "زيادة {label}"
+label_value = "{label}: {value}"
+open_section = "فتح {page} عند قسم {section}"
+pages = "الصفحات"
+remove_shortcut = "إزالة {name}"
+remove_shortcut_from = "إزالة {name} من {label}"
+reorder = "اسحب لإعادة الترتيب"
+reset = "إعادة الضبط"
+reset_default = "إعادة التعيين إلى القيمة الافتراضية"
+search = "البحث في الإعدادات"
+search_count = "بحث · {count, plural, zero {{count} من الإعدادات} one {إعداد واحد ({count})} two {إعدادان ({count})} few {{count} إعدادات} many {{count} إعدادًا} other {{count} إعداد}}"
+search_hint = "جرّب كلمة أقصر أو اسم صفحة."
+search_matches = "الإعدادات المطابقة لـ “{query}”"
+search_none = "لا توجد إعدادات تطابق “{query}”"
+shortcut_prompt = "اضغط مفاتيح الاختصار"
+shortcuts_changed = "تختلف عن الاختصارات الافتراضية"
+shortcuts_restore = "استعادة الاختصارات الافتراضية"
+shortcuts_restore_for = "استعادة الاختصارات الافتراضية لـ {label}"
+suggestions = "الاقتراحات"
+suggestions_for = "اقتراحات لـ {label}"
+type_value = "أدخل {label}"
+
+[search]
+label = "بحث"
+no_matches = "لا نتائج مطابقة"
+prompt = "بحث…"
+
+[select]
+no_options = "لا توجد خيارات"
+prompt = "اختر…"
+show_suggestions = "إظهار الاقتراحات"
+
+[slider]
+labeled_maximum = "{label}، الحد الأقصى"
+labeled_minimum = "{label}، الحد الأدنى"
+maximum = "الحد الأقصى"
+milliseconds = "{value} مللي ثانية"
+minimum = "الحد الأدنى"
+minutes = "{value} د"
+minutes_seconds = "{minutes} د {seconds} ث"
+range = "{min} – {max}"
+seconds = "{value} ث"
+
+[split]
+reset = "{label}  انقر نقرًا مزدوجًا لإعادة التعيين"
+resize = "تغيير الحجم"
+
+[status]
+done = "اكتمل"
+idle = "خامل"
+live = "مباشر"
+status = "الحالة"
+
+[tabs]
+close = "إغلاق علامة التبويب {tab}"
+
+[tree]
+collapse = "طيّ"
+expand = "توسيع"

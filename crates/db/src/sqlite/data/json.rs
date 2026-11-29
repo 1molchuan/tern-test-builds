@@ -58,17 +58,19 @@ impl<'a> Parser<'a> {
 		let node = self.value(0)?;
 		self.skip_space();
 		if self.pos < self.bytes.len() {
-			return Err(self.error("unexpected content after the JSON value"));
+			return Err(self.error(stencil_i18n::tr!("json.unexpected_content_after_the_json_value")));
 		}
 		Ok(node)
 	}
 
 	fn value(&mut self, depth: usize) -> Result<Node, Invalid> {
 		if depth > MAX_DEPTH {
-			return Err(self.error("nesting too deep"));
+			return Err(self.error(stencil_i18n::tr!("json.nesting_too_deep")));
 		}
 		match self.bytes.get(self.pos) {
-			None => Err(self.error("unexpected end of input; expected a value")),
+			None => {
+				Err(self.error(stencil_i18n::tr!("json.unexpected_end_of_input_expected_a_value")))
+			},
 			Some(b'{') => self.object(depth),
 			Some(b'[') => self.array(depth),
 			Some(b'"') => {
@@ -84,7 +86,7 @@ impl<'a> Parser<'a> {
 						return Ok(Node::Scalar(word.to_owned()));
 					}
 				}
-				Err(self.error("invalid literal; expected a value"))
+				Err(self.error(stencil_i18n::tr!("json.invalid_literal_expected_a_value")))
 			},
 		}
 	}
@@ -100,14 +102,14 @@ impl<'a> Parser<'a> {
 		loop {
 			self.skip_space();
 			if self.bytes.get(self.pos) != Some(&b'"') {
-				return Err(self.error("expected a string as object key"));
+				return Err(self.error(stencil_i18n::tr!("json.expected_a_string_as_object_key")));
 			}
 			let start = self.pos;
 			let key = self.string()?;
 			let raw = self.text[start..self.pos].to_owned();
 			self.skip_space();
 			if self.bytes.get(self.pos) != Some(&b':') {
-				return Err(self.error("expected ':' after the object key"));
+				return Err(self.error(stencil_i18n::tr!("json.expected_after_the_object_key")));
 			}
 			self.pos += 1;
 			self.skip_space();
@@ -124,7 +126,12 @@ impl<'a> Parser<'a> {
 					self.pos += 1;
 					return Ok(Node::Object(members));
 				},
-				_ => return Err(self.error("expected ',' or '}' after an object member")),
+				_ => {
+					return Err(self.error(stencil_i18n::tr!(
+						"json.expected_or_after_an_object_member",
+						brace = "}"
+					)));
+				},
 			}
 		}
 	}
@@ -147,7 +154,11 @@ impl<'a> Parser<'a> {
 					self.pos += 1;
 					return Ok(Node::Array(items));
 				},
-				_ => return Err(self.error("expected ',' or ']' after an array element")),
+				_ => {
+					return Err(
+						self.error(stencil_i18n::tr!("json.expected_or_after_an_array_element")),
+					);
+				},
 			}
 		}
 	}
@@ -159,7 +170,7 @@ impl<'a> Parser<'a> {
 		loop {
 			let rest = &self.text[self.pos..];
 			let Some(c) = rest.chars().next() else {
-				return Err(self.error("unterminated string"));
+				return Err(self.error(stencil_i18n::tr!("json.unterminated_string")));
 			};
 			match c {
 				'"' => {
@@ -182,13 +193,19 @@ impl<'a> Parser<'a> {
 							out.push(self.unicode_escape()?);
 							continue;
 						},
-						_ => return Err(self.error("invalid escape sequence in string")),
+						_ => {
+							return Err(
+								self.error(stencil_i18n::tr!("json.invalid_escape_sequence_in_string")),
+							);
+						},
 					};
 					self.pos += 1;
 					out.push(escaped);
 				},
 				c if u32::from(c) < 0x20 => {
-					return Err(self.error("control character in string must be escaped"));
+					return Err(
+						self.error(stencil_i18n::tr!("json.control_character_in_string_must_be_escaped")),
+					);
 				},
 				c => {
 					self.pos += c.len_utf8();
@@ -204,17 +221,21 @@ impl<'a> Parser<'a> {
 		let high = self.hex4()?;
 		if (0xd800..0xdc00).contains(&high) {
 			if !self.text[self.pos..].starts_with("\\u") {
-				return Err(self.error("missing low surrogate after a high surrogate"));
+				return Err(
+					self.error(stencil_i18n::tr!("json.missing_low_surrogate_after_a_high_surrogate")),
+				);
 			}
 			self.pos += 2;
 			let low = self.hex4()?;
 			if !(0xdc00..0xe000).contains(&low) {
-				return Err(self.error("invalid low surrogate"));
+				return Err(self.error(stencil_i18n::tr!("json.invalid_low_surrogate")));
 			}
 			let code = 0x10000 + ((high - 0xd800) << 10) + (low - 0xdc00);
-			return char::from_u32(code).ok_or_else(|| self.error("invalid unicode escape"));
+			return char::from_u32(code)
+				.ok_or_else(|| self.error(stencil_i18n::tr!("json.invalid_unicode_escape")));
 		}
-		char::from_u32(high).ok_or_else(|| self.error("unpaired low surrogate"))
+		char::from_u32(high)
+			.ok_or_else(|| self.error(stencil_i18n::tr!("json.unpaired_low_surrogate")))
 	}
 
 	fn hex4(&mut self) -> Result<u32, Invalid> {
@@ -223,10 +244,11 @@ impl<'a> Parser<'a> {
 			.get(self.pos..self.pos + 4)
 			.filter(|d| d.bytes().all(|b| b.is_ascii_hexdigit()));
 		let Some(digits) = digits else {
-			return Err(self.error("expected four hex digits after \\u"));
+			return Err(self.error(stencil_i18n::tr!("json.expected_four_hex_digits_after_u")));
 		};
 		self.pos += 4;
-		u32::from_str_radix(digits, 16).map_err(|_| self.error("expected four hex digits after \\u"))
+		u32::from_str_radix(digits, 16)
+			.map_err(|_| self.error(stencil_i18n::tr!("json.expected_four_hex_digits_after_u")))
 	}
 
 	fn number(&mut self) -> Result<Node, Invalid> {
@@ -244,12 +266,14 @@ impl<'a> Parser<'a> {
 		if self.bytes.get(self.pos) == Some(&b'0') {
 			self.pos += 1;
 		} else if !digits(self) {
-			return Err(self.error("invalid number; expected a digit"));
+			return Err(self.error(stencil_i18n::tr!("json.invalid_number_expected_a_digit")));
 		}
 		if self.bytes.get(self.pos) == Some(&b'.') {
 			self.pos += 1;
 			if !digits(self) {
-				return Err(self.error("invalid number; expected a digit after '.'"));
+				return Err(
+					self.error(stencil_i18n::tr!("json.invalid_number_expected_a_digit_after")),
+				);
 			}
 		}
 		if matches!(self.bytes.get(self.pos), Some(b'e' | b'E')) {
@@ -258,7 +282,10 @@ impl<'a> Parser<'a> {
 				self.pos += 1;
 			}
 			if !digits(self) {
-				return Err(self.error("invalid number; expected a digit in the exponent"));
+				return Err(
+					self
+						.error(stencil_i18n::tr!("json.invalid_number_expected_a_digit_in_the_exponent")),
+				);
 			}
 		}
 		Ok(Node::Scalar(self.text[start..self.pos].to_owned()))

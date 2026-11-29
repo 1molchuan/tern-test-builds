@@ -53,6 +53,7 @@
 //! visually). A left-to-right paragraph without right-to-left characters
 //! takes the plain left-to-right path.
 
+mod i18n;
 mod backend;
 mod bidi;
 mod breaks;

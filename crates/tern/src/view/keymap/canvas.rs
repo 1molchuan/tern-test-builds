@@ -27,6 +27,8 @@
 //! | ⇧. ⇧, | rotate 15° clockwise / counterclockwise |
 //! | ⇧1 ⇧2 ⇧0 ⌘= ⌘- (= -) | zoom to fit, to the selection, to 100%, in, out |
 
+use std::borrow::Cow;
+
 use stencil_canvas::{
 	editor::{Command, Tool},
 	model::{Look, Paper},
@@ -111,28 +113,28 @@ impl Chord {
 	}
 
 	/// What the palette and the Keyboard page call it.
-	pub const fn label(self) -> &'static str {
+	pub fn label(self) -> Cow<'static, str> {
 		match self {
-			Self::Copy => "Copy",
-			Self::Cut => "Cut",
-			Self::Paste => "Paste",
-			Self::PasteInPlace => "Paste in place",
-			Self::CopyAsPng => "Copy as PNG",
-			Self::Run(Command::Tool(Tool::Select)) => "Select tool",
-			Self::Run(Command::Tool(Tool::Lasso)) => "Lasso tool",
-			Self::Run(Command::Tool(Tool::Hand)) => "Hand tool",
-			Self::Run(Command::Tool(Tool::Draw)) => "Draw tool",
-			Self::Run(Command::Tool(Tool::Highlight)) => "Highlighter",
-			Self::Run(Command::Tool(Tool::Eraser)) => "Eraser",
-			Self::Run(Command::Tool(Tool::Text)) => "Text tool",
-			Self::Run(Command::Look(Look::Clean)) => "Clean look",
-			Self::Run(Command::Look(Look::Mono)) => "Mono look",
-			Self::Run(Command::Look(Look::Sketch)) => "Hand-drawn look",
-			Self::Run(Command::Paper(Paper::Dots)) => "Dotted paper",
-			Self::Run(Command::Paper(Paper::Grid)) => "Grid paper",
-			Self::Run(Command::Paper(Paper::Lines)) => "Lined paper",
-			Self::Run(Command::Paper(Paper::None)) => "Plain paper",
-			Self::Run(command) => command.label(),
+			Self::Copy => stencil_i18n::tr!("files_carly.keymap_canvas.copy"),
+			Self::Cut => stencil_i18n::tr!("files_carly.keymap_canvas.cut"),
+			Self::Paste => stencil_i18n::tr!("files_carly.keymap_canvas.paste"),
+			Self::PasteInPlace => stencil_i18n::tr!("files_carly.keymap_canvas.paste_in_place"),
+			Self::CopyAsPng => stencil_i18n::tr!("files_carly.keymap_canvas.copy_as_png"),
+			Self::Run(Command::Tool(Tool::Select)) => stencil_i18n::tr!("files_carly.keymap_canvas.select_tool"),
+			Self::Run(Command::Tool(Tool::Lasso)) => stencil_i18n::tr!("files_carly.keymap_canvas.lasso_tool"),
+			Self::Run(Command::Tool(Tool::Hand)) => stencil_i18n::tr!("files_carly.keymap_canvas.hand_tool"),
+			Self::Run(Command::Tool(Tool::Draw)) => stencil_i18n::tr!("files_carly.keymap_canvas.draw_tool"),
+			Self::Run(Command::Tool(Tool::Highlight)) => stencil_i18n::tr!("files_carly.keymap_canvas.highlighter"),
+			Self::Run(Command::Tool(Tool::Eraser)) => stencil_i18n::tr!("files_carly.keymap_canvas.eraser"),
+			Self::Run(Command::Tool(Tool::Text)) => stencil_i18n::tr!("files_carly.keymap_canvas.text_tool"),
+			Self::Run(Command::Look(Look::Clean)) => stencil_i18n::tr!("files_carly.keymap_canvas.clean_look"),
+			Self::Run(Command::Look(Look::Mono)) => stencil_i18n::tr!("files_carly.keymap_canvas.mono_look"),
+			Self::Run(Command::Look(Look::Sketch)) => stencil_i18n::tr!("files_carly.keymap_canvas.hand_drawn_look"),
+			Self::Run(Command::Paper(Paper::Dots)) => stencil_i18n::tr!("files_carly.keymap_canvas.dotted_paper"),
+			Self::Run(Command::Paper(Paper::Grid)) => stencil_i18n::tr!("files_carly.keymap_canvas.grid_paper"),
+			Self::Run(Command::Paper(Paper::Lines)) => stencil_i18n::tr!("files_carly.keymap_canvas.lined_paper"),
+			Self::Run(Command::Paper(Paper::None)) => stencil_i18n::tr!("files_carly.keymap_canvas.plain_paper"),
+			Self::Run(command) => return command.label(),
 		}
 	}
 }

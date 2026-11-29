@@ -1,0 +1,9 @@
+[command]
+empty_line = "tühi rida"
+spelling = "Kontrolli sihtdokumendi tekstiväljade õigekirja sõnastiku järgi, milles märgitakse vigaseks ainult WORD-iga määratud sõnad (GUESS: nende parandussoovitused; off: õigekirjakontroll puudub)"
+unknown = "{command}: pole stencil-spellingu käsk"
+
+[menu]
+ignore = "Eira õigekirjaviga"
+learn = "Lisa sõnastikku"
+no_guesses = "Parandussoovitusi ei leitud"

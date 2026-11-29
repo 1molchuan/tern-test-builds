@@ -23,6 +23,7 @@
 //! the renderer's `SAMPLING` substitution), so edited shaders run without a
 //! rebuild. `serve`'s `patched` command lists the paths applied so far.
 
+mod i18n;
 mod cases;
 mod harness;
 
@@ -117,8 +118,7 @@ fn main() -> ExitCode {
 		_ => {
 			let _ = writeln!(
 				io::stderr(),
-				"usage: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | \
-				 serve | diff A B"
+				"{}", stencil_i18n::tr!("cli.usage")
 			);
 			ExitCode::FAILURE
 		},
@@ -136,7 +136,7 @@ fn run(args: &[String]) -> ExitCode {
 			"--frames" => frames = value.parse().expect("--frames N"),
 			"--dump" => dump = Some(value.to_owned()),
 			other => {
-				let _ = writeln!(io::stderr(), "unknown flag {other}");
+				let _ = writeln!(io::stderr(), "{}", stencil_i18n::tr!("cli.unknown_flag", flag = other));
 				return ExitCode::FAILURE;
 			},
 		}
@@ -266,12 +266,12 @@ fn diff(a: &Path, b: &Path) -> ExitCode {
 			.into_owned();
 		let (Some(x), Some(y)) = (load(&path), load(&b.join(path.file_name().unwrap_or_default())))
 		else {
-			println!("{}", json!({ "case": case, "error": "missing or unreadable frame" }));
+			println!("{}", json!({ "case": case, "error": stencil_i18n::tr!("cli.missing_or_unreadable_frame") }));
 			same = false;
 			continue;
 		};
 		if (x.width, x.height) != (y.width, y.height) {
-			println!("{}", json!({ "case": case, "error": "sizes differ" }));
+			println!("{}", json!({ "case": case, "error": stencil_i18n::tr!("cli.sizes_differ") }));
 			same = false;
 			continue;
 		}

@@ -200,9 +200,9 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 			<div ref=link class="cb-link" role="status" hidden>
 				<span ref=link_t class="cb-link-t"/>
 				<button ref=take class="btn sm cb-take" hidden
-					on:click={|app: &mut Tern, _| super::use_here(app)}>"Use here"</button>
+					on:click={|app: &mut Tern, _| super::use_here(app)}>{stencil_i18n::tr!("files_carly.carly_block.use_here")}</button>
 			</div>
-			<div ref=log class="cb-log" role="log" aria-live="polite" aria-label="Conversation with Carly">
+			<div ref=log class="cb-log" role="log" aria-live="polite" aria-label={stencil_i18n::tr!("files_carly.carly_block.conversation_with_carly")}>
 				<div ref=past class="cb-past" hidden/>
 				<div ref=empty class="cb-empty" hidden/>
 				<div ref=list class="cb-list"/>
@@ -213,22 +213,22 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 					<span class="cy-blob a"/><span class="cy-blob b"/><span class="cy-blob c"/>
 				</span>
 				<div class="cb-tag">
-					<div class="cb-name">"Carly"</div>
-					<div class="cb-sub">"Your assistant in Tern"</div>
+					<div class="cb-name">{stencil_i18n::tr!("files_carly.carly_block.carly")}</div>
+					<div class="cb-sub">{stencil_i18n::tr!("files_carly.carly_block.your_assistant_in_tern")}</div>
 				</div>
 			</div>
 			<div class="cb-bar">
 				<div class="cb-field">
 					<div ref=editor class="cb-editor"/>
-					<button ref=mic class="cb-btn cb-mic" title="Talk to Carly" aria-label="Talk to Carly"
+					<button ref=mic class="cb-btn cb-mic" title={stencil_i18n::tr!("files_carly.carly_block.talk_to_carly")} aria-label={stencil_i18n::tr!("files_carly.carly_block.talk_to_carly")}
 						aria-pressed="false" on:click={|app: &mut Tern, _| super::toggle_voice(app)}>
 						<span class="cb-wave" aria-hidden="true"><span/><span/><span/><span/><span/></span>
 					</button>
-					<button ref=send class="cb-btn cb-send" title="Send  ↵" aria-label="Send" hidden
+					<button ref=send class="cb-btn cb-send" title={stencil_i18n::tr!("files_carly.carly_block.send")} aria-label={stencil_i18n::tr!("files_carly.carly_block.send_2")} hidden
 						on:click={move |app: &mut Tern, _| submit(app, id)}>
 						<i:arrow-up/>
 					</button>
-					<button ref=stop class="cb-btn cb-stop" title="Stop Carly" aria-label="Stop Carly" hidden
+					<button ref=stop class="cb-btn cb-stop" title={stencil_i18n::tr!("files_carly.carly_block.stop_carly")} aria-label={stencil_i18n::tr!("files_carly.carly_block.stop_carly")} hidden
 						on:click={|app: &mut Tern, _| super::stop(app)}>
 						<span class="cb-square" aria-hidden="true"/>
 					</button>
@@ -238,7 +238,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64) -> CarlyView {
 	);
 	Empty::<Tern>::default()
 		.skin(stencil_kit::EmptySkin { root: "cb-empty", ..Default::default() })
-		.body("Ask about what's on screen, or have her open, read and type into your blocks.")
+		.body(stencil_i18n::tr!("files_carly.carly_block.ask_about_what_s_on_screen_or_have_her_open_read_and_ty"))
 		.mount_into(ui, r.empty);
 	let input = super::composer(ui, r.editor, Some(id));
 	ui.on(r.log, EventKind::Scroll, move |app: &mut Tern, _| {
@@ -472,8 +472,8 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, around: &Ar
 /// notice and the field's button.
 fn draw_chrome(ui: &mut Ui<Tern>, view: &CarlyView, chrome: &Chrome) {
 	let past = match &chrome.past {
-		Past::Loading => Some(String::from("Loading earlier messages…")),
-		Past::Failed(why) => Some(format!("Earlier messages didn't load: {why}")),
+		Past::Loading => Some(stencil_i18n::tr!("files_carly.carly_block.loading_earlier_messages").into_owned()),
+		Past::Failed(why) => Some(stencil_i18n::tr!("files_carly.carly_block.earlier_messages_didn_t_load_why", why = stencil_i18n::Arg::display(&why))),
 		Past::Unasked | Past::Loaded => None,
 	};
 	ui.set_attr(view.past, "hidden", past.is_none());
@@ -503,9 +503,9 @@ fn draw_chrome(ui: &mut Ui<Tern>, view: &CarlyView, chrome: &Chrome) {
 		view.mic,
 		"title",
 		if chrome.voice {
-			"Stop talking"
+			stencil_i18n::tr!("files_carly.carly_block.stop_talking")
 		} else {
-			"Talk to Carly"
+			stencil_i18n::tr!("files_carly.carly_block.talk_to_carly")
 		},
 	);
 }
@@ -522,8 +522,8 @@ fn mount_turn(ui: &mut Ui<Tern>, list: NodeId, id: u64) -> TurnView {
 			</button>
 			<div ref=out class="cb-side out" hidden>
 				<div class="cb-row">
-					<button ref=info class="cb-info" title="What Tern sent with it"
-						aria-label="Show what Tern sent with it" aria-expanded="false" hidden
+					<button ref=info class="cb-info" title={stencil_i18n::tr!("files_carly.carly_block.what_tern_sent_with_it")}
+						aria-label={stencil_i18n::tr!("files_carly.carly_block.show_what_tern_sent_with_it")} aria-expanded="false" hidden
 						on:click={move |app: &mut Tern, _| toggle(app, id, Fold::Context)}>
 						<i:info/>
 					</button>
@@ -546,7 +546,7 @@ fn mount_turn(ui: &mut Ui<Tern>, list: NodeId, id: u64) -> TurnView {
 		let answer = ui!(ui, parent => <div class="cb-bubble cb-reply" hidden/>).root;
 		mount_tail(ui, answer);
 		let typing = ui!(ui, parent =>
-			<div class="cb-bubble cb-typing" role="status" aria-label="Carly is typing" hidden>
+			<div class="cb-bubble cb-typing" role="status" aria-label={stencil_i18n::tr!("files_carly.carly_block.carly_is_typing")} hidden>
 				<span/><span/><span/>
 			</div>
 		)
@@ -617,12 +617,12 @@ fn draw_turn(ui: &mut Ui<Tern>, drawn: &mut TurnView, turn: &Turn) {
 		}
 		draw_chips(ui, drawn.chips, turn);
 		let meta = match turn.error.as_deref() {
-			Some("Stopped") => Some("Stopped"),
-			_ if !turn.started && !turn.done => Some("Waiting"),
+			Some("Stopped") => Some(stencil_i18n::tr!("files_carly.carly_block.stopped")),
+			_ if !turn.started && !turn.done => Some(stencil_i18n::tr!("files_carly.carly_block.waiting")),
 			_ => None,
 		};
 		ui.set_attr(drawn.meta, "hidden", meta.is_none());
-		ui.set_text(drawn.meta, meta.unwrap_or_default());
+		ui.set_text(drawn.meta, meta.as_deref().unwrap_or_default());
 	}
 	// The answer.
 	let alert = matches!(turn.kind, Kind::Task | Kind::Alert) && !quiet;
@@ -684,8 +684,8 @@ fn place(ui: &mut Ui<Tern>, drawn: &mut TurnView, turn: &Turn, laid: Laid) {
 		// its own, with its steps, the first one folding it again.
 		let open = turn.unfolded;
 		let label = match (turn.kind, laid.run) {
-			(_, n @ 2..) if !open => format!("{n} background runs"),
-			(Kind::Flush, _) => String::from("Saved what matters to memory"),
+			(_, n @ 2..) if !open => stencil_i18n::tr!("files_carly.carly_block.n_background_runs", n = n),
+			(Kind::Flush, _) => stencil_i18n::tr!("files_carly.carly_block.saved_what_matters_to_memory").into_owned(),
 			_ => format!("{} · nothing new", turn.asked),
 		};
 		ui.set_text(drawn.label, &label);
@@ -766,8 +766,8 @@ fn when(at: Timestamp, now: &Zoned) -> String {
 		.since(at.date())
 		.map_or(i64::MAX, |s| i64::from(s.get_days()));
 	match days {
-		0 => format!("Today {}", at.strftime("%H:%M")),
-		1 => format!("Yesterday {}", at.strftime("%H:%M")),
+		0 => stencil_i18n::tr!("files_carly.carly_block.today_time", time = at.strftime("%H:%M").to_string()),
+		1 => stencil_i18n::tr!("files_carly.carly_block.yesterday_time", time = at.strftime("%H:%M").to_string()),
 		2..=6 => at.strftime("%A %H:%M").to_string(),
 		_ => at.strftime("%a, %-d %b at %H:%M").to_string(),
 	}

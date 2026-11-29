@@ -446,7 +446,9 @@ impl Listener {
 			dir.join("open.sock")
 		};
 		let (claim, listener) = transport::bind(&socket)?
-			.ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, "the window's socket is taken"))?;
+			.ok_or_else(|| io::Error::new(io::ErrorKind::AddrInUse, stencil_i18n::tr!(
+				"daemon.open.window_s_socket_taken",
+			).into_owned()))?;
 		let mut listener = listener.into_async()?;
 		let (tx, incoming) = flume::unbounded();
 		stencil_io::io(stencil_thread::Qos::User).spawn(async move {
@@ -606,33 +608,45 @@ pub fn crash_pane() -> io::Result<()> {
 		(None, set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok()))
 	} else {
 		let socket = script::socket().ok_or_else(|| {
-			io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+			io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
+				"daemon.open.no_directory_s_socket",
+			).into_owned())
 		})?;
 		let pane = script::pane_here(&socket);
 		if pane.is_none() {
-			return Err(io::Error::other("crash-pane must run inside a Tern pane"));
+			return Err(io::Error::other(stencil_i18n::tr!(
+				"daemon.open.crash_pane_must_run_inside_pane",
+			).into_owned()));
 		}
 		(Some(Script::connect_here_in(&socket)?), pane)
 	};
-	let pane = pane.ok_or_else(|| io::Error::other("crash-pane must run inside a Tern pane"))?;
+	let pane = pane.ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+		"daemon.open.crash_pane_must_run_inside_pane",
+	).into_owned()))?;
 	let request = Request {
 		files:    Vec::new(),
 		place:    Place::Default,
 		pane:     Some(pane),
 		wait:     false,
 		database: None,
-		crash:    Some(String::from("Developer-triggered pane crash")),
+		crash:    Some(stencil_i18n::tr!("daemon.open.developer_triggered_pane_crash").into_owned()),
 		transfer: None,
 	};
 	let opened = if let Some(socket) = window {
 		in_window(Path::new(&socket), &request)?
 	} else {
-		let script = script.ok_or_else(|| io::Error::other("no pane daemon connection"))?;
+		let script = script.ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+			"daemon.open.no_pane_connection",
+		).into_owned()))?;
 		relayed(&script, &request)?
-			.ok_or_else(|| io::Error::other("no window takes pane crash requests"))?
+			.ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+				"daemon.open.no_window_takes_pane_crash_requests",
+			).into_owned()))?
 	};
 	if opened.blocks.len() != 1 {
-		return Err(io::Error::other("the window did not crash the invoking pane"));
+		return Err(io::Error::other(stencil_i18n::tr!(
+			"daemon.open.window_did_crash_invoking_pane",
+		).into_owned()));
 	}
 	Ok(())
 }
@@ -698,12 +712,14 @@ pub fn transfer(transfer: Transfer) -> io::Result<Vec<String>> {
 		let pane = set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok());
 		return transferred(window_replies(Path::new(&socket), &request(pane))?);
 	}
-	let outside = || io::Error::other("this runs in a pane of Tern only");
+	let outside = || io::Error::other(stencil_i18n::tr!("daemon.open.runs_pane_only").into_owned());
 	let socket = script::socket().ok_or_else(outside)?;
 	let pane = script::pane_here(&socket).ok_or_else(outside)?;
 	let script = Script::connect_here_in(&socket)?;
 	let next = relay(&script, &request(Some(pane)))?
-		.ok_or_else(|| io::Error::other("no Tern window shows this pane"))?;
+		.ok_or_else(|| io::Error::other(stencil_i18n::tr!(
+			"daemon.open.no_window_shows_pane",
+		).into_owned()))?;
 	transferred(next)
 }
 
@@ -716,15 +732,15 @@ fn transferred(mut next: impl FnMut() -> io::Result<Option<Reply>>) -> io::Resul
 			Some(Reply::Failed { error }) => return Err(io::Error::other(error)),
 			// A window from before transfers opened the request's no files.
 			Some(Reply::Opened { .. }) => {
-				return Err(io::Error::new(
-					io::ErrorKind::Unsupported,
-					"the Tern window showing this pane is too old to transfer files; update Tern on \
-					 its machine",
-				));
+				return Err(io::Error::new(io::ErrorKind::Unsupported, stencil_i18n::tr!(
+					"daemon.open.window_showing_pane_too_old_transfer",
+				).into_owned()));
 			},
 			Some(Reply::Dirty { .. } | Reply::Closed { .. }) => {},
 			None => {
-				return Err(io::Error::other("the Tern window left before the transfer finished"));
+				return Err(io::Error::other(stencil_i18n::tr!(
+					"daemon.open.window_left_before_transfer_finished",
+				).into_owned()));
 			},
 		}
 	}
@@ -771,7 +787,9 @@ pub fn open_database(db: &Database, place: Place, window: Option<&str>) -> io::R
 /// that daemon's (what opens goes beside it).
 fn daemon(window: Option<&str>) -> io::Result<(Script, Option<u64>)> {
 	let socket = script::socket().ok_or_else(|| {
-		io::Error::new(io::ErrorKind::NotFound, "no directory for the daemon's socket")
+		io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
+			"daemon.open.no_directory_s_socket",
+		).into_owned())
 	})?;
 	let connected = match window {
 		Some(key) => Script::connect_in(&socket, key),
@@ -829,7 +847,9 @@ fn follow(wait: bool, mut next: impl FnMut() -> io::Result<Option<Reply>>) -> io
 	let blocks = match next()? {
 		Some(Reply::Opened { blocks }) => blocks,
 		Some(Reply::Failed { error }) => return Err(io::Error::other(error)),
-		_ => return Err(io::Error::new(io::ErrorKind::InvalidData, "the window answered no blocks")),
+		_ => return Err(io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!(
+			"daemon.open.window_answered_no_blocks",
+		).into_owned())),
 	};
 	if !wait {
 		return Ok(Opened { blocks, discarded: false });

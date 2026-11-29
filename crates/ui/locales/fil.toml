@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "walang accessible na pangalan"
+untitled = "icon lang, walang pamagat"
+
+[shortcut]
+insert = "Ins"
+space = "Space"
+missing_key = "walang tinukoy na key"
+unknown_modifier = "hindi kilalang modifier `{part}`"
+unknown_key = "hindi kilalang key `{part}`"
+
+[touch]
+covered = "karamihan sa mga tap ay tumatama sa elementong nakapatong dito"
+cut = "napuputol sa gilid ng screen o ng clipping box na hindi nai-scroll"
+tiny = "mas makitid sa 24 px (minimum ng WCAG 2.5.8)"
+small = "mas makitid sa 32 px"
+hidden = "hindi nakikita hangga't hindi hina-hover o nakakatanggap ng focus"
+ghost = "hindi nakikita pero tumatanggap ng mga tap"
+overlap = "may text na nakapatong sa ibang text"
+tiny_text = "text na mas maliit sa 11 px"
+key_hint = "keycap: utos na hindi masusunod sa touch screen"
+grip = "resize handle na nakaharang sa daliri"

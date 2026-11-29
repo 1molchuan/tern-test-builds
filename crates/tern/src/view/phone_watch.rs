@@ -18,6 +18,7 @@
 //! its pane is the one on the screen. The ⋯ sheet's Watch and the search's
 //! Watch in corner start it ([`watch`]).
 
+use stencil_i18n::tr;
 use std::hash::{Hash, Hasher};
 
 use stencil_math::{Rect, Size, Vec2};
@@ -274,7 +275,7 @@ fn show(app: &mut Tern, draw: bool) {
 	let ui = &mut app.ui;
 	ui.set_attr(root, "hidden", on_stage);
 	ui.set_text(name_node, &next.1);
-	ui.set_attr(root, "aria-label", format!("Watching {}. Open it", next.1));
+	ui.set_attr(root, "aria-label", tr!("phone.watch.watching_open", pane = &next.1));
 	ui.set_attr(live, "hidden", !busy);
 	ui.clear_children(dk);
 	deck::mount(ui, dk, &Deck { cards: vec![card], ..Deck::default() }, None);
@@ -646,13 +647,13 @@ fn menu(app: &mut Tern) {
 	phone_sheet::open(
 		app,
 		Spec::new(name)
-			.sub("Watching")
+			.sub(tr!("phone.watch.watching"))
 			.at(phone_sheet::Detent::Medium)
 			.class("pwt-menu"),
 		move |app, parts| {
 			let ui: &mut Ui<Tern> = &mut app.ui;
-			let group = phone_sheet::group(ui, parts.page, "Watch");
-			Row::new("Open")
+			let group = phone_sheet::group(ui, parts.page, &tr!("phone.watch.watch"));
+			Row::new(tr!("phone.watch.open"))
 				.icon(stencil_tern_icons::Icon::Expand)
 				.on_click(|app| {
 					phone_sheet::close(app);
@@ -660,9 +661,9 @@ fn menu(app: &mut Tern) {
 				})
 				.mount(ui, group);
 			Row::new(if tucked {
-				"Bring back"
+				tr!("phone.watch.bring_back")
 			} else {
-				"Tuck to the edge"
+				tr!("phone.watch.tuck_to_the_edge")
 			})
 			.icon(stencil_tern_icons::Icon::Pip)
 			.on_click(move |app| {
@@ -672,7 +673,7 @@ fn menu(app: &mut Tern) {
 				place(app);
 			})
 			.mount(ui, group);
-			Row::new("Stop watching")
+			Row::new(tr!("phone.watch.stop_watching"))
 				.icon(stencil_tern_icons::Icon::X)
 				.destructive()
 				.on_click(|app| {

@@ -26,6 +26,7 @@
 //! goes back to that row. Each section rebuilds only when its content
 //! changes, focus staying on the row it was on.
 
+use stencil_i18n::tr;
 use std::{cmp::Ordering, path::PathBuf};
 
 use stencil_git::{
@@ -102,24 +103,24 @@ impl Kind {
 	}
 
 	/// Section title.
-	const fn label(self) -> &'static str {
+	fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Branches => "Branches",
-			Self::Remotes => "Remotes",
-			Self::Tags => "Tags",
-			Self::Stashes => "Stashes",
-			Self::Worktrees => "Worktrees",
-			Self::Submodules => "Submodules",
+			Self::Branches => tr!("git.refs.branches"),
+			Self::Remotes => tr!("git.refs.remotes"),
+			Self::Tags => tr!("git.refs.tags"),
+			Self::Stashes => tr!("git.refs.stashes"),
+			Self::Worktrees => tr!("git.refs.worktrees"),
+			Self::Submodules => tr!("git.refs.submodules"),
 		}
 	}
 
 	/// The header action: icon, label, title.
-	const fn action(self) -> Option<(Icon, &'static str, &'static str)> {
+	fn action(self) -> Option<(Icon, std::borrow::Cow<'static, str>, std::borrow::Cow<'static, str>)> {
 		match self {
-			Self::Branches => Some((Icon::Plus, "New branch", "New branch")),
-			Self::Remotes => Some((Icon::Plus, "Add remote", "Add remote")),
-			Self::Tags => Some((Icon::Plus, "New tag", "New tag at HEAD")),
-			Self::Stashes => Some((Icon::Plus, "Stash changes", "Stash changes")),
+			Self::Branches => Some((Icon::Plus, tr!("git.refs.new_branch"), tr!("git.refs.new_branch"))),
+			Self::Remotes => Some((Icon::Plus, tr!("git.refs.add_remote"), tr!("git.refs.add_remote"))),
+			Self::Tags => Some((Icon::Plus, tr!("git.refs.new_tag"), tr!("git.refs.new_tag_at_head"))),
+			Self::Stashes => Some((Icon::Plus, tr!("git.refs.stash_changes"), tr!("git.refs.stash_changes"))),
 			Self::Worktrees | Self::Submodules => None,
 		}
 	}
@@ -357,10 +358,10 @@ pub fn mount(app: &mut Tern) {
 		<div ref=body class="ks">
 			<label ref=filter class="nv-filter">
 				<i:funnel/>
-				<input ref=input placeholder="Filter refs" aria-label="Filter refs" autocomplete="off" spellcheck="false"/>
-				<button ref=clear class="x" aria-label="Clear filter" title="Clear filter  esc"><i:x/></button>
+				<input ref=input placeholder={tr!("git.refs.filter_refs")} aria-label={tr!("git.refs.filter_refs")} autocomplete="off" spellcheck="false"/>
+				<button ref=clear class="x" aria-label={tr!("git.refs.clear_filter")} title={tr!("git.refs.clear_filter_esc")}><i:x/></button>
 			</label>
-			<nav ref=list class="ks-list" aria-label="Refs"/>
+			<nav ref=list class="ks-list" aria-label={tr!("git.refs.refs")}/>
 			<div class="ks-foot">
 				<div ref=op class="op-host" style="display:contents"/>
 				<div ref=card class="gb-branch"/>
@@ -370,11 +371,11 @@ pub fn mount(app: &mut Tern) {
 	let groups = Kind::ALL.map(|kind| {
 		let mut g = NavGroup::<Tern>::default()
 			.key(kind.key())
-			.label(kind.label())
+			.label(&kind.label())
 			.on_toggle(move |app: &mut Tern, &folded| fold(app, kind, folded));
 		if let Some(action) = kind.action() {
 			g = g
-				.action(action)
+				.action((action.0, &action.1, &action.2))
 				.on_action(move |app: &mut Tern| act(app, kind));
 		}
 		Component::mount(g, &mut app.ui, r.list)
@@ -912,8 +913,8 @@ fn section(app: &Tern, kind: Kind) -> Section {
 					meta:  Meta::Text(match (&w.branch, w.changes) {
 						(Some(b), 0) => b.clone(),
 						(Some(b), n) => format!("{b} · {n}"),
-						(None, 0) => String::from("detached"),
-						(None, n) => format!("detached · {n}"),
+						(None, 0) => tr!("git.refs.detached").into_owned(),
+						(None, n) => tr!("git.refs.detached_n", n = n),
 					}),
 					cur:   false,
 				})
@@ -932,12 +933,12 @@ fn section(app: &Tern, kind: Kind) -> Section {
 					depth: 0,
 					meta:  Meta::Text(
 						match s.state {
-							SubmoduleState::Current => short(&s.oid),
-							SubmoduleState::Uninitialized => "not initialized",
-							SubmoduleState::Modified => "modified",
-							SubmoduleState::Conflicted => "conflicted",
+							SubmoduleState::Current => std::borrow::Cow::Borrowed(short(&s.oid)),
+							SubmoduleState::Uninitialized => tr!("git.refs.not_initialized"),
+							SubmoduleState::Modified => tr!("git.refs.modified"),
+							SubmoduleState::Conflicted => tr!("git.refs.conflicted"),
 						}
-						.to_owned(),
+						.into_owned(),
 					),
 					cur:   false,
 				})
@@ -1140,8 +1141,8 @@ fn fold_line(present: [bool; 6]) -> String {
 		.collect();
 	match empty.as_slice() {
 		[] => String::new(),
-		[one] => format!("No {one}"),
-		[init @ .., last] => format!("No {} or {last}", init.join(", ")),
+		[one] => tr!("git.refs.no_one", one = one),
+		[init @ .., last] => tr!("git.refs.no_value_or_last", value = init.join(", "), last = last),
 	}
 }
 
@@ -1210,7 +1211,7 @@ pub fn sync(app: &mut Tern) {
 	app.ui.toggle_class(fold, "gone", line.is_empty());
 	let miss = repo && filtering && hits == 0;
 	if miss {
-		let text = format!("No refs match “{}”", app.git.refs.query.trim());
+		let text = tr!("git.refs.no_refs_match_value", value = app.git.refs.query.trim());
 		app.ui.set_text(none, &text);
 	}
 	app.ui.toggle_class(none, "gone", !miss);
@@ -1256,7 +1257,7 @@ fn mount_remote(app: &mut Tern, items: NodeId, remote: &Remote) {
 	let r = ui!(ui, items =>
 		<button ref=el class="nav-row folder ks-remote" class:closed={remote.closed}
 			aria-expanded={if remote.closed { "false" } else { "true" }}
-			title={format!("{} · {}", remote.name, fmt::count(remote.count, "branch", "branches"))}>
+			title={format!("{} · {}", remote.name, tr!("git.refs.count_plural_one_branch_other_branches", count = remote.count))}>
 			<i:chev class="fchev"/>
 			<i:globe/>
 			<span class="lbl">{remote.name.clone()}</span>
@@ -1320,7 +1321,7 @@ fn mount_row(app: &mut Tern, items: NodeId, row: &Row) {
 	};
 	let full = match &row.item {
 		Item::Worktree { path, kind: WorktreeKind::Checkout } => {
-			format!("ovnfs checkout {} — {}", row.label, path.display())
+			tr!("git.refs.ovnfs_checkout_value_value2", value = &row.label, value2 = stencil_i18n::Arg::display(&path.display()))
 		},
 		_ => format!("{}{}", row.dim, row.label),
 	};
@@ -1350,7 +1351,7 @@ fn mount_row(app: &mut Tern, items: NodeId, row: &Row) {
 		Meta::None => {},
 		Meta::Text(t) => ui.set_text(r.meta, t),
 		Meta::Gone => {
-			ui!(ui, r.meta => <span class="gone">"gone"</span>);
+			ui!(ui, r.meta => <span class="gone">{tr!("git.refs.gone")}</span>);
 		},
 		Meta::AheadBehind(a, b) => {
 			let ab = ui!(ui, r.meta => <span class="ab"/>).root;
@@ -1499,7 +1500,7 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 		Item::Folder { key, .. } if key.starts_with("r:") => {
 			let remote = key[2..].to_owned();
 			let items = vec![
-				stencil_kit::MenuItem::new(format!("Fetch {remote}"))
+				stencil_kit::MenuItem::new(tr!("git.refs.fetch_remote", remote = stencil_i18n::Arg::display(&remote)))
 					.lead(Icon::Fetch)
 					.on_click({
 						let origin = origin.clone();
@@ -1508,13 +1509,13 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 							app.render();
 						}
 					}),
-				stencil_kit::MenuItem::new("Open on the web")
+				stencil_kit::MenuItem::new(tr!("git.refs.open_on_the_web"))
 					.lead(Icon::Globe)
 					.on_click({
 						let (origin, remote) = (origin.clone(), remote.clone());
 						move |app: &mut Tern| menus::open_remote(app, &origin, &remote)
 					}),
-				stencil_kit::MenuItem::new("Copy URL")
+				stencil_kit::MenuItem::new(tr!("git.refs.copy_url"))
 					.lead(Icon::Copy)
 					.on_click({
 						let (root, remote) = (origin.root.clone(), remote.clone());
@@ -1532,13 +1533,13 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 						}
 					}),
 				stencil_kit::MenuItem::separator(),
-				stencil_kit::MenuItem::new(format!("Remove {remote}…"))
+				stencil_kit::MenuItem::new(tr!("git.refs.remove_remote", remote = stencil_i18n::Arg::display(&remote)))
 					.lead(Icon::Trash)
 					.on_click(move |app: &mut Tern| {
 						super::dialog::open(app, &origin, Form::Confirm {
-							title:  format!("Remove remote {remote}?"),
-							body:   String::from("Its remote-tracking branches are deleted too."),
-							action: String::from("Remove"),
+							title:  tr!("git.refs.remove_remote_remote", remote = stencil_i18n::Arg::display(&remote)),
+							body:   tr!("git.refs.its_remote_tracking_branches_are_deleted").into_owned(),
+							action: tr!("git.refs.remove").into_owned(),
 							danger: true,
 							op:     Op::RemoveRemote(remote.clone()),
 						});
@@ -1562,11 +1563,11 @@ fn sync_chrome(app: &mut Tern, c: &Chrome) {
 	if let Some((kind, conflicts)) = &c.op {
 		let r = ui!(ui, op =>
 			<div class="op-card">
-				<div class="sc-title"><i:warn/>{format!("{} in progress", capitalize(kind.as_str()))}</div>
+				<div class="sc-title"><i:warn/>{tr!("git.refs.value_in_progress", value = super::fmt::capitalize(&kind.label()))}</div>
 				<ul ref=list/>
 				<div class="row">
-					<button class="btn sm" on:click={|app: &mut Tern, _| finish(app, Op::Abort)}>"Abort"</button>
-					<button class="btn sm on" on:click={|app: &mut Tern, _| finish(app, Op::Continue)}>"Continue"</button>
+					<button class="btn sm" on:click={|app: &mut Tern, _| finish(app, Op::Abort)}>{tr!("git.refs.abort")}</button>
+					<button class="btn sm on" on:click={|app: &mut Tern, _| finish(app, Op::Continue)}>{tr!("git.refs.continue")}</button>
 				</div>
 			</div>
 		);
@@ -1577,7 +1578,7 @@ fn sync_chrome(app: &mut Tern, c: &Chrome) {
 			ui!(ui, r.list => <li>{path.clone()}</li>);
 		}
 		if conflicts.len() > 6 {
-			ui!(ui, r.list => <li>{format!("+{} more", conflicts.len() - 6)}</li>);
+			ui!(ui, r.list => <li>{tr!("git.refs.count_more", count = conflicts.len() - 6)}</li>);
 		}
 	}
 
@@ -1592,20 +1593,20 @@ fn sync_chrome(app: &mut Tern, c: &Chrome) {
 	};
 	let (n, more) = c.commits;
 	let commits = if more {
-		format!("{n}+ commits")
+		tr!("git.refs.n_commits", n = n)
 	} else {
-		fmt::count(n, "commit", "commits")
+		tr!("git.refs.count_plural_one_commit_other_commits", count = n)
 	};
 	let base = match &k.upstream {
-		_ if k.detached => "Detached HEAD",
-		Some(upstream) => upstream.as_str(),
-		None => "No upstream",
+		_ if k.detached => tr!("git.refs.detached_head"),
+		Some(upstream) => std::borrow::Cow::Borrowed(upstream.as_str()),
+		None => tr!("git.refs.no_upstream"),
 	};
 	let detail = format!("{base} · {commits}");
 	let fetched = k.fetched.map_or_default(|t| {
-		format!(" · fetched {}", stencil_time::ago(fmt::now(), t, stencil_time::Format::COMPACT))
+		tr!("git.refs.fetched_value", value = stencil_time::ago(fmt::now(), t, stencil_time::Format::COMPACT))
 	});
-	let ab_title = format!("{} ahead, {} behind{fetched}", k.ab.0, k.ab.1);
+	let ab_title = tr!("git.refs.value_ahead_value2_behind_fetched", value = k.ab.0, value2 = k.ab.1, fetched = &fetched);
 	let r = ui!(ui, card =>
 		<div class="gb-branch-body" style="display:contents">
 			<div class="r1" class:detached={k.detached} title={k.head.clone()}>
@@ -1622,11 +1623,11 @@ fn sync_chrome(app: &mut Tern, c: &Chrome) {
 	let running = k
 		.running
 		.first()
-		.map(String::as_str)
-		.or_else(|| k.loading.then_some("Loading"));
+		.map(|label| std::borrow::Cow::Borrowed(label.as_str()))
+		.or_else(|| k.loading.then(|| tr!("git.refs.loading")));
 	if let Some(label) = running {
 		Component::mount(StatusDot::new(DotState::Live), ui, r.run);
-		ui!(ui, r.run => <span class="lbl">{label.to_owned()}</span>);
+		ui!(ui, r.run => <span class="lbl">{label}</span>);
 	} else {
 		ui.remove(r.run);
 	}
@@ -1640,13 +1641,6 @@ fn finish(app: &mut Tern, op: Op) {
 	}
 }
 
-/// `merge` → `Merge`.
-fn capitalize(s: &str) -> String {
-	let mut chars = s.chars();
-	chars
-		.next()
-		.map_or_default(|c| c.to_uppercase().chain(chars).collect())
-}
 
 #[cfg(test)]
 mod tests {

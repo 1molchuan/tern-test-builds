@@ -33,6 +33,7 @@
 use std::fmt::Write as _;
 
 use serde_json::Value;
+use stencil_i18n::tr;
 use stencil_textbuf::segment;
 use stencil_ui::{
 	Keymap, NodeId, Tag, Ui,
@@ -363,7 +364,7 @@ pub fn link_title(href: &str) -> String {
 		Keymap::Apple => "⌘",
 		Keymap::Pc => "Ctrl",
 	};
-	format!("{href}  {key}-click to open")
+	tr!("text.open_link", url = href, key = key)
 }
 
 /// [`append`], returning the cited spans drawn, in order.
@@ -484,7 +485,7 @@ fn cite_el<A: 'static>(
 		} else {
 			cite.title.as_str()
 		};
-		ui.set_attr(chip, "aria-label", format!("Source {n}: {name}"));
+		ui.set_attr(chip, "aria-label", tr!("text.source_named", number = n, name = name));
 		ui.append_text(chip, &n.to_string());
 		ui.append(mk, chip);
 		chips.push((chip, cite.clone()));
@@ -493,7 +494,7 @@ fn cite_el<A: 'static>(
 	ui.add_class(pill, "pill");
 	ui.set_attr(pill, "role", "link");
 	ui.set_attr(pill, "data-href", cites[0].href.clone());
-	ui.set_attr(pill, "aria-label", format!("Source: {}", cites[0].site()));
+	ui.set_attr(pill, "aria-label", tr!("text.source_site", site = cites[0].site()));
 	let dot = ui.create(Tag::Span);
 	ui.add_class(dot, "dot");
 	ui.set_attr(dot, "data-c", cites[0].hue().to_string());
@@ -563,7 +564,7 @@ pub fn append_sources<A: 'static>(ui: &mut Ui<A>, parent: NodeId, spans: &[Span]
 	let list = ui.create(Tag::Div);
 	ui.add_class(list, "sf-cite-list");
 	ui.set_attr(list, "role", "list");
-	ui.set_attr(list, "aria-label", "Sources");
+	ui.set_attr(list, "aria-label", tr!("text.sources"));
 	for (n, cite) in numbered {
 		let row = ui.create(Tag::Div);
 		ui.add_class(row, "src");

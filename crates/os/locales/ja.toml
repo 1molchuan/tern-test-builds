@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "受信したディスクリプターの数が上限の {limit} 個を超えました"
+send_invalid = "ディスクリプターの送信には 1 バイト以上のデータが必要で、一度に送信できるのは {limit} 個までです"
+
+[permissions]
+group = "対象ユーザー以外のメンバーも所属するグループ {gid} が書き込み可能です"
+others = "他のユーザーが書き込み可能です"
+owner = "所有者の UID {uid} は、対象ユーザーでも root でもありません"
+
+[watch]
+nul = "パスに NUL バイトが含まれています"
+operation = "{operation} に失敗しました"
+root_encoding = "ルートのエンコーディングが {encoding} ではありません"

@@ -1,0 +1,6 @@
+[controls]
+close = "Zavřít"
+full_screen = "Přejít na celou obrazovku"
+maximize = "Maximalizovat"
+minimize = "Minimalizovat"
+window = "Okno"

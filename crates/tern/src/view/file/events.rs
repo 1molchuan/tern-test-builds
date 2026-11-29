@@ -1,5 +1,7 @@
 //! The file service's events drained into the documents.
 
+use std::borrow::Cow;
+
 use super::*;
 
 /// Drains the file service's events into the documents and hands landed
@@ -91,9 +93,9 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			d.read_only = if tier.editable() {
 				meta
 					.read_only
-					.then(|| String::from("You don't have permission to change this file"))
+					.then(|| stencil_i18n::tr!("files_carly.file_events.you_don_t_have_permission_to_change_this_file").into_owned())
 			} else {
-				tier.reason().map(str::to_owned)
+				tier.reason().map(Cow::into_owned)
 			};
 			d.restored = meta.restored;
 			let kind = if matches!(d.kind, Kind::Markdown | Kind::Vector | Kind::Model) {
@@ -411,13 +413,13 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					if let Some(block) = block {
 						let message = MessageBox {
 							kind:     MessageKind::Warning,
-							title:    Some(String::from("Save")),
-							message:  format!("{name} changed on disk since you opened it. Overwrite?"),
-							detail:   Some(String::from("Compare shows the disk version beside yours.")),
+							title:    Some(stencil_i18n::tr!("files_carly.file_events.save").into_owned()),
+							message:  stencil_i18n::tr!("files_carly.file_events.name_changed_on_disk_since_you_opened_it_overwrite", name = stencil_i18n::Arg::display(&name)),
+							detail:   Some(stencil_i18n::tr!("files_carly.file_events.compare_shows_the_disk_version_beside_yours").into_owned()),
 							buttons:  vec![
-								String::from("Overwrite"),
-								String::from("Compare"),
-								String::from("Cancel"),
+								stencil_i18n::tr!("files_carly.file_events.overwrite").into_owned(),
+								stencil_i18n::tr!("files_carly.file_events.compare").into_owned(),
+								stencil_i18n::tr!("files_carly.file_events.cancel").into_owned(),
 							],
 							default:  0,
 							cancel:   Some(2),
@@ -510,10 +512,10 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				}
 			}
 			match staged {
-				Some(Ok(())) => stencil_kit::toast(&mut app.ui, "Staged change", &name),
+				Some(Ok(())) => stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("files_carly.file_events.staged_change"), &name),
 				Some(Err(why)) => {
 					tracing::warn!(id = doc, error = %why, "cannot stage file change");
-					stencil_kit::toast(&mut app.ui, "Couldn't stage the change", &why);
+					stencil_kit::toast(&mut app.ui, &stencil_i18n::tr!("files_carly.file_events.couldn_t_stage_the_change"), &why);
 				},
 				None => {},
 			}
@@ -634,7 +636,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 							d.pages = Some(pages);
 							d.read_only = stencil_code::limits::Tier::of(size)
 								.reason()
-								.map(str::to_owned);
+								.map(Cow::into_owned);
 							d.load = Load::Ready;
 						},
 						Err(error) => {

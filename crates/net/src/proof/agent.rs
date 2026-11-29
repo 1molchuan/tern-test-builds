@@ -16,6 +16,8 @@ use std::{
 
 use stencil_sshkey::{Reader, put_string};
 
+use stencil_i18n::tr;
+
 use super::ssh_config::{HostConfig, IdentityAgent};
 
 /// `SSH2_AGENTC_REQUEST_IDENTITIES`.
@@ -128,7 +130,7 @@ impl<S: Read + Write> Agent<S> {
 		let reply = self.request(&message)?;
 		let mut r = Reader::new(&reply);
 		if r.u8()? != SIGN_RESPONSE {
-			return Err(io::Error::new(io::ErrorKind::PermissionDenied, "the agent refused to sign"));
+			return Err(io::Error::new(io::ErrorKind::PermissionDenied, tr!("ssh_agent.refused").into_owned()));
 		}
 		Ok(r.string()?.to_vec())
 	}
@@ -136,7 +138,7 @@ impl<S: Read + Write> Agent<S> {
 	/// Sends one message and reads the answer.
 	fn request(&mut self, message: &[u8]) -> io::Result<Vec<u8>> {
 		let _span = tracing::debug_span!("ssh_agent_request", bytes = message.len()).entered();
-		let len = u32::try_from(message.len()).map_err(|_| io::Error::other("message too large"))?;
+		let len = u32::try_from(message.len()).map_err(|_| io::Error::other(tr!("ssh_agent.too_large").into_owned()))?;
 		let mut frame = len.to_be_bytes().to_vec();
 		frame.extend_from_slice(message);
 		self.0.write_all(&frame)?;
@@ -154,5 +156,5 @@ impl<S: Read + Write> Agent<S> {
 
 /// A malformed agent message.
 fn garbage() -> io::Error {
-	io::Error::new(io::ErrorKind::InvalidData, "malformed ssh-agent message")
+	io::Error::new(io::ErrorKind::InvalidData, tr!("ssh_agent.malformed").into_owned())
 }

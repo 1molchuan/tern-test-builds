@@ -1,0 +1,32 @@
+[name]
+required = "Nazwa jest wymagana"
+separator = "Nazwy nie mogą zawierać \"/\""
+nul = "Nazwy nie mogą zawierać znaku NUL"
+dots = "\".\" i \"..\" nie są prawidłowymi nazwami"
+copy = "kopia"
+
+[operation]
+move = "Nie można przenieść \"{path}\""
+move_into_itself = "Nie można przenieść \"{name}\" do samego siebie"
+copy = "Nie można skopiować \"{path}\""
+copy_into_itself = "Nie można skopiować \"{name}\" do samego siebie"
+not_in_trash = "\"{name}\" nie znajduje się już w Koszu"
+special_file = "Nie można skopiować pliku specjalnego"
+already_exists = "\"{name}\" już istnieje"
+no_longer_exists = "\"{name}\" już nie istnieje"
+
+[listing]
+permission_denied = "Brak uprawnień"
+not_found = "Nie ma takiego pliku ani katalogu"
+not_a_folder = "To nie jest folder"
+loop = "Pętla"
+
+[protocol]
+malformed = "nieprawidłowa wiadomość files"
+newer = "wiadomość files z nowszego protokołu"
+
+[status]
+untracked = "nieśledzony"
+staged = "przygotowany"
+modified = "zmodyfikowany"
+conflicted = "w konflikcie"

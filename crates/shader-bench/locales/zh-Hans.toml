@@ -1,0 +1,5 @@
+[cli]
+missing_or_unreadable_frame = "帧缺失或无法读取"
+sizes_differ = "尺寸不一致"
+unknown_flag = "未知选项 {flag}"
+usage = "用法：shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

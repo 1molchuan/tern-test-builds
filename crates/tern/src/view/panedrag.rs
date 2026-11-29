@@ -45,6 +45,7 @@
 //! Move pane to session… are the drops onto a tab and a session (see
 //! `keys`).
 
+use stencil_i18n::tr;
 use stencil_kit::drag::{self, Arm, Axis, Zone};
 use stencil_math::{Size, Vec2};
 use stencil_tern_icons::Icon;
@@ -176,8 +177,8 @@ pub fn mount(app: &mut Tern) {
 /// text; other drags pass on to it.
 pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
 	ui!(ui, root =>
-		<button class="tn-grip" title="Drag to move the pane  ⌃⌥←↑→↓ · click for its menu"
-			aria-label="Pane menu" aria-haspopup="menu"
+		<button class="tn-grip" title={tr!("stage.panedrag.drag_to_move_the_pane_click_for")}
+			aria-label={tr!("stage.panedrag.pane_menu")} aria-haspopup="menu"
 			on:pointerdown={move |app: &mut Tern, ev| {
 				if !middle_close(app, pane, ev) {
 					arm(app, Dragged::Pane(pane), ev);
@@ -521,14 +522,14 @@ pub fn set_hover(app: &mut Tern, hover: Option<Hover>) {
 	place_overlay(ui, overlay, z);
 	ui.toggle_class(overlay, "swap", place == Place::Swap);
 	ui.toggle_class(overlay, "float", matches!(place, Place::Float(_)));
-	ui.set_text(label, match place {
-		Place::Swap if glimpse => "Open here",
-		Place::Swap => "Swap",
-		Place::Edge(Dir::Left) => "Left",
-		Place::Edge(Dir::Right) => "Right",
-		Place::Edge(Dir::Up) => "Top",
-		Place::Edge(Dir::Down) => "Bottom",
-		Place::Float(_) => "Picture in picture",
+	ui.set_text(label, &match place {
+		Place::Swap if glimpse => tr!("stage.panedrag.open_here"),
+		Place::Swap => tr!("stage.panedrag.swap"),
+		Place::Edge(Dir::Left) => tr!("stage.panedrag.left"),
+		Place::Edge(Dir::Right) => tr!("stage.panedrag.right"),
+		Place::Edge(Dir::Up) => tr!("stage.panedrag.top"),
+		Place::Edge(Dir::Down) => tr!("stage.panedrag.bottom"),
+		Place::Float(_) => tr!("stage.panedrag.picture_in_picture"),
 	});
 }
 

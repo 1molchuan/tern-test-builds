@@ -1,0 +1,33 @@
+[name]
+required = "נדרש שם"
+separator = "שמות אינם יכולים להכיל \"/\""
+nul = "שמות אינם יכולים להכיל תו NUL"
+dots = "\".\" ו־\"..\" אינם שמות תקינים"
+copy = "עותק"
+
+[operation]
+move = "לא ניתן להעביר את ״{path}״"
+move_into_itself = "לא ניתן להעביר את ״{name}״ אל תוך עצמו"
+copy = "לא ניתן להעתיק את ״{path}״"
+copy_into_itself = "לא ניתן להעתיק את ״{name}״ אל תוך עצמו"
+not_in_trash = "״{name}״ כבר אינו בסל האשפה"
+special_file = "לא ניתן להעתיק קובץ מיוחד"
+already_exists = "״{name}״ כבר קיים"
+no_longer_exists = "״{name}״ כבר אינו קיים"
+
+[listing]
+permission_denied = "אין הרשאה"
+not_found = "הקובץ או הספרייה אינם קיימים"
+not_a_folder = "לא תיקייה"
+loop = "לולאה"
+
+[protocol]
+malformed = "הודעת קבצים במבנה לא תקין"
+newer = "הודעת קבצים מגרסה חדשה יותר של הפרוטוקול"
+
+[status]
+untracked = "ללא מעקב"
+staged = "מוכן לקומיט"
+modified = "שונה"
+conflicted = "בהתנגשות"
+

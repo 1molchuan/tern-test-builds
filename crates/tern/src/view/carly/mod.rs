@@ -452,35 +452,35 @@ pub fn mount(app: &mut Tern) {
 	let body = ui.body();
 	// The root takes focus from a press on her card, so Esc and ⌘C stay hers.
 	let r = ui!(ui, body =>
-		<div id="carly" class="tn-carly" role="dialog" aria-label="Carly" tabindex="-1" hidden
+		<div id="carly" class="tn-carly" role="dialog" aria-label={stencil_i18n::tr!("files_carly.carly_mod.carly")} tabindex="-1" hidden
 			data-phase="idle" on:keydown={escape}>
 			<div ref=pill class="cy-pill"
 				on:pointerenter={|app: &mut Tern, _| hover(app, true)}
 				on:pointerleave={|app: &mut Tern, _| hover(app, false)}>
 				<span class="cy-glow" aria-hidden="true"></span>
 				<div class="cy-face">
-					<button ref=orb class="cy-orb" title="Carly" aria-label="Carly"
+					<button ref=orb class="cy-orb" title={stencil_i18n::tr!("files_carly.carly_mod.carly")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.carly")}
 						on:click={|app: &mut Tern, _| orb(app)}>
 						<span class="cy-blob a" aria-hidden="true"></span>
 						<span class="cy-blob b" aria-hidden="true"></span>
 						<span class="cy-blob c" aria-hidden="true"></span>
 					</button>
 					<div ref=editor class="cy-editor"/>
-					<button ref=mic class="cy-mic" title="Talk to Carly" aria-label="Talk to Carly" aria-pressed="false"
+					<button ref=mic class="cy-mic" title={stencil_i18n::tr!("files_carly.carly_mod.talk_to_carly")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.talk_to_carly")} aria-pressed="false"
 						on:click={|app: &mut Tern, _| toggle_voice(app)}>
 						<i:mic/>
 					</button>
-					<button ref=spin class="cy-spin" title="Stop Carly" aria-label="Stop Carly"
+					<button ref=spin class="cy-spin" title={stencil_i18n::tr!("files_carly.carly_mod.stop_carly")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.stop_carly")}
 						on:click={|app: &mut Tern, _| stop(app)}>
 						<span class="cy-stop" aria-hidden="true"><span class="cb-square"/></span>
 					</button>
 				</div>
-				<button ref=sphere class="cy-sphere" title="Stop talking" aria-label="Stop talking"
+				<button ref=sphere class="cy-sphere" title={stencil_i18n::tr!("files_carly.carly_mod.stop_talking")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.stop_talking")}
 					on:click={|app: &mut Tern, _| toggle_voice(app)}>
 					<span class="cy-horizon" aria-hidden="true"></span>
 				</button>
 			</div>
-			<button ref=close class="cy-close" title="Close  Esc" aria-label="Close Carly"
+			<button ref=close class="cy-close" title={stencil_i18n::tr!("files_carly.carly_mod.close_esc")} aria-label={stencil_i18n::tr!("files_carly.carly_mod.close_carly")}
 				on:pointerenter={|app: &mut Tern, _| hover(app, true)}
 				on:pointerleave={|app: &mut Tern, _| hover(app, false)}
 				on:click={|app: &mut Tern, _| close(app)}>
@@ -490,7 +490,7 @@ pub fn mount(app: &mut Tern) {
 				<div ref=link class="cy-link" role="status" hidden>
 					<span ref=link_t class="cy-link-t"></span>
 					<button ref=take class="btn sm cy-take" hidden
-						on:click={|app: &mut Tern, _| use_here(app)}>"Use here"</button>
+						on:click={|app: &mut Tern, _| use_here(app)}>{stencil_i18n::tr!("files_carly.carly_mod.use_here")}</button>
 				</div>
 				<div ref=log class="cy-log" role="log" aria-live="polite"></div>
 				<div ref=notice class="cy-notice" hidden></div>
@@ -828,7 +828,7 @@ fn show(app: &mut Tern) {
 		.and_then(|id| app.session.pane(id))
 		.filter(|p| !p.is_carly())
 		.map_or_else(
-			|| String::from("Ask Carly"),
+			|| stencil_i18n::tr!("files_carly.carly_mod.ask_carly").into_owned(),
 			|p| format!("Ask Carly about “{}”", clip(&p.label(), 32)),
 		);
 	let (root, input) = (c.nodes.root, c.nodes.input);
@@ -954,7 +954,7 @@ fn send(app: &mut Tern, text: String, attached: Vec<(u32, Attachment)>, target: 
 		// Headless windows play her side with `carly …`; a desktop window
 		// without one had no folder to keep her state in.
 		None if !app.session.ephemeral() => {
-			let why = String::from("Carly needs Tern's configuration and cache folders");
+			let why = stencil_i18n::tr!("files_carly.carly_mod.carly_needs_tern_s_configuration_and_cache_folders").into_owned();
 			apply(app, Event::Failed(why));
 		},
 		None => {},
@@ -975,9 +975,10 @@ fn tool_label(name: &str) -> String {
 	tools::BUILTINS
 		.iter()
 		.map(|b| &b.tool)
-		.chain(stencil_carly::agent::memory_tools())
 		.find(|t| t.name == name)
-		.map_or_else(|| name.to_owned(), |t| t.label.clone().into_owned())
+		.map(|t| t.label.clone())
+		.or_else(|| stencil_carly::agent::memory_tool_label(name))
+		.map_or_else(|| name.to_owned(), std::borrow::Cow::into_owned)
 }
 
 /// How a Carly block lists attachment `body`, numbered `n`.
@@ -995,7 +996,7 @@ pub fn act(app: &mut Tern, pane: u64, payload: &str) {
 	let context = tools::context(app, Some(pane));
 	app.carly.target = Some(pane);
 	app.carly.notice = None;
-	let mut turn = Turn::new(Kind::Asked, String::from("Canvas action"));
+	let mut turn = Turn::new(Kind::Asked, stencil_i18n::tr!("files_carly.carly_mod.canvas_action").into_owned());
 	turn.context = format!("{context}\n\n{payload}");
 	push(app, turn);
 	match &mut app.carly.brain {
@@ -1005,7 +1006,7 @@ pub fn act(app: &mut Tern, pane: u64, payload: &str) {
 		},
 		None => apply(
 			app,
-			Event::Failed(String::from("Carly needs Tern's configuration and cache folders")),
+			Event::Failed(stencil_i18n::tr!("files_carly.carly_mod.carly_needs_tern_s_configuration_and_cache_folders").into_owned()),
 		),
 	}
 	sync(app);
@@ -1247,7 +1248,7 @@ fn remembered(e: Exchange) -> Turn {
 		Asked::User => (Kind::Asked, request.text, request.context, None),
 		Asked::Action => (
 			Kind::Asked,
-			String::from("Canvas action"),
+			stencil_i18n::tr!("files_carly.carly_mod.canvas_action").into_owned(),
 			format!("{}\n\n{}", request.context, request.text),
 			None,
 		),
@@ -1256,7 +1257,7 @@ fn remembered(e: Exchange) -> Turn {
 			let kind = if quiet { Kind::Task } else { Kind::Alert };
 			(kind, title, format!("{}\n\n{}", request.context, request.text), Some(id))
 		},
-		Asked::Flush => (Kind::Flush, String::from("Memory saved"), request.text, None),
+		Asked::Flush => (Kind::Flush, stencil_i18n::tr!("files_carly.carly_mod.memory_saved").into_owned(), request.text, None),
 	};
 	let quiet = matches!(kind, Kind::Task | Kind::Flush);
 	let mut turn = Turn::new(kind, asked);
@@ -1293,7 +1294,7 @@ fn finish_arrangement(app: &mut Tern, origin: Origin) {
 	stencil_kit::toast_action(
 		&mut app.ui,
 		ToastLevel::Info,
-		"Carly rearranged your workspace",
+		&stencil_i18n::tr!("files_carly.carly_mod.carly_rearranged_your_workspace"),
 		&sub,
 		"Undo",
 		"",
@@ -1302,7 +1303,7 @@ fn finish_arrangement(app: &mut Tern, origin: Origin) {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Info,
-					"Could not undo rearrangement",
+					&stencil_i18n::tr!("files_carly.carly_mod.could_not_undo_rearrangement"),
 					why,
 				);
 			}
@@ -1477,7 +1478,7 @@ fn notify_task(app: &mut Tern, text: &str) {
 fn task_notification(text: &str) -> Option<stencil_system::Notification> {
 	(!text.trim().is_empty()).then(|| stencil_system::Notification {
 		id: String::from(NOTIFICATION),
-		title: String::from("Carly"),
+		title: stencil_i18n::tr!("files_carly.carly_mod.carly").into_owned(),
 		body: clip(text, 240),
 		..stencil_system::Notification::default()
 	})
@@ -1552,7 +1553,7 @@ fn end(app: &mut Tern, at: usize, asked: bool, text: String, error: Option<Strin
 	turn.touch();
 	if !shown && asked {
 		let sub = summary(turn);
-		stencil_kit::toast_click(&mut app.ui, ToastLevel::Info, "Carly", &sub, |app: &mut Tern| {
+		stencil_kit::toast_click(&mut app.ui, ToastLevel::Info, &stencil_i18n::tr!("files_carly.carly_mod.carly"), &sub, |app: &mut Tern| {
 			open(app);
 		});
 	}
@@ -1610,7 +1611,7 @@ fn toggle_voice(app: &mut Tern) {
 			return;
 		}
 	}
-	app.carly.notice = Some(String::from("Carly's voice needs a desktop window"));
+	app.carly.notice = Some(stencil_i18n::tr!("files_carly.carly_mod.carly_s_voice_needs_a_desktop_window").into_owned());
 	sync(app);
 }
 
@@ -1628,12 +1629,12 @@ fn composer(ui: &mut Ui<Tern>, parent: NodeId, block: Option<u64>) -> NodeId {
 	use stencil_kit::{Composer, HistoryDirection, SubmitPolicy};
 
 	let (label, rows, spellcheck, class) = if block.is_some() {
-		("Message Carly", 8, true, "cb-input")
+		(stencil_i18n::tr!("files_carly.carly_mod.message_carly"), 8, true, "cb-input")
 	} else {
-		("Ask Carly", 1, false, "cy-input")
+		(stencil_i18n::tr!("files_carly.carly_mod.ask_carly"), 1, false, "cy-input")
 	};
 	let handle = Composer::<Tern>::default()
-		.placeholder(label)
+		.placeholder(label.clone())
 		.label(label)
 		.max_rows(rows)
 		.spellcheck(spellcheck)
@@ -1733,7 +1734,7 @@ pub fn sync(app: &mut Tern) {
 			hold_field(app, busy || shown.2);
 			// The dimmed field tells thinking from waiting for a question.
 			let placeholder = if busy {
-				String::from("Thinking…")
+				stencil_i18n::tr!("files_carly.carly_mod.thinking").into_owned()
 			} else {
 				app.carly.placeholder.clone()
 			};
@@ -1746,12 +1747,12 @@ pub fn sync(app: &mut Tern) {
 			n.mic,
 			"title",
 			if shown.1 {
-				"Stop talking"
+				stencil_i18n::tr!("files_carly.carly_mod.stop_talking")
 			} else {
-				"Talk to Carly"
+				stencil_i18n::tr!("files_carly.carly_mod.talk_to_carly")
 			},
 		);
-		let orb = if working(app) { "Stop Carly" } else { "Carly" };
+		let orb = if working(app) { stencil_i18n::tr!("files_carly.carly_mod.stop_carly") } else { stencil_i18n::tr!("files_carly.carly_mod.carly") };
 		app.ui.set_attr(n.orb, "title", orb);
 		app.carly.shown = Some(shown);
 	}
@@ -1908,7 +1909,7 @@ fn run_in(app: &mut Tern, fences: Vec<Fence>) {
 			Button::default()
 				.label(format!("Run in {}", clip(&name, 16)))
 				.icon(Some(Icon::Play))
-				.title(format!("Run in “{name}”"))
+				.title(stencil_i18n::tr!("files_carly.carly_mod.run_in_name", name = stencil_i18n::Arg::display(&name)))
 				.sm(true)
 				.quiet(true),
 			ui,
@@ -2013,11 +2014,11 @@ fn draw_steps(ui: &mut Ui<Tern>, dom: &mut StepsDom, turn: &Turn, unfolded: bool
 		.filter(|s| s.state == ToolState::Failed)
 		.count();
 	ui.set_attr(dom.failed, "hidden", failed == 0);
-	ui.set_text(dom.failed, &format!("{failed} failed"));
+	ui.set_text(dom.failed, &stencil_i18n::tr!("files_carly.carly_mod.failed_failed", failed = failed));
 	let (expanded, title) = if unfolded {
-		("true", "Hide the steps")
+		("true", stencil_i18n::tr!("files_carly.carly_mod.hide_the_steps"))
 	} else {
-		("false", "Show the steps")
+		("false", stencil_i18n::tr!("files_carly.carly_mod.show_the_steps"))
 	};
 	ui.set_attr(dom.head, "aria-expanded", expanded);
 	ui.set_attr(dom.head, "title", title);

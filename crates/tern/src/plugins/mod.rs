@@ -138,8 +138,8 @@ pub(crate) use window::carly::install_tasks as install_carly_tasks;
 pub(crate) use window::load_entry;
 #[cfg(native)]
 pub use window::{
-	Window, files_button, load, override_command, palette_commands, poll, reload, reload_one,
-	route_link, route_open, run_action, set_wake, window_start,
+	Window, files_button, load, locale_changed, override_command, palette_commands, poll, reload,
+	reload_one, route_link, route_open, run_action, set_wake, window_start,
 };
 
 /// Cancels pending exports from one cancelled Carly Lua tool.
@@ -250,7 +250,10 @@ fn deliver_canvas_action(
 	}
 	app.session.out.toast(crate::session::Toast {
 		level: stencil_kit::ToastLevel::Info,
-		text:  format!("Nothing handles “{act}” here"),
+		text:  stencil_i18n::tr!(
+			"cli.plugins_mod.nothing_handles_here",
+			act = stencil_i18n::Arg::display(&act),
+		),
 		sub:   String::new(),
 		pane:  Some(pane),
 	});
@@ -308,7 +311,10 @@ pub fn canvas_event(app: &mut Tern, pane: u64, event: serde_json::Value) {
 	if field("owner") != "carly" {
 		app.session.out.toast(crate::session::Toast {
 			level: stencil_kit::ToastLevel::Info,
-			text:  format!("Nothing handles “{act}” here"),
+			text:  stencil_i18n::tr!(
+				"cli.plugins_mod.nothing_handles_here",
+				act = stencil_i18n::Arg::display(&act),
+			),
 			sub:   String::new(),
 			pane:  Some(pane),
 		});
@@ -338,7 +344,7 @@ pub(crate) fn canvas_table(
 			.serialize_unit_to_null(false),
 	)?
 	else {
-		return Err(mlua::Error::runtime("canvas action must be an object"));
+		return Err(mlua::Error::runtime(stencil_i18n::tr!("cli.plugins_mod.canvas_action_must_be_an_object").into_owned()));
 	};
 	if let Some(pane) = event.get("pane").and_then(serde_json::Value::as_u64) {
 		table.set("pane", ops::lua_id(pane))?;
@@ -687,7 +693,7 @@ pub fn widgets(app: &crate::view::Tern) -> Vec<WidgetDecl> {
 				.plugins
 				.iter()
 				.find(|e| e.id == w.plugin)
-				.map_or_else(|| w.plugin.clone(), |e| e.name.clone());
+				.map_or_else(|| w.plugin.clone(), |e| e.localized_name().to_owned());
 			let mut styles = styles(&w.styles);
 			if styles.is_empty() {
 				styles.push(crate::widgets::Style::Text);
@@ -790,7 +796,10 @@ pub fn widget_action(
 		if !window::widget_action(app, plugin, &action) {
 			app.session.out.toast(crate::session::Toast {
 				level: stencil_kit::ToastLevel::Info,
-				text:  format!("Nothing handles “{}” here", action.act),
+				text:  stencil_i18n::tr!(
+					"cli.plugins_mod.nothing_handles_here_2",
+					value_1 = stencil_i18n::Arg::display(&action.act),
+				),
 				sub:   String::new(),
 				pane:  None,
 			});
@@ -1195,6 +1204,10 @@ pub const fn palette_commands(_: &mut Tern) -> Vec<Command> {
 /// No window hook runs here.
 #[cfg(wasm)]
 pub const fn window_start(_: &mut Tern) {}
+
+/// The web client runs no window plugin callbacks.
+#[cfg(wasm)]
+pub const fn locale_changed(_: &mut Tern, _: &stencil_i18n::Locale, _: &stencil_i18n::Locale) {}
 
 /// No plugin wakes the window here.
 #[cfg(wasm)]

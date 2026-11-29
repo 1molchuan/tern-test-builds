@@ -31,7 +31,7 @@ pub fn invalid<T>(message: impl Into<String>) -> PResult<T> {
 
 /// Error for a token that does not fit the grammar at this point.
 pub fn unexpected<T>(token: &Token<'_>) -> PResult<T> {
-	invalid(format!("unexpected {token:?}"))
+	invalid(stencil_i18n::tr!("error.unexpected", token = format!("{:?}", token)))
 }
 
 /// Exact float zero test (CSS `0` literals).
@@ -1126,7 +1126,7 @@ pub fn keyword(input: &mut Parser<'_>, allowed: &[Keyword]) -> PResult<Keyword> 
 	let name = ident_lower(input)?;
 	match Keyword::from_name(&name) {
 		Some(k) if allowed.contains(&k) => Ok(k),
-		_ => invalid(format!("unexpected keyword `{name}`")),
+		_ => invalid(stencil_i18n::tr!("error.unexpected_keyword", name = &*name)),
 	}
 }
 
@@ -1139,13 +1139,13 @@ pub fn number(input: &mut Parser<'_>) -> PResult<f32> {
 			let name = name.to_ascii_lowercase();
 			match input.parse_nested_block(|i| dim_math(TIME, &name, i))? {
 				(value, false) => value,
-				(_, true) => return invalid("expected a number, not a time"),
+				(_, true) => return invalid(stencil_i18n::tr!("error.expected_a_number_not_a_time")),
 			}
 		},
 		t => return unexpected(&t),
 	};
 	if !value.is_finite() {
-		return invalid("number must be finite");
+		return invalid(stencil_i18n::tr!("error.number_must_be_finite"));
 	}
 	Ok(value)
 }
@@ -1190,7 +1190,7 @@ pub fn length(input: &mut Parser<'_>, unitless: bool) -> PResult<Length> {
 	match token {
 		Token::Dimension { value, unit, .. } => match length_from_unit(value, &unit) {
 			Some(l) => Ok(l),
-			None => invalid(format!("unsupported length unit `{unit}`")),
+			None => invalid(stencil_i18n::tr!("error.unsupported_length_unit", unit = &*unit)),
 		},
 		Token::Percentage { unit_value, .. } => Ok(Length::Percent(unit_value * 100.0)),
 		Token::Number { value, .. } if unitless || is_zero(value) => Ok(Length::Px(value)),
@@ -1218,14 +1218,14 @@ pub fn math_fn(name: &str, input: &mut Parser<'_>) -> PResult<Calc> {
 		"clamp" => {
 			let mut items = input.parse_comma_separated(calc_sum)?;
 			if items.len() != 3 {
-				return invalid("clamp() takes three arguments");
+				return invalid(stencil_i18n::tr!("error.clamp_takes_three_arguments"));
 			}
 			let max = items.pop().unwrap_or(Calc::Number(0.0));
 			let value = items.pop().unwrap_or(Calc::Number(0.0));
 			let min = items.pop().unwrap_or(Calc::Number(0.0));
 			Ok(Calc::Max(vec![min, Calc::Min(vec![value, max])]))
 		},
-		_ => invalid(format!("unsupported math function `{name}()`")),
+		_ => invalid(stencil_i18n::tr!("error.unsupported_math_function", name = name)),
 	}
 }
 
@@ -1276,7 +1276,7 @@ fn calc_value(input: &mut Parser<'_>) -> PResult<Calc> {
 		Token::Number { value, .. } => Ok(Calc::Number(value)),
 		Token::Dimension { value, unit, .. } => match length_from_unit(value, &unit) {
 			Some(l) => Ok(Calc::Leaf(l)),
-			None => invalid(format!("unsupported length unit `{unit}` in calc()")),
+			None => invalid(stencil_i18n::tr!("error.unsupported_length_unit_in_calc", unit = &*unit)),
 		},
 		Token::Percentage { unit_value, .. } => Ok(Calc::Leaf(Length::Percent(unit_value * 100.0))),
 		Token::ParenthesisBlock => input.parse_nested_block(calc_sum),
@@ -1307,7 +1307,7 @@ fn angle_unit(unit: &str) -> PResult<f32> {
 		"rad" => Ok(180.0 / std::f32::consts::PI),
 		"grad" => Ok(0.9),
 		"turn" => Ok(360.0),
-		_ => invalid(format!("unsupported angle unit `{unit}`")),
+		_ => invalid(stencil_i18n::tr!("error.unsupported_angle_unit", unit = unit)),
 	}
 }
 
@@ -1316,7 +1316,7 @@ fn time_unit(unit: &str) -> PResult<f32> {
 	match unit.to_ascii_lowercase().as_str() {
 		"s" => Ok(1.0),
 		"ms" => Ok(0.001),
-		_ => invalid(format!("unsupported time unit `{unit}`")),
+		_ => invalid(stencil_i18n::tr!("error.unsupported_time_unit", unit = unit)),
 	}
 }
 
@@ -1340,7 +1340,7 @@ fn dim_fn(dim: Dim, name: &str, input: &mut Parser<'_>) -> PResult<f32> {
 	let name = name.to_ascii_lowercase();
 	match input.parse_nested_block(|i| dim_math(dim, &name, i))? {
 		(value, true) => Ok(value),
-		(_, false) => invalid(format!("math function does not resolve to a {}", dim.name)),
+		(_, false) => invalid(stencil_i18n::tr!("error.math_function_does_not_resolve_to_a", detail = dim.name)),
 	}
 }
 
@@ -1366,17 +1366,17 @@ fn dim_math(dim: Dim, name: &str, input: &mut Parser<'_>) -> PResult<Folded> {
 		_ => input.parse_comma_separated(|i| dim_sum(dim, i))?,
 	};
 	let Some(&(_, is_dim)) = items.first() else {
-		return invalid("empty math function");
+		return invalid(stencil_i18n::tr!("error.empty_math_function"));
 	};
 	if items.iter().any(|&(_, d)| d != is_dim) {
-		return invalid(format!("mixed types in a {} math function", dim.name));
+		return invalid(stencil_i18n::tr!("error.mixed_types_in_a_math_function", detail = dim.name));
 	}
 	let values = items.iter().map(|&(v, _)| v);
 	let value = match (name, items.as_slice()) {
 		("min", _) => values.fold(f32::INFINITY, f32::min),
 		("max", _) => values.fold(f32::NEG_INFINITY, f32::max),
 		("clamp", &[(lo, _), (v, _), (hi, _)]) => v.min(hi).max(lo),
-		_ => return invalid(format!("unsupported {} math function `{name}()`", dim.name)),
+		_ => return invalid(stencil_i18n::tr!("error.unsupported_math_function_2", detail = dim.name, name = name)),
 	};
 	Ok((value, is_dim))
 }
@@ -1396,7 +1396,7 @@ fn dim_sum(dim: Dim, input: &mut Parser<'_>) -> PResult<Folded> {
 		};
 		let (value, d) = dim_product(dim, input)?;
 		if d != is_dim {
-			return invalid(format!("cannot add a {} and a <number>", dim.name));
+			return invalid(stencil_i18n::tr!("error.cannot_add_a_and_a_number", detail = dim.name));
 		}
 		acc += sign * value;
 	}
@@ -1412,7 +1412,7 @@ fn dim_product(dim: Dim, input: &mut Parser<'_>) -> PResult<Folded> {
 			Some(Token::Delim('*')) => {
 				let (value, d) = dim_value(dim, input)?;
 				if d && is_dim {
-					return invalid(format!("cannot multiply two {}s", dim.name));
+					return invalid(stencil_i18n::tr!("error.cannot_multiply_two_s", detail = dim.name));
 				}
 				acc *= value;
 				is_dim |= d;
@@ -1420,7 +1420,7 @@ fn dim_product(dim: Dim, input: &mut Parser<'_>) -> PResult<Folded> {
 			Some(Token::Delim('/')) => {
 				let (value, d) = dim_value(dim, input)?;
 				if d || is_zero(value) {
-					return invalid(format!("invalid divisor in a {} calculation", dim.name));
+					return invalid(stencil_i18n::tr!("error.invalid_divisor_in_a_calculation", detail = dim.name));
 				}
 				acc /= value;
 			},
@@ -1459,7 +1459,7 @@ fn abs_color_or_current(input: &mut Parser<'_>) -> PResult<Option<AbsColor>> {
 	let srgb = match token {
 		Token::Hash(v) | Token::IDHash(v) => match Rgba8::parse_hex(&v) {
 			Some(c) => c.into(),
-			None => return invalid(format!("invalid hex color `#{v}`")),
+			None => return invalid(stencil_i18n::tr!("error.invalid_hex_color", v = &*v)),
 		},
 		Token::Ident(name) => {
 			if name.eq_ignore_ascii_case("currentcolor") {
@@ -1470,7 +1470,7 @@ fn abs_color_or_current(input: &mut Parser<'_>) -> PResult<Option<AbsColor>> {
 			} else {
 				match color::named(&name) {
 					Some(c) => c.into(),
-					None => return invalid(format!("unknown color `{name}`")),
+					None => return invalid(stencil_i18n::tr!("error.unknown_color", name = &*name)),
 				}
 			}
 		},
@@ -1481,7 +1481,7 @@ fn abs_color_or_current(input: &mut Parser<'_>) -> PResult<Option<AbsColor>> {
 					input.parse_nested_block(|i| color_function(&name, i))
 				},
 				"color-mix" => input.parse_nested_block(color_mix_args),
-				_ => invalid(format!("unsupported color function `{name}()`")),
+				_ => invalid(stencil_i18n::tr!("error.unsupported_color_function", name = &*name)),
 			}
 			.map(Some);
 		},
@@ -1506,7 +1506,7 @@ fn color_function(name: &str, input: &mut Parser<'_>) -> PResult<AbsColor> {
 		};
 	}
 	let Some(origin) = abs_color_or_current(input)? else {
-		return invalid("currentColor cannot be a relative color's origin");
+		return invalid(stencil_i18n::tr!("error.currentcolor_cannot_be_a_relative_color_s_origin"));
 	};
 	let (space, names, scale, percent_refs) = match name {
 		// Channel keywords carry the units the channels are written in.
@@ -1602,7 +1602,7 @@ fn scalar_value(
 		Token::Dimension { .. } if hue => angle_of(&token),
 		Token::Ident(name) => match env.get(&name) {
 			Some(v) => Ok(v),
-			None => invalid(format!("unknown channel keyword `{name}`")),
+			None => invalid(stencil_i18n::tr!("error.unknown_channel_keyword", name = &*name)),
 		},
 		Token::ParenthesisBlock => input.parse_nested_block(|i| scalar_sum(i, env, percent_ref, hue)),
 		Token::Function(name) if is_math_fn(&name) => {
@@ -1637,7 +1637,7 @@ fn scalar_math(
 		("min", [_, ..]) => Ok(items.iter().copied().fold(f32::INFINITY, f32::min)),
 		("max", [_, ..]) => Ok(items.iter().copied().fold(f32::NEG_INFINITY, f32::max)),
 		("clamp", &[lo, v, hi]) => Ok(v.min(hi).max(lo)),
-		_ => invalid(format!("invalid arguments to `{name}()`")),
+		_ => invalid(stencil_i18n::tr!("error.invalid_arguments_to", name = name)),
 	}
 }
 
@@ -1678,7 +1678,7 @@ fn scalar_product(
 			Some(Token::Delim('/')) => {
 				let divisor = scalar_value(input, env, percent_ref, hue)?;
 				if is_zero(divisor) {
-					return invalid("division by zero in a color channel");
+					return invalid(stencil_i18n::tr!("error.division_by_zero_in_a_color_channel"));
 				}
 				acc /= divisor;
 			},
@@ -1694,7 +1694,7 @@ fn scalar_product(
 pub fn color(input: &mut Parser<'_>) -> PResult<Rgba> {
 	match color_or_current(input)? {
 		Some(c) => Ok(c),
-		None => invalid("currentColor is not allowed here"),
+		None => invalid(stencil_i18n::tr!("error.currentcolor_is_not_allowed_here")),
 	}
 }
 
@@ -1727,7 +1727,7 @@ fn rgb_args(input: &mut Parser<'_>) -> PResult<Rgba> {
 			if index == 1 {
 				legacy = comma;
 			} else if comma != legacy {
-				return invalid("mixed separators in rgb()");
+				return invalid(stencil_i18n::tr!("error.mixed_separators_in_rgb"));
 			}
 		}
 		let token = input.next()?.clone();
@@ -1796,7 +1796,7 @@ fn color_mix_args(input: &mut Parser<'_>) -> PResult<AbsColor> {
 	input.expect_ident_matching("in")?;
 	let name = ident_lower(input)?;
 	let Some(space) = Space::from_name(&name) else {
-		return invalid(format!("unsupported color-mix() color space `{name}`"));
+		return invalid(stencil_i18n::tr!("error.unsupported_color_mix_color_space", name = &*name));
 	};
 	let hue_method = if space.hue_index().is_some() {
 		input
@@ -1811,7 +1811,7 @@ fn color_mix_args(input: &mut Parser<'_>) -> PResult<AbsColor> {
 	let (second, p2) = mix_operand(input)?;
 	match color::mix(space, hue_method, first, p1, second, p2) {
 		Some(mixed) => Ok(mixed),
-		None => invalid("color-mix() percentages must not both be zero"),
+		None => invalid(stencil_i18n::tr!("error.color_mix_percentages_must_not_both_be_zero")),
 	}
 }
 
@@ -1822,7 +1822,7 @@ fn hue_interpolation_method(input: &mut Parser<'_>) -> PResult<HueMethod> {
 		"longer" => HueMethod::Longer,
 		"increasing" => HueMethod::Increasing,
 		"decreasing" => HueMethod::Decreasing,
-		other => return invalid(format!("unexpected `{other}` in color-mix()")),
+		other => return invalid(stencil_i18n::tr!("error.unexpected_in_color_mix", other = other)),
 	};
 	input.expect_ident_matching("hue")?;
 	Ok(method)
@@ -1833,7 +1833,7 @@ fn hue_interpolation_method(input: &mut Parser<'_>) -> PResult<HueMethod> {
 fn mix_operand(input: &mut Parser<'_>) -> PResult<(AbsColor, Option<f32>)> {
 	let before = input.try_parse(mix_percentage).ok();
 	let Some(color) = abs_color_or_current(input)? else {
-		return invalid("currentColor is not supported in color-mix()");
+		return invalid(stencil_i18n::tr!("error.currentcolor_is_not_supported_in_color_mix"));
 	};
 	let percentage = match before {
 		Some(p) => Some(p),
@@ -1848,7 +1848,7 @@ fn mix_percentage(input: &mut Parser<'_>) -> PResult<f32> {
 	if (0.0..=1.0).contains(&p) {
 		Ok(p)
 	} else {
-		invalid("color-mix() percentage out of range")
+		invalid(stencil_i18n::tr!("error.color_mix_percentage_out_of_range"))
 	}
 }
 
@@ -1863,7 +1863,7 @@ fn hsl_args(input: &mut Parser<'_>) -> PResult<Rgba> {
 	let legacy = channel_separator(input);
 	let s = input.expect_percentage()?.clamp(0.0, 1.0);
 	if channel_separator(input) != legacy {
-		return invalid("mixed separators in hsl()");
+		return invalid(stencil_i18n::tr!("error.mixed_separators_in_hsl"));
 	}
 	let l = input.expect_percentage()?.clamp(0.0, 1.0);
 	let a = alpha_channel(input, legacy)?;
@@ -1903,7 +1903,7 @@ fn pos_part(input: &mut Parser<'_>) -> PResult<PosPart> {
 			"top" => Edge::Top,
 			"bottom" => Edge::Bottom,
 			"center" => Edge::Center,
-			_ => return invalid(format!("unexpected `{name}` in position")),
+			_ => return invalid(stencil_i18n::tr!("error.unexpected_in_position", name = &*name)),
 		}));
 	}
 	length(input, false).map(PosPart::Len)
@@ -1971,7 +1971,7 @@ pub fn position(input: &mut Parser<'_>) -> PResult<Position> {
 				Some(PosPart::Len(o2)),
 			) = (it.next(), it.next(), it.next(), it.next())
 			else {
-				return invalid("invalid four-value position");
+				return invalid(stencil_i18n::tr!("error.invalid_four_value_position"));
 			};
 			let (hx, ox, vy, oy) = if matches!(e1, Edge::Top | Edge::Bottom) {
 				(e2, o2, e1, o1)
@@ -1980,8 +1980,8 @@ pub fn position(input: &mut Parser<'_>) -> PResult<Position> {
 			};
 			Ok(Position { x: offset_from(hx, ox), y: offset_from(vy, oy) })
 		},
-		0 => invalid("expected a position"),
-		_ => invalid("three-value positions are not supported"),
+		0 => invalid(stencil_i18n::tr!("error.expected_a_position")),
+		_ => invalid(stencil_i18n::tr!("error.three_value_positions_are_not_supported")),
 	}
 }
 
@@ -2012,7 +2012,7 @@ pub fn image(input: &mut Parser<'_>) -> PResult<Image> {
 				let args = input.parse_nested_block(|i| parse(i))?;
 				Ok(Image::Registered { id, args: args.into() })
 			},
-			None => invalid(format!("unsupported image function `{name}()`")),
+			None => invalid(stencil_i18n::tr!("error.unsupported_image_function", name = &*name)),
 		},
 	}
 }
@@ -2022,7 +2022,7 @@ pub fn image(input: &mut Parser<'_>) -> PResult<Image> {
 fn paint(input: &mut Parser<'_>) -> PResult<Image> {
 	let name = ident_lower(input)?;
 	let Some(source) = crate::functions::paint_source(&name) else {
-		return invalid(format!("unknown paint source `{name}`"));
+		return invalid(stencil_i18n::tr!("error.unknown_paint_source", name = &*name));
 	};
 	let mut args = Vec::new();
 	while input.try_parse(|i| i.expect_comma()).is_ok() {
@@ -2078,7 +2078,7 @@ fn stop_list(
 		input.expect_comma()?;
 	}
 	if stops.len() < 2 {
-		return invalid("a gradient needs at least two color stops");
+		return invalid(stencil_i18n::tr!("error.a_gradient_needs_at_least_two_color_stops"));
 	}
 	Ok(stops)
 }
@@ -2097,7 +2097,7 @@ fn linear_to(input: &mut Parser<'_>) -> PResult<LinearDirection> {
 			"right" if horizontal.is_none() => horizontal = Some(true),
 			"top" if vertical.is_none() => vertical = Some(false),
 			"bottom" if vertical.is_none() => vertical = Some(true),
-			_ => return invalid(format!("unexpected `{name}` in gradient direction")),
+			_ => return invalid(stencil_i18n::tr!("error.unexpected_in_gradient_direction", name = &*name)),
 		}
 	}
 	Ok(match (horizontal, vertical) {
@@ -2106,7 +2106,7 @@ fn linear_to(input: &mut Parser<'_>) -> PResult<LinearDirection> {
 		(Some(false), None) => LinearDirection::Angle(270.0),
 		(None, Some(false)) => LinearDirection::Angle(0.0),
 		(None, Some(true)) => LinearDirection::Angle(180.0),
-		(None, None) => return invalid("`to` needs a side or corner"),
+		(None, None) => return invalid(stencil_i18n::tr!("error.to_needs_a_side_or_corner")),
 	})
 }
 
@@ -2146,7 +2146,7 @@ fn radial_prelude(input: &mut Parser<'_>) -> PResult<(RadialShape, RadialSize, P
 					center = Some(position(input)?);
 					break;
 				},
-				_ => return invalid(format!("unexpected `{name}` in radial-gradient()")),
+				_ => return invalid(stencil_i18n::tr!("error.unexpected_in_radial_gradient", name = &*name)),
 			}
 			continue;
 		}
@@ -2160,7 +2160,7 @@ fn radial_prelude(input: &mut Parser<'_>) -> PResult<(RadialShape, RadialSize, P
 		break;
 	}
 	if !any {
-		return invalid("no radial-gradient prelude");
+		return invalid(stencil_i18n::tr!("error.no_radial_gradient_prelude"));
 	}
 	input.expect_comma()?;
 	let shape = shape.unwrap_or(if lengths.len() == 1 {
@@ -2176,7 +2176,7 @@ fn radial_prelude(input: &mut Parser<'_>) -> PResult<(RadialShape, RadialSize, P
 			let ry = lengths.remove(1);
 			RadialSize::Ellipse(lengths.remove(0), ry)
 		},
-		_ => return invalid("invalid radial-gradient size"),
+		_ => return invalid(stencil_i18n::tr!("error.invalid_radial_gradient_size")),
 	};
 	Ok((shape, size, center.unwrap_or_else(Position::center)))
 }
@@ -2207,7 +2207,7 @@ fn conic_prelude(input: &mut Parser<'_>) -> PResult<(f32, Position)> {
 		})
 		.ok();
 	if from.is_none() && center.is_none() {
-		return invalid("no conic-gradient prelude");
+		return invalid(stencil_i18n::tr!("error.no_conic_gradient_prelude"));
 	}
 	input.expect_comma()?;
 	Ok((from.unwrap_or(0.0), center.unwrap_or_else(Position::center)))
@@ -2221,7 +2221,7 @@ fn turn_position(input: &mut Parser<'_>) -> PResult<Length> {
 	}
 	match length(input, false)? {
 		Length::Percent(p) => Ok(Length::Percent(p)),
-		_ => invalid("a conic-gradient stop takes an angle or a percentage"),
+		_ => invalid(stencil_i18n::tr!("error.a_conic_gradient_stop_takes_an_angle_or")),
 	}
 }
 
@@ -2247,7 +2247,7 @@ pub fn bg_size(input: &mut Parser<'_>) -> PResult<BgSize> {
 			"cover" => return Ok(BgSize::Cover),
 			"contain" => return Ok(BgSize::Contain),
 			"auto" => {},
-			_ => return invalid(format!("unexpected `{name}` in background-size")),
+			_ => return invalid(stencil_i18n::tr!("error.unexpected_in_background_size", name = &*name)),
 		}
 		let h = input.try_parse(auto_or_len).unwrap_or(None);
 		return Ok(BgSize::Explicit(None, h));
@@ -2277,12 +2277,12 @@ pub fn bg_repeat(input: &mut Parser<'_>) -> PResult<BgRepeat> {
 		_ => {},
 	}
 	let Some(x) = repeat_style(&name) else {
-		return invalid(format!("unexpected `{name}` in background-repeat"));
+		return invalid(stencil_i18n::tr!("error.unexpected_in_background_repeat", name = &*name));
 	};
 	let y = input
 		.try_parse(|i| -> PResult<RepeatStyle> {
 			let n = ident_lower(i)?;
-			repeat_style(&n).map_or_else(|| invalid("not a repeat keyword"), Ok)
+			repeat_style(&n).map_or_else(|| invalid(stencil_i18n::tr!("error.not_a_repeat_keyword")), Ok)
 		})
 		.unwrap_or(x);
 	Ok(BgRepeat { x, y })
@@ -2324,7 +2324,7 @@ pub fn shadow(input: &mut Parser<'_>, allow_inset_spread: bool) -> PResult<Shado
 		break;
 	}
 	if lengths.len() < 2 {
-		return invalid("a shadow needs at least two lengths");
+		return invalid(stencil_i18n::tr!("error.a_shadow_needs_at_least_two_lengths"));
 	}
 	let mut it = lengths.into_iter();
 	let x = it.next().unwrap_or(Length::ZERO);
@@ -2354,7 +2354,7 @@ pub fn timing(input: &mut Parser<'_>) -> PResult<TimingFunction> {
 			"ease-in-out" => TimingFunction::EASE_IN_OUT,
 			"step-start" => TimingFunction::Steps(1, StepPosition::JumpStart),
 			"step-end" => TimingFunction::Steps(1, StepPosition::JumpEnd),
-			_ => return invalid(format!("unknown easing `{name}`")),
+			_ => return invalid(stencil_i18n::tr!("error.unknown_easing", name = &*name)),
 		}),
 		Token::Function(name) if name.eq_ignore_ascii_case("cubic-bezier") => input
 			.parse_nested_block(|i| {
@@ -2366,7 +2366,7 @@ pub fn timing(input: &mut Parser<'_>) -> PResult<TimingFunction> {
 				i.expect_comma()?;
 				let y2 = number(i)?;
 				if !(0.0..=1.0).contains(&x1) || !(0.0..=1.0).contains(&x2) {
-					return invalid("cubic-bezier() x values must be in [0, 1]");
+					return invalid(stencil_i18n::tr!("error.cubic_bezier_x_values_must_be_in_0"));
 				}
 				Ok(TimingFunction::CubicBezier(x1, y1, x2, y2))
 			}),
@@ -2376,7 +2376,7 @@ pub fn timing(input: &mut Parser<'_>) -> PResult<TimingFunction> {
 				i.expect_comma()?;
 				let bounce = number(i)?;
 				if bounce <= -1.0 || bounce >= 1.0 {
-					return invalid("spring bounce must be in (-1, 1)");
+					return invalid(stencil_i18n::tr!("error.spring_bounce_must_be_in_1_1"));
 				}
 				Ok(TimingFunction::Spring { duration, bounce })
 			})
@@ -2390,7 +2390,7 @@ pub fn timing(input: &mut Parser<'_>) -> PResult<TimingFunction> {
 						"jump-end" | "end" => StepPosition::JumpEnd,
 						"jump-none" => StepPosition::JumpNone,
 						"jump-both" => StepPosition::JumpBoth,
-						other => return invalid(format!("unknown step position `{other}`")),
+						other => return invalid(stencil_i18n::tr!("error.unknown_step_position", other = other)),
 					}
 				} else {
 					StepPosition::JumpEnd
@@ -2402,7 +2402,7 @@ pub fn timing(input: &mut Parser<'_>) -> PResult<TimingFunction> {
 				};
 				match u32::try_from(n) {
 					Ok(n) if n >= min => Ok(TimingFunction::Steps(n, position)),
-					_ => invalid("invalid step count"),
+					_ => invalid(stencil_i18n::tr!("error.invalid_step_count")),
 				}
 			})
 		},
@@ -2421,7 +2421,7 @@ pub fn transforms(input: &mut Parser<'_>) -> PResult<Vec<TransformFn>> {
 		list.push(input.parse_nested_block(|i| transform_fn(&name, i))?);
 	}
 	if list.is_empty() {
-		return invalid("expected a transform function");
+		return invalid(stencil_i18n::tr!("error.expected_a_transform_function"));
 	}
 	Ok(list)
 }
@@ -2437,7 +2437,7 @@ pub fn translate_property(input: &mut Parser<'_>) -> PResult<Vec<TransformFn>> {
 		.try_parse(|i| length(i, false))
 		.unwrap_or(Length::ZERO);
 	let z = match input.try_parse(|i| length(i, false)) {
-		Ok(Length::Percent(_)) => return invalid("the translate z component cannot be a percentage"),
+		Ok(Length::Percent(_)) => return invalid(stencil_i18n::tr!("error.the_translate_z_component_cannot_be_a_percentage")),
 		Ok(z) => z,
 		Err(_) => Length::ZERO,
 	};
@@ -2456,7 +2456,7 @@ pub fn rotate_property(input: &mut Parser<'_>) -> PResult<Vec<TransformFn>> {
 				"x" => Ok(Vec3::X),
 				"y" => Ok(Vec3::Y),
 				"z" => Ok(Vec3::Z),
-				_ => invalid(format!("unexpected `{name}` in rotate")),
+				_ => invalid(stencil_i18n::tr!("error.unexpected_in_rotate", name = &*name)),
 			};
 		}
 		Ok(Vec3::new(number(i)?, number(i)?, number(i)?))
@@ -2572,7 +2572,7 @@ fn transform_fn(name: &str, input: &mut Parser<'_>) -> PResult<TransformFn> {
 				TransformFn::Perspective(Some(length(input, false)?))
 			}
 		},
-		_ => return invalid(format!("unsupported transform function `{name}()`")),
+		_ => return invalid(stencil_i18n::tr!("error.unsupported_transform_function", name = name)),
 	})
 }
 
@@ -2591,7 +2591,7 @@ pub fn filters(input: &mut Parser<'_>) -> PResult<Vec<FilterFn>> {
 		list.push(input.parse_nested_block(|i| filter_fn(&name, i))?);
 	}
 	if list.is_empty() {
-		return invalid("expected a filter function");
+		return invalid(stencil_i18n::tr!("error.expected_a_filter_function"));
 	}
 	Ok(list)
 }
@@ -2604,7 +2604,7 @@ fn filter_fn(name: &str, input: &mut Parser<'_>) -> PResult<FilterFn> {
 		} else {
 			let value = number_or_percent(i)?;
 			if value < 0.0 {
-				return invalid("filter amount must be non-negative");
+				return invalid(stencil_i18n::tr!("error.filter_amount_must_be_non_negative"));
 			}
 			Ok(value)
 		}
@@ -2630,7 +2630,7 @@ fn filter_fn(name: &str, input: &mut Parser<'_>) -> PResult<FilterFn> {
 		"drop-shadow" => FilterFn::DropShadow(shadow(input, false)?),
 		_ => match crate::functions::filter_fn(name) {
 			Some((id, parse)) => FilterFn::Registered { id, args: parse(input)?.into() },
-			None => return invalid(format!("unsupported filter function `{name}()`")),
+			None => return invalid(stencil_i18n::tr!("error.unsupported_filter_function", name = name)),
 		},
 	})
 }
@@ -2647,7 +2647,7 @@ pub fn track_size(input: &mut Parser<'_>) -> PResult<TrackSize> {
 		return input.parse_nested_block(|i| {
 			let min = track_breadth(i)?;
 			if matches!(min, TrackSize::Fr(_)) {
-				return invalid("`minmax()` takes no flexible minimum");
+				return invalid(stencil_i18n::tr!("error.minmax_takes_no_flexible_minimum"));
 			}
 			i.expect_comma()?;
 			let max = track_breadth(i)?;
@@ -2671,7 +2671,7 @@ fn track_breadth(input: &mut Parser<'_>) -> PResult<TrackSize> {
 	match token {
 		Token::Dimension { value, unit, .. } if unit.eq_ignore_ascii_case("fr") => {
 			if value < 0.0 {
-				return invalid("a flex factor cannot be negative");
+				return invalid(stencil_i18n::tr!("error.a_flex_factor_cannot_be_negative"));
 			}
 			Ok(TrackSize::Fr(value))
 		},
@@ -2679,7 +2679,7 @@ fn track_breadth(input: &mut Parser<'_>) -> PResult<TrackSize> {
 			"auto" => Ok(TrackSize::Auto),
 			"min-content" => Ok(TrackSize::MinContent),
 			"max-content" => Ok(TrackSize::MaxContent),
-			_ => invalid(format!("unexpected `{name}` in track list")),
+			_ => invalid(stencil_i18n::tr!("error.unexpected_in_track_list", name = &*name)),
 		},
 		_ => {
 			input.reset(&state);
@@ -2693,7 +2693,7 @@ fn track_breadth(input: &mut Parser<'_>) -> PResult<TrackSize> {
 pub fn non_negative_length(input: &mut Parser<'_>) -> PResult<Length> {
 	let length = length(input, false)?;
 	if length.split().is_some_and(|(_, n)| n < 0.0) {
-		return invalid("length cannot be negative");
+		return invalid(stencil_i18n::tr!("error.length_cannot_be_negative"));
 	}
 	Ok(length)
 }
@@ -2723,7 +2723,7 @@ pub fn track_list(input: &mut Parser<'_>) -> PResult<Vec<TrackSize>> {
 			})?;
 			let count = usize::try_from(count).unwrap_or(0);
 			if count == 0 || inner.is_empty() {
-				return invalid("invalid repeat()");
+				return invalid(stencil_i18n::tr!("error.invalid_repeat"));
 			}
 			for _ in 0..count {
 				tracks.extend(inner.iter().cloned());
@@ -2733,7 +2733,7 @@ pub fn track_list(input: &mut Parser<'_>) -> PResult<Vec<TrackSize>> {
 		}
 	}
 	if tracks.is_empty() {
-		return invalid("expected a track list");
+		return invalid(stencil_i18n::tr!("error.expected_a_track_list"));
 	}
 	Ok(tracks)
 }

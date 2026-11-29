@@ -45,9 +45,6 @@ use jni::{
 use super::{ime::on_ui_thread, storage::with_activity};
 use crate::{Event, HostError, Notification};
 
-/// Why posting fails while the user has the app's notifications off.
-const DENIED_MESSAGE: &str = "notifications are turned off for this app in the system settings";
-
 /// A click as Java reports it.
 pub(super) enum Click {
 	/// A tap on the notification `id`, or a press of its button `action`.
@@ -93,10 +90,8 @@ impl Clicks {
 			// borrow neither deletes it nor escapes the attachment.
 			let object = unsafe { JObject::from_raw(env, activity.activity_as_ptr().cast()) };
 			let class = env.get_object_class(&object)?;
-			// SAFETY: nativeNotificationClicked and nativeLiveUpdateAnswer
-			// are static methods of that class, and their Java signatures
-			// exactly match the JNI arguments and void returns of
-			// native_notification_clicked and native_live_update_answer.
+			// SAFETY: all methods are static on this class, and each Java
+			// signature matches its native function's arguments and result.
 			unsafe {
 				env.register_native_methods(class, &[
 					NativeMethod::from_raw_parts(
@@ -108,6 +103,11 @@ impl Clicks {
 						jni_str!("nativeLiveUpdateAnswer"),
 						jni_str!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
 						native_live_update_answer as *mut c_void,
+					),
+					NativeMethod::from_raw_parts(
+						jni_str!("nativeLiveText"),
+						jni_str!("(Ljava/lang/String;J)Ljava/lang/String;"),
+						super::live::native_live_text as *mut c_void,
 					),
 				])?;
 			}
@@ -182,7 +182,9 @@ pub(super) fn post(notification: &Notification) -> Result<(), HostError> {
 	});
 	match accepted {
 		Ok(true) => Ok(()),
-		Ok(false) => Err(HostError::Failed(DENIED_MESSAGE.to_owned())),
+		Ok(false) => Err(HostError::Failed(
+			stencil_i18n::tr!("notification.android_blocked").into_owned(),
+		)),
 		Err(error) => Err(HostError::Failed(error)),
 	}
 }

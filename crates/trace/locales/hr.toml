@@ -1,0 +1,6 @@
+[profile]
+not_initialized = "dijagnostika nije postavljena (`stencil_trace::init`)"
+no_log_directory = "nema mape za zapisnike (postavite {variable})"
+already_recording = "snimanje u {path} već je u tijeku"
+finishing = "zadnji se profil još zapisuje"
+no_writer = "nema dretve za zapisivanje: {detail}"

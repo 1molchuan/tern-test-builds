@@ -10,7 +10,7 @@
 # APIs used by StencilActivity and the classes beside it: Android 16's
 # (android-36) or newer, for the live update. Defaults to ANDROID_JAR, else the
 # newest installed platform under ANDROID_HOME / ANDROID_SDK_ROOT. Leaves no
-# compiled test files.
+# compiled test files. Requires SDK build-tools (AAPT2) and Python 3.11+.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -19,8 +19,8 @@ if (($# > 1)); then
 	exit 2
 fi
 android_jar=${1:-${ANDROID_JAR:-}}
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/homebrew/share/android-commandlinetools}}
 if [[ -z $android_jar ]]; then
-	sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/homebrew/share/android-commandlinetools}}
 	platform=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)
 	android_jar=$platform/android.jar
 fi
@@ -33,10 +33,19 @@ javac=${JAVA_HOME:+$JAVA_HOME/bin/}javac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
+tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)
+python3 tools/android/notification-resources.py "$work/res"
+cat >"$work/AndroidManifest.xml" <<'EOF'
+<manifest package="so.stencil.platform" />
+EOF
+"$tools/aapt2" compile --dir "$work/res" -o "$work/res.zip"
+"$tools/aapt2" link --java "$work" -o "$work/test.apk" -I "$android_jar" \
+	--manifest "$work/AndroidManifest.xml" "$work/res.zip"
+
 # Compile the unchanged production activity against the real SDK, with Java 8
 # language/API compatibility like the APK build; the host JDK supplies java.*.
 "$javac" --release 8 -classpath "$android_jar" -d "$work" \
 	$(find crates/platform/src/android/java -name '*.java') \
-	tools/android/tests/StencilActivityDispatchTest.java
+	"$work/so/stencil/platform/R.java" tools/android/tests/StencilActivityDispatchTest.java
 "$java" -Xss512k -classpath "$work:$android_jar" \
 	so.stencil.platform.StencilActivityDispatchTest

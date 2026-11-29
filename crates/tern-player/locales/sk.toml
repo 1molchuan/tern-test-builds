@@ -1,0 +1,19 @@
+# Slovenčina
+
+[web]
+no_player = "tern-player: nie je k dispozícii žiadny prehrávač na spustenie"
+corrupt_keyframe = "poškodená kľúčová snímka: {error}"
+
+[render]
+empty_clip = "prázdny klip"
+bad_header = "hlavička: {error}"
+unsupported_version = "nejde o klip vo formáte ompcast v2"
+bad_size = "neplatná veľkosť"
+malformed_event = "udalosť {index}: chybný formát"
+bad_event = "udalosť {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: neznámy argument {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: GPU nie je k dispozícii: {error}"
+time_error = "render: v čase {time} ms: {error}"
+result = "{path} ({width}×{height} CSS px, panel {pane_width}×{pane_height})"

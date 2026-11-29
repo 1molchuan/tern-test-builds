@@ -111,7 +111,11 @@ async fn dial(host: &str, port: u16, forward: Forward) -> Result<TcpStream, Stri
 	}
 	let resolved: Vec<_> = tokio::net::lookup_host((host, port))
 		.await
-		.map_err(|e| format!("{host} does not resolve on this host: {e}"))?
+		.map_err(|e| stencil_i18n::tr!(
+			"daemon.remote_tunnel.does_resolve_host",
+			host = stencil_i18n::Arg::display(&host),
+			e = stencil_i18n::Arg::display(&e),
+		))?
 		.collect();
 	let allowed: Vec<_> = resolved
 		.iter()
@@ -136,7 +140,12 @@ async fn dial(host: &str, port: u16, forward: Forward) -> Result<TcpStream, Stri
 			Err(_) => last = String::from("timed out"),
 		}
 	}
-	Err(format!("cannot connect to {host}:{port} from this host: {last}"))
+	Err(stencil_i18n::tr!(
+		"daemon.remote_tunnel.connect_host",
+		host = stencil_i18n::Arg::display(&host),
+		port = stencil_i18n::Arg::display(&port),
+		last = stencil_i18n::Arg::display(&last),
+	))
 }
 
 /// Carries bytes between `tcp` and a stream's halves until both ways

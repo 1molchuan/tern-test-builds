@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "無法提供 bench 協議服務"
+serving = "正在 udp {bound} 上提供 {protocol} 服務；按 Ctrl-C 停止"
+udp_way = "{flag} 必須使用 {scheme} 連線方式"
+
+[cli]
+bind = "無法繫結節點"
+cause = "  原因：{error}"
+cold_connects = "透過 {way} 向 {node} 發起 {samples} 次冷連線"
+connect = "無法連線到伺服器"
+echoes = "在同一連線上回顯 {samples} 次"
+field_help = "WAY 可以是 {udp} 或 {relay}（已棄用的 {iroh} 按 {relay} 處理）。用戶端連線\n{relay} 時，如果未指定 {relay_flag}，則使用 Stencil 的中繼；{ca_flag} 固定使用 DER 或 PEM 證書，\n而非作業系統的信任庫；{http} 中繼 URL（用於測試）使用明文連線。\n{name_flag} 為程序設定標記，供執行手冊按標記終止程序，也用來命名該行對應的輸出行。"
+flag_error = "{flag}：{error}"
+invalid_value = "{flag} {value}：{error}"
+minimum_one = "{flag} 必須至少為 1"
+key = "無法建立或載入節點金鑰"
+needs_value = "{flag} 需要一個值"
+no_command = "未指定命令"
+one_of = "{flag} 可取以下值之一：{choices}"
+receive_bytes = "透過單個流從伺服器收到 {bytes} 位元組"
+required = "{command} 需要 {flag}"
+runtime = "無法啟動執行時：{error}"
+send_bytes = "透過單個流傳送 {bytes} 位元組"
+stream = "無法開啟流"
+unexpected = "不應出現 {flag}"
+unknown_command = "未知命令 {command}"
+unknown_flag = "未知選項 {flag}"
+usage = "用法："
+
+[cli.field]
+alpns = "{flag} 的取值範圍為 1 到 {maximum}"
+blob_interval = "{flag} 必須大於 0"
+cert_file = "無法讀取或寫入證書 {path}"
+cert_pem = "{path} 中沒有證書"
+frame_limit = "每幀最多 {size} 位元組"
+link_down = "未能在 {duration} 內建立鏈路"
+listen = "無法提供協議服務"
+metrics = "無法寫入指標檔案"
+no_peers = "沒有對等節點"
+only_none = "{flag} {value}：僅支援 {none}"
+pause = "暫停必須在 {flag} 之前結束"
+peer_no_way = "沒有可連線到 {node} 的方式"
+peers_file = "無法讀取對等節點檔案 {path}"
+proxy_bind = "無法繫結代理"
+relay = "無法啟動 UDP 中繼"
+send_bytes = "透過單個流傳送 {bytes} 位元組，最長用時 {limit}"
+silent = "在 {duration} 內未收到鏈路上的任何訊息"
+stdout = "無法寫入標準輸出"
+task = "一次測量失敗"
+tried = "  已嘗試 {way}：{error}"
+
+[connect]
+busy = "對等節點的 {alpn} 服務正忙"
+closed = "此節點已關閉"
+no_protocol = "對等節點不支援 {alpn}"
+no_ways = "沒有已知的方式可連線到該節點"
+not_serving = "對等節點目前未提供 {alpn} 服務"
+refused = "對等節點已拒絕：{reason}"
+unreachable = "嘗試了 {count} 種連線方式，均無法到達"
+
+[frame]
+too_large = "幀過大"
+
+[join]
+denied = "目標已拒絕：{reason}"
+exporter = "此連線沒有 TLS 匯出器"
+malformed = "目標傳送的訊息格式有誤"
+sign = "無法使用該金鑰簽名"
+stream = "加入流程使用的流發生故障"
+unexpected = "目標在非預期步驟作出了回應"
+
+[listen]
+already_claimed = "已有活動的監聽器提供此協議服務"
+closed = "節點已關閉"
+not_declared = "繫結節點時未宣告此協議"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "節點 ID：64 位十六進位制數字或 32 位元組"
+invalid_encoding = "不是有效的節點 ID（應為 64 位十六進位制數字或 52 個 base32 字元）"
+invalid_key = "不是有效的節點 ID（缺少 Ed25519 公開金鑰）"
+not_ed25519 = "不是 Ed25519 金鑰"
+
+[parse_way]
+expected = "連線方式：{udp} 或 {relay}"
+invalid = "連線方式必須是 {udp} 或 {relay}"
+invalid_host = "主機無效（IPv6 地址須用方括號括起）"
+invalid_port = "埠無效"
+iroh_id = "{prefix} 後不是有效的節點 ID"
+no_host = "埠前缺少主機"
+no_port = "主機後缺少埠"
+zero_port = "不能連線到埠 0"
+
+[paths]
+error = "{path}：{error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} 不是有效的 {prefix} 指紋"
+no_file_name = "已知主機檔案的路徑中沒有檔名"
+not_directory = "{path} 不是目錄"
+not_regular = "{path} 不是常規檔案"
+owned_by_other = "歸其他使用者所有"
+owned_by_uid = "歸 uid 為 {uid} 的使用者所有"
+writable_by_others = "其他使用者可寫入（權限模式 {mode}）"
+
+[policy]
+file = "{path}（{rules}）"
+inline = "存取原則（{rules}）"
+missing = "{path}（檔案缺失：拒絕所有登入）"
+no_rules = "沒有 {directive} 規則：拒絕所有登入"
+one_rule = "1 條 {directive} 規則"
+own_keys = "內建使用者模式策略（允許使用您自己的 {file} 中的任意金鑰）"
+rules = "{count} 條 {directive} 規則"
+
+[proxy]
+invalid = "{var} 未指定代理 URL"
+scheme = "{var}={proxy}：僅支援 {http} 和 {https} 代理"
+
+[relay]
+bad_url = "中繼 URL {url} 未使用 {https}（測試中繼可使用 {http}）"
+broken = "與中繼的連線已中斷"
+closed = "中繼已關閉連線（{reason}）"
+ended = "中繼已終止連線"
+https_proxy = "代理 {proxy} 使用 {https}；中繼連線只能透過 {http} 代理"
+no_id = "透過中繼連線時，必須指定目標節點的 ID"
+no_peer = "節點 {node} 未連線到中繼"
+no_relay = "此節點沒有中繼"
+protocol = "中繼違反了協議"
+proxy = "代理拒絕建立隧道：{status}"
+proxy_no_answer = "無回應"
+proxy_setting = "無法使用此代理設定"
+timeout = "中繼未在 {duration} 內回應"
+tls = "與中繼的 TLS 握手失敗"
+unreachable = "無法連線到 {at}"
+untrusted = "中繼證書不受信任（是否使用了進行 TLS 檢查的代理，但未安裝其根證書？）"
+upgrade = "中繼拒絕升級到 WebSocket"
+
+[relay_frame]
+bad_body = "型別為 {kind} 的中繼幀正文格式錯誤"
+truncated = "中繼幀超出了所在訊息的末尾"
+
+[relay_hint]
+proxy = "如果服務位於 HTTP 代理後，請為其設定 {https_proxy}（以及 {no_proxy}）"
+trust = "如果使用了 Zscaler 等進行 TLS 檢查的代理，請將其根證書安裝到系統信任儲存區（macOS 上為「系統」鑰匙圈）"
+
+[ssh]
+encrypted = "金鑰已加密；請將其新增到 {agent}"
+no_agent = "無可用的 {agent}（{socket} 未設定，或 {config}）"
+security_key = "安全金鑰會透過 {agent} 簽章；請先將金鑰加入該代理程式"
+short_rsa = "{bits} 位 RSA 金鑰（至少需要 {minimum} 位）"
+signature = "ssh-agent 返回了無法使用的 {algorithm} 簽名"
+unreadable = "無法讀取公開金鑰：{error}"
+unsupported = "不支援 {algorithm} 金鑰"
+
+[ssh_agent]
+malformed = "ssh-agent 訊息格式錯誤"
+refused = "SSH 代理拒絕簽名"
+too_large = "訊息過大"
+
+[tailscale]
+json = "JSON 格式錯誤（{error}）：{head}"
+local_api = "LocalAPI {at}：{error}"
+malformed = "回應格式錯誤：{head}"
+no_json = "回應中沒有 JSON：{head}"
+no_principal = "對端沒有登入名或標籤"
+not_installed = "未安裝 tailscale（無 LocalAPI，也無 CLI）"
+timeout = "tailscale 超時"
+too_large = "回應過大"
+
+[tls]
+no_exporter = "此連線沒有金鑰材料"
+
+[way]
+connect = "無法發起連線"
+connection = "連線失敗"
+no_address = "無地址"
+relay = "中繼無法連線到該節點"
+resolve = "無法解析 {host}"
+timeout = "在 {duration} 內未收到回應"
+tls = "無法建立 TLS 配置"
+wrong_key = "對端金鑰為 {seen}，並非節點 {expected} 的金鑰"

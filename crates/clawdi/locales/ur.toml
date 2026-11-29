@@ -1,0 +1,157 @@
+[pet]
+title = "Clawdi"
+standalone_error = "Clawdi، Tern میں کھلتا ہے: کمانڈ پیلیٹ سے ڈیسک ٹاپ پالتو کی کمانڈ چلائیں"
+
+[pet_menu]
+stretch = "اسٹریچ"
+stretch_now = "ابھی اسٹریچ کریں"
+stretch_interval = "ہر {count} منٹ بعد"
+off = "بند"
+pattern_editor = "پیٹرن ایڈیٹر…"
+character = "کردار"
+task_complete_sound = "ٹاسک مکمل ہونے کی آواز"
+size = "سائز"
+smaller = "چھوٹا کریں"
+larger = "بڑا کریں"
+reset_size = "اصل سائز بحال کریں"
+size_pixels = "{count} px"
+hide = "Clawdi چھپائیں"
+
+[character]
+cat = "بلی"
+flower_claude = "پھولوں والا Claude"
+
+[reaction]
+finished = "{agent} نے کام مکمل کر لیا۔"
+finished_title = "\"{title}\" مکمل ہو گیا۔"
+question = "{agent} کا ایک سوال ہے۔"
+question_title = "{agent} کا ایک سوال ہے: {title}۔"
+plan = "{agent} کو منصوبے کی منظوری چاہیے۔"
+plan_title = "{agent} کو منصوبے کی منظوری چاہیے: {title}۔"
+permission = "{agent} کو آپ کی اجازت چاہیے۔"
+permission_title = "{agent} کو آپ کی اجازت چاہیے: {title}۔"
+
+[chrome]
+count_ceiling = "{count}+"
+lines_added = "+{count}"
+lines_removed = "-{count}"
+
+[permissions]
+title = "Clawdi کو رسائی پذیری کی اجازت درکار ہے"
+detail = "Tern کو رسائی پذیری کی اجازت دیں تاکہ Clawdi کہیں بھی ٹائپنگ اور اسکرولنگ پر ردعمل دے سکے۔ اگر رسائی پذیری فعال کرنے کے بعد بھی ٹائپنگ کا پتا نہ چلے تو ان پٹ کی نگرانی میں بھی Tern کو اجازت دیں۔"
+open_accessibility = "رسائی پذیری کھولیں"
+open_input_monitoring = "ان پٹ کی نگرانی کھولیں"
+later = "بعد میں"
+
+[control]
+dragging = "Clawdi کو گھسیٹا جا رہا ہے"
+no_work_area = "ڈسپلے پر کام کرنے کی کوئی جگہ دستیاب نہیں"
+headless_only = "{cursor} اور {pet} صرف ہیڈ لیس موڈ میں دستیاب ہیں؛ لائیو Clawdi اصل پوائنٹر کے ساتھ چلتا ہے"
+unknown_ask = "نامعلوم استفسار `{name}`: متوقع اقدار {values} ہیں"
+unknown_reaction = "نامعلوم ردعمل `{name}`: متوقع اقدار {values} ہیں"
+unknown_skin = "نامعلوم اسکن `{name}`: متوقع اقدار {values} ہیں"
+no_preset = "پری سیٹ `{id}` موجود نہیں"
+yawn_duration = "جمائی کا دورانیہ 0.1 سے 10 سیکنڈ کے درمیان ہونا چاہیے"
+edit_flight = "ترمیم کے دوران اڑان کا دورانیہ 0.1 سے 10 سیکنڈ کے درمیان ہونا چاہیے"
+edit_rise = "ترمیم کے دوران اٹھان پالتو کے قد کے 0 سے 2 گنا کے درمیان ہونی چاہیے"
+bad_file_stat = "فائل کی تفصیلات کا غلط اندراج `{entry}`: متوقع ساخت {syntax} ہے"
+
+[store]
+create = "{path} بنانے میں خرابی: {error}"
+write = "{path} لکھنے میں خرابی: {error}"
+replace = "{path} بدلنے میں خرابی: {error}"
+encode = "JSON انکوڈ کرنے میں خرابی: {error}"
+
+[editor.brush]
+caption = "برش"
+color = "برش کا رنگ"
+color-value = "برش کا رنگ {hex}"
+size = "برش کا سائز"
+
+[editor.button]
+clear-all = "سب صاف کریں"
+clear-part = "حصہ صاف کریں"
+delete = "Delete"
+export = "منتخب اشیا برآمد کریں"
+import = "درآمد کریں"
+rename = "نام بدلیں"
+save = "محفوظ کریں"
+save-custom = "اپنی ترتیب محفوظ کریں"
+
+[editor.color]
+base = "بنیادی رنگ"
+eye-bg = "آنکھ کا پس منظر"
+eye-left = "بائیں آنکھ"
+eye-right = "دائیں آنکھ"
+eyes = "آنکھیں"
+outline = "بیرونی لکیر"
+tooltip = "{label} {hex}"
+
+[editor.dialog]
+cancel = "منسوخ کریں"
+clear-all = "رنگے ہوئے تمام خانے صاف کریں؟"
+clear-part = "{part} کے رنگے ہوئے خانے صاف کریں؟"
+delete = "“{name}” حذف کریں؟"
+export = "پری سیٹ برآمد کریں"
+import = "پری سیٹ درآمد کریں"
+ok = "ٹھیک ہے"
+
+[editor]
+erase = "مٹائیں"
+odd-eye = "مختلف رنگوں کی آنکھیں"
+swatches = "رنگوں کے نمونے"
+title = "Clawdi پیٹرن ایڈیٹر"
+
+[editor.error]
+delete = "پری سیٹ حذف نہیں ہو سکا۔"
+export = "پری سیٹ برآمد نہیں ہو سکا۔"
+import = "پری سیٹ درآمد نہیں ہو سکا۔"
+rename = "پری سیٹ کا نام نہیں بدلا جا سکا۔"
+save = "پری سیٹ محفوظ نہیں ہو سکا۔"
+
+[editor.grid]
+label = "{part} کو رنگنے کا گرڈ"
+
+[editor.name]
+default = "حسبِ پسند"
+field = "پری سیٹ کا نام"
+rename = "پری سیٹ کا نام بدلیں"
+save = "حسبِ پسند پری سیٹ محفوظ کریں"
+
+[editor.part]
+body = "جسم"
+ear-l = "بایاں کان"
+ear-r = "دایاں کان"
+front-l = "اگلا بایاں پنجہ"
+front-r = "اگلا دایاں پنجہ"
+head = "سر"
+label = "حصہ"
+rear-l = "پچھلا بایاں پنجہ"
+rear-r = "پچھلا دایاں پنجہ"
+tail = "دم"
+
+[editor.preset]
+black-cat = "کالی بلی"
+brown-tabby = "بھوری دھاری دار بلی"
+built-in = "پہلے سے شامل"
+built-in-label = "{name}، پہلے سے شامل"
+calico-cat = "تین رنگوں والی بلی"
+cheese-cat = "پنیر رنگ کی بلی"
+custom = "حسبِ پسند"
+custom-label = "{name}، حسبِ پسند"
+default-name = "میرا پری سیٹ"
+mackerel-tabby = "باریک دھاریوں والی بلی"
+russian-blue = "روسی نیلی بلی"
+siamese-cat = "سیامی بلی"
+white-cat = "سفید بلی"
+
+[editor.presets]
+heading = "پری سیٹس"
+
+[editor.status]
+applied = "{name} لاگو ہو گیا"
+deleted = "{name} حذف ہو گیا"
+exported = "{name} برآمد ہو گیا"
+imported = "{count, plural, one {پری سیٹ درآمد ہو گیا} other {{count} پری سیٹس درآمد ہو گئے}}"
+renamed = "پری سیٹ کا نام بدل گیا"
+saved = "{name} محفوظ ہو گیا"

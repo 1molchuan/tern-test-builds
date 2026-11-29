@@ -12,6 +12,7 @@
 //! Not `cx.canvas`: that is a panel of UI nodes (`tern.canvas` blocks), and
 //! [`block`] says so when one is named.
 
+use stencil_i18n::tr;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
 use stencil_canvas::{
@@ -173,8 +174,8 @@ pub fn block(app: &Tern, pane: Option<u64>) -> Result<u64, String> {
 		}
 		return match open.as_slice() {
 			[only] => Ok(*only),
-			[] => Err(format!("No canvas block is open; {OPEN} beside the focused block.")),
-			many => Err(format!("Canvas blocks {many:?} are open; name one.")),
+			[] => Err(tr!("blocks.canvas.no_canvas_block_is_open_open_beside_the_focused", OPEN = OPEN)),
+			many => Err(tr!("blocks.canvas.canvas_blocks_many_are_open_name_one", many = format!("{many:?}"))),
 		};
 	};
 	if open.contains(&id) {
@@ -183,9 +184,9 @@ pub fn block(app: &Tern, pane: Option<u64>) -> Result<u64, String> {
 	let p = app
 		.session
 		.pane(id)
-		.ok_or_else(|| format!("No block {id}."))?;
+		.ok_or_else(|| tr!("blocks.canvas.no_block_id", id = id))?;
 	if p.canvas().is_some() {
-		return Err(format!("Canvas block {id} is still opening."));
+		return Err(tr!("blocks.canvas.canvas_block_id_is_still_opening_2", id = id));
 	}
 	let what = if p.plugin.as_ref().is_some_and(|b| b.kind == CANVAS) {
 		String::from(
@@ -195,7 +196,7 @@ pub fn block(app: &Tern, pane: Option<u64>) -> Result<u64, String> {
 	} else {
 		format!("a {} block, not a canvas block", block_kind(p))
 	};
-	Err(format!("Block {id} is {what}. Canvas blocks (whiteboards) open: {open:?}; {OPEN}."))
+	Err(tr!("blocks.canvas.block_id_is_what_canvas_blocks_whiteboards_open_open", id = id, what = stencil_i18n::Arg::display(&what), open = format!("{open:?}"), OPEN = OPEN))
 }
 
 /// Whether canvas block `id` can be read and edited yet: `None` while it
@@ -203,10 +204,10 @@ pub fn block(app: &Tern, pane: Option<u64>) -> Result<u64, String> {
 pub fn opened(app: &Tern, id: u64) -> Option<Result<(), String>> {
 	match app.stage.canvas(id).map(|v| &v.phase) {
 		Some(Phase::Ready) => Some(Ok(())),
-		Some(Phase::Failed(why)) => Some(Err(format!("canvas block {id} can't open: {why}"))),
+		Some(Phase::Failed(why)) => Some(Err(tr!("blocks.canvas.canvas_block_id_can_t_open_why", id = id, why = stencil_i18n::Arg::display(&why)))),
 		Some(Phase::Loading) => None,
 		None if app.session.pane(id).is_some_and(|p| p.canvas().is_some()) => None,
-		None => Some(Err(format!("canvas block {id} closed"))),
+		None => Some(Err(tr!("blocks.canvas.canvas_block_id_closed", id = id))),
 	}
 }
 
@@ -227,7 +228,7 @@ pub fn read(app: &mut Tern, id: u64, query: &Map<String, Value>) -> Result<Value
 		.keys()
 		.find(|k| !matches!(k.as_str(), "ids" | "area" | "max_shapes"))
 	{
-		return Err(format!("`{key}` is no field of a read; it takes ids, area, max_shapes"));
+		return Err(tr!("blocks.canvas.key_is_no_field_of_a_read_it_takes", key = stencil_i18n::Arg::display(&key)));
 	}
 	drop(super::editor(app, id)?);
 	CanvasView::sync_view(app, id);
@@ -239,7 +240,7 @@ pub fn read(app: &mut Tern, id: u64, query: &Map<String, Value>) -> Result<Value
 		Some(ids) => {
 			let roots = shape_ids(ids, &[])?;
 			if let Some(&gone) = roots.iter().find(|&&id| doc.shape(id).is_none()) {
-				return Err(format!("no shape {gone}"));
+				return Err(tr!("blocks.canvas.no_shape_gone", gone = stencil_i18n::Arg::display(&gone)));
 			}
 			tree(doc, &roots)
 		},
@@ -293,7 +294,7 @@ pub fn read(app: &mut Tern, id: u64, query: &Map<String, Value>) -> Result<Value
 pub fn edit(app: &mut Tern, id: u64, edits: &[Value]) -> Result<Value, String> {
 	drop(super::editor(app, id)?);
 	if edits.is_empty() {
-		return Err(String::from("no edits"));
+		return Err(tr!("blocks.canvas.no_edits").into_owned());
 	}
 	CanvasView::edit(app, id, |editor, measure| {
 		let mut script = Script::default();
@@ -301,7 +302,7 @@ pub fn edit(app: &mut Tern, id: u64, edits: &[Value]) -> Result<Value, String> {
 		for (at, edit) in edits.iter().enumerate() {
 			let applied = edit
 				.as_object()
-				.ok_or_else(|| String::from("an edit is an object"))
+				.ok_or_else(|| tr!("blocks.canvas.an_edit_is_an_object").into_owned())
 				.and_then(|edit| script.apply(&mut batch, edit));
 			if let Err(why) = applied {
 				batch.abandon();
@@ -315,7 +316,7 @@ pub fn edit(app: &mut Tern, id: u64, edits: &[Value]) -> Result<Value, String> {
 		}
 		Ok(script.report(editor))
 	})
-	.ok_or_else(|| format!("canvas block {id} is gone"))?
+	.ok_or_else(|| tr!("blocks.canvas.canvas_block_id_is_gone", id = id))?
 }
 
 /// The page area the user sees, where the camera lands when it flies (as
@@ -569,7 +570,7 @@ impl Script {
 				let (dx, dy) = (number(edit, "dx")?, number(edit, "dy")?);
 				let (x, y) = (number(edit, "x")?, number(edit, "y")?);
 				if [dx, dy, x, y].iter().all(Option::is_none) {
-					return Err(String::from("move takes dx, dy or x, y"));
+					return Err(tr!("blocks.canvas.move_takes_dx_dy_or_x_y").into_owned());
 				}
 				let by = DVec2::new(
 					dx.or_else(|| x.map(|x| x - at.x)).unwrap_or(0.0),
@@ -583,11 +584,11 @@ impl Script {
 				let at = frame_of(batch.editor(), &ids)?;
 				let (w, h) = (number(edit, "w")?, number(edit, "h")?);
 				if w.is_none() && h.is_none() {
-					return Err(String::from("resize takes w or h"));
+					return Err(tr!("blocks.canvas.resize_takes_w_or_h").into_owned());
 				}
 				let (w, h) = (w.unwrap_or(at.w), h.unwrap_or(at.h));
 				if w <= 0.0 || h <= 0.0 {
-					return Err(String::from("w and h must be positive"));
+					return Err(tr!("blocks.canvas.w_and_h_must_be_positive").into_owned());
 				}
 				let x = number(edit, "x")?.unwrap_or(at.x);
 				let y = number(edit, "y")?.unwrap_or(at.y);
@@ -607,12 +608,12 @@ impl Script {
 			"text" => {
 				let ids = ids()?;
 				let &[id] = ids.as_slice() else {
-					return Err(String::from("text takes one `id`"));
+					return Err(tr!("blocks.canvas.text_takes_one_id").into_owned());
 				};
 				let text = edit
 					.get("text")
 					.and_then(Value::as_str)
-					.ok_or("text takes `text`")?;
+					.ok_or(tr!("blocks.canvas.text_takes_text"))?;
 				batch.retext(id, text).map_err(|e| e.to_string())?;
 				self.touched.push(id);
 			},
@@ -620,13 +621,13 @@ impl Script {
 				let ids = ids()?;
 				let edits = style_edits(edit)?;
 				if edits.is_empty() {
-					return Err(String::from("style takes style fields"));
+					return Err(tr!("blocks.canvas.style_takes_style_fields").into_owned());
 				}
 				for (key, style) in edits {
 					if batch.restyle(&ids, style).map_err(|e| e.to_string())? == 0 {
 						self
 							.notes
-							.push(format!("`{key}`: none of these shapes has it, or it already matched"));
+							.push(tr!("blocks.canvas.key_none_of_these_shapes_has_it_or_it", key = stencil_i18n::Arg::display(&key)));
 					}
 				}
 				self.touched.extend(ids);
@@ -666,13 +667,13 @@ impl Script {
 			},
 			"layout" => self.layout(batch, edit)?,
 			"look" => {
-				let look: Look = field(edit, "look")?.ok_or("look takes `look`")?;
+				let look: Look = field(edit, "look")?.ok_or(tr!("blocks.canvas.look_takes_look"))?;
 				batch
 					.run(&[], Command::Look(look))
 					.map_err(|e| e.to_string())?;
 			},
 			"paper" => {
-				let paper: Paper = field(edit, "paper")?.ok_or("paper takes `paper`")?;
+				let paper: Paper = field(edit, "paper")?.ok_or(tr!("blocks.canvas.paper_takes_paper"))?;
 				batch
 					.run(&[], Command::Paper(paper))
 					.map_err(|e| e.to_string())?;
@@ -702,9 +703,9 @@ impl Script {
 				.iter()
 				.map(|group| shape_ids(group, &self.refs))
 				.collect::<Result<_, _>>()?,
-			(None, Some(_)) => return Err(String::from("`groups` is a list of id lists")),
+			(None, Some(_)) => return Err(tr!("blocks.canvas.groups_is_a_list_of_id_lists").into_owned()),
 			(Some(_), Some(_)) => {
-				return Err(String::from("layout takes `ids` or `groups`, not both"));
+				return Err(tr!("blocks.canvas.layout_takes_ids_or_groups_not_both").into_owned());
 			},
 			(None, None) => {
 				return Err(String::from(
@@ -714,7 +715,7 @@ impl Script {
 		};
 		let mut seen = HashSet::default();
 		if let Some(twice) = items.iter().flatten().find(|&&id| !seen.insert(id)) {
-			return Err(format!("shape {twice} is in the layout twice"));
+			return Err(tr!("blocks.canvas.shape_twice_is_in_the_layout_twice", twice = stencil_i18n::Arg::display(&twice)));
 		}
 		let frames = items
 			.iter()
@@ -737,7 +738,7 @@ impl Script {
 					));
 				}
 				if cols < 1.0 || cols.fract() != 0.0 {
-					return Err(String::from("`cols` is a whole number, 1 or more"));
+					return Err(tr!("blocks.canvas.cols_is_a_whole_number_1_or_more").into_owned());
 				}
 				grid(&frames, cols as usize, gap, start)
 			},
@@ -745,7 +746,7 @@ impl Script {
 				let horizontal = match axis {
 					"horizontal" => true,
 					"vertical" => false,
-					_ => return Err(String::from("`axis` takes horizontal, vertical")),
+					_ => return Err(tr!("blocks.canvas.axis_takes_horizontal_vertical").into_owned()),
 				};
 				line(&frames, horizontal, gap, start, edge)?
 			},
@@ -755,7 +756,7 @@ impl Script {
 				));
 			},
 			(None, None) => {
-				return Err(String::from("layout takes `axis` (a row or column) or `cols` (a grid)"));
+				return Err(tr!("blocks.canvas.layout_takes_axis_a_row_or_column_or_cols").into_owned());
 			},
 		};
 		for ((ids, frame), to) in items.iter().zip(&frames).zip(places) {
@@ -779,7 +780,7 @@ impl Script {
 		gap: f64,
 	) -> Result<(), String> {
 		if ids.len() < 2 {
-			return Err(String::from("distribute with a `gap` takes two or more shapes"));
+			return Err(tr!("blocks.canvas.distribute_with_a_gap_takes_two_or_more_shapes").into_owned());
 		}
 		let mut boxes = ids
 			.iter()
@@ -817,16 +818,16 @@ impl Script {
 			edit
 				.get("points")
 				.and_then(Value::as_array)
-				.ok_or_else(|| format!("{kind} takes `points`"))?
+				.ok_or_else(|| tr!("blocks.canvas.kind_takes_points", kind = stencil_i18n::Arg::display(&kind)))?
 				.iter()
-				.map(|p| point(p).ok_or_else(|| String::from("a point is [x, y]")))
+				.map(|p| point(p).ok_or_else(|| tr!("blocks.canvas.a_point_is_x_y").into_owned()))
 				.collect::<Result<Vec<_>, _>>()
 		};
 		let place = |key: &str| {
 			edit
 				.get(key)
 				.and_then(point)
-				.ok_or_else(|| format!("a line takes `{key}` [x, y]; arrows attach to shapes"))
+				.ok_or_else(|| tr!("blocks.canvas.a_line_takes_key_x_y_arrows_attach_to", key = stencil_i18n::Arg::display(&key)))
 		};
 		Ok(match kind {
 			"rect" | "ellipse" | "diamond" | "triangle" | "hexagon" | "parallelogram" | "star"
@@ -846,7 +847,7 @@ impl Script {
 			"line" => Make::Line { from: place("from_point")?, to: place("to_point")? },
 			"polygon" => Make::Polygon { points: points()?, label: text },
 			"curve" => {
-				Make::Curve { points: points()?, closed: field(edit, "closed")?.unwrap_or(false) }
+				Make::Curve { points: points()?, closed: field(edit, &tr!("blocks.canvas.closed"))?.unwrap_or(false) }
 			},
 			"ink" => Make::Ink { points: points()?, pen: Pen::Ink },
 			"highlight" => Make::Ink { points: points()?, pen: Pen::Highlighter },
@@ -854,16 +855,16 @@ impl Script {
 				let path = edit
 					.get("path")
 					.and_then(Value::as_str)
-					.ok_or("image takes a `path`")?;
+					.ok_or(tr!("blocks.canvas.image_takes_a_path"))?;
 				#[cfg(native)]
 				{
 					let bytes = std::fs::read(expand_home(path))
-						.map_err(|e| format!("can't read {path}: {e}"))?;
+						.map_err(|e| tr!("blocks.canvas.can_t_read_path_e", path = stencil_i18n::Arg::display(&path), e = stencil_i18n::Arg::display(&e)))?;
 					Make::Image { bytes, at: at()?, width: number(edit, "w")? }
 				}
 				// A browser tab reads no files of its own.
 				#[cfg(wasm)]
-				return Err(format!("can't read {path}: a browser tab has no files"));
+				return Err(tr!("blocks.canvas.can_t_read_path_a_browser_tab_has_no", path = stencil_i18n::Arg::display(&path)));
 			},
 		})
 	}
@@ -879,14 +880,14 @@ impl Script {
 		let given = |key| edit.get(key).filter(|v| !v.is_null());
 		match (given(shape_key), given(point_key)) {
 			(Some(shape @ Value::String(_)), None) => Ok(End::Shape(shape_ids(shape, &self.refs)?[0])),
-			(Some(_), None) => Err(format!("`{shape_key}` is a shape id or ref")),
+			(Some(_), None) => Err(tr!("blocks.canvas.shape_key_is_a_shape_id_or_ref", shape_key = stencil_i18n::Arg::display(&shape_key))),
 			(None, Some(value)) => point(value)
 				.map(End::Point)
-				.ok_or_else(|| format!("`{point_key}` is a point [x, y]")),
+				.ok_or_else(|| tr!("blocks.canvas.point_key_is_a_point_x_y", point_key = stencil_i18n::Arg::display(&point_key))),
 			(Some(_), Some(_)) => {
-				Err(format!("an arrow end takes `{shape_key}` or `{point_key}`, not both"))
+				Err(tr!("blocks.canvas.an_arrow_end_takes_shape_key_or_point_key", shape_key = stencil_i18n::Arg::display(&shape_key), point_key = stencil_i18n::Arg::display(&point_key)))
 			},
-			(None, None) => Err(format!("an arrow takes `{shape_key}` or `{point_key}`")),
+			(None, None) => Err(tr!("blocks.canvas.an_arrow_takes_shape_key_or_point_key", shape_key = stencil_i18n::Arg::display(&shape_key), point_key = stencil_i18n::Arg::display(&point_key))),
 		}
 	}
 
@@ -946,14 +947,14 @@ fn op(edit: &Map<String, Value>) -> Result<&str, String> {
 	let ops = OPS.join(", ");
 	match (edit.get("op").and_then(Value::as_str), edit.get("type").and_then(Value::as_str)) {
 		(Some(op), _) if OPS.contains(&op) => Ok(op),
-		(Some(op), _) => Err(format!("unknown op `{op}`; ops: {ops}")),
+		(Some(op), _) => Err(tr!("blocks.canvas.unknown_op_op_ops_ops", op = stencil_i18n::Arg::display(&op), ops = stencil_i18n::Arg::display(&ops))),
 		(None, Some(kind)) if TYPES.contains(&kind) => Err(format!(
 			"an edit needs an `op`; to make a {kind}: {{\"op\": \"add\", \"type\": \"{kind}\", …}}"
 		)),
 		(None, Some(kind)) if OPS.contains(&kind) => {
 			Err(format!("`{kind}` is an op, not a type: {{\"op\": \"{kind}\", …}}"))
 		},
-		(None, _) => Err(format!("an edit needs an `op`: {ops}")),
+		(None, _) => Err(tr!("blocks.canvas.an_edit_needs_an_op_ops", ops = stencil_i18n::Arg::display(&ops))),
 	}
 }
 
@@ -964,9 +965,9 @@ fn check_type(kind: &str) -> Result<(), String> {
 	}
 	let types = TYPES.join(", ");
 	Err(match kind {
-		"" => format!("add takes a `type`: {types}"),
+		"" => tr!("blocks.canvas.add_takes_a_type_types", types = stencil_i18n::Arg::display(&types)),
 		op if OPS.contains(&op) => format!("`{op}` is an op, not a type: {{\"op\": \"{op}\", …}}"),
-		other => format!("unknown type `{other}`; types: {types}"),
+		other => tr!("blocks.canvas.unknown_type_other_types_types", other = stencil_i18n::Arg::display(&other), types = stencil_i18n::Arg::display(&types)),
 	})
 }
 
@@ -1033,7 +1034,7 @@ fn stray(op: &str, kind: &str, key: &str) -> String {
 /// The edit's `gap`: zero or more, else [`GAP`].
 fn gap(edit: &Map<String, Value>) -> Result<f64, String> {
 	match number(edit, "gap")? {
-		Some(gap) if gap < 0.0 => Err(String::from("`gap` is zero or more")),
+		Some(gap) if gap < 0.0 => Err(tr!("blocks.canvas.gap_is_zero_or_more").into_owned()),
 		gap => Ok(gap.unwrap_or(GAP)),
 	}
 }
@@ -1053,10 +1054,10 @@ fn line(
 		(true, Some("middle") | None) | (false, Some("center") | None) => 0.5,
 		(true, Some("bottom")) | (false, Some("right")) => 1.0,
 		(true, Some(_)) => {
-			return Err(String::from("a row lines up at `edge` top, middle or bottom"));
+			return Err(tr!("blocks.canvas.a_row_lines_up_at_edge_top_middle_or").into_owned());
 		},
 		(false, Some(_)) => {
-			return Err(String::from("a column lines up at `edge` left, center or right"));
+			return Err(tr!("blocks.canvas.a_column_lines_up_at_edge_left_center_or").into_owned());
 		},
 	};
 	let (along, across) = if horizontal {
@@ -1122,7 +1123,7 @@ fn cramped(editor: &Editor, touched: &HashSet<Id>) -> Vec<String> {
 		.collect()
 }
 
-/// The style fields of `edit` as style edits, each with its field.
+/// The style fields of `edit` as style edits, each with its JSON protocol key.
 fn style_edits(edit: &Map<String, Value>) -> Result<Vec<(&'static str, StyleEdit)>, String> {
 	let fill = match edit.get("fill") {
 		None => None,
@@ -1177,7 +1178,7 @@ fn field<T: DeserializeOwned>(edit: &Map<String, Value>, key: &str) -> Result<Op
 		None | Some(Value::Null) => Ok(None),
 		Some(value) => serde_json::from_value(value.clone())
 			.map(Some)
-			.map_err(|e| format!("`{key}`: {e}")),
+			.map_err(|e| tr!("blocks.canvas.key_e", key = stencil_i18n::Arg::display(&key), e = stencil_i18n::Arg::display(&e))),
 	}
 }
 
@@ -1189,13 +1190,13 @@ fn number(edit: &Map<String, Value>, key: &str) -> Result<Option<f64>, String> {
 			.as_f64()
 			.filter(|n| n.is_finite())
 			.map(Some)
-			.ok_or_else(|| format!("`{key}` is a number")),
+			.ok_or_else(|| tr!("blocks.canvas.key_is_a_number", key = stencil_i18n::Arg::display(&key))),
 	}
 }
 
 /// Number field `key` of `edit`.
 fn need(edit: &Map<String, Value>, key: &str) -> Result<f64, String> {
-	number(edit, key)?.ok_or_else(|| format!("`{key}` is missing"))
+	number(edit, key)?.ok_or_else(|| tr!("blocks.canvas.key_is_missing", key = stencil_i18n::Arg::display(&key)))
 }
 
 /// `[x, y]` or `{"x", "y"}`.
@@ -1210,7 +1211,7 @@ fn point(value: &Value) -> Option<DVec2> {
 
 /// `{"x", "y", "w", "h"}` as a page rectangle.
 pub fn rect(value: &Value) -> Result<DRect, String> {
-	area(value.as_object().ok_or("an area is {x, y, w, h}")?)
+	area(value.as_object().ok_or(tr!("blocks.canvas.an_area_is_x_y_w_h", shape = "{x, y, w, h}"))?)
 }
 
 /// The `x`, `y`, `w` and `h` of `fields` as a page rectangle.
@@ -1226,12 +1227,12 @@ pub fn shape_ids(value: &Value, refs: &[(String, Id)]) -> Result<Vec<Id>, String
 		Value::String(word) => vec![word.as_str()],
 		Value::Array(words) => words
 			.iter()
-			.map(|w| w.as_str().ok_or("shape ids are strings"))
+			.map(|w| w.as_str().ok_or(tr!("blocks.canvas.shape_ids_are_strings")))
 			.collect::<Result<_, _>>()?,
-		_ => return Err(String::from("this edit takes `ids`")),
+		_ => return Err(tr!("blocks.canvas.this_edit_takes_ids").into_owned()),
 	};
 	if words.is_empty() {
-		return Err(String::from("`ids` is empty"));
+		return Err(tr!("blocks.canvas.ids_is_empty").into_owned());
 	}
 	words
 		.into_iter()
@@ -1254,7 +1255,7 @@ pub fn shape_ids(value: &Value, refs: &[(String, Id)]) -> Result<Vec<Id>, String
 /// The page box of the frames of `ids`.
 pub fn frame_of(editor: &Editor, ids: &[Id]) -> Result<DRect, String> {
 	ids.iter()
-		.map(|&id| editor.frame(id).ok_or_else(|| format!("no shape {id}")))
+		.map(|&id| editor.frame(id).ok_or_else(|| tr!("blocks.canvas.no_shape_id", id = stencil_i18n::Arg::display(&id))))
 		.reduce(|a, b| Ok(a?.union(&b?)))
-		.unwrap_or_else(|| Err(String::from("no shapes")))
+		.unwrap_or_else(|| Err(tr!("blocks.canvas.no_shapes").into_owned()))
 }

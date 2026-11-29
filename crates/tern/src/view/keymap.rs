@@ -126,6 +126,7 @@ use std::{
 	str::FromStr,
 };
 
+use stencil_i18n::tr;
 use stencil_code::keys::Chord as CodeChord;
 use stencil_editor::markdown::keys::Chord as MarkdownChord;
 use stencil_kit::Kbds;
@@ -1184,8 +1185,14 @@ fn prefix_spelled<'a>(
 	let spelled = settings.keymap_prefix.as_str();
 	match keybind_keys(keyboard, spelled).as_deref() {
 		Ok([chord]) if chord.tapped().is_none() => return spelled,
-		Ok([_]) => errors.push(format!("`keymap_prefix`: `{spelled}` is a modifier alone")),
-		Ok(_) => errors.push(format!("`keymap_prefix`: `{spelled}` is a sequence")),
+		Ok([_]) => errors.push(tr!(
+			"stage.keymap.keymap_prefix_is_a_modifier_alone",
+			spelled = AsRef::<str>::as_ref(&spelled),
+		)),
+		Ok(_) => errors.push(tr!(
+			"stage.keymap.keymap_prefix_is_a_sequence",
+			spelled = AsRef::<str>::as_ref(&spelled),
+		)),
 		Err(err) => errors.push(format!("`keymap_prefix`: {err}")),
 	}
 	DEFAULT_PREFIX
@@ -1225,8 +1232,11 @@ pub fn hotkey_chord(settings: &Settings, spelled: &str) -> Option<Result<Shortcu
 	}
 	Some(match keybind_keys(settings.keyboard(), spelled).as_deref() {
 		Ok([chord]) if chord.tapped().is_none() => Ok(chord.clone()),
-		Ok([_]) => Err(format!("`{spelled}` is a modifier alone")),
-		Ok(_) => Err(format!("`{spelled}` is a sequence")),
+		Ok([_]) => Err(tr!(
+			"stage.keymap.is_a_modifier_alone",
+			spelled = AsRef::<str>::as_ref(&spelled),
+		)),
+		Ok(_) => Err(tr!("stage.keymap.is_a_sequence", spelled = AsRef::<str>::as_ref(&spelled))),
 		Err(err) => Err(format!("`{spelled}`: {err}")),
 	})
 }
@@ -1239,7 +1249,10 @@ pub fn extra_key(settings: &Settings, spelled: &str) -> Result<Vec<Shortcut>, St
 	let keys = keybind_keys(settings.keyboard(), spelled.trim())
 		.map_err(|err| format!("`{spelled}`: {err}"))?;
 	if keys.iter().any(|chord| chord.tapped().is_some()) {
-		return Err(format!("`{spelled}` is a modifier alone"));
+		return Err(tr!(
+			"stage.keymap.is_a_modifier_alone",
+			spelled = AsRef::<str>::as_ref(&spelled),
+		));
 	}
 	Ok(keys)
 }
@@ -1340,7 +1353,11 @@ fn user_layer(
 					.map_err(|err| errors.push(format!("`{spelled}`: {err}")))
 					.ok()?;
 				if keys.len() > 1 && matches!(action, Action::Code(_) | Action::Markdown(_)) {
-					errors.push(format!("`{spelled}`: `{name}` runs on one chord, not a sequence"));
+					errors.push(tr!(
+						"stage.keymap.runs_on_one_chord_not_a_sequence",
+						spelled = AsRef::<str>::as_ref(&spelled),
+						name = AsRef::<str>::as_ref(&name),
+					));
 					return None;
 				}
 				Some(action)
@@ -1361,7 +1378,10 @@ fn user_layer(
 	let mut kept = Layer::new();
 	for ((entry, starts), spelled) in layer.into_iter().zip(starts).zip(names) {
 		if starts {
-			errors.push(format!("`{spelled}`: starts sequences, so it waits for their next key"));
+			errors.push(tr!(
+				"stage.keymap.starts_sequences_so_it_waits_for_their",
+				spelled = AsRef::<str>::as_ref(&spelled),
+			));
 		} else {
 			kept.push(entry);
 		}
@@ -1538,17 +1558,18 @@ fn physical(keyboard: Keyboard, chord: &Shortcut) -> Shortcut {
 /// How `keys` read on the keyboard in effect, as keycaps: each chord's
 /// ([`chord_caps`]: `⌃`, `⇧`, `T` on Apple keyboards, `Ctrl`, `Shift`, `T`
 /// on PCs), [`Kbds::THEN`] between a sequence's chords.
-pub fn caps(keys: &[Shortcut]) -> Vec<&'static str> {
+pub fn caps(keys: &[Shortcut]) -> Vec<Cow<'static, str>> {
 	caps_on(keyboard(), keys)
 }
 
 /// [`caps`] on `keyboard`.
-fn caps_on(keyboard: Keyboard, keys: &[Shortcut]) -> Vec<&'static str> {
-	let mut caps = Vec::new();
-	for (i, chord) in keys.iter().enumerate() {
-		if i > 0 {
-			caps.push(Kbds::THEN);
-		}
+fn caps_on(keyboard: Keyboard, keys: &[Shortcut]) -> Vec<Cow<'static, str>> {
+	let Some((first, rest)) = keys.split_first() else {
+		return Vec::new();
+	};
+	let mut caps = chord_caps(keyboard, first);
+	for chord in rest {
+		caps.push(Cow::Borrowed(Kbds::THEN));
 		caps.extend(chord_caps(keyboard, chord));
 	}
 	caps
@@ -1559,7 +1580,7 @@ fn caps_on(keyboard: Keyboard, keys: &[Shortcut]) -> Vec<&'static str> {
 /// by name in Windows' order, Ctrl for `primary` and Win (Linux: Super, a
 /// swapped Mac: Cmd) for `secondary`, and named keys by name (`Ctrl`, `Shift`,
 /// `Enter`). A tap shows its modifier (`⌘`, on PCs `Ctrl`).
-fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<&'static str> {
+fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<Cow<'static, str>> {
 	if let Some(flag) = shortcut.tapped() {
 		return modifier_caps_on(keyboard, flag);
 	}
@@ -1567,20 +1588,24 @@ fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<&'static str> {
 	if !keyboard.is_pc() {
 		return caps;
 	}
-	let key = caps.pop().unwrap_or("?");
+	let key = pc_key(&shortcut.key)
+		.map(Cow::Borrowed)
+		.or_else(|| caps.pop())
+		.unwrap_or(Cow::Borrowed("?"));
 	let m = shortcut.mods;
 	let win = match keyboard {
 		Keyboard::Linux => "Super",
 		Keyboard::Swapped => "Cmd",
 		_ => "Win",
 	};
-	let mut out: Vec<&'static str> =
+	caps.clear();
+	caps.extend(
 		[(m.primary, "Ctrl"), (m.secondary, win), (m.alt, "Alt"), (m.shift, "Shift")]
 			.into_iter()
-			.filter_map(|(held, name)| held.then_some(name))
-			.collect();
-	out.push(pc_key(&shortcut.key).unwrap_or(key));
-	out
+			.filter_map(|(held, name)| held.then_some(Cow::Borrowed(name))),
+	);
+	caps.push(key);
+	caps
 }
 
 /// Modifiers `mods` alone as one [`label`] on the keyboard in effect, as a
@@ -1591,7 +1616,7 @@ pub fn modifier_label(mods: Modifiers) -> String {
 }
 
 /// The keycaps of modifiers `mods` alone on `keyboard`.
-fn modifier_caps_on(keyboard: Keyboard, mods: Modifiers) -> Vec<&'static str> {
+fn modifier_caps_on(keyboard: Keyboard, mods: Modifiers) -> Vec<Cow<'static, str>> {
 	let mut caps = chord_caps(keyboard, &Shortcut { key: Key::Char('a'), mods });
 	caps.pop();
 	caps
@@ -1639,7 +1664,7 @@ const fn pc_key(key: &Key) -> Option<&'static str> {
 
 /// The keycaps of the keys shown for `action` (the keymap's first), empty
 /// when no key runs it.
-pub fn shown_caps(action: &Action) -> Vec<&'static str> {
+pub fn shown_caps(action: &Action) -> Vec<Cow<'static, str>> {
 	let keymap = current();
 	keymap.keys(action).next().map_or_default(caps)
 }
@@ -1647,13 +1672,23 @@ pub fn shown_caps(action: &Action) -> Vec<&'static str> {
 /// Keycaps ([`caps`]) as one label: each chord run together on Apple
 /// keyboards (`⌃⇧T`), `+`-joined on PCs (`Ctrl+Shift+T`), a sequence's
 /// chords spaced (`⌃B %`).
-pub fn label(caps: &[&str]) -> String {
+pub fn label(caps: &[Cow<'static, str>]) -> String {
 	let pc = keyboard().is_pc();
-	let chords: Vec<String> = caps
-		.split(|&cap| cap == Kbds::THEN)
-		.map(|chord| if pc { chord.join("+") } else { chord.concat() })
-		.collect();
-	chords.join(" ")
+	let mut label = String::new();
+	let mut joined = false;
+	for cap in caps {
+		if cap == Kbds::THEN {
+			label.push(' ');
+			joined = false;
+			continue;
+		}
+		if pc && joined {
+			label.push('+');
+		}
+		label.push_str(cap);
+		joined = true;
+	}
+	label
 }
 
 /// [`shown_caps`] as one [`label`]; empty when no key runs `action`.
@@ -2090,11 +2125,11 @@ mod tests {
 		let (map, _) = Keymap::on(Keyboard::Windows, &Settings::default(), &[]);
 		let shown = |action: Action| {
 			let first = map.keys(&action).next();
-			first.map(|keys| caps_on(Keyboard::Windows, keys))
+			caps_on(Keyboard::Windows, first.expect("bound"))
 		};
-		assert_eq!(shown(Action::Run(Command::NewTab)), Some(vec!["Ctrl", "Shift", "T"]));
-		assert_eq!(shown(Action::Run(Command::SplitRight)), Some(vec!["Ctrl", "Shift", "Enter"]));
-		assert_eq!(shown(Action::Focus(Dir::Left)), Some(vec!["Ctrl", "Alt", "Shift", "←"]));
+		assert_eq!(shown(Action::Run(Command::NewTab)), ["Ctrl", "Shift", "T"]);
+		assert_eq!(shown(Action::Run(Command::SplitRight)), ["Ctrl", "Shift", "Enter"]);
+		assert_eq!(shown(Action::Focus(Dir::Left)), ["Ctrl", "Alt", "Shift", "←"]);
 		// The Super key (reported as `secondary`) by Linux's name.
 		assert_eq!(caps_on(Keyboard::Linux, &keys("ctrl+k")), ["Super", "K"]);
 		assert_eq!(caps_on(Keyboard::Apple, &keys("ctrl+shift+t")), ["⌃", "⇧", "T"]);
@@ -2113,9 +2148,13 @@ mod tests {
 			let action = Action::Run(command);
 			let keys = map.keys(&action).next().expect("bound on PCs");
 			let caps = caps_on(Keyboard::Windows, keys);
-			assert_eq!(caps.first(), Some(&"Ctrl"), "{command:?}: {caps:?}");
+			assert_eq!(
+				caps.first().map(Cow::as_ref),
+				Some("Ctrl"),
+				"{command:?}: {caps:?}"
+			);
 			assert!(
-				caps.iter().all(|cap| !["⌘", "⌥", "⌃", "⇧"].contains(cap)),
+				caps.iter().all(|cap| !["⌘", "⌥", "⌃", "⇧"].contains(&cap.as_ref())),
 				"{command:?}: {caps:?}"
 			);
 		}

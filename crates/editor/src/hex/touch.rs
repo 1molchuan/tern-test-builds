@@ -93,7 +93,7 @@ pub fn zero_runs(bytes: &[u8], first: u64) -> Vec<Range<u64>> {
 pub fn fold_label(rows: &Range<u64>) -> (String, String) {
 	let n = rows.end - rows.start;
 	let range = format!("0x{:X}–0x{:X}", rows.start * ROW as u64, rows.end * ROW as u64 - 1);
-	(range, format!(" · {n} {} of ", if n == 1 { "row" } else { "rows" }))
+	(range, stencil_i18n::tr!("data_hex.fold_rows", count = n))
 }
 
 /// A byte read the ways the inspector shows (`bytes`: it and up to three
@@ -153,7 +153,14 @@ impl Reading {
 }
 
 /// The grid's labels, in [`Reading::values`]' order.
-const LABELS: [&str; 6] = ["hex", "char", "u8", "u16 le", "i8", "u32 le"];
+const LABEL_KEYS: [&str; 6] = [
+	"data_hex.hex",
+	"data_hex.char",
+	"data_hex.u8",
+	"data_hex.u16_le",
+	"data_hex.i8",
+	"data_hex.u32_le",
+];
 
 /// One item of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -206,8 +213,10 @@ enum Hit {
 struct Card {
 	/// The card.
 	root:   NodeId,
-	/// `0x4C` in its header.
+	/// The styled address and surrounding text in its header.
+	before: NodeId,
 	at:     NodeId,
+	after:  NodeId,
 	/// The grid's values.
 	values: [NodeId; 6],
 	/// Its rise.
@@ -258,22 +267,22 @@ impl Touch {
 		let r = ui!(ui, root =>
 			<div class="ed-hx-touch">
 				<div ref=list class="ed-hx-list"/>
-				<div ref=card class="ed-hx-insp" role="group" aria-label="Byte inspector" hidden>
+				<div ref=card class="ed-hx-insp" role="group" aria-label={stencil_i18n::tr!("data_hex.inspector")} hidden>
 					<div class="ed-hx-ih">
-						<span>"Byte "</span>
+						<span ref=before/>
 						<span ref=at class="ed-hx-mn"/>
-						<span>" · selected"</span>
-						<button ref=copy class="ed-hx-copy tp-press">"Copy"</button>
+						<span ref=after/>
+						<button ref=copy class="ed-hx-copy tp-press">{stencil_i18n::tr!("data_hex.copy")}</button>
 					</div>
 					<div ref=grid class="ed-hx-grid"/>
 				</div>
 			</div>
 		);
 		let mut values = [r.grid; 6];
-		for (label, value) in LABELS.iter().zip(&mut values) {
+		for (key, value) in LABEL_KEYS.into_iter().zip(&mut values) {
 			let k = ui.create(Tag::Span);
 			ui.add_class(k, "ed-hx-k");
-			ui.append_text(k, label);
+			ui.append_text(k, &stencil_i18n::tr!(key));
 			ui.append(r.grid, k);
 			*value = ui.create(Tag::Span);
 			ui.add_class(*value, "ed-hx-v");
@@ -293,7 +302,14 @@ impl Touch {
 		Self {
 			layer:   r.root,
 			list:    r.list,
-			card:    Card { root: r.card, at: r.at, values, run: None },
+			card:    Card {
+				root: r.card,
+				before: r.before,
+				at: r.at,
+				after: r.after,
+				values,
+				run: None,
+			},
 			top:     0,
 			into:    0.0,
 			pan:     None,
@@ -587,9 +603,17 @@ impl HexView {
 		let card = t.card.root;
 		if let (Some(at), Some(reading)) = (t.picked, reading) {
 			self.sel = (at, at + 1);
-			let mut s = String::with_capacity(12);
-			let _ = write!(s, "0x{at:X}");
-			ui.set_text(t.card.at, &s);
+			// Keep the address monospace, wherever the translation places it.
+			const ADDRESS: &str = "\u{fffc}";
+			let label = stencil_i18n::tr!("data_hex.selected_byte", address = ADDRESS);
+			let (before, address, after) = if let Some((before, after)) = label.split_once(ADDRESS) {
+				(before, format!("0x{at:X}"), after)
+			} else {
+				(label.as_str(), String::new(), "")
+			};
+			ui.set_text(t.card.before, before);
+			ui.set_text(t.card.at, &address);
+			ui.set_text(t.card.after, after);
 			for (node, value) in t.card.values.iter().zip(reading.values()) {
 				ui.set_text(*node, &value);
 			}
@@ -631,7 +655,7 @@ impl HexView {
 		};
 		let hex = format!("{b:02x}");
 		ui.copy(hex.clone());
-		stencil_kit::toast(ui, "Copied", &hex);
+		stencil_kit::toast(ui, &stencil_i18n::tr!("data_hex.copied"), &hex);
 	}
 
 	/// Closes the inspector; whether it was open (Esc's).

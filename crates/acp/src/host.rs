@@ -178,7 +178,7 @@ impl Host {
 					.and_then(|request| self.wait(id, &request))
 					.transpose();
 			},
-			_ => Err(RpcError::new(RpcError::METHOD_NOT_FOUND, format!("{method} is not supported"))),
+			_ => Err(RpcError::new(RpcError::METHOD_NOT_FOUND, stencil_i18n::tr!("error.unsupported_method", method = method))),
 		})
 	}
 
@@ -238,7 +238,7 @@ impl Host {
 			.output_byte_limit
 			.map(|limit| usize::try_from(limit).unwrap_or(usize::MAX));
 		let run = start(command, limit, &self.wake).map_err(|error| {
-			RpcError::new(RpcError::INTERNAL, format!("couldn't run {}: {error}", request.command))
+			RpcError::new(RpcError::INTERNAL, stencil_i18n::tr!("error.run", command = request.command.as_str(), error = error.to_string()))
 		})?;
 		let id = format!("term-{}", self.next);
 		self.next += 1;
@@ -418,7 +418,7 @@ fn reply(response: impl Serialize) -> Result<Value, RpcError> {
 
 /// `-32002` for terminal `id`.
 fn unknown_terminal(id: &str) -> RpcError {
-	RpcError::new(RpcError::RESOURCE_NOT_FOUND, format!("there is no terminal {id}"))
+	RpcError::new(RpcError::RESOURCE_NOT_FOUND, stencil_i18n::tr!("error.terminal", id = id))
 }
 
 /// `fs/read_text_file`: the file's text (lossy UTF-8), or `limit` lines of
@@ -427,9 +427,9 @@ fn read_text_file(request: &acp::ReadTextFileRequest) -> Result<Value, RpcError>
 	let path = &request.path;
 	let bytes = fs::read(path).map_err(|error| {
 		if error.kind() == io::ErrorKind::NotFound {
-			RpcError::new(RpcError::RESOURCE_NOT_FOUND, format!("{} does not exist", path.display()))
+			RpcError::new(RpcError::RESOURCE_NOT_FOUND, stencil_i18n::tr!("error.not_found", path = path.display().to_string()))
 		} else {
-			RpcError::new(RpcError::INTERNAL, format!("couldn't read {}: {error}", path.display()))
+			RpcError::new(RpcError::INTERNAL, stencil_i18n::tr!("error.read", path = path.display().to_string(), error = error.to_string()))
 		}
 	})?;
 	let text = String::from_utf8_lossy(&bytes);
@@ -455,11 +455,11 @@ fn write_text_file(request: &acp::WriteTextFileRequest) -> Result<Value, RpcErro
 	if !path.is_absolute() {
 		return Err(RpcError::new(
 			RpcError::INVALID_PARAMS,
-			format!("{} is not an absolute path", path.display()),
+			stencil_i18n::tr!("error.relative_path", path = path.display().to_string()),
 		));
 	}
 	write_atomically(path, request.content.as_bytes()).map_err(|error| {
-		RpcError::new(RpcError::INTERNAL, format!("couldn't write {}: {error}", path.display()))
+		RpcError::new(RpcError::INTERNAL, stencil_i18n::tr!("error.write", path = path.display().to_string(), error = error.to_string()))
 	})?;
 	reply(acp::WriteTextFileResponse::new())
 }

@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "geen toegankelijke naam"
+untitled = "alleen een pictogram, geen titel"
+
+[shortcut]
+insert = "Ins"
+space = "Spatie"
+missing_key = "geen toets opgegeven"
+unknown_modifier = "onbekende wijzigingstoets `{part}`"
+unknown_key = "onbekende toets `{part}`"
+
+[touch]
+covered = "de meeste tikken komen terecht op het element dat eroverheen ligt"
+cut = "afgesneden door de schermrand of een kader dat niet kan scrollen"
+tiny = "minder dan 24 px breed (minimum volgens WCAG 2.5.8)"
+small = "minder dan 32 px breed"
+hidden = "pas zichtbaar bij aanwijzen of focus"
+ghost = "onzichtbaar, maar vangt wel tikken op"
+overlap = "tekst overlapt andere tekst"
+tiny_text = "tekst kleiner dan 11 px"
+key_hint = "een afgebeelde toets: een instructie die je op een aanraakscherm niet kunt volgen"
+grip = "een formaatgreep die bij het tikken in de weg zit"

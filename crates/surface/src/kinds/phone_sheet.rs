@@ -15,6 +15,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
+use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_ui::{
 	Event, EventKind, HasUi, InlineStyle, NodeId, PointerButton, Tag, Ui, css::Property as P,
@@ -83,7 +84,7 @@ pub fn build<A: HasUi>(cx: &mut Cx<'_, A>, root: NodeId, card: NodeId, head: Nod
 	ui.add_class(done, "sf-ov-done");
 	ui.add_class(done, "tp-press");
 	ui.add_class(done, "tp-btn");
-	ui.set_text(done, "Done");
+	ui.set_text(done, &tr!("phone_sheet.done"));
 	ui.append(head, done);
 	cx.on(done, EventKind::Click, |st: &mut State, _ui, ev: &mut Event| {
 		ev.stop();
@@ -181,14 +182,14 @@ impl Strip {
 		ui.add_class(head, "ph-strip-head");
 		let title = ui.create(Tag::Span);
 		ui.add_class(title, "t");
-		ui.set_text(title, "Commands");
+		ui.set_text(title, &tr!("phone_sheet.commands"));
 		let count = ui.create(Tag::Span);
 		ui.add_class(count, "n");
 		let done = ui.create(Tag::Button);
 		ui.add_class(done, "sf-ov-done");
 		ui.add_class(done, "tp-press");
 		ui.add_class(done, "tp-btn");
-		ui.set_text(done, "Done");
+		ui.set_text(done, &tr!("phone_sheet.done"));
 		ui.append(head, title);
 		ui.append(head, count);
 		ui.append(head, done);
@@ -202,7 +203,7 @@ impl Strip {
 		ui.set_text(slash, "/");
 		let label = ui.create(Tag::Span);
 		ui.add_class(label, "t");
-		ui.set_text(label, "All commands");
+		ui.set_text(label, &tr!("phone_sheet.all_commands"));
 		let total = ui.create(Tag::Span);
 		ui.add_class(total, "n");
 		let chev = ui.create(Tag::Span);

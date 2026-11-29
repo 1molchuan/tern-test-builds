@@ -219,6 +219,7 @@ pub mod grammar;
 mod hooks;
 #[cfg(native)]
 mod hung_gpus;
+mod i18n;
 mod launch;
 mod menus;
 #[cfg(native)]
@@ -323,6 +324,15 @@ pub trait Doc: HasUi + 'static {
 	/// The window exists (host services are available, other windows can be
 	/// opened). Called once, after [`Doc::waker`] (windows only).
 	fn attached(&mut self, _host: &mut Host) {}
+
+	/// The active locale or translation catalog changed: refresh menus and localized UI.
+	fn locale_changed(&mut self) {}
+
+	/// Re-resolves the interface language after the browser's preferences change.
+	#[cfg(wasm)]
+	fn browser_languages_changed(&mut self) {
+		stencil_i18n::apply_preference(&stencil_i18n::LanguagePref::Auto);
+	}
 
 	/// Advances app logic to `now_ms` (app time, ms since start) before the
 	/// document updates; the document's clock already reads the frame's

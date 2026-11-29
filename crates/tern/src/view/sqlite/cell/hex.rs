@@ -18,6 +18,7 @@
 //! selection as hex (the ASCII side: as text); a paste inserts hex digits
 //! in the hex side (else the text's bytes); ⌘Z/⇧⌘Z undo and redo.
 
+use stencil_i18n::tr;
 use std::{collections::VecDeque, ops::Range};
 
 use stencil_encoding::hex;
@@ -134,7 +135,7 @@ impl HexEditor {
 	/// Mounts an empty editor of block `id` into `parent`.
 	pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, id: u64) -> Self {
 		let r = ui!(ui, parent =>
-			<div class="sq-hex" tabindex="0" role="textbox" aria-label="Bytes" aria-multiline="true"
+			<div class="sq-hex" tabindex="0" role="textbox" aria-label={tr!("sqlite.cell_hex.bytes")} aria-multiline="true"
 				on:keydown={move |app: &mut Tern, ev| key(app, id, ev)}
 				on:pointerdown={move |app: &mut Tern, ev| pressed(app, id, ev)}
 				on:pointerup={move |app: &mut Tern, _| pointer_up(app, id)}>

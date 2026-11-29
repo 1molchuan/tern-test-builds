@@ -180,13 +180,13 @@ fn mount<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>) -> Els {
 	let r = ui!(ui, ed.col => <div class="mde-handle"/>);
 	let add = IconButton::default()
 		.icon(Icon::Plus)
-		.label("Add block below")
-		.title("Add a block below")
+		.label(stencil_i18n::tr!("markdown_handle.add_block_below"))
+		.title(stencil_i18n::tr!("markdown_handle.add_a_block_below"))
 		.mount(ui, r.root);
 	let grip = IconButton::default()
 		.icon(Icon::Grip)
-		.label("Block menu")
-		.title("Drag to move · click for the block menu")
+		.label(stencil_i18n::tr!("markdown_handle.block_menu"))
+		.title(stencil_i18n::tr!("markdown_handle.drag_to_move_click_for_the_block_menu"))
 		.mount(ui, r.root);
 	ui.add_class(add, "mde-plus");
 	ui.add_class(grip, "mde-grip");
@@ -917,21 +917,21 @@ pub(in crate::markdown) enum Turn {
 
 /// The Turn into entries, in order.
 pub(in crate::markdown) const TURNS: [(&str, Turn); 15] = [
-	("Text", Turn::Text),
-	("Heading 1", Turn::Heading(1)),
-	("Heading 2", Turn::Heading(2)),
-	("Heading 3", Turn::Heading(3)),
-	("Bulleted list", Turn::Bullet),
-	("Numbered list", Turn::Numbered),
-	("To-do list", Turn::Todo),
-	("Quote", Turn::Quote),
-	("Code", Turn::Code),
-	("Math block", Turn::Math),
-	("Note", Turn::Callout(CalloutKind::Note)),
-	("Tip", Turn::Callout(CalloutKind::Tip)),
-	("Important", Turn::Callout(CalloutKind::Important)),
-	("Warning", Turn::Callout(CalloutKind::Warning)),
-	("Caution", Turn::Callout(CalloutKind::Caution)),
+	("markdown_block.text", Turn::Text),
+	("markdown_block.heading_1", Turn::Heading(1)),
+	("markdown_block.heading_2", Turn::Heading(2)),
+	("markdown_block.heading_3", Turn::Heading(3)),
+	("markdown_block.bulleted_list", Turn::Bullet),
+	("markdown_block.numbered_list", Turn::Numbered),
+	("markdown_block.to_do_list", Turn::Todo),
+	("markdown_block.quote", Turn::Quote),
+	("markdown_block.code", Turn::Code),
+	("markdown_block.math_block", Turn::Math),
+	("markdown_block.note", Turn::Callout(CalloutKind::Note)),
+	("markdown_block.tip", Turn::Callout(CalloutKind::Tip)),
+	("markdown_block.important", Turn::Callout(CalloutKind::Important)),
+	("markdown_block.warning", Turn::Callout(CalloutKind::Warning)),
+	("markdown_block.caution", Turn::Callout(CalloutKind::Caution)),
 ];
 
 /// What the block before `from` is, as a Turn into entry; `None` for blocks
@@ -1097,37 +1097,37 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usiz
 		// Its own menu, placed like this one (a nested submenu would sit
 		// beside it, wherever there is room in the window).
 		items.push(
-			MenuItem::new("Turn into")
+			MenuItem::new(stencil_i18n::tr!("markdown_format.turn_into"))
 				.sub("›")
 				.on_click(move |app: &mut A| {
 					let _ = with(app, id, |ed, ui, _| open_turn_menu(ed, ui, unit));
 				}),
 		);
 	}
-	let op = |label: &str, sub: &'static str, op: Op| {
+	let op = |label: std::borrow::Cow<'static, str>, sub: &'static str, op: Op| {
 		MenuItem::new(label)
 			.sub(sub)
 			.disabled(!can(op))
 			.on_click(move |app: &mut A| run_op(app, id, unit, op))
 	};
-	items.push(op("Duplicate", "⌘D", Op::Duplicate));
-	items.push(op("Move up", "⌥↑", Op::Move(false)));
-	items.push(op("Move down", "⌥↓", Op::Move(true)));
+	items.push(op(stencil_i18n::tr!("markdown_handle.duplicate"), "⌘D", Op::Duplicate));
+	items.push(op(stencil_i18n::tr!("markdown_handle.move_up"), "⌥↑", Op::Move(false)));
+	items.push(op(stencil_i18n::tr!("markdown_handle.move_down"), "⌥↓", Op::Move(true)));
 	if let Some(node) = doc
 		.resolve(unit.0)
 		.node_after()
 		.filter(|n| n.kind() == NodeType::Heading)
 	{
 		let slug = heading_slug(&node);
-		items.push(MenuItem::new("Copy link to heading").on_click(move |app: &mut A| {
+		items.push(MenuItem::new(stencil_i18n::tr!("markdown_handle.copy_link_to_heading")).on_click(move |app: &mut A| {
 			let ui = app.ui();
 			ui.copy(format!("#{slug}"));
-			stencil_kit::toast(ui, "Copied link to heading", "");
+			stencil_kit::toast(ui, &stencil_i18n::tr!("markdown_handle.copied_link_to_heading"), "");
 		}));
 	}
 	items.push(MenuItem::separator());
-	items.push(op("Delete", "⌫", Op::Delete).danger());
-	show_menu(ed, ui, els, Menu::default().items(items).label("Block"));
+	items.push(op(stencil_i18n::tr!("markdown_handle.delete"), "⌫", Op::Delete).danger());
+	show_menu(ed, ui, els, Menu::default().items(items).label(stencil_i18n::tr!("markdown_handle.block")));
 	ed.chrome.handle.block = Some(unit);
 }
 
@@ -1145,9 +1145,9 @@ fn open_turn_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: 
 	};
 	let items: Vec<MenuItem<A>> = TURNS
 		.iter()
-		.map(|&(label, turn)| {
+		.map(|&(label_key, turn)| {
 			let on = current == turn;
-			MenuItem::new(label)
+			MenuItem::new(stencil_i18n::tr!(label_key))
 				.radio(on)
 				.disabled(!on && !ed.editor.can(op_command(unit, Op::Turn(turn))))
 				.on_click(move |app: &mut A| {
@@ -1158,7 +1158,7 @@ fn open_turn_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: 
 		})
 		.collect();
 	let at = TURNS.iter().position(|&(_, t)| t == current).unwrap_or(0);
-	show_menu(ed, ui, els, Menu::default().items(items).label("Turn into").select(at));
+	show_menu(ed, ui, els, Menu::default().items(items).label(stencil_i18n::tr!("markdown_format.turn_into")).select(at));
 }
 
 /// Opens `menu` beside the grip inside the pane: below it when it fits,

@@ -28,11 +28,6 @@ pub(super) enum Invocation {
 	},
 }
 
-/// What a missing agent prints.
-const USAGE: &str = "usage: tern acp <agent> [--resume <session> | --fork <session> | --continue \
-                     | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir \
-                     <path>]… [--handoff <token>]";
-
 /// Parses `tern acp`'s arguments (after `acp`); the error is what is wrong.
 pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 	let mut args = args.into_iter();
@@ -42,7 +37,7 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 		.and_then(|arg| arg.strip_prefix("--typed="))
 	{
 		if cli.is_empty() {
-			return Err("--typed= needs the command typed".into());
+			return Err(stencil_i18n::tr!("cli.acp_args.typed_needs_command").into_owned());
 		}
 		return Ok(Invocation::Typed { cli: cli.to_owned(), args: args.collect() });
 	}
@@ -59,7 +54,10 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 				.map(str::to_owned)
 				.or_else(|| rest.next())
 				.filter(|value| !value.is_empty())
-				.ok_or_else(|| format!("{flag} needs a value"))
+				.ok_or_else(|| stencil_i18n::tr!(
+					"cli.acp_args.needs_a_value",
+					flag = flag,
+				))
 		};
 		match flag {
 			"--resume" => set_start(&mut chat, Start::Resume(value()?))?,
@@ -73,12 +71,21 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 			"--handoff" => {
 				let token = value()?;
 				if handoff_token(&token).is_none() {
-					return Err(format!("{token} is no handoff token"));
+					return Err(stencil_i18n::tr!(
+						"cli.acp_args.is_no_handoff_token",
+						token = token.as_str(),
+					));
 				}
 				chat.handoff = Some(token);
 			},
-			_ if arg.starts_with('-') => return Err(format!("unknown option {arg}")),
-			_ if agent.is_some() => return Err(format!("unexpected argument {arg}")),
+			_ if arg.starts_with('-') => return Err(stencil_i18n::tr!(
+				"cli.acp_args.unknown_option",
+				arg = arg.as_str(),
+			)),
+			_ if agent.is_some() => return Err(stencil_i18n::tr!(
+				"cli.acp_args.unexpected_argument",
+				arg = arg.as_str(),
+			)),
 			_ => agent = Some(arg),
 		}
 	}
@@ -90,16 +97,19 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 				.split_once(':')
 				.filter(|(agent, session)| !agent.is_empty() && !session.is_empty())
 			else {
-				return Err(format!("which agent's session is {token}? (<agent>:<session>)"));
+				return Err(stencil_i18n::tr!(
+					"cli.acp_args.which_agent_s_session_is_agent_session",
+					token = token.as_str(),
+				));
 			};
 			let agent = agent.to_owned();
 			*token = session.to_owned();
 			agent
 		},
-		(None, _) => return Err(USAGE.into()),
+		(None, _) => return Err(stencil_i18n::tr!("cli.acp_args.usage").into_owned()),
 	};
 	if chat.handoff.is_some() && !matches!(chat.start, Start::Fork(..)) {
-		return Err("--handoff goes with --fork".into());
+		return Err(stencil_i18n::tr!("cli.acp_args.handoff_requires_fork").into_owned());
 	}
 	Ok(Invocation::Direct { agent, chat })
 }
@@ -107,7 +117,7 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 /// Sets `chat`'s start, unless an earlier flag set one.
 fn set_start(chat: &mut Chat, start: Start) -> Result<(), String> {
 	if chat.start != Start::New {
-		return Err("only one of --resume, --fork, --continue and --sessions".into());
+		return Err(stencil_i18n::tr!("cli.acp_args.only_one_of_resume_fork_continue_and").into_owned());
 	}
 	chat.start = start;
 	Ok(())

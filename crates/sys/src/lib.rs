@@ -22,6 +22,8 @@ compile_error!("stencil-sys supports macOS, iOS, Android, Windows, Linux and was
 
 pub mod console;
 pub mod fs;
+/// Translations for system errors.
+pub mod i18n;
 pub mod process;
 #[cfg(windows)]
 pub mod sid;

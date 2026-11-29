@@ -8,6 +8,7 @@
 //! Tern's popovers ([`crate::view::menus`]): one is open at a time, and
 //! input outside it or Escape closes it.
 
+use stencil_i18n::tr;
 use std::path::{Path, PathBuf};
 
 use stencil_git::{
@@ -22,7 +23,7 @@ use stencil_sys::console::windowless;
 use stencil_tern_icons::Icon;
 use stencil_ui::NodeId;
 
-use super::{Origin, dialog::Form, fmt};
+use super::{Origin, dialog::Form};
 use crate::{layout::Axis, view::Tern};
 
 /// Opens `items` with the top-left corner at viewport (`x`, `y`), shifted
@@ -96,8 +97,8 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 		_ => ReviewSource::Commit(id.to_owned()),
 	};
 	let review_label = match &review {
-		ReviewSource::Range { .. } => String::from("Review selected commits"),
-		_ => String::from("Review commit"),
+		ReviewSource::Range { .. } => tr!("git.menus.review_selected_commits").into_owned(),
+		_ => tr!("git.menus.review_commit").into_owned(),
 	};
 	let branch = current(app, origin).unwrap_or_else(|| String::from("HEAD"));
 	let id = id.to_owned();
@@ -107,15 +108,15 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 			move |app: &mut Tern| super::review::open(app, &o.root, Some(review.clone()))
 		}),
 		MenuItem::separator(),
-		item("Checkout this commit", Icon::Commit, {
+		item(&tr!("git.menus.checkout_this_commit"), Icon::Commit, {
 			let (o, id) = (origin.clone(), id.clone());
 			move |app| run(app, &o, Op::CheckoutDetached(id.clone()))
 		}),
-		item("Create branch here…", Icon::Branch, {
+		item(&tr!("git.menus.create_branch_here"), Icon::Branch, {
 			let (o, id) = (origin.clone(), id.clone());
 			move |app| super::dialog::open(app, &o, Form::CreateBranch { at: Some(id.clone()) })
 		}),
-		item("Create tag here…", Icon::Tag, {
+		item(&tr!("git.menus.create_tag_here"), Icon::Tag, {
 			let (o, id) = (origin.clone(), id.clone());
 			move |app| super::dialog::open(app, &o, Form::CreateTag { at: id.clone() })
 		}),
@@ -123,23 +124,23 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 	];
 	for mode in [ResetMode::Soft, ResetMode::Mixed, ResetMode::Hard] {
 		let (label, note) = match mode {
-			ResetMode::Soft => ("keep all changes", "soft"),
-			ResetMode::Mixed => ("keep working copy, reset index", "mixed"),
-			ResetMode::Hard => ("discard all changes", "hard"),
+			ResetMode::Soft => (tr!("git.menus.keep_all_changes"), "soft"),
+			ResetMode::Mixed => (tr!("git.menus.keep_working_copy_reset_index"), "mixed"),
+			ResetMode::Hard => (tr!("git.menus.discard_all_changes"), "hard"),
 		};
 		let (o, to) = (origin.clone(), id.clone());
-		let entry = MenuItem::new(format!("Reset {branch} here — {label}"))
+		let entry = MenuItem::new(tr!("git.menus.reset_branch_here_label", branch = stencil_i18n::Arg::display(&branch), label = &label))
 			.lead(Icon::Rewind)
 			.sub(note)
 			.on_click(move |app: &mut Tern| {
 				let op = Op::Reset { to: to.clone(), mode };
 				if mode == ResetMode::Hard {
 					super::dialog::open(app, &o, Form::Confirm {
-						title: String::from("Reset hard?"),
+						title: tr!("git.menus.reset_hard").into_owned(),
 						body: String::from(
-							"Every uncommitted change in the working tree and index is discarded.",
+							tr!("git.menus.every_uncommitted_change_in_the_working"),
 						),
-						action: String::from("Reset hard"),
+						action: tr!("git.menus.reset_hard_2").into_owned(),
 						danger: true,
 						op,
 					});
@@ -151,7 +152,7 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 	}
 	if is_head {
 		let o = origin.clone();
-		items.push(item("Edit commit message…", Icon::Pen, move |app| {
+		items.push(item(&tr!("git.menus.edit_commit_message"), Icon::Pen, move |app| {
 			let detail = app
 				.session
 				.repos
@@ -162,20 +163,20 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 		}));
 	}
 	items.extend([
-		item("Cherry-pick commit", Icon::Cherry, {
+		item(&tr!("git.menus.cherry_pick_commit"), Icon::Cherry, {
 			let (o, id) = (origin.clone(), id.clone());
 			move |app| run(app, &o, Op::CherryPick(id.clone()))
 		}),
-		item("Revert commit", Icon::Revert, {
+		item(&tr!("git.menus.revert_commit"), Icon::Revert, {
 			let (o, id) = (origin.clone(), id.clone());
 			move |app| run(app, &o, Op::Revert(id.clone()))
 		}),
 		MenuItem::separator(),
-		item("Copy commit SHA", Icon::Hash, {
+		item(&tr!("git.menus.copy_commit_sha"), Icon::Hash, {
 			let id = id.clone();
 			move |app| copy(app, &id)
 		}),
-		item("Copy commit message", Icon::Message, {
+		item(&tr!("git.menus.copy_commit_message"), Icon::Message, {
 			let o = origin.clone();
 			move |app| {
 				let detail = app
@@ -196,11 +197,11 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 				copy(app, &text);
 			}
 		}),
-		item("Save as patch…", Icon::Download, {
+		item(&tr!("git.menus.save_as_patch"), Icon::Download, {
 			let (o, id) = (origin.clone(), id.clone());
 			move |app| super::dialog::open(app, &o, Form::SavePatch { id: id.clone() })
 		}),
-		item("Explain with AI", Icon::Sparkle, {
+		item(&tr!("git.menus.explain_with_ai"), Icon::Sparkle, {
 			let o = origin.clone();
 			move |app| {
 				reveal(app, &o);
@@ -226,28 +227,28 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 	let full = remote.map_or_else(|| name.to_owned(), |r| format!("{r}/{name}"));
 	let mut items = Vec::new();
 	let (o, f) = (origin.clone(), full.clone());
-	items.push(item("Review branch", Icon::Diff, move |app| {
+	items.push(item(&tr!("git.menus.review_branch"), Icon::Diff, move |app| {
 		let branch = ReviewSource::Branch { tip: f.clone(), base: None };
 		super::review::open(app, &o.root, Some(branch));
 	}));
 	if !here {
 		let (o, f) = (origin.clone(), full.clone());
-		items.push(item("Checkout", Icon::Check, move |app| run(app, &o, Op::Checkout(f.clone()))));
+		items.push(item(&tr!("git.menus.checkout"), Icon::Check, move |app| run(app, &o, Op::Checkout(f.clone()))));
 		let (o, f) = (origin.clone(), full.clone());
 		items.push(
-			MenuItem::new(format!("Fast-forward {cur} to {full}"))
+			MenuItem::new(tr!("git.menus.fast_forward_cur_to_full", cur = stencil_i18n::Arg::display(&cur), full = &full))
 				.lead(Icon::Push)
 				.on_click(move |app: &mut Tern| run(app, &o, Op::FastForward(f.clone()))),
 		);
 		let (o, f) = (origin.clone(), full.clone());
 		items.push(
-			MenuItem::new(format!("Merge {full} into {cur}"))
+			MenuItem::new(tr!("git.menus.merge_full_into_cur", full = &full, cur = stencil_i18n::Arg::display(&cur)))
 				.lead(Icon::Merge)
 				.on_click(move |app: &mut Tern| run(app, &o, Op::Merge(f.clone()))),
 		);
 		let (o, f) = (origin.clone(), full.clone());
 		items.push(
-			MenuItem::new(format!("Rebase {cur} onto {full}"))
+			MenuItem::new(tr!("git.menus.rebase_cur_onto_full", cur = stencil_i18n::Arg::display(&cur), full = &full))
 				.lead(Icon::Rebase)
 				.on_click(move |app: &mut Tern| run(app, &o, Op::Rebase(f.clone()))),
 		);
@@ -255,23 +256,23 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 	}
 	if remote.is_none() {
 		let (o, n) = (origin.clone(), name.to_owned());
-		items.push(item("Rename branch…", Icon::Pen, move |app| {
+		items.push(item(&tr!("git.menus.rename_branch"), Icon::Pen, move |app| {
 			super::dialog::open(app, &o, Form::RenameBranch { name: n.clone() });
 		}));
 		if !here {
 			let (o, n) = (origin.clone(), name.to_owned());
-			items.push(item("Delete branch…", Icon::Trash, move |app| {
+			items.push(item(&tr!("git.menus.delete_branch"), Icon::Trash, move |app| {
 				super::dialog::open(app, &o, Form::Confirm {
-					title:  format!("Delete {n}?"),
-					body:   String::from("The branch reference is removed; undo restores it."),
-					action: String::from("Delete"),
+					title:  tr!("git.menus.delete_n", n = stencil_i18n::Arg::display(&n)),
+					body:   tr!("git.menus.the_branch_reference_is_removed_undo").into_owned(),
+					action: tr!("git.menus.delete").into_owned(),
 					danger: true,
 					op:     Op::DeleteBranches(vec![n.clone()]),
 				});
 			}));
 		}
 		let (o, n) = (origin.clone(), name.to_owned());
-		items.push(item("Create branch here…", Icon::Branch, move |app| {
+		items.push(item(&tr!("git.menus.create_branch_here"), Icon::Branch, move |app| {
 			let at = app
 				.session
 				.repos
@@ -287,18 +288,18 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 		}));
 	} else if let Some(r) = remote {
 		let (o, r, n) = (origin.clone(), r.to_owned(), name.to_owned());
-		items.push(item("Delete on remote…", Icon::Trash, move |app| {
+		items.push(item(&tr!("git.menus.delete_on_remote"), Icon::Trash, move |app| {
 			super::dialog::open(app, &o, Form::Confirm {
-				title:  format!("Delete {r}/{n}?"),
-				body:   format!("Runs git push {r} --delete {n}."),
-				action: String::from("Delete"),
+				title:  tr!("git.menus.delete_r_n", r = stencil_i18n::Arg::display(&r), n = stencil_i18n::Arg::display(&n)),
+				body:   tr!("git.menus.runs_git_push_r_delete_n", r = stencil_i18n::Arg::display(&r), n = stencil_i18n::Arg::display(&n)),
+				action: tr!("git.menus.delete").into_owned(),
 				danger: true,
 				op:     Op::DeleteRemoteBranch { remote: r.clone(), name: n.clone() },
 			});
 		}));
 	}
 	items.push(MenuItem::separator());
-	items.push(item("Copy branch name", Icon::Copy, move |app| copy(app, &full)));
+	items.push(item(&tr!("git.menus.copy_branch_name"), Icon::Copy, move |app| copy(app, &full)));
 	open_at(app, x, y, items);
 }
 
@@ -361,26 +362,26 @@ pub fn branch_folder(app: &mut Tern, origin: &Origin, path: &str, x: f32, y: f32
 	let mut items = Vec::new();
 	if free.is_empty() {
 		items.push(
-			MenuItem::new("Delete branches…")
+			MenuItem::new(tr!("git.menus.delete_branches"))
 				.lead(Icon::Trash)
 				.disabled(true),
 		);
 	} else {
 		if !gone.is_empty() && gone.len() < free.len() {
-			let label = format!("Delete {}…", fmt::count(gone.len(), "gone branch", "gone branches"));
+			let label = tr!("git.menus.delete_gone_count", count = gone.len());
 			let (o, p, h) = (origin.clone(), prefix.clone(), held.clone());
 			items.push(item(&label, Icon::Trash, move |app| {
-				confirm_delete(app, &o, &p, "gone branches", gone.clone(), &h);
+				confirm_delete(app, &o, &p, &tr!("git.menus.gone_branches"), gone.clone(), &h);
 			}));
 		}
-		let label = format!("Delete {}…", fmt::count(free.len(), "branch", "branches"));
+		let label = tr!("git.menus.delete_count", count = free.len());
 		let (o, p) = (origin.clone(), prefix.clone());
 		items.push(item(&label, Icon::Trash, move |app| {
-			confirm_delete(app, &o, &p, "branches", free.clone(), &held);
+			confirm_delete(app, &o, &p, &tr!("git.menus.branches"), free.clone(), &held);
 		}));
 	}
 	items.push(MenuItem::separator());
-	items.push(item("Copy prefix", Icon::Copy, move |app| copy(app, &prefix)));
+	items.push(item(&tr!("git.menus.copy_prefix"), Icon::Copy, move |app| copy(app, &prefix)));
 	open_at(app, x, y, items);
 }
 
@@ -395,21 +396,21 @@ fn confirm_delete(
 	held: &[String],
 ) {
 	let (title, deleted) = match names.as_slice() {
-		[one] => (format!("Delete {one}?"), format!("{one} is removed; undo restores it.")),
+		[one] => (tr!("git.menus.delete_one", one = one), tr!("git.menus.one_removed_undo", name = one)),
 		all => (
-			format!("Delete {} {what} under {prefix}?", all.len()),
-			format!("{} are removed; undo restores them.", names_line(all)),
+			tr!("git.menus.delete_count_what_under_prefix", count = all.len(), what = what, prefix = prefix),
+			tr!("git.menus.value_are_removed_undo_restores_them", value = names_line(all)),
 		),
 	};
 	let kept = match held {
 		[] => String::new(),
-		[one] => format!(" {one} stays: it is checked out."),
-		all => format!(" {} stay: they are checked out.", names_line(all)),
+		[one] => tr!("git.menus.one_stays_it_is_checked_out", one = one),
+		all => tr!("git.menus.value_stay_they_are_checked_out", value = names_line(all)),
 	};
 	super::dialog::open(app, origin, Form::Confirm {
 		title,
 		body: format!("{deleted}{kept}"),
-		action: String::from("Delete"),
+		action: tr!("git.menus.delete").into_owned(),
 		danger: true,
 		op: Op::DeleteBranches(names),
 	});
@@ -421,8 +422,8 @@ fn names_line(names: &[String]) -> String {
 	match names {
 		[] => String::new(),
 		[one] => one.clone(),
-		[init @ .., last] if names.len() <= SHOWN => format!("{} and {last}", init.join(", ")),
-		_ => format!("{} and {} more", names[..SHOWN].join(", "), names.len() - SHOWN),
+		[init @ .., last] if names.len() <= SHOWN => tr!("git.menus.value_and_last", value = init.join(", "), last = last),
+		_ => tr!("git.menus.value_and_count_more", value = names[..SHOWN].join(", "), count = names.len() - SHOWN),
 	}
 }
 
@@ -435,11 +436,11 @@ pub fn tag(app: &mut Tern, origin: &Origin, name: &str, x: f32, y: f32) {
 		.map_or_default(|r| r.snap.remotes.iter().map(|r| r.name.clone()).collect());
 	let n = name.to_owned();
 	let mut items = vec![
-		item("Checkout tag", Icon::Tag, {
+		item(&tr!("git.menus.checkout_tag"), Icon::Tag, {
 			let (o, n) = (origin.clone(), n.clone());
 			move |app| run(app, &o, Op::CheckoutDetached(n.clone()))
 		}),
-		item("Merge into current branch", Icon::Merge, {
+		item(&tr!("git.menus.merge_into_current_branch"), Icon::Merge, {
 			let (o, n) = (origin.clone(), n.clone());
 			move |app| run(app, &o, Op::Merge(n.clone()))
 		}),
@@ -447,7 +448,7 @@ pub fn tag(app: &mut Tern, origin: &Origin, name: &str, x: f32, y: f32) {
 	for remote in remotes {
 		let (o, n) = (origin.clone(), n.clone());
 		items.push(
-			MenuItem::new(format!("Push to {remote}"))
+			MenuItem::new(tr!("git.menus.push_to_remote", remote = stencil_i18n::Arg::display(&remote)))
 				.lead(Icon::Push)
 				.on_click(move |app: &mut Tern| {
 					run(app, &o, Op::PushTag { remote: remote.clone(), name: n.clone() });
@@ -455,20 +456,20 @@ pub fn tag(app: &mut Tern, origin: &Origin, name: &str, x: f32, y: f32) {
 		);
 	}
 	items.extend([
-		item("Delete tag…", Icon::Trash, {
+		item(&tr!("git.menus.delete_tag"), Icon::Trash, {
 			let (o, n) = (origin.clone(), n.clone());
 			move |app| {
 				super::dialog::open(app, &o, Form::Confirm {
-					title:  format!("Delete tag {n}?"),
-					body:   String::from("Only the local tag is removed."),
-					action: String::from("Delete"),
+					title:  tr!("git.menus.delete_tag_n", n = stencil_i18n::Arg::display(&n)),
+					body:   tr!("git.menus.only_the_local_tag_is_removed").into_owned(),
+					action: tr!("git.menus.delete").into_owned(),
 					danger: true,
 					op:     Op::DeleteTag(n.clone()),
 				});
 			}
 		}),
 		MenuItem::separator(),
-		item("Copy tag name", Icon::Copy, move |app| copy(app, &n)),
+		item(&tr!("git.menus.copy_tag_name"), Icon::Copy, move |app| copy(app, &n)),
 	]);
 	open_at(app, x, y, items);
 }
@@ -476,22 +477,22 @@ pub fn tag(app: &mut Tern, origin: &Origin, name: &str, x: f32, y: f32) {
 /// The stash menu for `stash@{index}`.
 pub fn stash(app: &mut Tern, origin: &Origin, index: usize, x: f32, y: f32) {
 	let items = vec![
-		item("Apply stash", Icon::Download, {
+		item(&tr!("git.menus.apply_stash"), Icon::Download, {
 			let o = origin.clone();
 			move |app| run(app, &o, Op::StashApply(index))
 		}),
-		item("Pop stash", Icon::Rewind, {
+		item(&tr!("git.menus.pop_stash"), Icon::Rewind, {
 			let o = origin.clone();
 			move |app| run(app, &o, Op::StashPop(index))
 		}),
 		MenuItem::separator(),
-		item("Drop stash…", Icon::Trash, {
+		item(&tr!("git.menus.drop_stash"), Icon::Trash, {
 			let o = origin.clone();
 			move |app| {
 				super::dialog::open(app, &o, Form::Confirm {
-					title:  format!("Drop stash@{{{index}}}?"),
-					body:   String::from("The stashed changes are deleted."),
-					action: String::from("Drop"),
+					title:  tr!("git.menus.drop_stash_2", stash = format!("stash@{{{index}}}")),
+					body:   tr!("git.menus.the_stashed_changes_are_deleted").into_owned(),
+					action: tr!("git.menus.drop").into_owned(),
 					danger: true,
 					op:     Op::StashDrop(index),
 				});
@@ -520,19 +521,19 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 	let mut items = Vec::new();
 	match scope {
 		FileScope::Unstaged => {
-			items.push(item("Stage file", Icon::Plus, {
+			items.push(item(&tr!("git.menus.stage_file"), Icon::Plus, {
 				let (o, p) = (origin.clone(), p.clone());
 				move |app| run(app, &o, Op::Stage(vec![p.clone()]))
 			}));
-			items.push(item("Discard changes…", Icon::Revert, {
+			items.push(item(&tr!("git.menus.discard_changes"), Icon::Revert, {
 				let (o, p) = (origin.clone(), p.clone());
 				move |app| {
 					super::dialog::open(app, &o, Form::Confirm {
-						title:  format!("Discard changes to {}?", super::fmt::split_path(&p).1),
+						title:  tr!("git.menus.discard_changes_to_value", value = super::fmt::split_path(&p).1),
 						body:   String::from(
-							"The file returns to its staged state; untracked files are deleted.",
+							tr!("git.menus.the_file_returns_to_its_staged").into_owned(),
 						),
-						action: String::from("Discard"),
+						action: tr!("git.menus.discard").into_owned(),
 						danger: true,
 						op:     Op::Discard(vec![p.clone()]),
 					});
@@ -540,7 +541,7 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 			}));
 		},
 		FileScope::Staged => {
-			items.push(item("Unstage file", Icon::Minus, {
+			items.push(item(&tr!("git.menus.unstage_file"), Icon::Minus, {
 				let (o, p) = (origin.clone(), p.clone());
 				move |app| run(app, &o, Op::Unstage(vec![p.clone()]))
 			}));
@@ -548,25 +549,25 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 		FileScope::Committed => {},
 	}
 	if scope != FileScope::Committed {
-		items.push(item("Stash file", Icon::Stash, {
+		items.push(item(&tr!("git.menus.stash_file"), Icon::Stash, {
 			let (o, p) = (origin.clone(), p.clone());
 			move |app| run(app, &o, Op::StashFile(p.clone()))
 		}));
-		items.push(item("Ignore file", Icon::Eye, {
+		items.push(item(&tr!("git.menus.ignore_file"), Icon::Eye, {
 			let (o, p) = (origin.clone(), p.clone());
 			move |app| run(app, &o, Op::Ignore(p.clone()))
 		}));
 		if let Some(ext) = Path::new(&p).extension().and_then(|e| e.to_str()) {
 			let (o, pattern) = (origin.clone(), format!("*.{ext}"));
 			items.push(
-				MenuItem::new(format!("Ignore all .{ext} files"))
+				MenuItem::new(tr!("git.menus.ignore_all_ext_files", ext = ext))
 					.lead(Icon::Eye)
 					.on_click(move |app: &mut Tern| run(app, &o, Op::Ignore(pattern.clone()))),
 			);
 		}
 		items.push(MenuItem::separator());
 	}
-	items.push(item("File history", Icon::History, {
+	items.push(item(&tr!("git.menus.file_history"), Icon::History, {
 		let (o, p) = (origin.clone(), p.clone());
 		move |app| {
 			let request = DiffRequest {
@@ -585,7 +586,7 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 	if scope != FileScope::Committed && super::editor::can_edit(app, origin, &p) {
 		let (o, p) = (origin.clone(), p.clone());
 		items.push(
-			MenuItem::new("Edit file")
+			MenuItem::new(tr!("git.menus.edit_file"))
 				.lead(Icon::Pen)
 				.on_click(move |app: &mut Tern| super::editor::start(app, &o, &p)),
 		);
@@ -593,7 +594,7 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 	if here(origin) {
 		this_machine_items(app, origin, &p, &mut items);
 	}
-	items.push(item("Copy file path", Icon::Copy, {
+	items.push(item(&tr!("git.menus.copy_file_path"), Icon::Copy, {
 		// The path on its host (a remote host's is copied as text all the same).
 		let abs = stencil_files::proto::join(&origin.root.root, p.as_bytes())
 			.display()
@@ -603,11 +604,11 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 	if scope != FileScope::Committed {
 		let o = origin.clone();
 		items.push(MenuItem::separator());
-		items.push(item("Delete file…", Icon::Trash, move |app| {
+		items.push(item(&tr!("git.menus.delete_file"), Icon::Trash, move |app| {
 			super::dialog::open(app, &o, Form::Confirm {
-				title:  format!("Delete {}?", super::fmt::split_path(&p).1),
-				body:   String::from("The file is removed from disk."),
-				action: String::from("Delete"),
+				title:  tr!("git.menus.delete_value", value = super::fmt::split_path(&p).1),
+				body:   tr!("git.menus.the_file_is_removed_from_disk").into_owned(),
+				action: tr!("git.menus.delete").into_owned(),
 				danger: true,
 				op:     Op::DeleteFile(p.clone()),
 			});
@@ -626,7 +627,7 @@ fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<Menu
 			let label = editor.split_whitespace().next().unwrap_or("editor");
 			let (o, p) = (origin.clone(), p.to_owned());
 			items.push(
-				MenuItem::new(format!("Open in {label}"))
+				MenuItem::new(tr!("git.menus.open_in_label", label = label))
 					.lead(Icon::Code)
 					.on_click(move |app: &mut Tern| external_editor(app, &o, Some(&p))),
 			);
@@ -634,11 +635,11 @@ fn this_machine_items(app: &Tern, origin: &Origin, p: &str, items: &mut Vec<Menu
 	}
 	#[cfg(not(desktop))]
 	let _ = app;
-	items.push(item("Open with default app", Icon::Open, {
+	items.push(item(&tr!("git.menus.open_with_default_app"), Icon::Open, {
 		let (o, p) = (origin.clone(), p.to_owned());
 		move |app| open_default(app, &o, &p)
 	}));
-	items.push(item(stencil_platform::in_file_manager!("Show"), Icon::Folder, {
+	items.push(item(&stencil_platform::in_file_manager_label(&tr!("git.menus.show")), Icon::Folder, {
 		let (o, p) = (origin.clone(), p.to_owned());
 		move |app| reveal_file(app, &o, &p)
 	}));
@@ -686,7 +687,7 @@ pub fn drop_ref(
 	if head.as_deref() == Some(t.as_str()) {
 		let (o, s) = (origin.clone(), s.clone());
 		items.push(
-			MenuItem::new(format!("Merge {s} into {t}"))
+			MenuItem::new(tr!("git.menus.merge_s_into_t", s = stencil_i18n::Arg::display(&s), t = stencil_i18n::Arg::display(&t)))
 				.lead(Icon::Merge)
 				.on_click(move |app: &mut Tern| run(app, &o, Op::Merge(s.clone()))),
 		);
@@ -694,7 +695,7 @@ pub fn drop_ref(
 	if source_local {
 		let (o, s, t) = (origin.clone(), s.clone(), t.clone());
 		items.push(
-			MenuItem::new(format!("Rebase {s} onto {t}"))
+			MenuItem::new(tr!("git.menus.rebase_s_onto_t", s = stencil_i18n::Arg::display(&s), t = stencil_i18n::Arg::display(&t)))
 				.lead(Icon::Rebase)
 				.on_click(move |app: &mut Tern| {
 					run(app, &o, Op::RebaseOnto { source: s.clone(), target: t.clone() });
@@ -704,7 +705,7 @@ pub fn drop_ref(
 	if target_local {
 		let o = origin.clone();
 		items.push(
-			MenuItem::new(format!("Fast-forward {t} to {s}"))
+			MenuItem::new(tr!("git.menus.fast_forward_t_to_s", t = stencil_i18n::Arg::display(&t), s = stencil_i18n::Arg::display(&s)))
 				.lead(Icon::Push)
 				.on_click(move |app: &mut Tern| {
 					run(app, &o, Op::FastForwardTo { source: s.clone(), target: t.clone() });
@@ -714,7 +715,7 @@ pub fn drop_ref(
 	if items.is_empty() {
 		app.session.repos.notes.push(
 			Level::Info,
-			"Nothing to do",
+			tr!("git.menus.nothing_to_do"),
 			format!("{} → {}", source.name, target.name),
 		);
 		app.render();
@@ -729,19 +730,19 @@ pub fn rows(app: &mut Tern, id: u64, x: f32, y: f32) {
 	let Some(open) = super::repo(app, id).and_then(|r| r.open.as_ref()) else {
 		return;
 	};
-	let lines = super::fmt::count(open.rows.len(), "line", "lines");
+	let lines = tr!("git.menus.count_plural_one_line_other_lines", count = open.rows.len());
 	let mut items = Vec::new();
 	match open.request.scope {
 		Scope::Unstaged => {
-			items.push(apply_item(id, format!("Stage {lines}"), Icon::Plus, RowAction::Stage));
-			items.push(apply_item(id, format!("Discard {lines}…"), Icon::Revert, RowAction::Discard));
+			items.push(apply_item(id, tr!("git.menus.stage_lines", lines = &lines), Icon::Plus, RowAction::Stage));
+			items.push(apply_item(id, tr!("git.menus.discard_lines", lines = &lines), Icon::Revert, RowAction::Discard));
 		},
 		Scope::Staged => {
-			items.push(apply_item(id, format!("Unstage {lines}"), Icon::Minus, RowAction::Unstage));
+			items.push(apply_item(id, tr!("git.menus.unstage_lines", lines = &lines), Icon::Minus, RowAction::Unstage));
 		},
 		_ => {},
 	}
-	items.push(item("Copy lines", Icon::Copy, move |app| {
+	items.push(item(&tr!("git.menus.copy_lines"), Icon::Copy, move |app| {
 		let text = super::diff::picked_text(app, id);
 		copy(app, &text);
 	}));
@@ -779,7 +780,7 @@ pub fn copy(app: &mut Tern, text: &str) {
 	app.session
 		.repos
 		.notes
-		.push(Level::Success, "Copied", shown);
+		.push(Level::Success, tr!("git.menus.copied"), shown);
 	app.render();
 }
 
@@ -807,8 +808,8 @@ fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 	let Some(program) = parts.next() else {
 		app.session.repos.notes.push(
 			Level::Info,
-			format!("No {what} configured"),
-			"set one in Preferences › Git",
+			tr!("git.menus.no_what_configured", what = what),
+			tr!("git.menus.set_one_in_preferences_git"),
 		);
 		app.render();
 		return;
@@ -823,7 +824,7 @@ fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 			tracing::warn!(program, kind = what, error = %error, "cannot start an external tool");
 			app.session.repos.notes.push(
 				Level::Error,
-				format!("Could not open the {what}"),
+				tr!("git.menus.could_not_open_the_what", what = what),
 				error.to_string(),
 			);
 			app.render();
@@ -837,7 +838,7 @@ fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 pub fn external_editor(app: &mut Tern, origin: &Origin, path: Option<&str>) {
 	let target = absolute(origin, path);
 	let line = app.session.settings.git.external_editor.clone();
-	spawn_line(app, &line, &target, "editor");
+	spawn_line(app, &line, &target, &tr!("git.menus.editor"));
 }
 
 /// Opens a shell block in `origin`'s repository beside the focused pane

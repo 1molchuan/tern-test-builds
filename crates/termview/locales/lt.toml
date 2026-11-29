@@ -1,0 +1,30 @@
+[grid]
+label = "Terminalas"
+input = "Terminalo įvestis"
+copied = "Nukopijuota"
+back_to_live = "Grįžti į dabartinį rodinį"
+latest = "Naujausia"
+lines_below = "{count, plural, one {Žemiau – {count} eilutė} few {Žemiau – {count} eilutės} many {Žemiau – {count} eilutės} other {Žemiau – {count} eilučių}}"
+turn = "ėjimas {count}"
+turn_of = "ėjimas {turn} iš {total}"
+
+[prompt]
+toolbar = "Komandų eilutės"
+previous = "Ankstesnė komandų eilutė"
+next = "Kita komandų eilutė"
+live = "Dabartinis rodinys"
+new_lines = "Naujų eilučių: {count}"
+failed = "Komandos įvykdyti nepavyko"
+failed_actions = "Komandos įvykdyti nepavyko: daugiau veiksmų"
+fold = "{count, plural, one {{digits} eilutė · Suskleisti} few {{digits} eilutės · Suskleisti} many {Eilučių: {digits} · Suskleisti} other {{digits} eilučių · Suskleisti}}"
+unfold = "{count, plural, one {Suskleista {digits} eilutė · Išskleisti} few {Suskleistos {digits} eilutės · Išskleisti} many {Suskleista eilučių: {digits} · Išskleisti} other {Suskleista {digits} eilučių · Išskleisti}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms} ms"
+seconds = "{seconds},{tenths} s"
+minutes_seconds = "{minutes} min. {seconds} s"
+
+[link]
+open_command = "{url}  Norėdami atverti, spustelėkite laikydami ⌘"
+open_control = "{url}  Norėdami atverti, spustelėkite laikydami Ctrl"

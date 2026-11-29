@@ -40,7 +40,10 @@ impl Input {
 		while !buf.is_empty() {
 			match self.read_at(buf, pos) {
 				Ok(0) => {
-					return Err(io::Error::new(ErrorKind::UnexpectedEof, "the file ended early"));
+					return Err(io::Error::new(
+						ErrorKind::UnexpectedEof,
+						stencil_i18n::tr!("table.early_eof").into_owned(),
+					));
 				},
 				Ok(n) => {
 					buf = &mut buf[n..];

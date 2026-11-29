@@ -26,7 +26,7 @@ pub struct Parsed {
 
 /// Why a read failed.
 fn bad(what: &str) -> Error {
-	Error::Malformed(format!("usdc: {what}"))
+	Error::Malformed(stencil_i18n::tr!("error.usdc", what = what.to_string()))
 }
 
 /// Read result.
@@ -35,14 +35,11 @@ type R<T> = Result<T, Error>;
 /// Parses a crate file.
 pub fn parse(src: &[u8], names: &mut Names) -> R<Parsed> {
 	if src.len() < 88 || !src.starts_with(b"PXR-USDC") {
-		return Err(bad("not a crate file"));
+		return Err(bad(&stencil_i18n::tr!("error.not_a_crate_file")));
 	}
 	let version = (src[8], src[9], src[10]);
 	if (version.0, version.1) < (0, 4) {
-		return Err(Error::Unsupported(format!(
-			"USD crate version {}.{}.{}",
-			version.0, version.1, version.2
-		)));
+		return Err(Error::Unsupported(stencil_i18n::tr!("error.usd_crate_version", detail = version.0.to_string(), detail_2 = version.1.to_string(), detail_3 = version.2.to_string())));
 	}
 	let mut file = File { src, version, tokens: Vec::new(), strings: Vec::new(), paths: Vec::new() };
 	let toc = Cursor::at(src, read_u64(src, 16)? as usize);
@@ -77,7 +74,7 @@ pub fn parse(src: &[u8], names: &mut Names) -> R<Parsed> {
 		file.read_paths(start)?;
 	}
 	let Some(start) = section("SPECS") else {
-		return Err(bad("no SPECS section"));
+		return Err(bad(&stencil_i18n::tr!("error.no_specs_section")));
 	};
 	let mut c = Cursor::at(src, start);
 	let n = c.u64()? as usize;
@@ -132,7 +129,7 @@ fn read_u64(src: &[u8], at: usize) -> R<u64> {
 	src.get(at..)
 		.and_then(<[u8]>::first_chunk)
 		.map(|&b| u64::from_le_bytes(b))
-		.ok_or_else(|| bad("read past the end"))
+		.ok_or_else(|| bad(&stencil_i18n::tr!("error.read_past_the_end")))
 }
 
 impl<'a> Cursor<'a> {
@@ -146,11 +143,11 @@ impl<'a> Cursor<'a> {
 		let end = self
 			.pos
 			.checked_add(n)
-			.ok_or_else(|| bad("size overflow"))?;
+			.ok_or_else(|| bad(&stencil_i18n::tr!("error.size_overflow")))?;
 		let bytes = self
 			.src
 			.get(self.pos..end)
-			.ok_or_else(|| bad("read past the end"))?;
+			.ok_or_else(|| bad(&stencil_i18n::tr!("error.read_past_the_end")))?;
 		self.pos = end;
 		Ok(bytes)
 	}
@@ -203,7 +200,7 @@ impl<'a> Cursor<'a> {
 	fn check(&self, n: u64, size: usize) -> R<usize> {
 		let left = self.src.len().saturating_sub(self.pos) as u64;
 		if n.saturating_mul(size.max(1) as u64) > left {
-			return Err(bad("a count exceeds the file"));
+			return Err(bad(&stencil_i18n::tr!("error.a_count_exceeds_the_file")));
 		}
 		Ok(n as usize)
 	}
@@ -214,7 +211,7 @@ impl<'a> Cursor<'a> {
 		let size = self.u64()? as usize;
 		let data = self.take(size)?;
 		if n > lz4_bound(data.len()).saturating_mul(4) {
-			return Err(bad("compressed integers exceed their data"));
+			return Err(bad(&stencil_i18n::tr!("error.compressed_integers_exceed_their_data")));
 		}
 		let max = 4 + n.div_ceil(4) + n * 4;
 		let raw = lz4(data, max)?;
@@ -226,7 +223,7 @@ impl<'a> Cursor<'a> {
 		let size = self.u64()? as usize;
 		let data = self.take(size)?;
 		if n > lz4_bound(data.len()).saturating_mul(4) {
-			return Err(bad("compressed integers exceed their data"));
+			return Err(bad(&stencil_i18n::tr!("error.compressed_integers_exceed_their_data")));
 		}
 		let max = 8 + n.div_ceil(4) + n * 8;
 		let raw = lz4(data, max)?;
@@ -243,20 +240,20 @@ const fn lz4_bound(len: usize) -> usize {
 /// block or `i32`-sized chunks) of at most `max` bytes.
 fn lz4(src: &[u8], max: usize) -> R<Vec<u8>> {
 	let Some((&chunks, rest)) = src.split_first() else {
-		return Err(bad("empty compressed data"));
+		return Err(bad(&stencil_i18n::tr!("error.empty_compressed_data")));
 	};
 	let mut out = vec![0u8; max.min(lz4_bound(src.len()))];
 	let written = if chunks == 0 {
-		lz4_flex::block::decompress_into(rest, &mut out).map_err(|_| bad("corrupt LZ4 data"))?
+		lz4_flex::block::decompress_into(rest, &mut out).map_err(|_| bad(&stencil_i18n::tr!("error.corrupt_lz4_data")))?
 	} else {
 		let mut c = Cursor::at(rest, 0);
 		let mut written = 0;
 		for _ in 0..chunks {
 			let size = c.u32()? as usize;
 			let chunk = c.take(size)?;
-			let dst = out.get_mut(written..).ok_or_else(|| bad("LZ4 overflow"))?;
+			let dst = out.get_mut(written..).ok_or_else(|| bad(&stencil_i18n::tr!("error.lz4_overflow")))?;
 			written +=
-				lz4_flex::block::decompress_into(chunk, dst).map_err(|_| bad("corrupt LZ4 data"))?;
+				lz4_flex::block::decompress_into(chunk, dst).map_err(|_| bad(&stencil_i18n::tr!("error.corrupt_lz4_data")))?;
 		}
 		written
 	};
@@ -447,7 +444,7 @@ impl File<'_> {
 			let start = c.u64()? as usize;
 			let size = c.u64()? as usize;
 			if start > self.src.len() {
-				return Err(bad("a section starts past the end"));
+				return Err(bad(&stencil_i18n::tr!("error.a_section_starts_past_the_end")));
 			}
 			out.push((name, start, size));
 		}
@@ -463,7 +460,7 @@ impl File<'_> {
 		let data = c.take(size)?;
 		let text = lz4(data, raw_size)?;
 		if n > text.len() + 1 {
-			return Err(bad("more tokens than text"));
+			return Err(bad(&stencil_i18n::tr!("error.more_tokens_than_text")));
 		}
 		self.tokens = text
 			.split(|&b| b == 0)
@@ -481,11 +478,11 @@ impl File<'_> {
 		let size = c.u64()? as usize;
 		let data = c.take(size)?;
 		if n > lz4_bound(data.len()) / 8 {
-			return Err(bad("more fields than data"));
+			return Err(bad(&stencil_i18n::tr!("error.more_fields_than_data")));
 		}
 		let reps = lz4(data, n * 8)?;
 		if reps.len() < n * 8 {
-			return Err(bad("field values end early"));
+			return Err(bad(&stencil_i18n::tr!("error.field_values_end_early")));
 		}
 		Ok(tokens
 			.iter()
@@ -505,7 +502,7 @@ impl File<'_> {
 		let elements = c.ints32(n)?;
 		let jumps = c.ints32(n)?;
 		if total > n.saturating_mul(2).saturating_add(16) {
-			return Err(bad("more paths than encoded"));
+			return Err(bad(&stencil_i18n::tr!("error.more_paths_than_encoded")));
 		}
 		self.paths = vec![PathNode::Unset; total];
 		if n == 0 {
@@ -517,11 +514,11 @@ impl File<'_> {
 			loop {
 				budget = budget
 					.checked_sub(1)
-					.ok_or_else(|| bad("path table loops"))?;
+					.ok_or_else(|| bad(&stencil_i18n::tr!("error.path_table_loops")))?;
 				let (Some(&index), Some(&element), Some(&jump)) =
 					(indices.get(at), elements.get(at), jumps.get(at))
 				else {
-					return Err(bad("path table ends early"));
+					return Err(bad(&stencil_i18n::tr!("error.path_table_ends_early")));
 				};
 				let this = at;
 				at += 1;
@@ -544,7 +541,7 @@ impl File<'_> {
 				let slot = self
 					.paths
 					.get_mut(index as u32 as usize)
-					.ok_or_else(|| bad("path index out of range"))?;
+					.ok_or_else(|| bad(&stencil_i18n::tr!("error.path_index_out_of_range")))?;
 				*slot = node;
 				let child = jump > 0 || jump == -1;
 				let sibling = jump >= 0;
@@ -568,7 +565,7 @@ impl File<'_> {
 			.tokens
 			.get(i as usize)
 			.cloned()
-			.ok_or_else(|| bad("token index out of range"))
+			.ok_or_else(|| bad(&stencil_i18n::tr!("error.token_index_out_of_range")))
 	}
 
 	/// Text of token `i` (empty when out of range).
@@ -581,7 +578,7 @@ impl File<'_> {
 		let token = *self
 			.strings
 			.get(i as usize)
-			.ok_or_else(|| bad("string index out of range"))?;
+			.ok_or_else(|| bad(&stencil_i18n::tr!("error.string_index_out_of_range")))?;
 		self.token(token)
 	}
 
@@ -593,9 +590,9 @@ impl File<'_> {
 			let node = *self
 				.paths
 				.get(at as usize)
-				.ok_or_else(|| bad("path index out of range"))?;
+				.ok_or_else(|| bad(&stencil_i18n::tr!("error.path_index_out_of_range")))?;
 			if chain.len() > self.paths.len() {
-				return Err(bad("path table loops"));
+				return Err(bad(&stencil_i18n::tr!("error.path_table_loops")));
 			}
 			match node {
 				PathNode::Prim(p, _) | PathNode::Variant(p, _) | PathNode::Property(p, _) => {
@@ -603,7 +600,7 @@ impl File<'_> {
 					at = p;
 				},
 				PathNode::Root => break,
-				PathNode::Unset | PathNode::Other => return Err(bad("unreadable path")),
+				PathNode::Unset | PathNode::Other => return Err(bad(&stencil_i18n::tr!("error.unreadable_path"))),
 			}
 		}
 		let mut out = String::from("/");
@@ -635,7 +632,7 @@ impl File<'_> {
 	/// use.
 	fn value(&self, rep: u64, depth: usize) -> R<Option<Value>> {
 		if depth > MAX_DEPTH {
-			return Err(bad("values nest too deep"));
+			return Err(bad(&stencil_i18n::tr!("error.values_nest_too_deep")));
 		}
 		let t = (rep >> 48) as u8;
 		let array = rep & (1 << 63) != 0;
@@ -966,7 +963,7 @@ impl File<'_> {
 		c.pos = (start as i64)
 			.checked_add(offset)
 			.filter(|&a| a >= 0)
-			.ok_or_else(|| bad("bad offset"))? as usize;
+			.ok_or_else(|| bad(&stencil_i18n::tr!("error.bad_offset")))? as usize;
 		let n = c.count(8)?;
 		let mut samples = Vec::with_capacity(n.min(times.len()));
 		for &time in times.iter().take(n) {
@@ -1006,7 +1003,7 @@ fn packed_reals(c: &mut Cursor<'_>, t: u8, n: usize) -> R<Vec<f64>> {
 				.map(|&i| lut.get(i as u32 as usize).copied().unwrap_or(0.0))
 				.collect())
 		},
-		_ => Err(bad("unknown float array coding")),
+		_ => Err(bad(&stencil_i18n::tr!("error.unknown_float_array_coding"))),
 	}
 }
 
@@ -1019,7 +1016,7 @@ fn recursive_rep(c: &mut Cursor<'_>) -> R<u64> {
 	let at = (start as i64)
 		.checked_add(offset)
 		.filter(|&a| a >= 0)
-		.ok_or_else(|| bad("bad offset"))?;
+		.ok_or_else(|| bad(&stencil_i18n::tr!("error.bad_offset")))?;
 	c.pos = at as usize;
 	c.u64()
 }

@@ -24,6 +24,7 @@
 //!
 //! Styles: `styles/cards/cwd.css` (`.wgc-cwd-*`).
 
+use stencil_i18n::tr;
 use std::{
 	path::{Path, PathBuf},
 	time::Duration,
@@ -63,7 +64,6 @@ const FIXED_AGO: [i64; RECENT] = [2, 14, 60 * 3, 60 * 26, 60 * 24 * 9];
 const MOST: u32 = 20_000;
 
 /// How the system's file manager is named on its button.
-const FILE_MANAGER: &str = stencil_platform::in_file_manager!("Open");
 
 /// The marker files that say what a folder holds, and what they say: the
 /// first four found show, in this order.
@@ -172,7 +172,7 @@ enum Contents {
 		note:   Option<String>,
 	},
 	/// Why it isn't listed.
-	Note(&'static str),
+	Note(std::borrow::Cow<'static, str>),
 }
 
 /// A recently changed entry.
@@ -326,7 +326,7 @@ impl Card for CwdCard {
 			ui.set_attr(nodes.tree_row, "hidden", repo.worktree.is_none());
 			ui.set_text(nodes.tree_v, repo.worktree.as_deref().unwrap_or_default());
 			let root = repo.at.is_empty();
-			ui.set_text(nodes.at_v, if root { "Root" } else { &repo.at });
+			ui.set_text(nodes.at_v, &if root { tr!("widgets.cards_cwd.root") } else { std::borrow::Cow::Borrowed(repo.at.as_str()) });
 			ui.toggle_class(nodes.at_v, "root", root);
 		}
 		ui.set_attr(nodes.git_row, "hidden", m.git.is_none());
@@ -598,30 +598,40 @@ fn repo(dir: &Path) -> Option<Repo> {
 fn contents(read: &Read, dir: &Path, now: Timestamp) -> Contents {
 	let peek = match read {
 		Read::Peek(peek) => peek,
-		Read::Missing => return Contents::Note("This folder no longer exists"),
-		Read::Denied => return Contents::Note("Tern may not list this folder"),
-		Read::Failed => return Contents::Note("This folder couldn't be read"),
+		Read::Missing => return Contents::Note(tr!("widgets.cards_cwd.this_folder_no_longer_exists")),
+		Read::Denied => return Contents::Note(tr!("widgets.cards_cwd.tern_may_not_list_this_folder")),
+		Read::Failed => return Contents::Note(tr!("widgets.cards_cwd.this_folder_couldn_t_be_read")),
 	};
 	let count = if peek.more {
-		format!("{MOST}+ items")
+		tr!("widgets.cards_cwd.items", MOST = stencil_i18n::Arg::display(&MOST))
 	} else {
-		[(peek.folders, "folder", "folders"), (peek.files, "file", "files")]
+		[(peek.folders, true), (peek.files, false)]
 			.into_iter()
 			.filter(|&(n, ..)| n > 0)
-			.map(|(n, one, many)| format!("{n} {}", if n == 1 { one } else { many }))
+			.map(|(count, folder)| if folder { tr!(
+				"widgets.cards_cwd.count_plural_one_folder_other_folders",
+				count = count,
+			) } else { tr!(
+				"widgets.cards_cwd.count_plural_one_file_other_files",
+				count = count,
+			) })
 			.collect::<Vec<_>>()
 			.join(" · ")
 	};
 	let title = match peek.hidden {
 		0 => count.clone(),
-		1 => format!("{count}, and 1 hidden item"),
-		n => format!("{count}, and {n} hidden items"),
+		1 => tr!("widgets.cards_cwd.and_1_hidden_item", count = stencil_i18n::Arg::display(&count)),
+		n => tr!(
+			"widgets.cards_cwd.and_hidden_items",
+			count = stencil_i18n::Arg::display(&count),
+			n = stencil_i18n::Arg::display(&n),
+		),
 	};
 	let note = match (peek.recent.is_empty(), peek.hidden) {
 		(false, _) => None,
-		(true, 0) => Some(String::from("Empty folder")),
-		(true, 1) => Some(String::from("Only 1 hidden item")),
-		(true, n) => Some(format!("Only {n} hidden items")),
+		(true, 0) => Some(tr!("widgets.cards_cwd.empty_folder").into_owned()),
+		(true, 1) => Some(tr!("widgets.cards_cwd.only_1_hidden_item").into_owned()),
+		(true, n) => Some(tr!("widgets.cards_cwd.only_hidden_items", n = stencil_i18n::Arg::display(&n))),
 	};
 	let recent = peek
 		.recent
@@ -645,17 +655,17 @@ fn age(now: Timestamp, then: Timestamp) -> String {
 	if mins < 1 {
 		String::from("now")
 	} else if hours < 1 {
-		format!("{mins}m")
+		tr!("widgets.cards_cwd.m", mins = stencil_i18n::Arg::display(&mins))
 	} else if days < 1 {
-		format!("{hours}h")
+		tr!("widgets.cards_cwd.h", hours = stencil_i18n::Arg::display(&hours))
 	} else if days < 14 {
-		format!("{days}d")
+		tr!("widgets.cards_cwd.d", days = stencil_i18n::Arg::display(&days))
 	} else if days < 60 {
-		format!("{}w", days / 7)
+		tr!("widgets.cards_cwd.w", value = stencil_i18n::Arg::display(&(days / 7)))
 	} else if days < 365 {
-		format!("{}mo", days / 30)
+		tr!("widgets.cards_cwd.mo", value = stencil_i18n::Arg::display(&(days / 30)))
 	} else {
-		format!("{}y", days / 365)
+		tr!("widgets.cards_cwd.y", value = stencil_i18n::Arg::display(&(days / 365)))
 	}
 }
 
@@ -691,24 +701,24 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
 			</div>
 			<span ref=host class="wgc-cwd-host"/>
 			<div class="wgc-tools">
-				<button class="wgc-act wgc-cwd-copy" title="Copy path" aria-label="Copy path"
+				<button class="wgc-act wgc-cwd-copy" title={tr!("widgets.cards_cwd.copy_path")} aria-label={tr!("widgets.cards_cwd.copy_path")}
 					on:click={|app: &mut Tern, ev| copy_path(app, ev)}><i:copy class="wgc-ic-copy"/><i:check class="wgc-ic-done"/></button>
 			</div>
 		</div>
 	);
-	let path = ui!(ui, body => <nav class="wgc-cwd-path" aria-label="Path"/>).root;
+	let path = ui!(ui, body => <nav class="wgc-cwd-path" aria-label={tr!("widgets.cards_cwd.path")}/>).root;
 	let repo = ui!(ui, body =>
 		<div class="wgc-sec wgc-cwd-repo">
-			<div class="wgc-row"><span class="wgc-k">"Repository"</span><span ref=repo_v class="wgc-v"/></div>
-			<div ref=tree_row class="wgc-row"><span class="wgc-k">"Worktree"</span><span ref=tree_v class="wgc-v"/></div>
-			<div class="wgc-row"><span class="wgc-k">"Path in repository"</span><span ref=at_v class="wgc-v"/></div>
-			<div ref=git_row class="wgc-row"><span class="wgc-k">"Branch"</span><span ref=git class="tn-git"/></div>
+			<div class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_cwd.repository")}</span><span ref=repo_v class="wgc-v"/></div>
+			<div ref=tree_row class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_cwd.worktree")}</span><span ref=tree_v class="wgc-v"/></div>
+			<div class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_cwd.path_in_repository")}</span><span ref=at_v class="wgc-v"/></div>
+			<div ref=git_row class="wgc-row"><span class="wgc-k">{tr!("widgets.cards_cwd.branch")}</span><span ref=git class="tn-git"/></div>
 		</div>
 	);
 	let git = GitPart::mount(ui, repo.git);
 	let list = ui!(ui, body =>
 		<div class="wgc-sec wgc-cwd-list">
-			<div class="wgc-sh"><span>"Contents"</span><span ref=count class="wgc-cwd-count"/></div>
+			<div class="wgc-sh"><span>{tr!("widgets.cards_cwd.contents")}</span><span ref=count class="wgc-cwd-count"/></div>
 			<div ref=rows class="wgc-cwd-rows"/>
 			<div ref=note class="wgc-cwd-note"/>
 		</div>
@@ -716,10 +726,10 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Nodes {
 	let foot = ui!(ui, body =>
 		<div class="wgc-foot">
 			<span class="wgc-hint"/>
-			<button class="wgc-btn" title="Show this folder in the Files pane"
-				on:click={|app: &mut Tern, _| show_in_files(app)}><i:files/><span>"Show in Files"</span></button>
+			<button class="wgc-btn" title={tr!("widgets.cards_cwd.show_this_folder_in_the_files_pane")}
+				on:click={|app: &mut Tern, _| show_in_files(app)}><i:files/><span>{tr!("widgets.cards_cwd.show_in_files")}</span></button>
 			<button ref=finder class="wgc-btn"
-				on:click={|app: &mut Tern, _| open_outside(app)}><i:folder-go/><span>{String::from(FILE_MANAGER)}</span></button>
+				on:click={|app: &mut Tern, _| open_outside(app)}><i:folder-go/><span>{stencil_platform::in_file_manager_label(&tr!("widgets.cards_cwd.open"))}</span></button>
 		</div>
 	);
 	Nodes {
@@ -754,7 +764,10 @@ fn crumbs_into(ui: &mut Ui<Tern>, host: NodeId, crumbs: &[Crumb], on: HostId) {
 		}
 		let seg = match crumb.path.clone() {
 			Some(path) => {
-				let title = format!("Show {} in Files", crumb.name);
+				let title = tr!(
+					"widgets.cards_cwd.show_in_files_2",
+					value = stencil_i18n::Arg::display(&crumb.name),
+				);
 				ui!(ui, host =>
 					<button class="wgc-cwd-seg" title={title}
 						on:click={move |app: &mut Tern, _| show_dir(app, on, &path)}>{crumb.name.clone()}</button>
@@ -777,7 +790,7 @@ fn contents_into(ui: &mut Ui<Tern>, nodes: &Nodes, contents: &Contents, on: Host
 			}
 			(count.as_str(), title.as_str(), note.as_deref())
 		},
-		Contents::Note(note) => ("", "", Some(*note)),
+		Contents::Note(note) => ("", "", Some(note.as_ref())),
 	};
 	ui.set_text(nodes.count, count);
 	ui.set_attr(nodes.count, "title", title.to_owned());
@@ -803,9 +816,9 @@ fn row_into(ui: &mut Ui<Tern>, host: NodeId, row: &Row, on: HostId) {
 		}
 	};
 	let title = if dir {
-		format!("Show {} in Files", row.name)
+		tr!("widgets.cards_cwd.show_in_files_2", value = stencil_i18n::Arg::display(&row.name))
 	} else {
-		format!("Open {}", row.name)
+		tr!("widgets.cards_cwd.open_2", value = stencil_i18n::Arg::display(&row.name))
 	};
 	let r = ui!(ui, host =>
 		<button class="wgc-cwd-ent" title={title} on:click={open}>

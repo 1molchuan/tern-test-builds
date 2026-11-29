@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} راه‌انداز کنسول Windows برای {app} است ({executable})؛ اینجا خودِ {command} را اجرا کنید"

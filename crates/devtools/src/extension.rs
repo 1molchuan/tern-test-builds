@@ -28,6 +28,7 @@ use std::cell::Cell;
 
 use serde_json::Value as Json;
 use stencil_chrome::Chrome;
+use stencil_i18n::tr;
 use stencil_platform::{Event, Host, Key, Size, WindowOptions};
 use stencil_thread::Wake;
 use stencil_ui::{Document, InputEvent, Preferences};
@@ -43,20 +44,17 @@ pub const NAME: &str = "devtools";
 
 /// The command words the devtools own.
 const COMMANDS: CommandSet = CommandSet::new(NAME, &[
-	Form::text(
+	Form::localized(
 		"devtools",
 		"[open [quiet]|close]",
-		"open the devtools on the main window or document (Chrome's: elements, styles, console, \
-		 sources, performance, …) as the window or document `devtools`, which `target devtools` \
-		 then drives, or close them; `open quiet` omits informational and debug process logs from a \
-		 new Console; in a window ⌥⌘I (Ctrl+Shift+I off macOS) or F12 opens and closes them, unless \
-		 the app binds the toggle in its own keymap",
+		"command.devtools_help",
+		crate::i18n::t,
 	),
-	Form::text(
+	Form::localized(
 		"fps",
 		"[on|off]",
-		"show the FPS meter (frames drawn per second, in the bottom-right corner) on the main \
-		 window or document, hide it, or toggle it without an argument",
+		"command.fps_help",
+		crate::i18n::t,
 	),
 ]);
 
@@ -106,7 +104,7 @@ impl Devtools {
 		let extensions = Extensions::default().with(Chrome::default());
 		driver
 			.open(Opening::new(NAME, options, front, extensions))
-			.map_err(|why| format!("devtools: {why}"))?;
+			.map_err(|why| tr!("command.open_failed", why = why.as_str()))?;
 		self.inspector = Some(inspector);
 		Ok(())
 	}
@@ -184,10 +182,13 @@ impl<D: Doc> Extension<D> for Devtools {
 				[_] => None,
 				[_, on] if on.text == "on" => Some(true),
 				[_, off] if off.text == "off" => Some(false),
-				[_, other] => return Err(format!("fps: expected on|off, got {:?}", other.text)),
+				[_, other] => {
+					let actual = format!("{:?}", other.text);
+					return Err(tr!("command.fps_bad_argument", actual = actual.as_str()));
+				},
 				_ => {
 					let n = line.len() - 1;
-					return Err(format!("fps: expected at most 1 argument, got {n}"));
+					return Err(tr!("command.fps_arity", n = n));
 				},
 			};
 			fps::set(driver.document(), on);
@@ -203,8 +204,11 @@ impl<D: Doc> Extension<D> for Devtools {
 				self.close(driver);
 				Ok(None)
 			},
-			[_, other] => Err(format!("devtools: expected open|close, got {:?}", other.text)),
-			_ => Err("devtools: expected `open [quiet]` or `close`".to_owned()),
+			[_, other] => {
+				let actual = format!("{:?}", other.text);
+				Err(tr!("command.bad_argument", actual = actual.as_str()))
+			},
+			_ => Err(tr!("command.usage").into_owned()),
 		}
 	}
 
@@ -280,6 +284,10 @@ impl Doc for Front {
 	}
 
 	fn refresh(&mut self) {
+		Self::refresh(self);
+	}
+
+	fn locale_changed(&mut self) {
 		Self::refresh(self);
 	}
 

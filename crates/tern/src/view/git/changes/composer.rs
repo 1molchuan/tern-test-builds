@@ -23,9 +23,10 @@
 //! folds it back, the draft kept. A commit folds it, and its toast offers
 //! Push.
 
+use stencil_i18n::tr;
 use stencil_git::{
 	ops::Op,
-	repo::{AiAsk, AiState, RepoSession},
+	repo::{AiAsk, AiState, PendingKind, RepoSession},
 };
 use stencil_kit::{KeyHandled, MenuItem, SubmitPolicy, TextArea, TextAreaHandle};
 use stencil_tern_icons::Icon;
@@ -34,7 +35,7 @@ use stencil_ui::{Component, Event, Key, NodeId, ui};
 use super::files::Sheet;
 use crate::view::{
 	Tern,
-	git::{self, fmt, menus},
+	git::{self, menus},
 	keymap,
 	touch::{self, Haptic},
 };
@@ -169,7 +170,12 @@ pub fn sync(app: &mut Tern, sheet: Sheet) {
 		busy:     repo
 			.running
 			.iter()
-			.any(|p| p.label.starts_with("Commit") || p.label.starts_with("Amend")),
+			.any(|p| {
+				matches!(
+					repo.pending_kind(p.ticket),
+					Some(PendingKind::Commit | PendingKind::CommitAndPush)
+				)
+			}),
 		ai:       ai.is_some_and(|a| a.state == AiState::Loading),
 		error:    ai.and_then(|a| match &a.state {
 			AiState::Failed(e) => Some(e.clone()),
@@ -252,11 +258,10 @@ fn meter(repo: &RepoSession) -> Meter {
 /// the plain "Committed abc1234" note becomes a toast offering Push; a
 /// failure keeps the draft (its error toast says why).
 fn committed(app: &mut Tern, sheet: Sheet) {
-	let Some(note) = app
-		.session
-		.out
-		.take_toast(|t| t.text.starts_with("Committed ") || t.text.starts_with("Amended "))
-	else {
+	let Some(place) = sheet.origin(app).map(|origin| origin.root) else {
+		return;
+	};
+	let Some(commit) = app.session.out.take_commit_toast(&place) else {
 		touch::haptic(app, Haptic::Error);
 		return;
 	};
@@ -266,21 +271,21 @@ fn committed(app: &mut Tern, sheet: Sheet) {
 		return;
 	};
 	let branch = repo.snap.head.branch().unwrap_or("HEAD").to_owned();
-	let (verb, sha) = note.text.split_once(' ').unwrap_or((&note.text, ""));
-	let title = if note.text.contains("and pushed") {
-		format!("{verb} and pushed to {branch}")
+	let verb = if commit.amend { tr!("git.changes_composer.amended") } else { tr!("git.changes_composer.committed") };
+	let title = if commit.push == Some(true) {
+		tr!("git.changes_composer.verb_and_pushed_to_branch", verb = &verb, branch = &branch)
 	} else {
-		format!("{verb} to {branch}")
+		tr!("git.changes_composer.verb_to_branch", verb = &verb, branch = &branch)
 	};
-	let sha = sha.split([' ', ',']).next().unwrap_or_default().to_owned();
+	let sha = stencil_git::model::short(&commit.id);
 	let subject = repo
 		.snap
 		.commits
 		.first()
-		.filter(|c| c.id.starts_with(&sha))
-		.map_or_default(|c| c.summary.clone());
+		.filter(|c| c.id == commit.id)
+		.map_or("", |c| c.summary.as_str());
 	let sub = format!("{sha} {subject}").trim().to_owned();
-	if note.text.contains("and pushed") || note.text.contains("push failed") {
+	if commit.push.is_some() {
 		stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Success, &title, &sub);
 		return;
 	}
@@ -289,7 +294,7 @@ fn committed(app: &mut Tern, sheet: Sheet) {
 		stencil_kit::ToastLevel::Success,
 		&title,
 		&sub,
-		"Push",
+		&tr!("git.changes_composer.push"),
 		"",
 		move |app: &mut Tern| {
 			if let Some(origin) = sheet.origin(app) {
@@ -349,31 +354,31 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 		pill(ui, p, s, m);
 		ui.set_text(
 			r.ai_text,
-			if m.summary.is_empty() {
-				"Write it"
+			&if m.summary.is_empty() {
+				tr!("git.changes_composer.write_it")
 			} else {
-				"Rewrite"
+				tr!("git.changes_composer.rewrite")
 			},
 		);
 	}
 	let label = if s.busy {
-		String::from("Committing…")
+		tr!("git.changes_composer.committing").into_owned()
 	} else if s.ai {
-		String::from("Writing message…")
+		tr!("git.changes_composer.writing_message").into_owned()
 	} else if s.generate {
-		String::from("Generate message")
+		tr!("git.changes_composer.generate_message").into_owned()
 	} else if s.amend {
 		String::from(if s.phone.is_some() {
-			"Amend"
+			tr!("git.changes_composer.amend")
 		} else {
-			"Amend commit"
+			tr!("git.changes_composer.amend_commit")
 		})
 	} else if s.staged == 0 {
-		String::from("Nothing to commit")
+		tr!("git.changes_composer.nothing_to_commit").into_owned()
 	} else if s.phone.is_some() {
-		format!("Commit {}", s.staged)
+		tr!("git.changes_composer.commit_value", value = s.staged)
 	} else {
-		format!("Commit {}", fmt::count(s.staged, "file", "files"))
+		tr!("git.changes_composer.commit_count", count = s.staged)
 	};
 	ui.set_text(r.label, &label);
 	ui.toggle_class(r.commit, "busy", s.busy || s.ai);
@@ -389,7 +394,7 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 			<span class="t"><i:warn/>{error.clone()}</span>
 		);
 		ui!(ui, r.note =>
-			<button class="ki-mini" title="Dismiss" aria-label="Dismiss" on:click={move |app: &mut Tern, _| {
+			<button class="ki-mini" title={tr!("git.changes_composer.dismiss")} aria-label={tr!("git.changes_composer.dismiss")} on:click={move |app: &mut Tern, _| {
 				if let Some(origin) = sheet.origin(app) {
 					app.session.repos.with(&origin.root, |repo, _| repo.dismiss_ai());
 				}
@@ -399,7 +404,7 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 	} else if let Some(why) = blocked(s) {
 		ui!(ui, r.note => <span class="t">{why}</span>);
 	} else if s.len > LIMIT {
-		ui!(ui, r.note => <span class="t warn">{format!("Summary is {} characters over {LIMIT}.", s.len - LIMIT)}</span>);
+		ui!(ui, r.note => <span class="t warn">{tr!("git.changes_composer.summary_is_value_characters_over_limit", value = s.len - LIMIT, limit = LIMIT)}</span>);
 	} else {
 		ui.remove_class(r.note, "show");
 	}
@@ -409,51 +414,51 @@ fn apply(app: &mut Tern, sheet: Sheet, r: &Refs, s: &State) {
 /// nothing staged in a changed tree, or a staged commit (or an amend)
 /// without a summary. `None` when Commit is on or the tree is clean (its
 /// label then reads "Nothing to commit").
-const fn blocked(s: &State) -> Option<&'static str> {
+fn blocked(s: &State) -> Option<std::borrow::Cow<'static, str>> {
 	let unstaged = s.staged == 0 && !s.amend;
 	if s.can || s.generate || s.busy || s.ai || (unstaged && !s.dirty) {
 		None
 	} else if unstaged {
-		Some("Stage changes to commit them.")
+		Some(tr!("git.changes_composer.stage_changes_to_commit_them"))
 	} else {
-		Some("Add a summary to commit.")
+		Some(tr!("git.changes_composer.add_a_summary_to_commit"))
 	}
 }
 
 /// Writes the phone's meter line and pill for `s` (`m`, its phone part).
 fn pill(ui: &mut stencil_ui::Ui<Tern>, p: Pill, s: &State, m: &Meter) {
 	let staged = if s.staged == 0 {
-		String::from("Nothing staged")
+		tr!("git.changes_composer.nothing_staged").into_owned()
 	} else {
-		format!("● {} staged · +{} −{}", s.staged, m.lines.0, m.lines.1)
+		tr!("git.changes_composer.value_staged_value2_value3", value = s.staged, value2 = m.lines.0, value3 = m.lines.1)
 	};
 	ui.set_text(p.staged, &staged);
 	ui.toggle_class(p.staged, "on", s.staged > 0);
 	let amend = match (&m.head, s.amend) {
-		(Some(sha), true) if m.pushed => format!("Amending {sha} · pushed, needs a force push"),
-		(Some(sha), true) => format!("Amending {sha} · not pushed yet"),
-		_ => String::from("Amend off"),
+		(Some(sha), true) if m.pushed => tr!("git.changes_composer.amending_sha_pushed_needs_a_force", sha = sha),
+		(Some(sha), true) => tr!("git.changes_composer.amending_sha_not_pushed_yet", sha = sha),
+		_ => tr!("git.changes_composer.amend_off").into_owned(),
 	};
 	ui.set_text(p.amend, &amend);
 	ui.toggle_class(p.amend, "on", s.amend);
 	ui.toggle_class(p.amend, "warn", s.amend && m.pushed);
 	if m.summary.is_empty() {
-		ui.set_text(p.text, "Commit summary…");
+		ui.set_text(p.text, &tr!("git.changes_composer.commit_summary"));
 		ui.add_class(p.text, "ph");
 	} else {
 		ui.set_text(p.text, &m.summary);
 		ui.remove_class(p.text, "ph");
 	}
 	let label = if s.busy {
-		String::from("Committing…")
+		tr!("git.changes_composer.committing").into_owned()
 	} else if s.ai {
-		String::from("Writing…")
+		tr!("git.changes_composer.writing").into_owned()
 	} else if s.amend {
-		String::from("Amend")
+		tr!("git.changes_composer.amend").into_owned()
 	} else if s.generate {
-		String::from("Generate")
+		tr!("git.changes_composer.generate").into_owned()
 	} else {
-		format!("Commit {}", s.staged)
+		tr!("git.changes_composer.commit_value", value = s.staged)
 	};
 	ui.set_text(p.label, &label);
 	ui.toggle_class(p.go, "busy", s.busy || s.ai);
@@ -470,44 +475,44 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 	let r = ui!(&mut app.ui, foot =>
 		<div class="ki-composer">
 			<div ref=sum class="ki-cm-sum">
-				<span ref=count class="ki-count72 zero" title="Summary length (72 is the convention)">"0"</span>
+				<span ref=count class="ki-count72 zero" title={tr!("git.changes_composer.summary_length_72_is_the_convention")}>"0"</span>
 			</div>
 			<div ref=body_host/>
 			<div ref=note class="ki-cm-note"/>
 			<div class="ki-cm-act">
-				<button ref=ai class="ki-cm-t ai" title="Write the message from the staged changes"
+				<button ref=ai class="ki-cm-t ai" title={tr!("git.changes_composer.write_the_message_from_the_staged")}
 					on:click={move |app: &mut Tern, _| {
 						if let Some(origin) = sheet.origin(app) {
 							app.session.repos.ask_ai_compose(&origin.root);
 						}
 						app.render();
 					}}>
-					<i:sparkle/><span class="ki-spin"/><span ref=ai_text>"Write it"</span>
+					<i:sparkle/><span class="ki-spin"/><span ref=ai_text>{tr!("git.changes_composer.write_it")}</span>
 				</button>
-				<button ref=amend class="ki-cm-t amend" role="switch" aria-checked="false" title="Amend the last commit (its message is loaded)"
+				<button ref=amend class="ki-cm-t amend" role="switch" aria-checked="false" title={tr!("git.changes_composer.amend_the_last_commit_its_message")}
 					on:click={move |app: &mut Tern, _| {
 						if let Some(origin) = sheet.origin(app) {
 							app.session.repos.with(&origin.root, |repo, _| repo.toggle_amend());
 						}
 						app.render();
 					}}>
-					<i:check/>"Amend"
+					<i:check/>{tr!("git.changes_composer.amend")}
 				</button>
 				<span class="grow"/>
 				<div class="ki-split">
 					<button ref=commit class="btn sm ki-commit" title={commit_title()}
 						on:click={move |app: &mut Tern, _| commit(app, sheet, false)}>
-						<span class="ki-spin"/><span ref=label>"Commit"</span><span class="kbd">{keymap::chord_label("cmd+enter")}</span>
+						<span class="ki-spin"/><span ref=label>{tr!("git.changes_composer.commit")}</span><span class="kbd">{keymap::chord_label("cmd+enter")}</span>
 					</button>
-					<button ref=chev class="btn sm ki-chev" title="Commit options" aria-label="Commit options"
+					<button ref=chev class="btn sm ki-chev" title={tr!("git.changes_composer.commit_options")} aria-label={tr!("git.changes_composer.commit_options")}
 						on:click={move |app: &mut Tern, ev| options(app, sheet, ev.current)}><i:chev/></button>
 				</div>
 			</div>
 		</div>
 	);
 	let summary = TextArea::default()
-		.placeholder("Summary")
-		.label("Commit summary")
+		.placeholder(tr!("git.changes_composer.summary"))
+		.label(tr!("git.changes_composer.commit_summary_2"))
 		.spellcheck(false)
 		.max_rows(3)
 		.submit_policy(SubmitPolicy::Never)
@@ -518,8 +523,8 @@ fn mount(app: &mut Tern, sheet: Sheet, stamp: u64) -> Refs {
 	app.ui.add_class(summary.root, "ki-sum-frame");
 	app.ui.add_class(summary.input, "ki-summary");
 	let body = TextArea::default()
-		.placeholder("Why this change…")
-		.label("Commit description")
+		.placeholder(tr!("git.changes_composer.why_this_change"))
+		.label(tr!("git.changes_composer.commit_description"))
 		.spellcheck(false)
 		.min_rows(2)
 		.max_rows(10)
@@ -578,11 +583,11 @@ fn mount_pill(app: &mut Tern, sheet: Sheet, root: NodeId) -> Pill {
 	ui.insert_before(root, r.meter, first);
 	let p = ui!(ui, root =>
 		<div ref=pill class="kp-cm-pill">
-			<button class="kp-cm-open" aria-label="Write the commit message"
+			<button class="kp-cm-open" aria-label={tr!("git.changes_composer.write_the_commit_message")}
 				on:click={move |app: &mut Tern, _| spread(app, sheet, true)}>
-				<span ref=text class="kp-cm-text ph">"Commit summary…"</span>
+				<span ref=text class="kp-cm-text ph">{tr!("git.changes_composer.commit_summary")}</span>
 			</button>
-			<button class="kp-cm-ai tp-press tp-btn" title="Write the message from the staged changes" aria-label="Write the message with AI"
+			<button class="kp-cm-ai tp-press tp-btn" title={tr!("git.changes_composer.write_the_message_from_the_staged")} aria-label={tr!("git.changes_composer.write_the_message_with_ai")}
 				on:click={move |app: &mut Tern, _| {
 					if let Some(origin) = sheet.origin(app) {
 						app.session.repos.ask_ai_compose(&origin.root);
@@ -598,14 +603,14 @@ fn mount_pill(app: &mut Tern, sheet: Sheet, root: NodeId) -> Pill {
 				} else {
 					spread(app, sheet, true);
 				}
-			}}><span class="ki-spin"/><span ref=label>"Commit"</span></button>
+			}}><span class="ki-spin"/><span ref=label>{tr!("git.changes_composer.commit")}</span></button>
 		</div>
 	);
 	ui.insert_before(root, p.pill, first);
 	let top = ui!(ui, root =>
 		<div class="kp-cm-top">
-			<span class="t">"Commit"</span>
-			<button class="kp-cm-fold tp-press tp-btn" title="Fold (the draft stays)" aria-label="Fold the composer"
+			<span class="t">{tr!("git.changes_composer.commit")}</span>
+			<button class="kp-cm-fold tp-press tp-btn" title={tr!("git.changes_composer.fold_the_draft_stays")} aria-label={tr!("git.changes_composer.fold_the_composer")}
 				on:click={move |app: &mut Tern, _| spread(app, sheet, false)}><i:chev/></button>
 		</div>
 	)
@@ -619,7 +624,7 @@ fn mount_pill(app: &mut Tern, sheet: Sheet, root: NodeId) -> Pill {
 fn commit_title() -> String {
 	let commit = keymap::chord_label("cmd+enter");
 	let push = keymap::chord_label("shift+cmd+enter");
-	format!("Commit  {commit} · Commit and push  {push}")
+	tr!("git.changes_composer.commit_commit_commit_and_push_push", commit = &commit, push = &push)
 }
 
 /// Field keys of `sheet`'s composer: ⌘⏎ commits (⇧ also pushes); Enter in
@@ -695,10 +700,10 @@ fn options(app: &mut Tern, sheet: Sheet, anchor: NodeId) {
 		return;
 	}
 	let items = vec![
-		MenuItem::new("Commit and push")
+		MenuItem::new(tr!("git.changes_composer.commit_and_push"))
 			.lead(Icon::Push)
 			.on_click(move |app: &mut Tern| commit(app, sheet, true)),
-		MenuItem::new("Commit")
+		MenuItem::new(tr!("git.changes_composer.commit"))
 			.lead(Icon::Check)
 			.on_click(move |app: &mut Tern| commit(app, sheet, false)),
 	];

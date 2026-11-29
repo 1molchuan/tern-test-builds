@@ -1,0 +1,18 @@
+[ago.compact]
+now = "nu"
+minute = "{count}m"
+hour = "{count}t"
+day = "{count}d"
+week = "{count}u"
+month = "{count}md"
+year = "{count}år"
+
+[ago.prose]
+now = "lige nu"
+yesterday = "i går"
+minute = "{count, plural, one {for # minut siden} other {for # minutter siden}}"
+hour = "{count, plural, one {for # time siden} other {for # timer siden}}"
+day = "{count, plural, one {for # dag siden} other {for # dage siden}}"
+week = "{count, plural, one {for # uge siden} other {for # uger siden}}"
+month = "{count, plural, one {for # måned siden} other {for # måneder siden}}"
+year = "{count, plural, one {for # år siden} other {for # år siden}}"

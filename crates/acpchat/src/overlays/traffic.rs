@@ -190,10 +190,16 @@ fn label(message: &Message) -> String {
 		(Some(method), _) => format!("{arrow} {method}"),
 		(None, Some(id)) => {
 			let id = id.as_str().map_or_else(|| id.to_string(), str::to_owned);
-			let kind = if message.error { "error" } else { "reply" };
-			format!("{arrow} #{id} {kind}")
+			let kind = if message.error {
+				stencil_i18n::tr!("overlays_traffic.error")
+			} else {
+				stencil_i18n::tr!("overlays_traffic.reply")
+			};
+			stencil_i18n::tr!(
+				"overlays_traffic.response", arrow = arrow.to_string(), id = id, kind = kind,
+			)
 		},
-		(None, None) => format!("{arrow} (not JSON-RPC)"),
+		(None, None) => stencil_i18n::tr!("overlays_traffic.invalid", arrow = arrow.to_string()),
 	}
 }
 
@@ -254,24 +260,19 @@ impl Overlay for Traffic {
 					"facts": {"time": r.time, "size": r.size},
 				});
 				if r.message.error {
-					item["badges"] = json!([{"text": "error", "tone": "error"}]);
+					item["badges"] = json!([{"text": stencil_i18n::tr!("overlays_traffic.error"), "tone": "error"}]);
 				}
 				item
 			})
 			.collect();
-		let noun = if self.rows.len() == 1 {
-			"message"
-		} else {
-			"messages"
-		};
 		let on = |action: Action| Msg::Overlay(Self::KEY.to_owned(), action);
 		let mut picker = ui::picker()
 			.key(Self::KEY)
-			.prop("title", "ACP log")
-			.prop("subtitle", format!("{} · {} {noun}", self.agent, self.rows.len()))
+			.prop("title", stencil_i18n::tr!("overlays_traffic.acp_log").into_owned())
+			.prop("subtitle", stencil_i18n::tr!("overlays_traffic.subtitle", agent = self.agent.as_str(), count = self.rows.len()))
 			.prop("icon", "list")
-			.prop("noun", "messages")
-			.prop("placeholder", "Filter messages…")
+			.prop("noun", stencil_i18n::tr!("overlays_traffic.noun"))
+			.prop("placeholder", stencil_i18n::tr!("overlays_traffic.filter_messages").into_owned())
 			.prop("layout", "rows")
 			.prop("size", "lg")
 			.prop("preview", "side")
@@ -288,14 +289,14 @@ impl Overlay for Traffic {
 				]),
 			)
 			.prop("query", &self.query)
-			.prop("empty", "No traffic yet")
+			.prop("empty", stencil_i18n::tr!("overlays_traffic.no_traffic_yet").into_owned())
 			.prop("total", self.rows.len())
 			.prop(
 				"actions",
 				json!([
-					{"id": "copy", "keys": ["enter"], "label": "Copy", "primary": true},
-					{"id": "export", "keys": ["ctrl+s"], "label": "Export"},
-					{"end": true, "id": "close", "keys": ["esc"], "label": "Close"},
+					{"id": "copy", "keys": ["enter"], "label": stencil_i18n::tr!("overlays_traffic.copy").into_owned(), "primary": true},
+					{"id": "export", "keys": ["ctrl+s"], "label": stencil_i18n::tr!("overlays_traffic.export").into_owned()},
+					{"end": true, "id": "close", "keys": ["esc"], "label": stencil_i18n::tr!("overlays_traffic.close").into_owned()},
 				]),
 			)
 			.on_select(move |item| on(Action::Select(item.to_owned())))

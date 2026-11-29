@@ -125,7 +125,10 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 		if !reveal {
 			shown.restore(&mut app.session);
 		}
-		let error = (!missing.is_empty()).then(|| format!("could not start {}", missing.join(", ")));
+		let error = (!missing.is_empty()).then(|| stencil_i18n::tr!(
+			"cli.plugins_cx_layout.could_not_start",
+			value_1 = stencil_i18n::Arg::display(&(missing.join(", "))),
+		));
 		Ok((tab.map(lua_id), error))
 	});
 }
@@ -175,9 +178,9 @@ fn terminal_location(
 			.find(|host| hosts::names_machine_of(session.hosts(), host.id, name))
 			.map(|host| host.id)
 			.ok_or_else(|| {
-				format!(
-					"The focused directory is on {name}, which is not attached to Tern. Attach that \
-					 host before opening a terminal there."
+				stencil_i18n::tr!(
+					"cli.plugins_cx_layout.the_focused_directory_is_on_which_is",
+					name = stencil_i18n::Arg::display(&name),
 				)
 			})?,
 		None => pane.map_or_else(|| session.current_host(), |pane| hosts::host_of(pane.id)),
@@ -207,7 +210,10 @@ pub(super) fn dir(name: &str) -> mlua::Result<Dir> {
 		"left" => Ok(Dir::Left),
 		"up" => Ok(Dir::Up),
 		_ => {
-			Err(mlua::Error::runtime(format!("unknown direction `{name}` (right, down, left or up)")))
+			Err(mlua::Error::runtime(stencil_i18n::tr!(
+				"cli.plugins_cx_layout.unknown_direction_right_down_left_or_up",
+				name = stencil_i18n::Arg::display(&name),
+			)))
 		},
 	}
 }

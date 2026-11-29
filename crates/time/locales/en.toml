@@ -1,0 +1,18 @@
+[ago.compact]
+now = "now"
+minute = "{count}m"
+hour = "{count}h"
+day = "{count}d"
+week = "{count}w"
+month = "{count}mo"
+year = "{count}y"
+
+[ago.prose]
+now = "just now"
+yesterday = "yesterday"
+minute = "{count, plural, one {# minute ago} other {# minutes ago}}"
+hour = "{count, plural, one {# hour ago} other {# hours ago}}"
+day = "{count, plural, one {# day ago} other {# days ago}}"
+week = "{count, plural, one {# week ago} other {# weeks ago}}"
+month = "{count, plural, one {# month ago} other {# months ago}}"
+year = "{count, plural, one {# year ago} other {# years ago}}"

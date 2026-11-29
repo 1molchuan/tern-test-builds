@@ -100,37 +100,43 @@ pub struct Link {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum LinkError {
 	/// Not `tern://pair?…`.
-	#[error("not a Tern pairing link")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.pairing_link"))]
 	NotPair,
 	/// Longer than [`MAX_LINK`].
-	#[error("the link is too long")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.link_too_long"))]
 	TooLong,
 	/// A version this Tern does not know.
-	#[error("the link is from a newer Tern")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.link_newer"))]
 	Version,
 	/// A field it needs is missing.
-	#[error("the link has no {0}")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.remote_pair.link_has_no",
+		value_1 = stencil_i18n::Arg::display(&_0),
+	))]
 	Missing(&'static str),
 	/// A field given twice.
-	#[error("the link gives {0} twice")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.remote_pair.link_gives_twice",
+		value_1 = stencil_i18n::Arg::display(&_0),
+	))]
 	Twice(String),
 	/// The endpoint id is not one.
-	#[error("the link's host id is not valid")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.link_s_host_id_valid"))]
 	BadId,
 	/// The fingerprint is not the endpoint id's.
-	#[error("the link's fingerprint does not match its host")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.link_s_fingerprint_does_match_host"))]
 	Fingerprint,
 	/// A blank, overlong or unprintable host name.
-	#[error("the link's host name is not valid")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.link_s_host_name_valid"))]
 	BadName,
 	/// A user name that is not one.
-	#[error("the link's user is not valid")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.link_s_user_valid"))]
 	BadUser,
 	/// A secret that is not [`SECRET_LEN`] bytes of base64url.
-	#[error("the link's code is not valid")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.link_s_code_valid"))]
 	BadSecret,
 	/// An address that is not `ip:port`, or more than [`MAX_ADDRS`].
-	#[error("the link's address is not valid")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.link_s_address_valid"))]
 	BadAddr,
 }
 
@@ -517,16 +523,19 @@ fn consume(dir: &Path, secret: &str, now: i64) -> io::Result<bool> {
 #[derive(Debug, thiserror::Error)]
 pub(super) enum PairError {
 	/// The hello offered no key.
-	#[error("no key offered")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.no_key_offered"))]
 	NoKey,
 	/// The first offered key does not parse.
-	#[error("the offered key is unreadable")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.offered_key_unreadable"))]
 	Unreadable,
 	/// The first offered key is not an Ed25519 one.
-	#[error("the offered key is {0}, not ssh-ed25519")]
+	#[error("{}", stencil_i18n::tr!(
+		"daemon.remote_pair.offered_key_ssh_ed25519",
+		value_1 = stencil_i18n::Arg::display(&_0),
+	))]
 	NotEd25519(String),
 	/// No live offer has that secret: expired, used, revoked or never made.
-	#[error("no live pairing offer has that code (expired or used)")]
+	#[error("{}", stencil_i18n::tr!("daemon.remote_pair.no_live_pairing_offer_has_code"))]
 	NoOffer,
 	/// The offers file or `authorized_keys` could not be written.
 	#[error("{0}")]

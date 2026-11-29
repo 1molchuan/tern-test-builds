@@ -11,6 +11,7 @@
 
 use std::path::Path;
 
+use stencil_i18n::tr;
 use stencil_surface::ReadId;
 use stencil_term::SurfaceId;
 
@@ -88,7 +89,7 @@ pub fn poll(app: &mut Tern) {
 		let Asked { pane, surface, id, .. } = app.surface_reads.asked.swap_remove(at);
 		tracing::debug!(pane, read = fetched.is_ok(), "surface file read ended");
 		let text = fetched.and_then(|bytes| {
-			String::from_utf8(bytes.to_vec()).map_err(|_| "It is not text".to_owned())
+			String::from_utf8(bytes.to_vec()).map_err(|_| tr!("stage.surface_read.it_is_not_text").into_owned())
 		});
 		give(app, pane, surface, id, text);
 	}

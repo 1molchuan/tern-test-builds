@@ -125,7 +125,7 @@ impl Reader {
 	/// [`Error::Unreadable`] when the report had no call graph.
 	pub(super) fn finish(mut self) -> Result<Profile, Error> {
 		if self.part == Part::Header {
-			return Err(Error::Unreadable(String::from("The sample report has no call graph.")));
+			return Err(Error::Unreadable(stencil_i18n::tr!("cli.profiling_sample.the_sample_report_has_no_call_graph").into_owned()));
 		}
 		close(&mut self.builder, &mut self.open, &mut self.calls, self.thread, 0);
 		Ok(self.builder.finish())
@@ -208,7 +208,7 @@ fn thread_name(line: &str) -> String {
 			.trim_end_matches("(concurrent)")
 			.trim_end();
 		if label == "com.apple.main-thread" {
-			return String::from("Main thread");
+			return stencil_i18n::tr!("cli.profiling_sample.main_thread").into_owned();
 		}
 		if !label.is_empty() {
 			return label.to_owned();
@@ -219,9 +219,9 @@ fn thread_name(line: &str) -> String {
 		_ => {
 			let id = thread.trim_start_matches("Thread_");
 			if id == "<multiple>" {
-				String::from("Several threads")
+				stencil_i18n::tr!("cli.profiling_sample.several_threads").into_owned()
 			} else {
-				format!("Thread {id}")
+				stencil_i18n::tr!("cli.profiling_sample.thread", id = stencil_i18n::Arg::display(&id))
 			}
 		},
 	}

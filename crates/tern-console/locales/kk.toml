@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} — {app} қолданбасын Windows консолінде іске қосқыш ({executable}); мұнда {command} пәрменін тікелей орындаңыз"

@@ -1,0 +1,17 @@
+[web]
+no_player = "tern-player: walang player na mapagana"
+corrupt_keyframe = "sirang keyframe: {error}"
+
+[render]
+empty_clip = "walang laman ang clip"
+bad_header = "header: {error}"
+unsupported_version = "hindi ito ompcast v2 clip"
+bad_size = "hindi valid ang laki"
+malformed_event = "event {index}: mali ang format"
+bad_event = "event {index}: {error}"
+path_error = "{path}: {error}"
+unknown_argument = "render: hindi kilalang argument na {argument}"
+file_error = "render: {path}: {error}"
+no_gpu = "render: walang GPU: {error}"
+time_error = "render: sa {time} ms: {error}"
+result = "{path} ({width}×{height} CSS px, pane na {pane_width}×{pane_height})"

@@ -145,7 +145,7 @@ fn parse(input: &mut Parser<'_>) -> PResult<Vec<Value>> {
 		})
 	})?;
 	if anchors.is_empty() {
-		return invalid("color-field needs an anchor");
+		return invalid(stencil_i18n::tr!("css.field-anchor", function = "color-field"));
 	}
 	Ok(vec![Value::Native(NativeValue::new(ColorField { anchors }))])
 }

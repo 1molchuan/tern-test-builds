@@ -1,0 +1,182 @@
+[action]
+cancel = "Peruuta"
+close = "Sulje"
+
+[avatar]
+account = "Tili"
+
+[breadcrumbs]
+label = "Muru"
+options_for = "{item}n valinnat"
+overflow = "Lisää korppujauhoja"
+
+[browser]
+address = "Osoite"
+address_prompt = "Etsi tai syötä osoite"
+blank_help = "Kirjoita osoite tai haku yllä"
+loading = "Ladataan…"
+loads_from = "Latauksia {via}lta"
+new_page = "Uusi sivu"
+open_default = "Avaa oletusselaimessa"
+open_external = "Avaa oletusselaimessa"
+predictions = "Ennustetut haut"
+reload = "Lataa uudelleen"
+reloading = "{error} lataa uudelleen…"
+security_key = "Tällä sivulla pyydettiin turva-avainta tai salasanaa, jota ei voi käyttää täällä."
+stop = "Pysäytä"
+toolbar = "Selain"
+website_data = "Verkkosivusto data: {label}"
+
+[caret]
+bar = "Palkki"
+blaze = "Poltto"
+block = "Lohko"
+boom = "Boom"
+box_boom = "Laatikkobuumi"
+box_ripple = "Laatikon repliikki"
+comet = "Comet"
+echo = "Echo"
+off = "Pois"
+ripple = "Ripple"
+soft = "Pehmeä"
+sparks = "Kipinät"
+underline = "Alleviivaa"
+warp = "Poimu"
+
+[cell]
+expected = "px (2, -1) tai prosenttiosuus (\"20 %\")"
+invalid = "odotettu koko px (2, -1) tai osuus (20%)"
+
+[color]
+colors = "Värit"
+custom = "Oma väri"
+custom_help = "Oma väri {horizontal} sävy · {vertical} sävy"
+hex = "Hex-väri"
+none = "Ei mitään"
+picker = "Väri"
+recent = "Viimeisimmät"
+recent_colors = "Viimeisimmät värit"
+swatches = "Swatchit"
+
+[completion]
+more = "{count} lisää · tyyppi kapeaksi"
+
+[drag]
+canceled = "Peruutus"
+complete = "Pudotus suoritettu"
+
+[field]
+clear = "Tyhjä"
+decrease = "Vähentäminen"
+filter = "Suodatin"
+increase = "Korotus"
+
+[form]
+required = "Vaadittu"
+
+[grid]
+cell_value = "Solun arvo"
+select_all = "Valitse kaikki"
+
+[json_tree]
+array = "Array({count})"
+copy_path = "Kopioi polku"
+copy_value = "Kopioi arvo"
+show_more = "Näytä lisää {count} ({left} vasemmalla)"
+
+[key]
+command = "Komento"
+control = "Valvonta"
+escape = "Pakopaikka"
+option = "Vaihtoehto"
+return = "Palautus"
+shift = "Shift"
+
+[navigation]
+back = "Takaisin"
+forward = "Eteenpäin"
+
+[pager]
+first = "Ensimmäinen sivu"
+last = "Viimeinen sivu"
+next = "Seuraava sivu"
+numbered = "{label} {number}"
+page = "Sivu"
+previous = "Edellinen sivu"
+range = "{first, number}–{last, number}/{total, number}"
+
+[palette]
+name = "Komentopaletti"
+
+[prefs]
+add_shortcut = "Lisää pikanäppäin"
+add_shortcut_for = "Lisää pikanäppäin {label}: lle"
+back_to = "Takaisin {title}:han"
+changed = "Muutos oletuksesta"
+changed_count = "{count} vaihtui oletuksesta"
+changed_default = "Muutos oletuksesta: {default}"
+close = "Sulje {title}"
+decrease = "Vähennä {label}"
+disabled_page = "{title} · {reason}"
+done = "Valmis"
+eyebrow = "{index} · {title}"
+hidden = "Piilotettu"
+increase = "Lisää {label}"
+label_value = "{label}: {value}"
+open_section = "{page} auki {section}:ssa"
+pages = "Sivut"
+remove_shortcut = "Poista {name}"
+remove_shortcut_from = "Poista {name} {label}ista"
+reorder = "Vedä uudelleenjärjestämiseen"
+reset = "Palauta"
+reset_default = "Nollaa oletukseen"
+search = "Hakuasetukset"
+search_count = "Haku · {count} {count, plural, one {asetus} other {asetukset}}"
+search_hint = "Kokeile lyhyempää sanaa tai sivun nimeä."
+search_matches = "Hakua ”{query}” vastaavat asetukset"
+search_none = "Ei asetuksia haulle ”{query}”"
+shortcut_prompt = "Kirjoita pikanäppäin"
+shortcuts_changed = "Muutos oletuksista"
+shortcuts_restore = "Palauta oletus pikanäppäimet"
+shortcuts_restore_for = "Palauta {label}n oletusosoitin"
+suggestions = "Ehdotukset"
+suggestions_for = "{label}-ehdotukset"
+type_value = "Tyyppi {label}"
+
+[search]
+label = "Haku"
+no_matches = "Ei tulitikkuja"
+prompt = "Hae…"
+
+[select]
+no_options = "Ei vaihtoehtoja"
+prompt = "Valitse…"
+show_suggestions = "Näytä ehdotukset"
+
+[slider]
+labeled_maximum = "{label}, enintään"
+labeled_minimum = "{label}, vähintään"
+maximum = "Enimmäis"
+milliseconds = "{value} ms"
+minimum = "Vähintään"
+minutes = "{value} min"
+minutes_seconds = "{minutes} min {seconds} s"
+range = "{min} – {max}"
+seconds = "{value} s"
+
+[split]
+reset = "{label} Kaksoisklikkaa nollaamiseksi"
+resize = "Muuta kokoa"
+
+[status]
+done = "Valmis"
+idle = "Joutokäynti"
+live = "Elävät"
+status = "Tila"
+
+[tabs]
+close = "Sulje {tab}"
+
+[tree]
+collapse = "Tiivistä"
+expand = "Laajenna"

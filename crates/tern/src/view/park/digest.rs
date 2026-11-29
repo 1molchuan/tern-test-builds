@@ -13,6 +13,7 @@
 //! command (`sed`, `git checkout`) is not known here, and neither are the
 //! oldest turns of a long transcript, which the terminal no longer holds.
 
+use stencil_i18n::tr;
 use std::{
 	cmp::Reverse,
 	path::{Path, PathBuf},
@@ -531,7 +532,7 @@ fn plan(node: &Node) -> Plan {
 	let label = match now.or(next) {
 		Some(label) => label,
 		None if steps.is_empty() => String::new(),
-		None => String::from("All done"),
+		None => tr!("blocks.park.all_done").into_owned(),
 	};
 	Plan { steps, label }
 }
@@ -568,11 +569,11 @@ fn timer(ms: i64) -> String {
 	let secs = (ms / 1000).max(0);
 	let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
 	if h > 0 {
-		format!("{h}h {m:02}m")
+		tr!("blocks.park.h_h_m_m", h = h, m = format!("{m:02}"))
 	} else if m > 0 {
-		format!("{m}m {s:02}s")
+		tr!("blocks.park.m_m_s_s", m = stencil_i18n::Arg::display(&m), s = format!("{s:02}"))
 	} else {
-		format!("{s}s")
+		tr!("blocks.park.s_s", s = stencil_i18n::Arg::display(&s))
 	}
 }
 
@@ -682,17 +683,17 @@ fn doing(s: &Session, p: &Pane, read: Option<&Chat>, group: Group) -> (String, O
 	match group {
 		Group::Waiting => {
 			let head = match record.and_then(|r| r.blocker) {
-				Some(Blocker::Permission) => "needs your approval",
-				Some(Blocker::Question) => "asks you a question",
-				Some(Blocker::Auth) => "needs you to sign in",
-				None => "waiting for you",
+				Some(Blocker::Permission) => tr!("blocks.park.needs_your_approval").into_owned(),
+				Some(Blocker::Question) => tr!("blocks.park.asks_you_a_question").into_owned(),
+				Some(Blocker::Auth) => tr!("blocks.park.needs_you_to_sign_in").into_owned(),
+				None => tr!("blocks.park.waiting_for_you").into_owned(),
 			};
 			let line = read
 				.and_then(|r| r.asks.clone())
 				.or(message)
 				.or_else(noted)
 				.unwrap_or_default();
-			(head.to_owned(), None, line)
+			(head, None, line)
 		},
 		Group::Failed => {
 			let line = read
@@ -727,7 +728,7 @@ fn doing(s: &Session, p: &Pane, read: Option<&Chat>, group: Group) -> (String, O
 						} else {
 							"done"
 						};
-						(format!("{title} · {how}"), target.clone())
+						(tr!("blocks.park.title_how", title = stencil_i18n::Arg::display(&title), how = stencil_i18n::Arg::display(&how)), target.clone())
 					},
 					None if read.is_some() => (String::from("working"), message.unwrap_or_default()),
 					None => (String::from("running"), command().or(message).unwrap_or_default()),
@@ -742,10 +743,10 @@ fn doing(s: &Session, p: &Pane, read: Option<&Chat>, group: Group) -> (String, O
 				.or_else(command)
 				.or_else(noted)
 				.unwrap_or_default();
-			(String::from("finished · not seen yet"), None, line)
+			(tr!("blocks.park.finished_not_seen_yet").into_owned(), None, line)
 		},
 		Group::Idle => match read.and_then(|r| r.said.clone()) {
-			Some(line) => (String::from("idle · last said"), None, line),
+			Some(line) => (tr!("blocks.park.idle_last_said").into_owned(), None, line),
 			None => (super::status(p), None, command().unwrap_or_default()),
 		},
 	}

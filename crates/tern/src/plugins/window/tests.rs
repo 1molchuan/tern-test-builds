@@ -42,7 +42,7 @@ fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
 			window: Some(String::from("window.luau")),
 			..manifest::Manifest::default()
 		},
-		css:      String::new(),
+		..Package::default()
 	};
 	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
 	let plugin = WindowPlugin::start(
@@ -87,6 +87,67 @@ fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
 	assert!(!files_button(&mut app, "nobody", "probe", &files), "no such plugin");
 }
 
+/// Locale callbacks get a fresh context and can replace localized registrations;
+/// the next formatter call uses the new locale even if nothing re-registered.
+#[test]
+fn locale_change_updates_lua_and_invalidates_cached_chrome() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	let entry = r#"
+		local tern = require("tern")
+		tern.i18n.load({
+			en = {label = "Hello"},
+			ar = {label = "مرحبا"},
+			fr = {label = "Bonjour"},
+		})
+		local function noop() end
+		local function register(keys)
+			local title = tern.i18n.t("label")
+			tern.command({id = "probe", title = title, keys = keys, run = noop})
+			tern.files.button({id = "probe", title = title, run = noop})
+		end
+		register({"Alt+1"})
+		tern.bind("Alt+2", "plugin.probe.probe")
+		local reported = ""
+		tern.chrome.window_title(function() return tern.i18n.t("label") .. reported end)
+		local last
+		tern.on("locale", function(ev, cx)
+			assert(cx ~= nil and cx ~= last)
+			last = cx
+			assert(ev.locale == tern.i18n.locale() and ev.dir == tern.i18n.dir())
+			if ev.locale == "ar" then
+				assert(ev.prev == "en" and ev.dir == "rtl")
+				register({"Alt+3"})
+			else
+				assert(ev.prev == "ar" and ev.locale == "fr" and ev.dir == "ltr")
+			end
+			reported = "/" .. ev.locale
+		end)
+	"#;
+	with_locale(Locale::EN, || {
+		load_entry(&mut app, dir.path(), "probe", entry);
+		let win = WinInput::of(&app.session);
+		assert_eq!(app.plugins.window_title(&win).as_deref(), Some("Hello"));
+		assert_eq!(app.plugins.commands()[0].title, "Hello");
+		assert_eq!(app.plugins.files_buttons()[0].title, "Hello");
+
+		let ar = Locale::parse("ar").expect("Arabic locale");
+		locale_changed(&mut app, &Locale::EN, &ar);
+		assert_eq!(app.plugins.window_title(&win).as_deref(), Some("مرحبا/ar"));
+		assert_eq!(app.plugins.commands().len(), 1);
+		assert_eq!(app.plugins.commands()[0].title, "مرحبا");
+		assert_eq!(app.plugins.files_buttons().len(), 1);
+		assert_eq!(app.plugins.files_buttons()[0].title, "مرحبا");
+		let chords = app.plugins.binds().iter().map(|(chord, _)| chord.as_str());
+		assert!(chords.eq(["Alt+2", "Alt+3"]));
+
+		let fr = Locale::parse("fr").expect("French locale");
+		locale_changed(&mut app, &ar, &fr);
+		assert!(app.plugins.chrome.redraw);
+		assert_eq!(app.plugins.window_title(&win).as_deref(), Some("Bonjour/fr"));
+	});
+}
+
 /// The vertical sidebar's rows take their titles from
 /// `tern.chrome.tab_title`, as the horizontal tabs do.
 #[test]
@@ -107,7 +168,7 @@ fn the_tab_title_formatter_titles_the_vertical_sidebar() {
 			window: Some(String::from("window.luau")),
 			..manifest::Manifest::default()
 		},
-		css:      String::new(),
+		..Package::default()
 	};
 	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
 	let plugin = WindowPlugin::start(
@@ -161,7 +222,7 @@ fn program_icons_reach_the_session_first_plugin_first() {
 				window: Some(String::from("window.luau")),
 				..manifest::Manifest::default()
 			},
-			css:      String::new(),
+			..Package::default()
 		};
 		let paths = Paths { plugins: dir.path().to_path_buf(), data: root.join("data") };
 		WindowPlugin::start(
@@ -243,7 +304,7 @@ fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
 			window: Some(String::from("window.luau")),
 			..manifest::Manifest::default()
 		},
-		css:      String::new(),
+		..Package::default()
 	};
 	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
 	let plugin = WindowPlugin::start(

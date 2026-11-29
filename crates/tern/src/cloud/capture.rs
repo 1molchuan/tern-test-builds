@@ -155,7 +155,11 @@ pub(super) fn temp_dir() -> Result<PathBuf, String> {
 	let dir = std::env::temp_dir().join(format!("tern-cloud-{}-{nanos}", std::process::id()));
 	stencil_sys::fs::private_dirs()
 		.create(&dir)
-		.map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+		.map_err(|e| stencil_i18n::tr!(
+			"daemon.cloud_capture.create",
+			dir = stencil_i18n::Arg::display(&dir.display()),
+			e = stencil_i18n::Arg::display(&e),
+		))?;
 	Ok(dir)
 }
 
@@ -166,7 +170,10 @@ fn snapshot(repo: &Repo, dir: &Path, include: &[String]) -> Result<Checkout, Str
 	let head = optional(repo, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])?;
 	let branch = optional(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
 	let index_tree = git(repo, &["write-tree"], None)
-		.map_err(|_| format!("Finish or abort the merge in {} first", repo.root.display()))?;
+		.map_err(|_| stencil_i18n::tr!(
+			"daemon.cloud_capture.finish_abort_merge_first",
+			root = stencil_i18n::Arg::display(&repo.root.display()),
+		))?;
 	let worktree_tree = worktree_tree(repo, dir, include)?;
 	let (index, worktree) = synthetic(repo, head.as_deref(), &index_tree, &worktree_tree)?;
 	let (remote, merge) = upstream(repo, branch.as_deref())?;
@@ -248,9 +255,17 @@ fn worktree_tree(repo: &Repo, dir: &Path, include: &[String]) -> Result<String, 
 		Ok(_) => {},
 		// A repository without an index yet (fresh `git init`).
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-			fs::write(&index, []).map_err(|e| format!("cannot write {}: {e}", index.display()))?;
+			fs::write(&index, []).map_err(|e| stencil_i18n::tr!(
+				"daemon.cloud_capture.write",
+				index = stencil_i18n::Arg::display(&index.display()),
+				e = stencil_i18n::Arg::display(&e),
+			))?;
 		},
-		Err(error) => return Err(format!("cannot copy the index to {}: {error}", index.display())),
+		Err(error) => return Err(stencil_i18n::tr!(
+			"daemon.cloud_capture.copy_index",
+			index = stencil_i18n::Arg::display(&index.display()),
+			error = stencil_i18n::Arg::display(&error),
+		)),
 	}
 	let staged = |args: &[&str], input: Option<&[u8]>| -> Result<Vec<u8>, String> {
 		let mut command = repo.command(args).map_err(|e| message(args, e))?;

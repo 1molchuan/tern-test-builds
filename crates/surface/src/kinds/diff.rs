@@ -47,6 +47,7 @@ use std::{fmt::NumBuffer, ops::Range, rc::Rc};
 use serde_json::Value;
 use stencil_hash::HashMap;
 use stencil_highlight::{Grammar, Spans};
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_ui::{
 	Event, EventKind, HasUi, NodeId, ScrollBlock, Tag, Ui,
@@ -683,7 +684,7 @@ fn sep<A: 'static>(ui: &mut Ui<A>, gap: usize, head: &str) -> NodeId {
 	let label = match gap {
 		0 => String::from("⋯"),
 		1 => String::from("⋯ 1 unchanged line"),
-		n => format!("⋯ {n} unchanged lines"),
+		n => tr!("diff.unchanged_lines", count = n),
 	};
 	ui.append_text(row, &label);
 	if !head.is_empty() {
@@ -802,7 +803,7 @@ fn build_row<A: 'static>(ui: &mut Ui<A>, m: &mut Model, line: Line, look: Look) 
 	match line {
 		Line::Empty => {
 			let r = row(ui, "sf-diff-empty");
-			ui.append_text(r, "No changes");
+			ui.append_text(r, &tr!("diff.no_changes"));
 			r
 		},
 		Line::Sep(h) => sep(ui, m.gaps[h], &m.heads[h]),

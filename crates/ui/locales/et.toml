@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "ligipääsetav nimi puudub"
+untitled = "ainult ikoon, pealkiri puudub"
+
+[shortcut]
+insert = "Ins"
+space = "Space"
+missing_key = "klahvi pole määratud"
+unknown_modifier = "tundmatu muuteklahv `{part}`"
+unknown_key = "tundmatu klahv `{part}`"
+
+[touch]
+covered = "enamik puudutusi tabab peal olevat elementi"
+cut = "ekraani serv või kerimiseta konteiner lõikab osa elemendist ära"
+tiny = "laius alla 24 px (WCAG 2.5.8 miinimum)"
+small = "laius alla 32 px"
+hidden = "ilmub ainult kursori viimisel elemendi kohale või fookuse saamisel"
+ghost = "nähtamatu, kuid reageerib puudutustele"
+overlap = "teise teksti peale kuvatud tekst"
+tiny_text = "tekst alla 11 px"
+key_hint = "klahvisümbol: juhis, mida puuteekraanil järgida ei saa"
+grip = "suuruse muutmise pide, mis jääb sõrmele ette"

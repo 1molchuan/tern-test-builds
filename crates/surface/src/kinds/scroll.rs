@@ -32,6 +32,7 @@
 
 use serde_json::Value;
 use stencil_hash::HashSet;
+use stencil_i18n::tr;
 use stencil_kit::scrollbar;
 use stencil_term::Node;
 use stencil_tern_icons::Icon;
@@ -235,7 +236,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	let thumb = div(ui, bar, "sf-scroll-thumb");
 	let more = ui.create(Tag::Button);
 	ui.add_class(more, "sf-scroll-more");
-	ui.set_attr(more, "title", "Scroll down");
+	ui.set_attr(more, "title", tr!("scroll.scroll_down"));
 	ui.append(el, more);
 	let more_n = span(ui, more, "n");
 	let more_w = span(ui, more, "w");
@@ -243,7 +244,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted) {
 	let dock = div(ui, el, "sf-scroll-dock");
 	let jump = ui.create(Tag::Button);
 	ui.add_class(jump, "sf-scroll-jump");
-	ui.set_attr(jump, "title", "Jump to latest");
+	ui.set_attr(jump, "title", tr!("scroll.jump_to_latest"));
 	ui.append(dock, jump);
 	chips::append_icon(ui, jump, Icon::ArrowDown);
 	let jump_n = span(ui, jump, "n");
@@ -534,19 +535,19 @@ fn label_more<A: 'static>(ui: &mut Ui<A>, s: &Scroll, more: Option<usize>) {
 	// Content runs on inside the children in view: no count to give.
 	ui.toggle_class(s.more, "bare", n == 0);
 	let words = if n == 0 {
-		"More".to_owned()
+		tr!("scroll.more_bare").into_owned()
 	} else {
 		match &s.noun {
-			Some((one, many)) => format!("more {}", if n == 1 { one } else { many }),
-			None => "more".to_owned(),
+			Some((one, many)) => tr!("scroll.more_noun", count = n, singular = one, plural = many),
+			None => tr!("scroll.more").into_owned(),
 		}
 	};
 	ui.set_text(s.more_n, &if n == 0 { String::new() } else { n.to_string() });
 	ui.set_text(s.more_w, &words);
 	let label = if n == 0 {
-		"More below, scroll down".to_owned()
+		tr!("scroll.more_below_scroll_down").into_owned()
 	} else {
-		format!("{n} {words} below, scroll down")
+		tr!("scroll.more_below_count", count = n, items = words.as_str())
 	};
 	ui.set_attr(s.more, "aria-label", label);
 }
@@ -562,13 +563,13 @@ fn label_new<A: 'static>(ui: &mut Ui<A>, s: &Scroll, new: Option<usize>) {
 	ui.remove_attr(s.jump, "aria-hidden");
 	ui.toggle_class(s.jump, "bare", n == 0);
 	let words = match &s.noun {
-		Some((one, many)) => format!("new {}", if n == 1 { one } else { many }),
-		None => "new".to_owned(),
+		Some((one, many)) => tr!("scroll.new_noun", count = n, singular = one, plural = many),
+		None => tr!("scroll.new").into_owned(),
 	};
 	let label = if n == 0 {
-		"Jump to latest".to_owned()
+		tr!("scroll.jump_to_latest").into_owned()
 	} else {
-		format!("{n} {words}, jump to latest")
+		tr!("scroll.new_count", count = n, items = words.as_str())
 	};
 	ui.set_text(s.jump_n, &if n == 0 { String::new() } else { n.to_string() });
 	ui.set_text(s.jump_w, if n == 0 { "" } else { &words });

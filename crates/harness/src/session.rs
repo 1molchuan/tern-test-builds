@@ -417,10 +417,9 @@ struct Scene<A: Harness> {
 }
 
 /// Why a scenario run failed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum RunError {
 	/// The scenario file could not be read.
-	#[error("cannot read {}: {source}", path.display())]
 	Read {
 		/// The file.
 		path:   PathBuf,
@@ -428,10 +427,8 @@ pub enum RunError {
 		source: std::io::Error,
 	},
 	/// The scenario does not parse.
-	#[error(transparent)]
-	Parse(#[from] ScenarioError),
+	Parse(ScenarioError),
 	/// A step failed.
-	#[error("{file}:{line}: `{src}` failed: {message}")]
 	Step {
 		/// The scenario file.
 		file:    String,
@@ -442,6 +439,42 @@ pub enum RunError {
 		/// What went wrong.
 		message: String,
 	},
+}
+
+impl std::fmt::Display for RunError {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		match self {
+			Self::Read { path, source } => f.write_str(&stencil_i18n::tr!(
+				"session.read_failed",
+				path = path.to_string_lossy(),
+				error = source.to_string(),
+			)),
+			Self::Parse(error) => std::fmt::Display::fmt(error, f),
+			Self::Step { file, line, src, message } => f.write_str(&stencil_i18n::tr!(
+				"session.step_failed",
+				file = file,
+				line = *line,
+				source = src,
+				message = message,
+			)),
+		}
+	}
+}
+
+impl std::error::Error for RunError {
+	fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+		match self {
+			Self::Read { source, .. } => Some(source),
+			Self::Parse(error) => error.source(),
+			Self::Step { .. } => None,
+		}
+	}
+}
+
+impl From<ScenarioError> for RunError {
+	fn from(error: ScenarioError) -> Self {
+		Self::Parse(error)
+	}
 }
 
 /// Overrides for a scenario's viewport (`shot --size WxH@S`).
@@ -486,9 +519,17 @@ impl From<CommandError> for ExecError {
 impl std::fmt::Display for ExecError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
-			Self::Unsupported(what) => write!(f, "`{what}` is not supported"),
+			Self::Unsupported(what) => write!(
+				f,
+				"{}",
+				stencil_i18n::tr!("session.unsupported", what = *what),
+			),
 			Self::Failed(message) => f.write_str(message),
-			Self::Stop(reason) => write!(f, "stopped: {reason}"),
+			Self::Stop(reason) => write!(
+				f,
+				"{}",
+				stencil_i18n::tr!("session.stopped", reason = reason),
+			),
 		}
 	}
 }
@@ -514,6 +555,10 @@ impl<A: Harness> Session<A> {
 		let args = launch.args;
 		// Before boot: apps read the clock and seed while booting.
 		stencil_time::clock::pin(PINNED_NOW, PINNED_SEED);
+		stencil_i18n::pin(stencil_i18n::Locale::EN);
+		stencil_i18n::set_harness_locale(None);
+		// The host's numeric punctuation is no more reproducible than its language.
+		stencil_i18n::set_system_separators(None);
 		// Durations the app measures follow virtual time from the start.
 		stencil_time::clock::set_virtual(0.0);
 		let app = A::boot(&args, Mode::Headless)?;
@@ -614,16 +659,22 @@ impl<A: Harness> Session<A> {
 				read += 1;
 				for error in errors {
 					errln!(
-						"  css: {}:{}:{}: {}",
-						reload.file.display(),
-						error.line,
-						error.column,
-						error.message
+						"{}",
+						stencil_i18n::tr!(
+							"session.css_diagnostic",
+							path = reload.file.to_string_lossy(),
+							line = error.line,
+							column = error.column,
+							message = &error.message,
+						),
 					);
 				}
 			}
 		}
-		outln!("  css: {read} sheet(s) read again from {}", dir.display());
+		outln!(
+			"{}",
+			stencil_i18n::tr!("session.css_reloaded", read = read, path = dir.to_string_lossy()),
+		);
 	}
 
 	/// Wires the documents to the wake channel and adopts the app's
@@ -790,6 +841,7 @@ impl<A: Harness> Session<A> {
 		// The next app boots at virtual time 0, as `now` restarts below.
 		stencil_time::clock::set_virtual(0.0);
 		if self.clock.frames > 0 {
+			stencil_i18n::set_harness_locale(None);
 			for i in 0..self.docs.len() {
 				let (pane, slot, _) = self.parts(i);
 				release_images(pane.doc(), &mut slot.renderer);
@@ -908,7 +960,11 @@ pub fn write_shot(
 ) -> Result<Value, String> {
 	let write_err = |path: &Path| {
 		let path = path.to_owned();
-		move |err: std::io::Error| format!("cannot write {}: {err}", path.display())
+		move |err: std::io::Error| stencil_i18n::tr!(
+			"session.write_failed",
+			path = path.to_string_lossy(),
+			error = err.to_string(),
+		)
 	};
 	fs::create_dir_all(out_dir).map_err(write_err(out_dir))?;
 	let png = out_dir.join(format!("{name}.png"));

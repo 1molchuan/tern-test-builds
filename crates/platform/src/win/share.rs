@@ -96,7 +96,7 @@ impl Sharing {
 	/// [`Event::ShareFinished`] of a share it replaces.
 	fn start(&self, hwnd: HWND, data: &ShareData) -> Result<Option<Event>, HostError> {
 		if data.is_empty() {
-			return Err(HostError::Failed("nothing to share".to_owned()));
+			return Err(HostError::Failed(stencil_i18n::tr!("share.empty").into_owned()));
 		}
 		self.manager(hwnd)?;
 		tracing::debug!(
@@ -152,7 +152,9 @@ impl Sharing {
 						.map(|pending| (pending.serial, pending.data.clone()));
 					match pending {
 						Some((serial, data)) => fill(&request, &data, window, serial),
-						None => request.FailWithDisplayText(&HSTRING::from("Nothing to share")),
+						None => request.FailWithDisplayText(&HSTRING::from(
+							stencil_i18n::tr!("share.empty_title").as_ref(),
+						)),
 					}
 				},
 			))

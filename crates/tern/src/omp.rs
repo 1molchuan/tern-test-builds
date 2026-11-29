@@ -41,7 +41,7 @@ pub fn carly_command() -> Result<std::process::Command, String> {
 	match std::env::var_os("TERN_CARLY_OMP").filter(|p| !p.is_empty()) {
 		Some(program) => Ok(stencil_login::omp::command_at(program.as_ref())),
 		None => command()
-			.ok_or_else(|| String::from("omp not found: Carly runs on omp, install it from omp.sh")),
+			.ok_or_else(|| stencil_i18n::tr!("cli.omp.omp_not_found_carly_runs_on_omp").into_owned()),
 	}
 }
 
@@ -52,9 +52,9 @@ pub fn carly_command() -> Result<std::process::Command, String> {
 #[cfg(hosts)]
 pub fn hosted_carly_command() -> Result<std::process::Command, String> {
 	carly_command().map_err(|_| {
-		format!(
-			"omp not found on {}: Carly runs on omp there, install it from omp.sh",
-			crate::daemon::identity::hostname()
+		stencil_i18n::tr!(
+			"cli.omp.omp_not_found_on_carly_runs_on",
+			value_1 = stencil_i18n::Arg::display(&(crate::daemon::identity::hostname())),
 		)
 	})
 }

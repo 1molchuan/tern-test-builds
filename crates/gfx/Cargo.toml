@@ -10,6 +10,7 @@ autotests = false
 # `usvg` is a public dependency, re-exported from `lib.rs`; tiny-skia and
 # resvg stay private.
 [dependencies]
+stencil-i18n.workspace = true
 stencil-hash.workspace = true
 bytemuck.workspace = true
 parking_lot.workspace = true

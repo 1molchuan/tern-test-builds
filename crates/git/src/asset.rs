@@ -18,6 +18,8 @@ use std::{
 	sync::Arc,
 };
 
+#[cfg(desktop)]
+use stencil_i18n::tr;
 use stencil_image::Format;
 
 use crate::model::Scope;
@@ -344,7 +346,7 @@ pub fn load(repo: &Repo, req: &DiffRequest) -> Result<Option<Assets>, GitError> 
 pub fn blob(repo: &Repo, spec: &str) -> Blob {
 	let _span = tracing::debug_span!("blob", spec).entered();
 	if spec.contains(['\n', '\0']) {
-		return Blob::Failed(String::from("not an object name"));
+		return Blob::Failed(tr!("error.not-object-name").into_owned());
 	}
 	let line = format!("{spec}\n");
 	let check = match repo.git_bytes(&["cat-file", "--batch-check"], Some(line.as_bytes())) {
@@ -358,14 +360,14 @@ pub fn blob(repo: &Repo, spec: &str) -> Blob {
 		return if check.ends_with(" missing") {
 			Blob::Missing
 		} else {
-			Blob::Failed(format!("{spec}: {check}"))
+			Blob::Failed(tr!("error.object-check", spec = spec, detail = &check))
 		};
 	};
 	if kind != "blob" {
-		return Blob::Failed(format!("{spec} is a {kind}, not a file"));
+		return Blob::Failed(tr!("error.object-not-file", spec = spec, kind = kind));
 	}
 	let Ok(size) = size.parse::<u64>() else {
-		return Blob::Failed(format!("{spec}: {check}"));
+		return Blob::Failed(tr!("error.object-check", spec = spec, detail = &check));
 	};
 	if size > MAX_BLOB_BYTES {
 		return Blob::TooLarge { size };

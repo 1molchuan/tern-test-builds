@@ -101,6 +101,23 @@ pub(super) struct Local {
 }
 
 impl Session {
+	/// Applies the window's resolved locale to its host plugin runtimes.
+	/// Local runtimes and daemon connections started later get it on arrival.
+	pub fn set_plugin_locale(&mut self, locale: &stencil_i18n::Locale) {
+		if self.plugin.locale == *locale {
+			return;
+		}
+		self.plugin.locale.clone_from(locale);
+		#[cfg(desktop)]
+		if let Some(local) = &self.plugin.local {
+			local.runtime.set_locale(locale.clone());
+		}
+		#[cfg(native)]
+		for client in self.clients() {
+			client.set_plugin_locale(locale);
+		}
+	}
+
 	/// The lenses host `host`'s mirrored screens run: its plugins' claims,
 	/// then the built-in lenses this window leaves on.
 	pub(super) fn host_lenses(&self, host: HostId) -> Arc<dyn stencil_term::Lenses> {
@@ -123,7 +140,7 @@ impl Session {
 			return Some(PluginPane {
 				kind: kind.to_owned(),
 				args,
-				title: String::from("Canvas"),
+				title: stencil_i18n::tr!("cli.session_plugin.canvas").into_owned(),
 				icon: String::from("sparkle"),
 			});
 		}
@@ -131,7 +148,7 @@ impl Session {
 		Some(PluginPane {
 			kind: kind.to_owned(),
 			args,
-			title: block.title.clone(),
+			title: block.localized_title().to_owned(),
 			icon: block.icon.clone(),
 		})
 	}
@@ -272,10 +289,14 @@ impl Session {
 		if id.is_none() {
 			let name = self.host(host).map_or("this host", |h| h.name.as_str());
 			tracing::warn!(host, kind, "no plugin block type for a route decision");
-			let sub = format!("No plugin on {name} defines block type {kind}");
+			let sub = stencil_i18n::tr!(
+				"cli.session_plugin.no_plugin_on_defines_block_type",
+				name = stencil_i18n::Arg::display(&name),
+				kind = stencil_i18n::Arg::display(&kind),
+			);
 			self.out.toasts.push(Toast {
 				level: ToastLevel::Error,
-				text: String::from("Could not open the block"),
+				text: stencil_i18n::tr!("cli.session_plugin.could_not_open_the_block").into_owned(),
 				sub,
 				pane: None,
 			});
@@ -333,10 +354,10 @@ impl Session {
 			.collect();
 		let toast = problems.first().map(|first| Toast {
 			level: ToastLevel::Error,
-			text:  match problems.len() {
-				1 => String::from("1 plugin has problems"),
-				n => format!("{n} plugins have problems"),
-			},
+			text:  stencil_i18n::tr!(
+				"cli.session_plugin.catalog_problems",
+				count = problems.len(),
+			),
 			sub:   first.lines().next().unwrap_or_default().to_owned(),
 			pane:  None,
 		});
@@ -564,7 +585,9 @@ impl Session {
 		};
 		let wake = self.wakes.wake.clone();
 		let switches = crate::plugins::switches_for(self);
-		let runtime = Runtime::load(paths.clone(), switches, wake, self.plugin.clock.clone());
+		let runtime = stencil_i18n::with_locale(self.plugin.locale.clone(), || {
+			Runtime::load(paths.clone(), switches, wake, self.plugin.clock.clone())
+		});
 		let catalog = runtime.catalog().clone();
 		self.plugin.local = Some(Local {
 			runtime,
@@ -640,14 +663,19 @@ impl Session {
 			&& self.local_plugins().is_none()
 			&& self.wakes.ready
 		{
-			let runtime = Runtime::native(self.wakes.wake.clone(), self.plugin.clock.clone());
+			let runtime = stencil_i18n::with_locale(self.plugin.locale.clone(), || {
+				Runtime::native(self.wakes.wake.clone(), self.plugin.clock.clone())
+			});
 			let catalog = runtime.catalog().clone();
 			self.plugin.local =
 				Some(Local { runtime, paths: None, inboxes: HashMap::new(), states: HashMap::new() });
 			self.hear_local_catalog(catalog);
 		}
 		let started = match self.local_plugins() {
-			None => Err(format!("no block type {} on this host", plugin.kind)),
+			None => Err(stencil_i18n::tr!(
+				"cli.session_plugin.no_block_type_on_this_host",
+				value_1 = stencil_i18n::Arg::display(&plugin.kind),
+			)),
 			Some(local) => {
 				let launch = BlockLaunch {
 					kind:  plugin.kind.clone(),
@@ -683,7 +711,7 @@ impl Session {
 				pane.error = Some(error.clone());
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
-					text:  String::from("Could not start the block"),
+					text:  stencil_i18n::tr!("cli.session_plugin.could_not_start_the_block").into_owned(),
 					sub:   error,
 					pane:  Some(id),
 				});

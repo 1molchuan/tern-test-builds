@@ -1,0 +1,30 @@
+[grid]
+label = "Pääte"
+input = "Päätesyöte"
+copied = "Kopioitu"
+back_to_live = "Takaisin suoralle näytölle"
+latest = "Viimeisimmät"
+lines_below = "{count, plural, one {{count}-viiva alla} other {{count}-viivat alla}}"
+turn = "käännä {count}"
+turn_of = "{total}in {turn}-käännös"
+
+[prompt]
+toolbar = "Promptit"
+previous = "Edellinen kertaus"
+next = "Seuraava kertaus"
+live = "Elävät"
+new_lines = "{count} uusi"
+failed = "Komento epäonnistui"
+failed_actions = "Komento epäonnistui: lisää toimia"
+fold = "{count, plural, other {{digits}-rivit · Fold}}"
+unfold = "{count, plural, other {{digits}-viivat taitettuina · auki}}"
+status_duration = "{status} · {duration}"
+
+[duration]
+milliseconds = "{ms}ms"
+seconds = "{seconds}.{tenths}s"
+minutes_seconds = "{minutes}m {seconds}s"
+
+[link]
+open_command = "{url} ⌘-click avattava"
+open_control = "{url} Ctrl- napsautuksella avataksesi"

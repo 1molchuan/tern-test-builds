@@ -14,6 +14,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use tokio::time::Instant;
 
+use stencil_i18n::tr;
+
 use crate::{Network, NodeId, ParseNodeIdError, live};
 
 /// One way to reach a node.
@@ -126,7 +128,7 @@ impl de::Visitor<'_> for WayVisitor {
 	type Value = Way;
 
 	fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		f.write_str("a way: `udp:<host>:<port>` or `relay`")
+		f.write_str(&tr!("parse_way.expected", udp = "`udp:<host>:<port>`", relay = "`relay`"))
 	}
 
 	fn visit_str<E: de::Error>(self, text: &str) -> Result<Way, E> {
@@ -138,26 +140,26 @@ impl de::Visitor<'_> for WayVisitor {
 #[derive(Debug, thiserror::Error)]
 pub enum ParseWayError {
 	/// Neither `udp:` nor `relay` (nor the retired `iroh:`).
-	#[error("a way is `udp:<host>:<port>` or `relay`")]
+	#[error("{}", tr!("parse_way.invalid", udp = "`udp:<host>:<port>`", relay = "`relay`"))]
 	Scheme,
 	/// `udp:` without a host.
-	#[error("no host before the port")]
+	#[error("{}", tr!("parse_way.no_host"))]
 	NoHost,
 	/// A host with spaces, control characters or stray brackets, or an
 	/// IPv6 address without its brackets.
-	#[error("not a host (an IPv6 address goes in brackets)")]
+	#[error("{}", tr!("parse_way.invalid_host"))]
 	BadHost,
 	/// `udp:` without `:<port>`.
-	#[error("no port after the host")]
+	#[error("{}", tr!("parse_way.no_port"))]
 	NoPort,
 	/// The port is not a number from 0 to 65535.
-	#[error("not a port")]
+	#[error("{}", tr!("parse_way.invalid_port"))]
 	BadPort(#[source] ParseIntError),
 	/// Port 0, which nothing listens on.
-	#[error("port 0 is no port to dial")]
+	#[error("{}", tr!("parse_way.zero_port"))]
 	PortZero,
 	/// The id after the retired `iroh:` is no node id.
-	#[error("not a node id after `iroh:`")]
+	#[error("{}", tr!("parse_way.iroh_id", prefix = "`iroh:`"))]
 	Node(#[from] ParseNodeIdError),
 }
 
@@ -254,7 +256,7 @@ pub async fn resolve(host: &str, port: u16) -> io::Result<SocketAddr> {
 	tokio::net::lookup_host((host, port))
 		.await?
 		.next()
-		.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no address"))
+		.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, tr!("way.no_address").into_owned()))
 }
 
 /// The ways after the first, in the order a race tries them ([`order`]):

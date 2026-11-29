@@ -105,6 +105,7 @@ use std::{
 
 use serde_json::{Value, json};
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_kit::{
 	DisclosureClasses, DisclosureRow,
 	grid::{
@@ -941,7 +942,7 @@ fn table<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 				let h = TableFrame::cell(ui, "sf-tbl-h", TableCellRole::ColumnHeader);
 				ui.add_class(h, "c-check");
 				let b = checkbox(ui, h);
-				ui.set_attr(b, "aria-label", "Select all rows");
+				ui.set_attr(b, "aria-label", tr!("data.select_all_rows"));
 				ui.append(row, h);
 				s.head_box = Some(b);
 			}
@@ -1139,7 +1140,7 @@ fn new_row<A: 'static>(ui: &mut Ui<A>, id: &str, cols: &[Col], shown: &[bool], c
 		ui.add_class(c, "c-check");
 		ui.append(el, c);
 		let b = checkbox(ui, c);
-		ui.set_attr(b, "aria-label", format!("Select {id}"));
+		ui.set_attr(b, "aria-label", tr!("data.select_named", id = id));
 		b
 	});
 	let cells = cols
@@ -1287,7 +1288,7 @@ fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Bar {
 	ui.add_class(bar, "sf-tbl-bar");
 	ui.add_class(bar, "sf-hidden");
 	ui.set_attr(bar, "role", "toolbar");
-	ui.set_attr(bar, "aria-label", "Selection");
+	ui.set_attr(bar, "aria-label", tr!("data.selection"));
 	let count = part(ui, bar, "sf-tbl-count");
 	ui.set_attr(count, "aria-live", "polite");
 	let sep = part(ui, bar, "sf-tbl-sep");
@@ -1300,8 +1301,9 @@ fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Bar {
 	ui.add_class(acts, "sf-tbl-acts");
 	ui.append(bar, acts);
 	let clear = ui.create(Tag::Button);
+	let clear_label = tr!("data.clear");
 	let look = button::Look {
-		text: "Clear",
+		text: &clear_label,
 		keys: vec!["esc"],
 		variant: "quiet",
 		size: "sm",
@@ -1310,7 +1312,7 @@ fn build_bar<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Bar {
 	button::draw(ui, clear, &look);
 	ui.add_class(clear, "sf-tbl-clear");
 	ui.set_attr(clear, "data-act", "clear");
-	ui.set_attr(clear, "aria-label", "Clear the selection");
+	ui.set_attr(clear, "aria-label", tr!("data.clear_the_selection"));
 	ui.append(bar, clear);
 	ui.append(el, bar);
 	Bar { el: bar, count, hint: (sep, hint), acts, drawn: Vec::new(), said: Vec::new() }
@@ -1713,7 +1715,7 @@ fn row_handlers<A: HasUi>(cx: &mut Cx<'_, A>, table: NodeId, body: NodeId, id: &
 			.and_then(|m| m.get::<Table>())
 			.and_then(|t| t.rows.iter().find(|r| r.id == item))
 			.filter(|r| !r.menu.is_empty())
-			.map(|r| view::menu_items(&r.menu, "Copy row"))
+			.map(|r| view::menu_items(&r.menu, &tr!("data.copy_row")))
 		else {
 			return;
 		};

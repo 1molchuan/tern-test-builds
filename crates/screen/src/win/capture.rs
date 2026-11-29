@@ -217,10 +217,19 @@ pub fn subscribe(id: &str, sink: Sink) -> Result<Subscription, Failure> {
 	let area = {
 		let _dpi = DpiAware::enter();
 		// SAFETY: plain factory creation.
-		let factory: IDXGIFactory1 =
-			unsafe { CreateDXGIFactory1() }.map_err(|e| other("list the displays", &e))?;
+		let factory: IDXGIFactory1 = unsafe { CreateDXGIFactory1() }.map_err(|e| {
+			Failure::new(
+				FailureKind::Other,
+				stencil_i18n::tr!("windows.list_failed", error = stencil_i18n::Arg::display(&e)),
+			)
+		})?;
 		output::find(&factory, id)
-			.map_err(|e| other("list the displays", &e))?
+			.map_err(|e| {
+				Failure::new(
+					FailureKind::Other,
+					stencil_i18n::tr!("windows.list_failed", error = stencil_i18n::Arg::display(&e)),
+				)
+			})?
 			.ok_or_else(gone)?
 			.area()
 	};
@@ -241,10 +250,15 @@ pub fn subscribe(id: &str, sink: Sink) -> Result<Subscription, Failure> {
 				capture.finished.store(true, Ordering::Release);
 			}
 		})
-		.map_err(|e| Failure::new(FailureKind::Other, format!("Cannot start screen capture: {e}")))?;
+		.map_err(|e| {
+			Failure::new(
+				FailureKind::Other,
+				stencil_i18n::tr!("windows.start_failed", error = stencil_i18n::Arg::display(&e)),
+			)
+		})?;
 	*capture.thread.lock() = Some(thread);
 	let started = started.recv().unwrap_or_else(|_| {
-		Err(Failure::new(FailureKind::Other, "Screen capture stopped while starting"))
+		Err(Failure::new(FailureKind::Other, stencil_i18n::tr!("windows.stopped_while_starting")))
 	});
 	if let Err(failure) = started {
 		capture.join();
@@ -256,12 +270,7 @@ pub fn subscribe(id: &str, sink: Sink) -> Result<Subscription, Failure> {
 
 /// The display went away.
 fn gone() -> Failure {
-	Failure::new(FailureKind::DisplayGone, "The shared display was disconnected")
-}
-
-/// `doing` failed with `error`.
-fn other(doing: &str, error: &Error) -> Failure {
-	Failure::new(FailureKind::Other, format!("Cannot {doing}: {error}"))
+	Failure::new(FailureKind::DisplayGone, stencil_i18n::tr!("capture.disconnected"))
 }
 
 /// Why duplicating failed.
@@ -319,18 +328,15 @@ fn failure(error: &Error) -> Failure {
 	if code == DXGI_ERROR_UNSUPPORTED {
 		Failure::new(
 			FailureKind::Unsupported,
-			format!(
-				"Windows cannot capture this display in its current mode or with this graphics \
-				 driver: {error}"
-			),
+			stencil_i18n::tr!("windows.unsupported_mode", error = stencil_i18n::Arg::display(&error)),
 		)
 	} else if code == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE {
+		Failure::new(FailureKind::Other, stencil_i18n::tr!("windows.too_many_apps"))
+	} else {
 		Failure::new(
 			FailureKind::Other,
-			"Too many apps are capturing this display; close one and share again",
+			stencil_i18n::tr!("windows.capture_failed", error = stencil_i18n::Arg::display(error)),
 		)
-	} else {
-		other("capture the display", error)
 	}
 }
 
@@ -670,7 +676,10 @@ impl Duplication {
 			)
 		}?;
 		let (Some(device), Some(context)) = (device, context) else {
-			return Err(Setup::Fatal(Failure::new(FailureKind::Other, "Direct3D created no device")));
+			return Err(Setup::Fatal(Failure::new(
+				FailureKind::Other,
+				stencil_i18n::tr!("windows.no_d3d_device"),
+			)));
 		};
 		let stream = duplicate(&found.dxgi, &device)?;
 		// SAFETY: plain COM call on a live duplication.
@@ -706,7 +715,7 @@ impl Duplication {
 		{
 			return Err(Lost::Fatal(Failure::new(
 				FailureKind::Unsupported,
-				"Windows hands this display's image in a format screen sharing cannot read",
+				stencil_i18n::tr!("windows.bad_format"),
 			)));
 		}
 		let (width, height) = (desc.Width, desc.Height);

@@ -168,6 +168,12 @@ fn main() -> ExitCode {
 		unsafe { stencil_tern::gpu::prepare_environment(window, headless) };
 	}
 	trace(command.as_deref());
+	#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+	if command.as_deref().is_some_and(|cmd| {
+		cmd != "shot" && (cmd == "ssh" || is_command_line(cmd))
+	}) {
+		stencil_tern::i18n::init_locale(&stencil_tern::settings::Settings::saved_language());
+	}
 	#[cfg(hosts)]
 	stencil_tern::update::take_restart_marker();
 	// Panes keep the relocations Tern honors (its settings directory and
@@ -214,10 +220,9 @@ fn main() -> ExitCode {
 	// endpoint, easily taken for the network server; say so to a person
 	// (stderr, and only on a terminal: tools driving it ignore or pipe it).
 	if command.as_deref() == Some("serve") && std::io::IsTerminal::is_terminal(&std::io::stderr()) {
-		stencil_trace::errln!(
-			"tern serve is the headless dev session; to accept remote connections run: tern remote \
-			 serve"
-		);
+		stencil_trace::errln!("{}", stencil_i18n::tr!(
+			@stencil_tern::i18n, "daemon.main.serve_headless_dev_session_accept_connections",
+		));
 	}
 	// The window, the session daemon and the servers hold descriptors for
 	// every pane and connection, past the 256 a launchd service may open:

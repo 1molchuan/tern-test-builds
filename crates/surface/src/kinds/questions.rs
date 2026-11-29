@@ -35,6 +35,7 @@
 //! surfaces draw and send nothing.
 
 use serde_json::{Map, Value, json};
+use stencil_i18n::tr;
 use stencil_term::Node;
 use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Tag, Ui};
 
@@ -384,18 +385,21 @@ fn draw_steps<A: 'static>(ui: &mut Ui<A>, body: NodeId, q: &mut Q, step: usize) 
 	}
 	let foot = part(ui, body, Tag::Div, "q-foot");
 	let answered = q.answered(&it.id);
-	let back = btn(ui, foot, "Back", "quiet", step == 0);
+	let back = btn(ui, foot, &tr!("questions.back"), "quiet", step == 0);
 	hit(ui, back, "act", "back");
 	part(ui, foot, Tag::Span, "q-fill");
 	if !it.required {
-		let skip = btn(ui, foot, "Skip", "quiet", false);
+		let skip = btn(ui, foot, &tr!("questions.skip"), "quiet", false);
 		hit(ui, skip, "act", "skip");
 	}
 	if step + 1 < n {
-		let next = btn(ui, foot, "Next", "primary", it.required && !answered);
+		let next = btn(ui, foot, &tr!("questions.next"), "primary", it.required && !answered);
 		hit(ui, next, "act", "next");
 	} else {
-		let label = q.submit.clone().unwrap_or_else(|| "Submit".into());
+		let label = q
+			.submit
+			.clone()
+			.unwrap_or_else(|| tr!("questions.submit").into_owned());
 		let done = btn(ui, foot, &label, "primary", !q.complete());
 		hit(ui, done, "act", "submit");
 	}
@@ -595,7 +599,7 @@ fn draw_list<A: 'static>(ui: &mut Ui<A>, body: NodeId, q: &mut Q, step: usize) {
 		}
 		if answer.is_some() && !open {
 			let ok = part(ui, head, Tag::Span, "q-ok");
-			ui.set_attr(ok, "aria-label", "Answered");
+			ui.set_attr(ok, "aria-label", tr!("questions.answered"));
 			if let Some(icon) = icons::named("check") {
 				chips::append_icon(ui, ok, icon);
 			}
@@ -625,7 +629,10 @@ fn draw_list<A: 'static>(ui: &mut Ui<A>, body: NodeId, q: &mut Q, step: usize) {
 	let done = items.iter().filter(|it| q.answered(&it.id)).count();
 	text(ui, foot, "q-count", &format!("{done} of {} answered", items.len()));
 	part(ui, foot, Tag::Span, "q-fill");
-	let label = q.submit.clone().unwrap_or_else(|| "Submit".into());
+	let label = q
+		.submit
+		.clone()
+		.unwrap_or_else(|| tr!("questions.submit").into_owned());
 	let submit = btn(ui, foot, &label, "primary", !q.complete());
 	hit(ui, submit, "act", "submit");
 }

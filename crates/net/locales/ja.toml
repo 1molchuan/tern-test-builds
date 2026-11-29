@@ -1,0 +1,184 @@
+[cli.bench]
+listen = "ベンチマーク用プロトコルの待ち受けを開始できません"
+serving = "udp {bound} で {protocol} を待ち受けています。停止するには Ctrl-C を押してください"
+udp_way = "{flag} には {scheme} 方式の接続先を指定してください"
+
+[cli]
+bind = "ノードをバインドできません"
+cause = "  原因: {error}"
+cold_connects = "{way} 経由で {node} にコールド接続を {samples} 回"
+connect = "サーバーに接続できません"
+echoes = "1 接続で {samples} 回のエコー"
+field_help = "WAY は {udp} または {relay} です（廃止された {iroh} は {relay} として扱われます）。クライアントが\n{relay_flag} を指定せずに {relay} に接続すると、Stencil のリレーを使用します。{ca_flag} は OS の信頼ストアの代わりに\nDER または PEM 形式の証明書を固定します。リレー URL が {http} の場合（テスト用リレー）は、暗号化せずに接続します。\n{name_flag} は、ランブックがプロセスを特定して終了するための名前を付け、その行に対応する出力行にも同じ名前を付けます。"
+flag_error = "{flag}: {error}"
+invalid_value = "{flag} {value}: {error}"
+minimum_one = "{flag} は 1 以上である必要があります"
+key = "ノード鍵を作成または読み込みできません"
+needs_value = "{flag} には値が必要です"
+no_command = "コマンドが指定されていません"
+one_of = "{flag} には {choices} のいずれかを指定してください"
+receive_bytes = "1 ストリームでサーバーから {bytes} バイトを受信"
+required = "{command} には {flag} が必要です"
+runtime = "ランタイムを起動できません: {error}"
+send_bytes = "1 ストリームで {bytes} バイトを送信"
+stream = "ストリームを開けません"
+unexpected = "予期しないフラグ: {flag}"
+unknown_command = "不明なコマンド: {command}"
+unknown_flag = "不明なフラグ: {flag}"
+usage = "使い方:"
+
+[cli.field]
+alpns = "{flag} は 1～{maximum} の範囲で指定してください"
+blob_interval = "{flag} は 0 より大きい値にしてください"
+cert_file = "証明書 {path} を読み書きできません"
+cert_pem = "{path} に証明書がありません"
+frame_limit = "フレームは最大 {size} バイトです"
+link_down = "{duration} 以内にリンクを確立できませんでした"
+listen = "プロトコルの待ち受けを開始できません"
+metrics = "メトリクスファイルに書き込めません"
+no_peers = "ピアがありません"
+only_none = "{flag} {value}: 指定できるのは {none} のみです"
+pause = "{flag} に達する前に一時停止を終える必要があります"
+peer_no_way = "{node} への接続経路がありません"
+peers_file = "ピア一覧ファイル {path} を読み取れません"
+proxy_bind = "プロキシをバインドできません"
+relay = "UDP リレーを起動できません"
+send_bytes = "最大 {limit} の間、1 ストリームで {bytes} バイトを送信"
+silent = "{duration} 以内にリンクで何も受信しませんでした"
+stdout = "標準出力に書き込めません"
+task = "計測に失敗しました"
+tried = "  試行した経路 {way}: {error}"
+
+[connect]
+busy = "ピアは {alpn} で処理中です"
+closed = "このノードは停止しています"
+no_protocol = "ピアは {alpn} に対応していません"
+no_ways = "ノードへの既知の接続経路がありません"
+not_serving = "ピアは現在 {alpn} の接続を待ち受けていません"
+refused = "ピアに拒否されました: {reason}"
+unreachable = "{count} 通りの経路のいずれでも接続できません"
+
+[frame]
+too_large = "フレームが大きすぎます"
+
+[join]
+denied = "接続先に拒否されました: {reason}"
+exporter = "接続に TLS エクスポーターがありません"
+malformed = "接続先から不正な形式のメッセージを受信しました"
+sign = "鍵で署名できませんでした"
+stream = "参加用ストリームでエラーが発生しました"
+unexpected = "接続先が所定の順序と異なるタイミングで応答しました"
+
+[listen]
+already_claimed = "このプロトコルは稼働中のリスナーがすでに待ち受けています"
+closed = "ノードは停止しています"
+not_declared = "ノードのバインド時にこのプロトコルは宣言されていませんでした"
+
+[network]
+mesh = "Cloudflare Mesh"
+tailscale = "Tailscale"
+
+[node_id]
+expected = "ノード ID（16 進数 64 桁または 32 バイト）"
+invalid_encoding = "ノード ID ではありません（16 進数 64 桁または base32 で 52 文字が必要です）"
+invalid_key = "ノード ID ではありません（Ed25519 公開鍵ではありません）"
+not_ed25519 = "Ed25519 鍵ではありません"
+
+[parse_way]
+expected = "接続経路: {udp} または {relay}"
+invalid = "接続経路は {udp} または {relay} で指定してください"
+invalid_host = "無効なホストです（IPv6 アドレスは角括弧で囲んでください）"
+invalid_port = "無効なポートです"
+iroh_id = "{prefix} の後に有効なノード ID がありません"
+no_host = "ポートの前にホストがありません"
+no_port = "ホストの後にポートがありません"
+zero_port = "ポート 0 は接続先に指定できません"
+
+[paths]
+error = "{path}: {error}"
+
+[pins]
+bad_fingerprint = "{fingerprint} は {prefix} のフィンガープリントではありません"
+no_file_name = "既知のホスト一覧のパスにファイル名がありません"
+not_directory = "{path} はディレクトリではありません"
+not_regular = "{path} は通常ファイルではありません"
+owned_by_other = "別のユーザーが所有しています"
+owned_by_uid = "UID {uid} のユーザーが所有しています"
+writable_by_others = "他のユーザーが書き込み可能です（モード {mode}）"
+
+[policy]
+file = "{path}（{rules}）"
+inline = "アクセスポリシー（{rules}）"
+missing = "{path}（ファイルがないため、すべてのログインを拒否）"
+no_rules = "{directive} ルールがないため、すべてのログインを拒否"
+one_rule = "{directive} ルール 1 件"
+own_keys = "組み込みのユーザーモードポリシー（自分の {file} 内のすべての鍵を許可）"
+rules = "{directive} ルール {count} 件"
+
+[proxy]
+invalid = "{var} にプロキシ URL が指定されていません"
+scheme = "{var}={proxy}：{http} と {https} のプロキシのみ対応しています"
+
+[relay]
+bad_url = "中継 URL {url} は {https} ではありません（テスト用の中継サーバーでは {http} も使用可）"
+broken = "中継サーバーとの接続が切断されました"
+closed = "中継サーバーが接続を閉じました（{reason}）"
+ended = "中継サーバーが接続を終了しました"
+https_proxy = "プロキシ {proxy} は {https} です。中継接続には {http} プロキシのみ使用できます"
+no_id = "中継接続には接続先ノードの ID が必要です"
+no_peer = "ノード {node} は中継サーバーに接続していません"
+no_relay = "このノードには中継サーバーがありません"
+protocol = "中継サーバーがプロトコルに違反しました"
+proxy = "プロキシがトンネル接続を拒否しました：{status}"
+proxy_no_answer = "応答なし"
+proxy_setting = "このプロキシ設定は使用できません"
+timeout = "中継サーバーから {duration} 以内に応答がありませんでした"
+tls = "中継サーバーとの TLS ハンドシェイクに失敗しました"
+unreachable = "{at} に到達できません"
+untrusted = "中継サーバーの証明書は信頼されていません（TLS を検査するプロキシのルート証明書が未インストールではありませんか？）"
+upgrade = "中継サーバーが WebSocket へのアップグレードを拒否しました"
+
+[relay_frame]
+bad_body = "中継フレームのタイプ {kind} の本体が不正です"
+truncated = "中継フレームがメッセージの末尾を超えています"
+
+[relay_hint]
+proxy = "HTTP プロキシを使用している場合は、サービスに {https_proxy} と {no_proxy} を設定してください"
+trust = "Zscaler など、TLS を検査するプロキシを使用している場合は、そのルート証明書をシステムの信頼ストア（macOS では「システム」キーチェーン）にインストールしてください"
+
+[ssh]
+encrypted = "暗号化されています。{agent} に追加してください"
+no_agent = "{agent} が見つかりません（{socket} が未設定、または {config}）"
+security_key = "セキュリティキーでの署名には {agent} を使用します。キーを {agent} に追加してください"
+short_rsa = "{bits} ビットの RSA 鍵（{minimum} ビット以上が必要）"
+signature = "ssh-agent が使用できない {algorithm} 署名を返しました"
+unreadable = "公開鍵を読み取れません：{error}"
+unsupported = "{algorithm} の鍵には対応していません"
+
+[ssh_agent]
+malformed = "ssh-agent のメッセージ形式が不正です"
+refused = "エージェントが署名を拒否しました"
+too_large = "メッセージが大きすぎます"
+
+[tailscale]
+json = "JSON の形式が不正です（{error}）：{head}"
+local_api = "LocalAPI {at}：{error}"
+malformed = "応答の形式が不正です：{head}"
+no_json = "応答に JSON が含まれていません：{head}"
+no_principal = "ピアにログイン名もタグもありません"
+not_installed = "tailscale がインストールされていません（LocalAPI、CLI ともに利用不可）"
+timeout = "tailscale がタイムアウトしました"
+too_large = "応答が大きすぎます"
+
+[tls]
+no_exporter = "この接続で使用できる鍵素材がありません"
+
+[way]
+connect = "接続を開始できません"
+connection = "接続に失敗しました"
+no_address = "アドレスがありません"
+relay = "中継サーバーからノードに到達できませんでした"
+resolve = "{host} の名前を解決できません"
+timeout = "{duration} 以内に応答がありませんでした"
+tls = "TLS 設定を作成できません"
+wrong_key = "接続先の鍵は {seen} で、ノード {expected} の鍵と一致しません"

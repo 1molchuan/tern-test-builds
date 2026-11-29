@@ -37,6 +37,7 @@
 //! omp's thoughts under Tern's "Expand thoughts" never collapse
 //! ([`Cx::held_open`]).
 
+use stencil_i18n::tr;
 use stencil_term::{Kind, Node};
 use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, Key, NodeId, PointerButton, Tag, Ui, css::Length};
@@ -600,11 +601,11 @@ fn status_chip<A: 'static>(ui: &mut Ui<A>, chip: NodeId, status: Option<&str>) {
 	ui.remove_class(chip, "sf-hidden");
 	ui.add_class(chip, &format!("st-{status}"));
 	let (icon, label) = match status {
-		"pending" => (Some(Icon::Clock), "Pending"),
-		"running" => (None, "Running"),
-		"done" => (Some(Icon::Check), "Done"),
-		"error" => (Some(Icon::X), "Failed"),
-		_ => (Some(Icon::Stop), "Canceled"),
+		"pending" => (Some(Icon::Clock), tr!("layout.pending")),
+		"running" => (None, tr!("layout.running")),
+		"done" => (Some(Icon::Check), tr!("layout.done")),
+		"error" => (Some(Icon::X), tr!("layout.failed")),
+		_ => (Some(Icon::Stop), tr!("layout.canceled")),
 	};
 	let mut component = stencil_kit::Chip::default().label(label);
 	if let Some(icon) = icon {
@@ -692,7 +693,8 @@ fn clamp<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted, estimate: Option<f32>) {
 			cx.ui.clear_children(more);
 			cx.ui.append_text(more, &label);
 			chips::append_icon(cx.ui, more, Icon::Chev);
-			cx.ui.set_attr(more, "title", format!("Show all  {label}"));
+			cx.ui
+				.set_attr(more, "title", tr!("layout.show_all", label = label));
 		},
 		None => cx.ui.remove_class(el, "clamped"),
 	}

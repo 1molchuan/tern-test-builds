@@ -200,25 +200,40 @@ mod runtime {
 	#[derive(Debug, thiserror::Error)]
 	pub enum BootError {
 		/// Request cannot be read.
-		#[error("cannot read boot file: {0}")]
+		#[error("{}", stencil_i18n::tr!(
+			"daemon.remote_boot.read_boot_file",
+			value_1 = stencil_i18n::Arg::display(&_0),
+		))]
 		Unreadable(io::Error),
 		/// Invalid request JSON.
-		#[error("malformed boot file: {0}")]
+		#[error("{}", stencil_i18n::tr!(
+			"daemon.remote_boot.malformed_boot_file",
+			value_1 = stencil_i18n::Arg::display(&_0),
+		))]
 		Malformed(serde_json::Error),
 		/// Invalid boot nonce.
-		#[error("bad boot seed")]
+		#[error("{}", stencil_i18n::tr!("daemon.remote_boot.bad_boot_seed"))]
 		BadSeed,
 		/// Source did not match its checksum.
-		#[error("source SHA-256 mismatch")]
+		#[error("{}", stencil_i18n::tr!("daemon.remote_boot.source_sha_256_mismatch"))]
 		ShaMismatch,
 		/// Download failed.
-		#[error("source download failed: {0}")]
+		#[error("{}", stencil_i18n::tr!(
+			"daemon.remote_boot.source_download_failed",
+			value_1 = stencil_i18n::Arg::display(&_0),
+		))]
 		Download(String),
 		/// Git failed.
-		#[error("git failed: {0}")]
+		#[error("{}", stencil_i18n::tr!(
+			"daemon.remote_boot.git_failed",
+			value_1 = stencil_i18n::Arg::display(&_0),
+		))]
 		Git(String),
 		/// Filesystem or process operation failed.
-		#[error("boot I/O: {0}")]
+		#[error("{}", stencil_i18n::tr!(
+			"daemon.remote_boot.boot_i_o",
+			value_1 = stencil_i18n::Arg::display(&_0),
+		))]
 		Io(#[from] io::Error),
 	}
 	#[derive(Serialize)]
@@ -258,7 +273,9 @@ mod runtime {
 	fn authorize(home: &Path, key: &str) -> Result<(), BootError> {
 		if key.is_empty() || key.contains(['\n', '\r']) {
 			return Err(
-				io::Error::new(io::ErrorKind::InvalidInput, "authorized key must be one nonempty line")
+				io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!(
+					"daemon.remote_boot.authorized_key_must_one_nonempty_line",
+				).into_owned())
 					.into(),
 			);
 		}
@@ -455,7 +472,9 @@ mod runtime {
 					let status = child.wait()?;
 					setup_ms = setup_started.elapsed().as_millis();
 					exit_code = status.code();
-					return Err(io::Error::new(io::ErrorKind::TimedOut, "setup timed out").into());
+					return Err(io::Error::new(io::ErrorKind::TimedOut, stencil_i18n::tr!(
+						"daemon.remote_boot.setup_timed_out",
+					).into_owned()).into());
 				}
 				std::thread::sleep(Duration::from_millis(20));
 			};
@@ -497,14 +516,18 @@ mod runtime {
 		let run = || -> Result<ExitCode, BootError> {
 			let [file] = args else {
 				return Err(
-					io::Error::new(io::ErrorKind::InvalidInput, "usage: tern remote boot FILE").into(),
+					io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!(
+						"daemon.remote_boot.usage_boot_file",
+					).into_owned()).into(),
 				);
 			};
 			let path = Path::new(file);
 			let boot = read_boot(path)?;
 			let home = std::env::var_os("HOME")
 				.map(PathBuf::from)
-				.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "HOME is not set"))?;
+				.ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!(
+					"daemon.remote_boot.home_set",
+				).into_owned()))?;
 			match boot.mode {
 				Mode::Send { authorized_key, keepalive } => {
 					send_files(&home, &boot.seed, &authorized_key, keepalive.as_ref())?;
@@ -525,7 +548,10 @@ mod runtime {
 		match run() {
 			Ok(code) => code,
 			Err(error) => {
-				stencil_trace::errln!("tern remote boot: {error}");
+				stencil_trace::errln!("{}", stencil_i18n::tr!(
+					"daemon.remote_boot.boot",
+					error = stencil_i18n::Arg::display(&error),
+				));
 				ExitCode::FAILURE
 			},
 		}

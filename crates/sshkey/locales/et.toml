@@ -1,0 +1,10 @@
+[error]
+malformed = "vigases vormingus SSH-andmed"
+unsupported = "{algorithm}-võtmeid ei toetata"
+encrypted = "krüptitud"
+security-key = "Turvavõti allkirjastab ssh-agent’i kaudu"
+mismatch = "privaatvõti ei vasta avalikule võtmele"
+bad-signature = "allkirja kontroll nurjus"
+not-attested = "turvavõtit ei puudutatud või see ei tuvastanud kasutajat"
+sign = "ei saa allkirjastada: {why}"
+rsa-bits = "{bits}-bitine RSA"

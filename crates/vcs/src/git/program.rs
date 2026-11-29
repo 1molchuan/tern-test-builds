@@ -17,7 +17,7 @@ use std::{
 	ffi::{OsStr, OsString},
 	io::Read,
 	path::{Path, PathBuf},
-	process::{Command, Stdio},
+	process::{Command, ExitStatus, Stdio},
 	sync::{Arc, OnceLock},
 	thread::JoinHandle,
 	time::{Duration, Instant},
@@ -49,7 +49,7 @@ struct LoginPath {
 }
 
 /// The settled answer.
-static RESOLVED: OnceLock<Resolved> = OnceLock::new();
+static RESOLVED: OnceLock<ProbeResolution> = OnceLock::new();
 
 /// Serializes probing, so concurrent first calls probe once.
 static PROBING: Mutex<()> = Mutex::new(());
@@ -62,6 +62,25 @@ pub enum Resolved {
 	/// No git on the search path runs: why (each one tried and how it
 	/// failed), or none was found.
 	Broken(String),
+}
+
+type ProbeResolution = Result<PathBuf, Vec<(PathBuf, ProbeError)>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ProbeError {
+	Reported(String),
+	TimedOut,
+	Exited(ExitStatus),
+}
+
+impl ProbeError {
+	fn message(&self) -> Cow<'_, str> {
+		match self {
+			Self::Reported(message) => Cow::Borrowed(message),
+			Self::TimedOut => stencil_i18n::tr!("git.probe_timed_out"),
+			Self::Exited(status) => stencil_i18n::tr!("git.exited", status = status.to_string()).into(),
+		}
+	}
 }
 
 /// Has [`program`] search the login shell's `PATH` first and its fallback last.
@@ -79,15 +98,15 @@ pub fn set_login_path(login: fn() -> Option<&'static str>, fallback: fn() -> &'s
 /// caller to report instead of running anything.
 pub fn program() -> Result<Cow<'static, OsStr>, String> {
 	match resolved() {
-		Cow::Borrowed(Resolved::Found(path)) => Ok(Cow::Borrowed(path.as_os_str())),
-		Cow::Owned(Resolved::Found(path)) => Ok(Cow::Owned(path.into_os_string())),
-		Cow::Borrowed(Resolved::Broken(why)) => Err(why.clone()),
-		Cow::Owned(Resolved::Broken(why)) => Err(why),
+		Cow::Borrowed(Ok(path)) => Ok(Cow::Borrowed(path.as_os_str())),
+		Cow::Owned(Ok(path)) => Ok(Cow::Owned(path.into_os_string())),
+		Cow::Borrowed(Err(failures)) => Err(probe_failure_message(failures)),
+		Cow::Owned(Err(failures)) => Err(probe_failure_message(&failures)),
 	}
 }
 
 /// The settled answer, probing first when there is none.
-fn resolved() -> Cow<'static, Resolved> {
+fn resolved() -> Cow<'static, ProbeResolution> {
 	if let Some(done) = RESOLVED.get() {
 		return Cow::Borrowed(done);
 	}
@@ -97,13 +116,15 @@ fn resolved() -> Cow<'static, Resolved> {
 	}
 	let search = SearchPath::read();
 	let cwd = std::env::current_dir().ok();
-	let found = resolve(&search.lists(), cwd.as_deref(), probe);
+	let found = probe_candidates(&search.lists(), cwd.as_deref(), |path| {
+		probe_within(path, PROBE_TIMEOUT)
+	});
 	match &found {
-		Resolved::Found(path) => tracing::debug!(git = %path.display(), "git resolved"),
-		Resolved::Broken(why) => tracing::warn!(why = %why, "no git runs"),
+		Ok(path) => tracing::debug!(git = %path.display(), "git resolved"),
+		Err(failures) => tracing::warn!(?failures, "no git runs"),
 	}
 	// "None works" may change once the login shell's `PATH` is known.
-	if matches!(found, Resolved::Found(_)) || search.login.is_some() || LOGIN_PATH.get().is_none() {
+	if found.is_ok() || search.login.is_some() || LOGIN_PATH.get().is_none() {
 		return Cow::Borrowed(RESOLVED.get_or_init(|| found));
 	}
 	Cow::Owned(found)
@@ -190,36 +211,46 @@ fn candidates<'a>(
 
 /// The first `git` among the [`candidates`] of `paths` that `runs`; else why
 /// none did.
-fn resolve(
+fn probe_candidates(
 	paths: &[&OsStr],
 	cwd: Option<&Path>,
-	runs: impl Fn(&Path) -> Result<(), String>,
-) -> Resolved {
+	runs: impl Fn(&Path) -> Result<(), ProbeError>,
+) -> ProbeResolution {
 	let mut failures = Vec::new();
 	for candidate in candidates(paths, cwd, EXE) {
 		match runs(&candidate) {
-			Ok(()) => return Resolved::Found(candidate),
+			Ok(()) => return Ok(candidate),
 			Err(why) => {
-				tracing::info!(git = %candidate.display(), why = %why, "git does not run; next");
-				failures.push(format!("{}: {why}", candidate.display()));
+				tracing::info!(git = %candidate.display(), ?why, "git does not run; next");
+				failures.push((candidate, why));
 			},
 		}
 	}
-	Resolved::Broken(if failures.is_empty() {
-		String::from("git is not installed (no git on PATH)")
-	} else {
-		format!("no git on PATH runs ({})", failures.join("; "))
-	})
+	Err(failures)
 }
 
-/// Whether `git --version` runs at `path`: why not.
-fn probe(path: &Path) -> Result<(), String> {
-	probe_within(path, PROBE_TIMEOUT)
+/// Renders the cached probe result in the caller's current locale.
+fn probe_failure_message(failures: &[(PathBuf, ProbeError)]) -> String {
+	if failures.is_empty() {
+		return stencil_i18n::tr!("git.no_git_on_path").into_owned();
+	}
+	let mut details = String::new();
+	for (candidate, why) in failures {
+		if !details.is_empty() {
+			details.push_str("; ");
+		}
+		details.push_str(&stencil_i18n::tr!(
+			"git.probe_failed",
+			path = candidate.to_string_lossy(),
+			message = why.message(),
+		));
+	}
+	stencil_i18n::tr!("git.no_working_git", failures = details)
 }
 
-/// [`probe`] bounded by `timeout` as a whole: the run and its output, which
-/// a process the program leaves behind may hold open long after it exits.
-fn probe_within(path: &Path, timeout: Duration) -> Result<(), String> {
+/// Runs `git --version` at `path`, bounding the run and its output together:
+/// a process the program leaves behind may hold the pipe open after it exits.
+fn probe_within(path: &Path, timeout: Duration) -> Result<(), ProbeError> {
 	let mut command = Command::new(path);
 	command
 		.arg("--version")
@@ -228,7 +259,7 @@ fn probe_within(path: &Path, timeout: Duration) -> Result<(), String> {
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
 	stencil_sys::console::windowless(&mut command);
-	let mut child = command.spawn().map_err(|e| e.to_string())?;
+	let mut child = command.spawn().map_err(|e| ProbeError::Reported(e.to_string()))?;
 	let deadline = Instant::now() + timeout;
 	let (stdout, stderr) = (Drain::spawn(child.stdout.take()), Drain::spawn(child.stderr.take()));
 	let mut status = None;
@@ -239,7 +270,7 @@ fn probe_within(path: &Path, timeout: Duration) -> Result<(), String> {
 				Err(error) => {
 					let _ = child.kill();
 					let _ = child.wait();
-					return Err(error.to_string());
+					return Err(ProbeError::Reported(error.to_string()));
 				},
 			}
 		}
@@ -251,7 +282,7 @@ fn probe_within(path: &Path, timeout: Duration) -> Result<(), String> {
 	let Some(status) = status else {
 		let _ = child.kill();
 		let _ = child.wait();
-		return Err(String::from("timed out"));
+		return Err(ProbeError::TimedOut);
 	};
 	if !(stdout.done() && stderr.done()) {
 		// Its readers stay behind until whatever holds the pipes lets go.
@@ -267,7 +298,7 @@ fn probe_within(path: &Path, timeout: Duration) -> Result<(), String> {
 		.map(str::trim)
 		.find(|line| !line.is_empty())
 		.map(str::to_owned);
-	Err(said.unwrap_or_else(|| format!("exited with {status}")))
+	Err(said.map_or(ProbeError::Exited(status), ProbeError::Reported))
 }
 
 /// One output stream of a probe, read on its own thread: a full pipe never
@@ -324,6 +355,35 @@ mod tests {
 	use std::ffi::OsString;
 
 	use super::*;
+
+	fn resolve(
+		paths: &[&OsStr],
+		cwd: Option<&Path>,
+		runs: impl Fn(&Path) -> Result<(), String>,
+	) -> Resolved {
+		match probe_candidates(paths, cwd, |path| runs(path).map_err(ProbeError::Reported)) {
+			Ok(path) => Resolved::Found(path),
+			Err(failures) => Resolved::Broken(probe_failure_message(&failures)),
+		}
+	}
+
+	#[cfg(unix)]
+	fn probe(path: &Path) -> Result<(), String> {
+		probe_within(path, PROBE_TIMEOUT).map_err(|error| error.message().into_owned())
+	}
+
+	#[test]
+	fn probe_failures_render_in_the_current_locale() {
+		use stencil_i18n::{Locale, with_locale};
+
+		let failures = [(PathBuf::from(EXE), ProbeError::TimedOut)];
+		assert_eq!(
+			with_locale(Locale::EN, || probe_failure_message(&failures)),
+			format!("no git on PATH runs ({EXE}: timed out)"),
+		);
+		let pseudo = with_locale(Locale::EN_XA, || probe_failure_message(&failures));
+		assert!(pseudo.starts_with('[') && pseudo.contains(EXE), "{pseudo}");
+	}
 
 	/// `PATH` from `dirs`.
 	fn path_of(dirs: &[&Path]) -> OsString {

@@ -5,6 +5,8 @@
 //! ([`super::park`]) uses the same standings in its own order.
 //! [`span`] tells how long a pane has been at it, or how long ago it stopped.
 
+use stencil_i18n::tr;
+
 use jiff::Timestamp;
 
 use super::deck::Mark;
@@ -54,24 +56,24 @@ impl Group {
 	}
 
 	/// Its heading.
-	pub const fn heading(self) -> &'static str {
+	pub fn heading(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Waiting => "Needs you",
-			Self::Failed => "Failed",
-			Self::Working => "Working",
-			Self::Done => "Done",
-			Self::Idle => "Idle",
+			Self::Waiting => tr!("stage.standing.needs_you"),
+			Self::Failed => tr!("stage.standing.failed"),
+			Self::Working => tr!("stage.standing.working"),
+			Self::Done => tr!("stage.standing.done"),
+			Self::Idle => tr!("stage.standing.idle"),
 		}
 	}
 
 	/// How a tally counts it (`2 working`).
-	pub const fn word(self) -> &'static str {
+	pub fn word(self) -> std::borrow::Cow<'static, str> {
 		match self {
-			Self::Waiting => "need you",
-			Self::Failed => "failed",
-			Self::Working => "working",
-			Self::Done => "done",
-			Self::Idle => "idle",
+			Self::Waiting => tr!("stage.standing.count_need_you"),
+			Self::Failed => tr!("stage.standing.count_failed"),
+			Self::Working => tr!("stage.standing.count_working"),
+			Self::Done => tr!("stage.standing.count_done"),
+			Self::Idle => tr!("stage.standing.count_idle"),
 		}
 	}
 
@@ -97,9 +99,9 @@ pub fn span(group: Group, since: Timestamp, now: Timestamp) -> String {
 	};
 	match (length, group.under_way()) {
 		(None, true) => String::from("<1m"),
-		(None, false) => String::from("just now"),
+		(None, false) => tr!("stage.standing.just_now").into_owned(),
 		(Some(length), true) => length,
-		(Some(length), false) => format!("{length} ago"),
+		(Some(length), false) => tr!("stage.standing.time_ago", length = &length),
 	}
 }
 

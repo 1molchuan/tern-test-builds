@@ -1,0 +1,13 @@
+[descriptor]
+receive_limit = "ήρθαν περισσότεροι περιγραφείς από {limit}"
+send_invalid = "οι περιγραφείς αποστέλλονται με τουλάχιστον 1 byte, το πολύ {limit} από αυτούς"
+
+[permissions]
+group = "εγγράψιμο από την ομάδα {gid}, η οποία έχει μέλη εκτός από τον χρήστη"
+others = "εγγράψιμο από άλλους"
+owner = "ανήκει στον uid {uid}, ούτε στον χρήστη ούτε στον root"
+
+[watch]
+nul = "η διαδρομή περιέχει byte NUL"
+operation = "η λειτουργία {operation} απέτυχε"
+root_encoding = "η ρίζα δεν είναι {encoding}"

@@ -26,8 +26,8 @@
 //! page's box, and its web view is removed, so its browser engine shuts
 //! down. Where no still comes within [`STILL_WAIT_MS`] (a host that takes
 //! none) the placeholder card stands in: a page icon, the title, the host
-//! and "Click to load". A click brings the page back at the address it last
-//! showed, with the keyboard. A focused page never idles. A page that
+//! and tr!("web.click_to_load"). A click brings the page back at the address it
+//! last showed, with the keyboard. A focused page never idles. A page that
 //! fails to load ([`WebEvent::Failed`]) shows the card with the message.
 //!
 //! **Size.** The frame is as wide as the node's column and takes its height
@@ -57,6 +57,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use serde_json::Value;
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_kit::browser::Page;
 use stencil_markdown::{Length, LengthUnit};
 use stencil_math::Size;
@@ -422,7 +423,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, root: NodeId) -> Els {
 	let cap_err = part(ui, cap, Tag::Span, "sf-web-err");
 	ui.set_attr(cap_err, "role", "status");
 	let visit = part(ui, cap, Tag::Button, "sf-web-visit");
-	ui.append_text(visit, "Visit");
+	ui.append_text(visit, &tr!("web.visit"));
 	let arrow = part(ui, visit, Tag::Span, "sf-web-visit-ic");
 	chips::append_icon(ui, arrow, Icon::Open);
 	let (rc, node) = (Rc::clone(cx.rc), id.to_owned());
@@ -976,32 +977,32 @@ fn show<A: 'static>(w: &Web, ui: &mut Ui<A>) {
 	let name = w.name(host);
 	let error = w.page.error.as_deref().unwrap_or_default();
 	let note = if !error.is_empty() {
-		error
+		std::borrow::Cow::Borrowed(error)
 	} else if live && w.page.loading.is_some() {
-		"Loading…"
+		tr!("web.loading")
 	} else if !live && w.resting {
-		"Click to load"
+		tr!("web.click_to_load")
 	} else {
-		""
+		std::borrow::Cow::Borrowed("")
 	};
 	ui.set_text(els.card_title, name);
 	ui.set_text(els.card_host, if name == host { "" } else { host });
-	ui.set_text(els.card_note, note);
+	ui.set_text(els.card_note, &note);
 	ui.set_text(els.cap_title, name);
 	ui.set_text(els.cap_host, if name == host { "" } else { host });
 	ui.set_text(els.cap_err, error);
 	let label = if name.is_empty() {
-		String::from("Web page")
+		tr!("web.web_page_default").into_owned()
 	} else {
-		format!("Web page: {name}")
+		tr!("web.web_page", name = name)
 	};
 	ui.set_attr(els.frame, "aria-label", label);
 	let hint = if w.focused {
-		"Esc returns to the chat"
+		tr!("web.esc_returns_to_the_chat")
 	} else if live {
-		"Click to use the page"
+		tr!("web.click_to_use_the_page")
 	} else {
-		"Click to load the page"
+		tr!("web.click_to_load_the_page")
 	};
 	ui.set_attr(els.frame, "title", hint);
 }

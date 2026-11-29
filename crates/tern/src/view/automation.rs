@@ -60,6 +60,7 @@
 //! as the page refused its first call, and runtime ops fail with the
 //! headless error.
 
+use stencil_i18n::tr;
 use std::collections::{HashMap, VecDeque};
 
 #[cfg(native)]
@@ -512,19 +513,19 @@ fn reply(app: &Tern, to: &To, answer: Answer) {
 /// Runs `op` from `to`: its answer, or `None` when it comes later.
 fn execute(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
 	if matches!(to, To::Script(caller) if caller.host() != LOCAL) {
-		return Some(Err(Fail::new("unsupported", "browser automation from remote hosts is off")));
+		return Some(Err(Fail::new("unsupported", tr!("stage.automation.browser_automation_from_remote_hosts_is"))));
 	}
 	if !DRIVES_PAGES {
 		return Some(Err(Fail::new(
 			"unsupported",
-			"browser automation needs Tern on macOS, Linux or Windows",
+			tr!("stage.automation.browser_automation_needs_tern_on_macos"),
 		)));
 	}
 	if !op.is_object() {
-		return Some(Err(Fail::invalid("a browser op is a JSON object")));
+		return Some(Err(Fail::invalid(tr!("stage.automation.a_browser_op_is_a_json"))));
 	}
 	let Some(name) = op.get("op").and_then(Json::as_str) else {
-		return Some(Err(Fail::invalid("`op` names the operation")));
+		return Some(Err(Fail::invalid(tr!("stage.automation.op_names_the_operation"))));
 	};
 	let _span = tracing::debug_span!("automation_op", kind = name).entered();
 	tracing::debug!(kind = name, "automation operation received");
@@ -594,7 +595,7 @@ fn on_block(app: &mut Tern, to: &To, block: u64, name: &str, op: &Json) -> Optio
 				return None;
 			}
 			match answer {
-				_ if held == Held::Dialog => Some(Err(Fail::new("failed", "no dialog is open"))),
+				_ if held == Held::Dialog => Some(Err(Fail::new("failed", tr!("stage.automation.no_dialog_is_open")))),
 				// No chooser is open: files arm the next one, `null` disarms.
 				WebCall::Files(None) => {
 					driven.preset = None;
@@ -660,7 +661,7 @@ fn snapshot(app: &mut Tern, target: &Target<'_>, op: &Json) -> Result<(), Fail> 
 	if let Some(root) = op.get("root")
 		&& !root.is_string()
 	{
-		return Err(Fail::invalid("snapshot: `root` is a ref or CSS selector"));
+		return Err(Fail::invalid(tr!("stage.automation.snapshot_root_is_a_ref_or")));
 	}
 	let id = app.automation.web.call(target.node, dom_call(op));
 	app.automation
@@ -688,22 +689,22 @@ fn act(app: &mut Tern, target: &Target<'_>, op: &Json) -> Result<(), Fail> {
 	let action = op
 		.get("action")
 		.and_then(Json::as_str)
-		.ok_or_else(|| Fail::invalid("act: `action` names the action"))?;
+		.ok_or_else(|| Fail::invalid(tr!("stage.automation.act_action_names_the_action")))?;
 	if !matches!(
 		action,
 		"click" | "fill" | "press" | "select" | "check" | "uncheck" | "hover" | "scroll"
 	) {
-		return Err(Fail::invalid("act: unknown action"));
+		return Err(Fail::invalid(tr!("stage.automation.act_unknown_action")));
 	}
 	if op
 		.get("ref")
 		.and_then(Json::as_str)
 		.is_none_or(str::is_empty)
 	{
-		return Err(Fail::invalid("act: `ref` names a snapshot element"));
+		return Err(Fail::invalid(tr!("stage.automation.act_ref_names_a_snapshot_element")));
 	}
 	if matches!(action, "fill" | "select") && !op.get("text").is_some_and(Json::is_string) {
-		return Err(Fail::invalid("act: `text` is required"));
+		return Err(Fail::invalid(tr!("stage.automation.act_text_is_required")));
 	}
 	if action == "press" {
 		press_events(op, false)?;
@@ -730,23 +731,23 @@ fn act(app: &mut Tern, target: &Target<'_>, op: &Json) -> Result<(), Fail> {
 fn press_events(op: &Json, generate: bool) -> Result<Vec<webcall::WebInput>, Fail> {
 	let keys = op
 		.get("keys")
-		.ok_or_else(|| Fail::invalid("act press: `keys` is required"))?;
+		.ok_or_else(|| Fail::invalid(tr!("stage.automation.act_press_keys_is_required")))?;
 	let chords = match keys {
 		Json::String(_) => std::slice::from_ref(keys),
 		Json::Array(keys) => keys.as_slice(),
-		_ => return Err(Fail::invalid("act press: `keys` is a chord or array of chords")),
+		_ => return Err(Fail::invalid(tr!("stage.automation.act_press_keys_is_a_chord"))),
 	};
 	if chords.is_empty() {
-		return Err(Fail::invalid("act press: `keys` must not be empty"));
+		return Err(Fail::invalid(tr!("stage.automation.act_press_keys_must_not_be")));
 	}
 	let mut events = Vec::with_capacity(if generate { chords.len() * 2 } else { 0 });
 	for chord in chords {
 		let chord = chord
 			.as_str()
-			.ok_or_else(|| Fail::invalid("act press: `keys` holds strings"))?;
+			.ok_or_else(|| Fail::invalid(tr!("stage.automation.act_press_keys_holds_strings")))?;
 		let (parts, key) = chord.rsplit_once('+').unwrap_or(("", chord));
 		if key.is_empty() {
-			return Err(Fail::invalid("act press: empty key"));
+			return Err(Fail::invalid(tr!("stage.automation.act_press_empty_key")));
 		}
 		let mut mods = stencil_ui::Modifiers::default();
 		for part in parts.split('+').filter(|part| !part.is_empty()) {
@@ -762,7 +763,7 @@ fn press_events(op: &Json, generate: bool) -> Result<Vec<webcall::WebInput>, Fai
 			{
 				mods.primary = true;
 			} else {
-				return Err(Fail::invalid("act press: unknown modifier"));
+				return Err(Fail::invalid(tr!("stage.automation.act_press_unknown_modifier")));
 			}
 		}
 		let key = match key {
@@ -791,7 +792,7 @@ fn dom_answer(result: Result<webcall::WebAnswer, String>) -> Answer {
 	let value = webcall::answer_json(result.map_err(|message| Fail::new("failed", message))?)
 		.get("value")
 		.cloned()
-		.ok_or_else(|| Fail::new("failed", "DOM reader returned no value"))?;
+		.ok_or_else(|| Fail::new("failed", tr!("stage.automation.dom_reader_returned_no_value")))?;
 	if let Some(error) = value.get("error") {
 		let kind = match error.get("kind").and_then(Json::as_str) {
 			Some("not_found") => "not_found",
@@ -815,10 +816,10 @@ fn action_steps(op: &Json, point: &Json) -> Result<VecDeque<WebCall>, Fail> {
 		let action = op["action"].as_str().unwrap_or_default();
 		let x = point["x"]
 			.as_f64()
-			.ok_or_else(|| Fail::new("failed", "no element center"))?;
+			.ok_or_else(|| Fail::new("failed", tr!("stage.automation.no_element_center")))?;
 		let y = point["y"]
 			.as_f64()
-			.ok_or_else(|| Fail::new("failed", "no element center"))?;
+			.ok_or_else(|| Fail::new("failed", tr!("stage.automation.no_element_center")))?;
 		let mods = stencil_ui::Modifiers::default();
 		let mouse = |action| webcall::WebInput::Mouse {
 			action,
@@ -887,12 +888,12 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	let owner = op
 		.get("owner")
 		.and_then(Json::as_u64)
-		.ok_or_else(|| Fail::invalid("open: `owner` names the block to float over or dock by"))?;
+		.ok_or_else(|| Fail::invalid(tr!("stage.automation.open_owner_names_the_block_to")))?;
 	let url = match op.get("url") {
 		None | Some(Json::Null) => "about:blank",
 		Some(Json::String(url)) if url.is_empty() => "about:blank",
 		Some(Json::String(url)) => url,
-		Some(_) => return Err(Fail::invalid("open: `url` must be a string")),
+		Some(_) => return Err(Fail::invalid(tr!("stage.automation.open_url_must_be_a_string"))),
 	}
 	.to_owned();
 	let corner = match op.get("corner") {
@@ -901,7 +902,7 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 			corner
 				.as_str()
 				.and_then(Corner::parse)
-				.ok_or_else(|| Fail::invalid("open: `corner` is tl, tr, bl or br"))?,
+				.ok_or_else(|| Fail::invalid(tr!("stage.automation.open_corner_is_tl_tr_bl")))?,
 		),
 	};
 	let width = size_field(op, "width")?.unwrap_or(f64::from(DEFAULT_SIZE.w));
@@ -910,12 +911,12 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 		None => WebProfile::Named(String::from(PROFILE)),
 		Some(Json::Null) => WebProfile::Default,
 		Some(Json::String(name)) if !name.is_empty() => WebProfile::Named(name.clone()),
-		Some(_) => return Err(Fail::invalid("open: `profile` must be a name or null")),
+		Some(_) => return Err(Fail::invalid(tr!("stage.automation.open_profile_must_be_a_name"))),
 	};
 	let show = match op.get("show") {
 		None | Some(Json::Null) => true,
 		Some(Json::Bool(show)) => *show,
-		Some(_) => return Err(Fail::invalid("open: `show` must be true or false")),
+		Some(_) => return Err(Fail::invalid(tr!("stage.automation.open_show_must_be_true_or"))),
 	};
 	let dock = match op.get("how") {
 		None | Some(Json::Null) => None,
@@ -923,12 +924,12 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 			Some("beside") => Dock::Side(Dir::Right),
 			Some("below") => Dock::Side(Dir::Down),
 			Some("over") => Dock::Over,
-			_ => return Err(Fail::invalid("open: `how` is beside, below or over")),
+			_ => return Err(Fail::invalid(tr!("stage.automation.open_how_is_beside_below_or"))),
 		}),
 	};
 	if dock.is_some() && (corner.is_some() || !show) {
 		return Err(Fail::invalid(
-			"open: `corner` and `show: false` place a picture in picture, not a block `how` docks",
+			tr!("stage.automation.open_corner_and_show_false_place"),
 		));
 	}
 	let missing = || Fail::new("not_found", format!("no block {owner} in this window's tabs"));
@@ -954,7 +955,7 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	let Some(node) = app.stage.web(block).map(BrowserView::page) else {
 		app.session.close_pane(block);
 		app.render();
-		return Err(Fail::new("failed", "the browser block did not mount"));
+		return Err(Fail::new("failed", tr!("stage.automation.the_browser_block_did_not_mount")));
 	};
 	let mut driven = Driven::new(block);
 	if !show {
@@ -1022,7 +1023,7 @@ fn block_of(app: &Tern, op: &Json) -> Result<u64, Fail> {
 	let block = op
 		.get("block")
 		.and_then(Json::as_u64)
-		.ok_or_else(|| Fail::invalid("`block` names the browser block"))?;
+		.ok_or_else(|| Fail::invalid(tr!("stage.automation.block_names_the_browser_block")))?;
 	let browser = hosts::host_of(block) == LOCAL
 		&& app.session.pane(block).and_then(Pane::page).is_some()
 		&& app.stage.web(block).is_some();
@@ -1175,7 +1176,7 @@ pub fn forget_gone(app: &mut Tern) {
 		})
 		.collect();
 	for Opening { to, .. } in closed {
-		reply(app, &to, Err(Fail::new("failed", "the browser block closed before its page opened")));
+		reply(app, &to, Err(Fail::new("failed", tr!("stage.automation.the_browser_block_closed_before_its"))));
 	}
 	for (to, block) in lost {
 		reply(app, &to, Err(no_block(block)));
@@ -1333,7 +1334,7 @@ fn goto(app: &mut Tern, block: u64, op: &Json) -> Answer {
 		.get("url")
 		.and_then(Json::as_str)
 		.filter(|u| !u.is_empty())
-		.ok_or_else(|| Fail::invalid("goto: `url` is the address to load"))?;
+		.ok_or_else(|| Fail::invalid(tr!("stage.automation.goto_url_is_the_address_to")))?;
 	super::browser::load(app, block, url);
 	Ok(json!({}))
 }
@@ -1345,7 +1346,7 @@ fn nav(app: &mut Tern, node: NodeId, op: &Json) -> Answer {
 		Some("forward") => WebNav::Forward,
 		Some("reload") => WebNav::Reload,
 		Some("stop") => WebNav::Stop,
-		_ => return Err(Fail::invalid("nav: `go` is back, forward, reload or stop")),
+		_ => return Err(Fail::invalid(tr!("stage.automation.nav_go_is_back_forward_reload"))),
 	};
 	app.ui.web_nav(node, nav);
 	Ok(json!({}))
@@ -1354,7 +1355,7 @@ fn nav(app: &mut Tern, node: NodeId, op: &Json) -> Answer {
 /// `viewport`: floating or parked driven block `block`'s page layout size.
 fn viewport(app: &mut Tern, block: u64, op: &Json) -> Answer {
 	let (Some(width), Some(height)) = (size_field(op, "width")?, size_field(op, "height")?) else {
-		return Err(Fail::invalid("viewport: `width` and `height` are the page's CSS px"));
+		return Err(Fail::invalid(tr!("stage.automation.viewport_width_and_height_are_the")));
 	};
 	#[expect(clippy::cast_possible_truncation, reason = "page sizes are small")]
 	let natural = Size::new(width as f32, height as f32);
@@ -1367,7 +1368,7 @@ fn viewport(app: &mut Tern, block: u64, op: &Json) -> Answer {
 		return Ok(json!({}));
 	}
 	if !app.session.is_pip(block) {
-		return Err(Fail::new("failed", "the block is docked: its page takes the block's size"));
+		return Err(Fail::new("failed", tr!("stage.automation.the_block_is_docked_its_page")));
 	}
 	app.session.set_pip_natural(block, natural);
 	app.render();
@@ -1380,7 +1381,7 @@ fn dialogs(app: &mut Tern, block: u64, node: NodeId, op: &Json) -> Answer {
 		Some("default") => Policy::Default,
 		Some("accept") => Policy::Accept,
 		Some("dismiss") => Policy::Dismiss,
-		_ => return Err(Fail::invalid("dialogs: `policy` is accept, dismiss or default")),
+		_ => return Err(Fail::invalid(tr!("stage.automation.dialogs_policy_is_accept_dismiss_or"))),
 	};
 	driven(app, block, node).policy = policy;
 	Ok(json!({}))
@@ -1392,7 +1393,7 @@ fn clipboard(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
 	let write = match op.get("text") {
 		None | Some(Json::Null) => None,
 		Some(Json::String(text)) => Some(text.clone()),
-		Some(_) => return Some(Err(Fail::invalid("clipboard: `text` must be a string"))),
+		Some(_) => return Some(Err(Fail::invalid(tr!("stage.automation.clipboard_text_must_be_a_string")))),
 	};
 	app.automation.clips.push((to.clone(), write));
 	None

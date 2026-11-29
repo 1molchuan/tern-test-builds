@@ -580,7 +580,7 @@ fn label(op: DropOp, items: &[PathBuf], dir: &Path) -> String {
 	let to = dir
 		.file_name()
 		.map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned());
-	format!("{verb} {what} to {to}")
+	stencil_i18n::tr!("files_carly.files_drag.verb_what_to_to", verb = stencil_i18n::Arg::display(&verb), what = stencil_i18n::Arg::display(&what), to = stencil_i18n::Arg::display(&to))
 }
 
 /// Whether every one of `items` is on `dir`'s volume (Finder's rule: a
@@ -745,14 +745,14 @@ fn pane_zone(app: &mut Tern, pane: u64, body: NodeId, ev: &Event) -> (Place, Str
 			Dir::Up => "above",
 			Dir::Down => "below",
 		};
-		return (Place::Edge(dir), format!("Open {side}"));
+		return (Place::Edge(dir), stencil_i18n::tr!("files_carly.files_drag.open_side", side = stencil_i18n::Arg::display(&side)));
 	}
 	if app
 		.session
 		.pane(pane)
 		.is_some_and(|p| p.page().is_some() || p.file().is_some())
 	{
-		return (Place::Swap, String::from("Open here"));
+		return (Place::Swap, stencil_i18n::tr!("files_carly.files_drag.open_here").into_owned());
 	}
 	let n = app
 		.tree
@@ -764,13 +764,13 @@ fn pane_zone(app: &mut Tern, pane: u64, body: NodeId, ev: &Event) -> (Place, Str
 	(
 		Place::Swap,
 		if attach && n > 1 {
-			format!("Attach {n} files")
+			stencil_i18n::tr!("files_carly.files_drag.attach_n_files", n = n)
 		} else if attach {
-			String::from("Attach")
+			stencil_i18n::tr!("files_carly.files_drag.attach").into_owned()
 		} else if n > 1 {
-			format!("Insert {n} paths")
+			stencil_i18n::tr!("files_carly.files_drag.insert_n_paths", n = n)
 		} else {
-			String::from("Insert path")
+			stencil_i18n::tr!("files_carly.files_drag.insert_path").into_owned()
 		},
 	)
 }

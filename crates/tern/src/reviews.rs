@@ -96,9 +96,13 @@ impl Comment {
 	/// `Line 4` or `Lines 4–9`.
 	pub fn lines_label(start: u32, end: u32) -> String {
 		if start == end {
-			format!("Line {end}")
+			stencil_i18n::tr!("cli.reviews.line", end = stencil_i18n::Arg::display(&end))
 		} else {
-			format!("Lines {start}–{end}")
+			stencil_i18n::tr!(
+				"cli.reviews.lines",
+				start = stencil_i18n::Arg::display(&start),
+				end = stencil_i18n::Arg::display(&end),
+			)
 		}
 	}
 }

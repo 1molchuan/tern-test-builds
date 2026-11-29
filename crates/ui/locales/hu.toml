@@ -1,0 +1,22 @@
+[accessibility]
+unnamed = "nincs akadálymentes név"
+untitled = "csak ikon, cím nélkül"
+
+[shortcut]
+insert = "Ins"
+space = "Szóköz"
+missing_key = "nincs megadva billentyű"
+unknown_modifier = "ismeretlen módosítóbillentyű: `{part}`"
+unknown_key = "ismeretlen billentyű: `{part}`"
+
+[touch]
+covered = "az érintések többsége a fölötte megjelenő elemet éri"
+cut = "levágja a képernyő széle vagy egy nem görgethető keret"
+tiny = "24 px-nél keskenyebb (a WCAG 2.5.8 szerinti minimum)"
+small = "32 px-nél keskenyebb"
+hidden = "csak rámutatáskor vagy fókuszban látható"
+ghost = "láthatatlan, mégis fogadja az érintéseket"
+overlap = "egymásra rajzolt szövegek"
+tiny_text = "11 px-nél kisebb szöveg"
+key_hint = "billentyűjelzés: érintőképernyőn nem követhető utasítás"
+grip = "érintést akadályozó átméretező fogantyú"

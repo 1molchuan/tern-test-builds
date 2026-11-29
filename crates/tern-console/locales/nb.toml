@@ -1,0 +1,4 @@
+[error]
+launch = "{command}: {reason}"
+executable = "{path}: {reason}"
+unsupported_platform = "{launcher} er konsollstarteren for {app} på Windows ({executable}); kjør selve {command} her"

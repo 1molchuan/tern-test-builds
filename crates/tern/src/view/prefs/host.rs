@@ -28,7 +28,7 @@ use web_time::Instant;
 
 use super::{Page, Tern};
 use crate::{
-	session::hosts::{HostId, HostState, THIS_MACHINE_LABEL},
+	session::hosts::{HostId, HostState},
 	view::{
 		hosts::{self as hostview, Pick},
 		menus,
@@ -82,12 +82,12 @@ impl Item {
 	fn line(&self) -> String {
 		match &self.state {
 			HostState::Failed(_) if self.changed.is_some() => {
-				String::from("Its key changed · check it before trusting it")
+				stencil_i18n::tr!("prefs.host.its_key_changed_check_it_before_trusting").into_owned()
 			},
 			HostState::Failed(error) | HostState::Reconnecting { error, .. } if !error.is_empty() => {
 				sentence(error)
 			},
-			HostState::Verify(_) => String::from("New key · check it before connecting"),
+			HostState::Verify(_) => stencil_i18n::tr!("prefs.host.new_key_check_it_before_connecting").into_owned(),
 			HostState::Connected => self
 				.identity
 				.clone()
@@ -165,11 +165,11 @@ fn list(app: &mut Tern) {
 	if cfg!(hosts)
 		&& let Some(local) = items.iter().find(|h| h.local)
 	{
-		let rows = section(app, "Your computer");
+		let rows = section(app, &stencil_i18n::tr!("prefs.host.your_computer"));
 		first = Some(rows);
 		host_row(app, rows, local);
 	}
-	let rows = section(app, "Remote hosts");
+	let rows = section(app, &stencil_i18n::tr!("prefs.host.remote_hosts"));
 	let first = first.unwrap_or(rows);
 	let mut any = false;
 	for item in items.iter().filter(|h| !h.local) {
@@ -183,20 +183,19 @@ fn list(app: &mut Tern) {
 	if !any {
 		let ui = &mut app.ui;
 		ui!(ui, rows =>
-			<div class="pf-row tn-hr-none">"No remote hosts yet. Add one by address or scan a computer's code."</div>
+			<div class="pf-row tn-hr-none">{stencil_i18n::tr!("prefs.host.no_remote_hosts_yet_add_one_by")}</div>
 		);
 	}
 	#[cfg(native)]
 	{
 		shared(app);
-		let rows = section(app, "Notices");
+		let rows = section(app, &stencil_i18n::tr!("prefs.host.notices"));
 		let on = app.session.settings.host_notices;
 		let ui = &mut app.ui;
-		Row::new("Connection notices")
+		Row::new(stencil_i18n::tr!("prefs.host.connection_notices"))
 			.icon(Icon::Bell)
 			.title(
-				"Say when a remote host can't be reached or its connection drops; off, only its \
-				 status shows it",
+				stencil_i18n::tr!("prefs.host.say_when_a_remote_host_can_t"),
 			)
 			.key("host-notices")
 			.switch(on, |app, on| {
@@ -208,7 +207,7 @@ fn list(app: &mut Tern) {
 	}
 	let ssh = hostview::ssh_suggestions(app);
 	if !ssh.is_empty() {
-		let rows = section(app, "In your SSH config");
+		let rows = section(app, &stencil_i18n::tr!("prefs.host.in_your_ssh_config"));
 		let ui = &mut app.ui;
 		for alias in ssh {
 			let picked = alias.clone();
@@ -218,7 +217,7 @@ fn list(app: &mut Tern) {
 					<span class="tn-hr-nm">{alias}</span>
 					<button class="tn-hr-act tp-press tp-btn" on:click={move |app: &mut Tern, _| {
 						hostview::open_setup(app, &picked);
-					}}>"Set up"</button>
+					}}>{stencil_i18n::tr!("prefs.host.set_up")}</button>
 				</div>
 			);
 		}
@@ -248,7 +247,7 @@ fn host_row(app: &mut Tern, rows: NodeId, item: &Item) {
 		</div>
 	);
 	if item.local {
-		ui!(ui, r.head => <span class="tn-hr-tag">{THIS_MACHINE_LABEL}</span>);
+		ui!(ui, r.head => <span class="tn-hr-tag">{crate::session::hosts::this_machine_label()}</span>);
 	}
 	crate::view::hosts::set_dot(ui, r.dot, &item.state);
 	if verify {
@@ -257,7 +256,7 @@ fn host_row(app: &mut Tern, rows: NodeId, item: &Item) {
 				ev.stop();
 				touch::haptic(app, Haptic::Light);
 				hostview::open_verify(app, id);
-			}}>"Verify"</button>
+			}}>{stencil_i18n::tr!("prefs.host.verify")}</button>
 		);
 	} else if item.changed.is_some() {
 		ui!(ui, r.root =>
@@ -265,7 +264,7 @@ fn host_row(app: &mut Tern, rows: NodeId, item: &Item) {
 				ev.stop();
 				touch::haptic(app, Haptic::Light);
 				confirm_retrust(app, id);
-			}}>"Trust new key…"</button>
+			}}>{stencil_i18n::tr!("prefs.host.trust_new_key")}</button>
 		);
 	} else {
 		ui!(ui, r.root => <span class="tn-hr-chev" aria-hidden="true"><i:chev-r/></span>);
@@ -296,24 +295,24 @@ fn host_menu(app: &mut Tern, id: HostId, x: f32, y: f32) {
 	let mut items = Vec::new();
 	if changed {
 		items.push(
-			MenuItem::new("Trust new key…")
+			MenuItem::new(stencil_i18n::tr!("prefs.host.trust_new_key"))
 				.lead(Icon::Lock)
 				.on_click(move |app: &mut Tern| confirm_retrust(app, id)),
 		);
 	}
 	items.extend([
-		MenuItem::new("Move up")
+		MenuItem::new(stencil_i18n::tr!("prefs.host.move_up"))
 			.lead(Icon::ArrowUp)
 			.disabled(!app.session.can_move_host(id, true))
 			.on_click(move |app: &mut Tern| move_host(app, id, true)),
-		MenuItem::new("Move down")
+		MenuItem::new(stencil_i18n::tr!("prefs.host.move_down"))
 			.lead(Icon::ArrowDown)
 			.disabled(!app.session.can_move_host(id, false))
 			.on_click(move |app: &mut Tern| move_host(app, id, false)),
-		MenuItem::new("Disconnect…")
+		MenuItem::new(stencil_i18n::tr!("prefs.host.disconnect_2"))
 			.lead(Icon::Plug)
 			.on_click(move |app: &mut Tern| confirm_disconnect(app, id)),
-		MenuItem::new(format!("Forget {name}…"))
+		MenuItem::new(stencil_i18n::tr!("prefs.host.forget_name_ellipsis", name = stencil_i18n::Arg::display(&(name))))
 			.lead(Icon::Trash)
 			.on_click(move |app: &mut Tern| confirm_forget(app, id)),
 	]);
@@ -351,10 +350,10 @@ fn saved(app: &mut Tern, rows: NodeId) -> bool {
 				</div>
 				<button class="tn-hr-act tp-press tp-btn" on:click={move |app: &mut Tern, _| {
 					if let Err(error) = app.session.add_host(&address) {
-						stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, "Could not connect", &error);
+						stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &stencil_i18n::tr!("prefs.host.could_not_connect"), &error);
 					}
 					app.render();
-				}}>"Connect"</button>
+				}}>{stencil_i18n::tr!("prefs.host.connect")}</button>
 			</div>
 		);
 		ui.on(r.root, EventKind::PointerDown, move |app: &mut Tern, ev| {
@@ -366,7 +365,7 @@ fn saved(app: &mut Tern, rows: NodeId) -> bool {
 			touch::haptic(app, Haptic::Medium);
 			let (spec, name) = (spec.clone(), label.clone());
 			let items = vec![
-				MenuItem::new(format!("Forget {name}…"))
+				MenuItem::new(stencil_i18n::tr!("prefs.host.forget_name_ellipsis", name = stencil_i18n::Arg::display(&(name))))
 					.lead(Icon::Trash)
 					.on_click(move |app: &mut Tern| {
 						confirm_forget_saved(app, spec.clone(), name.clone());
@@ -387,7 +386,7 @@ fn shared(app: &mut Tern) {
 	if offered.is_empty() {
 		return;
 	}
-	let rows = section(app, "From your hosts");
+	let rows = section(app, &stencil_i18n::tr!("prefs.host.from_your_hosts"));
 	for offer in offered {
 		let from = app
 			.session
@@ -404,10 +403,10 @@ fn shared(app: &mut Tern) {
 				</div>
 				<button class="tn-hr-act tp-press tp-btn" on:click={move |app: &mut Tern, _| {
 					if let Err(error) = app.session.add_shared_host(&offer) {
-						stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, "Could not connect", &error);
+						stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Error, &stencil_i18n::tr!("prefs.host.could_not_connect"), &error);
 					}
 					app.render();
-				}}>"Connect"</button>
+				}}>{stencil_i18n::tr!("prefs.host.connect")}</button>
 			</div>
 		);
 	}
@@ -424,8 +423,8 @@ fn bar(app: &mut Tern, first: NodeId) {
 	};
 	let r = ui!(ui, page =>
 		<div class="tn-hl-bar">
-			<button ref=scan class="tn-hs-pill tp-press" on:click={|app: &mut Tern, _| scan(app)}><i:scan-qr/>"Scan code"</button>
-			<button class="ps-primary tp-press" on:click={|app: &mut Tern, _| hostview::open_dialog(app, "")}><i:plus/>"Add host"</button>
+			<button ref=scan class="tn-hs-pill tp-press" on:click={|app: &mut Tern, _| scan(app)}><i:scan-qr/>{stencil_i18n::tr!("prefs.host.scan_code")}</button>
+			<button class="ps-primary tp-press" on:click={|app: &mut Tern, _| hostview::open_dialog(app, "")}><i:plus/>{stencil_i18n::tr!("prefs.host.add_host")}</button>
 		</div>
 	);
 	ui.set_attr(r.scan, "hidden", cfg!(wasm));
@@ -448,13 +447,13 @@ fn page(app: &mut Tern, item: &Item) {
 	let id = item.id;
 	let card = status(app, item);
 	if let Some(identity) = &item.identity {
-		let rows = section(app, "Signed in as");
+		let rows = section(app, &stencil_i18n::tr!("prefs.host.signed_in_as"));
 		let ui = &mut app.ui;
 		ui!(ui, rows => <div class="pf-row tn-hp-who">{identity.clone()}</div>);
 	}
 	let here = hostview::attached_here(app, id);
 	if !here.is_empty() {
-		let rows = section(app, "Also attached here");
+		let rows = section(app, &stencil_i18n::tr!("prefs.host.also_attached_here"));
 		let ui = &mut app.ui;
 		for (name, chain, since) in here {
 			let initial = name
@@ -476,7 +475,7 @@ fn page(app: &mut Tern, item: &Item) {
 	let rows = section(app, &item.name);
 	let connected = item.state == HostState::Connected;
 	let ui = &mut app.ui;
-	Row::new(format!("New session on {}", item.name))
+	Row::new(stencil_i18n::tr!("prefs.host.new_session_on_name", name = stencil_i18n::Arg::display(&(item.name))))
 		.icon(Icon::Plus)
 		.tall()
 		.disabled(!connected)
@@ -486,7 +485,7 @@ fn page(app: &mut Tern, item: &Item) {
 			app.render();
 		})
 		.mount(ui, rows);
-	Row::new("Switch host…")
+	Row::new(stencil_i18n::tr!("prefs.host.switch_host"))
 		.icon(Icon::Swap)
 		.tall()
 		.chevron()
@@ -498,7 +497,7 @@ fn page(app: &mut Tern, item: &Item) {
 	#[cfg(desktop)]
 	if hostview::update::offered(app, id).is_some() {
 		let ui = &mut app.ui;
-		Row::new("Update Tern")
+		Row::new(stencil_i18n::tr!("prefs.host.update_tern"))
 			.icon(Icon::Download)
 			.tall()
 			.on_click(move |app| hostview::update::start(app, id))
@@ -508,20 +507,20 @@ fn page(app: &mut Tern, item: &Item) {
 		let rows = section(app, "");
 		let (up, down) = (app.session.can_move_host(id, true), app.session.can_move_host(id, false));
 		let ui = &mut app.ui;
-		Row::new("Move up")
+		Row::new(stencil_i18n::tr!("prefs.host.move_up"))
 			.icon(Icon::ArrowUp)
 			.disabled(!up)
 			.key("move-up")
 			.on_click(move |app| move_host(app, id, true))
 			.mount(ui, rows);
-		Row::new("Move down")
+		Row::new(stencil_i18n::tr!("prefs.host.move_down"))
 			.icon(Icon::ArrowDown)
 			.disabled(!down)
 			.key("move-down")
 			.on_click(move |app| move_host(app, id, false))
 			.mount(ui, rows);
 		let address = item.address.clone();
-		Row::new("Notices")
+		Row::new(stencil_i18n::tr!("prefs.host.notices"))
 			.icon(Icon::Bell)
 			.title(format!(
 				"Say when {} can't be reached or its connection drops; off, only its status shows it",
@@ -534,20 +533,20 @@ fn page(app: &mut Tern, item: &Item) {
 			})
 			.mount(ui, rows);
 		if item.changed.is_some() {
-			Row::new("Trust new key…")
+			Row::new(stencil_i18n::tr!("prefs.host.trust_new_key"))
 				.icon(Icon::Lock)
 				.tall()
 				.key("retrust")
 				.on_click(move |app| confirm_retrust(app, id))
 				.mount(ui, rows);
 		}
-		Row::new("Disconnect…")
+		Row::new(stencil_i18n::tr!("prefs.host.disconnect_2"))
 			.icon(Icon::Plug)
 			.tall()
 			.key("disconnect")
 			.on_click(move |app| confirm_disconnect(app, id))
 			.mount(ui, rows);
-		Row::new(format!("Forget {}…", item.name))
+		Row::new(stencil_i18n::tr!("prefs.host.forget_name", name = stencil_i18n::Arg::display(&(item.name))))
 			.icon(Icon::Trash)
 			.tall()
 			.destructive()
@@ -567,7 +566,7 @@ fn page(app: &mut Tern, item: &Item) {
 					#[cfg(native)]
 					app.session.retry_host(id);
 					app.render();
-				}}><i:refresh/>"Retry now"</button>
+				}}><i:refresh/>{stencil_i18n::tr!("prefs.host.retry_now")}</button>
 			</div>
 		);
 	}
@@ -579,27 +578,27 @@ fn page(app: &mut Tern, item: &Item) {
 fn status(app: &mut Tern, item: &Item) -> NodeId {
 	let (title, error, meta) = match &item.state {
 		HostState::Connected => (
-			"Connected",
+			stencil_i18n::tr!("prefs.host.connected"),
 			None,
 			Some(if item.local {
-				String::from(THIS_MACHINE_LABEL)
+				crate::session::hosts::this_machine_label().into_owned()
 			} else {
 				item.address.clone()
 			}),
 		),
-		HostState::Connecting | HostState::Resuming => ("Connecting", None, None),
-		HostState::Stalled => ("Connected", None, Some(item.state.describe())),
-		HostState::Verify(_) => ("Waiting for you", None, Some(item.state.describe())),
+		HostState::Connecting | HostState::Resuming => (stencil_i18n::tr!("prefs.host.connecting"), None, None),
+		HostState::Stalled => (stencil_i18n::tr!("prefs.host.connected"), None, Some(item.state.describe())),
+		HostState::Verify(_) => (stencil_i18n::tr!("prefs.host.waiting_for_you"), None, Some(item.state.describe())),
 		HostState::Reconnecting { error, .. } => {
-			("Reconnecting", (!error.is_empty()).then(|| error.clone()), Some(String::new()))
+			(stencil_i18n::tr!("prefs.host.reconnecting"), (!error.is_empty()).then(|| error.clone()), Some(String::new()))
 		},
 		HostState::Failed(error) => (
-			"Disconnected",
+			stencil_i18n::tr!("prefs.host.disconnected"),
 			Some(error.clone()),
-			Some(String::from("Tern stopped retrying · Retry now tries again")),
+			Some(stencil_i18n::tr!("prefs.host.tern_stopped_retrying_retry_now_tries_again").into_owned()),
 		),
 	};
-	let rows = section(app, "Connection");
+	let rows = section(app, &stencil_i18n::tr!("prefs.host.connection"));
 	let ui = &mut app.ui;
 	let r = ui!(ui, rows =>
 		<div class="pf-row tn-hp-card">
@@ -623,8 +622,8 @@ fn status(app: &mut Tern, item: &Item) -> NodeId {
 		ui!(ui, rows =>
 			<button class="pf-row tn-hp-copy" on:click={move |app: &mut Tern, _| {
 				app.ui.copy(error.clone());
-				stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Info, "Copied", "");
-			}}><i:copy/>"Copy error"</button>
+				stencil_kit::toast_level(&mut app.ui, stencil_kit::ToastLevel::Info, &stencil_i18n::tr!("prefs.host.copied"), "");
+			}}><i:copy/>{stencil_i18n::tr!("prefs.host.copy_error")}</button>
 		);
 	}
 	rows
@@ -753,27 +752,18 @@ fn tabs_of(app: &Tern, id: HostId) -> usize {
 		.count()
 }
 
-/// `n` `noun`s, the noun plural but for one.
-fn count(n: usize, noun: &str) -> String {
-	if n == 1 {
-		format!("1 {noun}")
-	} else {
-		format!("{n} {noun}s")
-	}
-}
-
 /// Disconnect…: confirms, then detaches host `id` (it stays saved, with
 /// Connect) and goes back to the list.
 fn confirm_disconnect(app: &mut Tern, id: HostId) {
 	let Some(name) = app.session.host(id).map(|h| h.name.clone()) else {
 		return;
 	};
-	let tabs = count(tabs_of(app, id), "tab");
+	let tabs = tabs_of(app, id);
 	confirm(
 		app,
-		&format!("Disconnect from {name}?"),
-		&format!("Tern stops reconnecting, and the {tabs} from {name} close on this phone."),
-		String::from("Disconnect"),
+		&stencil_i18n::tr!("prefs.host.disconnect_from_name_question", name = stencil_i18n::Arg::display(&(name))),
+		&stencil_i18n::tr!("prefs.host.disconnect_description", tabs = tabs, name = name.as_str()),
+		stencil_i18n::tr!("prefs.host.disconnect").into_owned(),
 		move |app| {
 			#[cfg(native)]
 			app.session.detach_host(id);
@@ -805,13 +795,9 @@ pub(crate) fn confirm_retrust(app: &mut Tern, id: HostId) {
 	};
 	confirm(
 		app,
-		&format!("Trust {name}'s new key?"),
-		&format!(
-			"{name} presented another key than the one pinned: {key}. Compare it with what `tern \
-			 remote host-key` prints on {name}; trust it only if they match, since someone may be \
-			 intercepting the connection."
-		),
-		String::from("Trust and connect"),
+		&stencil_i18n::tr!("prefs.host.trust_name_s_new_key_question", name = stencil_i18n::Arg::display(&(name))),
+		&stencil_i18n::tr!("prefs.host.name_presented_another_key_than_the_one", name = stencil_i18n::Arg::display(&name), key = stencil_i18n::Arg::display(&key)),
+		stencil_i18n::tr!("prefs.host.trust_and_connect").into_owned(),
 		move |app| {
 			#[cfg(native)]
 			app.session.retrust_host(id);
@@ -831,11 +817,8 @@ pub(crate) fn confirm_forget_saved(
 	confirm(
 		app,
 		&format!("Forget {name}?"),
-		&format!(
-			"Removes {name} and its pinned host key from this phone's hosts. What runs on {name} \
-			 keeps running; add it again to see it."
-		),
-		format!("Forget {name}"),
+		&stencil_i18n::tr!("prefs.host.removes_name_and_its_pinned_host_key", name = stencil_i18n::Arg::display(&name)),
+		stencil_i18n::tr!("prefs.host.forget_name_action", name = stencil_i18n::Arg::display(&(name))),
 		move |app| hostview::forget_now(app, &spec, &name),
 	);
 }
@@ -846,21 +829,12 @@ pub(crate) fn confirm_forget(app: &mut Tern, id: HostId) {
 	let Some(name) = app.session.host(id).map(|h| h.name.clone()) else {
 		return;
 	};
-	let n = app.session.host_spaces(id).len();
-	let (keep, them) = if n == 1 {
-		("keeps", "it")
-	} else {
-		("keep", "them")
-	};
-	let sessions = count(n, "session");
+	let sessions = app.session.host_spaces(id).len();
 	confirm(
 		app,
-		&format!("Forget {name}?"),
-		&format!(
-			"Removes {name} and its pinned host key from this phone's hosts. Its {sessions} {keep} \
-			 running on {name}; add it again to see {them}."
-		),
-		format!("Forget {name}"),
+		&stencil_i18n::tr!("prefs.host.forget_name_question", name = stencil_i18n::Arg::display(&(name))),
+		&stencil_i18n::tr!("prefs.host.forget_connected_host_description_plural", sessions = sessions, name = name.as_str()),
+		stencil_i18n::tr!("prefs.host.forget_name_action", name = stencil_i18n::Arg::display(&(name))),
 		move |app| forget(app, id),
 	);
 }
@@ -881,7 +855,7 @@ fn forget(app: &mut Tern, id: HostId) {
 	#[cfg(native)]
 	let address = item.address;
 	let name = item.name;
-	phone_sheet::undo_toast(app, &format!("Forgot {name}"), move |app| {
+	phone_sheet::undo_toast(app, &stencil_i18n::tr!("prefs.host.forgot_name", name = stencil_i18n::Arg::display(&(name))), move |app| {
 		#[cfg(native)]
 		if let Some(known) = known(app) {
 			for (authority, fingerprint) in &pins {
@@ -896,7 +870,7 @@ fn forget(app: &mut Tern, id: HostId) {
 			Err(error) => stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Error,
-				&format!("Could not add {name} again"),
+				&stencil_i18n::tr!("prefs.host.could_not_add_name_again", name = stencil_i18n::Arg::display(&(name))),
 				&error,
 			),
 		}
@@ -937,7 +911,7 @@ fn unpin(app: &mut Tern, item: &Item) -> Vec<(String, String)> {
 			stencil_kit::toast_level(
 				&mut app.ui,
 				stencil_kit::ToastLevel::Error,
-				"Could not forget the key",
+				&stencil_i18n::tr!("prefs.host.could_not_forget_the_key"),
 				&error.to_string(),
 			);
 		}

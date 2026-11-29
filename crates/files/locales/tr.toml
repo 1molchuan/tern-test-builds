@@ -1,0 +1,32 @@
+[name]
+required = "Bir ad gerekli"
+separator = "Adlar \"/\" karakterini içeremez"
+nul = "Adlar bir NUL karakteri içeremez"
+dots = "\".\" ve \"..\" geçerli adlar değil"
+copy = "kopya"
+
+[operation]
+move = "\"{path}\" taşınamıyor"
+move_into_itself = "\"{name}\" kendi içine taşınamıyor"
+copy = "\"{path}\" kopyalanamıyor"
+copy_into_itself = "\"{name}\" kendi içine kopyalanamıyor"
+not_in_trash = "\"{name}\" artık Çöp Kutusu'nda değil"
+special_file = "Özel bir dosya kopyalanamıyor"
+already_exists = "\"{name}\" zaten var"
+no_longer_exists = "\"{name}\" artık yok"
+
+[listing]
+permission_denied = "İzin yok"
+not_found = "Böyle bir dosya veya dizin yok"
+not_a_folder = "Klasör değil"
+loop = "Döngü"
+
+[protocol]
+malformed = "bozuk dosya mesajı"
+newer = "daha yeni bir protokolün dosya mesajı"
+
+[status]
+untracked = "izlenmeyen"
+staged = "sahnelenmiş"
+modified = "değiştirilmiş"
+conflicted = "çakışan"

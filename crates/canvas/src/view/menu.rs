@@ -2,6 +2,7 @@
 //! system (native popups, kit popovers) and hand the chosen
 //! [`MenuCommand`] back to [`super::CanvasView::menu_command`].
 
+use stencil_i18n::tr;
 use stencil_kit::MenuData;
 
 use super::ImageFormat;
@@ -62,7 +63,7 @@ impl MenuCommand {
 }
 
 /// An item running `command`.
-fn item(command: MenuCommand, label: &'static str, enabled: bool) -> MenuData<MenuCommand> {
+fn item(command: MenuCommand, label: impl Into<String>, enabled: bool) -> MenuData<MenuCommand> {
 	let keys = match command {
 		MenuCommand::Cut => Some(accel('X')),
 		MenuCommand::Copy => Some(accel('C')),
@@ -75,13 +76,13 @@ fn item(command: MenuCommand, label: &'static str, enabled: bool) -> MenuData<Me
 }
 
 /// An item running editor command `command`.
-fn run(command: Command, label: &'static str, enabled: bool) -> MenuData<MenuCommand> {
+fn run(command: Command, label: impl Into<String>, enabled: bool) -> MenuData<MenuCommand> {
 	item(MenuCommand::Run(command), label, enabled)
 }
 
 /// A submenu over nonempty groups, absent if there are no rows.
 fn submenu(
-	label: &'static str,
+	label: impl Into<String>,
 	groups: Vec<Vec<MenuData<MenuCommand>>>,
 ) -> Option<MenuData<MenuCommand>> {
 	let rows = join(groups);
@@ -109,7 +110,7 @@ fn accel(key: char) -> String {
 	if cfg!(any(target_os = "macos", target_os = "ios")) {
 		format!("⌘{key}")
 	} else {
-		format!("Ctrl+{key}")
+		tr!("shortcut.control_key", control = tr!("shortcut.control"), key = key.to_string())
 	}
 }
 
@@ -118,7 +119,12 @@ fn shift_accel(key: char) -> String {
 	if cfg!(any(target_os = "macos", target_os = "ios")) {
 		format!("⇧⌘{key}")
 	} else {
-		format!("Ctrl+Shift+{key}")
+		tr!(
+			"shortcut.control_shift_key",
+			control = tr!("shortcut.control"),
+			shift = tr!("shortcut.shift"),
+			key = key.to_string(),
+		)
 	}
 }
 
@@ -141,85 +147,89 @@ pub fn menu_items(facts: &MenuFacts) -> Vec<MenuData<MenuCommand>> {
 	// Locked shapes stay put: nothing to arrange or reorder.
 	let free = sel && !facts.locked;
 	let several = free && facts.several;
-	let arrange = submenu("Arrange", vec![
+	let arrange = submenu(tr!("menu.arrange"), vec![
 		when(several, vec![
-			run(Command::AlignLeft, "Align Left", true),
-			run(Command::AlignCenter, "Align Center", true),
-			run(Command::AlignRight, "Align Right", true),
-			run(Command::AlignTop, "Align Top", true).after_separator(),
-			run(Command::AlignMiddle, "Align Middle", true),
-			run(Command::AlignBottom, "Align Bottom", true),
+			run(Command::AlignLeft, tr!("menu.align_left"), true),
+			run(Command::AlignCenter, tr!("menu.align_center"), true),
+			run(Command::AlignRight, tr!("menu.align_right"), true),
+			run(Command::AlignTop, tr!("menu.align_top"), true).after_separator(),
+			run(Command::AlignMiddle, tr!("menu.align_middle"), true),
+			run(Command::AlignBottom, tr!("menu.align_bottom"), true),
 		]),
 		when(several && facts.many, vec![
-			run(Command::DistributeH, "Distribute Horizontally", true),
-			run(Command::DistributeV, "Distribute Vertically", true),
+			run(Command::DistributeH, tr!("menu.distribute_horizontally"), true),
+			run(Command::DistributeV, tr!("menu.distribute_vertically"), true),
 		]),
 		when(several, vec![
-			run(Command::StretchH, "Stretch Horizontally", true),
-			run(Command::StretchV, "Stretch Vertically", true),
+			run(Command::StretchH, tr!("menu.stretch_horizontally"), true),
+			run(Command::StretchV, tr!("menu.stretch_vertically"), true),
 		]),
 		when(free, vec![
-			run(Command::FlipH, "Flip Horizontal", true),
-			run(Command::FlipV, "Flip Vertical", true),
+			run(Command::FlipH, tr!("menu.flip_horizontal"), true),
+			run(Command::FlipV, tr!("menu.flip_vertical"), true),
 		]),
 		when(several, vec![
-			run(Command::Pack, "Pack", true),
-			run(Command::StackH, "Stack Horizontally", true),
-			run(Command::StackV, "Stack Vertically", true),
+			run(Command::Pack, tr!("menu.pack"), true),
+			run(Command::StackH, tr!("menu.stack_horizontally"), true),
+			run(Command::StackV, tr!("menu.stack_vertically"), true),
 		]),
 	]);
-	let reorder = submenu("Reorder", vec![when(free, vec![
-		run(Command::BringToFront, "Bring to Front", true),
-		run(Command::BringForward, "Bring Forward", true),
-		run(Command::SendBackward, "Send Backward", true),
-		run(Command::SendToBack, "Send to Back", true),
+	let reorder = submenu(tr!("menu.reorder"), vec![when(free, vec![
+		run(Command::BringToFront, tr!("menu.bring_to_front"), true),
+		run(Command::BringForward, tr!("menu.bring_forward"), true),
+		run(Command::SendBackward, tr!("menu.send_backward"), true),
+		run(Command::SendToBack, tr!("menu.send_to_back"), true),
 	])]);
-	let mut modify = when(facts.image, vec![run(Command::Crop, "Crop", true)]);
+	let mut modify = when(facts.image, vec![run(Command::Crop, tr!("menu.crop"), true)]);
 	if facts.cropped {
-		modify.push(run(Command::ResetCrop, "Reset Crop", true));
+		modify.push(run(Command::ResetCrop, tr!("menu.reset_crop"), true));
 	}
 	modify.extend(arrange.into_iter().chain(reorder));
 	if several {
-		modify.push(run(Command::Group, "Group", true));
+		modify.push(run(Command::Group, tr!("menu.group"), true));
 	}
 	if free && facts.group {
-		modify.push(run(Command::Ungroup, "Ungroup", true));
+		modify.push(run(Command::Ungroup, tr!("menu.ungroup"), true));
 	}
-	let mut lock =
-		when(sel, vec![run(Command::ToggleLock, if facts.locked { "Unlock" } else { "Lock" }, true)]);
+	let lock_label = if facts.locked { tr!("menu.unlock") } else { tr!("menu.lock") };
+	let mut lock = when(sel, vec![run(Command::ToggleLock, lock_label, true)]);
 	if facts.unlockable {
-		lock.push(run(Command::UnlockAll, "Unlock All", true));
+		lock.push(run(Command::UnlockAll, tr!("menu.unlock_all"), true));
 	}
 	let picture = |command: fn(ImageFormat) -> MenuCommand, svg, png| {
 		vec![item(command(ImageFormat::Svg), svg, true), item(command(ImageFormat::Png), png, true)]
 	};
 	let conversions = when(
 		facts.shapes,
-		submenu("Copy As", vec![picture(MenuCommand::CopyAs, "SVG", "PNG")])
+		submenu(tr!("menu.copy_as"), vec![picture(MenuCommand::CopyAs, tr!("menu.svg"), tr!("menu.png"))])
 			.into_iter()
-			.chain(submenu("Export As", vec![picture(MenuCommand::ExportAs, "SVG…", "PNG…")]))
+			.chain(submenu(tr!("menu.export_as"), vec![picture(
+				MenuCommand::ExportAs,
+				tr!("menu.svg_alt"),
+				tr!("menu.png_alt"),
+			)]))
 			.collect(),
 	);
 	join(vec![
 		vec![
-			item(MenuCommand::Cut, "Cut", sel),
-			item(MenuCommand::Copy, "Copy", sel),
-			item(MenuCommand::Paste, "Paste", true),
+			item(MenuCommand::Cut, tr!("menu.cut"), sel),
+			item(MenuCommand::Copy, tr!("menu.copy"), sel),
+			item(MenuCommand::Paste, tr!("menu.paste"), true),
 		]
 		.into_iter()
 		.chain(when(sel, vec![
-			run(Command::Duplicate, "Duplicate", true),
-			run(Command::Delete, "Delete", true),
+			run(Command::Duplicate, tr!("menu.duplicate"), true),
+			run(Command::Delete, tr!("menu.delete"), true),
 		]))
 		.collect(),
 		when(sel, vec![
-			run(Command::CopyStyle, "Copy Style", true),
-			run(Command::PasteStyle, "Paste Style", facts.style),
+			run(Command::CopyStyle, tr!("menu.copy_style"), true),
+			run(Command::PasteStyle, tr!("menu.paste_style"), facts.style),
 		]),
 		modify,
 		lock,
 		conversions,
-		vec![run(Command::SelectAll, "Select All", true)],
+		vec![run(Command::SelectAll, tr!("menu.select_all"), true)],
 	])
 }
 

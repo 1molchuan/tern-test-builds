@@ -1,0 +1,103 @@
+[capture]
+disconnected = "共享的顯示器已斷開連線"
+thread_start = "無法啟動執行緒：{error}"
+
+[linux]
+no_desktop = "沒有可共享的圖形工作階段：此主機上沒有使用者登入桌面"
+
+[mac]
+accessibility_permission = "此 Mac 未授權 Tern 控制裝置。請開啟「系統設定」 › 「隱私與安全性」 › 「輔助功能」，啟用 Tern。"
+clipboard_refused = "主機的剪貼簿拒絕接收文字"
+did_not_start = "螢幕採集未啟動"
+disconnected = "顯示器已斷開連線"
+display_name = "顯示器 {number}"
+display_stopped = "顯示器已停止輸出（已斷開連線、休眠或鎖定）"
+follow_pointer = "無法跟隨指標：{error}"
+no_display = "此 Mac 沒有可共享的顯示器"
+recording_permission = "此 Mac 未授權 Tern 錄製螢幕。請開啟「系統設定」 › 「隱私與安全性」 › 「螢幕與系統音訊錄製」，啟用 Tern 後重試。"
+sck_empty = "ScreenCaptureKit 返回了空列表"
+sck_no_answer = "ScreenCaptureKit 未回應"
+sharing_stopped = "主機已停止共享"
+
+[pipewire]
+bad_format = "主機傳送的螢幕流採用了 Stencil 無法讀取的格式"
+connect_stream = "無法連線到螢幕流（{error}）"
+context = "無法建立 PipeWire 上下文"
+create_stream = "無法建立 PipeWire 流"
+ended = "主機的螢幕流已結束"
+missing = "共享 Wayland 螢幕需要 PipeWire，但此主機未安裝 PipeWire（{error}）"
+no_format = "主機的螢幕流未提供 Stencil 可讀取的像素格式"
+remote = "無法連線到螢幕的 PipeWire 遠端端"
+stream_failed = "主機的螢幕流出錯：{error}"
+stream_name = "Stencil 螢幕共享"
+thread = "無法啟動 PipeWire 執行緒"
+thread_loop = "無法建立 PipeWire 執行緒迴圈"
+unknown_error = "未知錯誤"
+
+[portal]
+closed = "與桌面門戶的連線已關閉"
+dbus_unreachable = "無法連線到桌面工作階段的 D-Bus：{error}"
+declined = "主機端拒絕了螢幕共享"
+display_name = "在主機端選擇的螢幕"
+ended = "主機端已結束螢幕共享"
+keyboard_denied = "主機未允許遠端控制鍵盤"
+no_clipboard = "此主機的桌面門戶不支援共享剪貼簿"
+no_screen = "桌面門戶未共享任何螢幕"
+no_screencast = "此主機的桌面門戶無法共享螢幕（缺少 ScreenCast 門戶）"
+no_session = "桌面門戶未建立工作階段"
+open_stream = "無法開啟螢幕的 PipeWire 流：{error}"
+pointer_denied = "主機未允許遠端控制指標"
+request_ended = "桌面門戶已結束螢幕共享請求（{method}）"
+request_failed = "{method} 失敗：{error}"
+send_input = "無法向桌面門戶傳送輸入：{error}"
+set_clipboard = "無法設定主機的剪貼簿內容：{error}"
+timeout = "主機上的螢幕共享對話框無人回應"
+view_only = "此主機的桌面門戶不支援遠端輸入，工作階段僅供檢視"
+watch = "無法監聽桌面門戶：{error}"
+
+[protocol]
+malformed = "螢幕訊息格式無效"
+newer = "螢幕訊息使用了較新版本的協議"
+
+[session]
+display_gone = "共享的顯示器已不可用"
+no_display = "主機沒有可共享的顯示器"
+unsupported = "此主機不支援螢幕共享"
+
+[synthetic]
+display_name = "合成顯示器"
+
+[windows]
+bad_format = "Windows 提供的顯示器影象格式無法用於螢幕共享"
+capture_failed = "無法捕獲顯示器畫面：{error}"
+clipboard_held = "剪貼簿正被其他應用佔用"
+clipboard_write = "無法寫入剪貼簿"
+clipboard_write_error = "無法寫入剪貼簿：{error}"
+input_blocked = "Windows 已阻止輸入：目前焦點位於以管理員身份執行的視窗、UAC 提示或鎖屏介面，而 Tern 未以管理員身份執行"
+input_partial = "Windows 接收了 {sent}/{total} 個輸入事件（錯誤 {code}）"
+list_failed = "無法列出顯示器：{error}"
+no_d3d_device = "Direct3D 未建立裝置"
+no_display = "沒有可共享的顯示器：此桌面未連線任何顯示器（可能是服務或已斷開的遠端工作階段）"
+start_failed = "無法開始螢幕捕獲：{error}"
+stopped_while_starting = "螢幕捕獲在啟動過程中停止"
+too_many_apps = "正在捕獲此顯示器的應用過多；請關閉一個後重試共享"
+unsupported_mode = "Windows 無法在目前顯示模式下或使用目前顯示卡驅動程式捕獲此顯示器：{error}"
+
+[x11]
+clipboard_held = "剪貼簿正被另一個程式佔用"
+clipboard_unavailable = "X 伺服器未交出剪貼簿控制權"
+connection_failed = "無法連線到 X 伺服器 {target}：{error}"
+connection_lost = "與 X 伺服器的連線已斷開：{error}"
+display_gone = "顯示器 {id} 已斷開連線"
+display_name = "螢幕"
+eventfd_failed = "無法建立 eventfd：{error}"
+no_ids = "X 伺服器在此連線上已無可用 ID"
+no_screen = "沒有此螢幕"
+no_server = "無法連線到任何 X 伺服器"
+no_spare_key = "鍵盤對映中沒有可用於輸入此字元的空閒鍵"
+no_xtest = "X 伺服器不接受注入的輸入（缺少 XTEST 擴充套件）"
+pixel_depth = "色深 {depth}，每像素 {bpp} 位"
+pixels_unsupported = "無法共享 X 螢幕的像素：{detail}"
+request_refused = "X 伺服器拒絕了請求：{error}"
+start_failed = "無法開始捕獲：{error}"
+stopped = "螢幕捕獲已停止"
