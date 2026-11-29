@@ -16,10 +16,18 @@
 //! (set to anything but `0`) are honored here: they keep the web process
 //! off GPU buffers, as they keep WebKitGTK's pages off the GPU.
 //!
-//! Its API also always sandboxes web processes with bubblewrap, and a
-//! `bwrap` that cannot make its namespaces aborts the process launching
-//! them (the app's) on the first page, so WPE WebKit counts as missing
-//! where `bwrap` does not run ([`sandbox_starts`]).
+//! The system's build also always sandboxes web processes with bubblewrap,
+//! and a `bwrap` that cannot make its namespaces aborts the process
+//! launching them (the app's) on the first page, so the system's WPE WebKit
+//! counts as missing where `bwrap` does not run ([`sandbox_starts`]).
+//! ABKit's builds have no sandbox.
+//!
+//! ABKit's Linux build brings the libraries it links (GLib, HarfBuzz,
+//! libsoup, ICU, …) in its `lib/`. Once it is loaded, every library loaded
+//! after it that links one of them by soname gets ABKit's copy, so another
+//! engine loaded after it would run on ABKit's libraries: an ABKit that
+//! loads but serves no pages leaves the process without an engine
+//! ([`Unavailable::Kept`]).
 //!
 //! WPE WebKit has no Web Inspector in a window, only its inspector server,
 //! which it starts when `WEBKIT_INSPECTOR_HTTP_SERVER` (`ADDRESS:PORT`) is
@@ -464,21 +472,49 @@ pub fn plays_media() -> bool {
 		.is_some_and(|features| features.lines().any(|feature| feature.trim() == "media"))
 }
 
+/// Why WPE WebKit serves no pages ([`Engine::load`]).
+pub enum Unavailable {
+	/// None loaded, or the system's (Linux): another engine may load.
+	Missing(String),
+	/// The user's ABKit engine ([`installed`]) loaded but serves no pages.
+	/// It stays in the process, and on Linux any engine loaded after it
+	/// would run on its bundled libraries: none may.
+	Kept(String),
+}
+
+impl std::fmt::Display for Unavailable {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		let (Self::Missing(why) | Self::Kept(why)) = self;
+		f.write_str(why)
+	}
+}
+
+/// WPE WebKit's library as [`open`] loaded it.
+struct Opened {
+	/// The library.
+	lib:       Library,
+	/// Whether it is the user's ABKit engine ([`installed`]), not the
+	/// system's.
+	installed: bool,
+}
+
 /// Opens WPE WebKit: the user's own ([`installed`]), else on Linux the
-/// system's.
-fn open() -> Result<Library, String> {
+/// system's where its sandbox starts ([`sandbox_starts`]).
+fn open() -> Result<Opened, String> {
 	if let Some(dir) = installed(LIBRARY) {
 		let path = glib::c_string(&dir.join(LIBRARY).to_string_lossy());
 		if let Some(lib) = Library::open(&[&path]) {
 			tracing::debug!("the installed WPE WebKit loaded");
-			return Ok(lib);
+			return Ok(Opened { lib, installed: true });
 		}
 		tracing::warn!("the installed WPE WebKit does not load");
 	}
 	#[cfg(target_os = "linux")]
 	{
 		let name = glib::c_string(LIBRARY);
-		Library::open(&[&name]).ok_or_else(|| format!("{LIBRARY} not found"))
+		let lib = Library::open(&[&name]).ok_or_else(|| format!("{LIBRARY} not found"))?;
+		sandbox_starts()?;
+		Ok(Opened { lib, installed: false })
 	}
 	#[cfg(not(target_os = "linux"))]
 	Err(String::from(
@@ -507,15 +543,27 @@ enum Backend {
 
 impl Engine {
 	/// Loads WPE WebKit 2.0 ([`open`]: the installed one, else on Linux
-	/// the system's), drawing through WPE Platform (2.54 and later), either
-	/// set up for GPU buffers (`caps` and [`gpu_disabled`] permitting) or
-	/// shared memory. On Linux a system build with libwpe and
-	/// WPEBackend-fdo installed draws through those instead (`load_fdo`),
-	/// and loading fails where its sandbox cannot start (`sandbox_starts`).
-	pub fn load(caps: Caps) -> Result<Self, String> {
-		let lib = open()?;
-		#[cfg(target_os = "linux")]
-		sandbox_starts()?;
+	/// the system's where its sandbox starts), drawing through WPE Platform
+	/// (2.54 and later), either set up for GPU buffers (`caps` and
+	/// [`gpu_disabled`] permitting) or shared memory. On Linux a system
+	/// build with libwpe and WPEBackend-fdo installed draws through those
+	/// instead (`load_fdo`).
+	///
+	/// # Errors
+	///
+	/// [`Unavailable::Kept`] when the installed engine loaded but cannot
+	/// serve pages, else [`Unavailable::Missing`].
+	pub fn load(caps: Caps) -> Result<Self, Unavailable> {
+		let opened = open().map_err(Unavailable::Missing)?;
+		Self::start(opened.lib, caps).map_err(if opened.installed {
+			Unavailable::Kept
+		} else {
+			Unavailable::Missing
+		})
+	}
+
+	/// Sets up the engine in `lib` ([`Self::load`]).
+	fn start(lib: Library, caps: Caps) -> Result<Self, String> {
 		let webkit = webkit::Api::load(lib)?;
 		let wpe_kit = WebKitWpe::load(lib)?;
 		let new = lib.symbol(c"g_object_new").ok_or("missing g_object_new")?;
@@ -524,18 +572,20 @@ impl Engine {
 		let glib = Glib::load(lib)?;
 		#[cfg(not(target_os = "linux"))]
 		let backend = Backend::Platform(Platform::load(lib, caps, new, &glib)?);
+		// The system's WPEBackend-fdo loads only for a build with the legacy
+		// API: on ABKit's, it would bind to the libraries ABKit bundles.
 		#[cfg(target_os = "linux")]
-		let backend = match Library::open(&[c"libWPEBackend-fdo-1.0.so.1"]) {
-			Some(fdo_lib) if lib.symbol(c"webkit_web_view_backend_new").is_some() => {
-				load_fdo(lib, fdo_lib, caps)?
-			},
-			fdo_lib => {
-				tracing::debug!(
-					fdo = fdo_lib.is_some(),
-					"WPEBackend-fdo or WPE WebKit's legacy API is missing, using WPE Platform"
-				);
-				Backend::Platform(Platform::load(lib, caps, new, &glib)?)
-			},
+		let legacy = lib.symbol(c"webkit_web_view_backend_new").is_some();
+		#[cfg(target_os = "linux")]
+		let backend = if legacy && let Some(fdo_lib) = Library::open(&[c"libWPEBackend-fdo-1.0.so.1"])
+		{
+			load_fdo(lib, fdo_lib, caps)?
+		} else {
+			tracing::debug!(
+				legacy,
+				"WPE WebKit's legacy API or WPEBackend-fdo is missing, using WPE Platform"
+			);
+			Backend::Platform(Platform::load(lib, caps, new, &glib)?)
 		};
 		let proxy = webkit::ProxyApi::load(lib)
 			.and_then(|settings| Ok((settings, WpeProxy::load(lib)?)))
@@ -1211,7 +1261,8 @@ pub fn gpu_disabled() -> bool {
 		.any(|name| std::env::var_os(name).is_some_and(|value| value != "0"))
 }
 
-/// Whether WPE WebKit's web processes can start. Its API sandboxes them
+/// Whether the system's WPE WebKit's web processes can start (ABKit's
+/// builds have no sandbox). Its API sandboxes them
 /// with bubblewrap unless `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` is set
 /// (to anything but `0`) or the app runs in Flatpak, Snap or a Podman
 /// container (where WebKit tries `bwrap` itself); a `bwrap` that is missing

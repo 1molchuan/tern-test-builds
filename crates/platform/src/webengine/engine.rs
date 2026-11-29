@@ -1,12 +1,12 @@
-//! The engines behind one interface: WPE WebKit ([`super::wpe`]: the build
-//! shipped with the app, else on Linux the system's when it is installed
-//! and its sandbox starts), else on Linux WebKitGTK 4.1
-//! (`crate::linux::web::gtk`). Each loads once per process, on the first web
-//! view; [`Engine`] creates [`Page`]s, which hand their frames to the presenter
-//! ([`Frame`]) and take input in device pixels of their frames
-//! ([`Input`]). Navigation and page reports are the shared
-//! [`View`](super::webkit::View)'s; page driving (`super::drive`) asks the
-//! engine here for what differs between them.
+//! The engines behind one interface: WPE WebKit ([`super::wpe`]: the user's
+//! ABKit engine, else on Linux the system's when it is installed and its
+//! sandbox starts), else on Linux WebKitGTK 4.1 (`crate::linux::web::gtk`),
+//! unless ABKit loaded and failed ([`wpe::Unavailable::Kept`]). Each loads
+//! once per process, on the first web view; [`Engine`] creates [`Page`]s,
+//! which hand their frames to the presenter ([`Frame`]) and take input in
+//! device pixels of their frames ([`Input`]). Navigation and page reports
+//! are the shared [`View`](super::webkit::View)'s; page driving
+//! (`super::drive`) asks the engine here for what differs between them.
 //!
 //! On macOS a page may instead be a block of an `ABHost` process
 //! ([`super::agent`], `STENCIL_WEBKIT=agent`): the same [`Page`] to its
@@ -368,11 +368,13 @@ impl Engine {
 	/// Loads WPE WebKit: the build shipped with the app.
 	#[cfg(not(target_os = "linux"))]
 	fn load(caps: Caps) -> Result<Self, String> {
-		wpe::Engine::load(caps).map(Self::Wpe)
+		wpe::Engine::load(caps)
+			.map(Self::Wpe)
+			.map_err(|e| e.to_string())
 	}
 
 	/// Loads the engine `STENCIL_WEBKIT` names, else WPE WebKit, else
-	/// WebKitGTK.
+	/// WebKitGTK when no ABKit engine stayed loaded.
 	#[cfg(target_os = "linux")]
 	fn load(caps: Caps) -> Result<Self, String> {
 		let choice = std::env::var("STENCIL_WEBKIT").unwrap_or_default();
@@ -381,16 +383,22 @@ impl Engine {
 		let engine = match choice.as_str() {
 			"wpe" => wpe().map_err(|e| format!("WPE WebKit is unavailable ({e})")),
 			"gtk" => gtk().map_err(|e| format!("WebKitGTK is unavailable ({e})")),
-			_ => wpe().or_else(|wpe| {
-				tracing::warn!(error = %wpe, "WPE WebKit is unavailable, trying WebKitGTK");
-				gtk().map_err(|gtk| {
-					format!(
-						"Web pages need WPE WebKit or WebKitGTK 4.1: install wpewebkit 2.54 or later, \
-						 or an older wpewebkit with wpebackend-fdo (Debian, Ubuntu: libwpewebkit-2.0-1 \
-						 libwpebackend-fdo-1.0-1), or webkit2gtk-4.1 (Debian, Ubuntu: \
-						 libwebkit2gtk-4.1-0; Nix: webkitgtk_4_1) [WPE: {wpe}; GTK: {gtk}]"
-					)
-				})
+			_ => wpe().or_else(|unavailable| match unavailable {
+				wpe::Unavailable::Kept(why) => Err(format!(
+					"The installed ABKit engine cannot show web pages ({why}); STENCIL_WEBKIT=gtk uses \
+					 WebKitGTK 4.1 instead"
+				)),
+				wpe::Unavailable::Missing(wpe) => {
+					tracing::warn!(error = %wpe, "WPE WebKit is unavailable, trying WebKitGTK");
+					gtk().map_err(|gtk| {
+						format!(
+							"Web pages need WPE WebKit or WebKitGTK 4.1: install wpewebkit 2.54 or \
+							 later, or an older wpewebkit with wpebackend-fdo (Debian, Ubuntu: \
+							 libwpewebkit-2.0-1 libwpebackend-fdo-1.0-1), or webkit2gtk-4.1 (Debian, \
+							 Ubuntu: libwebkit2gtk-4.1-0; Nix: webkitgtk_4_1) [WPE: {wpe}; GTK: {gtk}]"
+						)
+					})
+				},
 			}),
 		}?;
 		Ok(engine)

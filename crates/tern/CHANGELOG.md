@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- On Linux with ABKit installed, opening a web page (or an agent's browser) no longer freezes Tern and then closes it
+
 ## 0.9.38
 
 ### Added
