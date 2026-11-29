@@ -6,7 +6,7 @@
 use std::sync::atomic::Ordering;
 
 use super::{CursorShape, Marker, NEXT_VERSION, Run, Screen, Selection};
-use crate::cell::Line;
+use crate::cell::{Color, Line};
 
 /// The live screen as a synchronized update began: its [`Frame`] and what
 /// draws over it.
@@ -83,6 +83,28 @@ impl Screen {
 	/// expires.
 	pub(crate) fn clear_synchronized(&mut self) {
 		self.set_synchronized(false);
+	}
+
+	/// Fits a held frame to a resize: its rows take the new size as the
+	/// alternate screen's do (truncate/pad, the cursor clamped), so renderers
+	/// go on drawing the frame the update began on rather than leaking the
+	/// half-drawn one the program has in flight. Nothing when no update holds:
+	/// the update still ends on its own (ESU or [`crate::pty::SYNC_TIMEOUT`]).
+	pub(super) fn fit_held(&mut self, cols: usize, rows: usize) {
+		let Some(frozen) = self.vt.frozen.as_mut() else {
+			return;
+		};
+		let frame = &mut frozen.frame;
+		for line in &mut frame.lines {
+			line.fit(cols);
+		}
+		frame
+			.lines
+			.resize_with(rows, || Line::blank(cols, Color::Default));
+		let last = |n: usize| u16::try_from(n.saturating_sub(1)).unwrap_or(u16::MAX);
+		frame.cursor = frame
+			.cursor
+			.map(|(row, col)| (row.min(last(rows)), col.min(last(cols))));
 	}
 
 	/// Freezes what renderers draw as the live screen is now.
@@ -261,7 +283,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_scroll_or_a_resize_shows_the_live_screen() {
+	fn a_scroll_shows_the_live_screen_and_a_resize_fits_the_held_frame() {
 		let mut s = Screen::with_config(4, 2, crate::Config {
 			scrollback_lines: 10,
 			..crate::Config::default()
@@ -272,8 +294,12 @@ mod tests {
 		assert_eq!([text(s.shown(), 0), text(s.shown(), 1)], ["a", "b"], "live, scrolled back");
 		s.scroll_display(-2);
 		assert_eq!(text(s.shown(), 1), "c", "held again at the live screen");
+		// A resize keeps the update held, its frame fitted: the half-drawn
+		// `d` stays hidden until the update ends.
 		s.resize(5, 2);
-		assert!(!s.synchronized(), "the resize ended the update");
+		assert!(s.synchronized(), "the resize keeps the update held");
+		assert_eq!([text(s.shown(), 0), text(s.shown(), 1)], ["b", "c"], "the frame is fitted");
+		s.feed(b"\x1b[?2026l");
 		assert_eq!(text(s.shown(), 1), "d");
 	}
 

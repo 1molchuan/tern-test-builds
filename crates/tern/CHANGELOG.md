@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 
 - Screenshots agents take of a page in a small browser picture in picture are no longer blurry on Linux
 - The highlighted row in the palette, menus, completion lists and omp's pickers stands out again in every theme, without the palette's colored edge
+- Resizing the window no longer shows a program's half-drawn synchronized output: the last finished frame stays until the program ends its update (or two seconds pass)
 
 #### omp & agent chats
 

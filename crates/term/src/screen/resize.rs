@@ -113,8 +113,11 @@ impl Screen {
 	/// unpacking or rewrapping scrollback when `cols == self.cols`.
 	pub(super) fn resize_inner(&mut self, cols: usize, rows: usize) {
 		self.touch();
-		// The frame a held synchronized update froze has the old size: the
-		self.set_synchronized(false);
+		// A held synchronized update goes on holding: its frozen frame is
+		// fitted to the new size, so renderers keep drawing the frame the
+		// would leak the half-drawn frame the program has in flight; it ends
+		// with the update instead (ESU or the embedder's timeout).
+		self.fit_held(cols, rows);
 		let old_cols = self.cols;
 		let main_active = !self.alt_screen();
 		// kitty measures the lines below the cursor before the resize for
