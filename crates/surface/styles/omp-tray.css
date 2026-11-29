@@ -1179,6 +1179,9 @@
 	scrollbar-width: none;
 	> .sf-row[data-role='omp.tray.done.item'] {
 		flex: none;
+		/* spans the list, not its content (a clickable one hugs it in a column, controls.css):
+		   the name's 38% and the meta's place at the end are of the full line */
+		align-self: stretch;
 		align-items: center;
 		gap: 8px;
 		height: 24px;

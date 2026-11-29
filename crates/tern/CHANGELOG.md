@@ -27,6 +27,10 @@ versions (`src/changelog.rs`).
 
 - Screenshots agents take of a page in a small browser picture in picture are no longer blurry on Linux
 
+#### omp & agent chats
+
+- Agent names in the done card's list no longer get cut short while the row has room for them
+
 ## 0.9.39
 
 ### Changed
