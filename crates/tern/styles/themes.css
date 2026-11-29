@@ -180,6 +180,14 @@ html.tn-themed {
 		display: none;
 	}
 }
+/* rows on glass (menus, completions, the palette, pickers, overlay cards): the theme's selection
+   face is opaque and picked against the panel, and glass is a lifted blur of whatever lies under
+   it, where that face can match the glass and vanish; ink over the glass marks the row on any
+   backdrop, a step more in the dark, where the same step reads fainter. `:where` leaves a
+   layout's own plate (the dock's) ahead of it */
+:where(html.tn-themed) :is(.pop, .cmpl, .cmdk, .pk-sheet, .sf-ov-card) {
+	--row-cur: light-dark(var(--l2), var(--l3));
+}
 
 /* The brand gradient marks the hero things alone (the app's primary button, the marks, the
    assistant's spine, the git avatar); routine form primaries are the plain accent fill under

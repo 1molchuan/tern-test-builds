@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Screenshots agents take of a page in a small browser picture in picture are no longer blurry on Linux
+- The highlighted row in the palette, menus, completion lists and omp's pickers stands out again in every theme, without the palette's colored edge
 
 #### omp & agent chats
 

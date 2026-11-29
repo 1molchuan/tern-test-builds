@@ -120,12 +120,8 @@
 	font-weight: 500;
 	color: var(--t3);
 }
-/* the selection is the house plate (--row-cur): the glass itself is tinted evenly (themes.css), so
-   color marks what the keys act on; a matched letter is accent ink, never a weight or a box */
-.tn-cmdk .ck-item[aria-selected='true'] {
-	background: var(--row-cur);
-	box-shadow: inset 2px 0 0 var(--accent);
-}
+/* the selection is the house plate alone (--row-cur, ink over the glass: themes.css), no edge bar
+   bending around the row's corners; a matched letter is accent ink, never a weight or a box */
 .tn-cmdk mark {
 	background: none;
 	font-weight: inherit;
