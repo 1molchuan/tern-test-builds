@@ -2519,13 +2519,15 @@ fn shell_integration_executes_resume_file_verbatim_and_removes_it() {
 	)
 	.expect("spawn bash");
 
+	// The redirection creates the file before printf writes its line.
 	let deadline = Instant::now() + Duration::from_secs(10);
-	while !out.exists() && Instant::now() < deadline {
+	let mut got = String::new();
+	while !got.ends_with('\n') && Instant::now() < deadline {
 		term.pump();
 		thread::sleep(Duration::from_millis(20));
+		got = std::fs::read_to_string(&out).unwrap_or_default();
 	}
-	let got = std::fs::read_to_string(&out).expect("resume command ran");
-	assert_eq!(got, "|$(echo PWNED)|a; echo PWNED\n");
+	assert_eq!(got, "|$(echo PWNED)|a; echo PWNED\n", "the resume command ran");
 	assert!(!resume_file.exists(), "one-time resume file must be removed after reading");
 	let _ = std::fs::remove_dir_all(&fixture);
 }

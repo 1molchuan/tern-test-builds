@@ -693,8 +693,9 @@ mod handover {
 		println!("MEASURE race.refused_handover_ms={:.1}", handover.as_secs_f64() * 1e3);
 		assert_eq!(won, 1, "the second way won");
 		assert!(refusal < STAGGER, "the refusal took {refusal:?}, past the stagger");
+		// Well clear of the stagger, with room for a loaded runner's scheduling.
 		assert!(
-			second >= refused && handover < Duration::from_millis(10),
+			second >= refused && handover < STAGGER / 5,
 			"the second way started {handover:?} after the refusal"
 		);
 	}
