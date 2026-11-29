@@ -250,8 +250,9 @@
 }
 
 /* alerts (Dialog::alert): a narrow card centered over the scope, the icon on a filled tile (red for a
-   destructive action) over the title and the copy, centered; the action a full-width capsule
-   (concentric with the card's corners) over a plain Cancel */
+   destructive action) over the title and the copy, centered; Cancel and the action as two filled
+   capsules side by side, Cancel leading. When the two labels don't fit one line the row wraps
+   upward, so the action stacks over Cancel; three or more buttons always stack (`.stack`) */
 .mdl-layer.alert {
 	align-items: center;
 	padding: 24px;
@@ -259,7 +260,7 @@
 .mdl.mdl-alert {
 	max-width: 280px;
 	padding: 24px 16px 12px;
-	border-radius: 32px;
+	border-radius: 30px;
 	text-align: center;
 	.mdl-head {
 		flex-direction: column;
@@ -313,16 +314,26 @@
 		overflow: visible;
 	}
 	.mdl-foot {
-		flex-direction: column-reverse;
+		flex-direction: row;
+		flex-wrap: wrap-reverse;
 		align-items: stretch;
-		gap: 4px;
+		gap: 6px 8px;
 		padding: 20px 0 0;
 		border-top: none;
+		&.stack {
+			flex-direction: column-reverse;
+			flex-wrap: nowrap;
+			.btn {
+				flex: none;
+			}
+		}
 		.mdl-lead:empty {
 			display: none;
 		}
 		.btn {
-			height: 32px;
+			flex: 1 1 calc(50% - 4px);
+			min-width: max-content;
+			height: 28px;
 			justify-content: center;
 			border-radius: 999px;
 			font-size: 13px;
@@ -331,11 +342,10 @@
 		}
 	}
 	.mdl-cancel {
-		color: var(--t2);
-		background: none;
+		color: var(--t1);
+		background: var(--l1);
 		&:hover {
-			color: var(--t1);
-			background: rgb(from var(--t1) r g b/6%);
+			background: var(--l2);
 		}
 	}
 	.mdl-go {

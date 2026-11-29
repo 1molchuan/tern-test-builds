@@ -431,6 +431,17 @@ body > .pop.closing {
 		.ico {
 			color: var(--t2);
 		}
+		/* the row under the pointer or the keys reads at full strength: its symbol and its shortcut step up a tier with
+		   the plate, as a native menu's highlighted row does (apple-craft §5). A danger or disabled row keeps its own ink */
+		&:is(:hover, .sel, .open):not(.danger, .dis) {
+			.ico {
+				color: var(--t1);
+			}
+			> .sub,
+			> .sub .kbd {
+				color: var(--t2);
+			}
+		}
 	}
 	.mi.rich {
 		height: auto;

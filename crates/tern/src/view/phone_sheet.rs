@@ -357,6 +357,19 @@ impl Geom {
 		-at.clamp(0.0, self.low())
 	}
 
+	/// The sheet's `clip-path` with it at `at`: what it overhangs the
+	/// window's foot by (down to the lowest detent, the height [`Self::foot`]
+	/// lifts the foot) cut off, so a sheet short of the top detent floats
+	/// whole, its bottom corners rounded as its top ones are; none at the top.
+	fn clip(self, at: f32) -> String {
+		let cut = -self.foot(at);
+		if cut < 0.5 {
+			"none".to_owned()
+		} else {
+			format!("inset(0 0 {cut:.2}px 0 round var(--ps-r))")
+		}
+	}
+
 	/// Where a sheet let go at `at` moving `v` px/s (down positive) lands:
 	/// closed (`None`) past [`DISMISS`] of its height below the lowest
 	/// detent or flicked down from below it, else the detent nearest where
@@ -707,7 +720,8 @@ fn measure(app: &mut Tern) {
 /// Puts the sheet (`nodes`: it, its foot and the scrim) at offset `at`.
 fn place(ui: &mut Ui<Tern>, (root, foot, scrim): (NodeId, NodeId, NodeId), geom: Geom, at: f32) {
 	ui.style(root)
-		.set(P::Transform, TransformFn::translate_y(at));
+		.set(P::Transform, TransformFn::translate_y(at))
+		.text(P::ClipPath, &geom.clip(at));
 	ui.style(foot)
 		.set(P::Transform, TransformFn::translate_y(geom.foot(at)));
 	ui.style(scrim).set(P::Opacity, geom.shade(at));
@@ -772,7 +786,11 @@ fn spring(
 		ui,
 		root,
 		Fill::None,
-		|x, _, _| Frame::new().set(P::Transform, format!("translateY({x:.2}px)")),
+		move |x, _, _| {
+			Frame::new()
+				.set(P::Transform, format!("translateY({x:.2}px)"))
+				.set(P::ClipPath, geom.clip(x as f32))
+		},
 		callbacks,
 	);
 	let foot = track.run(

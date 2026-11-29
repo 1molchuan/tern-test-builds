@@ -584,7 +584,6 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 		let at = pages
 			.iter()
 			.position(|e| e.get("id").and_then(Value::as_str) == Some(page));
-		let index = at.unwrap_or(0) + 1;
 		let label = at
 			.and_then(|i| pages[i].get("label"))
 			.and_then(Value::as_str)
@@ -592,7 +591,7 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 		prefs::page_heading(
 			ui,
 			doc,
-			&format!("{index:02} · {label}"),
+			None,
 			label,
 			p.str("lead").filter(|l| !l.is_empty()),
 			false,
@@ -625,7 +624,7 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 	prefs::page_heading(
 		ui,
 		doc,
-		&tr!("prefs.search_count", total = count(hits)),
+		Some(&tr!("prefs.search_count", total = count(hits))),
 		&tr!("prefs.settings_matching", query = query),
 		None,
 		true,

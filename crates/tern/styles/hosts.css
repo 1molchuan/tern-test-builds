@@ -274,7 +274,7 @@ html.lay-rail.tabs-h .tn-peers {
 	max-width: calc(100vw - 16px);
 	display: flex;
 	flex-direction: column;
-	border-radius: 12px;
+	border-radius: var(--r-panel);
 	overflow: hidden;
 	/* the house floating material (themes.css), as the menus have it: its
 	   glass, blur, rim and shadow ladder, which go opaque with more contrast.
@@ -316,7 +316,7 @@ html.lay-rail.tabs-h .tn-peers {
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	padding: 12px 14px;
+	padding: 14px 16px;
 	box-shadow: inset 0 -1px 0 var(--l1);
 }
 .tn-hp-ic {
@@ -363,14 +363,14 @@ html.lay-rail.tabs-h .tn-peers {
 	}
 }
 .tn-hp-sec {
-	padding: 10px 14px 4px;
+	padding: 10px 16px 4px;
 	font-size: 12px;
 	font-weight: 500;
 	color: var(--t3);
 }
 .tn-hp-chain {
 	margin: 0;
-	padding: 0 8px 2px;
+	padding: 0 10px 2px;
 	list-style: none;
 	display: flex;
 	flex-direction: column;
@@ -417,13 +417,13 @@ html.lay-rail.tabs-h .tn-peers {
 	margin-bottom: 8px;
 }
 .tn-hp-none {
-	padding: 2px 14px 10px;
+	padding: 2px 16px 10px;
 	font-size: 13px;
 	color: var(--t4);
 }
 .tn-hp-peers {
 	margin: 0;
-	padding: 0 8px 8px;
+	padding: 0 10px 8px;
 	list-style: none;
 	display: flex;
 	flex-direction: column;
@@ -454,7 +454,7 @@ html.lay-rail.tabs-h .tn-peers {
 	font-variant-numeric: tabular-nums;
 }
 .tn-hp-err {
-	margin: 0 14px 8px;
+	margin: 0 16px 8px;
 	padding: 7px 9px;
 	border-radius: 8px;
 	font: 12px/1.45 var(--sans);
@@ -462,24 +462,31 @@ html.lay-rail.tabs-h .tn-peers {
 	user-select: text;
 	background: light-dark(rgb(from var(--bad) r g b/7%), rgb(from var(--bad) r g b/10%));
 }
+/* the card's text starts 16 in; the action rows sit 8 in with 8 of their own, concentric with its 16 radius
+   (apple-craft §13). A group of actions is cut off by the menus' separator (.pop .sep): 1px, inset to the labels,
+   one line where two groups meet */
 .tn-hp-acts {
 	display: flex;
 	flex-direction: column;
-	padding: 4px 6px 6px;
-	box-shadow: inset 0 1px 0 var(--l1);
+	padding: 4px 8px 8px;
+	&::before {
+		content: '';
+		height: 1px;
+		margin: 0 8px 4px;
+		background: var(--l2);
+	}
 }
-.tn-hp-me {
-	box-shadow: inset 0 -1px 0 var(--l1);
-	.tn-hp-acts {
-		padding-top: 0;
-		box-shadow: none;
+.tn-hp-me .tn-hp-acts {
+	padding-top: 0;
+	&::before {
+		display: none;
 	}
 }
 .tn-hp-acct {
 	display: flex;
 	align-items: center;
-	gap: 10px;
-	padding: 12px 14px 8px;
+	gap: 12px;
+	padding: 14px 16px 10px;
 	.tn-peer-av {
 		width: 30px;
 		height: 30px;
@@ -496,7 +503,7 @@ html.lay-rail.tabs-h .tn-peers {
 	gap: 9px;
 	height: 28px;
 	padding: 0 8px;
-	border-radius: 6px;
+	border-radius: 8px;
 	font-size: 13px;
 	color: var(--t1);
 	text-align: left;
@@ -517,25 +524,22 @@ html.lay-rail.tabs-h .tn-peers {
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	/* the shortcut: the menus' keycaps (`.pop .mi > .sub`) */
+	/* the shortcut: one plain glyph string in --t3, as the menus set it (`.pop .mi > .sub`), not a row of boxed caps */
 	.tn-keys {
-		padding-left: 14px;
+		padding-left: 20px;
 		.kbds {
-			gap: 2px;
-			margin-right: -3px;
+			gap: 0;
 		}
 		.kbd {
-			min-width: 18px;
-			height: 18px;
-			padding: 0 4px;
-			font-size: 11px;
+			min-width: 0;
+			height: auto;
+			padding: 0;
+			border-radius: 0;
+			background: none;
+			box-shadow: none;
+			font: 400 var(--fs-chrome)/var(--lh-chrome) var(--sans);
 			color: var(--t3);
 		}
-	}
-	&:hover .tn-keys .kbd,
-	&:focus-visible .tn-keys .kbd {
-		color: var(--t2);
-		background: light-dark(var(--card), var(--l2));
 	}
 }
 .tn-hp-act-ic {

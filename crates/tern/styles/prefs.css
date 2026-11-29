@@ -474,7 +474,7 @@ html .tn-stage > .pf.sheet {
 		box-shadow: none;
 		background-image: linear-gradient(var(--l1), var(--l1));
 		background-position: 16px 0;
-		background-size: calc(100% - 16px) 1px;
+		background-size: calc(100% - 32px) 1px;
 		background-repeat: no-repeat;
 	}
 	.pf-mark {

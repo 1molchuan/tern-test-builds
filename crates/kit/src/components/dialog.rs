@@ -29,9 +29,10 @@
 //!
 //! An alert ([`Dialog::alert`], `.mdl-alert`) is the short question with no
 //! fields: centered over the scope, its icon on a filled tile over the
-//! title, no ×, the primary action full width over a plain Cancel. Focus
-//! starts on the primary action, so ⏎ runs it; ↑/↓ move between the
-//! buttons as they stack on screen.
+//! title, no ×, Cancel and the primary action side by side, or stacked with
+//! the action on top when their labels don't fit one line or there are
+//! three or more buttons. Focus starts on the primary action, so ⏎ runs it;
+//! the arrow keys move between the buttons in the order they show.
 
 use std::rc::Rc;
 
@@ -507,6 +508,10 @@ impl<A: HasUi> Dialog<A> {
 
 		let foot = ui.create(Tag::Footer);
 		ui.add_class(foot, "mdl-foot");
+		let buttons = self.extras.len()
+			+ usize::from(self.cancel.is_some())
+			+ usize::from(self.primary.is_some());
+		ui.toggle_class(foot, "stack", self.alert && buttons > 2);
 		ui.append(card, foot);
 		let lead = div(ui, foot, "mdl-lead");
 		let mut handle = DialogHandle {
@@ -626,8 +631,10 @@ impl<A: HasUi> Dialog<A> {
 				Key::Tab if !chord && !ev.mods.alt => {
 					crate::focus::cycle(app.ui(), card, !ev.mods.shift);
 				},
-				Key::Up | Key::Down if alert && !chord && !ev.mods.alt && !ev.mods.shift => {
-					step(app.ui(), foot, key == Key::Down);
+				Key::Up | Key::Down | Key::Left | Key::Right
+					if alert && !chord && !ev.mods.alt && !ev.mods.shift =>
+				{
+					step(app.ui(), foot, matches!(key, Key::Down | Key::Right));
 				},
 				_ => return,
 			}
@@ -642,15 +649,19 @@ impl<A: HasUi> Dialog<A> {
 	}
 }
 
-/// Moves focus to the button above or (`down`) below the focused one in an
-/// alert's footer `foot`, in the order they stack on screen, stopping at
-/// either end; from outside the stack, to its top or bottom button.
+/// Moves focus to the button before or (`down`) after the focused one in an
+/// alert's footer `foot`, in reading order on screen (top to bottom, then
+/// left to right), stopping at either end; from outside, to the first or
+/// last button.
 fn step<A: 'static>(ui: &mut Ui<A>, foot: NodeId, down: bool) {
-	let mut stack: Vec<(f32, NodeId)> = crate::focus::focusables(ui, foot)
+	let mut stack: Vec<((f32, f32), NodeId)> = crate::focus::focusables(ui, foot)
 		.into_iter()
-		.map(|n| (ui.rect(n).y, n))
+		.map(|n| {
+			let r = ui.rect(n);
+			((r.y, r.x), n)
+		})
 		.collect();
-	stack.sort_by(|a, b| a.0.total_cmp(&b.0));
+	stack.sort_by(|a, b| a.0.0.total_cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)));
 	let last = stack.len().saturating_sub(1);
 	let at = ui
 		.focused()

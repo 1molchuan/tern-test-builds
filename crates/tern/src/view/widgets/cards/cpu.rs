@@ -180,11 +180,10 @@ struct Parts {
 	cap:    NodeId,
 	ll:     NodeId,
 	load:   NodeId,
-	/// The graph: its box (`data-level`), area, line and average line.
+	/// The graph: its box (`data-level`), area and line.
 	chart:  NodeId,
 	area:   NodeId,
 	line:   NodeId,
-	avg:    NodeId,
 	/// The graph's caption (its average and peak) and their figures.
 	stats:  NodeId,
 	mean:   NodeId,
@@ -546,7 +545,6 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 		<div class="wgc-cpu-chart">
 			<svg class="wgc-spark" viewBox={viewbox} aria-hidden="true">
 				<path ref=area class="wgc-cpu-area" fill="currentColor" fill-opacity="0.14" stroke="none"/>
-				<path ref=avg class="wgc-cpu-avg" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="2 3"/>
 				<path ref=line fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>
 			</svg>
 			<div class="wgc-cpu-axis">
@@ -605,7 +603,6 @@ fn mount(ui: &mut Ui<Tern>, body: NodeId) -> Parts {
 		chart:  chart.root,
 		area:   chart.area,
 		line:   chart.line,
-		avg:    chart.avg,
 		stats:  chart.stats,
 		mean:   chart.mean,
 		peak:   chart.peak,
@@ -652,10 +649,9 @@ fn draw(ui: &mut Ui<Tern>, p: &mut Parts, s: &Shown) {
 		Some(level) => ui.set_attr(p.chart, "data-level", level),
 		None => ui.remove_attr(p.chart, "data-level"),
 	}
-	let (line, area, avg, stats) = chart(&s.series);
+	let (line, area, stats) = chart(&s.series);
 	ui.set_attr(p.line, "d", line);
 	ui.set_attr(p.area, "d", area);
-	ui.set_attr(p.avg, "d", avg);
 	ui.set_attr(p.stats, "hidden", stats.is_none());
 	if let Some((mean, peak)) = stats {
 		ui.set_text(p.mean, &format!("{:.0}%", mean * 100.0));
@@ -754,9 +750,9 @@ fn draw(ui: &mut Ui<Tern>, p: &mut Parts, s: &Shown) {
 }
 
 /// The graph of `series` (0–1, oldest first, its newest on the right edge,
-/// [`SPAN`] samples across): its line, its area, the dashed line at its
-/// average, and that average and the peak (0–1; none without samples).
-fn chart(series: &[f32]) -> (String, String, String, Option<(f32, f32)>) {
+/// [`SPAN`] samples across): its line, its area, and its average and peak
+/// (0–1; none without samples).
+fn chart(series: &[f32]) -> (String, String, Option<(f32, f32)>) {
 	let DSize { w, h } = CHART;
 	let n = series.len().min(SPAN);
 	let recent = &series[series.len() - n..];
@@ -768,14 +764,12 @@ fn chart(series: &[f32]) -> (String, String, String, Option<(f32, f32)>) {
 		.collect();
 	let (line, area) = stencil_kit::meter::paths(&points, w, h, h);
 	if recent.is_empty() {
-		return (line, area, String::new(), None);
+		return (line, area, None);
 	}
 	#[expect(clippy::cast_precision_loss, reason = "at most SPAN samples")]
 	let mean = recent.iter().sum::<f32>() / recent.len() as f32;
 	let peak = recent.iter().copied().fold(0.0, f32::max);
-	let x0 = stencil_kit::meter::at(SPAN - n, SPAN) * w;
-	let avg = format!("M{x0:.1} {:.1}H{w:.1}", (1.0 - y(mean)) * h);
-	(line, area, avg, Some((mean, peak)))
+	(line, area, Some((mean, peak)))
 }
 
 #[cfg(test)]

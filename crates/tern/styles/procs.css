@@ -89,6 +89,8 @@
 	}
 	.pr-m.cpu &,
 	.pr-m.gpu & {
+		font-size: 14px;
+		font-weight: 550;
 		-stencil-text-effect: numeric;
 		-stencil-text-offset: 0 7px;
 		-stencil-text-blur: 2px;

@@ -114,12 +114,6 @@
 	background: none;
 	box-shadow: none;
 }
-.tn-cmdk .ck-group {
-	padding: 12px 10px 6px;
-	font-size: 12px;
-	font-weight: 500;
-	color: var(--t3);
-}
 /* the selection is the house plate alone (--row-cur, ink over the glass: themes.css), no edge bar
    bending around the row's corners; a matched letter is accent ink, never a weight or a box */
 .tn-cmdk mark {

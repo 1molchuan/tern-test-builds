@@ -20,9 +20,9 @@
 //!
 //! The nav lists the app's pages in [`Group`]s (a group may be off, with the
 //! reason as its rows' title) under a brand line and, optionally, a search
-//! field. The document is an eyebrow (`01 · General`), a headline, a lead,
-//! then sections of rows, each a label, a hint and a control: [`switch`],
-//! [`stepper`], [`text`], [`segmented`], [`keys`] (a command's shortcuts, to
+//! field. The document is a headline and a lead, then sections of rows,
+//! each a label, a hint and a control: [`switch`], [`stepper`], [`text`],
+//! [`segmented`], [`keys`] (a command's shortcuts, to
 //! remove, record — a chord, a sequence of them, or a modifier's taps — or
 //! reset) or any control the app mounts into [`row`]'s slot (the bare
 //! [`text_input`] and [`stepper_input`] among them). Every change
@@ -112,7 +112,7 @@ pub trait Page: Copy + Eq + 'static {
 	/// The app's icon set, which [`Page::icon`] draws from.
 	type Icon: IconSet;
 
-	/// The nav label (and the eyebrow's name).
+	/// The nav label (and a wide sheet's header).
 	fn title(self) -> Cow<'static, str>;
 	/// The nav icon.
 	fn icon(self) -> Self::Icon;
@@ -1570,8 +1570,8 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 	focus::rove(app.ui(), into);
 }
 
-/// The eyebrow, headline and lead; in a wide sheet the page's name alone
-/// (its column of pages already says where this is).
+/// The headline and lead; in a wide sheet the page's name alone (its column
+/// of pages already says where this is).
 fn header<A: PrefsApp>(app: &mut A, page: A::Page) {
 	let doc = app.prefs().doc;
 	if app.prefs().wide() {
@@ -1579,12 +1579,9 @@ fn header<A: PrefsApp>(app: &mut A, page: A::Page) {
 		ui!(ui, doc => <header class="pf-head"><h1 class="pf-title">{page.title()}</h1></header>);
 		return;
 	}
-	let all: Vec<A::Page> = app.groups().into_iter().flat_map(|g| g.pages).collect();
-	let index = all.iter().position(|&p| p == page).unwrap_or(0) + 1;
 	let ui = app.ui();
 	ui!(ui, doc =>
 		<header class="pf-head">
-			<div class="pf-eyebrow">{stencil_i18n::tr!("prefs.eyebrow", index = format!("{index:02}"), title = page.title())}</div>
 			<h1 class="pf-title">{page.headline()}</h1>
 			<p class="pf-lead">{page.lead()}</p>
 		</header>
@@ -2025,11 +2022,12 @@ pub fn page_chrome<A: 'static>(ui: &mut Ui<A>, frame: &PageFrame) -> PageChrome 
 	PageChrome { mark, title, close, search, query, done, editor }
 }
 
-/// Mounts a document heading with optional lead text.
+/// Mounts a document heading with optional lead text; `eyebrow` is the line
+/// over the title (a search's match count), which a page leaves out.
 pub fn page_heading<A: 'static>(
 	ui: &mut Ui<A>,
 	parent: NodeId,
-	eyebrow: &str,
+	eyebrow: Option<&str>,
 	title: &str,
 	lead: Option<&str>,
 	found: bool,
@@ -2038,10 +2036,12 @@ pub fn page_heading<A: 'static>(
 	ui.add_class(head, "pf-head");
 	ui.toggle_class(head, "pf-found", found);
 	ui.append(parent, head);
-	let overline = ui.create(Tag::Div);
-	ui.add_class(overline, "pf-eyebrow");
-	ui.append_text(overline, eyebrow);
-	ui.append(head, overline);
+	if let Some(eyebrow) = eyebrow {
+		let overline = ui.create(Tag::Div);
+		ui.add_class(overline, "pf-eyebrow");
+		ui.append_text(overline, eyebrow);
+		ui.append(head, overline);
+	}
 	let heading = ui.create(Tag::H1);
 	ui.add_class(heading, "pf-title");
 	ui.append_text(heading, title);

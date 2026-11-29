@@ -44,12 +44,8 @@
 		flex: none;
 		padding: 0 12px 10px;
 		.wgc-spark {
-			height: 44px;
-			border-bottom: 1px solid var(--l2);
+			height: 56px;
 		}
-	}
-	.wgc-cpu-avg {
-		color: var(--t4);
 	}
 	.wgc-cpu-axis {
 		display: flex;

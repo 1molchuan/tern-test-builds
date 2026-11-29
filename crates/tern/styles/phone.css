@@ -1714,6 +1714,91 @@ html.tn-phone {
 		font-size: var(--tp-sub);
 	}
 
+	/* ---------- alerts (the kit's `.mdl-alert`, e.g. the close guard): iOS's
+	   shape. 300 wide (the screen less 16 a side at most), padding 14 and a
+	   radius of 14 + its buttons' 24 so the capsules sit concentric, no icon
+	   tile, the title (17/550) and the message left on a 22 inset, a little
+	   above the screen's middle; 48 capsules side by side 8 apart (Cancel
+	   gray, the action filled, a destructive one in its red), or stacked 12
+	   apart with the action on top when the two labels don't fit a line.
+	   Fingers have no focus ring */
+	.mdl-layer.alert {
+		align-items: center;
+		padding: 16px 16px calc(16px + 14vh);
+	}
+	.mdl.mdl-alert {
+		width: min(300px, 100%);
+		max-width: 300px;
+		padding: 14px;
+		border-radius: 38px;
+		text-align: left;
+		.mdl-ic {
+			display: none;
+		}
+		.mdl-head {
+			align-items: stretch;
+			gap: 0;
+			padding: 8px 8px 0;
+		}
+		.mdl-t {
+			font: 550 var(--tp-text) / var(--tp-text-lh) var(--sans);
+			letter-spacing: -0.02em;
+			text-align: left;
+			text-wrap: pretty;
+		}
+		.mdl-body {
+			gap: 4px;
+			padding: 6px 8px 0;
+		}
+		.tn-ask-msg {
+			margin: 0;
+			font: var(--tp-sub) / 20px var(--sans);
+			color: var(--t1);
+		}
+		.mdl-sub,
+		.fm-help {
+			margin: 0;
+			font: var(--tp-sub) / 20px var(--sans);
+			color: var(--t3);
+			text-wrap: pretty;
+		}
+		.mdl-foot {
+			flex-direction: row;
+			flex-wrap: wrap-reverse;
+			gap: 12px 8px;
+			padding: 18px 0 0;
+			.btn {
+				flex: 1 1 calc(50% - 4px);
+				min-width: max-content;
+				height: 48px;
+				padding: 0 16px;
+				border-radius: 999px;
+				font-size: var(--tp-text);
+				font-weight: 500;
+				--btn-shadow: 0 0 0 0 transparent;
+				&:focus-visible {
+					box-shadow: var(--btn-shadow);
+				}
+			}
+			.mdl-cancel {
+				color: var(--t1);
+				background: light-dark(rgb(118 118 128/12%), rgb(118 118 128/24%));
+				&:active {
+					background: light-dark(rgb(118 118 128/22%), rgb(118 118 128/34%));
+				}
+			}
+			.mdl-go {
+				font-weight: 600;
+				&.bad {
+					background: rgb(from var(--bad) r g b/12%);
+					&:active {
+						background: rgb(from var(--bad) r g b/20%);
+					}
+				}
+			}
+		}
+	}
+
 	/* ---------- toasts (the kit's, under <body>): they drop in under the
 	   top bar; the screen's foot is a chat's composer's, which a toast there
 	   covered */

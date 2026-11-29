@@ -869,12 +869,12 @@ mod tests {
 
 		Command::ClosePane.run(&mut app);
 		app.render();
-		press(&mut app, stencil_ui::Key::Down, false);
-		assert_eq!(focused(&app).as_deref(), Some("Cancel"), "↓ goes down to Cancel");
-		press(&mut app, stencil_ui::Key::Down, false);
-		assert_eq!(focused(&app).as_deref(), Some("Cancel"), "↓ stops at the last button");
-		press(&mut app, stencil_ui::Key::Up, false);
-		assert_eq!(focused(&app).as_deref(), Some("Close"), "↑ goes back up");
+		press(&mut app, stencil_ui::Key::Left, false);
+		assert_eq!(focused(&app).as_deref(), Some("Cancel"), "← goes to Cancel, beside it");
+		press(&mut app, stencil_ui::Key::Left, false);
+		assert_eq!(focused(&app).as_deref(), Some("Cancel"), "← stops at the first button");
+		press(&mut app, stencil_ui::Key::Right, false);
+		assert_eq!(focused(&app).as_deref(), Some("Close"), "→ goes back to Close");
 		press(&mut app, stencil_ui::Key::Enter, false);
 		assert_eq!(questions(&app), 0);
 		assert!(app.session.pane(pane).is_none(), "Close ends it");

@@ -62,7 +62,7 @@
 
 .sq-pl-chart {
 	position: relative;
-	flex: 1 1 56%;
+	flex: 0 1 300px;
 	min-height: 180px;
 	margin: 0 8px;
 	border-radius: 12px;

@@ -23,14 +23,19 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Close empty sessions (Settings › Sessions › Closing) is on by default: a session closes along with its last tab unless you turned the setting off
+- Alerts put Cancel and their action side by side, and Settings pages drop the numbered label over their title and give sections more room
+- Account and host popovers, menus, the tab bar's tools and the palette's section headings are grouped and spaced more like a Mac's
+- The CPU card's history graph is taller and drops its dotted average line, the task manager's CPU and GPU figures stand out, and a database plot leaves more room for its column list
 
 #### iOS & Android
 
 - The phone, and Tern in a phone's or tablet's browser, show every session and tab of a computer at once, from all of its windows, instead of only one window's (once the computer runs this version too)
+- Alerts on the phone look like iOS alerts, with the text on the left and two wide buttons, and a half-height sheet floats with rounded bottom corners; sheets mark Done with the accent and inset their lists further
 
 #### omp & agent chats
 
 - **Calmer `?` answers**: while omp works, one line shows what it is thinking and reading and makes way for the answer; a proposed command and the line to change it sit together, its button saying what Enter does
+- omp's pickers have compact, rounded buttons in their footer
 - A `?` line reads as a question instead of a broken command: a bold `?` and the question in italics, without your shell's syntax colors (as you type in zsh, once sent in bash, fish and PowerShell)
 - `?` answers questions about Tern itself from Tern's manual
 - omp started in an agent block or an agent chat knows it runs inside Tern and how to drive it with `tern`
