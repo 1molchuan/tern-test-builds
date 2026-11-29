@@ -1076,8 +1076,11 @@ impl Tern {
 		// Blocks closed since: what scripts did with them goes.
 		automation::forget_gone(self);
 		// Before the power-off: closing the session shown powers the window
-		// off.
-		self.session.close_empty_spaces();
+		// off. The quick terminal keeps its sessions: it hides with a fresh
+		// shell in an emptied one (`quick::refill`).
+		if !self.is_quick() {
+			self.session.close_empty_spaces();
+		}
 		if power_off::hold(self) {
 			return;
 		}

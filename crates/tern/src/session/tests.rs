@@ -849,6 +849,7 @@ fn moving_the_active_tab_selects_a_source_neighbor_or_leaves_it_empty() {
 #[test]
 fn empty_sessions_close_once_asked_but_locked_parked_and_last_ones_stay() {
 	let mut s = session();
+	s.settings.close_empty_sessions = false;
 	let ids = |s: &Session| s.spaces.iter().map(|sp| sp.id).collect::<Vec<_>>();
 	let first = s.space;
 	let locked = s.new_space(Some(String::from("locked")));
@@ -860,7 +861,7 @@ fn empty_sessions_close_once_asked_but_locked_parked_and_last_ones_stay() {
 	let shown = s.new_space(Some(String::from("shown")));
 	s.close_tab(s.nav.active);
 	s.close_empty_spaces();
-	assert_eq!(ids(&s), [first, locked, parked, shown], "off by default");
+	assert_eq!(ids(&s), [first, locked, parked, shown], "kept while off");
 
 	s.settings.close_empty_sessions = true;
 	s.close_empty_spaces();

@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Close empty sessions (Settings › Sessions › Closing) is on by default: a session closes along with its last tab unless you turned the setting off
+
 ## 0.9.39
 
 ### Changed

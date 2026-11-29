@@ -1039,7 +1039,7 @@ impl Default for Settings {
 			notification_filters:    Vec::new(),
 			paste:                   PasteSettings::default(),
 			confirm_close:           ConfirmClose::default(),
-			close_empty_sessions:    false,
+			close_empty_sessions:    true,
 			layout:                  Layout::default(),
 			tab_slide:               true,
 			font_size:               DEFAULT_FONT,
