@@ -392,6 +392,14 @@
 			font-weight: 600;
 			color: var(--t1);
 		}
+		/* a long name gives way first, the buttons keep their column */
+		> [data-role='omp.fleet.receipt.name'] {
+			flex: 0 1 auto;
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
 		> [data-role='omp.fleet.receipt.meta'] {
 			min-width: 0;
 			overflow: hidden;
