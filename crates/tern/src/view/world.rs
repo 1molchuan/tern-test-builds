@@ -212,7 +212,7 @@ pub enum World {
 	/// Sets Padding: the grid's room across and down (px; one value: both).
 	#[op("padding {x} [{y}]")]
 	Padding(u8, Option<u8>),
-	/// Sets the UI font (none or empty: the platform default).
+	/// Sets the UI font (none or empty: the built-in face).
 	#[op("ui-font [{families}]")]
 	UiFont(Option<String>),
 	/// Sets the Code font (none or empty: the built-in face).

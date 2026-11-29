@@ -927,7 +927,7 @@ Two looks, by `variant`, and a behaviour prop:
   `filter`, and `group` names draw section headers.
 
 The select keeps `align-self: flex-start` in a `col` and draws in Tern's UI
-font in every region, mono or sans; details and the count use tabular figures.
+face (Geist) in every region, mono or sans; details and the count use tabular figures.
 The menu hangs 4px under the trigger, inside the node, so a card or row
 around it does not clip it; once laid out it opens over the trigger instead
 when the pane has more room above and the menu does not fit below, and lines

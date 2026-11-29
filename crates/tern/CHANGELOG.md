@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- The interface is set in Geist again on macOS instead of the system font; type `system-ui` in Settings › Appearance › UI font to keep the system font
+
 ### Fixed
 
 - On Linux with ABKit installed, opening a web page (or an agent's browser) no longer freezes Tern and then closes it

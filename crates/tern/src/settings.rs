@@ -483,7 +483,7 @@ pub struct Settings {
 	/// 0–[`MAX_PADDING`]).
 	pub padding_y:               u8,
 	/// The interface's font families as typed (Settings › Appearance › UI
-	/// font, `--sans`); empty uses [`crate::profile::SANS_FAMILY`].
+	/// font, `--sans`); empty uses the built-in face.
 	pub ui_font:                 String,
 	/// The monospace text outside the grid (code in blocks: `--mono`;
 	/// editors: `--code-font`) as typed (Settings › Appearance › Code

@@ -87,7 +87,7 @@ shot split-status
 | `adjust-cell-width <px>\|<n>%` | Adds whole pixels or a finite percentage to terminal cell width; glyphs keep their size. `""` resets it. |
 | `font-thicken on\|off [<strength>]` | Turns text thickening on or off (macOS), on at a strength from 0 to 255 when given. |
 | `padding <x> [<y>]` | Sets the room between the terminal's text and its block's edges, across and down (whole px, at most 40); one value sets both. |
-| `ui-font ["<families>"]` | Sets UI font families; no argument or an empty string restores the default (`system-ui` on macOS, Geist elsewhere). |
+| `ui-font ["<families>"]` | Sets UI font families; no argument or an empty string restores the built-in face. |
 | `code-font ["<families>"]` | Sets code font families; no argument or an empty string restores the built-in face. |
 | `program-icon <program> [<icon>]` | Has the Program icons setting (`program_icons`) give a program key or command name (`codex`, `nvim`) that icon (`provider-openai`); no icon takes the entry out. |
 | `decorations system\|lights\|buttons` | Selects system window controls, Tern traffic lights or title-bar buttons. |
