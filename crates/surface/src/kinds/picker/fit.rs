@@ -52,7 +52,12 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		// Tiles are as wide as they need (CSS); a list takes the width the
 		// rise gives it.
 		let tiles_w = (ps.layout == Layout::Tiles).then(|| ui.box_size(dom.sheet).w / zoom);
-		let placed = composer.map(|c| Rise::of(ui, cx.st, c, caret, want, tiles_w, ps.barred));
+		let reach = match (ps.barred, ps.up) {
+			(false, _) => Reach::Anywhere,
+			(true, false) => Reach::Beside,
+			(true, true) => Reach::Above,
+		};
+		let placed = composer.map(|c| Rise::of(ui, cx.st, c, caret, want, tiles_w, reach));
 		if placed != ps.placed {
 			if let Some(r) = placed {
 				ui.toggle_class(root, "drop", r.at == Toward::Below);
@@ -171,23 +176,39 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	// first placement lands at once instead of gliding in from where the
 	// unplaced sheet sat (the layer's edge).
 	ui.toggle_class(root, "moored", ps.placed.is_some());
+	// A list reading up keeps its selection by the bar as its height
+	// changes (the pane resizes, the room above the composer shrinks).
+	let view_h = ui.client_size(dom.scroll).h;
+	if ps.up && (view_h - ps.view_h).abs() > 0.5 {
+		ps.reveal = true;
+	}
+	ps.view_h = view_h;
 	if ps.reveal {
 		ps.reveal = false;
-		if let Some(i) = ps.selected_index() {
-			let y = ui.offset_in(dom.rows, dom.scroll)[1] + ui.item_top(dom.rows, i);
-			let kz = ps.kz(zoom);
-			let h = ps.entry_h(i) * kz;
-			let (left, current) = {
-				let s = ui.node(dom.scroll).scroll;
-				(s.x, s.y)
-			};
-			let view_h = ui.client_size(dom.scroll).h;
-			// Keep the sticky header's height clear above the row.
-			let group = ps.density().group_h() * kz;
-			let at = list::reveal_offset(y - group, h + group, current, view_h, RevealAt::Nearest);
-			if (at - current).abs() > 0.5 {
-				ui.scroll_to(dom.scroll, left, at.max(0.0), ScrollBehavior::Instant);
-			}
+		let (left, current) = {
+			let s = ui.node(dom.scroll).scroll;
+			(s.x, s.y)
+		};
+		let last = ps.entries.len().checked_sub(1);
+		let at = match ps.selected_index() {
+			// A list reading up shows its end by the bar, its padding too,
+			// while the bar's item (no row) or the row by the bar is selected.
+			i if ps.up && (i.is_none() || i == last) => Some(ui.scroll_size(dom.scroll).h - view_h),
+			Some(i) => {
+				let y = ui.offset_in(dom.rows, dom.scroll)[1] + ui.item_top(dom.rows, i);
+				let kz = ps.kz(zoom);
+				let h = ps.entry_h(i) * kz;
+				// Keep the sticky header's height clear above the row.
+				let group = ps.density().group_h() * kz;
+				Some(list::reveal_offset(y - group, h + group, current, view_h, RevealAt::Nearest))
+			},
+			None => None,
+		};
+		if let Some(at) = at
+			&& (at - current).abs() > 0.5
+		{
+			ui.scroll_to(dom.scroll, left, at.max(0.0), ScrollBehavior::Instant);
+			ps.sticky(ui);
 		}
 	}
 	// The tab chips scroll inside the row's wrap (`div.pk-tabs-in`). A
@@ -279,6 +300,20 @@ pub(super) struct Rise {
 	pub(super) at:    Toward,
 }
 
+/// Where a sheet anchored to the composer may go ([`Rise::of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reach {
+	/// By the caret while one is drawn, else beside the composer, over it
+	/// when neither side has room ([`Rise::beside`]).
+	Anywhere,
+	/// Beside the composer, never over it: a sheet with a scope bar
+	/// ([`Rise::clear_of`]).
+	Beside,
+	/// Above the composer, whatever room is there: a list reading up from
+	/// its scope bar (`flow: "up"`).
+	Above,
+}
+
 /// Which way a sheet anchored to the composer goes ([`Rise::beside`],
 /// [`Rise::by_caret`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,10 +334,10 @@ pub(super) enum Toward {
 impl Rise {
 	/// Where the sheet goes when `want` px tall, `width` wide (else as wide as
 	/// [`Rise::width`] makes it): by `caret` while one is drawn
-	/// ([`Rise::by_caret`]), else beside `composer` ([`Rise::beside`]). A
-	/// sheet with a scope bar (`barred`) is always beside the composer, never
-	/// over it ([`Rise::clear_of`]), and as wide ([`Rise::bar_width`]): the
-	/// bar keeps its place as the draft's token and the caret move.
+	/// ([`Rise::by_caret`]), else beside `composer` ([`Rise::beside`]), as
+	/// far as `reach` lets it. A sheet with a scope bar is always beside the
+	/// composer and as wide ([`Rise::bar_width`]): the bar keeps its place as
+	/// the draft's token and the caret move.
 	fn of<A: 'static>(
 		ui: &Ui<A>,
 		st: &State,
@@ -310,7 +345,7 @@ impl Rise {
 		caret: Option<NodeId>,
 		want: f32,
 		width: Option<f32>,
-		barred: bool,
+		reach: Reach,
 	) -> Self {
 		let layer = st.regions[2];
 		let (lr, mut cr) = (ui.rect_now(layer), ui.rect_now(composer));
@@ -333,17 +368,21 @@ impl Rise {
 		let composer = local(cr);
 		let width = width
 			.unwrap_or_else(|| {
-				if barred {
-					Self::bar_width(size, composer.w)
-				} else {
+				if reach == Reach::Anywhere {
 					Self::width(size, composer.w)
+				} else {
+					Self::bar_width(size, composer.w)
 				}
 			})
 			.min(size.w - 2.0 * RISE_GAP);
-		match caret.filter(|_| !barred) {
-			Some(k) => Self::by_caret(size, local(ui.rect_now(k)), want, width),
-			None if barred => Self::clear_of(size, composer, want, width),
-			None => Self::beside(size, composer, want, width),
+		match (reach, caret) {
+			(Reach::Anywhere, Some(k)) => Self::by_caret(size, local(ui.rect_now(k)), want, width),
+			(Reach::Anywhere, None) => Self::beside(size, composer, want, width),
+			(Reach::Beside, _) => Self::clear_of(size, composer, want, width),
+			(Reach::Above, _) => {
+				let above = (composer.y - 2.0 * RISE_GAP).max(0.0);
+				Self::toward(size, composer, width, Toward::Above, above)
+			},
 		}
 	}
 

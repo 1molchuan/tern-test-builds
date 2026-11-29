@@ -87,6 +87,22 @@ fn a_composer_sheet_covers_the_composer_when_no_side_has_room() {
 }
 
 #[test]
+fn a_list_reading_up_keeps_each_group_header_over_its_items() {
+	let g = |l: &str| Entry::Group { label: vec![Span::plain(l)], count: None };
+	let i = |id: &str| Entry::Item(id.to_owned());
+	// The first item goes to the bar; the rest read up from it.
+	let (lead, up) = upward(vec![g("Files"), i("a"), i("b"), i("c"), g("Sessions"), i("d")]);
+	assert_eq!(lead.as_deref(), Some("a"));
+	assert_eq!(up, vec![g("Sessions"), i("d"), g("Files"), i("c"), i("b")]);
+	// A group the lead leaves empty goes with it.
+	let (_, up) = upward(vec![g("Files"), i("a"), g("Sessions"), i("d")]);
+	assert_eq!(up, vec![g("Sessions"), i("d")]);
+	// Items before any header read up too, under the groups.
+	let (_, up) = upward(vec![i("a"), i("b"), i("c"), g("More"), i("d")]);
+	assert_eq!(up, vec![g("More"), i("d"), i("c"), i("b")]);
+}
+
+#[test]
 fn a_sheet_with_a_scope_bar_never_covers_the_composer() {
 	let layer = gfx::Size { w: 900.0, h: 600.0 };
 	let composer = gfx::Rect { x: 40.0, y: 10.0, w: 820.0, h: 420.0 };

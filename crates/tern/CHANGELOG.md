@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 
 - Close empty sessions (Settings › Sessions › Closing) is on by default: a session closes along with its last tab unless you turned the setting off
 
+#### omp & agent chats
+
+- omp's `@` mention list now reads upward from its search bar, which shows the best match completing what you typed; ↑ moves up through the rest (needs the latest omp)
+
 ### Fixed
 
 - Screenshots agents take of a page in a small browser picture in picture are no longer blurry on Linux

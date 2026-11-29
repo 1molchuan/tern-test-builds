@@ -33,6 +33,10 @@
 //! bar is where the query is typed: `query` is the range of that editor's
 //! text it stands for, which the editor then leaves, with its caret, out of
 //! its drawing ([`view::elide`], `.sq-held`), and the pill draws the caret.
+//! With `flow: "up"` (`.flow-up`) the list reads up from the bar and the
+//! sheet always rises: the first item lives in the bar instead of a row
+//! ([`upward`]), so no row is lit while it is selected, and the sheet hides
+//! when it is the only match (`.lone`).
 //!
 //! `layout: "tiles"` draws the items left to right as tiles instead of the
 //! list (`div.pk-tiles`), the lit one's (`selected`) or the hovered one's
@@ -51,7 +55,8 @@
 //!
 //! DOM: `div.sf-picker.sz-<size>.lay-<layout>[.pv-side|.pv-below|.pv-none]
 //! [.narrow][.pv-hide][.has-cur][.no-title][.fold-esc][.fold-keys]
-//! [.at-composer][.drop][.moored][.sc-rail][.sq-bar][.sq-held][.filtering] >
+//! [.at-composer][.drop][.moored][.sc-rail][.sq-bar][.sq-held][.filtering]
+//! [.flow-up][.lone] >
 //! [div.pk-dim, div.pk-sheet(role=dialog) > [
 //! div.pk-head > [span.pk-ic, div.pk-title, button.pk-scopebtn,
 //! div.pk-search, span.pk-count, span.pk-hacts, button.pk-esc], div.pk-body >
@@ -628,6 +633,29 @@ enum Entry {
 	Item(String),
 }
 
+/// `entries` as a list reading up from its bar draws them, top to bottom,
+/// and the first item, which the bar shows instead of a row
+/// ([`PickerState::lead`]): the groups last first and each one's items last
+/// first, every group's header still over its items; a group the lead
+/// leaves empty goes.
+fn upward(entries: Vec<Entry>) -> (Option<String>, Vec<Entry>) {
+	let mut lead = None;
+	let mut groups: Vec<Vec<Entry>> = Vec::new();
+	for entry in entries {
+		match entry {
+			Entry::Item(id) if lead.is_none() => lead = Some(id),
+			Entry::Item(_) if let Some(group) = groups.last_mut() => group.push(entry),
+			_ => groups.push(vec![entry]),
+		}
+	}
+	groups.retain(|group| group.iter().any(|e| matches!(e, Entry::Item(_))));
+	for group in &mut groups {
+		let head = usize::from(matches!(group.first(), Some(Entry::Group { .. })));
+		group[head..].reverse();
+	}
+	(lead, groups.into_iter().rev().flatten().collect())
+}
+
 // ---------------------------------------------------------------- state
 
 /// The sheet's fixed elements.
@@ -913,6 +941,15 @@ struct PickerState {
 	barred:       bool,
 	/// The scope bar, once a `search: "bar"` built it.
 	bar:          Option<bar::Bar>,
+	/// The list reads up from the bar (`flow: "up"`): the first entry sits
+	/// by it, at the bottom ([`upward`]), and the sheet always rises.
+	up:           bool,
+	/// A list reading up: its first item, which the bar shows in place of a
+	/// row; selected (as it opens), no row is lit.
+	lead:         Option<String>,
+	/// The list's visible height at the last fit: a list reading up reveals
+	/// its selection again when it changes.
+	view_h:       f32,
 	/// Its anchor editor leaves the query's range out of its drawing for
 	/// the bar (`anchor.query`, [`view::elide`]).
 	elides:       bool,

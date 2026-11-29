@@ -29,10 +29,15 @@
 //! Without `-stencil-shape` (no `stencil_effects::Effects` in the app) the
 //! parts are plain boxes (`.plain`) that switch at once.
 //!
-//! DOM: `div.pk-sbar[.plain][.scoped][data-icon] > [span.pk-sb-body,
+//! The pill completes the query with the selected item ([`Bar::complete`]):
+//! what accepting it adds, dim after the query, else its label after a gap;
+//! its icon, dim, in place of the search glyph (the active scope's stays);
+//! and its fact in place of the active scope's count.
+//!
+//! DOM: `div.pk-sbar[.plain][.scoped][.ghosted][data-icon] > [span.pk-sb-body,
 //! span.pk-sb-shade > span.pk-sb-cast, span.pk-sb-edge, span.pk-sb-rim,
 //! span.pk-sb-ring, div.pk-sb-pill[.face-a|.face-b] >
-//! [button.pk-sb-lead, div.pk-search, span.pk-sb-n],
+//! [button.pk-sb-lead, div.pk-search, span.pk-sb-gh[.label], span.pk-sb-n],
 //! div.pk-sb-pill.pk-sb-hot(aria-hidden) > [span.pk-sb-lead, span.pk-sb-gap,
 //! span.pk-sb-n], div.pk-sb-row(role=tablist) >
 //! button.pk-sb[.off](role=tab)…]`.
@@ -242,6 +247,16 @@ struct Motion {
 	bodies: Vec<Body>,
 }
 
+/// How the pill completes the query with the selected item ([`Bar::complete`]).
+pub(super) enum Ghost {
+	/// No item is selected.
+	None,
+	/// What accepting it adds after the query (`completion`), dim after it.
+	Rest(String),
+	/// It does not extend the query: its label, dim after a gap.
+	Label(String),
+}
+
 /// The scope bar's parts and motion ([`PickerState::bar`]).
 pub(super) struct Bar {
 	root:    NodeId,
@@ -253,8 +268,17 @@ pub(super) struct Bar {
 	pill:    NodeId,
 	/// The pill's leading icon: the active scope's, else the search glyph.
 	lead:    NodeId,
-	/// The active scope's count, at the pill's end.
+	/// The selected item completing the query ([`Bar::complete`]).
+	ghost:   NodeId,
+	/// The selected item's fact, else the active scope's count, at the
+	/// pill's end.
 	count:   NodeId,
+	/// The active scope's count.
+	scope_n: String,
+	/// The selected item's fact, shown in the count's place.
+	fact:    Option<String>,
+	/// The selected item's icon, shown in the search glyph's place.
+	item_ic: Option<Icon>,
 	/// The pill's active face (`aria-hidden`, laid over the pill): the
 	/// active scope's icon and count in its hue, revealed by the ring's
 	/// moving hue as the scope changes ([`Bar::flow`]) rather than faded.
@@ -300,6 +324,7 @@ pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
 	let ring = layer(ui, "pk-sb-ring");
 	let pill = el(ui, bar, Tag::Div, "pk-sb-pill");
 	let lead = el(ui, pill, Tag::Button, "pk-sb-lead");
+	let ghost = el(ui, pill, Tag::Span, "pk-sb-gh sf-hidden");
 	let count = el(ui, pill, Tag::Span, "pk-sb-n");
 	// The active face over the pill: the same box and parts, the search's
 	// room a spacer.
@@ -319,7 +344,11 @@ pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
 		ring,
 		pill,
 		lead,
+		ghost,
 		count,
+		scope_n: String::new(),
+		fact: None,
+		item_ic: None,
 		hot,
 		hot_ic,
 		hot_n,
@@ -356,10 +385,52 @@ impl Bar {
 	}
 
 	/// Puts the picker's search line `search` in the pill, between its lead
-	/// and its count.
+	/// and the completion.
 	pub(super) fn adopt<A: 'static>(&mut self, ui: &mut Ui<A>, search: NodeId) {
-		ui.insert_before(self.pill, search, Some(self.count));
+		ui.insert_before(self.pill, search, Some(self.ghost));
 		self.search = Some(search);
+	}
+
+	/// Completes the query with the selected item (`ghost`), and shows its
+	/// `icon` in place of the search glyph and its `fact` in place of the
+	/// active scope's count.
+	pub(super) fn complete<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		ghost: Ghost,
+		icon: Option<Icon>,
+		fact: Option<String>,
+	) {
+		let (text, label) = match ghost {
+			Ghost::None => (String::new(), false),
+			Ghost::Rest(rest) => (rest, false),
+			Ghost::Label(label) => (label, true),
+		};
+		ui.toggle_class(self.root, "ghosted", !text.is_empty());
+		ui.toggle_class(self.ghost, "sf-hidden", text.is_empty());
+		ui.toggle_class(self.ghost, "label", label);
+		ui.set_text(self.ghost, &text);
+		self.fact = fact;
+		self.show_n(ui);
+		self.item_ic = icon;
+		self.show_lead(ui);
+	}
+
+	/// The pill's leading icon: the active scope's, else the selected item's,
+	/// else the search glyph.
+	fn show_lead<A: 'static>(&self, ui: &mut Ui<A>) {
+		let scope = self.active.and_then(|i| self.scopes[i].icon);
+		chips::set_icon(ui, self.lead, Some(scope.or(self.item_ic).unwrap_or(Icon::Search)));
+	}
+
+	/// Shows the selected item's fact at the pill's end, else the active
+	/// scope's count.
+	fn show_n<A: 'static>(&self, ui: &mut Ui<A>) {
+		let n = self.fact.as_deref().unwrap_or(&self.scope_n);
+		if ui.text_content(self.count) != n {
+			ui.set_text(self.count, n);
+			ui.set_text(self.hot_n, n);
+		}
 	}
 
 	/// Whether a query is typed (`typing`): the pill then takes the whole
@@ -439,7 +510,7 @@ impl Bar {
 		let cur = at.map(|i| &self.scopes[i]);
 		ui.toggle_class(self.root, "scoped", cur.is_some());
 		set_attr_opt(ui, self.root, "data-icon", cur.and_then(|s| s.icon).map(Icon::name));
-		chips::set_icon(ui, self.lead, Some(cur.and_then(|s| s.icon).unwrap_or(Icon::Search)));
+		self.show_lead(ui);
 		// The lead gives the active scope up, as its bubble took it.
 		set_attr_opt(ui, self.lead, "data-pk", cur.map(|_| "scope"));
 		set_attr_opt(ui, self.lead, "data-v", cur.map(|s| s.id.as_str()));
@@ -447,11 +518,8 @@ impl Bar {
 		set_attr_opt(ui, self.lead, "aria-pressed", cur.map(|_| "true"));
 		set_attr_opt(ui, self.lead, "aria-hidden", cur.is_none().then_some("true"));
 		set_attr_opt(ui, self.lead, "title", cur.map(|s| s.tip.as_str()));
-		let count = cur.and_then(|s| s.count).map_or_default(thousands);
-		if ui.text_content(self.count) != count {
-			ui.set_text(self.count, &count);
-			ui.set_text(self.hot_n, &count);
-		}
+		self.scope_n = cur.and_then(|s| s.count).map_or_default(thousands);
+		self.show_n(ui);
 		chips::set_icon(ui, self.hot_ic, cur.and_then(|s| s.icon));
 		for (i, scope) in self.scopes.iter().enumerate() {
 			let on = Some(i) == at;

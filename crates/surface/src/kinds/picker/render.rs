@@ -173,6 +173,14 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ps.homed = false;
 		ps.drawn.remove("bar");
 	}
+	// A list reading up from its bar (`flow: "up"`): the first entry sits by
+	// the bar, at the bottom, and the sheet always rises.
+	let up = barred && p.str("flow") == Some("up");
+	if up != ps.up {
+		ps.up = up;
+		ui.toggle_class(root, "flow-up", up);
+		ps.drawn.remove("order");
+	}
 	// The bar is where the query is typed (`anchor.query`): its anchor
 	// editor leaves that part of its text, and its caret, to the pill.
 	let elided = ps
@@ -395,7 +403,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let folded = ps.phone.is_some() && p.str("noun") == Some("roles");
 		let tracked = ps.selection_in_view(ui, ps.kz(cx.st.zoom));
 		let old = std::mem::take(&mut ps.entries);
-		ps.entries = if p.get("order").is_some() {
+		let entries = if p.get("order").is_some() {
 			order
 				.iter()
 				.filter_map(|o| match o {
@@ -423,11 +431,18 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			ids.sort_by_key(|(i, _)| *i);
 			ids.into_iter().map(|(_, id)| Entry::Item(id)).collect()
 		};
+		(ps.lead, ps.entries) = if ps.up {
+			upward(entries)
+		} else {
+			(None, entries)
+		};
 		arrive = old != ps.entries && !old.is_empty();
 		// Rows coming and going keep a selection the reader was watching in
 		// view; a list scrolled away from it stays put however the live
-		// updates (costs ticking, new activity) reshuffle it.
-		ps.reveal |= old.is_empty() || layout != ps.layout || (tracked && old != ps.entries);
+		// updates (costs ticking, new activity) reshuffle it. A list reading
+		// up stays by its bar.
+		ps.reveal |=
+			old.is_empty() || layout != ps.layout || ((tracked || ps.up) && old != ps.entries);
 		ps.layout = layout;
 		ps.sync_entries(ui, ps.kz(cx.st.zoom));
 		ps.generation += 1;
@@ -463,6 +478,45 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	} else {
 		ui.add_class(dom.selbar, "sf-hidden");
 		ui.remove_attr(dom.rows, "aria-activedescendant");
+	}
+
+	// The bar completes the query with the selected item: what accepting it
+	// adds (`completion`), else the rest of its label when that extends the
+	// query, else its label; its icon in place of the search glyph, and its
+	// last text fact in place of the scope's count.
+	if ps.barred
+		&& changed(
+			&mut ps.drawn,
+			"ghost",
+			&json!([get("completion"), get("query"), ps.selected, ps.generation]),
+		)
+		&& let Some(bar) = &mut ps.bar
+	{
+		let item = ps.selected.as_ref().and_then(|id| ps.items.get(id));
+		let q = query.unwrap_or_default();
+		let ghost = match (p.str("completion").filter(|c| !c.is_empty()), item) {
+			(Some(rest), _) => bar::Ghost::Rest(rest.to_owned()),
+			(None, Some(item)) => {
+				let label = text::plain(&item.label);
+				match label.get(..q.len()) {
+					Some(head) if !q.is_empty() && head.eq_ignore_ascii_case(q) => {
+						bar::Ghost::Rest(label[q.len()..].to_owned())
+					},
+					_ => bar::Ghost::Label(label),
+				}
+			},
+			(None, None) => bar::Ghost::None,
+		};
+		let fact = item.and_then(|item| {
+			ps.columns
+				.iter()
+				.rev()
+				.find_map(|c| match item.fact(&c.id)? {
+					Fact::Text(t) => Some(text::plain(t)).filter(|t| !t.is_empty()),
+					Fact::Num(_) => None,
+				})
+		});
+		bar.complete(ui, ghost, item.and_then(|item| item.icon), fact);
 	}
 
 	if layout == Layout::Tiles
@@ -547,12 +601,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		picker_phone::render(ui, ph, &ps.drawn, p.get("level").is_some());
 	}
 
-	// Count, states.
+	// Count, states. The bar's item (a list reading up) counts: it matched.
 	let shown = ps
 		.entries
 		.iter()
 		.filter(|e| matches!(e, Entry::Item(_)))
-		.count() as u64;
+		.count() as u64
+		+ u64::from(ps.lead.is_some());
+	// Only the bar's item matched: no row is left for the sheet.
+	ui.toggle_class(root, "lone", ps.lead.is_some() && ps.entries.is_empty());
 	let total = p.count("total").map(|t| t as u64);
 	let count = match (state, total) {
 		("loading", _) => "…".to_owned(),
