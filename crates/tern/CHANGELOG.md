@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - **Built-in manual**: `tern docs` lists Tern's documentation, `tern docs guide/remote` (or a page's title) prints a page, and `tern docs search WORD…` finds where something is covered, offline (`--json` for scripts)
 - **Files & Editor settings**: one Settings page gathers the Files pane, how Markdown opens, line numbers, wrapping, auto-save and your external editor
 - Send to Agent… in a file's ⋯ menu, its context menu and the Files pane puts the file's path in an agent's prompt, unsent; with several agents you pick which
+- A code file's toolbar shows its encoding and line endings, and its size and modified time on hover
 - Settings search finds everyday words such as "dark mode", "word wrap" and "vscode"
 
 #### omp & agent chats

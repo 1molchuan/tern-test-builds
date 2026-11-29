@@ -194,6 +194,20 @@ impl FileView {
 			self.head.updated = Some((now, chip));
 		}
 		ui.toggle_class(self.root, "read-only", status.read_only.is_some());
+		// The facts' tooltip: the rest of what is known about the file.
+		let tip = [
+			status.size.map(crate::file::human_size),
+			status.modified.as_ref().map(|m| tr!("file_status.modified_at", when = m.as_str())),
+		]
+		.into_iter()
+		.flatten()
+		.collect::<Vec<_>>()
+		.join(" · ");
+		if tip.is_empty() {
+			ui.remove_attr(self.head.facts, "title");
+		} else {
+			ui.set_attr(self.head.facts, "title", tip);
+		}
 		log_status(&old, status);
 		self.disk.shown = Some(status.clone());
 		self.sync_touch(ui);

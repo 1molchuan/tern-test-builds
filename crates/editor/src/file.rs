@@ -270,6 +270,11 @@ pub struct Status {
 	/// The host saves edits by itself (auto-save): a finger's toolbar
 	/// offers Save only without it.
 	pub auto_save:   bool,
+	/// The text's encoding, as the toolbar's facts name it (`UTF-8`); `None`
+	/// for what is not text.
+	pub encoding:    Option<String>,
+	/// The text's line endings (`LF`, `CRLF`, `Mixed`).
+	pub eol:         Option<String>,
 }
 
 /// A file block's view (see the module docs).
@@ -1180,7 +1185,17 @@ impl FileView {
 	/// hex offset; empty while nothing is shown.
 	pub fn summary(&self) -> String {
 		match self.mode {
-			Mode::Text | Mode::Source => self.views.code.as_ref().map(CodeView::summary),
+			Mode::Text | Mode::Source => self.views.code.as_ref().map(|code| {
+				// `Ln 12, Col 4 · UTF-8 · LF`: where the caret is, then how the
+				// file is stored (what Reopen with Encoding and Line Endings
+				// change).
+				let mut facts = code.summary();
+				for part in self.disk.shown.iter().flat_map(|s| [&s.encoding, &s.eol]).flatten() {
+					facts.push_str(" · ");
+					facts.push_str(part);
+				}
+				facts
+			}),
 			Mode::Rendered => self
 				.views
 				.markdown

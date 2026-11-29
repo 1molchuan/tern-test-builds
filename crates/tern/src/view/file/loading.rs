@@ -234,5 +234,15 @@ pub(super) fn status(
 		saving: doc.saving.is_some_and(|at| now - at >= SAVING_MS),
 		save_failed: doc.save_failed.clone(),
 		auto_save: false,
+		encoding: doc
+			.text
+			.as_ref()
+			.filter(|_| !note)
+			.map(|t| t.borrow().meta.stored.encoding.name().to_owned()),
+		eol: doc
+			.text
+			.as_ref()
+			.filter(|_| !note)
+			.map(|t| t.borrow().meta.stored.eol.localized_label().into_owned()),
 	}
 }

@@ -96,6 +96,7 @@ external = "Opens in the default app."
 no_preview = "No preview for this format."
 
 [file_status]
+modified_at = "Modified {when}"
 saving = "Saving"
 edited = "Edited"
 saving_hint = "Saving…"
