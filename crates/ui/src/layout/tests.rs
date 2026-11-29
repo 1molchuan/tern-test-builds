@@ -464,6 +464,30 @@ fn widest_table_shrink_keeps_short_columns_whole() {
 	assert!((widest.iter().sum::<f32>() - 400.0).abs() < 0.05, "{widest:?}");
 }
 
+#[test]
+fn percent_max_width_chip_widens_its_table_column_to_its_longest_word() {
+	// A chip that wraps inside its own box (inline-block, `max-width: 100%`)
+	// adds its own min-content width to its cell's: the column fits the
+	// chip's longest word instead of the word overflowing a narrow column.
+	let mut d = doc(
+		"table{width:300px;border-collapse:collapse}td{padding:0}code{display:inline-block;\
+		 max-width:100%;padding:0 5px}.probe{display:inline-block;padding:0 5px}",
+	);
+	let body = d.body();
+	let probe = el(&mut d, body, Tag::Span, "probe");
+	d.append_text(probe, "moonshotai_kimi_k3");
+	let table = table_in(&mut d, "");
+	let tr = el(&mut d, table, Tag::Tr, "");
+	let cell = el(&mut d, tr, Tag::Td, "");
+	let code = el(&mut d, cell, Tag::Code, "");
+	d.append_text(code, "moonshotai_kimi_k3 base");
+	td(&mut d, tr, "a cell of prose long enough to want every pixel the table can give it", &[]);
+	d.flush();
+	let word = rect(&d, probe).w;
+	assert!(rect(&d, cell).w >= word - 0.05, "{:?} vs {word}", rect(&d, cell));
+	assert!(rect(&d, code).w >= word - 0.05, "{:?} vs {word}", rect(&d, code));
+}
+
 /// A `table` in a `div.{class}`.
 fn table_in(d: &mut Document, class: &str) -> NodeId {
 	let body = d.body();

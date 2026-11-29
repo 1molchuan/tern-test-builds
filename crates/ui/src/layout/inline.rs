@@ -442,7 +442,23 @@ fn clips(cs: &ComputedStyle) -> bool {
 }
 
 impl Tree<'_> {
-	/// Sizes atomic inline box `node` for line width `limit`: margin-box size,
+	/// The width box `node` of an IFC resolves percentages against, in lines
+	/// `limit` wide of a containing block `cb` wide (`None` while measuring
+	/// intrinsic sizes). Replaced boxes and fields take the lines' width, so
+	/// a percentage `width` or `max-width` lets them shrink to nothing in
+	/// min-content lines (CSS Sizing 3 §5.2.2); any other box leaves such a
+	/// percentage out of its contribution (§5.2.1): a `max-width: 100%`
+	/// inline-block adds its own min-content width, as wide as its longest
+	/// word.
+	fn basis(&self, node: NodeId, limit: Option<f32>, cb: Option<f32>) -> Option<f32> {
+		match self.doc.nodes[node].layout.data.kind {
+			Kind::Leaf | Kind::Input => limit,
+			_ => cb,
+		}
+	}
+
+	/// Sizes atomic inline box `node` for line width `limit`, its percentages
+	/// resolving against `basis` ([`Self::basis`]): margin-box size,
 	/// baseline from the margin-box top (shifted by a `vertical-align` length;
 	/// the margin-box bottom for line-relative `top`/`bottom`, which the text
 	/// layout places by edges), border-box size and margins.
@@ -450,11 +466,12 @@ impl Tree<'_> {
 		&mut self,
 		node: NodeId,
 		limit: Option<f32>,
+		basis: Option<f32>,
 	) -> (gfx::Size, f32, gfx::Size, gfx::Insets) {
 		let cs = computed(self.doc, node);
-		let m = edges(&cs, MARGIN, limit.unwrap_or(0.0));
-		let parent = Size { width: limit, height: None };
-		let width = self.fit_width(node, limit, m);
+		let m = edges(&cs, MARGIN, basis.unwrap_or(0.0));
+		let parent = Size { width: basis, height: None };
+		let width = self.fit_width(node, limit, basis, m);
 		let out = self.size_of(node, Some(width), AvailableSpace::Definite(width), parent);
 		let height = out.size.height;
 		let align = cs.keyword(P::VerticalAlign);
@@ -486,7 +503,7 @@ impl Tree<'_> {
 				Bfc::Own,
 			);
 			self
-				.atomic_baseline(node, &cs, full.baselines.first, height, limit.unwrap_or(0.0))
+				.atomic_baseline(node, &cs, full.baselines.first, height, basis.unwrap_or(0.0))
 				.unwrap_or(height + m.bottom)
 		};
 		// `vertical-align: <length>` raises the box that far above the parent
@@ -506,11 +523,17 @@ impl Tree<'_> {
 
 impl Tree<'_> {
 	/// The border-box width of atomic inline or floated box `node` with
-	/// margins `m` (top, right, bottom, left) in a line `limit` wide:
-	/// shrink-to-fit (CSS 2.1 §10.3.9, §10.3.5), its max-content width when
-	/// the line is unbounded.
-	fn fit_width(&mut self, node: NodeId, limit: Option<f32>, m: gfx::Insets) -> f32 {
-		let parent = Size { width: limit, height: None };
+	/// margins `m` (top, right, bottom, left) in a line `limit` wide, its
+	/// percentages resolving against `basis`: shrink-to-fit (CSS 2.1
+	/// §10.3.9, §10.3.5), its max-content width when the line is unbounded.
+	fn fit_width(
+		&mut self,
+		node: NodeId,
+		limit: Option<f32>,
+		basis: Option<f32>,
+		m: gfx::Insets,
+	) -> f32 {
+		let parent = Size { width: basis, height: None };
 		let max = self
 			.size_of(node, None, AvailableSpace::MaxContent, parent)
 			.size
@@ -527,27 +550,34 @@ impl Tree<'_> {
 		}
 	}
 
-	/// Sizes float `node` among the inline content of a line `limit` wide:
-	/// its border-box size and margins (top, right, bottom, left).
-	fn float_box(&mut self, node: NodeId, limit: Option<f32>) -> (gfx::Size, gfx::Insets) {
+	/// Sizes float `node` among the inline content of a line `limit` wide,
+	/// its percentages resolving against `basis` ([`Self::basis`]): its
+	/// border-box size and margins (top, right, bottom, left).
+	fn float_box(
+		&mut self,
+		node: NodeId,
+		limit: Option<f32>,
+		basis: Option<f32>,
+	) -> (gfx::Size, gfx::Insets) {
 		let cs = computed(self.doc, node);
-		let m = edges(&cs, MARGIN, limit.unwrap_or(0.0));
-		let width = self.fit_width(node, limit, m);
-		let parent = Size { width: limit, height: None };
+		let m = edges(&cs, MARGIN, basis.unwrap_or(0.0));
+		let width = self.fit_width(node, limit, basis, m);
+		let parent = Size { width: basis, height: None };
 		let out = self.size_of(node, Some(width), AvailableSpace::Definite(width), parent);
 		(gfx::Size::new(width, out.size.height), m)
 	}
 
 	/// Lays out box `node` of an IFC (an atomic inline box or a float) at
-	/// border-box `size` with margins `m` in a line `limit` wide, its margin
-	/// box's top-left corner at `at` from the content origin.
+	/// border-box `size` with margins `m`, its percentages resolving against
+	/// `basis` ([`Self::basis`]), its margin box's top-left corner at `at`
+	/// from the content origin.
 	fn place_in_ifc(
 		&mut self,
 		node: NodeId,
 		size: gfx::Size,
 		m: gfx::Insets,
 		at: Point<f32>,
-		limit: Option<f32>,
+		basis: Option<f32>,
 	) {
 		let (w, h) = (size.w, size.h);
 		let out = self.layout_child(
@@ -555,14 +585,14 @@ impl Tree<'_> {
 			request(
 				RunMode::PerformLayout,
 				Size { width: Some(w), height: Some(h) },
-				Size { width: limit, height: None },
+				Size { width: basis, height: None },
 				Size { width: AvailableSpace::Definite(w), height: AvailableSpace::Definite(h) },
 			),
 			Bfc::Own,
 		);
 		let cs = computed(self.doc, node);
-		let b = edges(&cs, BORDER, limit.unwrap_or(0.0));
-		let pd = edges(&cs, PADDING, limit.unwrap_or(0.0));
+		let b = edges(&cs, BORDER, basis.unwrap_or(0.0));
+		let pd = edges(&cs, PADDING, basis.unwrap_or(0.0));
 		let data = &mut self.doc.nodes[node].layout.data;
 		data.placed = true;
 		data.unrounded = Layout {
@@ -725,10 +755,18 @@ pub(super) fn measure(
 		AvailableSpace::MinContent => Some(0.0),
 		AvailableSpace::MaxContent => None,
 	});
+	// The containing block's width: min-content lines are zero wide, but
+	// that is no width the boxes on them can resolve percentages against.
+	let cb = if known.width.is_none() && inputs.available_space.width == AvailableSpace::MinContent {
+		None
+	} else {
+		limit
+	};
 	let mut changed = false;
 	for i in 0..tree.doc.layout.anon[k].atomics.len() {
 		let atomic = tree.doc.layout.anon[k].atomics[i];
-		let (outer, baseline, size, margin) = tree.atomic_box(atomic.node, limit);
+		let basis = tree.basis(atomic.node, limit, cb);
+		let (outer, baseline, size, margin) = tree.atomic_box(atomic.node, limit, basis);
 		let a = &mut tree.doc.layout.anon[k];
 		if let text::InlineItem::Box { width, height, baseline: b, .. } = &mut a.items[atomic.item]
 			&& (*width != outer.w || *height != outer.h || *b != baseline)
@@ -743,7 +781,8 @@ pub(super) fn measure(
 	}
 	for i in 0..tree.doc.layout.anon[k].floats.len() {
 		let float = tree.doc.layout.anon[k].floats[i];
-		let (size, margin) = tree.float_box(float.node, limit);
+		let basis = tree.basis(float.node, limit, cb);
+		let (size, margin) = tree.float_box(float.node, limit, basis);
 		let a = &mut tree.doc.layout.anon[k];
 		a.floats[i].size = size;
 		a.floats[i].margin = margin;
@@ -871,7 +910,8 @@ pub(super) fn measure(
 			}
 		}
 		for p in placements {
-			tree.place_in_ifc(p.node, p.size, p.margin, p.at, limit);
+			let basis = tree.basis(p.node, limit, cb);
+			tree.place_in_ifc(p.node, p.size, p.margin, p.at, basis);
 		}
 	}
 	output
