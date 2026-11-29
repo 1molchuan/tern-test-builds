@@ -1849,6 +1849,16 @@
 }
 
 /* ---------- layouts */
+/* Resume results: the title anchors both a one-line history row and a matching passage. */
+.sf-picker.snug[data-role='omp.picker.sessions'] .pk-row .pk-label {
+	font-size: 16px;
+	font-weight: 550;
+	line-height: 1.2;
+}
+.sf-picker.snug[data-role='omp.picker.sessions'] .pk-row .pk-detail {
+	font-size: 14px;
+	line-height: 1.25;
+}
 /* cards: two lines, facts stacked right */
 .sf-picker.lay-cards .pk-row {
 	align-items: center;

@@ -2153,8 +2153,8 @@
 }
 
 /* ---------- picker rails: sequences hang off a 1px --l2 rail with nodes */
-/* sessions (card rows): the status dot sits in a 14px hollow node */
-.sf-chat-spine .sf-picker.lay-cards:not(.sz-md) .pk-row:not(.grp)::before {
+/* Card sequences with leading nodes share a rail; text-only search results do not. */
+.sf-chat-spine .sf-picker.lay-cards:not(.sz-md, [data-role='omp.picker.sessions']) .pk-row:not(.grp)::before {
 	content: '';
 	position: absolute;
 	left: 22.5px;
