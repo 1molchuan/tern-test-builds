@@ -1400,7 +1400,9 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 		}
 	});
 	super::phone_swipe::actions(ui, wrap, root, vec![
-		super::phone_swipe::Act::new(tr!("phone.shell.park"), "park", move |app| park_tab(app, tab_id)),
+		super::phone_swipe::Act::new(tr!("phone.shell.park"), "park", move |app| {
+			park_tab(app, tab_id)
+		}),
 		super::phone_swipe::Act::new(tr!("phone.shell.close"), "close", move |app| {
 			close_swiped(app, Target::Tab(tab_id))
 		}),
@@ -1435,7 +1437,9 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 		ui.set_attr(p.live, "hidden", !pane.busy);
 		deck::mount(ui, p.dk, &Deck { cards: vec![pane.card], ..Deck::default() }, None);
 		super::phone_swipe::actions(ui, wrap, p.root, vec![
-			super::phone_swipe::Act::new(tr!("phone.shell.park"), "park", move |app| park_panes(app, &[id])),
+			super::phone_swipe::Act::new(tr!("phone.shell.park"), "park", move |app| {
+				park_panes(app, &[id])
+			}),
 			super::phone_swipe::Act::new(tr!("phone.shell.close"), "close", move |app| {
 				close_swiped(app, Target::Pane(id))
 			}),

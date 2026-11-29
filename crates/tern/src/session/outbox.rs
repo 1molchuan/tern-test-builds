@@ -148,7 +148,7 @@ impl Outbox {
 			.position(|(_, root, _)| root == place)?;
 		let (at, _, commit) = self.commit_toasts.remove(index);
 		self.toasts.remove(at);
-		for (next, _, _) in &mut self.commit_toasts[index..] {
+		for (next, ..) in &mut self.commit_toasts[index..] {
 			*next -= 1;
 		}
 		Some(commit)

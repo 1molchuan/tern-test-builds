@@ -15,9 +15,7 @@
 //!
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
-use stencil_i18n::tr;
-use std::num::NonZero;
-use std::sync::Arc;
+use std::{num::NonZero, sync::Arc};
 
 use stencil_db::sqlite::{
 	conn::generate_savepoint_name,
@@ -25,6 +23,7 @@ use stencil_db::sqlite::{
 	ops::{Op, Reply},
 	schema::{Create, Field, Index, IndexedColumn, Order, Schema, Table},
 };
+use stencil_i18n::tr;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Dialog, DialogHandle, DialogSize, Empty, EmptySize, FieldHandle,
 	Select, SelectHandle, SelectOption, TextField, ToastLevel, Toolbar, form,

@@ -204,7 +204,9 @@ pub fn answer(
 			(alert.window().sheetParent(), NSModalResponseCancel)
 		},
 		_ => {
-			return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.wrong_answer").into_owned()));
+			return Err(HostError::Failed(
+				stencil_i18n::tr!("dialog_error.wrong_answer").into_owned(),
+			));
 		},
 	};
 	let window = window.ok_or_else(|| {

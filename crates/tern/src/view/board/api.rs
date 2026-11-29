@@ -1,15 +1,17 @@
 //! Model-level board operations shared by Carly and window plugins (the
 //! web client has neither: only the model generations are kept there).
 
-#[cfg(native)]
-use stencil_i18n::tr;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{
+	path::{Path, PathBuf},
+	sync::atomic::{AtomicU64, Ordering},
+};
 
 #[cfg(native)]
 use serde_json::{Value, json};
 #[cfg(native)]
 use stencil_board::{Board, CardId, Date, Meta};
+#[cfg(native)]
+use stencil_i18n::tr;
 
 #[cfg(native)]
 use super::{Phase, io, ops};

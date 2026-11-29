@@ -16,10 +16,7 @@
 
 mod phone;
 
-use std::borrow::Cow;
-
-use stencil_i18n::tr;
-use std::{collections::HashMap, hash::BuildHasher};
+use std::{borrow::Cow, collections::HashMap, hash::BuildHasher};
 
 use stencil_db::sqlite::{
 	Value,
@@ -28,6 +25,7 @@ use stencil_db::sqlite::{
 };
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
+use stencil_i18n::tr;
 use stencil_kit::{
 	CheckState, Checkbox, CheckboxHandle, NumberField, NumberHandle, NumberRange, Select,
 	SelectHandle, SelectOption,

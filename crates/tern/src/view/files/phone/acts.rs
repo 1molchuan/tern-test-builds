@@ -253,7 +253,13 @@ pub fn folder_menu(app: &mut Tern, anchor: NodeId) {
 		MenuItem::separator(),
 		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.copy_path"))
 			.lead(Icon::Copy)
-			.on_click(move |app: &mut Tern| copy_text(app, &d5.to_string_lossy(), &stencil_i18n::tr!("files_carly.files_phone_acts.copied_path"))),
+			.on_click(move |app: &mut Tern| {
+				copy_text(
+					app,
+					&d5.to_string_lossy(),
+					&stencil_i18n::tr!("files_carly.files_phone_acts.copied_path"),
+				)
+			}),
 		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.share"))
 			.lead(Icon::Share)
 			.on_click(move |app: &mut Tern| {
@@ -1060,11 +1066,23 @@ fn copy_menu(app: &mut Tern, rel: &[u8]) {
 	let name = super::leaf(app, rel);
 	let abs_s = abs.to_string_lossy().into_owned();
 	let items = vec![
-		item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_path"), Icon::Copy, move |app| copy_text(app, &abs_s, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_path"))),
-		item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_relative_path"), Icon::Copy, move |app| {
-			copy_text(app, &rel_s, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_relative_path"));
+		item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_path"), Icon::Copy, move |app| {
+			copy_text(app, &abs_s, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_path"))
 		}),
-		item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_name"), Icon::Copy, move |app| copy_text(app, &name, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_name"))),
+		item(
+			&stencil_i18n::tr!("files_carly.files_phone_acts.copy_relative_path"),
+			Icon::Copy,
+			move |app| {
+				copy_text(
+					app,
+					&rel_s,
+					&stencil_i18n::tr!("files_carly.files_phone_acts.copied_relative_path"),
+				);
+			},
+		),
+		item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_name"), Icon::Copy, move |app| {
+			copy_text(app, &name, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_name"))
+		}),
 	];
 	// The lift stays: this item opens the next menu in its place.
 	let lift = app.tree.phone.lift.is_some();

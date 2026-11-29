@@ -1308,8 +1308,8 @@ impl Session {
 		let target = self.leaf_under(target);
 		let split = self.id_on(hosts::host_of(target));
 		let placed = self
-			.tab_of(target)
-			.is_some_and(|at| self.tabs[at].root.insert(target, id, split, dir));
+				.tab_of(target)
+				.is_some_and(|at| self.tabs[at].root.insert(target, id, split, dir));
 		if placed {
 			self.focus(id);
 		} else {

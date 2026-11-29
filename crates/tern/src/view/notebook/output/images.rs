@@ -17,19 +17,18 @@
 //! painters. Past [`SPARE`] unheld entries the least recently used are
 //! released, dropping retained SVGs or releasing raster uploads.
 
-use stencil_i18n::tr;
-use std::time::Duration;
 use std::{
 	cell::RefCell,
 	hash::Hasher as _,
 	path::{Path, PathBuf},
 	rc::Rc,
 	sync::Arc,
-	time::SystemTime,
+	time::{Duration, SystemTime},
 };
 
 use stencil_encoding::base64::{decode_forgiving, decode_head};
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_markdown_view::{MarkdownView, OnImage, Picture};
 use stencil_notebook::MimeBundle;

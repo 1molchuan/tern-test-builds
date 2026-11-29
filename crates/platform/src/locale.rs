@@ -178,7 +178,11 @@ mod preferred {
 				.call_method(&list, jni_str!("toLanguageTags"), jni_sig!("()Ljava/lang/String;"), &[])?
 				.l()?;
 			let tags = env.cast_local::<JString>(tags)?.try_to_string(env)?;
-			Ok(tags.split(',').filter(|tag| !tag.is_empty()).map(str::to_owned).collect())
+			Ok(tags
+				.split(',')
+				.filter(|tag| !tag.is_empty())
+				.map(str::to_owned)
+				.collect())
 		})
 		.ok()
 	}
@@ -268,7 +272,9 @@ mod imp {
 		args.push(&JsValue::UNDEFINED);
 		args.push(&options);
 		let formatter = intl("DateTimeFormat", &args)?;
-		let resolved = method(&formatter, "resolvedOptions")?.call0(&formatter).ok()?;
+		let resolved = method(&formatter, "resolvedOptions")?
+			.call0(&formatter)
+			.ok()?;
 		property(&resolved, "hour12")?.as_bool()
 	}
 
@@ -407,11 +413,13 @@ mod imp {
 
 #[cfg(windows)]
 mod imp {
-	use windows_sys::Win32::Globalization::{
-		GetLocaleInfoEx, GetUserDefaultLocaleName, GetUserPreferredUILanguages,
-		LOCALE_SDECIMAL, LOCALE_SSHORTTIME, LOCALE_STHOUSAND, MUI_LANGUAGE_NAME,
+	use windows_sys::Win32::{
+		Globalization::{
+			GetLocaleInfoEx, GetUserDefaultLocaleName, GetUserPreferredUILanguages, LOCALE_SDECIMAL,
+			LOCALE_SSHORTTIME, LOCALE_STHOUSAND, MUI_LANGUAGE_NAME,
+		},
+		System::SystemServices::LOCALE_NAME_MAX_LENGTH,
 	};
-	use windows_sys::Win32::System::SystemServices::LOCALE_NAME_MAX_LENGTH;
 
 	use super::NumberFormat;
 
@@ -433,7 +441,8 @@ mod imp {
 	pub(super) fn languages() -> Vec<String> {
 		let mut count = 0;
 		let mut len = 0;
-		// SAFETY: A null buffer and zero length ask Windows for the required size.
+		// SAFETY: A null buffer and zero length ask Windows for the required
+		// size.
 		let ok = unsafe {
 			GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, std::ptr::null_mut(), &mut len)
 		};
@@ -441,9 +450,7 @@ mod imp {
 			let mut buf = vec![0; len as usize];
 			// SAFETY: `buf` is writable and holds `len` UTF-16 code units.
 			let ok = unsafe {
-				GetUserPreferredUILanguages(
-					MUI_LANGUAGE_NAME, &mut count, buf.as_mut_ptr(), &mut len,
-				)
+				GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, buf.as_mut_ptr(), &mut len)
 			};
 			if ok != 0 && count != 0 {
 				return buf
@@ -455,7 +462,8 @@ mod imp {
 		}
 		let mut buf = [0; LOCALE_NAME_MAX_LENGTH as usize];
 		// SAFETY: `buf` holds the specified number of UTF-16 code units.
-		let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), LOCALE_NAME_MAX_LENGTH as i32) };
+		let len =
+			unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), LOCALE_NAME_MAX_LENGTH as i32) };
 		// The count includes the terminating NUL; zero is a failure.
 		if len > 1 {
 			vec![String::from_utf16_lossy(&buf[..len as usize - 1])]

@@ -54,7 +54,6 @@
 //! navigation and activation; a popover layer owns outside dismissal and
 //! Escape.
 
-use stencil_i18n::tr;
 use std::{
 	borrow::Cow,
 	cell::RefCell,
@@ -62,7 +61,7 @@ use std::{
 	rc::Rc,
 };
 
-use stencil_i18n::{LanguagePref, Locale, available_locales, system_locales};
+use stencil_i18n::{LanguagePref, Locale, available_locales, system_locales, tr};
 use stencil_kit::{
 	AttachedPopover, Empty, EmptyKind, EmptySize, Kbd, Listbox, ListboxHandle, ListboxReveal,
 	ListboxRow, Popover, PopoverDismiss, SelectOption, Theme, mark_hits,

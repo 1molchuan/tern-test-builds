@@ -369,8 +369,10 @@ fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
 		stencil_i18n::tr!("files_carly.files_menu.pin_this_folder")
 	};
 	let mut items = vec![
-		row(&stencil_i18n::tr!("files_carly.files_menu.new_file"), Icon::FilePlus, "cmd+n", |app| ops::new_entry(app, false))
-			.disabled(!has_root),
+		row(&stencil_i18n::tr!("files_carly.files_menu.new_file"), Icon::FilePlus, "cmd+n", |app| {
+			ops::new_entry(app, false)
+		})
+		.disabled(!has_root),
 		row(
 			&stencil_i18n::tr!("files_carly.files_menu.new_folder"),
 			Icon::FolderPlus,
@@ -406,21 +408,36 @@ fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
 			Icon::EyeOff,
 			"shift+cmd+.",
 			|app| {
-			toggle(app, |s| s.hidden = !s.hidden);
-		})
+				toggle(app, |s| s.hidden = !s.hidden);
+			},
+		)
 		.checked(s.hidden),
-		row(&stencil_i18n::tr!("files_carly.files_menu.show_ignored_files"), Icon::FunnelX, "", |app| {
-			toggle(app, |s| s.ignored = !s.ignored);
-		})
+		row(
+			&stencil_i18n::tr!("files_carly.files_menu.show_ignored_files"),
+			Icon::FunnelX,
+			"",
+			|app| {
+				toggle(app, |s| s.ignored = !s.ignored);
+			},
+		)
 		.checked(s.ignored),
-		row(&stencil_i18n::tr!("files_carly.files_menu.search_ignored_files"), Icon::Search, "", |app| {
-			toggle(app, |s| s.search_ignored = !s.search_ignored);
-		})
+		row(
+			&stencil_i18n::tr!("files_carly.files_menu.search_ignored_files"),
+			Icon::Search,
+			"",
+			|app| {
+				toggle(app, |s| s.search_ignored = !s.search_ignored);
+			},
+		)
 		.checked(s.search_ignored),
-		row(&stencil_i18n::tr!("files_carly.files_menu.compact_folders"), Icon::Folder, "", |app| toggle(app, |s| s.compact = !s.compact))
-			.checked(s.compact),
-		row(&stencil_i18n::tr!("files_carly.files_menu.reveal_active_file"), Icon::Eye, "", |app| toggle(app, |s| s.reveal = !s.reveal))
-			.checked(s.reveal),
+		row(&stencil_i18n::tr!("files_carly.files_menu.compact_folders"), Icon::Folder, "", |app| {
+			toggle(app, |s| s.compact = !s.compact)
+		})
+		.checked(s.compact),
+		row(&stencil_i18n::tr!("files_carly.files_menu.reveal_active_file"), Icon::Eye, "", |app| {
+			toggle(app, |s| s.reveal = !s.reveal)
+		})
+		.checked(s.reveal),
 	];
 	if local(app) {
 		items.extend([

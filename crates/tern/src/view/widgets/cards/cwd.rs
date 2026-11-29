@@ -619,13 +619,13 @@ fn contents(read: &Read, dir: &Path, now: Timestamp) -> Contents {
 		[(peek.folders, true), (peek.files, false)]
 			.into_iter()
 			.filter(|&(n, ..)| n > 0)
-			.map(|(count, folder)| if folder { tr!(
-				"widgets.cards_cwd.count_plural_one_folder_other_folders",
-				count = count,
-			) } else { tr!(
-				"widgets.cards_cwd.count_plural_one_file_other_files",
-				count = count,
-			) })
+			.map(|(count, folder)| {
+				if folder {
+					tr!("widgets.cards_cwd.count_plural_one_folder_other_folders", count = count,)
+				} else {
+					tr!("widgets.cards_cwd.count_plural_one_file_other_files", count = count,)
+				}
+			})
 			.collect::<Vec<_>>()
 			.join(" · ")
 	};

@@ -2142,22 +2142,25 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 		tr!("git.pages.reset_branch_here", branch = stencil_i18n::Arg::display(&branch)),
 		Icon::Rewind,
 		vec![
-		Act::new(
-			tr!("git.pages.keep_all_changes"),
-			Icon::Check,
-			run(Op::Reset { to: c.clone(), mode: ResetMode::Soft }),
-		)
-		.note("soft"),
-		Act::new(
-			tr!("git.pages.keep_working_copy"),
-			Icon::File,
-			run(Op::Reset { to: c.clone(), mode: ResetMode::Mixed }),
-		)
-		.note("mixed"),
-		Act::new(tr!("git.pages.discard_all_changes"), Icon::Trash, move |app| reset_hard(app, id, &hard))
+			Act::new(
+				tr!("git.pages.keep_all_changes"),
+				Icon::Check,
+				run(Op::Reset { to: c.clone(), mode: ResetMode::Soft }),
+			)
+			.note("soft"),
+			Act::new(
+				tr!("git.pages.keep_working_copy"),
+				Icon::File,
+				run(Op::Reset { to: c.clone(), mode: ResetMode::Mixed }),
+			)
+			.note("mixed"),
+			Act::new(tr!("git.pages.discard_all_changes"), Icon::Trash, move |app| {
+				reset_hard(app, id, &hard)
+			})
 			.note("hard")
 			.bad(),
-	]));
+		],
+	));
 	let share = vec![
 		{
 			let c = c.clone();

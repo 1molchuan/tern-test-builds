@@ -411,7 +411,13 @@ fn row(s: &Session, p: &Pane, now: Timestamp, here: bool) -> Row {
 		});
 	let said = |fallback: &str| msg.clone().unwrap_or_else(|| fallback.to_owned());
 	let line = match group {
-		Group::Waiting => if tag.is_some() { said("") } else { said(&tr!("widgets.cards_agents.waiting_for_you")) },
+		Group::Waiting => {
+			if tag.is_some() {
+				said("")
+			} else {
+				said(&tr!("widgets.cards_agents.waiting_for_you"))
+			}
+		},
 		Group::Failed => msg.clone().unwrap_or_else(|| failed(p)),
 		Group::Done => said(&tr!("widgets.cards_agents.finished")),
 		Group::Working | Group::Idle => match (&msg, p.exited) {

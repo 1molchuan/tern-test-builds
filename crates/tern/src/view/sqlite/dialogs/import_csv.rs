@@ -20,9 +20,7 @@
 //!
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
-use stencil_i18n::tr;
-use std::num::NonZero;
-use std::{collections::VecDeque, sync::Arc};
+use std::{collections::VecDeque, num::NonZero, sync::Arc};
 
 use stencil_db::sqlite::{
 	import::{
@@ -31,6 +29,7 @@ use stencil_db::sqlite::{
 	},
 	ops::{self, CsvReply, Op},
 };
+use stencil_i18n::tr;
 use stencil_kit::{
 	Checkbox, CheckboxHandle, Combo, ComboHandle, Dialog, DialogHandle, DialogSize, Empty,
 	FieldHandle, NumberField, NumberHandle, NumberRange, Select, SelectHandle, SelectOption,

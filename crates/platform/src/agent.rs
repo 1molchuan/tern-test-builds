@@ -42,10 +42,9 @@
 //! }
 //! ```
 
-use std::fmt;
 #[cfg(windows)]
 use std::path::Path;
-use std::path::PathBuf;
+use std::{fmt, path::PathBuf};
 
 /// A helper process the system runs for the app from its bundle.
 ///
