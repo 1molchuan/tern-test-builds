@@ -393,12 +393,18 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	let title_el = el(ui, line, Tag::Span, "sf-tool-title");
 	text::append(ui, title_el, &title);
 	let target = p.text("target");
+	let mut path_link = None;
 	if !target.is_empty() {
 		let t = el(ui, line, Tag::Span, "sf-tool-target");
 		ui.add_class(t, tk);
 		match (p.get("target"), tk) {
 			(Some(Value::String(raw)), "command") => command(ui, t, raw),
-			(Some(Value::String(raw)), "path") => path(ui, t, raw),
+			(Some(Value::String(raw)), "path") => {
+				path(ui, t, raw);
+				ui.set_attr(t, "role", "button");
+				ui.set_attr(t, "tabindex", "0");
+				path_link = Some((t, path_href(raw, p.str("href"), p.arr("meta"))));
+			},
 			(Some(Value::String(raw)), "pattern" | "query") => {
 				let q = el(ui, t, Tag::Span, "q");
 				ui.append_text(q, "\u{201c}");
@@ -542,6 +548,22 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	match p.str("intent") {
 		Some(intent) if !intent.is_empty() => ui.set_attr(head, "title", intent.to_owned()),
 		_ => ui.remove_attr(head, "title"),
+	}
+	if let Some((target_el, target)) = path_link {
+		let click_target = target.clone();
+		cx.on(target_el, EventKind::Click, move |st: &mut State, _ui, ev| {
+			ev.stop();
+			st.out.push(Output::Open { target: click_target.clone(), mods: ev.mods });
+			st.dirty = true;
+		});
+		cx.on(target_el, EventKind::KeyDown, move |st: &mut State, _ui, ev| {
+			if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+				ev.prevent();
+				ev.stop();
+				st.out.push(Output::Open { target: target.clone(), mods: ev.mods });
+				st.dirty = true;
+			}
+		});
 	}
 	ask_panel(cx, node, m, status == "ask", confirm);
 	let ui = &mut *cx.ui;
@@ -870,6 +892,48 @@ fn path<A: 'static>(ui: &mut Ui<A>, parent: NodeId, raw: &str) {
 		let l = el(ui, parent, Tag::Span, "ln");
 		ui.append_text(l, suffix);
 	}
+}
+
+/// Converts a displayed path and position to the host's file-link format.
+fn path_href(raw: &str, explicit: Option<&str>, meta: &[Value]) -> String {
+	let (file, target_suffix) = text::split_line_suffix(raw);
+	let suffix = if target_suffix.is_empty() {
+		meta.iter()
+			.filter_map(Value::as_str)
+			.find(|s| {
+				let (file, suffix) = text::split_line_suffix(s);
+				file.is_empty() && !suffix.is_empty()
+			})
+			.unwrap_or_default()
+	} else {
+		target_suffix
+	};
+	let mut href = explicit.map_or_else(
+		|| file.replace('%', "%25").replace('#', "%23"),
+		str::to_owned,
+	);
+	if explicit.is_some_and(|href| href.contains('#')) {
+		return href;
+	}
+	if let Some(position) = suffix.strip_prefix(':') {
+		href.push_str("#L");
+		let mut parts = position.splitn(2, ':');
+		let line = parts.next().unwrap_or_default();
+		if let Some((start, end)) = line.split_once('-').or_else(|| line.split_once(',')) {
+			href.push_str(start);
+			href.push_str("-L");
+			href.push_str(end);
+		} else {
+			href.push_str(line);
+		}
+		if let Some(col) = parts.next() {
+			href.push('C');
+			href.push_str(col);
+		}
+	} else {
+		href.push_str(suffix);
+	}
+	href
 }
 
 /// A meta string: `+N` in the added tone, `−N`/`-N` in the removed tone.

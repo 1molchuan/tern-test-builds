@@ -161,6 +161,12 @@
 .sf-tool-target.command .op {
 	color: var(--omp-syntaxOperator, var(--t3));
 }
+.sf-tool-target.path[role="button"] {
+	cursor: pointer;
+}
+.sf-tool-target.path[role="button"]:hover .name {
+	text-decoration: underline;
+}
 .sf-tool-target.path .dir {
 	color: var(--t3);
 }
@@ -1339,12 +1345,38 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	padding: 0 4px;
 	border-radius: 6px;
 }
-.sf-agent.collapsible > .sf-agent-row:hover {
-	background: var(--sf-shade);
-	transition-duration: 0s;
+.sf-agent-open,
+.sf-agent-disclosure {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 28px;
+	padding: 0 7px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--t3);
+	font: 12px/1 var(--sans);
+	white-space: nowrap;
+	cursor: pointer;
 }
-.sf-agent.collapsible > .sf-agent-row:active {
-	background: var(--l2);
+.sf-agent-open:hover,
+.sf-agent-disclosure:hover {
+	background: var(--sf-shade);
+	color: var(--t1);
+}
+.sf-agent-disclosure {
+	width: 28px;
+	padding: 0;
+}
+.sf-agent-disclosure .ico {
+	width: 14px;
+	height: 14px;
+	transform: rotate(90deg);
+}
+.sf-agent.collapsed .sf-agent-disclosure .ico {
+	transform: none;
 }
 .sf-agent-g {
 	flex: none;

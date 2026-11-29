@@ -36,6 +36,7 @@ versions (`src/changelog.rs`).
 - Start a message with `@agent` to send it to that agent without leaving the chat
 - A background agent that finishes leaves a receipt in the conversation with what it changed, its time and cost, and Retry when it failed
 - In a short pane the tray is one line: the most urgent card and how many are in each state
+- A click on a file path in a tool call opens the file beside the chat, at its lines
 
 ### Changed
 
