@@ -9975,19 +9975,6 @@ fn copying_an_image_token_copies_the_image() {
 			{"from": from, "to": from + token16, "s": "accent strong", "blob": blob},
 		]})
 	};
-	let copy_all = |pane: &mut Pane| {
-		pane
-			.view
-			.edit(&mut pane.app.ui, EditOp::Command(EditCommand::SelectAll))
-			.expect("select all applies");
-		pane
-			.view
-			.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
-			.and_then(|edited| edited.copy)
-			.expect("copy applies")
-			.clipboard(pane.screen.surfaces())
-	};
-
 	let text = format!("a<b>\n{token} c");
 	pane.frame(json!([
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
@@ -10020,6 +10007,79 @@ fn copying_an_image_token_copies_the_image() {
 		"a missing blob stays text"
 	);
 	assert!(gone.html.is_none() && gone.image.is_none());
+}
+
+/// Selects all of the focused editor and copies it as the host would put it
+/// on the clipboard.
+fn copy_all(pane: &mut Pane) -> stencil_ui::ClipboardData {
+	pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::SelectAll))
+		.expect("select all applies");
+	let copied = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
+		.and_then(|edited| edited.copy)
+		.expect("copy applies");
+	pane.view.clipboard(copied, pane.screen.surfaces())
+}
+
+/// omp collapses a long paste into a token standing for it, its text on the
+/// token's card in the composer's chips row: copying the token copies that
+/// text, in the plain text and the HTML, while the same characters typed
+/// outside a token stay as they are.
+#[test]
+fn copying_a_pasted_text_token_copies_its_text() {
+	let mut png = Vec::new();
+	stencil_image::encode_png(1, 1, &[stencil_ui::color::Rgba8::new(9, 9, 9, 255)], &mut png)
+		.expect("PNG");
+	let (blob, wire) = image_blob(&png, "image/png");
+	let (paste, image) = ("📄 #1", "🖼 #1");
+	// The `decor` range over the first `part` in `text`.
+	let token = |text: &str, part: &str| {
+		let from = text[..text.find(part).expect("in the text")]
+			.encode_utf16()
+			.count();
+		json!({"from": from, "to": from + part.encode_utf16().count(), "s": "accent strong"})
+	};
+	let mut pane = Pane::new();
+	pane.screen.feed(&wire);
+
+	let text = format!("see {paste} not {paste}");
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "chips", "k": "row", "p": {"role": "omp.composer.chips"}, "c": [
+					{"id": "c1", "k": "card", "p": {"role": "omp.composer.chip", "kind": "paste",
+						"expansion": "one\n<two>", "head": [{"s": "strong", "t": paste}]}},
+				]},
+				{"id": "ed", "k": "editor", "p": {
+					"text": text, "cursor": 0, "decor": [token(&text, paste)],
+				}},
+			]},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let copied = copy_all(&mut pane);
+	assert_eq!(
+		copied.text.as_deref(),
+		Some(format!("see one\n<two> not {paste}").as_str()),
+		"the token, not its look-alike, copies as the pasted text"
+	);
+	assert!(copied.html.is_none() && copied.image.is_none());
+
+	let text = format!("{image} {paste}");
+	let mut decor = token(&text, image);
+	decor["blob"] = json!(blob);
+	pane.frame(json!([["set", "ed", {
+		"text": text, "cursor": 0, "decor": [decor, token(&text, paste)],
+	}]]));
+	pane.sync();
+	let copied = copy_all(&mut pane);
+	assert_eq!(copied.text.as_deref(), Some(format!("{image} one\n<two>").as_str()));
+	let html = copied.html.expect("HTML with the image");
+	assert!(html.ends_with("> one<br>&lt;two&gt;</div>"), "{html}");
 }
 
 #[test]

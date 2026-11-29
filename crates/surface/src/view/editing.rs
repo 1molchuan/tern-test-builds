@@ -1,6 +1,8 @@
 //! The focused editor as hosts drive it: native editing, the host's text
 //! system and IME composition.
 
+use stencil_ui::ClipboardData;
+
 use super::*;
 use crate::kinds::{editing::byte_to_utf16, editor::utf16_to_byte};
 
@@ -332,6 +334,23 @@ impl View {
 		let attachments =
 			composer::composer_node(&st, doc).map_or_default(|col| attachments(doc, col));
 		Some(Draft { node: node.to_owned(), text, cursor, attachments })
+	}
+
+	/// What `copied` (an [`Edited::copy`]) puts on the clipboard
+	/// ([`Copied::clipboard`]): images by their blobs in `surfaces`, and the
+	/// labels of the pasted texts in its live surface's composer chips as
+	/// those texts.
+	pub fn clipboard(&self, copied: Copied, surfaces: &Surfaces) -> ClipboardData {
+		// Only a range naming no image can be a pasted text's label.
+		if copied.decor.iter().all(|(_, blob)| blob.is_some()) {
+			return copied.clipboard(surfaces, &[]);
+		}
+		let st = self.st.borrow();
+		let attachments = surfaces.live().map_or_default(|surface| {
+			let doc = surface.doc();
+			composer::composer_node(&st, doc).map_or_default(|col| attachments(doc, col))
+		});
+		copied.clipboard(surfaces, &attachments)
 	}
 
 	/// The `edit` event (its `sf` set) putting `text` in composer editor

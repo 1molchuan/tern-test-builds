@@ -431,6 +431,9 @@ struct Ed {
 	/// Where the caret is drawn: its offset from the text flow's padding
 	/// box (layout px, [`place_caret`]).
 	at:         Vec2,
+	/// The caret place ([`Ed::at`]) and scroller size (w, h) the caret was
+	/// last scrolled into view at ([`scroll_to`]).
+	revealed:   Option<(Vec2, [f32; 2])>,
 	/// The IME composition drawn at the caret ([`compose`]).
 	preedit:    Option<Preedit>,
 	/// Typing kept for a program that cannot read input yet.
@@ -558,22 +561,22 @@ pub struct Edited {
 
 impl Ed {
 	/// What copying `text`, the text's UTF-16 range from `from`, puts on the
-	/// clipboard: with the `decor` ranges holding a `blob` that it covers
-	/// whole, while the decorations fit the text (`drawn`: it is the
-	/// program's, not one expected after input it has yet to read).
+	/// clipboard: with the `decor` ranges it covers whole, while the
+	/// decorations fit the text (`drawn`: it is the program's, not one
+	/// expected after input it has yet to read).
 	fn copied(&self, text: String, from: usize, drawn: bool) -> Copied {
 		let to = from + len16(&text);
-		let mut images: Vec<(Range<usize>, String)> = self
+		let mut decor: Vec<(Range<usize>, Option<String>)> = self
 			.decor
 			.iter()
 			.filter(|d| drawn && from <= d.from && d.from < d.to && d.to <= to)
-			.filter_map(|d| {
+			.map(|d| {
 				let range = utf16_to_byte(&text, d.from - from)..utf16_to_byte(&text, d.to - from);
-				Some((range, d.blob.clone()?))
+				(range, d.blob.clone())
 			})
 			.collect();
-		images.sort_by_key(|(range, _)| range.start);
-		Copied { text, images }
+		decor.sort_by_key(|(range, _)| range.start);
+		Copied { text, decor }
 	}
 
 	/// The selection `op` works on at `cursor` (UTF-16) in the text drawn:
@@ -2897,11 +2900,12 @@ pub fn settle<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// Applies program-owned scrolling, otherwise reveals the caret when enabled.
-fn scroll_to<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
+/// Applies program-owned scrolling, otherwise reveals the caret when enabled
+/// and it moved or the scroller resized since it last did ([`Ed::revealed`]).
+fn scroll_to<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let multi = node.kind() == Kind::Editor;
 	let top = Props(node.props()).count("topline").filter(|_| multi);
-	let Some(ed) = m.get::<Ed>() else { return };
+	let ed = m.state::<Ed>();
 	place_gutters(cx.ui, ed, cx.st.zoom);
 	let (Some(scroll), Some(caret)) = (ed.scroll, ed.caret) else {
 		return;
@@ -2920,27 +2924,38 @@ fn scroll_to<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	let at = ui.node(scroll).scroll;
 	let view = ui.client_size(scroll);
 	let content = ui.scroll_size(scroll);
+	// The program owns the scroll: the named line sits at the top and the
+	// caret does not move it.
+	if let Some(top) = top {
+		ed.revealed = None;
+		let max = (content.h - view.h).max(0.0);
+		let scale = if view.h > 0.0 { s.h / view.h } else { 1.0 };
+		let y = line_rect(ui, ed, top)
+			.map_or_default(|r| (r.y - s.y) / scale.max(f32::EPSILON) + at[1])
+			.clamp(0.0, max);
+		ui.set_scroll(scroll, at[0], y);
+		return;
+	}
+	// An idle framed field reads from its start, as kit's do.
+	if !multi && ed.addons.as_ref().is_some_and(|a| a.field) && !ed.focused {
+		ed.revealed = None;
+		ui.set_scroll(scroll, 0.0, at[1]);
+		return;
+	}
+	// As in a text field, the caret comes into view when it moves or the
+	// field resizes, not on every fit: text scrolled away from it by wheel
+	// or scrollbar stays where it was put.
+	let revealed = (ed.at, [view.w, view.h]);
+	if ed.revealed == Some(revealed) {
+		return;
+	}
+	ed.revealed = Some(revealed);
+	let c = ui.rect_now(caret);
 	if multi {
-		// The program owns the scroll: the named line sits at the top and the
-		// caret does not move it.
-		if let Some(top) = top {
-			let max = (content.h - view.h).max(0.0);
-			let scale = if view.h > 0.0 { s.h / view.h } else { 1.0 };
-			let y = line_rect(ui, ed, top)
-				.map_or_default(|r| (r.y - s.y) / scale.max(f32::EPSILON) + at[1])
-				.clamp(0.0, max);
-			ui.set_scroll(scroll, at[0], y);
-			return;
-		}
-		let c = ui.rect_now(caret);
 		let top = c.y - s.y + at[1];
 		let y = reveal(top, top + c.h, at[1], view.h, content.h);
 		ui.set_scroll(scroll, at[0], y);
-	} else if ed.addons.as_ref().is_some_and(|a| a.field) && !ed.focused {
-		// An idle framed field reads from its start, as kit's do.
-		ui.set_scroll(scroll, 0.0, at[1]);
 	} else {
-		let c = ui.rect_now(caret);
 		let air = cx.env.cell.w;
 		let left = c.x - s.x + at[0];
 		let x = reveal(left - air, left + c.w + air, at[0], view.w, content.w);

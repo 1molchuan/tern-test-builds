@@ -59,6 +59,8 @@ versions (`src/changelog.rs`).
 - omp's `@` mention list no longer covers your message when the pane is short
 - omp's `@` search bar no longer stays on screen after you switch to another pane or app
 - The group name pinned at the top of omp's lists no longer sits over the next group's rows
+- Copying from omp's composer copies a collapsed paste as the text it stands for, so it pastes whole into another composer instead of as its `#1` label
+- Scrolling a long draft in omp's composer with the mouse or trackpad no longer stops where the text cursor leaves the view
 
 ## 0.9.39
 

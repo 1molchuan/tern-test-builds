@@ -144,7 +144,9 @@ Copy and cut put the selected text on the clipboard as drawn. A `decor`
 range with a `blob` inside the selection also goes on it as that image: the
 clipboard's HTML holds the text with the image in place of the range (a
 `data:` URL), and a selection of that range alone (spaces aside) copies the
-image itself too, for apps that paste pictures.
+image itself too, for apps that paste pictures. A `decor` range whose text is
+the `head` of a `kind = "paste"` card in the composer's `attachments` row
+copies as that card's `expansion`, the text it stands for.
 
 On a touch screen (the iPhone app), a finger held in the focused field (not
 `readonly`) is the field's, not the pane's context menu. With `edit` on, the

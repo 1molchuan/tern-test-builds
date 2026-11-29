@@ -534,7 +534,7 @@ fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
 		term.respond(|s| s.surface_event(event));
 	}
 	if let Some(copied) = edited.copy {
-		system.set_clipboard(copied.clipboard(term.screen().surfaces()));
+		system.set_clipboard(view.clipboard(copied, term.screen().surfaces()));
 	}
 	publish(app);
 	if edited.event.is_some() && published(app, id) {

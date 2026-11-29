@@ -1,7 +1,9 @@
 //! What a native copy or cut of an editor's text puts on the clipboard
-//! ([`super::edit`]): the text as drawn, and the images its `decor` ranges
-//! with a `blob` stand for (omp's attachment tokens), so copying a draft
-//! copies its pasted screenshots instead of their `🖼 #1` tokens.
+//! ([`super::edit`]): the text as drawn, with what its `decor` ranges stand
+//! for in their place: the images ranges with a `blob` name (omp's image
+//! chips) and the text behind the composer's pasted-text chips, so copying a
+//! draft copies its screenshots and pastes instead of their `🖼 #1` and
+//! `📄 #1` tokens.
 
 use std::{fmt::Write as _, ops::Range, sync::Arc};
 
@@ -11,56 +13,72 @@ use stencil_input::Image;
 use stencil_term::Surfaces;
 use stencil_ui::ClipboardData;
 
-use crate::kinds::media::MAX_SIDE;
+use crate::{
+	kinds::media::MAX_SIDE,
+	view::{Attachment, AttachmentKind},
+};
 
 /// What a native copy or cut puts on the clipboard ([`super::Edited::copy`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Copied {
 	/// The selected text, as drawn.
-	pub text:   String,
-	/// The images in it, in order: each `decor` range with a `blob` the
-	/// selection holds whole, as a byte range of [`Self::text`] and the
-	/// blob's id.
-	pub images: Vec<(Range<usize>, String)>,
+	pub text:  String,
+	/// The `decor` ranges the selection holds whole, in order: each as a
+	/// byte range of [`Self::text`] and the image blob it stands for, if
+	/// it names one.
+	pub decor: Vec<(Range<usize>, Option<String>)>,
 }
 
 impl Copied {
-	/// Plain text, without images.
+	/// Plain text, standing for nothing else.
 	pub const fn text(text: String) -> Self {
-		Self { text, images: Vec::new() }
+		Self { text, decor: Vec::new() }
 	}
 
-	/// The clipboard's flavors. The text alone, unless an image in it is a
-	/// blob of `surfaces` (PNG, JPEG, GIF or WebP): then also HTML of the
-	/// text with each such image in its place as a `data:` URL, and when
-	/// that image is all the text holds (whitespace aside), the image itself
-	/// instead of the text, so apps that paste pictures take it. An image
-	/// whose blob is gone stays its text.
-	pub fn clipboard(self, surfaces: &Surfaces) -> ClipboardData {
-		let images: Vec<Shown<'_>> = self
-			.images
+	/// The clipboard's flavors: the text with each range whose text is the
+	/// label of a pasted text among `attachments` (the composer's chips)
+	/// replaced by that text, unless an image in it is a blob of `surfaces`
+	/// (PNG, JPEG, GIF or WebP): then also HTML of that text with each such
+	/// image in its place as a `data:` URL, and when that image is all the
+	/// text holds (whitespace aside), the image itself instead of the text,
+	/// so apps that paste pictures take it. An image whose blob is gone stays
+	/// its text.
+	pub fn clipboard(self, surfaces: &Surfaces, attachments: &[Attachment]) -> ClipboardData {
+		let mut end = 0;
+		let parts: Vec<(Range<usize>, Part<'_>)> = self
+			.decor
 			.iter()
-			.filter_map(|(range, id)| {
-				let bytes = surfaces.blob(id)?.bytes();
-				let format = Format::sniff(bytes)?;
-				Some(Shown { range: range.clone(), mime: mime(format)?, format, bytes })
+			.filter_map(|(range, blob)| {
+				// Decorations may overlap: the first standing for something wins.
+				if range.start < end {
+					return None;
+				}
+				let part = match blob {
+					Some(id) => Part::Image(picture(surfaces, id)?),
+					None => Part::Text(pasted(attachments, &self.text[range.clone()])?),
+				};
+				end = range.end;
+				Some((range.clone(), part))
 			})
 			.collect();
-		if images.is_empty() {
-			return ClipboardData { text: Some(self.text), ..ClipboardData::default() };
+		if !parts.iter().any(|(_, part)| matches!(part, Part::Image(_))) {
+			return ClipboardData {
+				text: Some(expand(self.text, &parts)),
+				..ClipboardData::default()
+			};
 		}
-		let html = html(&self.text, &images);
-		let alone = match images.as_slice() {
-			[only]
-				if self.text[..only.range.start].trim().is_empty()
-					&& self.text[only.range.end..].trim().is_empty() =>
+		let html = html(&self.text, &parts);
+		let alone = match parts.as_slice() {
+			[(range, Part::Image(image))]
+				if self.text[..range.start].trim().is_empty()
+					&& self.text[range.end..].trim().is_empty() =>
 			{
-				bitmap(only)
+				bitmap(image)
 			},
 			_ => None,
 		};
 		ClipboardData {
-			text: alone.is_none().then_some(self.text),
+			text: alone.is_none().then(|| expand(self.text, &parts)),
 			html: Some(html),
 			image: alone,
 			..ClipboardData::default()
@@ -68,16 +86,39 @@ impl Copied {
 	}
 }
 
-/// An image of [`Copied::images`] whose blob is at hand.
+/// What a range of [`Copied::decor`] puts on the clipboard in its place.
+enum Part<'a> {
+	/// An image whose blob is at hand.
+	Image(Shown<'a>),
+	/// Pasted text the range is the label of.
+	Text(&'a str),
+}
+
+/// An image of [`Copied::decor`] whose blob is at hand.
 struct Shown<'a> {
-	/// Its byte range in the text.
-	range:  Range<usize>,
 	/// Its MIME type, as its bytes tell.
 	mime:   &'static str,
 	/// Its format.
 	format: Format,
 	/// The encoded image.
 	bytes:  &'a [u8],
+}
+
+/// Blob `id` of `surfaces` as an image HTML can carry.
+fn picture<'a>(surfaces: &'a Surfaces, id: &str) -> Option<Shown<'a>> {
+	let bytes = surfaces.blob(id)?.bytes();
+	let format = Format::sniff(bytes)?;
+	Some(Shown { mime: mime(format)?, format, bytes })
+}
+
+/// The text the pasted text labeled `label` among `attachments` stands for,
+/// when the program sent it.
+fn pasted<'a>(attachments: &'a [Attachment], label: &str) -> Option<&'a str> {
+	attachments
+		.iter()
+		.find(|a| a.kind == AttachmentKind::Text && a.label == label)?
+		.expansion
+		.as_deref()
 }
 
 /// The MIME type of `format` when HTML can carry it.
@@ -91,24 +132,50 @@ const fn mime(format: Format) -> Option<&'static str> {
 	}
 }
 
+/// `text` with each pasted text of `parts` (in order, not overlapping) in
+/// place of its range; an image's range keeps its text.
+fn expand(text: String, parts: &[(Range<usize>, Part<'_>)]) -> String {
+	let mut pasted = parts
+		.iter()
+		.filter_map(|(range, part)| match part {
+			Part::Text(content) => Some((range, *content)),
+			Part::Image(_) => None,
+		})
+		.peekable();
+	if pasted.peek().is_none() {
+		return text;
+	}
+	let mut out = String::with_capacity(text.len());
+	let mut at = 0;
+	for (range, content) in pasted {
+		out.push_str(&text[at..range.start]);
+		out.push_str(content);
+		at = range.end;
+	}
+	out.push_str(&text[at..]);
+	out
+}
+
 /// `text` as an HTML fragment: its spaces kept (`pre-wrap`), its line
-/// breaks as `<br>`, each of `images` (in order, not overlapping) as an
-/// `<img>` with its bytes in a `data:` URL and the text it replaces as its
-/// `alt`.
-fn html(text: &str, images: &[Shown<'_>]) -> String {
+/// breaks as `<br>`, each of `parts` (in order, not overlapping) in place of
+/// its range: pasted text as text, an image as an `<img>` with its bytes in
+/// a `data:` URL and the range's text as its `alt`.
+fn html(text: &str, parts: &[(Range<usize>, Part<'_>)]) -> String {
 	let mut out = String::from(r#"<div style="white-space: pre-wrap">"#);
 	let mut at = 0;
-	for image in images {
-		if image.range.start < at {
-			continue;
+	for (range, part) in parts {
+		escape(&mut out, &text[at..range.start], false);
+		match part {
+			Part::Text(content) => escape(&mut out, content, false),
+			Part::Image(image) => {
+				let _ = write!(out, r#"<img src="data:{};base64,"#, image.mime);
+				STANDARD.encode_string(image.bytes, &mut out);
+				out.push_str(r#"" alt=""#);
+				escape(&mut out, &text[range.clone()], true);
+				out.push_str(r#"">"#);
+			},
 		}
-		escape(&mut out, &text[at..image.range.start], false);
-		let _ = write!(out, r#"<img src="data:{};base64,"#, image.mime);
-		STANDARD.encode_string(image.bytes, &mut out);
-		out.push_str(r#"" alt=""#);
-		escape(&mut out, &text[image.range.clone()], true);
-		out.push_str(r#"">"#);
-		at = image.range.end;
+		at = range.end;
 	}
 	escape(&mut out, &text[at..], false);
 	out.push_str("</div>");
