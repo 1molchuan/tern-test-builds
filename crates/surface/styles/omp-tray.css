@@ -549,7 +549,6 @@
 		color: var(--fleet-ink);
 	}
 	.sf-tray-card:is(
-			[data-status='needs'],
 			[data-status='failed'],
 			[data-status='queued'],
 			[data-status='stopped']
@@ -735,23 +734,11 @@
 				}
 			}
 		}
-		/* the age of a card from elsewhere, at the line's end */
-		> [data-role='omp.tray.stats'] {
-			margin-left: auto;
-			font: 12px/15px var(--sans);
-			font-variant-numeric: tabular-nums;
-			color: var(--t4);
-		}
 	}
 	[data-status='running'] > .sf-row[data-role='omp.tray.acts'] > .sf-button:first-child {
 		color: var(--t2);
 		background: var(--l1);
 		box-shadow: none;
-	}
-	/* a card from elsewhere (tray.rs `fill_away`): its session before its name, dim */
-	.sf-tray-card[data-origin='elsewhere'] .sf-tray-session {
-		font-weight: 450;
-		color: var(--t3);
 	}
 	/* Kill… pressed once: the second press, over the card's last line (tray.rs `arm_kill`) */
 	.sf-tray-kill {
@@ -899,7 +886,7 @@
 	}
 
 	/* ---------- the lane under the cards: the scrubber (a segment per card in its state's color, a
-	   needs-you or failed one with its shape over it, the visible window underlined, a dot over the
+	   failed one with its shape over it, the visible window underlined, a dot over the
 	   selection), the counts per state and the Tape button */
 	.sf-tray-lane {
 		position: absolute;
@@ -940,7 +927,7 @@
 		align-items: center;
 		gap: 4px;
 		height: 14px;
-		padding: 0 2px 0 6px;
+		padding: 0 6px;
 		border: 0;
 		border-radius: 4px;
 		font: 500 11px/14px var(--sans);
@@ -950,17 +937,6 @@
 		transition:
 			background-color 0.15s var(--ease),
 			color 0.15s var(--ease);
-		.kbd {
-			display: inline-grid;
-			place-items: center;
-			min-width: 12px;
-			height: 12px;
-			padding: 0 2px;
-			border-radius: 3px;
-			font: 500 9px/12px var(--sans);
-			color: var(--t3);
-			box-shadow: inset 0 0 0 1px var(--l2);
-		}
 		&:hover {
 			color: var(--t1);
 			background: var(--l1);
@@ -995,7 +971,7 @@
 			&.out {
 				opacity: 0.45;
 			}
-			/* what needs you or failed shows its shape over its segment, as on its card */
+			/* what failed shows its shape over its segment, as on its card */
 			> .sf-fg {
 				display: none;
 				position: absolute;
@@ -1003,7 +979,7 @@
 				bottom: 5px;
 				scale: 0.7;
 			}
-			&:is([data-status='needs'], [data-status='failed']):not(.sel, .viewed) > .sf-fg {
+			&[data-status='failed']:not(.sel, .viewed) > .sf-fg {
 				display: block;
 			}
 			&.hov {

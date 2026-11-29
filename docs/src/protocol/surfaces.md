@@ -326,14 +326,6 @@ first action, then the counts per state), then to the dots, so the
 transcript keeps 200 px. On a phone the tray is a chip that opens the
 agents hub (`agents.open`) and lists the agents to jump to when held.
 
-Tern also draws what needs the user in its other panes (an inbox entry
-waiting on the user or failed: another session's omp, Claude Code or the
-like asking a permission or a question) as cards of its own at the head of
-the row: ◆ needs you or ▲ failed, their session and label, line and age,
-and Allow once and Deny while that pane asks an approval (A and D in the
-tray; Allow for session in the card's menu), else Jump. Their answers and jumps are Tern's; none
-reaches you.
-
 Keep sending finished cards (and the done card) once nothing is left to
 watch, with `quiet:true` on the tray while no item is queued, running or
 failed. A quiet tray is its dots until the user asks for its cards with
@@ -361,13 +353,13 @@ the main session and in an agent's view alike; the first ← reaches you,
 the second does not. In the tray ←/→/Home/End select (while the user views
 a subagent the MAIN bar is the first stop, ⏎ on it going back), ↑ does
 nothing, ↓, Tab and ⇧Tab give the keyboard back to the composer, Space
-looks closer at a card that has a look, and ⏎ unfolds the selected card
-(`tray.thread`), giving the keyboard back to the composer for the thread
-you reveal; ⏎ on the MAIN bar goes back to the main session. R clicks the
-selected card's retry button where it has one, A and D allow and deny on
-a card from another pane that asks (else the letter goes to the composer),
-and T sends `fleet.tape=on`. None of these keys reaches you. A click that opens a
-closer look brings the keyboard into the tray. While a closer look
+looks closer at a card that has a look, and ⏎ opens the selected card. An
+agent (or the MAIN bar's way back) opens with the keyboard staying in the
+tray on it, so ←/→ and ⏎ switch between agents and the main session; a
+job gives the keyboard back to the composer, for the sheet you open and
+focus. None of these keys reaches you; letters, as always, go to the
+composer. A click that opens a closer look or an agent brings the keyboard
+into the tray. While a closer look
 shows, a plain Escape closes it wherever the keyboard is, and an Escape
 that comes within 350 ms of one the tray took is dropped: neither reaches
 you. Text, Backspace and chords go to the composer and on to you, as
@@ -385,13 +377,13 @@ What the user does arrives as actions on the `omp.tray` node
 | `act` | `value` | When |
 | --- | --- | --- |
 | `tray.peek` | a card's `ref`, or empty | A click on a card, Space on the selection, ←/→ while a closer look is open; empty: Esc (from anywhere while it shows), Space again, its close button, or the selection moving onto a card with `look:false` or the MAIN bar. |
-| `tray.thread` | a card's `ref` | A double click, ⏎ (on the done card ⏎ asks for its closer look instead), a click on a card with `look:false` or when the pane has no room for the closer look, a click on the one-line tier, a click on a dot when there is no room for cards. |
-| `tray.open` | a card's `ref` | Open chat (Open for a job) in a card's menu: the agent's own transcript. |
+| `tray.open` | a card's `ref` | A double click, ⏎ (on the done card ⏎ asks for its closer look instead), a click on a card with `look:false` or when the pane has no room for the closer look, a click on the one-line tier, a click on a dot when there is no room for cards, or Open chat (Open for a job) in a card's menu: the agent's own view, a job's sheet. |
+| `tray.thread` | a card's `ref` | The card's own buttons that say so (Log, Output, Result). |
 | `agent.steer` | a card's `ref` | Steer… in the menu of an agent under way. |
 | `tray.stop` | a card's `ref` | Stop turn (an agent) or Cancel (a job) in the menu of a card that is queued or runs. |
 | `tray.kill` | a card's `ref` | Kill… in an agent's menu, pressed a second time within 3 s: the first press draws "Kill? Press again" over the card, which is the second press too. |
 | `tray.dismiss` | a card's `ref` | Dismiss in the menu of a card that settled. |
-| `fleet.tape` | `on` | The Tape button, or T in the tray. |
+| `fleet.tape` | `on` | The Tape button. |
 | `agents.open` | | A tap on the phone's chip. Nothing else in the tray opens the hub. |
 
 Buttons inside `omp.tray.peek` send their own `actions` as any button does.

@@ -1,11 +1,10 @@
-//! The fleet's status grammar: six states, one shape and word each.
+//! The fleet's status grammar: five states, one shape and word each.
 //!
-//! Everything running on the user's behalf (an agent, a background job, a
-//! pane elsewhere) is in one of six states, drawn
-//! the same wherever it shows (the tray's cards, the Tape's lanes, an agent
-//! row and its thread, a mention chip, a receipt) as a shape and a word,
-//! color adding meaning: ◆ needs you, ▲ failed, ○ queued, ● running,
-//! ✓ done, ■ stopped.
+//! Everything running on the user's behalf (an agent, a background job) is
+//! in one of five states, drawn the same wherever it shows (the tray's
+//! cards, the Tape's lanes, an agent row and its thread, a mention chip, a
+//! receipt) as a shape and a word, color adding meaning: ▲ failed,
+//! ○ queued, ● running, ✓ done, ■ stopped.
 //!
 //! The shape is `i.sf-fg[data-g=<state>]` ([`glyph`], [`shape`]), drawn by
 //! `omp-fleet.css` in CSS so it reads the same in any face, in the color of
@@ -22,10 +21,6 @@ use stencil_ui::{NodeId, Tag, Ui};
 /// A fleet item's state (`TspTrayStatus`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Status {
-	/// Waits on the user: a pane elsewhere whose program asks a question or
-	/// an approval (Tern's own cards, [`crate::tray::Away`]). omp's subagents
-	/// never do, and the wire has no such state.
-	Needs,
 	/// Its last run failed.
 	Failed,
 	/// Waits to start.
@@ -41,8 +36,8 @@ pub enum Status {
 
 impl Status {
 	/// Every state, most urgent first: the order the counts list them in.
-	pub const ALL: [Self; 6] =
-		[Self::Needs, Self::Failed, Self::Queued, Self::Running, Self::Done, Self::Stopped];
+	pub const ALL: [Self; 5] =
+		[Self::Failed, Self::Queued, Self::Running, Self::Done, Self::Stopped];
 
 	/// The wire's value; anything unknown runs.
 	#[must_use]
@@ -81,7 +76,6 @@ impl Status {
 	#[must_use]
 	pub const fn name(self) -> &'static str {
 		match self {
-			Self::Needs => "needs",
 			Self::Failed => "failed",
 			Self::Queued => "queued",
 			Self::Running => "running",
@@ -90,23 +84,16 @@ impl Status {
 		}
 	}
 
-	/// Its word (`needs you`).
+	/// Its word (`failed`).
 	#[must_use]
 	pub fn word(self) -> Cow<'static, str> {
 		match self {
-			Self::Needs => tr!("fleet.needs"),
 			Self::Failed => tr!("fleet.failed"),
 			Self::Queued => tr!("fleet.queued"),
 			Self::Running => tr!("fleet.running"),
 			Self::Done => tr!("fleet.done"),
 			Self::Stopped => tr!("fleet.stopped"),
 		}
-	}
-
-	/// Whether it asks for the user: it needs them, or failed.
-	#[must_use]
-	pub const fn attention(self) -> bool {
-		matches!(self, Self::Needs | Self::Failed)
 	}
 }
 

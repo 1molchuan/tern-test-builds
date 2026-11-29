@@ -142,7 +142,6 @@ fn main() {
 				images_version: 0,
 				attach: false,
 				draft_editor: false,
-				fleet: Default::default(),
 			};
 			// Drawn, laid out, then fit to that layout.
 			view.sync(&mut app.ui, surface, &env);

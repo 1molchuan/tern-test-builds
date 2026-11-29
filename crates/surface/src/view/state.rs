@@ -123,7 +123,6 @@ impl State {
 			&& self.sync.sheets_version == surface.sheets_version()
 			&& self.resources.blob_version == env.surfaces.blob_version()
 			&& self.resources.images_version == env.images_version
-			&& crate::tray::fleet_holds(self, env.fleet)
 			&& self
 				.clocks
 				.typing

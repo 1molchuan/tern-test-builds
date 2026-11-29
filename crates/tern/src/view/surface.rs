@@ -244,9 +244,6 @@ pub struct Cx {
 	/// pane's chats resolve through it, against the pane's directory
 	/// ([`stencil_surface::Env::images`]).
 	pub images:            Images,
-	/// What needs the user in the panes, for the chats' trays
-	/// ([`super::fleet::away`], [`stencil_surface::Env::fleet`]).
-	pub fleet:             Vec<stencil_surface::Away>,
 }
 
 impl Cx {
@@ -285,7 +282,6 @@ impl Cx {
 			phone: super::phone::on(app),
 			touch_client: super::phone::client(app),
 			images: app.notebooks.images.clone(),
-			fleet: super::fleet::away(&app.session),
 		};
 		if visible && let Some(tick) = app.stage.surface_tick() {
 			cx.stage_tick = Some((tick, cx.fit_context()));
@@ -444,14 +440,6 @@ pub enum Ask {
 	ReviewChanges {
 		/// The pane.
 		pane: u64,
-	},
-	/// Answer pane `origin` from its card in a chat's tray, or go there
-	/// ([`super::fleet::act`]).
-	Fleet {
-		/// The pane the card stands for.
-		origin: u64,
-		/// What to do there.
-		act:    stencil_surface::FleetAct,
 	},
 	/// Show these images large, from the one at `at` ([`super::lightbox`]).
 	Zoom {
@@ -655,7 +643,7 @@ fn cell(grid: &Grid, screen: &stencil_term::Screen) -> (Size, f32) {
 /// What a view of `surfaces` in pane `pane` syncs and fits with.
 fn env<'a>(
 	surfaces: &'a stencil_term::Surfaces,
-	cx: &'a Cx,
+	cx: &Cx,
 	pane: &PaneCx<'a>,
 	(cell, advance): (Size, f32),
 	now: f64,
@@ -713,7 +701,6 @@ fn env<'a>(
 		// The draft editor stands over the tab as a glimpse does: the
 		// phone, which has no glimpses, keeps the composer's own.
 		draft_editor: !cx.phone,
-		fleet: stencil_surface::Fleet { away: &cx.fleet, here: pane.id },
 	}
 }
 
@@ -1046,7 +1033,6 @@ impl Views {
 					},
 					Output::Open { target, mods } => asks.push(Ask::Open { pane, target, mods }),
 					Output::ReviewChanges => asks.push(Ask::ReviewChanges { pane }),
-					Output::Fleet { origin, act } => asks.push(Ask::Fleet { origin, act }),
 					Output::ShowInFiles(path) => asks.push(Ask::ShowInFiles { pane, path }),
 					Output::Paged => asks.push(Ask::Paged),
 					Output::Compose => asks.push(Ask::Compose { pane }),
@@ -1825,7 +1811,6 @@ impl Cx {
 			self.ui_font.to_bits(),
 			self.aside.to_bits(),
 			self.images.revision(),
-			&self.fleet,
 		)
 			.hash(&mut hash);
 		hash.finish()
@@ -2592,7 +2577,6 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				super::draft::open(app, pane);
 			},
 			Ask::Haptic(h) => super::touch::haptic(app, haptic(h)),
-			Ask::Fleet { origin, act } => super::fleet::act(app, origin, act),
 		}
 	}
 }

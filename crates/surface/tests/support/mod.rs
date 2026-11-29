@@ -88,9 +88,6 @@ pub struct Pane {
 	/// The host draws the pane out of sight, for a picture of it
 	/// ([`stencil_surface::Env::visible`] off).
 	pub unseen:          bool,
-	/// What needs the user in the host's other panes
-	/// ([`stencil_surface::Env::fleet`]).
-	pub away:            Vec<stencil_surface::Away>,
 	/// The host element `main` flows in: unclipped, or a scroller
 	/// ([`Pane::clip`]).
 	pub host:            NodeId,
@@ -158,7 +155,6 @@ impl Pane {
 			attach: false,
 			draft_editor: false,
 			unseen: false,
-			away: Vec::new(),
 			host: main,
 		}
 	}
@@ -299,7 +295,6 @@ impl Pane {
 			images_version:    0,
 			attach:            self.attach,
 			draft_editor:      self.draft_editor,
-			fleet:             stencil_surface::Fleet { away: &self.away, here: 0 },
 		};
 		self.app.ui.begin_layout_batch();
 		let synced = self.view.sync(&mut self.app.ui, surface, &env);

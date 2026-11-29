@@ -86,7 +86,6 @@ pub mod filesworld;
 pub mod fileworld;
 pub mod find;
 pub mod fixture;
-pub mod fleet;
 pub mod framing;
 pub mod git;
 #[cfg(native)]

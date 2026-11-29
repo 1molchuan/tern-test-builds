@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 use stencil_math::Vec2;
-use stencil_surface::{Away, FleetAct, Output, tray};
+use stencil_surface::{Output, tray};
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Ui};
 
 use crate::support::Pane;
@@ -185,7 +185,7 @@ fn a_look_the_program_sends_selects_its_card() {
 }
 
 #[test]
-fn without_room_for_the_panel_a_click_unfolds_the_card() {
+fn without_room_for_the_panel_a_click_opens_the_card() {
 	let mut p = four();
 	let layer = p.app.ui.query_all(".sf-layer").expect("selector")[0];
 	let dock = p
@@ -198,7 +198,7 @@ fn without_room_for_the_panel_a_click_unfolds_the_card() {
 		.ui
 		.set_style(layer, format!("height:{}px", dock + 100.0));
 	p.sync();
-	assert_eq!(click(&mut p, "b"), [act("tray.thread", "b")]);
+	assert_eq!(click(&mut p, "b"), [act("tray.open", "b")]);
 	p.app
 		.ui
 		.set_style(layer, format!("height:{}px", dock + 400.0));
@@ -207,7 +207,7 @@ fn without_room_for_the_panel_a_click_unfolds_the_card() {
 }
 
 #[test]
-fn a_double_click_unfolds_the_card() {
+fn a_double_click_opens_the_card() {
 	let mut p = four();
 	let el = p.el("b").expect("card b");
 	let r = p.app.ui.rect(el);
@@ -218,7 +218,7 @@ fn a_double_click_unfolds_the_card() {
 	p.release(Vec2::from(at));
 	p.sync();
 	let sent = events(&mut p);
-	assert_eq!(sent.last(), Some(&act("tray.thread", "b")), "{sent:?}");
+	assert_eq!(sent.last(), Some(&act("tray.open", "b")), "{sent:?}");
 }
 
 #[test]
@@ -262,8 +262,8 @@ fn keys_in_the_row_select_look_closer_open_and_step_back() {
 	assert_eq!(p.app.ui.focused(), editor, "then the keyboard goes back to the composer");
 	bump(&mut p, 2);
 	key(&mut p, Key::Right);
-	assert_eq!(key(&mut p, Key::Enter), [act("tray.thread", "b")]);
-	assert_eq!(p.app.ui.focused(), editor, "the thread omp unfolds takes the keyboard from the row");
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)), "opening an agent keeps the keyboard");
 }
 
 #[test]
@@ -484,7 +484,7 @@ fn past_eight_dots_a_count_names_the_rest_and_brings_the_cards_in() {
 }
 
 #[test]
-fn a_dot_brings_the_cards_in_on_its_item_or_without_room_unfolds_it() {
+fn a_dot_brings_the_cards_in_on_its_item_or_without_room_opens_it() {
 	let mut p = pane_with(json!({"role": "omp.tray", "quiet": true}), &FOUR);
 	room(&mut p, 400.0);
 	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[2];
@@ -499,7 +499,7 @@ fn a_dot_brings_the_cards_in_on_its_item_or_without_room_unfolds_it() {
 	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[2];
 	p.click(dot);
 	p.sync();
-	assert_eq!(events(&mut p), [act("tray.thread", "c")]);
+	assert_eq!(events(&mut p), [act("tray.open", "c")]);
 }
 
 /// Lets `ms` of the document clock pass, ticking the tray.
@@ -621,15 +621,15 @@ fn a_row_of_the_done_cards_closer_look_opens_its_agent() {
 }
 
 #[test]
-fn on_one_line_a_click_and_the_arrows_unfold_and_roll_through_the_cards() {
+fn on_one_line_a_click_and_the_arrows_open_and_roll_through_the_cards() {
 	let mut p = four();
 	room(&mut p, 80.0);
-	assert_eq!(click(&mut p, "a"), [act("tray.thread", "a")], "a click unfolds, no closer look");
+	assert_eq!(click(&mut p, "a"), [act("tray.open", "a")], "a click opens, no closer look");
 	bump(&mut p, 1);
 	key(&mut p, Key::Right);
 	assert_eq!(selected(&p).as_deref(), Some("b"), "the same keys as at full height");
 	assert_eq!(key(&mut p, Key::Space), [] as [Value; 0], "Space opens nothing");
-	assert_eq!(key(&mut p, Key::Enter), [act("tray.thread", "b")]);
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
 }
 
 #[test]
@@ -976,16 +976,15 @@ fn no_look(p: &mut Pane, id: &str) {
 }
 
 #[test]
-fn a_card_without_a_look_unfolds_on_a_click_and_never_expands() {
+fn a_card_without_a_look_opens_on_a_click_and_never_expands() {
 	let mut p = four();
 	no_look(&mut p, "b");
-	assert_eq!(click(&mut p, "b"), [act("tray.thread", "b")], "no closer look asked for");
+	assert_eq!(click(&mut p, "b"), [act("tray.open", "b")], "no closer look asked for");
 	assert_eq!(selected(&p).as_deref(), Some("b"));
 	assert!(!panel_open(&p));
-	bump(&mut p, 1);
-	key(&mut p, Key::Right);
-	assert_eq!(selected(&p).as_deref(), Some("b"));
+	// The click left the keyboard in the row, on the card it opened.
 	assert_eq!(key(&mut p, Key::Space), [] as [Value; 0], "Space asks for nothing");
+	assert_eq!(selected(&p).as_deref(), Some("b"));
 	assert!(!panel_open(&p));
 }
 
@@ -1349,9 +1348,8 @@ fn a_sheet_omp_opens_from_the_tray_keeps_the_keyboard() {
 	room(&mut p, 400.0);
 	bump(&mut p, 1);
 	key(&mut p, Key::Right);
-	assert_eq!(key(&mut p, Key::Enter), [act("tray.thread", "j")]);
-	// omp mounts its jobs sheet (a job without a tool card to unfold) and
-	// focuses it in the same frame.
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "j")]);
+	// omp mounts its jobs sheet and focuses it in the same frame.
 	p.frame(json!([
 		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
 			{"id": "sheet.q", "k": "input", "p": {"text": ""}},
@@ -1383,20 +1381,38 @@ fn a_sheet_omp_opens_from_the_tray_keeps_the_keyboard() {
 }
 
 #[test]
-fn unfolding_from_the_row_gives_the_keyboard_to_the_thread() {
+fn switching_agents_from_the_row_keeps_the_keyboard_there() {
 	let mut p = four();
 	room(&mut p, 400.0);
-	let editor = p.app.ui.focused();
 	bump(&mut p, 1);
 	key(&mut p, Key::Right);
-	assert_eq!(key(&mut p, Key::Enter), [act("tray.thread", "b")]);
-	assert_eq!(p.app.ui.focused(), editor, "the keyboard leaves the row");
-	// A click on a card without a look unfolds it too, from the row or not.
-	no_look(&mut p, "c");
-	bump(&mut p, 2);
-	assert_eq!(click(&mut p, "c"), [act("tray.thread", "c")]);
-	assert_ne!(p.app.ui.focused(), Some(strip(&p)));
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
+	// omp switches the view: the viewing header, its composer and
+	// transcript change under the row.
+	view(&mut p, "b", &[]);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)), "the keyboard stays in the row");
+	assert_eq!(selected(&p).as_deref(), Some("b"), "on the card opened");
+	key(&mut p, Key::Right);
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "c")]);
+	p.frame(json!([["set", "n.focus.agent", {"text": "c"}]]));
+	p.sync();
+	p.sync();
+	later(&mut p, tray::REST_MS * 2.0);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
 	assert_eq!(selected(&p).as_deref(), Some("c"));
+	// ←← in the row moves the selection; it never leaves it.
+	key(&mut p, Key::Left);
+	key(&mut p, Key::Left);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	assert_eq!(selected(&p).as_deref(), Some("a"));
+	// A click on a card without a look opens it and takes the keyboard too
+	// (one on the page shown: three cards share the row).
+	no_look(&mut p, "b");
+	key(&mut p, Key::Tab);
+	assert_ne!(p.app.ui.focused(), Some(strip(&p)), "Tab goes to the composer");
+	assert_eq!(click(&mut p, "b"), [act("tray.open", "b")]);
+	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	assert_eq!(selected(&p).as_deref(), Some("b"));
 }
 
 #[test]
@@ -1550,18 +1566,14 @@ fn counted(p: &Pane) -> Vec<(String, String)> {
 
 #[test]
 fn a_cards_state_reads_as_a_shape_and_a_word() {
-	let mut p = fleet(vec![
+	let p = fleet(vec![
 		card("y", "failed"),
 		card("q", "queued"),
 		card("z", "running"),
 		card("v", "done"),
 		card("s", "stopped"),
 	]);
-	// Only a pane elsewhere needs you.
-	p.away = vec![away(7, "Hub redesign", Some(false))];
-	p.sync();
 	let pairs: Vec<(&str, &str)> = [
-		("needs", "needs you"),
 		("failed", "failed"),
 		("queued", "queued"),
 		("running", "running"),
@@ -1579,7 +1591,7 @@ fn a_cards_state_reads_as_a_shape_and_a_word() {
 }
 
 #[test]
-fn a_failed_cards_buttons_and_r_retry_it_and_a_or_d_are_typed() {
+fn a_failed_cards_button_retries_it_and_its_menu_kills_or_dismisses() {
 	let y = retry_log("y");
 	let mut p = fleet(vec![
 		failing("y", "error[E0425] cpu.rs:652", &y.each_ref().map(|(l, c)| (l.as_str(), c.as_str()))),
@@ -1594,16 +1606,6 @@ fn a_failed_cards_buttons_and_r_retry_it_and_a_or_d_are_typed() {
 		[on("y.b0", "tray.retry", "y")],
 		"the button's own click, no closer look"
 	);
-	bump(&mut p, 1);
-	assert_eq!(key(&mut p, Key::Char('r')), [on("y.b0", "tray.retry", "y")]);
-	assert_eq!(
-		key(&mut p, Key::Char('a')),
-		[] as [Value; 0],
-		"omp's cards ask nothing: the letter is typed"
-	);
-	assert_eq!(key(&mut p, Key::Char('d')), [] as [Value; 0]);
-	key(&mut p, Key::Right);
-	assert_eq!(key(&mut p, Key::Char('r')), [] as [Value; 0], "nothing to retry");
 	let y = p.el("y").expect("card y");
 	let (_, acts) = hold(&mut p, y).expect("its menu");
 	assert_eq!(acts, ["tray.open=y", "tray.kill=y", "tray.dismiss=y"]);
@@ -1653,15 +1655,13 @@ fn on_one_line_the_tray_is_an_urgency_bar() {
 }
 
 #[test]
-fn the_tape_opens_from_its_button_and_t() {
+fn the_tape_opens_from_its_button() {
 	let mut p = four();
 	room(&mut p, 400.0);
 	let tape = p.app.ui.query_all(".sf-tray-tape").expect("selector")[0];
 	p.click(tape);
 	p.sync();
 	assert_eq!(events(&mut p), [act("fleet.tape", "on")]);
-	bump(&mut p, 1);
-	assert_eq!(key(&mut p, Key::Char('t')), [act("fleet.tape", "on")]);
 }
 
 /// The "Kill? Press again" button over a card, if one shows.
@@ -1699,99 +1699,4 @@ fn kill_takes_a_second_press_in_time() {
 	p.view.menu_chosen("tray", None, "tray.kill=c");
 	p.sync();
 	assert_eq!(events(&mut p), [] as [Value; 0], "a late second press is a first one again");
-}
-
-/// A pane elsewhere that waits on the user (`approval`: what it asks).
-fn away(origin: u64, label: &str, approval: Option<bool>) -> Away {
-	Away {
-		origin,
-		failed: false,
-		session: "pi".into(),
-		label: label.into(),
-		detail: "Review 12 files".into(),
-		age: "3m".into(),
-		approval,
-	}
-}
-
-/// The cards from elsewhere, in order: their panes' keys.
-fn elsewhere(p: &Pane) -> Vec<String> {
-	let ui = &p.app.ui;
-	ui.children(strip(p))
-		.iter()
-		.filter_map(|&c| {
-			ui.attr(c, "data-away")
-				.and_then(|v| v.text())
-				.map(|s| s.into_owned())
-		})
-		.collect()
-}
-
-/// What the view asked the host to do in other panes since the last call.
-fn fleet_acts(p: &mut Pane) -> Vec<(u64, FleetAct)> {
-	p.view
-		.take()
-		.into_iter()
-		.filter_map(|o| match o {
-			Output::Fleet { origin, act } => Some((origin, act)),
-			_ => None,
-		})
-		.collect()
-}
-
-#[test]
-fn what_needs_you_elsewhere_leads_the_row_and_answers_through_the_host() {
-	let mut p =
-		pane_with(json!({"role": "omp.tray", "quiet": true}), &[("a", "done"), ("b", "done")]);
-	room(&mut p, 400.0);
-	assert_eq!(tier(&p), "tier-dots");
-	p.away = vec![
-		away(7, "Hub redesign", Some(true)),
-		away(9, "devbox", None),
-		// The tray's own card already, and the pane the view is in.
-		away(3, "a", None),
-		away(0, "here", None),
-	];
-	p.sync();
-	later(&mut p, tray::CARDS_IN_MS);
-	assert_eq!(tier(&p), "tier-full", "something live elsewhere brings the cards in");
-	assert_eq!(elsewhere(&p), ["7", "9"]);
-	assert_eq!(order(&p), ["a", "b"], "then the tray's own");
-	// The cards grow in from the dots.
-	later(&mut p, 400.0);
-	let buttons = p.app.ui.query_all(".sf-tray-act").expect("selector");
-	let labels: Vec<String> = buttons.iter().map(|&b| p.app.ui.text_content(b)).collect();
-	assert_eq!(labels, ["Allow once", "Deny", "Jump to pi"]);
-	p.click(buttons[0]);
-	p.sync();
-	assert_eq!(fleet_acts(&mut p), [(7, FleetAct::Allow { session: false })]);
-	p.click(buttons[2]);
-	p.sync();
-	assert_eq!(fleet_acts(&mut p), [(9, FleetAct::Jump)]);
-	// The keyboard: D denies, ⏎ goes there.
-	bump(&mut p, 1);
-	key(&mut p, Key::Home);
-	p.view.take();
-	p.key(Key::Char('d'));
-	p.sync();
-	assert_eq!(fleet_acts(&mut p), [(7, FleetAct::Deny)]);
-	p.key(Key::Enter);
-	p.sync();
-	assert_eq!(fleet_acts(&mut p), [(7, FleetAct::Jump)]);
-	// Its menu answers for the session too.
-	let first = p.app.ui.children(strip(&p))[0];
-	let (_, acts) = hold(&mut p, first).expect("its menu");
-	assert_eq!(acts, [
-		"fleet.allow=7:once",
-		"fleet.allow=7:session",
-		"fleet.deny=7",
-		"fleet.jump=7"
-	]);
-	p.view.menu_chosen("tray", None, "fleet.allow=7:session");
-	p.sync();
-	assert_eq!(fleet_acts(&mut p), [(7, FleetAct::Allow { session: true })]);
-	// Answered there, it goes.
-	p.away.clear();
-	p.sync();
-	assert!(elsewhere(&p).is_empty());
 }

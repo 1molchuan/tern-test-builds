@@ -16,7 +16,7 @@
 //! [.peek][.free][.closed][.under] > [div.sf-tray-peek (the `omp.tray.peek`
 //! child), div.sf-tray-cards > [div.sf-tray-strip[role=listbox] (the cards,
 //! each `.sf-tray-card[role=option][aria-selected][data-item][data-status]
-//! [data-waiting][data-origin][.viewed][.kill]`), button.sf-tray-chev.prev,
+//! [data-waiting][.viewed][.kill]`), button.sf-tray-chev.prev,
 //! button.sf-tray-chev.next, div.sf-tray-scrub[aria-hidden] >
 //! [div.sf-tray-segs > i[data-status][data-waiting] (.sel, .out, .hov,
 //! .viewed)…, div.sf-tray-win], span.sf-tray-counts > span[data-status]…,
@@ -57,31 +57,22 @@
 //! in the row, the closer look open, a scrubber drag) it is theirs. A click
 //! selects.
 //!
-//! States ([`crate::fleet`]): omp's card's `status` is `failed`, `queued`,
-//! `running`, `done` or `stopped` (its subagents never wait on the user;
-//! only a card from elsewhere needs them, below), drawn as a shape and a
-//! word, color adding meaning: `i.sf-deco.sf-fg.sf-tray-g` (◆ ▲ ○ ● ✓ ■)
-//! first in its head, in place of omp's dot, and
-//! `span.sf-deco.sf-tray-word` (`needs you`, `failed`, …) after the name,
-//! which takes the clock's place for every state but `running` and
-//! `done`. The scrubber's label, the dots tier's dots and the one-line
-//! tier's counts use the same glyphs; the scrubber's `needs` and `failed`
-//! segments carry their shape over the bar.
+//! States ([`crate::fleet`]): a card's `status` is `failed`, `queued`,
+//! `running`, `done` or `stopped`, drawn as a shape and a word, color
+//! adding meaning: `i.sf-deco.sf-fg.sf-tray-g` (▲ ○ ● ✓ ■) first in its
+//! head, in place of omp's dot, and `span.sf-deco.sf-tray-word` (`failed`,
+//! `queued`, …) after the name, which takes the clock's place for every
+//! state but `running` and `done`. The scrubber's label, the dots tier's
+//! dots and the one-line tier's counts use the same glyphs; the scrubber's
+//! `failed` segments carry their shape over the bar.
 //!
 //! What a card says after the usual lines: `omp.tray.why` (why a `failed`
 //! one failed) takes the line of what it does; `omp.tray.acts`, a row of
-//! `button`s whose clicks are `<act>=<ref>` (`tray.retry`, `tray.thread`),
+//! `button`s whose clicks are `<act>=<ref>` (`tray.retry`, `tray.thread`:
+//! omp's Log, Output and Result),
 //! takes the model's line, its first button in the state's tint. Their clicks
 //! are the buttons' own; a press the row turned into a scroll (the strip moving
 //! under it) clicks nothing.
-//!
-//! Cards from elsewhere ([`Away`], [`crate::Env::fleet`]): what waits on the
-//! user or failed in the host's other panes comes first in the row as cards the
-//! tray draws itself (`.sf-tray-card[data-origin=elsewhere]`): the glyph,
-//! `<session> · <label>` and the word, the entry's line, then Allow once and
-//! Deny while that pane asks an approval, else Jump, and its age. Their acts
-//! are [`Output::Fleet`] for the host; one whose label names a card of this
-//! tray is that card already, and is left out.
 //!
 //! Looking closer: a click on a card (taking the keyboard), or Space on the
 //! selection, sends `tray.peek=<ref>` on the tray node (on the selected card
@@ -89,12 +80,10 @@
 //! with an `omp.tray.peek` child (prop `peek` naming its card) the panel opens
 //! over the cards (`.peek`, the tray growing upward) and
 //! that card is selected. Without [`PEEK_H`] of room above [`ROOM`] px of
-//! transcript the panel stays shut, and a click sends `tray.thread`
-//! instead. A double click or ⏎ sends `tray.thread=<ref>`: omp unfolds the
-//! item inline in the conversation (a card from elsewhere jumps there). A
-//! card with `look: false` has nothing more to show: nothing expands for
-//! it, a click selects and unfolds it (closing another card's look; a card
-//! from elsewhere only selects), Space only selects it, and the
+//! transcript the panel stays shut, and a click sends `tray.open` instead.
+//! A double click or ⏎ sends `tray.open=<ref>`. A card with `look: false`
+//! has nothing more to show: nothing expands for it, a click selects and
+//! opens it (closing another card's look), Space only selects it, and the
 //! selection moving onto it closes an open look (`tray.peek=`); cards with
 //! a look show a chevron-up (`span.sf-deco.sf-tray-cue`) at their top right
 //! while hovered or selected. A card's menu (a secondary press,
@@ -104,18 +93,17 @@
 //! for an agent (`tray.kill`) and Dismiss once it settled (`tray.dismiss`); the
 //! done card has none. Kill takes a second press within [`KILL_MS`]: the first
 //! draws `button.sf-deco.sf-tray-kill` ("Kill? Press again") over the card's
-//! last line, which sends it, as does the menu's item again. A card from
-//! elsewhere offers its answers and Jump.
+//! last line, which sends it, as does the menu's item again.
 //!
 //! The lane under the cards holds the scrubber, the counts per state and
 //! the Tape button (`button.sf-tray-tape`), which sends `fleet.tape=on` on
-//! the tray node, as T in the row does.
+//! the tray node.
 //!
 //! At rest the row is scrolled home; after an interaction it glides home
 //! first ([`tick`]).
 //!
-//! When it shows cards: while anything is live (the tray not `quiet`, or a
-//! card from elsewhere), whatever omp's main agent does (the tray's `main`
+//! When it shows cards: while anything is live (the tray not `quiet`),
+//! whatever omp's main agent does (the tray's `main`
 //! prop is not read), at the tier the room allows, or while the user holds
 //! them (below). Turning live or quiet settles first ([`CARDS_IN_MS`]
 //! before cards come in, [`CARDS_OUT_MS`] before they fold), so a moment's
@@ -157,7 +145,7 @@
 //! status row: the selected card (at rest the first, the most urgent) as
 //! its glyph, name, word, what it does or asks and its first action, then
 //! the counts per state (`span.sf-tray-counts`: `◆1 ▲2 ●4 ✓1`, [`counts`]),
-//! the wheel and ←/→ rolling through the cards, a click or ⏎ unfolding;
+//! the wheel and ←/→ rolling through the cards, a click or ⏎ opening;
 //! `dots` no tray surface: the
 //! composer and its context line as without a tray, and in the status row
 //! (`.sf-tray-dotted`), at its start (before its todo in the DOM; CSS
@@ -206,13 +194,13 @@
 //! nothing and ↓ goes back to the composer (in the done card's list they
 //! walk its rows); Tab and ⇧Tab go back to the composer; Space looks closer
 //! at a card that has a look the pane can show, and closes it again, never
-//! opening anything; ⏎ unfolds the card's thread (`tray.thread`), handing
-//! the keyboard back to the composer ([`hand_back`], [`threading`]) for
-//! the thread omp reveals (⏎ on the done card opens its list, the keyboard
-//! staying for its rows; ⏎ on one of them opens that agent, as its click
-//! does); on a card from elsewhere whose pane asks, A allows and D denies;
-//! R retries a card offering it (else the letter is typed); T opens the
-//! Tape; typing, Tab, ↓ and Esc reach the composer. Esc closes the
+//! opening anything; ⏎ opens: an agent (a card, or a row of the done card's
+//! list) switches the view under the row, the keyboard staying on it so
+//! ←/→ and ⏎ switch on, while a job hands the keyboard back to the
+//! composer ([`hand_back`], [`opening`]) for the sheet omp opens and
+//! focuses itself (⏎ on the done card opens its list, the keyboard staying
+//! for its rows); typing, Tab, ↓
+//! and Esc reach the composer. Esc closes the
 //! look, then goes back
 //! to the composer, folding cards the user opened ([`fold`]). A plain
 //! Escape the host gets while a look shows closes it ([`close_look`]), and
@@ -311,54 +299,6 @@ pub const ESC_ECHO_MS: f64 = 350.0;
 const FLOAT_GRACE_MS: f64 = 280.0;
 /// The most dots the dots tier draws before its `…`.
 pub const MAX_DOTS: usize = 8;
-
-/// A pane elsewhere in the host that needs the user or failed, as its
-/// inbox has it: the tray draws it as a card of its own ([`Env::fleet`]).
-///
-/// [`Env::fleet`]: crate::Env::fleet
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct Away {
-	/// The host's key for the pane, which [`Output::Fleet`] carries back.
-	pub origin:   u64,
-	/// It failed (`failed`); else it waits on the user (`needs`).
-	pub failed:   bool,
-	/// The session it is in.
-	pub session:  String,
-	/// What the pane is called.
-	pub label:    String,
-	/// Its one line: what it asks, or how it failed.
-	pub detail:   String,
-	/// How long ago (`3m`); empty when the host keeps no clock.
-	pub age:      String,
-	/// The approval it waits on, if any: `Some(scopes)`, `scopes` when it
-	/// offers Allow for this session too. Its card answers it; without one
-	/// it offers Jump.
-	pub approval: Option<bool>,
-}
-
-/// What the host's other panes ask of the user ([`Away`]), the view's own
-/// pane left out by its key.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Fleet<'a> {
-	/// Every pane that needs the user or failed, most urgent first.
-	pub away: &'a [Away],
-	/// The host's key for the view's own pane, whose entries are its cards.
-	pub here: u64,
-}
-
-/// What a card from elsewhere asks the host to do ([`Output::Fleet`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FleetAct {
-	/// Allow what it asks: once, or for the session.
-	Allow {
-		/// For the rest of the session.
-		session: bool,
-	},
-	/// Deny what it asks.
-	Deny,
-	/// Go to that pane.
-	Jump,
-}
 
 /// How much a full-tier card's first line gives up so the name shows whole
 /// ([`size`], by the cards' width): the clock first, only then does the
@@ -476,29 +416,6 @@ struct Card {
 	/// It has a closer look (not `look: false`): else nothing expands for
 	/// it and a click opens it.
 	look:    bool,
-	/// A card from elsewhere: its pane's key ([`Away::origin`]).
-	origin:  Option<u64>,
-	/// What its buttons do, in order ([`CardAct`]).
-	acts:    Vec<CardAct>,
-}
-
-/// One of a card's actions: its `omp.tray.acts` button's click.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CardAct {
-	/// The button's node (none on a card from elsewhere, whose buttons are
-	/// the tray's).
-	node:  Option<String>,
-	/// The act (`tray.retry`).
-	act:   String,
-	/// Its value (`UxCharts`).
-	value: String,
-}
-
-impl Card {
-	/// Its first action whose act is `act`.
-	fn act(&self, act: &str) -> Option<&CardAct> {
-		self.acts.iter().find(|a| a.act == act)
-	}
 }
 
 /// A drawn tray (see the module docs).
@@ -506,19 +423,14 @@ impl Card {
 pub struct Tray {
 	/// What [`build`] made.
 	dom:         Option<Dom>,
-	/// The cards: those from elsewhere, then the document's in its order.
+	/// The cards, in the document's order.
 	cards:       Vec<Card>,
-	/// The document's cards, as last drawn.
-	own:         Vec<Card>,
-	/// What needs the user elsewhere ([`crate::Env::fleet`]), each with its
-	/// card's element.
-	away:        Vec<(Away, NodeId)>,
 	/// Kill… pressed once, waiting for its second press ([`KILL_MS`]).
 	kill:        Option<Kill>,
 	/// The row's scroll when a press in it began, while it lasts.
 	press:       Option<f32>,
 	/// The counts drawn ([`counts`]).
-	counted:     [usize; 6],
+	counted:     [usize; Status::ALL.len()],
 	/// The scrubber's segments, one per card.
 	segs:        Vec<NodeId>,
 	/// The selected card's node.
@@ -623,17 +535,13 @@ struct Kill {
 enum Ask {
 	/// `tray.peek` with a ref, or empty.
 	Peek(String),
-	/// `tray.open`: the agent's transcript (the done list's rows).
+	/// `tray.open`: the item's own view (an agent's transcript, a job's
+	/// sheet).
 	Open(String),
-	/// `tray.thread`: the item unfolded inline.
-	Thread(String),
 	/// `fleet.tape=on`.
 	Tape,
-	/// An act a card's button names, run as its click: on its node, else
-	/// on the tray's.
-	Act(CardAct),
-	/// A card from elsewhere's act, for the host.
-	Fleet(u64, FleetAct),
+	/// `tray.kill`: Kill…'s second press.
+	Kill(String),
 }
 
 impl Tray {
@@ -668,10 +576,10 @@ impl Tray {
 		self.hover.iter().any(|&h| h) || self.focused(ui) || self.viewing.is_some()
 	}
 
-	/// Whether the cards are asked for on their own: something needs the
-	/// user, is queued, running or failed, here or elsewhere.
-	fn want(&self) -> bool {
-		!self.quiet || self.cards.iter().any(|c| c.origin.is_some())
+	/// Whether the cards are asked for on their own: something is queued,
+	/// running or failed.
+	const fn want(&self) -> bool {
+		!self.quiet
 	}
 
 	/// The tier shown: the room's while cards are wanted or held open (a
@@ -783,8 +691,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			el,
 			agent,
 			look: cp.bool("look") != Some(false),
-			origin: None,
-			acts: card_acts(doc, card),
 			id: cid,
 		});
 	}
@@ -839,8 +745,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		cue(ui, c.el);
 		decorate(ui, c);
 	}
-	t.own = drawn;
-	merge(ui, t);
+	t.cards = drawn;
 	t.phone = phone;
 	arrange(ui, t, strip);
 	if let Some(d) = &t.dom {
@@ -1131,25 +1036,6 @@ fn card_dom_id(id: &str) -> String {
 	format!("sf-tray-{id}")
 }
 
-/// What card `node`'s buttons do (its `omp.tray.acts` row): each button's
-/// click, `act=value`, in order.
-fn card_acts(doc: &Document, node: &Node) -> Vec<CardAct> {
-	let Some(row) = find_role(doc, node, "omp.tray.acts") else {
-		return Vec::new();
-	};
-	doc.children(row)
-		.filter_map(|b| {
-			let click = Props(b.props()).obj("actions")?.str("click")?;
-			let (act, value) = click.split_once('=').unwrap_or((click, ""));
-			Some(CardAct {
-				node:  Some(b.id().to_owned()),
-				act:   act.to_owned(),
-				value: value.to_owned(),
-			})
-		})
-		.collect()
-}
-
 /// The `.sf-deco` child of `parent` with class `class`, made by `make` (and
 /// put where `seat` says) when it has none.
 fn deco<A: 'static>(
@@ -1211,182 +1097,9 @@ fn decorate<A: 'static>(ui: &mut Ui<A>, c: &Card) {
 	ui.set_text(w, &c.status.word());
 }
 
-/// The cards in the row: those from elsewhere first (save one whose label
-/// names a card of the document's, which is that card), then the
-/// document's. A change in what is live is noted for [`tick`].
-fn merge<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
-	let was = t.want();
-	let mut cards = Vec::with_capacity(t.away.len() + t.own.len());
-	for (a, el) in &t.away {
-		let shadowed = t
-			.own
-			.iter()
-			.any(|c| c.name.eq_ignore_ascii_case(&a.label) || c.r#ref == a.label);
-		if !shadowed {
-			cards.push(away_card(a, *el));
-		}
-	}
-	cards.extend(t.own.iter().cloned());
-	t.cards = cards;
-	if t.want() != was {
-		let now = ui.now;
-		t.want_since = now;
-		ui.wake_at(now);
-	}
-}
-
-/// Card `a` from elsewhere, drawn in `el`.
-fn away_card(a: &Away, el: NodeId) -> Card {
-	let id = format!("away:{}", a.origin);
-	let o = a.origin.to_string();
-	let act = |act: &str, value: String| CardAct { node: None, act: act.to_owned(), value };
-	let acts = if a.approval.is_some() {
-		vec![act("fleet.allow", format!("{o}:once")), act("fleet.deny", o)]
-	} else {
-		vec![act("fleet.jump", o)]
-	};
-	Card {
-		r#ref: id.clone(),
-		status: if a.failed {
-			Status::Failed
-		} else {
-			Status::Needs
-		},
-		waiting: false,
-		name: format!("{} · {}", a.session, a.label),
-		el,
-		agent: false,
-		look: false,
-		origin: Some(a.origin),
-		acts,
-		id,
-	}
-}
-
-/// What card act `act` of a card from elsewhere (`fleet.allow=<origin>:once`)
-/// asks the host; `None` for any other act.
-fn fleet_act(act: &str, value: &str) -> Option<Ask> {
-	let (origin, scope) = value.split_once(':').unwrap_or((value, ""));
-	let origin = origin.parse().ok()?;
-	let act = match act {
-		"fleet.allow" => FleetAct::Allow { session: scope == "session" },
-		"fleet.deny" => FleetAct::Deny,
-		"fleet.jump" => FleetAct::Jump,
-		_ => return None,
-	};
-	Some(Ask::Fleet(origin, act))
-}
-
-/// Whether the cards from elsewhere the view's tray draws are those of
-/// `fleet` ([`sync_away`]): a view without a tray draws none.
-pub(crate) fn fleet_holds(st: &State, fleet: Fleet<'_>) -> bool {
-	tray_of(st).is_none_or(|t| {
-		t.away
-			.iter()
-			.map(|(a, _)| a)
-			.eq(fleet.away.iter().filter(|a| a.origin != fleet.here))
-	})
-}
-
-/// Draws the cards from elsewhere in `fleet` (see the module docs), the
-/// view's own pane left out, reusing their elements by pane; true when they
-/// changed.
-fn sync_away<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, fleet: Fleet<'_>) -> bool {
-	let away = || fleet.away.iter().filter(move |a| a.origin != fleet.here);
-	let Some(t) = tray_mut(cx.st, id) else {
-		return false;
-	};
-	if t.away.iter().map(|(a, _)| a).eq(away()) {
-		return false;
-	}
-	let old = std::mem::take(&mut t.away);
-	let mut next = Vec::with_capacity(fleet.away.len());
-	for a in away() {
-		let el = old
-			.iter()
-			.find(|(o, _)| o.origin == a.origin)
-			.map_or_else(|| cx.ui.create(Tag::Div), |(_, el)| *el);
-		fill_away(cx.ui, el, a);
-		next.push((a.clone(), el));
-	}
-	for (_, el) in old {
-		if !next.iter().any(|(_, e)| *e == el) {
-			cx.ui.remove(el);
-		}
-	}
-	let Some(t) = tray_mut(cx.st, id) else {
-		return true;
-	};
-	t.away = next;
-	true
-}
-
-/// Fills card element `el` for `a` from elsewhere, as omp's cards read:
-/// a head (the glyph, `<session> · <label>`, the word), its line, its
-/// buttons and age.
-fn fill_away<A: 'static>(ui: &mut Ui<A>, el: NodeId, a: &Away) {
-	ui.clear_children(el);
-	ui.add_class(el, "sf-tray-away");
-	ui.set_attr(el, "data-origin", "elsewhere");
-	ui.set_attr(el, "data-away", a.origin.to_string());
-	ui.set_attr(el, "data-item", "elsewhere");
-	let status = if a.failed {
-		Status::Failed
-	} else {
-		Status::Needs
-	};
-	ui.set_attr(
-		el,
-		"aria-label",
-		format!("{} · {}, {}, {}", a.session, a.label, status.word(), a.detail),
-	);
-	let part = |ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str, role: &str| {
-		let p = ui.create(tag);
-		ui.add_class(p, class);
-		ui.set_attr(p, "data-role", role.to_owned());
-		ui.append(parent, p);
-		p
-	};
-	let head = part(ui, el, Tag::Div, "sf-row", "omp.tray.head");
-	let name = part(ui, head, Tag::Span, "sf-text", "omp.tray.name");
-	let session = ui.create(Tag::Span);
-	ui.add_class(session, "sf-tray-session");
-	ui.append_text(session, &format!("{} · ", a.session));
-	ui.append(name, session);
-	ui.append_text(name, &a.label);
-	ui.set_attr(el, "title", format!("{} · {}", a.session, a.label));
-	let line = part(ui, el, Tag::Div, "sf-text", "omp.tray.doing");
-	ui.append_text(line, &a.detail);
-	let acts = part(ui, el, Tag::Div, "sf-row", "omp.tray.acts");
-	let button = |ui: &mut Ui<A>, label: String, i: usize| {
-		let b = ui.create(Tag::Button);
-		ui.add_class(b, "sf");
-		ui.add_class(b, "sf-button");
-		ui.add_class(b, "sf-tray-act");
-		ui.set_attr(b, "data-size", "sm");
-		ui.set_attr(b, "data-act", i.to_string());
-		ui.set_attr(b, "tabindex", "-1");
-		let l = ui.create(Tag::Span);
-		ui.add_class(l, "sf-btn-label");
-		ui.append_text(l, &label);
-		ui.append(b, l);
-		ui.append(acts, b);
-	};
-	if a.approval.is_some() {
-		button(ui, tr!("tray.allow_once").into_owned(), 0);
-		button(ui, tr!("tray.deny").into_owned(), 1);
-	} else {
-		button(ui, tr!("tray.jump", session = &a.session), 0);
-	}
-	if !a.age.is_empty() {
-		let age = part(ui, acts, Tag::Span, "sf-text", "omp.tray.stats");
-		ui.append_text(age, &a.age);
-	}
-}
-
 /// The counts per state, in urgency order ([`Status::ALL`]).
-fn tally(t: &Tray) -> [usize; 6] {
-	let mut n = [0; 6];
+fn tally(t: &Tray) -> [usize; Status::ALL.len()] {
+	let mut n = [0; Status::ALL.len()];
 	for c in &t.cards {
 		let i = Status::ALL.iter().position(|s| *s == c.status).unwrap_or(3);
 		n[i] += 1;
@@ -1457,9 +1170,9 @@ fn disarm<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	ui.remove(k.el);
 }
 
-/// The tray's own acts on its node (a menu's choice, [`View::menu_chosen`]):
-/// Kill…'s first press, which waits for a second, and the answers of the
-/// cards from elsewhere, which are the host's. Whether it took `act`.
+/// The tray's own act on its node or a card's (a menu's choice,
+/// [`View::menu_chosen`]): Kill…'s first press, which waits for a second.
+/// Whether it took `act`.
 ///
 /// [`View::menu_chosen`]: crate::View::menu_chosen
 pub(crate) fn local<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, act: &str) -> bool {
@@ -1468,20 +1181,14 @@ pub(crate) fn local<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, act: &str) -> bool {
 	};
 	// On the tray, or on one of its cards (omp's own menu of it).
 	let ours =
-		tray == id || tray_mut(cx.st, &tray).is_some_and(|t| t.own.iter().any(|c| c.id == id));
+		tray == id || tray_mut(cx.st, &tray).is_some_and(|t| t.cards.iter().any(|c| c.id == id));
 	if !ours {
 		return false;
 	}
-	let id = tray.as_str();
-	let (verb, value) = act.split_once('=').unwrap_or((act, ""));
-	if let Some(ask) = fleet_act(verb, value) {
-		send(cx.st, id, vec![ask]);
-		return true;
-	}
-	if verb != "tray.kill" {
+	let Some(value) = act.strip_prefix("tray.kill=") else {
 		return false;
-	}
-	let Some(t) = tray_mut(cx.st, id) else {
+	};
+	let Some(t) = tray_mut(cx.st, &tray) else {
 		return false;
 	};
 	// The second press goes on to the program.
@@ -1553,12 +1260,10 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	let counts = div(ui, lane, "sf-tray-counts", Tag::Span);
 	let tape = div(ui, lane, "sf-tray-tape", Tag::Button);
 	ui.set_attr(tape, "tabindex", "-1");
-	ui.set_attr(tape, "title", tr!("tray.tape_key"));
+	ui.set_attr(tape, "title", tr!("tray.tape_title"));
 	ui.set_attr(tape, "aria-label", tr!("tray.tape"));
 	let tape_label = div(ui, tape, "sf-tray-tape-label", Tag::Span);
 	ui.append_text(tape_label, &tr!("tray.tape"));
-	let tape_key = div(ui, tape, "kbd", Tag::Span);
-	ui.append_text(tape_key, "T");
 	let float = div(ui, el, "sf-tray-float", Tag::Div);
 	let hint = div(ui, float, "sf-tray-hint", Tag::Div);
 	ui.append_text(hint, &tr!("tray.open_esc_back"));
@@ -1596,11 +1301,11 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 			return;
 		};
 		ev.stop();
-		let asks = match button_ask(st, ui, &key, card, ev.target) {
+		let asks = match kill_ask(st, ui, &key, ev.target) {
 			Some(asks) => asks,
 			None => click(st, ui, &key, card),
 		};
-		threading(st, ui, &key, &asks);
+		opening(st, ui, &key, &asks);
 		send(st, &key, asks);
 	});
 	// A press the row scrolls under clicks nothing ([`PRESS_SLIP`]): the
@@ -1663,10 +1368,15 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		if ui.closest(ev.target, "button").is_some() {
 			return;
 		}
-		let ask = tray_mut(st, &key).and_then(|t| t.cards.iter().find(|c| c.el == card).map(thread));
+		let ask = tray_mut(st, &key).and_then(|t| {
+			t.cards
+				.iter()
+				.find(|c| c.el == card)
+				.map(|c| Ask::Open(c.r#ref.clone()))
+		});
 		if let Some(ask) = ask {
 			let asks = vec![ask];
-			threading(st, ui, &key, &asks);
+			opening(st, ui, &key, &asks);
 			send(st, &key, asks);
 		}
 	});
@@ -1764,14 +1474,14 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	cx.on(float, EventKind::Click, move |st, ui, ev| {
 		ev.stop();
 		let card = card_at(ui, ev.target);
-		let asks = match card.and_then(|card| button_ask(st, ui, &key, card, ev.target)) {
+		let asks = match card.and_then(|_| kill_ask(st, ui, &key, ev.target)) {
 			Some(asks) => asks,
 			None => tray_mut(st, &key)
-				.and_then(|t| t.sel_index().map(|i| thread(&t.cards[i])))
+				.and_then(|t| t.sel_index().map(|i| Ask::Open(t.cards[i].r#ref.clone())))
 				.into_iter()
 				.collect(),
 		};
-		threading(st, ui, &key, &asks);
+		opening(st, ui, &key, &asks);
 		send(st, &key, asks);
 	});
 	// The MAIN bar goes back to the main session while the user views a
@@ -1843,9 +1553,9 @@ fn mount_dots<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> (NodeId, NodeId) {
 			return;
 		}
 		// The `+N` and a dot bring the cards in, as ←← does (a dot's item
-		// selected); without room for cards a dot unfolds its item.
+		// selected); without room for cards a dot opens its item.
 		if t.room == Tier::Dots && !more {
-			let ask = dot.map(|i| thread(&t.cards[i]));
+			let ask = dot.map(|i| Ask::Open(t.cards[i].r#ref.clone()));
 			send(st, &key, ask.into_iter().collect());
 			return;
 		}
@@ -1926,40 +1636,6 @@ fn card_menu(t: &Tray, card: NodeId, now: f64) -> Option<Vec<MenuItem>> {
 		icon: Some(icon.into()),
 		..MenuItem::new(act, label)
 	};
-	// A card from elsewhere: its answers, then the way there.
-	if let Some(o) = c.origin {
-		let scopes = t
-			.away
-			.iter()
-			.find(|(a, _)| a.origin == o)
-			.and_then(|(a, _)| a.approval);
-		let mut items = Vec::with_capacity(4);
-		if let Some(scopes) = scopes {
-			items.push(item(format!("fleet.allow={o}:once"), tr!("tray.allow_once"), "check"));
-			if scopes {
-				items.push(item(
-					format!("fleet.allow={o}:session"),
-					tr!("tray.allow_session"),
-					"check",
-				));
-			}
-			items.push(MenuItem {
-				danger: true,
-				..item(format!("fleet.deny={o}"), tr!("tray.deny"), "x")
-			});
-		}
-		let session = t
-			.away
-			.iter()
-			.find(|(a, _)| a.origin == o)
-			.map_or("", |(a, _)| a.session.as_str());
-		items.push(item(
-			format!("fleet.jump={o}"),
-			tr!("tray.jump", session = session).into(),
-			"open",
-		));
-		return Some(items);
-	}
 	let r = &c.r#ref;
 	let label = if c.agent {
 		tr!("tray.open_chat")
@@ -1997,36 +1673,19 @@ fn card_menu(t: &Tray, card: NodeId, now: f64) -> Option<Vec<MenuItem>> {
 	Some(items)
 }
 
-/// What unfolds card `c`: its thread (`tray.thread`), or for a card from
-/// elsewhere its pane.
-fn thread(c: &Card) -> Ask {
-	match c.origin {
-		Some(o) => Ask::Fleet(o, FleetAct::Jump),
-		None => Ask::Thread(c.r#ref.clone()),
-	}
-}
-
-/// A click on one of the tray's own buttons in card element `card`
-/// (`target` under it): a card from elsewhere's act, or Kill's second
-/// press; `None` for a click elsewhere on the card.
-fn button_ask<A: 'static>(
+/// A click on Kill's second press over a card (`target` under it), the
+/// tray's own button; `None` for a click elsewhere on the card.
+fn kill_ask<A: 'static>(
 	st: &mut State,
 	ui: &mut Ui<A>,
 	id: &str,
-	card: NodeId,
 	target: NodeId,
 ) -> Option<Vec<Ask>> {
 	let t = tray_mut(st, id)?;
 	let button = ui.closest(target, "button")?;
-	if t.kill.as_ref().is_some_and(|k| k.el == button) {
-		let r = t.kill.as_ref().map(|k| k.r#ref.clone())?;
-		disarm(ui, t);
-		return Some(vec![Ask::Act(CardAct { node: None, act: "tray.kill".into(), value: r })]);
-	}
-	let at: usize = ui.attr(button, "data-act")?.text()?.parse().ok()?;
-	let c = t.cards.iter().find(|c| c.el == card)?;
-	let act = c.acts.get(at)?;
-	fleet_act(&act.act, &act.value).map(|ask| vec![ask])
+	let r = t.kill.as_ref().filter(|k| k.el == button)?.r#ref.clone();
+	disarm(ui, t);
+	Some(vec![Ask::Kill(r)])
 }
 
 /// The card element `target` is in.
@@ -2037,7 +1696,7 @@ fn card_at<A: 'static>(ui: &Ui<A>, target: NodeId) -> Option<NodeId> {
 
 /// A click on card element `card`: selects it and asks for its closer
 /// look, or closes the look it shows; without room for the panel, or for a
-/// card without a look (closing another's), unfolds it ([`thread`]).
+/// card without a look (closing another's), opens it.
 fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, card: NodeId) -> Vec<Ask> {
 	let regions = st.regions;
 	let Some(t) = tray_mut(st, id) else {
@@ -2047,21 +1706,8 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, card: NodeId) -> 
 		return Vec::new();
 	};
 	let c = t.cards[i].clone();
-	// A card from elsewhere goes there only by its buttons or ⏎: a click
-	// selects it, with the keyboard.
-	if c.origin.is_some() {
-		t.on_main = false;
-		select(ui, t, i, Reveal::Nearest);
-		take_focus(ui, t);
-		return t
-			.open
-			.as_ref()
-			.map(|_| Ask::Peek(String::new()))
-			.into_iter()
-			.collect();
-	}
 	if t.tier != Tier::Full {
-		return vec![thread(&c)];
+		return vec![Ask::Open(c.r#ref)];
 	}
 	if t.open.as_deref() == Some(&c.id) {
 		return vec![Ask::Peek(String::new())];
@@ -2072,7 +1718,7 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, card: NodeId) -> 
 		if t.open.is_some() {
 			asks.push(Ask::Peek(String::new()));
 		}
-		asks.push(thread(&c));
+		asks.push(Ask::Open(c.r#ref));
 		return asks;
 	}
 	let panel = t.dom.as_ref().map(|d| d.peek);
@@ -2083,7 +1729,7 @@ fn click<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, card: NodeId) -> 
 		take_focus(ui, t);
 		vec![Ask::Peek(c.r#ref)]
 	} else {
-		vec![thread(&c)]
+		vec![Ask::Open(c.r#ref)]
 	}
 }
 
@@ -2222,29 +1868,12 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 		Key::Enter if n > 0 && !on_main && t.cards[at.unwrap_or(0)].r#ref == "done" => {
 			(vec![Ask::Peek(String::from("done"))], Then::Stay)
 		},
-		// The item unfolds in the conversation (a card from elsewhere: its
-		// pane), which takes the keyboard.
-		Key::Enter if n > 0 && !on_main => (vec![thread(&t.cards[at.unwrap_or(0)])], Then::HandBack),
-		// T: the Tape.
-		Key::Char('t') if !m.shift => (vec![Ask::Tape], Then::Stay),
-		// A and D: a card from elsewhere's allow and deny, while its pane asks;
-		// R: the selected card's retry. Where none applies the letter is
-		// typed, as from the composer.
-		Key::Char(letter @ ('a' | 'd' | 'r')) if !m.shift && n > 0 && !on_main => {
+		// An agent opens with the keyboard staying, to switch on with ←/→
+		// and ⏎; a job's sheet takes the keyboard itself.
+		Key::Enter if n > 0 && !on_main => {
 			let c = &t.cards[at.unwrap_or(0)];
-			let has = |act: &str| c.acts.iter().any(|a| a.act == act);
-			let ask = match (letter, c.origin) {
-				('a', Some(o)) if has("fleet.allow") => {
-					Some(Ask::Fleet(o, FleetAct::Allow { session: false }))
-				},
-				('d', Some(o)) if has("fleet.deny") => Some(Ask::Fleet(o, FleetAct::Deny)),
-				('r', None) => c.act("tray.retry").cloned().map(Ask::Act),
-				_ => None,
-			};
-			let Some(ask) = ask else {
-				return Vec::new();
-			};
-			(vec![ask], Then::Stay)
+			let then = if c.agent { Then::Stay } else { Then::HandBack };
+			(vec![Ask::Open(c.r#ref.clone())], then)
 		},
 		_ => return Vec::new(),
 	};
@@ -2290,45 +1919,40 @@ fn fold<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str) {
 	}
 }
 
-/// A click unfolding an item (`asks` has a `tray.thread`, or a jump
-/// elsewhere), as ⏎ does: the thread omp reveals, or the pane jumped to,
-/// takes the keyboard, which leaves the row.
-fn threading<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, asks: &[Ask]) {
-	let unfolds = asks
-		.iter()
-		.any(|a| matches!(a, Ask::Thread(_) | Ask::Fleet(_, FleetAct::Jump)));
-	if unfolds && tray_mut(st, id).is_some_and(|t| t.focused(ui)) {
-		hand_back(st, ui, id);
+/// A click opening an item (`asks` has a `tray.open`), as ⏎ does: an
+/// agent's view switches with the keyboard in the row, on its card, to
+/// switch on from there; a job's sheet, which omp focuses itself, gets the
+/// keyboard back from the row.
+fn opening<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, asks: &[Ask]) {
+	let Some(r) = asks.iter().find_map(|a| match a {
+		Ask::Open(r) => Some(r.as_str()),
+		_ => None,
+	}) else {
+		return;
+	};
+	let Some(t) = tray_mut(st, id) else { return };
+	match t.cards.iter().position(|c| c.r#ref == r) {
+		Some(i) if t.cards[i].agent => {
+			t.on_main = false;
+			t.sel = Some(t.cards[i].id.clone());
+			take_focus(ui, t);
+			draw(ui, t);
+		},
+		_ if t.focused(ui) => hand_back(st, ui, id),
+		_ => {},
 	}
 }
 
-/// Sends `asks` on tray `id` for a listening program, and the acts of the
-/// cards from elsewhere to the host.
+/// Sends `asks` on tray `id` for a listening program.
 fn send(st: &mut State, id: &str, asks: Vec<Ask>) {
+	if !st.host.listens {
+		return;
+	}
 	for ask in asks {
 		let ev = match ask {
-			Ask::Fleet(origin, act) => {
-				st.out.push(Output::Fleet { origin, act });
-				continue;
-			},
-			_ if !st.host.listens => continue,
-			// A button of omp's: its own click, on its node.
-			Ask::Act(CardAct { node: Some(node), act, value }) => {
-				crate::view::queue_act(
-					st,
-					&node,
-					None,
-					&format!("{act}={value}"),
-					stencil_ui::Modifiers::default(),
-				);
-				continue;
-			},
-			Ask::Act(CardAct { node: None, act, value }) => {
-				json!({"ev": "action", "id": id, "act": act, "value": value})
-			},
+			Ask::Kill(r) => json!({"ev": "action", "id": id, "act": "tray.kill", "value": r}),
 			Ask::Peek(r) => json!({"ev": "action", "id": id, "act": "tray.peek", "value": r}),
 			Ask::Open(r) => json!({"ev": "action", "id": id, "act": "tray.open", "value": r}),
-			Ask::Thread(r) => json!({"ev": "action", "id": id, "act": "tray.thread", "value": r}),
 			Ask::Tape => json!({"ev": "action", "id": id, "act": "fleet.tape", "value": "on"}),
 		};
 		st.event(ev);
@@ -3209,24 +2833,6 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		return false;
 	};
 	cx.st.chrome.tray = Some(id.clone());
-	// What needs the user elsewhere: cards at the head of the row.
-	let fleet = cx.env.fleet;
-	let mut changed = false;
-	if sync_away(cx, &id, fleet)
-		&& let Some(t) = tray_mut(cx.st, &id)
-		&& let Some(strip) = t.dom.as_ref().map(|d| d.strip)
-	{
-		changed = true;
-		merge(cx.ui, t);
-		arrange(cx.ui, t, strip);
-		let now = cx.ui.now;
-		if t.sel_index().is_none() || !t.interacting(cx.ui, now) {
-			t.sel = t.rest_card();
-		}
-		apply(cx.ui, t);
-		draw(cx.ui, t);
-		cx.st.refit.push(id.clone());
-	}
 	if !cx.st.chrome.tray_hooked {
 		cx.st.chrome.tray_hooked = true;
 		// A press outside the tray ends a finger's hold on the order at once.
@@ -3250,6 +2856,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 		}
 	}
 	let dock = cx.st.regions[1];
+	let mut changed = false;
 	// The agent omp shows: viewing it holds the cards open (opening them
 	// when it starts) and marks its card ([`mark`]).
 	let Header { agent, nested, exit } = viewing(doc, crate::view::composer_node(cx.st, doc));
@@ -3405,15 +3012,6 @@ fn arrange<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, strip: NodeId) {
 	for (i, c) in t.cards.iter().enumerate() {
 		ui.set_attr(c.el, "aria-posinset", (i + 1).to_string());
 		ui.set_attr(c.el, "aria-setsize", n.clone());
-		// The tray's own cards from elsewhere take what render gives omp's.
-		if c.origin.is_some() {
-			ui.add_class(c.el, "sf-tray-card");
-			ui.set_attr(c.el, "role", "option");
-			ui.set_attr(c.el, "id", card_dom_id(&c.id));
-			ui.set_attr(c.el, "data-look", "false");
-			mark_status(ui, c.el, c);
-			decorate(ui, c);
-		}
 	}
 	sync_segs(ui, t);
 	sync_dots(ui, t);

@@ -1,6 +1,5 @@
 /* The fleet in the transcript (Fleet's second zoom, the thread): everything running on the user's
-   behalf in one status grammar, shape and word first, color adding meaning: ◆ needs you (a pane
-   elsewhere, on the tray), ▲ failed,
+   behalf in one status grammar, shape and word first, color adding meaning: ▲ failed,
    ○ queued, ● running, ✓ done, ■ stopped. Here: the glyphs (work.rs fleet_glyph), an agent row
    unfolded into its thread (work.rs, `.sf-agent.open`), live mention chips in prose (md.rs,
    `.sf-fleet`), a finished item's receipt (`omp.fleet.receipt`), a message sent to an agent
@@ -10,7 +9,7 @@
 /* ---------- a state's colors (fleet.rs `Status`), one definition for the whole fleet (the tray's
    cards, segments, dots and counts, the Tape, agent rows and threads, chips, receipts, the
    composer's addressee): --fleet-c tints and draws, --fleet-ink writes. Running is the accent,
-   not --live (Tern derives that warm in its themes, where it would read as needs you) */
+   not --live (Tern derives that warm in its themes, where it would read as a warning) */
 :is(
 		.sf-fleet,
 		.sf-agent-g,
@@ -23,10 +22,6 @@
 	) {
 	--fleet-c: var(--t4);
 	--fleet-ink: var(--t2);
-	&[data-status='needs'] {
-		--fleet-c: var(--warn);
-		--fleet-ink: var(--warn-ink, var(--warn));
-	}
 	&[data-status='failed'],
 	&.st-failed {
 		--fleet-c: var(--bad);
@@ -56,13 +51,6 @@
 	width: 8px;
 	height: 8px;
 	background: var(--fg);
-	&[data-g='needs'] {
-		--fg-own: var(--warn);
-		width: 7px;
-		height: 7px;
-		border-radius: 1px;
-		transform: rotate(45deg);
-	}
 	&[data-g='failed'] {
 		--fg-own: var(--bad);
 		width: 0;

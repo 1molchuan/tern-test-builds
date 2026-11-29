@@ -42,7 +42,7 @@
 //! holds:
 //! - `div.sf-tape-main`: `div.sf-tape-head` (`div.sf-tape-top`: `h1`,
 //!   `span.sf-tape-live`, `button.sf-tape-back`; `div.sf-tape-sub`:
-//!   `span.sf-tape-n`, `span.sf-tape-el`, `span.sf-tape-attn`,
+//!   `span.sf-tape-n`, `span.sf-tape-el`, `span.sf-tape-failed`,
 //!   `button.sf-tape-follow`), `div.sf-tape-body` (`div.sf-tape-axis` with
 //!   `div.sf-tape-ticks`, `div.sf-tape-grid[role=listbox]` with
 //!   `div.sf-tape-curbox` (`i.sf-tape-edge`, `i.sf-tape-cur`) and the lanes,
@@ -483,7 +483,7 @@ struct Dom {
 	live:    NodeId,
 	n:       NodeId,
 	elapsed: NodeId,
-	attn:    NodeId,
+	failed:  NodeId,
 	follow:  NodeId,
 	ticks:   NodeId,
 	grid:    NodeId,
@@ -720,7 +720,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	let sub = add(ui, head, Tag::Div, "sf-tape-sub");
 	let n = label(ui, sub, "sf-tape-n", "");
 	let elapsed = label(ui, sub, "sf-tape-el", "");
-	let attn = label(ui, sub, "sf-tape-attn", "");
+	let failed = label(ui, sub, "sf-tape-failed", "");
 	add(ui, sub, Tag::Span, "sf-tape-gap");
 	let follow = button(cx, sub, "sf-tape-follow", &tr!("tape.follow"), id, Press::Follow);
 	let ui = &mut *cx.ui;
@@ -834,7 +834,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		live,
 		n,
 		elapsed,
-		attn,
+		failed,
 		follow,
 		ticks,
 		grid,
@@ -1000,17 +1000,21 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	// The head.
 	set(ui, d.n, &tr!("tape.lanes", count = t.lanes.len()));
 	set(ui, d.elapsed, &tr!("tape.elapsed", time = duration(now - start)));
-	let attn = t.lanes.iter().filter(|l| l.status.attention()).count();
+	let failed = t
+		.lanes
+		.iter()
+		.filter(|l| l.status == Status::Failed)
+		.count();
 	set(
 		ui,
-		d.attn,
-		&if attn > 0 {
-			tr!("tape.attention", count = attn)
+		d.failed,
+		&if failed > 0 {
+			tr!("tape.failed_count", count = failed)
 		} else {
 			String::new()
 		},
 	);
-	ui.toggle_class(d.attn, "sf-hidden", attn == 0);
+	ui.toggle_class(d.failed, "sf-hidden", failed == 0);
 	ui.set_attr(d.live, "aria-hidden", if t.cursor.is_none() { "false" } else { "true" });
 	ui.set_attr(d.follow, "aria-pressed", if t.cursor.is_none() { "true" } else { "false" });
 	// The axis.

@@ -124,7 +124,6 @@ pub use self::{
 		editor::{Copied, Edited, Misspelling},
 		run::{Ran, RunId, Shell},
 	},
-	tray::{Away, Fleet, FleetAct},
 	view::{
 		Attachment, AttachmentKind, Chat, ChatWidth, Checkout, CopiedTable, Draft, Env, Hosts, Intro,
 		MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, View, Zoomed,
