@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Бұл құрылғының кілті осы же�
 this_device_s_key_is_unavailable = "Бұл құрылғының кілті қолжетімсіз: {error}"
 is_encrypted = "{value_1} шифрланған"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Tern нұсқаулығы, кіріктірілген. `tern docs` оның беттерін тізімдейді, `tern docs PAGE` біреуін шығарады (guide/remote сияқты жол немесе тақырып), ал `tern docs search WORD…` әр сөзді қамтитын бөлімдерді табады (егер --limit өзгеше көрсетпесе, ең көбі 20). --json әрқайсысын JSON түрінде шығарады.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "белгісіз флаг {flag}"
+needs_a_value = "{flag} мәнді қажет етеді"
+not_a_count = "--limit 1 немесе одан көп санды қабылдайды, {value} емес"
+search_needs_words = "search іздеу үшін сөздерді қажет етеді"
+no_page = "tern docs: {name} беті жоқ"
+did_you_mean = "Мынаны айтқыңыз келді ме:"
+list_hint = "`tern docs` барлық беттерді тізімдейді."
+nothing_matches = "tern docs: {query} сәйкес ештеңе жоқ"
+
 [cli.files_client]
 the_host_s_link_is_down = "Хостпен байланыс үзілген"
 the_host_is_not_connected = "Хост қосылмаған"

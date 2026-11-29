@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "මේ උපාංගයේ යතුර ඇත්
 this_device_s_key_is_unavailable = "මේ උපාංගයේ යතුර ලබාගත නොහැක: {error}"
 is_encrypted = "{value_1} සංකේතනය කර ඇත"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Tern හි අත්පොත, ඇතුළතින්ම. `tern docs` එහි පිටු ලැයිස්තුගත කරයි, `tern docs PAGE` එකක් මුද්‍රණය කරයි (guide/remote වැනි මාර්ගයක් හෝ මාතෘකාවක්), සහ `tern docs search WORD…` සෑම වචනයක්ම අඩංගු කොටස් සොයා ගනී (--limit පවසන්නේ නැත්නම් උපරිම 20). --json එක් එකක් JSON ලෙස මුද්‍රණය කරයි.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "හඳුනා නොගත් flag {flag}"
+needs_a_value = "{flag} සඳහා අගයක් අවශ්‍යයි"
+not_a_count = "--limit ට 1 හෝ ඊට වැඩි ගණනක් ගත යුතුය, {value} නොවේ"
+search_needs_words = "search සඳහා සොයා බැලීමට වචන අවශ්‍යයි"
+no_page = "tern docs: {name} පිටුවක් නැත"
+did_you_mean = "ඔබ අදහස් කළේ:"
+list_hint = "`tern docs` සෑම පිටුවක්ම ලැයිස්තුගත කරයි."
+nothing_matches = "tern docs: {query} සමඟ ගැළපෙන කිසිවක් නැත"
+
 [cli.files_client]
 the_host_s_link_is_down = "හොස්ට් සම්බන්ධතාව බිඳ වැටී ඇත"
 the_host_is_not_connected = "හොස්ට් එක සම්බන්ධ වී නැත"

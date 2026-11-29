@@ -178,11 +178,13 @@ fn main() -> ExitCode {
 	#[cfg(hosts)]
 	stencil_tern::update::take_restart_marker();
 	// Panes keep the relocations Tern honors (its settings directory and
-	// daemon socket), so a `tern` run in one finds the same; a macOS Tern
-	// bundle's panes have its `Contents/MacOS` on `PATH`, so `tern` runs
-	// in them even when no folder on the login shell's `PATH` took the
-	// command-line link (`stencil_tern::firstrun`). The login shell asked for
-	// its environment can tell it is not a prompt (`TERN_ENV_CAPTURE`).
+	// daemon socket), so a `tern` run in one finds the same; the programs
+	// Tern starts have the folder of this build's `tern` (a macOS bundle's
+	// `Contents/MacOS`) first on `PATH` unless it runs this build already, so
+	// `tern` there is this build even when no folder on the login shell's
+	// `PATH` took the command-line link (`stencil_tern::firstrun`) or one
+	// holds a link to another. The login shell asked for its environment can
+	// tell it is not a prompt (`TERN_ENV_CAPTURE`).
 	stencil_login::env::configure(stencil_login::env::App {
 		kept:    &[stencil_tern::settings::CONFIG_DIR_ENV, stencil_tern::daemon::SOCKET_ENV],
 		own_bin: true,
@@ -267,6 +269,8 @@ fn main() -> ExitCode {
 		Some("acp") => stencil_tern::acp::main(),
 		#[cfg(hosts)]
 		Some("ask") => stencil_tern::ask::main(),
+		#[cfg(hosts)]
+		Some("docs") => stencil_tern::docs::main(),
 		#[cfg(hosts)]
 		Some("sandbox") => stencil_tern::sandbox::main(),
 		#[cfg(hosts)]
@@ -376,7 +380,7 @@ fn trace(command: Option<&str>) {
 			init(stencil_trace::Config::new("Tern", "tern-crash-report"));
 		},
 		Some(command)
-			if matches!(command, "whoami" | "themes")
+			if matches!(command, "whoami" | "themes" | "docs")
 				|| stencil_tern::daemon::cli::handles(command) =>
 		{
 			init(config("tern").without_file());
@@ -495,6 +499,7 @@ fn is_command_line(command: &str) -> bool {
 			| "web"
 			| "whoami"
 			| "themes"
+			| "docs"
 			| "cloud"
 			| "acp"
 			| "ask"

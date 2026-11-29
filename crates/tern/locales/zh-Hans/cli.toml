@@ -66,6 +66,19 @@ this_device_s_key_is_in_a = "此设备的密钥存放在当前无法解锁的钥
 this_device_s_key_is_unavailable = "无法获取此设备的密钥：{error}"
 is_encrypted = "{value_1} 已加密"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Tern 的内置手册。`tern docs` 列出其页面，`tern docs PAGE` 打印一个页面（路径如 guide/remote，或标题），而 `tern docs search WORD…` 查找包含每个词的章节（最多 20 个，除非 --limit 指定）。--json 将每个页面以 JSON 打印。\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "未知标志 {flag}"
+needs_a_value = "{flag} 需要一个值"
+not_a_count = "--limit 需要 1 或更大的计数，而不是 {value}"
+search_needs_words = "search 需要提供要查找的词"
+no_page = "tern docs: 没有页面 {name}"
+did_you_mean = "您是不是要输入："
+list_hint = "`tern docs` 列出每个页面。"
+nothing_matches = "tern docs: 没有任何内容匹配 {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "主机连接已中断"
 the_host_is_not_connected = "主机未连接"

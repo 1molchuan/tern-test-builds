@@ -291,6 +291,7 @@ open = "dosyaları, çalıştığı bloğun yanındaki dosya bloklarında göste
 scripting = "oturumları komut satırından betikle; her pencere canlı takip eder, Tern çalışırken veya bir Tern bölmesinin içindeyken (`tern COMMAND --help` bir komutun bağımsız değişkenlerini gösterir)"
 restart = "Tern'i şu an kurulu olduğu gibi yeniden başlat: her pencere yeniden açılır ve oturum daemon'ı kendi üzerine kurulmuş bir derlemeye dönüşür; üzerindeki her program çalışmaya devam eder"
 whoami = "çalıştığı bölmenin kimlik zinciri"
+docs = "Tern'in kılavuzu, yerleşik: sayfalar, tek bir sayfa (guide/remote ya da başlığı) veya her sözcüğü içeren bölümler (`tern docs --help`)"
 ctl = "bir Tern bölmesinde, onu gösteren pencere için bir denetim komutu (`tern help dev`); örneğin css reload, state veya clawdi help (--control EP: o uç noktayla başlatılmış bir pencere veya serve)"
 ssh = "Tern'in kabuklarının çalıştırdığı şekilde ssh; Tern'in terminfo girdisini eksik olan bir ana bilgisayara kopyalar (yoksa orada TERM=xterm-256color), betikler, tmux bağlamaları ve `command ssh` için"
 version = "bu derlemenin sürümü ve commit'i (ayrıca -V)"

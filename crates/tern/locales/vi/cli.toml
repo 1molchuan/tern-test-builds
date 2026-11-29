@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Khóa của thiết bị này nằm trong keychain 
 this_device_s_key_is_unavailable = "Khóa của thiết bị này không khả dụng: {error}"
 is_encrypted = "{value_1} đã được mã hóa"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Sổ tay của Tern, được tích hợp sẵn. `tern docs` liệt kê các trang của nó, `tern docs PAGE` in một trang (một đường dẫn như guide/remote, hoặc một tiêu đề), và `tern docs search WORD…` tìm các phần chứa mọi từ (tối đa 20 trừ khi --limit chỉ định). --json in từng mục dưới dạng JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "cờ không xác định {flag}"
+needs_a_value = "{flag} cần một giá trị"
+not_a_count = "--limit nhận một số đếm từ 1 trở lên, không phải {value}"
+search_needs_words = "search cần các từ để tìm kiếm"
+no_page = "tern docs: không có trang {name}"
+did_you_mean = "Ý bạn là:"
+list_hint = "`tern docs` liệt kê mọi trang."
+nothing_matches = "tern docs: không có kết quả nào khớp với {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "liên kết của máy chủ đang ngắt"
 the_host_is_not_connected = "máy chủ chưa được kết nối"

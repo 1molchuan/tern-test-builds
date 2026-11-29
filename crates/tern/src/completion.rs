@@ -89,6 +89,8 @@ enum Arg {
 	Host,
 	/// An agent `tern acp` knows.
 	Agent,
+	/// A page of the book (`tern docs`).
+	Page,
 	/// A file or a directory.
 	Path,
 	/// A directory.
@@ -477,6 +479,16 @@ const COMMANDS: &[Cmd] = &[
 		],
 		rest: Some(Arg::Text),
 		..cmd("ask", "ask omp a question in this pane (what a ? line runs)")
+	},
+	Cmd {
+		flags: &[JSON],
+		args: &[Arg::Page],
+		verbs: &[Cmd {
+			flags: &[valued("--limit", "at most this many hits", Arg::Text)],
+			rest: Some(Arg::Text),
+			..cmd("search", "the sections holding every word")
+		}],
+		..cmd("docs", "Tern's manual: the pages, a page, or a search")
 	},
 	Cmd {
 		flags: &[
@@ -885,6 +897,11 @@ fn offer(answer: &mut Answer, arg: Arg, current: &str, window: Option<&str>) {
 		Arg::Agent => {
 			for agent in crate::acp::agents() {
 				answer.add(Group::Agents, agent.id, agent.name);
+			}
+		},
+		Arg::Page => {
+			for page in stencil_docs::pages() {
+				answer.add(Group::Values, page.path, page.title);
 			}
 		},
 		Arg::Path => answer.paths = Some(Paths::Files),

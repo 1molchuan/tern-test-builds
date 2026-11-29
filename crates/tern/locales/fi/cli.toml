@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Tämän laitteen avain on avainketjussa, joka on lu
 this_device_s_key_is_unavailable = "Tämän laitteen avain ei ole saatavilla: {error}"
 is_encrypted = "{value_1} on salattu"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Ternin käsikirja, sisäänrakennettu. `tern docs` listaa sen sivut, `tern docs PAGE` tulostaa yhden (polku kuten guide/remote tai otsikko), ja `tern docs search WORD…` löytää osiot, joissa on jokainen sana (enintään 20, ellei --limit toisin sano). --json tulostaa kunkin JSONina.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "tuntematon valitsin {flag}"
+needs_a_value = "{flag} tarvitsee arvon"
+not_a_count = "--limit ottaa luvun 1 tai enemmän, ei arvoa {value}"
+search_needs_words = "search tarvitsee haettavat sanat"
+no_page = "tern docs: ei sivua {name}"
+did_you_mean = "Tarkoititko:"
+list_hint = "`tern docs` listaa kaikki sivut."
+nothing_matches = "tern docs: mikään ei vastaa hakua {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "isännän lenkki on nurin"
 the_host_is_not_connected = "isännöitsijällä ei yhteyttä"

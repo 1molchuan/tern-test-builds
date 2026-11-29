@@ -291,6 +291,7 @@ open = "papar fail dalam blok fail di sebelah blok tempat perintah ini dijalanka
 scripting = "jalankan skrip untuk mengawal sesi daripada baris perintah, dengan setiap tetingkap dikemas kini secara langsung, semasa Tern berjalan atau dari dalam anak tetingkap Tern (`tern COMMAND --help` memaparkan argumen perintah)"
 restart = "mulakan semula Tern menggunakan pemasangan semasa: semua tetingkap dibuka semula, daemon sesi beralih kepada binaan yang dipasang menggantikan binaan asalnya, dan semua program terus berjalan"
 whoami = "rantaian identiti anak tetingkap tempat arahan ini dijalankan"
+docs = "Manual Tern, terbina dalam: halaman, satu halaman (guide/remote atau tajuknya), atau seksyen yang mengandungi setiap perkataan (`tern docs --help`)"
 ctl = "dalam anak tetingkap Tern, jalankan arahan kawalan (`tern help dev`) untuk tetingkap yang memaparkannya, seperti css reload, state atau clawdi help (--control EP: tetingkap atau serve yang dimulakan dengan titik akhir tersebut)"
 ssh = "jalankan ssh seperti dalam shell Tern, dengan menyalin entri terminfo Tern ke hos yang tiada entri itu (jika tidak, gunakan TERM=xterm-256color pada hos tersebut), untuk skrip, ikatan kekunci tmux dan `command ssh`"
 version = "versi dan komit binaan ini (juga -V)"

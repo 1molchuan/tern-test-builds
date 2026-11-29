@@ -66,6 +66,19 @@ this_device_s_key_is_in_a = "คีย์ของอุปกรณ์นี้
 this_device_s_key_is_unavailable = "ใช้คีย์ของอุปกรณ์นี้ไม่ได้: {error}"
 is_encrypted = "{value_1} ถูกเข้ารหัส"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "คู่มือของ Tern ที่มีมาในตัว `tern docs` แสดงรายการหน้า `tern docs PAGE` พิมพ์หน้าหนึ่ง (พาธเช่น guide/remote หรือชื่อเรื่อง) และ `tern docs search WORD…` ค้นหาส่วนที่มีทุกคำ (สูงสุด 20 เว้นแต่ --limit จะกำหนด) --json พิมพ์แต่ละรายการเป็น JSON\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "ไม่รู้จักแฟล็ก {flag}"
+needs_a_value = "{flag} ต้องมีค่า"
+not_a_count = "--limit รับจำนวนตั้งแต่ 1 ขึ้นไป ไม่ใช่ {value}"
+search_needs_words = "search ต้องมีคำที่จะค้นหา"
+no_page = "tern docs: ไม่มีหน้า {name}"
+did_you_mean = "คุณหมายถึง:"
+list_hint = "`tern docs` แสดงรายการทุกหน้า"
+nothing_matches = "tern docs: ไม่มีอะไรตรงกับ {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "ลิงก์ของโฮสต์ขาด"
 the_host_is_not_connected = "โฮสต์ไม่ได้เชื่อมต่อ"

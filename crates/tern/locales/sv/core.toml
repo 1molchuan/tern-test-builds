@@ -293,6 +293,7 @@ open = "visa filer i filblock bredvid blocket där kommandot körs och starta Te
 scripting = "styr sessioner med skript från kommandoraden medan Tern körs eller inifrån en Tern-panel. Alla fönster uppdateras direkt (`tern COMMAND --help` visar kommandots argument)"
 restart = "starta om Tern med den version som nu är installerad: alla fönster öppnas igen och sessionsdemonen byts ut mot den version som installerats ovanpå den gamla. Alla program fortsätter att köras"
 whoami = "identitetskedjan för panelen där kommandot körs"
+docs = "Terns manual, inbyggd: sidorna, en sida (guide/remote eller dess titel), eller avsnitten som innehåller varje ord (`tern docs --help`)"
 ctl = "kör ett styrkommando från en Tern-panel för fönstret där panelen visas (`tern help dev`), till exempel css reload, state eller clawdi help (--control EP: ett fönster eller serve som startats med den slutpunkten)"
 ssh = "kör ssh på samma sätt som Terns skal, för skript, tangentbindningar i tmux och `command ssh`. Kopierar Terns terminfo-post till värden om den saknas (annars används TERM=xterm-256color där)"
 version = "den här byggversionens versionsnummer och incheckning (även -V)"

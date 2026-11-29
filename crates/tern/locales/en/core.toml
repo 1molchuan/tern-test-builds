@@ -293,6 +293,7 @@ open = "show files in file blocks beside the block it runs in, starting Tern whe
 scripting = "script sessions from the command line, every window following live, with Tern running or inside a Tern pane (`tern COMMAND --help` shows a command's arguments)"
 restart = "restart Tern as installed now: every window opens again, and the session daemon becomes a build installed over its own, every program running on"
 whoami = "the identity chain of the pane it runs in"
+docs = "Tern's manual, built in: the pages, one page (guide/remote or its title), or the sections holding every word (`tern docs --help`)"
 ctl = "in a Tern pane, a control command (`tern help dev`) for the window showing it, such as css reload, state or clawdi help (--control EP: a window or serve started with that endpoint)"
 ssh = "ssh as Tern's shells run it, copying Tern's terminfo entry to a host that lacks it (else TERM=xterm-256color there), for scripts, tmux bindings and `command ssh`"
 version = "this build's version and commit (also -V)"

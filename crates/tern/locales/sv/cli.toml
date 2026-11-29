@@ -66,6 +66,19 @@ this_device_s_key_is_in_a = "Enhetens nyckel finns i en nyckelring som är låst
 this_device_s_key_is_unavailable = "Enhetens nyckel är inte tillgänglig: {error}"
 is_encrypted = "{value_1} är krypterad"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Terns manual, inbyggd. `tern docs` listar dess sidor, `tern docs PAGE` skriver ut en (en sökväg som guide/remote, eller en titel), och `tern docs search WORD…` hittar avsnitten som innehåller varje ord (högst 20 om inte --limit anger annat). --json skriver ut var och en som JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "okänd flagga {flag}"
+needs_a_value = "{flag} behöver ett värde"
+not_a_count = "--limit tar ett antal på 1 eller mer, inte {value}"
+search_needs_words = "search behöver ord att söka efter"
+no_page = "tern docs: ingen sida {name}"
+did_you_mean = "Menade du:"
+list_hint = "`tern docs` listar alla sidor."
+nothing_matches = "tern docs: inget matchar {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "anslutningen till värden är nere"
 the_host_is_not_connected = "värden är inte ansluten"

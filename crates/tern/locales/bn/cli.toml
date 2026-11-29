@@ -67,6 +67,19 @@ this_device_s_key_is_in_a = "এই ডিভাইসের কীটি এখ
 this_device_s_key_is_unavailable = "এই ডিভাইসের কীটি পাওয়া যাচ্ছে না: {error}"
 is_encrypted = "{value_1} এনক্রিপ্ট করা আছে"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Tern-এর ম্যানুয়াল, অন্তর্নির্মিত। `tern docs` এর পৃষ্ঠাগুলির তালিকা দেয়, `tern docs PAGE` একটি পৃষ্ঠা দেখায় (guide/remote-এর মতো একটি পথ, বা একটি শিরোনাম), এবং `tern docs search WORD…` প্রতিটি শব্দ ধারণ করা বিভাগগুলি খুঁজে বের করে (--limit না বললে সর্বাধিক ২০টি)। --json প্রতিটি JSON হিসেবে দেখায়।\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "অজানা ফ্ল্যাগ {flag}"
+needs_a_value = "{flag}-এর একটি মান প্রয়োজন"
+not_a_count = "--limit ১ বা তার বেশি সংখ্যা নেয়, {value} নয়"
+search_needs_words = "search-এর জন্য খোঁজার শব্দ প্রয়োজন"
+no_page = "tern docs: {name} নামে কোনো পৃষ্ঠা নেই"
+did_you_mean = "আপনি কি বোঝাতে চেয়েছেন:"
+list_hint = "`tern docs` প্রতিটি পৃষ্ঠার তালিকা দেয়।"
+nothing_matches = "tern docs: {query}-এর সাথে কিছু মেলে না"
+
 [cli.files_client]
 the_host_s_link_is_down = "হোস্টের লিংক ডাউন"
 the_host_is_not_connected = "হোস্টটি সংযুক্ত নয়"

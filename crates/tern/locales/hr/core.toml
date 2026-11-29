@@ -293,6 +293,7 @@ open = "prikazuje datoteke u datotečnim blokovima uz blok u kojem se naredba iz
 scripting = "omogućuje upravljanje sesijama skriptama iz naredbenog retka, uz ažuriranje svih prozora uživo, dok je Tern pokrenut ili iz njegova okna (`tern COMMAND --help` prikazuje argumente naredbe)"
 restart = "ponovno pokreće trenutačno instalirani Tern: svi se prozori ponovno otvaraju, a servis sesija prelazi na međuverziju instaliranu preko njegove postojeće verzije, bez prekida rada programa"
 whoami = "prikazuje lanac identiteta okna u kojem se naredba izvodi"
+docs = "Ternov ugrađeni priručnik: stranice, jedna stranica (guide/remote ili njezin naslov) ili odjeljci koji sadrže svaku riječ (`tern docs --help`)"
 ctl = "iz okna Terna šalje upravljačku naredbu (`tern help dev`) prozoru koji prikazuje to okno, primjerice css reload, state ili clawdi help (--control EP: prozor ili instanca naredbe serve pokrenuti s tom krajnjom točkom)"
 ssh = "pokreće ssh kao što ga pokreću ljuske Terna i kopira Ternov zapis terminfo na glavno računalo ako ondje nedostaje (inače se ondje upotrebljava TERM=xterm-256color); za skripte, prečace u tmuxu i `command ssh`"
 version = "prikazuje verziju i zapis promjene ove međuverzije (može i -V)"

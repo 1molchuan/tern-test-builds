@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Το κλειδί αυτής της συσκευή�
 this_device_s_key_is_unavailable = "Το κλειδί αυτής της συσκευής δεν είναι διαθέσιμο: {error}"
 is_encrypted = "Το {value_1} είναι κρυπτογραφημένο"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Το εγχειρίδιο του Tern, ενσωματωμένο. Το `tern docs` απαριθμεί τις σελίδες του, το `tern docs PAGE` εκτυπώνει μία (μια διαδρομή όπως guide/remote, ή έναν τίτλο), και το `tern docs search WORD…` βρίσκει τις ενότητες που περιέχουν κάθε λέξη (το πολύ 20, εκτός αν το --limit ορίζει διαφορετικά). Το --json εκτυπώνει καθένα ως JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "άγνωστη παράμετρος {flag}"
+needs_a_value = "Το {flag} χρειάζεται μια τιμή"
+not_a_count = "Το --limit δέχεται πλήθος 1 ή περισσότερο, όχι {value}"
+search_needs_words = "Η εντολή search χρειάζεται λέξεις για αναζήτηση"
+no_page = "tern docs: δεν υπάρχει σελίδα {name}"
+did_you_mean = "Μήπως εννοούσατε:"
+list_hint = "Το `tern docs` απαριθμεί κάθε σελίδα."
+nothing_matches = "tern docs: τίποτα δεν ταιριάζει με {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "η σύνδεση του host είναι ανενεργή"
 the_host_is_not_connected = "ο host δεν είναι συνδεδεμένος"

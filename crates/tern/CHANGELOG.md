@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 - **Interface languages**: Tern follows your system language or switches live in Settings › General › Language, with 43 languages built in.
 - The browser startup page and Android background notifications now follow your language even before Tern loads.
 - **Plugin localization**: plugins can ship `locales/*.toml` or `.json` files (or `[l10n.<locale>]` in `plugin.toml`), translate and format through `tern.i18n`, and react to language switches with `tern.on("locale", …)`
+- **Built-in manual**: `tern docs` lists Tern's documentation, `tern docs guide/remote` (or a page's title) prints a page, and `tern docs search WORD…` finds where something is covered, offline (`--json` for scripts)
 
 ### Changed
 

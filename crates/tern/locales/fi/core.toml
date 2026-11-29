@@ -291,6 +291,7 @@ open = "näytä tiedostot tiedostolohkoina nykyisen lohkon vieressä; käynnist�
 scripting = "komentorivin skriptiistunnot, jokainen seuraava ikkuna suorassa lähetyksessä, Tern käynnissä tai Tern-ruudun sisällä (`tern COMMAND --help` näyttää komennon argumentit)"
 restart = "käynnistä Tern uudelleen asennettuna: jokainen ikkuna aukeaa uudelleen, ja istuntodemonista tulee oman, jokaisen käynnissä olevan ohjelman päälle asennettu versio"
 whoami = "ruudun identiteettiketjussa se kulkee"
+docs = "Ternin käsikirja, sisäänrakennettu: sivut, yksi sivu (guide/remote tai sen otsikko) tai osiot, joissa on jokainen sana (`tern docs --help`)"
 ctl = "tern-ruudussa sitä esittelevän ikkunan ohjauskomento (`tern help dev`), kuten CSS reload-, state- tai taklausapu (--control EP: ikkuna tai tarjoilu aloitettiin kyseisellä päätetapahtumalla)"
 ssh = "ssh kuten Ternin komentotulkeissa. Kopioi Ternin terminfo-tietueen isännälle, jolta se puuttuu (muussa tapauksessa isännällä TERM=xterm-256color). Komentosarjoille, tmux-näppäinmäärityksille ja komennolle `command ssh`."
 version = "tämän rakennuksen versio ja toimitus (myös -V)"

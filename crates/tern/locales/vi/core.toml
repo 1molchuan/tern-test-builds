@@ -291,6 +291,7 @@ open = "hiển thị tệp trong các khối tệp bên cạnh khối mà nó ch
 scripting = "lập script cho các phiên từ dòng lệnh, mọi cửa sổ theo dõi trực tiếp, khi Tern đang chạy hoặc bên trong một khung Tern (`tern COMMAND --help` hiển thị các đối số của một lệnh)"
 restart = "khởi động lại Tern như bản đã cài hiện tại: mọi cửa sổ mở lại, và daemon phiên trở thành bản dựng được cài đè lên chính nó, mọi chương trình vẫn chạy tiếp"
 whoami = "chuỗi danh tính của khung mà nó chạy trong đó"
+docs = "Sổ tay của Tern, được tích hợp sẵn: các trang, một trang (guide/remote hoặc tiêu đề của nó), hoặc các phần chứa mọi từ (`tern docs --help`)"
 ctl = "trong một khung Tern, một lệnh điều khiển (`tern help dev`) cho cửa sổ hiển thị nó, chẳng hạn css reload, state hoặc clawdi help (--control EP: một cửa sổ hoặc serve được khởi động với điểm cuối đó)"
 ssh = "ssh như các shell của Tern chạy nó, sao chép mục terminfo của Tern đến một máy chủ thiếu nó (nếu không thì TERM=xterm-256color ở đó), dành cho script, liên kết tmux và `command ssh`"
 version = "phiên bản và commit của bản dựng này (cũng có -V)"

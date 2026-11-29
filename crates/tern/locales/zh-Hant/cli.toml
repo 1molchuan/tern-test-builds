@@ -66,6 +66,19 @@ this_device_s_key_is_in_a = "此裝置的金鑰存放在目前無法解鎖的鑰
 this_device_s_key_is_unavailable = "無法取得此裝置的金鑰：{error}"
 is_encrypted = "{value_1} 已加密"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Tern 的內建手冊。`tern docs` 會列出所有頁面，`tern docs PAGE` 會輸出其中一頁（如 guide/remote 這樣的路徑，或標題），而 `tern docs search WORD…` 會找出包含每個字的章節（除非 --limit 另有指定，否則最多 20 個）。--json 會將每一項以 JSON 輸出。\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "未知的旗標 {flag}"
+needs_a_value = "{flag} 需要一個值"
+not_a_count = "--limit 接受的數量必須為 1 或以上，而不是 {value}"
+search_needs_words = "search 需要提供要尋找的字詞"
+no_page = "tern docs: 找不到頁面 {name}"
+did_you_mean = "您是指："
+list_hint = "`tern docs` 會列出所有頁面。"
+nothing_matches = "tern docs: 沒有符合 {query} 的項目"
+
 [cli.files_client]
 the_host_s_link_is_down = "主機連線已中斷"
 the_host_is_not_connected = "主機未連線"

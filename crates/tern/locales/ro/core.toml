@@ -291,6 +291,7 @@ open = "Afișează fișierele în blocuri de fișiere lângă blocul din care es
 scripting = "Automatizează sesiunile prin scripturi din linia de comandă, cu actualizări în timp real în toate ferestrele, fie când Tern rulează, fie dintr-un panou Tern (`tern COMMAND --help` afișează argumentele unei comenzi)"
 restart = "Repornește Tern cu versiunea instalată în prezent: toate ferestrele se redeschid, demonul de sesiuni trece la versiunea instalată peste cea pe care o rula, iar toate programele continuă să ruleze"
 whoami = "Lanțul de identificatori al panoului în care rulează comanda"
+docs = "Manualul Tern, inclus: paginile, o pagină (guide/remote sau titlul ei), sau secțiunile care conțin fiecare cuvânt (`tern docs --help`)"
 ctl = "Dintr-un panou Tern, execută o comandă de control (`tern help dev`) pentru fereastra în care este afișat panoul, de exemplu css reload, state sau clawdi help (--control EP: o fereastră sau o instanță serve pornită cu acel punct de acces)"
 ssh = "Rulează ssh așa cum îl rulează interpretoarele de comenzi din Tern, copiind intrarea terminfo a Tern pe gazda care nu o are (altfel, folosește TERM=xterm-256color acolo); util pentru scripturi, asocieri de taste în tmux și `command ssh`"
 version = "Versiunea și identificatorul de commit al acestei compilări (și -V)"

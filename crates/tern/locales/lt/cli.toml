@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Šio įrenginio raktas yra čia užrakintoje raktin
 this_device_s_key_is_unavailable = "Šio įrenginio raktas nepasiekiamas: {error}"
 is_encrypted = "{value_1} užšifruota"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Tern vadovas, įmontuotas. `tern docs` išvardija jo puslapius, `tern docs PAGE` išveda vieną (kelią, pavyzdžiui, guide/remote, arba pavadinimą), ir `tern docs search WORD…` suranda skyrius, kuriuose yra kiekvienas žodis (daugiausiai 20, nebent --limit nurodo kitaip). --json išveda kiekvieną kaip JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "nežinoma vėliavėlė {flag}"
+needs_a_value = "{flag} reikia reikšmės"
+not_a_count = "--limit turi būti skaičius 1 arba didesnis, o ne {value}"
+search_needs_words = "search reikia žodžių, kurių ieškoti"
+no_page = "tern docs: nėra puslapio {name}"
+did_you_mean = "Ar turėjote omenyje:"
+list_hint = "`tern docs` išvardija visus puslapius."
+nothing_matches = "tern docs: niekas neatitinka {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "nutrūko ryšys su nuotoliniu kompiuteriu"
 the_host_is_not_connected = "nuotolinis kompiuteris neprijungtas"

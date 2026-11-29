@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Ключ цього пристрою зберіга
 this_device_s_key_is_unavailable = "Ключ цього пристрою недоступний: {error}"
 is_encrypted = "{value_1} зашифровано"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Вбудований посібник Tern. `tern docs` виводить список його сторінок, `tern docs PAGE` виводить одну (шлях, як-от guide/remote, або заголовок), а `tern docs search WORD…` знаходить розділи, що містять кожне слово (щонайбільше 20, якщо --limit не вказує інше). --json виводить кожен із них як JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "невідомий прапорець {flag}"
+needs_a_value = "{flag} потребує значення"
+not_a_count = "--limit приймає кількість 1 або більше, а не {value}"
+search_needs_words = "пошук потребує слів для пошуку"
+no_page = "tern docs: немає сторінки {name}"
+did_you_mean = "Можливо, ви мали на увазі:"
+list_hint = "`tern docs` перелічує всі сторінки."
+nothing_matches = "tern docs: нічого не відповідає {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "зв’язок із хостом перервано"
 the_host_is_not_connected = "хост не підключено"

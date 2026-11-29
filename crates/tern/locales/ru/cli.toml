@@ -66,6 +66,19 @@ this_device_s_key_is_in_a = "Ключ этого устройства наход
 this_device_s_key_is_unavailable = "Ключ этого устройства недоступен: {error}"
 is_encrypted = "{value_1}: данные зашифрованы"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Встроенное руководство Tern. `tern docs` перечисляет его страницы, `tern docs PAGE` печатает одну (путь, например guide/remote, или заголовок), а `tern docs search WORD…` находит разделы, содержащие все слова (не более 20, если --limit не задаёт иное). --json выводит каждое в JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "неизвестный флаг {flag}"
+needs_a_value = "{flag} требует значения"
+not_a_count = "--limit принимает число 1 или больше, а не {value}"
+search_needs_words = "команде search нужны слова для поиска"
+no_page = "tern docs: нет страницы {name}"
+did_you_mean = "Возможно, вы имели в виду:"
+list_hint = "`tern docs` перечисляет все страницы."
+nothing_matches = "tern docs: ничего не соответствует {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "Связь с хостом прервана"
 the_host_is_not_connected = "Хост не подключён"

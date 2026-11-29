@@ -291,6 +291,7 @@ open = "fájlok megjelenítése fájlblokkokban a parancsot futtató blokk melle
 scripting = "munkamenetek vezérlése parancssori szkriptekkel, a futó Tern mellett vagy egy Tern-panelből; a változásokat minden ablak azonnal követi (a `tern COMMAND --help` megjeleníti a parancs argumentumait)"
 restart = "a Tern újraindítása az aktuálisan telepített verzióval: minden ablak újra megnyílik, a munkamenet-démon átáll a fölé telepített újabb buildre, ha van ilyen, és minden program tovább fut"
 whoami = "a parancsot futtató panel azonosítási lánca"
+docs = "A Tern kézikönyve, beépítve: az oldalak, egy oldal (guide/remote vagy annak címe), vagy azok a szakaszok, amelyek az összes szót tartalmazzák (`tern docs --help`)"
 ctl = "Tern-panelből az azt megjelenítő ablak vezérlése (`tern help dev`), például a css reload, a state vagy a clawdi help paranccsal (--control EP: az ezzel a végponttal indított ablak vagy serve)"
 ssh = "az ssh futtatása úgy, ahogy a Tern shelljei futtatják: a Tern terminfo-bejegyzését átmásolja a távoli gépre, ha ott hiányzik (egyébként ott TERM=xterm-256color); szkriptekhez, tmux-billentyűkötésekhez és a `command ssh` használatához"
 version = "a build verziója és commitja (a -V is használható)"

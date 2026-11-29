@@ -291,6 +291,7 @@ open = "zobrazit soubory v souborových blocích vedle bloku, ze kterého byl p�
 scripting = "ovládat relace skripty z příkazového řádku, pokud Tern běží, nebo přímo z panelu Ternu; změny se hned projeví ve všech oknech (`tern COMMAND --help` zobrazí argumenty příkazu)"
 restart = "restartovat Tern v aktuálně nainstalované verzi: všechna okna se znovu otevřou, démon relací přejde na sestavení nainstalované přes jeho stávající verzi a všechny programy poběží dál"
 whoami = "řetězec identit panelu, ve kterém příkaz běží"
+docs = "Manuál aplikace Tern, vestavěný: stránky, jedna stránka (guide/remote nebo její název) nebo sekce obsahující každé slovo (`tern docs --help`)"
 ctl = "v panelu Ternu spustit řídicí příkaz (`tern help dev`) pro okno, ve kterém je panel zobrazený, například css reload, state nebo clawdi help (--control EP: okno nebo serve spuštěné s tímto koncovým bodem)"
 ssh = "spustit ssh stejně jako v shellech Ternu a zkopírovat záznam terminfo Ternu na hostitele, pokud ho nemá (jinak na něm nastavit TERM=xterm-256color); určeno pro skripty, klávesové zkratky tmux a `command ssh`"
 version = "verze a commit tohoto sestavení (také -V)"

@@ -66,6 +66,19 @@ this_device_s_key_is_in_a = "このデバイスのキーは、ここではロッ
 this_device_s_key_is_unavailable = "このデバイスのキーを利用できません: {error}"
 is_encrypted = "{value_1} は暗号化されています"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Ternのマニュアルは組み込みです。`tern docs` はページを一覧表示し、`tern docs PAGE` は1ページ（guide/remote のようなパス、またはタイトル）を出力し、`tern docs search WORD…` はすべての単語を含むセクションを探します（--limit を指定しない限り最大20件）。--json はそれぞれを JSON として出力します。\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "不明なフラグ {flag}"
+needs_a_value = "{flag} には値が必要です"
+not_a_count = "--limit は1以上の数値を受け取ります。{value} は指定できません"
+search_needs_words = "search には検索する単語が必要です"
+no_page = "tern docs: ページ {name} がありません"
+did_you_mean = "もしかして:"
+list_hint = "`tern docs` はすべてのページを一覧表示します。"
+nothing_matches = "tern docs: {query} に一致するものはありません"
+
 [cli.files_client]
 the_host_s_link_is_down = "ホストとの通信リンクが切断されています"
 the_host_is_not_connected = "ホストに接続されていません"

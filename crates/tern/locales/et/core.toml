@@ -291,6 +291,7 @@ open = "kuva failid failiplokkides selle ploki kõrval, kus käsk käivitati; ku
 scripting = "juhi seansse käsurealt skriptidega, kui Tern töötab või kui käivitad käsu Terni paanil; kõik aknad kajastavad muudatusi kohe (`tern COMMAND --help` näitab käsu argumente)"
 restart = "taaskäivita Tern praegu installitud versiooniga: kõik aknad avanevad uuesti ja seansideemon lülitub ümber senise asemele installitud järgule, ilma et programmide töö katkeks"
 whoami = "selle paani identiteediahel, kus käsk käivitatakse"
+docs = "Terni käsiraamat, sisseehitatud: leheküljed, üks lehekülg (guide/remote või selle pealkiri) või jaotised, mis sisaldavad iga sõna (`tern docs --help`)"
 ctl = "saada Terni paanilt seda kuvavale aknale juhtkäsk (`tern help dev`), näiteks css reload, state või clawdi help (--control EP: selle lõpp-punktiga käivitatud aken või serve)"
 ssh = "käivita ssh samamoodi nagu Terni kestad: kopeeri Terni terminfo kirje hosti, kus see puudub (muul juhul kasuta seal väärtust TERM=xterm-256color); kasutamiseks skriptides, tmuxi klahviseostes ja käsuga `command ssh`"
 version = "selle järgu versioon ja muudatuskinnitus (ka -V)"

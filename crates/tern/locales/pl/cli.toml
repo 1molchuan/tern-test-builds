@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Klucz tego urządzenia znajduje się w pęku kluczy
 this_device_s_key_is_unavailable = "Klucz tego urządzenia jest niedostępny: {error}"
 is_encrypted = "{value_1} jest zaszyfrowany"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Podręcznik Tern, wbudowany. `tern docs` wyświetla listę stron, `tern docs PAGE` drukuje jedną (ścieżkę taką jak guide/remote lub tytuł), a `tern docs search WORD…` znajduje sekcje zawierające każde słowo (maksymalnie 20, chyba że --limit mówi inaczej). --json drukuje każdą jako JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "nieznana flaga {flag}"
+needs_a_value = "{flag} wymaga wartości"
+not_a_count = "--limit przyjmuje liczbę 1 lub większą, a nie {value}"
+search_needs_words = "wyszukiwanie wymaga słów do znalezienia"
+no_page = "tern docs: brak strony {name}"
+did_you_mean = "Czy chodziło Ci o:"
+list_hint = "`tern docs` wyświetla listę wszystkich stron."
+nothing_matches = "tern docs: nic nie pasuje do {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "łącze hosta jest nieaktywne"
 the_host_is_not_connected = "host nie jest połączony"

@@ -291,6 +291,7 @@ open = "pokaż pliki w blokach plików obok bloku, w którym działa, uruchamiaj
 scripting = "skryptuj sesje z wiersza poleceń, a każde okno śledzi na żywo, gdy Tern działa lub wewnątrz panelu Tern (`tern COMMAND --help` pokazuje argumenty polecenia)"
 restart = "uruchom ponownie Tern w obecnie zainstalowanej wersji: każde okno otwiera się ponownie, a demon sesji staje się kompilacją zainstalowaną na własnej wersji, z każdym programem wciąż na niej działającym"
 whoami = "łańcuch tożsamości panelu, w którym działa"
+docs = "Podręcznik Tern, wbudowany: strony, jedna strona (guide/remote lub jej tytuł) albo sekcje zawierające każde słowo (`tern docs --help`)"
 ctl = "w panelu Tern polecenie sterujące (`tern help dev`) dla okna, które go wyświetla, takie jak css reload, state lub clawdi help (--control EP: okno lub serve uruchomione z tym punktem końcowym)"
 ssh = "ssh tak, jak uruchamiają go powłoki Tern, kopiując wpis terminfo Tern do hosta, który go nie ma (w przeciwnym razie TERM=xterm-256color), dla skryptów, przypisań tmux i `command ssh`"
 version = "wersja i zatwierdzenie tej kompilacji (także -V)"

@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Bu cihazın anahtarı burada kilitli bir anahtarlı
 this_device_s_key_is_unavailable = "Bu cihazın anahtarı kullanılamıyor: {error}"
 is_encrypted = "{value_1} şifrelenmiş"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Tern'in kılavuzu, yerleşik. `tern docs` sayfalarını listeler, `tern docs PAGE` bir sayfayı yazdırır (guide/remote gibi bir yol ya da bir başlık) ve `tern docs search WORD…` her sözcüğü içeren bölümleri bulur (--limit aksini söylemedikçe en fazla 20). --json her birini JSON olarak yazdırır.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "bilinmeyen bayrak {flag}"
+needs_a_value = "{flag} bir değer gerektiriyor"
+not_a_count = "--limit 1 veya daha büyük bir sayı alır, {value} değil"
+search_needs_words = "search aranacak sözcükler gerektiriyor"
+no_page = "tern docs: {name} sayfası yok"
+did_you_mean = "Şunu mu demek istediniz:"
+list_hint = "`tern docs` her sayfayı listeler."
+nothing_matches = "tern docs: {query} ile eşleşen bir şey yok"
+
 [cli.files_client]
 the_host_s_link_is_down = "ana makinenin bağlantısı kapalı"
 the_host_is_not_connected = "ana makine bağlı değil"

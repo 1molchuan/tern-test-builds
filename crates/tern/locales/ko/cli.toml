@@ -66,6 +66,19 @@ this_device_s_key_is_in_a = "이 기기의 키가 현재 잠겨 있는 키체인
 this_device_s_key_is_unavailable = "이 기기의 키를 사용할 수 없습니다: {error}"
 is_encrypted = "{value_1}은 암호화되어 있습니다"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Tern의 매뉴얼이 내장되어 있습니다. `tern docs`는 페이지를 나열하고, `tern docs PAGE`는 페이지 하나(guide/remote 같은 경로 또는 제목)를 출력하며, `tern docs search WORD…`는 모든 단어를 포함하는 섹션을 찾습니다(--limit에서 달리 지정하지 않는 한 최대 20개). --json은 각각을 JSON으로 출력합니다.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "알 수 없는 플래그 {flag}"
+needs_a_value = "{flag}에는 값이 필요합니다"
+not_a_count = "--limit은 1 이상의 개수를 받습니다. {value}이(가) 아닙니다"
+search_needs_words = "search 명령에는 찾을 단어가 필요합니다"
+no_page = "tern docs: {name} 페이지가 없습니다"
+did_you_mean = "혹시 이것을 찾으셨나요:"
+list_hint = "`tern docs`는 모든 페이지를 나열합니다."
+nothing_matches = "tern docs: {query}와 일치하는 항목이 없습니다"
+
 [cli.files_client]
 the_host_s_link_is_down = "호스트와의 연결이 끊겼습니다"
 the_host_is_not_connected = "호스트가 연결되어 있지 않습니다"

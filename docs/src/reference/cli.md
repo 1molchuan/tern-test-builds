@@ -5,6 +5,9 @@ the session daemon to reload them. It works on files and on the running
 daemon only; it never runs plugin Lua itself. iOS has no command line: copy
 packages into the Files app's Tern › Plugins folder instead.
 
+`tern docs` prints this book from the command line, without a network or a
+browser: see [`tern docs`](#tern-docs) below.
+
 ## Synopsis
 
 ```sh
@@ -304,6 +307,35 @@ Usage errors exit 2 and print the message, then the usage:
 Every other failure exits 1 (or 124 for a timeout) with
 `tern plugin: <message>`; the messages are in each verb's table above and in
 [Errors](errors.md#command-line).
+
+## `tern docs`
+
+```sh
+tern docs [--json]
+tern docs PAGE [--json]
+tern docs search WORD... [--limit N] [--json]
+tern docs --help
+```
+
+Every build carries this book, so `tern docs` reads the pages of the Tern
+it belongs to, with each example's included files written out.
+
+| Command | Prints |
+| --- | --- |
+| `tern docs` | Every page's path and title, under its part of the book |
+| `tern docs PAGE` | The page's Markdown. `PAGE` is its path (`guide/remote`, `guide/remote.md`, `docs/src/guide/remote.md`; a folder names its `index` page) or its title (`"Remote Hosts and Phones"`), in any case |
+| `tern docs search WORD...` | The sections holding every word, best first, a line each: `PAGE:LINE  HEADING — EXCERPT`. Words match anywhere in a word and ignore case; a page that holds them only across sections comes after the sections. At most 20 hits unless `--limit N` says |
+
+With `--json`, the list is an array of `{"path", "title", "part"}`, a page
+is `{"path", "title", "part", "text"}` and the hits are an array of
+`{"path", "title", "line", "heading", "excerpt"}` (`heading` is `null`
+before a page's first heading).
+
+A search that finds nothing prints `tern docs: nothing matches …` on
+standard error (`[]` with `--json`) and exits 0. An unknown page prints
+`tern docs: no page PAGE` with the nearest pages and exits 2, as does a
+usage error (an unknown flag, `search` without words, a `--limit` that is
+no count of 1 or more).
 
 ## Related pages
 

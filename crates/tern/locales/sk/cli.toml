@@ -66,6 +66,19 @@ this_device_s_key_is_in_a = "Kľúč tohto zariadenia je v kľúčenke, ktorá j
 this_device_s_key_is_unavailable = "Kľúč tohto zariadenia nie je dostupný: {error}"
 is_encrypted = "{value_1} je zašifrované"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Manuál pre Tern, vstavaný. `tern docs` vypíše zoznam svojich stránok, `tern docs PAGE` vypíše jednu (cestu ako guide/remote alebo názov) a `tern docs search WORD…` nájde sekcie obsahujúce každé slovo (najviac 20, ak --limit neurčí inak). --json vypíše každú ako JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "neznámy prepínač {flag}"
+needs_a_value = "{flag} vyžaduje hodnotu"
+not_a_count = "--limit očakáva počet 1 alebo viac, nie {value}"
+search_needs_words = "search potrebuje slová na vyhľadanie"
+no_page = "tern docs: stránka {name} neexistuje"
+did_you_mean = "Mysleli ste:"
+list_hint = "`tern docs` vypíše všetky stránky."
+nothing_matches = "tern docs: nič nezodpovedá {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "pripojenie hostiteľa nefunguje"
 the_host_is_not_connected = "hostiteľ nie je pripojený"

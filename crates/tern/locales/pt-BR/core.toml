@@ -291,6 +291,7 @@ open = "mostra arquivos em blocos de arquivo ao lado do bloco em que é executad
 scripting = "criar scripts de sessões pela linha de comando, com cada janela acompanhando ao vivo, com o Tern em execução ou dentro de um painel do Tern (`tern COMMAND --help` mostra os argumentos de um comando)"
 restart = "reinicia o Tern como instalado agora: cada janela abre novamente, e o daemon de sessão se torna uma compilação instalada sobre a sua própria, com todos os programas em execução"
 whoami = "a cadeia de identidade do painel em que é executado"
+docs = "O manual do Tern, integrado: as páginas, uma página (guide/remote ou seu título), ou as seções que contêm cada palavra (`tern docs --help`)"
 ctl = "em um painel do Tern, um comando de controle (`tern help dev`) para a janela que o exibe, como css reload, state ou clawdi help (--control EP: uma janela ou serve iniciado com esse endpoint)"
 ssh = "ssh como os shells do Tern o executam, copiando a entrada terminfo do Tern para um host que não a tenha (caso contrário, TERM=xterm-256color nele), para scripts, bindings do tmux e `command ssh`"
 version = "a versão e o commit desta compilação (também -V)"

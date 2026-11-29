@@ -293,6 +293,7 @@ open = "zobraziť súbory v súborových blokoch vedľa bloku, v ktorom sa prík
 scripting = "ovládať relácie skriptmi z príkazového riadka; zmeny sa hneď prejavia vo všetkých oknách; Tern musí bežať alebo sa príkaz musí spustiť v jeho paneli (`tern COMMAND --help` zobrazí argumenty príkazu)"
 restart = "reštartovať aktuálne nainštalovaný Tern: všetky okná sa znova otvoria, démon relácií prejde na zostavu nainštalovanú namiesto jeho pôvodnej zostavy a všetky programy pobežia ďalej"
 whoami = "reťazec identít panela, v ktorom sa príkaz spustil"
+docs = "Manuál pre Tern, vstavaný: stránky, jedna stránka (guide/remote alebo jej názov) alebo sekcie obsahujúce každé slovo (`tern docs --help`)"
 ctl = "v paneli Ternu spustiť príkaz na ovládanie okna, v ktorom je panel zobrazený (`tern help dev`), napríklad css reload, state alebo clawdi help (--control EP: okno alebo príkaz serve spustený s týmto koncovým bodom)"
 ssh = "spustiť ssh tak, ako ho spúšťajú shelly Ternu: skopírovať záznam terminfo Ternu na hostiteľa, ak tam chýba (inak sa tam použije TERM=xterm-256color); pre skripty, klávesové skratky tmux a `command ssh`"
 version = "verzia a commit tejto zostavy (aj -V)"

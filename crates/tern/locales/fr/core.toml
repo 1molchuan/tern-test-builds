@@ -293,6 +293,7 @@ open = "afficher les fichiers dans des blocs de fichier à côté du bloc qui ex
 scripting = "piloter les sessions par script depuis la ligne de commande, avec toutes les fenêtres actualisées en direct, lorsque Tern est ouvert ou depuis un volet Tern (`tern COMMAND --help` affiche les arguments d’une commande)"
 restart = "redémarrer Tern dans sa version actuellement installée : toutes les fenêtres se rouvrent et, si une nouvelle version a été installée, le démon de session l’adopte sans interrompre les programmes en cours"
 whoami = "la chaîne d’identité du volet qui exécute la commande"
+docs = "Le manuel de Tern, intégré : les pages, une page (guide/remote ou son titre), ou les sections contenant tous les mots (`tern docs --help`)"
 ctl = "depuis un volet Tern, envoyer une commande de contrôle (`tern help dev`) à la fenêtre qui l’affiche, par exemple css reload, state ou clawdi help (--control EP : cibler une fenêtre ou un serveur lancé avec ce point de terminaison)"
 ssh = "exécuter ssh comme le font les shells de Tern : copier l’entrée terminfo de Tern sur l’hôte si elle y manque (à défaut, y utiliser TERM=xterm-256color) ; pour les scripts, les raccourcis tmux et `command ssh`"
 version = "afficher la version et le commit de cette compilation (également -V)"

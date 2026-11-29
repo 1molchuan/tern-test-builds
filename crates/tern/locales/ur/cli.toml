@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "اس ڈیوائس کی کلید ایک کی چین 
 this_device_s_key_is_unavailable = "اس ڈیوائس کی کلید دستیاب نہیں: {error}"
 is_encrypted = "{value_1} انکرپٹڈ ہے"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Tern کا دستی، اندر ہی موجود۔ `tern docs` اس کے صفحات کی فہرست دیتا ہے، `tern docs PAGE` ایک صفحہ چھاپتا ہے (جیسے guide/remote کا راستہ، یا کوئی عنوان)، اور `tern docs search WORD…` وہ حصے ڈھونڈتا ہے جن میں ہر لفظ موجود ہو (زیادہ سے زیادہ 20، جب تک --limit نہ کہے)۔ --json ہر ایک کو JSON کے طور پر چھاپتا ہے۔\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "نامعلوم فلیگ {flag}"
+needs_a_value = "{flag} کو ایک قدر درکار ہے"
+not_a_count = "--limit 1 یا اس سے زیادہ کی تعداد لیتا ہے، {value} نہیں"
+search_needs_words = "search کو تلاش کرنے کے لیے الفاظ درکار ہیں"
+no_page = "tern docs: کوئی صفحہ {name} نہیں"
+did_you_mean = "کیا آپ کا مطلب یہ تھا:"
+list_hint = "`tern docs` ہر صفحے کی فہرست دیتا ہے۔"
+nothing_matches = "tern docs: کچھ بھی {query} سے مماثل نہیں"
+
 [cli.files_client]
 the_host_s_link_is_down = "ہوسٹ کا کنکشن منقطع ہے"
 the_host_is_not_connected = "ہوسٹ منسلک نہیں ہے"

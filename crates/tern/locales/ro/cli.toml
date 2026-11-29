@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Cheia acestui dispozitiv se află într-un portchei
 this_device_s_key_is_unavailable = "Cheia acestui dispozitiv nu este disponibilă: {error}"
 is_encrypted = "{value_1} este criptat"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Manualul Tern, inclus. `tern docs` listează paginile sale, `tern docs PAGE` afișează una (o cale precum guide/remote, sau un titlu), iar `tern docs search WORD…` găsește secțiunile care conțin fiecare cuvânt (cel mult 20 dacă --limit nu specifică altfel). --json afișează fiecare ca JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "flag necunoscut {flag}"
+needs_a_value = "{flag} necesită o valoare"
+not_a_count = "--limit acceptă un număr de 1 sau mai mare, nu {value}"
+search_needs_words = "căutarea necesită cuvinte de căutat"
+no_page = "tern docs: nu există pagina {name}"
+did_you_mean = "Voiai să spui:"
+list_hint = "`tern docs` listează toate paginile."
+nothing_matches = "tern docs: nimic nu corespunde {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "Legătura cu gazda este întreruptă"
 the_host_is_not_connected = "Gazda nu este conectată"

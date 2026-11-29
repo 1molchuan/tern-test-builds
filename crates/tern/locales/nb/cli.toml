@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Nøkkelen til denne enheten ligger i en nøkkelring
 this_device_s_key_is_unavailable = "Nøkkelen til denne enheten er utilgjengelig: {error}"
 is_encrypted = "{value_1} er kryptert"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Terns innebygde manual. `tern docs` viser sidene, `tern docs PAGE` skriver ut én (en sti som guide/remote, eller en tittel), og `tern docs search WORD…` finner avsnittene som inneholder hvert ord (maks 20 med mindre --limit sier noe annet). --json skriver ut hver av dem som JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "ukjent flagg {flag}"
+needs_a_value = "{flag} trenger en verdi"
+not_a_count = "--limit tar et antall på 1 eller mer, ikke {value}"
+search_needs_words = "søk trenger ord å lete etter"
+no_page = "tern docs: ingen side {name}"
+did_you_mean = "Mente du:"
+list_hint = "`tern docs` viser alle sidene."
+nothing_matches = "tern docs: ingenting samsvarer med {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "forbindelsen til verten er nede"
 the_host_is_not_connected = "verten er ikke tilkoblet"

@@ -66,6 +66,19 @@ this_device_s_key_is_in_a = "Ključ ovog uređaja nalazi se u spremniku ključev
 this_device_s_key_is_unavailable = "Ključ ovog uređaja nije dostupan: {error}"
 is_encrypted = "{value_1} je šifriran"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Ternov ugrađeni priručnik. `tern docs` ispisuje popis njegovih stranica, `tern docs PAGE` ispisuje jednu (putanju kao što je guide/remote ili naslov), a `tern docs search WORD…` pronalazi odjeljke koji sadrže svaku riječ (najviše 20 osim ako --limit ne kaže drugačije). --json ispisuje svaki kao JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "nepoznata zastavica {flag}"
+needs_a_value = "{flag} zahtijeva vrijednost"
+not_a_count = "--limit prihvaća broj 1 ili više, ne {value}"
+search_needs_words = "search treba riječi za pretraživanje"
+no_page = "tern docs: nema stranice {name}"
+did_you_mean = "Jeste li mislili:"
+list_hint = "`tern docs` ispisuje popis svih stranica."
+nothing_matches = "tern docs: ništa ne odgovara {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "veza s glavnim računalom je prekinuta"
 the_host_is_not_connected = "glavno računalo nije povezano"

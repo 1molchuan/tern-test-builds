@@ -1464,6 +1464,10 @@ pub(super) const HELP: stencil_harness::Help = stencil_harness::Help {
 		),
 		("tern whoami [--json]", "core.help.whoami"),
 		(
+			"tern docs [PAGE | search WORD...] [--json]",
+			"core.help.docs",
+		),
+		(
 			"tern ctl COMMAND...",
 			"core.help.ctl",
 		),

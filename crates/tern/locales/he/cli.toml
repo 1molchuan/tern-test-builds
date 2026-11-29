@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "המפתח של המכשיר הזה הוא במחז
 this_device_s_key_is_unavailable = "המפתח של המכשיר הזה אינו זמין: {error}"
 is_encrypted = "{value_1} מוצפן"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "המדריך של Tern, מובנה. `tern docs` מציג את עמודיו, `tern docs PAGE` מדפיס עמוד אחד (נתיב כגון guide/remote, או כותרת), ו-`tern docs search WORD…` מוצא את הקטעים שמכילים את כל המילים (לכל היותר 20 אלא אם --limit אומר אחרת). --json מדפיס כל אחד כ-JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "דגל לא מוכר {flag}"
+needs_a_value = "{flag} דורש ערך"
+not_a_count = "--limit מקבל מספר של 1 או יותר, לא {value}"
+search_needs_words = "search דורש מילים לחיפוש"
+no_page = "tern docs: אין עמוד {name}"
+did_you_mean = "האם התכוונת ל:"
+list_hint = "`tern docs` מציג את כל העמודים."
+nothing_matches = "tern docs: אין התאמה ל-{query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "הקישור של המארח הוא למטה"
 the_host_is_not_connected = "המארח אינו מחובר"

@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "De sleutel van dit apparaat staat in een sleutelhan
 this_device_s_key_is_unavailable = "De sleutel van dit apparaat is niet beschikbaar: {error}"
 is_encrypted = "{value_1} is versleuteld"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Terns handleiding, ingebouwd. `tern docs` toont de pagina's, `tern docs PAGE` drukt er één af (een pad zoals guide/remote, of een titel), en `tern docs search WORD…` vindt de secties die elk woord bevatten (maximaal 20, tenzij --limit anders zegt). --json toont elk als JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "onbekende optie {flag}"
+needs_a_value = "{flag} heeft een waarde nodig"
+not_a_count = "--limit verwacht een aantal van 1 of meer, niet {value}"
+search_needs_words = "search heeft woorden nodig om naar te zoeken"
+no_page = "tern docs: geen pagina {name}"
+did_you_mean = "Bedoelde je:"
+list_hint = "`tern docs` toont elke pagina."
+nothing_matches = "tern docs: niets komt overeen met {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "de verbinding met de host is verbroken"
 the_host_is_not_connected = "de host is niet verbonden"

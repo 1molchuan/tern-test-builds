@@ -291,6 +291,7 @@ open = "toon bestanden in bestandsblokken naast het blok waarin de opdracht draa
 scripting = "stuur sessies aan met scripts vanaf de opdrachtregel terwijl Tern draait of vanuit een Tern-deelvenster; elk venster toont wijzigingen direct (`tern COMMAND --help` toont de argumenten van een opdracht)"
 restart = "start Tern opnieuw met de huidige installatie: alle vensters gaan weer open en de sessiedaemon schakelt over op een build die over de oude heen is geïnstalleerd, terwijl alle programma's blijven draaien"
 whoami = "de identiteitsketen van het deelvenster waarin de opdracht draait"
+docs = "Terns handleiding, ingebouwd: de pagina's, één pagina (guide/remote of de titel ervan), of de secties die elk woord bevatten (`tern docs --help`)"
 ctl = "voer in een Tern-deelvenster een besturingsopdracht (`tern help dev`) uit voor het venster waarin het staat, zoals css reload, state of clawdi help (--control EP: een venster of serve gestart met dat eindpunt)"
 ssh = "voer ssh uit zoals de shells van Tern dat doen en kopieer de terminfo-vermelding van Tern naar een host die deze nog niet heeft (anders geldt daar TERM=xterm-256color), voor scripts, tmux-toetstoewijzingen en `command ssh`"
 version = "de versie en commit van deze build (ook -V)"

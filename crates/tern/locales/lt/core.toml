@@ -291,6 +291,7 @@ open = "rodyti failus failų blokuose šalia bloko, kuriame vykdoma komanda; jei
 scripting = "valdyti seansus scenarijais iš komandų eilutės, kai veikia Tern arba kai komandos vykdomos Tern srityje; pakeitimai iškart matomi visuose languose (`tern COMMAND --help` rodo komandos argumentus)"
 restart = "paleisti iš naujo dabar įdiegtą Tern versiją: visi langai vėl atveriami, o seansų tarnyba pakeičiama vietoj ankstesnės įdiegta versija; visos programos veikia toliau"
 whoami = "srities, kurioje vykdoma komanda, tapatybės grandinė"
+docs = "Tern vadovas, įmontuotas: puslapiai, vienas puslapis (guide/remote arba jo pavadinimas) arba skyriai, kuriuose yra kiekvienas žodis (`tern docs --help`)"
 ctl = "Tern srityje vykdoma joje rodomo lango valdymo komanda (`tern help dev`), pvz., css reload, state arba clawdi help (--control EP: langas arba serve, paleisti su šiuo galiniu tašku)"
 ssh = "paleidžia ssh taip, kaip Tern komandiniai apvalkalai: jei nuotoliniame kompiuteryje nėra Tern terminfo įrašo, jį nukopijuoja (kitu atveju ten nustato TERM=xterm-256color); skirta scenarijams, tmux klavišų susiejimams ir `command ssh`"
 version = "šio darinio versija ir fiksavimas (taip pat -V)"

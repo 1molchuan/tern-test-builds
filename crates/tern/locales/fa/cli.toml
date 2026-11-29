@@ -66,6 +66,19 @@ this_device_s_key_is_in_a = "کلید این دستگاه در دسته‌کلی
 this_device_s_key_is_unavailable = "کلید این دستگاه در دسترس نیست: {error}"
 is_encrypted = "{value_1} رمزگذاری شده است"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "راهنمای Tern، توکار. `tern docs` فهرست صفحه‌هایش را نشان می‌دهد، `tern docs PAGE` یکی را چاپ می‌کند (مسیری مانند guide/remote، یا یک عنوان)، و `tern docs search WORD…` بخش‌هایی را پیدا می‌کند که هر واژه را در خود دارند (حداکثر ۲۰ مورد، مگر اینکه --limit بگوید). --json هر کدام را به‌صورت JSON چاپ می‌کند.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "پرچم ناشناخته {flag}"
+needs_a_value = "{flag} به یک مقدار نیاز دارد"
+not_a_count = "--limit یک عدد ۱ یا بیشتر می‌گیرد، نه {value}"
+search_needs_words = "search به واژه‌هایی برای جست‌وجو نیاز دارد"
+no_page = "tern docs: صفحه‌ای با نام {name} وجود ندارد"
+did_you_mean = "منظورتان این بود:"
+list_hint = "`tern docs` همهٔ صفحه‌ها را فهرست می‌کند."
+nothing_matches = "tern docs: هیچ‌چیز با {query} مطابقت ندارد"
+
 [cli.files_client]
 the_host_s_link_is_down = "پیوند ارتباطی میزبان قطع است"
 the_host_is_not_connected = "میزبان متصل نیست"

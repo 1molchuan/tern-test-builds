@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Az eszköz kulcsa olyan kulcskarikán van, amely it
 this_device_s_key_is_unavailable = "Az eszköz kulcsa nem érhető el: {error}"
 is_encrypted = "{value_1} titkosítva van"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "A Tern kézikönyve, beépítve. A `tern docs` listázza az oldalait, a `tern docs PAGE` kiír egyet (egy útvonalat, például guide/remote, vagy egy címet), a `tern docs search WORD…` pedig megkeresi azokat a szakaszokat, amelyek tartalmazzák az összes szót (legfeljebb 20, kivéve ha a --limit mást mond). A --json mindegyiket JSON-ként írja ki.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "ismeretlen kapcsoló {flag}"
+needs_a_value = "A {flag} kapcsolóhoz érték szükséges"
+not_a_count = "A --limit 1 vagy annál nagyobb értéket vár, nem {value}"
+search_needs_words = "a search szavakat vár, amelyeket keresni kell"
+no_page = "tern docs: nincs {name} oldal"
+did_you_mean = "Erre gondoltál:"
+list_hint = "`tern docs` listázza az összes oldalt."
+nothing_matches = "tern docs: nincs egyezés erre: {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "megszakadt a kapcsolat a gazdagéppel"
 the_host_is_not_connected = "a gazdagép nincs csatlakoztatva"

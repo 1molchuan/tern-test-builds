@@ -293,6 +293,7 @@ open = "在运行该命令的块旁以文件块显示文件；如果 Tern 未运
 scripting = "通过命令行用脚本控制会话，所有窗口实时同步。可在 Tern 运行时使用，也可在 Tern 窗格内使用（`tern COMMAND --help` 可查看命令参数）"
 restart = "使用当前安装的版本重启 Tern：所有窗口都会重新打开；如果安装了覆盖原版本的新构建，会话守护进程也会切换到该构建，所有程序继续运行"
 whoami = "显示运行此命令的窗格的标识链"
+docs = "Tern 的内置手册：页面列表、单个页面（guide/remote 或其标题），或包含每个词的章节（`tern docs --help`）"
 ctl = "在 Tern 窗格内向显示该窗格的窗口发送控制命令（`tern help dev`），例如 css reload、state 或 clawdi help（--control EP：指定使用该端点启动的窗口或 serve 实例）"
 ssh = "按 Tern Shell 的方式运行 ssh：若远程主机缺少 Tern 的 terminfo 条目，则尝试复制过去；若无法复制，则在远程使用 TERM=xterm-256color。适用于脚本、tmux 绑定和 `command ssh`"
 version = "显示当前构建的版本和提交（也可用 -V）"

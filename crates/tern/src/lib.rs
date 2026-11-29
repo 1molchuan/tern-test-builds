@@ -72,6 +72,8 @@ pub mod crashlog;
 pub mod daemon;
 #[cfg(native)]
 pub mod device;
+#[cfg(desktop)]
+pub mod docs;
 pub mod files;
 pub mod filetree;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]

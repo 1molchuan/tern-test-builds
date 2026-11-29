@@ -291,6 +291,7 @@ open = "tampilkan berkas di blok berkas di samping blok tempat perintah ini dija
 scripting = "otomatisasikan sesi dengan skrip dari baris perintah saat Tern berjalan atau dari dalam panel Tern; semua jendela langsung mengikuti perubahan (`tern COMMAND --help` menampilkan argumen perintah)"
 restart = "mulai ulang Tern dengan versi yang kini terpasang: semua jendela dibuka kembali, daemon sesi beralih ke build pengganti jika sudah dipasang, dan semua program tetap berjalan"
 whoami = "rantai identitas panel tempat perintah ini dijalankan"
+docs = "Manual Tern, sudah terpasang: daftar halamannya, satu halaman (guide/remote atau judulnya), atau bagian-bagian yang memuat setiap kata (`tern docs --help`)"
 ctl = "dari panel Tern, jalankan perintah kontrol (`tern help dev`) untuk jendela yang menampilkan panel itu, seperti css reload, state, atau clawdi help (--control EP: pilih jendela atau serve yang dimulai dengan endpoint tersebut)"
 ssh = "jalankan ssh seperti pada shell Tern: salin entri terminfo Tern ke host yang belum memilikinya (jika tidak menyalin, gunakan TERM=xterm-256color di host); untuk skrip, pintasan tmux, dan `command ssh`"
 version = "versi dan commit build ini (bisa juga dengan -V)"

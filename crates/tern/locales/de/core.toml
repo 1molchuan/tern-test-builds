@@ -291,6 +291,7 @@ open = "Dateien in Dateiblöcken neben dem Block anzeigen, in dem der Befehl aus
 scripting = "Sitzungen per Skript über die Befehlszeile steuern: bei laufendem Tern oder direkt in einem Tern-Bereich. Alle Fenster übernehmen Änderungen sofort. `tern COMMAND --help` zeigt die Argumente des jeweiligen Befehls an."
 restart = "Tern mit der aktuell installierten Version neu starten. Alle Fenster öffnen sich erneut. Wurde der Build des Sitzungsdaemons durch einen anderen ersetzt, übernimmt dieser. Alle Programme laufen weiter."
 whoami = "Die Identitätskette des Bereichs anzeigen, in dem der Befehl ausgeführt wird"
+docs = "Das Handbuch von Tern, integriert: die Seiten, eine Seite (guide/remote oder ihr Titel) oder die Abschnitte, die jedes Wort enthalten (`tern docs --help`)"
 ctl = "In einem Tern-Bereich einen Steuerbefehl für das Fenster ausführen, in dem der Bereich angezeigt wird, etwa css reload, state oder clawdi help (siehe `tern help dev`). Mit --control EP wird stattdessen ein Fenster oder eine serve-Instanz angesprochen, das bzw. die mit diesem Endpunkt gestartet wurde."
 ssh = "ssh wie in den Tern-Shells ausführen: Fehlt auf dem Zielhost der terminfo-Eintrag von Tern, wird er dorthin kopiert (andernfalls gilt dort TERM=xterm-256color). Für Skripte, tmux-Tastenbelegungen und `command ssh`."
 version = "Version und Commit dieses Builds anzeigen (auch mit -V)"

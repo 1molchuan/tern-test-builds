@@ -293,6 +293,7 @@ open = "ipakita ang mga file sa mga file block sa tabi ng block kung saan pinata
 scripting = "kontrolin ang mga session gamit ang mga script sa command line, na may live na update sa bawat window, habang tumatakbo ang Tern o mula sa loob ng Tern pane (ipinapakita ng `tern COMMAND --help` ang mga argument ng command)"
 restart = "i-restart ang Tern gamit ang kasalukuyang naka-install na build: bubukas ulit ang bawat window, at lilipat ang session daemon sa build na na-install bilang kapalit nito habang patuloy na tumatakbo ang bawat program"
 whoami = "ang chain ng mga identity ng pane kung saan ito pinapatakbo"
+docs = "Ang manwal ng Tern, built-in: ang mga pahina, isang pahina (guide/remote o ang pamagat nito), o ang mga seksyong naglalaman ng bawat salita (`tern docs --help`)"
 ctl = "sa loob ng Tern pane, magpatakbo ng control command (`tern help dev`) para sa window na nagpapakita ng pane, gaya ng css reload, state o clawdi help (--control EP: window o serve na sinimulan gamit ang endpoint na iyon)"
 ssh = "patakbuhin ang ssh gaya ng ginagawa ng mga shell ng Tern, at kopyahin ang terminfo entry ng Tern sa host kung wala pa ito (kung mayroon na, TERM=xterm-256color doon), para sa mga script, tmux binding at `command ssh`"
 version = "bersyon at commit ng build na ito (puwede rin ang -V)"

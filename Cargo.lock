@@ -7766,6 +7766,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "stencil-docs"
+version = "0.1.0"
+
+[[package]]
 name = "stencil-e2b"
 version = "0.1.0"
 dependencies = [
@@ -8854,6 +8858,7 @@ dependencies = [
  "stencil-devtools",
  "stencil-diagram-view",
  "stencil-diff",
+ "stencil-docs",
  "stencil-e2b",
  "stencil-editor",
  "stencil-effects",

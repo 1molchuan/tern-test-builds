@@ -165,6 +165,8 @@ stencil-acp.workspace = true
 stencil-acpchat.workspace = true
 # `tern ask`: a `?` line at the prompt, answered by omp in the pane.
 stencil-ask.workspace = true
+# `tern docs`: the book, built in.
+stencil-docs.workspace = true
 # Send to cloud's machines: the E2B API client (`cloud::provider`).
 stencil-e2b.workspace = true
 # ABKit's builds: `.tar.gz` entries, and `.zip` (Windows) through

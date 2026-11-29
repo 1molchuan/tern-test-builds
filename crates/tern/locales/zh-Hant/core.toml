@@ -293,6 +293,7 @@ open = "在執行該命令的區塊旁以檔案區塊顯示檔案；如果 Tern 
 scripting = "透過命令列用指令碼控制工作階段，所有視窗即時同步。可在 Tern 執行時使用，也可在 Tern 窗格內使用（`tern COMMAND --help` 可檢視命令引數）"
 restart = "使用目前安裝的版本重新啟動 Tern：所有視窗都會重新開啟；如果安裝了覆蓋原版本的新建置，工作階段背景服務也會切換到該建置，所有程式繼續執行"
 whoami = "顯示執行此命令的窗格的標識鏈"
+docs = "Tern 的內建手冊：所有頁面、單一頁面（guide/remote 或其標題），或包含每個字的章節（`tern docs --help`）"
 ctl = "在 Tern 窗格內向顯示該窗格的視窗傳送控制命令（`tern help dev`），例如 css reload、state 或 clawdi help（--control EP：指定使用該端點啟動的視窗或 serve 例項）"
 ssh = "按 Tern Shell 的方式執行 ssh：若遠端主機缺少 Tern 的 terminfo 條目，則嘗試複製過去；若無法複製，則在遠端使用 TERM=xterm-256color。適用於指令碼、tmux 繫結和 `command ssh`"
 version = "顯示目前建置的版本和提交（也可用 -V）"

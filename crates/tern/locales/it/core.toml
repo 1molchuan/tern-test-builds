@@ -291,6 +291,7 @@ open = "mostrare i file in blocchi dedicati accanto al blocco da cui si esegue i
 scripting = "gestire le sessioni tramite script dalla riga di comando, con tutte le finestre aggiornate in tempo reale, mentre Tern è in esecuzione o dall’interno di un riquadro di Tern (`tern COMMAND --help` mostra gli argomenti di un comando)"
 restart = "riavviare Tern usando la versione attualmente installata: tutte le finestre si riaprono, il demone di sessione passa alla build installata sopra quella in uso e tutti i programmi continuano a funzionare"
 whoami = "mostrare la catena di identità del riquadro in cui viene eseguito il comando"
+docs = "Il manuale di Tern, integrato: le pagine, una pagina (guide/remote o il suo titolo), o le sezioni che contengono tutte le parole (`tern docs --help`)"
 ctl = "eseguire da un riquadro di Tern un comando di controllo (`tern help dev`) per la finestra che lo contiene, ad esempio css reload, state o clawdi help (--control EP: selezionare una finestra o un’istanza di serve avviata con quell’endpoint)"
 ssh = "eseguire ssh come nelle shell di Tern, copiando la voce terminfo di Tern su un host che ne è privo (altrimenti, su quell’host, TERM=xterm-256color), per script, associazioni di tasti di tmux e `command ssh`"
 version = "versione e commit di questa build (anche -V)"

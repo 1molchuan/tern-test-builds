@@ -64,6 +64,19 @@ this_device_s_key_is_in_a = "Kunci peranti ini berada dalam rantai kunci yang te
 this_device_s_key_is_unavailable = "Kunci peranti ini tidak tersedia: {error}"
 is_encrypted = "{value_1} disulitkan"
 
+[cli.docs]
+usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Manual Tern, terbina dalam. `tern docs` menyenaraikan halamannya, `tern docs PAGE` mencetak satu halaman (laluan seperti guide/remote, atau tajuk), dan `tern docs search WORD…` mencari seksyen yang mengandungi setiap perkataan (paling banyak 20 melainkan --limit menyatakan). --json mencetak setiap satu sebagai JSON.\n\n{usage}"
+usage_error = "tern docs: {why}\n{usage}"
+unknown_flag = "flag tidak dikenali {flag}"
+needs_a_value = "{flag} memerlukan nilai"
+not_a_count = "--limit mengambil kiraan 1 atau lebih, bukan {value}"
+search_needs_words = "search memerlukan perkataan untuk dicari"
+no_page = "tern docs: tiada halaman {name}"
+did_you_mean = "Maksud anda:"
+list_hint = "`tern docs` menyenaraikan setiap halaman."
+nothing_matches = "tern docs: tiada yang sepadan dengan {query}"
+
 [cli.files_client]
 the_host_s_link_is_down = "pautan hos terputus"
 the_host_is_not_connected = "hos tidak disambungkan"
