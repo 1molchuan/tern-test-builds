@@ -1,5 +1,6 @@
-//! The `chart` kind's lines, areas and donuts: where points land in the
-//! domain, what their tooltips say, gaps, clamping and live updates.
+//! The `chart` kind's lines, areas, donuts and scatters: where points land in
+//! the domain, what their tooltips say, gaps, clamping, live updates and the
+//! scatter's frontier and clicks.
 
 use serde_json::{Value, json};
 use stencil_ui::NodeId;
@@ -220,4 +221,36 @@ fn a_donut_splits_its_ring_by_share_and_totals_in_the_middle() {
 	pane.sync();
 	assert!(all(&pane, "[data-id=\"dn\"] .sg").is_empty());
 	assert_eq!(texts(&pane, "[data-id=\"dn\"] .tot"), ["0"]);
+}
+
+#[test]
+fn a_scatter_dims_what_its_frontier_beats_and_a_click_selects_the_dot() {
+	let mut pane = pane(json!([{"id": "ch", "k": "chart", "p": {
+		"kind": "scatter", "frontier": "up-left", "xLog": true,
+		"points": [
+			{"id": "a", "x": 1, "y": 10},
+			{"id": "b", "x": 2, "y": 20},
+			{"id": "c", "x": 4, "y": 15},
+			{"id": "d", "x": 8, "y": 30},
+			{"id": "free", "x": 0, "y": 50},
+			{"x": 16, "y": 5},
+		],
+	}}]));
+	let dots = all(&pane, ".pt");
+	// `free` has no place on a log axis.
+	assert_eq!(dots.len(), 5);
+	let dim: Vec<bool> = dots
+		.iter()
+		.map(|&d| pane.app.ui.has_class(d, "dim"))
+		.collect();
+	assert_eq!(dim, [false, false, true, false, true]);
+	// The dots pop in from nothing; a click lands once they are drawn.
+	pane.now += 1000.0;
+	pane.sync();
+	pane.events();
+	pane.click(dots[2]);
+	assert_eq!(pane.events(), [json!({"ev": "select", "id": "ch", "item": "c", "sf": "s1"})]);
+	// A point without an `id` sends nothing.
+	pane.click(dots[4]);
+	assert_eq!(pane.events(), Vec::<Value>::new());
 }

@@ -26,6 +26,18 @@
 //! - donut: `div.dn > [div.fig > [div.ring > [svg.dv[.rd] > [circle.tr,
 //!   circle.sg… (titled, `--sc`)], div.ctr > span.tot], span.cap], div.leg >
 //!   div.lr… (titled, `--sc`) > [i.dot, span.t, span.v]]`.
+//! - scatter: `[div.sc > [div.ya (the y labels' column, `--plot-h` the plot's
+//!   drawn height) > [span.yn (the y axis name), span.y… (`--v`)], div.pc >
+//!   [div.plot > [div.gl > [i.gy… (`--v`), i.gx… (`--x`)], svg.sv > path.fl
+//!   (the frontier), div.ov > span.pt… (a dot: `--x`/`--v` its place, `--r` its
+//!   radius in px, `--sc` its group's color; titled, `data-item` = its `id`;
+//!   `.fr` on the frontier, `.dim` off it, `.sel` the selected one), div.lb >
+//!   span.pl… (a dot's label at `--lx`/`--ly` px, `.lf` left of its dot, `.hid`
+//!   dropped for overlapping a kept one, `.sel`) > [span.tg[data-tone],
+//!   span.lt]], div.xl > [span.xn (the x axis name), span.x… (`--x`)]]], div.lg
+//!   (the groups) > span.lgi… > [i.dot, span.t]]`. Axes are [`Axis`]'s, the
+//!   frontier [`frontier`]'s; [`fit`] draws the frontier in the plot's px,
+//!   places the labels ([`callouts`]) and hides the ticks the axis names cover.
 //! - `div.sum`: the summary line.
 //!
 //! A heatmap is rebuilt when its props change: it is small (a year is 371
@@ -36,18 +48,22 @@
 //! too while the number of series (or segments) stays: their arrival plays
 //! once. A line's coordinates are its box's px ([`fit`] rewrites them when
 //! the box changes size), so strokes and dots stay round at any aspect.
+//! A scatter keeps its dots, labels and legend chips by index (only added
+//! ones play their arrival) and redraws its ticks and gridlines.
 
-use serde_json::Value;
-use stencil_kit::components::meter::{arcs, at, domain, paths, place, span, ticks};
+use std::fmt::Write as _;
+
+use serde_json::{Value, json};
+use stencil_kit::components::meter::{arcs, at, domain, nice_ticks, paths, place, span, ticks};
 use stencil_math::{DVec2, Size};
 use stencil_term::Node;
-use stencil_ui::{HasUi, NodeId, Tag, Ui};
+use stencil_ui::{Event, EventKind, HasUi, NodeId, Tag, Ui, css::Length};
 
 use crate::{
 	props::Props,
 	text::{self, Span},
 	tokens,
-	view::{Cx, FitWhen, Mounted, Pass},
+	view::{Cx, FitWhen, Mounted, Pass, State},
 };
 
 /// Builds or rebuilds a chart.
@@ -55,15 +71,33 @@ pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, 
 	if !pass.props {
 		return;
 	}
+	let el = m.el;
+	if pass.first {
+		// A scatter's dot with an `id` selects it; nothing else carries one.
+		let id = node.id().to_owned();
+		cx.on(el, EventKind::Click, move |st: &mut State, ui, e: &mut Event| {
+			let item = ui
+				.inclusive_ancestors(e.target)
+				.take_while(|&n| n != el)
+				.find_map(|n| {
+					ui.attr(n, "data-item")
+						.and_then(|v| v.text())
+						.map(|v| v.into_owned())
+				});
+			let Some(item) = item else { return };
+			e.stop();
+			st.event(json!({ "ev": "select", "id": id, "item": item }));
+		});
+	}
 	let p = Props(node.props());
 	let ui = &mut *cx.ui;
-	let el = m.el;
 	let kind: &'static str = match p.str("kind") {
 		Some("bars") => "bars",
 		Some("spark") => "spark",
 		Some("line") => "line",
 		Some("area") => "area",
 		Some("donut") => "donut",
+		Some("scatter") => "scatter",
 		_ => "heatmap",
 	};
 	let size: &'static str = match p.str("size") {
@@ -105,9 +139,10 @@ pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, 
 			bars(ui, el, kept, p);
 		},
 		"line" | "area" => plot(ui, el, m, kind, p),
+		"scatter" => scatter(ui, el, m, p),
 		_ => donut(ui, el, m, size, p),
 	}
-	m.fit = matches!(kind, "line" | "area").then_some(FitWhen {
+	m.fit = matches!(kind, "line" | "area" | "scatter").then_some(FitWhen {
 		resize: true,
 		box_size: true,
 		..FitWhen::default()
@@ -124,13 +159,19 @@ pub fn render_chart<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, 
 	}
 }
 
-/// Redraws a line or area chart's lines in its plot's px once layout has
-/// sized it (and again whenever that size changes).
+/// Redraws a line or area chart's lines, or a scatter's frontier and labels,
+/// in its plot's px once layout has sized it (and again whenever that size
+/// changes).
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, m: &mut Mounted) {
-	let Drawn::Plot(d) = m.state::<Drawn>() else {
-		return;
-	};
-	let ui = &mut *cx.ui;
+	match m.state::<Drawn>() {
+		Drawn::Plot(d) => fit_plot(&mut *cx.ui, d),
+		Drawn::Scatter(d) => fit_scatter(&mut *cx.ui, d),
+		Drawn::None | Drawn::Donut(_) => {},
+	}
+}
+
+/// [`fit`] for a line or area chart.
+fn fit_plot<A: 'static>(ui: &mut Ui<A>, d: &mut Plot) {
 	if !ui.contains(d.svg) {
 		return;
 	}
@@ -185,14 +226,15 @@ const RING: f64 = 40.0;
 /// The gap between two donut segments, in hundredths of the ring.
 const GAP: f64 = 1.2;
 
-/// What a line, area or donut keeps between frames (bars keep their box in
-/// the DOM, a heatmap nothing).
+/// What a line, area, donut or scatter keeps between frames (bars keep their
+/// box in the DOM, a heatmap nothing).
 #[derive(Default)]
 enum Drawn {
 	#[default]
 	None,
 	Plot(Plot),
 	Donut(Donut),
+	Scatter(Scatter),
 }
 
 /// What a line or area chart is built for: another shape rebuilds it.
@@ -792,6 +834,631 @@ fn build_donut<A: 'static>(ui: &mut Ui<A>, el: NodeId, n: usize) -> Donut {
 	Donut { svg, segs, rows, tot, cap }
 }
 
+/// A scatter's dots' radius range (px): `size` grows the dot's area from the
+/// first to the second.
+const DOT: [f64; 2] = [3.0, 8.0];
+
+/// The room between a dot and its label (px).
+const LABEL_GAP: f64 = 4.0;
+
+/// How far a scatter's x domain reaches past its smallest and largest value,
+/// as a share of their span; the y domain leaves more above for the labels
+/// and tags of the top dots.
+const X_PAD: [f64; 2] = [0.06, 0.06];
+const Y_PAD: [f64; 2] = [0.08, 0.14];
+
+/// At most this many ticks on a scatter's x and y axes.
+const X_TICKS: usize = 5;
+const Y_TICKS: usize = 4;
+
+/// The corner of a scatter better points lie toward (`frontier`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Corner {
+	UpLeft,
+	UpRight,
+	DownLeft,
+	DownRight,
+}
+
+impl Corner {
+	fn parse(s: &str) -> Option<Self> {
+		match s {
+			"up-left" => Some(Self::UpLeft),
+			"up-right" => Some(Self::UpRight),
+			"down-left" => Some(Self::DownLeft),
+			"down-right" => Some(Self::DownRight),
+			_ => None,
+		}
+	}
+
+	/// `p` turned so that larger is better on both axes.
+	fn better(self, p: DVec2) -> DVec2 {
+		match self {
+			Self::UpLeft => DVec2::new(-p.x, p.y),
+			Self::UpRight => p,
+			Self::DownLeft => DVec2::new(-p.x, -p.y),
+			Self::DownRight => DVec2::new(p.x, -p.y),
+		}
+	}
+}
+
+/// The points of `pts` no other point beats toward `corner`: none is at
+/// least as good on both axes and strictly better on one (so equal points
+/// are all on it). Their indices in x order (then y), the order the
+/// frontier line runs through them.
+fn frontier(pts: &[DVec2], corner: Corner) -> Vec<usize> {
+	let good: Vec<DVec2> = pts.iter().map(|&p| corner.better(p)).collect();
+	let mut on: Vec<usize> = (0..good.len())
+		.filter(|&i| {
+			let p = good[i];
+			!good
+				.iter()
+				.any(|q| q.x >= p.x && q.y >= p.y && (q.x > p.x || q.y > p.y))
+		})
+		.collect();
+	on.sort_by(|&i, &j| {
+		pts[i]
+			.x
+			.total_cmp(&pts[j].x)
+			.then(pts[i].y.total_cmp(&pts[j].y))
+	});
+	on
+}
+
+/// A scatter axis: the domain shown and the ticks on it.
+#[derive(Clone, Debug, PartialEq)]
+struct Axis {
+	lo:    f64,
+	hi:    f64,
+	log:   bool,
+	ticks: Vec<f64>,
+}
+
+impl Axis {
+	/// The axis over `values` (non-finite ones, and on a log axis those not
+	/// above zero, left out), reaching `pad` of their span (in log₁₀ on a
+	/// log axis) past the smallest and the largest, with at most `max`
+	/// ticks. One value alone sits in the middle of a span around it (half a
+	/// decade each way on a log axis). `None` without a value.
+	fn new(
+		values: impl IntoIterator<Item = f64>,
+		log: bool,
+		pad: [f64; 2],
+		max: usize,
+	) -> Option<Self> {
+		let (lo, hi) = values
+			.into_iter()
+			.filter(|v| v.is_finite() && (!log || *v > 0.0))
+			.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+		if lo > hi {
+			return None;
+		}
+		let (mut a, mut b) = if log {
+			(lo.log10(), hi.log10())
+		} else {
+			(lo, hi)
+		};
+		if b - a <= f64::EPSILON * a.abs().max(1.0) {
+			let d = if log {
+				0.5
+			} else if a == 0.0 {
+				1.0
+			} else {
+				a.abs() * 0.1
+			};
+			a -= d;
+			b += d;
+		}
+		let s = b - a;
+		a -= s * pad[0];
+		b += s * pad[1];
+		let (lo, hi) = if log {
+			(10f64.powf(a), 10f64.powf(b))
+		} else {
+			(a, b)
+		};
+		let ticks = if log {
+			log_ticks(lo, hi, max)
+		} else {
+			nice_ticks(lo, hi, max)
+		};
+		Some(Self { lo, hi, log, ticks })
+	}
+
+	/// Where `v` sits along the axis, 0–1 (clamped).
+	fn place(&self, v: f64) -> f64 {
+		let t = if self.log {
+			(v.log10() - self.lo.log10()) / (self.hi.log10() - self.lo.log10())
+		} else {
+			(v - self.lo) / (self.hi - self.lo)
+		};
+		if t.is_finite() {
+			t.clamp(0.0, 1.0)
+		} else {
+			0.5
+		}
+	}
+}
+
+/// Ticks of a log axis from `lo` to `hi`: 1, 2 and 5 times the powers of
+/// ten when at most `max` of them fall inside, else the powers of ten alone
+/// (every other one, or fewer, past `max`). A span holding fewer than two
+/// of either takes [`nice_ticks`].
+fn log_ticks(lo: f64, hi: f64, max: usize) -> Vec<f64> {
+	if !(lo > 0.0 && hi > lo && hi.is_finite()) {
+		return Vec::new();
+	}
+	let max = max.max(2);
+	let (a, b) = (lo.log10().floor() as i32, hi.log10().ceil() as i32);
+	let inside = |v: &f64| *v >= lo * (1.0 - 1e-9) && *v <= hi * (1.0 + 1e-9);
+	let steps: Vec<f64> = (a..=b)
+		.flat_map(|e| [1.0, 2.0, 5.0].map(|m| m * 10f64.powi(e)))
+		.filter(inside)
+		.collect();
+	if steps.len() < 2 {
+		return nice_ticks(lo, hi, max)
+			.into_iter()
+			.filter(|v| *v > 0.0)
+			.collect();
+	}
+	if steps.len() <= max {
+		return steps;
+	}
+	let decades: Vec<f64> = (a..=b).map(|e| 10f64.powi(e)).filter(inside).collect();
+	let thin = |ticks: Vec<f64>| -> Vec<f64> {
+		let every = ticks.len().div_ceil(max).max(1);
+		ticks.into_iter().step_by(every).collect()
+	};
+	if decades.len() < 2 {
+		thin(steps)
+	} else {
+		thin(decades)
+	}
+}
+
+/// The radius (px) of a dot of `size` among dots whose largest is `max`:
+/// its area grows with `size / max`; no size draws the smallest.
+fn radius(size: Option<f64>, max: f64) -> f64 {
+	let t = match size {
+		Some(s) if max > 0.0 => (s / max).clamp(0.0, 1.0),
+		_ => 0.0,
+	};
+	let [lo, hi] = DOT;
+	(lo * lo + t * (hi * hi - lo * lo)).sqrt()
+}
+
+/// A label to place beside its dot (plot px, y down).
+#[derive(Clone, Copy, Debug)]
+struct Callout {
+	/// The dot's center and radius.
+	at:   DVec2,
+	r:    f64,
+	/// The label's size, tag included.
+	w:    f64,
+	h:    f64,
+	/// The height of its last line (the name), centered on the dot.
+	line: f64,
+	/// It stays when only dots are in its way (the selected and tagged
+	/// points' labels).
+	pin:  bool,
+}
+
+/// Places `items` in order (the first win) beside their dots in a plot
+/// `width` wide: to the right, else the left, on a side inside the plot that
+/// overlaps no label kept before and none of the `dots` (centers and radii:
+/// the frontier's and the labelled ones) but its own; dropped (`None`) when
+/// neither side is. A pinned label only drops for labels: it takes the
+/// first side no label is on, the one inside the plot first. Each kept
+/// label's top-left and whether it went left.
+fn callouts(items: &[Callout], dots: &[(DVec2, f64)], width: f64) -> Vec<Option<(DVec2, bool)>> {
+	const MARGIN: f64 = 1.0;
+	let over = |[x0, y0, x1, y1]: [f64; 4], k: [f64; 4]| {
+		x0 < k[2] + MARGIN && k[0] < x1 + MARGIN && y0 < k[3] + MARGIN && k[1] < y1 + MARGIN
+	};
+	let mut kept: Vec<[f64; 4]> = Vec::with_capacity(items.len());
+	items
+		.iter()
+		.map(|c| {
+			let top = c.at.y - c.h + c.line / 2.0;
+			let right = c.at.x + c.r + LABEL_GAP;
+			let left = c.at.x - c.r - LABEL_GAP - c.w;
+			let mut sides = [(right, false), (left, true)];
+			// A side inside the plot goes first; a stable sort keeps right first.
+			sides.sort_by_key(|&(x, _)| x < 0.0 || x + c.w > width);
+			let rect = |x: f64| [x, top, x + c.w, top + c.h];
+			let inside = |x: f64| x >= 0.0 && x + c.w <= width;
+			let free = |x: f64| !kept.iter().any(|&k| over(rect(x), k));
+			let clear = |x: f64| {
+				!dots.iter().any(|&(p, r)| {
+					(p.x != c.at.x || p.y != c.at.y)
+						&& over(rect(x), [p.x - r, p.y - r, p.x + r, p.y + r])
+				})
+			};
+			let (x, lf) = sides
+				.into_iter()
+				.find(|&(x, _)| inside(x) && free(x) && clear(x))
+				.or_else(|| sides.into_iter().find(|&(x, _)| c.pin && free(x)))?;
+			kept.push(rect(x));
+			Some((DVec2::new(x, top), lf))
+		})
+		.collect()
+}
+
+/// One drawn scatter point: its value and what it says.
+struct Point<'a> {
+	/// `x` and `y` as sent.
+	at:    DVec2,
+	size:  Option<f64>,
+	id:    Option<&'a str>,
+	label: &'a str,
+	group: Option<&'a str>,
+	tag:   Option<&'a str>,
+	title: Option<&'a str>,
+	/// The entry itself, for its `tone`.
+	item:  &'a Value,
+}
+
+/// The points of `items` a scatter draws: those with a finite `x` and `y`
+/// (and `x` above zero on a log x axis).
+fn points(items: &[Value], x_log: bool) -> Vec<Point<'_>> {
+	items
+		.iter()
+		.filter_map(|v| {
+			let num = |k: &str| v.get(k).and_then(Value::as_f64).filter(|n| n.is_finite());
+			let text = |k: &str| v.get(k).and_then(Value::as_str);
+			let (x, y) = (num("x")?, num("y")?);
+			if x_log && x <= 0.0 {
+				return None;
+			}
+			Some(Point {
+				at:    DVec2::new(x, y),
+				size:  num("size").filter(|s| *s >= 0.0),
+				id:    text("id"),
+				label: text("label").unwrap_or(""),
+				group: text("group").filter(|g| !g.is_empty()),
+				tag:   text("tag").filter(|t| !t.is_empty()),
+				title: text("title"),
+				item:  v,
+			})
+		})
+		.collect()
+}
+
+/// A drawn scatter.
+struct Scatter {
+	svg:      NodeId,
+	/// The frontier's path.
+	line:     NodeId,
+	gl:       NodeId,
+	ya:       NodeId,
+	yn:       NodeId,
+	ov:       NodeId,
+	lb:       NodeId,
+	xl:       NodeId,
+	xn:       NodeId,
+	lg:       NodeId,
+	/// Each point's elements, kept by index.
+	pts:      Vec<Dot>,
+	/// Legend chips (the chip, its label), kept by index.
+	chips:    Vec<[NodeId; 2]>,
+	/// Tick labels and where they sit, 0–1, redrawn on every change.
+	yt:       Vec<(NodeId, f64)>,
+	xt:       Vec<(NodeId, f64)>,
+	/// Each point's place (0–1 each way, y up) and radius (px).
+	at:       Vec<(DVec2, f64)>,
+	/// The frontier's points in the order its line runs.
+	front:    Vec<usize>,
+	/// The labelled points, the label kept first first, and how many lead
+	/// it pinned ([`Callout::pin`]: the selected and tagged ones).
+	labelled: Vec<usize>,
+	pinned:   usize,
+	/// The plot's size the frontier and labels were placed for (CSS px);
+	/// zero until [`fit`].
+	size:     Size,
+}
+
+/// A scatter point's elements.
+struct Dot {
+	/// The dot.
+	el: NodeId,
+	/// Its label: the box, the tag, the name.
+	pl: NodeId,
+	tg: NodeId,
+	lt: NodeId,
+}
+
+/// Draws a scatter into `el`, keeping the dots, labels and legend chips
+/// drawn last time by index.
+fn scatter<A: 'static>(ui: &mut Ui<A>, el: NodeId, m: &mut Mounted, p: Props<'_>) {
+	let st = m.state::<Drawn>();
+	if !matches!(st, Drawn::Scatter(d) if ui.contains(d.svg)) {
+		ui.clear_children(el);
+		*st = Drawn::Scatter(build_scatter(ui, el));
+	}
+	let Drawn::Scatter(d) = st else {
+		return;
+	};
+	let x_log = p.flag("xLog");
+	let pts = points(p.arr("points"), x_log);
+	let (x_unit, y_unit) = (p.str("xUnit"), p.str("yUnit"));
+	let xa = Axis::new(pts.iter().map(|q| q.at.x), x_log, X_PAD, X_TICKS);
+	let ya = Axis::new(pts.iter().map(|q| q.at.y), false, Y_PAD, Y_TICKS);
+	let raw: Vec<DVec2> = pts.iter().map(|q| q.at).collect();
+	let corner = p.str("frontier").and_then(Corner::parse);
+	let front = corner.map_or_else(Vec::new, |c| frontier(&raw, c));
+	let mut on = vec![false; pts.len()];
+	for &i in &front {
+		on[i] = true;
+	}
+	let selected = p.str("selected");
+	let max_size = pts.iter().filter_map(|q| q.size).fold(0.0, f64::max);
+	let mut groups: Vec<&str> = Vec::new();
+	for g in pts.iter().filter_map(|q| q.group) {
+		if !groups.contains(&g) {
+			groups.push(g);
+		}
+	}
+	// Dots and labels, kept by index.
+	let first_draw = d.pts.is_empty();
+	while d.pts.len() > pts.len() {
+		if let Some(gone) = d.pts.pop() {
+			ui.remove(gone.el);
+			ui.remove(gone.pl);
+		}
+	}
+	while d.pts.len() < pts.len() {
+		let i = d.pts.len();
+		let dot = child(ui, d.ov, Tag::Span, "pt");
+		ui.style(dot).var("--i", if first_draw { i } else { 0 });
+		let pl = child(ui, d.lb, Tag::Span, "pl");
+		ui.style(pl).var("--lx", 0.0).var("--ly", 0.0);
+		let tg = child(ui, pl, Tag::Span, "tg");
+		let lt = child(ui, pl, Tag::Span, "lt");
+		d.pts.push(Dot { el: dot, pl, tg, lt });
+	}
+	d.at.clear();
+	let mut labelled: Vec<(u8, f64, usize)> = Vec::new();
+	for (i, (q, part)) in pts.iter().zip(&d.pts).enumerate() {
+		let at = DVec2::new(
+			xa.as_ref().map_or(0.5, |a| a.place(q.at.x)),
+			ya.as_ref().map_or(0.5, |a| a.place(q.at.y)),
+		);
+		let r = radius(q.size, max_size);
+		d.at.push((at, r));
+		let color = q
+			.group
+			.and_then(|g| groups.iter().position(|&h| h == g))
+			.map_or(PALETTE[0], |k| PALETTE[k % PALETTE.len()]);
+		let sel = selected.is_some() && q.id == selected;
+		ui.style(part.el)
+			.var("--x", at.x)
+			.var("--v", at.y)
+			.var("--r", r)
+			.var("--sc", color);
+		ui.toggle_class(part.el, "fr", on[i]);
+		ui.toggle_class(part.el, "dim", corner.is_some() && !on[i]);
+		ui.toggle_class(part.el, "sel", sel);
+		let tip = q.title.map_or_else(
+			|| {
+				let figures = format!("{} · {}", with_unit(q.at.x, x_unit), with_unit(q.at.y, y_unit));
+				if q.label.is_empty() {
+					figures
+				} else {
+					format!("{} · {figures}", q.label)
+				}
+			},
+			str::to_owned,
+		);
+		ui.set_attr(part.el, "title", tip);
+		match q.id {
+			Some(id) => ui.set_attr(part.el, "data-item", id.to_owned()),
+			None => ui.remove_attr(part.el, "data-item"),
+		}
+		// The label: shown beside a dot on the frontier, tagged or selected.
+		let shown = (on[i] || q.tag.is_some() || sel) && (!q.label.is_empty() || q.tag.is_some());
+		ui.toggle_class(part.pl, "off", !shown);
+		ui.toggle_class(part.pl, "sel", sel);
+		if !shown {
+			continue;
+		}
+		// Hidden until [`fit`] places it.
+		ui.add_class(part.pl, "hid");
+		ui.set_text(part.lt, q.label);
+		ui.toggle_class(part.lt, "off", q.label.is_empty());
+		ui.set_text(part.tg, q.tag.unwrap_or(""));
+		ui.toggle_class(part.tg, "off", q.tag.is_none());
+		tone(ui, part.tg, q.item);
+		let rank = if sel {
+			0
+		} else if q.tag.is_some() {
+			1
+		} else {
+			2
+		};
+		labelled.push((rank, at.y, i));
+	}
+	// Selected, then tagged, then the rest of the frontier, from the top.
+	labelled.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+	d.pinned = labelled.iter().filter(|l| l.0 < 2).count();
+	d.labelled = labelled.into_iter().map(|(_, _, i)| i).collect();
+	d.front = front;
+	d.size = Size::ZERO;
+	// Axes: gridlines and tick labels at every tick, the axis names.
+	ui.clear_children(d.gl);
+	for (t, _) in d.yt.drain(..).chain(d.xt.drain(..)) {
+		ui.remove(t);
+	}
+	if let Some(a) = &ya {
+		for &v in &a.ticks {
+			let at = a.place(v);
+			let g = child(ui, d.gl, Tag::I, "gy");
+			ui.style(g).var("--v", at);
+			let t = label(ui, d.ya, "y", &with_unit(v, y_unit));
+			ui.style(t).var("--v", at);
+			d.yt.push((t, at));
+		}
+	}
+	if let Some(a) = &xa {
+		for &v in &a.ticks {
+			let at = a.place(v);
+			let g = child(ui, d.gl, Tag::I, "gx");
+			ui.style(g).var("--x", at);
+			let t = label(ui, d.xl, "x", &with_unit(v, x_unit));
+			ui.style(t).var("--x", at);
+			d.xt.push((t, at));
+		}
+	}
+	for (name, key) in [(d.yn, "yLabel"), (d.xn, "xLabel")] {
+		let text = p.str(key).unwrap_or("");
+		ui.set_text(name, text);
+		ui.toggle_class(name, "off", text.is_empty());
+	}
+	// The legend: a chip per group.
+	while d.chips.len() > groups.len() {
+		if let Some([c, _]) = d.chips.pop() {
+			ui.remove(c);
+		}
+	}
+	while d.chips.len() < groups.len() {
+		let c = child(ui, d.lg, Tag::Span, "lgi");
+		child(ui, c, Tag::I, "dot");
+		d.chips.push([c, child(ui, c, Tag::Span, "t")]);
+	}
+	for (k, (&[c, t], g)) in d.chips.iter().zip(&groups).enumerate() {
+		ui.style(c).var("--sc", PALETTE[k % PALETTE.len()]);
+		ui.set_text(t, g);
+	}
+	ui.toggle_class(d.lg, "off", groups.is_empty());
+}
+
+/// Builds the parts of a scatter into `el`.
+fn build_scatter<A: 'static>(ui: &mut Ui<A>, el: NodeId) -> Scatter {
+	let sc = child(ui, el, Tag::Div, "sc");
+	let ya = child(ui, sc, Tag::Div, "ya");
+	ui.set_attr(ya, "aria-hidden", "true");
+	let yn = child(ui, ya, Tag::Span, "yn");
+	let pc = child(ui, sc, Tag::Div, "pc");
+	let plot = child(ui, pc, Tag::Div, "plot");
+	let gl = child(ui, plot, Tag::Div, "gl");
+	ui.set_attr(gl, "aria-hidden", "true");
+	let svg = child(ui, plot, Tag::Svg, "sv");
+	ui.set_attr(svg, "aria-hidden", "true");
+	ui.set_attr(svg, "preserveAspectRatio", "none");
+	let line = child(ui, svg, Tag::Path, "fl");
+	ui.set_attr(line, "pathLength", "1");
+	let ov = child(ui, plot, Tag::Div, "ov");
+	let lb = child(ui, plot, Tag::Div, "lb");
+	ui.set_attr(lb, "aria-hidden", "true");
+	let xl = child(ui, pc, Tag::Div, "xl");
+	ui.set_attr(xl, "aria-hidden", "true");
+	let xn = child(ui, xl, Tag::Span, "xn");
+	let lg = child(ui, el, Tag::Div, "lg");
+	Scatter {
+		svg,
+		line,
+		gl,
+		ya,
+		yn,
+		ov,
+		lb,
+		xl,
+		xn,
+		lg,
+		pts: Vec::new(),
+		chips: Vec::new(),
+		yt: Vec::new(),
+		xt: Vec::new(),
+		at: Vec::new(),
+		front: Vec::new(),
+		labelled: Vec::new(),
+		pinned: 0,
+		size: Size::ZERO,
+	}
+}
+
+/// [`fit`] for a scatter: the frontier through its points in the plot's px,
+/// the labels beside their dots ([`callouts`]), and the ticks under the axis
+/// names hidden.
+fn fit_scatter<A: 'static>(ui: &mut Ui<A>, d: &mut Scatter) {
+	if !ui.contains(d.svg) {
+		return;
+	}
+	// Window px; the drawing's user units are the svg's own CSS px.
+	let zoom = ui.current_zoom(d.svg).max(f32::EPSILON);
+	let size = ui.box_size(d.svg) / zoom;
+	if size == d.size || size.w <= 0.0 || size.h <= 0.0 {
+		return;
+	}
+	d.size = size;
+	// The y labels sit by the plot's height as drawn: a host may flex it.
+	ui.style(d.ya).var("--plot-h", Length::Px(size.h));
+	let (w, h) = (f64::from(size.w), f64::from(size.h));
+	ui.set_attr(d.svg, "viewBox", format!("0 0 {w:.2} {h:.2}"));
+	let px = |at: DVec2| DVec2::new(at.x * w, (1.0 - at.y) * h);
+	let mut line = String::new();
+	if d.front.len() > 1 {
+		for (k, &i) in d.front.iter().enumerate() {
+			let q = px(d.at[i].0);
+			let _ = write!(line, "{}{:.1} {:.1}", if k == 0 { 'M' } else { 'L' }, q.x, q.y);
+		}
+	}
+	ui.set_attr(d.line, "d", line);
+	let measure = |ui: &Ui<A>, n: NodeId| {
+		let s = ui.box_size(n) / zoom;
+		DVec2::new(f64::from(s.w), f64::from(s.h))
+	};
+	let items: Vec<Callout> = d
+		.labelled
+		.iter()
+		.enumerate()
+		.map(|(k, &i)| {
+			let part = &d.pts[i];
+			let (at, r) = d.at[i];
+			let s = measure(ui, part.pl);
+			let line = measure(ui, part.lt).y;
+			Callout { at: px(at), r, w: s.x, h: s.y, line, pin: k < d.pinned }
+		})
+		.collect();
+	// The dots labels keep off: the frontier's and the labelled ones.
+	let dots: Vec<(DVec2, f64)> = d
+		.front
+		.iter()
+		.chain(&d.labelled)
+		.map(|&i| (px(d.at[i].0), d.at[i].1))
+		.collect();
+	for (&i, spot) in d.labelled.iter().zip(callouts(&items, &dots, w)) {
+		let pl = d.pts[i].pl;
+		match spot {
+			Some((at, left)) => {
+				ui.style(pl).var("--lx", at.x).var("--ly", at.y);
+				ui.toggle_class(pl, "lf", left);
+				ui.remove_class(pl, "hid");
+			},
+			None => ui.add_class(pl, "hid"),
+		}
+	}
+	// The y name tops the y labels' column, the x name ends the x labels' row.
+	let named = |ui: &Ui<A>, n: NodeId| !ui.has_class(n, "off");
+	let top = if named(ui, d.yn) {
+		measure(ui, d.yn).y + 2.0
+	} else {
+		0.0
+	};
+	for &(t, v) in &d.yt {
+		let th = measure(ui, t).y;
+		ui.toggle_class(t, "hid", (1.0 - v) * h - th / 2.0 < top);
+	}
+	let end = if named(ui, d.xn) {
+		w - measure(ui, d.xn).x - 6.0
+	} else {
+		f64::INFINITY
+	};
+	for &(t, v) in &d.xt {
+		let tw = measure(ui, t).x;
+		ui.toggle_class(t, "hid", v * w + tw / 2.0 > end);
+	}
+}
+
 /// Sets `el`'s `data-tone` to `item`'s `tone` when it names a known tone,
 /// else clears it (a kept bar may have had one).
 fn tone<A: 'static>(ui: &mut Ui<A>, el: NodeId, item: &Value) {
@@ -891,8 +1558,12 @@ pub(crate) fn series<A: 'static>(
 #[cfg(test)]
 mod tests {
 	use stencil_kit::components::meter::nice;
+	use stencil_math::DVec2;
 
-	use super::{GAP, RING, arcs, compact, domain, level, paths, place, span, ticks, with_unit};
+	use super::{
+		Axis, Callout, Corner, GAP, RING, arcs, callouts, compact, domain, frontier, level,
+		log_ticks, paths, place, span, ticks, with_unit,
+	};
 
 	#[test]
 	fn the_domain_runs_from_zero_to_the_largest_value_or_mark() {
@@ -934,7 +1605,7 @@ mod tests {
 	}
 
 	fn close(a: f64, b: f64) -> bool {
-		(a - b).abs() < 1e-9
+		(a - b).abs() < 1e-9 * b.abs().max(1.0)
 	}
 
 	#[test]
@@ -996,6 +1667,126 @@ mod tests {
 		assert_eq!(compact(-42.0), "−42");
 		assert_eq!(with_unit(182.0, Some("ms")), "182 ms");
 		assert_eq!(with_unit(64.0, Some("%")), "64%");
+	}
+
+	fn pts(xy: &[(f64, f64)]) -> Vec<DVec2> {
+		xy.iter().map(|&(x, y)| DVec2::new(x, y)).collect()
+	}
+
+	#[test]
+	fn the_frontier_keeps_the_points_none_beats_toward_its_corner() {
+		// (3,3) loses to (2,3) on x alone, (2,1) to (1,1): a tie on one axis
+		// and a loss on the other is a loss.
+		let p = pts(&[(1.0, 1.0), (2.0, 3.0), (3.0, 3.0), (4.0, 5.0), (2.0, 1.0)]);
+		assert_eq!(frontier(&p, Corner::UpLeft), [0, 1, 3]);
+		assert_eq!(frontier(&p, Corner::DownRight), [4, 2, 3]);
+		assert_eq!(frontier(&p, Corner::UpRight), [3]);
+		assert_eq!(frontier(&p, Corner::DownLeft), [0]);
+		assert!(frontier(&[], Corner::UpLeft).is_empty());
+	}
+
+	#[test]
+	fn equal_points_share_the_frontier() {
+		// Neither of two equal points is strictly better: both stay on it.
+		let p = pts(&[(1.0, 2.0), (2.0, 1.0), (1.0, 2.0)]);
+		assert_eq!(frontier(&p, Corner::UpLeft), [0, 2]);
+		// The same x: only the better y; the same y: only the better x.
+		let p = pts(&[(1.0, 2.0), (1.0, 4.0), (3.0, 4.0)]);
+		assert_eq!(frontier(&p, Corner::UpLeft), [1]);
+		assert_eq!(frontier(&p, Corner::DownLeft), [0]);
+		assert_eq!(frontier(&p, Corner::UpRight), [2]);
+	}
+
+	fn all_close(a: &[f64], b: &[f64]) -> bool {
+		a.len() == b.len()
+			&& a
+				.iter()
+				.zip(b)
+				.all(|(x, y)| (x - y).abs() <= 1e-9 * y.abs().max(1.0))
+	}
+
+	#[test]
+	fn log_ticks_step_1_2_5_or_by_decades() {
+		let t = log_ticks(0.9, 6.0, 5);
+		assert!(all_close(&t, &[1.0, 2.0, 5.0]), "{t:?}");
+		// 1-2-5 would be eight ticks: decades instead.
+		let t = log_ticks(0.08, 40.0, 5);
+		assert!(all_close(&t, &[0.1, 1.0, 10.0]), "{t:?}");
+		// Ten decades thin to every third.
+		let t = log_ticks(1e-3, 1e6, 4);
+		assert!(all_close(&t, &[1e-3, 1.0, 1e3, 1e6]), "{t:?}");
+		// Inside one step: even ticks between.
+		let t = log_ticks(1.25, 1.75, 4);
+		assert!(all_close(&t, &[1.4, 1.6]), "{t:?}");
+		// Not a log domain.
+		assert!(log_ticks(0.0, 10.0, 5).is_empty());
+		assert!(log_ticks(5.0, 5.0, 5).is_empty());
+		assert!(log_ticks(10.0, 1.0, 5).is_empty());
+	}
+
+	#[test]
+	fn a_log_axis_leaves_out_what_is_not_above_zero() {
+		let a = Axis::new([0.0, -1.0, 10.0, 100.0, f64::NAN], true, [0.0, 0.0], 5).expect("an axis");
+		assert!(close(a.lo, 10.0) && close(a.hi, 100.0), "{a:?}");
+		assert!(close(a.place(10.0), 0.0) && close(a.place(31.622_776_6), 0.5));
+		assert_eq!(a.place(1000.0), 1.0);
+		assert_eq!(Axis::new([0.0, -3.0], true, [0.0, 0.0], 5), None);
+		assert_eq!(Axis::new([], false, [0.0, 0.0], 5), None);
+		// One value: half a decade each way, the value in the middle.
+		let a = Axis::new([3.0], true, [0.0, 0.0], 5).expect("an axis");
+		assert!(close(a.lo.log10(), 3f64.log10() - 0.5) && close(a.place(3.0), 0.5), "{a:?}");
+	}
+
+	#[test]
+	fn a_linear_axis_pads_its_span_and_ticks_inside_it() {
+		let a = Axis::new([0.0, 100.0], false, [0.1, 0.2], 4).expect("an axis");
+		assert!(close(a.lo, -10.0) && close(a.hi, 120.0), "{a:?}");
+		assert!(all_close(&a.ticks, &[0.0, 50.0, 100.0]), "{a:?}");
+		// One value at zero still spans something.
+		let a = Axis::new([0.0], false, [0.0, 0.0], 4).expect("an axis");
+		assert!(close(a.lo, -1.0) && close(a.hi, 1.0), "{a:?}");
+	}
+
+	#[test]
+	fn labels_flip_sides_and_drop_when_both_overlap() {
+		let at = |x| Callout {
+			at:   DVec2::new(x, 50.0),
+			r:    4.0,
+			w:    30.0,
+			h:    14.0,
+			line: 14.0,
+			pin:  false,
+		};
+		let placed = callouts(&[at(50.0), at(50.0), at(50.0)], &[], 200.0);
+		let [Some((a, false)), Some((b, true)), None] = placed[..] else {
+			panic!("{placed:?}")
+		};
+		// Right of the dot past the gap, left of it the other way; the name
+		// line centered on the dot.
+		assert!(close(a.x, 58.0) && close(b.x, 12.0) && close(a.y, 43.0), "{placed:?}");
+		// Near the right edge the left side goes first.
+		assert!(matches!(callouts(&[at(190.0)], &[], 200.0)[..], [Some((_, true))]));
+	}
+
+	#[test]
+	fn labels_keep_off_other_marked_dots_unless_pinned() {
+		let c = Callout {
+			at:   DVec2::new(50.0, 50.0),
+			r:    4.0,
+			w:    30.0,
+			h:    14.0,
+			line: 14.0,
+			pin:  false,
+		};
+		// Its own dot is never in the way; another on the right sends it left.
+		let own = (c.at, 4.0);
+		let right = (DVec2::new(70.0, 50.0), 4.0);
+		assert!(matches!(callouts(&[c], &[own, right], 200.0)[..], [Some((_, true))]));
+		// Dots both ways: dropped, unless pinned, which takes the right anyway.
+		let left = (DVec2::new(30.0, 50.0), 4.0);
+		assert!(matches!(callouts(&[c], &[own, right, left], 200.0)[..], [None]));
+		let pinned = Callout { pin: true, ..c };
+		assert!(matches!(callouts(&[pinned], &[right, left], 200.0)[..], [Some((_, false))]));
 	}
 
 	#[test]

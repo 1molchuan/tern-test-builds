@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 - Find commits in the commit graph opens the commit search
 - A code file's toolbar shows its encoding and line endings, and its size and modified time on hover
 - Settings search finds everyday words such as "dark mode", "word wrap" and "vscode"
+- Plugin charts can draw a scatter: points on two axes, sized and colored by group, with an optional frontier line through the best of them
 
 #### omp & agent chats
 

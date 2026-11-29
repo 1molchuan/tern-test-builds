@@ -901,6 +901,194 @@
 		}
 	}
 }
+/* scatter: the y labels' column beside the plot, dots over faint gridlines at the ticks, the frontier
+   line through the points none beats, labels beside the frontier's, tagged and selected dots (placed
+   and thinned by the renderer in --lx/--ly px); each dot carries its group's color in --sc, its
+   radius in --r px */
+.sf-chart[data-kind='scatter'] {
+	.sc {
+		display: flex;
+		align-items: stretch;
+		gap: 8px;
+		min-width: 0;
+		/* room above the top dots' tags */
+		padding-top: 4px;
+	}
+	/* every y label in one grid cell, so the column is as wide as the widest; each moves down to
+	   its tick by the plot's height as drawn (`--plot-h`, chart.rs's fit), else as sized (`--ph`), so a
+	   host may let the plot flex (the picker's aside card) */
+	.ya {
+		flex: none;
+		display: grid;
+		grid-template-columns: auto;
+		grid-template-rows: auto;
+		> * {
+			grid-row: 1;
+			grid-column: 1;
+			justify-self: end;
+			align-self: start;
+		}
+	}
+	.y,
+	.yn,
+	.xn {
+		font: 11px/14px var(--sans);
+		color: var(--t3);
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
+	.y {
+		translate: 0 calc((1 - var(--v)) * var(--plot-h, var(--ph)) - 7px);
+	}
+	.yn,
+	.xn {
+		color: var(--t4);
+	}
+	.xn {
+		position: absolute;
+		top: 0;
+		right: 0;
+	}
+	.plot {
+		border-left: 1px solid var(--l3);
+		border-bottom: 1px solid var(--l3);
+	}
+	.gy {
+		position: absolute;
+		left: 0;
+		right: 0;
+		bottom: calc(var(--v) * 100%);
+		border-top: 1px dashed var(--l2);
+	}
+	.gx {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		left: calc(var(--x) * 100%);
+		border-left: 1px dashed var(--l2);
+	}
+	.fl {
+		fill: none;
+		stroke: var(--t3);
+		stroke-width: 1.25;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		animation: sf-chart-draw 0.9s var(--out) backwards;
+		animation-delay: 0.2s;
+	}
+	.pt {
+		position: absolute;
+		left: calc(var(--x) * 100%);
+		bottom: calc(var(--v) * 100%);
+		width: calc(var(--r) * 2px);
+		height: calc(var(--r) * 2px);
+		translate: -50% 50%;
+		border-radius: 50%;
+		background: var(--sc);
+		transition:
+			opacity 0.16s var(--ease),
+			scale 0.16s var(--out);
+		animation: sf-chart-pop 0.36s var(--out) backwards;
+		animation-delay: calc(min(var(--i), 40) * 10ms);
+		/* a few px of reach around the smallest dots for the pointer */
+		&::before {
+			content: '';
+			position: absolute;
+			inset: -4px;
+			border-radius: 50%;
+		}
+		&[data-item] {
+			cursor: pointer;
+		}
+		&.dim {
+			opacity: 0.3;
+		}
+		&.fr {
+			z-index: 1;
+			box-shadow: 0 0 0 1.5px rgb(from var(--sc) r g b / 25%);
+		}
+		&.sel {
+			z-index: 2;
+			opacity: 1;
+			box-shadow:
+				0 0 0 2px rgb(from var(--sc) r g b / 30%),
+				0 0 0 3.5px var(--t1);
+		}
+		&:hover {
+			z-index: 3;
+			opacity: 1;
+			scale: 1.3;
+		}
+	}
+	/* the dots' order stays among the dots: every label paints over them */
+	.ov {
+		z-index: 0;
+	}
+	.lb {
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+	}
+	.pl {
+		position: absolute;
+		left: calc(var(--lx) * 1px);
+		top: calc(var(--ly) * 1px);
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		white-space: nowrap;
+		animation: sf-chart-fade 0.32s var(--out) backwards;
+		animation-delay: 0.3s;
+		&.lf {
+			align-items: flex-end;
+		}
+	}
+	/* over the frontier line and the dimmed dots, a host's backdrop color (`--chart-halo`) keeps the
+	   text legible */
+	.tg,
+	.lt {
+		padding: 0 2px;
+		border-radius: 3px;
+		background: var(--chart-halo, transparent);
+	}
+	.tg {
+		font: 600 10px/12px var(--sans);
+		letter-spacing: 0.02em;
+		color: var(--tc, var(--t3));
+	}
+	.lt {
+		font: 11px/14px var(--sans);
+		color: var(--t2);
+	}
+	.pl.sel .lt {
+		font-weight: 500;
+		color: var(--t1);
+	}
+	/* the groups: quiet dots and names under the plot */
+	.lg {
+		gap: 4px 12px;
+	}
+	.lgi {
+		height: 16px;
+		padding: 0;
+		gap: 5px;
+		background: none;
+		font: 11px/16px var(--sans);
+		color: var(--t2);
+		animation: none;
+		.dot {
+			width: 6px;
+			height: 6px;
+		}
+	}
+	/* last, over the display each part sets */
+	.off {
+		display: none;
+	}
+	.hid {
+		visibility: hidden;
+	}
+}
 @keyframes sf-chart-draw {
 	from {
 		stroke-dasharray: 1 1;

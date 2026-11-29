@@ -16,7 +16,7 @@ omp's thinking-effort glyph.
 | [`rate`](#rate) | `tern.ui.node("rate", …)` | A number that eases to each new value (`42.3 tok/s`) |
 | [`progress`](#progress) | `tern.ui.progress(value, label)` | A progress bar, determinate or indeterminate |
 | [`meter`](#meter) | `tern.ui.meter(value, label)` | A value or stacked parts as a bar, ring or block grid, or a live level as a wave |
-| [`chart`](#chart) | `tern.ui.bars(…)`, `tern.ui.spark(…)` | A heatmap, bars, a sparkline, a line or area over time (one series or several) or a donut of shares |
+| [`chart`](#chart) | `tern.ui.bars(…)`, `tern.ui.spark(…)` | A heatmap, bars, a sparkline, a line or area over time (one series or several), a donut of shares or a scatter with its frontier |
 | [`effort`](#effort) | `tern.ui.node("effort", …)` | A ring that fills by thinking-effort level |
 
 All of these kinds have no children: Tern ignores any you pass. All accept the common props (`id`, `role`, `tone`,
@@ -658,9 +658,9 @@ return tern.ui.node("meter", { style = "wave", size = "lg", tone = "success", va
 ## `chart`
 
 Series data drawn by Tern: a **heatmap** (a calendar-style grid of cells), a **bar** chart, a **spark**line of thin
-bars, a **line** or **area** over time (one series or several) or a **donut** of shares. The node has
-`role="figure"`. With a `summary`, its plain text becomes the `aria-label` and a summary line appears under the
-chart.
+bars, a **line** or **area** over time (one series or several), a **donut** of shares or a **scatter** of
+points on two axes with the frontier of the best. The node has `role="figure"`. With a `summary`, its plain text
+becomes the `aria-label` and a summary line appears under the chart.
 
 | `kind` | Draws | Reach for it for |
 | --- | --- | --- |
@@ -671,6 +671,7 @@ chart.
 | `line` (several) | One line per series in one value domain, legend chips above, a dot at each line's end; no areas, no last value | Several series over the same time (p50/p95/p99) |
 | `area` | As `line`, with a fuller fill under every series | A value over time when the amount itself matters (disk used, tokens spent), not only its shape |
 | `donut` | A ring of segments with small gaps over a faint track, the total in its middle and a `caption` under it, and a legend list (dot, label, value) beside it | A few parts of a whole (4–6): requests by service, disk by kind |
+| `scatter` | A dot per point on two value axes (x optionally log), sized by its `size` and colored by its `group`; with a `frontier`, a line through the points no other beats on both axes and the rest dimmed; labels and tags beside the frontier's, tagged and selected dots; a legend of the groups under the plot | Trade-offs between two measures: models by price and score, builds by size and speed |
 
 Tern rebuilds a heatmap when any prop changes, so keep heatmaps small (a year is 371 cells). The other kinds update
 in place, so a chart fed every second does not replay its arrival: bars keep their elements (only bars added since
@@ -678,22 +679,24 @@ the last draw enter, and the rest ease to their new height), and lines, areas an
 move their points while the shape stays. Their arrival plays when the chart first appears or changes shape (another
 `kind`, another number of series or segments): lines draw on from the left (0.9 s, each series 90 ms after the one
 before), areas fade in under them and the end dots and last value pop in as the line arrives; a donut turns into
-place while its segments fade in.
+place while its segments fade in. A scatter keeps its dots by index: they pop in on the first draw (10 ms apart),
+the frontier draws on after them, and later draws move the dots and pop in only the added ones.
 
 Pointing at a line or area shows a hairline down the plot and a dot on each series at that point; resting there
 shows the point's tooltip: its x label and every series' value with `unit` (`Tue · p50 12 ms · p95 45 ms`), or the
 point's own `title`. A donut segment and its legend row share a tooltip: label, value and share
-(`api · 552 · 46%`).
+(`api · 552 · 46%`). A scatter dot grows under the pointer; its tooltip is its `title`, else its label and both
+values with their units (`Opus · $30 · 72`).
 
 **Build it:** `tern.ui.bars(series)` and `tern.ui.spark(series)` (see
-[UI Builders](../reference/ui.md#bars-spark)). For a heatmap, a line, an area or a donut, or for `summary`, `size`
+[UI Builders](../reference/ui.md#bars-spark)). For a heatmap, a line, an area, a donut or a scatter, or for `summary`, `size`
 or `token`, use `tern.ui.node("chart", { … })`.
 
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `kind` | `"heatmap"` \| `"bars"` \| `"spark"` \| `"line"` \| `"area"` \| `"donut"` | `"heatmap"` | Which chart. Any other value draws a heatmap |
-| `size` | `"sm"` \| `"md"` \| `"lg"` | `"md"` | Heatmap cells 8 / 11 / 13 px. Bars 2 / 4 / 8 lines tall. A spark is always one line tall. `line`/`area`: the plot is 60 / 112 / 176 px tall (at a 13 px font; it fills the width). `donut`: the ring is 76 / 112 / 152 px across. Any other value draws as `md` |
-| `token` | span token | `accent` | Fill color, set as `--chart-c`: the bars, the cells, the first series of a line or area, the first segment of a donut. Further series and segments without a `token` take `--chart-2` … `--chart-10` (purple, amber, green, teal, red, then four hues turned from the theme's colors), then start over |
+| `kind` | `"heatmap"` \| `"bars"` \| `"spark"` \| `"line"` \| `"area"` \| `"donut"` \| `"scatter"` | `"heatmap"` | Which chart. Any other value draws a heatmap |
+| `size` | `"sm"` \| `"md"` \| `"lg"` | `"md"` | Heatmap cells 8 / 11 / 13 px. Bars 2 / 4 / 8 lines tall. A spark is always one line tall. `line`/`area`/`scatter`: the plot is 60 / 112 / 176 px tall (at a 13 px font; it fills the width). `donut`: the ring is 76 / 112 / 152 px across. Any other value draws as `md` |
+| `token` | span token | `accent` | Fill color, set as `--chart-c`: the bars, the cells, the first series of a line or area, the first segment of a donut, a scatter's first group (and its points without one). Further series, segments and groups without a `token` take `--chart-2` … `--chart-10` (purple, amber, green, teal, red, then four hues turned from the theme's colors), then start over |
 | `summary` | Spans | none | A line under the chart and its accessible name |
 | `series` (`bars`, `spark`) | `{ { value, label?, title?, tone? } }` | none | One bar per entry, in order. Heights are relative to the value domain (`min`..`max`); a zero, negative or missing value draws a 1 px stub. Bars are at most 24 px wide (spark: 4 px) and share the row's width. Tooltip is `title`, else `label`. A `tone` fills that bar instead of `token` |
 | `series` (`line`, `area`, one series) | `{ number \| { value?, label?, title? } }` | none | One point per entry, evenly spaced across the plot. An entry without a number (`null`, or a table with no `value`) is a gap: the line breaks there. `label` is the point's x label when `labels` is absent; `title` replaces its tooltip |
@@ -710,6 +713,12 @@ or `token`, use `tern.ui.node("chart", { … })`.
 | `tips` | `{ { string? } }` | none | `heatmap`: a tooltip per cell, indexed like `cells` |
 | `rows` | `{ string }` | none | `heatmap`: a label per row (`"Mon"`, `""`, `"Wed"`, …) |
 | `cols` | `{ { at, label } }` | none | `heatmap`: column labels (months) placed above column `at` (a 0-based whole number). Entries missing either field are skipped |
+| `points` | `{ { x, y, id?, size?, label?, group?, tag?, tone?, title? } }` | none | `scatter`: one dot per entry at (`x`, `y`). Entries whose `x` or `y` is not a finite number, or whose `x` is not above zero under `xLog`, are skipped. `size` (≥ 0) grows the dot's area with `size` over the largest `size`, from 3 to 8 px across the radius (at a 13 px font); no `size` draws the smallest. `label` names the dot beside it (see below) and heads its tooltip; `title` replaces the tooltip. `group` colors it: each group takes the next palette color in order of first appearance, and the legend lists them. `tag` is a short word drawn above the label (`fastest`) in its `tone` (one of the tones). Clicking a dot that has an `id` sends `select` |
+| `frontier` | `"up-left"` \| `"up-right"` \| `"down-left"` \| `"down-right"` | none | `scatter`: the corner better points lie toward (`up-left`: higher `y` and lower `x` are better). Tern draws a line in x order through the points no other point beats (none is at least as good on both axes and better on one; equal points are all on it) and dims the rest. Absent: no line, nothing dimmed. Any other value counts as absent |
+| `xLog` | boolean | `false` | `scatter`: a log₁₀ x axis, ticked at 1, 2 and 5 times the powers of ten, or the powers of ten alone over a wider span |
+| `xUnit`, `yUnit` | string | none | `scatter`: written with the x and y values Tern prints (ticks and tooltips), as `unit` |
+| `xLabel`, `yLabel` | string | none | `scatter`: the axes' names, quiet, at the end of the x labels' row and the top of the y labels' column; a tick label they would cover is hidden |
+| `selected` | string | none | `scatter`: the `id` of the point drawn ringed, at full strength and always labelled |
 
 A heatmap cell's value maps to a level (`data-l`): `≤ 0` → `0` (the empty swatch), `≤ 0.25` → `1`, `≤ 0.5` → `2`,
 `≤ 0.75` → `3`, above that → `4`. A non-number or a missing cell is `n`, drawn transparent. The four levels fill
@@ -726,6 +735,33 @@ Values Tern prints are short: up to three significant digits, thousands as `k`, 
 
 A donut's segments take round ends when every one is long enough to keep its gap with them; one sliver among them
 squares them all, so a small share never reads larger than it is. One segment alone is a whole ring.
+
+A scatter's axes run a little past its smallest and largest values (more above, for the top dots' tags), with up to
+five x and four y ticks at round values and dashed gridlines at each. One value alone sits in the middle of its
+axis. Labels show beside the selected dot, the tagged ones and the frontier's (when they have a `label` or a `tag`),
+to the right of the dot, or to its left when the right would leave the plot, cover a label placed before or cover
+another frontier, tagged or selected dot. A label with neither side free is left out: the selected point's goes
+first, then the tagged ones, then the rest of the frontier from the top down; the selected and tagged ones only give
+way to labels. Hover a dot for the rest. Labels sit on `--chart-halo` (default transparent; the picker's aside card
+sets its own face) so they read over the line and the dots.
+
+```tsx
+<chart
+   kind="scatter"
+   frontier="up-left"
+   xLog
+   xUnit="$"
+   xLabel="$/M"
+   yLabel="Int"
+   selected="opus"
+   points={[
+      { id: 'opus', x: 30, y: 72, size: 60, label: 'Opus', group: 'Claude', tag: 'smartest', tone: 'accent' },
+      { id: 'flash', x: 0.4, y: 48, size: 220, label: 'Flash', group: 'Gemini', tag: 'fastest', tone: 'warning' },
+      { id: 'v3', x: 0.6, y: 55, size: 40, label: 'V3', group: 'DeepSeek' },
+      { id: 'mini', x: 1.2, y: 50, size: 90, label: 'Mini', group: 'GPT' },
+   ]}
+/>
+```
 
 Note that the builders send `series` entries as `{ value, label }` objects. A Luau table you pass to `tern.ui.node`
 must use those field names too: positional `{ label, value }` pairs only work through `tern.ui.bars`/`spark`.
@@ -844,7 +880,8 @@ The same in TSX:
 
 **Children:** none (ignored).
 
-**Events:** none of its own; `actions` work as on any node. Pointing at a chart only shows tooltips.
+**Events:** clicking a scatter dot that has an `id` sends `{ "ev": "select", "id": <node id>, "item": <point id> }`
+(the shape `list` sends). Other charts have none of their own and only show tooltips; `actions` work as on any node.
 
 **Keyboard:** charts never take the keys. The program owns the data: send new `series` (and `labels`) to move the
 chart; the same shape keeps its drawn parts and updates in place.
@@ -898,6 +935,26 @@ chart; the same shape keeps its drawn parts and updates in place.
 		<div class="leg"><div class="lr" title="…" style="--sc: …"><i class="dot"></i><span class="t">api</span><span class="v">552</span></div>…</div>
 	</div>
 </div>
+<div class="sf sf-chart" data-kind="scatter" …>
+	<div class="sc">
+		<div class="ya" aria-hidden="true"><span class="yn">Int</span><span class="y" style="--v: 0.2">40</span>…</div>
+		<div class="pc">
+			<div class="plot">
+				<div class="gl" aria-hidden="true"><i class="gy" style="--v: 0.2"></i>…<i class="gx" style="--x: 0.3"></i>…</div>
+				<svg class="sv" aria-hidden="true" viewBox="0 0 W H" preserveAspectRatio="none"><path class="fl"/></svg>
+				<div class="ov">
+					<span class="pt fr sel" data-item="opus" title="Opus · $30 · 72" style="--x: 0.8; --v: 0.9; --r: 6.2; --sc: …"></span>
+					<span class="pt dim" title="…" style="…"></span>…
+				</div>
+				<div class="lb" aria-hidden="true">
+					<span class="pl sel" style="--lx: 312; --ly: 8"><span class="tg" data-tone="accent">smartest</span><span class="lt">Opus</span></span>…
+				</div>
+			</div>
+			<div class="xl" aria-hidden="true"><span class="xn">$/M</span><span class="x" style="--x: 0.3">$1</span>…</div>
+		</div>
+	</div>
+	<div class="lg"><span class="lgi" style="--sc: …"><i class="dot"></i><span class="t">Claude</span></span>…</div>
+</div>
 ```
 
 | Target | Selector |
@@ -918,13 +975,20 @@ chart; the same shape keeps its drawn parts and updates in place.
 | Donut ring, track, segment | `.sf-chart .dv`, `.dv .tr`, `.dv .sg` (`.dv.rd`: round ends) (inner, may change) |
 | Donut total, caption | `.sf-chart .tot`, `.sf-chart .cap` (inner, may change) |
 | Donut legend row, label, value | `.sf-chart .lr`, `.lr .t`, `.lr .v` (inner, may change) |
+| Scatter y labels' column, y label, axis names | `.sf-chart .ya`, `.ya .y`, `.yn`, `.xn` (inner, may change) |
+| Scatter gridlines | `.sf-chart .gy`, `.gx` (inner, may change) |
+| Scatter frontier line | `.sf-chart .fl` (inner, may change) |
+| Scatter dot | `.sf-chart .pt` (`.pt.fr` on the frontier, `.pt.dim` off it, `.pt.sel` selected, `.pt[data-item]` clickable) (inner, may change) |
+| Scatter label, its tag and name | `.sf-chart .pl` (`.pl.lf` left of its dot, `.pl.sel`), `.pl .tg`, `.pl .lt` (inner, may change) |
+| Scatter group legend | `.sf-chart[data-kind='scatter'] .lg`, `.lgi` (inner, may change) |
 | Summary | `.sf-chart .sum` (inner, may change) |
 
 Variables: `--chart-c` (fill, the first series' color), `--chart-2` … `--chart-10` (the palette further series and
 segments take), `--sc` (a series' or segment's color, on its parts), `--cell` and `--gap` (heatmap cell size and
 spacing), `--p` (a cell's fill percentage by level), `--at` (a month label's column), `--x` (column or bar index,
 used for the stagger; on a line, 0–1 across the plot), `--v` (a bar's height or a point's place up the plot, as a
-fraction), `--i` (a series' or segment's index, used for the stagger), `--ph` (a plot's height) and `--ring` (a
+fraction), `--i` (a series', segment's or scatter dot's index, used for the stagger), `--r` (a scatter dot's radius
+in px), `--lx`/`--ly` (a scatter label's top-left in the plot, px), `--plot-h` (a scatter plot's height as drawn, which its y labels follow, so a role sheet may let the plot flex), `--ph` (a plot's height) and `--ring` (a
 donut's diameter) on `.sf-chart`. Set `--ph` or `--ring` from a role sheet to size a chart between the three sizes.
 
 Keyframes: `omp-cell` fades each heatmap column in, staggered 8 ms per column. `omp-bar` grows each bar from the
