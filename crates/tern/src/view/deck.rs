@@ -155,7 +155,8 @@ pub struct Card {
 	/// Its session's icon ([`Pane::mark`]), worn in place of its program's
 	/// (and of [`Self::icon`]).
 	pub glyph:   Option<Glyph>,
-	/// What its icon says about the pane ([`Mark::of`]); `None` where the
+	/// What its icon says about the pane ([`Mark::of`]), a finish aside:
+	/// that is old news on a tab, which the inbox keeps. `None` where the
 	/// surface around it says that already.
 	pub mark:    Option<Mark>,
 }
@@ -169,7 +170,7 @@ impl Card {
 			program,
 			icon: s.program_icon(p, program),
 			glyph: p.mark().map(|m| m.icon),
-			mark: Mark::of(p),
+			mark: Mark::of(p).filter(|&m| m != Mark::Done),
 		}
 	}
 

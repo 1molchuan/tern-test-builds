@@ -1717,13 +1717,13 @@ fn decorate(app: &mut Tern, root: NodeId, index: usize) {
 }
 
 /// What session `id`'s panes are up to, after its name in its row `label`: how
-/// many wait on you, failed, work or finished, each a badge's shape with its
+/// many wait on you, failed or work, each a badge's shape with its
 /// words, so the switcher says which session to go to. Parked panes count
 /// with the session whose deck holds them.
 fn space_state(app: &mut Tern, label: NodeId, id: u64) {
 	use super::deck::Mark;
 	let s = &app.session;
-	let mut counts = [0usize; 4];
+	let mut counts = [0usize; 3];
 	let tabs = s
 		.space_tabs(id)
 		.into_iter()
@@ -1738,15 +1738,13 @@ fn space_state(app: &mut Tern, label: NodeId, id: u64) {
 			Mark::Waiting => counts[0] += 1,
 			Mark::Failed => counts[1] += 1,
 			Mark::Working => counts[2] += 1,
-			Mark::Done => counts[3] += 1,
-			Mark::Bell => {},
+			Mark::Done | Mark::Bell => {},
 		}
 	}
 	let chips = [
 		(Mark::Waiting, counts[0], stencil_i18n::tr!("core.palette.state_waiting", count = counts[0])),
 		(Mark::Failed, counts[1], stencil_i18n::tr!("core.palette.state_failed", count = counts[1])),
 		(Mark::Working, counts[2], stencil_i18n::tr!("core.palette.state_working", count = counts[2])),
-		(Mark::Done, counts[3], stencil_i18n::tr!("core.palette.state_done", count = counts[3])),
 	];
 	let ui = &mut app.ui;
 	for (mark, n, words) in chips {

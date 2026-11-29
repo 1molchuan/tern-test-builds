@@ -129,7 +129,7 @@ struct Content {
 	/// Its shortcut.
 	keys:      String,
 	/// Its blocks and their labels.
-	panes:     Vec<(Card, String, Option<String>)>,
+	panes:     Vec<(Card, String)>,
 	/// Its resource limits: what its gauges fill toward.
 	limits:    Limits,
 	/// A load session measures it: the load row shows.
@@ -398,16 +398,7 @@ fn content(app: &Tern, hover: &Hover) -> Option<Content> {
 		.filter_map(|id| s.pane(id))
 		.map(|p| {
 			let card = Card::of(s, p);
-			// Why it is lit: what the pane last told the inbox.
-			let why = card.mark.and_then(|_| {
-				s.inbox
-					.entries()
-					.iter()
-					.find(|e| e.pane == p.id)
-					.map(|e| e.detail.clone())
-					.filter(|d| !d.is_empty())
-			});
-			(card, card.beside(p.label()), why)
+			(card, card.beside(p.label()))
 		})
 		.collect();
 	Some(Content {
@@ -430,18 +421,11 @@ fn paint(ui: &mut Ui<Tern>, root: NodeId, c: &Content) {
 				.root;
 		caps(ui, head, keys.take());
 	}
-	for (card, label, why) in &c.panes {
+	for (card, label) in &c.panes {
 		let row = ui!(ui, root => <div class="tbc-pane"/>).root;
 		deck::mount(ui, row, &Deck { cards: vec![*card], axis: None, pips: 0 }, None);
 		ui!(ui, row => <span class="tbc-label">{label.clone()}</span>);
-		if let Some(mark) = card.mark {
-			// The state in words and in its badge's shape, beside the tile.
-			ui!(ui, row => <span class="tn-st" data-st={mark.key()}><span class="tn-sh"/>{mark.sentence()}</span>);
-		}
 		caps(ui, row, keys.take());
-		if let Some(why) = why {
-			ui!(ui, root => <div class="tbc-why">{why.clone()}</div>);
-		}
 	}
 	if !c.measuring {
 		return;

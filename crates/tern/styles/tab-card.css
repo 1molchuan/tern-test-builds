@@ -64,15 +64,6 @@ body > .tbc {
 	--dk: 16px;
 	flex: none;
 }
-/* why it is lit, from the pane's last alert */
-.tbc-why {
-	margin: -1px 0 3px 24px;
-	overflow: hidden;
-	white-space: nowrap;
-	text-overflow: ellipsis;
-	font: 400 11px/15px var(--sans);
-	color: var(--t3);
-}
 .tbc-keys {
 	flex: none;
 	gap: 2px;
