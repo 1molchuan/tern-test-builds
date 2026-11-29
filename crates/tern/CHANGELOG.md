@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.39
+
 ### Changed
 
 - On Linux, web pages no longer need bubblewrap: Tern starts them without WebKit's sandbox, so where bubblewrap can't run they open in WPE WebKit instead of WebKitGTK
