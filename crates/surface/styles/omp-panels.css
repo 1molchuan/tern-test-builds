@@ -124,6 +124,79 @@
 .sf-overlay.sz-md[data-role^='omp.overlay.'] .sf-ov-card {
 	width: min(560px, 100%);
 }
+/* acpchat's alert (`omp.overlay.alert`: the one-time "Open Claude Code in Tern?") is drawn like
+   Tern's own alerts (kit dialog.css `.mdl-alert`): a narrow card, the icon on an accent tile over
+   the title and the copy, centered; the primary action a full-width capsule over the plain one,
+   their keys left to the tooltips. A phone keeps its bottom sheet. */
+.sf-overlay[data-role='omp.overlay.alert']:not(.ph) {
+	--ov-r: 32px;
+	.sf-ov-card {
+		width: 280px;
+		padding: 24px 16px 12px;
+		text-align: center;
+	}
+	.sf-ov-head {
+		flex-direction: column;
+		gap: 14px;
+		min-height: 0;
+		padding: 0 8px;
+		overflow: visible;
+		white-space: normal;
+		font-size: 15px;
+		box-shadow: none;
+	}
+	.sf-ov-ic {
+		width: 52px;
+		height: 52px;
+		border-radius: 16px;
+		color: #fff;
+		background: linear-gradient(
+			180deg,
+			color-mix(in oklab, var(--accent) 80%, white),
+			var(--accent-fill)
+		);
+		box-shadow:
+			inset 0 1px 0 rgba(255, 255, 255, 0.3),
+			0 6px 14px -4px rgb(0 0 0/24%);
+		:is(.ico, svg) {
+			width: 26px;
+			height: 26px;
+		}
+	}
+	.sf-ov-title {
+		overflow: visible;
+		text-wrap: balance;
+	}
+	:is(.sf-ov-meta, .sf-ov-end):empty {
+		display: none;
+	}
+	.sf-ov-body {
+		gap: 6px;
+		padding: 6px 8px 0;
+		overflow: visible;
+		> :last-child {
+			margin-bottom: 0;
+		}
+	}
+	.sf-ov-foot {
+		padding: 20px 0 0;
+		background: none;
+		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
+		box-shadow: none;
+		> .sf-col {
+			gap: 4px;
+		}
+		.sf-button {
+			align-self: stretch;
+			height: 32px;
+			border-radius: 999px;
+			> .sf-kbd {
+				display: none;
+			}
+		}
+	}
+}
 
 /* inline dock panels (btw, omfg, cleanse): the same glass sheet without the overlay wrapper */
 .sf-col[data-role^='omp.overlay.'] {

@@ -450,3 +450,9 @@ tool_failed = "فشلت الأداة {tool}"
 [sessions]
 writing = "الكتابة إلى {path}: {error}"
 encoding = "ترميز فهرس الجلسات: {error}"
+
+[offer]
+title = "فتح {name} في Tern؟"
+body = "يمكن لـ Tern عرض {name} كمحادثة أصلية في هذه اللوحة بدلًا من واجهته الخاصة."
+help = "يتذكر Tern اختيارك. يمكنك تغييره في أي وقت من الإعدادات › الوكلاء."
+open = "الفتح في Tern"

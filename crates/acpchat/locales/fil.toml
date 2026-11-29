@@ -450,3 +450,9 @@ tool_failed = "Nabigo ang {tool}"
 [sessions]
 writing = "isinusulat ang {path}: {error}"
 encoding = "ine-encode ang index ng session: {error}"
+
+[offer]
+title = "Buksan ang {name} sa Tern?"
+body = "Maipapakita ng Tern ang {name} bilang native na chat sa pane na ito sa halip na ang sarili nitong interface."
+help = "Tatandaan ng Tern ang pinili mo. Baguhin ito anumang oras sa Mga setting › Mga agent."
+open = "Buksan sa Tern"

@@ -450,3 +450,9 @@ tool_failed = "Errore durante l’esecuzione di {tool}"
 [sessions]
 writing = "errore durante la scrittura di {path}: {error}"
 encoding = "errore durante la codifica dell’indice delle sessioni: {error}"
+
+[offer]
+title = "Aprire {name} in Tern?"
+body = "Tern può mostrare {name} come chat nativa in questo riquadro invece della sua interfaccia."
+help = "Tern ricorda la tua scelta. Puoi cambiarla in qualsiasi momento in Impostazioni › Agenti."
+open = "Apri in Tern"

@@ -35,6 +35,7 @@ versions (`src/changelog.rs`).
 - `?` answers questions about Tern itself from Tern's manual
 - omp started in an agent block or an agent chat knows it runs inside Tern and how to drive it with `tern`
 - omp's `@` mention list now reads upward from its search bar, best match at the bottom; ↑ moves up through it, the bar completes what you typed with the highlighted match, and new matches fade in as you type (needs the latest omp)
+- The first time you run Claude Code, Codex or Copilot, Tern asks in an alert with buttons, Open in Tern or the agent's own interface, instead of a [Y/n] line in the terminal
 
 ### Fixed
 

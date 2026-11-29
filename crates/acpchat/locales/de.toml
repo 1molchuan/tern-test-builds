@@ -450,3 +450,9 @@ tool_failed = "{tool} fehlgeschlagen"
 [sessions]
 writing = "Fehler beim Schreiben von {path}: {error}"
 encoding = "Fehler beim Kodieren des Sitzungsindex: {error}"
+
+[offer]
+title = "{name} in Tern öffnen?"
+body = "Tern kann {name} in diesem Bereich als nativen Chat statt in der eigenen Oberfläche anzeigen."
+help = "Tern merkt sich deine Wahl. Du kannst sie jederzeit unter Einstellungen › Agenten ändern."
+open = "In Tern öffnen"

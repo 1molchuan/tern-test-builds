@@ -450,3 +450,9 @@ tool_failed = "{tool} is mislukt"
 [sessions]
 writing = "{path} schrijven: {error}"
 encoding = "de sessie-index coderen: {error}"
+
+[offer]
+title = "{name} openen in Tern?"
+body = "Tern kan {name} in dit paneel tonen als native chat in plaats van de eigen interface."
+help = "Tern onthoudt je keuze. Je kunt dit altijd wijzigen in Instellingen › Agents."
+open = "Openen in Tern"

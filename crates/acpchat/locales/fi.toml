@@ -450,3 +450,9 @@ tool_failed = "{tool} ei onnistunut"
 [sessions]
 writing = "kirjoitus {path}: {error}"
 encoding = "istunnon hakemiston koodaus: {error}"
+
+[offer]
+title = "Avataanko {name} Ternissä?"
+body = "Tern voi näyttää {name}:n tässä ruudussa natiivina keskusteluna sen oman käyttöliittymän sijaan."
+help = "Tern muistaa valintasi. Voit muuttaa sitä milloin tahansa kohdassa Asetukset › Agentit."
+open = "Avaa Ternissä"

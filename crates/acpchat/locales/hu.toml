@@ -450,3 +450,9 @@ tool_failed = "Sikertelen: {tool}"
 [sessions]
 writing = "hiba az írás során ({path}): {error}"
 encoding = "hiba a munkamenetindex kódolásakor: {error}"
+
+[offer]
+title = "Megnyitod a(z) {name} ügynököt a Ternben?"
+body = "A Tern ebben a panelben natív csevegésként jelenítheti meg a(z) {name} ügynököt a saját felülete helyett."
+help = "A Tern megjegyzi a választásodat. Bármikor módosíthatod a Beállítások › Ügynökök alatt."
+open = "Megnyitás a Ternben"

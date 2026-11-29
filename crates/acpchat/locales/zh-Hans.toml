@@ -450,3 +450,9 @@ tool_failed = "{tool} 失败"
 [sessions]
 writing = "写入 {path} 时出错：{error}"
 encoding = "编码会话索引时出错：{error}"
+
+[offer]
+title = "在 Tern 中打开 {name}？"
+body = "Tern 可以在此窗格中将 {name} 显示为原生聊天，而不使用其自带的界面。"
+help = "Tern 会记住你的选择。你可以随时在“设置 › 代理”中更改。"
+open = "在 Tern 中打开"

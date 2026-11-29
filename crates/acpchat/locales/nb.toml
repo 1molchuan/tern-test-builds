@@ -450,3 +450,9 @@ tool_failed = "{tool} mislyktes"
 [sessions]
 writing = "skriving til {path}: {error}"
 encoding = "koding av øktindeksen: {error}"
+
+[offer]
+title = "Vil du åpne {name} i Tern?"
+body = "Tern kan vise {name} som en innebygd chat i denne ruten i stedet for sitt eget grensesnitt."
+help = "Tern husker valget ditt. Du kan endre det når som helst i Innstillinger › Agenter."
+open = "Åpne i Tern"

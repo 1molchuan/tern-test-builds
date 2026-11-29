@@ -450,3 +450,9 @@ tool_failed = "{tool} misslyckades"
 [sessions]
 writing = "skriver till {path}: {error}"
 encoding = "kodar sessionsindexet: {error}"
+
+[offer]
+title = "Öppna {name} i Tern?"
+body = "Tern kan visa {name} som en inbyggd chatt i den här rutan i stället för det egna gränssnittet."
+help = "Tern kommer ihåg ditt val. Du kan ändra det när som helst i Inställningar › Agenter."
+open = "Öppna i Tern"

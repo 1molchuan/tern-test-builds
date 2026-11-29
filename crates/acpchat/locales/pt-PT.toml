@@ -450,3 +450,9 @@ tool_failed = "{tool} falhou"
 [sessions]
 writing = "ao gravar {path}: {error}"
 encoding = "ao codificar o índice de sessões: {error}"
+
+[offer]
+title = "Abrir o {name} no Tern?"
+body = "O Tern pode mostrar o {name} como um chat nativo neste painel em vez da interface própria."
+help = "O Tern memoriza a sua escolha. Altere-a quando quiser em Definições › Agentes."
+open = "Abrir no Tern"

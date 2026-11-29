@@ -450,3 +450,9 @@ tool_failed = "Tööriista {tool} töö nurjus"
 [sessions]
 writing = "Faili {path} kirjutamine nurjus: {error}"
 encoding = "Seansi indeksi kodeerimine nurjus: {error}"
+
+[offer]
+title = "Kas avada {name} Ternis?"
+body = "Tern saab näidata agenti {name} selles paanis loomuliku vestlusena selle enda liidese asemel."
+help = "Tern jätab sinu valiku meelde. Saad seda igal ajal muuta jaotises Seaded › Agendid."
+open = "Ava Ternis"

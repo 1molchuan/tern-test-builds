@@ -450,3 +450,9 @@ tool_failed = "Įrankio „{tool}“ vykdymas nepavyko"
 [sessions]
 writing = "klaida rašant į {path}: {error}"
 encoding = "Koduojant seansų indeksą įvyko klaida: {error}"
+
+[offer]
+title = "Atidaryti „{name}“ programoje Tern?"
+body = "Tern šiame skydelyje gali rodyti „{name}“ kaip vietinį pokalbį vietoj atskiros sąsajos."
+help = "Tern įsimena jūsų pasirinkimą. Bet kada pakeiskite jį skiltyje Nuostatos › Agentai."
+open = "Atidaryti Tern"

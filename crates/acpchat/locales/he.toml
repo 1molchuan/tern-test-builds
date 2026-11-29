@@ -451,3 +451,9 @@ tool_failed = "{tool} נכשל"
 writing = "כתיבה אל {path}: {error}"
 encoding = "קידוד אינדקס הסשנים: {error}"
 
+
+[offer]
+title = "לפתוח את {name} ב-Tern?"
+body = "Tern יכול להציג את {name} כצ'אט מובנה בחלונית הזו במקום הממשק שלו."
+help = "Tern זוכר את הבחירה שלך. אפשר לשנות אותה בכל עת בהגדרות › סוכנים."
+open = "פתיחה ב-Tern"

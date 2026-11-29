@@ -450,3 +450,9 @@ tool_failed = "{tool} thất bại"
 [sessions]
 writing = "đang ghi {path}: {error}"
 encoding = "đang mã hóa chỉ mục phiên: {error}"
+
+[offer]
+title = "Mở {name} trong Tern?"
+body = "Tern có thể hiển thị {name} dưới dạng cuộc trò chuyện gốc trong ngăn này thay cho giao diện riêng của nó."
+help = "Tern sẽ ghi nhớ lựa chọn của bạn. Bạn có thể thay đổi bất cứ lúc nào trong Cài đặt › Tác nhân."
+open = "Mở trong Tern"

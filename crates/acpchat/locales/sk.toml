@@ -452,3 +452,9 @@ tool_failed = "Nástroj {tool} zlyhal"
 [sessions]
 writing = "zápis do {path}: {error}"
 encoding = "kódovanie indexu relácií: {error}"
+
+[offer]
+title = "Otvoriť {name} v Terne?"
+body = "Tern môže agenta {name} zobraziť v tomto paneli ako natívny chat namiesto jeho vlastného rozhrania."
+help = "Tern si vašu voľbu zapamätá. Kedykoľvek ju môžete zmeniť v Nastavenia › Agenti."
+open = "Otvoriť v Terne"

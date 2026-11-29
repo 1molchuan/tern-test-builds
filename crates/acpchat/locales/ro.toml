@@ -450,3 +450,9 @@ tool_failed = "{tool} a eșuat"
 [sessions]
 writing = "eroare la scrierea în {path}: {error}"
 encoding = "eroare la codificarea indexului de sesiuni: {error}"
+
+[offer]
+title = "Deschizi {name} în Tern?"
+body = "Tern poate afișa agentul {name} ca un chat nativ în acest panou, în locul interfeței proprii."
+help = "Tern îți reține alegerea. O poți schimba oricând din Configurări › Agenți."
+open = "Deschide în Tern"

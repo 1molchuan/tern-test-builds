@@ -450,3 +450,9 @@ tool_failed = "{tool} gagal"
 [sessions]
 writing = "menulis {path}: {error}"
 encoding = "mengekod indeks sesi: {error}"
+
+[offer]
+title = "Buka {name} dalam Tern?"
+body = "Tern boleh memaparkan {name} sebagai sembang asli dalam anak tetingkap ini dan bukannya antara muka sendiri."
+help = "Tern mengingati pilihan anda. Tukar pada bila-bila masa dalam Tetapan › Ejen."
+open = "Buka dalam Tern"

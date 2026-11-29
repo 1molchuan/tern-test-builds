@@ -450,3 +450,9 @@ tool_failed = "{tool} gagal"
 [sessions]
 writing = "gagal menulis {path}: {error}"
 encoding = "gagal mengodekan indeks sesi: {error}"
+
+[offer]
+title = "Buka {name} di Tern?"
+body = "Tern dapat menampilkan {name} sebagai chat native di panel ini, bukan antarmuka bawaannya."
+help = "Tern mengingat pilihan Anda. Ubah kapan saja di Setelan › Agen."
+open = "Buka di Tern"

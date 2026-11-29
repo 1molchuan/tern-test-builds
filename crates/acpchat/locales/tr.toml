@@ -450,3 +450,9 @@ tool_failed = "{tool} başarısız oldu"
 [sessions]
 writing = "{path} yazılırken: {error}"
 encoding = "oturum dizini kodlanırken: {error}"
+
+[offer]
+title = "{name} Tern'de açılsın mı?"
+body = "Tern, {name} uygulamasını kendi arayüzü yerine bu bölmede yerel bir sohbet olarak gösterebilir."
+help = "Tern seçiminizi hatırlar. İstediğiniz zaman Ayarlar › Aracılar bölümünden değiştirebilirsiniz."
+open = "Tern'de aç"

@@ -450,3 +450,9 @@ tool_failed = "Izvršavanje alata {tool} nije uspjelo"
 [sessions]
 writing = "pisanje u {path}: {error}"
 encoding = "kodiranje indeksa sesija: {error}"
+
+[offer]
+title = "Otvoriti {name} u Ternu?"
+body = "Tern može prikazati agenta {name} kao izvorni chat u ovom oknu umjesto njegova izvornog sučelja."
+help = "Tern pamti vaš odabir. Promijenite ga bilo kada u Postavke › Agenti."
+open = "Otvori u Ternu"

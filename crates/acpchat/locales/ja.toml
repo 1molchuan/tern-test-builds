@@ -450,3 +450,9 @@ tool_failed = "{tool} の実行に失敗しました"
 [sessions]
 writing = "{path}への書き込み：{error}"
 encoding = "セッションインデックスのエンコード：{error}"
+
+[offer]
+title = "{name} を Tern で開きますか？"
+body = "Tern では、{name} 独自のインターフェースの代わりに、このペインでネイティブチャットとして表示できます。"
+help = "Tern は選択内容を記憶します。設定 › エージェントでいつでも変更できます。"
+open = "Tern で開く"

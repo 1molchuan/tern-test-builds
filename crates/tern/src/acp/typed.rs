@@ -8,8 +8,9 @@
 //! the agent can't start here, and when the chat says so.
 //!
 //! The question Settings › Agents › ACP chats asks is answered here too: the
-//! first agent CLI typed in a pane asks once ([`ask`]) and saves the answer,
-//! so it is asked once per machine, not once per shell.
+//! first agent CLI typed in a pane asks once, in an alert over the pane
+//! ([`stencil_acpchat::offer`]), and saves the answer, so it is asked once
+//! per machine, not once per shell.
 
 use std::{ffi::OsString, iter::Peekable, path::PathBuf, process::ExitCode, slice::Iter};
 
@@ -17,7 +18,7 @@ use stencil_acp::{
 	Dirs,
 	catalog::{BUILTINS, Launch},
 };
-use stencil_acpchat::{Exit, Start};
+use stencil_acpchat::{Exit, Offer, Start};
 
 use super::Chat;
 use crate::settings::Settings;
@@ -97,11 +98,19 @@ pub(super) fn run(cli: &str, args: &[String]) -> ExitCode {
 		}
 		return passthrough();
 	}
-	// The first agent CLI typed asks once whether to open Tern's chat; a
-	// "no" saves it and runs the CLI, and a terminal that cannot ask runs it
-	// without saving, so one that can may ask later.
-	if settings.agents.auto_acp.is_none() && !ask(&agent.name) {
-		return passthrough();
+	// The first agent CLI typed asks once whether to open Tern's chat and
+	// saves the answer. Dismissed, it runs nothing; a terminal that can't
+	// show the alert runs the CLI without saving, so one that can asks later.
+	if settings.agents.auto_acp.is_none() {
+		match stencil_acpchat::offer(&agent) {
+			Offer::Chat => answer(true),
+			Offer::Own => {
+				answer(false);
+				return passthrough();
+			},
+			Offer::Dismissed => return ExitCode::from(130),
+			Offer::Unsupported => return passthrough(),
+		}
 	}
 	match super::run_chat(agent, agents, chat, dirs, path, &settings.agents) {
 		Exit::Quit(code) => super::exit_code(code),
@@ -110,36 +119,14 @@ pub(super) fn run(cli: &str, args: &[String]) -> ExitCode {
 	}
 }
 
-/// Asks once, in this pane, whether to open `name` in Tern's chat instead of
-/// its own interface, saving the answer (`true`: yes); `false` when it is no,
-/// or when the terminal has no one to ask (the answer stays open).
-fn ask(name: &str) -> bool {
-	use std::io::{IsTerminal as _, Write as _};
-	let mut err = std::io::stderr();
-	if !std::io::stdin().is_terminal() || !err.is_terminal() {
-		return false;
-	}
-	if writeln!(err, "Tern can open {name} as a native chat instead of {name}'s own interface.")
-		.and_then(|()| write!(err, "Open it in Tern's chat? [Y/n] "))
-		.and_then(|()| err.flush())
-		.is_err()
-	{
-		return false;
-	}
-	let mut line = String::new();
-	let Ok(read) = std::io::stdin().read_line(&mut line) else {
-		return false;
-	};
-	if read == 0 {
-		return false;
-	}
-	let yes = !line.trim_start().starts_with(['n', 'N']);
+/// Saves the user's answer to whether typed agent CLIs open in Tern's chat
+/// (`agents.auto_acp`), re-read so the file's other settings stand.
+fn answer(opens_chats: bool) {
 	let mut settings = Settings::load();
-	settings.agents.auto_acp = Some(yes);
+	settings.agents.auto_acp = Some(opens_chats);
 	if let Err(error) = settings.save_now() {
 		tracing::warn!(error = %error, "cannot save the ACP chat answer");
 	}
-	yes
 }
 
 /// Whether the terminal can't carry TSP, by the environment `var` reads:

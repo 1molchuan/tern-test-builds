@@ -11,6 +11,7 @@ mod history;
 mod i18n;
 mod model;
 mod msg;
+mod offer;
 mod osc;
 mod overlay;
 /// The overlays the app opens.
@@ -34,6 +35,7 @@ mod transcript;
 mod view;
 
 pub use app::run;
+pub use offer::{Offer, offer};
 
 /// What a fork asks the pane to open.
 pub struct ForkRequest<'a> {
