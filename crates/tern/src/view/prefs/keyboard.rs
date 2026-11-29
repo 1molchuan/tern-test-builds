@@ -212,7 +212,21 @@ pub fn build(app: &mut Tern) {
 				reset: row.changed.then_some(reset),
 				then: Some(spell),
 			};
-			keys(app, sec, &row.label, &row.hint, &chords, edit);
+			let ctl = keys(app, sec, &row.label, &row.hint, &chords, edit);
+			// The keymap name (what `settings.json` binds by) stays findable
+			// and on hover, out of the sentence.
+			if let Target::One(action) = &row.target
+				&& let Some(line) = app.ui.parent(ctl)
+			{
+				let name = action.to_string();
+				let q = app
+					.ui
+					.attr(line, "data-q")
+					.and_then(|v| v.text())
+					.map_or_default(Cow::into_owned);
+				app.ui.set_attr(line, "data-q", format!("{q} {}", name.to_lowercase()));
+				app.ui.set_attr(line, "title", stencil_i18n::tr!("prefs.keyboard.keymap_name", name = name.as_str()));
+			}
 		}
 	}
 }
@@ -845,7 +859,8 @@ fn label(action: &Action) -> String {
 	}
 }
 
-/// When the row's keys apply, if not always, and the action's keymap name.
+/// When the row's keys apply, if not always: its hint (the keymap name is on
+/// its tooltip and in its search words, not in the sentence).
 fn hint(action: &Action) -> String {
 	let when = match action {
 		Action::FindStep(_) => tr!("prefs.keyboard.context_find"),
@@ -873,11 +888,7 @@ fn hint(action: &Action) -> String {
 		Action::Run(Command::CopySessionLink) => tr!("prefs.keyboard.context_omp"),
 		_ => Cow::Borrowed(""),
 	};
-	if when.is_empty() {
-		action.to_string()
-	} else {
-		format!("{when} · {action}")
-	}
+	when.into_owned()
 }
 
 /// The row's topic and its order there (editor rows keep keymap order).

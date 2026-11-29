@@ -679,37 +679,9 @@ fn tools(app: &mut Tern) {
 	);
 }
 
-/// This machine's external editor and git executable.
+/// This machine's git executable (the external editor is on the Files & Editor page).
 #[cfg(desktop)]
 fn programs(app: &mut Tern) {
-	let sec = section(app, &stencil_i18n::tr!("prefs.git.external_editor"));
-	text(
-		app,
-		sec,
-		&stencil_i18n::tr!("prefs.git.editor"),
-		&stencil_i18n::tr!("prefs.git.runs_with_the_file_or_repository_path"),
-		&stencil_i18n::tr!("prefs.git.code_wait"),
-		|s| s.git.external_editor.clone(),
-		|s, v| s.git.external_editor = v,
-	);
-	let has_repo = focused_here(app).is_some();
-	let hint = if has_repo {
-		&stencil_i18n::tr!("prefs.git.opens_the_focused_repository")
-	} else {
-		&stencil_i18n::tr!("prefs.git.focus_a_git_block_or_a_terminal")
-	};
-	let ctl = actions(app, sec, &stencil_i18n::tr!("prefs.git.try_it"), hint);
-	let ui = &mut app.ui;
-	let open = ui!(ui, ctl =>
-		<button class="btn sm" on:click={|app: &mut Tern, _| {
-			if let Some(origin) = focused_here(app) {
-				menus::external_editor(app, &origin, None);
-			}
-		}}><i:open/>{stencil_i18n::tr!("prefs.git.open_editor")}</button>
-	)
-	.root;
-	ui.set_attr(open, "disabled", !has_repo);
-
 	let sec = section(app, &stencil_i18n::tr!("prefs.git.git_executable"));
 	switch(
 		app,
@@ -728,13 +700,6 @@ fn programs(app: &mut Tern) {
 		|s| s.git.git_executable.clone(),
 		|s, v| s.git.git_executable = v,
 	);
-}
-
-/// The focused repository, when it is on this machine (the external
-/// editor opens it).
-#[cfg(desktop)]
-fn focused_here(app: &Tern) -> Option<Origin> {
-	focused_root(app).map(Origin::repo).filter(menus::here)
 }
 
 // --------------------------------------------------------------------- ai

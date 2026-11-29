@@ -64,10 +64,12 @@ mod agents;
 mod appearance;
 mod carly;
 mod databases;
+mod files;
 pub(super) mod git;
 pub(crate) mod host;
 mod hosts;
 mod keyboard;
+mod keywords;
 mod lenses;
 mod notebooks;
 mod pages;
@@ -140,6 +142,9 @@ pub enum Page {
 	/// Themes, appearance, interface style.
 	#[op("appearance")]
 	Appearance,
+	/// The Files pane, file blocks' reading and saving, the external editor.
+	#[op("files")]
+	Files,
 	/// Program surfaces and the built-in profile.
 	#[op("terminal")]
 	Terminal,
@@ -177,10 +182,11 @@ pub enum Page {
 
 impl Page {
 	/// Every page in nav order.
-	pub const ALL: [Self; 14] = [
+	pub const ALL: [Self; 15] = [
 		Self::General,
 		Self::Agents,
 		Self::Appearance,
+		Self::Files,
 		Self::Terminal,
 		Self::Lenses,
 		Self::Databases,
@@ -203,6 +209,7 @@ impl kit::Page for Page {
 			Self::General => stencil_i18n::tr!("prefs.pages.general_title"),
 			Self::Agents => stencil_i18n::tr!("prefs.pages.agents_title"),
 			Self::Appearance => stencil_i18n::tr!("prefs.pages.appearance_title"),
+			Self::Files => stencil_i18n::tr!("prefs.files.title"),
 			Self::Terminal => stencil_i18n::tr!("prefs.pages.terminal_title"),
 			Self::Lenses => stencil_i18n::tr!("prefs.pages.lenses_title"),
 			Self::Databases => stencil_i18n::tr!("prefs.pages.databases_title"),
@@ -222,6 +229,7 @@ impl kit::Page for Page {
 			Self::General => Icon::Sliders,
 			Self::Agents => Icon::User,
 			Self::Appearance => Icon::Sun,
+			Self::Files => Icon::File,
 			Self::Terminal => Icon::Terminal,
 			Self::Lenses => Icon::Eye,
 			Self::Databases => Icon::Database,
@@ -232,7 +240,7 @@ impl kit::Page for Page {
 			Self::Plugins => Icon::Puzzle,
 			Self::Sessions => Icon::Layers,
 			Self::Hosts => Icon::Server,
-			Self::Advanced => Icon::File,
+			Self::Advanced => Icon::Gauge,
 		}
 	}
 
@@ -241,6 +249,7 @@ impl kit::Page for Page {
 			Self::General => stencil_i18n::tr!("prefs.pages.general_headline"),
 			Self::Agents => stencil_i18n::tr!("prefs.pages.agents_headline"),
 			Self::Appearance => stencil_i18n::tr!("prefs.pages.appearance_headline"),
+			Self::Files => stencil_i18n::tr!("prefs.files.headline"),
 			Self::Terminal => stencil_i18n::tr!("prefs.pages.terminal_headline"),
 			Self::Lenses => stencil_i18n::tr!("prefs.pages.lenses_headline"),
 			Self::Databases => stencil_i18n::tr!("prefs.pages.databases_headline"),
@@ -265,6 +274,7 @@ impl kit::Page for Page {
 			Self::Appearance => {
 				stencil_i18n::tr!("prefs.pages.appearance_lead")
 			},
+			Self::Files => stencil_i18n::tr!("prefs.files.lead"),
 			Self::Terminal => {
 				stencil_i18n::tr!("prefs.pages.terminal_lead")
 			},
@@ -609,6 +619,7 @@ impl PrefsApp for Tern {
 			Page::General => pages::general(self),
 			Page::Agents => agents::build(self),
 			Page::Appearance => appearance::build(self),
+			Page::Files => files::build(self),
 			Page::Terminal => pages::terminal(self),
 			Page::Lenses => lenses::build(self),
 			Page::Databases => databases::build(self),
@@ -626,6 +637,7 @@ impl PrefsApp for Tern {
 		if !(page == Page::Hosts && super::phone::on(self)) {
 			remote::mark_rest(self);
 		}
+		keywords::tag(self);
 	}
 
 	fn showing(&mut self, page: Page) {

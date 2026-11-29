@@ -1,0 +1,220 @@
+//! The Files & Editor page: how the Files pane lists and opens files, how file
+//! blocks read text (Markdown, line numbers, wrapping), when they save, and
+//! which editor "Open in editor" starts. These settings used to be spread
+//! over General, Appearance and Git.
+
+use stencil_kit::prefs::{Steps, section, segmented, stepper, switch, text};
+
+use super::Tern;
+use crate::{
+	settings::{self, AutoSave},
+	view::{
+		commands::Command,
+		keymap::{chord_label, command_label as key},
+	},
+};
+
+/// The page's sections, by what the person is doing: finding files, reading
+/// them, saving them, sending them elsewhere.
+pub fn build(app: &mut Tern) {
+	opening(app);
+	reading(app);
+	saving(app);
+	#[cfg(desktop)]
+	editor(app);
+}
+
+/// Files pane: what it lists and what a click does.
+fn opening(app: &mut Tern) {
+	let sec = section(app, &stencil_i18n::tr!("prefs.files.files_pane"));
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.show_hidden_files"),
+		&stencil_i18n::tr!(
+			"prefs.pages.dotfiles_show_in_files_shortcut_there",
+			shortcut = stencil_i18n::Arg::display(&(chord_label("cmd+shift+.")))
+		),
+		|s| s.file_tree.hidden,
+		|s, v| s.file_tree.hidden = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.show_ignored_files"),
+		&stencil_i18n::tr!("prefs.pages.what_git_ignores_shows_dimmed"),
+		|s| s.file_tree.ignored,
+		|s, v| s.file_tree.ignored = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.search_ignored_files"),
+		&stencil_i18n::tr!(
+			"prefs.pages.the_filter_shortcut_also_looks_inside_node",
+			shortcut = stencil_i18n::Arg::display(&(key(Command::Find, "cmd+f")))
+		),
+		|s| s.file_tree.search_ignored,
+		|s, v| s.file_tree.search_ignored = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.compact_folders"),
+		&stencil_i18n::tr!("prefs.pages.a_lone_subfolder_joins_its_parent_s"),
+		|s| s.file_tree.compact,
+		|s, v| s.file_tree.compact = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.reveal_the_active_file"),
+		&stencil_i18n::tr!("prefs.pages.files_follows_the_editor_block_you_work"),
+		|s| s.file_tree.reveal,
+		|s, v| s.file_tree.reveal = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.open_on_click"),
+		&stencil_i18n::tr!("prefs.pages.a_click_previews_a_file_otherwise_double"),
+		|s| s.file_tree.preview_click,
+		|s, v| s.file_tree.preview_click = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.move_focus_left_into_files"),
+		&stencil_i18n::tr!("prefs.pages.from_a_block_on_the_left_edge"),
+		|s| s.focus_enters_files,
+		|s, v| s.focus_enters_files = v,
+	);
+}
+
+/// Reading: how file blocks show text.
+fn reading(app: &mut Tern) {
+	let sec = section(app, &stencil_i18n::tr!("prefs.files.reading"));
+	segmented(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.markdown_opens_as"),
+		&stencil_i18n::tr!("prefs.files.markdown_opens_as_hint", shortcut = stencil_i18n::Arg::display(&key(Command::ToggleSource, "cmd+e"))),
+		&[
+			(true, &stencil_i18n::tr!("prefs.files.rendered")),
+			(false, &stencil_i18n::tr!("prefs.files.source")),
+		],
+		|s| s.files.markdown_rendered,
+		|s, v| s.files.markdown_rendered = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.line_numbers"),
+		&stencil_i18n::tr!("prefs.files.line_numbers_hint"),
+		|s| s.files.line_numbers,
+		|s, v| s.files.line_numbers = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.wrap_code"),
+		&stencil_i18n::tr!("prefs.files.wrap_code_hint", shortcut = stencil_i18n::Arg::display(&key(Command::ToggleWrap, "alt+z"))),
+		|s| s.files.wrap_code,
+		|s, v| s.files.wrap_code = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.files.wrap_prose"),
+		&stencil_i18n::tr!("prefs.files.wrap_prose_hint"),
+		|s| s.files.wrap_prose,
+		|s, v| s.files.wrap_prose = v,
+	);
+}
+
+/// Saving: auto-save and its delay.
+fn saving(app: &mut Tern) {
+	let sec = section(app, &stencil_i18n::tr!("prefs.pages.saving"));
+	segmented(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.auto_save"),
+		&stencil_i18n::tr!(
+			"prefs.pages.file_blocks_save_without_shortcut_never_over",
+			shortcut = stencil_i18n::Arg::display(&(key(Command::Save, "cmd+s")))
+		),
+		&[
+			(AutoSaveKind::Off, &stencil_i18n::tr!("prefs.pages.off")),
+			(AutoSaveKind::Delay, &stencil_i18n::tr!("prefs.pages.after_a_delay")),
+			(AutoSaveKind::Focus, &stencil_i18n::tr!("prefs.pages.on_focus_change")),
+		],
+		|s| AutoSaveKind::of(s.files.auto_save),
+		|s, v| s.files.auto_save = v.with(s.files.auto_save),
+	);
+	if let AutoSave::AfterDelay(_) = app.session.settings.files.auto_save {
+		stepper(
+			app,
+			sec,
+			&stencil_i18n::tr!("prefs.pages.delay"),
+			&stencil_i18n::tr!("prefs.pages.how_long_after_typing_stops_a_file"),
+			|s| match s.files.auto_save {
+				AutoSave::AfterDelay(ms) => i64::from(ms),
+				_ => i64::from(settings::AUTO_SAVE_MS),
+			},
+			|s, v| {
+				s.files.auto_save =
+					AutoSave::AfterDelay(u32::try_from(v).unwrap_or(settings::AUTO_SAVE_MS));
+			},
+			Steps::new(250, 10_000, 250).unit(stencil_i18n::tr!("prefs.units.ms")),
+		);
+	}
+}
+
+/// Open in editor: the program "Open in <editor>" starts (also what Git
+/// blocks open), this machine's.
+#[cfg(desktop)]
+fn editor(app: &mut Tern) {
+	let sec = section(app, &stencil_i18n::tr!("prefs.git.external_editor"));
+	text(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.git.editor"),
+		&stencil_i18n::tr!("prefs.files.editor_hint"),
+		&stencil_i18n::tr!("prefs.git.code_wait"),
+		|s| s.git.external_editor.clone(),
+		|s, v| s.git.external_editor = v,
+	);
+}
+
+/// The auto-save choices the segmented control shows (the delay has its
+/// own row).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AutoSaveKind {
+	/// [`AutoSave::Off`].
+	Off,
+	/// [`AutoSave::AfterDelay`].
+	Delay,
+	/// [`AutoSave::OnFocusChange`].
+	Focus,
+}
+
+impl AutoSaveKind {
+	/// The choice `auto_save` is.
+	const fn of(auto_save: AutoSave) -> Self {
+		match auto_save {
+			AutoSave::Off => Self::Off,
+			AutoSave::AfterDelay(_) => Self::Delay,
+			AutoSave::OnFocusChange => Self::Focus,
+		}
+	}
+
+	/// This choice, keeping the delay `was` had.
+	const fn with(self, was: AutoSave) -> AutoSave {
+		match (self, was) {
+			(Self::Off, _) => AutoSave::Off,
+			(Self::Focus, _) => AutoSave::OnFocusChange,
+			(Self::Delay, AutoSave::AfterDelay(ms)) => AutoSave::AfterDelay(ms),
+			(Self::Delay, _) => AutoSave::AfterDelay(settings::AUTO_SAVE_MS),
+		}
+	}
+}

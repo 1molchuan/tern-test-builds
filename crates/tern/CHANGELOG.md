@@ -19,6 +19,8 @@ versions (`src/changelog.rs`).
 - The browser startup page and Android background notifications now follow your language even before Tern loads.
 - **Plugin localization**: plugins can ship `locales/*.toml` or `.json` files (or `[l10n.<locale>]` in `plugin.toml`), translate and format through `tern.i18n`, and react to language switches with `tern.on("locale", …)`
 - **Built-in manual**: `tern docs` lists Tern's documentation, `tern docs guide/remote` (or a page's title) prints a page, and `tern docs search WORD…` finds where something is covered, offline (`--json` for scripts)
+- **Files & Editor settings**: one Settings page gathers the Files pane, how Markdown opens, line numbers, wrapping, auto-save and your external editor
+- Settings search finds everyday words such as "dark mode", "word wrap" and "vscode"
 
 #### omp & agent chats
 
@@ -38,6 +40,7 @@ versions (`src/changelog.rs`).
 - Alerts put Cancel and their action side by side, and Settings pages drop the numbered label over their title and give sections more room
 - Account and host popovers, menus, the tab bar's tools and the palette's section headings are grouped and spaced more like a Mac's
 - The CPU card's history graph is taller and drops its dotted average line, the task manager's CPU and GPU figures stand out, and a database plot leaves more room for its column list
+- Shortcut rows in Settings show only where they apply, with the keymap name on hover, and Lenses is now called Command views
 
 #### iOS & Android
 

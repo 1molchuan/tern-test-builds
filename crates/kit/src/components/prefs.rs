@@ -1547,6 +1547,10 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 			// (stacked, the list spells out the title and headline; wide,
 			// the column shows the title).
 			if sheet {
+				// The wide column shows titles: the headline says what is inside.
+				if wide {
+					ui.set_attr(row, "title", p.headline());
+				}
 				if !wide {
 					let title = match &group.off {
 						None => p.title(),
