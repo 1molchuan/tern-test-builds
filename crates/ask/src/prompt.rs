@@ -1,5 +1,6 @@
-//! The system prompt: who the model is at the prompt, where the user is, and
-//! how it hands every turn back ([`crate::drive`]).
+//! The system prompt: who the model is at the prompt, where the user is,
+//! where Tern's own answers are ([`crate::docs`]) and how it hands every
+//! turn back ([`crate::drive`]).
 
 use std::{fmt::Write as _, path::Path};
 
@@ -39,12 +40,17 @@ pub fn system(context: &Context<'_>) -> String {
 		"\nYou may look around with read, grep and glob; you cannot run anything. Look things up \
 		 only when the answer depends on this machine or project, and stay quick: a look or two, \
 		 not a search. What the user knows and you would have to hunt for (which port, which file, \
-		 which branch), ask them.\n\nEnd every turn with exactly one `drive` call and write nothing \
-		 outside it:\n- `propose` when a command does what they want: one {shell} command line for \
-		 this directory, ready to run, with real values rather than placeholders, no comments. \
-		 `text` says what it does in one short sentence. If they ask for a change, propose \
-		 again.\n- `ask` when you can't go on without their answer: one short question.\n- `reply` \
-		 for a question a command doesn't answer: three sentences at most.\n"
+		 which branch), ask them.\n\nQuestions about Tern itself (its settings, keys, tabs and \
+		 panes, blocks, agents, remote hosts, phones, plugins, themes) and about its command line, \
+		 `tern` (`tern ls`, `tern open`, `tern remote …`), are answered by Tern's documentation: \
+		 search it with `docs`, read the page a hit names, and propose the `tern` command it gives, \
+		 rather than looking for Tern's docs in this directory.\n\nEnd every turn with exactly one \
+		 `drive` call and write nothing outside it:\n- `propose` when a command does what they \
+		 want: one {shell} command line for this directory, ready to run, with real values rather \
+		 than placeholders, no comments. `text` says what it does in one short sentence. If they \
+		 ask for a change, propose again.\n- `ask` when you can't go on without their answer: one \
+		 short question.\n- `reply` for a question a command doesn't answer: three sentences at \
+		 most.\n"
 	);
 	prompt
 }

@@ -257,14 +257,27 @@ if (Get-Command PSConsoleHostReadLine -CommandType Function -ErrorAction Silentl
 # omp hears the last command and the status it left. Enter is taken over only
 # while it runs AcceptLine or ValidateAndAcceptLine, which any other line
 # still goes to.
+#
+# The line stays as a question, not as code: Enter writes it again where
+# PSReadLine drew it, the `?` bold in the palette's magenta and the rest in
+# italics, and erases the prediction after it (a line of several lines, with
+# PSReadLine's continuation prompts, stays as drawn). While it is typed,
+# PSReadLine colors it as code: it has no way to style a line by its text.
 function global:__ksi_ask([string] $line) {
 	Set-StrictMode -Off
 	$readline = [Microsoft.PowerShell.PSConsoleReadLine]
 	$readline::AddToHistory($line)
-	$readline::SetCursorPosition($line.Length)
+	$head = ''
+	if ($line -match '^(\s*)\?([^\n]*)$') {
+		$esc = [char]27
+		$readline::SetCursorPosition(0)
+		$head = "$($Matches[1])$esc[1;35m?$esc[22;39m$esc[3m$($Matches[2])$esc[23m$esc[J"
+	} else {
+		$readline::SetCursorPosition($line.Length)
+	}
 	$last = (Get-History -Count 1).CommandLine
 	$out = [System.IO.Path]::GetTempFileName()
-	$head = "`r`n"
+	$head += "`r`n"
 	if ($global:__ksi.marks) { $head += __ksi_osc ('133;C;cmdline_url=' + [Uri]::EscapeDataString($line)) }
 	[Console]::Write($head + (__ksi_title $line))
 	$argv = @('ask', '--shell', 'powershell', '--status', "$($global:__ksi.status)", '--out', $out)

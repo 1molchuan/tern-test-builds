@@ -12,6 +12,10 @@
 # the line readline shows at the next prompt, and the `?` line goes to
 # history as typed. omp hears the last command and the status it left.
 #
+# The question is written back as a question, not as shell code: the `?`
+# bold in the palette's magenta, the rest in italics. While it is typed it
+# looks as readline shows any line, which has no styling of its own.
+#
 # Enter is taken over only where it is bound to accept-line, and not under
 # ble.sh, which reads keys its own way. Needs bash 4.4 (`${PS1@P}`).
 
@@ -25,7 +29,7 @@ __tern_ask_enter() {
 		return 0
 	fi
 	builtin bind '"\C-x\C-_r": redraw-current-line'
-	builtin local line="$READLINE_LINE" status="${_ksi_status:-0}" last='' entry prompt out
+	builtin local line="$READLINE_LINE" status="${_ksi_status:-0}" last='' entry prompt out lead
 	builtin local -i ret
 	# The last command run: the newest entry that isn't a question.
 	while IFS= builtin read -r entry; do
@@ -40,7 +44,8 @@ __tern_ask_enter() {
 	prompt=${PS1@P}
 	prompt=${prompt##*$'\n'}
 	prompt=${prompt//[$'\001\002']/}
-	builtin printf '%s%s\n' "$prompt" "$line" > /dev/tty
+	lead=${line%%\?*}
+	builtin printf '%s%s\e[1;35m?\e[22;39m\e[3m%s\e[23m\n' "$prompt" "$lead" "${line#*\?}" > /dev/tty
 	(( ${_ksi_marks:-0} )) && _ksi_command_start "$line"
 	out=$(command mktemp "${TMPDIR:-/tmp}/tern-ask.XXXXXX") || return 0
 	builtin local -a args

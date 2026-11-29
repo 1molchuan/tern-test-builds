@@ -9,21 +9,23 @@
 //!
 //! omp runs in RPC mode (`omp`) on a fast model ([`MODEL`] with [`THINKING`]
 //! thinking unless the request says otherwise), with read-only file tools and
-//! one host tool, [`drive`], through which the model ends every turn: it asks
-//! the user something, replies, or proposes a command. `transcript::Ask`
-//! folds omp's frames and the user's answers into one transcript, which
-//! `view` draws as a flow surface in Tern and `plain` prints anywhere else.
+//! two host tools: `docs`, which searches and reads Tern's own documentation,
+//! and [`drive`], through which the model ends every turn: it asks the user
+//! something, replies, or proposes a command. `transcript::Ask` folds omp's
+//! frames and the user's answers into one transcript, which `view` draws as
+//! a flow surface in Tern and `plain` prints anywhere else.
 //!
 //! ```text
 //! ❯ ? find the biggest files here              the prompt line, as typed
-//!   ✦ Thought for 1.2s ›                       italic while it streams
+//!   ✻ Thinking …du sorts it  ▤ ⌕  3s  esc      while omp works; then gone
 //!   ┌ ⌘ Lists the five largest files  [Use ⏎] ┐
 //!   │ du -ah . | sort -rh | head -n 5          │
 //!   └──────────────────────────────────────────┘
-//!   [ Say what to change, or press Enter… ]    the dock, while it waits
+//!   [ Say what to change, or press Enter… ]    the field, while it waits
 //! ❯ du -ah . | sort -rh | head -n 5            the next prompt, once taken
 //! ```
 
+mod docs;
 pub mod drive;
 mod field;
 mod i18n;
@@ -121,9 +123,8 @@ pub fn run(mut request: Request) -> Result<End, Error> {
 	{
 		omp.send(&ask.prompt(question, false));
 	}
-	let shell = request.shell.as_deref();
 	match session {
-		Some(session) => tsp(session, &mut ask, omp.as_mut(), shell, question)?,
+		Some(session) => tsp(session, &mut ask, omp.as_mut(), question)?,
 		None => plain(&mut ask, omp.as_mut()),
 	}
 	drop(omp);
@@ -142,8 +143,8 @@ pub fn run(mut request: Request) -> Result<End, Error> {
 	Ok(end)
 }
 
-/// Starts omp for `request` (taking its command) and hands it the `drive`
-/// tool.
+/// Starts omp for `request` (taking its command) and hands it the `docs` and
+/// `drive` tools.
 fn start(request: &mut Request, wake: impl Fn() + Send + 'static) -> Result<Omp, String> {
 	let Some(mut command) = request.omp.take() else {
 		return Err(stencil_i18n::tr!("error.missing").into_owned());
@@ -180,7 +181,9 @@ fn start(request: &mut Request, wake: impl Fn() + Send + 'static) -> Result<Omp,
 	command.current_dir(&cwd);
 	let mut omp = Omp::start(command, &args, wake)
 		.map_err(|e| stencil_i18n::tr!("error.start", error = e.to_string()))?;
-	omp.send(&json!({ "type": "set_host_tools", "tools": [drive::definition()] }));
+	omp.send(
+		&json!({ "type": "set_host_tools", "tools": [docs::definition(), drive::definition()] }),
+	);
 	omp.send(&json!({ "type": "set_event_filter", "events": EVENTS, "messageUpdates": "delta" }));
 	Ok(omp)
 }
@@ -207,7 +210,6 @@ fn tsp(
 	mut session: Session<Msg>,
 	ask: &mut Ask,
 	omp: Option<&mut Omp>,
-	shell: Option<&str>,
 	question: &str,
 ) -> Result<(), Error> {
 	let title = if question.is_empty() {
@@ -222,7 +224,7 @@ fn tsp(
 			.font(Font::Sans),
 	)?;
 	session.write_raw(HIDE_CURSOR)?;
-	let exchanged = exchange(&mut session, sf, ask, omp, shell);
+	let exchanged = exchange(&mut session, sf, ask, omp);
 	let shown = session.write_raw(SHOW_CURSOR);
 	exchanged?;
 	shown?;
@@ -236,24 +238,24 @@ fn exchange(
 	sf: Surface,
 	ask: &mut Ask,
 	mut omp: Option<&mut Omp>,
-	shell: Option<&str>,
 ) -> Result<(), Error> {
 	session.stylesheet(sf, "ask", Some(view::CSS))?;
 	let mut field = Field::default();
-	let mut focused = false;
+	// The field focused last; it moves with what the user answers.
+	let mut focused: Option<String> = None;
 	loop {
 		if let Some(omp) = omp.as_deref_mut() {
 			while let Ok(said) = omp.said().try_recv() {
 				hear(ask, omp, said);
 			}
 		}
-		let typing =
-			matches!(ask.phase, Phase::Prompting | Phase::Answering { .. } | Phase::Deciding { .. });
+		let target = view::field_id(ask);
+		let typing = target.is_some();
 		if session.is_open(sf) {
-			session.render(sf, view::view(ask, &field, shell))?;
-			if typing != focused {
-				session.focus(sf, typing.then_some(view::FIELD))?;
-				focused = typing;
+			session.render(sf, view::view(ask, &field))?;
+			if target != focused {
+				session.focus(sf, target.as_deref())?;
+				focused = target;
 			}
 		}
 		if ask.over() {
@@ -268,11 +270,7 @@ fn exchange(
 					ask.dismiss();
 					None
 				} else if key.is("escape") {
-					if field.text.is_empty() || ask.phase == Phase::Working {
-						ask.dismiss();
-					} else {
-						field.take();
-					}
+					escape(ask, &mut field);
 					None
 				} else if !typing {
 					None
@@ -283,9 +281,13 @@ fn exchange(
 					None
 				}
 			},
-			Input::Msg(Msg::Use, _) if matches!(ask.phase, Phase::Deciding { .. }) => ask.submit(""),
+			Input::Msg(Msg::Submit, _) if typing => ask.submit(&field.take()),
+			Input::Msg(Msg::Escape, _) => {
+				escape(ask, &mut field);
+				None
+			},
 			Input::Msg(Msg::Focus, _) => {
-				focused = false;
+				focused = None;
 				None
 			},
 			// The surface went (`clear`, the scrollback cleared): nothing is
@@ -301,6 +303,16 @@ fn exchange(
 		}
 	}
 	Ok(())
+}
+
+/// Esc (the key or its button): clears a field that holds text, else stops
+/// omp or leaves the exchange.
+fn escape(ask: &mut Ask, field: &mut Field) {
+	if field.text.is_empty() || ask.phase == Phase::Working {
+		ask.dismiss();
+	} else {
+		field.take();
+	}
 }
 
 /// The exchange as plain text, until it is over.

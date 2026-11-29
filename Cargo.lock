@@ -7450,6 +7450,7 @@ version = "0.1.0"
 dependencies = [
  "flume",
  "serde_json",
+ "stencil-docs",
  "stencil-i18n",
  "stencil-thread",
  "tern-sdk",

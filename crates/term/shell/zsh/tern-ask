@@ -12,9 +12,19 @@
 # the last command left, as an empty one would; omp hears that command and
 # its status.
 #
-# Enter is taken over at the first prompt, once the user's startup files have
-# bound it (zsh-autosuggestions, zsh-syntax-highlighting): every other line
-# goes to the accept-line it had.
+# A `?` line reads as a question, not as shell code, both while it is typed
+# and once it is kept: the `?` bold in the palette's magenta, the question in
+# italics (zsh 5.9 has no italic and shows it upright), and no syntax
+# highlighter's colors. A zle-line-pre-redraw hook puts that look in place of
+# region_highlight before each redraw, keeping only what styles the
+# autosuggestion after the line; Enter gives the kept copy, in PREDISPLAY, the
+# same look, and a zle-line-finish hook puts it back after a highlighter that
+# clears region_highlight as the line ends (fast-syntax-highlighting does).
+#
+# Enter and the hooks are taken over at the first prompt, once the user's
+# startup files have bound them (zsh-autosuggestions, zsh-syntax-highlighting,
+# fast-syntax-highlighting), so that ours come after theirs: every other line
+# goes to the accept-line it had and keeps the highlighting it had.
 
 [[ -o interactive && -n ${TERN_EXE-} ]] || 'builtin' 'return' 0
 
@@ -26,6 +36,42 @@
 # The last command that ran, which a question may be about.
 'builtin' 'typeset' -g _tern_ask_last=''
 
+# The look of a `?` line: the marker, and the question after it. Palette
+# colors, so that the theme applies; `italic` comes last, as zsh 5.9 stops
+# reading a style at a word it does not know.
+'builtin' 'typeset' -g _tern_ask_mark='fg=magenta,bold' _tern_ask_text='fg=default,italic'
+
+# The region_highlight entries, in reply, that style the `?` line $1 shown
+# from offset $2 on; $3 is `P` when the offsets count PREDISPLAY.
+_tern_ask_regions() {
+	'builtin' 'integer' at=$(( $2 + ${#${1%%\?*}} ))
+	reply=("$3$at $(( at + 1 )) $_tern_ask_mark" "$3$(( at + 1 )) $(( $2 + $#1 )) $_tern_ask_text")
+}
+
+# Before each redraw: a `?` line drops every highlighter's colors for ours,
+# but what styles the autosuggestion after it (zsh-autosuggestions) and the
+# kept lines before it (PREDISPLAY).
+_tern_ask_redraw() {
+	'builtin' 'emulate' -L zsh -o extended_glob -o no_aliases
+	[[ -z $PREBUFFER && $BUFFER == [[:space:]]#'?'* ]] || 'builtin' 'return' 0
+	'builtin' 'local' -a reply kept
+	'builtin' 'local' entry
+	for entry in $region_highlight; do
+		[[ $entry == P* || ( $entry == <->' '* && ${entry%% *} -ge $#BUFFER ) ]] && kept+=("$entry")
+	done
+	_tern_ask_regions "$BUFFER" 0
+	region_highlight=("${kept[@]}" "${reply[@]}")
+	'builtin' 'return' 0
+}
+
+# As the line ends: the kept `?` line gets its look back.
+_tern_ask_finish() {
+	(( ${+_tern_ask_shown} )) || 'builtin' 'return' 0
+	region_highlight=("${_tern_ask_shown[@]}")
+	'builtin' 'unset' _tern_ask_shown
+	'builtin' 'return' 0
+}
+
 # Enter: a `?` line is held for the next precmd; any other goes on.
 _tern_ask_accept() {
 	'builtin' 'emulate' -L zsh -o extended_glob -o no_aliases
@@ -36,10 +82,14 @@ _tern_ask_accept() {
 	fi
 	'builtin' 'typeset' -g _tern_ask_line=$BUFFER
 	'builtin' 'print' -rs -- "$BUFFER"
+	'builtin' 'local' -a reply
+	_tern_ask_regions "$BUFFER" $#PREDISPLAY P
+	'builtin' 'typeset' -ga _tern_ask_shown
+	_tern_ask_shown=("${reply[@]}")
 	PREDISPLAY+=$BUFFER
 	BUFFER=''
 	POSTDISPLAY=''
-	region_highlight=()
+	region_highlight=("${reply[@]}")
 	'builtin' 'zle' .accept-line
 }
 
@@ -62,13 +112,45 @@ _tern_ask_preexec() {
 	'builtin' 'typeset' -g _tern_ask_last=$1
 }
 
-# Takes over Enter at the first prompt, once the startup files have bound it.
+# Runs widget $2 after the ZLE hook $1 (`line-finish`), after whatever runs
+# there now. Through add-zle-hook-widget where its dispatcher runs the hook,
+# or none does; around the widget a plugin put there in its place
+# (fast-syntax-highlighting wraps zle-line-finish), as add-zle-hook-widget
+# would keep that widget as a hook of its own, which calls the dispatcher
+# again, until FUNCNEST.
+_tern_ask_hook() {
+	case ${widgets[zle-$1]-} in
+		''|user:azhw:zle-$1)
+			'builtin' 'zle' -N $2
+			add-zle-hook-widget $1 $2 2>/dev/null;;
+		*)
+			'builtin' 'zle' -A zle-$1 _tern_ask_orig_$1
+			'builtin' 'eval' "_tern_ask_wrap_$1() { 'builtin' 'zle' _tern_ask_orig_$1 -- \"\$@\"; $2 }"
+			'builtin' 'zle' -N zle-$1 _tern_ask_wrap_$1;;
+	esac
+}
+
+# Takes over Enter and the hooks at the first prompt, once the startup files
+# have bound them.
 _tern_ask_install() {
 	'builtin' 'emulate' -L zsh -o no_aliases
 	precmd_functions=(${precmd_functions:#_tern_ask_install})
 	'builtin' 'unfunction' _tern_ask_install
 	'builtin' 'zle' -A accept-line _tern_ask_orig
 	'builtin' 'zle' -N accept-line _tern_ask_accept
+	'builtin' 'autoload' -Uz add-zle-hook-widget
+	_tern_ask_hook line-pre-redraw _tern_ask_redraw
+	_tern_ask_hook line-finish _tern_ask_finish
+	# zsh-autosuggestions redraws at the end of every widget, before the hook
+	# runs: there a highlighter that runs in the widget (fast-syntax-highlighting)
+	# would show its colors for a moment, so a `?` line gets its look there too.
+	if [[ ${functions[_zsh_autosuggest_highlight_apply]-autoload -X} != *'autoload -X'* ]]; then
+		functions[_tern_ask_suggestion]=$functions[_zsh_autosuggest_highlight_apply]
+		_zsh_autosuggest_highlight_apply() {
+			_tern_ask_suggestion "$@"
+			_tern_ask_redraw
+		}
+	fi
 }
 
 'builtin' 'typeset' -ga precmd_functions preexec_functions

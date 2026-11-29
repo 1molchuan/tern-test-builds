@@ -30,6 +30,10 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- **Calmer `?` answers**: while omp works, one line shows what it is thinking and reading and makes way for the answer; a proposed command and the line to change it sit together, its button saying what Enter does
+- A `?` line reads as a question instead of a broken command: a bold `?` and the question in italics, without your shell's syntax colors (as you type in zsh, once sent in bash, fish and PowerShell)
+- `?` answers questions about Tern itself from Tern's manual
+- omp started in an agent block or an agent chat knows it runs inside Tern and how to drive it with `tern`
 - omp's `@` mention list now reads upward from its search bar, best match at the bottom; ↑ moves up through it, the bar completes what you typed with the highlighted match, and new matches fade in as you type (needs the latest omp)
 
 ### Fixed

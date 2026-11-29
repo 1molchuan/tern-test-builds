@@ -1,55 +1,55 @@
-//! The exchange as plain text, outside Tern: thoughts in dim italics as they
-//! stream, questions, replies and proposals in bold, and the user's answers
-//! read a line at a time on stdin.
+//! The exchange as plain text, outside Tern: while omp works, one status
+//! line on a terminal that rewrites itself (what omp does, then the tail of
+//! its reasoning in dim italics, eaten from the start to fit) and is erased
+//! once the turn is handed back; questions, replies and proposals in bold;
+//! the user's answers read a line at a time on stdin.
 
 use std::io::{self, BufRead as _, IsTerminal as _, Write};
 
-use crate::transcript::{Ask, Entry, Phase};
+use crate::{
+	transcript::{Ask, Entry, Phase},
+	view,
+};
 
-/// Prints [`Ask`]'s entries as they come, each once.
+/// Erases the line the cursor is on, from its start.
+const ERASE: &str = "\r\x1b[2K";
+
+/// Prints [`Ask`]'s entries as they come, each once, and the status line
+/// while omp works.
 #[derive(Debug)]
 pub struct Printer {
-	/// Entries printed whole.
+	/// Entries printed.
 	shown:  usize,
-	/// Bytes of the streaming entry after them printed so far.
-	partial: usize,
-	/// ANSI styles go out (stdout is a terminal).
-	styled:  bool,
+	/// ANSI styles and the status line go out (stdout is a terminal).
+	styled: bool,
+	/// The status line is on screen.
+	status: bool,
 }
 
 impl Printer {
 	/// A printer to stdout.
 	pub fn new() -> Self {
-		Self { shown: 0, partial: 0, styled: io::stdout().is_terminal() }
+		Self { shown: 0, styled: io::stdout().is_terminal(), status: false }
 	}
 
-	/// Prints what `ask` added since the last call.
+	/// Prints what `ask` added since the last call, then the status line
+	/// while omp works.
 	pub fn print(&mut self, ask: &Ask) {
 		let mut out = io::stdout().lock();
+		if self.status {
+			let _ = write!(out, "{ERASE}");
+			self.status = false;
+		}
 		while let Some(entry) = ask.entries.get(self.shown) {
-			let live = ask.live(self.shown);
-			let streamed = match entry {
-				Entry::Thought(thought) => Some(("2;3", thought.text.as_str())),
-				Entry::Text(text) => Some(("", text.as_str())),
-				_ => None,
-			};
-			if let Some((style, text)) = streamed {
-				let rest = text.get(self.partial..).unwrap_or_default();
-				if !rest.is_empty() {
-					let _ = write!(out, "{}", self.paint(style, rest));
-					self.partial = text.len();
-				}
-				if live {
-					break;
-				}
-				if self.partial > 0 {
-					let _ = writeln!(out);
-				}
-			} else if let Some(line) = self.line(entry) {
+			if let Some(line) = self.line(entry) {
 				let _ = writeln!(out, "{line}");
 			}
 			self.shown += 1;
-			self.partial = 0;
+		}
+		if self.styled && ask.phase == Phase::Working {
+			let cols = tern_sdk::term::columns().map_or(80, usize::from);
+			let _ = write!(out, "{}", status(ask, cols));
+			self.status = true;
 		}
 		let _ = out.flush();
 	}
@@ -79,16 +79,10 @@ impl Printer {
 		}
 	}
 
-	/// The line an entry that doesn't stream prints as; `None` for what the
-	/// user typed (and for streamed entries, which print as they come).
+	/// The line an entry prints as; `None` for what the user typed.
 	fn line(&self, entry: &Entry) -> Option<String> {
 		Some(match entry {
-			Entry::Prompt(_)
-			| Entry::Answer(_)
-			| Entry::Change(_)
-			| Entry::Thought(_)
-			| Entry::Text(_) => return None,
-			Entry::Step(step) => self.paint("2", &format!("· {} {}", step.name, step.target)),
+			Entry::Prompt(_) | Entry::Answer(_) | Entry::Change(_) => return None,
 			Entry::Asked(question) => self.paint("1", &format!("? {question}")),
 			Entry::Proposal(proposal) => format!(
 				"{}\n  {}",
@@ -109,4 +103,40 @@ impl Printer {
 			text.to_owned()
 		}
 	}
+}
+
+/// The status line of `ask` for a terminal `cols` wide: `✻ Reading
+/// src/main.rs  …the end of what it says`, the verb in bold and the rest
+/// dim (in italics when it reasons), within `cols - 1` characters.
+fn status(ask: &Ask, cols: usize) -> String {
+	let status = view::status(&ask.live);
+	let width = cols.saturating_sub(1);
+	let mut head = format!("✻ {}", status.verb);
+	if let Some(target) = status.target {
+		head.push(' ');
+		head.push_str(target);
+	}
+	let head = end(head, width);
+	let room = width.saturating_sub(head.chars().count() + 2);
+	let said = end(view::tail(status.said), room);
+	if said.is_empty() {
+		return format!("{ERASE}\x1b[1m{head}\x1b[0m");
+	}
+	let style = if status.thought { "2;3" } else { "2" };
+	format!("{ERASE}\x1b[1m{head}\x1b[0m  \x1b[{style}m{said}\x1b[0m")
+}
+
+/// `text`'s last `width` characters, the first of them "…" when it was
+/// longer; empty when `width` leaves no room for more than that.
+fn end(text: String, width: usize) -> String {
+	let count = text.chars().count();
+	if count <= width {
+		return text;
+	}
+	if width < 2 {
+		return String::new();
+	}
+	let mut cut = String::from("…");
+	cut.extend(text.chars().skip(count - (width - 1)));
+	cut
 }
