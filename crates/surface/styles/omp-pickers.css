@@ -331,30 +331,23 @@
 .sf-picker.sq-held .pk-sb-pill .pk-search .q {
 	flex: none;
 }
-/* the selected item completing the query (bar.rs `Bar::complete`): what accepting it adds, dim
-   right after what is typed (which then takes only its own width), or its label after a gap when
-   it does not extend the query; it gives way first when the pill runs short, and the placeholder
-   gives way to it */
-.pk-sb-gh {
-	flex: 1 1000 auto;
+/* the selected item completing the query (bar.rs `Bar::complete`), in the search line after what is
+   typed so it takes the query's font and baseline (a host sizes the search: the chat reader's is
+   15px): what accepting it adds, dim, or its label after a gap when it does not extend the query.
+   It gives way first when the pill runs short, and the placeholder gives way to it */
+.pk-search .pk-sb-gh {
+	flex: 0 1000 auto;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: pre;
-	font-size: 13px;
-	letter-spacing: -0.003em;
 	color: var(--pk-sb-ink2);
-	/* the pill's gap would split the word */
-	margin-left: -6px;
 	&.label {
-		margin-left: 2px;
+		margin-left: 8px;
 	}
 }
-.pk-sbar.ghosted .pk-sb-pill .pk-search {
-	flex: 0 1 auto;
-	.ph {
-		display: none;
-	}
+.pk-sbar.ghosted .pk-search .ph {
+	display: none;
 }
 .pk-sb-lead {
 	flex: none;

@@ -29,15 +29,17 @@
 //! Without `-stencil-shape` (no `stencil_effects::Effects` in the app) the
 //! parts are plain boxes (`.plain`) that switch at once.
 //!
-//! The pill completes the query with the selected item ([`Bar::complete`]):
-//! what accepting it adds, dim after the query, else its label after a gap;
+//! The pill completes the query with the selected item ([`Bar::complete`]),
+//! in the search line so it shares the query's font and baseline: what
+//! accepting it adds, dim after the query, else its label after a gap;
 //! its icon, dim, in place of the search glyph (the active scope's stays);
 //! and its fact in place of the active scope's count.
 //!
 //! DOM: `div.pk-sbar[.plain][.scoped][.ghosted][data-icon] > [span.pk-sb-body,
 //! span.pk-sb-shade > span.pk-sb-cast, span.pk-sb-edge, span.pk-sb-rim,
 //! span.pk-sb-ring, div.pk-sb-pill[.face-a|.face-b] >
-//! [button.pk-sb-lead, div.pk-search, span.pk-sb-gh[.label], span.pk-sb-n],
+//! [button.pk-sb-lead, div.pk-search > […, span.pk-sb-gh[.label]],
+//! span.pk-sb-n],
 //! div.pk-sb-pill.pk-sb-hot(aria-hidden) > [span.pk-sb-lead, span.pk-sb-gap,
 //! span.pk-sb-n], div.pk-sb-row(role=tablist) >
 //! button.pk-sb[.off](role=tab)…]`.
@@ -268,8 +270,6 @@ pub(super) struct Bar {
 	pill:    NodeId,
 	/// The pill's leading icon: the active scope's, else the search glyph.
 	lead:    NodeId,
-	/// The selected item completing the query ([`Bar::complete`]).
-	ghost:   NodeId,
 	/// The selected item's fact, else the active scope's count, at the
 	/// pill's end.
 	count:   NodeId,
@@ -324,7 +324,6 @@ pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
 	let ring = layer(ui, "pk-sb-ring");
 	let pill = el(ui, bar, Tag::Div, "pk-sb-pill");
 	let lead = el(ui, pill, Tag::Button, "pk-sb-lead");
-	let ghost = el(ui, pill, Tag::Span, "pk-sb-gh sf-hidden");
 	let count = el(ui, pill, Tag::Span, "pk-sb-n");
 	// The active face over the pill: the same box and parts, the search's
 	// room a spacer.
@@ -344,7 +343,6 @@ pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
 		ring,
 		pill,
 		lead,
-		ghost,
 		count,
 		scope_n: String::new(),
 		fact: None,
@@ -385,15 +383,16 @@ impl Bar {
 	}
 
 	/// Puts the picker's search line `search` in the pill, between its lead
-	/// and the completion.
+	/// and its count.
 	pub(super) fn adopt<A: 'static>(&mut self, ui: &mut Ui<A>, search: NodeId) {
-		ui.insert_before(self.pill, search, Some(self.ghost));
+		ui.insert_before(self.pill, search, Some(self.count));
 		self.search = Some(search);
 	}
 
-	/// Completes the query with the selected item (`ghost`), and shows its
-	/// `icon` in place of the search glyph and its `fact` in place of the
-	/// active scope's count.
+	/// Completes the query with the selected item (`ghost`) at the end of
+	/// the search line, and shows its `icon` in place of the search glyph and
+	/// its `fact` in place of the active scope's count. Call again whenever
+	/// the search line was redrawn.
 	pub(super) fn complete<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -407,9 +406,19 @@ impl Bar {
 			Ghost::Label(label) => (label, true),
 		};
 		ui.toggle_class(self.root, "ghosted", !text.is_empty());
-		ui.toggle_class(self.ghost, "sf-hidden", text.is_empty());
-		ui.toggle_class(self.ghost, "label", label);
-		ui.set_text(self.ghost, &text);
+		if let Some(search) = self.search {
+			let old = ui
+				.children(search)
+				.iter()
+				.copied()
+				.find(|&c| ui.has_class(c, "pk-sb-gh"));
+			if let Some(old) = old {
+				ui.remove(old);
+			}
+			if !text.is_empty() {
+				text_el(ui, search, if label { "pk-sb-gh label" } else { "pk-sb-gh" }, &text);
+			}
+		}
 		self.fact = fact;
 		self.show_n(ui);
 		self.item_ic = icon;

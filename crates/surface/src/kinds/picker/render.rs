@@ -253,6 +253,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		// there whole, the subtitle under it (a question with its options).
 		ui.toggle_class(root, "no-query", query.is_none());
 		ui.clear_children(dom.search);
+		// The bar's completion lives in the search line: drawn again with it.
+		ps.drawn.remove("ghost");
 		let q = query.unwrap_or("");
 		ps.filtering = !q.is_empty();
 		ui.toggle_class(root, "filtering", ps.filtering);
@@ -480,45 +482,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.remove_attr(dom.rows, "aria-activedescendant");
 	}
 
-	// The bar completes the query with the selected item: what accepting it
-	// adds (`completion`), else the rest of its label when that extends the
-	// query, else its label; its icon in place of the search glyph, and its
-	// last text fact in place of the scope's count.
-	if ps.barred
-		&& changed(
-			&mut ps.drawn,
-			"ghost",
-			&json!([get("completion"), get("query"), ps.selected, ps.generation]),
-		)
-		&& let Some(bar) = &mut ps.bar
-	{
-		let item = ps.selected.as_ref().and_then(|id| ps.items.get(id));
-		let q = query.unwrap_or_default();
-		let ghost = match (p.str("completion").filter(|c| !c.is_empty()), item) {
-			(Some(rest), _) => bar::Ghost::Rest(rest.to_owned()),
-			(None, Some(item)) => {
-				let label = text::plain(&item.label);
-				match label.get(..q.len()) {
-					Some(head) if !q.is_empty() && head.eq_ignore_ascii_case(q) => {
-						bar::Ghost::Rest(label[q.len()..].to_owned())
-					},
-					_ => bar::Ghost::Label(label),
-				}
-			},
-			(None, None) => bar::Ghost::None,
-		};
-		let fact = item.and_then(|item| {
-			ps.columns
-				.iter()
-				.rev()
-				.find_map(|c| match item.fact(&c.id)? {
-					Fact::Text(t) => Some(text::plain(t)).filter(|t| !t.is_empty()),
-					Fact::Num(_) => None,
-				})
-		});
-		bar.complete(ui, ghost, item.and_then(|item| item.icon), fact);
-	}
-
 	if layout == Layout::Tiles
 		&& changed(&mut ps.drawn, "tiles", &json!([ps.generation, ps.selected, get("columns")]))
 	{
@@ -586,6 +549,45 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		{
 			bar.adopt(ui, dom.search);
 		}
+	}
+
+	// The bar completes the query with the selected item: what accepting it
+	// adds (`completion`), else the rest of its label when that extends the
+	// query, else its label; its icon in place of the search glyph, and its
+	// last text fact in place of the scope's count.
+	if ps.barred
+		&& changed(
+			&mut ps.drawn,
+			"ghost",
+			&json!([get("completion"), get("query"), ps.selected, ps.generation]),
+		)
+		&& let Some(bar) = &mut ps.bar
+	{
+		let item = ps.selected.as_ref().and_then(|id| ps.items.get(id));
+		let q = query.unwrap_or_default();
+		let ghost = match (p.str("completion").filter(|c| !c.is_empty()), item) {
+			(Some(rest), _) => bar::Ghost::Rest(rest.to_owned()),
+			(None, Some(item)) => {
+				let label = text::plain(&item.label);
+				match label.get(..q.len()) {
+					Some(head) if !q.is_empty() && head.eq_ignore_ascii_case(q) => {
+						bar::Ghost::Rest(label[q.len()..].to_owned())
+					},
+					_ => bar::Ghost::Label(label),
+				}
+			},
+			(None, None) => bar::Ghost::None,
+		};
+		let fact = item.and_then(|item| {
+			ps.columns
+				.iter()
+				.rev()
+				.find_map(|c| match item.fact(&c.id)? {
+					Fact::Text(t) => Some(text::plain(t)).filter(|t| !t.is_empty()),
+					Fact::Num(_) => None,
+				})
+		});
+		bar.complete(ui, ghost, item.and_then(|item| item.icon), fact);
 	}
 
 	// Strip, level.
