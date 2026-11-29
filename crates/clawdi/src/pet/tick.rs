@@ -313,12 +313,15 @@ impl Pet {
 		s.flourish_phase = frame.flourish_phase;
 	}
 
-	/// Purring while the cursor pets the head of an idle cat.
+	/// Purring while the cursor pets the head of an idle cat. Only movement
+	/// over the cat counts as a stroke: the cursor at work elsewhere lets the
+	/// purr end.
 	fn update_purr(&mut self, now: f64, moved: bool, view_mouse: DVec2, cat_rect: DRect) {
 		let s = &mut self.state;
 		let can_purr = s.pose == PetPose::Idle && !s.hunting && !s.hunting_return;
 		let purring = if can_purr {
-			self.motion.purr.step(self.motion.hover_head, moved, now)
+			let stroked = moved && cat_rect.contains(view_mouse);
+			self.motion.purr.step(self.motion.hover_head, stroked, now)
 		} else {
 			self.motion.purr = PurrState::default();
 			false
@@ -517,6 +520,11 @@ impl Pet {
 		{
 			return;
 		}
+		self.end_purr();
+	}
+
+	/// Ends the purr at once: its loop, latch and face lean.
+	pub(super) fn end_purr(&mut self) {
 		self.sound.stop_purring(&mut self.system);
 		self.motion.purr = PurrState::default();
 		self.state.purring = false;

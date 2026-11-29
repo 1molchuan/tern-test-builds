@@ -5,9 +5,9 @@
 /// Purring starts instantly on the first on-head sample (no start dwell). It
 /// stops when the cursor sits still on the head longer than
 /// [`PurrState::START_DELAY`], or once it has been off the head longer than
-/// [`PurrState::LEAVE_GRACE`]. Every off-head movement re-arms the grace
-/// anchor, so continuous off-head motion keeps the purr alive until the
-/// motion pauses.
+/// [`PurrState::LEAVE_GRACE`]. A stroke over the cat off the head re-arms the
+/// grace anchor, so petting that slips off the head keeps the purr alive until
+/// the motion pauses; the cursor moving anywhere else does not.
 #[derive(Clone, Debug, Default)]
 pub struct PurrState {
 	/// Whether the cat purrs.
@@ -31,12 +31,13 @@ impl PurrState {
 		self.purring
 	}
 
-	/// Feeds one sample: whether the cursor is over the head and moved since
-	/// the last sample. Returns whether the cat purrs.
-	pub fn step(&mut self, on_head: bool, moved: bool, now: f64) -> bool {
+	/// Feeds one sample: whether the cursor is over the head, and whether it
+	/// moved over the cat since the last sample. Returns whether the cat
+	/// purrs.
+	pub fn step(&mut self, on_head: bool, stroked: bool, now: f64) -> bool {
 		if on_head {
 			self.off_head_anchor = None;
-			if !self.was_on_head || moved {
+			if !self.was_on_head || stroked {
 				self.purring = true;
 				self.last_on_head_move = Some(now);
 			} else if self
@@ -47,7 +48,7 @@ impl PurrState {
 			}
 		} else {
 			self.last_on_head_move = None;
-			if self.off_head_anchor.is_none() || moved {
+			if self.off_head_anchor.is_none() || stroked {
 				self.off_head_anchor = Some(now);
 			}
 			if self
@@ -93,7 +94,7 @@ mod tests {
 		assert!(!purr.step(false, false, left_at + PurrState::LEAVE_GRACE + 0.02));
 		assert!(!purr.purring());
 
-		// Off-head movement re-arms the grace until the motion pauses.
+		// Strokes over the cat off the head re-arm the grace until they pause.
 		let mut moving = PurrState::default();
 		assert!(moving.step(true, false, 0.0));
 		let mut t = 0.0;

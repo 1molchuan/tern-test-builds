@@ -697,6 +697,9 @@ impl Doc for Pet {
 		self.poll_agents();
 		self.tick_demo();
 		if self.ui.occluded() {
+			// No frame runs out of sight to notice the petting stopped: the
+			// purr loop would play on.
+			self.end_purr();
 			if let Some(due) = self.stretch_due {
 				self.ui.wake_at(due * 1000.0);
 			}
@@ -856,5 +859,38 @@ mod tests {
 		pet.tick(due);
 		assert_eq!(pet.state.pose, PetPose::Idle);
 		assert!(pet.state.thinking);
+	}
+
+	/// A frame at document `ms` with the cursor at `mouse` (screen points).
+	fn frame_at(pet: &mut Pet, ms: f64, mouse: DVec2) {
+		pet.ui.set_time(ms);
+		pet.mouse = mouse;
+		pet.tick(ms);
+	}
+
+	#[test]
+	fn purr_ends_once_the_cursor_works_elsewhere_or_the_pet_hides() {
+		let mut pet = Pet::new(Shared::new(Data::ephemeral()), Mode::Headless);
+		let cat = pet.cat_rect();
+		let head = pet.to_screen(cat.origin() + DVec2::from(cat.size() * DSize::new(0.40, 0.33)));
+		let away = pet.to_screen(cat.origin() + DVec2::from(cat.size()) * 4.0);
+		let mut ms = 10_000.0;
+		frame_at(&mut pet, ms, head);
+		assert!(pet.state.purring);
+
+		// The cursor keeps moving far from the cat, every frame.
+		for step in 0..20 {
+			ms += 33.0;
+			frame_at(&mut pet, ms, away + DVec2::new(f64::from(step), 0.0));
+		}
+		assert!(!pet.state.purring);
+
+		ms += 33.0;
+		frame_at(&mut pet, ms, head);
+		assert!(pet.state.purring);
+		pet.ui.set_occluded(true);
+		ms += 33.0;
+		frame_at(&mut pet, ms, head);
+		assert!(!pet.state.purring);
 	}
 }

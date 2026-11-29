@@ -46,6 +46,7 @@ versions (`src/changelog.rs`).
 - On macOS, a `tern` command-line link to an older or moved Tern.app now moves to the Tern you launch
 - In fish, Enter on a `?` line with the cursor mid-line no longer breaks the question across two lines
 - Menus, switches and buttons in Settings sit centered in their row instead of level with the setting's title
+- Clawdi stops purring once you stop petting it, instead of purring on while you use the mouse elsewhere or while it is out of sight
 
 #### omp & agent chats
 
