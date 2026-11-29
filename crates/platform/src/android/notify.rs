@@ -182,9 +182,9 @@ pub(super) fn post(notification: &Notification) -> Result<(), HostError> {
 	});
 	match accepted {
 		Ok(true) => Ok(()),
-		Ok(false) => Err(HostError::Failed(
-			stencil_i18n::tr!("notification.android_blocked").into_owned(),
-		)),
+		Ok(false) => {
+			Err(HostError::Failed(stencil_i18n::tr!("notification.android_blocked").into_owned()))
+		},
 		Err(error) => Err(HostError::Failed(error)),
 	}
 }

@@ -53,8 +53,9 @@ const DISABLED: i32 = 1;
 /// not open.
 const MALFORMED: i32 = 2;
 
-/// Resolves a label while Java builds a live update on the calling native thread.
-/// Background push has no Rust context and keeps its own English labels.
+/// Resolves a label while Java builds a live update on the calling native
+/// thread. Background push has no Rust context and keeps its own English
+/// labels.
 pub(super) extern "system" fn native_live_text<'local>(
 	mut env: EnvUnowned<'local>,
 	_class: JClass<'local>,

@@ -913,7 +913,12 @@ fn column_page(ui: &mut Ui<Tern>, id: u64, d: &EditTable, i: usize, root: NodeId
 	ui!(ui, body => <h3 class="sqq-gt">{tr!("sqlite.dialogs_edit_table_phone.foreign_key")}</h3>);
 	let fk = m.table.foreign_key_for(&f.name);
 	let (target, clauses) = fk.map_or_else(
-		|| (tr!("sqlite.dialogs_edit_table_phone.none_2").into_owned(), tr!("sqlite.dialogs_edit_table_phone.points_at_another_table_s_row").into_owned()),
+		|| {
+			(
+				tr!("sqlite.dialogs_edit_table_phone.none_2").into_owned(),
+				tr!("sqlite.dialogs_edit_table_phone.points_at_another_table_s_row").into_owned(),
+			)
+		},
 		|fk| {
 			let col = fk.target_columns.first().cloned().unwrap_or_default();
 			(format!("{}.{col}", fk.table), fk.clauses.clone())

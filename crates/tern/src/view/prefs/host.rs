@@ -598,12 +598,20 @@ fn status(app: &mut Tern, item: &Item) -> NodeId {
 				item.address.clone()
 			}),
 		),
-		HostState::Connecting | HostState::Resuming => (stencil_i18n::tr!("prefs.host.connecting"), None, None),
-		HostState::Stalled => (stencil_i18n::tr!("prefs.host.connected"), None, Some(item.state.describe())),
-		HostState::Verify(_) => (stencil_i18n::tr!("prefs.host.waiting_for_you"), None, Some(item.state.describe())),
-		HostState::Reconnecting { error, .. } => {
-			(stencil_i18n::tr!("prefs.host.reconnecting"), (!error.is_empty()).then(|| error.clone()), Some(String::new()))
+		HostState::Connecting | HostState::Resuming => {
+			(stencil_i18n::tr!("prefs.host.connecting"), None, None)
 		},
+		HostState::Stalled => {
+			(stencil_i18n::tr!("prefs.host.connected"), None, Some(item.state.describe()))
+		},
+		HostState::Verify(_) => {
+			(stencil_i18n::tr!("prefs.host.waiting_for_you"), None, Some(item.state.describe()))
+		},
+		HostState::Reconnecting { error, .. } => (
+			stencil_i18n::tr!("prefs.host.reconnecting"),
+			(!error.is_empty()).then(|| error.clone()),
+			Some(String::new()),
+		),
 		HostState::Failed(error) => (
 			stencil_i18n::tr!("prefs.host.disconnected"),
 			Some(error.clone()),

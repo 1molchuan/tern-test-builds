@@ -200,7 +200,11 @@ fn failure(method: &str, error: &zbus::Error) -> HostError {
 		return HostError::Locked(stencil_i18n::tr!("secret_error.locked").into_owned());
 	}
 	tracing::warn!(method, %error, "the Secret Service failed");
-	HostError::Failed(stencil_i18n::tr!("secret_error.service_failed", method = method, error = error.to_string()))
+	HostError::Failed(stencil_i18n::tr!(
+		"secret_error.service_failed",
+		method = method,
+		error = error.to_string()
+	))
 }
 
 /// The connection to the Secret Service, opening it and its session the
@@ -302,7 +306,10 @@ fn prompt_through(bus: &Bus, prompt: &OwnedObjectPath) -> Result<(), HostError> 
 		})
 		.map_err(|error| {
 			tracing::warn!(%error, "cannot start the secret prompt thread");
-			HostError::Failed(stencil_i18n::tr!("secret_error.prompt_failed", error = error.to_string()))
+			HostError::Failed(stencil_i18n::tr!(
+				"secret_error.prompt_failed",
+				error = error.to_string()
+			))
 		})?;
 	bus.call_unit(prompt.as_str(), PROMPT, "Prompt", &("",))?;
 	match rx.recv_timeout(PROMPT_TIMEOUT) {
@@ -343,7 +350,9 @@ fn default_collection(bus: &Bus) -> Result<OwnedObjectPath, HostError> {
 	prompt_through(bus, &prompt)?;
 	let collection = alias()?;
 	if collection.as_str() == NO_OBJECT {
-		return Err(HostError::Failed(stencil_i18n::tr!("secret_error.no_default_keyring").into_owned()));
+		return Err(HostError::Failed(
+			stencil_i18n::tr!("secret_error.no_default_keyring").into_owned(),
+		));
 	}
 	Ok(collection)
 }
@@ -358,7 +367,11 @@ pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, HostError> {
 	Ok(Some(match stored.strip_prefix(MARKER.as_bytes()) {
 		// Text stored by hand (`secret-tool store`) may end with a newline.
 		Some(digits) => hex::decode(digits.trim_ascii()).ok_or_else(|| {
-			HostError::Failed(stencil_i18n::tr!("secret_error.corrupt", service = service, account = account))
+			HostError::Failed(stencil_i18n::tr!(
+				"secret_error.corrupt",
+				service = service,
+				account = account
+			))
 		})?,
 		None => stored,
 	}))
@@ -411,7 +424,11 @@ fn key(service: &str, create: bool) -> Result<Option<Key>, HostError> {
 	}
 	let key = match get(service, KEY_ACCOUNT)? {
 		Some(stored) => Key::try_from(stored.as_slice()).map_err(|_| {
-			HostError::Failed(stencil_i18n::tr!("secret_error.corrupt_key", account = KEY_ACCOUNT, service = service))
+			HostError::Failed(stencil_i18n::tr!(
+				"secret_error.corrupt_key",
+				account = KEY_ACCOUNT,
+				service = service
+			))
 		})?,
 		None if create => {
 			let mut key = Key::default();
@@ -427,8 +444,9 @@ fn key(service: &str, create: bool) -> Result<Option<Key>, HostError> {
 
 /// Encrypts `plain` with `service`'s key (created on first use).
 pub fn encrypt(service: &str, plain: &[u8]) -> Result<Vec<u8>, HostError> {
-	let key =
-		key(service, true)?.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("secret_error.no_key", account = KEY_ACCOUNT)))?;
+	let key = key(service, true)?.ok_or_else(|| {
+		HostError::Failed(stencil_i18n::tr!("secret_error.no_key", account = KEY_ACCOUNT))
+	})?;
 	let mut nonce = [0; NONCE_LEN];
 	getrandom::fill(&mut nonce).map_err(|err| HostError::Failed(err.to_string()))?;
 	let mut sealed = Vec::with_capacity(OVERHEAD + plain.len());
@@ -437,7 +455,9 @@ pub fn encrypt(service: &str, plain: &[u8]) -> Result<Vec<u8>, HostError> {
 	sealed.extend_from_slice(plain);
 	let tag = Aes256Gcm::new(&key.into())
 		.encrypt_inout_detached(&nonce.into(), &[VERSION], (&mut sealed[1 + NONCE_LEN..]).into())
-		.map_err(|_| HostError::Failed(stencil_i18n::tr!("secret_error.message_too_long").into_owned()))?;
+		.map_err(|_| {
+			HostError::Failed(stencil_i18n::tr!("secret_error.message_too_long").into_owned())
+		})?;
 	sealed.extend_from_slice(&tag);
 	Ok(sealed)
 }

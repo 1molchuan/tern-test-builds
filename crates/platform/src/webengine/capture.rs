@@ -235,7 +235,9 @@ fn still(
 /// frame of `size` CSS px at: `scale` within [`SCALES`], lowered to fit
 /// [`MAX_FRAME`] while that stays within them.
 fn frame_scale(scale: f64, size: DSize) -> f64 {
-	scale.min(MAX_FRAME / size.w.max(size.h)).clamp(SCALES.0, SCALES.1)
+	scale
+		.min(MAX_FRAME / size.w.max(size.h))
+		.clamp(SCALES.0, SCALES.1)
 }
 
 /// Whether `image` is a frame of the page laid out at `layout` (CSS px,
@@ -355,7 +357,9 @@ fn grab(
 			});
 		}),
 	);
-	web.present.borrow_mut().grab(Some(f64::from(layout.0) / f64::from(layout.1)));
+	web.present
+		.borrow_mut()
+		.grab(Some(f64::from(layout.0) / f64::from(layout.1)));
 	if relaid {
 		web.with_page(|page| page.resize(layout.0, layout.1, layout.2));
 	}

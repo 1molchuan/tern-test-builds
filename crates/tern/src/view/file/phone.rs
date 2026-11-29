@@ -140,9 +140,10 @@ pub fn phone_top(app: &Tern, pane: u64) -> Option<(String, String, Option<&'stat
 			(stencil_i18n::tr!("files_carly.file_phone.couldn_t_save").into_owned(), Some("bad"))
 		},
 		(_, Some((line, tone))) => (line.into_owned(), tone),
-		(Some(d), None) if d.read_only.is_some() => {
-			(stencil_i18n::tr!("files_carly.file_phone.read_only_folder", folder = folder(&block.file)), None)
-		},
+		(Some(d), None) if d.read_only.is_some() => (
+			stencil_i18n::tr!("files_carly.file_phone.read_only_folder", folder = folder(&block.file)),
+			None,
+		),
 		_ => (fact(app, pane).unwrap_or_else(|| folder(&block.file)), None),
 	};
 	Some((name, sub, tone))

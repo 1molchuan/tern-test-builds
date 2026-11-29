@@ -574,10 +574,15 @@ fn quiet(q: &Quiet) -> Other {
 /// An account's name split for its row: the local part and `@domain` of an
 /// email, a login whole, else `Account n`.
 fn who(who: Option<&str>, n: usize) -> (String, String) {
-	who.map_or_else(|| (tr!(
-		"widgets.cards_usage.account",
-		value = stencil_i18n::Arg::display(&(n + 1)),
-	), String::new()), who_parts)
+	who.map_or_else(
+		|| {
+			(
+				tr!("widgets.cards_usage.account", value = stencil_i18n::Arg::display(&(n + 1)),),
+				String::new(),
+			)
+		},
+		who_parts,
+	)
 }
 
 /// `who` as its local part and `@domain` (a login: whole, no domain).

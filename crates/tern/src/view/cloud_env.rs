@@ -1154,14 +1154,12 @@ fn sync(app: &mut Tern) {
 	);
 	show(ui, n.empty, loaded && env.is_none());
 	let agent = match status {
-		EnvStatus::NotBuilt if loaded => Some((
-			tr!("stage.cloud_env.agent_start"),
-			tr!("stage.cloud_env.agent_start_hint"),
-		)),
-		EnvStatus::Failed { .. } => Some((
-			tr!("stage.cloud_env.agent_fix"),
-			tr!("stage.cloud_env.agent_fix_hint"),
-		)),
+		EnvStatus::NotBuilt if loaded => {
+			Some((tr!("stage.cloud_env.agent_start"), tr!("stage.cloud_env.agent_start_hint")))
+		},
+		EnvStatus::Failed { .. } => {
+			Some((tr!("stage.cloud_env.agent_fix"), tr!("stage.cloud_env.agent_fix_hint")))
+		},
 		_ => None,
 	};
 	show(ui, n.agent, agent.is_some());

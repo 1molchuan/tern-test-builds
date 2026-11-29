@@ -2636,11 +2636,11 @@ fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 				tr!("sqlite.database.cancel"),
 			],
 		),
-		[(_, _, false)] => {
-			(tr!("sqlite.database.close_this_in_memory_database").into_owned(), tr!("sqlite.database.all_of_its_data_is_lost"), vec![
-				tr!("sqlite.database.close"), tr!("sqlite.database.cancel"),
-			])
-		},
+		[(_, _, false)] => (
+			tr!("sqlite.database.close_this_in_memory_database").into_owned(),
+			tr!("sqlite.database.all_of_its_data_is_lost"),
+			vec![tr!("sqlite.database.close"), tr!("sqlite.database.cancel")],
+		),
 		many if writes => (
 			tr!(
 				"sqlite.database.value_databases_have_unwritten_changes_write_them",
@@ -2653,11 +2653,14 @@ fn ask_close(app: &mut Tern, blocks: &[u64], then: Then) -> bool {
 				tr!("sqlite.database.cancel"),
 			],
 		),
-		many => {
-			(tr!("sqlite.database.close_value_in_memory_databases", value = stencil_i18n::Arg::display(&(many.len()))), tr!("sqlite.database.all_of_their_data_is_lost"), vec![
-				tr!("sqlite.database.close"), tr!("sqlite.database.cancel"),
-			])
-		},
+		many => (
+			tr!(
+				"sqlite.database.close_value_in_memory_databases",
+				value = stencil_i18n::Arg::display(&(many.len()))
+			),
+			tr!("sqlite.database.all_of_their_data_is_lost"),
+			vec![tr!("sqlite.database.close"), tr!("sqlite.database.cancel")],
+		),
 	};
 	let cancel = buttons.len() - 1;
 	let message = MessageBox {

@@ -94,7 +94,10 @@ unsafe extern "C" {
 pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), HostError> {
 	for scheme in &associations.schemes {
 		if !valid_scheme(&scheme.scheme) {
-			return Err(HostError::Failed(stencil_i18n::tr!("association_error.invalid_url_scheme", scheme = &scheme.scheme)));
+			return Err(HostError::Failed(stencil_i18n::tr!(
+				"association_error.invalid_url_scheme",
+				scheme = &scheme.scheme
+			)));
 		}
 	}
 	let home = home();
@@ -103,8 +106,9 @@ pub fn register(app: &AppIdentity, associations: &Associations) -> Result<(), Ho
 		None => write_launcher(&home, app, associations)
 			.map_err(|error| failed("creating the launcher", &error))?,
 	};
-	let bundle_url = NSURL::from_file_path(&bundle)
-		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("shell.invalid_path", path = bundle.to_string_lossy())))?;
+	let bundle_url = NSURL::from_file_path(&bundle).ok_or_else(|| {
+		HostError::Failed(stencil_i18n::tr!("shell.invalid_path", path = bundle.to_string_lossy()))
+	})?;
 	let bundle_ref: &AnyObject = &bundle_url;
 	// SAFETY: NSURL is toll-free bridged to CFURL; the URL outlives the call.
 	let status = unsafe { LSRegisterURL(std::ptr::from_ref(bundle_ref).cast(), 1) };
@@ -696,12 +700,17 @@ fn set_default_handler(app: &NSURL, scheme: &str) -> Result<(), HostError> {
 	};
 	match outcome {
 		Some(None) => Ok(()),
-		Some(Some(message)) => {
-			Err(HostError::Failed(stencil_i18n::tr!("association_error.change_url_handler_failed", scheme = scheme, message = message)))
-		},
+		Some(Some(message)) => Err(HostError::Failed(stencil_i18n::tr!(
+			"association_error.change_url_handler_failed",
+			scheme = scheme,
+			message = message
+		))),
 		None => {
 			tracing::warn!("setting the default handler timed out");
-			Err(HostError::Failed(stencil_i18n::tr!("association_error.change_url_handler_timeout", scheme = scheme)))
+			Err(HostError::Failed(stencil_i18n::tr!(
+				"association_error.change_url_handler_timeout",
+				scheme = scheme
+			)))
 		},
 	}
 }

@@ -124,12 +124,13 @@ pub fn facts(app: &Tern, was: Option<&Facts>) -> Facts {
 	let snap = s.running.is_some() || was.is_none_or(|was| was.pane != s.pane);
 	let (tone, line) = match (&s.running, &s.last) {
 		(Some(line), _) => (None, Line::new(line.clone(), line.clone())),
-		(None, Some((0, took))) => {
-			(Some("ok"), Line::new(format!("✓ {took}"), tr!(
-				"widgets.pane.last_command_finished_in",
-				took = stencil_i18n::Arg::display(&took),
-			)))
-		},
+		(None, Some((0, took))) => (
+			Some("ok"),
+			Line::new(
+				format!("✓ {took}"),
+				tr!("widgets.pane.last_command_finished_in", took = stencil_i18n::Arg::display(&took),),
+			),
+		),
 		(None, Some((status, took))) => (
 			Some("bad"),
 			Line::new(

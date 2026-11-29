@@ -1287,15 +1287,23 @@ fn empty(app: &mut Tern, host: NodeId, f: &Frame, label: &str) {
 			tr!("git.review.no_unstaged_changes").into_owned(),
 			tr!("git.review.the_working_tree_is_clean").into_owned(),
 		),
-		Reading::Side(Side::Staged) => {
-			(Icon::Check, tr!("git.review.nothing_staged").into_owned(), tr!("git.review.files_you_stage_show_here").into_owned())
-		},
+		Reading::Side(Side::Staged) => (
+			Icon::Check,
+			tr!("git.review.nothing_staged").into_owned(),
+			tr!("git.review.files_you_stage_show_here").into_owned(),
+		),
 		Reading::Source(_) => match (&f.error, &f.detail) {
-			(Some(error), _) => (Icon::Warn, tr!("git.review.can_t_review_label", label = label), error.clone()),
-			(None, None) => (Icon::History, tr!("git.review.reading_label", label = label), String::new()),
-			(None, Some(_)) => {
-				(Icon::Check, tr!("git.review.no_changes").into_owned(), tr!("git.review.label_changes_no_files", label = label))
+			(Some(error), _) => {
+				(Icon::Warn, tr!("git.review.can_t_review_label", label = label), error.clone())
 			},
+			(None, None) => {
+				(Icon::History, tr!("git.review.reading_label", label = label), String::new())
+			},
+			(None, Some(_)) => (
+				Icon::Check,
+				tr!("git.review.no_changes").into_owned(),
+				tr!("git.review.label_changes_no_files", label = label),
+			),
 		},
 	};
 	Empty::default()

@@ -3691,13 +3691,14 @@ fn sync_head(
 			tr!("stage.stage.expand_picture_in_picture", keys = AsRef::<str>::as_ref(&keys)),
 			tr!("stage.stage.expand_picture_in_picture_2"),
 		),
-		None if head.zoomed => {
-			(stencil_tern_icons::Icon::Shrink, tr!(
-				"stage.stage.restore_pane",
-				keys = AsRef::<str>::as_ref(&keys),
-			), tr!("stage.stage.restore_pane_2"))
+		None if head.zoomed => (
+			stencil_tern_icons::Icon::Shrink,
+			tr!("stage.stage.restore_pane", keys = AsRef::<str>::as_ref(&keys),),
+			tr!("stage.stage.restore_pane_2"),
+		),
+		None => {
+			(stencil_tern_icons::Icon::Expand, Command::Zoom.title(), tr!("stage.stage.zoom_block"))
 		},
-		None => (stencil_tern_icons::Icon::Expand, Command::Zoom.title(), tr!("stage.stage.zoom_block")),
 	};
 	Component::<Tern>::mount(icon, ui, view.zoom);
 	ui.set_attr(view.zoom, "title", label);
@@ -3759,12 +3760,11 @@ fn sync_card(
 			view.shown = Some(card);
 			return;
 		},
-		Card::Exited(status, cwd) => {
-			(tr!(
-				"stage.stage.shell_exited_with_code",
-				status = *status,
-			), cwd.clone(), tr!("stage.stage.restart"))
-		},
+		Card::Exited(status, cwd) => (
+			tr!("stage.stage.shell_exited_with_code", status = *status,),
+			cwd.clone(),
+			tr!("stage.stage.restart"),
+		),
 		Card::Error(error, block) => (
 			if *block {
 				tr!("stage.stage.could_not_start_block").into_owned()

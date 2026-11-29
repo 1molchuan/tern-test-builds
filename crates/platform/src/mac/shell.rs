@@ -40,7 +40,10 @@ pub fn open_path(path: &Path) -> Result<(), HostError> {
 		Ok(())
 	} else {
 		tracing::debug!(path = %path.display(), "no application could open the path");
-		Err(HostError::Failed(stencil_i18n::tr!("shell.no_application", target = path.to_string_lossy())))
+		Err(HostError::Failed(stencil_i18n::tr!(
+			"shell.no_application",
+			target = path.to_string_lossy()
+		)))
 	}
 }
 
@@ -68,6 +71,7 @@ fn existing(path: &Path) -> Result<Retained<NSURL>, HostError> {
 
 /// The file URL of `path`.
 fn file_url(path: &Path) -> Result<Retained<NSURL>, HostError> {
-	NSURL::from_file_path(path)
-		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("shell.invalid_path", path = path.to_string_lossy())))
+	NSURL::from_file_path(path).ok_or_else(|| {
+		HostError::Failed(stencil_i18n::tr!("shell.invalid_path", path = path.to_string_lossy()))
+	})
 }

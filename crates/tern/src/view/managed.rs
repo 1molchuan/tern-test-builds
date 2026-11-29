@@ -367,12 +367,11 @@ fn reach(tool: &'static Tool, report: &Report) -> String {
 fn answer(app: &mut Tern, tool: &'static Tool, asked: &Asked, report: &Report) {
 	let name = tool.title;
 	let (level, text, sub) = match (asked, report) {
-		(Asked::Stop, Report { failed: Some(why), .. }) => {
-			(ToastLevel::Error, tr!(
-				"stage.managed.couldn_t_stop_managing",
-				name = AsRef::<str>::as_ref(&name),
-			), why.clone())
-		},
+		(Asked::Stop, Report { failed: Some(why), .. }) => (
+			ToastLevel::Error,
+			tr!("stage.managed.couldn_t_stop_managing", name = AsRef::<str>::as_ref(&name),),
+			why.clone(),
+		),
 		(Asked::Stop, _) => (
 			ToastLevel::Info,
 			tr!("stage.managed.tern_no_longer_manages", name = AsRef::<str>::as_ref(&name)),
@@ -384,18 +383,16 @@ fn answer(app: &mut Tern, tool: &'static Tool, asked: &Asked, report: &Report) {
 				(None, None) => String::new(),
 			},
 		),
-		(Asked::Install, Report { failed: Some(why), .. }) => {
-			(ToastLevel::Error, tr!(
-				"stage.managed.couldn_t_install",
-				name = AsRef::<str>::as_ref(&name),
-			), why.clone())
-		},
-		(Asked::Check(_), Report { failed: Some(why), .. }) => {
-			(ToastLevel::Error, tr!(
-				"stage.managed.couldn_t_check_for_updates",
-				name = AsRef::<str>::as_ref(&name),
-			), why.clone())
-		},
+		(Asked::Install, Report { failed: Some(why), .. }) => (
+			ToastLevel::Error,
+			tr!("stage.managed.couldn_t_install", name = AsRef::<str>::as_ref(&name),),
+			why.clone(),
+		),
+		(Asked::Check(_), Report { failed: Some(why), .. }) => (
+			ToastLevel::Error,
+			tr!("stage.managed.couldn_t_check_for_updates", name = AsRef::<str>::as_ref(&name),),
+			why.clone(),
+		),
 		(_, Report { waiting: Some(version), .. }) => (
 			ToastLevel::Info,
 			tr!(
@@ -562,10 +559,13 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 		);
 	}
 	match &report.busy {
-		Some(Busy::Checking) => return ("", Icon::Fetch, tr!(
-			"stage.managed.checking_for_updates",
-			name = AsRef::<str>::as_ref(&name),
-		)),
+		Some(Busy::Checking) => {
+			return (
+				"",
+				Icon::Fetch,
+				tr!("stage.managed.checking_for_updates", name = AsRef::<str>::as_ref(&name),),
+			);
+		},
 		Some(Busy::Downloading { version, received, total }) => {
 			let words = match received.saturating_mul(100).checked_div(*total) {
 				Some(percent) => tr!(
@@ -582,10 +582,13 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 			};
 			return ("", Icon::Download, words);
 		},
-		Some(Busy::Stopping) => return ("", Icon::Fetch, tr!(
-			"stage.managed.removing_tern_s",
-			name = AsRef::<str>::as_ref(&name),
-		)),
+		Some(Busy::Stopping) => {
+			return (
+				"",
+				Icon::Fetch,
+				tr!("stage.managed.removing_tern_s", name = AsRef::<str>::as_ref(&name),),
+			);
+		},
 		None => {},
 	}
 	if let Some(why) = &report.failed {
@@ -597,13 +600,15 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 		stencil_time::Format::PROSE,
 	);
 	match (&report.installed, &report.other) {
-		(_, Some(other)) if other.dev().is_some() => {
-			("", Icon::Info, tr!(
+		(_, Some(other)) if other.dev().is_some() => (
+			"",
+			Icon::Info,
+			tr!(
 				"stage.managed.runs_from",
 				name = AsRef::<str>::as_ref(&name),
 				other_words_other = other_words(other),
-			))
-		},
+			),
+		),
 		(_, None) if let Some(occupant) = report.occupant.as_ref().filter(|o| o.held()) => {
 			let tone = if report.managed && *occupant != Occupant::Dev {
 				"warn"
@@ -612,22 +617,26 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 			};
 			(tone, Icon::Info, occupant_words(tool, occupant, report.managed))
 		},
-		(Some(version), Some(other)) if report.managed && other.ahead => {
-			("warn", Icon::Warn, tr!(
+		(Some(version), Some(other)) if report.managed && other.ahead => (
+			"warn",
+			Icon::Warn,
+			tr!(
 				"stage.managed.installed_2",
 				name = AsRef::<str>::as_ref(&name),
 				version = stencil_i18n::Arg::display(&version),
 				reach_tool_report = reach(tool, report),
-			))
-		},
-		(Some(version), None) if report.managed && report.occupant.is_some() => {
-			("warn", Icon::Clock, tr!(
+			),
+		),
+		(Some(version), None) if report.managed && report.occupant.is_some() => (
+			"warn",
+			Icon::Clock,
+			tr!(
 				"stage.managed.installed_2",
 				name = AsRef::<str>::as_ref(&name),
 				version = stencil_i18n::Arg::display(&version),
 				reach_tool_report = reach(tool, report),
-			))
-		},
+			),
+		),
 		(Some(version), _) if report.managed && report.waiting.is_some() => (
 			"",
 			Icon::Clock,
@@ -675,14 +684,18 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 				checked = AsRef::<str>::as_ref(&checked),
 			),
 		),
-		(None, _) if report.managed => ("", Icon::Clock, tr!("stage.managed.not_installed_yet").into_owned()),
-		(_, Some(other)) => {
-			("", Icon::Info, tr!(
+		(None, _) if report.managed => {
+			("", Icon::Clock, tr!("stage.managed.not_installed_yet").into_owned())
+		},
+		(_, Some(other)) => (
+			"",
+			Icon::Info,
+			tr!(
 				"stage.managed.tern_doesn_t_manage_2",
 				name = AsRef::<str>::as_ref(&name),
 				other_words_other = other_words(other),
-			))
-		},
+			),
+		),
 		(_, None) if let Some(occupant) = &report.occupant => (
 			"",
 			Icon::Info,

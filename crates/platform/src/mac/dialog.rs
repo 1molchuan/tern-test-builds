@@ -112,15 +112,21 @@ pub fn answer(
 			})
 			.map(|entry| entry.sheet.clone())
 	});
-	let sheet = sheet.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()))?;
+	let sheet = sheet.ok_or_else(|| {
+		HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned())
+	})?;
 	let (window, response) = match (&sheet, answer) {
 		(Sheet::Open(panel, forced), DialogResponse::Open(paths)) => {
 			if paths.len() > 1 && !panel.allowsMultipleSelection() {
-				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.single_selection").into_owned()));
+				return Err(HostError::Failed(
+					stencil_i18n::tr!("dialog_error.single_selection").into_owned(),
+				));
 			}
 			let window = panel.sheetParent();
 			if window.is_none() {
-				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()));
+				return Err(HostError::Failed(
+					stencil_i18n::tr!("dialog_error.none_showing").into_owned(),
+				));
 			}
 			*forced.borrow_mut() = Some(paths.to_vec());
 			(window, NSModalResponseOK)
@@ -133,16 +139,20 @@ pub fn answer(
 					.map_err(|error| HostError::Failed(error.to_string()))?
 					.join(path)
 			};
-			let name = path
-				.file_name()
-				.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.missing_filename").into_owned()))?;
+			let name = path.file_name().ok_or_else(|| {
+				HostError::Failed(stencil_i18n::tr!("dialog_error.missing_filename").into_owned())
+			})?;
 			let directory = path
 				.parent()
 				.and_then(NSURL::from_directory_path)
-				.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.missing_directory").into_owned()))?;
+				.ok_or_else(|| {
+					HostError::Failed(stencil_i18n::tr!("dialog_error.missing_directory").into_owned())
+				})?;
 			let window = panel.sheetParent();
 			if window.is_none() {
-				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()));
+				return Err(HostError::Failed(
+					stencil_i18n::tr!("dialog_error.none_showing").into_owned(),
+				));
 			}
 			panel.setDirectoryURL(Some(&directory));
 			panel.setNameFieldStringValue(&NSString::from_str(&name.to_string_lossy()));
@@ -158,11 +168,15 @@ pub fn answer(
 				)));
 			}
 			if checked.is_some() && !alert.showsSuppressionButton() {
-				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.no_checkbox").into_owned()));
+				return Err(HostError::Failed(
+					stencil_i18n::tr!("dialog_error.no_checkbox").into_owned(),
+				));
 			}
 			let window = alert.window().sheetParent();
 			if window.is_none() {
-				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()));
+				return Err(HostError::Failed(
+					stencil_i18n::tr!("dialog_error.none_showing").into_owned(),
+				));
 			}
 			if let Some(checked) = checked
 				&& let Some(checkbox) = alert.suppressionButton()
@@ -183,13 +197,19 @@ pub fn answer(
 		},
 		(Sheet::Message(alert, _, cancel), DialogResponse::Cancel) => {
 			if cancel.is_none() {
-				return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.no_cancel").into_owned()));
+				return Err(HostError::Failed(
+					stencil_i18n::tr!("dialog_error.no_cancel").into_owned(),
+				));
 			}
 			(alert.window().sheetParent(), NSModalResponseCancel)
 		},
-		_ => return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.wrong_answer").into_owned())),
+		_ => {
+			return Err(HostError::Failed(stencil_i18n::tr!("dialog_error.wrong_answer").into_owned()));
+		},
 	};
-	let window = window.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned()))?;
+	let window = window.ok_or_else(|| {
+		HostError::Failed(stencil_i18n::tr!("dialog_error.none_showing").into_owned())
+	})?;
 	match sheet {
 		Sheet::Open(panel, _) => {
 			window.endSheet_returnCode(&panel, response);

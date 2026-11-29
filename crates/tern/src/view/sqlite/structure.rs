@@ -824,12 +824,18 @@ fn sync_bar(ui: &mut Ui<Tern>, view: &mut SqliteView) {
 	enable(ui, index, writable);
 	let object = item.as_ref().and_then(Item::object).map(|(k, _)| k);
 	let (m, d, can_m, can_d) = match (&item, object) {
-		(Some(Item::Schema(name)), _) => {
-			(tr!("sqlite.structure.modify").into_owned(), tr!("sqlite.structure.detach_database").into_owned(), false, name != "temp")
-		},
-		(_, Some(kind)) => {
-			(tr!("sqlite.structure.modify_value", value = stencil_i18n::Arg::display(&(kind.code()))), tr!("sqlite.structure.delete_value", value = stencil_i18n::Arg::display(&(kind.code()))), writable, writable)
-		},
+		(Some(Item::Schema(name)), _) => (
+			tr!("sqlite.structure.modify").into_owned(),
+			tr!("sqlite.structure.detach_database").into_owned(),
+			false,
+			name != "temp",
+		),
+		(_, Some(kind)) => (
+			tr!("sqlite.structure.modify_value", value = stencil_i18n::Arg::display(&(kind.code()))),
+			tr!("sqlite.structure.delete_value", value = stencil_i18n::Arg::display(&(kind.code()))),
+			writable,
+			writable,
+		),
 		_ => (
 			tr!("sqlite.structure.modify").into_owned(),
 			tr!("sqlite.structure.delete").into_owned(),

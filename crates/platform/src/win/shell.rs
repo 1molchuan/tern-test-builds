@@ -100,7 +100,10 @@ pub fn reveal(path: &Path) -> Result<(), HostError> {
 	// SAFETY: `absolute` is NUL-terminated; the list is freed below.
 	let item = unsafe { ILCreateFromPathW(WinPcwstr(absolute.as_ptr())) };
 	if item.is_null() {
-		return Err(HostError::Failed(stencil_i18n::tr!("shell.file_not_found", path = path.to_string_lossy())));
+		return Err(HostError::Failed(stencil_i18n::tr!(
+			"shell.file_not_found",
+			path = path.to_string_lossy()
+		)));
 	}
 	// SAFETY: with no children the item itself is selected in its folder;
 	// COM is initialized on this thread; `item` is freed exactly once.

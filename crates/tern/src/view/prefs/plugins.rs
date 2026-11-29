@@ -58,9 +58,13 @@ fn badge(status: &Status) -> (&'static str, String) {
 	match status {
 		Status::Ready => ("ok", stencil_i18n::tr!("prefs.plugins.ready").into_owned()),
 		Status::Disabled => ("", stencil_i18n::tr!("prefs.plugins.off").into_owned()),
-		Status::Failed(error) => {
-			("bad", stencil_i18n::tr!("prefs.plugins.failed_error", error = error.lines().next().unwrap_or_default()))
-		},
+		Status::Failed(error) => (
+			"bad",
+			stencil_i18n::tr!(
+				"prefs.plugins.failed_error",
+				error = error.lines().next().unwrap_or_default()
+			),
+		),
 	}
 }
 

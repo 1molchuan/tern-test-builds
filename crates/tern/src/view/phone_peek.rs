@@ -512,9 +512,12 @@ pub fn run_ended(app: &mut Tern, end: RunEnd) {
 	let RunEnd { pane, surface, id, shell, dir, how } = end;
 	let place = format!("{dir} · {}", shell.program());
 	let (level, text, sub, feel) = match how {
-		RunHow::Exited(Some(0)) => {
-			(ToastLevel::Success, tr!("phone.peek.ran_snippet", place = &place), String::new(), Haptic::Success)
-		},
+		RunHow::Exited(Some(0)) => (
+			ToastLevel::Success,
+			tr!("phone.peek.ran_snippet", place = &place),
+			String::new(),
+			Haptic::Success,
+		),
 		RunHow::Exited(Some(code)) => {
 			(ToastLevel::Error, tr!("phone.peek.snippet_exit", code = code), place, Haptic::Error)
 		},

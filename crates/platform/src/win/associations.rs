@@ -445,7 +445,12 @@ fn plan(app: &AppIdentity, associations: &Associations, exe: &Path) -> Result<Pl
 	let exe_name = exe
 		.file_name()
 		.and_then(|name| name.to_str())
-		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("association_error.no_executable_name", path = exe.to_string_lossy())))?;
+		.ok_or_else(|| {
+			HostError::Failed(stencil_i18n::tr!(
+				"association_error.no_executable_name",
+				path = exe.to_string_lossy()
+			))
+		})?;
 	let application = format!(r"{CLASSES}\Applications\{exe_name}");
 	plan.value(&application, "FriendlyAppName", Raw::sz(&app.name));
 	plan.value(&format!(r"{application}\shell\open\command"), "", Raw::sz(&open_file));
@@ -490,7 +495,10 @@ fn extension_of(extension: &str) -> Result<String, HostError> {
 	if valid {
 		Ok(extension.to_lowercase())
 	} else {
-		Err(HostError::Failed(stencil_i18n::tr!("association_error.invalid_extension", extension = format!("{extension:?}"))))
+		Err(HostError::Failed(stencil_i18n::tr!(
+			"association_error.invalid_extension",
+			extension = format!("{extension:?}")
+		)))
 	}
 }
 
@@ -505,7 +513,10 @@ fn check_app_id(id: &str) -> Result<(), HostError> {
 	{
 		Ok(())
 	} else {
-		Err(HostError::Failed(stencil_i18n::tr!("association_error.invalid_app_id", id = format!("{id:?}"))))
+		Err(HostError::Failed(stencil_i18n::tr!(
+			"association_error.invalid_app_id",
+			id = format!("{id:?}")
+		)))
 	}
 }
 
@@ -517,7 +528,10 @@ fn check_scheme(scheme: &str) -> Result<(), HostError> {
 	let valid = bytes.next().is_some_and(|b| b.is_ascii_lowercase())
 		&& bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"+-.".contains(&b));
 	if !valid {
-		return Err(HostError::Failed(stencil_i18n::tr!("association_error.invalid_scheme", scheme = format!("{scheme:?}"))));
+		return Err(HostError::Failed(stencil_i18n::tr!(
+			"association_error.invalid_scheme",
+			scheme = format!("{scheme:?}")
+		)));
 	}
 	if PROTECTED.contains(&scheme) {
 		return Err(HostError::Failed(format!(
@@ -590,7 +604,12 @@ fn command(exe: &Path, flag: &str, target: &str) -> Result<String, HostError> {
 	let exe = exe
 		.to_str()
 		.filter(|exe| !exe.contains('\0'))
-		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("association_error.unusable_executable_path", path = exe.to_string_lossy())))?;
+		.ok_or_else(|| {
+			HostError::Failed(stencil_i18n::tr!(
+				"association_error.unusable_executable_path",
+				path = exe.to_string_lossy()
+			))
+		})?;
 	Ok(format!("{} {flag} {}", quote(exe), quote(target)))
 }
 
@@ -600,7 +619,12 @@ fn icon(path: &Path) -> Result<String, HostError> {
 	let text = path
 		.to_str()
 		.filter(|text| !text.contains(['\0', '"']))
-		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("association_error.unusable_icon_path", path = path.to_string_lossy())))?;
+		.ok_or_else(|| {
+			HostError::Failed(stencil_i18n::tr!(
+				"association_error.unusable_icon_path",
+				path = path.to_string_lossy()
+			))
+		})?;
 	Ok(format!("\"{text}\",0"))
 }
 

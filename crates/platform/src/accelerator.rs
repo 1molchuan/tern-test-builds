@@ -202,11 +202,9 @@ impl Accelerator {
 	pub fn label(self, keymap: Keymap) -> String {
 		let m = self.modifiers(keymap);
 		let (mods, separator, repeat_separator) = match keymap {
-			Keymap::Apple => (
-				[(m.secondary, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.primary, "⌘")],
-				"",
-				"",
-			),
+			Keymap::Apple => {
+				([(m.secondary, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.primary, "⌘")], "", "")
+			},
 			Keymap::Pc => (
 				[
 					(m.primary, "accelerator.ctrl"),

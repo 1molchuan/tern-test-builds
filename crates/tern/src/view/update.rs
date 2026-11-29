@@ -432,10 +432,15 @@ pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
 				)
 			),
 		),
-		Some(Status::Checking) => ("", Icon::Fetch, stencil_i18n::tr!("core.update_view.checking_for_updates").into_owned()),
-		Some(Status::Waiting) => {
-			("", Icon::Clock, stencil_i18n::tr!("core.update_view.an_update_is_on_its_way_downloading_in_a").into_owned())
+		Some(Status::Checking) => {
+			("", Icon::Fetch, stencil_i18n::tr!("core.update_view.checking_for_updates").into_owned())
 		},
+		Some(Status::Waiting) => (
+			"",
+			Icon::Clock,
+			stencil_i18n::tr!("core.update_view.an_update_is_on_its_way_downloading_in_a")
+				.into_owned(),
+		),
 		Some(Status::Downloading { release, received, total }) => {
 			let words = match received.saturating_mul(100).checked_div(*total) {
 				Some(percent) => stencil_i18n::tr!(
@@ -464,9 +469,14 @@ pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
 			};
 			("", Icon::Download, words)
 		},
-		Some(Status::Ready(release) | Status::Installed(release)) => {
-			("ok", Icon::Download, stencil_i18n::tr!("core.update_view.value1_is_ready_restart_to_update", value1 = stencil_i18n::Arg::display(&(release.label()))))
-		},
+		Some(Status::Ready(release) | Status::Installed(release)) => (
+			"ok",
+			Icon::Download,
+			stencil_i18n::tr!(
+				"core.update_view.value1_is_ready_restart_to_update",
+				value1 = stencil_i18n::Arg::display(&(release.label()))
+			),
+		),
 		Some(Status::Failed(message)) => ("warn", Icon::Warn, message.clone()),
 		Some(Status::Unsupported(message)) => ("", Icon::Info, message.clone()),
 	}

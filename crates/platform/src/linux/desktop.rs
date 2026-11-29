@@ -114,7 +114,10 @@ pub fn open_url(url: &str) -> Result<(), HostError> {
 /// Opens `path` with its default app (`xdg-open`).
 pub fn open_path(path: &Path) -> Result<(), HostError> {
 	if !path.exists() {
-		return Err(HostError::Failed(stencil_i18n::tr!("shell.missing_file", path = path.to_string_lossy())));
+		return Err(HostError::Failed(stencil_i18n::tr!(
+			"shell.missing_file",
+			path = path.to_string_lossy()
+		)));
 	}
 	spawn("xdg-open", &[&path.to_string_lossy()])
 }
@@ -124,7 +127,10 @@ pub fn open_path(path: &Path) -> Result<(), HostError> {
 /// its folder instead.
 pub fn reveal_path(desktop: Option<&Desktop>, path: &Path) -> Result<(), HostError> {
 	if !path.exists() {
-		return Err(HostError::Failed(stencil_i18n::tr!("shell.missing_file", path = path.to_string_lossy())));
+		return Err(HostError::Failed(stencil_i18n::tr!(
+			"shell.missing_file",
+			path = path.to_string_lossy()
+		)));
 	}
 	let path = std::path::absolute(path)
 		.map_err(|err| HostError::Failed(format!("{}: {err}", path.display())))?;

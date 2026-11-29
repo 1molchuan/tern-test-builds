@@ -32,10 +32,14 @@ pub fn open_url(url: &str) -> Result<(), HostError> {
 /// Shows `path` in the Files app (`shareddocuments:` URLs).
 pub fn reveal(path: &Path) -> Result<(), HostError> {
 	if !path.exists() {
-		return Err(HostError::Failed(stencil_i18n::tr!("shell.no_such_file", path = path.to_string_lossy())));
+		return Err(HostError::Failed(stencil_i18n::tr!(
+			"shell.no_such_file",
+			path = path.to_string_lossy()
+		)));
 	}
-	let file = NSURL::from_file_path(path)
-		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("shell.not_file_url", path = path.to_string_lossy())))?;
+	let file = NSURL::from_file_path(path).ok_or_else(|| {
+		HostError::Failed(stencil_i18n::tr!("shell.not_file_url", path = path.to_string_lossy()))
+	})?;
 	let address = file.absoluteString().map_or_default(|a| a.to_string());
 	let files = address.replacen("file://", "shareddocuments://", 1);
 	open_url(&files)

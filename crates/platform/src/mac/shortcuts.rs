@@ -200,14 +200,24 @@ thread_local! {
 /// can be.
 pub fn register(owner: &StencilView, accelerator: Accelerator) -> Result<(), HostError> {
 	if accelerator.double_tapped().is_some() {
-		return Err(HostError::Failed(stencil_i18n::tr!("shortcut_error.double_tap", accelerator = accelerator.to_string())));
+		return Err(HostError::Failed(stencil_i18n::tr!(
+			"shortcut_error.double_tap",
+			accelerator = accelerator.to_string()
+		)));
 	}
-	let combo = hot_key(accelerator, layout_key)
-		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("shortcut_error.unavailable_key", accelerator = accelerator.to_string())))?;
+	let combo = hot_key(accelerator, layout_key).ok_or_else(|| {
+		HostError::Failed(stencil_i18n::tr!(
+			"shortcut_error.unavailable_key",
+			accelerator = accelerator.to_string()
+		))
+	})?;
 	HOT_KEYS.with(|registry| {
 		let mut registry = registry.borrow_mut();
 		if registry.keys.iter().any(|key| key.combo == combo) {
-			return Err(HostError::Failed(stencil_i18n::tr!("shortcut_error.already_registered", accelerator = accelerator.to_string())));
+			return Err(HostError::Failed(stencil_i18n::tr!(
+				"shortcut_error.already_registered",
+				accelerator = accelerator.to_string()
+			)));
 		}
 		// SAFETY: the application event target exists for the life of the
 		// process.
@@ -222,7 +232,10 @@ pub fn register(owner: &StencilView, accelerator: Accelerator) -> Result<(), Hos
 			};
 			if status != NO_ERR {
 				tracing::warn!(status, "cannot install the hot key handler");
-				return Err(HostError::Failed(stencil_i18n::tr!("shortcut_error.install_handler", status = status)));
+				return Err(HostError::Failed(stencil_i18n::tr!(
+					"shortcut_error.install_handler",
+					status = status
+				)));
 			}
 			registry.handler = true;
 		}
@@ -243,11 +256,17 @@ pub fn register(owner: &StencilView, accelerator: Accelerator) -> Result<(), Hos
 			(NO_ERR, Some(handle)) => handle,
 			(EVENT_HOT_KEY_EXISTS_ERR, _) => {
 				tracing::debug!("hot key is taken by another app");
-				return Err(HostError::Failed(stencil_i18n::tr!("shortcut_error.taken", accelerator = accelerator.to_string())));
+				return Err(HostError::Failed(stencil_i18n::tr!(
+					"shortcut_error.taken",
+					accelerator = accelerator.to_string()
+				)));
 			},
 			(status, _) => {
 				tracing::warn!(status, "cannot register the hot key");
-				return Err(HostError::Failed(stencil_i18n::tr!("shortcut_error.register_key", status = status)));
+				return Err(HostError::Failed(stencil_i18n::tr!(
+					"shortcut_error.register_key",
+					status = status
+				)));
 			},
 		};
 		tracing::debug!(id, "hot key registered");

@@ -947,11 +947,9 @@ fn font_typed(app: &mut Tern, input: NodeId, style: FontStyle) {
 /// sentence's start and within one.
 const fn font_keys(style: FontStyle) -> (&'static str, &'static str, &'static str) {
 	match style {
-		FontStyle::Regular => (
-			"prefs.appearance.font",
-			"prefs.appearance.grid_subject",
-			"prefs.appearance.grid_inline",
-		),
+		FontStyle::Regular => {
+			("prefs.appearance.font", "prefs.appearance.grid_subject", "prefs.appearance.grid_inline")
+		},
 		FontStyle::Bold => (
 			"prefs.appearance.bold_font",
 			"prefs.appearance.bold_subject",
@@ -1504,9 +1502,14 @@ fn theme_list(app: &mut Tern, sec: NodeId) {
 		omp(false).map_or("", |t| t.name.as_str())
 	);
 	let entries: Vec<(Option<usize>, String, Option<String>, crate::themes::Variant)> =
-		std::iter::once(
-			omp(dark).map(|t| (None, stencil_i18n::tr!("prefs.appearance.following_omp").into_owned(), Some(follow), t.variant)),
-		)
+		std::iter::once(omp(dark).map(|t| {
+			(
+				None,
+				stencil_i18n::tr!("prefs.appearance.following_omp").into_owned(),
+				Some(follow),
+				t.variant,
+			)
+		}))
 		.flatten()
 		.chain(rows.into_iter().filter_map(|(i, recent)| {
 			let t = themes.get(i)?;

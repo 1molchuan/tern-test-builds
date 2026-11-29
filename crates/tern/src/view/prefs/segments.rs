@@ -198,13 +198,7 @@ fn segment(name: &str) -> Option<&'static dyn Segment> {
 /// its family; an element this Tern doesn't know keeps its name.
 fn describe(name: &str) -> (Cow<'static, str>, Cow<'static, str>, Option<Family>) {
 	segment(name).map_or_else(
-		|| {
-			(
-				Cow::Owned(name.to_owned()),
-				stencil_i18n::tr!("prefs.segments.unknown_segment"),
-				None,
-			)
-		},
+		|| (Cow::Owned(name.to_owned()), stencil_i18n::tr!("prefs.segments.unknown_segment"), None),
 		|s| (s.title(), s.about(), Some(s.family())),
 	)
 }

@@ -268,7 +268,13 @@ fn key(service: &str, create: bool) -> Result<Option<Key>, HostError> {
 	let parse = |stored: Option<Vec<u8>>| {
 		stored
 			.and_then(|stored| Key::try_from(stored.as_slice()).ok())
-			.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("secret_error.corrupt_key", account = KEY_ACCOUNT, service = service)))
+			.ok_or_else(|| {
+				HostError::Failed(stencil_i18n::tr!(
+					"secret_error.corrupt_key",
+					account = KEY_ACCOUNT,
+					service = service
+				))
+			})
 	};
 	let key = match get(service, KEY_ACCOUNT)? {
 		Some(stored) => parse(Some(stored))?,
@@ -296,7 +302,9 @@ fn seal(key: &Key, nonce: [u8; NONCE_LEN], plain: &[u8]) -> Result<Vec<u8>, Host
 	sealed.extend_from_slice(plain);
 	let tag = Aes256Gcm::new(key.into())
 		.encrypt_inout_detached(&nonce.into(), &[VERSION], (&mut sealed[1 + NONCE_LEN..]).into())
-		.map_err(|_| HostError::Failed(stencil_i18n::tr!("secret_error.message_too_long").into_owned()))?;
+		.map_err(|_| {
+			HostError::Failed(stencil_i18n::tr!("secret_error.message_too_long").into_owned())
+		})?;
 	sealed.extend_from_slice(&tag);
 	Ok(sealed)
 }
@@ -321,8 +329,9 @@ fn open(key: &Key, sealed: &[u8]) -> Result<Vec<u8>, HostError> {
 
 /// Encrypts `plain` with `service`'s key (created on first use).
 pub fn encrypt(service: &str, plain: &[u8]) -> Result<Vec<u8>, HostError> {
-	let key =
-		key(service, true)?.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("secret_error.no_key", account = KEY_ACCOUNT)))?;
+	let key = key(service, true)?.ok_or_else(|| {
+		HostError::Failed(stencil_i18n::tr!("secret_error.no_key", account = KEY_ACCOUNT))
+	})?;
 	let mut nonce = [0; NONCE_LEN];
 	random(&mut nonce)?;
 	seal(&key, nonce, plain)
@@ -333,7 +342,8 @@ pub fn decrypt(service: &str, cipher: &[u8]) -> Result<Vec<u8>, HostError> {
 	if cipher.len() < OVERHEAD || cipher[0] != VERSION {
 		return Err(HostError::Failed(stencil_i18n::tr!("secret_error.foreign").into_owned()));
 	}
-	let key = key(service, false)?.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("secret_error.foreign").into_owned()))?;
+	let key = key(service, false)?
+		.ok_or_else(|| HostError::Failed(stencil_i18n::tr!("secret_error.foreign").into_owned()))?;
 	open(&key, cipher)
 }
 

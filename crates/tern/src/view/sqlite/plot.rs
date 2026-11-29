@@ -720,9 +720,10 @@ fn show(ui: &mut Ui<Tern>, plot: &mut PlotView) {
 			None => {
 				(tr!("sqlite.plot.nothing_to_plot"), tr!("sqlite.plot.browse_a_table_or_run_a_query"))
 			},
-			Some(_) => {
-				(tr!("sqlite.plot.no_rows_to_plot"), tr!("sqlite.plot.the_table_or_result_is_empty_there"))
-			},
+			Some(_) => (
+				tr!("sqlite.plot.no_rows_to_plot"),
+				tr!("sqlite.plot.the_table_or_result_is_empty_there"),
+			),
 		};
 		ui.set_text(plot.empty_t, &t);
 		ui.set_text(plot.empty_s, &s);

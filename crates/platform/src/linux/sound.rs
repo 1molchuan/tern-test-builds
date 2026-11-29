@@ -155,8 +155,13 @@ fn chunk_bytes(pcm: &Pcm<'_>) -> usize {
 /// can play them. A sound server that refuses the stream is logged.
 pub fn play(window: u64, key: &'static str, sound: Sound) -> Result<(), HostError> {
 	let pulse = PULSE.as_ref().ok_or(HostError::Unsupported)?;
-	let pcm =
-		Pcm::parse(sound.data).map_err(|err| HostError::Failed(stencil_i18n::tr!("sound_error.invalid_sound", key = key, reason = err.to_string())))?;
+	let pcm = Pcm::parse(sound.data).map_err(|err| {
+		HostError::Failed(stencil_i18n::tr!(
+			"sound_error.invalid_sound",
+			key = key,
+			reason = err.to_string()
+		))
+	})?;
 	stop(window, key);
 	let samples = Samples::of(&pcm, sound.clamped_volume());
 	let done = Arc::new(AtomicBool::new(false));
@@ -166,7 +171,9 @@ pub fn play(window: u64, key: &'static str, sound: Sound) -> Result<(), HostErro
 			play_stream(pulse, key, &pcm, &samples, sound.looped, &flag);
 			flag.store(true, Ordering::Release);
 		})
-		.map_err(|err| HostError::Failed(stencil_i18n::tr!("sound_error.thread", reason = err.to_string())))?;
+		.map_err(|err| {
+			HostError::Failed(stencil_i18n::tr!("sound_error.thread", reason = err.to_string()))
+		})?;
 	PLAYING.with_borrow_mut(|playing| {
 		playing.retain(|_, done| !done.load(Ordering::Acquire));
 		playing.insert((window, key), done);

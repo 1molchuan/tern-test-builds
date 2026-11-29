@@ -1180,7 +1180,9 @@ impl Inner {
 				}
 			},
 			WebCall::Dialog { .. } => match self.drive.dialog.take() {
-				Dialog::None => return Some(Err(stencil_i18n::tr!("web_error.no_open_dialog").into_owned())),
+				Dialog::None => {
+					return Some(Err(stencil_i18n::tr!("web_error.no_open_dialog").into_owned()));
+				},
 				Dialog::Answered => return Some(Ok(WebAnswer::Done)),
 				Dialog::Held => {},
 			},

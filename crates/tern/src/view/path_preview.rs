@@ -514,12 +514,18 @@ fn acts(app: &Tern, target: &Target) -> Vec<(String, Icon, bool, Act)> {
 			));
 			if browser::is_web(url) {
 				rows.push(match app.session.settings.link_target {
-					LinkTarget::Tern => {
-						(tr!("phone.path_preview.open_in_browser").into_owned(), Icon::Open, false, Act::OpenBrowser)
-					},
-					LinkTarget::Browser => {
-						(tr!("phone.path_preview.open_in_tern").into_owned(), Icon::Globe, false, Act::OpenTern)
-					},
+					LinkTarget::Tern => (
+						tr!("phone.path_preview.open_in_browser").into_owned(),
+						Icon::Open,
+						false,
+						Act::OpenBrowser,
+					),
+					LinkTarget::Browser => (
+						tr!("phone.path_preview.open_in_tern").into_owned(),
+						Icon::Globe,
+						false,
+						Act::OpenTern,
+					),
 				});
 			}
 			rows.push((

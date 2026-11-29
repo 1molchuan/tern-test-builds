@@ -712,20 +712,17 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 	// back for it, or a link's request, would vanish without a word.
 	if matches!(result, DialogResult::Unshown) {
 		let unasked = match ask {
-			Ask::Paste { .. } => Some((
-				&tr!("stage.ask.paste_prompt_missing"),
-				&tr!("stage.ask.paste_prompt_install"),
-			)),
+			Ask::Paste { .. } => {
+				Some((&tr!("stage.ask.paste_prompt_missing"), &tr!("stage.ask.paste_prompt_install")))
+			},
 			#[cfg(desktop)]
-			Ask::Resume { .. } => Some((
-				&tr!("stage.ask.resume_prompt_missing"),
-				&tr!("stage.ask.link_prompt_install"),
-			)),
+			Ask::Resume { .. } => {
+				Some((&tr!("stage.ask.resume_prompt_missing"), &tr!("stage.ask.link_prompt_install")))
+			},
 			#[cfg(native)]
-			Ask::Pair(_) => Some((
-				&tr!("stage.ask.pair_prompt_missing"),
-				&tr!("stage.ask.link_prompt_install"),
-			)),
+			Ask::Pair(_) => {
+				Some((&tr!("stage.ask.pair_prompt_missing"), &tr!("stage.ask.link_prompt_install")))
+			},
 			_ => None,
 		};
 		if let Some((title, detail)) = unasked {

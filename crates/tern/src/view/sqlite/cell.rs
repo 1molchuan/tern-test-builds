@@ -1936,10 +1936,13 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			})),
 			(Job::Eval(_, cell), Reply::Value(value)) => Err(Box::new((cell, value))),
 			#[cfg(native)]
-			(Job::Load(..), other) => Ok(Err(tr!("sqlite.cell.unexpected_reply_other", other = format!("{:?}", other)))),
-			(Job::Eval(_, cell), other) => {
-				Err(Box::new((cell, Err(tr!("sqlite.cell.unexpected_reply_other", other = format!("{:?}", other))))))
+			(Job::Load(..), other) => {
+				Ok(Err(tr!("sqlite.cell.unexpected_reply_other", other = format!("{:?}", other))))
 			},
+			(Job::Eval(_, cell), other) => Err(Box::new((
+				cell,
+				Err(tr!("sqlite.cell.unexpected_reply_other", other = format!("{:?}", other))),
+			))),
 		});
 	}
 	let any = !landed.is_empty();

@@ -1115,9 +1115,11 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 	let subscribed = subscribe(weak, id, &controller, &web, file, keys);
 	if let Err(e) = &subscribed {
 		tracing::warn!(id = id.0, code = e.code().0, error = %e, "WebView2 refused its handlers");
-		report(weak, id, WebViewEvent::Failed(
-			stencil_i18n::tr!("webview.windows_handlers").into_owned(),
-		));
+		report(
+			weak,
+			id,
+			WebViewEvent::Failed(stencil_i18n::tr!("webview.windows_handlers").into_owned()),
+		);
 	}
 	#[cfg(feature = "webview-drive")]
 	let driver;

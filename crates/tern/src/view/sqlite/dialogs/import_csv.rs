@@ -1290,15 +1290,28 @@ fn layout(ui: &mut Ui<Tern>, d: &ImportCsv) {
 			.set_disabled(ui, e.state.done() || d.run.is_some());
 		let (note, title) = match &e.state {
 			FileState::Waiting => (String::new(), String::new()),
-			FileState::Similar => {
-				(tr!("sqlite.dialogs_import_csv.matches").into_owned(), tr!("sqlite.dialogs_import_csv.same_columns_as_the_selected_file").into_owned())
+			FileState::Similar => (
+				tr!("sqlite.dialogs_import_csv.matches").into_owned(),
+				tr!("sqlite.dialogs_import_csv.same_columns_as_the_selected_file").into_owned(),
+			),
+			FileState::Imported(n) => (
+				rows_text(*n),
+				tr!(
+					"sqlite.dialogs_import_csv.imported_into_value",
+					value = stencil_i18n::Arg::display(&(d.table_of(i)))
+				),
+			),
+			FileState::Empty => (
+				tr!("sqlite.dialogs_import_csv.no_data").into_owned(),
+				tr!("sqlite.dialogs_import_csv.the_file_holds_no_rows").into_owned(),
+			),
+			FileState::Declined => (
+				tr!("sqlite.dialogs_import_csv.skipped").into_owned(),
+				tr!("sqlite.dialogs_import_csv.not_imported_into_the_existing_table").into_owned(),
+			),
+			FileState::Mismatch(m) => {
+				(tr!("sqlite.dialogs_import_csv.columns_differ").into_owned(), m.clone())
 			},
-			FileState::Imported(n) => (rows_text(*n), tr!("sqlite.dialogs_import_csv.imported_into_value", value = stencil_i18n::Arg::display(&(d.table_of(i))))),
-			FileState::Empty => (tr!("sqlite.dialogs_import_csv.no_data").into_owned(), tr!("sqlite.dialogs_import_csv.the_file_holds_no_rows").into_owned()),
-			FileState::Declined => {
-				(tr!("sqlite.dialogs_import_csv.skipped").into_owned(), tr!("sqlite.dialogs_import_csv.not_imported_into_the_existing_table").into_owned())
-			},
-			FileState::Mismatch(m) => (tr!("sqlite.dialogs_import_csv.columns_differ").into_owned(), m.clone()),
 		};
 		ui.set_text(row.note, &note);
 		ui.set_attr(row.note, "title", title);
@@ -1327,9 +1340,10 @@ fn show_preview(ui: &mut Ui<Tern>, d: &ImportCsv) {
 	let file = d.files.get(d.selected).map_or_default(|e| e.label.as_str());
 	let (meta, problem) = match (&d.preview_error, &d.preview) {
 		(Some(e), _) => (file.to_owned(), Some(e.clone())),
-		(None, Some(p)) if p.fields.is_empty() => {
-			(file.to_owned(), Some(tr!("sqlite.dialogs_import_csv.nothing_to_import_the_file_holds_no").into_owned()))
-		},
+		(None, Some(p)) if p.fields.is_empty() => (
+			file.to_owned(),
+			Some(tr!("sqlite.dialogs_import_csv.nothing_to_import_the_file_holds_no").into_owned()),
+		),
 		(None, Some(p)) => {
 			let cols = p.fields.len();
 			let rows = p.rows.len();

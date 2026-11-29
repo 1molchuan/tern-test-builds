@@ -75,7 +75,13 @@ thread_local! {
 /// there.
 pub fn play(owner: HWND, key: &'static str, sound: Sound) -> Result<(), HostError> {
 	stop(owner, key);
-	let failed = |reason: String| HostError::Failed(stencil_i18n::tr!("sound_error.cannot_play_reason", key = key, reason = reason));
+	let failed = |reason: String| {
+		HostError::Failed(stencil_i18n::tr!(
+			"sound_error.cannot_play_reason",
+			key = key,
+			reason = reason
+		))
+	};
 	let pcm = Pcm::parse(sound.data).map_err(|error| failed(error.to_string()))?;
 	let samples = pcm.scaled(sound.clamped_volume()).into_boxed_slice();
 	if samples.is_empty() {
