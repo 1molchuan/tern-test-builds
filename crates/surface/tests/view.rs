@@ -12245,3 +12245,110 @@ fn tiles_light_the_selected_item_and_leave_the_arrows_to_the_program() {
 		assert!(!pane.view.accepts(ui, EditOp::Command(cmd)));
 	}
 }
+
+#[test]
+fn snug_session_cards_animate_from_one_line_to_two_without_replaying_detail_reveal() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(720.0, 520.0, 1.0);
+	let base_items = json!([
+		{"id": "s1", "label": "Diagnose glass depth"},
+		{"id": "s2", "label": "Audit themes"},
+	]);
+	pane.frame(json!([
+		["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": {
+			"role": "omp.picker.sessions",
+			"size": "lg",
+			"layout": "cards",
+			"density": "snug",
+			"preview": "none",
+			"query": "",
+			"items": base_items,
+			"order": ["s1", "s2"],
+			"selected": "s1",
+		}}]
+	]));
+	pane.sync();
+	let row_box = |pane: &mut Pane, id: &str| {
+		let node = all(pane, ".pk-row")
+			.into_iter()
+			.find(|&n| pane.app.ui.attr(n, "data-v").and_then(|v| v.text()).as_deref() == Some(id))
+			.expect("row mounted");
+		(node, pane.app.ui.rect(node))
+	};
+	let (_, r1_before) = row_box(&mut pane, "s1");
+	let (_, r2_before) = row_box(&mut pane, "s2");
+	let h1 = r1_before.h;
+	assert!(h1 < 35.0, "one-line snug card starts compact: {h1}");
+	assert!((r2_before.y - (r1_before.y + r1_before.h)).abs() < 1.0);
+
+	// Searching adds a matching passage on s1: height transitions smoothly and reveals detail once.
+	pane.frame(json!([[
+		"set", "pk", {
+			"query": "apple",
+			"items": [
+				{"id": "s1", "label": "Diagnose glass depth", "detail": "go deeper into apple design"},
+				{"id": "s2", "label": "Audit themes"},
+			],
+			"order": ["s1", "s2"],
+		}
+	]]));
+	pane.sync();
+	let (n1, _) = row_box(&mut pane, "s1");
+	assert!(
+		all(&pane, ".pk-detail")
+			.iter()
+			.any(|&d| pane.app.ui.has_class(d, "detail-in")),
+		"first reveal marks detail-in"
+	);
+	// Mid-transition (35ms into the 200ms ease-out): s1 is mid-growth and s2 + selbar follow flush.
+	pane.now = 35.0;
+	pane.app.ui.update(pane.now);
+	pane.app.ui.flush();
+	let (_, r1_mid) = row_box(&mut pane, "s1");
+	let (_, r2_mid) = row_box(&mut pane, "s2");
+	let selbar = all(&pane, ".pk-selbar")[0];
+	let sel_mid = pane.app.ui.rect(selbar);
+	assert!(r1_mid.h > h1 + 2.0 && r1_mid.h < 48.0, "row is animating mid-transition: {}", r1_mid.h);
+	assert!(
+		(sel_mid.h - r1_mid.h).abs() < 1.5,
+		"selection bar grows in lockstep with row: {} vs {}",
+		sel_mid.h,
+		r1_mid.h
+	);
+	assert!(
+		(r2_mid.y - (r1_mid.y + r1_mid.h)).abs() < 1.5,
+		"row below glides flush with growing row: {} vs {}",
+		r2_mid.y,
+		r1_mid.y + r1_mid.h
+	);
+
+	// Settled after 300ms: s1 reaches full 2-line height, s2 stays compact 1-line.
+	pane.now = 300.0;
+	pane.app.ui.update(pane.now);
+	pane.app.ui.flush();
+	let (_, r1_after) = row_box(&mut pane, "s1");
+	let (_, r2_after) = row_box(&mut pane, "s2");
+	assert!(r1_after.h > h1 + 15.0, "settled two-line row grew: {} -> {}", h1, r1_after.h);
+	assert!((r2_after.h - h1).abs() < 1.0, "title-only row stays compact: {}", r2_after.h);
+	let _ = n1;
+
+	// Refining the query while s1 already has a detail must NOT replay detail-in.
+	pane.frame(json!([[
+		"set", "pk", {
+			"query": "apple design",
+			"items": [
+				{"id": "s1", "label": "Diagnose glass depth", "detail": "go deeper into apple design guidelines"},
+				{"id": "s2", "label": "Audit themes"},
+			],
+			"order": ["s1", "s2"],
+		}
+	]]));
+	pane.sync();
+	assert!(
+		!all(&pane, ".pk-detail")
+			.iter()
+			.any(|&d| pane.app.ui.has_class(d, "detail-in")),
+		"refining an already two-line row does not replay detail-in"
+	);
+}

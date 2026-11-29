@@ -1849,15 +1849,47 @@
 }
 
 /* ---------- layouts */
-/* Resume results: the title anchors both a one-line history row and a matching passage. */
+/* Resume results: stable 1-line rows that smoothly unfold a 2nd line for matching passages. */
+.sf-picker.snug[data-role='omp.picker.sessions'] .pk-row:is(.arr-a, .arr-b) {
+	animation: none;
+}
+.sf-picker.snug[data-role='omp.picker.sessions'] .pk-row:not(.grp) {
+	align-items: flex-start;
+	padding-top: 7px;
+	padding-bottom: 7px;
+	overflow: hidden;
+	transition: height 0.2s var(--out);
+}
+.sf-picker.snug[data-role='omp.picker.sessions'] .pk-selbar {
+	transition: height 0.2s var(--out);
+}
+.sf-picker.snug[data-role='omp.picker.sessions'] .pk-row:not(.grp) .pk-txt {
+	justify-content: flex-start;
+	gap: 2px;
+}
+.sf-picker.snug[data-role='omp.picker.sessions'] .pk-row:not(.grp) .pk-facts {
+	flex-direction: row;
+	align-items: center;
+	gap: 10px;
+	height: 20px;
+}
 .sf-picker.snug[data-role='omp.picker.sessions'] .pk-row .pk-label {
 	font-size: 16px;
 	font-weight: 550;
-	line-height: 1.2;
+	line-height: 20px;
 }
 .sf-picker.snug[data-role='omp.picker.sessions'] .pk-row .pk-detail {
 	font-size: 14px;
-	line-height: 1.25;
+	line-height: 18px;
+}
+.sf-picker.snug[data-role='omp.picker.sessions'] .pk-row .pk-detail.detail-in {
+	animation: pk-detail-in 0.2s var(--out) both;
+}
+@keyframes pk-detail-in {
+	from {
+		opacity: 0;
+		translate: 0 -4px;
+	}
 }
 /* cards: two lines, facts stacked right */
 .sf-picker.lay-cards .pk-row {

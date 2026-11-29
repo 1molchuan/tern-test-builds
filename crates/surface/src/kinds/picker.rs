@@ -216,7 +216,13 @@ impl Layout {
 			// Tiles draw no rows: the hidden list keeps the rows' heights.
 			Self::Rows | Self::Tiles if snug => 30.0,
 			Self::Rows | Self::Tiles => 36.0,
-			Self::Cards if snug => 48.0,
+			Self::Cards if snug => {
+				if item.is_some_and(|i| i.detail.is_empty()) {
+					34.0
+				} else {
+					54.0
+				}
+			},
 			Self::Cards => 54.0,
 			Self::Timeline => {
 				if item.is_some_and(|i| i.node.as_deref() == Some("user")) {
@@ -688,13 +694,15 @@ struct Dom {
 
 /// A mounted row element.
 struct DrawnRow {
-	el:    NodeId,
+	el:         NodeId,
 	/// The generation drawn; `None` until drawn.
-	drawn: Option<u64>,
-	sel:   bool,
+	drawn:      Option<u64>,
+	sel:        bool,
 	/// Fact columns (bit per index) whose running `elapsed` timer ticks in
 	/// `State::timers` ([`timer_key`]).
-	timed: u8,
+	timed:      u8,
+	/// Whether the row last drew a second-line detail (gates the one-shot reveal animation).
+	has_detail: bool,
 }
 
 /// Mounted `elapsed` timers (`State::timers`).
@@ -1120,6 +1128,7 @@ impl PickerState {
 			.iter()
 			.map(|e| entry_h(self.layout, &self.items, e, density) * zoom)
 			.collect();
+		let animated = self.layout == Layout::Cards && density == Density::Snug;
 		ui.sync_items(
 			dom.rows,
 			self
@@ -1127,7 +1136,17 @@ impl PickerState {
 				.iter()
 				.zip(&heights)
 				.enumerate()
-				.map(|(i, (e, h))| (entry_key(e, i), u64::from(h.to_bits()))),
+				.map(|(i, (e, h))| {
+					// Snug cards animate between 1-line and 2-line heights via CSS transitions;
+					// keeping their stamp stable preserves the live measured extent so rows
+					// glide smoothly instead of snapping on frame 0.
+					let stamp = if animated && matches!(e, Entry::Item(_)) {
+						(u64::from(self.layout as u8) << 8) | u64::from(density as u8)
+					} else {
+						u64::from(h.to_bits())
+					};
+					(entry_key(e, i), stamp)
+				}),
 			|i, _| heights[i],
 		);
 	}
@@ -1141,24 +1160,30 @@ impl PickerState {
 			self.seen = std::mem::take(&mut self.showing);
 		}
 		let wanted = ui.wanted_items(dom.rows);
-		let mut changed =
-			wanted != (self.first..self.first + self.rows.len()) || self.mounted != self.generation;
-		if changed {
+		let window_changed = wanted != (self.first..self.first + self.rows.len());
+		let mut changed = window_changed || self.mounted != self.generation;
+		if window_changed {
 			let start = self.first;
 			let mut old: Vec<Option<DrawnRow>> = self.rows.drain(..).map(Some).collect();
+			// Keep surviving rows attached in place: detaching a row cancels its running
+			// CSS transitions (such as a 1-line to 2-line height expansion).
+			let mut prepend = wanted
+				.clone()
+				.find_map(|i| i.checked_sub(start).and_then(|k| old.get(k)?.as_ref()).map(|r| r.el));
 			for i in wanted.clone() {
-				let kept = i
-					.checked_sub(start)
-					.and_then(|k| old.get_mut(k))
-					.and_then(Option::take);
-				let row = kept.unwrap_or_else(|| {
+				if let Some(row) = i.checked_sub(start).and_then(|k| old.get_mut(k)).and_then(Option::take) {
+					prepend = None;
+					self.rows.push(row);
+				} else {
 					let el = ui.create(Tag::Div);
 					ui.add_class(el, "pk-row");
-					DrawnRow { el, drawn: None, sel: false, timed: 0 }
-				});
-				// Appending in entry order keeps the DOM order the item order.
-				ui.append(dom.rows, row.el);
-				self.rows.push(row);
+					if let Some(before) = prepend {
+						ui.insert_before(dom.rows, el, Some(before));
+					} else {
+						ui.append(dom.rows, el);
+					}
+					self.rows.push(DrawnRow { el, drawn: None, sel: false, timed: 0, has_detail: false });
+				}
 			}
 			for (k, row) in old.into_iter().enumerate() {
 				if let Some(row) = row {
@@ -1167,6 +1192,8 @@ impl PickerState {
 				}
 			}
 			self.first = wanted.start;
+		}
+		if changed {
 			self.mounted = self.generation;
 			let els: Vec<NodeId> = self.rows.iter().map(|r| r.el).collect();
 			ui.set_mounted_items(dom.rows, wanted.start, &els);
@@ -1191,6 +1218,12 @@ impl PickerState {
 				if !self.showing.contains(entry) {
 					self.showing.push(entry.clone());
 				}
+				let next_detail = matches!(
+					entry,
+					Entry::Item(id) if self.items.get(id).is_some_and(|item| !item.detail.is_empty())
+				);
+				let detail_in = self.shown && !row.has_detail && next_detail;
+				row.has_detail = next_detail;
 				stop_timers(timers, &self.id, i, std::mem::take(&mut row.timed));
 				let ticking = draw_entry(ui, row.el, entry, &Ctx {
 					layout: self.layout,
@@ -1201,6 +1234,7 @@ impl PickerState {
 					current: &self.current,
 					stagger,
 					new,
+					detail_in,
 					generation: self.generation,
 					fresh,
 					now,
@@ -1289,6 +1323,8 @@ struct Ctx<'a> {
 	stagger:    Option<usize>,
 	/// The row set changed and this row was not in sight: it fades up.
 	new:        bool,
+	/// A card row just expanded from one line to two: reveal its detail smoothly once.
+	detail_in:  bool,
 	generation: u64,
 	/// The row was hidden until now: its meters grow in.
 	fresh:      bool,
@@ -1704,7 +1740,7 @@ fn draw_entry<A: 'static>(
 	}
 	if !item.detail.is_empty() {
 		let d = if cx.layout == Layout::Cards {
-			el(ui, txt, Tag::Div, "pk-detail")
+			el(ui, txt, Tag::Div, if cx.detail_in { "pk-detail detail-in" } else { "pk-detail" })
 		} else {
 			// The text sits in its own span so CSS can drop it whole when
 			// too little room is left, never a lone `…`.
