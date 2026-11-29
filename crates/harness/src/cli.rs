@@ -624,8 +624,8 @@ fn ctl<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 /// `help [dev]`: [`crate::help::page`] or [`crate::help::dev`].
 fn help<A: Harness>(args: &[String]) -> Result<ExitCode, Usage> {
 	let text = match args {
-		[] => crate::help::page::<A>(crate::help::color()),
-		[topic] if topic == "dev" => crate::help::dev::<A>(crate::help::color()),
+		[] => crate::help::page::<A>(crate::style::color()),
+		[topic] if topic == "dev" => crate::help::dev::<A>(crate::style::color()),
 		_ => return Err(Usage(stencil_i18n::tr!(
 			"cli.help_arguments",
 			arguments = format!("{:?}", args.join(" ")),

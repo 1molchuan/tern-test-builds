@@ -41,6 +41,7 @@ mod live;
 mod record;
 pub mod scenario;
 mod session;
+pub mod style;
 pub mod synth;
 pub mod touch;
 

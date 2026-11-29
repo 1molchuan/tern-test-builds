@@ -8,12 +8,11 @@
 //! ([`Commands::of`]): the runtime's control and scenario commands, its
 //! extensions' and its world commands.
 //!
-//! On a terminal ([`color`]) the pages are styled: titles and headers bold
-//! magenta, command literals bold, flags yellow, placeholders (`DIR`,
-//! `<name>`) and `code` spans cyan, grammar punctuation dim. Styles never
-//! change the layout: widths count the plain text.
-
-use std::{fmt::Write as _, io::IsTerminal as _};
+//! On a terminal ([`style::color`]) the pages are styled in the command
+//! line's palette: titles and headers bold magenta, command literals bold,
+//! flags yellow, placeholders (`DIR`, `<name>`) and `code` spans cyan,
+//! grammar punctuation dim. Styles never change the layout: widths count the
+//! plain text.
 
 use stencil_window::grammar::Form;
 
@@ -21,6 +20,7 @@ use crate::{
 	Harness,
 	commands::{Commands, Owner},
 	control::Endpoint,
+	style::{self, ACCENT, DIM, FLAG, LITERAL, PLACEHOLDER},
 };
 
 /// What an app tells `<app> help` about itself ([`Harness::HELP`],
@@ -47,34 +47,6 @@ const WIDTH: usize = 100;
 /// The widest command a table keeps beside its description; a longer one
 /// gets its description on the lines below.
 const COLUMN: usize = 32;
-
-/// SGR style of titles and section headers.
-const ACCENT: &str = "1;35";
-/// Command literals (`app`, `shot`).
-const LITERAL: &str = "1";
-/// Flags (`--out`).
-const FLAG: &str = "33";
-/// Placeholders (`DIR`, `<name>`) and `code` spans.
-const PLACEHOLDER: &str = "36";
-/// Grammar punctuation (`[`, `|`, `...`) and code spans' backticks.
-const DIM: &str = "2";
-
-/// Whether stdout takes styles: never under `NO_COLOR`, always under
-/// `CLICOLOR_FORCE` (not `0`), else on a terminal whose `TERM` is not
-/// `dumb` (on Windows, one that says it speaks VT: Windows Terminal's
-/// `WT_SESSION`, or any `TERM`).
-pub fn color() -> bool {
-	let set = |key: &str| std::env::var_os(key).is_some_and(|v| !v.is_empty());
-	if set("NO_COLOR") {
-		return false;
-	}
-	if std::env::var_os("CLICOLOR_FORCE").is_some_and(|v| !v.is_empty() && v != "0") {
-		return true;
-	}
-	std::io::stdout().is_terminal()
-		&& std::env::var_os("TERM").is_none_or(|term| term != "dumb")
-		&& (cfg!(not(windows)) || set("WT_SESSION") || set("TERM"))
-}
 
 /// Looks up `text` in the app's registered `stencil-<name>` catalog, falling
 /// back to `text` verbatim when the catalog is unregistered or lacks the key.
@@ -262,11 +234,7 @@ struct Writer {
 impl Writer {
 	/// Appends `text` in style `sgr` (empty: plain).
 	fn put(&mut self, sgr: &str, text: &str) {
-		if self.color && !sgr.is_empty() && !text.is_empty() {
-			let _ = write!(self.out, "\x1b[{sgr}m{text}\x1b[0m");
-		} else {
-			self.out.push_str(text);
-		}
+		style::put(&mut self.out, self.color, sgr, text);
 	}
 
 	/// Appends `title:` and its rows as a table, the commands in `ink`.
