@@ -45,6 +45,7 @@ versions (`src/changelog.rs`).
 - Agents and other programs Tern starts on macOS and Linux find `tern` again, and run the Tern that started them rather than an older copy a `tern` link points at
 - On macOS, a `tern` command-line link to an older or moved Tern.app now moves to the Tern you launch
 - In fish, Enter on a `?` line with the cursor mid-line no longer breaks the question across two lines
+- Menus, switches and buttons in Settings sit centered in their row instead of level with the setting's title
 
 #### omp & agent chats
 

@@ -4317,10 +4317,10 @@
 .sf-chat-console .sf-prefs .pf-ctl {
 	gap: var(--sf-cw);
 	min-height: var(--sf-lh);
-	margin-top: calc((var(--sf-lh) - 22px) / 2);
+	margin-block: calc((var(--sf-lh) - 22px) / 2) 0;
 }
 .sf-chat-console .sf-prefs .pf-row.stack .pf-ctl {
-	margin-top: 0;
+	margin-block: 0;
 }
 /* keyboard focus: the selection line; a changed row's • in the gutter */
 .sf-chat-console .sf-prefs .pf-row.focus,

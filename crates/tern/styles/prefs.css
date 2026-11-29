@@ -453,15 +453,15 @@ html .tn-stage > .pf.sheet {
 		backdrop-filter: blur(0px);
 	}
 }
-/* the form, on the compact tier: one control height, a control centered on its title's line rather than
-   on a tall label block, hairlines inset to the labels' edge */
+/* the form, on the compact tier: one control height, centered on the label block and counted as one title
+   line, hairlines inset to the labels' edge */
 .tn-stage > .pf.sheet {
 	.pf-row {
-		align-items: flex-start;
+		align-items: center;
 		min-height: 38px;
 	}
 	.pf-row > .pf-ctl {
-		margin-top: calc((19.5px - var(--ctl-h, 28px)) / 2);
+		margin-block: calc((19.5px - var(--ctl-h, 28px)) / 2);
 	}
 	.pf-in,
 	.pp-field,
