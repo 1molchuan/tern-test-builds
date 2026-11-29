@@ -33,7 +33,7 @@ use crate::{
 	limits::Limits,
 	paste::{self, Paste, Target},
 	session::{
-		Pane,
+		Clip, Pane,
 		hosts::{self, HostId},
 	},
 	settings::Permission,
@@ -53,15 +53,15 @@ pub struct Asks {
 
 /// What a message box asks.
 enum Ask {
-	/// Pane `pane`'s program would put `text` on the clipboard or the
-	/// primary selection (`target`).
+	/// Pane `pane`'s program would put `clip` on the clipboard or its text
+	/// on the primary selection (`target`).
 	Copy {
 		/// The pane.
 		pane:   u64,
-		/// Where the text goes.
+		/// Where it goes.
 		target: ClipboardTarget,
-		/// The text.
-		text:   String,
+		/// What it copied.
+		clip:   Clip,
 	},
 	/// A hyperlink to `url` opens with `open` (button 0) or copies (1).
 	Link {
@@ -164,7 +164,7 @@ enum Ask {
 /// ([`crate::session::Outbox::take_copy_asks`]). A pane with a question open
 /// has its later writes dropped, so what is confirmed is what was shown.
 pub fn sync(app: &mut Tern) {
-	for (pane, target, text) in app.session.out.take_copy_asks() {
+	for (pane, target, clip) in app.session.out.take_copy_asks() {
 		if app.asks.copying.contains(&pane) {
 			continue;
 		}
@@ -181,7 +181,7 @@ pub fn sync(app: &mut Tern) {
 				name = AsRef::<str>::as_ref(&name),
 				what = AsRef::<str>::as_ref(&what),
 			),
-			detail:   Some(preview(&text)),
+			detail:   Some(preview(&clip.text)),
 			buttons:  vec![
 				tr!("stage.ask.copy").into_owned(),
 				tr!("stage.ask.don_t_copy").into_owned(),
@@ -191,7 +191,7 @@ pub fn sync(app: &mut Tern) {
 			checkbox: None,
 		};
 		app.asks.copying.push(pane);
-		ask(app, question, Ask::Copy { pane, target, text });
+		ask(app, question, Ask::Copy { pane, target, clip });
 	}
 }
 
@@ -734,11 +734,11 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		return;
 	};
 	match ask {
-		Ask::Copy { target: ClipboardTarget::Clipboard, text, .. } if button == 0 => {
-			app.ui.copy(text);
+		Ask::Copy { target: ClipboardTarget::Clipboard, clip, .. } if button == 0 => {
+			super::copy(&mut app.ui, clip);
 		},
-		Ask::Copy { target: ClipboardTarget::PrimarySelection, text, .. } if button == 0 => {
-			app.ui.set_primary_selection(text);
+		Ask::Copy { target: ClipboardTarget::PrimarySelection, clip, .. } if button == 0 => {
+			app.ui.set_primary_selection(clip.text);
 		},
 		Ask::Link { open, .. } if button == 0 => open(app),
 		Ask::Link { url, .. } if button == 1 => app.ui.copy(url),

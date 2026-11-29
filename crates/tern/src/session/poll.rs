@@ -307,21 +307,26 @@ impl Session {
 					ShellEvent::Other(Event::ClipboardWrite { target, data })
 						if target == ClipboardTarget::Clipboard || cfg!(target_os = "linux") =>
 					{
-						let text = data
-							.into_iter()
-							.find(|(mime, _)| mime.starts_with("text/plain"))
-							.and_then(|(_, bytes)| String::from_utf8(bytes).ok());
+						let (mut text, mut html) = (None, None);
+						for (mime, bytes) in data {
+							if mime.starts_with("text/plain") && text.is_none() {
+								text = String::from_utf8(bytes).ok();
+							} else if mime.starts_with("text/html") && html.is_none() {
+								html = String::from_utf8(bytes).ok();
+							}
+						}
+						let clip = text.map(|text| Clip { text, html });
 						// A write already under way when the setting turned
 						// to Never still arrives.
-						match (self.settings.clipboard_write, text, target) {
-							(Permission::Allow, text @ Some(_), ClipboardTarget::Clipboard) => {
-								clipboard = text;
+						match (self.settings.clipboard_write, clip, target) {
+							(Permission::Allow, clip @ Some(_), ClipboardTarget::Clipboard) => {
+								clipboard = clip;
 							},
-							(Permission::Allow, text @ Some(_), ClipboardTarget::PrimarySelection) => {
-								primary = text;
+							(Permission::Allow, Some(clip), ClipboardTarget::PrimarySelection) => {
+								primary = Some(clip.text);
 							},
-							(Permission::Ask, Some(text), _) => {
-								self.out.copy_asks.push((pane.id, target, text));
+							(Permission::Ask, Some(clip), _) => {
+								self.out.copy_asks.push((pane.id, target, clip));
 							},
 							_ => {},
 						}

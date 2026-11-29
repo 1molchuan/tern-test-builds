@@ -3933,7 +3933,7 @@ pub use arrangement::{
 	Arrange, Arranged, Arrangement, Float, Grouping, Rest, TabArrangement, TabGroup, TabLayout,
 	TabSpec, TabTree,
 };
-pub use outbox::{Completing, Outbox, Toast};
+pub use outbox::{Clip, Completing, Outbox, Toast};
 use pane::SurfaceFacts;
 pub use pane::{Alert, Body, Finished, Pane, RAN, Ran, Running};
 pub use poll::Polled;

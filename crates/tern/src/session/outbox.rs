@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// Text copied for the view to put on the clipboard, with the HTML a program
+/// offered beside it (an OSC 5522 write: omp's prompt with its images inline).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Clip {
+	/// The plain text.
+	pub text: String,
+	/// The HTML flavor, if the program offered one.
+	pub html: Option<String>,
+}
+
 /// What the session queued for the view to take, oldest first.
 pub struct Outbox {
 	/// Toasts to show, oldest first ([`Self::take_toasts`]).
@@ -10,16 +20,16 @@ pub struct Outbox {
 	/// Commit metadata keyed by the toast's position in `toasts`.
 	pub(super) commit_toasts:
 		Vec<(usize, stencil_git::repos::Place, stencil_git::ops::CommitOutcome)>,
-	/// Text a program (or a view, [`Self::copy`]) copied for the view to put
+	/// What a program (or a view, [`Self::copy`]) copied for the view to put
 	/// on the clipboard ([`Self::take_clipboard`]).
-	pub(super) clipboard:      Option<String>,
+	pub(super) clipboard:      Option<Clip>,
 	/// Text a program copied (OSC 52) for the view to make the primary
 	/// selection (Linux, [`Self::take_primary`]).
 	pub(super) primary:        Option<String>,
 	/// Text programs asked to copy under [`Permission::Ask`], by pane and
 	/// target, oldest first, for the view to confirm
 	/// ([`Self::take_copy_asks`]).
-	pub(super) copy_asks:      Vec<(u64, ClipboardTarget, String)>,
+	pub(super) copy_asks:      Vec<(u64, ClipboardTarget, Clip)>,
 	/// Completion requests and prompt changes for the view, oldest first
 	/// ([`Self::take_completions`]).
 	pub(super) completions:    Vec<Completing>,
@@ -157,12 +167,12 @@ impl Outbox {
 	/// Puts `text` on the clipboard when the view next takes it, replacing
 	/// text not yet taken.
 	pub fn copy(&mut self, text: String) {
-		self.clipboard = Some(text);
+		self.clipboard = Some(Clip { text, html: None });
 	}
 
-	/// The text copied since the last call, if any, for the view to put on
-	/// the clipboard.
-	pub const fn take_clipboard(&mut self) -> Option<String> {
+	/// What was copied since the last call, if anything, for the view to put
+	/// on the clipboard.
+	pub const fn take_clipboard(&mut self) -> Option<Clip> {
 		self.clipboard.take()
 	}
 
@@ -174,7 +184,7 @@ impl Outbox {
 
 	/// The copies programs asked for under [`Permission::Ask`] since the last
 	/// call, by pane and target, oldest first, for the view to confirm.
-	pub fn take_copy_asks(&mut self) -> Vec<(u64, ClipboardTarget, String)> {
+	pub fn take_copy_asks(&mut self) -> Vec<(u64, ClipboardTarget, Clip)> {
 		std::mem::take(&mut self.copy_asks)
 	}
 

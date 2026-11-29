@@ -231,7 +231,7 @@ use web_time::Instant;
 
 use self::woken::{Source, Sources, Woken};
 use crate::{
-	session::{Polled, Session},
+	session::{Clip, Polled, Session},
 	settings::{LinkClick, LinkTarget, ThemePref},
 };
 
@@ -412,6 +412,15 @@ const SHEETS: &[Sheet] = &[
 	sheet!("git-repo-phone.css", "../../styles/git-repo-phone.css"),
 	sheet!("phone-peek.css", "../../styles/phone-peek.css"),
 ];
+
+/// Puts `clip` on the clipboard: its text, and its HTML when a program
+/// offered some.
+fn copy(ui: &mut Ui<Tern>, clip: Clip) {
+	match clip.html {
+		Some(html) => ui.copy_html(clip.text, html),
+		None => ui.copy(clip.text),
+	}
+}
 
 /// Where a clipboard paste waiting for the host goes ([`Tern::paste`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1247,8 +1256,8 @@ impl Tern {
 				None => stencil_kit::toast_level(&mut self.ui, toast.level, &toast.text, &toast.sub),
 			}
 		}
-		if let Some(text) = self.session.out.take_clipboard() {
-			self.ui.copy(text);
+		if let Some(clip) = self.session.out.take_clipboard() {
+			copy(&mut self.ui, clip);
 		}
 		if let Some(text) = self.session.out.take_primary() {
 			self.ui.set_primary_selection(text);
