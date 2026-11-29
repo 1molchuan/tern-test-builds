@@ -171,6 +171,10 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 			ui.flush();
 		}
 	}
+	if ps.aside {
+		let kids = !node.children().is_empty();
+		fit_aside(ui, root, dom, ps, layer_w, kids);
+	}
 	// Placed and sized, an anchored sheet and its bar glide after the caret
 	// and their rows (`.moored`). Set only once this fit drew both, so the
 	// first placement lands at once instead of gliding in from where the
@@ -461,6 +465,95 @@ impl Rise {
 			.clamp(RISE_MIN_W, BAR_MAX_W)
 			.min(layer.w - 2.0 * RISE_GAP)
 	}
+}
+
+/// Where the aside preview card (`preview: "aside"`) stands beside an
+/// anchored sheet, in the layer's CSS px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Aside {
+	/// Its left edge and width.
+	pub(super) left:    f32,
+	pub(super) width:   f32,
+	/// The sheet's edge it shares: its bottom's distance from the layer's
+	/// bottom while the sheet rises, its top's from the layer's top while it
+	/// drops ([`Rise::edge`]).
+	pub(super) edge:    f32,
+	pub(super) height:  f32,
+	/// It stands on the sheet's left.
+	pub(super) on_left: bool,
+}
+
+impl Aside {
+	/// The card beside a sheet placed at `rise` in a layer `layer_w` wide,
+	/// `lift` px off its anchor's edge (a scope bar between them), the sheet
+	/// as tall as its rows want (`fit_h`, 0 before the first fit), as the
+	/// CSS caps it: on the side with more room (right when tied), [`ASIDE_GAP`]
+	/// from the sheet and within the layer's margins, as wide as that room up
+	/// to [`ASIDE_MAX_W`], as tall as the sheet but at least [`ASIDE_MIN_H`],
+	/// within the room the sheet has. `None` when that side is narrower than
+	/// [`ASIDE_MIN_W`].
+	pub(super) fn beside(rise: Rise, layer_w: f32, fit_h: f32, lift: f32) -> Option<Self> {
+		let right_x = rise.left + rise.width + ASIDE_GAP;
+		let right = layer_w - RISE_GAP - right_x;
+		let left = rise.left - ASIDE_GAP - RISE_GAP;
+		let on_left = left > right;
+		let room = if on_left { left } else { right };
+		if room < ASIDE_MIN_W {
+			return None;
+		}
+		let width = room.min(ASIDE_MAX_W);
+		let room_h = (rise.room - lift).max(0.0);
+		let want = if fit_h > 0.0 { fit_h } else { RISE_MAX_H };
+		let sheet_h = want.min(RISE_MAX_H).min(room_h);
+		Some(Self {
+			left: if on_left {
+				rise.left - ASIDE_GAP - width
+			} else {
+				right_x
+			},
+			width,
+			edge: rise.edge + lift,
+			height: sheet_h.max(ASIDE_MIN_H).min(room_h),
+			on_left,
+		})
+	}
+}
+
+/// Puts picker `ps`'s aside preview card beside its placed sheet in a layer
+/// `layer_w` CSS px wide ([`Aside::beside`]), or hides it (`.aside-off`)
+/// while the sheet is unplaced, the room beside it short, or the preview has
+/// no children (`kids`); hidden, its children stay mounted.
+fn fit_aside<A: 'static>(
+	ui: &mut Ui<A>,
+	root: NodeId,
+	dom: Dom,
+	ps: &mut PickerState,
+	layer_w: f32,
+	kids: bool,
+) {
+	let lift = if ps.barred {
+		bar::HEIGHT + bar::SHEET_GAP
+	} else {
+		0.0
+	};
+	let at = ps
+		.placed
+		.filter(|_| kids)
+		.and_then(|r| Aside::beside(r, layer_w, ps.fit_h, lift));
+	if at == ps.aside_at && ui.has_class(root, "aside-off") == at.is_none() {
+		return;
+	}
+	ps.aside_at = at;
+	ui.toggle_class(root, "aside-off", at.is_none());
+	if let Some(a) = at {
+		ui.toggle_class(dom.pv, "aside-l", a.on_left);
+		ui.style(dom.pv)
+			.var("--pk-ax", Length::Px(a.left))
+			.var("--pk-aw", Length::Px(a.width))
+			.var("--pk-ae", Length::Px(a.edge))
+			.var("--pk-ah", Length::Px(a.height));
+	}
+	ui.flush();
 }
 
 /// Whether preview child `node` is the section the program's keys walk now:

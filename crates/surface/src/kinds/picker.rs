@@ -27,7 +27,11 @@
 //! sheet with `anchor: "composer"` rises from the program's composer, drops
 //! under it, or covers it when neither side has room; with `anchor: {caret}`
 //! it sits by that editor's caret line (the fit places both, [`Rise`]);
-//! `scopeStyle: "rail"` draws the scopes as an icon rail. `search: "bar"`
+//! `scopeStyle: "rail"` draws the scopes as an icon rail. `preview: "aside"`
+//! takes the preview out of an anchored md sheet into a glass card of its
+//! own beside it, on the side with more room, sharing its vertical edge; it
+//! hides while that side is too narrow or there is nothing to show
+//! ([`fit::Aside`]). `search: "bar"`
 //! takes the search and the scopes out of an anchored sheet into a bar
 //! between it and its anchor ([`bar`]). With `anchor: {caret, query}` the
 //! bar is where the query is typed: `query` is the range of that editor's
@@ -52,10 +56,10 @@
 //! opens without a group); the current item's check keeps a slot on every
 //! row (`.has-cur`) so facts stay aligned.
 //!
-//! DOM: `div.sf-picker.sz-<size>.lay-<layout>[.pv-side|.pv-below|.pv-none]
-//! [.narrow][.pv-hide][.has-cur][.no-title][.fold-esc][.fold-keys]
-//! [.at-composer][.drop][.moored][.sc-rail][.sq-bar][.sq-held][.filtering]
-//! [.flow-up] >
+//! DOM: `div.sf-picker.sz-<size>.lay-<layout>[.pv-side|.pv-below|.pv-none|
+//! .pv-aside][.aside-off][.narrow][.pv-hide][.has-cur][.no-title]
+//! [.fold-esc][.fold-keys][.at-composer][.drop][.moored][.sc-rail][.sq-bar]
+//! [.sq-held][.filtering][.flow-up] >
 //! [div.pk-dim, div.pk-sheet(role=dialog) > [
 //! div.pk-head > [span.pk-ic, div.pk-title, button.pk-scopebtn,
 //! div.pk-search, span.pk-count, span.pk-hacts, button.pk-esc], div.pk-body >
@@ -66,7 +70,8 @@
 //! div.pk-cell[.sel][.hot]…, div.pk-tdesc, div.pk-state], div.pk-pv >
 //! [div.pk-pv-empty, div.pk-pv-slot]]], div.pk-strip, div.pk-level,
 //! div.pk-bar]]`; with `search: "bar"` a `div.pk-sbar` follows the sheet
-//! ([`bar`]).
+//! ([`bar`]); with `preview: "aside"` the `div.pk-pv[.aside-l]` does
+//! (`.aside-l`: on the sheet's left).
 //!
 //! On a phone the sheet is a phone sheet ([`super::picker_phone`]: `.ph`,
 //! a grabber first in `pk-sheet`, rows at touch heights, a tap applies).
@@ -131,6 +136,14 @@ const BAR_MAX_W: f32 = 820.0;
 /// The tallest a sheet rising from the composer gets (px), as
 /// `omp-pickers.css` caps it.
 const RISE_MAX_H: f32 = 380.0;
+/// The aside preview card (`preview: "aside"`, [`fit::Aside`]): its gap to
+/// the sheet, the least and most width it takes of the room beside the
+/// sheet (less room hides it), and the least height it keeps within the
+/// room there (px).
+const ASIDE_GAP: f32 = 10.0;
+const ASIDE_MIN_W: f32 = 300.0;
+const ASIDE_MAX_W: f32 = 480.0;
+const ASIDE_MIN_H: f32 = 260.0;
 /// How far under (or over) the caret's line a sheet anchored at the caret
 /// sits, and how far left of the caret it starts, so its rows' text starts
 /// near the token being typed (px).
@@ -682,6 +695,9 @@ struct Dom {
 	selbar:   NodeId,
 	confirm:  NodeId,
 	state:    NodeId,
+	/// The list's and the preview's row, which the preview leaves for the
+	/// aside card.
+	center:   NodeId,
 	pv:       NodeId,
 	pv_empty: NodeId,
 	pv_slot:  NodeId,
@@ -701,7 +717,8 @@ struct DrawnRow {
 	/// Fact columns (bit per index) whose running `elapsed` timer ticks in
 	/// `State::timers` ([`timer_key`]).
 	timed:      u8,
-	/// Whether the row last drew a second-line detail (gates the one-shot reveal animation).
+	/// Whether the row last drew a second-line detail (gates the one-shot reveal
+	/// animation).
 	has_detail: bool,
 }
 
@@ -902,6 +919,10 @@ struct PickerState {
 	widths:       (bool, bool, bool),
 	/// The side preview was asked for.
 	pv_side:      bool,
+	/// The preview is a card beside the anchored sheet (`preview: "aside"`).
+	aside:        bool,
+	/// Where the fit last put the aside card; `None` while it hides.
+	aside_at:     Option<fit::Aside>,
 	/// How far the action bar is folded to fit.
 	fold:         Fold,
 	/// Width (px) the bar's buttons took at each fold level they overflowed
@@ -1137,9 +1158,10 @@ impl PickerState {
 				.zip(&heights)
 				.enumerate()
 				.map(|(i, (e, h))| {
-					// Snug cards animate between 1-line and 2-line heights via CSS transitions;
-					// keeping their stamp stable preserves the live measured extent so rows
-					// glide smoothly instead of snapping on frame 0.
+					// Snug cards animate between 1-line and 2-line heights via CSS
+					// transitions; keeping their stamp stable preserves the live
+					// measured extent so rows glide smoothly instead of snapping on
+					// frame 0.
 					let stamp = if animated && matches!(e, Entry::Item(_)) {
 						(u64::from(self.layout as u8) << 8) | u64::from(density as u8)
 					} else {
@@ -1165,13 +1187,20 @@ impl PickerState {
 		if window_changed {
 			let start = self.first;
 			let mut old: Vec<Option<DrawnRow>> = self.rows.drain(..).map(Some).collect();
-			// Keep surviving rows attached in place: detaching a row cancels its running
-			// CSS transitions (such as a 1-line to 2-line height expansion).
-			let mut prepend = wanted
-				.clone()
-				.find_map(|i| i.checked_sub(start).and_then(|k| old.get(k)?.as_ref()).map(|r| r.el));
+			// Keep surviving rows attached in place: detaching a row cancels its
+			// running CSS transitions (such as a 1-line to 2-line height
+			// expansion).
+			let mut prepend = wanted.clone().find_map(|i| {
+				i.checked_sub(start)
+					.and_then(|k| old.get(k)?.as_ref())
+					.map(|r| r.el)
+			});
 			for i in wanted.clone() {
-				if let Some(row) = i.checked_sub(start).and_then(|k| old.get_mut(k)).and_then(Option::take) {
+				if let Some(row) = i
+					.checked_sub(start)
+					.and_then(|k| old.get_mut(k))
+					.and_then(Option::take)
+				{
 					prepend = None;
 					self.rows.push(row);
 				} else {
@@ -1182,7 +1211,13 @@ impl PickerState {
 					} else {
 						ui.append(dom.rows, el);
 					}
-					self.rows.push(DrawnRow { el, drawn: None, sel: false, timed: 0, has_detail: false });
+					self.rows.push(DrawnRow {
+						el,
+						drawn: None,
+						sel: false,
+						timed: 0,
+						has_detail: false,
+					});
 				}
 			}
 			for (k, row) in old.into_iter().enumerate() {
@@ -1323,7 +1358,8 @@ struct Ctx<'a> {
 	stagger:    Option<usize>,
 	/// The row set changed and this row was not in sight: it fades up.
 	new:        bool,
-	/// A card row just expanded from one line to two: reveal its detail smoothly once.
+	/// A card row just expanded from one line to two: reveal its detail smoothly
+	/// once.
 	detail_in:  bool,
 	generation: u64,
 	/// The row was hidden until now: its meters grow in.
@@ -1741,7 +1777,16 @@ fn draw_entry<A: 'static>(
 	}
 	if !item.detail.is_empty() {
 		let d = if cx.layout == Layout::Cards {
-			el(ui, txt, Tag::Div, if cx.detail_in { "pk-detail detail-in" } else { "pk-detail" })
+			el(
+				ui,
+				txt,
+				Tag::Div,
+				if cx.detail_in {
+					"pk-detail detail-in"
+				} else {
+					"pk-detail"
+				},
+			)
 		} else {
 			// The text sits in its own span so CSS can drop it whole when
 			// too little room is left, never a lone `…`.
@@ -1927,6 +1972,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, root: NodeId) -> Dom {
 		selbar,
 		confirm,
 		state,
+		center,
 		pv,
 		pv_empty,
 		pv_slot,

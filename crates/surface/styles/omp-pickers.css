@@ -2221,7 +2221,7 @@
 	box-shadow: inset 0 1px 0 var(--l1);
 	padding: 12px 20px;
 }
-.sf-picker.pv-hide .pk-pv {
+.sf-picker.pv-hide:not(.pv-aside) .pk-pv {
 	display: none;
 }
 .pk-pv-empty {
@@ -2334,6 +2334,104 @@
 	box-shadow:
 		inset 1px 0 0 var(--l1),
 		inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+}
+/* the aside card (`preview: "aside"`, fit.rs `Aside`): the preview in a glass card of its own beside
+   an anchored md sheet, out of the sheet's box (its sibling, as the scope bar is), on the side with
+   more room (`.aside-l`: the left), `--pk-aw` wide and `--pk-ah` tall at `--pk-ax`, sharing the
+   sheet's bottom edge while it rises (`--pk-ae` from the layer's bottom) and its top while it drops;
+   hidden (`.aside-off`) while that side is too narrow or there is nothing to show. The sheet's
+   material and arrival, a beat after it */
+.sf-picker.pv-aside .pk-pv {
+	position: absolute;
+	left: 0;
+	translate: var(--pk-ax, 8px) 0;
+	bottom: var(--pk-ae, 8px);
+	width: var(--pk-aw, 360px);
+	height: var(--pk-ah, 260px);
+	padding: 14px 16px 16px;
+	isolation: isolate;
+	pointer-events: auto;
+	border-radius: var(--r-panel);
+	background: var(--modal-bg);
+	-webkit-backdrop-filter: var(--modal-filter);
+	backdrop-filter: var(--modal-filter);
+	-stencil-backdrop-sense: auto;
+	box-shadow: var(--modal-shadow);
+	-stencil-rim: var(--rim);
+	transform-origin: 0 100%;
+	animation: pk-rise 0.22s var(--out) 0.04s backwards;
+	&.aside-l {
+		transform-origin: 100% 100%;
+	}
+}
+.sf-picker.pv-aside .pk-pv:-stencil-backdrop-busy {
+	box-shadow: var(--modal-shadow-busy, var(--modal-shadow));
+}
+.sf-picker.pv-aside.drop .pk-pv {
+	top: var(--pk-ae, 8px);
+	bottom: auto;
+	transform-origin: 0 0;
+	animation-name: sf-pop;
+	&.aside-l {
+		transform-origin: 100% 0;
+	}
+}
+.sf-picker.pv-aside.pk-inline .pk-pv {
+	border-radius: 12px;
+	box-shadow: var(--pop-shadow);
+}
+.sf-picker.pv-aside.pk-inline .pk-pv:-stencil-backdrop-busy {
+	box-shadow: var(--pop-shadow-busy, var(--pop-shadow));
+}
+/* placed, it follows the sheet as the sheet follows the caret and its rows */
+.sf-picker.pv-aside.moored .pk-pv {
+	transition:
+		translate 0.08s var(--ease),
+		height 0.1s var(--ease);
+}
+.sf-picker.pv-aside.aside-off .pk-pv {
+	display: none;
+}
+.sf-picker.pv-aside .pk-sheet.f-preview ~ .pk-pv {
+	box-shadow:
+		var(--modal-shadow),
+		inset 0 0 0 1px rgb(from var(--accent) r g b/35%);
+}
+/* a scatter fills the card: whatever holds it and its plot take the height the heading, the labels
+   and the legend leave (the chart's y labels follow the plot as drawn) */
+.sf-picker.pv-aside .pk-pv-slot {
+	flex: 1 1 auto;
+	min-height: 0;
+	/* the scatter's labels lift off its line and dots on the card's own face */
+	--chart-halo: rgb(from var(--pop-face) r g b/78%);
+}
+.sf-picker.pv-aside .pk-pv-slot .sf:has(.sf-chart[data-kind='scatter']),
+.sf-picker.pv-aside .pk-pv-slot .sf-chart[data-kind='scatter'] {
+	flex: 1 1 0;
+	min-height: 0;
+}
+.sf-picker.pv-aside .pk-pv-slot .sf-chart[data-kind='scatter'] {
+	.sc {
+		flex: 1 1 0;
+		min-height: 0;
+	}
+	.pc {
+		min-height: 0;
+	}
+	.plot {
+		flex: 1 1 0;
+		height: auto;
+		min-height: 60px;
+	}
+}
+/* the pane's hairline frames (omp-chat-console.css): the card is one more box on the pane's color */
+.sf-chat-console .sf-picker.pv-aside .pk-pv {
+	--chart-halo: var(--cn-pane);
+	border-radius: 6px;
+	background: var(--cn-pane);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	box-shadow: inset 0 0 0 1px var(--l3);
 }
 
 /* ---------- level (`level`, picker_level.rs): one row at the sheet's foot, the label then a pill track whose fill runs to

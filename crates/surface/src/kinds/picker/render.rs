@@ -98,16 +98,6 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	for l in Layout::ALL {
 		ui.toggle_class(root, &format!("lay-{}", l.class()), l == layout);
 	}
-	let default_pv = if size == "md" { "none" } else { "side" };
-	let preview = p
-		.str("preview")
-		.filter(|s| matches!(*s, "side" | "below" | "none"))
-		.unwrap_or(default_pv);
-	for pv in ["side", "below", "none"] {
-		ui.toggle_class(root, &format!("pv-{pv}"), pv == preview);
-	}
-	ps.pv_side = preview == "side";
-	ui.toggle_class(dom.pv, "sf-hidden", preview == "none");
 	let modeless = p.get("modal") == Some(&Value::Bool(false));
 	ps.modeless = modeless;
 	ui.toggle_class(root, "pk-inline", modeless);
@@ -163,6 +153,33 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		ui.remove_class(root, "at-composer");
 		ui.remove_class(root, "drop");
 		ui.remove_class(root, "moored");
+	}
+	// The preview: beside the list, under it, none, or (`aside`) a card of
+	// its own beside an anchored md sheet, which a sheet without an anchor
+	// draws as `side` and a phone not at all.
+	let default_pv = if size == "md" { "none" } else { "side" };
+	let preview = match p
+		.str("preview")
+		.filter(|s| matches!(*s, "side" | "below" | "none" | "aside"))
+		.unwrap_or(default_pv)
+	{
+		"aside" if ps.phone.is_some() => "none",
+		"aside" if !(ps.at_composer && size == "md") => "side",
+		pv => pv,
+	};
+	for pv in ["side", "below", "none", "aside"] {
+		ui.toggle_class(root, &format!("pv-{pv}"), pv == preview);
+	}
+	ps.pv_side = preview == "side";
+	ui.toggle_class(dom.pv, "sf-hidden", preview == "none");
+	// The aside card is the sheet's sibling, as the scope bar is: out of the
+	// sheet's clip and glass, over the backdrop.
+	let aside = preview == "aside";
+	if aside != ps.aside {
+		ps.aside = aside;
+		ui.append(if aside { root } else { dom.center }, dom.pv);
+		ps.aside_at = None;
+		ui.remove_class(root, "aside-off");
 	}
 	// The search and scopes in a bar beside the sheet (`search: "bar"`),
 	// which only an anchored sheet has a side for.

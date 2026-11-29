@@ -34,6 +34,7 @@ versions (`src/changelog.rs`).
 - **Work Tape**: every agent and job on one timeline (the tray's Tape button, or `/hub`); scrub with ←/→ and open a moment's file or thread from the inspector
 - ⌘. (Ctrl+Alt+. on Windows and Linux) moves the keyboard into the tray, as ←← does: ←/→ pick a card, ⏎ opens it
 - Start a message with `@agent` to send it to that agent without leaving the chat
+- omp's model switcher shows your models' price against intelligence beside it when the window has room, with the smartest, cheapest and fastest marked (needs the latest omp)
 - A background agent that finishes leaves a receipt in the conversation with what it changed, its time and cost, Goto to open its chat, and Retry when it failed
 - In a short pane the tray is one line: the most urgent card and how many are in each state
 - A click on a file path in a tool call opens the file beside the chat, at its lines

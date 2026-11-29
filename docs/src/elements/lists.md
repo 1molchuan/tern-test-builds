@@ -1371,6 +1371,20 @@ selectable list in your own layout use [`list`](#list).
     frame that changes the text, and the editor draws it all again when the
     picker closes or the range goes. Only a bar takes it: with any other
     `search`, and on a phone, the editor shows its text whole.
+- **Aside preview.** `preview = "aside"` on an `md` sheet with an `anchor`
+  (`.pv-aside`) takes the preview out of the sheet into a glass card of its
+  own beside it, on the side of the sheet with more room in the layer (the
+  right when tied; `.aside-l` on the card when it goes left), 10px from the
+  sheet. It shares the sheet's edge by the anchor: its bottom while the
+  sheet rises, its top while it drops. It is as tall as the sheet, but at
+  least 260px within the room the sheet has there, and 300–480px wide out
+  of the room beside the sheet. It hides (`.aside-off`, its children stay
+  mounted) while that room is under 300px or there are no children. A
+  scatter chart in it (`chart` `kind = "scatter"`, see
+  [Progress and Motion](motion.md#chart)) fills the card. Clicks inside reach
+  the children and leave the picker open. Without an `anchor` it is
+  `"side"`; on a phone the preview does not show. A Tern that predates
+  `"aside"` draws an `md` sheet's default, no preview.
 - **Narrow sheets.** Under 760px wide the scope column folds into a head
   button (`.narrow`) whose menu sends the same `scope` action (a `rail`
   stays), and the subtitle hides. A side preview moves below the list under 980px
@@ -1413,7 +1427,7 @@ builder.
 | --- | --- | --- | --- |
 | `size` | `"md"` \| `"lg"` \| `"screen"` | `"lg"` | Sheet size (above). Other values fall back to `"lg"` |
 | `layout` | `"rows"` \| `"cards"` \| `"timeline"` \| `"tree"` \| `"tiles"` | `"rows"` | Row template. `cards` puts `detail` on its own line; `timeline` draws a node per row; `tree` draws depth guides and a disclosure chevron; `tiles` draws the items left to right (above) |
-| `preview` | `"side"` \| `"below"` \| `"none"` | `"side"`, `"none"` for `md` | Where the preview pane sits |
+| `preview` | `"side"` \| `"below"` \| `"none"` \| `"aside"` | `"side"`, `"none"` for `md` | Where the preview pane sits. `"aside"`: a card of its own beside an anchored `md` sheet (above); `"side"` without an `anchor`, hidden on a phone |
 | `title` | Spans | none | Heading (not the common tooltip). Without it the head is the icon and the search only (`.no-title`); the sheet's accessible name is then `placeholder`, else `noun` |
 | `subtitle` | Spans | none | Second part of the heading |
 | `icon` | `string` | a list icon | Head icon name |
@@ -1495,7 +1509,8 @@ In the empty state with no query, the first action whose `keys` include
 `id = "retry"`.
 
 **Children:** the preview. Children are drawn in `.pk-pv-slot`; with none,
-the pane says "Nothing to preview". `preview = "none"` hides the pane. While
+the pane says "Nothing to preview" (the aside card hides instead).
+`preview = "none"` hides the pane. While
 `focus` is `"preview"`, give the child your keys walk to `focused = true`: the
 pane scrolls it into view once per move (wheel scrolling stays free). Without
 `focused`, omp's role `omp.picker.block.focused` marks it.
@@ -1577,7 +1592,7 @@ Group headers send nothing. Keys are yours: handle them in `key`.
 | Target | Selector |
 | --- | --- |
 | The node | `.sf-picker`, `.sf-picker[data-id=…]`, `[data-role=…]` |
-| Size, layout, preview | `.sz-md` `.sz-lg` `.sz-screen`, `.lay-rows` `.lay-cards` `.lay-timeline` `.lay-tree` `.lay-tiles`, `.pv-side` `.pv-below` `.pv-none` |
+| Size, layout, preview | `.sz-md` `.sz-lg` `.sz-screen`, `.lay-rows` `.lay-cards` `.lay-timeline` `.lay-tree` `.lay-tiles`, `.pv-side` `.pv-below` `.pv-none` `.pv-aside` (`.aside-off` while the card hides) |
 | Tiles | `.pk-tiles`, `.pk-cell`, `.pk-cell.sel/.hot/.off`, `.pk-cell[data-icon=…]`, `.pk-cell-ic`, `.pk-cell-l`, `.pk-cell-s`, `.pk-cell-n`, `.pk-tdesc .k/.d`, `.tf-short`, `.tf-icon` (inner, may change) |
 | Width states | `.narrow`, `.pv-below-auto`, `.pv-hide`, `.fold-esc`, `.fold-keys`, `.h0`–`.h7` (column hidden) |
 | Content states | `.no-title`, `.no-query`, `.has-cur`, `.st-loading`, `.st-error` |
@@ -1590,7 +1605,7 @@ Group headers send nothing. Keys are yours: handle them in `key`.
 | Row parts | `.pk-lead`, `.pk-mark`, `.pk-mark.logo` (an icon mark), `.pk-dot`, `.pk-dot.corner`, `.pk-node.n-<node>`, `.pk-guides .pk-g`, `.pk-chev`, `.pk-label`, `.pk-label.mono.path .dir/.name`, `.pk-tags`, `.pk-badge`, `.pk-chip`, `.pk-detail`, `.pk-facts`, `.pk-fact.c<i>.f-<format>`, `.pk-meter`, `.pk-cur`, `.pk-gl`, `.pk-gc` (inner, may change) |
 | Selection, sticky, confirm | `.pk-selbar`, `.pk-sticky`, `.pk-rows.confirming`, `.pk-confirm`, `.pk-ct` (inner, may change) |
 | States | `.pk-state.loading .pk-sk`, `.pk-state.error .pk-err`, `.pk-state.empty .pk-empty` (inner, may change) |
-| Preview | `.pk-pv`, `.pk-pv-empty`, `.pk-pv-slot` (inner, may change) |
+| Preview | `.pk-pv`, `.pk-pv-empty`, `.pk-pv-slot`; the aside card is `.pv-aside .pk-pv` (`.aside-l` on the sheet's left), the sheet's sibling, sized by `--pk-ax`, `--pk-aw`, `--pk-ae`, `--pk-ah` (inner, may change) |
 | Strip, bar | `.pk-strip`, `.pk-strip-l`, `.pk-schip`, `.pk-bar`, `.pk-btn`, `.pk-btn.primary/.danger/.on/.off/.esc` (inner, may change) |
 | Filter hits | `.sf-picker mark.sf-mark` |
 
