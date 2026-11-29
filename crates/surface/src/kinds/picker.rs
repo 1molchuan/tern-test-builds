@@ -1233,7 +1233,9 @@ impl PickerState {
 	}
 
 	/// Shows the group of the first visible row stuck to the top while its
-	/// header is scrolled away.
+	/// header is scrolled away, and none once the next group's header comes
+	/// within a header's height of the top: that header, in sight, names the
+	/// rows under it (the copy would cover it with the group above).
 	fn sticky<A: 'static>(&self, ui: &mut Ui<A>) {
 		let Some(dom) = self.dom else { return };
 		if self.entries.is_empty() {
@@ -1241,8 +1243,16 @@ impl PickerState {
 			return;
 		}
 		let top = Self::rows_scroll(ui, dom);
-		let first = ui.item_at(dom.rows, top.max(0.0)).unwrap_or(0);
-		let group = self.entries[..=first.min(self.entries.len() - 1)]
+		let first = ui
+			.item_at(dom.rows, top.max(0.0))
+			.unwrap_or(0)
+			.min(self.entries.len() - 1);
+		let header = |g: usize| ui.item_top(dom.rows, g + 1) - ui.item_top(dom.rows, g);
+		let next = self.entries[first + 1..]
+			.iter()
+			.position(|e| matches!(e, Entry::Group { .. }))
+			.map(|k| first + 1 + k);
+		let group = self.entries[..=first]
 			.iter()
 			.enumerate()
 			.rev()
@@ -1250,7 +1260,8 @@ impl PickerState {
 				Entry::Group { label, count } => Some((g, label, *count)),
 				Entry::Item(_) => None,
 			})
-			.filter(|(g, ..)| ui.item_top(dom.rows, *g) < top);
+			.filter(|(g, ..)| ui.item_top(dom.rows, *g) < top)
+			.filter(|(g, ..)| next.is_none_or(|n| ui.item_top(dom.rows, n) >= top + header(*g)));
 		match group {
 			Some((_, label, count)) => {
 				let heads = (self.heads && !self.inline).then_some(self.columns.as_slice());

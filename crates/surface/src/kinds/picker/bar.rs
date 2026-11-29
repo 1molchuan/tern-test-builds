@@ -33,11 +33,12 @@
 //! in the search line so it shares the query's font and baseline: what
 //! accepting it adds, dim after the query, else its label after a gap;
 //! its icon, dim, in place of the search glyph (the active scope's stays);
-//! and its fact in place of the active scope's count.
+//! and its fact in place of the active scope's count. All three dim further
+//! while the selection is elsewhere (`.idle`: a row of a list reading up).
 //!
-//! DOM: `div.pk-sbar[.plain][.scoped][.ghosted][data-icon] > [span.pk-sb-body,
-//! span.pk-sb-shade > span.pk-sb-cast, span.pk-sb-edge, span.pk-sb-rim,
-//! span.pk-sb-ring, div.pk-sb-pill[.face-a|.face-b] >
+//! DOM: `div.pk-sbar[.plain][.scoped][.ghosted][.idle][data-icon] >
+//! [span.pk-sb-body, span.pk-sb-shade > span.pk-sb-cast, span.pk-sb-edge,
+//! span.pk-sb-rim, span.pk-sb-ring, div.pk-sb-pill[.face-a|.face-b] >
 //! [button.pk-sb-lead, div.pk-search > […, span.pk-sb-gh[.label]],
 //! span.pk-sb-n],
 //! div.pk-sb-pill.pk-sb-hot(aria-hidden) > [span.pk-sb-lead, span.pk-sb-gap,
@@ -389,16 +390,18 @@ impl Bar {
 		self.search = Some(search);
 	}
 
-	/// Completes the query with the selected item (`ghost`) at the end of
-	/// the search line, and shows its `icon` in place of the search glyph and
-	/// its `fact` in place of the active scope's count. Call again whenever
-	/// the search line was redrawn.
+	/// Completes the query with the bar's item (`ghost`) at the end of the
+	/// search line, and shows its `icon` in place of the search glyph and its
+	/// `fact` in place of the active scope's count, dimmed further while the
+	/// selection is elsewhere (`idle`). Call again whenever the search line
+	/// was redrawn.
 	pub(super) fn complete<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
 		ghost: Ghost,
 		icon: Option<Icon>,
 		fact: Option<String>,
+		idle: bool,
 	) {
 		let (text, label) = match ghost {
 			Ghost::None => (String::new(), false),
@@ -406,6 +409,7 @@ impl Bar {
 			Ghost::Label(label) => (label, true),
 		};
 		ui.toggle_class(self.root, "ghosted", !text.is_empty());
+		ui.toggle_class(self.root, "idle", idle);
 		if let Some(search) = self.search {
 			let old = ui
 				.children(search)

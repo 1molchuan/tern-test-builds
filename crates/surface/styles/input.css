@@ -858,8 +858,8 @@
 .sf-ov-card.lost,
 .sf-unfocused .sf-overlay.at-caret:not(.ph-strip) .sf-ov-card,
 .sf-blurred .sf-overlay.at-caret:not(.ph-strip) .sf-ov-card,
-.sf-unfocused .sf-picker.pk-inline:not(.ph) .pk-sheet,
-.sf-blurred .sf-picker.pk-inline:not(.ph) .pk-sheet {
+.sf-unfocused .sf-picker.pk-inline:not(.ph) :is(.pk-sheet, .pk-sbar),
+.sf-blurred .sf-picker.pk-inline:not(.ph) :is(.pk-sheet, .pk-sbar) {
 	visibility: hidden;
 }
 .sf-ov-head {

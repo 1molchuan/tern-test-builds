@@ -349,6 +349,11 @@
 .pk-sbar.ghosted .pk-search .ph {
 	display: none;
 }
+/* the bar's item while a row is selected (a list reading up): it stays in sight, set back */
+.pk-sbar.idle :is(.pk-search .pk-sb-gh, .pk-sb-pill > .pk-sb-n),
+.pk-sbar.idle:not(.scoped) .pk-sb-pill > .pk-sb-lead {
+	opacity: 0.45;
+}
 .pk-sb-lead {
 	flex: none;
 	display: grid;

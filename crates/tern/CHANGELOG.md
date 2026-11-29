@@ -36,6 +36,8 @@ versions (`src/changelog.rs`).
 
 - Agent names in the done card's list no longer get cut short while the row has room for them
 - omp's `@` mention list no longer covers your message when the pane is short
+- omp's `@` search bar no longer stays on screen after you switch to another pane or app
+- The group name pinned at the top of omp's lists no longer sits over the next group's rows
 
 ## 0.9.39
 
