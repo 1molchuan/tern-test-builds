@@ -307,6 +307,14 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 					reason = "a small positive character count"
 				)]
 				let cols = ((total as f32) * width / natural).floor().max(1.0) as usize;
+				// In sans the estimate is an average: "…" is about two
+				// letters wide, and the letters kept may run wider than the
+				// text's mean. Two cells fewer keep a cut inside the edge.
+				let cols = if cx.st.sans {
+					cols.saturating_sub(2).max(1)
+				} else {
+					cols
+				};
 				text::truncate(&s.full, cols, fitting.truncate)
 			}
 		},
