@@ -47,16 +47,13 @@ use super::{
 	mach,
 };
 use super::{
-	super::{Clipboard, engine::Input, keys, webkit::Report},
+	super::{Clipboard, SCALES, engine::Input, keys, webkit::Report},
 	Answered, Edit, Host,
 	wire::{self, Answer, Event, Fault, FaultKind},
 };
 use crate::{ClipboardData, Code, Cursor, PointerButton, WebNav, WebViewEvent, keycodes};
 #[cfg(feature = "webview-drive")]
 use crate::{WebAnswer, WebCall};
-
-/// The scales the host draws a block at (device px per CSS px).
-const SCALES: (f64, f64) = (0.25, 8.0);
 
 /// What pauses the media of a page as it parks ([`Inner::silence`]).
 const PAUSE_MEDIA: &str =

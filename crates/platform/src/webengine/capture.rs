@@ -3,14 +3,19 @@
 //! [`WebCall::Pdf`](crate::WebCall::Pdf)).
 //!
 //! WebKitGTK snapshots the viewport or the whole document itself
-//! (`webkit_web_view_get_snapshot`). WPE WebKit has no snapshot: the
-//! viewport is the page's last frame once it drew (two animation frames; a
-//! driven page draws on while hidden), and the whole document is a frame
-//! rendered with the page laid out at the document's height for the moment
-//! (the frames meanwhile are read, not shown, so the view keeps its last
-//! frame; layout that depends on the viewport's height sees the taller
-//! one). Either way the still is in the page's device px; a worker crops
-//! and scales it to the size asked for and encodes it ([`stencil_image`]).
+//! (`webkit_web_view_get_snapshot`), in the page's device px. WPE WebKit
+//! has no snapshot: a capture is a frame the page renders at the capture's
+//! scale ([`frame_scale`]; a page shown small renders few pixels, and its
+//! own frame scaled up would blur the image). The viewport is the page's
+//! last frame once it drew (two animation frames; a driven page draws on
+//! while hidden) when it was rendered at that scale, else a frame rendered
+//! with the page at that scale for the moment; the whole document is a
+//! frame rendered with the page laid out at the document's height for the
+//! moment too (the frames meanwhile are read, not shown, so the view keeps
+//! its last frame; layout that depends on the viewport's height sees the
+//! taller one, `devicePixelRatio` the capture's scale). A worker crops and
+//! scales the still the rest of the way to the size asked for and encodes
+//! it ([`stencil_image`]).
 //!
 //! The PDF is WebKitGTK's print-to-file output (paginated by the default
 //! page setup). WPE WebKit cannot print: its PDF is the whole document's
@@ -20,7 +25,10 @@ use std::rc::Rc;
 
 use stencil_color::{PremulRgba, Rgba8};
 
-use super::drive::{Inner, SETTLE};
+use super::{
+	Grabbed, SCALES, Web,
+	drive::{Inner, SETTLE},
+};
 use crate::{
 	DRect, DSize, ImageEncoding, WebAnswer, WebViewSnapshot, WebWorld,
 	webdrive::{EXTENT, MAX_PIXELS},
@@ -63,7 +71,7 @@ pub fn capture(
 		return Some(Err(format!("capture: the scale must be positive, not {scale}")));
 	}
 	let this = Rc::downgrade(inner);
-	still(inner, full, move |still| {
+	still(inner, full, scale, move |still| {
 		let Some(inner) = this.upgrade() else {
 			return;
 		};
@@ -132,7 +140,9 @@ pub fn pdf(inner: &Rc<Inner>, call: u64) -> Option<Result<WebAnswer, String>> {
 	};
 	let this = Rc::downgrade(inner);
 	if page.is_wpe() {
-		still(inner, true, move |still| {
+		// Its images at the page's own scale, at least a device px per CSS px.
+		let scale = web.layout.get().2.max(1.0);
+		still(inner, true, scale, move |still| {
 			let Some(inner) = this.upgrade() else {
 				return;
 			};
@@ -184,9 +194,15 @@ pub fn pdf(inner: &Rc<Inner>, call: u64) -> Option<Result<WebAnswer, String>> {
 	None
 }
 
-/// A still of the viewport, or of the whole document (`full`), handed to
-/// `then`.
-fn still(inner: &Rc<Inner>, full: bool, then: impl FnOnce(Result<Still, String>) + 'static) {
+/// A still of the viewport, or of the whole document (`full`), a WPE
+/// page's rendered at `scale` device px per CSS px ([`frame_scale`]),
+/// handed to `then`.
+fn still(
+	inner: &Rc<Inner>,
+	full: bool,
+	scale: f64,
+	then: impl FnOnce(Result<Still, String>) + 'static,
+) {
 	let this = Rc::downgrade(inner);
 	// The page draws what was just done to it, then is measured.
 	inner.run_patiently(SETTLE, WebWorld::Isolated, 500, move || {
@@ -206,6 +222,7 @@ fn still(inner: &Rc<Inner>, full: bool, then: impl FnOnce(Result<Still, String>)
 			still_of(
 				&this,
 				full,
+				scale,
 				DSize::new(iw.max(1.0), ih.max(1.0)),
 				DSize::new(dw.max(iw), dh.max(ih)),
 				then,
@@ -214,12 +231,27 @@ fn still(inner: &Rc<Inner>, full: bool, then: impl FnOnce(Result<Still, String>)
 	});
 }
 
+/// The scale (device px per CSS px) a WPE capture at `scale` renders its
+/// frame of `size` CSS px at: `scale` within [`SCALES`], lowered to fit
+/// [`MAX_FRAME`] while that stays within them.
+fn frame_scale(scale: f64, size: DSize) -> f64 {
+	scale.min(MAX_FRAME / size.w.max(size.h)).clamp(SCALES.0, SCALES.1)
+}
+
+/// Whether `image` is a frame of the page laid out at `layout` (CSS px,
+/// and device px per CSS px), to the engine's rounding (2 px).
+fn fits(image: &WebViewSnapshot, (width, height, scale): (u32, u32, f64)) -> bool {
+	(f64::from(image.width) - f64::from(width) * scale).abs() <= 2.0
+		&& (f64::from(image.height) - f64::from(height) * scale).abs() <= 2.0
+}
+
 /// [`still`] of a page whose viewport is `view` CSS px and document `doc`.
-/// Its scale is the image's own over the CSS px it covers (the engines may
+/// Its scale is the image's own over the CSS px it covers (WebKitGTK may
 /// round the device scale).
 fn still_of(
 	inner: &std::rc::Weak<Inner>,
 	full: bool,
+	scale: f64,
 	view: DSize,
 	doc: DSize,
 	then: impl FnOnce(Result<Still, String>) + 'static,
@@ -243,19 +275,7 @@ fn still_of(
 		});
 		return;
 	}
-	if !full {
-		// The page's last frame (a driven page draws on while hidden),
-		// unless its shape is not the viewport's yet.
-		let last = web.present.borrow().snapshot().filter(|image| {
-			(f64::from(image.width) - width / height * f64::from(image.height)).abs() <= 2.0
-		});
-		match last {
-			Some(image) => then(Ok(Still { scale: f64::from(image.width) / width, image })),
-			None => grab(inner, size, None, then),
-		}
-		return;
-	}
-	let scale = web.layout.get().2.max(1.0);
+	let scale = frame_scale(scale, size);
 	if width * scale > MAX_FRAME || height * scale > MAX_FRAME {
 		then(Err(format!(
 			"capture: WPE WebKit renders at most {MAX_FRAME} px a side; the document is \
@@ -263,16 +283,26 @@ fn still_of(
 		)));
 		return;
 	}
-	grab(inner, size, Some((width.round() as u32, height.round() as u32)), then);
+	let layout = (width.round() as u32, height.round() as u32, scale);
+	// The page's last frame (a driven page draws on while hidden), when it
+	// shows the viewport at that scale.
+	let last = (!full)
+		.then(|| web.present.borrow().snapshot())
+		.flatten()
+		.filter(|image| fits(image, layout));
+	match last {
+		Some(image) => then(Ok(Still { scale: f64::from(image.width) / width, image })),
+		None => grab(inner, size, layout, then),
+	}
 }
 
-/// Waits for (and reads) the next frame showing `area` CSS px (by its
-/// shape), the page laid out at `layout` CSS px meanwhile when given, then
-/// lays it out as before.
+/// Waits for (and reads) the next frame of the page laid out at `layout`
+/// (CSS px, and device px per CSS px), which shows `area` CSS px; lays the
+/// page out so meanwhile, then as its view has it.
 fn grab(
 	inner: &std::rc::Weak<Inner>,
 	area: DSize,
-	layout: Option<(u32, u32)>,
+	layout: (u32, u32, f64),
 	then: impl FnOnce(Result<Still, String>) + 'static,
 ) {
 	let Some(inner) = inner.upgrade() else {
@@ -282,7 +312,7 @@ fn grab(
 		then(Err(String::from("capture: the page is gone")));
 		return;
 	};
-	let (width, height, scale) = web.layout.get();
+	let relaid = web.layout.get() != layout;
 	let restore = {
 		let web = Rc::downgrade(&web);
 		move || {
@@ -291,7 +321,9 @@ fn grab(
 			};
 			web.present.borrow_mut().grab(None);
 			web.grabbing.take();
-			if layout.is_some() {
+			if relaid {
+				// The view's layout, which may have changed meanwhile.
+				let (width, height, scale) = web.layout.get();
 				web.with_page(|page| page.resize(width, height, scale));
 			}
 		}
@@ -309,20 +341,38 @@ fn grab(
 			}
 		})
 	};
-	web.grabbing.replace(Some(Box::new(move |image| {
-		glib.cancel(timeout);
-		// Out of the engine's frame callback before the page is resized.
-		glib.after(0, move || {
-			restore();
-			if let Some(then) = then.take() {
-				then(Ok(Still { scale: f64::from(image.width) / area.w, image }));
-			}
-		});
-	})));
-	web.present.borrow_mut().grab(Some(area.w / area.h));
-	if let Some((w, h)) = layout {
-		web.with_page(|page| page.resize(w, h, scale));
+	take_frame(
+		&web,
+		layout,
+		Box::new(move |image| {
+			glib.cancel(timeout);
+			// Out of the engine's frame callback before the page is resized.
+			glib.after(0, move || {
+				restore();
+				if let Some(then) = then.take() {
+					then(Ok(Still { scale: f64::from(image.width) / area.w, image }));
+				}
+			});
+		}),
+	);
+	web.present.borrow_mut().grab(Some(f64::from(layout.0) / f64::from(layout.1)));
+	if relaid {
+		web.with_page(|page| page.resize(layout.0, layout.1, layout.2));
 	}
+}
+
+/// Hands the next frame `web`'s presenter grabs of the page laid out at
+/// `layout` to `take`, passing over frames of another size (of the layout
+/// before, still coming).
+fn take_frame(web: &Rc<Web>, layout: (u32, u32, f64), take: Grabbed) {
+	let this = Rc::downgrade(web);
+	web.grabbing.replace(Some(Box::new(move |image| {
+		if fits(&image, layout) {
+			take(image);
+		} else if let Some(web) = this.upgrade() {
+			take_frame(&web, layout, take);
+		}
+	})));
 }
 
 /// The CSS px `area` of `still` at `width` × `height` px: box-filtered
@@ -557,6 +607,18 @@ mod tests {
 		split.image.rgba[..8].copy_from_slice(&[255, 255, 255, 255, 255, 255, 255, 255]);
 		let out = resample(&split, DRect { x: 0.0, y: 0.0, w: 4.0, h: 1.0 }, 2, 1);
 		assert!((out[0].0[0] - 255.0).abs() < 0.5 && out[1].0[0].abs() < 0.5);
+	}
+
+	#[test]
+	fn frames_render_at_the_capture_scale_within_the_engines_limits() {
+		let view = DSize::new(1600.0, 900.0);
+		assert_eq!(frame_scale(2.0, view), 2.0, "the scale asked for");
+		assert_eq!(frame_scale(0.1, view), 0.25, "no lower than the engine draws");
+		assert_eq!(frame_scale(20.0, view), 8.0, "no higher either");
+		let tall = DSize::new(1000.0, 20_000.0);
+		assert!((frame_scale(2.0, tall) - 16_384.0 / 20_000.0).abs() < 1e-9, "lowered to fit");
+		let huge = DSize::new(1000.0, 100_000.0);
+		assert_eq!(frame_scale(2.0, huge), 0.25, "not below the engine's scales: too large");
 	}
 
 	#[test]
