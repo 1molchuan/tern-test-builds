@@ -91,6 +91,9 @@ pub(super) struct Row {
 	pub(super) count:  u32,
 	/// How long ago (live sessions only).
 	pub(super) ago:    Option<String>,
+	/// Its pane waits in a session's parked deck, out of every tab: the
+	/// row says so and going there deals the pane out.
+	pub(super) parked: bool,
 }
 
 impl Row {
@@ -109,6 +112,7 @@ impl Row {
 			label,
 			detail: e.detail.clone(),
 			count: e.count,
+			parked: s.parked(e.pane),
 			ago: e.at.map(|at| {
 				stencil_time::ago(
 					i64::try_from(at.elapsed().as_secs()).unwrap_or(i64::MAX),
@@ -497,20 +501,39 @@ pub(super) fn land(app: &mut Tern) {
 	}
 }
 
-/// The entries grouped by session: the current one first, then the others
-/// in switcher order; newest first within each.
+/// How pressing an alert is, most first: what waits on you, what failed,
+/// what finished, then bells.
+const fn urgency(alert: Alert) -> u8 {
+	match alert {
+		Alert::Waiting => 0,
+		Alert::Failed | Alert::Exited(_) => 1,
+		Alert::Done(status) if status != 0 => 1,
+		Alert::Done(_) | Alert::Finished => 2,
+		Alert::Bell => 3,
+	}
+}
+
+/// The entries grouped by session (a parked pane's with the session whose
+/// deck holds it): the current one first, then the others in switcher
+/// order; most pressing first within each, newest first among equals.
 fn groups(s: &Session) -> Vec<Group> {
 	let order =
 		std::iter::once(s.space).chain(s.spaces.iter().map(|sp| sp.id).filter(|&id| id != s.space));
 	let mut groups = Vec::new();
 	for space in order {
-		let rows: Vec<Row> = s
+		let mut rows: Vec<Row> = s
 			.inbox
 			.entries()
 			.iter()
-			.filter(|e| s.pane_tab(e.pane).is_some_and(|t| t.space == space))
+			.filter(|e| {
+				s.pane_tab(e.pane)
+					.map(|t| t.space)
+					.or_else(|| s.parked_in(e.pane))
+					== Some(space)
+			})
 			.filter_map(|e| Row::of(s, e))
 			.collect();
+		rows.sort_by_key(|row| urgency(row.alert));
 		if rows.is_empty() {
 			continue;
 		}
@@ -652,6 +675,9 @@ fn mount_row(app: &mut Tern, host: NodeId, row: &Row, index: usize) -> NodeId {
 	ui.style(r.root).var("--i", index.min(12));
 	if row.count > 1 {
 		ui!(ui, r.meta => <span class="tn-ib-x-n" title={tr!("phone.inbox.repeat_hint")}>{tr!("phone.inbox.repeated", count = row.count)}</span>);
+	}
+	if row.parked {
+		ui!(ui, r.meta => <span class="tn-ib-pk" title={tr!("phone.inbox.parked_hint")}><i:cards/>{tr!("phone.inbox.parked")}</span>);
 	}
 	if let Some(ago) = &row.ago {
 		ui!(ui, r.meta => <span>{ago.clone()}</span>);

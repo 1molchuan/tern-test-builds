@@ -108,6 +108,8 @@ nothing_needs_you_shortcut = "Nothing needs you  {keys}"
 need_attention_shortcut = "{count, plural, one {# need attention} other {# need attention}}  {keys}"
 inbox_attention = "Inbox, {count, plural, one {# need attention} other {# need attention}}"
 repeat_hint = "Times since you looked"
+parked = "Parked"
+parked_hint = "In the parked panes: going there deals it out"
 
 [phone.notices]
 needs_you = "Needs you"

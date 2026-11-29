@@ -43,6 +43,7 @@ versions (`src/changelog.rs`).
 - Alerts put Cancel and their action side by side, and Settings pages drop the numbered label over their title and give sections more room
 - Account and host popovers, menus, the tab bar's tools and the palette's section headings are grouped and spaced more like a Mac's
 - The CPU card's history graph is taller and drops its dotted average line, the task manager's CPU and GPU figures stand out, and a database plot leaves more room for its column list
+- The inbox lists a parked pane that waits on you, so it matches the bell's count, and sorts what waits on you first, then failures, finishes and bells
 - Shortcut rows in Settings show only where they apply, with the keymap name on hover, and Lenses is now called Command views
 - Reviewed files in the changes list carry a labeled Reviewed mark instead of the checkbox used for staging
 

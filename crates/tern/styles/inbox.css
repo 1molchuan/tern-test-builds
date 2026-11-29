@@ -317,6 +317,20 @@ html.lay-rail.tabs-h #tabbar .tn-ib-pip {
 	color: var(--t4);
 	font-variant-numeric: tabular-nums;
 }
+.tn-ib-pk {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	padding: 1px 6px 1px 4px;
+	border-radius: 999px;
+	background: var(--l1);
+	color: var(--t3);
+	font: 500 10px var(--sans);
+	.ico {
+		width: 10px;
+		height: 10px;
+	}
+}
 .tn-ib-x {
 	width: 22px;
 	height: 22px;
