@@ -47,7 +47,7 @@ Contents: 1 Type scale · 2 Tracking & leading · 3 Numbers, identifiers & code 
 ## 6. Spacing
 
 - **8 / 12 / 20:** 8px between related controls, ≥12px around a separator, 20px to the container edge, 16–20px before the action row. AppKit still encodes this (standard spacing 8, edge 20, `NSStackView` 8, grid 6). [measured] Dense chrome keeps our 10–14px paddings and 2–8px gaps; forms, dialogs and settings breathe on 8/12/20.
-- **Forms:** either a two-column form (labels right-aligned on a shared axis, controls left-aligned 8px after) or grouped inset sections (System Settings: ~37–38px rows with hairlines, label leading, control trailing, ~9px between sections). Dependent options indent under their parent's leading edge. A group label shares its baseline with the first control.
+- **Forms:** either a two-column form (labels right-aligned on a shared axis, controls left-aligned 8px after) or grouped inset sections (System Settings: ~37–38px rows with hairlines inset 10 at both ends, label leading, control trailing, a 13px semibold header 10 above each card and **30px from a card or its footnote to the next header** [measured, macOS 27.2.1; apple-layout §5.2]). Dependent options indent under their parent's leading edge. A group label shares its baseline with the first control.
 
 ## 7. Controls & rows
 

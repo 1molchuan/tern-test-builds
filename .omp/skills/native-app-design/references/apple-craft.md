@@ -2,9 +2,9 @@
 
 Why a Stencil surface can have every part an Apple surface has — glass, a pill, round buttons, a blur — and still look cheap beside it, and what to do about it. This file explains the mechanisms and maps each one to our engine. The evidence behind it lives in `apple-evidence.md` (cited as **E§n**), `apple-probe.md` (**P§n**, the light/dark glass inputs of macOS 27.2.1 at 2×, every surface and an 11-size sweep), `framework-catalog.md` (**FC**), `appearance.md` and `layout-type.md`.
 
-Tags: **[Apple]** HIG or WWDC wording (session numbers: 219 *Meet Liquid Glass*, 356 *Get to know the new design system*, 310 *Build an AppKit app with the new design*, 323 *Build a SwiftUI app with the new design*). **[Runtime]** read from macOS 27 at runtime. **[Private]** private inputs or binary defaults: they show how Apple builds it, not values to copy. **[Measured]** pixel measurement of a macOS 26 Spotlight screenshot at 2× (pt = px/2, luminance L = Rec. 709). **[Community]** outside reverse engineering. Unmarked text is Stencil policy.
+Tags: **[Apple]** HIG or WWDC wording (session numbers: 219 *Meet Liquid Glass*, 356 *Get to know the new design system*, 310 *Build an AppKit app with the new design*, 323 *Build a SwiftUI app with the new design*, 284 *Build a UIKit app with the new design*, 337 *What's new in SF Symbols 7*, 361 *Create icons with Icon Composer*, 10156 *Explore SwiftUI animation*, 110340 *Design an effective chart*, 110342 *Design app experiences with charts*). **[Runtime]** read from macOS 27 at runtime. **[Private]** private inputs or binary defaults: they show how Apple builds it, not values to copy. **[Measured]** pixel measurement of a macOS 26 Spotlight screenshot at 2× (pt = px/2, luminance L = Rec. 709). **[Community]** outside reverse engineering. Unmarked text is Stencil policy.
 
-Contents: 0 The answer · 1 The model: light, not lines · 2 Anatomy of a floating surface · 3 Edges · 4 Shadows · 5 Material and color · 6 Typography · 7 Geometry · 8 Icons and color discipline · 9 Motion · 10 Case study: Tern's popups · 11 Checklist · 12 Engine status
+Contents: 0 The answer · 1 The model: light, not lines · 2 Anatomy of a floating surface · 3 Edges · 4 Shadows · 5 Material and color · 6 Typography · 7 Geometry · 8 Icons and color discipline · 9 Motion · 10 Case study: Tern's popups · 11 Checklist · 12 Engine status · 13 Layout and composition · 14 Charts
 
 ## 0. The answer
 
@@ -107,6 +107,7 @@ One ladder (theme-geist `theme.css`, re-derived in Tern's `themes.css`): `--pop-
 - **Size changes the material.** [Apple] Larger glass gets "a thicker, more substantial material": deeper shadows, "more pronounced lensing and refraction", "a softer scattering of light" (219 @7:02), and "appears more opaque" (HIG Color). Small elements (bars, pills) flip light/dark with the backdrop; menus and sidebars never flip, their area is "too big and transitions like these would be distracting" (219 @15:09).
 - **Regular vs Clear never mix.** [Apple] Clear is "permanently more transparent", has no adaptive behavior, needs a dimming layer (HIG: 35% over bright content) and is only for media-rich content with bold, bright controls on top (219 @13:44–15:05). Our popups are Regular.
 - **Glass is a layer, not a style.** [Apple] Glass forms "a distinct functional layer for controls and navigation… Don't use Liquid Glass in the content layer"; "always avoid glass on glass"; on top of glass "use fills, transparency, and vibrancy" (HIG Materials, 219 @12:55–13:44). Non-interactive things (titles, status text) don't sit on glass, because "it almost looks like a button" (310 @2:58).
+- **Group by kind, not by row.** [Apple] In a bar, symbol buttons share one glass background, while text buttons, Done/Close and the prominent action each get their own, and a fixed space splits groups (284 @7:28). A word and a symbol on one shared background read as two controls glued together.
 - **Hierarchy through layout, not decoration.** [Apple] "Instead of relying on decoration, hierarchy should be expressed through layout and grouping" (356 @8:38). Remove custom bar backgrounds and borders.
 
 ## 6. Typography
@@ -135,11 +136,18 @@ One ladder (theme-geist `theme.css`, re-derived in Tern's `themes.css`): `--pop-
 
 - **Symbols match text.** [Apple] Each of the nine SF Symbols weights "corresponds to a weight of the San Francisco system font"; three scales are "defined relative to the cap height"; the outline variant "works well… alongside text" (HIG SF Symbols). Ours: stroke 1.45 next to 400–500 text, 1.6–1.7 next to 550; ~1.1× the font size in rows (layout-type §10).
 - **Monochrome by default.** [Apple] On small glass "symbols and text use a monochrome scheme" (HIG Color); multicolor is for intrinsic meaning (a green leaf, a red trash-slash). In menus, a symbol introduces a group and "text does the rest" (356 @15:19).
+- **Symbols move along their meaning.** [Apple] Draw On/Off traces a symbol the way the thing itself goes: wind left to right, an arrowhead riding its shaft, symmetric shapes out from the center. Staggered by layer is the default, the whole symbol at once is more immediate, one part after another the most deliberate (337 @2:12). Gradients are for large symbols where depth deserves attention (337 @6:50). Our draw grammar: effects.md.
+- **Icons are flat shapes under a shared material.** [Apple] An app icon is 1–4 groups of flat, opaque shapes layered by depth and color; blur, shadow, specular and translucency come from the material on top, never baked into the art (361 @4:51, @5:52, @8:28). Specular makes thin detail look pillowy, so it comes off there (361 @10:35). Dark and mono versions are retuned, not inverted: in mono the most recognizable element turns white (361 @11:09, @11:41). The same split applies to Tern's pane tiles (`tools/icons/tiles.ts`).
 - **Count the hues.** Spotlight's bar has zero hues. Tern's had six in 500 px (one per scope icon, plus the accent ring, rim and selection). Idle icons are ink (`--t2`, `--t1` on hover); a hue appears only when it says something (the active scope's ring, a status dot, a diff sign). Two deliberate exceptions: omp's thinking level heats through a hue per level with texture and glow (touches §9), and a Tern tab shows one icon per block, each in its own state, rather than one symbol introducing the title (SKILL §1).
 
 ## 9. Motion
 
 [Runtime] SwiftUI's springs: smooth, snappy and bouncy all last 0.5 s with bounce 0, .15 and .3; `Animation.default` is response .55, damping 1 (E§7). [Apple] Glass "materializes" by ramping lensing instead of fading (219 @2:55), presentations "morph out of" their source (323 @7:05), interactive glass scales, bounces and shimmers (323 @19:31), and Reduce Motion "disables any elastic properties" (219 @18:38). Frequent interactions get little or no motion (HIG Motion). Our rules: SKILL §6, `touches.md`, `effects.md`; Tern's pane rearrangements run shorter than SwiftUI's .5 s presets (split and close 180 ms, move 250 ms, zoom 310 ms, critically damped).
+
+- **What the hand does is livelier than what the app does.** [Apple] A tap gets a lively spring; the same change made programmatically gets a subdued one (10156 @26:53). touches §2 keeps programmatic moves on the smooth spring.
+- **One thing moves; the rest follow calmly.** [Apple] The scale bounces while the shadow rides a smooth spring (10156 @22:39).
+- **Animate the quantity the motion follows.** [Apple] Interpolating positions draws straight lines; animating a radial layout's angle keeps things on the arc (10156 @8:57).
+- **Ease into rest, never stop dead.** [Apple] Motion that has to stop settles into a resting state; an instant stop reads as a fault (HIG Always On).
 
 ## 10. Case study: Tern's popups
 
@@ -169,6 +177,7 @@ Since then: rims are `-stencil-rim`, the shape's contact line is an outset strok
 7. Do radii nest (inner = outer − padding)? Do controls ≥ 28 px tall use capsules?
 8. Is the hero element hero-sized, and is the dense part compact?
 9. Shoot both themes over a plain page and over a busy, colorful backdrop (`tern serve` + a `css patch` that paints the pane; the "glass" world command alone shows no desktop).
+10. Is it a modal? Run the composition checklist in §13.4 as well: a surface can pass every line above and still look like a template.
 
 ## 12. Engine status
 
@@ -188,4 +197,62 @@ Still open, ranked by visual payoff:
 3. **Edge lensing on popups.** `analytic-lens()` works on the find bar and Carly's pill; try a narrow band (`analytic-lens(8px, -4px -5px -6px)`) on the scope bar and sheets, after (1).
 4. **Edge bleed** (§2 row 5): nothing yet.
 
-Sources: E§1–8 (all primary links are there) · [WWDC25 219](https://developer.apple.com/videos/play/wwdc2025/219/) · [WWDC25 356](https://developer.apple.com/videos/play/wwdc2025/356/) · [WWDC25 310](https://developer.apple.com/videos/play/wwdc2025/310/) · [WWDC25 323](https://developer.apple.com/videos/play/wwdc2025/323/) · [WWDC20 10175](https://developer.apple.com/videos/play/wwdc2020/10175/) · [HIG Materials](https://developer.apple.com/design/human-interface-guidelines/materials) · [HIG Color](https://developer.apple.com/design/human-interface-guidelines/color) · [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography) · [HIG SF Symbols](https://developer.apple.com/design/human-interface-guidelines/sf-symbols) · [kube.io, Liquid Glass in the browser](https://kube.io/blog/liquid-glass-css-svg/) · [Liam Rosenfeld, the Apple icon shape](https://liamrosenfeld.com/posts/apple_icon_quest)
+## 13. Layout and composition
+
+Depth makes a surface look expensive; composition makes it look designed. An Apple alert and a Stencil alert can share glass, rim and shadow and still read differently from across the room, because Apple's has one rhythm and ours has three boxes' paddings. The evidence is `apple-layout.md` (tags there: **[Runtime]** macOS 27.2.1, **[Kit]** Apple Design Resources macOS 27 UI Kit, **[HIG archive]**); the house rules are SKILL §5 "Modal composition".
+
+### 13.1 The answer
+
+Ranked by how much of the "composed" read each carries:
+
+1. **One chain of gaps per kind, fixed.** [Runtime] Every NSAlert, sheet alert and macOS `confirmationDialog` runs 20 · title · 10 · message · 16 · buttons · 16; every grouped form runs 20 · header · 10 · card · 10 · footer · 30 (apple-layout §3, §5.2). Ours has no chain: the confirm dialog's text-to-button distance is the body's bottom padding plus the footer's margin plus its padding, retuned per app (measured on Tern's git dialogs, 2026-11-29). Gaps that come from summing boxes are never the same twice, and the eye reads that as unplanned.
+2. **No header band, no footer rule.** [Runtime] [Kit] Apple's title is the first line of the content, and the button row sits 20 below the content with no line over it unless content scrolls under it (the grouped-form sheet's 1 pt divider, apple-layout §4.2). Ours stacks three bars: a 62–65 px head (tile · title · ×), a body, and a full-width hairline over a 51 px footer. Three bars in a card is the web-modal template; it is what "generic" looks like.
+3. **Few alignment edges.** [Runtime] The alert has two: text at 22, controls at 16. [Kit] The Save dialog has two: the 20 inset, and x 100, where its title *and* its controls start because the icon column equals the label column. Ours starts the title at x 66 behind a tile at 20, while labels and fields start at 20 with each label stacked over its field, so the head and the body share no edge and every row reads as its own block.
+4. **One button size per kind, sized as a set.** [Runtime] Alerts: 28 pt capsules that fill the width, side by side when both fit, stacked otherwise. Dialogs: 24 pt rounded rects at 13 pt, 8 apart, the trailing pair at one width. Ours: 32 px capsules always stacked with a bare-text Cancel (a button and a link, not a pair), and 26 px buttons at 12 px with Cancel 59 wide beside a 76–84 px primary carrying a keycap chip.
+5. **The surface is sized by its content and its kind.** [Runtime] Alerts 260, flexible sheets 470, a sheet otherwise hugs its content. Ours: 280, 440, 510, 560, 640, 980, 1120, three of them app overrides of the kit's own sizes.
+6. **Nothing decorative at the top.** [Runtime] A sheet alert hides its icon; Apple's sheets have none. Our alert opens on a 52 px accent-gradient tile, the loudest and only colored thing in it, which breaks "color means something" (§8); the form dialog's neutral 34 px tile is the SaaS header pattern.
+7. **Corners follow the shell's kind.** [Runtime] Alerts 26, sheets and windows 16, form cards 12, controls 6 or capsule. Ours are 14, 16 and 32 by copy, and the alert's 32 at a 12 px bottom inset isn't concentric with its 16 px-radius buttons (32 − 12 ≠ 16).
+
+### 13.2 Why ours drifted
+
+One builder, four copies. `Dialog::open` (`crates/kit/src/components/dialog.rs`) always mounts `mdl-head` (tile · titles · ×) + `mdl-body` + `mdl-foot` (with `border-top`), and `kit/styles/dialog.css` gives each its own padding. Tern's `git-dialog.css` then re-pads `.dlg-body` and `.dlg-foot`, re-sizes `.btn.sm` to 26, re-radiuses the card to 14 and re-places it at 14vh. The palette (`.cmdk`), pickers (`.pk-sheet`/`.pk-bar`) and prefs (`.pf`) repeat the head/body/bar split in their own sheets with their own numbers: radius 14 vs 16, bars 46–51, buttons 24–30, side insets 12–20. Each copy is reasonable; together they are four rhythms.
+
+### 13.3 In our engine
+
+| Apple | Ours today | Fix (token or component) |
+|---|---|---|
+| Alert 260, radius 26, chain 20 · 10 · 16 · 16 [Runtime] | 280, radius 32, padding 24/16/12, tile + 14 gap, body gap 6, footer 20 | `.mdl-alert` 260, radius `calc(16px + var(--ctl-h) / 2)`, 20 / 22 / 16 / 16, no tile |
+| Two alert buttons side by side when both fit, else stacked; Cancel a filled capsule [Runtime] [Kit] | always stacked `column-reverse`, Cancel bare text | `.btn` at `--ctl-h`; row when both fit half the width; `--ctl-bg` Cancel |
+| Destructive button has no Return [Runtime] | the destructive primary keeps focus and ⏎ | `Dialog::danger` drops the default; focus starts on Cancel |
+| Title in the content, 20 from the top [Runtime] [Kit] | `.mdl-head` band, 16/12/12/20, tile, × | title block inside the 20 padding; no tile, no × |
+| Button row 20 below the content, no rule [Kit] | `.mdl-foot` `border-top` + 12 padding + Tern's 16 margin | 20 gap; the hairline only while the body scrolls (scroll-driven, SKILL §6) |
+| Regular 24 buttons, 13 pt, 8 apart, equal trailing pair [Runtime] [Kit] | `.btn.sm` 24 (kit) / 26 (Tern) at 12 px, gap 6, unequal | `.btn.sm` (`--ctl-h-sm`) at `--fs-chrome`, 12 px padding, gap 8, one width for Cancel + primary |
+| Labels right-aligned, controls 8 after, 24 pt fields at a 32 pitch [Runtime] | 12 px labels over 28 px fields, 12 apart | `.fm-row` with `--fm-lbl`; fields at `--ctl-h-sm`; rows 8 apart |
+| Sheet radius 16 [Runtime] | 14 (Tern), 16 (kit), 14 (pickers) | `--r-panel` everywhere |
+| Grouped sections 30 apart, headers 10 above the card [Runtime] | `.pf-sec` 28 margin, `.pf-sec-t` 12/500 `--t3` 8 above | 30 and 10; headers `--fs-chrome`/550 `--t1` |
+
+### 13.4 Checklist for modals
+
+1. **Which kind is it?** Alert, alert with a field, form dialog, settings, picker, popover, phone sheet (SKILL §5). A destructive confirm is an alert.
+2. **Read the chain off the layout JSON** (`shot` writes it). Does every gap match the kind's chain? Is the gap before the buttons the largest one inside the surface, and equal to the inset beside and below the buttons?
+3. **Count leading x's.** Two at most: the inset and, in a columns form, the control column. Does the title start on one of them?
+4. **Any hairline under the title, or over a button row with nothing scrolled under it?** Take it out.
+5. **Any × beside a Cancel button?** Take it out.
+6. **Buttons:** one size per modal; the trailing pair one width; the primary trailing (top of a stack), Cancel last; a destructive primary not the default; labels that name the result.
+7. **Grow it:** add an error line, a long title, a long button label, a third button, and shoot at a 360 px-wide scope. Does the dialog keep its top edge, the alert switch to a stack, the form stack its labels?
+8. **Radii:** alerts concentric with their capsules, every other modal shell `--r-panel`, cards `--r-card`.
+9. **Nothing colored at rest but the primary** (and `--bad` ink on a destructive one).
+
+## 14. Charts
+
+[Apple] Charts pull the eye, so a view charts only its most important information (110342 @1:34). What makes Apple's look calm is how little each one carries for its size.
+
+- **The title says the takeaway.** [Apple] "Total Sales: 1,234 Pancakes", Weather's "Light rain expected in 9 minutes": the meaning goes in a title or sentence, not in a small axis label (110340 @13:03, 110342 @3:40).
+- **Size sets function.** [Apple] A small chart is a static preview with no grid, labels or interaction, one click from a larger one; an interactive chart spans the view's width (not its height) with axes, values and range controls (110342 @6:46).
+- **About four gridlines at round steps.** [Apple] Two are too few, seven too many, a sparkline has none (110340 @10:58). Bars start at 0; a bounded domain (0–100%) gets a fixed axis, an open one a dynamic axis (110340 @8:53).
+- **Marks chosen on messy data.** [Apple] Lines lie across gaps, points hide patterns in noise, bars show zeros cleanly and their area means the total (110340 @4:48).
+- **Color enhances; it never carries alone.** [Apple] Saturation and lightness are balanced so no series looks primary unless it is, with hues distinct by name that survive dark mode (110340 @20:18). Ours: `--data-0…9` (SKILL §2).
+- **A chart that grows keeps its identity.** [Apple] The larger version keeps the shape, values and state and adds detail rather than swapping; two charts differ visibly only as much as their data does (110342 @7:49, @10:59).
+- **Scrubbing hits a column, not a mark.** [Apple] The hover or touch target is a padded full-height band, so the pointer never hunts for a dot (110340 @16:09).
+
+Sources: E§1–8 (all primary links are there) · layout: `apple-layout.md` (its own source list) · [WWDC25 219](https://developer.apple.com/videos/play/wwdc2025/219/) · [WWDC25 356](https://developer.apple.com/videos/play/wwdc2025/356/) · [WWDC25 310](https://developer.apple.com/videos/play/wwdc2025/310/) · [WWDC25 323](https://developer.apple.com/videos/play/wwdc2025/323/) · [WWDC20 10175](https://developer.apple.com/videos/play/wwdc2020/10175/) · [HIG Materials](https://developer.apple.com/design/human-interface-guidelines/materials) · [HIG Color](https://developer.apple.com/design/human-interface-guidelines/color) · [HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography) · [HIG SF Symbols](https://developer.apple.com/design/human-interface-guidelines/sf-symbols) · [kube.io, Liquid Glass in the browser](https://kube.io/blog/liquid-glass-css-svg/) · [Liam Rosenfeld, the Apple icon shape](https://liamrosenfeld.com/posts/apple_icon_quest) · [WWDC25 284](https://developer.apple.com/videos/play/wwdc2025/284/) · [WWDC25 337](https://developer.apple.com/videos/play/wwdc2025/337/) · [WWDC25 361](https://developer.apple.com/videos/play/wwdc2025/361/) · [WWDC23 10156](https://developer.apple.com/videos/play/wwdc2023/10156/) · [WWDC22 110340](https://developer.apple.com/videos/play/wwdc2022/110340/) · [WWDC22 110342](https://developer.apple.com/videos/play/wwdc2022/110342/) · [HIG Always On](https://developer.apple.com/design/human-interface-guidelines/always-on)
