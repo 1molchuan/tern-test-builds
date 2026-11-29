@@ -72,7 +72,7 @@ impl Glide {
 		Self::new(0.5, 0.15)
 	}
 
-	/// Heavy: .42 s, no bounce (panes, the stage, the tab carousel).
+	/// Heavy: .42 s, no bounce (Tern's tab carousel).
 	pub fn heavy() -> Self {
 		Self::new(0.42, 0.0)
 	}

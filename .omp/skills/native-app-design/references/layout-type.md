@@ -24,7 +24,7 @@ Contents: 1 Type scale · 2 Tracking & leading · 3 Numbers, identifiers & code 
 - **Tracking depends on size:** SF goes positive below 12pt (+.012em at 10, +.006 at 11), is 0 at 12, then negative from 13 (−.006em at 13, −.011 at 14, −.026 at 17). Geist has no optical-size axis and no tracking table, so set it per role: 11–12px meta 0 to +.005em (never negative); 13–14px about −.003em; 15–20px titles −.014 to −.02em; 24px+ −.028 to −.04em (Vercel's own Geist CSS: 0 for 12–16px labels, −.02em for 14–20 headings, −.04em at 24+). ([HIG Typography](https://developer.apple.com/design/human-interface-guidelines/typography), [Geist](https://vercel.com/geist/typography))
 - **Declare tracking on each text role, not on `body`:** `em` letter-spacing resolves where it is declared and inherits as px.
 - **Leading:** Apple's styles are tight (13/16, 12/15, 11/14, 15/20, 17/22), and the tight/loose variants are exactly −2/+2. Single-line labels use 16px boxes at 13px and 20px at 14px. Two-line rows use the tight pairs (13/14 + 11/13). The 1.45–1.5 ratio is for reading copy only; on a flex row label it inflates the row. Line heights sit on a 4px grid (16/20/24/32…).
-- **Line length:** cap prose at ~66ch (~600px at 14px) even inside a wide panel.
+- **Line length:** cap copy blocks at ~66ch (~600px at 14px) even inside a wide panel (prefs row hints 60ch, section footnotes 66ch, empty-state text 40ch). A chat transcript is the exception and reads on a wide measure: omp's Reader 880px at 14px (~95–100 characters; Wide 1000px, Full the pane's) with the composer 144px inside it (736px), Spine a 920px column with 760px prose (Wide 1240/1080px, Full uncapped).
 
 ## 3. Numbers, identifiers & code
 

@@ -61,10 +61,11 @@ The first four table rows are **SDK/public API defaults with runtime measurement
 | legacy interactive | response .15 | ζ .86 | 1754.6 | 72.05 | explicit `interactiveSpring(response:dampingFraction:)`, not the modern default |
 | press in / out | .2 | .15 / .3 | 987 | 53.4 / 44.0 | hero button dip and release |
 | house rail morph | .414 | ζ .956 | 230 | 29 | sidebar ⇄ rail morph |
+| house pane rearrangement | .211 / .294 / .364 | 0 | 883 / 458 / 298 | 59.4 / 42.8 / 34.5 | Tern split·close / move·swap·drop / zoom, 97% there by 180 / 250 / 310 ms (`stage.rs` `pane_glide`) |
 
 - **Tuning order:** set the duration for pacing first, then the bounce. 0 reads as smooth, .15 reads as brisk rather than bouncy, .3 is where bounce becomes visible, and above .4 is a cartoon. Default to 0. ([WWDC23 10158](https://developer.apple.com/videos/play/wwdc2023/10158/))
 - **Bounce is a Stencil policy choice, not Apple law.** Prefer smooth/no overshoot for clicks, keys and system updates; reserve visible bounce for thrown momentum, rare hero feedback and the explicit hero press/release exception (§3). A release faster than ~200 px/s may get .15–.2 as a house threshold. Snappy is underdamped and can overshoot slightly: choose smooth when strict no-overshoot is required, and account for inherited velocity. WWDC's Music tap/swipe example motivates the distinction, not a universal rule. ([WWDC18 803](https://developer.apple.com/videos/play/wwdc2018/803/))
-- **Mass per object class.** Light things (chips, thumbs, pips) use d .25–.35, medium (rows, popovers) .4–.5, heavy (panel, sheets, splits) .45–.55. Pick one class per object kind and keep it, so the same object always moves the same way.
+- **Mass per object class.** Light things (chips, thumbs, pips) use d .25–.35, medium (rows, popovers) .4–.5, heavy (panel, sheets, the tab carousel) .42–.55. Pick one class per object kind and keep it, so the same object always moves the same way. Tern's pane rearrangements are lighter than their mass on purpose (table: critically damped, 180–310 ms): they happen tens of times a day, and at .42 s a split feels slow.
 - **Properties finish at different times.** A lift runs `transform` on snappy while its shadow and opacity run on smooth. A sheet's transform rides a spring, the dim is a .2 s ease, and the content fade starts ~40 ms late. One shared timeline reads as a canned tween. ([WWDC23 10158](https://developer.apple.com/videos/play/wwdc2023/10158/))
 - **Chain at perceptual duration when the next beat need not wait for rest (Stencil policy).** Runtime `Spring.settlingDuration` at d .5 reports smooth .800000 s, snappy .876827 s and bouncy 1.044713 s on the stated build: there is no uniform 300 ms tail, and this is not Stencil's solver completion threshold. Start an independent next beat at `d` with `ui.after(d_ms, …)`; wait for completion when correctness requires settled geometry.
 - **Retarget and keep velocity.** Every spring the user can interrupt keeps its live `Spring { x, v }` in view state; a new target re-samples from there (`spring_frames_from(params, x0, v0, …)`), never from rest. An open that gets interrupted turns into a close from wherever it is. Never set `pointer-events:none` during motion. ([WWDC24 10145](https://developer.apple.com/videos/play/wwdc2024/10145/))
@@ -185,7 +186,7 @@ Related rules:
 ```css
 html.inactive{.glass,.pop{backdrop-filter:blur(30px) saturate(100%)} .nav-row.on,.tree-row.on{background:var(--row-cur-idle);box-shadow:none}}
 ```
-- **Tahoe's failures, to avoid:** menus that swap opacity on hover (the target dims just when it needs contrast); corner radii that change with content; white glass on white; a Reduce Transparency mode that broke. Mark focus with tint or outline, never with translucency, and give every glass recipe a solid fallback. Under Increase Contrast, the rim becomes a solid 1px `--l4` border. ([Mac Observer](https://www.macobserver.com/news/users-say-liquid-glass-breaks-menu-focus-in-macos-tahoe))
+- **Tahoe's failures, to avoid:** menus that swap opacity on hover (the target dims just when it needs contrast); corner radii that change with content; white glass on white; a Reduce Transparency mode that broke. Mark focus with tint, outline or a stripe, never with translucency, and give every glass recipe an Increase Contrast fallback. Under Increase Contrast, the rim becomes a solid 1px `--l4` border. ([Mac Observer](https://www.macobserver.com/news/users-say-liquid-glass-breaks-menu-focus-in-macos-tahoe))
 
 ## 8. Text & numbers
 
@@ -211,6 +212,8 @@ Use `-stencil-text-effect: reveal|morph|numeric` for shaped-cluster motion witho
      transform:rotate(calc(var(--i) * 30deg)) translateY(-7px)}}
 @keyframes think{to{rotate:360deg}}
 ```
+- **omp's thinking level is heat (a deliberate exception to color-for-meaning-only and no colored glow):** the model picker's level bar fill is a `flux()` shader per step (`data-heat` 0–5: still gray, then sky, blue, violet, magenta, fire with sparks), its energy drifting faster and brighter as it climbs; a glow breathes under it from step 3 (2.4 s, 1.4 s at step 4) and flickers at the top (.32 s `steps(2)`), each marked `/* shadow-lint: allow … */` (`omp-pickers.css`, `picker_level.rs` sets the fill). The composer's effort ring keeps omp's level colors. Keep it to the level control.
+- **A tab's working icons pulse as a wave into the title:** a tab shows one icon per block (SKILL §1); working ones run `tnFaceLive` (2.4 s) on the title shimmer's beat, each 200 ms ahead of the icon after it (`--ahead`, `deck.css`), so the one beside the title keeps the beat.
 - **Thinking text shimmers:** `background-clip:text` with a highlight band sweeping over 2 s linear on the status label itself, instead of a separate spinner.
 ```css
 .shimmer{color:transparent;background-image:linear-gradient(90deg,var(--t3) 40%,var(--t1) 50%,var(--t3) 60%);
@@ -225,7 +228,7 @@ Use `-stencil-text-effect: reveal|morph|numeric` for shaped-cluster motion witho
 | Frequency | Motion |
 |---|---|
 | 100+ a day (typing, j/k through a list, results filtering under a query) | none: what is typed shows at once and nothing waits on motion |
-| tens a day (hover, row selection, tab or scope switch) | instant, a ≤100 ms tint, or a selection that flows to its new place on an interruptible spring; a clicked tab switches instantly (≤120 ms cross-fade), sliding is for gestures |
+| tens a day (hover, row selection, tab or scope switch, pane split, close, move, zoom, focus change) | instant, a ≤100 ms tint, or a selection that flows to its new place on an interruptible spring; a clicked tab switches instantly (≤120 ms cross-fade), sliding is for gestures; panes rearrange in 180–310 ms with no overshoot and no landing step (a shrinking pane's grid rewraps frame by frame); the focus stripe hands off in .26 s |
 | occasional (sheets, popovers, toasts, morphs) | the standard choreography above |
 | rare / first time (welcome, first push, finished review) | delight allowed, once |
 

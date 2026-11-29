@@ -75,7 +75,7 @@ Horizontally the same structure holds: the field's left end has the contact line
 - **A highlight is lighter than the face it lies on.** On near-white glass that means white at a high alpha; an accent- or ink-colored "highlight" on near-white is *darker* than the face and reads as an outline. [Measured on Tern before the fix: the rim pixel was (216,195,255) on a (246,248,254) face — a purple line, not light.]
 - **Light at the top and the bottom.** The bottom highlight is as bright as the top one. A gradient rim that fades to nothing (or to ink) at the bottom loses half the edge.
 - **The contact line is strong and neutral.** ~1 pt at 17–25% below its surroundings. It's the core of the shadow, not a border: no hue, and it never sits next to a second dark line (an inner ink rim plus an outer hairline is a 2 px border).
-- **Color on an edge means state.** A focus ring, the active scope's ring. Never decoration.
+- **Color on an edge means state.** A focus ring, the active scope's ring. Never decoration. Ours: a field's focus ring and the active scope's ring; a focused Tern pane is marked by the 1px `--grad` stripe along its top in every layout, never by a ring around its card (SKILL §1).
 
 ### 3.3 In our engine
 
@@ -97,7 +97,7 @@ Every float: `0 0 0 .5px var(--pop-edge)` (black 17% light / 60% dark) outside, 
 
 ### 4.3 In our engine
 
-One ladder (theme-geist `theme.css`, re-derived in Tern's `themes.css`): `--pop-shadow` = `0 0 0 .5px var(--pop-edge)` (17% light) · `0 1px 2px` 1.5% · `0 3px 8px` 2.5% · `0 8px 21px -7px` 9%; `--modal-shadow` = `0 1px 3px` 1% · `0 4px 10px` 2% · `0 10px 24px -8px` 11%; dark keeps 35/30/55% and 40/35/60%; no inset (the rim carries the light). The light contact and near layers are small because the 0.5 px edge and the layers under it land on one pixel row: at 3%/7% with an 18px/30px drop the bottom contact measured −37…−42% and the tail ~32pt. These values measure top −18%, bottom −23…−24% with −3…−5% just under, gone by ~14pt (menus) and ~18pt (modals) — Apple's −20…−25% and ~15pt. `-busy` twins (alphas ×~1.6, blur ×1.25) under `:-stencil-backdrop-busy`. `--card-shadow` for static cards, `--lift-shadow` for anything dragged or moving. `bun tools/css/shadows.ts` (in `bun run lint`) fails spread < −⅓ blur, tinted or non-black shadows (except `--live`) and `0 0 0 1px var(--l2|--l3)` rings on floats; `/* shadow-lint: allow <why> */` documents an exception. The scope bar: outset stroke edge + `drop-shadow(0 1px 2px 8%) drop-shadow(0 6px 14px 12%)`. [Measured on our bar: −15% under the edge, −9% at +3 px, −7% at +7 px, −3% at +37 px — close to Apple's profile, with a slightly longer, lighter tail.]
+One ladder (theme-geist `theme.css`, re-derived in Tern's `themes.css`): `--pop-shadow` = `0 0 0 .5px var(--pop-edge)` (17% light) · `0 1px 2px` 1.5% · `0 3px 8px` 2.5% · `0 8px 21px -7px` 9%; `--modal-shadow` = `0 1px 3px` 1% · `0 4px 10px` 2% · `0 10px 24px -8px` 11%; dark keeps 35/30/55% and 40/35/60%; no inset (the rim carries the light). The light contact and near layers are small because the 0.5 px edge and the layers under it land on one pixel row: at 3%/7% with an 18px/30px drop the bottom contact measured −37…−42% and the tail ~32pt. These values measure top −18%, bottom −23…−24% with −3…−5% just under, gone by ~14pt (menus) and ~18pt (modals) — Apple's −20…−25% and ~15pt. `-busy` twins (alphas ×~1.6, blur ×1.25) under `:-stencil-backdrop-busy`. `--card-shadow` for static cards, `--lift-shadow` for anything dragged or moving. `bun tools/css/shadows.ts` (in `bun run lint`) fails spread < −⅓ blur, tinted or non-black shadows (except `--live`) and `0 0 0 1px var(--l2|--l3)` rings on floats; `/* shadow-lint: allow <why> */` documents an exception (the thinking level's heat glow, `omp-pickers.css`). The scope bar: outset stroke edge + `drop-shadow(0 1px 2px 8%) drop-shadow(0 6px 14px 12%)`. [Measured on our bar: −15% under the edge, −9% at +3 px, −7% at +7 px, −3% at +37 px — close to Apple's profile, with a slightly longer, lighter tail.]
 
 ## 5. Material and color
 
@@ -111,7 +111,7 @@ One ladder (theme-geist `theme.css`, re-derived in Tern's `themes.css`): `--pop-
 
 ## 6. Typography
 
-- **One family, sized optically.** [Runtime] The system font has a continuous optical-size axis 17–96: every size up to 17 pt uses opsz 17, larger sizes track their point size (E§3.1). The old Text/Display switch at 20 pt is now a continuum.
+- **One family, sized optically.** [Runtime] The system font has a continuous optical-size axis 17–96: every size up to 17 pt uses opsz 17, larger sizes track their point size (E§3.1). The old Text/Display switch at 20 pt is now a continuum. Ours is Geist on every platform, macOS included, never `system-ui`/SF: the house face is a choice of look (apple-practices §18).
 - **Size-specific tracking, applied by default.** [Apple, Runtime] SF Pro's tracking (1/1000 em), identical on macOS and iOS, measured live within 1/1000 em:
 
   | pt | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 20 | 22 | 24 | 28 |
@@ -135,11 +135,11 @@ One ladder (theme-geist `theme.css`, re-derived in Tern's `themes.css`): `--pop-
 
 - **Symbols match text.** [Apple] Each of the nine SF Symbols weights "corresponds to a weight of the San Francisco system font"; three scales are "defined relative to the cap height"; the outline variant "works well… alongside text" (HIG SF Symbols). Ours: stroke 1.45 next to 400–500 text, 1.6–1.7 next to 550; ~1.1× the font size in rows (layout-type §10).
 - **Monochrome by default.** [Apple] On small glass "symbols and text use a monochrome scheme" (HIG Color); multicolor is for intrinsic meaning (a green leaf, a red trash-slash). In menus, a symbol introduces a group and "text does the rest" (356 @15:19).
-- **Count the hues.** Spotlight's bar has zero hues. Tern's had six in 500 px (one per scope icon, plus the accent ring, rim and selection). Idle icons are ink (`--t2`, `--t1` on hover); a hue appears only when it says something (the active scope's ring, a status dot, a diff sign).
+- **Count the hues.** Spotlight's bar has zero hues. Tern's had six in 500 px (one per scope icon, plus the accent ring, rim and selection). Idle icons are ink (`--t2`, `--t1` on hover); a hue appears only when it says something (the active scope's ring, a status dot, a diff sign). Two deliberate exceptions: omp's thinking level heats through a hue per level with texture and glow (touches §9), and a Tern tab shows one icon per block, each in its own state, rather than one symbol introducing the title (SKILL §1).
 
 ## 9. Motion
 
-[Runtime] SwiftUI's springs: smooth, snappy and bouncy all last 0.5 s with bounce 0, .15 and .3; `Animation.default` is response .55, damping 1 (E§7). [Apple] Glass "materializes" by ramping lensing instead of fading (219 @2:55), presentations "morph out of" their source (323 @7:05), interactive glass scales, bounces and shimmers (323 @19:31), and Reduce Motion "disables any elastic properties" (219 @18:38). Frequent interactions get little or no motion (HIG Motion). Our rules: SKILL §6, `touches.md`, `effects.md`.
+[Runtime] SwiftUI's springs: smooth, snappy and bouncy all last 0.5 s with bounce 0, .15 and .3; `Animation.default` is response .55, damping 1 (E§7). [Apple] Glass "materializes" by ramping lensing instead of fading (219 @2:55), presentations "morph out of" their source (323 @7:05), interactive glass scales, bounces and shimmers (323 @19:31), and Reduce Motion "disables any elastic properties" (219 @18:38). Frequent interactions get little or no motion (HIG Motion). Our rules: SKILL §6, `touches.md`, `effects.md`; Tern's pane rearrangements run shorter than SwiftUI's .5 s presets (split and close 180 ms, move 250 ms, zoom 310 ms, critically damped).
 
 ## 10. Case study: Tern's popups
 
