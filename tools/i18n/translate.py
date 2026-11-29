@@ -63,8 +63,9 @@ SYSTEM = (
 	"untranslated, corrupted, or with altered {{placeholders}}, ICU plural/select syntax, `code`, "
 	"commands or brand names. Don't reword acceptable translations. Keep placeholders, ICU syntax "
 	"(plural branches in {lang}'s CLDR categories), `code`, commands and brand names verbatim; `\\n` "
-	"is a line break. Call context with the ids whose wording depends on where they appear. End "
-	"with submit, listing only new and changed lines."
+	"is a line break. A trailing ⚠ names a problem the current translation has: fix it. Call "
+	"context with the ids whose wording depends on where they appear. End with submit, listing "
+	"only new and changed lines."
 )
 
 TOOLS = [
@@ -190,7 +191,9 @@ def _value_end(s, i):
 
 
 def spans(text):
-	"""Value spans of a TOML file → ({path: (start, end, table, key parts)}, {table: end of its last entry})."""
+	"""Value spans of a TOML file → ({flat key: (start, end, table, key parts)}, {table: end of its
+	last entry}). Keys are flattened as stencil_i18n reads them (`[a] b.c` and `"a.b.c"` are both
+	`a.b.c`); a repeated key keeps its first span."""
 	out, tables, table, i, n = {}, {(): 0}, (), 0, len(text)
 	while i < n:
 		c = text[i]
@@ -209,7 +212,7 @@ def spans(text):
 			parts, j = _key(text, i)
 			j = _skip(text, text.index("=", j) + 1)
 			e = _value_end(text, j)
-			out[table + tuple(parts)] = (j, e, table, tuple(parts))
+			out.setdefault(".".join(table + tuple(parts)), (j, e, table, tuple(parts)))
 			tables[table] = e
 			i = e
 	return out, tables
@@ -241,17 +244,17 @@ def _key_repr(parts):
 
 
 def write_values(fp, edits, layout):
-	"""Writes `edits` ({path: value}) into `fp`, replacing value spans in place and adding missing
-	keys at the end of their table (`layout`: {path: (table, key parts)} from English)."""
+	"""Writes `edits` ({flat key: value}) into `fp`, replacing value spans in place and adding missing
+	keys at the end of their table (`layout`: {flat key: (table, key parts)} from English)."""
 	text = open(fp, encoding="utf-8").read() if os.path.exists(fp) else ""
 	have, tables = spans(text)
 	changes, added = [], defaultdict(list)
-	for path, value in edits.items():
-		if path in have:
-			s, e, _, _ = have[path]
+	for key, value in edits.items():
+		if key in have:
+			s, e, _, _ = have[key]
 			changes.append((s, e, toml_str(value)))
 		else:
-			table, parts = layout[path]
+			table, parts = layout[key]
 			added[table].append(f"{_key_repr(parts)} = {toml_str(value)}")
 	for table, lines in added.items():
 		if table in tables:
@@ -262,23 +265,23 @@ def write_values(fp, edits, layout):
 			changes.append((len(text), len(text), ("\n" if text and not text.endswith("\n") else "") + head + "\n".join(lines) + "\n"))
 	for s, e, new in sorted(changes, key=lambda c: (c[0], c[1]), reverse=True):
 		text = text[:s] + new + text[e:]
-	parsed = tomllib.loads(text)
-	for path, value in edits.items():
-		d = parsed
-		for k in path:
-			d = d[k]
-		if d != value:
-			raise ValueError(f"{fp} {'.'.join(path)}: wrote {d!r}, wanted {value!r}")
+	parsed = flat(tomllib.loads(text))
+	for key, value in edits.items():
+		if parsed.get(key) != value:
+			raise ValueError(f"{fp} {key}: wrote {parsed.get(key)!r}, wanted {value!r}")
 	os.makedirs(os.path.dirname(fp), exist_ok=True)
 	open(fp, "w", encoding="utf-8").write(text)
 
 
-def walk(d, path=()):
+def flat(d, path=()):
+	"""A parsed catalog's strings by flattened key (`a.b.c`)."""
+	out = {}
 	for k, v in d.items():
 		if isinstance(v, dict):
-			yield from walk(v, path + (k,))
+			out.update(flat(v, path + (k,)))
 		elif isinstance(v, str):
-			yield path + (k,), v
+			out[".".join(path + (k,))] = v
+	return out
 
 
 # ---------------------------------------------------------------------------- checks
@@ -289,8 +292,22 @@ class IcuError(Exception):
 
 
 def icu_args(s):
-	"""Argument names of a stencil_i18n message (ICU-like; `{{`/`}}` are literal braces)."""
-	args = set()
+	"""Arguments of a stencil_i18n message → {name: kind}, as `crates/i18n/src/format.rs` records
+	them: `any`, `number`, `plural`, `selectordinal` or `select` (`{{`/`}}` are literal braces).
+
+	Raises IcuError on syntax stencil_i18n rejects, including incompatible uses of one argument."""
+	args = {}
+
+	def record(name, kind):
+		old = args.get(name)
+		if old is None or old == kind:
+			args[name] = kind
+		elif "any" in (old, kind):
+			args[name] = kind if old == "any" else old
+		elif {old, kind} <= {"number", "plural", "selectordinal"}:
+			args[name] = "plural" if "plural" in (old, kind) else "selectordinal"
+		else:
+			raise IcuError(f"incompatible uses of {name}")
 
 	def message(i, depth):
 		escaped = 0
@@ -317,33 +334,44 @@ def icu_args(s):
 		m = re.compile(r"\s*([A-Za-z_]\w*)\s*").match(s, i)
 		if not m:
 			raise IcuError("bad argument")
-		args.add(m.group(1))
-		i = m.end()
+		name, i = m.group(1), m.end()
 		if i < len(s) and s[i] == "}":
+			record(name, "any")
 			return i + 1
 		if i >= len(s) or s[i] != ",":
 			raise IcuError("expected , or }")
-		m2 = re.compile(r",\s*(\w+)\s*").match(s, i)
+		m2 = re.compile(r",\s*([^{},]*?)\s*(?=[{},])").match(s, i)
 		kind = m2.group(1) if m2 else ""
-		i = m2.end() if m2 else i + 1
-		if kind in ("plural", "select", "selectordinal"):
-			if i < len(s) and s[i] == ",":
-				i += 1
-			while True:
-				i = re.compile(r"\s*(offset:\s*\d+\s*)?").match(s, i).end()
-				if i < len(s) and s[i] == "}":
-					return i + 1
-				m4 = re.compile(r"(=\d+|[\w-]+)\s*\{").match(s, i)
-				if not m4:
-					raise IcuError("bad branch")
-				i = message(m4.end(), 1) + 1
-		j = s.find("}", i)
-		if j == -1:
-			raise IcuError("unclosed argument")
-		return j + 1
+		if kind not in ("number", "plural", "selectordinal", "select"):
+			raise IcuError(f"unknown argument type {kind!r}")
+		record(name, kind)
+		i = m2.end()
+		if kind == "number":
+			m3 = re.compile(r",\s*([^{},]*?)\s*(?=})").match(s, i)
+			if m3:
+				if m3.group(1) not in ("integer", "percent", "bytes"):
+					raise IcuError(f"unknown number style {m3.group(1)!r}")
+				i = m3.end()
+			if i >= len(s) or s[i] != "}":
+				raise IcuError("unclosed number argument")
+			return i + 1
+		if i < len(s) and s[i] == ",":
+			i += 1
+		while True:
+			i = re.compile(r"\s*(offset:\s*\d+\s*)?").match(s, i).end()
+			if i < len(s) and s[i] == "}":
+				return i + 1
+			m4 = re.compile(r"(=\d+|[\w-]+)\s*\{").match(s, i)
+			if not m4:
+				raise IcuError("bad branch")
+			i = message(m4.end(), 1) + 1
 
 	message(0, 0)
 	return args
+
+
+def _kinds(args):
+	return ", ".join(f"{name}: {kind}" for name, kind in sorted(args.items()))
 
 
 CORRUPT = re.compile(r"Ã[\u00a0-\u00bf]|â€|Â[\u00a0-\u00bf\s]|\ufffd|\u25a1")
@@ -351,7 +379,7 @@ CORRUPT = re.compile(r"Ã[\u00a0-\u00bf]|â€|Â[\u00a0-\u00bf\s]|\ufffd|\u25a1
 
 def problem(en, value):
 	"""Why `value` can't stand for English `en`, or None."""
-	if not value.strip():
+	if not value.strip() and en.strip():
 		return "empty"
 	try:
 		got = icu_args(value)
@@ -362,7 +390,7 @@ def problem(en, value):
 	except IcuError:
 		want = got
 	if got != want:
-		return f"arguments {sorted(got)} must be {sorted(want)}"
+		return f"arguments ({_kinds(got)}) must be ({_kinds(want)})"
 	if CORRUPT.search(value):
 		return "corrupted characters"
 	for code in re.findall(r"`([^`]+)`", en):
@@ -402,13 +430,12 @@ class Catalog:
 	def __init__(self, en_file, lang):
 		self.en_file, self.fp, self.lang = en_file, lang_file(en_file, lang), lang
 		en_text = open(en_file, encoding="utf-8").read()
-		self.en = dict(walk(tomllib.loads(en_text)))
-		self.layout = {p: (t, k) for p, (_, _, t, k) in spans(en_text)[0].items()}
+		self.en = flat(tomllib.loads(en_text))
+		self.layout = {key: (t, k) for key, (_, _, t, k) in spans(en_text)[0].items()}
 		self.order = list(self.layout)
-		self.tr = dict(walk(tomllib.load(open(self.fp, "rb")))) if os.path.exists(self.fp) else {}
+		self.tr = flat(tomllib.load(open(self.fp, "rb"))) if os.path.exists(self.fp) else {}
 
-	def context(self, path):
-		key = ".".join(path)
+	def context(self, key):
 		code = "(not found)"
 		for p, text in _crate_sources(_crate(self.fp)):
 			k = text.find(f'"{key}"')
@@ -417,12 +444,12 @@ class Catalog:
 				n = text.count("\n", 0, k)
 				code = f"{p}:{n + 1}\n" + "\n".join(l.strip()[:160] for l in lines[max(0, n - 3) : n + 3])
 				break
-		table = self.layout[path][0]
-		peers = [p for p in self.order if self.layout[p][0] == table]
-		i = peers.index(path)
-		near = [f"{'.'.join(p[len(table):])}: {self.en[p]!r} → {self.tr.get(p, '')!r}" for p in peers[max(0, i - 4) : i + 5] if p != path]
+		table = self.layout[key][0]
+		peers = [k for k in self.order if self.layout[k][0] == table]
+		i = peers.index(key)
+		near = [f"{k}: {self.en[k]!r} → {self.tr.get(k, '')!r}" for k in peers[max(0, i - 4) : i + 5] if k != key]
 		out = f"key {key} in {self.fp}\ncode: {code}\nneighbours:\n" + "\n".join(near)
-		if "›" in self.en[path]:
+		if "›" in self.en[key]:
 			prefs = f"crates/tern/locales/{self.lang}/prefs.toml"
 			if os.path.exists(prefs):
 				pages = tomllib.load(open(prefs, "rb")).get("prefs", {}).get("pages", {})
@@ -461,7 +488,11 @@ def ask(args, lang, batch):
 	"""One batch through the model → {index: new value}. `batch` items: (en, current, catalog, path).
 
 	Raises RuntimeError when the model never submits, so the batch stays pending."""
-	msgs = [{"role": "user", "content": "\n".join(f"{i}\t{esc(en)}\t{esc(cur)}" for i, (en, cur, _, _) in enumerate(batch))}]
+	def line(i, en, cur):
+		why = cur and problem(en, cur)
+		return f"{i}\t{esc(en)}\t{esc(cur)}" + (f"\t⚠ {why}" if why else "")
+
+	msgs = [{"role": "user", "content": "\n".join(line(i, en, cur) for i, (en, cur, _, _) in enumerate(batch))}]
 	system = SYSTEM.format(lang=NAMES.get(lang, lang))
 	answer, retried = {}, False
 	for _ in range(6):
@@ -552,12 +583,12 @@ def main():
 			cat = Catalog(en_file, lang)
 			if args.files not in cat.fp:
 				continue
-			for path, en in cat.en.items():
-				cur = cat.tr.get(path, "")
-				key = ".".join(path)
-				if cur and seen.get((cat.fp, key)) == (digest(en), digest(cur)):
+			for key, en in cat.en.items():
+				cur = cat.tr.get(key, "")
+				# A translation that fails the checks is never taken as reviewed.
+				if cur and seen.get((cat.fp, key)) == (digest(en), digest(cur)) and not problem(en, cur):
 					continue
-				groups[(en, cur)].append((cat, path))
+				groups[(en, cur)].append((cat, key))
 		work[lang] = groups
 	total = sum(len(g) for g in work.values())
 	for lang, groups in work.items():
@@ -567,15 +598,15 @@ def main():
 	if args.dry_run or not total:
 		return
 
-	def record(lang, cat, path, en, value):
-		db.execute("INSERT OR REPLACE INTO reviewed VALUES (?, ?, ?, ?, ?)", (lang, cat.fp, ".".join(path), digest(en), digest(value)))
+	def record(lang, cat, key, en, value):
+		db.execute("INSERT OR REPLACE INTO reviewed VALUES (?, ?, ?, ?, ?)", (lang, cat.fp, key, digest(en), digest(value)))
 
 	if args.seed:
 		for lang, groups in work.items():
 			for (en, cur), where in groups.items():
-				for cat, path in where:
+				for cat, key in where:
 					if cur:
-						record(lang, cat, path, en, cur)
+						record(lang, cat, key, en, cur)
 		db.commit()
 		print("seeded")
 		return
@@ -588,31 +619,28 @@ def main():
 		"""Applies one decision (`value` None: keep) to every place the pair occurs."""
 		if value is not None:
 			by_file = defaultdict(dict)
-			for cat, path in where:
-				by_file[cat].update({path: value})
+			for cat, key in where:
+				by_file[cat][key] = value
 			for cat, edits in by_file.items():
 				write_values(cat.fp, edits, cat.layout)
-				for path in edits:
-					cat.tr[path] = value
-					log.write(json.dumps({"lang": lang, "file": cat.fp, "key": ".".join(path), "en": en, "before": cur, "after": value}, ensure_ascii=False) + "\n")
+				for key in edits:
+					cat.tr[key] = value
+					log.write(json.dumps({"lang": lang, "file": cat.fp, "key": key, "en": en, "before": cur, "after": value}, ensure_ascii=False) + "\n")
 			stats[lang]["translated" if not cur else "fixed"] += len(where)
 		else:
 			stats[lang]["kept"] += len(where)
-		for cat, path in where:
-			record(lang, cat, path, en, value if value is not None else cur)
+		for cat, key in where:
+			record(lang, cat, key, en, value if value is not None else cur)
 
 	batches = []
 	for lang, groups in work.items():
 		pending = []
 		for (en, cur), where in groups.items():
 			row = db.execute("SELECT out FROM decided WHERE lang = ? AND en = ? AND cur = ?", (lang, digest(en), digest(cur))).fetchone()
-			if row is not None and (row[0] is None or not problem(en, row[0])):
-				if row[0] is None and not cur:
-					pending.append((en, cur, where))
-					continue
-				settle(lang, en, cur, where, row[0])
-			else:
+			if row is None or (row[0] is None and (not cur or problem(en, cur))) or (row[0] is not None and problem(en, row[0])):
 				pending.append((en, cur, where))
+			else:
+				settle(lang, en, cur, where, row[0])
 		for i in range(0, len(pending), args.batch):
 			batches.append((lang, pending[i : i + args.batch]))
 	db.commit()
