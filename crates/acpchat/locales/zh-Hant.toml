@@ -454,5 +454,5 @@ encoding = "編碼工作階段索引時出錯：{error}"
 [offer]
 title = "在 Tern 中開啟 {name}？"
 body = "Tern 可以在此窗格中將 {name} 顯示為原生聊天，而不使用其自帶的介面。"
-help = "Tern 會記住你的選擇。你可以隨時在「設定 › 代理」中變更。"
+help = "Tern 會記住你的選擇。你可以隨時在「設定 › 智慧代理」中變更。"
 open = "在 Tern 中開啟"

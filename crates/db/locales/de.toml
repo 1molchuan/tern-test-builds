@@ -165,7 +165,7 @@ nesting_too_deep = "Verschachtelung zu tief"
 unexpected_content_after_the_json_value = "Unerwarteter Inhalt nach dem JSON-Wert"
 unexpected_end_of_input_expected_a_value = "Unerwartetes Eingabeende; ein Wert wurde erwartet"
 unpaired_low_surrogate = "Low-Surrogate ohne passendes High-Surrogate"
-unterminated_string = "nicht abgeschlossene Zeichenkette"
+unterminated_string = "Nicht abgeschlossene Zeichenkette"
 
 [project]
 invalid = "Ungültige Projektdatei: {error}"
@@ -187,14 +187,14 @@ statement_failure = "Fehler in Anweisung #{number}: {error}.\n{dirty, select, tr
 
 [sql_expected]
 a_column = "eine Spalte"
-a_column_constraint = "eine Spalten-Constraint"
+a_column_constraint = "ein Spalten-Constraint"
 a_conflict_action = "eine Konfliktaktion"
 a_default_value = "einen Standardwert"
 a_foreign_key_action = "eine Fremdschlüsselaktion"
 a_name = "ein Name"
 a_number = "eine Zahl"
 a_select = "eine SELECT-Anweisung"
-a_table_constraint = "eine Tabellen-Constraint"
+a_table_constraint = "ein Tabellen-Constraint"
 an_expression = "einen Ausdruck"
 deferred_or_immediate = "DEFERRED oder IMMEDIATE"
 delete_insert_or_update = "DELETE, INSERT oder UPDATE"
@@ -348,7 +348,7 @@ zeroblob = "Die Funktion zeroblob(N) gibt ein BLOB mit N Bytes zurück, die alle
 [table]
 changed = "{path} wurde seit dem Öffnen geändert oder ist beschädigt"
 decode = "{path} kann nicht dekodiert werden: {source}"
-decoder_failed = "Datei konnte nicht dekodiert werden"
+decoder_failed = "Der Decoder der Datei ist bei dieser Datei fehlgeschlagen"
 early_eof = "Unerwartetes Dateiende"
 format = "{path} ist keine lesbare {format}-Datei: {source}"
 missing_function = "Keine Funktion"

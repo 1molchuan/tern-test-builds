@@ -408,7 +408,7 @@ running = "Spúšťa sa "
 with_more_than_one_version = "{several} s viac než jednou verziou"
 
 [search]
-match_tally = "{matches} {matches, plural, one {zhoda} few {zhody} many {zhody} other {zhôd}} v {files} {files, plural, one {súbore} few {súboroch} many {súboru} other {súboroch}}"
+match_tally = "{matches} {matches, plural, one {zhoda} few {zhody} many {zhody} other {zhôd}} v {files} {files, plural, one {súbore} few {súboroch} many {súboroch} other {súboroch}}"
 matches = "Zhody"
 matches_2 = "{count} {count, plural, one {zhoda} few {zhody} many {zhody} other {zhôd}}"
 no_matches = "Žiadne zhody"

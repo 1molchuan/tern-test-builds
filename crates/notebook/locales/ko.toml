@@ -1,6 +1,6 @@
 [export]
 input_prompt = "입력 [{count}]:"
-output_prompt = "출력[{count}]:"
+output_prompt = "출력 [{count}]:"
 
 [fields]
 a_cell_s_input = "셀 입력"

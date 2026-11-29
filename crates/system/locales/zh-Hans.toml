@@ -64,6 +64,6 @@ share_finish_arity = "share-finish: 应为 [SERVICE|cancel]，实际收到 {coun
 share_finish_live = "share-finish: 窗口使用系统原生共享界面，请在屏幕上完成操作（无界面的 `serve` 和 `shot` 可响应共享请求）"
 share_not_showing = "share-finish: 当前未显示共享界面"
 shortcut_not_registered = "global-shortcut: `{accelerator}` 未注册"
-shortcut_syntax = "global-shortcut: `{text}` 中出现错误：{error}"
+shortcut_syntax = "global-shortcut: {text} 中出现错误：{error}"
 system_arity = "system: 不接受参数，实际收到 {count} 个"
 unknown = "{head}: 不是系统命令"

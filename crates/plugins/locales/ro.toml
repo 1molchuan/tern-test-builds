@@ -101,7 +101,7 @@ write_outside_workspace = "tern.fs: scriere în afara spațiului de lucru permis
 
 [vm_static]
 date_field = "Câmpul '{key}' lipsește din tabelul datei calendaristice"
-no_module = "Niciun modul"
+no_module = "Niciun modul de încărcat"
 
 [host_api]
 undeclared_block = "tern.block.define: blocul {id} nu este declarat în plugin.toml"

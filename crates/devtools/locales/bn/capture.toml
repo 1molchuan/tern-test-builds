@@ -31,7 +31,7 @@ step_count = "{count, plural, one {{count}টি ধাপ} other {{count}টি
 steps = "ধাপ"
 stop = "রেকর্ডিং বন্ধ করুন"
 stop_replay = "রি-প্লে বন্ধ করুন"
-stop_replay_tooltip = "রিপ্লে বন্ধ করুন  ⌘⏎"
+stop_replay_tooltip = "রি-প্লে বন্ধ করুন  ⌘⏎"
 stop_tooltip = "রেকর্ডিং বন্ধ করুন  ⌘E"
 toolbar = "রেকর্ডার"
 

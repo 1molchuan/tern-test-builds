@@ -1,6 +1,6 @@
 [descriptor]
-receive_limit = "przyszło więcej deskryptorów niż {limit}"
-send_invalid = "deskryptory idą z co najmniej 1 bajtem, co najwyżej {limit} z nich"
+receive_limit = "otrzymano więcej deskryptorów niż {limit}"
+send_invalid = "deskryptory muszą być wysyłane z co najmniej 1 bajtem danych i jest ich co najwyżej {limit}"
 
 [permissions]
 group = "zapisywalny dla grupy {gid}, która ma członków poza użytkownikiem"

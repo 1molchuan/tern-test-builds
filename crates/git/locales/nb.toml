@@ -221,7 +221,7 @@ stashed-file = "Lagret endringene i {path} midlertidig"
 unstaged-all = "Fjernet alle endringer fra klargjøring"
 unstaged-files = "Fjernet {count, plural, one {{count} fil} other {{count} filer}} fra klargjøring"
 unstaged-lines = "Fjernet {count, plural, one {{count} linje} other {{count} linjer}} i {path} fra klargjøring"
-updated-sparse = "Oppdaterte delvis utsjekking"
+updated-sparse = "Oppdaterte selektiv utsjekking"
 
 [pull-mode]
 fast-forward = "Spol frem hvis mulig"
@@ -264,7 +264,7 @@ load-repository-preferences-failed = "Kunne ikke laste inn innstillingene for re
 load-review-failed = "Kunne ikke laste inn gjennomgangen"
 load-snapshot-failed = "Kunne ikke laste inn øyeblikksbildet"
 load-status-failed = "Kunne ikke laste inn statusen"
-nothing-to-commit = "Ingen endringer å registrere"
+nothing-to-commit = "Ingenting å committe"
 operation-failed = "{operation} mislyktes"
 operation-pending = "{operation}…"
 still-loading = "Laster fortsatt inn repositoriet"

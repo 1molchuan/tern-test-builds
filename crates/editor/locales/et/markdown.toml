@@ -86,7 +86,7 @@ image_source = "Pildi allikas"
 html_source = "HTML-i lähtekood"
 diagram_source = "Diagrammi lähtekood"
 svg_source = "SVG lähtekood"
-model_source = "Mudeli allikas"
+model_source = "Mudeli lähtekood"
 shortcuts = "⌘⏎ kinnita · Esc taasta"
 invalid_image = "Pildi lisamiseks kirjuta ![alt](path or URL) või <img src=\"…\">"
 

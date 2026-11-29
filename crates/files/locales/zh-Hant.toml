@@ -23,10 +23,10 @@ loop = "檢測到迴圈"
 
 [protocol]
 malformed = "檔案訊息格式錯誤"
-newer = "檔案訊息使用了較新版本的協議"
+newer = "檔案訊息使用了較新版本的通訊協定"
 
 [status]
-untracked = "未跟蹤"
+untracked = "未追蹤"
 staged = "已暫存"
 modified = "已修改"
 conflicted = "有衝突"

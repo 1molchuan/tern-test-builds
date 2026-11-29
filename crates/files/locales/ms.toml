@@ -27,6 +27,6 @@ newer = "mesej fail daripada versi protokol yang lebih baharu"
 
 [status]
 untracked = "tidak dijejaki"
-staged = "dipentaskan"
+staged = "dalam indeks"
 modified = "diubah suai"
 conflicted = "berkonflik"

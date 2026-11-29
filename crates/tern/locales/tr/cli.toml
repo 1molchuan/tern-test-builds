@@ -9,7 +9,7 @@ needs_a_value = "{flag} bir değer gerektirir"
 is_no_handoff_token = "{token} bir handoff belirteci değil"
 unknown_option = "bilinmeyen seçenek {arg}"
 unexpected_argument = "beklenmeyen bağımsız değişken {arg}"
-which_agent_s_session_is_agent_session = "{token} hangi aracının oturumu? (<agent>:<session>)"
+which_agent_s_session_is_agent_session = "{token} hangi ajanın oturumu? (<agent>:<session>)"
 only_one_of_resume_fork_continue_and = "--resume, --fork, --continue ve --sessions seçeneklerinden yalnızca biri"
 
 [cli.acp_fork]
@@ -50,7 +50,7 @@ needs_a_value = "{flag} bir değer gerektirir"
 unknown_flag = "bilinmeyen bayrak {flag}"
 
 [cli.canvas_client]
-the_host_s_tern_is_too_old = "ana makinenin Tern'i canvas'lar için çok eski (protokol düzeyi {CANVAS_LEVEL} gerekli)"
+the_host_s_tern_is_too_old = "ana makinenin Tern'i tuvaller için çok eski (protokol düzeyi {CANVAS_LEVEL} gerekli)"
 
 [cli.canvas_store]
 format_is_newer_than_this_version_reads = "{value_1} biçimi bu sürümün okuyabildiğinden daha yeni ({FORMAT})"
@@ -65,7 +65,7 @@ this_device_s_key_is_unavailable = "Bu cihazın anahtarı kullanılamıyor: {err
 is_encrypted = "{value_1} şifrelenmiş"
 
 [cli.docs]
-usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+usage = "kullanım: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
 help = "Tern'in kılavuzu, yerleşik. `tern docs` sayfalarını listeler, `tern docs PAGE` bir sayfayı yazdırır (guide/remote gibi bir yol ya da bir başlık) ve `tern docs search WORD…` her sözcüğü içeren bölümleri bulur (--limit aksini söylemedikçe en fazla 20). --json her birini JSON olarak yazdırır.\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
 unknown_flag = "bilinmeyen bayrak {flag}"
@@ -88,7 +88,7 @@ no_directory = "dizin yok"
 
 [cli.files_git]
 not_in_a_git_repository = "bir git deposunda değil"
-outside_the_repository_s_checkout = "deponun çalışma kopyasının dışında"
+outside_the_repository_s_checkout = "deponun çalışma ağacının dışında"
 
 [cli.files_hub]
 this_host_lets_you_only_view_files = "bu ana makine yalnızca dosyaları görüntülemenize izin veriyor"
@@ -136,7 +136,7 @@ has_no_build_for = "{tool} {version} için {target} derlemesi yok"
 the_at_hand_isn_t_the_patch = "eldeki {value_1} yamanın temeli değil"
 
 [cli.managed_global]
-the_path_is_too_long = "Path çok uzun"
+the_path_is_too_long = "Path değişkeni çok uzun"
 
 [cli.managed_unpack]
 error_corrupt = "arşiv bozuk: {detail}"
@@ -188,11 +188,11 @@ unknown_action = "Bilinmeyen eylem `{id}`."
 agent_must_be_a_pane_id_resolve = "aracı bir bölme kimliği, çözümleme belirteci veya cx.agents:get tanıtıcısı olmalı"
 agent_not_found = "aracı bulunamadı"
 pane_runs_no_agent = "bölmede aracı çalışmıyor"
-tocarly_unknown_event_finished = "tocarly: bilinmeyen olay `{event}` (bitti)"
+tocarly_unknown_event_finished = "tocarly: bilinmeyen olay `{event}` (finished)"
 tocarly_message_must_not_be_blank = "tocarly: mesaj boş olamaz"
 agent_runs_no_program = "aracıda program çalışmıyor"
 timeout_is_too_large = "zaman aşımı çok büyük"
-agent_is_gone = "aracı gitti"
+agent_is_gone = "aracı artık yok"
 agent_exited_before_becoming_idle = "aracı boşta kalmadan önce çıktı"
 
 [cli.plugins_cx_ask]
@@ -215,14 +215,14 @@ browser_op_names_the_operation = "browser: `op` işlemi adlandırır"
 
 [cli.plugins_cx_canvas]
 canvas = "Tuval"
-canvas_specification_must_be_a_table_of = "canvas belirtimi bir alanlar tablosu olmalı"
-canvas_change_has_no_field = "canvas değişikliğinde `{key}` alanı yok ({value_2})"
-unknown_canvas_placement = "bilinmeyen canvas yerleşimi"
-this_host_s_tern_has_no_canvas = "bu ana makinenin Tern'inde canvas blokları yok"
-canvas_change_is_empty_give_title_about = "canvas değişikliği boş: title, about, view, md, dock veya set verin"
-only_the_canvas_owner_may_set_it = "yalnızca canvas sahibi ayarlayabilir"
-pane_is_not_a_canvas = "bölme bir canvas değil"
-the_canvas_shows_no_heading = "canvas #{fragment} başlığını göstermiyor"
+canvas_specification_must_be_a_table_of = "tuval belirtimi bir alanlar tablosu olmalı"
+canvas_change_has_no_field = "tuval değişikliğinde `{key}` alanı yok ({value_2})"
+unknown_canvas_placement = "bilinmeyen tuval yerleşimi"
+this_host_s_tern_has_no_canvas = "bu ana makinenin Tern'inde tuval blokları yok"
+canvas_change_is_empty_give_title_about = "tuval değişikliği boş: title, about, view, md, dock veya set verin"
+only_the_canvas_owner_may_set_it = "yalnızca tuval sahibi ayarlayabilir"
+pane_is_not_a_canvas = "bölme bir tuval değil"
+the_canvas_shows_no_heading = "tuval #{fragment} başlığını göstermiyor"
 canvas_reveal_has_no_field_heading_anchor = "canvas reveal'da `{key}` alanı yok (heading, anchor)"
 canvas_reveal_takes_a_heading_or_an = "canvas reveal bir başlık veya bir çapa alır"
 
@@ -276,7 +276,7 @@ git_repository_loading_timed_out = "git deposu yüklemesi zaman aşımına uğra
 
 [cli.plugins_cx_layout]
 could_not_start = "{value_1} başlatılamadı"
-the_focused_directory_is_on_which_is = "Odaklanmış dizin {name} üzerinde ve bu makine Tern'e bağlı değil. Orada bir terminal açmadan önce o ana makineyi bağlayın."
+the_focused_directory_is_on_which_is = "Odaklanmış dizin {name} üzerinde ve bu ana makine Tern'e bağlı değil. Orada bir terminal açmadan önce o ana makineyi bağlayın."
 unknown_direction_right_down_left_or_up = "bilinmeyen yön `{name}` (right, down, left veya up)"
 
 [cli.plugins_cx_layout_ext]
@@ -317,13 +317,13 @@ could_not_open_terminal = "terminal açılamadı"
 
 [cli.plugins_cx_procs]
 port_filtering_is_unavailable_the_sampler_has = "bağlantı noktası filtreleme kullanılamıyor: örnekleyicinin bağlantı noktaları yok"
-unknown_process_sort = "bilinmeyen işlem sıralaması `{sort}`"
-process_limit_must_be = "işlem sınırı 1..5000 olmalı"
-process_sampling_is_unavailable_on_this_platform = "Bu platformda işlem örneklemesi kullanılamıyor."
-requires_a_positive_u32_process_id = "pozitif bir u32 işlem kimliği gerektirir"
-find_takes_a_process_name_or_positive = "find bir işlem adı veya pozitif PID alır"
+unknown_process_sort = "bilinmeyen süreç sıralaması `{sort}`"
+process_limit_must_be = "süreç sınırı 1..5000 olmalı"
+process_sampling_is_unavailable_on_this_platform = "Bu platformda süreç örneklemesi kullanılamıyor."
+requires_a_positive_u32_process_id = "pozitif bir u32 süreç kimliği gerektirir"
+find_takes_a_process_name_or_positive = "find bir süreç adı veya pozitif PID alır"
 profile_seconds_must_be = "profil saniyeleri 1..3600 olmalı"
-process = "İşlem {pid}"
+process = "Süreç {pid}"
 profile_block_closed = "profil bloğu {pane} kapatıldı"
 profile_recording_interrupted = "profil kaydı kesildi"
 
@@ -366,12 +366,12 @@ action_is_no_longer_registered = "`{id}` eylemi artık kayıtlı değil."
 unknown_command_commands = "Bilinmeyen komut `{id}`. Komutlar: {value_2}"
 
 [cli.plugins_ops_agents]
-agent_gone = "aracı gitti"
+agent_gone = "aracı artık yok"
 how_must_be_split_tab_or_replace = "how split, tab veya replace_if_alone olmalı"
 agent_command_cwd_and_prompt_must_not = "aracı komutu, cwd ve istem boş olmamalı"
 agent_prompt_must_not_be_blank = "aracı istemi boş olmamalı"
 agent_has_exited = "aracı çıktı"
-agent_already_has_a_pending_prompt = "aracının zaten bekleyen bir istemi var"
+agent_already_has_a_pending_prompt = "aracın zaten bekleyen bir istemi var"
 
 [cli.plugins_ops_layout]
 unknown_how = "bilinmeyen how `{name}`"
@@ -415,7 +415,7 @@ is_the_window_s_setting_not_the = "`{key}` ana makinenin değil pencerenin ayar�
 lost_its_connection_before_it_answered = "{value_1} yanıt vermeden önce bağlantısını kaybetti."
 did_not_answer_within_seconds = "{value_1}, {value_2} saniye içinde yanıt vermedi."
 did_not_say_its_settings = "{name} ayarlarını bildirmedi."
-kept_at_its_tern_may_not_know = "{name}, `{key}` değerini {value} olarak tuttu: Tern'i bunu bilmiyor olabilir."
+kept_at_its_tern_may_not_know = "{name}, `{key}` değerini {value} olarak tuttu: Tern sürümü bunu bilmiyor olabilir."
 
 [cli.plugins_pending]
 lua_state_reset = "Lua durumu sıfırlandı"
@@ -453,7 +453,7 @@ tern_carly_export_sig_and_doc_need = "tern.carly.export: sig ve doc 1–1024 bay
 tern_carly_export_at_most_exports_per = "tern.carly.export: eklenti başına en fazla 16 dışa aktarım"
 plugin_is_not_loaded = "`{id}` eklentisi yüklü değil"
 no_export_plugins = "plugins.{id}.{name} dışa aktarımı yok"
-plugins_too_many_arguments = "plugins.{id}.{name}: çok fazla argüman"
+plugins_too_many_arguments = "plugins.{id}.{name}: çok fazla bağımsız değişken"
 export = "dışa aktar {name}"
 plugin_export_returned_no_answer = "eklenti dışa aktarımı yanıt vermedi"
 lua_call_cancelled = "Lua çağrısı iptal edildi"
@@ -594,10 +594,10 @@ tern_sandbox_2 = "tern sandbox: {error}"
 [cli.session]
 command = "Komut"
 not_connected_to = "{name} ile bağlantı yok"
-this_tab_s_resource_limits_need_a = "Bu sekmenin kaynak sınırları daha yeni bir oturum daemon'u gerektiriyor: Oturum daemon'unu yeniden başlat komutunu çalıştırın"
+this_tab_s_resource_limits_need_a = "Bu sekmenin kaynak sınırları daha yeni bir oturum daemon'u gerektiriyor: Oturum daemon'ını yeniden başlat komutunu çalıştırın"
 could_not_start_the_shell = "Kabuk başlatılamadı"
 runs_no_programs = "{name} hiçbir program çalıştırmıyor"
-needs_a_newer_session_daemon_run_restart = "Daha yeni bir oturum daemon'u gerekiyor: Oturum daemon'unu yeniden başlat komutunu çalıştırın"
+needs_a_newer_session_daemon_run_restart = "Daha yeni bir oturum daemon'u gerekiyor: Oturum daemon'ını yeniden başlat komutunu çalıştırın"
 tern_runs_no_programs_here = "Tern burada hiçbir program çalıştırmıyor"
 panes_can_t_move_to_another_host = "Bölmeler başka bir ana makineye taşınamaz"
 ignoring_notification_filter = "Bildirim filtresi {rule_formatted} yok sayılıyor"
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "{id} bloğu iki grupta yer alıyor"
 block_is_on_another_host = "{id} bloğu başka bir ana makinede"
 an_empty_group_needs_an_existing_tab = "boş bir grup mevcut bir sekme gerektirir"
 block = "blok `{value_1}`"
+block_has_its_tab_to_itself = "{id} bloğu tam ekran bir blok, sekmesi yalnızca ona ait"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Bir blok geri yüklenemedi} other {{count} blok geri yüklenemedi}}"
@@ -755,6 +756,7 @@ canvas = "Tuval"
 screen = "Ekran"
 carly = "Carly"
 new_block = "Yeni blok"
+fullscreen = "Tam ekran"
 
 [cli.sealed]
 error_random = "rastgele nonce yok"

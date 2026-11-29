@@ -11,7 +11,7 @@ needs_a_value = "{flag} 必须指定值"
 is_no_handoff_token = "{token} 不是交接令牌"
 unknown_option = "未知选项 {arg}"
 unexpected_argument = "意外的参数 {arg}"
-which_agent_s_session_is_agent_session = "{token} 是哪个代理的会话？(<agent>:<session>)"
+which_agent_s_session_is_agent_session = "{token} 是哪个智能体的会话？(<agent>:<session>)"
 only_one_of_resume_fork_continue_and = "--resume、--fork、--continue 和 --sessions 只能使用其中一个"
 
 [cli.acp_fork]
@@ -28,10 +28,10 @@ not_a_json_object = "不是 JSON 对象"
 
 [cli.acp_mod]
 arguments_must_be_utf8 = "tern acp：参数必须采用 UTF-8 编码"
-no_home_directory = "tern acp：没有可用于存放代理的主目录"
+no_home_directory = "tern acp：没有可用于存放智能体的主目录"
 handoff_gone = "tern acp：此会话分支的交接信息已失效，请重新创建分支"
 tern_acp = "tern acp：{error}"
-tern_acp_no_agent_named_settings_agents = "tern acp：找不到名为 {id} 的代理（设置 › 代理）"
+tern_acp_no_agent_named_settings_agents = "tern acp：找不到名为 {id} 的智能体（设置 › 智能体）"
 tern_acp_s_chat_needs_a_tern = "tern acp：{name} 的聊天需要在 Tern 窗格中运行，不能在 tmux、screen 或 zellij 中运行"
 tern_acp_has_no_interface_of_its = "tern acp：{name} 没有自己的界面"
 tern_acp_no_working_directory = "tern acp：没有工作目录：{error}"
@@ -44,7 +44,7 @@ tern_node_js_or_bun_is_needed = "tern：在 Tern 的聊天界面中打开 {value
 [cli.agents]
 tern_acp = "tern acp {id}"
 installing = "正在安装 {value_1}…"
-no_state_directory_for_agents = "没有用于存放代理状态的目录"
+no_state_directory_for_agents = "没有用于存放智能体状态的目录"
 
 [cli.ask]
 tern_ask = "tern ask：{error}"
@@ -67,7 +67,7 @@ this_device_s_key_is_unavailable = "无法获取此设备的密钥：{error}"
 is_encrypted = "{value_1} 已加密"
 
 [cli.docs]
-usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+usage = "用法：tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
 help = "Tern 的内置手册。`tern docs` 列出其页面，`tern docs PAGE` 打印一个页面（路径如 guide/remote，或标题），而 `tern docs search WORD…` 查找包含每个词的章节（最多 20 个，除非 --limit 指定）。--json 将每个页面以 JSON 打印。\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
 unknown_flag = "未知标志 {flag}"
@@ -156,7 +156,7 @@ omp_not_found_carly_runs_on_omp = "找不到 omp：Carly 依赖 omp，请从 omp
 omp_not_found_on_carly_runs_on = "在 {value_1} 上找不到 omp：Carly 在该主机上依赖 omp，请从 omp.sh 安装"
 
 [cli.plugins_cli]
-catalog_head = "{id} {version} {name} — {blocks, plural, =1 {{blocks} 个块} other {{blocks} 个块}}，{lenses, plural, =1 {{lenses} 个透镜} other {{lenses} 个透镜}}{window}  "
+catalog_head = "{id} {version} {name} — {blocks, plural, other {{blocks} 个块}}，{lenses, plural, other {{lenses} 个透镜}}{window}  "
 apply_next_start = "守护进程未运行；更改将在下次启动时生效"
 ready = "就绪"
 disabled = "已禁用"
@@ -549,7 +549,7 @@ a_recording_is_there_already = "此处已有录制内容"
 a_recording_thread_panicked = "一个录制线程发生了 panic"
 
 [cli.report]
-tern_keeps_no_logs_on_this_machine = "Tern 不在此计算机上保留日志"
+tern_keeps_no_logs_on_this_machine = "Tern 不在此电脑上保留日志"
 the_report_has_no_fields = "报告不含任何字段"
 answered = "{value_1} 返回了 {status}"
 
@@ -620,9 +620,10 @@ block_occurs_in_two_groups = "块 {id} 出现在两个组中"
 block_is_on_another_host = "块 {id} 位于另一台主机上"
 an_empty_group_needs_an_existing_tab = "空组需要一个已有的标签页"
 block = "块 `{value_1}`"
+block_has_its_tab_to_itself = "块 {id} 是全屏块，独占其所在的标签页"
 
 [cli.session_attach]
-restore_skipped = "{count, plural, =1 {无法恢复 1 个块} other {无法恢复 {count} 个块}}"
+restore_skipped = "{count, plural, other {无法恢复 {count} 个块}}"
 ephemeral = "临时："
 reconnected = "已重新连接"
 waiting_for_the_session_daemon = "正在等待会话守护进程"
@@ -683,9 +684,9 @@ could_not_remember_the_host = "无法记住该主机"
 is_gone_its_cloud_machine_was_discarded = "{name} 已不存在；其云主机已被释放"
 could_not_forget = "无法移除 {value_1} 的记录"
 could_not_move = "无法移动 {value_1}"
-the_computer_refused_the_pairing_code = "计算机拒绝了配对码"
-your_computer_refused_this_code = "你的计算机拒绝了此配对码"
-codes_work_once_for_minutes_if_a = "配对码只能使用一次，有效期为 10 分钟。如果新配对码也被拒绝，请更新计算机上的 Tern，再显示一个新配对码。"
+the_computer_refused_the_pairing_code = "电脑拒绝了配对码"
+your_computer_refused_this_code = "你的电脑拒绝了此配对码"
+codes_work_once_for_minutes_if_a = "配对码只能使用一次，有效期为 10 分钟。如果新配对码也被拒绝，请更新电脑上的 Tern，再显示一个新配对码。"
 this_machine_s_cloud_provider_no_longer = "这台机器的云服务提供商与当前设置不再一致"
 could_not_connect_to = "无法连接到 {name}"
 
@@ -700,7 +701,7 @@ another_window_left_them_in_no_tab = "另一个窗口未将它们放入任何标
 
 [cli.session_plugin]
 canvas = "画布"
-catalog_problems = "{count, plural, =1 {有一个插件出现问题} other {有 {count} 个插件出现问题}}"
+catalog_problems = "{count, plural, other {有 {count} 个插件出现问题}}"
 no_plugin_on_defines_block_type = "{name} 上没有插件定义块类型 {kind}"
 could_not_open_the_block = "无法打开该块"
 no_block_type_on_this_host = "此主机上没有块类型 {value_1}"
@@ -757,6 +758,7 @@ canvas = "画布"
 screen = "屏幕"
 carly = "Carly"
 new_block = "新建块"
+fullscreen = "全屏"
 
 [cli.sealed]
 error_random = "缺少随机数 nonce"

@@ -162,12 +162,12 @@ too_large = "ข้อความมีขนาดใหญ่เกินไ�
 
 [tailscale]
 json = "JSON ผิดรูปแบบ ({error}): {head}"
-local_api = "LocalAPI ที่ {at}: {error}"
+local_api = "LocalAPI {at}: {error}"
 malformed = "ข้อความตอบกลับผิดรูปแบบ: {head}"
 no_json = "ไม่มี JSON ในข้อความตอบกลับ: {head}"
 no_principal = "โหนดอีกฝั่งไม่มีชื่อบัญชีหรือแท็ก"
 not_installed = "ไม่ได้ติดตั้ง tailscale (ไม่มี LocalAPI และ CLI)"
-timeout = "การรอ tailscale หมดเวลา"
+timeout = "tailscale หมดเวลา"
 too_large = "ข้อความตอบกลับมีขนาดใหญ่เกินไป"
 
 [tls]

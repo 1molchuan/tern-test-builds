@@ -1,7 +1,7 @@
 [error]
 a_buffer_of_bytes = "бафер од {size} бајтова"
 a_gpu_resource_was_used_with_another_backend = "ресурс графичког процесора коришћен је са уређајем другог позадинског система"
-a_pass_draws_with_a_pipeline_the_gpu = "пролаз исцртава користећи графички цевовод који је GPU одбио"
+a_pass_draws_with_a_pipeline_the_gpu = "пролаз исцртава помоћу графичког цевовода који је графички процесор одбио"
 a_readback_of_past_the_texture = "очитавање области {rect} изван граница текстуре"
 a_recorder_was_submitted_twice = "снимач наредби је предат двапут"
 a_runtime_sized_array_outside_the_layout = "низ чија се величина одређује при извршавању налази се изван распореда"

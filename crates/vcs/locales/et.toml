@@ -1,6 +1,6 @@
 [error]
 not_a_repository = "ei ole hoidla: {path}"
-conflict = "Ühendamiskonflikt. Mõjutatud faile: {count}"
+conflict = "ühendamiskonflikt {count} failis"
 patch_failed = "paika ei saa rakendada: {message}"
 cli_timeout = "käsk ületas ajapiirangu: {command}"
 backend = "{context}: {message}"
@@ -20,7 +20,7 @@ probe_timed_out = "ajapiirang ületatud"
 unexpected_copy_tracking = "ootamatu koopiate jälgimine"
 budget_exceeded = "erinevuste kuvamise väljund ületas lubatud baidimahu"
 missing_file_mode = "muudatusel puudub failirežiim"
-external_driver = "väliste erinevusedraiverite väljundit ei saa samas protsessis kuvada"
+external_driver = "väliste diff-draiverite väljundit ei saa samas protsessis kuvada"
 invalid_index_mode = "vigane indeksikirje režiim"
 
 [patch]

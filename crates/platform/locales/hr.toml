@@ -133,7 +133,7 @@ gtk_media_blocked = "WebKitGTK ne može reproducirati zvuk ni video. Instalirajt
 
 [webview.inspector]
 android = "Web-stranice se još ne prikazuju na Androidu"
-ios = "Pregledajte stranicu u Safariju na Macu: uključite web-inspektor u Postavke › Aplikacije › Safari › Napredno, a zatim odaberite ovaj uređaj u izborniku Razvoj u Safariju"
+ios = "Pregledajte stranicu u Safariju na Macu: uključite web-inspektor u odjeljku Postavke › Aplikacije › Safari › Napredno, a zatim odaberite ovaj uređaj u izborniku Razvoj u Safariju"
 mac = "Pregledajte stranicu u Safariju: Razvoj › ovaj Mac › stranica"
 web = "Pregledajte stranicu razvojnim alatima ovog preglednika: stranica se prikazuje u okviru unutar ove kartice"
 windows_opening = "Stranica se još otvara. Pokušajte ponovno za trenutak"

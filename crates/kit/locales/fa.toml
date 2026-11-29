@@ -51,7 +51,7 @@ invalid = "مقدار باید عدد صحیح بر حسب پیکسل (2, -1) ی
 colors = "رنگ‌ها"
 custom = "رنگ سفارشی"
 custom_help = "رنگ سفارشی  {horizontal} فام · {vertical} تیرگی"
-hex = "کد شانزده‌شانزدهی رنگ"
+hex = "کد هگزادسیمال رنگ"
 none = "هیچ‌کدام"
 picker = "رنگ"
 recent = "اخیر"
@@ -106,7 +106,7 @@ previous = "صفحهٔ قبل"
 range = "{first, number} – {last, number} از {total, number}"
 
 [palette]
-name = "پالت فرمان"
+name = "فهرست فرمان‌ها"
 
 [prefs]
 add_shortcut = "افزودن میان‌بر"

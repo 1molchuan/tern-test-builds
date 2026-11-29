@@ -33,7 +33,7 @@ parent = "ebeveyn"
 
 [error]
 binary-lines = "{path} ikili: satırlar seçilemez"
-delete-checked-out = "{name} silinemez: kullanımda"
+delete-checked-out = "{name} silinemez: şu an checkout edilmiş"
 detached-push = "HEAD ayrık: gönderilecek bir şey yok"
 empty-branch-name = "dal adı boş"
 empty-clone-url = "klon URL'si boş"

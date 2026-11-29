@@ -106,7 +106,7 @@ parquet_file = "Fichier Parquet"
 sqlite_database = "Base de données SQLite"
 
 [filter]
-help = "Ces champs permettent de filtrer rapidement la table sélectionnée.\nPar défaut, les lignes contenant le texte saisi sont exclues.\nLes opérateurs suivants sont également pris en charge :\n%\tCaractère générique\n>\tSupérieur à\n<\tInférieur à\n>=\tSupérieur ou égal à\n<=\tInférieur ou égal à\n=\tÉgal à : correspondance exacte\n<>\tDifférent de : inverse de la correspondance exacte\nx~y\tIntervalle : valeurs comprises entre x et y\n/regexp/\tValeurs correspondant à l’expression régulière"
+help = "Ces champs permettent de filtrer rapidement la table sélectionnée.\nPar défaut, seules les lignes contenant le texte saisi sont conservées.\nLes opérateurs suivants sont également pris en charge :\n% Caractère générique\n> Supérieur à\n< Inférieur à\n>= Supérieur ou égal à\n<= Inférieur ou égal à\n= Égal à : correspondance exacte\n<> Différent de : inverse de la correspondance exacte\nx~y Intervalle : valeurs comprises entre x et y\n/regexp/ Valeurs correspondant à l’expression régulière"
 
 [filter_cell]
 between_this_and = "Entre cette valeur et…"
@@ -327,7 +327,7 @@ string_agg = "La fonction string_agg(X,Y) est un alias de group_concat(X,Y). str
 substr = "substr(X,Y) renvoie tous les caractères de la chaîne X à partir du caractère en position Y."
 substr_2 = "La fonction substr(X,Y,Z) renvoie une sous-chaîne de X de Z caractères à partir du caractère en position Y."
 sum = "Les fonctions d’agrégation sum() et total() renvoient la somme de toutes les valeurs du groupe autres que NULL."
-tan = "Renvoie la tangente de X, exprimé en radians."
+tan = "Renvoie la tangente de X, exprimée en radians."
 tanh = "Renvoie la tangente hyperbolique de X."
 time = "La fonction time() renvoie l’heure sous forme de texte au format HH:MM:SS."
 timediff = "La fonction timediff(A,B) renvoie une chaîne indiquant la durée à ajouter à B pour obtenir A."

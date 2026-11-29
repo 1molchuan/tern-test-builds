@@ -358,7 +358,7 @@ read = "{path} کو پڑھا نہیں جا سکا: {source}"
 usage = "استعمال: CREATE VIRTUAL TABLE name USING {module}('file', …)"
 
 [xml]
-cdata_outside_root = "CDATA روٹ عنصر سے باہر ہے"
+cdata_outside_root = "CDATA روٹ ایلیمنٹ سے باہر ہے"
 declaration_not_at_start = "XML ڈیکلریشن کی اجازت صرف دستاویز کے آغاز میں ہے"
 doctype_after_root = "دستاویز کی قسم روٹ ایلیمنٹ سے پہلے ہونی چاہیے"
 missing_end_tag = "دستاویز غیر متوقع طور پر ختم ہو گئی؛ </{name}> موجود نہیں ہے"

@@ -14,7 +14,7 @@ permission = "verleen of trek een privacymachtiging in (headless)"
 power = "een wijziging in de energie- of sessiestatus"
 push_token = "de pushdienst geeft na een registratieverzoek een apparaattoken terug of weigert het verzoek"
 second_instance = "een tweede start van de app geeft zijn argumenten door"
-share_finish = "het deelvenster voor delen sluit (headless)"
+share_finish = "het deelmenu sluit (headless)"
 system = "dialoogvensters, ondersteuning voor en verzoeken om haptische feedback, meldingen, shellaanroepen, delen, status van Dock en vensters, koppelingen, invoermonitor, machtigingen, geluiden (afgehandeld via dialog, haptic-reply, notification-click, push-token, live-activity-token, live-activity-answer, global-shortcut, global-input, permission, share-finish, …)"
 
 [error]

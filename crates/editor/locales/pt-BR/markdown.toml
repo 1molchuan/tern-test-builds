@@ -5,7 +5,7 @@ indent = "Aumentar recuo"
 outdent = "Diminuir recuo"
 
 [markdown_status]
-blocks_selected = "{count, plural, one {{count} bloco selecionado} other {{count} blocos selecionados}}"
+blocks_selected = "{count, plural, one {{count} bloco selecionado} many {{count} de blocos selecionados} other {{count} blocos selecionados}}"
 caret = "{kind} · Lin {line}, Col {column}"
 selected = "{kind} · {count} em seleção"
 

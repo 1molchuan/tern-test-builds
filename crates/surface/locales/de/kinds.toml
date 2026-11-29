@@ -21,7 +21,7 @@ raw = "Rohdaten"
 raw_output = "Rohausgabe"
 
 [breadcrumb]
-breadcrumb = "Brotkrümelnavigation"
+breadcrumb = "Brotkrumennavigation"
 
 [calendar]
 between_dates = "{start} – {end}"
@@ -74,7 +74,7 @@ weekday_sunday = "Sonntag"
 weekday_thursday = "Donnerstag"
 weekday_tuesday = "Dienstag"
 weekday_wednesday = "Mittwoch"
-year_suffix = " {year}"
+year_suffix = ", {year}"
 
 [carousel]
 next_slide = "Nächste Folie"
@@ -263,7 +263,7 @@ reorder = "Neu anordnen"
 replace = "Ersetzen"
 roles = "Rollen"
 speed = "Geschwindigkeit"
-thinking_for = "Denkt seit "
+thinking_for = "Denken für "
 thinking_level = "Denkstufe"
 undo = "Rückgängig machen"
 
@@ -322,10 +322,10 @@ more = "mehr"
 more_bare = "Mehr"
 more_below_count = "{count} {items} weiter unten, nach unten scrollen"
 more_below_scroll_down = "Mehr weiter unten, nach unten scrollen"
-more_noun = "{count, plural, one {weiteres Element: {singular}} other {weitere {plural}}}"
+more_noun = "{count, plural, one {weiteres {singular}} other {weitere {plural}}}"
 new = "neu"
 new_count = "{count} {items}, zum neuesten Eintrag springen"
-new_noun = "{count, plural, one {neues Element: {singular}} other {neue {plural}}}"
+new_noun = "{count, plural, one {neues {singular}} other {neue {plural}}}"
 scroll_down = "Nach unten scrollen"
 
 [shell]
@@ -355,7 +355,7 @@ shell_visualization_unavailable_presentation_is_required = "Shell-Visualisierung
 show_all_lines = "Alle Zeilen anzeigen"
 show_fewer_lines = "Weniger Zeilen anzeigen"
 show_less = "Weniger anzeigen"
-split = "Teilen"
+split = "Geteilte Ansicht"
 step = "Schritt"
 switch_to_pseudo = "Zur Pseudoansicht wechseln"
 switch_to_raw = "Zur Rohansicht wechseln"

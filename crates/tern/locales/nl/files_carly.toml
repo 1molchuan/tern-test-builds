@@ -800,7 +800,7 @@ unfold_all_objects = "Alle objecten uitvouwen"
 fold_all_objects = "Alle objecten invouwen"
 
 [files_carly.keymap_sqlite_tools]
-compact_database = "Database compacter maken…"
+compact_database = "Database comprimeren…"
 integrity_check = "Integriteitscontrole"
 quick_integrity_check = "Snelle integriteitscontrole"
 foreign_key_check = "Externe sleutels controleren"

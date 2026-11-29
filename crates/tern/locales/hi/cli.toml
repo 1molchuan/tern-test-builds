@@ -55,7 +55,7 @@ unknown_flag = "अज्ञात फ़्लैग {flag}"
 the_host_s_tern_is_too_old = "होस्ट पर Tern का संस्करण कैनवस के लिए बहुत पुराना है (प्रोटोकॉल स्तर {CANVAS_LEVEL} चाहिए)"
 
 [cli.canvas_store]
-format_is_newer_than_this_version_reads = "फ़ॉर्मैट {value_1} उस फ़ॉर्मैट ({FORMAT}) से नया है जिसे यह संस्करण पढ़ सकता है"
+format_is_newer_than_this_version_reads = "फ़ॉर्मैट {value_1} इस संस्करण द्वारा पढ़े जा सकने वाले फ़ॉर्मैट ({FORMAT}) से नया है"
 
 [cli.crashlog]
 the_details_were_written_to = "\n\nविवरण {value_1} में लिख दिए गए हैं।"
@@ -68,7 +68,7 @@ is_encrypted = "{value_1} एन्क्रिप्टेड है"
 
 [cli.docs]
 usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
-help = "Tern का मैनुअल, अंतर्निहित। `tern docs` इसके पृष्ठों की सूची दिखाता है, `tern docs PAGE` एक पृष्ठ प्रिंट करता है (जैसे guide/remote जैसा पाथ, या कोई शीर्षक), और `tern docs search WORD…` हर शब्द वाले अनुभाग ढूँढता है (अधिकतम 20, जब तक --limit कुछ और न कहे)। --json प्रत्येक को JSON के रूप में प्रिंट करता है।\n\n{usage}"
+help = "Tern का मैनुअल, अंतर्निहित। `tern docs` इसके पृष्ठों की सूची दिखाता है, `tern docs PAGE` एक पृष्ठ प्रिंट करता है (guide/remote जैसा पाथ, या कोई शीर्षक), और `tern docs search WORD…` वे अनुभाग ढूँढता है जिनमें हर शब्द मौजूद हो (अधिकतम 20, जब तक --limit कुछ और न कहे)। --json हर परिणाम को JSON के रूप में प्रिंट करता है।\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
 unknown_flag = "अज्ञात फ़्लैग {flag}"
 needs_a_value = "{flag} को एक मान चाहिए"
@@ -138,7 +138,7 @@ has_no_build_for = "{target} के लिए {tool} {version} का कोई 
 the_at_hand_isn_t_the_patch = "मौजूदा {value_1} इस पैच का आधार नहीं है"
 
 [cli.managed_global]
-the_path_is_too_long = "Path बहुत लंबा है"
+the_path_is_too_long = "पाथ बहुत लंबा है"
 
 [cli.managed_unpack]
 error_corrupt = "आर्काइव दूषित है: {detail}"
@@ -620,6 +620,7 @@ block_occurs_in_two_groups = "ब्लॉक {id} दो समूहों म
 block_is_on_another_host = "ब्लॉक {id} किसी दूसरे होस्ट पर है"
 an_empty_group_needs_an_existing_tab = "खाली समूह के लिए पहले से मौजूद टैब चाहिए"
 block = "ब्लॉक `{value_1}`"
+block_has_its_tab_to_itself = "ब्लॉक {id} फ़ुलस्क्रीन ब्लॉक है, जिसे अपना पूरा टैब चाहिए"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {एक ब्लॉक बहाल नहीं हो सका} other {{count} ब्लॉक बहाल नहीं हो सके}}"
@@ -640,10 +641,10 @@ lost_the_connection_to = "{name} से कनेक्शन टूट गय�
 lost_the_session_daemon = "सत्र डीमन से संपर्क टूट गया"
 lost = "{name} से संपर्क टूट गया"
 its_programs_keep_running_there_retry_from = "इसके प्रोग्राम वहीं चलते रहेंगे · होस्ट के मेनू से फिर कोशिश करें"
-the_session_daemon_is_back = "सत्र डेमन फिर से उपलब्ध है"
-the_session_daemon_answered = "सत्र डेमन ने जवाब दिया"
+the_session_daemon_is_back = "सत्र डीमन फिर से उपलब्ध है"
+the_session_daemon_answered = "सत्र डीमन ने जवाब दिया"
 this_window_s_sessions_are_open = "इस विंडो के सत्र खुले हैं"
-the_session_daemon_did_not_answer_within = "सत्र डेमन ने {value_1} सेकंड के भीतर जवाब नहीं दिया"
+the_session_daemon_did_not_answer_within = "सत्र डीमन ने {value_1} सेकंड के भीतर जवाब नहीं दिया"
 browser_block = "ब्राउज़र ब्लॉक {url}"
 file_block = "फ़ाइल ब्लॉक {value_1}"
 git_block = "Git ब्लॉक {value_1}"
@@ -692,11 +693,11 @@ could_not_connect_to = "{name} से कनेक्ट नहीं हो स
 [cli.session_pip]
 they_collapse_into_decks = "सिमटने पर ये डेक में इकट्ठे हो जाते हैं"
 they_collapse_into_decks_hides_them_all = "सिमटने पर ये डेक में इकट्ठे हो जाते हैं; {keys} से ये सभी छिप जाते हैं"
-pictures_in_picture_over = "{name} के ऊपर पिक्चर-इन-पिक्चर मोड में {n} तस्वीरें"
+pictures_in_picture_over = "{name} के ऊपर {n} पिक्चर-इन-पिक्चर"
 kept_as_a_block = "{name} को ब्लॉक के रूप में रखा गया"
 kept_a_block_as_a_picture_in = "एक ब्लॉक को पिक्चर-इन-पिक्चर मोड में रखा गया"
 kept_blocks_as_pictures_in_picture = "{n} ब्लॉक पिक्चर-इन-पिक्चर मोड में रखे गए"
-another_window_left_them_in_no_tab = "दूसरी विंडो ने इन्हें किसी भी टैब में रखे बिना छोड़ दिया"
+another_window_left_them_in_no_tab = "दूसरी विंडो ने इन्हें बिना किसी टैब के छोड़ दिया"
 
 [cli.session_plugin]
 canvas = "कैनवस"
@@ -757,6 +758,7 @@ canvas = "कैनवस"
 screen = "स्क्रीन"
 carly = "Carly"
 new_block = "नया ब्लॉक"
+fullscreen = "फ़ुलस्क्रीन"
 
 [cli.sealed]
 error_random = "कोई रैंडम नॉन्स नहीं है"

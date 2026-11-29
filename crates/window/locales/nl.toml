@@ -28,7 +28,7 @@ help_arguments = "help accepteert geen argumenten, ook niet {arguments}"
 missing_flag_value = "{flag} vereist een waarde"
 other_handler = "een andere app (of geen)"
 registered = "geregistreerd"
-unregistered = "afgemeld"
+unregistered = "registratie opgeheven"
 usage = "gebruik: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
 usage_failure = "{name}: {msg}\nzie `{name} {topic}`"
 

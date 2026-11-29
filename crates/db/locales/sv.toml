@@ -1,6 +1,6 @@
 [alignment]
-center = "Centrera"
-justify = "Marginaljustera"
+center = "Centrerad"
+justify = "Marginaljusterad"
 left = "Vänster"
 right = "Höger"
 
@@ -163,7 +163,7 @@ invalid_unicode_escape = "ogiltig Unicode-escape-sekvens"
 missing_low_surrogate_after_a_high_surrogate = "lågt surrogat saknas efter ett högt surrogat"
 nesting_too_deep = "för djup nästling"
 unexpected_content_after_the_json_value = "oväntat innehåll efter JSON-värdet"
-unexpected_end_of_input_expected_a_value = "lnbytet tog slut oväntat; förväntade ett värde"
+unexpected_end_of_input_expected_a_value = "indata tog slut oväntat; förväntade ett värde"
 unpaired_low_surrogate = "lågt surrogat utan motsvarande högt surrogat"
 unterminated_string = "oavslutad sträng"
 
@@ -253,7 +253,7 @@ json_extract = "Funktionen json_extract(X,P1,P2,...) hämtar och returnerar ett 
 json_group_array = "Aggregatfunktionen json_group_array(X) returnerar en JSON-array med alla värden för X i aggregeringen."
 json_group_object = "Aggregatfunktionen json_group_object(NAME,VALUE) returnerar ett JSON-objekt med alla NAME/VALUE-par i aggregeringen."
 json_insert = "Funktionen json_insert() infogar värden i JSON på de angivna sökvägarna om de inte redan finns där. Befintliga värden skrivs inte över."
-json_object = "SQL-funktionen json_object() tar noll eller flera argumentpar och returnerar ett välformat JSON-objekt som består av dessa par."
+json_object = "SQL-funktionen json_object() tar noll eller flera argumentpar och returnerar ett välformad JSON-objekt som består av dessa par."
 json_patch = "SQL-funktionen json_patch(T,P) använder algoritmen MergePatch enligt RFC-7396 för att tillämpa ändringarna i P på T och returnerar den uppdaterade kopian av T."
 json_pretty = "Funktionen json_pretty(X) fungerar som json(X), men lägger till blanktecken så att JSON-resultatet blir lättare att läsa."
 json_pretty_2 = "Funktionen json_pretty(X,Y) formaterar JSON-värdet X för bättre läsbarhet och använder strängen Y för varje indragsnivå."

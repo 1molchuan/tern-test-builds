@@ -38,7 +38,7 @@
 "tabs.performance" = "Performans"
 "tabs.properties" = "Özellikler"
 "tabs.recorder" = "Kaydedici"
-"tabs.rendering" = "İşleme"
+"tabs.rendering" = "Oluşturma"
 "tabs.sources" = "Kaynaklar"
 "tabs.styles" = "Stiller"
 "command.devtools_help" = "ana pencerede veya belgede geliştirici araçlarını (Chrome'un: öğeler, stiller, konsol, kaynaklar, performans, …) `devtools` penceresi veya belgesi olarak açar; `target devtools` daha sonra bunları yönetir; veya bunları kapatır; `open quiet`, yeni bir Konsol'dan bilgilendirici ve hata ayıklama süreç günlüklerini atlar; bir pencerede ⌥⌘I (macOS dışında Ctrl+Shift+I) veya F12 bunları açar ve kapatır; uygulama bu aç/kapat işlemini kendi tuş haritasında bağlamadıysa"

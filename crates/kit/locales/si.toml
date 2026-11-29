@@ -86,7 +86,7 @@ show_more = "තවත් {count} පෙන්වන්න ({left} ඉතිර�
 
 [key]
 command = "විධානය"
-control = "Control"
+control = "පාලනය"
 escape = "Escape"
 option = "Option"
 return = "Return"
@@ -109,8 +109,8 @@ range = "{first, number} – {last, number} (මුළු ගණන {total, numb
 name = "විධාන පැලට් එක"
 
 [prefs]
-add_shortcut = "කෙටිමඟක් එක් කරන්න"
-add_shortcut_for = "{label} සඳහා කෙටිමඟක් එක් කරන්න"
+add_shortcut = "කෙටිමංක් එක් කරන්න"
+add_shortcut_for = "{label} සඳහා කෙටිමංක් එක් කරන්න"
 back_to = "{title} වෙත ආපසු"
 changed = "පෙරනිමි අගයෙන් වෙනස් කර ඇත"
 changed_count = "පෙරනිමි අගයෙන් වෙනස් කළ සැකසුම් {count}"
@@ -131,11 +131,11 @@ reorder = "පිළිවෙළ වෙනස් කිරීමට අදින
 reset = "යළි සකසන්න"
 reset_default = "පෙරනිමි අගයට යළි සකසන්න"
 search = "සැකසුම් සොයන්න"
-search_count = "සොයන්න · සැකසුම් {count}{count, plural, one {} other {}}"
+search_count = "සොයන්න · {count, plural, one {සැකසුම් {count}} other {සැකසුම් {count}}}"
 search_hint = "කෙටි වචනයක් හෝ පිටුවක නමක් යොදා බලන්න."
 search_matches = "“{query}” හා ගැළපෙන සැකසුම්"
 search_none = "“{query}” හා ගැළපෙන සැකසුම් නැත"
-shortcut_prompt = "කෙටිමඟේ යතුරු ඔබන්න"
+shortcut_prompt = "කෙටිමං යතුරු ඔබන්න"
 shortcuts_changed = "පෙරනිමි කෙටිමං වෙනස් කර ඇත"
 shortcuts_restore = "පෙරනිමි කෙටිමං යළි පිහිටුවන්න"
 shortcuts_restore_for = "{label} සඳහා පෙරනිමි කෙටිමං යළි පිහිටුවන්න"
@@ -169,7 +169,7 @@ reset = "{label}  යළි සැකසීමට දෙවරක් ක්ල�
 resize = "ප්‍රමාණය වෙනස් කරන්න"
 
 [status]
-done = "හරි"
+done = "අවසන්"
 idle = "නිෂ්ක්‍රීය"
 live = "සජීවී"
 status = "තත්ත්වය"

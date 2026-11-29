@@ -71,7 +71,7 @@ size = "Μέγεθος πινέλου"
 [editor.button]
 clear-all = "Καθαρισμός όλων"
 clear-part = "Καθαρισμός μέρους"
-delete = "Delete"
+delete = "Διαγραφή"
 export = "Εξαγωγή επιλεγμένων"
 import = "Εισαγωγή"
 rename = "Μετονομασία"

@@ -67,7 +67,7 @@ this_device_s_key_is_unavailable = "Enhetens nyckel är inte tillgänglig: {erro
 is_encrypted = "{value_1} är krypterad"
 
 [cli.docs]
-usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+usage = "användning: tern docs [--json]\n            tern docs PAGE [--json]\n            tern docs search WORD… [--limit N] [--json]"
 help = "Terns manual, inbyggd. `tern docs` listar dess sidor, `tern docs PAGE` skriver ut en (en sökväg som guide/remote, eller en titel), och `tern docs search WORD…` hittar avsnitten som innehåller varje ord (högst 20 om inte --limit anger annat). --json skriver ut var och en som JSON.\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
 unknown_flag = "okänd flagga {flag}"
@@ -181,7 +181,7 @@ no_directory = "katalogen {path} hittades inte: {e}"
 is_not_a_directory = "{path} är inte en katalog"
 is_not_a_plugin = "{value_1} är inte ett tillägg: {why}"
 no_plugin_id = "inget tillägg med id {id}"
-no_plugin_in = "inget tillägg med id {id} i {value_2}"
+no_plugin_in = "inget tillägg {id} i {value_2}"
 
 [cli.plugins_cx_actions]
 unknown_action = "Okänd åtgärd `{id}`."
@@ -217,16 +217,16 @@ browser_op_names_the_operation = "browser: `op` anger vilken åtgärd som ska ut
 
 [cli.plugins_cx_canvas]
 canvas = "Rityta"
-canvas_specification_must_be_a_table_of = "arbetsdukens specifikation måste vara en tabell med fält"
-canvas_change_has_no_field = "ändringen av arbetsduken har inget fält `{key}` ({value_2})"
-unknown_canvas_placement = "okänd placering av arbetsduken"
-this_host_s_tern_has_no_canvas = "Tern på den här värden har inga arbetsduksblock"
-canvas_change_is_empty_give_title_about = "ändringen av arbetsduken är tom: ange title, about, view, md, dock eller set"
-only_the_canvas_owner_may_set_it = "bara arbetsdukens ägare får ändra den"
-pane_is_not_a_canvas = "panelen är inte en arbetsduk"
-the_canvas_shows_no_heading = "arbetsduken visar ingen rubrik #{fragment}"
-canvas_reveal_has_no_field_heading_anchor = "visning av ett avsnitt på arbetsduken har inget fält `{key}` (heading, anchor)"
-canvas_reveal_takes_a_heading_or_an = "ange en rubrik eller ett ankare för att visa avsnittet på arbetsduken"
+canvas_specification_must_be_a_table_of = "ritytans specifikation måste vara en tabell med fält"
+canvas_change_has_no_field = "ändringen av ritytan har inget fält `{key}` ({value_2})"
+unknown_canvas_placement = "okänd placering av ritytan"
+this_host_s_tern_has_no_canvas = "Tern på den här värden har inga rityteblock"
+canvas_change_is_empty_give_title_about = "ändringen av ritytan är tom: ange title, about, view, md, dock eller set"
+only_the_canvas_owner_may_set_it = "bara ritytans ägare får ändra den"
+pane_is_not_a_canvas = "panelen är inte en rityta"
+the_canvas_shows_no_heading = "ritytan visar ingen rubrik #{fragment}"
+canvas_reveal_has_no_field_heading_anchor = "visning av ett avsnitt på ritytan har inget fält `{key}` (heading, anchor)"
+canvas_reveal_takes_a_heading_or_an = "ange en rubrik eller ett ankare för att visa avsnittet på ritytan"
 
 [cli.plugins_cx_carly]
 id_expected_an_integer_from_to = "id: förväntade ett heltal från 0 till 4294967295"
@@ -620,6 +620,7 @@ block_occurs_in_two_groups = "blocket {id} finns i två grupper"
 block_is_on_another_host = "blocket {id} finns på en annan värd"
 an_empty_group_needs_an_existing_tab = "en tom grupp behöver en befintlig flik"
 block = "block `{value_1}`"
+block_has_its_tab_to_itself = "blocket {id} är ett helskärmsblock, som har en egen flik"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Det gick inte att återställa ett block} other {Det gick inte att återställa {count} block}}"
@@ -757,6 +758,7 @@ canvas = "Rityta"
 screen = "Skärm"
 carly = "Carly"
 new_block = "Nytt block"
+fullscreen = "Fullskärm"
 
 [cli.sealed]
 error_random = "slumpmässigt engångsvärde saknas"

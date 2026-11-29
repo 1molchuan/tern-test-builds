@@ -47,7 +47,7 @@ no_state_directory_for_agents = "Geen map voor statusgegevens van agents"
 [cli.ask]
 tern_ask = "tern ask: {error}"
 needs_a_value = "{flag} vereist een waarde"
-unknown_flag = "onbekende vlag {flag}"
+unknown_flag = "onbekende optie {flag}"
 
 [cli.canvas_client]
 the_host_s_tern_is_too_old = "de Tern-versie op de host is te oud voor canvassen (protocolniveau {CANVAS_LEVEL} vereist)"
@@ -65,7 +65,7 @@ this_device_s_key_is_unavailable = "De sleutel van dit apparaat is niet beschikb
 is_encrypted = "{value_1} is versleuteld"
 
 [cli.docs]
-usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+usage = "gebruik: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
 help = "Terns handleiding, ingebouwd. `tern docs` toont de pagina's, `tern docs PAGE` drukt er één af (een pad zoals guide/remote, of een titel), en `tern docs search WORD…` vindt de secties die elk woord bevatten (maximaal 20, tenzij --limit anders zegt). --json toont elk als JSON.\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
 unknown_flag = "onbekende optie {flag}"
@@ -133,7 +133,7 @@ the_build_service_answered = "De buildservice antwoordde met {status}."
 the_executable_made_doesn_t_match_its = "het gebouwde uitvoerbare bestand komt niet overeen met de controlesom"
 version_can_t_be_installed = "{tool} versie {version_formatted} kan niet worden geïnstalleerd"
 has_no_build_for = "{tool} {version} heeft geen build voor {target}"
-the_at_hand_isn_t_the_patch = "de beschikbare {value_1} is niet de basis voor de patch"
+the_at_hand_isn_t_the_patch = "de aanwezige versie van {value_1} is niet de basis van de patch"
 
 [cli.managed_global]
 the_path_is_too_long = "de variabele Path is te lang"
@@ -317,7 +317,7 @@ could_not_open_terminal = "kon terminal niet openen"
 
 [cli.plugins_cx_procs]
 port_filtering_is_unavailable_the_sampler_has = "filteren op poort is niet beschikbaar: de sampler heeft geen poorten"
-unknown_process_sort = "onbekende processortering `{sort}`"
+unknown_process_sort = "onbekende procesvolgorde `{sort}`"
 process_limit_must_be = "proceslimiet moet binnen 1..5000 liggen"
 process_sampling_is_unavailable_on_this_platform = "Procesmetingen zijn niet beschikbaar op dit platform."
 requires_a_positive_u32_process_id = "vereist een positieve proces-id van het type u32"
@@ -594,10 +594,10 @@ tern_sandbox_2 = "tern sandbox: {error}"
 [cli.session]
 command = "Opdracht"
 not_connected_to = "Niet verbonden met {name}"
-this_tab_s_resource_limits_need_a = "De resourcelimieten van dit tabblad vereisen een nieuwere sessiedaemon: voer Sessiedaemon herstarten uit"
+this_tab_s_resource_limits_need_a = "De resourcelimieten van dit tabblad vereisen een nieuwere sessiedaemon: voer Sessiedaemon opnieuw starten uit"
 could_not_start_the_shell = "Kon de shell niet starten"
 runs_no_programs = "{name} voert geen programma's uit"
-needs_a_newer_session_daemon_run_restart = "Een nieuwere sessiedaemon is nodig: voer Sessiedaemon herstarten uit"
+needs_a_newer_session_daemon_run_restart = "Een nieuwere sessiedaemon is nodig: voer Sessiedaemon opnieuw starten uit"
 tern_runs_no_programs_here = "Tern voert hier geen programma's uit"
 panes_can_t_move_to_another_host = "Deelvensters kunnen niet naar een andere host worden verplaatst"
 ignoring_notification_filter = "Meldingsfilter {rule_formatted} wordt genegeerd"
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "blok {id} komt in twee groepen voor"
 block_is_on_another_host = "blok {id} staat op een andere host"
 an_empty_group_needs_an_existing_tab = "een lege groep heeft een bestaand tabblad nodig"
 block = "blok `{value_1}`"
+block_has_its_tab_to_itself = "blok {id} is een schermvullend blok, dat zijn tabblad voor zichzelf heeft"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Kon één blok niet herstellen} other {Kon {count} blokken niet herstellen}}"
@@ -628,11 +629,11 @@ it_is_busy_this_window_s_sessions = "De sessiedaemon is bezig · de sessies in d
 restarted_the_session_daemon = "Sessiedaemon herstart"
 the_session_daemon_couldn_t_switch_to = "De sessiedaemon kon niet overschakelen naar deze build"
 every_program_kept_running = "{why} · alle programma's zijn blijven draaien"
-couldn_t_restart_the_session_daemon = "Kon de sessiedaemon niet herstarten"
+couldn_t_restart_the_session_daemon = "Kon de sessiedaemon niet opnieuw starten"
 only_one_saved_window_was_opened = "Er is maar één opgeslagen venster geopend"
 your_other_sessions_are_kept_use_tern = "Je andere sessies blijven behouden. Gebruik `tern reopen KEY` om er een te openen."
 could_not_start_the = "Kon {what} niet starten"
-couldn_t_restart_tern = "Kon Tern niet herstarten"
+couldn_t_restart_tern = "Kon Tern niet opnieuw starten"
 the_session_daemon_stopped = "De sessiedaemon is gestopt"
 lost_the_connection_to = "Verbinding met {name} verbroken"
 lost_the_session_daemon = "Verbinding met de sessiedaemon verbroken"
@@ -698,8 +699,8 @@ another_window_left_them_in_no_tab = "Een ander venster heeft ze zonder tabblad 
 
 [cli.session_plugin]
 canvas = "Canvas"
-catalog_problems = "{count, plural, one {{count} plug-in heeft problemen} other {{count} plug-ins hebben problemen}}"
-no_plugin_on_defines_block_type = "Geen enkele plug-in op {name} definieert bloktype {kind}"
+catalog_problems = "{count, plural, one {{count} plugin heeft problemen} other {{count} plugins hebben problemen}}"
+no_plugin_on_defines_block_type = "Geen enkele plugin op {name} definieert bloktype {kind}"
 could_not_open_the_block = "Kan het blok niet openen"
 no_block_type_on_this_host = "geen bloktype {value_1} op deze host"
 could_not_start_the_block = "Kan het blok niet starten"
@@ -755,6 +756,7 @@ canvas = "Canvas"
 screen = "Scherm"
 carly = "Carly"
 new_block = "Nieuw blok"
+fullscreen = "Volledig scherm"
 
 [cli.sealed]
 error_random = "geen willekeurige nonce"

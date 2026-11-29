@@ -139,7 +139,7 @@ world_main_only = "maailmakäske saab käitada rakenduse enda akendes"
 [help]
 all_goldens = "kõik võrdlusstsenaariumid"
 audit = "käita stsenaariume nagu `shot` (vaikimisi kõik võrdlusstsenaariumid) ja tuvasta igal kuvatõmmisel, mis takistab sõrmega kasutamist: kaetud, kärbitud, liiga väikesed ja nähtamatud juhtelemendid, kattuv ja liiga väike tekst, klahvikuvad ning suuruse muutmise pidemed. Iga stsenaariumi alguses käitatakse FILE (emuleeritav telefon); N seanssi (vaikimisi protsessorituumade arv, kuni 8) jooksevad selle protsessi lõimedes rööbiti. Iga kuvatõmmise kohta luuakse leide esile tõstev <shot>.touch.png ja fail <shot>.touch.json; kataloogi DIR (vaikimisi target/audit/<app>) salvestatakse touch.json ja olulisuse järgi järjestatud kokkuvõte touch.txt"
-bundle = "pakenda see käivitatav fail rakenduseks DIR/{app}.app versiooniga V (vaikimisi target/bundle ja tööruumi versioon); muus süsteemis kui macOS kasuta macOS-i järku asukohas PATH ja rakenduse ikooni failist FILE; --helper PATH: abirakenduse käivitatav fail"
+bundle = "pakenda see käivitatav fail rakenduseks DIR/{app}.app versiooniga V (vaikimisi target/bundle ja tööruumi versioon); muus süsteemis kui macOS pakenda asukohas PATH olev macOS-i ehitis, rakenduse ikooniga failist FILE; --helper PATH: rakenduse abirakenduse käivitatav fail"
 control_commands = "juhtkäsud (ainult ctl)"
 ctl = "saada üks käsk `serve`-seansile või aknale"
 ctl_file = "saada stsenaariumi käsud ükshaaval, oodates iga käsu vastust"

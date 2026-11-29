@@ -22,7 +22,7 @@ restore_objects = "Restaurarea unora dintre obiectele asociate acestui tabel a e
 table_exists = "Un tabel cu numele '{table}' există deja în schema '{schema}'."
 
 [csv]
-empty = "Nu conține niciun rând"
+empty = "nu conține niciun rând"
 invalid_header = "header={value}: specifică yes sau no"
 invalid_option = "Modulul csv acceptă separator și header, nu `{name}`"
 invalid_separator = "separator={value}: specifică un singur caracter ASCII sau un caracter de tabulare"

@@ -13,4 +13,4 @@ fly = "飛行"
 none = "無"
 
 [texture]
-unrecognized_image = "不是受支援的影象"
+unrecognized_image = "不是受支援的影像"

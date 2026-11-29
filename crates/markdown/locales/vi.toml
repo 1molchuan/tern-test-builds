@@ -13,4 +13,4 @@
 "step.no_node" = "không có nút tại vị trí {position}"
 "step.not_textblock" = "{node} không phải là kiểu khối văn bản"
 "step.structure" = "thay thế cấu trúc sẽ ghi đè nội dung"
-"view.front_matter" = "Phần đầu"
+"view.front_matter" = "Front matter"

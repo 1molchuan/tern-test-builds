@@ -10,4 +10,4 @@ owner = "所有者の UID {uid} は、対象ユーザーでも root でもあり
 [watch]
 nul = "パスに NUL バイトが含まれています"
 operation = "{operation} に失敗しました"
-root_encoding = "ルートのエンコーディングが {encoding} ではありません"
+root_encoding = "ルートのパスを {encoding} に変換できません"

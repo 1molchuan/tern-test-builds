@@ -50,7 +50,7 @@ heartbeat_cannot_be_removed = "id: ہارٹ بیٹ کو ہٹایا نہیں جا
 [schedule]
 minimum = "when: وقفہ کم از کم {minimum} منٹ ہونا چاہیے"
 missing_task = "id: ٹاسک {id} نہیں ملا"
-once = "{time} بجے"
+once = "{time} پر"
 every = "ہر {duration} بعد"
 daily_time = "{prefix} {time} بجے"
 event = "{event} پر، میعاد {expiry} کو ختم ہوگی"

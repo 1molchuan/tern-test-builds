@@ -1,7 +1,7 @@
 [menu]
 file = "&Failas"
 view = "&Rodymas"
-edit = "&Taisa"
+edit = "&Redaguoti"
 window = "&Langas"
 services = "Paslaugos"
 about = "Apie „{app}“"

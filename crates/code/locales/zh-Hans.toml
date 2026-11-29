@@ -52,7 +52,7 @@
 "kind.vector" = "SVG"
 "limits.hex" = "超过 2 GB：以十六进制分页显示"
 "limits.large" = "超过 64 MB：禁用语法高亮、自动换行、git 标记和括号匹配"
-"limits.paged" = "超过 512 MB：仅可读取，并禁用语法高亮、自动换行、git 标记和括号匹配"
+"limits.paged" = "超过 512 MB：只读；禁用语法高亮、自动换行、git 标记和括号匹配"
 "touch.colon" = "冒号"
 "touch.equals" = "等号"
 "touch.hide_old" = "隐藏旧内容"

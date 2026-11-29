@@ -7,7 +7,7 @@ not_a_file = "ගොනුවක් නොවේ"
 write = "{path}: {error}"
 
 [cli]
-associate_arguments = "{verb} කිසිදු විස්තාරකයක් භාර නොගනී"
+associate_arguments = "{verb} කිසිදු ආගමනයක් භාර නොගනී"
 associate_done = "{app}: මෙම පරිශීලකයා සඳහා {name} ({id}) {done}:\n{associations}"
 associate_failure = "{verb}: {error}"
 associate_folders = "  ෆෝල්ඩර"
@@ -35,7 +35,7 @@ usage_failure = "{name}: {msg}\n`{name} {topic}` බලන්න"
 [control]
 no_channel = "{line}: මෙම කවුළුවට පාලන නාලිකාවක් නැත"
 no_extension = "මෙම කවුළුවේ කිසිදු දිගුවක් `{set}` ධාවනය නොකරයි"
-no_other_window = "මෙම ධාරකයේ වෙනත් කවුළුවක් නැත"
+no_other_window = "මෙම හොස්ට් එකේ වෙනත් කවුළුවක් නැත"
 unknown_extension_command = "{head}: මෙම දිගුවේ විධානයක් නොවේ"
 
 [gpu]

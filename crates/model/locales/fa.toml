@@ -13,4 +13,4 @@ fly = "پرواز"
 none = "هیچ‌کدام"
 
 [texture]
-unrecognized_image = "این قالب تصویر خواندنی نیست"
+unrecognized_image = "تصویر شناسایی نشد"

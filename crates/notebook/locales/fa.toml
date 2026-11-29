@@ -1,6 +1,6 @@
 [export]
 input_prompt = "ورودی [{count}]:"
-output_prompt = "خروجی[{count}]:"
+output_prompt = "خروجی [{count}]:"
 
 [fields]
 a_cell_s_input = "ورودی سلول"
@@ -19,7 +19,7 @@ expected_string_line = "{what} حاوی سطری است که از نوع رشت�
 expected_text = "{what} متن نیست"
 invalid_attachment = "پیوست {name} بستهٔ MIME نیست"
 invalid_cells = "cells فهرست نیست"
-invalid_count = "شمار اجرای نامعتبر"
+invalid_count = "شمار اجرا یک عدد نیست"
 invalid_output = "یکی از خروجی‌ها شیء نیست"
 invalid_root = "سطح بالایی شیء نیست"
 invalid_version = "nbformat شمارهٔ نسخه نیست"

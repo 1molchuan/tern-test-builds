@@ -9,9 +9,9 @@ turn = "الدور {count}"
 turn_of = "الدور {turn} من {total}"
 
 [prompt]
-toolbar = "المطالبات"
-previous = "الموجّه السابق"
-next = "الموجّه التالي"
+toolbar = "محثات الأوامر"
+previous = "محث الأوامر السابق"
+next = "محث الأوامر التالي"
 live = "نشط"
 new_lines = "{count} جديد"
 failed = "فشل الأمر"

@@ -2,7 +2,7 @@
 
 [export]
 input_prompt = "Vstup [{count}]:"
-output_prompt = "Výstup[{count}]:"
+output_prompt = "Výstup [{count}]:"
 
 [fields]
 a_cell_s_input = "vstup bunky"

@@ -1,6 +1,6 @@
 [export]
 input_prompt = "इनपुट [{count}]:"
-output_prompt = "आउटपुट[{count}]:"
+output_prompt = "आउटपुट [{count}]:"
 
 [fields]
 a_cell_s_input = "किसी सेल का इनपुट"

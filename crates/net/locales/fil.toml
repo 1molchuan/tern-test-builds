@@ -1,7 +1,7 @@
 [cli.bench]
 listen = "hindi ma-serve ang bench protocol"
 serving = "sine-serve ang {protocol} sa udp {bound}; pindutin ang Ctrl-C para ihinto"
-udp_way = "dapat {scheme} ang scheme ng WAY na ibinigay sa {flag}"
+udp_way = "dapat {scheme} na WAY ang {flag}"
 
 [cli]
 bind = "hindi ma-bind ang node"

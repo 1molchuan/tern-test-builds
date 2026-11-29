@@ -13,4 +13,4 @@ fly = "Vliegen"
 none = "Geen"
 
 [texture]
-unrecognized_image = "niet-ondersteunde afbeelding"
+unrecognized_image = "onbekend afbeeldingsformaat"

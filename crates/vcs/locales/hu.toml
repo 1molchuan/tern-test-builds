@@ -9,7 +9,7 @@ output_too_large = "a(z) `{operation}` kimenete meghaladja a(z) {limit} bájtos 
 [git]
 not_installed = "A Git nincs telepítve."
 missing_working_directory = "nem létezik a munkakönyvtár: {path}"
-reftable_fallback = "A reftable formátumú verziótár nem nyitható meg a folyamaton belül; használd helyette a parancssori felületet"
+reftable_fallback = "A reftable formátumú verziótár nem nyitható meg a folyamaton belül; használja helyette a parancssori felületet"
 exited = "Kilépett. Kilépési állapot: {status}"
 probe_failed = "{path}: {message}"
 no_git_on_path = "A Git nincs telepítve (a git nem található a PATH-ban)"

@@ -10,5 +10,5 @@ raster_size = "לא ניתן להקצות תמונת רסטר בגודל {width}
 unnamed_fixture = "נתוני בדיקה ללא שם"
 rendered = "{path} ({width}x{height})"
 render_error = "{name} ({theme}): {reason}"
-failed = "עיבוד של {count} תרשימים נכשל"
+failed = "עיבוד התרשימים נכשל: {count}"
 

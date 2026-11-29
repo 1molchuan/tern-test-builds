@@ -84,7 +84,7 @@ unavailable = "ใช้ tern.process บน iOS ไม่ได้"
 stdin_closed = "tern.process.spawn: stdin ของโปรเซสลูกปิดแล้ว"
 
 [fetch]
-stopped = "หยุดอยู่"
+stopped = "ถูกหยุดแล้ว"
 io = 'tern.fetch {url}: {reason}'
 arguments = "tern.fetch(url, opts?, cb): อาร์กิวเมนต์ไม่ถูกต้อง"
 carly_stream = "tern.fetch: Carly ใช้ stream ไม่ได้"

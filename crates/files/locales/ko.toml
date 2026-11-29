@@ -19,7 +19,7 @@ no_longer_exists = "\"{name}\" 항목이 더 이상 존재하지 않습니다."
 permission_denied = "권한 없음"
 not_found = "파일 또는 디렉터리 없음"
 not_a_folder = "폴더가 아님"
-loop = "순환 참조"
+loop = "심볼릭 링크 순환"
 
 [protocol]
 malformed = "files 메시지 형식 오류"

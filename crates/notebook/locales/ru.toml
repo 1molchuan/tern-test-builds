@@ -1,6 +1,6 @@
 [export]
 input_prompt = "Ввод [{count}]:"
-output_prompt = "Вывод[{count}]:"
+output_prompt = "Вывод [{count}]:"
 
 [fields]
 a_cell_s_input = "Ввод ячейки"

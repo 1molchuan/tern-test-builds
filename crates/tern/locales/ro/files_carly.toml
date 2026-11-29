@@ -31,7 +31,7 @@ close_carly = "Închide Carly"
 use_here = "Folosește aici"
 carly_rearranged_your_workspace = "Carly ți-a reorganizat spațiul de lucru"
 could_not_undo_rearrangement = "Rearanjarea nu a putut fi anulată"
-ask_carly = "Întreabă-l pe Carly"
+ask_carly = "Întreab-o pe Carly"
 carly_needs_tern_s_configuration_and_cache_folders = "Carly are nevoie de folderele de configurare și de cache ale Tern"
 canvas_action = "Acțiune pe planșa de lucru"
 memory_saved = "Informație salvată în memorie"
@@ -229,7 +229,7 @@ reverted_edits_in_name = "S-au anulat {edits} în {name}"
 discard_edits = "Renunță la {edits}"
 
 [files_carly.file_undo]
-replaced_n_in_name = "S-a înlocuit {n} în {name}"
+replaced_n_in_name = "S-au înlocuit {n} în {name}"
 reverted_1_line_in_name = "S-au anulat modificările de pe 1 linie din {name}"
 reverted_n_lines_in_name = "S-au anulat modificările de pe {n} linii din {name}"
 

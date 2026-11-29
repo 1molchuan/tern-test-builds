@@ -29,7 +29,7 @@ invalid_separator = "separator={value}: masukkan satu aksara ASCII atau aksara t
 utf16 = "ini teks UTF-16; simpan sebagai UTF-8"
 
 [data]
-binary = "Perduaan"
+binary = "Binari"
 bytes = "{count, plural, other {{count} bait}}"
 characters = "{count, plural, other {{count} aksara}}"
 image_size = "{width}x{height} piksel, {bytes}"

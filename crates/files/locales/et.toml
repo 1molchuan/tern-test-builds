@@ -27,6 +27,6 @@ newer = "uuema protokolliversiooni failisõnum"
 
 [status]
 untracked = "jälgimata"
-staged = "kinnitamiseks lisatud"
+staged = "indeksis"
 modified = "muudetud"
 conflicted = "konfliktis"

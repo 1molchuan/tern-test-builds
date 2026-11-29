@@ -13,4 +13,4 @@ fly = "Lennä"
 none = "Ei mitään"
 
 [texture]
-unrecognized_image = "kuvaa ei voi lukea"
+unrecognized_image = "ei tunnistettu kuvaksi"

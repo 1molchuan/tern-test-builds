@@ -14,4 +14,4 @@ unknown_argument = "render: অজানা আর্গুমেন্ট {argu
 file_error = "render: {path}: {error}"
 no_gpu = "render: কোনো GPU নেই: {error}"
 time_error = "render: {time} ms-এ: {error}"
-result = "{path} ({width}×{height} CSS px, পেন {pane_width}×{pane_height})"
+result = "{path} ({width}×{height} CSS px, প্যান {pane_width}×{pane_height})"

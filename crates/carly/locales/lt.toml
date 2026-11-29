@@ -5,7 +5,7 @@ timeout = "Užduotis užtruko per ilgai"
 voice_update = "Balso funkcijai reikia naujesnės omp versijos (`omp update`)"
 no_messages = "omp neatsiuntė nė vieno pranešimo"
 silent = "omp nebeatsako"
-turn_failed = "Nepavyko atlikti Carly ėjimo"
+turn_failed = "Carly nepavyko atsakyti"
 
 [error]
 prepare = "nepavyko paruošti Carly būsenos: {error}"

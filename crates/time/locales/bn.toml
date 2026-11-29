@@ -3,7 +3,7 @@ now = "এখন"
 minute = "{count}মি"
 hour = "{count}ঘ"
 day = "{count}দিন"
-week = "{count}সপ্তা"
+week = "{count}সপ্তাহ"
 month = "{count}মাস"
 year = "{count}বছর"
 

@@ -61,7 +61,7 @@ android_save_unsupported = "Сохранение файлов на Android по�
 android_document = "Документ"
 android_photo = "Фото"
 camera_photo = "Фото.jpg"
-download = "Загрузить"
+download = "загрузка"
 
 [share]
 empty = "Нечем поделиться"
@@ -89,11 +89,11 @@ action_other = "{action} в файловом менеджере"
 unsupported = "На этой платформе не поддерживается"
 
 [live_activity]
-unsupported = "Эта система не поддерживает эфиры активности"
-disabled = "Эфиры активности для этого приложения отключены"
-background = "Нельзя запустить эфир активности, пока приложение работает в фоновом режиме"
-invalid_state = "Не удалось декодировать состояние эфира активности"
-refused = "Система отклонила запуск эфира активности"
+unsupported = "Эта система не поддерживает Live Activities"
+disabled = "Live Activities для этого приложения отключены"
+background = "Нельзя запустить Live Activity, пока приложение работает в фоновом режиме"
+invalid_state = "Не удалось декодировать состояние Live Activity"
+refused = "Система отклонила запуск Live Activity"
 
 [live_activity.android]
 channel = "Обновление в реальном времени"

@@ -41,7 +41,7 @@ invalid_list_style = "tern.i18n.list: style мора бити and, or или uni
 catalog_depth = "tern.i18n.load: табеле превода су предубоко угнежђене или садрже циклус"
 catalog_value = "tern.i18n.load: {key} мора бити ниска или табела"
 duplicate_message = "tern.i18n.load: дупликат поруке {key}"
-duplicate_locale = "tern.i18n.load: дупликат локалитета"
+duplicate_locale = "tern.i18n.load: дупликат локализације"
 
 [vm]
 hard_slice = "tern: lua је прекорачио строго ограничење од {ms} ms по временском исечку"
@@ -191,7 +191,7 @@ expected = "{arg}: очекивано: {want}; добијено: {kind}"
 cwd = "opts.cwd: очекивана је путања до фасцикле, а добијено је {cwd}"
 whole = "{arg}: очекиван је цео број у опсегу {min}..={max}, а добијено је {n}"
 span = "{arg}: очекиван је сегмент (табела са пољем `t` типа ниске)"
-node_list = "{arg}: очекивана је листа чворова, а добијен је један чвор (ставите га у {{}})"
+node_list = "{arg}: очекивана је листа чворова, а добијен је један чвор (стави га у {{}})"
 node = "{arg}: очекиван је чвор (табела са пољем `k` типа ниске)"
 one_of = "{arg}: очекивана је једна од вредности {names}, а добијено је {value}"
 align = "{arg}: непозната вредност {value} за align (start|center|end)"

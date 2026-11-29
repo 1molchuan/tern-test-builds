@@ -90,7 +90,7 @@ the_yazi_nesting_level_hidden_unless_the_shell_was_started_f = "yazi 的巢狀�
 timewarrior = "Timewarrior"
 todo_txt = "todo.txt"
 toolbox = "Toolbox"
-vim_shell = "Vim 終端機"
+vim_shell = "Vim Shell"
 whether_oh_my_zsh_s_per_directory_history_uses_the_global_or = "oh-my-zsh 的 per-directory-history 外掛使用全域還是本地歷程記錄；未啟用外掛時隱藏。"
 whether_the_nix_shell_is_pure_or_impure_hidden_outside_a_nix = "nix shell 是純淨還是非純淨環境；僅在 nix shell 中顯示。"
 xplr = "xplr"
@@ -101,7 +101,7 @@ fedora_toolbox_40 = "fedora-toolbox-40"
 us8731_nordvpn_com = "us8731.nordvpn.com"
 
 [family]
-cloud = "雲"
+cloud = "雲端"
 core = "核心"
 environment = "環境"
 languages = "程式語言"

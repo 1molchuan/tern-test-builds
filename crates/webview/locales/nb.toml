@@ -1,5 +1,5 @@
 [call]
-allow_hosts = "allow: `hosts` må være en tabell eller null"
+allow_hosts = "allow: `hosts` må være en liste eller null"
 allowed_host = "allow: `hosts` skal inneholde strenger"
 appearance = "appearance: ukjent verdi {other} (dark, light, null)"
 boolean_field = "`{key}` må være true eller false"

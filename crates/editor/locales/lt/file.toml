@@ -97,7 +97,7 @@ no_preview = "Šio formato failų peržiūra negalima."
 
 [file_status]
 saving = "Įrašoma"
-edited = "Pakeista"
+edited = "Redaguota"
 saving_hint = "Įrašoma…"
 unsaved_hint = "Neįrašyti pakeitimai  ⌘S"
 read_only = "Tik skaityti"
@@ -134,7 +134,7 @@ deleted_clean = "Įrašykite, kad atkurtumėte failą, arba jį užverkite."
 staged_hint = "{count, plural, one {{count} į indeksą įtrauktas pakeitimas, palyginti su HEAD · kitas pakeitimas  ⌥F5} few {{count} į indeksą įtraukti pakeitimai, palyginti su HEAD · kitas pakeitimas  ⌥F5} many {{count} į indeksą įtrauktų pakeitimų, palyginti su HEAD · kitas pakeitimas  ⌥F5} other {{count} į indeksą įtrauktų pakeitimų, palyginti su HEAD · kitas pakeitimas  ⌥F5}}"
 unstaged_hint = "{count, plural, one {{count} į indeksą neįtrauktas pakeitimas, palyginti su indeksu · kitas pakeitimas  ⌥F5} few {{count} į indeksą neįtraukti pakeitimai, palyginti su indeksu · kitas pakeitimas  ⌥F5} many {{count} į indeksą neįtrauktų pakeitimų, palyginti su indeksu · kitas pakeitimas  ⌥F5} other {{count} į indeksą neįtrauktų pakeitimų, palyginti su indeksu · kitas pakeitimas  ⌥F5}}"
 phone_hint = "{count, plural, one {{count} pakeitimas · kitas pakeitimas} few {{count} pakeitimai · kitas pakeitimas} many {{count} pakeitimų · kitas pakeitimas} other {{count} pakeitimų · kitas pakeitimas}}"
-change = "{count, plural, one {pakeitimas} few {pakeitimai} many {pakeitimų} other {pakeitimų}}"
+change = "{count, plural, one {pakeitimas} few {pakeitimai} many {pakeitimo} other {pakeitimų}}"
 previous = "Ankstesnis pakeitimas"
 next = "Kitas pakeitimas"
 

@@ -9,18 +9,14 @@ cause = "  কারণ: {error}"
 cold_connects = "{samples} কোল্ড কানেক্ট {node}-এ {way} দিয়ে"
 connect = "সার্ভারের সাথে সংযোগ করতে পারে না"
 echoes = "একটি সংযোগে {samples} ইকো"
-field_help = """
-একটি WAY হলো {udp} বা {relay} (অবসরপ্রাপ্ত {iroh} {relay} হিসেবে পড়া হয়)। একটি ক্লায়েন্ট ডায়াল করছে
-{relay} {relay_flag} ছাড়া Stencil-এর রিলে ব্যবহার করে; {ca_flag} একটি DER বা PEM সার্টিফিকেট পিন করে
-OS ট্রাস্ট স্টোরের জায়গায়; একটি {http} রিলে URL (একটি টেস্ট রিলে) একটি প্লেইন লিংক পায়।
-{name_flag} রানবুকের জন্য একটি প্রসেস চিহ্নিত করে (যা এটি দিয়ে হত্যা করে) এবং একটি সারির আউটপুট লাইনগুলির নাম দেয়।"""
+field_help = "একটি WAY হলো {udp} বা {relay} (অবসরপ্রাপ্ত {iroh} {relay} হিসেবে পড়া হয়)। {relay} ডায়াল করা ক্লায়েন্ট\n{relay_flag} ছাড়া Stencil-এর রিলে ব্যবহার করে; {ca_flag} OS ট্রাস্ট স্টোরের জায়গায়\nএকটি DER বা PEM সার্টিফিকেট পিন করে; একটি {http} রিলে URL (টেস্ট রিলে) প্লেইন লিংক পায়।\n{name_flag} রানবুকের জন্য একটি প্রসেস চিহ্নিত করে (রানবুক এটি দিয়ে প্রসেস বন্ধ করে) এবং একটি সারির আউটপুট লাইনের নাম দেয়।"
 flag_error = "{flag}: {error}"
 invalid_value = "{flag} {value}: {error}"
 minimum_one = "{flag} অবশ্যই কমপক্ষে 1 হতে হবে"
 key = "নোড কী তৈরি বা লোড করতে পারে না"
 needs_value = "{flag}-এর একটি মান প্রয়োজন"
 no_command = "কোনও কমান্ড নেই"
-one_of = "{flag} {choices}-এর একটি"
+one_of = "{flag} অবশ্যই এগুলোর একটি হতে হবে: {choices}"
 receive_bytes = "একটি স্ট্রিমে সার্ভার থেকে {bytes} বাইট ফেরত"
 required = "{command}-এর {flag} প্রয়োজন"
 runtime = "রানটাইম শুরু করতে পারে না: {error}"
@@ -69,7 +65,7 @@ too_large = "ফ্রেম খুব বড়"
 denied = "লক্ষ্য প্রত্যাখ্যান করেছে: {reason}"
 exporter = "সংযোগে কোনও TLS এক্সপোর্টার নেই"
 malformed = "লক্ষ্য একটি ত্রুটিপূর্ণ বার্তা পাঠিয়েছে"
-sign = "কী দিয়ে সাইন করতে পারেনি"
+sign = "কী সাইন করতে পারেনি"
 stream = "জয়েন স্ট্রিম ব্যর্থ হয়েছে"
 unexpected = "লক্ষ্য অসময়ে উত্তর দিয়েছে"
 
@@ -89,8 +85,8 @@ invalid_key = "এটি নোড আইডি নয় (কোনো Ed25519 
 not_ed25519 = "এটি Ed25519 কী নয়"
 
 [parse_way]
-expected = "একটি ওয়ে: {udp} বা {relay}"
-invalid = "একটি ওয়ে হলো {udp} বা {relay}"
+expected = "একটি উপায়: {udp} বা {relay}"
+invalid = "একটি উপায় হলো {udp} বা {relay}"
 invalid_host = "হোস্ট নয় (একটি IPv6 ঠিকানা ব্র্যাকেটে দিতে হয়)"
 invalid_port = "পোর্ট নয়"
 iroh_id = "{prefix}-এর পরে নোড আইডি নয়"
@@ -171,11 +167,11 @@ malformed = "বিকৃত উত্তর: {head}"
 no_json = "উত্তরে কোনো JSON নেই: {head}"
 no_principal = "পিয়ারের কোনো লগইন বা ট্যাগ নেই"
 not_installed = "tailscale ইনস্টল করা নেই (কোনো LocalAPI নেই, কোনো CLI নেই)"
-timeout = "tailscale সময় শেষ হয়েছে"
+timeout = "tailscale-এর সময়সীমা শেষ হয়েছে"
 too_large = "উত্তর অত্যন্ত বড়"
 
 [tls]
-no_exporter = "এই সংযোগের জন্য কোনো কীিং উপাদান নেই"
+no_exporter = "এই সংযোগের জন্য কোনো কী ম্যাটেরিয়াল নেই"
 
 [way]
 connect = "একটি সংযোগ শুরু করা যাচ্ছে না"

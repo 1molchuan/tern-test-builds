@@ -1,6 +1,6 @@
 [export]
-input_prompt = "ইন [{count}]:"
-output_prompt = "আউট[{count}]:"
+input_prompt = "In [{count}]:"
+output_prompt = "Out[{count}]:"
 
 [fields]
 a_cell_s_input = "একটি সেলের ইনপুট"
@@ -52,7 +52,7 @@ venv_parent = "{name} ({parent})"
 
 [kernel]
 closed_output = "কার্নেলটি তার আউটপুট বন্ধ করেছে এবং সাড়া দেওয়া বন্ধ করেছে।"
-exit_signal = "কার্নেলটি {signal} সিগন্যালে নিহত হয়েছে।"
+exit_signal = "কার্নেলটি {signal} সিগন্যালে বন্ধ হয়ে গেছে।"
 exit_status = "কার্নেলটি {code} স্ট্যাটাস নিয়ে প্রস্থান করেছে।"
 exited = "কার্নেলটি প্রস্থান করেছে।"
 install = "{path}-এ নোটবুক কার্নেল ইনস্টল করা যায়নি: {source}"

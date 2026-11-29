@@ -133,32 +133,32 @@ proxy = "proxy server odmítl tunel: {status}"
 proxy_no_answer = "bez odpovědi"
 proxy_setting = "nastavení proxy serveru nelze použít"
 timeout = "přeposílací server neodpověděl do {duration}"
-tls = "Navázání spojení TLS s přenosovým serverem selhalo"
-unreachable = "Nelze se spojit s {at}"
-untrusted = "Certifikát přenosového serveru není důvěryhodný (kontroluje proxy provoz TLS, aniž by byl nainstalován její kořenový certifikát?)"
-upgrade = "Přenosový server odmítl přechod na protokol WebSocket"
+tls = "navázání spojení TLS s přeposílacím serverem selhalo"
+unreachable = "nelze se spojit s {at}"
+untrusted = "certifikát přeposílacího serveru není důvěryhodný (kontroluje proxy server provoz TLS, aniž by byl nainstalován jeho kořenový certifikát?)"
+upgrade = "přeposílací server odmítl přechod na protokol WebSocket"
 
 [relay_frame]
-bad_body = "Tělo rámce typu {kind} z přenosového serveru má chybný formát"
-truncated = "Rámec z přenosového serveru přesahuje konec zprávy"
+bad_body = "tělo rámce typu {kind} z přeposílacího serveru má chybný formát"
+truncated = "rámec z přeposílacího serveru přesahuje konec zprávy"
 
 [relay_hint]
-proxy = "Běží služba za proxy HTTP? Nastavte pro ni {https_proxy} (a {no_proxy})"
-trust = "Kontroluje proxy provoz TLS (například Zscaler)? Nainstalujte její kořenový certifikát do systémového úložiště důvěryhodných certifikátů (v macOS do klíčenky Systém)"
+proxy = "běží služba za proxy serverem HTTP? nastavte pro ni {https_proxy} (a {no_proxy})"
+trust = "kontroluje proxy server provoz TLS (například Zscaler)? nainstalujte jeho kořenový certifikát do systémového úložiště důvěryhodných certifikátů (v macOS do klíčenky Systém)"
 
 [ssh]
-encrypted = "Klíč je šifrovaný. Přidejte ho do {agent}"
-no_agent = "Agent {agent} není k dispozici ({socket} není nastaven nebo {config})"
-security_key = "Bezpečnostní klíč podepisuje prostřednictvím {agent}. Přidejte ho tam"
-short_rsa = "Klíč RSA o délce {bits} bitů (požadované minimum: {minimum} bitů)"
+encrypted = "klíč je šifrovaný; přidejte ho do {agent}"
+no_agent = "{agent} není k dispozici ({socket} není nastaven nebo {config})"
+security_key = "bezpečnostní klíč podepisuje prostřednictvím {agent}; přidejte ho tam"
+short_rsa = "klíč RSA o délce {bits} bitů (požadované minimum: {minimum} bitů)"
 signature = "ssh-agent vrátil nepoužitelný podpis algoritmu {algorithm}"
-unreadable = "Veřejný klíč nelze přečíst: {error}"
-unsupported = "Klíče typu {algorithm} nejsou podporovány"
+unreadable = "veřejný klíč nelze přečíst: {error}"
+unsupported = "klíče typu {algorithm} nejsou podporovány"
 
 [ssh_agent]
-malformed = "Zpráva ssh-agent má chybný formát"
-refused = "Agent odmítl podepsat"
-too_large = "Zpráva je příliš velká"
+malformed = "zpráva ssh-agent má chybný formát"
+refused = "agent odmítl podepsat"
+too_large = "zpráva je příliš velká"
 
 [tailscale]
 json = "Chybný formát JSON ({error}): {head}"

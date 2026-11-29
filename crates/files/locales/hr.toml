@@ -19,7 +19,7 @@ no_longer_exists = "\"{name}\" više ne postoji"
 permission_denied = "Nema dopuštenja"
 not_found = "Datoteka ili mapa ne postoji"
 not_a_folder = "Nije mapa"
-loop = "Petlja"
+loop = "Petlja u poveznicama"
 
 [protocol]
 malformed = "neispravno oblikovana poruka o datotekama"

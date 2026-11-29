@@ -24,8 +24,8 @@ flower_claude = "Çiçekli Claude"
 [reaction]
 finished = "{agent} tamamladı."
 finished_title = "\"{title}\" tamamlandı."
-question = "{agent} sorusu var."
-question_title = "{agent} sorusu var: {title}."
+question = "{agent} bir soru soruyor."
+question_title = "{agent} bir soru soruyor: {title}."
 plan = "{agent} plan onayı istiyor."
 plan_title = "{agent} plan onayı istiyor: {title}."
 permission = "{agent} izninizi istiyor."
@@ -46,7 +46,7 @@ later = "Daha sonra"
 [control]
 dragging = "Clawdi sürükleniyor"
 no_work_area = "kullanılabilir ekran çalışma alanı yok"
-headless_only = "{cursor} ve {pet} yalnızca başsızdır; canlı Clawdi gerçek imleci takip eder"
+headless_only = "{cursor} ve {pet} yalnızca başsız modda çalışır; canlı Clawdi gerçek imleci takip eder"
 unknown_ask = "bilinmeyen istek `{name}`: {values} bekleniyordu"
 unknown_reaction = "bilinmeyen tepki `{name}`: {values} bekleniyordu"
 unknown_skin = "bilinmeyen görünüm `{name}`: {values} bekleniyordu"
@@ -57,10 +57,10 @@ edit_rise = "yükseliş düzenlemesi 0 ile 2 evcil hayvan boyu arasında olmalı
 bad_file_stat = "hatalı dosya stat `{entry}`: {syntax} bekleniyordu"
 
 [store]
-create = "oluştur {path}: {error}"
-write = "yaz {path}: {error}"
-replace = "değiştir {path}: {error}"
-encode = "JSON kodla: {error}"
+create = "{path} oluşturulamadı: {error}"
+write = "{path} yazılamadı: {error}"
+replace = "{path} değiştirilemedi: {error}"
+encode = "JSON kodlanamadı: {error}"
 
 [editor.brush]
 caption = "Fırça"

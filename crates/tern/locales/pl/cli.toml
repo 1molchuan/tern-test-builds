@@ -348,7 +348,7 @@ edits_are_a_list_of_edit_tables = "edycje to lista tabel edycji"
 pane_not_found = "nie znaleziono panelu"
 
 [cli.plugins_cx_workspace]
-ratio_must_be_between_zero_and_one = "proporcja musi być między zerem a jeden"
+ratio_must_be_between_zero_and_one = "proporcja musi mieścić się między 0 a 1"
 
 [cli.plugins_mod]
 nothing_handles_here = "Nic nie obsługuje „{act}” tutaj"
@@ -404,7 +404,7 @@ unknown_layout = "Nieznany układ `{layout}`."
 unknown_keymap = "Nieznana mapa klawiszy `{keymap}`."
 unknown_cloud_size = "Nieznany rozmiar chmury `{size}`."
 each_widget_needs_a_non_empty_string = "Każdy widget wymaga niepustego ciągu `id`."
-a_widget_s_style_is_the_word = "`style` widgetu to słowo jednej z oferowanych wartości (\"graph\"), a nie {style}."
+a_widget_s_style_is_the_word = "`style` widgetu to nazwa jednego z oferowanych stylów (\"graph\"), a nie {style}."
 takes_whole_px_or_a_percentage = "{key} przyjmuje całkowite px (2, -1) lub procent (\"20%\")."
 unknown_prompt_style_describe_lists_its_values = "Nieznany prompt_style; describe wyświetla jego wartości."
 unknown_theme_inspect_object_settings_and_cx = "Nieznany motyw `{name}`. inspect object=settings i cx.settings:themes() wyświetlają motywy."
@@ -557,7 +557,7 @@ lines = "Wiersze {start}–{end}"
 
 [cli.sandbox_helper]
 tern_sandbox_helper = "tern sandbox --helper: {error}"
-tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: nie można obsłużyć governor: {error}"
+tern_sandbox_helper_can_t_serve_a = "tern sandbox --helper: nie można obsłużyć zarządcy: {error}"
 unknown_request = "nieznane żądanie"
 no_such_process = "brak takiego procesu"
 not_your_process = "to nie twój proces"
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "blok {id} występuje w dwóch grupach"
 block_is_on_another_host = "blok {id} znajduje się na innym hoście"
 an_empty_group_needs_an_existing_tab = "pusta grupa wymaga istniejącej karty"
 block = "blok `{value_1}`"
+block_has_its_tab_to_itself = "blok {id} jest blokiem pełnoekranowym, który zajmuje całą swoją kartę"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Nie można przywrócić bloku} few {Nie można przywrócić {count} bloków} many {Nie można przywrócić {count} bloków} other {Nie można przywrócić {count} bloku}}"
@@ -755,6 +756,7 @@ canvas = "Kanwa"
 screen = "Ekran"
 carly = "Carly"
 new_block = "Nowy blok"
+fullscreen = "Pełny ekran"
 
 [cli.sealed]
 error_random = "brak losowego nonce"

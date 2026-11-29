@@ -4,8 +4,8 @@ no-summary = "AI පිළිතුරේ කමිට් සාරාංශය�
 
 [ai-stage]
 failed = "AI මඟින් වෙනස්කම් ස්ටේජ් කිරීම අසාර්ථක විය"
-files-staged = "{whole, plural, one {සම්පූර්ණ ගොනු ගණන {whole}} other {සම්පූර්ණ ගොනු ගණන {whole}}} ස්ටේජ් කළා (ගොනු {matched}/{total}ක් ගැළපුණා)"
-hunks-and-files-staged = "වෙනස්කම් කොටස් {hunks}න් {staged}ක් + {whole, plural, one {සම්පූර්ණ ගොනු ගණන {whole}} other {සම්පූර්ණ ගොනු ගණන {whole}}} ස්ටේජ් කළා (ගොනු {matched}/{total}ක් ගැළපුණා)"
+files-staged = "{whole, plural, one {සම්පූර්ණ ගොනුව {whole}} other {සම්පූර්ණ ගොනු {whole}}} ස්ටේජ් කළා (ගොනු {matched}/{total}ක් ගැළපුණා)"
+hunks-and-files-staged = "වෙනස්කම් කොටස් {hunks}න් {staged}ක් + {whole, plural, one {සම්පූර්ණ ගොනුව {whole}} other {සම්පූර්ණ ගොනු {whole}}} ස්ටේජ් කළා (ගොනු {matched}/{total}ක් ගැළපුණා)"
 hunks-staged = "වෙනස්කම් කොටස් {hunks}න් {staged}ක් ස්ටේජ් කළා (ගොනු {matched}/{total}ක් ගැළපුණා)"
 judging = "වෙනස්කම් {settled}/{total} ඇගයෙමින්…"
 no-match = "“{instruction}” සමඟ ගැළපෙන වෙනස්කම් නැත"
@@ -244,7 +244,7 @@ reset = "රීසෙට් කිරීම"
 reword = "කමිට් පණිවිඩය වෙනස් කිරීම"
 
 [repo]
-clean-tree = "වැඩ කරන ගොනු වෘක්ෂයේ වෙනස්කම් නැත"
+clean-tree = "වැඩ කරන ගසේ වෙනස්කම් නැත"
 cloning = "{url} ක්ලෝන කරමින්"
 create-failed = "රිපොසිටරිය සෑදීමට නොහැකි විය"
 creating = "{path} සාදමින්"

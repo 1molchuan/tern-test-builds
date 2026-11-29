@@ -1,5 +1,5 @@
 [cli]
-missing_or_unreadable_frame = "kuvaruutu puuttuu tai sitä ei voi lukea"
+missing_or_unreadable_frame = "kuva puuttuu tai sitä ei voi lukea"
 sizes_differ = "koot poikkeavat toisistaan"
 unknown_flag = "tuntematon valitsin {flag}"
 usage = "käyttö: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

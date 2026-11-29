@@ -143,7 +143,7 @@ the_path_is_too_long = "masyadong mahaba ang Path"
 [cli.managed_unpack]
 error_corrupt = "corrupt ang archive: {detail}"
 error_unsafe = "may {detail} sa archive na hindi ia-unpack ng Tern"
-error_too_big = "mas malaki ang archive kaysa sa engine"
+error_too_big = "lampas sa limitasyon ng laki o dami ng entry ang archive kapag na-unpack"
 error_no_host = "walang abkit/{detail} sa archive"
 the_build_is_larger_than_tern_installs = "Lampas sa laki na kayang i-install ng Tern ang build ng {title}."
 the_build_can_t_be_installed = "Hindi ma-install ang build ng {title}: {e}"
@@ -620,9 +620,10 @@ block_occurs_in_two_groups = "nasa dalawang grupo ang block na {id}"
 block_is_on_another_host = "nasa ibang host ang block na {id}"
 an_empty_group_needs_an_existing_tab = "kailangan ng kasalukuyang tab para sa bakanteng grupo"
 block = "block na `{value_1}`"
+block_has_its_tab_to_itself = "fullscreen block ang block na {id}, kaya sa kanya lang ang tab nito"
 
 [cli.session_attach]
-restore_skipped = "{count, plural, one {Hindi na-restore ang {count} block} =1 {Hindi na-restore ang isang block} other {Hindi na-restore ang {count} block}}"
+restore_skipped = "{count, plural, one {Hindi na-restore ang isang block} other {Hindi na-restore ang {count} block}}"
 ephemeral = "Pansamantala:"
 reconnected = "Nakakonekta ulit"
 waiting_for_the_session_daemon = "Hinihintay ang session daemon"
@@ -757,6 +758,7 @@ canvas = "Canvas"
 screen = "Screen"
 carly = "Carly"
 new_block = "Bagong block"
+fullscreen = "Fullscreen"
 
 [cli.sealed]
 error_random = "walang random na nonce"

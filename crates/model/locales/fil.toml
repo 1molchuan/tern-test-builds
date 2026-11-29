@@ -1,6 +1,6 @@
 [fence]
 reset_view = "I-reset ang view"
-reset_view_hint = "I-reset ang view  I-double-click"
+reset_view_hint = "I-reset ang view  Mag-double-click"
 model = "3D model"
 points = "{count, plural, one {# punto} other {# punto}}"
 lines = "{count, plural, one {# linya} other {# linya}}"
@@ -13,4 +13,4 @@ fly = "Lumipad"
 none = "Wala"
 
 [texture]
-unrecognized_image = "hindi ito suportadong image"
+unrecognized_image = "hindi ito image na kayang basahin"

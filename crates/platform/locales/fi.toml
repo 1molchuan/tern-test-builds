@@ -129,7 +129,7 @@ stalled = "Sivu lakkasi vastaamasta"
 memory_limit = "Sivun verkkoprosessi ylitti muistirajansa"
 windows_handlers = "WebView2 hylkäsi tapahtumakäsittelijänsä"
 windows_load_failed = "Sivun lataaminen epäonnistui (WebView2-virhe {status})"
-gtk_media_blocked = "WebKitGTK ei voi toistaa ääntä eikä videota. Asenna WPE WebKit 2.54 tai uudempi (Arch: wpewebkit) tai vanhempi versio ja WPEBackend-fdo (Debian, Ubuntu: libwpewebkit-2.0-1 ja libwpebackend-fdo-1.0-1). Käynnistä sitten sovellus uudelleen."
+gtk_media_blocked = "WebKitGTK ei voi toistaa ääntä eikä videota. Asenna WPE WebKit 2.54 tai uudempi (Arch: wpewebkit) tai vanhempi versio yhdessä WPEBackend-fdo:n kanssa (Debian, Ubuntu: libwpewebkit-2.0-1 ja libwpebackend-fdo-1.0-1). Käynnistä sitten sovellus uudelleen."
 
 [webview.inspector]
 android = "Verkkosivuja ei vielä voi näyttää Androidissa"

@@ -82,7 +82,7 @@ plain_chip = "мәтін"
 
 [markdown_source]
 math_source = "Формуланың бастапқы коды"
-image_source = "Кескіннің дереккөзі"
+image_source = "Кескіннің бастапқы коды"
 html_source = "HTML бастапқы коды"
 diagram_source = "Диаграмманың бастапқы коды"
 svg_source = "SVG бастапқы коды"

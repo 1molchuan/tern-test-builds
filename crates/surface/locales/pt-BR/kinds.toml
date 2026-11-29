@@ -322,10 +322,10 @@ more = "mais"
 more_bare = "Mais"
 more_below_count = "{count} {items} abaixo; role para baixo"
 more_below_scroll_down = "Há mais conteúdo abaixo; role para baixo"
-more_noun = "Mais {count, plural, one {{singular}} other {{plural}}}"
+more_noun = "mais {count, plural, one {{singular}} many {{plural}} other {{plural}}}"
 new = "novo"
 new_count = "{count} {items}; ir para o mais recente"
-new_noun = "{count, plural, one {{singular} (novo)} other {{plural} (novos)}}"
+new_noun = "{count, plural, one {{singular} (novo)} many {{plural} (novos)} other {{plural} (novos)}}"
 scroll_down = "Rolar para baixo"
 
 [shell]
@@ -383,7 +383,7 @@ on = "Ativado"
 
 [term]
 collapse_the_output = "Recolher a saída"
-earlier_lines = "{count, plural, one {{count} linha anterior} other {{count} linhas anteriores}}"
+earlier_lines = "{count, plural, one {{count} linha anterior} many {{count} linhas anteriores} other {{count} linhas anteriores}}"
 expand = "Expandir"
 fallback = "alternativa"
 fallback_rows = "Linhas alternativas ({count})"

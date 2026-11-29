@@ -257,7 +257,7 @@ queued_count = "Eilėje: {count}"
 queued_title = "{count, plural, one {Eilėje {count} pranešimas} few {Eilėje {count} pranešimai} many {Eilėje {count} pranešimo} other {Eilėje {count} pranešimų}}"
 image_number = "Vaizdas {number}"
 model_title = "Modelis: {model} · spustelėkite, jei norite perjungti"
-thinking_title = "Samprotavimo lygis: {effort} · spustelėkite, jei norite pereiti prie kito lygio"
+thinking_title = "Mąstymo lygis: {effort} · spustelėkite, jei norite pereiti prie kito lygio"
 mode_title = "Veiksena: {mode} · spustelėkite, jei norite perjungti  ⇧⇥"
 resets_at = "Atnaujinama {time}"
 
@@ -266,7 +266,7 @@ background = "fone"
 isolated = "izoliuota"
 risk = "Rizika: {risk}"
 task = "Užduotis"
-task_failed = "Užduotis nepavyko"
+task_failed = "Užduoties vykdymas nepavyko"
 ask = "Klausti"
 waiting_for_your_answer = "Laukiama jūsų atsakymo…"
 cancelled = "Atšaukta"
@@ -393,7 +393,7 @@ setting_up = "Ruošiamas agentas {agent}"
 
 [app_prompts]
 doesn_t_take_images = "Agentas {agent} nepriima vaizdų"
-left_out_other_can_t_take_too_large_or_too_many = "Agentui {agent} nepavyko perduoti {count, plural, one {{count} vaizdo} few {{count} vaizdų} many {{count} vaizdo} other {{count} vaizdų}}: vaizdai per dideli arba jų per daug"
+left_out_other_can_t_take_too_large_or_too_many = "Praleista vaizdų, kurių agentas {agent} negali priimti: {count, plural, one {{count} vaizdas} few {{count} vaizdai} many {{count} vaizdo} other {{count} vaizdų}} (per dideli arba jų per daug)"
 
 [app_render]
 ask_commands_files = "Rašykite agentui {agent} — / komandos · @ failai"
@@ -431,7 +431,7 @@ more_hits = "{count, plural, one {dar {count} radinys} few {dar {count} radiniai
 tip = "Esc sustabdo atsakymą · ⇧Tab keičia veikseną · /agent perjungia agentą · @ prideda failus"
 
 [transcript]
-background = "Kontekstas"
+background = "Fono užduotis"
 goal = "Tikslas"
 agent = "Agentas"
 output_limit = "Sustabdyta pasiekus išvesties ribą"
@@ -453,6 +453,6 @@ encoding = "Koduojant seansų indeksą įvyko klaida: {error}"
 
 [offer]
 title = "Atidaryti „{name}“ programoje Tern?"
-body = "Tern šiame skydelyje gali rodyti „{name}“ kaip vietinį pokalbį vietoj atskiros sąsajos."
+body = "Tern šioje srityje gali rodyti „{name}“ kaip vietinį pokalbį vietoj atskiros sąsajos."
 help = "Tern įsimena jūsų pasirinkimą. Bet kada pakeiskite jį skiltyje Nuostatos › Agentai."
 open = "Atidaryti Tern"

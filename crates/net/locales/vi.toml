@@ -4,7 +4,7 @@ serving = "đang phục vụ {protocol} trên udp {bound}; Ctrl-C dừng"
 udp_way = "{flag} phải là một cách {scheme}"
 
 [cli]
-bind = "không thể liên kết nút"
+bind = "không thể gắn nút vào địa chỉ mạng"
 cause = "  vì: {error}"
 cold_connects = "{samples} kết nối nguội tới {node} qua {way}"
 connect = "không thể kết nối tới máy chủ"
@@ -132,15 +132,15 @@ protocol = "trạm chuyển tiếp đã phá vỡ giao thức"
 proxy = "proxy từ chối đường hầm: {status}"
 proxy_no_answer = "không có phản hồi"
 proxy_setting = "không thể dùng cài đặt proxy"
-timeout = "máy chuyển tiếp không phản hồi trong {duration}"
-tls = "bắt tay TLS với máy chuyển tiếp thất bại"
+timeout = "trạm chuyển tiếp không phản hồi trong {duration}"
+tls = "bắt tay TLS với trạm chuyển tiếp thất bại"
 unreachable = "không thể tiếp cận {at}"
-untrusted = "chứng chỉ của máy chuyển tiếp không được tin cậy (proxy kiểm tra TLS nhưng chưa cài chứng chỉ gốc của nó?)"
-upgrade = "máy chuyển tiếp từ chối nâng cấp WebSocket"
+untrusted = "chứng chỉ của trạm chuyển tiếp không được tin cậy (proxy kiểm tra TLS nhưng chưa cài chứng chỉ gốc của nó?)"
+upgrade = "trạm chuyển tiếp từ chối nâng cấp WebSocket"
 
 [relay_frame]
-bad_body = "khung chuyển tiếp loại {kind} có phần thân sai định dạng"
-truncated = "một khung chuyển tiếp vượt quá cuối thông điệp của nó"
+bad_body = "khung trạm chuyển tiếp loại {kind} có phần thân sai định dạng"
+truncated = "một khung trạm chuyển tiếp vượt quá cuối thông điệp của nó"
 
 [relay_hint]
 proxy = "đang ở sau proxy HTTP? hãy cung cấp {https_proxy} cho dịch vụ (và {no_proxy})"
@@ -157,7 +157,7 @@ unsupported = "không hỗ trợ khóa {algorithm}"
 
 [ssh_agent]
 malformed = "thông điệp ssh-agent sai định dạng"
-refused = "tác nhân từ chối ký"
+refused = "ssh-agent từ chối ký"
 too_large = "thông điệp quá lớn"
 
 [tailscale]
@@ -171,13 +171,13 @@ timeout = "tailscale quá thời gian chờ"
 too_large = "phản hồi quá lớn"
 
 [tls]
-no_exporter = "không có nguyên liệu khóa cho kết nối này"
+no_exporter = "không có vật liệu khóa cho kết nối này"
 
 [way]
 connect = "không thể bắt đầu kết nối"
 connection = "kết nối thất bại"
 no_address = "không có địa chỉ"
-relay = "máy chuyển tiếp không thể tiếp cận nút"
+relay = "trạm chuyển tiếp không thể tiếp cận nút"
 resolve = "không thể phân giải {host}"
 timeout = "không có phản hồi trong {duration}"
 tls = "không thể tạo cấu hình TLS"

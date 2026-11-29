@@ -2,7 +2,7 @@
 app = "App"
 applied_no_file = "Anvendt på siden · ingen kildefil på disken"
 applied_searching = "Anvendt · leder stadig efter kildefilen"
-apply_read_only = "browserens standardtypografiark er skrivebeskyttet"
+apply_read_only = "brugeragentens typografiark er skrivebeskyttet"
 default_snippet = "Kodestykke #{n}"
 delete_snippet = "Slet kodestykke"
 devtools = "DevTools"

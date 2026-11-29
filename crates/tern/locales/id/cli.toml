@@ -65,7 +65,7 @@ this_device_s_key_is_unavailable = "Kunci perangkat ini tidak tersedia: {error}"
 is_encrypted = "{value_1} terenkripsi"
 
 [cli.docs]
-usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+usage = "penggunaan: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
 help = "Manual Tern, sudah terpasang. `tern docs` menampilkan daftar halamannya, `tern docs PAGE` mencetak satu halaman (sebuah jalur seperti guide/remote, atau sebuah judul), dan `tern docs search WORD…` menemukan bagian-bagian yang memuat setiap kata (paling banyak 20 kecuali --limit menentukan lain). --json mencetak masing-masing sebagai JSON.\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
 unknown_flag = "flag tidak dikenal {flag}"
@@ -141,7 +141,7 @@ the_path_is_too_long = "variabel Path terlalu panjang"
 [cli.managed_unpack]
 error_corrupt = "arsip rusak: {detail}"
 error_unsafe = "Tern tidak akan mengekstrak arsip yang berisi {detail}"
-error_too_big = "arsip melebihi batas ukuran mesin"
+error_too_big = "arsip terlalu besar atau memuat terlalu banyak entri"
 error_no_host = "arsip tidak berisi abkit/{detail}"
 the_build_is_larger_than_tern_installs = "Ukuran build {title} melebihi batas pemasangan Tern."
 the_build_can_t_be_installed = "Build {title} tidak dapat dipasang: {e}"
@@ -404,7 +404,7 @@ unknown_layout = "Tata letak `{layout}` tidak dikenal."
 unknown_keymap = "Pemetaan tombol `{keymap}` tidak dikenal."
 unknown_cloud_size = "Ukuran cloud `{size}` tidak dikenal."
 each_widget_needs_a_non_empty_string = "Setiap widget memerlukan `id` berupa string yang tidak kosong."
-a_widget_s_style_is_the_word = "`style` widget harus berupa nama gaya yang didukungnya (misalnya \"graph\"), bukan {style}."
+a_widget_s_style_is_the_word = "`style` widget harus berupa salah satu nama gaya yang didukungnya (misalnya \"graph\"), bukan {style}."
 takes_whole_px_or_a_percentage = "{key} menerima nilai px berupa bilangan bulat (2, -1) atau persentase (\"20%\")."
 unknown_prompt_style_describe_lists_its_values = "prompt_style tidak dikenal; gunakan describe untuk melihat nilai yang tersedia."
 unknown_theme_inspect_object_settings_and_cx = "Tema `{name}` tidak dikenal. Gunakan inspect object=settings atau cx.settings:themes() untuk melihat daftar tema."
@@ -418,7 +418,7 @@ did_not_say_its_settings = "{name} tidak melaporkan setelannya."
 kept_at_its_tern_may_not_know = "{name} mempertahankan `{key}` pada {value}: Tern di sana mungkin tidak mengenali setelan ini."
 
 [cli.plugins_pending]
-lua_state_reset = "Konteks Lua diatur ulang"
+lua_state_reset = "Status Lua diatur ulang"
 timed_out = "Waktu tunggu {value_1} habis"
 
 [cli.plugins_window]
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "blok {id} muncul di dua grup"
 block_is_on_another_host = "blok {id} berada di host lain"
 an_empty_group_needs_an_existing_tab = "grup kosong memerlukan tab yang sudah ada"
 block = "blok `{value_1}`"
+block_has_its_tab_to_itself = "blok {id} adalah blok layar penuh, yang menempati satu tab sendiri"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, other {Gagal memulihkan {count} blok}}"
@@ -755,6 +756,7 @@ canvas = "Kanvas"
 screen = "Layar"
 carly = "Carly"
 new_block = "Blok baru"
+fullscreen = "Layar penuh"
 
 [cli.sealed]
 error_random = "tidak ada nonce acak"

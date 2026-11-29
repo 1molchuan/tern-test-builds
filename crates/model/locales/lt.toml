@@ -13,4 +13,4 @@ fly = "Skraidyti"
 none = "Nėra"
 
 [texture]
-unrecognized_image = "Nepavyko perskaityti vaizdo"
+unrecognized_image = "Neatpažintas vaizdo formatas"

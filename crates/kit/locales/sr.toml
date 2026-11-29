@@ -40,7 +40,7 @@ off = "Искључено"
 ripple = "Талас"
 soft = "Благи ефекат"
 sparks = "Варнице"
-underline = "Подвуци"
+underline = "Подвлака"
 warp = "Изобличење"
 
 [cell]
@@ -51,7 +51,7 @@ invalid = "очекује се цео број у px (2, -1) или процен
 colors = "Боје"
 custom = "Прилагођена боја"
 custom_help = "Прилагођена боја  {horizontal} тон · {vertical} нијанса"
-hex = "Хексадекадна боја"
+hex = "Хексадецимална боја"
 none = "Ништа"
 picker = "Боја"
 recent = "Недавно"
@@ -85,8 +85,8 @@ copy_value = "Копирај вредност"
 show_more = "Прикажи још {count} (преостало: {left})"
 
 [key]
-command = "Наредба"
-control = "Control"
+command = "Command"
+control = "Управљање"
 escape = "Escape"
 option = "Option"
 return = "Return"
@@ -162,7 +162,7 @@ minimum = "Минимум"
 minutes = "{value} мин"
 minutes_seconds = "{minutes} мин {seconds} с"
 range = "{min} – {max}"
-seconds = "{value} s"
+seconds = "{value} с"
 
 [split]
 reset = "{label}  Кликни двапут да вратиш почетну величину"

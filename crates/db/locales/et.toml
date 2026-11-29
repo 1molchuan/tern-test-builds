@@ -109,7 +109,7 @@ sqlite_database = "SQLite'i andmebaas"
 help = "Nende väljade abil saab valitud tabelit kiiresti filtreerida.\nVaikimisi jäetakse sisestatud teksti sisaldavad read välja.\nToetatud on ka järgmised tehtemärgid:\n%\tMetamärk\n>\tSuurem kui\n<\tVäiksem kui\n>=\tSuurem või võrdne\n<=\tVäiksem või võrdne\n=\tVõrdne: täpne vaste\n<>\tEi võrdu: täpsed vasted jäetakse välja\nx~y\tVahemik: väärtused x ja y vahel\n/regexp/\tRegulaaravaldisele vastavad väärtused"
 
 [filter_cell]
-between_this_and = "Selle ja järgmise väärtuse vahel…"
+between_this_and = "Selle ja … vahel"
 containing = "Sisaldab"
 greater_or_equal = "Suurem või võrdne"
 greater_than = "Suurem kui"

@@ -5,8 +5,8 @@ copied = "Nukopijuota"
 back_to_live = "Grįžti į dabartinį rodinį"
 latest = "Naujausia"
 lines_below = "{count, plural, one {Žemiau – {count} eilutė} few {Žemiau – {count} eilutės} many {Žemiau – {count} eilutės} other {Žemiau – {count} eilučių}}"
-turn = "ėjimas {count}"
-turn_of = "ėjimas {turn} iš {total}"
+turn = "etapas {count}"
+turn_of = "etapas {turn} iš {total}"
 
 [prompt]
 toolbar = "Komandų eilutės"

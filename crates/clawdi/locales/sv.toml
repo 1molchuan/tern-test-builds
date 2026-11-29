@@ -19,7 +19,7 @@ hide = "Dölj Clawdi"
 
 [character]
 cat = "Katt"
-flower_claude = "Blommiga Claude"
+flower_claude = "Blommig Claude"
 
 [reaction]
 finished = "{agent} är klar."
@@ -115,12 +115,12 @@ preset.black-cat = "Svart katt"
 preset.brown-tabby = "Brun tabby"
 preset.built-in = "Inbyggd"
 preset.built-in-label = "{name}, inbyggd"
-preset.calico-cat = "Sköldpaddsfärgad katt med vitt"
+preset.calico-cat = "Calicokatt"
 preset.cheese-cat = "Ostkatt"
 preset.custom = "Egen"
 preset.custom-label = "{name}, egen"
 preset.default-name = "Min förinställning"
-preset.mackerel-tabby = "Tigrerad katt"
+preset.mackerel-tabby = "Makrilltabby"
 preset.russian-blue = "Russian blue"
 preset.siamese-cat = "Siames"
 preset.white-cat = "Vit katt"

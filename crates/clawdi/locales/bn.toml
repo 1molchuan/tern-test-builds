@@ -1,6 +1,6 @@
 [pet]
 title = "Clawdi"
-standalone_error = "Clawdi Tern-এ খোলে: palette-এর Desktop pet কমান্ড চালান"
+standalone_error = "Clawdi Tern-এ খোলে: কমান্ড প্যালেটের Desktop pet কমান্ড চালান"
 
 [pet_menu]
 stretch = "প্রসারিত করুন"
@@ -53,14 +53,14 @@ unknown_skin = "অজানা skin `{name}`: প্রত্যাশিত {v
 no_preset = "কোনো প্রিসেট `{id}` নেই"
 yawn_duration = "হাই তোলার সময়কাল 0.1 থেকে 10 সেকেন্ডের মধ্যে হতে হবে"
 edit_flight = "edit flight 0.1 থেকে 10 সেকেন্ডের মধ্যে হতে হবে"
-edit_rise = "edit rise 0 থেকে 2 পেট উচ্চতার মধ্যে হতে হবে"
+edit_rise = "edit rise 0 থেকে 2 পোষ্য-উচ্চতার মধ্যে হতে হবে"
 bad_file_stat = "ভুল file stat `{entry}`: প্রত্যাশিত {syntax}"
 
 [store]
-create = "তৈরি {path}: {error}"
-write = "লেখা {path}: {error}"
-replace = "প্রতিস্থাপন {path}: {error}"
-encode = "JSON এনকোড: {error}"
+create = "{path} তৈরি করা যায়নি: {error}"
+write = "{path} লেখা যায়নি: {error}"
+replace = "{path} প্রতিস্থাপন করা যায়নি: {error}"
+encode = "JSON এনকোড করা যায়নি: {error}"
 
 [editor.brush]
 caption = "ব্রাশ"
@@ -71,7 +71,7 @@ size = "ব্রাশের আকার"
 [editor.button]
 clear-all = "সব মুছুন"
 clear-part = "অংশ পরিষ্কার করুন"
-delete = "ডিলিট"
+delete = "মুছুন"
 export = "নির্বাচিত এক্সপোর্ট করুন"
 import = "ইমপোর্ট"
 rename = "নাম পরিবর্তন করুন"
@@ -151,7 +151,7 @@ heading = "প্রিসেট"
 [editor.status]
 applied = "{name} প্রয়োগ করা হয়েছে"
 deleted = "{name} মুছে ফেলা হয়েছে"
-exported = "{name} রপ্তানি করা হয়েছে"
-imported = "{count, plural, one {একটি প্রিসেট আমদানি করা হয়েছে} other {{count}টি প্রিসেট আমদানি করা হয়েছে}}"
+exported = "{name} এক্সপোর্ট করা হয়েছে"
+imported = "{count, plural, one {একটি প্রিসেট ইমপোর্ট করা হয়েছে} other {{count}টি প্রিসেট ইমপোর্ট করা হয়েছে}}"
 renamed = "প্রিসেটের নাম পরিবর্তন করা হয়েছে"
 saved = "{name} সংরক্ষণ করা হয়েছে"

@@ -5,12 +5,7 @@ window_note = """
 ধারণ করে, নাহলে $TERN_WINDOW_KEY-এর), নাহলে প্রথম উইন্ডো। `tern inspect`
 প্রতিটি উইন্ডোর কী তার ধরনের পরে দেখায় (window 2); প্রথম উইন্ডোর কী
 খালি: --window \"\"।"""
-launch_note = """
-LAUNCH হলো [--cwd DIR] [--keep-open] [--end-on-success] [-- COMMAND...]; যেমন
-একটি উইন্ডোতে, যে ব্লকের প্রোগ্রাম সফল হয় সেটি খোলা না রাখলে বন্ধ হয়ে যায়। সহ
---end-on-success এর প্রোগ্রাম স্ট্যাটাস 0 নিয়ে প্রস্থান করলে তার পুরো সেশন শেষ হয়,
-এবং যে উইন্ডোগুলি এটি দেখাচ্ছিল তারা আগে যে সেশন দেখাচ্ছিল সেটিতে ফিরে যায়; অন্য
-স্ট্যাটাস ব্লকটিকে পড়ার জন্য ছেড়ে দেয়।"""
+launch_note = "LAUNCH হলো [--cwd DIR] [--keep-open] [--end-on-success] [-- COMMAND...]; উইন্ডোর\nমতোই, যে ব্লকের প্রোগ্রাম সফল হয় সেটি খোলা না রাখলে বন্ধ হয়ে যায়।\n--end-on-success দিলে এর প্রোগ্রাম স্ট্যাটাস 0 নিয়ে প্রস্থান করলে তার পুরো সেশন শেষ হয়,\nএবং যে উইন্ডোগুলি এটি দেখাচ্ছিল সেগুলি আগে যে সেশন দেখাচ্ছিল সেটিতে ফিরে যায়; অন্য\nস্ট্যাটাস হলে ব্লকটি পড়ার জন্য থেকে যায়।"
 block_note = """
 BLOCK হলো একটি id, @focused, একটি শিরোনাম বা একটি প্রোগ্রামের নাম, SESSION/BLOCK হিসেবে
 একটি সেশনে খুঁজতে। --json একটি কমান্ড কী খুঁজে পেয়েছে বা করেছে তা JSON হিসেবে প্রিন্ট করে।"""
@@ -24,37 +19,17 @@ record_details = """
 DIR ডিফল্ট হয় Tern-এর স্টেট ডিরেক্টরিতে recordings/<time>। রেকর্ডিং
 পেনগুলি যা দেখিয়েছে এবং প্রতিটি টাইপ করা কী, পাসওয়ার্ড সহ, ধারণ করে:
 এটি কেবল তাদের সাথে শেয়ার করুন যাদের আপনি আপনার স্ক্রিন দেখাবেন।"""
-move_details = """
-`tern move BLOCK window KEY` ব্লকটিকে (এর পিকচার-ইন
-পিকচার) সেই কী-এর উইন্ডোর একটি নতুন ট্যাবে সরায় (\"\" হলো প্রথম),
-যে সেশনে এটি দেখায়, এবং সেখানে এটি দেখায়; --whole-tab এর পুরো
-ট্যাব সরায়। এর প্রোগ্রামগুলি চলতে থাকে।"""
-download_details = """
-`tern download` PATH-এ থাকা ফাইল এবং ফোল্ডারগুলি (এই
-ডিরেক্টরির সাপেক্ষে) যে মেশিনের Tern উইন্ডো দেখায়
-এই টার্মিনাল: একটি রিমোট হোস্টের ব্লকে, যে মেশিনে আপনি বসে আছেন। নেওয়া
-নামগুলি একটি নম্বর পায়, কিছুই ওভাররাইট হয় না। এটি প্রতিটি কোথায় গেল তা প্রিন্ট করে।"""
-upload_details = """
-`tern upload` এই টার্মিনাল দেখানো Tern উইন্ডোতে, ফাইলের জন্য অনুরোধ করে
-এবং ফোল্ডারগুলির সেই উইন্ডোর মেশিনের এবং সেগুলি এই হোস্টে DIR-এ কপি করে
-(ডিফল্ট: এই ডিরেক্টরি), ফ্রি নামের অধীনে। এটি প্রতিটি কোথায় গেল তা প্রিন্ট করে;
-exit 1 যখন কিছুই বাছাই করা হয়নি বা একটি ফাইল ব্যর্থ হয়েছে।"""
-copy_details = """
-`tern copy` TEXT রাখে, নাহলে স্ট্যান্ডার্ড ইনপুট থেকে যা পড়ে, তার
-ক্লিপবোর্ডে যে মেশিনের Tern উইন্ডো এই টার্মিনাল দেখায়: একটি
-রিমোট হোস্টের ব্লকে, বা ssh-এর মাধ্যমে, সেটি হলো যে মেশিনে আপনি বসে আছেন, নয়
-হোস্ট। যে ব্লকগুলিতে একটি রিমোট সংযোগ macOS বা Linux হোস্টে খোলে,
-pbcopy একই কাজ করে।"""
+move_details = "`tern move BLOCK window KEY` ব্লকটিকে (এর পিকচার-ইন-\nপিকচারসহ) সেই কী-এর উইন্ডোর একটি নতুন ট্যাবে সরায় (\"\" হলো প্রথম উইন্ডো),\nযে সেশনটি এটি দেখায় তার মধ্যে, এবং সেখানে এটি দেখায়; --whole-tab দিলে এর পুরো\nট্যাব সরে যায়। এর প্রোগ্রামগুলি চলতে থাকে।"
+download_details = "`tern download` PATH-এর (এই ডিরেক্টরির সাপেক্ষে) ফাইল ও ফোল্ডারগুলি সেই মেশিনের\nDownloads ফোল্ডারে কপি করে যার Tern উইন্ডো এই টার্মিনালটি দেখাচ্ছে: রিমোট হোস্টের\nব্লকে হলে, আপনি যে মেশিনে বসে আছেন সেটি। নেওয়া নামের সাথে একটি নম্বর যোগ হয়,\nকিছুই ওভাররাইট হয় না। প্রতিটি কোথায় গেল তা প্রিন্ট করে।"
+upload_details = "`tern upload` এই টার্মিনাল দেখানো Tern উইন্ডোতে সেই উইন্ডোর মেশিনের ফাইল ও\nফোল্ডার বেছে নিতে বলে এবং সেগুলি এই হোস্টের DIR-এ (ডিফল্ট: এই ডিরেক্টরি)\nকপি করে, খালি নামে। প্রতিটি কোথায় গেল তা প্রিন্ট করে;\nকিছু বাছাই না হলে বা কোনো ফাইল ব্যর্থ হলে exit 1।"
+copy_details = "`tern copy` TEXT, নাহলে স্ট্যান্ডার্ড ইনপুট থেকে যা পড়ে, সেটি সেই মেশিনের\nক্লিপবোর্ডে রাখে যার Tern উইন্ডো এই টার্মিনালটি দেখাচ্ছে: রিমোট হোস্টের\nব্লকে বা ssh-এর মাধ্যমে হলে, সেটি আপনি যে মেশিনে বসে আছেন সেটি, হোস্ট নয়।\nযে ব্লকগুলিতে রিমোট সংযোগ macOS বা Linux হোস্টে খোলে, সেখানে\npbcopy একই কাজ করে।"
 capture_details = "--surfaces surface main-region টেক্সটকে text এবং HTML-এ অন্তর্ভুক্ত করে; ANSI কাঁচা থাকে।"
 quick_details = """
 `tern quick` কুইক টার্মিনাল দেখায়, অথবা ফোকাস থাকাকালীন এটি লুকায়, যেমন
 এর শর্টকাট (Settings › Keyboard) করে; কোনো Tern চলমান না থাকলে এটি শুরু
 করে। এটিকে এমন একটি কী-তে বাইন্ড করুন যেখানে সেই শর্টকাট পৌঁছাতে পারে না (Linux)।"""
 wait_details = "`tern wait` প্রোগ্রামের স্ট্যাটাস নিয়ে প্রস্থান করে (124: সময় শেষ)।"
-pip_details = """
-`tern pip` একটি স্প্লিটের একটি ব্লককে পিকচার-ইন-পিকচার হিসেবে অন্যটির উপরে ফ্লোট করে
-(ডিফল্টভাবে যেটি এর জায়গা নিচ্ছে, এর নিকটতম কোণে), অথবা রাখে
-আবার একটি।"""
+pip_details = "`tern pip` একটি স্প্লিটের একটি ব্লককে অন্যটির উপরে পিকচার-ইন-পিকচার হিসেবে ফ্লোট করে\n(ডিফল্টভাবে যেটি এর জায়গা নিচ্ছে তার উপরে, তার নিকটতম কোণে), অথবা\nএকটিকে আবার জায়গায় বসায়।"
 dock_details = "`tern dock` কোনো সাইড ছাড়া এটি যেখান থেকে ফ্লোট হয়েছিল সেখানে ফিরিয়ে দেয়।"
 open_details = """
 `tern open` ফাইলগুলি ফাইল ব্লকে দেখায় যে ব্লকে এটি চলে তার পাশে (নাহলে
@@ -65,40 +40,8 @@ Tern চলমান না থাকলে এটি একটি শুরু 
 বন্ধ হলে (বা শেষ উইন্ডোটি বন্ধ হলে): 0 যখন প্রতিটি সংরক্ষিত বা পরিষ্কার ছিল, 1 যখন
 অসংরক্ষিত পরিবর্তনগুলি বাতিল করা হয়েছিল; তাই EDITOR='tern open --wait' একটি git
 কমিট বার্তা শেলের পাশে এডিট করে।"""
-db_details = """
-`tern db` একটি ডেটাবেস ব্লকে SQLite ডেটাবেস (বা .sqbpro প্রকল্প) খোলে:
---read-only দিলে শুধু পড়া যায়; তারপর প্রতিটি --sql ফাইল ক্রমানুসারে
-সেই ডেটাবেসে চলে, --table দিয়ে টেবিলটি ব্রাউজে দেখা যায়, আর --import-csv
-ফাইলগুলোসহ CSV আমদানি উইন্ডো খোলে। --split right|down বা --tab দিয়ে ব্লকের অবস্থান ঠিক করুন;
-একইভাবে ডেটাবেসটি দেখাচ্ছে এমন ব্লক থাকলে সেটিই অনুরোধ গ্রহণ করে।"""
-browser_details = """
-`tern browser` একটি op একটি Tern উইন্ডোর ব্রাউজার অটোমেশনে হস্তান্তর করে এবং
-তার উত্তর প্রিন্ট করে: {{\"ok\": …}}, অথবা {{\"error\": {{\"kind\", \"message\"}}}} এবং exit
-1; 124 যখন --timeout শেষ হয়। '{{\"op\":\"open\",\"owner\":BLOCK,\"url\":URL}}'
-BLOCK-এর উপর একটি ব্রাউজার picture in picture খোলে এবং তার block উত্তর দেয়
-(\"show\":false এটা parked অবস্থায় খোলে: কখনো স্ক্রিনে নয়, তার পেজ সাইজে live;
-\"how\":\"beside\"|\"below\" এটাকে BLOCK অনুযায়ী split-এ dock করে এবং \"over\"
-BLOCK-এর জায়গায় রাখে যতক্ষণ না বন্ধ হয়, focused);
-{{\"op\":\"blocks\"}} উইন্ডোর প্রতিটি browser block তালিকাভুক্ত করে, user-এরও
-({{block,url,title,owner,shown,driven}})। state, goto, nav, events,
-close, eval, capture, input … এর যেকোনোটি নেয়; release একটি ফেরত দেয়
-(এর settings reset, block থাকে)। একটি driven page দৃষ্টির বাইরে থাকলেও
-তার page size-এ live থাকে। snapshot Tern-এর
-ডায়ালগ নীতি চালু না করেই এর DOM পড়ে:
-{{op:\"snapshot\",block,root?:REF_OR_CSS,depth?,nodes?:400,mode?:\"outline\",
-format?:\"tree\"}}; mode \"text\"-ও গ্রহণ করে, format \"text\"-ও গ্রহণ করে।
-এটি URL/title, tree বা text, omitted-node count এবং iframe addresses রিটার্ন করে;
-password values masked থাকে, element refs navigation পর্যন্ত stable থাকে।
-act একটি snapshot ref ব্যবহার করে: {{op:\"act\",block,action,ref,text?,keys?,dx?,dy?}}।
-Actions: click, fill (text), press (keys: a chord or array, যেমন \"Meta+a\"),
-select (text: option value), check, uncheck, hover, scroll (dy ডিফল্ট 600)।
-এটি {{done:true,url,title}} রিটার্ন করে; একটি stale ref not_found উত্তর দেয়।
-pick ব্যবহারকারীর page-এর একটি element ক্লিক করার জন্য অপেক্ষা করে ({{op:\"pick\",block}};
-Escape বাতিল করে) এবং {{picked:{{ref,selector,tag,role,name?,text?,value?,
-box}},url,title}} অথবা {{cancelled:true,url,title}} উত্তর দেয়; act picked ref নেয়।
-snapshot এবং act উভয়ই native page calls ব্যবহার করে: headless failed রিটার্ন করে, অন্য
-unsupported platforms unsupported রিটার্ন করে। Native calls প্ল্যাটফর্ম
-browser driver ইনস্টল করে এমনকি snapshot-এর জন্যও।"""
+db_details = "`tern db` একটি ডেটাবেস ব্লকে একটি SQLite ডেটাবেস (বা .sqbpro প্রকল্প) খোলে:\n--read-only দিলে শুধু পড়ার জন্য; তারপর প্রতিটি --sql ফাইল ক্রমানুসারে\nসেটির বিরুদ্ধে চলে, --table সেই টেবিলটি Browse-এ দেখায়, আর --import-csv\nফাইলগুলোসহ Import CSV খোলে। --split right|down বা --tab এটির অবস্থান ঠিক করে; যে ব্লক\nইতিমধ্যে একইভাবে ডেটাবেসটি দেখাচ্ছে সেটিই এর বদলে অনুরোধটি নেয়।"
+browser_details = "`tern browser` একটি op একটি Tern উইন্ডোর ব্রাউজার অটোমেশনে হস্তান্তর করে এবং\nতার উত্তর প্রিন্ট করে: {{\"ok\": …}}, অথবা {{\"error\": {{\"kind\", \"message\"}}}} এবং exit\n1; --timeout শেষ হলে 124। '{{\"op\":\"open\",\"owner\":BLOCK,\"url\":URL}}'\nBLOCK-এর উপর একটি ব্রাউজার পিকচার-ইন-পিকচার খোলে এবং তার ব্লক উত্তর দেয়\n(\"show\":false এটি পার্ক অবস্থায় খোলে: কখনো স্ক্রিনে নয়, তার পেজ সাইজে লাইভ;\n\"how\":\"beside\"|\"below\" এটিকে BLOCK-এর পাশে স্প্লিটে ডক করে এবং \"over\"\nবন্ধ না হওয়া পর্যন্ত BLOCK-এর জায়গায় রাখে, ফোকাসসহ);\n{{\"op\":\"blocks\"}} উইন্ডোর প্রতিটি ব্রাউজার ব্লক তালিকাভুক্ত করে, ব্যবহারকারীরটিও\n({{block,url,title,owner,shown,driven}})। state, goto, nav, events,\nclose, eval, capture, input … এর যেকোনোটি নেয়; release একটি ফেরত দেয়\n(এর সেটিংস রিসেট হয়, ব্লক থাকে)। দৃষ্টির বাইরে থাকা একটি চালিত পেজ\nতার পেজ সাইজে লাইভ থাকে। snapshot Tern-এর\nডায়ালগ নীতি চালু না করেই এর DOM পড়ে:\n{{op:\"snapshot\",block,root?:REF_OR_CSS,depth?,nodes?:400,mode?:\"outline\",\nformat?:\"tree\"}}; mode \"text\"-ও গ্রহণ করে, format \"text\"-ও গ্রহণ করে।\nএটি URL/title, ট্রি বা টেক্সট, বাদ দেওয়া নোডের সংখ্যা এবং iframe ঠিকানা ফেরত দেয়;\nপাসওয়ার্ডের মান মাস্ক করা থাকে, এলিমেন্ট ref নেভিগেশন পর্যন্ত স্থির থাকে।\nact একটি snapshot ref ব্যবহার করে: {{op:\"act\",block,action,ref,text?,keys?,dx?,dy?}}।\nঅ্যাকশন: click, fill (text), press (keys: একটি কর্ড বা অ্যারে, যেমন \"Meta+a\"),\nselect (text: অপশনের মান), check, uncheck, hover, scroll (dy ডিফল্ট 600)।\nএটি {{done:true,url,title}} ফেরত দেয়; একটি পুরনো ref হলে not_found উত্তর দেয়।\npick ব্যবহারকারীর পেজের একটি এলিমেন্টে ক্লিক করার জন্য অপেক্ষা করে ({{op:\"pick\",block}};\nEscape বাতিল করে) এবং {{picked:{{ref,selector,tag,role,name?,text?,value?,\nbox}},url,title}} অথবা {{cancelled:true,url,title}} উত্তর দেয়; act বাছাই করা ref নেয়।\nsnapshot এবং act উভয়ই নেটিভ পেজ কল ব্যবহার করে: headless হলে failed ফেরত দেয়, অন্যান্য\nসমর্থিত নয় এমন প্ল্যাটফর্মে unsupported ফেরত দেয়। নেটিভ কল snapshot-এর জন্যও প্ল্যাটফর্মের\nব্রাউজার ড্রাইভার ইনস্টল করে।"
 plugin_details = """
 `tern plugin` plugins directory-তে plugins পরিচালনা করে (`tern plugin
 dir`)। list চলমান daemon-এর plugins দেখায়, নাহলে directory-র।
@@ -339,7 +282,7 @@ run = "{what} চালানো যায় না: {error}"
 
 [daemon.cloud_back]
 returned_tab_has_different_number_checkouts = "ফেরত আসা ট্যাবে ভিন্ন সংখ্যক চেকআউট আছে"
-returned_checkout_does_match = "ফেরত আসা চেকআউটটি {dir}-এর সাথে মেলে"
+returned_checkout_does_match = "ফেরত আসা চেকআউটটি {dir}-এর সাথে মেলে না"
 checkout_has_no_parent_folder = "চেকআউটটির কোনো প্যারেন্ট ফোল্ডার নেই"
 checkout_has_no_folder_name = "চেকআউটটির কোনো ফোল্ডার নাম নেই"
 inspect = "{root} পরীক্ষা করা যায় না: {error}"
@@ -366,7 +309,7 @@ invalid_artifact_name = "অবৈধ ক্লাউড আর্টিফ্�
 downloading_mb = "{name} ডাউনলোড করা হচ্ছে · {value_1}/{value_2} MB…"
 invalid_return_manifest = "অবৈধ ক্লাউড রিটার্ন ম্যানিফেস্ট: {e}"
 restoring_checkouts_locally = "চেকআউটগুলো স্থানীয়ভাবে পুনরুদ্ধার করা হচ্ছে…"
-conversation_names_unknown_pane = "ক্লাউড কনভারসেশন একটি অজানা পেনের নাম উল্লেখ করেছে"
+conversation_names_unknown_pane = "ক্লাউড কনভারসেশন একটি অজানা প্যানের নাম উল্লেখ করেছে"
 omp_isn_installed_computer = "এই কম্পিউটারে omp ইনস্টল করা নেই"
 unpack_omp_conversation = "omp কনভারসেশন আনপ্যাক করা যায়নি: {e}"
 omp_session_unpack_failed = "omp সেশন আনপ্যাক ব্যর্থ হয়েছে: {value_1}"
@@ -489,7 +432,7 @@ runs_pane_only = "এটি শুধুমাত্র Tern-এর একটি
 no_window_shows_pane = "কোনও Tern উইন্ডো এই প্যানটি দেখায় না"
 window_showing_pane_too_old_transfer = "এই প্যানটি দেখানো Tern উইন্ডোটি ফাইল স্থানান্তরের জন্য খুব পুরনো; এর মেশিনে Tern আপডেট করুন"
 window_left_before_transfer_finished = "স্থানান্তর শেষ হওয়ার আগেই Tern উইন্ডোটি চলে গেছে"
-window_answered_no_blocks = "উইন্ডোটি কোনও ব্লক উত্তর দেয়নি"
+window_answered_no_blocks = "উইন্ডোটি কোনও ব্লক ফেরত দেয়নি"
 
 [daemon.outbox]
 client_output_backlog_exceeded = "ক্লায়েন্ট আউটপুট ব্যাকলগ ছাড়িয়ে গেছে"
@@ -559,7 +502,7 @@ s_service_pid_didn_stop = "Tern-এর remote service (pid {pid}) থামে�
 [daemon.remote_doctor]
 reached_endpoint_id_through_relay_udp = "endpoint id দিয়ে পৌঁছানো গেছে: relay-এর মাধ্যমে, UDP নয়"
 no_address_try = "চেষ্টা করার মতো কোনো address নেই"
-tried_host_key_must_pinned_vouched = "চেষ্টা করা হয়নি: প্রথমে host key পিন করতে হবে (বা তার জন্য জামিনদারি করতে হবে)"
+tried_host_key_must_pinned_vouched = "চেষ্টা করা হয়নি: প্রথমে host key পিন করতে হবে (বা অন্য কোনো উপায়ে যাচাই করাতে হবে)"
 name_user_host_port_user_endpoint = "[user@]host[:port] অথবা [user@]<endpoint id> হিসেবে নাম দিন"
 looks_names_up_dns_ssh_config = "Tern নাম DNS-এ খোঁজে, ~/.ssh/config-এ নয় (HostName, ProxyCommand); address ব্যবহার করুন, অথবা jump host-এর পিছনের হোস্টে তার endpoint id দিয়ে পৌঁছান (তার উপর `tern remote host-key` চালালে সেটি প্রিন্ট করে, সিস্টেম সার্ভিসের জন্য sudo সহ)"
 no_ssh_agent_ssh_auth_sock = "কোনো ssh-agent নেই (SSH_AUTH_SOCK সেট করা নেই, অথবা IdentityAgent none)"
@@ -656,7 +599,7 @@ add_allow_rule_e_g_method = "একটি [[allow]] নিয়ম {path}-এ �
 key_fingerprint = "{key}: কোনো কী বা ফিঙ্গারপ্রিন্ট নয়"
 add_allow_rule_identity_any_listed = "একটি [[allow]] নিয়ম যোগ করুন যেখানে identity = \"{fingerprint}\" (অথবা তালিকাভুক্ত যেকোনো কী-এর জন্য \"*\", কখনো root নয়) এবং users = [\"{user}\"]"
 append_key_s_public_half = "{path}-এ কী-এর পাবলিক অংশ যোগ করুন"
-make_ssh_authorized_keys_owned_root = "~{user}, ~{user}/.ssh এবং authorized_keys-কে {user}-এর (অথবা root-এর) মালিকানাধীন করুন এবং অন্য কারো লেখার অধিকার না দিন (chmod o-w, এবং g-w যদি গ্রুপটি একা {user}-এর না হয়)"
+make_ssh_authorized_keys_owned_root = "~{user}, ~{user}/.ssh এবং authorized_keys-কে {user}-এর (অথবা root-এর) মালিকানাধীন করুন এবং অন্য কারো লেখার অধিকার না দিন (chmod o-w, এবং g-w, যদি না গ্রুপটি একা {user}-এর হয়)"
 message_2 = "{listing}, এবং {rule}"
 user_service_serves_only = "ইউজার সার্ভিস শুধু {name}-কে সার্ভ করে"
 no_rule_lets_act = "কোনো নিয়ম {fingerprint}-কে {name} হিসেবে কাজ করতে দেয় না"
@@ -844,7 +787,7 @@ request_before_hello = "hello-এর আগে একটি অনুরোধ"
 [daemon.remote_serve_update]
 serve_starting_again_updated_build = "tern remote serve: আপডেট হওয়া বিল্ড হিসেবে আবার শুরু করা হচ্ছে"
 serve_start_updated_build = "tern remote serve: আপডেট হওয়া বিল্ড শুরু করা যাচ্ছে না: {error}"
-sent_something_but_update = "কিছু পাঠানো হয়েছে কিন্তু একটি আপডেট"
+sent_something_but_update = "আপডেট ছাড়া অন্য কিছু পাঠানো হয়েছে"
 no_update_time = "সময়ের মধ্যে কোনো আপডেট নেই"
 update_stopped = "আপডেট থেমে গেছে: {e}"
 
@@ -1015,7 +958,7 @@ web_serve_2 = """
 tern web serve: {error}
 {USAGE}"""
 token = "টোকেন {token_path}: {error}"
-listen_2 = "{listen}-এ লিসেন করুন: {error}"
+listen_2 = "{listen}-এ লিসেন করা যায়নি: {error}"
 web_serve_open_web_client = "tern web serve: {url} খুলুন (ওয়েব ক্লায়েন্ট {source} থেকে)"
 web_serve_3 = "tern web serve: {peer}: {message}"
 others_may_read_chmod_600 = "অন্যরা এটি পড়তে পারে (এটি chmod 600 করুন)"

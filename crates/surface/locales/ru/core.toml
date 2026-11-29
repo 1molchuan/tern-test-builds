@@ -1,5 +1,5 @@
 [agents]
-all_agents = "{count, plural, one {Весь список ({count} агент)…} few {Все {count} агента…} many {Все {count} агентов…} other {Все {count} агента…}}"
+all_agents = "{count, plural, one {Все {count} агента…} few {Все {count} агента…} many {Все {count} агентов…} other {Все {count} агента…}}"
 all_agents_unspecified = "Все агенты…"
 already_killed = "Уже завершён"
 cancel = "Отмена"

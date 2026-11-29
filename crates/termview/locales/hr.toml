@@ -5,8 +5,8 @@ copied = "Kopirano"
 back_to_live = "Vrati se na prikaz uživo"
 latest = "Najnovije"
 lines_below = "{count, plural, one {{count} redak ispod} few {{count} retka ispod} other {{count} redaka ispod}}"
-turn = "krug {count}"
-turn_of = "krug {turn} od {total}"
+turn = "izmjena {count}"
+turn_of = "izmjena {turn} od {total}"
 
 [prompt]
 toolbar = "Upiti"

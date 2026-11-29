@@ -62,8 +62,8 @@ swatches = "דוגמיות צבע"
 more = "עוד {count} · אפשר להקליד כדי לצמצם את התוצאות"
 
 [drag]
-canceled = "הסרה בוטלה"
-complete = "הורדה הושלמה"
+canceled = "הגרירה בוטלה"
+complete = "השחרור הושלם"
 
 [field]
 clear = "ניקוי"
@@ -97,16 +97,16 @@ back = "חזרה"
 forward = "קדימה"
 
 [pager]
-first = "העמוד הראשון"
-last = "העמוד האחרון"
-next = "העמוד הבא"
+first = "דף ראשון"
+last = "דף אחרון"
+next = "דף הבא"
 numbered = "{label} {number}"
 page = "דף"
-previous = "העמוד הקודם"
+previous = "דף קודם"
 range = "{first, number} – {last, number} מתוך {total, number}"
 
 [palette]
-name = "לוח פקודות"
+name = "לוח הפקודות"
 
 [prefs]
 add_shortcut = "הוספת קיצור מקשים"
@@ -124,15 +124,15 @@ hidden = "מוסתר"
 increase = "הגדלת {label}"
 label_value = "{label}: {value}"
 open_section = "פתיחת {page} במקטע {section}"
-pages = "עמודים"
+pages = "דפים"
 remove_shortcut = "הסרת {name}"
 remove_shortcut_from = "הסרת {name} מ-{label}"
 reorder = "אפשר לגרור כדי לשנות את הסדר"
 reset = "איפוס"
-reset_default = "אפס ברירת מחדל"
+reset_default = "איפוס לברירת המחדל"
 search = "חיפוש בהגדרות"
 search_count = "חיפוש · {count} {count, plural, one {הגדרה} two {הגדרות} other {הגדרות}}"
-search_hint = "כדאי לנסות מילה קצרה יותר או שם של עמוד."
+search_hint = "כדאי לנסות מילה קצרה יותר או שם של דף."
 search_matches = "הגדרות שמתאימות ל-“{query}”"
 search_none = "אין הגדרות שמתאימות ל-“{query}”"
 shortcut_prompt = "יש ללחוץ על מקשי הקיצור"

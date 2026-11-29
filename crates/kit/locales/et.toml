@@ -80,7 +80,7 @@ select_all = "Vali kõik"
 
 [json_tree]
 array = "Massiiv({count})"
-copy_path = "Kopeeri tee"
+copy_path = "Kopeeri asukoht"
 copy_value = "Kopeeri väärtus"
 show_more = "Kuva veel {count} (jäänud {left})"
 

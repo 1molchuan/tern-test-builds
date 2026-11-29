@@ -24,7 +24,7 @@ stop_running_agents = "চলমান এজেন্টগুলো থাম�
 stops_this_turn_and_the_agents = "এই টার্ন এবং এটি যে এজেন্টগুলো শুরু করেছে তাদের থামায়"
 
 [bar]
-thinking_effort = "চিন্তার প্রচেষ্টা"
+thinking_effort = "চিন্তার মাত্রা"
 
 [clock]
 days = "{value}দিন"
@@ -113,7 +113,7 @@ sources = "সোর্স"
 copy_thought = "চিন্তা কপি করুন"
 thought = "চিন্তা"
 thought_for = "{duration} ধরে ভাবা"
-thought_seconds = "{seconds}s চিন্তা করেছে"
+thought_seconds = "{seconds}s ধরে ভাবা"
 
 [tray]
 agent_recipient = "{name} দেখা হচ্ছে: আপনি যা পাঠান তা এতেই যায় · Esc দিয়ে মেইনে ফিরে যান"
@@ -124,12 +124,12 @@ card_status = "{name}, {status}"
 dismiss = "খারিজ করুন"
 main = "প্রধান"
 main_session = "মেইন সেশন"
-more_cards = "{count, plural, other {{count}টি আরও}}"
+more_cards = "{count, plural, other {আরও {count}টি}}"
 next_cards = "পরবর্তী কার্ড"
 open = "খুলুন"
 open_esc_back = "⏎ খুলুন · esc ফিরুন"
 previous_cards = "পূর্ববর্তী কার্ড"
-show_more_cards = "{count, plural, other {{count}টি আরও: কার্ডগুলো দেখান}}"
+show_more_cards = "{count, plural, other {আরও {count}টি: কার্ডগুলো দেখান}}"
 stop = "থামুন"
 
 [view]

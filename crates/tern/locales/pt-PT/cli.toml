@@ -37,7 +37,7 @@ tern_acp_cannot_find_tern_itself = "tern acp: não é possível encontrar o pró
 tern_command_not_found = "tern: {cli}: comando não encontrado"
 
 [cli.acp_typed]
-tern_node_js_or_bun_is_needed = "tern: É necessário ter Node.js ou Bun para abrir {value_1} no chat do Tern; a executar a sua própria interface"
+tern_node_js_or_bun_is_needed = "tern: é necessário ter Node.js ou Bun para abrir {value_1} no chat do Tern; a executar a sua própria interface"
 
 [cli.agents]
 tern_acp = "tern acp {id}"
@@ -47,10 +47,10 @@ no_state_directory_for_agents = "Sem diretório de estado para agentes"
 [cli.ask]
 tern_ask = "tern ask: {error}"
 needs_a_value = "{flag} precisa de um valor"
-unknown_flag = "flag desconhecida {flag}"
+unknown_flag = "opção desconhecida {flag}"
 
 [cli.canvas_client]
-the_host_s_tern_is_too_old = "o Tern do host é demasiado antigo para canvases (nível de protocolo {CANVAS_LEVEL} necessário)"
+the_host_s_tern_is_too_old = "o Tern do host é demasiado antigo para telas (nível de protocolo {CANVAS_LEVEL} necessário)"
 
 [cli.canvas_store]
 format_is_newer_than_this_version_reads = "o formato {value_1} é mais novo do que esta versão lê ({FORMAT})"
@@ -65,7 +65,7 @@ this_device_s_key_is_unavailable = "A chave deste dispositivo não está dispon�
 is_encrypted = "{value_1} está encriptado"
 
 [cli.docs]
-usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+usage = "uso: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
 help = "O manual do Tern, integrado. `tern docs` lista as suas páginas, `tern docs PAGE` imprime uma (um caminho como guide/remote, ou um título), e `tern docs search WORD…` encontra as secções que contêm todas as palavras (no máximo 20, a menos que --limit indique o contrário). --json imprime cada uma como JSON.\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
 unknown_flag = "opção desconhecida {flag}"
@@ -215,14 +215,14 @@ browser_op_names_the_operation = "browser: `op` indica a operação"
 
 [cli.plugins_cx_canvas]
 canvas = "Tela"
-canvas_specification_must_be_a_table_of = "a especificação de canvas deve ser uma tabela de campos"
-canvas_change_has_no_field = "a alteração de canvas não tem o campo `{key}` ({value_2})"
-unknown_canvas_placement = "posicionamento de canvas desconhecido"
-this_host_s_tern_has_no_canvas = "o Tern deste host não tem blocos de canvas"
-canvas_change_is_empty_give_title_about = "a alteração de canvas está vazia: indique title, about, view, md, dock ou set"
-only_the_canvas_owner_may_set_it = "apenas o proprietário do canvas o pode definir"
-pane_is_not_a_canvas = "o painel não é um canvas"
-the_canvas_shows_no_heading = "o canvas não exibe o cabeçalho #{fragment}"
+canvas_specification_must_be_a_table_of = "a especificação de tela deve ser uma tabela de campos"
+canvas_change_has_no_field = "a alteração de tela não tem o campo `{key}` ({value_2})"
+unknown_canvas_placement = "posicionamento de tela desconhecido"
+this_host_s_tern_has_no_canvas = "o Tern deste host não tem blocos de tela"
+canvas_change_is_empty_give_title_about = "a alteração de tela está vazia: indique title, about, view, md, dock ou set"
+only_the_canvas_owner_may_set_it = "apenas o proprietário da tela o pode definir"
+pane_is_not_a_canvas = "o painel não é uma tela"
+the_canvas_shows_no_heading = "a tela não exibe o cabeçalho #{fragment}"
 canvas_reveal_has_no_field_heading_anchor = "o canvas reveal não tem o campo `{key}` (heading, anchor)"
 canvas_reveal_takes_a_heading_or_an = "o canvas reveal aceita um heading ou um anchor"
 
@@ -246,7 +246,7 @@ line_is_one_based = "a linha começa em 1"
 unknown_document_placement = "posicionamento de documento desconhecido"
 document_did_not_open = "documento não abriu"
 note_title_must_be_one_nonempty_line = "título da nota deve ser uma linha não vazia"
-current_host_is_not_attached = "O anfitrião atual não está ligado"
+current_host_is_not_attached = "o host atual não está ligado"
 from_is_one_based = "from começa em 1"
 query_must_not_be_empty = "query não pode estar vazia"
 choose_find_line_or_heading = "escolher find, line ou heading"
@@ -342,7 +342,7 @@ expected_a_table = "esperava-se uma tabela"
 
 [cli.plugins_cx_whiteboard]
 unknown_whiteboard_placement = "posicionamento do quadro branco desconhecido"
-this_host_is_not_attached = "este host não está associado"
+this_host_is_not_attached = "este host não está ligado"
 read_options_are_a_table_of_fields = "as opções de leitura são uma tabela de campos"
 edits_are_a_list_of_edit_tables = "as edições são uma lista de tabelas de edição"
 pane_not_found = "painel não encontrado"
@@ -352,7 +352,7 @@ ratio_must_be_between_zero_and_one = "a proporção deve estar entre zero e um"
 
 [cli.plugins_mod]
 nothing_handles_here = "Nada processa “{act}” aqui"
-canvas_action_must_be_an_object = "a ação de canvas deve ser um objeto"
+canvas_action_must_be_an_object = "a ação de tela deve ser um objeto"
 nothing_handles_here_2 = "Nada processa “{value_1}” aqui"
 
 [cli.plugins_ops_actions]
@@ -600,7 +600,7 @@ runs_no_programs = "{name} não executa nenhum programa"
 needs_a_newer_session_daemon_run_restart = "Precisa de um daemon de sessão mais recente: execute Reiniciar daemon da sessão"
 tern_runs_no_programs_here = "O Tern não executa nenhum programa aqui"
 panes_can_t_move_to_another_host = "Os painéis não podem mover-se para outro host"
-ignoring_notification_filter = "Ignorar o filtro de notificação {rule_formatted}"
+ignoring_notification_filter = "A ignorar o filtro de notificação {rule_formatted}"
 could_not_save_settings = "Não foi possível guardar as definições"
 exit = "saída {status} · {value_2}"
 
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "o bloco {id} aparece em dois grupos"
 block_is_on_another_host = "o bloco {id} está noutro host"
 an_empty_group_needs_an_existing_tab = "um grupo vazio precisa de um separador existente"
 block = "bloco `{value_1}`"
+block_has_its_tab_to_itself = "o bloco {id} é um bloco em ecrã inteiro, que ocupa um separador só para si"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Não foi possível restaurar um bloco} other {Não foi possível restaurar {count} blocos}}"
@@ -656,8 +657,8 @@ not_a_request = "não é um pedido: {error}"
 [cli.session_host_prefs]
 no_remote_host = "Não existe esse host remoto; inspect object=hosts os lista."
 is_not_connected = "{value_1} não está ligado."
-runs_a_tern_too_old_to_share = "{value_1} executa uma versão do Tern demasiado antiga para partilhar as suas configurações."
-its_settings_did_not_decode = "Não foi possível descodificar as suas configurações: {error}"
+runs_a_tern_too_old_to_share = "{value_1} executa uma versão do Tern demasiado antiga para partilhar as suas definições."
+its_settings_did_not_decode = "Não foi possível descodificar as suas definições: {error}"
 
 [cli.session_hosts]
 connected = "Ligado"
@@ -684,7 +685,7 @@ could_not_move = "Não foi possível mover {value_1}"
 the_computer_refused_the_pairing_code = "o computador recusou o código de emparelhamento"
 your_computer_refused_this_code = "O seu computador recusou este código"
 codes_work_once_for_minutes_if_a = "Os códigos funcionam uma vez, durante 10 minutos. Se um novo também for recusado, atualize o Tern no seu computador e mostre um novo código."
-this_machine_s_cloud_provider_no_longer = "O fornecedor de nuvem desta máquina já não corresponde às suas configurações"
+this_machine_s_cloud_provider_no_longer = "O fornecedor de nuvem desta máquina já não corresponde às suas definições"
 could_not_connect_to = "Não foi possível ligar a {name}"
 
 [cli.session_pip]
@@ -755,6 +756,7 @@ canvas = "Tela"
 screen = "Ecrã"
 carly = "Carly"
 new_block = "Novo bloco"
+fullscreen = "Ecrã inteiro"
 
 [cli.sealed]
 error_random = "sem nonce aleatório"

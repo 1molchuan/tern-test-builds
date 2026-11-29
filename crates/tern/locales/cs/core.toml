@@ -252,6 +252,7 @@ move_tab_up = "Přesunout kartu nahoru"
 move_tab_down = "Přesunout kartu dolů"
 stop_recording = "Zastavit nahrávání"
 finish_profiling = "Ukončit profilování"
+new_fullscreen_block = "Nový blok na celou obrazovku"
 
 [core.command_keywords]
 new_carly_block = "chat|zprávy|asistent"
@@ -281,6 +282,7 @@ check_abkit_updates = "webkit|vykreslovací jádro webu|prohlížeč|webové zob
 stop_managing_abkit = "webkit|vykreslovací jádro webu|prohlížeč|webové zobrazení"
 record_pane = "nahrát|záznam|klip|přenos|záznam obrazovky|asciinema|sdílet|živě"
 macos_permissions = "soukromí|zabezpečení|úplný přístup k disku|místní síť|vývojářské nástroje|démon"
+new_fullscreen_block = "agenti|pracovní prostor|odeslat"
 
 [core.help]
 about = "terminál s podporou multiplexování"
@@ -473,7 +475,7 @@ new_file = "nový soubor"
 cannot_search = "Nelze vyhledávat"
 search_in_project = "Hledat v projektu"
 searching = "Vyhledávání…"
-git_ignored_hidden_binary_and_large_files_are_not = "Soubory ignorované Gitem ani skryté, binární či velké soubory se neprohledávají."
+git_ignored_hidden_binary_and_large_files_are_not = "Soubory ignorované Gitem, skryté, binární a velké se neprohledávají."
 count_more = "+{count} dalších"
 show_all_value1 = "Zobrazit vše ({value1})"
 nothing_matches_query = "Výrazu „{query}“ nic neodpovídá"
@@ -585,7 +587,7 @@ tern_value1 = "Tern {value1}"
 [core.account]
 the_id_token_is_not_a_jwt = "Token id_token není ve formátu JWT"
 the_id_token_names_no_account_sub = "Token id_token neobsahuje identifikátor účtu (sub)"
-the_sign_in_server_s_device_authorization_is_incomplete = "Autorizace zařízení na přihlašovacím serveru není dokončena."
+the_sign_in_server_s_device_authorization_is_incomplete = "Autorizace zařízení na přihlašovacím serveru je neúplná."
 the_code_expired_before_it_was_confirmed = "Platnost kódu vypršela před jeho potvrzením."
 the_sign_in_server_sent_no_refresh_token_or = "Přihlašovací server neposlal obnovovací token ani id_token."
 the_browser_came_back_without_a_code = "Prohlížeč se vrátil bez kódu."

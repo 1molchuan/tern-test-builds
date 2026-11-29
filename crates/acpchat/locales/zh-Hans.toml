@@ -431,7 +431,7 @@ more_hits = "{count, plural, other {另有 {count} 条结果}}"
 tip = "Esc 停止当前轮次 · ⇧Tab 切换模式 · /agent 切换智能体 · @ 附加文件"
 
 [transcript]
-background = "背景"
+background = "后台"
 goal = "目标"
 agent = "智能体"
 output_limit = "已达到输出上限，运行停止"
@@ -454,5 +454,5 @@ encoding = "编码会话索引时出错：{error}"
 [offer]
 title = "在 Tern 中打开 {name}？"
 body = "Tern 可以在此窗格中将 {name} 显示为原生聊天，而不使用其自带的界面。"
-help = "Tern 会记住你的选择。你可以随时在“设置 › 代理”中更改。"
+help = "Tern 会记住你的选择。你可以随时在“设置 › 智能体”中更改。"
 open = "在 Tern 中打开"

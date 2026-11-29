@@ -1,5 +1,5 @@
 [agents]
-all_agents = "{count, plural, one {Visas sąrašas ({count} agentas)} few {Visi {count} agentai} many {Visi agentai ({count} agento)} other {Visi agentai ({count} agentų)}}…"
+all_agents = "{count, plural, other {Visi agentai ({count})…}}"
 all_agents_unspecified = "Visi agentai…"
 already_killed = "Jau nutrauktas"
 cancel = "Atšaukti"
@@ -24,7 +24,7 @@ stop_running_agents = "Sustabdyti veikiančius agentus"
 stops_this_turn_and_the_agents = "Sustabdo šį etapą ir per jį paleistus agentus"
 
 [bar]
-thinking_effort = "Svarstymo intensyvumas"
+thinking_effort = "Mąstymo intensyvumas"
 
 [clock]
 days = "{value} d."
@@ -112,8 +112,8 @@ sources = "Šaltiniai"
 [thoughts]
 copy_thought = "Kopijuoti mintį"
 thought = "Mintis"
-thought_for = "Svarstyta {duration}"
-thought_seconds = "Svarstyta {seconds} s"
+thought_for = "Mąstyta {duration}"
+thought_seconds = "Mąstyta {seconds} s"
 
 [tray]
 agent_recipient = "Rodomas agentas {name}: jam siunčiami jūsų pranešimai · Esc – grįžti į pagrindinį seansą"
@@ -160,7 +160,7 @@ attach = "Pridėti priedą"
 draft_text = "Juodraštis: {draft}"
 main_session = "Pagrindinis"
 message_recipient = "Rašyti žinutę: {name}"
-model_and_thinking_effort_change_them = "Modelis ir svarstymo intensyvumas. Juos keiskite gavę atsakymą į klausimą."
+model_and_thinking_effort_change_them = "Modelis ir mąstymo intensyvumas. Juos keiskite gavę atsakymą į klausimą."
 open_in_editor = "Atverti rengyklėje"
 open_pull_request = "Atverti pakeitimų įtraukimo užklausą Nr. {number}"
 profile_named = "omp profilis {name}"

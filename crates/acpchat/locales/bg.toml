@@ -230,7 +230,7 @@ output = "**Изходни данни**\n\n"
 [overlays_traffic]
 response = "{arrow} #{id} {kind}"
 reply = "отговор"
-acp_log = "Дневник на ACP"
+acp_log = "Журнал на ACP"
 filter_messages = "Филтриране на съобщения…"
 no_traffic_yet = "Все още няма трафик"
 copy = "Копирай"
@@ -431,7 +431,7 @@ more_hits = "{count, plural, one {още {count} резултат} other {още
 tip = "Esc прекъсва текущия ход · ⇧Tab сменя режима · /agent сменя агента · @ прикачва файлове"
 
 [transcript]
-background = "Предистория"
+background = "Фонова задача"
 goal = "Цел"
 agent = "Агент"
 output_limit = "Спряно при достигане на лимита за изходни данни"

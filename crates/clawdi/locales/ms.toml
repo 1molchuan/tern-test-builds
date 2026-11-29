@@ -1,6 +1,6 @@
 [pet]
 title = "Clawdi"
-standalone_error = "Clawdi dibuka dalam Tern: jalankan arahan Haiwan peliharaan desktop dalam palet"
+standalone_error = "Clawdi dibuka dalam Tern: jalankan perintah Haiwan peliharaan desktop dalam palet"
 
 [pet_menu]
 stretch = "Regangan"
@@ -71,9 +71,9 @@ size = "Saiz berus"
 [editor.button]
 clear-all = "Padam semua"
 clear-part = "Padam bahagian"
-delete = "Delete"
-export = "Import"
-import = "Namakan semula"
+delete = "Padam"
+export = "Eksport yang dipilih"
+import = "Import"
 rename = "Namakan semula"
 save = "Simpan"
 save-custom = "Simpan pratetap tersuai"

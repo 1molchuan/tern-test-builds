@@ -1,6 +1,6 @@
 [export]
-input_prompt = "Input [{count}]:"
-output_prompt = "Output[{count}]:"
+input_prompt = "In [{count}]:"
+output_prompt = "Out[{count}]:"
 
 [fields]
 a_cell_s_input = "input sel"

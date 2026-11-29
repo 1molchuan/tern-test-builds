@@ -1,2 +1,2 @@
 [signal]
-synthetic = "keinotekoiset prosessit eivät ota signaaleja vastaan"
+synthetic = "synteettiset prosessit eivät ota vastaan signaaleja"

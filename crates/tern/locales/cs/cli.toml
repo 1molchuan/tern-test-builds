@@ -62,7 +62,7 @@ tern_stopped_unexpectedly = "Tern se neočekávaně ukončil: {info}{report}"
 [cli.device]
 this_device_s_key_is_in_a = "Klíč tohoto zařízení je v klíčence, která je zde zamčená ({error}). Spusťte příkaz v panelu Ternu nebo v terminálu přímo na tomto počítači: z relace SSH nelze klíčenku odemknout"
 this_device_s_key_is_unavailable = "Klíč tohoto zařízení není dostupný: {error}"
-is_encrypted = "{value_1} je v zašifrované podobě"
+is_encrypted = "{value_1} je zašifrovaný"
 
 [cli.docs]
 usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
@@ -154,7 +154,7 @@ omp_not_found_carly_runs_on_omp = "omp nebyl nalezen: Carly vyžaduje omp; nains
 omp_not_found_on_carly_runs_on = "na {value_1} nebyl nalezen omp: Carly ho tam potřebuje; nainstalujte ho z omp.sh"
 
 [cli.plugins_cli]
-catalog_head = "{id} {version} {name} — {blocks, plural, one {{blocks} blok} few {{blocks} bloky} other {{blocks} bloků}}, {lenses, plural, one {{lenses} čočka} few {{lenses} čočky} other {{lenses} čoček}}{window}  "
+catalog_head = "{id} {version} {name} — {blocks, plural, one {{blocks} blok} few {{blocks} bloky} other {{blocks} bloků}}, {lenses, plural, one {{lenses} náhled} few {{lenses} náhledy} other {{lenses} náhledů}}{window}  "
 apply_next_start = "démon neběží; změny se projeví při příštím spuštění"
 ready = "připraveno"
 disabled = "neaktivní"
@@ -446,7 +446,7 @@ override = "přepsání příkazu {id}"
 available = "k dispozici: {value_1}"
 
 [cli.plugins_window_carly]
-plugin_export_timed_out = "vypršel časový limit exportu doplňku"
+plugin_export_timed_out = "vypršel časový limit exportu zásuvného modulu"
 export_value_exceeds_mib = "hodnota exportu přesahuje 1 MiB"
 bytes_cut = "\n[… vynecháno bajtů: {cut}]"
 tern_carly_export_sig_and_doc_need = "tern.carly.export: sig a doc musí mít 1–1024 bajtů"
@@ -455,9 +455,9 @@ plugin_is_not_loaded = "doplněk `{id}` není načten"
 no_export_plugins = "export plugins.{id}.{name} neexistuje"
 plugins_too_many_arguments = "plugins.{id}.{name}: příliš mnoho argumentů"
 export = "export {name}"
-plugin_export_returned_no_answer = "export doplňku nevrátil odpověď"
+plugin_export_returned_no_answer = "export zásuvného modulu nevrátil odpověď"
 lua_call_cancelled = "Volání Lua bylo zrušeno"
-plugin_reloaded_before_answering = "plugin `{value_1}` byl znovu načten, než stihl odpovědět"
+plugin_reloaded_before_answering = "doplněk `{value_1}` byl znovu načten, než stihl odpovědět"
 
 [cli.plugins_window_secrets]
 tern_secrets_set_the_value_is_bytes = "tern.secrets.set: velikost hodnoty v bajtech je {value_1}, což překračuje limit {MAX_VALUE}"
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "Blok {id} je ve dvou skupinách"
 block_is_on_another_host = "Blok {id} je na jiném hostiteli"
 an_empty_group_needs_an_existing_tab = "Prázdná skupina vyžaduje existující kartu"
 block = "Blok `{value_1}`"
+block_has_its_tab_to_itself = "Blok {id} je blok na celou obrazovku, který má kartu jen pro sebe"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Nepodařilo se obnovit jeden blok} few {Nepodařilo se obnovit {count} bloky} other {Nepodařilo se obnovit {count} bloků}}"
@@ -648,7 +649,7 @@ git_block = "Blok Gitu {value_1}"
 in = "{kind} v {value_2}"
 
 [cli.session_control]
-the_window_could_not_take_the_command = "Okno nemohlo přijmout příkaz: {error}"
+the_window_could_not_take_the_command = "okno nemohlo přijmout příkaz: {error}"
 
 [cli.session_file]
 not_a_request = "Nejde o požadavek: {error}"
@@ -667,13 +668,13 @@ disconnected = "Odpojeno: {error}"
 waiting_for_you_to_verify_its_key = "Čeká se na ověření klíče hostitele"
 no_answer_for_a_few_seconds_typing = "Několik sekund bez odpovědi; zadaný text se neztratí"
 reconnecting_attempt = "Obnovuje se připojení (pokus {attempt})…"
-the_connection_closed = "Spojení se uzavřelo"
+the_connection_closed = "spojení se uzavřelo"
 the_host_is_not_connected = "Hostitel není připojený"
 is_not_connected = "{name} není připojen"
 paired_with = "Spárováno s {name}"
 could_not_save_the_host_s_name = "Název hostitele se nepodařilo uložit"
-too_many_hosts = "Příliš mnoho hostitelů"
-permission_denied = "Přístup odepřen"
+too_many_hosts = "příliš mnoho hostitelů"
+permission_denied = "přístup odepřen"
 could_not_pin_its_key = "Klíč hostitele se nepodařilo připnout: {error}"
 could_not_trust = "Hostitele {name} se nepodařilo označit za důvěryhodného"
 could_not_trust_s_new_key = "Nový klíč hostitele {name} se nepodařilo označit za důvěryhodný"
@@ -698,7 +699,7 @@ another_window_left_them_in_no_tab = "Jiné okno je nezařadilo do žádné kart
 
 [cli.session_plugin]
 canvas = "Plátno"
-catalog_problems = "{count, plural, one {{count} rozšíření má potíže} few {{count} rozšíření mají potíže} other {{count} rozšíření má potíže}}"
+catalog_problems = "{count, plural, one {{count} rozšíření má potíže} few {{count} rozšíření mají potíže} many {{count} rozšíření má potíže} other {{count} rozšíření má potíže}}"
 no_plugin_on_defines_block_type = "Na hostiteli {name} žádné rozšíření nedefinuje typ bloku {kind}"
 could_not_open_the_block = "Blok se nepodařilo otevřít"
 no_block_type_on_this_host = "Na tomto hostiteli není typ bloku {value_1}"
@@ -735,7 +736,7 @@ seek_before_the_start = "Posun před začátek"
 
 [cli.usage]
 error_json = "nejde o JSON: {detail}"
-error_not_object = "nejde o přehled využití: chybí objekt JSON"
+error_not_object = "nejde o přehled využití: JSON není objekt"
 omp_disabled_its_credentials = "omp deaktivoval své přihlašovací údaje"
 can_t_run_omp = "nelze spustit omp"
 omp_usage_stopped = "zjišťování využití v omp se zastavilo"
@@ -755,6 +756,7 @@ canvas = "Plátno"
 screen = "Obrazovka"
 carly = "Carly"
 new_block = "Nový blok"
+fullscreen = "Celá obrazovka"
 
 [cli.sealed]
 error_random = "chybí náhodná jednorázová hodnota"

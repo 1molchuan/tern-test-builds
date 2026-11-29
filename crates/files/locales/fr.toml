@@ -12,8 +12,8 @@ copy = "Impossible de copier « {path} »"
 copy_into_itself = "Impossible de copier « {name} » dans lui-même"
 not_in_trash = '« {name} » n’est plus dans la corbeille'
 special_file = "Impossible de copier un fichier spécial"
-already_exists = '"{name}" existe déjà'
-no_longer_exists = '"{name}" n’existe plus'
+already_exists = "« {name} » existe déjà"
+no_longer_exists = "« {name} » n’existe plus"
 
 [listing]
 permission_denied = "Accès non autorisé"

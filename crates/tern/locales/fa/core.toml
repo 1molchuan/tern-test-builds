@@ -254,6 +254,7 @@ move_tab_up = "انتقال زبانه به بالا"
 move_tab_down = "انتقال زبانه به پایین"
 stop_recording = "توقف ضبط"
 finish_profiling = "پایان ثبت نمایهٔ عملکرد"
+new_fullscreen_block = "بلوک تمام‌صفحهٔ جدید"
 
 [core.command_keywords]
 new_carly_block = "گفت‌وگو|پیام‌ها|دستیار"
@@ -283,6 +284,7 @@ check_abkit_updates = "webkit|موتور وب|مرورگر|نمای وب"
 stop_managing_abkit = "webkit|موتور وب|مرورگر|نمای وب"
 record_pane = "ضبط|ضبط‌شده|کلیپ|پخش|ضبط صفحه|asciinema|هم‌رسانی|پخش زنده"
 macos_permissions = "حریم خصوصی|امنیت|دسترسی کامل به دیسک|شبکهٔ محلی|ابزارهای توسعه‌دهنده|سرویس پس‌زمینه"
+new_fullscreen_block = "عامل‌ها|فضای کاری|ارسال"
 
 [core.help]
 about = "پایانه‌ای برای مدیریت هم‌زمان چند نشست"
@@ -355,7 +357,7 @@ panes = "{cwd} · {count, plural, one {# بخش} other {# بخش}}"
 value1_gb = "{value1} GB"
 mib_mb = "{mib} MB"
 n_vcpu = "{n} vCPU"
-limited_to_l = ", محدود به {l}"
+limited_to_l = "، محدود به {l}"
 limited_to_limited = "محدود به {limited}"
 run_a_command_value1 = "اجرای یک فرمان…  {value1}"
 
@@ -407,7 +409,7 @@ send_to_cloud = "ارسال به ابر"
 small = "کوچک"
 default = "پیش‌فرض"
 large = "بزرگ"
-recommended = ", پیشنهادی"
+recommended = "، پیشنهادی"
 off = "خاموش"
 rename_tab = "تغییر نام زبانه…"
 move_tab_to_session = "انتقال زبانه به نشست"
@@ -433,7 +435,7 @@ could_not_save_the_host_s_name = "نام میزبان ذخیره نشد"
 close_tabs = "{count, plural, other {بستن # زبانه}}"
 send_to_cloud_on_a_value1_machine = "ارسال به ابر روی دستگاهی از نوع {value1}"
 value1_vcpu = "{value1} vCPU"
-send_to_cloud_on_a_value1_machine_value2_cue = "ارسال به ابر روی دستگاهی از نوع {value1}, {value2}{cue}"
+send_to_cloud_on_a_value1_machine_value2_cue = "ارسال به ابر روی دستگاهی از نوع {value1}، {value2}{cue}"
 
 [core.palette]
 nav_hint = "جابه‌جایی"
@@ -509,7 +511,7 @@ search_project_help = "متن را در فایل‌های پروژهٔ بخش ف
 
 [core.account_view]
 tern_works_without_an_account_signed_in_it_keeps = "Tern بدون حساب هم کار می‌کند. پس از ورود، خودش را به‌روز نگه می‌دارد و کارها را به Stencil Cloud می‌فرستد. بعداً می‌توانید از طریق پالت وارد شوید."
-signing_in_needs_tern_for_the_desktop = "برای ورود به نسخهٔ دسکتاپ Tern نیاز دارید."
+signing_in_needs_tern_for_the_desktop = "ورود فقط در نسخهٔ دسکتاپ Tern امکان‌پذیر است."
 tern_isn_t_ready_to_sign_in_yet_try = "Tern هنوز برای ورود آماده نیست. چند لحظهٔ دیگر دوباره امتحان کنید."
 the_account_worker_is_not_running = "پردازشگر حساب در حال اجرا نیست."
 the_browser_didn_t_come_back_within_10_minutes = "تا ۱۰ دقیقه پاسخی از مرورگر دریافت نشد."

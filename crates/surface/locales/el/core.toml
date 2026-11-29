@@ -1,5 +1,5 @@
 [agents]
-all_agents = "Όλοι οι {count, plural, other {{count} πράκτορες}}…"
+all_agents = "{count, plural, one {Ο # πράκτορας} other {Όλοι οι # πράκτορες}}…"
 all_agents_unspecified = "Όλοι οι πράκτορες…"
 already_killed = "Έχει ήδη τερματιστεί"
 cancel = "Άκυρο"
@@ -163,7 +163,7 @@ message_recipient = "Μήνυμα σε {name}"
 model_and_thinking_effort_change_them = "Μοντέλο και προσπάθεια σκέψης· άλλαξέ τα αφού απαντηθεί η ερώτηση"
 open_in_editor = "Άνοιγμα στον επεξεργαστή"
 open_pull_request = "Αίτημα ενσωμάτωσης #{number}: άνοιξέ το"
-profile_named = "Προφίλ OMP {name}"
+profile_named = "Προφίλ omp {name}"
 pull_request = "Αίτημα ενσωμάτωσης #{number}"
 
 [view_lifecycle]

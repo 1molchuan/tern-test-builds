@@ -1,7 +1,7 @@
 [command]
 empty_line = "baris kosong"
 spelling = "semak ejaan medan teks dokumen sasaran menggunakan kamus yang menganggap hanya perkataan WORD salah eja (GUESS: cadangan ejaan; off: jangan semak ejaan)"
-unknown = "{command}: bukan arahan stencil-spelling"
+unknown = "{command}: bukan perintah stencil-spelling"
 
 [menu]
 ignore = "Abaikan Ejaan"

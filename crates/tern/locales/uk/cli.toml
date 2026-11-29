@@ -124,7 +124,7 @@ development_build = "{VERSION} · Збірка для розробки"
 cannot_find_tern_to_start_the_tab = "не вдалося знайти tern, щоб запустити пісочницю вкладки: {e}"
 
 [cli.managed]
-the_build_service_s_answer_is_not = "У відповіді служби збирання немає збірки {name}: {e}"
+the_build_service_s_answer_is_not = "Відповідь служби збирання не є збіркою {name}: {e}"
 the_build_service_named_an_version_tern = "Служба збирання вказала версію {name}, яку Tern не може записати."
 the_build_service_sent_no_sha_for = "Служба збирання не надіслала SHA-256 для {name}."
 could_not_reach = "Не вдалося зв’язатися з {base}: {e}"
@@ -304,7 +304,7 @@ unknown_how = "невідоме значення how `{name}`"
 [cli.plugins_cx_notebook]
 could_not_open_notebook = "не вдалося відкрити блокнот"
 notebook_run_needs_exactly_one_of_cell = "для notebook.run потрібно вказати лише одне з двох: cell або all=true"
-cell_kinds_code_markdown_raw = "типи комірок: code, markdown, raw"
+cell_kinds_code_markdown_raw = "типи клітинок: code, markdown, raw"
 
 [cli.plugins_cx_places]
 host_disconnected = "хост від’єднано"
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "блок {id} є у двох групах"
 block_is_on_another_host = "блок {id} розміщено на іншому хості"
 an_empty_group_needs_an_existing_tab = "для порожньої групи потрібна наявна вкладка"
 block = "блок `{value_1}`"
+block_has_its_tab_to_itself = "блок {id} є повноекранним блоком, тож займає окрему вкладку"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Не вдалося відновити {count} блок} few {Не вдалося відновити {count} блоки} many {Не вдалося відновити {count} блоків} other {Не вдалося відновити {count} блока}}"
@@ -755,6 +756,7 @@ canvas = "Полотно"
 screen = "Екран"
 carly = "Carly"
 new_block = "Новий блок"
+fullscreen = "Повноекранний режим"
 
 [cli.sealed]
 error_random = "немає випадкового значення nonce"

@@ -204,7 +204,7 @@ problems = "{count} {count, plural, one {problém} few {problémy} other {probl�
 warnings = "{count} {count, plural, one {varování} few {varování} other {varování}}"
 
 [docs]
-active = "Aktivita"
+active = "Aktivní"
 boot = "Start systému"
 boot_id = "Start systému {id}"
 cgroup = "CGroup "
@@ -414,7 +414,7 @@ path = "Cesta"
 
 [system]
 command = "Příkaz"
-formulae = "Recepty"
+formulae = "Formule"
 installed = "Nainstalováno"
 latest = "Nejnovější"
 local = "Místní"

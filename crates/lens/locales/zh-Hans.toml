@@ -403,7 +403,7 @@ generated = "已生成 "
 output = "输出"
 profile = " 构建配置"
 running = "正在运行 "
-with_more_than_one_version = "{several} 有多个版本"
+with_more_than_one_version = "{several} 个包有多个版本"
 
 [search]
 match_tally = "{matches} {matches, plural, other {处匹配}}，分布在 {files} {files, plural, other {个文件中}}"

@@ -3,7 +3,7 @@ executable = "{path} не указывает на исполняемый фай�
 helper = "Для {helper} укажите исполняемый файл: --helper PATH"
 icon = "Значок документа {path}: {error}"
 not_a_bundle = "{path} существует, но не является пакетом приложения"
-not_a_file = "Не является файлом"
+not_a_file = "не является файлом"
 write = "{path}: {error}"
 
 [cli]
@@ -22,11 +22,11 @@ bundle_file = "bundle: {file}: {error}"
 bundle_icon = "bundle: значок приложения можно встроить только в сборку для macOS; укажите файл .icns через --icns FILE"
 bundle_macos_only = "bundle: пакет приложения содержит исполняемый файл macOS; укажите сборку для macOS через --exe PATH"
 bundle_written = "{app}: записан файл {path} ({id} {version})"
-current_handler = "Это приложение"
+current_handler = "это приложение"
 failure = "{app}: {error}"
 help_arguments = "help не принимает аргументы: {arguments}"
 missing_flag_value = "Для {flag} требуется значение"
-other_handler = "Другое приложение (или никакое)"
+other_handler = "другое приложение (или никакое)"
 registered = "Зарегистрировано"
 unregistered = "Регистрация отменена"
 usage = "Использование: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
@@ -54,7 +54,7 @@ expected_number = "{command}: для {what} ожидалось число, по�
 expected_one = "Ожидалось {last}"
 expected_switch = "{command}: ожидалось on|off, получено: {value}"
 invalid_argument = "{command}<{name}>: {error} (получено: {text})"
-nothing = "Ничего"
+nothing = "ничего"
 unterminated_string = "Незакрытая строка"
 
 [hung_gpu]

@@ -7,7 +7,7 @@ outdent = "ลดการเยื้อง"
 [markdown_status]
 blocks_selected = "{count, plural, other {เลือก {count} บล็อก}}"
 caret = "{kind} · บรรทัด {line}, คอลัมน์ {column}"
-selected = "{kind} · เลือก {count} รายการ"
+selected = "{kind} · เลือก {count} อักขระ"
 
 [markdown_block]
 diagram = "แผนภาพ"
@@ -19,7 +19,7 @@ table = "ตาราง"
 text = "ข้อความ"
 to_do = "สิ่งที่ต้องทำ"
 list_item = "รายการในลิสต์"
-quote = "ข้อความอ้างอิง"
+quote = "เครื่องหมายอัญประกาศ"
 callout = "กล่องเน้นข้อความ"
 heading_1 = "หัวเรื่องระดับ 1"
 heading_2 = "หัวเรื่องระดับ 2"

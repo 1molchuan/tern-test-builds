@@ -1,12 +1,12 @@
 [manifest]
-relative_path = "{field} {path} måste vara en relativ sökväg inom insticksprogrammet"
+relative_path = "{field} {path} måste vara en relativ sökväg inom tillägget"
 entry_extension = "{field} {path} måste vara en .luau- eller .lua-fil"
 manifest_size = "plugin.toml är större än 64 KiB"
 missing_schema = "schema saknas"
 unsupported_schema = "schemat {schema} stöds inte"
 integer_schema = "schema måste vara ett heltal"
 invalid_id = "ogiltigt id {id} (1–32 tecken: gemener, siffror och bindestreck)"
-reserved_id = "insticksprogrammets id \"tern\" är reserverat för inbyggda block"
+reserved_id = "tilläggets id \"tern\" är reserverat för inbyggda block"
 name_length = "namnet måste vara 1–64 tecken långt"
 needs_entry = "en host- eller window-post krävs"
 blocks_need_host = "block kräver en host-post"
@@ -18,7 +18,7 @@ duplicate_lens_id = "lins-id {id} förekommer flera gånger"
 lens_missing_pattern = "linsen {id} kräver minst ett matchningsmönster"
 invalid_locale = "{field} {tag} måste vara en giltig språktagg"
 duplicate_id = "id {id} förekommer flera gånger"
-too_many_plugins = "för många insticksprogram"
+too_many_plugins = "för många tillägg"
 read_link = "kan inte läsa länken: {error}"
 relative_link = "länkmålet {target} är inte en absolut sökväg"
 link_not_dir = "länkmålet {target} är inte en katalog"
@@ -29,8 +29,8 @@ read_style = "kan inte läsa stilen {style}: {error}"
 styles_size = "stilarna är större än 256 KiB"
 
 [i18n]
-relative_dir = "tern.i18n.load_dir: {path} måste vara en relativ sökväg inom insticksprogrammet"
-outside_package = "tern.i18n.load_dir: {path} pekar utanför insticksprogrammet"
+relative_dir = "tern.i18n.load_dir: {path} måste vara en relativ sökväg inom tillägget"
+outside_package = "tern.i18n.load_dir: {path} pekar utanför tillägget"
 too_many_files = "tern.i18n.load_dir: fler än 64 språkfiler"
 catalog_error = "tern.i18n.load_dir {path}: {error}"
 invalid_locale = "tern.i18n: ogiltig språkinställning {tag}"
@@ -45,7 +45,7 @@ duplicate_locale = "tern.i18n.load: samma språkinställning förekommer flera g
 
 [vm]
 hard_slice = "tern: lua överskred den absoluta tidsgränsen på {ms} ms per körpass"
-hook_failed = "Insticksprogrammet {plugin}: {hook} misslyckades"
+hook_failed = "Tillägget {plugin}: {hook} misslyckades"
 read_entry = "kan inte läsa {path}: {error}"
 paused_hook = "tern: {hook} pausas i {seconds} s efter att ha överskridit sin tidsgräns"
 lua_budget = "tern: {hook} överskred tidsgränsen på {ms} ms"
@@ -53,8 +53,8 @@ cpu_budget = "tern: {hook} överskred gränsen på {ms} ms CPU-tid, inklusive an
 wall_budget = "tern: {hook} överskred gränsen på {ms} ms i förfluten tid, inklusive blockerade anrop till inbyggd kod"
 
 [host]
-worker_stopped = "insticksprogrammets arbetsprocess har stannat"
-worker_start = "kan inte starta insticksprogrammets arbetsprocess: {error}"
+worker_stopped = "tilläggets arbetsprocess har stannat"
+worker_start = "kan inte starta tilläggets arbetsprocess: {error}"
 no_block = "blocktypen {kind} finns inte på den här värden"
 missing_block = "blocket {id} deklareras i plugin.toml men definieras inte med tern.block.define"
 missing_lens = "linsen {id} deklareras i plugin.toml men definieras inte med tern.lens.define"
@@ -70,7 +70,7 @@ sleep_too_large = "tern.sleep: väntetiden är för lång"
 
 [timer]
 invalid_time = "tern.timer: ms måste vara ändligt"
-plugin_gone = "insticksprogrammet finns inte längre"
+plugin_gone = "tillägget finns inte längre"
 too_large = "tern.timer: ms är för stort"
 
 [process]

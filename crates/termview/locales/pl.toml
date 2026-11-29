@@ -9,15 +9,15 @@ turn = "tura {count}"
 turn_of = "tura {turn} z {total}"
 
 [prompt]
-toolbar = "Podpowiedzi"
+toolbar = "Prompty"
 previous = "Poprzedni prompt"
 next = "Następny prompt"
 live = "Na żywo"
 new_lines = "{count} nowych"
 failed = "Polecenie nie powiodło się"
 failed_actions = "Polecenie nie powiodło się: więcej działań"
-fold = "{count, plural, one {{digits} wiersz · Złóż} few {{digits} wiersze · Złóż} many {{digits} wierszy · Złóż} other {{digits} wiersza · Złóż}}"
-unfold = "{count, plural, one {{digits} wiersz zwinięty · Rozłóż} few {{digits} wiersze zwinięte · Rozłóż} many {{digits} wierszy zwiniętych · Rozłóż} other {{digits} wiersza zwiniętego · Rozłóż}}"
+fold = "{count, plural, one {{digits} wiersz · Zwiń} few {{digits} wiersze · Zwiń} many {{digits} wierszy · Zwiń} other {{digits} wiersza · Zwiń}}"
+unfold = "{count, plural, one {{digits} wiersz zwinięty · Rozwiń} few {{digits} wiersze zwinięte · Rozwiń} many {{digits} wierszy zwiniętych · Rozwiń} other {{digits} wiersza zwiniętego · Rozwiń}}"
 status_duration = "{status} · {duration}"
 
 [duration]

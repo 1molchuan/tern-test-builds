@@ -166,12 +166,12 @@ local_api = "LocalAPI בכתובת {at}: {error}"
 malformed = "תגובה בפורמט לא תקין: {head}"
 no_json = "אין JSON בתגובה: {head}"
 no_principal = "לצד השני בחיבור אין פרטי התחברות או תגית"
-not_installed = "אין התקנת קו גודל זנב (אין מקומי, אין CLI)"
+not_installed = "Tailscale אינו מותקן (אין LocalAPI ואין CLI)"
 timeout = "תם הזמן הקצוב להמתנה ל-tailscale"
 too_large = "התגובה גדולה מדי"
 
 [tls]
-no_exporter = "אין חומר מפתוח לחיבור הזה"
+no_exporter = "אין חומר מפתחות לחיבור הזה"
 
 [way]
 connect = "לא ניתן לפתוח חיבור"

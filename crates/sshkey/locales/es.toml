@@ -1,5 +1,5 @@
 [error]
-malformed = "datos SSH mal formados"
+malformed = "datos SSH malformados"
 unsupported = "no se admiten claves {algorithm}"
 encrypted = "cifrado"
 security-key = "las llaves de seguridad firman mediante ssh-agent"

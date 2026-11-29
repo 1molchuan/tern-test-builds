@@ -1,5 +1,5 @@
 [export]
-input_prompt = "In\u00A0[{count}]:"
+input_prompt = "In [{count}]:"
 output_prompt = "Out[{count}]:"
 
 [fields]
@@ -19,7 +19,7 @@ expected_string_line = "{what} มีบรรทัดที่ไม่ใช�
 expected_text = "{what} ไม่ใช่ข้อความ"
 invalid_attachment = "ไฟล์แนบ {name} ไม่ใช่ชุดข้อมูล MIME"
 invalid_cells = "cells ไม่ใช่รายการ"
-invalid_count = "จำนวนครั้งที่รันไม่ใช่ค่าที่ใช้เป็นตัวนับได้"
+invalid_count = "จำนวนครั้งที่รันไม่ใช่ตัวเลขนับ"
 invalid_output = "เอาต์พุตไม่ใช่ออบเจ็กต์"
 invalid_root = "ข้อมูลระดับบนสุดไม่ใช่ออบเจ็กต์"
 invalid_version = "nbformat ไม่ใช่หมายเลขเวอร์ชัน"

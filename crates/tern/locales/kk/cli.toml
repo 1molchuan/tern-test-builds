@@ -2,8 +2,8 @@
 connection_refused = "Қосылым қабылданбады"
 
 [cli.acp_args]
-usage = "Қолданылуы: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
-typed_needs_command = "--typed= параметріне терілген пәрменді көрсетіңіз"
+usage = "қолданылуы: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
+typed_needs_command = "--typed= параметріне терілген пәрменді көрсету қажет"
 handoff_requires_fork = "--handoff параметрі --fork параметрімен бірге қолданылады"
 needs_a_value = "{flag} параметріне мән қажет"
 is_no_handoff_token = "{token} беру токені емес"
@@ -18,8 +18,8 @@ handoff_file_has_no_name = "Тармақталған сеансты беру м�
 fork_needs_mac_or_linux = "Сеансты тармақтау үшін macOS немесе Linux қажет"
 outside_tern_pane = "Tern тақтасының ішінде емес"
 can_t_hand_the_fork_over = "Тармақталған сеансты беру мүмкін емес: {error}"
-can_t_reach_tern = "Tern-мен байланысу мүмкін емес: {error}"
-can_t_reach_tern_2 = "Tern-мен байланысу мүмкін емес: {value_1}"
+can_t_reach_tern = "Tern-ге қосылу мүмкін емес: {error}"
+can_t_reach_tern_2 = "Tern-ге қосылу мүмкін емес: {value_1}"
 tern_didn_t_answer = "Tern жауап бермеді: {value_1}"
 tern_didn_t_answer_the_fork = "Tern тармақтау сұрауына жауап бермеді: {value_1}"
 not_a_json_object = "JSON нысаны емес"
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "{id} блогы екі топта да бар"
 block_is_on_another_host = "{id} блогы басқа хостта"
 an_empty_group_needs_an_existing_tab = "бос топқа бұрыннан бар қойынды қажет"
 block = "`{value_1}` блогы"
+block_has_its_tab_to_itself = "{id} блогы — толық экранды блок, оның қойындысы жеке"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Бір блокты қалпына келтіру мүмкін болмады} other {{count} блокты қалпына келтіру мүмкін болмады}}"
@@ -755,6 +756,7 @@ canvas = "Кенеп"
 screen = "Экран"
 carly = "Carly"
 new_block = "Жаңа блок"
+fullscreen = "Толық экран"
 
 [cli.sealed]
 error_random = "Кездейсоқ nonce мәні жоқ"

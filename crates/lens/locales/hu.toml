@@ -427,7 +427,7 @@ remote = "Távoli"
 state = "Állapot"
 swap = "Lapozóterület"
 time = "Idő"
-up = "Fel"
+up = "Üzemidő"
 users = "Felhasználók"
 versions = "Verziók"
 

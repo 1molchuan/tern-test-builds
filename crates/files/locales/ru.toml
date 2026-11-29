@@ -19,7 +19,7 @@ no_longer_exists = "«{name}» больше не существует"
 permission_denied = "Нет доступа"
 not_found = "Файл или каталог не найден"
 not_a_folder = "Не папка"
-loop = "Цикл"
+loop = "Циклическая ссылка"
 
 [protocol]
 malformed = "Неверный формат файлового сообщения"

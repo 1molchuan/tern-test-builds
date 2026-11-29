@@ -71,7 +71,7 @@ size = "برش کا سائز"
 [editor.button]
 clear-all = "سب صاف کریں"
 clear-part = "حصہ صاف کریں"
-delete = "Delete"
+delete = "حذف کریں"
 export = "منتخب اشیا برآمد کریں"
 import = "درآمد کریں"
 rename = "نام بدلیں"

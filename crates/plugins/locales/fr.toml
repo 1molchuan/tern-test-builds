@@ -1,12 +1,12 @@
 [manifest]
-relative_path = '{field} {path} doit être un chemin relatif à l’intérieur du plugin'
+relative_path = '{field} {path} doit être un chemin relatif à l’intérieur de l’extension'
 entry_extension = '{field} {path} doit être un fichier .luau ou .lua'
 manifest_size = 'plugin.toml dépasse 64 Kio'
 missing_schema = 'Schéma manquant'
 unsupported_schema = 'Schéma {schema} non pris en charge'
 integer_schema = 'Le schéma doit être un entier'
 invalid_id = 'Identifiant {id} non valide (1 à 32 caractères : lettres minuscules, chiffres et tirets)'
-reserved_id = 'L’identifiant de plugin "tern" est réservé aux blocs natifs'
+reserved_id = 'L’identifiant d’extension "tern" est réservé aux blocs natifs'
 name_length = 'Le nom doit comporter de 1 à 64 caractères'
 needs_entry = 'Une entrée host ou window est requise'
 blocks_need_host = 'Les blocs nécessitent une entrée host'
@@ -18,7 +18,7 @@ duplicate_lens_id = 'Identifiant de lentille {id} en double'
 lens_missing_pattern = 'La lentille {id} nécessite au moins un motif de correspondance'
 invalid_locale = '{field} {tag} doit être une balise de langue valide'
 duplicate_id = 'identifiant {id} en double'
-too_many_plugins = 'Trop de plugins'
+too_many_plugins = 'Trop d’extensions'
 read_link = 'Impossible de lire le lien : {error}'
 relative_link = 'La cible du lien {target} n’est pas un chemin absolu'
 link_not_dir = 'La cible du lien {target} n’est pas un dossier'
@@ -29,8 +29,8 @@ read_style = 'Impossible de lire le style {style} : {error}'
 styles_size = 'La taille des styles dépasse 256 Kio'
 
 [i18n]
-relative_dir = 'tern.i18n.load_dir : {path} doit être un chemin relatif à l’intérieur du plugin'
-outside_package = 'tern.i18n.load_dir : {path} pointe hors du plugin'
+relative_dir = 'tern.i18n.load_dir : {path} doit être un chemin relatif à l’intérieur de l’extension'
+outside_package = 'tern.i18n.load_dir : {path} pointe hors de l’extension'
 too_many_files = 'tern.i18n.load_dir : plus de 64 fichiers de paramètres régionaux'
 catalog_error = 'tern.i18n.load_dir {path} : {error}'
 invalid_locale = 'tern.i18n : paramètre régional {tag} non valide'
@@ -45,7 +45,7 @@ duplicate_locale = 'tern.i18n.load : paramètre régional en double'
 
 [vm]
 hard_slice = 'tern : Lua a dépassé la limite stricte de {ms} ms par tranche d’exécution'
-hook_failed = 'Plugin {plugin} : échec de {hook}'
+hook_failed = 'Extension {plugin} : échec de {hook}'
 read_entry = 'impossible de lire {path} : {error}'
 paused_hook = 'tern : {hook} est suspendu pendant {seconds} s pour avoir dépassé le temps imparti'
 lua_budget = 'tern : {hook} a dépassé la limite de {ms} ms'
@@ -53,8 +53,8 @@ cpu_budget = 'tern : {hook} a dépassé la limite de {ms} ms de temps CPU, appel
 wall_budget = 'tern : {hook} a dépassé la limite de {ms} ms de temps écoulé, appels natifs bloqués compris'
 
 [host]
-worker_stopped = "Le worker du plugin s’est arrêté"
-worker_start = "Impossible de démarrer le worker du plugin : {error}"
+worker_stopped = "Le worker de l’extension s’est arrêté"
+worker_start = "Impossible de démarrer le worker de l’extension : {error}"
 no_block = 'Aucun bloc de type {kind} sur cet hôte'
 missing_block = 'Le bloc {id} est déclaré dans plugin.toml, mais n’est pas défini avec tern.block.define'
 missing_lens = 'La lentille {id} est déclarée dans plugin.toml, mais n’est pas définie avec tern.lens.define'
@@ -70,7 +70,7 @@ sleep_too_large = "tern.sleep: la durée est trop longue"
 
 [timer]
 invalid_time = "tern.timer: ms doit être fini"
-plugin_gone = "le plugin n’est plus disponible"
+plugin_gone = "l’extension n’est plus disponible"
 too_large = "tern.timer: la valeur de ms est trop élevée"
 
 [process]
@@ -123,22 +123,22 @@ status_multiline = "msg doit tenir sur une seule ligne et ne contenir aucun cara
 
 [canvas]
 string_field = 'le champ {key} du canevas doit être une chaîne'
-state_field = 'le champ {key} est requis dans l’état du canevas'
-invalid_path = 'chemin de canevas non valide : {path}'
-unknown_path = 'chemin de canevas inconnu : {path}'
-unknown_parent = 'parent du canevas inconnu dans {path}'
-unknown_kind = 'type de canevas inconnu : {kind}'
-unsupported_kind = 'le type de canevas {kind} n’est pas pris en charge'
-missing_view = 'le canevas n’a aucune vue à mettre à jour'
-replacement_node = 'le canevas doit être remplacé par un nœud'
-props_table = 'les propriétés du canevas doivent former une table'
+state_field = "le champ {key} est requis dans l’état du canvas"
+invalid_path = "chemin de canvas non valide : {path}"
+unknown_path = "chemin de canvas inconnu : {path}"
+unknown_parent = "parent du canvas inconnu dans {path}"
+unknown_kind = "type de canvas inconnu : {kind}"
+unsupported_kind = "le type de canvas {kind} n’est pas pris en charge"
+missing_view = "le canvas n’a aucune vue à mettre à jour"
+replacement_node = "le canvas doit être remplacé par un nœud"
+props_table = "les propriétés du canvas doivent former une table"
 change_size = "La modification du canvas dépasse 256 Kio"
 change_md_and_view = "La modification du canvas ne peut pas contenir à la fois md et view"
 state_version = "Version de l’état du canvas non prise en charge"
 owner_mismatch = "Le propriétaire du canvas ne correspond pas"
 root_key = "La clé racine __canvas du canvas est réservée"
 set_null = "Pour supprimer une entrée du canvas avec set, utiliser false plutôt que null"
-owner_id = "Le propriétaire du canvas doit être un identifiant de plug-in ou carly"
+owner_id = "Le propriétaire du canvas doit être un identifiant de plugin ou carly"
 title_limit = "Le titre du canvas dépasse 80 caractères"
 about_limit = "Le champ about du canvas dépasse 2 000 caractères"
 node_limit = "Le canvas contient plus de 2 000 nœuds"

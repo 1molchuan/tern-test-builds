@@ -71,7 +71,7 @@ size = "බුරුසුවේ ප්‍රමාණය"
 [editor.button]
 clear-all = "සියල්ල ඉවත් කරන්න"
 clear-part = "කොටසේ ලප මකන්න"
-delete = "Delete"
+delete = "මකන්න"
 export = "තෝරාගත් ඒවා නිර්යාත කරන්න"
 import = "ආයාත කරන්න"
 rename = "නම වෙනස් කරන්න"

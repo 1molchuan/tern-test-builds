@@ -39,14 +39,14 @@ short_minutes = "{minutes}dk {seconds}sn"
 tenths = "{seconds}sn"
 
 [dino]
-game_over_space_or_click_to = "Oyun bitti · Space, ↑ veya yeniden denemek için tıkla"
-game_over_tap_to_try_again = "Oyun bitti · Yeniden denemek için dokun"
-jump_the_cacti_duck_under_the = "Kaktüslerin üzerinden atla. Pterodaktillerin altına eğil."
-space_jump_hold_duck_click_to = "Space / ↑ zıpla · eğilmek için ↓ basılı tut · Başlamak, zıplamak veya yeniden başlatmak için tıkla"
+game_over_space_or_click_to = "Oyun bitti · Yeniden denemek için Space, ↑ veya tıklayın"
+game_over_tap_to_try_again = "Oyun bitti · Yeniden denemek için dokunun"
+jump_the_cacti_duck_under_the = "Kaktüslerin üzerinden atlayın. Pterodaktillerin altından eğilerek geçin."
+space_jump_hold_duck_click_to = "Space / ↑ zıplar · ↓ basılı tutun: eğilir · Başlatmak, zıplamak veya yeniden başlatmak için tıklayın"
 t_rex_runner = "T-rex koşucusu"
-take_a_breather_press_space_or = "Mola ver. Koşmak için Space veya ↑ tuşuna bas."
-take_a_breather_tap_the_track = "Mola ver. Koşmak için parkura dokun."
-tap_to_jump_hold_to_duck = "Zıplamak için dokun · eğilmek için basılı tut"
+take_a_breather_press_space_or = "Mola verin. Koşmak için Space veya ↑ tuşuna basın."
+take_a_breather_tap_the_track = "Mola verin. Koşmak için parkura dokunun."
+tap_to_jump_hold_to_duck = "Zıplamak için dokunun · eğilmek için basılı tutun"
 
 [fold]
 fold_the_work = "Çalışmayı katla  ⏎"
@@ -90,8 +90,8 @@ previous_match = "Önceki eşleşme"
 reading = "Okunuyor…"
 run = "Çalıştır"
 unified_diff = " · birleşik diff"
-wrap = "Kaydır ✓"
-wrap_off = "Kaydır"
+wrap = "Satır sar ✓"
+wrap_off = "Satır sar"
 
 [rewind]
 branches = "Dallar"
@@ -116,7 +116,7 @@ thought_for = "{duration} boyunca düşündü"
 thought_seconds = "{seconds}sn düşündü"
 
 [tray]
-agent_recipient = "{name} görüntüleniyor: gönderdiklerin ona gider · Esc Ana'ya döner"
+agent_recipient = "{name} görüntüleniyor: gönderdikleriniz ona gider · Esc Ana'ya döner"
 agents_and_jobs = "Aracılar ve işler"
 back_to_main_esc = "Ana'ya dön · Esc"
 cancel = "İptal"
@@ -133,7 +133,7 @@ show_more_cards = "{count, plural, other {{count} tane daha: kartları göster}}
 stop = "Durdur"
 
 [view]
-ahead = " · {refname}'e göre {ahead} ileride"
+ahead = " · {refname}'e göre {ahead} önde"
 behind = " · {refname}'e göre {behind} geride"
 clean = " · temiz"
 conflicted = "{count, plural, other {{count} çakışan}}"
@@ -156,7 +156,7 @@ wide = "Geniş"
 copy = "Kopyala"
 
 [view_composer]
-attach = "Ekle"
+attach = "Dosya ekle"
 draft_text = "Taslak: {draft}"
 main_session = "Ana"
 message_recipient = "Mesaj: {name}"
@@ -171,4 +171,4 @@ aw_snap = "Hay aksi!"
 reload = "Yeniden yükle"
 reload_this_pane = "Bu bölmeyi yeniden yükle"
 the_shell_s_session_and_scrollback = "; kabuğun oturumu ve kaydırma geçmişi korunur"
-this_pane_crashed_reload_it_to = "Bu bölme çöktü. Yeniden denemek için yeniden yükleyin."
+this_pane_crashed_reload_it_to = "Bu bölme çöktü. Yeniden denemek için yeniden yükleyin"

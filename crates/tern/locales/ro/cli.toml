@@ -30,7 +30,7 @@ no_home_directory = "tern acp: nu există un director personal în care să fie 
 handoff_gone = "tern acp: datele de transfer ale sesiunii ramificate nu mai sunt disponibile; repetă ramificarea"
 tern_acp = "tern acp: {error}"
 tern_acp_no_agent_named_settings_agents = "tern acp: nu există niciun agent cu numele {id} (Configurări › Agenți)"
-tern_acp_s_chat_needs_a_tern = "tern acp: conversația cu {name} necesită un panou Tern, în afara tmux, screen sau zellij"
+tern_acp_s_chat_needs_a_tern = "tern acp: conversația cu {name} necesită un panou Tern (nu funcționează în tmux, screen sau zellij)"
 tern_acp_has_no_interface_of_its = "tern acp: {name} nu are o interfață proprie"
 tern_acp_no_working_directory = "tern acp: nu există un director de lucru: {error}"
 tern_acp_cannot_find_tern_itself = "tern acp: executabilul tern nu a fost găsit: {error}"
@@ -65,17 +65,17 @@ this_device_s_key_is_unavailable = "Cheia acestui dispozitiv nu este disponibil�
 is_encrypted = "{value_1} este criptat"
 
 [cli.docs]
-usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
-help = "Manualul Tern, inclus. `tern docs` listează paginile sale, `tern docs PAGE` afișează una (o cale precum guide/remote, sau un titlu), iar `tern docs search WORD…` găsește secțiunile care conțin fiecare cuvânt (cel mult 20 dacă --limit nu specifică altfel). --json afișează fiecare ca JSON.\n\n{usage}"
+usage = "utilizare: tern docs [--json]\n          tern docs PAGE [--json]\n          tern docs search WORD… [--limit N] [--json]"
+help = "Manualul Tern, integrat. `tern docs` listează paginile sale, `tern docs PAGE` afișează o pagină (o cale precum guide/remote sau un titlu), iar `tern docs search WORD…` găsește secțiunile care conțin toate cuvintele (cel mult 20, dacă --limit nu specifică altfel). --json afișează fiecare rezultat ca JSON.\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
-unknown_flag = "flag necunoscut {flag}"
+unknown_flag = "opțiune necunoscută {flag}"
 needs_a_value = "{flag} necesită o valoare"
-not_a_count = "--limit acceptă un număr de 1 sau mai mare, nu {value}"
+not_a_count = "--limit acceptă un număr de cel puțin 1, nu {value}"
 search_needs_words = "căutarea necesită cuvinte de căutat"
-no_page = "tern docs: nu există pagina {name}"
-did_you_mean = "Voiai să spui:"
+no_page = "tern docs: nu există nicio pagină {name}"
+did_you_mean = "Ai vrut să scrii:"
 list_hint = "`tern docs` listează toate paginile."
-nothing_matches = "tern docs: nimic nu corespunde {query}"
+nothing_matches = "tern docs: nimic nu corespunde pentru {query}"
 
 [cli.files_client]
 the_host_s_link_is_down = "Legătura cu gazda este întreruptă"
@@ -224,7 +224,7 @@ only_the_canvas_owner_may_set_it = "Doar proprietarul suprafeței de lucru o poa
 pane_is_not_a_canvas = "Panoul nu este o suprafață de lucru"
 the_canvas_shows_no_heading = "Suprafața de lucru nu afișează niciun titlu de secțiune #{fragment}"
 canvas_reveal_has_no_field_heading_anchor = "Operația de afișare pe suprafața de lucru nu acceptă câmpul `{key}` (heading, anchor)"
-canvas_reveal_takes_a_heading_or_an = "Operația canvas reveal acceptă heading sau anchor."
+canvas_reveal_takes_a_heading_or_an = "Operația canvas reveal acceptă heading sau anchor"
 
 [cli.plugins_cx_carly]
 id_expected_an_integer_from_to = "id: se aștepta un număr întreg între 0 și 4294967295"
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "Blocul {id} apare în două grupuri"
 block_is_on_another_host = "Blocul {id} se află pe altă gazdă"
 an_empty_group_needs_an_existing_tab = "Un grup gol necesită o filă existentă"
 block = "Blocul `{value_1}`"
+block_has_its_tab_to_itself = "Blocul {id} este un bloc pe tot ecranul, care ocupă singur întreaga filă"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Un bloc nu a putut fi restaurat} few {{count} blocuri nu au putut fi restaurate} other {{count} de blocuri nu au putut fi restaurate}}"
@@ -755,6 +756,7 @@ canvas = "Suprafață de lucru"
 screen = "Ecran"
 carly = "Carly"
 new_block = "Bloc nou"
+fullscreen = "Ecran complet"
 
 [cli.sealed]
 error_random = "Lipsește valoarea aleatorie de unică folosință"

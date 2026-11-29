@@ -134,7 +134,7 @@ gtk_media_blocked = "پخش صدا و ویدیو با WebKitGTK ممکن نیس�
 [webview.inspector]
 android = "صفحه‌های وب هنوز در Android نمایش داده نمی‌شوند"
 ios = "برای بررسی صفحه از Safari روی Mac استفاده کنید: در مسیر Settings › Apps › Safari › Advanced گزینهٔ Web Inspector را روشن کنید، سپس این دستگاه را از منوی Develop در Safari انتخاب کنید"
-mac = "برای بررسی صفحه در Safari، در منوی Develop این Mac و سپس صفحه را انتخاب کنید"
+mac = "برای بررسی صفحه در Safari: Develop › این Mac › صفحه"
 web = "صفحه را با ابزارهای توسعه‌دهندهٔ همین مرورگر بررسی کنید: صفحه در یکی از قاب‌های این زبانه قرار دارد"
 windows_opening = "صفحه هنوز در حال باز شدن است: کمی بعد دوباره تلاش کنید"
 windows_failed = "DevTools باز نشد ({reason})"

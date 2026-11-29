@@ -1,7 +1,7 @@
 # Command line and daemon messages.
 
 [cli.account_tcp]
-connection_refused = "forbindelsen blev afvist"
+connection_refused = "Forbindelsen blev afvist"
 
 [cli.acp_args]
 usage = "brug: tern acp <agent> [--resume <session> | --fork <session> | --continue | --sessions] [--model <model>] [--mode <mode>] [--prompt <text>] [--add-dir <path>]… [--handoff <token>]"
@@ -24,27 +24,27 @@ can_t_reach_tern = "Kan ikke få kontakt med Tern: {error}"
 can_t_reach_tern_2 = "Kan ikke få kontakt med Tern: {value_1}"
 tern_didn_t_answer = "Tern svarede ikke: {value_1}"
 tern_didn_t_answer_the_fork = "Tern svarede ikke på anmodningen om forgrening: {value_1}"
-not_a_json_object = "ikke et JSON objekt"
+not_a_json_object = "ikke et JSON-objekt"
 
 [cli.acp_mod]
 arguments_must_be_utf8 = "tern acp: argumenter skal være kodet i UTF-8"
 no_home_directory = "tern acp: ingen hjemmemappe at gemme agenter i"
-handoff_gone = "tern acp: overdragelsen for denne forgrenede session er væk; forgren igen"
+handoff_gone = "tern acp: overdragelsen for denne forgrening er væk; forgren igen"
 tern_acp = "tern acp: {error}"
-tern_acp_no_agent_named_settings_agents = "tern acp: ingen agent ved navn {id} (indstillinger › Agenter)"
+tern_acp_no_agent_named_settings_agents = "tern acp: ingen agent ved navn {id} (Indstillinger › Agenter)"
 tern_acp_s_chat_needs_a_tern = "tern acp: chatten med {name} kræver et Tern-panel (ikke inde i tmux, screen eller zellij)"
 tern_acp_has_no_interface_of_its = "tern acp: {name} har ingen egen brugerflade"
 tern_acp_no_working_directory = "tern acp: ingen arbejdsmappe: {error}"
-tern_acp_cannot_find_tern_itself = "tern acp: kan ikke finde selve tern: {error}"
+tern_acp_cannot_find_tern_itself = "tern acp: kan ikke finde tern selv: {error}"
 tern_command_not_found = "tern: {cli}: kommandoen blev ikke fundet"
 
 [cli.acp_typed]
-tern_node_js_or_bun_is_needed = "tern: Node.js eller Bun er nødvendig for at åbne {value_1} i Terns chat; bruger i stedet dens egen grænseflade"
+tern_node_js_or_bun_is_needed = "tern: Node.js eller Bun er nødvendig for at åbne {value_1} i Terns chat; kører dens egen brugerflade i stedet"
 
 [cli.agents]
 tern_acp = "tern acp {id}"
 installing = "Installerer {value_1}…"
-no_state_directory_for_agents = "Ingen mappe til agenternes tilstand"
+no_state_directory_for_agents = "Ingen tilstandsmappe til agenter"
 
 [cli.ask]
 tern_ask = "tern ask: {error}"
@@ -52,23 +52,23 @@ needs_a_value = "{flag} kræver en værdi"
 unknown_flag = "ukendt flag {flag}"
 
 [cli.canvas_client]
-the_host_s_tern_is_too_old = "værtens Tern-version er for gammel til lærreder (kræver protokolniveau {CANVAS_LEVEL})"
+the_host_s_tern_is_too_old = "værtens Tern er for gammel til lærreder (kræver protokolniveau {CANVAS_LEVEL})"
 
 [cli.canvas_store]
-format_is_newer_than_this_version_reads = "formatet {value_1} er nyere end det, denne version kan læse ({FORMAT})"
+format_is_newer_than_this_version_reads = "formatet {value_1} er nyere, end denne version kan læse ({FORMAT})"
 
 [cli.crashlog]
 the_details_were_written_to = "\n\nOplysningerne blev skrevet til {value_1}."
 tern_stopped_unexpectedly = "Tern stoppede uventet: {info}{report}"
 
 [cli.device]
-this_device_s_key_is_in_a = "Denne enheds nøgle ligger i en nøglering, der er låst her ({error}). Kør dette i et Tern-panel eller en terminal på selve maskinen: En SSH-session kan ikke låse nøgleringen op"
+this_device_s_key_is_in_a = "Denne enheds nøgle ligger i en nøglering, der er låst her ({error}). Kør dette i et Tern-panel eller en terminal på selve maskinen: en SSH-session kan ikke låse den op"
 this_device_s_key_is_unavailable = "Denne enheds nøgle er ikke tilgængelig: {error}"
 is_encrypted = "{value_1} er krypteret"
 
 [cli.docs]
-usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
-help = "Terns håndbog, indbygget. `tern docs` lister sine sider, `tern docs PAGE` udskriver én (en sti som guide/remote, eller en titel), og `tern docs search WORD…` finder de afsnit, der indeholder hvert ord (højst 20, medmindre --limit angiver andet). --json udskriver hver enkelt som JSON.\n\n{usage}"
+usage = "brug: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+help = "Terns indbyggede manual. `tern docs` viser dens sider, `tern docs PAGE` udskriver én (en sti som guide/remote eller en titel), og `tern docs search WORD…` finder de afsnit, der indeholder alle ordene (højst 20, medmindre --limit angiver andet). --json udskriver hver enkelt som JSON.\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
 unknown_flag = "ukendt flag {flag}"
 needs_a_value = "{flag} kræver en værdi"
@@ -93,16 +93,16 @@ not_in_a_git_repository = "ikke i et Git-arkiv"
 outside_the_repository_s_checkout = "uden for arkivets arbejdskopi"
 
 [cli.files_hub]
-this_host_lets_you_only_view_files = "på denne vært kan du kun se filer"
+this_host_lets_you_only_view_files = "denne vært tillader kun, at du ser filer"
 unknown_encoding = "ukendt kodning {encoding_formatted}"
 does_not_name_a_note = "{path_formatted} henviser ikke til en note"
-change_out_of_step_with_the_file = "ændringen stemmer ikke overens med filen: {error}"
+change_out_of_step_with_the_file = "ændringen er ude af trit med filen: {error}"
 
 [cli.files_journal]
 deflate_failed = "deflate mislykkedes: {error_formatted}"
 deflate_made_no_progress = "deflate gjorde ingen fremskridt"
 inflate_failed = "inflate mislykkedes: {error_formatted}"
-journal_is_not_utf = "journalen er ikke kodet i UTF-8"
+journal_is_not_utf = "journalen er ikke UTF-8"
 journal_ends_mid_character = "journalen slutter midt i et tegn"
 
 [cli.filetree_mod]
@@ -115,8 +115,8 @@ exit = "afslutningskode {status}"
 exit_2 = "{line} · afslutningskode {status}"
 exit_3 = "afslutningskode {status} · {place}"
 rang_the_bell = "Ringede med klokken"
-failed_with = "Mislykkedes med status {status}"
-exited_with = "Afsluttede med status {status}"
+failed_with = "Mislykkedes med {status}"
+exited_with = "Afsluttede med {status}"
 waiting_for_you = "Venter på dig"
 
 [cli.lib]
@@ -126,19 +126,19 @@ development_build = "{VERSION} · Udviklingsbuild"
 cannot_find_tern_to_start_the_tab = "kan ikke finde tern for at starte fanens sandkasse: {e}"
 
 [cli.managed]
-the_build_service_s_answer_is_not = "Svaret fra buildtjenesten er ikke et build af {name}: {e}"
-the_build_service_named_an_version_tern = "Buildtjenesten angav en version af {name}, som Tern ikke vil skrive."
-the_build_service_sent_no_sha_for = "Buildtjenesten sendte ingen SHA-256-kontrolsum for {name}."
-could_not_reach = "Kunne ikke oprette forbindelse til {base}: {e}"
+the_build_service_s_answer_is_not = "Buildtjenestens svar er ikke et {name}-build: {e}"
+the_build_service_named_an_version_tern = "Buildtjenesten angav en {name}-version, som Tern ikke vil skrive."
+the_build_service_sent_no_sha_for = "Buildtjenesten sendte ingen SHA-256 for {name}."
+could_not_reach = "Kunne ikke nå {base}: {e}"
 could_not_read_the_answer_from = "Kunne ikke læse svaret fra {base}: {e}"
-the_build_service_answered = "Buildtjenesten svarede med {status}."
-the_executable_made_doesn_t_match_its = "den genererede eksekverbare fil stemmer ikke overens med kontrolsummen"
+the_build_service_answered = "Buildtjenesten svarede {status}."
+the_executable_made_doesn_t_match_its = "den fremstillede eksekverbare fil stemmer ikke overens med sin kontrolsum"
 version_can_t_be_installed = "Version {version_formatted} af {tool} kan ikke installeres"
 has_no_build_for = "{tool} {version} har intet build til {target}"
 the_at_hand_isn_t_the_patch = "den tilgængelige {value_1} er ikke den, patchen er baseret på"
 
 [cli.managed_global]
-the_path_is_too_long = "Path er for lang"
+the_path_is_too_long = "PATH er for lang"
 
 [cli.managed_unpack]
 error_corrupt = "arkivfilen er beskadiget: {detail}"
@@ -404,7 +404,7 @@ unknown_describe_lists_its_values = "Ukendt {key}; describe viser de mulige vær
 unknown_prompt_segment_describe_prompt_parts_layout = "Ukendt promptsegment `{name}`; describe prompt_parts.layout viser de mulige segmenter."
 unknown_layout = "Ukendt layout `{layout}`."
 unknown_keymap = "Ukendt tastaturlayout `{keymap}`."
-unknown_cloud_size = "Ukendt cloudstørrelse `{size}`."
+unknown_cloud_size = "Ukendt skystørrelse `{size}`."
 each_widget_needs_a_non_empty_string = "Hver widget skal have en ikke-tom streng som `id`."
 a_widget_s_style_is_the_word = "En widgets `style` skal være navnet på en af dens tilgængelige stilarter (\"graph\"), ikke {style}."
 takes_whole_px_or_a_percentage = "{key} angives i hele px (2, -1) eller som en procentdel (\"20%\")."
@@ -555,7 +555,7 @@ answered = "{value_1} svarede {status}"
 
 [cli.reviews]
 line = "Linje {end}"
-lines = "Linje {start}–{end}"
+lines = "Linjer {start}–{end}"
 
 [cli.sandbox_helper]
 tern_sandbox_helper = "tern sandbox --helper: {error}"
@@ -620,6 +620,7 @@ block_occurs_in_two_groups = "blokken {id} findes i to grupper"
 block_is_on_another_host = "blokken {id} er på en anden vært"
 an_empty_group_needs_an_existing_tab = "en tom gruppe kræver en eksisterende fane"
 block = "blok `{value_1}`"
+block_has_its_tab_to_itself = "blokken {id} er en fuldskærmsblok, som har sin fane for sig selv"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Kunne ikke gendanne én blok} other {Kunne ikke gendanne {count} blokke}}"
@@ -628,7 +629,7 @@ reconnected = "Forbindelsen er genoprettet"
 waiting_for_the_session_daemon = "Venter på sessionsdæmonen"
 it_is_busy_this_window_s_sessions = "Sessionsdæmonen er optaget · dette vindues sessioner åbnes, når den svarer"
 restarted_the_session_daemon = "Sessionsdæmonen blev genstartet"
-the_session_daemon_couldn_t_switch_to = "Sessionsdæmonen kunne ikke skifte til denne build"
+the_session_daemon_couldn_t_switch_to = "Sessionsdæmonen kunne ikke skifte til dette build"
 every_program_kept_running = "{why} · alle programmer fortsatte med at køre"
 couldn_t_restart_the_session_daemon = "Kunne ikke genstarte sessionsdæmonen"
 only_one_saved_window_was_opened = "Kun ét gemt vindue blev åbnet"
@@ -638,7 +639,7 @@ couldn_t_restart_tern = "Kunne ikke genstarte Tern"
 the_session_daemon_stopped = "Sessionsdæmonen stoppede"
 lost_the_connection_to = "Mistede forbindelsen til {name}"
 lost_the_session_daemon = "Mistede forbindelsen til sessionsdæmonen"
-lost = "Mistede forbindelsen til {name}"
+lost = "Mistede {name}"
 its_programs_keep_running_there_retry_from = "Programmerne kører stadig på værten · prøv igen fra værtens menu"
 the_session_daemon_is_back = "Sessionsdæmonen er tilbage"
 the_session_daemon_answered = "Sessionsdæmonen har svaret"
@@ -686,7 +687,7 @@ could_not_move = "Kunne ikke flytte {value_1}"
 the_computer_refused_the_pairing_code = "computeren afviste parringskoden"
 your_computer_refused_this_code = "Din computer afviste denne kode"
 codes_work_once_for_minutes_if_a = "Koder kan kun bruges én gang og er gyldige i 10 minutter. Hvis en ny kode også bliver afvist, skal du opdatere Tern på din computer og få vist en ny kode."
-this_machine_s_cloud_provider_no_longer = "Denne maskines cloududbyder passer ikke længere til dine indstillinger"
+this_machine_s_cloud_provider_no_longer = "Denne maskines skyudbyder passer ikke længere til dine indstillinger"
 could_not_connect_to = "Kunne ikke oprette forbindelse til {name}"
 
 [cli.session_pip]
@@ -757,6 +758,7 @@ canvas = "Lærred"
 screen = "Skærm"
 carly = "Carly"
 new_block = "Ny blok"
+fullscreen = "Fuldskærm"
 
 [cli.sealed]
 error_random = "ingen tilfældig nonce"

@@ -1,7 +1,7 @@
 [error]
 render = "kunde inte rendera Mermaid-diagrammet: {reason}"
 no_diagram = "källan innehåller inget Mermaid-diagram"
-xml = "diagrammets SVG är inte välformad: {reason}"
+xml = "diagrammets SVG är inte välformat: {reason}"
 view_box = "diagrammets SVG saknar ett användbart {attribute}-attribut"
 svg = "{library} avvisade diagrammets SVG: {reason}"
 raster_size = "kan inte allokera en rasterbild på {width}x{height}"

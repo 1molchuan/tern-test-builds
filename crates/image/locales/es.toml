@@ -1,5 +1,5 @@
 [error]
-an_avif_box_overruns_its_parent = "una caja AVIF rebasa los límites de su caja principal"
+an_avif_box_overruns_its_parent = "una caja AVIF se sale de los límites de su caja contenedora"
 an_avif_grid_tile_is_not_an_av1 = "un mosaico de la cuadrícula AVIF no es una imagen AV1"
 an_avif_image_has_no_av1_data = "una imagen AVIF no contiene datos AV1"
 an_avif_item_has_no_data = "un elemento AVIF no contiene datos"

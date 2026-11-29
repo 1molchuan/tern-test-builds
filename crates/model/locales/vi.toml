@@ -1,6 +1,6 @@
 [fence]
 reset_view = "Đặt lại khung nhìn"
-reset_view_hint = "Đặt lại khung nhìn  Nháy đúp"
+reset_view_hint = "Đặt lại khung nhìn  Nhấp đúp"
 model = "Mô hình 3D"
 points = "{count, plural, other {# điểm}}"
 lines = "{count, plural, other {# dòng}}"

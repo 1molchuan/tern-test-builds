@@ -1,6 +1,6 @@
 [pet]
 title = "Clawdi"
-standalone_error = "Clawdi се отваря в Tern: изпълнете командата „Любимец на работния плот“ от палитрата"
+standalone_error = "Clawdi се отваря в Tern: изпълнете командата „Домашен любимец на работния плот“ от палитрата"
 
 [pet_menu]
 stretch = "Разтягане"
@@ -128,8 +128,8 @@ presets.heading = "Шаблони"
 status.applied = "Приложено: {name}"
 status.deleted = "Изтрито: {name}"
 status.exported = "Експортирано: {name}"
-status.imported = "{count, plural, one {Импортирана е предварителна настройка} other {Импортирани са {count} предварителни настройки}}"
-status.renamed = "Предварителната настройка е преименувана"
+status.imported = "{count, plural, one {Импортиран е шаблон} other {Импортирани са {count} шаблона}}"
+status.renamed = "Шаблонът е преименуван"
 status.saved = "Запазено: {name}"
 swatches = "Цветови мостри"
 title = "Редактор на шарки на Clawdi"

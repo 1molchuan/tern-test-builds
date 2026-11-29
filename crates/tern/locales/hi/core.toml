@@ -236,11 +236,11 @@ sign_out = "Stencil से साइन आउट करें"
 check_for_updates = "अपडेट जाँचें"
 release_notes = "नया क्या है: रिलीज़ नोट्स"
 macos_permissions = "macOS की अनुमतियाँ सेट करें"
-help = "सहायता & दस्तावेज़"
+help = "सहायता और दस्तावेज़"
 report_performance = "प्रदर्शन की समस्या की रिपोर्ट करें"
 report_issue = "समस्या बताएँ या नई सुविधा का अनुरोध करें…"
 restart_to_update = "अपडेट के लिए फिर से शुरू करें"
-restart_session_daemon = "सत्र डीमन फिर से शुरू करें"
+restart_session_daemon = "सत्र डेमन फिर से शुरू करें"
 install_omp = "omp इंस्टॉल करें"
 check_omp_updates = "omp के अपडेट जाँचें"
 stop_managing_omp = "omp का प्रबंधन बंद करें"
@@ -254,6 +254,7 @@ move_tab_up = "टैब ऊपर ले जाएँ"
 move_tab_down = "टैब नीचे ले जाएँ"
 stop_recording = "रिकॉर्डिंग रोकें"
 finish_profiling = "प्रोफ़ाइलिंग पूरी करें"
+new_fullscreen_block = "नया फ़ुलस्क्रीन ब्लॉक"
 
 [core.command_keywords]
 new_carly_block = "चैट|संदेश|सहायक"
@@ -282,7 +283,8 @@ install_abkit = "webkit|वेब इंजन|ब्राउज़र|वे�
 check_abkit_updates = "webkit|वेब इंजन|ब्राउज़र|वेब व्यू"
 stop_managing_abkit = "webkit|वेब इंजन|ब्राउज़र|वेब व्यू"
 record_pane = "रिकॉर्ड करें|रिकॉर्डिंग|क्लिप|प्रसारण|स्क्रीनकास्ट|asciinema|शेयर करें|लाइव"
-macos_permissions = "गोपनीयता|सुरक्षा|पूरी डिस्क का ऐक्सेस|स्थानीय नेटवर्क|डेवलपर टूल|डीमन"
+macos_permissions = "गोपनीयता|सुरक्षा|पूरी डिस्क का ऐक्सेस|स्थानीय नेटवर्क|डेवलपर टूल|डेमन"
+new_fullscreen_block = "एजेंट|वर्कस्पेस|डिस्पैच"
 
 [core.help]
 about = "एक मल्टीप्लेक्सिंग टर्मिनल"
@@ -305,7 +307,7 @@ config_dir = "वह फ़ोल्डर जहाँ settings.json और Ter
 daemon_socket = "सत्र डेमन का सॉकेट"
 auth_url = "ORIGIN पर Stencil खाते में साइन इन करें (डिफ़ॉल्ट: https://auth.stencil.so)"
 build_url = "ORIGIN पर मौजूद बिल्ड सेवा से अपडेट लें (डिफ़ॉल्ट: https://build.stencil.so)"
-trace = "ui.perfetto.dev के लिए स्टार्टअप से ही प्रोफ़ाइल रिकॉर्ड करें और उसे लॉग फ़ोल्डर में सहेजें (सेटिंग्स › उन्नत › लॉग खोलें; Windows पर %LOCALAPPDATA%\\Tern\\Logs)। वहाँ tern.log में हर लॉन्च की स्टार्टअप पंक्ति होती है: पहले फ़्रेम तक हर चरण पर, शुरू होने से बीते मिलीसेकंड। पहले Tern को पूरी तरह बंद करें: अगर Tern पहले से चल रहा है, तो लॉन्च का अनुरोध उसी इंस्टेंस को जाएगा"
+trace = "ui.perfetto.dev के लिए स्टार्टअप से ही प्रोफ़ाइल रिकॉर्ड करें और उसे लॉग फ़ोल्डर में सहेजें (सेटिंग्स › उन्नत › लॉग खोलें; Windows पर %LOCALAPPDATA%\\Tern\\Logs)। वहाँ tern.log में हर लॉन्च की स्टार्टअप पंक्ति होती है: पहले फ़्रेम तक हर चरण पर, शुरू होने से बीते मिलीसेकंड। पहले Tern को बंद करें: अगर Tern पहले से चल रहा है, तो लॉन्च का अनुरोध उसी इंस्टेंस को जाएगा"
 
 [core.window]
 secure_keyboard_entry = "सुरक्षित कीबोर्ड इनपुट"

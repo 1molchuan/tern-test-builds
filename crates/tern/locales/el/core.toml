@@ -252,6 +252,7 @@ move_tab_up = "Μετακίνηση καρτέλας πάνω"
 move_tab_down = "Μετακίνηση καρτέλας κάτω"
 stop_recording = "Διακοπή εγγραφής"
 finish_profiling = "Ολοκλήρωση προφίλ απόδοσης"
+new_fullscreen_block = "Νέο μπλοκ πλήρους οθόνης"
 
 [core.command_keywords]
 new_carly_block = "συνομιλία|μηνύματα|βοηθός"
@@ -281,6 +282,7 @@ check_abkit_updates = "webkit|μηχανή ιστού|πρόγραμμα περ�
 stop_managing_abkit = "webkit|μηχανή ιστού|πρόγραμμα περιήγησης|προβολή ιστού"
 record_pane = "εγγραφή|καταγραφή|κλιπ|μετάδοση|μαγνητοσκόπηση οθόνης|asciinema|κοινή χρήση|ζωντανά"
 macos_permissions = "απόρρητο|ασφάλεια|πλήρης πρόσβαση στον δίσκο|τοπικό δίκτυο|εργαλεία προγραμματιστή|δαίμονας"
+new_fullscreen_block = "πράκτορες|χώρος εργασίας|αποστολή"
 
 [core.help]
 about = "ένα τερματικό πολυπλεξίας"
@@ -370,7 +372,7 @@ verify_its_key = "Επαλήθευση του κλειδιού του"
 disconnected = "Αποσυνδεδεμένο"
 no_tabs_match_value1 = "Καμία καρτέλα δεν ταιριάζει με “{value1}”"
 value1_value2_host_details = "{value1} · {value2} · Λεπτομέρειες ξενιστή"
-host_value1 = "Ξενιστής {value1}"
+host_value1 = "Υπολογιστής {value1}"
 reconnect_to_value1 = "Επανασύνδεση με {value1}"
 
 [core.menus]
@@ -456,7 +458,7 @@ switch_to_a_branch = "Μετάβαση σε κλάδο…"
 find_a_commit_by_message_author_or_sha = "Εύρεση υποβολής βάσει μηνύματος, συγγραφέα ή SHA…"
 try_a_command_name_a_pane_title_or_a = "Δοκιμάστε ένα όνομα εντολής, έναν τίτλο τμήματος παραθύρου ή έναν κατάλογο."
 an_address_or_a_tailnet_peer = "μια διεύθυνση ή έναν ομότιμο του tailnet"
-scan_a_code_with_your_phone = "Σαρώστε έναν κωδικό με το τηλέφωνό σας"
+scan_a_code_with_your_phone = "σαρώστε έναν κωδικό με το τηλέφωνό σας"
 in_a_browser_block = "σε ένα μπλοκ προγράμματος περιήγησης"
 in_a_split = "σε διαχωρισμό"
 in_the_default_browser = "στο προεπιλεγμένο πρόγραμμα περιήγησης"
@@ -654,10 +656,10 @@ couldn_t_start_value1_e = "Δεν ήταν δυνατή η εκκίνηση το
 couldn_t_start_value1_status = "Δεν ήταν δυνατή η εκκίνηση του {value1} ({status})."
 couldn_t_copy_tern_e = "Δεν ήταν δυνατή η αντιγραφή του Tern: {e}"
 couldn_t_copy_tern_value1 = "Δεν ήταν δυνατή η αντιγραφή του Tern: {value1}"
-tern_can_t_find_your_home_folder = "Το Tern δεν μπορεί να βρει τον φάκελο home σας."
+tern_can_t_find_your_home_folder = "Το Tern δεν μπορεί να βρει τον φάκελο home σου."
 this_tern_s_bundle_names_no_identifier = "Το πακέτο αυτού του Tern δεν έχει αναγνωριστικό."
 command_line = "Γραμμή εντολών"
-command_line_hint = "Συνδέει το tern εκεί που το βρίσκει το κέλυφος σύνδεσής σας, ώστε πληκτρολογώντας tern σε οποιοδήποτε τερματικό να ανοίγει το Tern. Αν είναι ανενεργό, αφαιρείται ο σύνδεσμος."
+command_line_hint = "Συνδέει το tern εκεί που το βρίσκει το κέλυφος σύνδεσής σου, ώστε πληκτρολογώντας tern σε οποιοδήποτε τερματικό να ανοίγει το Tern. Αν είναι ανενεργό, αφαιρείται ο σύνδεσμος."
 desktop_integration = "Ενσωμάτωση στην επιφάνεια εργασίας"
 desktop_integration_hint = "Το Tern στο μενού εφαρμογών, στο Άνοιγμα με και στις προεπιλεγμένες επιλογές τερματικού, και η εντολή tern στο ~/.local/bin. Αν είναι ανενεργό, αφαιρούνται."
 explorer_integration = "Ενσωμάτωση στην Εξερεύνηση"
@@ -730,7 +732,7 @@ sized = "Με μέγεθος"
 
 [core.settings_diff_layout]
 inline = "Ενσωματωμένο"
-split = "Διαίρεση"
+split = "Διαχωρισμός"
 
 [core.settings_composer_text]
 plain_text = "Απλό κείμενο"
@@ -910,10 +912,10 @@ quick_no_quick_terminal_here = "quick: δεν υπάρχει γρήγορο τε
 crash_pane_no_pane_has_focus = "crash-pane: κανένα τμήμα παραθύρου δεν έχει εστίαση"
 gpu_hang_no_device_reported_yet = "gpu-hang: δεν έχει αναφερθεί ακόμη καμία συσκευή"
 no_state_directory_to_record_into = "δεν υπάρχει κατάλογος κατάστασης για εγγραφή"
-plugins_fixtures_a_daemon_runs_this_machine_s_panes = "plugins fixtures: ένας δαίμονας εκτελεί τα τμήματα παραθύρων αυτού του μηχανήματος, με τα δικά του πρόσθετα"
+plugins_fixtures_a_daemon_runs_this_machine_s_panes = "δεδομένα δοκιμής πρόσθετων: ένας δαίμονας εκτελεί τα τμήματα παραθύρων αυτού του μηχανήματος, με τα δικά του πρόσθετα"
 link_hold_no_match = "link-hold: κανένας επισημασμένος σύνδεσμος δεν κρατά {text}"
 staging_fixtures_e = "Δεδομένα δοκιμής για το περιβάλλον προετοιμασίας: {e}"
-session_record_why = "session-record: {why}"
+session_record_why = "εγγραφή συνεδρίας: {why}"
 session_record_e = "εγγραφή συνεδρίας: {e}"
 session_replay_e = "αναπαραγωγή συνεδρίας: {e}"
 
@@ -922,7 +924,7 @@ not_found = "Δεν βρέθηκε"
 this_sign_in_link_is_out_of_date = "Αυτός ο σύνδεσμος σύνδεσης έχει λήξει"
 it_doesn_t_belong_to_the_sign_in_tern = "Δεν ανήκει στη σύνδεση που περιμένει το Tern. Ξεκίνα ξανά από το Tern."
 couldn_t_sign_in_to_tern = "Δεν ήταν δυνατή η σύνδεση στο Tern"
-signed_in_to_tern = "Συνδεθήκατε στο Tern"
+signed_in_to_tern = "Συνδέθηκες στο Tern"
 you_can_close_this_tab_and_go_back_to = "Μπορείς να κλείσεις αυτή την καρτέλα και να επιστρέψεις στο Tern."
 
 [core.update_recovery]

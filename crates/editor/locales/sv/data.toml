@@ -26,7 +26,7 @@ more = "{count, plural, one {… {count} rad till} other {… {count} rader till
 after_disk = "Efter rad {line} · ändrad på disken"
 line_yours = "Rad {line} · din ändring"
 line_disk = "Rad {line} · ändrad på disken"
-lines_yours = "Rad {first}–{last} · din ändring"
+lines_yours = "Raderna {first}–{last} · din ändring"
 lines_disk = "Rad {first}–{last} · ändrade på disken"
 
 [data_table]

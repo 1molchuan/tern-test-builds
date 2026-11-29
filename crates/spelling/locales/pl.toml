@@ -5,5 +5,5 @@ unknown = "{command}: to nie jest polecenie stencil-spelling"
 
 [menu]
 ignore = "Ignoruj pisownię"
-learn = "Naucz się pisowni"
+learn = "Dodaj do słownika"
 no_guesses = "Nie znaleziono propozycji"

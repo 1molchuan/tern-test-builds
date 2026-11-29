@@ -1,4 +1,4 @@
 [error]
 launch = "{command}: {reason}"
 executable = "{path}: {reason}"
-unsupported_platform = "{launcher} on sovelluksen {app} Windows-konsolikäynnistin ({executable}); suorita tässä komento {command} suoraan"
+unsupported_platform = "{launcher} on sovelluksen {app} Windows-konsolin käynnistin ({executable}); suorita {command} tässä suoraan"

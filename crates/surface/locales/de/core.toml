@@ -1,5 +1,5 @@
 [agents]
-all_agents = "Alle {count, plural, other {{count} Agenten}}…"
+all_agents = "Alle {count, plural, one {{count} Agenten} other {{count} Agenten}}…"
 all_agents_unspecified = "Alle Agenten…"
 already_killed = "Bereits beendet"
 cancel = "Abbrechen"

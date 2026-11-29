@@ -75,7 +75,7 @@ increase = "Збільшити"
 required = "Обов’язково"
 
 [grid]
-cell_value = "Значення комірки"
+cell_value = "Значення клітинки"
 select_all = "Вибрати все"
 
 [json_tree]

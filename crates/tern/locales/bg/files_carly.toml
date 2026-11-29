@@ -862,7 +862,7 @@ position_of_total = "{position} от {total}"
 [files_carly.pair_sheet]
 pairing_code = "Код за сдвояване"
 cancel = "Отказ"
-allow_connections_from_your_devices = "Разреши връзки от твоите устройства"
+allow_connections_from_your_devices = "Разреши връзки от вашите устройства"
 scan_with_your_phone_s_camera = "Сканирайте с камерата на телефона си"
 preparing_a_code = "Подготвя се код…"
 expired = "С изтекъл срок"

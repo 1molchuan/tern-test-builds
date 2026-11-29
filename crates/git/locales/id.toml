@@ -74,7 +74,7 @@ repo-loading = "Repositori masih dimuat"
 spawn = "Tidak dapat menjalankan {program}: {source}"
 undo-moved-branch = "{branch} tidak dihapus karena sudah berpindah sejak dibuat"
 unknown-branch = "Tidak ada cabang bernama {name}"
-unresolved-head = "Referensi HEAD tidak dapat diresolusi"
+unresolved-head = "HEAD tidak dapat diselesaikan ke sebuah commit"
 
 [omp]
 exited = "{program} berhenti"

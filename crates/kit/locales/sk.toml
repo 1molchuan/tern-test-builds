@@ -70,7 +70,7 @@ complete = "Položka bola presunutá"
 [field]
 clear = "Vymazať"
 decrease = "Znížiť"
-filter = "Filtrovať"
+filter = "Filter"
 increase = "Zvýšiť"
 
 [form]

@@ -1,6 +1,6 @@
 [descriptor]
-receive_limit = "kuvaajia saapui yli {limit}"
-send_invalid = "kuvaajia lähetettäessä tarvitaan vähintään 1 tavu, ja kuvaajia saa olla enintään {limit}"
+receive_limit = "tiedostokahvoja saapui enemmän kuin {limit}"
+send_invalid = "tiedostokahvoja lähetettäessä tarvitaan vähintään 1 tavu, ja kahvoja saa olla enintään {limit}"
 
 [permissions]
 group = "ryhmällä {gid} on kirjoitusoikeus ja siinä on muitakin jäseniä kuin käyttäjä"

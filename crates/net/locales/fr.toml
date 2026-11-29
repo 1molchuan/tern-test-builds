@@ -1,7 +1,7 @@
 [cli.bench]
 listen = "impossible de servir le protocole de test de performance"
 serving = "écoute de {protocol} en UDP sur {bound} ; Ctrl-C pour arrêter"
-udp_way = "{flag} doit utiliser le mode {scheme}"
+udp_way = "{flag} doit utiliser une adresse {scheme}"
 
 [cli]
 bind = "impossible de lier le nœud à son adresse"
@@ -153,7 +153,7 @@ security_key = "une clé de sécurité signe via {agent} ; ajoutez-la à cet age
 short_rsa = "clé RSA de {bits} bits (au moins {minimum} bits requis)"
 signature = "ssh-agent a renvoyé une signature {algorithm} inutilisable"
 unreadable = "clé publique illisible : {error}"
-unsupported = "Les clés {algorithm} ne sont pas prises en charge"
+unsupported = "les clés {algorithm} ne sont pas prises en charge"
 
 [ssh_agent]
 malformed = "message ssh-agent mal formé"

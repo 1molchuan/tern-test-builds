@@ -106,7 +106,7 @@ parquet_file = "Parquet ファイル"
 sqlite_database = "SQLite データベース"
 
 [filter]
-help = "これらの入力欄で、選択中のテーブルをすばやく絞り込めます。\n既定では、入力したテキストを含む行が除外されます。\n次の演算子も使えます。\n%\tワイルドカード\n>\tより大きい\n<\tより小さい\n>=\t以上\n<=\t以下\n=\t等しい：完全一致\n<>\t等しくない：完全一致しない値\nx~y\t範囲：x から y までの値\n/regexp/\t正規表現に一致する値"
+help = "これらの入力欄で、選択中のテーブルをすばやく絞り込めます。\n既定では、入力したテキストを含む行が表示されます。\n次の演算子も使えます。\n% ワイルドカード\n> より大きい\n< より小さい\n>= 以上\n<= 以下\n= 等しい：完全一致\n<> 等しくない：完全一致しない値\nx~y 範囲：x から y までの値\n/regexp/ 正規表現に一致する値"
 
 [filter_cell]
 between_this_and = "この値から…まで"
@@ -176,7 +176,7 @@ unknown_entity = "不明な実体参照 &{other};"
 
 [run]
 aborted = "ユーザーが実行を中止しました"
-changed = "クエリが正常に実行されました（{ms}ms、{rows} 行に反映）"
+changed = "クエリが正常に実行されました（{ms}ms、{rows} 行が影響を受けました）"
 finished = "エラーなしで実行が完了しました。"
 finished_with_errors = "実行が完了しましたが、エラーが発生しました。"
 log = "-- {line} 行目：\n{sql}\n-- 結果：{status}"
@@ -326,12 +326,12 @@ strftime = "strftime() は、第1引数に指定した書式文字列に従っ�
 string_agg = "string_agg(X,Y) は group_concat(X,Y) の別名です。string_agg() は PostgreSQL および SQL-Server と、group_concat() は MySQL と互換性があります。"
 substr = "substr(X,Y) は、文字列 X の Y 文字目から末尾までを返します。"
 substr_2 = "substr(X,Y,Z) は、入力文字列 X の Y 文字目から Z 文字分の部分文字列を返します。"
-sum = "集計関数 sum() と total() は、グループ内の NULL 以外の値の合計を返します。"
+sum = "集約関数 sum() と total() は、グループ内の NULL 以外の値の合計を返します。"
 tan = "X の正接を返します。X の単位はラジアンです。"
 tanh = "X の双曲線正接を返します。"
 time = "time() は、時刻を HH:MM:SS 形式のテキストで返します。"
 timediff = "timediff(A,B) は、B に加えると A になる時間差を文字列で返します。"
-total = "集計関数 sum() と total() は、グループ内の NULL 以外の値の合計を返します。"
+total = "集約関数 sum() と total() は、グループ内の NULL 以外の値の合計を返します。"
 total_changes = "total_changes() は、現在のデータベース接続を開いてから INSERT、UPDATE、DELETE 文によって変更された行の累計を返します。"
 trim = "trim(X) は、X の両端にあるスペースを削除します。"
 trim_2 = "trim(X,Y) は、X の両端から、それぞれ連続する Y 内の文字をすべて取り除いた文字列を返します。"

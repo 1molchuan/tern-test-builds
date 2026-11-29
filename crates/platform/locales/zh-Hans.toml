@@ -134,7 +134,7 @@ gtk_media_blocked = "WebKitGTK 无法播放音频和视频。请安装 WPE WebKi
 [webview.inspector]
 android = "Android 上暂不支持显示网页"
 ios = "在 Mac 上使用 Safari 检查页面：前往“设置 › App › Safari › 高级”，打开“网页检查器”，然后在 Safari 的“开发”菜单中选择此设备"
-mac = "在 Safari 中检查页面：选择“开发”，再选择这台 Mac 和对应页面"
+mac = "在 Safari 中检查页面：开发 › 这台 Mac › 该页面"
 web = "使用当前浏览器的开发者工具检查页面：该页面是此标签页中的一个框架"
 windows_opening = "页面仍在打开，请稍后重试"
 windows_failed = "未能打开 DevTools（{reason}）"

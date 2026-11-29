@@ -123,7 +123,7 @@ perf_off = "perf: az időmérés ki van kapcsolva (`perf on`)"
 perf_usage = "perf: a várt argumentum: [on|off|reset|mark|since]"
 phone_quit = "quit: telefonos alkalmazásból nem lehet így kilépni"
 pick_coordinates = "pick: a várt koordináták: x y"
-record_headless = "record: csak ablak nélküli módban (a `shot` és a `serve` a virtuális órájuk szerint rögzítenek); ablak felvételéhez használd a rendszer képernyőrögzítőjét"
+record_headless = "record: csak ablak nélküli módban (a `shot` és a `serve` a virtuális órájuk szerint rögzítenek); ablak felvételéhez használja a rendszer képernyőrögzítőjét"
 resize_dimensions = "resize: a várt méretek: W H (mindkettő pozitív)"
 socket_listening = "{name}: vezérlési végpont: {path}"
 socket_occupied = "a(z) {path} létezik, de nem socket"
@@ -169,7 +169,7 @@ window = "az ablak megnyitása a `ctl` által használható vezérlési végpont
 world_commands = "A(z) {name} világparancsai"
 
 [record]
-already_recording = "record: már folyamatban van a(z) {name} rögzítése (előbb futtasd a `record stop` parancsot)"
+already_recording = "record: már folyamatban van a(z) {name} rögzítése (előbb futtassa a `record stop` parancsot)"
 create_dir = "record: nem sikerült létrehozni: {path}: {error}"
 document_closed = "a(z) `{document}` dokumentum bezárult"
 encoder_and_recording_failed = "record {name}: {why}: {ffmpeg}"

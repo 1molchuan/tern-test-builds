@@ -55,7 +55,7 @@ interrupted = "nutraukta"
 invalid_operand = "netinkamas operandas"
 invalid_pragma = "„{name}“ nėra PRAGMA direktyva"
 missing_collation = "nėra tokios rikiavimo taisyklės: {name}"
-missing_row = "nė vienos eilutės rowid nėra {rowid}"
+missing_row = "nėra eilutės, kurios rowid yra {rowid}"
 missing_table = "Schemoje „{schema}“ nėra lentelės „{table}“."
 no_match = "Atitikmenų nėra"
 read_only = "duomenų bazę galima tik skaityti"
@@ -98,7 +98,7 @@ webkit_chromium_epoch_to_local_time = "Iš WebKit / Chromium epochos laiko į vi
 windows_date_to_date = "Iš Windows DATE į datą"
 
 [export]
-unstaged = "Eksporto paskirties vieta yra kitame kompiuteryje."
+unstaged = "Eksporto paskirties vieta nėra šiame kompiuteryje."
 
 [file_format]
 csv_or_tsv_file = "CSV arba TSV failas"
@@ -110,12 +110,12 @@ help = "Šiuose įvesties laukuose galite greitai filtruoti pasirinktos lentelė
 
 [filter_cell]
 between_this_and = "Tarp šios reikšmės ir…"
-containing = "Su šia reikšme"
+containing = "Turi"
 greater_or_equal = "Daugiau arba lygu"
 greater_than = "Daugiau nei"
 less_or_equal = "Mažiau arba lygu"
 less_than = "Mažiau nei"
-not_containing = "Nėra teksto"
+not_containing = "Neturi"
 not_equal_to = "Nelygu"
 regular_expression = "Reguliarusis reiškinys"
 use_as_exact_filter = "Naudoti kaip tikslaus atitikimo filtrą"
@@ -298,7 +298,7 @@ max_2 = "Agregavimo funkcija max() grąžina didžiausią grupės reikšmę."
 min = "Funkcija min() su keliais argumentais grąžina mažiausią reikšmę turintį argumentą."
 min_2 = "Agregavimo funkcija min() grąžina mažiausią grupės reikšmę, kuri nėra NULL."
 mod = "Grąžina X dalybos iš Y liekaną."
-nth_value = "Ši įtaisytoji lango funkcija kiekvienai eilutei nustato lango kadrą taip pat, kaip agregavimo lango funkcija. Ji grąžina išraiškos expr reikšmę N-ojoje lango kadro eilutėje. Kadro eilutės numeruojamos nuo 1 pagal ORDER BY sąlygoje nurodytą tvarką, o jei tokios sąlygos nėra – bet kokia tvarka. Jei skaidinyje nėra N-osios eilutės, grąžinama NULL."
+nth_value = "Ši integruotoji lango funkcija nustato kiekvienos eilutės lango rėmą taip pat kaip agregavimo lango funkcija. Ji grąžina išraiškos expr reikšmę N-ojoje lango rėmo eilutėje. Rėmo eilutės numeruojamos nuo 1 pagal ORDER BY sąlygoje nurodytą tvarką, o jei tokios sąlygos nėra – bet kokia tvarka. Jei skaidinyje nėra N-osios eilutės, grąžinama NULL."
 ntile = "Argumentas N laikomas sveikuoju skaičiumi. Funkcija suskirsto skaidinį į N kuo vienodesnio dydžio grupių ir kiekvienai grupei priskiria sveikąjį skaičių nuo 1 iki N pagal ORDER BY sąlygoje nurodytą tvarką, o jei tokios sąlygos nėra – bet kokia tvarka. Jei grupių dydžiai skiriasi, didesnės grupės eina pirmiau. Funkcija grąžina sveikąjį skaičių, priskirtą grupei, kuriai priklauso dabartinė eilutė."
 nullif = "Funkcija nullif(X,Y) grąžina pirmąjį argumentą, jei argumentai skiriasi, ir NULL, jei jie sutampa."
 octet_length = "Funkcija octet_length(X) grąžina užkoduotos X reikšmės baitų skaičių."

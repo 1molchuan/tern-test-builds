@@ -112,7 +112,7 @@ inline = "存取原則（{rules}）"
 missing = "{path}（檔案缺失：拒絕所有登入）"
 no_rules = "沒有 {directive} 規則：拒絕所有登入"
 one_rule = "1 條 {directive} 規則"
-own_keys = "內建使用者模式策略（允許使用您自己的 {file} 中的任意金鑰）"
+own_keys = "內建使用者模式原則（允許使用你自己的 {file} 中的任意金鑰）"
 rules = "{count} 條 {directive} 規則"
 
 [proxy]

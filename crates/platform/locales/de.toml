@@ -193,7 +193,7 @@ blocked = "Benachrichtigungen sind für diese Website blockiert"
 
 [shortcut_error]
 double_tap = "`{accelerator}` ist ein doppelter Tastendruck und kein Tastenkürzel"
-unavailable_key = "Auf dieser Tastatur gibt keine Taste `{accelerator}` ein"
+unavailable_key = "Keine Taste dieser Tastatur erzeugt `{accelerator}`"
 already_registered = "`{accelerator}` ist bereits registriert"
 taken = "`{accelerator}` ist durch eine andere Anwendung belegt"
 install_handler = "InstallEventHandler fehlgeschlagen ({status})"

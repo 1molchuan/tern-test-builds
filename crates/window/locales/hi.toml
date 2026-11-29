@@ -28,7 +28,7 @@ help_arguments = "help कोई आर्ग्युमेंट नहीं 
 missing_flag_value = "{flag} के लिए कोई मान दें"
 other_handler = "कोई दूसरा ऐप (या कोई नहीं)"
 registered = "पंजीकृत"
-unregistered = "पंजीकरण रद्द"
+unregistered = "पंजीकरण रद्द किया गया"
 usage = "उपयोग: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
 usage_failure = "{name}: {msg}\n`{name} {topic}` देखें"
 

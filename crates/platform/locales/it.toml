@@ -74,13 +74,13 @@ mac_blocked = "le notifiche per questa app sono disattivate in Impostazioni di S
 android_push_missing_token = "il servizio push non ha fornito un token"
 
 [association]
-open_in = "Aprire in {app}"
+open_in = "Apri in {app}"
 folder = "Cartella"
 
 [file_manager]
-reveal_mac = "Mostrare nel Finder"
-reveal_windows = "Mostrare in Esplora file"
-reveal_other = "Mostrare nel gestore dei file"
+reveal_mac = "Mostra nel Finder"
+reveal_windows = "Mostra in Esplora file"
+reveal_other = "Mostra nel gestore dei file"
 action_mac = "{action} nel Finder"
 action_windows = "{action} in Esplora file"
 action_other = "{action} nel gestore dei file"
@@ -97,8 +97,8 @@ refused = "il sistema ha rifiutato l’attività in tempo reale"
 
 [live_activity.android]
 channel = "Aggiornamenti in tempo reale"
-allow = "Consenti"
-deny = "Nega"
+allow = "Consentire"
+deny = "Negare"
 ask = "Consentire?"
 working_title = "Un agente è al lavoro"
 waiting_title = "Un agente richiede il tuo intervento"

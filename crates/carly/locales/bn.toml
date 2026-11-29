@@ -5,7 +5,7 @@ timeout = "কাজটি অনেক সময় নিয়েছে"
 voice_update = "ভয়েসের জন্য একটি নতুন omp প্রয়োজন (`omp update`)"
 no_messages = "omp কোনো বার্তা পাঠায়নি"
 silent = "omp উত্তর দেওয়া বন্ধ করেছে"
-turn_failed = "Carly-এর পালা ব্যর্থ হয়েছে"
+turn_failed = "Carly-এর টার্ন ব্যর্থ হয়েছে"
 
 [error]
 prepare = "Carly-এর অবস্থা প্রস্তুত করা যায় না: {error}"

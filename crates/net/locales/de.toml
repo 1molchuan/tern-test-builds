@@ -120,7 +120,7 @@ invalid = "In {var} ist keine Proxy-URL angegeben"
 scheme = "{var}={proxy}: Nur {http}- und {https}-Proxys werden unterstützt"
 
 [relay]
-bad_url = "Die Relay-URL {url} verwendet weder {https} noch {http} (nur bei Test-Relays zulässig)"
+bad_url = "Die Relay-URL {url} verwendet nicht {https} (bzw. {http} bei einem Test-Relay)"
 broken = "Die Verbindung zum Relay ist abgebrochen"
 closed = "Das Relay hat die Verbindung geschlossen ({reason})"
 ended = "Das Relay hat die Verbindung beendet"

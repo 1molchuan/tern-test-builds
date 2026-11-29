@@ -62,7 +62,7 @@ swatches = "Fargeprøver"
 more = "{count} til · skriv for å snevre inn"
 
 [drag]
-canceled = "Draoperasjonen ble avbrutt"
+canceled = "Dra-og-slipp ble avbrutt"
 complete = "Slipp fullført"
 
 [field]
@@ -79,14 +79,14 @@ cell_value = "Celleverdi"
 select_all = "Velg alle"
 
 [json_tree]
-array = "Tabell({count})"
+array = "Matrise({count})"
 copy_path = "Kopier sti"
 copy_value = "Kopier verdi"
 show_more = "Vis {count} til ({left} igjen)"
 
 [key]
 command = "Kommando"
-control = "Styring"
+control = "Control"
 escape = "Esc"
 option = "Tilvalg"
 return = "Retur"

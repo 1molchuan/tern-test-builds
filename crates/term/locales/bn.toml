@@ -57,7 +57,7 @@ unreadable_data_0 = "অপাঠ্য ডেটা: {detail}"
 a_field_or_is_missing = "একটি ফিল্ড বা ( অনুপস্থিত"
 a_has_no_matching = "একটি ) এর সাথে মেলানো ( নেই"
 a_is_missing = "একটি ) অনুপস্থিত"
-a_quote_is_not_closed = "একটি কোট বন্ধ হয়নি"
+a_quote_is_not_closed = "একটি উদ্ধৃতিচিহ্ন বন্ধ করা হয়নি"
 extra_characters_at_the_end_of_the_rule = "নিয়মের শেষে অতিরিক্ত অক্ষর"
 no_field_title_body_app_type_before_0 = "{detail} এর আগে কোনো ফিল্ড (title, body, app, type) নেই"
 

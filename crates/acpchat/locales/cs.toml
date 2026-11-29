@@ -367,7 +367,7 @@ to_do = "K vyřízení"
 read = "Přečíst"
 grep = "Hledat v textu"
 no_sources_returned = "Nebyly nalezeny žádné zdroje"
-web_search = "Vyhledat na webu"
+web_search = "Vyhledávání na webu"
 
 [view_transcript]
 cached_tokens = " · {count} z mezipaměti"
@@ -431,7 +431,7 @@ more_hits = "{count, plural, one {{count} další výsledek} few {{count} dalš�
 tip = "Esc zastaví aktuální odpověď · ⇧Tab přepne režim · /agent přepne agenta · @ připojí soubory"
 
 [transcript]
-background = "Kontext"
+background = "Na pozadí"
 goal = "Cíl"
 agent = "Agent"
 output_limit = "Zastaveno po dosažení limitu výstupu"

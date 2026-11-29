@@ -127,7 +127,7 @@ invalid_address = "Веб-мекенжай емес: {url}"
 crashed = "Беттің веб-процесі істен шықты"
 stalled = "Бет жауап бермей қалды"
 memory_limit = "Беттің веб-процесі жадқа қойылған шектен асып кетті"
-windows_handlers = "WebView2 оқиға өңдегіштерін қабылдамады"
+windows_handlers = "WebView2 оқиға өңдегіштерін орнату мүмкін болмады"
 windows_load_failed = "Бетті жүктеу мүмкін болмады (WebView2 қатесі: {status})"
 gtk_media_blocked = "WebKitGTK арқылы аудио мен бейнені ойнату мүмкін емес. WPE WebKit 2.54 не одан кейінгі нұсқасын (Arch: wpewebkit) немесе WPEBackend-fdo бар ертерек нұсқасын (Debian, Ubuntu: libwpewebkit-2.0-1 және libwpebackend-fdo-1.0-1) орнатып, қолданбаны қайта іске қосыңыз."
 

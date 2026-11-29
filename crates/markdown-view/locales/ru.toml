@@ -5,7 +5,7 @@
 "controls.show_source" = "Показать исходный код"
 "controls.source" = "Исходный код"
 "fence.text" = "Текст"
-"figure.diagram" = "Диаграмма"
+"figure.diagram" = "диаграмма"
 "figure.mermaid_heading" = "mermaid · {kind}"
 "figure.mermaid_label" = "Mermaid {kind}"
 "figure.svg" = "Изображение SVG"

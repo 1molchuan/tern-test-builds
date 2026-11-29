@@ -70,7 +70,7 @@ empty_title = "No hay nada que compartir"
 [notification]
 open = "Abrir"
 android_blocked = "las notificaciones de esta app están desactivadas en los ajustes del sistema"
-mac_blocked = "las notificaciones de esta app están desactivadas en Configuración del Sistema"
+mac_blocked = "las notificaciones de esta app están desactivadas en Ajustes del Sistema"
 android_push_missing_token = "el servicio de notificaciones push no proporcionó ningún token"
 
 [association]
@@ -244,7 +244,7 @@ wpe_backend = "WPEBackend-fdo no puede crear un backend para la vista"
 wpe_view = "WPE WebKit no puede crear una vista web"
 wpe_lib = "libwpe no puede cargar WPEBackend-fdo"
 wpe_start = "WPEBackend-fdo no se puede iniciar"
-wpe_display = "WPE Platform no puede crear una pantalla"
+wpe_display = "WPE Platform no puede crear un display"
 wpe_missing_view = "WPE WebKit creó una vista web sin una vista WPE"
 wpe_screen = "WPE Platform no puede crear una pantalla lógica"
 no_page_body = "la página no tiene cuerpo"

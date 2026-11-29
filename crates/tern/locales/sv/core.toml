@@ -254,6 +254,7 @@ move_tab_up = "Flytta fliken uppåt"
 move_tab_down = "Flytta fliken nedåt"
 stop_recording = "Stoppa inspelning"
 finish_profiling = "Avsluta profileringen"
+new_fullscreen_block = "Nytt helskärmsblock"
 
 [core.command_keywords]
 new_carly_block = "chatt|meddelanden|assistent"
@@ -283,6 +284,7 @@ check_abkit_updates = "webkit|webbmotor|webbläsare|webbvy"
 stop_managing_abkit = "webkit|webbmotor|webbläsare|webbvy"
 record_pane = "spela in|inspelning|klipp|sändning|skärminspelning|asciinema|dela|direktsändning"
 macos_permissions = "integritet|säkerhet|full skivtillgång|lokalt nätverk|utvecklarverktyg|demon"
+new_fullscreen_block = "agenter|arbetsyta|utskick"
 
 [core.help]
 about = "en terminal med multiplexering"
@@ -413,14 +415,14 @@ rename_tab = "Byt namn på fliken…"
 move_tab_to_session = "Flytta fliken till en session"
 close_tab = "Stäng flik"
 no_color = "Ingen färg"
-swatch_red = "Himmelsblå"
-swatch_orange = "Blekt skiffergrå"
+swatch_red = "Röd"
+swatch_orange = "Orange"
 swatch_yellow = "Gul"
 swatch_green = "Grön"
 swatch_teal = "Blågrön"
 swatch_blue = "Blå"
 swatch_purple = "Lila"
-swatch_pink = "Röd"
+swatch_pink = "Rosa"
 rename_tab_2 = "Byt namn på fliken"
 empty_follows_the_pane = "lämna tomt för att följa panelens namn"
 rename_session = "Byt namn på sessionen"
@@ -711,7 +713,7 @@ database = "Databas"
 notebook = "Anteckningsbok"
 board = "Tavla"
 canvas = "Rityta"
-plugins = "Insticksprogram"
+plugins = "Tillägg"
 agents = "Agenter"
 recent = "Senaste"
 
@@ -720,7 +722,7 @@ secure_keyboard_entry_is_on_other_apps_can_t = "Säker tangentbordsinmatning är
 
 [core.keys]
 some_keybinds_were_left_out = "Vissa tangentbindningar utelämnades"
-no_plugin_has_this_action = "Inget insticksprogram har den här åtgärden"
+no_plugin_has_this_action = "Inget tillägg har den här åtgärden"
 and_value1_more = " (och {value1} till)"
 
 [core.view]
@@ -836,8 +838,8 @@ summon = "Kalla fram"
 auto = "Automatiskt"
 off = "Av"
 both = "Båda"
-left = "Vänsterpil"
-right = "Högerpil"
+left = "Vänster"
+right = "Höger"
 
 [core.settings_figure_format_label]
 png = "PNG"

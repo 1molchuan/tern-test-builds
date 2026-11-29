@@ -38,7 +38,7 @@ lines_removed = "-{count}"
 
 [permissions]
 title = "Clawdi 需要輔助功能權限"
-detail = "請授予 Tern 輔助功能權限，讓 Clawdi 能回應任何位置的鍵入和捲動操作。若授權後仍無法檢測到鍵入，請在「輸入監控」中也允許 Tern。"
+detail = "請授予 Tern 輔助功能權限，讓 Clawdi 能回應任何位置的鍵入和捲動操作。若授權後仍無法偵測到鍵入，請在「輸入監控」中也允許 Tern。"
 open_accessibility = "開啟「輔助功能」"
 open_input_monitoring = "開啟「輸入監控」"
 later = "稍後"

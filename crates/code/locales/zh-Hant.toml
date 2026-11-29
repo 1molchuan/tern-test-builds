@@ -45,7 +45,7 @@
 "kind.document" = "文件"
 "kind.external" = "媒體"
 "kind.hex" = "二進位制"
-"kind.image" = "影象"
+"kind.image" = "影像"
 "kind.markdown" = "Markdown"
 "kind.model" = "3D 模型"
 "kind.unsupported" = "檔案"

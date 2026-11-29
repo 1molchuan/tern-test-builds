@@ -88,7 +88,7 @@ show_more = "Vis {count} flere ({left} tilbage)"
 command = "Command"
 control = "Control"
 escape = "Escape"
-option = "Alternativ"
+option = "Option"
 return = "Retur"
 shift = "Skift"
 

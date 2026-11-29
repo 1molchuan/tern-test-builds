@@ -20,7 +20,7 @@ probe_timed_out = "tamat masa"
 unexpected_copy_tracking = "penjejakan salinan yang tidak dijangka"
 budget_exceeded = "output pemaparan diff melebihi had bait"
 missing_file_mode = "perubahan tiada mod fail"
-external_driver = "output pemacu diff luaran tidak boleh dipaparkan dalam proses ini"
+external_driver = "pemacu diff luaran tidak boleh dipaparkan dalam proses ini"
 invalid_index_mode = "mod entri indeks tidak sah"
 
 [patch]

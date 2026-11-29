@@ -6,7 +6,7 @@ outdent = "Reducir sangría"
 
 [markdown_status]
 blocks_selected = "{count, plural, one {{count} bloque seleccionado} other {{count} bloques seleccionados}}"
-caret = "{kind} · Lí {line}, Col {column}"
+caret = "{kind} · Ln {line}, Col {column}"
 selected = "{kind} · {count} en la selección"
 
 [markdown_block]

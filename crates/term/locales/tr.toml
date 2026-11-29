@@ -1,8 +1,8 @@
 [graphics_media]
-failed_to_inflate_image_data_with_error = "Görüntü verisi açılamadı; hata: {name}"
+failed_to_inflate_image_data_with_error = "Görüntü verisinin sıkıştırması açılamadı; hata: {name}"
 failed_to_open_file_for_graphics_transmission_with_error = "Grafik iletimi için dosya açılamadı; hata: {os_error_e}"
 failed_to_read_file_for_graphics_transmission_with_error = "Grafik iletimi için dosya okunamadı; hata: {os_error_e}"
-image_data_size_post_inflation_does_not_match_expected_size = "Görüntü verisi boyutu açıldıktan sonra beklenen boyutla eşleşmiyor"
+image_data_size_post_inflation_does_not_match_expected_size = "Sıkıştırması açılan görüntü verisinin boyutu beklenen boyutla eşleşmiyor"
 permission_denied_to_read_image_file = "Görüntü dosyasını okuma izni reddedildi"
 png_image_is_too_large = "PNG görüntüsü çok büyük"
 posix_shared_memory_is_not_supported_on_this_platform = "POSIX paylaşımlı belleği bu platformda desteklenmiyor"
@@ -18,7 +18,7 @@ frame_width_larger_than_image_width = "Kare genişliği {width}, görüntü geni
 image_dimensions_x_do_not_match_data_size_expected_size = "Görüntü boyutları: {width}x{height}, veri boyutuyla eşleşmiyor: {loading_data_size}, beklenen boyut: {required}"
 image_too_large_width_or_height_greater_than = "Görüntü çok büyük, genişlik veya yükseklik {MAX_IMAGE_DIMENSION} değerinden büyük"
 insufficient_image_data = "Yetersiz görüntü verisi: {loading_buf_len} < {loading_data_size}"
-more_payload_loading_refers_to_non_existent_image = "Daha fazla yük yüklenmesi var olmayan bir görüntüye başvuruyor"
+more_payload_loading_refers_to_non_existent_image = "Ek yük verisi yüklemesi var olmayan bir görüntüye başvuruyor"
 must_not_specify_both_image_id_and_image_number = "Hem görüntü kimliği hem de görüntü numarası belirtilmemeli"
 no_destination_frame_number_exists_in_image_id = "Görüntü kimliği: {client_id} içinde {num_cells} hedef kare numarası yok\n"
 no_frame_with_number_found = "Numarası {num_cells} olan kare bulunamadı"
@@ -239,5 +239,5 @@ unknown_operation_type = "Bilinmeyen işlem türü {other}"
 
 [transfer_zlib]
 truncated_zlib_stream = "kesilmiş zlib akışı"
-zlib_inflate_error = "zlib inflate hatası {err}"
+zlib_inflate_error = "zlib açma hatası {err}"
 zlib_stream_made_no_progress = "zlib akışı ilerleme kaydetmedi"

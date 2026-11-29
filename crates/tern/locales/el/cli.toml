@@ -37,11 +37,11 @@ tern_acp_cannot_find_tern_itself = "tern acp: δεν βρίσκεται το ί�
 tern_command_not_found = "tern: {cli}: η εντολή δεν βρέθηκε"
 
 [cli.acp_typed]
-tern_node_js_or_bun_is_needed = "tern: Απαιτείται Node.js ή Bun για το άνοιγμα {value_1} στη συνομιλία του Tern· εκτελείται η δική του διεπαφή"
+tern_node_js_or_bun_is_needed = "tern: Απαιτείται Node.js ή Bun για να ανοίξει το {value_1} στη συνομιλία του Tern· εκτελείται η δική του διεπαφή"
 
 [cli.agents]
 tern_acp = "tern acp {id}"
-installing = "Εγκατάσταση {value_1}…"
+installing = "Εγκατάσταση του {value_1}…"
 no_state_directory_for_agents = "Δεν υπάρχει κατάλογος κατάστασης για πράκτορες"
 
 [cli.ask]
@@ -50,7 +50,7 @@ needs_a_value = "το {flag} χρειάζεται τιμή"
 unknown_flag = "άγνωστη παράμετρος {flag}"
 
 [cli.canvas_client]
-the_host_s_tern_is_too_old = "το Tern του host είναι πολύ παλιό για καμβάδες (απαιτείται επίπεδο πρωτοκόλλου {CANVAS_LEVEL})"
+the_host_s_tern_is_too_old = "το Tern του υπολογιστή-διακομιστή είναι πολύ παλιό για καμβάδες (απαιτείται επίπεδο πρωτοκόλλου {CANVAS_LEVEL})"
 
 [cli.canvas_store]
 format_is_newer_than_this_version_reads = "η μορφή {value_1} είναι νεότερη από αυτή που διαβάζει η παρούσα έκδοση ({FORMAT})"
@@ -341,7 +341,7 @@ display_discovery_unavailable = "η ανακάλυψη οθονών δεν εί�
 expected_a_table = "αναμενόταν πίνακας"
 
 [cli.plugins_cx_whiteboard]
-unknown_whiteboard_placement = "άγνωστη τοποθέτηση πίνακα"
+unknown_whiteboard_placement = "άγνωστη τοποθέτηση λευκοπίνακα"
 this_host_is_not_attached = "αυτός ο κεντρικός υπολογιστής δεν είναι συνδεδεμένος"
 read_options_are_a_table_of_fields = "οι επιλογές ανάγνωσης είναι πίνακας πεδίων"
 edits_are_a_list_of_edit_tables = "οι επεξεργασίες είναι λίστα πινάκων επεξεργασίας"
@@ -361,7 +361,7 @@ ran = "Εκτελέστηκε {action}."
 unknown_action_actions_lists_action_ids = "Άγνωστη ενέργεια `{action}`. Το actions εμφανίζει αναγνωριστικά ενεργειών."
 ambiguous_action_label_use_its_id = "Αμφίσημη ετικέτα ενέργειας `{action}`· χρησιμοποίησε το αναγνωριστικό της."
 ran_2 = "Εκτελέστηκε {value_1}."
-no_ready_plugin_here_defines_block_type = "Κανένα πρόσθετο Ready εδώ δεν ορίζει τύπο μπλοκ `{kind}`."
+no_ready_plugin_here_defines_block_type = "Κανένα πρόσθετο Ready εδώ δεν ορίζει τύπο τμήματος `{kind}`."
 action_is_no_longer_registered = "Η ενέργεια `{id}` δεν είναι πλέον καταχωρισμένη."
 unknown_command_commands = "Άγνωστη εντολή `{id}`. Εντολές: {value_2}"
 
@@ -397,16 +397,16 @@ settings_must_serialize_as_an_object = "οι ρυθμίσεις πρέπει ν�
 no_setting_starts_with = "Καμία ρύθμιση δεν ξεκινά με `{prefix}`."
 prompt_parts_collapse_must_be_a_boolean = "το prompt_parts.collapse πρέπει να είναι boolean"
 is_null_or_a_boolean = "Το {key} είναι null ή boolean"
-unknown_describe_lists_its_values_or_custom = "Άγνωστο {key}; το describe παραθέτει τις τιμές του (ή custom:<one or two columns>)."
-unknown_describe_lists_its_values = "Άγνωστο {key}; το describe παραθέτει τις τιμές του."
-unknown_prompt_segment_describe_prompt_parts_layout = "Άγνωστο τμήμα prompt `{name}`; το describe prompt_parts.layout τα παραθέτει."
+unknown_describe_lists_its_values_or_custom = "Άγνωστο {key}· το describe παραθέτει τις τιμές του (ή custom:<one or two columns>)."
+unknown_describe_lists_its_values = "Άγνωστο {key}· το describe παραθέτει τις τιμές του."
+unknown_prompt_segment_describe_prompt_parts_layout = "Άγνωστο τμήμα prompt `{name}`· το describe prompt_parts.layout τα παραθέτει."
 unknown_layout = "Άγνωστη διάταξη `{layout}`."
 unknown_keymap = "Άγνωστος χάρτης πλήκτρων `{keymap}`."
 unknown_cloud_size = "Άγνωστο μέγεθος cloud `{size}`."
 each_widget_needs_a_non_empty_string = "Κάθε widget χρειάζεται ένα μη κενό string `id`."
 a_widget_s_style_is_the_word = "Το `style` ενός widget είναι μία από τις λέξεις που προσφέρει (\"graph\"), όχι {style}."
 takes_whole_px_or_a_percentage = "Το {key} δέχεται ακέραια px (2, -1) ή ποσοστό (\"20%\")."
-unknown_prompt_style_describe_lists_its_values = "Άγνωστο prompt_style; το describe παραθέτει τις τιμές του."
+unknown_prompt_style_describe_lists_its_values = "Άγνωστο prompt_style· το describe παραθέτει τις τιμές του."
 unknown_theme_inspect_object_settings_and_cx = "Άγνωστο θέμα `{name}`. Το inspect object=settings και το cx.settings:themes() παραθέτουν τα θέματα."
 overlapping_preference = "Επικαλυπτόμενη προτίμηση `{key}`."
 overlapping_preference_2 = "Επικαλυπτόμενη προτίμηση `{value_1}`."
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "Το μπλοκ {id} εμφανίζεται σε �
 block_is_on_another_host = "Το μπλοκ {id} είναι σε άλλον κεντρικό υπολογιστή"
 an_empty_group_needs_an_existing_tab = "Μια κενή ομάδα χρειάζεται υπάρχουσα καρτέλα"
 block = "Μπλοκ `{value_1}`"
+block_has_its_tab_to_itself = "Το μπλοκ {id} είναι μπλοκ πλήρους οθόνης, που έχει μόνο του την καρτέλα του"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Δεν ήταν δυνατή η επαναφορά ενός μπλοκ} other {Δεν ήταν δυνατή η επαναφορά {count} μπλοκ}}"
@@ -670,26 +671,26 @@ reconnecting_attempt = "Επανασύνδεση (προσπάθεια {attempt}
 the_connection_closed = "η σύνδεση έκλεισε"
 the_host_is_not_connected = "ο host δεν είναι συνδεδεμένος"
 is_not_connected = "Ο {name} δεν είναι συνδεδεμένος"
-paired_with = "Συζευγμένο με {name}"
+paired_with = "Συζεύχθηκε με τον {name}"
 could_not_save_the_host_s_name = "Δεν ήταν δυνατή η αποθήκευση του ονόματος του υπολογιστή"
 too_many_hosts = "πάρα πολλοί υπολογιστές"
 permission_denied = "δεν επιτρέπεται η πρόσβαση"
 could_not_pin_its_key = "δεν ήταν δυνατή η καρφίτσωση του κλειδιού του: {error}"
-could_not_trust = "Δεν ήταν δυνατό να εμπιστευτείς το {name}"
+could_not_trust = "Δεν ήταν δυνατό να εμπιστευτείς τον {name}"
 could_not_trust_s_new_key = "Δεν ήταν δυνατό να εμπιστευτείς το νέο κλειδί του {name}"
 could_not_remember_the_host = "Δεν ήταν δυνατή η απομνημόνευση του υπολογιστή"
 is_gone_its_cloud_machine_was_discarded = "Ο {name} χάθηκε· το μηχάνημα cloud του απορρίφθηκε"
-could_not_forget = "Δεν ήταν δυνατό να ξεχάσεις το {value_1}"
+could_not_forget = "Δεν ήταν δυνατό να ξεχάσεις τον {value_1}"
 could_not_move = "Δεν ήταν δυνατή η μετακίνηση του {value_1}"
 the_computer_refused_the_pairing_code = "ο υπολογιστής αρνήθηκε τον κωδικό σύζευξης"
 your_computer_refused_this_code = "Ο υπολογιστής σου αρνήθηκε αυτόν τον κωδικό"
-codes_work_once_for_minutes_if_a = "Οι κωδικοί ισχύουν μία φορά, για 10 λεπτά. Αν απορριφθεί καινούργιος κωδικός, ενημέρωσε το Tern στον υπολογιστή σου και εμφάνισε νέο κωδικό."
+codes_work_once_for_minutes_if_a = "Οι κωδικοί ισχύουν μία φορά, για 10 λεπτά. Αν απορριφθεί και ένας καινούργιος κωδικός, ενημέρωσε το Tern στον υπολογιστή σου και εμφάνισε νέο κωδικό."
 this_machine_s_cloud_provider_no_longer = "Ο πάροχος cloud αυτού του μηχανήματος δεν ταιριάζει πλέον με τις ρυθμίσεις σου"
-could_not_connect_to = "Δεν ήταν δυνατή η σύνδεση με το {name}"
+could_not_connect_to = "Δεν ήταν δυνατή η σύνδεση με τον {name}"
 
 [cli.session_pip]
-they_collapse_into_decks = "Συμπτύσσονται σε τράπουλες"
-they_collapse_into_decks_hides_them_all = "Συμπτύσσονται σε τράπουλες· το {keys} τα κρύβει όλα"
+they_collapse_into_decks = "Συμπτύσσονται σε στοίβες"
+they_collapse_into_decks_hides_them_all = "Συμπτύσσονται σε στοίβες· το {keys} τα κρύβει όλα"
 pictures_in_picture_over = "{n} εικόνες σε εικόνα πάνω από το {name}"
 kept_as_a_block = "Το {name} διατηρήθηκε ως μπλοκ"
 kept_a_block_as_a_picture_in = "Ένα μπλοκ διατηρήθηκε ως εικόνα σε εικόνα"
@@ -699,9 +700,9 @@ another_window_left_them_in_no_tab = "Ένα άλλο παράθυρο τα άφ
 [cli.session_plugin]
 canvas = "Καμβάς"
 catalog_problems = "{count, plural, one {{count} πρόσθετο έχει προβλήματα} other {{count} πρόσθετα έχουν προβλήματα}}"
-no_plugin_on_defines_block_type = "Κανένα πρόσθετο στο {name} δεν ορίζει τύπο μπλοκ {kind}"
+no_plugin_on_defines_block_type = "Κανένα πρόσθετο στον {name} δεν ορίζει τύπο μπλοκ {kind}"
 could_not_open_the_block = "Δεν ήταν δυνατό το άνοιγμα του μπλοκ"
-no_block_type_on_this_host = "κανένας τύπος μπλοκ {value_1} σε αυτόν τον υπολογιστή"
+no_block_type_on_this_host = "δεν υπάρχει τύπος μπλοκ {value_1} σε αυτόν τον υπολογιστή"
 could_not_start_the_block = "Δεν ήταν δυνατή η εκκίνηση του μπλοκ"
 
 [cli.session_poll]
@@ -755,6 +756,7 @@ canvas = "Καμβάς"
 screen = "Οθόνη"
 carly = "Carly"
 new_block = "Νέο μπλοκ"
+fullscreen = "Πλήρης οθόνη"
 
 [cli.sealed]
 error_random = "δεν υπάρχει τυχαίο nonce"

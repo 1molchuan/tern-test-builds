@@ -6,7 +6,7 @@ outdent = "減少縮排"
 
 [markdown_status]
 blocks_selected = "{count, plural, other {已選中 {count} 個區塊}}"
-caret = "{kind} · 第 {line} 行，第 {column} 列"
+caret = "{kind} · 第 {line} 行，第 {column} 欄"
 selected = "{kind} · 已選中 {count} 項"
 
 [markdown_block]
@@ -82,13 +82,13 @@ plain_chip = "純文字"
 
 [markdown_source]
 math_source = "數學公式原始碼"
-image_source = "影象原始碼"
+image_source = "影像原始碼"
 html_source = "HTML 原始碼"
 diagram_source = "圖表原始碼"
 svg_source = "SVG 原始碼"
 model_source = "模型原始碼"
 shortcuts = "⌘⏎ 完成 · Esc 還原"
-invalid_image = "影象寫法為 ![alt](路徑或 URL) 或 <img src=\"…\">"
+invalid_image = "影像寫法為 ![alt](路徑或 URL) 或 <img src=\"…\">"
 
 [markdown_slash]
 text_group = "文字"
@@ -97,7 +97,7 @@ heading_1_keywords = "h1 標題"
 heading_2_keywords = "h2"
 heading_3_keywords = "h3"
 lists_group = "列表"
-bulleted_list_keywords = "ul 專案符號"
+bulleted_list_keywords = "ul 項目符號"
 numbered_list_keywords = "ol 有序 編號"
 to_do_list_keywords = "任務 核取方塊 待辦"
 blocks_group = "區塊"
@@ -115,4 +115,4 @@ important_keywords = "提示塊"
 warning_keywords = "提示塊"
 caution_keywords = "提示塊 危險"
 insert_block = "插入區塊"
-no_blocks_match = "沒有匹配的區塊"
+no_blocks_match = "沒有符合的區塊"

@@ -135,7 +135,7 @@ send_message = "Надіслати повідомлення"
 new_line = "Новий рядок"
 move_between_lines_browse_history = "Перехід між рядками / перегляд історії"
 accept_the_completion = "Прийняти варіант автодоповнення"
-move_by_word = "Перейти на слово"
+move_by_word = "Переміщення по словах"
 start_end_of_line = "Початок / кінець рядка"
 delete_word_backwards = "Видалити слово ліворуч"
 delete_to_start_of_line = "Видалити до початку рядка"
@@ -301,7 +301,7 @@ aborted_badge = "перервано"
 timed_out_badge = "час очікування вичерпано"
 
 [view_tools_files]
-cell = "комірка {id}"
+cell = "клітинка {id}"
 pages = "сторінки {pages}"
 read = "Прочитати"
 read_failed = "Не вдалося прочитати"
@@ -431,7 +431,7 @@ more_hits = "{count, plural, one {ще {count} результат} few {ще {co
 tip = "Esc — зупинити хід · ⇧Tab — змінити режим · /agent — змінити агента · @ — прикріпити файли"
 
 [transcript]
-background = "Передумови"
+background = "Фонове сповіщення"
 goal = "Мета"
 agent = "Агент"
 output_limit = "Зупинено через досягнення ліміту виводу"

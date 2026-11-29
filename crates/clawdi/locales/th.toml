@@ -1,6 +1,6 @@
 [pet]
 title = "Clawdi"
-standalone_error = "เปิด Clawdi ใน Tern โดยใช้คำสั่งสัตว์เลี้ยงบนเดสก์ท็อปในพาเลตคำสั่ง"
+standalone_error = "เปิด Clawdi ใน Tern โดยใช้คำสั่งสัตว์เลี้ยงบนเดสก์ท็อปในแผงคำสั่ง"
 
 [pet_menu]
 stretch = "ยืดเส้น"

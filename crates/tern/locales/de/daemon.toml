@@ -854,7 +854,7 @@ session_still_sending_session_after_s = "Der Sitzungsdaemon übertrug die Sitzun
 
 [daemon.whoami]
 whoami_unknown_argument_usage_whoami_json = "tern whoami: Unbekanntes Argument {other}\nAufruf: tern whoami [--json]"
-whoami_inside_pane_are_unset = "tern whoami: Nicht in einem Tern-Bereich ({PANE_SOCKET_ENV} und {PANE_ENV} sind nicht gesetzt)"
+whoami_inside_pane_are_unset = "tern whoami: Nicht in einem Tern-Block ({PANE_SOCKET_ENV} und {PANE_ENV} sind nicht gesetzt)"
 whoami = "tern whoami: {error}"
 whoami_session_answered_something_else = "tern whoami: Der Sitzungsdaemon hat eine unerwartete Antwort gesendet"
 whoami_2 = "tern whoami: {socket}: {error}"

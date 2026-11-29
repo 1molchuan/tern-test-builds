@@ -51,7 +51,7 @@ create_index = "Gagal membuat indeks:\n{error}"
 create_table = "Gagal membuat tabel. Pesan dari mesin basis data:\n{error}"
 delete_index = "Gagal menghapus indeks lama:\n{error}"
 file_not_found = "Berkas tidak ditemukan."
-interrupted = "terinterupsi"
+interrupted = "terhenti"
 invalid_operand = "operan tidak valid"
 invalid_pragma = "'{name}' bukan pragma"
 missing_collation = "urutan kolasi tidak ditemukan: {name}"
@@ -106,7 +106,7 @@ parquet_file = "Berkas Parquet"
 sqlite_database = "Basis data SQLite"
 
 [filter]
-help = "Gunakan kolom input ini untuk memfilter tabel yang sedang dipilih dengan cepat.\nSecara bawaan, baris yang memuat teks yang dimasukkan akan dikecualikan.\nOperator berikut juga didukung:\n%\tKarakter pengganti\n>\tLebih besar dari\n<\tLebih kecil dari\n>=\tLebih besar dari atau sama dengan\n<=\tLebih kecil dari atau sama dengan\n=\tSama dengan: cocok persis\n<>\tTidak sama dengan: kebalikan dari cocok persis\nx~y\tRentang: nilai antara x dan y\n/regexp/\tNilai yang cocok dengan ekspresi reguler"
+help = "Gunakan kolom input ini untuk memfilter tabel yang sedang dipilih dengan cepat.\nSecara bawaan, hanya baris yang memuat teks yang dimasukkan yang ditampilkan.\nOperator berikut juga didukung:\n% Karakter pengganti\n> Lebih besar dari\n< Lebih kecil dari\n>= Lebih besar dari atau sama dengan\n<= Lebih kecil dari atau sama dengan\n= Sama dengan: cocok persis\n<> Tidak sama dengan: kebalikan dari cocok persis\nx~y Rentang: nilai antara x dan y\n/regexp/ Nilai yang cocok dengan ekspresi reguler"
 
 [filter_cell]
 between_this_and = "Antara nilai ini dan…"
@@ -341,7 +341,7 @@ unhex = "Fungsi unhex(X) mengembalikan nilai BLOB hasil dekode string heksadesim
 unhex_2 = "Fungsi unhex(X,Y) mengembalikan nilai BLOB hasil dekode string heksadesimal X. Jika X memuat karakter yang bukan digit heksadesimal dan tidak tercantum dalam Y, unhex(X,Y) mengembalikan NULL."
 unicode = "Fungsi unicode(X) mengembalikan nilai numerik titik kode Unicode untuk karakter pertama string X."
 unixepoch = "Fungsi unixepoch() mengembalikan stempel waktu Unix, yaitu jumlah detik sejak 1970-01-01 00:00:00 UTC."
-unlikely = "Fungsi unlikely(X) memberi petunjuk kepada perencana kueri bahwa argumen X adalah nilai boolean yang biasanya bernilai salah."
+unlikely = "Fungsi unlikely(X) memberi petunjuk kepada perencana kueri bahwa argumen X adalah nilai boolean yang biasanya tidak bernilai benar."
 upper = "Fungsi upper(X) mengembalikan salinan string masukan X dengan setiap huruf kecil ASCII diubah menjadi padanannya dalam huruf kapital."
 zeroblob = "Fungsi zeroblob(N) mengembalikan BLOB yang terdiri dari N byte bernilai 0x00."
 

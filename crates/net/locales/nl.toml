@@ -47,7 +47,7 @@ send_bytes = "{bytes} bytes via één stream, gedurende maximaal {limit}"
 silent = "binnen {duration} niets ontvangen via de verbinding"
 stdout = "kan niet naar de standaarduitvoer schrijven"
 task = "een meting is mislukt"
-tried = "  geprobeerd: {way}: {error}"
+tried = "  {way} geprobeerd: {error}"
 
 [connect]
 busy = "de peer is bezet op {alpn}"

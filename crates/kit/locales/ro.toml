@@ -109,7 +109,7 @@ range = "{first, number} – {last, number} din {total, number}"
 name = "Paletă de comenzi"
 
 [prefs]
-add_shortcut = "Adaugă o comandă rapidă"
+add_shortcut = "Adaugă o scurtătură"
 add_shortcut_for = "Adaugă o scurtătură pentru {label}"
 back_to = "Înapoi la {title}"
 changed = "Diferă de valoarea implicită"

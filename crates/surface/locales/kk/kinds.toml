@@ -143,7 +143,7 @@ save_changes = "Өзгерістерді сақтау"
 subject_length = "Тақырып {count}/{max}"
 
 [layout]
-canceled = "Болдырылмады"
+canceled = "Тоқтатылды"
 done = "Аяқталды"
 failed = "Сәтсіз аяқталды"
 pending = "Күтуде"
@@ -222,7 +222,7 @@ sign_in = "Кіру"
 usage = "Пайдалану"
 
 [phone_sheet]
-all_commands = "Барлық пәрмен"
+all_commands = "Барлық пәрмендер"
 commands = "Пәрмендер"
 done = "Дайын"
 
@@ -244,7 +244,7 @@ done = "Дайын"
 fallback_chain = "Қосалқы модельдер тізбегі"
 fallback_number = "Қосалқы модель {number}"
 in_the_model_cycle = "Модельдер айналымына кіреді"
-intelligence = "Зерде"
+intelligence = "Интеллект"
 leave_the_model_cycle = "Модельдер айналымынан шығу"
 model_and_fallbacks = "Негізгі және қосалқы модельдер"
 models = "Модельдер"

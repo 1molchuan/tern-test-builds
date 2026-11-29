@@ -135,7 +135,7 @@ thinking_level = "Επίπεδο σκέψης"
 
 [forms_phone]
 clear = "Καθαρισμός"
-delete = "Delete"
+delete = "Διαγραφή"
 done = "Έγινε"
 files = "Αρχεία"
 insert = "Εισαγωγή"
@@ -231,7 +231,7 @@ close = "Κλείσιμο"
 nothing_to_preview = "Δεν υπάρχει τίποτα για προεπισκόπηση"
 
 [picker_bar]
-scopes = "Πεδία"
+scopes = "Εύρη"
 
 [picker_phone]
 add_fallback = "Προσθήκη εφεδρικού"
@@ -270,7 +270,7 @@ undo = "Αναίρεση"
 [picker_render]
 clear_search = "Καθαρισμός αναζήτησης"
 close_esc = "Κλείσιμο  esc"
-delete = "Delete"
+delete = "Διαγραφή"
 keep = "Διατήρηση"
 keep_shortcut = "Διατήρηση  {keys}"
 no_items = "Δεν υπάρχει ακόμη {noun}"
@@ -355,7 +355,7 @@ shell_visualization_unavailable_presentation_is_required = "Η οπτικοπο�
 show_all_lines = "Εμφάνιση όλων των γραμμών"
 show_fewer_lines = "Εμφάνιση λιγότερων γραμμών"
 show_less = "Εμφάνιση λιγότερων"
-split = "Διαίρεση"
+split = "Διαχωρισμός"
 step = "Βήμα"
 switch_to_pseudo = "Μετάβαση σε Ψευδο"
 switch_to_raw = "Μετάβαση σε Raw"

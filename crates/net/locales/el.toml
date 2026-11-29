@@ -1,6 +1,6 @@
 [cli.bench]
 listen = "δεν μπορεί να εξυπηρετήσει το πρωτόκολλο bench"
-serving = "Εξυπηρέτηση {protocol} στο udp {bound}; Ctrl-C σταματά"
+serving = "Εξυπηρέτηση {protocol} στο udp {bound}, το Ctrl-C σταματά"
 udp_way = "{flag} πρέπει να είναι ένας τρόπος {scheme}"
 
 [cli]

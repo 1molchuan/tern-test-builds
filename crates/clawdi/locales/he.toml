@@ -1,6 +1,6 @@
 [pet]
 title = "Clawdi"
-standalone_error = "Clawdi נפתח בתוך Tern: יש להפעיל את הפקודה „חיית מחמד בשולחן העבודה” מלוח הפקודות"
+standalone_error = "Clawdi נפתח בתוך Tern: יש להפעיל את הפקודה ״חיית מחמד בשולחן העבודה״ מלוח הפקודות"
 
 [pet_menu]
 stretch = "מתיחות"
@@ -23,7 +23,7 @@ flower_claude = "Claude הפרחוני"
 
 [reaction]
 finished = "{agent} סיים."
-finished_title = "\"{title}\" הסתיים."
+finished_title = "״{title}״ הסתיים."
 question = "יש שאלה מ־{agent}."
 question_title = "יש שאלה מ־{agent}: {title}."
 plan = "{agent} מבקש אישור לתוכנית."
@@ -53,7 +53,7 @@ unknown_skin = "מראה לא מוכר `{name}`: הערכים הצפויים ה�
 no_preset = "אין תבנית עם המזהה `{id}`"
 yawn_duration = "משך הפיהוק חייב להיות בין 0.1 ל־10 שניות"
 edit_flight = "משך המעוף בעת עריכה חייב להיות בין 0.1 ל־10 שניות"
-edit_rise = "גובה העלייה בעת עריכה חייב להיות בין 0 לפי שניים מגובה הדמות"
+edit_rise = "גובה העלייה בעת עריכה חייב להיות בין 0 לבין פעמיים גובה הדמות"
 bad_file_stat = "נתוני קובץ לא תקינים `{entry}`: התחביר הצפוי הוא {syntax}"
 
 [store]
@@ -71,7 +71,7 @@ size = "גודל המברשת"
 [editor.button]
 clear-all = "ניקוי הכול"
 clear-part = "ניקוי החלק"
-delete = "Delete"
+delete = "מחיקה"
 export = "ייצוא הבחירה"
 import = "ייבוא"
 rename = "שינוי שם"
@@ -100,7 +100,7 @@ ok = "אישור"
 erase = "מחיקה"
 odd-eye = "עיניים בצבעים שונים"
 swatches = "דוגמיות צבע"
-title = "עורך הדוגמאות של Clawdi"
+title = "עורך הדפוסים של Clawdi"
 
 [editor.error]
 delete = "לא ניתן היה למחוק את התבנית."

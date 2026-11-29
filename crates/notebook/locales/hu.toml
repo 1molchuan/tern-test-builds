@@ -1,6 +1,6 @@
 [export]
-input_prompt = "Bemenet [{count}]:"
-output_prompt = "Ki[{count}]:"
+input_prompt = "Bemenet [{count}]:"
+output_prompt = "Kimenet [{count}]:"
 
 [fields]
 a_cell_s_input = "egy cella bemenete"

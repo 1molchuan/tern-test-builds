@@ -67,7 +67,7 @@ this_device_s_key_is_unavailable = "Ключ этого устройства н�
 is_encrypted = "{value_1}: данные зашифрованы"
 
 [cli.docs]
-usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+usage = "Использование: tern docs [--json]\n                       tern docs PAGE [--json]\n                       tern docs search WORD… [--limit N] [--json]"
 help = "Встроенное руководство Tern. `tern docs` перечисляет его страницы, `tern docs PAGE` печатает одну (путь, например guide/remote, или заголовок), а `tern docs search WORD…` находит разделы, содержащие все слова (не более 20, если --limit не задаёт иное). --json выводит каждое в JSON.\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
 unknown_flag = "неизвестный флаг {flag}"
@@ -305,7 +305,7 @@ unknown_how = "неизвестное значение how: `{name}`"
 
 [cli.plugins_cx_notebook]
 could_not_open_notebook = "не удалось открыть блокнот"
-notebook_run_needs_exactly_one_of_cell = "для notebook.run нужно указать либо cell, либо all=true, но не оба сразу"
+notebook_run_needs_exactly_one_of_cell = "для notebook.run нужно указать ровно одно из значений: cell или all=true"
 cell_kinds_code_markdown_raw = "типы ячеек: code, markdown, raw"
 
 [cli.plugins_cx_places]
@@ -538,8 +538,8 @@ error_seal = "не удалось запечатать ответ: {detail}"
 the_push_gateway_forgot_the_device_it = "шлюз push-уведомлений не распознаёт только что зарегистрированное устройство"
 cannot_read_the_push_state = "не удалось прочитать состояние push-уведомлений: {e}"
 cannot_keep_the_push_state = "не удалось сохранить состояние push-уведомлений: {e}"
-cannot_make_a_push_key = "Не удалось создать ключ для отправки: {e}"
-did_not_take_its_push_grant = "Не удалось принять разрешение на отправку для {value_1}: {error}"
+cannot_make_a_push_key = "не удалось создать ключ push-уведомлений: {e}"
+did_not_take_its_push_grant = "{value_1} не принял разрешение на push-уведомления: {error}"
 
 [cli.record]
 error_recording = "Запись в {detail} уже идёт"
@@ -620,6 +620,7 @@ block_occurs_in_two_groups = "Блок {id} указан в двух групп�
 block_is_on_another_host = "Блок {id} находится на другом хосте"
 an_empty_group_needs_an_existing_tab = "Для пустой группы нужно указать существующую вкладку"
 block = "блок `{value_1}`"
+block_has_its_tab_to_itself = "Блок {id} — полноэкранный, он занимает вкладку целиком"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Не удалось восстановить {count} блок} few {Не удалось восстановить {count} блока} many {Не удалось восстановить {count} блоков} other {Не удалось восстановить {count} блока}}"
@@ -703,7 +704,7 @@ canvas = "Холст"
 catalog_problems = "{count, plural, one {У {count} плагина есть проблемы} few {У {count} плагинов есть проблемы} many {У {count} плагинов есть проблемы} other {У {count} плагина есть проблемы}}"
 no_plugin_on_defines_block_type = "Ни один плагин на {name} не определяет тип блока {kind}"
 could_not_open_the_block = "Не удалось открыть блок"
-no_block_type_on_this_host = "на этом узле нет типа блока {value_1}"
+no_block_type_on_this_host = "на этом хосте нет типа блока {value_1}"
 could_not_start_the_block = "Не удалось запустить блок"
 
 [cli.session_poll]
@@ -757,6 +758,7 @@ canvas = "Холст"
 screen = "Экран"
 carly = "Carly"
 new_block = "Новый блок"
+fullscreen = "Полноэкранный режим"
 
 [cli.sealed]
 error_random = "нет случайного значения nonce"

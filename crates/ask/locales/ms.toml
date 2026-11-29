@@ -25,7 +25,7 @@ working = "Sedang diproses"
 use_plain = "Tekan Enter untuk guna jawapan ini; atau nyatakan apa yang perlu diubah"
 
 [error]
-missing = "omp tidak ditemui: ? digunakan untuk bertanya kepada omp, pasang omp dari omp.sh"
+missing = "omp tidak ditemui: `?` digunakan untuk bertanya kepada omp, pasang omp dari omp.sh"
 stopped = "omp terhenti"
 missing_pipes = "paip omp tiada"
 ran_command = "omp menjalankan ini sebagai salah satu perintahnya sendiri"

@@ -41,7 +41,7 @@ ripple = "لہر"
 soft = "نرم"
 sparks = "چنگاریاں"
 underline = "زیرِ خط"
-warp = "تراو"
+warp = "وارپ"
 
 [cell]
 expected = "px (2, -1) یا فیصد (\"20%\")"

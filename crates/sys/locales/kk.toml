@@ -11,7 +11,7 @@ windows_signal = "Windows жүйесінде бұл сигналға қолда�
 
 [trash]
 android_unsupported = "Android жүйесінде себет жоқ"
-canceled = "{path}: болдырылмады"
+canceled = "{path}: тоқтатылды"
 cannot_trash = "Себетке жылжыту мүмкін емес: {path}"
 foreign_directory = "{path} — осы пайдаланушының себет қалтасы емес"
 name_exhausted = "Бос атау жоқ: {path}"

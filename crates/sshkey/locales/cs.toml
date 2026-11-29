@@ -1,6 +1,6 @@
 [error]
 malformed = "chybný formát dat SSH"
-unsupported = "Klíče typu {algorithm} nejsou podporovány"
+unsupported = "klíče typu {algorithm} nejsou podporovány"
 encrypted = "zašifrováno"
 security-key = "bezpečnostní klíč podepisuje prostřednictvím ssh-agent"
 mismatch = "soukromý klíč neodpovídá veřejnému klíči"

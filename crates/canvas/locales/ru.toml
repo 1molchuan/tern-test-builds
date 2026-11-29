@@ -126,9 +126,9 @@ zoom = "Масштаб"
 zoom_in = "Увеличить масштаб"
 zoom_out = "Уменьшить масштаб"
 zoom_percent = "{percent}%"
-zoom_to_100 = "Установить масштаб 100%"
-zoom_to_fit = "Вместить всё в окно"
-zoom_to_selection = "Вместить выделенное в окно"
+zoom_to_100 = "Масштаб 100%"
+zoom_to_fit = "Вписать холст в окно"
+zoom_to_selection = "Вписать выделение в окно"
 
 [command]
 align_bottom = "Выровнять по нижнему краю"

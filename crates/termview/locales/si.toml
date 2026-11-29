@@ -26,5 +26,5 @@ seconds = "{seconds}.{tenths}s"
 minutes_seconds = "{minutes}මි {seconds}තත්"
 
 [link]
-open_command = "{url}  විවෘත කිරීමට ⌘ ඔබාගෙන ක්ලික් කරන්න"
+open_command = "{url}  විවෘත කිරීමට ⌘-click කරන්න"
 open_control = "{url}  විවෘත කිරීමට Ctrl-click කරන්න"

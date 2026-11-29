@@ -2,7 +2,7 @@
 blur-mask = "Funkcijai {function} reikia gradiento arba URL kaukės"
 bridge-name = "Tiltų pavadinimai prasideda --"
 bridge-side = "Tikėtasi tilto pusės"
-field-anchor = "Funkcijai {function} reikia prieraišo"
+field-anchor = "Funkcijai {function} reikia inkaro"
 flux-heat = "Funkcijos {function} šilumos reikšmė turi būti nuo 0 iki 1"
 follow-frequency = "Funkcijos {function} dažnis turi būti teigiamas"
 intro-layer = "Nežinomas funkcijos {function} sluoksnis"

@@ -18,5 +18,5 @@ hidden = "không nhìn thấy cho đến khi được trỏ hoặc lấy tiêu �
 ghost = "vô hình nhưng vẫn nhận thao tác chạm"
 overlap = "văn bản được vẽ đè lên văn bản khác"
 tiny_text = "văn bản dưới 11 px"
-key_hint = "một phím bấm: chỉ dẫn mà màn hình cảm ứng không thể thực hiện"
+key_hint = "một phím nhấp: chỉ dẫn mà màn hình cảm ứng không thể thực hiện"
 grip = "tay nắm thay đổi kích thước nằm giữa đường ngón tay"

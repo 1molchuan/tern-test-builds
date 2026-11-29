@@ -1,7 +1,7 @@
 [cloud]
 aws_elastic_beanstalk = "AWS Elastic Beanstalk"
 aws_profile = "Профіль AWS"
-azure_subscription = "Передплата Azure"
+azure_subscription = "Підписка Azure"
 docker_context = "Контекст Docker"
 google_cloud = "Google Cloud"
 google_credentials = "Облікові дані Google"
@@ -11,7 +11,7 @@ terraform_workspace = "Робочий простір Terraform"
 the_active_aws_profile_and_its_region_hidden_when_no_profile = "Активний профіль AWS і його регіон; не відображається, якщо профіль не вибрано."
 the_active_gcloud_configuration_s_account_and_project_hidden = "Обліковий запис і проєкт активної конфігурації gcloud; не відображається, якщо немає gcloud або не налаштовано обліковий запис."
 the_current_kubectl_context_and_namespace_hidden_without_kub = "Поточний контекст і простір імен kubectl; не відображається, якщо немає kubectl або не вибрано поточний контекст."
-the_default_azure_subscription_hidden_without_the_az_cli_or_ = "Типова передплата Azure; не відображається, якщо немає CLI az або не виконано вхід в обліковий запис."
+the_default_azure_subscription_hidden_without_the_az_cli_or_ = "Типова підписка Azure; не відображається, якщо немає CLI az або не виконано вхід в обліковий запис."
 the_docker_context_or_host_in_directories_with_a_dockerfile_ = "Контекст або хост Docker у каталогах із Dockerfile або файлом compose; не відображається для типового контексту."
 the_project_s_selected_elastic_beanstalk_environment_hidden_ = "Вибране для проєкту середовище Elastic Beanstalk; не відображається поза проєктами `eb`."
 the_selected_terraform_workspace_hidden_for_default_and_outs = "Вибраний робочий простір Terraform; не відображається для `default` і поза каталогами Terraform."
@@ -25,7 +25,7 @@ me_example_com_my_project = "me@example.com:my-project"
 orbstack = "orbstack"
 pay_as_you_go = "Оплата за використання"
 prod_default = "prod/default"
-staging = "підготовче середовище"
+staging = "staging"
 web_prod = "web-prod"
 
 [core]
@@ -62,7 +62,7 @@ zsh_s_vi_keymap_insert_normal_visual_hidden_in_other_shells = "Режим кла
 
 [environment]
 global = "глобально"
-local = "локальна"
+local = "локально"
 pure = "чисте"
 chezmoi_shell = "оболонка chezmoi"
 how_many_todo_txt_tasks_there_are_shown_total_when_filtered_ = "Кількість завдань у todo.txt (після фільтрування — показані/усі); не відображається, якщо немає todo.sh або його файлу завдань."

@@ -60,7 +60,7 @@ missing_block = "블록 {id}이(가) plugin.toml에 선언되어 있지만 tern.
 missing_lens = "렌즈 {id}는 plugin.toml에 선언되어 있지만 tern.lens.define으로 정의되지 않았습니다."
 spawn_result = "spawn은 spec 테이블이나 nil을 반환해야 하지만 {kind}을(를) 반환했습니다."
 reopen_result = "reopen은 명령줄이나 nil을 반환해야 하지만 {kind}을(를) 반환했습니다."
-reopen_blank = "reopen은 비어 있거나 공백만으로 이루어진 명령줄을 반환할 수 없으며, 명령줄에 제어 문자가 없어야 합니다."
+reopen_blank = "reopen은 공백만으로 이루어지지 않고 제어 문자가 없는 명령줄을 반환해야 합니다."
 
 [async_api]
 vm_gone = "VM을 더 이상 사용할 수 없습니다."
@@ -156,7 +156,7 @@ id = "tern.chrome.widget: 잘못된 ID `{id}`(영문 소문자로 시작하고, 
 spec = "tern.chrome.widget `{id}`: {reason}"
 icon = "알 수 없는 아이콘 `{name}`"
 style = "알 수 없는 스타일 `{style}` (text, bar, ring, graph 중 하나)"
-view_field = "위젯 뷰의 `{key}` 값 유형: {kind}"
+view_field = "위젯 뷰의 `{key}` 값은 {kind}이어야 합니다."
 string = "문자열"
 number = "숫자"
 numbers = "숫자 목록"

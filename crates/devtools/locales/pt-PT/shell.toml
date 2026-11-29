@@ -42,5 +42,5 @@
 "tabs.sources" = "Fontes"
 "tabs.styles" = "Estilos"
 "command.devtools_help" = "abre ou fecha o DevTools na janela principal ou no documento principal (com os painéis do Chrome: elementos, estilos, console, fontes, desempenho, …); ao abrir, o DevTools fica disponível como a janela ou o documento `devtools`, que pode ser controlado com `target devtools`; `open quiet` omite os registos informativos e de depuração dos processos num novo Console; numa janela, ⌥⌘I (Ctrl+Shift+I fora do macOS) ou F12 abre e fecha o DevTools, a menos que a aplicação tenha um atalho próprio para essa ação"
-"command.fps_help" = "mostra ou oculta o medidor de FPS (quadros renderizados por segundo, no canto inferior direito) na janela principal ou no documento principal; sem argumento, alterna a exibição"
+"command.fps_help" = "mostra ou oculta o medidor de FPS (quadros renderizados por segundo, no canto inferior direito) na janela principal ou no documento principal; sem argumento, alterna a visibilidade"
 "node.gone" = "(já não está disponível)"

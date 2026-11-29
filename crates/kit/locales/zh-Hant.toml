@@ -40,7 +40,7 @@ off = "關閉"
 ripple = "漣漪"
 soft = "柔和"
 sparks = "火花"
-underline = "下劃線"
+underline = "底線"
 warp = "扭曲"
 
 [cell]
@@ -75,7 +75,7 @@ increase = "增大"
 required = "必填"
 
 [grid]
-cell_value = "單元格值"
+cell_value = "儲存格值"
 select_all = "全選"
 
 [json_tree]

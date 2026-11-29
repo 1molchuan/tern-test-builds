@@ -28,7 +28,7 @@ help_arguments = "help کوئی آرگومنٹ نہیں لیتا؛ {arguments} �
 missing_flag_value = "{flag} کے لیے ایک قدر درکار ہے"
 other_handler = "کوئی دوسری ایپ (یا کوئی بھی نہیں)"
 registered = "رجسٹر ہو گیا"
-unregistered = "کی رجسٹریشن ختم ہو گئی"
+unregistered = "رجسٹریشن ختم ہو گئی"
 usage = "استعمال: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
 usage_failure = "{name}: {msg}\n`{name} {topic}` دیکھیں"
 

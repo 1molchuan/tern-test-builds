@@ -117,7 +117,7 @@ less_or_equal = "น้อยกว่าหรือเท่ากับ"
 less_than = "น้อยกว่า"
 not_containing = "ไม่มีค่าที่ระบุเป็นส่วนหนึ่ง"
 not_equal_to = "ไม่เท่ากับ"
-regular_expression = "นิพจน์ปรกติ"
+regular_expression = "นิพจน์ปกติ"
 use_as_exact_filter = "ใช้กรองค่าที่ตรงกันทุกประการ"
 
 [filter_template]

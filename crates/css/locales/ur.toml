@@ -1,10 +1,10 @@
 [error]
 a_block_in_the_value_of = "`{name}` کی قدر میں ایک `{{}}` بلاک"
-a_conic_gradient_stop_takes_an_angle_or = "مخروطی گریڈینٹ کے اسٹاپ کے لیے زاویہ یا فیصد درکار ہے"
+a_conic_gradient_stop_takes_an_angle_or = "conic-gradient کے اسٹاپ کے لیے زاویہ یا فیصد درکار ہے"
 a_flex_factor_cannot_be_negative = "فلیکس فیکٹر منفی نہیں ہو سکتا"
 a_gradient_needs_at_least_two_color_stops = "گریڈینٹ کے لیے کم از کم دو رنگ اسٹاپ درکار ہیں"
 a_grid_line_span_must_be_1_65535 = "گرڈ لائن کا پھیلاؤ 1..=65535 ہونا چاہیے، مگر {n} ملا"
-a_nested_selector_starting_with_a_combinator_cannot = "کمبینیٹر سے شروع ہونے والے نیسٹڈ سلیکٹر میں `&` نہیں ہو سکتا"
+a_nested_selector_starting_with_a_combinator_cannot = "کمبینیٹر سے شروع ہونے والے نیسٹڈ سلیکٹر میں `&` بھی نہیں ہو سکتا"
 a_pseudo_element_must_end_the_selector = "سیوڈو ایلیمنٹ سلیکٹر کے آخر میں ہونا چاہیے"
 a_shadow_needs_at_least_two_lengths = "سائے کے لیے کم از کم دو لمبائیاں درکار ہیں"
 all_only_accepts_css_wide_keywords = "`all` صرف پورے CSS پر لاگو ہونے والے کلیدی الفاظ قبول کرتا ہے"

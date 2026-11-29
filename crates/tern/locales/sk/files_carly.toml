@@ -62,7 +62,7 @@ run_the_heartbeat_checklist = "Vykonať kontroly zo zoznamu heartbeat."
 copied = "Skopírované"
 the_file_is_on_another_host = "Súbor je na inom hostiteľovi"
 a_note_has_no_file = "Poznámka nemá priradený súbor"
-save_as_to_make_it_one_s = "Uložiť ako súbor…  ⌥⇧⌘S"
+save_as_to_make_it_one_s = "Uložením ako… z neho vytvoríte súbor  ⌥⇧⌘S"
 
 [files_carly.file_close]
 close = "Zavrieť"
@@ -161,7 +161,7 @@ cpu_profile = "Profil CPU"
 
 [files_carly.file_phone]
 undo = "Späť"
-redo = "Znova"
+redo = "Vpred"
 done = "Hotovo"
 kept_as_a_tab = "Ponechané ako karta"
 changed_on_disk = "⚠ Zmenené na disku"
@@ -437,7 +437,7 @@ show_remote_s_branches = "Zobraziť vetvy úložiska {remote}"
 [files_carly.files_phone_changed]
 no_changes_here = "Žiadne zmeny"
 tap_a_file_for_its_diff_hold_it_for_stage_discard_open = "Ťuknutím na súbor zobrazíte rozdiely · podržaním zobrazíte možnosti prípravy na commit, zahodenia zmien, otvorenia súboru a kopírovania cesty"
-copied_path = "nový, nesledovaný"
+copied_path = "Cesta bola skopírovaná"
 new_untracked = "nový, nesledovaný"
 discard = "Zahodiť"
 its_changes_go_back_to_the_last_commit_the_trash_can_t = "Súbor sa vráti do stavu z posledného commitu. Zahodené zmeny sa z koša nedajú obnoviť."
@@ -731,8 +731,8 @@ edit_cell_binary_mode = "Úprava bunky: Binárny režim"
 edit_cell_image_mode = "Úprava bunky: Obrazový režim"
 edit_cell_json_mode = "Úprava bunky: Režim JSON"
 edit_cell_xml_mode = "Úprava bunky: Režim XML"
-edit_cell_svg_mode = "Upraviť bunku: režim SVG"
-edit_cell_evaluation_mode = "Upraviť bunku: režim vyhodnocovania"
+edit_cell_svg_mode = "Úprava bunky: Režim SVG"
+edit_cell_evaluation_mode = "Úprava bunky: Režim vyhodnocovania"
 
 [files_carly.keymap_sqlite_dialogs]
 create_table = "Vytvoriť tabuľku…"

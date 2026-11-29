@@ -1,23 +1,23 @@
 [grid]
 label = "Pääte"
-input = "Päätesyöte"
+input = "Päätteen syöte"
 copied = "Kopioitu"
 back_to_live = "Takaisin suoralle näytölle"
 latest = "Viimeisimmät"
-lines_below = "{count, plural, one {{count}-viiva alla} other {{count}-viivat alla}}"
-turn = "käännä {count}"
-turn_of = "{total}in {turn}-käännös"
+lines_below = "{count, plural, one {{count} rivi alla} other {{count} riviä alla}}"
+turn = "vuoro {count}"
+turn_of = "vuoro {turn}/{total}"
 
 [prompt]
-toolbar = "Promptit"
-previous = "Edellinen kertaus"
-next = "Seuraava kertaus"
-live = "Elävät"
-new_lines = "{count} uusi"
+toolbar = "Kehotteet"
+previous = "Edellinen kehote"
+next = "Seuraava kehote"
+live = "Käynnissä"
+new_lines = "{count} uutta"
 failed = "Komento epäonnistui"
 failed_actions = "Komento epäonnistui: lisää toimia"
-fold = "{count, plural, other {{digits}-rivit · Fold}}"
-unfold = "{count, plural, other {{digits}-viivat taitettuina · auki}}"
+fold = "{count, plural, other {{digits} riviä · Tiivistä}}"
+unfold = "{count, plural, other {{digits} riviä tiivistetty · Laajenna}}"
 status_duration = "{status} · {duration}"
 
 [duration]
@@ -26,5 +26,5 @@ seconds = "{seconds}.{tenths}s"
 minutes_seconds = "{minutes}m {seconds}s"
 
 [link]
-open_command = "{url} ⌘-click avattava"
-open_control = "{url} Ctrl- napsautuksella avataksesi"
+open_command = "{url}  ⌘-napsautus avaa"
+open_control = "{url}  Ctrl-napsautus avaa"

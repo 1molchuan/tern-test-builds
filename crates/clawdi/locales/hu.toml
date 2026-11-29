@@ -1,10 +1,10 @@
 [pet]
 title = "Clawdi"
-standalone_error = "Clawdi a Ternben nyílik meg: futtasd az Asztali kedvenc parancsot a parancspalettáról"
+standalone_error = "Clawdi a Ternben nyílik meg: futtassa az Asztali kedvenc parancsot a parancspalettáról"
 
 [pet_menu]
 stretch = "Nyújtózás"
-stretch_now = "Nyújtózz most"
+stretch_now = "Nyújtózás most"
 stretch_interval = "{count} percenként"
 off = "Ki"
 pattern_editor = "Mintaszerkesztő…"
@@ -28,8 +28,8 @@ question = "{agent} kérdezni szeretne."
 question_title = "{agent} kérdése: {title}."
 plan = "{agent} a terv jóváhagyását kéri."
 plan_title = "{agent} a terv jóváhagyását kéri: {title}."
-permission = "{agent} az engedélyedet kéri."
-permission_title = "{agent} az engedélyedet kéri: {title}."
+permission = "{agent} az engedélyét kéri."
+permission_title = "{agent} az engedélyét kéri: {title}."
 
 [chrome]
 count_ceiling = "{count}+"
@@ -38,7 +38,7 @@ lines_removed = "-{count}"
 
 [permissions]
 title = "Clawdinak kisegítő lehetőségekhez való hozzáférésre van szüksége"
-detail = "Engedélyezd a Tern hozzáférését a Kisegítő lehetőségek alatt, hogy Clawdi bárhol reagálhasson a gépelésre és a görgetésre. Ha ezután sem érzékeli a gépelést, a Bemenetfigyelés alatt is engedélyezd a Ternt."
+detail = "Engedélyezze a Tern hozzáférését a Kisegítő lehetőségek alatt, hogy Clawdi bárhol reagálhasson a gépelésre és a görgetésre. Ha ezután sem érzékeli a gépelést, a Bemenetfigyelés alatt is engedélyezze a Ternt."
 open_accessibility = "Kisegítő lehetőségek megnyitása"
 open_input_monitoring = "Bemenetfigyelés megnyitása"
 later = "Később"
@@ -46,7 +46,7 @@ later = "Később"
 [control]
 dragging = "Clawdi mozgatása folyamatban"
 no_work_area = "nincs elérhető munkaterület a kijelzőn"
-headless_only = "a(z) {cursor} és a(z) {pet} csak grafikus felület nélküli módban használható; Clawdi a grafikus felületen a tényleges mutatót követi"
+headless_only = "A(z) {cursor} és a(z) {pet} csak grafikus felület nélküli módban használható; a grafikus felületen Clawdi a tényleges egérmutatót követi"
 unknown_ask = "ismeretlen kérés: `{name}`; várt értékek: {values}"
 unknown_reaction = "ismeretlen reakció: `{name}`; várt értékek: {values}"
 unknown_skin = "ismeretlen kinézet: `{name}`; várt értékek: {values}"
@@ -77,7 +77,7 @@ size = "Ecsetméret"
 [editor.button]
 clear-all = "Összes törlése"
 clear-part = "Testrész törlése"
-delete = "Delete"
+delete = "Törlés"
 export = "Kijelölt exportálása"
 import = "Importálás"
 rename = "Átnevezés"
@@ -95,9 +95,9 @@ tooltip = "{label} {hex}"
 
 [editor.dialog]
 cancel = "Mégse"
-clear-all = "Törlöd az összes festett foltot?"
-clear-part = "Törlöd a foltokat ezen a testrészen: {part}?"
-delete = "Törlöd ezt a mintát: „{name}”?"
+clear-all = "Törli az összes festett foltot?"
+clear-part = "Törli a foltokat ezen a testrészen: {part}?"
+delete = "Törli ezt a mintát: „{name}”?"
 export = "Minta exportálása"
 import = "Minta importálása"
 ok = "OK"

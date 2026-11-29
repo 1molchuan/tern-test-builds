@@ -4,7 +4,7 @@ untitled = "bara en ikon, ingen titel"
 
 [shortcut]
 insert = "Ins"
-space = "Space"
+space = "Blanksteg"
 missing_key = "ingen tangent anges"
 unknown_modifier = "okänd modifierartangent `{part}`"
 unknown_key = "okänd tangent `{part}`"

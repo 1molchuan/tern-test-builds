@@ -13,4 +13,4 @@
 "step.no_node" = "kohdassa {position} ei ole solmua"
 "step.not_textblock" = "{node} ei ole tekstilohkotyyppi"
 "step.structure" = "rakenteen korvaus kirjoittaisi sisällön yli"
-"view.front_matter" = "Alkumetatiedot"
+"view.front_matter" = "Etumetatiedot"

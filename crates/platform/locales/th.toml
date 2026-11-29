@@ -224,7 +224,7 @@ corrupt = "ข้อมูลลับของ {service}/{account} เสีย
 timeout = "Secret Service ไม่ตอบกลับภายใน {seconds} วินาที"
 service_failed = "Secret Service ทำงานไม่สำเร็จ ({method}): {error}"
 dbus_failed = "เชื่อมต่อกับ D-Bus ของเซสชันไม่ได้: {error}"
-prompt_failed = "รอการตอบกลับจากกล่องข้อความของพวงกุญแจไม่ได้: {error}"
+prompt_failed = "รอพรอมต์ของพวงกุญแจไม่ได้: {error}"
 
 [web_error]
 no_engine = "โหลดหน้าเว็บไม่ได้: ไม่มีเอนจินเว็บ"

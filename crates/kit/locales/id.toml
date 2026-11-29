@@ -68,7 +68,7 @@ complete = "Berhasil dilepas"
 [field]
 clear = "Kosongkan"
 decrease = "Kurangi"
-filter = "Saring"
+filter = "Filter"
 increase = "Tambah"
 
 [form]

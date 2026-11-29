@@ -152,7 +152,7 @@ parent_node = "canvas প্যারেন্ট একটি নোড নয�
 children_list = "canvas চিলড্রেন অবশ্যই একটি তালিকা হতে হবে"
 
 [widget]
-id = "tern.chrome.widget: খারাপ আইডি `{id}` (একটি ছোট হাতের অক্ষর, তারপর সর্বোচ্চ 31টি ছোট হাতের অক্ষর, ডিজিট এবং `-`)"
+id = "tern.chrome.widget: অবৈধ আইডি `{id}` (একটি ছোট হাতের অক্ষর, তারপর সর্বোচ্চ 31টি ছোট হাতের অক্ষর, ডিজিট এবং `-`)"
 spec = "tern.chrome.widget `{id}`: {reason}"
 icon = "অজানা আইকন `{name}`"
 style = "অজানা স্টাইল `{style}` (text, bar, ring বা graph)"

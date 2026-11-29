@@ -50,7 +50,7 @@ invalid = "se esperaba un número entero de px (2, -1) o un porcentaje (20%)"
 [color]
 colors = "Colores"
 custom = "Color personalizado"
-custom_help = "Color personalizado  {horizontal} tono · {vertical} matiz"
+custom_help = "Color personalizado  {horizontal} matiz · {vertical} tono"
 hex = "Color hexadecimal"
 none = "Ninguno"
 picker = "Color"
@@ -113,7 +113,7 @@ add_shortcut = "Añadir un atajo"
 add_shortcut_for = "Añadir un atajo para {label}"
 back_to = "Volver a {title}"
 changed = "Valor predeterminado modificado"
-changed_count = "{count} ajustes con valores modificados"
+changed_count = "{count, plural, one {# ajuste modificado} many {# ajustes modificados} other {# ajustes modificados}} respecto al valor predeterminado"
 changed_default = "Valor predeterminado modificado: {default}"
 close = "Cerrar {title}"
 decrease = "Disminuir {label}"
@@ -165,7 +165,7 @@ range = "{min} – {max}"
 seconds = "{value} s"
 
 [split]
-reset = "{label}  Hacer doble clic para restablecer"
+reset = "{label}  Doble clic para restablecer"
 resize = "Cambiar tamaño"
 
 [status]

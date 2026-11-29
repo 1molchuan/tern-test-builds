@@ -131,7 +131,7 @@ deleted_dirty = "Teksten din er fortsatt her: Lagre for å gjenopprette filen, e
 deleted_clean = "Lagre for å gjenopprette filen, eller lukk den."
 
 [file_git]
-staged_hint = "{count, plural, one {{count} endring i indeksen sammenlignet med HEAD · neste endring  ⌥F5} other {{count} endringer i indeksen sammenlignet med HEAD · neste endring  ⌥F5}}"
+staged_hint = "{count, plural, one {{count} klargjort endring sammenlignet med HEAD · neste endring  ⌥F5} other {{count} klargjorte endringer sammenlignet med HEAD · neste endring  ⌥F5}}"
 unstaged_hint = "{count, plural, one {{count} endring i arbeidskopien sammenlignet med indeksen · neste endring  ⌥F5} other {{count} endringer i arbeidskopien sammenlignet med indeksen · neste endring  ⌥F5}}"
 phone_hint = "{count, plural, one {{count} endring · neste endring} other {{count} endringer · neste endring}}"
 change = "{count, plural, one {endring} other {endringer}}"
@@ -173,7 +173,7 @@ theirs = "Deres versjon ({name})"
 region = "Flettekonflikter"
 previous = "Forrige konflikt"
 next = "Neste konflikt"
-stage_hint = "Legg filen med løste konflikter til i indeksen og gå tilbake"
+stage_hint = "Klargjør filen med løste konflikter og gå tilbake"
 stage = "Klargjør filen med løste konflikter"
 unchanged_range = "Linjene {start}–{end}"
 unchanged = "⋯ {count} uendrede linjer"

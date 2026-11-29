@@ -51,11 +51,11 @@ uv_implementation = "uv {implementation} {version}"
 venv_parent = "{name} ({parent})"
 
 [kernel]
-closed_output = "Kjernen lukket utdata­strømmen og sluttet å svare."
+closed_output = "Kjernen lukket utdatastrømmen og sluttet å svare."
 exit_signal = "Kjernen ble tvangsavsluttet av signalet {signal}."
 exit_status = "Kjernen avsluttet seg med status {code}."
 exited = "Kjernen avsluttet seg."
-install = "kunne ikke installere notatblokk­kjernen i {path}: {source}"
+install = "kunne ikke installere notatbokkjernen i {path}: {source}"
 missing_directory = "arbeidskatalogen {path} finnes ikke"
 missing_pipes = "kjernens kommunikasjonsrør mangler"
 name_version = "{name} {version}"

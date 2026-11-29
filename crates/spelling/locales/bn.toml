@@ -6,4 +6,4 @@ unknown = "{command}: stencil-spelling-এর একটি কমান্ড �
 [menu]
 ignore = "বানান উপেক্ষা করুন"
 learn = "বানান শিখুন"
-no_guesses = "কোনো অনুমান পাওয়া যায়নি"
+no_guesses = "কোনো সাজেশন পাওয়া যায়নি"

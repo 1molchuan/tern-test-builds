@@ -27,6 +27,6 @@ newer = "رسالة ملفات من إصدار أحدث من البروتوكو�
 
 [status]
 untracked = "غير متتبَّع"
-staged = "مُدرَج للإيداع"
+staged = "مجهّز"
 modified = "معدَّل"
 conflicted = "متعارض"

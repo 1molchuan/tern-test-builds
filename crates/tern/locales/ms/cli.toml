@@ -65,7 +65,7 @@ this_device_s_key_is_unavailable = "Kunci peranti ini tidak tersedia: {error}"
 is_encrypted = "{value_1} disulitkan"
 
 [cli.docs]
-usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+usage = "penggunaan: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
 help = "Manual Tern, terbina dalam. `tern docs` menyenaraikan halamannya, `tern docs PAGE` mencetak satu halaman (laluan seperti guide/remote, atau tajuk), dan `tern docs search WORD…` mencari seksyen yang mengandungi setiap perkataan (paling banyak 20 melainkan --limit menyatakan). --json mencetak setiap satu sebagai JSON.\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
 unknown_flag = "flag tidak dikenali {flag}"
@@ -188,7 +188,7 @@ unknown_action = "Tindakan `{id}` tidak dikenali."
 agent_must_be_a_pane_id_resolve = "ejen mestilah ID anak tetingkap, spesifikasi resolve atau pengendali cx.agents:get"
 agent_not_found = "ejen tidak ditemui"
 pane_runs_no_agent = "anak tetingkap tidak menjalankan sebarang ejen"
-tocarly_unknown_event_finished = "tocarly: peristiwa `{event}` tidak dikenali (selesai)"
+tocarly_unknown_event_finished = "tocarly: peristiwa `{event}` tidak dikenali (finished)"
 tocarly_message_must_not_be_blank = "tocarly: mesej tidak boleh kosong"
 agent_runs_no_program = "ejen tidak menjalankan sebarang atur cara"
 timeout_is_too_large = "had masa terlalu panjang"
@@ -257,7 +257,7 @@ document_was_closed = "dokumen telah ditutup"
 line_is_past_document_end = "baris melepasi penghujung dokumen"
 find_text_was_not_found = "teks carian tidak ditemui"
 heading_was_not_found = "tajuk tidak ditemui"
-heading_is_ambiguous = "tajuk sepadan dengan lebih daripada satu hasil"
+heading_is_ambiguous = "tajuk adalah taksa"
 document_is_binary_not_text = "dokumen dalam format binari, bukan teks"
 document_is_read_only = "dokumen hanya boleh dibaca"
 
@@ -270,7 +270,7 @@ git_no_such_pane = "git: anak tetingkap tidak wujud"
 git_no_repository_or_pane = "git: tiada repositori atau anak tetingkap `{text}`"
 relative_git_paths_need_a_local_pane = "laluan relatif git memerlukan anak tetingkap setempat; gunakan laluan mutlak setempat"
 git_expects_a_repository_path_pane_id = "git memerlukan repositori, laluan, ID anak tetingkap atau spesifikasi anak tetingkap"
-unknown_revision = "semakan `{rev}` tidak dikenali"
+unknown_revision = "rev `{rev}` tidak dikenali"
 git_repository_discovery_timed_out = "carian repositori git tamat masa"
 git_repository_loading_timed_out = "pemuatan repositori git tamat masa"
 
@@ -298,12 +298,12 @@ tern_carly_needs_a_scoped_window_callback = "tern.carly: memerlukan panggilan ba
 cx_is_already_in_use = "cx sudah digunakan"
 unknown_toast_level_success_info_or_error = "tahap pemberitahuan timbul `{name}` tidak dikenali (success, info atau error)"
 no_program_runs_in_that_pane = "tiada program yang berjalan dalam anak tetingkap itu"
-unknown_command = "arahan `{id}` tidak dikenali"
+unknown_command = "perintah `{id}` tidak dikenali"
 unknown_how = "nilai how `{name}` tidak dikenali"
 
 [cli.plugins_cx_notebook]
 could_not_open_notebook = "tidak dapat membuka buku nota"
-notebook_run_needs_exactly_one_of_cell = "notebook.run memerlukan sama ada cell atau all=true, bukan kedua-duanya"
+notebook_run_needs_exactly_one_of_cell = "notebook.run memerlukan tepat satu daripada cell atau all=true"
 cell_kinds_code_markdown_raw = "jenis sel: code, markdown, raw"
 
 [cli.plugins_cx_places]
@@ -440,7 +440,7 @@ a_route_decision_sets_block_url_path = "keputusan penghalaan menetapkan block, u
 pane_information_is_not_a_table = "maklumat anak tetingkap bukan jadual"
 plugin_failed_to_load = "Pemalam {value_1} gagal dimuatkan"
 bind = "ikat {n}"
-command = "arahan {what}"
+command = "perintah {what}"
 files_button = "butang fail {id}"
 override = "atasi {id}"
 available = "{value_1} tersedia"
@@ -484,7 +484,7 @@ line_is_not_folded_stacks = "Baris {value_1} bukan dalam format tindanan terlipa
 
 [cli.profiling_linux]
 perf_record = "perf record: {err}"
-cannot_read_perf_script = "Tidak dapat membaca output perf script: {err}"
+cannot_read_perf_script = "Tidak dapat membaca perf script: {err}"
 perf_script = "perf script: {err}"
 perf_is_not_allowed_to_watch_this = "perf tidak dibenarkan memantau proses ini."
 perf_failed = "perf gagal ({status})."
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "blok {id} tersenarai dalam dua kumpulan"
 block_is_on_another_host = "blok {id} berada pada hos lain"
 an_empty_group_needs_an_existing_tab = "kumpulan kosong memerlukan tab sedia ada"
 block = "blok `{value_1}`"
+block_has_its_tab_to_itself = "blok {id} ialah blok skrin penuh, yang memiliki tabnya sendiri"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, other {Tidak dapat memulihkan {count} blok}}"
@@ -648,7 +649,7 @@ git_block = "Blok Git {value_1}"
 in = "{kind} dalam {value_2}"
 
 [cli.session_control]
-the_window_could_not_take_the_command = "tetingkap tidak dapat menerima arahan: {error}"
+the_window_could_not_take_the_command = "tetingkap tidak dapat menerima perintah: {error}"
 
 [cli.session_file]
 not_a_request = "bukan permintaan: {error}"
@@ -657,7 +658,7 @@ not_a_request = "bukan permintaan: {error}"
 no_remote_host = "Hos jauh itu tidak wujud; inspect object=hosts menyenaraikan hos jauh."
 is_not_connected = "{value_1} tidak bersambung."
 runs_a_tern_too_old_to_share = "{value_1} menggunakan versi Tern yang terlalu lama untuk berkongsi tetapan."
-its_settings_did_not_decode = "Tetamannya tidak dapat dinyahkod: {error}"
+its_settings_did_not_decode = "Tetapannya tidak dapat dinyahkod: {error}"
 
 [cli.session_hosts]
 connected = "Disambungkan"
@@ -755,6 +756,7 @@ canvas = "Kanvas"
 screen = "Skrin"
 carly = "Carly"
 new_block = "Blok baharu"
+fullscreen = "Skrin penuh"
 
 [cli.sealed]
 error_random = "tiada nonce rawak"

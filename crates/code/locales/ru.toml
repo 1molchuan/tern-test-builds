@@ -1,6 +1,6 @@
 "baseline.head" = "Сравнение с HEAD"
 "baseline.index" = "Сравнение с индексом"
-"changes.added" = "Изменение"
+"changes.added" = "Добавленные строки"
 "changes.change" = "Изменение"
 "changes.deleted" = "Удалённые строки"
 "changes.empty" = "До этого изменения строк не было"

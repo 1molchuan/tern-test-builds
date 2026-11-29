@@ -132,4 +132,4 @@ status.imported = "{count, plural, other {프리셋 {count}개를 가져왔습�
 status.renamed = "프리셋 이름을 변경했습니다."
 status.saved = "‘{name}’ 프리셋을 저장했습니다."
 swatches = "색상 견본"
-title = "Clawdi 무늬 편집기"
+title = "Clawdi 패턴 편집기"

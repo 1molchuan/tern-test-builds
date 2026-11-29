@@ -101,7 +101,7 @@ fedora_toolbox_40 = "fedora-toolbox-40"
 us8731_nordvpn_com = "us8731.nordvpn.com"
 
 [family]
-cloud = "Awan"
+cloud = "Cloud"
 core = "Inti"
 environment = "Lingkungan"
 languages = "Bahasa"

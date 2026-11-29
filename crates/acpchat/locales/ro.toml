@@ -49,7 +49,7 @@ this_message_can_t_be_forked_from = "Nu se poate crea o ramură pornind de la ac
 no_session_to_fork_yet = "Încă nu există nicio sesiune din care să creezi o ramură"
 forking_needs_a_tern_pane = "Pentru a crea o ramură, este necesar un panou Tern"
 not_signed_in = "Nu ești autentificat"
-stop_the_turn_esc_before_opening_another_session = "Oprește schimbul de mesaje în curs (Esc) înainte de a deschide altă sesiune"
+stop_the_turn_esc_before_opening_another_session = "Oprește runda curentă (Esc) înainte de a deschide altă sesiune"
 copied = "Copiat"
 permission = "Permisiune"
 question = "Întrebare"
@@ -371,9 +371,9 @@ web_search = "Căutare pe web"
 
 [view_transcript]
 cached_tokens = " · {count} din memoria cache"
-token_title = "Acest schimb: {duration} · {count} tokenuri ({input} la intrare{cached} · {output} la ieșire){cost}"
+token_title = "Această rundă: {duration} · {count} tokenuri ({input} la intrare{cached} · {output} la ieșire){cost}"
 model_tokens = "\n{model}: {count} tokenuri"
-turn_tokens = "{duration} · {count} tok{cost} în acest schimb"
+turn_tokens = "{duration} · {count} tok{cost} în această rundă"
 copy_message = "Copiază mesajul"
 started_by_the_agent = "Inițiat de agent"
 request_failed = "Solicitarea a eșuat"
@@ -393,7 +393,7 @@ setting_up = "Se configurează {agent}"
 
 [app_prompts]
 doesn_t_take_images = "{agent} nu acceptă imagini"
-left_out_other_can_t_take_too_large_or_too_many = "Au fost omise {count, plural, one {{count} imagine} few {{count} imagini} other {{count} de imagini}} pe care {agent} nu le poate accepta: sunt prea mari sau prea multe."
+left_out_other_can_t_take_too_large_or_too_many = "Au fost omise {count, plural, one {{count} imagine} few {{count} imagini} other {{count} de imagini}} pe care {agent} nu le poate accepta: sunt prea mari sau prea multe"
 
 [app_render]
 ask_commands_files = "Întreabă-l pe {agent} — / comenzi · @ fișiere"
@@ -428,10 +428,10 @@ hits = "{count, plural, one {{count} rezultat} few {{count} rezultate} other {{c
 more_hits = "{count, plural, one {încă {count} rezultat} few {încă {count} rezultate} other {încă {count} de rezultate}}"
 
 [welcome]
-tip = "Esc oprește schimbul curent · ⇧Tab schimbă modul · /agent schimbă agentul · @ atașează fișiere"
+tip = "Esc oprește runda curentă · ⇧Tab schimbă modul · /agent schimbă agentul · @ atașează fișiere"
 
 [transcript]
-background = "Context"
+background = "Fundal"
 goal = "Obiectiv"
 agent = "Agent"
 output_limit = "Oprit la atingerea limitei pentru datele de ieșire"

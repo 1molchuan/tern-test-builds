@@ -28,7 +28,7 @@ help_arguments = "help ei võta argumente, kuid sai {arguments}"
 missing_flag_value = "{flag} vajab väärtust"
 other_handler = "muu rakendus (või puudub)"
 registered = "registreeriti"
-unregistered = "eemaldati registrist:"
+unregistered = "registreering eemaldati"
 usage = "kasutus: {name} [{exit_flag}] [ARGS]\n       {name} register | unregister\n       {name} bundle [--out DIR] [--version V] [--exe PATH] [--helper PATH] [--icns FILE]\n       {name} help"
 usage_failure = "{name}: {msg}\nvt `{name} {topic}`"
 

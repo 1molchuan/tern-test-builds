@@ -620,6 +620,7 @@ block_occurs_in_two_groups = "блокът {id} се среща в две гру
 block_is_on_another_host = "блокът {id} е на друг хост"
 an_empty_group_needs_an_existing_tab = "за празна група е необходим съществуващ раздел"
 block = "блок `{value_1}`"
+block_has_its_tab_to_itself = "блокът {id} е блок на цял екран и има отделен раздел само за себе си"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Един блок не можа да се възстанови} other {{count} блока не можаха да се възстановят}}"
@@ -757,6 +758,7 @@ canvas = "Платно"
 screen = "Екран"
 carly = "Carly"
 new_block = "Нов блок"
+fullscreen = "На цял екран"
 
 [cli.sealed]
 error_random = "липсва случайна еднократна стойност"

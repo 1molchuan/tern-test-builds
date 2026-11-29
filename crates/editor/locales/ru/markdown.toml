@@ -57,7 +57,7 @@ link_address = "Адрес ссылки"
 edit = "Изменить"
 edit_title = "Изменить ссылку  ⇧⌘K"
 open = "Открыть"
-open_title = "Открыть  ⌘-click"
+open_title = "Открыть  ⌘-щелчок"
 copy = "Копировать"
 copy_title = "Копировать ссылку"
 

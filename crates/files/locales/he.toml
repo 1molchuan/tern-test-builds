@@ -17,7 +17,7 @@ no_longer_exists = "״{name}״ כבר אינו קיים"
 
 [listing]
 permission_denied = "אין הרשאה"
-not_found = "הקובץ או הספרייה אינם קיימים"
+not_found = "הקובץ או התיקייה אינם קיימים"
 not_a_folder = "לא תיקייה"
 loop = "לולאה"
 
@@ -27,7 +27,7 @@ newer = "הודעת קבצים מגרסה חדשה יותר של הפרוטוק�
 
 [status]
 untracked = "ללא מעקב"
-staged = "מוכן לקומיט"
+staged = "בשלב ההכנה"
 modified = "שונה"
 conflicted = "בהתנגשות"
 

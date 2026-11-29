@@ -17,7 +17,7 @@ summary = "{count, plural, =0 {diskens version = din version} one {diskens versi
 differences = "{count, plural, =0 {Ingen forskelle tilbage} one {{count} forskel} other {{count} forskelle}}"
 removed = "Fjernet efter linje {line}"
 line = "Linje {line}"
-lines = "Linje {first}–{last}"
+lines = "Linjer {first}–{last}"
 took = "Linje {line} · diskens version valgt"
 kept = "Linje {line} · din version beholdt"
 after_yours = "Efter linje {line} · din ændring"
@@ -26,8 +26,8 @@ more = "{count, plural, one {… {count} linje mere} other {… {count} linjer m
 after_disk = "Efter linje {line} · ændret på disken"
 line_yours = "Linje {line} · din ændring"
 line_disk = "Linje {line} · ændret på disken"
-lines_yours = "Linje {first}–{last} · din ændring"
-lines_disk = "Linje {first}–{last} · ændret på disken"
+lines_yours = "Linjer {first}–{last} · din ændring"
+lines_disk = "Linjer {first}–{last} · ændret på disken"
 
 [data_table]
 region = "Tabel"

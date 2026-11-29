@@ -19,7 +19,7 @@ no_longer_exists = "\"{name}\" bestaat niet meer"
 permission_denied = "Geen toegang"
 not_found = "Bestand of map bestaat niet"
 not_a_folder = "Geen map"
-loop = "Lus"
+loop = "Lus in symbolische koppelingen"
 
 [protocol]
 malformed = "ongeldig bestandsbericht"
@@ -27,6 +27,6 @@ newer = "bestandsbericht van een nieuwere protocolversie"
 
 [status]
 untracked = "niet gevolgd"
-staged = "klaargezet"
+staged = "gestaged"
 modified = "gewijzigd"
 conflicted = "met conflicten"

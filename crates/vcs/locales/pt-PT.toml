@@ -14,10 +14,10 @@ exited = "saiu com {status}"
 probe_failed = "{path}: {message}"
 no_git_on_path = "git não está instalado (git não encontrado no PATH)"
 no_working_git = "nenhum git no PATH pode ser executado ({failures})"
-probe_timed_out = "tempo esgotado"
+probe_timed_out = "tempo limite excedido"
 
 [diff]
-unexpected_copy_tracking = "rastreamento de cópias inesperado"
+unexpected_copy_tracking = "deteção de cópias inesperada"
 budget_exceeded = "a saída da renderização do diff excedeu o limite de bytes"
 missing_file_mode = "a alteração não tem modo de ficheiro"
 external_driver = "não é possível renderizar diffs com drivers externos no próprio processo"

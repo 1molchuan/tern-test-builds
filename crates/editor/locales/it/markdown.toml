@@ -88,7 +88,7 @@ diagram_source = "Sorgente del diagramma"
 svg_source = "Sorgente SVG"
 model_source = "Sorgente del modello"
 shortcuts = "⌘⏎ confermare · Esc ripristinare"
-invalid_image = "Per inserire un’immagine, usare ![alt](path or URL) o <img src=\"…\">"
+invalid_image = "Per inserire un’immagine, usare ![alt](percorso o URL) o <img src=\"…\">"
 
 [markdown_slash]
 text_group = "Testo"

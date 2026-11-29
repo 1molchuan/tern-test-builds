@@ -252,6 +252,7 @@ move_tab_up = "Tab nach oben verschieben"
 move_tab_down = "Tab nach unten verschieben"
 stop_recording = "Aufzeichnung beenden"
 finish_profiling = "Profiling abschließen"
+new_fullscreen_block = "Neuer Vollbildblock"
 
 [core.command_keywords]
 new_carly_block = "Chat|Nachrichten|Assistent"
@@ -281,6 +282,7 @@ check_abkit_updates = "webkit|Web-Engine|Browser|Webansicht"
 stop_managing_abkit = "webkit|Web-Engine|Browser|Webansicht"
 record_pane = "aufzeichnen|Aufzeichnung|Clip|Cast|Bildschirmaufnahme|asciinema|teilen|live"
 macos_permissions = "Datenschutz|Sicherheit|Festplattenvollzugriff|lokales Netzwerk|Entwicklerwerkzeuge|Daemon"
+new_fullscreen_block = "Agenten|Arbeitsbereich|Dispatch"
 
 [core.help]
 about = "ein Terminal mit Multiplexing"
@@ -697,7 +699,7 @@ window_name = "Fenster {name}"
 it_couldn_t_become_this_build_in_place_why = "Der Sitzungsdaemon konnte im laufenden Betrieb nicht auf diesen Build aktualisiert werden ({why}) und lief unverändert weiter. Ein Neustart beendet die Programme des Daemons: omp-Sitzungen werden fortgesetzt, Agenten und Editoren starten neu, und die übrigen Bereiche werden als Shells mit der bisherigen Terminalausgabe wiederhergestellt."
 the_sessions_were_not_stopped = "Die Sitzungen wurden nicht beendet"
 the_sessions_could_not_be_reached = "Die Sitzungen konnten nicht erreicht werden"
-nothing_was_stopped = "Es wurde nichts gestoppt."
+nothing_was_stopped = "Es wurde nichts beendet."
 
 [core.palette_group]
 create = "Erstellen"

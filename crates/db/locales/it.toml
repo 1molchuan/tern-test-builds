@@ -1,8 +1,8 @@
 [alignment]
-center = "Centrare"
-justify = "Giustificare"
-left = "Allineare a sinistra"
-right = "Allineare a destra"
+center = "Centro"
+justify = "Giustificato"
+left = "A sinistra"
+right = "A destra"
 
 [alter]
 autoincrement = "Almeno una riga contiene un valore non intero in questo campo. Non è possibile attivare l’opzione AI. Modificare prima i dati della tabella."
@@ -88,7 +88,7 @@ julian_day_to_date = "Da giorno giuliano a data"
 lower_case = "Minuscolo"
 net_datetime_ticks_to_date = "Da .NET DateTime.Ticks a data"
 octal_number = "Numero ottale"
-round_number = "Arrotondare il numero"
+round_number = "Numero arrotondato"
 spatialite_geometry_to_svg = "Da geometria SpatiaLite a SVG"
 unix_epoch_to_date = "Da timestamp Unix a data"
 unix_epoch_to_local_time = "Da timestamp Unix a ora locale"

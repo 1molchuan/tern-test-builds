@@ -8,7 +8,7 @@ record_details = "`tern record` پنجرهٔ Tern را که این پایانه 
 move_details = "`tern move BLOCK window KEY` بلوک را (همراه با نماهای تصویر در\nتصویرش) به زبانه‌ای تازه در پنجرهٔ دارای آن کلید منتقل می‌کند (\"\" یعنی نخستین پنجره)،\nدر همان نشستی که پنجره نمایش می‌دهد، و بلوک را آنجا نشان می‌دهد؛ --whole-tab کل\nزبانه را جابه‌جا می‌کند. برنامه‌ها به اجرا ادامه می‌دهند."
 download_details = "`tern download` پرونده‌ها و پوشه‌های PATH (نسبت به پوشهٔ\nفعلی) را در پوشهٔ Downloads رایانه‌ای کپی می‌کند که پنجرهٔ Tern آن\nاین پایانه را نشان می‌دهد: اگر بلوک روی میزبان راه دور باشد، مقصد رایانهٔ مقابل شماست. به نام‌های\nتکراری عدد اضافه می‌شود و چیزی بازنویسی نمی‌شود. مسیر مقصد هر مورد چاپ می‌شود."
 upload_details = "`tern upload` در پنجرهٔ Tern که این پایانه را نشان می‌دهد از شما می‌خواهد پرونده‌ها\nو پوشه‌هایی را از رایانهٔ همان پنجره انتخاب کنید و آن‌ها را در DIR روی این میزبان\n(پیش‌فرض: پوشهٔ فعلی) با نام‌هایی که از قبل استفاده نشده‌اند کپی می‌کند. مسیر مقصد هر مورد چاپ می‌شود؛\nاگر چیزی انتخاب نشود یا کپی پرونده‌ای ناموفق باشد، فرمان با وضعیت 1 خارج می‌شود."
-copy_details = "`tern copy` مقدار TEXT یا، اگر مشخص نشده باشد، دادهٔ خوانده‌شده از ورودی استاندارد را در\nتخته‌گیرهٔ رایانه‌ای می‌گذارد که پنجرهٔ Tern آن این پایانه را نشان می‌دهد: در یک\nبلوک روی میزبان راه دور یا از طریق ssh، منظور رایانهٔ مقابل شماست، نه\nمیزبان. در بلوک‌هایی که اتصال راه دور روی میزبان macOS یا Linux باز می‌کند،\npbcopy هم همین کار را می‌کند."
+copy_details = "`tern copy` مقدار TEXT یا، اگر مشخص نشده باشد، دادهٔ خوانده‌شده از ورودی استاندارد را در\nکلیپ‌بورد می‌گذارد که پنجرهٔ Tern آن این پایانه را نشان می‌دهد: در یک\nبلوک روی میزبان راه دور یا از طریق ssh، منظور رایانهٔ مقابل شماست، نه\nمیزبان. در بلوک‌هایی که اتصال راه دور روی میزبان macOS یا Linux باز می‌کند،\npbcopy هم همین کار را می‌کند."
 capture_details = "--surfaces متن ناحیهٔ اصلی سطوح را در خروجی متنی و HTML می‌گنجاند؛ خروجی ANSI خام می‌ماند."
 quick_details = "`tern quick` مانند میان‌بر پایانهٔ سریع (تنظیمات › صفحه‌کلید) آن را نشان می‌دهد، یا اگر در کانون باشد،\nپنهانش می‌کند؛ اگر Tern در حال اجرا نباشد، آن را اجرا می‌کند.\nهرجا آن میان‌بر کار نمی‌کند (Linux)، این فرمان را به کلیدی اختصاص دهید."
 wait_details = "`tern wait` با وضعیت خروج برنامه خارج می‌شود (124: مهلت تمام شده است)."
@@ -41,7 +41,7 @@ plugin_summary_7 = "هر زیرفرمان [--json] [--window KEY] را هم می
 restart_summary = "راه‌اندازی دوبارهٔ نسخهٔ فعلی Tern"
 reopen_summary = "باز کردن پنجره‌هایی که Tern نشست‌هایشان را نگه داشته است"
 quick_summary = "پایانهٔ سریع را نشان می‌دهد یا پنهان می‌کند"
-copy_summary = "کپی TEXT یا در نبود آن، ورودی استاندارد در تخته‌گیره"
+copy_summary = "کپی TEXT یا در نبود آن، ورودی استاندارد در کلیپ‌بورد"
 download_summary = "کپی در Downloads رایانهٔ مقابل شما"
 upload_summary = "کپی پرونده‌های انتخابی از آن رایانه به DIR در این میزبان"
 record_summary = "نشست این پنجره را در DIR ضبط می‌کند"
@@ -159,7 +159,7 @@ omp_found_ai_help_runs_through = "omp در میزبان {host} پیدا نشد: 
 
 [daemon.client_launch]
 stop_old_session_pid = "سرویس نشست قبلی (pid {pid}) متوقف نشد: {error}"
-old_session_pid_did_stop = "سرویس پس‌زمینهٔ نشست قبلی (pid {pid}) متوقف نشد"
+old_session_pid_did_stop = "سرویس نشست قبلی (pid {pid}) متوقف نشد"
 
 [daemon.cloud]
 usage_apply_pack_dir = "روش استفاده: tern cloud <apply|pack> DIR"
@@ -522,7 +522,7 @@ udp_use_service_runs_administrator = "درگاه UDP {port} در حال استف
 udp_use_while_service_running = "درگاه UDP {port} در حال استفاده است، اما سرویس در حال اجرا نیست"
 service_bind_while_another_program_holds = "تا وقتی برنامهٔ دیگری از این درگاه استفاده می‌کند، سرویس نمی‌تواند به آن متصل شود: برای پیدا کردن آن برنامه در PowerShell از `Get-Process -Id (Get-NetUDPEndpoint -LocalPort {port}).OwningProcess` استفاده کنید"
 others_change = "دیگران می‌توانند آن را تغییر دهند: {why}"
-pid = ", شناسهٔ فرایند {pid}"
+pid = "، شناسهٔ فرایند {pid}"
 running = "در حال اجرا ({unit}{pid})"
 installed_but = "نصب شده ({unit}) اما {state}"
 pid_2 = "شناسهٔ فرایند {pid} ({command})"
@@ -586,7 +586,7 @@ no_state_directory_service_s_log = "پوشهٔ وضعیت برای گزارش س
 s_service_runs_but = "سرویس راه دور Tern در حال اجراست، اما: {e}"
 who_may_log_keys_only = "\nچه کسانی می‌توانند وارد شوند: دارندگان کلیدهای موجود در {value_1} (فقط با حساب {name})."
 starts_each_time_you_sign_windows = "سرویس با هر بار ورود به Windows راه‌اندازی می‌شود (در فهرست برنامه‌های آغازین «مدیر وظایف» دیده می‌شود)؛ `tern remote doctor --host` وضعیت آن را بررسی می‌کند."
-windows_firewall_may_block_inbound_udp = "دیوار آتش Windows ممکن است ترافیک ورودی درگاه UDP {port} را مسدود کند: در این صورت کارخواه‌ها از طریق واسط و با شناسهٔ نقطهٔ پایانی به سرویس وصل می‌شوند. برای اتصال مستقیم، درگاه را با اجرای این فرمان در پایانه‌ای با دسترسی مدیر باز کنید:\n  netsh advfirewall firewall add rule name=\"Tern remote\" dir=in action=allow protocol=UDP localport={port}"
+windows_firewall_may_block_inbound_udp = "دیوار آتش Windows ممکن است ترافیک ورودی درگاه UDP {port} را مسدود کند: در این صورت کلاینت‌ها از طریق رله و با شناسهٔ نقطهٔ پایانی به سرویس وصل می‌شوند. برای اتصال مستقیم، درگاه را با اجرای این فرمان در پایانه‌ای با دسترسی مدیر باز کنید:\n  netsh advfirewall firewall add rule name=\"Tern remote\" dir=in action=allow protocol=UDP localport={port}"
 later_update_brings_newest_build = "بعداً با `tern remote update` می‌توانید تازه‌ترین نسخه را نصب کنید."
 start = "آن را راه‌اندازی کنید:"
 start_now_boot_without_sudo_install = "یا بدون sudo، آن را همین حالا راه‌اندازی کنید و برای راه‌اندازی خودکار با شروع سیستم تنظیم کنید:\n  tern remote install --user --at-boot"
@@ -633,10 +633,10 @@ pam = "PAM {what}: {strerror}"
 compressed_stream_does_decode = "جریان فشرده رمزگشایی نمی‌شود"
 
 [daemon.remote_relay]
-through_relay = "از طریق واسط: {value_1}"
+through_relay = "از طریق رله: {value_1}"
 start_connection = "برقراری اتصال ممکن نیست"
-connection_through_relay_failed = "اتصال از طریق واسط ناموفق بود: {value_1}"
-relay_s_runtime_stopped = "محیط اجرای واسط متوقف شد"
+connection_through_relay_failed = "اتصال از طریق رله ناموفق بود: {value_1}"
+relay_s_runtime_stopped = "محیط اجرای رله متوقف شد"
 
 [daemon.remote_serve]
 below_which_does_exist = "{path}: `..` زیرِ مسیر ناموجودِ {real} قرار دارد"
@@ -763,7 +763,7 @@ update_2 = "tern remote update: {why}"
 runs_which_takes_no_update_link = "{describe} روی {host} اجرا می‌شود و از طریق این اتصال به‌روز نمی‌شود: {run} را روی همان میزبان اجرا کنید"
 reach_stencil_sign = "دسترسی به اطلاعات ورود شما در Stencil ممکن نیست: {error}"
 runs_newest_build = "{host} آخرین بیلد Tern، یعنی {label}، را اجرا می‌کند."
-downloads_mb = "{host} در حال دانلود Tern {label} ({mb} MB) از طریق {describe} است…"
+downloads_mb = "{host} در حال بارگیری Tern {label} ({mb} MB) از طریق {describe} است…"
 installed_service_starts_again_windows_reconnect = "{host} نسخهٔ Tern {label} را نصب کرد؛ سرویس با همین نسخه دوباره راه می‌افتد، پنجره‌ها دوباره متصل می‌شوند و نشست‌ها ادامه پیدا می‌کنند."
 
 [daemon.script]

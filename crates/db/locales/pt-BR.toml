@@ -84,8 +84,8 @@ hex_blob = "BLOB em hexadecimal"
 hex_number = "Número hexadecimal"
 java_epoch_milliseconds_to_date = "Época do Java (milissegundos) para data"
 json = "JSON"
-julian_day_to_date = "Minúsculas"
-lower_case = "Dia juliano para data"
+julian_day_to_date = "Dia juliano para data"
+lower_case = "Minúsculas"
 net_datetime_ticks_to_date = "DateTime.Ticks do .NET para data"
 octal_number = "Número octal"
 round_number = "Arredondar número"
@@ -106,7 +106,7 @@ parquet_file = "Arquivo Parquet"
 sqlite_database = "Banco de dados SQLite"
 
 [filter]
-help = "Use estes campos para aplicar filtros rápidos à tabela selecionada.\nPor padrão, as linhas que contêm o texto digitado são excluídas dos resultados.\nOs seguintes operadores também são aceitos:\n%\tCaractere curinga\n>\tMaior que\n<\tMenor que\n>=\tMaior ou igual a\n<=\tMenor ou igual a\n=\tIgual a: correspondência exata\n<>\tDiferente de: inverso da correspondência exata\nx~y\tIntervalo: valores entre x e y\n/regexp/\tValores que correspondem à expressão regular"
+help = "Use estes campos para aplicar filtros rápidos à tabela selecionada.\nPor padrão, são exibidas as linhas que contêm o texto digitado.\nOs seguintes operadores também são aceitos:\n% Caractere curinga\n> Maior que\n< Menor que\n>= Maior ou igual a\n<= Menor ou igual a\n= Igual a: correspondência exata\n<> Diferente de: inverso da correspondência exata\nx~y Intervalo: valores entre x e y\n/regexp/ Valores que correspondem à expressão regular"
 
 [filter_cell]
 between_this_and = "Entre este valor e…"

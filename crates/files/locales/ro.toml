@@ -18,7 +18,7 @@ no_longer_exists = "\"{name}\" nu mai există"
 [listing]
 permission_denied = "Permisiuni insuficiente"
 not_found = "Fișierul sau directorul nu există"
-not_a_folder = "Nu este un dosar"
+not_a_folder = "Nu este un director"
 loop = "Redă în buclă"
 
 [protocol]
@@ -27,6 +27,6 @@ newer = "Mesaj al unei versiuni mai noi a protocolului de fișiere"
 
 [status]
 untracked = "Neurmărit"
-staged = "Pregătit pentru comitere"
+staged = "Indexat"
 modified = "Modificat"
 conflicted = "În conflict"

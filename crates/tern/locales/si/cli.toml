@@ -8,7 +8,7 @@ handoff_requires_fork = "--handoff භාවිත කළ යුත්තේ --f
 needs_a_value = "{flag} සඳහා අගයක් අවශ්‍යයි"
 is_no_handoff_token = "{token} භාරදීමේ ටෝකනයක් නොවේ"
 unknown_option = "නොදන්නා විකල්පය {arg}"
-unexpected_argument = "අනපේක්ෂිත ආගියුමනය: {arg}"
+unexpected_argument = "අනපේක්ෂිත ආර්ගියුමන්ට් එකක්: {arg}"
 which_agent_s_session_is_agent_session = "{token} කුමන නියෝජිතයාගේ සැසියද? (<agent>:<session>)"
 only_one_of_resume_fork_continue_and = "--resume, --fork, --continue සහ --sessions අතරින් එකක් පමණක් භාවිත කරන්න"
 
@@ -53,7 +53,7 @@ unknown_flag = "නොහඳුනන ෆ්ලැගය: {flag}"
 the_host_s_tern_is_too_old = "කැන්වස් සඳහා හොස්ට් එකේ Tern අනුවාදය පරණ වැඩියි (ප්‍රොටෝකෝල මට්ටම {CANVAS_LEVEL} අවශ්‍යයි)"
 
 [cli.canvas_store]
-format_is_newer_than_this_version_reads = "{value_1} ආකෘතිය මේ අනුවාදයට කියවිය හැකි ආකෘතියට වඩා අලුත් (‌{FORMAT})"
+format_is_newer_than_this_version_reads = "{value_1} ආකෘතිය මේ අනුවාදයට කියවිය හැකි ආකෘතියට ({FORMAT}) වඩා අලුත්"
 
 [cli.crashlog]
 the_details_were_written_to = "\n\nවිස්තර {value_1} වෙත ලියා ඇත."
@@ -109,7 +109,7 @@ with_errors = "{value_1} (දෝෂ සහිතයි)"
 [cli.inbox]
 finished = "අවසන්"
 failed = "අසාර්ථකයි"
-exit = "අවසන් තත්ත්වය {status}"
+exit = "පිටවීමේ කේතය {status}"
 exit_2 = "{line} · පිටවීමේ කේතය {status}"
 exit_3 = "පිටවීමේ කේතය {status} · {place}"
 rang_the_bell = "සීනුව නාද විය"
@@ -246,7 +246,7 @@ line_is_one_based = "line අංකනය 1 න් ආරම්භ වේ"
 unknown_document_placement = "හඳුනා නොගත් ලේඛන පිහිටීම"
 document_did_not_open = "ලේඛනය විවෘත නොවීය"
 note_title_must_be_one_nonempty_line = "සටහනේ මාතෘකාව හිස් නොවන තනි පේළියක් විය යුතුය"
-current_host_is_not_attached = "වත්මන් හෝස්ට් එක සම්බන්ධ කර නැත"
+current_host_is_not_attached = "වත්මන් හොස්ට් එක සම්බන්ධ කර නැත"
 from_is_one_based = "from හි අංකනය 1න් ඇරඹේ"
 query_must_not_be_empty = "query හිස් නොවිය යුතුය"
 choose_find_line_or_heading = "find, line හෝ heading තෝරන්න"
@@ -276,7 +276,7 @@ git_repository_loading_timed_out = "git රෙපොසිටරිය පූර
 
 [cli.plugins_cx_layout]
 could_not_start = "{value_1} ආරම්භ කළ නොහැකි විය"
-the_focused_directory_is_on_which_is = "දැනට නාභිගත ෆෝල්ඩරය Tern වෙත සම්බන්ධ කර නැති {name} හෝස්ට් එකේ ඇත. එහි ටර්මිනලයක් විවෘත කිරීමට පෙර එම හෝස්ට් එක සම්බන්ධ කරන්න."
+the_focused_directory_is_on_which_is = "දැනට නාභිගත ෆෝල්ඩරය Tern වෙත සම්බන්ධ කර නැති {name} හොස්ට් එකේ ඇත. එහි ටර්මිනලයක් විවෘත කිරීමට පෙර එම හොස්ට් එක සම්බන්ධ කරන්න."
 unknown_direction_right_down_left_or_up = "`{name}` දිශාව හඳුනාගත නොහැක (right, down, left හෝ up)"
 
 [cli.plugins_cx_layout_ext]
@@ -284,7 +284,7 @@ ratio_must_be_between_and = "ratio අගය 0 සහ 1 අතර විය ය�
 no_focused_pane_to_open_beside = "අසලින් විවෘත කිරීමට නාභිගත පැනලයක් නැත"
 no_pane_in_any_tab = "කිසිදු ටැබයක {value_1} පැනලය නැත"
 target_and_dir_open_a_split_beside = "target සහ dir මඟින් පැනලයක් අසලින් නව පැනලයක් විවෘත කළ හැක: ඒවා how සඳහා beside සමඟ භාවිත කරන්න (හෝ over සමඟ target පමණක් භාවිත කරන්න)"
-unknown_block_session_sole_block_already_there = "බ්ලොක් එක/සැසිය හඳුනාගත නොහැක, එකම බ්ලොක් එක දැනටමත් එහි ඇත, නැතහොත් එය වෙනත් හෝස්ට් එකක ඇත"
+unknown_block_session_sole_block_already_there = "බ්ලොක් එක/සැසිය හඳුනාගත නොහැක, එකම බ්ලොක් එක දැනටමත් එහි ඇත, නැතහොත් එය වෙනත් හොස්ට් එකක ඇත"
 unknown_corner_tl_tr_bl_br = "`{name}` කෙළවර හඳුනාගත නොහැක (tl, tr, bl, br)"
 unknown_session = "සැසිය හඳුනාගත නොහැක"
 session_must_be_an_id_or_name = "session සඳහා හැඳුනුම්කාරකයක් හෝ නමක් දෙන්න"
@@ -307,12 +307,12 @@ notebook_run_needs_exactly_one_of_cell = "notebook.run සඳහා cell හෝ 
 cell_kinds_code_markdown_raw = "කොටු වර්ග: code, markdown, raw"
 
 [cli.plugins_cx_places]
-host_disconnected = "හෝස්ට් එකේ සම්බන්ධතාව විසන්ධි විය"
+host_disconnected = "හොස්ට් එකේ සම්බන්ධතාව විසන්ධි විය"
 session_needs_an_id_name_or_current = "session සඳහා හැඳුනුම්කාරකයක්, නමක් හෝ @current දෙන්න"
-unknown_host_use_cx_hosts_list = "හෝස්ට් එක හඳුනාගත නොහැක; cx.hosts:list() භාවිත කරන්න"
+unknown_host_use_cx_hosts_list = "හොස්ට් එක හඳුනාගත නොහැක; cx.hosts:list() භාවිත කරන්න"
 fingerprint_does_not_match = "ෆින්ගර්ප්‍රින්ට් එක නොගැළපේ"
-host_is_not_waiting_for_key_verification = "හෝස්ට් එක යතුර තහවුරු කරන තෙක් රැඳී සිටින්නේ නැත"
-cannot_disconnect_local_host = "දේශීය හෝස්ට් එක විසන්ධි කළ නොහැක"
+host_is_not_waiting_for_key_verification = "හොස්ට් එක යතුර තහවුරු කරන තෙක් රැඳී සිටින්නේ නැත"
+cannot_disconnect_local_host = "දේශීය හොස්ට් එක විසන්ධි කළ නොහැක"
 could_not_open_terminal = "ටර්මිනලය විවෘත කළ නොහැකි විය"
 
 [cli.plugins_cx_procs]
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "{id} බ්ලොක් එක කණ්ඩාය�
 block_is_on_another_host = "{id} බ්ලොක් එක වෙනත් හොස්ට් එකක ඇත"
 an_empty_group_needs_an_existing_tab = "හිස් කණ්ඩායමකට දැනට ඇති ටැබයක් අවශ්‍යයි"
 block = "බ්ලොක් එක `{value_1}`"
+block_has_its_tab_to_itself = "{id} බ්ලොක් එක පූර්ණ තිර බ්ලොක් එකකි; එයට තමන්ගේම ටැබය පමණක් හිමිවේ"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {බ්ලොක් යළි පිහිටුවිය නොහැකි විය} other {බ්ලොක් {count}ක් යළි පිහිටුවිය නොහැකි විය}}"
@@ -637,7 +638,7 @@ the_session_daemon_stopped = "සැසි ඩීමනය නැවතුණි
 lost_the_connection_to = "{name} සමඟ සම්බන්ධතාව බිඳ වැටුණි"
 lost_the_session_daemon = "සැසි ඩීමනය සමඟ සම්බන්ධතාව බිඳ වැටුණි"
 lost = "{name} සමඟ සම්බන්ධතාව බිඳ වැටුණි"
-its_programs_keep_running_there_retry_from = "එහි වැඩසටහන් දිගටම ක්‍රියාත්මකයි · ධාරකයේ මෙනුවෙන් නැවත උත්සාහ කරන්න"
+its_programs_keep_running_there_retry_from = "එහි වැඩසටහන් දිගටම ක්‍රියාත්මකයි · හොස්ට් එකේ මෙනුවෙන් නැවත උත්සාහ කරන්න"
 the_session_daemon_is_back = "සැසි ඩීමනය යළි ක්‍රියාත්මකයි"
 the_session_daemon_answered = "සැසි ඩීමනය ප්‍රතිචාර දැක්වීය"
 this_window_s_sessions_are_open = "මේ කවුළුවේ සැසි විවෘතයි"
@@ -654,9 +655,9 @@ the_window_could_not_take_the_command = "කවුළුවට විධාන�
 not_a_request = "ඉල්ලීමක් නොවේ: {error}"
 
 [cli.session_host_prefs]
-no_remote_host = "එවැනි දුරස්ථ ධාරකයක් නැත; ඒවා inspect object=hosts මඟින් ලැයිස්තුගත කළ හැක."
+no_remote_host = "එවැනි දුරස්ථ හොස්ට් එකක් නැත; ඒවා inspect object=hosts මඟින් ලැයිස්තුගත කළ හැක."
 is_not_connected = "{value_1} සම්බන්ධ වී නැත."
-runs_a_tern_too_old_to_share = "{value_1} ධාරකයේ ක්‍රියාත්මක වන Tern අනුවාදය සැකසුම් බෙදා ගැනීමට නොහැකි තරම් පැරණියි."
+runs_a_tern_too_old_to_share = "{value_1} හොස්ට් එකේ ක්‍රියාත්මක වන Tern අනුවාදය සැකසුම් බෙදා ගැනීමට නොහැකි තරම් පැරණියි."
 its_settings_did_not_decode = "එහි සැකසුම් විකේතනය කළ නොහැකි විය: {error}"
 
 [cli.session_hosts]
@@ -671,13 +672,13 @@ the_connection_closed = "සම්බන්ධතාව වැසුණි"
 the_host_is_not_connected = "හොස්ට් එක සම්බන්ධ වී නැත"
 is_not_connected = "{name} සම්බන්ධ වී නැත"
 paired_with = "{name} සමඟ යුගල කළා"
-could_not_save_the_host_s_name = "ධාරකයේ නම සුරැකිය නොහැකි විය"
-too_many_hosts = "ධාරක ගණන වැඩියි"
+could_not_save_the_host_s_name = "හොස්ට් එකේ නම සුරැකිය නොහැකි විය"
+too_many_hosts = "හොස්ට් ගණන වැඩියි"
 permission_denied = "අවසරය ප්‍රතික්ෂේප විය"
 could_not_pin_its_key = "එහි යතුර ස්ථිරව සටහන් කළ නොහැකි විය: {error}"
 could_not_trust = "{name} විශ්වාසදායක ලෙස සලකුණු කළ නොහැකි විය"
 could_not_trust_s_new_key = "{name} හි නව යතුර විශ්වාසදායක ලෙස සලකුණු කළ නොහැකි විය"
-could_not_remember_the_host = "ධාරකය මතකයේ තබාගත නොහැකි විය"
+could_not_remember_the_host = "හොස්ට් එක මතකයේ තබාගත නොහැකි විය"
 is_gone_its_cloud_machine_was_discarded = "{name} තවදුරටත් නොපවතී; එහි ක්ලවුඩ් යන්ත්‍රය ඉවත් කර ඇත"
 could_not_forget = "{value_1} මතකයෙන් ඉවත් කළ නොහැකි විය"
 could_not_move = "{value_1} ගෙන යා නොහැකි විය"
@@ -698,10 +699,10 @@ another_window_left_them_in_no_tab = "වෙනත් කවුළුවක් �
 
 [cli.session_plugin]
 canvas = "කැන්වසය"
-catalog_problems = "{count, plural, one {ගැටලු ඇති ප්ලගින ගණන: {count}} other {ප්ලගින {count}ක ගැටලු ඇත}}"
+catalog_problems = "{count, plural, one {ප්ලගින {count}ක ගැටලු ඇත} other {ප්ලගින {count}ක ගැටලු ඇත}}"
 no_plugin_on_defines_block_type = "{name} හි කිසිදු ප්ලගිනයක් {kind} බ්ලොක් වර්ගය නිර්වචනය කර නැත"
 could_not_open_the_block = "බ්ලොක් එක විවෘත කළ නොහැකි විය"
-no_block_type_on_this_host = "මේ ධාරකයේ {value_1} බ්ලොක් වර්ගය නැත"
+no_block_type_on_this_host = "මේ හොස්ට් එකේ {value_1} බ්ලොක් වර්ගය නැත"
 could_not_start_the_block = "බ්ලොක් එක ආරම්භ කළ නොහැකි විය"
 
 [cli.session_poll]
@@ -755,6 +756,7 @@ canvas = "කැන්වසය"
 screen = "තිරය"
 carly = "Carly"
 new_block = "නව බ්ලොක් එක"
+fullscreen = "පූර්ණ තිරය"
 
 [cli.sealed]
 error_random = "අහඹු nonce අගයක් නැත"

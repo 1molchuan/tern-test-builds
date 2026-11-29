@@ -13,7 +13,7 @@ which_agent_s_session_is_agent_session = "a quale agente appartiene la sessione 
 only_one_of_resume_fork_continue_and = "specificare una sola opzione tra --resume, --fork, --continue e --sessions"
 
 [cli.acp_fork]
-fork_rejected = "Impossibile creare una diramazione della sessione"
+fork_rejected = "Creazione del fork non riuscita"
 handoff_file_has_no_name = "Impossibile trasferire il fork: il suo file non ha un nome utilizzabile"
 fork_needs_mac_or_linux = "Per creare un fork è necessario macOS o Linux"
 outside_tern_pane = "Non in un riquadro di Tern"
@@ -50,7 +50,7 @@ needs_a_value = "{flag} richiede un valore"
 unknown_flag = "opzione sconosciuta: {flag}"
 
 [cli.canvas_client]
-the_host_s_tern_is_too_old = "la versione di Tern sull’host non supporta le lavagne (è necessario il livello di protocollo {CANVAS_LEVEL})"
+the_host_s_tern_is_too_old = "la versione di Tern sull’host non supporta le aree di disegno (è necessario il livello di protocollo {CANVAS_LEVEL})"
 
 [cli.canvas_store]
 format_is_newer_than_this_version_reads = "il formato {value_1} è più recente di quello supportato da questa versione ({FORMAT})"
@@ -154,7 +154,7 @@ omp_not_found_carly_runs_on_omp = "omp non trovato: Carly richiede omp. Installa
 omp_not_found_on_carly_runs_on = "omp non trovato su {value_1}: Carly richiede omp su questo host. Installarlo da omp.sh"
 
 [cli.plugins_cli]
-catalog_head = "{id} {version} {name} — {blocks, plural, one {{blocks} blocco} other {{blocks} blocchi}}, {lenses, plural, one {{lenses} lente} other {{lenses} lenti}}{window}  "
+catalog_head = "{id} {version} {name} — {blocks, plural, one {{blocks} blocco} many {{blocks} di blocchi} other {{blocks} blocchi}}, {lenses, plural, one {{lenses} lente} many {{lenses} di lenti} other {{lenses} lenti}}{window}  "
 apply_next_start = "nessun demone in esecuzione; le modifiche saranno applicate al prossimo avvio"
 ready = "pronto"
 disabled = "disattivato"
@@ -214,17 +214,17 @@ board_pane_closed = "riquadro della bacheca chiuso"
 browser_op_names_the_operation = "browser: `op` indica il nome dell’operazione"
 
 [cli.plugins_cx_canvas]
-canvas = "Area grafica"
-canvas_specification_must_be_a_table_of = "la specifica dell’area grafica deve essere una tabella di campi"
-canvas_change_has_no_field = "la modifica dell’area grafica non contiene il campo `{key}` ({value_2})"
-unknown_canvas_placement = "posizionamento dell’area grafica sconosciuto"
-this_host_s_tern_has_no_canvas = "Tern su questo host non dispone di blocchi di tipo area grafica"
-canvas_change_is_empty_give_title_about = "la modifica dell’area grafica è vuota: specificare title, about, view, md, dock o set"
-only_the_canvas_owner_may_set_it = "solo il proprietario dell’area grafica può impostarla"
-pane_is_not_a_canvas = "il riquadro non è un’area grafica"
-the_canvas_shows_no_heading = "l’area grafica non contiene alcuna intestazione #{fragment}"
-canvas_reveal_has_no_field_heading_anchor = "l’operazione di visualizzazione nell’area grafica non prevede il campo `{key}` (heading, anchor)"
-canvas_reveal_takes_a_heading_or_an = "l’operazione di visualizzazione nell’area grafica accetta un’intestazione o un’ancora"
+canvas = "Area di disegno"
+canvas_specification_must_be_a_table_of = "la specifica dell’area di disegno deve essere una tabella di campi"
+canvas_change_has_no_field = "la modifica dell’area di disegno non contiene il campo `{key}` ({value_2})"
+unknown_canvas_placement = "posizionamento dell’area di disegno sconosciuto"
+this_host_s_tern_has_no_canvas = "Tern su questo host non dispone di blocchi di tipo area di disegno"
+canvas_change_is_empty_give_title_about = "la modifica dell’area di disegno è vuota: specificare title, about, view, md, dock o set"
+only_the_canvas_owner_may_set_it = "solo il proprietario dell’area di disegno può impostarla"
+pane_is_not_a_canvas = "il riquadro non è un’area di disegno"
+the_canvas_shows_no_heading = "l’area di disegno non contiene alcuna intestazione #{fragment}"
+canvas_reveal_has_no_field_heading_anchor = "l’operazione di visualizzazione nell’area di disegno non prevede il campo `{key}` (heading, anchor)"
+canvas_reveal_takes_a_heading_or_an = "l’operazione di visualizzazione nell’area di disegno accetta un’intestazione o un’ancora"
 
 [cli.plugins_cx_carly]
 id_expected_an_integer_from_to = "id: previsto un numero intero da 0 a 4294967295"
@@ -341,7 +341,7 @@ display_discovery_unavailable = "rilevamento degli schermi non disponibile"
 expected_a_table = "era prevista una tabella"
 
 [cli.plugins_cx_whiteboard]
-unknown_whiteboard_placement = "posizione della lavagna sconosciuta"
+unknown_whiteboard_placement = "posizionamento dell’area di disegno sconosciuto"
 this_host_is_not_attached = "questo host non è collegato"
 read_options_are_a_table_of_fields = "le opzioni di lettura devono essere fornite come tabella di campi"
 edits_are_a_list_of_edit_tables = "le modifiche devono essere fornite come elenco di tabelle, una per modifica"
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "il blocco {id} compare in due gruppi"
 block_is_on_another_host = "il blocco {id} si trova su un altro host"
 an_empty_group_needs_an_existing_tab = "un gruppo vuoto richiede una scheda esistente"
 block = "blocco `{value_1}`"
+block_has_its_tab_to_itself = "il blocco {id} è un blocco a schermo intero, che occupa da solo la propria scheda"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Impossibile ripristinare un blocco} other {Impossibile ripristinare {count} blocchi}}"
@@ -637,9 +638,9 @@ the_session_daemon_stopped = "Il demone di sessione si è arrestato"
 lost_the_connection_to = "Connessione a {name} persa"
 lost_the_session_daemon = "Connessione al demone di sessione persa"
 lost = "Connessione a {name} persa"
-its_programs_keep_running_there_retry_from = "Il demone di sessione è di nuovo disponibile"
-the_session_daemon_is_back = "Il demone di sessione ha risposto"
-the_session_daemon_answered = "Il daemon della sessione ha risposto"
+its_programs_keep_running_there_retry_from = "I programmi restano in esecuzione sull’host · riprovare dal menu dell’host"
+the_session_daemon_is_back = "Il demone di sessione è di nuovo disponibile"
+the_session_daemon_answered = "Il demone di sessione ha risposto"
 this_window_s_sessions_are_open = "Le sessioni di questa finestra sono aperte"
 the_session_daemon_did_not_answer_within = "il demone di sessione non ha risposto entro {value_1} s"
 browser_block = "Blocco browser {url}"
@@ -690,7 +691,7 @@ could_not_connect_to = "Impossibile connettersi a {name}"
 [cli.session_pip]
 they_collapse_into_decks = "Si raggruppano in pile"
 they_collapse_into_decks_hides_them_all = "Si raggruppano in pile; {keys} li nasconde tutti"
-pictures_in_picture_over = "{n} finestre Picture-in-Picture sopra {name}"
+pictures_in_picture_over = "{n, plural, one {{n} finestra Picture-in-Picture sopra {name}} many {{n} finestre Picture-in-Picture sopra {name}} other {{n} finestre Picture-in-Picture sopra {name}}}"
 kept_as_a_block = "{name} mantenuto come blocco"
 kept_a_block_as_a_picture_in = "Un blocco è stato mantenuto in modalità Picture-in-Picture"
 kept_blocks_as_pictures_in_picture = "{n} blocchi sono stati mantenuti in modalità Picture-in-Picture"
@@ -755,6 +756,7 @@ canvas = "Area di disegno"
 screen = "Schermo"
 carly = "Carly"
 new_block = "Nuovo blocco"
+fullscreen = "Schermo intero"
 
 [cli.sealed]
 error_random = "nonce casuale non disponibile"

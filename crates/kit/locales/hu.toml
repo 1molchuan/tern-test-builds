@@ -13,7 +13,7 @@ overflow = "További útvonalelemek"
 [browser]
 address = "Cím"
 address_prompt = "Keresés vagy cím megadása"
-blank_help = "Írj be fent egy címet vagy keresőkifejezést"
+blank_help = "Írjon be fent egy címet vagy keresőkifejezést"
 loading = "Betöltés…"
 loads_from = "Betöltés innen: {via}"
 new_page = "Új oldal"

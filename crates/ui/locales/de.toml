@@ -11,7 +11,7 @@ unknown_key = "Unbekannte Taste `{part}`"
 
 [touch]
 covered = "Die meisten Berührungen treffen das darüberliegende Element"
-cut = "Durch den Bildschirmrand oder einen nicht scrollbareren Ausschnitt abgeschnitten"
+cut = "Durch den Bildschirmrand oder einen nicht scrollbaren Ausschnitt abgeschnitten"
 tiny = "Weniger als 24 px breit (Mindestgröße nach WCAG 2.5.8)"
 small = "Weniger als 32 px breit"
 hidden = "Erst beim Überfahren mit dem Mauszeiger oder bei Fokus sichtbar"

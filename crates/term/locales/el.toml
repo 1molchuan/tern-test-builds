@@ -122,7 +122,7 @@ words = "Λέξεις"
 arrow = "Βέλος"
 chips = "Πλακίδια"
 fade = "Ξεθώριασμα"
-pill = "Χάπι"
+pill = "Κάψουλα"
 rounded = "Στρογγυλεμένο"
 slanted = "Κεκλιμένο"
 square = "Τετράγωνο"
@@ -238,6 +238,6 @@ too_many_blocks_in_the_signature_data = "πάρα πολλά μπλοκ στα �
 unknown_operation_type = "Άγνωστος τύπος λειτουργίας {other}"
 
 [transfer_zlib]
-truncated_zlib_stream = "περικομμένη ροή zlib"
+truncated_zlib_stream = "κομμένη ροή zlib"
 zlib_inflate_error = "Σφάλμα αποσυμπίεσης zlib {err}"
 zlib_stream_made_no_progress = "Η ροή zlib δεν σημείωσε πρόοδο"

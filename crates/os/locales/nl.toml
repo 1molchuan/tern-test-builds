@@ -1,6 +1,6 @@
 [descriptor]
 receive_limit = "meer dan {limit} descriptors ontvangen"
-send_invalid = "voor het versturen van descriptors is minstens 1 byte vereist, met maximaal {limit} descriptors"
+send_invalid = "descriptors worden met minstens 1 byte verstuurd, met maximaal {limit} descriptors"
 
 [permissions]
 group = "schrijfbaar voor groep {gid}, die ook andere leden dan de gebruiker heeft"

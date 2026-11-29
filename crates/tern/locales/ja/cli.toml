@@ -194,7 +194,7 @@ tocarly_unknown_event_finished = "tocarly: 不明なイベント `{event}`（終
 tocarly_message_must_not_be_blank = "tocarly: メッセージを空白にすることはできません"
 agent_runs_no_program = "このエージェントはプログラムを実行していません"
 timeout_is_too_large = "タイムアウトの値が大きすぎます"
-agent_is_gone = "エージェントはすでにいません"
+agent_is_gone = "エージェントはすでに終了しています"
 agent_exited_before_becoming_idle = "エージェントはアイドル状態になる前に終了しました"
 
 [cli.plugins_cx_ask]
@@ -620,6 +620,7 @@ block_occurs_in_two_groups = "ブロック {id} が 2 つのグループに含�
 block_is_on_another_host = "ブロック {id} は別のホストにあります"
 an_empty_group_needs_an_existing_tab = "空のグループには既存のタブが必要です"
 block = "ブロック `{value_1}`"
+block_has_its_tab_to_itself = "ブロック {id} は全画面ブロックで、タブを単独で占有しています"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, other {ブロックを {count} 個復元できませんでした}}"
@@ -757,6 +758,7 @@ canvas = "キャンバス"
 screen = "画面"
 carly = "Carly"
 new_block = "新規ブロック"
+fullscreen = "全画面"
 
 [cli.sealed]
 error_random = "ランダムなnonceがありません"

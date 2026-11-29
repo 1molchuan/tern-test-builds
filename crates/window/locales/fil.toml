@@ -54,7 +54,7 @@ expected_number = "{command}: numero ang inaasahan para sa {what}, pero {got} an
 expected_one = "inaasahan ang {last}"
 expected_switch = "{command}: inaasahan ang on|off, pero {value} ang natanggap"
 invalid_argument = "{command}<{name}>: {error} ({text} ang natanggap)"
-nothing = "wala"
+nothing = "walang laman"
 unterminated_string = "hindi naisara ang string"
 
 [hung_gpu]

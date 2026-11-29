@@ -1,6 +1,6 @@
 [export]
 input_prompt = "Įvestis [{count}]:"
-output_prompt = "Išvestis[{count}]:"
+output_prompt = "Išvestis [{count}]:"
 
 [fields]
 a_cell_s_input = "Langelio įvestis"

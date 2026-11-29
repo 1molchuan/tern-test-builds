@@ -56,7 +56,7 @@ view_only = "Hindi tumatanggap ng remote input ang desktop portal ng host na ito
 watch = "Hindi masubaybayan ang desktop portal: {error}"
 
 [protocol]
-malformed = "mali ang pormat ng mensahe ng screen"
+malformed = "mali ang format ng mensahe ng screen"
 newer = "mensahe ng screen na gumagamit ng mas bagong protocol"
 
 [session]
@@ -68,7 +68,7 @@ unsupported = "Hindi available ang screen sharing sa host na ito"
 display_name = "Sintetikong Display"
 
 [windows]
-bad_format = "Ibinibigay ng Windows ang larawan ng display na ito sa pormat na hindi mabasa ng screen sharing"
+bad_format = "Ibinibigay ng Windows ang larawan ng display na ito sa format na hindi mabasa ng screen sharing"
 capture_failed = "Hindi ma-capture ang display: {error}"
 clipboard_held = "Hawak ng ibang app ang clipboard"
 clipboard_write = "Hindi makapagsulat sa clipboard"

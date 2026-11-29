@@ -72,7 +72,7 @@ help = "Tern의 매뉴얼이 내장되어 있습니다. `tern docs`는 페이지
 usage_error = "tern docs: {why}\n{usage}"
 unknown_flag = "알 수 없는 플래그 {flag}"
 needs_a_value = "{flag}에는 값이 필요합니다"
-not_a_count = "--limit은 1 이상의 개수를 받습니다. {value}이(가) 아닙니다"
+not_a_count = "--limit에는 1 이상의 숫자를 지정해야 합니다(입력값: {value})"
 search_needs_words = "search 명령에는 찾을 단어가 필요합니다"
 no_page = "tern docs: {name} 페이지가 없습니다"
 did_you_mean = "혹시 이것을 찾으셨나요:"
@@ -103,7 +103,7 @@ deflate_failed = "deflate 압축 실패: {error_formatted}"
 deflate_made_no_progress = "deflate 압축이 진행되지 않았습니다"
 inflate_failed = "inflate 압축 해제 실패: {error_formatted}"
 journal_is_not_utf = "저널이 UTF-8 형식이 아닙니다"
-journal_ends_mid_character = "저널이 문자 하나를 다 기록하기 전에 끝났습니다"
+journal_ends_mid_character = "저널이 문자 중간에서 끝납니다"
 
 [cli.filetree_mod]
 with_errors = "{value_1} (오류 있음)"
@@ -143,7 +143,7 @@ the_path_is_too_long = "Path가 너무 깁니다"
 [cli.managed_unpack]
 error_corrupt = "아카이브가 손상되었습니다: {detail}"
 error_unsafe = "아카이브에 Tern이 압축 해제하지 않는 항목이 있습니다: {detail}"
-error_too_big = "아카이브가 엔진 크기 한도를 초과합니다"
+error_too_big = "아카이브가 허용되는 압축 해제 크기를 초과합니다"
 error_no_host = "아카이브에 abkit/{detail} 항목이 없습니다"
 the_build_is_larger_than_tern_installs = "{title} 빌드가 Tern의 설치 크기 한도를 초과합니다."
 the_build_can_t_be_installed = "{title} 빌드를 설치할 수 없습니다: {e}"
@@ -156,7 +156,7 @@ omp_not_found_carly_runs_on_omp = "omp를 찾을 수 없습니다. Carly를 실�
 omp_not_found_on_carly_runs_on = "{value_1}에서 omp를 찾을 수 없습니다. 해당 환경에서 Carly를 실행하려면 omp가 필요합니다. omp.sh에서 설치하세요"
 
 [cli.plugins_cli]
-catalog_head = "{id} {version} {name} — {blocks, plural, =1 {블록 {blocks}개} other {블록 {blocks}개}}, {lenses, plural, =1 {렌즈 {lenses}개} other {렌즈 {lenses}개}}{window}  "
+catalog_head = "{id} {version} {name} — {blocks, plural, other {블록 {blocks}개}}, {lenses, plural, other {렌즈 {lenses}개}}{window}  "
 apply_next_start = "실행 중인 데몬이 없습니다. 변경 사항은 다음 시작 시 적용됩니다"
 ready = "준비됨"
 disabled = "비활성화됨"
@@ -343,7 +343,7 @@ display_discovery_unavailable = "디스플레이를 검색할 수 없습니다"
 expected_a_table = "테이블이 필요합니다"
 
 [cli.plugins_cx_whiteboard]
-unknown_whiteboard_placement = "알 수 없는 화이트보드 배치"
+unknown_whiteboard_placement = "알 수 없는 화이트보드 배치입니다"
 this_host_is_not_attached = "이 호스트가 연결되어 있지 않습니다"
 read_options_are_a_table_of_fields = "읽기 옵션은 필드로 구성된 테이블이어야 합니다"
 edits_are_a_list_of_edit_tables = "edits는 편집 테이블의 목록이어야 합니다"
@@ -620,6 +620,7 @@ block_occurs_in_two_groups = "블록 {id}이(가) 두 그룹에 중복되어 있
 block_is_on_another_host = "블록 {id}이(가) 다른 호스트에 있습니다"
 an_empty_group_needs_an_existing_tab = "빈 그룹에는 기존 탭을 지정해야 합니다"
 block = "블록 `{value_1}`"
+block_has_its_tab_to_itself = "블록 {id}은(는) 탭 전체를 단독으로 사용하는 전체 화면 블록입니다"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, =1 {블록 하나를 복원하지 못했습니다} other {블록 {count}개를 복원하지 못했습니다}}"
@@ -692,15 +693,15 @@ could_not_connect_to = "{name}에 연결할 수 없습니다"
 [cli.session_pip]
 they_collapse_into_decks = "덱으로 접힙니다"
 they_collapse_into_decks_hides_them_all = "덱으로 접힙니다. {keys}로 모두 숨길 수 있습니다"
-pictures_in_picture_over = "{name} 위의 PIP {n}개"
+pictures_in_picture_over = "{name} 위의 화면 속 화면 {n}개"
 kept_as_a_block = "{name}을(를) 블록으로 유지했습니다"
-kept_a_block_as_a_picture_in = "블록을 PIP로 유지했습니다"
-kept_blocks_as_pictures_in_picture = "블록 {n}개를 PIP로 유지했습니다"
+kept_a_block_as_a_picture_in = "블록을 화면 속 화면으로 유지했습니다"
+kept_blocks_as_pictures_in_picture = "블록 {n}개를 화면 속 화면으로 유지했습니다"
 another_window_left_them_in_no_tab = "다른 창에서 옮겨져 어느 탭에도 속해 있지 않습니다"
 
 [cli.session_plugin]
 canvas = "캔버스"
-catalog_problems = "{count, plural, =1 {플러그인에 문제가 있습니다} other {플러그인 {count}개에 문제가 있습니다}}"
+catalog_problems = "{count, plural, other {플러그인 {count}개에 문제가 있습니다}}"
 no_plugin_on_defines_block_type = "{name}에 블록 유형 {kind}을(를) 정의하는 플러그인이 없습니다"
 could_not_open_the_block = "블록을 열 수 없습니다"
 no_block_type_on_this_host = "이 호스트에 블록 유형 {value_1}이(가) 없습니다"
@@ -757,6 +758,7 @@ canvas = "캔버스"
 screen = "화면"
 carly = "Carly"
 new_block = "새 블록"
+fullscreen = "전체 화면"
 
 [cli.sealed]
 error_random = "무작위 논스가 없습니다"

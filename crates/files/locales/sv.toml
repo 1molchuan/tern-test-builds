@@ -27,6 +27,6 @@ newer = "filmeddelande från en nyare protokollversion"
 
 [status]
 untracked = "ospårad"
-staged = "stagad"
+staged = "i indexet"
 modified = "ändrad"
 conflicted = "i konflikt"

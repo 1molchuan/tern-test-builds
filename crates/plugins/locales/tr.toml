@@ -53,8 +53,8 @@ cpu_budget = "tern: {hook}, yerel çağrılar dahil {ms} ms CPU süresini aştı
 wall_budget = "tern: {hook}, engellenen yerel çağrılar dahil {ms} ms duvar saati süresini aştı"
 
 [host]
-worker_stopped = "eklentinin çalışanı durdu"
-worker_start = "eklentinin çalışanı başlatılamıyor: {error}"
+worker_stopped = "eklentinin worker'ı durdu"
+worker_start = "eklentinin worker'ı başlatılamıyor: {error}"
 no_block = "bu host üzerinde {kind} blok türü yok"
 missing_block = "blok {id}, plugin.toml'da bildirilmiş ancak tern.block.define ile tanımlanmamış"
 missing_lens = "lens {id}, plugin.toml'da bildirilmiş ancak tern.lens.define ile tanımlanmamış"

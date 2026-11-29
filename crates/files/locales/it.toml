@@ -19,7 +19,7 @@ no_longer_exists = "\"{name}\" non esiste più"
 permission_denied = "Autorizzazione negata"
 not_found = "File o directory inesistente"
 not_a_folder = "Non è una cartella"
-loop = "Riferimento circolare"
+loop = "Troppi livelli di collegamenti simbolici (ciclo)"
 
 [protocol]
 malformed = "messaggio del protocollo files non valido"

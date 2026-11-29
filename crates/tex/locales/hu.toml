@@ -1,5 +1,5 @@
 [error]
-ambiguous_fraction = "nem egyértelmű tört: használd ezt: `{command}`"
+ambiguous_fraction = "nem egyértelmű tört: használja ezt: `{command}`"
 at_byte = "{reason} (bájtpozíció: {offset})"
 double_subscript = "kettős alsó index"
 double_superscript = "kettős felső index"

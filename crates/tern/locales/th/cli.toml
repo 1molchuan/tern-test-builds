@@ -32,14 +32,14 @@ no_home_directory = "tern acp: ไม่มีไดเรกทอรีโฮ�
 handoff_gone = "tern acp: ข้อมูลส่งต่อของเซสชันที่แยกไว้นี้หายไป ให้แยกเซสชันอีกครั้ง"
 tern_acp = "tern acp: {error}"
 tern_acp_no_agent_named_settings_agents = "tern acp: ไม่มีเอเจนต์ชื่อ {id} (การตั้งค่า › เอเจนต์)"
-tern_acp_s_chat_needs_a_tern = "tern acp: แชทของ {name} ต้องใช้พาเนลของ Tern (ไม่ใช่ใน tmux, screen หรือ zellij)"
+tern_acp_s_chat_needs_a_tern = "tern acp: แชตของ {name} ต้องใช้พาเนลของ Tern (ไม่ใช่ใน tmux, screen หรือ zellij)"
 tern_acp_has_no_interface_of_its = "tern acp: {name} ไม่มีอินเทอร์เฟซของตัวเอง"
 tern_acp_no_working_directory = "tern acp: ไม่มีไดเรกทอรีทำงาน: {error}"
 tern_acp_cannot_find_tern_itself = "tern acp: ไม่พบตัวโปรแกรม tern: {error}"
 tern_command_not_found = "tern: {cli}: ไม่พบคำสั่ง"
 
 [cli.acp_typed]
-tern_node_js_or_bun_is_needed = "tern: ต้องใช้ Node.js หรือ Bun เพื่อเปิด {value_1} ในแชทของ Tern จึงใช้อินเทอร์เฟซของเอเจนต์แทน"
+tern_node_js_or_bun_is_needed = "tern: ต้องใช้ Node.js หรือ Bun เพื่อเปิด {value_1} ในแชตของ Tern จึงใช้อินเทอร์เฟซของเอเจนต์แทน"
 
 [cli.agents]
 tern_acp = "tern acp {id}"
@@ -417,7 +417,7 @@ is_the_window_s_setting_not_the = "`{key}` เป็นการตั้งค�
 lost_its_connection_before_it_answered = "{value_1} ขาดการเชื่อมต่อก่อนตอบกลับ"
 did_not_answer_within_seconds = "{value_1} ไม่ตอบกลับภายใน {value_2} วินาที"
 did_not_say_its_settings = "{name} ไม่ได้แจ้งการตั้งค่าของตัวเอง"
-kept_at_its_tern_may_not_know = "{name} ยังคงใช้ค่า {value} สำหรับ `{key}`: Tern ที่ใช้อยู่อาจไม่รู้จักการตั้งค่านี้"
+kept_at_its_tern_may_not_know = "{name} ยังคงตั้งค่า `{key}` ไว้ที่ {value}: Tern ของโฮสต์นั้นอาจไม่รู้จักการตั้งค่านี้"
 
 [cli.plugins_pending]
 lua_state_reset = "รีเซ็ตสถานะ Lua แล้ว"
@@ -620,6 +620,7 @@ block_occurs_in_two_groups = "บล็อก {id} อยู่ในสอง�
 block_is_on_another_host = "บล็อก {id} อยู่บนโฮสต์อื่น"
 an_empty_group_needs_an_existing_tab = "กลุ่มว่างต้องใช้แท็บที่มีอยู่แล้ว"
 block = "บล็อก `{value_1}`"
+block_has_its_tab_to_itself = "บล็อก {id} เป็นบล็อกแบบเต็มหน้าจอ ซึ่งใช้แท็บของตัวเองเพียงลำพัง"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, other {กู้คืนบล็อกไม่ได้ {count} บล็อก}}"
@@ -757,6 +758,7 @@ canvas = "แคนวาส"
 screen = "หน้าจอ"
 carly = "Carly"
 new_block = "บล็อกใหม่"
+fullscreen = "เต็มหน้าจอ"
 
 [cli.sealed]
 error_random = "ไม่มีค่า nonce แบบสุ่ม"

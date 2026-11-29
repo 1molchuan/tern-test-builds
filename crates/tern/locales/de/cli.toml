@@ -73,7 +73,7 @@ needs_a_value = "{flag} benötigt einen Wert"
 not_a_count = "--limit erwartet eine Anzahl von 1 oder mehr, nicht {value}"
 search_needs_words = "search benötigt Wörter, nach denen gesucht werden soll"
 no_page = "tern docs: keine Seite {name}"
-did_you_mean = "Meinten Sie:"
+did_you_mean = "Meintest du:"
 list_hint = "`tern docs` listet jede Seite auf."
 nothing_matches = "tern docs: nichts passt zu {query}"
 
@@ -454,7 +454,7 @@ tern_carly_export_at_most_exports_per = "tern.carly.export: höchstens 16 Export
 plugin_is_not_loaded = "Plugin `{id}` ist nicht geladen"
 no_export_plugins = "Export plugins.{id}.{name} nicht vorhanden"
 plugins_too_many_arguments = "plugins.{id}.{name}: zu viele Argumente"
-export = "Export {name}"
+export = "{name} exportieren"
 plugin_export_returned_no_answer = "Plugin-Export hat keine Antwort geliefert"
 lua_call_cancelled = "Lua-Aufruf abgebrochen"
 plugin_reloaded_before_answering = "Plugin `{value_1}` wurde vor der Antwort neu geladen"
@@ -618,6 +618,7 @@ block_occurs_in_two_groups = "Block {id} kommt in zwei Gruppen vor"
 block_is_on_another_host = "Block {id} befindet sich auf einem anderen Host"
 an_empty_group_needs_an_existing_tab = "Eine leere Gruppe braucht einen vorhandenen Tab"
 block = "Block `{value_1}`"
+block_has_its_tab_to_itself = "Block {id} ist ein Vollbildblock, der seinen Tab für sich allein belegt"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Ein Block konnte nicht wiederhergestellt werden} other {{count} Blöcke konnten nicht wiederhergestellt werden}}"
@@ -755,6 +756,7 @@ canvas = "Zeichenfläche"
 screen = "Bildschirm"
 carly = "Carly"
 new_block = "Neuer Block"
+fullscreen = "Vollbild"
 
 [cli.sealed]
 error_random = "Keine zufällige Nonce"

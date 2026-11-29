@@ -21,7 +21,7 @@
 "shell.theme" = "ธีม"
 "shell.theme_dark" = "มืด"
 "shell.theme_light" = "สว่าง"
-"shell.theme_system" = "ตามระบบ"
+"shell.theme_system" = "ระบบ"
 "shell.title" = "DevTools — {title}"
 "tabs.accessibility" = "การช่วยการเข้าถึง"
 "tabs.animations" = "แอนิเมชัน"

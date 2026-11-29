@@ -249,7 +249,7 @@ close_tabs = "關閉 {count, plural, other {# 個分頁}}"
 parked_item = "已收起「{name}」"
 vcpu_count = "{count} 個 vCPU"
 this_folder = "此資料夾"
-clean = "清理"
+clean = "乾淨"
 limits_off = "關閉"
 
 [phone.agent]

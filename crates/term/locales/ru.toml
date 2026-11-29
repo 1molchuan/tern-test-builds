@@ -5,7 +5,7 @@ failed_to_read_file_for_graphics_transmission_with_error = "Не удалось 
 image_data_size_post_inflation_does_not_match_expected_size = "Размер данных изображения после распаковки не совпадает с ожидаемым"
 permission_denied_to_read_image_file = "Нет прав на чтение файла изображения"
 png_image_is_too_large = "Изображение PNG слишком большое"
-posix_shared_memory_is_not_supported_on_this_platform = "Слишком большой размер"
+posix_shared_memory_is_not_supported_on_this_platform = "Общая память POSIX на этой платформе не поддерживается"
 too_large = "Слишком большой размер"
 too_much_data = "Слишком много данных"
 
@@ -32,7 +32,7 @@ put_command_refers_to_image_with_id_that_could_not_load_its_ = "Команда p
 put_command_refers_to_itself_as_its_own_parent = "Команда put ссылается на себя как на родительский объект"
 put_command_refers_to_non_existent_image_with_id_and_number = "Команда put ссылается на несуществующее изображение с ID {id} и номером {image_number}"
 the_destination_rectangle_is_out_of_bounds = "Целевой прямоугольник выходит за границы"
-the_source_and_destination_rectangles_overlap_and_the_src_an = "Исходный и целевой прямоугольники перекрываются в одном кадре"
+the_source_and_destination_rectangles_overlap_and_the_src_an = "Исходный и целевой прямоугольники перекрываются, а исходный и целевой кадры совпадают"
 the_source_rectangle_is_out_of_bounds = "Исходный прямоугольник выходит за границы"
 too_much_data = "Слишком много данных"
 unknown_image_format = "Неизвестный формат изображения: {other}"

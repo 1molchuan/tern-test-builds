@@ -1,5 +1,5 @@
 [cli]
-bind = "Tidak dapat mengikat node ke alamat"
+bind = "Tidak dapat mengikat node"
 cause = "  penyebab: {error}"
 cold_connects = "{samples} koneksi baru ke {node} melalui {way}"
 connect = "Tidak dapat terhubung ke server"
@@ -102,7 +102,7 @@ bad_fingerprint = "{fingerprint} bukan sidik jari {prefix}"
 no_file_name = "Path daftar host tepercaya tidak memuat nama berkas"
 not_directory = "{path} bukan folder"
 not_regular = "{path} bukan berkas biasa"
-owned_by_other = "Dimiliki pengguna lain"
+owned_by_other = "dimiliki pengguna lain"
 owned_by_uid = "dimiliki oleh UID {uid}"
 writable_by_others = "dapat ditulis oleh pengguna lain (mode {mode})"
 

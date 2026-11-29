@@ -106,7 +106,7 @@ previous = "Vorige pagina"
 range = "{first, number} – {last, number} van {total, number}"
 
 [palette]
-name = "Opdrachtpalet"
+name = "Opdrachtenpalet"
 
 [prefs]
 add_shortcut = "Sneltoets toevoegen"

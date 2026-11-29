@@ -107,7 +107,7 @@ opened_as = "Öppnad som {name}"
 opened_as_hint = "Ogiltig UTF-8: öppna filen igen med en annan kodning"
 large_file = "Stor fil – vissa funktioner är avstängda"
 restored = "Osparade ändringar återställda"
-restored_hint = "Osparade ändringar från förra sessionen finns kvar · Kasta dem i ⋯"
+restored_hint = "Osparade ändringar från förra sessionen finns kvar · Förkasta dem i ⋯"
 updated = "Uppdaterad från disk"
 
 [file_disk]

@@ -157,7 +157,7 @@ unsupported = "不支持 {algorithm} 密钥"
 
 [ssh_agent]
 malformed = "ssh-agent 消息格式错误"
-refused = "SSH 代理拒绝签名"
+refused = "ssh-agent 拒绝签名"
 too_large = "消息过大"
 
 [tailscale]

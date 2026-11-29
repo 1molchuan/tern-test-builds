@@ -44,7 +44,7 @@ open_input_monitoring = "Deschide secțiunea „Monitorizare intrare”"
 later = "Mai târziu"
 
 [control]
-dragging = "Clawdi este tras"
+dragging = "Clawdi este în curs de tragere"
 no_work_area = "Nu este disponibilă nicio zonă de lucru pe ecran"
 headless_only = "{cursor} și {pet} sunt disponibile doar în modul fără interfață grafică; în modul cu interfață grafică, Clawdi urmărește cursorul real"
 unknown_ask = "Solicitare necunoscută `{name}`: valori acceptate: {values}"
@@ -53,7 +53,7 @@ unknown_skin = "Aspect necunoscut `{name}`: valori acceptate: {values}"
 no_preset = "Nu există nicio presetare cu identificatorul `{id}`"
 yawn_duration = "Căscatul trebuie să dureze între 0,1 și 10 secunde"
 edit_flight = "Zborul din modul de editare trebuie să dureze între 0,1 și 10 secunde"
-edit_rise = "În modul de editare, distanța de ridicare trebuie să fie între 0 și de 2 ori înălțimea mascotei"
+edit_rise = "În modul de editare, distanța de ridicare trebuie să fie între 0 și 2 înălțimi ale mascotei"
 bad_file_stat = "Metadate de fișier nevalide pentru `{entry}`: sintaxa așteptată este {syntax}"
 
 [store]
@@ -82,7 +82,7 @@ export = "Exportă selecția"
 import = "Importă"
 rename = "Redenumește"
 save = "Salvează"
-save-custom = "Salvează modelul personalizat"
+save-custom = "Salvează presetarea personalizată"
 
 [editor.color]
 base = "Bază"
@@ -120,8 +120,8 @@ save = "Salvează presetarea personalizată"
 
 [editor.part]
 body = "Corp"
-ear-l = "Ureche stângă"
-ear-r = "Ureche dreaptă"
+ear-l = "Ureche stg."
+ear-r = "Ureche dr."
 front-l = "Labă față stânga"
 front-r = "Labă față dreapta"
 head = "Cap"

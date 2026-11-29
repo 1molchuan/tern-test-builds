@@ -109,7 +109,7 @@ repeat_hint = "Počet výskytů od posledního zobrazení"
 
 [phone.notices]
 needs_you = "Čeká na vaši reakci"
-turn_finished = "Tah dokončen"
+turn_finished = "Odpověď dokončena"
 allowed_once = "Povoleno jednorázově"
 allowed_for_this_session = "Povoleno pro tuto relaci"
 denied = "Zamítnuto"
@@ -134,7 +134,7 @@ open_at_column = "Otevřít na pozici {line}:{column}"
 open_at_line = "Otevřít na řádku {line}"
 
 [phone.shell]
-tab = "Karta"
+tab = "Tabulátor"
 menu = "Nabídka"
 pane_and_tab_actions = "Akce pro panely a karty"
 new = "Nový"

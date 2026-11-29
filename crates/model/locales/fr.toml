@@ -1,6 +1,6 @@
 [fence]
 reset_view = "Réinitialiser la vue"
-reset_view_hint = "Réinitialiser la vue  Double-clic"
+reset_view_hint = "Réinitialiser la vue (double-clic)"
 model = "Modèle 3D"
 points = "{count, plural, one {# point} other {# points}}"
 lines = "{count, plural, one {# ligne} other {# lignes}}"

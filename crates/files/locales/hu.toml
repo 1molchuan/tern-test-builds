@@ -19,7 +19,7 @@ no_longer_exists = "A(z) „{name}” már nem létezik"
 permission_denied = "Nincs jogosultság"
 not_found = "Nincs ilyen fájl vagy könyvtár"
 not_a_folder = "Nem mappa"
-loop = "Hurok"
+loop = "Ismétlés"
 
 [protocol]
 malformed = "hibás formátumú fájlkezelési üzenet"

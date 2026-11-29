@@ -19,7 +19,7 @@ no_longer_exists = "\"{name}\" finnes ikke lenger"
 permission_denied = "Ingen tilgang"
 not_found = "Filen eller mappen finnes ikke"
 not_a_folder = "Ikke en mappe"
-loop = "Gjenta"
+loop = "Løkke"
 
 [protocol]
 malformed = "ugyldig filprotokollmelding"

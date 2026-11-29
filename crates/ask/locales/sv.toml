@@ -27,7 +27,7 @@ use_plain = "Tryck på Enter för att använda svaret eller säg vad som ska än
 [error]
 missing = "Hittar inte omp: ? ställer frågor till omp. Installera det från omp.sh"
 stopped = "omp stoppades"
-missing_pipes = "omp:s rör saknas"
+missing_pipes = "omp:s kommunikationskanaler (pipes) saknas"
 ran_command = "omp körde detta som ett eget kommando"
 no_answer = "omp avslutades utan att svara"
 start = "kan inte köra omp: {error}"

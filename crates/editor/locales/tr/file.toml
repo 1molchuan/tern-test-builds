@@ -132,7 +132,7 @@ deleted_clean = "Dosyayı yeniden oluşturmak için kaydet veya kapat."
 
 [file_git]
 staged_hint = "{count, plural, one {HEAD'e göre {count} sahnelenmiş değişiklik · sonraki değişiklik  ⌥F5} other {HEAD'e göre {count} sahnelenmiş değişiklik · sonraki değişiklik  ⌥F5}}"
-unstaged_hint = "{count, plural, one {indeks'e göre {count} sahnelenmemiş değişiklik · sonraki değişiklik  ⌥F5} other {indeks'e göre {count} sahnelenmemiş değişiklik · sonraki değişiklik  ⌥F5}}"
+unstaged_hint = "{count, plural, one {Dizine göre {count} sahnelenmemiş değişiklik · sonraki değişiklik  ⌥F5} other {Dizine göre {count} sahnelenmemiş değişiklik · sonraki değişiklik  ⌥F5}}"
 phone_hint = "{count, plural, one {{count} değişiklik · sonraki değişiklik} other {{count} değişiklik · sonraki değişiklik}}"
 change = "{count, plural, one {değişiklik} other {değişiklik}}"
 previous = "Önceki değişiklik"

@@ -1,6 +1,6 @@
 [export]
-input_prompt = "اِن پٹ [{count}]:"
-output_prompt = "آؤٹ پٹ[{count}]:"
+input_prompt = "In [{count}]:"
+output_prompt = "Out[{count}]:"
 
 [fields]
 a_cell_s_input = "سیل کا اِن پٹ"
@@ -19,7 +19,7 @@ expected_string_line = "{what} میں ایک سطر ہے جو اسٹرنگ نہ�
 expected_text = "{what} متن نہیں ہے"
 invalid_attachment = "منسلکہ {name} ایک MIME بنڈل نہیں ہے"
 invalid_cells = "cells فہرست نہیں ہے"
-invalid_count = "عمل درآمد کی تعداد کے لیے دی گئی قدر درست گنتی نہیں ہے"
+invalid_count = "عمل درآمد کی تعداد درست گنتی نہیں ہے"
 invalid_output = "ایک آؤٹ پٹ آبجیکٹ نہیں ہے"
 invalid_root = "سب سے اوپری سطح پر آبجیکٹ نہیں ہے"
 invalid_version = "nbformat ورژن نمبر نہیں ہے"

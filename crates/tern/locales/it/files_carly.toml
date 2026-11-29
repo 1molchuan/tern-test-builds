@@ -71,7 +71,7 @@ cancel = "Annullare"
 show_as_table = "Mostrare come tabella"
 the_table_shows_the_file_as_saved = "La tabella mostra la versione salvata del file."
 save_changes_to_name = "Salvare le modifiche a {name}?"
-count_plural_one_save_changes_to_file_other_save_change = "{count, plural, one {Salvare le modifiche a # file?} other {Salvare le modifiche a # file?}}"
+count_plural_one_save_changes_to_file_other_save_change = "{count, plural, one {Salvare le modifiche a # file?} many {Salvare le modifiche a # file?} other {Salvare le modifiche a # file?}}"
 
 [files_carly.file_code_host]
 name_is_read_only = "{name} è in sola lettura"
@@ -106,7 +106,7 @@ its_repository_is_still_being_opened_try_again = "Apertura del repository ancora
 changed_on_disk = "⚠ Modificato su disco"
 couldn_t_stage_name = "Impossibile aggiungere {name} all’indice"
 name_resolved_staged = "{name}: conflitti risolti · aggiunto all’indice"
-n_conflicts = "{n, plural, one {! # conflitto} other {! # conflitti}}"
+n_conflicts = "{n, plural, one {! # conflitto} many {! # conflitti} other {! # conflitti}}"
 left_resolved_resolved = "{left} · {resolved} risolti"
 
 [files_carly.file_editor_host]
@@ -229,9 +229,9 @@ reverted_edits_in_name = "Annullate {edits} in {name}"
 discard_edits = "Scartare {edits}"
 
 [files_carly.file_undo]
-replaced_n_in_name = "Sostituzioni in {name}: {n}"
+replaced_n_in_name = "Sostituite {n} in {name}"
 reverted_1_line_in_name = "Ripristinata 1 riga in {name}"
-reverted_n_lines_in_name = "Righe ripristinate in {name}: {n}"
+reverted_n_lines_in_name = "Ripristinate {n} righe in {name}"
 
 [files_carly.files_drag]
 open_here = "Aprire qui"
@@ -244,7 +244,7 @@ insert_n_paths = "{n, plural, one {Inserire # percorso} other {Inserire # percor
 
 [files_carly.files_menu]
 upload_files = "Caricare file…"
-download = "Scaricare"
+download = "Download"
 open = "Aprire"
 open_to_the_side = "Aprire a lato"
 open_in_new_tab = "Aprire in una nuova scheda"
@@ -256,7 +256,7 @@ new_tab_here = "Nuova scheda qui"
 split_here = "Dividere qui"
 cd_here = "Eseguire cd qui"
 expand_all = "Espandere tutto"
-collapse = "Comprimere"
+collapse = "Comprimi"
 pin_as_root = "Fissare come radice"
 insert_paths = "Inserire i percorsi"
 rename = "Rinominare…"
@@ -308,7 +308,7 @@ show_files = "Mostrare i file"
 files_name = "File · {name}"
 count_selected = "{count} nella selezione"
 indexing_count = "Indicizzazione di {count} in corso"
-files_pin_folder_follow_block_unpins_it = "File: fissare la cartella / seguire il blocco per sbloccarla"
+files_pin_folder_follow_block_unpins_it = "File: fissare la cartella / con Segui blocco viene sbloccata"
 
 [files_carly.files_ops]
 this_host_has_no_trash_so_this_can_t_be_undone = "Questo host non ha un cestino, quindi l’operazione non può essere annullata."
@@ -473,7 +473,7 @@ back_to_back_hold_for_every_level = "Tornare a {back} · tenere premuto per vede
 title_view_options = "{title}, opzioni di visualizzazione"
 branch_name_branches = "Ramo {name}, Rami"
 changed_changed = "Modificati: {changed}"
-up_to_name = "Ris salire a {name}"
+up_to_name = "Risalire a {name}"
 
 [files_carly.files_phone_rows]
 new_untracked = "nuovo, non tracciato"
@@ -698,9 +698,9 @@ bold = "Grassetto"
 italic = "Corsivo"
 underline = "Sottolineato"
 align_left = "Allineare a sinistra"
-align_center = "Centrare"
+align_center = "Allineare al centro"
 align_right = "Allineare a destra"
-justify = "Giustificare"
+justify = "Giustificato"
 clear_format = "Rimuovere la formattazione"
 save_current_filter_as_view = "Salvare il filtro corrente come vista…"
 export_filtered_data_as_csv = "Esportare i dati filtrati in formato CSV…"
@@ -826,7 +826,7 @@ image = "Immagine"
 back_to_the_chat = "Tornare alla chat"
 previous_image = "Immagine precedente"
 next_image = "Immagine successiva"
-reset_view = "Ripristinare la vista"
+reset_view = "Ripristina la vista"
 chat = "Chat"
 reset = "Ripristinare"
 spin = "Ruotare"

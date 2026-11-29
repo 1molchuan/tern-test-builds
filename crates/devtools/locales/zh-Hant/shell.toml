@@ -41,6 +41,6 @@
 "tabs.rendering" = "渲染"
 "tabs.sources" = "原始碼"
 "tabs.styles" = "樣式"
-"command.devtools_help" = "開啟或關閉主視窗或文件的開發者工具（Chrome 的元素、樣式、主控台、原始碼、效能等）。開啟後，工具所在的視窗或文件名為 `devtools`，可用 `target devtools` 操作。`open quiet` 不在新主控台中顯示資訊級和除錯級程序記錄。在視窗中，按 ⌥⌘I（非 macOS 上為 Ctrl+Shift+I）或 F12 可開啟或關閉工具，除非應用在自己的鍵位對映中為此操作繫結了快速鍵。"
-"command.fps_help" = "顯示或隱藏主視窗或文件右下角的 FPS 計數器（每秒繪製的幀數）；不帶引數時切換顯示狀態。"
+"command.devtools_help" = "開啟或關閉主視窗或文件的開發者工具（Chrome 的元素、樣式、主控台、原始碼、效能等）。開啟後，工具所在的視窗或文件名為 `devtools`，可用 `target devtools` 操作。`open quiet` 不在新主控台中顯示資訊級和除錯級處理程序記錄。在視窗中，按 ⌥⌘I（非 macOS 上為 Ctrl+Shift+I）或 F12 可開啟或關閉工具，除非應用程式在自己的按鍵對應中為此操作綁定了快速鍵。"
+"command.fps_help" = "顯示或隱藏主視窗或文件右下角的 FPS 計數器（每秒繪製的影格數）；不帶引數時切換顯示狀態。"
 "node.gone" = "（已不存在）"

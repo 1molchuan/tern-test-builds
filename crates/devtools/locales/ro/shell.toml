@@ -41,6 +41,6 @@
 "tabs.rendering" = "Randare"
 "tabs.sources" = "Surse"
 "tabs.styles" = "Stiluri"
-"command.devtools_help" = "Deschide instrumentele pentru dezvoltatori ale ferestrei principale sau ale documentului (cele din Chrome: elemente, stiluri, consolă, surse, performanță, …) ca fereastră sau document cu numele `devtools`, pe care îl poți controla apoi cu `target devtools`, ori închide instrumentele. `open quiet` exclude din noua consolă mesajele informative și de depanare din jurnalele procesului. Într-o fereastră, ⇧⌘I sau F12 deschide și închide instrumentele, cu excepția cazului în care aplicația definește propria scurtătură pentru această acțiune."
+"command.devtools_help" = "Deschide instrumentele pentru dezvoltatori ale ferestrei principale sau ale documentului (cele din Chrome: elemente, stiluri, consolă, surse, performanță, …) ca fereastră sau document cu numele `devtools`, pe care îl poți controla apoi cu `target devtools`, ori închide instrumentele. `open quiet` exclude din noua consolă mesajele informative și de depanare din jurnalele procesului. Într-o fereastră, ⌥⌘I (Ctrl+Shift+I în afara macOS) sau F12 deschide și închide instrumentele, cu excepția cazului în care aplicația definește propria scurtătură pentru această acțiune."
 "command.fps_help" = "Afișează contorul FPS (cadre randate pe secundă, în colțul din dreapta jos) în fereastra principală sau în document, ascunde-l sau, fără argument, comută între afișare și ascundere"
 "node.gone" = "(nu mai există)"

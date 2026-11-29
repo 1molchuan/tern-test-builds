@@ -1,5 +1,5 @@
 [error]
-a_count_exceeds_the_file = "et angivet antal rækker ud over filens slutning"
+a_count_exceeds_the_file = "et antal overskrider filens størrelse"
 a_section_starts_past_the_end = "en sektion starter efter filens slutning"
 bad_offset = "ugyldig forskydning"
 cannot_decompress_the_model = "kan ikke dekomprimere modellen: {detail}"

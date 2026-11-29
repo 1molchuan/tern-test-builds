@@ -130,7 +130,7 @@ search = "খুঁজুন"
 show = "দেখান"
 
 [effort]
-thinking_effort = "চিন্তার প্রচেষ্টা"
+thinking_effort = "চিন্তার মাত্রা"
 thinking_level = "চিন্তার স্তর"
 
 [forms_phone]
@@ -291,7 +291,7 @@ search_settings = "সেটিংস অনুসন্ধান করুন"
 settings = "সেটিংস"
 settings_matching = "“{query}” এর সাথে মিলে যাওয়া সেটিংস"
 this_page_has_no_settings_that = "এই পৃষ্ঠায় এখন প্রযোজ্য কোনো সেটিং নেই।"
-try_a_shorter_word_or_the = "আরও ছোট শব্দ, অথবা একটি পেজের নাম চেষ্টা করুন।"
+try_a_shorter_word_or_the = "আরও ছোট শব্দ, অথবা একটি পৃষ্ঠার নাম চেষ্টা করুন।"
 type_to_search = "অনুসন্ধানের জন্য টাইপ করুন"
 
 [questions]
@@ -415,7 +415,7 @@ failed = "ব্যর্থ"
 failed_after = "{duration} পরে ব্যর্থ হয়েছে"
 open_named = "{name} খুলুন"
 queued = "সারিবদ্ধ"
-reasoning = "যুক্তি"
+reasoning = "চিন্তাভাবনা"
 sources = "সোর্স"
 steps = "· {count, plural, one {{count}টি ধাপ} other {{count}টি ধাপ}}"
 thought_for = "{duration} ধরে ভাবা"

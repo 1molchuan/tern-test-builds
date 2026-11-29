@@ -27,9 +27,9 @@ unknown = "hindi kilalang web call na {other}"
 world = "hindi kilalang world na {other} (page, isolated)"
 
 [command]
-webcall = "web call sa native page ng elemento, hal. webcall .page {example}"
-webreports = "mga kamakailang ulat ng kinokontrol na page ng elemento"
-webview = "iniuulat ng web view ng elemento, gaya ng sa isang page: title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \"TEXT\", loading P, history BACK FORWARD, focus on|off, scrolled Y down|up, security-key o painted"
+webcall = "web call sa native page ng element, hal. webcall .page {example}"
+webreports = "mga kamakailang ulat ng kinokontrol na page ng element"
+webview = "iniuulat ng web view ng element, gaya ng sa isang page: title|url|failed|new-window|inspector-page|inspector-unavailable|media-blocked \"TEXT\", loading P, history BACK FORWARD, focus on|off, scrolled Y down|up, security-key o painted"
 
 [error]
 call_failed = "webcall: {error}"

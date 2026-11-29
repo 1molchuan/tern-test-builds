@@ -71,7 +71,7 @@ empty_title = "Paylaşılacak bir şey yok"
 open = "Aç"
 android_blocked = "bu uygulama için sistem ayarlarında bildirimler kapalı"
 mac_blocked = "bu uygulama için Sistem Ayarları'nda bildirimler kapalı"
-android_push_missing_token = "push hizmeti bir belirteç vermedi"
+android_push_missing_token = "anlık bildirim hizmeti bir belirteç vermedi"
 
 [association]
 open_in = "{app} ile Aç"
@@ -108,8 +108,8 @@ working_detail = "Çalışıyor"
 waiting_detail = "Sizi bekliyor"
 finished_detail = "Bitti"
 failed_detail = "Bir hatayla durdu"
-working_count = "{count} aracı çalışıyor"
-waiting_count = "{count} aracı sizi bekliyor"
+working_count = "{count} ajan çalışıyor"
+waiting_count = "{count} ajan sizi bekliyor"
 
 [agent]
 unavailable = "bu uygulamanın paketinde başlatma aracısı yok"
@@ -168,9 +168,9 @@ change_url_handler_timeout = "uygulamayı {scheme} işleyicisi yapma zaman aşı
 invalid_extension = "geçersiz dosya uzantısı {extension}"
 invalid_app_id = "geçersiz uygulama kimliği {id}"
 invalid_scheme = "geçersiz URL şeması {scheme}"
-no_executable_name = "{path} içinde yürütülebilir adı yok"
-unusable_executable_path = "kullanılamaz yürütülebilir yolu {path}"
-unusable_icon_path = "kullanılamaz simge yolu {path}"
+no_executable_name = "{path} içinde yürütülebilir dosya adı yok"
+unusable_executable_path = "kullanılamayan yürütülebilir dosya yolu {path}"
+unusable_icon_path = "kullanılamayan simge yolu {path}"
 nul_argument = "bir argüman NUL içeriyor"
 
 [dialog_error]
@@ -181,7 +181,7 @@ missing_directory = "kaydetme yanıtı bir dizin gerektirir"
 no_checkbox = "uyarının onay kutusu yok"
 no_cancel = "uyarının iptal düğmesi yok"
 wrong_answer = "yanıt, gösterilen iletişim kutusuyla eşleşmiyor"
-invalid_button = "uyarının {count} düğmesi var, ancak {index} var"
+invalid_button = "uyarıda {count} düğme var, gelen dizin: {index}"
 
 [desktop_error]
 no_dbus = "oturum D-Bus'u yok"
@@ -192,13 +192,13 @@ no_display = "Wayland bağlantısında görüntü yok"
 blocked = "bu site için bildirimler engellenmiş"
 
 [shortcut_error]
-double_tap = "`{accelerator}` bir çift dokunmadır, kısayol değil"
+double_tap = "`{accelerator}` bir çift dokunuştur, kısayol tuşu değil"
 unavailable_key = "bu klavyede `{accelerator}` yazan tuş yok"
 already_registered = "`{accelerator}` zaten kayıtlı"
 taken = "`{accelerator}` başka bir uygulama tarafından kullanılıyor"
 install_handler = "InstallEventHandler başarısız oldu ({status})"
 register_key = "RegisterEventHotKey başarısız oldu ({status})"
-too_many = "çok fazla genel kısayol"
+too_many = "çok fazla genel kısayol tuşu"
 taken_windows = "{accelerator} başka bir uygulama tarafından zaten kaydedilmiş"
 
 [sound_error]
@@ -209,7 +209,7 @@ cannot_play_reason = "`{key}` sesi çalınamıyor: {reason}"
 
 [secret_error]
 locked = "onu tutan anahtarlık kilitli"
-dismissed = "anahtarlık istemi yok sayıldı"
+dismissed = "anahtarlık istemi kapatıldı"
 disconnected = "Secret Service bağlantısı kapandı"
 no_default_keyring = "Secret Service varsayılan anahtarlık oluşturmadı"
 no_service = "oturum D-Bus'unda yanıt veren Secret Service (GNOME Keyring, KWallet) yok"
@@ -233,7 +233,7 @@ no_display_server = "pencerenin görüntü sunucusu yok"
 view_gone = "web görünümü artık yok"
 page_gone = "sayfa artık yok"
 page_not_open = "sayfa açık değil"
-drive_unsupported = "web sayfalarını denetlemek bu platformda desteklenmiyor"
+drive_unsupported = "web sayfalarını otomatikleştirmek bu platformda desteklenmiyor"
 no_open_dialog = "iletişim kutusu: açık iletişim kutusu yok"
 no_file_chooser = "dosyalar: açık dosya seçici yok"
 gtk_data_manager = "WebKitGTK bir web sitesi veri yöneticisi oluşturamıyor"

@@ -1,7 +1,7 @@
 [audit]
 finding_example = "  {count} tangkapan layar  {sig}  (mis. {shot}, {measure})"
 finding_section = "## {kind} ({total}): {description}"
-more_findings = "  … {remaining} temuan lainnya"
+more_findings = "  … {remaining} lainnya"
 overlay_failed = "  lapisan indikator sentuh: {error}"
 report_failed = "  laporan target sentuh: {error}"
 target_summary = "{shots} tangkapan layar, {targets} kontrol yang dapat dijangkau: {under24}% di bawah 24 px, {under32}% di bawah 32, {under44}% di bawah 44\n"

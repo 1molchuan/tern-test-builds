@@ -66,7 +66,7 @@ canceled = "ড্র্যাগ বাতিল হয়েছে"
 complete = "ড্রপ সম্পন্ন"
 
 [field]
-clear = "সাফ করুন"
+clear = "মুছুন"
 decrease = "কমান"
 filter = "ফিল্টার"
 increase = "বাড়ান"
@@ -86,7 +86,7 @@ show_more = "{count} আরও দেখান ({left} বাকি)"
 
 [key]
 command = "কমান্ড"
-control = "Control"
+control = "নিয়ন্ত্রণ"
 escape = "Escape"
 option = "অপশন"
 return = "রিটার্ন"
@@ -94,7 +94,7 @@ shift = "Shift"
 
 [navigation]
 back = "পিছনে"
-forward = "ফরওয়ার্ড"
+forward = "সামনে"
 
 [pager]
 first = "প্রথম পৃষ্ঠা"
@@ -132,7 +132,7 @@ reset = "রিসেট"
 reset_default = "ডিফল্টে রিসেট করুন"
 search = "সেটিংস অনুসন্ধান করুন"
 search_count = "অনুসন্ধান · {count} {count, plural, one {সেটিং} other {সেটিংস}}"
-search_hint = "আরও ছোট শব্দ, অথবা একটি পেজের নাম চেষ্টা করুন।"
+search_hint = "আরও ছোট শব্দ, অথবা একটি পৃষ্ঠার নাম চেষ্টা করুন।"
 search_matches = "“{query}” এর সাথে মিলে যাওয়া সেটিংস"
 search_none = "“{query}” এর সাথে কোনো সেটিংস মেলে না"
 shortcut_prompt = "একটি শর্টকাট টাইপ করুন"

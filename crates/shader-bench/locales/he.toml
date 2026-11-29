@@ -1,6 +1,6 @@
 [cli]
 missing_or_unreadable_frame = "הפריים חסר או אינו ניתן לקריאה"
-sizes_differ = "הגדלים שונים"
+sizes_differ = "הממדים שונים"
 unknown_flag = "דגל לא מוכר: {flag}"
 usage = "שימוש: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"
 

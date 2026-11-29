@@ -22,7 +22,7 @@ searching = "검색 중"
 finding = "찾는 중"
 reading_docs = "Tern 문서 읽는 중"
 working = "작업 중"
-use_plain = "Enter를 눌러 답변을 사용하거나 수정할 내용을 입력하세요."
+use_plain = "Enter로 사용하거나 수정할 내용을 입력하세요"
 
 [error]
 missing = "omp를 찾을 수 없습니다. ?로 omp에 질문하려면 omp.sh에서 설치하세요."

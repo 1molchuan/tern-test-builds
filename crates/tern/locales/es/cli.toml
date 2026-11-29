@@ -49,7 +49,7 @@ no_state_directory_for_agents = "No hay directorio de estado para los agentes"
 [cli.ask]
 tern_ask = "tern ask: {error}"
 needs_a_value = "{flag} necesita un valor"
-unknown_flag = "opción desconocida {flag}"
+unknown_flag = "indicador desconocido {flag}"
 
 [cli.canvas_client]
 the_host_s_tern_is_too_old = "el Tern del host es demasiado antiguo para los canvas (se necesita el nivel de protocolo {CANVAS_LEVEL})"
@@ -67,10 +67,10 @@ this_device_s_key_is_unavailable = "La clave de este dispositivo no está dispon
 is_encrypted = "{value_1} está cifrado"
 
 [cli.docs]
-usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
+usage = "uso: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
 help = "El manual de Tern, integrado. `tern docs` enumera sus páginas, `tern docs PAGE` imprime una (una ruta como guide/remote, o un título), y `tern docs search WORD…` encuentra las secciones que contienen todas las palabras (como máximo 20 a menos que --limit indique lo contrario). --json imprime cada una como JSON.\n\n{usage}"
 usage_error = "tern docs: {why}\n{usage}"
-unknown_flag = "opción desconocida {flag}"
+unknown_flag = "indicador desconocido {flag}"
 needs_a_value = "{flag} necesita un valor"
 not_a_count = "--limit acepta un número de 1 o más, no {value}"
 search_needs_words = "search necesita palabras que buscar"
@@ -111,8 +111,8 @@ with_errors = "{value_1} (con errores)"
 [cli.inbox]
 finished = "Finalizado"
 failed = "Fallido"
-exit = "exit {status}"
-exit_2 = "{line} · exit {status}"
+exit = "salida {status}"
+exit_2 = "{line} · salida {status}"
 exit_3 = "salida {status} · {place}"
 rang_the_bell = "Sonó la campana"
 failed_with = "Falló con {status}"
@@ -135,10 +135,10 @@ the_build_service_answered = "El servicio de compilación respondió {status}."
 the_executable_made_doesn_t_match_its = "el ejecutable creado no coincide con su suma de comprobación"
 version_can_t_be_installed = "{tool} versión {version_formatted} no se puede instalar"
 has_no_build_for = "{tool} {version} no tiene compilación para {target}"
-the_at_hand_isn_t_the_patch = "el {value_1} en cuestión no es la base del parche"
+the_at_hand_isn_t_the_patch = "el {value_1} actual no es la base del parche"
 
 [cli.managed_global]
-the_path_is_too_long = "la ruta es demasiado larga"
+the_path_is_too_long = "el valor de Path es demasiado largo"
 
 [cli.managed_unpack]
 error_corrupt = "el archivo está corrupto: {detail}"
@@ -301,7 +301,7 @@ cx_is_already_in_use = "cx ya está en uso"
 unknown_toast_level_success_info_or_error = "nivel de toast desconocido `{name}` (success, info o error)"
 no_program_runs_in_that_pane = "no hay ningún programa en ejecución en ese panel"
 unknown_command = "comando desconocido `{id}`"
-unknown_how = "how desconocido `{name}`"
+unknown_how = "valor de how desconocido `{name}`"
 
 [cli.plugins_cx_notebook]
 could_not_open_notebook = "no se pudo abrir el cuaderno"
@@ -315,7 +315,7 @@ unknown_host_use_cx_hosts_list = "host desconocido; usa cx.hosts:list()"
 fingerprint_does_not_match = "la huella no coincide"
 host_is_not_waiting_for_key_verification = "el host no está esperando la verificación de clave"
 cannot_disconnect_local_host = "no se puede desconectar el host local"
-could_not_open_terminal = "no se pudo abrir la terminal"
+could_not_open_terminal = "no se pudo abrir el terminal"
 
 [cli.plugins_cx_procs]
 port_filtering_is_unavailable_the_sampler_has = "el filtrado de puertos no está disponible: el muestreador no tiene puertos"
@@ -376,7 +376,7 @@ agent_has_exited = "el agente ha finalizado"
 agent_already_has_a_pending_prompt = "el agente ya tiene un prompt pendiente"
 
 [cli.plugins_ops_layout]
-unknown_how = "how desconocido `{name}`"
+unknown_how = "valor de how desconocido `{name}`"
 no_tab = "no hay pestaña {id}"
 unknown_tab_color = "color de pestaña desconocido `{name}`"
 unknown_grouping = "agrupación desconocida `{name}`"
@@ -596,10 +596,10 @@ tern_sandbox_2 = "tern sandbox: {error}"
 [cli.session]
 command = "Comando"
 not_connected_to = "No conectado a {name}"
-this_tab_s_resource_limits_need_a = "Los límites de recursos de esta pestaña necesitan un demonio de sesión más reciente: ejecuta Reiniciar demonio de sesión"
+this_tab_s_resource_limits_need_a = "Los límites de recursos de esta pestaña necesitan un daemon de sesión más reciente: ejecuta Reiniciar daemon de sesión"
 could_not_start_the_shell = "No se pudo iniciar el shell"
 runs_no_programs = "{name} no ejecuta ningún programa"
-needs_a_newer_session_daemon_run_restart = "Necesita un demonio de sesión más reciente: ejecuta Reiniciar demonio de sesión"
+needs_a_newer_session_daemon_run_restart = "Necesita un daemon de sesión más reciente: ejecuta Reiniciar daemon de sesión"
 tern_runs_no_programs_here = "Tern no ejecuta ningún programa aquí"
 panes_can_t_move_to_another_host = "Los paneles no se pueden mover a otro host"
 ignoring_notification_filter = "Se ignora el filtro de notificaciones {rule_formatted}"
@@ -620,9 +620,10 @@ block_occurs_in_two_groups = "el bloque {id} aparece en dos grupos"
 block_is_on_another_host = "el bloque {id} está en otro host"
 an_empty_group_needs_an_existing_tab = "un grupo vacío necesita una pestaña existente"
 block = "bloque `{value_1}`"
+block_has_its_tab_to_itself = "el bloque {id} es un bloque de pantalla completa, que tiene su pestaña para él solo"
 
 [cli.session_attach]
-restore_skipped = "{count, plural, one {No se pudo restaurar un bloque} other {No se pudieron restaurar {count} bloques}}"
+restore_skipped = "{count, plural, one {No se pudo restaurar un bloque} many {No se pudieron restaurar {count} bloques} other {No se pudieron restaurar {count} bloques}}"
 ephemeral = "Efímero:"
 reconnected = "Reconectado"
 waiting_for_the_session_daemon = "Esperando al daemon de sesión"
@@ -700,7 +701,7 @@ another_window_left_them_in_no_tab = "Otra ventana los dejó sin pestaña"
 
 [cli.session_plugin]
 canvas = "Lienzo"
-catalog_problems = "{count, plural, one {El plugin tiene problemas} other {Los {count} plugins tienen problemas}}"
+catalog_problems = "{count, plural, one {{count} plugin tiene problemas} many {{count} plugins tienen problemas} other {{count} plugins tienen problemas}}"
 no_plugin_on_defines_block_type = "Ningún plugin en {name} define el tipo de bloque {kind}"
 could_not_open_the_block = "No se pudo abrir el bloque"
 no_block_type_on_this_host = "no hay tipo de bloque {value_1} en este host"
@@ -757,6 +758,7 @@ canvas = "Lienzo"
 screen = "Pantalla"
 carly = "Carly"
 new_block = "Nuevo bloque"
+fullscreen = "Pantalla completa"
 
 [cli.sealed]
 error_random = "no hay nonce aleatorio"

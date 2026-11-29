@@ -117,7 +117,7 @@ unknown_state = "अज्ञात अवस्था {state} ({choices})"
 unknown_kind = "अज्ञात प्रकार {kind} ({choices})"
 progress = "प्रगति {progress}, 0-100 की सीमा से बाहर है"
 status_size = "msg का आकार {bytes} बाइट है, जो {limit} की सीमा से अधिक है"
-refresh_from_formatter = "tern.chrome.refresh: कॉल फ़ॉर्मैटर से नहीं की गई है"
+refresh_from_formatter = "tern.chrome.refresh: इसे फ़ॉर्मैटर के अंदर से कॉल नहीं किया जा सकता"
 frame_list = "cx:frame: ops एक सूची होनी चाहिए"
 status_multiline = "msg एक ही पंक्ति में होना चाहिए और उसमें नियंत्रण वर्ण नहीं होने चाहिए"
 

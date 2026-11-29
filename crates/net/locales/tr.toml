@@ -92,7 +92,7 @@ invalid_port = "port değil"
 iroh_id = "{prefix} sonrası düğüm kimliği değil"
 no_host = "porttan önce host yok"
 no_port = "hosttan sonra port yok"
-zero_port = "port 0 aranacak bir port değil"
+zero_port = "port 0 bağlanılacak bir port değil"
 
 [paths]
 error = "{path}: {error}"

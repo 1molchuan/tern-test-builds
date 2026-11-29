@@ -2,31 +2,31 @@
 required = "Nimi vaaditaan"
 separator = "Nimet eivät voi sisältää \"/\""
 nul = "Nimet eivät voi sisältää NUL-merkkiä"
-dots = "\"\"ja \"..\" eivät ole päteviä nimiä"
-copy = "kopioi"
+dots = "\".\" ja \"..\" eivät ole kelvollisia nimiä"
+copy = "kopio"
 
 [operation]
-move = "Tiedostoa ”{path}” ei voi siirtää"
-move_into_itself = "{name} ei voi siirtää itseensä"
-copy = "{path} ei voi kopioida"
-copy_into_itself = "{name} ei voi kopioida itseensä"
+move = "Kohdetta \"{path}\" ei voi siirtää"
+move_into_itself = "Kohdetta \"{name}\" ei voi siirtää itseensä"
+copy = "Kohdetta \"{path}\" ei voi kopioida"
+copy_into_itself = "Kohdetta \"{name}\" ei voi kopioida itseensä"
 not_in_trash = "\"{name}\" ei ole enää roskiksessa"
 special_file = "Erikoistiedostoa ei voi kopioida"
-already_exists = "{name} on jo olemassa"
+already_exists = "\"{name}\" on jo olemassa"
 no_longer_exists = "\"{name}\" ei ole enää olemassa"
 
 [listing]
-permission_denied = "Ei lupaa"
+permission_denied = "Ei käyttöoikeutta"
 not_found = "Ei tällaista tiedostoa tai kansiota"
 not_a_folder = "Ei kansiota"
-loop = "Loop"
+loop = "Toista jatkuvasti"
 
 [protocol]
 malformed = "epämuodostunut tiedostoviesti"
 newer = "uudemman protokollan tiedostoviesti"
 
 [status]
-untracked = "jäljettömiin"
-staged = "valmistellut"
+untracked = "seuraamaton"
+staged = "vaiheistettu"
 modified = "muokattu"
 conflicted = "ristiriitainen"

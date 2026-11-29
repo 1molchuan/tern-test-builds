@@ -68,7 +68,7 @@ open_full_screen = "Buksan sa full screen"
 rewind = "Bumalik sa nauna…"
 select_text = "Pumili ng text…"
 show_in_files = "Ipakita sa Files"
-turn_of = "Turn {turn} sa {total}"
+turn_of = "Turn {turn} ng {total}"
 
 [page]
 copied = "Nakopya na"
@@ -78,8 +78,8 @@ done = "Tapos na"
 expand = "I-expand"
 file_changed = "nagbago ang file mula noon"
 find = "Hanapin"
-find_counter = "{number} sa {total}"
-find_first = "1 sa {total}"
+find_counter = "{number} ng {total}"
+find_first = "1 ng {total}"
 find_in_page = "Maghanap sa page"
 lines = "{count, plural, one {{count} linya} other {{count} linya}}"
 next_match = "Susunod na tugma"
@@ -101,7 +101,7 @@ later = "Mamaya"
 prompts = "Mga prompt"
 rewind_turn = "turn {number}"
 step = "Hakbang"
-step_by = "Ayon sa"
+step_by = "Hakbang ayon sa"
 
 [text]
 open_link = "{url}  {key}-click para buksan"
@@ -111,7 +111,7 @@ sources = "Mga source"
 
 [thoughts]
 copy_thought = "Kopyahin ang iniisip"
-thought = "Iniisip"
+thought = "Nag-isip"
 thought_for = "Nag-isip nang {duration}"
 thought_seconds = "Nag-isip nang {seconds}s"
 

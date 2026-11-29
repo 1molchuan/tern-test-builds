@@ -138,7 +138,7 @@ has_no_build_for = "برای {tool} {version} خروجی ساختی برای {ta
 the_at_hand_isn_t_the_patch = "{value_1} موجود همان نسخهٔ پایهٔ وصله نیست"
 
 [cli.managed_global]
-the_path_is_too_long = "Path بیش از حد طولانی است"
+the_path_is_too_long = "مسیر بیش از حد طولانی است"
 
 [cli.managed_unpack]
 error_corrupt = "بایگانی خراب است: {detail}"
@@ -620,6 +620,7 @@ block_occurs_in_two_groups = "بلوک {id} در دو گروه آمده است"
 block_is_on_another_host = "بلوک {id} روی میزبان دیگری است"
 an_empty_group_needs_an_existing_tab = "گروه خالی باید از یکی از زبانه‌های موجود استفاده کند"
 block = "بلوک `{value_1}`"
+block_has_its_tab_to_itself = "بلوک {id} یک بلوک تمام‌صفحه است و زبانهٔ مخصوص خودش را دارد"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {بازیابی بلوک ممکن نشد} other {بازیابی {count} بلوک ممکن نشد}}"
@@ -757,6 +758,7 @@ canvas = "بوم"
 screen = "صفحه‌نمایش"
 carly = "Carly"
 new_block = "بلوک جدید"
+fullscreen = "تمام‌صفحه"
 
 [cli.sealed]
 error_random = "عدد تصادفی یک‌بارمصرف موجود نیست"

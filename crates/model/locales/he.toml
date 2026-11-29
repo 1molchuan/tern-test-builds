@@ -13,5 +13,5 @@ fly = "תעופה"
 none = "ללא"
 
 [texture]
-unrecognized_image = "תבנית תמונה שאינה נתמכת"
+unrecognized_image = "הקובץ אינו מזוהה כתמונה"
 

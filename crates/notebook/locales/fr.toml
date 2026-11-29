@@ -1,6 +1,6 @@
 [export]
-input_prompt = "Entrée [{count}]:"
-output_prompt = "Sortie[{count}]:"
+input_prompt = "Entrée [{count}] :"
+output_prompt = "Sortie [{count}] :"
 
 [fields]
 a_cell_s_input = "l’entrée d’une cellule"
@@ -19,7 +19,7 @@ expected_string_line = "{what} contient une ligne qui n’est pas une chaîne de
 expected_text = "{what} n’est pas du texte"
 invalid_attachment = "la pièce jointe {name} n’est pas un ensemble de données MIME"
 invalid_cells = "cells n’est pas une liste"
-invalid_count = "un compteur d’exécution contient une valeur invalide"
+invalid_count = "un compteur d’exécution n’est pas un nombre entier"
 invalid_output = "une sortie n’est pas un objet"
 invalid_root = "l’élément racine n’est pas un objet"
 invalid_version = "nbformat n’est pas un numéro de version"

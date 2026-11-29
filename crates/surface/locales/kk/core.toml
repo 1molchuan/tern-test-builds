@@ -111,7 +111,7 @@ sources = "Дереккөздер"
 
 [thoughts]
 copy_thought = "Ойды көшіру"
-thought = "Ой"
+thought = "Ойланды"
 thought_for = "Ойлану уақыты: {duration}"
 thought_seconds = "Ойлану уақыты: {seconds} с"
 

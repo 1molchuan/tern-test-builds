@@ -49,7 +49,7 @@ no_window_restart = "nessuna finestra da riavviare"
 restart_pending = "riavvio di {count, plural, one {1 finestra} other {{count} finestre}} in corso"
 restart_done = "{count, plural, one {1 finestra riavviata} other {{count} finestre riavviate}}"
 restart_unresponsive = "{count, plural, one {1 finestra non ha risposto ed è stata chiusa: avviare Tern per riaprirla} other {{count} finestre non hanno risposto e sono state chiuse: avviare Tern per riaprirle}}"
-stops_session_no_program_running = "Arresta il demone di sessione; nessun programma è in esecuzione."
+stops_session_no_program_running = "Arresta il daemon delle sessioni; nessun programma è in esecuzione."
 stop_programs = "Arresta {running, plural, one {1 programma} other {{running} programmi}}."
 stop_programs_and_agents = "Arresta {running, plural, one {1 programma} other {{running} programmi}} e interrompe {working, plural, one {1 agente durante il suo turno} other {{working} agenti durante il loro turno}}."
 shown = " (visibile)"
@@ -156,8 +156,8 @@ session_answered_another_question = "il demone di sessione ha risposto a un'altr
 omp_found_ai_help_runs_through = "omp non trovato su {host}: l’assistenza IA su questo host usa omp. Installarlo da omp.sh"
 
 [daemon.client_launch]
-stop_old_session_pid = "Impossibile arrestare il daemon della sessione precedente (PID {pid}): {error}"
-old_session_pid_did_stop = "Il daemon della sessione precedente (PID {pid}) non si è arrestato"
+stop_old_session_pid = "Impossibile arrestare il demone di sessione precedente (PID {pid}): {error}"
+old_session_pid_did_stop = "Il demone di sessione precedente (PID {pid}) non si è arrestato"
 
 [daemon.cloud]
 usage_apply_pack_dir = "Uso: tern cloud <apply|pack> DIR"
@@ -279,7 +279,7 @@ invalid_log_url = "URL del log non valido"
 [daemon.cloud_job]
 send_canceled = "L’invio al cloud è stato annullato"
 send_stopped = "L’invio al cloud si è interrotto"
-checkout_has_no_project_identity = "Questa copia di lavoro non è associata a un progetto cloud: {error}"
+checkout_has_no_project_identity = "Questo checkout non è associato a un progetto cloud: {error}"
 machine_runs_protocol_send_needs_later = "Questa macchina usa il protocollo Tern {version}; l’invio al cloud richiede la versione {value_2} o successiva"
 machine_said_nothing_about_where_tab = "La macchina non ha indicato dove è stata aperta la scheda"
 machine_s_unusable = "Il valore {SENT} fornito dalla macchina non è utilizzabile: {error}"

@@ -10,7 +10,7 @@ hide = "隱藏 {app}"
 hide_others = "隱藏其他 App"
 show_all = "顯示全部"
 quit_app = "結束 {app}"
-exit_windows = "退出(&X)"
+exit_windows = "結束(&X)"
 quit = "結束"
 undo = "復原(&U)"
 redo = "重做(&R)"
@@ -157,7 +157,7 @@ no_file_association = "沒有應用與此檔案或 URL 關聯"
 incomplete_association = "檔案關聯不完整"
 sharing_violation = "檔案正在使用中（共享衝突）"
 app_unresponsive = "應用未回應開啟請求"
-missing_library = "找不到應用所需的庫"
+missing_library = "找不到應用所需的程式庫"
 out_of_resources = "記憶體或資源不足"
 
 [association_error]
@@ -189,10 +189,10 @@ no_thread = "沒有桌面服務執行緒"
 no_display = "Wayland 連線沒有顯示物件"
 
 [notification_error]
-blocked = "此網站的通知已被遮蔽"
+blocked = "此網站的通知已被封鎖"
 
 [shortcut_error]
-double_tap = "`{accelerator}` 是連按兩次的手勢，不是熱鍵"
+double_tap = "`{accelerator}` 是連按兩次的手勢，不是快速鍵"
 unavailable_key = "此鍵盤上沒有能輸入 `{accelerator}` 的按鍵"
 already_registered = "`{accelerator}` 已註冊"
 taken = "`{accelerator}` 已被其他應用佔用"

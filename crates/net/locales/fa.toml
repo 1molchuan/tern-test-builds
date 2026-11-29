@@ -1,7 +1,7 @@
 [cli.bench]
 listen = "نمی‌توان سرویس پروتکل bench را راه‌اندازی کرد"
 serving = "پروتکل {protocol} روی udp {bound} فعال است؛ برای توقف Ctrl-C را بزنید"
-udp_way = "{flag} باید مسیری با طرح {scheme} باشد"
+udp_way = "{flag} باید یک مسیر اتصال از نوع {scheme} باشد"
 
 [cli]
 bind = "نمی‌توان گره را به نشانی متصل کرد"

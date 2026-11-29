@@ -65,7 +65,7 @@ requires_result = "Dotaz vyžaduje příkaz, který pouze čte data a vrací slo
 save_dirty = "Před uložením databáze pod novým názvem změny zapište nebo vraťte zpět."
 saving_as = "-- Ukládání databáze jako {path}"
 startup_sql = "SQL při spuštění: {error}"
-write_read_only = "Databáze je jen pro čtení"
+write_read_only = "databáze je jen pro čtení"
 
 [display]
 column_count = "Vlastní formát zobrazení musí vracet právě jeden sloupec. Počet vrácených sloupců: {columns}."

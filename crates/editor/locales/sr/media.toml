@@ -1,7 +1,7 @@
 [media_image]
 image = "Слика"
 animation = "Анимација"
-zoom = "Повећај прозор"
+zoom = "Зум"
 info = "Информације"
 zoom_hint = "Зум  ⌘+ · ⌘− · ⌘0"
 previous_frame = "Претходни кадар  ←"
@@ -85,7 +85,7 @@ scripts = "{count, plural, one {{number} скрипта} few {{number} скри�
 movie_textures = "{count, plural, one {{number} видео-текстура} few {{number} видео-текстуре} other {{number} видео-текстура}}"
 sounds = "{count, plural, one {{number} звук} few {{number} звука} other {{number} звукова}}"
 stage = "3D модел"
-home = "Home"
+home = "Почетак"
 info_dialog = "Подаци о моделу"
 reset = "Врати почетни приказ"
 reset_hint = "Врати почетни приказ  0 · двоструки клик"

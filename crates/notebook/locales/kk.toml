@@ -1,6 +1,6 @@
 [export]
 input_prompt = "Кіріс [{count}]:"
-output_prompt = "Шығыс[{count}]:"
+output_prompt = "Шығыс [{count}]:"
 
 [fields]
 a_cell_s_input = "ұяшықтың кіріс деректері"
@@ -30,7 +30,7 @@ not_json = "JSON пішімінде емес: {error}"
 not_notebook = "дәптер емес: {message}"
 unknown_cell_type = "ұяшық түрі белгісіз: {kind}"
 unknown_output_type = "нәтиже түрі белгісіз: {kind}"
-unsupported_version = "жазба дәптері пішімінің {version} нұсқасына қолдау көрсетілмейді"
+unsupported_version = "дәптер пішімінің {version} нұсқасына қолдау көрсетілмейді"
 
 [interpreter]
 conda = "conda: {name}"

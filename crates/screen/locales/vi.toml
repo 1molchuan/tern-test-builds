@@ -7,7 +7,7 @@ no_desktop = "Không có phiên đồ họa để chia sẻ: không ai đăng nh
 
 [mac]
 accessibility_permission = "Mac này không cho phép Tern điều khiển. Mở System Settings › Privacy & Security › Accessibility và cho phép Tern."
-clipboard_refused = "Bộ nhớ tạm của máy chủ đã từ chối văn bản"
+clipboard_refused = "Clipboard của máy chủ đã từ chối văn bản"
 did_not_start = "Việc chụp màn hình đã không khởi động"
 disconnected = "Màn hình không còn được kết nối"
 display_name = "Màn hình {number}"
@@ -41,7 +41,7 @@ declined = "Chia sẻ màn hình đã bị từ chối trên máy chủ"
 display_name = "Màn hình được chọn trên máy chủ"
 ended = "Chia sẻ màn hình đã kết thúc trên máy chủ"
 keyboard_denied = "Máy chủ không cho phép điều khiển bàn phím của nó"
-no_clipboard = "Cổng màn hình nền của máy chủ này không chia sẻ bộ nhớ tạm của nó"
+no_clipboard = "Cổng màn hình nền của máy chủ này không chia sẻ clipboard của nó"
 no_screen = "Cổng màn hình nền không chia sẻ màn hình nào"
 no_screencast = "Cổng màn hình nền của máy chủ này không thể chia sẻ màn hình (không có cổng ScreenCast)"
 no_session = "Cổng màn hình nền không tạo phiên nào"
@@ -50,10 +50,10 @@ pointer_denied = "Máy chủ không cho phép điều khiển con trỏ của n�
 request_ended = "Cổng màn hình nền đã kết thúc yêu cầu chia sẻ màn hình ({method})"
 request_failed = "{method} thất bại: {error}"
 send_input = "Không thể gửi dữ liệu nhập tới cổng màn hình nền: {error}"
-set_clipboard = "Không thể đặt bộ nhớ tạm của máy chủ: {error}"
+set_clipboard = "Không thể đặt clipboard của máy chủ: {error}"
 timeout = "Không ai trả lời hộp thoại chia sẻ màn hình trên máy chủ"
 view_only = "Cổng màn hình nền của máy chủ này không hỗ trợ nhập từ xa: phiên chỉ để xem"
-watch = "Không thể theo dõi cổng desktop: {error}"
+watch = "Không thể theo dõi cổng màn hình nền: {error}"
 
 [protocol]
 malformed = "thông điệp màn hình không hợp lệ"

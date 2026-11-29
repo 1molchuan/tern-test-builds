@@ -19,7 +19,7 @@ no_longer_exists = "\"{name}\" अब मौजूद नहीं है"
 permission_denied = "अनुमति नहीं है"
 not_found = "ऐसी कोई फ़ाइल या डायरेक्टरी नहीं है"
 not_a_folder = "यह फ़ोल्डर नहीं है"
-loop = "लूप"
+loop = "सिमलिंक लूप"
 
 [protocol]
 malformed = "फ़ाइल संदेश का फ़ॉर्मैट गलत है"

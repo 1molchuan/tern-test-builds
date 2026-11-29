@@ -13,7 +13,7 @@
 "changes.revert_title" = "Diese Änderung rückgängig machen (ein Rückgängig-Schritt)"
 "changes.show_old" = "Alte Zeilen anzeigen"
 "changes.show_title" = "Zeilen vor dieser Änderung anzeigen"
-"changes.stage" = "Zum Index hinzufügen"
+"changes.stage" = "Vormerken"
 "changes.stage_title" = "Diese Änderung vormerken"
 "editor.code_block" = "Codeblock"
 "editor.editor" = "Editor"

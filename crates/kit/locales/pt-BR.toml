@@ -63,7 +63,7 @@ more = "Mais {count} · digite para filtrar"
 
 [drag]
 canceled = "Arraste cancelado"
-complete = "Soltura concluída"
+complete = "Item solto"
 
 [field]
 clear = "Limpar"

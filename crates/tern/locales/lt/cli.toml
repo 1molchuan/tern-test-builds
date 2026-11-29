@@ -62,7 +62,7 @@ tern_stopped_unexpectedly = "Tern netikėtai nustojo veikti: {info}{report}"
 [cli.device]
 this_device_s_key_is_in_a = "Šio įrenginio raktas yra čia užrakintoje raktinėje ({error}). Paleiskite komandą Tern srityje arba terminale pačiame kompiuteryje: per SSH seansą raktinės atrakinti nepavyks"
 this_device_s_key_is_unavailable = "Šio įrenginio raktas nepasiekiamas: {error}"
-is_encrypted = "{value_1} užšifruota"
+is_encrypted = "{value_1} užšifruotas"
 
 [cli.docs]
 usage = "usage: tern docs [--json]\n       tern docs PAGE [--json]\n       tern docs search WORD… [--limit N] [--json]"
@@ -133,7 +133,7 @@ the_build_service_answered = "Kompiliavimo tarnyba grąžino būsenos kodą {sta
 the_executable_made_doesn_t_match_its = "sukurto vykdomojo failo kontrolinė suma nesutampa su nurodytąja"
 version_can_t_be_installed = "Nepavyko įdiegti {tool} versijos {version_formatted}"
 has_no_build_for = "{tool} {version}: nėra rinkinio platformai {target}"
-the_at_hand_isn_t_the_patch = "turimas {value_1} nėra ta versija, kuriai skirta pataisa"
+the_at_hand_isn_t_the_patch = "turima {value_1} versija nėra ta, kuriai skirta pataisa"
 
 [cli.managed_global]
 the_path_is_too_long = "Path reikšmė per ilga"
@@ -270,9 +270,9 @@ git_no_such_pane = "git: tokios srities nėra"
 git_no_repository_or_pane = "git: nėra saugyklos ar srities `{text}`"
 relative_git_paths_need_a_local_pane = "Santykiniams Git keliams reikia vietinės srities; naudokite absoliutųjį vietinį kelią"
 git_expects_a_repository_path_pane_id = "Git reikia saugyklos, kelio, srities ID arba srities specifikacijos"
-unknown_revision = "Nežinoma revizija „`{rev}`“"
+unknown_revision = "Nežinoma revizija `{rev}`"
 git_repository_discovery_timed_out = "Baigėsi Git saugyklos paieškai skirtas laikas"
-git_repository_loading_timed_out = "baigėsi Git saugyklos įkėlimo skirtasis laikas"
+git_repository_loading_timed_out = "Baigėsi Git saugyklos įkėlimui skirtas laikas"
 
 [cli.plugins_cx_layout]
 could_not_start = "nepavyko paleisti {value_1}"
@@ -520,10 +520,10 @@ thread = "Gija {tid}"
 fix_flaky_park_tests = "Pataisyti kartais nepavykstančius „park“ testus"
 
 [cli.push_gateway]
-error_gone = "pranešimų siuntimo tinklų sietuvas šio įrenginio nebeatpažįsta"
-error_not_url = "pranešimų siuntimo tinklų sietuvo adresas `{detail}` nėra URL"
-error_insecure = "pranešimų siuntimo tinklų sietuvo adresas turi prasidėti https:// (http:// leidžiamas tik adresams 127.0.0.1 arba localhost)"
-error_not_origin = "pranešimų siuntimo tinklų sietuvo adrese turi būti tik schema, serverio adresas, prievadas (jei reikia) ir, pasirinktinai, kelias"
+error_gone = "pranešimų šliuzas šio įrenginio nebeatpažįsta"
+error_not_url = "pranešimų šliuzo adresas `{detail}` nėra URL"
+error_insecure = "pranešimų šliuzo adresas turi prasidėti https:// (http:// leidžiamas tik adresams 127.0.0.1 arba localhost)"
+error_not_origin = "pranešimų šliuzo adrese turi būti tik schema, serveris, prievadas (jei reikia) ir, pasirinktinai, kelias"
 the_push_gateway_answered = "pranešimų šliuzas atsakė: {status}{value_2}"
 the_push_gateway_s_answer_names_no = "pranešimų šliuzo atsakyme nenurodyta: {key}"
 could_not_reach_the_push_gateway = "nepavyko susisiekti su pranešimų šliuzu: {e}"
@@ -542,7 +542,7 @@ did_not_take_its_push_grant = "{value_1} nepriėmė suteikto pranešimų leidimo
 [cli.record]
 error_recording = "jau įrašoma į {detail}"
 error_idle = "šiuo metu neįrašoma"
-error_thread = "nepavyko paleisti įrašymo gijos: {detail}"
+error_thread = "nepavyko paleisti įrašo rašytuvo: {detail}"
 a_recording_is_there_already = "įrašas jau yra"
 a_recording_thread_panicked = "įrašymo gija nutrūko dėl kritinės klaidos"
 
@@ -618,9 +618,10 @@ block_occurs_in_two_groups = "blokas {id} yra dviejose grupėse"
 block_is_on_another_host = "blokas {id} yra kitame kompiuteryje"
 an_empty_group_needs_an_existing_tab = "tuščiai grupei reikia jau esamos kortelės"
 block = "blokas `{value_1}`"
+block_has_its_tab_to_itself = "blokas {id} yra viso ekrano blokas, kuriam skiriama visa kortelė"
 
 [cli.session_attach]
-restore_skipped = "{count, plural, one {Nepavyko atkurti # bloko} few {Nepavyko atkurti {count} blokų} many {Nepavyko atkurti {count} bloko} other {Nepavyko atkurti {count} blokų}}"
+restore_skipped = "{count, plural, one {Nepavyko atkurti {count} bloko} few {Nepavyko atkurti {count} blokų} many {Nepavyko atkurti {count} bloko} other {Nepavyko atkurti {count} blokų}}"
 ephemeral = "Laikinas:"
 reconnected = "Ryšys atkurtas"
 waiting_for_the_session_daemon = "Laukiama seansų tarnybos"
@@ -641,7 +642,7 @@ its_programs_keep_running_there_retry_from = "Programos tame kompiuteryje toliau
 the_session_daemon_is_back = "Seansų tarnyba vėl pasiekiama"
 the_session_daemon_answered = "Seansų tarnyba atsakė"
 this_window_s_sessions_are_open = "Šio lango seansai atverti"
-the_session_daemon_did_not_answer_within = "seanso tarnyba neatsakė per {value_1} s"
+the_session_daemon_did_not_answer_within = "seansų tarnyba neatsakė per {value_1} s"
 browser_block = "Naršyklės blokas {url}"
 file_block = "Failo blokas {value_1}"
 git_block = "Git blokas {value_1}"
@@ -755,6 +756,7 @@ canvas = "Drobė"
 screen = "Ekranas"
 carly = "Carly"
 new_block = "Naujas blokas"
+fullscreen = "Visas ekranas"
 
 [cli.sealed]
 error_random = "nėra atsitiktinės vienkartinės reikšmės"

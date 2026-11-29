@@ -23,7 +23,7 @@ runtime = "tidak dapat memulakan persekitaran masa jalan: {error}"
 send_bytes = "{bytes} bait melalui satu strim"
 stream = "tidak dapat membuka strim"
 unexpected = "{flag} tidak dijangka"
-unknown_command = "arahan tidak dikenali: {command}"
+unknown_command = "perintah tidak dikenali: {command}"
 unknown_flag = "bendera {flag} tidak dikenali"
 usage = "penggunaan:"
 

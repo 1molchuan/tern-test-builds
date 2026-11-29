@@ -620,6 +620,7 @@ block_occurs_in_two_groups = "blok {id} je v dvoch skupinách"
 block_is_on_another_host = "blok {id} je na inom hostiteľovi"
 an_empty_group_needs_an_existing_tab = "prázdna skupina vyžaduje existujúcu kartu"
 block = "blok `{value_1}`"
+block_has_its_tab_to_itself = "blok {id} je blok na celú obrazovku, ktorý má celú kartu len pre seba"
 
 [cli.session_attach]
 restore_skipped = "{count, plural, one {Nepodarilo sa obnoviť jeden blok} few {Nepodarilo sa obnoviť {count} bloky} many {Nepodarilo sa obnoviť {count} bloku} other {Nepodarilo sa obnoviť {count} blokov}}"
@@ -715,7 +716,7 @@ couldn_t_start = "nepodarilo sa spustiť {program}: {e}"
 lost_the_program = "stratilo sa spojenie s programom: {error}"
 
 [cli.update_tree]
-the_update_s_patch = "Oprava aktualizácie: {e}"
+the_update_s_patch = "Oprava aktualizácie sa nedá načítať: {e}"
 it_doesn_t_match_its_checksum = "kontrolný súčet nesedí"
 couldn_t_make_from_the_patch = "Z opravy sa nepodarilo vytvoriť {path}: {e}"
 too_short = "príliš krátke"
@@ -757,6 +758,7 @@ canvas = "Plátno"
 screen = "Obrazovka"
 carly = "Carly"
 new_block = "Nový blok"
+fullscreen = "Celá obrazovka"
 
 [cli.sealed]
 error_random = "chýba náhodná jednorazová hodnota"

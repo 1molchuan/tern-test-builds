@@ -9,7 +9,7 @@ output_too_large = "излаз операције `{operation}` премашуј
 [git]
 not_installed = "git није инсталиран."
 missing_working_directory = "радна фасцикла не постоји: {path}"
-reftable_fallback = "репозиторијум у формату reftable не може да се отвори у истом процесу; користите резервни приступ преко командне линије"
+reftable_fallback = "репозиторијум у формату reftable не може да се отвори у истом процесу; користи резервни приступ преко командне линије"
 exited = "процес је завршен са статусом {status}"
 probe_failed = "{path}: {message}"
 no_git_on_path = "git није инсталиран (нема git у PATH)"

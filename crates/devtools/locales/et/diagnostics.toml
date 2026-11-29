@@ -82,7 +82,7 @@ the_window = "aken"
 transform = "Teisendus"
 
 [memory]
-a_snapshot_counts_the_document_s_nodes_listeners_images_and_stylesheets_finds_detached_subtrees_still_held_in_memory_and_breaks_down_what_the_renderer_holds_on_the_gpu = "Tõmmis loendab dokumendi sõlmed, sündmusekuularid, pildid ja laadilehed, tuvastab endiselt mälus olevad eraldatud alampuud ning näitab, millele renderdaja GPU mälu kasutab."
+a_snapshot_counts_the_document_s_nodes_listeners_images_and_stylesheets_finds_detached_subtrees_still_held_in_memory_and_breaks_down_what_the_renderer_holds_on_the_gpu = "Tõmmis loendab dokumendi sõlmed, sündmusekuularid, pildid ja laadilehed, tuvastab endiselt mälus olevad eraldatud alampuud ning näitab, mida renderdaja GPU-l hoiab."
 attached = "Ühendatud"
 backdrops = "Taustad"
 by_kind = "Liigi järgi"

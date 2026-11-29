@@ -111,7 +111,7 @@ sources = "Sumber"
 
 [thoughts]
 copy_thought = "Salin pemikiran"
-thought = "Pemikiran"
+thought = "Berpikir"
 thought_for = "Berpikir selama {duration}"
 thought_seconds = "Berpikir selama {seconds}s"
 
