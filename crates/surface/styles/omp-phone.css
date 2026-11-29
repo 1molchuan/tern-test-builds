@@ -331,7 +331,7 @@ html.tn-phone {
 	/* when omp asks (omp.editor.ask, in place of the composer; kinds/ask_phone.rs): a sheet at the
 	   medium detent with a grabber that parks it, the question as its title, Later (omp's Hide) at
 	   the head's end, answers as whole-row targets of at least 60px whose description wraps in
-	   full, Add note inside the chosen answer, and Skip · Submit (a white pill) in the footer */
+	   full, and Note · Skip · Submit (a white pill) in the footer */
 	/* the sheet spans the screen 8px from its edges, also over a folded dock, whose composer pill
 	   (tern phone.css) sits in from the screen's corners */
 	.sf-region.sf-dock.sf-chat-reader .sf-col[data-role='omp.editor.ask'] {
@@ -396,11 +396,10 @@ html.tn-phone {
 				.sf-item-ic {
 					left: 14px;
 				}
-				&::after {
-					display: none;
-				}
-				&.sel {
-					background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+				/* Focus is neutral; the radio/check marker alone indicates an answer. */
+				&.sel,
+				&.sel:hover {
+					background-color: var(--l1);
 				}
 			}
 			.sf-item-label {
@@ -414,16 +413,6 @@ html.tn-phone {
 				overflow: visible;
 				color: var(--t3);
 			}
-			.ph-ask-note {
-				margin: 8px 0 0;
-				height: 36px;
-				padding: 0 14px;
-				border: 0;
-				border-radius: 999px;
-				background-color: var(--l1);
-				font: 500 14px/1 var(--sans);
-				color: var(--t1);
-			}
 		}
 		/* one line: the timer, Later, Skip and Submit fit the sheet's width */
 		> .sf-row[data-role='omp.actions'] {
@@ -432,9 +421,8 @@ html.tn-phone {
 			padding: 6px 10px 0;
 			box-shadow: none;
 		}
-		/* omp's Note in the footer too (no Add note in an answer): what no longer fits wraps to
-		   the end of a second line rather than off the sheet */
-		&:not(.ph-ask-noted) > .sf-row[data-role='omp.actions']:has(> [data-id$='actions/note']) {
+		/* Keep Note available for the highlighted answer; wrap rather than overflow. */
+		> .sf-row[data-role='omp.actions']:has(> [data-id$='actions/note']) {
 			flex-wrap: wrap;
 			justify-content: flex-end;
 			row-gap: 8px;
@@ -445,11 +433,7 @@ html.tn-phone {
 			border-radius: 999px;
 			font: 500 16px/1 var(--sans);
 		}
-		/* the note goes inside the chosen answer once its Add note is there (ask_phone.rs:
-		   `.ph-ask-noted`), else omp's Note stays; Hide is Later, at the head's end */
-		&.ph-ask-noted [data-role='omp.btn'][data-id$='actions/note'] {
-			display: none;
-		}
+		/* Hide is Later, at the head's end. */
 		[data-role='omp.btn'].ph-later {
 			position: absolute;
 			top: 18px;

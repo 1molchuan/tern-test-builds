@@ -54,6 +54,7 @@ versions (`src/changelog.rs`).
 
 - The phone, and Tern in a phone's or tablet's browser, show every session and tab of a computer at once, from all of its windows, instead of only one window's (once the computer runs this version too)
 - Alerts on the phone look like iOS alerts, with the text on the left and two wide buttons, and a half-height sheet floats with rounded bottom corners; sheets mark Done with the accent and inset their lists further
+- On the phone, the focused answer of a question has a neutral highlight, so only the radio or checkbox shows what you picked
 
 #### omp & agent chats
 
