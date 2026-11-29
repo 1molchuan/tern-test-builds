@@ -35,6 +35,8 @@ use crate::{
 pub enum Snippet {
 	/// A file block's text.
 	File(FileSnippet),
+	/// A whole file, by its path: what a person means by "send this file".
+	Path(FileRef),
 	/// A git diff's lines.
 	Diff(DiffSnippet),
 }
@@ -44,8 +46,16 @@ impl Snippet {
 	pub fn prompt(&self, host: hosts::HostId, cwd: &Path) -> String {
 		match self {
 			Self::File(s) => s.prompt(host, cwd),
+			Self::Path(file) => {
+				format!("{} ", shown(&file.path, file.host, host, cwd).display())
+			},
 			Self::Diff(s) => s.prompt(host, cwd),
 		}
+	}
+
+	/// Whether it is a whole file, which the picker words as one.
+	pub const fn is_path(&self) -> bool {
+		matches!(self, Self::Path(_))
 	}
 }
 
@@ -212,15 +222,31 @@ pub fn send(app: &mut Tern) {
 	let Some(snippet) = selection(app) else {
 		return;
 	};
+	dispatch(app, snippet);
+}
+
+/// Sends `file`'s path to an agent's prompt (a file block's menu, a row of
+/// the Files pane): the same hand-off as a selection, without the text.
+pub fn send_file(app: &mut Tern, file: FileRef) {
+	dispatch(app, Snippet::Path(file));
+}
+
+/// Hands `snippet` to the session's only agent block, else the picker's
+/// choice; a toast says when there is none.
+fn dispatch(app: &mut Tern, snippet: Snippet) {
 	let targets = targets(app);
 	match targets.as_slice() {
 		[] => {
 			stencil_kit::toast(
 				&mut app.ui,
 				&stencil_i18n::tr!("files_carly.file_send.no_agent_block_to_send_to"),
-				&stencil_i18n::tr!(
-					"files_carly.file_send.start_one_with_new_agent_block_then_send_the_selection"
-				),
+				&if snippet.is_path() {
+					stencil_i18n::tr!("files_carly.file_send.start_one_with_new_agent_block_then_send_the_file")
+				} else {
+					stencil_i18n::tr!(
+						"files_carly.file_send.start_one_with_new_agent_block_then_send_the_selection"
+					)
+				},
 			);
 		},
 		[only] => deliver(app, *only, &snippet),
@@ -242,6 +268,9 @@ pub fn deliver(app: &mut Tern, pane: u64, snippet: &Snippet) {
 			last = s.last,
 			"selection sent to an agent"
 		),
+		Snippet::Path(file) => {
+			tracing::debug!(pane, path = %file.path.display(), "file sent to an agent");
+		},
 		Snippet::Diff(s) => tracing::debug!(
 			pane,
 			path = %s.file.path.display(),

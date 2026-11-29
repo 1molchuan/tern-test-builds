@@ -105,7 +105,7 @@ pub use content::{bar_name, clock_due, disk_caught_up, focused, load, settled, t
 pub(crate) use content::{document_edit, document_pane, document_saved, document_snapshot};
 pub use context_menu::menu;
 use context_menu::*;
-pub(super) use context_menu::{open_with, openers};
+pub(super) use context_menu::{open_with, openers, send_item};
 pub use disk::subtitle as disk_subtitle;
 pub use events::{hold_loads, poll};
 #[cfg(desktop)]

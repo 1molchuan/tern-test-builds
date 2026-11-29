@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 - **Plugin localization**: plugins can ship `locales/*.toml` or `.json` files (or `[l10n.<locale>]` in `plugin.toml`), translate and format through `tern.i18n`, and react to language switches with `tern.on("locale", …)`
 - **Built-in manual**: `tern docs` lists Tern's documentation, `tern docs guide/remote` (or a page's title) prints a page, and `tern docs search WORD…` finds where something is covered, offline (`--json` for scripts)
 - **Files & Editor settings**: one Settings page gathers the Files pane, how Markdown opens, line numbers, wrapping, auto-save and your external editor
+- Send to Agent… in a file's ⋯ menu, its context menu and the Files pane puts the file's path in an agent's prompt, unsent; with several agents you pick which
 - Settings search finds everyday words such as "dark mode", "word wrap" and "vscode"
 
 #### omp & agent chats

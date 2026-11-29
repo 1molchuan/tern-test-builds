@@ -95,6 +95,7 @@ copy_color = "Copy Color"
 copy_path = "Copy Path"
 copy_relative_path = "Copy Relative Path"
 open_in_default_app = "Open in Default App"
+send_to_agent = "Send to Agent…"
 open_link = "Open Link"
 open = "Open"
 open_with_title = "Open with {title}"
@@ -191,6 +192,7 @@ row_row_of_total = "row {row} of {total}"
 [files_carly.file_send]
 no_agent_block_to_send_to = "No agent block to send to"
 start_one_with_new_agent_block_then_send_the_selection = "Start one with New agent block, then send the selection again"
+start_one_with_new_agent_block_then_send_the_file = "Start one with New agent block, then send the file again"
 
 [files_carly.file_sheets]
 line_number_or_symbol = "Line number or symbol"

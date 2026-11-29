@@ -195,6 +195,9 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 				}
 			}
 			items.push(MenuItem::separator());
+			if let Some((host, path, _)) = rows.first().and_then(|&i| super::row_path(app, i)) {
+				items.push(super::file::send_item(&FileRef { host, path }, true));
+			}
 			items.push(
 				row(
 					&stencil_i18n::tr!("files_carly.files_menu.insert_path"),
