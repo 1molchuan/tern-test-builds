@@ -115,7 +115,7 @@
 
 /* ---------- state (deck.rs Mark): --st is the color of an icon's pane's
    state, the most pressing one: its program working --accent, as any
-   running command does, pulsing (below); waiting on you --bad; a failure
+   running command does, pulsing (below); waiting on you --warn; a failure
    --bad and a finish --ok, its program's while it says so (the focused
    pane's too), a command's until seen; the bell, out of sight, --accent.
    A text-only tab's monochrome face takes it as its ink (layouts.css); a
@@ -125,7 +125,9 @@
 	&[data-st='bell'] {
 		--st: var(--accent);
 	}
-	&[data-st='waiting'],
+	&[data-st='waiting'] {
+		--st: var(--warn);
+	}
 	&[data-st='failed'] {
 		--st: var(--bad);
 	}
@@ -227,98 +229,116 @@
 	}
 }
 
-/* ---------- motion. deck.rs mounts a changed deck again, so each of these
-   plays once on a new node and none of them is state a transition could
-   carry: a split's tile slides in from its side and a closed pane's slides
-   out (occasional, .3s); a tile that changed depth, which is focus moving
-   between panes, many times a day and mostly by key, crosses from its old
-   depth in 100ms, short enough that a second move mid-run starts from where
-   the eye already is. The loops above (a working face, its tile's gloss and
-   pip) are one beat with the title's shimmer */
-/* a split's card slides in with the pane (nothing overshoots) */
-.tn-dk {
-	&.row .tn-dk-c.in {
-		animation: dkInRow 0.3s var(--out) both;
+/* the state's shape, not only its color (tab lists, the tab card, the
+   switcher), in the fleet's grammar (omp-fleet.css): waiting on you a
+   diamond, a failure a triangle, a bell a ring, a finish and a running
+   command the plain dot; each also has its words (tooltip, card, rail's
+   second line) */
+.tn-dk-c {
+	&[data-st='waiting']::after {
+		border-radius: 1.5px;
+		transform: rotate(45deg) scale(0.8);
 	}
-	&.col .tn-dk-c.in {
-		animation: dkInCol 0.3s var(--out) both;
+	&[data-st='failed']::after {
+		width: 0;
+		height: 0;
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+		border-style: solid;
+		border-color: transparent transparent var(--st);
+		border-width: 0 3.5px 6px;
 	}
-}
-@keyframes dkInRow {
-	from {
-		opacity: 0;
-		transform: translate(70%, 0) scale(0.5);
-	}
-}
-@keyframes dkInCol {
-	from {
-		opacity: 0;
-		transform: translate(0, -70%) scale(0.5);
+	&[data-st='bell']::after {
+		background: transparent;
+		box-shadow:
+			inset 0 0 0 1.5px var(--st),
+			0 0.5px 1.5px rgb(0 0 0 / 25%);
 	}
 }
-.tn-dk {
-	&.row .tn-dk-c.out {
-		animation: dkOutRow 0.3s var(--ease) forwards;
+/* a text tab's monochrome face wears the same badge on its corner, rimmed
+   in the page's color so it reads against the glyph (a working face pulses
+   instead) */
+.tt .tn-face {
+	position: relative;
+	&[data-st]::after {
+		content: '';
+		position: absolute;
+		right: -3px;
+		bottom: -3px;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--st);
+		box-shadow: 0 0 0 1.5px var(--tn-page, var(--page));
 	}
-	&.col .tn-dk-c.out {
-		animation: dkOutCol 0.3s var(--ease) forwards;
+	&[data-st='waiting']::after {
+		border-radius: 1.5px;
+		transform: rotate(45deg) scale(0.8);
 	}
-}
-@keyframes dkOutRow {
-	to {
-		opacity: 0;
-		transform: translate(70%, 0) scale(0.5);
+	&[data-st='failed']::after {
+		width: 0;
+		height: 0;
+		border-radius: 0;
+		background: none;
+		box-shadow: none;
+		border-style: solid;
+		border-color: transparent transparent var(--st);
+		border-width: 0 3.5px 6px;
 	}
-}
-@keyframes dkOutCol {
-	to {
-		opacity: 0;
-		transform: translate(0, -70%) scale(0.5);
+	&[data-st='bell']::after {
+		background: var(--tn-page, var(--page));
+		box-shadow: inset 0 0 0 1.5px var(--st);
 	}
-}
-.tn-dk-c.from-d0 {
-	animation: dkFrom0 0.1s var(--out);
-}
-.tn-dk {
-	&.row .tn-dk-c {
-		&.from-d1 {
-			animation: dkFromRow1 0.1s var(--out);
-		}
-		&.from-d2 {
-			animation: dkFromRow2 0.1s var(--out);
-		}
-	}
-	&.col .tn-dk-c {
-		&.from-d1 {
-			animation: dkFromCol1 0.1s var(--out);
-		}
-		&.from-d2 {
-			animation: dkFromCol2 0.1s var(--out);
-		}
+	&[data-st='working']::after {
+		display: none;
 	}
 }
-@keyframes dkFrom0 {
-	from {
-		transform: none;
+/* a state in words beside its badge's shape (tab card, session switcher):
+   `.tn-st[data-st]` holds a `.tn-sh` shape and the words, in the state's ink */
+.tn-st {
+	--sh: var(--accent);
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font: 500 11px/16px var(--sans);
+	color: var(--sh);
+	white-space: nowrap;
+	&[data-st='waiting'] {
+		--sh: var(--warn);
+	}
+	&[data-st='failed'] {
+		--sh: var(--bad);
+	}
+	&[data-st='done'] {
+		--sh: var(--ok);
 	}
 }
-@keyframes dkFromRow1 {
-	from {
-		transform: translate(22%, 0) scale(0.86);
-	}
+.tn-sh {
+	display: inline-block;
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--sh);
 }
-@keyframes dkFromRow2 {
-	from {
-		transform: translate(40%, 0) scale(0.72);
-	}
+.tn-st[data-st='waiting'] > .tn-sh {
+	width: 7px;
+	height: 7px;
+	border-radius: 1px;
+	transform: rotate(45deg);
 }
-@keyframes dkFromCol1 {
-	from {
-		transform: translate(0, -22%) scale(0.86);
-	}
+.tn-st[data-st='failed'] > .tn-sh {
+	width: 0;
+	height: 0;
+	border-radius: 0;
+	background: none;
+	border-style: solid;
+	border-color: transparent transparent var(--sh);
+	border-width: 0 4.5px 8px;
 }
-@keyframes dkFromCol2 {
-	from {
-		transform: translate(0, -40%) scale(0.72);
-	}
+.tn-st[data-st='bell'] > .tn-sh {
+	background: transparent;
+	box-shadow: inset 0 0 0 1.5px var(--sh);
 }

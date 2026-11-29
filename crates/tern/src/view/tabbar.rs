@@ -296,10 +296,19 @@ pub fn tab_rows(app: &Tern, space: u64) -> Vec<TabRow> {
 				title: deck.beside(title),
 				color: t.color,
 				limits: t.limits,
-				sub: if panes > 1 {
-					stencil_i18n::tr!("core.tabbar.panes", cwd = cwd.as_str(), count = panes)
-				} else {
-					cwd
+				// Where the tab lists show a second line (rail, side lists), it
+				// leads with what the tab's icons say in words: the state a
+				// glyph's tint and badge alone would leave to guess.
+				sub: {
+					let place = if panes > 1 {
+						stencil_i18n::tr!("core.tabbar.panes", cwd = cwd.as_str(), count = panes)
+					} else {
+						cwd
+					};
+					match deck.mark().filter(|_| layout.is_some()) {
+						Some(mark) => format!("{} · {place}", mark.sentence()),
+						None => place,
+					}
 				},
 				panes,
 				on: i == s.nav.active,
@@ -380,7 +389,12 @@ pub fn hint(index: usize) -> String {
 /// its tooltip silent, [`super::tabcard`]): its `name`, when it has one,
 /// heading its blocks' `labels` ([`TabRow::labels`]), one per line, its
 /// shortcut `keys` ending the first line.
-pub fn tooltip(name: Option<&str>, keys: &str, labels: &[String]) -> String {
+pub fn tooltip(
+	name: Option<&str>,
+	keys: &str,
+	labels: &[String],
+	state: Option<deck::Mark>,
+) -> String {
 	let mut lines = name.into_iter().chain(labels.iter().map(String::as_str));
 	let mut out = String::from(lines.next().unwrap_or_default());
 	if !keys.is_empty() {
@@ -390,6 +404,10 @@ pub fn tooltip(name: Option<&str>, keys: &str, labels: &[String]) -> String {
 	for line in lines {
 		out.push('\n');
 		out.push_str(line);
+	}
+	if let Some(mark) = state {
+		out.push('\n');
+		out.push_str(&mark.sentence());
 	}
 	out
 }
@@ -1318,7 +1336,7 @@ fn fill(
 	}
 	color(ui, root, row.color);
 	let name = row.named.then_some(&*row.title);
-	ui.set_attr(root, "title", tooltip(name, &keys, &row.labels));
+	ui.set_attr(root, "title", tooltip(name, &keys, &row.labels, row.deck.mark()));
 	ui.set_text(item.nm, &row.title);
 	ui.set_text(item.sub, &row.sub);
 	let was = old.map(|o| &o.deck);

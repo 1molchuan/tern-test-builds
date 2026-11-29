@@ -704,7 +704,7 @@ fn render(app: &mut Tern, shown: &Shown, before: Option<&Shown>) {
 				number(ui, r.root, Some(r.meta), nth);
 			}
 			let name = row.named.then_some(&*row.title);
-			ui.set_attr(r.root, "title", tabbar::tooltip(name, &keys, &row.labels));
+			ui.set_attr(r.root, "title", tabbar::tooltip(name, &keys, &row.labels, row.deck.mark()));
 			super::tabcard::watch(ui, r.root, row.tab, keys, List::Vertical);
 			let spoken = deck::spoken(&row.deck.cards);
 			let spoken = format!("{spoken}{}", tabbar::spoken_limits(limited.as_deref()));

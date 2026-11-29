@@ -110,7 +110,7 @@ impl Mark {
 	}
 
 	/// Its `data-st` value (`deck.css`).
-	const fn key(self) -> &'static str {
+	pub const fn key(self) -> &'static str {
 		match self {
 			Self::Waiting => "waiting",
 			Self::Failed => "failed",
@@ -118,6 +118,15 @@ impl Mark {
 			Self::Done => "done",
 			Self::Bell => "bell",
 		}
+	}
+
+	/// Its words with a capital, for a line of its own (a tooltip, a card).
+	pub fn sentence(self) -> String {
+		let label = self.label();
+		let mut chars = label.chars();
+		chars
+			.next()
+			.map_or_default(|c| c.to_uppercase().chain(chars).collect())
 	}
 
 	/// Its words, as an accessible name adds them.
@@ -211,6 +220,11 @@ impl Deck {
 			Node::Leaf(_) => None,
 		};
 		Self { cards, axis, pips: tab.pips.len() }
+	}
+
+	/// The most pressing mark among its cards ([`Mark::of`]), when any.
+	pub fn mark(&self) -> Option<Mark> {
+		self.cards.iter().filter_map(|c| c.mark).min()
 	}
 
 	/// Pane `p` of session `s` alone: one centered tile (the palette's pane
