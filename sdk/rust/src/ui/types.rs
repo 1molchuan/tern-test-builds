@@ -1762,7 +1762,7 @@ macro_rules! int_key {
 int_key!(i32, i64, u32, u64, usize);
 
 /// What a pointer does on a node: `{click?, dblclick?, menu?, hold?,
-/// outside?}`.
+/// outside?, swipe?}`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Actions {
 	/// The click action.
@@ -1783,6 +1783,35 @@ pub struct Actions {
 	/// composer) runs, on every such press.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub outside:  Option<String>,
+	/// The actions throwing the node toward each side runs: the pointer
+	/// drags it, and a release past the threshold flies it off that way.
+	#[serde(skip_serializing_if = "Swipe::is_empty")]
+	pub swipe:    Swipe,
+}
+
+/// The action per side a node is thrown toward (`actions.swipe`); sides
+/// without one do not throw.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Swipe {
+	/// Thrown left.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub left:  Option<String>,
+	/// Thrown right.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub right: Option<String>,
+	/// Thrown up.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub up:    Option<String>,
+	/// Thrown down.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub down:  Option<String>,
+}
+
+impl Swipe {
+	/// No side throws.
+	pub const fn is_empty(&self) -> bool {
+		self.left.is_none() && self.right.is_none() && self.up.is_none() && self.down.is_none()
+	}
 }
 
 impl Actions {
@@ -1808,6 +1837,12 @@ impl Actions {
 	/// overlay's.
 	pub fn outside(mut self, act: impl Into<String>) -> Self {
 		self.outside = Some(act.into());
+		self
+	}
+
+	/// Sets what throwing the node toward each side runs.
+	pub fn swipe(mut self, swipe: Swipe) -> Self {
+		self.swipe = swipe;
 		self
 	}
 

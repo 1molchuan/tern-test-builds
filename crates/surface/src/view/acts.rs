@@ -455,11 +455,18 @@ pub fn click_selected<A: 'static>(ui: &Ui<A>) -> bool {
 /// on the next sync, after the composition under way
 /// ([`commit_composition`]).
 pub fn run_action<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &str, ev: &Event) {
+	run_act(st, ui, id, act, ev.mods);
+}
+
+/// [`run_action`] for a gesture whose event is gone by the time its action
+/// runs (a thrown node's, once it flew off: [`crate::swipe`]), `mods` held
+/// when it ended.
+pub fn run_act<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, act: &str, mods: Modifiers) {
 	if act == "toggle" && st.toggle(ui, id) {
 		return;
 	}
 	commit_composition(st, ui);
-	queue_act(st, id, None, act, ev.mods);
+	queue_act(st, id, None, act, mods);
 }
 
 /// Runs pointer action `act` on row `item` of node `id` (a `table` row,

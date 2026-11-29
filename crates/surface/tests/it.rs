@@ -38,6 +38,7 @@ mod slider;
 mod split;
 mod stacktrace;
 mod suggestions;
+mod swipe;
 mod switch;
 mod table_sort_pick;
 mod tool_confirm;

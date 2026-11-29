@@ -420,6 +420,32 @@ const ASK_FORM = `<form>
 <label>Anything I should watch for in review? <input name="review" placeholder="optional"></label>
 </form>`;
 
+/** The omp-ask-swipe recipe's deck: four yes/no cards, a Mermaid diagram, an inline SVG, bullets and words alone. */
+const DECK = `<form>
+  <p>Review found four things. Which should I fix in this PR?</p>
+  <booldeck yes="Fix" no="Ignore">
+    <card name="n_plus_one">
+      <pre class="mermaid">flowchart LR
+  orders --> q1
+  orders --> q2
+  orders --> q3</pre>
+      <p>N+1 queries in /orders</p>
+      <p>12 queries per page load; one join fixes it.</p>
+    </card>
+    <card name="badge"><svg viewBox="0 0 320 160" aria-label="Unread badge"><rect width="320" height="160" rx="16" fill="#1f2937"/><circle cx="250" cy="50" r="28" fill="#ef4444"/><text x="250" y="58" font-size="24" text-anchor="middle" fill="#fff">3</text><text x="32" y="110" font-size="22" fill="#e5e7eb">Inbox</text></svg><p>Badge count lags after logout</p></card>
+    <card name="flaky"><p>Flaky upload test</p><ul><li>fails 1 in 20 on CI</li><li>5s timeout on a cold cache</li></ul></card>
+    <card name="typo"><p>Typo in the settings page title</p></card>
+  </booldeck>
+</form>`;
+
+/** The middle of the first element matching `selector` in the pane, in viewport points. */
+async function middle(rig: Rig, selector: string): Promise<[number, number]> {
+   const dump = JSON.parse(await rig.ctl('dump', selector)) as { elements?: { rect: [number, number, number, number] }[] };
+   const rect = dump.elements?.[0]?.rect;
+   if (!rect) throw new Error(`no ${selector} in the pane`);
+   return [rect[0] + rect[2] / 2, rect[1] + rect[3] / 2];
+}
+
 function appsCss() {
    const lines = ['/* Native omp apps: git, ps, cleanse. */', ''];
    const parts = ['bar', 'where', 'path', 'stat', 'tools', 'side', 'head', 'title', 'branch', 'changes', 'sechead', 'files', 'summary'];
@@ -990,6 +1016,51 @@ const recipes: Record<string, Recipe> = {
          await rig.ctl('click', '.sf-caption');
          await rig.key('Enter', 300);
          await finish("actually, don't park frames at all, just drop them");
+         mark('sent');
+      },
+   },
+
+   // The ask tool's swipe deck (`<booldeck>`): four review findings as cards (a Mermaid diagram, an
+   // inline SVG, bullets, words alone). → keeps the first, ← drops the second, the third is
+   // thrown right by the pointer, ↑ skips the last; then the done panel, and Enter sends.
+   'omp-ask-swipe': {
+      cwd: '/tmp/omp-ask-swipe-demo',
+      workspace: '/tmp/omp-ask-swipe-demo',
+      size: [1315, 912],
+      title: 'Review triage',
+      script: () => ({
+         'Triage the review findings for this PR': [
+            { text: 'Four findings came back from review.', tools: [{ name: 'ask', args: { i: 'Triaging findings', html: DECK } }] },
+            { text: 'Fixing the N+1 query and the flaky upload test; the badge lag waits for its own PR.' },
+         ],
+      }),
+      setup(cwd) {
+         fresh(cwd);
+      },
+      command: () => '--model demo/demo',
+      async drive({ rig, send, finish, mark }) {
+         await send('Triage the review findings for this PR');
+         await rig.waitFor('omp.ask.card');
+         await rig.settle(800);
+         mark('deck');
+         await rig.key('Right', 300);
+         await rig.settle(800);
+         mark('fixed');
+         await rig.key('Left', 300);
+         await rig.settle(800);
+         mark('ignored');
+         // The pointer throws the third card right: a drag well past the threshold, released.
+         const [x, y] = await middle(rig, "[data-role='omp.swipe.card']");
+         await rig.ctl('down', String(x), String(y));
+         for (const dx of [20, 60, 120, 200, 280]) await rig.ctl('move', String(x + dx), String(y + dx / 10));
+         await rig.ctl('up', String(x + 280), String(y + 28));
+         await rig.settle(800);
+         mark('thrown');
+         await rig.key('Up', 300);
+         await rig.settle(800);
+         mark('done');
+         await rig.key('Enter', 300);
+         await finish('Triage the review findings for this PR');
          mark('sent');
       },
    },

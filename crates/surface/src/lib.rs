@@ -98,6 +98,7 @@ mod flow;
 pub mod fold;
 pub mod haptic;
 mod hold;
+mod swipe;
 pub mod hovercard;
 mod i18n;
 pub mod icons;

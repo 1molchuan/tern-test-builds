@@ -1255,6 +1255,9 @@ pub struct Mounted {
 	/// Whether the pointer handlers of a `drag` container are attached
 	/// ([`crate::drag`]).
 	pub(crate) drags: bool,
+	/// Whether the pointer handlers of `actions.swipe` are attached
+	/// ([`crate::swipe`]).
+	pub(crate) swipes: bool,
 	/// The [`Walk::pass`] that last drew it.
 	drawn:            u64,
 	/// Kind-specific state.
@@ -1804,6 +1807,9 @@ pub(crate) struct Chrome {
 	/// The `drag` containers and `drop` targets, the drag under way and the
 	/// drop waiting for the program ([`crate::drag`]).
 	pub(crate) drag:        crate::drag::Drags,
+	/// The nodes with `actions.swipe`, the one dragged and the one thrown
+	/// ([`crate::swipe`]).
+	pub(crate) swipe:       crate::swipe::Swipes,
 	/// The hosts of hover cards and the card shown ([`crate::hovercard`]).
 	pub(crate) hover:       crate::hovercard::Hover,
 	/// Layout transitions ([`crate::transition`]).

@@ -115,7 +115,8 @@ pty as they are typed.
 
 The common `actions` prop says what a pointer does on a node. It is an
 object with an action per gesture, `{"click": act, "dblclick": act, "menu":
-[act…], "outside": act}`, every key optional:
+[act…], "outside": act, "swipe": {"left"?, "right"?, "up"?, "down"?}}`,
+every key optional:
 
 ```json
 {"id": "row", "k": "text", "p": {"text": "build.log",
@@ -175,6 +176,9 @@ object with an action per gesture, `{"click": act, "dblclick": act, "menu":
   `meta` (⌘ is `meta`), and is absent when none is.
 - `values` is there when the node sits in an `el` `form`
   ([Form values](#form-values)).
+- `swipe` names an action per side the node can be thrown toward
+  ([Throwing a node](#throwing-a-node)); its event is the click's, from the
+  node thrown.
 
 Hover, scrolling, text selection, tooltips and the context menu are Tern's
 own. Some kinds send events of their own without an `actions` prop:
@@ -217,6 +221,7 @@ own. Some kinds send events of their own without an `actions` prop:
 | `editor`, `input` | `focus`, `edit`, `undo` (above) |
 | `input` addons | `action` `clear`, `inc` or `dec`, or an attached button's act ([Inputs and Buttons](../elements/input.md#addons)) |
 | any node with `drag`, `drop` | `action` on the release of a drag, `item` the child dragged ([Drag and drop](#drag-and-drop)) |
+| any node with `actions.swipe` | `action` with the side's action once thrown ([Throwing a node](#throwing-a-node)) |
 
 ## Drag and drop
 
@@ -259,6 +264,46 @@ go. The program hears nothing until the release, which sends one event:
   in your next frame and it lands without a jump back; ignore it and the
   child goes home.
 - `drag` and `drop` take no keys: offer keyboard moves of your own.
+
+## Throwing a node
+
+`actions.swipe` lets the pointer throw a node off to a side, as a card on a
+dating app's stack: `{"left"?, "right"?, "up"?, "down"?}`, an action per
+side, any kind of node:
+
+```json
+{"id": "deck.k3", "k": "col", "p": {"role": "app.card",
+  "actions": {"swipe": {"left": "no", "right": "yes", "up": "skip"}}}, "c": [
+  {"id": "deck.k3.title", "k": "text", "p": {"text": "Dark mode by default?"}}]}
+```
+
+A mouse or pen press, or a finger, that drags the node a few pixels picks it
+up (a press that moves less stays a click on what it landed on: a link, an
+image, a button inside). The node follows the pointer and tilts with the
+horizontal drag, up to 15°. Released past the threshold toward a side with an
+action (two fifths of the node's size that way, between 56 and 150 px), or
+flicked fast that way, it flies off that way, fading, and then the side's
+action runs as a click's does: `{"ev":"action","id":<node>,"act":<side's
+action>,"mods?"}`. Released short of it, toward a side without an action, or
+when the pointer is lost, Escape is pressed (with focus in the node) or a
+frame changes the node mid-drag, it springs back and nothing is sent.
+
+- Remove the node when its action arrives: it stays flown off until a frame
+  changes or removes it, and comes back after 1.5 s if none does. Under
+  reduced motion the action runs at once, without the flight.
+- Style sheets see the drag: the node has class `sf-swipe` (`sf-swiping`
+  while it follows the pointer, `sf-thrown` once thrown); while it follows,
+  `--sf-swipe-x` and `--sf-swipe-y` hold the drag over the threshold on each
+  axis (signed, right and down positive, within ±1.5), `--sf-swipe-left`,
+  `--sf-swipe-right`, `--sf-swipe-up` and `--sf-swipe-down` the same toward
+  each side within 0…1 (an `opacity` as it is: a stamp that fades in), and
+  `data-swipe` names the side it is past the threshold toward while that side
+  has an action (kept while it flies off). The drag moves it with the
+  `translate` and `rotate` properties, leaving `transform` to the sheet.
+- A finger's drag on the node is the node's, not a scroll, unless it only
+  throws left and right: then a vertical drag still scrolls.
+- Terminals without `swipe` ignore it: offer buttons or keys for the same
+  actions.
 
 ## Events
 

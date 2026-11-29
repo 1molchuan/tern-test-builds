@@ -103,6 +103,7 @@ impl Mounted {
 			region_rev: [0; 2],
 			handlers: false,
 			drags: false,
+			swipes: false,
 			drawn: 0,
 			state: None,
 		}
@@ -506,4 +507,5 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	cx.ui.set_style(el, style);
 	common_actions(cx, node, m);
 	crate::drag::props(cx, node, m);
+	crate::swipe::props(cx, node, m);
 }

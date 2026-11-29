@@ -1084,6 +1084,473 @@
 	}
 }
 
+/* ---------- the swipe deck: a yes/no question per card (omp's `<booldeck>` in the ask card), one
+   card on top of the stack (`omp.swipe.card`, thrown by the pointer: `actions.swipe`, drag.css)
+   over the next (`omp.swipe.next`), peeking under it smaller; a card decided by a key or button
+   flies off by its tone (`omp.swipe.gone`: success right, error left, muted up). Every card holds
+   its media edge to edge on top (`omp.swipe.media`: a photo covers, a drawing fits), its copy
+   under it (or centered on a card without media) and three stamps (`omp.swipe.stamp`), shown as
+   the drag nears a side (`--sf-swipe-right` / `-left` / `-up`, `data-swipe` once past) and on a
+   gone card of their tone. Round buttons and a dot per card sit under the stack; once every
+   card is decided the stack holds the done panel (`omp.swipe.done`). */
+:is(.sf-col[data-role='omp.swipe.deck'], .sf-row[data-role='omp.swipe.buttons']) {
+	--swipe-face: light-dark(#fff, color-mix(in srgb, var(--raise), #fff 3%));
+	--swipe-r: 18px;
+	--swipe-shadow:
+		0 0 0 1px light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 8%)),
+		0 14px 32px -12px light-dark(rgb(0 0 0 / 26%), rgb(0 0 0 / 60%)),
+		0 2px 6px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%));
+}
+.sf-col[data-role='omp.swipe.deck'] {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr);
+	align-self: center;
+	width: 100%;
+	max-width: 420px;
+	height: 400px;
+	/* the next card peeks under the top one */
+	margin: 4px 0 16px;
+	> * {
+		grid-row: 1;
+		grid-column: 1;
+		min-width: 0;
+		min-height: 0;
+	}
+}
+.sf-col[data-role='omp.swipe.deck']:has(> [data-role='omp.swipe.done']) {
+	height: 280px;
+	margin-bottom: 4px;
+}
+.sf-col:is(
+	[data-role='omp.swipe.card'],
+	[data-role='omp.swipe.next'],
+	[data-role='omp.swipe.gone']
+) {
+	position: relative;
+	overflow: hidden;
+	border-radius: var(--swipe-r);
+	background: var(--swipe-face);
+	box-shadow: var(--swipe-shadow);
+	transform-origin: 50% 100%;
+	user-select: none;
+	-webkit-user-select: none;
+}
+/* the card behind: smaller, its foot showing under the top one; it rises a little while the top
+   one is dragged off it, and comes in from further back */
+.sf-col[data-role='omp.swipe.next'] {
+	transform: translateY(14px) scale(0.94);
+	transition: transform 0.3s var(--out);
+	animation: omp-swipe-behind 0.36s var(--out) backwards;
+	> :not([data-role='omp.swipe.stamp']) {
+		opacity: 0.55;
+		transition: opacity 0.3s var(--out);
+	}
+}
+.sf-col[data-role='omp.swipe.deck']:has(> .sf-swiping) > .sf-col[data-role='omp.swipe.next'] {
+	transform: translateY(7px) scale(0.97);
+	> :not([data-role='omp.swipe.stamp']) {
+		opacity: 1;
+	}
+}
+/* the top card: it grows into place from the next one's spot (promoted, or put back by an undo) */
+.sf-col[data-role='omp.swipe.card'] {
+	z-index: 1;
+	animation: omp-swipe-rise 0.34s var(--out) backwards;
+	transition: box-shadow 0.15s var(--ease);
+	&.sf-swiping {
+		z-index: 3;
+	}
+	&:hover:not(.sf-swiping) .mfig-head {
+		opacity: 1;
+	}
+	&[data-swipe='right'] {
+		box-shadow:
+			0 0 0 2px var(--sf-ok),
+			var(--swipe-shadow);
+	}
+	&[data-swipe='left'] {
+		box-shadow:
+			0 0 0 2px var(--sf-bad),
+			var(--swipe-shadow);
+	}
+	&[data-swipe='up'] {
+		box-shadow:
+			0 0 0 2px var(--sf-info),
+			var(--swipe-shadow);
+	}
+}
+.sf-col[data-role='omp.swipe.gone'] {
+	z-index: 2;
+	pointer-events: none;
+	animation: omp-swipe-up 0.34s cubic-bezier(0.4, 0.1, 0.7, 0.6) forwards;
+	&[data-tone='success'] {
+		animation-name: omp-swipe-right;
+	}
+	&[data-tone='error'] {
+		animation-name: omp-swipe-left;
+	}
+}
+@keyframes omp-swipe-rise {
+	from {
+		transform: translateY(14px) scale(0.94);
+	}
+}
+@keyframes omp-swipe-behind {
+	from {
+		opacity: 0;
+		transform: translateY(26px) scale(0.88);
+	}
+}
+@keyframes omp-swipe-right {
+	45% {
+		opacity: 1;
+	}
+	to {
+		opacity: 0;
+		transform: translate(130%, 8%) rotate(22deg);
+	}
+}
+@keyframes omp-swipe-left {
+	45% {
+		opacity: 1;
+	}
+	to {
+		opacity: 0;
+		transform: translate(-130%, 8%) rotate(-22deg);
+	}
+}
+@keyframes omp-swipe-up {
+	45% {
+		opacity: 1;
+	}
+	to {
+		opacity: 0;
+		transform: translateY(-115%) scale(0.96);
+	}
+}
+/* media on top, edge to edge: a photo covers it, a drawing (svg, a diagram) fits on a quiet
+   ground */
+.sf-col[data-role='omp.swipe.media'] {
+	flex: 1 1 0;
+	min-height: 0;
+	overflow: hidden;
+	align-items: stretch;
+	justify-content: center;
+	background: light-dark(#f2f4f8, #16171b);
+	> .sf-image {
+		flex: 1 1 0;
+		min-height: 0;
+		max-height: none !important;
+	}
+	> .sf-image > .sf-img-frame {
+		width: 100%;
+		height: 100%;
+		max-width: none;
+		max-height: none !important;
+		border-radius: 0;
+		box-shadow: none;
+		object-fit: cover;
+	}
+	> .sf-image > svg {
+		width: 100%;
+		height: 100%;
+		max-height: none !important;
+		padding: 12px;
+	}
+	/* a diagram fills it unframed; its Source, Copy and Open float in the corner on hover */
+	> .sf-md {
+		display: flex;
+		flex-direction: column;
+		flex: 1 1 0;
+		min-height: 0;
+		overflow: hidden;
+		> .md {
+			display: flex;
+			flex-direction: column;
+			flex: 1 1 0;
+			min-height: 0;
+			margin: 0;
+			padding: 0;
+		}
+		/* (over the chat styles' fence card: their rules name `.sf-md .md .mfig`) */
+		> .md > .mfig {
+			position: relative;
+			display: flex;
+			flex-direction: column;
+			flex: 1 1 0;
+			min-height: 0;
+			margin: 0;
+			border-radius: 0;
+			background: none;
+			box-shadow: none;
+			&::after {
+				display: none;
+			}
+		}
+		> .md > .mfig > .mfig-head {
+			position: absolute;
+			top: 8px;
+			right: 8px;
+			z-index: 1;
+			height: 26px;
+			padding: 0 2px;
+			border: 0;
+			border-radius: 8px;
+			background: var(--swipe-face);
+			box-shadow: 0 0 0 1px var(--l1);
+			opacity: 0;
+			transition: opacity 0.15s var(--ease);
+			&::before,
+			> :is(.ico, span) {
+				display: none;
+			}
+		}
+		> .md > .mfig > :is(.mfig-body, .mfig-src) {
+			display: grid;
+			place-items: center;
+			flex: 1 1 0;
+			min-height: 0;
+			margin: 0;
+			padding: 18px;
+			box-shadow: none;
+		}
+	}
+	> .sf-text[data-role='omp.ask.text'] {
+		margin: auto;
+		color: var(--t3);
+	}
+}
+.sf-col[data-role='omp.swipe.copy'] {
+	flex: none;
+	gap: 4px;
+	padding: 14px 20px 18px;
+	box-shadow: 0 -1px 0 light-dark(rgb(0 0 0 / 6%), rgb(255 255 255 / 6%));
+	> [data-role='omp.ask.text'] {
+		font: 13.5px/1.45 var(--sans);
+		color: var(--t2);
+	}
+}
+.sf-text[data-role='omp.swipe.title'] {
+	font: 650 19px/1.25 var(--sans);
+	letter-spacing: -0.016em;
+	color: var(--t1);
+}
+/* a card of words alone: its question large in the middle, on a faint wash of the accent */
+.sf-col:is(
+		[data-role='omp.swipe.card'],
+		[data-role='omp.swipe.next'],
+		[data-role='omp.swipe.gone']
+	):not(:has(> [data-role='omp.swipe.media'])) {
+	background:
+		radial-gradient(
+			120% 80% at 0% 0%,
+			rgb(from var(--accent) r g b / light-dark(9%, 14%)),
+			transparent 70%
+		),
+		var(--swipe-face);
+	> .sf-col[data-role='omp.swipe.copy'] {
+		flex: 1 1 auto;
+		justify-content: center;
+		align-items: center;
+		gap: 12px;
+		padding: 36px 34px;
+		text-align: center;
+		box-shadow: none;
+		> [data-role='omp.ask.text'] {
+			font-size: 15px;
+		}
+		> .sf-col[data-role='omp.ask.bullets'] {
+			text-align: left;
+		}
+	}
+	.sf-text[data-role='omp.swipe.title'] {
+		font: 700 26px/1.2 var(--sans);
+		letter-spacing: -0.022em;
+	}
+}
+/* stamps: KEEP / DROP in the corners, tilted, SKIP at the top's middle; hidden until the drag
+   nears their side or the card goes their way */
+.sf-text[data-role='omp.swipe.stamp'] {
+	position: absolute;
+	top: 22px;
+	z-index: 2;
+	padding: 3px 10px 2px;
+	border: 3px solid var(--tc);
+	border-radius: 9px;
+	background: light-dark(rgb(255 255 255 / 78%), rgb(0 0 0 / 45%));
+	color: var(--tc);
+	font: 800 28px/1.1 var(--sans);
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	white-space: nowrap;
+	opacity: 0;
+	pointer-events: none;
+	&[data-tone='success'] {
+		left: 22px;
+		transform: rotate(-15deg);
+	}
+	&[data-tone='error'] {
+		right: 22px;
+		transform: rotate(15deg);
+	}
+	&[data-tone='muted'] {
+		--tc: var(--sf-info);
+		left: 50%;
+		top: 30px;
+		transform: translateX(-50%) rotate(-4deg);
+	}
+}
+.sf-col[data-role='omp.swipe.card'] {
+	> .sf-text[data-role='omp.swipe.stamp'][data-tone='success'] {
+		opacity: var(--sf-swipe-right, 0);
+	}
+	> .sf-text[data-role='omp.swipe.stamp'][data-tone='error'] {
+		opacity: var(--sf-swipe-left, 0);
+	}
+	> .sf-text[data-role='omp.swipe.stamp'][data-tone='muted'] {
+		opacity: var(--sf-swipe-up, 0);
+	}
+	/* past the threshold: that side's alone, whole */
+	&[data-swipe] > .sf-text[data-role='omp.swipe.stamp'] {
+		opacity: 0;
+	}
+	&[data-swipe='right'] > .sf-text[data-role='omp.swipe.stamp'][data-tone='success'],
+	&[data-swipe='left'] > .sf-text[data-role='omp.swipe.stamp'][data-tone='error'],
+	&[data-swipe='up'] > .sf-text[data-role='omp.swipe.stamp'][data-tone='muted'] {
+		opacity: 1;
+	}
+}
+.sf-col[data-role='omp.swipe.gone'] {
+	&[data-tone='success'] > .sf-text[data-role='omp.swipe.stamp'][data-tone='success'],
+	&[data-tone='error'] > .sf-text[data-role='omp.swipe.stamp'][data-tone='error'],
+	&[data-tone='muted'] > .sf-text[data-role='omp.swipe.stamp'][data-tone='muted'] {
+		opacity: 1;
+	}
+}
+/* the done panel: a celebration in the accent, centered where the stack was */
+.sf-col[data-role='omp.swipe.done'] {
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	padding: 24px 28px;
+	border-radius: var(--swipe-r);
+	text-align: center;
+	background:
+		radial-gradient(
+			90% 70% at 50% 0%,
+			rgb(from var(--accent) r g b / light-dark(16%, 22%)),
+			transparent 72%
+		),
+		var(--swipe-face);
+	box-shadow:
+		0 0 0 1px rgb(from var(--accent) r g b / 30%),
+		0 14px 32px -12px rgb(from var(--accent) r g b / 40%);
+	animation: omp-swipe-done 0.5s var(--out) backwards;
+	&::before {
+		content: '✓';
+		display: grid;
+		place-items: center;
+		width: 52px;
+		height: 52px;
+		margin-bottom: 6px;
+		border-radius: 50%;
+		background: linear-gradient(
+			140deg,
+			color-mix(in oklab, var(--accent-fill, var(--accent)), #fff 22%),
+			var(--accent-fill, var(--accent))
+		);
+		box-shadow: 0 6px 16px -4px rgb(from var(--accent) r g b / 55%);
+		color: #fff;
+		font: 700 26px/1 var(--sans);
+	}
+}
+.sf-text[data-role='omp.swipe.done.title'] {
+	font: 750 26px/1.2 var(--sans);
+	letter-spacing: -0.022em;
+	color: var(--t1);
+}
+.sf-text[data-role='omp.swipe.done.tally'] {
+	font: 600 15px/1.4 var(--sans);
+	color: var(--t3);
+	font-variant-numeric: tabular-nums;
+}
+.sf-col[data-role='omp.swipe.done'] > .sf-text[data-role='omp.ask.text'] {
+	margin-top: 6px;
+	font: 13px/1.4 var(--sans);
+	color: var(--t3);
+}
+@keyframes omp-swipe-done {
+	from {
+		opacity: 0;
+		transform: scale(0.92);
+	}
+}
+/* a dot per card: decided ones in their answer's color, the current one in the accent */
+.sf-text[data-role='omp.swipe.pips'] {
+	align-self: center;
+	font: 8px/12px var(--sans);
+	letter-spacing: 6px;
+	text-align: center;
+	.sf-t-dim {
+		color: var(--l3);
+	}
+	.sf-t-accent {
+		font-size: 11px;
+	}
+}
+/* round buttons under the stack: ✕ and ♥ big, ↺ and ↷ small, each glyph in its tone on the
+   card's face */
+/* (under the ask card: over the chat styles' pill buttons) */
+.sf-col[data-role='omp.ask.card'] .sf-row[data-role='omp.swipe.buttons'] {
+	align-self: center;
+	align-items: center;
+	justify-content: center;
+	gap: 18px;
+	padding: 4px 0 6px;
+	> :is(.sf-row, .sf-button)[data-role='omp.btn'] {
+		width: 54px;
+		height: 54px;
+		padding: 0;
+		justify-content: center;
+		border-radius: 50%;
+		color: var(--tc, var(--t2));
+		background: var(--swipe-face, light-dark(#fff, var(--raise)));
+		box-shadow:
+			inset 0 0 0 1.5px rgb(from var(--tc, var(--t3)) r g b / 30%),
+			0 6px 16px -6px light-dark(rgb(0 0 0 / 24%), rgb(0 0 0 / 60%)),
+			0 1px 2px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%));
+		font: 600 25px/1 var(--sans);
+		&:hover {
+			color: var(--tc, var(--t1));
+			background: color-mix(in srgb, var(--swipe-face, var(--raise)), var(--tc, var(--t3)) 9%);
+			box-shadow:
+				inset 0 0 0 1.5px rgb(from var(--tc, var(--t3)) r g b / 55%),
+				0 8px 20px -6px light-dark(rgb(0 0 0 / 28%), rgb(0 0 0 / 64%)),
+				0 1px 2px light-dark(rgb(0 0 0 / 6%), rgb(0 0 0 / 30%));
+			transform: scale(1.06);
+		}
+		&:active {
+			transform: scale(0.9);
+		}
+		&:is([data-id$='/undo'], [data-id$='/skip']) {
+			width: 42px;
+			height: 42px;
+			font-size: 19px;
+		}
+		&.disabled {
+			opacity: 0.4;
+			transform: none;
+			outline: none;
+			color: var(--t3);
+			box-shadow: inset 0 0 0 1px var(--l2);
+		}
+		> :is(.sf-text, .sf-btn-label) {
+			overflow: visible;
+		}
+	}
+}
+
 /* ---------- IRC messages between agents: squarer corners than a tool card's */
 .sf-card[data-role^='omp.irc.'] {
 	--r-card: 6px;

@@ -20,6 +20,10 @@ versions (`src/changelog.rs`).
 - **Plugin localization**: plugins can ship `locales/*.toml` or `.json` files (or `[l10n.<locale>]` in `plugin.toml`), translate and format through `tern.i18n`, and react to language switches with `tern.on("locale", …)`
 - **Built-in manual**: `tern docs` lists Tern's documentation, `tern docs guide/remote` (or a page's title) prints a page, and `tern docs search WORD…` finds where something is covered, offline (`--json` for scripts)
 
+#### omp & agent chats
+
+- **Swipe decks**: when omp asks a run of yes/no questions as cards, drag the top card right for yes, left for no or up to skip, and it flies off the stack; the round buttons and arrow keys do the same
+
 ### Changed
 
 - Close empty sessions (Settings › Sessions › Closing) is on by default: a session closes along with its last tab unless you turned the setting off

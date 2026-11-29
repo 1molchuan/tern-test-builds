@@ -426,6 +426,17 @@ export interface Actions {
     * backdrop runs the overlay's.
     */
    readonly outside?: string;
+   /**
+    * What throwing the node runs, per side: the pointer drags it, tilting; released past the
+    * threshold toward a side with an action (or flicked that way) it flies off and the action
+    * runs, as a click's; short of it, it springs back.
+    */
+   readonly swipe?: {
+      readonly left?: string;
+      readonly right?: string;
+      readonly up?: string;
+      readonly down?: string;
+   };
 }
 
 /** The props every node takes. */

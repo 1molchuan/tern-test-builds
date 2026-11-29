@@ -355,6 +355,7 @@ impl View {
 		crate::transition::before(&mut cx);
 		// After `before`: a dropped child glides on from where it landed.
 		crate::drag::sync(&mut cx);
+		crate::swipe::sync(&mut cx);
 		let doc = surface.doc();
 		let force = cx.st.look.force;
 		cx.st.walk.pass += 1;
@@ -719,6 +720,9 @@ impl View {
 			due(t);
 		}
 		if let Some(t) = crate::drag::tick(ui, st, now) {
+			due(t);
+		}
+		if let Some(t) = crate::swipe::tick(ui, st, now) {
 			due(t);
 		}
 		if let Some(t) = crate::tray::tick(ui, st, now) {

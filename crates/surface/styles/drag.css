@@ -66,3 +66,25 @@
 html.tn-phone .sf-drag-item {
 	-stencil-hold: var(--tp-hold-wide, 0.97);
 }
+
+/* Throwing a node (the common prop `actions.swipe`; swipe.rs): it grabs (.sf-swipe), follows the
+   pointer once dragged (.sf-swiping: inline `translate` and `rotate`, the drag's progress in
+   --sf-swipe-x / --sf-swipe-y and the side past the threshold in `data-swipe`) and flies off
+   when thrown (.sf-thrown). A finger's drag is the node's, but for vertical pans over one that
+   only throws sideways (.sf-swipe-pan-y). */
+.sf-swipe {
+	cursor: grab;
+	user-select: none;
+	-webkit-user-select: none;
+	touch-action: none;
+	&.sf-swipe-pan-y {
+		touch-action: pan-y;
+	}
+}
+.sf-swiping {
+	cursor: grabbing;
+	transition: none;
+}
+.sf-thrown {
+	pointer-events: none;
+}
