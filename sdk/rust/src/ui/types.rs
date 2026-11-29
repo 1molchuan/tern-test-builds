@@ -342,6 +342,20 @@ string_enum!(
 );
 
 string_enum!(
+	/// The corner a `scatter` chart's better points lie toward.
+	ChartFrontier {
+		/// Higher y, lower x.
+		UpLeft = "up-left",
+		/// Higher y, higher x.
+		UpRight = "up-right",
+		/// Lower y, lower x.
+		DownLeft = "down-left",
+		/// Lower y, higher x.
+		DownRight = "down-right",
+	}
+);
+
+string_enum!(
 	/// Which chart.
 	ChartKind {
 		/// A heatmap of cells.
@@ -356,6 +370,8 @@ string_enum!(
 		Area = "area",
 		/// A ring of segments with the total in its middle.
 		Donut = "donut",
+		/// Dots over two value axes, with an optional Pareto frontier.
+		Scatter = "scatter",
 	}
 );
 
@@ -523,6 +539,9 @@ string_enum!(
 		Below = "below",
 		/// No preview.
 		None = "none",
+		/// In a card of its own beside an anchored `md` sheet, hidden when
+		/// there is no room (`side` without an anchor).
+		Aside = "aside",
 	}
 );
 
