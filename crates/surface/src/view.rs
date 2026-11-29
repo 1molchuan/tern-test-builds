@@ -494,6 +494,10 @@ pub struct Env<'a, A: 'static> {
 	/// top right shows an expand button ([`sync_expand`],
 	/// [`Output::EditDraft`]).
 	pub draft_editor:      bool,
+	/// What needs the user in the host's other panes ([`crate::tray::Away`]):
+	/// the tray draws them as cards of their own at the head of its row
+	/// ([`Output::Fleet`] answers them).
+	pub fleet:             crate::tray::Fleet<'a>,
 }
 
 impl<A: 'static> Env<'_, A> {
@@ -695,6 +699,14 @@ pub enum Output {
 	},
 	/// Review the checkout's changes ([`Tags::git`]'s chip).
 	ReviewChanges,
+	/// Answer a pane elsewhere from its card in the tray
+	/// ([`crate::tray::Away`]): allow or deny what it asks, or go there.
+	Fleet {
+		/// The host's key for that pane ([`crate::tray::Away::origin`]).
+		origin: u64,
+		/// What to do there.
+		act:    crate::tray::FleetAct,
+	},
 	/// Show a context menu at viewport (`x`, `y`); answer with
 	/// [`View::menu_chosen`].
 	Menu {

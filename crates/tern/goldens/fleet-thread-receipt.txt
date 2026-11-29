@@ -1,0 +1,6 @@
+# Fleet receipts from omp's real emitters: what a finished agent (UxSettings, done) and a failed one (UxCharts, with Retry) leave in the transcript instead of a toast.
+size 1280 800
+ready
+surface-play "goldens/fixtures/fleet-receipt.jsonl"
+wait 500
+shot fleet-thread-receipt

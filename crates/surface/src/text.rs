@@ -46,17 +46,21 @@ use crate::tokens;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Span {
 	/// The text.
-	pub t:     String,
+	pub t:      String,
 	/// Style tokens, space-separated (`"muted path"`).
-	pub s:     String,
+	pub s:      String,
 	/// Effect: `shimmer`, `pulse` or empty.
-	pub fx:    String,
+	pub fx:     String,
 	/// Link target.
-	pub href:  Option<String>,
+	pub href:   Option<String>,
 	/// Tooltip (`title`); a link's own title wins.
-	pub title: Option<String>,
+	pub title:  Option<String>,
 	/// The sources the span cites (`cite`: one object or an array).
-	pub cite:  Vec<Cite>,
+	pub cite:   Vec<Cite>,
+	/// A fleet item's state (`status`: `needs`, `failed`, `queued`,
+	/// `running`, `done`, `stopped`) on a mention of it (`href`
+	/// `agent://<id>` or `job://<id>`, [`crate::kinds::md`]).
+	pub status: Option<String>,
 }
 
 /// A source a span cites (`TspCite`).
@@ -233,24 +237,25 @@ impl Span {
 				.filter_map(|item| match item {
 					Value::String(s) => Some(Self::plain(s)),
 					Value::Object(o) => Some(Self {
-						t:     o
+						t:      o
 							.get("t")
 							.and_then(Value::as_str)
 							.unwrap_or_default()
 							.to_owned(),
-						s:     o
+						s:      o
 							.get("s")
 							.and_then(Value::as_str)
 							.unwrap_or_default()
 							.to_owned(),
-						fx:    o
+						fx:     o
 							.get("fx")
 							.and_then(Value::as_str)
 							.unwrap_or_default()
 							.to_owned(),
-						href:  o.get("href").and_then(Value::as_str).map(str::to_owned),
-						title: o.get("title").and_then(Value::as_str).map(str::to_owned),
-						cite:  Cite::parse_all(o.get("cite")),
+						href:   o.get("href").and_then(Value::as_str).map(str::to_owned),
+						title:  o.get("title").and_then(Value::as_str).map(str::to_owned),
+						cite:   Cite::parse_all(o.get("cite")),
+						status: o.get("status").and_then(Value::as_str).map(str::to_owned),
 					}),
 					_ => None,
 				})

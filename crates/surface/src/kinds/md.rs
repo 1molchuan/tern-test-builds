@@ -38,6 +38,12 @@
 //! skill and mention tokens in a sent prompt) is drawn as that span wherever
 //! it occurs in prose ([`marked`]).
 //!
+//! A mark linking to a fleet item (`href` `agent://<id>` or `job://<id>`,
+//! with its `status`) is a live chip instead of a link: `span.sf-fleet
+//! [data-fleet=<id>][data-status] > i.sf-fg[data-g] + text` ([`crate::fleet`]), the state's
+//! glyph and word color ([`fleet_chip`]). A click on one sends the `md`
+//! node `fleet.thread=<id>`, which unfolds that item's thread.
+//!
 //! The body of a thought (an `md` right under a thought section,
 //! [`view::is_thought`]) reads no math: a model
 //! thinking aloud writes shell (`$HOME/…=$HOME`), not TeX, so its `$`s stay
@@ -101,6 +107,7 @@ use stencil_ui::{
 
 pub(crate) use self::typing::Typing;
 use crate::{
+	fleet::{self, Status},
 	kinds::run,
 	props::Props,
 	text::{self, Span},
@@ -223,12 +230,7 @@ pub(crate) fn mount_view<A: HasUi>(
 					footnote_ref(ui, el, n);
 					continue;
 				}
-				let spans = marked(run, &marks.borrow());
-				if linked {
-					text::append(ui, el, &spans);
-				} else {
-					text::append(ui, el, &with_files(spans));
-				}
+				prose_spans(ui, el, marked(run, &marks.borrow()), linked);
 			}
 		})
 		.on_code_span(|ui, el, code| match code_file(code) {
@@ -414,6 +416,22 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		let copy =
 			MdCopy::<A> { st: Rc::downgrade(cx.rc), id: node.id().to_owned(), app: PhantomData };
 		cx.ui.set_copy_source(el, Some(Rc::new(copy)));
+		// A fleet chip unfolds its item's thread.
+		let id = node.id().to_owned();
+		cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
+			let Some(chip) = ui.closest(ev.target, ".sf-fleet") else {
+				return;
+			};
+			if view::click_selected(ui) {
+				return;
+			}
+			let Some(item) = ui.attr(chip, "data-fleet").and_then(|v| v.text()) else {
+				return;
+			};
+			let act = format!("fleet.thread={item}");
+			ev.stop();
+			view::run_action(st, ui, &id, &act, ev);
+		});
 	}
 	let s = m.state::<MdState<A>>();
 	let marks = pass.props.then(|| p.text("marks"));
@@ -825,6 +843,71 @@ fn tables_in<'d, 'a>(blocks: &'d [Block<'a>], out: &mut Vec<&'d Block<'a>>) {
 	}
 }
 
+/// Draws prose `spans` into `el`: fleet mentions as chips ([`fleet_chip`]),
+/// the rest as text with the file paths in it linked unless the prose is
+/// inside a link already.
+fn prose_spans<A: 'static>(ui: &mut Ui<A>, el: NodeId, spans: Vec<Span>, linked: bool) {
+	fn fleet(s: &Span) -> Option<&str> {
+		s.href.as_deref().and_then(fleet_ref)
+	}
+	let flush = |ui: &mut Ui<A>, run: Vec<Span>| {
+		if linked {
+			text::append(ui, el, &run);
+		} else {
+			text::append(ui, el, &with_files(run));
+		}
+	};
+	if !spans.iter().any(|s| fleet(s).is_some()) {
+		flush(ui, spans);
+		return;
+	}
+	let mut run = Vec::new();
+	for span in spans {
+		match fleet(&span) {
+			Some(id) => {
+				let id = id.to_owned();
+				flush(ui, std::mem::take(&mut run));
+				fleet_chip(ui, el, &span, &id);
+			},
+			None => run.push(span),
+		}
+	}
+	flush(ui, run);
+}
+
+/// The fleet item a mention's `href` names: the id after `agent://` or
+/// `job://`; `None` for any other link.
+pub fn fleet_ref(href: &str) -> Option<&str> {
+	href
+		.strip_prefix("agent://")
+		.or_else(|| href.strip_prefix("job://"))
+		.filter(|id| !id.is_empty())
+}
+
+/// Draws fleet mention `span` of item `id` into `parent` as a chip: the
+/// state's glyph, then the text, in the state's color, titled with the
+/// name, its state and what a click does.
+fn fleet_chip<A: 'static>(ui: &mut Ui<A>, parent: NodeId, span: &Span, id: &str) {
+	let chip = ui.create(Tag::Span);
+	ui.add_class(chip, "sf-fleet");
+	ui.set_attr(chip, "data-fleet", id.to_owned());
+	ui.set_attr(chip, "role", "button");
+	let status = span.status.as_deref().and_then(Status::known);
+	if let Some(status) = status {
+		ui.set_attr(chip, "data-status", status.name());
+		fleet::glyph(ui, chip, status);
+		ui.set_attr(
+			chip,
+			"title",
+			tr!("md.fleet_chip", name = span.t.as_str(), state = status.word()),
+		);
+	} else {
+		ui.set_attr(chip, "title", tr!("md.fleet_chip_bare", name = span.t.as_str()));
+	}
+	ui.append_text(chip, &span.t);
+	ui.append(parent, chip);
+}
+
 /// `prose` as spans: plain runs, and each occurrence of a mark's text as a
 /// copy of that mark (the earliest match wins, the longer at a tie).
 pub fn marked(prose: &str, marks: &[Span]) -> Vec<Span> {
@@ -985,12 +1068,13 @@ fn file_span(chars: &[char], found: &Found) -> Span {
 		}
 	}
 	Span {
-		t:     chars[found.span.clone()].iter().collect(),
-		s:     String::from("path"),
-		fx:    String::new(),
-		href:  Some(href),
-		title: None,
-		cite:  Vec::new(),
+		t:      chars[found.span.clone()].iter().collect(),
+		s:      String::from("path"),
+		fx:     String::new(),
+		href:   Some(href),
+		title:  None,
+		cite:   Vec::new(),
+		status: None,
 	}
 }
 

@@ -2807,12 +2807,13 @@ fn draw_text<A: 'static>(
 		};
 		for (part, token) in tokenize(stretch, &d.syntax) {
 			let span = Span {
-				t:     d.text[part].to_owned(),
-				s:     s.to_owned(),
-				fx:    fx.to_owned(),
-				href:  None,
-				title: None,
-				cite:  Vec::new(),
+				t:      d.text[part].to_owned(),
+				s:      s.to_owned(),
+				fx:     fx.to_owned(),
+				href:   None,
+				title:  None,
+				cite:   Vec::new(),
+				status: None,
 			};
 			let into = match token {
 				Some(token) => {

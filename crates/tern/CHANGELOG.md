@@ -23,6 +23,14 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Swipe decks**: when omp asks a run of yes/no questions as cards, drag the top card right for yes, left for no or up to skip, and it flies off the stack; the round buttons and arrow keys do the same
+- **Glance**: omp's tray stays up while agents and jobs run, failed ones first, each card marked ▲ failed, ● running or ✓ done, with Retry or its result right on it (needs the latest omp)
+- **Threads**: ⏎ on a card, or a click on an agent's name in omp's reply, unfolds the agent in the conversation with its live steps, Steer, Stop turn and Kill…
+- **Work Tape**: every agent and job on one timeline (T in the tray, or `/hub`); scrub with ←/→ and open a moment's file or thread from the inspector
+- Panes in your other sessions that wait on you (◆) or failed lead the tray, with Allow and Deny for an approval, else Jump
+- ⌘. (Ctrl+Alt+. on Windows and Linux) moves the keyboard into the tray: ←/→ pick a card, ⏎ unfolds it, R retries, T opens the Work Tape
+- Start a message with `@agent` to send it to that agent without leaving the chat
+- A background agent that finishes leaves a receipt in the conversation with what it changed, its time and cost, and Retry when it failed
+- In a short pane the tray is one line: the most urgent card and how many are in each state
 
 ### Changed
 

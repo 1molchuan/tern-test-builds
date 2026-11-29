@@ -151,6 +151,8 @@ running = "Running"
 show_all = "Show all  {label}"
 
 [md]
+fleet_chip = "{name} · {state} · click to unfold its thread"
+fleet_chip_bare = "{name} · click to unfold its thread"
 source_number = "Source {number}"
 
 [media]
@@ -435,5 +437,6 @@ web_page_default = "Web page"
 [work]
 all_done = "All done"
 completed_todos = "Todos, {done} of {total} done"
+kill_confirm = "Kill? press again"
 open_named = "Open {name}"
 todos = "Todos"

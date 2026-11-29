@@ -106,6 +106,8 @@ pub fn children(node: &Node) -> Children {
 		Kind::El => el::children(node),
 		// A tray places its cards itself, in its own order.
 		Kind::Col if crate::tray::is_tray(node) => Children::Own,
+		// The Tape draws its lanes and spans from their data, mounting none.
+		Kind::Col if crate::tape::is_tape(node) => Children::Own,
 		Kind::Col | Kind::Row => Children::Slot,
 		// A picker's children are its preview.
 		Kind::Picker => Children::Slot,
@@ -170,6 +172,7 @@ pub fn tag(node: &Node) -> Tag {
 pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	match node.kind() {
 		Kind::Col if crate::tray::is_tray(node) => crate::tray::render(cx, node, m, pass),
+		Kind::Col if crate::tape::is_tape(node) => crate::tape::render(cx, node, m, pass),
 		Kind::Col | Kind::Row | Kind::Card | Kind::Section | Kind::Rule | Kind::Spacer => {
 			layout::render(cx, node, m, pass);
 			forms_phone::mark(cx, node, m);
@@ -283,6 +286,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		Kind::Select => select::fit(cx, node, m),
 		Kind::Web => web::fit(cx, node, m),
 		Kind::Col if crate::tray::is_tray(node) => crate::tray::fit(cx, node, m),
+		Kind::Col if crate::tape::is_tape(node) => crate::tape::fit(cx, node, m),
 		Kind::Col => {
 			forms_phone::fit(cx, node, m);
 			ask_phone::fit(cx, node, m);

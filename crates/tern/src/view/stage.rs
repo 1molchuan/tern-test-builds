@@ -4027,6 +4027,15 @@ pub fn focus_grid(app: &mut Tern) {
 	{
 		return;
 	}
+	// omp's Work Tape keeps the keys while it shows: its own ←→↑↓, ↵ and
+	// Esc, nothing for the program under it.
+	if app
+		.stage
+		.surfaces(id)
+		.is_some_and(|views| views.tape_focused(&app.ui))
+	{
+		return;
+	}
 	// A git block: its commit list takes the keys unless something in the
 	// block holds them.
 	if app.stage.git(id).is_some() {

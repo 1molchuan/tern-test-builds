@@ -1353,32 +1353,11 @@ html:not(.tn-phone) :is(.sf-chat-reader, .sf-chat-spine) .sf-tool.collapsed [dat
 	width: 14px;
 	height: 14px;
 }
-.sf-agent-g .ico {
-	width: 13px;
-	height: 13px;
-}
 .sf-agent-g .hollow {
 	width: 8px;
 	height: 8px;
 	border-radius: 50%;
 	box-shadow: inset 0 0 0 1.5px var(--t4);
-}
-.sf-agent-g .live {
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--live);
-	box-shadow: 0 0 0 3px rgb(from var(--live) r g b/18%);
-	animation: sf-pulse 1.6s var(--ease) infinite;
-}
-.sf-agent.st-done .sf-agent-g {
-	color: var(--omp-success, var(--ok));
-}
-.sf-agent.st-failed .sf-agent-g {
-	color: var(--bad);
-}
-.sf-agent.st-aborted .sf-agent-g {
-	color: var(--t3);
 }
 .sf-agent-name {
 	flex: none;

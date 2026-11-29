@@ -1,0 +1,17 @@
+# The glance with what needs you in other sessions, the only place ◆ shows: session "pi"'s omp waits on approving `git push -f origin omp2` (◆ "pi · Hub redesign", needs you, its line, Allow once and Deny) and a pane in "infra" failed (▲ "infra · devbox", its line, Jump to infra); both lead the row before omp's own cards and count in the lane's counts.
+size 1280 800
+ready
+session rename "stencil"
+session new "pi"
+ready
+rename "Hub redesign"
+surface-play "goldens/fixtures/park-omp2.jsonl"
+alert waiting "Bash wants to run git push -f origin omp2"
+session new "infra"
+ready
+rename "devbox"
+alert failed "cargo test · exit 101"
+session switch "stencil"
+surface-play "goldens/fixtures/fleet-glance.jsonl" until 1
+wait 700
+shot fleet-glance-elsewhere

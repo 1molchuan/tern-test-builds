@@ -1,4 +1,4 @@
-# When the tray shows cards, in a tall pane: while omp's main agent works the status row carries the dots (the failed job's red first, three breathing) and the composer and its context line look as with no tray; once it waits on its agents the cards come in, joined to the composer, the line on their top; when it works again they fold back to dots; ←← (omp's focus bump) brings them in at any time, the keyboard on the selected card.
+# The tray in a tall pane follows what is live, not what omp's main agent does: while it works, waits on its agents, works again, the cards stay joined to the composer, the context line on their top, the lane under them (the segmented bar, the counts per state, the Tape button), never folding to dots; ←← (omp's focus bump) brings the keyboard in on the selected card.
 size 1280 800
 ready
 surface-play "goldens/fixtures/omp-tray-main.jsonl" until 1

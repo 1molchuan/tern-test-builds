@@ -25,7 +25,9 @@ pub(super) fn resolve_acts<A: HasUi>(cx: &mut Cx<'_, A>) {
 			},
 			Do::Action(act) => act,
 		};
-		if item.is_none() && crate::agents::local(cx, &id, &act) {
+		if item.is_none()
+			&& (crate::agents::local(cx, &id, &act) || crate::tray::local(cx, &id, &act))
+		{
 			continue;
 		}
 		if cx.st.host.phone

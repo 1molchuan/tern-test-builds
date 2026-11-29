@@ -313,6 +313,7 @@ fn env<A: 'static>(
 		images_version: 0,
 		attach: false,
 		draft_editor: false,
+		fleet: Default::default(),
 	}
 }
 

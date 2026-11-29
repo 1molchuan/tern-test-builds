@@ -1,0 +1,6 @@
+# Steer by address from omp's real emitters: the composer addressing UxDialogs (its state, what it does, the way back to Main) over a transcript with a message already sent to it ("You → UxDialogs: …").
+size 1280 800
+ready
+surface-play "goldens/fixtures/fleet-composer.jsonl"
+wait 500
+shot fleet-thread-composer

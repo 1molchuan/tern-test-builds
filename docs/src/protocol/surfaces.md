@@ -307,19 +307,32 @@ the composer (a queue of pending messages) shows between the status row and
 the tray, so the tray always joins the composer. The composer's context
 line rides the tray's top edge while the tray shows cards.
 
-The tray shows its cards while your main agent waits on its agents or jobs,
-or has yielded (`main`: `waiting` or `idle`, or no `main`); while it works
-(`working`) the tray is a few dots at the start of the status row, one per
-card in the cards' order (the settled ones quiet), at
-most eight and a `+N`. Send the status row whenever the tray has cards,
-empty when you have nothing to say: the dots live in it. Tern lets `main` settle before it switches (a quarter
-second before the cards come in, nearly a second before they fold), and
-the user brings the cards in at any time with ←← (below), your `focus`
-bump or a click on the dots; they stay while the user is in them. In a short
-pane the cards shrink to one line showing the selected card, then to the
-dots, so the transcript keeps 200 px. On a phone the tray is a chip that
-opens the agents hub (`agents.open`) and lists the agents to jump to when
-held.
+The tray shows its cards whenever anything is live (the tray not `quiet`),
+whatever your main agent does: `main` is not read. Tern draws each card's
+`status` as a shape and a word (▲ failed, ○ queued, ● running, ✓ done,
+■ stopped), color adding meaning, and keeps your order (send it most
+urgent first: `failed`, `running` and `queued`, `done`, `stopped`). Your
+subagents and jobs never wait on the user: there is no such status. Under the cards a lane holds the segmented bar (one segment
+per card in its state's color), the counts per state and a Tape button.
+Send the status row whenever the tray has cards, empty when you have
+nothing to say: the dots of a folded tray live in it. Tern lets the tray
+settle before it switches (a quarter second before the cards come in,
+nearly a second before they fold), and the user brings the cards in at any
+time with ←← (below), the glance key (⌘. on a Mac, Ctrl+Alt+. elsewhere),
+your `focus` bump or a click on the dots; they stay while the user is in
+them. In a short pane the cards shrink to one line, the urgency bar (the
+selected card, at rest the first, with its shape, name, word, line and
+first action, then the counts per state), then to the dots, so the
+transcript keeps 200 px. On a phone the tray is a chip that opens the
+agents hub (`agents.open`) and lists the agents to jump to when held.
+
+Tern also draws what needs the user in its other panes (an inbox entry
+waiting on the user or failed: another session's omp, Claude Code or the
+like asking a permission or a question) as cards of its own at the head of
+the row: ◆ needs you or ▲ failed, their session and label, line and age,
+and Allow once and Deny while that pane asks an approval (A and D in the
+tray; Allow for session in the card's menu), else Jump. Their answers and jumps are Tern's; none
+reaches you.
 
 Keep sending finished cards (and the done card) once nothing is left to
 watch, with `quiet:true` on the tray while no item is queued, running or
@@ -327,7 +340,7 @@ failed. A quiet tray is its dots until the user asks for its cards with
 ←←, your `focus` bump or a click on a dot: the cards then come in with the
 keyboard (at least one line, even in a short pane) and fold back to dots
 as the user leaves them. A tray that turns quiet while its cards show folds
-as when your main agent goes back to work.
+once it settled, never under the user.
 
 While your composer shows its viewing header (`omp.composer.focus`, naming
 the agent in `omp.composer.agent`), the tray holds its cards up as if the
@@ -348,12 +361,13 @@ the main session and in an agent's view alike; the first ← reaches you,
 the second does not. In the tray ←/→/Home/End select (while the user views
 a subagent the MAIN bar is the first stop, ⏎ on it going back), ↑ does
 nothing, ↓, Tab and ⇧Tab give the keyboard back to the composer, Space
-looks closer at a card that has a look, and ⏎ opens the selected card. An
-agent (or the MAIN bar's way back) opens with the keyboard staying in the
-tray on it, so ←/→ and ⏎ switch between agents and the main session; a
-job gives the keyboard back to the composer, for the sheet you open and
-focus. None of these keys reaches you. A click that opens a closer look
-or an agent brings the keyboard into the tray. While a closer look
+looks closer at a card that has a look, and ⏎ unfolds the selected card
+(`tray.thread`), giving the keyboard back to the composer for the thread
+you reveal; ⏎ on the MAIN bar goes back to the main session. R clicks the
+selected card's retry button where it has one, A and D allow and deny on
+a card from another pane that asks (else the letter goes to the composer),
+and T sends `fleet.tape=on`. None of these keys reaches you. A click that opens a
+closer look brings the keyboard into the tray. While a closer look
 shows, a plain Escape closes it wherever the keyboard is, and an Escape
 that comes within 350 ms of one the tray took is dropped: neither reaches
 you. Text, Backspace and chords go to the composer and on to you, as
@@ -361,8 +375,8 @@ always.
 
 | Node | Kind | Props and children |
 | --- | --- | --- |
-| `omp.tray` | `col` | `main` (`working`, `waiting`, `idle`: what your main agent does; absent reads as `idle`), `quiet` (`true` while no item is queued, running or failed), `focus` (a number: bump it to move keyboard focus into the cards, as ←← does; the first value is not a request, and a bump while the tray has the keyboard changes nothing), `peek` (the `ref` of the card the `omp.tray.peek` child belongs to). Children: the cards, then at most one `omp.tray.peek`. |
-| `omp.tray.card` | `col` | `item` (`agent`, `job` or `done`), `ref` (the id the events carry), `status` (`queued`, `running`, `done`, `failed`, `stopped`), `tone`, `acted` (agents: ms since the epoch of the last operation; Tern does not use it), `look` (`false` when its closer look would add nothing to its face: nothing expands for it and a click opens it), `aria` (the card's spoken label). Children: `omp.tray.head` (`omp.tray.dot`, `omp.tray.name`, `omp.tray.unread`, `omp.tray.id`, `omp.tray.time`, then an agent's `omp.tray.tools` once it has progress: a `row` of a `text` (a dim `/` and the tool count) and an `icon` named `gear`, drawn against the time), then an agent's `omp.tray.doing` and `omp.tray.meta` (`omp.tray.model`, and `omp.tray.stats` with its context share or token count when known), a job's `omp.tray.glance` row (`omp.hud.glance`, `omp.hud.spark`, `omp.tray.stage`) or `omp.tray.out`, the done card's `omp.tray.doing`. |
+| `omp.tray` | `col` | `main` (`working`, `waiting`, `idle`: what your main agent does; Tern no longer reads it), `quiet` (`true` while no item is queued, running or failed), `focus` (a number: bump it to move keyboard focus into the cards, as ←← does; the first value is not a request, and a bump while the tray has the keyboard changes nothing), `peek` (the `ref` of the card the `omp.tray.peek` child belongs to). Children: the cards, then at most one `omp.tray.peek`. |
+| `omp.tray.card` | `col` | `item` (`agent`, `job` or `done`), `ref` (the id the events carry), `status` (`failed`, `queued`, `running`, `done`, `stopped`), `tone`, `acted` (agents: ms since the epoch of the last operation; Tern does not use it), `look` (`false` when its closer look would add nothing to its face: nothing expands for it and a click opens it), `aria` (the card's spoken label). Children: `omp.tray.head` (`omp.tray.dot`, `omp.tray.name`, `omp.tray.unread`, `omp.tray.id`, `omp.tray.time`, then an agent's `omp.tray.tools` once it has progress: a `row` of a `text` (a dim `/` and the tool count) and an `icon` named `gear`, drawn against the time), then an agent's `omp.tray.doing` and `omp.tray.meta` (`omp.tray.model`, and `omp.tray.stats` with its context share or token count when known), a job's `omp.tray.glance` row (`omp.hud.glance`, `omp.hud.spark`, `omp.tray.stage`) or `omp.tray.out`, the done card's `omp.tray.doing`; then `omp.tray.why` (a `text`: why a `failed` card failed, shown in place of its line) and `omp.tray.acts` (a `row` of `button`s whose `actions.click` is `<act>=<ref>`: `tray.retry`, `tray.thread`; it takes the model's line, its first button in the state's tint; a press the row scrolls under clicks nothing). The `omp.tray.dot` is not drawn: the shape stands in for it. |
 | `omp.tray.peek` | `col` | `ref`. The closer look at one card, sent after `tray.peek` asks for it: `omp.tray.peek.head` (dot, name, `omp.tray.peek.meta`, time, then `button`s), `omp.tray.peek.task`, an agent's `omp.tray.tail` of `omp.tray.ev` rows (`state`: `ok`, `err`, `run`), a job's widget and `omp.tray.out`, or the done card's `omp.tray.done` list: an `omp.tray.done.item` row per finished agent (`ref`, `status`: `done`, `failed` or `stopped`, which colors its dot, `actions.click` when it can be opened; children a dot, `omp.tray.name`, `omp.tray.line`, `omp.tray.meta`), then an optional `omp.tray.done.more` text. ↑/↓ and ⏎ walk and open its rows. |
 
 What the user does arrives as actions on the `omp.tray` node
@@ -371,9 +385,56 @@ What the user does arrives as actions on the `omp.tray` node
 | `act` | `value` | When |
 | --- | --- | --- |
 | `tray.peek` | a card's `ref`, or empty | A click on a card, Space on the selection, ←/→ while a closer look is open; empty: Esc (from anywhere while it shows), Space again, its close button, or the selection moving onto a card with `look:false` or the MAIN bar. |
-| `tray.open` | a card's `ref` | A double click, ⏎ (on the done card ⏎ asks for its closer look instead), a click on a card with `look:false` or when the pane has no room for the closer look, a click on a dot when there is no room for cards, or Open in a card's menu. |
-| `tray.stop` | a card's `ref` | Stop (an agent) or Cancel (a job) in the menu of a card that is queued or runs. |
+| `tray.thread` | a card's `ref` | A double click, ⏎ (on the done card ⏎ asks for its closer look instead), a click on a card with `look:false` or when the pane has no room for the closer look, a click on the one-line tier, a click on a dot when there is no room for cards. |
+| `tray.open` | a card's `ref` | Open chat (Open for a job) in a card's menu: the agent's own transcript. |
+| `agent.steer` | a card's `ref` | Steer… in the menu of an agent under way. |
+| `tray.stop` | a card's `ref` | Stop turn (an agent) or Cancel (a job) in the menu of a card that is queued or runs. |
+| `tray.kill` | a card's `ref` | Kill… in an agent's menu, pressed a second time within 3 s: the first press draws "Kill? Press again" over the card, which is the second press too. |
 | `tray.dismiss` | a card's `ref` | Dismiss in the menu of a card that settled. |
+| `fleet.tape` | `on` | The Tape button, or T in the tray. |
 | `agents.open` | | A tap on the phone's chip. Nothing else in the tray opens the hub. |
 
 Buttons inside `omp.tray.peek` send their own `actions` as any button does.
+
+## Tape
+
+With the `tray` feature, the Work Tape shows the tray's items over time. Send
+it after `fleet.tape=on` (the tray's Tape button, T in the tray) as the one
+child of a full-size modal overlay with `role:"omp.overlay.tape"`, and take
+it away on `fleet.tape=off`. Tern draws the lanes, the time axis, a time
+cursor and a moment inspector beside them; its children are data, none is
+mounted.
+
+| Node | Kind | Props and children |
+| --- | --- | --- |
+| `omp.tape` | `col` | `start` and `now` (ms since the epoch: the axis runs from `start` to the live edge at `now`), `follow` (`true` while the cursor rides the live edge). Children: one `omp.tape.lane` per item, in the tray's order. |
+| `omp.tape.lane` | `col` | `ref` (the card's), `name`, `kind` (`agent` or `job`), `status` (the tray's), `meta` (a short line under the name; without it the lane's own duration). Children: its `omp.tape.span`s. |
+| `omp.tape.span` | `row` | `t0`, `t1` (ms since the epoch; leave `t1` out while it is open, and it runs to `now`), `state` (`run`, `ok`, `err`), `label` (a short sentence: "Edit dialog.css"), `target` (optional: `{"kind": "file" \| "agent" \| "job" \| "url", "value": …, "line": …}`, the door the inspector offers). |
+
+The cursor follows the live edge until the user moves it: a press or drag on
+a track or the scrubber, ←/→ by 30 s, Home to the start, End or Follow live
+back to the edge. ↑/↓ choose a lane. The inspector shows the selected
+lane's span under the cursor, else the last one that ended before it. A
+file door opens the file (`line` as `#L<line>`, resolved against the pane's
+directory) and a link door its URL, the Tape staying open; none of that
+reaches you. What else the user does arrives on the `omp.tape` node:
+
+| `act` | `value` | When |
+| --- | --- | --- |
+| `tray.thread` | a lane's `ref`, or an agent or job door's `value` | ⏎ on a lane, a double click, Open thread, an agent's or job's door; `fleet.tape=off` follows. |
+| `fleet.tape` | `off` | Esc or Back to Glance. |
+| `tray.retry` | a lane's `ref` | Retry in the inspector of a failed lane. |
+
+## Fleet rows
+
+omp's transcript and composer carry three more roles that Tern styles:
+
+- `omp.fleet.receipt` (a `col`, `ref`, `kind` `agent` or `job`, `status` in
+  the tray's grammar): what an agent or job left when it finished, failed or
+  stopped: its glyph, name and verb, a meta line (`+a −b`, time, cost), a
+  summary, then its `button`s (Unfold, Retry).
+- `omp.fleet.sent` (a `row`, `ref`): a message the user addressed to an
+  agent, "You → name: text".
+- `omp.composer.to` (a `row` in the composer, `ref`, `status`): the agent a
+  draft is addressed to: `omp.composer.to.name`, then
+  `omp.composer.to.doing`, then a `button` that clears the address.

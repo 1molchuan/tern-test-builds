@@ -880,6 +880,10 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	// where a composer holds one, and puts it back from there; a text
 	// view's ⌃G goes to a line.
 	("ctrl+g", Action::Run(Command::EditDraft)),
+	// ⌘. moves the keyboard into an omp chat's glance (its tray); PCs take
+	// Ctrl+Alt+. (Ctrl+Shift+. moves the tab).
+	("apple:cmd+.", Action::Run(Command::FocusGlance)),
+	("pc:ctrl+alt+.", Action::Run(Command::FocusGlance)),
 	("ctrl+g", Action::Run(Command::GoToLine)),
 	("alt+z", Action::Run(Command::ToggleWrap)),
 	// Cursor's ⌘L adds the selection to its chat; ⌘L selects the line here.
@@ -2416,6 +2420,8 @@ mod tests {
 			// Only while a composer holds a draft or the draft editor is
 			// open.
 			Action::Run(Command::EditDraft) => return (&[Place::Terminal], true),
+			// Only in a chat with a glance.
+			Action::Run(Command::FocusGlance) => return (&[Place::Terminal], true),
 			Action::Run(Command::FocusAddress) => &[Place::Code, Place::Markdown, Place::Browser],
 			Action::Run(Command::InspectPage) => &[Place::Browser],
 			Action::Run(Command::InsertPath) => &[Place::Terminal, Place::Code, Place::Markdown],

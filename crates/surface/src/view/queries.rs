@@ -285,6 +285,19 @@ impl View {
 		crate::tray::focused(&self.st.borrow(), ui)
 	}
 
+	/// Whether the keyboard is in the view's Work Tape ([`crate::tape`]),
+	/// which keeps it until it closes.
+	pub fn tape_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		crate::tape::focused(&self.st.borrow(), ui)
+	}
+
+	/// Whether keyboard focus is on an unfolded agent's head
+	/// ([`kinds::work::thread_focused`]): as in the tray, the keys it does
+	/// not take go on to the program as from its composer.
+	pub fn thread_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		kinds::work::thread_focused(&self.st.borrow(), ui)
+	}
+
 	/// Whether ←← from the composer brings the keyboard into the view's
 	/// tray ([`crate::tray::enterable`]): it has cards, the dock's composer
 	/// has the keyboard with nothing typed (blanks count as nothing) and
@@ -311,8 +324,15 @@ impl View {
 		})
 	}
 
-	/// ←← from the host: brings the tray's cards in with the keyboard on
-	/// them ([`crate::tray::enter_keys`]); whether it did.
+	/// Whether the view has a glance (its tray, with cards) the host's glance
+	/// key can move the keyboard into ([`crate::tray::enterable`]), whatever
+	/// the composer holds.
+	pub fn has_glance<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		crate::tray::enterable(&self.st.borrow(), ui)
+	}
+
+	/// ←← from the host, or its glance key: brings the tray's cards in with
+	/// the keyboard on them ([`crate::tray::enter_keys`]); whether it did.
 	pub fn enter_tray<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
 		crate::tray::enter_keys(&mut self.st.borrow_mut(), ui)
 	}

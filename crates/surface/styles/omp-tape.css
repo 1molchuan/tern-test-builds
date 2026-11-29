@@ -1,0 +1,644 @@
+/* omp's Work Tape (tape.rs): the fleet over time in a full-size sheet over the chat. A main
+   column (the head, the lanes on a time axis from the fleet's start to now, the time cursor's
+   foot) and the moment inspector beside it. A lane is a name column and a track of span blocks;
+   the cursor is an accent line over every track (`--at` on the root, a fraction of the axis), the
+   live edge a quiet accent line at the axis' end. States read by shape and word, color
+   adding meaning: failed ▲ bad, running ● accent, done ✓ ok, queued ○ and stopped ■ quiet. */
+
+/* the sheet: its body is the Tape, edge to edge */
+.sf-overlay[data-role='omp.overlay.tape'] {
+	.sf-ov-card {
+		overflow: hidden;
+	}
+	.sf-ov-body {
+		padding: 0;
+		gap: 0;
+		overflow: hidden;
+		user-select: none;
+		-webkit-user-select: none;
+	}
+}
+
+.sf-tape {
+	--tape-lbl: 184px;
+	--tape-face: light-dark(rgb(0 0 0 / 2.5%), rgb(255 255 255 / 2.5%));
+	flex: 1 1 auto;
+	align-self: stretch;
+	display: flex;
+	flex-direction: row;
+	min-height: 0;
+	min-width: 0;
+	height: 100%;
+	color: var(--t1);
+	font: 400 13px/16px var(--sans);
+	font-variant-numeric: tabular-nums;
+	outline: none;
+
+	.sf-tape-gap {
+		flex: 1 1 auto;
+	}
+
+	.kbd {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 16px;
+		height: 16px;
+		padding: 0 4px;
+		border-radius: 4px;
+		background: var(--ctl-bg);
+		box-shadow: inset 0 0 0 0.5px var(--l2);
+		color: var(--t3);
+		font: 500 11px/1 var(--sans);
+	}
+
+	/* quiet text buttons on a control fill: Back, Follow live */
+	:is(.sf-tape-back, .sf-tape-follow) {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		height: 24px;
+		padding: 0 8px;
+		border-radius: 6px;
+		background: var(--ctl-bg);
+		color: var(--t2);
+		font: 500 12px/16px var(--sans);
+		transition:
+			background 0.15s var(--ease),
+			color 0.15s var(--ease);
+		&:hover {
+			background: var(--ctl-bg-hover);
+			color: var(--t1);
+			transition: none;
+		}
+	}
+	button:focus-visible {
+		outline: none;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 4px rgb(from var(--accent) r g b / 18%);
+	}
+}
+
+/* ---------- the main column ---------- */
+.sf-tape-main {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	box-shadow: 1px 0 0 var(--l1);
+}
+
+.sf-tape-head {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 16px 22px 12px;
+	box-shadow: 0 1px 0 var(--l1);
+}
+.sf-tape-top {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+}
+.sf-tape-title {
+	margin: 0;
+	font: 600 17px/22px var(--sans);
+	letter-spacing: -0.02em;
+	color: var(--t1);
+}
+/* LIVE: shown while the cursor follows the live edge */
+.sf-tape-live {
+	display: none;
+	align-items: center;
+	gap: 4px;
+	height: 18px;
+	padding: 0 7px;
+	border-radius: 999px;
+	background: rgb(from var(--accent) r g b / 14%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--accent) r g b / 26%);
+	color: var(--accent-ink);
+	font: 600 11px/1 var(--sans);
+	letter-spacing: 0.02em;
+	.sf-tape-glyph {
+		scale: 0.85;
+		animation: sf-tape-breathe 2.4s var(--ease) infinite;
+	}
+}
+.sf-tape.follow .sf-tape-live {
+	display: inline-flex;
+}
+.sf-tape-sub {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 24px;
+	color: var(--t3);
+	font: 400 12px/16px var(--sans);
+	> .sf-tape-el::before,
+	> .sf-tape-attn::before {
+		content: '·';
+		margin-right: 6px;
+		color: var(--t4);
+	}
+	> .sf-tape-attn {
+		color: var(--warn-ink);
+	}
+}
+.sf-tape.follow .sf-tape-follow {
+	background: rgb(from var(--accent) r g b / 14%);
+	color: var(--accent-ink);
+}
+
+/* ---------- the lanes ---------- */
+.sf-tape-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	position: relative;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	padding: 10px 22px 14px;
+}
+.sf-tape-axis {
+	display: grid;
+	grid-template-columns: var(--tape-lbl) 1fr;
+	align-items: center;
+	padding: 2px 0 8px;
+	box-shadow: 0 1px 0 var(--l1);
+	color: var(--t3);
+	font: 500 11px/16px var(--sans);
+}
+.sf-tape-axis-h {
+	padding-left: 10px;
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	font-weight: 600;
+}
+.sf-tape-ticks {
+	position: relative;
+	height: 16px;
+}
+.sf-tape-tick {
+	position: absolute;
+	top: 0;
+	left: calc(var(--x) * 100%);
+	transform: translateX(-50%);
+	white-space: nowrap;
+	&:first-child {
+		transform: none;
+	}
+	&.now {
+		transform: translateX(-100%);
+		color: var(--accent);
+		font-weight: 600;
+	}
+}
+.sf-tape:not(.follow) .sf-tape-tick.now {
+	color: var(--t3);
+}
+
+.sf-tape-grid {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	outline: none;
+	/* the keyboard shows on the selected lane's plate, not as a ring */
+	&:focus-visible {
+		box-shadow: none;
+	}
+}
+/* the cursor and the live edge, over the tracks */
+.sf-tape-curbox {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: var(--tape-lbl);
+	right: 0;
+	z-index: 2;
+	pointer-events: none;
+}
+.sf-tape-edge {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	right: 0;
+	width: 1px;
+	background: rgb(from var(--accent) r g b / 45%);
+}
+.sf-tape-cur {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: calc(var(--at) * 100%);
+	width: 1.5px;
+	margin-left: -0.75px;
+	background: var(--accent);
+	opacity: 0.75;
+}
+.sf-tape:not(.drag) .sf-tape-cur {
+	transition: left 0.18s var(--ease);
+}
+.sf-tape.follow .sf-tape-cur {
+	opacity: 0;
+}
+
+.sf-tape-lane {
+	display: grid;
+	grid-template-columns: var(--tape-lbl) 1fr;
+	align-items: center;
+	min-height: 54px;
+	border-radius: var(--row-r);
+	box-shadow: 0 1px 0 var(--l1);
+	transition: background 0.15s var(--ease);
+	&:hover {
+		background: var(--row-hover);
+		transition: none;
+	}
+	&[aria-selected='true'] {
+		background: var(--row-cur-idle);
+	}
+}
+.sf-tape-grid:focus-within .sf-tape-lane[aria-selected='true'],
+.sf-tape:focus-within .sf-tape-lane[aria-selected='true'] {
+	background: var(--row-cur);
+}
+.sf-tape-label {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+	padding: 0 14px 0 10px;
+}
+.sf-tape-name {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	color: var(--t1);
+	font: 590 13px/16px var(--sans);
+	> .sf-tape-glyph {
+		flex: none;
+	}
+	> .sf-tape-nm {
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+}
+.sf-tape-meta {
+	padding-left: 16px;
+	color: var(--t3);
+	font: 400 12px/16px var(--sans);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.sf-tape-track {
+	position: relative;
+	height: 34px;
+}
+
+/* a span: a block from t0 to t1 (`--a`, `--b`) */
+.sf-tape-span {
+	--sp: var(--t3);
+	--sp-ink: var(--t1);
+	--sp-face: var(--card);
+	--sp-ring: var(--l2);
+	position: absolute;
+	top: 3px;
+	left: calc(var(--a) * 100%);
+	width: max(calc((var(--b) - var(--a)) * 100%), 3px);
+	height: 28px;
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 8px;
+	border-radius: 7px;
+	background: var(--sp-face);
+	box-shadow: inset 0 0 0 1px var(--sp-ring);
+	color: var(--sp-ink);
+	font: 520 12px/16px var(--sans);
+	white-space: nowrap;
+	overflow: hidden;
+	transition: box-shadow 0.15s var(--ease);
+	> .sf-tape-glyph {
+		flex: none;
+		--fg-c: var(--sp);
+		scale: 0.9;
+	}
+	> .sf-tape-sl {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	&[data-state='run'] {
+		--sp: var(--accent);
+	}
+	&[data-state='ok'] {
+		--sp: var(--ok);
+		--sp-ink: var(--ok-ink);
+		--sp-face: rgb(from var(--ok) r g b / 12%);
+		--sp-ring: rgb(from var(--ok) r g b / 28%);
+	}
+	&[data-state='err'] {
+		--sp: var(--bad);
+		--sp-ink: var(--bad-ink);
+		--sp-face: rgb(from var(--bad) r g b / 12%);
+		--sp-ring: rgb(from var(--bad) r g b / 32%);
+	}
+	/* narrow spans keep their glyph, centered; tiny ones their color */
+	&.narrow {
+		justify-content: center;
+		padding: 0;
+		> .sf-tape-sl {
+			display: none;
+		}
+	}
+	&.tiny {
+		padding: 0;
+		border-radius: 4px;
+		> * {
+			display: none;
+		}
+	}
+	/* an open span runs into the live edge, which breathes on its end */
+	&.open::after {
+		content: '';
+		position: absolute;
+		top: 6px;
+		bottom: 6px;
+		right: 0;
+		width: 2px;
+		border-radius: 1px;
+		background: var(--sp);
+		animation: sf-tape-breathe 2.4s var(--ease) infinite;
+	}
+	/* the moment: the selected lane's span under the cursor */
+	&.at {
+		z-index: 1;
+		box-shadow:
+			inset 0 0 0 1px var(--sp-ring),
+			0 0 0 1.5px var(--accent),
+			0 2px 10px -2px rgb(from var(--accent) r g b / 28%);
+	}
+}
+
+.sf-tape-none {
+	padding: 48px 0;
+	text-align: center;
+	color: var(--t3);
+	font: 400 13px/18px var(--sans);
+}
+
+/* ---------- the cursor's foot ---------- */
+.sf-tape-foot {
+	flex: none;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px 22px 14px;
+	background: var(--tape-face);
+	box-shadow: 0 -1px 0 var(--l1);
+}
+.sf-tape-foot-top {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	color: var(--t2);
+	font: 400 12px/16px var(--sans);
+	white-space: nowrap;
+}
+.sf-tape-time {
+	color: var(--t1);
+	font-weight: 600;
+}
+.sf-tape-keys {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-width: 0;
+	overflow: hidden;
+	color: var(--t3);
+}
+.sf-tape-key {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	> span:last-child {
+		margin-left: 2px;
+	}
+}
+.sf-tape-scrub {
+	position: relative;
+	height: 16px;
+	cursor: pointer;
+	&::before {
+		content: '';
+		position: absolute;
+		top: 6px;
+		left: 0;
+		right: 0;
+		height: 4px;
+		border-radius: 2px;
+		background: var(--l2);
+	}
+	> .fill {
+		position: absolute;
+		top: 6px;
+		left: 0;
+		width: calc(var(--at) * 100%);
+		height: 4px;
+		border-radius: 2px;
+		background: var(--accent);
+	}
+	> .knob {
+		position: absolute;
+		top: 1px;
+		left: calc(var(--at) * 100%);
+		width: 14px;
+		height: 14px;
+		margin-left: -7px;
+		border-radius: 50%;
+		corner-shape: round;
+		background: #fff;
+		box-shadow:
+			0 0 0 0.5px rgb(0 0 0 / 22%),
+			0 1px 3px rgb(0 0 0 / 25%);
+	}
+}
+.sf-tape:not(.drag) .sf-tape-scrub > .fill {
+	transition: width 0.18s var(--ease);
+}
+.sf-tape:not(.drag) .sf-tape-scrub > .knob {
+	transition: left 0.18s var(--ease);
+}
+
+/* ---------- the moment inspector ---------- */
+.sf-tape-insp {
+	flex: none;
+	width: clamp(260px, 30%, 340px);
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	padding: 18px 20px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	background: var(--tape-face);
+}
+.sf-tape-eyebrow {
+	color: var(--t3);
+	font: 600 11px/16px var(--sans);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+.sf-tape-moment {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 6px;
+}
+.sf-tape-badge {
+	display: inline-flex;
+	align-items: center;
+	height: 20px;
+	padding: 0 7px;
+	border-radius: 6px;
+	background: rgb(from var(--fleet-c) r g b / 12%);
+	box-shadow: inset 0 0 0 1px rgb(from var(--fleet-c) r g b / 26%);
+	color: var(--fleet-ink);
+	font: 600 11px/1 var(--sans);
+	gap: 6px;
+}
+.sf-tape-insp-title {
+	margin: 2px 0 0;
+	color: var(--t1);
+	font: 590 16px/21px var(--sans);
+	letter-spacing: -0.015em;
+	text-wrap: balance;
+	user-select: text;
+	-webkit-user-select: text;
+}
+.sf-tape-insp-meta {
+	color: var(--t3);
+	font: 400 12px/16px var(--sans);
+}
+/* the door: what the moment is about, which opens */
+.sf-tape-door {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	width: 100%;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: var(--card);
+	box-shadow: var(--card-shadow);
+	text-align: left;
+	transition: background 0.15s var(--ease);
+	&:hover {
+		background: var(--ctl-bg-hover);
+		transition: none;
+	}
+	&:active {
+		background: var(--ctl-bg-press, var(--ctl-bg-hover));
+	}
+	.ico {
+		width: 14px;
+		height: 14px;
+	}
+}
+.sf-tape-door-ic {
+	flex: none;
+	display: flex;
+	color: var(--t2);
+}
+.sf-tape-door-w {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+}
+.sf-tape-door-v {
+	color: var(--t1);
+	font: 580 13px/16px var(--sans);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	&.path {
+		-stencil-ellipsis-at: path;
+	}
+}
+.sf-tape-door-s {
+	color: var(--t3);
+	font: 400 12px/16px var(--sans);
+}
+.sf-tape-door-go {
+	flex: none;
+	display: flex;
+	color: var(--t3);
+}
+.sf-tape-acts {
+	margin-top: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	> button {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		height: 28px;
+		padding: 0 14px;
+		border-radius: 999px;
+		background: var(--ctl-bg);
+		color: var(--t1);
+		font: 500 13px/16px var(--sans);
+		transition: background 0.15s var(--ease);
+		&:hover {
+			background: var(--ctl-bg-hover);
+			transition: none;
+		}
+	}
+	> .sf-tape-retry {
+		background: rgb(from var(--bad) r g b / 10%);
+		box-shadow: inset 0 0 0 1px rgb(from var(--bad) r g b / 24%);
+		color: var(--bad-ink);
+		&:hover {
+			background: rgb(from var(--bad) r g b / 16%);
+		}
+	}
+	> .sf-tape-open {
+		background: var(--accent-fill);
+		color: #fff;
+		&:hover {
+			background: rgb(from var(--accent-fill) r g b / 90%);
+		}
+		.kbd {
+			background: rgb(255 255 255 / 18%);
+			box-shadow: none;
+			color: #fff;
+		}
+	}
+}
+
+/* nothing to show yet: the lanes' message alone */
+.sf-tape.empty {
+	.sf-tape-axis,
+	.sf-tape-curbox,
+	.sf-tape-insp > :not(.sf-tape-eyebrow:first-child) {
+		display: none;
+	}
+}
+
+@keyframes sf-tape-breathe {
+	0%,
+	100% {
+		opacity: 1;
+	}
+	50% {
+		opacity: 0.35;
+	}
+}

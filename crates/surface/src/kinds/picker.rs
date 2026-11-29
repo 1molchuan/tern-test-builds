@@ -1465,12 +1465,13 @@ fn marks_in(marks: &[Range<usize>], win: Range<usize>) -> Vec<Range<usize>> {
 /// A plain span (no token, effect or link).
 fn plain(t: &str) -> Span {
 	Span {
-		t:     t.to_owned(),
-		s:     String::new(),
-		fx:    String::new(),
-		href:  None,
-		title: None,
-		cite:  Vec::new(),
+		t:      t.to_owned(),
+		s:      String::new(),
+		fx:     String::new(),
+		href:   None,
+		title:  None,
+		cite:   Vec::new(),
+		status: None,
 	}
 }
 

@@ -505,6 +505,8 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		// Where a composer holds a draft, or in the draft editor (back to
 		// the composer); elsewhere ⌃G stays the program's or the view's.
 		Action::Run(Command::EditDraft) => super::draft::applies(app),
+		// In a chat with a glance; elsewhere ⌘. stays the view's or the program's.
+		Action::Run(Command::FocusGlance) => super::surface::has_glance(app),
 		Action::Run(Command::FocusAddress) => browser || file.is_some(),
 		Action::Run(Command::InspectPage) => browser,
 		// Only while a screen block drives its host; elsewhere the program

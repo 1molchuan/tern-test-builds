@@ -406,10 +406,10 @@ shimmering intent and the tool's own timer) or a retry countdown. Children are i
 expanded content. omp sends one per subagent; in a plugin it fits any job or worker
 pool: CI runners, crawlers, sync workers.
 
-**Status.** `status` is one of `pending`, `running`, `done`, `failed`, `aborted`,
-`idle`, `parked` (anything else reads as `pending`). The glyph is a live pulse
-(`running`), a check (`done`), an x (`failed`), a slash (`aborted`), or a hollow ring
-(the rest).
+**Status.** `status` is one of `pending`, `running`, `done`, `failed`,
+`aborted`, `idle`, `parked` (anything else reads as `pending`). The glyph is a
+live pulse (`running`), a check (`done`), a triangle (`failed`), a square
+(`aborted`), or a hollow ring (the rest).
 
 **Stats.** Read from `stats`; each part shows only when set:
 
@@ -439,6 +439,18 @@ set, it shows the tool's icon (same table as [`tool`](#tool)), its name, its int
 **Collapse.** As with `tool`: `collapsible` makes the row a button (click,
 Enter, Space; ⌘-click doesn't flip), the state is local and keyed by `key` among siblings (else by id),
 `collapsed` sets it, and `.collapsed` hides the children.
+
+**Unfolded.** `open: true` draws the agent as its thread: a card in its state's
+tint whose row starts with the state as a word (`running`, `failed`, …) over
+its children. Children with the roles `omp.agent.tail` (rows `omp.agent.ev`,
+`state` `ok`, `err` or `run`, each a tool name then its target),
+`omp.agent.out` (output lines in a well) and `omp.agent.acts` (buttons) take the
+thread's looks; a button whose
+click action is `agent.fold=…` sits in the head, one with `tray.kill=…` at the end,
+and the latter sends only on a second press within 3 s ("Kill? press again").
+Bumping `reveal` (a number) asks the host to scroll the row into view and puts the
+keyboard on it; Escape there runs the Fold button's action and gives the keyboard
+back. A first draw with `reveal` set moves nothing.
 
 **Depth.** `depth` (0–6) sets `--sf-depth` on the node; the sheet indents the row
 by `depth × 22px`, for a tree of workers drawn as siblings.

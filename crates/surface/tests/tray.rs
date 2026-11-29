@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 use stencil_math::Vec2;
-use stencil_surface::{Output, tray};
+use stencil_surface::{Away, FleetAct, Output, tray};
 use stencil_ui::{InputEvent, Key, Modifiers, NodeId, Ui};
 
 use crate::support::Pane;
@@ -185,7 +185,7 @@ fn a_look_the_program_sends_selects_its_card() {
 }
 
 #[test]
-fn without_room_for_the_panel_a_click_opens_the_card() {
+fn without_room_for_the_panel_a_click_unfolds_the_card() {
 	let mut p = four();
 	let layer = p.app.ui.query_all(".sf-layer").expect("selector")[0];
 	let dock = p
@@ -198,7 +198,7 @@ fn without_room_for_the_panel_a_click_opens_the_card() {
 		.ui
 		.set_style(layer, format!("height:{}px", dock + 100.0));
 	p.sync();
-	assert_eq!(click(&mut p, "b"), [act("tray.open", "b")]);
+	assert_eq!(click(&mut p, "b"), [act("tray.thread", "b")]);
 	p.app
 		.ui
 		.set_style(layer, format!("height:{}px", dock + 400.0));
@@ -207,7 +207,7 @@ fn without_room_for_the_panel_a_click_opens_the_card() {
 }
 
 #[test]
-fn a_double_click_opens_the_card() {
+fn a_double_click_unfolds_the_card() {
 	let mut p = four();
 	let el = p.el("b").expect("card b");
 	let r = p.app.ui.rect(el);
@@ -218,7 +218,7 @@ fn a_double_click_opens_the_card() {
 	p.release(Vec2::from(at));
 	p.sync();
 	let sent = events(&mut p);
-	assert_eq!(sent.last(), Some(&act("tray.open", "b")), "{sent:?}");
+	assert_eq!(sent.last(), Some(&act("tray.thread", "b")), "{sent:?}");
 }
 
 #[test]
@@ -262,8 +262,8 @@ fn keys_in_the_row_select_look_closer_open_and_step_back() {
 	assert_eq!(p.app.ui.focused(), editor, "then the keyboard goes back to the composer");
 	bump(&mut p, 2);
 	key(&mut p, Key::Right);
-	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
-	assert_eq!(p.app.ui.focused(), Some(strip(&p)), "opening an agent keeps the keyboard");
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.thread", "b")]);
+	assert_eq!(p.app.ui.focused(), editor, "the thread omp unfolds takes the keyboard from the row");
 }
 
 #[test]
@@ -463,7 +463,7 @@ fn a_short_pane_shows_a_dot_per_card_in_card_order() {
 fn past_eight_dots_a_count_names_the_rest_and_brings_the_cards_in() {
 	let ids: Vec<String> = (0..12).map(|i| format!("x{i}")).collect();
 	let cards: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), "running")).collect();
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &cards);
+	let mut p = pane_with(json!({"role": "omp.tray", "quiet": true}), &cards);
 	room(&mut p, 400.0);
 	assert_eq!(dots(&p).len(), tray::MAX_DOTS);
 	let more = p.app.ui.query_all(".sf-tray-more").expect("selector")[0];
@@ -484,8 +484,8 @@ fn past_eight_dots_a_count_names_the_rest_and_brings_the_cards_in() {
 }
 
 #[test]
-fn a_dot_brings_the_cards_in_on_its_item_or_without_room_opens_it() {
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+fn a_dot_brings_the_cards_in_on_its_item_or_without_room_unfolds_it() {
+	let mut p = pane_with(json!({"role": "omp.tray", "quiet": true}), &FOUR);
 	room(&mut p, 400.0);
 	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[2];
 	p.click(dot);
@@ -494,12 +494,12 @@ fn a_dot_brings_the_cards_in_on_its_item_or_without_room_opens_it() {
 	assert_eq!(tier(&p), "tier-full");
 	assert_eq!(selected(&p).as_deref(), Some("c"), "the third dot is the third card");
 	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	let mut p = pane_with(json!({"role": "omp.tray", "quiet": true}), &FOUR);
 	room(&mut p, tray::ROW_H - 1.0);
 	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[2];
 	p.click(dot);
 	p.sync();
-	assert_eq!(events(&mut p), [act("tray.open", "c")]);
+	assert_eq!(events(&mut p), [act("tray.thread", "c")]);
 }
 
 /// Lets `ms` of the document clock pass, ticking the tray.
@@ -510,41 +510,36 @@ fn later(p: &mut Pane, ms: f64) {
 	p.sync();
 }
 
-/// Sets the tray's `main` prop.
-fn main_is(p: &mut Pane, main: &str) {
-	p.frame(json!([["set", "tray", {"main": main}]]));
+/// Sets the tray's `quiet` prop.
+fn quiet_is(p: &mut Pane, quiet: bool) {
+	p.frame(json!([["set", "tray", {"quiet": quiet}]]));
 	p.sync();
 }
 
 #[test]
-fn cards_show_while_the_main_agent_waits_or_yielded_and_dots_while_it_works() {
-	for (main, want) in [("working", "tier-dots"), ("waiting", "tier-full"), ("idle", "tier-full")] {
+fn cards_show_whatever_the_main_agent_does_and_fold_only_once_quiet() {
+	for main in ["working", "waiting", "idle"] {
 		let mut p = pane_with(json!({"role": "omp.tray", "main": main}), &FOUR);
 		room(&mut p, 400.0);
-		assert_eq!(tier(&p), want, "{main}");
+		assert_eq!(tier(&p), "tier-full", "{main}: never folded while live");
 		room(&mut p, tray::ROW_H);
-		let short = if main == "working" {
-			"tier-dots"
-		} else {
-			"tier-row"
-		};
-		assert_eq!(tier(&p), short, "{main}: the room still caps it");
+		assert_eq!(tier(&p), "tier-row", "{main}: the room still caps it");
 	}
-	let mut p = four();
+	let mut p = pane_with(json!({"role": "omp.tray", "quiet": true}), &FOUR);
 	room(&mut p, 400.0);
-	assert_eq!(tier(&p), "tier-full", "an omp without `main` reads as idle");
+	assert_eq!(tier(&p), "tier-dots", "a quiet tray folds");
 }
 
 #[test]
-fn the_cards_wait_for_the_main_agent_to_settle() {
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+fn the_cards_wait_for_the_tray_to_settle() {
+	let mut p = pane_with(json!({"role": "omp.tray", "quiet": true}), &FOUR);
 	room(&mut p, 400.0);
-	main_is(&mut p, "waiting");
+	quiet_is(&mut p, false);
 	later(&mut p, tray::CARDS_IN_MS - 1.0);
 	assert_eq!(tier(&p), "tier-dots");
 	later(&mut p, 1.0);
 	assert_eq!(tier(&p), "tier-full");
-	main_is(&mut p, "working");
+	quiet_is(&mut p, true);
 	later(&mut p, tray::CARDS_OUT_MS - 1.0);
 	assert_eq!(tier(&p), "tier-full");
 	later(&mut p, 1.0);
@@ -552,12 +547,12 @@ fn the_cards_wait_for_the_main_agent_to_settle() {
 }
 
 #[test]
-fn a_short_spell_of_work_never_folds_the_cards() {
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "waiting"}), &FOUR);
+fn a_moment_of_quiet_never_folds_the_cards() {
+	let mut p = four();
 	room(&mut p, 400.0);
-	main_is(&mut p, "working");
+	quiet_is(&mut p, true);
 	later(&mut p, tray::CARDS_OUT_MS - 100.0);
-	main_is(&mut p, "waiting");
+	quiet_is(&mut p, false);
 	later(&mut p, 200.0);
 	later(&mut p, tray::CARDS_OUT_MS);
 	assert_eq!(tier(&p), "tier-full");
@@ -565,7 +560,7 @@ fn a_short_spell_of_work_never_folds_the_cards() {
 
 #[test]
 fn left_left_brings_the_cards_in_at_once_and_esc_folds_them() {
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	let mut p = pane_with(json!({"role": "omp.tray", "quiet": true}), &FOUR);
 	room(&mut p, 400.0);
 	bump(&mut p, 1);
 	assert_eq!(tier(&p), "tier-full");
@@ -578,12 +573,12 @@ fn left_left_brings_the_cards_in_at_once_and_esc_folds_them() {
 
 #[test]
 fn the_cards_fold_once_the_pointer_has_left_them() {
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "waiting"}), &FOUR);
+	let mut p = four();
 	room(&mut p, 400.0);
 	let tray_el = p.el("tray").expect("tray drawn");
 	let r = p.app.ui.rect(tray_el);
 	p.move_to(r.center());
-	main_is(&mut p, "working");
+	quiet_is(&mut p, true);
 	later(&mut p, tray::CARDS_OUT_MS);
 	later(&mut p, tray::HOLD_MS * 2.0);
 	assert_eq!(tier(&p), "tier-full", "never under the pointer");
@@ -626,15 +621,15 @@ fn a_row_of_the_done_cards_closer_look_opens_its_agent() {
 }
 
 #[test]
-fn on_one_line_a_click_and_the_arrows_open_and_roll_through_the_cards() {
+fn on_one_line_a_click_and_the_arrows_unfold_and_roll_through_the_cards() {
 	let mut p = four();
 	room(&mut p, 80.0);
-	assert_eq!(click(&mut p, "a"), [act("tray.open", "a")], "a click opens, no closer look");
+	assert_eq!(click(&mut p, "a"), [act("tray.thread", "a")], "a click unfolds, no closer look");
 	bump(&mut p, 1);
 	key(&mut p, Key::Right);
 	assert_eq!(selected(&p).as_deref(), Some("b"), "the same keys as at full height");
 	assert_eq!(key(&mut p, Key::Space), [] as [Value; 0], "Space opens nothing");
-	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.thread", "b")]);
 }
 
 #[test]
@@ -847,7 +842,7 @@ fn a_quiet_tray_at_rest_is_its_dots_and_takes_no_room() {
 
 #[test]
 fn without_cards_there_are_no_dots() {
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &[]);
+	let mut p = pane(&[]);
 	room(&mut p, 400.0);
 	assert!(dots(&p).is_empty());
 }
@@ -919,7 +914,7 @@ fn turning_quiet_folds_the_cards_once_settled_and_never_under_the_pointer() {
 }
 
 #[test]
-fn a_tray_no_longer_quiet_follows_the_main_agent_again() {
+fn a_tray_no_longer_quiet_shows_its_cards_whatever_the_main_agent_does() {
 	let mut p = quiet("waiting");
 	p.frame(json!([["set", "tray", {"quiet": false}], ["set", "a", {"status": "running"}]]));
 	p.sync();
@@ -930,12 +925,12 @@ fn a_tray_no_longer_quiet_follows_the_main_agent_again() {
 	p.frame(json!([["set", "tray", {"quiet": false}], ["set", "a", {"status": "running"}]]));
 	p.sync();
 	later(&mut p, tray::CARDS_IN_MS);
-	assert_eq!(tier(&p), "tier-dots", "working: its dots");
+	assert_eq!(tier(&p), "tier-full", "working too: no more dots while anything is live");
 }
 
 #[test]
 fn viewing_a_subagent_holds_the_cards_open_until_it_ends() {
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	let mut p = pane_with(json!({"role": "omp.tray", "quiet": true}), &FOUR);
 	room(&mut p, 400.0);
 	let editor = p.app.ui.focused();
 	assert_eq!(tier(&p), "tier-dots");
@@ -943,17 +938,12 @@ fn viewing_a_subagent_holds_the_cards_open_until_it_ends() {
 	assert_eq!(tier(&p), "tier-full", "viewing brings the cards in");
 	assert_eq!(p.app.ui.focused(), editor, "without taking the keyboard");
 	assert_eq!(viewed(&p).as_deref(), Some("c"));
-	main_is(&mut p, "waiting");
+	quiet_is(&mut p, false);
 	later(&mut p, tray::CARDS_IN_MS);
-	main_is(&mut p, "working");
+	quiet_is(&mut p, true);
 	later(&mut p, tray::CARDS_OUT_MS * 2.0);
-	p.frame(json!([["set", "tray", {"quiet": true}]]));
-	p.sync();
-	later(&mut p, tray::CARDS_OUT_MS * 2.0);
-	assert_eq!(tier(&p), "tier-full", "through main's turns and the tray turning quiet");
+	assert_eq!(tier(&p), "tier-full", "through the tray turning live and quiet again");
 	assert!(!header_shows(&mut p));
-	p.frame(json!([["set", "tray", {"quiet": false}]]));
-	p.sync();
 	unview(&mut p);
 	later(&mut p, tray::HOLD_MS - 1.0);
 	assert_eq!(tier(&p), "tier-full");
@@ -986,15 +976,16 @@ fn no_look(p: &mut Pane, id: &str) {
 }
 
 #[test]
-fn a_card_without_a_look_opens_on_a_click_and_never_expands() {
+fn a_card_without_a_look_unfolds_on_a_click_and_never_expands() {
 	let mut p = four();
 	no_look(&mut p, "b");
-	assert_eq!(click(&mut p, "b"), [act("tray.open", "b")], "no closer look asked for");
+	assert_eq!(click(&mut p, "b"), [act("tray.thread", "b")], "no closer look asked for");
 	assert_eq!(selected(&p).as_deref(), Some("b"));
 	assert!(!panel_open(&p));
-	// The click left the keyboard in the row, on the card it opened.
-	assert_eq!(key(&mut p, Key::Space), [] as [Value; 0], "Space asks for nothing");
+	bump(&mut p, 1);
+	key(&mut p, Key::Right);
 	assert_eq!(selected(&p).as_deref(), Some("b"));
+	assert_eq!(key(&mut p, Key::Space), [] as [Value; 0], "Space asks for nothing");
 	assert!(!panel_open(&p));
 }
 
@@ -1029,16 +1020,16 @@ fn hold(p: &mut Pane, el: NodeId) -> Option<(String, Vec<String>)> {
 }
 
 #[test]
-fn a_cards_menu_opens_it_and_stops_it_while_live_or_dismisses_it_once_settled() {
+fn a_cards_menu_opens_stops_kills_and_dismisses() {
 	let mut p = pane(&[("a", "running"), ("b", "done"), ("done", "done")]);
 	no_look(&mut p, "b");
 	let a = p.el("a").expect("card a");
 	let (node, acts) = hold(&mut p, a).expect("a live card's menu");
 	assert_eq!(node, "tray", "the tray's actions");
-	assert_eq!(acts, ["tray.open=a", "tray.stop=a"]);
+	assert_eq!(acts, ["tray.open=a", "agent.steer=a", "tray.stop=a", "tray.kill=a"]);
 	let b = p.el("b").expect("card b");
 	let (_, acts) = hold(&mut p, b).expect("a settled card's menu, look or not");
-	assert_eq!(acts, ["tray.open=b", "tray.dismiss=b"]);
+	assert_eq!(acts, ["tray.open=b", "tray.kill=b", "tray.dismiss=b"]);
 	let done = p.el("done").expect("the done card");
 	assert!(hold(&mut p, done).is_none(), "the done card's look lists its agents");
 	p.view.menu_chosen("tray", None, "tray.stop=a");
@@ -1267,7 +1258,7 @@ fn space_only_ever_looks_closer() {
 
 #[test]
 fn entering_the_dots_starts_on_the_first_dot_every_time() {
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	let mut p = four();
 	room(&mut p, tray::ROW_H - 1.0);
 	bump(&mut p, 1);
 	assert_eq!(tier(&p), "tier-dots");
@@ -1358,8 +1349,9 @@ fn a_sheet_omp_opens_from_the_tray_keeps_the_keyboard() {
 	room(&mut p, 400.0);
 	bump(&mut p, 1);
 	key(&mut p, Key::Right);
-	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "j")]);
-	// omp mounts its jobs sheet and focuses it in the same frame.
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.thread", "j")]);
+	// omp mounts its jobs sheet (a job without a tool card to unfold) and
+	// focuses it in the same frame.
 	p.frame(json!([
 		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
 			{"id": "sheet.q", "k": "input", "p": {"text": ""}},
@@ -1391,38 +1383,20 @@ fn a_sheet_omp_opens_from_the_tray_keeps_the_keyboard() {
 }
 
 #[test]
-fn switching_agents_from_the_row_keeps_the_keyboard_there() {
+fn unfolding_from_the_row_gives_the_keyboard_to_the_thread() {
 	let mut p = four();
 	room(&mut p, 400.0);
+	let editor = p.app.ui.focused();
 	bump(&mut p, 1);
 	key(&mut p, Key::Right);
-	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "b")]);
-	// omp switches the view: the viewing header, its composer and
-	// transcript change under the row.
-	view(&mut p, "b", &[]);
-	assert_eq!(p.app.ui.focused(), Some(strip(&p)), "the keyboard stays in the row");
-	assert_eq!(selected(&p).as_deref(), Some("b"), "on the card opened");
-	key(&mut p, Key::Right);
-	assert_eq!(key(&mut p, Key::Enter), [act("tray.open", "c")]);
-	p.frame(json!([["set", "n.focus.agent", {"text": "c"}]]));
-	p.sync();
-	p.sync();
-	later(&mut p, tray::REST_MS * 2.0);
-	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
+	assert_eq!(key(&mut p, Key::Enter), [act("tray.thread", "b")]);
+	assert_eq!(p.app.ui.focused(), editor, "the keyboard leaves the row");
+	// A click on a card without a look unfolds it too, from the row or not.
+	no_look(&mut p, "c");
+	bump(&mut p, 2);
+	assert_eq!(click(&mut p, "c"), [act("tray.thread", "c")]);
+	assert_ne!(p.app.ui.focused(), Some(strip(&p)));
 	assert_eq!(selected(&p).as_deref(), Some("c"));
-	// ←← in the row moves the selection; it never leaves it.
-	key(&mut p, Key::Left);
-	key(&mut p, Key::Left);
-	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
-	assert_eq!(selected(&p).as_deref(), Some("a"));
-	// A click on a card without a look opens it and takes the keyboard too
-	// (one on the page shown: three cards share the row).
-	no_look(&mut p, "b");
-	key(&mut p, Key::Tab);
-	assert_ne!(p.app.ui.focused(), Some(strip(&p)), "Tab goes to the composer");
-	assert_eq!(click(&mut p, "b"), [act("tray.open", "b")]);
-	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
-	assert_eq!(selected(&p).as_deref(), Some("b"));
 }
 
 #[test]
@@ -1448,7 +1422,7 @@ fn the_status_row_floats_above_the_tray_as_with_no_tray() {
 /// the dots in it, and the tray mounts them again in the next one.
 #[test]
 fn the_dots_come_back_after_omp_redraws_the_status_row_out_of_sight() {
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &FOUR);
+	let mut p = pane_with(json!({"role": "omp.tray", "quiet": true}), &FOUR);
 	room(&mut p, 400.0);
 	assert_eq!(dots(&p).len(), 4);
 	p.unseen = true;
@@ -1475,10 +1449,8 @@ fn the_dots_come_back_after_omp_redraws_the_status_row_out_of_sight() {
 /// place.
 #[test]
 fn a_waiting_agent_is_marked_apart_from_working_ones() {
-	let mut p = pane_with(json!({"role": "omp.tray", "main": "working"}), &[
-		("w", "running"),
-		("r", "running"),
-	]);
+	let mut p =
+		pane_with(json!({"role": "omp.tray", "quiet": true}), &[("w", "running"), ("r", "running")]);
 	p.frame(json!([["set", "w", {"waiting": true}]]));
 	p.sync();
 	room(&mut p, 400.0);
@@ -1503,4 +1475,323 @@ fn a_waiting_agent_is_marked_apart_from_working_ones() {
 		[(Some("w, waiting".to_owned()), true), (Some("r, running".to_owned()), false)],
 		"in card order"
 	);
+}
+
+/// A failed card `id` that says why (`omp.tray.why`) with buttons `acts`
+/// (label, click), as omp sends one.
+fn failing(id: &str, why: &str, acts: &[(&str, &str)]) -> Value {
+	let mut c = card(id, "failed");
+	let buttons: Vec<Value> = acts
+		.iter()
+		.enumerate()
+		.map(|(i, (label, click))| {
+			json!({"id": format!("{id}.b{i}"), "k": "button",
+				"p": {"text": label, "size": "sm", "actions": {"click": click}}})
+		})
+		.collect();
+	c["c"].as_array_mut().expect("children").extend([
+		json!({"id": format!("{id}.why"), "k": "text", "p": {"role": "omp.tray.why", "text": why}}),
+		json!({"id": format!("{id}.acts"), "k": "row", "p": {"role": "omp.tray.acts"}, "c": buttons}),
+	]);
+	c
+}
+
+/// Retry and Log, a failed card's buttons.
+fn retry_log(id: &str) -> [(String, String); 2] {
+	[("Retry".into(), format!("tray.retry={id}")), ("Log".into(), format!("tray.thread={id}"))]
+}
+
+/// A pane whose tray holds `cards` as given.
+fn fleet(cards: Vec<Value>) -> Pane {
+	let mut p = dock(
+		Pane::new(),
+		Some(json!({"id": "tray", "k": "col", "p": {"role": "omp.tray"}, "c": cards})),
+	);
+	room(&mut p, 400.0);
+	p
+}
+
+/// The shape (`data-g`) and word of the cards' heads, in card order.
+fn grammar(p: &Pane) -> Vec<(String, String)> {
+	let ui = &p.app.ui;
+	let shapes = ui
+		.query_all(".sf-tray-strip .sf-tray-g")
+		.expect("selector")
+		.into_iter()
+		.filter_map(|el| {
+			ui.attr(el, "data-g")
+				.and_then(|v| v.text())
+				.map(|s| s.into_owned())
+		});
+	let words = ui
+		.query_all(".sf-tray-strip .sf-tray-word")
+		.expect("selector")
+		.into_iter()
+		.map(|el| ui.text_content(el));
+	shapes.zip(words).collect()
+}
+
+/// The counts per state on the lane or line: each state's shape and count.
+fn counted(p: &Pane) -> Vec<(String, String)> {
+	let ui = &p.app.ui;
+	ui.query_all(".sf-tray-counts > [data-status]")
+		.expect("selector")
+		.into_iter()
+		.map(|el| {
+			let shape = ui
+				.children(el)
+				.first()
+				.and_then(|&g| ui.attr(g, "data-g"))
+				.and_then(|v| v.text());
+			(shape.map(|s| s.into_owned()).unwrap_or_default(), ui.text_content(el))
+		})
+		.collect()
+}
+
+#[test]
+fn a_cards_state_reads_as_a_shape_and_a_word() {
+	let mut p = fleet(vec![
+		card("y", "failed"),
+		card("q", "queued"),
+		card("z", "running"),
+		card("v", "done"),
+		card("s", "stopped"),
+	]);
+	// Only a pane elsewhere needs you.
+	p.away = vec![away(7, "Hub redesign", Some(false))];
+	p.sync();
+	let pairs: Vec<(&str, &str)> = [
+		("needs", "needs you"),
+		("failed", "failed"),
+		("queued", "queued"),
+		("running", "running"),
+		("done", "done"),
+		("stopped", "stopped"),
+	]
+	.into();
+	let got = grammar(&p);
+	assert_eq!(
+		got.iter()
+			.map(|(g, w)| (g.as_str(), w.as_str()))
+			.collect::<Vec<_>>(),
+		pairs
+	);
+}
+
+#[test]
+fn a_failed_cards_buttons_and_r_retry_it_and_a_or_d_are_typed() {
+	let y = retry_log("y");
+	let mut p = fleet(vec![
+		failing("y", "error[E0425] cpu.rs:652", &y.each_ref().map(|(l, c)| (l.as_str(), c.as_str()))),
+		card("z", "running"),
+	]);
+	let retry = p.el("y.b0").expect("button drawn");
+	p.click(retry);
+	p.sync();
+	let on = |id: &str, act: &str, value: &str| json!({"ev": "action", "id": id, "act": act, "value": value, "sf": "s1"});
+	assert_eq!(
+		events(&mut p),
+		[on("y.b0", "tray.retry", "y")],
+		"the button's own click, no closer look"
+	);
+	bump(&mut p, 1);
+	assert_eq!(key(&mut p, Key::Char('r')), [on("y.b0", "tray.retry", "y")]);
+	assert_eq!(
+		key(&mut p, Key::Char('a')),
+		[] as [Value; 0],
+		"omp's cards ask nothing: the letter is typed"
+	);
+	assert_eq!(key(&mut p, Key::Char('d')), [] as [Value; 0]);
+	key(&mut p, Key::Right);
+	assert_eq!(key(&mut p, Key::Char('r')), [] as [Value; 0], "nothing to retry");
+	let y = p.el("y").expect("card y");
+	let (_, acts) = hold(&mut p, y).expect("its menu");
+	assert_eq!(acts, ["tray.open=y", "tray.kill=y", "tray.dismiss=y"]);
+}
+
+#[test]
+fn a_press_the_row_scrolls_under_clicks_nothing() {
+	let cards: Vec<Value> = (0..8)
+		.map(|i| {
+			let id = format!("x{i}");
+			let acts = retry_log(&id);
+			failing(&id, "exit 1", &acts.each_ref().map(|(l, c)| (l.as_str(), c.as_str())))
+		})
+		.collect();
+	let mut p = fleet(cards);
+	let button = p.el("x0.b0").expect("button drawn");
+	let at = p.app.ui.rect(button).center();
+	p.press(at, 1);
+	let s = strip(&p);
+	p.app
+		.ui
+		.scroll_to(s, 120.0, 0.0, stencil_ui::ScrollBehavior::Instant);
+	p.sync();
+	p.release(at);
+	p.sync();
+	assert_eq!(events(&mut p), [] as [Value; 0]);
+}
+
+#[test]
+fn on_one_line_the_tray_is_an_urgency_bar() {
+	let x = retry_log("x");
+	let mut p = fleet(vec![
+		failing("x", "error[E0425] cpu.rs:652", &x.each_ref().map(|(l, c)| (l.as_str(), c.as_str()))),
+		card("y", "failed"),
+		card("z", "running"),
+		card("w", "running"),
+		card("v", "done"),
+	]);
+	room(&mut p, tray::ROW_H);
+	assert_eq!(tier(&p), "tier-row");
+	assert_eq!(selected(&p).as_deref(), Some("x"), "the most urgent");
+	let n = |shape: &str, count: &str| (shape.to_owned(), count.to_owned());
+	assert_eq!(counted(&p), [n("failed", "2"), n("running", "2"), n("done", "1")]);
+	let (retry, log) = (p.el("x.b0").expect("drawn"), p.el("x.b1").expect("drawn"));
+	assert!(p.app.ui.rect(retry).w > 0.0, "its first action on the line");
+	assert!(p.app.ui.rect(log).w <= 0.0, "the rest in its menu");
+}
+
+#[test]
+fn the_tape_opens_from_its_button_and_t() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	let tape = p.app.ui.query_all(".sf-tray-tape").expect("selector")[0];
+	p.click(tape);
+	p.sync();
+	assert_eq!(events(&mut p), [act("fleet.tape", "on")]);
+	bump(&mut p, 1);
+	assert_eq!(key(&mut p, Key::Char('t')), [act("fleet.tape", "on")]);
+}
+
+/// The "Kill? Press again" button over a card, if one shows.
+fn kill_guard(p: &Pane) -> Option<NodeId> {
+	p.app
+		.ui
+		.query_all(".sf-tray-kill")
+		.expect("selector")
+		.first()
+		.copied()
+}
+
+#[test]
+fn kill_takes_a_second_press_in_time() {
+	let mut p = four();
+	p.view.menu_chosen("tray", None, "tray.kill=a");
+	p.sync();
+	assert_eq!(events(&mut p), [] as [Value; 0], "the first press only asks again");
+	assert!(kill_guard(&p).is_some());
+	p.view.menu_chosen("tray", None, "tray.kill=a");
+	p.sync();
+	assert_eq!(events(&mut p), [act("tray.kill", "a")]);
+	assert!(kill_guard(&p).is_none());
+	// The guard's own button is the second press; past its time, it is gone.
+	p.view.menu_chosen("tray", None, "tray.kill=c");
+	p.sync();
+	let guard = kill_guard(&p).expect("guard drawn");
+	p.click(guard);
+	p.sync();
+	assert_eq!(events(&mut p), [act("tray.kill", "c")]);
+	p.view.menu_chosen("tray", None, "tray.kill=c");
+	p.sync();
+	later(&mut p, tray::KILL_MS);
+	assert!(kill_guard(&p).is_none());
+	p.view.menu_chosen("tray", None, "tray.kill=c");
+	p.sync();
+	assert_eq!(events(&mut p), [] as [Value; 0], "a late second press is a first one again");
+}
+
+/// A pane elsewhere that waits on the user (`approval`: what it asks).
+fn away(origin: u64, label: &str, approval: Option<bool>) -> Away {
+	Away {
+		origin,
+		failed: false,
+		session: "pi".into(),
+		label: label.into(),
+		detail: "Review 12 files".into(),
+		age: "3m".into(),
+		approval,
+	}
+}
+
+/// The cards from elsewhere, in order: their panes' keys.
+fn elsewhere(p: &Pane) -> Vec<String> {
+	let ui = &p.app.ui;
+	ui.children(strip(p))
+		.iter()
+		.filter_map(|&c| {
+			ui.attr(c, "data-away")
+				.and_then(|v| v.text())
+				.map(|s| s.into_owned())
+		})
+		.collect()
+}
+
+/// What the view asked the host to do in other panes since the last call.
+fn fleet_acts(p: &mut Pane) -> Vec<(u64, FleetAct)> {
+	p.view
+		.take()
+		.into_iter()
+		.filter_map(|o| match o {
+			Output::Fleet { origin, act } => Some((origin, act)),
+			_ => None,
+		})
+		.collect()
+}
+
+#[test]
+fn what_needs_you_elsewhere_leads_the_row_and_answers_through_the_host() {
+	let mut p =
+		pane_with(json!({"role": "omp.tray", "quiet": true}), &[("a", "done"), ("b", "done")]);
+	room(&mut p, 400.0);
+	assert_eq!(tier(&p), "tier-dots");
+	p.away = vec![
+		away(7, "Hub redesign", Some(true)),
+		away(9, "devbox", None),
+		// The tray's own card already, and the pane the view is in.
+		away(3, "a", None),
+		away(0, "here", None),
+	];
+	p.sync();
+	later(&mut p, tray::CARDS_IN_MS);
+	assert_eq!(tier(&p), "tier-full", "something live elsewhere brings the cards in");
+	assert_eq!(elsewhere(&p), ["7", "9"]);
+	assert_eq!(order(&p), ["a", "b"], "then the tray's own");
+	// The cards grow in from the dots.
+	later(&mut p, 400.0);
+	let buttons = p.app.ui.query_all(".sf-tray-act").expect("selector");
+	let labels: Vec<String> = buttons.iter().map(|&b| p.app.ui.text_content(b)).collect();
+	assert_eq!(labels, ["Allow once", "Deny", "Jump to pi"]);
+	p.click(buttons[0]);
+	p.sync();
+	assert_eq!(fleet_acts(&mut p), [(7, FleetAct::Allow { session: false })]);
+	p.click(buttons[2]);
+	p.sync();
+	assert_eq!(fleet_acts(&mut p), [(9, FleetAct::Jump)]);
+	// The keyboard: D denies, ⏎ goes there.
+	bump(&mut p, 1);
+	key(&mut p, Key::Home);
+	p.view.take();
+	p.key(Key::Char('d'));
+	p.sync();
+	assert_eq!(fleet_acts(&mut p), [(7, FleetAct::Deny)]);
+	p.key(Key::Enter);
+	p.sync();
+	assert_eq!(fleet_acts(&mut p), [(7, FleetAct::Jump)]);
+	// Its menu answers for the session too.
+	let first = p.app.ui.children(strip(&p))[0];
+	let (_, acts) = hold(&mut p, first).expect("its menu");
+	assert_eq!(acts, [
+		"fleet.allow=7:once",
+		"fleet.allow=7:session",
+		"fleet.deny=7",
+		"fleet.jump=7"
+	]);
+	p.view.menu_chosen("tray", None, "fleet.allow=7:session");
+	p.sync();
+	assert_eq!(fleet_acts(&mut p), [(7, FleetAct::Allow { session: true })]);
+	// Answered there, it goes.
+	p.away.clear();
+	p.sync();
+	assert!(elsewhere(&p).is_empty());
 }

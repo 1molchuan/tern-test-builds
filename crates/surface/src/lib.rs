@@ -95,6 +95,7 @@ mod dino;
 mod drag;
 pub mod find;
 mod flow;
+pub mod fleet;
 pub mod fold;
 pub mod haptic;
 mod hold;
@@ -106,6 +107,7 @@ pub mod kinds;
 mod page;
 pub mod props;
 mod rewind;
+pub mod tape;
 pub mod text;
 pub mod thoughts;
 pub mod tokens;
@@ -122,6 +124,7 @@ pub use self::{
 		editor::{Copied, Edited, Misspelling},
 		run::{Ran, RunId, Shell},
 	},
+	tray::{Away, Fleet, FleetAct},
 	view::{
 		Attachment, AttachmentKind, Chat, ChatWidth, Checkout, CopiedTable, Draft, Env, Hosts, Intro,
 		MarkdownAt, MenuItem, Output, Place, Pull, ReadId, Tags, View, Zoomed,
@@ -183,6 +186,8 @@ pub const SHEETS: &[Sheet] = &[
 	sheet!("omp-panels.css", "../styles/omp-panels.css"),
 	sheet!("omp-apps.css", "../styles/omp-apps.css"),
 	sheet!("omp-tray.css", "../styles/omp-tray.css"),
+	sheet!("omp-fleet.css", "../styles/omp-fleet.css"),
+	sheet!("omp-tape.css", "../styles/omp-tape.css"),
 	sheet!("omp-chat-reader.css", "../styles/omp-chat-reader.css"),
 	sheet!("omp-chat-spine.css", "../styles/omp-chat-spine.css"),
 	sheet!("omp-chat-console.css", "../styles/omp-chat-console.css"),

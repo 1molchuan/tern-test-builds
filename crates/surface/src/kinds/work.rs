@@ -35,12 +35,26 @@
 //! (`Node::nested_age_at`), so redraws for other props keep counting. The
 //! node's hover card opens over the row only ([`card_host`]), not over its
 //! children; the task then shows no `title` tooltip of its own.
+//!
+//! A status draws its fleet glyph ([`crate::fleet`]): `failed` ▲,
+//! `aborted` ■, `running` ● (pulsing), `done` ✓, `pending` ○; one at rest
+//! (`idle`, `parked`) a quiet ring.
+//!
+//! An unfolded agent (`open`, its thread) is `.open`: its row heads a card
+//! (the glyph becomes a pill with the state's word) over its children,
+//! omp's `omp.agent.tail` (`omp.agent.ev` rows by `state`), `.out` and
+//! `.acts` (buttons, each `[data-click]` with its click action's name, so
+//! the sheet puts Fold in the head and Kill… at the end). Kill… asks to be
+//! pressed again within [`KILL_GUARD_MS`] before its action goes
+//! (`.armed[data-confirm]`). A bumped `reveal` asks the host to scroll the
+//! row into view ([`Output::Reveal`]) and focuses it; Escape there folds
+//! the thread (its Fold button's action) and gives focus back.
 
 use std::collections::HashSet;
 
 use serde_json::Value;
 use stencil_i18n::tr;
-use stencil_term::{Kind, Node};
+use stencil_term::{Kind, Node, RevealAt};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, Key, NodeId, Tag, Ui,
@@ -49,11 +63,12 @@ use stencil_ui::{
 
 use crate::{
 	clock::{Format, Timer},
+	fleet::Status,
 	icons,
 	kinds::{chips, layout, meter},
 	props::Props,
 	text::{self, Span},
-	view::{self, Cx, FitWhen, LocalKey, Mounted, Pass, State, local_key},
+	view::{self, Cx, FitWhen, LocalKey, Mounted, Output, Pass, State, local_key},
 };
 
 /// Builds or patches a `checklist` or `agent`.
@@ -647,11 +662,25 @@ struct Agent {
 	collapsed:   bool,
 	/// The `collapsed` prop last seen.
 	prop:        Option<bool>,
+	/// Unfolded (`open`).
+	open:        bool,
+	/// The `reveal` prop last seen.
+	reveal:      Option<f64>,
+	/// Whether this draw's `reveal` is a new request.
+	revealing:   bool,
+	/// The thread's Fold button node and its click action.
+	fold:        Option<(String, String)>,
+	/// Where focus was before a reveal took it.
+	restore:     Option<NodeId>,
 }
 
 /// Statuses the row knows.
 const AGENT_STATUSES: &[&str] =
 	&["pending", "running", "done", "failed", "aborted", "idle", "parked"];
+
+/// How long a first press on an unfolded agent's Kill… waits for the
+/// second that kills (ms).
+pub const KILL_GUARD_MS: f64 = 3000.0;
 
 /// Builds or patches an agent row (see the module docs).
 fn agent<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
@@ -685,12 +714,23 @@ fn agent<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass)
 		cx.on(row, EventKind::PointerDown, move |st: &mut State, ui, ev| {
 			crate::agents::row_menu(st, ui, &key, row, ev);
 		});
-		let key = id;
+		let key = id.clone();
 		cx.on(row, EventKind::KeyDown, move |st: &mut State, ui, ev| {
 			if matches!(ev.key, Some(Key::Enter | Key::Space)) {
 				ev.prevent();
+				// Taken here: a host passing on what a thread leaves
+				// ([`thread_focused`]) must not send it to the program too.
+				ev.stop();
 				st.toggle(ui, &key);
+			} else if ev.key == Some(Key::Escape)
+				&& !(ev.mods.shift || ev.mods.alt || ev.mods.primary || ev.mods.secondary)
+			{
+				fold(st, ui, &key, ev);
 			}
+		});
+		let agent_el = m.el;
+		cx.on_capture(agent_el, EventKind::Click, move |_st: &mut State, ui, ev| {
+			guard_kill(ui, agent_el, ev);
 		});
 	}
 	if pass.props {
@@ -705,6 +745,134 @@ fn agent<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass)
 		cx.ui.toggle_class(kids, "sf-hidden", m.kids.is_empty());
 	}
 	m.slot = kids;
+	thread_buttons(cx, node, m);
+	let agent_el = m.el;
+	let s = m.state::<Agent>();
+	if std::mem::take(&mut s.revealing)
+		&& let Some(row) = s.row
+	{
+		let was = cx.ui.focused();
+		if was.is_none_or(|f| !cx.ui.inclusive_ancestors(f).any(|a| a == agent_el)) {
+			s.restore = was;
+		}
+		cx.st
+			.out
+			.push(Output::Reveal { id, span: None, at: RevealAt::Nearest });
+		cx.ui.focus(row);
+	}
+}
+
+/// Marks the buttons of an unfolded agent's `omp.agent.acts` with their
+/// click action's name (`data-click`) and
+/// keeps its Fold button for Escape.
+fn thread_buttons<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
+	let mut fold = None;
+	let surface = cx.surface;
+	let doc = surface.doc();
+	let groups = doc
+		.children(node)
+		.filter(|c| Props(c.props()).str("role") == Some("omp.agent.acts"));
+	for group in groups {
+		let mut stack: Vec<&Node> = doc.children(group).collect();
+		while let Some(b) = stack.pop() {
+			if b.kind() != Kind::Button {
+				stack.extend(doc.children(b));
+				continue;
+			}
+			let Some(act) = Props(b.props()).obj("actions").and_then(|a| a.str("click")) else {
+				continue;
+			};
+			let name = act.split_once('=').map_or(act, |(name, _)| name);
+			if let Some(el_) = cx.st.nodes.get(b.id()).map(|bm| bm.el) {
+				cx.ui.set_attr(el_, "data-click", name.to_owned());
+			}
+			if name == "agent.fold" {
+				fold = Some((b.id().to_owned(), act.to_owned()));
+			}
+		}
+	}
+	m.state::<Agent>().fold = fold;
+}
+
+/// Escape on unfolded agent `key`'s row: runs its Fold button's action and
+/// gives focus back to where a reveal took it from.
+fn fold<A: 'static>(st: &mut State, ui: &mut Ui<A>, key: &str, ev: &mut stencil_ui::Event) {
+	let Some(s) = st
+		.nodes
+		.get_mut(key)
+		.and_then(|m| m.state.as_mut())
+		.and_then(|s| s.downcast_mut::<Agent>())
+		.filter(|s| s.open)
+	else {
+		return;
+	};
+	let Some((button, act)) = s.fold.clone() else {
+		return;
+	};
+	let back = s.restore.take();
+	ev.prevent();
+	ev.stop();
+	view::run_action(st, ui, &button, &act, ev);
+	match back.filter(|&b| ui.contains(b) && ui.is_attached(b)) {
+		Some(back) => ui.focus(back),
+		// The host's own place for the keys (the pane) takes them back.
+		None => ui.blur(),
+	}
+}
+
+/// Whether keyboard focus is on the head of an unfolded agent in the view
+/// (a reveal put it there): the keys its row does not take go on to the
+/// program as from the composer, as the tray's do.
+pub fn thread_focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
+	let main = st.regions[0];
+	ui.focused().is_some_and(|f| {
+		ui.matches(f, ".sf-agent.open > .sf-agent-row") && ui.ancestors(f).any(|a| a == main)
+	})
+}
+
+/// A click on Kill… inside `agent` (not a nested agent's): the first arms
+/// it ("Kill? press again", [`KILL_GUARD_MS`]) and goes no further; a
+/// second while armed lets the click through to the button's action.
+fn guard_kill<A: HasUi>(ui: &mut Ui<A>, agent: NodeId, ev: &mut stencil_ui::Event) {
+	let Some(button) = ui.closest(ev.target, "[data-click='tray.kill']") else {
+		return;
+	};
+	if ui.closest(button, ".sf-agent") != Some(agent) {
+		return;
+	}
+	let now = ui.now;
+	let armed = ui
+		.attr(button, "data-armed")
+		.and_then(|v| v.text())
+		.and_then(|t| t.parse::<f64>().ok());
+	if armed.is_some_and(|at| now - at < KILL_GUARD_MS) {
+		disarm(ui, button);
+		return;
+	}
+	ev.stop();
+	ev.prevent();
+	let stamp = format!("{now}");
+	ui.set_attr(button, "data-armed", stamp.clone());
+	ui.set_attr(button, "data-confirm", tr!("work.kill_confirm").into_owned());
+	ui.add_class(button, "armed");
+	ui.after(KILL_GUARD_MS, move |app: &mut A| {
+		let ui = app.ui();
+		if ui.contains(button)
+			&& ui
+				.attr(button, "data-armed")
+				.and_then(|v| v.text())
+				.is_some_and(|v| *v == *stamp)
+		{
+			disarm(ui, button);
+		}
+	});
+}
+
+/// Takes the second-press ask off Kill….
+fn disarm<A: 'static>(ui: &mut Ui<A>, button: NodeId) {
+	ui.remove_attr(button, "data-armed");
+	ui.remove_attr(button, "data-confirm");
+	ui.remove_class(button, "armed");
 }
 
 /// Applies an agent's props.
@@ -737,33 +905,44 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 		return;
 	};
 	let collapsible = s.collapsible;
+	let open = p.flag("open");
+	s.open = open;
+	let reveal = p.num("reveal");
+	if reveal != s.reveal {
+		s.reveal = reveal;
+		// A restored thread shows where it is: only a bump moves the view.
+		s.revealing = !first && reveal.is_some();
+	}
 	let ui = &mut *cx.ui;
 	for st in AGENT_STATUSES {
 		ui.toggle_class(el_, &format!("st-{st}"), *st == status);
 	}
 	ui.toggle_class(el_, "collapsible", collapsible);
+	ui.toggle_class(el_, "open", open);
 	let depth = p.count("depth").unwrap_or(0).min(6);
 	ui.style(el_).var("--sf-depth", depth);
 	// Line 1.
 	ui.clear_children(row);
 	let g = el(ui, row, Tag::Span, "sf-agent-g");
 	ui.set_attr(g, "aria-hidden", "true");
-	match status {
-		"running" => {
-			el(ui, g, Tag::I, "live");
+	let fleet = Status::of_agent(status);
+	match fleet {
+		Some(fleet) => {
+			crate::fleet::glyph(ui, g, fleet);
 		},
-		"done" => {
-			chips::append_icon(ui, g, Icon::Check);
-		},
-		"failed" => {
-			chips::append_icon(ui, g, Icon::X);
-		},
-		"aborted" => {
-			chips::append_icon(ui, g, Icon::Slash);
-		},
-		_ => {
+		// At rest (idle, parked): a quiet ring.
+		None => {
 			el(ui, g, Tag::I, "hollow");
 		},
+	}
+	// Unfolded, the glyph is a pill with the state's word.
+	if open && let Some(fleet) = fleet {
+		let w = el(ui, g, Tag::Span, "w");
+		ui.append_text(w, &fleet.word());
+		ui.set_attr(g, "data-status", fleet.name());
+		ui.remove_attr(g, "aria-hidden");
+	} else {
+		ui.remove_attr(g, "data-status");
 	}
 	let name = p.str("name").unwrap_or_default();
 	let n = el(ui, row, Tag::Span, "sf-agent-name");
@@ -944,7 +1123,7 @@ fn agent_props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first
 	let ui = &mut *cx.ui;
 	// Accessibility.
 	ui.set_attr(row, "aria-label", format!("{name}, {status}"));
-	if collapsible {
+	if collapsible || open {
 		ui.set_attr(row, "role", "button");
 		ui.set_attr(row, "tabindex", "0");
 	} else {

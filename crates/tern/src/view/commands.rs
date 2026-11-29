@@ -788,6 +788,16 @@ define_commands! {
 		keywords: &["composer", "prompt", "external editor", "expand"],
 		localized_keywords: "core.command_keywords.edit_draft",
 	}],
+	/// Move the keyboard into the focused chat's glance, its tray of agents
+	/// and jobs ([`super::surface::focus_glance`]).
+	FocusGlance => [{
+		id: "focus_glance",
+		label: "Focus Glance",
+		localized: stencil_i18n::tr!("core.commands.focus_glance"),
+		icon: Icon::Activity,
+		keywords: &["tray", "fleet", "agents", "jobs", "subagents"],
+		localized_keywords: "core.command_keywords.focus_glance",
+	}],
 	/// Scroll one line up.
 	LineUp => [{
 		id: "scroll_line_up",
@@ -2318,6 +2328,8 @@ impl Command {
 			// The draft editor is open, or the focused pane's composer holds
 			// a draft.
 			Self::EditDraft => super::draft::available(app),
+			// The focused chat shows a tray with cards.
+			Self::FocusGlance => super::surface::has_glance(app),
 			// A browser block to inspect.
 			Self::InspectPage => super::browser::focused(app),
 			// Only hosts that open the pet's window.
@@ -2721,6 +2733,11 @@ impl Command {
 			Self::EditDraft => {
 				palette::close(app);
 				super::draft::toggle(app);
+				return;
+			},
+			Self::FocusGlance => {
+				palette::close(app);
+				super::surface::focus_glance(app);
 				return;
 			},
 			Self::OpenScrollback => open_scrollback(app),
