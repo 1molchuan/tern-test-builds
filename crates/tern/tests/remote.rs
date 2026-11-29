@@ -61,7 +61,10 @@ use stencil_tern::{
 };
 use stencil_window::{ClipboardData, Doc, Image};
 
-use crate::checkout;
+use crate::{
+	checkout,
+	structures::{one_session, session_names},
+};
 
 /// How long a wait for something a test expects gives it before failing.
 ///
@@ -808,31 +811,14 @@ fn a_phone_sees_every_windows_sessions_through_the_service_and_edits_them_in_pla
 	let server = serve(&dir, 0);
 	let spec = pinned(&dir, &server, None);
 	let window = |key: &str| Options { window: key.to_owned(), ..options(&dir, &dir.join("id_me")) };
-	let structure = |space: u64, name: &str| {
-		serde_json::json!({
-			"spaces": [{"id": space, "name": name}], "space": space,
-			"tabs": [{"id": space + 10, "space": space, "name": null, "root": {"Leaf": space + 20},
-				"focus": space + 20, "zoomed": false}],
-			"panes": [{"id": space + 20, "cwd": "/", "command": null}],
-		})
-	};
-	let names = |layout: Option<String>| -> Vec<String> {
-		let value: serde_json::Value =
-			serde_json::from_str(&layout.expect("a structure")).expect("reads");
-		value["spaces"]
-			.as_array()
-			.expect("sessions")
-			.iter()
-			.map(|space| space["name"].as_str().expect("a name").to_owned())
-			.collect()
-	};
+	let names = |layout: Option<String>| session_names(layout.as_deref());
 	let (first, _) = connect_with(&spec, &window("")).expect("window 1 logs in");
 	let (second, _) = connect_with(&spec, &window("2")).expect("window 2 logs in");
 	first
-		.swap_layout(0, structure(1, "one").to_string())
+		.swap_layout(0, one_session(1, "one").to_string())
 		.expect("window 1's goes in");
 	second
-		.swap_layout(0, structure(2, "two").to_string())
+		.swap_layout(0, one_session(2, "two").to_string())
 		.expect("window 2's goes in");
 
 	let (phone, welcome) =

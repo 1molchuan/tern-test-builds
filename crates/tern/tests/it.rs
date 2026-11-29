@@ -19,6 +19,7 @@ mod park_dodge;
 mod plugins;
 mod read_dwell;
 mod remote;
+mod structures;
 mod tab_faces;
 mod theme_marks;
 mod web;

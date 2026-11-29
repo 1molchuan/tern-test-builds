@@ -76,8 +76,18 @@ const REDIAL_FIRST: Duration = Duration::from_millis(500);
 const REDIAL_MOST: Duration = Duration::from_secs(5);
 
 thread_local! {
-	/// The address [`connect`] last dialled, which [`redial`] dials again.
-	static ADDRESS: RefCell<Option<String>> = const { RefCell::new(None) };
+	/// What [`connect`] last dialled, which [`redial`] dials again.
+	static DIALED: RefCell<Option<Dial>> = const { RefCell::new(None) };
+}
+
+/// Where and how [`connect`] reaches the daemon.
+#[derive(Clone, Debug)]
+pub struct Dial {
+	/// The daemon's WebSocket (`ws[s]://…/wire?token=…`).
+	pub url:   String,
+	/// The tab shows every window's sessions at once ([`Request::Hello`]'s
+	/// `every`): the phone client, in a phone's or tablet's browser.
+	pub every: bool,
 }
 
 /// The socket requests go out on.
@@ -138,6 +148,8 @@ struct Conn {
 	/// When the last message came (page milliseconds, `Date.now()`), else
 	/// when the connection started ([`watch`]).
 	heard:   Cell<f64>,
+	/// It asks to show every window ([`Dial::every`]).
+	every:   bool,
 }
 
 impl Conn {
@@ -173,7 +185,7 @@ impl Conn {
 			kind:     ClientKind::Window,
 			window:   String::new(),
 			fresh:    false,
-			every:    false,
+			every:    self.every,
 		};
 		Socket(self.socket.clone()).send(&hello);
 	}
@@ -211,7 +223,9 @@ impl Conn {
 					room,
 				}),
 			) => {
-				let shared = Arc::new(Shared::new(Socket(self.socket.clone())));
+				let mut shared = Shared::new(Socket(self.socket.clone()));
+				shared.every = self.every;
+				let shared = Arc::new(shared);
 				shared.welcomed(conn, version, room);
 				let welcome = Welcome { ids, layout, identity, conn, build, version, plugins, window };
 				self.screens(panes, shared, welcome);
@@ -274,18 +288,19 @@ impl Conn {
 	}
 }
 
-/// Opens the daemon's WebSocket at `url` (`ws[s]://…/wire?token=…`) and
-/// shakes hands as a window: the welcome and every pane's screen arrive
-/// before this resolves; scrollback and output follow as they come.
+/// Opens the daemon's WebSocket `dial` names and shakes hands as a window
+/// (one showing every window when it asks).
+///
+/// The welcome and every pane's screen arrive before this resolves;
+/// scrollback and output follow as they come.
 ///
 /// # Errors
 /// When the address is malformed, nothing answers, the daemon refuses this
 /// window, or the handshake breaks or stalls.
 #[expect(clippy::future_not_send, reason = "the socket is a JS object of the page's thread")]
 #[tracing::instrument(level = "debug", skip_all, name = "websocket_connect")]
-pub async fn connect(url: &str) -> Result<(Client, Welcome), String> {
-	ADDRESS.with_borrow_mut(|address| *address = Some(url.to_owned()));
-	let socket = WebSocket::new(url).map_err(|e| describe(&e))?;
+pub async fn connect(dial: Dial) -> Result<(Client, Welcome), String> {
+	let socket = WebSocket::new(&dial.url).map_err(|e| describe(&e))?;
 	socket.set_binary_type(BinaryType::Arraybuffer);
 	let started = js_sys::Date::now();
 	let conn = Rc::new(Conn {
@@ -294,7 +309,9 @@ pub async fn connect(url: &str) -> Result<(Client, Welcome), String> {
 		settle: RefCell::new(None),
 		outcome: RefCell::new(None),
 		heard: Cell::new(started),
+		every: dial.every,
 	});
+	DIALED.with_borrow_mut(|dialed| *dialed = Some(dial));
 	let settled = Promise::new(&mut |resolve, _reject| {
 		*conn.settle.borrow_mut() = Some(resolve);
 	});
@@ -370,7 +387,7 @@ fn listen(conn: &Rc<Conn>) {
 /// the receiver, with `wake`.
 pub(crate) fn redial(wake: Wake) -> Receiver<(Client, Welcome)> {
 	let (tx, rx) = flume::unbounded();
-	let Some(url) = ADDRESS.with_borrow(Clone::clone) else {
+	let Some(dial) = DIALED.with_borrow(Clone::clone) else {
 		return rx;
 	};
 	wasm_bindgen_futures::spawn_local(tracing::Instrument::instrument(
@@ -378,7 +395,7 @@ pub(crate) fn redial(wake: Wake) -> Receiver<(Client, Welcome)> {
 			let mut delay = REDIAL_FIRST;
 			loop {
 				sleep(delay).await;
-				if let Ok(attached) = connect(&url).await {
+				if let Ok(attached) = connect(dial.clone()).await {
 					match tx.send(attached) {
 						Ok(()) => {
 							wake.wake();

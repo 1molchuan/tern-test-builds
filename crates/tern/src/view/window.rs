@@ -961,13 +961,6 @@ impl Doc for Tern {
 		self.session.enable_relaunch();
 	}
 
-	// A phone's or tablet's browser gets the phone client's shell and
-	// software-keyboard rules, as the iOS app does.
-	#[cfg(wasm)]
-	fn attached(&mut self, host: &mut Host) {
-		super::phone::touch_first(self, host.touch_first());
-	}
-
 	fn waker(&mut self, wake: Wake) {
 		let woken = Woken::new(wake, self.wakes.woken.take());
 		self.session.set_woken(woken.clone());

@@ -463,7 +463,7 @@ pub use system::{
 };
 pub use text_input::{EditMenu, TextField, TextFieldFrame, TextInput, TextLine};
 #[cfg(wasm)]
-pub use web::{Host, Mount, Proxy};
+pub use web::{Host, Mount, Proxy, touch_first};
 #[cfg(feature = "webview-drive")]
 pub use webcall::{
 	DialogKind, DownloadState, ImageEncoding, PointerAction, WebAnswer, WebCall, WebCookie, WebEdit,

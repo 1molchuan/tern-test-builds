@@ -74,7 +74,8 @@
 //! structure holds hears which keys windows show
 //! ([`script::Script::check_window`]).
 //!
-//! A phone shows every window at once instead (the hello's `every`,
+//! A phone (the app, or the web client in a phone's or tablet's browser)
+//! shows every window at once instead (the hello's `every`,
 //! [`wire::EVERY_LEVEL`]): it is welcomed with every window key's
 //! structure put together (each key's sessions and tabs, the quick
 //! terminal's and cloud jobs' left out) and hears every window key's

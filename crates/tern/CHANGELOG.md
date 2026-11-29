@@ -26,7 +26,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
-- The phone shows every session and tab of a computer at once, from all of its windows, instead of only one window's (once the computer runs this version too)
+- The phone, and Tern in a phone's or tablet's browser, show every session and tab of a computer at once, from all of its windows, instead of only one window's (once the computer runs this version too)
 
 #### omp & agent chats
 

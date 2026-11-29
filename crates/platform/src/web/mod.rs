@@ -78,6 +78,7 @@ mod webview {
 use std::rc::Rc;
 
 pub use host::{Host, Proxy};
+pub use shared::touch_first;
 use shared::{INPUT_FONT_MIN, Shared};
 use web_sys::HtmlCanvasElement;
 

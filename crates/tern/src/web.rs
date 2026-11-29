@@ -9,10 +9,20 @@
 //! directories and the listings pickers browse are the daemon's machine's,
 //! and its settings live in the page's local storage. Its fonts beyond the
 //! ones built in are the daemon's machine's too ([`fonts`]).
+//!
+//! In a phone's or tablet's browser (touch-first) the tab is the phone
+//! client, as the iOS app is: the phone shell and software-keyboard rules,
+//! and every window's sessions of the machine at once rather than the first
+//! window's.
 
 pub mod fonts;
 
-use crate::{daemon::websocket, session::Session, settings::Settings, view::Tern};
+use crate::{
+	daemon::websocket::{self, Dial},
+	session::Session,
+	settings::Settings,
+	view::{Tern, phone},
+};
 
 /// Tern's web boot (`#[app(web_boot)]`, [`crate::view::app`]): connects to
 /// the daemon at the page's one argument, its address
@@ -28,10 +38,13 @@ pub async fn boot(args: Vec<String>) -> Result<Tern, String> {
 	let [url] = args.as_slice() else {
 		return Err(String::from("expected the daemon's address (ws[s]://…/wire?token=…)"));
 	};
-	let (client, welcome) = websocket::connect(url).await?;
+	let touch_first = stencil_platform::touch_first();
+	let dial = Dial { url: url.clone(), every: touch_first };
+	let (client, welcome) = websocket::connect(dial).await?;
 	let mut session = Session::new(Settings::load(), crate::session::home_dir(), false);
 	session.attach(client, welcome);
 	let mut app = Tern::new(session);
+	phone::touch_first(&mut app, touch_first);
 	fonts::attach(&mut app, url);
 	Ok(app)
 }

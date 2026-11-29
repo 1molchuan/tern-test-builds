@@ -24,7 +24,10 @@ use stencil_tern::daemon::{
 	wire::{self, ClientKind, Reply, Request, Spawn},
 };
 
-use crate::checkout;
+use crate::{
+	checkout,
+	structures::{one_session, session_names},
+};
 
 /// The token the server is started with.
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -563,6 +566,35 @@ fn a_wire_client_over_the_websocket_is_a_window() {
 			_ => {},
 		}
 	}
+}
+
+/// A tab in a phone's or tablet's browser asks for every window: through
+/// the WebSocket it is welcomed with every window's sessions together.
+#[test]
+fn a_wire_client_asking_for_every_window_is_welcomed_with_every_windows_sessions() {
+	let d = daemon("every");
+	let (first, _) = connect(&d.socket);
+	let (second, _) = Client::connect_as(&d.socket, ClientKind::Window, "2").expect("window 2");
+	first
+		.swap_layout(0, one_session(1, "one").to_string())
+		.expect("window 1's goes in");
+	second
+		.swap_layout(0, one_session(2, "two").to_string())
+		.expect("window 2's goes in");
+	let w = web(&d.socket);
+	let mut browser = Socket::open(&w.addr, &format!("/wire?token={TOKEN}"), "").expect("upgrades");
+	browser.send_wire(&Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+		every:    true,
+	});
+	let Reply::Welcome { layout, .. } = browser.next_reply() else {
+		panic!("the daemon welcomes the browser first");
+	};
+	assert_eq!(session_names(layout.as_deref()), ["one", "two"]);
 }
 
 #[test]

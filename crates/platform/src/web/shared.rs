@@ -41,7 +41,18 @@ pub const REDUCE_TRANSPARENCY_QUERY: &str = "(prefers-reduced-transparency: redu
 /// Media query for the preference for higher contrast.
 pub const INCREASE_CONTRAST_QUERY: &str = "(prefers-contrast: more)";
 /// Media query for a touch-first device: its primary pointer is a finger.
-pub const TOUCH_FIRST_QUERY: &str = "(pointer: coarse)";
+const TOUCH_FIRST_QUERY: &str = "(pointer: coarse)";
+
+/// Whether the page runs on a touch-first device, such as a phone's or a
+/// tablet's browser: `pointer: coarse` (its primary pointer is a finger).
+///
+/// It needs no [`Host`](super::Host): a web boot asks before there is one.
+pub fn touch_first() -> bool {
+	web_sys::window()
+		.and_then(|window| window.match_media(TOUCH_FIRST_QUERY).ok().flatten())
+		.is_some_and(|list| list.matches())
+}
+
 /// Smallest font size (CSS px) of the text-input element: iOS Safari zooms
 /// the page into a focused field whose text is smaller.
 pub const INPUT_FONT_MIN: f64 = 16.0;
