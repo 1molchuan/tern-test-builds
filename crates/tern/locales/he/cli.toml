@@ -29,7 +29,7 @@ arguments_must_be_utf8 = "tern acp: טיעונים חייבים להיות UTF-8
 no_home_directory = "tern acp: אין ספריית בית כדי לשמור על סוכנים"
 handoff_gone = "tern acp: המסירה של המזלג הזה נעלמה, מזלג שוב"
 tern_acp = "tern acp: {error}"
-tern_acp_no_agent_named_settings_agents = "tern acp: לא סוכן בשם {id} (הסכמי □ סוכנים)"
+tern_acp_no_agent_named_settings_agents = "tern acp: אין סוכן בשם {id} (הגדרות › סוכנים)"
 tern_acp_s_chat_needs_a_tern = "tern acp: {name}השיחה של צריך Tern Pane (Not into tmuxמסך או zellij)"
 tern_acp_has_no_interface_of_its = "tern acp: {name} אין לו ממשק משלו."
 tern_acp_no_working_directory = "tern acp: אין ספריה עובדת: {error}"
@@ -351,9 +351,9 @@ pane_not_found = "לא נמצא מסך"
 ratio_must_be_between_zero_and_one = "היחס חייב להיות בין 0 ל-1"
 
 [cli.plugins_mod]
-nothing_handles_here = "שום דבר לא מטפל □{act}□ כאן"
+nothing_handles_here = "שום דבר לא מטפל ב־״{act}״ כאן"
 canvas_action_must_be_an_object = "פעולת הקנבס חייבת להיות אובייקט"
-nothing_handles_here_2 = "שום דבר לא מטפל □{value_1}□ כאן"
+nothing_handles_here_2 = "שום דבר לא מטפל ב־״{value_1}״ כאן"
 
 [cli.plugins_ops_actions]
 new_block = "חדש {value_1} בלוק"
