@@ -981,7 +981,7 @@ impl Worker {
 			if !gl.get_program_link_status(program) {
 				let log = gl.get_program_info_log(program);
 				gl.delete_program(program);
-				return Err(Error::Gpu(stencil_i18n::tr!("error.pipeline_link_failed", detail = job.label, log = log.to_string())));
+				return Err(Error::Gpu(stencil_i18n::tr!("error.pipeline_link_failed", detail = &job.label, log = &log)));
 			}
 			Ok(program)
 		}

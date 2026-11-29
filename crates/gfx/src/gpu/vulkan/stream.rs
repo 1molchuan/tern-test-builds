@@ -225,7 +225,7 @@ impl backend::Stream for Stream {
 		let region = self.region()?;
 		let base = region as u64 * self.stride;
 		let Some(mapped) = self.ring.allocation.mapped else {
-			return Err(Error::Gpu(stencil_i18n::tr!("error.stream_memory_not_mapped_2", detail = self.label)));
+			return Err(Error::Gpu(stencil_i18n::tr!("error.stream_memory_not_mapped_2", detail = &self.label)));
 		};
 		// SAFETY: the region lies inside the buffer, which is mapped whole, and
 		// no submitted work reads it; only this stream writes it.
