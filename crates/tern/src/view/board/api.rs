@@ -325,7 +325,9 @@ fn apply(
 			board.remove_lane(at);
 			Ok(json!(true))
 		},
-		_ => Err(tr!("blocks.board.unknown_board_operation_op", op = stencil_i18n::Arg::display(&op))),
+		_ => {
+			Err(tr!("blocks.board.unknown_board_operation_op", op = stencil_i18n::Arg::display(&op)))
+		},
 	}
 }
 

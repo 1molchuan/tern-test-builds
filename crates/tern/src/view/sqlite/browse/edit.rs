@@ -602,7 +602,9 @@ fn write_in(app: &mut Tern, id: u64, at: usize, writes: Vec<Write>, done: Option
 fn short(value: &Value) -> String {
 	match value {
 		Value::Null => String::from("NULL"),
-		Value::Blob(b) => tr!("sqlite.browse_edit.a_value_byte_blob", value = stencil_i18n::Arg::display(&(b.len()))),
+		Value::Blob(b) => {
+			tr!("sqlite.browse_edit.a_value_byte_blob", value = stencil_i18n::Arg::display(&(b.len())))
+		},
 		v => {
 			let text = v.text();
 			let cut = super::model::truncated(text, 40);

@@ -664,7 +664,9 @@ fn sync(app: &mut Tern) {
 	};
 	app.ui.set_text(n.busy, &busy);
 	let left_text = match (&phase, &app.desktop.pair.code) {
-		(Phase::Showing, Some(code)) => stencil_i18n::tr!("files_carly.pair_sheet.expires_in_time", time = left(code, now(app))),
+		(Phase::Showing, Some(code)) => {
+			stencil_i18n::tr!("files_carly.pair_sheet.expires_in_time", time = left(code, now(app)))
+		},
 		(Phase::Expired, _) => stencil_i18n::tr!("files_carly.pair_sheet.expired").into_owned(),
 		(Phase::Paired, _) => stencil_i18n::tr!("files_carly.pair_sheet.paired").into_owned(),
 		_ => String::new(),

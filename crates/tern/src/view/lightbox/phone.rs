@@ -294,8 +294,12 @@ pub(super) fn diagram_title(source: &str) -> String {
 	let title = match kind {
 		"flowchart" | "graph" => stencil_i18n::tr!("files_carly.lightbox_phone.flowchart"),
 		"sequenceDiagram" => stencil_i18n::tr!("files_carly.lightbox_phone.sequence_diagram"),
-		"classDiagram" | "classDiagram-v2" => stencil_i18n::tr!("files_carly.lightbox_phone.class_diagram"),
-		"stateDiagram" | "stateDiagram-v2" => stencil_i18n::tr!("files_carly.lightbox_phone.state_diagram"),
+		"classDiagram" | "classDiagram-v2" => {
+			stencil_i18n::tr!("files_carly.lightbox_phone.class_diagram")
+		},
+		"stateDiagram" | "stateDiagram-v2" => {
+			stencil_i18n::tr!("files_carly.lightbox_phone.state_diagram")
+		},
 		"erDiagram" => stencil_i18n::tr!("files_carly.lightbox_phone.entity_relationships"),
 		"gantt" => stencil_i18n::tr!("files_carly.lightbox_phone.gantt_chart"),
 		"pie" => stencil_i18n::tr!("files_carly.lightbox_phone.pie_chart"),

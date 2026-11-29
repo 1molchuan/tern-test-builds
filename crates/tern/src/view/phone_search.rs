@@ -97,10 +97,18 @@ fn renamed(
 	command: Command,
 ) -> Option<(std::borrow::Cow<'static, str>, std::borrow::Cow<'static, str>)> {
 	match command {
-		Command::SplitRight | Command::SplitDown => Some((tr!("phone.search.add_pane_to_this_tab"), tr!("phone.search.split"))),
-		Command::Pip => Some((tr!("phone.search.watch_in_corner"), tr!("phone.search.picture_in_picture"))),
-		Command::ParkedPanes => Some((tr!("phone.search.parked_for_later"), tr!("phone.search.parked_panes"))),
-		Command::MissionControl | Command::Peek => Some((tr!("phone.search.show_tabs_as_cards"), tr!("phone.search.overview"))),
+		Command::SplitRight | Command::SplitDown => {
+			Some((tr!("phone.search.add_pane_to_this_tab"), tr!("phone.search.split")))
+		},
+		Command::Pip => {
+			Some((tr!("phone.search.watch_in_corner"), tr!("phone.search.picture_in_picture")))
+		},
+		Command::ParkedPanes => {
+			Some((tr!("phone.search.parked_for_later"), tr!("phone.search.parked_panes")))
+		},
+		Command::MissionControl | Command::Peek => {
+			Some((tr!("phone.search.show_tabs_as_cards"), tr!("phone.search.overview")))
+		},
 		Command::Inbox => Some((tr!("phone.search.needs_you"), tr!("phone.search.inbox"))),
 		_ => None,
 	}

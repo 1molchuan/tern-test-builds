@@ -867,7 +867,9 @@ mod fetcher {
 			let outcome = match self.run.as_ref()?.try_recv() {
 				Ok(outcome) => outcome,
 				Err(TryRecvError::Empty) => return None,
-				Err(TryRecvError::Disconnected) => Err(stencil_i18n::tr!("cli.usage.omp_usage_stopped").into_owned()),
+				Err(TryRecvError::Disconnected) => {
+					Err(stencil_i18n::tr!("cli.usage.omp_usage_stopped").into_owned())
+				},
 			};
 			self.run = None;
 			Some(outcome)

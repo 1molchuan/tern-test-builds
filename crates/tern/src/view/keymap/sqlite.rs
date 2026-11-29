@@ -159,7 +159,9 @@ impl Chord {
 			Self::Write => stencil_i18n::tr!("files_carly.keymap_sqlite.write_changes"),
 			Self::Revert => stencil_i18n::tr!("files_carly.keymap_sqlite.revert_changes"),
 			Self::Undo => stencil_i18n::tr!("files_carly.keymap_sqlite.undo_last_change"),
-			Self::Area(Area::Structure) => stencil_i18n::tr!("files_carly.keymap_sqlite.show_database_structure"),
+			Self::Area(Area::Structure) => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite.show_database_structure")
+			},
 			Self::Area(Area::Browse) => stencil_i18n::tr!("files_carly.keymap_sqlite.browse_data"),
 			Self::Area(Area::Execute) => stencil_i18n::tr!("files_carly.keymap_sqlite.execute_sql"),
 			Self::Area(Area::Pragmas) => stencil_i18n::tr!("files_carly.keymap_sqlite.edit_pragmas"),

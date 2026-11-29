@@ -119,10 +119,16 @@ impl Kind {
 		self,
 	) -> Option<(Icon, std::borrow::Cow<'static, str>, std::borrow::Cow<'static, str>)> {
 		match self {
-			Self::Branches => Some((Icon::Plus, tr!("git.refs.new_branch"), tr!("git.refs.new_branch"))),
-			Self::Remotes => Some((Icon::Plus, tr!("git.refs.add_remote"), tr!("git.refs.add_remote"))),
+			Self::Branches => {
+				Some((Icon::Plus, tr!("git.refs.new_branch"), tr!("git.refs.new_branch")))
+			},
+			Self::Remotes => {
+				Some((Icon::Plus, tr!("git.refs.add_remote"), tr!("git.refs.add_remote")))
+			},
 			Self::Tags => Some((Icon::Plus, tr!("git.refs.new_tag"), tr!("git.refs.new_tag_at_head"))),
-			Self::Stashes => Some((Icon::Plus, tr!("git.refs.stash_changes"), tr!("git.refs.stash_changes"))),
+			Self::Stashes => {
+				Some((Icon::Plus, tr!("git.refs.stash_changes"), tr!("git.refs.stash_changes")))
+			},
 			Self::Worktrees | Self::Submodules => None,
 		}
 	}

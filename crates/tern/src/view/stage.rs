@@ -3599,18 +3599,15 @@ fn sync_head(
 		None if pane.procs().is_some() => tr!("stage.stage.task_manager_block").into_owned(),
 		None if pane.screen().is_some() => tr!("stage.stage.screen_block").into_owned(),
 		None if pane.git().is_some() => tr!("stage.stage.git_block").into_owned(),
-		None if pane.sqlite().is_some() => tr!(
-			"stage.stage.sqlite_block",
-			head_title = head.title.as_str(),
-		),
-		None if pane.notebook().is_some() => tr!(
-			"stage.stage.notebook_block",
-			head_title = head.title.as_str(),
-		),
-		None if pane.profile().is_some() => tr!(
-			"stage.stage.profile_block",
-			head_title = head.title.as_str(),
-		),
+		None if pane.sqlite().is_some() => {
+			tr!("stage.stage.sqlite_block", head_title = head.title.as_str(),)
+		},
+		None if pane.notebook().is_some() => {
+			tr!("stage.stage.notebook_block", head_title = head.title.as_str(),)
+		},
+		None if pane.profile().is_some() => {
+			tr!("stage.stage.profile_block", head_title = head.title.as_str(),)
+		},
 		None if pane.is_carly() => tr!("stage.stage.carly_block").into_owned(),
 		None if pane.is_chooser() => tr!("stage.stage.block_chooser").into_owned(),
 		None if head.agent => tr!("stage.stage.agent_block").into_owned(),

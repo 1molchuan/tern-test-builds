@@ -230,11 +230,10 @@ pub(super) fn stamp(
 			};
 			Ok(Bytes::from(hello.encode()))
 		},
-		_ if !*greeted => {
-			Err(io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!(
-				"daemon.remote_serve_proxy.request_before_hello",
-			).into_owned()))
-		},
+		_ if !*greeted => Err(io::Error::new(
+			io::ErrorKind::InvalidData,
+			stencil_i18n::tr!("daemon.remote_serve_proxy.request_before_hello",).into_owned(),
+		)),
 		_ => Ok(payload),
 	}
 }

@@ -87,7 +87,9 @@ impl Item {
 			HostState::Failed(error) | HostState::Reconnecting { error, .. } if !error.is_empty() => {
 				sentence(error)
 			},
-			HostState::Verify(_) => stencil_i18n::tr!("prefs.host.new_key_check_it_before_connecting").into_owned(),
+			HostState::Verify(_) => {
+				stencil_i18n::tr!("prefs.host.new_key_check_it_before_connecting").into_owned()
+			},
 			HostState::Connected => self
 				.identity
 				.clone()

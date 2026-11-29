@@ -137,7 +137,9 @@ fn picked(app: &mut Tern, pane: u64, source: PickSource, result: &DialogResult) 
 			super::touch::haptic(app, Haptic::Success);
 		},
 		Some((name, Err(why))) => failed(app, &name, &why.to_string()),
-		Some((name, Ok(None))) if source != PickSource::Files => failed(app, &name, &tr!("stage.attach.unsupported_picture")),
+		Some((name, Ok(None))) if source != PickSource::Files => {
+			failed(app, &name, &tr!("stage.attach.unsupported_picture"))
+		},
 		_ => files(app, pane, paths, blobs),
 	}
 }

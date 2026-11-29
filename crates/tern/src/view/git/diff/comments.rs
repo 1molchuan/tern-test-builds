@@ -157,7 +157,9 @@ fn open(app: &mut Tern, id: u64, target: Target, editing: Option<(u64, String)>)
 			tr!("git.diff_comments.edit_comment_lines", lines = &lines),
 			tr!("git.diff_comments.save"),
 		),
-		None => (tr!("git.diff_comments.comment_lines", lines = &lines), tr!("git.diff_comments.comment")),
+		None => {
+			(tr!("git.diff_comments.comment_lines", lines = &lines), tr!("git.diff_comments.comment"))
+		},
 	};
 	let file = fmt::split_path(&owner.0).1.to_owned();
 	let ui = &mut app.ui;

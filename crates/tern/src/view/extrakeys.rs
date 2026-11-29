@@ -650,7 +650,9 @@ fn label(look: Look, i: usize) -> String {
 			)
 		},
 		_ if i == CTRL && look.locked => tr!("phone.extrakeys.control_locked").into_owned(),
-		_ if history_on(look, i) => tr!("phone.extrakeys.hold_for_history", key = crate::i18n::t(ROW[i].name)),
+		_ if history_on(look, i) => {
+			tr!("phone.extrakeys.hold_for_history", key = crate::i18n::t(ROW[i].name))
+		},
 		_ => crate::i18n::t(ROW[i].name).into_owned(),
 	}
 }

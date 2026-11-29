@@ -636,7 +636,9 @@ fn keys(ui: &mut Ui<Tern>, id: u64, d: &EditTable, body: NodeId) {
 				continue;
 			};
 			let label = match c {
-				Constraint::PrimaryKey(_) => tr!("sqlite.dialogs_edit_table_phone.primary_key").into_owned(),
+				Constraint::PrimaryKey(_) => {
+					tr!("sqlite.dialogs_edit_table_phone.primary_key").into_owned()
+				},
 				Constraint::Unique(_) => tr!("sqlite.dialogs_edit_table_phone.unique").into_owned(),
 				Constraint::ForeignKey(fk) => format!("→ {}", fk.table),
 				Constraint::Check(_) => tr!("sqlite.dialogs_edit_table_phone.check").into_owned(),
@@ -1101,7 +1103,9 @@ fn confirm_rebuild(app: &mut Tern, id: u64, table: &str, rows: Option<u64>) {
 	};
 	let copied = match rows {
 		Some(1) => tr!("sqlite.dialogs_edit_table_phone.1_row_copied").into_owned(),
-		Some(n) => tr!("sqlite.dialogs_edit_table_phone.n_rows_copied", n = stencil_i18n::Arg::display(&n)),
+		Some(n) => {
+			tr!("sqlite.dialogs_edit_table_phone.n_rows_copied", n = stencil_i18n::Arg::display(&n))
+		},
 		None => tr!("sqlite.dialogs_edit_table_phone.its_rows_copied").into_owned(),
 	};
 	let sql = d.model.sql();

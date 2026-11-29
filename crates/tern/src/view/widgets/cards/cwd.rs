@@ -642,7 +642,9 @@ fn contents(read: &Read, dir: &Path, now: Timestamp) -> Contents {
 		(false, _) => None,
 		(true, 0) => Some(tr!("widgets.cards_cwd.empty_folder").into_owned()),
 		(true, 1) => Some(tr!("widgets.cards_cwd.only_1_hidden_item").into_owned()),
-		(true, n) => Some(tr!("widgets.cards_cwd.only_hidden_items", n = stencil_i18n::Arg::display(&n))),
+		(true, n) => {
+			Some(tr!("widgets.cards_cwd.only_hidden_items", n = stencil_i18n::Arg::display(&n)))
+		},
 	};
 	let recent = peek
 		.recent

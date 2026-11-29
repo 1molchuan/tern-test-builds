@@ -222,14 +222,20 @@ impl Chord {
 		match self {
 			Self::Up => stencil_i18n::tr!("files_carly.keymap_board.select_card_above"),
 			Self::Down => stencil_i18n::tr!("files_carly.keymap_board.select_card_below"),
-			Self::Left => stencil_i18n::tr!("files_carly.keymap_board.select_card_in_the_previous_lane"),
+			Self::Left => {
+				stencil_i18n::tr!("files_carly.keymap_board.select_card_in_the_previous_lane")
+			},
 			Self::Right => stencil_i18n::tr!("files_carly.keymap_board.select_card_in_the_next_lane"),
 			Self::First => stencil_i18n::tr!("files_carly.keymap_board.select_first_card"),
 			Self::Last => stencil_i18n::tr!("files_carly.keymap_board.select_last_card"),
 			Self::MoveUp => stencil_i18n::tr!("files_carly.keymap_board.move_card_up"),
 			Self::MoveDown => stencil_i18n::tr!("files_carly.keymap_board.move_card_down"),
-			Self::MoveLeft => stencil_i18n::tr!("files_carly.keymap_board.move_card_to_the_previous_lane"),
-			Self::MoveRight => stencil_i18n::tr!("files_carly.keymap_board.move_card_to_the_next_lane"),
+			Self::MoveLeft => {
+				stencil_i18n::tr!("files_carly.keymap_board.move_card_to_the_previous_lane")
+			},
+			Self::MoveRight => {
+				stencil_i18n::tr!("files_carly.keymap_board.move_card_to_the_next_lane")
+			},
 			Self::Toggle => stencil_i18n::tr!("files_carly.keymap_board.mark_done_or_open"),
 			Self::Edit => stencil_i18n::tr!("files_carly.keymap_board.edit_card_title"),
 			Self::NewBelow => stencil_i18n::tr!("files_carly.keymap_board.new_card_below"),

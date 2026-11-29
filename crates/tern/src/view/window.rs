@@ -1383,7 +1383,9 @@ impl HasSystem for Tern {
 		let title = match call {
 			Call::OpenPath(_) => stencil_i18n::tr!("core.window.could_not_open_the_file"),
 			Call::OpenUrl(_) => stencil_i18n::tr!("core.window.could_not_open_the_link"),
-			Call::RegisterShortcut(_) => stencil_i18n::tr!("core.window.could_not_set_the_global_hotkey"),
+			Call::RegisterShortcut(_) => {
+				stencil_i18n::tr!("core.window.could_not_set_the_global_hotkey")
+			},
 			_ => stencil_i18n::tr!("core.window.the_system_refused"),
 		};
 		stencil_kit::toast_level(
@@ -1419,8 +1421,12 @@ impl GpuPolicy for Tern {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn refused(&mut self, _info: &stencil_ui::gfx::GpuInfo, refusal: stencil_window::Refusal) {
 		let why = match refusal {
-			stencil_window::Refusal::OutOfMemory => stencil_i18n::tr!("core.window.the_gpu_ran_out_of_memory"),
-			stencil_window::Refusal::Failed => stencil_i18n::tr!("core.window.the_gpu_couldn_t_set_it_up"),
+			stencil_window::Refusal::OutOfMemory => {
+				stencil_i18n::tr!("core.window.the_gpu_ran_out_of_memory")
+			},
+			stencil_window::Refusal::Failed => {
+				stencil_i18n::tr!("core.window.the_gpu_couldn_t_set_it_up")
+			},
 		};
 		stencil_kit::toast_level(
 			&mut self.ui,

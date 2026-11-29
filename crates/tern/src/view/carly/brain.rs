@@ -82,9 +82,15 @@ impl Notice {
 	/// The line shown.
 	pub fn text(&self) -> String {
 		match self {
-			Self::NoHost => stencil_i18n::tr!("files_carly.carly_brain.add_a_host_to_use_carly_here").into_owned(),
-			Self::Connecting(host) => stencil_i18n::tr!("files_carly.carly_brain.connecting_to_host", host = host.as_str()),
-			Self::Offline(host) => stencil_i18n::tr!("files_carly.carly_brain.host_is_offline", host = host.as_str()),
+			Self::NoHost => {
+				stencil_i18n::tr!("files_carly.carly_brain.add_a_host_to_use_carly_here").into_owned()
+			},
+			Self::Connecting(host) => {
+				stencil_i18n::tr!("files_carly.carly_brain.connecting_to_host", host = host.as_str())
+			},
+			Self::Offline(host) => {
+				stencil_i18n::tr!("files_carly.carly_brain.host_is_offline", host = host.as_str())
+			},
 			Self::TooOld(old) => format!("{}. {}", old.title, old.detail),
 			Self::Elsewhere => stencil_i18n::tr!(
 				"files_carly.carly_brain.carly_is_open_in_another_window_of_this_session"

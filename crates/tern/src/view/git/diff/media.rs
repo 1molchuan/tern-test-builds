@@ -560,10 +560,14 @@ fn answer(blob: Blob) -> Result<Arc<[u8]>, String> {
 	match blob {
 		Blob::Bytes { bytes, .. } => Ok(bytes),
 		Blob::Missing => Err(tr!("git.diff_media.not_in_this_revision").into_owned()),
-		Blob::TooLarge { size } => {
-			Err(tr!("git.diff_media.value_is_over_the_value2_limit_2", value = bytes(size), value2 = bytes(MAX_BLOB_BYTES)))
+		Blob::TooLarge { size } => Err(tr!(
+			"git.diff_media.value_is_over_the_value2_limit_2",
+			value = bytes(size),
+			value2 = bytes(MAX_BLOB_BYTES)
+		)),
+		Blob::LfsMissing { oid, .. } => {
+			Err(tr!("git.diff_media.lfs_object_value_not_fetched", value = short(&oid)))
 		},
-		Blob::LfsMissing { oid, .. } => Err(tr!("git.diff_media.lfs_object_value_not_fetched", value = short(&oid))),
 		Blob::Failed(error) => Err(error),
 	}
 }

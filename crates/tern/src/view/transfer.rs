@@ -444,8 +444,12 @@ pub fn open_copy(app: &mut Tern, file: &FileRef) {
 				next(app, job);
 				return;
 			},
-			Ok(stat) if stat.kind == EntryKind::Dir => tr!("stage.transfer.it_is_a_folder").into_owned(),
-			Ok(stat) if stat.kind == EntryKind::Other => tr!("stage.transfer.it_is_not_a_file").into_owned(),
+			Ok(stat) if stat.kind == EntryKind::Dir => {
+				tr!("stage.transfer.it_is_a_folder").into_owned()
+			},
+			Ok(stat) if stat.kind == EntryKind::Other => {
+				tr!("stage.transfer.it_is_not_a_file").into_owned()
+			},
 			Ok(stat) => format!(
 				"it is {}, over the {} a copy to open may be: download it instead",
 				human(stat.size),

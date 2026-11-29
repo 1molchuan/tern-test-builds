@@ -185,7 +185,9 @@ fn image_file(path: &Path) -> Option<Image> {
 /// why it isn't one.
 pub(super) fn read_image(path: &Path, limit: Option<u64>) -> Result<Image, String> {
 	let mut file = std::fs::File::open(path).map_err(|e| match e.kind() {
-		std::io::ErrorKind::NotFound => stencil_i18n::tr!("files_carly.carly_attach.not_found").into_owned(),
+		std::io::ErrorKind::NotFound => {
+			stencil_i18n::tr!("files_carly.carly_attach.not_found").into_owned()
+		},
 		_ => e.to_string(),
 	})?;
 	let meta = file.metadata().map_err(|e| e.to_string())?;

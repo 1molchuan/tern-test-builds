@@ -295,7 +295,9 @@ fn wait_connected(lua: &mlua::Lua, app: &mut Tern, id: HostId) -> mlua::Result<m
 		match app.session.host(id).map(|h| &h.link.state) {
 			Some(HostState::Connected) => Some(host_row(app, id)),
 			Some(HostState::Failed(error)) => Some(Err(error.clone())),
-			None => Some(Err(stencil_i18n::tr!("cli.plugins_cx_places.host_disconnected").into_owned())),
+			None => {
+				Some(Err(stencil_i18n::tr!("cli.plugins_cx_places.host_disconnected").into_owned()))
+			},
 			_ => None,
 		}
 	})

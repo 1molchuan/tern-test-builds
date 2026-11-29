@@ -128,29 +128,61 @@ impl Key {
 	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
 			Self::Apply => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_apply"),
-			Self::Discard => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_discard_edits"),
+			Self::Discard => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_discard_edits")
+			},
 			Self::SetNull => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_set_as_null"),
-			Self::Import => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_import_from_file"),
-			Self::ImportReference => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_save_file_reference"),
-			Self::Export => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_export_to_file"),
-			Self::ExportDump => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_export_hex_dump"),
-			Self::OpenExternal => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_open_in_external_application"),
-			Self::OpenDefault => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_open_in_default_application_or_browser"),
-			Self::CopyHexAscii => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_copy_hex_and_ascii"),
-			Self::Overwrite => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_overwrite_mode"),
+			Self::Import => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_import_from_file")
+			},
+			Self::ImportReference => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_save_file_reference")
+			},
+			Self::Export => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_export_to_file")
+			},
+			Self::ExportDump => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_export_hex_dump")
+			},
+			Self::OpenExternal => stencil_i18n::tr!(
+				"files_carly.keymap_sqlite_cell.edit_cell_open_in_external_application"
+			),
+			Self::OpenDefault => stencil_i18n::tr!(
+				"files_carly.keymap_sqlite_cell.edit_cell_open_in_default_application_or_browser"
+			),
+			Self::CopyHexAscii => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_copy_hex_and_ascii")
+			},
+			Self::Overwrite => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_overwrite_mode")
+			},
 			Self::WordWrap => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_word_wrap"),
-			Self::AutoFormat => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_auto_format"),
+			Self::AutoFormat => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_auto_format")
+			},
 			Self::SortKeys => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_sort_keys"),
-			Self::AutoSwitch => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_auto_switch_mode"),
-			Self::Focus => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_focus_the_editor"),
+			Self::AutoSwitch => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_auto_switch_mode")
+			},
+			Self::Focus => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_focus_the_editor")
+			},
 			Self::ModeText => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_text_mode"),
-			Self::ModeRtl => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_rtl_text_mode"),
-			Self::ModeBinary => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_binary_mode"),
-			Self::ModeImage => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_image_mode"),
+			Self::ModeRtl => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_rtl_text_mode")
+			},
+			Self::ModeBinary => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_binary_mode")
+			},
+			Self::ModeImage => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_image_mode")
+			},
 			Self::ModeJson => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_json_mode"),
 			Self::ModeXml => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_xml_mode"),
 			Self::ModeSvg => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_svg_mode"),
-			Self::ModeEvaluation => stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_evaluation_mode"),
+			Self::ModeEvaluation => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_cell.edit_cell_evaluation_mode")
+			},
 		}
 	}
 }

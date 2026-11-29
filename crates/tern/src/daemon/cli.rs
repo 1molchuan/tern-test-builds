@@ -1308,13 +1308,10 @@ fn restart(json: bool) -> Result<ExitCode, Fail> {
 		}
 	}
 	said.push(match kept {
-		None => {
-			stencil_i18n::tr!("daemon.cli.session_runs_build_installed_now_every").into_owned()
+		None => stencil_i18n::tr!("daemon.cli.session_runs_build_installed_now_every").into_owned(),
+		Some(why) => {
+			stencil_i18n::tr!("daemon.cli.session_kept_build", why = stencil_i18n::Arg::display(&why),)
 		},
-		Some(why) => stencil_i18n::tr!(
-			"daemon.cli.session_kept_build",
-			why = stencil_i18n::Arg::display(&why),
-		),
 	});
 	out(&said.join("; "));
 	Ok(ExitCode::SUCCESS)

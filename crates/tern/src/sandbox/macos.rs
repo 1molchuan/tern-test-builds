@@ -269,7 +269,9 @@ fn spawn_governor(name: &str) -> Result<(), Error> {
 	let _ = child.wait();
 	match said.trim() {
 		READY => Ok(()),
-		"" => Err(Error::Governor(stencil_i18n::tr!("cli.sandbox_macos.it_exited_at_once").into_owned())),
+		"" => {
+			Err(Error::Governor(stencil_i18n::tr!("cli.sandbox_macos.it_exited_at_once").into_owned()))
+		},
 		why => Err(Error::Governor(why.to_owned())),
 	}
 }

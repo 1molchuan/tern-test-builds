@@ -233,7 +233,9 @@ pub(super) fn flush_handles(app: &mut Tern) -> bool {
 				},
 				ToString::to_string,
 			)),
-			Load::Ready if doc.text.is_none() => Some(stencil_i18n::tr!("files_carly.file_handles.the_file_is_not_text").into_owned()),
+			Load::Ready if doc.text.is_none() => {
+				Some(stencil_i18n::tr!("files_carly.file_handles.the_file_is_not_text").into_owned())
+			},
 			Load::Ready => doc.read_only.clone(),
 		};
 		let text = doc.text.clone();

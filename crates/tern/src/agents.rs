@@ -291,7 +291,9 @@ impl Agents {
 						};
 						work(&dirs, &mut progress).err()
 					},
-					None => Some(stencil_i18n::tr!("cli.agents.no_state_directory_for_agents").into_owned()),
+					None => {
+						Some(stencil_i18n::tr!("cli.agents.no_state_directory_for_agents").into_owned())
+					},
 				};
 				if tx.send(Msg::Done { id, error }).is_ok() {
 					wake.wake();

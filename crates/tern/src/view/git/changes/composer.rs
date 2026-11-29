@@ -441,7 +441,9 @@ fn pill(ui: &mut stencil_ui::Ui<Tern>, p: Pill, s: &State, m: &Meter) {
 	ui.set_text(p.staged, &staged);
 	ui.toggle_class(p.staged, "on", s.staged > 0);
 	let amend = match (&m.head, s.amend) {
-		(Some(sha), true) if m.pushed => tr!("git.changes_composer.amending_sha_pushed_needs_a_force", sha = sha),
+		(Some(sha), true) if m.pushed => {
+			tr!("git.changes_composer.amending_sha_pushed_needs_a_force", sha = sha)
+		},
 		(Some(sha), true) => tr!("git.changes_composer.amending_sha_not_pushed_yet", sha = sha),
 		_ => tr!("git.changes_composer.amend_off").into_owned(),
 	};

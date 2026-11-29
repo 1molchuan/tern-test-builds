@@ -306,7 +306,9 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	};
 	let found = match reply {
 		Reply::Found(found) => found,
-		other => Err(tr!("sqlite.browse_find.unexpected_reply_other", other = format!("{:?}", other))),
+		other => {
+			Err(tr!("sqlite.browse_find.unexpected_reply_other", other = format!("{:?}", other)))
+		},
 	};
 	match found {
 		Ok(Some((row, col))) => {

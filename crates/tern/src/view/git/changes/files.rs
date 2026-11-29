@@ -489,7 +489,9 @@ pub fn mount(app: &mut Tern, sheet: Sheet, parent: NodeId, kind: ListKind, entri
 	let label = match kind {
 		ListKind::Unstaged => tr!("git.changes_files.unstaged_files"),
 		ListKind::Staged => tr!("git.changes_files.staged_files"),
-		ListKind::Commit(_) | ListKind::Range { .. } | ListKind::Compare { .. } => tr!("git.changes_files.changed_files"),
+		ListKind::Commit(_) | ListKind::Range { .. } | ListKind::Compare { .. } => {
+			tr!("git.changes_files.changed_files")
+		},
 	};
 	let host = ui!(&mut app.ui, parent =>
 		<div class="ki-list" class:tree={tree} tabindex="0" role="listbox" aria-label={label}

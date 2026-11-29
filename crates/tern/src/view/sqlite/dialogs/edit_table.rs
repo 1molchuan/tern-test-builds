@@ -938,7 +938,9 @@ fn build(
 	schemata.sort_by_key(|n| (n != "main", n != "temp", n.to_lowercase()));
 	let tables = fk_tables(schema, &in_schema, &model.table.name);
 	let title = match &original {
-		Some(o) => tr!("sqlite.dialogs_edit_table.edit_table_o", o = stencil_i18n::Arg::display(&(o))),
+		Some(o) => {
+			tr!("sqlite.dialogs_edit_table.edit_table_o", o = stencil_i18n::Arg::display(&(o)))
+		},
 		None => tr!("sqlite.dialogs_edit_table.create_table").into_owned(),
 	};
 	let tabs = vec![

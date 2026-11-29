@@ -1133,12 +1133,18 @@ fn mark(s: &crate::session::Session, tab: &crate::session::Tab) -> Option<Mark> 
 		.min_by_key(rank);
 	let words = |words: &str, tone| Some(Mark { words: words.to_owned(), tone });
 	match alert {
-		Some(Alert::Done(n) | Alert::Exited(n)) if n != 0 => words(&tr!("phone.shell.exit_status", status = n), "bad"),
+		Some(Alert::Done(n) | Alert::Exited(n)) if n != 0 => {
+			words(&tr!("phone.shell.exit_status", status = n), "bad")
+		},
 		Some(Alert::Failed) => words(&tr!("phone.shell.mark_failed"), "bad"),
 		Some(Alert::Waiting) => words(&tr!("phone.shell.mark_waiting"), "pen"),
 		Some(Alert::Bell) => words(&tr!("phone.shell.mark_bell"), "warn"),
-		Some(Alert::Done(_) | Alert::Exited(_) | Alert::Finished) => words(&tr!("phone.shell.mark_done"), "ok"),
-		None if leaves.iter().any(|&p| s.pane(p).is_some_and(Pane::busy)) => words(&tr!("phone.shell.mark_running"), "live"),
+		Some(Alert::Done(_) | Alert::Exited(_) | Alert::Finished) => {
+			words(&tr!("phone.shell.mark_done"), "ok")
+		},
+		None if leaves.iter().any(|&p| s.pane(p).is_some_and(Pane::busy)) => {
+			words(&tr!("phone.shell.mark_running"), "live")
+		},
 		None => None,
 	}
 }
@@ -1173,7 +1179,9 @@ pub(super) fn link(state: &HostState) -> (std::borrow::Cow<'static, str>, &'stat
 	match state {
 		HostState::Connected => (tr!("phone.shell.connected"), "ok"),
 		HostState::Connecting | HostState::Resuming => (tr!("phone.shell.connecting"), "wait"),
-		HostState::Stalled | HostState::Reconnecting { .. } => (tr!("phone.shell.reconnecting"), "wait"),
+		HostState::Stalled | HostState::Reconnecting { .. } => {
+			(tr!("phone.shell.reconnecting"), "wait")
+		},
 		HostState::Verify(_) => (tr!("phone.shell.verify_its_key"), "wait"),
 		HostState::Failed(_) => (tr!("phone.shell.disconnected"), "bad"),
 	}

@@ -1052,7 +1052,9 @@ fn entry_page(app: &mut Tern, page: NodeId, row: &Row) {
 	let place = pane.map_or_default(|p| s.place(p).path);
 	let (_, tone) = look(row.alert);
 	let what = match row.alert {
-		Alert::Done(status) | Alert::Exited(status) => tr!("phone.attention.exit_status", status = status),
+		Alert::Done(status) | Alert::Exited(status) => {
+			tr!("phone.attention.exit_status", status = status)
+		},
 		Alert::Waiting => tr!("phone.attention.status_waiting").into_owned(),
 		Alert::Finished => tr!("phone.attention.status_finished").into_owned(),
 		Alert::Failed => tr!("phone.attention.status_failed").into_owned(),

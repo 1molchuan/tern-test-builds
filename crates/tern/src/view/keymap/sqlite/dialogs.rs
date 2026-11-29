@@ -68,12 +68,24 @@ impl Key {
 			Self::CreateTable => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.create_table"),
 			Self::ModifyTable => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.modify_table"),
 			Self::CreateIndex => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.create_index"),
-			Self::ImportCsv => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.import_table_from_csv_file"),
-			Self::ImportCsvClipboard => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.import_table_from_csv_data_in_clipboard"),
-			Self::ImportSql => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.import_database_from_sql_file"),
-			Self::ExportCsv => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.export_table_s_as_csv_file"),
-			Self::ExportJson => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.export_table_s_to_json"),
-			Self::ExportSql => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.export_database_to_sql_file"),
+			Self::ImportCsv => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.import_table_from_csv_file")
+			},
+			Self::ImportCsvClipboard => stencil_i18n::tr!(
+				"files_carly.keymap_sqlite_dialogs.import_table_from_csv_data_in_clipboard"
+			),
+			Self::ImportSql => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.import_database_from_sql_file")
+			},
+			Self::ExportCsv => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.export_table_s_as_csv_file")
+			},
+			Self::ExportJson => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.export_table_s_to_json")
+			},
+			Self::ExportSql => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.export_database_to_sql_file")
+			},
 			Self::SetNull => stencil_i18n::tr!("files_carly.keymap_sqlite_dialogs.set_value_to_null"),
 		}
 	}

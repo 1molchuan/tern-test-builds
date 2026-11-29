@@ -267,8 +267,9 @@ pub fn demo(app: &mut Tern, origin: &Origin, name: &str) -> bool {
 		"branch" => Form::CreateBranch { at: Some(id) },
 		"rename" => Form::RenameBranch { name: branch },
 		"tag" => Form::CreateTag { at: id },
-		"message" => {
-			Form::EditMessage { summary: subject, body: tr!("git.dialog.explain_the_why_here").into_owned() }
+		"message" => Form::EditMessage {
+			summary: subject,
+			body:    tr!("git.dialog.explain_the_why_here").into_owned(),
 		},
 		"remote" | "remote-url" => Form::AddRemote,
 		"init" => Form::InitRepo,
@@ -456,7 +457,9 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 				)
 			}
 		},
-		Form::RenameBranch { name } => base(Icon::Pen, &tr!("git.dialog.rename_branch"), name.clone(), &tr!("git.dialog.rename")),
+		Form::RenameBranch { name } => {
+			base(Icon::Pen, &tr!("git.dialog.rename_branch"), name.clone(), &tr!("git.dialog.rename"))
+		},
 		Form::CreateTag { at } => {
 			let signed = app.session.settings.git.sign_tags_by_default;
 			Spec {
@@ -522,8 +525,14 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 				&tr!("git.dialog.clone"),
 			)
 		},
-		Form::SavePatch { id } => {
-			Spec { wide: true, ..base(Icon::File, &tr!("git.dialog.save_patch"), commit_line(app, id), &tr!("git.dialog.save")) }
+		Form::SavePatch { id } => Spec {
+			wide: true,
+			..base(
+				Icon::File,
+				&tr!("git.dialog.save_patch"),
+				commit_line(app, id),
+				&tr!("git.dialog.save"),
+			)
 		},
 		Form::Stash => {
 			let n = repo(app).map_or_default(|r| r.snap.working.files.len());

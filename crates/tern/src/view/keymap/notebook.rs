@@ -460,12 +460,18 @@ impl Chord {
 		match self {
 			Self::Edit => stencil_i18n::tr!("files_carly.keymap_notebook.edit_cell"),
 			Self::Command => stencil_i18n::tr!("files_carly.keymap_notebook.leave_cell_editor"),
-			Self::RunSelectBelow => stencil_i18n::tr!("files_carly.keymap_notebook.run_cell_select_below"),
+			Self::RunSelectBelow => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.run_cell_select_below")
+			},
 			Self::Run => stencil_i18n::tr!("files_carly.keymap_notebook.run_selected_cells"),
-			Self::RunInsertBelow => stencil_i18n::tr!("files_carly.keymap_notebook.run_cell_insert_below"),
+			Self::RunInsertBelow => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.run_cell_insert_below")
+			},
 			Self::RunAll => stencil_i18n::tr!("files_carly.keymap_notebook.run_all_cells"),
 			Self::RunAbove => stencil_i18n::tr!("files_carly.keymap_notebook.run_cells_above"),
-			Self::RunBelow => stencil_i18n::tr!("files_carly.keymap_notebook.run_selected_cell_and_below"),
+			Self::RunBelow => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.run_selected_cell_and_below")
+			},
 			Self::InsertAbove => stencil_i18n::tr!("files_carly.keymap_notebook.insert_cell_above"),
 			Self::InsertBelow => stencil_i18n::tr!("files_carly.keymap_notebook.insert_cell_below"),
 			Self::Cut => stencil_i18n::tr!("files_carly.keymap_notebook.cut_cells"),
@@ -474,9 +480,15 @@ impl Chord {
 			Self::PasteAbove => stencil_i18n::tr!("files_carly.keymap_notebook.paste_cells_above"),
 			Self::Duplicate => stencil_i18n::tr!("files_carly.keymap_notebook.duplicate_cells"),
 			Self::Delete => stencil_i18n::tr!("files_carly.keymap_notebook.delete_cells"),
-			Self::Twice(Twice::Delete) => stencil_i18n::tr!("files_carly.keymap_notebook.delete_cells_press_twice"),
-			Self::Twice(Twice::Interrupt) => stencil_i18n::tr!("files_carly.keymap_notebook.interrupt_kernel_press_twice"),
-			Self::Twice(Twice::Restart) => stencil_i18n::tr!("files_carly.keymap_notebook.restart_kernel_press_twice"),
+			Self::Twice(Twice::Delete) => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.delete_cells_press_twice")
+			},
+			Self::Twice(Twice::Interrupt) => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.interrupt_kernel_press_twice")
+			},
+			Self::Twice(Twice::Restart) => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.restart_kernel_press_twice")
+			},
 			Self::Undo => stencil_i18n::tr!("files_carly.keymap_notebook.undo_cell_operation"),
 			Self::Redo => stencil_i18n::tr!("files_carly.keymap_notebook.redo_cell_operation"),
 			Self::ToCode => stencil_i18n::tr!("files_carly.keymap_notebook.change_to_code"),
@@ -490,8 +502,12 @@ impl Chord {
 			Self::Heading(_) => stencil_i18n::tr!("files_carly.keymap_notebook.heading_6"),
 			Self::SelectAbove => stencil_i18n::tr!("files_carly.keymap_notebook.select_cell_above"),
 			Self::SelectBelow => stencil_i18n::tr!("files_carly.keymap_notebook.select_cell_below"),
-			Self::ExtendAbove => stencil_i18n::tr!("files_carly.keymap_notebook.extend_selection_above"),
-			Self::ExtendBelow => stencil_i18n::tr!("files_carly.keymap_notebook.extend_selection_below"),
+			Self::ExtendAbove => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.extend_selection_above")
+			},
+			Self::ExtendBelow => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.extend_selection_below")
+			},
 			Self::SelectAll => stencil_i18n::tr!("files_carly.keymap_notebook.select_all_cells"),
 			Self::MoveUp => stencil_i18n::tr!("files_carly.keymap_notebook.move_cells_up"),
 			Self::MoveDown => stencil_i18n::tr!("files_carly.keymap_notebook.move_cells_down"),
@@ -503,35 +519,63 @@ impl Chord {
 			Self::CollapseOutput => stencil_i18n::tr!("files_carly.keymap_notebook.collapse_output"),
 			Self::ScrollOutput => stencil_i18n::tr!("files_carly.keymap_notebook.scroll_output"),
 			Self::LineNumbers => stencil_i18n::tr!("files_carly.keymap_notebook.line_numbers"),
-			Self::AllLineNumbers => stencil_i18n::tr!("files_carly.keymap_notebook.line_numbers_in_all_cells"),
+			Self::AllLineNumbers => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.line_numbers_in_all_cells")
+			},
 			Self::ClearOutput => stencil_i18n::tr!("files_carly.keymap_notebook.clear_cell_output"),
 			Self::ClearAll => stencil_i18n::tr!("files_carly.keymap_notebook.clear_all_outputs"),
 			Self::Interrupt => stencil_i18n::tr!("files_carly.keymap_notebook.interrupt_kernel"),
 			Self::Restart => stencil_i18n::tr!("files_carly.keymap_notebook.restart_kernel"),
-			Self::RestartClear => stencil_i18n::tr!("files_carly.keymap_notebook.restart_kernel_and_clear_outputs"),
-			Self::RestartRunAll => stencil_i18n::tr!("files_carly.keymap_notebook.restart_kernel_and_run_all"),
+			Self::RestartClear => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.restart_kernel_and_clear_outputs")
+			},
+			Self::RestartRunAll => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.restart_kernel_and_run_all")
+			},
 			Self::Shutdown => stencil_i18n::tr!("files_carly.keymap_notebook.shut_down_kernel"),
 			Self::Interpreter => stencil_i18n::tr!("files_carly.keymap_notebook.change_interpreter"),
 			Self::Save => stencil_i18n::tr!("files_carly.keymap_notebook.save_notebook"),
-			Self::SaveKey => stencil_i18n::tr!("files_carly.keymap_notebook.save_notebook_command_mode"),
+			Self::SaveKey => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.save_notebook_command_mode")
+			},
 			Self::SaveAs => stencil_i18n::tr!("files_carly.keymap_notebook.save_notebook_as"),
 			Self::Rename => stencil_i18n::tr!("files_carly.keymap_notebook.rename_notebook"),
-			Self::RevertCheckpoint => stencil_i18n::tr!("files_carly.keymap_notebook.revert_notebook_to_checkpoint"),
+			Self::RevertCheckpoint => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.revert_notebook_to_checkpoint")
+			},
 			Self::Reload => stencil_i18n::tr!("files_carly.keymap_notebook.reload_notebook_from_disk"),
-			Self::ExportPython => stencil_i18n::tr!("files_carly.keymap_notebook.export_notebook_as_python"),
-			Self::ExportMarkdown => stencil_i18n::tr!("files_carly.keymap_notebook.export_notebook_as_markdown"),
-			Self::ExportHtml => stencil_i18n::tr!("files_carly.keymap_notebook.export_notebook_as_html"),
+			Self::ExportPython => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.export_notebook_as_python")
+			},
+			Self::ExportMarkdown => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.export_notebook_as_markdown")
+			},
+			Self::ExportHtml => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.export_notebook_as_html")
+			},
 			Self::ScrollDown => stencil_i18n::tr!("files_carly.keymap_notebook.scroll_notebook_down"),
 			Self::ScrollUp => stencil_i18n::tr!("files_carly.keymap_notebook.scroll_notebook_up"),
 			Self::ZoomIn => stencil_i18n::tr!("files_carly.keymap_notebook.zoom_notebook_in"),
 			Self::ZoomOut => stencil_i18n::tr!("files_carly.keymap_notebook.zoom_notebook_out"),
 			Self::ZoomReset => stencil_i18n::tr!("files_carly.keymap_notebook.reset_notebook_zoom"),
-			Self::Sheet(Sheet::Contents) => stencil_i18n::tr!("files_carly.keymap_notebook.table_of_contents"),
-			Self::Sheet(Sheet::Properties) => stencil_i18n::tr!("files_carly.keymap_notebook.cell_properties"),
-			Self::Sheet(Sheet::Variables) => stencil_i18n::tr!("files_carly.keymap_notebook.variables"),
-			Self::Sheet(Sheet::Help) => stencil_i18n::tr!("files_carly.keymap_notebook.contextual_help"),
-			Self::Shortcuts => stencil_i18n::tr!("files_carly.keymap_notebook.notebook_keyboard_shortcuts"),
-			Self::FindReplace => stencil_i18n::tr!("files_carly.keymap_notebook.find_and_replace_in_notebook"),
+			Self::Sheet(Sheet::Contents) => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.table_of_contents")
+			},
+			Self::Sheet(Sheet::Properties) => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.cell_properties")
+			},
+			Self::Sheet(Sheet::Variables) => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.variables")
+			},
+			Self::Sheet(Sheet::Help) => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.contextual_help")
+			},
+			Self::Shortcuts => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.notebook_keyboard_shortcuts")
+			},
+			Self::FindReplace => {
+				stencil_i18n::tr!("files_carly.keymap_notebook.find_and_replace_in_notebook")
+			},
 			Self::ApplyMetadata => stencil_i18n::tr!("files_carly.keymap_notebook.apply_metadata"),
 			Self::Complete => stencil_i18n::tr!("files_carly.keymap_notebook.complete"),
 			Self::Inspect => stencil_i18n::tr!("files_carly.keymap_notebook.show_inspection_tooltip"),

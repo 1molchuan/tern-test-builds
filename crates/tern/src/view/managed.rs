@@ -187,10 +187,9 @@ pub fn offer_message(kind: &OfferKind) -> MessageBox {
 		),
 		OfferKind::Takeover(source) => {
 			let stays = match source {
-				Source::Binary(path) => tr!(
-					"stage.managed.your_omp_at_stays_as_it_is",
-					shown_path = shown(path),
-				),
+				Source::Binary(path) => {
+					tr!("stage.managed.your_omp_at_stays_as_it_is", shown_path = shown(path),)
+				},
 				source => {
 					let name = match source {
 						Source::Homebrew => "Homebrew",
@@ -332,11 +331,12 @@ fn via_words(tool: &Tool, via: &Via) -> String {
 	};
 	match via {
 		Via::Download => tr!("stage.managed.downloaded").into_owned(),
-		Via::Patch { from: None } => tr!("stage.managed.patched_from_the_version_before").into_owned(),
-		Via::Patch { from: Some(from) } => tr!(
-			"stage.managed.patched_from",
-			theirs_from = theirs(from),
-		),
+		Via::Patch { from: None } => {
+			tr!("stage.managed.patched_from_the_version_before").into_owned()
+		},
+		Via::Patch { from: Some(from) } => {
+			tr!("stage.managed.patched_from", theirs_from = theirs(from),)
+		},
 		Via::Copy { from } => tr!("stage.managed.copied_from", theirs_from = theirs(from)),
 	}
 }
@@ -355,10 +355,9 @@ fn reach(tool: &'static Tool, report: &Report) -> String {
 		(Some(other), _) if other.ahead => {
 			tr!("stage.managed.still_comes_first_on_your_path", other_words_other = other_words(other),)
 		},
-		(_, Some(link)) if cfg!(windows) => tr!(
-			"stage.managed.is_on_your_path",
-			shown_link = shown(link),
-		),
+		(_, Some(link)) if cfg!(windows) => {
+			tr!("stage.managed.is_on_your_path", shown_link = shown(link),)
+		},
 		(_, Some(link)) => tr!("stage.managed.linked_as", shown_link = shown(link)),
 		(_, None) => tr!("stage.managed.in_tern_s_terminals_no_folder_on").into_owned(),
 	}
@@ -378,10 +377,9 @@ fn answer(app: &mut Tern, tool: &'static Tool, asked: &Asked, report: &Report) {
 			ToastLevel::Info,
 			tr!("stage.managed.tern_no_longer_manages", name = AsRef::<str>::as_ref(&name)),
 			match (&report.other, &report.occupant) {
-				(Some(other), _) => tr!(
-					"stage.managed.stays_as_it_was",
-					other_words_other = other_words(other),
-				),
+				(Some(other), _) => {
+					tr!("stage.managed.stays_as_it_was", other_words_other = other_words(other),)
+				},
 				(None, Some(occupant)) => occupant_words(tool, occupant, false),
 				(None, None) => String::new(),
 			},
@@ -505,10 +503,9 @@ pub fn summary(app: &Tern, tool: &'static Tool) -> String {
 			version = stencil_i18n::Arg::display(&version),
 		),
 		(Some(Busy::Checking), _) => tr!("stage.managed.checking").into_owned(),
-		(Some(Busy::Stopping), _) => tr!(
-			"stage.managed.removing_tern_s",
-			name = AsRef::<str>::as_ref(&name),
-		),
+		(Some(Busy::Stopping), _) => {
+			tr!("stage.managed.removing_tern_s", name = AsRef::<str>::as_ref(&name),)
+		},
 		(None, _) if let Some(repo) = dev(report) => {
 			tr!(
 				"stage.managed.runs_from_a_source_checkout",
@@ -523,7 +520,9 @@ pub fn summary(app: &Tern, tool: &'static Tool) -> String {
 			tr!("stage.managed.links_elsewhere", place_tool = place(tool))
 		},
 		(None, Some(version)) if report.managed => format!("{name} {version}"),
-		(None, None) if report.managed && report.no_build => tr!("stage.managed.no_build_yet").into_owned(),
+		(None, None) if report.managed && report.no_build => {
+			tr!("stage.managed.no_build_yet").into_owned()
+		},
 		(None, None) if let Some(Occupant::Unmanaged { version }) = &report.occupant => match version
 		{
 			Some(version) => tr!(
@@ -693,10 +692,9 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 				value_2 = occupant_words(tool, occupant, false),
 			),
 		),
-		(_, None) => ("", Icon::Info, tr!(
-			"stage.managed.isn_t_installed",
-			name = AsRef::<str>::as_ref(&name),
-		)),
+		(_, None) => {
+			("", Icon::Info, tr!("stage.managed.isn_t_installed", name = AsRef::<str>::as_ref(&name),))
+		},
 	}
 }
 

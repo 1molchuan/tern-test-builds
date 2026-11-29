@@ -262,7 +262,9 @@ fn local_time(at: Timestamp) -> String {
 
 fn trigger(app: &Tern, task: &Task) -> String {
 	match &task.when {
-		When::Heartbeat if app.session.settings.carly.heartbeat == 0 => stencil_i18n::tr!("files_carly.carly_tasks.off").into_owned(),
+		When::Heartbeat if app.session.settings.carly.heartbeat == 0 => {
+			stencil_i18n::tr!("files_carly.carly_tasks.off").into_owned()
+		},
 		When::Heartbeat => format!("Every {} min", app.session.settings.carly.heartbeat.max(5)),
 		When::Once(at) => format!("At {}", local_time(*at)),
 		When::Every { every, .. } if every.as_secs() % 60 == 0 => {

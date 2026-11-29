@@ -444,7 +444,9 @@ impl Network {
 				(Kind::Other, self.remote.clone().unwrap_or_default(), String::new())
 			},
 			Linked::Unknown => (Kind::Other, String::new(), String::new()),
-			Linked::Offline => (Kind::Other, String::from(tr!("widgets.cards_network.offline")), String::new()),
+			Linked::Offline => {
+				(Kind::Other, String::from(tr!("widgets.cards_network.offline")), String::new())
+			},
 			Linked::Up(link) => (link.kind, link.name().into_owned(), link.interface.clone()),
 		};
 		ui.clear_children(p.ico);

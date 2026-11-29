@@ -245,8 +245,12 @@ fn rebuild(app: &mut Tern, id: u64, frame: Option<&Frame>, moved: bool) {
 		Some(Frame::Range(r)) => detail::mount_range(app, id, r),
 		Some(Frame::Tree(t)) => {
 			let (icon, label) = match &t.linked {
-				Some((name, WorktreeKind::Linked)) => (Icon::Layers, std::borrow::Cow::Borrowed(name.as_str())),
-				Some((name, WorktreeKind::Checkout)) => (ref_label::CHECKOUT, std::borrow::Cow::Borrowed(name.as_str())),
+				Some((name, WorktreeKind::Linked)) => {
+					(Icon::Layers, std::borrow::Cow::Borrowed(name.as_str()))
+				},
+				Some((name, WorktreeKind::Checkout)) => {
+					(ref_label::CHECKOUT, std::borrow::Cow::Borrowed(name.as_str()))
+				},
 				None => (Icon::Diff, tr!("git.inspector_mod.working_tree")),
 			};
 			let tag = t.branch.as_deref().unwrap_or_default();

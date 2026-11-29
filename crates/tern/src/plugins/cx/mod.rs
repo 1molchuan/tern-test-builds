@@ -235,12 +235,10 @@ fn level(name: &str) -> mlua::Result<ToastLevel> {
 		"success" => Ok(ToastLevel::Success),
 		"info" => Ok(ToastLevel::Info),
 		"error" => Ok(ToastLevel::Error),
-		_ => {
-			Err(mlua::Error::runtime(stencil_i18n::tr!(
-				"cli.plugins_cx_mod.unknown_toast_level_success_info_or_error",
-				name = stencil_i18n::Arg::display(&name),
-			)))
-		},
+		_ => Err(mlua::Error::runtime(stencil_i18n::tr!(
+			"cli.plugins_cx_mod.unknown_toast_level_success_info_or_error",
+			name = stencil_i18n::Arg::display(&name),
+		))),
 	}
 }
 

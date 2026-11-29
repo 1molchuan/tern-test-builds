@@ -1079,8 +1079,12 @@ fn show_note(ui: &mut Ui<Tern>, view: &ScreenView, note: &Note) {
 	}
 	let acts = card.actions;
 	let settings = match failure.kind {
-		FailureKind::CapturePermission => Some((tr!("widgets.screen.open_screen_recording_settings"), SCREEN_RECORDING)),
-		FailureKind::InputPermission => Some((tr!("widgets.screen.open_accessibility_settings"), ACCESSIBILITY)),
+		FailureKind::CapturePermission => {
+			Some((tr!("widgets.screen.open_screen_recording_settings"), SCREEN_RECORDING))
+		},
+		FailureKind::InputPermission => {
+			Some((tr!("widgets.screen.open_accessibility_settings"), ACCESSIBILITY))
+		},
 		_ => None,
 	}
 	.filter(|_| *here && cfg!(target_os = "macos") && os.is_none_or(|os| os == Os::Mac));
@@ -1146,7 +1150,9 @@ fn failure_text(failure: &Failure, host: &str, os: Option<Os>, here: bool) -> (S
 			tr!("widgets.screen.the_display_went_away").into_owned(),
 			tr!("widgets.screen.it_was_unplugged_or_the_session_on_it_locked_or_ended").into_owned(),
 		),
-		FailureKind::Other => (tr!("widgets.screen.screen_sharing_stopped").into_owned(), String::new()),
+		FailureKind::Other => {
+			(tr!("widgets.screen.screen_sharing_stopped").into_owned(), String::new())
+		},
 	}
 }
 

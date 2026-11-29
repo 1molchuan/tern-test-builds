@@ -187,7 +187,9 @@ pub fn build(app: &mut Tern) {
 		let title = match *title {
 			"topic_tabs_and_sessions" => stencil_i18n::tr!("prefs.keyboard.topic_tabs_and_sessions"),
 			"topic_blocks_and_splits" => stencil_i18n::tr!("prefs.keyboard.topic_blocks_and_splits"),
-			"topic_scrollback_find_and_clipboard" => stencil_i18n::tr!("prefs.keyboard.topic_scrollback_find_and_clipboard"),
+			"topic_scrollback_find_and_clipboard" => {
+				stencil_i18n::tr!("prefs.keyboard.topic_scrollback_find_and_clipboard")
+			},
 			"topic_window" => stencil_i18n::tr!("prefs.keyboard.topic_window"),
 			"topic_typing" => stencil_i18n::tr!("prefs.keyboard.topic_typing"),
 			"topic_editor" => stencil_i18n::tr!("prefs.keyboard.topic_editor"),
@@ -865,7 +867,9 @@ fn hint(action: &Action) -> String {
 		Action::Canvas(_) => tr!("prefs.keyboard.context_canvas"),
 		Action::Plugin(_) => tr!("prefs.keyboard.context_plugin"),
 		Action::Run(Command::KeepQuick) => tr!("prefs.keyboard.context_quick"),
-		Action::Run(Command::SelectAll | Command::RecordPane) => tr!("prefs.keyboard.context_terminal"),
+		Action::Run(Command::SelectAll | Command::RecordPane) => {
+			tr!("prefs.keyboard.context_terminal")
+		},
 		Action::Run(Command::CopySessionLink) => tr!("prefs.keyboard.context_omp"),
 		_ => Cow::Borrowed(""),
 	};

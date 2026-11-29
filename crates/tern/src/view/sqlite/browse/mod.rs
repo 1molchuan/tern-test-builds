@@ -1541,7 +1541,9 @@ fn show_state(ui: &mut Ui<Tern>, browse: &BrowseView, state: &str, open: bool) {
 			tr!("sqlite.browse.this_table_is_gone"),
 			tr!("sqlite.browse.it_was_dropped_or_renamed_pick_another"),
 		),
-		"norows" => (tr!("sqlite.browse.no_rows_yet"), tr!("sqlite.browse.add_one_with_new_record_or_press")),
+		"norows" => {
+			(tr!("sqlite.browse.no_rows_yet"), tr!("sqlite.browse.add_one_with_new_record_or_press"))
+		},
 		"nomatch" => (
 			tr!("sqlite.browse.no_rows_match_the_filters"),
 			tr!("sqlite.browse.clear_the_filters_to_see_every_row"),

@@ -234,14 +234,20 @@ impl HostState {
 		match self {
 			Self::Connecting => stencil_i18n::tr!("cli.session_hosts.connecting").into_owned(),
 			Self::Resuming => stencil_i18n::tr!("cli.session_hosts.resuming").into_owned(),
-			Self::Verify(_) => stencil_i18n::tr!("cli.session_hosts.waiting_for_you_to_verify_its_key").into_owned(),
+			Self::Verify(_) => {
+				stencil_i18n::tr!("cli.session_hosts.waiting_for_you_to_verify_its_key").into_owned()
+			},
 			Self::Connected => stencil_i18n::tr!("cli.session_hosts.connected").into_owned(),
-			Self::Stalled => stencil_i18n::tr!("cli.session_hosts.no_answer_for_a_few_seconds_typing").into_owned(),
+			Self::Stalled => {
+				stencil_i18n::tr!("cli.session_hosts.no_answer_for_a_few_seconds_typing").into_owned()
+			},
 			Self::Reconnecting { attempt, .. } => stencil_i18n::tr!(
 				"cli.session_hosts.reconnecting_attempt",
 				attempt = stencil_i18n::Arg::display(&attempt),
 			),
-			Self::Failed(error) => stencil_i18n::tr!("cli.session_hosts.disconnected", error = error.as_str()),
+			Self::Failed(error) => {
+				stencil_i18n::tr!("cli.session_hosts.disconnected", error = error.as_str())
+			},
 		}
 	}
 

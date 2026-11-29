@@ -753,7 +753,9 @@ fn request_edits(app: &mut Tern, id: u64) {
 	let what = match &source {
 		reviews::Source::Worktree => tr!("git.review.my_uncommitted_changes").into_owned(),
 		reviews::Source::Branch { name } => tr!("git.review.branch_name", name = name),
-		reviews::Source::Commit { id: commit } => tr!("git.review.commit_value", value = short(commit)),
+		reviews::Source::Commit { id: commit } => {
+			tr!("git.review.commit_value", value = short(commit))
+		},
 		reviews::Source::Range { oldest, newest } => {
 			tr!("git.review.commits_value_value2", value = short(oldest), value2 = short(newest))
 		},
@@ -951,11 +953,15 @@ fn source_label(app: &Tern, id: u64) -> (Icon, String, String) {
 			let pull = pull_request(app, id).filter(|(_, _, s)| *s == source);
 			let base = detail.and_then(|d| d.base.clone());
 			let more = match (base, commits) {
-				(Some(base), Some(commits)) => tr!("git.review.commits_since_base", commits = &commits, base = &base),
+				(Some(base), Some(commits)) => {
+					tr!("git.review.commits_since_base", commits = &commits, base = &base)
+				},
 				_ => tr!("git.review.since_it_left_its_base_branch").into_owned(),
 			};
 			match pull {
-				Some((number, ..)) => (Icon::Merge, tr!("git.review.pull_request_number", number = number), more),
+				Some((number, ..)) => {
+					(Icon::Merge, tr!("git.review.pull_request_number", number = number), more)
+				},
 				None => (Icon::Branch, tr!("git.review.branch_tip", tip = tip), more),
 			}
 		},
@@ -1230,8 +1236,12 @@ fn hints(app: &mut Tern, keys: NodeId, side: Option<Side>) {
 		(tr!("git.review.file"), chords(GitKey::NextFile, 2), chords(GitKey::PrevFile, 2)),
 	];
 	match side {
-		Some(Side::Unstaged) => rows.push((tr!("git.review.stage"), chords(GitKey::Stage, 1), Vec::new())),
-		Some(Side::Staged) => rows.push((tr!("git.review.unstage"), chords(GitKey::Stage, 1), Vec::new())),
+		Some(Side::Unstaged) => {
+			rows.push((tr!("git.review.stage"), chords(GitKey::Stage, 1), Vec::new()))
+		},
+		Some(Side::Staged) => {
+			rows.push((tr!("git.review.unstage"), chords(GitKey::Stage, 1), Vec::new()))
+		},
 		None => {},
 	}
 	rows.push((tr!("git.review.comment"), chords(GitKey::Comment, 1), Vec::new()));

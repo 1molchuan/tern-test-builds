@@ -491,7 +491,9 @@ fn paint_row(ui: &mut Ui<Tern>, d: &AddRecord, row: usize) {
 	let hint = match entry {
 		Entry::Default => placeholder(column),
 		Entry::Null => String::from("NULL"),
-		Entry::Text(t) if t.is_empty() => tr!("sqlite.dialogs_add_record.empty_string_2").into_owned(),
+		Entry::Text(t) if t.is_empty() => {
+			tr!("sqlite.dialogs_add_record.empty_string_2").into_owned()
+		},
 		Entry::Text(_) => String::new(),
 	};
 	ui.set_attr(input, "placeholder", hint);
@@ -551,7 +553,9 @@ fn row_menu(app: &mut Tern, id: u64, row: usize, invoker: Option<NodeId>, x: f32
 	let caps =
 		keymap::shown_caps(&keymap::Action::Sqlite(keymap::SqliteChord::Dialogs(Chord::SetNull)));
 	let default = match &column.default {
-		Some(v) => tr!("sqlite.dialogs_add_record.use_the_default_v", v = stencil_i18n::Arg::display(&(v))),
+		Some(v) => {
+			tr!("sqlite.dialogs_add_record.use_the_default_v", v = stencil_i18n::Arg::display(&(v)))
+		},
 		None => tr!("sqlite.dialogs_add_record.leave_blank_default").into_owned(),
 	};
 	let mut null = MenuItem::new(tr!("sqlite.dialogs_add_record.set_to_null"))

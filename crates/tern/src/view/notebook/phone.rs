@@ -868,7 +868,9 @@ pub fn inspector(app: &mut Tern, id: u64, pane: Pane) {
 		.as_ref()
 		.and_then(|m| m.cells.iter().filter_map(|c| c.count).max());
 	let sub = match after {
-		Some(n) => tr!("blocks.notebook.label_after_n", label = stencil_i18n::Arg::display(&label), n = n),
+		Some(n) => {
+			tr!("blocks.notebook.label_after_n", label = stencil_i18n::Arg::display(&label), n = n)
+		},
 		None => label,
 	};
 	let spec = Spec::new(name)

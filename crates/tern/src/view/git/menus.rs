@@ -420,7 +420,9 @@ fn confirm_delete(
 	held: &[String],
 ) {
 	let (title, deleted) = match names.as_slice() {
-		[one] => (tr!("git.menus.delete_one", one = one), tr!("git.menus.one_removed_undo", name = one)),
+		[one] => {
+			(tr!("git.menus.delete_one", one = one), tr!("git.menus.one_removed_undo", name = one))
+		},
 		all => (
 			tr!(
 				"git.menus.delete_count_what_under_prefix",
@@ -451,7 +453,9 @@ fn names_line(names: &[String]) -> String {
 	match names {
 		[] => String::new(),
 		[one] => one.clone(),
-		[init @ .., last] if names.len() <= SHOWN => tr!("git.menus.value_and_last", value = init.join(", "), last = last),
+		[init @ .., last] if names.len() <= SHOWN => {
+			tr!("git.menus.value_and_last", value = init.join(", "), last = last)
+		},
 		_ => tr!(
 			"git.menus.value_and_count_more",
 			value = names[..SHOWN].join(", "),

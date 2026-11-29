@@ -521,7 +521,9 @@ pub fn run_ended(app: &mut Tern, end: RunEnd) {
 		RunHow::Exited(None) => {
 			(ToastLevel::Info, tr!("phone.peek.snippet_stopped").into_owned(), place, Haptic::Warning)
 		},
-		RunHow::Failed(why) => (ToastLevel::Error, tr!("phone.peek.snippet_failed").into_owned(), why, Haptic::Error),
+		RunHow::Failed(why) => {
+			(ToastLevel::Error, tr!("phone.peek.snippet_failed").into_owned(), why, Haptic::Error)
+		},
 	};
 	touch::haptic(app, feel);
 	stencil_kit::toast_action(

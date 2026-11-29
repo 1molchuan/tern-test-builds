@@ -382,7 +382,9 @@ pub fn how(target: &Path) -> io::Result<How> {
 		Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(How::Created),
 		Err(e) => Err(e),
 		Ok(meta) if meta.is_dir() => Err(io::Error::from(io::ErrorKind::IsADirectory)),
-		Ok(meta) if !meta.is_file() => Err(io::Error::other(stencil_i18n::tr!("cli.files_disk.not_a_regular_file").into_owned())),
+		Ok(meta) if !meta.is_file() => {
+			Err(io::Error::other(stencil_i18n::tr!("cli.files_disk.not_a_regular_file").into_owned()))
+		},
 		Ok(meta) => Ok(if replaceable(target, &meta) {
 			How::Replaced
 		} else {

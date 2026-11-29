@@ -253,11 +253,12 @@ impl Problem {
 	/// What the inline error line says.
 	fn message(&self) -> String {
 		match self {
-			Self::Rows(RowsError::Unnamed(_)) => tr!("stage.cloud_env.name_every_variable_that_has_a_value").into_owned(),
-			Self::Rows(RowsError::Duplicate { key, .. }) => tr!(
-				"stage.cloud_env.is_set_twice",
-				key = AsRef::<str>::as_ref(&key),
-			),
+			Self::Rows(RowsError::Unnamed(_)) => {
+				tr!("stage.cloud_env.name_every_variable_that_has_a_value").into_owned()
+			},
+			Self::Rows(RowsError::Duplicate { key, .. }) => {
+				tr!("stage.cloud_env.is_set_twice", key = AsRef::<str>::as_ref(&key),)
+			},
 			Self::Definition(DefinitionError::EmptySetup) => {
 				tr!("stage.cloud_env.setup_needs_at_least_one_command").into_owned()
 			},
@@ -1117,11 +1118,9 @@ fn sync(app: &mut Tern) {
 					date = fmt::date(built_at.as_second()),
 				)
 			},
-			(_, Some(version)) => tr!(
-				"stage.cloud_env.version",
-				version = version,
-				text = AsRef::<str>::as_ref(&text),
-			),
+			(_, Some(version)) => {
+				tr!("stage.cloud_env.version", version = version, text = AsRef::<str>::as_ref(&text),)
+			},
 			(_, None) => text,
 		};
 		ui.set_attr(n.chip, "title", title);

@@ -659,10 +659,9 @@ fn ago(at: Timestamp, now: Timestamp) -> String {
 	let secs = now.duration_since(at).as_secs().max(0);
 	match secs {
 		0..60 => tr!("widgets.cards_usage.updated_just_now").into_owned(),
-		60..3_600 => tr!(
-			"widgets.cards_usage.updated_m_ago",
-			value = stencil_i18n::Arg::display(&(secs / 60)),
-		),
+		60..3_600 => {
+			tr!("widgets.cards_usage.updated_m_ago", value = stencil_i18n::Arg::display(&(secs / 60)),)
+		},
 		3_600..86_400 => tr!(
 			"widgets.cards_usage.updated_h_ago",
 			value = stencil_i18n::Arg::display(&(secs / 3_600)),

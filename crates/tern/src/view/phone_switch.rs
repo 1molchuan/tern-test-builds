@@ -65,13 +65,15 @@ fn fill(app: &mut Tern, page: NodeId) {
 		.filter_map(|(i, &id)| {
 			let p = s.pane(id)?;
 			let sub = match p.commands.running.as_ref().filter(|_| p.busy()) {
-				Some(run) => tr!(
+				Some(run) => {
+					tr!("phone.switch.pane_position", position = i + 1, count = n, detail = &run.line,)
+				},
+				None => tr!(
 					"phone.switch.pane_position",
 					position = i + 1,
 					count = n,
-					detail = &run.line,
+					detail = s.place(p).label
 				),
-				None => tr!("phone.switch.pane_position", position = i + 1, count = n, detail = s.place(p).label),
 			};
 			Some((id, Card::of(s, p), p.label(), sub, id == tab.focus, p.busy()))
 		})

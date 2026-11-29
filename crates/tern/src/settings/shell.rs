@@ -346,7 +346,9 @@ pub fn localized_prompt_style_label(style: PromptStyle) -> std::borrow::Cow<'sta
 		PromptStyle::Spaceship => stencil_i18n::tr!("core.settings_prompt_style.spaceship"),
 		PromptStyle::Robbyrussell => stencil_i18n::tr!("core.settings_prompt_style.robby_russell"),
 		PromptStyle::Agnoster => stencil_i18n::tr!("core.settings_prompt_style.agnoster"),
-		PromptStyle::Catppuccin => stencil_i18n::tr!("core.settings_prompt_style.catppuccin_powerline"),
+		PromptStyle::Catppuccin => {
+			stencil_i18n::tr!("core.settings_prompt_style.catppuccin_powerline")
+		},
 		PromptStyle::Gruvbox => stencil_i18n::tr!("core.settings_prompt_style.gruvbox_rainbow"),
 		PromptStyle::Pastel => stencil_i18n::tr!("core.settings_prompt_style.pastel_powerline"),
 		PromptStyle::Tokyonight => stencil_i18n::tr!("core.settings_prompt_style.tokyo_night"),

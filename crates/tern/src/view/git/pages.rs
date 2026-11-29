@@ -1054,7 +1054,9 @@ fn mount_section(app: &mut Tern, id: u64, list: NodeId, sec: &RefSection) {
 	let add = match kind {
 		"branches" => Some((tr!("git.pages.new_branch"), Form::CreateBranch { at: None })),
 		"stashes" => Some((tr!("git.pages.stash_changes"), Form::Stash)),
-		"tags" => Some((tr!("git.pages.new_tag_at_head"), Form::CreateTag { at: String::from("HEAD") })),
+		"tags" => {
+			Some((tr!("git.pages.new_tag_at_head"), Form::CreateTag { at: String::from("HEAD") }))
+		},
 		"remotes" => Some((tr!("git.pages.add_remote"), Form::AddRemote)),
 		_ => None,
 	};

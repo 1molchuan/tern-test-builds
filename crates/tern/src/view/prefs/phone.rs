@@ -237,7 +237,9 @@ pub(super) fn suggest(label: &str, value: &str) -> Vec<String> {
 			let listed = String::new();
 			shells(&listed, value)
 		},
-		label if label == stencil_i18n::tr!("prefs.pages.start_folder") => folders(value, &crate::session::home_dir(), subfolders),
+		label if label == stencil_i18n::tr!("prefs.pages.start_folder") => {
+			folders(value, &crate::session::home_dir(), subfolders)
+		},
 		_ => Vec::new(),
 	}
 }

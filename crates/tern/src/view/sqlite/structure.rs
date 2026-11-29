@@ -562,7 +562,12 @@ impl StructureView {
 					self.counts.error = None;
 				},
 				Reply::Rows(Err(e)) => self.counts.error = Some(e),
-				other => self.counts.error = Some(tr!("sqlite.structure.unexpected_reply_other", other = format!("{:?}", other))),
+				other => {
+					self.counts.error = Some(tr!(
+						"sqlite.structure.unexpected_reply_other",
+						other = format!("{:?}", other)
+					))
+				},
 			}
 			self.facts += 1;
 			true

@@ -295,7 +295,9 @@ fn title(state: &State) -> String {
 				std::borrow::Cow::Borrowed(line.as_str())
 			};
 			let how = match (progress, busy) {
-				(Some(pct), _) => tr!("widgets.skins_run.runs_done", pct = stencil_i18n::Arg::display(&pct)),
+				(Some(pct), _) => {
+					tr!("widgets.skins_run.runs_done", pct = stencil_i18n::Arg::display(&pct))
+				},
 				(None, true) => String::from("runs"),
 				(None, false) => tr!("widgets.skins_run.runs_waiting").into_owned(),
 			};

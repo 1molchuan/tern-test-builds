@@ -60,12 +60,16 @@ impl Key {
 	pub fn label(self) -> std::borrow::Cow<'static, str> {
 		match self {
 			Self::Copy => stencil_i18n::tr!("files_carly.keymap_sqlite_plot.plot_copy_image"),
-			Self::Save => stencil_i18n::tr!("files_carly.keymap_sqlite_plot.plot_save_as_png_jpg_or_svg"),
+			Self::Save => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_plot.plot_save_as_png_jpg_or_svg")
+			},
 			Self::LoadAll => stencil_i18n::tr!("files_carly.keymap_sqlite_plot.plot_load_all_data"),
 			Self::Reset => stencil_i18n::tr!("files_carly.keymap_sqlite_plot.plot_reset_view"),
 			Self::Legend => stencil_i18n::tr!("files_carly.keymap_sqlite_plot.plot_show_legend"),
 			Self::Stacked => stencil_i18n::tr!("files_carly.keymap_sqlite_plot.plot_stacked_bars"),
-			Self::Fixed => stencil_i18n::tr!("files_carly.keymap_sqlite_plot.plot_fixed_number_format"),
+			Self::Fixed => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_plot.plot_fixed_number_format")
+			},
 			Self::LogX => stencil_i18n::tr!("files_carly.keymap_sqlite_plot.plot_logarithmic_scale_x"),
 			Self::LogY => stencil_i18n::tr!("files_carly.keymap_sqlite_plot.plot_logarithmic_scale_y"),
 		}

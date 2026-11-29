@@ -467,7 +467,9 @@ pub fn count_text(results: &Results) -> String {
 		(_, Some(1)) => String::from("1 row"),
 		(_, Some(n)) => tr!("sqlite.execute_results.n_rows", n = stencil_i18n::Arg::display(&n)),
 		(Results::Query { model, .. }, None) => match model.count() {
-			RowCount::Partial(n) => tr!("sqlite.execute_results.n_rows_counting", n = stencil_i18n::Arg::display(&n)),
+			RowCount::Partial(n) => {
+				tr!("sqlite.execute_results.n_rows_counting", n = stencil_i18n::Arg::display(&n))
+			},
 			_ => tr!("sqlite.execute_results.determining_row_count").into_owned(),
 		},
 		(Results::Rows(_), None) => String::new(),

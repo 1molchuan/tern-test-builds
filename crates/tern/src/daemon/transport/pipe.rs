@@ -461,11 +461,10 @@ fn millis(timeout: Option<Duration>) -> u32 {
 /// `timeout`, refusing zero as sockets do.
 fn nonzero(timeout: Option<Duration>) -> io::Result<Option<Duration>> {
 	match timeout {
-		Some(t) if t.is_zero() => {
-			Err(io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!(
-				"daemon.transport_pipe.zero_timeout_allowed",
-			).into_owned()))
-		},
+		Some(t) if t.is_zero() => Err(io::Error::new(
+			io::ErrorKind::InvalidInput,
+			stencil_i18n::tr!("daemon.transport_pipe.zero_timeout_allowed",).into_owned(),
+		)),
 		t => Ok(t),
 	}
 }

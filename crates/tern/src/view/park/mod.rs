@@ -142,8 +142,12 @@ fn status(p: &Pane) -> String {
 		Some(Alert::Finished) => String::from("finished"),
 		Some(Alert::Failed) => String::from("failed"),
 		Some(Alert::Done(0)) => String::from("done"),
-		Some(Alert::Done(status)) => tr!("blocks.park.failed_status", status = stencil_i18n::Arg::display(&status)),
-		Some(Alert::Exited(status)) => tr!("blocks.park.exited_status", status = stencil_i18n::Arg::display(&status)),
+		Some(Alert::Done(status)) => {
+			tr!("blocks.park.failed_status", status = stencil_i18n::Arg::display(&status))
+		},
+		Some(Alert::Exited(status)) => {
+			tr!("blocks.park.exited_status", status = stencil_i18n::Arg::display(&status))
+		},
 		Some(Alert::Bell) | None if p.busy() => p
 			.commands
 			.running

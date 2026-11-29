@@ -61,8 +61,12 @@ impl Update {
 	/// The command it runs, its icon and its label.
 	fn parts(self) -> (&'static str, Icon, std::borrow::Cow<'static, str>) {
 		match self {
-			Self::Check => ("check_for_updates", Icon::Fetch, tr!("widgets.cards_version.check_for_updates")),
-			Self::Restart => ("restart_to_update", Icon::Download, tr!("widgets.cards_version.restart_to_update")),
+			Self::Check => {
+				("check_for_updates", Icon::Fetch, tr!("widgets.cards_version.check_for_updates"))
+			},
+			Self::Restart => {
+				("restart_to_update", Icon::Download, tr!("widgets.cards_version.restart_to_update"))
+			},
 		}
 	}
 }

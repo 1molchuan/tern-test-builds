@@ -256,6 +256,8 @@ pub fn describe(status: &Status) -> String {
 				version = stencil_i18n::Arg::display(&version)
 			)
 		},
-		Status::Failed(why) => tr!("blocks.hosts.update_failed_why", why = stencil_i18n::Arg::display(&why)),
+		Status::Failed(why) => {
+			tr!("blocks.hosts.update_failed_why", why = stencil_i18n::Arg::display(&why))
+		},
 	}
 }

@@ -1198,7 +1198,9 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				.themes
 				.get(s.theme(app.dark_slot()))
 				.map_or_default(|t| t.name.clone()),
-			Command::Appearance(a) if a == s.settings.theme => stencil_i18n::tr!("core.palette.current").into_owned(),
+			Command::Appearance(a) if a == s.settings.theme => {
+				stencil_i18n::tr!("core.palette.current").into_owned()
+			},
 			Command::CopyOnSelect => (if s.settings.copy_on_select {
 				stencil_i18n::tr!("core.palette.on")
 			} else {
@@ -1220,7 +1222,9 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::SurfaceHeadings(None) => crate::settings::Headings::of(s.settings.surface_chat)
 				.localized_label()
 				.into_owned(),
-			Command::SurfaceHeadings(h) if h == s.settings.surface_headings => stencil_i18n::tr!("core.palette.current").into_owned(),
+			Command::SurfaceHeadings(h) if h == s.settings.surface_headings => {
+				stencil_i18n::tr!("core.palette.current").into_owned()
+			},
 			Command::SurfaceDiffs => s.settings.surface_diffs.localized_label().into_owned(),
 			Command::SurfaceFold => (if s.settings.surface_fold {
 				stencil_i18n::tr!("core.palette.on")
@@ -1262,8 +1266,12 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				),
 			},
 			Command::NextLayout => s.settings.layout.localized_label().into_owned(),
-			Command::Layout(layout) if layout == s.settings.layout => stencil_i18n::tr!("core.palette.current").into_owned(),
-			Command::Chat(chat) if chat == s.settings.surface_chat => stencil_i18n::tr!("core.palette.current").into_owned(),
+			Command::Layout(layout) if layout == s.settings.layout => {
+				stencil_i18n::tr!("core.palette.current").into_owned()
+			},
+			Command::Chat(chat) if chat == s.settings.surface_chat => {
+				stencil_i18n::tr!("core.palette.current").into_owned()
+			},
 			Command::FontUp | Command::FontDown | Command::FontReset => {
 				format!("{}px", s.settings.font_size)
 			},
@@ -1277,7 +1285,9 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				.host(s.current_host())
 				.filter(|h| s.named(h))
 				.map_or_default(|h| h.name.clone()),
-			Command::Tabs(tabs) if tabs == s.settings.tabs => stencil_i18n::tr!("core.palette.current").into_owned(),
+			Command::Tabs(tabs) if tabs == s.settings.tabs => {
+				stencil_i18n::tr!("core.palette.current").into_owned()
+			},
 			Command::InterfaceStyle => format!(
 				"{} · {} · {}",
 				s.settings.layout.localized_label(),
@@ -2153,12 +2163,16 @@ fn search_status(app: &mut Tern) {
 	let s = &app.palette.search;
 	let running = s.ticket.is_some();
 	let note = match (&s.error, &s.asked) {
-		(Some(error), _) => (stencil_i18n::tr!("core.palette.cannot_search").into_owned(), error.clone()),
+		(Some(error), _) => {
+			(stencil_i18n::tr!("core.palette.cannot_search").into_owned(), error.clone())
+		},
 		(None, None) => (
 			stencil_i18n::tr!("core.palette.search_in_project").into_owned(),
 			stencil_i18n::tr!("core.palette.search_project_help").into_owned(),
 		),
-		(None, Some(_)) if running => (stencil_i18n::tr!("core.palette.searching").into_owned(), String::new()),
+		(None, Some(_)) if running => {
+			(stencil_i18n::tr!("core.palette.searching").into_owned(), String::new())
+		},
 		(None, Some((.., query))) => (
 			stencil_i18n::tr!("core.palette.no_results_for_query", query = query),
 			stencil_i18n::tr!("core.palette.git_ignored_hidden_binary_and_large_files_are_not")

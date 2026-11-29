@@ -1881,9 +1881,12 @@ pub fn relaunch(why: Relaunch, windows: &[String]) -> Result<(), String> {
 	let exe = match (&*INSTALLATION, why) {
 		(Ok(install), _) => install.exe.clone(),
 		(Err(reason), Relaunch::Update) => return Err(reason.clone()),
-		(Err(_), Relaunch::Restart) => {
-			std::env::current_exe().map_err(|e| stencil_i18n::tr!("core.update.tern_can_t_find_itself_e", e = stencil_i18n::Arg::display(&e)))?
-		},
+		(Err(_), Relaunch::Restart) => std::env::current_exe().map_err(|e| {
+			stencil_i18n::tr!(
+				"core.update.tern_can_t_find_itself_e",
+				e = stencil_i18n::Arg::display(&e)
+			)
+		})?,
 	};
 	let mut command = Command::new(exe);
 	if why == Relaunch::Update {

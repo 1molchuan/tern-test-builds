@@ -217,7 +217,9 @@ fn answer(app: &mut Tern) {
 			stencil_i18n::tr!("core.update_view.couldn_t_check_for_updates"),
 			message,
 		),
-		Some(Status::Unsupported(message)) => (ToastLevel::Info, stencil_i18n::tr!("core.update_view.updates_aren_t_available"), message),
+		Some(Status::Unsupported(message)) => {
+			(ToastLevel::Info, stencil_i18n::tr!("core.update_view.updates_aren_t_available"), message)
+		},
 		Some(Status::Ready(release) | Status::Installed(release)) => {
 			announce(app, &release);
 			return;

@@ -59,12 +59,10 @@ fn sample(tool: &Path, job: &Job) -> Result<(), Error> {
 		.stderr(Stdio::piped())
 		.spawn()
 		.map_err(|err| match err.kind() {
-			std::io::ErrorKind::NotFound => {
-				Error::Missing(stencil_i18n::tr!(
-					"cli.profiling_mac.is_missing_it_comes_with_macos",
-					value_1 = stencil_i18n::Arg::display(&(tool.display())),
-				))
-			},
+			std::io::ErrorKind::NotFound => Error::Missing(stencil_i18n::tr!(
+				"cli.profiling_mac.is_missing_it_comes_with_macos",
+				value_1 = stencil_i18n::Arg::display(&(tool.display())),
+			)),
 			_ => Error::Failed(stencil_i18n::tr!(
 				"cli.profiling_mac.cannot_start",
 				value_1 = stencil_i18n::Arg::display(&(tool.display())),

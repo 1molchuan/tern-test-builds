@@ -73,7 +73,9 @@ pub fn clean(app: &mut Tern, sheet: Sheet, scroll: NodeId, next: Option<(Option<
 		})
 	});
 	let body = match ahead {
-		Some(n) if n > 0 => tr!("git.changes_phone.nothing_to_commit_count_not_pushed", count = n as usize),
+		Some(n) if n > 0 => {
+			tr!("git.changes_phone.nothing_to_commit_count_not_pushed", count = n as usize)
+		},
 		Some(_) => tr!("git.changes_phone.nothing_to_commit_and_the_branch").into_owned(),
 		None => tr!("git.changes_phone.nothing_to_commit_edits_new_files").into_owned(),
 	};

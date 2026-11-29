@@ -327,7 +327,9 @@ fn look_up(link: &Link) -> Found {
 	};
 	match client.show(Show::Pane(pane)) {
 		Ok(true) => Found::Shown,
-		Ok(false) => Found::Failed(tr!("stage.session_link.no_tern_window_took_the_session").into_owned()),
+		Ok(false) => {
+			Found::Failed(tr!("stage.session_link.no_tern_window_took_the_session").into_owned())
+		},
 		Err(error) => Found::Failed(error),
 	}
 }

@@ -2000,7 +2000,9 @@ fn report(app: &mut Tern, sig: Signal, results: &[(u32, String, Option<std::io::
 				tr!("widgets.procs.it_belongs_to_another_user_ending_it_needs_administrato")
 					.into_owned()
 			},
-			std::io::ErrorKind::Unsupported => tr!("widgets.procs.this_system_can_t_send_that_signal").into_owned(),
+			std::io::ErrorKind::Unsupported => {
+				tr!("widgets.procs.this_system_can_t_send_that_signal").into_owned()
+			},
 			_ => err.to_string(),
 		};
 		stencil_kit::toast_level(
@@ -2269,7 +2271,9 @@ impl Script {
 					.map(|p| p.pid)
 					.ok_or_else(|| {
 						CommandError::Failed(match self {
-							Self::Select(name) => tr!("widgets.procs.unknown_row", name = format!("{name:?}")),
+							Self::Select(name) => {
+								tr!("widgets.procs.unknown_row", name = format!("{name:?}"))
+							},
 							_ => tr!("widgets.procs.no_row_is_this_process").into_owned(),
 						})
 					})?;

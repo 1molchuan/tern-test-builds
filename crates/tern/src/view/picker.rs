@@ -590,8 +590,12 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 	let (origin, id) = (pane.dir.path.clone(), pane.id);
 	let host = app.session.remote_host_of(id).map(|h| h.name.clone());
 	let (icon, label, placeholder) = match kind {
-		Browse::Goto => (Icon::Folder, tr!("stage.picker.go_to_directory"), tr!("stage.picker.goto_placeholder")),
-		Browse::Insert => (Icon::File, tr!("stage.picker.insert_path"), tr!("stage.picker.insert_placeholder")),
+		Browse::Goto => {
+			(Icon::Folder, tr!("stage.picker.go_to_directory"), tr!("stage.picker.goto_placeholder"))
+		},
+		Browse::Insert => {
+			(Icon::File, tr!("stage.picker.insert_path"), tr!("stage.picker.insert_placeholder"))
+		},
 		// Host path asks open through `pick_path`.
 		Browse::Pick => return,
 	};
@@ -673,8 +677,12 @@ pub fn open_move_to_session(app: &mut Tern) {
 /// Opens Move pane to window… (or Move tab to window…) for `moving`.
 pub fn open_move_to_window(app: &mut Tern, moving: Moving) {
 	let (label, placeholder) = match moving {
-		Moving::Pane(_) => (tr!("stage.picker.move_pane_to_window"), tr!("stage.picker.move_the_pane_to")),
-		Moving::Tab(_) => (tr!("stage.picker.move_tab_to_window"), tr!("stage.picker.move_tab_placeholder")),
+		Moving::Pane(_) => {
+			(tr!("stage.picker.move_pane_to_window"), tr!("stage.picker.move_the_pane_to"))
+		},
+		Moving::Tab(_) => {
+			(tr!("stage.picker.move_tab_to_window"), tr!("stage.picker.move_tab_placeholder"))
+		},
 	};
 	open(app, Mode::MoveToWindow(moving), Icon::Monitor, &label, &placeholder);
 	legend(app, &[
@@ -1666,7 +1674,9 @@ fn rows(app: &Tern, query: &str) -> Vec<Row> {
 	match &p.mode {
 		None => Vec::new(),
 		Some(Mode::Style(before)) => style_rows(*before, query),
-		Some(Mode::Language(choices)) => language_rows(choices, &app.session.settings.language, query),
+		Some(Mode::Language(choices)) => {
+			language_rows(choices, &app.session.settings.language, query)
+		},
 		Some(Mode::Browse { kind, dir, .. }) => browse_rows(p, *kind, dir, query),
 		Some(Mode::MoveTo(pane)) => move_rows(app, *pane, query),
 		Some(Mode::MoveToSession(pane)) => session_rows(app, *pane, query),

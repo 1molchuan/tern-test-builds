@@ -494,9 +494,10 @@ fn show(app: &Tern, id: u64) -> Option<Show> {
 			}
 		}),
 		OpenMode::History => match (&open.history, &open.picked) {
-			(Some(h), _) if h.is_empty() => {
-				Show::Empty(tr!("git.diff_body.no_history"), tr!("git.diff_body.no_commit_touches_this_file_yet"))
-			},
+			(Some(h), _) if h.is_empty() => Show::Empty(
+				tr!("git.diff_body.no_history"),
+				tr!("git.diff_body.no_commit_touches_this_file_yet"),
+			),
 			(Some(_), Some(commit)) => open
 				.doc
 				.as_ref()

@@ -448,10 +448,9 @@ fn span_label(ms: u64) -> String {
 	let secs = ms * HISTORY as u64 / 1000;
 	match secs {
 		60 => tr!("widgets.procs_phone.cpu_last_minute").into_owned(),
-		s if s % 60 == 0 => tr!(
-			"widgets.procs_phone.cpu_last_minutes",
-			value = stencil_i18n::Arg::display(&(s / 60)),
-		),
+		s if s % 60 == 0 => {
+			tr!("widgets.procs_phone.cpu_last_minutes", value = stencil_i18n::Arg::display(&(s / 60)),)
+		},
 		s => tr!("widgets.procs_phone.cpu_last_s", s = stencil_i18n::Arg::display(&s)),
 	}
 }

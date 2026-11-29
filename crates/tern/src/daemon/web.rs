@@ -191,10 +191,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			})
 		};
 		match arg.as_str() {
-			"--listen" => out.listen = value()?.parse().map_err(|e| stencil_i18n::tr!(
-				"daemon.web.listen",
-				e = stencil_i18n::Arg::display(&e),
-			))?,
+			"--listen" => {
+				out.listen = value()?.parse().map_err(|e| {
+					stencil_i18n::tr!("daemon.web.listen", e = stencil_i18n::Arg::display(&e),)
+				})?
+			},
 			"--token" => out.token = Some(PathBuf::from(value()?)),
 			"--assets" => out.assets = Some(PathBuf::from(value()?)),
 			"--allow-origin" => out

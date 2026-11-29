@@ -281,10 +281,9 @@ pub fn sync(app: &mut Tern) {
 	let failed = match &state {
 		HostState::Failed(error) => Some(error.clone()),
 		HostState::Reconnecting { error, .. } if lost_ms >= FAIL_MS => Some(error.clone()),
-		_ if lost_ms >= FAIL_MS => Some(tr!(
-			"stage.link.no_answer_for",
-			elapsed_lost_ms = elapsed(lost_ms),
-		)),
+		_ if lost_ms >= FAIL_MS => {
+			Some(tr!("stage.link.no_answer_for", elapsed_lost_ms = elapsed(lost_ms),))
+		},
 		_ => None,
 	};
 	let attempt = match state {

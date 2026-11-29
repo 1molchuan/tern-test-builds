@@ -856,7 +856,9 @@ fn insert(app: &mut Tern, id: u64) {
 	columns::submit(view, Op::Insert { sql }, move |app: &mut Tern, reply: Reply| {
 		let failed = match reply {
 			Reply::Landed(landed) => landed.result.err(),
-			other => Some(tr!("sqlite.phone_row.unexpected_reply_other", other = format!("{:?}", other))),
+			other => {
+				Some(tr!("sqlite.phone_row.unexpected_reply_other", other = format!("{:?}", other)))
+			},
 		};
 		let Some(view) = app.stage.sqlite_mut(id) else {
 			return;

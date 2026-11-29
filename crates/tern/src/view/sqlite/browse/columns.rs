@@ -940,7 +940,9 @@ pub fn check_pseudo_pk(app: &mut Tern, id: u64, pk: Vec<String>) {
 		other => {
 			let message = match other {
 				Reply::Value(Err(message)) => message,
-				other => tr!("sqlite.browse_columns.unexpected_reply_other", other = format!("{:?}", other)),
+				other => {
+					tr!("sqlite.browse_columns.unexpected_reply_other", other = format!("{:?}", other))
+				},
 			};
 			match prompt_parts(app, id) {
 				Some((d, ..)) => d.set_error(&mut app.ui, Some(&message)),
@@ -1075,7 +1077,9 @@ fn search(app: &mut Tern, id: u64, forward: bool, check_current: bool) {
 	let label = match (text.is_empty(), found) {
 		(true, _) => String::new(),
 		(false, None) => tr!("sqlite.browse_columns.no_column").into_owned(),
-		(false, Some(_)) => tr!("sqlite.browse_columns.total_found", total = stencil_i18n::Arg::display(&total)),
+		(false, Some(_)) => {
+			tr!("sqlite.browse_columns.total_found", total = stencil_i18n::Arg::display(&total))
+		},
 	};
 	app.ui.set_text(count, &label);
 	let Some(col) = found else { return };

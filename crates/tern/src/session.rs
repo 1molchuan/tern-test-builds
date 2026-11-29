@@ -3074,9 +3074,9 @@ impl Session {
 					name = stencil_i18n::Arg::display(&name),
 				)
 			}),
-			Some(_) if hosts::on_this_machine(host) => {
-				Err(stencil_i18n::tr!("cli.session.needs_a_newer_session_daemon_run_restart").into_owned())
-			},
+			Some(_) if hosts::on_this_machine(host) => Err(
+				stencil_i18n::tr!("cli.session.needs_a_newer_session_daemon_run_restart").into_owned(),
+			),
 			Some(_) => {
 				let old = crate::view::hosts::too_old(&name, "limit its tabs");
 				Err(format!("{}. {}", old.title, old.detail))
@@ -3084,9 +3084,9 @@ impl Session {
 			// Headless sessions offer every machine the same, so their output
 			// does not depend on this one.
 			None if hosts::on_this_machine(host) && self.ephemeral => Ok(HEADLESS_ROOM),
-			None if hosts::on_this_machine(host) => {
-				crate::limits::this_room().ok_or_else(|| stencil_i18n::tr!("cli.session.tern_runs_no_programs_here").into_owned())
-			},
+			None if hosts::on_this_machine(host) => crate::limits::this_room().ok_or_else(|| {
+				stencil_i18n::tr!("cli.session.tern_runs_no_programs_here").into_owned()
+			}),
 			None => Err(stencil_i18n::tr!(
 				"cli.session.not_connected_to",
 				name = stencil_i18n::Arg::display(&name),

@@ -598,7 +598,9 @@ fn on_block(app: &mut Tern, to: &To, block: u64, name: &str, op: &Json) -> Optio
 				return None;
 			}
 			match answer {
-				_ if held == Held::Dialog => Some(Err(Fail::new("failed", tr!("stage.automation.no_dialog_is_open")))),
+				_ if held == Held::Dialog => {
+					Some(Err(Fail::new("failed", tr!("stage.automation.no_dialog_is_open"))))
+				},
 				// No chooser is open: files arm the next one, `null` disarms.
 				WebCall::Files(None) => {
 					driven.preset = None;

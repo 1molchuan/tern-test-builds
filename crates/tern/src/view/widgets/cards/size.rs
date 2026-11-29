@@ -398,7 +398,9 @@ fn against_classic(cols: u16, rows: u16) -> (String, bool) {
 			value1 = stencil_i18n::Arg::display(&(-c)),
 			value2 = stencil_i18n::Arg::display(&(-r)),
 		),
-		(true, false) => tr!("widgets.cards_size.cols_short", value = stencil_i18n::Arg::display(&(-c))),
+		(true, false) => {
+			tr!("widgets.cards_size.cols_short", value = stencil_i18n::Arg::display(&(-c)))
+		},
 		_ => tr!("widgets.cards_size.rows_short", value = stencil_i18n::Arg::display(&(-r))),
 	};
 	(short, true)

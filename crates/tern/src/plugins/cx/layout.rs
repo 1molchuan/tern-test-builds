@@ -211,12 +211,10 @@ pub(super) fn dir(name: &str) -> mlua::Result<Dir> {
 		"down" => Ok(Dir::Down),
 		"left" => Ok(Dir::Left),
 		"up" => Ok(Dir::Up),
-		_ => {
-			Err(mlua::Error::runtime(stencil_i18n::tr!(
-				"cli.plugins_cx_layout.unknown_direction_right_down_left_or_up",
-				name = stencil_i18n::Arg::display(&name),
-			)))
-		},
+		_ => Err(mlua::Error::runtime(stencil_i18n::tr!(
+			"cli.plugins_cx_layout.unknown_direction_right_down_left_or_up",
+			name = stencil_i18n::Arg::display(&name),
+		))),
 	}
 }
 

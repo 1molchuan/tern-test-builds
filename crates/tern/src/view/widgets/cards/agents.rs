@@ -416,10 +416,9 @@ fn row(s: &Session, p: &Pane, now: Timestamp, here: bool) -> Row {
 		Group::Done => said(&tr!("widgets.cards_agents.finished")),
 		Group::Working | Group::Idle => match (&msg, p.exited) {
 			(Some(msg), None) if group == Group::Working => msg.clone(),
-			(_, Some(status)) => tr!(
-				"widgets.cards_agents.exited_with",
-				status = stencil_i18n::Arg::display(&status),
-			),
+			(_, Some(status)) => {
+				tr!("widgets.cards_agents.exited_with", status = stencil_i18n::Arg::display(&status),)
+			},
 			_ => s.place(p).label,
 		},
 	};

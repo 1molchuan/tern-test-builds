@@ -176,14 +176,30 @@ impl Part {
 			Self::Shape => stencil_i18n::tr!(
 				"core.settings_part_hint.how_blocks_end_and_divide_applies_to_block_fill"
 			),
-			Self::Frame => stencil_i18n::tr!("core.settings_part_hint.lines_tying_the_bar_to_the_input_line_below"),
-			Self::LineEnd => stencil_i18n::tr!("core.settings_part_hint.the_frame_s_right_ends_down_the_right_edge"),
-			Self::Gap => stencil_i18n::tr!("core.settings_part_hint.what_fills_the_room_between_the_bar_s_left"),
-			Self::Char => stencil_i18n::tr!("core.settings_part_hint.the_character_before_what_you_type_it_turns_red"),
-			Self::Separator => stencil_i18n::tr!("core.settings_part_hint.what_goes_between_segments_applies_to_text_fill"),
-			Self::Git => stencil_i18n::tr!("core.settings_part_hint.how_the_branch_and_its_changes_read"),
-			Self::Dir => stencil_i18n::tr!("core.settings_part_hint.how_much_of_the_working_directory_shows"),
-			Self::Icons => stencil_i18n::tr!("core.settings_part_hint.segment_icons_or_words_and_plain_text"),
+			Self::Frame => {
+				stencil_i18n::tr!("core.settings_part_hint.lines_tying_the_bar_to_the_input_line_below")
+			},
+			Self::LineEnd => {
+				stencil_i18n::tr!("core.settings_part_hint.the_frame_s_right_ends_down_the_right_edge")
+			},
+			Self::Gap => {
+				stencil_i18n::tr!("core.settings_part_hint.what_fills_the_room_between_the_bar_s_left")
+			},
+			Self::Char => stencil_i18n::tr!(
+				"core.settings_part_hint.the_character_before_what_you_type_it_turns_red"
+			),
+			Self::Separator => stencil_i18n::tr!(
+				"core.settings_part_hint.what_goes_between_segments_applies_to_text_fill"
+			),
+			Self::Git => {
+				stencil_i18n::tr!("core.settings_part_hint.how_the_branch_and_its_changes_read")
+			},
+			Self::Dir => {
+				stencil_i18n::tr!("core.settings_part_hint.how_much_of_the_working_directory_shows")
+			},
+			Self::Icons => {
+				stencil_i18n::tr!("core.settings_part_hint.segment_icons_or_words_and_plain_text")
+			},
 			Self::Clock => stencil_i18n::tr!("core.settings_part_hint.how_the_time_reads"),
 		}
 	}

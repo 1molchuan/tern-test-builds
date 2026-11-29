@@ -327,7 +327,9 @@ fn acp_chats(app: &mut Tern) {
 				"prefs.agents.adapter_version",
 				version = stencil_i18n::Arg::display(&(installed.version))
 			),
-			(Launch::Npm { .. }, None) => stencil_i18n::tr!("prefs.agents.adapter_installs_on_first_use").into_owned(),
+			(Launch::Npm { .. }, None) => {
+				stencil_i18n::tr!("prefs.agents.adapter_installs_on_first_use").into_owned()
+			},
 			_ => String::new(),
 		};
 		let name = &agent.name;

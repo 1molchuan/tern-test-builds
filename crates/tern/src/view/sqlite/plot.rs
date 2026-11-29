@@ -1773,7 +1773,9 @@ pub fn ask_save(app: &mut Tern, id: u64) {
 		.stage
 		.sqlite(id)
 		.and_then(|v| match &v.plot.origin {
-			Some(Origin::Table(t)) => Some(tr!("sqlite.plot.value_plot_png", value = stencil_i18n::Arg::display(&(t.name)))),
+			Some(Origin::Table(t)) => {
+				Some(tr!("sqlite.plot.value_plot_png", value = stencil_i18n::Arg::display(&(t.name))))
+			},
 			_ => None,
 		})
 		.unwrap_or_else(|| String::from("plot.png"));

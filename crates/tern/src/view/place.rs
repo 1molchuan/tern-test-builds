@@ -142,7 +142,9 @@ fn describe(s: &Summary) -> String {
 			(0, 0) => write!(text, "{}", tr!("stage.place.up_to_date", upstream = upstream)),
 			(a, 0) => write!(text, "{}", tr!("stage.place.ahead", a = a, upstream = upstream)),
 			(0, b) => write!(text, "{}", tr!("stage.place.behind", b = b, upstream = upstream)),
-			(a, b) => write!(text, "{}", tr!("stage.place.diverged", a = a, b = b, upstream = upstream)),
+			(a, b) => {
+				write!(text, "{}", tr!("stage.place.diverged", a = a, b = b, upstream = upstream))
+			},
 		};
 	}
 	text

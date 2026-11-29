@@ -56,7 +56,9 @@ pub fn decode_png(data: &[u8]) -> Result<Bitmap, (Code, String)> {
 	let _span = tracing::debug_span!("kitty_image_decode", bytes = data.len()).entered();
 	let limits = Limits { side: MAX_IMAGE_DIMENSION, ..Limits::NONE };
 	stencil_image::decode(Format::Png, data, limits).map_err(|e| match e {
-		stencil_image::Error::TooLarge => (Code::ENoMem, stencil_i18n::tr!("graphics_media.png_image_is_too_large").into_owned()),
+		stencil_image::Error::TooLarge => {
+			(Code::ENoMem, stencil_i18n::tr!("graphics_media.png_image_is_too_large").into_owned())
+		},
 		stencil_image::Error::Malformed(message) => (Code::EBadPng, message),
 	})
 }

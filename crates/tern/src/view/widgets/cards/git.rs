@@ -404,18 +404,15 @@ fn ago(now: Timestamp, at: Timestamp) -> String {
 		0..60 => String::from("now"),
 		60..3_600 => tr!("widgets.cards_git.m", value = stencil_i18n::Arg::display(&(s / 60))),
 		3_600..86_400 => tr!("widgets.cards_git.h", value = stencil_i18n::Arg::display(&(s / 3_600))),
-		86_400..1_209_600 => tr!(
-			"widgets.cards_git.d",
-			value = stencil_i18n::Arg::display(&(s / 86_400)),
-		),
-		1_209_600..2_419_200 => tr!(
-			"widgets.cards_git.w",
-			value = stencil_i18n::Arg::display(&(s / 604_800)),
-		),
-		2_419_200..31_536_000 => tr!(
-			"widgets.cards_git.mo",
-			value = stencil_i18n::Arg::display(&((s / 2_629_800).max(1))),
-		),
+		86_400..1_209_600 => {
+			tr!("widgets.cards_git.d", value = stencil_i18n::Arg::display(&(s / 86_400)),)
+		},
+		1_209_600..2_419_200 => {
+			tr!("widgets.cards_git.w", value = stencil_i18n::Arg::display(&(s / 604_800)),)
+		},
+		2_419_200..31_536_000 => {
+			tr!("widgets.cards_git.mo", value = stencil_i18n::Arg::display(&((s / 2_629_800).max(1))),)
+		},
 		_ => tr!("widgets.cards_git.y", value = stencil_i18n::Arg::display(&(s / 31_536_000))),
 	}
 }

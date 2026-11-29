@@ -144,7 +144,9 @@ impl<D: 'static> Extension<D> for Commands {
 				})
 			}),
 			Err(TryRecvError::Empty) => return None,
-			Err(TryRecvError::Disconnected) => Err(tr!("widgets.clawdi_control.clawdi_closed_before_replying").into_owned()),
+			Err(TryRecvError::Disconnected) => {
+				Err(tr!("widgets.clawdi_control.clawdi_closed_before_replying").into_owned())
+			},
 		};
 		self.pending = None;
 		Some(result)

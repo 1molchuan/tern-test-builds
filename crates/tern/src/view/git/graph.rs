@@ -516,8 +516,12 @@ impl Chip {
 			),
 			ChipKind::Remote => tr!("git.graph.value_double_click_to_check_out", value = remotes()),
 			ChipKind::Tag => tr!("git.graph.tag_value_double_click_to_check", value = &self.name),
-			ChipKind::Worktree => tr!("git.graph.worktree_value_double_click_to_open", value = &self.name),
-			ChipKind::Checkout => tr!("git.graph.ovnfs_checkout_value_double_click_to", value = &self.name),
+			ChipKind::Worktree => {
+				tr!("git.graph.worktree_value_double_click_to_open", value = &self.name)
+			},
+			ChipKind::Checkout => {
+				tr!("git.graph.ovnfs_checkout_value_double_click_to", value = &self.name)
+			},
 			ChipKind::Detached => tr!("git.graph.detached_head").into_owned(),
 		}
 	}

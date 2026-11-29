@@ -304,10 +304,9 @@ fn compact(n: usize) -> String {
 			value1 = stencil_i18n::Arg::display(&(n / 1_000)),
 			value2 = stencil_i18n::Arg::display(&(n % 1_000 / 100)),
 		),
-		10_000..1_000_000 => tr!(
-			"widgets.skins_lines.k",
-			value = stencil_i18n::Arg::display(&(n / 1_000)),
-		),
+		10_000..1_000_000 => {
+			tr!("widgets.skins_lines.k", value = stencil_i18n::Arg::display(&(n / 1_000)),)
+		},
 		1_000_000..10_000_000 => tr!(
 			"widgets.skins_lines.m_2",
 			value1 = stencil_i18n::Arg::display(&(n / 1_000_000)),

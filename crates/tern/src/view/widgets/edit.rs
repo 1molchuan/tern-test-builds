@@ -418,8 +418,12 @@ fn note(app: &Tern) -> Option<String> {
 		return None;
 	}
 	Some(match (&feeds.failed, &feeds.usage) {
-		(Some(why), _) => tr!("widgets.edit.no_usage_from_omp", why = stencil_i18n::Arg::display(&why)),
-		(None, Some(_)) => tr!("widgets.edit.omp_reports_no_usage_limits_for_your_accounts").into_owned(),
+		(Some(why), _) => {
+			tr!("widgets.edit.no_usage_from_omp", why = stencil_i18n::Arg::display(&why))
+		},
+		(None, Some(_)) => {
+			tr!("widgets.edit.omp_reports_no_usage_limits_for_your_accounts").into_owned()
+		},
 		(None, None) => tr!("widgets.edit.reading_usage_from_omp").into_owned(),
 	})
 }

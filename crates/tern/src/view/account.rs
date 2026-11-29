@@ -745,9 +745,10 @@ fn finished(app: &mut Tern, outcome: SignIn) {
 		},
 		SignIn::Waitlisted => Phase::Waitlisted,
 		SignIn::Failed(message) => Phase::Failed(message),
-		SignIn::TimedOut => {
-			Phase::Failed(stencil_i18n::tr!("core.account_view.the_browser_didn_t_come_back_within_10_minutes").into_owned())
-		},
+		SignIn::TimedOut => Phase::Failed(
+			stencil_i18n::tr!("core.account_view.the_browser_didn_t_come_back_within_10_minutes")
+				.into_owned(),
+		),
 	};
 	app.account.cancel = None;
 	app.account.url = None;

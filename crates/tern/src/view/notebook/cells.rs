@@ -453,7 +453,9 @@ impl CellView {
 		ui.toggle_class(root, "open", shown.open);
 		ui.set_attr(root, "aria-selected", if shown.sel { "true" } else { "false" });
 		let label = match cell.kind {
-			CellKind::Code => tr!("blocks.notebook.code_cell_prompt", prompt = shown.prompt.trim_end_matches(':')),
+			CellKind::Code => {
+				tr!("blocks.notebook.code_cell_prompt", prompt = shown.prompt.trim_end_matches(':'))
+			},
 			CellKind::Markdown => tr!("blocks.notebook.markdown_cell").into_owned(),
 			CellKind::Raw => tr!("blocks.notebook.raw_cell").into_owned(),
 		};

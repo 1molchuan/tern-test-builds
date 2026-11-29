@@ -979,7 +979,9 @@ fn font_hint(style: FontStyle, typed: &str, face: &Face) -> String {
 		.map_or_else(|| tr!("prefs.appearance.system_font"), Cow::Borrowed);
 	let (_, subject, within) = font_keys(style);
 	let family = match &face.chosen {
-		Some(chosen) => tr!("prefs.appearance.font_resolved", subject = tr!(subject), chosen = chosen),
+		Some(chosen) => {
+			tr!("prefs.appearance.font_resolved", subject = tr!(subject), chosen = chosen)
+		},
 		None if typed.trim().trim_matches(',').trim().is_empty() => {
 			if style == FontStyle::Regular {
 				tr!("prefs.appearance.font_grid_default", fallback = fallback)

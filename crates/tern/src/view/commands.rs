@@ -2040,9 +2040,13 @@ impl Command {
 		match self {
 			Self::MoveTabLeft if column() => stencil_i18n::tr!("core.commands.move_tab_up"),
 			Self::MoveTabRight if column() => stencil_i18n::tr!("core.commands.move_tab_down"),
-			Self::RecordPane if super::record::focused_recording(app) => stencil_i18n::tr!("core.commands.stop_recording"),
+			Self::RecordPane if super::record::focused_recording(app) => {
+				stencil_i18n::tr!("core.commands.stop_recording")
+			},
 			#[cfg(desktop)]
-			Self::ReportPerformance if super::report::profiling(app) => stencil_i18n::tr!("core.commands.finish_profiling"),
+			Self::ReportPerformance if super::report::profiling(app) => {
+				stencil_i18n::tr!("core.commands.finish_profiling")
+			},
 			_ => self.label(),
 		}
 	}

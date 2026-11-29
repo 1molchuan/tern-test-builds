@@ -411,7 +411,9 @@ fn compact_sheet(app: &mut Tern, id: u64) {
 			let say = move |ui: &mut Ui<Tern>, picks: &[String]| {
 				let what = match picks {
 					[] => tr!("sqlite.phone_query.choose_a_database_to_compact").into_owned(),
-					[one] => tr!("sqlite.phone_query.compact_one", one = stencil_i18n::Arg::display(&(one))),
+					[one] => {
+						tr!("sqlite.phone_query.compact_one", one = stencil_i18n::Arg::display(&(one)))
+					},
 					many => tr!(
 						"sqlite.phone_query.compact_value",
 						value = stencil_i18n::Arg::display(&(many.join(" and ")))

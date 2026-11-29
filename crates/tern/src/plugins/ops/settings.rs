@@ -348,12 +348,10 @@ fn validate_layout(value: &Value) -> Result<(), String> {
 		.chain(&layout.right)
 		.find(|name| !known.contains(&name.as_str()))
 	{
-		Some(name) => {
-			Err(stencil_i18n::tr!(
-				"cli.plugins_ops_settings.unknown_prompt_segment_describe_prompt_parts_layout",
-				name = stencil_i18n::Arg::display(&name),
-			))
-		},
+		Some(name) => Err(stencil_i18n::tr!(
+			"cli.plugins_ops_settings.unknown_prompt_segment_describe_prompt_parts_layout",
+			name = stencil_i18n::Arg::display(&name),
+		)),
 		None => Ok(()),
 	}
 }

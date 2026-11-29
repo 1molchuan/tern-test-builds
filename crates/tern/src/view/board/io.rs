@@ -524,7 +524,9 @@ pub(super) fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
 		SaveState::Failed(why) => Some(Err(why)),
 		// [`settle`] merges it next.
 		SaveState::Changed(_) if unsaved.is_some_and(|u| !u.others && !u.retried) => None,
-		SaveState::Changed(_) => Some(Err(tr!("blocks.board.name_changed_on_disk", name = name_of(app, id)))),
+		SaveState::Changed(_) => {
+			Some(Err(tr!("blocks.board.name_changed_on_disk", name = name_of(app, id))))
+		},
 	}
 }
 

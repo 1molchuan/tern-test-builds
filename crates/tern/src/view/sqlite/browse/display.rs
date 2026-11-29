@@ -191,7 +191,9 @@ fn apply(app: &mut Tern, id: u64) {
 		let message = match reply {
 			Reply::Text(Ok(_)) => return store(app, id, col, &expr),
 			Reply::Text(Err(message)) => message,
-			other => tr!("sqlite.browse_display.unexpected_reply_other", other = format!("{:?}", other)),
+			other => {
+				tr!("sqlite.browse_display.unexpected_reply_other", other = format!("{:?}", other))
+			},
 		};
 		dialog.set_error(&mut app.ui, Some(&message));
 		dialog.shake(&mut app.ui);

@@ -208,7 +208,9 @@ pub fn restart(lua: &Lua, app: &mut Tern, id: u64) -> mlua::Result<AnyUserData> 
 		}
 		match view.kernel.chip().0 {
 			kernel::Chip::Idle => Some(Ok(view.kernel.state())),
-			kernel::Chip::Dead => Some(Err(tr!("blocks.notebook.kernel_died_during_restart").into_owned())),
+			kernel::Chip::Dead => {
+				Some(Err(tr!("blocks.notebook.kernel_died_during_restart").into_owned()))
+			},
 			_ => None,
 		}
 	})

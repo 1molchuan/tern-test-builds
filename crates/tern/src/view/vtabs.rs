@@ -923,14 +923,22 @@ fn move_session_key(app: &mut Tern, ev: &mut Event) -> bool {
 fn mount_head(ui: &mut stencil_ui::Ui<Tern>, list: NodeId, head: &Head) {
 	let host = head.host;
 	let (class, state) = match &head.state {
-		HostState::Connected if head.local => ("tn-vt-host", hosts::this_machine_label().into_owned()),
+		HostState::Connected if head.local => {
+			("tn-vt-host", hosts::this_machine_label().into_owned())
+		},
 		HostState::Connected => ("tn-vt-host", String::new()),
 		HostState::Connecting | HostState::Resuming | HostState::Reconnecting { .. } => {
 			("tn-vt-host busy", head.state.describe())
 		},
-		HostState::Stalled => ("tn-vt-host busy", stencil_i18n::tr!("core.vtabs.no_answer").into_owned()),
-		HostState::Verify(_) => ("tn-vt-host", stencil_i18n::tr!("core.vtabs.verify_its_key").into_owned()),
-		HostState::Failed(_) => ("tn-vt-host failed", stencil_i18n::tr!("core.vtabs.disconnected").into_owned()),
+		HostState::Stalled => {
+			("tn-vt-host busy", stencil_i18n::tr!("core.vtabs.no_answer").into_owned())
+		},
+		HostState::Verify(_) => {
+			("tn-vt-host", stencil_i18n::tr!("core.vtabs.verify_its_key").into_owned())
+		},
+		HostState::Failed(_) => {
+			("tn-vt-host failed", stencil_i18n::tr!("core.vtabs.disconnected").into_owned())
+		},
 	};
 	let title = stencil_i18n::tr!(
 		"core.vtabs.value1_value2_host_details",

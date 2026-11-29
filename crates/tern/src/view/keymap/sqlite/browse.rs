@@ -349,21 +349,33 @@ impl Key {
 		match self {
 			// BrowseGrid
 			Self::Refresh => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.refresh"),
-			Self::PreviousTable => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.previous_table"),
+			Self::PreviousTable => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.previous_table")
+			},
 			Self::NextTable => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.next_table"),
 			Self::NewTab => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.new_data_browser"),
-			Self::RenameTab => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.rename_data_browser"),
+			Self::RenameTab => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.rename_data_browser")
+			},
 			Self::CloseTab => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.close_data_browser"),
 			Self::NewRecord => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.new_record"),
 			Self::InsertValues => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.insert_values"),
-			Self::DeleteRecords => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.delete_records"),
-			Self::DuplicateRecord => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.duplicate_records"),
+			Self::DeleteRecords => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.delete_records")
+			},
+			Self::DuplicateRecord => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.duplicate_records")
+			},
 			Self::CopyAbove => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.copy_cell_above"),
 			Self::SetNull => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.set_to_null"),
 			Self::ClearCells => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.empty_cells"),
-			Self::Delete => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.delete_records_or_empty_cells"),
+			Self::Delete => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.delete_records_or_empty_cells")
+			},
 			Self::Cut => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.cut"),
-			Self::CopyHeaders => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.copy_with_headers"),
+			Self::CopyHeaders => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.copy_with_headers")
+			},
 			Self::CopySql => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.copy_as_sql"),
 			Self::SelectAll => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.select_all"),
 			Self::EditCell => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.edit_cell"),
@@ -373,7 +385,9 @@ impl Key {
 			Self::FindPrevious => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.find_previous"),
 			Self::ReplaceNext => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.replace"),
 			Self::ReplaceAll => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.replace_all"),
-			Self::AdjustRows => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.adjust_rows_to_contents"),
+			Self::AdjustRows => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.adjust_rows_to_contents")
+			},
 			Self::FirstPage => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.first_page"),
 			Self::PreviousPage => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.previous_page"),
 			Self::NextPage => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.next_page"),
@@ -382,21 +396,41 @@ impl Key {
 			// BrowseColumns
 			Self::ClearFilters => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.clear_filters"),
 			Self::ClearSorting => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.clear_sorting"),
-			Self::FocusFilter => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.filter_this_column"),
-			Self::GlobalFilter => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.filter_in_any_column"),
+			Self::FocusFilter => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.filter_this_column")
+			},
+			Self::GlobalFilter => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.filter_in_any_column")
+			},
 			Self::FindColumn => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.find_column"),
 			Self::ShowRowid => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.show_rowid_column"),
-			Self::FreezeColumns => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.freeze_columns_up_to_this_one"),
+			Self::FreezeColumns => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.freeze_columns_up_to_this_one")
+			},
 			Self::HideColumns => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.hide_columns"),
-			Self::ShowAllColumns => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.show_all_columns"),
+			Self::ShowAllColumns => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.show_all_columns")
+			},
 			Self::SelectColumn => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.select_column"),
-			Self::UnlockView => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.unlock_view_editing"),
-			Self::EditDisplayFormat => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.edit_display_format"),
+			Self::UnlockView => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.unlock_view_editing")
+			},
+			Self::EditDisplayFormat => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.edit_display_format")
+			},
 			Self::SetEncoding => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.set_encoding"),
-			Self::SetEncodingAll => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.set_encoding_for_all_tables"),
-			Self::CopyColumnName => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.copy_column_name"),
-			Self::EditCondFormats => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.edit_conditional_formats"),
-			Self::FormatToolbar => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.format_toolbar"),
+			Self::SetEncodingAll => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.set_encoding_for_all_tables")
+			},
+			Self::CopyColumnName => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.copy_column_name")
+			},
+			Self::EditCondFormats => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.edit_conditional_formats")
+			},
+			Self::FormatToolbar => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.format_toolbar")
+			},
 			Self::Bold => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.bold"),
 			Self::Italic => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.italic"),
 			Self::Underline => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.underline"),
@@ -405,9 +439,15 @@ impl Key {
 			Self::AlignRight => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.align_right"),
 			Self::AlignJustify => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.justify"),
 			Self::ClearFormat => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.clear_format"),
-			Self::SaveAsView => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.save_current_filter_as_view"),
-			Self::ExportCsv => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.export_filtered_data_as_csv"),
-			Self::ExportJson => stencil_i18n::tr!("files_carly.keymap_sqlite_browse.export_filtered_data_as_json"),
+			Self::SaveAsView => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.save_current_filter_as_view")
+			},
+			Self::ExportCsv => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.export_filtered_data_as_csv")
+			},
+			Self::ExportJson => {
+				stencil_i18n::tr!("files_carly.keymap_sqlite_browse.export_filtered_data_as_json")
+			},
 		}
 	}
 }

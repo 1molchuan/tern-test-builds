@@ -1092,9 +1092,15 @@ pub enum Check {
 /// error.
 fn no_token(check: &Check) -> String {
 	match check {
-		Check::Refreshed(_) => stencil_i18n::tr!("core.account.the_sign_in_server_sent_no_access_token").into_owned(),
-		Check::Denied => stencil_i18n::tr!("core.account.this_stencil_account_has_no_tern_access").into_owned(),
-		Check::SignedOut => stencil_i18n::tr!("core.account.tern_is_signed_out_of_stencil").into_owned(),
+		Check::Refreshed(_) => {
+			stencil_i18n::tr!("core.account.the_sign_in_server_sent_no_access_token").into_owned()
+		},
+		Check::Denied => {
+			stencil_i18n::tr!("core.account.this_stencil_account_has_no_tern_access").into_owned()
+		},
+		Check::SignedOut => {
+			stencil_i18n::tr!("core.account.tern_is_signed_out_of_stencil").into_owned()
+		},
 		Check::Unreachable(message) => message.clone(),
 	}
 }

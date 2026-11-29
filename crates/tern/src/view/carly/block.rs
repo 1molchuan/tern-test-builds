@@ -474,7 +474,9 @@ fn sync_view(ui: &mut Ui<Tern>, view: &mut CarlyView, carly: &Carly, around: &Ar
 /// notice and the field's button.
 fn draw_chrome(ui: &mut Ui<Tern>, view: &CarlyView, chrome: &Chrome) {
 	let past = match &chrome.past {
-		Past::Loading => Some(stencil_i18n::tr!("files_carly.carly_block.loading_earlier_messages").into_owned()),
+		Past::Loading => {
+			Some(stencil_i18n::tr!("files_carly.carly_block.loading_earlier_messages").into_owned())
+		},
 		Past::Failed(why) => Some(stencil_i18n::tr!(
 			"files_carly.carly_block.earlier_messages_didn_t_load_why",
 			why = stencil_i18n::Arg::display(&why)
@@ -623,7 +625,9 @@ fn draw_turn(ui: &mut Ui<Tern>, drawn: &mut TurnView, turn: &Turn) {
 		draw_chips(ui, drawn.chips, turn);
 		let meta = match turn.error.as_deref() {
 			Some("Stopped") => Some(stencil_i18n::tr!("files_carly.carly_block.stopped")),
-			_ if !turn.started && !turn.done => Some(stencil_i18n::tr!("files_carly.carly_block.waiting")),
+			_ if !turn.started && !turn.done => {
+				Some(stencil_i18n::tr!("files_carly.carly_block.waiting"))
+			},
 			_ => None,
 		};
 		ui.set_attr(drawn.meta, "hidden", meta.is_none());
@@ -689,8 +693,12 @@ fn place(ui: &mut Ui<Tern>, drawn: &mut TurnView, turn: &Turn, laid: Laid) {
 		// its own, with its steps, the first one folding it again.
 		let open = turn.unfolded;
 		let label = match (turn.kind, laid.run) {
-			(_, n @ 2..) if !open => stencil_i18n::tr!("files_carly.carly_block.n_background_runs", n = n),
-			(Kind::Flush, _) => stencil_i18n::tr!("files_carly.carly_block.saved_what_matters_to_memory").into_owned(),
+			(_, n @ 2..) if !open => {
+				stencil_i18n::tr!("files_carly.carly_block.n_background_runs", n = n)
+			},
+			(Kind::Flush, _) => {
+				stencil_i18n::tr!("files_carly.carly_block.saved_what_matters_to_memory").into_owned()
+			},
 			_ => format!("{} · nothing new", turn.asked),
 		};
 		ui.set_text(drawn.label, &label);

@@ -566,10 +566,9 @@ fn sync_stack(app: &mut Tern) {
 	}
 	let names: Vec<&str> = next.iter().map(|o| o.name.as_str()).collect();
 	let title = match (&me, names.is_empty()) {
-		(Some(me), true) => tr!(
-			"stage.hosts.signed_in_to_stencil_as",
-			me = AsRef::<str>::as_ref(&me),
-		),
+		(Some(me), true) => {
+			tr!("stage.hosts.signed_in_to_stencil_as", me = AsRef::<str>::as_ref(&me),)
+		},
 		(Some(me), false) => {
 			tr!(
 				"stage.hosts.signed_in_to_stencil_as_also_attached",
@@ -880,7 +879,9 @@ fn render_popover(app: &mut Tern) {
 	let line = next.named.then(|| {
 		// A failure's reason stands once, in the error box under the head.
 		let mut line = match &next.state {
-			HostState::Failed(error) if !error.is_empty() => tr!("stage.hosts.disconnected").into_owned(),
+			HostState::Failed(error) if !error.is_empty() => {
+				tr!("stage.hosts.disconnected").into_owned()
+			},
 			state => state.describe(),
 		};
 		if let Some(ms) = host_rtt(app, id).filter(|_| next.state == HostState::Connected) {
@@ -1809,7 +1810,9 @@ fn discover(app: &mut Tern) {
 				.into_iter()
 				.map(|p| {
 					let detail = match &p.source {
-						crate::daemon::remote::PeerSource::Configured => tr!("stage.hosts.connection_configured").into_owned(),
+						crate::daemon::remote::PeerSource::Configured => {
+							tr!("stage.hosts.connection_configured").into_owned()
+						},
 						crate::daemon::remote::PeerSource::Tailscale { os, login, online } => {
 							let seen = if *online {
 								std::borrow::Cow::Borrowed("")

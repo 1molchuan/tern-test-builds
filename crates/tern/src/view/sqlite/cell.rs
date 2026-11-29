@@ -1213,8 +1213,12 @@ pub fn sync(
 	let cv = &mut view.cell;
 	let (read_only, why) = match &cv.cell {
 		None => (true, tr!("sqlite.cell.no_cell_is_selected")),
-		Some(c) if c.source == Source::Execute => (true, tr!("sqlite.cell.query_results_are_read_only")),
-		Some(_) if block.area != Area::Browse => (true, tr!("sqlite.cell.show_browse_data_to_edit_its_cells")),
+		Some(c) if c.source == Source::Execute => {
+			(true, tr!("sqlite.cell.query_results_are_read_only"))
+		},
+		Some(_) if block.area != Area::Browse => {
+			(true, tr!("sqlite.cell.show_browse_data_to_edit_its_cells"))
+		},
 		Some(_) if !writable => (true, tr!("sqlite.cell.the_database_is_open_read_only")),
 		Some(c) if !c.editable => (true, tr!("sqlite.cell.this_table_or_view_can_t_be")),
 		Some(_) => (false, std::borrow::Cow::Borrowed("")),

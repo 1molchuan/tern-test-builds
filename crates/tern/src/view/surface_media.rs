@@ -574,7 +574,9 @@ fn load(app: &mut Tern, at: usize) {
 	h.shot = None;
 	h.load = Load::Done;
 	let file = match resolved {
-		Ok(_) if h.asked.path.is_empty() => Err(tr!("stage.surface_media.the_node_names_no_file").into_owned()),
+		Ok(_) if h.asked.path.is_empty() => {
+			Err(tr!("stage.surface_media.the_node_names_no_file").into_owned())
+		},
 		Ok((host, cwd)) => {
 			Ok(FileRef { host, path: file::resolve_at(host, Path::new(&h.asked.path), || cwd) })
 		},
@@ -815,7 +817,9 @@ pub fn unread(app: &mut Tern, id: u64, error: &wire::Error) {
 	let path = app.surface_media.hosted[at].label();
 	tracing::debug!(id, path, error = %error, "surface media unread");
 	match error {
-		wire::Error::NotFound => card(app, id, Icon::File, &tr!("stage.surface_media.not_found"), &path),
+		wire::Error::NotFound => {
+			card(app, id, Icon::File, &tr!("stage.surface_media.not_found"), &path)
+		},
 		wire::Error::Directory => card(
 			app,
 			id,
@@ -906,7 +910,9 @@ fn open_repo(app: &mut Tern, id: u64, dir: Place) {
 				app.surface_media.hosted[at].load = Load::Finding(dir);
 			}
 		},
-		Opening::Failed(why) => card(app, id, Icon::Folder, &tr!("stage.surface_media.not_in_a_git_repository"), &why),
+		Opening::Failed(why) => {
+			card(app, id, Icon::Folder, &tr!("stage.surface_media.not_in_a_git_repository"), &why)
+		},
 	}
 }
 
@@ -986,7 +992,9 @@ fn arrived(app: &mut Tern, id: u64, blob: Blob) {
 			);
 			card(app, id, Icon::Database, &tr!("stage.surface_media.lfs_object_not_fetched"), &detail);
 		},
-		Blob::Failed(why) => card(app, id, Icon::Warn, &tr!("stage.surface_media.can_t_read_the_file"), &why),
+		Blob::Failed(why) => {
+			card(app, id, Icon::Warn, &tr!("stage.surface_media.can_t_read_the_file"), &why)
+		},
 	}
 }
 
@@ -1062,11 +1070,12 @@ fn poll_assets(app: &mut Tern, id: u64) {
 			let answer = match blob {
 				Blob::Bytes { bytes, .. } => Ok(bytes),
 				Blob::Missing => Err(tr!("stage.surface_media.not_in_this_revision").into_owned()),
-				Blob::TooLarge { size } => Err(tr!(
-					"stage.surface_media.too_large_2",
-					human_size_size = human_size(size),
-				)),
-				Blob::LfsMissing { .. } => Err(tr!("stage.surface_media.lfs_object_not_fetched").into_owned()),
+				Blob::TooLarge { size } => {
+					Err(tr!("stage.surface_media.too_large_2", human_size_size = human_size(size),))
+				},
+				Blob::LfsMissing { .. } => {
+					Err(tr!("stage.surface_media.lfs_object_not_fetched").into_owned())
+				},
 				Blob::Failed(why) => Err(why),
 			};
 			answers.push((path.clone(), answer));

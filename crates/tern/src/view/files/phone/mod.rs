@@ -536,7 +536,9 @@ fn title(app: &Tern) -> String {
 		};
 	}
 	match &p.over {
-		Over::Branches(None) => stencil_i18n::tr!("files_carly.files_phone_mod.branches").into_owned(),
+		Over::Branches(None) => {
+			stencil_i18n::tr!("files_carly.files_phone_mod.branches").into_owned()
+		},
 		Over::Branches(Some(remote)) => remote.clone(),
 		Over::Folder => leaf(app, &p.dir),
 	}

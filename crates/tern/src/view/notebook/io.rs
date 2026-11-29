@@ -984,7 +984,9 @@ pub fn ask_export(app: &mut Tern, id: u64, what: Export) {
 		.unwrap_or_else(|| String::from("notebook"));
 	let (title, kind) = match what {
 		Export::Python => (tr!("blocks.notebook.export_as_python"), tr!("blocks.notebook.python")),
-		Export::Markdown => (tr!("blocks.notebook.export_as_markdown"), tr!("blocks.notebook.markdown")),
+		Export::Markdown => {
+			(tr!("blocks.notebook.export_as_markdown"), tr!("blocks.notebook.markdown"))
+		},
 		Export::Html => (tr!("blocks.notebook.export_as_html"), tr!("blocks.notebook.html")),
 	};
 	let ext = what.extension();

@@ -1232,10 +1232,9 @@ pub fn hotkey_chord(settings: &Settings, spelled: &str) -> Option<Result<Shortcu
 	}
 	Some(match keybind_keys(settings.keyboard(), spelled).as_deref() {
 		Ok([chord]) if chord.tapped().is_none() => Ok(chord.clone()),
-		Ok([_]) => Err(tr!(
-			"stage.keymap.is_a_modifier_alone",
-			spelled = AsRef::<str>::as_ref(&spelled),
-		)),
+		Ok([_]) => {
+			Err(tr!("stage.keymap.is_a_modifier_alone", spelled = AsRef::<str>::as_ref(&spelled),))
+		},
 		Ok(_) => Err(tr!("stage.keymap.is_a_sequence", spelled = AsRef::<str>::as_ref(&spelled))),
 		Err(err) => Err(format!("`{spelled}`: {err}")),
 	})

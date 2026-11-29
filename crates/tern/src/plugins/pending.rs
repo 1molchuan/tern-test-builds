@@ -99,12 +99,10 @@ pub fn poll(app: &mut Tern) {
 	for mut pending in pending {
 		let result = match (pending.check)(app, now) {
 			Some(result) => result,
-			None if pending.deadline.is_some_and(|at| now >= at) => {
-				Err(stencil_i18n::tr!(
-					"cli.plugins_pending.timed_out",
-					value_1 = stencil_i18n::Arg::display(&pending.kind),
-				))
-			},
+			None if pending.deadline.is_some_and(|at| now >= at) => Err(stencil_i18n::tr!(
+				"cli.plugins_pending.timed_out",
+				value_1 = stencil_i18n::Arg::display(&pending.kind),
+			)),
 			None => {
 				app.carly.pending.push(pending);
 				continue;

@@ -68,14 +68,12 @@ pub fn phrase(alert: Alert) -> String {
 	match alert {
 		Alert::Bell => stencil_i18n::tr!("cli.inbox.rang_the_bell").into_owned(),
 		Alert::Done(0) => stencil_i18n::tr!("cli.inbox.finished").into_owned(),
-		Alert::Done(status) => stencil_i18n::tr!(
-			"cli.inbox.failed_with",
-			status = stencil_i18n::Arg::display(&status),
-		),
-		Alert::Exited(status) => stencil_i18n::tr!(
-			"cli.inbox.exited_with",
-			status = stencil_i18n::Arg::display(&status),
-		),
+		Alert::Done(status) => {
+			stencil_i18n::tr!("cli.inbox.failed_with", status = stencil_i18n::Arg::display(&status),)
+		},
+		Alert::Exited(status) => {
+			stencil_i18n::tr!("cli.inbox.exited_with", status = stencil_i18n::Arg::display(&status),)
+		},
 		Alert::Waiting => stencil_i18n::tr!("cli.inbox.waiting_for_you").into_owned(),
 		Alert::Finished => stencil_i18n::tr!("cli.inbox.finished").into_owned(),
 		Alert::Failed => stencil_i18n::tr!("cli.inbox.failed").into_owned(),

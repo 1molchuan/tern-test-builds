@@ -1786,24 +1786,21 @@ impl Client {
 				Err(RecvTimeoutError::Disconnected) => Ok(Restarted { windows, failed, kept: None }),
 				Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
 				Ok(_) => Err(unexpected()),
-				Err(RecvTimeoutError::Timeout) => {
-					Err(io::Error::new(io::ErrorKind::TimedOut, stencil_i18n::tr!(
-						"daemon.client.session_did_restart",
-					).into_owned()))
-				},
+				Err(RecvTimeoutError::Timeout) => Err(io::Error::new(
+					io::ErrorKind::TimedOut,
+					stencil_i18n::tr!("daemon.client.session_did_restart",).into_owned(),
+				)),
 			},
 			Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
 			Ok(_) => Err(unexpected()),
-			Err(RecvTimeoutError::Timeout) => {
-				Err(io::Error::new(io::ErrorKind::TimedOut, stencil_i18n::tr!(
-					"daemon.client.session_did_answer_2",
-				).into_owned()))
-			},
-			Err(RecvTimeoutError::Disconnected) => {
-				Err(io::Error::new(io::ErrorKind::ConnectionAborted, stencil_i18n::tr!(
-					"daemon.client.session_went_away",
-				).into_owned()))
-			},
+			Err(RecvTimeoutError::Timeout) => Err(io::Error::new(
+				io::ErrorKind::TimedOut,
+				stencil_i18n::tr!("daemon.client.session_did_answer_2",).into_owned(),
+			)),
+			Err(RecvTimeoutError::Disconnected) => Err(io::Error::new(
+				io::ErrorKind::ConnectionAborted,
+				stencil_i18n::tr!("daemon.client.session_went_away",).into_owned(),
+			)),
 		};
 		self.shared.subsystems().answers.remove(id);
 		outcome
@@ -2127,11 +2124,10 @@ impl Client {
 			Ok(Reply::Error { error, .. }) => Err(io::Error::other(error)),
 			Ok(reply) => Ok(Some(reply)),
 			Err(RecvTimeoutError::Timeout) => Ok(None),
-			Err(_) => {
-				Err(io::Error::new(io::ErrorKind::ConnectionAborted, stencil_i18n::tr!(
-					"daemon.client.session_went_away",
-				).into_owned()))
-			},
+			Err(_) => Err(io::Error::new(
+				io::ErrorKind::ConnectionAborted,
+				stencil_i18n::tr!("daemon.client.session_went_away",).into_owned(),
+			)),
 		}
 	}
 

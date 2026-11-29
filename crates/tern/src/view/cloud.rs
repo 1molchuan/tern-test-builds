@@ -776,11 +776,9 @@ fn describe(name: &str, step: &Step) -> String {
 		Step::Starting => tr!("stage.cloud.starting_a_cloud_machine").into_owned(),
 		Step::Booting => tr!("stage.cloud.booting_tern").into_owned(),
 		Step::Connecting => tr!("stage.cloud.connecting").into_owned(),
-		Step::Uploading { sent, total } => tr!(
-			"stage.cloud.uploading_mb",
-			mb_sent = mb(*sent),
-			mb_total = mb(*total),
-		),
+		Step::Uploading { sent, total } => {
+			tr!("stage.cloud.uploading_mb", mb_sent = mb(*sent), mb_total = mb(*total),)
+		},
 		Step::SettingUp(line) => tr!(
 			"stage.cloud.setting_up",
 			name = AsRef::<str>::as_ref(&name),

@@ -174,7 +174,9 @@ pub fn block(app: &Tern, pane: Option<u64>) -> Result<u64, String> {
 		}
 		return match open.as_slice() {
 			[only] => Ok(*only),
-			[] => Err(tr!("blocks.canvas.no_canvas_block_is_open_open_beside_the_focused", OPEN = OPEN)),
+			[] => {
+				Err(tr!("blocks.canvas.no_canvas_block_is_open_open_beside_the_focused", OPEN = OPEN))
+			},
 			many => Err(tr!(
 				"blocks.canvas.canvas_blocks_many_are_open_name_one",
 				many = format!("{many:?}")
@@ -880,8 +882,9 @@ impl Script {
 			},
 			"line" => Make::Line { from: place("from_point")?, to: place("to_point")? },
 			"polygon" => Make::Polygon { points: points()?, label: text },
-			"curve" => {
-				Make::Curve { points: points()?, closed: field(edit, &tr!("blocks.canvas.closed"))?.unwrap_or(false) }
+			"curve" => Make::Curve {
+				points: points()?,
+				closed: field(edit, &tr!("blocks.canvas.closed"))?.unwrap_or(false),
 			},
 			"ink" => Make::Ink { points: points()?, pen: Pen::Ink },
 			"highlight" => Make::Ink { points: points()?, pen: Pen::Highlighter },
@@ -932,9 +935,11 @@ impl Script {
 					point_key = stencil_i18n::Arg::display(&point_key)
 				)
 			}),
-			(Some(_), Some(_)) => {
-				Err(tr!("blocks.canvas.an_arrow_end_takes_shape_key_or_point_key", shape_key = stencil_i18n::Arg::display(&shape_key), point_key = stencil_i18n::Arg::display(&point_key)))
-			},
+			(Some(_), Some(_)) => Err(tr!(
+				"blocks.canvas.an_arrow_end_takes_shape_key_or_point_key",
+				shape_key = stencil_i18n::Arg::display(&shape_key),
+				point_key = stencil_i18n::Arg::display(&point_key)
+			)),
 			(None, None) => Err(tr!(
 				"blocks.canvas.an_arrow_takes_shape_key_or_point_key",
 				shape_key = stencil_i18n::Arg::display(&shape_key),
@@ -1010,7 +1015,9 @@ fn op(edit: &Map<String, Value>) -> Result<&str, String> {
 		(None, Some(kind)) if OPS.contains(&kind) => {
 			Err(format!("`{kind}` is an op, not a type: {{\"op\": \"{kind}\", …}}"))
 		},
-		(None, _) => Err(tr!("blocks.canvas.an_edit_needs_an_op_ops", ops = stencil_i18n::Arg::display(&ops))),
+		(None, _) => {
+			Err(tr!("blocks.canvas.an_edit_needs_an_op_ops", ops = stencil_i18n::Arg::display(&ops)))
+		},
 	}
 }
 

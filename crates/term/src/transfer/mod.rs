@@ -1076,9 +1076,10 @@ impl DestFile {
 				io::ErrorKind::IsADirectory,
 				stencil_i18n::tr!("transfer_mod.cannot_write_data_to_a_directory_entry").into_owned(),
 			)),
-			_ if self.closed => {
-				Err(io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("transfer_mod.cannot_write_to_a_closed_file").into_owned()))
-			},
+			_ if self.closed => Err(io::Error::new(
+				io::ErrorKind::InvalidInput,
+				stencil_i18n::tr!("transfer_mod.cannot_write_to_a_closed_file").into_owned(),
+			)),
 			FileType::Symlink | FileType::Link => {
 				self.link_target.extend_from_slice(data);
 				self.bytes_written += data.len() as u64;
@@ -1141,7 +1142,9 @@ impl DestFile {
 				*written = patcher.total_data();
 				Ok(())
 			},
-			_ => Err(io::Error::other(stencil_i18n::tr!("transfer_mod.no_writable_sink").into_owned())),
+			_ => {
+				Err(io::Error::other(stencil_i18n::tr!("transfer_mod.no_writable_sink").into_owned()))
+			},
 		}
 	}
 
