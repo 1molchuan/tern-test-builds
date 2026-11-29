@@ -34,9 +34,8 @@
 //! text it stands for, which the editor then leaves, with its caret, out of
 //! its drawing ([`view::elide`], `.sq-held`), and the pill draws the caret.
 //! With `flow: "up"` (`.flow-up`) the list reads up from the bar and the
-//! sheet always rises: the first item lives in the bar instead of a row
-//! ([`upward`]), so no row is lit while it is selected, and the sheet hides
-//! when it is the only match (`.lone`).
+//! sheet always rises: the first entry is the bottom row, by the bar
+//! ([`upward`]), and rows coming into sight as typing refines them fade up.
 //!
 //! `layout: "tiles"` draws the items left to right as tiles instead of the
 //! list (`div.pk-tiles`), the lit one's (`selected`) or the hovered one's
@@ -56,7 +55,7 @@
 //! DOM: `div.sf-picker.sz-<size>.lay-<layout>[.pv-side|.pv-below|.pv-none]
 //! [.narrow][.pv-hide][.has-cur][.no-title][.fold-esc][.fold-keys]
 //! [.at-composer][.drop][.moored][.sc-rail][.sq-bar][.sq-held][.filtering]
-//! [.flow-up][.lone] >
+//! [.flow-up] >
 //! [div.pk-dim, div.pk-sheet(role=dialog) > [
 //! div.pk-head > [span.pk-ic, div.pk-title, button.pk-scopebtn,
 //! div.pk-search, span.pk-count, span.pk-hacts, button.pk-esc], div.pk-body >
@@ -633,27 +632,22 @@ enum Entry {
 	Item(String),
 }
 
-/// `entries` as a list reading up from its bar draws them, top to bottom,
-/// and the first item, which the bar shows instead of a row
-/// ([`PickerState::lead`]): the groups last first and each one's items last
-/// first, every group's header still over its items; a group the lead
-/// leaves empty goes.
-fn upward(entries: Vec<Entry>) -> (Option<String>, Vec<Entry>) {
-	let mut lead = None;
+/// `entries` as a list reading up from its bar draws them, top to bottom:
+/// the groups last first and each one's items last first, every group's
+/// header still over its items, so the first item is the bottom row.
+fn upward(entries: Vec<Entry>) -> Vec<Entry> {
 	let mut groups: Vec<Vec<Entry>> = Vec::new();
 	for entry in entries {
-		match entry {
-			Entry::Item(id) if lead.is_none() => lead = Some(id),
-			Entry::Item(_) if let Some(group) = groups.last_mut() => group.push(entry),
+		match (&entry, groups.last_mut()) {
+			(Entry::Item(_), Some(group)) => group.push(entry),
 			_ => groups.push(vec![entry]),
 		}
 	}
-	groups.retain(|group| group.iter().any(|e| matches!(e, Entry::Item(_))));
 	for group in &mut groups {
 		let head = usize::from(matches!(group.first(), Some(Entry::Group { .. })));
 		group[head..].reverse();
 	}
-	(lead, groups.into_iter().rev().flatten().collect())
+	groups.into_iter().rev().flatten().collect()
 }
 
 // ---------------------------------------------------------------- state
@@ -856,8 +850,13 @@ struct PickerState {
 	current:      HashSet<String>,
 	confirm:      bool,
 	generation:   u64,
-	/// The row set changed: rows drawn this generation stagger in.
+	/// The row set changed: rows drawn this generation stagger in (in a
+	/// list reading up, those not in sight before fade up instead).
 	arrive:       bool,
+	/// The entries drawn in the previous generation, and in this one so far:
+	/// a list reading up fades in only the rows that were not in sight.
+	seen:         Vec<Entry>,
+	showing:      Vec<Entry>,
 	/// The mounted rows, entries `first..first + rows.len()`.
 	rows:         Vec<DrawnRow>,
 	/// The first mounted entry.
@@ -944,9 +943,6 @@ struct PickerState {
 	/// The list reads up from the bar (`flow: "up"`): the first entry sits
 	/// by it, at the bottom ([`upward`]), and the sheet always rises.
 	up:           bool,
-	/// A list reading up: its first item, which the bar shows in place of a
-	/// row; selected (as it opens), no row is lit.
-	lead:         Option<String>,
 	/// The list's visible height at the last fit: a list reading up reveals
 	/// its selection again when it changes.
 	view_h:       f32,
@@ -1141,6 +1137,9 @@ impl PickerState {
 	/// time `now`, and draws the sticky group; true when the DOM changed.
 	fn fill<A: 'static>(&mut self, ui: &mut Ui<A>, timers: &mut Timers, now: f64) -> bool {
 		let Some(dom) = self.dom else { return false };
+		if self.mounted != self.generation {
+			self.seen = std::mem::take(&mut self.showing);
+		}
 		let wanted = ui.wanted_items(dom.rows);
 		let mut changed =
 			wanted != (self.first..self.first + self.rows.len()) || self.mounted != self.generation;
@@ -1185,10 +1184,13 @@ impl PickerState {
 			if row.drawn != Some(self.generation) {
 				ui.style(row.el)
 					.set(P::Height, entry_h(self.layout, &self.items, entry, density));
-				let stagger = self
-					.arrive
+				let stagger = (self.arrive && !self.up)
 					.then(|| i.saturating_sub(self.first))
 					.filter(|&d| d < STAGGER_MAX);
+				let new = self.arrive && self.up && !self.seen.contains(entry);
+				if !self.showing.contains(entry) {
+					self.showing.push(entry.clone());
+				}
 				stop_timers(timers, &self.id, i, std::mem::take(&mut row.timed));
 				let ticking = draw_entry(ui, row.el, entry, &Ctx {
 					layout: self.layout,
@@ -1198,6 +1200,7 @@ impl PickerState {
 					heads: (i == 0 && self.heads && !self.inline).then_some(columns.as_slice()),
 					current: &self.current,
 					stagger,
+					new,
 					generation: self.generation,
 					fresh,
 					now,
@@ -1284,6 +1287,8 @@ struct Ctx<'a> {
 	heads:      Option<&'a [Column]>,
 	current:    &'a HashSet<String>,
 	stagger:    Option<usize>,
+	/// The row set changed and this row was not in sight: it fades up.
+	new:        bool,
 	generation: u64,
 	/// The row was hidden until now: its meters grow in.
 	fresh:      bool,
@@ -1530,6 +1535,8 @@ fn draw_entry<A: 'static>(
 	let parity = cx.generation.is_multiple_of(2);
 	ui.toggle_class(e, "arr-a", cx.stagger.is_some() && parity);
 	ui.toggle_class(e, "arr-b", cx.stagger.is_some() && !parity);
+	ui.toggle_class(e, "new-a", cx.new && parity);
+	ui.toggle_class(e, "new-b", cx.new && !parity);
 	if let Some(i) = cx.stagger {
 		ui.style(e)
 			.set(P::AnimationDelay, Duration::from_millis(i as u64 * 24));
@@ -1558,7 +1565,11 @@ fn draw_entry<A: 'static>(
 			return Vec::new();
 		},
 		Entry::Item(id) => {
+			// The element may have shown the selected item: `fill` lights the
+			// selection after the draw, from an unselected row.
 			ui.remove_class(e, "grp");
+			ui.remove_class(e, "sel");
+			ui.set_attr(e, "aria-selected", "false");
 			ui.set_attr(e, "role", "option");
 			ui.set_attr(e, "data-pk", "row");
 			ui.set_attr(e, "data-v", id.clone());

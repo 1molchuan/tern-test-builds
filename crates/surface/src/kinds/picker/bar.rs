@@ -33,13 +33,14 @@
 //! in the search line so it shares the query's font and baseline: what
 //! accepting it adds, dim after the query, else its label after a gap;
 //! its icon, dim, in place of the search glyph (the active scope's stays);
-//! and its fact in place of the active scope's count. All three dim further
-//! while the selection is elsewhere (`.idle`: a row of a list reading up).
+//! and its fact in place of the active scope's count. The completion fades
+//! in when the item changes (`.new`), not as typing extends the query over
+//! it.
 //!
-//! DOM: `div.pk-sbar[.plain][.scoped][.ghosted][.idle][data-icon] >
+//! DOM: `div.pk-sbar[.plain][.scoped][.ghosted][data-icon] >
 //! [span.pk-sb-body, span.pk-sb-shade > span.pk-sb-cast, span.pk-sb-edge,
 //! span.pk-sb-rim, span.pk-sb-ring, div.pk-sb-pill[.face-a|.face-b] >
-//! [button.pk-sb-lead, div.pk-search > […, span.pk-sb-gh[.label]],
+//! [button.pk-sb-lead, div.pk-search > […, span.pk-sb-gh[.label][.new]],
 //! span.pk-sb-n],
 //! div.pk-sb-pill.pk-sb-hot(aria-hidden) > [span.pk-sb-lead, span.pk-sb-gap,
 //! span.pk-sb-n], div.pk-sb-row(role=tablist) >
@@ -250,7 +251,18 @@ struct Motion {
 	bodies: Vec<Body>,
 }
 
-/// How the pill completes the query with the selected item ([`Bar::complete`]).
+/// What the bar shows of its item ([`Bar::complete`]).
+pub(super) struct Shown {
+	/// The item's id, if any: a new one fades its completion in.
+	pub(super) id:    Option<String>,
+	pub(super) ghost: Ghost,
+	/// Its icon, in place of the search glyph.
+	pub(super) icon:  Option<Icon>,
+	/// Its last text fact, in place of the active scope's count.
+	pub(super) fact:  Option<String>,
+}
+
+/// How the pill completes the query with its item ([`Shown::ghost`]).
 pub(super) enum Ghost {
 	/// No item is selected.
 	None,
@@ -280,6 +292,8 @@ pub(super) struct Bar {
 	fact:    Option<String>,
 	/// The selected item's icon, shown in the search glyph's place.
 	item_ic: Option<Icon>,
+	/// The id of the item the bar shows.
+	item:    Option<String>,
 	/// The pill's active face (`aria-hidden`, laid over the pill): the
 	/// active scope's icon and count in its hue, revealed by the ring's
 	/// moving hue as the scope changes ([`Bar::flow`]) rather than faded.
@@ -348,6 +362,7 @@ pub(super) fn build<A: 'static>(ui: &mut Ui<A>, root: NodeId) -> Bar {
 		scope_n: String::new(),
 		fact: None,
 		item_ic: None,
+		item: None,
 		hot,
 		hot_ic,
 		hot_n,
@@ -390,26 +405,19 @@ impl Bar {
 		self.search = Some(search);
 	}
 
-	/// Completes the query with the bar's item (`ghost`) at the end of the
-	/// search line, and shows its `icon` in place of the search glyph and its
-	/// `fact` in place of the active scope's count, dimmed further while the
-	/// selection is elsewhere (`idle`). Call again whenever the search line
-	/// was redrawn.
-	pub(super) fn complete<A: 'static>(
-		&mut self,
-		ui: &mut Ui<A>,
-		ghost: Ghost,
-		icon: Option<Icon>,
-		fact: Option<String>,
-		idle: bool,
-	) {
+	/// Completes the query with the bar's item at the end of the search line
+	/// and shows its icon and fact ([`Shown`]); its completion fades in when
+	/// the item changed. Call again whenever the search line was redrawn.
+	pub(super) fn complete<A: 'static>(&mut self, ui: &mut Ui<A>, shown: Shown) {
+		let Shown { id, ghost, icon, fact } = shown;
+		let new = self.item.is_some() && id != self.item;
+		self.item = id;
 		let (text, label) = match ghost {
 			Ghost::None => (String::new(), false),
 			Ghost::Rest(rest) => (rest, false),
 			Ghost::Label(label) => (label, true),
 		};
 		ui.toggle_class(self.root, "ghosted", !text.is_empty());
-		ui.toggle_class(self.root, "idle", idle);
 		if let Some(search) = self.search {
 			let old = ui
 				.children(search)
@@ -420,7 +428,9 @@ impl Bar {
 				ui.remove(old);
 			}
 			if !text.is_empty() {
-				text_el(ui, search, if label { "pk-sb-gh label" } else { "pk-sb-gh" }, &text);
+				let gh = text_el(ui, search, "pk-sb-gh", &text);
+				ui.toggle_class(gh, "label", label);
+				ui.toggle_class(gh, "new", new);
 			}
 		}
 		self.fact = fact;

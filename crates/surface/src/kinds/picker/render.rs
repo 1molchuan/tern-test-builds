@@ -433,11 +433,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			ids.sort_by_key(|(i, _)| *i);
 			ids.into_iter().map(|(_, id)| Entry::Item(id)).collect()
 		};
-		(ps.lead, ps.entries) = if ps.up {
-			upward(entries)
-		} else {
-			(None, entries)
-		};
+		ps.entries = if ps.up { upward(entries) } else { entries };
 		arrive = old != ps.entries && !old.is_empty();
 		// Rows coming and going keep a selection the reader was watching in
 		// view; a list scrolled away from it stays put however the live
@@ -551,22 +547,19 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		}
 	}
 
-	// The bar completes the query with its item, the selected one (in a list
-	// reading up, the first, dimmed while a row is selected): what accepting
-	// it adds (`completion`), else the rest of its label when that extends
-	// the query, else its label; its icon in place of the search glyph, and
-	// its last text fact in place of the scope's count.
+	// The bar completes the query with the selected item: what accepting it
+	// adds (`completion`), else the rest of its label when that extends the
+	// query, else its label; its icon in place of the search glyph, and its
+	// last text fact in place of the scope's count.
 	if ps.barred
 		&& changed(
 			&mut ps.drawn,
 			"ghost",
-			&json!([get("completion"), get("query"), ps.selected, ps.lead, ps.generation]),
+			&json!([get("completion"), get("query"), ps.selected, ps.generation]),
 		)
 		&& let Some(bar) = &mut ps.bar
 	{
-		let shown = if ps.up { &ps.lead } else { &ps.selected };
-		let item = shown.as_ref().and_then(|id| ps.items.get(id));
-		let idle = ps.up && ps.selected != ps.lead;
+		let item = ps.selected.as_ref().and_then(|id| ps.items.get(id));
 		let q = query.unwrap_or_default();
 		let ghost = match (p.str("completion").filter(|c| !c.is_empty()), item) {
 			(Some(rest), _) => bar::Ghost::Rest(rest.to_owned()),
@@ -590,7 +583,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 					Fact::Num(_) => None,
 				})
 		});
-		bar.complete(ui, ghost, item.and_then(|item| item.icon), fact, idle);
+		bar.complete(ui, bar::Shown {
+			id: item.and_then(|_| ps.selected.clone()),
+			ghost,
+			icon: item.and_then(|item| item.icon),
+			fact,
+		});
 	}
 
 	// Strip, level.
@@ -606,15 +604,12 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		picker_phone::render(ui, ph, &ps.drawn, p.get("level").is_some());
 	}
 
-	// Count, states. The bar's item (a list reading up) counts: it matched.
+	// Count, states.
 	let shown = ps
 		.entries
 		.iter()
 		.filter(|e| matches!(e, Entry::Item(_)))
-		.count() as u64
-		+ u64::from(ps.lead.is_some());
-	// Only the bar's item matched: no row is left for the sheet.
-	ui.toggle_class(root, "lone", ps.lead.is_some() && ps.entries.is_empty());
+		.count() as u64;
 	let total = p.count("total").map(|t| t as u64);
 	let count = match (state, total) {
 		("loading", _) => "…".to_owned(),

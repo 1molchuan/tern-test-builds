@@ -90,16 +90,13 @@ fn a_composer_sheet_covers_the_composer_when_no_side_has_room() {
 fn a_list_reading_up_keeps_each_group_header_over_its_items() {
 	let g = |l: &str| Entry::Group { label: vec![Span::plain(l)], count: None };
 	let i = |id: &str| Entry::Item(id.to_owned());
-	// The first item goes to the bar; the rest read up from it.
-	let (lead, up) = upward(vec![g("Files"), i("a"), i("b"), i("c"), g("Sessions"), i("d")]);
-	assert_eq!(lead.as_deref(), Some("a"));
-	assert_eq!(up, vec![g("Sessions"), i("d"), g("Files"), i("c"), i("b")]);
-	// A group the lead leaves empty goes with it.
-	let (_, up) = upward(vec![g("Files"), i("a"), g("Sessions"), i("d")]);
-	assert_eq!(up, vec![g("Sessions"), i("d")]);
+	// The first item is the bottom row; each group's header stays over its
+	// items.
+	let up = upward(vec![g("Files"), i("a"), i("b"), g("Sessions"), i("c")]);
+	assert_eq!(up, vec![g("Sessions"), i("c"), g("Files"), i("b"), i("a")]);
 	// Items before any header read up too, under the groups.
-	let (_, up) = upward(vec![i("a"), i("b"), i("c"), g("More"), i("d")]);
-	assert_eq!(up, vec![g("More"), i("d"), i("c"), i("b")]);
+	let up = upward(vec![i("a"), i("b"), g("More"), i("c")]);
+	assert_eq!(up, vec![g("More"), i("c"), i("b"), i("a")]);
 }
 
 #[test]

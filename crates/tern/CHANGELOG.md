@@ -25,7 +25,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- omp's `@` mention list now reads upward from its search bar, which shows the best match completing what you typed; ↑ moves up through the rest (needs the latest omp)
+- omp's `@` mention list now reads upward from its search bar, best match at the bottom; ↑ moves up through it, the bar completes what you typed with the highlighted match, and new matches fade in as you type (needs the latest omp)
 
 ### Fixed
 

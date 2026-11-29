@@ -192,7 +192,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		let last = ps.entries.len().checked_sub(1);
 		let at = match ps.selected_index() {
 			// A list reading up shows its end by the bar, its padding too,
-			// while the bar's item (no row) or the row by the bar is selected.
+			// while the row by the bar (or none) is selected.
 			i if ps.up && (i.is_none() || i == last) => Some(ui.scroll_size(dom.scroll).h - view_h),
 			Some(i) => {
 				let y = ui.offset_in(dom.rows, dom.scroll)[1] + ui.item_top(dom.rows, i);

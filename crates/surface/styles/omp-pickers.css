@@ -349,10 +349,14 @@
 .pk-sbar.ghosted .pk-search .ph {
 	display: none;
 }
-/* the bar's item while a row is selected (a list reading up): it stays in sight, set back */
-.pk-sbar.idle :is(.pk-search .pk-sb-gh, .pk-sb-pill > .pk-sb-n),
-.pk-sbar.idle:not(.scoped) .pk-sb-pill > .pk-sb-lead {
-	opacity: 0.45;
+/* the bar's item changed: its completion fades in (typing over the same item leaves it be) */
+.pk-search .pk-sb-gh.new {
+	animation: pk-sb-gh-in 0.16s var(--out) both;
+}
+@keyframes pk-sb-gh-in {
+	from {
+		opacity: 0;
+	}
 }
 .pk-sb-lead {
 	flex: none;
@@ -1413,12 +1417,9 @@
 	padding: 2px 0 8px;
 }
 /* a list reading up from its bar (`flow: "up"`): its last row, the one by the bar, clears the
-   sheet's edge; only the bar's item matched (`.lone`): the sheet has no row to show */
+   sheet's edge */
 .sf-picker.flow-up .pk-scroll {
 	padding-bottom: 14px;
-}
-.sf-picker.flow-up.lone .pk-sheet {
-	visibility: hidden;
 }
 .pk-rows {
 	position: relative;
@@ -1481,6 +1482,29 @@
 }
 .sf-picker.filtering .pk-row:is(.arr-a, .arr-b) {
 	animation: none;
+}
+/* a list reading up (`flow: "up"`) whose rows change, as typing refines them: a row that was not in
+   sight fades up into its place, quickly, while the rows that stay hold still, so the results
+   settle in rather than swap at once */
+.pk-row.new-a {
+	animation: pk-new-a 0.16s var(--out) both;
+	animation-delay: 0s !important;
+}
+.pk-row.new-b {
+	animation: pk-new-b 0.16s var(--out) both;
+	animation-delay: 0s !important;
+}
+@keyframes pk-new-a {
+	from {
+		opacity: 0;
+		translate: 0 4px;
+	}
+}
+@keyframes pk-new-b {
+	from {
+		opacity: 0;
+		translate: 0 4px;
+	}
 }
 @keyframes pk-arrive-a {
 	from {
