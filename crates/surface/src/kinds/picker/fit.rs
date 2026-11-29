@@ -291,7 +291,8 @@ pub(super) enum Toward {
 	/// (a composer high in a fresh session).
 	Below,
 	/// Up from inside the composer's bottom edge, over the composer: neither
-	/// side has room for a useful list (a tall draft, a short window).
+	/// side has room for a useful list (a tall draft, a short window). Never
+	/// a sheet with a scope bar ([`Rise::clear_of`]).
 	Over,
 }
 
@@ -299,9 +300,9 @@ impl Rise {
 	/// Where the sheet goes when `want` px tall, `width` wide (else as wide as
 	/// [`Rise::width`] makes it): by `caret` while one is drawn
 	/// ([`Rise::by_caret`]), else beside `composer` ([`Rise::beside`]). A
-	/// sheet with a scope bar (`barred`) is always beside the composer, and
-	/// as wide ([`Rise::bar_width`]): the bar keeps its place as the draft's
-	/// token and the caret move.
+	/// sheet with a scope bar (`barred`) is always beside the composer, never
+	/// over it ([`Rise::clear_of`]), and as wide ([`Rise::bar_width`]): the
+	/// bar keeps its place as the draft's token and the caret move.
 	fn of<A: 'static>(
 		ui: &Ui<A>,
 		st: &State,
@@ -341,6 +342,7 @@ impl Rise {
 			.min(size.w - 2.0 * RISE_GAP);
 		match caret.filter(|_| !barred) {
 			Some(k) => Self::by_caret(size, local(ui.rect_now(k)), want, width),
+			None if barred => Self::clear_of(size, composer, want, width),
 			None => Self::beside(size, composer, want, width),
 		}
 	}
@@ -351,23 +353,37 @@ impl Rise {
 	/// offers less than [`RISE_MIN_H`] (or `want`, if less) and that gives
 	/// more.
 	pub(super) fn beside(layer: gfx::Size, composer: gfx::Rect, want: f32, width: f32) -> Self {
-		let (top, bottom) = (composer.y, composer.bottom());
+		let rise = Self::clear_of(layer, composer, want, width);
+		let over = (composer.bottom() - 2.0 * RISE_GAP).max(0.0);
+		if rise.room < want.min(RISE_MIN_H) && over > rise.room {
+			Self::toward(layer, composer, width, Toward::Over, over)
+		} else {
+			rise
+		}
+	}
+
+	/// Where a sheet `width` wide goes beside `composer` in a `layer` that
+	/// size (CSS px) when `want` px tall, never over it: above; below when
+	/// above is short of `want` and below has more room. A sheet with a scope
+	/// bar goes here: the draft the bar completes stays in sight and typed
+	/// into, however few rows that leaves the list.
+	pub(super) fn clear_of(layer: gfx::Size, composer: gfx::Rect, want: f32, width: f32) -> Self {
 		let room = |span: f32| (span - 2.0 * RISE_GAP).max(0.0);
-		let (above, below, over) = (room(top), room(layer.h - bottom), room(bottom));
-		let (at, side) = if above < want && below > above {
-			(Toward::Below, below)
+		let (above, below) = (room(composer.y), room(layer.h - composer.bottom()));
+		if above < want && below > above {
+			Self::toward(layer, composer, width, Toward::Below, below)
 		} else {
-			(Toward::Above, above)
-		};
-		let at = if side < want.min(RISE_MIN_H) && over > side {
-			Toward::Over
-		} else {
-			at
-		};
-		let (x, edge, room) = match at {
-			Toward::Above => (composer.x, layer.h - top + RISE_GAP, above),
-			Toward::Below => (composer.x, bottom + RISE_GAP, below),
-			Toward::Over => (composer.x + RISE_GAP, layer.h - bottom + RISE_GAP, over),
+			Self::toward(layer, composer, width, Toward::Above, above)
+		}
+	}
+
+	/// The rise of a sheet `width` wide going `at` from `composer` in a
+	/// `layer` that size, with `room` px there.
+	fn toward(layer: gfx::Size, composer: gfx::Rect, width: f32, at: Toward, room: f32) -> Self {
+		let (x, edge) = match at {
+			Toward::Above => (composer.x, layer.h - composer.y + RISE_GAP),
+			Toward::Below => (composer.x, composer.bottom() + RISE_GAP),
+			Toward::Over => (composer.x + RISE_GAP, layer.h - composer.bottom() + RISE_GAP),
 		};
 		let left = x.min(layer.w - RISE_GAP - width).max(RISE_GAP);
 		Self { left, width, edge, room, at }

@@ -87,6 +87,16 @@ fn a_composer_sheet_covers_the_composer_when_no_side_has_room() {
 }
 
 #[test]
+fn a_sheet_with_a_scope_bar_never_covers_the_composer() {
+	let layer = gfx::Size { w: 900.0, h: 600.0 };
+	let composer = gfx::Rect { x: 40.0, y: 10.0, w: 820.0, h: 420.0 };
+	// Where a sheet without the bar covers a tall draft, it drops into the
+	// 154px under it.
+	let rise = Rise::clear_of(layer, composer, RISE_MAX_H, Rise::bar_width(layer, composer.w));
+	assert_eq!((rise.at, rise.edge, rise.room), (Toward::Below, 438.0, 154.0));
+}
+
+#[test]
 fn a_caret_sheet_sits_by_the_caret_line() {
 	let layer = gfx::Size { w: 900.0, h: 600.0 };
 	let at =

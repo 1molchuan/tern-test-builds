@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Agent names in the done card's list no longer get cut short while the row has room for them
+- omp's `@` mention list no longer covers your message when the pane is short
 
 ## 0.9.39
 
