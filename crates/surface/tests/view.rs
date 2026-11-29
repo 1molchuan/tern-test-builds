@@ -4914,6 +4914,38 @@ fn line_ends_reach_past_an_image_chip() {
 }
 
 #[test]
+fn a_ghost_draws_only_at_the_programs_own_caret() {
+	// The program suggests the rest of a word at its caret: a native
+	// selection's head is not that caret, so the ghost leaves while text
+	// is selected and comes back once the caret is the program's again.
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "jit tho", "cursor": 7, "ghost": "ugh"}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let ghost = |pane: &Pane| {
+		let shown = with_class(pane, "sf-ed-ghost");
+		shown.first().map(|&n| pane.app.ui.text_content(n))
+	};
+	assert_eq!(ghost(&pane).as_deref(), Some("ugh"));
+	let select = |pane: &mut Pane, command| {
+		pane
+			.view
+			.edit(&mut pane.app.ui, EditOp::Command(command))
+			.expect("selecting applies");
+	};
+	select(&mut pane, EditCommand::MoveWordLeft { extend: true });
+	assert_eq!(pane.selected("ed"), "tho");
+	assert_eq!(ghost(&pane), None, "no ghost at the selection's head");
+	select(&mut pane, EditCommand::MoveWordRight { extend: true });
+	assert_eq!(pane.selected("ed"), "");
+	assert_eq!(ghost(&pane).as_deref(), Some("ugh"), "back at the program's caret");
+}
+
+#[test]
 fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	let mut pane = Pane::new();
 	pane.frame(json!([

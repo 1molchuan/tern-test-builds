@@ -335,7 +335,7 @@ struct Drawn {
 	text:        String,
 	/// Its pieces.
 	pieces:      Vec<Piece>,
-	/// Ghost suffix at the caret.
+	/// Ghost suffix at the caret ([`Ed::ghost_shown`]).
 	ghost:       String,
 	/// Placeholder spans (shown when the text is empty).
 	placeholder: Vec<Span>,
@@ -402,6 +402,9 @@ struct Ed {
 	cursor:     usize,
 	/// The program's caret as it last sent it.
 	reported:   usize,
+	/// The program's ghost (a suffix it suggests at its caret) as last
+	/// sent; none for a secret.
+	ghost:      String,
 	/// The text and caret expected once the program reads the input sent
 	/// to it ([`editing::Predict`]).
 	predict:    Predict,
@@ -634,6 +637,17 @@ impl Ed {
 			.map_or((self.cursor, self.anchor), |s| (s.head, Some(s.anchor)))
 	}
 
+	/// The ghost drawn after the caret: the program's while the caret drawn
+	/// is its own, none at a native selection's head or at a caret moved
+	/// ahead of the program, whose next frame places its ghost anew.
+	fn ghost_shown(&self) -> &str {
+		if self.sel.is_none() && self.cursor == self.reported {
+			&self.ghost
+		} else {
+			""
+		}
+	}
+
 	/// Whether the text draws as dots (a secret field its eye has not
 	/// revealed).
 	const fn masked(&self) -> bool {
@@ -726,14 +740,19 @@ impl Ed {
 		};
 		let next = pieces(&d.text, cursor, anchor, &self.decor);
 		let md = self.md(&d.text);
+		let ghost = (d.ghost != self.ghost_shown()).then(|| self.ghost_shown().to_owned());
 		let Some(d) = self.drawn.as_mut() else { return };
-		if d.pieces != next || d.md != md {
-			// Markdown syntax shows at the caret and hides away from it.
-			if d.md != md {
+		if d.pieces != next || d.md != md || ghost.is_some() {
+			// Markdown syntax shows at the caret and hides away from it, and
+			// the text after the caret makes room for a ghost.
+			if d.md != md || ghost.is_some() {
 				self.geom = None;
 			}
 			d.pieces = next;
 			d.md = md;
+			if let Some(ghost) = ghost {
+				d.ghost = ghost;
+			}
 			draw(ui, flow, caret, d);
 		}
 	}
@@ -982,6 +1001,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ed.reported = cursor;
 	ed.anchor = anchor;
 	ed.modal = mode.is_some() || readonly;
+	ed.ghost.clear();
+	if !secret {
+		ed.ghost.push_str(p.str("ghost").unwrap_or_default());
+	}
 	ed.decor = decor;
 	ed.atomic = cx.env.phone;
 	let ahead = ed.ahead_shown(&shown, ui.now).into_owned();
@@ -1000,11 +1023,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		elided: elided.and_then(|range| elided_bytes(&shown, range)),
 		pieces: pieces(&shown, cursor, anchor, &ed.decor),
 		text: shown.into_owned(),
-		ghost: if secret {
-			String::new()
-		} else {
-			p.str("ghost").unwrap_or_default().to_owned()
-		},
+		ghost: ed.ghost_shown().to_owned(),
 		placeholder,
 		prompt: p.text("prompt"),
 		syntax: ed.syntax(),

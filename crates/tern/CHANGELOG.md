@@ -86,6 +86,7 @@ versions (`src/changelog.rs`).
 - Copying from omp's composer copies a collapsed paste as the text it stands for, so it pastes whole into another composer instead of as its `#1` label
 - Scrolling a long draft in omp's composer with the mouse or trackpad no longer stops where the text cursor leaves the view
 - Inline code in a table of an agent's reply no longer spills over the next column: the column widens to fit its longest word
+- The rest of a word omp suggests in its composer no longer moves along with the cursor while you select text
 
 ## 0.9.39
 
