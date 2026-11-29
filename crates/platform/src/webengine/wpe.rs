@@ -16,12 +16,6 @@
 //! (set to anything but `0`) are honored here: they keep the web process
 //! off GPU buffers, as they keep WebKitGTK's pages off the GPU.
 //!
-//! The system's build also always sandboxes web processes with bubblewrap,
-//! and a `bwrap` that cannot make its namespaces aborts the process
-//! launching them (the app's) on the first page, so the system's WPE WebKit
-//! counts as missing where `bwrap` does not run ([`sandbox_starts`]).
-//! ABKit's builds have no sandbox.
-//!
 //! ABKit's Linux build brings the libraries it links (GLib, HarfBuzz,
 //! libsoup, ICU, …) in its `lib/`. Once it is loaded, every library loaded
 //! after it that links one of them by soname gets ABKit's copy, so another
@@ -41,11 +35,6 @@ use std::{
 	ffi::{CStr, c_char, c_int, c_uint, c_void},
 	path::PathBuf,
 	rc::Rc,
-};
-#[cfg(target_os = "linux")]
-use std::{
-	path::Path,
-	process::{Command, Stdio},
 };
 
 #[cfg(target_os = "linux")]
@@ -499,7 +488,7 @@ struct Opened {
 }
 
 /// Opens WPE WebKit: the user's own ([`installed`]), else on Linux the
-/// system's where its sandbox starts ([`sandbox_starts`]).
+/// system's.
 fn open() -> Result<Opened, String> {
 	if let Some(dir) = installed(LIBRARY) {
 		let path = glib::c_string(&dir.join(LIBRARY).to_string_lossy());
@@ -513,7 +502,6 @@ fn open() -> Result<Opened, String> {
 	{
 		let name = glib::c_string(LIBRARY);
 		let lib = Library::open(&[&name]).ok_or_else(|| format!("{LIBRARY} not found"))?;
-		sandbox_starts()?;
 		Ok(Opened { lib, installed: false })
 	}
 	#[cfg(not(target_os = "linux"))]
@@ -543,7 +531,7 @@ enum Backend {
 
 impl Engine {
 	/// Loads WPE WebKit 2.0 ([`open`]: the installed one, else on Linux
-	/// the system's where its sandbox starts), drawing through WPE Platform
+	/// the system's), drawing through WPE Platform
 	/// (2.54 and later), either set up for GPU buffers (`caps` and
 	/// [`gpu_disabled`] permitting) or shared memory. On Linux a system
 	/// build with libwpe and WPEBackend-fdo installed draws through those
@@ -1259,48 +1247,6 @@ pub fn gpu_disabled() -> bool {
 	["WEBKIT_DISABLE_COMPOSITING_MODE", "WEBKIT_DISABLE_DMABUF_RENDERER"]
 		.into_iter()
 		.any(|name| std::env::var_os(name).is_some_and(|value| value != "0"))
-}
-
-/// Whether the system's WPE WebKit's web processes can start (ABKit's
-/// builds have no sandbox). Its API sandboxes them
-/// with bubblewrap unless `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` is set
-/// (to anything but `0`) or the app runs in Flatpak, Snap or a Podman
-/// container (where WebKit tries `bwrap` itself); a `bwrap` that is missing
-/// or cannot make its namespaces (unprivileged user namespaces restricted,
-/// a Docker container) makes WebKit abort the app on the first page. So
-/// `bwrap` is tried here first, as WebKit tries it in a container.
-#[cfg(target_os = "linux")]
-fn sandbox_starts() -> Result<(), String> {
-	let set = |name: &str| std::env::var_os(name);
-	let off = set("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_some_and(|value| value != "0");
-	let snap = ["SNAP", "SNAP_NAME", "SNAP_REVISION"]
-		.into_iter()
-		.all(|name| set(name).is_some());
-	let elsewhere =
-		snap || Path::new("/.flatpak-info").exists() || Path::new("/run/.containerenv").exists();
-	if off || elsewhere {
-		return Ok(());
-	}
-	let _span = tracing::debug_span!("web_sandbox_probe").entered();
-	let started = std::time::Instant::now();
-	let ran = Command::new("bwrap")
-		.args(["--ro-bind", "/", "/", "--proc", "/proc", "--dev", "/dev", "--unshare-all", "true"])
-		.stdin(Stdio::null())
-		.stdout(Stdio::null())
-		.stderr(Stdio::null())
-		.status();
-	tracing::debug!(
-		program = "bwrap",
-		status = ?ran,
-		elapsed = ?started.elapsed(),
-		"sandbox probe finished"
-	);
-	ran.is_ok_and(|status| status.success()).ok_or_else(|| {
-		String::from(
-			"bubblewrap cannot sandbox its web processes here \
-			 (WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1 runs them unsandboxed)",
-		)
-	})
 }
 
 /// Where a page's Web Inspector is: the index of WebKit's inspector server,

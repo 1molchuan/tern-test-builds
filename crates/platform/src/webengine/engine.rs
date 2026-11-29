@@ -1,12 +1,15 @@
 //! The engines behind one interface: WPE WebKit ([`super::wpe`]: the user's
-//! ABKit engine, else on Linux the system's when it is installed and its
-//! sandbox starts), else on Linux WebKitGTK 4.1 (`crate::linux::web::gtk`),
+//! ABKit engine, else on Linux the system's when it is installed), else on
+//! Linux WebKitGTK 4.1 (`crate::linux::web::gtk`),
 //! unless ABKit loaded and failed ([`wpe::Unavailable::Kept`]). Each loads
 //! once per process, on the first web view; [`Engine`] creates [`Page`]s,
 //! which hand their frames to the presenter ([`Frame`]) and take input in
 //! device pixels of their frames ([`Input`]). Navigation and page reports
 //! are the shared [`View`](super::webkit::View)'s; page driving
 //! (`super::drive`) asks the engine here for what differs between them.
+//!
+//! On Linux web processes run without WebKit's bubblewrap sandbox
+//! ([`NO_SANDBOX`]): isolating them is the system's business, not the app's.
 //!
 //! On macOS a page may instead be a block of an `ABHost` process
 //! ([`super::agent`], `STENCIL_WEBKIT=agent`): the same [`Page`] to its
@@ -331,6 +334,13 @@ pub enum Engine {
 /// The process's engine, loaded on the first web view, or why none loads.
 static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
 
+/// WebKit's switch that launches web processes without its bubblewrap
+/// sandbox. WPE WebKit's API always sandboxes them, and a `bwrap` that is
+/// missing or cannot make its namespaces (user namespaces restricted, a
+/// container) makes WebKit abort the app on the first page.
+#[cfg(target_os = "linux")]
+const NO_SANDBOX: &str = "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS";
+
 // SAFETY: the engines (their function tables, GLib's acquired context) are
 // only ever used on the main thread, which runs the host; the `static` only
 // gives them the process's lifetime, as the libraries have.
@@ -377,6 +387,14 @@ impl Engine {
 	/// WebKitGTK when no ABKit engine stayed loaded.
 	#[cfg(target_os = "linux")]
 	fn load(caps: Caps) -> Result<Self, String> {
+		// WebKit reads it as it launches each web process; a value the user
+		// set stays.
+		if std::env::var_os(NO_SANDBOX).is_none() {
+			// SAFETY: once, on the main thread, before any engine starts; the
+			// app's threads read the environment through `std::env`, which
+			// this write locks out.
+			unsafe { std::env::set_var(NO_SANDBOX, "1") };
+		}
 		let choice = std::env::var("STENCIL_WEBKIT").unwrap_or_default();
 		let wpe = || wpe::Engine::load(caps).map(Self::Wpe);
 		let gtk = || gtk::Engine::load(caps.display).map(Self::Gtk);

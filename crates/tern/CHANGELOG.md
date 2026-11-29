@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- On Linux, web pages no longer need bubblewrap: Tern starts them without WebKit's sandbox, so where bubblewrap can't run they open in WPE WebKit instead of WebKitGTK
 - The interface is set in Geist again on macOS instead of the system font; type `system-ui` in Settings › Appearance › UI font to keep the system font
 
 ### Fixed
