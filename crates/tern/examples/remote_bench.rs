@@ -691,6 +691,7 @@ mod bench {
 			known_hosts: dir.join("known_hosts"),
 			timeout:     Duration::from_secs(10),
 			window:      String::from(WINDOW),
+			every:       false,
 			pair:        None,
 			bound:       true,
 		}

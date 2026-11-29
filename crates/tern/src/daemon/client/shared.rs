@@ -301,7 +301,10 @@ pub(in crate::daemon) struct Shared {
 	/// The session's queues, feeds and settings.
 	pub(super) session:          Mutex<SessionState>,
 	/// Every session registry ([`Shared::subsystems`]).
-	subsystems:            Mutex<Subsystems>,
+	subsystems:                  Mutex<Subsystems>,
+	/// Its hellos ask to show every window's sessions at once
+	/// ([`Client::shows_every`]): a phone's link to its host.
+	pub(in crate::daemon) every: bool,
 }
 
 impl std::fmt::Debug for Shared {
@@ -334,6 +337,7 @@ impl Shared {
 			panes: PriorityMutex::new(panes),
 			session: Mutex::default(),
 			subsystems: Mutex::default(),
+			every: false,
 		}
 	}
 

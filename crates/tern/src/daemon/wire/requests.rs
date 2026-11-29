@@ -49,6 +49,13 @@ pub enum Request {
 		/// which [`Reply::Welcome`]'s `window` names; another machine's
 		/// window showing it is mirrored.
 		fresh:    bool,
+		/// A window that shows every window's sessions at once (a phone,
+		/// [`EVERY_LEVEL`]): it is welcomed with every window key's
+		/// structure together, hears every window key's panes, and its
+		/// edits go back into each key's structure; `window` is only where
+		/// what it starts goes first. An older daemon shows it the window
+		/// `window`.
+		every:    bool,
 	},
 	/// Start a program in a new pane.
 	Spawn(Spawn),

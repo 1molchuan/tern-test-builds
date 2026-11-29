@@ -95,6 +95,29 @@ pub(super) struct KeyState {
 	/// Its window closed for good ([`Request::CloseWindow`]): it no longer
 	/// shows its key, though its connection has not ended yet.
 	pub(super) closed:  bool,
+	/// It shows every window's sessions at once ([`Request::Hello`]'s
+	/// `every`: a phone): it hears every window key's panes and their
+	/// structures together ([`Daemon::every_layout`]), and its edits go
+	/// back into each key's ([`Daemon::relay_every`]). `window` is then
+	/// only where the panes it starts begin, before its structure names
+	/// them.
+	pub(super) every:   bool,
+}
+
+impl KeyState {
+	/// Whether it hears window key `key`'s panes: those of its own key, or
+	/// of every window key ([`window_key`]) when it shows them all.
+	pub(super) fn sees(&self, key: &str) -> bool {
+		self.window == key || (self.every && window_key(key))
+	}
+
+	/// Whether it is a window of window key `key`: its own, unless it closed
+	/// for good or shows every window. Only such a window keeps the key's
+	/// programs running as another window of it closes for good
+	/// ([`Daemon::close_window`]), and keeps launches from reopening it.
+	pub(super) fn shows(&self, key: &str) -> bool {
+		!self.closed && !self.every && self.window == key
+	}
 }
 
 /// What a window offers to do for the daemon.

@@ -878,6 +878,7 @@ mod tests {
 			kind:     ClientKind::Window,
 			window:   String::new(),
 			fresh:    false,
+			every:    false,
 		}));
 		heard(&rx);
 		rx

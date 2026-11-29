@@ -498,15 +498,15 @@ impl Daemon {
 		}
 	}
 
-	/// Sends `reply` to every welcomed window of window key `key` (not
-	/// scripts).
+	/// Sends `reply` to every welcomed window that sees window key `key`
+	/// (not scripts): its own, and those showing every window.
 	#[cfg(hosts)]
 	fn tell_window_key(&self, key: &str, reply: &Reply) {
 		let mut frame = None;
 		for client in self.clients.values() {
 			if client.conn.ready
 				&& client.conn.kind.is_window()
-				&& client.key.window == key
+				&& client.key.sees(key)
 				&& let Some(frame) = frame.get_or_insert_with(|| super::framed(reply))
 			{
 				let _ = client.conn.tx.send(frame.clone());

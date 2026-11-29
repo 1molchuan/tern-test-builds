@@ -494,6 +494,7 @@ impl Raw {
 			kind:     ClientKind::Cli,
 			window:   String::new(),
 			fresh:    false,
+			every:    false,
 		};
 		wire::write_frame(&mut stream, &hello.frame().expect("frame")).expect("hello");
 		let mut raw = Self(stream);

@@ -447,6 +447,7 @@ fn remote_clients_must_say_hello_before_anything_else() {
 			kind:     cli,
 			window:   String::from("2"),
 			fresh:    false,
+			every:    false,
 		}
 		.encode(),
 	);
@@ -459,6 +460,7 @@ fn remote_clients_must_say_hello_before_anything_else() {
 			kind:     cli,
 			window:   String::from("2"),
 			fresh:    false,
+			every:    false,
 		})
 	);
 	assert_eq!(stamp(&whoami).expect("after the hello"), whoami);
@@ -686,6 +688,7 @@ fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 		known_hosts,
 		timeout: Duration::from_secs(10),
 		window: String::new(),
+		every: false,
 		pair: None,
 		bound: true,
 	};
@@ -1048,6 +1051,7 @@ fn a_bound_hello_whose_first_key_is_not_let_in_has_the_next_challenged() {
 		kind:     wire::ClientKind::Window,
 		window:   String::from("1"),
 		fresh:    false,
+		every:    false,
 	}
 	.encode();
 	let runtime = tokio::runtime::Builder::new_current_thread()
@@ -1185,6 +1189,7 @@ fn a_fresh_device_pairs_once_with_a_code_and_reconnects_without_it() {
 		known_hosts: known_hosts.clone(),
 		timeout: Duration::from_secs(10),
 		window: String::new(),
+		every: false,
 		pair,
 		bound: true,
 	};

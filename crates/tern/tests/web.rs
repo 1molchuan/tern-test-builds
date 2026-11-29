@@ -507,6 +507,7 @@ fn a_wire_client_over_the_websocket_is_a_window() {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	});
 	let Reply::Welcome { ids, panes, identity, .. } = browser.next_reply() else {
 		panic!("the daemon welcomes the browser first");
@@ -578,6 +579,7 @@ fn a_profile_session_over_the_websocket_reaches_the_daemon() {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	});
 	let record = ProfileRequest::Record {
 		key:     Key { block: 11, since: 1_700_000_000_000 },
@@ -832,6 +834,7 @@ fn tab(addr: &str) -> Socket {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	});
 	browser
 }

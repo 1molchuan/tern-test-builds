@@ -492,6 +492,7 @@ mod tests {
 			kind,
 			window: window.to_owned(),
 			fresh: false,
+			every: false,
 		};
 		daemon.note(Note::Request(conn, hello));
 		heard(&rx);

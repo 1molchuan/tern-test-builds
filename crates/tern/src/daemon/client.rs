@@ -1126,6 +1126,7 @@ impl Client {
 				kind,
 				window: window.to_owned(),
 				fresh: attach == Attach::Fresh,
+				every: false,
 			}
 			.frame()?,
 		)?;
@@ -2137,6 +2138,15 @@ impl Client {
 	/// Publishes the structure (JSON) for the daemon to keep and relay.
 	pub fn publish(&self, json: String) {
 		self.shared.send(&Request::Layout(json));
+	}
+
+	/// Whether the daemon shows this window every window's sessions of its
+	/// host at once: its hello asked ([`Request::Hello`]'s `every`, as a
+	/// phone's does) and the daemon's last welcome came at
+	/// [`wire::EVERY_LEVEL`] or later. Then there is no other window of the
+	/// host to switch to.
+	pub fn shows_every(&self) -> bool {
+		self.shared.every && self.shared.level() >= wire::EVERY_LEVEL
 	}
 
 	/// Whether the daemon (as its last welcome said) takes a structure only

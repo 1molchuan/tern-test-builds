@@ -26,7 +26,8 @@ use std::{
 use stencil_term::{Inbox, Link, Terminal};
 
 use super::{
-	Daemon, FollowedTmux, ID_BLOCK, Note, Pane, Reply, attention::Attention, replay::Replay, wire,
+	Daemon, FollowedTmux, ID_BLOCK, KeyState, Note, Pane, Reply, attention::Attention,
+	replay::Replay, wire,
 };
 use crate::{
 	daemon::{
@@ -496,14 +497,14 @@ impl Daemon {
 		}
 	}
 
-	/// What each host of window key `window` shows, for a window of that
-	/// key saying hello.
-	pub(super) fn tmux_views_of(&self, window: &str) -> Vec<Reply> {
+	/// What each host among the panes a window of `key` sees shows, for
+	/// that window saying hello.
+	pub(super) fn tmux_views_of(&self, key: &KeyState) -> Vec<Reply> {
 		self
 			.watch
 			.hosts
 			.iter()
-			.filter(|(pane, _)| self.panes.get(pane).is_some_and(|p| p.window == window))
+			.filter(|(pane, _)| self.panes.get(pane).is_some_and(|p| key.sees(&p.window)))
 			.filter_map(|(&pane, h)| Some(Reply::Tmux { pane, view: Some(h.view.clone()?) }))
 			.collect()
 	}

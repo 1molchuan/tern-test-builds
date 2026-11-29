@@ -32,7 +32,7 @@ use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_hash::HashMap;
 use stencil_term::{RelayedBlob, Screen, prompt_bar::EnvFilter};
 
-use super::{Client, Daemon, Note, Notes, Outbox, Pane, Reply, queue};
+use super::{Client, Daemon, KeyState, Note, Notes, Outbox, Pane, Reply, queue};
 use crate::daemon::wire::{self, RecordAction, RecordPhase, RecordState};
 
 /// Most compressed bytes a clip grows to (the server takes 32 MiB).
@@ -625,22 +625,22 @@ fn failed(pane: u64, why: &str) -> Reply {
 fn hears_casts(client: &Client, window: &str) -> bool {
 	client.conn.ready
 		&& client.conn.kind.is_window()
-		&& client.key.window == window
+		&& client.key.sees(window)
 		&& client.conn.version >= wire::RECORD_LEVEL
 }
 
-/// Where the recordings of key `window`'s panes are, for a window joining
-/// ([`Daemon::hello`]).
+/// Where the recordings of the panes a window of `key` sees are, for that
+/// window joining ([`Daemon::hello`]).
 pub(super) fn states(
 	casts: &Casts,
 	panes: &std::collections::BTreeMap<u64, Pane>,
-	window: &str,
+	key: &KeyState,
 ) -> Vec<Reply> {
 	let now = Instant::now();
 	casts
 		.panes
 		.iter()
-		.filter(|&(pane, _)| panes.get(pane).is_some_and(|p| p.window == window))
+		.filter(|&(pane, _)| panes.get(pane).is_some_and(|p| key.sees(&p.window)))
 		.map(|(&pane, cast)| Reply::Recording { pane, state: Some(cast.state(now)) })
 		.collect()
 }

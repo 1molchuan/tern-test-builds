@@ -774,6 +774,7 @@ async fn wait_daemon(
 		kind:     ClientKind::Cli,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	};
 	let handshake = async {
 		wire::write_frame_async(&mut stream, &hello.frame()?).await?;

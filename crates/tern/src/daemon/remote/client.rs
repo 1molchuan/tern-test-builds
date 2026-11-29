@@ -86,6 +86,10 @@ pub struct Options {
 	/// The window key the window attaches as (empty: the first window):
 	/// the host keeps a structure per window key.
 	pub window:      String,
+	/// Show every window's sessions of the host at once
+	/// ([`Request::Hello`]'s `every`) rather than the window `window`'s:
+	/// on by default on a phone, whose one window stands for the host.
+	pub every:       bool,
 	/// A "Connect from mobile" code's one-time secret (base64url), sent in
 	/// the hello until the host first accepts the client: the host then
 	/// authorizes the client's first key ([`super::pair`]).
@@ -103,6 +107,7 @@ impl Default for Options {
 			known_hosts: super::known_hosts_path().unwrap_or_else(|| PathBuf::from("known_hosts")),
 			timeout:     Duration::from_secs(10),
 			window:      String::new(),
+			every:       cfg!(not(hosts)),
 			pair:        None,
 			bound:       true,
 		}
@@ -492,13 +497,15 @@ pub fn connect_with(spec: &HostSpec, options: &Options) -> Result<(Client, Welco
 	let (pinned, seen) = (link.pinned.clone(), Arc::clone(&link.seen));
 	let (tx, rx) = mpsc::unbounded_channel();
 	let (retry, retries) = mpsc::unbounded_channel();
-	let shared = Arc::new(Shared::new(Remote {
+	let mut shared = Shared::new(Remote {
 		tx,
 		queued: Arc::clone(&link.queued),
 		rtt: Arc::clone(&link.rtt),
 		retry,
 		tunnels: Arc::clone(&link.tunnels),
-	}));
+	});
+	shared.every = options.every;
+	let shared = Arc::new(shared);
 	let (first_tx, first_rx) = flume::bounded(1);
 	let weak = Arc::downgrade(&shared);
 	stencil_thread::Builder::new(format!("tern-remote-{}", spec.name()), stencil_thread::Qos::User)
@@ -1727,6 +1734,7 @@ impl Link {
 				kind:     ClientKind::Window,
 				window:   self.window.lock().clone(),
 				fresh:    false,
+				every:    self.options.every,
 			}
 			.encode();
 			let Login { conn, mut send, recv, greeted, service, codec, timing, .. } = self

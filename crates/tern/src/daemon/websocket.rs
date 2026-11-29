@@ -173,6 +173,7 @@ impl Conn {
 			kind:     ClientKind::Window,
 			window:   String::new(),
 			fresh:    false,
+			every:    false,
 		};
 		Socket(self.socket.clone()).send(&hello);
 	}

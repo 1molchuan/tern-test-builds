@@ -255,6 +255,7 @@ fn options(dir: &Path, key: &Path) -> Options {
 		known_hosts: dir.join("known_hosts"),
 		timeout:     Duration::from_secs(10),
 		window:      String::new(),
+		every:       false,
 		pair:        None,
 		bound:       true,
 	}
@@ -794,6 +795,65 @@ fn two_people_on_two_connections_share_one_session_live() {
 	mine.kill(pane);
 	mine.detach();
 	theirs.detach();
+}
+
+/// A phone asking for every window, through the network service, is
+/// welcomed with every window's sessions together, and its edit of one
+/// window's session reaches that window's structure alone.
+#[test]
+fn a_phone_sees_every_windows_sessions_through_the_service_and_edits_them_in_place() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let spec = pinned(&dir, &server, None);
+	let window = |key: &str| Options { window: key.to_owned(), ..options(&dir, &dir.join("id_me")) };
+	let structure = |space: u64, name: &str| {
+		serde_json::json!({
+			"spaces": [{"id": space, "name": name}], "space": space,
+			"tabs": [{"id": space + 10, "space": space, "name": null, "root": {"Leaf": space + 20},
+				"focus": space + 20, "zoomed": false}],
+			"panes": [{"id": space + 20, "cwd": "/", "command": null}],
+		})
+	};
+	let names = |layout: Option<String>| -> Vec<String> {
+		let value: serde_json::Value =
+			serde_json::from_str(&layout.expect("a structure")).expect("reads");
+		value["spaces"]
+			.as_array()
+			.expect("sessions")
+			.iter()
+			.map(|space| space["name"].as_str().expect("a name").to_owned())
+			.collect()
+	};
+	let (first, _) = connect_with(&spec, &window("")).expect("window 1 logs in");
+	let (second, _) = connect_with(&spec, &window("2")).expect("window 2 logs in");
+	first
+		.swap_layout(0, structure(1, "one").to_string())
+		.expect("window 1's goes in");
+	second
+		.swap_layout(0, structure(2, "two").to_string())
+		.expect("window 2's goes in");
+
+	let (phone, welcome) =
+		connect_with(&spec, &Options { every: true, ..window("") }).expect("the phone logs in");
+	assert!(phone.shows_every());
+	assert_eq!(names(welcome.layout), ["one", "two"]);
+
+	let all = phone.inspect().expect("the phone inspects");
+	let mut edited: serde_json::Value =
+		serde_json::from_str(all.layout.as_deref().expect("a structure")).expect("reads");
+	edited["spaces"][1]["name"] = serde_json::json!("renamed");
+	let swapped = phone
+		.swap_layout(all.revision, edited.to_string())
+		.expect("answered");
+	assert!(swapped.is_some(), "the phone's edit goes in");
+	assert_eq!(names(second.inspect().expect("window 2 inspects").layout), ["renamed"]);
+	assert_eq!(names(first.inspect().expect("window 1 inspects").layout), ["one"]);
+
+	phone.detach();
+	first.detach();
+	second.detach();
 }
 
 #[test]

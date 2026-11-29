@@ -251,6 +251,11 @@ message Request {
     // of its own, which the welcome names (level 16); another machine's
     // window showing it is mirrored.
     bool fresh = 5;
+    // A window that shows every window's sessions at once (a phone; level
+    // 70): it is welcomed with every window key's structure together, hears
+    // every window key's panes, and its edits go back into each key's
+    // structure. An older daemon skips it and shows the window `window`.
+    bool every = 6;
   }
   // Input for a pane's program.
   message Input {

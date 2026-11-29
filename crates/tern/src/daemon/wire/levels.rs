@@ -138,13 +138,24 @@ use super::*;
 /// ([`SURFACE_SIGHT_LEVEL`]).
 /// 69: windows tell the daemon's host plugins their resolved locale
 /// ([`Request::PluginLocale`], [`PLUGIN_LOCALE_LEVEL`]).
+/// 70: a window (a phone) shows every window's sessions at once
+/// ([`Request::Hello`]'s `every`, [`EVERY_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 69;
+pub const VERSION: u32 = 70;
+
+/// The first level whose daemons show a window every window's sessions at
+/// once when its hello asks ([`Request::Hello`]'s `every`).
+///
+/// It gets one structure of every window key's together and every window
+/// key's panes, and its edits are taken apart into each key's. An older
+/// daemon shows it the window its hello names, which the user
+/// switches with Switch host window…
+pub const EVERY_LEVEL: u32 = 70;
 
 /// The first level whose daemons take a window's resolved locale for
 /// their host plugins ([`Request::PluginLocale`]).

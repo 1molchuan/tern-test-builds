@@ -2156,12 +2156,17 @@ impl Command {
 					.is_some_and(|t| app.session.can_hand_off_tab(t.id))
 					&& super::windows::can_move(app)
 			},
-			// A connected remote host shown.
+			// A connected remote host shown, one window of it at a time.
 			Self::SwitchHostWindow => {
 				let s = &app.session;
 				cfg!(native)
 					&& s.host(s.current_host()).is_some_and(|h| {
-						!h.is_local() && h.link.state == crate::session::hosts::HostState::Connected
+						!h.is_local()
+							&& h.link.state == crate::session::hosts::HostState::Connected
+							&& !h
+								.link
+								.client()
+								.is_some_and(crate::daemon::client::Client::shows_every)
 					})
 			},
 			Self::ReopenClosedTab => app.session.closed_tabs().next().is_some(),

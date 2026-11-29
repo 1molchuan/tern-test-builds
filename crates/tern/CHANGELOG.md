@@ -23,6 +23,10 @@ versions (`src/changelog.rs`).
 
 - Close empty sessions (Settings › Sessions › Closing) is on by default: a session closes along with its last tab unless you turned the setting off
 
+#### iOS & Android
+
+- The phone shows every session and tab of a computer at once, from all of its windows, instead of only one window's (once the computer runs this version too)
+
 #### omp & agent chats
 
 - omp's `@` mention list now reads upward from its search bar, best match at the bottom; ↑ moves up through it, the bar completes what you typed with the highlighted match, and new matches fade in as you type (needs the latest omp)

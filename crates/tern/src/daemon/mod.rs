@@ -74,6 +74,17 @@
 //! structure holds hears which keys windows show
 //! ([`script::Script::check_window`]).
 //!
+//! A phone shows every window at once instead (the hello's `every`,
+//! [`wire::EVERY_LEVEL`]): it is welcomed with every window key's
+//! structure put together (each key's sessions and tabs, the quick
+//! terminal's and cloud jobs' left out) and hears every window key's
+//! panes; what it publishes is taken apart again into each key's
+//! structure, a new session going to the lowest key that keeps one, and
+//! each key whose structure changed is relayed to that key's windows. It
+//! is no window of its key: closing it ends nothing, it keeps no key's
+//! programs running as that key's window closes for good, and launches
+//! reopen and take keys as if it were not there.
+//!
 //! # Crash recovery
 //!
 //! The daemon also keeps that structure, every pane's program and

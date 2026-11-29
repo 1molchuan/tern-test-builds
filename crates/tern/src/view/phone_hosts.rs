@@ -535,8 +535,13 @@ fn menu(app: &mut Tern, id: HostId) {
 	};
 	let (name, remote) = (host.name.clone(), !host.is_local());
 	let changed = host.changed_key.is_some();
+	// A host showing every window here has no other one to switch to.
 	#[cfg(native)]
-	let connected = host.link.state == HostState::Connected;
+	let windows = host.link.state == HostState::Connected
+		&& !host
+			.link
+			.client()
+			.is_some_and(crate::daemon::client::Client::shows_every);
 	phone_sheet::open(
 		app,
 		Spec::new(name)
@@ -553,7 +558,7 @@ fn menu(app: &mut Tern, id: HostId) {
 				})
 				.mount(ui, group);
 			#[cfg(native)]
-			if remote && connected {
+			if remote && windows {
 				Row::new(tr!("phone.hosts.windows"))
 					.icon(Icon::Monitor)
 					.title(tr!("phone.hosts.show_another_of_its_windows"))

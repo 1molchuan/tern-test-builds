@@ -29,6 +29,14 @@ pub(super) struct Windows {
 	/// The panes no window shows, their programs told so (TSP `visible`,
 	/// [`Daemon::tell_sight`]).
 	pub(super) unseen:     stencil_hash::HashSet<u64>,
+	/// The revision of every window key's structures together, as windows
+	/// showing every window hold them ([`Daemon::every_layout`]): the last
+	/// one a window key's structure got, or a later one when one went or
+	/// their sessions were reordered.
+	pub(super) every:      u64,
+	/// The session order of every window key's structures together, as a
+	/// window showing every window last published it ([`every::merge`]).
+	pub(super) order:      Vec<u64>,
 }
 
 impl Windows {
@@ -48,7 +56,33 @@ impl Windows {
 				self.revisions.insert(window.to_owned(), revision);
 			},
 		}
+		if window_key(window) {
+			self.every = revision;
+		}
 		revision
+	}
+
+	/// Forgets window key `window`'s revision: its structure went, and with
+	/// it, for a window's key, the structures together changed.
+	pub(super) fn unrevise(&mut self, window: &str) {
+		self.revisions.remove(window);
+		if window_key(window) {
+			self.revision += 1;
+			self.every = self.revision;
+		}
+	}
+
+	/// Takes `order` as the session order of the structures together
+	/// ([`Windows::order`]), under a revision of its own when it changed;
+	/// whether it did.
+	pub(super) fn reorder(&mut self, order: Vec<u64>) -> bool {
+		if order == self.order {
+			return false;
+		}
+		self.order = order;
+		self.revision += 1;
+		self.every = self.revision;
+		true
 	}
 
 	/// Gives every structure a revision of its own after they all came
@@ -64,13 +98,14 @@ impl Windows {
 			})
 			.collect();
 		self.revision = revision;
+		self.every = revision;
 	}
 
 	/// Forgets window key `window`'s structure, its revision and whose
 	/// sizes apply there: its window closed for good.
 	pub(super) fn forget(&mut self, window: &str) {
 		self.layouts.remove(window);
-		self.revisions.remove(window);
+		self.unrevise(window);
 		self.sizing.remove(window);
 	}
 
@@ -384,7 +419,7 @@ impl Daemon {
 		self
 			.clients
 			.values()
-			.any(|c| c.conn.ready && c.conn.kind.is_window() && !c.key.closed && c.key.window == key)
+			.any(|c| c.conn.ready && c.conn.kind.is_window() && c.key.shows(key))
 	}
 
 	/// Tells each pane's live surface whether a window shows the pane (TSP
@@ -446,9 +481,10 @@ impl Daemon {
 	/// the key it asked for to mirror this machine's window of that key,
 	/// so this machine's window mirrors it in turn, whichever came first.
 	pub(super) fn shown_here(&self, key: &str) -> bool {
-		self.clients.values().any(|c| {
-			c.conn.ready && c.conn.kind == ClientKind::Window && !c.key.closed && c.key.window == key
-		})
+		self
+			.clients
+			.values()
+			.any(|c| c.conn.ready && c.conn.kind == ClientKind::Window && c.key.shows(key))
 	}
 
 	/// The window key a window asking for `asked` attaches as: `asked`,
@@ -555,7 +591,8 @@ impl Daemon {
 	/// browser tab, another machine), that key's programs end and its
 	/// structure goes, so no launch reopens it. Mirrors closing at once
 	/// each stop showing it, so the last close ends it. Scripts close no
-	/// windows.
+	/// windows, and a window showing every window ends none: it is no
+	/// window of its key.
 	pub(super) fn close_window(&mut self, from: u64) {
 		let Some(client) = self.clients.get_mut(&from) else {
 			return;
@@ -564,6 +601,9 @@ impl Daemon {
 			return;
 		}
 		client.key.closed = true;
+		if client.key.every {
+			return;
+		}
 		let window = client.key.window.clone();
 		if self.shows(&window) {
 			return;
@@ -583,6 +623,7 @@ impl Daemon {
 		self.saves.dirty = true;
 		self.saves.relaid = true;
 		self.sync_panes();
+		self.tell_every(None);
 		self.emit(&Event::LayoutChanged { by: from });
 	}
 
@@ -618,15 +659,43 @@ impl Daemon {
 				.any(|c| c.conn.ready && c.conn.kind == ClientKind::Window && !c.key.closed)
 	}
 
-	/// Client `from`'s sizes apply to its window key's panes from now on:
-	/// each pane takes the size it last asked for there, which went unapplied
-	/// while another window's applied.
+	/// Client `from`'s sizes apply to its window key's panes from now on (for
+	/// one showing every window, to those of each key it sized panes of), as
+	/// [`Daemon::take_key_sizes`] says.
 	pub(super) fn take_sizes(&mut self, from: u64) {
 		let Some(client) = self.clients.get(&from) else {
 			return;
 		};
-		let sizes: Vec<(u64, (u16, u16, u16, u16))> = client.view.sizes().collect();
-		self.windows.sizing.insert(client.key.window.clone(), from);
+		let keys = if client.key.every {
+			let mut keys: Vec<String> = client
+				.view
+				.sizes()
+				.filter_map(|(pane, _)| self.panes.get(&pane).map(|p| p.window.clone()))
+				.collect();
+			keys.sort_unstable();
+			keys.dedup();
+			keys
+		} else {
+			vec![client.key.window.clone()]
+		};
+		for key in keys {
+			self.take_key_sizes(from, &key);
+		}
+	}
+
+	/// Client `from`'s sizes apply to window key `window`'s panes from now
+	/// on: each of them takes the size the client last asked for, which went
+	/// unapplied while another window's applied.
+	fn take_key_sizes(&mut self, from: u64, window: &str) {
+		let Some(client) = self.clients.get(&from) else {
+			return;
+		};
+		let sizes: Vec<(u64, (u16, u16, u16, u16))> = client
+			.view
+			.sizes()
+			.filter(|(pane, _)| self.panes.get(pane).is_some_and(|p| p.window == window))
+			.collect();
+		self.windows.sizing.insert(window.to_owned(), from);
 		for (pane, size) in sizes {
 			self.resize_pane(pane, size);
 		}
@@ -644,25 +713,39 @@ impl Daemon {
 					c.conn.ready
 						&& c.conn.kind.is_window()
 						&& !c.key.closed
-						&& c.key.window == window
+						&& c.key.sees(&window)
 						&& c.view.sized()
 				})
 				.max_by_key(|&(&conn, c)| (c.conn.kind == ClientKind::Window, conn))
 				.map(|(&conn, _)| conn);
 			if let Some(next) = next {
-				self.take_sizes(next);
+				self.take_key_sizes(next, &window);
 			}
 		}
 	}
 
-	/// Adopts structure `json` client `by` made for window key `window`:
-	/// relays it to the key's windows (but `by`, when it is one of them and
-	/// has it already), gives them the panes it names and keeps it for the
-	/// key's next window. Panes it takes from another key (a window of
-	/// this process handed one to another, `session::Handoff`) are listed
-	/// again to both keys' windows ([`Daemon::relist`]). Returns the key's
-	/// revision now ([`Daemon::revision_of`]).
+	/// Adopts structure `json` client `by` made for window key `window`, as
+	/// [`Daemon::relay_key`] does, and tells the windows showing every
+	/// window the structures together when it is a window's key. Returns
+	/// the key's revision now ([`Daemon::revision_of`]).
 	pub(super) fn relay_layout(&mut self, by: u64, window: String, json: String) -> u64 {
+		let every = window_key(&window);
+		let revision = self.relay_key(by, window, json);
+		if every {
+			self.tell_every(None);
+		}
+		revision
+	}
+
+	/// Adopts structure `json` client `by` made for window key `window`:
+	/// relays it to the key's own windows (but `by`, when it is one of them
+	/// and has it already; not those showing every window, which hear the
+	/// structures together: [`Daemon::tell_every`]), gives them the panes it
+	/// names and keeps it for the key's next window. Panes it takes from
+	/// another key (a window of this process handed one to another,
+	/// `session::Handoff`) are listed again to both keys' windows
+	/// ([`Daemon::relist`]). Returns the key's revision now.
+	pub(super) fn relay_key(&mut self, by: u64, window: String, json: String) -> u64 {
 		let named = pane_ids(&json);
 		// Another window whose blocks are all closed is forgotten
 		// (no launch reopens it); the first window's stays, as does one
@@ -672,10 +755,20 @@ impl Daemon {
 		let revision = if kept {
 			self.windows.revise(&window)
 		} else {
-			self.windows.revisions.remove(&window);
+			self.windows.unrevise(&window);
 			0
 		};
-		self.broadcast(&Reply::Layout { json: json.clone(), revision }, Some(by), &window);
+		if let Some(frame) = framed(&Reply::Layout { json: json.clone(), revision }) {
+			for (_, client) in self.clients.iter().filter(|&(&id, c)| {
+				id != by
+					&& c.conn.ready
+					&& c.conn.kind.is_window()
+					&& !c.key.every
+					&& c.key.window == window
+			}) {
+				let _ = client.conn.tx.send(frame.clone());
+			}
+		}
 		let (mut moved, mut keys) = (Vec::new(), Vec::new());
 		for &id in &named {
 			if let Some(p) = self.panes.get_mut(&id)
@@ -706,22 +799,31 @@ impl Daemon {
 
 	/// Adopts structure `json` client `by` (a script or a window) edited
 	/// from window key `window`'s at revision `base`, as
-	/// [`Daemon::relay_layout`] does, only while that is still the key's
-	/// ([`Request::SwapLayout`]), or the one `by` is known to hold since
-	/// ([`Client::known`]): else another client's came in meanwhile, which
-	/// `by` is to edit again (a script) or has coming to it and makes its
-	/// edit again over (a window). Answers whether it went in and the key's
-	/// revision now.
+	/// [`Daemon::relay_layout`] does (for a window showing every window,
+	/// from the structures together, as [`Daemon::relay_every`] does), only
+	/// while that is still the key's ([`Request::SwapLayout`]), or the one
+	/// `by` is known to hold since ([`KeyState::known`]): else another
+	/// client's came in meanwhile, which `by` is to edit again (a script) or
+	/// has coming to it and makes its edit again over (a window). Answers
+	/// whether it went in and the key's revision now.
 	pub(super) fn swap_layout(&mut self, by: u64, id: u64, base: u64, json: String) {
-		let Some(known) = self.clients.get(&by).map(|c| c.key.known) else {
+		let Some((known, every)) = self.clients.get(&by).map(|c| (c.key.known, c.key.every)) else {
 			return;
 		};
 		let window = self.window_of(by);
-		let now = self.windows.revision_of(&window);
+		let now = if every {
+			self.windows.every
+		} else {
+			self.windows.revision_of(&window)
+		};
 		let base = base.max(known);
 		let swapped = base == now;
 		let revision = if swapped {
-			let revision = self.relay_layout(by, window, json);
+			let revision = if every {
+				self.relay_every(by, &json)
+			} else {
+				self.relay_layout(by, window, json)
+			};
 			if let Some(client) = self.clients.get_mut(&by) {
 				client.key.known = revision;
 			}

@@ -89,7 +89,8 @@ fn only_windows_that_own_host_looks_change_the_plugin_locale() {
 			identity,
 			kind,
 			window: id.to_string(),
-			fresh:   false,
+			fresh: false,
+			every: false,
 		});
 		frames
 	};
@@ -340,6 +341,7 @@ async fn a_stalled_window_disconnects_mid_frame_while_its_peer_keeps_receiving_o
 			kind: ClientKind::Window,
 			window: String::new(),
 			fresh: false,
+			every: false,
 		};
 		wire::write_frame_async(&mut stalled, &hello.frame().expect("hello"))
 			.await
@@ -518,6 +520,7 @@ fn omp_posts_answer_by_ticket_out_of_order_and_cancels_closes_and_caps_hold() {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	};
 	let request = |daemon: &mut Daemon, from, id, request: &OmpRequest| {
 		let json = serde_json::to_string(request).unwrap();
@@ -609,6 +612,7 @@ fn hosted_carly_parks_per_actor_and_key_and_a_swept_park_starts_over() {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	};
 	let open = |take, seen| {
 		OmpRequest::Agent(CarlyRequest::Open(Open {
@@ -689,6 +693,7 @@ pub(super) fn welcomed(daemon: &mut Daemon, id: u64) -> Frames {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	}));
 	heard(&rx);
 	rx
@@ -847,6 +852,7 @@ fn every_protocol_level_is_welcomed_and_only_the_network_service_names_a_remote_
 		kind,
 		window: String::new(),
 		fresh: false,
+		every: false,
 	};
 	// Another protocol level, newer or older, is served; the welcome
 	// says the daemon's own.
@@ -894,6 +900,7 @@ fn a_script_that_used_no_ids_hands_its_block_back() {
 		kind,
 		window: String::new(),
 		fresh: false,
+		every: false,
 	};
 	let ids = |replies: &[Reply]| match replies {
 		[Reply::Welcome { ids, .. }, ..] => *ids,
@@ -936,6 +943,7 @@ fn a_launch_mirrors_the_first_window_of_another_machine_and_not_of_its_own() {
 		kind: ClientKind::Window,
 		window: String::new(),
 		fresh,
+		every: false,
 	};
 	let welcome = |replies: &[Reply]| match replies {
 		[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
@@ -973,6 +981,7 @@ fn each_window_key_keeps_and_relays_its_own_structure() {
 		kind:     ClientKind::Window,
 		window:   window.to_owned(),
 		fresh:    false,
+		every:    false,
 	};
 	let layout_of = |replies: &[Reply]| match replies {
 		[Reply::Welcome { layout, .. }, ..] => layout.clone(),
@@ -1025,6 +1034,7 @@ fn a_script_edit_goes_in_only_over_the_structure_it_was_made_from() {
 		kind,
 		window: String::new(),
 		fresh: false,
+		every: false,
 	};
 	let inspect = |daemon: &mut Daemon, id: u64, rx: &Frames| {
 		daemon.note(Note::Request(id, Request::Inspect { id: 1 }));
@@ -1094,6 +1104,7 @@ fn a_window_edit_goes_in_over_its_own_last_and_not_over_one_it_has_not_heard() {
 		kind,
 		window: String::new(),
 		fresh: false,
+		every: false,
 	};
 	let swap = |id, base, json: &str| Request::SwapLayout { id, base, json: json.to_owned() };
 	let window = join(&mut daemon, 1);
@@ -1144,6 +1155,7 @@ fn another_machines_window_takes_the_sessions_no_window_shows() {
 		kind: ClientKind::Window,
 		window: window.to_owned(),
 		fresh: false,
+		every: false,
 	};
 	let welcome = |replies: &[Reply]| match replies {
 		[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
@@ -1200,6 +1212,7 @@ fn a_remote_window_lists_and_shows_any_window_and_a_closed_key_comes_back() {
 		kind: ClientKind::Window,
 		window: window.to_owned(),
 		fresh,
+		every: false,
 	};
 	let welcome = |replies: &[Reply]| match replies {
 		[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
@@ -1252,6 +1265,116 @@ fn a_remote_window_lists_and_shows_any_window_and_a_closed_key_comes_back() {
 	assert_eq!(welcome(&heard(&new)), (Some(String::from("2")), None));
 }
 
+/// A phone shows every window of the host at once: welcomed with every
+/// window key's structure together and their panes, it hears each
+/// window's edits put together, and its own edits go back into the
+/// structures of the windows they changed, each window hearing only its
+/// own. It keeps no window's programs running as that window closes for
+/// good, and closing it ends nothing.
+#[test]
+fn a_phone_shows_every_window_and_its_edits_go_back_to_each() {
+	use crate::session::attach::Structure;
+
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let chain = || {
+		Some(Identity::chain(
+			Vec::new(),
+			Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+		))
+	};
+	let hello = |identity, window: &str, every| Request::Hello {
+		version: wire::VERSION,
+		identity,
+		kind: ClientKind::Window,
+		window: window.to_owned(),
+		fresh: false,
+		every,
+	};
+	let structure = |space: u64, tab: u64, pane: u64| {
+		format!(
+			r#"{{"spaces":[{{"id":{space},"name":"s"}}],"space":{space},"active":{tab},
+			"tabs":[{{"id":{tab},"space":{space},"name":null,"root":{{"Leaf":{pane}}},
+			"focus":{pane},"zoomed":false}}],"panes":[{{"id":{pane},"cwd":"/","command":null}}]}}"#
+		)
+	};
+	let layout = |rx: &Frames| {
+		heard(rx).into_iter().find_map(|reply| match reply {
+			Reply::Layout { json, revision } => {
+				Some((serde_json::from_str::<Structure>(&json).expect("reads"), revision))
+			},
+			_ => None,
+		})
+	};
+	let tabs = |s: &Structure| s.tabs.iter().map(|t| (t.id, t.space)).collect::<Vec<_>>();
+	fed_pane(&mut daemon, 7, "");
+	fed_pane(&mut daemon, 8, "2");
+	fed_pane(&mut daemon, 9, QUICK_WINDOW);
+	let first = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, hello(None, "", false)));
+	daemon.note(Note::Request(1, Request::Layout(structure(1, 11, 7))));
+	let second = join(&mut daemon, 2);
+	daemon.note(Note::Request(2, hello(None, "2", false)));
+	daemon.note(Note::Request(2, Request::Layout(structure(2, 21, 8))));
+	let quick = join(&mut daemon, 4);
+	daemon.note(Note::Request(4, hello(None, QUICK_WINDOW, false)));
+	daemon.note(Note::Request(4, Request::Layout(structure(3, 31, 9))));
+	heard(&first);
+	heard(&second);
+	let phone = join(&mut daemon, 3);
+	daemon.note(Note::Request(3, hello(chain(), "", true)));
+	let welcome = heard(&phone);
+	let [Reply::Welcome { layout: Some(json), .. }, Reply::Panes { panes, .. }, ..] = &welcome[..]
+	else {
+		panic!("a welcome with every window, then the panes: {welcome:?}");
+	};
+	let all: Structure = serde_json::from_str(json).expect("reads");
+	assert_eq!(tabs(&all), [(11, 1), (21, 2)], "both windows, not the quick terminal");
+	assert_eq!(panes, &[7, 8]);
+	// Window 2's edit reaches the phone put together, and not window 1.
+	daemon.note(Note::Request(2, Request::Layout(structure(2, 22, 8))));
+	let (all, revision) = layout(&phone).expect("the phone hears window 2's edit");
+	assert_eq!(tabs(&all), [(11, 1), (22, 2)]);
+	assert!(layout(&first).is_none());
+	// The phone moves window 2's tab into window 1's session: each window
+	// hears its own part, and the pane follows its tab there.
+	let mut moved = all;
+	moved.tabs[1].space = 1;
+	let json = serde_json::to_string(&moved).expect("encodes");
+	daemon.note(Note::Request(3, Request::SwapLayout {
+		id:   5,
+		base: revision,
+		json: json.clone(),
+	}));
+	let [Reply::LayoutSwapped { id: 5, swapped: true, revision: after }] = heard(&phone)[..] else {
+		panic!("the phone's edit went in");
+	};
+	assert!(after > revision);
+	let (one, _) = layout(&first).expect("window 1 hears its part");
+	assert_eq!(tabs(&one), [(11, 1), (22, 1)]);
+	let (two, _) = layout(&second).expect("window 2 hears its part");
+	assert_eq!((two.spaces.len(), tabs(&two)), (1, Vec::new()));
+	assert_eq!(daemon.panes[&8].window, "");
+	assert!(layout(&quick).is_none(), "the quick terminal is no part of it");
+	// Once window 1 edited its own since, an edit over the structures before
+	// goes in no more.
+	daemon.note(Note::Request(1, Request::Layout(structure(1, 12, 7))));
+	let (_, now) = layout(&phone).expect("the phone hears window 1's edit");
+	assert!(now > after);
+	daemon.note(Note::Request(3, Request::SwapLayout { id: 6, base: after, json }));
+	assert_eq!(heard(&phone), [Reply::LayoutSwapped {
+		id:       6,
+		swapped:  false,
+		revision: now,
+	}]);
+	// The phone's own key is no window: closing it ends nothing, and window
+	// 1 closing for good ends its panes though the phone showed them.
+	daemon.note(Note::Request(3, Request::CloseWindow));
+	assert!(daemon.panes.contains_key(&7));
+	daemon.note(Note::Request(1, Request::CloseWindow));
+	assert!(!daemon.panes.contains_key(&7) && !daemon.panes.contains_key(&8));
+}
+
 #[test]
 fn a_browser_op_of_a_closed_first_window_goes_to_another_browsing_window() {
 	let (_wakeup, notes) = channel().expect("channel");
@@ -1262,6 +1385,7 @@ fn a_browser_op_of_a_closed_first_window_goes_to_another_browsing_window() {
 		kind:     ClientKind::Window,
 		window:   window.to_owned(),
 		fresh:    false,
+		every:    false,
 	};
 	let second = join(&mut daemon, 1);
 	daemon.note(Note::Request(1, hello("2")));
@@ -1292,6 +1416,7 @@ fn a_launch_whose_first_window_closed_for_good_takes_a_kept_window() {
 		kind: ClientKind::Window,
 		window: window.to_owned(),
 		fresh,
+		every: false,
 	};
 	let welcome = |replies: &[Reply]| match replies {
 		[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
@@ -1352,6 +1477,7 @@ fn the_quick_terminal_keeps_its_sessions_and_no_launch_reopens_it() {
 		kind,
 		window: window.to_owned(),
 		fresh,
+		every: false,
 	};
 	let welcome = |replies: &[Reply]| match replies {
 		[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
@@ -1413,6 +1539,7 @@ fn a_launch_beside_a_window_takes_the_sessions_a_killed_window_left() {
 		kind: ClientKind::Window,
 		window: window.to_owned(),
 		fresh,
+		every: false,
 	};
 	let welcome = |replies: &[Reply]| match replies {
 		[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
@@ -1490,6 +1617,7 @@ fn a_restart_reopens_every_kept_window_whichever_key_it_showed() {
 		kind: ClientKind::Window,
 		window: window.to_owned(),
 		fresh,
+		every: false,
 	};
 	let welcome = |replies: &[Reply]| match replies {
 		[Reply::Welcome { window, layout, .. }, ..] => (window.clone(), layout.clone()),
@@ -1581,6 +1709,7 @@ fn a_daemon_idles_out_with_only_its_tray_attached_unless_a_program_runs() {
 		kind,
 		window: String::new(),
 		fresh: false,
+		every: false,
 	};
 	let start = Instant::now();
 	let at = |secs| start + Duration::from_secs(secs);
@@ -1616,6 +1745,7 @@ fn a_client_keeps_at_most_eight_file_trees_until_it_closes_them_or_leaves() {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	};
 	daemon.note(Note::Request(1, hello));
 	heard(&rx);
@@ -1756,6 +1886,7 @@ fn a_git_session_finds_and_opens_a_repository_on_the_daemons_machine() {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	};
 	daemon.note(Note::Request(1, hello));
 	heard(&rx);
@@ -1912,6 +2043,7 @@ fn git_daemon() -> (Daemon, Wakeup, Frames) {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	};
 	daemon.note(Note::Request(1, hello));
 	heard(&rx);
@@ -2067,6 +2199,7 @@ fn a_client_keeps_at_most_four_screens_until_it_closes_them_or_leaves() {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	};
 	daemon.note(Note::Request(1, hello));
 	heard(&rx);
@@ -2187,6 +2320,7 @@ fn a_screen_shares_the_graphical_session_a_window_on_this_machine_names() {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	}));
 	heard(&rx);
 	daemon.note(Note::Request(1, Request::Screen { id: 1, request: named() }));
@@ -2251,6 +2385,7 @@ fn the_socket_is_private_and_requests_wait_for_the_hello() {
 			kind:     ClientKind::Window,
 			window:   String::new(),
 			fresh:    false,
+			every:    false,
 		}
 		.frame()
 		.expect("frame"),
@@ -2305,6 +2440,7 @@ fn a_spawn_never_replaces_a_running_pane() {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	}));
 	heard(&window);
 	let pane = 5;
@@ -2379,6 +2515,7 @@ fn windows_get_the_images_they_take_apart_and_older_ones_the_raw_output() {
 		kind: ClientKind::Window,
 		window: String::new(),
 		fresh: false,
+		every: false,
 	};
 	let (new, old) = (join(&mut daemon, 1), join(&mut daemon, 2));
 	let blobbed = join(&mut daemon, 3);
@@ -2537,6 +2674,7 @@ fn a_password_prompt_at_the_end_of_a_long_burst_reaches_the_windows() {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	}));
 	heard(&window);
 	// Two queues' worth of output, then a password prompt.
@@ -2579,6 +2717,7 @@ fn a_window_attaching_gets_a_quiet_programs_timers_as_they_are_now() {
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	};
 	let first = join(&mut daemon, 1);
 	daemon.note(Note::Request(1, hello()));
@@ -2666,6 +2805,7 @@ fn an_older_network_window_gets_a_large_screen_bare_first_then_whole() {
 		kind: ClientKind::Window,
 		window: String::new(),
 		fresh: false,
+		every: false,
 	};
 	let first = join(&mut daemon, 1);
 	daemon.note(Note::Request(1, hello(wire::VERSION)));
@@ -2793,6 +2933,7 @@ fn a_preset_panes_bar_is_computed_by_the_daemon_and_reaches_every_window_and_new
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	};
 	let (spawner, mirror) = (join(&mut daemon, 1), join(&mut daemon, 2));
 	daemon.note(Note::Request(1, hello.clone()));
@@ -2941,6 +3082,7 @@ fn a_network_window_leaves_the_looks_to_this_machines_window() {
 		kind: ClientKind::Window,
 		window: String::new(),
 		fresh: false,
+		every: false,
 	};
 	let (_local, _phone) = (join(&mut daemon, 1), join(&mut daemon, 2));
 	daemon.note(Note::Request(1, hello(None)));
@@ -2978,6 +3120,7 @@ fn a_pane_two_windows_show_takes_one_windows_size_and_its_surface_hears_only_tha
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	};
 	let (_one, _two) = (join(&mut daemon, 1), join(&mut daemon, 2));
 	daemon.note(Note::Request(1, hello.clone()));
@@ -3211,6 +3354,7 @@ fn a_window_too_old_for_the_agents_tray_takes_it_from_programs_while_attached() 
 		kind:     ClientKind::Window,
 		window:   String::new(),
 		fresh:    false,
+		every:    false,
 	}));
 	heard(&phone);
 	assert!(!tray(&daemon), "an old window is attached");
@@ -3315,6 +3459,7 @@ fn hello_at(daemon: &mut Daemon, id: u64, version: u32) -> Frames {
 		kind: ClientKind::Window,
 		window: String::new(),
 		fresh: false,
+		every: false,
 	}));
 	rx
 }
@@ -3819,6 +3964,7 @@ fn a_structure_naming_another_keys_pane_takes_it_with_its_screen() {
 		kind:     ClientKind::Window,
 		window:   window.to_owned(),
 		fresh:    false,
+		every:    false,
 	};
 	let listed = |replies: Vec<Reply>| -> Vec<Vec<u64>> {
 		replies

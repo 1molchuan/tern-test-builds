@@ -33,7 +33,9 @@
 //! at once rather than as its process exits
 //! (`Session::leave_daemon`), so a launch while that Tern tears down finds
 //! the first key free. One whose key only another machine's window shows
-//! mirrors that window.
+//! mirrors that window. A window showing every window (`every`: a phone)
+//! sees every window key's panes and their structures together
+//! ([`every`]).
 //! A window closed for good ends its key's panes ([`Request::CloseWindow`]);
 //! a launch's first window, its key's structure gone so, takes a kept
 //! window's key instead ([`Daemon::kept_for_first`]). The first window of a
@@ -129,6 +131,7 @@ mod attention;
 mod carly;
 mod cast;
 mod client;
+mod every;
 mod fork;
 #[cfg(unix)]
 mod handoff;
@@ -986,6 +989,8 @@ impl Daemon {
 				focused:    None,
 				sizing:     HashMap::new(),
 				unseen:     stencil_hash::HashSet::default(),
+				every:      0,
+				order:      Vec::new(),
 			},
 			defaults: ScreenDefaults {
 				looks:  Looks { surfaces: surfaces_of(&Settings::default()), ..Looks::default() },
@@ -1116,14 +1121,10 @@ impl Daemon {
 		self.hubs.notes_told = true;
 	}
 
-	/// Sends `reply` to every welcomed window (not scripts) of window key
-	/// `window` except `skip`.
-	fn broadcast(&mut self, reply: &Reply, skip: Option<u64>, window: &str) {
-		self.broadcast_at(reply, skip, window, |_| true);
-	}
-
-	/// [`Daemon::broadcast`] to only the windows whose protocol level
-	/// `level` admits, for a reply older windows get in another form.
+	/// Sends `reply` to every welcomed window (not scripts) that sees window
+	/// key `window` ([`KeyState::sees`]) except `skip`, and of those only to
+	/// the windows whose protocol level `level` admits, for a reply older
+	/// windows get in another form.
 	fn broadcast_at(
 		&mut self,
 		reply: &Reply,
@@ -1185,7 +1186,7 @@ impl Daemon {
 		for (&id, client) in clients {
 			if !(client.conn.ready
 				&& client.conn.kind.is_window()
-				&& client.key.window == window
+				&& client.key.sees(window)
 				&& Some(id) != skip
 				&& level(client.conn.version)
 				&& pane.is_none_or(|pane| client.hears(pane)))
@@ -1750,7 +1751,7 @@ impl Daemon {
 			.filter(|(_, c)| {
 				c.conn.ready
 					&& c.conn.kind.is_window()
-					&& c.key.window == pane.window
+					&& c.key.sees(&pane.window)
 					&& c.conn.version >= floor.max(wire::BLOB_LEVEL)
 					&& c.hears(id)
 					&& !c.pane_paused(id)
@@ -2085,6 +2086,7 @@ impl Daemon {
 					if client.conn.ready
 						&& client.conn.kind == ClientKind::Window
 						&& !client.key.closed
+						&& !client.key.every
 						&& window_key(&client.key.window)
 						&& !self.shows(&client.key.window)
 					{
@@ -2148,6 +2150,7 @@ impl Daemon {
 					kind:     ClientKind::Cli,
 					window:   String::new(),
 					fresh:    false,
+					every:    false,
 				};
 				self.request(id, hello);
 			},
@@ -2235,9 +2238,17 @@ impl Daemon {
 		#[cfg(hosts)]
 		self.push_heard(from, Instant::now());
 		match request {
-			Request::Hello { version, identity, kind, window, fresh } => {
-				let window = self.claim(window, fresh, identity.is_some(), kind);
-				self.hello(from, version, identity, kind, window, fresh);
+			Request::Hello { version, identity, kind, window, fresh, every } => {
+				// Only a window shows every window, its own key where what it
+				// starts begins (a window's: its panes show there).
+				let every = every && kind.is_window();
+				let window = match every {
+					true if window_key(&window) => window,
+					true => String::new(),
+					false => self.claim(window, fresh, identity.is_some(), kind),
+				};
+				let asked = KeyState { window, every, ..KeyState::default() };
+				self.hello(from, version, identity, kind, asked, fresh);
 				// A window too old for the agents tray takes it away.
 				self.apply_screen_env();
 				// One too old to say what it shows shows every pane.
@@ -2255,7 +2266,12 @@ impl Daemon {
 				};
 				// Kept for when its sizes come to apply.
 				client.view.ask(pane, size);
-				let window = client.key.window.clone();
+				// Whose sizes apply goes by the pane's key: a window showing
+				// every window sizes the panes of many.
+				let window = match self.panes.get(&pane) {
+					Some(p) if client.key.every => p.window.clone(),
+					_ => client.key.window.clone(),
+				};
 				let script = !client.conn.kind.is_window();
 				// The first window to size its key's panes holds the sizes
 				// until another takes them (focus, typing, it leaving), so
@@ -2291,8 +2307,12 @@ impl Daemon {
 			},
 			Request::Layout(json) => {
 				self.spend(from);
-				let window = self.window_of(from);
-				self.relay_layout(from, window, json);
+				if self.clients.get(&from).is_some_and(|c| c.key.every) {
+					self.relay_every(from, &json);
+				} else {
+					let window = self.window_of(from);
+					self.relay_layout(from, window, json);
+				}
 			},
 			Request::SwapLayout { id, base, json } => {
 				self.spend(from);
@@ -2350,8 +2370,11 @@ impl Daemon {
 			Request::CloseWindow => self.close_window(from),
 			Request::Focus => {
 				self.windows.focused = Some(from);
-				let window = self.window_of(from);
-				if self.windows.sizing.get(&window) != Some(&from) {
+				let Some(client) = self.clients.get(&from) else {
+					return;
+				};
+				// One showing every window may not hold every key it sized.
+				if client.key.every || self.windows.sizing.get(&client.key.window) != Some(&from) {
 					self.take_sizes(from);
 				}
 			},
@@ -2462,13 +2485,20 @@ impl Daemon {
 				self.tell_pane(pane, &Reply::KeepOpen { pane, on });
 			},
 			Request::Inspect { id } => {
-				let window = self.window_of(from);
+				let Some(key) = self.clients.get(&from).map(|c| &c.key) else {
+					return;
+				};
+				let (layout, revision) = if key.every {
+					(self.every_layout(), self.windows.every)
+				} else {
+					(self.windows.layouts.get(&key.window).cloned(), self.revision_of(&key.window))
+				};
 				let inspect = Inspect {
-					layout:   self.windows.layouts.get(&window).cloned(),
+					layout,
 					panes: self
 						.panes
 						.iter()
-						.filter(|(_, p)| p.window == window && p.shadow.is_none())
+						.filter(|(_, p)| key.sees(&p.window) && p.shadow.is_none())
 						.map(|(&pane, p)| p.info(pane))
 						.collect(),
 					clients: self
@@ -2477,7 +2507,7 @@ impl Daemon {
 						.filter(|(_, c)| c.conn.ready && c.conn.kind != ClientKind::Tray)
 						.map(|(&conn, c)| c.info(conn))
 						.collect(),
-					revision: self.revision_of(&window),
+					revision,
 				};
 				self.send(from, &Reply::Inspect { id, inspect });
 			},
@@ -2758,18 +2788,21 @@ impl Daemon {
 		}
 	}
 
-	/// Welcomes client `id`: its id block and the structure of its window
-	/// key `window` (a launch's first window may take a kept one,
-	/// [`Daemon::kept_for_first`]; `fresh`: it asked afresh), then for a
-	/// window every screen and every scrollback of that key's panes, or for
-	/// one that pulls them ([`Client::pulls`]) the panes it may sync.
+	/// Welcomes client `id` as `key` says (its window key, and whether it
+	/// shows every window): its id block and the structure of its window key
+	/// (a launch's first window may take a kept one,
+	/// [`Daemon::kept_for_first`]; `fresh`: it asked afresh), or every window
+	/// key's together for one showing every window
+	/// ([`Daemon::every_layout`]), then for a window every screen and every
+	/// scrollback of the panes it sees, or for one that pulls them
+	/// ([`Client::pulls`]) the panes it may sync.
 	fn hello(
 		&mut self,
 		id: u64,
 		version: u32,
 		identity: Option<Identity>,
 		kind: ClientKind,
-		window: String,
+		mut key: KeyState,
 		fresh: bool,
 	) {
 		// Only the network service says who connects; a local connection
@@ -2784,9 +2817,17 @@ impl Daemon {
 		} else {
 			self.life.joined = true;
 		}
-		let first = self.opens_kept(id, &window, fresh);
-		let window = self.kept_for_first(&window, fresh, kind).unwrap_or(window);
-		let layout = self.welcome_layout(&window, first, kind);
+		let layout = if key.every {
+			key.known = self.windows.every;
+			self.every_layout()
+		} else {
+			let first = self.opens_kept(id, &key.window, fresh);
+			if let Some(kept) = self.kept_for_first(&key.window, fresh, kind) {
+				key.window = kept;
+			}
+			key.known = self.revision_of(&key.window);
+			self.welcome_layout(&key.window, first, kind)
+		};
 		let catalog = self.catalog_json();
 		// What the plugins' host halves show in the widget bar, for a window.
 		let widgets =
@@ -2795,17 +2836,15 @@ impl Daemon {
 		// them (and no script).
 		let tmux = watch::takes_tmux(version);
 		let tmux_views = if tmux {
-			self.tmux_views_of(&window)
+			self.tmux_views_of(&key)
 		} else {
 			Vec::new()
 		};
 		let clock = self.clock();
-		let known = self.revision_of(&window);
 		let Some(client) = self.clients.get_mut(&id) else {
 			return;
 		};
 		client.conn.kind = kind;
-		client.key.known = known;
 		if let Some(identity) = identity {
 			client.conn.identity = identity;
 		}
@@ -2816,10 +2855,12 @@ impl Daemon {
 		}
 		client.conn.ready = true;
 		client.conn.version = version;
-		tracing::info!(id, kind = ?kind, "daemon client attached");
-		client.key.window = window;
+		tracing::info!(id, kind = ?kind, every = key.every, "daemon client attached");
+		client.key.window = key.window;
+		client.key.every = key.every;
+		client.key.known = key.known;
 		// Shown again, its sessions are no launch's to take.
-		if client.conn.kind.is_window() {
+		if client.conn.kind.is_window() && !client.key.every {
 			self.windows.dropped.remove(&client.key.window);
 		}
 		// A JSON script asks for no files or canvases.
@@ -2852,7 +2893,7 @@ impl Daemon {
 			for p in self
 				.panes
 				.values_mut()
-				.filter(|p| p.window == client.key.window)
+				.filter(|p| client.key.sees(&p.window))
 			{
 				p.term.set_surface_clock(clock);
 			}
@@ -2860,7 +2901,7 @@ impl Daemon {
 		let shown: Vec<(u64, &Pane)> = self
 			.panes
 			.iter()
-			.filter(|(_, p)| screens && p.window == client.key.window && (tmux || p.shadow.is_none()))
+			.filter(|(_, p)| screens && client.key.sees(&p.window) && (tmux || p.shadow.is_none()))
 			.map(|(&pane, p)| (pane, p))
 			.collect();
 		let count = if pulls {
@@ -2948,7 +2989,7 @@ impl Daemon {
 		}
 		// Where the key's recordings are.
 		if screens && version >= wire::RECORD_LEVEL {
-			for reply in cast::states(&self.casts, &self.panes, &client.key.window) {
+			for reply in cast::states(&self.casts, &self.panes, &client.key) {
 				if !client.send(&reply) {
 					return;
 				}
@@ -3039,7 +3080,7 @@ impl Daemon {
 		for client in self.clients.values_mut() {
 			if client.conn.ready
 				&& client.pulls()
-				&& client.key.window == window
+				&& client.key.sees(&window)
 				&& level(client.conn.version)
 			{
 				let metered = client.metered();
@@ -3096,7 +3137,7 @@ impl Daemon {
 		let shows = self
 			.panes
 			.get(&pane)
-			.is_some_and(|p| p.window == client.key.window && (tmux || p.shadow.is_none()));
+			.is_some_and(|p| client.key.sees(&p.window) && (tmux || p.shadow.is_none()));
 		if !shows {
 			let gone =
 				Reply::Synced { pane, seq: 0, lines: 0, replayed: false, gone: true, generation: 0 };
@@ -3229,8 +3270,7 @@ impl Daemon {
 			return;
 		};
 		let stale = self.panes.get(&pane).is_some_and(|p| {
-			p.window == client.key.window
-				&& !p.term.screen().history_numbered_below(generation, before)
+			client.key.sees(&p.window) && !p.term.screen().history_numbered_below(generation, before)
 		});
 		if stale {
 			tracing::debug!(id = from, pane, before, "scrollback renumbered; pane synced afresh");
@@ -3240,7 +3280,7 @@ impl Daemon {
 		let page = self
 			.panes
 			.get(&pane)
-			.filter(|p| p.window == client.key.window)
+			.filter(|p| client.key.sees(&p.window))
 			.map(|p| p.term.screen())
 			.map(|screen| {
 				let max = usize::try_from(max).unwrap_or(usize::MAX);
@@ -3259,10 +3299,16 @@ impl Daemon {
 	/// own (they hear them no more: their replies go to their key's
 	/// windows alone). None of these windows hears a moved pane until it
 	/// syncs it again: output counted on a mirror without its screen would
-	/// have a later sync skip that screen.
+	/// have a later sync skip that screen. A window showing every window
+	/// that sees each of `keys` hears the panes on as it did.
 	fn relist(&mut self, moved: &[u64], keys: &[String]) {
 		for client in self.clients.values_mut() {
-			if !client.conn.ready || !client.pulls() || !keys.contains(&client.key.window) {
+			let sees = |key: &String| client.key.sees(key);
+			if !client.conn.ready
+				|| !client.pulls()
+				|| !keys.iter().any(sees)
+				|| (client.key.every && keys.iter().all(sees))
+			{
 				continue;
 			}
 			for &pane in moved {
@@ -3272,7 +3318,7 @@ impl Daemon {
 			let panes = self
 				.panes
 				.iter()
-				.filter(|(_, p)| p.window == client.key.window && (tmux || p.shadow.is_none()))
+				.filter(|(_, p)| client.key.sees(&p.window) && (tmux || p.shadow.is_none()))
 				.map(|(&pane, _)| pane)
 				.collect();
 			client.send(&Reply::Panes { epoch: self.epoch, panes });
@@ -3547,7 +3593,7 @@ fn output_tee(clients: &HashMap<u64, Client>, window: &str, floor: u32) -> Tee {
 	for client in clients.values() {
 		if client.conn.ready
 			&& client.conn.kind.is_window()
-			&& client.key.window == window
+			&& client.key.sees(window)
 			&& client.conn.version >= floor
 		{
 			let form = if client.conn.version >= wire::IMAGE_LEVEL {

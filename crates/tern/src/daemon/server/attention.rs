@@ -379,7 +379,11 @@ impl Daemon {
 			.values()
 			.filter(|p| p.shadow.is_none() && p.exited.is_none())
 			.count();
-		let mut attached: Vec<String> = windows().map(|(_, c)| c.key.window.clone()).collect();
+		// A window showing every window shows no key of its own.
+		let mut attached: Vec<String> = windows()
+			.filter(|(_, c)| !c.key.every)
+			.map(|(_, c)| c.key.window.clone())
+			.collect();
 		attached.sort_unstable();
 		attached.dedup();
 		let mut clients: Vec<ClientSummary> = windows()
