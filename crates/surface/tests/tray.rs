@@ -844,13 +844,14 @@ fn a_quiet_tray_at_rest_is_its_dots_and_takes_no_room() {
 	let act = p.el("act").expect("status row");
 	assert!(p.app.ui.has_class(act, "sf-tray-dotted"), "the dots in the status row");
 	assert!(!p.app.ui.has_class(act, "sf-tray-low"), "in its own place");
-	assert_eq!(dots(&p), ["done", "done", "done"], "a dot per card, none hidden");
-	// One for a settled card opens the cards on it, with the keyboard.
-	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[1];
+	assert_eq!(dots(&p), ["done"], "the finished cards share a dot, none hidden");
+	let dot = p.app.ui.query_all(".sf-tray-pip").expect("selector")[0];
+	assert_eq!(p.app.ui.text_content(dot), "3");
+	// It opens the cards on the first of them, with the keyboard.
 	p.click(dot);
 	p.sync();
 	assert_eq!(tier(&p), "tier-full");
-	assert_eq!(selected(&p).as_deref(), Some("b"));
+	assert_eq!(selected(&p).as_deref(), Some("a"));
 	assert_eq!(p.app.ui.focused(), Some(strip(&p)));
 }
 
