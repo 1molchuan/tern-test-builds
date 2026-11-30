@@ -88,7 +88,7 @@ pub(crate) struct Agents {
 impl Agents {
 	/// Whether there is a way into the session's agents ([`open`]): omp's
 	/// hub, or on a tray host any agent to list.
-	pub(crate) fn has_hub(&self) -> bool {
+	pub(crate) const fn has_hub(&self) -> bool {
 		self.hub.is_some() && !(self.tray && self.roster.1.is_empty() && self.carded.is_empty())
 	}
 

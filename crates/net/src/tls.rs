@@ -66,10 +66,12 @@ pub const INITIAL_RTT: std::ops::RangeInclusive<Duration> =
 /// Maximum UDP payload for a 1280-byte IP MTU, including IPv6 and UDP headers.
 pub const DEFAULT_UDP_PAYLOAD: u16 = 1232;
 
-/// An endpoint's settings: it tells its peers to send it no datagram larger
-/// than [`DEFAULT_UDP_PAYLOAD`], so a peer that would probe further (a build
-/// from before the bound) still fits a 1280-byte network such as a tailnet.
-/// What every endpoint binds with; [`transport`] bounds our own sends.
+/// The settings every endpoint binds with.
+///
+/// They tell its peers to send it no datagram larger than
+/// [`DEFAULT_UDP_PAYLOAD`], so a peer that would probe further (a build from
+/// before the bound) still fits a 1280-byte network such as a tailnet;
+/// [`transport`] bounds our own sends.
 pub fn endpoint_config() -> noq::EndpointConfig {
 	let mut config = noq::EndpointConfig::default();
 	config
