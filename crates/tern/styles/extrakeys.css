@@ -2,8 +2,9 @@
    software keyboard while a terminal or a chat's composer has the keys,
    the pane stopping above them, in the phone shell's card or, with the
    shell off (a phone on its side, a tablet), at the window's foot. Each cap
-   is 47pt wide in a 48pt bar and 44pt tall, labelled in lowercase sans; at
-   a prompt a dim History clock marks ↑, fading .2s away in a
+   is 47pt wide in a 48pt bar and 44pt tall, labelled in lowercase sans;
+   an arrow's top-left corner names the page key a swipe up on it presses;
+   at a prompt a dim History clock marks ↑, fading .2s away in a
    full-screen program or a chat (#tn-ph-keys.ek-full). A cap tints the
    frame a finger lands (.tp-press) and fades in .2s, with no dip, like the
    keyboard's own keys.
@@ -128,6 +129,15 @@ html.tn-touch {
 	}
 	#tn-ph-keys.ek-full .ek-g {
 		opacity: 0;
+	}
+	/* what a swipe up on an arrow presses, named small in its top-left
+	   corner (clear of ↑'s History clock) */
+	.ek-s {
+		position: absolute;
+		top: 4px;
+		left: 5px;
+		font: 500 9px/1 var(--sans);
+		color: var(--t4);
 	}
 
 	/* ---------- the chords ctrl makes of the other caps */

@@ -434,6 +434,24 @@ public final class StencilActivity extends NativeActivity {
     }
 
     /**
+     * Called by native code on the UI thread: opens the file at the absolute
+     * {@code path} in the app the system picks for its type (ACTION_VIEW over
+     * StencilShareProvider's URI, lent read-only to that app alone), logging when
+     * none does.
+     */
+    public void openPath(String path) {
+        Uri uri = StencilShareProvider.uri(this, path);
+        Intent view = new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, StencilShareProvider.type(path))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(view);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Log.w(TAG, "no app opens the file", e);
+        }
+    }
+
+    /**
      * Called by native code on the UI thread: shows the system's share sheet for
      * {@code text} and the {@code files} at those absolute paths (StencilShareProvider
      * lends them to the target picked), headed {@code title} (also the subject).

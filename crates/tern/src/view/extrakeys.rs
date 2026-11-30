@@ -11,9 +11,11 @@
 //!
 //! - Everywhere: `esc tab ctrl alt ← ↓ ↑ →`. The arrows edit a command line as
 //!   much as they move in a full-screen program (the alternate screen), so all
-//!   four stay; the keyboard types the shell's characters. Home, End and the
-//!   page keys left the row; the Terminal Actions sheet presses them
-//!   ([`press_key`]), and Your keys can add them.
+//!   four stay; the keyboard types the shell's characters.
+//! - Swiping up on an arrow presses its page key, as Termux's row does: `←`
+//!   Home, `↓` Page Down, `↑` Page Up, `→` End, each named small in its cap's
+//!   corner ([`slide`]); with ctrl or alt held the key goes with them. The
+//!   Terminal Actions sheet presses them too ([`press_key`]).
 //! - At a prompt a dim History clock in `↑`'s corner says that holding it .4s
 //!   opens History ([`history`]); a full-screen program or a chat has no
 //!   History, and the clock fades out.
@@ -114,6 +116,43 @@ const ROW: [Face; 8] = [
 
 /// `↑`'s place in the row: held at a prompt, it opens History.
 const UP: usize = 6;
+
+/// How far a finger goes up from where it landed on an arrow before the
+/// arrow's page key presses (px): a third of a cap, past a tap's wobble.
+const SWIPE_PX: f32 = 16.0;
+
+/// What swiping up on a cap presses: its corner's name, its accessible
+/// name and the key.
+#[derive(Clone, Copy, Debug)]
+struct Swipe {
+	/// What its corner shows.
+	label: &'static str,
+	/// Its accessible name.
+	name:  &'static str,
+	/// The key it presses.
+	key:   Key,
+}
+
+/// Each cap's swipe up: the arrows' page keys, the same in every layer.
+const SWIPES: [Option<Swipe>; 8] = [
+	None,
+	None,
+	None,
+	None,
+	Some(Swipe { label: "home", name: "phone.term_actions.key_home", key: Key::Home }),
+	Some(Swipe { label: "pgdn", name: "phone.term_actions.key_pgdn", key: Key::PageDown }),
+	Some(Swipe { label: "pgup", name: "phone.term_actions.key_pgup", key: Key::PageUp }),
+	Some(Swipe { label: "end", name: "phone.term_actions.key_end", key: Key::End }),
+];
+
+/// A finger down on an arrow, which a swipe up turns into its page key.
+#[derive(Clone, Copy, Debug)]
+struct Finger {
+	/// The cap.
+	cap: usize,
+	/// Where it landed (viewport px).
+	y:   f32,
+}
 
 /// A chord the ctrl layer shows on a cap: Control and its letter, named by
 /// what it does in a shell.
@@ -220,6 +259,8 @@ pub struct ExtraKeys {
 	painted: Option<Look>,
 	/// A finger holding a cap.
 	hold:    Hold,
+	/// A finger down on an arrow, until it swipes or lifts.
+	finger:  Option<Finger>,
 }
 
 /// Mounts the row into the phone shell's window card, hidden, and listens
@@ -268,6 +309,11 @@ fn mount_cap(ui: &mut Ui<Tern>, row: NodeId, i: usize) -> (NodeId, Option<NodeId
 	)
 	.root;
 	ui.on(cap, EventKind::PointerDown, move |app: &mut Tern, ev: &mut Event| down(app, i, ev));
+	if SWIPES[i].is_some() {
+		ui.on(cap, EventKind::PointerMove, move |app: &mut Tern, ev: &mut Event| {
+			slide(app, i, ev.y);
+		});
+	}
 	// Lifted before [`HOLD_MS`], the press is a tap (the click).
 	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
 		ui.on(cap, kind, |app: &mut Tern, _: &mut Event| cancel_hold(app));
@@ -292,6 +338,9 @@ fn mount_cap(ui: &mut Ui<Tern>, row: NodeId, i: usize) -> (NodeId, Option<NodeId
 		<span class="ek-l"><span class="ek-f">{face.label}</span></span>
 	)
 	.root;
+	if let Some(swipe) = SWIPES[i] {
+		ui!(ui, label => <span class="ek-s" aria-hidden="true">{swipe.label}</span>);
+	}
 	if i == UP {
 		let mark = ui!(ui, label => <span class="ek-g" aria-hidden="true"/>).root;
 		Component::<Tern>::mount(Icon::History, ui, mark);
@@ -563,10 +612,12 @@ fn history(app: &mut Tern) {
 }
 
 /// A finger (or the mouse) went down on cap `i`: the row claims the press
-/// (no context menu, no pan), and `↑` at a prompt starts its hold.
+/// (no context menu, no pan), an arrow waits for a swipe up, and `↑` at a
+/// prompt starts its hold.
 fn down(app: &mut Tern, i: usize, ev: &mut Event) {
 	ev.prevent();
 	cancel_hold(app);
+	app.phone_ui.softkeys.extra.finger = SWIPES[i].map(|_| Finger { cap: i, y: ev.y });
 	let look = app.phone_ui.softkeys.extra.look;
 	if look.held.ctrl || !history_on(look, i) {
 		return;
@@ -583,12 +634,34 @@ fn held_long(app: &mut Tern) {
 	}
 	app.ui.deny_click();
 	app.phone_ui.softkeys.extra.hold = Hold::Spent;
+	app.phone_ui.softkeys.extra.finger = None;
 	touch::haptic(app, Haptic::Light);
 	history(app);
 }
 
-/// Drops a hold under way.
+/// The finger on cap `i` moved to `y`: [`SWIPE_PX`] above where it landed
+/// on an arrow, the arrow's page key presses with what ctrl and alt hold,
+/// once, and the lift clicks nothing (no arrow too).
+fn slide(app: &mut Tern, i: usize, y: f32) {
+	let Some(finger) = app.phone_ui.softkeys.extra.finger else {
+		return;
+	};
+	let Some(swipe) = SWIPES[i] else {
+		return;
+	};
+	if finger.cap != i || finger.y - y < SWIPE_PX {
+		return;
+	}
+	cancel_hold(app);
+	app.ui.deny_click();
+	let held = app.phone_ui.softkeys.extra.look.held;
+	let_go(app);
+	press(app, swipe.key, held);
+}
+
+/// Drops a hold or a swipe under way.
 fn cancel_hold(app: &mut Tern) {
+	app.phone_ui.softkeys.extra.finger = None;
 	if let Hold::Pending(timer) = std::mem::take(&mut app.phone_ui.softkeys.extra.hold) {
 		app.ui.cancel_timer(timer);
 	}
@@ -639,8 +712,23 @@ fn paint(app: &mut Tern) {
 	}
 }
 
-/// Cap `i`'s accessible name in `look`.
+/// Cap `i`'s accessible name in `look`: off ctrl's layer an arrow says what
+/// a swipe up presses.
 fn label(look: Look, i: usize) -> String {
+	let name = face_label(look, i);
+	match SWIPES[i] {
+		Some(swipe) if !look.held.ctrl => tr!(
+			"phone.extrakeys.swipe_up_for",
+			key = name,
+			alt = crate::i18n::t(swipe.name)
+		)
+		.into_owned(),
+		_ => name,
+	}
+}
+
+/// Cap `i`'s accessible name in `look`, its swipe aside.
+fn face_label(look: Look, i: usize) -> String {
 	match chord(look, i) {
 		Some(chord) if look.held.ctrl => {
 			tr!(
@@ -768,9 +856,95 @@ mod tests {
 				"{look:?}"
 			);
 		}
-		assert_eq!(label(looks[0], UP), "Up, hold for history");
-		assert_eq!(label(looks[1], UP), "Up");
+		assert_eq!(label(looks[0], UP), "Up, hold for history, swipe up for Page up");
+		assert_eq!(label(looks[1], UP), "Up, swipe up for Page up");
+		assert_eq!(label(looks[2], 4), "Left, swipe up for Home");
 		assert!((0..8).all(|i| !history_on(looks[1], i) && !history_on(looks[2], i)));
+	}
+
+	/// Swiping up on an arrow presses its page key at a prompt and in a
+	/// chat alike, with a latched ctrl, instead of the arrow (and `↑` opens
+	/// no History); a tap, or a swipe short of [`SWIPE_PX`], is the arrow.
+	#[test]
+	#[cfg(native)]
+	fn swiping_up_an_arrow_presses_its_page_key() {
+		use std::{cell::RefCell, path::PathBuf, rc::Rc};
+
+		use stencil_ui::{Pointer, PointerButton, PointerType};
+
+		use crate::{session::Session, settings::Settings};
+
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(390.0, 844.0, 1.0);
+		phone::Script::Phone(None)
+			.run(&mut app)
+			.expect("the phone client");
+		app.render();
+		let id = app.session.focus_id().expect("a pane");
+		let grid = app.stage.grid(id).expect("its grid");
+		let (dock, input) = (grid.dock(), grid.input());
+		app.ui.focus(input);
+		super::super::softkeys::resume(&mut app, true);
+		app.render();
+		assert_eq!(state(&app)["layer"], "prompt");
+
+		let seen = Rc::new(RefCell::new(Vec::new()));
+		let log = Rc::clone(&seen);
+		let body = app.ui.body();
+		app.ui
+			.on_capture(body, EventKind::KeyDown, move |_: &mut Tern, ev: &mut Event| {
+				log.borrow_mut()
+					.push((ev.key, ev.mods.secondary || ev.mods.primary));
+			});
+		let swipe = |app: &mut Tern, i: usize, up: f32| {
+			let cap = app.phone_ui.softkeys.extra.caps[i];
+			let at = app.ui.rect(cap).center();
+			let pointer = Pointer { kind: PointerType::Touch, id: 7, ..Pointer::MOUSE };
+			let (button, mods) = (PointerButton::Primary, Modifiers::default());
+			Ui::handle_input(app, InputEvent::PointerDown {
+				x: at.x,
+				y: at.y,
+				button,
+				clicks: 1,
+				pointer,
+				mods,
+			});
+			for step in [up / 2.0, up] {
+				let y = at.y - step;
+				Ui::handle_input(app, InputEvent::PointerMove { x: at.x, y, pointer, mods });
+			}
+			let y = at.y - up;
+			Ui::handle_input(app, InputEvent::PointerUp { x: at.x, y, button, pointer, mods });
+		};
+		swipe(&mut app, 4, 24.0);
+		swipe(&mut app, UP, 24.0);
+		swipe(&mut app, 7, SWIPE_PX / 4.0);
+		assert_eq!(
+			super::super::term_history::state(&app)["open"],
+			false,
+			"a swipe on ↑ opens no History"
+		);
+
+		let ui = &mut app.ui;
+		ui!(ui, dock =>
+			<div class="sf-region sf-dock">
+				<div data-composer-part="composer"/>
+			</div>
+		);
+		app.ui.focus(input);
+		super::super::softkeys::resume(&mut app, true);
+		app.render();
+		assert_eq!(state(&app)["layer"], "chat");
+		swipe(&mut app, 5, 24.0);
+		tap(&mut app, CTRL, 1);
+		swipe(&mut app, 7, 24.0);
+		assert_eq!(*seen.borrow(), [
+			(Some(Key::Home), false),
+			(Some(Key::PageUp), false),
+			(Some(Key::Right), false),
+			(Some(Key::PageDown), false),
+			(Some(Key::End), true),
+		]);
 	}
 
 	/// The character a key types where no shortcut takes it: none under

@@ -16,9 +16,10 @@ import java.util.Locale;
 
 /**
  * Lends the app picked in the share sheet (StencilActivity.share) the files shared
- * with it, read-only. A file's URI carries its absolute path. The
- * provider is not exported: an app reaches a file only through the grant the share
- * intent carries for that file's URI. It stands where AndroidX's FileProvider would,
+ * with it, and the app a file opens in (StencilActivity.openPath) that file,
+ * read-only. A file's URI carries its absolute path. The provider is not exported:
+ * an app reaches a file only through the grant the share or view intent carries for
+ * that file's URI. It stands where AndroidX's FileProvider would,
  * which the APK does not carry.
  */
 public final class StencilShareProvider extends ContentProvider {

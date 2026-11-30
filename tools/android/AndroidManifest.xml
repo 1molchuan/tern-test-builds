@@ -100,8 +100,9 @@
             android:authorities="so.stencil.tern.capture"
             android:exported="false"
             android:grantUriPermissions="true" />
-        <!-- Share: lends the app picked in the share sheet the files shared
-             with it, read-only, by the share intent's grant alone. -->
+        <!-- Share and Open: lends the app picked in the share sheet the files
+             shared with it, and the app a file opens in that file, read-only,
+             by the intent's grant alone. -->
         <provider
             android:name="so.stencil.platform.StencilShareProvider"
             android:authorities="so.stencil.tern.share"

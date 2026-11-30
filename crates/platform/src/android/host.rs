@@ -576,12 +576,29 @@ impl Host {
 		Ok(())
 	}
 
-	/// Opening paths is not supported.
+	/// Opens the file at `path` in the app the system picks for its type
+	/// (`Intent.ACTION_VIEW` over `StencilShareProvider`'s URI, which lends
+	/// that app the file read-only), on the UI thread; a file no app opens is
+	/// only logged.
 	///
 	/// # Errors
-	/// Always [`HostError::Unsupported`].
-	pub const fn open_path(&mut self, _path: &Path) -> Result<(), HostError> {
-		Err(HostError::Unsupported)
+	/// [`HostError::Failed`] when `path` cannot be read;
+	/// [`HostError::Unsupported`] for a folder, which Android has no app to
+	/// show.
+	pub fn open_path(&mut self, path: &Path) -> Result<(), HostError> {
+		let meta = std::fs::metadata(path).map_err(|err| HostError::Failed(err.to_string()))?;
+		if meta.is_dir() {
+			return Err(HostError::Unsupported);
+		}
+		let path = path.to_string_lossy().into_owned();
+		on_ui_thread(&self.state.activity, "open a file", move |env, activity| {
+			let path = env.new_string(&path)?;
+			env.call_method(activity, jni_str!("openPath"), jni_sig!("(Ljava/lang/String;)V"), &[
+				JValue::Object(&path),
+			])?;
+			Ok(())
+		});
+		Ok(())
 	}
 
 	/// Revealing paths is not supported.

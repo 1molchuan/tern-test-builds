@@ -42,6 +42,10 @@ versions (`src/changelog.rs`).
 - A click on a file path in a tool call opens the file beside the chat, at its lines
 - Markdown colors (Settings › Appearance): Theme shows omp's replies in your theme's heading, inline code and bullet colors in the Reader and Spine chat styles too
 
+#### iOS & Android
+
+- Swipe up on the key row's arrows for Home (←), End (→), Page Up (↑) and Page Down (↓), in terminals and omp chats alike
+
 ### Changed
 
 - Close empty sessions (Settings › Sessions › Closing) is on by default: a session closes along with its last tab unless you turned the setting off
@@ -107,6 +111,7 @@ versions (`src/changelog.rs`).
 
 - Tapping Latest in a scrolled-back chat takes you to the newest message without opening the keyboard
 - All agents (in ⋯, on the agent's title and on a held composer) opens omp's agent hub again with the latest omp (with an older omp it lists every agent of the session), and Kill agent works again
+- On Android, Open in Default App opens a file in the app Android picks instead of saying "not supported on this platform"
 
 ## 0.9.39
 
