@@ -1478,14 +1478,22 @@ pub(super) fn lanes(max: usize) -> usize {
 /// every pane and its glyphs again at a new scale on the way in and out.
 pub(super) const NEAR_DEVICE: f32 = 0.8;
 
+/// How many times the device scale a magnified fragment canvas rasters at
+/// most: a pane drawn zoomed in (a plane of cards the user zooms into)
+/// keeps its glyphs crisp up to twice its size, past which its raster is
+/// magnified. Only the window that shows is rastered ([`window_of`]), so a
+/// zoomed-in pane costs the texels the screen shows of it.
+pub(super) const MAX_MAGNIFY: f32 = 2.0;
+
 /// Raster scale and full raster size (the target holds a window of it,
 /// [`window_of`]) of a fragment canvas whose references want
-/// `wanted` texels per local px this frame, at most the frame's `device`
-/// scale, and device scale from [`NEAR_DEVICE`] up. While the wanted scale
-/// moves the canvas keeps its raster through a mild shrink or a smaller
-/// growth (else 1/8-octave steps), like layers the UI holds in motion
-/// ([`crate::raster_scale`]); once it rests it gets the exact scale. `None`
-/// when the fragment has no area or no reference shows it.
+/// `wanted` texels per local px this frame, at most [`MAX_MAGNIFY`] times
+/// the frame's `device` scale, and device scale from [`NEAR_DEVICE`] up to
+/// it. While the wanted scale moves the canvas keeps its raster through a
+/// mild shrink or a smaller growth (else 1/8-octave steps), like layers the
+/// UI holds in motion ([`crate::raster_scale`]); once it rests it gets the
+/// exact scale. `None` when the fragment has no area or no reference shows
+/// it.
 pub(super) fn raster_of(
 	prev: Option<(f32, f32)>,
 	wanted: f32,
@@ -1498,8 +1506,8 @@ pub(super) fn raster_of(
 	{
 		return None;
 	}
-	let ideal = wanted.min(device);
-	let ideal = if ideal >= device * NEAR_DEVICE {
+	let ideal = wanted.min(device * MAX_MAGNIFY);
+	let ideal = if (device * NEAR_DEVICE..=device).contains(&ideal) {
 		device
 	} else {
 		ideal
@@ -1513,7 +1521,7 @@ pub(super) fn raster_of(
 		_ => crate::raster_scale(ideal, device, None, true),
 	};
 	let fit = (max / w).min(max / h);
-	let scale = scale.min(device).min(fit);
+	let scale = scale.min(device * MAX_MAGNIFY).min(fit);
 	let px = [
 		((w * scale).ceil() as u32).clamp(1, max as u32),
 		((h * scale).ceil() as u32).clamp(1, max as u32),

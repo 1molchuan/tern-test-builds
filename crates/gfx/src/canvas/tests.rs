@@ -493,6 +493,31 @@ fn a_raster_held_through_a_zoom_settles_on_the_next_frame() {
 	assert_eq!(frame(&mut renderer, &gpu, &zoomed).canvases, 0, "then it rests");
 }
 
+/// A pane drawn zoomed in rasters at the scale it shows at, so its text
+/// stays crisp, up to twice the device scale; one drawn barely smaller
+/// keeps the device raster.
+#[test]
+fn a_magnified_fragment_rasters_at_the_scale_it_shows_up_to_twice_the_device() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	let id = FragmentId::next();
+	let leaf = fragment(1, id);
+	let scene_at = |k: f32| {
+		let mut scene = Scene::new();
+		scene.fragment(Rect::new(4.0, 4.0, 40.0 * k, 30.0 * k), &leaf);
+		scene
+	};
+	let raster = |renderer: &Renderer| renderer.fragments.get(id).unwrap().scale;
+	frame(&mut renderer, &gpu, &scene_at(0.9));
+	assert_eq!(raster(&renderer), 1.0, "a mild shrink keeps the device raster");
+	let mut fresh = Renderer::new(&gpu);
+	frame(&mut fresh, &gpu, &scene_at(1.4));
+	assert!((raster(&fresh) - 1.4).abs() < 1e-4, "zoomed in: {}", raster(&fresh));
+	let mut far = Renderer::new(&gpu);
+	frame(&mut far, &gpu, &scene_at(3.0));
+	assert_eq!(raster(&far), 2.0, "no more than twice the device scale");
+}
+
 /// A recording of `size` drawing what `record` records.
 fn recording(size: Size, record: impl FnOnce(&mut Scene)) -> Arc<Fragment> {
 	let mut scene = Scene::new();
