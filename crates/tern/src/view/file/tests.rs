@@ -123,7 +123,18 @@ fn a_rendered_markdown_file_shows_its_images() {
 		("html", "drawn"),
 	]
 	.map(|(alt, state)| (alt.to_owned(), state));
-	until(&mut app, "the images to land", |app| shown(app) == want);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	while shown(&app) != want {
+		assert!(Instant::now() < deadline, "the images never landed: {:?}", shown(&app));
+		// A frame: the hub's answers, the views' ticks (asking for images,
+		// landing decodes) and the callbacks they queue.
+		poll(&mut app);
+		app.render();
+		crate::view::stage::tick(&mut app);
+		stencil_ui::run_callbacks(&mut app);
+		app.ui.update(0.0);
+		thread::sleep(Duration::from_millis(5));
+	}
 
 	let mut found = Vec::new();
 	images(&app.ui, app.ui.body(), &mut found);
