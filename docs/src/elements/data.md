@@ -1698,7 +1698,9 @@ with the page, and runs apart from Tern and from every other page: its address i
 the user did.
 
 **Which address.** `url` is an absolute `http://`, `https://` or `file://` address. Anything else shows the
-caption row alone, with no page. A page that fails to load shows the card with the browser engine's message, which
+caption row alone, with no page. For a program on a remote host, `file://` addresses and `http://` ones on
+`localhost`, `127.0.0.1` or `[::1]` load from that host, as a browser block's do
+([Browser](../scripts/browser.md#opening-and-addressing)). A page that fails to load shows the card with the browser engine's message, which
 the caption repeats; a click tries again.
 
 **Sizing.** The page is as wide as its container and takes its height from a 16:10 box, never taller than 60% of

@@ -14,6 +14,9 @@
 //! the proxy's Basic credentials (`Proxy-Authorization`), random per link:
 //! another program or user on this machine cannot reach the host's
 //! networks through it, and a page's own requests to it are refused.
+//! Requests for the link's own loopback servers ([`super::origin`]: the
+//! host's files and forwarded `localhost` ports, which the blocks' routes
+//! load) go to them on this machine, not through the host.
 
 use std::{
 	fmt::{self, Write as _},
@@ -28,12 +31,15 @@ use parking_lot::Mutex;
 use stencil_encoding::base64::{Engine as _, STANDARD};
 use stencil_net::Conn;
 use tokio::{
-	io::{AsyncReadExt as _, AsyncWriteExt},
+	io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt},
 	net::{TcpListener, TcpStream},
 	runtime::Handle,
 };
 
-use super::tunnel;
+use super::{
+	origin::{Origin, Origins},
+	tunnel,
+};
 
 /// The proxy on this machine through which browser blocks load pages from
 /// a remote host (`Client::page_proxy`): HTTP on loopback (`127.0.0.1`)
@@ -75,6 +81,8 @@ pub(super) struct Tunnels {
 	conn:    Mutex<Option<Conn>>,
 	/// The proxy, once asked for.
 	proxy:   Mutex<Option<PageProxy>>,
+	/// The routes of the link's pages and their loopback servers.
+	origins: Origins,
 }
 
 impl Tunnels {
@@ -125,8 +133,36 @@ impl Tunnels {
 		Ok(made)
 	}
 
+	/// The routes of the link's pages and their loopback servers.
+	pub(super) const fn origins(&self) -> &Origins {
+		&self.origins
+	}
+
+	/// The loopback server of the link's pages, started on the link's
+	/// runtime the first time.
+	///
+	/// # Errors
+	/// When the link is not running yet, or no loopback port or randomness
+	/// is to be had.
+	pub(super) fn origin(self: &Arc<Self>) -> io::Result<Arc<Origin>> {
+		let mut origin = self.origins.origin.lock();
+		if let Some(origin) = &*origin {
+			return Ok(Arc::clone(origin));
+		}
+		let runtime = self.runtime.get().ok_or_else(|| {
+			io::Error::new(
+				io::ErrorKind::NotConnected,
+				stencil_i18n::tr!("daemon.remote_pages.link_running",).into_owned(),
+			)
+		})?;
+		let wake = self.origins.wake.get().cloned().unwrap_or_default();
+		let made = Origin::start(runtime.clone(), Arc::downgrade(self), wake)?;
+		*origin = Some(Arc::clone(&made));
+		Ok(made)
+	}
+
 	/// Opens a tunnel to `host`'s TCP `port` from the host.
-	async fn dial(&self, host: &str, port: u16) -> io::Result<(SendStream, RecvStream)> {
+	pub(super) async fn dial(&self, host: &str, port: u16) -> io::Result<(SendStream, RecvStream)> {
 		let conn = self.conn.lock().clone().ok_or_else(|| {
 			io::Error::new(
 				io::ErrorKind::NotConnected,
@@ -178,7 +214,25 @@ async fn serve(mut client: TcpStream, tunnels: Arc<Tunnels>, credentials: Arc<[u
 	let (host, port) = match &route {
 		Route::Tunnel { host, port } | Route::Forward { host, port, .. } => (host.as_str(), *port),
 	};
-	let (mut send, recv) = match tunnels.dial(host, port).await {
+	let here = tunnels
+		.origins
+		.started()
+		.is_some_and(|origin| origin.serves(host, port));
+	let opened: io::Result<(Box<dyn AsyncWrite + Unpin + Send>, Box<dyn AsyncRead + Unpin + Send>)> =
+		if here {
+			TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+				.await
+				.map(|stream| {
+					let (recv, send) = stream.into_split();
+					(Box::new(send) as Box<_>, Box::new(recv) as Box<_>)
+				})
+		} else {
+			tunnels
+				.dial(host, port)
+				.await
+				.map(|(send, recv)| (Box::new(send) as Box<_>, Box::new(recv) as Box<_>))
+		};
+	let (mut send, recv) = match opened {
 		Ok(stream) => stream,
 		Err(error) => {
 			tracing::debug!(kind = ?error.kind(), "page proxy cannot open a tunnel");
@@ -211,7 +265,7 @@ async fn serve(mut client: TcpStream, tunnels: Arc<Tunnels>, credentials: Arc<[u
 /// # Errors
 /// When the connection fails or ends first, or the head passes
 /// [`MAX_HEAD`].
-async fn read_head(client: &mut TcpStream) -> io::Result<(Vec<u8>, Vec<u8>)> {
+pub(super) async fn read_head(client: &mut TcpStream) -> io::Result<(Vec<u8>, Vec<u8>)> {
 	let mut buf = Vec::with_capacity(4 << 10);
 	let mut chunk = [0u8; 4 << 10];
 	loop {
@@ -282,7 +336,7 @@ impl Refusal {
 }
 
 /// The response saying the host could not connect, and `why`.
-fn bad_gateway(why: &str) -> String {
+pub(super) fn bad_gateway(why: &str) -> String {
 	format!(
 		"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \
 		 {}\r\nConnection: close\r\n\r\n{why}",

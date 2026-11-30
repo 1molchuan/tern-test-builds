@@ -29,6 +29,18 @@ default), `"private"` (the host itself and private networks), `"local"`
 host running an older Tern does. Pages load this way on macOS 14 and later
 and on Linux; Windows, iOS and Android load them from this machine.
 
+Wherever the window runs (iOS and Android included), a remote host's
+`file://` addresses and its `localhost`, `127.0.0.1` and `[::1]` `http://`
+addresses load from that host. A file loads with a media type by its
+extension, and what it loads by relative address beside it or in folders
+under it (styles, scripts, ES modules, images, other pages) comes from the
+host too; nothing above the page's folder is served. A `localhost` page
+reaches the host's port over the link, WebSockets included, where `forward`
+lets the host connect to its own loopback. The address bar keeps showing
+the host's address. Addresses a page writes into its own links or scripts
+as `http://localhost:…`, and `https://localhost`, still load from this
+machine.
+
 `address` does nothing when the focused pane is not a browser block. Its
 parser also accepts and ignores trailing words; they have no effect.
 Both commands settle for 450 ms. This is not a real-time page-load wait:

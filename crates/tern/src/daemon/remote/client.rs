@@ -886,6 +886,18 @@ impl Transport for Remote {
 			.inspect_err(|error| tracing::warn!(error = %error, "cannot start the page proxy"))
 			.ok()
 	}
+
+	fn page_addresses(
+		&self,
+		forward: bool,
+		wake: &dyn Fn() -> stencil_thread::Wake,
+	) -> Option<stencil_webview::WebAddresses> {
+		Some(super::origin::Origins::route(&self.tunnels, forward, wake))
+	}
+
+	fn page_asks(&self) -> Vec<super::FileAsk> {
+		self.tunnels.origins().asks()
+	}
 }
 
 /// A live, authenticated connection.

@@ -50,6 +50,24 @@ pub(in crate::daemon) trait Transport: Send + Sync {
 	fn page_proxy(&self) -> Option<crate::daemon::remote::PageProxy> {
 		None
 	}
+	/// The route through which pages load a network link's host's files,
+	/// and its `localhost` when `forward` ([`Client::page_addresses`]);
+	/// `wake` wakes the window when a page asks for a file. `None` for a
+	/// local socket.
+	#[cfg(native)]
+	fn page_addresses(
+		&self,
+		_forward: bool,
+		_wake: &dyn Fn() -> stencil_thread::Wake,
+	) -> Option<stencil_webview::WebAddresses> {
+		None
+	}
+	/// The files the link's pages asked for since the last call
+	/// ([`Client::page_asks`]).
+	#[cfg(native)]
+	fn page_asks(&self) -> Vec<crate::daemon::remote::FileAsk> {
+		Vec::new()
+	}
 }
 
 /// No daemon: a replayed recording's client ([`Client::replaying`]), whose

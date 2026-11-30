@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 - Plugin charts can draw a scatter: points on two axes, sized and colored by group, with an optional frontier line through the best of them
 - Find pane in all sessions… (⌃⌥⌘K, Ctrl+Alt+Shift+Space on Windows and Linux) and the palette's new Panes tab list the panes of every session under its name; picking one switches to that session
 - An agent on a computer with no Tern window open can drive browser blocks in the Tern window that shows its session (`tern browser`, omp's browser tool); its pages load through that computer and it can't read this one's files (needs this version on both)
+- Browser blocks and inline web previews of another computer's panes reach that computer's `localhost`, WebSockets included, on every platform
 
 #### omp & agent chats
 
@@ -100,6 +101,7 @@ versions (`src/changelog.rs`).
 - A git block opened on a folder that isn't a repository shows its handle again, so you can move or close it
 - Images in Markdown files load from `file://` URLs, `data:` URIs, `~/` paths and absolute paths inside a git repository instead of showing as missing
 - Copying from a Markdown note or the release notes copies plain text without backticks or asterisks; right-click › Copy as Markdown keeps the formatting, and pasting back into a note keeps it too
+- Browser blocks and inline web previews from an agent on another computer show its HTML files, with their styles, scripts and images, instead of a blank page or "not found"
 
 #### omp & agent chats
 

@@ -2580,6 +2580,13 @@ pub fn sync(app: &mut Tern) {
 			// Its pages load from its host, named in its toolbar.
 			let route = super::browser::route(session, me);
 			web_view.show_route(ui, route.as_ref().map(|(via, proxy)| (via.as_str(), proxy)));
+			// Its host's files and `localhost` load from there.
+			#[cfg(native)]
+			{
+				use stencil_webview::WebDocument as _;
+				let route = super::file::served::addresses(session, me);
+				ui.set_web_addresses(web_view.page(), route.as_ref());
+			}
 		}
 		let Some(r) = rect else {
 			if let Some(pane) = session.pane_mut(view.id) {

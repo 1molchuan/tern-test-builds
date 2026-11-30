@@ -500,6 +500,11 @@ pub struct Env<'a, A: 'static> {
 	/// top right shows an expand button ([`sync_expand`],
 	/// [`Output::EditDraft`]).
 	pub draft_editor:      bool,
+	/// Where the program runs, when its files and `localhost` are not this
+	/// machine's: `web` nodes' pages load their addresses through it
+	/// ([`stencil_webview::WebDocument::set_web_addresses`]). `None`: as
+	/// written.
+	pub web:               Option<&'a stencil_webview::WebAddresses>,
 }
 
 impl<A: 'static> Env<'_, A> {

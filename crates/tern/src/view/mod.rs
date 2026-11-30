@@ -1406,6 +1406,9 @@ impl Tern {
 		// Read git objects have landed before media resolves their handles.
 		surface_media::poll(self);
 		surface_read::poll(self);
+		// Files remote hosts' pages asked for go out to their hubs.
+		#[cfg(native)]
+		file::served::poll(self);
 		// A password prompt's start or end may be all a wake brings.
 		secure::sync(self);
 		plugins::effects(self);

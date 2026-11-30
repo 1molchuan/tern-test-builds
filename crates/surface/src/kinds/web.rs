@@ -52,6 +52,9 @@
 //! `title`, else its host), its host, a failure's message and Visit, which
 //! opens the address shown ([`Output::Open`]). `.none`: `url` is no
 //! `http(s)` or `file` address, and only the caption shows.
+//!
+//! **Where.** A program on another machine ([`crate::Env::web`]) has its
+//! pages load `file:` and `localhost` addresses from there.
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -67,7 +70,7 @@ use stencil_ui::{
 	EventKind, HasUi, ImageKey, InlineStyle, Modifiers, NodeId, PaintCx, Painted, PointerButton,
 	Tag, TimerId, Ui, css::Property as P, gfx,
 };
-use stencil_webview::{WebDocument as _, WebEvent, WebProfile};
+use stencil_webview::{WebAddresses, WebDocument as _, WebEvent, WebProfile};
 
 use crate::{
 	Output,
@@ -213,6 +216,8 @@ pub struct Webs {
 	holes:   Vec<NodeId>,
 	/// [`crate::Env::focused`] as last synced.
 	pane:    bool,
+	/// [`crate::Env::web`] as last synced.
+	route:   Option<WebAddresses>,
 }
 
 /// What changing a page's state needs beside the node's own.
@@ -516,6 +521,10 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let doc = cx.doc();
 	let focused = cx.env.focused;
 	let lost = std::mem::replace(&mut cx.st.resources.webs.pane, focused) && !focused;
+	if cx.st.resources.webs.route.as_ref() != cx.env.web {
+		cx.st.resources.webs.route = cx.env.web.cloned();
+		reroute(cx.st, cx.ui);
+	}
 	if cx.st.resources.webs.mounted.is_empty() && cx.st.resources.webs.parked.is_empty() {
 		return;
 	}
@@ -541,6 +550,17 @@ pub(crate) fn focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
 		.and_then(|m| m.get::<Web>())
 		.and_then(|w| w.els)
 		.is_some_and(|els| ui.native_slot(els.page).is_some_and(|slot| slot.keyboard))
+}
+
+/// Points the view's live pages at the route it now has ([`Webs::route`]):
+/// each loads its address afresh that way.
+fn reroute<A: 'static>(st: &State, ui: &mut Ui<A>) {
+	let webs = &st.resources.webs;
+	for id in &webs.live {
+		if let Some(els) = st.nodes.get(id).and_then(|m| m.get::<Web>()).and_then(|w| w.els) {
+			ui.set_web_addresses(els.page, webs.route.as_ref());
+		}
+	}
 }
 
 /// Takes the keyboard back from the view's focused page; whether one had
@@ -837,6 +857,7 @@ fn start<A: HasUi>(w: &mut Web, c: &mut Ctl<'_, A>) {
 	c.ui.set_web_profile(els.page, &WebProfile::Private);
 	c.ui.set_web_isolated(els.page, true);
 	c.ui.set_web_escapes(els.page, true);
+	c.ui.set_web_addresses(els.page, c.webs.route.as_ref());
 	c.ui.embed_web(els.page, &w.page.url);
 	w.shown = false;
 	tracing::debug!(id = %w.id, "web node's page started");

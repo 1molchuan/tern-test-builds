@@ -27,7 +27,7 @@
 //!     intro: Intro::Shockwave,
 //!     settings_window: false, native_editing: true, markdown_composer: false,
 //!     plain_links: false, run_code: true, native_output: true,
-//!     images: Some(images.clone()), images_version: images.revision() };
+//!     images: Some(images.clone()), images_version: images.revision(), web: None };
 //! let synced = view.sync(ui, surface, &env);
 //! ui.update(now); // the frame's style and layout
 //! if view.fit(ui, surface, &env) || synced {

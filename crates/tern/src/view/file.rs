@@ -86,6 +86,8 @@ mod quick;
 mod record;
 mod saves;
 pub mod send;
+#[cfg(native)]
+pub mod served;
 pub mod sheets;
 mod undo;
 mod views;
@@ -432,6 +434,10 @@ enum Fetching {
 	/// ([`fetch_download`]).
 	#[cfg(desktop)]
 	Download(u64),
+	/// A file a remote host's page asked for, handed to it as its pieces
+	/// come ([`served`]).
+	#[cfg(native)]
+	Page(crate::daemon::remote::FileAsk),
 }
 
 /// Where the platform's reader or player (`stencil_editor::Media::External`:

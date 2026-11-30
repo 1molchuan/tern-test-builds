@@ -48,7 +48,7 @@ use stencil_ui::{
 	css::{Keyword, Property},
 };
 
-use crate::{WebDocument, WebLayer, WebNeeds, WebProfile, WebProxy, convert, screen, slot};
+use crate::{WebAddresses, WebDocument, WebLayer, WebNeeds, WebProfile, WebProxy, convert, screen, slot};
 
 /// How long a shown page keeps showing once something painting above it
 /// overlaps it, while its still is on the way (ms): past it, the page is
@@ -205,6 +205,8 @@ struct Live {
 	profile:  WebProfile,
 	/// The proxy it loads through (its slot's when it was made).
 	proxy:    Option<WebProxy>,
+	/// What its addresses load as (its slot's when it was made).
+	route:    Option<WebAddresses>,
 	/// What its page needs of the engine (its slot's when it was made).
 	needs:    WebNeeds,
 	/// Whether it shows (as pushed).
@@ -302,7 +304,10 @@ impl Views {
 		self.live.retain(|live| {
 			let slot = slots.web_slot(live.node);
 			let kept = slot.is_some_and(|s| {
-				s.profile == live.profile && s.proxy == live.proxy && s.needs == live.needs
+				s.profile == live.profile
+					&& s.proxy == live.proxy
+					&& s.addresses == live.route
+					&& s.needs == live.needs
 			});
 			if !kept {
 				if slot.is_some() {
@@ -343,7 +348,7 @@ impl Views {
 			match self.live.iter_mut().find(|l| l.node == node) {
 				Some(live) => {
 					if requests.load {
-						host.webview_navigate(live.id, &slot.url);
+						host.webview_navigate(live.id, &slot.load_url());
 					}
 					for nav in requests.navs {
 						host.webview_go(live.id, convert::host_web_nav(nav));
@@ -379,7 +384,7 @@ impl Views {
 					};
 					let store = convert::host_web_store(&slot.profile);
 					let proxy = slot.proxy.as_ref().map(convert::host_web_proxy);
-					let id = host.create_webview(&slot.url, rect, store, proxy, slot.needs);
+					let id = host.create_webview(&slot.load_url(), rect, store, proxy, slot.needs);
 					tracing::debug!(
 						id = id.0,
 						store = store.kind(),
@@ -423,6 +428,7 @@ impl Views {
 						id,
 						profile: slot.profile.clone(),
 						proxy: slot.proxy.clone(),
+						route: slot.addresses.clone(),
 						needs: slot.needs,
 						shown: false,
 						next: look.clone(),
@@ -769,6 +775,7 @@ mod tests {
 			id: WebViewId(1),
 			profile: WebProfile::Default,
 			proxy: None,
+			route: None,
 			needs: WebNeeds::Basic,
 			shown: true,
 			next: look.clone(),

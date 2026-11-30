@@ -221,6 +221,15 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					}
 					return crate::view::transfer::piece(app, job, ticket, &bytes, size, last);
 				}
+				// A page's file goes to the page as it comes.
+				#[cfg(native)]
+				if let Fetching::Page(ask) = &fetch.what {
+					ask.piece(bytes, size, last);
+					if last {
+						app.files.fetches.remove(at);
+					}
+					return false;
+				}
 				if let Fetching::Copy(doc, file, _) = &mut fetch.what {
 					let doc = *doc;
 					if let Err(error) = std::io::Write::write_all(file, &bytes) {
@@ -554,7 +563,17 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				return true;
 			}
 			if let Some(at) = app.files.fetches.iter().position(|f| f.ticket == ticket) {
-				tracing::warn!(id = ticket, error = %error, "cannot fetch file bytes");
+				// A page asking for a file that is not there (its icon) is
+				// the page's business.
+				#[cfg(native)]
+				let page = matches!(app.files.fetches[at].what, Fetching::Page(_));
+				#[cfg(not(native))]
+				let page = false;
+				if page {
+					tracing::debug!(id = ticket, error = %error, "page file unread");
+				} else {
+					tracing::warn!(id = ticket, error = %error, "cannot fetch file bytes");
+				}
 				let fetch = app.files.fetches.remove(at);
 				match fetch.what {
 					Fetching::Asset(block, path) => {
@@ -579,6 +598,11 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					},
 					#[cfg(desktop)]
 					Fetching::Download(job) => crate::view::transfer::unread(app, job, ticket, &error),
+					#[cfg(native)]
+					Fetching::Page(ask) => {
+						ask.fail(error);
+						return false;
+					},
 				}
 				return true;
 			}

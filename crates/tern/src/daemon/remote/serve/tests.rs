@@ -1032,6 +1032,156 @@ fn a_page_proxy_tunnels_to_a_tcp_server_through_the_host_as_its_policy_allows() 
 	});
 }
 
+/// A page's `localhost` address on a remote host loads through a loopback
+/// port here that the host connects onward: its first load passes the
+/// gate, which sets the cookie and sends the page on, and from then on a
+/// request carrying the cookie reaches the host's server byte for byte,
+/// both ways (an upgraded WebSocket the same), while one without is
+/// refused. The address the page reports maps back to the host's.
+#[test]
+fn a_remote_pages_localhost_loads_from_the_host_only_through_its_gate() {
+	use std::net::Ipv4Addr;
+
+	use tokio::{
+		io::{AsyncReadExt as _, AsyncWriteExt as _},
+		net::{TcpListener, TcpStream},
+	};
+
+	use super::super::{origin::Origins, pages::Tunnels};
+
+	/// Reads `stream` through its response head's blank line.
+	async fn head(stream: &mut TcpStream) -> String {
+		let mut read = Vec::new();
+		while !read.ends_with(b"\r\n\r\n") {
+			let byte = stream.read_u8().await.expect("a response");
+			read.push(byte);
+		}
+		String::from_utf8(read).expect("text")
+	}
+
+	let listed =
+		proof::ssh::Credential::from_key(stencil_sshkey::PrivateKey::ed25519("").expect("key"));
+	let me = Account::current().expect("an account").name;
+	let runtime = tokio::runtime::Builder::new_current_thread()
+		.enable_all()
+		.build()
+		.expect("runtime");
+	runtime.block_on(async {
+		// The host's server: echoes what reaches it.
+		let echo = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+			.await
+			.expect("bind");
+		let echo_port = echo.local_addr().expect("addr").port();
+		tokio::spawn(async move {
+			while let Ok((mut socket, _)) = echo.accept().await {
+				tokio::spawn(async move {
+					let (mut from, mut to) = socket.split();
+					let _ = tokio::io::copy(&mut from, &mut to).await;
+				});
+			}
+		});
+		let dir = tempfile::tempdir().expect("tmp");
+		let (server, host) = forwarding(dir.path(), &listed, Forward::Local);
+		let pinned = host.fingerprint().to_owned();
+		let endpoint = Endpoint::server(
+			tls::server_config(&host, &profile::tls(IDLE, true)).expect("config"),
+			SocketAddr::from(([127, 0, 0, 1], 0)),
+		)
+		.expect("bind");
+		let addr = endpoint.local_addr().expect("addr");
+		let client = Endpoint::client(SocketAddr::from(([127, 0, 0, 1], 0))).expect("client");
+		let serve = async {
+			let incoming = endpoint.accept().await.expect("a connection");
+			let Ok(mut admitted) = preauth(&server, Arriving::from(incoming)).await else {
+				panic!("not logged in");
+			};
+			let accepted = ServerMsg::Accepted {
+				identity: admitted.authed.identity.clone(),
+				compress: Codec::None,
+				service:  Some(server.service(true)),
+			};
+			proto::write_msg(&mut admitted.send, &accepted)
+				.await
+				.expect("accepted");
+			let _ = tunnel::accept(&admitted.conn, server.forward()).await;
+		};
+		let browse = async {
+			let conn = dial(&client, &pinned, addr).await;
+			let proof = bound_proof(&conn, &listed, &me);
+			let (mut send, mut recv) = conn.open_bi().await.expect("stream");
+			let hello = bound_hello(&me, &[&listed], proof, None);
+			proto::write_msg(&mut send, &hello).await.expect("hello");
+			let ServerMsg::Accepted { .. } = proto::read_server(&mut recv).await.expect("an answer")
+			else {
+				panic!("not accepted");
+			};
+			let tunnels = Arc::new(Tunnels::default());
+			tunnels.runs_on(tokio::runtime::Handle::current());
+			tunnels.connected(&conn);
+			let route = Origins::route(&tunnels, true, stencil_thread::Wake::default);
+			let page = format!("http://localhost:{echo_port}/app?x=1");
+			let loaded = route.0.load(&page).expect("forwarded");
+			let gated = loaded
+				.strip_prefix("http://127.0.0.1:")
+				.expect("a loopback port");
+			let (local, target) = gated.split_at(gated.find('/').expect("a path"));
+			let local: u16 = local.parse().expect("a port");
+			assert_ne!(local, echo_port);
+			assert_eq!(route.0.shown(&loaded).as_deref(), Some(page.as_str()));
+			assert_eq!(
+				route.0.shown(&format!("http://127.0.0.1:{local}/next")).as_deref(),
+				Some(format!("http://localhost:{echo_port}/next").as_str())
+			);
+			let ask = |path: &str, cookie: &str| {
+				format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{local}\r\n{cookie}\r\n")
+			};
+
+			let mut first = TcpStream::connect((Ipv4Addr::LOCALHOST, local))
+				.await
+				.expect("connects");
+			first
+				.write_all(ask(target, "").as_bytes())
+				.await
+				.expect("asks");
+			let opened = head(&mut first).await;
+			assert!(opened.starts_with("HTTP/1.1 303 "), "{opened}");
+			assert!(opened.contains("Location: /app?x=1\r\n"), "{opened}");
+			let cookie = opened
+				.lines()
+				.find_map(|line| line.strip_prefix("Set-Cookie: "))
+				.and_then(|c| c.split(';').next())
+				.expect("a cookie")
+				.to_owned();
+
+			let mut stranger = TcpStream::connect((Ipv4Addr::LOCALHOST, local))
+				.await
+				.expect("connects");
+			stranger
+				.write_all(ask("/app?x=1", "").as_bytes())
+				.await
+				.expect("asks");
+			let refused = head(&mut stranger).await;
+			assert!(refused.starts_with("HTTP/1.1 403 "), "{refused}");
+
+			let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, local))
+				.await
+				.expect("connects");
+			let upgrade = ask("/socket", &format!("Upgrade: websocket\r\nCookie: {cookie}\r\n"));
+			socket.write_all(upgrade.as_bytes()).await.expect("asks");
+			let mut echoed = vec![0u8; upgrade.len()];
+			socket.read_exact(&mut echoed).await.expect("the host's server heard it");
+			assert_eq!(echoed, upgrade.as_bytes(), "the request reached the host as sent");
+			socket.write_all(b"frame").await.expect("writes");
+			let mut frame = [0u8; 5];
+			socket.read_exact(&mut frame).await.expect("echo");
+			assert_eq!(&frame, b"frame");
+
+			conn.close(0, b"bye");
+		};
+		tokio::join!(serve, browse);
+	});
+}
+
 /// A bound hello whose first key may not log in has the next one
 /// challenged, as without the bound login, and the daemon's hello it
 /// carried reaches the session first, the client's later requests

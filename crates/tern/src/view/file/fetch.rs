@@ -178,6 +178,9 @@ pub(super) fn fetched(app: &mut Tern, fetch: Fetch) {
 		// Written as its pieces came (`transfer::piece`).
 		#[cfg(desktop)]
 		Fetching::Download(_) => {},
+		// Handed over as its pieces came.
+		#[cfg(native)]
+		Fetching::Page(_) => {},
 	}
 }
 

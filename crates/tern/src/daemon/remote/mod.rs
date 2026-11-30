@@ -122,7 +122,9 @@
 //! output or control replies. The client opens a bidirectional **tunnel
 //! stream** for each TCP connection the host makes for it, where the
 //! acceptance said the host's policy forwards ([`tunnel`]): browser blocks on
-//! the host load their pages that way ([`pages`]). The server starts each
+//! the host load their pages that way ([`pages`]).
+//! Their `file://` and `localhost` addresses load from loopback servers of
+//! the link's on the client ([`origin`]), on every platform. The server starts each
 //! connection with a 64 KiB congestion window
 //! ([`stencil_net::tls::INITIAL_WINDOW`]), so a welcome
 //! with several panes' screens goes out in the first round trip rather than
@@ -363,6 +365,9 @@ pub mod pair;
 // Browser blocks' pages through the host: the proxy on this machine.
 #[cfg(native)]
 mod pages;
+// The host's files and localhost for browser blocks and inline pages.
+#[cfg(native)]
+mod origin;
 #[cfg(all(unix, hosts))]
 mod pam;
 #[cfg(native)]
@@ -403,6 +408,8 @@ pub use client::{
 };
 #[cfg(native)]
 pub use discover::{Peer, PeerSource, discover};
+#[cfg(native)]
+pub use origin::FileAsk;
 #[cfg(native)]
 pub use pages::PageProxy;
 #[cfg(native)]

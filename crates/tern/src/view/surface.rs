@@ -247,6 +247,10 @@ pub struct Cx {
 	/// pane's chats resolve through it, against the pane's directory
 	/// ([`stencil_surface::Env::images`]).
 	pub images:            Images,
+	/// The routes of the attached remote hosts' pages: a chat's `web`
+	/// pages load their host's files and `localhost`
+	/// ([`stencil_surface::Env::web`], [`super::file::served`]).
+	pub routes:            Vec<(crate::session::hosts::HostId, stencil_webview::WebAddresses)>,
 }
 
 impl Cx {
@@ -286,11 +290,33 @@ impl Cx {
 			phone: super::phone::on(app),
 			touch_client: super::phone::client(app),
 			images: app.notebooks.images.clone(),
+			routes: routes(&app.session),
 		};
 		if visible && let Some(tick) = app.stage.surface_tick() {
 			cx.stage_tick = Some((tick, cx.fit_context()));
 		}
 		cx
+	}
+}
+
+/// The routes of the attached remote hosts' pages ([`Cx::routes`]).
+fn routes(
+	session: &crate::session::Session,
+) -> Vec<(crate::session::hosts::HostId, stencil_webview::WebAddresses)> {
+	#[cfg(native)]
+	{
+		session
+			.hosts()
+			.iter()
+			.filter_map(|host| {
+				Some((host.id, super::file::served::host_addresses(session, host.id)?))
+			})
+			.collect()
+	}
+	#[cfg(not(native))]
+	{
+		let _ = session;
+		Vec::new()
 	}
 }
 
@@ -647,7 +673,7 @@ fn cell(grid: &Grid, screen: &stencil_term::Screen) -> (Size, f32) {
 /// What a view of `surfaces` in pane `pane` syncs and fits with.
 fn env<'a>(
 	surfaces: &'a stencil_term::Surfaces,
-	cx: &Cx,
+	cx: &'a Cx,
 	pane: &PaneCx<'a>,
 	(cell, advance): (Size, f32),
 	now: f64,
@@ -706,6 +732,11 @@ fn env<'a>(
 		// The draft editor stands over the tab as a glimpse does: the
 		// phone, which has no glimpses, keeps the composer's own.
 		draft_editor: !cx.phone,
+		web: cx
+			.routes
+			.iter()
+			.find(|(host, _)| *host == crate::session::hosts::host_of(pane.id))
+			.map(|(_, route)| route),
 	}
 }
 
@@ -1657,7 +1688,7 @@ pub fn sync(
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
-	cx: &Cx,
+	cx: &'a Cx,
 ) {
 	let _span = tracing::trace_span!("pane_draw", id = pane.id).entered();
 	let stamp = SyncStamp::of(ui, grid, term, pane, cx);
@@ -1676,7 +1707,7 @@ pub fn fit(
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
-	cx: &Cx,
+	cx: &'a Cx,
 	live: bool,
 	asks: &mut Vec<Ask>,
 ) -> bool {
@@ -1708,7 +1739,7 @@ pub fn plan(
 	grid: &mut Grid,
 	views: &Views,
 	term: &Terminal,
-	cx: &Cx,
+	cx: &'a Cx,
 	live: bool,
 ) -> Planned {
 	let _span = tracing::trace_span!("pane_plan").entered();
@@ -1891,7 +1922,7 @@ pub(super) fn finish(
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
-	cx: &Cx,
+	cx: &'a Cx,
 	planned: Planned,
 	asks: &mut Vec<Ask>,
 ) -> Finished {
@@ -1965,7 +1996,7 @@ pub fn refresh_hidden(
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
-	cx: &Cx,
+	cx: &'a Cx,
 ) -> bool {
 	views.staged = None;
 	for m in &mut views.mounted {
@@ -2017,7 +2048,7 @@ pub fn sync_copies(
 	views: &mut Views,
 	term: &Terminal,
 	pane: &PaneCx<'_>,
-	cx: &Cx,
+	cx: &'a Cx,
 ) -> bool {
 	let surfaces = term.screen().surfaces();
 	let cell = cell(grid, term.screen());
@@ -2058,7 +2089,7 @@ pub fn tick(
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
-	cx: &Cx,
+	cx: &'a Cx,
 ) -> bool {
 	let _span = tracing::trace_span!("pane_surface_tick", id = pane.id).entered();
 	let drawn = views.staged.take().is_some_and(|stamp| {

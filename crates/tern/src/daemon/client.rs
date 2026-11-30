@@ -2294,6 +2294,32 @@ impl Client {
 		self.shared.transport.page_proxy()
 	}
 
+	/// The route through which this window's web views load the remote
+	/// host's `file:` addresses, and its `localhost` while the host's
+	/// service forwards connections for this login
+	/// (`crate::daemon::remote::origin`); `None` for a daemon on this
+	/// machine. The same route every time for the same forwarding.
+	#[cfg(native)]
+	pub fn page_addresses(&self) -> Option<stencil_webview::WebAddresses> {
+		let forward = self.service().is_some_and(|service| service.forward);
+		let shared = Arc::downgrade(&self.shared);
+		self.shared.transport.page_addresses(forward, &move || {
+			let shared = shared.clone();
+			stencil_thread::Wake::new(move || {
+				if let Some(shared) = shared.upgrade() {
+					shared.wake();
+				}
+			})
+		})
+	}
+
+	/// The files the remote host's pages asked for since the last call: the
+	/// window reads each through the host's file hub and hands it back.
+	#[cfg(native)]
+	pub fn page_asks(&self) -> Vec<crate::daemon::remote::FileAsk> {
+		self.shared.transport.page_asks()
+	}
+
 	/// The smoothed round-trip time to a daemon on another machine (for
 	/// predictive echo); `None` for the local one.
 	pub fn rtt(&self) -> Option<Duration> {

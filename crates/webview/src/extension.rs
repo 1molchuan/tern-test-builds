@@ -442,6 +442,7 @@ fn app<'a>(doc: &'a mut Lent<'_>) -> Option<&'a mut dyn HasWebViews> {
 /// Delivers what element `node`'s web view reported
 /// ([`deliver`](crate::deliver) on a lent document): whether a handler ran.
 pub fn deliver(doc: &mut Lent<'_>, node: NodeId, event: WebEvent) -> bool {
+	let event = slot::shown(doc.ui(), node, event);
 	if !slot::take_in(doc.ui(), node, &event) {
 		return false;
 	}

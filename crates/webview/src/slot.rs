@@ -64,8 +64,15 @@
 //! pixels the app keeps ([`WebDocument::take_web_capture`]), to draw the
 //! page before its view shows it another time; [`WebEvent::Painted`] says
 //! when the page's own first frame shows.
+//!
+//! A page whose addresses live elsewhere than where the web view runs (the
+//! files and `localhost` of the remote machine a block belongs to) takes a
+//! [`WebAddresses`] ([`WebDocument::set_web_addresses`]): the app and the
+//! slot keep the addresses as written, the web view loads what the route
+//! maps them to, and the addresses it reports come back mapped the other
+//! way.
 
-use std::{ops::Range, rc::Rc};
+use std::{borrow::Cow, ops::Range, rc::Rc, sync::Arc};
 
 use stencil_math::{Corners, Mat4};
 pub use stencil_platform::WebNeeds;
@@ -302,6 +309,35 @@ impl std::fmt::Debug for WebProxy {
 	}
 }
 
+/// Maps a page's addresses between how the app writes them and what its web
+/// view loads ([`WebAddresses`]).
+pub trait WebRoute: Send + Sync {
+	/// What the web view loads for `shown`, an address the app showed;
+	/// `None`: `shown` itself.
+	fn load(&self, shown: &str) -> Option<String>;
+
+	/// What the app shows for `loaded`, an address the web view reported;
+	/// `None`: `loaded` itself.
+	fn shown(&self, loaded: &str) -> Option<String>;
+}
+
+/// A page's [`WebRoute`] ([`WebDocument::set_web_addresses`]). Two are the
+/// same when they are the same route.
+#[derive(Clone)]
+pub struct WebAddresses(pub Arc<dyn WebRoute>);
+
+impl PartialEq for WebAddresses {
+	fn eq(&self, other: &Self) -> bool {
+		std::ptr::addr_eq(Arc::as_ptr(&self.0), Arc::as_ptr(&other.0))
+	}
+}
+
+impl std::fmt::Debug for WebAddresses {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str("WebAddresses(..)")
+	}
+}
+
 /// One element's web view: what the document wants it to show and what it
 /// reported last (the element's native view slot,
 /// [`Document::native_slot`](stencil_ui::Document::native_slot)).
@@ -357,6 +393,9 @@ pub struct WebSlot {
 	/// The proxy the page loads through ([`WebDocument::set_web_proxy`];
 	/// `None`: directly).
 	pub proxy:         Option<WebProxy>,
+	/// What its addresses load as ([`WebDocument::set_web_addresses`];
+	/// `None`: as written).
+	pub addresses:     Option<WebAddresses>,
 	/// What the page needs of the engine that draws it
 	/// ([`WebDocument::set_web_needs`]).
 	pub needs:         WebNeeds,
@@ -434,6 +473,7 @@ impl WebSlot {
 			focused: false,
 			profile: WebProfile::Default,
 			proxy: None,
+			addresses: None,
 			needs: WebNeeds::Basic,
 			page_zoom: 1.0,
 			isolated: false,
@@ -453,6 +493,14 @@ impl WebSlot {
 	/// Whether its page has the keyboard: focused and not hidden.
 	const fn keyboard(&self) -> bool {
 		self.focused && !self.hidden
+	}
+
+	/// The address its web view loads for [`Self::url`] ([`WebRoute::load`]).
+	pub fn load_url(&self) -> Cow<'_, str> {
+		self.addresses
+			.as_ref()
+			.and_then(|route| route.0.load(&self.url))
+			.map_or(Cow::Borrowed(self.url.as_str()), Cow::Owned)
 	}
 }
 
@@ -523,6 +571,12 @@ pub trait WebDocument {
 	/// web view made already another way is made again this way: it loads
 	/// the slot's address afresh, its history gone.
 	fn set_web_proxy(&mut self, node: NodeId, proxy: Option<&WebProxy>);
+
+	/// Loads element `node`'s addresses as `addresses` maps them (`None`: as
+	/// written), giving the element a slot with no address yet when it has
+	/// none. A web view made already with another route is made again: it
+	/// loads the slot's address afresh, its history gone.
+	fn set_web_addresses(&mut self, node: NodeId, addresses: Option<&WebAddresses>);
 
 	/// Says what element `node`'s page needs of the engine that draws it
 	/// (video and audio playback, which Windows' WPE WebKit build lacks, so
@@ -701,6 +755,14 @@ impl WebDocument for Document {
 			&& slot.proxy.as_ref() != proxy
 		{
 			slot.proxy = proxy.cloned();
+		}
+	}
+
+	fn set_web_addresses(&mut self, node: NodeId, addresses: Option<&WebAddresses>) {
+		if let Some(slot) = slot_or_new(self, node)
+			&& slot.addresses.as_ref() != addresses
+		{
+			slot.addresses = addresses.cloned();
 		}
 	}
 
@@ -1022,6 +1084,23 @@ pub fn take_warms(doc: &mut Document) -> Vec<(WebProfile, String)> {
 	std::mem::take(&mut doc.ext::<WebState>().warms)
 }
 
+/// `event` from element `node`'s web view with the addresses it carries as
+/// the app writes them ([`WebRoute::shown`]).
+pub(crate) fn shown(doc: &Document, node: NodeId, event: WebEvent) -> WebEvent {
+	let Some(route) = doc
+		.native_slot(node)
+		.and_then(|n| n.view.downcast_ref::<WebSlot>())
+		.and_then(|slot| slot.addresses.as_ref())
+	else {
+		return event;
+	};
+	match event {
+		WebEvent::Url(url) => WebEvent::Url(route.0.shown(&url).unwrap_or(url)),
+		WebEvent::NewWindow(url) => WebEvent::NewWindow(route.0.shown(&url).unwrap_or(url)),
+		event => event,
+	}
+}
+
 /// Element `node`'s slot takes in `event`: the title, the address it shows
 /// now (nothing to load), its focus and its still (the one it replaces
 /// removed). Returns whether `node` has a web view and `event` is news: the
@@ -1068,6 +1147,7 @@ pub fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
 /// Returns whether a handler ran; `false` when `node` has no web view or
 /// the report is a replaced page's late one ([`take_in`]).
 pub fn deliver<A: HasUi>(app: &mut A, node: NodeId, event: WebEvent) -> bool {
+	let event = shown(app.ui(), node, event);
 	if !take_in(app.ui(), node, &event) {
 		return false;
 	}
@@ -1265,5 +1345,57 @@ mod tests {
 		let slot = app.ui.web_slot(page).expect("the slot");
 		assert_eq!((slot.url.as_str(), slot.title.as_str()), ("https://example.com/next", "Next"));
 		assert!(!app.ui.take_web_requests(page).load, "the page is already there");
+	}
+
+	/// Loads `file:///…` as `http://host.test/…` and back.
+	struct Files;
+
+	impl WebRoute for Files {
+		fn load(&self, shown: &str) -> Option<String> {
+			shown
+				.strip_prefix("file:///")
+				.map(|rest| format!("http://host.test/{rest}"))
+		}
+
+		fn shown(&self, loaded: &str) -> Option<String> {
+			loaded
+				.strip_prefix("http://host.test/")
+				.map(|rest| format!("file:///{rest}"))
+		}
+	}
+
+	/// A routed page's web view loads the address its route maps the slot's
+	/// to, and what it reports, and asks for as a new window, reaches the
+	/// slot and the app as the app writes it; an address the route leaves
+	/// alone loads as written.
+	#[test]
+	fn a_routed_page_loads_mapped_and_reports_as_the_app_writes_it() {
+		let mut app = App { ui: Ui::new(), log: Vec::new() };
+		let page = app.ui.create(Tag::Div);
+		let body = app.ui.body();
+		app.ui.append(body, page);
+		app.ui.on(body, EventKind::Native, |app: &mut App, ev| {
+			app.log.extend(WebEvent::of(ev).cloned());
+		});
+		let route = WebAddresses(Arc::new(Files));
+		app.ui.set_web_addresses(page, Some(&route));
+		app.ui.embed_web(page, "file:///srv/a.html");
+		let slot = app.ui.web_slot(page).expect("the slot");
+		assert_eq!(slot.load_url(), "http://host.test/srv/a.html");
+		app.ui.take_web_requests(page);
+		let moved = WebEvent::Url(String::from("http://host.test/srv/b.html"));
+		assert!(deliver(&mut app, page, moved));
+		let opened = WebEvent::NewWindow(String::from("http://host.test/srv/c.html"));
+		assert!(deliver(&mut app, page, opened));
+		assert_eq!(app.log, [
+			WebEvent::Url(String::from("file:///srv/b.html")),
+			WebEvent::NewWindow(String::from("file:///srv/c.html")),
+		]);
+		let slot = app.ui.web_slot(page).expect("the slot");
+		assert_eq!(slot.url, "file:///srv/b.html");
+		assert!(!app.ui.take_web_requests(page).load, "the page is already there");
+		app.ui.embed_web(page, "https://example.com/");
+		let slot = app.ui.web_slot(page).expect("the slot");
+		assert_eq!(slot.load_url(), "https://example.com/");
 	}
 }
