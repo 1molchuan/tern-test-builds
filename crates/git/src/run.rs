@@ -88,8 +88,10 @@ impl Repo {
 ///
 /// Plain `git` is the first on `PATH` that runs
 /// ([`stencil_vcs::git::program`]), and [`GitError::NoGit`] when none does:
-/// a git that does not run may hang rather than fail. Inherited variables
-/// that would point it at another repository are gone
+/// a git that does not run may hang rather than fail. It runs with the login
+/// shell's `PATH`, where it finds what it starts itself (`git-lfs`, hooks;
+/// [`stencil_vcs::git::program::with_login_path`]). Inherited variables that
+/// would point it at another repository are gone
 /// ([`stencil_vcs::git::AMBIENT_OVERRIDES`]).
 pub fn base_command(config: &GitConfig) -> Result<Command, GitError> {
 	let mut command = if config.program == "git" {
@@ -97,6 +99,7 @@ pub fn base_command(config: &GitConfig) -> Result<Command, GitError> {
 	} else {
 		Command::new(&config.program)
 	};
+	stencil_vcs::git::program::with_login_path(&mut command);
 	for inherited in stencil_vcs::git::AMBIENT_OVERRIDES {
 		command.env_remove(inherited);
 	}
@@ -288,6 +291,8 @@ fn refusal(dir: &Path, message: &str) -> GitError {
 
 #[cfg(test)]
 mod tests {
+	#[cfg(unix)]
+	use std::ffi::OsStr;
 	use std::process::Command;
 
 	use super::*;
@@ -297,6 +302,52 @@ mod tests {
 	/// [`with_no_git_that_runs_nothing_runs`]: the directory to look up from.
 	#[cfg(unix)]
 	const ENV_NO_GIT_DIR: &str = "STENCIL_GIT_TEST_NO_GIT_DIR";
+
+	/// Set on the re-executed child of
+	/// [`what_git_starts_is_found_on_the_login_path`]: the login shell's
+	/// `PATH`.
+	#[cfg(unix)]
+	const ENV_LOGIN_PATH: &str = "STENCIL_GIT_TEST_LOGIN_PATH";
+
+	/// Runs `test` (a test of this module) alone in a re-executed copy of the
+	/// test binary with `envs` set, failing when it fails or takes over a
+	/// minute. For what is settled once per process: which git runs, where
+	/// the login shell's `PATH` comes from.
+	#[cfg(unix)]
+	fn rerun(test: &str, envs: &[(&str, &OsStr)]) {
+		use std::time::{Duration, Instant};
+		let name = format!(
+			"{}::{test}",
+			module_path!()
+				.split_once("::")
+				.expect("crate-qualified module path")
+				.1
+		);
+		let mut child = Command::new(std::env::current_exe().expect("test binary"))
+			.args(["--exact", &name, "--nocapture", "--test-threads=1"])
+			.envs(envs.iter().copied())
+			.stdin(Stdio::null())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()
+			.expect("re-exec test binary");
+		let deadline = Instant::now() + Duration::from_secs(60);
+		while child.try_wait().expect("wait").is_none() {
+			if Instant::now() >= deadline {
+				let _ = child.kill();
+				let _ = child.wait();
+				panic!("{test} hung");
+			}
+			std::thread::sleep(Duration::from_millis(20));
+		}
+		let output = child.wait_with_output().expect("child output");
+		assert!(
+			output.status.success(),
+			"{}{}",
+			String::from_utf8_lossy(&output.stdout),
+			String::from_utf8_lossy(&output.stderr)
+		);
+	}
 
 	/// A fresh directory under the temp dir, gone when dropped.
 	struct Scratch(PathBuf);
@@ -379,10 +430,7 @@ mod tests {
 	#[cfg(unix)]
 	#[test]
 	fn with_no_git_that_runs_nothing_runs() {
-		use std::{
-			os::unix::fs::PermissionsExt as _,
-			time::{Duration, Instant},
-		};
+		use std::os::unix::fs::PermissionsExt as _;
 		if let Some(dir) = std::env::var_os(ENV_NO_GIT_DIR) {
 			let dir = PathBuf::from(dir);
 			let error = discover(&dir, &GitConfig::default()).expect_err("no git runs");
@@ -406,38 +454,53 @@ mod tests {
 		let git = bin.join("git");
 		std::fs::write(&git, shim).expect("shim");
 		std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-		let name = format!(
-			"{}::with_no_git_that_runs_nothing_runs",
-			module_path!()
-				.split_once("::")
-				.expect("crate-qualified module path")
-				.1
-		);
-		let mut child = Command::new(std::env::current_exe().expect("test binary"))
-			.args(["--exact", &name, "--nocapture", "--test-threads=1"])
-			.env(ENV_NO_GIT_DIR, &dir.0)
-			.env("PATH", &bin)
-			.stdin(Stdio::null())
-			.stdout(Stdio::piped())
-			.stderr(Stdio::piped())
-			.spawn()
-			.expect("re-exec test binary");
-		let deadline = Instant::now() + Duration::from_secs(60);
-		while child.try_wait().expect("wait").is_none() {
-			if Instant::now() >= deadline {
-				let _ = child.kill();
-				let _ = child.wait();
-				panic!("hung running a git that does not run");
-			}
-			std::thread::sleep(Duration::from_millis(20));
+		rerun("with_no_git_that_runs_nothing_runs", &[
+			(ENV_NO_GIT_DIR, dir.0.as_os_str()),
+			("PATH", bin.as_os_str()),
+		]);
+	}
+
+	/// What git starts itself (here a shell alias; in a repository tracking
+	/// images with LFS, the `git-lfs` filter every status runs) is found on
+	/// the login shell's `PATH`, which an app started from the Dock lacks.
+	/// Where that comes from is set once per process, so this runs in a
+	/// re-executed copy of the test binary.
+	#[cfg(unix)]
+	#[test]
+	fn what_git_starts_is_found_on_the_login_path() {
+		use std::{os::unix::fs::PermissionsExt as _, sync::LazyLock};
+
+		/// The login shell's `PATH` the parent passed down.
+		fn login() -> Option<&'static str> {
+			static PATH: LazyLock<Option<String>> =
+				LazyLock::new(|| std::env::var(ENV_LOGIN_PATH).ok());
+			PATH.as_deref()
 		}
-		let output = child.wait_with_output().expect("child output");
-		assert!(
-			output.status.success(),
-			"{}{}",
-			String::from_utf8_lossy(&output.stdout),
-			String::from_utf8_lossy(&output.stderr)
-		);
+
+		fn fallback() -> &'static str {
+			""
+		}
+
+		if std::env::var_os(ENV_LOGIN_PATH).is_some() {
+			stencil_vcs::git::program::set_login_path(login, fallback);
+			let out = base_command(&GitConfig::default())
+				.expect("git runs")
+				.args(["-c", "alias.helped=!stencil-git-test-helper", "helped"])
+				.output()
+				.expect("git");
+			assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+			assert_eq!(String::from_utf8_lossy(&out.stdout), "helped\n");
+			return;
+		}
+		let dir = Scratch::new("login-path");
+		let helper = dir.0.join("stencil-git-test-helper");
+		std::fs::write(&helper, "#!/bin/sh\necho helped\n").expect("helper");
+		std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+		let path = std::env::var_os("PATH").unwrap_or_default();
+		let login =
+			std::env::join_paths(std::iter::once(dir.0.clone()).chain(std::env::split_paths(&path)))
+				.expect("login PATH");
+		rerun("what_git_starts_is_found_on_the_login_path", &[(ENV_LOGIN_PATH, &login)]);
 	}
 
 	#[test]

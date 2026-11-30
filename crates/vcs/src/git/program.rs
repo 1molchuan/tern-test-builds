@@ -11,6 +11,10 @@
 //! kept for the life of the process, except "none works" while the login
 //! `PATH` is not known yet: that is probed again on the next call. When none
 //! works, [`program`] says why and nothing runs: a broken git can hang.
+//!
+//! What that git starts itself (the `git-lfs` filter, credential helpers,
+//! hooks) is looked up on its own `PATH`, so it runs with the login shell's
+//! too ([`with_login_path`]).
 
 use std::{
 	borrow::Cow,
@@ -141,6 +145,20 @@ pub fn on_path(name: &str) -> Option<PathBuf> {
 	let cwd = std::env::current_dir().ok();
 	let exe = format!("{name}{}", std::env::consts::EXE_SUFFIX);
 	candidates(&search.lists(), cwd.as_deref(), &exe).next()
+}
+
+/// Has `command` run with the login shell's `PATH` ([`set_login_path`]).
+///
+/// What git starts itself (the `git-lfs` filter, credential helpers, hooks,
+/// `gpg`, `ssh`) is then found as at a terminal's prompt rather than on the
+/// system `PATH` of an app started from the Dock. While the login shell's is
+/// unknown, `command` keeps this process's.
+///
+/// Called by every command that runs the git [`program`] finds.
+pub fn with_login_path(command: &mut Command) {
+	if let Some(path) = LOGIN_PATH.get().and_then(|path| (path.login)()) {
+		command.env("PATH", path);
+	}
 }
 
 /// The `PATH` lists searched.

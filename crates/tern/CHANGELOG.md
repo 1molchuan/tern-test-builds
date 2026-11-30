@@ -81,6 +81,7 @@ versions (`src/changelog.rs`).
 - Menus, switches and buttons in Settings sit centered in their row instead of level with the setting's title
 - Clawdi stops purring once you stop petting it, instead of purring on while you use the mouse elsewhere or while it is out of sight
 - The round button that brings a scrolled-back pane to its latest output no longer sits on a dark square in some panes
+- Git blocks open in repositories that keep files in Git LFS (or use hooks and credential helpers from Homebrew) when Tern starts from the Dock, instead of failing with "git-lfs: command not found"
 
 #### omp & agent chats
 
