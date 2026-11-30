@@ -27,7 +27,7 @@
 		#stage { position: fixed; left: 0; top: var(--vv-top, 0px); width: 100%; height: var(--vv-height, 100dvh); }
 		canvas { display: block; width: 100%; height: 100%; outline: none; }
 		#status { position: fixed; inset: 0; display: grid; place-items: center; font: 14px system-ui; color: #9a9aa2; white-space: pre-line; text-align: center; }
-		#status.error { color: #e5484d; }
+		#status.error { color: #e5484d; background: rgb(27 27 31 / 0.92); }
 	</style>
 </head>
 <body>
@@ -91,6 +91,13 @@
 			// The preload's request (same credentials and mode), reused.
 			await init({ module_or_path: fetch(wasm.href, { integrity: wasm.integrity }) });
 			const canvas = document.getElementById("tern");
+			// Tern panicked: the host stopped it, the canvas keeps its last
+			// frame, and only a reload starts it again.
+			canvas.addEventListener("stencil-crash", event => {
+				status.textContent = copy.text("ternStopped", { error: event.detail });
+				status.className = "error";
+				document.body.append(status);
+			});
 			window.tern = await mount(canvas, [wire.href]);
 			// Kept only once it got in, so a mistyped token never sticks.
 			if (given) try { storage?.setItem(TOKEN_KEY, given); } catch {}

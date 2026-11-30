@@ -876,12 +876,48 @@ impl Shared {
 			return;
 		}
 		tracing::info!("window closed");
+		self.stop_frames();
+		self.detach();
+		drop(self.client.take());
+	}
+
+	/// The app panicked with `message` ([`super::crash`]): stops as
+	/// [`unmount`](Self::unmount) does, but leaks the app (its state is what
+	/// the panic left: cells still borrowed, updates half done, so its drop
+	/// would only panic again) and tells the page with a `stencil-crash`
+	/// event on the canvas, `detail` the message. Frames and timers stop
+	/// first, which nothing the rest may hit undoes.
+	pub fn halt(&self, message: &str) {
+		if !self.mounted.replace(false) {
+			return;
+		}
+		tracing::error!(message, "the app panicked: stopped");
+		self.stop_frames();
+		std::mem::forget(self.client.take());
+		let init = web_sys::CustomEventInit::new();
+		init.set_detail(&wasm_bindgen::JsValue::from_str(message));
+		match web_sys::CustomEvent::new_with_event_init_dict("stencil-crash", &init) {
+			Ok(event) => {
+				let _ = self.canvas.dispatch_event(&event);
+			},
+			Err(e) => tracing::warn!(error = ?e, "cannot tell the page the app stopped"),
+		}
+		self.detach();
+	}
+
+	/// Cancels the pending animation frame and timeout.
+	fn stop_frames(&self) {
 		if let Some(id) = self.animation_frame.take() {
 			let _ = self.window.cancel_animation_frame(id);
 		}
 		if let Some(id) = self.timer.take() {
 			self.window.clear_timeout_with_handle(id);
 		}
+	}
+
+	/// Removes the listeners, observers, callbacks and elements the host
+	/// added, and drops queued work.
+	fn detach(&self) {
 		self.pending_popup.take();
 		if let Some(popup) = self.popup.take() {
 			popup.remove();
@@ -910,7 +946,6 @@ impl Shared {
 		let _ = self.canvas.remove_attribute("title");
 		let _ = self.canvas.style().remove_property("cursor");
 		self.queued.take();
-		drop(self.client.take());
 	}
 }
 

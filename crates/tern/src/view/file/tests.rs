@@ -95,6 +95,20 @@ fn dropped_files_link_relative_to_the_document() {
 	assert_eq!(relative_link(dir, Path::new("rel/a.png")), None);
 }
 
+/// The web client never reads a PDF, video or audio file from a disk or
+/// copies it to one: it has neither (`std::env::temp_dir` panics there). A
+/// native client reads its own files from disk and copies the rest.
+#[test]
+fn the_browser_reads_no_host_file_from_disk_nor_copies_it() {
+	let remote = LOCAL + 1;
+	for (host, revision) in [(LOCAL, false), (LOCAL, true), (remote, false), (remote, true)] {
+		assert_eq!(ReadFrom::of(host, revision, true), ReadFrom::Nowhere, "{host} {revision}");
+	}
+	assert_eq!(ReadFrom::of(LOCAL, false, false), ReadFrom::Disk);
+	assert_eq!(ReadFrom::of(LOCAL, true, false), ReadFrom::Copy, "a revision is not on disk");
+	assert_eq!(ReadFrom::of(remote, false, false), ReadFrom::Copy);
+}
+
 /// A Windows client opens the drive path every way tools write it, not a
 /// path on the current drive that does not exist.
 #[test]

@@ -87,7 +87,7 @@ use stencil_window::grammar::Grammar;
 
 use super::{
 	Tern,
-	file::{self, LocalCopy},
+	file::{self, LocalCopy, ReadFrom},
 	lightbox::{self, Shot},
 	menus,
 };
@@ -762,15 +762,15 @@ fn stated(app: &mut Tern, id: u64, epoch: u64, stat: Result<wire::Stat, wire::Er
 		},
 	};
 	if Kind::guess(&file.path) == Kind::External {
-		if hosts::on_this_machine(file.host) {
-			show(app, id, Media::External(&file.path));
-		} else if cfg!(wasm) {
-			not_in_browser(app, id);
-		} else {
-			h.load = Load::Read;
-			if let Err(error) = file::stream_copy(app, id, &file) {
-				unread(app, id, &wire::Error::Io(error.to_string()));
-			}
+		match ReadFrom::here(file.host, false) {
+			ReadFrom::Disk => show(app, id, Media::External(&file.path)),
+			ReadFrom::Nowhere => not_in_browser(app, id),
+			ReadFrom::Copy => {
+				h.load = Load::Read;
+				if let Err(error) = file::stream_copy(app, id, &file) {
+					unread(app, id, &wire::Error::Io(error.to_string()));
+				}
+			},
 		}
 		return;
 	}
@@ -876,13 +876,16 @@ fn show_bytes(app: &mut Tern, id: u64, bytes: &Arc<[u8]>) {
 		show(app, id, Media::of(kind, bytes, None));
 		return;
 	}
-	if h.asked.rev.is_none() && hosts::on_this_machine(file.host) {
-		show(app, id, Media::External(&file.path));
-		return;
-	}
-	if cfg!(wasm) {
-		not_in_browser(app, id);
-		return;
+	match ReadFrom::here(file.host, h.asked.rev.is_some()) {
+		ReadFrom::Disk => {
+			show(app, id, Media::External(&file.path));
+			return;
+		},
+		ReadFrom::Nowhere => {
+			not_in_browser(app, id);
+			return;
+		},
+		ReadFrom::Copy => {},
 	}
 	let name = file
 		.path

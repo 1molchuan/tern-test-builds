@@ -717,6 +717,8 @@ web-sys = { version = "0.3", features = [
 	"CompositionEvent",
 	"Crypto",
 	"CssStyleDeclaration",
+	"CustomEvent",
+	"CustomEventInit",
 	"DataTransfer",
 	"DataTransferItem",
 	"DataTransferItemList",

@@ -16,7 +16,8 @@
 //! Share (see `share`), and `web+` URL schemes through
 //! `registerProtocolHandler`, a handled link arriving as an `open-url` query
 //! parameter (see `associations`). Spell checking and secure storage are
-//! unavailable (see `spelling`, `secrets`).
+//! unavailable (see `spelling`, `secrets`). A panic stops the canvas and
+//! tells the page with a `stencil-crash` event (see `crash`).
 //!
 //! Pointer input is DOM Pointer Events on the canvas, captured from the
 //! press: the mouse is [`Pointer::MOUSE`](crate::Pointer::MOUSE) whatever
@@ -42,6 +43,7 @@
 mod a11y;
 pub mod associations;
 mod clipboard;
+mod crash;
 mod dialog;
 mod drag;
 mod events;
@@ -140,6 +142,7 @@ pub fn run(canvas: HtmlCanvasElement, options: &WindowOptions, app: Box<dyn App>
 	prepare_text_input(&shared);
 	shared.a11y.mount(&shared.canvas);
 	events::install(&shared);
+	crash::watch(&shared);
 	shared.attach(app);
 	associations::deliver_launch_url(&shared);
 	Mount { shared }

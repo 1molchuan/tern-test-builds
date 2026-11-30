@@ -434,6 +434,40 @@ enum Fetching {
 	Download(u64),
 }
 
+/// Where the platform's reader or player (`stencil_editor::Media::External`:
+/// PDFs, video, audio) reads a host's file from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReadFrom {
+	/// The file itself, on this machine's disk.
+	Disk,
+	/// A [`LocalCopy`]: the file is on another host, or it is a revision of
+	/// it.
+	Copy,
+	/// Nowhere: the web client has no reader for the host's files, nor files
+	/// of its own to copy them to (`std::env::temp_dir` panics there).
+	Nowhere,
+}
+
+impl ReadFrom {
+	/// For a file on `host` (`revision`: a git revision of it, not the file
+	/// on disk), in this client.
+	pub(crate) const fn here(host: crate::session::hosts::HostId, revision: bool) -> Self {
+		Self::of(host, revision, cfg!(wasm))
+	}
+
+	/// For a file on `host` (`revision`: a git revision of it), in the web
+	/// client when `browser`.
+	const fn of(host: crate::session::hosts::HostId, revision: bool, browser: bool) -> Self {
+		if browser {
+			Self::Nowhere
+		} else if host == crate::session::hosts::LOCAL && !revision {
+			Self::Disk
+		} else {
+			Self::Copy
+		}
+	}
+}
+
 /// A file's copy on this machine for the platform's reader or player
 /// (`stencil_editor::Media::External` needs a local path): a remote file
 /// streamed down, or a git revision's bytes. It lives in this session's
@@ -468,7 +502,7 @@ impl LocalCopy {
 	/// Creates owner `key`'s empty file `name`, in a folder of its own: a
 	/// fresh copy of a file that changed has another address than the copy
 	/// it replaces (which goes when dropped). The web client has no files of
-	/// its own (`std::env::temp_dir` panics there): an error.
+	/// its own ([`ReadFrom::Nowhere`]): an error.
 	fn open(key: u64, name: &std::ffi::OsStr) -> std::io::Result<(std::fs::File, Self)> {
 		/// Tells one owner's copies apart.
 		static NEXT: AtomicU64 = AtomicU64::new(0);

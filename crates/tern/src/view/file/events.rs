@@ -609,12 +609,19 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					// A remote file streams to a local copy first.
 					d.size = size;
 					let (id, file) = (d.id, d.file.clone());
-					if crate::session::hosts::on_this_machine(file.host) || cfg!(wasm) {
-						// The card's Modified row (the hub sent only the size).
-						d.mtime = local_mtime(&file.path);
-						d.load = Load::Ready;
-					} else {
-						copy_external(app, id, &file);
+					match ReadFrom::here(file.host, false) {
+						ReadFrom::Disk => {
+							// The card's Modified row (the hub sent only the size).
+							d.mtime = local_mtime(&file.path);
+							d.load = Load::Ready;
+						},
+						// The External card, without a Modified row: the
+						// browser has no disk to look the file up on.
+						ReadFrom::Nowhere => {
+							d.mtime = None;
+							d.load = Load::Ready;
+						},
+						ReadFrom::Copy => copy_external(app, id, &file),
 					}
 				},
 				wire::Error::Binary(size) if crate::session::hosts::on_this_machine(d.file.host) => {

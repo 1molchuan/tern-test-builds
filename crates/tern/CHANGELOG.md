@@ -94,6 +94,7 @@ versions (`src/changelog.rs`).
 - Closing a note from a script follows the same rules as closing it with the mouse, and closing an empty Session or Block note no longer leaves an empty file behind
 - A `?` question in PowerShell runs omp in the folder you're in instead of the one PowerShell started in (such as TEMP on Windows)
 - Browser blocks beside another pane no longer turn blurred in the Rail, Float, Studio and Dock layouts
+- When Tern in `tern web serve` runs into an error, it stops and says so instead of freezing the browser tab
 
 #### omp & agent chats
 
