@@ -70,7 +70,7 @@ mod win;
 
 use std::{fmt, io, path::Path};
 
-#[cfg(native)]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) use self::record::Job;
 #[cfg(native)]
 pub use self::record::{Phase, Recording};

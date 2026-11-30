@@ -457,6 +457,7 @@ impl LocalDaemon {
 	/// Makes the window's control source for the control lines it relays:
 	/// the lines arrive on the receiver returned. `None` when they flow
 	/// already.
+	#[cfg(desktop)]
 	fn enable_control_routes(
 		&mut self,
 	) -> Option<flume::Receiver<stencil_harness::control::Request>> {
@@ -470,6 +471,7 @@ impl LocalDaemon {
 
 	/// Has the window start Tern again when a restart it relays asks;
 	/// false when it does already.
+	#[cfg(desktop)]
 	const fn enable_relaunch(&mut self) -> bool {
 		if self.relaunches {
 			return false;
@@ -1032,15 +1034,14 @@ impl Session {
 	/// Whether pane `pane`'s directory is one this window reads git in: on
 	/// this machine (a directory a program reports over ssh names another
 	/// machine's), and not a Carly block's, which names no directory.
-	fn reads_here(&self, pane: &Pane) -> bool {
+	fn reads_here(pane: &Pane) -> bool {
 		hosts::host_of(pane.id) == hosts::LOCAL && pane.dir.host.is_none() && !pane.is_carly()
 	}
 
 	/// What pane `pane`'s directory shows as a git checkout, when it is
 	/// known and [`Self::reads_here`].
 	fn checkout(&self, pane: &Pane) -> Option<&crate::gitinfo::Checkout> {
-		self
-			.reads_here(pane)
+		Self::reads_here(pane)
 			.then(|| self.git.get(&pane.dir.path))
 			.flatten()
 	}
@@ -1055,7 +1056,7 @@ impl Session {
 		}
 		self
 			.pane(id)
-			.is_some_and(|p| p.shows_omp() && self.reads_here(p))
+			.is_some_and(|p| p.shows_omp() && Self::reads_here(p))
 	}
 
 	/// How the window names pane `pane`'s directory ([`place::Place`]): by
@@ -1107,7 +1108,7 @@ impl Session {
 			.into_iter()
 			.filter_map(|id| {
 				let pane = self.pane(id)?;
-				self.reads_here(pane).then(|| pane.dir.path.clone())
+				Self::reads_here(pane).then(|| pane.dir.path.clone())
 			})
 			.collect();
 		self.git.watch(dirs);
@@ -1577,8 +1578,9 @@ impl Session {
 		self.filter_spawn_here(&mut program, &mut args, &mut cwd, &mut env);
 		let lenses = self.lenses_here(id);
 		let (program, cwd) = (program.as_str(), cwd.as_path());
-		let run =
-			crate::daemon::own_acp(program, &args).or_else(|| crate::daemon::omp_note(program, &args));
+		let run = crate::daemon::own_acp(program, &args);
+		#[cfg(desktop)]
+		let run = run.or_else(|| crate::daemon::omp_note(program, &args));
 		let args: Vec<&str> = run
 			.as_ref()
 			.unwrap_or(&args)

@@ -1910,7 +1910,7 @@ fn user_next(account: &Account) {
 		"{}",
 		stencil_i18n::tr!(
 			"daemon.remote_install.windows_firewall_may_block_inbound_udp",
-			port = stencil_i18n::Arg::display(&port),
+			port = stencil_i18n::Arg::display(&super::DEFAULT_PORT),
 		)
 	);
 	stencil_trace::outln!(

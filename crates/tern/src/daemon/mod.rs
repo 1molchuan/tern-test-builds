@@ -754,15 +754,17 @@ use std::path::PathBuf;
 #[cfg(native)]
 use std::process::ExitCode;
 
-#[cfg(all(test, desktop))]
+#[cfg(all(test, unix, hosts))]
 pub(crate) use server::carly_for_tests;
 /// Runs a session daemon on `socket` in this process until it idles out
 /// (`tern daemon`, and in-process stand-ins for hosts in goldens and
 /// tests); returns at once when another daemon holds the socket's lock.
 #[cfg(native)]
 pub use server::serve;
+#[cfg(desktop)]
+pub use state::omp_note;
 #[cfg(native)]
-pub use state::{handoff_token, omp_note, own_acp, read_state, state_dir, window_journals};
+pub use state::{handoff_token, own_acp, read_state, state_dir, window_journals};
 #[cfg(native)]
 use state::{held_marker, is_held};
 use stencil_platform::Agent;
@@ -889,7 +891,7 @@ pub fn release() {
 /// What a client on another machine hears, while the sessions of the
 /// daemon on `socket` at `host` are held, instead of a daemon started for
 /// it; `None` when they are not, and one may start.
-#[cfg(native)]
+#[cfg(desktop)]
 pub(crate) fn held_refusal(socket: &std::path::Path, host: &str) -> Option<String> {
 	held_on(socket).then(|| {
 		format!("Sessions on {host} were stopped there. Open Tern on it to start them again.")

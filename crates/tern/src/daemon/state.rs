@@ -457,6 +457,7 @@ pub fn own_acp(program: &str, args: &[String]) -> Option<Vec<String>> {
 /// `omp` unless changed), a relaunch's `omp --resume`. `None` when it starts
 /// with no `omp` word or `program` is a shell of no known [`Flavor`].
 /// Applied as a pane starts, as [`own_acp`] is.
+#[cfg(desktop)]
 pub fn omp_note(program: &str, args: &[String]) -> Option<Vec<String>> {
 	let shell = Flavor::of(program)?;
 	let at = args.iter().position(|a| a == "-c")?;
@@ -885,7 +886,7 @@ fn shell_exec_args(
 			r#"p=$1; shift; case $p in /*) r=$p ;; *) r=; IFS=:; for d in $PATH; do [ -z "$d" ] && d=.; if [ -f "$d/$p" ] && [ -x "$d/$p" ]; then r="$d/$p"; break; fi; done ;; esac; [ -n "$r" ] && exec "$r" "$@""#
 		},
 		"fish" => {
-			r#"set p $argv[2]; set rest; if test (count $argv) -gt 2; set rest $argv[3..-1]; end; if string match -q '/*' -- $p; and test -x $p; exec $p $rest; else if command -q -- $p; exec (command -s -- $p) $rest; end"#
+			r"set p $argv[2]; set rest; if test (count $argv) -gt 2; set rest $argv[3..-1]; end; if string match -q '/*' -- $p; and test -x $p; exec $p $rest; else if command -q -- $p; exec (command -s -- $p) $rest; end"
 		},
 		_ => return None,
 	};
@@ -1578,7 +1579,7 @@ mod tests {
 	/// A socket that is not the user's own keeps its marker beside it, so
 	/// the test holds nobody's sessions.
 	#[test]
-	#[cfg(unix)]
+	#[cfg(all(unix, desktop))]
 	fn no_daemon_starts_for_another_machine_while_its_sessions_are_held() {
 		use crate::daemon::held_refusal;
 
@@ -2216,6 +2217,7 @@ mod tests {
 	}
 
 	#[cfg(unix)]
+	#[cfg(desktop)]
 	#[test]
 	fn an_omp_block_hears_it_runs_inside_tern_in_each_shell() {
 		use std::os::unix::fs::PermissionsExt as _;

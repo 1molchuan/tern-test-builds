@@ -162,6 +162,7 @@ mod watch;
 mod windows;
 
 use attention::{Attention, Feed};
+#[cfg(hosts)]
 use carly::*;
 use client::*;
 use pane::*;
@@ -243,6 +244,10 @@ enum Note {
 		id:     u64,
 	},
 	/// A client's git session has events ready.
+	#[cfg_attr(
+		not(hosts),
+		expect(dead_code, reason = "nothing sends it in a build that hosts none")
+	)]
 	Git {
 		/// The client.
 		client: u64,
@@ -275,6 +280,10 @@ enum Note {
 		ms:   u64,
 	},
 	/// A client's process session sampled.
+	#[cfg_attr(
+		not(hosts),
+		expect(dead_code, reason = "nothing sends it in a build that hosts none")
+	)]
 	Procs {
 		/// The client.
 		client: u64,
@@ -285,6 +294,10 @@ enum Note {
 	/// pseudoterminal closed or (Windows) it exited.
 	Pane(u64),
 	/// The plugins have outputs waiting, or their directory changed.
+	#[cfg_attr(
+		not(hosts),
+		expect(dead_code, reason = "nothing sends it in a build that hosts none")
+	)]
 	Plugins,
 	/// The prompt engine has fresh values for panes' bars
 	/// ([`Daemon::prompt_values`]).
@@ -580,7 +593,7 @@ pub(super) fn serve_process(socket: &Path, handoff: Option<&Path>) -> io::Result
 
 /// The omp and folders hosted Carlys get on the daemons tests serve, by
 /// socket ([`carly_for_tests`]).
-#[cfg(all(test, hosts))]
+#[cfg(all(test, unix, hosts))]
 static CARLY_FOR_TESTS: parking_lot::Mutex<
 	std::collections::BTreeMap<PathBuf, (stencil_carly::Launcher, CarlyDirs)>,
 > = parking_lot::Mutex::new(std::collections::BTreeMap::new());
@@ -588,7 +601,7 @@ static CARLY_FOR_TESTS: parking_lot::Mutex<
 /// Has the daemon a test is about to serve on `socket` run hosted Carlys
 /// with `launcher`, keeping their memory in `workspace` and their state in
 /// `cache`.
-#[cfg(all(test, hosts))]
+#[cfg(all(test, unix, hosts))]
 pub fn carly_for_tests(
 	socket: &Path,
 	launcher: stencil_carly::Launcher,
@@ -708,7 +721,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 			daemon.life.exe = restart::Exe::current();
 		}
 	}
-	#[cfg(all(test, hosts))]
+	#[cfg(all(test, unix, hosts))]
 	{
 		let hosted = CARLY_FOR_TESTS.lock().remove(socket);
 		if let Some((launcher, dirs)) = hosted {
@@ -1133,7 +1146,7 @@ impl Daemon {
 		level: impl Fn(u32) -> bool,
 	) {
 		let pane_seq = match reply.route() {
-			Some(Route::Pane(pane)) => self.panes.get(&pane).map(|p| p.seq).unwrap_or(0),
+			Some(Route::Pane(pane)) => self.panes.get(&pane).map_or(0, |p| p.seq),
 			_ => 0,
 		};
 		Self::broadcast_frame(
@@ -3416,7 +3429,9 @@ impl Daemon {
 		}
 		self.filter_spawn(&mut program, &mut args, &mut cwd, &mut env);
 		// The pane keeps `args` as written: a restore reads them back.
-		let run = state::own_acp(&program, &args).or_else(|| state::omp_note(&program, &args));
+		let run = state::own_acp(&program, &args);
+		#[cfg(desktop)]
+		let run = run.or_else(|| state::omp_note(&program, &args));
 		let argv: Vec<&str> = run
 			.as_ref()
 			.unwrap_or(&args)

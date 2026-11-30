@@ -89,12 +89,12 @@
 
 use std::process::ExitCode;
 
-#[cfg(native)]
+#[cfg(all(native, not(target_os = "android")))]
 use mimalloc::MiMalloc;
 
 /// Every allocation Tern's Rust code makes (window, daemon and every
 /// command-line mode); `lib.rs` declares the same for Android's library.
-#[cfg(native)]
+#[cfg(all(native, not(target_os = "android")))]
 #[global_allocator]
 static ALLOC: MiMalloc = MiMalloc;
 
