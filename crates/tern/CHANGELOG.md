@@ -119,6 +119,7 @@ versions (`src/changelog.rs`).
 - Tapping Latest in a scrolled-back chat takes you to the newest message without opening the keyboard
 - All agents (in ⋯, on the agent's title and on a held composer) opens omp's agent hub again with the latest omp (with an older omp it lists every agent of the session), and Kill agent works again
 - On Android, Open in Default App opens a file in the app Android picks instead of saying "not supported on this platform"
+- Typing in a terminal with SwiftKey on Android no longer erases the line when you type a period or other punctuation
 
 #### Windows
 

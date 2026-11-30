@@ -1710,14 +1710,22 @@ public final class StencilActivity extends NativeActivity {
         }
 
         /**
-         * Takes committed text from input method offset {@code start} to the editable
-         * back into it, deleting it natively with one Backspace per character, so an
-         * input method can re-mark or replace a word it already committed. Only the
-         * committed tail is known; text before it stays.
+         * Whether input method offset {@code start} lies in text this connection knows:
+         * the committed tail or the editable after it. Offsets before the tail name
+         * native text no mirror has, PAD as the input method read it.
+         */
+        private boolean knows(int start) {
+            return start >= base - committed.length();
+        }
+
+        /**
+         * Takes committed text from input method offset {@code start} ({@link #knows})
+         * to the editable back into it, deleting it natively with one Backspace per
+         * character, so an input method can re-mark or replace a word it already
+         * committed.
          */
         private void uncommit(int start) {
-            int known = base - committed.length();
-            int from = Math.max(start, known) - known;
+            int from = start - (base - committed.length());
             if (from >= committed.length()) {
                 return;
             }
@@ -1789,6 +1797,10 @@ public final class StencilActivity extends NativeActivity {
             }
             int low = Math.min(start, end);
             int high = Math.max(start, end);
+            if (low >= 0 && !knows(low)) {
+                // Replacing only the part it knows would leave the rest of the range.
+                return false;
+            }
             beginBatchEdit();
             if (low >= 0 && low < base) {
                 uncommit(low);
@@ -2011,6 +2023,15 @@ public final class StencilActivity extends NativeActivity {
             }
             int low = Math.min(start, end);
             int high = Math.max(start, end);
+            if (low >= 0 && low < high && !knows(low)) {
+                // SwiftKey reads the made-up text before the cursor and, after a
+                // period, re-marks the word before it at offsets of its own, far before
+                // the committed tail. Marking from the tail's start instead would take
+                // back (Backspace natively) everything typed since the line began, and
+                // the next composition would replace all of it. Nothing is marked.
+                updateSelection();
+                return true;
+            }
             beginBatchEdit();
             if (low >= 0 && low < Math.min(high, base)) {
                 // Marking committed text, as Gboard does to autocorrect a word,
