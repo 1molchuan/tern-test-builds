@@ -1,4 +1,4 @@
-# The collapsed tray in a short pane, as its items finish: three running agents and the failing job (three breathing ● in the live purple, then the job's red ▲, at the start of the status row, the composer and its context line as without a tray); then one agent left running (its breathing ●, then two faint ✓ for the finished); then everything finished, the tray quiet: a faint glyph per card, never green. Then 64 agents and 3 jobs: eight glyphs in card order, then a dim "+N" pill counting the rest.
+# The collapsed tray in a short pane, as its items finish: three running agents and the failing job (three breathing ● in the live purple, then the job's red ▲, at the start of the status row, the composer and its context line as without a tray); then one agent left running (its breathing ●, then a faint ✓2 for the two finished); then everything finished, the tray quiet: one faint ✓3, never green. Then 64 agents and 3 jobs: eight glyphs in card order, then a dim "+N" pill counting the rest.
 size 1280 400
 ready
 surface-play "goldens/fixtures/omp-tray-dots.jsonl" until 1

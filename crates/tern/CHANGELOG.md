@@ -37,7 +37,7 @@ versions (`src/changelog.rs`).
 - **Swipe decks**: when omp asks a run of yes/no questions as cards, drag the top card right for yes, left for no or up to skip, and it flies off the stack; the round buttons and arrow keys do the same
 - **Glance**: omp's tray stays up while agents and jobs run, failed ones first, each card marked ▲ failed, ● running or ✓ done, with Retry or its result right on it (needs the latest omp)
 - **Threads**: a click on an agent's name in omp's reply, or a card's Log or Result, unfolds the agent in the conversation with its live steps, View (its own chat), Stop turn and Kill
-- **Work Tape**: every agent and job on one timeline (the tray's Tape button, or `/hub`); scrub with ←/→ and open a moment's file or thread from the inspector
+- **Work Tape**: every agent and job on one timeline (the tray's Tape button, or `/hub`), long idle stretches folded away so a day-long session's work stays readable; scrub with ←/→ and open a moment's file, an agent's thread or a job's output from the inspector
 - ⌘. (Ctrl+Alt+. on Windows and Linux) moves the keyboard into the tray, as ←← does: ←/→ pick a card, ⏎ opens it
 - Start a message with `@agent` to send it to that agent without leaving the chat
 - omp's model switcher shows your models' price against intelligence beside it when the window has room, with the smartest, cheapest and fastest marked (needs the latest omp)
@@ -78,6 +78,8 @@ versions (`src/changelog.rs`).
 - omp's `@` mention list now reads upward from its search bar, best match at the bottom; ↑ moves up through it, the bar completes what you typed with the highlighted match, and new matches fade in as you type (needs the latest omp)
 - Copy message on a sent omp prompt copies its pictures too: pasted into another omp composer, they attach again (needs the latest omp)
 - The first time you run Claude Code, Codex or Copilot, Tern asks in an alert with buttons, Open in Tern or the agent's own interface, instead of a [Y/n] line in the terminal
+- omp's tray blurs the conversation scrolling under it, as the composer does
+- Finished agents in a row in the tray's dots show as one ✓ with their count instead of a tick each
 
 ### Fixed
 
