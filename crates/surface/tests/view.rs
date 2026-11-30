@@ -11433,6 +11433,56 @@ fn empty_replies_of_requests_that_only_called_tools_keep_the_work_run_whole() {
 	assert!(!ui.has_class(pane.el("a").expect("drawn"), "sf-work"), "the answer is no run's");
 }
 
+#[test]
+fn usage_lines_fold_with_their_run_and_take_a_line_of_their_own_under_the_answer() {
+	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
+		let mut pane = Pane::new();
+		pane.chat = chat;
+		pane.work = true;
+		let reply = |id: &str, kids: Value| json!({"id": id, "k": "col", "p": {"role": "omp.assistant"}, "c": kids});
+		let tool = |id: &str| json!({"id": id, "k": "tool", "p": {"role": "omp.tool.bash", "title": "Bash", "status": "done"}});
+		let usage = |id: &str| {
+			json!({"id": id, "k": "col", "c": [
+				{"id": format!("{id}.row"), "k": "row", "p": {"role": "omp.usage.turn", "gap": "none", "align": "baseline"}, "c": [
+					{"id": format!("{id}.t"), "k": "text", "p": {"spans": [{"s": "dim", "t": "16:04 · Δ 6.2s · in 18K · out 640 · ttft 0.9s"}]}},
+				]},
+			]})
+		};
+		pane.main(&[
+			json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+			reply("r0", json!([])),
+			tool("t0"),
+			tool("t1"),
+			usage("u0"),
+			reply("r1", json!([])),
+			tool("t2"),
+			usage("u1"),
+			reply("a", json!([
+				{"id": "a.md", "k": "md", "p": {"text": "Because."}},
+				{"id": "a.tu", "k": "row", "p": {"role": "omp.turn.usage"}, "c": [
+					{"id": "a.tu.t", "k": "text", "p": {"text": "6.2s · 19K tok · $0.02 this turn"}},
+				]},
+			])),
+			usage("u2"),
+			json!({"id": "next", "k": "md", "p": {"text": "Next."}}),
+		]);
+		let heads = with_class(&pane, "sf-work-head");
+		assert_eq!(heads.len(), 1, "{chat:?}: a request's usage line splits no run");
+		let ui = &pane.app.ui;
+		for id in ["t0", "t1", "u0", "t2", "u1"] {
+			assert!(ui.has_class(pane.el(id).expect("drawn"), "sf-folded"), "{chat:?}: {id} folds with its run");
+		}
+		let el = |id: &str| pane.el(id).expect("drawn");
+		assert!(!ui.has_class(el("u2"), "sf-work"), "{chat:?}: the answer's usage line is no run's");
+		let (answer, block, line) = (ui.rect(el("a")), ui.rect(el("u2")), ui.rect(el("u2.row")));
+		let (footer, next) = (ui.rect(el("a.tu")), ui.rect(el("next")));
+		assert!(line.h >= 14.0 && block.h >= line.h - 0.5, "{chat:?}: the line ({line:?}) takes its room");
+		assert!(line.y >= answer.y + answer.h - 0.5, "{chat:?}: the line sits under the answer");
+		assert!(next.y >= line.y + line.h - 0.5, "{chat:?}: what follows starts under the line");
+		assert!(footer.y >= line.y + line.h - 0.5, "{chat:?}: the turn footer ({footer:?}) hangs under the line ({line:?})");
+	}
+}
+
 /// A pane drawing `code` node `src`: `n` numbered lines with `props` over
 /// them.
 fn code_pane(n: usize, props: &Value) -> Pane {

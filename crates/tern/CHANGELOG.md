@@ -111,8 +111,10 @@ versions (`src/changelog.rs`).
 - Scrolling a long draft in omp's composer with the mouse or trackpad no longer stops where the text cursor leaves the view
 - Inline code in a table of an agent's reply no longer spills over the next column: the column widens to fit its longest word
 - The rest of a word omp suggests in its composer no longer moves along with the cursor while you select text
-- The usage line under an agent's last answer no longer draws over the answer's own footer when you hover the answer: it shows on the line below
+- The usage line under an agent's last answer and the answer's own footer no longer draw over each other
 - A toast from a pane you can't see (another tab, a thumbnail, the phone's watch card) no longer pops up over the pane on screen, and one that arrived while its tab was hidden no longer shows when you come back
+- omp's per-request stats (time, Δ, in/out/cache, ttft, tok/s) show under each reply again without hovering, in their earlier mono line, and fold with the tool calls they follow instead of leaving blank gaps
+- The context line above omp's composer shows its percentage and size again without hovering, and in the Spine chat style it sits on the composer instead of behind the transcript
 
 #### iOS & Android
 

@@ -1146,6 +1146,17 @@
 	left: 0;
 	right: 16px;
 }
+/* the share and window read on the paper just under the hairline: the band above it is the
+   transcript's, running on under the dock (Chat::underlap), and drew over them there. Folded,
+   the paper's one line has no room for them until the pointer is on the line */
+.sf-chat-spine .sf-meter[data-role='omp.composer.context'] :is(.sf-mt-lbl, .sf-mt-total) {
+	top: 13px;
+}
+.sf-chat-spine.sf-folded
+	.sf-meter[data-role='omp.composer.context']:not(:hover)
+	:is(.sf-mt-lbl, .sf-mt-total) {
+	opacity: 0;
+}
 /* toolbar: segments as quiet 26px buttons, hairline separators */
 .sf-chat-spine .sf-status[data-role='omp.status'] {
 	height: 30px;
@@ -1280,10 +1291,9 @@
 	background: var(--bad);
 }
 
-/* the hover footers (a finished turn's usage, a message's actions, omp's usage line) fit the
-   18px gap above the next disc */
-.sf-chat-spine
-	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools'], [data-role='omp.usage.turn']) {
+/* the hover footers (a finished turn's usage, a message's actions) fit the 18px gap above the
+   next disc */
+.sf-chat-spine :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 	padding-top: 3px;
 	font-size: 12px;
 }

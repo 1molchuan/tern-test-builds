@@ -99,8 +99,7 @@
 }
 /* the hover footers hang flush under their block, in the main gap (and the strip's margin),
    a message's under its text, not the strip's edge */
-.sf-chat-console
-	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools'], [data-role='omp.usage.turn']) {
+.sf-chat-console :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 	padding-top: 0;
 }
 .sf-chat-console [data-role='omp.user.tools'] {
@@ -1665,19 +1664,13 @@
 	opacity: 0;
 }
 
-/* the hover footers (a finished turn's usage, a message's actions, omp's usage line): one dim
-   line; the usage line spaces its own parts */
-.sf-chat-console
-	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools'], [data-role='omp.usage.turn']) {
+/* the hover footers (a finished turn's usage, a message's actions): one dim line */
+.sf-chat-console :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
+	gap: var(--sf-cw);
 	font: inherit;
 	color: var(--t4);
 }
-.sf-chat-console :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
-	gap: var(--sf-cw);
-}
-.sf-chat-console
-	:is([data-role='omp.turn.usage'], [data-role='omp.user.tools'], [data-role='omp.usage.turn'])
-	.sf-text {
+.sf-chat-console :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) .sf-text {
 	font: inherit;
 }
 

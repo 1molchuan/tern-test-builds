@@ -292,8 +292,8 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 }
 
 /// Whether `block` is omp's usage line for the request before it: a `col`
-/// holding its `omp.usage.turn` row, which the chat sheets hang under the
-/// block before it as a hover footer.
+/// holding its `omp.usage.turn` row, which the chat sheets set right under
+/// the block before it.
 fn usage(doc: &Document, block: &Node) -> bool {
 	block.kind() == Kind::Col
 		&& doc

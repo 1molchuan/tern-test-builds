@@ -2796,14 +2796,9 @@
 .sf-chat-reader.sf-main > .sf-thought-tail {
 	margin-top: calc(-1 * var(--rd-gap));
 }
-/* omp's usage line (omp-transcript.css): its block takes back the main gap, a work run's too;
-   in a run the line keeps the run's indent and fits its tighter gap without the top padding */
+/* omp's usage line (omp-transcript.css): its block takes back the main gap, a work run's too */
 .sf-chat-reader.sf-main > .sf-col:has(> [data-role='omp.usage.turn']) {
 	margin-top: calc(-1 * var(--rd-gap));
-}
-.sf-chat-reader.sf-main > .sf-work > [data-role='omp.usage.turn'] {
-	left: auto;
-	padding-top: 0;
 }
 
 /* a non-omp chat's empty card (a plugin's welcome, holding the composer's slot): real glass over the
