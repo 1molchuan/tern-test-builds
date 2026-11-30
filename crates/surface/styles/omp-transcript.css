@@ -1106,6 +1106,8 @@
 	--swipe-face: light-dark(#fff, color-mix(in srgb, var(--raise), #fff 3%));
 	--swipe-r: 18px;
 	--swipe-words-w: 300px;
+	--swipe-diagram-w: 680px;
+	--swipe-diagram-h: 440px;
 	--swipe-shadow:
 		0 0 0 1px light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 8%)),
 		0 14px 32px -12px light-dark(rgb(0 0 0 / 26%), rgb(0 0 0 / 60%)),
@@ -1136,6 +1138,17 @@
 }
 .sf-col[data-role='omp.swipe.deck']:has(> [data-role='omp.swipe.done']) {
 	margin-bottom: 4px;
+}
+/* a diagram that cannot turn to fit a card (a sequence, a pie: `.turns` marks those that can)
+   widens it as far as `--swipe-diagram-w`; the top card's words and the other cards don't */
+.sf-col[data-role='omp.swipe.deck']:has(> [data-role='omp.swipe.card'] .mmd:not(.turns)) {
+	width: auto;
+	min-width: min(100%, 420px);
+	max-width: min(100%, var(--swipe-diagram-w));
+	> :is([data-role='omp.swipe.next'], [data-role='omp.swipe.gone']),
+	> [data-role='omp.swipe.card'] > [data-role='omp.swipe.copy'] {
+		contain: inline-size;
+	}
 }
 /* media earns a card the stack's whole width; a card of words alone and the done panel keep a
    playing card's portrait shape. The card under the top one takes the top one's shape, so the
@@ -1293,18 +1306,21 @@
 		max-height: none !important;
 		padding: 12px;
 	}
-	/* a diagram fills it unframed; its Source, Copy and Open float in the corner on hover */
+	/* a diagram shows whole at its own size, the top card growing for it up to
+	   `--swipe-diagram-h` (the cards under and leaving it keep their words at their foot);
+	   unframed, its Source, Copy and Open float in the corner on hover */
+	[data-role='omp.swipe.card'] > &:has(> .sf-md) {
+		flex: 1 0 auto;
+	}
 	> .sf-md {
 		display: flex;
 		flex-direction: column;
-		flex: 1 1 0;
-		min-height: 0;
+		flex: 1 0 auto;
 		overflow: hidden;
 		> .md {
 			display: flex;
 			flex-direction: column;
-			flex: 1 1 0;
-			min-height: 0;
+			flex: 1 0 auto;
 			margin: 0;
 			padding: 0;
 		}
@@ -1313,8 +1329,7 @@
 			position: relative;
 			display: flex;
 			flex-direction: column;
-			flex: 1 1 0;
-			min-height: 0;
+			flex: 1 0 auto;
 			margin: 0;
 			border-radius: 0;
 			background: none;
@@ -1349,6 +1364,12 @@
 			margin: 0;
 			padding: 18px;
 			box-shadow: none;
+		}
+		> .md > .mfig > .mfig-body {
+			flex-basis: auto;
+			svg {
+				max-height: var(--swipe-diagram-h);
+			}
 		}
 	}
 	> .sf-text[data-role='omp.ask.text'] {
