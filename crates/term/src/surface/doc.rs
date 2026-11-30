@@ -222,6 +222,8 @@ pub struct Node {
 	settled:  bool,
 	/// Surface clock (ms) when the `age` prop last arrived.
 	received: u64,
+	/// Surface clock (ms) when its props last arrived ([`Node::arrived`]).
+	arrived:  u64,
 	/// Surface clock (ms) when each object prop's nested `age` (an `agent`'s
 	/// `stats.age`) last changed, by prop key; one entry per object prop
 	/// holding a numeric `age`.
@@ -332,6 +334,14 @@ impl Node {
 	#[must_use]
 	pub const fn settled(&self) -> bool {
 		self.settled
+	}
+
+	/// Surface clock (ms) when its props last arrived: the node added, or a
+	/// `set`, `text` or `splice` op on it (a move or a `settle` hint is
+	/// not news). A transient notice (a `toast`) is about that moment.
+	#[must_use]
+	pub const fn arrived(&self) -> u64 {
+		self.arrived
 	}
 
 	/// The `age` prop (milliseconds already elapsed when it was sent,
@@ -510,6 +520,7 @@ impl Document {
 			subtree:  1,
 			settled:  false,
 			received: 0,
+			arrived:  0,
 			nested:   Vec::new(),
 			weight:   0,
 			card:     None,
@@ -806,6 +817,7 @@ impl Document {
 	pub(crate) fn rebase_clock(&mut self, delta: u64) {
 		for node in self.nodes.values_mut().chain(self.cards.values_mut()) {
 			node.received = node.received.saturating_add(delta);
+			node.arrived = node.arrived.saturating_add(delta);
 			for (_, at) in &mut node.nested {
 				*at = at.saturating_add(delta);
 			}
@@ -950,6 +962,7 @@ impl Document {
 						node.props.insert(key.clone(), value.clone())
 					};
 					node.stamp(key, old.as_ref(), now);
+					node.arrived = now;
 					if key == "role" {
 						let was_blocking = old.as_ref().is_some_and(part::blocking_overlay_role);
 						match (was_blocking, part::blocking_overlay_role(value)) {
@@ -995,6 +1008,7 @@ impl Document {
 						));
 					},
 				}
+				node.arrived = now;
 				self.reweigh(&id);
 				self.unsettle(&id);
 				self.touch(&id);
@@ -1044,6 +1058,7 @@ impl Document {
 				next.push_str(&insert);
 				next.push_str(&current[end..]);
 				node.props.insert("text".into(), Value::String(next));
+				node.arrived = now;
 				self.reweigh(&id);
 				self.unsettle(&id);
 				self.touch(&id);
@@ -1323,6 +1338,7 @@ impl Document {
 			subtree: 0,
 			settled: false,
 			received: now,
+			arrived: now,
 			nested,
 			weight: 0,
 			card: None,
@@ -1762,6 +1778,7 @@ fn card_nodes(
 		subtree: 0,
 		settled: false,
 		received: now,
+		arrived: now,
 		nested,
 		weight: 0,
 		card: None,

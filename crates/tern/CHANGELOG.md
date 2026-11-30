@@ -101,6 +101,7 @@ versions (`src/changelog.rs`).
 - Inline code in a table of an agent's reply no longer spills over the next column: the column widens to fit its longest word
 - The rest of a word omp suggests in its composer no longer moves along with the cursor while you select text
 - The usage line under an agent's last answer no longer draws over the answer's own footer when you hover the answer: it shows on the line below
+- A toast from a pane you can't see (another tab, a thumbnail, the phone's watch card) no longer pops up over the pane on screen, and one that arrived while its tab was hidden no longer shows when you come back
 
 #### iOS & Android
 

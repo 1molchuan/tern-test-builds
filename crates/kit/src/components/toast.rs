@@ -33,6 +33,19 @@ pub enum ToastLevel {
 	Error,
 }
 
+impl ToastLevel {
+	/// How long a toast of this level stays before fading, in ms: 6 s with
+	/// an action button ([`toast_action`]).
+	#[must_use]
+	pub const fn stay(self, action: bool) -> f64 {
+		match (self, action) {
+			(_, true) => ACTION_TOAST_MS,
+			(Self::Success, false) => TOAST_MS,
+			(Self::Info | Self::Error, false) => LONG_TOAST_MS,
+		}
+	}
+}
+
 /// Shows a success toast: [`toast_level`] with [`ToastLevel::Success`].
 pub fn toast<A: HasUi>(ui: &mut Ui<A>, text: &str, sub: &str) {
 	toast_level(ui, ToastLevel::Success, text, sub);
@@ -76,7 +89,7 @@ pub fn toast_action<A: HasUi>(
 	keys: &str,
 	on_click: impl Fn(&mut A) + 'static,
 ) {
-	let root = show(ui, level, text, sub, Some(ACTION_TOAST_MS));
+	let root = show(ui, level, text, sub, Some(level.stay(true)));
 	let btn = ui.create(Tag::Button);
 	ui.add_class(btn, "toast-act");
 	ui.set_attr(btn, "type", "button");
@@ -242,16 +255,16 @@ fn show<A: HasUi>(
 		ui.remove(n);
 	}
 	let glyphs = crate::Glyphs::of(ui);
-	let (icon, class, stay_default) = match level {
-		ToastLevel::Success => (glyphs.check, None, TOAST_MS),
-		ToastLevel::Info => (glyphs.info, Some("info"), LONG_TOAST_MS),
-		ToastLevel::Error => (glyphs.warn, Some("err"), LONG_TOAST_MS),
+	let (icon, class) = match level {
+		ToastLevel::Success => (glyphs.check, None),
+		ToastLevel::Info => (glyphs.info, Some("info")),
+		ToastLevel::Error => (glyphs.warn, Some("err")),
 	};
 	let (role, live) = match level {
 		ToastLevel::Success | ToastLevel::Info => ("status", "polite"),
 		ToastLevel::Error => ("alert", "assertive"),
 	};
-	let stay = stay.unwrap_or(stay_default);
+	let stay = stay.unwrap_or(level.stay(false));
 	let root = ui.create(Tag::Div);
 	ui.add_class(root, "toast");
 	ui.toggle_class(root, "swap", swap);

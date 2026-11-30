@@ -9758,6 +9758,89 @@ fn a_toast_restored_from_a_snapshot_stays_quiet_until_it_changes() {
 	);
 }
 
+/// A window attaching to a host whose panes hold a run of omp's old status
+/// toasts: the client restores the snapshot, then its clock starts, so the
+/// old nodes arrive at that moment as far as the clock knows. None shows;
+/// the next toast the program draws does.
+#[test]
+fn a_client_attaching_shows_no_toast_its_host_already_held() {
+	let mut pane = Pane::new();
+	let mut old: Vec<Value> = (0..40)
+		.map(|i| {
+			json!({"id": format!("tc{i}"), "k": "toast",
+				"p": {"role": "omp.toast.status", "text": "Tool commands: added mcp__rumen_get_bead", "ttl": 2400}})
+		})
+		.collect();
+	old.push(json!({"id": "rw", "k": "toast", "p": {"text": "Rewound 1 turn", "action": "undo"}}));
+	old.push(json!({"id": "a", "k": "text", "p": {"text": "hello"}}));
+	pane.screen.set_surface_clock(5_000);
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": old}]]));
+	let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+	pane.screen = stencil_term::Screen::restore(&pane.screen.save(), config).expect("restores");
+	pane.screen.set_surface_clock(900_000);
+	pane.sync();
+	assert!(pane.el("a").is_some(), "the restored transcript is drawn");
+	assert!(toasts(&pane).is_empty(), "no toast the host held at attach shows");
+	pane.screen.set_surface_clock(901_000);
+	pane.frame(json!([["add", "new", "main", null,
+		{"id": "new", "k": "toast", "p": {"role": "omp.toast.status", "text": "Rewound 2 turns", "ttl": 2400}}]]));
+	pane.sync();
+	let shown = toasts(&pane);
+	assert_eq!(shown.len(), 1, "a toast drawn after the attach shows");
+	assert!(pane.app.ui.text_content(shown[0]).contains("2 turns"));
+}
+
+/// A pane drawn out of sight (a hidden tab's picture, a phone's watch card)
+/// shows none of its toasts over the pane on screen, and the toast stays
+/// quiet once its pane comes into sight.
+#[test]
+fn a_toast_drawn_out_of_sight_stays_quiet() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "a", "k": "text", "p": {"text": "hello"}})]);
+	pane.unseen = true;
+	pane.frame(json!([["add", "t", "main", null,
+		{"id": "t", "k": "toast", "p": {"text": "Rewound 1 turn", "action": "undo"}}]]));
+	pane.sync();
+	assert!(toasts(&pane).is_empty(), "a pane out of sight shows no toast");
+	pane.unseen = false;
+	pane.sync();
+	assert!(toasts(&pane).is_empty(), "it stays quiet in sight");
+	pane.frame(json!([["set", "t", {"text": "Rewound 2 turns"}]]));
+	pane.sync();
+	assert_eq!(toasts(&pane).len(), 1, "a change in sight shows");
+}
+
+/// A toast that arrived while its view drew nothing (its tab hidden, the
+/// window away) shows when the view draws it within its stay, and not once
+/// its stay (`ttl`, else the notice's own) ended.
+#[test]
+fn a_toast_drawn_after_its_stay_ended_stays_quiet() {
+	let mut pane = Pane::new();
+	pane.screen.set_surface_clock(10_000);
+	pane.main(&[json!({"id": "a", "k": "text", "p": {"text": "hello"}})]);
+	pane.frame(json!([
+		["add", "act", "main", null, {"id": "act", "k": "toast", "p": {"text": "Rewound 1 turn", "action": "undo"}}],
+		["add", "ttl", "main", null, {"id": "ttl", "k": "toast", "p": {"text": "Copied", "ttl": 2400}}],
+	]));
+	pane.screen.set_surface_clock(13_000);
+	pane.sync();
+	let shown = toasts(&pane);
+	assert_eq!(shown.len(), 1, "one toast at a time");
+	assert!(
+		pane.app.ui.text_content(shown[0]).contains("Rewound"),
+		"the action toast, 3 s into its 6 s, shows; the 2.4 s one after it does not"
+	);
+	pane.frame(json!([["add", "late", "main", null,
+		{"id": "late", "k": "toast", "p": {"text": "Saved", "tone": "info"}}]]));
+	pane.screen.set_surface_clock(19_000);
+	pane.sync();
+	let shown = toasts(&pane);
+	assert!(
+		shown.iter().all(|&n| !pane.app.ui.text_content(n).contains("Saved")),
+		"a toast drawn 6 s into its 5.2 s stays quiet"
+	);
+}
+
 /// Elements in the document with class `class`.
 fn with_class(pane: &Pane, class: &str) -> Vec<NodeId> {
 	let ui = &pane.app.ui;
