@@ -97,6 +97,10 @@ versions (`src/changelog.rs`).
 - The rest of a word omp suggests in its composer no longer moves along with the cursor while you select text
 - The usage line under an agent's last answer no longer draws over the answer's own footer when you hover the answer: it shows on the line below
 
+#### iOS & Android
+
+- Tapping Latest in a scrolled-back chat takes you to the newest message without opening the keyboard
+
 ## 0.9.39
 
 ### Changed

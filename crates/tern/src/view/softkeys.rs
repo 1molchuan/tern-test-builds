@@ -181,7 +181,8 @@ pub fn let_go(app: &mut Tern) {
 
 /// Whether a press on `target` asks to type: a text field or a chat's
 /// composer, or a terminal's cells and the blocks among them (in a pane,
-/// off its surface content; a chat's blocks are its transcript). An option
+/// off its surface content and the grid's own buttons, such as the Latest
+/// pill; a chat's blocks are its transcript). An option
 /// (`[role=option]`: a choice in a question omp asks in place of its
 /// editor) is picked, as a button is pressed, not typed into. The key row's
 /// caps type into the pane. A plugin block's pane types only into its
@@ -198,6 +199,7 @@ fn types(app: &Tern, target: NodeId) -> bool {
 		return false;
 	};
 	ui.closest(target, SURFACE).is_none()
+		&& ui.closest(target, "button").is_none()
 		&& !block_pane(app, tv)
 		&& (ui.closest(target, ".tv-block").is_none() || !chat(ui, tv))
 }
