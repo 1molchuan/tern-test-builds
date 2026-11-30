@@ -184,9 +184,15 @@
 		}
 	}
 }
+/* a short title squeezes the chip first, down to a few letters (the tab bar names the host too, and `title` holds
+   all of it), then the name: its shrink factor dwarfs the name's */
 .ft-host {
 	display: none;
-	flex: none;
+	flex: 0 100 auto;
+	min-width: 44px;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
 	height: 18px;
 	padding: 0 7px;
 	border-radius: 999px;

@@ -107,6 +107,7 @@ versions (`src/changelog.rs`).
 - Copying from a Markdown note or the release notes copies plain text without backticks or asterisks; right-click › Copy as Markdown keeps the formatting, and pasting back into a note keeps it too
 - Browser blocks and inline web previews from an agent on another computer show its HTML files, with their styles, scripts and images, instead of a blank page or "not found"
 - After an update, `tern remote serve` restarts on the new build instead of running the old one until you log out
+- In the Files pane on another computer, a long host name shortens to fit beside the folder's name instead of running under the header's buttons
 
 #### omp & agent chats
 

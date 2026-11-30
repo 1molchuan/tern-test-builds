@@ -1042,6 +1042,7 @@ fn sync_head(app: &mut Tern) {
 				app.ui.set_text(meta, "");
 				app.ui.remove_class(foot, "on");
 				app.ui.set_text(host, "");
+				app.ui.remove_attr(host, "title");
 			}
 			return;
 		};
@@ -1101,6 +1102,7 @@ fn sync_head(app: &mut Tern) {
 		stencil_i18n::tr!("files_carly.files_mod.files_name", name = key.name.as_str()),
 	);
 	ui.set_text(host, &key.host);
+	ui.set_attr(host, "title", key.host.clone());
 	ui.toggle_class(host, "on", !key.host.is_empty());
 	ui.toggle_class(host, "off", key.offline);
 	let summary = key.git.as_ref().filter(|_| key.selected <= 1);
