@@ -144,16 +144,21 @@ pub(super) fn runs_replaced(pid: u32, program: &std::path::Path) -> bool {
 }
 
 /// Whether process `pid` holds another code identity than `program` as
-/// installed now, which macOS privacy (TCC) holds against the programs it
-/// starts: it runs another executable file (one an update set aside, or
-/// another copy), or it started before `program` was made
-/// ([`runs_replaced`]: becoming it in place since keeps the process's
-/// launch-time identity).
+/// installed now, which macOS privacy (TCC, Local Network) holds against
+/// the programs it starts: it runs another executable file (one an update
+/// set aside, another copy, or one deleted since: a running process's
+/// executable then has no path, and an update deletes the bundle it
+/// replaced), or it started before `program` was made ([`runs_replaced`]:
+/// becoming it in place since keeps the process's launch-time identity).
 #[cfg(target_os = "macos")]
 pub(super) fn runs_other_identity(pid: u32, program: &std::path::Path) -> bool {
 	let real =
 		|path: &std::path::Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-	exe(pid).is_some_and(|exe| real(&exe) != real(program)) || runs_replaced(pid, program)
+	let other = match exe(pid) {
+		Some(exe) => real(&exe) != real(program),
+		None => stencil_sys::process::bsd_info(pid).is_some(),
+	};
+	other || runs_replaced(pid, program)
 }
 
 /// Its arguments and environment from `KERN_PROCARGS2` ([`split_procargs`]).
@@ -637,6 +642,50 @@ fn live_meta(pid: u32) -> Option<LiveMeta> {
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
 	use super::*;
+
+	/// Set on the copy of the test binary that
+	/// [`a_process_whose_executable_was_deleted_holds_another_identity`]
+	/// runs: there the test only waits (macOS kills a copy of a system
+	/// program such as `/bin/sleep`).
+	#[cfg(target_os = "macos")]
+	const WAITING_CHILD_ENV: &str = "TERN_TEST_WAITING_CHILD";
+
+	/// A process whose executable was deleted (an update deletes the bundle
+	/// it replaced) holds another identity than the program installed now,
+	/// though it started after that one was made: the decision that has the
+	/// remote service and the session daemon start again as the build
+	/// installed.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_process_whose_executable_was_deleted_holds_another_identity() {
+		const NAME: &str =
+			"daemon::process::tests::a_process_whose_executable_was_deleted_holds_another_identity";
+		if std::env::var_os(WAITING_CHILD_ENV).is_some() {
+			std::thread::sleep(std::time::Duration::from_secs(5));
+			return;
+		}
+		let dir = tempfile::tempdir().expect("tmp");
+		let installed = dir.path().join("installed");
+		std::fs::write(&installed, "new build").expect("write");
+		let replaced = dir.path().join("replaced");
+		std::fs::copy(std::env::current_exe().expect("exe"), &replaced).expect("copy");
+		std::thread::sleep(std::time::Duration::from_millis(20));
+		let mut child = std::process::Command::new(&replaced)
+			.args(["--exact", NAME])
+			.env(WAITING_CHILD_ENV, "1")
+			.stdout(std::process::Stdio::null())
+			.stderr(std::process::Stdio::null())
+			.spawn()
+			.expect("child");
+		let pid = child.id();
+		let running = runs_other_identity(pid, &replaced);
+		std::fs::remove_file(&replaced).expect("delete");
+		let deleted = runs_other_identity(pid, &installed);
+		let _ = child.kill();
+		let _ = child.wait();
+		assert!(!running, "it runs that program, made before it started");
+		assert!(deleted, "its executable is gone");
+	}
 
 	/// A daemon holds this window's code identity when it runs the window's
 	/// executable and started after it was installed; another program, or

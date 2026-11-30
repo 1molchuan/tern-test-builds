@@ -102,6 +102,7 @@ versions (`src/changelog.rs`).
 - Images in Markdown files load from `file://` URLs, `data:` URIs, `~/` paths and absolute paths inside a git repository instead of showing as missing
 - Copying from a Markdown note or the release notes copies plain text without backticks or asterisks; right-click › Copy as Markdown keeps the formatting, and pasting back into a note keeps it too
 - Browser blocks and inline web previews from an agent on another computer show its HTML files, with their styles, scripts and images, instead of a blank page or "not found"
+- After an update, `tern remote serve` restarts on the new build instead of running the old one until you log out
 
 #### omp & agent chats
 
@@ -130,6 +131,10 @@ versions (`src/changelog.rs`).
 
 - fish in WSL reports its folder, so the Files pane and file links work in fish panes as they do in bash and zsh
 - File links in a WSL pane open in that pane's distribution instead of the default one, also from a Mac connected to the Windows computer
+
+#### macOS
+
+- Programs in Tern's panes no longer lose Local Network access after Tern updates itself
 
 ## 0.9.39
 

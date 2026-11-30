@@ -85,7 +85,7 @@ use stencil_thread::{Builder, Qos};
 use super::access;
 use super::serve;
 #[cfg(target_os = "macos")]
-use crate::daemon::process::runs_replaced;
+use crate::daemon::process::runs_other_identity;
 
 #[cfg(target_os = "macos")]
 mod cron;
@@ -1806,7 +1806,10 @@ pub(super) fn restart_replaced_user() -> Result<bool, String> {
 /// keeps the process it started (an always-on Mac runs it for weeks) while
 /// updates swap the program under it, so it lacks what came since (one
 /// from before Connect from mobile ignores the code a phone brings and
-/// refuses the phone). Whether it restarted. Blocks.
+/// refuses the phone), and on macOS it holds another code identity than
+/// the build installed (`runs_other_identity`), which Local Network
+/// privacy refuses once the update is approved in its stead. Whether it
+/// restarted. Blocks.
 ///
 /// # Errors
 /// The service manager could not be asked to restart it, or failed.
@@ -1829,7 +1832,11 @@ pub(super) fn restart_replaced_user() -> Result<bool, String> {
 	let Some(pid) = user_pid(&account) else {
 		return Ok(false);
 	};
-	if !runs_replaced(pid, &program) {
+	#[cfg(target_os = "macos")]
+	let replaced = runs_other_identity(pid, &program);
+	#[cfg(not(target_os = "macos"))]
+	let replaced = runs_replaced(pid, &program);
+	if !replaced {
 		return Ok(false);
 	}
 	tracing::info!(pid, program = %program.display(), "the remote service runs a replaced build");
@@ -2299,6 +2306,7 @@ mod tests {
 	#[cfg(target_os = "macos")]
 	#[test]
 	fn a_service_started_before_its_program_was_made_runs_a_replaced_build() {
+		use crate::daemon::process::runs_replaced;
 		let dir = tempfile::tempdir().expect("tmp");
 		let before = dir.path().join("before");
 		fs::write(&before, "old").expect("write");

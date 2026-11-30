@@ -41,6 +41,21 @@
 //! new one renamed into place (copied across volumes), and a failure renames
 //! everything back. The next updater start deletes what was set aside.
 //!
+//! On macOS the bundle instead trades places with the staged one in one
+//! step ([`trade`]: `renamex_np` with `RENAME_SWAP`, as Sparkle installs),
+//! so its path is never empty: a moment without the bundle has
+//! LaunchServices post the app's bundle id as uninstalled, which empties
+//! the executable UUIDs macOS's Local Network privacy keeps for the app, and
+//! programs in Tern's panes then can't reach the local network. The old
+//! bundle ends up where the staged one was, under the hidden
+//! `.<name>.old-<stamp>` (LaunchServices registers no app by a hidden name),
+//! out of the installation's folder, and goes with the staging folder. Only
+//! across volumes, or on a volume without the swap, is it renamed aside.
+//! Each updater start also has this user's remote service (`tern remote
+//! serve`), which the system keeps running across updates, start again as
+//! the build installed when it runs one an install replaced
+//! ([`crate::daemon::remote::pair::restart_replaced_service`]).
+//!
 //! Every window is a process of its own, so what they share lives in
 //! `<cache>/updates/state.json` ([`Shared`]): when the last check was (a
 //! window launching within [`CHECK_EVERY`] of another's check asks no
@@ -892,6 +907,75 @@ fn beside(path: &Path, what: &str, stamp: u64) -> PathBuf {
 	path.with_file_name(format!(".{name}.{what}-{stamp}"))
 }
 
+/// Trades the entries at `a` and `b` in one step (`renamex_np` with
+/// `RENAME_SWAP`): neither path is ever empty.
+///
+/// # Errors
+/// The rename's: `EXDEV` across volumes, `ENOTSUP` on a volume that can't
+/// swap.
+#[cfg(target_os = "macos")]
+fn exchange(a: &Path, b: &Path) -> io::Result<()> {
+	use std::{ffi::CString, os::unix::ffi::OsStrExt as _};
+	let c_path = |path: &Path| {
+		CString::new(path.as_os_str().as_bytes())
+			.map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))
+	};
+	let (a, b) = (c_path(a)?, c_path(b)?);
+	// SAFETY: both are NUL-terminated paths that outlive the call.
+	if unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) } == 0 {
+		Ok(())
+	} else {
+		Err(io::Error::last_os_error())
+	}
+}
+
+/// Has the staged entry and the installed one trade places ([`exchange`]),
+/// the staged one first renamed `.<name>.old-<stamp>` in its own folder
+/// (`name`: the installed one's): the installed path is never empty, and
+/// the old entry ends up at that hidden name beside where the staged one
+/// was, out of the installation's folder. Where it ended up; `None`, the
+/// staged entry back where it was, where they can't trade: across volumes,
+/// or on a volume without the swap.
+///
+/// # Errors
+/// A rename failed (the staged entry is put back when it can be).
+#[cfg(target_os = "macos")]
+fn trade(staged: &Path, installed: &Path, stamp: u64) -> io::Result<Option<PathBuf>> {
+	let name = installed
+		.file_name()
+		.map_or_default(|n| n.to_string_lossy().into_owned());
+	let partner = staged.with_file_name(format!(".{name}.old-{stamp}"));
+	fs::rename(staged, &partner)?;
+	match exchange(&partner, installed) {
+		Ok(()) => Ok(Some(partner)),
+		Err(error) => {
+			fs::rename(&partner, staged)?;
+			if matches!(error.raw_os_error(), Some(libc::EXDEV | libc::ENOTSUP)) {
+				Ok(None)
+			} else {
+				Err(error)
+			}
+		},
+	}
+}
+
+/// How [`swap`] put a staged entry in, so a failure can take it out again.
+enum Put {
+	/// It traded places with the installed entry, which is now at `old`
+	/// ([`trade`]).
+	#[cfg(target_os = "macos")]
+	Traded {
+		/// Where the staged entry was.
+		staged: PathBuf,
+		/// Where the installed one went.
+		old:    PathBuf,
+	},
+	/// The installed entry was renamed aside to this path first.
+	Aside(PathBuf),
+	/// Nothing was installed there.
+	New,
+}
+
 /// Moves `from` to `to` (which does not exist): a rename, or across
 /// volumes a copy beside `to` renamed into place.
 fn place(from: &Path, to: &Path, stamp: u64) -> io::Result<()> {
@@ -909,15 +993,28 @@ fn place(from: &Path, to: &Path, stamp: u64) -> io::Result<()> {
 	}
 }
 
-/// Swaps each staged entry in for the installed one: the installed one is
-/// renamed aside first. On a failure every entry swapped so far goes back.
+/// Swaps each staged entry in for the installed one: on macOS the two trade
+/// places where they can ([`trade`]), else the installed one is renamed
+/// aside first. On a failure every entry swapped so far goes back.
 ///
 /// # Errors
 /// The first rename or copy that failed.
 fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
-	let mut done: Vec<(&Path, Option<PathBuf>)> = Vec::new();
-	let undo = |done: &[(&Path, Option<PathBuf>)]| {
-		for (installed, aside) in done.iter().rev() {
+	let mut done: Vec<(&Path, Put)> = Vec::new();
+	let undo = |done: &[(&Path, Put)]| {
+		for (installed, put) in done.iter().rev() {
+			let aside = match put {
+				#[cfg(target_os = "macos")]
+				Put::Traded { staged, old } => {
+					let back = exchange(old, installed).and_then(|()| fs::rename(old, staged));
+					if let Err(error) = back {
+						tracing::error!(path = %installed.display(), error = %error, "cannot roll back update");
+					}
+					continue;
+				},
+				Put::Aside(aside) => Some(aside),
+				Put::New => None,
+			};
 			if let Err(error) = remove(installed) {
 				tracing::error!(path = %installed.display(), error = %error, "cannot remove failed update");
 			}
@@ -929,10 +1026,26 @@ fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
 		}
 	};
 	for (staged, installed) in pairs {
-		let aside = installed
-			.symlink_metadata()
-			.is_ok()
-			.then(|| beside(installed, "old", stamp));
+		let exists = installed.symlink_metadata().is_ok();
+		#[cfg(target_os = "macos")]
+		if exists {
+			match trade(staged, installed, stamp) {
+				Ok(Some(old)) => {
+					done.push((installed.as_path(), Put::Traded { staged: staged.clone(), old }));
+					continue;
+				},
+				Ok(None) => {},
+				Err(e) => {
+					undo(&done);
+					return Err(stencil_i18n::tr!(
+						"core.update.couldn_t_install_value1_e",
+						value1 = stencil_i18n::Arg::display(&(installed.display())),
+						e = stencil_i18n::Arg::display(&e)
+					));
+				},
+			}
+		}
+		let aside = exists.then(|| beside(installed, "old", stamp));
 		if let Some(aside) = &aside
 			&& let Err(e) = fs::rename(installed, aside)
 		{
@@ -956,7 +1069,7 @@ fn swap(pairs: &[(PathBuf, PathBuf)], stamp: u64) -> Result<(), String> {
 				e = stencil_i18n::Arg::display(&e)
 			));
 		}
-		done.push((installed.as_path(), aside));
+		done.push((installed.as_path(), aside.map_or(Put::New, Put::Aside)));
 	}
 	Ok(())
 }
@@ -1349,6 +1462,11 @@ fn run(
 		},
 	};
 	install.sweep();
+	// The system keeps this user's remote service running across updates:
+	// still on the build an install replaced, it would serve phones an older
+	// protocol and, on macOS, lack the Local Network approval that follows
+	// the build installed.
+	crate::daemon::remote::pair::restart_replaced_service();
 	let base = build_url();
 	let mut next_try = Instant::now() + FIRST_CHECK;
 	// This window's last check found the patch of a newer build pending: it
@@ -2128,6 +2246,9 @@ pub(crate) mod tests {
 		assert!(parse_offer(body("id", "a.zip", "abc").as_bytes()).is_err());
 	}
 
+	/// Elsewhere than macOS (where entries trade places instead) each old
+	/// entry is set aside beside the installation.
+	#[cfg(not(target_os = "macos"))]
 	#[test]
 	fn swap_installs_every_entry_or_none() {
 		let tmp = tempfile::tempdir().expect("tmp");
@@ -2157,6 +2278,65 @@ pub(crate) mod tests {
 		assert!(swap(&pairs, 8).is_err());
 		assert_eq!(read("conpty.dll"), "new");
 		assert_eq!(read("tern"), "new");
+	}
+
+	/// A bundle `name` in `dir` whose executable holds `text`.
+	#[cfg(target_os = "macos")]
+	fn bundle(dir: &Path, name: &str, text: &str) -> PathBuf {
+		let app = dir.join(name);
+		let exe = app.join("Contents/MacOS/tern");
+		fs::create_dir_all(exe.parent().expect("parent")).expect("mkdir");
+		fs::write(&exe, text).expect("write");
+		app
+	}
+
+	/// What `dir` holds, by name.
+	#[cfg(target_os = "macos")]
+	fn names(dir: &Path) -> Vec<String> {
+		let mut names: Vec<_> = fs::read_dir(dir)
+			.expect("read")
+			.map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
+			.collect();
+		names.sort();
+		names
+	}
+
+	/// macOS: the staged bundle and the installed one trade places, so
+	/// nothing is ever set aside in the installation's folder (where a moment
+	/// without the bundle has LaunchServices post Tern as uninstalled); the
+	/// old bundle ends up hidden where the staged one was.
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_bundle_trades_places_with_the_installed_one() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (root, apps) = (tmp.path().join("updates/build/root"), tmp.path().join("Applications"));
+		let staged = bundle(&root, "Tern.app", "new");
+		let installed = bundle(&apps, "Tern.app", "old");
+		swap(&[(staged, installed.clone())], 7).expect("swap");
+		let read = |app: &Path| fs::read_to_string(app.join("Contents/MacOS/tern")).expect("read");
+		assert_eq!(read(&installed), "new");
+		assert_eq!(names(&apps), ["Tern.app"]);
+		assert_eq!(names(&root), [".Tern.app.old-7"]);
+		assert_eq!(read(&root.join(".Tern.app.old-7")), "old");
+	}
+
+	/// macOS: an entry failing halfway trades the ones before back, each
+	/// staged again (the build stays ready).
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_failed_swap_trades_every_bundle_back() {
+		let tmp = tempfile::tempdir().expect("tmp");
+		let (root, apps) = (tmp.path().join("root"), tmp.path().join("Applications"));
+		let staged = bundle(&root, "a.app", "new");
+		let first = bundle(&apps, "a.app", "old");
+		let second = bundle(&apps, "b.app", "old");
+		let pairs = vec![(staged.clone(), first.clone()), (root.join("missing.app"), second)];
+		assert!(swap(&pairs, 8).is_err());
+		let read = |app: &Path| fs::read_to_string(app.join("Contents/MacOS/tern")).expect("read");
+		assert_eq!(read(&first), "old");
+		assert_eq!(read(&staged), "new");
+		assert_eq!(names(&root), ["a.app"]);
+		assert_eq!(names(&apps), ["a.app", "b.app"]);
 	}
 
 	#[test]
@@ -2386,8 +2566,12 @@ pub(crate) mod tests {
 		assert_eq!(settled(&store, &install, &store.load()), Status::Installed(release));
 		assert_eq!(install_ready(&install, &store).expect("again"), None);
 		assert!(!store.build_dir("20260930-120000-abcdef0").exists());
-		// The old build waits aside for the next start's sweep, which leaves
-		// only the new one (the app bundle or the executable).
+		// On macOS the old bundle went with the staging folder, never set
+		// aside in the installation's; elsewhere the old build waits aside for
+		// the next start's sweep, which leaves only the new one.
+		if cfg!(target_os = "macos") {
+			assert_eq!(fs::read_dir(&install.dir).expect("dir").count(), 1);
+		}
 		install.sweep();
 		assert_eq!(fs::read_dir(&install.dir).expect("dir").count(), 1);
 	}
@@ -2451,8 +2635,8 @@ pub(crate) mod tests {
 			install_newest(&base, &install, "good", &mut |_, _| {}, &mut |_, _| {}).expect("install");
 		assert_eq!(installed, Some(release("20260930-120000-abcdef0", "abcdef0123456789")));
 		assert_eq!(fs::read_to_string(&install.exe).expect("exe"), "new");
-		// Nothing staged stays beside it; the old build waits aside for the
-		// next sweep.
+		// Nothing staged stays beside it; elsewhere than macOS the old build
+		// waits aside for the next sweep.
 		let staged = fs::read_dir(&install.dir)
 			.expect("dir")
 			.flatten()

@@ -10,8 +10,8 @@
 //! device code ([`account::device_code`]): the link it prints opens
 //! anywhere, and once the code is confirmed there it goes on with an access
 //! token it keeps nowhere. It installs the build as an update does
-//! ([`update::install_newest`]: checked, unpacked, swapped in, the old
-//! build renamed aside for the programs still running it) and restarts the
+//! ([`update::install_newest`]: checked, unpacked, swapped in, the programs
+//! still running the old build keeping it) and restarts the
 //! service if it runs, which tells connected windows: they reconnect at
 //! once, and each user's session daemon becomes the new build in place as
 //! their first window does ([`super::login`]), every program running on.
