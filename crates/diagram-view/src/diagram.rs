@@ -153,9 +153,21 @@ impl<A: 'static> Component<A> for DiagramView {
 }
 
 /// Attaches a Markdown fence, showing a placeholder while a cold layout runs.
+///
+/// A flowchart that has to shrink to fit the fence's width is laid out the
+/// other way when that shows it [`TURN_GAIN`] times larger ([`turned`]): a
+/// long left-to-right chain on a narrow card or a phone reads top-down. Its
+/// host is `.turns` (a sheet may give other diagrams more room instead); its
+/// Open, Copy and Source keep the authored source.
 pub fn attach_fence<A: HasUi>(ui: &mut Ui<A>, host: NodeId, source: Arc<str>, label: String) {
 	crate::adopt_fonts(&ui.fonts);
 	label_host(ui, host, Some(label));
+	let other = turned(&source);
+	ui.toggle_class(host, "turns", other.is_some());
+	match other {
+		Some(other) => observe_turn(ui, host, Arc::clone(&source), Arc::from(other)),
+		None => ui.unobserve_size(host),
+	}
 	let theme = Theme::current(ui.document());
 	let key = (source_hash(&source), theme);
 	// The wasm queue runs its jobs while collecting results. Let the
@@ -186,6 +198,135 @@ pub fn attach_fence<A: HasUi>(ui: &mut Ui<A>, host: NodeId, source: Arc<str>, la
 		show(ui, host, Arc::clone(&source), DiagramFit::Natural, theme, layout.as_deref(), true);
 		true
 	});
+}
+
+/// How much larger the other direction must show a flowchart in its fence's
+/// width before the fence lays it out that way ([`attach_fence`]).
+const TURN_GAIN: f32 = 1.5;
+
+/// Mermaid flowchart `source` laid out the other way: a top-down one (`TB`,
+/// `TD`, `BT` or no direction) left to right, a left-to-right one (`LR`,
+/// `RL`) top-down. Front matter, blank lines and `%%` lines before the header
+/// stay. `None` for any other diagram or a direction this does not know.
+fn turned(source: &str) -> Option<String> {
+	let mut at = 0;
+	let mut front_matter = false;
+	for (index, line) in source.split_inclusive('\n').enumerate() {
+		let start = at;
+		at += line.len();
+		let text = line.trim();
+		if front_matter {
+			front_matter = text != "---";
+			continue;
+		}
+		if index == 0 && text == "---" {
+			front_matter = true;
+			continue;
+		}
+		if text.is_empty() || text.starts_with("%%") {
+			continue;
+		}
+		let head = line.trim_start();
+		let keyword = ["flowchart", "graph"].into_iter().find(|keyword| {
+			head.strip_prefix(keyword).is_some_and(|rest| {
+				rest
+					.chars()
+					.next()
+					.is_none_or(|c| c.is_whitespace() || c == ';')
+			})
+		})?;
+		let after = start + (line.len() - head.len()) + keyword.len();
+		let rest = &source[after..at];
+		let word = rest.trim_start();
+		let from = at - word.len();
+		let word = &word[..word
+			.find(|c: char| c.is_whitespace() || c == ';')
+			.unwrap_or(word.len())];
+		let (replace, with) = match word {
+			"" => (after..after, " LR"),
+			"TB" | "TD" | "BT" => (from..from + 2, "LR"),
+			"LR" | "RL" => (from..from + 2, "TD"),
+			_ => return None,
+		};
+		let mut out = String::with_capacity(source.len() + with.len());
+		out.push_str(&source[..replace.start]);
+		out.push_str(with);
+		out.push_str(&source[replace.end..]);
+		return Some(out);
+	}
+	None
+}
+
+/// A fence's flowchart both ways ([`attach_fence`]).
+struct Turn {
+	/// The authored source.
+	authored: Arc<str>,
+	/// The source laid out the other way ([`turned`]).
+	turned:   Arc<str>,
+	/// Whether the fence shows the turned layout.
+	shown:    Cell<bool>,
+	/// Keeps both layouts cached while the fence lives.
+	_pins:    [Shown; 2],
+}
+
+/// Shows `authored` or `turned` in fence `host`, whichever its width
+/// favours ([`fit_turn`]), again whenever the host's size changes.
+fn observe_turn<A: HasUi>(ui: &mut Ui<A>, host: NodeId, authored: Arc<str>, turned: Arc<str>) {
+	let turn = Rc::new(Turn {
+		_pins: [Shown::new(source_hash(&authored)), Shown::new(source_hash(&turned))],
+		authored,
+		turned,
+		shown: Cell::new(false),
+	});
+	ui.observe_size(host, move |app: &mut A, host, _| fit_turn(app.ui(), host, &turn));
+}
+
+/// Shows `turn`'s turned layout in `host` when it fits the host's content
+/// width at [`TURN_GAIN`] times the authored layout's scale, else the
+/// authored one. A turned layout not laid out yet is requested, and the host
+/// told again once it lands.
+fn fit_turn<A: HasUi>(ui: &mut Ui<A>, host: NodeId, turn: &Turn) {
+	let width = ui.content_size(host).w;
+	let waiting = ui
+		.children(host)
+		.first()
+		.is_some_and(|&child| ui.has_class(child, "mmd-wait"));
+	if width <= 0.0 || waiting {
+		return;
+	}
+	let theme = Theme::current(ui.document());
+	let turned_key = (source_hash(&turn.turned), theme);
+	let Some(Some(authored)) = ready_layout((source_hash(&turn.authored), theme)) else {
+		return;
+	};
+	let turned = match ready_layout(turned_key) {
+		Some(Some(turned)) => turned,
+		Some(None) => return,
+		None => {
+			request_layout(turned_key, &turn.turned, ui.work_wake());
+			ui.after_work(move |app: &mut A| {
+				let ui = app.ui();
+				if ui.contains(host) && ready_layout(turned_key).is_none() {
+					return false;
+				}
+				ui.renotify_size(host);
+				true
+			});
+			return;
+		},
+	};
+	let scale = |diagram: &Diagram| (width / diagram.width).min(1.0);
+	let turn_it = scale(&turned) >= TURN_GAIN * scale(&authored);
+	if turn_it == turn.shown.get() {
+		return;
+	}
+	turn.shown.set(turn_it);
+	let (source, layout) = if turn_it {
+		(&turn.turned, turned)
+	} else {
+		(&turn.authored, authored)
+	};
+	show(ui, host, Arc::clone(source), DiagramFit::Natural, theme, Some(&layout), true);
 }
 
 /// Marks the host and gives labelled diagrams image semantics.
@@ -887,6 +1028,64 @@ mod tests {
 			assert!(!app.0.has_class(app.0.children(host)[0], "mmd-wait"));
 		}
 		assert!(!settle_layouts(), "both remounts were cache hits");
+	}
+
+	#[test]
+	fn turned_swaps_a_flowchart_header_direction() {
+		for (source, expected) in [
+			("flowchart LR\n  a --> b", Some("flowchart TD\n  a --> b")),
+			("graph RL;a-->b", Some("graph TD;a-->b")),
+			("flowchart BT", Some("flowchart LR")),
+			("graph\n  a --> b", Some("graph LR\n  a --> b")),
+			("graph;a-->b", Some("graph LR;a-->b")),
+			(
+				"---\ntitle: flow\n---\n%%{init: {}}%%\n\n  flowchart TB\n  a --> b",
+				Some("---\ntitle: flow\n---\n%%{init: {}}%%\n\n  flowchart LR\n  a --> b"),
+			),
+			("sequenceDiagram\n  a->>b: hi", None),
+			("flowchart-elk LR\n  a --> b", None),
+			("flowchart lr\n  a --> b", None),
+		] {
+			assert_eq!(turned(source).as_deref(), expected, "{source:?}");
+		}
+	}
+
+	/// A left-to-right chain too wide for its fence is laid out top-down
+	/// there, and left to right again once the fence is wide enough.
+	#[test]
+	fn a_flowchart_turns_to_fit_its_fence() {
+		struct App(Ui<Self>);
+
+		impl HasUi for App {
+			fn ui(&mut self) -> &mut Ui<Self> {
+				&mut self.0
+			}
+		}
+
+		let mut app = App(Ui::new());
+		app.0.set_work_wake(Wake::Noop);
+		let host = app.0.create(Tag::Div);
+		let body = app.0.body();
+		app.0.append(body, host);
+		let chain =
+			"flowchart LR\n  fetch --> parse --> validate --> transform --> store --> publish";
+		attach_fence(&mut app.0, host, Arc::from(chain), String::from("Mermaid"));
+		let top_down = |app: &mut App, width: f32| {
+			app.0
+				.set_style(host, format!("width:{width}px;padding:0 20px"));
+			for _ in 0..3 {
+				settle_layouts();
+				stencil_ui::run_callbacks(app);
+				app.0.begin_layout_batch();
+				stencil_ui::finish_layout(app, |_| {});
+			}
+			let svg = app.0.children(host)[0];
+			let size = app.0.node(svg).intrinsic.expect("the diagram is drawn");
+			size.h > size.w
+		};
+		assert!(top_down(&mut app, 240.0), "a narrow fence turns the chain");
+		assert!(!top_down(&mut app, 2000.0), "a wide one shows it as authored");
+		assert!(top_down(&mut app, 240.0), "and narrow again turns it back");
 	}
 
 	/// A diagram's recording is reused while it scrolls and repaints, and

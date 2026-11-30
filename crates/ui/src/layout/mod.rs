@@ -576,6 +576,14 @@ impl Document {
 		)
 	}
 
+	/// Content-box size (the padding box less the padding) from the last
+	/// layout: the room a box gives its children.
+	pub fn content_size(&self, node: NodeId) -> Size {
+		let Size { w, h } = self.client_size(node);
+		let padding = &self.nodes[node].layout.padding;
+		Size::new((w - padding.horizontal()).max(0.0), (h - padding.vertical()).max(0.0))
+	}
+
 	/// Scrollable size (`scrollWidth`/`scrollHeight`): at least the client
 	/// size.
 	pub fn scroll_size(&self, node: NodeId) -> Size {

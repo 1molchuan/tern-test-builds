@@ -80,8 +80,9 @@ impl N {
 		let opaque = tag == "svg" || classes.iter().any(|c| c == "mmd");
 		if opaque {
 			// `.failed` is the page's post-render state of a rejected diagram;
-			// `.mfig-zoom` marks kit's drawing that opens on a click.
-			classes.retain(|c| c != "failed" && c != "mfig-zoom");
+			// `.mfig-zoom` marks kit's drawing that opens on a click, `.turns`
+			// a flowchart kit lays out the other way when that fits better.
+			classes.retain(|c| c != "failed" && c != "mfig-zoom" && c != "turns");
 		}
 		if tag == "svg" {
 			attrs.clear();

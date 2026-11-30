@@ -61,6 +61,7 @@ versions (`src/changelog.rs`).
 - The inbox lists a parked pane that waits on you, so it matches the bell's count, and sorts what waits on you first, then failures, finishes and bells
 - Shortcut rows in Settings show only where they apply, with the keymap name on hover, and Lenses is now called Command views
 - Reviewed files in the changes list carry a labeled Reviewed mark instead of the checkbox used for staging
+- A Mermaid flowchart too wide for its space, as on a phone or in a narrow pane, is drawn top-down (or left to right) when that shows it larger, instead of shrinking to an unreadable strip; Open still shows it as written
 
 #### iOS & Android
 
