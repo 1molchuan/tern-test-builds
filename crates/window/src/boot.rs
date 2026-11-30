@@ -12,7 +12,7 @@ use stencil_platform::{Event, Host, WindowOptions};
 use stencil_thread::{Builder, Qos};
 #[cfg(target_os = "linux")]
 use stencil_ui::gfx::Surface;
-use stencil_ui::gfx::{Gpu, GpuChoice, GpuOptions};
+use stencil_ui::gfx::{Gpu, GpuOptions};
 
 use crate::{App, DocWindow};
 
@@ -39,18 +39,18 @@ impl<D: crate::Doc> DocWindow<D> {
 /// The GPU device opening on a thread of its own (its error as text).
 pub type GpuOpening = std::thread::JoinHandle<Result<Gpu, String>>;
 
-/// Starts opening the GPU device `choice` picks ([`App::gpu_choice`], called
-/// on that thread, under the GPU environment variables:
+/// Starts opening the GPU device `app` asks for ([`App::gpu_options`],
+/// called on that thread, under the GPU environment variables:
 /// [`crate::gpu_options`]) on a thread of its own, so it overlaps the app's
 /// boot and the platform's launch instead of preceding them. The first frame
 /// waits for it, so the thread runs in [`Qos::Interactive`].
 ///
 /// # Errors
 /// The thread could not be spawned.
-pub fn open_gpu(choice: fn() -> GpuChoice) -> std::io::Result<GpuOpening> {
+pub fn open_gpu(app: fn() -> GpuOptions) -> std::io::Result<GpuOpening> {
 	Builder::new("stencil-gpu-open", Qos::Interactive).spawn(move || {
 		let _span = tracing::debug_span!("gpu_open").entered();
-		let options = crate::gpu_options(choice()).map_err(|err| err.to_string());
+		let options = crate::gpu_options(app()).map_err(|err| err.to_string());
 		let gpu = options.and_then(|options| open(options).map_err(|err| err.to_string()));
 		crate::perf::launch_mark("gpu");
 		// The renderer's pipelines compile here, beside the boot, instead of
@@ -106,7 +106,7 @@ fn presentable<A: App>(gpu: Gpu, host: &Host, translucent: bool) -> (Gpu, Option
 		"the gpu cannot present to the window; trying another graphics api"
 	);
 	let without = Some(gpu.api());
-	let other = crate::gpu_options(A::gpu_choice())
+	let other = crate::gpu_options(A::gpu_options())
 		.map_err(|err| err.to_string())
 		.and_then(|options| open(GpuOptions { without, ..options }).map_err(|err| err.to_string()));
 	let other = match other {

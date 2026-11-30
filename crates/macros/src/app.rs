@@ -6,7 +6,7 @@
 //! (`stencil_window::web::mount`), which the app's web build re-exports.
 //!
 //! The packaging, launch and inspection keys (`icon`, `bundle`, `web_views`,
-//! `value_flags`, `single_instance`, `argv`, `state`, `gpu_choice`) and the
+//! `value_flags`, `single_instance`, `argv`, `state`, `gpu_options`) and the
 //! harness's apply natively only, so what they name may be native-only. On
 //! the web the app boots through `web_boot` (an `async fn(Vec<String>) ->
 //! Result<App, String>`) when given, which leaves the boot function
@@ -71,8 +71,8 @@ struct Args {
 	web_boot:      Option<Path>,
 	/// `state = Example::state` (a `fn(&mut App) -> serde_json::Value`).
 	state:         Option<Path>,
-	/// `gpu_choice = crate::gpu::choice` (a `fn() -> GpuChoice`).
-	gpu_choice:    Option<Path>,
+	/// `gpu_options = crate::gpu::options` (a `fn() -> GpuOptions`).
+	gpu_options:   Option<Path>,
 	/// `trace = crate::trace` (a `fn(TraceConfig<'_>) -> TraceConfig<'_>`).
 	trace:         Option<Path>,
 	/// `control_sources = [crate::ctl::PANE]` (`control::Source` values).
@@ -238,7 +238,7 @@ impl Args {
 				},
 				"web_boot" => args.web_boot = Some(path(value)?),
 				"state" => args.state = Some(path(value)?),
-				"gpu_choice" => args.gpu_choice = Some(path(value)?),
+				"gpu_options" => args.gpu_options = Some(path(value)?),
 				"trace" => args.trace = Some(path(value)?),
 				"control_sources" => args.sources = Some(list(value)?),
 				"id" => args.id = Some(string(value)?),
@@ -263,7 +263,7 @@ impl Args {
 						nv.path.span(),
 						"unknown key; expected name, id, display_name, icon, bundle, web_views, world, \
 						 window, help, value_flags, default_shots, appearances, timeout, goldens, argv, \
-						 companions, extensions, plugins, web_boot, state, gpu_choice, trace, \
+						 companions, extensions, plugins, web_boot, state, gpu_options, trace, \
 						 control_sources, crate, harness_crate, single_instance or harness",
 					));
 				},
@@ -466,10 +466,10 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			}
 		}
 	});
-	let gpu_choice = args.gpu_choice.map(|f| {
+	let gpu_options = args.gpu_options.map(|f| {
 		quote! {
 			#native
-			fn gpu_choice() -> #rt::GpuChoice {
+			fn gpu_options() -> #rt::GpuOptions {
 				#f()
 			}
 		}
@@ -553,7 +553,7 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			#extensions
 			#plugins
 			#state
-			#gpu_choice
+			#gpu_options
 			#trace
 		}
 

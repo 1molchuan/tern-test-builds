@@ -9,7 +9,7 @@ use stencil_platform::{AppIcon, BundleConfig};
 use stencil_platform::{AppIdentity, WindowOptions};
 use stencil_ui::Ui;
 #[cfg(native)]
-use stencil_ui::gfx::GpuChoice;
+use stencil_ui::gfx::GpuOptions;
 
 use crate::{Doc, Extensions};
 
@@ -125,13 +125,14 @@ pub trait App: Doc + Sized {
 		}
 	}
 
-	/// Which device the window draws with (`#[app(gpu_choice = …)]`): the
-	/// app's renderer setting and its record of GPUs that hung. Called once,
-	/// on the thread that opens the window's device while the app boots;
-	/// `STENCIL_GPU` overrides it. Headless sessions always use the default.
+	/// What the window's device opens with (`#[app(gpu_options = …)]`): the
+	/// app's renderer settings (its device and graphics API) and its record
+	/// of GPUs that hung. Called once, on the thread that opens the window's
+	/// device while the app boots; `STENCIL_GPU` overrides the device and
+	/// `STENCIL_GPU_API` the API. Headless sessions always use the default.
 	#[cfg(native)]
-	fn gpu_choice() -> GpuChoice {
-		GpuChoice::default()
+	fn gpu_options() -> GpuOptions {
+		GpuOptions::default()
 	}
 
 	/// The app's diagnostics identity (`#[app(trace = …)]`) on top of the

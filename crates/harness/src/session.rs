@@ -544,7 +544,7 @@ impl<A: Harness> Session<A> {
 	/// A bad `STENCIL_GPU`, no GPU, or the app does not boot.
 	pub fn new(args: Vec<String>) -> Result<Self, String> {
 		let options =
-			stencil_window::gpu_options(gfx::GpuChoice::default()).map_err(|e| e.to_string())?;
+			stencil_window::gpu_options(gfx::GpuOptions::default()).map_err(|e| e.to_string())?;
 		let gpu = Gpu::with_options(options).map_err(|e| e.to_string())?;
 		// Pipelines the first renderer builds next anyway, plus the drawable
 		// copies a first scroll needs, built off this thread (`Gpu::warm`).

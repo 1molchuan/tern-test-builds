@@ -49,6 +49,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Swipe up on the key row's arrows for Home (←), End (→), Page Up (↑) and Page Down (↓), in terminals and omp chats alike
+- OpenGL ES switch (Settings › Advanced › Rendering) on Android: draw with OpenGL ES instead of Vulkan, for a phone whose Vulkan driver draws Tern wrong, from the next time Tern opens
 
 ### Changed
 

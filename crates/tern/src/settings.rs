@@ -261,7 +261,7 @@ impl FrameRate {
 }
 
 /// What draws Tern's windows ([`Settings::renderer`]); read once per start
-/// (`crate::gpu::choice`).
+/// (`crate::gpu::options`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Renderer {
@@ -276,6 +276,17 @@ pub enum Renderer {
 	/// The CPU: slower, but independent of the GPU and its driver. Windows
 	/// and Linux only; macOS draws as on `Auto`.
 	Cpu,
+}
+
+/// The settings the window's device opens for ([`Settings::saved_gpu`]).
+#[cfg(native)]
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SavedGpu {
+	/// [`Settings::renderer`].
+	pub renderer: Renderer,
+	/// [`Settings::opengl`].
+	pub opengl:   bool,
 }
 
 /// Which click opens a link (a URL in terminal output, a link on a program
@@ -838,8 +849,12 @@ pub struct Settings {
 	/// Frames the GPU may queue ahead of the display (1–
 	/// [`MAX_FRAMES_QUEUED`]).
 	pub frames_queued:           u8,
-	/// What draws the windows, from the next start (`crate::gpu::choice`).
+	/// What draws the windows, from the next start (`crate::gpu::options`).
 	pub renderer:                Renderer,
+	/// The windows draw with OpenGL (ES) rather than Vulkan from the next
+	/// start, where both run (Settings › Advanced › Rendering on Android, for
+	/// a Vulkan driver that draws wrong); Vulkan still draws when GL cannot.
+	pub opengl:                  bool,
 	/// File blocks: how Markdown opens, wrapping, line numbers, tabs,
 	/// auto-save.
 	pub files:                   FileSettings,
@@ -1165,6 +1180,7 @@ impl Default for Settings {
 			sync_to_display:         true,
 			frames_queued:           MAX_FRAMES_QUEUED,
 			renderer:                Renderer::default(),
+			opengl:                  false,
 			files:                   FileSettings::default(),
 			file_tree:               FileTreeSettings::default(),
 			git:                     stencil_git::settings::GitSettings::default(),
@@ -1287,18 +1303,12 @@ impl Settings {
 		saved::<Saved>().language
 	}
 
-	/// The saved [`Settings::renderer`] alone, or the default: read while the
-	/// app boots, before its device opens, without building every setting.
+	/// The saved settings the window's device opens for, or their defaults:
+	/// read while the app boots, before its device opens, without building
+	/// every setting.
 	#[cfg(native)]
-	pub fn saved_renderer() -> Renderer {
-		/// The one field read of `settings.json`.
-		#[derive(Default, Deserialize)]
-		#[serde(default)]
-		struct Saved {
-			/// [`Settings::renderer`].
-			renderer: Renderer,
-		}
-		saved::<Saved>().renderer
+	pub fn saved_gpu() -> SavedGpu {
+		saved()
 	}
 
 	/// The saved [`Settings::crash_reports`] alone, or the default: what a

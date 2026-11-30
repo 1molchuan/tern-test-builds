@@ -1,8 +1,9 @@
 //! Which device Tern's windows draw with, and the GPUs that hung while
 //! they did.
 //!
-//! [`choice`] runs as the window's device opens (`#[app(gpu_choice)]`): the
-//! Renderer setting ([`Renderer`]) picks it, and on Automatic, Tern draws
+//! [`options`] runs as the window's device opens (`#[app(gpu_options)]`):
+//! the Renderer setting ([`Renderer`]) picks it, the OpenGL ES one
+//! ([`Settings::opengl`]) its API, and on Automatic, Tern draws
 //! without every GPU recorded as hung in the state directory ([`dir`];
 //! [`HungGpus`]), so a GPU whose driver hangs stays unused from the next
 //! start. Settings › Advanced › Rendering lists them and forgets them
@@ -10,7 +11,8 @@
 
 use std::path::{Path, PathBuf};
 
-use stencil_window::{GpuChoice, HungGpus};
+use stencil_ui::gfx::gpu::Api;
+use stencil_window::{GpuChoice, GpuOptions, HungGpus};
 
 use crate::settings::{Renderer, Settings};
 
@@ -19,11 +21,14 @@ pub fn dir() -> Option<PathBuf> {
 	crate::daemon::state_dir()
 }
 
-/// The device the window opens: [`choice_in`] for the saved Renderer
-/// setting and the state directory.
-pub fn choice() -> GpuChoice {
-	let choice = choice_in(Settings::saved_renderer(), dir().as_deref());
-	tracing::info!(?choice, "renderer");
+/// What the window's device opens with: [`choice_in`] for the saved Renderer
+/// setting and the state directory, drawing with OpenGL (ES) first when the
+/// OpenGL ES setting is on.
+pub fn options() -> GpuOptions {
+	let saved = Settings::saved_gpu();
+	let choice = choice_in(saved.renderer, dir().as_deref());
+	let prefer = saved.opengl.then_some(Api::OpenGlEs);
+	tracing::info!(?choice, ?prefer, "renderer");
 	// macOS keeps the pipelines of its apps itself; iOS keeps fewer for
 	// long enough.
 	#[cfg(any(windows, target_os = "linux", target_os = "android", target_os = "ios"))]
@@ -37,7 +42,7 @@ pub fn choice() -> GpuChoice {
 			tracing::info!(?set, "mesa rasterizes gl in software for the cpu renderer");
 		}
 	}
-	choice
+	GpuOptions { choice, prefer, ..GpuOptions::default() }
 }
 
 /// The folder in the cache directory the compiled shaders are kept in, a
@@ -84,7 +89,7 @@ fn shader_cache(root: &Path, version: &str) -> PathBuf {
 pub unsafe fn prepare_environment(window: bool, headless: bool) {
 	let cpu = match stencil_window::gpu_preference() {
 		Ok(Some(choice)) => (window || headless) && choice == GpuChoice::Cpu,
-		Ok(None) => window && Settings::saved_renderer() == Renderer::Cpu,
+		Ok(None) => window && Settings::saved_gpu().renderer == Renderer::Cpu,
 		// The device fails to open over it, saying why.
 		Err(_) => false,
 	};

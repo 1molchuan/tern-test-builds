@@ -28,20 +28,21 @@ impl std::error::Error for GpuEnvError {}
 
 /// The options a device opens with ([`stencil_ui::gfx::Gpu::with_options`]).
 ///
-/// `choice` unless `STENCIL_GPU` overrides it ([`gpu_preference`]), and
-/// the frame data layout `STENCIL_GPU_SPLIT` forces (`1`/`true` or
-/// `0`/`false`; anything else leaves it automatic).
+/// `app`'s ([`crate::App::gpu_options`]), its device unless `STENCIL_GPU`
+/// overrides it ([`gpu_preference`]), with the frame data layout
+/// `STENCIL_GPU_SPLIT` forces (`1`/`true` or `0`/`false`; anything else
+/// leaves it automatic).
 /// Called by the window's device boot and `stencil-harness`'s headless
 /// sessions, so both read the same variables the same way.
 ///
 /// # Errors
 ///
 /// [`GpuEnvError::Preference`] when `STENCIL_GPU` names no preference.
-pub fn gpu_options(choice: GpuChoice) -> Result<GpuOptions, GpuEnvError> {
+pub fn gpu_options(app: GpuOptions) -> Result<GpuOptions, GpuEnvError> {
 	Ok(GpuOptions {
-		choice:           gpu_preference()?.unwrap_or(choice),
+		choice: gpu_preference()?.unwrap_or(app.choice),
 		split_frame_data: forced("STENCIL_GPU_SPLIT"),
-		without:          None,
+		..app
 	})
 }
 

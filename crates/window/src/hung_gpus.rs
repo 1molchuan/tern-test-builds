@@ -3,7 +3,7 @@
 //!
 //! The record is `gpu.json` in a directory the app names (its state
 //! directory): `{"hung": ["<adapter name>", …]}`, oldest first. The app opens
-//! its next windows on [`HungGpus::auto`] (`#[app(gpu_choice)]`), the
+//! its next windows on [`HungGpus::auto`] (`#[app(gpu_options)]`), the
 //! system's pick without them, and a settings page may list them
 //! ([`HungGpus::names`]) and forget them ([`HungGpus::forget`]). The CPU
 //! renderer is never recorded. An unreadable file reads as empty and a

@@ -26,7 +26,7 @@ use super::Tern;
 	appearances = [false, true],
 	goldens = "goldens",
 	state = Tern::state,
-	gpu_choice = crate::gpu::choice,
+	gpu_options = crate::gpu::options,
 	extensions = [
 		stencil_chrome::Chrome,
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]

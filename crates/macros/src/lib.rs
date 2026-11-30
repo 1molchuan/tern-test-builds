@@ -64,7 +64,7 @@ mod ui;
 /// `companions`, `control_sources`); its crate then depends on
 /// `stencil-harness` (natively: the harness, `main` and the packaging,
 /// launch and inspection keys `icon`, `bundle`, `web_views`, `value_flags`,
-/// `single_instance`, `argv`, `state` and `gpu_choice` compile on native
+/// `single_instance`, `argv`, `state` and `gpu_options` compile on native
 /// targets only, so what they name may be native-only).
 ///
 /// On wasm32 it emits the page's `mount(canvas, args)` instead of `main`
@@ -77,8 +77,9 @@ mod ui;
 /// `Mode::Window`.
 ///
 /// Keys: `name` (binary name) and `window` (`fn() -> WindowOptions`) are
-/// required; `value_flags`, `argv`, `state`, `gpu_choice` (functions;
-/// `gpu_choice` a `fn() -> GpuChoice` picking the window's device) and
+/// required; `value_flags`, `argv`, `state`, `gpu_options` (functions;
+/// `gpu_options` a `fn() -> GpuOptions` picking the window's device and
+/// API) and
 /// `trace` (a `fn(TraceConfig<'_>) -> TraceConfig<'_>`: the app's
 /// diagnostics identity, `App::trace`) override the `App` defaults; `world`
 /// (its `stencil_harness::scenario::World` commands, default

@@ -1027,8 +1027,9 @@ fn cpu_missing_hint() -> std::borrow::Cow<'static, str> {
 	stencil_i18n::tr!("prefs.pages.cpu_missing")
 }
 
-/// Rendering: what draws the windows from the next start (desktop), the
-/// adapter the window draws with now (warning when it fell back to a CPU
+/// Rendering: what draws the windows from the next start (desktop; on
+/// Android whether OpenGL ES does), the adapter the window draws with now
+/// (warning when it fell back to a CPU
 /// rasterizer, or when the CPU renderer asked for is missing) and the GPUs
 /// that hung, then anti-aliasing, MSAA, frame rate, vsync and
 /// frame queueing ([`settings::Settings::render_options`]), applied from the
@@ -1038,6 +1039,15 @@ fn rendering(app: &mut Tern) {
 	let sec = section(app, &stencil_i18n::tr!("prefs.pages.rendering"));
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	renderer(app, sec);
+	#[cfg(target_os = "android")]
+	switch(
+		app,
+		sec,
+		"OpenGL ES",
+		&stencil_i18n::tr!("prefs.pages.draws_with_opengl_es_instead_of_vulkan"),
+		|s| s.opengl,
+		|s, v| s.opengl = v,
+	);
 	if let Some(gpu) = super::gpu(app).cloned() {
 		// The CPU renderer the Renderer setting chose is no fallback.
 		let fallback = gpu.software && !gpu.cpu;

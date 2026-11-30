@@ -63,7 +63,9 @@
 //! Windows: only theirs draw, with none of these driver defaults, though
 //! hardware still beats software among them (`STENCIL_GPU_API=vulkan` on
 //! Windows draws with Vulkan, `gl` with OpenGL; `d3d11`, or no variable,
-//! keeps Direct3D 11). [`GpuChoice`] picks the GPU, not its API. The log
+//! keeps Direct3D 11). [`GpuChoice`] picks the GPU, not its API;
+//! [`GpuOptions::prefer`] puts an app's API first, the others staying next in
+//! line. The log
 //! names the adapter, its API and why it was chosen,
 //! at info level.
 
@@ -220,6 +222,12 @@ impl Default for GpuChoice {
 pub struct GpuOptions {
 	/// Which device draws.
 	pub choice:           GpuChoice,
+	/// The graphics API to draw with where it runs (an app's setting, such
+	/// as Tern's OpenGL ES switch on Android): among the adapters of one
+	/// kind of GPU its own come first, with no driver defaults, and the
+	/// others stay next in line for when its device fails. `STENCIL_GPU_API`
+	/// overrides it; Metal and the browser draw with their own.
+	pub prefer:           Option<gpu::Api>,
 	/// Per-frame arrays in a buffer per binding (`Some(true)`) or packed
 	/// together (`Some(false)`); `None` splits them on `VMware`'s SVGA 3D
 	/// adapter only, whose driver misreads bindings at nonzero offsets.
@@ -324,6 +332,8 @@ struct Candidate {
 enum Reason {
 	/// The best adapter among the APIs `STENCIL_GPU_API` names.
 	Forced,
+	/// The best adapter of the API the app prefers ([`GpuOptions::prefer`]).
+	Preferred,
 	/// The best hardware adapter.
 	Hardware,
 	/// GL rather than Vulkan on an Intel integrated GPU (Linux).
@@ -351,6 +361,7 @@ impl std::fmt::Display for Reason {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.write_str(match self {
 			Self::Forced => "STENCIL_GPU_API names its api",
+			Self::Preferred => "the app prefers its graphics api",
 			Self::Hardware => "the preferred hardware adapter",
 			Self::IntelGl => "Intel integrated GPUs draw with OpenGL on Linux",
 			Self::IntelNoGl => "Intel integrated GPU without an OpenGL adapter",
@@ -451,6 +462,11 @@ fn named_apis() -> Option<Apis> {
 async fn pick(
 	desc: gpu::InstanceDesc,
 	choice: GpuChoice,
+	#[cfg_attr(
+		any(target_os = "macos", wasm),
+		expect(unused_variables, reason = "Metal and WebGPU draw with their own API")
+	)]
+	prefer: Option<gpu::Api>,
 	without: Option<gpu::Api>,
 ) -> Result<Picked, Error> {
 	// `STENCIL_GPU_API=vulkan,gl` (a comma list) picks the APIs outright, in
@@ -507,6 +523,7 @@ async fn pick(
 	let (first, rest, cpu) = {
 		let policy = Policy {
 			forced,
+			prefer,
 			low_power: choice == GpuChoice::Integrated,
 			linux: cfg!(target_os = "linux"),
 		};
@@ -552,6 +569,9 @@ struct Policy {
 	/// `STENCIL_GPU_API`'s APIs: only theirs count, in its order, without
 	/// driver defaults.
 	forced:    Option<Apis>,
+	/// The API the app prefers ([`GpuOptions::prefer`]): first among each
+	/// kind of GPU's adapters, without driver defaults; `forced` overrides it.
+	prefer:    Option<gpu::Api>,
 	/// Integrated GPUs before discrete ones ([`GpuChoice::Integrated`]).
 	low_power: bool,
 	/// Linux's driver defaults: GL for Intel integrated GPUs and for NVK on
@@ -567,7 +587,7 @@ struct Policy {
 /// and virtual ones; ties go to the system's own API (Direct3D, Metal),
 /// then Vulkan, then GL, then the order given. With `policy.forced`
 /// (`STENCIL_GPU_API`) only adapters of its APIs count, and ties go to them
-/// in its order.
+/// in its order; else with `policy.prefer` ties go to its API first.
 /// Otherwise, with `policy.linux`, a first Vulkan adapter on an Intel
 /// integrated GPU gives way to the first hardware GL adapter of an Intel
 /// GPU, and NVK on a Kepler GPU to the first hardware GL adapter; Vulkan
@@ -584,17 +604,27 @@ fn rank(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
 		.collect();
 	order.sort_by_key(|&at| {
 		let info = &adapters[at];
-		let api = policy
-			.forced
-			.map_or_else(|| api_order(info.api), |forced| forced.place(info.api));
+		let preferred = |api| policy.prefer.is_some_and(|prefer| same_api(api, prefer));
+		let api = match policy.forced {
+			Some(forced) => forced.place(info.api),
+			None if preferred(info.api) => 0,
+			None => api_order(info.api) + 1,
+		};
 		(!hardware(info), device_order(info.kind, policy.low_power), api)
 	});
 	let Some(&top) = order.first() else {
 		return Vec::new();
 	};
 	let top = &adapters[top];
-	let vulkan =
-		policy.forced.is_none() && policy.linux && top.api == gpu::Api::Vulkan && hardware(top);
+	let preferred = policy.forced.is_none()
+		&& policy
+			.prefer
+			.is_some_and(|prefer| same_api(top.api, prefer));
+	let vulkan = policy.forced.is_none()
+		&& policy.prefer.is_none()
+		&& policy.linux
+		&& top.api == gpu::Api::Vulkan
+		&& hardware(top);
 	let gl = |intel: bool| {
 		order.iter().position(|&at| {
 			let info = &adapters[at];
@@ -608,6 +638,8 @@ fn rank(adapters: &[gpu::AdapterInfo], policy: Policy) -> Vec<(usize, Reason)> {
 		gl(false).map_or((None, Reason::NvkNoGl), |at| (Some(at), Reason::NvkKepler))
 	} else if policy.forced.is_some() {
 		(None, Reason::Forced)
+	} else if preferred {
+		(None, Reason::Preferred)
 	} else if hardware(top) {
 		(None, Reason::Hardware)
 	} else {
@@ -948,8 +980,8 @@ impl Gpu {
 		)
 	)]
 	async fn open_with(desc: gpu::InstanceDesc, options: GpuOptions) -> Result<Self, Error> {
-		let GpuOptions { choice, split_frame_data, without } = options;
-		let Picked { first, rest, cpu, cpu_missing } = pick(desc, choice, without).await?;
+		let GpuOptions { choice, prefer, split_frame_data, without } = options;
+		let Picked { first, rest, cpu, cpu_missing } = pick(desc, choice, prefer, without).await?;
 		let mut rest = rest.into_iter();
 		let mut candidate = first;
 		let device = loop {
@@ -1105,13 +1137,14 @@ mod tests {
 		gpu::{
 			AdapterInfo,
 			AdapterKind::{self, Cpu, Discrete, Integrated, Other},
-			Api::{self, Direct3D11, OpenGl, Vulkan},
+			Api::{self, Direct3D11, OpenGl, OpenGlEs, Vulkan},
 		},
 		is_nvk_kepler, is_software, rank,
 	};
 
 	/// Linux's defaults with no `STENCIL_GPU_API`, asking for high performance.
-	const LINUX: Policy = Policy { forced: None, low_power: false, linux: true };
+	const LINUX: Policy =
+		Policy { forced: None, prefer: None, low_power: false, linux: true };
 
 	/// What an adapter reports, as [`rank`] reads it.
 	fn adapter(api: Api, kind: AdapterKind, vendor: u32, name: &str) -> AdapterInfo {
@@ -1137,6 +1170,31 @@ mod tests {
 	/// Mesa's software rasterizer on `api`.
 	fn mesa_software(api: Api) -> AdapterInfo {
 		adapter(api, Cpu, 0x1_0005, "llvmpipe (LLVM 17.0.6, 256 bits)")
+	}
+
+	#[test]
+	fn a_preferred_api_draws_first_and_the_other_stays_next_in_line() {
+		// A phone's GPU under both APIs (Tern's OpenGL ES switch on Android).
+		let mali = [
+			adapter(Vulkan, Integrated, 0x13b5, "Mali-G710"),
+			adapter(OpenGlEs, Integrated, 0x13b5, "Mali-G710"),
+		];
+		let android = Policy { linux: false, ..LINUX };
+		assert_eq!(rank(&mali, android), [(0, Reason::Hardware), (1, Reason::Fallback)]);
+		let gl = Policy { prefer: Some(OpenGl), ..android };
+		assert_eq!(rank(&mali, gl), [(1, Reason::Preferred), (0, Reason::Fallback)]);
+		// `STENCIL_GPU_API` overrides it.
+		let forced = Policy { forced: Apis::named("vulkan"), ..gl };
+		assert_eq!(rank(&mali, forced), [(0, Reason::Forced)]);
+		// Preferred, Vulkan keeps its place over Linux's GL default for Intel.
+		let vulkan = Policy { prefer: Some(Vulkan), ..LINUX };
+		assert_eq!(rank(&iris(), vulkan), [(0, Reason::Preferred), (1, Reason::Fallback)]);
+		// The preference orders one kind of GPU's adapters, not the GPUs.
+		let dual = [
+			adapter(Vulkan, Discrete, 0x10de, "NVIDIA GeForce RTX 3060"),
+			adapter(OpenGl, Integrated, INTEL, "Mesa Intel(R) UHD Graphics 630"),
+		];
+		assert_eq!(rank(&dual, gl)[0], (0, Reason::Hardware));
 	}
 
 	#[test]
