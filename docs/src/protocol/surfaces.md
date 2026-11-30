@@ -381,7 +381,7 @@ What the user does arrives as actions on the `omp.tray` node
 | `tray.thread` | a card's `ref` | The card's own buttons that say so (Log, Output, Result). |
 | `agent.steer` | a card's `ref` | Steer… in the menu of an agent under way. |
 | `tray.stop` | a card's `ref` | Stop turn (an agent) or Cancel (a job) in the menu of a card that is queued or runs. |
-| `tray.kill` | a card's `ref` | Kill… in an agent's menu, pressed a second time within 3 s: the first press draws "Kill? Press again" over the card, which is the second press too. |
+| `tray.kill` | a card's `ref` | Kill in an agent's menu, pressed a second time within 3 s: the first press draws "Kill? Press again" over the card, which is the second press too. |
 | `tray.dismiss` | a card's `ref` | Dismiss in the menu of a card that settled. |
 | `fleet.tape` | `on` | The Tape button. |
 | `agents.open` | | A tap on the phone's chip. Nothing else in the tray opens the hub. |

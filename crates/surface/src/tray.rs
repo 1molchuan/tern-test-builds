@@ -89,7 +89,7 @@
 //! while hovered or selected. A card's menu (a secondary press,
 //! [`Output::Menu`] on the tray node) offers Open chat (`tray.open`, the
 //! agent's transcript), Steer… for an agent under way
-//! (`agent.steer`), Stop turn or Cancel while it is live (`tray.stop`), Kill…
+//! (`agent.steer`), Stop turn or Cancel while it is live (`tray.stop`), Kill
 //! for an agent (`tray.kill`) and Dismiss once it settled (`tray.dismiss`); the
 //! done card has none. Kill takes a second press within [`KILL_MS`]: the first
 //! draws `button.sf-deco.sf-tray-kill` ("Kill? Press again") over the card's
@@ -273,7 +273,7 @@ pub const CARDS_IN_MS: f64 = 250.0;
 /// How long (ms) it must have been quiet before the cards fold to dots: a
 /// quick finish and a new start never flap them.
 pub const CARDS_OUT_MS: f64 = 900.0;
-/// How long (ms) Kill… waits for its second press.
+/// How long (ms) Kill waits for its second press.
 pub const KILL_MS: f64 = 3000.0;
 /// How far (px) the row may scroll under a press before it clicks nothing.
 const PRESS_SLIP: f32 = 3.0;
@@ -425,7 +425,7 @@ pub struct Tray {
 	dom:         Option<Dom>,
 	/// The cards, in the document's order.
 	cards:       Vec<Card>,
-	/// Kill… pressed once, waiting for its second press ([`KILL_MS`]).
+	/// Kill pressed once, waiting for its second press ([`KILL_MS`]).
 	kill:        Option<Kill>,
 	/// The row's scroll when a press in it began, while it lasts.
 	press:       Option<f32>,
@@ -521,7 +521,7 @@ pub struct Tray {
 	briefed:     Vec<String>,
 }
 
-/// Kill… pressed once ([`arm_kill`]).
+/// Kill pressed once ([`arm_kill`]).
 struct Kill {
 	/// The card's ref.
 	r#ref: String,
@@ -540,7 +540,7 @@ enum Ask {
 	Open(String),
 	/// `fleet.tape=on`.
 	Tape,
-	/// `tray.kill`: Kill…'s second press.
+	/// `tray.kill`: Kill's second press.
 	Kill(String),
 }
 
@@ -1132,7 +1132,7 @@ fn counts<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	ui.set_attr(el, "title", said.join(" · "));
 }
 
-/// Kill… on card `r`: its first press waits [`KILL_MS`] for a second, the
+/// Kill on card `r`: its first press waits [`KILL_MS`] for a second, the
 /// card saying so ("Kill? Press again", which sends it too); the second
 /// sends `tray.kill`. Whether this press was the second.
 fn arm_kill<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, r: &str) -> bool {
@@ -1161,7 +1161,7 @@ fn arm_kill<A: 'static>(ui: &mut Ui<A>, t: &mut Tray, r: &str) -> bool {
 	false
 }
 
-/// Ends Kill…'s wait for a second press.
+/// Ends Kill's wait for a second press.
 fn disarm<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 	let Some(k) = t.kill.take() else { return };
 	if let Some(card) = ui.parent(k.el) {
@@ -1171,7 +1171,7 @@ fn disarm<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 }
 
 /// The tray's own act on its node or a card's (a menu's choice,
-/// [`View::menu_chosen`]): Kill…'s first press, which waits for a second.
+/// [`View::menu_chosen`]): Kill's first press, which waits for a second.
 /// Whether it took `act`.
 ///
 /// [`View::menu_chosen`]: crate::View::menu_chosen
@@ -1332,7 +1332,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	// A card's menu (a secondary press, a finger's long press): its actions,
 	// with or without a closer look.
 	// Ahead of a card's own (omp's `actions.menu`): this one says the same
-	// and more, and guards Kill….
+	// and more, and guards Kill.
 	for part in [strip, float] {
 		let key = id.to_owned();
 		cx.on_capture(part, EventKind::PointerDown, move |st, ui, ev| {
@@ -3057,7 +3057,7 @@ pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64>
 			due(Some(at));
 		}
 	}
-	// Kill… no longer waits for its second press.
+	// Kill no longer waits for its second press.
 	if let Some(until) = t.kill.as_ref().map(|k| k.until) {
 		if now >= until {
 			disarm(ui, t);

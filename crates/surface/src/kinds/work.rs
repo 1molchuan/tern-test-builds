@@ -44,7 +44,7 @@
 //! (the glyph becomes a pill with the state's word) over its children,
 //! omp's `omp.agent.tail` (`omp.agent.ev` rows by `state`), `.out` and
 //! `.acts` (buttons, each `[data-click]` with its click action's name, so
-//! the sheet puts Fold in the head and Kill… at the end). Kill… asks to be
+//! the sheet puts Fold in the head and Kill at the end). Kill asks to be
 //! pressed again within [`KILL_GUARD_MS`] before its action goes
 //! (`.armed[data-confirm]`). A bumped `reveal` asks the host to scroll the
 //! row into view ([`Output::Reveal`]) and focuses it; Escape there folds
@@ -678,7 +678,7 @@ struct Agent {
 const AGENT_STATUSES: &[&str] =
 	&["pending", "running", "done", "failed", "aborted", "idle", "parked"];
 
-/// How long a first press on an unfolded agent's Kill… waits for the
+/// How long a first press on an unfolded agent's Kill waits for the
 /// second that kills (ms).
 pub const KILL_GUARD_MS: f64 = 3000.0;
 
@@ -830,7 +830,7 @@ pub fn thread_focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
 	})
 }
 
-/// A click on Kill… inside `agent` (not a nested agent's): the first arms
+/// A click on Kill inside `agent` (not a nested agent's): the first arms
 /// it ("Kill? press again", [`KILL_GUARD_MS`]) and goes no further; a
 /// second while armed lets the click through to the button's action.
 fn guard_kill<A: HasUi>(ui: &mut Ui<A>, agent: NodeId, ev: &mut stencil_ui::Event) {
@@ -868,7 +868,7 @@ fn guard_kill<A: HasUi>(ui: &mut Ui<A>, agent: NodeId, ev: &mut stencil_ui::Even
 	});
 }
 
-/// Takes the second-press ask off Kill….
+/// Takes the second-press ask off Kill.
 fn disarm<A: 'static>(ui: &mut Ui<A>, button: NodeId) {
 	ui.remove_attr(button, "data-armed");
 	ui.remove_attr(button, "data-confirm");

@@ -1,6 +1,6 @@
 //! The fleet in the transcript: mention chips in prose that unfold an
 //! item's thread, and an unfolded agent's thread (its reveal, Escape to fold
-//! and the guarded Kill…).
+//! and the guarded Kill).
 
 use serde_json::{Value, json};
 use stencil_surface::Output;
@@ -97,9 +97,9 @@ fn agent(props: Value, open: bool) -> Value {
 	}
 	let kids = if open {
 		json!([{"id": "a.acts", "k": "row", "p": {"role": "omp.agent.acts"}, "c": [
-			{"id": "a.steer", "k": "button", "p": {"text": "Steer", "variant": "primary",
-				"actions": {"click": "agent.steer=UxDialogs"}}},
-			{"id": "a.kill", "k": "button", "p": {"text": "Kill…",
+			{"id": "a.view", "k": "button", "p": {"text": "View", "variant": "primary",
+				"actions": {"click": "tray.open=UxDialogs"}}},
+			{"id": "a.kill", "k": "button", "p": {"text": "Kill",
 				"actions": {"click": "tray.kill=UxDialogs"}}},
 			{"id": "a.fold", "k": "button", "p": {"text": "Fold",
 				"actions": {"click": "agent.fold=UxDialogs"}}},
@@ -182,7 +182,7 @@ fn kill_in_a_thread_goes_only_on_a_second_press_within_three_seconds() {
 	let mut p = task();
 	unfold(&mut p, 1);
 	let _ = sent(&mut p);
-	let kill = p.el("a.kill").expect("Kill…");
+	let kill = p.el("a.kill").expect("Kill");
 	assert_eq!(
 		p.app
 			.ui
