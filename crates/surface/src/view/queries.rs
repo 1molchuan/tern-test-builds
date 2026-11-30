@@ -208,9 +208,9 @@ impl View {
 	}
 
 	/// Opens the way into the session's agents: omp's agent hub, as a click
-	/// on the HUD's agents segment does, on the next sync, or on a tray host
-	/// (whose tray opens no hub) the list a hold on the composer raises;
-	/// false while omp shows neither.
+	/// on the HUD's agents segment does, on the next sync, or, when omp's
+	/// tray opens none (an older omp's), the list a hold on the composer
+	/// raises; false while omp shows neither.
 	pub fn open_hub<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
 		crate::agents::open(&mut self.st.borrow_mut(), ui)
 	}
@@ -226,9 +226,9 @@ impl View {
 		true
 	}
 
-	/// Kills subagent `agent`: on a tray host through the tray's card, else
-	/// by opening the agent hub, which runs its Kill on that agent as it
-	/// draws; false while omp shows no hub.
+	/// Kills subagent `agent`: by opening the agent hub, which runs its Kill
+	/// on that agent as it draws, or through the card of a tray that opens
+	/// none; false while omp shows no hub.
 	pub fn kill(&mut self, agent: &str) -> bool {
 		crate::agents::kill(&mut self.st.borrow_mut(), agent)
 	}

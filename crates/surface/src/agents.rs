@@ -10,12 +10,12 @@
 //!   then the hub and, while a turn runs, Stop ([`list`]): the menu rises out
 //!   of the composer (`from` of [`Output::Menu`]), so a tap on the composer
 //!   types and a hold goes to an agent. The hub opens on the click of the HUD's
-//!   agents segment (the `omp.hud.seg` whose click is `agents.open`). A host
-//!   with the `tray` feature gets omp's tray (`omp.tray`, [`crate::tray`])
-//!   instead, which opens no hub: there the hold lists every agent, All
-//!   agents raises that list ([`open`]) and Kill goes through the tray's card
-//!   action ([`kill`]). Neither shows on the phone: the segment gives way
-//!   (`.ag-seg`), as the tray does.
+//!   agents segment (the `omp.hud.seg` whose click is `agents.open`), or on a
+//!   host with the `tray` feature of omp's tray (`omp.tray`, [`crate::tray`])
+//!   when it says it opens one (`hub`). An older omp's tray opens none: there
+//!   the hold lists every agent, All agents raises that list ([`open`]) and
+//!   Kill goes through the tray's card action ([`kill`]). Neither shows on the
+//!   phone: the segment gives way (`.ag-seg`), as the tray does.
 //! - The folded composer's caption says who a message goes to: the agent omp
 //!   shows, else the program ([`addressee`]).
 //! - [`viewing`] tells the host which agent omp shows, for its title.
@@ -59,9 +59,13 @@ pub(crate) struct Agents {
 	/// The node whose click opens the hub: the HUD's agents segment, else
 	/// omp's tray.
 	hub:      Option<String>,
-	/// `hub` is omp's tray, which opens no hub: the phone lists the agents
-	/// itself ([`open`]) and kills through the tray's cards ([`kill`]).
+	/// `hub` is omp's tray, which stays in the dock without agents: the
+	/// session's agents say whether there is a way in ([`Agents::has_hub`]).
 	tray:     bool,
+	/// `hub` is a tray that opens no hub (it carries no `hub`, from before
+	/// omp opened one there): the phone lists the agents itself ([`open`])
+	/// and kills through the tray's cards ([`kill`]).
+	lists:    bool,
 	/// A turn runs (the composer's `pending` tone): Stop is offered.
 	running:  bool,
 	/// The host is a phone: holding the composer lists the agents.
@@ -210,10 +214,11 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 	let dock = doc.get("dock");
 	let seg = dock
 		.and_then(|d| first(doc, d, |n| role(n) == Some("omp.hud.seg") && click(n) == Some(HUB_ACT)));
-	// omp's tray takes `agents.open` as its pill's segment did.
+	// omp's tray takes `agents.open` as its pill's segment did, once it says so.
 	let tray = dock.and_then(|d| doc.children(d).find(|n| crate::tray::is_tray(n)));
 	ag.hub = seg.or(tray).map(|n| n.id().to_owned());
 	ag.tray = seg.is_none() && tray.is_some();
+	ag.lists = ag.tray && tray.is_some_and(|t| !Props(t.props()).flag("hub"));
 	if phone && let Some(main) = doc.get("main") {
 		let stamp = main.subtree();
 		if ag.roster.0 != Some(stamp) {
@@ -292,9 +297,9 @@ pub(crate) fn agent_id(name: &str) -> String {
 /// a phone whose session has agents: the agents to jump to, the main session
 /// first while omp shows one of them and running ones before the rest, at
 /// most [`LISTED`], then the hub and, while a turn runs, Stop; the menu rises
-/// out of `from` (a medium impact as it lifts). On a tray host, which opens no
-/// hub, it lists every agent. False elsewhere, while omp shows no hub, and on
-/// a tray host with nothing to list.
+/// out of `from` (a medium impact as it lifts). On a tray that opens no hub
+/// (an older omp's) it lists every agent. False elsewhere, while omp shows no
+/// hub, and on a tray host with nothing to list.
 pub(crate) fn list(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 	if !menu(st, from, x, y) {
 		return false;
@@ -319,7 +324,7 @@ fn menu(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 	}
 	// A stable sort: each group keeps the order the session named them in.
 	agents.sort_by_key(|a| !matches!(a.status.as_str(), "running" | "pending"));
-	let shown = if ag.tray { agents.len() } else { LISTED };
+	let shown = if ag.lists { agents.len() } else { LISTED };
 	let mut items: Vec<MenuItem> = Vec::with_capacity(agents.len().min(shown) + 5);
 	items.push(MenuItem {
 		row: MenuRow::Header,
@@ -340,7 +345,7 @@ fn menu(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 		});
 	}
 	let stop = ag.running && agents.iter().any(|a| a.status == "running");
-	if !ag.tray {
+	if !ag.lists {
 		items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
 		let all = if agents.len() > LISTED {
 			tr!("agents.all_agents", count = agents.len())
@@ -367,15 +372,15 @@ fn menu(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 
 /// Opens the way into the session's agents (the phone's All agents, its
 /// agent pill): omp's hub on the next sync, as a click on the HUD's agents
-/// segment does, or on a tray host, whose tray opens none, the list the
-/// composer's hold raises ([`list`]), rising out of the composer. False while
-/// omp shows neither.
+/// segment does, or, when omp's tray opens none (an older omp's), the list
+/// the composer's hold raises ([`list`]), rising out of the composer. False
+/// while omp shows neither.
 pub(crate) fn open<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
 	let ag = &st.chrome.agents;
 	let Some(hub) = ag.hub.clone() else {
 		return false;
 	};
-	if !ag.tray {
+	if !ag.lists {
 		queue_act(st, &hub, None, HUB_ACT, Modifiers::default());
 		return true;
 	}
@@ -386,14 +391,14 @@ pub(crate) fn open<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
 	menu(st, from, r.center().x, r.y)
 }
 
-/// Kills subagent `agent`: on a tray host through the tray's card action,
-/// else by opening the hub, which runs its Kill on that agent as it draws
-/// ([`picker`]). False while omp shows no hub.
+/// Kills subagent `agent`: by opening the hub, which runs its Kill on that
+/// agent as it draws ([`picker`]), or through the card action of a tray that
+/// opens no hub. False while omp shows no hub.
 pub(crate) fn kill(st: &mut State, agent: &str) -> bool {
 	let Some(hub) = st.chrome.agents.hub.clone() else {
 		return false;
 	};
-	if st.chrome.agents.tray {
+	if st.chrome.agents.lists {
 		st.event(json!({ "ev": "action", "id": hub, "act": "tray.kill", "value": agent_id(agent) }));
 	} else {
 		queue_act(st, &hub, None, HUB_ACT, Modifiers::default());

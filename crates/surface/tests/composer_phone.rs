@@ -32,8 +32,16 @@ fn phone(extra: Vec<Value>) -> Pane {
 	p
 }
 
-/// omp's tray with a card per agent in `agents` (id, status).
+/// omp's tray with a card per agent in `agents` (id, status), which opens the
+/// hub on `agents.open` (`hub`).
 fn tray(agents: &[(&str, &str)]) -> Value {
+	let mut node = old_tray(agents);
+	node["p"]["hub"] = json!(true);
+	node
+}
+
+/// [`tray`] as an omp from before its tray opened the hub sends it.
+fn old_tray(agents: &[(&str, &str)]) -> Value {
 	let cards: Vec<Value> = agents
 		.iter()
 		.map(|(id, status)| {
@@ -132,39 +140,49 @@ fn holding_the_composer_lists_the_agents_running_first_on_a_menu_rising_out_of_i
 	assert!(!paste, "a hold that lists the agents is no Paste");
 	assert_eq!(held.from, Some(composer), "it rises out of the composer");
 	assert_eq!(listed(&held), ["a", "c", "b", "d"], "running ones first");
-	assert!(
-		!held.acts.iter().any(|a| a == "agents.open"),
-		"omp's tray opens no hub: no All agents… that does nothing"
-	);
+	assert_eq!(held.node, "tray", "All agents… opens the hub through the tray");
+	assert!(held.acts.iter().any(|a| a == "agents.open"));
 }
 
 #[test]
-fn on_a_tray_host_the_hold_lists_every_agent() {
+fn the_hold_lists_six_agents_and_leaves_the_rest_to_the_hub() {
 	let ids = ["x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8"];
 	let agents: Vec<(&str, &str)> = ids.iter().map(|id| (*id, "done")).collect();
 	let mut p = phone(vec![tray(&agents)]);
-	let held = hold(&mut p).0.expect("a menu");
-	assert_eq!(listed(&held), ids);
-}
-
-#[test]
-fn with_a_hub_the_hold_lists_six_agents_and_leaves_the_rest_to_it() {
-	let ids = ["x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8"];
-	let mut p = phone(vec![pill()]);
-	let cards: Vec<Value> = ids
-		.iter()
-		.map(|id| json!({"id": id, "k": "agent", "p": {"name": id, "status": "done"}}))
-		.collect();
-	p.frame(json!([["add", "task", "main", null, {"id": "task", "k": "col", "c": cards}]]));
-	p.sync();
 	let held = hold(&mut p).0.expect("a menu");
 	assert_eq!(listed(&held), ids[..6]);
 	assert!(held.acts.iter().any(|a| a == "agents.open"));
 }
 
 #[test]
-fn on_a_tray_host_all_agents_raises_the_list_out_of_the_composer() {
-	let mut p = phone(vec![tray(&[("a", "running"), ("b", "done")])]);
+fn all_agents_opens_omps_hub_through_its_tray() {
+	let mut p = phone(vec![tray(&[("a", "running")])]);
+	p.view.take();
+	assert!(p.view.open_hub(&mut p.app.ui));
+	p.sync();
+	let opened = p.view.take().into_iter().any(|o| match o {
+		Output::Event(e) => e["id"] == "tray" && e["act"] == "agents.open",
+		_ => false,
+	});
+	assert!(opened);
+}
+
+#[test]
+fn an_older_omps_tray_opens_no_hub_so_the_hold_lists_every_agent() {
+	let ids = ["x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8"];
+	let agents: Vec<(&str, &str)> = ids.iter().map(|id| (*id, "done")).collect();
+	let mut p = phone(vec![old_tray(&agents)]);
+	let held = hold(&mut p).0.expect("a menu");
+	assert_eq!(listed(&held), ids);
+	assert!(
+		!held.acts.iter().any(|a| a == "agents.open"),
+		"no All agents… that would do nothing"
+	);
+}
+
+#[test]
+fn on_an_older_omps_tray_all_agents_raises_the_list_out_of_the_composer() {
+	let mut p = phone(vec![old_tray(&[("a", "running"), ("b", "done")])]);
 	let composer = p.el("n").expect("composer drawn");
 	p.view.take();
 	assert!(p.view.has_hub());
@@ -180,8 +198,8 @@ fn on_a_tray_host_all_agents_raises_the_list_out_of_the_composer() {
 }
 
 #[test]
-fn on_a_tray_host_kill_goes_through_the_trays_card() {
-	let mut p = phone(vec![tray(&[("a", "running")])]);
+fn on_an_older_omps_tray_kill_goes_through_the_agents_card() {
+	let mut p = phone(vec![old_tray(&[("a", "running")])]);
 	p.view.take();
 	assert!(p.view.kill("a"));
 	let killed = p.view.take().into_iter().any(|o| match o {
