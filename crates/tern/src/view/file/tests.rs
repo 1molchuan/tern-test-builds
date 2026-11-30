@@ -17,16 +17,129 @@ use crate::{
 };
 
 #[test]
-fn rooted_markdown_images_resolve_from_the_repository_root() {
+fn markdown_images_resolve_against_the_file() {
 	let tmp = tempfile::tempdir().expect("a temporary folder");
 	let repo = tmp.path().join("repo");
 	std::fs::create_dir_all(repo.join(".git")).expect("a repository");
 	std::fs::create_dir_all(repo.join("docs")).expect("a folder in it");
+	std::fs::create_dir_all(repo.join("img")).expect("an image folder");
+	std::fs::write(repo.join("img/a.png"), b"png").expect("an image");
+	let shot = tmp.path().join("shot.png");
+	std::fs::write(&shot, b"png").expect("an image outside the repository");
 	let readme = FileRef { host: LOCAL, path: repo.join("docs/README.md") };
+	// `/`-rooted: the repository's, as GitHub reads it, when it is there.
 	assert_eq!(asset_path(&readme, "/img/a.png"), repo.join("img/a.png"));
+	// Else the file system's: an absolute path written in a repository.
+	assert_eq!(asset_path(&readme, &shot.to_string_lossy()), shot);
 	assert_eq!(asset_path(&readme, "b.png"), repo.join("docs/b.png"));
+	assert_eq!(asset_path(&readme, "./pics/my%20b.png?raw=1"), repo.join("docs/pics/my b.png"));
+	assert_eq!(asset_path(&readme, "../img/a.png#gh-dark-mode-only"), repo.join("img/a.png"));
+	let url = format!("file://{}", shot.to_string_lossy().replace(' ', "%20"));
+	assert_eq!(asset_path(&readme, &url), shot);
 	let outside = FileRef { host: LOCAL, path: tmp.path().join("notes.md") };
 	assert_eq!(asset_path(&outside, "/img/a.png"), PathBuf::from("/img/a.png"));
+	assert_eq!(asset_path(&outside, "~/a.png"), crate::session::home_dir().join("a.png"));
+}
+
+/// A rendered Markdown file draws its images from disk through the file
+/// hub (relative, absolute, `file://`, `data:`), a wide one scaled to the
+/// column keeping its ratio, and a missing one as a chip with its alt text.
+#[test]
+fn a_rendered_markdown_file_shows_its_images() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let dir = dir.path().canonicalize().expect("canonical");
+	let png = |w: u32, h: u32| {
+		let mut bytes = Vec::new();
+		let pixel = stencil_color::Rgba8::new(40, 120, 220, 255);
+		let pixels = vec![pixel; (w * h) as usize];
+		stencil_image::encode_png(w, h, &pixels, &mut bytes).expect("encodes");
+		bytes
+	};
+	std::fs::create_dir_all(dir.join("img")).expect("a folder");
+	std::fs::write(dir.join("img/red box.png"), png(40, 30)).expect("an image");
+	std::fs::write(dir.join("wide.png"), png(4000, 400)).expect("a wide image");
+	let abs = dir.join("abs.png");
+	std::fs::write(&abs, png(20, 20)).expect("an image");
+	let data = {
+		use stencil_encoding::base64::{Engine as _, STANDARD};
+		STANDARD.encode(png(8, 8))
+	};
+	let text = format!(
+		"![relative](img/red%20box.png)\n\n![wide](./wide.png)\n\n![gone](nope.png)\n\n\
+		 ![absolute]({abs})\n\n![url](file://{abs})\n\n![inline](data:image/png;base64,{data})\n\n\
+		 <img src=\"img/red%20box.png\" alt=\"html\">\n",
+		abs = abs.display(),
+	);
+	let hub = hub();
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut app = Tern::new(Session::new(settings, dir.clone(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	app.files.client.in_process(LOCAL, &hub);
+	app.files.linked.push((LOCAL, None));
+	app.files.local = true;
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.render();
+	let file = file_in(&dir, "doc.md", &text);
+	open(&mut app, Open::new(file, Where::Default)).expect("a block");
+
+	fn images(ui: &Ui<Tern>, id: NodeId, out: &mut Vec<NodeId>) {
+		if ui.has_class(id, "md-img") {
+			out.push(id);
+		}
+		for &c in ui.children(id) {
+			images(ui, c, out);
+		}
+	}
+	let shown = |app: &Tern| {
+		let mut found = Vec::new();
+		images(&app.ui, app.ui.body(), &mut found);
+		found
+			.into_iter()
+			.map(|el| {
+				let alt = app
+					.ui
+					.attr(el, "aria-label")
+					.and_then(|a| a.text())
+					.map(|a| a.into_owned())
+					.unwrap_or_default();
+				let state = if app.ui.has_class(el, "framed") {
+					"drawn"
+				} else if app.ui.has_class(el, "missing") {
+					"missing"
+				} else {
+					"loading"
+				};
+				(alt, state)
+			})
+			.collect::<Vec<_>>()
+	};
+	let want = [
+		("relative", "drawn"),
+		("wide", "drawn"),
+		("gone", "missing"),
+		("absolute", "drawn"),
+		("url", "drawn"),
+		("inline", "drawn"),
+		("html", "drawn"),
+	]
+	.map(|(alt, state)| (alt.to_owned(), state));
+	until(&mut app, "the images to land", |app| shown(app) == want);
+
+	let mut found = Vec::new();
+	images(&app.ui, app.ui.body(), &mut found);
+	let wide = app.ui.rect(found[1]);
+	let column = app.ui.parent(found[1]).map(|p| app.ui.rect(p)).expect("its paragraph");
+	assert!(wide.w > 0.0 && wide.w <= column.w, "fits the column: {wide:?} in {column:?}");
+	assert!((wide.w / wide.h - 10.0).abs() < 0.2, "keeps its ratio: {wide:?}");
+	let gone = found[2];
+	let label: String = app
+		.ui
+		.children(gone)
+		.iter()
+		.filter(|&&c| app.ui.has_class(c, "md-img-alt"))
+		.map(|&c| app.ui.text_content(c))
+		.collect();
+	assert_eq!(label, "gone", "a missing image shows its alt text");
 }
 
 #[test]

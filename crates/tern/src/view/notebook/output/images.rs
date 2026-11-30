@@ -816,6 +816,15 @@ fn data_uri(uri: &str) -> Option<DataUri> {
 	}
 }
 
+/// A `data:` URI's (after `data:`) payload decoded, or why it has none.
+pub(crate) fn data_bytes(uri: &str) -> Result<Vec<u8>, String> {
+	match data_uri(uri) {
+		Some(DataUri::Base64(data)) => decode_forgiving(data.as_bytes()).map_err(|e| e.to_string()),
+		Some(DataUri::Bytes(bytes)) => Ok(bytes),
+		None => Err(String::from("a data: URI without a payload")),
+	}
+}
+
 /// `text` with `%XX` escapes decoded (invalid ones kept).
 pub fn percent_decode(text: &str) -> String {
 	if !text.contains('%') {

@@ -140,6 +140,12 @@ impl EditorHost for Tern {
 			web::start(self, id, path);
 			return;
 		}
+		// A `data:` URI carries its bytes.
+		if let Some(uri) = path.strip_prefix("data:") {
+			let bytes = crate::view::notebook::output::images::data_bytes(uri);
+			answer_asset(self, id, path, bytes.map(Arc::from));
+			return;
+		}
 		if crate::view::git::diff::media::owner(id).is_some()
 			&& crate::view::git::editor::hosts(self, id)
 		{
@@ -158,12 +164,7 @@ impl EditorHost for Tern {
 		let Some(base) = base else {
 			return;
 		};
-		// A local image's `?query` and `#fragment` (GitHub's
-		// `#gh-dark-mode-only`) name no part of its file; its `%XX` escapes
-		// are its name's.
-		let name = path.split(['#', '?']).next().unwrap_or(path);
-		let name = stencil_editor::file::percent_decode(name).unwrap_or_else(|| name.to_owned());
-		let file = FileRef { host: base.host, path: normalize(&asset_path(&base, &name)) };
+		let file = FileRef { host: base.host, path: asset_path(&base, path) };
 		fetch_asset(self, id, &file, path);
 	}
 

@@ -68,19 +68,28 @@ pub fn fetch_asset(app: &mut Tern, id: u64, file: &FileRef, path: &str) {
 	});
 }
 
-/// Where image `name` (as a Markdown file `base` names it, decoded) is:
-/// under the file's folder, or, `/`-rooted, under the root of the
-/// repository holding the file, as GitHub reads a README's (the
-/// filesystem's outside one, or for a file on another host).
-pub(super) fn asset_path(base: &FileRef, name: &str) -> PathBuf {
+/// Where image `src` (as a Markdown file `base` writes it) is on the file's
+/// host: a `file://` URL's path; `/`-rooted, under the root of the
+/// repository holding the file when it is there, as GitHub reads a
+/// README's, else that absolute path; `~/` under the home; otherwise under
+/// the file's folder. Its `?query` and `#fragment` (GitHub's
+/// `#gh-dark-mode-only`) name no part of its file; its `%XX` escapes are
+/// its name's.
+pub(super) fn asset_path(base: &FileRef, src: &str) -> PathBuf {
+	let src = src.split(['#', '?']).next().unwrap_or(src);
+	if let Some((path, ..)) = super::paths::file_url(src, base.host) {
+		return normalize(&path);
+	}
+	let name = stencil_editor::file::percent_decode(src).unwrap_or_else(|| src.to_owned());
 	let dir = base.dir();
 	if let Some(rest) = name.strip_prefix('/')
 		&& crate::session::hosts::on_this_machine(base.host)
 		&& let Some(root) = dir.ancestors().find(|d| d.join(".git").exists())
+		&& root.join(rest).exists()
 	{
-		return root.join(rest);
+		return normalize(&root.join(rest));
 	}
-	dir.join(name)
+	normalize(&super::paths::anchored(base.host, Path::new(&name), || dir))
 }
 
 /// Drops owner `key`'s reads under way (a surface media viewer's file, its
