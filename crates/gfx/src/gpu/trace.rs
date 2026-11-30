@@ -223,7 +223,9 @@ impl Device<Trace> for TraceDevice {
 	}
 
 	unsafe fn surface(&self, _: SurfaceTarget) -> Result<Handle, Error> {
-		Err(Error::CreateSurface(stencil_i18n::tr!("error.the_trace_backend_presents_nowhere").into_owned()))
+		Err(Error::CreateSurface(
+			stencil_i18n::tr!("error.the_trace_backend_presents_nowhere").into_owned(),
+		))
 	}
 }
 

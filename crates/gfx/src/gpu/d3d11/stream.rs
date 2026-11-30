@@ -182,9 +182,12 @@ impl backend::Stream for Stream {
 				// the rest of its last word; those bytes are undefined.
 				let end = len.next_multiple_of(4);
 				if end > upload.len() {
-					upload
-						.try_reserve(end - upload.len())
-						.map_err(|_| Error::OutOfMemory(stencil_i18n::tr!("error.stream_upload_bytes", end = end.to_string())))?;
+					upload.try_reserve(end - upload.len()).map_err(|_| {
+						Error::OutOfMemory(stencil_i18n::tr!(
+							"error.stream_upload_bytes",
+							end = end.to_string()
+						))
+					})?;
 					upload.resize(end, 0);
 				}
 				fill(&mut upload[..len]);

@@ -90,15 +90,17 @@ pub fn tokenize(line: &str) -> Result<Vec<Token>, String> {
 				let mut text = String::new();
 				loop {
 					match chars.next() {
-						None => return Err(stencil_i18n::tr!("grammar.unterminated_string").into_owned()),
+						None => {
+							return Err(stencil_i18n::tr!("grammar.unterminated_string").into_owned());
+						},
 						Some('"') => break,
 						Some('\\') => match chars.next() {
 							Some('n') => text.push('\n'),
 							Some('t') => text.push('\t'),
 							Some(d) => text.push(d),
-							None => return Err(stencil_i18n::tr!(
-								"grammar.unterminated_string",
-							).into_owned()),
+							None => {
+								return Err(stencil_i18n::tr!("grammar.unterminated_string",).into_owned());
+							},
 						},
 						Some(d) => text.push(d),
 					}
@@ -298,11 +300,11 @@ pub enum Form {
 	/// A hand-written grammar's command, as help spells it.
 	Text {
 		/// Its first word (`browser`).
-		head: &'static str,
+		head:      &'static str,
 		/// The rest of its spelling (`open ["<address>"]|address`).
-		args: &'static str,
+		args:      &'static str,
 		/// Its description, or a message key with `translate`.
-		help: &'static str,
+		help:      &'static str,
 		/// Resolves a description's message key.
 		translate: Option<fn(&str) -> std::borrow::Cow<'static, str>>,
 	},
@@ -316,7 +318,8 @@ impl Form {
 		Self::Text { head, args, help, translate: None }
 	}
 
-	/// A hand-written command with a localized description; its syntax is unchanged.
+	/// A hand-written command with a localized description; its syntax is
+	/// unchanged.
 	pub const fn localized(
 		head: &'static str,
 		args: &'static str,
@@ -506,11 +509,9 @@ pub fn expected(forms: &'static [Form], tokens: &[Token]) -> String {
 	match spelled.split_last() {
 		None => stencil_i18n::tr!("grammar.expected_nothing").into_owned(),
 		Some((last, [])) => stencil_i18n::tr!("grammar.expected_one", last = last),
-		Some((last, rest)) => stencil_i18n::tr!(
-			"grammar.expected_alternatives",
-			rest = rest.join(", "),
-			last = last,
-		),
+		Some((last, rest)) => {
+			stencil_i18n::tr!("grammar.expected_alternatives", rest = rest.join(", "), last = last,)
+		},
 	}
 }
 
@@ -865,18 +866,18 @@ impl<'a> Args<'a> {
 	/// Argument `i` as a number.
 	pub fn num(&self, i: usize, what: &str) -> Result<f64, String> {
 		match self.args.get(i) {
-			Some(a) if is_num(Some(a)) => a
-				.text
-				.parse()
-				.map_err(|_| stencil_i18n::tr!(
+			Some(a) if is_num(Some(a)) => a.text.parse().map_err(|_| {
+				stencil_i18n::tr!(
 					"grammar.bad_number",
 					command = self.head,
 					text = format!("{:?}", a.text),
-				)),
+				)
+			}),
 			arg => {
-				let got = arg.map_or_else(|| stencil_i18n::tr!(
-					"grammar.nothing",
-				).into_owned(), |a| format!("{:?}", a.text));
+				let got = arg.map_or_else(
+					|| stencil_i18n::tr!("grammar.nothing",).into_owned(),
+					|a| format!("{:?}", a.text),
+				);
 				Err(stencil_i18n::tr!(
 					"grammar.expected_number",
 					command = self.head,

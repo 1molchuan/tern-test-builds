@@ -481,7 +481,10 @@ impl Display {
 			_ => false,
 		};
 		if !fits {
-			return Err(Error::CreateSurface(stencil_i18n::tr!("error.the_opengl_device_was_opened_for_windows", detail = format!("{:?}", self.platform))));
+			return Err(Error::CreateSurface(stencil_i18n::tr!(
+				"error.the_opengl_device_was_opened_for_windows",
+				detail = format!("{:?}", self.platform)
+			)));
 		}
 		let config = if self.no_config {
 			self.window_config_of(window)?
@@ -569,7 +572,11 @@ impl Display {
 			.copied()
 			.filter(fits)
 			.min_by_key(|&config| attribute(config, egl::ALPHA_SIZE) != 8)
-			.ok_or_else(|| Error::CreateSurface(stencil_i18n::tr!("error.no_egl_config_draws_to_the_window").into_owned()))
+			.ok_or_else(|| {
+				Error::CreateSurface(
+					stencil_i18n::tr!("error.no_egl_config_draws_to_the_window").into_owned(),
+				)
+			})
 	}
 
 	/// A window surface of `window` (`size` px for Wayland's window).
@@ -589,15 +596,16 @@ impl Display {
 		match window {
 			#[cfg(target_os = "linux")]
 			Window::Wayland { surface } => {
-				let wayland = self
-					.wayland
-					.as_ref()
-					.ok_or_else(|| Error::CreateSurface(stencil_i18n::tr!("error.no_libwayland_egl").into_owned()))?;
+				let wayland = self.wayland.as_ref().ok_or_else(|| {
+					Error::CreateSurface(stencil_i18n::tr!("error.no_libwayland_egl").into_owned())
+				})?;
 				// SAFETY: `surface` is a live `wl_surface` (the caller's
 				// contract).
 				let native = unsafe { wayland.create(surface, size) };
 				if native.is_null() {
-					return Err(Error::CreateSurface(stencil_i18n::tr!("error.wl_egl_window_create_failed").into_owned()));
+					return Err(Error::CreateSurface(
+						stencil_i18n::tr!("error.wl_egl_window_create_failed").into_owned(),
+					));
 				}
 				// SAFETY: `native` is the `wl_egl_window` just made, of the
 				// display's Wayland connection.

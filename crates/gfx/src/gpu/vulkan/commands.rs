@@ -109,7 +109,9 @@ impl Commands {
 	/// Ends recording, for submission.
 	pub fn finish(mut self) -> Result<Finished, Error> {
 		let Some(recorder) = self.recorder.take() else {
-			return Err(Error::Gpu(stencil_i18n::tr!("error.a_recorder_was_submitted_twice").into_owned()));
+			return Err(Error::Gpu(
+				stencil_i18n::tr!("error.a_recorder_was_submitted_twice").into_owned(),
+			));
 		};
 		if let Err(error) = self.core.end(&recorder) {
 			self.core.recycle(recorder);

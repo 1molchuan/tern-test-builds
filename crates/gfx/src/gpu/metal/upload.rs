@@ -138,7 +138,9 @@ impl Batch {
 		let buffer = shared.command_buffer()?;
 		let Some(blit) = buffer.blitCommandEncoder().map(Obj) else {
 			shared.release_command_buffer();
-			return Err(Error::Gpu(stencil_i18n::tr!("error.metal_made_no_blit_encoder").into_owned()));
+			return Err(Error::Gpu(
+				stencil_i18n::tr!("error.metal_made_no_blit_encoder").into_owned(),
+			));
 		};
 		if let Some(label) = super::label("stencil writes") {
 			buffer.setLabel(Some(&label));
@@ -167,7 +169,12 @@ impl Uploads {
 				.raw
 				.newBufferWithLength_options(size as usize, options)
 				.map(Obj)
-				.ok_or_else(|| Error::OutOfMemory(stencil_i18n::tr!("error.staging_chunk_of_bytes", size = size.to_string())))
+				.ok_or_else(|| {
+					Error::OutOfMemory(stencil_i18n::tr!(
+						"error.staging_chunk_of_bytes",
+						size = size.to_string()
+					))
+				})
 		})?;
 		// SAFETY: `offset..offset + len` of the chunk is handed out to this
 		// write alone: no batch reads it yet and no other write gets it.
@@ -200,7 +207,11 @@ impl Uploads {
 			.checked_add(len)
 			.is_none_or(|end| end > buffer.length() as u64)
 		{
-			return Err(Error::Gpu(stencil_i18n::tr!("error.a_write_of_bytes_at_past_a_buffer", len = len.to_string(), offset = offset.to_string())));
+			return Err(Error::Gpu(stencil_i18n::tr!(
+				"error.a_write_of_bytes_at_past_a_buffer",
+				len = len.to_string(),
+				offset = offset.to_string()
+			)));
 		}
 		let (batch, chunk, at) =
 			self.stage(shared, len, 4, |staged| staged.copy_from_slice(bytes))?;
@@ -241,10 +252,19 @@ impl Uploads {
 		// texture.
 		let read = u64::from(height).saturating_sub(1) * stride + row;
 		if height == 0 || width == 0 || stride < row || (texels.len() as u64) < read {
-			return Err(Error::Gpu(stencil_i18n::tr!("error.a_texture_write_of_x_at_a_byte", width = width.to_string(), height = height.to_string(), stride = stride.to_string(), detail_4 = texels.len().to_string())));
+			return Err(Error::Gpu(stencil_i18n::tr!(
+				"error.a_texture_write_of_x_at_a_byte",
+				width = width.to_string(),
+				height = height.to_string(),
+				stride = stride.to_string(),
+				detail_4 = texels.len().to_string()
+			)));
 		}
 		if !texture.holds(to.at, to.size, to.layer..to.layer.saturating_add(1), to.mip) {
-			return Err(Error::Gpu(stencil_i18n::tr!("error.a_texture_write_at_past_the_texture", detail = format!("{:?}", to.at))));
+			return Err(Error::Gpu(stencil_i18n::tr!(
+				"error.a_texture_write_at_past_the_texture",
+				detail = format!("{:?}", to.at)
+			)));
 		}
 		let (batch, chunk, at) = self.stage(shared, len, texel.max(4), |staged| {
 			if stride == pitch && texels.len() as u64 >= len {

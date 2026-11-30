@@ -325,10 +325,12 @@ pub trait Doc: HasUi + 'static {
 	/// opened). Called once, after [`Doc::waker`] (windows only).
 	fn attached(&mut self, _host: &mut Host) {}
 
-	/// The active locale or translation catalog changed: refresh menus and localized UI.
+	/// The active locale or translation catalog changed: refresh menus and
+	/// localized UI.
 	fn locale_changed(&mut self) {}
 
-	/// Re-resolves the interface language after the browser's preferences change.
+	/// Re-resolves the interface language after the browser's preferences
+	/// change.
 	#[cfg(wasm)]
 	fn browser_languages_changed(&mut self) {
 		stencil_i18n::apply_preference(&stencil_i18n::LanguagePref::Auto);

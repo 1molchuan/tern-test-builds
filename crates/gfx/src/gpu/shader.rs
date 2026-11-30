@@ -30,11 +30,22 @@ impl Wgsl {
 	/// [`Error::Gpu`] with the compiler's message, naming `label`, when the
 	/// source is not valid WGSL.
 	pub fn parse(label: &str, source: &str) -> Result<Self, Error> {
-		let module = wgsl::parse_str(source)
-			.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.shader", label = label, detail_2 = e.emit_to_string(source))))?;
+		let module = wgsl::parse_str(source).map_err(|e| {
+			Error::Gpu(stencil_i18n::tr!(
+				"error.shader",
+				label = label,
+				detail_2 = e.emit_to_string(source)
+			))
+		})?;
 		let info = Validator::new(ValidationFlags::all(), Capabilities::default())
 			.validate(&module)
-			.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.shader", label = label, detail_2 = e.emit_to_string(source))))?;
+			.map_err(|e| {
+				Error::Gpu(stencil_i18n::tr!(
+					"error.shader",
+					label = label,
+					detail_2 = e.emit_to_string(source)
+				))
+			})?;
 		Ok(Self { module, info })
 	}
 
@@ -59,14 +70,23 @@ impl Wgsl {
 			.iter()
 			.any(|ep| ep.stage == stage && ep.name == entry);
 		if !declared {
-			return Err(Error::Gpu(stencil_i18n::tr!("error.shader_has_no_entry_point", stage = format!("{:?}", stage), entry = entry.to_string())));
+			return Err(Error::Gpu(stencil_i18n::tr!(
+				"error.shader_has_no_entry_point",
+				stage = format!("{:?}", stage),
+				entry = entry.to_string()
+			)));
 		}
 		let mut values = PipelineConstants::default();
 		for &(name, value) in constants {
 			values.insert(name.to_owned(), value);
 		}
-		process_overrides(&self.module, &self.info, Some((stage, entry)), &values)
-			.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.shader_entry_point", entry = entry.to_string(), e = e.to_string())))
+		process_overrides(&self.module, &self.info, Some((stage, entry)), &values).map_err(|e| {
+			Error::Gpu(stencil_i18n::tr!(
+				"error.shader_entry_point",
+				entry = entry.to_string(),
+				e = e.to_string()
+			))
+		})
 	}
 }
 

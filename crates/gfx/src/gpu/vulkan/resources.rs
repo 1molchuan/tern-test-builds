@@ -305,7 +305,13 @@ pub fn texture(core: &Arc<Core>, desc: &TextureDesc<'_>) -> Result<Texture, Erro
 	match supported {
 		Ok(properties) if properties.sample_counts.contains(samples) => {},
 		Ok(_) | Err(vk::Result::ERROR_FORMAT_NOT_SUPPORTED) => {
-			return Err(Error::Gpu(stencil_i18n::tr!("error.texture_x_as_is_not_supported", detail = desc.label.to_string(), format = format!("{:?}", format), detail_3 = desc.samples.to_string(), usage = format!("{:?}", usage))));
+			return Err(Error::Gpu(stencil_i18n::tr!(
+				"error.texture_x_as_is_not_supported",
+				detail = desc.label.to_string(),
+				format = format!("{:?}", format),
+				detail_3 = desc.samples.to_string(),
+				usage = format!("{:?}", usage)
+			)));
 		},
 		Err(e) => return Err(core.error("texture format query", e)),
 	}
@@ -901,7 +907,9 @@ pub fn read_texture(core: &Arc<Core>, texture: &Texture, rect: [u32; 4]) -> Resu
 		return Err(Core::gone("read_texture"));
 	}
 	let Some(mapped) = readback.allocation.mapped else {
-		return Err(Error::Gpu(stencil_i18n::tr!("error.readback_memory_is_not_mapped").into_owned()));
+		return Err(Error::Gpu(
+			stencil_i18n::tr!("error.readback_memory_is_not_mapped").into_owned(),
+		));
 	};
 	// SAFETY: the copy ran and its writes are visible to the host (the
 	// memory is coherent); `len` bytes are mapped.
@@ -1181,7 +1189,10 @@ pub fn layout(core: &Arc<Core>, desc: &LayoutDesc<'_>) -> Result<Layout, Error> 
 			.count() as u32
 	};
 	if count(true) > core.limits.dynamic_uniforms || count(false) > core.limits.dynamic_storage {
-		return Err(Error::Gpu(stencil_i18n::tr!("error.layout_more_dynamic_buffers_than_the_device_binds", detail = desc.label.to_string())));
+		return Err(Error::Gpu(stencil_i18n::tr!(
+			"error.layout_more_dynamic_buffers_than_the_device_binds",
+			detail = desc.label.to_string()
+		)));
 	}
 	let vertex_textures = desc
 		.groups
@@ -1266,8 +1277,13 @@ fn compile_module(
 		..spv::Options::default()
 	};
 	let pipeline = spv::PipelineOptions { shader_stage: stage, entry_point: entry.to_owned() };
-	let words = spv::write_vec(&module, &info, &options, Some(&pipeline))
-		.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.shader_entry_point", entry = entry.to_string(), e = e.to_string())))?;
+	let words = spv::write_vec(&module, &info, &options, Some(&pipeline)).map_err(|e| {
+		Error::Gpu(stencil_i18n::tr!(
+			"error.shader_entry_point",
+			entry = entry.to_string(),
+			e = e.to_string()
+		))
+	})?;
 	let create = vk::ShaderModuleCreateInfo::default().code(&words);
 	// SAFETY: `words` is a SPIR-V module naga wrote.
 	unsafe { core.raw.create_shader_module(&create, None) }
@@ -1298,8 +1314,11 @@ fn build(
 	vertex: vk::ShaderModule,
 	fragment: vk::ShaderModule,
 ) -> Result<vk::Pipeline, Error> {
-	let entry =
-		|name: &str| CString::new(name).map_err(|_| Error::Gpu(stencil_i18n::tr!("error.entry_point_name", name = name.to_string())));
+	let entry = |name: &str| {
+		CString::new(name).map_err(|_| {
+			Error::Gpu(stencil_i18n::tr!("error.entry_point_name", name = name.to_string()))
+		})
+	};
 	let (vertex_name, fragment_name) = (entry(desc.vertex)?, entry(desc.fragment)?);
 	let stages = [
 		vk::PipelineShaderStageCreateInfo::default()
@@ -1667,7 +1686,10 @@ pub fn bindings(
 		return Err(Core::gone("bindings"));
 	}
 	let Some(set_layout) = layout.0.sets.get(group as usize) else {
-		return Err(Error::Gpu(stencil_i18n::tr!("error.the_layout_has_no_group", group = group.to_string())));
+		return Err(Error::Gpu(stencil_i18n::tr!(
+			"error.the_layout_has_no_group",
+			group = group.to_string()
+		)));
 	};
 	let mut streams = SmallVec::new();
 	let held = binds

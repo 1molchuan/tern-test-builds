@@ -207,7 +207,12 @@ impl Adapter<Gl> for GlAdapter {
 			let thread_display = Arc::clone(&display);
 			let thread = stencil_thread::Builder::new("gl device", stencil_thread::Qos::Interactive)
 				.spawn(move || worker::run(thread_display, rx, faults, ready))
-				.map_err(|e| Error::Device(stencil_i18n::tr!("error.no_thread_for_the_opengl_device", e = e.to_string())))?;
+				.map_err(|e| {
+					Error::Device(stencil_i18n::tr!(
+						"error.no_thread_for_the_opengl_device",
+						e = e.to_string()
+					))
+				})?;
 			match answer.recv() {
 				Ok(Ok(shared)) => Ok(GlDevice { tx, shared, display, thread: Some(thread) }),
 				Ok(Err(e)) => {
@@ -216,7 +221,9 @@ impl Adapter<Gl> for GlAdapter {
 				},
 				Err(_) => {
 					let _ = thread.join();
-					Err(Error::Device(stencil_i18n::tr!("error.the_opengl_device_s_thread_stopped").into_owned()))
+					Err(Error::Device(
+						stencil_i18n::tr!("error.the_opengl_device_s_thread_stopped").into_owned(),
+					))
 				},
 			}
 		})

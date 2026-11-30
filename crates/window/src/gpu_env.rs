@@ -17,10 +17,9 @@ pub enum GpuEnvError {
 impl fmt::Display for GpuEnvError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
-			Self::Preference(value) => f.write_str(&stencil_i18n::tr!(
-				"gpu.preference",
-				value = format!("{value:?}"),
-			)),
+			Self::Preference(value) => {
+				f.write_str(&stencil_i18n::tr!("gpu.preference", value = format!("{value:?}"),))
+			},
 		}
 	}
 }

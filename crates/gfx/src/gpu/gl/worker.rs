@@ -569,10 +569,11 @@ impl Worker {
 				},
 				glow::CONTEXT_LOST => return,
 				_ => {
-					self
-						.shared
-						.faults
-						.raise(Error::Gpu(stencil_i18n::tr!("error.gl_error", what = what.to_string(), error = format!("{:#06x}", error))));
+					self.shared.faults.raise(Error::Gpu(stencil_i18n::tr!(
+						"error.gl_error",
+						what = what.to_string(),
+						error = format!("{:#06x}", error)
+					)));
 				},
 			}
 		}
@@ -601,10 +602,10 @@ impl Worker {
 					let raw = match gl.create_texture() {
 						Ok(raw) => raw,
 						Err(e) => {
-							return self
-								.shared
-								.faults
-								.raise(Error::Gpu(stencil_i18n::tr!("error.glgentextures", e = e.to_string())));
+							return self.shared.faults.raise(Error::Gpu(stencil_i18n::tr!(
+								"error.glgentextures",
+								e = e.to_string()
+							)));
 						},
 					};
 					let target = texture.kind.target();
@@ -634,10 +635,10 @@ impl Worker {
 					let raw = match gl.create_renderbuffer() {
 						Ok(raw) => raw,
 						Err(e) => {
-							return self
-								.shared
-								.faults
-								.raise(Error::Gpu(stencil_i18n::tr!("error.glgenrenderbuffers", e = e.to_string())));
+							return self.shared.faults.raise(Error::Gpu(stencil_i18n::tr!(
+								"error.glgenrenderbuffers",
+								e = e.to_string()
+							)));
 						},
 					};
 					gl.bind_renderbuffer(glow::RENDERBUFFER, Some(raw));
@@ -711,7 +712,11 @@ impl Worker {
 							},
 							glow::CONTEXT_LOST => {},
 							error => {
-								self.shared.faults.raise(Error::Gpu(stencil_i18n::tr!("error.gl_error_2", detail = label.unwrap_or("buffer").to_string(), error = format!("{:#06x}", error))));
+								self.shared.faults.raise(Error::Gpu(stencil_i18n::tr!(
+									"error.gl_error_2",
+									detail = label.unwrap_or("buffer").to_string(),
+									error = format!("{:#06x}", error)
+								)));
 							},
 						}
 					} else {
@@ -964,7 +969,10 @@ impl Worker {
 				Ok(program) => program,
 				Err(e) => {
 					gl.delete_shader(fragment);
-					return Err(Error::Gpu(stencil_i18n::tr!("error.glcreateprogram", e = e.to_string())));
+					return Err(Error::Gpu(stencil_i18n::tr!(
+						"error.glcreateprogram",
+						e = e.to_string()
+					)));
 				},
 			};
 			if retrievable {
@@ -981,7 +989,11 @@ impl Worker {
 			if !gl.get_program_link_status(program) {
 				let log = gl.get_program_info_log(program);
 				gl.delete_program(program);
-				return Err(Error::Gpu(stencil_i18n::tr!("error.pipeline_link_failed", detail = &job.label, log = &log)));
+				return Err(Error::Gpu(stencil_i18n::tr!(
+					"error.pipeline_link_failed",
+					detail = &job.label,
+					log = &log
+				)));
 			}
 			Ok(program)
 		}
@@ -1020,9 +1032,9 @@ impl Worker {
 		let gl = &self.gl;
 		// SAFETY: the caller's contract.
 		unsafe {
-			let shader = gl
-				.create_shader(stage)
-				.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.glcreateshader", e = e.to_string())))?;
+			let shader = gl.create_shader(stage).map_err(|e| {
+				Error::Gpu(stencil_i18n::tr!("error.glcreateshader", e = e.to_string()))
+			})?;
 			gl.shader_source(shader, source);
 			gl.compile_shader(shader);
 			if gl.get_shader_compile_status(shader) {
@@ -1035,7 +1047,12 @@ impl Worker {
 			} else {
 				"fragment"
 			};
-			Err(Error::Gpu(stencil_i18n::tr!("error.pipeline_stage_does_not_compile", label = label.to_string(), stage = stage.to_string(), log = log.to_string())))
+			Err(Error::Gpu(stencil_i18n::tr!(
+				"error.pipeline_stage_does_not_compile",
+				label = label.to_string(),
+				stage = stage.to_string(),
+				log = log.to_string()
+			)))
 		}
 	}
 
@@ -1051,9 +1068,9 @@ impl Worker {
 		let gl = &self.gl;
 		// SAFETY: the caller's contract.
 		unsafe {
-			let vao = gl
-				.create_vertex_array()
-				.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.glgenvertexarrays", e = e.to_string())))?;
+			let vao = gl.create_vertex_array().map_err(|e| {
+				Error::Gpu(stencil_i18n::tr!("error.glgenvertexarrays", e = e.to_string()))
+			})?;
 			gl.bind_vertex_array(Some(vao));
 			for (index, slot) in slots.iter().enumerate() {
 				let binding = index as u32;
@@ -1143,7 +1160,13 @@ impl Worker {
 			if status != glow::FRAMEBUFFER_COMPLETE {
 				gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None);
 				gl.delete_framebuffer(fbo);
-				self.shared.faults.raise(Error::Gpu(stencil_i18n::tr!("error.framebuffer_of_x_is_incomplete", detail = format!("{:?}", color.format), detail_2 = format!("{:?}", color.size), detail_3 = format!("{:?}", color.samples), status = format!("{:#06x}", status))));
+				self.shared.faults.raise(Error::Gpu(stencil_i18n::tr!(
+					"error.framebuffer_of_x_is_incomplete",
+					detail = format!("{:?}", color.format),
+					detail_2 = format!("{:?}", color.size),
+					detail_3 = format!("{:?}", color.samples),
+					status = format!("{:#06x}", status)
+				)));
 				return None;
 			}
 			self.fbos.insert(key, fbo);
@@ -1153,9 +1176,9 @@ impl Worker {
 
 	/// Reads `rect` of `texture`'s mip 0 (and layer 0).
 	fn read(&mut self, texture: &TextureInner, rect: [u32; 4]) -> Result<Vec<u8>, Error> {
-		let fbo = self
-			.framebuffer(texture, None)
-			.ok_or_else(|| Error::Gpu(stencil_i18n::tr!("error.the_texture_cannot_be_read").into_owned()))?;
+		let fbo = self.framebuffer(texture, None).ok_or_else(|| {
+			Error::Gpu(stencil_i18n::tr!("error.the_texture_cannot_be_read").into_owned())
+		})?;
 		let texels = Texels::of(texture.format, self.features.dialect.es);
 		let es = self.features.dialect.es;
 		// GLSL ES reads one-channel targets only as RGBA.
@@ -1307,10 +1330,10 @@ impl Worker {
 		self.shared.failures.fetch_add(1, Ordering::Relaxed);
 		*self.shared.reason.lock() = Some(reason.to_owned());
 		self.shared.lost.store(true, Ordering::Release);
-		self
-			.shared
-			.faults
-			.raise(Error::Gpu(stencil_i18n::tr!("error.opengl_context_lost", reason = reason.to_string())));
+		self.shared.faults.raise(Error::Gpu(stencil_i18n::tr!(
+			"error.opengl_context_lost",
+			reason = reason.to_string()
+		)));
 		for pending in self.pending.drain(..) {
 			pending.watch.record(pending.lap, pending.begin, None);
 		}
@@ -1325,7 +1348,9 @@ impl Worker {
 		config: &SurfaceConfig,
 	) -> Result<(), Error> {
 		if texture.name.get().is_none() {
-			return Err(Error::OutOfMemory(stencil_i18n::tr!("error.the_surface_s_frame_texture").into_owned()));
+			return Err(Error::OutOfMemory(
+				stencil_i18n::tr!("error.the_surface_s_frame_texture").into_owned(),
+			));
 		}
 		let display = Arc::clone(self.current.display());
 		let mut swap = surface.swap.lock();

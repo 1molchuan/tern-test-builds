@@ -178,7 +178,11 @@ impl Slots {
 				Some((binding.group as u8, entry as u8))
 			})
 			.collect::<Option<SmallVec<[(u8, u8); MAX_BUFFERS as usize]>>>()
-			.ok_or_else(|| Error::Gpu(stencil_i18n::tr!("error.a_runtime_sized_array_outside_the_layout").into_owned()))?;
+			.ok_or_else(|| {
+				Error::Gpu(
+					stencil_i18n::tr!("error.a_runtime_sized_array_outside_the_layout").into_owned(),
+				)
+			})?;
 		Ok(self.sizes[stage]
 			.filter(|_| !entries.is_empty())
 			.map(|slot| SizedArrays { slot, entries: entries.as_slice().into() }))
@@ -194,7 +198,9 @@ impl Layout {
 	pub(super) fn new(desc: &LayoutDesc<'_>) -> Result<Self, Error> {
 		Slots::place(desc.groups)
 			.map(|slots| Self(Arc::new(slots)))
-			.map_err(|error| Error::Gpu(stencil_i18n::tr!("error.layout", detail = desc.label, error = error)))
+			.map_err(|error| {
+				Error::Gpu(stencil_i18n::tr!("error.layout", detail = desc.label, error = error))
+			})
 	}
 }
 
@@ -377,17 +383,26 @@ impl Shader {
 			..msl::PipelineOptions::default()
 		};
 		let (source, translated) = msl::write_string(&module, &info, &options, &pipeline_options)
-			.map_err(|error| Error::Gpu(stencil_i18n::tr!("error.shader_to_msl",
+			.map_err(|error| {
+				Error::Gpu(stencil_i18n::tr!(
+					"error.shader_to_msl",
 					label = label.as_ref(),
 					entry = entry,
 					error = error.to_string(),
-				)))?;
+				))
+			})?;
 		let name = translated
 			.entry_point_names
 			.into_iter()
 			.next()
 			.and_then(Result::ok)
-			.ok_or_else(|| Error::Gpu(stencil_i18n::tr!("error.shader_was_not_written", label = label.as_ref(), entry = entry)))?;
+			.ok_or_else(|| {
+				Error::Gpu(stencil_i18n::tr!(
+					"error.shader_was_not_written",
+					label = label.as_ref(),
+					entry = entry
+				))
+			})?;
 		let sized = slots.sized(index, &module)?;
 		let compile = MTLCompileOptions::new();
 		compile.setLanguageVersion(version);
@@ -398,11 +413,22 @@ impl Shader {
 			.newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&compile))
 			.map_err(|error| {
 				tracing::debug!(shader = %label, entry, %source, "MSL Metal rejected");
-				Error::Gpu(stencil_i18n::tr!("error.shader_2", label = label.to_string(), entry = entry.to_string(), detail_3 = error.localizedDescription().to_string()))
+				Error::Gpu(stencil_i18n::tr!(
+					"error.shader_2",
+					label = label.to_string(),
+					entry = entry.to_string(),
+					detail_3 = error.localizedDescription().to_string()
+				))
 			})?;
 		let function = library
 			.newFunctionWithName(&NSString::from_str(&name))
-			.ok_or_else(|| Error::Gpu(stencil_i18n::tr!("error.shader_no_function", label = label.to_string(), name = name.to_string())))?;
+			.ok_or_else(|| {
+				Error::Gpu(stencil_i18n::tr!(
+					"error.shader_no_function",
+					label = label.to_string(),
+					name = name.to_string()
+				))
+			})?;
 		Ok((function, sized))
 	}
 }
@@ -599,7 +625,13 @@ impl Pipeline {
 	/// The pipeline `desc` describes, compiled now.
 	pub(super) fn new(shared: &Shared, desc: &PipelineDesc<'_, Metal>) -> Result<Self, Error> {
 		let slots = &desc.layout.0;
-		let fail = |error: String| Error::Gpu(stencil_i18n::tr!("error.pipeline", detail = desc.label.to_string(), error = error));
+		let fail = |error: String| {
+			Error::Gpu(stencil_i18n::tr!(
+				"error.pipeline",
+				detail = desc.label.to_string(),
+				error = error
+			))
+		};
 		if usize::from(slots.buffers[VERTEX]) + desc.buffers.len() > usize::from(MAX_BUFFERS) {
 			return Err(fail("its bindings and vertex buffers pass 31 buffers".to_owned()));
 		}

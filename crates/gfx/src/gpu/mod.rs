@@ -254,7 +254,12 @@ impl Device<Native> {
 		let raw = if (1..=max).contains(&width) && (1..=max).contains(&height) {
 			self.made(self.0.raw.iosurface_texture(label, surface, size))
 		} else {
-			self.0.faults.raise(Error::Gpu(stencil_i18n::tr!("error.texture_x_is_outside_the_device_s_limits", label = label.to_string(), width = width.to_string(), height = height.to_string())));
+			self.0.faults.raise(Error::Gpu(stencil_i18n::tr!(
+				"error.texture_x_is_outside_the_device_s_limits",
+				label = label.to_string(),
+				width = width.to_string(),
+				height = height.to_string()
+			)));
 			None
 		};
 		Texture { raw, format: Format::Bgra8, size, layers: None, samples: 1, uses: Uses::SAMPLED }
@@ -325,7 +330,13 @@ impl<B: Backend> Device<B> {
 		} else if fits {
 			self.made(self.0.raw.texture(desc))
 		} else {
-			self.0.faults.raise(Error::Gpu(stencil_i18n::tr!("error.texture_xx_is_outside_the_device_s_limits", detail = desc.label.to_string(), width = width.to_string(), height = height.to_string(), layers = layers.to_string())));
+			self.0.faults.raise(Error::Gpu(stencil_i18n::tr!(
+				"error.texture_xx_is_outside_the_device_s_limits",
+				detail = desc.label.to_string(),
+				width = width.to_string(),
+				height = height.to_string(),
+				layers = layers.to_string()
+			)));
 			None
 		};
 		Texture {
@@ -1239,9 +1250,9 @@ impl<B: Backend> Pass<'_, B> {
 		// needed it (a window's first frame) can hear of it.
 		if pipeline.raw.is_none() && self.raw.is_some() && !std::mem::replace(&mut self.refused, true)
 		{
-			self
-				.faults
-				.raise(Error::Gpu(stencil_i18n::tr!("error.a_pass_draws_with_a_pipeline_the_gpu").into_owned()));
+			self.faults.raise(Error::Gpu(
+				stencil_i18n::tr!("error.a_pass_draws_with_a_pipeline_the_gpu").into_owned(),
+			));
 		}
 		// The backend binds groups for the layout of its current pipeline.
 		if self.layout != pipeline.layout {

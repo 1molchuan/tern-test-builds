@@ -449,7 +449,8 @@ impl Device {
 				return;
 			}
 			let why = format!("{reason}: {}", info.message());
-			lost_faults.raise(Error::Gpu(stencil_i18n::tr!("error.device_lost", why = why.to_string())));
+			lost_faults
+				.raise(Error::Gpu(stencil_i18n::tr!("error.device_lost", why = why.to_string())));
 			*lost_state.reason.borrow_mut() = Some(why);
 			lost_state.gone.set(true);
 		});
@@ -742,7 +743,10 @@ impl super::backend::Device<WebGpu> for Device {
 		binds: &[Bind<'_, WebGpu>],
 	) -> Result<Bindings, Error> {
 		let Some(group) = layout.0.groups.get(group as usize) else {
-			return Err(Error::Gpu(stencil_i18n::tr!("error.the_layout_has_no_group", group = group.to_string())));
+			return Err(Error::Gpu(stencil_i18n::tr!(
+				"error.the_layout_has_no_group",
+				group = group.to_string()
+			)));
 		};
 		let entries = Array::new();
 		let mut keep = Vec::with_capacity(binds.len());

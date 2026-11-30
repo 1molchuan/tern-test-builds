@@ -163,8 +163,14 @@ fn translate_stage(
 		return Ok(cached);
 	}
 	let (module, info) = shader.wgsl.stage(stage, entry, constants)?;
-	let translated = translate::translate(&module, &info, stage, entry, dialect, bindings)
-		.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.pipeline_2", pipeline_label = pipeline_label.to_string(), e = e.to_string())))?;
+	let translated =
+		translate::translate(&module, &info, stage, entry, dialect, bindings).map_err(|e| {
+			Error::Gpu(stencil_i18n::tr!(
+				"error.pipeline_2",
+				pipeline_label = pipeline_label.to_string(),
+				e = e.to_string()
+			))
+		})?;
 	let translated = Arc::new(translated);
 	if let Some(dir) = dir {
 		program::store_stage(key, dir, Arc::clone(&translated));
@@ -307,11 +313,9 @@ impl Device<Gl> for GlDevice {
 		group: u32,
 		binds: &[Bind<'_, Gl>],
 	) -> Result<GlBindings, Error> {
-		let group = layout
-			.0
-			.groups
-			.get(group as usize)
-			.ok_or_else(|| Error::Gpu(stencil_i18n::tr!("error.the_layout_has_no_group", group = group.to_string())))?;
+		let group = layout.0.groups.get(group as usize).ok_or_else(|| {
+			Error::Gpu(stencil_i18n::tr!("error.the_layout_has_no_group", group = group.to_string()))
+		})?;
 		let mut counts = [0u8; CLASSES];
 		let entries = group
 			.entries

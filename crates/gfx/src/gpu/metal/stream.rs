@@ -98,7 +98,13 @@ fn slab(shared: &Shared, label: &str, size: u64) -> Result<Slab, Error> {
 	let options = storage
 		| MTLResourceOptions::CPUCacheModeWriteCombined
 		| MTLResourceOptions::HazardTrackingModeUntracked;
-	let out_of_memory = || Error::OutOfMemory(stencil_i18n::tr!("error.stream_bytes", label = label.to_string(), size = size.to_string()));
+	let out_of_memory = || {
+		Error::OutOfMemory(stencil_i18n::tr!(
+			"error.stream_bytes",
+			label = label.to_string(),
+			size = size.to_string()
+		))
+	};
 	#[cfg(test)]
 	if FAIL_NEXT_SLAB.replace(false) {
 		return Err(out_of_memory());

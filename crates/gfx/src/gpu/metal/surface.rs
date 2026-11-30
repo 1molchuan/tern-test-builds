@@ -49,7 +49,9 @@ impl Surface {
 		// SAFETY: the caller's contract: a live layer.
 		let layer = unsafe { layer.cast::<CAMetalLayer>().as_ref() };
 		if !layer.isKindOfClass(CAMetalLayer::class()) {
-			return Err(Error::CreateSurface(stencil_i18n::tr!("error.the_layer_is_not_a_cametallayer").into_owned()));
+			return Err(Error::CreateSurface(
+				stencil_i18n::tr!("error.the_layer_is_not_a_cametallayer").into_owned(),
+			));
 		}
 		Ok(Self {
 			shared:    Arc::clone(shared),

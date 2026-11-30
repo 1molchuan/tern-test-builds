@@ -358,7 +358,8 @@ impl Immediate {
 		if len <= u64::from(self.iota_len) {
 			return Ok(());
 		}
-		let too_many = || Error::OutOfMemory(stencil_i18n::tr!("error.vertex_indices", len = len.to_string()));
+		let too_many =
+			|| Error::OutOfMemory(stencil_i18n::tr!("error.vertex_indices", len = len.to_string()));
 		let len = u32::try_from(len.next_power_of_two().max(1 << 16)).map_err(|_| too_many())?;
 		let width = len.checked_mul(4).ok_or_else(too_many)?;
 		let data: Vec<u32> = (0..len).collect();

@@ -110,7 +110,12 @@ impl Stopwatch {
 		let samples = shared
 			.raw
 			.newCounterSampleBufferWithDescriptor_error(&desc)
-			.map_err(|error| Error::Gpu(stencil_i18n::tr!("error.stopwatch", detail = error.localizedDescription().to_string())))?;
+			.map_err(|error| {
+				Error::Gpu(stencil_i18n::tr!(
+					"error.stopwatch",
+					detail = error.localizedDescription().to_string()
+				))
+			})?;
 		Ok(Self(Arc::new(Watch {
 			samples: Obj(samples),
 			laps:    Mutex::new(vec![Times::default(); laps as usize]),

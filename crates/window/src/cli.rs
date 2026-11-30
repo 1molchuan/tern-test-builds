@@ -226,10 +226,11 @@ pub fn window<A: App>(args: Vec<String>, mut launcher: impl Launcher) -> Result<
 	// launches.
 	let gpu = match boot::open_gpu(A::gpu_choice) {
 		Ok(gpu) => gpu,
-		Err(err) => return Ok(fail_window::<A>(stencil_i18n::tr!(
-			"gpu.unavailable",
-			error = err.to_string(),
-		))),
+		Err(err) => {
+			return Ok(fail_window::<A>(
+				stencil_i18n::tr!("gpu.unavailable", error = err.to_string(),),
+			));
+		},
 	};
 	let booting = tracing::debug_span!("app_boot").entered();
 	let app = booted::<A>(&app_args).map_err(|message| {
@@ -374,20 +375,24 @@ pub fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 			"--exe" => exe = Some(PathBuf::from(value("--exe")?)),
 			"--helper" => helper = Some(PathBuf::from(value("--helper")?)),
 			"--icns" => icns = Some(PathBuf::from(value("--icns")?)),
-			other => return Err(Usage(stencil_i18n::tr!(
-				"cli.bundle_argument",
-				other = format!("{other:?}"),
-			))),
+			other => {
+				return Err(Usage(stencil_i18n::tr!(
+					"cli.bundle_argument",
+					other = format!("{other:?}"),
+				)));
+			},
 		}
 	}
 	let exe = match exe {
 		Some(exe) => exe,
 		None if cfg!(target_os = "macos") => match std::env::current_exe() {
 			Ok(exe) => exe,
-			Err(err) => return Ok(fail::<A>(stencil_i18n::tr!(
-				"cli.bundle_executable",
-				error = err.to_string(),
-			))),
+			Err(err) => {
+				return Ok(fail::<A>(stencil_i18n::tr!(
+					"cli.bundle_executable",
+					error = err.to_string(),
+				)));
+			},
 		},
 		None => {
 			return Err(Usage(stencil_i18n::tr!("cli.bundle_macos_only").into_owned()));
@@ -399,11 +404,13 @@ pub fn bundle<A: App>(args: Vec<String>) -> Result<ExitCode, Usage> {
 		.transpose()
 	{
 		Ok(read) => read,
-		Err((file, err)) => return Ok(fail::<A>(stencil_i18n::tr!(
-			"cli.bundle_file",
-			file = file.to_string_lossy(),
-			error = err.to_string(),
-		))),
+		Err((file, err)) => {
+			return Ok(fail::<A>(stencil_i18n::tr!(
+				"cli.bundle_file",
+				file = file.to_string_lossy(),
+				error = err.to_string(),
+			)));
+		},
 	};
 	let icns = match (read.as_deref(), app.icon) {
 		(Some(bytes), _) => Some(bytes),

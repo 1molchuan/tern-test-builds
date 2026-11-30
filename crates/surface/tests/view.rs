@@ -12364,7 +12364,15 @@ fn snug_session_cards_animate_from_one_line_to_two_without_replaying_detail_reve
 	let row_box = |pane: &mut Pane, id: &str| {
 		let node = all(pane, ".pk-row")
 			.into_iter()
-			.find(|&n| pane.app.ui.attr(n, "data-v").and_then(|v| v.text()).as_deref() == Some(id))
+			.find(|&n| {
+				pane
+					.app
+					.ui
+					.attr(n, "data-v")
+					.and_then(|v| v.text())
+					.as_deref()
+					== Some(id)
+			})
 			.expect("row mounted");
 		(node, pane.app.ui.rect(node))
 	};
@@ -12374,7 +12382,8 @@ fn snug_session_cards_animate_from_one_line_to_two_without_replaying_detail_reve
 	assert!(h1 < 35.0, "one-line snug card starts compact: {h1}");
 	assert!((r2_before.y - (r1_before.y + r1_before.h)).abs() < 1.0);
 
-	// Searching adds a matching passage on s1: height transitions smoothly and reveals detail once.
+	// Searching adds a matching passage on s1: height transitions smoothly and
+	// reveals detail once.
 	pane.frame(json!([[
 		"set", "pk", {
 			"query": "apple",
@@ -12393,7 +12402,8 @@ fn snug_session_cards_animate_from_one_line_to_two_without_replaying_detail_reve
 			.any(|&d| pane.app.ui.has_class(d, "detail-in")),
 		"first reveal marks detail-in"
 	);
-	// Mid-transition (35ms into the 200ms ease-out): s1 is mid-growth and s2 + selbar follow flush.
+	// Mid-transition (35ms into the 200ms ease-out): s1 is mid-growth and s2 +
+	// selbar follow flush.
 	pane.now = 35.0;
 	pane.app.ui.update(pane.now);
 	pane.app.ui.flush();
@@ -12415,7 +12425,8 @@ fn snug_session_cards_animate_from_one_line_to_two_without_replaying_detail_reve
 		r1_mid.y + r1_mid.h
 	);
 
-	// Settled after 300ms: s1 reaches full 2-line height, s2 stays compact 1-line.
+	// Settled after 300ms: s1 reaches full 2-line height, s2 stays compact
+	// 1-line.
 	pane.now = 300.0;
 	pane.app.ui.update(pane.now);
 	pane.app.ui.flush();
@@ -12425,7 +12436,8 @@ fn snug_session_cards_animate_from_one_line_to_two_without_replaying_detail_reve
 	assert!((r2_after.h - h1).abs() < 1.0, "title-only row stays compact: {}", r2_after.h);
 	let _ = n1;
 
-	// Refining the query while s1 already has a detail must NOT replay detail-in.
+	// Refining the query while s1 already has a detail must NOT replay
+	// detail-in.
 	pane.frame(json!([[
 		"set", "pk", {
 			"query": "apple design",

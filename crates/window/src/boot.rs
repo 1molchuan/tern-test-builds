@@ -159,10 +159,10 @@ fn opened<A: App>(opening: GpuOpening) -> Gpu {
 		Ok(Ok(gpu)) => gpu,
 		Ok(Err(err)) => {
 			tracing::error!(app = A::NAME, error = %err, "no GPU");
-			stencil_sys::console::alert(A::DISPLAY_NAME, &stencil_i18n::tr!(
-				"gpu.unavailable",
-				error = err,
-			));
+			stencil_sys::console::alert(
+				A::DISPLAY_NAME,
+				&stencil_i18n::tr!("gpu.unavailable", error = err,),
+			);
 			std::process::exit(1);
 		},
 		Err(panic) => std::panic::resume_unwind(panic),

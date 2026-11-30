@@ -364,8 +364,9 @@ impl Display {
 		// SAFETY: `hdc` is the window's.
 		if unsafe { GetPixelFormat(hdc) } == 0 {
 			// SAFETY: as above; the descriptor describes `format`.
-			unsafe { SetPixelFormat(hdc, self.format, &self.descriptor) }
-				.map_err(|e| Error::CreateSurface(stencil_i18n::tr!("error.setpixelformat", e = e.to_string())))?;
+			unsafe { SetPixelFormat(hdc, self.format, &self.descriptor) }.map_err(|e| {
+				Error::CreateSurface(stencil_i18n::tr!("error.setpixelformat", e = e.to_string()))
+			})?;
 		}
 		Ok(surface)
 	}

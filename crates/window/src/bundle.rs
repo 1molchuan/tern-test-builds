@@ -40,14 +40,12 @@ pub enum BundleError {
 impl fmt::Display for BundleError {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		let text = match self {
-			Self::Executable(path) => stencil_i18n::tr!(
-				"bundle.executable",
-				path = path.to_string_lossy(),
-			),
-			Self::NotABundle(path) => stencil_i18n::tr!(
-				"bundle.not_a_bundle",
-				path = path.to_string_lossy(),
-			),
+			Self::Executable(path) => {
+				stencil_i18n::tr!("bundle.executable", path = path.to_string_lossy(),)
+			},
+			Self::NotABundle(path) => {
+				stencil_i18n::tr!("bundle.not_a_bundle", path = path.to_string_lossy(),)
+			},
 			Self::Helper(helper) => stencil_i18n::tr!("bundle.helper", helper = helper),
 			Self::Icon { path, source } => stencil_i18n::tr!(
 				"bundle.icon",

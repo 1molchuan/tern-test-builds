@@ -319,12 +319,12 @@ mod ios_clear;
 #[path = "ios/bridge.rs"]
 mod ios_bridge;
 // The iOS host's background task bookkeeping, tested everywhere.
+#[allow(dead_code, reason = "the catalog macro provides helpers beyond translation lookup")]
+mod i18n;
 #[cfg(all(test, not(target_os = "ios")))]
 #[allow(dead_code, reason = "only its tests run off iOS")]
 #[path = "ios/reasons.rs"]
 mod ios_reasons;
-#[allow(dead_code, reason = "the catalog macro provides helpers beyond translation lookup")]
-mod i18n;
 #[cfg(target_os = "linux")]
 mod linux;
 // The Linux host's tray item (its dbusmenu layout and icon pixmaps), tested

@@ -189,7 +189,13 @@ pub(super) fn texture(shared: &Shared, desc: &TextureDesc<'_>) -> Result<Texture
 		.raw
 		.newTextureWithDescriptor(&raw_desc)
 		.ok_or_else(|| {
-			Error::OutOfMemory(stencil_i18n::tr!("error.texture_x", detail = desc.label.to_string(), width = width.to_string(), height = height.to_string(), detail_4 = format!("{:?}", desc.format)))
+			Error::OutOfMemory(stencil_i18n::tr!(
+				"error.texture_x",
+				detail = desc.label.to_string(),
+				width = width.to_string(),
+				height = height.to_string(),
+				detail_4 = format!("{:?}", desc.format)
+			))
 		})?;
 	if let Some(label) = super::label(desc.label) {
 		raw.setLabel(Some(&label));
@@ -217,7 +223,11 @@ pub(super) fn iosurface_texture(
 	let [width, height] = size;
 	let bytes = surface.bytes_per_element();
 	if bytes != 4 {
-		return Err(Error::Gpu(stencil_i18n::tr!("error.texture_an_iosurface_of_byte_texels", label = label.to_string(), bytes = bytes.to_string())));
+		return Err(Error::Gpu(stencil_i18n::tr!(
+			"error.texture_an_iosurface_of_byte_texels",
+			label = label.to_string(),
+			bytes = bytes.to_string()
+		)));
 	}
 	let raw_desc = MTLTextureDescriptor::new();
 	raw_desc.setTextureType(MTLTextureType::Type2D);
@@ -238,7 +248,12 @@ pub(super) fn iosurface_texture(
 		.raw
 		.newTextureWithDescriptor_iosurface_plane(&raw_desc, surface, 0)
 		.ok_or_else(|| {
-			Error::Gpu(stencil_i18n::tr!("error.texture_metal_made_none_of_a_x_iosurface", label = label.to_string(), width = width.to_string(), height = height.to_string()))
+			Error::Gpu(stencil_i18n::tr!(
+				"error.texture_metal_made_none_of_a_x_iosurface",
+				label = label.to_string(),
+				width = width.to_string(),
+				height = height.to_string()
+			))
 		})?;
 	if let Some(label) = super::label(label) {
 		raw.setLabel(Some(&label));
@@ -274,7 +289,9 @@ pub(super) fn sampler(shared: &Shared, desc: &SamplerDesc<'_>) -> Result<Sampler
 		.raw
 		.newSamplerStateWithDescriptor(&raw_desc)
 		.map(Sampler)
-		.ok_or_else(|| Error::Gpu(stencil_i18n::tr!("error.sampler_metal_made_none", detail = desc.label)))
+		.ok_or_else(|| {
+			Error::Gpu(stencil_i18n::tr!("error.sampler_metal_made_none", detail = desc.label))
+		})
 }
 
 /// A buffer as `desc` describes it, holding `contents` or zeros (Metal
@@ -306,8 +323,9 @@ pub(super) fn buffer(
 		},
 		None => shared.raw.newBufferWithLength_options(len, options),
 	};
-	let raw =
-		made.ok_or_else(|| Error::OutOfMemory(stencil_i18n::tr!("error.buffer_bytes", detail = desc.label, len = len)))?;
+	let raw = made.ok_or_else(|| {
+		Error::OutOfMemory(stencil_i18n::tr!("error.buffer_bytes", detail = desc.label, len = len))
+	})?;
 	if let Some(label) = super::label(desc.label) {
 		raw.setLabel(Some(&label));
 	}
