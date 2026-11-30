@@ -1575,7 +1575,7 @@ impl<'a> Emitter<'a> {
 		}
 		// `clip-path` clips the whole element: content (also clipped through the
 		// clip chain, which hit testing uses) and the filtered backdrop.
-		layer.clip = geometry::clip_path(style, local, w, h);
+		layer.clip = geometry::clip_path(style, border);
 		layer.mask = mask;
 		layer.blend = convert::blend(style);
 		layer

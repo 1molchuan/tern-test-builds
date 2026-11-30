@@ -321,6 +321,55 @@ fn hidden_elements_paint_no_backdrop() {
 	assert_eq!(line_at(&mut doc, 16.0), Rgba8([0, 0, 0, 255]), "a hidden glass leaves it sharp");
 }
 
+/// A round glass at fractional positions over a translucent page leaves the
+/// corners of its box as the page: its filtered backdrop replaces the page
+/// under the disc only.
+#[test]
+fn round_glass_leaves_its_box_corners_alone_at_fractional_positions() {
+	let Ok(gpu) = gfx::Gpu::new() else {
+		eprintln!("no GPU; skipping");
+		return;
+	};
+	let mut renderer = gfx::Renderer::new(&gpu);
+	// Fractions on both axes that round the box's edges different ways.
+	for (x, y) in [(20.3, 10.95), (20.5, 10.5), (20.91, 10.91), (20.7, 10.05)] {
+		let mut doc = Document::new();
+		let errors = doc.add_sheet(
+			"t.css",
+			&format!(
+				"body{{margin:0;background:rgb(40 44 60/60%)}}
+				#glass{{position:absolute;left:{x}px;top:{y}px;width:28px;height:28px;
+					border-radius:999px;clip-path:inset(0 round 14px);backdrop-filter:brightness(2)}}"
+			),
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		doc.set_viewport(64.0, 48.0, 1.0);
+		let glass = doc.create(Tag::Div);
+		doc.set_attr(glass, "id", "glass");
+		let body = doc.body();
+		doc.append(body, glass);
+		doc.update(0.0);
+		let scene = doc.scene(&gpu, &mut renderer).clone();
+		let image =
+			renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 64, 48, 1.0, Rgba::TRANSPARENT);
+		let page = image.pixel(2, 2);
+		let (cx, cy) = (x + 14.0, y + 14.0);
+		for py in 0..48_u32 {
+			for px in 0..64_u32 {
+				let (fx, fy) = (f64::from(px) + 0.5, f64::from(py) + 0.5);
+				let in_box = fx > x + 1.0 && fx < x + 27.0 && fy > y + 1.0 && fy < y + 27.0;
+				if in_box && (fx - cx).hypot(fy - cy) > 15.5 {
+					assert_eq!(
+						image.pixel(px, py),
+						page,
+						"glass at ({x}, {y}): box corner pixel ({px}, {py}) changed"
+					);
+				}
+			}
+		}
+	}
+}
+
 #[test]
 fn renders_outlines_with_offsets() {
 	let Ok(gpu) = gfx::Gpu::new() else {

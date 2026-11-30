@@ -459,19 +459,20 @@ impl BoxGeom {
 	}
 }
 
-/// `clip-path: inset(... [round ...])` of a `w`×`h` box at `origin`: the
-/// inset rect and its corner radii. Like Blink's `BasicShapeInset`, radius
-/// percentages resolve against the reference box and the radii are then
-/// constrained to the inset rect.
-pub fn clip_path(
-	style: &ComputedStyle,
-	origin: Vec2,
-	w: f32,
-	h: f32,
-) -> Option<(gfx::Rect, gfx::Radii)> {
+/// `clip-path: inset(... [round ...])` of the `reference` box: the inset rect
+/// and its corner radii. Like Blink's `BasicShapeInset`, radius percentages
+/// resolve against the reference box and the radii are then constrained to
+/// the inset rect.
+///
+/// A box passes its pixel-snapped border box ([`snap_rect`]), the box it
+/// paints: an inset clip then shares that box's corners, which the clipped
+/// backdrop filter's rounded shape needs (`gfx`'s `intersect_rounded` keeps a
+/// corner rounded only where both shapes meet at it).
+pub fn clip_path(style: &ComputedStyle, reference: gfx::Rect) -> Option<(gfx::Rect, gfx::Radii)> {
 	let Value::ClipInset(inset) = style.get(Property::ClipPath) else {
 		return None;
 	};
+	let (w, h) = (reference.w, reference.h);
 	let cw = style.length_context(w);
 	let ch = style.length_context(h);
 	let t = inset.top.resolve(&ch);
@@ -479,7 +480,7 @@ pub fn clip_path(
 	let b = inset.bottom.resolve(&ch);
 	let l = inset.left.resolve(&cw);
 	let rect =
-		gfx::Rect::new(origin.x + l, origin.y + t, (w - l - r).max(0.0), (h - t - b).max(0.0));
+		gfx::Rect::new(reference.x + l, reference.y + t, (w - l - r).max(0.0), (h - t - b).max(0.0));
 	let corner = |i: usize| {
 		let (rx, ry) = &inset.radii[i];
 		gfx::Vec2::new(rx.resolve(&cw), ry.resolve(&ch))
@@ -545,19 +546,24 @@ mod tests {
 		let mut style = ComputedStyle::initial();
 		let clip = |s: &str| css::parse_value(Property::ClipPath, s).unwrap();
 		style.set(Property::ClipPath, clip("inset(0px 12px round 29px)"));
-		let (rect, radii) = clip_path(&style, Vec2::new(10.0, 20.0), 300.0, 58.0).unwrap();
+		let (rect, radii) = clip_path(&style, gfx::Rect::new(10.0, 20.0, 300.0, 58.0)).unwrap();
 		assert_eq!(rect, gfx::Rect::new(22.0, 20.0, 276.0, 58.0));
 		assert_eq!(radii, gfx::Radii::all(29.0));
 
 		// Radius percentages use the reference box; overlapping radii scale down
 		// to fit the inset rect.
 		style.set(Property::ClipPath, clip("inset(0 0 50% 0 round 50%)"));
-		let (rect, radii) = clip_path(&style, Vec2::ZERO, 100.0, 40.0).unwrap();
+		let (rect, radii) = clip_path(&style, gfx::Rect::new(0.0, 0.0, 100.0, 40.0)).unwrap();
 		assert_eq!(rect, gfx::Rect::new(0.0, 0.0, 100.0, 20.0));
 		assert_eq!(radii.tl, Vec2::new(50.0 * 0.5, 20.0 * 0.5));
 
 		style.set(Property::ClipPath, clip("inset(4px)"));
-		assert_eq!(clip_path(&style, Vec2::ZERO, 50.0, 50.0).unwrap().1, gfx::Radii::ZERO);
+		assert_eq!(
+			clip_path(&style, gfx::Rect::new(0.0, 0.0, 50.0, 50.0))
+				.unwrap()
+				.1,
+			gfx::Radii::ZERO
+		);
 	}
 
 	#[test]

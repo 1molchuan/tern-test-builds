@@ -2449,7 +2449,9 @@ fn clip_shape(
 		Some(BoxGeom::of(doc, node, geo.origin, geo.snap).overflow_clip(axes))
 	} else {
 		let n = doc.node(node);
-		geometry::clip_path(&n.style.computed, geo.origin, n.layout.width, n.layout.height)
+		let size = gfx::Size::new(n.layout.width, n.layout.height);
+		let border = geometry::snap_rect(gfx::Rect::from_origin_size(geo.origin, size), geo.snap);
+		geometry::clip_path(&n.style.computed, border)
 	}
 }
 

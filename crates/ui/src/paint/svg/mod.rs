@@ -573,7 +573,8 @@ fn paint_node(cx: &mut Cx<'_, '_>, node: NodeId, parent: Affine2) {
 		.then(|| {
 			let bbox = content_extent(doc, node, Affine2::IDENTITY, cx.vp, false, &mut cx.sc)?;
 			let [lo, hi] = bbox;
-			let (r, _) = geometry::clip_path(style, lo, hi.x - lo.x, hi.y - lo.y)?;
+			let (r, _) =
+				geometry::clip_path(style, gfx::Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y))?;
 			let b = map_bounds(&inner, [r.origin(), r.max()]);
 			Some(to_rect(b))
 		})
