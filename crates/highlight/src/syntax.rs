@@ -153,7 +153,9 @@ pub fn syntax_set() -> &'static SyntaxSet {
 const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["ts", "mts", "cts", "typescript"], "TypeScript"),
 	(&["tsx"], "TypeScriptReact"),
-	(&["js", "jsx", "javascript", "mjs", "cjs"], "JavaScript"),
+	// bat's set keeps syntect's old `JavaScript` beside `JavaScript (Babel)`;
+	// the old one never returns on deeply nested code.
+	(&["js", "jsx", "javascript", "mjs", "cjs"], "JavaScript (Babel)"),
 	(&["py", "python"], "Python"),
 	(&["rb", "ruby"], "Ruby"),
 	(&["jl", "julia"], "Julia"),
@@ -176,10 +178,13 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["sh", "bash", "zsh", "shell"], "Bash"),
 	(&["ps1", "powershell"], "PowerShell"),
 	(&["html", "htm"], "HTML"),
+	(&["vue"], "Vue Component"),
+	(&["svelte"], "Svelte"),
 	(&["astro"], "Astro"),
 	(&["css"], "CSS"),
 	(&["scss"], "SCSS"),
 	(&["sass"], "Sass"),
+	(&["less"], "Less"),
 	(&["json"], "JSON"),
 	(&["yaml", "yml"], "YAML"),
 	(&["toml"], "TOML"),
@@ -206,6 +211,7 @@ const LANG_ALIASES: &[(&[&str], &str)] = &[
 	(&["ini", "cfg", "conf", "config"], "INI"),
 	(&["diff", "patch"], "Diff"),
 	(&["gitignore"], "Git Ignore"),
+	(&["gitattributes"], "Git Attributes"),
 	// GLSL claims `.fs` too, for fragment shaders that mostly say `.frag`.
 	(&["fs", "fsharp"], "F#"),
 	(&["fortran"], "Fortran (Modern)"),
@@ -950,13 +956,29 @@ mod tests {
 		assert_eq!(token_at("toml", code, 5, "bin"), Some(Token::Type));
 	}
 
+	/// Regression: unclosed `test('…', async () => {` lines nested syntect's
+	/// old JavaScript grammar past its stack cap, where it grew the stack
+	/// without consuming input and highlighting never returned.
+	#[test]
+	fn deeply_nested_javascript_returns() {
+		let code = "test('example', async () => {\n".repeat(20);
+		let (tx, rx) = std::sync::mpsc::channel();
+		std::thread::spawn(move || {
+			let _ = tx.send(HighlightStream::new(lookup("javascript")).push(&code).len());
+		});
+		let lines = rx
+			.recv_timeout(std::time::Duration::from_secs(10))
+			.expect("highlighting nested JavaScript did not return");
+		assert_eq!(lines, 20);
+	}
+
 	#[test]
 	fn language_by_path() {
 		let name = |path: &str| language(path).map(Lang::name);
 		assert_eq!(name("src/main.rs"), Some("Rust"));
 		assert_eq!(name("a/b.ts"), Some("TypeScript"));
 		assert_eq!(name("App.TSX"), Some("TypeScriptReact"));
-		assert_eq!(name("x.mjs"), Some("JavaScript"));
+		assert_eq!(name("x.mjs"), Some("JavaScript (Babel)"));
 		assert_eq!(name("sub/Makefile"), Some("Makefile"));
 		assert_eq!(name("page.astro"), Some("Astro"));
 		// A compound extension a grammar lists beats the last one.
