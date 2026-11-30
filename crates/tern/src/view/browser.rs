@@ -960,6 +960,43 @@ mod tests {
 	}
 
 	#[test]
+	fn the_divider_between_two_pages_covers_neither_and_stays_in_reach() {
+		let settings = Settings {
+			shell: String::from("/bin/sh"),
+			layout: crate::settings::Layout::Rail,
+			..Default::default()
+		};
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 2.0);
+		let left = app.session.new_browser("https://a.example/", Where::Tab);
+		let right = app.session.new_browser("https://b.example/", Where::Beside);
+		app.render();
+		let (mut layers, mut holes) = (Vec::new(), Vec::new());
+		app.ui.native_layers(&mut layers, &mut holes);
+		for id in [left, right] {
+			let page = app.stage.web(id).expect("the block's view").page();
+			let layer = layers
+				.iter()
+				.find(|l| l.node == page)
+				.expect("its web view");
+			let rect = layer.rect.expect("it shows");
+			// Something listed as covering it would hide the page behind a
+			// blurred still for as long as the split lasts.
+			assert!(
+				!layer.occluded(),
+				"page {id} at {rect:?} is covered by {:?}",
+				&holes[layer.occluders.clone()]
+			);
+			assert!(
+				holes[layer.holes.clone()]
+					.iter()
+					.any(|h| h.rect.h >= rect.h && h.rect.w < 10.0),
+				"page {id} leaves the divider at its edge showing and in reach"
+			);
+		}
+	}
+
+	#[test]
 	fn a_pinched_page_zooms_alone_on_top_of_the_font_size() {
 		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));

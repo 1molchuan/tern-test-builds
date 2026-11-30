@@ -3463,6 +3463,10 @@ fn sync_dividers(
 					on:dblclick={move |app: &mut Tern, _| { app.session.set_ratio(split, 0.5, floor(app)); sync(app); }}/>
 			);
 			ui.add_class(r.root, if d.axis == Axis::Row { "row" } else { "col" });
+			// Its line and grab area straddle the panes' shared edge: a web
+			// page drawn above the window leaves them showing and in reach
+			// rather than going under a blurred still for that sliver.
+			ui.set_native_hole(r.root, true);
 			app.stage.dividers.push((split, r.root));
 		}
 	}
