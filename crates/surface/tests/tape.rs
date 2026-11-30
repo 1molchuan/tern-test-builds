@@ -95,6 +95,16 @@ fn enter_unfolds_the_selected_lane_and_escape_closes() {
 }
 
 #[test]
+fn a_press_beside_its_controls_keeps_the_keys() {
+	let mut p = pane();
+	// The moment's title is no control: the press must not take the keys.
+	let title = p.app.ui.query_all(".sf-tape-insp-title").expect("selector")[0];
+	p.click(title);
+	p.sync();
+	assert_eq!(key(&mut p, Key::Escape), vec![Output::Event(act("fleet.tape", "off"))]);
+}
+
+#[test]
 fn the_cursor_picks_the_moment_and_its_door() {
 	let mut p = pane();
 	key(&mut p, Key::Down);
@@ -123,12 +133,22 @@ fn the_cursor_picks_the_moment_and_its_door() {
 }
 
 #[test]
-fn a_job_door_unfolds_its_thread_and_closes() {
+fn a_job_opens_its_output_once_and_closes() {
 	let mut p = pane();
 	key(&mut p, Key::End);
 	key(&mut p, Key::Down);
 	key(&mut p, Key::Down);
-	let sent: Vec<Value> = door(&mut p)
+	// Its span is about the job itself: no door beside the job's own button.
+	let ui = &p.app.ui;
+	let door = ui.query_all(".sf-tape-door").expect("selector")[0];
+	assert!(ui.has_class(door, "sf-hidden"));
+	assert_eq!(text(&p, ".sf-tape-open"), "Open job output↵");
+	let open = p.app.ui.query_all(".sf-tape-open").expect("selector")[0];
+	p.click(open);
+	p.sync();
+	let sent: Vec<Value> = p
+		.view
+		.take()
 		.into_iter()
 		.filter_map(|o| match o {
 			Output::Event(ev) => Some(ev),

@@ -19,8 +19,10 @@
 //! to `now` whose right edge is the live edge), the time cursor's foot (its
 //! time, whether it follows, the keys, a scrubber), and the moment inspector
 //! beside them: the span of the selected lane under the cursor ([`moment`]),
-//! its state, label and times, and its door ([`door`]), plus Retry for a
-//! failed lane and Open thread.
+//! its state, label and times, and its door ([`door`]) when it is about
+//! something else than its lane (a file, a link, another item), plus Retry
+//! for a failed lane and the lane's own way in: Open agent thread, or Open
+//! job output.
 //!
 //! Time maps to x linearly over the axis ([`Axis::frac`]), except for long
 //! idle stretches, when no lane was at work: those fold to hatched breaks
@@ -33,8 +35,9 @@
 //! goes to the start, End and Follow live back to the live edge; reaching the
 //! live edge follows again. ↑/↓ move the lane selection ([`lane_step`]), which
 //! rests on the first lane and keeps to its `ref` as lanes come and go. The
-//! keyboard stays in the Tape while it shows ([`hold`]): a press beside its
-//! controls, or anything else taking it, gives it back.
+//! keyboard stays in the Tape while it shows: a press anywhere in it keeps
+//! it there (passed on, the pane would hand it to the program under the
+//! sheet), and the host gives it back from wherever else it went ([`hold`]).
 //!
 //! What it sends, all on the `omp.tape` node: ↵ on a lane (or a double click,
 //! or Open thread) `tray.thread=<ref>` then `fleet.tape=off`; Esc and Back
@@ -410,7 +413,9 @@ impl Axis {
 	/// having happened there. `None` once it reaches the live edge.
 	fn step(&self, cursor: Option<f64>, dir: i32) -> Option<f64> {
 		let at = cursor.unwrap_or(self.now);
-		let mut to = (at + f64::from(dir) * STEP_MS).max(self.start).min(self.now);
+		let mut to = (at + f64::from(dir) * STEP_MS)
+			.max(self.start)
+			.min(self.now);
 		if let Some(p) = self
 			.pieces
 			.iter()
@@ -448,7 +453,7 @@ impl Axis {
 		};
 		put(1.0, tr!("tape.now", time = clock(len, len)), TickKind::Now);
 		for p in self.pieces.iter().filter(|p| p.fold) {
-			put((p.a + p.b) / 2.0, duration(p.t1 - p.t0), TickKind::Fold);
+			put(p.a.midpoint(p.b), duration(p.t1 - p.t0), TickKind::Fold);
 		}
 		put(0.0, clock(0.0, len), TickKind::Start);
 		let open: f64 = self
@@ -463,11 +468,21 @@ impl Axis {
 				.find(|s| open / s <= MAX_TICKS)
 				.unwrap_or(TICK_STEPS[TICK_STEPS.len() - 1]);
 			for p in self.pieces.iter().filter(|p| !p.fold) {
-				let mut k = ((p.t0 - self.start) / step).ceil().max(1.0);
-				while self.start + k * step < p.t1 {
-					let o = k * step;
+				// The steps `k` with `start + k·step` in `t0..t1`, past the
+				// start's.
+				#[expect(
+					clippy::cast_possible_truncation,
+					clippy::cast_sign_loss,
+					reason = "non-negative step counts along the axis"
+				)]
+				let (first, end) = (
+					((p.t0 - self.start) / step).ceil().max(1.0) as u64,
+					((p.t1 - self.start) / step).ceil() as u64,
+				);
+				for k in first..end {
+					#[expect(clippy::cast_precision_loss, reason = "a step count")]
+					let o = k as f64 * step;
 					put(self.frac(self.start + o), clock(o, len), TickKind::Round);
-					k += 1.0;
 				}
 			}
 		}
@@ -666,6 +681,8 @@ struct Insp {
 	badge:  NodeId,
 	title:  NodeId,
 	meta:   NodeId,
+	/// The door's heading (Open the thing) and the door.
+	d_head: NodeId,
 	door:   NodeId,
 	d_icon: NodeId,
 	d_val:  NodeId,
@@ -837,11 +854,12 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// Gives the keyboard to the view's Tape while one shows in its layer
-/// (`st`'s third region), unless it is there already (its lanes, one of its
-/// buttons): a press beside its controls, or a host or program frame taking
-/// the keyboard, must not leave its Esc and arrows to the program under it.
-/// Whether one shows.
+/// Gives the keyboard to the view's Tape while one shows; whether one shows.
+///
+/// It shows in the view's layer (`st`'s third region) and keeps the keys
+/// it holds already (its lanes, one of its buttons): whatever took them, a
+/// press on the sheet's margin or a frame, must not leave its Esc and arrows
+/// to the program under it.
 pub fn hold<A: 'static>(st: &State, ui: &mut Ui<A>) -> bool {
 	let Some(grid) = st
 		.chrome
@@ -858,9 +876,9 @@ pub fn hold<A: 'static>(st: &State, ui: &mut Ui<A>) -> bool {
 	if !ui.is_attached(grid) || !ui.ancestors(grid).any(|a| a == layer) {
 		return false;
 	}
-	if !ui
+	if ui
 		.focused()
-		.is_some_and(|f| ui.closest(f, ".sf-tape").is_some())
+		.is_none_or(|f| ui.closest(f, ".sf-tape").is_none())
 	{
 		ui.focus(grid);
 	}
@@ -983,7 +1001,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	for (caps, what) in [
 		(&["←", "→"][..], tr!("tape.key_scrub")),
 		(&["↑", "↓"][..], tr!("tape.key_lane")),
-		(&["↵"][..], tr!("tape.key_thread")),
+		(&["↵"][..], tr!("tape.key_open")),
 		(&["Esc"][..], tr!("tape.key_glance")),
 	] {
 		let k = add(ui, keys, Tag::Span, "sf-tape-key");
@@ -1008,7 +1026,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	add(ui, badge, Tag::Span, "");
 	let title = add(ui, card, Tag::H2, "sf-tape-insp-title");
 	let meta = add(ui, card, Tag::Div, "sf-tape-insp-meta");
-	label(ui, aside, "sf-tape-eyebrow", &tr!("tape.open_the_thing"));
+	let d_head = label(ui, aside, "sf-tape-eyebrow", &tr!("tape.open_the_thing"));
 	let door = button(cx, aside, "sf-tape-door", "", id, Press::Door);
 	let ui = &mut *cx.ui;
 	// The door's parts: its kind's icon, then what and where, then ↗.
@@ -1022,12 +1040,32 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	chips::append_icon(ui, go, Icon::Open);
 	let acts = add(ui, aside, Tag::Div, "sf-tape-acts");
 	let retry = button(cx, acts, "sf-tape-retry", " ", id, Press::Retry);
-	let open = button(cx, acts, "sf-tape-open", &tr!("tape.open_thread"), id, Press::Thread);
+	let open = button(cx, acts, "sf-tape-open", " ", id, Press::Thread);
 	kbd(cx.ui, open, "↵");
-	cx.ui.set_attr(open, "title", tr!("tape.open_thread_key"));
 
 	let key = id.to_owned();
 	cx.on(el, EventKind::KeyDown, move |st, ui, ev| keydown(st, ui, &key, ev));
+	// Every press stays in the Tape: the pane under it would hand the keys to
+	// the program. A button still takes focus as pressed; anywhere else the
+	// keys stay in the Tape, on its lanes unless they are in it already.
+	let key = id.to_owned();
+	cx.on(el, EventKind::PointerDown, move |st, ui, ev| {
+		ev.stop();
+		if ui.closest(ev.target, "button").is_some() {
+			return;
+		}
+		ev.keep_focus();
+		let inside = ui
+			.focused()
+			.is_some_and(|f| ui.closest(f, ".sf-tape").is_some());
+		if !inside
+			&& let Some(grid) = tape_mut(st, &key)
+				.and_then(|t| t.dom.as_ref())
+				.map(|d| d.grid)
+		{
+			ui.focus(grid);
+		}
+	});
 	// A press on a track or the scrubber takes the cursor there; on a lane,
 	// the lane too. The keyboard comes along.
 	let key = id.to_owned();
@@ -1075,7 +1113,19 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		time,
 		mode,
 		scrub,
-		insp: Insp { badge, title, meta, door, d_icon, d_val, d_sub, retry, open, icon: None },
+		insp: Insp {
+			badge,
+			title,
+			meta,
+			d_head,
+			door,
+			d_icon,
+			d_val,
+			d_sub,
+			retry,
+			open,
+			icon: None,
+		},
 	}
 }
 
@@ -1272,9 +1322,7 @@ fn draw_axis<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	let Some((el, curbox)) = t.dom.as_ref().map(|d| (d.ticks, d.curbox)) else {
 		return;
 	};
-	let ticks = t
-		.axis
-		.ticks(if t.width > 0.0 { t.width } else { AXIS_W });
+	let ticks = t.axis.ticks(if t.width > 0.0 { t.width } else { AXIS_W });
 	if ticks != t.ticks {
 		let kids = ui.children(el).to_vec();
 		for (i, tick) in ticks.iter().enumerate() {
@@ -1297,21 +1345,18 @@ fn draw_axis<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	}
 	let mut n = 0;
 	for p in t.axis.pieces.iter().filter(|p| p.fold) {
-		match t.folds.get_mut(n) {
-			Some((band, a, b)) => {
-				if (*a, *b) != (p.a, p.b) {
-					ui.style(*band).var("--a", p.a).var("--b", p.b);
-					(*a, *b) = (p.a, p.b);
-				}
-			},
-			None => {
-				let band = ui.create(Tag::I);
-				ui.add_class(band, "sf-tape-fold");
-				let first = ui.children(curbox).first().copied();
-				ui.insert_before(curbox, band, first);
-				ui.style(band).var("--a", p.a).var("--b", p.b);
-				t.folds.push((band, p.a, p.b));
-			},
+		if let Some((band, a, b)) = t.folds.get_mut(n) {
+			if (*a, *b) != (p.a, p.b) {
+				ui.style(*band).var("--a", p.a).var("--b", p.b);
+				(*a, *b) = (p.a, p.b);
+			}
+		} else {
+			let band = ui.create(Tag::I);
+			ui.add_class(band, "sf-tape-fold");
+			let first = ui.children(curbox).first().copied();
+			ui.insert_before(curbox, band, first);
+			ui.style(band).var("--a", p.a).var("--b", p.b);
+			t.folds.push((band, p.a, p.b));
 		}
 		n += 1;
 	}
@@ -1451,13 +1496,25 @@ fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	let Some(d) = t.dom.as_mut() else { return };
 	let i = &mut d.insp;
 	let Some(lane) = lane else {
-		for el in [i.badge, i.title, i.meta, i.door, i.retry, i.open] {
+		for el in [i.badge, i.title, i.meta, i.d_head, i.door, i.retry, i.open] {
 			ui.toggle_class(el, "sf-hidden", true);
 		}
 		return;
 	};
-	for el in [i.title, i.meta, i.door, i.open] {
+	for el in [i.title, i.meta, i.open] {
 		ui.toggle_class(el, "sf-hidden", false);
+	}
+	// The lane's own way in, named for what it opens.
+	if let Some(&lbl) = ui.children(i.open).first() {
+		set(
+			ui,
+			lbl,
+			&if lane.job {
+				tr!("tape.open_job")
+			} else {
+				tr!("tape.open_agent")
+			},
+		);
 	}
 	if let Some(s) = &span {
 		let st = s.state.status();
@@ -1494,33 +1551,38 @@ fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 		set(ui, i.title, &tr!("tape.nothing", time = clock(at - start, len)));
 		set(ui, i.meta, &lane.name);
 	}
-	// The door.
-	let target = span.as_ref().and_then(|s| s.target.as_ref());
-	let (icon, value, sub, kind) = if let Some(tg) = target {
-		match tg.kind {
-			TargetKind::File => (
-				Icon::File,
-				tg.value.clone(),
-				tg.line.map_or_else(
-					|| tr!("tape.door_file"),
-					|line| Cow::Owned(tr!("tape.door_file_line", line = line)),
-				),
-				"file",
+	// The door, unless it would open what the lane's own button does.
+	let target = span
+		.as_ref()
+		.and_then(|s| s.target.as_ref())
+		.filter(|tg| door_of(lane.r#ref.as_str(), tg));
+	for el in [i.d_head, i.door] {
+		ui.toggle_class(el, "sf-hidden", target.is_none());
+	}
+	let Some(tg) = target else {
+		draw_retry(ui, i, &lane);
+		return;
+	};
+	let (icon, value, sub, kind) = match tg.kind {
+		TargetKind::File => (
+			Icon::File,
+			tg.value.clone(),
+			tg.line.map_or_else(
+				|| tr!("tape.door_file"),
+				|line| Cow::Owned(tr!("tape.door_file_line", line = line)),
 			),
-			TargetKind::Url => (Icon::Link, tg.value.clone(), tr!("tape.door_url"), "url"),
-			TargetKind::Agent | TargetKind::Job => {
-				let job = tg.kind == TargetKind::Job;
-				let name = names
-					.iter()
-					.find(|(r, _)| *r == tg.value)
-					.map_or_else(|| tg.value.clone(), |(_, n)| n.clone());
-				let (icon, sub) = thread_door(job);
-				(icon, name, sub, if job { "job" } else { "agent" })
-			},
-		}
-	} else {
-		let (icon, sub) = thread_door(lane.job);
-		(icon, lane.name.clone(), sub, if lane.job { "job" } else { "agent" })
+			"file",
+		),
+		TargetKind::Url => (Icon::Link, tg.value.clone(), tr!("tape.door_url"), "url"),
+		TargetKind::Agent | TargetKind::Job => {
+			let job = tg.kind == TargetKind::Job;
+			let name = names
+				.iter()
+				.find(|(r, _)| *r == tg.value)
+				.map_or_else(|| tg.value.clone(), |(_, n)| n.clone());
+			let (icon, sub) = thread_door(job);
+			(icon, name, sub, if job { "job" } else { "agent" })
+		},
 	};
 	if i.icon != Some(icon) {
 		for c in ui.children(i.d_icon).to_vec() {
@@ -1534,7 +1596,17 @@ fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	ui.toggle_class(i.d_val, "path", kind == "file");
 	set(ui, i.d_val, &value);
 	set(ui, i.d_sub, &sub);
-	// The lane's own actions.
+	draw_retry(ui, i, &lane);
+}
+
+/// Whether target `tg` of a span in lane `lane` is a door of its own: not
+/// the lane itself, which the lane's own button opens.
+fn door_of(lane: &str, tg: &Target) -> bool {
+	!matches!(tg.kind, TargetKind::Agent | TargetKind::Job) || tg.value != lane
+}
+
+/// Shows Retry (Re-run for a job) while `lane` failed.
+fn draw_retry<A: 'static>(ui: &mut Ui<A>, i: &Insp, lane: &Lane) {
 	let failed = lane.status == Status::Failed;
 	ui.toggle_class(i.retry, "sf-hidden", !failed);
 	if failed {
@@ -1632,7 +1704,8 @@ mod tests {
 		assert_eq!(axis.frac(axis.now), 1.0);
 		let scale = |a: f64, b: f64| (axis.frac(min(b)) - axis.frac(min(a))) / (b - a) as f32;
 		assert!((scale(0.0, 10.0) - scale(130.0, 190.0)).abs() < 1e-6);
-		assert!((axis.frac(min(190.0)) - (1.0 - 2.0 * FOLD_W)).abs() < 1e-6);
+		assert!((axis.frac(min(190.0)) - (1.0 - FOLD_W)).abs() < 1e-6);
+		assert!((scale(0.0, 10.0) * 70.0 - (1.0 - 2.0 * FOLD_W)).abs() < 1e-5);
 		// Inside a fold time still maps both ways.
 		let mid = axis.frac(min(70.0));
 		assert!(axis.frac(min(10.0)) < mid && mid < axis.frac(min(130.0)));
