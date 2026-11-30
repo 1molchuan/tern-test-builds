@@ -1,10 +1,14 @@
 //! The clipboard, the context menu's commands and drops.
 //!
-//! - **Copy and Cut** put the selection's Markdown on the clipboard with its
-//!   HTML flavor ([`put`]). Picked blocks (a selected block, or a selection
+//! - **Copy and Cut** put the selection on the clipboard as its text reads,
+//!   without Markdown syntax, with its Markdown
+//!   ([`stencil_ui::MARKDOWN_FLAVOR`]) and that Markdown's HTML beside it
+//!   ([`put`]); Copy as Markdown copies the Markdown as the text
+//!   ([`menu_copy_markdown`]). Picked blocks (a selected block, or a selection
 //!   spanning whole blocks) are copied whole, items keeping their list
 //!   ([`blocks_copied`]), and Cut deletes them as blocks. Paste is the editor's
-//!   (Markdown parsed into the tree, plain text inside code); a paste without
+//!   (Markdown parsed into the tree: the host hands it the clipboard's
+//!   Markdown flavor when it holds one, plain text inside code); a paste without
 //!   text asks the host for a clipboard image, which it saves and answers with
 //!   [`MarkdownEditor::insert_image`].
 //! - **The context menu**: what lies under its press ([`menu_at`]: the block, a
@@ -139,8 +143,8 @@ pub fn menu_command<A: EditorHost>(app: &mut A, id: u64, cmd: EditCommand) {
 			&& ed.editor.state().selection.empty()
 			&& let Some((from, to)) = ed.chrome.clipboard.menu.block
 		{
-			if let Some(text) = block_copied(ed, from, to) {
-				put(ui, text);
+			if let Some(slice) = block_copied(ed, from, to) {
+				put(ui, &slice, ed.editor.style());
 			}
 			return out;
 		}
@@ -150,15 +154,45 @@ pub fn menu_command<A: EditorHost>(app: &mut A, id: u64, cmd: EditCommand) {
 	report(app, id, dids.unwrap_or_default());
 }
 
-/// Puts Markdown `text` on the clipboard with its HTML flavor.
-pub(in crate::markdown) fn put<A: 'static>(ui: &mut Ui<A>, text: String) {
-	let html = stencil_markdown::html::render(&text);
-	ui.copy_html(text, html);
+/// The context menu's Copy as Markdown on block `id`: the Markdown of what
+/// Copy copies (the picked blocks, the selection, else the block the menu
+/// was opened on) as plain text.
+pub fn menu_copy_markdown<A: EditorHost>(app: &mut A, id: u64) {
+	let _ = with(app, id, |ed, ui, _| {
+		let state = ed.editor.state();
+		let markdown = if let Some(range) = super::handle::picked(&state.doc, state.selection) {
+			blocks_copied(ed, &range).map(|slice| source::write_slice(&slice, ed.editor.style()))
+		} else if !state.selection.empty() {
+			ed.editor.copy_markdown()
+		} else {
+			ed.chrome
+				.clipboard
+				.menu
+				.block
+				.and_then(|(from, to)| block_copied(ed, from, to))
+				.map(|slice| source::write_slice(&slice, ed.editor.style()))
+		};
+		if let Some(markdown) = markdown.filter(|md| !md.is_empty()) {
+			ui.copy(markdown);
+		}
+	});
 }
 
-/// Copy or Cut of picked blocks, before the editor's own: the blocks'
-/// Markdown and HTML go on the clipboard and Cut deletes the blocks.
-/// Whether it was done (otherwise the editor copies its selection).
+/// Puts blocks `slice` on the clipboard as the editor's Copy does: their
+/// text as it reads ([`source::write_slice_plain`]), their Markdown in
+/// `style` and its HTML.
+fn put<A: 'static>(ui: &mut Ui<A>, slice: &Slice, style: &source::Style) {
+	let markdown = source::write_slice(slice, style);
+	if markdown.is_empty() {
+		return;
+	}
+	let html = stencil_markdown::html::render(&markdown);
+	ui.copy_markdown(source::write_slice_plain(slice), html, markdown);
+}
+
+/// Copy or Cut of picked blocks, before the editor's own: the blocks go on
+/// the clipboard ([`put`]) and Cut deletes the blocks. Whether it was done
+/// (otherwise the editor copies its selection).
 pub(in crate::markdown) fn copy_blocks<A: EditorHost>(
 	ed: &mut MarkdownEditor,
 	ui: &mut Ui<A>,
@@ -170,10 +204,10 @@ pub(in crate::markdown) fn copy_blocks<A: EditorHost>(
 	let Some(range) = super::handle::picked(&state.doc, state.selection) else {
 		return false;
 	};
-	let Some(text) = blocks_copied(ed, &range) else {
+	let Some(slice) = blocks_copied(ed, &range) else {
 		return false;
 	};
-	put(ui, text);
+	put(ui, &slice, ed.editor.style());
 	if cut {
 		run(ed, ui, doc, out, |cx| {
 			if !blocks::delete_blocks(cx) {
@@ -186,38 +220,38 @@ pub(in crate::markdown) fn copy_blocks<A: EditorHost>(
 	true
 }
 
-/// The Markdown of blocks `range`, written in the document's style: items
-/// keep their list (its kind and markers), other blocks go as they are.
-fn blocks_copied(ed: &MarkdownEditor, range: &BlockRange) -> Option<String> {
+/// Blocks `range`: items keep their list (its kind and markers), other
+/// blocks go as they are.
+fn blocks_copied(ed: &MarkdownEditor, range: &BlockRange) -> Option<Slice> {
 	let doc = &ed.editor.state().doc;
 	let parent = doc.resolve(range.from).node(range.depth).clone();
-	let nodes = (range.start_index..range.end_index)
+	let nodes: Vec<Node> = (range.start_index..range.end_index)
 		.filter_map(|i| parent.maybe_child(i).cloned())
 		.collect();
-	Some(write_blocks(ed, &parent, nodes)).filter(|t| !t.is_empty())
+	(!nodes.is_empty()).then(|| blocks_slice(&parent, nodes))
 }
 
-/// The Markdown of the block `from..to` (the context menu's block), `None`
-/// when no block spans it any more.
-fn block_copied(ed: &MarkdownEditor, from: usize, to: usize) -> Option<String> {
+/// The block `from..to` (the context menu's block), `None` when no block
+/// spans it any more.
+fn block_copied(ed: &MarkdownEditor, from: usize, to: usize) -> Option<Slice> {
 	let doc = &ed.editor.state().doc;
 	if to > doc.content().size() {
 		return None;
 	}
 	let node = doc.node_at(from).filter(|n| n.node_size() == to - from)?;
 	let rp = doc.resolve(from);
-	Some(write_blocks(ed, rp.parent(), vec![node])).filter(|t| !t.is_empty())
+	Some(blocks_slice(rp.parent(), vec![node]))
 }
 
-/// Writes `nodes`, children of `parent`: list items inside a copy of their
-/// list.
-fn write_blocks(ed: &MarkdownEditor, parent: &Node, nodes: Vec<Node>) -> String {
+/// `nodes`, children of `parent`, as a closed slice: list items inside a
+/// copy of their list.
+fn blocks_slice(parent: &Node, nodes: Vec<Node>) -> Slice {
 	let content = Fragment::from_vec(nodes);
 	let content = match parent.kind() {
 		NodeType::BulletList | NodeType::OrderedList => Fragment::from_node(parent.copy(content)),
 		_ => content,
 	};
-	source::write_slice(&Slice::new(content, 0, 0), ed.editor.style())
+	Slice::new(content, 0, 0)
 }
 
 // ---------------------------------------------------------------------

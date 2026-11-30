@@ -81,6 +81,16 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 					"cmd+c",
 					C::Copy,
 				));
+				// Rendered Markdown copies its text as it reads; its source
+				// on request.
+				if app.stage.file(id).map(FileView::mode) == Some(Mode::Rendered) {
+					items.push(edit(
+						&stencil_i18n::tr!("core.menus.copy_as_markdown"),
+						Icon::Copy,
+						"",
+						C::CopyMarkdown,
+					));
+				}
 			}
 			if *diagram {
 				items.push(edit(

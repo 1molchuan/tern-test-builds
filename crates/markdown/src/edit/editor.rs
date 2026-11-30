@@ -930,14 +930,21 @@ impl Editor {
 		self.scroll_target.take()
 	}
 
-	/// The selection as the rendered document reads (what Copy puts on the
-	/// clipboard): Markdown, list markers and emphasis kept, but a table's
-	/// cells as tab-separated rows and a code block's text without its
-	/// fences ([`source::write_slice_text`]); `None` for an empty selection.
+	/// The selection as the rendered document reads (the plain text Copy
+	/// puts on the clipboard): its text without Markdown syntax, list items
+	/// under their drawn markers, a table's cells as tab-separated rows
+	/// ([`source::write_slice_plain`]); `None` for an empty selection.
 	pub fn copy_text(&self) -> Option<String> {
 		let sel = self.state.selection;
+		(!sel.empty()).then(|| source::write_slice_plain(&sel.content(&self.state.doc)))
+	}
+
+	/// The selection's Markdown, as Copy as Markdown copies it
+	/// ([`source::write_slice`]); `None` for an empty selection.
+	pub fn copy_markdown(&self) -> Option<String> {
+		let sel = self.state.selection;
 		(!sel.empty())
-			.then(|| source::write_slice_text(&sel.content(&self.state.doc), self.source.style()))
+			.then(|| source::write_slice(&sel.content(&self.state.doc), self.source.style()))
 	}
 
 	// -----------------------------------------------------------------
@@ -1162,16 +1169,16 @@ impl Editor {
 	}
 
 	/// Copy (and Cut): the selection's text ([`Self::copy_text`]) goes to
-	/// the clipboard, with the HTML of its Markdown.
+	/// the clipboard, with its Markdown and that Markdown's HTML.
 	fn copy<A: 'static>(&mut self, ui: &mut Ui<A>, cut: bool, views: &mut dyn NodeViews<A>) -> bool {
 		let sel = self.state.selection;
 		if sel.empty() {
 			return false;
 		}
 		let slice = sel.content(&self.state.doc);
-		let style = self.source.style();
-		let html = crate::html::render(&source::write_slice(&slice, style));
-		ui.copy_html(source::write_slice_text(&slice, style), html);
+		let markdown = source::write_slice(&slice, self.source.style());
+		let html = crate::html::render(&markdown);
+		ui.copy_markdown(source::write_slice_plain(&slice), html, markdown);
 		if cut && self.editable {
 			let mut tr = self.state.tr();
 			tr.delete_selection();

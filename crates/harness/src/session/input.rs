@@ -31,9 +31,8 @@ impl<A: Harness> Session<A> {
 		#[allow(clippy::iter_with_drain, reason = "reuse the request buffer allocation")]
 		for request in requests.drain(..) {
 			match request {
-				HostRequest::Clipboard { text, html } => {
-					self.host.clipboard =
-						ClipboardData { text: Some(text), html, ..ClipboardData::default() };
+				HostRequest::Clipboard { text, html, markdown } => {
+					self.host.clipboard = stencil_window::clipboard_data(text, html, markdown);
 				},
 				HostRequest::PrimarySelection(text) => self.host.primary = Some(text),
 				HostRequest::PastePrimary => paste_primary = true,

@@ -297,12 +297,16 @@ pub enum HostRequest {
 	/// (a selection handle being dragged), or (`None`) put it away; hosts
 	/// without one drop it.
 	Loupe(Option<Vec2>),
-	/// Put `text` on the clipboard, with `html` as its HTML flavor when set.
+	/// Put `text` on the clipboard, with `html` as its HTML flavor and
+	/// `markdown` as its Markdown flavor ([`crate::MARKDOWN_FLAVOR`]) when
+	/// set.
 	Clipboard {
 		/// The plain-text flavor.
-		text: String,
+		text:     String,
 		/// The HTML flavor (rendered Markdown, a table).
-		html: Option<String>,
+		html:     Option<String>,
+		/// The Markdown source of rendered Markdown copied as its text.
+		markdown: Option<String>,
 	},
 	/// A view's selected text for the system primary selection (what a
 	/// middle click pastes in other apps): Linux owns `PRIMARY` with it,
@@ -361,6 +365,7 @@ impl Document {
 	pub fn copy(&mut self, text: String) {
 		self.input.copied = Some(text);
 		self.input.copied_html = None;
+		self.input.copied_markdown = None;
 	}
 
 	/// Puts `text` on the clipboard with its HTML flavor `html` (rendered
@@ -368,6 +373,16 @@ impl Document {
 	pub fn copy_html(&mut self, text: String, html: String) {
 		self.input.copied = Some(text);
 		self.input.copied_html = Some(html);
+		self.input.copied_markdown = None;
+	}
+
+	/// Puts rendered Markdown on the clipboard: `text` as it reads, `html`
+	/// as its HTML flavor and its source `markdown` as the Markdown flavor
+	/// ([`crate::MARKDOWN_FLAVOR`]), which a Markdown editor's paste takes.
+	pub fn copy_markdown(&mut self, text: String, html: String, markdown: String) {
+		self.input.copied = Some(text);
+		self.input.copied_html = Some(html);
+		self.input.copied_markdown = Some(markdown);
 	}
 
 	/// The text copied this turn that the host has yet to take.

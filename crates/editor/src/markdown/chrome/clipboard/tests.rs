@@ -11,7 +11,7 @@ use stencil_ui::{
 };
 
 use crate::markdown::{
-	menu_command, menu_diagram,
+	menu_command, menu_copy_markdown, menu_diagram,
 	tests::{App, app, frame, goto},
 };
 
@@ -43,16 +43,30 @@ fn paste(app: &mut App, text: &str) {
 	frame(app, 16.0);
 }
 
-/// What the clipboard holds: (Markdown, HTML). Drains the host requests.
-fn copied(app: &mut App) -> (Option<String>, Option<String>) {
-	let text = app.ui.copied().map(str::to_owned);
+/// What a copy put on the clipboard: its flavors.
+#[derive(Debug, Default)]
+struct Copied {
+	/// The plain text.
+	text:     Option<String>,
+	/// The Markdown flavor.
+	markdown: Option<String>,
+	/// The HTML flavor.
+	html:     Option<String>,
+}
+
+/// What the clipboard holds. Drains the host requests.
+fn copied(app: &mut App) -> Copied {
 	let mut req = Vec::new();
 	app.ui.drain_host_requests(&mut req);
-	let html = req.into_iter().rev().find_map(|r| match r {
-		HostRequest::Clipboard { html, .. } => Some(html),
-		_ => None,
-	});
-	(text, html.flatten())
+	req.into_iter()
+		.rev()
+		.find_map(|r| match r {
+			HostRequest::Clipboard { text, html, markdown } => {
+				Some(Copied { text: Some(text), markdown, html })
+			},
+			_ => None,
+		})
+		.unwrap_or_default()
 }
 
 /// A system drag carrying `data` enters at (`x`, `y`).
@@ -78,13 +92,14 @@ fn drop_line(app: &mut App) -> Option<stencil_ui::gfx::Rect> {
 }
 
 #[test]
-fn copy_puts_the_selections_markdown_and_its_html_on_the_clipboard() {
+fn copy_puts_the_selections_text_with_its_markdown_and_html_on_the_clipboard() {
 	let text = "Some **bold** words here.\n";
 	let mut app = app(text);
 	select(&mut app, text.find("**").expect("bold"), text.find(" words").expect("words"));
 	command(&mut app, EditCommand::Copy);
-	let (md, html) = copied(&mut app);
-	assert_eq!(md.as_deref(), Some("**bold**"));
+	let Copied { text: plain, markdown, html } = copied(&mut app);
+	assert_eq!(plain.as_deref(), Some("bold"));
+	assert_eq!(markdown.as_deref(), Some("**bold**"));
 	assert!(
 		html
 			.as_deref()
@@ -101,8 +116,9 @@ fn cut_takes_the_selection_out_with_both_flavors() {
 	let from = text.find('*').expect("em");
 	select(&mut app, from, from + "*beta*".len());
 	command(&mut app, EditCommand::Cut);
-	let (md, html) = copied(&mut app);
-	assert_eq!(md.as_deref(), Some("*beta*"));
+	let Copied { text: plain, markdown, html } = copied(&mut app);
+	assert_eq!(plain.as_deref(), Some("beta"));
+	assert_eq!(markdown.as_deref(), Some("*beta*"));
 	assert!(html.as_deref().is_some_and(|h| h.contains("<em>beta</em>")), "{html:?}");
 	assert_eq!(app.text(), "Alpha  gamma\n");
 	assert_eq!(app.head(), from);
@@ -115,11 +131,47 @@ fn picked_items_copy_whole_in_their_list_and_cut_as_blocks() {
 	// The selection spans items two and three whole.
 	select(&mut app, text.find("two").expect("two"), text.find("three").expect("three") + 5);
 	command(&mut app, EditCommand::Copy);
-	let (md, html) = copied(&mut app);
-	assert_eq!(md.as_deref(), Some("1. two\n2. three"));
+	let Copied { text: plain, markdown, html } = copied(&mut app);
+	assert_eq!(plain.as_deref(), Some("1. two\n2. three"));
+	assert_eq!(markdown.as_deref(), Some("1. two\n2. three"));
 	assert!(html.is_some_and(|h| h.contains("<ol>")), "an ordered list in HTML");
 	command(&mut app, EditCommand::Cut);
 	assert_eq!(app.text(), "1. one\n\nAfter\n", "the items went, not just their text");
+}
+
+#[test]
+fn copy_takes_the_text_as_drawn_and_copy_as_markdown_its_source() {
+	let text = "Run `cargo test` with **care**:\n\n- one\n- two\n";
+	let mut app = app(text);
+	// From inside the paragraph's first word to the list's end.
+	select(&mut app, 1, text.find("two").expect("two") + 3);
+	command(&mut app, EditCommand::Copy);
+	let Copied { text: plain, markdown, html } = copied(&mut app);
+	assert_eq!(plain.as_deref(), Some("un cargo test with care:\n\n• one\n• two"));
+	let source = "un `cargo test` with **care**:\n\n- one\n- two";
+	assert_eq!(markdown.as_deref(), Some(source), "the Markdown flavor keeps the source");
+	assert!(html.is_some_and(|h| h.contains("<code>cargo test</code>")));
+	menu_copy_markdown(&mut app, 1);
+	let Copied { text: plain, markdown, .. } = copied(&mut app);
+	assert_eq!(plain.as_deref(), Some(source), "Copy as Markdown copies the source as text");
+	assert_eq!(markdown, None);
+}
+
+#[test]
+fn double_clicking_inline_code_copies_just_its_text() {
+	let text = "Your build is `26B131` today.\n";
+	let mut app = app(text);
+	let Vec2 { x, y } = point(&mut app, text.find("6B1").expect("code"));
+	let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+	for clicks in 1..=2 {
+		app.send(InputEvent::PointerDown { x, y, button, clicks, pointer, mods });
+		app.send(InputEvent::PointerUp { x, y, button, pointer, mods });
+	}
+	frame(&mut app, 16.0);
+	command(&mut app, EditCommand::Copy);
+	let Copied { text: plain, markdown, .. } = copied(&mut app);
+	assert_eq!(plain.as_deref(), Some("26B131"));
+	assert_eq!(markdown.as_deref(), Some("`26B131`"));
 }
 
 #[test]
@@ -133,7 +185,9 @@ fn a_selected_block_copies_with_its_syntax() {
 		super::run(md, ui, doc, &mut out, stencil_markdown::edit::commands::blocks::select_block);
 	}
 	command(&mut app, EditCommand::Copy);
-	assert_eq!(copied(&mut app).0.as_deref(), Some("# Title"));
+	let copied = copied(&mut app);
+	assert_eq!(copied.text.as_deref(), Some("Title"));
+	assert_eq!(copied.markdown.as_deref(), Some("# Title"));
 }
 
 /// Opens the context menu at (`x`, `y`).
@@ -153,11 +207,13 @@ fn the_menus_copy_without_a_selection_copies_the_block_under_it() {
 	right_click(&mut app, x, y);
 	assert!(app.md().editor.state().selection.empty());
 	menu_command(&mut app, 1, EditCommand::Copy);
-	assert_eq!(copied(&mut app).0.as_deref(), Some("## Second heading"));
+	assert_eq!(copied(&mut app).markdown.as_deref(), Some("## Second heading"));
 	let Vec2 { x, y } = point(&mut app, text.find("task").expect("task"));
 	right_click(&mut app, x, y);
 	menu_command(&mut app, 1, EditCommand::Copy);
-	assert_eq!(copied(&mut app).0.as_deref(), Some("- [ ] a task"), "an item, in its list");
+	let item = copied(&mut app);
+	assert_eq!(item.text.as_deref(), Some("☐ a task"), "an item, under its box");
+	assert_eq!(item.markdown.as_deref(), Some("- [ ] a task"), "an item, in its list");
 	assert_eq!(app.text(), text);
 }
 
@@ -177,13 +233,15 @@ fn copy_mermaid_source_copies_the_diagram_under_the_menu() {
 	right_click(&mut app, rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
 	assert_eq!(app.md().chrome.clipboard.menu.diagram.as_deref(), Some(src), "at {pos}");
 	menu_diagram(&mut app, 1, true);
-	let (md, html) = copied(&mut app);
-	assert_eq!(md.as_deref(), Some(src));
-	assert_eq!(html, None, "source only, no HTML");
+	let Copied { text: plain, markdown, html } = copied(&mut app);
+	assert_eq!(plain.as_deref(), Some(src));
+	assert_eq!((markdown, html), (None, None), "source only, no Markdown or HTML");
 	// The menu's Copy without a selection takes the whole fence.
 	assert!(app.md().editor.state().selection.empty());
 	menu_command(&mut app, 1, EditCommand::Copy);
-	assert_eq!(copied(&mut app).0, Some(format!("```mermaid\n{src}\n```")));
+	let fence = copied(&mut app);
+	assert_eq!(fence.text.as_deref(), Some(src));
+	assert_eq!(fence.markdown, Some(format!("```mermaid\n{src}\n```")));
 }
 
 #[test]

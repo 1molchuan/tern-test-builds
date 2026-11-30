@@ -6,6 +6,16 @@ use std::path::PathBuf;
 
 use crate::Image;
 
+/// The clipboard type of Markdown source, as this host names raw flavors
+/// ([`ClipboardData::custom`]): the UTI Apple hosts declare for Markdown,
+/// elsewhere its MIME type. A rendered Markdown editor's copy puts its
+/// Markdown here beside the plain text, and its paste reads it back.
+pub const MARKDOWN_FLAVOR: &str = if cfg!(target_vendor = "apple") {
+	"net.daringfireball.markdown"
+} else {
+	"text/markdown"
+};
+
 /// Clipboard contents in several flavors (Electron's `clipboard` read/write
 /// of text, HTML, images and files, plus raw flavors of any type).
 #[derive(Clone, Debug, Default, PartialEq)]

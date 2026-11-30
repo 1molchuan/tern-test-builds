@@ -529,7 +529,9 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 	let text = clipboard.text().filter(|t| !t.is_empty());
 	match to {
 		super::Paste::Text => {
-			if let Some(text) = text {
+			// Rendered Markdown pastes copied Markdown with its formatting.
+			let markdown = text.is_some().then(|| super::file::pasted_markdown(app, clipboard));
+			if let Some(text) = markdown.flatten().or(text) {
 				Ui::handle_input(app, InputEvent::Paste(text));
 			} else if let Some(image) = clipboard.data().image {
 				// Rendered Markdown saves a pasted image beside its document.

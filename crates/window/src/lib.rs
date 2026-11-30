@@ -1004,6 +1004,24 @@ mod frame_tests {
 	}
 }
 
+/// What a document's copy ([`HostRequest::Clipboard`]) puts on the
+/// clipboard: `text`, its `html`, and its `markdown` as the raw
+/// [`stencil_ui::MARKDOWN_FLAVOR`].
+pub fn clipboard_data(
+	text: String,
+	html: Option<String>,
+	markdown: Option<String>,
+) -> ClipboardData {
+	ClipboardData {
+		text: Some(text),
+		html,
+		custom: markdown
+			.map(|md| vec![(String::from(stencil_ui::MARKDOWN_FLAVOR), md.into_bytes())])
+			.unwrap_or_default(),
+		..ClipboardData::default()
+	}
+}
+
 /// `background` composited for an opaque surface: over white, unless the
 /// surface is `transparent`.
 pub fn clear_color(background: Rgba, transparent: bool) -> Rgba {
@@ -1190,13 +1208,11 @@ impl HostSync {
 					#[cfg(hosts)]
 					let _ = at;
 				},
-				HostRequest::Clipboard { text, html } => match html {
-					Some(html) => host.set_clipboard(&ClipboardData {
-						text: Some(text),
-						html: Some(html),
-						..ClipboardData::default()
-					}),
-					None => host.set_clipboard_text(&text),
+				HostRequest::Clipboard { text, html: None, markdown: None } => {
+					host.set_clipboard_text(&text);
+				},
+				HostRequest::Clipboard { text, html, markdown } => {
+					host.set_clipboard(&clipboard_data(text, html, markdown));
 				},
 				HostRequest::PrimarySelection(text) => {
 					#[cfg(target_os = "linux")]

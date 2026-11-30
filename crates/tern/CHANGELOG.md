@@ -98,6 +98,7 @@ versions (`src/changelog.rs`).
 - When Tern in `tern web serve` runs into an error, it stops and says so instead of freezing the browser tab
 - A git block opened on a folder that isn't a repository shows its handle again, so you can move or close it
 - Images in Markdown files load from `file://` URLs, `data:` URIs, `~/` paths and absolute paths inside a git repository instead of showing as missing
+- Copying from a Markdown note or the release notes copies plain text without backticks or asterisks; right-click › Copy as Markdown keeps the formatting, and pasting back into a note keeps it too
 
 #### omp & agent chats
 

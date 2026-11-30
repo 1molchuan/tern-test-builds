@@ -669,8 +669,8 @@ fn drag_select(pane: &mut Pane, from: Vec2, to: Vec2) {
 
 #[test]
 fn selected_markdown_copies_as_its_source_on_request() {
-	let source = "## Plan\n\nSee [the docs](https://x.io) and **run** it.\n\n- one\n- \
-	              two\n\n```rust\nlet x = 1;\n```";
+	let source = "## Plan\n\nSee [the docs](https://x.io) and **run** `cargo test`.\n\n- \
+	              one\n- two\n\n```rust\nlet x = 1;\n```";
 	let (mut pane, md) = markdown_pane(source);
 	let r = pane.app.ui.rect(md);
 	drag_select(&mut pane, r.origin() + 1.0, r.max() - 1.0);
@@ -680,8 +680,8 @@ fn selected_markdown_copies_as_its_source_on_request() {
 	// Copy: the text as drawn (a heading's drawn `##` annotation too), no
 	// Markdown syntax the view does not draw.
 	let plain = stencil_ui::input::selection_text(&pane.app.ui);
-	assert_eq!(plain, "## Plan\nSee the docs and run it.\n• one\n• two\nlet x = 1;");
-	for syntax in ["**", "](", "```"] {
+	assert_eq!(plain, "## Plan\nSee the docs and run cargo test.\n• one\n• two\nlet x = 1;");
+	for syntax in ["**", "](", "`"] {
 		assert!(!plain.contains(syntax), "{syntax} in {plain:?}");
 	}
 }

@@ -156,7 +156,7 @@ pub use stencil_css::{FilterFnId, ImageFnId, PaintSourceId};
 pub use stencil_gfx as gfx;
 /// The clipboard a paste reads (`stencil-input`'s), which hosts hand
 /// documents and widgets (`stencil_window::Doc::paste`).
-pub use stencil_input::{Clipboard, ClipboardData};
+pub use stencil_input::{Clipboard, ClipboardData, MARKDOWN_FLAVOR};
 /// Custom cursors a view registers once and shows as [`Cursor::Custom`]
 /// (`stencil-input`'s registry, which hosts draw from).
 pub use stencil_input::{CursorId, CursorImage, register_cursor};

@@ -377,6 +377,9 @@ pub enum ContextCommand {
 	Cut,
 	/// Copy the selection.
 	Copy,
+	/// Copy the selection's Markdown as text (rendered Markdown; elsewhere
+	/// Copy).
+	CopyMarkdown,
 	/// Paste at the carets.
 	Paste,
 	/// Select everything.
@@ -410,11 +413,15 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 			crate::media::copy_image(app, id);
 		},
 		(_, ContextCommand::CopySource) => {},
+		(Mode::Rendered, ContextCommand::CopyMarkdown) => {
+			drop(doc);
+			crate::markdown::menu_copy_markdown(app, id);
+		},
 		(_, ContextCommand::CopyColor) => {
 			drop(doc);
 			crate::media::copy_color(app, id);
 		},
-		(Mode::Hex, ContextCommand::Copy | ContextCommand::Cut) => {
+		(Mode::Hex, ContextCommand::Copy | ContextCommand::CopyMarkdown | ContextCommand::Cut) => {
 			if let Some(hex) = view.hex_mut() {
 				hex.copy(ui);
 			}
@@ -438,11 +445,17 @@ pub fn context_command<A: EditorHost>(app: &mut A, id: u64, what: ContextCommand
 			drop(doc);
 			app.request_paste(id);
 		},
-		(_, ContextCommand::Cut | ContextCommand::Copy | ContextCommand::SelectAll) => {
+		(
+			_,
+			ContextCommand::Cut
+			| ContextCommand::Copy
+			| ContextCommand::CopyMarkdown
+			| ContextCommand::SelectAll,
+		) => {
 			drop(doc);
 			let cmd = match what {
 				ContextCommand::Cut => EditCommand::Cut,
-				ContextCommand::Copy => EditCommand::Copy,
+				ContextCommand::Copy | ContextCommand::CopyMarkdown => EditCommand::Copy,
 				_ => EditCommand::SelectAll,
 			};
 			if mode == Mode::Rendered {

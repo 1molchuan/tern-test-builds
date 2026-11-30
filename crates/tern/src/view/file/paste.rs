@@ -1,7 +1,31 @@
-//! An image pasted into a rendered Markdown view, saved beside its document and
-//! linked there.
+//! Pastes into a rendered Markdown view: the clipboard's Markdown in place of
+//! its plain text, and an image, saved beside its document and linked there.
 
 use super::*;
+
+/// The Markdown `clipboard` holds ([`stencil_ui::MARKDOWN_FLAVOR`]: what
+/// copying rendered Markdown puts beside its plain text) when the focused
+/// rendered Markdown view takes Markdown
+/// ([`stencil_editor::markdown::MarkdownEditor::takes_markdown`]): what it pastes in
+/// place of the text, so copied formatting pastes back.
+pub fn pasted_markdown(
+	app: &mut Tern,
+	clipboard: &dyn stencil_window::Clipboard,
+) -> Option<String> {
+	let id = app.session.focus_id()?;
+	let Tern { ui, stage, .. } = app;
+	let editor = stage
+		.file_mut(id)
+		.and_then(stencil_editor::FileView::markdown_mut)?;
+	if !editor.takes_markdown(ui) {
+		return None;
+	}
+	clipboard
+		.flavors(&[stencil_ui::MARKDOWN_FLAVOR])
+		.into_iter()
+		.find_map(|(_, bytes)| String::from_utf8(bytes).ok())
+		.filter(|text| !text.is_empty())
+}
 
 /// Pastes clipboard `image` into the focused rendered Markdown view.
 ///

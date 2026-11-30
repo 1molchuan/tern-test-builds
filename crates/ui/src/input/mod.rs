@@ -944,6 +944,9 @@ pub struct InputState {
 	/// The HTML flavor of `copied`, set with it by a rich copy (rendered
 	/// Markdown, a table); the host takes both, and drops this one alone.
 	pub(crate) copied_html: Option<String>,
+	/// The Markdown flavor of `copied`, set with it by a copy of rendered
+	/// Markdown ([`crate::Ui::copy_markdown`]).
+	pub(crate) copied_markdown: Option<String>,
 	/// A view's selected text for the system primary selection
 	/// ([`HostRequest::PrimarySelection`]).
 	pub(crate) primary: Option<String>,
@@ -1147,8 +1150,9 @@ impl InputState {
 			out.push(HostRequest::EditMenu(menu));
 		}
 		let html = self.copied_html.take();
+		let markdown = self.copied_markdown.take();
 		if let Some(text) = self.copied.take() {
-			out.push(HostRequest::Clipboard { text, html });
+			out.push(HostRequest::Clipboard { text, html, markdown });
 		}
 		if let Some(text) = self.primary.take() {
 			out.push(HostRequest::PrimarySelection(text));

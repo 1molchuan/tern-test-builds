@@ -533,8 +533,8 @@ fn a_drag_selects() {
 }
 
 /// Copy takes what the rendered document reads: a table's cells as
-/// tab-separated rows (an escaped pipe as the pipe it shows) and a code
-/// block's text without its fences, while list items keep their markers.
+/// tab-separated rows (an escaped pipe as the pipe it shows), a code
+/// block's text without its fences and list items under their drawn marker.
 #[test]
 fn copy_takes_tables_as_rows_of_cells_and_code_without_fences() {
 	const SRC: &str =
@@ -545,14 +545,14 @@ fn copy_takes_tables_as_rows_of_cells_and_code_without_fences() {
 		t.select(from, to);
 		t.ed.copy_text()
 	};
-	assert_eq!(copy(at("item"), at("item") + 4).as_deref(), Some("- item"));
+	assert_eq!(copy(at("item"), at("item") + 4).as_deref(), Some("item"));
 	assert_eq!(copy(at("b |"), at("b |") + 1).as_deref(), Some("b"), "inside one cell");
 	assert_eq!(copy(at("a |"), at("e |") + 1).as_deref(), Some("a\tb\nc | d\te"));
 	let code = at("function");
 	assert_eq!(copy(code, code + "function()".len()).as_deref(), Some("function()"));
 	assert_eq!(
 		copy(at("item"), code + "function()".len()).as_deref(),
-		Some("- item\n\na\tb\nc | d\te\n\nfunction()"),
+		Some("• item\n\na\tb\nc | d\te\n\nfunction()"),
 		"whole blocks are written as text too, never from their source"
 	);
 }

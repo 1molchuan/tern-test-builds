@@ -68,7 +68,7 @@ mod wraps;
 
 use std::{borrow::Cow, cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
-pub(crate) use chrome::clipboard::{menu_command, menu_diagram};
+pub(crate) use chrome::clipboard::{menu_command, menu_copy_markdown, menu_diagram};
 pub use find::find_chord;
 pub use input::{history_step, run_chord};
 use stencil_code::{
@@ -681,6 +681,21 @@ impl MarkdownEditor {
 		};
 		self.kit.set_details(&node.text_content(), index, open);
 		self.dirty = true;
+	}
+
+	/// Whether a paste now takes Markdown (the clipboard's
+	/// [`stencil_ui::MARKDOWN_FLAVOR`]) over plain text: the editor has
+	/// focus and the selection is not inside code, where text pastes as
+	/// it is.
+	pub fn takes_markdown<A: 'static>(&self, ui: &Ui<A>) -> bool {
+		let state = self.editor.state();
+		ui.focused() == Some(self.editor.root())
+			&& !state
+				.selection
+				.rfrom(&state.doc)
+				.parent()
+				.kind()
+				.is_code()
 	}
 
 	/// Gives the editor keyboard focus.

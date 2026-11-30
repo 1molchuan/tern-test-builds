@@ -53,6 +53,7 @@
 
 mod decor;
 mod parse;
+mod plain;
 mod style;
 mod sync;
 #[cfg(test)]
@@ -62,9 +63,10 @@ mod write;
 pub use self::{
 	decor::{code_swatch, code_swatch_of, severity, swatches},
 	parse::{OPTIONS, Parsed, parse},
+	plain::write_slice_plain,
 	style::Style,
 	sync::{Source, TextEdit},
-	write::{write, write_blocks, write_slice, write_slice_text},
+	write::{write, write_blocks, write_slice},
 };
 #[cfg(doc)]
 use super::Node;
