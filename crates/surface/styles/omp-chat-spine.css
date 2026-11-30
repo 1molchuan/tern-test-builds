@@ -1140,10 +1140,10 @@
 	> :is([data-role='omp.composer.rate'], [data-role='omp.composer.usage']) {
 	line-height: 26px;
 }
-/* context: the dock's top hairline fills with usage, from the pane's edge
-   to just short of its right one, where the window's size reads */
+/* context: the dock's top hairline fills with usage, from the composer column's edge
+   to just short of the pane's right one, where the window's size reads */
 .sf-chat-spine .sf-meter[data-role='omp.composer.context'] {
-	left: 0;
+	left: calc(var(--sp-side) - 8px);
 	right: 16px;
 }
 /* the share and window read on the paper just under the hairline: the band above it is the
