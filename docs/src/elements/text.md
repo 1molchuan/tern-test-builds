@@ -437,8 +437,11 @@ Prose (the text inside paragraphs, headings, list items, cells) is drawn through
 
 **User settings.** "Markdown headings" (Annotated by default) is Tern's, not a prop. Annotated: every heading is
 body size, weight 600, in the `mdHeading` color, after a quiet `#`…`######` marker (`::before`, `--t4`).
-Annotated adds `.sf-h-annotated` to the regions. Sized: `h1`–`h3` are 20/17/15px sans titles. "Open links with"
-decides whether a plain click opens a link, as for spans.
+Annotated adds `.sf-h-annotated` to the regions. Sized: `h1`–`h3` are 20/17/15px sans titles. "Markdown colors"
+(Automatic by default: Plain in Reader and Spine, Theme in Console) is Tern's too. Theme draws headings, inline
+code and list bullets in the theme's `mdHeading`, `mdCode` and `mdListBullet` and adds `.sf-md-theme` to the
+regions; Plain draws them in the text color. "Open links with" decides whether a plain click opens a link, as for
+spans.
 
 **Copy.** A code block's Copy button (`.code-copy`, in the head shown on hover or focus) puts the
 code on the clipboard. A mermaid figure's Open button (`.mfig-open`) or a click on its drawing shows the diagram

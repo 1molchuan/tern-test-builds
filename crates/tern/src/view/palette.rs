@@ -1225,6 +1225,20 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::SurfaceHeadings(h) if h == s.settings.surface_headings => {
 				stencil_i18n::tr!("core.palette.current").into_owned()
 			},
+			Command::SurfaceMdColors(None) if s.settings.surface_md_colors.is_none() => {
+				stencil_i18n::tr!(
+					"core.palette.current_value1",
+					value1 = stencil_i18n::Arg::display(&(s.settings.md_colors().localized_label()))
+				)
+			},
+			Command::SurfaceMdColors(None) => {
+				crate::settings::MarkdownColors::of(s.settings.surface_chat)
+					.localized_label()
+					.into_owned()
+			},
+			Command::SurfaceMdColors(c) if c == s.settings.surface_md_colors => {
+				stencil_i18n::tr!("core.palette.current").into_owned()
+			},
 			Command::SurfaceDiffs => s.settings.surface_diffs.localized_label().into_owned(),
 			Command::SurfaceFold => (if s.settings.surface_fold {
 				stencil_i18n::tr!("core.palette.on")

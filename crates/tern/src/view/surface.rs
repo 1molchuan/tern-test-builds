@@ -190,6 +190,9 @@ pub struct Cx {
 	pub dark:              bool,
 	/// Markdown headings scale by level (else annotated).
 	pub sized_headings:    bool,
+	/// Chats' Markdown headings, inline code and bullets take the theme's
+	/// colors (else the text color).
+	pub theme_markdown:    bool,
 	/// Diffs without a program `mode` go side by side when wide.
 	pub split_diffs:       bool,
 	/// Columns per tab stop in code and diffs.
@@ -254,6 +257,7 @@ impl Cx {
 			stage_tick: None,
 			dark: env.dark,
 			sized_headings: app.session.settings.headings() == crate::settings::Headings::Sized,
+			theme_markdown: app.session.settings.md_colors() == crate::settings::MarkdownColors::Theme,
 			split_diffs: app.session.settings.surface_diffs == crate::settings::DiffLayout::Split,
 			tab_width: app.session.settings.surface_tab_width,
 			fold_work: app.session.settings.surface_fold,
@@ -658,6 +662,7 @@ fn env<'a>(
 		now,
 		visible: cx.visible,
 		sized_headings: cx.sized_headings,
+		theme_markdown: cx.theme_markdown,
 		split_diffs: cx.split_diffs,
 		tab_width: cx.tab_width,
 		fold_work: cx.fold_work,
@@ -1786,6 +1791,7 @@ impl Cx {
 		[
 			self.dark,
 			self.sized_headings,
+			self.theme_markdown,
 			self.split_diffs,
 			self.fold_work,
 			self.expand_thoughts,

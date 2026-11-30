@@ -38,7 +38,9 @@ use stencil_sys::user::Env;
 use stencil_term::{PromptStyle, prompt_bar::design::Parts};
 use stencil_termview::{FONT_RANGE, Keyboard};
 use stencil_window::{RenderOptions, grammar::Grammar};
-pub use theme::{ComposerText, CursorSettings, Density, DiffLayout, Headings, Material, ThemePref};
+pub use theme::{
+	ComposerText, CursorSettings, Density, DiffLayout, Headings, MarkdownColors, Material, ThemePref,
+};
 
 /// The settings file name inside [`config_dir`].
 const FILE: &str = "settings.json";
@@ -641,6 +643,10 @@ pub struct Settings {
 	/// Markdown headings on surfaces: annotated at body size, or sized;
 	/// `None` follows the chat style ([`Headings::of`]).
 	pub surface_headings:        Option<Headings>,
+	/// Whose colors Markdown headings, inline code and list bullets in chat
+	/// transcripts on surfaces take: the text color or the theme's; `None`
+	/// follows the chat style ([`MarkdownColors::of`]).
+	pub surface_md_colors:       Option<MarkdownColors>,
 	/// Edits on surfaces: inline or split (a program's explicit diff `mode`
 	/// wins).
 	pub surface_diffs:           DiffLayout,
@@ -1114,6 +1120,7 @@ impl Default for Settings {
 			native_editing:          true,
 			chat_autocorrect:        true,
 			surface_headings:        None,
+			surface_md_colors:       None,
 			surface_diffs:           DiffLayout::default(),
 			surface_tab_width:       TAB_WIDTH,
 			surface_fold:            false,
@@ -1240,6 +1247,13 @@ impl Settings {
 		self
 			.surface_headings
 			.unwrap_or_else(|| Headings::of(self.surface_chat))
+	}
+
+	/// The Markdown colors in effect: the user's pick, else the chat style's.
+	pub fn md_colors(&self) -> MarkdownColors {
+		self
+			.surface_md_colors
+			.unwrap_or_else(|| MarkdownColors::of(self.surface_chat))
 	}
 
 	/// How the window draws and presents (the Rendering settings).

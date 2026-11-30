@@ -141,7 +141,7 @@ A value Tern can't resolve, such as a misspelled name, counts as unset.
 | `colors.borderAccent`, `colors.border` | The second color in the accent gradient. | The accent. |
 | `colors.success`, `colors.error`, `colors.warning` | Done, failed and warning marks; also ANSI green, red and yellow when there is no `ansi` list. | The text color. |
 | `colors.muted`, `colors.dim` | Secondary and faint interface text; `dim` is also ANSI bright black. | Blends of the text and background. |
-| Every other text token in `colors` (`mdHeading`, `mdLink`, `mdCode`, `mdQuote`, `syntaxKeyword`, `toolDiffAdded`, `toolTitle`, `thinkingText`, `statusLineModel`, …) | What omp colors with it, in omp's chats and other native views in panes: headings, links, quotes, highlighted code, diffs, tool titles. | Tern's own color for that kind of text. |
+| Every other text token in `colors` (`mdHeading`, `mdLink`, `mdCode`, `mdQuote`, `syntaxKeyword`, `toolDiffAdded`, `toolTitle`, `thinkingText`, `statusLineModel`, …) | What omp colors with it, in omp's chats and other native views in panes: headings, links, quotes, highlighted code, diffs, tool titles. In the Reader and Spine chat styles, headings, inline code and list bullets keep the text color unless Settings › Appearance › Markdown colors is Theme. | Tern's own color for that kind of text. |
 
 The other tokens ending in `Bg` (`userMessageBg`, `toolErrorBg`, …) are
 ignored: cards and selections keep Tern's fills.

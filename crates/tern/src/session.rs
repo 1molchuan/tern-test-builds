@@ -71,8 +71,8 @@ use crate::{
 	plugins::TurnEnd,
 	profile, program,
 	settings::{
-		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, Headings, Layout, PaneHeaders,
-		Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
+		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, Headings, Layout, MarkdownColors,
+		PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
 	},
 	view::woken::{Source, Woken},
 };
@@ -3572,6 +3572,12 @@ impl Session {
 	/// Sets surface Markdown headings (`None`: the chat style's) and saves it.
 	pub fn set_surface_headings(&mut self, headings: Option<Headings>) {
 		self.settings.surface_headings = headings;
+		self.save_settings();
+	}
+
+	/// Sets surface Markdown colors (`None`: the chat style's) and saves it.
+	pub fn set_surface_md_colors(&mut self, colors: Option<MarkdownColors>) {
+		self.settings.surface_md_colors = colors;
 		self.save_settings();
 	}
 

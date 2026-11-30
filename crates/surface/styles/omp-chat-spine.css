@@ -19,10 +19,6 @@
 .sf-chat-spine {
 	--sp-col: 920px;
 	--sp-measure: 760px;
-	/* omp's Markdown hues stay out of the prose (code syntax, diff signs, status tones only) */
-	--omp-mdHeading: var(--t1);
-	--omp-mdListBullet: var(--t3);
-	--omp-mdCode: var(--t1);
 }
 .sf-chat-spine.sf-width-wide {
 	--sp-col: 1240px;

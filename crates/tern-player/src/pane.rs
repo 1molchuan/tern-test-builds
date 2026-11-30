@@ -288,6 +288,7 @@ fn env<A: 'static>(
 		now,
 		visible: true,
 		sized_headings: false,
+		theme_markdown: false,
 		split_diffs: false,
 		tab_width: TAB_WIDTH,
 		fold_work: false,

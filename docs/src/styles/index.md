@@ -204,6 +204,7 @@ Sheets can read them; don't set them.
 | `.sf-unfocused` | The pane isn't the one being typed in: carets hold steady. |
 | `.sf-folded` | The pane isn't the one being typed in and Tern's Keep composer open setting (`keep_composer_open` in `settings.json`) is off, the default: omp's composer folds to one row. |
 | `.sf-h-annotated` | Markdown headings stay body size with a dim `#` marker (Tern's Markdown headings setting off, the default). |
+| `.sf-md-theme` | Tern's Markdown colors setting is Theme (Automatic picks it in Console): a chat's headings, inline code and list bullets take the theme's `--omp-mdHeading`, `--omp-mdCode` and `--omp-mdListBullet`. Without it, Reader, Spine and Console draw them in the text color. |
 | `.sf-thoughts-open` | Tern's Expand thoughts setting is on: omp's thoughts never fold; a finished one drops its head and sits flush with the answer. |
 | `.sf-wrap-code` | Tern's Wrap code setting is on, the default: code blocks without their own `wrap` and Markdown fences wrap long lines instead of scrolling sideways. |
 | `.sf-covered` | On `main` and `dock` while a picker, modal or full overlay sits in `layer`: their animations pause under the dim. |

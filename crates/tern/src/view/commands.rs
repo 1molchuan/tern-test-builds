@@ -21,8 +21,8 @@ use crate::{
 	layout::{Axis, Corner, Dir},
 	session::Scroll,
 	settings::{
-		self, BlockKind, FocusEdge, Headings, Layout, PaneHeaders, TabOrientation, ThemePref,
-		prompt::Part as PromptPart,
+		self, BlockKind, FocusEdge, Headings, Layout, MarkdownColors, PaneHeaders, TabOrientation,
+		ThemePref, prompt::Part as PromptPart,
 	},
 	widgets::Look,
 };
@@ -983,6 +983,28 @@ define_commands! {
 			label: "Markdown headings: Sized",
 			localized: stencil_i18n::tr!("core.commands.surface_headings_sized"),
 			icon: Icon::Type,
+		},
+	],
+	/// Surface Markdown colors: plain, the theme's, or (`None`) the chat
+	/// style's.
+	SurfaceMdColors(Option<MarkdownColors>) => [
+		(None) => {
+			id: "surface_md_colors:auto",
+			label: "Markdown colors: Automatic",
+			localized: stencil_i18n::tr!("core.commands.surface_md_colors_auto"),
+			icon: Icon::Palette,
+		},
+		(Some(MarkdownColors::Plain)) => {
+			id: "surface_md_colors:plain",
+			label: "Markdown colors: Plain",
+			localized: stencil_i18n::tr!("core.commands.surface_md_colors_plain"),
+			icon: Icon::Palette,
+		},
+		(Some(MarkdownColors::Theme)) => {
+			id: "surface_md_colors:theme",
+			label: "Markdown colors: Theme",
+			localized: stencil_i18n::tr!("core.commands.surface_md_colors_theme"),
+			icon: Icon::Palette,
 		},
 	],
 	/// Surface edits: inline or split.
@@ -2397,6 +2419,7 @@ impl Command {
 			Self::Layout(layout) => s.settings.layout == layout,
 			Self::Chat(chat) => s.settings.surface_chat == chat,
 			Self::SurfaceHeadings(headings) => s.settings.surface_headings == headings,
+			Self::SurfaceMdColors(colors) => s.settings.surface_md_colors == colors,
 			Self::LockSession => s.is_locked(s.space),
 			_ => false,
 		}
@@ -2805,6 +2828,7 @@ impl Command {
 			Self::CopyOnSelect => s.toggle_copy_on_select(),
 			Self::NativeSurfaces => s.toggle_native_surfaces(),
 			Self::SurfaceHeadings(headings) => s.set_surface_headings(headings),
+			Self::SurfaceMdColors(colors) => s.set_surface_md_colors(colors),
 			Self::SurfaceDiffs => s.toggle_surface_diffs(),
 			Self::SurfaceFold => s.toggle_surface_fold(),
 			Self::ExpandThoughts => s.toggle_expand_thoughts(),

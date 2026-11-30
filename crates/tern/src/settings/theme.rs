@@ -233,6 +233,36 @@ impl Headings {
 	}
 }
 
+/// Whose colors a chat's Markdown headings, inline code and list bullets take
+/// on program surfaces (omp's answers).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MarkdownColors {
+	/// The text color: omp theme hues stay for code syntax, diff signs and
+	/// status tones.
+	Plain,
+	/// The theme's `mdHeading`, `mdCode` and `mdListBullet`.
+	Theme,
+}
+
+impl MarkdownColors {
+	/// The display label in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Plain => stencil_i18n::tr!("core.settings_markdown_colors.plain"),
+			Self::Theme => stencil_i18n::tr!("core.settings_markdown_colors.theme"),
+		}
+	}
+
+	/// The colors `chat` reads with until the user picks: plain in Reader's
+	/// and Spine's prose, the theme's in Console's terminal-like rows.
+	pub const fn of(chat: Chat) -> Self {
+		match chat {
+			Chat::Reader | Chat::Spine => Self::Plain,
+			Chat::Console => Self::Theme,
+		}
+	}
+}
+
 /// How edits (diffs) lay out on program surfaces, unless the program asks
 /// for one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

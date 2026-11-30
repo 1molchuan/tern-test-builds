@@ -258,6 +258,7 @@ impl Pane {
 			now:               self.now,
 			visible:           !self.unseen,
 			sized_headings:    false,
+			theme_markdown:    false,
 			split_diffs:       false,
 			tab_width:         TAB_WIDTH,
 			fold_work:         self.work,

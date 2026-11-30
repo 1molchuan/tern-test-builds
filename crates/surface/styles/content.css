@@ -156,6 +156,14 @@
 :where(.sf-chat-reader, .sf-chat-spine) .sf-md .md code {
 	font-family: var(--tv-font, var(--mono)), 'Ioskeley Mono Term', monospace;
 }
+/* Tern's "Markdown colors": Plain (no .sf-md-theme, Reader's and Spine's default) draws a chat's
+   headings, inline code and bullets in ink, omp's terminal hues staying for code syntax, diff signs
+   and status tones; Theme leaves them the theme's --omp-md* colors */
+.sf-region:is(.sf-chat-reader, .sf-chat-spine, .sf-chat-console):not(.sf-md-theme) {
+	--omp-mdHeading: var(--t1);
+	--omp-mdListBullet: var(--t3);
+	--omp-mdCode: var(--t1);
+}
 /* a file path in prose or a whole code span (md.rs): the tool head's file badge — directory and
    position quiet, name strong — opening the file at its line like any link */
 .sf-md .md .sf-t-path.sf-link {

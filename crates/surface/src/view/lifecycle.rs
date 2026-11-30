@@ -325,6 +325,7 @@ impl View {
 			ui.toggle_class(el, "sf-folded", folded);
 			ui.toggle_class(el, "sf-blurred", !env.window_focused);
 			ui.toggle_class(el, "sf-h-annotated", !env.sized_headings);
+			ui.toggle_class(el, "sf-md-theme", env.theme_markdown);
 			ui.toggle_class(el, "sf-thoughts-open", env.expand_thoughts);
 			ui.toggle_class(el, "sf-wrap-code", env.wrap_code);
 			ui.toggle_class(el, "sf-fresh", st.composer.fresh);

@@ -235,6 +235,9 @@ Every command can be overridden. The override is consulted at the top of the com
 | `surface_headings:auto` | Markdown headings: Automatic | | | |
 | `surface_headings:annotated` | Markdown headings: Annotated | | | |
 | `surface_headings:sized` | Markdown headings: Sized | | | |
+| `surface_md_colors:auto` | Markdown colors: Automatic | | | |
+| `surface_md_colors:plain` | Markdown colors: Plain | | | |
+| `surface_md_colors:theme` | Markdown colors: Theme | | | |
 | `surface_diffs` | Edits: inline or split | | | |
 | `surface_fold` | Fold tool calls | | | |
 | `expand_thoughts` | Expand thoughts | | | |

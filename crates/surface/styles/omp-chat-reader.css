@@ -21,11 +21,6 @@
 .sf-chat-reader {
 	--rd-measure: 880px;
 	--rd-composer: calc(var(--rd-measure) - 144px);
-	/* omp's terminal Markdown palette never colors Geist prose: headings, bullets and inline code are ink
-	   (omp hues stay for code syntax, diff signs and status tones) */
-	--omp-mdHeading: var(--t1);
-	--omp-mdListBullet: var(--t3);
-	--omp-mdCode: var(--t1);
 }
 .sf-chat-reader.sf-width-wide {
 	--rd-measure: 1000px;

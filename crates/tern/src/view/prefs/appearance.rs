@@ -65,9 +65,9 @@ use crate::{
 	profile::{Face, FontStyle},
 	settings::{
 		ComposerText, DEFAULT_BLUR, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout, FIXED_BLUR,
-		Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_PADDING, Material, PaneHeaders,
-		PointerShape, ProgramSettings, TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE,
-		WelcomeIntro,
+		Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_PADDING, MarkdownColors, Material,
+		PaneHeaders, PointerShape, ProgramSettings, TAB_WIDTH_RANGE, TabOrientation, ThemePref,
+		WEIGHT_RANGE, WelcomeIntro,
 	},
 	view::{commands::Command, keymap},
 	widgets,
@@ -561,6 +561,19 @@ fn programs(app: &mut Tern) {
 		],
 		|s| s.surface_headings,
 		|s, v| s.surface_headings = v,
+	);
+	segmented(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.appearance.markdown_colors"),
+		&stencil_i18n::tr!("prefs.appearance.theme_draws_headings_inline_code_and_bullets"),
+		&[
+			(None, &stencil_i18n::tr!("prefs.pages.automatic")),
+			(Some(MarkdownColors::Plain), &MarkdownColors::Plain.localized_label()),
+			(Some(MarkdownColors::Theme), &MarkdownColors::Theme.localized_label()),
+		],
+		|s| s.surface_md_colors,
+		|s, v| s.surface_md_colors = v,
 	);
 	switch(
 		app,

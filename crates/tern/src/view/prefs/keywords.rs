@@ -11,6 +11,7 @@ use crate::view::Tern;
 pub(super) fn tag(app: &mut Tern) {
 	let table = [
 		(stencil_i18n::tr!("prefs.appearance.appearance"), "dark mode light mode night color scheme theme"),
+		(stencil_i18n::tr!("prefs.appearance.markdown_colors"), "colorful heading code colors"),
 		(stencil_i18n::tr!("prefs.files.wrap_code"), "word wrap soft wrap long lines"),
 		(stencil_i18n::tr!("prefs.files.wrap_prose"), "word wrap soft wrap long lines"),
 		(stencil_i18n::tr!("prefs.files.line_numbers"), "gutter"),

@@ -112,6 +112,9 @@ native_surfaces = "Native program surfaces"
 surface_headings_auto = "Markdown headings: Automatic"
 surface_headings_annotated = "Markdown headings: Annotated"
 surface_headings_sized = "Markdown headings: Sized"
+surface_md_colors_auto = "Markdown colors: Automatic"
+surface_md_colors_plain = "Markdown colors: Plain"
+surface_md_colors_theme = "Markdown colors: Theme"
 surface_diffs = "Edits: inline or split"
 surface_fold = "Fold tool calls"
 expand_thoughts = "Expand thoughts"
@@ -736,6 +739,10 @@ file_not_found = "File not found"
 [core.settings_headings]
 annotated = "Annotated"
 sized = "Sized"
+
+[core.settings_markdown_colors]
+plain = "Plain"
+theme = "Theme"
 
 [core.settings_diff_layout]
 inline = "Inline"

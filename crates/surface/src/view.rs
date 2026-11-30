@@ -379,6 +379,12 @@ pub struct Env<'a, A: 'static> {
 	/// (`.sf-h-annotated` on the regions: a dim `#` marker, bold heading
 	/// color), as omp's terminal render does.
 	pub sized_headings:    bool,
+	/// Tern's "Markdown colors" setting: the chat styles draw `md` headings,
+	/// inline code and list bullets in the host theme's `--omp-mdHeading`,
+	/// `--omp-mdCode` and `--omp-mdListBullet` (`.sf-md-theme` on the
+	/// regions); off, in the text color, omp's hues kept for code syntax,
+	/// diff signs and status tones.
+	pub theme_markdown:    bool,
 	/// Tern's "Edits" setting for `diff` nodes whose `mode` is absent or
 	/// `auto`: side by side when the block is wide enough; off (the
 	/// default), inline (unified). A program's explicit `mode` wins.
@@ -1857,9 +1863,10 @@ struct Drawn {
 	/// Command output (no chat skin, [`is_output`]).
 	output:  bool,
 	/// [`Env::visible`], [`Env::focused`], [`Env::window_focused`],
-	/// [`Env::sized_headings`], [`Env::fold_unfocused`], [`Env::attach`],
-	/// [`Env::draft_editor`] and [`Env::settings_window`].
-	flags:   [bool; 8],
+	/// [`Env::sized_headings`], [`Env::theme_markdown`],
+	/// [`Env::fold_unfocused`], [`Env::attach`], [`Env::draft_editor`] and
+	/// [`Env::settings_window`].
+	flags:   [bool; 9],
 	/// [`Env::caption`].
 	caption: String,
 	/// [`Env::place`].
@@ -1870,12 +1877,13 @@ struct Drawn {
 
 impl Drawn {
 	/// [`Drawn::flags`] of `env`.
-	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 8] {
+	const fn flags<A: 'static>(env: &Env<'_, A>) -> [bool; 9] {
 		[
 			env.visible,
 			env.focused,
 			env.window_focused,
 			env.sized_headings,
+			env.theme_markdown,
 			env.fold_unfocused,
 			env.attach,
 			env.draft_editor,
@@ -1898,7 +1906,7 @@ impl Drawn {
 		let d = slot.get_or_insert_with(|| Self {
 			doc:     0,
 			output:  false,
-			flags:   [false; 8],
+			flags:   [false; 9],
 			caption: String::new(),
 			place:   Placed::default(),
 			tags:    Tagged::default(),
