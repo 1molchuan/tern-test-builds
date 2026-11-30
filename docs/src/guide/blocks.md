@@ -89,7 +89,7 @@ The screen block's toolbar:
   block keeps it; a new screen block starts with the quality last picked
   for the same machine. A machine running an older Tern shows no quality
   menu.
-- **Full screen** (⌃⌥F, Ctrl+Alt+F) shows the block over the whole window
+- **Full screen** (⌃⌥F, Ctrl+Alt+Shift+Enter) shows the block over the whole window
   and puts the window in full screen. The button again, or Escape while the
   block is view only, leaves.
 

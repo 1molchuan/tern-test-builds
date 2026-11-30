@@ -751,7 +751,8 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	// twice, the chord goes to the screen's host (`view::screen`).
 	("ctrl+alt+escape", Action::Run(Command::ReleaseScreen)),
 	// The screen block's full screen and pointer grab, beside its release.
-	("ctrl+alt+f", Action::Run(Command::ScreenFullScreen)),
+	("apple:ctrl+alt+f", Action::Run(Command::ScreenFullScreen)),
+	("pc:ctrl+alt+shift+enter", Action::Run(Command::ScreenFullScreen)),
 	("ctrl+alt+g", Action::Run(Command::ScreenGrab)),
 	// Ctrl+Shift+↑↓ on every keyboard (on PCs they used to scroll a line).
 	("apple:ctrl+shift+down", Action::Run(Command::ParkPane)),

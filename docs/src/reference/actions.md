@@ -84,7 +84,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `profile_process` | Profile process | | | |
 | `new_screen_block` | New screen block | | | |
 | `release_screen` | Stop controlling the screen | ⌃⌥Esc | Ctrl+Alt+Esc | The focused screen block switches to view only (⌃⌥⎋, PCs Ctrl+Alt+Esc). Pressed again within half a second, the chord turns control back on and goes to the screen's host |
-| `screen_full_screen` | Screen full screen | ⌃⌥F | Ctrl+Alt+F | Shows the focused screen block over the whole window and the window full screen; again, puts it back. Escape also leaves while the block is view only |
+| `screen_full_screen` | Screen full screen | ⌃⌥F | Ctrl+Alt+Shift+Enter | Shows the focused screen block over the whole window and the window full screen; again, puts it back. Escape also leaves while the block is view only |
 | `screen_grab` | Grab the screen's pointer | ⌃⌥G | Ctrl+Alt+G | The focused screen block, while it controls its host, takes the pointer: hidden and held in the window, its motion moves the host's pointer, and every key but ⌃⌥⎋ (Ctrl+Alt+Esc) goes to the host. Again, lets go |
 | `new_git_block` | New git block | ⌥⌘G | Ctrl+Alt+Shift+G | |
 | `review_changes` | Review changes | | | Opens a review of the focused pane's checkout over the tab, as a click on the Branch widget does: its diff beside the unstaged or staged files. Again, closes it |

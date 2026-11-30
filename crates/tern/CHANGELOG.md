@@ -30,7 +30,7 @@ versions (`src/changelog.rs`).
 - Find pane in all sessions… (⌃⌥⌘K, Ctrl+Alt+Shift+Space on Windows and Linux) and the palette's new Panes tab list the panes of every session under its name; picking one switches to that session
 - An agent on a computer with no Tern window open can drive browser blocks in the Tern window that shows its session (`tern browser`, omp's browser tool); its pages load through that computer and it can't read this one's files (needs this version on both)
 - Browser blocks and inline web previews of another computer's panes reach that computer's `localhost`, WebSockets included, on every platform
-- **Screen zoom, grab and quality**: zoom a Screen tab (pinch, or the toolbar's − and +) and pan it, show it full screen (⌃⌥F, Ctrl+Alt+F), grab the pointer so it reaches every edge and every key goes to the other computer (⌃⌥G, Ctrl+Alt+G; ⌃⌥Esc lets go), and pick its quality (Lossless, High, Balanced, Low or a custom codec, JPEG quality and bitrate cap) without reconnecting
+- **Screen zoom, grab and quality**: zoom a Screen tab (pinch, or the toolbar's − and +) and pan it, show it full screen (⌃⌥F, Ctrl+Alt+Shift+Enter), grab the pointer so it reaches every edge and every key goes to the other computer (⌃⌥G, Ctrl+Alt+G; ⌃⌥Esc lets go), and pick its quality (Lossless, High, Balanced, Low or a custom codec, JPEG quality and bitrate cap) without reconnecting
 
 #### omp & agent chats
 
