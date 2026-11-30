@@ -179,7 +179,6 @@ act_ref_names_a_snapshot_element = "act: يحدّد `ref` عنصرًا من ال
 act_text_is_required = "act: الحقل `text` مطلوب"
 act_unknown_action = "act: إجراء غير معروف"
 block_names_the_browser_block = "يحدّد `block` اسم كتلة المتصفح"
-browser_automation_from_remote_hosts_is = "أتمتة المتصفح من المضيفين البعيدين معطّلة"
 browser_automation_needs_tern_on_macos = "تتطلب أتمتة المتصفح تشغيل Tern على macOS أو Linux أو Windows"
 clipboard_text_must_be_a_string = "clipboard: يجب أن يكون `text` سلسلة نصية"
 dialogs_policy_is_accept_dismiss_or = "dialogs: يجب أن يكون `policy` إحدى القيم accept أو dismiss أو default"

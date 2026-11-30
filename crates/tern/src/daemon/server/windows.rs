@@ -203,21 +203,43 @@ pub(super) fn pick_window(
 /// windows of that key, else among any key's (a JSON script, omp's
 /// `browser` tool, always says the first window's key, which may be closed
 /// or not the one showing its pane); only local windows that run browser
-/// ops ([`Request::Browsers`]: not a remote client, whose pages are not
-/// this machine's, nor a browser tab of `tern web serve`, which drives
-/// none).
+/// ops ([`Request::Browsers`]: not a browser tab of `tern web serve`, which
+/// drives none).
+///
+/// With no such window on this machine, a client on another machine that
+/// runs them ([`ClientKind::Remote`], [`wire::REMOTE_BROWSERS_LEVEL`]) and
+/// shows the session the op belongs to: the window key of the pane its
+/// `owner` names (`owner`: that pane and its key), else the script's.
+/// Among those, the ones showing that pane ([`Request::Shown`]) come
+/// first, then `focused`, then the one that said hello last. One that
+/// does not show the session is never picked: its user would not see the
+/// page, nor would the pane's agent find its own blocks there.
 pub(super) fn browser_window(
 	clients: &HashMap<u64, Client>,
 	window: &str,
 	focused: Option<u64>,
 	pinned: Option<u64>,
+	owner: Option<(u64, &str)>,
 ) -> Option<u64> {
-	let browses =
-		|c: &Client| c.conn.ready && c.conn.kind == ClientKind::Window && c.offers.browsers;
+	let browses = |c: &Client| {
+		c.conn.ready
+			&& c.offers.browsers
+			&& matches!(c.conn.kind, ClientKind::Window | ClientKind::Remote)
+	};
+	let local = |c: &Client| browses(c) && c.conn.kind == ClientKind::Window;
+	let session = owner.map_or(window, |(_, key)| key);
+	let remote = |c: &Client| {
+		browses(c) && c.conn.kind == ClientKind::Remote && !c.key.closed && c.key.sees(session)
+	};
 	pinned
 		.filter(|id| clients.get(id).is_some_and(browses))
-		.or_else(|| pick_window(clients, focused, |c| browses(c) && c.key.window == window))
-		.or_else(|| pick_window(clients, focused, browses))
+		.or_else(|| pick_window(clients, focused, |c| local(c) && c.key.window == window))
+		.or_else(|| pick_window(clients, focused, local))
+		.or_else(|| {
+			let (pane, _) = owner?;
+			pick_window(clients, focused, |c| remote(c) && c.view.shown.contains(&pane))
+		})
+		.or_else(|| pick_window(clients, focused, remote))
 }
 
 /// The `id` of each entry of structure `layout`'s `panes` list (none when

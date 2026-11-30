@@ -181,7 +181,6 @@ act_ref_names_a_snapshot_element = "act: `ref` указывает на элем�
 act_text_is_required = "act: требуется `text`"
 act_unknown_action = "act: неизвестное действие"
 block_names_the_browser_block = "`block` задаёт имя блока браузера"
-browser_automation_from_remote_hosts_is = "Автоматизация браузера с удалённых хостов отключена"
 browser_automation_needs_tern_on_macos = "Для автоматизации браузера нужен Tern на macOS, Linux или Windows"
 clipboard_text_must_be_a_string = "clipboard: `text` должно быть строкой"
 dialogs_policy_is_accept_dismiss_or = "dialogs: допустимые значения `policy` — accept, dismiss или default"

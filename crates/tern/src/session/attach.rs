@@ -1143,13 +1143,7 @@ impl Session {
 		}
 		#[cfg(native)]
 		client.set_plugin_locale(&self.plugin.locale);
-		// Scripts on this machine send their browser ops to its desktop
-		// windows: those that drive pages (macOS, Linux, Windows) run them,
-		// the others answer `unsupported` (`crate::view::automation`) rather than
-		// leave the daemon with no window to answer at all (`no_window`).
-		if host == LOCAL && cfg!(desktop) {
-			client.offer_browsers();
-		}
+		super::web::offer_browsers(host, &client, welcome.version);
 		// Only a view that consumes opens takes them away from the daemon's
 		// structure-edit path; a session alone cannot answer relayed calls.
 		#[cfg(native)]

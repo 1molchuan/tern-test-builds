@@ -179,7 +179,6 @@ act_ref_names_a_snapshot_element = "act: `ref` identifica un elemento dell’ist
 act_text_is_required = "act: `text` è obbligatorio"
 act_unknown_action = "act: azione sconosciuta"
 block_names_the_browser_block = "`block` identifica il blocco del browser"
-browser_automation_from_remote_hosts_is = "l’automazione del browser da host remoti è disattivata"
 browser_automation_needs_tern_on_macos = "l’automazione del browser richiede Tern su macOS, Linux o Windows"
 clipboard_text_must_be_a_string = "clipboard: `text` deve essere una stringa"
 dialogs_policy_is_accept_dismiss_or = "dialogs: `policy` può essere accept, dismiss o default"

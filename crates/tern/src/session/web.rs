@@ -18,7 +18,11 @@ use stencil_math::Size;
 use stencil_webview::WebProxy;
 use stencil_webview::{WebEvent, WebProfile};
 
-use super::{Pane, Session, file::Where, hosts::HostId};
+use super::{
+	Pane, Session,
+	file::Where,
+	hosts::{HostId, LOCAL},
+};
 use crate::{
 	daemon::client::Client,
 	layout::{Corner, Dir},
@@ -29,7 +33,7 @@ use crate::{
 /// macOS, Linux and Windows windows do (`crate::view::automation` drives
 /// pages); other builds answer every op `unsupported`. Every desktop window
 /// tells this machine's daemon it takes ops as it attaches
-/// ([`Client::offer_browsers`]), so scripts get that answer rather than
+/// ([`offer_browsers`]), so scripts get that answer rather than
 /// `no_window`.
 pub const DRIVES_PAGES: bool = cfg!(any(target_os = "macos", target_os = "linux", windows));
 
@@ -76,7 +80,55 @@ pub struct BrowserCall {
 	pub json:   String,
 }
 
+/// Tells host `host`'s daemon (at protocol level `level`), as it
+/// attaches through `client`, that this window runs its scripts'
+/// browser ops ([`Client::offer_browsers`]).
+///
+/// This machine's: every desktop window does, those that drive no pages
+/// answering `unsupported` rather than leave the daemon with no window
+/// to answer at all (`no_window`). Another host's, from
+/// [`wire::REMOTE_BROWSERS_LEVEL`] on: a window that drives pages, while
+/// that host's service forwards its pages for this login (its access
+/// policy's `forward`), so what its scripts load comes through the host
+/// and reaches what the host reaches, not this machine's network
+/// ([`Session::pages_through`] decides again for each op). Its daemon
+/// relays them here only while no window of its own runs them.
+///
+/// [`wire::REMOTE_BROWSERS_LEVEL`]: crate::daemon::wire::REMOTE_BROWSERS_LEVEL
+pub(super) fn offer_browsers(host: HostId, client: &Client, level: u32) {
+	let offers = if host == LOCAL {
+		cfg!(desktop)
+	} else {
+		DRIVES_PAGES
+			&& level >= crate::daemon::wire::REMOTE_BROWSERS_LEVEL
+			&& client.service().is_some_and(|service| service.forward)
+	};
+	if offers {
+		client.offer_browsers();
+	}
+}
+
 impl Session {
+	/// Whether host `host`'s browser blocks load their pages through it
+	/// ([`Session::page_route`]): the condition for its scripts to drive
+	/// them from this window (`crate::view::automation`). Never this
+	/// machine's, whose scripts need none.
+	pub fn pages_through(&self, host: HostId) -> bool {
+		#[cfg(native)]
+		{
+			host != LOCAL
+				&& self
+					.host(host)
+					.and_then(|h| h.link.client.as_ref())
+					.is_some_and(|client| client.page_proxy().is_some())
+		}
+		#[cfg(not(native))]
+		{
+			let _ = host;
+			false
+		}
+	}
+
 	/// Queues browser op `json`, call `call` of host `host`'s daemon over
 	/// `client` (its id there `conn`), for the view.
 	pub(super) fn queue_browser_call(

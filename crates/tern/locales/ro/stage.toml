@@ -179,7 +179,6 @@ act_ref_names_a_snapshot_element = "act: `ref` identifică un element din instan
 act_text_is_required = "act: `text` este obligatoriu"
 act_unknown_action = "act: acțiune necunoscută"
 block_names_the_browser_block = "`block` indică numele blocului de navigare"
-browser_automation_from_remote_hosts_is = "Automatizarea browserului de pe gazde la distanță este dezactivată"
 browser_automation_needs_tern_on_macos = "Automatizarea browserului necesită Tern pe macOS, Linux sau Windows"
 clipboard_text_must_be_a_string = "clipboard: `text` trebuie să fie un șir de caractere"
 dialogs_policy_is_accept_dismiss_or = "dialogs: `policy` poate fi accept, dismiss sau default"

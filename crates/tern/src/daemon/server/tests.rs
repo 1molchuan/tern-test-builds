@@ -1393,17 +1393,177 @@ fn a_browser_op_of_a_closed_first_window_goes_to_another_browsing_window() {
 	daemon.note(Note::Request(2, hello("3")));
 	heard(&second);
 	heard(&third);
-	assert_eq!(browser_window(&daemon.clients, "", None, None), None);
+	assert_eq!(browser_window(&daemon.clients, "", None, None, None), None);
 	daemon.note(Note::Request(1, Request::Browsers));
 	daemon.note(Note::Request(2, Request::Browsers));
 	// No window of the first key: the focused browsing window, else the
 	// one that said hello last.
-	assert_eq!(browser_window(&daemon.clients, "", Some(1), None), Some(1));
-	assert_eq!(browser_window(&daemon.clients, "", None, None), Some(2));
+	assert_eq!(browser_window(&daemon.clients, "", Some(1), None, None), Some(1));
+	assert_eq!(browser_window(&daemon.clients, "", None, None, None), Some(2));
 	// A window of the asked key still wins over the focused one.
-	assert_eq!(browser_window(&daemon.clients, "3", Some(1), None), Some(2));
+	assert_eq!(browser_window(&daemon.clients, "3", Some(1), None, None), Some(2));
 	// A block's window keeps its ops whatever key the script says.
-	assert_eq!(browser_window(&daemon.clients, "3", None, Some(1)), Some(1));
+	assert_eq!(browser_window(&daemon.clients, "3", None, Some(1), None), Some(1));
+}
+
+/// A hello the network service stamped: a client on another machine at
+/// protocol level `version` showing window key `window`.
+fn remote_hello(version: u32, window: &str) -> Request {
+	let chain = Identity::chain(
+		Vec::new(),
+		Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+	);
+	Request::Hello {
+		version,
+		identity: Some(chain),
+		kind: ClientKind::Window,
+		window: window.to_owned(),
+		fresh: false,
+		every: false,
+	}
+}
+
+#[test]
+fn with_no_local_window_a_browser_op_goes_to_a_remote_client_showing_its_session() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let pick = |daemon: &Daemon, window: &str, focused, pinned, owner| {
+		browser_window(&daemon.clients, window, focused, pinned, owner)
+	};
+	// No client at all.
+	assert_eq!(pick(&daemon, "", None, None, Some((7, ""))), None);
+
+	// One client of the session: only once it runs browser ops.
+	let first = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, remote_hello(wire::VERSION, "")));
+	heard(&first);
+	assert_eq!(daemon.clients[&1].conn.kind, ClientKind::Remote);
+	assert_eq!(pick(&daemon, "", None, None, None), None);
+	daemon.note(Note::Request(1, Request::Browsers));
+	assert_eq!(pick(&daemon, "", None, None, None), Some(1));
+	assert_eq!(pick(&daemon, "", None, None, Some((7, ""))), Some(1));
+
+	// A client before the level runs none, though it says so (no build
+	// before it does) and said hello last.
+	let old = join(&mut daemon, 2);
+	daemon.note(Note::Request(2, remote_hello(wire::REMOTE_BROWSERS_LEVEL - 1, "")));
+	daemon.note(Note::Request(2, Request::Browsers));
+	heard(&old);
+	assert_eq!(pick(&daemon, "", None, None, None), Some(1));
+
+	// Several: the one showing the owner's pane, else the focused one,
+	// else the one that said hello last.
+	let second = join(&mut daemon, 3);
+	daemon.note(Note::Request(3, remote_hello(wire::VERSION, "")));
+	daemon.note(Note::Request(3, Request::Browsers));
+	heard(&second);
+	assert_eq!(pick(&daemon, "", None, None, None), Some(3), "the newest");
+	assert_eq!(pick(&daemon, "", Some(1), None, None), Some(1), "the focused one");
+	daemon.note(Note::Request(1, Request::Shown { panes: vec![7] }));
+	assert_eq!(pick(&daemon, "", Some(3), None, Some((7, ""))), Some(1), "the one showing it");
+	assert_eq!(pick(&daemon, "", Some(3), None, Some((8, ""))), Some(3), "none shows that one");
+
+	// A client without the session never gets its ops: the owner's key
+	// decides, else the script's.
+	let other = join(&mut daemon, 4);
+	daemon.note(Note::Request(4, remote_hello(wire::VERSION, "2")));
+	daemon.note(Note::Request(4, Request::Browsers));
+	heard(&other);
+	assert_eq!(pick(&daemon, "3", None, None, None), None);
+	assert_eq!(pick(&daemon, "", None, None, Some((9, "3"))), None);
+	assert_eq!(pick(&daemon, "", Some(1), None, Some((9, "2"))), Some(4));
+	assert_eq!(pick(&daemon, "2", None, None, None), Some(4));
+	// A block's client keeps its ops while it is connected.
+	assert_eq!(pick(&daemon, "3", None, Some(4), None), Some(4));
+
+	// A window on this machine still comes first, whatever key it shows.
+	let local = join(&mut daemon, 5);
+	daemon.note(Note::Request(5, Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Window,
+		window:   String::from("5"),
+		fresh:    false,
+		every:    false,
+	}));
+	daemon.note(Note::Request(5, Request::Browsers));
+	heard(&local);
+	assert_eq!(pick(&daemon, "", Some(1), None, Some((7, ""))), Some(5));
+}
+
+#[test]
+fn a_remote_clients_browser_answer_reaches_the_hosts_script_and_an_older_client_gets_none() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let cli = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Cli,
+		window:   String::new(),
+		fresh:    false,
+		every:    false,
+	}));
+	heard(&cli);
+	let ask = |daemon: &mut Daemon, id, op: serde_json::Value| {
+		daemon.note(Note::Request(1, Request::Browser { id, json: op.to_string() }));
+	};
+	let answer = |replies: Vec<Reply>| {
+		let mut answers = replies.into_iter().filter_map(|reply| match reply {
+			Reply::Browser { id, json } => {
+				Some((id, serde_json::from_str::<serde_json::Value>(&json).expect("JSON")))
+			},
+			_ => None,
+		});
+		let answer = answers.next().expect("a browser answer");
+		assert!(answers.next().is_none(), "one answer");
+		answer
+	};
+	let calls = |replies: Vec<Reply>| -> Vec<(u64, String)> {
+		replies
+			.into_iter()
+			.filter_map(|reply| match reply {
+				Reply::BrowserCall { call, json } => Some((call, json)),
+				_ => None,
+			})
+			.collect()
+	};
+
+	// A client older than the level says it runs ops: the script gets
+	// the error it always got.
+	let old = join(&mut daemon, 2);
+	daemon.note(Note::Request(2, remote_hello(wire::REMOTE_BROWSERS_LEVEL - 1, "")));
+	daemon.note(Note::Request(2, Request::Browsers));
+	heard(&old);
+	ask(&mut daemon, 3, serde_json::json!({ "op": "blocks" }));
+	let (id, none) = answer(heard(&cli));
+	assert_eq!((id, &none["error"]["kind"]), (3, &serde_json::json!("no_window")));
+	assert!(calls(heard(&old)).is_empty(), "the old client gets no call");
+
+	// A current one runs it: the call crosses as sent, and the answer
+	// comes back under the script's id.
+	let client = join(&mut daemon, 3);
+	daemon.note(Note::Request(3, remote_hello(wire::VERSION, "")));
+	daemon.note(Note::Request(3, Request::Browsers));
+	heard(&client);
+	let open = serde_json::json!({ "op": "open", "owner": 7, "url": "http://127.0.0.1:8765/" });
+	ask(&mut daemon, 4, open.clone());
+	let mut relayed = calls(heard(&client));
+	assert_eq!(relayed.len(), 1, "one browser call");
+	let (call, json) = relayed.remove(0);
+	assert_eq!(serde_json::from_str::<serde_json::Value>(&json).expect("JSON"), open);
+	// The client's handler answers as the window's automation does.
+	let opened = r#"{"ok":{"block":12,"url":"http://127.0.0.1:8765/"}}"#;
+	daemon.note(Note::Request(3, Request::BrowserAnswer { call, json: opened.to_owned() }));
+	let (id, ok) = answer(heard(&cli));
+	assert_eq!((id, &ok["ok"]["block"]), (4, &serde_json::json!(12)));
+
+	// The block stays with that client, and its leaving fails what it held.
+	ask(&mut daemon, 5, serde_json::json!({ "op": "state", "block": 12 }));
+	assert_eq!(calls(heard(&client)).len(), 1, "the block's client runs it");
+	daemon.note(Note::Gone(3));
+	let (id, closed) = answer(heard(&cli));
+	assert_eq!((id, &closed["error"]["kind"]), (5, &serde_json::json!("window_closed")));
 }
 
 #[test]

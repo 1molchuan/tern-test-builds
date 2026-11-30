@@ -181,7 +181,6 @@ act_ref_names_a_snapshot_element = "act: `ref`에 스냅샷 요소를 지정하�
 act_text_is_required = "act: `text`는 필수입니다"
 act_unknown_action = "act: 알 수 없는 동작"
 block_names_the_browser_block = "`block`은 브라우저 블록의 이름을 지정합니다"
-browser_automation_from_remote_hosts_is = "원격 호스트의 브라우저 자동화가 꺼져 있습니다"
 browser_automation_needs_tern_on_macos = "브라우저 자동화에는 macOS, Linux 또는 Windows에서 실행 중인 Tern이 필요합니다"
 clipboard_text_must_be_a_string = "clipboard: `text`는 문자열이어야 합니다"
 dialogs_policy_is_accept_dismiss_or = "dialogs: `policy`는 accept, dismiss 또는 default여야 합니다"

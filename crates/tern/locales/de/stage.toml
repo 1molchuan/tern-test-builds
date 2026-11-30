@@ -179,7 +179,6 @@ act_ref_names_a_snapshot_element = "act: `ref` verweist auf ein Element im Snaps
 act_text_is_required = "act: `text` ist erforderlich"
 act_unknown_action = "act: unbekannte Aktion"
 block_names_the_browser_block = "`block` gibt den Browserblock an"
-browser_automation_from_remote_hosts_is = "Browserautomatisierung von entfernten Rechnern aus ist deaktiviert"
 browser_automation_needs_tern_on_macos = "Browserautomatisierung erfordert Tern unter macOS, Linux oder Windows"
 clipboard_text_must_be_a_string = "clipboard: `text` muss eine Zeichenfolge sein"
 dialogs_policy_is_accept_dismiss_or = "dialogs: `policy` muss accept, dismiss oder default sein"

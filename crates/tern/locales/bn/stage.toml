@@ -188,7 +188,6 @@ act_ref_names_a_snapshot_element = "act: `ref` স্ন্যাপশট এ�
 act_text_is_required = "act: `text` আবশ্যক"
 act_unknown_action = "act: অজানা অ্যাকশন"
 block_names_the_browser_block = "`block` ব্রাউজার ব্লকের নাম দেয়"
-browser_automation_from_remote_hosts_is = "রিমোট হোস্ট থেকে ব্রাউজার অটোমেশন বন্ধ আছে"
 browser_automation_needs_tern_on_macos = "ব্রাউজার অটোমেশনের জন্য macOS, Linux বা Windows-এ Tern প্রয়োজন"
 clipboard_text_must_be_a_string = "ক্লিপবোর্ড: `text` অবশ্যই একটি স্ট্রিং হতে হবে"
 dialogs_policy_is_accept_dismiss_or = "ডায়ালগ: `policy` হলো accept, dismiss বা default"

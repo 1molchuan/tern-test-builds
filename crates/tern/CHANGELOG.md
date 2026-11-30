@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 - Settings search finds everyday words such as "dark mode", "word wrap" and "vscode"
 - Plugin charts can draw a scatter: points on two axes, sized and colored by group, with an optional frontier line through the best of them
 - Find pane in all sessions… (⌃⌥⌘K, Ctrl+Alt+Shift+Space on Windows and Linux) and the palette's new Panes tab list the panes of every session under its name; picking one switches to that session
+- An agent on a computer with no Tern window open can drive browser blocks in the Tern window that shows its session (`tern browser`, omp's browser tool); its pages load through that computer and it can't read this one's files (needs this version on both)
 
 #### omp & agent chats
 

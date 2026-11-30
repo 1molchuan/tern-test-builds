@@ -179,7 +179,6 @@ act_ref_names_a_snapshot_element = "act: `ref` verwijst naar een element in de m
 act_text_is_required = "act: `text` is verplicht"
 act_unknown_action = "act: onbekende actie"
 block_names_the_browser_block = "`block` geeft het browserblok aan"
-browser_automation_from_remote_hosts_is = "browserautomatisering vanaf externe hosts is uitgeschakeld"
 browser_automation_needs_tern_on_macos = "voor browserautomatisering is Tern op macOS, Linux of Windows nodig"
 clipboard_text_must_be_a_string = "clipboard: `text` moet een tekenreeks zijn"
 dialogs_policy_is_accept_dismiss_or = "dialogs: `policy` is accept, dismiss of default"

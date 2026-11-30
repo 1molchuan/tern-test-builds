@@ -123,7 +123,8 @@ impl KeyState {
 /// What a window offers to do for the daemon.
 #[derive(Default)]
 pub(super) struct Offers {
-	/// A local window that runs browser ops ([`Request::Browsers`]).
+	/// A window that runs browser ops ([`Request::Browsers`]): a local one,
+	/// or a remote client from [`wire::REMOTE_BROWSERS_LEVEL`] on.
 	pub(super) browsers:   bool,
 	/// A window that takes relayed opens ([`Request::Opens`]).
 	pub(super) opens:      bool,

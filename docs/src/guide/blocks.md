@@ -23,6 +23,15 @@ repository, or one per session. Profiles you made are listed there too.
 
 Agents and the `tern browser` command can drive browser blocks.
 
+An agent in a block on a remote host drives browser blocks in the Tern
+window that shows that block's session, when the host has no Tern window of
+its own: the window showing the block, else the one you used last. Its pages
+load through the host, so it needs a Mac on macOS 14 or later or a Linux
+machine, and a host whose `access.toml` forwards pages (`forward` other than
+`"off"`). It drives only the host's browser blocks, loads only `http`,
+`https` and `about:blank` addresses, and cannot read this machine's files or
+clipboard or pick where downloads go.
+
 ## Canvas blocks
 
 **New canvas block** ⌥⌘E (Ctrl+Alt+Shift+E) opens a whiteboard for shapes,

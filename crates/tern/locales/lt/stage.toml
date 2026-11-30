@@ -179,7 +179,6 @@ act_ref_names_a_snapshot_element = "act: `ref` nurodo momentinės kopijos elemen
 act_text_is_required = "act: būtina nurodyti `text`"
 act_unknown_action = "act: nežinomas veiksmas"
 block_names_the_browser_block = "`block` nurodo naršyklės bloką"
-browser_automation_from_remote_hosts_is = "Naršyklės automatizavimas iš nuotolinių kompiuterių išjungtas"
 browser_automation_needs_tern_on_macos = "Naršyklę automatizuoti galima tik naudojant Tern programą sistemoje macOS, Linux arba Windows"
 clipboard_text_must_be_a_string = "clipboard: `text` turi būti eilutė"
 dialogs_policy_is_accept_dismiss_or = "dialogs: `policy` turi būti accept, dismiss arba default"

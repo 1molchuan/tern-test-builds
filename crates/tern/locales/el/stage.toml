@@ -179,7 +179,6 @@ act_ref_names_a_snapshot_element = "act: το `ref` ονομάζει ένα στ
 act_text_is_required = "act: το `text` είναι υποχρεωτικό"
 act_unknown_action = "act: άγνωστη ενέργεια"
 block_names_the_browser_block = "το `block` ονομάζει το μπλοκ browser"
-browser_automation_from_remote_hosts_is = "ο αυτοματισμός browser από απομακρυσμένους κεντρικούς υπολογιστές είναι απενεργοποιημένος"
 browser_automation_needs_tern_on_macos = "ο αυτοματισμός browser απαιτεί Tern σε macOS, Linux ή Windows"
 clipboard_text_must_be_a_string = "clipboard: το `text` πρέπει να είναι συμβολοσειρά"
 dialogs_policy_is_accept_dismiss_or = "dialogs: το `policy` είναι accept, dismiss ή default"

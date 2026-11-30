@@ -181,7 +181,6 @@ act_ref_names_a_snapshot_element = "act: tinutukoy ng `ref` ang isang element sa
 act_text_is_required = "act: kailangan ang `text`"
 act_unknown_action = "act: hindi kilalang aksyon"
 block_names_the_browser_block = "tinutukoy ng `block` ang browser block"
-browser_automation_from_remote_hosts_is = "naka-off ang browser automation mula sa mga remote host"
 browser_automation_needs_tern_on_macos = "kailangan ng browser automation ang Tern sa macOS, Linux o Windows"
 clipboard_text_must_be_a_string = "clipboard: dapat string ang `text`"
 dialogs_policy_is_accept_dismiss_or = "dialogs: ang `policy` ay accept, dismiss o default"

@@ -179,7 +179,6 @@ act_ref_names_a_snapshot_element = "act: `ref` bir anlık görüntü öğesini a
 act_text_is_required = "act: `text` gereklidir"
 act_unknown_action = "act: bilinmeyen eylem"
 block_names_the_browser_block = "`block` tarayıcı bloğunu adlandırır"
-browser_automation_from_remote_hosts_is = "uzak ana makinelerden tarayıcı otomasyonu kapalı"
 browser_automation_needs_tern_on_macos = "tarayıcı otomasyonu için macOS, Linux veya Windows'ta Tern gerekir"
 clipboard_text_must_be_a_string = "clipboard: `text` bir dize olmalıdır"
 dialogs_policy_is_accept_dismiss_or = "dialogs: `policy` accept, dismiss veya default olur"

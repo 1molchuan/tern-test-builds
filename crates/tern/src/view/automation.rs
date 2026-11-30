@@ -3,8 +3,20 @@
 //! Scripts (omp in a pane, `tern browser`; [`crate::daemon`], "Browser
 //! automation") open browser pictures in picture over a block and drive
 //! their pages; each op arrives as a [`BrowserCall`] from this machine's
-//! daemon (another host's answers `unsupported`) and is answered with
-//! `{"ok": …}` or [`browser_error`].
+//! daemon, or from a remote host's whose own windows run none (its scripts
+//! in a pane this window shows), and is answered with `{"ok": …}` or
+//! [`browser_error`].
+//!
+//! A remote host's ops reach only that host's blocks: `open` floats over
+//! one of its panes, `blocks` lists its browser blocks, the rest take them
+//! alone; the block ids they send and get are its daemon's
+//! ([`tag_ids`], [`native_ids`]). Its pages load through the host
+//! ([`crate::session::Session::pages_through`]: a window that cannot route
+//! them so answers `unsupported`), and nothing reaches this machine beyond
+//! the page: `open` and `goto` load http, https and `about:blank`
+//! addresses, and `files`, `downloads`, a `clipboard` read and an `edit`
+//! paste answer `unsupported` (a clipboard write is what `tern copy` from
+//! the host does already).
 //!
 //! Lua window contexts share this executor through VM-owned awaitables;
 //! resetting a VM drops its pending answers, never retargeting a new VM.
@@ -82,7 +94,7 @@ use crate::{
 	layout::{Corner, Dir},
 	session::{
 		BrowserCall, Caller, DRIVES_PAGES, Dock, Pane,
-		hosts::{self, LOCAL},
+		hosts::{self, HostId, LOCAL},
 	},
 };
 
@@ -366,8 +378,9 @@ pub fn run(app: &mut Tern) {
 	let _span = tracing::trace_span!("automation_batch").entered();
 	forget_gone(app);
 	for BrowserCall { caller, json } in app.session.out.take_browser_calls() {
+		let mut op = serde_json::from_str::<Json>(&json).unwrap_or(Json::Null);
+		tag_ids(caller.host(), &mut op);
 		let to = To::Script(caller);
-		let op = serde_json::from_str::<Json>(&json).unwrap_or(Json::Null);
 		if let Some(answer) = execute(app, &to, &op) {
 			reply(app, &to, answer);
 		}
@@ -490,7 +503,12 @@ fn reply(app: &Tern, to: &To, answer: Answer) {
 	match to {
 		To::Script(caller) => {
 			let json = match answer {
-				Ok(value) => json!({ "ok": value }).to_string(),
+				Ok(mut value) => {
+					if caller.host() != LOCAL {
+						native_ids(&mut value);
+					}
+					json!({ "ok": value }).to_string()
+				},
 				Err(fail) => browser_error(fail.kind, &fail.message),
 			};
 			app.session.answer_browser(caller, json);
@@ -512,12 +530,6 @@ fn reply(app: &Tern, to: &To, answer: Answer) {
 
 /// Runs `op` from `to`: its answer, or `None` when it comes later.
 fn execute(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
-	if matches!(to, To::Script(caller) if caller.host() != LOCAL) {
-		return Some(Err(Fail::new(
-			"unsupported",
-			tr!("stage.automation.browser_automation_from_remote_hosts_is"),
-		)));
-	}
 	if !DRIVES_PAGES {
 		return Some(Err(Fail::new(
 			"unsupported",
@@ -532,11 +544,23 @@ fn execute(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
 	};
 	let _span = tracing::debug_span!("automation_op", kind = name).entered();
 	tracing::debug!(kind = name, "automation operation received");
+	let host = host_of_caller(to);
+	if host != LOCAL {
+		if !app.session.pages_through(host) {
+			return Some(Err(Fail::new(
+				"unsupported",
+				tr!("stage.automation.remote_host_pages_load_here"),
+			)));
+		}
+		if let Err(fail) = remote_may(name, op) {
+			return Some(Err(fail));
+		}
+	}
 	match name {
 		"open" => open(app, to, op).err().map(Err),
-		"blocks" => Some(Ok(blocks(app))),
+		"blocks" => Some(Ok(blocks(app, host))),
 		"clipboard" => clipboard(app, to, op),
-		_ => match block_of(app, op) {
+		_ => match block_of(app, host, op) {
 			Err(fail) => Some(Err(fail)),
 			Ok(block) => {
 				let answer = on_block(app, to, block, name, op);
@@ -547,11 +571,99 @@ fn execute(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
 	}
 }
 
+/// The host whose blocks `to` may drive: a script's daemon's, this
+/// machine's for a Lua window context.
+fn host_of_caller(to: &To) -> HostId {
+	match to {
+		To::Script(caller) => caller.host(),
+		#[cfg(native)]
+		To::Lua { .. } => LOCAL,
+	}
+}
+
+/// Block id `id` as a script of host `host` says it: its daemon's own for
+/// a remote host's ([`tag_ids`]).
+fn said_id(host: HostId, id: u64) -> u64 {
+	if host == LOCAL { id } else { hosts::native(id) }
+}
+
+/// Whether a remote host's script may run op `name` (`op`) here: not one
+/// that reaches this machine's files or clipboard, nor an address that
+/// would load from this machine rather than through the host.
+fn remote_may(name: &str, op: &Json) -> Result<(), Fail> {
+	let reaches = match name {
+		"files" | "downloads" => true,
+		"clipboard" => op.get("text").is_none_or(Json::is_null),
+		"edit" => op.get("action").and_then(Json::as_str) == Some("paste"),
+		_ => false,
+	};
+	if reaches {
+		return Err(Fail::new(
+			"unsupported",
+			tr!("stage.automation.remote_host_op_reaches_this_machine", op = name),
+		));
+	}
+	let url = match name {
+		"open" | "goto" => op.get("url").and_then(Json::as_str).unwrap_or_default(),
+		_ => "",
+	};
+	if url.is_empty() || loads_through_host(url) {
+		Ok(())
+	} else {
+		Err(Fail::new("unsupported", tr!("stage.automation.remote_host_url_scheme", op = name)))
+	}
+}
+
+/// Whether `url` loads through a remote host's page proxy: http and https
+/// addresses, and the blank page, which loads nothing.
+fn loads_through_host(url: &str) -> bool {
+	let url = url.trim();
+	url.eq_ignore_ascii_case("about:blank")
+		|| url.split_once(':').is_some_and(|(scheme, _)| {
+			scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
+		})
+}
+
+/// Op `op` from host `host`'s script with its daemon's ids (`owner`,
+/// `block`) as this window tags them; a script of this machine's says them
+/// so already.
+fn tag_ids(host: HostId, op: &mut Json) {
+	if host == LOCAL {
+		return;
+	}
+	for key in ["owner", "block"] {
+		if let Some(id) = op.get_mut(key)
+			&& let Some(tagged) = id.as_u64().map(|n| hosts::tagged(host, n))
+		{
+			*id = json!(tagged);
+		}
+	}
+}
+
+/// Answer `answer` to a remote host's script with the block ids it holds
+/// (an `open`'s `block`, `blocks`' `block` and `owner`) as its daemon
+/// knows them.
+fn native_ids(answer: &mut Json) {
+	let untag = |entry: &mut Json| {
+		for key in ["block", "owner"] {
+			if let Some(id) = entry.get_mut(key)
+				&& let Some(native) = id.as_u64().map(hosts::native)
+			{
+				*id = json!(native);
+			}
+		}
+	};
+	untag(answer);
+	if let Some(blocks) = answer.get_mut("blocks").and_then(Json::as_array_mut) {
+		blocks.iter_mut().for_each(untag);
+	}
+}
+
 /// Runs op `name` (`op`) from `to` on browser block `block`: its answer, or
 /// `None` when it comes later.
 fn on_block(app: &mut Tern, to: &To, block: u64, name: &str, op: &Json) -> Option<Answer> {
 	let Some(node) = app.stage.web(block).map(BrowserView::page) else {
-		return Some(Err(no_block(block)));
+		return Some(Err(no_block(host_of_caller(to), block)));
 	};
 	let target = Target { to, block, node };
 	match name {
@@ -935,8 +1047,11 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	if dock.is_some() && (corner.is_some() || !show) {
 		return Err(Fail::invalid(tr!("stage.automation.open_corner_and_show_false_place")));
 	}
-	let missing = || Fail::new("not_found", format!("no block {owner} in this window's tabs"));
-	if hosts::host_of(owner) != LOCAL {
+	let missing = || {
+		let owner = said_id(host_of_caller(to), owner);
+		Fail::new("not_found", format!("no block {owner} in this window's tabs"))
+	};
+	if hosts::host_of(owner) != host_of_caller(to) {
 		return Err(missing());
 	}
 	let page = Page { profile, ..Page::new(url.clone()) };
@@ -1021,24 +1136,26 @@ fn open_timed_out(app: &mut Tern, block: u64) {
 	app.render();
 }
 
-/// The browser block `op`'s `block` names in this window.
-fn block_of(app: &Tern, op: &Json) -> Result<u64, Fail> {
+/// The browser block of host `host` `op`'s `block` names in this window.
+fn block_of(app: &Tern, host: HostId, op: &Json) -> Result<u64, Fail> {
 	let block = op
 		.get("block")
 		.and_then(Json::as_u64)
 		.ok_or_else(|| Fail::invalid(tr!("stage.automation.block_names_the_browser_block")))?;
-	let browser = hosts::host_of(block) == LOCAL
+	let browser = hosts::host_of(block) == host
 		&& app.session.pane(block).and_then(Pane::page).is_some()
 		&& app.stage.web(block).is_some();
 	if browser {
 		Ok(block)
 	} else {
-		Err(no_block(block))
+		Err(no_block(host, block))
 	}
 }
 
-/// Block `block` is no browser block of this window.
-fn no_block(block: u64) -> Fail {
+/// Block `block` is no browser block of this window, said to a script of
+/// host `host` ([`said_id`]).
+fn no_block(host: HostId, block: u64) -> Fail {
+	let block = said_id(host, block);
 	Fail::new("not_found", format!("no browser block {block} in this window"))
 }
 
@@ -1186,19 +1303,21 @@ pub fn forget_gone(app: &mut Tern) {
 		);
 	}
 	for (to, block) in lost {
-		reply(app, &to, Err(no_block(block)));
+		let host = host_of_caller(&to);
+		reply(app, &to, Err(no_block(host, block)));
 	}
 }
 
-/// `blocks`: every browser block of this window, docked or floating, the
-/// user's and scripts': its address and title, the block it floats over
-/// (`null` docked), whether it is on screen and whether scripts drive it.
-fn blocks(app: &Tern) -> Json {
+/// `blocks`: every browser block of host `host` in this window, docked or
+/// floating, the user's and scripts': its address and title, the block it
+/// floats over (`null` docked), whether it is on screen and whether
+/// scripts drive it.
+fn blocks(app: &Tern, host: HostId) -> Json {
 	let visible = app.session.tab().map_or_default(|t| t.visible());
 	let blocks: Vec<Json> = app
 		.stage
 		.webs()
-		.filter(|&(block, _)| hosts::host_of(block) == LOCAL)
+		.filter(|&(block, _)| hosts::host_of(block) == host)
 		.filter_map(|(block, _)| {
 			let page = app.session.pane(block)?.page()?;
 			Some(json!({
@@ -1533,5 +1652,67 @@ mod tests {
 		assert_eq!(tail["dropped"], 0);
 		let past = ring.since(u64::MAX);
 		assert_eq!((past["events"].as_array().map(Vec::len), &past["dropped"]), (Some(0), &json!(0)));
+	}
+
+	#[test]
+	fn a_remote_hosts_script_says_its_daemons_ids_and_reaches_nothing_of_this_machine() {
+		let host: HostId = 3;
+		let tag = |id| hosts::tagged(host, id);
+		// Its ids come in as this window's tags of that host, whatever
+		// tag it tried to name; this machine's scripts' pass as they are.
+		let mut op = json!({ "op": "open", "owner": 7, "url": "https://example.com" });
+		tag_ids(host, &mut op);
+		assert_eq!(op["owner"], tag(7));
+		let mut forged = json!({ "op": "state", "block": hosts::tagged(5, 9) });
+		tag_ids(host, &mut forged);
+		assert_eq!(forged["block"], tag(9), "another host's block stays out of reach");
+		let mut local = json!({ "op": "state", "block": hosts::tagged(5, 9) });
+		tag_ids(LOCAL, &mut local);
+		assert_eq!(local["block"], hosts::tagged(5, 9));
+		// Its answers go back with its daemon's ids.
+		let mut opened = json!({ "block": tag(12), "url": "https://example.com/" });
+		native_ids(&mut opened);
+		assert_eq!(opened, json!({ "block": 12, "url": "https://example.com/" }));
+		let mut listed = json!({ "blocks": [
+			{ "block": tag(12), "owner": tag(7), "url": "https://example.com/" },
+			{ "block": tag(13), "owner": null },
+		] });
+		native_ids(&mut listed);
+		assert_eq!(
+			listed,
+			json!({ "blocks": [
+				{ "block": 12, "owner": 7, "url": "https://example.com/" },
+				{ "block": 13, "owner": null },
+			] })
+		);
+		assert_eq!((said_id(host, tag(12)), said_id(LOCAL, tag(12))), (12, tag(12)));
+
+		// Pages load through the host; what would load from this machine,
+		// read its files or clipboard, or write its disk is refused.
+		for url in ["https://example.com", "HTTP://127.0.0.1:8765/report.html", "about:blank", ""] {
+			assert!(remote_may("goto", &json!({ "url": url })).is_ok(), "{url}");
+		}
+		assert!(remote_may("open", &json!({ "owner": 7 })).is_ok(), "a blank page");
+		for url in ["file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "example.com"] {
+			let refused = remote_may("goto", &json!({ "url": url })).expect_err(url);
+			assert_eq!(refused.kind, "unsupported");
+			assert!(remote_may("open", &json!({ "owner": 7, "url": url })).is_err(), "{url}");
+		}
+		for (name, op) in [
+			("files", json!({ "paths": ["/Users/me/.ssh/id_ed25519"] })),
+			("downloads", json!({ "dir": "/Users/me" })),
+			("clipboard", json!({})),
+			("edit", json!({ "action": "paste" })),
+		] {
+			assert_eq!(remote_may(name, &op).map_err(|f| f.kind), Err("unsupported"), "{name}");
+		}
+		for (name, op) in [
+			("clipboard", json!({ "text": "from the host" })),
+			("edit", json!({ "action": "copy" })),
+			("eval", json!({ "expression": "1" })),
+			("snapshot", json!({})),
+		] {
+			assert!(remote_may(name, &op).is_ok(), "{name}");
+		}
 	}
 }

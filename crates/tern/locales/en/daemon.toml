@@ -43,7 +43,12 @@ Escape cancels) and answers {{picked:{{ref,selector,tag,role,name?,text?,value?,
 box}},url,title}} or {{cancelled:true,url,title}}; act takes the picked ref.
 Both snapshot and act use native page calls: headless returns failed, other
 unsupported platforms return unsupported. Native calls install the platform
-browser driver even for a snapshot."""
+browser driver even for a snapshot. In a block on a remote host with no Tern
+window there, ops run in the window of the Tern attached from another machine
+that shows the block's session (the one showing the block, else the one used
+last): on that host's blocks alone, loading http, https and about:blank
+through the host; files, downloads, a clipboard read and an edit paste answer
+unsupported."""
 plugin_details = "`tern plugin` manages the plugins in the plugins directory (`tern plugin\ndir`). list shows the running daemon's plugins, else the directory's.\ninstall copies a package there: SRC is an https://, http://, git@ or\nssh:// URL or github.com/OWNER/REPO[/PATH] (cloned with git; the package\nis directory PATH of the clone, and the commit installed is printed and\nrecorded in the copy; plain http:// warns), else a directory (a leading\n~ is the home directory); --force replaces an installed copy,\nnever a linked one. link uses a package where it is (a <id>.path file\nnames it). Each change reloads the daemon's plugins; reload does so alone\nand exits 1 when a plugin fails or the directory has problems. --window\nKEY picks the window whose daemon list and reload ask; --json prints\nwhat a verb found or did as JSON."
 reopen_details = "`tern reopen KEY` opens the window of key KEY (\"\" is the first window's)\nagain, in place: its sessions, tabs and programs as the session daemon\nkeeps them while no window shows them, as the tray's Reopen Window does.\nWithout KEY it reopens every window kept so; a window that shows KEY\nalready comes to the front. `tern inspect --window KEY` shows what a key\nholds. With no Tern window open it starts Tern first.\n--json: reopened (the keys), started."
 restart_details = "`tern restart` restarts Tern as it is installed now, leaving programs\nrunning in the session daemon. If more than eight windows would reopen,\nonly the first opens; use `tern reopen KEY` for the others.\nA window that hangs, still open 10\nseconds later, is closed and counted apart (--json: relaunched, failed);\nstart Tern to open it again. When a build was installed over the one the\ndaemon started from (an update, a reinstall), the daemon then becomes it\nin place and every program keeps running (on Windows it keeps its build).\nWith no Tern running it does nothing."

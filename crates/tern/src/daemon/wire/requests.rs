@@ -357,8 +357,9 @@ pub enum Request {
 	Canvas(crate::canvas::wire::Request),
 	/// A browser automation op for a window's browser block (from a
 	/// [`ClientKind::Cli`] client only): the daemon relays `json` to a local
-	/// window as [`Reply::BrowserCall`] and its answer back as
-	/// [`Reply::Browser`] carrying `id`.
+	/// window, else to a client on another machine that shows the script's
+	/// session ([`REMOTE_BROWSERS_LEVEL`]), as [`Reply::BrowserCall`] and
+	/// its answer back as [`Reply::Browser`] carrying `id`.
 	Browser {
 		/// The client's id for the answer.
 		id:   u64,
@@ -373,7 +374,8 @@ pub enum Request {
 		json: String,
 	},
 	/// This window runs browser ops (right after its hello): only windows
-	/// that said so get [`Reply::BrowserCall`]s.
+	/// that said so get [`Reply::BrowserCall`]s; a remote client's counts
+	/// from [`REMOTE_BROWSERS_LEVEL`] on.
 	Browsers,
 	/// Stop the daemon as a stop signal would: every program ends and the
 	/// state stays for the next daemon to restore. Only a local window may:

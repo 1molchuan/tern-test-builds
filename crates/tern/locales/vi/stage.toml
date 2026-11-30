@@ -179,7 +179,6 @@ act_ref_names_a_snapshot_element = "act: `ref` đặt tên cho một phần tử
 act_text_is_required = "act: `text` là bắt buộc"
 act_unknown_action = "act: hành động không xác định"
 block_names_the_browser_block = "`block` đặt tên cho khối trình duyệt"
-browser_automation_from_remote_hosts_is = "tự động hóa trình duyệt từ máy chủ từ xa đang tắt"
 browser_automation_needs_tern_on_macos = "tự động hóa trình duyệt cần Tern trên macOS, Linux hoặc Windows"
 clipboard_text_must_be_a_string = "clipboard: `text` phải là một chuỗi"
 dialogs_policy_is_accept_dismiss_or = "dialogs: `policy` là accept, dismiss hoặc default"

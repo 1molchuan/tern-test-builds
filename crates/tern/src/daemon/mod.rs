@@ -562,7 +562,7 @@
 //! that runs browser ops (it said
 //! [`Request::Browsers`](wire::Request::Browsers) after its hello: desktop
 //! windows do, those that cannot drive pages answering `unsupported`;
-//! `tern web serve` tabs and remote clients never get ops) as
+//! `tern web serve` tabs never get ops) as
 //! [`Reply::BrowserCall`](wire::Reply::BrowserCall) under a call id of the
 //! daemon's; the window's
 //! [`Request::BrowserAnswer`](wire::Request::BrowserAnswer) (`{"ok": …}`
@@ -573,12 +573,18 @@
 //! the script's key, else that key's window that said hello last, else the
 //! same among every key's (a JSON script always says the first window's
 //! key, though its pane may show in another window or the first may be
-//! closed). Remote clients neither send nor get these: an agent on a
-//! remote host reaches that host's daemon, which has no window of this
-//! machine to relay to, so it cannot drive this machine's browser blocks;
-//! it uses a browser on its own machine instead (a Tern window open there,
-//! or omp's own browser), or the agent runs on this machine. With no window
-//! the op fails at once (`no_window`), and a window
+//! closed). With no such window on this machine, the op goes to a client
+//! on another machine that runs browser ops (from
+//! [`wire::REMOTE_BROWSERS_LEVEL`] on; a desktop Tern attached over `tern
+//! remote serve` says so while this host's pages load through it) and
+//! shows the session the op belongs to, the window key of the pane its
+//! `owner` names, else the script's: the one showing that pane, else the
+//! focused one, else the one that said hello last; one showing another
+//! session never gets it. There the window runs it on this host's blocks
+//! alone, in this daemon's ids (`crate::view::automation`). Remote clients
+//! never send ops: only this machine's scripts drive browsers, so a client
+//! cannot drive another client's pages through this daemon. With no
+//! window the op fails at once (`no_window`), and a window
 //! leaving fails the ops it held (`window_closed`). The daemon never times
 //! an op out: callers do. What the ops do is the window's
 //! (`crate::view::automation`): `open` floats a browser picture in picture

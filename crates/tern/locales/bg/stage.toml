@@ -181,7 +181,6 @@ act_ref_names_a_snapshot_element = "act: `ref` указва елемент от 
 act_text_is_required = "act: `text` е задължително поле"
 act_unknown_action = "act: неизвестно действие"
 block_names_the_browser_block = "`block` указва блока на браузъра"
-browser_automation_from_remote_hosts_is = "автоматизацията на браузъра от отдалечени хостове е изключена"
 browser_automation_needs_tern_on_macos = "автоматизацията на браузъра изисква Tern под macOS, Linux или Windows"
 clipboard_text_must_be_a_string = "clipboard: `text` трябва да е низ"
 dialogs_policy_is_accept_dismiss_or = "dialogs: `policy` е accept, dismiss или default"

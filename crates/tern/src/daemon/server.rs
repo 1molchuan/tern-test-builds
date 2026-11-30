@@ -2607,16 +2607,27 @@ impl Daemon {
 				{
 					let window = self.window_of(from);
 					let Self {
-						hubs: Hubs { relay, .. }, clients, windows: Windows { focused, .. }, ..
+						hubs: Hubs { relay, .. },
+						clients,
+						windows: Windows { focused, .. },
+						panes,
+						..
 					} = self;
-					let (to, reply) = relay
-						.ask(from, id, json, |pinned| browser_window(clients, &window, *focused, pinned));
+					let (to, reply) = relay.ask(from, id, json, |pinned, owner| {
+						// The pane an op's `owner` names (an `open`'s)
+						// picks the session it shows in; else the
+						// script's own key does.
+						let owner = owner.and_then(|o| Some((o, panes.get(&o)?.window.as_str())));
+						browser_window(clients, &window, *focused, pinned, owner)
+					});
 					self.send(to, &reply);
 				}
 			},
 			Request::Browsers => {
 				if let Some(client) = self.clients.get_mut(&from)
-					&& client.conn.kind == ClientKind::Window
+					&& (client.conn.kind == ClientKind::Window
+						|| (client.conn.kind == ClientKind::Remote
+							&& client.conn.version >= wire::REMOTE_BROWSERS_LEVEL))
 				{
 					client.offers.browsers = true;
 				}

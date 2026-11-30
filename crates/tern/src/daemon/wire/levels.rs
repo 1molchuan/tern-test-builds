@@ -140,13 +140,26 @@ use super::*;
 /// ([`Request::PluginLocale`], [`PLUGIN_LOCALE_LEVEL`]).
 /// 70: a window (a phone) shows every window's sessions at once
 /// ([`Request::Hello`]'s `every`, [`EVERY_LEVEL`]).
+/// 71: a client on another machine runs the browser ops of the host's
+/// scripts ([`Request::Browsers`] from a remote client,
+/// [`REMOTE_BROWSERS_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 70;
+pub const VERSION: u32 = 71;
+
+/// The first level whose clients on another machine run the browser ops
+/// of the host's scripts ([`Request::Browsers`] from a
+/// [`ClientKind::Remote`] client), and whose daemons relay them there
+/// when no window of their own runs them.
+///
+/// An older client never says it to a remote host, and a daemon takes it
+/// from no remote client below this level: its scripts get `no_window`
+/// as before.
+pub const REMOTE_BROWSERS_LEVEL: u32 = 71;
 
 /// The first level whose daemons show a window every window's sessions at
 /// once when its hello asks ([`Request::Hello`]'s `every`).

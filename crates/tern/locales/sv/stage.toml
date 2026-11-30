@@ -181,7 +181,6 @@ act_ref_names_a_snapshot_element = "act: `ref` anger ett element i ögonblicksbi
 act_text_is_required = "act: `text` krävs"
 act_unknown_action = "act: okänd åtgärd"
 block_names_the_browser_block = "`block` anger webbläsarblocket"
-browser_automation_from_remote_hosts_is = "webbläsarautomatisering från fjärrvärdar är avstängd"
 browser_automation_needs_tern_on_macos = "webbläsarautomatisering kräver Tern på macOS, Linux eller Windows"
 clipboard_text_must_be_a_string = "clipboard: `text` måste vara en sträng"
 dialogs_policy_is_accept_dismiss_or = "dialogs: `policy` kan vara accept, dismiss eller default"

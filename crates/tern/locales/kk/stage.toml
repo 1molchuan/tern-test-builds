@@ -179,7 +179,6 @@ act_ref_names_a_snapshot_element = "act: `ref` күй көшірмесіндег
 act_text_is_required = "act: `text` міндетті"
 act_unknown_action = "act: белгісіз әрекет"
 block_names_the_browser_block = "`block` браузер блогын көрсетеді"
-browser_automation_from_remote_hosts_is = "Қашықтағы хосттардан браузерді автоматтандыру өшірулі"
 browser_automation_needs_tern_on_macos = "Браузерді автоматтандыру үшін macOS, Linux немесе Windows жүйесінде Tern қажет"
 clipboard_text_must_be_a_string = "clipboard: `text` мәтіндік жол болуы керек"
 dialogs_policy_is_accept_dismiss_or = "dialogs: `policy` мәні accept, dismiss немесе default болуы керек"

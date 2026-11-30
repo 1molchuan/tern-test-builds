@@ -472,7 +472,8 @@ message Request {
     bytes request = 2;
   }
   // A browser automation op for a window's browser block (from a CLI
-  // client only): the daemon relays `json` to a local window as
+  // client only): the daemon relays `json` to a local window, else (level
+  // 71) to a remote client showing the script's session, as
   // `Reply.BrowserCall` and its answer back as `Reply.Browser` carrying
   // `id`.
   message Browser {
@@ -488,7 +489,9 @@ message Request {
     string json = 2;
   }
   // This window runs browser ops (right after its hello): only windows
-  // that said so get `Reply.BrowserCall`s.
+  // that said so get `Reply.BrowserCall`s. A remote client says it to its
+  // host from level 71 on; an older daemon ignores it from a remote
+  // client.
   message Browsers {}
   // Stop the daemon as a stop signal would: every program ends and the
   // state stays for the next daemon to restore. Only a local window may.

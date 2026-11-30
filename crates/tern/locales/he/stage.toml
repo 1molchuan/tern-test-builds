@@ -179,7 +179,6 @@ act_ref_names_a_snapshot_element = "act: ‏`ref` נותן שם לרכיב בת�
 act_text_is_required = "act: ‏`text` נדרש"
 act_unknown_action = "act: פעולה לא מוכרת"
 block_names_the_browser_block = "`block` נותן שם לבלוק הדפדפן"
-browser_automation_from_remote_hosts_is = "אוטומציית דפדפן ממארחים מרוחקים כבויה"
 browser_automation_needs_tern_on_macos = "אוטומציית דפדפן דורשת Tern ב-macOS, ב-Linux או ב-Windows"
 clipboard_text_must_be_a_string = "clipboard: ‏`text` חייב להיות מחרוזת"
 dialogs_policy_is_accept_dismiss_or = "dialogs: ‏`policy` היא accept, dismiss או default"
