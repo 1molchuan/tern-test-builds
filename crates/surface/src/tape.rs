@@ -22,13 +22,19 @@
 //! its state, label and times, and its door ([`door`]), plus Retry for a
 //! failed lane and Open thread.
 //!
-//! Time maps to x linearly over the axis ([`frac`]); the cursor sits at the
-//! live edge (following) until moved: a press or drag on a track or the
-//! scrubber puts it under the pointer (a press on a lane selects it too),
-//! ←/→ step it 30 s ([`step`]), Home goes to the start, End and Follow live
-//! back to the live edge; reaching the live edge follows again. ↑/↓ move the
-//! lane selection ([`lane_step`]), which rests on the first lane and keeps
-//! to its `ref` as lanes come and go.
+//! Time maps to x linearly over the axis ([`Axis::frac`]), except for long
+//! idle stretches, when no lane was at work: those fold to hatched breaks
+//! labeled with the time they skip ([`Axis::new`]), so a session open for a
+//! day still shows its hour of work across the lanes. The axis' labels read
+//! `mm:ss` under an hour, `h:mm:ss` from an hour on ([`clock`]). The cursor
+//! sits at the live edge (following) until moved: a press or drag on a track
+//! or the scrubber puts it under the pointer (a press on a lane selects it
+//! too), ←/→ step it 30 s, crossing a fold in one step ([`Axis::step`]), Home
+//! goes to the start, End and Follow live back to the live edge; reaching the
+//! live edge follows again. ↑/↓ move the lane selection ([`lane_step`]), which
+//! rests on the first lane and keeps to its `ref` as lanes come and go. The
+//! keyboard stays in the Tape while it shows ([`hold`]): a press beside its
+//! controls, or anything else taking it, gives it back.
 //!
 //! What it sends, all on the `omp.tape` node: ↵ on a lane (or a double click,
 //! or Open thread) `tray.thread=<ref>` then `fleet.tape=off`; Esc and Back
@@ -44,8 +50,9 @@
 //!   `span.sf-tape-live`, `button.sf-tape-back`; `div.sf-tape-sub`:
 //!   `span.sf-tape-n`, `span.sf-tape-el`, `span.sf-tape-failed`,
 //!   `button.sf-tape-follow`), `div.sf-tape-body` (`div.sf-tape-axis` with
-//!   `div.sf-tape-ticks`, `div.sf-tape-grid[role=listbox]` with
-//!   `div.sf-tape-curbox` (`i.sf-tape-edge`, `i.sf-tape-cur`) and the lanes,
+//!   `div.sf-tape-ticks` of `span.sf-tape-tick[.start][.fold][.now]`,
+//!   `div.sf-tape-grid[role=listbox]` with `div.sf-tape-curbox`
+//!   (`i.sf-tape-fold`…, `i.sf-tape-edge`, `i.sf-tape-cur`) and the lanes,
 //!   `div.sf-tape-none`), `div.sf-tape-foot` (`div.sf-tape-foot-top`,
 //!   `div.sf-tape-scrub` with `i.fill`, `i.knob`);
 //! - a lane: `div.sf-tape-lane[role=option][data-status][data-kind]
@@ -55,8 +62,8 @@
 //! - `aside.sf-tape-insp`: the moment, the door (`button.sf-tape-door`) and
 //!   `div.sf-tape-acts`.
 //!
-//! The cursor's place is `--at` on the root, a span's `--a` and `--b`
-//! (fractions of the axis).
+//! The cursor's place is `--at` on the root, a span's and a fold's `--a` and
+//! `--b`, a label's `--x` (fractions of the axis).
 
 use std::borrow::Cow;
 
@@ -92,10 +99,23 @@ const TICK_STEPS: [f64; 16] = [
 const NARROW_W: f32 = 64.0;
 /// Spans narrower than this (px) show their color alone.
 const TINY_W: f32 = 24.0;
-/// Most ticks on the axis, the live edge's label aside.
+/// Most round steps on the axis' unfolded time.
 const MAX_TICKS: f64 = 5.0;
-/// The share of the axis kept clear of ticks before the live edge's label.
-const NOW_CLEAR: f64 = 0.92;
+/// An idle stretch shorter than this (ms) never folds ([`Axis::new`]).
+const FOLD_MS: f64 = 600_000.0;
+/// An idle stretch folds once it takes more than this share of the time
+/// not folded yet.
+const FOLD_SHARE: f64 = 0.2;
+/// A fold's share of the axis.
+const FOLD_W: f32 = 0.04;
+/// The most of the axis all folds take together.
+const FOLD_ALL: f32 = 0.2;
+/// An axis label's character (px, its 11px tabular figures) and the least
+/// room between two labels.
+const LABEL_CH: f32 = 6.5;
+const LABEL_GAP: f32 = 12.0;
+/// The axis' width (px) assumed before it is laid out.
+const AXIS_W: f32 = 640.0;
 
 /// Whether `node` is a Tape.
 pub fn is_tape(node: &Node) -> bool {
@@ -223,11 +243,12 @@ struct Lane {
 }
 
 impl Lane {
-	/// The time from its first span's start to its last one's end.
-	fn took(&self, now: f64) -> Option<f64> {
+	/// Its first span's start and its last one's end, on an axis ending at
+	/// `now`; `None` without spans.
+	fn extent(&self, now: f64) -> Option<(f64, f64)> {
 		let first = self.spans.iter().map(|s| s.t0).reduce(f64::min)?;
 		let last = self.spans.iter().map(|s| s.end(now)).reduce(f64::max)?;
-		Some(last - first)
+		Some((first, last))
 	}
 }
 
@@ -255,35 +276,227 @@ fn door(lane: &Lane, span: Option<&Span>) -> Door {
 	}
 }
 
-/// Where `t` sits on the axis from `start` to `now`, in `0..=1`; an axis
-/// without length is all live edge.
-fn frac(t: f64, start: f64, now: f64) -> f32 {
-	let len = now - start;
-	if len <= 0.0 {
-		return 1.0;
+/// The time axis from `start` to the live edge `now`: time maps to x
+/// linearly, except where nothing was at work long enough to crowd out
+/// what was, which folds to a narrow break ([`Axis::new`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Axis {
+	/// Its ends (ms epoch), `start <= now`.
+	start:  f64,
+	now:    f64,
+	/// Its stretches end to end from `start` to `now`, oldest first; none
+	/// on an axis without length.
+	pieces: Vec<Piece>,
+}
+
+/// A stretch of the [`Axis`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Piece {
+	/// Its times (ms epoch).
+	t0:   f64,
+	t1:   f64,
+	/// Where it sits on the axis, in `0..=1`.
+	a:    f32,
+	b:    f32,
+	/// An idle stretch folded to a break.
+	fold: bool,
+}
+
+impl Axis {
+	/// The axis from `start` to `now` over `lanes`. Its idle stretches (no
+	/// lane between its first span's start and its last one's end) fold,
+	/// longest first, each while it lasts [`FOLD_MS`] or more and takes more
+	/// than [`FOLD_SHARE`] of the time not folded yet; each fold takes
+	/// [`FOLD_W`] of the axis ([`FOLD_ALL`] between them at most), the rest
+	/// of the time maps linearly.
+	fn new(start: f64, now: f64, lanes: &[Lane]) -> Self {
+		let len = now - start;
+		if len <= 0.0 {
+			return Self { start, now, pieces: Vec::new() };
+		}
+		let mut busy: Vec<(f64, f64)> = lanes
+			.iter()
+			.filter_map(|l| l.extent(now))
+			.map(|(a, b)| (a.clamp(start, now), b.clamp(start, now)))
+			.collect();
+		busy.sort_by(|x, y| x.0.total_cmp(&y.0));
+		let mut idle = Vec::new();
+		let mut at = start;
+		for &(a, b) in &busy {
+			if a > at {
+				idle.push((at, a));
+			}
+			at = at.max(b);
+		}
+		if !busy.is_empty() && now > at {
+			idle.push((at, now));
+		}
+		let mut longest: Vec<usize> = (0..idle.len()).collect();
+		longest.sort_by(|&x, &y| (idle[y].1 - idle[y].0).total_cmp(&(idle[x].1 - idle[x].0)));
+		let mut fold = vec![false; idle.len()];
+		let mut rest = len;
+		for i in longest {
+			let g = idle[i].1 - idle[i].0;
+			// Some time stays unfolded, at its own length.
+			if g < FOLD_MS || g <= FOLD_SHARE * rest || g >= rest {
+				break;
+			}
+			fold[i] = true;
+			rest -= g;
+		}
+		let n = fold.iter().filter(|&&f| f).count();
+		#[expect(clippy::cast_precision_loss, reason = "a few folds")]
+		let w = FOLD_W.min(FOLD_ALL / n.max(1) as f32);
+		#[expect(clippy::cast_precision_loss, reason = "a few folds")]
+		let per_ms = f64::from(1.0 - n as f32 * w) / rest;
+		let mut pieces = Vec::with_capacity(2 * n + 1);
+		let (mut t, mut x) = (start, 0.0_f32);
+		for (&(a, b), _) in idle.iter().zip(&fold).filter(|(_, f)| **f) {
+			if a > t {
+				#[expect(clippy::cast_possible_truncation, reason = "a fraction of the axis")]
+				let to = x + ((a - t) * per_ms) as f32;
+				pieces.push(Piece { t0: t, t1: a, a: x, b: to, fold: false });
+				x = to;
+			}
+			pieces.push(Piece { t0: a, t1: b, a: x, b: x + w, fold: true });
+			x += w;
+			t = b;
+		}
+		if now > t {
+			pieces.push(Piece { t0: t, t1: now, a: x, b: 1.0, fold: false });
+		}
+		if let Some(last) = pieces.last_mut() {
+			last.b = 1.0;
+		}
+		Self { start, now, pieces }
 	}
-	((t - start) / len).clamp(0.0, 1.0) as f32
+
+	/// Its length (ms).
+	fn len(&self) -> f64 {
+		self.now - self.start
+	}
+
+	/// Where `t` sits on the axis, in `0..=1`; an axis without length is all
+	/// live edge.
+	fn frac(&self, t: f64) -> f32 {
+		let t = t.max(self.start).min(self.now);
+		let Some(p) = self.pieces.iter().find(|p| t <= p.t1) else {
+			return 1.0;
+		};
+		#[expect(clippy::cast_possible_truncation, reason = "a fraction of the piece")]
+		let k = ((t - p.t0) / (p.t1 - p.t0)).clamp(0.0, 1.0) as f32;
+		p.a + (p.b - p.a) * k
+	}
+
+	/// The time at `f` along the axis (the inverse of [`Axis::frac`]).
+	fn time_at(&self, f: f32) -> f64 {
+		let f = f.clamp(0.0, 1.0);
+		let Some(p) = self.pieces.iter().find(|p| f <= p.b) else {
+			return self.start;
+		};
+		let k = f64::from((f - p.a) / (p.b - p.a)).clamp(0.0, 1.0);
+		p.t0 + k * (p.t1 - p.t0)
+	}
+
+	/// The cursor put at `t` (a press, a drag): `None` (following) at or
+	/// near the live edge.
+	fn cursor_at(&self, t: f64) -> Option<f64> {
+		let t = t.max(self.start).min(self.now);
+		(t < self.now - EDGE_MS).then_some(t)
+	}
+
+	/// The cursor `cursor` (`None`: at the live edge) moved `dir` steps of
+	/// [`STEP_MS`], kept on the axis; a step into a fold crosses it, nothing
+	/// having happened there. `None` once it reaches the live edge.
+	fn step(&self, cursor: Option<f64>, dir: i32) -> Option<f64> {
+		let at = cursor.unwrap_or(self.now);
+		let mut to = (at + f64::from(dir) * STEP_MS).max(self.start).min(self.now);
+		if let Some(p) = self
+			.pieces
+			.iter()
+			.find(|p| p.fold && p.t0 < to && to < p.t1)
+		{
+			to = if dir < 0 { p.t0 } else { p.t1 };
+		}
+		(to < self.now).then_some(to)
+	}
+
+	/// Its labels for an axis `w` px wide, each kept only clear of those
+	/// placed before it: the live edge's, each fold's skipped time, the
+	/// start's, then round steps over the unfolded time ([`TICK_STEPS`]: the
+	/// first giving at most [`MAX_TICKS`]). In axis order.
+	fn ticks(&self, w: f32) -> Vec<Tick> {
+		let len = self.len();
+		let mut taken: Vec<(f32, f32)> = Vec::new();
+		let mut out = Vec::new();
+		let mut put = |x: f32, text: String, kind: TickKind| {
+			#[expect(clippy::cast_precision_loss, reason = "a label's length")]
+			let tw = text.chars().count() as f32 * LABEL_CH;
+			let l = match kind {
+				TickKind::Start => 0.0,
+				TickKind::Now => w - tw,
+				TickKind::Fold | TickKind::Round => x * w - tw / 2.0,
+			};
+			let r = l + tw;
+			if taken
+				.iter()
+				.all(|&(pl, pr)| r + LABEL_GAP <= pl || l >= pr + LABEL_GAP)
+			{
+				taken.push((l, r));
+				out.push(Tick { x, text, kind });
+			}
+		};
+		put(1.0, tr!("tape.now", time = clock(len, len)), TickKind::Now);
+		for p in self.pieces.iter().filter(|p| p.fold) {
+			put((p.a + p.b) / 2.0, duration(p.t1 - p.t0), TickKind::Fold);
+		}
+		put(0.0, clock(0.0, len), TickKind::Start);
+		let open: f64 = self
+			.pieces
+			.iter()
+			.filter(|p| !p.fold)
+			.map(|p| p.t1 - p.t0)
+			.sum();
+		if open > 0.0 {
+			let step = TICK_STEPS
+				.into_iter()
+				.find(|s| open / s <= MAX_TICKS)
+				.unwrap_or(TICK_STEPS[TICK_STEPS.len() - 1]);
+			for p in self.pieces.iter().filter(|p| !p.fold) {
+				let mut k = ((p.t0 - self.start) / step).ceil().max(1.0);
+				while self.start + k * step < p.t1 {
+					let o = k * step;
+					put(self.frac(self.start + o), clock(o, len), TickKind::Round);
+					k += 1.0;
+				}
+			}
+		}
+		out.sort_by(|a, b| a.x.total_cmp(&b.x));
+		out
+	}
 }
 
-/// The time at `f` along the axis from `start` to `now` (the inverse of
-/// [`frac`]).
-fn time_at(f: f32, start: f64, now: f64) -> f64 {
-	start + f64::from(f.clamp(0.0, 1.0)) * (now - start).max(0.0)
+/// An axis label.
+#[derive(Clone, Debug, PartialEq)]
+struct Tick {
+	/// Where it sits (a fraction of the axis): its left edge at the start,
+	/// its right edge at the live edge, else its middle.
+	x:    f32,
+	text: String,
+	kind: TickKind,
 }
 
-/// The cursor put at `t` (a press, a drag): `None` (following) at or near
-/// the live edge.
-fn cursor_at(t: f64, start: f64, now: f64) -> Option<f64> {
-	let t = t.clamp(start.min(now), now);
-	(t < now - EDGE_MS).then_some(t)
-}
-
-/// The cursor `cursor` (`None`: at the live edge) moved `dir` steps of
-/// [`STEP_MS`], kept on the axis; `None` once it reaches the live edge.
-fn step(cursor: Option<f64>, dir: i32, start: f64, now: f64) -> Option<f64> {
-	let at = cursor.unwrap_or(now);
-	let to = (at + f64::from(dir) * STEP_MS).clamp(start.min(now), now);
-	(to < now).then_some(to)
+/// What an axis label marks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TickKind {
+	/// The axis' start (`.start`).
+	Start,
+	/// A round step.
+	Round,
+	/// A fold, by the time it skips (`.fold`).
+	Fold,
+	/// The live edge (`.now`).
+	Now,
 }
 
 /// The lane selection `at` moved `dir` lanes of `n`, kept to them; the
@@ -318,27 +531,12 @@ fn moment(spans: &[Span], at: f64, now: f64) -> Option<usize> {
 	covering.or(before)
 }
 
-/// The axis ticks for an axis `len` ms long: offsets from its start, the
-/// live edge's own label aside.
-fn ticks(len: f64) -> Vec<f64> {
-	if len <= 0.0 {
-		return vec![0.0];
-	}
-	let step = TICK_STEPS
-		.into_iter()
-		.find(|s| len / s <= MAX_TICKS)
-		.unwrap_or(TICK_STEPS[TICK_STEPS.len() - 1]);
-	(0..=MAX_TICKS as u32 + 1)
-		.map(|k| f64::from(k) * step)
-		.take_while(|t| *t < len * NOW_CLEAR)
-		.collect()
-}
-
-/// `ms` after the axis start as a clock: `05:30`, `1:02:05`.
-fn clock(ms: f64) -> String {
+/// `ms` after the start of an axis `len` ms long as a clock, one way per
+/// axis: `05:30` under an hour, `0:05:30` and `1:02:05` from an hour on.
+fn clock(ms: f64, len: f64) -> String {
 	let s = (ms.max(0.0) / 1000.0).floor() as u64;
 	let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
-	if h > 0 {
+	if h > 0 || len >= 3_600_000.0 {
 		format!("{h}:{m:02}:{s:02}")
 	} else {
 		format!("{m:02}:{s:02}")
@@ -487,6 +685,7 @@ struct Dom {
 	follow:  NodeId,
 	ticks:   NodeId,
 	grid:    NodeId,
+	curbox:  NodeId,
 	none:    NodeId,
 	time:    NodeId,
 	mode:    NodeId,
@@ -510,8 +709,7 @@ pub struct Tape {
 	root:   Option<NodeId>,
 	dom:    Option<Dom>,
 	/// The axis and lanes as last read.
-	start:  f64,
-	now:    f64,
+	axis:   Axis,
 	lanes:  Vec<Lane>,
 	/// The selected lane's ref.
 	sel:    Option<String>,
@@ -522,8 +720,12 @@ pub struct Tape {
 	/// A cursor drag under way.
 	drag:   Option<Drag>,
 	rows:   Vec<Row>,
-	/// The ticks drawn: their offsets and the axis length they were for.
-	drawn:  (Vec<f64>, f64),
+	/// The axis' labels drawn.
+	ticks:  Vec<Tick>,
+	/// The folds' bands drawn, with their place.
+	folds:  Vec<(NodeId, f32, f32)>,
+	/// The axis' width as last laid out (px); 0 before.
+	width:  f32,
 	/// The keyboard came to it once it was laid out.
 	keyed:  bool,
 }
@@ -545,13 +747,13 @@ impl Tape {
 
 	/// The cursor's time.
 	fn at(&self) -> f64 {
-		self.cursor.unwrap_or(self.now)
+		self.cursor.unwrap_or(self.axis.now)
 	}
 
 	/// The span the inspector shows.
 	fn moment(&self) -> Option<&Span> {
 		let lane = self.lane()?;
-		moment(&lane.spans, self.at(), self.now).map(|i| &lane.spans[i])
+		moment(&lane.spans, self.at(), self.axis.now).map(|i| &lane.spans[i])
 	}
 
 	/// Selects lane `i`.
@@ -582,10 +784,10 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	m.kids = Vec::new();
 	// Fits its spans to their widths after each draw and as it resizes.
 	m.fit = Some(FitWhen { box_size: true, resize: true, ..FitWhen::default() });
+	cx.st.chrome.tape = Some(id);
 	let (start, now, follow, lanes) = read(cx.doc(), node);
 	let t = m.state::<Tape>();
-	t.start = start;
-	t.now = now;
+	t.axis = Axis::new(start, now, &lanes);
 	t.lanes = lanes;
 	// omp asking to follow (again) brings the cursor to the live edge.
 	if follow == Some(true) && t.follow != Some(true) {
@@ -594,24 +796,31 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	t.follow = follow;
 	// A cursor the axis outgrew backwards (a new start) stays on it.
 	if let Some(c) = t.cursor {
-		t.cursor = cursor_at(c, start, now);
+		t.cursor = t.axis.cursor_at(c);
 	}
 	draw(cx.ui, t);
 }
 
-/// After a draw, laid out: takes the keyboard once it shows, and shows of
-/// each span what its width holds ([`Fits`]).
+/// After a draw, laid out: takes the keyboard once it shows, lays the
+/// axis' labels out for its width, and shows of each span what its width
+/// holds ([`Fits`]).
 pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	let ui = &mut *cx.ui;
 	let t = m.state::<Tape>();
-	let Some(d) = t.dom.as_ref() else { return };
-	if !t.keyed && ui.is_attached(d.grid) {
-		ui.focus(d.grid);
+	let Some((grid, ticks)) = t.dom.as_ref().map(|d| (d.grid, d.ticks)) else {
+		return;
+	};
+	if !t.keyed && ui.is_attached(grid) {
+		ui.focus(grid);
 		t.keyed = true;
 	}
-	let w = ui.rect(d.ticks).w;
+	let w = ui.rect(ticks).w;
 	if w <= 0.0 {
 		return;
+	}
+	if (w - t.width).abs() >= 1.0 {
+		t.width = w;
+		draw_axis(ui, t);
 	}
 	for row in &mut t.rows {
 		for s in &mut row.spans {
@@ -628,12 +837,34 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, _node: &Node, m: &mut Mounted) {
 	}
 }
 
-/// Whether the keyboard is in a Tape of the view (in its layer, `st`'s
-/// third region): the host leaves it there.
-pub fn focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
+/// Gives the keyboard to the view's Tape while one shows in its layer
+/// (`st`'s third region), unless it is there already (its lanes, one of its
+/// buttons): a press beside its controls, or a host or program frame taking
+/// the keyboard, must not leave its Esc and arrows to the program under it.
+/// Whether one shows.
+pub fn hold<A: 'static>(st: &State, ui: &mut Ui<A>) -> bool {
+	let Some(grid) = st
+		.chrome
+		.tape
+		.as_deref()
+		.and_then(|id| st.nodes.get(id))
+		.and_then(|m| m.get::<Tape>())
+		.and_then(|t| t.dom.as_ref())
+		.map(|d| d.grid)
+	else {
+		return false;
+	};
 	let layer = st.regions[2];
-	ui.focused()
-		.is_some_and(|f| ui.closest(f, ".sf-tape").is_some() && ui.ancestors(f).any(|a| a == layer))
+	if !ui.is_attached(grid) || !ui.ancestors(grid).any(|a| a == layer) {
+		return false;
+	}
+	if !ui
+		.focused()
+		.is_some_and(|f| ui.closest(f, ".sf-tape").is_some())
+	{
+		ui.focus(grid);
+	}
+	true
 }
 
 /// Appends a `tag` with `class` to `parent`.
@@ -737,6 +968,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 	ui.set_attr(grid, "aria-label", tr!("tape.lanes_label"));
 	let curbox = add(ui, grid, Tag::Div, "sf-tape-curbox");
 	ui.set_attr(curbox, "aria-hidden", "true");
+	// The folds' bands go in before these ([`draw_axis`]).
 	add(ui, curbox, Tag::I, "sf-tape-edge");
 	add(ui, curbox, Tag::I, "sf-tape-cur");
 	let none = add(ui, body, Tag::Div, "sf-tape-none");
@@ -838,6 +1070,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, id: &str) -> Dom {
 		follow,
 		ticks,
 		grid,
+		curbox,
 		none,
 		time,
 		mode,
@@ -887,7 +1120,7 @@ fn scrub_to<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, on: Drag, x: f32) {
 		return;
 	}
 	let f = (x - r.x) / r.w;
-	t.cursor = cursor_at(time_at(f, t.start, t.now), t.start, t.now);
+	t.cursor = t.axis.cursor_at(t.axis.time_at(f));
 }
 
 /// The Tape's keys (see the module docs).
@@ -914,9 +1147,9 @@ fn keydown<A: 'static>(st: &mut State, ui: &mut Ui<A>, id: &str, ev: &mut Event)
 	}
 	let Some(t) = tape_mut(st, id) else { return };
 	match k.key {
-		Key::Left => t.cursor = step(t.cursor, -1, t.start, t.now),
-		Key::Right => t.cursor = step(t.cursor, 1, t.start, t.now),
-		Key::Home => t.cursor = cursor_at(t.start, t.start, t.now),
+		Key::Left => t.cursor = t.axis.step(t.cursor, -1),
+		Key::Right => t.cursor = t.axis.step(t.cursor, 1),
+		Key::Home => t.cursor = t.axis.cursor_at(t.axis.start),
 		Key::End => t.cursor = None,
 		_ => {
 			let dir = if k.key == Key::Up { -1 } else { 1 };
@@ -986,7 +1219,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	let (Some(root), Some(_)) = (t.root, t.dom.as_ref()) else {
 		return;
 	};
-	let (start, now) = (t.start, t.now);
+	let (start, len) = (t.axis.start, t.axis.len());
 	let at = t.at();
 	let sel = t.sel_index();
 	if let Some(i) = sel {
@@ -994,12 +1227,13 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	}
 	ui.toggle_class(root, "follow", t.cursor.is_none());
 	ui.toggle_class(root, "empty", t.lanes.is_empty());
-	ui.style(root).var("--at", frac(at, start, now));
+	ui.style(root).var("--at", t.axis.frac(at));
 	draw_rows(ui, t, sel, at);
+	draw_axis(ui, t);
 	let Some(d) = t.dom.as_ref() else { return };
 	// The head.
 	set(ui, d.n, &tr!("tape.lanes", count = t.lanes.len()));
-	set(ui, d.elapsed, &tr!("tape.elapsed", time = duration(now - start)));
+	set(ui, d.elapsed, &tr!("tape.elapsed", time = duration(len)));
 	let failed = t
 		.lanes
 		.iter()
@@ -1017,34 +1251,8 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	ui.toggle_class(d.failed, "sf-hidden", failed == 0);
 	ui.set_attr(d.live, "aria-hidden", if t.cursor.is_none() { "false" } else { "true" });
 	ui.set_attr(d.follow, "aria-pressed", if t.cursor.is_none() { "true" } else { "false" });
-	// The axis.
-	let len = now - start;
-	if t.drawn.1 != len {
-		let offs = ticks(len);
-		if offs != t.drawn.0 || ui.children(d.ticks).is_empty() {
-			for c in ui.children(d.ticks).to_vec() {
-				ui.remove(c);
-			}
-			for &o in &offs {
-				let s = label(ui, d.ticks, "sf-tape-tick", &clock(o));
-				ui.style(s).var("--x", frac(start + o, start, now));
-			}
-			let s = label(ui, d.ticks, "sf-tape-tick", "");
-			ui.add_class(s, "now");
-			ui.style(s).var("--x", 1.0_f32);
-			t.drawn.0 = offs;
-		}
-		let kids = ui.children(d.ticks).to_vec();
-		if let Some((&last, rest)) = kids.split_last() {
-			for (&el, &o) in rest.iter().zip(&t.drawn.0) {
-				ui.style(el).var("--x", frac(start + o, start, now));
-			}
-			set(ui, last, &tr!("tape.now", time = clock(len)));
-		}
-		t.drawn.1 = len;
-	}
 	// The foot.
-	set(ui, d.time, &tr!("tape.cursor", time = clock(at - start)));
+	set(ui, d.time, &tr!("tape.cursor", time = clock(at - start, len)));
 	set(
 		ui,
 		d.mode,
@@ -1054,15 +1262,69 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 			tr!("tape.scrubbed")
 		},
 	);
-	ui.set_attr(d.scrub, "aria-valuetext", clock(at - start));
+	ui.set_attr(d.scrub, "aria-valuetext", clock(at - start, len));
 	draw_insp(ui, t);
+}
+
+/// Draws the axis for its laid-out width: its labels ([`Axis::ticks`]) and
+/// each fold's band over the lanes.
+fn draw_axis<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
+	let Some((el, curbox)) = t.dom.as_ref().map(|d| (d.ticks, d.curbox)) else {
+		return;
+	};
+	let ticks = t
+		.axis
+		.ticks(if t.width > 0.0 { t.width } else { AXIS_W });
+	if ticks != t.ticks {
+		let kids = ui.children(el).to_vec();
+		for (i, tick) in ticks.iter().enumerate() {
+			let s = match kids.get(i) {
+				Some(&s) => s,
+				None => label(ui, el, "sf-tape-tick", ""),
+			};
+			for (class, kind) in
+				[("start", TickKind::Start), ("fold", TickKind::Fold), ("now", TickKind::Now)]
+			{
+				ui.toggle_class(s, class, tick.kind == kind);
+			}
+			set(ui, s, &tick.text);
+			ui.style(s).var("--x", tick.x);
+		}
+		for &s in kids.iter().skip(ticks.len()) {
+			ui.remove(s);
+		}
+		t.ticks = ticks;
+	}
+	let mut n = 0;
+	for p in t.axis.pieces.iter().filter(|p| p.fold) {
+		match t.folds.get_mut(n) {
+			Some((band, a, b)) => {
+				if (*a, *b) != (p.a, p.b) {
+					ui.style(*band).var("--a", p.a).var("--b", p.b);
+					(*a, *b) = (p.a, p.b);
+				}
+			},
+			None => {
+				let band = ui.create(Tag::I);
+				ui.add_class(band, "sf-tape-fold");
+				let first = ui.children(curbox).first().copied();
+				ui.insert_before(curbox, band, first);
+				ui.style(band).var("--a", p.a).var("--b", p.b);
+				t.folds.push((band, p.a, p.b));
+			},
+		}
+		n += 1;
+	}
+	for (band, ..) in t.folds.drain(n..) {
+		ui.remove(band);
+	}
 }
 
 /// Draws the lanes, reusing each ref's row.
 fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f64) {
 	let Some(d) = t.dom.as_ref() else { return };
 	let (grid, none) = (d.grid, d.none);
-	let (start, now) = (t.start, t.now);
+	let (start, now, len) = (t.axis.start, t.axis.now, t.axis.len());
 	ui.toggle_class(none, "sf-hidden", !t.lanes.is_empty());
 	let mut old = std::mem::take(&mut t.rows);
 	let mut rows = Vec::with_capacity(t.lanes.len());
@@ -1094,7 +1356,7 @@ fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f
 		let facts = lane
 			.meta
 			.clone()
-			.or_else(|| lane.took(now).map(duration))
+			.or_else(|| lane.extent(now).map(|(a, b)| duration(b - a)))
 			.unwrap_or_default();
 		if facts != row.facts {
 			set(ui, row.meta, &facts);
@@ -1111,7 +1373,7 @@ fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f
 					.push(SpanEl { el, glyph, label, shown: None, fits: Fits::All });
 			}
 			let s = &mut row.spans[k];
-			let (a, b) = (frac(span.t0, start, now), frac(span.end(now), start, now));
+			let (a, b) = (t.axis.frac(span.t0), t.axis.frac(span.end(now)));
 			let here = mom == Some(k);
 			if s
 				.shown
@@ -1127,11 +1389,11 @@ fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f
 				set(ui, s.label, &span.label);
 				let end = span
 					.t1
-					.map_or_else(|| tr!("tape.now_word").into_owned(), |e| clock(e - start));
+					.map_or_else(|| tr!("tape.now_word").into_owned(), |e| clock(e - start, len));
 				ui.set_attr(
 					s.el,
 					"title",
-					format!("{} · {} – {end}", span.label, clock(span.t0 - start)),
+					format!("{} · {} – {end}", span.label, clock(span.t0 - start, len)),
 				);
 			}
 			ui.toggle_class(s.el, "at", here);
@@ -1180,7 +1442,7 @@ fn new_row<A: 'static>(ui: &mut Ui<A>, r: &str) -> Row {
 fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	let lane = t.lane().cloned();
 	let span = t.moment().cloned();
-	let (start, now, at) = (t.start, t.now, t.at());
+	let (start, now, len, at) = (t.axis.start, t.axis.now, t.axis.len(), t.at());
 	let names: Vec<(String, String)> = t
 		.lanes
 		.iter()
@@ -1216,20 +1478,20 @@ fn draw_insp<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 		);
 		let end = s
 			.t1
-			.map_or_else(|| tr!("tape.now_word").into_owned(), |e| clock(e - start));
+			.map_or_else(|| tr!("tape.now_word").into_owned(), |e| clock(e - start, len));
 		set(
 			ui,
 			i.meta,
 			&format!(
 				"{} · {} → {end} · {}",
 				lane.name,
-				clock(s.t0 - start),
+				clock(s.t0 - start, len),
 				duration(s.end(now) - s.t0)
 			),
 		);
 	} else {
 		ui.toggle_class(i.badge, "sf-hidden", true);
-		set(ui, i.title, &tr!("tape.nothing", time = clock(at - start)));
+		set(ui, i.title, &tr!("tape.nothing", time = clock(at - start, len)));
 		set(ui, i.meta, &lane.name);
 	}
 	// The door.
@@ -1311,33 +1573,88 @@ mod tests {
 		}
 	}
 
+	/// A lane whose one span runs from `t0` to `t1` min.
+	fn lane(t0: f64, t1: f64) -> Lane {
+		Lane { spans: vec![span(t0 * 60.0, Some(t1 * 60.0))], ..Lane::default() }
+	}
+
+	/// Minutes as ms.
+	fn min(m: f64) -> f64 {
+		m * 60_000.0
+	}
+
 	#[test]
 	fn time_maps_to_x_over_the_axis_and_back() {
-		assert_eq!(frac(1_000.0, 1_000.0, 13_000.0), 0.0);
-		assert_eq!(frac(13_000.0, 1_000.0, 13_000.0), 1.0);
-		assert_eq!(frac(4_000.0, 1_000.0, 13_000.0), 0.25);
+		let axis = Axis::new(1_000.0, 13_000.0, &[]);
+		assert_eq!(axis.frac(1_000.0), 0.0);
+		assert_eq!(axis.frac(13_000.0), 1.0);
+		assert_eq!(axis.frac(4_000.0), 0.25);
 		// Off the axis it clamps; an axis without length is all live edge.
-		assert_eq!(frac(0.0, 1_000.0, 13_000.0), 0.0);
-		assert_eq!(frac(20_000.0, 1_000.0, 13_000.0), 1.0);
-		assert_eq!(frac(5.0, 5.0, 5.0), 1.0);
-		assert_eq!(time_at(0.25, 1_000.0, 13_000.0), 4_000.0);
-		assert_eq!(time_at(2.0, 1_000.0, 13_000.0), 13_000.0);
+		assert_eq!(axis.frac(0.0), 0.0);
+		assert_eq!(axis.frac(20_000.0), 1.0);
+		assert_eq!(Axis::new(5.0, 5.0, &[]).frac(5.0), 1.0);
+		assert_eq!(axis.time_at(0.25), 4_000.0);
+		assert_eq!(axis.time_at(2.0), 13_000.0);
 	}
 
 	#[test]
 	fn the_cursor_steps_thirty_seconds_and_follows_at_the_live_edge() {
-		let (start, now) = (0.0, 720_000.0);
+		let axis = Axis::new(0.0, 720_000.0, &[]);
+		let now = axis.now;
 		// From the live edge ← goes 30 s back; → returns and follows again.
-		assert_eq!(step(None, -1, start, now), Some(690_000.0));
-		assert_eq!(step(Some(690_000.0), 1, start, now), None);
-		assert_eq!(step(None, 1, start, now), None);
+		assert_eq!(axis.step(None, -1), Some(690_000.0));
+		assert_eq!(axis.step(Some(690_000.0), 1), None);
+		assert_eq!(axis.step(None, 1), None);
 		// It stops at the start.
-		assert_eq!(step(Some(10_000.0), -1, start, now), Some(0.0));
-		assert_eq!(step(Some(0.0), -1, start, now), Some(0.0));
+		assert_eq!(axis.step(Some(10_000.0), -1), Some(0.0));
+		assert_eq!(axis.step(Some(0.0), -1), Some(0.0));
 		// A drag next to the live edge follows it; elsewhere it holds.
-		assert_eq!(cursor_at(now - 200.0, start, now), None);
-		assert_eq!(cursor_at(330_000.0, start, now), Some(330_000.0));
-		assert_eq!(cursor_at(-5.0, start, now), Some(0.0));
+		assert_eq!(axis.cursor_at(now - 200.0), None);
+		assert_eq!(axis.cursor_at(330_000.0), Some(330_000.0));
+		assert_eq!(axis.cursor_at(-5.0), Some(0.0));
+	}
+
+	#[test]
+	fn a_day_of_idle_folds_and_the_work_fills_the_axis() {
+		// Ten minutes of work, two hours of nothing, an hour of work, then
+		// fourteen idle hours to the live edge.
+		let lanes = [lane(0.0, 8.0), lane(2.0, 10.0), lane(130.0, 190.0)];
+		let axis = Axis::new(0.0, min(1_030.0), &lanes);
+		let folds: Vec<(f64, f64)> = axis
+			.pieces
+			.iter()
+			.filter(|p| p.fold)
+			.map(|p| (p.t0, p.t1))
+			.collect();
+		assert_eq!(folds, [(min(10.0), min(130.0)), (min(190.0), min(1_030.0))]);
+		// The live edge sits after the last fold; the work takes all but the
+		// folds' share, at one scale.
+		assert_eq!(axis.frac(axis.now), 1.0);
+		let scale = |a: f64, b: f64| (axis.frac(min(b)) - axis.frac(min(a))) / (b - a) as f32;
+		assert!((scale(0.0, 10.0) - scale(130.0, 190.0)).abs() < 1e-6);
+		assert!((axis.frac(min(190.0)) - (1.0 - 2.0 * FOLD_W)).abs() < 1e-6);
+		// Inside a fold time still maps both ways.
+		let mid = axis.frac(min(70.0));
+		assert!(axis.frac(min(10.0)) < mid && mid < axis.frac(min(130.0)));
+		assert!((axis.time_at(mid) - min(70.0)).abs() < 1_000.0);
+		// ← from the live edge crosses the idle hours in one step; → from
+		// there follows the live edge again.
+		assert_eq!(axis.step(None, -1), Some(min(190.0)));
+		assert_eq!(axis.step(Some(min(190.0)), 1), None);
+		assert_eq!(axis.step(Some(min(130.0)), -1), Some(min(10.0)));
+	}
+
+	#[test]
+	fn short_or_small_idle_stays_linear() {
+		// Eight idle minutes never fold, however much of the axis they take.
+		let axis = Axis::new(0.0, min(12.0), &[lane(0.0, 2.0), lane(10.0, 12.0)]);
+		assert!(axis.pieces.iter().all(|p| !p.fold));
+		// An idle half hour in four hours of work is no fold either.
+		let axis = Axis::new(0.0, min(270.0), &[lane(0.0, 120.0), lane(150.0, 270.0)]);
+		assert!(axis.pieces.iter().all(|p| !p.fold));
+		// Nothing at work at all: nothing to fold toward.
+		let axis = Axis::new(0.0, min(600.0), &[]);
+		assert!(axis.pieces.iter().all(|p| !p.fold));
 	}
 
 	#[test]
@@ -1392,14 +1709,47 @@ mod tests {
 		assert_eq!(door(&lane, None), Door::Thread("UxCharts".into()));
 	}
 
+	/// The texts of `axis`' labels at `w` px.
+	fn texts(axis: &Axis, w: f32) -> Vec<String> {
+		axis.ticks(w).into_iter().map(|t| t.text).collect()
+	}
+
 	#[test]
 	fn axis_ticks_fall_on_round_steps_clear_of_the_live_edge() {
 		// Twelve minutes: every three, the twelfth being the live edge's.
-		assert_eq!(ticks(720_000.0), vec![0.0, 180_000.0, 360_000.0, 540_000.0]);
-		assert_eq!(ticks(0.0), vec![0.0]);
-		assert_eq!(clock(330_000.0), "05:30");
-		assert_eq!(clock(3_725_000.0), "1:02:05");
+		let axis = Axis::new(0.0, 720_000.0, &[]);
+		assert_eq!(texts(&axis, 640.0), ["00:00", "03:00", "06:00", "09:00", "12:00 now"]);
+		// Too narrow for them all: the live edge and the start come first.
+		assert_eq!(texts(&axis, 120.0), ["00:00", "12:00 now"]);
+		// From an hour on every label has hours, the start's too.
+		let axis = Axis::new(0.0, min(300.0), &[]);
+		assert_eq!(texts(&axis, 640.0), [
+			"0:00:00",
+			"1:00:00",
+			"2:00:00",
+			"3:00:00",
+			"4:00:00",
+			"5:00:00 now"
+		]);
+		assert_eq!(clock(330_000.0, 720_000.0), "05:30");
+		assert_eq!(clock(3_725_000.0, 3_725_000.0), "1:02:05");
 		assert_eq!(duration(251_000.0), "4m 11s");
 		assert_eq!(duration(12_000.0), "12s");
+	}
+
+	#[test]
+	fn a_fold_says_what_it_skips() {
+		let lanes = [lane(0.0, 8.0), lane(130.0, 190.0)];
+		let axis = Axis::new(0.0, min(1_030.0), &lanes);
+		let ticks = axis.ticks(900.0);
+		let folds: Vec<&str> = ticks
+			.iter()
+			.filter(|t| t.kind == TickKind::Fold)
+			.map(|t| t.text.as_str())
+			.collect();
+		// The idle tail's label would sit under the live edge's: it gives way.
+		assert_eq!(folds, ["2h 02m"]);
+		assert_eq!(ticks.first().map(|t| t.text.as_str()), Some("0:00:00"));
+		assert_eq!(ticks.last().map(|t| t.text.as_str()), Some("17:10:00 now"));
 	}
 }

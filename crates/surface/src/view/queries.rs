@@ -285,10 +285,11 @@ impl View {
 		crate::tray::focused(&self.st.borrow(), ui)
 	}
 
-	/// Whether the keyboard is in the view's Work Tape ([`crate::tape`]),
-	/// which keeps it until it closes.
-	pub fn tape_focused<A: 'static>(&self, ui: &Ui<A>) -> bool {
-		crate::tape::focused(&self.st.borrow(), ui)
+	/// Gives the keyboard to the view's Work Tape while it shows
+	/// ([`crate::tape::hold`]), which keeps it until it closes; whether one
+	/// shows.
+	pub fn hold_tape<A: 'static>(&self, ui: &mut Ui<A>) -> bool {
+		crate::tape::hold(&self.st.borrow(), ui)
 	}
 
 	/// Whether keyboard focus is on an unfolded agent's head

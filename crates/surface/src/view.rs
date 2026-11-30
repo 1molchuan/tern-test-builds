@@ -1803,6 +1803,9 @@ pub(crate) struct Chrome {
 	pub(crate) tray:        Option<String>,
 	/// The regions tell the tray of presses outside it ([`crate::tray`]).
 	pub(crate) tray_hooked: bool,
+	/// The Work Tape's node, once drawn ([`crate::tape::hold`]); gone from
+	/// the view's nodes once omp takes it down.
+	pub(crate) tape:        Option<String>,
 	/// A long press waiting for the next sync to open its hold menu
 	/// ([`crate::hold`]).
 	pub(crate) press:       Option<crate::hold::Press>,

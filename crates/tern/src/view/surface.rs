@@ -1419,9 +1419,10 @@ impl Views {
 			.any(|m| m.view.tray_focused(ui) || m.view.thread_focused(ui))
 	}
 
-	/// Whether a view's Work Tape has the keyboard ([`View::tape_focused`]).
-	pub fn tape_focused(&self, ui: &Ui<Tern>) -> bool {
-		self.mounted.iter().any(|m| m.view.tape_focused(ui))
+	/// Gives the keyboard to a view's shown Work Tape
+	/// ([`View::hold_tape`]); whether one shows.
+	pub fn hold_tape(&self, ui: &mut Ui<Tern>) -> bool {
+		self.mounted.iter().any(|m| m.view.hold_tape(ui))
 	}
 
 	/// Whether a view shows a tray's closer look ([`View::look_open`]).

@@ -4162,12 +4162,13 @@ pub fn focus_grid(app: &mut Tern) {
 	{
 		return;
 	}
-	// omp's Work Tape keeps the keys while it shows: its own ←→↑↓, ↵ and
-	// Esc, nothing for the program under it.
+	// omp's Work Tape keeps the keys while it shows, whatever took them (a
+	// press beside its controls): its own ←→↑↓, ↵ and Esc, nothing for the
+	// program under it.
 	if app
 		.stage
 		.surfaces(id)
-		.is_some_and(|views| views.tape_focused(&app.ui))
+		.is_some_and(|views| views.hold_tape(&mut app.ui))
 	{
 		return;
 	}

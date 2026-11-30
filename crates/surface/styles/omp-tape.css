@@ -2,8 +2,10 @@
    column (the head, the lanes on a time axis from the fleet's start to now, the time cursor's
    foot) and the moment inspector beside it. A lane is a name column and a track of span blocks;
    the cursor is an accent line over every track (`--at` on the root, a fraction of the axis), the
-   live edge a quiet accent line at the axis' end. States read by shape and word, color
-   adding meaning: failed ▲ bad, running ● accent, done ✓ ok, queued ○ and stopped ■ quiet. */
+   live edge a quiet accent line at the axis' end. Long idle stretches fold to narrow hatched
+   breaks across the lanes, the time they skip on the axis above them. States read by shape and
+   word, color adding meaning: failed ▲ bad, running ● accent, done ✓ ok, queued ○ and stopped ■
+   quiet. */
 
 /* the sheet: its body is the Tape, edge to edge */
 .sf-overlay[data-role='omp.overlay.tape'] {
@@ -185,8 +187,13 @@
 	left: calc(var(--x) * 100%);
 	transform: translateX(-50%);
 	white-space: nowrap;
-	&:first-child {
+	&.start {
 		transform: none;
+	}
+	/* a fold's label: the idle time it skips, quieter than the clock */
+	&.fold {
+		color: var(--t4);
+		font-weight: 400;
 	}
 	&.now {
 		transform: translateX(-100%);
@@ -217,6 +224,18 @@
 	right: 0;
 	z-index: 2;
 	pointer-events: none;
+}
+/* a fold: an idle stretch taken out of the axis, hatched across the lanes */
+.sf-tape-fold {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	left: calc(var(--a) * 100%);
+	width: calc((var(--b) - var(--a)) * 100%);
+	background: repeating-linear-gradient(135deg, var(--l2) 0 1px, transparent 1px 6px);
+	box-shadow:
+		inset 1px 0 0 var(--l1),
+		inset -1px 0 0 var(--l1);
 }
 .sf-tape-edge {
 	position: absolute;
