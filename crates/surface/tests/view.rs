@@ -12293,11 +12293,16 @@ fn scope_bar_holds_the_search_and_rows_the_scopes_after_the_active_one() {
 	assert_eq!(row(&mut pane), ["files", "models", "agents"], "unscoped: every scope, in order");
 	let pill = all(&pane, ".pk-sb-pill")[0];
 	let first = all(&pane, ".pk-sb")[0];
+	// The pill is the search: its placeholder, which gives way to the selected
+	// item's label completing it.
+	let ph = all(&pane, ".pk-sb-pill .ph")[0];
+	assert_eq!(pane.app.ui.text_content(ph), "Search");
+	assert!(!pane.shown(ph), "the completion takes the placeholder's place");
+	assert_eq!(only_text(&pane, ".pk-sb-pill .pk-sb-gh.label"), "main.rs");
 	let (bar, sheet) = (all(&pane, ".pk-sbar")[0], all(&pane, ".pk-sheet")[0]);
 	let composer = pane.el("composer").expect("the composer");
 	let ui = &mut pane.app.ui;
 	assert!(ui.rect(pill).right() <= ui.rect(first).x, "the pill leads the bubbles");
-	assert_eq!(ui.text_content(pill), "Search", "the pill is the search: its placeholder");
 	// The bar stands between the sheet and the composer it is anchored by.
 	let (bar, sheet, composer) = (ui.rect(bar), ui.rect(sheet), ui.rect(composer));
 	assert!(bar.h > 0.0 && sheet.h > 0.0);
@@ -12312,7 +12317,7 @@ fn scope_bar_holds_the_search_and_rows_the_scopes_after_the_active_one() {
 	assert_eq!(row(&mut pane), ["files", "models"]);
 	let lead = all(&pane, ".pk-sb-lead")[0];
 	assert_eq!(value(&pane, lead).as_deref(), Some("agents"));
-	assert_eq!(pane.app.ui.text_content(pill), "Agents2");
+	assert_eq!(pane.app.ui.text_content(pill), "Agentsmain.rs2");
 
 	// A bubble asks for its scope; the pill's icon gives the active one up.
 	let files = all(&pane, ".pk-sb")[0];
@@ -12394,7 +12399,9 @@ fn a_scope_bar_takes_the_typed_query_and_the_caret_from_its_anchor_editor() {
 	assert_eq!(elided(&pane), ("ma".to_owned(), false));
 	assert_eq!(only_text(&pane, ".sf-ed-text"), "look at @ma now");
 	assert!(caret_hidden(&pane));
-	assert_eq!(only_text(&pane, ".pk-sb-pill:not(.pk-sb-hot)"), "ma");
+	// The selected item's label completes the query: the rest of it after.
+	assert_eq!(only_text(&pane, ".pk-sb-pill:not(.pk-sb-hot)"), "main.rs");
+	assert_eq!(only_text(&pane, ".pk-sb-pill .pk-sb-gh"), "in.rs");
 	let caret = all(&pane, ".pk-sb-pill .caret")[0];
 	assert!(pane.shown(caret), "the pill draws the caret");
 	// While a query is typed the pill is the whole bar.
@@ -12410,7 +12417,8 @@ fn a_scope_bar_takes_the_typed_query_and_the_caret_from_its_anchor_editor() {
 	]));
 	pane.sync();
 	assert_eq!(elided(&pane), ("main".to_owned(), false));
-	assert_eq!(only_text(&pane, ".pk-sb-pill:not(.pk-sb-hot)"), "main");
+	assert_eq!(only_text(&pane, ".pk-sb-pill:not(.pk-sb-hot)"), "main.rs");
+	assert_eq!(only_text(&pane, ".pk-sb-pill .pk-sb-gh"), ".rs");
 
 	// The query emptied: nothing is left out but the caret, which stays the
 	// pill's, and the scopes are back.
