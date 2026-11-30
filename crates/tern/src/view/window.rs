@@ -1153,6 +1153,12 @@ impl Doc for Tern {
 			self.render();
 			return true;
 		}
+		// Rendered Markdown pastes copied Markdown with its formatting.
+		if let Some(markdown) = super::file::pasted_markdown(self, clipboard) {
+			Ui::handle_input(self, InputEvent::Paste(markdown));
+			self.render();
+			return true;
+		}
 		if super::composer::focused_grid(self).is_none() {
 			return false;
 		}
