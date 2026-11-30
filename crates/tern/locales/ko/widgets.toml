@@ -845,7 +845,6 @@ screen_recording_is_off_for_tern = "Tern에 화면 기록 권한이 없습니다
 screen_sharing_stopped = "화면 공유가 중지되었습니다"
 shared_screen = "공유 화면"
 show_the_main_display = "주 디스플레이 표시"
-size = "크기"
 tern_can_t_control_this_screen = "Tern에서 이 화면을 제어할 수 없습니다"
 the_display_went_away = "디스플레이 연결이 끊겼습니다"
 the_screen_shows_once_its_first_frame_arrives = "첫 프레임이 도착하면 화면이 표시됩니다."

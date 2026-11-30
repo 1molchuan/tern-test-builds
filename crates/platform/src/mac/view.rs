@@ -22,7 +22,7 @@ use objc2::{
 };
 use objc2_app_kit::{
 	NSAllRomanInputSourcesLocaleIdentifier, NSAppearanceCustomization, NSAppearanceNameAqua,
-	NSAppearanceNameDarkAqua, NSApplication, NSColor, NSDragOperation, NSDraggingContext,
+	NSAppearanceNameDarkAqua, NSApplication, NSColor, NSCursor, NSDragOperation, NSDraggingContext,
 	NSDraggingInfo, NSDraggingSession, NSDraggingSource, NSEvent, NSEventModifierFlags, NSMenu,
 	NSMenuItem, NSResponder, NSScreen, NSTextCursorAccessoryPlacement, NSTextInputClient, NSTouch,
 	NSTouchPhase, NSTouchTypeMask, NSTrackingArea, NSTrackingAreaOptions, NSView,
@@ -291,6 +291,8 @@ pub struct ViewIvars {
 	tracking_installed: Cell<bool>,
 	/// Requested cursor.
 	cursor: Cell<Cursor>,
+	/// The pointer is locked ([`StencilView::set_pointer_lock`]).
+	pointer_locked: Cell<bool>,
 	/// Caret rect of the focused text field; `Some` enables text input.
 	caret: Cell<Option<DRect>>,
 	/// Input methods compose in the focused text field (`set_ime`).
@@ -399,6 +401,7 @@ impl ViewIvars {
 			passed_equivalent: RefCell::new(None),
 			tracking_installed: Cell::new(false),
 			cursor: Cell::new(Cursor::Default),
+			pointer_locked: Cell::new(false),
 			caret: Cell::new(None),
 			ime: Cell::new(true),
 			marked: RefCell::new(String::new()),
@@ -1576,6 +1579,35 @@ impl StencilView {
 		iv.timer.replace(Some(timer));
 	}
 
+	/// Locks the pointer (`on`): hidden, held where it is (the mouse no
+	/// longer moves it: `CGAssociateMouseAndMouseCursorPosition`), its
+	/// moves delivered as [`Event::PointerDelta`]; or frees it. Whether it
+	/// changed.
+	pub(crate) fn set_pointer_lock(&self, on: bool) -> bool {
+		if self.ivars().pointer_locked.replace(on) == on {
+			return false;
+		}
+		// The two calls balance: AppKit counts hides.
+		if on {
+			NSCursor::hide();
+		} else {
+			NSCursor::unhide();
+		}
+		let error = objc2_core_graphics::CGAssociateMouseAndMouseCursorPosition(!on);
+		if error != objc2_core_graphics::CGError::Success {
+			tracing::warn!(?error, on, "the pointer did not follow the lock");
+		}
+		true
+	}
+
+	/// The window stopped being key: a locked pointer goes free
+	/// ([`Event::PointerUnlocked`]), so it shows over other apps.
+	pub(crate) fn unlock_pointer(&self) {
+		if self.set_pointer_lock(false) {
+			self.dispatch(Event::PointerUnlocked);
+		}
+	}
+
 	/// Applies a changed cursor, unless a web view takes the pointer (its
 	/// page shows its own); tracking callbacks restore it on re-entry.
 	pub(crate) fn set_cursor(&self, cursor: Cursor) {
@@ -2494,8 +2526,18 @@ impl StencilView {
 		self.dispatch_ns(event, translated);
 	}
 
-	/// Hover or drag movement of the mouse or a pen (`tabletPoint:` too).
+	/// Hover or drag movement of the mouse or a pen (`tabletPoint:` too);
+	/// while the pointer is locked, how far the mouse moved instead.
 	fn pointer_moved(&self, event: &NSEvent) {
+		if self.ivars().pointer_locked.get() {
+			let delta = Event::PointerDelta {
+				dx:   event.deltaX(),
+				dy:   event.deltaY(),
+				mods: modifiers(event.modifierFlags()),
+			};
+			self.dispatch_ns(event, delta);
+			return;
+		}
 		if !self.under_web_view(event.locationInWindow()) {
 			ns_cursor(self.ivars().cursor.get()).set();
 		}

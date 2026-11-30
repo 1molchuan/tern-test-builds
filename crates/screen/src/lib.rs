@@ -6,11 +6,14 @@
 //! the frame it last sent and answers [`proto::Request`]s with
 //! [`proto::Event`]s: the host's displays, then frames of the tiles that
 //! changed (scaled down to fit the viewer, lossless, or JPEG for
-//! photographic tiles when the viewer allows it), the pointer's shape and
-//! position, and clipboard text. Frames flow under credit: the viewer
+//! photographic tiles at the quality the viewer asks, [`proto::Quality`],
+//! which it may change live), the pointer's shape and position, and
+//! clipboard text. Frames flow under credit: the viewer
 //! acknowledges each frame it showed ([`proto::Request::Ack`]) and the server
 //! keeps at most [`proto::WINDOW`] unacknowledged, merging what changes
-//! meanwhile, so a slow link gets fewer, newer frames instead of a queue.
+//! meanwhile, so a slow link gets fewer, newer frames instead of a queue;
+//! under a viewer's bitrate cap each frame also waits as long as the one
+//! before it takes to send at that rate.
 //!
 //! The viewer keeps a [`Mirror`]: frames decode into it on whatever thread
 //! receives them, and the front end takes only the regions that changed.

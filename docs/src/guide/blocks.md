@@ -68,6 +68,31 @@ editor and extensions.
   on, live, and lets you control it. **Stop controlling the screen** ⌃⌥Esc
   (Ctrl+Alt+Esc) leaves it view only.
 
+The screen block's toolbar:
+
+- **Zoom**: − and + step the zoom; the zoom's menu picks **Fit to block**,
+  **Actual size (100%)** or a zoom. A pinch zooms at the pointer. A zoomed
+  screen pans with a drag or the scroll wheel while view only, and with the
+  scroll wheel and ⌃⌥ (Ctrl+Alt) held while you control it.
+- **Grab** (⌃⌥G, Ctrl+Alt+G) takes the pointer while you control the
+  screen: on macOS, Windows and Linux it hides and stays in the window, and
+  its motion moves the remote pointer, so it reaches every edge of the
+  remote display. Every key goes to the remote machine then, Tern's own
+  shortcuts too, except **Stop controlling the screen** ⌃⌥Esc
+  (Ctrl+Alt+Esc), which lets go of the pointer and leaves the block view
+  only. Switching to another window or block lets go too. Shortcuts the
+  system keeps for itself (⌘Tab, Ctrl+Alt+Del) stay with it.
+- **Quality**: **Auto** (lossless from this machine, JPEG from another),
+  **Lossless**, **High**, **Balanced** and **Low bandwidth**, or a
+  **Custom** codec, JPEG quality and bitrate cap. Only the codecs the remote
+  machine can send show, the change applies without reconnecting, and the
+  block keeps it; a new screen block starts with the quality last picked
+  for the same machine. A machine running an older Tern shows no quality
+  menu.
+- **Full screen** (⌃⌥F, Ctrl+Alt+F) shows the block over the whole window
+  and puts the window in full screen. The button again, or Escape while the
+  block is view only, leaves.
+
 ## Pictures in picture
 
 Any block can float over the others: **Picture in picture** ⌃⌘P

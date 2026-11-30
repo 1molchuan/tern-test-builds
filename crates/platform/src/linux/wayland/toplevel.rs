@@ -35,6 +35,7 @@ use wayland_protocols::{
 	wp::{
 		fractional_scale::v1::client::wp_fractional_scale_v1::WpFractionalScaleV1,
 		idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
+		pointer_constraints::zv1::client::zwp_pointer_constraints_v1,
 		viewporter::client::wp_viewport::WpViewport,
 	},
 	xdg::{
@@ -1194,6 +1195,41 @@ impl Toplevel {
 			_ => {},
 		}
 	}
+
+	/// Locks the pointer (`on`) where it is over the window
+	/// (`zwp_locked_pointer_v1`, ending as focus leaves), its motion
+	/// arriving from the relative pointer; or frees it. Whether the
+	/// compositor has the protocols (the lock itself takes once the pointer
+	/// is over the window).
+	pub fn set_pointer_lock(&self, _win: &Win, on: bool) -> bool {
+		let seat = &self.wl.seat;
+		if let Some(lock) = seat.lock.borrow_mut().take() {
+			lock.destroy();
+		}
+		if !on {
+			return true;
+		}
+		let (Some(constraints), Some(_)) = (&self.wl.globals.constraints, &self.wl.globals.relative)
+		else {
+			return false;
+		};
+		let Some(pointer) = seat.pointer.borrow().clone() else {
+			return false;
+		};
+		*seat.lock.borrow_mut() = Some(constraints.lock_pointer(
+			&self.surface,
+			&pointer,
+			None,
+			zwp_pointer_constraints_v1::Lifetime::Oneshot,
+			&self.wl.qh,
+			(),
+		));
+		true
+	}
+
+	/// The locked pointer sends no motion (its moves come from the relative
+	/// pointer).
+	pub const fn locked_motion(&self, _win: &Win, _pos: DVec2) {}
 
 	/// Rings the system bell (`xdg_system_bell_v1`); silent without it.
 	pub fn beep(&self) {

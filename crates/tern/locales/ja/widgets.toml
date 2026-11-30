@@ -845,7 +845,6 @@ screen_recording_is_off_for_tern = "Ternの画面収録がオフになってい�
 screen_sharing_stopped = "画面共有が停止しました"
 shared_screen = "共有画面"
 show_the_main_display = "メインディスプレイを表示"
-size = "サイズ"
 tern_can_t_control_this_screen = "Ternはこの画面を操作できません"
 the_display_went_away = "ディスプレイが利用できなくなりました"
 the_screen_shows_once_its_first_frame_arrives = "最初のフレームを受信すると画面が表示されます。"

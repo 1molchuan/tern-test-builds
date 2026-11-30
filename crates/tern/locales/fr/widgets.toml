@@ -845,7 +845,6 @@ screen_recording_is_off_for_tern = "L’enregistrement de l’écran n’est pas
 screen_sharing_stopped = "Partage d’écran arrêté"
 shared_screen = "Écran partagé"
 show_the_main_display = "Afficher le moniteur principal"
-size = "Taille"
 tern_can_t_control_this_screen = "Tern ne peut pas contrôler cet écran"
 the_display_went_away = "Le moniteur n’est plus disponible"
 the_screen_shows_once_its_first_frame_arrives = "L’écran s’affichera dès la réception de la première image."

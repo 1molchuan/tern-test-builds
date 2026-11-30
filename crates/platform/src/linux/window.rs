@@ -230,6 +230,8 @@ pub struct Win {
 	pub cursor:      Cell<Cursor>,
 	/// Typing hid the pointer ([`Win::hide_pointer`]) until the mouse moves.
 	typing_hidden:   Cell<bool>,
+	/// The pointer is locked ([`Win::set_pointer_lock`]).
+	pointer_locked:  Cell<bool>,
 	/// The resize edge under the pointer.
 	edge:            Cell<Option<Edge>>,
 	/// The pointer is over the frame the host draws around the content
@@ -288,6 +290,7 @@ pub fn open(
 		dropped: RefCell::new(None),
 		cursor: Cell::new(Cursor::Default),
 		typing_hidden: Cell::new(false),
+		pointer_locked: Cell::new(false),
 		edge: Cell::new(None),
 		on_frame: Cell::new(false),
 		last_press: Cell::new(None),
@@ -918,6 +921,7 @@ impl Win {
 	pub fn keyboard_focus(&self, focused: bool) {
 		let seat = &self.shared.seat;
 		if !focused {
+			self.pointer_unlocked();
 			if seat.repeat.get().is_some_and(|r| r.window == self.id) {
 				seat.repeat.set(None);
 			}
@@ -1228,7 +1232,7 @@ impl Win {
 	/// The cursor to show: none while typing hides it, a resize arrow over
 	/// a resize handle, else the app's.
 	fn shown_cursor(&self) -> Cursor {
-		if self.typing_hidden.get() {
+		if self.typing_hidden.get() || self.pointer_locked.get() {
 			return Cursor::None;
 		}
 		self
@@ -1258,6 +1262,42 @@ impl Win {
 		}
 	}
 
+	/// Locks the pointer (`on`): hidden, held in the window, its moves
+	/// delivered as [`Event::PointerDelta`] (X11: confined by a grab and
+	/// put back in the middle after each move; Wayland: the pointer
+	/// constraints and relative pointer protocols); or frees it. Whether it
+	/// changed; a compositor without the protocols takes no lock.
+	pub fn set_pointer_lock(&self, on: bool) -> bool {
+		if self.pointer_locked.get() == on {
+			return false;
+		}
+		if !native!(&self.native, part => part.set_pointer_lock(self, on)) && on {
+			tracing::debug!("the display server takes no pointer lock");
+			return false;
+		}
+		self.pointer_locked.set(on);
+		self.apply_cursor(self.shown_cursor());
+		true
+	}
+
+	/// The locked pointer moved `dx`, `dy` points.
+	pub fn pointer_delta(&self, dx: f64, dy: f64) {
+		if dx == 0.0 && dy == 0.0 {
+			return;
+		}
+		let mods = self.shared.seat.held.get().modifiers(Keymap::Pc);
+		self.dispatch(Event::PointerDelta { dx, dy, mods });
+	}
+
+	/// The server ended the lock (focus moved away).
+	pub fn pointer_unlocked(&self) {
+		if self.pointer_locked.replace(false) {
+			native!(&self.native, part => part.set_pointer_lock(self, false));
+			self.apply_cursor(self.shown_cursor());
+			self.dispatch(Event::PointerUnlocked);
+		}
+	}
+
 	/// The resize edge at `pos` (relative to the content) when the window
 	/// resizes from its own edges (the server draws no decorations, the
 	/// window is resizable, neither maximized nor full screen, and no
@@ -1278,6 +1318,10 @@ impl Win {
 	/// Pointer motion to `pos` (relative to the content, outside it over
 	/// the host's frame, which the app does not hear about).
 	pub fn pointer_motion(&self, pos: DVec2) {
+		if self.pointer_locked.get() {
+			native!(&self.native, part => part.locked_motion(self, pos));
+			return;
+		}
 		let seat = &self.shared.seat;
 		let moved = seat.pointer_pos.replace(pos) != pos;
 		let shown = moved && self.typing_hidden.replace(false);

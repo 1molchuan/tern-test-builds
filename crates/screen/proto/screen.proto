@@ -51,6 +51,25 @@ enum FailureKind {
   FAILURE_KIND_OTHER = 5;
 }
 
+// How a frame's photographic tiles travel (flat ones are always solid
+// colors or LZ4).
+enum Codec {
+  CODEC_UNSPECIFIED = 0;
+  // Every tile lossless (LZ4).
+  CODEC_LOSSLESS = 1;
+  // Photographic tiles as JPEG.
+  CODEC_JPEG = 2;
+}
+
+// What a viewer asks frames to cost.
+message Quality {
+  Codec codec = 1;
+  // JPEG quality, 1 to 100 (IJG scale); 0: the host's default.
+  uint32 jpeg_quality = 2;
+  // At most this many kilobits a second of frames; 0: no cap.
+  uint32 bitrate = 3;
+}
+
 // A width and a height in pixels.
 message Size {
   uint32 width = 1;
@@ -142,6 +161,8 @@ message Request {
     // Linux host started before that session, or outside it, has other
     // variables or none); unset: the one the host's own process is in.
     SessionEnv session = 4;
+    // How frames encode; unset (an older viewer): `lossy` says.
+    Quality quality = 5;
   }
   // Frames now fit within `size` (unset: the display's own).
   message Fit {
@@ -208,6 +229,9 @@ message Request {
     Clipboard clipboard = 8;
     Release release = 9;
     Close close = 10;
+    // Frames from now on encode as it says (no reconnect); sent only to a
+    // host that listed codecs (`Event.Host.codecs`).
+    Quality quality = 11;
   }
 }
 
@@ -217,6 +241,10 @@ message Event {
   message Host {
     Os os = 1;
     repeated Display displays = 2;
+    // The codecs it encodes, which `Quality` may name; empty (an older
+    // host): it takes no `Quality` request, and `Open.lossy` alone picks.
+    // Values this build does not know are skipped, not the message.
+    repeated Codec codecs = 3;
   }
   // Sharing `display` as frames of `width` × `height`.
   message Started {

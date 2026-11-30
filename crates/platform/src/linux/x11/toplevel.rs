@@ -32,8 +32,8 @@ use x11rb::{
 		xinput::ConnectionExt as _,
 		xproto::{
 			AtomEnum, ChangeWindowAttributesAux, ClipOrdering, ConfigureNotifyEvent,
-			ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, Gravity, InputFocus,
-			PropMode, Rectangle, UnmapNotifyEvent, Window, WindowClass,
+			ConfigureWindowAux, ConnectionExt as _, CreateWindowAux, EventMask, GrabMode, GrabStatus,
+			Gravity, InputFocus, PropMode, Rectangle, UnmapNotifyEvent, Window, WindowClass,
 		},
 	},
 	wrapper::ConnectionExt as _,
@@ -982,6 +982,72 @@ impl Toplevel {
 	/// Rings the bell.
 	pub fn beep(&self) {
 		let _ = self.x.xcb.bell(0);
+	}
+
+	/// Locks the pointer (`on`): a grab confines it to the window and the
+	/// pointer goes to the window's middle, where [`Self::locked_motion`]
+	/// puts it back after each move; or ends the grab. Whether the server
+	/// granted the grab.
+	pub fn set_pointer_lock(&self, win: &Win, on: bool) -> bool {
+		let xcb = self.x.xcb;
+		if !on {
+			let _ = xcb.ungrab_pointer(x11rb::CURRENT_TIME);
+			return true;
+		}
+		let hidden = self.x.cursors.get(&self.x, Cursor::None);
+		let granted = xcb
+			.grab_pointer(
+				true,
+				self.window,
+				EventMask::NO_EVENT,
+				GrabMode::ASYNC,
+				GrabMode::ASYNC,
+				self.window,
+				hidden,
+				x11rb::CURRENT_TIME,
+			)
+			.ok()
+			.and_then(|cookie| cookie.reply().ok())
+			.is_some_and(|reply| reply.status == GrabStatus::SUCCESS);
+		if granted {
+			self.warp_middle(win);
+		}
+		granted
+	}
+
+	/// The locked pointer moved to `pos`: how far from the window's middle
+	/// goes to the app, and the pointer back there (that warp's own motion
+	/// reports nothing).
+	pub fn locked_motion(&self, win: &Win, pos: DVec2) {
+		let size = win.size.get();
+		let middle = DVec2::new((size.w / 2.0).floor(), (size.h / 2.0).floor());
+		let scale = self.x.scale.get();
+		// The warp lands on a whole server pixel.
+		let off = (pos - middle) * scale;
+		if off.x.abs() < 1.0 && off.y.abs() < 1.0 {
+			return;
+		}
+		self.warp_middle(win);
+		win.pointer_delta(pos.x - middle.x, pos.y - middle.y);
+	}
+
+	/// Puts the pointer in the window's middle.
+	fn warp_middle(&self, win: &Win) {
+		let size = win.size.get();
+		let scale = self.x.scale.get();
+		#[expect(clippy::cast_possible_truncation, reason = "a window's px fit in i16")]
+		let at = |points: f64| ((points / 2.0).floor() * scale).round() as i16;
+		let _ = self.x.xcb.warp_pointer(
+			x11rb::NONE,
+			self.window,
+			0,
+			0,
+			0,
+			0,
+			at(size.w),
+			at(size.h),
+		);
+		let _ = self.x.xcb.flush();
 	}
 
 	/// Shows `cursor` over the window.

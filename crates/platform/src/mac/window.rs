@@ -304,6 +304,7 @@ define_class!(
 
 		#[unsafe(method(windowDidResignKey:))]
 		fn window_did_resign_key(&self, _notification: &NSNotification) {
+			self.ivars().unlock_pointer();
 			self.ivars().layout_traffic_lights();
 			self.ivars().accessibility().set_view_focused(false);
 			self.ivars().dispatch(Event::WindowFocus(false));

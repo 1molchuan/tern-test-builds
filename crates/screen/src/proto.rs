@@ -11,7 +11,7 @@
 //! [`crate::Display::height`]); only frame tiles speak the frame's pixels,
 //! which [`Event::Started`] sizes (smaller when the frame fits a viewer).
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU32};
 
 use prost::Message as _;
 use stencil_color::Rgb8;
@@ -83,6 +83,58 @@ impl<K: Into<String>, V: Into<String>> FromIterator<(K, V)> for SessionEnv {
 	}
 }
 
+/// How a frame's photographic tiles travel; flat ones go as solid colors
+/// or LZ4 whatever it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Codec {
+	/// Every tile lossless (LZ4).
+	Lossless,
+	/// Photographic tiles as JPEG, where that is smaller than LZ4 by half.
+	Jpeg,
+}
+
+impl Codec {
+	/// Every codec this build encodes and decodes, as a host lists them
+	/// ([`Event::Host::codecs`]).
+	pub const ALL: [Self; 2] = [Self::Lossless, Self::Jpeg];
+}
+
+/// What a viewer asks frames to cost: how they encode, and how many bits a
+/// second they may take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Quality {
+	/// How photographic tiles travel.
+	pub codec:   Codec,
+	/// JPEG quality, 1 to 100 (IJG scale), of JPEG tiles.
+	pub jpeg:    u8,
+	/// At most this many kilobits a second of frames (the host waits
+	/// longer between frames to keep under it); `None`: no cap.
+	pub bitrate: Option<NonZeroU32>,
+}
+
+impl Quality {
+	/// JPEG quality where a viewer names none (an older one's lossy
+	/// session).
+	pub const JPEG_DEFAULT: u8 = 80;
+	/// Every tile lossless, no cap.
+	pub const LOSSLESS: Self = Self { codec: Codec::Lossless, jpeg: Self::JPEG_DEFAULT, bitrate: None };
+	/// Photographic tiles as JPEG at the default quality, no cap.
+	pub const LOSSY: Self = Self { codec: Codec::Jpeg, jpeg: Self::JPEG_DEFAULT, bitrate: None };
+
+	/// Whether frames encoded under `self` look different under `other`
+	/// (the codec or the JPEG quality changed; a cap alone changes when
+	/// frames go, not what they show).
+	pub fn looks_unlike(self, other: Self) -> bool {
+		self.codec != other.codec || (self.codec == Codec::Jpeg && self.jpeg != other.jpeg)
+	}
+}
+
+impl Default for Quality {
+	fn default() -> Self {
+		Self::LOSSLESS
+	}
+}
+
 /// What a session shares and how.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Open {
@@ -92,9 +144,9 @@ pub struct Open {
 	/// Frames fit within this many pixels, aspect kept (scaled down, never
 	/// up); `None`: the display's own size.
 	pub fit:     Option<[u32; 2]>,
-	/// Photographic tiles may go as JPEG (a link where bandwidth counts);
-	/// otherwise every tile is lossless.
-	pub lossy:   bool,
+	/// How frames encode and how fast they may go. A host that lists no
+	/// codecs (an older one) reads only whether it is lossy.
+	pub quality: Quality,
 	/// The graphical session to share, named by a viewer on the host itself;
 	/// `None`: the one the host's own process is in. Only a Linux host
 	/// reads it.
@@ -155,6 +207,11 @@ pub enum Request {
 	Text(String),
 	/// Puts text on the host's clipboard (before a paste chord).
 	Clipboard(String),
+	/// Frames from now on encode as this says, without starting over; a
+	/// change of codec or JPEG quality resends the whole frame. Only for a
+	/// host that listed codecs ([`Event::Host::codecs`]): an older one
+	/// ignores it.
+	Quality(Quality),
 	/// The viewer let go (lost focus): release every key and button held.
 	Release,
 	/// Ends the session (capture stops, everything held is released).
@@ -204,6 +261,10 @@ pub enum Event {
 		os:       Os,
 		/// What it can share.
 		displays: Vec<Display>,
+		/// The codecs it encodes ([`Quality::codec`]); empty: an older host,
+		/// which takes no [`Request::Quality`] and reads only whether
+		/// [`Open::quality`] is lossy.
+		codecs:   Vec<Codec>,
 	},
 	/// Sharing `display` as frames of `width` × `height`: the next frame
 	/// covers all of it. Again after [`Request::Fit`] or a mode change.
@@ -332,6 +393,55 @@ const fn buttons_of(v: u32) -> Result<Buttons, DecodeError> {
 	match v {
 		bits @ 0..=0x1f => Ok(Buttons(bits as u8)),
 		_ => Err(DecodeError::Malformed),
+	}
+}
+
+impl From<Codec> for pb::Codec {
+	fn from(codec: Codec) -> Self {
+		match codec {
+			Codec::Lossless => Self::Lossless,
+			Codec::Jpeg => Self::Jpeg,
+		}
+	}
+}
+
+/// The codec `v` names; `None` for unspecified and values past this
+/// build's schema.
+fn codec_of(v: i32) -> Option<Codec> {
+	match pb::Codec::try_from(v).ok()? {
+		pb::Codec::Unspecified => None,
+		pb::Codec::Lossless => Some(Codec::Lossless),
+		pb::Codec::Jpeg => Some(Codec::Jpeg),
+	}
+}
+
+impl From<Quality> for pb::Quality {
+	fn from(q: Quality) -> Self {
+		Self {
+			codec:        pb::Codec::from(q.codec) as i32,
+			jpeg_quality: u32::from(q.jpeg),
+			bitrate:      q.bitrate.map_or(0, NonZeroU32::get),
+		}
+	}
+}
+
+impl TryFrom<pb::Quality> for Quality {
+	type Error = DecodeError;
+
+	/// A codec past this build's schema is unknown, a JPEG quality over 100
+	/// malformed; 0 is the default.
+	fn try_from(pb: pb::Quality) -> Result<Self, DecodeError> {
+		let codec = match enum_of(pb.codec, pb::Codec::Unspecified)? {
+			pb::Codec::Unspecified => unreachable!("enum_of rejects it"),
+			pb::Codec::Lossless => Codec::Lossless,
+			pb::Codec::Jpeg => Codec::Jpeg,
+		};
+		let jpeg = match pb.jpeg_quality {
+			0 => Self::JPEG_DEFAULT,
+			q @ 1..=100 => q as u8,
+			_ => return Err(DecodeError::Malformed),
+		};
+		Ok(Self { codec, jpeg, bitrate: NonZeroU32::new(pb.bitrate) })
 	}
 }
 
@@ -482,7 +592,7 @@ impl From<&Request> for pb::Request {
 			Request::Open(open) => Kind::Open(request::Open {
 				display: open.display.clone(),
 				fit:     open.fit.map(Into::into),
-				lossy:   open.lossy,
+				lossy:   open.quality.codec == Codec::Jpeg,
 				session: open.session.as_ref().map(|session| pb::SessionEnv {
 					vars: session
 						.0
@@ -490,6 +600,7 @@ impl From<&Request> for pb::Request {
 						.map(|(name, value)| (name.clone(), value.clone()))
 						.collect(),
 				}),
+				quality: Some(open.quality.into()),
 			}),
 			Request::Fit(fit) => Kind::Fit(request::Fit { size: fit.map(Into::into) }),
 			Request::Ack(seq) => Kind::Ack(request::Ack { seq: *seq }),
@@ -516,6 +627,7 @@ impl From<&Request> for pb::Request {
 			Request::Clipboard(text) => Kind::Clipboard(request::Clipboard { text: text.clone() }),
 			Request::Release => Kind::Release(request::Release {}),
 			Request::Close => Kind::Close(request::Close {}),
+			Request::Quality(quality) => Kind::Quality((*quality).into()),
 		};
 		Self { kind: Some(kind) }
 	}
@@ -530,7 +642,11 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Open(m) => Self::Open(Open {
 				display: m.display,
 				fit:     m.fit.map(Into::into),
-				lossy:   m.lossy,
+				quality: match m.quality {
+					Some(quality) => quality.try_into()?,
+					None if m.lossy => Quality::LOSSY,
+					None => Quality::LOSSLESS,
+				},
 				session: m.session.map(|session| session.vars.into_iter().collect()),
 			}),
 			Kind::Fit(m) => Self::Fit(m.size.map(Into::into)),
@@ -556,6 +672,7 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Clipboard(m) => Self::Clipboard(m.text),
 			Kind::Release(request::Release {}) => Self::Release,
 			Kind::Close(request::Close {}) => Self::Close,
+			Kind::Quality(m) => Self::Quality(m.try_into()?),
 		})
 	}
 }
@@ -564,13 +681,14 @@ impl From<&Event> for pb::Event {
 	fn from(event: &Event) -> Self {
 		use event::Kind;
 		let kind = match event {
-			Event::Host { os, displays } => Kind::Host(event::Host {
+			Event::Host { os, displays, codecs } => Kind::Host(event::Host {
 				os:       match os {
 					Os::Mac => pb::Os::Mac,
 					Os::Windows => pb::Os::Windows,
 					Os::Linux => pb::Os::Linux,
 				} as i32,
 				displays: displays.iter().map(pb::Display::from).collect(),
+				codecs:   codecs.iter().map(|&c| pb::Codec::from(c) as i32).collect(),
 			}),
 			Event::Started { display, width, height } => Kind::Started(event::Started {
 				display: Some(display.into()),
@@ -609,6 +727,8 @@ impl TryFrom<pb::Event> for Event {
 					pb::Os::Linux => Os::Linux,
 				},
 				displays: m.displays.into_iter().map(Display::from).collect(),
+				// A newer host's codecs are skipped, not its displays.
+				codecs:   m.codecs.into_iter().filter_map(codec_of).collect(),
 			},
 			Kind::Started(m) => Self::Started {
 				display: m.display.ok_or(DecodeError::Malformed)?.into(),
@@ -654,8 +774,16 @@ mod tests {
 			Request::Open(Open {
 				display: Some("é 1".into()),
 				fit:     Some([1280, 720]),
-				lossy:   true,
+				quality: Quality::LOSSY,
 				session: None,
+			}),
+			Request::Open(Open {
+				quality: Quality {
+					codec:   Codec::Jpeg,
+					jpeg:    35,
+					bitrate: NonZeroU32::new(2_500),
+				},
+				..Open::default()
 			}),
 			Request::Open(Open {
 				session: Some(
@@ -690,14 +818,20 @@ mod tests {
 			Request::Clipboard("line\nline".into()),
 			Request::Release,
 			Request::Close,
+			Request::Quality(Quality::LOSSLESS),
+			Request::Quality(Quality { codec: Codec::Jpeg, jpeg: 100, bitrate: NonZeroU32::new(1) }),
 		]
 	}
 
 	fn events() -> Vec<Event> {
 		vec![
-			Event::Host { os: Os::Linux, displays: vec![display(), Display::default()] },
-			Event::Host { os: Os::Windows, displays: vec![] },
-			Event::Host { os: Os::Mac, displays: vec![] },
+			Event::Host {
+				os:       Os::Linux,
+				displays: vec![display(), Display::default()],
+				codecs:   Codec::ALL.to_vec(),
+			},
+			Event::Host { os: Os::Windows, displays: vec![], codecs: vec![Codec::Jpeg] },
+			Event::Host { os: Os::Mac, displays: vec![], codecs: vec![] },
 			Event::Started { display: display(), width: 1920, height: 1080 },
 			Event::Started { display: Display::default(), width: 0, height: 0 },
 			Event::Frame { seq: 7, tiles: vec![] },
@@ -782,11 +916,69 @@ mod tests {
 				fit:     None,
 				lossy:   false,
 				session: None,
+				quality: None,
 			})),
 		};
 		assert_eq!(Request::decode(&old.encode_to_vec()), Ok(Request::Open(Open::default())));
 		let open = Request::Open(Open { session: Some(session), ..Open::default() });
 		assert_eq!(Request::decode(&encoded(&open, Request::encode)), Ok(open));
+	}
+
+	#[test]
+	fn quality_crosses_builds() {
+		// An older viewer says only whether it is lossy.
+		let older = |lossy| {
+			let pb = pb::Request {
+				kind: Some(request::Kind::Open(request::Open { lossy, ..Default::default() })),
+			};
+			match Request::decode(&pb.encode_to_vec()) {
+				Ok(Request::Open(open)) => open.quality,
+				other => panic!("{other:?}"),
+			}
+		};
+		assert_eq!(older(true), Quality::LOSSY);
+		assert_eq!(older(false), Quality::LOSSLESS);
+		// …and an older host reads a newer viewer's codec as `lossy`.
+		let open = Open { quality: Quality { jpeg: 40, ..Quality::LOSSY }, ..Open::default() };
+		let pb = pb::Request::decode(&encoded(&Request::Open(open), Request::encode)[..])
+			.expect("protobuf");
+		let Some(request::Kind::Open(m)) = pb.kind else { panic!("an open") };
+		assert!(m.lossy);
+		// A JPEG quality of 0 is the default; past 100 is broken.
+		let quality = |jpeg_quality| {
+			let pb = pb::Request {
+				kind: Some(request::Kind::Quality(pb::Quality {
+					codec: pb::Codec::Jpeg as i32,
+					jpeg_quality,
+					bitrate: 0,
+				})),
+			};
+			Request::decode(&pb.encode_to_vec())
+		};
+		assert_eq!(quality(0), Ok(Request::Quality(Quality::LOSSY)));
+		assert_eq!(quality(101), Err(DecodeError::Malformed));
+		// A newer host's codec is skipped; its displays still arrive.
+		let host = pb::Event {
+			kind: Some(event::Kind::Host(event::Host {
+				os:       pb::Os::Linux as i32,
+				displays: vec![pb::Display::from(&display())],
+				codecs:   vec![9, pb::Codec::Jpeg as i32, 0],
+			})),
+		};
+		assert_eq!(
+			Event::decode(&host.encode_to_vec()),
+			Ok(Event::Host { os: Os::Linux, displays: vec![display()], codecs: vec![Codec::Jpeg] })
+		);
+	}
+
+	#[test]
+	fn a_cap_alone_does_not_change_the_picture() {
+		let capped = Quality { bitrate: NonZeroU32::new(500), ..Quality::LOSSY };
+		assert!(!Quality::LOSSY.looks_unlike(capped));
+		assert!(Quality::LOSSY.looks_unlike(Quality { jpeg: 50, ..Quality::LOSSY }));
+		assert!(Quality::LOSSY.looks_unlike(Quality::LOSSLESS));
+		// A lossless picture ignores the JPEG quality.
+		assert!(!Quality::LOSSLESS.looks_unlike(Quality { jpeg: 10, ..Quality::LOSSLESS }));
 	}
 
 	#[test]
@@ -828,8 +1020,9 @@ mod tests {
 		assert_eq!(Request::decode(&newer), Err(DecodeError::Unknown));
 		assert_eq!(Event::decode(&newer), Err(DecodeError::Unknown));
 		// Enum values past the schema.
-		let os =
-			pb::Event { kind: Some(event::Kind::Host(event::Host { os: 77, displays: vec![] })) };
+		let os = pb::Event {
+			kind: Some(event::Kind::Host(event::Host { os: 77, displays: vec![], codecs: vec![] })),
+		};
 		assert_eq!(Event::decode(&os.encode_to_vec()), Err(DecodeError::Unknown));
 		let failed = pb::Event {
 			kind: Some(event::Kind::Failed(event::Failed {
@@ -842,7 +1035,9 @@ mod tests {
 	#[test]
 	fn broken_values_are_malformed() {
 		// Unspecified where a value is required.
-		let os = pb::Event { kind: Some(event::Kind::Host(event::Host { os: 0, displays: vec![] })) };
+		let os = pb::Event {
+			kind: Some(event::Kind::Host(event::Host { os: 0, displays: vec![], codecs: vec![] })),
+		};
 		assert_eq!(Event::decode(&os.encode_to_vec()), Err(DecodeError::Malformed));
 		let input = pb::Event {
 			kind: Some(event::Kind::Input(event::Input {

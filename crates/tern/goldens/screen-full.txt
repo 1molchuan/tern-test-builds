@@ -1,0 +1,12 @@
+# Screen block full screen: the block over the whole window (no tab bar),
+# its toolbar on top with the exit button; the pointer grabbed (the Grab
+# switch on, the local pointer hidden); then the release chord letting go
+# and Escape (view only now) leaving full screen.
+ready
+screen open
+screen full on
+screen grab on
+shot screen-full-grab
+key Ctrl+Alt+Escape
+key Escape
+shot screen-full-left

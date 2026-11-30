@@ -4101,7 +4101,7 @@ pub use park::Park;
 pub use plugin::{PluginBlock, PluginPane};
 pub use procs::ProcsBlock;
 pub use profiler::ProfileBlock;
-pub use screen::ScreenBlock;
+pub use screen::{ScreenBlock, ScreenCodec, ScreenQuality};
 pub use sqlite::SqliteBlock;
 pub use web::{BrowserCall, Caller, DRIVES_PAGES, Dock};
 pub use workplane::WorkplaneBlock;

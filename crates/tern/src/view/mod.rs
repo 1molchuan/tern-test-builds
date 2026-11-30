@@ -603,6 +603,9 @@ pub struct Tern {
 	/// The canvas blocks' links to their hosts' canvases, dialogs and
 	/// closed canvases.
 	pub canvases:       canvas::Canvases,
+	/// The pointer lock and full screen the window holds for its screen
+	/// blocks.
+	pub screen_hold:    screen::WindowHold,
 	/// The profile blocks' recordings and file reads.
 	pub profiles:       profiler::Profiles,
 	/// The force-click peek over a file block.
@@ -1013,6 +1016,7 @@ impl Tern {
 			notebooks: notebook::Notebooks::default(),
 			boards: board::Boards::default(),
 			canvases: canvas::Canvases::default(),
+			screen_hold: screen::WindowHold::default(),
 			profiles: profiler::Profiles::default(),
 			quicklook: quicklook::QuickLook::default(),
 			lightbox: lightbox::Lightbox::default(),

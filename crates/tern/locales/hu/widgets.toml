@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "A képernyőrögzítés nincs engedélyezve 
 screen_sharing_stopped = "A képernyőmegosztás leállt"
 shared_screen = "Megosztott képernyő"
 show_the_main_display = "Az elsődleges kijelző megjelenítése"
-size = "Méret"
 tern_can_t_control_this_screen = "A Tern nem tudja vezérelni ezt a képernyőt"
 the_display_went_away = "A kijelző már nem érhető el"
 the_screen_shows_once_its_first_frame_arrives = "A képernyő az első képkocka beérkezésekor jelenik meg."

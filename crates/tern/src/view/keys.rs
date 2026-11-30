@@ -512,6 +512,9 @@ fn applies(app: &Tern, action: &Action) -> bool {
 		// Only while a screen block drives its host; elsewhere the program
 		// gets the keys.
 		Action::Run(Command::ReleaseScreen) => super::screen::controlled(app),
+		// Only on a screen block; elsewhere the program gets the keys.
+		Action::Run(Command::ScreenFullScreen) => super::screen::focused(app),
+		Action::Run(Command::ScreenGrab) => super::screen::drives(app),
 		// With tabs along the top ⌘B reaches the view or the program.
 		Action::Run(Command::Sidebar) => super::vtabs::vertical(app),
 		// With no widget bar to put away ⌘J reaches the view or the program.

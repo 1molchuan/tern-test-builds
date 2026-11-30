@@ -69,7 +69,8 @@ use windows_sys::{
 			WindowsAndMessaging::{
 				CREATESTRUCTW, CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow,
 				DispatchMessageW, DrawMenuBar, EndMenu, GWL_EXSTYLE, GWL_STYLE, GWLP_USERDATA,
-				GetClientRect, GetCursorPos, GetMenu, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
+				ClipCursor, GetClientRect, GetCursorPos, GetMenu, GetMessageW, GetSystemMetrics,
+				GetWindowLongPtrW, SetCursorPos,
 				GetWindowPlacement, HMENU, HTCAPTION, HTCLIENT, HTMAXBUTTON, HWND_TOP, IDC_ARROW,
 				IsIconic, IsWindowVisible, IsZoomed, KillTimer, LoadCursorW, MA_NOACTIVATE,
 				MB_ICONINFORMATION, MB_OK, MINMAXINFO, MSG, MessageBoxW, PEEK_MESSAGE_REMOVE_TYPE,
@@ -364,6 +365,9 @@ pub struct Shared {
 	tracking:                Cell<bool>,
 	/// Typing hid the pointer ([`Self::hide_pointer`]) until the mouse moves.
 	typing_hidden:           Cell<bool>,
+	/// The pointer is locked ([`Self::set_pointer_lock`]): hidden, confined
+	/// to the client area and put back in its middle after each move.
+	pointer_locked:          Cell<bool>,
 	/// Client position (`WM_MOUSEMOVE` `lParam`) of the last mouse move, to
 	/// tell motion from the moves Windows repeats in place.
 	mouse_at:                Cell<Option<LPARAM>>,
@@ -807,6 +811,7 @@ impl Shared {
 			cursor: Cell::new(Cursor::Default),
 			tracking: Cell::new(false),
 			typing_hidden: Cell::new(false),
+			pointer_locked: Cell::new(false),
 			mouse_at: Cell::new(None),
 			buttons: Cell::new(0),
 			last_press: Cell::new(None),
@@ -1289,6 +1294,9 @@ impl Shared {
 			// Focus moving into one of its web views stays in the window.
 			WM_KILLFOCUS if self.owns(wparam as HWND) => {},
 			WM_KILLFOCUS => {
+				if self.set_pointer_lock(false) {
+					self.dispatch(Event::PointerUnlocked);
+				}
 				self.a11y.window_focus(false);
 				self.dispatch(Event::WindowFocus(false));
 			},
@@ -2068,8 +2076,79 @@ impl Shared {
 		DVec2 { x: f64::from(x) / scale, y: f64::from(y) / scale }
 	}
 
+	/// The middle of the client area (client px) and that point on the
+	/// screen; the client area's screen rect.
+	fn client_middle(&self) -> ((i32, i32), POINT, RECT) {
+		let mut client = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+		// SAFETY: `client` is a valid out-pointer for this window's rect.
+		unsafe { GetClientRect(self.hwnd(), &mut client) };
+		let middle = (client.right / 2, client.bottom / 2);
+		let mut corner = POINT { x: 0, y: 0 };
+		let mut at = POINT { x: middle.0, y: middle.1 };
+		// SAFETY: valid points of this window's client area.
+		unsafe {
+			ClientToScreen(self.hwnd(), &mut corner);
+			ClientToScreen(self.hwnd(), &mut at);
+		}
+		let screen = RECT {
+			left:   corner.x,
+			top:    corner.y,
+			right:  corner.x + client.right,
+			bottom: corner.y + client.bottom,
+		};
+		(middle, at, screen)
+	}
+
+	/// Locks the pointer (`on`): hidden, confined to the client area and
+	/// held in its middle, its moves delivered as [`Event::PointerDelta`];
+	/// or frees it. Whether it changed.
+	pub fn set_pointer_lock(&self, on: bool) -> bool {
+		if self.pointer_locked.replace(on) == on {
+			return false;
+		}
+		if on {
+			let (_, at, screen) = self.client_middle();
+			// SAFETY: plain calls with a valid rect and point.
+			unsafe {
+				ClipCursor(&screen);
+				SetCursorPos(at.x, at.y);
+			}
+		} else {
+			// SAFETY: a null rect frees the cursor.
+			unsafe { ClipCursor(ptr::null()) };
+		}
+		self.apply_cursor();
+		true
+	}
+
+	/// A move of the locked pointer: how far it went from the middle, which
+	/// it goes back to (the move that puts it back reports nothing).
+	fn locked_moved(&self, lparam: LPARAM) {
+		let (middle, at, screen) = self.client_middle();
+		let (x, y) = input::lparam_point(lparam);
+		if (x, y) == middle {
+			return;
+		}
+		// SAFETY: plain calls with a valid rect and point; the window may
+		// have moved or resized since the lock.
+		unsafe {
+			ClipCursor(&screen);
+			SetCursorPos(at.x, at.y);
+		}
+		let scale = self.scale.get();
+		self.dispatch(Event::PointerDelta {
+			dx:   f64::from(x - middle.0) / scale,
+			dy:   f64::from(y - middle.1) / scale,
+			mods: input::held().modifiers(Keymap::Pc),
+		});
+	}
+
 	/// Hover or drag movement; arms the leave notification.
 	fn pointer_moved(&self, wparam: WPARAM, lparam: LPARAM) {
+		if self.pointer_locked.get() {
+			self.locked_moved(lparam);
+			return;
+		}
 		let moved = self.mouse_at.replace(Some(lparam)) != Some(lparam);
 		if moved && self.typing_hidden.replace(false) {
 			self.apply_cursor();
@@ -2301,7 +2380,7 @@ impl Shared {
 	/// ([`set_system`](super::cursor::set_system)), a custom cursor drawn at
 	/// the window's scale (its fallback if it cannot be).
 	fn apply_cursor(&self) {
-		let cursor = if self.typing_hidden.get() {
+		let cursor = if self.typing_hidden.get() || self.pointer_locked.get() {
 			Cursor::None
 		} else {
 			self.cursor.get()

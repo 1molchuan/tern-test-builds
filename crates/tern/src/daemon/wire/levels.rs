@@ -143,13 +143,18 @@ use super::*;
 /// 71: a client on another machine runs the browser ops of the host's
 /// scripts ([`Request::Browsers`] from a remote client,
 /// [`REMOTE_BROWSERS_LEVEL`]).
+/// 72: screen hosts list the codecs they encode and take a viewer's codec,
+/// JPEG quality and bitrate cap, also while sharing
+/// (`stencil_screen::proto::Event::Host`'s `codecs`, `Open::quality`,
+/// `Request::Quality`); a viewer changes quality only on a host that
+/// listed codecs.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 71;
+pub const VERSION: u32 = 72;
 
 /// The first level whose clients on another machine run the browser ops
 /// of the host's scripts ([`Request::Browsers`] from a

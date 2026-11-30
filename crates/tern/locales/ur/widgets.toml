@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "Tern کے لیے اسکرین ریکارڈن
 screen_sharing_stopped = "اسکرین شیئرنگ رک گئی"
 shared_screen = "شیئر کردہ اسکرین"
 show_the_main_display = "مرکزی ڈسپلے دکھائیں"
-size = "سائز"
 tern_can_t_control_this_screen = "Tern اس اسکرین کو کنٹرول نہیں کر سکتا"
 the_display_went_away = "ڈسپلے اب دستیاب نہیں ہے"
 the_screen_shows_once_its_first_frame_arrives = "پہلا فریم موصول ہوتے ہی اسکرین نظر آنے لگے گی۔"

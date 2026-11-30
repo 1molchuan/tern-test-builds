@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "La registrazione dello schermo è disattivat
 screen_sharing_stopped = "Condivisione dello schermo interrotta"
 shared_screen = "Schermo condiviso"
 show_the_main_display = "Mostrare il monitor principale"
-size = "Dimensioni"
 tern_can_t_control_this_screen = "Tern non può controllare questo schermo"
 the_display_went_away = "Il monitor non è più disponibile"
 the_screen_shows_once_its_first_frame_arrives = "Lo schermo verrà mostrato alla ricezione del primo fotogramma."

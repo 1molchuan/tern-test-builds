@@ -258,6 +258,17 @@ impl Host {
 		self.shared.hide_pointer();
 	}
 
+	/// Locks the pointer to the window (`on`): it hides and stays in the
+	/// window's middle, and the mouse's moves arrive as
+	/// [`Event::PointerDelta`](crate::Event::PointerDelta) instead of
+	/// [`Event::PointerMove`](crate::Event::PointerMove), for an app that
+	/// drives something with relative motion (a remote screen, a game).
+	/// `false` frees it. The window losing focus frees it too
+	/// ([`Event::PointerUnlocked`](crate::Event::PointerUnlocked)).
+	pub fn set_pointer_lock(&mut self, on: bool) {
+		self.shared.set_pointer_lock(on);
+	}
+
 	/// Moves the window with the pointer, like dragging its title bar. Only
 	/// effective while handling a left-button
 	/// [`Event::PointerDown`](crate::Event::PointerDown); runs after the

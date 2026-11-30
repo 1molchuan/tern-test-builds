@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "Снимање екрана није доз�
 screen_sharing_stopped = "Дељење екрана је заустављено"
 shared_screen = "Дељени екран"
 show_the_main_display = "Прикажи главни екран"
-size = "Величина"
 tern_can_t_control_this_screen = "Tern не може да управља овим екраном"
 the_display_went_away = "Екран више није доступан"
 the_screen_shows_once_its_first_frame_arrives = "Екран ће се приказати чим стигне први кадар."

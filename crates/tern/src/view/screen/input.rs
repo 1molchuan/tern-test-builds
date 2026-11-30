@@ -11,6 +11,14 @@
 //! commits, or a key without a position types, goes as text. A key goes one
 //! way or the other, never both: a key sent is consumed before it can type.
 //!
+//! A grabbed pointer ([`Grab`]) drives the host's pointer by its motion
+//! (locked in the window where the platform can, [`super::locked_event`];
+//! elsewhere from the moves over the canvas), so it reaches every edge;
+//! every key but the release chord goes to the host then.
+//!
+//! A zoomed display pans: a drag or the wheel in view only, the wheel with
+//! ⌃⌥ (Ctrl+Alt) held while controlling; a pinch zooms at the pointer.
+//!
 //! The release chord (`release_screen`) runs as Tern's own chords do; once
 //! it switched the block to view only, the same chord pressed again within
 //! [`AGAIN_MS`], its key lifted in between and no other key pressed, turns
@@ -20,10 +28,10 @@
 use stencil_math::Vec2;
 use stencil_screen::{Button, Buttons, Mods, Os, keys::Code, proto::Request};
 use stencil_termview::Keyboard;
-use stencil_ui::{Event, KeyPress, Modifiers, PointerButton, Ui};
+use stencil_ui::{Event, Key, KeyPress, Modifiers, PointerButton, Ui};
 use web_time::Instant;
 
-use super::{ScreenView, Tern, block_of, paint};
+use super::{ScreenView, Tern, block_of, paint, paint::Zoom};
 use crate::view::{commands::Command, keymap::Action, keys};
 
 /// USB HID usage of the C key (the copy chord's).
@@ -33,6 +41,47 @@ pub const HID_V: u16 = 0x19;
 /// How soon after the release chord switched a block to view only the same
 /// chord, pressed again, goes to the host instead (ms).
 const AGAIN_MS: f64 = 500.0;
+/// The px a notched wheel's line arrives as (macOS and the web; close
+/// enough to Windows' 33⅓).
+const LINE: f32 = 40.0;
+
+/// A grabbed pointer: where it put the host's pointer, which its motion
+/// moves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grab {
+	/// The host's pointer (display px).
+	pub at: Vec2,
+	/// Where the local pointer was last (viewport px), without a lock.
+	last:   Option<Vec2>,
+}
+
+impl Grab {
+	/// A grab of a `display`'s pointer, last sent to `at` (`None`: it starts
+	/// in the middle).
+	pub fn start(at: Option<Vec2>, display: [u32; 2]) -> Self {
+		#[expect(clippy::cast_precision_loss, reason = "display sizes are far below 2^24")]
+		let middle = Vec2::new(display[0] as f32 / 2.0, display[1] as f32 / 2.0);
+		Self { at: at.unwrap_or(middle), last: None }
+	}
+
+	/// The host's pointer moved `delta` display px: where it is now, kept
+	/// on the display.
+	pub fn moved(&mut self, delta: Vec2, display: [u32; 2]) -> Vec2 {
+		#[expect(clippy::cast_precision_loss, reason = "display sizes are far below 2^24")]
+		let (w, h) = (display[0] as f32, display[1] as f32);
+		let at = self.at + delta;
+		self.at = Vec2::new(at.x.clamp(0.0, (w - 1.0).max(0.0)), at.y.clamp(0.0, (h - 1.0).max(0.0)));
+		self.at
+	}
+
+	/// Without a lock, the local pointer at `pos` (viewport px): how far it
+	/// went since the last (nothing the first time).
+	pub fn followed(&mut self, pos: Vec2) -> Vec2 {
+		let delta = self.last.map_or(Vec2::ZERO, |last| pos - last);
+		self.last = Some(pos);
+		delta
+	}
+}
 
 /// What a block holds down on its host, so it can let go.
 #[derive(Debug, Default)]
@@ -149,7 +198,7 @@ struct Spot {
 fn locate(ui: &mut Ui<Tern>, view: &ScreenView, x: f32, y: f32) -> Option<Spot> {
 	let r = ui.rect(view.canvas);
 	let scene = view.scene.borrow();
-	let place = paint::placement(r.size(), scene.frame, scene.actual, ui.scale);
+	let place = paint::placement(r.size(), scene.display, scene.zoom, scene.center, ui.scale);
 	if place.is_empty() || scene.display[0] == 0 {
 		return None;
 	}
@@ -191,6 +240,12 @@ fn follow(ui: &mut Ui<Tern>, view: &ScreenView, local: Option<Vec2>) {
 /// own handlers.
 pub fn pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
 	super::pressed(app, id, ev);
+	if app.stage.screen(id).is_some_and(ScreenView::grabbed) {
+		grab_button(app, id, ev.button, true, ev.mods);
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	let control = block_of(app, id).control;
 	let keyboard = app.session.settings.keyboard();
 	let Tern { ui, stage, .. } = app;
@@ -198,6 +253,13 @@ pub fn pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	};
 	if !view.live(control) {
+		// A zoomed display pans with a drag.
+		if view.zoom() != Zoom::Fit && ev.button == PointerButton::Primary {
+			view.panning = Some(Vec2::new(ev.x, ev.y));
+			ui.set_pointer_capture(view.canvas);
+			ev.prevent();
+			ev.stop();
+		}
 		return;
 	}
 	let Some(Spot { at, local, inside: true, .. }) = locate(ui, view, ev.x, ev.y) else {
@@ -222,12 +284,26 @@ pub fn pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
 /// The pointer moved over block `id`'s canvas (or anywhere, captured): the
 /// host's pointer follows it over the frame.
 pub fn pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
+	// Grabbed without a lock: the moves over the canvas drive it.
+	if let Some(grab) = app.stage.screen_mut(id).and_then(|v| v.grab.as_mut()) {
+		let delta = grab.followed(Vec2::new(ev.x, ev.y));
+		grab_motion(app, id, delta, ev.mods);
+		ev.prevent();
+		return;
+	}
 	let control = block_of(app, id).control;
 	let keyboard = app.session.settings.keyboard();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.screen_mut(id) else {
 		return;
 	};
+	if let Some(last) = view.panning {
+		let at = Vec2::new(ev.x, ev.y);
+		view.panning = Some(at);
+		pan_by(ui, view, last - at);
+		ev.prevent();
+		return;
+	}
 	if !view.live(control) {
 		follow(ui, view, None);
 		return;
@@ -255,11 +331,23 @@ pub fn pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
 /// A release over (or captured by) block `id`'s canvas: the host releases
 /// the button too.
 pub fn pointer_up(app: &mut Tern, id: u64, ev: &mut Event) {
+	if app.stage.screen(id).is_some_and(ScreenView::grabbed) {
+		grab_button(app, id, ev.button, false, ev.mods);
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	let keyboard = app.session.settings.keyboard();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.screen_mut(id) else {
 		return;
 	};
+	if view.panning.take().is_some() {
+		ui.release_pointer_capture();
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	let bit = button(ev.button).bit().0;
 	if view.held.buttons.0 & bit == 0 {
 		return;
@@ -300,6 +388,7 @@ pub fn lost(app: &mut Tern, id: u64) {
 	let Some(view) = app.stage.screen_mut(id) else {
 		return;
 	};
+	view.panning = None;
 	if view.held.buttons.0 == 0 {
 		return;
 	}
@@ -319,21 +408,141 @@ pub fn lost(app: &mut Tern, id: u64) {
 pub fn blurred(app: &mut Tern, id: u64) {
 	if let Some(view) = app.stage.screen_mut(id) {
 		release(view);
+		if view.grab.take().is_some() {
+			tracing::debug!(id, "screen pointer let go: the block lost the keys");
+			app.render();
+		}
 	}
 }
 
+/// Moves `view`'s zoomed display by `by` canvas px (the view goes that
+/// way).
+fn pan_by(ui: &mut Ui<Tern>, view: &ScreenView, by: Vec2) {
+	let size = ui.rect(view.canvas).size();
+	let mut scene = view.scene.borrow_mut();
+	scene.center = paint::pan(size, scene.display, scene.zoom, scene.center, ui.scale, by);
+	drop(scene);
+	ui.mark_paint(view.canvas);
+}
+
+/// CSS px per display px of `view`'s canvas.
+fn per_display(ui: &mut Ui<Tern>, view: &ScreenView) -> f32 {
+	let size = ui.rect(view.canvas).size();
+	let scene = view.scene.borrow();
+	paint::per(size, scene.display, scene.zoom, ui.scale)
+}
+
+/// The grabbed pointer of block `id` moved `delta` CSS px: the host's
+/// pointer moves as far over the display as it shows, and a zoomed view
+/// follows it to keep it in sight.
+pub(super) fn grab_motion(app: &mut Tern, id: u64, delta: Vec2, held: Modifiers) {
+	let keyboard = app.session.settings.keyboard();
+	let Tern { ui, stage, .. } = app;
+	let Some(view) = stage.screen_mut(id) else {
+		return;
+	};
+	let k = per_display(ui, view);
+	if k <= 0.0 {
+		return;
+	}
+	let display = view.scene.borrow().display;
+	let Some(at) = view.grab.as_mut().map(|g| g.moved(delta / k, display)) else {
+		return;
+	};
+	if view.zoom() != Zoom::Fit {
+		let size = ui.rect(view.canvas).size();
+		let scene = view.scene.borrow();
+		let place = paint::placement(size, display, scene.zoom, scene.center, ui.scale);
+		drop(scene);
+		let p = place.origin() + at * k;
+		let inside = Vec2::new(p.x.clamp(0.0, size.w), p.y.clamp(0.0, size.h));
+		if p != inside {
+			pan_by(ui, view, p - inside);
+		}
+	}
+	view.scene.borrow_mut().at = Some(at);
+	ui.mark_paint(view.canvas);
+	view.held.at = Some(at);
+	view.held.mods = mods(held, keyboard);
+	send(view, Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods: view.held.mods });
+}
+
+/// A press (`down`) or release of `pressed` while block `id`'s pointer is
+/// grabbed: at the host's pointer.
+pub(super) fn grab_button(app: &mut Tern, id: u64, pressed: PointerButton, down: bool, held: Modifiers) {
+	let keyboard = app.session.settings.keyboard();
+	let Some(view) = app.stage.screen_mut(id) else {
+		return;
+	};
+	let Some(at) = view.grab.map(|g| g.at) else {
+		return;
+	};
+	let bit = button(pressed).bit().0;
+	view.held.buttons =
+		Buttons(if down { view.held.buttons.0 | bit } else { view.held.buttons.0 & !bit });
+	view.held.mods = mods(held, keyboard);
+	send(view, Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods: view.held.mods });
+}
+
+/// A scroll of `delta` CSS px (`precise`: a trackpad's, else a wheel's
+/// lines) while block `id`'s pointer is grabbed: at the host's pointer.
+pub(super) fn grab_wheel(app: &mut Tern, id: u64, delta: Vec2, precise: bool, held: Modifiers) {
+	let keyboard = app.session.settings.keyboard();
+	let Tern { ui, stage, .. } = app;
+	let Some(view) = stage.screen_mut(id) else {
+		return;
+	};
+	let Some(at) = view.grab.map(|g| g.at) else {
+		return;
+	};
+	let k = per_display(ui, view);
+	let d = if precise && k > 0.0 { delta / k } else { delta / LINE };
+	send(view, Request::Wheel { x: at.x, y: at.y, dx: d.x, dy: d.y, lines: !precise, mods: mods(held, keyboard) });
+}
+
+/// A pinch over block `id`'s canvas zooms at the pointer.
+pub fn magnify(app: &mut Tern, id: u64, ev: &mut Event) {
+	let Some(view) = app.stage.screen(id) else {
+		return;
+	};
+	let r = app.ui.rect(view.canvas);
+	let (zoom, display) = {
+		let scene = view.scene.borrow();
+		(scene.zoom, scene.display)
+	};
+	let fit = paint::fit_scale(r.size(), display, app.ui.scale);
+	if fit <= 0.0 || !ev.scale.is_finite() || ev.scale <= 0.0 {
+		return;
+	}
+	let at = Vec2::new(ev.x, ev.y) - r.origin();
+	super::set_zoom(app, id, paint::pinched(zoom, fit, ev.scale), Some(at));
+	ev.prevent();
+	ev.stop();
+}
+
 /// The wheel over block `id`'s frame scrolls on the host: a trackpad's
-/// pixels (as the frame shows them, in display px), a wheel's lines.
+/// pixels (as the frame shows them, in display px), a wheel's lines. A
+/// zoomed display pans instead in view only, or with ⌃⌥ (Ctrl+Alt) held.
 pub fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
-	/// The px a notched wheel's line arrives as (macOS and the web; close
-	/// enough to Windows' 33⅓).
-	const LINE: f32 = 40.0;
+	if app.stage.screen(id).is_some_and(ScreenView::grabbed) {
+		grab_wheel(app, id, ev.delta, ev.precise, ev.mods);
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	let control = block_of(app, id).control;
 	let keyboard = app.session.settings.keyboard();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.screen_mut(id) else {
 		return;
 	};
+	let viewer = ev.mods.alt && (ev.mods.secondary || ev.mods.primary);
+	if view.zoom() != Zoom::Fit && (viewer || !view.live(control)) {
+		pan_by(ui, view, ev.delta);
+		ev.prevent();
+		ev.stop();
+		return;
+	}
 	if !view.live(control) {
 		return;
 	}
@@ -372,11 +581,25 @@ pub fn key_down(app: &mut Tern, id: u64, ev: &mut Event) {
 	{
 		view.released = None;
 	}
-	if keys::kept(app, &press) {
+	let control = block_of(app, id).control;
+	let (grabbed, full, live) = app
+		.stage
+		.screen(id)
+		.map_or((false, false, false), |v| (v.grabbed(), v.full, v.live(control)));
+	// Escape leaves full screen while the keys are not the host's.
+	let plain = !(press.mods.shift || press.mods.alt || press.mods.primary || press.mods.secondary);
+	if full && !live && plain && press.key == Key::Escape {
+		super::set_full(app, id, false);
+		ev.prevent();
+		ev.stop();
 		return;
 	}
-	let control = block_of(app, id).control;
-	if !app.stage.screen(id).is_some_and(|v| v.live(control)) {
+	// A grab takes Tern's own chords too, but the release chord.
+	let release = keys::binds(&press, &Action::Run(Command::ReleaseScreen));
+	if (!grabbed || release) && keys::kept(app, &press) {
+		return;
+	}
+	if !live {
 		return;
 	}
 	let Tern { ui, stage, .. } = app;
@@ -529,14 +752,36 @@ pub fn release(view: &mut ScreenView) {
 /// where the local pointer was.
 pub fn forget(ui: &mut Ui<Tern>, view: &mut ScreenView) {
 	view.held = Held::default();
+	view.panning = None;
 	follow(ui, view, None);
 }
 
 #[cfg(test)]
 mod tests {
+	use stencil_math::Vec2;
 	use stencil_ui::{Code as Key, Held as Keys, Keymap};
 
 	use super::*;
+
+	#[test]
+	fn a_grab_starts_where_the_pointer_was_and_stays_on_the_display() {
+		let display = [1920, 1080];
+		let mut grab = Grab::start(None, display);
+		assert_eq!(grab.at, Vec2::new(960.0, 540.0), "the middle when nothing went yet");
+		assert_eq!(Grab::start(Some(Vec2::new(5.0, 6.0)), display).at, Vec2::new(5.0, 6.0));
+		// Motion moves it; the edges hold it, on the last pixel.
+		assert_eq!(grab.moved(Vec2::new(-100.0, 20.0), display), Vec2::new(860.0, 560.0));
+		assert_eq!(grab.moved(Vec2::new(-5000.0, 5000.0), display), Vec2::new(0.0, 1079.0));
+		assert_eq!(grab.moved(Vec2::new(9000.0, -1.0), display), Vec2::new(1919.0, 1078.0));
+	}
+
+	#[test]
+	fn without_a_lock_a_grab_follows_the_pointer_from_its_first_move() {
+		let mut grab = Grab::start(None, [800, 600]);
+		assert_eq!(grab.followed(Vec2::new(100.0, 100.0)), Vec2::ZERO, "no motion yet");
+		assert_eq!(grab.followed(Vec2::new(103.0, 98.0)), Vec2::new(3.0, -2.0));
+		assert_eq!(grab.followed(Vec2::new(103.0, 98.0)), Vec2::ZERO);
+	}
 
 	/// What block input sends for the physical key `key` pressed with the
 	/// physical modifier keys `keys` held, as `keyboard`'s platform reports

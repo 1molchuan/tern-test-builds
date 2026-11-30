@@ -84,10 +84,18 @@ use wayland_protocols::{
 		},
 		fractional_scale::v1::client::wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1,
 		idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
+		pointer_constraints::zv1::client::{
+			zwp_locked_pointer_v1::ZwpLockedPointerV1,
+			zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
+		},
 		pointer_gestures::zv1::client::{
 			zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1,
 			zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1,
 			zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
+		},
+		relative_pointer::zv1::client::{
+			zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
+			zwp_relative_pointer_v1::ZwpRelativePointerV1,
 		},
 		primary_selection::zv1::client::{
 			zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
@@ -155,6 +163,10 @@ pub struct Globals {
 	pub activation:        Option<XdgActivationV1>,
 	/// Touchpad pinches and swipes.
 	pub gestures:          Option<ZwpPointerGesturesV1>,
+	/// Locking the pointer in place (`Host::set_pointer_lock`).
+	pub constraints:       Option<ZwpPointerConstraintsV1>,
+	/// The mouse's motion, also while the pointer is locked.
+	pub relative:          Option<ZwpRelativePointerManagerV1>,
 	/// The system bell.
 	pub bell:              Option<XdgSystemBellV1>,
 	/// Window icons (`xdg_toplevel_icon_manager_v1`, staging).
@@ -229,6 +241,10 @@ pub struct Seat {
 	pub pinch:        RefCell<Option<ZwpPointerGesturePinchV1>>,
 	/// Touchpad swipes.
 	pub swipe:        RefCell<Option<ZwpPointerGestureSwipeV1>>,
+	/// The pointer's relative motion.
+	pub relative:     RefCell<Option<ZwpRelativePointerV1>>,
+	/// The pointer's lock, while a window holds it.
+	pub lock:         RefCell<Option<ZwpLockedPointerV1>>,
 	/// Serial of the pointer's `enter` (cursor changes need it).
 	pub enter_serial: Cell<u32>,
 	/// Serial of the latest key press or button press (clipboard,
@@ -291,6 +307,8 @@ impl Conn {
 			idle_inhibit: list.bind(&qh, 1..=1, ()).ok(),
 			activation: list.bind(&qh, 1..=1, ()).ok(),
 			gestures: list.bind(&qh, 1..=1, ()).ok(),
+			constraints: list.bind(&qh, 1..=1, ()).ok(),
+			relative: list.bind(&qh, 1..=1, ()).ok(),
 			bell: list.bind(&qh, 1..=1, ()).ok(),
 			icons: list.bind(&qh, 1..=1, ()).ok(),
 			background_effect: list.bind(&qh, 1..=1, ()).ok(),

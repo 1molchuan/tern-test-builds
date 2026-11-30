@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "Näytön tallennus on pois päältä Ternill
 screen_sharing_stopped = "Näytön jakaminen pysäytetty"
 shared_screen = "Jaettu näyttö"
 show_the_main_display = "Näytä päänäyttö"
-size = "Koko"
 tern_can_t_control_this_screen = "Tern ei voi ohjata tätä näyttöä"
 the_display_went_away = "Näyttö katosi"
 the_screen_shows_once_its_first_frame_arrives = "Näyttö tulee näkyviin, kun sen ensimmäinen kuva saapuu."

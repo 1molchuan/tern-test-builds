@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "Запис екрана для Tern вимк
 screen_sharing_stopped = "Спільний доступ до екрана припинено"
 shared_screen = "Спільний екран"
 show_the_main_display = "Показати основний дисплей"
-size = "Розмір"
 tern_can_t_control_this_screen = "Tern не може керувати цим екраном"
 the_display_went_away = "Дисплей більше недоступний"
 the_screen_shows_once_its_first_frame_arrives = "Екран з’явиться, щойно надійде перший кадр."

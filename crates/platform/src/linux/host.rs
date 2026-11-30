@@ -176,6 +176,19 @@ impl Host {
 		self.win.hide_pointer();
 	}
 
+	/// Locks the pointer to the window (`on`): it hides and stays in the
+	/// window, and the mouse's moves arrive as
+	/// [`Event::PointerDelta`](crate::Event::PointerDelta) instead of
+	/// [`Event::PointerMove`](crate::Event::PointerMove), for an app that
+	/// drives something with relative motion (a remote screen, a game).
+	/// `false` frees it. The window losing focus frees it too
+	/// ([`Event::PointerUnlocked`](crate::Event::PointerUnlocked)); a
+	/// Wayland compositor without `zwp_pointer_constraints_v1` and
+	/// `zwp_relative_pointer_manager_v1` takes no lock.
+	pub fn set_pointer_lock(&mut self, on: bool) {
+		self.win.set_pointer_lock(on);
+	}
+
 	/// Moves the window with the pointer, like dragging a title bar
 	/// (`xdg_toplevel.move`, X11's `_NET_WM_MOVERESIZE`). Only effective
 	/// while handling a [`Event::PointerDown`](crate::Event::PointerDown);

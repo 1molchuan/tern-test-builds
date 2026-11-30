@@ -845,7 +845,6 @@ screen_recording_is_off_for_tern = "ยังไม่ได้อนุญา�
 screen_sharing_stopped = "หยุดแชร์หน้าจอแล้ว"
 shared_screen = "หน้าจอที่แชร์"
 show_the_main_display = "แสดงจอภาพหลัก"
-size = "ขนาด"
 tern_can_t_control_this_screen = "Tern ควบคุมหน้าจอนี้ไม่ได้"
 the_display_went_away = "จอภาพไม่พร้อมใช้งานแล้ว"
 the_screen_shows_once_its_first_frame_arrives = "หน้าจอจะแสดงเมื่อได้รับเฟรมแรก"

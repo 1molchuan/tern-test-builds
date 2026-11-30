@@ -25,13 +25,17 @@ use stencil_thread::{Builder, Qos, Wake};
 use crate::{
 	Button, Buttons, Display, Failure, FailureKind, Mods, Rect,
 	keys::Code,
-	proto::{self, Cursor, Event, Open, Request, SessionEnv},
+	proto::{self, Codec, Cursor, Event, Open, Quality, Request, SessionEnv, Tile, TileData},
 	source::{self, Frame, Sink, Source},
 	stream::{Grid, Stream},
 };
 
 /// Shortest time between two frames, and between two pointer positions.
 const INTERVAL: Duration = Duration::from_millis(16);
+
+/// Bytes a tile costs on the wire besides its data (its rectangle and
+/// framing), for the bitrate cap.
+const TILE_OVERHEAD: usize = 12;
 
 /// How often the host's clipboard is polled while sharing.
 const CLIPBOARD_POLL: Duration = Duration::from_millis(500);
@@ -136,10 +140,11 @@ impl Server {
 			env: None,
 			live: None,
 			fit: None,
-			lossy: false,
+			quality: Quality::LOSSLESS,
 			seq: 0,
 			acked: 0,
 			last_frame: None,
+			gap: INTERVAL,
 			held: Held::default(),
 			stream: Stream::new(),
 		};
@@ -319,14 +324,16 @@ struct Session {
 	live:       Option<Live>,
 	/// What frames fit within.
 	fit:        Option<[u32; 2]>,
-	/// Whether tiles may go as JPEG.
-	lossy:      bool,
+	/// How frames encode and how fast they may go.
+	quality:    Quality,
 	/// The last frame sent.
 	seq:        u64,
 	/// The newest frame the viewer acknowledged.
 	acked:      u64,
 	/// When the last frame went out.
 	last_frame: Option<Instant>,
+	/// How long after it the next may go ([`pace`]).
+	gap:        Duration,
 	/// What the session pressed.
 	held:       Held,
 	/// Frames.
@@ -446,7 +453,7 @@ impl Session {
 		let mut at = live.clipboard_at;
 		let credit = self.seq - self.acked < proto::WINDOW;
 		if credit && (self.stream.ready() || live.shared.changed()) {
-			at = at.min(self.last_frame.map_or_else(Instant::now, |t| t + INTERVAL));
+			at = at.min(self.last_frame.map_or_else(Instant::now, |t| t + self.gap));
 		}
 		if live.at.is_some() {
 			at = at.min(
@@ -488,6 +495,17 @@ impl Session {
 				}
 			},
 			Request::Ack(seq) => self.acked = self.acked.max(seq.min(self.seq)),
+			Request::Quality(quality) => {
+				tracing::debug!(?quality, "screen quality changed");
+				if quality.looks_unlike(self.quality) && self.live.is_some() {
+					// What the viewer has was encoded the old way.
+					self.stream.refresh();
+				}
+				self.quality = quality;
+				// A cap lifted or raised: the next frame need not wait out
+				// the old one's pace.
+				self.gap = INTERVAL;
+			},
 			Request::Close => {
 				tracing::debug!("screen session closed by the viewer");
 				self.close();
@@ -510,7 +528,7 @@ impl Session {
 		let _span = tracing::debug_span!("screen_open").entered();
 		self.close();
 		self.fit = open.fit;
-		self.lossy = open.lossy;
+		self.quality = open.quality;
 		self.env = open.session;
 		// Frames still in flight belong to what was shared before: a viewer
 		// starting over need not acknowledge them.
@@ -523,9 +541,7 @@ impl Session {
 				return;
 			},
 		};
-		self
-			.out
-			.emit(Event::Host { os: source::os(), displays: displays.clone() });
+		self.out.emit(host(displays.clone()));
 		let chosen = open
 			.display
 			.as_deref()
@@ -618,7 +634,8 @@ impl Session {
 				self.out.emit(Event::Clipboard(text));
 			}
 		}
-		if self.seq - self.acked < proto::WINDOW && due(self.last_frame) {
+		if self.seq - self.acked < proto::WINDOW && self.last_frame.is_none_or(|t| now >= t + self.gap)
+		{
 			self.frame(now);
 		}
 	}
@@ -635,9 +652,7 @@ impl Session {
 				return true;
 			},
 		};
-		self
-			.out
-			.emit(Event::Host { os: source::os(), displays: displays.clone() });
+		self.out.emit(host(displays.clone()));
 		if let Some(display) = displays.into_iter().find(|d| d.id == live.display.id) {
 			// Its size is what frames say.
 			live.display =
@@ -675,14 +690,45 @@ impl Session {
 			return;
 		}
 		let _span = tracing::trace_span!("screen_frame").entered();
-		let tiles = self.stream.frame(self.lossy);
+		let tiles = self.stream.frame(self.quality);
 		if tiles.is_empty() {
 			return;
 		}
 		self.seq += 1;
 		self.last_frame = Some(now);
+		self.gap = pace(bytes(&tiles), self.quality);
 		self.out.emit(Event::Frame { seq: self.seq, tiles });
 	}
+}
+
+/// What this host says it is: its OS, `displays` and the codecs it encodes.
+fn host(displays: Vec<Display>) -> Event {
+	Event::Host { os: source::os(), displays, codecs: Codec::ALL.to_vec() }
+}
+
+/// Bytes `tiles` take on the wire, near enough for the bitrate cap.
+fn bytes(tiles: &[Tile]) -> usize {
+	tiles
+		.iter()
+		.map(|t| {
+			TILE_OVERHEAD
+				+ match &t.data {
+					TileData::Solid(_) => 4,
+					TileData::Lz4(data) | TileData::Jpeg(data) => data.len(),
+				}
+		})
+		.sum()
+}
+
+/// How long after a frame of `bytes` the next may go under `quality`: the
+/// frame interval, or as long as sending it takes at the bitrate cap.
+fn pace(bytes: usize, quality: Quality) -> Duration {
+	let Some(kbps) = quality.bitrate else {
+		return INTERVAL;
+	};
+	#[expect(clippy::cast_precision_loss, reason = "a frame's bytes are far below 2^52")]
+	let seconds = bytes as f64 * 8.0 / (f64::from(kbps.get()) * 1000.0);
+	INTERVAL.max(Duration::from_secs_f64(seconds))
 }
 
 /// Injects a viewer's input into a source, keeping [`Held`] and reporting
@@ -740,7 +786,11 @@ impl Inject<'_> {
 				self.report(result);
 			},
 			Request::Release => self.release(),
-			Request::Open(_) | Request::Fit(_) | Request::Ack(_) | Request::Close => {},
+			Request::Open(_)
+			| Request::Fit(_)
+			| Request::Ack(_)
+			| Request::Quality(_)
+			| Request::Close => {},
 		}
 	}
 
@@ -967,6 +1017,7 @@ mod tests {
 			assert_eq!(self.next(), Event::Host {
 				os:       source::os(),
 				displays: synthetic::displays(),
+				codecs:   Codec::ALL.to_vec(),
 			});
 			self.started()
 		}
@@ -1181,7 +1232,7 @@ mod tests {
 	#[test]
 	fn lossy_sessions_send_photographic_tiles_as_jpeg() {
 		let mut h = Harness::new();
-		h.open(Open { lossy: true, ..Open::default() });
+		h.open(Open { quality: Quality::LOSSY, ..Open::default() });
 		// The first frame after a start carries every tile.
 		let mut jpeg = vec![];
 		loop {
@@ -1233,6 +1284,46 @@ mod tests {
 			}
 		}
 		assert!(lossy_error <= lossy_px * 3 * 3, "{lossy_error} off over {lossy_px} px");
+	}
+
+	#[test]
+	fn a_quality_change_reencodes_the_whole_frame_without_starting_over() {
+		let mut h = Harness::new();
+		h.open(Open::default());
+		let expected = rgba(synthetic::Scene::new().pixels());
+		h.settle(true, |pixels, _, _| pixels == &expected[..]);
+		h.send(Request::Quality(Quality::LOSSY));
+		// No start: the whole frame again, its photographic tiles as JPEG.
+		let next = loop {
+			match h.next() {
+				frame @ Event::Frame { .. } => break frame,
+				started @ Event::Started { .. } => panic!("started over: {started:?}"),
+				_ => {},
+			}
+		};
+		let Event::Frame { seq, tiles } = &next else { unreachable!("a frame") };
+		let area: u32 = tiles.iter().map(|t| t.rect.width * t.rect.height).sum();
+		assert_eq!(area, synthetic::WIDTH * synthetic::HEIGHT, "every tile again");
+		assert!(tiles.iter().any(|t| matches!(t.data, TileData::Jpeg(_))));
+		h.send(Request::Ack(*seq));
+		// A cap alone changes when frames go, not what they show.
+		h.send(Request::Quality(Quality {
+			bitrate: std::num::NonZeroU32::new(50_000),
+			..Quality::LOSSY
+		}));
+		let quiet = h.within(QUIET);
+		assert!(!matches!(quiet, Some(Event::Frame { .. })), "nothing changed: {quiet:?}");
+	}
+
+	#[test]
+	fn a_bitrate_cap_spaces_frames_by_their_size() {
+		let capped = |kbps| Quality { bitrate: std::num::NonZeroU32::new(kbps), ..Quality::LOSSY };
+		assert_eq!(pace(10_000_000, Quality::LOSSY), INTERVAL, "no cap: the frame interval");
+		// 250 kB at 1 Mbit/s takes two seconds.
+		assert_eq!(pace(250_000, capped(1_000)), Duration::from_secs(2));
+		// A small frame still waits the frame interval.
+		assert_eq!(pace(100, capped(1_000)), INTERVAL);
+		assert_eq!(pace(0, capped(1)), INTERVAL);
 	}
 
 	#[test]
@@ -1440,7 +1531,11 @@ mod tests {
 		h.settle(true, |pixels, _, _| pixels == &shown[..]);
 		let sink = h.sink.lock().clone().expect("a sink");
 		sink.displays_changed();
-		assert_eq!(h.next(), Event::Host { os: source::os(), displays: synthetic::displays() });
+		assert_eq!(h.next(), Event::Host {
+			os:       source::os(),
+			displays: synthetic::displays(),
+			codecs:   Codec::ALL.to_vec(),
+		});
 
 		h.send(Request::Key { code: Code(0x09), down: true, mods: Mods::NONE });
 		h.calls(1);

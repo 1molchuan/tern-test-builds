@@ -1,9 +1,11 @@
-/* Screen blocks (view/screen): a toolbar (display · fit/actual size ·
-   control · status) over the shared display's canvas, letterboxed on a
-   faint well, or 1:1 in a scroller at actual size. Cards over the canvas
-   say it connects, its host is gone or sharing failed; a glass pill says
-   why input goes nowhere. The canvas is drawn in window px (no zoom: its
-   frame is device pixels); the chrome over it follows the font size. */
+/* Screen blocks (view/screen): a toolbar (display · zoom · control · grab ·
+   status · quality · full screen) over the shared display's canvas,
+   letterboxed on a faint well or zoomed and panned (the canvas paints the
+   placement itself). Cards over the canvas say it connects, its host is
+   gone or sharing failed; a glass pill says why input goes nowhere. Full
+   screen, the block covers the window. The canvas is drawn in window px
+   (no zoom: its frame is device pixels); the chrome over it follows the
+   font size. */
 .tn-pane.screen .tn-body {
 	background: var(--tv-bg);
 }
@@ -18,7 +20,8 @@
 	color: var(--t2);
 }
 
-/* bar: display picker · fit/actual · control · spacer · status */
+/* bar: display picker · zoom · control · grab · spacer · status ·
+   quality · full screen */
 .sc-bar {
 	flex: none;
 	display: flex;
@@ -54,18 +57,25 @@
 		}
 	}
 }
-.sc-modes {
+.sc-zoom {
 	flex: none;
 	display: flex;
-	.seg.mode-seg {
-		height: 26px;
-		margin-right: 0;
+	align-items: center;
+	gap: 1px;
+	.icon {
+		width: 24px;
+		padding: 0;
 	}
-	.mode-seg button {
-		height: 22px;
-		padding: 0 9px;
-		font-size: 12px;
+	.ico {
+		width: 13px;
+		height: 13px;
 	}
+}
+.sc-zl {
+	min-width: 46px;
+	padding: 0 6px;
+	justify-content: center;
+	font-variant-numeric: tabular-nums;
 }
 .sc-ctl {
 	flex: none;
@@ -79,8 +89,41 @@
 		height: 14px;
 	}
 }
+.sc-grab,
+.sc-q {
+	flex: none;
+	gap: 6px;
+	padding: 0 9px;
+	.ico {
+		width: 14px;
+		height: 14px;
+	}
+}
+.sc-q .ico:last-child {
+	width: 10px;
+	height: 10px;
+	color: var(--t3);
+}
+/* a host that lists no codecs (an older Tern) picks no quality */
+.sc-q.off {
+	display: none;
+}
+.sc-grab.dis {
+	opacity: 0.45;
+	pointer-events: none;
+}
+.sc-full {
+	flex: none;
+	width: 26px;
+	padding: 0;
+	.ico {
+		width: 14px;
+		height: 14px;
+	}
+}
 /* controlling: the switch keeps its accent tint, which answers the pointer
    a step at a time (the kit's quiet button would swap it for gray) */
+.tn-screen.grab .sc-grab,
 .tn-screen.ctl .sc-ctl {
 	color: var(--accent-ink);
 	background: rgb(from var(--accent) r g b/10%);
@@ -105,35 +148,41 @@
 	text-overflow: ellipsis;
 	font-variant-numeric: tabular-nums;
 }
-.tn-pane.pip .sc-status,
-.tn-pane.pip .sc-ctl .lbl {
+.tn-pane.pip :is(.sc-status, .sc-ctl .lbl, .sc-grab .lbl, .sc-q .lbl, .sc-zoom .icon) {
 	display: none;
 }
 
-/* the canvas: letterboxed, or 1:1 in a scroller */
+/* the canvas: it places the display itself (letterboxed or zoomed) */
 .sc-stage {
 	position: relative;
 	flex: 1;
 	min-height: 0;
 	overflow: hidden;
 	background: var(--l1);
-	.tn-screen.actual & {
-		overflow: auto;
-	}
 }
 .sc-canvas {
 	position: absolute;
-	left: 0;
-	top: 0;
+	inset: 0;
 	outline: none;
 	cursor: default;
-	.tn-screen.actual & {
-		position: relative;
+	/* a zoomed display pans with a drag while view only */
+	.tn-screen.zoomed:not(.ctl) & {
+		cursor: grab;
 	}
-	/* the host's pointer draws under the local one, which hides */
-	.tn-screen.ctl &.over {
+	/* the host's pointer draws under the local one, which hides; a
+	   grabbed pointer hides wherever it is */
+	.tn-screen.ctl &.over,
+	.tn-screen.grab & {
 		cursor: none;
 	}
+}
+
+/* full screen: the block over the whole window, its toolbar on top */
+.tn-screen.full {
+	position: fixed;
+	inset: 0;
+	z-index: 900;
+	background: var(--tv-bg);
 }
 
 /* the hidden input that takes the keys (and shows an input method's text) */

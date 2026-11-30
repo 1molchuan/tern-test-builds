@@ -1036,6 +1036,12 @@ impl Doc for Tern {
 			// for it any longer.
 			self.input.paste_held = None;
 		}
+		// A screen block's grabbed pointer: its motion, presses and scrolls
+		// are the host's.
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if super::screen::locked_event(self, event) {
+			return true;
+		}
 		if let Event::PointerDown { pos, .. } = event {
 			self.input.pressed_at = Some(*pos);
 		}
@@ -1514,6 +1520,9 @@ impl Tern {
 			super::browser::sync(self);
 			super::automation::sync(self, host);
 			super::windows::sync(self, host);
+			// The pointer lock of a grab, the full screen of a screen block.
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			super::screen::host_sync(self, host);
 			// A click on an agent's notification brings this window, the one
 			// holding its pane, in front of Tern's others.
 			let raise = super::notices::take_raise(self);

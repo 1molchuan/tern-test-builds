@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "Η Εγγραφή οθόνης είναι α
 screen_sharing_stopped = "Η κοινή χρήση οθόνης σταμάτησε"
 shared_screen = "Κοινόχρηστη οθόνη"
 show_the_main_display = "Εμφάνιση της κύριας οθόνης"
-size = "Μέγεθος"
 tern_can_t_control_this_screen = "Το Tern δεν μπορεί να ελέγξει αυτή την οθόνη"
 the_display_went_away = "Η οθόνη χάθηκε"
 the_screen_shows_once_its_first_frame_arrives = "Η οθόνη εμφανίζεται μόλις φτάσει το πρώτο καρέ της."

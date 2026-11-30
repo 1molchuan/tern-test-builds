@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "הקלטת המסך כבויה עבור Tern
 screen_sharing_stopped = "שיתוף המסך הפסיק"
 shared_screen = "מסך משותף"
 show_the_main_display = "הצג את התצוגה הראשית"
-size = "גודל"
 tern_can_t_control_this_screen = "Tern לא יכול לשלוט במסך הזה"
 the_display_went_away = "התצוגה נעלמה."
 the_screen_shows_once_its_first_frame_arrives = "המסך יוצג ברגע שהפריים הראשון שלו יגיע."

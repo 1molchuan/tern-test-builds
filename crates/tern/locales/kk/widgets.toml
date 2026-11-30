@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "Tern үшін экран жазуға рұқ
 screen_sharing_stopped = "Экранды бөлісу тоқтады"
 shared_screen = "Ортақ экран"
 show_the_main_display = "Негізгі дисплейді көрсету"
-size = "Өлшем"
 tern_can_t_control_this_screen = "Tern бұл экранды басқара алмайды"
 the_display_went_away = "Дисплей енді қолжетімсіз"
 the_screen_shows_once_its_first_frame_arrives = "Алғашқы кадр келгенде экран көрсетіледі."

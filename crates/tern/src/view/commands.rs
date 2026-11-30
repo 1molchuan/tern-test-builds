@@ -483,6 +483,27 @@ define_commands! {
 		keywords: &["release", "escape", "view only", "remote control"],
 		localized_keywords: "core.command_keywords.release_screen",
 	}],
+	/// Show the focused screen block over the whole window, the window full
+	/// screen, or put it back ([`super::screen::set_full`]).
+	ScreenFullScreen => [{
+		id: "screen_full_screen",
+		label: "Screen full screen",
+		localized: stencil_i18n::tr!("core.commands.screen_full_screen"),
+		icon: Icon::FullScreen,
+		keywords: &["zoom", "presentation", "remote screen"],
+		localized_keywords: "core.command_keywords.screen_full_screen",
+	}],
+	/// Grab the focused screen block's pointer (its motion drives the
+	/// host's pointer, every key but the release chord goes to the host) or
+	/// let it go ([`super::screen::grab`]).
+	ScreenGrab => [{
+		id: "screen_grab",
+		label: "Grab the screen's pointer",
+		localized: stencil_i18n::tr!("core.commands.screen_grab"),
+		icon: Icon::Lock,
+		keywords: &["mouse", "capture", "lock", "remote control"],
+		localized_keywords: "core.command_keywords.screen_grab",
+	}],
 	/// Open a git block on the focused pane's checkout beside it
 	/// ([`super::git`]).
 	NewGitBlock => [{
@@ -2338,6 +2359,10 @@ impl Command {
 			Self::ProfileProcess => super::procs::profile_target(app).is_some(),
 			// A focused screen block driving its host.
 			Self::ReleaseScreen => super::screen::controlled(app),
+			// A focused screen block.
+			Self::ScreenFullScreen => super::screen::focused(app),
+			// A focused screen block whose pointer and keys go to its host.
+			Self::ScreenGrab => super::screen::drives(app),
 			// Where this machine runs git, or the current session's host's
 			// daemon runs it.
 			Self::NewGitBlock => {
@@ -2616,6 +2641,14 @@ impl Command {
 			},
 			Self::ReleaseScreen => {
 				super::screen::release_control(app);
+				return;
+			},
+			Self::ScreenFullScreen => {
+				super::screen::toggle_focused_full(app);
+				return;
+			},
+			Self::ScreenGrab => {
+				super::screen::toggle_focused_grab(app);
 				return;
 			},
 			Self::NewGitBlock => {

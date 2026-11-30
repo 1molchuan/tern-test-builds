@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "Înregistrarea ecranului este dezactivată p
 screen_sharing_stopped = "Partajarea ecranului s-a oprit"
 shared_screen = "Ecran partajat"
 show_the_main_display = "Afișează monitorul principal"
-size = "Dimensiune"
 tern_can_t_control_this_screen = "Tern nu poate controla acest ecran"
 the_display_went_away = "Monitorul nu mai este disponibil"
 the_screen_shows_once_its_first_frame_arrives = "Ecranul apare după primirea primului cadru."

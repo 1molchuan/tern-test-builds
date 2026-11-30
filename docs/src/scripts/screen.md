@@ -11,10 +11,18 @@ remote input without finding controls in the toolbar.
 | `screen open` | Opens a screen block beside the focused pane and focuses it; with no tab open, creates a tab of its own. |
 | `screen display <id>\|main` | Shares the named display, or the host's main display. |
 | `screen fit` | Fits the display inside the block, scaling down but never up. |
-| `screen actual` | Shows one frame pixel per device pixel, with scrolling. |
+| `screen actual` | Shows one display pixel per device pixel (100%), panned around the display's middle. |
+| `screen zoom fit\|in\|out` | Fits the display, or zooms one step in or out (steps from 25% to 800%; out past the fit, fits). |
+| `screen zoom <percent>` | Zooms to a percentage (100: actual size), from 25 to 800. |
+| `screen pan <x> <y>` | Centers a zoomed display on a display point (display pixels), kept so the display covers what it can of the block. |
+| `screen full on\|off` | Shows the block over the whole window (a real window also goes full screen), or puts it back. |
+| `screen grab on\|off` | Grabs the block's pointer, or lets it go. Grabbing needs a live sharing connection with control on. |
+| `screen quality auto\|lossless\|high\|balanced\|low` | Asks the host for a quality preset. |
+| `screen quality custom <codec> <jpeg> <kbps>` | Asks for `lossless` or `jpeg` tiles, a JPEG quality (1–100) and a bitrate cap in kbit/s (0: none). |
 | `screen control on\|off` | Enables host input or makes the block view-only. |
 
-A new block shares the current host's main display, fitted, with control on.
+A new block shares the current host's main display, fitted, with control on,
+at the quality last picked for that host's screen blocks (`auto` without one).
 Every command except `open` requires a focused screen block; otherwise it
 fails with `no screen block has focus`. Display IDs come from
 `tern ctl state` → `screen_blocks[].displays`. `main` selects the default
@@ -23,14 +31,23 @@ between windows viewing the same block.
 
 `open` waits for the first frame to have been shown for 250 ms of real time,
 or for sharing to fail, then settles for 300 ms of app time. `display`,
-`fit` and `actual` wait for the host's next frame using the input wait rules
-below. `control` only settles for 300 ms of app time; it does not wait for a
-frame or permission approval.
+`fit`, `actual`, `zoom` and `quality` wait for the host's next frame using the
+input wait rules below. `control`, `pan`, `full` and `grab` only settle for
+300 ms of app time; they do not wait for a frame or permission approval. Fit,
+actual size and quality are shared between windows viewing the same block;
+other zooms, the pan, full screen and the grab are each window's own.
 
 In `screen_blocks`, `chosen` records the requested display (`null` for
 `main`); `display` and `display_name` describe the actual display. `actual`
-and `control` record the selected modes. `frame` and `fit` report frame and
-fit sizes, and `frames` counts frames shown.
+and `control` record the selected modes. `zoom` is `"fit"` or the zoom (device
+pixels per display pixel), `center` the display point a zoomed view centers
+(`null`: the middle), `full` whether the block covers the window and `grab`
+the grabbed pointer's position on the display (`null` when not grabbed).
+`quality` is the block's quality as saved (`{"preset": "auto"}`, or a custom
+one's `codec`, `jpeg` and `bitrate`), `asked` what was last asked of the host
+(`codec`, `jpeg`, `kbps`), and `codecs` what the host can send (empty for a
+host running an older Tern, which takes no quality change). `frame` and `fit`
+report frame and fit sizes, and `frames` counts frames shown.
 
 ## Host input and waits
 

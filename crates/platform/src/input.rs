@@ -98,6 +98,24 @@ pub enum Event {
 	},
 	/// The pointer left the view.
 	PointerLeave,
+	/// The mouse moved while the pointer is locked
+	/// ([`Host::set_pointer_lock`](crate::Host::set_pointer_lock)): how far,
+	/// in view points (as the pointer would have moved, acceleration
+	/// included). Locked, the pointer stays hidden where it was and sends no
+	/// [`Event::PointerMove`]; presses, releases and scrolls still come,
+	/// at that place.
+	PointerDelta {
+		/// Horizontal travel (positive: right).
+		dx:   f64,
+		/// Vertical travel (positive: down).
+		dy:   f64,
+		/// Modifier state.
+		mods: Modifiers,
+	},
+	/// The system ended the pointer lock (the window lost focus, the user
+	/// pressed the browser's Escape, the compositor let go): the pointer
+	/// moves and shows again.
+	PointerUnlocked,
 	/// Wheel or trackpad scroll, in points, DOM `WheelEvent` sign convention:
 	/// positive `dy` scrolls toward the end (content moves up). Non-precise
 	/// wheel line deltas are multiplied by 40 like Chrome.

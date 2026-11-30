@@ -1,0 +1,11 @@
+# Screen block zoomed: the toolbar's zoom at 200% (− · 200% · +), the
+# synthetic display panned to its editor window, crisp pixels; then the
+# zoom menu open under the zoom (Fit to block, 50%, Actual size (100%),
+# 150%, 200%, 400%, Zoom in, Zoom out).
+ready
+screen open
+screen zoom 200
+screen pan 300 200
+shot screen-zoom
+click .sc-zl
+shot screen-zoom-menu

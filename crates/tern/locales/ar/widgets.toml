@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "تسجيل الشاشة غير مفعّل ل
 screen_sharing_stopped = "توقفت مشاركة الشاشة"
 shared_screen = "الشاشة المشتركة"
 show_the_main_display = "إظهار شاشة العرض الرئيسية"
-size = "الحجم"
 tern_can_t_control_this_screen = "يتعذر على Tern التحكم بهذه الشاشة"
 the_display_went_away = "لم تعد شاشة العرض متاحة"
 the_screen_shows_once_its_first_frame_arrives = "تظهر الشاشة عند وصول أول إطار منها."

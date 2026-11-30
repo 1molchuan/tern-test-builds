@@ -6,7 +6,7 @@ use stencil_thread::{Qos, pool};
 
 use crate::{
 	Rect,
-	proto::{Tile, TileData},
+	proto::{Codec, Quality, Tile, TileData},
 	scale::Scaler,
 };
 
@@ -18,9 +18,6 @@ const PARALLEL_TILES: usize = 16;
 
 /// Frame pixels past which a rescale runs on several threads.
 const PARALLEL_PIXELS: u64 = 1 << 17;
-
-/// JPEG quality (IJG scale) of lossy tiles.
-const JPEG_QUALITY: u8 = 80;
 
 /// Which [`TILE`]-sized cells of a `width × height` image are marked.
 #[derive(Clone, Debug, Default)]
@@ -243,6 +240,11 @@ impl Stream {
 		self.have = false;
 	}
 
+	/// The next frame covers all of it again (it encodes another way now).
+	pub const fn refresh(&mut self) {
+		self.full = true;
+	}
+
 	/// Whether frames are of a `width × height` display.
 	pub const fn fits(&self, width: u32, height: u32) -> bool {
 		self.width == width && self.height == height
@@ -260,8 +262,8 @@ impl Stream {
 	}
 
 	/// The tiles that changed since the last frame (all after a start),
-	/// `lossy` allowing JPEG. Empty when nothing visible changed.
-	pub fn frame(&mut self, lossy: bool) -> Vec<Tile> {
+	/// encoded as `quality` says. Empty when nothing visible changed.
+	pub fn frame(&mut self, quality: Quality) -> Vec<Tile> {
 		let [w, h] = self.out;
 		if !self.ready() || w == 0 || h == 0 {
 			return Vec::new();
@@ -299,7 +301,8 @@ impl Stream {
 			}
 		});
 		self.damage.clear();
-		encode(frame, stride, &self.rects, lossy, &mut self.workers[..self.threads])
+		let jpeg = (quality.codec == Codec::Jpeg).then_some(quality.jpeg);
+		encode(frame, stride, &self.rects, jpeg, &mut self.workers[..self.threads])
 	}
 
 	/// Marks the frame tiles that the damage touches and, while scaling,
@@ -380,13 +383,14 @@ fn parallel<F: FnOnce() + Send>(jobs: impl Iterator<Item = F>) {
 	});
 }
 
-/// Encodes the tiles at `rects` of `frame` (BGRX rows `stride` apart), on
-/// several threads when there are many, in order.
+/// Encodes the tiles at `rects` of `frame` (BGRX rows `stride` apart), JPEG
+/// at quality `jpeg` allowed when set, on several threads when there are
+/// many, in order.
 fn encode(
 	frame: &[u8],
 	stride: usize,
 	rects: &[Rect],
-	lossy: bool,
+	jpeg: Option<u8>,
 	workers: &mut [Worker],
 ) -> Vec<Tile> {
 	if rects.is_empty() {
@@ -409,7 +413,7 @@ fn encode(
 					part.reserve_exact(rects.len());
 					part.extend(rects.iter().map(|&rect| Tile {
 						rect,
-						data: encode_tile(frame, stride, rect, lossy, worker),
+						data: encode_tile(frame, stride, rect, jpeg, worker),
 					}));
 				}
 			}),
@@ -423,8 +427,14 @@ fn encode(
 }
 
 /// One tile: [`TileData::Solid`] when every pixel is one color, else LZ4, or
-/// JPEG when `lossy` allows and LZ4 saves less than half.
-fn encode_tile(frame: &[u8], stride: usize, r: Rect, lossy: bool, worker: &mut Worker) -> TileData {
+/// JPEG at quality `jpeg` when that is set and LZ4 saves less than half.
+fn encode_tile(
+	frame: &[u8],
+	stride: usize,
+	r: Rect,
+	jpeg: Option<u8>,
+	worker: &mut Worker,
+) -> TileData {
 	let (w, h) = (r.width as usize, r.height as usize);
 	let raw = &mut worker.raw;
 	raw.clear();
@@ -454,7 +464,9 @@ fn encode_tile(frame: &[u8], stride: usize, r: Rect, lossy: bool, worker: &mut W
 		*lz4 = lz4_flex::block::compress(raw);
 		&lz4[..]
 	};
-	if lossy && packed.len() > raw.len() / 2 {
+	if let Some(quality) = jpeg
+		&& packed.len() > raw.len() / 2
+	{
 		worker.rgba.clear();
 		worker.rgba.extend(
 			raw.as_chunks::<4>()
@@ -462,12 +474,11 @@ fn encode_tile(frame: &[u8], stride: usize, r: Rect, lossy: bool, worker: &mut W
 				.iter()
 				.map(|&[b, g, red, _]| Rgba8([red, g, b, 0xff])),
 		);
-		let mut jpeg = Vec::with_capacity(packed.len() / 2);
-		if stencil_image::encode_jpeg(r.width, r.height, &worker.rgba, JPEG_QUALITY, &mut jpeg)
-			.is_ok()
-			&& jpeg.len() < packed.len()
+		let mut out = Vec::with_capacity(packed.len() / 2);
+		if stencil_image::encode_jpeg(r.width, r.height, &worker.rgba, quality, &mut out).is_ok()
+			&& out.len() < packed.len()
 		{
-			return TileData::Jpeg(jpeg);
+			return TileData::Jpeg(out);
 		}
 	}
 	TileData::Lz4(packed.to_vec())

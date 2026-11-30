@@ -845,7 +845,6 @@ screen_recording_is_off_for_tern = "مجوز ضبط صفحه برای Tern غی�
 screen_sharing_stopped = "اشتراک‌گذاری صفحه متوقف شد"
 shared_screen = "صفحهٔ مشترک"
 show_the_main_display = "نمایش نمایشگر اصلی"
-size = "اندازه"
 tern_can_t_control_this_screen = "Tern نمی‌تواند این صفحه را کنترل کند"
 the_display_went_away = "نمایشگر دیگر در دسترس نیست"
 the_screen_shows_once_its_first_frame_arrives = "به‌محض دریافت اولین فریم، صفحه نمایش داده می‌شود."

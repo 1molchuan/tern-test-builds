@@ -11,7 +11,8 @@ use stencil_i18n::tr;
 use stencil_screen::{Buttons, Mods, keys::Code, proto::Request};
 use stencil_window::grammar::{Arg, Grammar, OnOff};
 
-use super::{Phase, ScreenView, Tern, focused, input::send, open};
+use super::{Phase, ScreenView, Tern, focused, input::send, open, paint::Zoom};
+use crate::session::{ScreenCodec, ScreenQuality};
 
 /// Settle after a command (ms of app time).
 const SETTLED_MS: f64 = 300.0;
@@ -41,6 +42,39 @@ pub enum Script {
 	/// Shows the focused screen block's display at its actual size.
 	#[op("screen actual")]
 	Actual,
+	/// Fits the focused screen block's display to the block.
+	#[op("screen zoom fit")]
+	ZoomFit,
+	/// Zooms the focused screen block one step in.
+	#[op("screen zoom in")]
+	ZoomIn,
+	/// Zooms the focused screen block one step out.
+	#[op("screen zoom out")]
+	ZoomOut,
+	/// Zooms the focused screen block to a percentage (100: actual size).
+	#[op("screen zoom {percent}")]
+	ZoomTo(u32),
+	/// Pans the focused screen block's zoomed display to center a display
+	/// point (display px).
+	#[op("screen pan {x} {y}")]
+	Pan(f32, f32),
+	/// Shows the focused screen block full screen or puts it back.
+	#[op("screen full {on}")]
+	Full(OnOff),
+	/// Grabs the focused screen block's pointer or lets it go.
+	///
+	/// Grabbing needs control on and sharing.
+	#[op("screen grab {on}")]
+	Grab(OnOff),
+	/// Asks the focused screen block's host for a custom quality: a codec
+	/// (`lossless` or `jpeg`), a JPEG quality (1–100) and a bitrate cap in
+	/// kbit/s (0: none).
+	#[op("screen quality custom {codec} {jpeg} {kbps}")]
+	Custom(CodecArg, u32, u32),
+	/// Asks the focused screen block's host for a quality preset: `auto`,
+	/// `lossless`, `high`, `balanced` or `low`.
+	#[op("screen quality {preset}")]
+	Quality(PresetArg),
 	/// Turns sending input to the focused screen block's host on or off.
 	#[op("screen control {on}")]
 	Control(OnOff),
@@ -91,6 +125,67 @@ impl fmt::Display for HidKey {
 
 impl Arg for HidKey {}
 
+/// A codec `screen quality custom` names: `lossless` or `jpeg`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodecArg(ScreenCodec);
+
+impl FromStr for CodecArg {
+	type Err = String;
+
+	fn from_str(name: &str) -> Result<Self, Self::Err> {
+		match name {
+			"lossless" => Ok(Self(ScreenCodec::Lossless)),
+			"jpeg" => Ok(Self(ScreenCodec::Jpeg)),
+			_ => Err(tr!("widgets.screen_world.expected_codec").into_owned()),
+		}
+	}
+}
+
+impl fmt::Display for CodecArg {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str(match self.0 {
+			ScreenCodec::Lossless => "lossless",
+			ScreenCodec::Jpeg => "jpeg",
+		})
+	}
+}
+
+impl Arg for CodecArg {}
+
+/// A quality preset `screen quality` names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PresetArg(ScreenQuality);
+
+/// The presets by name.
+const PRESETS: [(&str, ScreenQuality); 5] = [
+	("auto", ScreenQuality::Auto),
+	("lossless", ScreenQuality::Lossless),
+	("high", ScreenQuality::High),
+	("balanced", ScreenQuality::Balanced),
+	("low", ScreenQuality::Low),
+];
+
+impl FromStr for PresetArg {
+	type Err = String;
+
+	fn from_str(name: &str) -> Result<Self, Self::Err> {
+		PRESETS
+			.iter()
+			.find(|(n, _)| *n == name)
+			.map(|&(_, q)| Self(q))
+			.ok_or_else(|| tr!("widgets.screen_world.expected_quality").into_owned())
+	}
+}
+
+impl fmt::Display for PresetArg {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		let name = PRESETS.iter().find(|(_, q)| *q == self.0).map_or("auto", |(n, _)| n);
+		f.write_str(name)
+	}
+}
+
+impl Arg for PresetArg {}
+
 impl Script {
 	/// Runs it on the focused screen block (`open`: a new one).
 	///
@@ -115,6 +210,43 @@ impl Script {
 			Self::Display(display) => app.session.set_screen_display(id, Some(display.clone())),
 			Self::Fit => app.session.set_screen_actual(id, false),
 			Self::Actual => app.session.set_screen_actual(id, true),
+			Self::ZoomFit => super::set_zoom(app, id, Zoom::Fit, None),
+			Self::ZoomIn => super::zoom_step(app, id, true),
+			Self::ZoomOut => super::zoom_step(app, id, false),
+			#[expect(clippy::cast_precision_loss, reason = "a percentage")]
+			Self::ZoomTo(percent) => {
+				let scale = (*percent as f32 / 100.0).clamp(super::paint::MIN_SCALE, super::paint::MAX_SCALE);
+				super::set_zoom(app, id, Zoom::Scale(scale), None);
+			},
+			Self::Pan(x, y) => {
+				if let Some(view) = app.stage.screen(id) {
+					let mut scene = view.scene.borrow_mut();
+					if scene.zoom != Zoom::Fit {
+						scene.center = Some(stencil_math::Vec2::new(*x, *y));
+					}
+					drop(scene);
+					app.ui.mark_paint(view.canvas);
+				}
+				app.render();
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Full(on) => {
+				super::set_full(app, id, on.on());
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Grab(on) => {
+				if on.on() {
+					driven(app, id)?;
+				}
+				super::grab(app, id, on.on());
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			Self::Custom(codec, jpeg, kbps) => {
+				let jpeg = u8::try_from((*jpeg).clamp(1, 100)).unwrap_or(100);
+				let bitrate = std::num::NonZeroU32::new(*kbps);
+				app.session.set_screen_quality(id, ScreenQuality::Custom { codec: codec.0, jpeg, bitrate });
+			},
+			Self::Quality(preset) => app.session.set_screen_quality(id, preset.0),
 			Self::Control(control) => {
 				app.session.set_screen_control(id, control.on());
 				app.render();
@@ -137,7 +269,19 @@ impl Script {
 			},
 			Self::Type(text) => send(driven(app, id)?, Request::Text(text.clone())),
 		}
-		if matches!(self, Self::MainDisplay | Self::Display(_) | Self::Fit | Self::Actual) {
+		if matches!(
+			self,
+			Self::MainDisplay
+				| Self::Display(_)
+				| Self::Fit
+				| Self::Actual
+				| Self::ZoomFit
+				| Self::ZoomIn
+				| Self::ZoomOut
+				| Self::ZoomTo(_)
+				| Self::Custom(..)
+				| Self::Quality(_)
+		) {
 			// The host starts over: wait for its next frame.
 			if let Some(view) = app.stage.screen_mut(id) {
 				view.held.sent = Some(web_time::Instant::now());
@@ -224,6 +368,16 @@ mod tests {
 			"screen display synthetic",
 			"screen fit",
 			"screen actual",
+			"screen zoom fit",
+			"screen zoom in",
+			"screen zoom out",
+			"screen zoom 200",
+			"screen pan 640 400",
+			"screen full on",
+			"screen grab off",
+			"screen quality low",
+			"screen quality custom jpeg 40 2000",
+			"screen quality custom lossless 80 0",
 			"screen control off",
 			"screen click 120 64.5",
 			"screen key enter",
@@ -237,5 +391,7 @@ mod tests {
 		let quoted = "screen type \"!\"".parse::<Script>();
 		assert_eq!(quoted, Ok(Script::Type(String::from("!"))));
 		assert!("screen key f13".parse::<Script>().is_err(), "only the keys it names");
+		assert!("screen quality best".parse::<Script>().is_err(), "only the presets it names");
+		assert!("screen quality custom webp 40 0".parse::<Script>().is_err(), "only known codecs");
 	}
 }

@@ -14,12 +14,17 @@
 //! regions that changed into the canvas's image and acknowledges them, so
 //! the host sends the next.
 //!
-//! The toolbar picks the display (from what the host lists), fits the
-//! frame to the block or shows it at actual size (one frame px per device
-//! px, scrolling), switches between control and view only, and says what
-//! is shown (`host · display · frame size`). The canvas letterboxes the
-//! frame and draws the host's pointer: under the local pointer while that
-//! drives it (the local one hidden), else where the host reports it. Cards
+//! The toolbar picks the display (from what the host lists), zooms (fit
+//! to the block, actual size, steps in and out; a pinch zooms at the
+//! pointer, and a zoomed display pans with a drag or the wheel in view
+//! only, with ⌃⌥ held and the wheel while controlling), switches between
+//! control and view only, grabs the pointer, says what is shown (`host ·
+//! display · frame size`), picks the quality frames come at (presets, or
+//! the codec, JPEG quality and bitrate cap one by one, among the codecs the
+//! host lists; applied without reconnecting) and shows the block full
+//! screen. The canvas places the display ([`paint::placement`]) and draws
+//! the host's pointer: under the local pointer while that drives it (the
+//! local one hidden), else where the host reports it. Cards
 //! over it say it is connecting, the host is unreachable, or sharing
 //! failed, with what fixes it (try again; on this Mac, the System Settings
 //! pane that grants the permission); a banner says why input goes nowhere
@@ -38,10 +43,21 @@
 //!
 //! The release chord (`release_screen`: ⌃⌥⎋, PCs Ctrl+Alt+Esc, after
 //! virtual machines' ⌃⌥ and Ctrl+Alt) switches the block to view only,
-//! letting go of everything held on the host: the way out when the host is
-//! this machine, whose pointer and keys come back to the block. Pressed
-//! again right away (its key lifted in between), it turns control back on
-//! and goes to the host instead, as tmux's prefix pressed twice does.
+//! letting go of everything held on the host and of a grabbed pointer: the
+//! way out when the host is this machine, whose pointer and keys come back
+//! to the block. Pressed again right away (its key lifted in between), it
+//! turns control back on and goes to the host instead, as tmux's prefix
+//! pressed twice does.
+//!
+//! Grabbing the pointer ([`input::Grab`]) locks it in the window where the
+//! platform can (macOS, Windows, Linux: hidden, its motion relative) and
+//! moves the host's pointer by that motion, so it reaches every edge of
+//! the host's display; every key goes to the host then, Tern's own chords
+//! too, but the release chord. The window losing focus, the block losing
+//! the keys or control, and the release chord let go.
+//!
+//! Full screen puts the block over the whole window and the window in full
+//! screen; Escape (in view only) or the toolbar's button leaves.
 
 mod input;
 mod paint;
@@ -51,21 +67,19 @@ pub mod world;
 use std::{cell::RefCell, fmt::Write as _, rc::Rc};
 
 use stencil_i18n::tr;
-use stencil_kit::{MenuItem, Segmented, SegmentedHandle, SubmitPolicy, TextArea};
+use stencil_kit::{MenuItem, Slider, SubmitPolicy, TextArea};
 use stencil_math::Vec2;
 use stencil_screen::{
 	Display, Failure, FailureKind, Mirror, Os, Region,
-	proto::{Cursor, Event, Open, Request, SessionEnv},
+	proto::{Codec, Cursor, Event, Open, Quality, Request, SessionEnv},
 };
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event as UiEvent, EventKind, ImageKey, NodeId, Ui,
-	css::{Length, Property as P},
-	gfx, ui,
+	Component, Event as UiEvent, EventKind, ImageKey, NodeId, Ui, gfx, ui,
 };
 use web_time::Instant;
 
-use self::paint::{Scene, Shape};
+use self::paint::{Scene, Shape, Zoom};
 use super::{
 	Tern,
 	commands::Command,
@@ -75,7 +89,7 @@ use super::{
 use crate::{
 	daemon::client::{Client, ScreenSession},
 	session::{
-		Pane, ScreenBlock,
+		Pane, ScreenBlock, ScreenCodec, ScreenQuality,
 		hosts::{self, HostId, HostState},
 	},
 };
@@ -193,10 +207,19 @@ enum Note {
 struct Face {
 	/// The picker's label.
 	display: String,
-	/// Fit or actual size.
-	actual:  bool,
+	/// How large the display shows.
+	zoom:    Zoom,
 	/// Control or view only.
 	control: bool,
+	/// The pointer and keys go to the host now (grabbing may start).
+	drives:  bool,
+	/// The pointer is grabbed.
+	grab:    bool,
+	/// The block covers the window.
+	full:    bool,
+	/// The quality asked for; `None` while the host lists no codecs (an
+	/// older one, or before it says).
+	quality: Option<ScreenQuality>,
 	/// `host · display · frame size`.
 	status:  String,
 	/// The card over the canvas.
@@ -204,10 +227,19 @@ struct Face {
 	/// Why input goes nowhere (the host refuses it), and whether this
 	/// machine's settings can fix it.
 	banner:  Option<(String, bool)>,
-	/// The frame's size at actual size (the canvas's size in the scroller).
-	frame:   Option<[u32; 2]>,
 	/// The release chord's keys (empty when unbound).
 	release: String,
+}
+
+/// What the window did for its screen blocks: the pointer lock and the
+/// full screen it holds for them ([`host_sync`]).
+#[derive(Debug, Default)]
+pub struct WindowHold {
+	/// The pointer is locked for a grab.
+	pub locked:     bool,
+	/// The window went full screen for a block (and leaves it with the
+	/// block).
+	pub fullscreen: bool,
 }
 
 /// One screen block's mounted view and its session.
@@ -220,10 +252,22 @@ pub struct ScreenView {
 	pick:     NodeId,
 	/// Its label.
 	picked:   NodeId,
-	/// Fit or actual size.
-	mode:     SegmentedHandle,
+	/// Zoom out.
+	zoom_out: NodeId,
+	/// The zoom menu, its label the zoom.
+	zoomed:   NodeId,
+	/// Zoom in.
+	zoom_in:  NodeId,
 	/// Control or view only.
 	control:  NodeId,
+	/// Grab the pointer.
+	grabber:  NodeId,
+	/// The quality menu.
+	quality:  NodeId,
+	/// Its label.
+	rated:    NodeId,
+	/// Full screen.
+	fuller:   NodeId,
 	/// Its glyph.
 	glyph:    NodeId,
 	/// Its label.
@@ -275,6 +319,16 @@ pub struct ScreenView {
 	/// When the release chord last switched it to view only, while it may
 	/// still be pressed again to go to the host.
 	released: Option<input::Released>,
+	/// The grabbed pointer, while grabbed.
+	grab:     Option<input::Grab>,
+	/// Where a drag panning the display was last (viewport px).
+	panning:  Option<Vec2>,
+	/// The block covers the window.
+	full:     bool,
+	/// The codecs the host encodes (empty: an older host).
+	codecs:   Vec<Codec>,
+	/// The quality last asked of the host.
+	asked:    Option<Quality>,
 	/// The chrome as last shown.
 	face:     Option<Face>,
 }
@@ -306,6 +360,32 @@ impl ScreenView {
 	fn live(&self, control: bool) -> bool {
 		control && self.link.is_some() && self.phase == Phase::Live
 	}
+
+	/// How large the display shows.
+	fn zoom(&self) -> Zoom {
+		self.scene.borrow().zoom
+	}
+
+	/// Whether the pointer is grabbed.
+	pub const fn grabbed(&self) -> bool {
+		self.grab.is_some()
+	}
+
+	/// Asks the host for `quality` (here: it is this machine) when it lists
+	/// codecs and was asked otherwise.
+	fn ask_quality(&mut self, quality: ScreenQuality, here: bool) {
+		let Some(wanted) = quality.negotiate(here, &self.codecs) else {
+			return;
+		};
+		if self.asked == Some(wanted) {
+			return;
+		}
+		if let Some(link) = &self.link {
+			tracing::debug!(id = self.id, ?wanted, "screen quality asked");
+			link.send(Request::Quality(wanted));
+			self.asked = Some(wanted);
+		}
+	}
 }
 
 /// Mounts screen block `id`'s view into its pane body.
@@ -318,13 +398,33 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 					on:click={move |app: &mut Tern, ev| display_menu(app, id, ev.current)}>
 					<i:monitor/><span ref=picked class="lbl"/><i:chev/>
 				</button>
-				<span ref=modes class="sc-modes"/>
+				<span class="sc-zoom" role="group" aria-label={tr!("widgets.screen.zoom")}>
+					<button ref=zoom_out class="btn sm quiet icon sc-zo" title={tr!("widgets.screen.zoom_out")}
+						aria-label={tr!("widgets.screen.zoom_out")}
+						on:click={move |app: &mut Tern, _| zoom_step(app, id, false)}><i:minus/></button>
+					<button ref=zoomed class="btn sm quiet sc-zl" aria-haspopup="menu"
+						on:click={move |app: &mut Tern, ev| zoom_menu(app, id, ev.current)}/>
+					<button ref=zoom_in class="btn sm quiet icon sc-zi" title={tr!("widgets.screen.zoom_in")}
+						aria-label={tr!("widgets.screen.zoom_in")}
+						on:click={move |app: &mut Tern, _| zoom_step(app, id, true)}><i:plus/></button>
+				</span>
 				<button ref=control class="btn sm quiet sc-ctl" role="switch"
 					on:click={move |app: &mut Tern, _| toggle_control(app, id)}>
 					<span ref=glyph class="sc-ctl-i" aria-hidden="true"/><span ref=said class="lbl"/>
 				</button>
+				<button ref=grabber class="btn sm quiet sc-grab" role="switch"
+					aria-label={tr!("widgets.screen.grab_pointer")}
+					on:click={move |app: &mut Tern, _| toggle_grab(app, id)}>
+					<i:lock/><span class="lbl">{tr!("widgets.screen.grab")}</span>
+				</button>
 				<span class="sc-sp"/>
 				<span ref=status class="sc-status"/>
+				<button ref=quality class="btn sm quiet sc-q" aria-haspopup="menu"
+					on:click={move |app: &mut Tern, ev| quality_menu(app, id, ev.current)}>
+					<i:sliders/><span ref=rated class="lbl"/><i:chev/>
+				</button>
+				<button ref=fuller class="btn sm quiet icon sc-full"
+					on:click={move |app: &mut Tern, _| toggle_full(app, id)}><i:full-screen/></button>
 			</div>
 			<div ref=stage class="sc-stage">
 				<div ref=canvas class="sc-canvas" role="img" aria-label={tr!("widgets.screen.shared_screen")}
@@ -352,26 +452,23 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 	ui.on(input, EventKind::Input, move |app: &mut Tern, ev| input::text(app, id, ev));
 	ui.on(input, EventKind::Blur, move |app: &mut Tern, _| input::blurred(app, id));
 	ui.on(r.canvas, EventKind::PointerCancel, move |app: &mut Tern, _| input::lost(app, id));
-	let mode = Segmented::default()
-		.option("fit", tr!("widgets.screen.fit"))
-		.option("actual", tr!("widgets.screen.actual_size"))
-		.value(if block.actual { "actual" } else { "fit" })
-		.on_change(move |app: &mut Tern, value| {
-			app.session.set_screen_actual(id, value == "actual");
-			app.render();
-		})
-		.mount(ui, r.modes);
-	ui.add_class(mode.root, "mode-seg");
-	ui.set_attr(mode.root, "aria-label", tr!("widgets.screen.size"));
-	let scene = Rc::new(RefCell::new(Scene { actual: block.actual, ..Scene::default() }));
+	ui.on(r.canvas, EventKind::Magnify, move |app: &mut Tern, ev| input::magnify(app, id, ev));
+	let zoom = if block.actual { Zoom::Scale(1.0) } else { Zoom::Fit };
+	let scene = Rc::new(RefCell::new(Scene { zoom, ..Scene::default() }));
 	ui.set_painted(r.canvas, paint::Canvas(Rc::clone(&scene)));
 	ScreenView {
 		id,
 		root: r.root,
 		pick: r.pick,
 		picked: r.picked,
-		mode,
+		zoom_out: r.zoom_out,
+		zoomed: r.zoomed,
+		zoom_in: r.zoom_in,
 		control: r.control,
+		grabber: r.grabber,
+		quality: r.quality,
+		rated: r.rated,
+		fuller: r.fuller,
 		glyph: r.glyph,
 		said: r.said,
 		status: r.status,
@@ -397,6 +494,11 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 		fit_at: f64::NEG_INFINITY,
 		held: input::Held::default(),
 		released: None,
+		grab: None,
+		panning: None,
+		full: false,
+		codecs: Vec::new(),
+		asked: None,
 		face: None,
 	}
 }
@@ -444,6 +546,7 @@ pub fn release_control(app: &mut Tern) {
 	let at = app.ui.now;
 	if let Some(view) = app.stage.screen_mut(id) {
 		input::release(view);
+		view.grab = None;
 		view.released = Some(input::Released { at, lifted: false });
 	}
 	app.render();
@@ -541,11 +644,14 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 		return;
 	};
 	if !shown {
+		view.grab = None;
+		view.full = false;
 		if view.link.take().is_some() {
 			tracing::debug!(id, "screen session closed: hidden");
 			input::forget(ui, view);
 			view.opened = false;
 			view.applied = None;
+			view.asked = None;
 			view.phase = Phase::Connecting;
 		}
 		return;
@@ -593,26 +699,54 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 	}
 	if applied.control && !block.control {
 		input::release(view);
+		view.grab = None;
 	}
 	if applied.actual != block.actual {
-		view.scene.borrow_mut().actual = block.actual;
+		let mut scene = view.scene.borrow_mut();
+		scene.zoom = if block.actual { Zoom::Scale(1.0) } else { Zoom::Fit };
+		scene.center = None;
+		drop(scene);
 		ui.mark_paint(view.canvas);
+	}
+	if applied.quality != block.quality {
+		view.ask_quality(block.quality, here || hosts::on_this_machine(host));
 	}
 	view.applied = Some(block.clone());
 }
 
 /// The [`Open`] block `id` sends, its frames fitting `fit` (device px;
-/// `None`: the display's own size). Frames from another machine may come
-/// lossy (photographic tiles as JPEG); a Linux host on this machine shares
-/// the graphical session this window is in, which a session daemon started
-/// before the compositor does not know.
+/// `None`: the display's own size), at the block's quality (automatic:
+/// frames from another machine may come lossy, photographic tiles as
+/// JPEG); a Linux host on this machine shares the graphical session this
+/// window is in, which a session daemon started before the compositor does
+/// not know.
 fn open_request(id: u64, block: &ScreenBlock, fit: Option<[u32; 2]>) -> Open {
 	let here = hosts::on_this_machine(hosts::host_of(id));
 	Open {
 		display: block.display.clone(),
-		fit:     if block.actual { None } else { fit },
-		lossy:   !here,
+		fit,
+		quality: block.quality.resolve(here),
 		session: (here && cfg!(target_os = "linux")).then(SessionEnv::current),
+	}
+}
+
+/// The frame size a view at `zoom` asks for, its canvas `canvas` device px
+/// and its display `display`: the canvas's when fitted; zoomed out, the
+/// display at that zoom; else the display's own (`None`).
+fn wanted_fit(zoom: Zoom, canvas: Option<[u32; 2]>, display: Option<&Display>) -> Option<[u32; 2]> {
+	match zoom {
+		Zoom::Fit => canvas,
+		Zoom::Scale(s) if s < 1.0 => display.map(|d| {
+			#[expect(
+				clippy::cast_possible_truncation,
+				clippy::cast_sign_loss,
+				clippy::cast_precision_loss,
+				reason = "display px, positive and far below 2^24"
+			)]
+			let px = |v: u32| (v as f32 * s).ceil().max(1.0) as u32;
+			[px(d.width), px(d.height)]
+		}),
+		Zoom::Scale(_) => None,
 	}
 }
 
@@ -647,14 +781,17 @@ pub fn fit(app: &mut Tern) -> bool {
 			continue;
 		};
 		let canvas = canvas_px(ui, view);
+		let zoom = view.zoom();
 		let Some(link) = &view.link else {
 			continue;
 		};
 		if !view.opened {
 			// Fitted frames want the canvas's size first.
-			if block.actual || canvas.is_some() {
-				let fit = canvas.filter(|_| !block.actual);
-				link.send(Request::Open(open_request(id, &block, fit)));
+			if zoom != Zoom::Fit || canvas.is_some() {
+				let fit = wanted_fit(zoom, canvas, view.display.as_ref());
+				let open = open_request(id, &block, fit);
+				view.asked = Some(open.quality);
+				link.send(Request::Open(open));
 				view.opened = true;
 				view.fit = fit;
 				view.fit_at = now;
@@ -662,11 +799,7 @@ pub fn fit(app: &mut Tern) -> bool {
 			}
 			continue;
 		}
-		let want = if block.actual {
-			None
-		} else {
-			canvas.or(view.fit)
-		};
+		let want = wanted_fit(zoom, canvas.or(view.fit), view.display.as_ref());
 		if want == view.fit {
 			continue;
 		}
@@ -685,17 +818,20 @@ pub fn fit(app: &mut Tern) -> bool {
 /// frames' changed regions into each canvas's image (acknowledged, so the
 /// next frames come).
 pub fn poll(app: &mut Tern) {
-	let ids: Vec<(u64, bool)> = app
+	let ids: Vec<(u64, ScreenBlock, bool)> = app
 		.stage
 		.screen_views_ref()
 		.filter(|v| v.link.is_some())
-		.map(|v| (v.id, block_of(app, v.id).control))
+		.map(|v| {
+			let host = hosts::host_of(v.id);
+			(v.id, block_of(app, v.id), hosts::on_this_machine(host) || hosts_here(app, host))
+		})
 		.collect();
 	let mut changed = false;
-	for (id, control) in ids {
+	for (id, block, here) in ids {
 		let Tern { ui, stage, system, .. } = app;
 		if let Some(view) = stage.screen_mut(id) {
-			changed |= receive(ui, system, view, control);
+			changed |= receive(ui, system, view, &block, here);
 		}
 	}
 	if changed {
@@ -703,26 +839,32 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
-/// Takes `view`'s events and frames; whether its chrome may have changed.
+/// Takes `view`'s events and frames (its block `block`, on this machine
+/// when `here`); whether its chrome may have changed.
 fn receive(
 	ui: &mut Ui<Tern>,
 	system: &mut stencil_system::System,
 	view: &mut ScreenView,
-	control: bool,
+	block: &ScreenBlock,
+	here: bool,
 ) -> bool {
+	let control = block.control;
 	let _span = tracing::trace_span!("screen_receive", id = view.id).entered();
 	let Some(link) = &view.link else {
 		return false;
 	};
 	let mut changed = false;
 	let mut failed = false;
+	let mut listed = false;
 	while let Some(event) = link.try_recv() {
 		// The pointer's moves change only the canvas.
 		changed |= !matches!(event, Event::CursorAt { .. });
 		match event {
-			Event::Host { os, displays } => {
+			Event::Host { os, displays, codecs } => {
 				view.os = Some(os);
 				view.displays = displays;
+				view.codecs = codecs;
+				listed = true;
 			},
 			Event::Started { display, width, height } => {
 				tracing::debug!(id = view.id, width, height, "screen sharing started");
@@ -763,9 +905,14 @@ fn receive(
 			},
 		}
 	}
+	if listed {
+		// A host without the codec asked for gets one it has.
+		view.ask_quality(block.quality, here);
+	}
 	if failed {
 		// The session released everything it held.
 		input::forget(ui, view);
+		view.grab = None;
 	}
 	let ScreenView { link, image, scene, canvas, .. } = view;
 	let Some(link) = link.as_ref() else {
@@ -922,14 +1069,38 @@ fn face(app: &Tern, id: u64, block: &ScreenBlock, reach: &Reach) -> Option<Face>
 		});
 	Some(Face {
 		display,
-		actual: block.actual,
+		zoom: view.zoom(),
 		control: block.control,
+		drives: view.live(block.control),
+		grab: view.grabbed(),
+		full: view.full,
+		quality: (!view.codecs.is_empty()).then_some(block.quality),
 		status,
 		note,
 		banner,
-		frame: view.frame.filter(|_| block.actual),
 		release: keymap::shown_label(&Action::Run(Command::ReleaseScreen)),
 	})
+}
+
+/// What the zoom menu and button call `zoom`.
+fn zoom_label(zoom: Zoom) -> String {
+	match zoom {
+		Zoom::Fit => tr!("widgets.screen.fit").into_owned(),
+		Zoom::Scale(s) => format!("{:.0}%", s * 100.0),
+	}
+}
+
+/// What the quality menu and button call `quality`.
+fn quality_label(quality: ScreenQuality) -> String {
+	match quality {
+		ScreenQuality::Auto => tr!("widgets.screen.quality_auto"),
+		ScreenQuality::Lossless => tr!("widgets.screen.quality_lossless"),
+		ScreenQuality::High => tr!("widgets.screen.quality_high"),
+		ScreenQuality::Balanced => tr!("widgets.screen.quality_balanced"),
+		ScreenQuality::Low => tr!("widgets.screen.quality_low"),
+		ScreenQuality::Custom { .. } => tr!("widgets.screen.quality_custom"),
+	}
+	.into_owned()
 }
 
 /// Brings `view`'s chrome to `face`.
@@ -955,11 +1126,53 @@ fn show(ui: &mut Ui<Tern>, view: &mut ScreenView, face: Option<Face>) {
 	);
 	ui.set_text(view.status, &face.status);
 	ui.set_attr(view.status, "title", face.status.clone());
-	if was(|f| f.actual) != Some(face.actual) {
-		view
-			.mode
-			.set_value(ui, if face.actual { "actual" } else { "fit" });
-		ui.toggle_class(view.root, "actual", face.actual);
+	if before.as_ref().map(|f| f.zoom) != Some(face.zoom) {
+		let label = zoom_label(face.zoom);
+		ui.set_text(view.zoomed, &label);
+		let title = tr!("widgets.screen.zoom_value", value = stencil_i18n::Arg::display(&label));
+		ui.set_attr(view.zoomed, "title", title.clone());
+		ui.set_attr(view.zoomed, "aria-label", title);
+		ui.toggle_class(view.root, "zoomed", face.zoom != Zoom::Fit);
+	}
+	if was(|f| f.drives) != Some(face.drives) || was(|f| f.grab) != Some(face.grab) {
+		ui.toggle_class(view.grabber, "dis", !face.drives);
+		ui.set_attr(view.grabber, "aria-disabled", if face.drives { "false" } else { "true" });
+		ui.set_attr(view.grabber, "aria-checked", if face.grab { "true" } else { "false" });
+		let title = if !face.drives {
+			tr!("widgets.screen.grab_needs_control").into_owned()
+		} else if face.release.is_empty() {
+			tr!("widgets.screen.grab_the_pointer").into_owned()
+		} else {
+			tr!(
+				"widgets.screen.grab_the_pointer_until",
+				value = stencil_i18n::Arg::display(&face.release),
+			)
+		};
+		ui.set_attr(view.grabber, "title", title);
+		ui.toggle_class(view.root, "grab", face.grab);
+	}
+	if before.as_ref().map(|f| f.quality) != Some(face.quality) {
+		ui.toggle_class(view.quality, "off", face.quality.is_none());
+		if let Some(quality) = face.quality {
+			let label = quality_label(quality);
+			ui.set_text(view.rated, &label);
+			let title = tr!("widgets.screen.quality_value", value = stencil_i18n::Arg::display(&label));
+			ui.set_attr(view.quality, "title", title.clone());
+			ui.set_attr(view.quality, "aria-label", title);
+		}
+	}
+	if was(|f| f.full) != Some(face.full) {
+		let title = if face.full {
+			tr!("widgets.screen.exit_full_screen")
+		} else {
+			tr!("widgets.screen.full_screen")
+		};
+		ui.set_attr(view.fuller, "title", title.clone());
+		ui.set_attr(view.fuller, "aria-label", title);
+		ui.set_attr(view.fuller, "aria-pressed", if face.full { "true" } else { "false" });
+		ui.clear_children(view.fuller);
+		Component::<Tern>::mount(if face.full { Icon::Minimize } else { Icon::FullScreen }, ui, view.fuller);
+		ui.toggle_class(view.root, "full", face.full);
 	}
 	if was(|f| f.control) != Some(face.control)
 		|| before.as_ref().map(|f| &f.release) != Some(&face.release)
@@ -988,17 +1201,6 @@ fn show(ui: &mut Ui<Tern>, view: &mut ScreenView, face: Option<Face>) {
 		ui.set_attr(view.control, "aria-checked", if face.control { "true" } else { "false" });
 		ui.set_attr(view.control, "aria-label", tr!("widgets.screen.control"));
 		ui.toggle_class(view.root, "ctl", face.control);
-	}
-	if let Some([w, h]) = face.frame {
-		// One frame px per device px.
-		let scale = ui.scale.max(f32::EPSILON);
-		#[expect(clippy::cast_precision_loss, reason = "display sizes are far below 2^24")]
-		let (w, h) = (w as f32 / scale, h as f32 / scale);
-		ui.style(view.canvas).set(P::Width, w).set(P::Height, h);
-	} else {
-		ui.style(view.canvas)
-			.set(P::Width, Length::Percent(100.0))
-			.set(P::Height, Length::Percent(100.0));
 	}
 	if before.as_ref().map(|f| &f.note) != Some(&face.note) {
 		show_note(ui, view, &face.note);
@@ -1185,7 +1387,9 @@ fn retry(app: &mut Tern, id: u64) {
 	if let Some(view) = app.stage.screen_mut(id) {
 		view.phase = Phase::Connecting;
 		if let Some(link) = view.link.as_ref().filter(|_| view.opened) {
-			link.send(Request::Open(open_request(id, &block, view.fit)));
+			let open = open_request(id, &block, view.fit);
+			view.asked = Some(open.quality);
+			link.send(Request::Open(open));
 		}
 	}
 	app.render();
@@ -1221,6 +1425,285 @@ fn toggle_control(app: &mut Tern, id: u64) {
 	let on = block_of(app, id).control;
 	app.session.set_screen_control(id, !on);
 	app.render();
+}
+
+/// The canvas's size (CSS px), the shared display's size and the device
+/// px per CSS px of block `id`'s view.
+fn geometry(app: &Tern, id: u64) -> Option<(stencil_math::Size, [u32; 2], f32)> {
+	let view = app.stage.screen(id)?;
+	let size = app.ui.box_size(view.canvas);
+	Some((size, view.scene.borrow().display, app.ui.scale))
+}
+
+/// Shows block `id`'s display at `zoom`, keeping the display point under
+/// canvas point `at` (CSS px; `None`: the middle) in place. Fit and actual
+/// size are the block's modes (every window follows); other zooms this
+/// window's.
+pub(super) fn set_zoom(app: &mut Tern, id: u64, zoom: Zoom, at: Option<Vec2>) {
+	let Some((size, display, scale)) = geometry(app, id) else {
+		return;
+	};
+	if let Some(view) = app.stage.screen(id) {
+		let mut scene = view.scene.borrow_mut();
+		if let Zoom::Scale(to) = zoom {
+			let at = at.unwrap_or(Vec2::new(size.w / 2.0, size.h / 2.0));
+			scene.center =
+				Some(paint::zoom_at(size, display, scene.zoom, scene.center, scale, to, at));
+		} else {
+			scene.center = None;
+		}
+		scene.zoom = zoom;
+		drop(scene);
+		app.ui.mark_paint(view.canvas);
+	}
+	match zoom {
+		Zoom::Fit => app.session.set_screen_actual(id, false),
+		Zoom::Scale(s) if (s - 1.0).abs() < f32::EPSILON => app.session.set_screen_actual(id, true),
+		Zoom::Scale(_) => {},
+	}
+	app.render();
+}
+
+/// Zooms block `id` one step in or out.
+pub(super) fn zoom_step(app: &mut Tern, id: u64, inward: bool) {
+	let Some((size, display, scale)) = geometry(app, id) else {
+		return;
+	};
+	let Some(zoom) = app.stage.screen(id).map(ScreenView::zoom) else {
+		return;
+	};
+	let fit = paint::fit_scale(size, display, scale);
+	if fit <= 0.0 {
+		return;
+	}
+	set_zoom(app, id, paint::step(zoom, fit, inward), None);
+}
+
+/// The zoom menu under `anchor`: fit, then the usual zooms, the current
+/// one checked.
+fn zoom_menu(app: &mut Tern, id: u64, anchor: NodeId) {
+	let Some(now) = app.stage.screen(id).map(ScreenView::zoom) else {
+		return;
+	};
+	let mut items = vec![
+		MenuItem::new(tr!("widgets.screen.fit_to_block"))
+			.radio(now == Zoom::Fit)
+			.on_click(move |app: &mut Tern| set_zoom(app, id, Zoom::Fit, None)),
+	];
+	for scale in [0.5, 1.0, 1.5, 2.0, 4.0] {
+		let zoom = Zoom::Scale(scale);
+		let label = if (scale - 1.0_f32).abs() < f32::EPSILON {
+			tr!("widgets.screen.actual_size_value", value = stencil_i18n::Arg::display(&zoom_label(zoom)))
+		} else {
+			zoom_label(zoom)
+		};
+		items.push(
+			MenuItem::new(label)
+				.radio(now == zoom)
+				.on_click(move |app: &mut Tern| set_zoom(app, id, zoom, None)),
+		);
+	}
+	items.push(MenuItem::separator());
+	items.push(
+		MenuItem::new(tr!("widgets.screen.zoom_in"))
+			.lead(Icon::ZoomIn)
+			.keep_open()
+			.on_click(move |app: &mut Tern| zoom_step(app, id, true)),
+	);
+	items.push(
+		MenuItem::new(tr!("widgets.screen.zoom_out"))
+			.lead(Icon::ZoomOut)
+			.keep_open()
+			.on_click(move |app: &mut Tern| zoom_step(app, id, false)),
+	);
+	menus::toggle_below(app, anchor, items);
+}
+
+/// Grabs block `id`'s pointer (`on`, while it drives its host) or lets
+/// it go. The host's pointer starts where it was last sent, or in the
+/// display's middle.
+pub fn grab(app: &mut Tern, id: u64, on: bool) {
+	let control = block_of(app, id).control;
+	let Some(view) = app.stage.screen_mut(id) else {
+		return;
+	};
+	if on && view.live(control) {
+		let display = view.scene.borrow().display;
+		tracing::debug!(id, "screen pointer grabbed");
+		view.grab = Some(input::Grab::start(view.held.at, display));
+		app.ui.focus(view.input);
+	} else if view.grab.take().is_some() {
+		tracing::debug!(id, "screen pointer let go");
+	}
+	app.render();
+}
+
+/// Grabs block `id`'s pointer or lets it go.
+fn toggle_grab(app: &mut Tern, id: u64) {
+	let on = app.stage.screen(id).is_some_and(ScreenView::grabbed);
+	grab(app, id, !on);
+}
+
+/// Shows block `id` over the whole window, the window full screen, or
+/// back in its place.
+pub fn set_full(app: &mut Tern, id: u64, on: bool) {
+	if let Some(view) = app.stage.screen_mut(id) {
+		tracing::debug!(id, on, "screen block full screen");
+		view.full = on;
+		app.ui.focus(view.input);
+	}
+	app.render();
+}
+
+/// Shows block `id` full screen or leaves.
+fn toggle_full(app: &mut Tern, id: u64) {
+	let on = app.stage.screen(id).is_some_and(|v| v.full);
+	set_full(app, id, !on);
+}
+
+/// The focused screen block, its pointer and keys driving its host or
+/// not.
+fn focused_id(app: &Tern) -> Option<u64> {
+	app.session.focus_id().filter(|_| focused(app))
+}
+
+/// Full screen for the focused screen block (on or off).
+pub fn toggle_focused_full(app: &mut Tern) {
+	if let Some(id) = focused_id(app) {
+		toggle_full(app, id);
+	}
+}
+
+/// Grabs the focused screen block's pointer or lets it go.
+pub fn toggle_focused_grab(app: &mut Tern) {
+	if let Some(id) = focused_id(app) {
+		toggle_grab(app, id);
+	}
+}
+
+/// Whether the focused screen block drives its host (its pointer may be
+/// grabbed).
+pub fn drives(app: &Tern) -> bool {
+	focused_id(app).is_some_and(|id| {
+		let control = block_of(app, id).control;
+		app.stage.screen(id).is_some_and(|v| v.live(control))
+	})
+}
+
+/// The quality rows for block `id` at `quality` (`here`: its host is this
+/// machine; `codecs`: those its host lists): the presets the codecs allow,
+/// then the codec, JPEG quality and bitrate cap one by one (Custom).
+fn quality_items(id: u64, quality: ScreenQuality, here: bool, codecs: &[Codec]) -> Vec<MenuItem<Tern>> {
+	let mut items: Vec<MenuItem<Tern>> = ScreenQuality::PRESETS
+		.into_iter()
+		.filter(|p| codecs.contains(&p.resolve(here).codec))
+		.map(|preset| {
+			MenuItem::new(quality_label(preset))
+				.detail(quality_detail(preset.resolve(here)))
+				.radio(quality == preset)
+				.on_click(move |app: &mut Tern| {
+					app.session.set_screen_quality(id, preset);
+					app.render();
+				})
+		})
+		.collect();
+	items.push(MenuItem::section(tr!("widgets.screen.quality_custom")));
+	let ScreenQuality::Custom { codec, jpeg, bitrate } = quality.custom(here) else {
+		return items;
+	};
+	let custom = matches!(quality, ScreenQuality::Custom { .. });
+	for (choice, label) in [
+		(ScreenCodec::Lossless, tr!("widgets.screen.codec_lossless")),
+		(ScreenCodec::Jpeg, tr!("widgets.screen.codec_jpeg")),
+	] {
+		if !codecs.contains(&choice.codec()) {
+			continue;
+		}
+		items.push(MenuItem::new(label).radio(custom && codec == choice).on_click(
+			move |app: &mut Tern| customize(app, id, here, |c, _, _| *c = choice),
+		));
+	}
+	if codecs.contains(&Codec::Jpeg) {
+		let at = JPEG_STEPS.iter().rposition(|&q| q <= jpeg).unwrap_or(0);
+		let slider = Slider::new(
+			tr!("widgets.screen.jpeg_quality"),
+			JPEG_STEPS.iter().map(u8::to_string).collect(),
+		)
+		.value(at)
+		.disabled(codec != ScreenCodec::Jpeg)
+		.on_commit(move |app: &mut Tern, &i| {
+			let q = JPEG_STEPS[i.min(JPEG_STEPS.len() - 1)];
+			customize(app, id, here, |_, jpeg, _| *jpeg = q);
+		});
+		items.push(MenuItem::row(tr!("widgets.screen.jpeg_quality"), slider).lead(Icon::Image));
+	}
+	let kbps = bitrate.map_or(0, std::num::NonZeroU32::get);
+	let at = BITRATE_STEPS.iter().rposition(|&s| s <= kbps).unwrap_or(0);
+	let slider = Slider::new(
+		tr!("widgets.screen.bitrate"),
+		BITRATE_STEPS.iter().map(|&kbps| bitrate_text(kbps)).collect(),
+	)
+	.value(at)
+	.on_commit(move |app: &mut Tern, &i| {
+		let cap = std::num::NonZeroU32::new(BITRATE_STEPS[i.min(BITRATE_STEPS.len() - 1)]);
+		customize(app, id, here, |_, _, bitrate| *bitrate = cap);
+	});
+	items.push(MenuItem::row(tr!("widgets.screen.bitrate"), slider).lead(Icon::Gauge));
+	items
+}
+
+/// Changes one part of block `id`'s custom quality with `change` (the
+/// codec, JPEG quality or bitrate cap), starting from what it asks now
+/// (`here`: its host is this machine).
+fn customize(
+	app: &mut Tern,
+	id: u64,
+	here: bool,
+	change: impl FnOnce(&mut ScreenCodec, &mut u8, &mut Option<std::num::NonZeroU32>),
+) {
+	let ScreenQuality::Custom { mut codec, mut jpeg, mut bitrate } =
+		block_of(app, id).quality.custom(here)
+	else {
+		return;
+	};
+	change(&mut codec, &mut jpeg, &mut bitrate);
+	app.session.set_screen_quality(id, ScreenQuality::Custom { codec, jpeg, bitrate });
+	app.render();
+}
+
+/// The JPEG qualities the Custom slider goes through.
+const JPEG_STEPS: [u8; 10] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
+/// The bitrate caps (kbit/s) the Custom slider goes through; 0: no cap.
+const BITRATE_STEPS: [u32; 11] = [0, 500, 1_000, 2_000, 4_000, 8_000, 12_000, 20_000, 30_000, 50_000, 100_000];
+
+/// A bitrate cap's text: `4 Mbit/s`, `500 kbit/s`, or none.
+fn bitrate_text(kbps: u32) -> String {
+	match kbps {
+		0 => tr!("widgets.screen.no_cap").into_owned(),
+		k if k % 1_000 == 0 => tr!("widgets.screen.mbps", value = stencil_i18n::Arg::from(k / 1_000)),
+		k => tr!("widgets.screen.kbps", value = stencil_i18n::Arg::from(k)),
+	}
+}
+
+/// What a quality asks, for its menu row: codec, JPEG quality, cap.
+fn quality_detail(q: Quality) -> String {
+	let codec = match q.codec {
+		Codec::Lossless => tr!("widgets.screen.codec_lossless").into_owned(),
+		Codec::Jpeg => format!("{} {}", tr!("widgets.screen.codec_jpeg"), q.jpeg),
+	};
+	let cap = bitrate_text(q.bitrate.map_or(0, std::num::NonZeroU32::get));
+	format!("{codec} · {cap}")
+}
+
+/// The quality menu under `anchor`.
+fn quality_menu(app: &mut Tern, id: u64, anchor: NodeId) {
+	let Some(view) = app.stage.screen(id) else {
+		return;
+	};
+	let host = hosts::host_of(id);
+	let here = hosts::on_this_machine(host) || hosts_here(app, host);
+	let items = quality_items(id, block_of(app, id).quality, here, &view.codecs);
+	menus::toggle_below(app, anchor, items);
 }
 
 /// The display menu under `anchor`: the host's displays, the shared one
@@ -1269,12 +1752,40 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	} else {
 		(tr!("widgets.screen.control"), true)
 	};
+	let view = app.stage.screen(id);
+	let full = view.is_some_and(|v| v.full);
+	let grabbed = view.is_some_and(ScreenView::grabbed);
+	let drives = view.is_some_and(|v| v.live(block.control));
 	let mut toggle = MenuItem::new(mode)
 		.lead(if control { Icon::Cursor } else { Icon::Eye })
 		.on_click(move |app: &mut Tern| {
 			app.session.set_screen_control(id, control);
 			app.render();
 		});
+	let chord = |command: Command| keymap::shown_label(&Action::Run(command));
+	let full_item = MenuItem::new(if full {
+		tr!("widgets.screen.exit_full_screen")
+	} else {
+		tr!("widgets.screen.full_screen")
+	})
+	.lead(if full { Icon::Minimize } else { Icon::FullScreen })
+	.keys(&chord(Command::ScreenFullScreen))
+	.on_click(move |app: &mut Tern| set_full(app, id, !full));
+	let grab_item = MenuItem::new(tr!("widgets.screen.grab_pointer"))
+		.lead(Icon::Lock)
+		.checked(grabbed)
+		.disabled(!drives)
+		.keys(&chord(Command::ScreenGrab))
+		.on_click(move |app: &mut Tern| grab(app, id, !grabbed));
+	let quality = view.filter(|v| !v.codecs.is_empty()).map(|v| {
+		let host = hosts::host_of(id);
+		let here = hosts::on_this_machine(host) || hosts_here(app, host);
+		MenuItem::submenu(
+			tr!("widgets.screen.quality"),
+			quality_items(id, block.quality, here, &v.codecs),
+		)
+		.lead(Icon::Sliders)
+	});
 	// The release chord switches to view only from the keyboard.
 	if !control {
 		let keys = keymap::shown_caps(&Action::Run(Command::ReleaseScreen));
@@ -1282,19 +1793,97 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 			toggle = toggle.sub(crate::view::menus::chord(&keys));
 		}
 	}
-	vec![
+	let mut items = vec![
 		MenuItem::new(size)
 			.lead(if actual { Icon::Expand } else { Icon::Shrink })
 			.on_click(move |app: &mut Tern| {
-				app.session.set_screen_actual(id, actual);
-				app.render();
+				set_zoom(app, id, if actual { Zoom::Scale(1.0) } else { Zoom::Fit }, None);
 			}),
+		MenuItem::new(tr!("widgets.screen.zoom_in"))
+			.lead(Icon::ZoomIn)
+			.on_click(move |app: &mut Tern| zoom_step(app, id, true)),
+		MenuItem::new(tr!("widgets.screen.zoom_out"))
+			.lead(Icon::ZoomOut)
+			.on_click(move |app: &mut Tern| zoom_step(app, id, false)),
+		full_item,
 		toggle,
+		grab_item,
+	];
+	items.extend(quality);
+	items.push(
 		MenuItem::new(tr!("widgets.screen.reconnect"))
 			.lead(Icon::Repeat)
 			.on_click(move |app: &mut Tern| reconnect(app, id)),
-		MenuItem::separator(),
-	]
+	);
+	items.push(MenuItem::separator());
+	items
+}
+
+/// Whether a grabbed pointer holds the window's pointer events: a block's
+/// pointer is grabbed.
+pub fn grabbing(app: &Tern) -> bool {
+	app.stage.screen_views_ref().any(ScreenView::grabbed)
+}
+
+/// The grabbed block's id.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn grabbed_id(app: &Tern) -> Option<u64> {
+	app.stage.screen_views_ref().find(|v| v.grabbed()).map(|v| v.id)
+}
+
+/// A pointer event of the window while the pointer is locked for a grab:
+/// motion moves the host's pointer, presses, releases and scrolls go to
+/// the host where it is; whether it was the grab's. The lock ending lets
+/// go of the grab.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[expect(clippy::cast_possible_truncation, reason = "pointer travel in points")]
+pub fn locked_event(app: &mut Tern, event: &stencil_platform::Event) -> bool {
+	use stencil_platform::Event as E;
+	if matches!(event, E::PointerUnlocked) {
+		app.screen_hold.locked = false;
+		if let Some(id) = grabbed_id(app) {
+			grab(app, id, false);
+		}
+		return true;
+	}
+	if !app.screen_hold.locked {
+		return false;
+	}
+	let Some(id) = grabbed_id(app) else {
+		return false;
+	};
+	match event {
+		E::PointerDelta { dx, dy, mods } => {
+			input::grab_motion(app, id, Vec2::new(*dx as f32, *dy as f32), *mods);
+		},
+		E::PointerMove { .. } => {},
+		E::PointerDown { button, mods, .. } => input::grab_button(app, id, *button, true, *mods),
+		E::PointerUp { button, mods, .. } => input::grab_button(app, id, *button, false, *mods),
+		E::Scroll { dx, dy, precise, mods, .. } => {
+			input::grab_wheel(app, id, Vec2::new(*dx as f32, *dy as f32), *precise, *mods);
+		},
+		_ => return false,
+	}
+	true
+}
+
+/// Brings the window to what its screen blocks want: the pointer locked
+/// while one grabs it, full screen while one covers the window (left
+/// again with it, unless the window was full screen before).
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub fn host_sync(app: &mut Tern, host: &mut stencil_platform::Host) {
+	let lock = grabbing(app) && app.session.window_focused;
+	if app.screen_hold.locked != lock {
+		app.screen_hold.locked = lock;
+		host.set_pointer_lock(lock);
+	}
+	let full = app.stage.screen_views_ref().any(|v| v.full);
+	if full && !app.screen_hold.fullscreen && !host.is_fullscreen() {
+		app.screen_hold.fullscreen = true;
+		host.toggle_fullscreen();
+	} else if !full && std::mem::take(&mut app.screen_hold.fullscreen) && host.is_fullscreen() {
+		host.toggle_fullscreen();
+	}
 }
 
 /// Copy with screen block `id` focused: the host's copy chord (what it
@@ -1334,6 +1923,7 @@ pub fn paste(app: &mut Tern, text: &str) -> bool {
 pub fn window_blurred(app: &mut Tern) {
 	for view in app.stage.screen_views() {
 		input::release(view);
+		view.grab = None;
 	}
 }
 
@@ -1384,6 +1974,20 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"chosen": block.display,
 				"actual": block.actual,
 				"control": block.control,
+				"zoom": match v.zoom() {
+					Zoom::Fit => serde_json::Value::from("fit"),
+					Zoom::Scale(s) => serde_json::Value::from(f64::from(s)),
+				},
+				"center": v.scene.borrow().center.map(|c| [c.x, c.y]),
+				"grab": v.grab.map(|g| [g.at.x, g.at.y]),
+				"full": v.full,
+				"quality": serde_json::to_value(block.quality).unwrap_or_default(),
+				"asked": v.asked.map(|q| serde_json::json!({
+					"codec": format!("{:?}", q.codec),
+					"jpeg": q.jpeg,
+					"kbps": q.bitrate.map(std::num::NonZeroU32::get),
+				})),
+				"codecs": v.codecs.iter().map(|c| format!("{c:?}")).collect::<Vec<_>>(),
 				"frame": v.frame,
 				"fit": v.fit,
 				"frames": v.frames,

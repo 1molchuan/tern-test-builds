@@ -60,10 +60,18 @@ use wayland_protocols::{
 			zwp_idle_inhibit_manager_v1::ZwpIdleInhibitManagerV1,
 			zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1,
 		},
+		pointer_constraints::zv1::client::{
+			zwp_locked_pointer_v1::{self, ZwpLockedPointerV1},
+			zwp_pointer_constraints_v1::ZwpPointerConstraintsV1,
+		},
 		pointer_gestures::zv1::client::{
 			zwp_pointer_gesture_pinch_v1::{self, ZwpPointerGesturePinchV1},
 			zwp_pointer_gesture_swipe_v1::{self, ZwpPointerGestureSwipeV1},
 			zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
+		},
+		relative_pointer::zv1::client::{
+			zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
+			zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
 		},
 		text_input::zv3::client::{
 			zwp_text_input_manager_v3::ZwpTextInputManagerV3,
@@ -162,6 +170,8 @@ delegate_noop!(State: ZwpIdleInhibitManagerV1);
 delegate_noop!(State: ZwpIdleInhibitorV1);
 delegate_noop!(State: XdgActivationV1);
 delegate_noop!(State: ZwpPointerGesturesV1);
+delegate_noop!(State: ZwpPointerConstraintsV1);
+delegate_noop!(State: ZwpRelativePointerManagerV1);
 delegate_noop!(State: XdgSystemBellV1);
 delegate_noop!(State: ignore XdgToplevelIconManagerV1);
 delegate_noop!(State: XdgToplevelIconV1);
@@ -584,6 +594,9 @@ impl Dispatch<WlSeat, ()> for State {
 					*seat.pinch.borrow_mut() = Some(gestures.get_pinch_gesture(&pointer, qh, ()));
 					*seat.swipe.borrow_mut() = Some(gestures.get_swipe_gesture(&pointer, qh, ()));
 				}
+				if let Some(manager) = &globals.relative {
+					*seat.relative.borrow_mut() = Some(manager.get_relative_pointer(&pointer, qh, ()));
+				}
 				*seat.pointer.borrow_mut() = Some(pointer);
 			} else {
 				if let Some(shape) = seat.shape.borrow_mut().take() {
@@ -594,6 +607,12 @@ impl Dispatch<WlSeat, ()> for State {
 				}
 				if let Some(swipe) = seat.swipe.borrow_mut().take() {
 					swipe.destroy();
+				}
+				if let Some(relative) = seat.relative.borrow_mut().take() {
+					relative.destroy();
+				}
+				if let Some(lock) = seat.lock.borrow_mut().take() {
+					lock.destroy();
 				}
 				if let Some(pointer) = seat.pointer.borrow_mut().take() {
 					pointer.release();
@@ -1049,6 +1068,53 @@ impl Dispatch<ZwpPointerGesturePinchV1, ()> for State {
 				win.pinch(phase, 1.0, 0.0);
 			},
 			_ => {},
+		}
+	}
+}
+
+impl Dispatch<ZwpRelativePointerV1, ()> for State {
+	fn event(
+		state: &mut Self,
+		_: &ZwpRelativePointerV1,
+		event: zwp_relative_pointer_v1::Event,
+		(): &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		// Only while locked: otherwise the pointer's own motion counts.
+		if state.wl.seat.lock.borrow().is_none() {
+			return;
+		}
+		if let zwp_relative_pointer_v1::Event::RelativeMotion { dx, dy, .. } = event
+			&& let Some(win) = state.pointer_window()
+		{
+			win.pointer_delta(dx, dy);
+		}
+	}
+}
+
+impl Dispatch<ZwpLockedPointerV1, ()> for State {
+	fn event(
+		state: &mut Self,
+		_: &ZwpLockedPointerV1,
+		event: zwp_locked_pointer_v1::Event,
+		(): &(),
+		_: &Connection,
+		_: &QueueHandle<Self>,
+	) {
+		// A one-shot lock ends for good (focus moved away).
+		if !matches!(event, zwp_locked_pointer_v1::Event::Unlocked) {
+			return;
+		}
+		if let Some(lock) = state.wl.seat.lock.borrow_mut().take() {
+			lock.destroy();
+		}
+		let focused = state.shared.seat.keyboard_focus.get();
+		if let Some(win) = state
+			.pointer_window()
+			.or_else(|| focused.and_then(|id| state.window(id)))
+		{
+			win.pointer_unlocked();
 		}
 	}
 }

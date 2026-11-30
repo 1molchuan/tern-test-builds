@@ -464,6 +464,17 @@ impl Host {
 		NSCursor::setHiddenUntilMouseMoves(true);
 	}
 
+	/// Locks the pointer to the window (`on`): it hides and stays where it
+	/// is, and the mouse's moves arrive as
+	/// [`Event::PointerDelta`](crate::Event::PointerDelta) instead of
+	/// [`Event::PointerMove`](crate::Event::PointerMove), for an app that
+	/// drives something with relative motion (a remote screen, a game).
+	/// `false` frees it. The window losing key frees it too
+	/// ([`Event::PointerUnlocked`](crate::Event::PointerUnlocked)).
+	pub fn set_pointer_lock(&mut self, on: bool) {
+		self.view.set_pointer_lock(on);
+	}
+
 	/// Starts a native window drag. Only effective while handling
 	/// [`Event::PointerDown`](crate::Event::PointerDown); runs after the
 	/// callback returns.

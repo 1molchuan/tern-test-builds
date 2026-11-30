@@ -843,7 +843,6 @@ screen_recording_is_off_for_tern = "Programai „Tern“ neleidžiama įrašyti 
 screen_sharing_stopped = "Ekrano bendrinimas sustabdytas"
 shared_screen = "Bendrinamas ekranas"
 show_the_main_display = "Rodyti pagrindinį ekraną"
-size = "Dydis"
 tern_can_t_control_this_screen = "„Tern“ negali valdyti šio ekrano"
 the_display_went_away = "Ekranas atjungtas"
 the_screen_shows_once_its_first_frame_arrives = "Ekranas bus rodomas gavus pirmąjį kadrą."
