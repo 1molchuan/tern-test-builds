@@ -198,6 +198,13 @@ fn escape_closes_a_canvas_glimpse() {
 	deliver(&mut app);
 	assert_eq!(app.session.glimpse().map(|g| g.pane), Some(pane), "the canvas is a glimpse");
 	assert_eq!(app.session.focus_id(), Some(pane), "the glimpse has the keys");
+	let owner = app.session.glimpse().expect("glimpse").owner;
+	let Tern { ui, stage, .. } = &mut app;
+	assert!(stage.grid_mut(pane).is_some_and(|g| g.focused(ui)), "its grid reads the keys");
+	assert!(
+		stage.grid_mut(owner).is_some_and(|g| !g.focused(ui)),
+		"the pane behind reads none, so Esc cannot reach its program"
+	);
 	Ui::handle_input(&mut app, InputEvent::KeyDown {
 		key:      Key::Escape,
 		mods:     Modifiers::default(),
@@ -206,6 +213,7 @@ fn escape_closes_a_canvas_glimpse() {
 	});
 	deliver(&mut app);
 	assert!(app.session.glimpse().is_none(), "Esc closed the glimpse");
+	assert_eq!(app.session.focus_id(), Some(owner), "the keys went back to the pane behind");
 }
 
 #[test]
