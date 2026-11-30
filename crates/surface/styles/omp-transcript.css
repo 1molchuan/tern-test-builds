@@ -1260,8 +1260,8 @@
 		transform: translateY(-115%) scale(0.96);
 	}
 }
-/* media on top, edge to edge: a photo covers it, a drawing (svg, a diagram) fits on a quiet
-   ground */
+/* media on top, edge to edge: a photo covers it, a portrait one (a phone screen) and a drawing
+   (svg, a diagram) fit whole on a quiet ground */
 .sf-col[data-role='omp.swipe.media'] {
 	flex: 1 1 0;
 	min-height: 0;
@@ -1282,6 +1282,9 @@
 		border-radius: 0;
 		box-shadow: none;
 		object-fit: cover;
+	}
+	> .sf-image.portrait > .sf-img-frame {
+		object-fit: contain;
 	}
 	> .sf-image > svg {
 		width: 100%;
