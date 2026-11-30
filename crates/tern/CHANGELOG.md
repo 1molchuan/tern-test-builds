@@ -94,6 +94,7 @@ versions (`src/changelog.rs`).
 - Scrolling a long draft in omp's composer with the mouse or trackpad no longer stops where the text cursor leaves the view
 - Inline code in a table of an agent's reply no longer spills over the next column: the column widens to fit its longest word
 - The rest of a word omp suggests in its composer no longer moves along with the cursor while you select text
+- The usage line under an agent's last answer no longer draws over the answer's own footer when you hover the answer: it shows on the line below
 
 ## 0.9.39
 

@@ -128,6 +128,14 @@
 	/* the way out: a plain fade, half the arrival, after the linger */
 	transition: opacity 0.1s var(--ease) 0.5s;
 }
+/* the last request's line under an answer that carries its own turn footer would share that
+   footer's corner: it lays out in its block (one footer line of room under the answer) and
+   shows one line lower, under the footer */
+.sf-main > .sf:has(> [data-role='omp.turn.usage']) + .sf-col > [data-role='omp.usage.turn'] {
+	position: relative;
+	top: 0;
+	transform: translateY(100%);
+}
 :is([data-role='omp.turn.usage'], [data-role='omp.user.tools'], [data-role='omp.usage.turn']) > * {
 	pointer-events: none;
 }
