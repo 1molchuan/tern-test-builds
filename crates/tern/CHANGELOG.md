@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.40
+
 ### Added
 
 - **Interface languages**: Tern speaks 43 languages, following your system or the one you pick in Settings › General › Language, and switches without a restart
