@@ -4,8 +4,8 @@ use std::path::Path;
 
 use stencil_color::Rgb8;
 use stencil_text::{
-	BoxAlign, Direction, EllipsisAt, EmojiVariant, Family, Fit, FitLines, FitMode, FontSmoothing,
-	FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextSnap, TextStyle,
+	BoxAlign, Direction, EllipsisAt, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem,
+	GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextSnap, TextStyle,
 	TextTransform, WhiteSpace, Wrap, layout, layout_shaped, shape,
 };
 
@@ -426,6 +426,8 @@ fn variation_selectors_pick_emoji_or_text_faces_through_the_platform_cascade() {
 #[cfg(any(coretext, dwrite))]
 #[test]
 fn font_variant_emoji_picks_the_presentation_unless_a_selector_does() {
+	use stencil_text::EmojiVariant;
+
 	let mut fonts = fonts();
 	for (string, variant, color) in [
 		("\u{26A1}", EmojiVariant::Normal, true),

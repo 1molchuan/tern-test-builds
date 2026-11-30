@@ -837,7 +837,7 @@ mod tests {
 		assert_eq!(session_bus(&named), "unix:path=/tmp/bus-7");
 		// Without an address: the bus the user manager keeps in the
 		// session's runtime directory.
-		let bare: SessionEnv = [("XDG_RUNTIME_DIR", "/run/user/7")].into_iter().collect();
+		let bare: SessionEnv = std::iter::once(("XDG_RUNTIME_DIR", "/run/user/7")).collect();
 		assert_eq!(session_bus(&bare), "unix:path=/run/user/7/bus");
 	}
 
