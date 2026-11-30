@@ -693,17 +693,23 @@ impl Document {
 			},
 		};
 		// An update the platform could not apply would panic its adapter:
-		// replace its whole tree instead.
-		let update = match update {
-			Some(update) if update.tree.is_none() && !cache.applies(&update) => {
-				tracing::warn!(
-					nodes = update.nodes.len(),
-					"accessibility update lists children the platform lacks: sending the whole tree"
-				);
-				cache.scan(self);
-				build::update(self, title, &mut cache, true, true)
-			},
-			update => update,
+		// replace its whole tree instead, naming the children it lacked (the
+		// walk lost track of them: a bug to find, not a state to live with).
+		let dangling = match &update {
+			Some(update) if update.tree.is_none() => cache.dangling(update),
+			_ => Vec::new(),
+		};
+		let update = if dangling.is_empty() {
+			update
+		} else {
+			tracing::error!(
+				count = dangling.len(),
+				first = ?&dangling[..dangling.len().min(8)],
+				nodes = update.as_ref().map_or(0, |update| update.nodes.len()),
+				"accessibility update lists children the platform lacks: sending the whole tree"
+			);
+			cache.scan(self);
+			build::update(self, title, &mut cache, true, true)
 		};
 		record.clear();
 		let focus = self.focused();

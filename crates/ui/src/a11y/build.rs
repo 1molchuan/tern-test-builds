@@ -720,15 +720,18 @@ impl Cache {
 		}
 	}
 
-	/// Whether the platform can apply incremental `update`: every child its
-	/// nodes list is sent with it or held by the platform already.
-	pub(super) fn applies(&self, update: &TreeUpdate) -> bool {
+	/// The children incremental `update`'s nodes list that are neither sent
+	/// with it nor held by the platform already: empty for an update the
+	/// platform can apply (its adapter panics on any of them).
+	pub(super) fn dangling(&self, update: &TreeUpdate) -> Vec<AkId> {
 		let sent: HashSet<AkId> = update.nodes.iter().map(|(id, _)| *id).collect();
 		update
 			.nodes
 			.iter()
 			.flat_map(|(_, node)| node.children())
-			.all(|&child| sent.contains(&child) || !is_node(child) || self.live(child))
+			.copied()
+			.filter(|&child| !sent.contains(&child) && is_node(child) && !self.live(child))
+			.collect()
 	}
 
 	/// Marks what the `record`ed changes affect.
@@ -2979,6 +2982,37 @@ mod update_tests {
 			"no node lists the removed row"
 		);
 		platform.update_and_process_changes(shown, &mut Quiet);
+		assert_eq!(held(&platform), fresh(&app));
+	}
+
+	#[test]
+	fn an_update_listing_a_child_the_platform_lacks_becomes_the_whole_tree() {
+		let (mut app, main, rows) = app(3);
+		app.ui.update(0.0);
+		let first = app
+			.ui
+			.accessibility_update(Some("T"), false)
+			.expect("first tree");
+		let mut platform = Tree::new(first, true);
+
+		// The walk loses track of a row the platform holds (as stale outputs
+		// once did): the next update lists it without sending it.
+		let (lost, _) = rows[0];
+		app.ui
+			.a11y
+			.cache
+			.entries
+			.get_mut(&lost)
+			.expect("row entry")
+			.live = false;
+		row(&mut app.ui, main, "joined");
+		app.ui.update(0.0);
+		let update = app
+			.ui
+			.accessibility_update(Some("T"), false)
+			.expect("row joined");
+		assert!(update.tree.is_some(), "the whole tree replaces an update the platform lacks");
+		platform.update_and_process_changes(update, &mut Quiet);
 		assert_eq!(held(&platform), fresh(&app));
 	}
 
