@@ -85,6 +85,7 @@ versions (`src/changelog.rs`).
 - Git blocks open in repositories that keep files in Git LFS (or use hooks and credential helpers from Homebrew) when Tern starts from the Dock, instead of failing with "git-lfs: command not found"
 - Clicking a tab switches to it even when the mouse moves a little during the click, instead of picking the tab up to move it
 - Connections to a computer over Tailscale keep their packets small enough for it even when the other device runs an older Tern
+- In zsh, Enter runs commands again when fast-syntax-highlighting or zsh-syntax-highlighting loads after the first prompt (zinit's `wait`), instead of failing with "No such widget `._tern_ask_orig'"
 
 #### omp & agent chats
 

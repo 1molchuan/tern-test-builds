@@ -25,6 +25,11 @@
 # startup files have bound them (zsh-autosuggestions, zsh-syntax-highlighting,
 # fast-syntax-highlighting), so that ours come after theirs: every other line
 # goes to the accept-line it had and keeps the highlighting it had.
+#
+# What ran there before is called as its function, or by the built-in's dot
+# name, never through a widget of ours: a highlighter loaded later (zinit's
+# `wait`) wraps every widget it finds, and a copy of a built-in it calls by
+# that copy's dot name, which zsh has not got (`No such widget`).
 
 [[ -o interactive && -n ${TERN_EXE-} ]] || 'builtin' 'return' 0
 
@@ -77,7 +82,7 @@ _tern_ask_accept() {
 	'builtin' 'emulate' -L zsh -o extended_glob -o no_aliases
 	# A continuation line (a heredoc's, a quote's) is part of a command.
 	if [[ -n $PREBUFFER || $BUFFER != [[:space:]]#'?'* ]]; then
-		'builtin' 'zle' _tern_ask_orig -- "$@"
+		_tern_ask_orig "$@"
 		'builtin' 'return'
 	fi
 	'builtin' 'typeset' -g _tern_ask_line=$BUFFER
@@ -112,7 +117,7 @@ _tern_ask_preexec() {
 	'builtin' 'typeset' -g _tern_ask_last=$1
 }
 
-# Runs widget $2 after the ZLE hook $1 (`line-finish`), after whatever runs
+# Runs function $2 after the ZLE hook $1 (`line-finish`), after whatever runs
 # there now. Through add-zle-hook-widget where its dispatcher runs the hook,
 # or none does; around the widget a plugin put there in its place
 # (fast-syntax-highlighting wraps zle-line-finish), as add-zle-hook-widget
@@ -124,8 +129,7 @@ _tern_ask_hook() {
 			'builtin' 'zle' -N $2
 			add-zle-hook-widget $1 $2 2>/dev/null;;
 		*)
-			'builtin' 'zle' -A zle-$1 _tern_ask_orig_$1
-			'builtin' 'eval' "_tern_ask_wrap_$1() { 'builtin' 'zle' _tern_ask_orig_$1 -- \"\$@\"; $2 }"
+			'builtin' 'eval' "_tern_ask_wrap_$1() { ${(q)${widgets[zle-$1]#user:}} \"\$@\"; $2 }"
 			'builtin' 'zle' -N zle-$1 _tern_ask_wrap_$1;;
 	esac
 }
@@ -136,7 +140,11 @@ _tern_ask_install() {
 	'builtin' 'emulate' -L zsh -o no_aliases
 	precmd_functions=(${precmd_functions:#_tern_ask_install})
 	'builtin' 'unfunction' _tern_ask_install
-	'builtin' 'zle' -A accept-line _tern_ask_orig
+	if [[ ${widgets[accept-line]-} == user:* ]]; then
+		functions[_tern_ask_orig]="${(q)${widgets[accept-line]#user:}} \"\$@\""
+	else
+		_tern_ask_orig() { 'builtin' 'zle' .accept-line -- "$@" }
+	fi
 	'builtin' 'zle' -N accept-line _tern_ask_accept
 	'builtin' 'autoload' -Uz add-zle-hook-widget
 	_tern_ask_hook line-pre-redraw _tern_ask_redraw

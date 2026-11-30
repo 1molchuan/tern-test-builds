@@ -1650,10 +1650,18 @@ mod tests {
 		fs::write(home.join(".zshenv"), format!("export TERN_EXE='{}'\n", stub.display()))
 			.expect("write .zshenv");
 		fs::write(home.join(".zshrc"), "").expect("write .zshrc");
-		// The question has a quote and a glob: zsh must parse and run none of
-		// it. Enter on the next prompt runs the command handed back.
-		let input = "false\n? what's in *.rs\n\nfc -ln 1 | sed 's/^/H:/'\nexit\n";
-		let output = run_shell("/bin/zsh", &[], &home, &home, &integration, input, "enabled");
+		// After the first prompt, as zinit's `wait` loads it, a highlighter
+		// wraps every built-in widget to call it by its dot name, as
+		// zsh-syntax-highlighting and fast-syntax-highlighting do: Enter must
+		// still run each line. The question has a quote and a glob: zsh must
+		// parse and run none of it. Enter on the next prompt runs the command
+		// handed back.
+		let wrap = "for w in ${(k)widgets}; do [[ $widgets[$w] == builtin && $w != .* ]] || \
+		            continue; eval \"_hl_$w() { zle .$w -- \\\"\\$@\\\" }\"; zle -N $w _hl_$w; \
+		            done\n";
+		let input = format!("{wrap}false\n? what's in *.rs\n\nfc -ln 1 | sed 's/^/H:/'\nexit\n");
+		let output = run_shell("/bin/zsh", &[], &home, &home, &integration, &input, "enabled");
+		assert!(!output.contains("No such widget"), "Enter lost its widget:\n{output:?}");
 		assert_eq!(
 			asked(&home),
 			[["ask", "--shell", "zsh", "--status", "1", "--last", "false", "--", " what's in *.rs"]],
