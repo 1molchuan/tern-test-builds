@@ -87,6 +87,7 @@ versions (`src/changelog.rs`).
 - Connections to a computer over Tailscale keep their packets small enough for it even when the other device runs an older Tern
 - In zsh, Enter runs commands again when fast-syntax-highlighting or zsh-syntax-highlighting loads after the first prompt (zinit's `wait`), instead of failing with "No such widget `._tern_ask_orig'"
 - In a Screen tab on Windows and Linux, Ctrl reaches the remote computer as Ctrl instead of the Windows key, Ctrl-click and Ctrl-scroll included
+- Closing a note from a script follows the same rules as closing it with the mouse, and closing an empty Session or Block note no longer leaves an empty file behind
 
 #### omp & agent chats
 

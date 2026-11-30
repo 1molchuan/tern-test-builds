@@ -134,7 +134,7 @@ pub fn run_command(app: &mut Tern, id: &str) -> Result<String, String> {
 		match command {
 			Command::ClosePane => {
 				if let Some(pane) = app.session.focus_id() {
-					app.session.close_pane(pane);
+					crate::view::file::close_now(app, pane);
 				}
 			},
 			Command::CloseTab => {

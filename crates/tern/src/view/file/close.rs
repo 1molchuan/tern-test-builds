@@ -28,22 +28,8 @@ pub fn quit(app: &mut Tern) {
 /// Closes pane `id`, asking first when it is a file block with unsaved
 /// text (Save / Don't Save / Cancel); returns whether it closed now.
 pub fn close_pane(app: &mut Tern, id: u64) -> bool {
-	// A canvas goes as a note does: kept for the Undo, else deleted.
-	if crate::view::canvas::close_block(app, id) {
-		return true;
-	}
-	if app
-		.session
-		.pane(id)
-		.and_then(Pane::file)
-		.is_some_and(crate::session::FileBlock::is_note)
-	{
-		close_note(app, id);
-		return true;
-	}
 	if !loses_text(app, id) {
-		app.session.close_pane(id);
-		app.render();
+		close_now(app, id);
 		return true;
 	}
 	let name = app
@@ -73,6 +59,27 @@ pub fn close_pane(app: &mut Tern, id: u64) -> bool {
 	};
 	ask_message(app, message, Ask::Close(id));
 	false
+}
+
+/// Closes block `id` without asking (Carly's and scripts' closes, and
+/// [`close_pane`] once nothing would be lost): a canvas or a note goes as
+/// [`crate::view::canvas::close_block`] or [`close_note`] says, any other
+/// block at once, unsaved text with it.
+pub fn close_now(app: &mut Tern, id: u64) {
+	if crate::view::canvas::close_block(app, id) {
+		return;
+	}
+	if app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.is_some_and(crate::session::FileBlock::is_note)
+	{
+		close_note(app, id);
+		return;
+	}
+	app.session.close_pane(id);
+	app.render();
 }
 
 /// Whether file block `id` going loses text: it has unsaved changes no

@@ -63,19 +63,19 @@ pub fn seeded_note(app: &mut Tern, text: String) -> Result<u64, String> {
 	Ok(id)
 }
 
-/// Closes note block `id`: an empty note goes at once, one with text
-/// hides with an Undo toast and goes for good when the Undo runs out. A
-/// session's or a block's note stays: its command brings it back.
+/// Closes note block `id`: an empty note goes at once (a session's or a
+/// block's note starts empty again from its command). One with text that
+/// a session or block names stays for its command to bring back; any other
+/// hides with an Undo toast and goes for good when the Undo runs out.
+/// Another block on the same note keeps it either way.
 pub(super) fn close_note(app: &mut Tern, id: u64) {
 	// Where it stood comes back with Undo.
 	record(app, Some(id));
 	let Some(block) = app.session.pane(id).and_then(Pane::file).cloned() else {
 		return;
 	};
-	// Another block on the same note keeps it, as does the session or block
-	// it belongs to.
-	let shared =
-		app.session.blocks_showing(&block.file).len() > 1 || app.session.note_attached(&block.file);
+	let shown = app.session.blocks_showing(&block.file).len() > 1;
+	let attached = app.session.note_attached(&block.file);
 	let empty = app
 		.files
 		.doc_of_block(id)
@@ -83,11 +83,14 @@ pub(super) fn close_note(app: &mut Tern, id: u64) {
 		.is_some_and(|t| t.borrow().text.chunks().all(|c| c.trim().is_empty()));
 	app.session.close_pane(id);
 	app.render();
-	if shared {
+	if shown {
 		return;
 	}
 	if empty {
 		app.files.client.delete_note(&block.file);
+		return;
+	}
+	if attached {
 		return;
 	}
 	let file = block.file.clone();

@@ -73,7 +73,8 @@ pub(super) fn methods<'a, M: UserDataMethods<LayoutCx<'a>>>(methods: &mut M) {
 		Ok(())
 	});
 	methods.add_method("close", |_, cx, pane: i64| {
-		borrow(&cx.app)?.session.close_pane(app_id(pane));
+		let mut app = borrow(&cx.app)?;
+		crate::view::file::close_now(&mut app, app_id(pane));
 		Ok(())
 	});
 	methods.add_method(

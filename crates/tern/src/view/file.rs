@@ -96,7 +96,7 @@ pub use actions::{action, command, has_changes, toggle_wrap, wraps};
 pub use bind::sync;
 pub(super) use close::loses_text;
 use close::*;
-pub use close::{close_pane, guard_close, quit, show_table};
+pub use close::{close_now, close_pane, guard_close, quit, show_table};
 pub(super) use content::open_text;
 #[cfg(native)]
 pub(super) use content::read_content;

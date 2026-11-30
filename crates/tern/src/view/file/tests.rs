@@ -732,6 +732,45 @@ fn a_closed_session_note_reopens_with_its_text() {
 	assert_eq!(text_of(&app, h).as_deref(), Some("Saleh Test\n"));
 }
 
+/// An empty session note closed leaves no file behind, and its command
+/// brings the same note back, empty.
+#[test]
+fn a_closed_empty_session_note_leaves_no_file() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let journals = dir.path().join("buffers");
+	let hub = Arc::new(crate::files::hub::Hub::start(Some(journals.clone())).expect("hub"));
+	let (mut app, block) = window_on(&hub, dir.path());
+	let note = app.session.session_note().expect("the session's note");
+	app.render();
+	let file = app
+		.session
+		.pane(note)
+		.and_then(Pane::file)
+		.map(|b| b.file.clone())
+		.expect("a note block");
+	let id = file.path.to_str().and_then(|p| p.strip_prefix("note:")).expect("a note id");
+	let on_disk = crate::files::hub::notes_dir(&journals).join(format!("{id}.md"));
+	let h = open_document(&mut app, block, &file, false);
+	until(&mut app, "the note loading", |app| loaded(app, h));
+	until(&mut app, "the note's file", |_| on_disk.exists());
+	close_document(&mut app, h);
+
+	assert!(close_pane(&mut app, note));
+	until(&mut app, "the empty note's file going", |_| !on_disk.exists());
+	let again = app.session.session_note().expect("the note again");
+	app.render();
+	assert_eq!(
+		app.session
+			.pane(again)
+			.and_then(Pane::file)
+			.map(|b| &b.file),
+		Some(&file)
+	);
+	let h = open_document(&mut app, block, &file, false);
+	until(&mut app, "the note loading again", |app| loaded(app, h));
+	assert_eq!(text_of(&app, h).as_deref(), Some(""));
+}
+
 /// A Linux host's path a Windows client folded keeps `/`, so the host
 /// opens that file rather than a new, empty one named with `\`.
 #[test]
