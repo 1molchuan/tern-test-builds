@@ -22,11 +22,9 @@ mod backend;
 #[allow(dead_code, reason = "only its tests run here; the backends are its users")]
 mod cache;
 
-/// The loop caps every 2D module starts with, as the renderer declares them.
-#[path = "../src/limits.rs"]
-mod limits;
-
 use backend::{Class, Registers};
+
+use crate::limits;
 
 const SHAPES: &str = concat!(
 	include_str!("../src/shaders/shape_math.wgsl"),

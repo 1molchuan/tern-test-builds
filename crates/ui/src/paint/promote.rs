@@ -327,7 +327,7 @@ pub(super) fn sync(doc: &mut Document, frame: u64) {
 	});
 	let last = frame - 1;
 	for &node in &doc.paint.timed {
-		if !doc.nodes.get(node).is_some_and(|n| n.painted.is_some()) {
+		if doc.nodes.get(node).is_none_or(|n| n.painted.is_none()) {
 			continue;
 		}
 		let timed = p.timed.entry(node).or_default();

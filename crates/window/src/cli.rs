@@ -227,9 +227,10 @@ pub fn window<A: App>(args: Vec<String>, mut launcher: impl Launcher) -> Result<
 	let gpu = match boot::open_gpu(A::gpu_options) {
 		Ok(gpu) => gpu,
 		Err(err) => {
-			return Ok(fail_window::<A>(
-				stencil_i18n::tr!("gpu.unavailable", error = err.to_string(),),
-			));
+			return Ok(fail_window::<A>(stencil_i18n::tr!(
+				"gpu.unavailable",
+				error = err.to_string(),
+			)));
 		},
 	};
 	let booting = tracing::debug_span!("app_boot").entered();

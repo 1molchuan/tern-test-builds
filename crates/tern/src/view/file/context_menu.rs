@@ -131,7 +131,13 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				if send::snippet(app, id).is_some() {
 					items.push(item(Command::SendSelectionToAgent));
 				}
-			} else if let Some(file) = app.session.pane(id).and_then(Pane::file).filter(|b| !b.is_note()).map(|b| b.file.clone()) {
+			} else if let Some(file) = app
+				.session
+				.pane(id)
+				.and_then(Pane::file)
+				.filter(|b| !b.is_note())
+				.map(|b| b.file.clone())
+			{
 				items.push(send_item(&file, true));
 			}
 			items.push(item(Command::GoToLine));
@@ -404,7 +410,11 @@ pub(in crate::view) fn send_item(file: &FileRef, icon: bool) -> MenuItem<Tern> {
 	let file = file.clone();
 	let item = MenuItem::new(stencil_i18n::tr!("files_carly.file_context_menu.send_to_agent"))
 		.on_click(move |app: &mut Tern| send::send_file(app, file.clone()));
-	if icon { item.lead(stencil_tern_icons::Icon::Send) } else { item }
+	if icon {
+		item.lead(stencil_tern_icons::Icon::Send)
+	} else {
+		item
+	}
 }
 
 /// What Copy Relative Path copies `file`'s paths relative to: the focused

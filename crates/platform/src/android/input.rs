@@ -30,7 +30,7 @@ const LINE: f64 = 40.0;
 /// platform's default touch slop (8 dp).
 const TOUCH_SLOP: f64 = 8.0;
 /// How long (seconds) a finger rests in a Back inset, within the touch
-/// slop, before it counts as a press the system leaves alone: SystemUI's
+/// slop, before it counts as a press the system leaves alone: `SystemUI`'s
 /// Back gesture gives up on a touch that has not swiped by then
 /// (`gestures.back_timeout`, 250 ms by default). A long press there opens
 /// its menu this much later.
@@ -282,7 +282,7 @@ const fn button(button: Button) -> Option<PointerButton> {
 /// The button among `bits` (`AMOTION_EVENT_BUTTON_*`) that changed, where
 /// Android before 13 has no `AMotionEvent_getActionButton`.
 fn changed(bits: u32) -> Option<PointerButton> {
-	button(Button::from(bits & bits.wrapping_neg()))
+	button(Button::from(bits.isolate_lowest_one()))
 }
 
 /// Whether any mouse button is held.
@@ -459,11 +459,14 @@ fn stroke(state: &State, stroke: Stroke, mut dispatch: impl FnMut(Event) -> bool
 		},
 		None => {},
 	}
-	if text_input == TextInput::On && !held.ctrl && !held.alt && !held.meta {
-		if let Some(ch) = typed.filter(|ch| !ch.is_control()) {
-			dispatch(Event::Text(ch.to_string()));
-			return true;
-		}
+	if text_input == TextInput::On
+		&& !held.ctrl
+		&& !held.alt
+		&& !held.meta
+		&& let Some(ch) = typed.filter(|ch| !ch.is_control())
+	{
+		dispatch(Event::Text(ch.to_string()));
+		return true;
 	}
 	code != Keycode::Back
 }

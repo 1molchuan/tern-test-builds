@@ -147,8 +147,12 @@ fn labels_of(kind: Kind, node: &Node) -> (&'static str, &'static str) {
 		Kind::Image => ("markdown_block.image", "markdown_source.image_source"),
 		Kind::Html => ("markdown_block.html", "markdown_source.html_source"),
 		Kind::Figure => match node.attrs().language() {
-			Some(l) if l.eq_ignore_ascii_case("mermaid") => ("markdown_block.diagram", "markdown_source.diagram_source"),
-			Some(l) if l.eq_ignore_ascii_case("svg") => ("markdown_block.svg", "markdown_source.svg_source"),
+			Some(l) if l.eq_ignore_ascii_case("mermaid") => {
+				("markdown_block.diagram", "markdown_source.diagram_source")
+			},
+			Some(l) if l.eq_ignore_ascii_case("svg") => {
+				("markdown_block.svg", "markdown_source.svg_source")
+			},
 			_ => ("markdown_block.model", "markdown_source.model_source"),
 		},
 	}

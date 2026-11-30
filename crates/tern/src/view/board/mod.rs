@@ -106,7 +106,7 @@ pub struct Boards {
 	/// older look.
 	probes:           u64,
 	/// Closed files retain model identities across API edits.
-	#[cfg(native)]
+	#[cfg(desktop)]
 	pub(crate) files: std::sync::Arc<parking_lot::Mutex<HashMap<PathBuf, api::Closed>>>,
 }
 

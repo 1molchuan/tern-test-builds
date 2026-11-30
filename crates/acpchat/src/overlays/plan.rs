@@ -131,7 +131,9 @@ impl Overlay for PlanSheet {
 		let key = Self::KEY;
 		let head = if let Some(name) = self.plan.name.as_deref().filter(|n| !n.trim().is_empty()) {
 			stencil_i18n::tr!(
-				"overlays_plan.proposes_named_plan", agent = self.agent.as_str(), name = name,
+				"overlays_plan.proposes_named_plan",
+				agent = self.agent.as_str(),
+				name = name,
 			)
 		} else {
 			stencil_i18n::tr!("overlays_plan.proposes_a_plan", agent = self.agent.as_str())
@@ -165,7 +167,10 @@ impl Overlay for PlanSheet {
 				.role("omp.ask.input")
 				.text(self.reason.text.as_str())
 				.cursor(self.reason.cursor)
-				.placeholder(stencil_i18n::tr!("overlays_plan.type_what_to_change_to_ask_for_a_revision").into_owned())
+				.placeholder(
+					stencil_i18n::tr!("overlays_plan.type_what_to_change_to_ask_for_a_revision")
+						.into_owned(),
+				)
 				.on_edit(move |e| msg(key, Action::Edit(e.clone())))
 				.on_undo(msg(key, Action::Undo)),
 		);

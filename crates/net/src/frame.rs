@@ -4,7 +4,6 @@
 use std::io;
 
 use stencil_i18n::tr;
-
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 /// Reads one frame of at most `max` bytes.
@@ -41,7 +40,8 @@ pub async fn write_frame(w: &mut (impl AsyncWrite + Unpin), payload: &[u8]) -> i
 /// # Errors
 /// When `len` does not fit a `u32`.
 pub fn prefix(len: usize) -> io::Result<[u8; 4]> {
-	let len = u32::try_from(len).map_err(|_| io::Error::other(tr!("frame.too_large").into_owned()))?;
+	let len =
+		u32::try_from(len).map_err(|_| io::Error::other(tr!("frame.too_large").into_owned()))?;
 	Ok(len.to_le_bytes())
 }
 

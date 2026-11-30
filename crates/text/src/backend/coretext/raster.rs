@@ -136,8 +136,9 @@ fn await_prefetch() {
 	}
 }
 
-/// Prefetches CoreText's glyph drawing machinery on a background thread,
-/// drawing a glyph into a bitmap through the same entry point rasterization
+/// Prefetches CoreText's glyph drawing machinery on a background thread.
+///
+/// It draws a glyph into a bitmap through the same entry point rasterization
 /// uses. The caller supplies an embedded face, `data`, that the app uses.
 #[cfg(target_os = "macos")]
 pub fn prefetch_rasterization(data: &'static [u8]) {

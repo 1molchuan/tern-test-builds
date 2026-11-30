@@ -450,9 +450,10 @@ impl Channel for Socket {
 		writeln!(self.write, "{line}")?;
 		let mut reply = String::new();
 		if self.read.read_line(&mut reply)? == 0 {
-			return Err(io::Error::new(io::ErrorKind::UnexpectedEof, stencil_i18n::tr!(
-				"control.closed_without_reply",
-			).into_owned()));
+			return Err(io::Error::new(
+				io::ErrorKind::UnexpectedEof,
+				stencil_i18n::tr!("control.closed_without_reply",).into_owned(),
+			));
 		}
 		Ok(reply.trim_end().to_owned())
 	}
@@ -1014,10 +1015,11 @@ pub fn drag_json(doc: &stencil_ui::Document) -> Value {
 	})
 }
 
-/// Reads every sheet's file again ([`stencil_ui::Document::reload_sheets`]),
-/// a compiled sheet's file (relative to the workspace) looked up from `from`
-/// and its parents: `css reload` on a control endpoint and `<app> shot
-/// --css`. Returns the sheets that changed or could not be read.
+/// Reads every sheet's file again ([`stencil_ui::Document::reload_sheets`]).
+///
+/// Each compiled sheet's file (relative to the workspace) is looked up from
+/// `from` and its parents. Serves `css reload` on a control endpoint and `<app>
+/// shot --css`. Returns the sheets that changed or could not be read.
 pub fn reload_sheets(
 	doc: &mut stencil_ui::Document,
 	from: &Path,
@@ -1027,12 +1029,12 @@ pub fn reload_sheets(
 			.ancestors()
 			.map(|dir| dir.join(file))
 			.find(|path| path.is_file())
-			.ok_or_else(|| stencil_i18n::tr!("control.css_not_found", path = from.to_string_lossy()))?;
-		fs::read_to_string(&found).map_err(|e| stencil_i18n::tr!(
-			"cli.path_error",
-			path = found.to_string_lossy(),
-			error = e.to_string(),
-		))
+			.ok_or_else(|| {
+				stencil_i18n::tr!("control.css_not_found", path = from.to_string_lossy())
+			})?;
+		fs::read_to_string(&found).map_err(|e| {
+			stencil_i18n::tr!("cli.path_error", path = found.to_string_lossy(), error = e.to_string(),)
+		})
 	})
 }
 
@@ -1051,17 +1053,20 @@ pub fn reload_sheets(
 pub fn css_json(doc: &mut stencil_ui::Document, cmd: &CssCmd) -> Result<Value, String> {
 	match cmd {
 		CssCmd::Load { name, path } => {
-			let src = fs::read_to_string(path).map_err(|e| stencil_i18n::tr!(
-				"control.css_failed",
-				path = path.to_string_lossy(),
-				error = e.to_string(),
-			))?;
-			let file =
-				std::path::absolute(path).map_err(|e| stencil_i18n::tr!(
+			let src = fs::read_to_string(path).map_err(|e| {
+				stencil_i18n::tr!(
 					"control.css_failed",
 					path = path.to_string_lossy(),
 					error = e.to_string(),
-				))?;
+				)
+			})?;
+			let file = std::path::absolute(path).map_err(|e| {
+				stencil_i18n::tr!(
+					"control.css_failed",
+					path = path.to_string_lossy(),
+					error = e.to_string(),
+				)
+			})?;
 			let errors = doc.load_sheet(name, &src, file);
 			let rules = doc
 				.sheets()
@@ -1075,10 +1080,8 @@ pub fn css_json(doc: &mut stencil_ui::Document, cmd: &CssCmd) -> Result<Value, S
 		CssCmd::Reload(from) => {
 			let from = match from {
 				Some(dir) => dir.clone(),
-				None => std::env::current_dir().map_err(|e| stencil_i18n::tr!(
-					"control.css_cwd",
-					error = e.to_string(),
-				))?,
+				None => std::env::current_dir()
+					.map_err(|e| stencil_i18n::tr!("control.css_cwd", error = e.to_string(),))?,
 			};
 			let files = doc.sheets().iter().filter(|s| s.file.is_some()).count();
 			let reloads = reload_sheets(doc, &from);

@@ -847,13 +847,13 @@ fn select_active(app: &mut Tern) {
 /// first or last card, ⏎ (Space) opens, Esc closes; Tab stays in the overlay;
 /// ⌃⌥ chords and ⌘ chords go on to the app's shortcuts.
 fn keydown(app: &mut Tern, ev: &mut Event) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	if ev.mods.primary || ev.mods.secondary {
 		return;
 	}
-	let handled = if let Some(arrow) = arrow_of(&key, ev.mods) {
+	let handled = if let Some(arrow) = arrow_of(key, ev.mods) {
 		move_selection(app, arrow);
 		true
 	} else {
@@ -896,7 +896,7 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 
 /// The direction `key` moves the selection: the arrows, or vi's h/j/k/l
 /// without ⌥ or ⇧ (the overlay has no text field for letters to type into).
-const fn arrow_of(key: &Key, mods: stencil_ui::Modifiers) -> Option<Arrow> {
+const fn arrow_of(key: Key, mods: stencil_ui::Modifiers) -> Option<Arrow> {
 	let letter = !mods.alt && !mods.shift;
 	match key {
 		Key::Left => Some(Arrow::Left),
@@ -1875,16 +1875,16 @@ mod tests {
 	#[test]
 	fn h_j_k_l_move_like_the_arrows_but_not_with_option_or_shift() {
 		let none = stencil_ui::Modifiers::default();
-		assert_eq!(arrow_of(&Key::Char('h'), none), Some(Arrow::Left));
-		assert_eq!(arrow_of(&Key::Char('j'), none), Some(Arrow::Down));
-		assert_eq!(arrow_of(&Key::Char('k'), none), Some(Arrow::Up));
-		assert_eq!(arrow_of(&Key::Char('l'), none), Some(Arrow::Right));
-		assert_eq!(arrow_of(&Key::Left, none), Some(Arrow::Left));
+		assert_eq!(arrow_of(Key::Char('h'), none), Some(Arrow::Left));
+		assert_eq!(arrow_of(Key::Char('j'), none), Some(Arrow::Down));
+		assert_eq!(arrow_of(Key::Char('k'), none), Some(Arrow::Up));
+		assert_eq!(arrow_of(Key::Char('l'), none), Some(Arrow::Right));
+		assert_eq!(arrow_of(Key::Left, none), Some(Arrow::Left));
 		let alt = stencil_ui::Modifiers { alt: true, ..none };
 		let shift = stencil_ui::Modifiers { shift: true, ..none };
-		assert_eq!(arrow_of(&Key::Char('l'), alt), None);
-		assert_eq!(arrow_of(&Key::Char('L'), shift), None);
-		assert_eq!(arrow_of(&Key::Char('x'), none), None);
+		assert_eq!(arrow_of(Key::Char('l'), alt), None);
+		assert_eq!(arrow_of(Key::Char('L'), shift), None);
+		assert_eq!(arrow_of(Key::Char('x'), none), None);
 	}
 
 	#[test]

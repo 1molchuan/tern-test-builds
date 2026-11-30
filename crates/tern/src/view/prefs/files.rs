@@ -3,7 +3,9 @@
 //! which editor "Open in editor" starts. These settings used to be spread
 //! over General, Appearance and Git.
 
-use stencil_kit::prefs::{Steps, section, segmented, stepper, switch, text};
+#[cfg(desktop)]
+use stencil_kit::prefs::text;
+use stencil_kit::prefs::{Steps, section, segmented, stepper, switch};
 
 use super::Tern;
 use crate::{
@@ -98,7 +100,10 @@ fn reading(app: &mut Tern) {
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.files.markdown_opens_as"),
-		&stencil_i18n::tr!("prefs.files.markdown_opens_as_hint", shortcut = stencil_i18n::Arg::display(&key(Command::ToggleSource, "cmd+e"))),
+		&stencil_i18n::tr!(
+			"prefs.files.markdown_opens_as_hint",
+			shortcut = stencil_i18n::Arg::display(&key(Command::ToggleSource, "cmd+e"))
+		),
 		&[
 			(true, &stencil_i18n::tr!("prefs.files.rendered")),
 			(false, &stencil_i18n::tr!("prefs.files.source")),
@@ -118,7 +123,10 @@ fn reading(app: &mut Tern) {
 		app,
 		sec,
 		&stencil_i18n::tr!("prefs.files.wrap_code"),
-		&stencil_i18n::tr!("prefs.files.wrap_code_hint", shortcut = stencil_i18n::Arg::display(&key(Command::ToggleWrap, "alt+z"))),
+		&stencil_i18n::tr!(
+			"prefs.files.wrap_code_hint",
+			shortcut = stencil_i18n::Arg::display(&key(Command::ToggleWrap, "alt+z"))
+		),
 		|s| s.files.wrap_code,
 		|s, v| s.files.wrap_code = v,
 	);

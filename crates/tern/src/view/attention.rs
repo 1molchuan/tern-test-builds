@@ -481,7 +481,7 @@ fn fill(app: &mut Tern, want: &List) {
 			let ui = &mut app.ui;
 			let title =
 				tr!("phone.attention.group_count", heading = group.title(), count = items.len());
-			ui!(ui, list => <h3 class="ps-section at-sec">{group.title().to_owned()}<span class="at-n">{items.len().to_string()}</span></h3>);
+			ui!(ui, list => <h3 class="ps-section at-sec">{group.title().into_owned()}<span class="at-n">{items.len().to_string()}</span></h3>);
 			let g = phone_sheet::group(ui, list, &title);
 			for item in items {
 				let r = mount_row(app, g, item);

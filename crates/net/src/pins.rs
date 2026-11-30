@@ -27,7 +27,6 @@ use std::{
 };
 
 use stencil_i18n::tr;
-
 use stencil_sys::fs::{open_no_follow, private_dirs, private_files};
 
 /// Why the open `file` cannot be trusted as this user's own, if it cannot:
@@ -74,9 +73,10 @@ fn check_dir(dir: &Path) -> io::Result<()> {
 		return Err(io::Error::other(tr!("pins.not_directory", path = dir.display().to_string())));
 	}
 	match untrusted(&handle)? {
-		Some(why) => {
-			Err(io::Error::new(io::ErrorKind::PermissionDenied, tr!("paths.error", path = dir.display().to_string(), error = why)))
-		},
+		Some(why) => Err(io::Error::new(
+			io::ErrorKind::PermissionDenied,
+			tr!("paths.error", path = dir.display().to_string(), error = why),
+		)),
 		None => Ok(()),
 	}
 }
@@ -133,7 +133,10 @@ impl KnownHosts {
 		check_dir(dir)?;
 		let meta = file.metadata()?;
 		if !meta.is_file() {
-			return Err(io::Error::other(tr!("pins.not_regular", path = self.path.display().to_string())));
+			return Err(io::Error::other(tr!(
+				"pins.not_regular",
+				path = self.path.display().to_string()
+			)));
 		}
 		if let Some(why) = untrusted(&file)? {
 			return Err(io::Error::new(
@@ -205,7 +208,11 @@ impl KnownHosts {
 		if !fingerprint.starts_with("SHA256:") || fingerprint.contains(char::is_whitespace) {
 			return Err(io::Error::new(
 				io::ErrorKind::InvalidInput,
-				tr!("pins.bad_fingerprint", fingerprint = format!("{fingerprint:?}"), prefix = "SHA256:"),
+				tr!(
+					"pins.bad_fingerprint",
+					fingerprint = format!("{fingerprint:?}"),
+					prefix = "SHA256:"
+				),
 			));
 		}
 		self.rewrite(authority, Some(fingerprint)).map(|_| ())

@@ -19,8 +19,8 @@
 //! Stylesheet parsing emits a trace-level `parse_sheet` span with its byte
 //! count. Invalid rules remain caller-reported errors, not log events.
 
-mod i18n;
 mod functions;
+mod i18n;
 mod interpolate;
 mod keywords;
 mod native;

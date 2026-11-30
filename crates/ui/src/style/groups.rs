@@ -739,7 +739,7 @@ impl<'a> ValuesDraft<'a> {
 		});
 		self.dirty = 0;
 		let registered = std::array::from_fn(|g| {
-			let Some(mut reg) = self.reg_dirty[g].take() else {
+			let Some(reg) = self.reg_dirty[g].take() else {
 				return Rc::clone(self.reg_base[g]);
 			};
 			let rewritten = self.reg_rewritten & (1 << g) != 0;
@@ -751,7 +751,7 @@ impl<'a> ValuesDraft<'a> {
 			} else if rewritten && reg.as_slice() == self.reg_base[g].as_ref() {
 				Rc::clone(self.reg_base[g])
 			} else {
-				reg.drain(..).collect()
+				reg.into_iter().collect()
 			}
 		});
 		Values { groups, registered, late: OnceCell::new() }

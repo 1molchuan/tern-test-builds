@@ -50,6 +50,7 @@ struct Model {
 
 /// What the update button does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(desktop), expect(dead_code, reason = "only desktop builds update themselves"))]
 enum Update {
 	/// Check for Updates.
 	Check,

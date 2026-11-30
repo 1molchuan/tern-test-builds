@@ -100,8 +100,7 @@ fn a_rendered_markdown_file_shows_its_images() {
 					.ui
 					.attr(el, "aria-label")
 					.and_then(|a| a.text())
-					.map(|a| a.into_owned())
-					.unwrap_or_default();
+					.map_or_default(|a| a.into_owned());
 				let state = if app.ui.has_class(el, "framed") {
 					"drawn"
 				} else if app.ui.has_class(el, "missing") {
@@ -139,7 +138,11 @@ fn a_rendered_markdown_file_shows_its_images() {
 	let mut found = Vec::new();
 	images(&app.ui, app.ui.body(), &mut found);
 	let wide = app.ui.rect(found[1]);
-	let column = app.ui.parent(found[1]).map(|p| app.ui.rect(p)).expect("its paragraph");
+	let column = app
+		.ui
+		.parent(found[1])
+		.map(|p| app.ui.rect(p))
+		.expect("its paragraph");
 	assert!(wide.w > 0.0 && wide.w <= column.w, "fits the column: {wide:?} in {column:?}");
 	assert!((wide.w / wide.h - 10.0).abs() < 0.2, "keeps its ratio: {wide:?}");
 	let gone = found[2];
@@ -886,7 +889,11 @@ fn a_closed_empty_session_note_leaves_no_file() {
 		.and_then(Pane::file)
 		.map(|b| b.file.clone())
 		.expect("a note block");
-	let id = file.path.to_str().and_then(|p| p.strip_prefix("note:")).expect("a note id");
+	let id = file
+		.path
+		.to_str()
+		.and_then(|p| p.strip_prefix("note:"))
+		.expect("a note id");
 	let on_disk = crate::files::hub::notes_dir(&journals).join(format!("{id}.md"));
 	let h = open_document(&mut app, block, &file, false);
 	until(&mut app, "the note loading", |app| loaded(app, h));

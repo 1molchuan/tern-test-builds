@@ -497,7 +497,8 @@ impl WebSlot {
 
 	/// The address its web view loads for [`Self::url`] ([`WebRoute::load`]).
 	pub fn load_url(&self) -> Cow<'_, str> {
-		self.addresses
+		self
+			.addresses
 			.as_ref()
 			.and_then(|route| route.0.load(&self.url))
 			.map_or(Cow::Borrowed(self.url.as_str()), Cow::Owned)
@@ -1086,7 +1087,7 @@ pub fn take_warms(doc: &mut Document) -> Vec<(WebProfile, String)> {
 
 /// `event` from element `node`'s web view with the addresses it carries as
 /// the app writes them ([`WebRoute::shown`]).
-pub(crate) fn shown(doc: &Document, node: NodeId, event: WebEvent) -> WebEvent {
+pub fn shown(doc: &Document, node: NodeId, event: WebEvent) -> WebEvent {
 	let Some(route) = doc
 		.native_slot(node)
 		.and_then(|n| n.view.downcast_ref::<WebSlot>())

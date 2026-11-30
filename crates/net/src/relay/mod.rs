@@ -33,9 +33,8 @@ pub use link::{Reaching, RelayLink, Stages};
 pub(crate) use mux::Mux;
 pub use proto::ProtoError;
 use rustls::pki_types::CertificateDer;
-use url::Url;
-
 use stencil_i18n::tr;
+use url::Url;
 
 use crate::{
 	NodeId, NodeKey,

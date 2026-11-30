@@ -7,9 +7,9 @@
 //!   ([`menu_copy_markdown`]). Picked blocks (a selected block, or a selection
 //!   spanning whole blocks) are copied whole, items keeping their list
 //!   ([`blocks_copied`]), and Cut deletes them as blocks. Paste is the editor's
-//!   (Markdown parsed into the tree: the host hands it the clipboard's
-//!   Markdown flavor when it holds one, plain text inside code); a paste without
-//!   text asks the host for a clipboard image, which it saves and answers with
+//!   (Markdown parsed into the tree: the host hands it the clipboard's Markdown
+//!   flavor when it holds one, plain text inside code); a paste without text
+//!   asks the host for a clipboard image, which it saves and answers with
 //!   [`MarkdownEditor::insert_image`].
 //! - **The context menu**: what lies under its press ([`menu_at`]: the block, a
 //!   mermaid diagram) for its Copy with nothing selected, Copy Image and Copy

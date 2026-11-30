@@ -86,10 +86,11 @@ fn average_colors(colors: impl Iterator<Item = Rgba>) -> Rgba {
 	Rgba::new(sum[0] / n, sum[1] / n, sum[2] / n, 1.0)
 }
 
-/// Border radii of a `w`×`h` border box: percentages resolve against the box
-/// size (horizontal against the width, vertical against the height), the
-/// result is clamped so adjacent corners never overlap, then shaped by
-/// `corner-shape`.
+/// Border radii of a `w`×`h` border box.
+///
+/// Percentages resolve against the box size (horizontal against the width,
+/// vertical against the height), the result is clamped so adjacent corners
+/// never overlap, then shaped by `corner-shape`.
 ///
 /// See the module docs for `corner-shape`.
 pub fn radii(style: &ComputedStyle, w: f32, h: f32) -> gfx::Radii {

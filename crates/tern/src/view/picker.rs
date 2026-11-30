@@ -598,13 +598,14 @@ pub fn open_browse(app: &mut Tern, kind: Browse) {
 		// Host path asks open through `pick_path`.
 		Browse::Pick => return,
 	};
-	let placeholder = match &host {
-		Some(host) => tr!(
+	let placeholder = if let Some(host) = &host {
+		tr!(
 			"stage.picker.on",
 			placeholder = AsRef::<str>::as_ref(&placeholder),
 			host = AsRef::<str>::as_ref(&host),
-		),
-		None => tr!("stage.picker.local_placeholder", placeholder = &placeholder),
+		)
+	} else {
+		tr!("stage.picker.local_placeholder", placeholder = &placeholder)
 	};
 	let mode = Mode::Browse { kind, dir: origin.clone(), origin, pane: id };
 	open(app, mode, icon, &label, &placeholder);

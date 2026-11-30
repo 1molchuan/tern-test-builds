@@ -52,28 +52,32 @@ pub const FAMILY: Family = Family {
 	title_key: "families.builds",
 	lenses: &[
 		Builtin {
-			id:       "rust.cargo",
+			id:           "rust.cargo",
 			name_key:     "builtins.rust_cargo_name",
 			commands_key: "builtins.rust_cargo_commands",
 		},
 		Builtin {
-			id:       "rust.test",
+			id:           "rust.test",
 			name_key:     "builtins.rust_test_name",
 			commands_key: "builtins.rust_test_commands",
 		},
-		Builtin { id: "rust.tree", name_key: "builtins.rust_tree_name", commands_key: "builtins.rust_tree_commands" },
 		Builtin {
-			id:       "build.diag",
+			id:           "rust.tree",
+			name_key:     "builtins.rust_tree_name",
+			commands_key: "builtins.rust_tree_commands",
+		},
+		Builtin {
+			id:           "build.diag",
 			name_key:     "builtins.build_diag_name",
 			commands_key: "builtins.build_diag_commands",
 		},
 		Builtin {
-			id:       "build.make",
+			id:           "build.make",
 			name_key:     "builtins.build_make_name",
 			commands_key: "builtins.build_make_commands",
 		},
 		Builtin {
-			id:       "build.swift",
+			id:           "build.swift",
 			name_key:     "builtins.build_swift_name",
 			commands_key: "builtins.build_swift_commands",
 		},
@@ -836,7 +840,8 @@ impl<'a> Cargo<'a> {
 			}
 			build::progress((m > 0).then(|| f64::from(n) / f64::from(m)), label)
 		} else {
-			let mut label = vec![span(stencil_i18n::tr!("rust.compiled", count = self.compiled.len()), "num")];
+			let mut label =
+				vec![span(stencil_i18n::tr!("rust.compiled", count = self.compiled.len()), "num")];
 			if let Some(last) = self.compiled.last() {
 				label.push(span(format!("  {last}"), "muted"));
 			}
@@ -883,7 +888,10 @@ impl<'a> Cargo<'a> {
 		}
 		if !self.compiled.is_empty() {
 			let sep = if detail.is_empty() { "" } else { " · " };
-			detail.push(span(stencil_i18n::tr!("rust.compiled_detail", separator = sep, count = self.compiled.len()), "muted"));
+			detail.push(span(
+				stencil_i18n::tr!("rust.compiled_detail", separator = sep, count = self.compiled.len()),
+				"muted",
+			));
 		}
 		detail
 	}
@@ -973,11 +981,17 @@ fn cargo_build(
 	}
 	c.extend(diag_sections(&diags, cwd));
 	if let Some(page) = cargo.generated {
-		c.push(build::text(vec![span(stencil_i18n::tr!("rust.generated"), "muted"), build::path(page, cwd)]));
+		c.push(build::text(vec![
+			span(stencil_i18n::tr!("rust.generated"), "muted"),
+			build::path(page, cwd),
+		]));
 	}
 	if let Some((running, out)) = tail {
 		let program = running.split('`').nth(1).unwrap_or(running);
-		c.push(build::rule(vec![span(stencil_i18n::tr!("rust.running"), "muted"), span(program, "code")]));
+		c.push(build::rule(vec![
+			span(stencil_i18n::tr!("rust.running"), "muted"),
+			span(program, "code"),
+		]));
 		let hidden = out.len().saturating_sub(MAX_ROWS);
 		if hidden > 0 {
 			c.push(build::overflow(hidden));
@@ -1665,7 +1679,10 @@ fn make_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node>
 		if diags.is_empty() || total <= OPEN_STEPS {
 			c.extend(body);
 		} else {
-			let head = vec![span(stencil_i18n::tr!("rust.output"), "strong"), span(format!("  {total}"), "muted")];
+			let head = vec![
+				span(stencil_i18n::tr!("rust.output"), "strong"),
+				span(format!("  {total}"), "muted"),
+			];
 			c.push(build::section(head, body).key("output").collapsed(true));
 		}
 	}
@@ -1867,7 +1884,9 @@ fn swift_view(lines: &[OutputLine], exit: Option<i32>, ctx: &Ctx) -> Option<Node
 	let has_outcome = outcome.is_some();
 	let (state, tone) = match outcome {
 		Some(o) => o,
-		None if errors > 0 || exit.is_some_and(|s| s != 0) => (stencil_i18n::tr!("rust.failed"), "error"),
+		None if errors > 0 || exit.is_some_and(|s| s != 0) => {
+			(stencil_i18n::tr!("rust.failed"), "error")
+		},
 		None if exit.is_some() => (stencil_i18n::tr!("rust.done"), "success"),
 		None => (stencil_i18n::tr!("rust.building"), "pending"),
 	};

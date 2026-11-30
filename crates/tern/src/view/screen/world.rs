@@ -179,7 +179,10 @@ impl FromStr for PresetArg {
 
 impl fmt::Display for PresetArg {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-		let name = PRESETS.iter().find(|(_, q)| *q == self.0).map_or("auto", |(n, _)| n);
+		let name = PRESETS
+			.iter()
+			.find(|(_, q)| *q == self.0)
+			.map_or("auto", |(n, _)| n);
 		f.write_str(name)
 	}
 }
@@ -215,7 +218,8 @@ impl Script {
 			Self::ZoomOut => super::zoom_step(app, id, false),
 			#[expect(clippy::cast_precision_loss, reason = "a percentage")]
 			Self::ZoomTo(percent) => {
-				let scale = (*percent as f32 / 100.0).clamp(super::paint::MIN_SCALE, super::paint::MAX_SCALE);
+				let scale =
+					(*percent as f32 / 100.0).clamp(super::paint::MIN_SCALE, super::paint::MAX_SCALE);
 				super::set_zoom(app, id, Zoom::Scale(scale), None);
 			},
 			Self::Pan(x, y) => {
@@ -244,7 +248,11 @@ impl Script {
 			Self::Custom(codec, jpeg, kbps) => {
 				let jpeg = u8::try_from((*jpeg).clamp(1, 100)).unwrap_or(100);
 				let bitrate = std::num::NonZeroU32::new(*kbps);
-				app.session.set_screen_quality(id, ScreenQuality::Custom { codec: codec.0, jpeg, bitrate });
+				app.session.set_screen_quality(id, ScreenQuality::Custom {
+					codec: codec.0,
+					jpeg,
+					bitrate,
+				});
 			},
 			Self::Quality(preset) => app.session.set_screen_quality(id, preset.0),
 			Self::Control(control) => {

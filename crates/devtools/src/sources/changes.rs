@@ -67,9 +67,7 @@ impl Drawer {
 		);
 		Empty::<Front>::default()
 			.title(tr!("changes.empty_title"))
-			.body(
-				tr!("changes.empty_body"),
-			)
+			.body(tr!("changes.empty_body"))
 			.skin(stencil_kit::EmptySkin {
 				root: "dt-chg-empty",
 				title: "dt-chg-empty-title",

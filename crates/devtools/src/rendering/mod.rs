@@ -16,10 +16,10 @@
 
 pub mod view;
 
-use stencil_i18n::tr;
 use std::{borrow::Cow, collections::VecDeque};
 
 use stencil_hash::HashSet;
+use stencil_i18n::tr;
 use stencil_ui::{Document, NodeId, gfx::Rect};
 use stencil_window::Emulation;
 
@@ -249,7 +249,11 @@ pub(crate) fn publish(state: &mut State, cx: &mut Cx<'_>, _model: &mut Model) {
 			fill:    Some(Cow::Borrowed("rgba(16,16,20,.82)")),
 			outline: Some(Cow::Borrowed("rgba(255,255,255,.16)")),
 			dashed:  false,
-			label:   Some(tr!("rendering.frame_stats", fps = format!("{fps:.0}"), duration = perf::view::ms(ms))),
+			label:   Some(tr!(
+				"rendering.frame_stats",
+				fps = format!("{fps:.0}"),
+				duration = perf::view::ms(ms)
+			)),
 			round:   false,
 		};
 		cx.core.overlay.marks(doc, HUD_LAYER, &[mark]);

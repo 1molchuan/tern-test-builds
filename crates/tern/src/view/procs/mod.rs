@@ -117,19 +117,21 @@ pub struct Procs {
 	/// ([`request`]).
 	kept:     HashMap<HostId, web_time::Instant>,
 	/// The sample `procs sample` waits for the focused block to show.
+	#[cfg(native)]
 	awaited:  u64,
 }
 
 impl Default for Procs {
 	fn default() -> Self {
 		Self {
-			wake:     stencil_thread::Wake::Noop,
-			feeds:    HashMap::new(),
-			interval: 2,
-			paused:   false,
-			hidden:   false,
-			kept:     HashMap::new(),
-			awaited:  0,
+			wake:                   stencil_thread::Wake::Noop,
+			feeds:                  HashMap::new(),
+			interval:               2,
+			paused:                 false,
+			hidden:                 false,
+			kept:                   HashMap::new(),
+			#[cfg(native)]
+			awaited:                0,
 		}
 	}
 }
@@ -212,7 +214,7 @@ struct Feed {
 	/// The machine's last [`HISTORY`] CPU, GPU and memory shares (0–1).
 	history:  VecDeque<[f32; 3]>,
 	/// Why its blocks show no processes (the host can't sample them, or
-	/// can't be reached), in place of tr!("widgets.procs.reading_processes").
+	/// can't be reached), in place of `tr!("widgets.procs.reading_processes`").
 	note:     Option<String>,
 }
 

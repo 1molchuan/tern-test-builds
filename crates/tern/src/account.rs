@@ -1662,7 +1662,7 @@ mod tests {
 		owner.pending =
 			Some(Stored { refresh_token: Some(String::from("test-unsaved-successor")), ..stored });
 		let revoke = sign_out(&secrets, &mut owner).expect("sign out");
-		assert!(revoke.as_deref() == Some("test-unsaved-successor"));
+		assert_eq!(revoke.as_deref(), Some("test-unsaved-successor"));
 		assert!(owner.pending.is_none());
 		assert!(Stored::load(&secrets).expect("load").is_none());
 		session(Some(tmp.path()))

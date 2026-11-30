@@ -540,6 +540,10 @@ pub fn expand(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> 
 			}
 
 			#web
+			#[allow(
+				clippy::future_not_send,
+				reason = "a web boot may hold JS objects of the page's thread; not every one does"
+			)]
 			fn web_boot(
 				args: ::std::vec::Vec<::std::string::String>,
 			) -> impl ::std::future::Future<

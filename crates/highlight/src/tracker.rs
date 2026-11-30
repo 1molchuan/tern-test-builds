@@ -973,7 +973,7 @@ impl<T> Default for Ring<T> {
 
 impl<T: Default> Ring<T> {
 	/// The lines covered.
-	fn range(&self) -> Range<usize> {
+	const fn range(&self) -> Range<usize> {
 		self.base..self.base + self.items.len()
 	}
 

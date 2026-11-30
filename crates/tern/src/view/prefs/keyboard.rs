@@ -224,8 +224,13 @@ pub fn build(app: &mut Tern) {
 					.attr(line, "data-q")
 					.and_then(|v| v.text())
 					.map_or_default(Cow::into_owned);
-				app.ui.set_attr(line, "data-q", format!("{q} {}", name.to_lowercase()));
-				app.ui.set_attr(line, "title", stencil_i18n::tr!("prefs.keyboard.keymap_name", name = name.as_str()));
+				app.ui
+					.set_attr(line, "data-q", format!("{q} {}", name.to_lowercase()));
+				app.ui.set_attr(
+					line,
+					"title",
+					stencil_i18n::tr!("prefs.keyboard.keymap_name", name = name.as_str()),
+				);
 			}
 		}
 	}
@@ -1048,6 +1053,10 @@ mod tests {
 	#[test]
 	fn numbered_tabs_share_a_row_and_every_command_has_one() {
 		let rows = rows(&Settings::default());
+		#[cfg_attr(
+			not(target_os = "macos"),
+			expect(clippy::needless_collect, reason = "macOS indexes the rows below")
+		)]
 		let numbered: Vec<_> = rows
 			.iter()
 			.filter(|r| r.label.starts_with("Show tab"))

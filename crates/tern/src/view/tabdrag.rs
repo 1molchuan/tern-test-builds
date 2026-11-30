@@ -2,10 +2,10 @@
 //! and the vertical list ([`super::vtabs`]).
 //!
 //! A primary press on a tab arms a drag (a finger's does not: it scrolls
-//! the list). Past [`THRESHOLD`] px of travel along the list the tab lifts (`.lifted`, its
-//! list `.dragging`) and follows the pointer along its list — across the
-//! tab bar, down the rail's tab bar and the vertical list — while the tabs
-//! between its place and the one under it slide out of its way. The
+//! the list). Past [`THRESHOLD`] px of travel along the list the tab lifts
+//! (`.lifted`, its list `.dragging`) and follows the pointer along its list —
+//! across the tab bar, down the rail's tab bar and the vertical list — while
+//! the tabs between its place and the one under it slide out of its way. The
 //! release drops it there: the session takes the new order
 //! ([`Session::move_tab_to`]) and the list's own re-layout motion carries
 //! the tab from where it was let go into its place (the tab bar's starts

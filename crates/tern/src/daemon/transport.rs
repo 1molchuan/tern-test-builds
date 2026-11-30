@@ -65,7 +65,7 @@ pub(in crate::daemon) fn connect(socket: &Path) -> io::Result<Stream> {
 }
 
 /// A client connection registered with the shared IO runtime.
-#[cfg(unix)]
+#[cfg(all(unix, desktop))]
 pub(in crate::daemon) type AsyncClientStream = tokio::net::UnixStream;
 
 /// A client connection registered with the shared IO runtime.
@@ -76,6 +76,7 @@ pub(in crate::daemon) type AsyncClientStream = tokio::net::windows::named_pipe::
 ///
 /// # Errors
 /// When the connection cannot become nonblocking or be registered.
+#[cfg(desktop)]
 pub(in crate::daemon) fn into_async(stream: Stream) -> io::Result<AsyncClientStream> {
 	let _guard = stencil_io::io(stencil_thread::Qos::User).enter();
 	#[cfg(unix)]
@@ -445,6 +446,10 @@ pub(in crate::daemon) fn prepare_dir(dir: &Path) -> io::Result<()> {
 ///
 /// [`strict`]: stencil_os::strict
 #[cfg(unix)]
+#[cfg_attr(
+	not(hosts),
+	expect(clippy::missing_const_for_fn, reason = "the `hosts` body reads file metadata")
+)]
 fn own_group_only(meta: &std::fs::Metadata, me: libc::uid_t) -> bool {
 	#[cfg(hosts)]
 	{

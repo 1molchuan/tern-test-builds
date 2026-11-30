@@ -480,7 +480,7 @@ pub enum Event {
 }
 
 /// Chrome's pixels-per-line for non-precise wheel deltas on macOS.
-#[cfg(not(any(windows, target_os = "linux", target_os = "ios")))]
+#[cfg(any(target_os = "macos", wasm))]
 pub const LINE_PIXELS: f64 = 40.0;
 
 /// `key` as menu accelerators and the Edit-menu and clipboard chords read

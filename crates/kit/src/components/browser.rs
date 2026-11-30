@@ -1129,7 +1129,9 @@ impl BrowserView {
 		};
 		set_text(ui, self.address, &address);
 		let note = match (&page.error, page.loading) {
-			(Some(error), _) if self.retry.is_some() => stencil_i18n::tr!("browser.reloading", error = error.as_str()),
+			(Some(error), _) if self.retry.is_some() => {
+				stencil_i18n::tr!("browser.reloading", error = error.as_str())
+			},
 			(Some(error), _) => error.clone(),
 			(None, Some(_)) => stencil_i18n::tr!("browser.loading").into_owned(),
 			(None, None) => String::new(),

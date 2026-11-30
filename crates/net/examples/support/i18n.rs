@@ -1,5 +1,4 @@
 use stencil_i18n::{Locale, set_locale};
-
 pub use stencil_net::i18n::{t, tf};
 
 /// Selects the CLI locale from the environment.

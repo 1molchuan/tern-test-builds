@@ -27,6 +27,9 @@ use stencil_ui::{
 	ui,
 };
 
+/// A row callback shared by every row of the list.
+type RowAction<A> = Rc<dyn Fn(&mut A, usize)>;
+
 use super::{
 	ListboxQuery, ListboxReveal, ListboxRow, ListboxRowNodes, ListboxRowStyle, list_jump,
 	render_listbox_row,
@@ -170,8 +173,8 @@ impl<A: 'static> Completion<A> {
 		ui.set_attr(r.root, "id", list_id.clone());
 		let mut nodes = Vec::with_capacity(rows.len().min(max_rows));
 		let mut ids = Vec::with_capacity(rows.len().min(max_rows));
-		let pick: Rc<dyn Fn(&mut A, usize)> = Rc::new(pick);
-		let hover: Rc<dyn Fn(&mut A, usize)> = Rc::new(hover);
+		let pick: RowAction<A> = Rc::new(pick);
+		let hover: RowAction<A> = Rc::new(hover);
 		let mut group = "";
 		for (i, row) in rows.iter().take(max_rows).enumerate() {
 			if row.group != group {

@@ -154,7 +154,10 @@ impl App {
 							id,
 							Err(RpcError {
 								code:    RpcError::INVALID_PARAMS,
-								message: stencil_i18n::tr!("app_events.tern_doesn_t_know_this_elicitation_mode").into_owned(),
+								message: stencil_i18n::tr!(
+									"app_events.tern_doesn_t_know_this_elicitation_mode"
+								)
+								.into_owned(),
 								data:    None,
 							}),
 						);
@@ -421,10 +424,11 @@ impl App {
 		self.status.clear(ui);
 		let status = status.map_or_else(|| "killed".to_owned(), |s| s.to_string());
 		let tail = stderr[stderr.len().saturating_sub(STDERR_LINES)..].join("\n");
-		self
-			.transcript
-			.error(stencil_i18n::tr!("app_events.agent_exited", agent = self.name(), status = status), None, tail, vec![
-				CardAction::Restart,
-			]);
+		self.transcript.error(
+			stencil_i18n::tr!("app_events.agent_exited", agent = self.name(), status = status),
+			None,
+			tail,
+			vec![CardAction::Restart],
+		);
 	}
 }

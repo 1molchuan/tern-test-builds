@@ -160,11 +160,12 @@ pub fn set_shader_cache(dir: std::path::PathBuf) {
 	gpu::cache::set_dir(dir);
 }
 
-/// Whether this process's windows can be translucent: whether the device
-/// it will draw with presents through `DirectComposition` (Direct3D 11)
-/// rather than only through a window's redirection surface, which DWM
-/// composites opaque (Vulkan and OpenGL: where `STENCIL_GPU_API` names
-/// them, or Direct3D 11 lists no adapter).
+/// Whether this process's windows can be translucent.
+///
+/// That is, whether the device it will draw with presents through
+/// `DirectComposition` (Direct3D 11) rather than only through a window's
+/// redirection surface, which DWM composites opaque (Vulkan and OpenGL:
+/// where `STENCIL_GPU_API` names them, or Direct3D 11 lists no adapter).
 ///
 /// Answered before a device exists, for a host creating windows that must
 /// know whether to give them a redirection surface (`stencil-window` sets

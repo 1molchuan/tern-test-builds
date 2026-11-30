@@ -90,7 +90,9 @@ fn frame(decoder: &mut rav1d::Decoder, data: &[u8], limits: Limits) -> Result<Pl
 			Err(_) => {},
 		}
 		match decoder.send_pending_data() {
-			Ok(()) if sent => return Err(malformed(stencil_i18n::tr!("error.the_av1_data_holds_no_frame_to_show"))),
+			Ok(()) if sent => {
+				return Err(malformed(stencil_i18n::tr!("error.the_av1_data_holds_no_frame_to_show")));
+			},
 			Ok(()) => sent = true,
 			Err(e) if e.as_str() != AGAIN => return Err(failure(e.as_str())),
 			Err(_) => {},

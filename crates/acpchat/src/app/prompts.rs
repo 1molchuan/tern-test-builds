@@ -251,16 +251,21 @@ impl App {
 		let caps = self.agent.caps().map_or(&none, |c| &c.prompt_capabilities);
 		let mut built = prompt::build(text, &self.launch.cwd, attachments, caps);
 		if built.dropped > 0 {
-			self
-				.transcript
-				.notice(Tone::Warning, stencil_i18n::tr!("app_prompts.doesn_t_take_images", agent = self.name()));
+			self.transcript.notice(
+				Tone::Warning,
+				stencil_i18n::tr!("app_prompts.doesn_t_take_images", agent = self.name()),
+			);
 		}
 		let cut = limit_images(&mut built.blocks, &self.agent.images);
 		if cut > 0 {
 			built.images = built.images.saturating_sub(cut);
 			self.transcript.notice(
 				Tone::Warning,
-				stencil_i18n::tr!("app_prompts.left_out_other_can_t_take_too_large_or_too_many", count = cut, agent = self.name()),
+				stencil_i18n::tr!(
+					"app_prompts.left_out_other_can_t_take_too_large_or_too_many",
+					count = cut,
+					agent = self.name()
+				),
 			);
 		}
 		built

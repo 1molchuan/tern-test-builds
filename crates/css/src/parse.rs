@@ -52,7 +52,12 @@ impl Ctx {
 			file:    self.file.clone(),
 			line:    Self::line(loc),
 			column:  loc.column,
-			message: stencil_i18n::tr!("error.source_excerpt", error = error.to_string(), excerpt = excerpt.as_str(), ellipsis = ellipsis),
+			message: stencil_i18n::tr!(
+				"error.source_excerpt",
+				error = error.to_string(),
+				excerpt = excerpt.as_str(),
+				ellipsis = ellipsis
+			),
 		});
 	}
 }
@@ -224,7 +229,7 @@ impl Run for Vec<Declaration> {
 	}
 
 	fn is_empty(&self) -> bool {
-		self.as_slice().is_empty()
+		Self::is_empty(self)
 	}
 }
 
@@ -591,7 +596,9 @@ impl<'i, D: Run> AtRuleParser<'i> for StyleBody<'_, D> {
 	) -> Result<MediaQuery, CssError<String>> {
 		match name.to_ascii_lowercase().as_str() {
 			"media" => media_query(input),
-			other => invalid(stencil_i18n::tr!("error.cannot_nest_inside_a_style_rule", other = other)),
+			other => {
+				invalid(stencil_i18n::tr!("error.cannot_nest_inside_a_style_rule", other = other))
+			},
 		}
 	}
 
@@ -655,14 +662,22 @@ fn media_feature(input: &mut Parser<'_>, query: &mut MediaQuery) -> PResult<()> 
 		"max-height" => query.max_height = Some(px(input)?),
 		"prefers-reduced-motion" => match values::ident_lower(input)?.as_str() {
 			"reduce" => query.reduced_motion = true,
-			other => return invalid(stencil_i18n::tr!("error.unsupported_prefers_reduced_motion_value", other = other)),
+			other => {
+				return invalid(stencil_i18n::tr!(
+					"error.unsupported_prefers_reduced_motion_value",
+					other = other
+				));
+			},
 		},
 		"prefers-reduced-transparency" => {
 			let reduce = match values::ident_lower(input)?.as_str() {
 				"reduce" => true,
 				"no-preference" => false,
 				other => {
-					return invalid(stencil_i18n::tr!("error.unsupported_prefers_reduced_transparency_value", other = other));
+					return invalid(stencil_i18n::tr!(
+						"error.unsupported_prefers_reduced_transparency_value",
+						other = other
+					));
 				},
 			};
 			#[cfg(feature = "reduce-transparency")]
@@ -679,14 +694,24 @@ fn media_feature(input: &mut Parser<'_>, query: &mut MediaQuery) -> PResult<()> 
 			query.increased_contrast = Some(match values::ident_lower(input)?.as_str() {
 				"more" => true,
 				"no-preference" => false,
-				other => return invalid(stencil_i18n::tr!("error.unsupported_prefers_contrast_value", other = other)),
+				other => {
+					return invalid(stencil_i18n::tr!(
+						"error.unsupported_prefers_contrast_value",
+						other = other
+					));
+				},
 			});
 		},
 		"prefers-color-scheme" => {
 			query.color_scheme = Some(match values::ident_lower(input)?.as_str() {
 				"light" => Scheme::Light,
 				"dark" => Scheme::Dark,
-				other => return invalid(stencil_i18n::tr!("error.unsupported_prefers_color_scheme_value", other = other)),
+				other => {
+					return invalid(stencil_i18n::tr!(
+						"error.unsupported_prefers_color_scheme_value",
+						other = other
+					));
+				},
 			});
 		},
 		_ => return invalid(stencil_i18n::tr!("error.unsupported_media_feature", name = &*name)),
@@ -813,7 +838,9 @@ impl<'i> DeclarationParser<'i> for FontFaceBody {
 			| "font-feature-settings" => {
 				skip_rest(input);
 			},
-			other => return invalid(stencil_i18n::tr!("error.unknown_font_face_descriptor", other = other)),
+			other => {
+				return invalid(stencil_i18n::tr!("error.unknown_font_face_descriptor", other = other));
+			},
 		}
 		Ok(())
 	}

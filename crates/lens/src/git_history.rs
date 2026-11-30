@@ -290,16 +290,36 @@ fn joined_texts(lines: &[String], tail: &[OutputLine]) -> Vec<String> {
 pub const FAMILY: Family = Family {
 	title_key: "families.git_history",
 	lenses: &[
-		Builtin { id: "git.log", name_key: "builtins.git_log_name", commands_key: "builtins.git_log_commands" },
-		Builtin { id: "git.show", name_key: "builtins.git_show_name", commands_key: "builtins.git_show_commands" },
-		Builtin { id: "git.reflog", name_key: "builtins.git_reflog_name", commands_key: "builtins.git_reflog_commands" },
 		Builtin {
-			id:       "git.stash",
+			id:           "git.log",
+			name_key:     "builtins.git_log_name",
+			commands_key: "builtins.git_log_commands",
+		},
+		Builtin {
+			id:           "git.show",
+			name_key:     "builtins.git_show_name",
+			commands_key: "builtins.git_show_commands",
+		},
+		Builtin {
+			id:           "git.reflog",
+			name_key:     "builtins.git_reflog_name",
+			commands_key: "builtins.git_reflog_commands",
+		},
+		Builtin {
+			id:           "git.stash",
 			name_key:     "builtins.git_stash_name",
 			commands_key: "builtins.git_stash_commands",
 		},
-		Builtin { id: "git.blame", name_key: "builtins.git_blame_name", commands_key: "builtins.git_blame_commands" },
-		Builtin { id: "git.shortlog", name_key: "builtins.git_shortlog_name", commands_key: "builtins.git_shortlog_commands" },
+		Builtin {
+			id:           "git.blame",
+			name_key:     "builtins.git_blame_name",
+			commands_key: "builtins.git_blame_commands",
+		},
+		Builtin {
+			id:           "git.shortlog",
+			name_key:     "builtins.git_shortlog_name",
+			commands_key: "builtins.git_shortlog_commands",
+		},
 	],
 	open,
 };
@@ -476,8 +496,12 @@ impl Ref {
 	/// branches green, remote branches red, tags yellow.
 	fn chip(&self) -> Span {
 		match self {
-			Self::Head(branch) if branch == "HEAD" => span(stencil_i18n::tr!("git_history.head"), "mark info strong"),
-			Self::Head(branch) => span(stencil_i18n::tr!("git_history.head_2", branch = branch), "mark info strong"),
+			Self::Head(branch) if branch == "HEAD" => {
+				span(stencil_i18n::tr!("git_history.head"), "mark info strong")
+			},
+			Self::Head(branch) => {
+				span(stencil_i18n::tr!("git_history.head_2", branch = branch), "mark info strong")
+			},
 			Self::Branch(name) => span(name.clone(), "mark success"),
 			Self::Remote(name) => span(name.clone(), "mark error"),
 			Self::Tag(name) => span(name.clone(), "mark warning"),
@@ -930,12 +954,20 @@ fn log_table(log: &LogView<'_>, now: i64) -> Option<Node> {
 		cols.push(Col { priority: 6, ..Col::new("graph", "") });
 	}
 	cols.push(Col { priority: 8, ..Col::new("sha", stencil_i18n::tr!("git_history.commit")) });
-	cols.push(Col { priority: 10, grow: 1.0, ..Col::new("subject", stencil_i18n::tr!("git_history.subject")) });
+	cols.push(Col {
+		priority: 10,
+		grow: 1.0,
+		..Col::new("subject", stencil_i18n::tr!("git_history.subject"))
+	});
 	if authors {
 		cols.push(Col { priority: 2, ..Col::new("author", stencil_i18n::tr!("git_history.author")) });
 	}
 	if dates {
-		cols.push(Col { priority: 1, align: Align::End, ..Col::new("date", stencil_i18n::tr!("git_history.date")) });
+		cols.push(Col {
+			priority: 1,
+			align: Align::End,
+			..Col::new("date", stencil_i18n::tr!("git_history.date"))
+		});
 	}
 	let rows = log
 		.entries()
@@ -1026,7 +1058,10 @@ fn commit_card(
 	head.extend(chips(&commit.refs, remotes, extra));
 	let mut meta = Vec::new();
 	if !commit.author.is_empty() && !same_author {
-		meta.push((vec![span(stencil_i18n::tr!("git_history.author"), "")], vec![span(commit.author.clone(), "")]));
+		meta.push((vec![span(stencil_i18n::tr!("git_history.author"), "")], vec![span(
+			commit.author.clone(),
+			"",
+		)]));
 	}
 	if !commit.date.is_empty() {
 		// The relative age; the absolute date is its tooltip.
@@ -1316,7 +1351,11 @@ fn reflog_rows(
 		Col { priority: 8, ..Col::new("sha", stencil_i18n::tr!("git_history.commit")) },
 		Col { priority: 6, ..Col::new("selector", stencil_i18n::tr!("git_history.ref")) },
 		Col { priority: 7, ..Col::new("action", stencil_i18n::tr!("git_history.action")) },
-		Col { priority: 10, grow: 1.0, ..Col::new("message", stencil_i18n::tr!("git_history.message")) },
+		Col {
+			priority: 10,
+			grow: 1.0,
+			..Col::new("message", stencil_i18n::tr!("git_history.message"))
+		},
 	];
 	let rows = committed
 		.iter()
@@ -1348,7 +1387,8 @@ fn stash_item(line: &str) -> Option<Item> {
 			.split_once(' ')
 			.filter(|(s, _)| is_sha(s))
 			.unwrap_or(("", commit));
-		let mut detail = vec![span(stencil_i18n::tr!("git_history.wip_on", branch = branch), "muted")];
+		let mut detail =
+			vec![span(stencil_i18n::tr!("git_history.wip_on", branch = branch), "muted")];
 		if !sha.is_empty() {
 			detail.push(span(" · ", "muted"));
 			detail.push(span(sha, "muted"));
@@ -1448,8 +1488,16 @@ fn blame_rows(committed: &[OwnedBlameLine], tail: &[OwnedBlameLine], now: i64) -
 	}
 	let cols = vec![
 		Col { priority: 6, ..Col::new("commit", stencil_i18n::tr!("git_history.commit")) },
-		Col { priority: 4, align: Align::End, ..Col::new("age", stencil_i18n::tr!("git_history.age")) },
-		Col { priority: 8, align: Align::End, ..Col::new("line", stencil_i18n::tr!("git_history.line")) },
+		Col {
+			priority: 4,
+			align: Align::End,
+			..Col::new("age", stencil_i18n::tr!("git_history.age"))
+		},
+		Col {
+			priority: 8,
+			align: Align::End,
+			..Col::new("line", stencil_i18n::tr!("git_history.line"))
+		},
 		Col { priority: 10, grow: 1.0, ..Col::new("code", "") },
 	];
 	let mut prev_sha: Option<&str> = None;
@@ -1533,9 +1581,21 @@ fn author_counts(counts: &[(&str, u64)]) -> Node {
 			.collect(),
 	);
 	let cols = vec![
-		Col { priority: 10, grow: 1.0, ..Col::new("author", stencil_i18n::tr!("git_history.author")) },
-		Col { priority: 8, align: Align::End, ..Col::new("commits", stencil_i18n::tr!("git_history.commits")) },
-		Col { priority: 4, align: Align::End, ..Col::new("share", stencil_i18n::tr!("git_history.share")) },
+		Col {
+			priority: 10,
+			grow: 1.0,
+			..Col::new("author", stencil_i18n::tr!("git_history.author"))
+		},
+		Col {
+			priority: 8,
+			align: Align::End,
+			..Col::new("commits", stencil_i18n::tr!("git_history.commits"))
+		},
+		Col {
+			priority: 4,
+			align: Align::End,
+			..Col::new("share", stencil_i18n::tr!("git_history.share"))
+		},
 	];
 	let rows = counts
 		.iter()

@@ -287,15 +287,12 @@ fn create(app: &mut Tern, kind: Kind) {
 fn launch(app: &mut Tern, dir: Option<PathBuf>, command: Option<String>, in_tab: bool) {
 	let launch = Launch { cwd: dir, command, block: None };
 	let s = &mut app.session;
-	match s.focus_id().filter(|_| in_tab) {
-		Some(focus) => {
-			s.split_at(focus, Dir::Right, launch);
-		},
-		None => {
-			s.nav.landing = Landing::Tab;
-			s.new_tab_with(launch);
-			s.nav.landing = Landing::Beside;
-		},
+	if let Some(focus) = s.focus_id().filter(|_| in_tab) {
+		s.split_at(focus, Dir::Right, launch);
+	} else {
+		s.nav.landing = Landing::Tab;
+		s.new_tab_with(launch);
+		s.nav.landing = Landing::Beside;
 	}
 	app.render();
 }

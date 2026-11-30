@@ -419,7 +419,9 @@ pub enum Inline<'a> {
 	Html(Cow<'a, str>),
 }
 
-/// The display size an `<img>` tag asks for. An axis without a length
+/// The display size an `<img>` tag asks for.
+///
+/// An axis without a length
 /// follows the picture's aspect ratio; both given, the picture fits inside
 /// that box keeping its ratio; neither, it shows at its natural size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

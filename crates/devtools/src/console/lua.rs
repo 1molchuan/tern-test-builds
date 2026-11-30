@@ -25,11 +25,11 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use stencil_i18n::tr;
 use mlua::{
 	AnyUserData, Error, Function, Lua, LuaSerdeExt, MetaMethod, MultiValue, ObjectLike, Table,
 	UserData, UserDataFields, UserDataMethods, Value, VmState,
 };
+use stencil_i18n::tr;
 use stencil_ui::{
 	AttrValue, Document, NodeId, NodeKind, ScrollBlock,
 	css::{self, Property},
@@ -501,13 +501,10 @@ fn install(lua: &Lua) -> mlua::Result<()> {
 	g.set(
 		"help",
 		lua.create_function(|lua, ()| {
-			shared(lua)?
-				.out
-				.borrow_mut()
-				.push(Out::Print(vec![plain(
-					ValueKind::Text,
-					&tr!("console.help", sheet_fields = "{name, rules, user_agent}"),
-				)]));
+			shared(lua)?.out.borrow_mut().push(Out::Print(vec![plain(
+				ValueKind::Text,
+				&tr!("console.help", sheet_fields = "{name, rules, user_agent}"),
+			)]));
 			Ok(())
 		})?,
 	)?;
@@ -523,9 +520,9 @@ fn query(cx: &mut Cx<'_>, sel: &str) -> mlua::Result<Option<El>> {
 fn query_all(cx: &mut Cx<'_>, sel: &str) -> mlua::Result<Vec<El>> {
 	let overlay = cx.core.overlay.root();
 	let doc = cx.target.document();
-	let found = doc
-		.query_all(sel)
-		.map_err(|e| fail(tr!("console.invalid_selector", selector = format!("{sel:?}"), error = e.message)))?;
+	let found = doc.query_all(sel).map_err(|e| {
+		fail(tr!("console.invalid_selector", selector = format!("{sel:?}"), error = e.message))
+	})?;
 	Ok(found
 		.into_iter()
 		.filter(|n| !inside(doc, *n, overlay))
@@ -560,9 +557,9 @@ fn element_children(doc: &Document, node: NodeId, overlay: Option<NodeId>) -> Ve
 
 /// Checks that `sel` parses.
 fn selector(sel: &str) -> mlua::Result<()> {
-	css::parse_selectors(sel)
-		.map(|_| ())
-		.map_err(|e| fail(tr!("console.invalid_selector", selector = format!("{sel:?}"), error = e.message)))
+	css::parse_selectors(sel).map(|_| ()).map_err(|e| {
+		fail(tr!("console.invalid_selector", selector = format!("{sel:?}"), error = e.message))
+	})
 }
 
 /// An element of the inspected document.
@@ -652,7 +649,12 @@ impl UserData for El {
 				Value::Number(n) => AttrValue::from(n),
 				Value::String(s) => AttrValue::from(s.to_string_lossy()),
 				Value::Nil => AttrValue::from(false),
-				other => return Err(fail(tr!("console.invalid_attribute_type", type_name = other.type_name()))),
+				other => {
+					return Err(fail(tr!(
+						"console.invalid_attribute_type",
+						type_name = other.type_name()
+					)));
+				},
 			};
 			on_el(lua, this.0, move |_, cx, n| {
 				cx.doc().set_attr(n, &name, value);
@@ -703,8 +705,9 @@ impl UserData for El {
 					}
 					return Ok(());
 				}
-				let p = Property::from_name(&property)
-					.ok_or_else(|| fail(tr!("console.unknown_property", property = format!("{property:?}"))))?;
+				let p = Property::from_name(&property).ok_or_else(|| {
+					fail(tr!("console.unknown_property", property = format!("{property:?}")))
+				})?;
 				doc.style(n).text(p, &value);
 				Ok(())
 			})
@@ -1308,9 +1311,7 @@ fn describe(e: &Error) -> (String, Vec<String>) {
 			(format!("{context}: {message}"), trace)
 		},
 		Error::RuntimeError(text) | Error::SyntaxError { message: text, .. } => split(text),
-		Error::MemoryError(_) => {
-			(tr!("console.out_of_memory", limit = MEMORY >> 20), Vec::new())
-		},
+		Error::MemoryError(_) => (tr!("console.out_of_memory", limit = MEMORY >> 20), Vec::new()),
 		other => (other.to_string(), Vec::new()),
 	}
 }

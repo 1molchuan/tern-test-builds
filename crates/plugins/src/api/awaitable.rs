@@ -193,11 +193,10 @@ pub fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Result<()> {
 			let state = weak
 				.upgrade()
 				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("async_api.vm_gone")))?;
-			let due = state
-				.clock
-				.now()
-				.checked_add(duration)
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("async_api.sleep_too_large")))?;
+			let due =
+				state.clock.now().checked_add(duration).ok_or_else(|| {
+					mlua::Error::runtime(stencil_i18n::tr!("async_api.sleep_too_large"))
+				})?;
 			let value = hold(lua, &state, "sleep")?;
 			let id = value.borrow::<Awaitable>()?.id;
 			state.sleeps.borrow_mut().push((id, due));

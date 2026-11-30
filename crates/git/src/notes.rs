@@ -18,11 +18,11 @@ pub enum Level {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note {
 	/// Severity.
-	pub level: Level,
+	pub level:  Level,
 	/// Headline.
-	pub text:  String,
+	pub text:   String,
 	/// Detail (git's message, a path, …).
-	pub sub:   String,
+	pub sub:    String,
 	/// Commit details and the worktree they are for, if this is a commit result.
 	pub commit: Option<(Place, CommitOutcome)>,
 }

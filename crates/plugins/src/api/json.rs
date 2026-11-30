@@ -75,7 +75,9 @@ fn convert(
 		Value::Integer(i) => Json::from(*i),
 		Value::Number(n) => number(*n).map_err(|error| match path {
 			Some(path) => mlua::Error::runtime(stencil_i18n::tr!(
-				"json.at_path", path = path, error = error.to_string()
+				"json.at_path",
+				path = path,
+				error = error.to_string()
 			)),
 			None => error,
 		})?,
@@ -196,10 +198,9 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 	json.set(
 		"decode",
 		lua.create_function(|lua, text: mlua::LuaString| {
-			let value: Json = serde_json::from_slice(&text.as_bytes())
-				.map_err(|e| mlua::Error::runtime(stencil_i18n::tr!(
-					"json.decode", error = e.to_string()
-				)))?;
+			let value: Json = serde_json::from_slice(&text.as_bytes()).map_err(|e| {
+				mlua::Error::runtime(stencil_i18n::tr!("json.decode", error = e.to_string()))
+			})?;
 			from_json(lua, &value)
 		})?,
 	)?;

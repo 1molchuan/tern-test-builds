@@ -152,7 +152,7 @@ pub(super) fn open(activity: &AndroidApp, id: DialogId, dialog: &OpenDialog) {
 /// Called only by StencilActivity.nativePicked, on the thread that read
 /// what was picked (the UI thread when that is nothing): request `id`'s
 /// items, each its name, MIME type and bytes (empty arrays: canceled).
-/// EnvUnowned catches Rust panics before they could unwind through the JVM.
+/// `EnvUnowned` catches Rust panics before they could unwind through the JVM.
 extern "system" fn native_picked<'local>(
 	mut env: EnvUnowned<'local>,
 	_class: JClass<'local>,

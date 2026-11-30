@@ -22,7 +22,7 @@ use crate::layout::{Axis, Dir, Node, Sheet, Split};
 
 /// What a window knows of the structure its daemon keeps for it.
 #[derive(Debug, Default)]
-pub(crate) struct LayoutSync {
+pub struct LayoutSync {
 	/// The revision of the structure the window last took from its daemon
 	/// or had it keep: the `base` of its next edit.
 	pub(super) revision: u64,
@@ -60,7 +60,7 @@ impl LayoutSync {
 	}
 
 	/// Whether edits the window sent wait for their answer.
-	pub(super) fn waiting(&self) -> bool {
+	pub(super) const fn waiting(&self) -> bool {
 		!self.unanswered.is_empty()
 	}
 
@@ -399,9 +399,10 @@ mod tests {
 		for tab in &mut s.tabs {
 			tab.focus = tab.root.leaves()[0];
 		}
-		let ids: Vec<u64> = s.tabs.iter().flat_map(|t| t.root.leaves()).collect();
-		s.panes = ids
-			.into_iter()
+		s.panes = s
+			.tabs
+			.iter()
+			.flat_map(|t| t.root.leaves())
 			.map(|id| {
 				serde_json::from_value(json!({ "id": id, "cwd": "/", "command": null }))
 					.expect("a pane")

@@ -95,6 +95,7 @@ pub trait Card {
 	fn paint(&mut self, ui: &mut Ui<Tern>, body: NodeId);
 	/// Whether a background read it started is still out: the `widgets card`
 	/// command settles once none is, so a scenario shoots what it read.
+	#[cfg(native)]
 	fn busy(&self) -> bool {
 		false
 	}
@@ -369,6 +370,7 @@ pub fn toggle(app: &mut Tern, key: u64) {
 
 /// Pins the card of the first widget with id `id` (the `widgets card`
 /// command); `false` when no widget the bar shows has that id and a card.
+#[cfg(native)]
 pub fn open(app: &mut Tern, id: &str) -> bool {
 	let Some(key) = app
 		.widgets
@@ -400,6 +402,7 @@ pub fn shown(app: &Tern) -> Option<&str> {
 }
 
 /// Whether the card showing waits on a background read ([`Card::busy`]).
+#[cfg(native)]
 pub fn busy(app: &Tern) -> bool {
 	app.widgets
 		.cards

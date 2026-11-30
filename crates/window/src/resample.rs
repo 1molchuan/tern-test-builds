@@ -137,7 +137,7 @@ impl Resampler {
 	}
 
 	/// Whether reports wait for frames.
-	pub fn pending(&self) -> bool {
+	pub const fn pending(&self) -> bool {
 		!self.queue.is_empty()
 	}
 

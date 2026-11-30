@@ -5,7 +5,9 @@
 use stencil_kit::prefs::{actions, row, section, switch};
 use stencil_plugins::catalog::{Entry, Status};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, NodeId, ui};
+#[cfg(desktop)]
+use stencil_ui::Event;
+use stencil_ui::{NodeId, ui};
 
 use super::Tern;
 use crate::{session::hosts::LOCAL, view::commands::Command};
@@ -276,7 +278,7 @@ pub fn poll(app: &mut Tern) {
 			let title = stencil_i18n::tr!(
 				"prefs.plugins.installed_id_version",
 				id = &added.id,
-				version = added.version.to_string()
+				version = added.version.clone()
 			);
 			match &added.warning {
 				Some(warning) => {

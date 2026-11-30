@@ -953,7 +953,7 @@ fn polygon_label_span(points: &[DVec2], f: &DRect) -> Option<DRect> {
 		let n = points.len();
 		let xs = (0..n).filter_map(|i| {
 			let (a, b) = (points[i], points[(i + 1) % n]);
-			((a.y <= y) != (b.y <= y)).then(|| a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x))
+			((a.y <= y) != (b.y <= y)).then_some(a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x))
 		});
 		xs.fold(None, |s: Option<(f64, f64)>, x| {
 			Some(s.map_or((x, x), |(lo, hi)| (lo.min(x), hi.max(x))))

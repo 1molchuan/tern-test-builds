@@ -14,7 +14,6 @@ use gix::{
 	merge::tree::TreatAsUnresolved,
 	objs::tree::EntryKind,
 };
-
 use stencil_i18n::tr;
 
 use super::{GitRepo, filter::WorktreeFilter, open::load_index_or_head};
@@ -683,9 +682,7 @@ fn merge_patch_bytes(
 	} else {
 		patch.old_oid.as_deref()
 	}
-	.ok_or_else(|| Error::PatchFailed {
-		message: tr!("patch.missing_index_base").into_owned(),
-	})?;
+	.ok_or_else(|| Error::PatchFailed { message: tr!("patch.missing_index_base").into_owned() })?;
 	let base_id = resolve_object(repo, old_oid)?;
 	let base = blob_bytes(repo, base_id)?;
 	let theirs = apply_file_bytes(patch, &base, reverse).map_err(ApplyFailure::into_error)?;

@@ -78,7 +78,9 @@ pub fn image<'a>(file: &'a [u8], moov: &'a [u8]) -> Result<Image<'a>, Error> {
 	let color = tracks
 		.iter()
 		.find(|t| t.usable() && matches!(&t.handler, b"pict" | b"vide") && !t.refers(*b"auxl"))
-		.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_avif_sequence_has_no_av1_video_track")))?;
+		.ok_or_else(|| {
+			malformed(stencil_i18n::tr!("error.the_avif_sequence_has_no_av1_video_track"))
+		})?;
 	let alpha = tracks.iter().find(|t| {
 		t.usable()
 			&& t.refers_to(*b"auxl", color.id)
@@ -274,7 +276,9 @@ fn chunk_offset(body: &[u8], width: usize, chunk: u32) -> Result<u64, Error> {
 	let skip = usize::try_from(chunk - 1)
 		.ok()
 		.and_then(|skip| skip.checked_mul(width))
-		.ok_or_else(|| malformed(stencil_i18n::tr!("error.an_avif_sample_lies_in_a_missing_chunk")))?;
+		.ok_or_else(|| {
+			malformed(stencil_i18n::tr!("error.an_avif_sample_lies_in_a_missing_chunk"))
+		})?;
 	bytes.take(skip)?;
 	if width == 8 {
 		bytes.u64()

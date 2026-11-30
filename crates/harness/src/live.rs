@@ -270,13 +270,11 @@ fn next(me: &'static str) -> Option<Request> {
 						hub.target = name;
 						Ok(None)
 					},
-					Ok(Some(Op::Target(name))) => {
-						Err(stencil_i18n::tr!(
-							"control.window_not_found",
-							name = name,
-							windows = names(hub),
-						))
-					},
+					Ok(Some(Op::Target(name))) => Err(stencil_i18n::tr!(
+						"control.window_not_found",
+						name = name,
+						windows = names(hub),
+					)),
 					_ => Ok(None),
 				};
 				let _ = request.reply.send(control::reply(result));
@@ -302,11 +300,8 @@ fn next(me: &'static str) -> Option<Request> {
 				return None;
 			}
 			let request = hub.queue.pop_front()?;
-			let error = stencil_i18n::tr!(
-				"control.window_not_found",
-				name = window,
-				windows = names(hub),
-			);
+			let error =
+				stencil_i18n::tr!("control.window_not_found", name = window, windows = names(hub),);
 			let _ = request.reply.send(control::reply(Err(error)));
 		}
 	})
@@ -797,10 +792,10 @@ fn run(window: &mut dyn ChannelWindow, host: &mut Host, line: &str) -> Done {
 			}
 			return match scenario::parse_op(line) {
 				Ok(Some(op)) => self::op(window, host, &op),
-				Ok(None) => (Err(stencil_i18n::tr!(
-					"control.unknown_command",
-					command = format!("{head:?}"),
-				)), None),
+				Ok(None) => (
+					Err(stencil_i18n::tr!("control.unknown_command", command = format!("{head:?}"),)),
+					None,
+				),
 				Err(message) => (Err(message), None),
 			};
 		},
@@ -895,9 +890,9 @@ fn inspect(window: &mut dyn ChannelWindow, host: &mut Host, control: Control) ->
 			Err(error) => now(Err(error)),
 		},
 		Control::Trace(cmd) => now(control::trace_json(&cmd)),
-		Control::Quit if cfg!(not(hosts)) => now(Err(stencil_i18n::tr!(
-			"control.phone_quit",
-		).into_owned())),
+		Control::Quit if cfg!(not(hosts)) => {
+			now(Err(stencil_i18n::tr!("control.phone_quit",).into_owned()))
+		},
 		Control::Quit => {
 			tracing::info!(window = window.name(), "quit requested over the control channel");
 			live(window).quit = Quit::Asked;
@@ -924,9 +919,9 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			(Ok(None), after(host, RESIZE_MS))
 		},
 		Op::Wait(ms) => (Ok(None), after(host, *ms)),
-		Op::EstimateFrameCosts => done(Err(stencil_i18n::tr!(
-			"control.estimate_headless",
-		).into_owned())),
+		Op::EstimateFrameCosts => {
+			done(Err(stencil_i18n::tr!("control.estimate_headless",).into_owned()))
+		},
 		Op::Move { x, y } => {
 			let held = live(window).held;
 			move_to(window, host, Vec2::new(*x, *y), MOVE_STEPS, held);
@@ -1203,12 +1198,8 @@ fn op(window: &mut dyn ChannelWindow, host: &mut Host, op: &Op) -> Done {
 			None
 		})),
 		Op::Shot(name) => done(shot(window, name)),
-		Op::Advance(_) => done(Err(
-			stencil_i18n::tr!("control.advance_headless").into_owned(),
-		)),
-		Op::Record(_) => done(Err(
-			stencil_i18n::tr!("control.record_headless").into_owned(),
-		)),
+		Op::Advance(_) => done(Err(stencil_i18n::tr!("control.advance_headless").into_owned())),
+		Op::Record(_) => done(Err(stencil_i18n::tr!("control.record_headless").into_owned())),
 		// Routed to the hub, never here.
 		Op::Target(_) => done(Ok(None)),
 	}
@@ -1344,7 +1335,8 @@ fn press(
 /// `shot <name>`: brings the document up to date and renders it at the
 /// window's pixel size to `<out>/<name>.png` plus its layout dump.
 fn shot(window: &mut dyn ChannelWindow, name: &str) -> Result<Option<Value>, String> {
-	let (out, page) = shot_target().ok_or_else(|| stencil_i18n::tr!("control.no_hub").into_owned())?;
+	let (out, page) =
+		shot_target().ok_or_else(|| stencil_i18n::tr!("control.no_hub").into_owned())?;
 	window.update();
 	let (transparent, now) = (window.transparent(), window.now());
 	let (gpu, renderer, pane) = window.gpu();

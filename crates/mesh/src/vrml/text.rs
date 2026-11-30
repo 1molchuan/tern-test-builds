@@ -675,7 +675,7 @@ impl Edge {
 		}
 		let (d0, d1) = (self.x(lo) - other.x(lo), self.x(hi) - other.x(hi));
 		((d0 < 0.0 && d1 > 0.0) || (d0 > 0.0 && d1 < 0.0))
-			.then(|| lo + (hi - lo) * d0 / (d0 - d1))
+			.then_some(lo + (hi - lo) * d0 / (d0 - d1))
 			.filter(|y| *y > lo && *y < hi)
 	}
 }

@@ -266,7 +266,8 @@ pub fn lookup_domain(
 		};
 		(overlay, catalogs)
 	};
-	// A catalog can initialize and register itself here, after dropping STATE.read().
+	// A catalog can initialize and register itself here, after dropping
+	// STATE.read().
 	let pattern = overlay.as_deref().or_else(|| {
 		catalogs
 			.into_iter()

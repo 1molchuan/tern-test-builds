@@ -1,5 +1,7 @@
-//! A remote host's files for this window's web views: the route of a block
-//! on the host ([`addresses`]) has its pages load `file:` addresses from
+//! A remote host's files for this window's web views.
+//!
+//! The route of a block on the host ([`addresses`]) has its pages load
+//! `file:` addresses from
 //! the host's loopback server on this machine (`crate::daemon::remote`'s
 //! `origin`), whose reads come here ([`poll`]) and go through the host's
 //! file hub as a file block's do, piece by piece back to the page.
@@ -45,9 +47,12 @@ pub fn poll(app: &mut Tern) {
 			let file = FileRef { host, path: PathBuf::from(&ask.path) };
 			tracing::debug!(path = %ask.path, "page file asked");
 			let ticket = app.files.client.bytes(&file, ask.range.clone());
-			app.files
-				.fetches
-				.push(Fetch { ticket, what: Fetching::Page(ask), bytes: Vec::new(), size: 0 });
+			app.files.fetches.push(Fetch {
+				ticket,
+				what: Fetching::Page(ask),
+				bytes: Vec::new(),
+				size: 0,
+			});
 		}
 	}
 }

@@ -274,10 +274,7 @@ fn move_into(out: &mut Outcome, items: &[PathBuf], into: &Path) {
 			continue;
 		}
 		if into.starts_with(item) {
-			out.fail(
-				item,
-				stencil_i18n::tr!("operation.move_into_itself", name = display_name(item)),
-			);
+			out.fail(item, stencil_i18n::tr!("operation.move_into_itself", name = display_name(item)));
 			continue;
 		}
 		match rename_item(item, &dest) {
@@ -312,10 +309,7 @@ fn copy_into(out: &mut Outcome, items: &[PathBuf], into: &Path) {
 			continue;
 		};
 		if meta.is_dir() && into.starts_with(item) {
-			out.fail(
-				item,
-				stencil_i18n::tr!("operation.copy_into_itself", name = display_name(item)),
-			);
+			out.fail(item, stencil_i18n::tr!("operation.copy_into_itself", name = display_name(item)));
 			continue;
 		}
 		let dest = free_in(into, name, &copy, meta.is_dir());

@@ -31,10 +31,10 @@ use crate::limits::Limits;
 #[derive(Debug, thiserror::Error)]
 pub(super) enum Error {
 	/// No `systemctl` or `systemd-run`.
-	#[error("{}", (|detail: &&'static str| stencil_i18n::tr!("cli.sandbox_linux.error_no_systemd", detail = *detail))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_linux.error_no_systemd", detail = *_0))]
 	NoSystemd(&'static str),
 	/// The user's service manager can't be reached.
-	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.sandbox_linux.error_no_manager", detail = detail.as_str()))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_linux.error_no_manager", detail = _0.as_str()))]
 	NoManager(String),
 	/// A `systemctl` or `systemd-run` step failed.
 	#[error("{what}: {why}")]
@@ -57,7 +57,7 @@ pub(super) enum Error {
 		source: io::Error,
 	},
 	/// This run isn't in the sandbox's scope.
-	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.sandbox_linux.error_not_in_scope", detail = detail.as_str()))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_linux.error_not_in_scope", detail = _0.as_str()))]
 	NotInScope(String),
 }
 

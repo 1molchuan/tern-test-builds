@@ -766,7 +766,8 @@ impl Repos {
 	pub fn init(&mut self, dir: Place) {
 		let branch = self.settings.default_branch_name.clone();
 		tracing::debug!(host = dir.host, dir = %dir.root.display(), "creating a repository");
-		self.creating = Some(tr!("repo.creating", path = stencil_i18n::Arg::display(&dir.root.display())));
+		self.creating =
+			Some(tr!("repo.creating", path = stencil_i18n::Arg::display(&dir.root.display())));
 		self.create(dir.host, Create::Init { dir: dir.root, branch });
 	}
 

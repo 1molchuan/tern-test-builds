@@ -658,9 +658,10 @@ fn sync(app: &mut Tern) {
 		.toggle_class(n.card, "expired", phase == Phase::Expired);
 	app.ui.toggle_class(n.card, "done", phase == Phase::Paired);
 	app.ui.set_attr(n.qr, "hidden", !shown);
-	let busy = match &phase {
-		Phase::Failed(_) => stencil_i18n::tr!("files_carly.pair_sheet.no_code"),
-		_ => stencil_i18n::tr!("files_carly.pair_sheet.preparing_a_code"),
+	let busy = if let Phase::Failed(_) = &phase {
+		stencil_i18n::tr!("files_carly.pair_sheet.no_code")
+	} else {
+		stencil_i18n::tr!("files_carly.pair_sheet.preparing_a_code")
 	};
 	app.ui.set_text(n.busy, &busy);
 	let left_text = match (&phase, &app.desktop.pair.code) {

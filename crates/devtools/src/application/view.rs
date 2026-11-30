@@ -301,7 +301,13 @@ fn render_webviews(ui: &mut Ui<Front>, list: NodeId, webviews: &[WebView]) {
 		let geo = ui.create(Tag::Span);
 		ui.append_text(
 			geo,
-			&tr!("application.geometry", width = format!("{:.0}", r.w), height = format!("{:.0}", r.h), x = format!("{:.0}", r.x), y = format!("{:.0}", r.y)),
+			&tr!(
+				"application.geometry",
+				width = format!("{:.0}", r.w),
+				height = format!("{:.0}", r.h),
+				x = format!("{:.0}", r.x),
+				y = format!("{:.0}", r.y)
+			),
 		);
 		ui.append(meta, geo);
 		ui.append(row, meta);

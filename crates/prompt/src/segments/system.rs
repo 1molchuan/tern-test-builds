@@ -800,7 +800,7 @@ impl Segment for DiskUsage {
 
 /// Which load average p10k shows by default (`LOAD_WHICH=5`): the 5-minute one,
 /// 0-based.
-#[cfg(any(unix, test))]
+#[cfg(any(all(unix, not(target_os = "android")), test))]
 const LOAD_WHICH: usize = 1;
 /// Above this load per CPU (percent) the load is `WARNING`.
 const LOAD_WARNING_PCT: f64 = 50.0;

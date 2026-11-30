@@ -103,7 +103,7 @@ pub(super) use content::open_text;
 #[cfg(native)]
 pub(super) use content::read_content;
 pub use content::{bar_name, clock_due, disk_caught_up, focused, load, settled, text};
-#[cfg(native)]
+#[cfg(desktop)]
 pub(crate) use content::{document_edit, document_pane, document_saved, document_snapshot};
 pub use context_menu::menu;
 use context_menu::*;
@@ -127,8 +127,8 @@ pub use notes::{new_note, note_undo_pending, reopen_last_note, seeded_note};
 pub(super) use opening::open_source;
 use opening::*;
 pub use opening::{associations, goto, moved, open, open_files, open_from, open_web_page, removed};
-pub use paste::{paste_markdown_image, pasted_markdown};
 use paste::*;
+pub use paste::{paste_markdown_image, pasted_markdown};
 pub(super) use paths::linked_file;
 pub use paths::{file_url, link_path, pane_dir};
 pub(crate) use paths::{normalize, resolve, resolve_at};

@@ -55,9 +55,13 @@ pub(super) fn host(app: &Tern) -> Option<HostId> {
 	app.session.remote_host_of(pane.id).map(|h| h.id)
 }
 
+/// The remote view's rebuild key: the host, its settings' revision and the
+/// rows' machine choices.
+pub(super) type RowsKey = (HostId, u64, Vec<(String, At)>);
+
 /// What the remote view's rows depend on, for the page's rebuild key: the
 /// host, its settings' revision and the rows' machine choices.
-pub(super) fn key(app: &Tern) -> Option<(HostId, u64, Vec<(String, At)>)> {
+pub(super) fn key(app: &Tern) -> Option<RowsKey> {
 	let host = host(app)?;
 	let rev = app
 		.session
@@ -124,6 +128,7 @@ pub(super) fn mark_rest(app: &mut Tern) {
 }
 
 /// [`place`] for a control the app builds itself, editing dotted `key`.
+#[cfg(desktop)]
 pub(super) fn place_key(app: &mut Tern, ctl: NodeId, key: &str) -> At {
 	if host(app).is_none() {
 		return At::Client;

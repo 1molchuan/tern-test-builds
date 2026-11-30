@@ -7,6 +7,7 @@
 //! …), flattened in. Every command waits until the focused block's jobs
 //! settled ([`super::settled`]).
 
+#[cfg(native)]
 use std::path::{Path, PathBuf};
 
 #[cfg(native)]

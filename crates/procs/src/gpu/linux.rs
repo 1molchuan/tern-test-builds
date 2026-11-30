@@ -140,6 +140,10 @@ impl Gpu {
 	}
 
 	/// Reads only the device utilization, without per-process accounts.
+	#[expect(
+		clippy::needless_pass_by_ref_mut,
+		reason = "one signature with the other platforms' samplers, which update state"
+	)]
 	pub fn sample_device(&mut self) -> Reading {
 		Reading { device: self.device_busy(), ..Reading::default() }
 	}

@@ -295,7 +295,7 @@ fn sections(ui: &mut Ui<Tern>, host: NodeId, view: &View) {
 	};
 	let f = ui!(ui, host =>
 		<div class="wgc-foot">
-			<span class="wgc-hint">{hint.to_owned()}</span>
+			<span class="wgc-hint">{hint.clone()}</span>
 			<button ref=more class="wgc-btn" title={tr!("widgets.cards_status.settings_plugins")}>
 				"Plugins"<i:chev-r/>
 			</button>

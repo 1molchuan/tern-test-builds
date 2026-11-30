@@ -215,10 +215,7 @@ fn seek<A: 'static>(ui: &mut Ui<A>, grid: &mut Grid, term: &mut Terminal, y: f32
 	let (key, index) = (tick.key, tick.index);
 	ui.set_text(grid.track.grip.title, &tick.label);
 	let of = grid.track.tick_at.len();
-	ui.set_text(
-		grid.track.grip.sub,
-		&stencil_i18n::tr!("grid.turn_of", turn = n + 1, total = of),
-	);
+	ui.set_text(grid.track.grip.sub, &stencil_i18n::tr!("grid.turn_of", turn = n + 1, total = of));
 	if let Some(to) = grid.mark_scroll(key, index, false) {
 		grid.scroll_to(ui, term, to);
 	}

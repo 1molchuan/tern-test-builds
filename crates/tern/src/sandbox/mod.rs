@@ -123,13 +123,13 @@ struct Args {
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum Usage {
 	/// An option this command doesn't take.
-	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.sandbox_mod.error_unknown", detail = detail.as_str()))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_mod.error_unknown", detail = _0.as_str()))]
 	Unknown(String),
 	/// An option at the end, without its value.
-	#[error("{}", (|detail: &&'static str| stencil_i18n::tr!("cli.sandbox_mod.error_no_value", detail = *detail))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_mod.error_no_value", detail = *_0))]
 	NoValue(&'static str),
 	/// An option given twice.
-	#[error("{}", (|detail: &&'static str| stencil_i18n::tr!("cli.sandbox_mod.error_twice", detail = *detail))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_mod.error_twice", detail = *_0))]
 	Twice(&'static str),
 	/// A ceiling that isn't a whole number from 1 (or is too large).
 	#[error("{}", stencil_i18n::tr!("cli.sandbox_mod.error_number", flag = stencil_i18n::Arg::display(flag), value = stencil_i18n::Arg::display(value)))]
@@ -140,7 +140,7 @@ enum Usage {
 		value: String,
 	},
 	/// A name that isn't ASCII letters, digits and `-`.
-	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.sandbox_mod.error_name", detail = detail.as_str()))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_mod.error_name", detail = _0.as_str()))]
 	Name(String),
 	/// No `--name`.
 	#[error("{}", stencil_i18n::tr!("cli.sandbox_mod.error_no_name"))]

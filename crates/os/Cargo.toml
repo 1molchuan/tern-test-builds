@@ -12,7 +12,6 @@ tempfile.workspace = true
 
 [dependencies]
 stencil-i18n.workspace = true
-stencil-sys.workspace = true
 
 [build-dependencies]
 stencil-cfg.workspace = true
@@ -21,6 +20,10 @@ stencil-cfg.workspace = true
 parking_lot.workspace = true
 stencil-thread.workspace = true
 tracing.workspace = true
+
+# `strict`: the account a hardened process runs as (macOS and Linux hosts).
+[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
+stencil-sys.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2.workspace = true
@@ -32,7 +35,6 @@ objc2-system-configuration.workspace = true
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows.workspace = true
 windows-sys = { workspace = true, features = [
 	"Win32_Foundation",
 	"Win32_Security",

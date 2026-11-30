@@ -464,12 +464,23 @@ pub(super) fn grab_motion(app: &mut Tern, id: u64, delta: Vec2, held: Modifiers)
 	ui.mark_paint(view.canvas);
 	view.held.at = Some(at);
 	view.held.mods = mods(held, keyboard);
-	send(view, Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods: view.held.mods });
+	send(view, Request::Pointer {
+		x:       at.x,
+		y:       at.y,
+		buttons: view.held.buttons,
+		mods:    view.held.mods,
+	});
 }
 
 /// A press (`down`) or release of `pressed` while block `id`'s pointer is
 /// grabbed: at the host's pointer.
-pub(super) fn grab_button(app: &mut Tern, id: u64, pressed: PointerButton, down: bool, held: Modifiers) {
+pub(super) fn grab_button(
+	app: &mut Tern,
+	id: u64,
+	pressed: PointerButton,
+	down: bool,
+	held: Modifiers,
+) {
 	let keyboard = app.session.settings.keyboard();
 	let Some(view) = app.stage.screen_mut(id) else {
 		return;
@@ -478,10 +489,18 @@ pub(super) fn grab_button(app: &mut Tern, id: u64, pressed: PointerButton, down:
 		return;
 	};
 	let bit = button(pressed).bit().0;
-	view.held.buttons =
-		Buttons(if down { view.held.buttons.0 | bit } else { view.held.buttons.0 & !bit });
+	view.held.buttons = Buttons(if down {
+		view.held.buttons.0 | bit
+	} else {
+		view.held.buttons.0 & !bit
+	});
 	view.held.mods = mods(held, keyboard);
-	send(view, Request::Pointer { x: at.x, y: at.y, buttons: view.held.buttons, mods: view.held.mods });
+	send(view, Request::Pointer {
+		x:       at.x,
+		y:       at.y,
+		buttons: view.held.buttons,
+		mods:    view.held.mods,
+	});
 }
 
 /// A scroll of `delta` CSS px (`precise`: a trackpad's, else a wheel's
@@ -496,8 +515,19 @@ pub(super) fn grab_wheel(app: &mut Tern, id: u64, delta: Vec2, precise: bool, he
 		return;
 	};
 	let k = per_display(ui, view);
-	let d = if precise && k > 0.0 { delta / k } else { delta / LINE };
-	send(view, Request::Wheel { x: at.x, y: at.y, dx: d.x, dy: d.y, lines: !precise, mods: mods(held, keyboard) });
+	let d = if precise && k > 0.0 {
+		delta / k
+	} else {
+		delta / LINE
+	};
+	send(view, Request::Wheel {
+		x:     at.x,
+		y:     at.y,
+		dx:    d.x,
+		dy:    d.y,
+		lines: !precise,
+		mods:  mods(held, keyboard),
+	});
 }
 
 /// A pinch over block `id`'s canvas zooms at the pointer.

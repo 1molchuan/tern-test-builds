@@ -191,7 +191,11 @@ pub fn menu_items(facts: &MenuFacts) -> Vec<MenuData<MenuCommand>> {
 	if free && facts.group {
 		modify.push(run(Command::Ungroup, tr!("menu.ungroup"), true));
 	}
-	let lock_label = if facts.locked { tr!("menu.unlock") } else { tr!("menu.lock") };
+	let lock_label = if facts.locked {
+		tr!("menu.unlock")
+	} else {
+		tr!("menu.lock")
+	};
 	let mut lock = when(sel, vec![run(Command::ToggleLock, lock_label, true)]);
 	if facts.unlockable {
 		lock.push(run(Command::UnlockAll, tr!("menu.unlock_all"), true));
@@ -201,14 +205,18 @@ pub fn menu_items(facts: &MenuFacts) -> Vec<MenuData<MenuCommand>> {
 	};
 	let conversions = when(
 		facts.shapes,
-		submenu(tr!("menu.copy_as"), vec![picture(MenuCommand::CopyAs, tr!("menu.svg"), tr!("menu.png"))])
-			.into_iter()
-			.chain(submenu(tr!("menu.export_as"), vec![picture(
-				MenuCommand::ExportAs,
-				tr!("menu.svg_alt"),
-				tr!("menu.png_alt"),
-			)]))
-			.collect(),
+		submenu(tr!("menu.copy_as"), vec![picture(
+			MenuCommand::CopyAs,
+			tr!("menu.svg"),
+			tr!("menu.png"),
+		)])
+		.into_iter()
+		.chain(submenu(tr!("menu.export_as"), vec![picture(
+			MenuCommand::ExportAs,
+			tr!("menu.svg_alt"),
+			tr!("menu.png_alt"),
+		)]))
+		.collect(),
 	);
 	join(vec![
 		vec![

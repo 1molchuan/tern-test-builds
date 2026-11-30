@@ -8365,7 +8365,6 @@ dependencies = [
  "stencil-thread",
  "tempfile",
  "tracing",
- "windows",
  "windows-sys 0.61.2",
 ]
 

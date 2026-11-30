@@ -230,9 +230,9 @@ impl Secrets {
 			_ => cipher
 				.strip_prefix(MASK_MAGIC)
 				.map(|masked| masked.iter().map(|b| b ^ MASK).collect())
-				.ok_or_else(|| HostError::Failed(stencil_i18n::tr!(
-					"error.unprotected_ciphertext",
-				).into_owned())),
+				.ok_or_else(|| {
+					HostError::Failed(stencil_i18n::tr!("error.unprotected_ciphertext",).into_owned())
+				}),
 		}
 	}
 

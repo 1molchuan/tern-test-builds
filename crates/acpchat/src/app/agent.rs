@@ -273,7 +273,11 @@ impl App {
 						{
 							self.transcript.notice(
 								Tone::Warning,
-								stencil_i18n::tr!("app_agent.couldn_t_update_s_adapter", agent = self.name(), error = err.as_str()),
+								stencil_i18n::tr!(
+									"app_agent.couldn_t_update_s_adapter",
+									agent = self.name(),
+									error = err.as_str()
+								),
 							);
 							self.spawn();
 						},
@@ -341,9 +345,12 @@ impl App {
 
 	/// The agent couldn't start: an exit card with Restart.
 	fn failed_to_start(&mut self, err: String) {
-		self
-			.transcript
-			.error(stencil_i18n::tr!("app_agent.couldn_t_start", agent = self.name()), None, err, vec![CardAction::Restart]);
+		self.transcript.error(
+			stencil_i18n::tr!("app_agent.couldn_t_start", agent = self.name()),
+			None,
+			err,
+			vec![CardAction::Restart],
+		);
 		self.screen.dirty = true;
 	}
 

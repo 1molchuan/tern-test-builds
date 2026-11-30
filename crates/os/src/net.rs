@@ -277,6 +277,10 @@ pub struct Primary {
 /// `/sys/class/net`); a system this does not read (Windows) gives `None`.
 /// Cheap: no process, one IPC or two file reads.
 #[must_use]
+#[cfg_attr(
+	not(any(target_os = "macos", target_os = "linux")),
+	expect(clippy::missing_const_for_fn, reason = "macOS and Linux read the system at run time")
+)]
 pub fn primary() -> Option<Primary> {
 	#[cfg(target_os = "macos")]
 	return primary_macos();

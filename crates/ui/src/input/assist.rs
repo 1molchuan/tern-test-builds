@@ -253,7 +253,7 @@ pub(super) fn context_menu<A: HasUi>(
 		let rect = doc
 			.input
 			.caret
-			.unwrap_or(gfx::Rect::from_origin_size(pos, gfx::Size::ZERO));
+			.unwrap_or_else(|| gfx::Rect::from_origin_size(pos, gfx::Size::ZERO));
 		field_menu(doc, node, rect);
 	} else if let Some(node) = super::touch::host_frame(doc, pos) {
 		super::handles::show_menu(doc, super::handles::Owner::Host(node));

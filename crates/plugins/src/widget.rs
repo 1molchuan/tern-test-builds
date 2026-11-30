@@ -202,9 +202,9 @@ mod lua {
 	/// # Errors
 	/// No name or render function, an unknown icon or style.
 	pub fn spec(id: &str, spec: &Table) -> mlua::Result<Spec> {
-		let fail = |why: String| mlua::Error::runtime(stencil_i18n::tr!(
-			"widget.spec", id = id, reason = why
-		));
+		let fail = |why: String| {
+			mlua::Error::runtime(stencil_i18n::tr!("widget.spec", id = id, reason = why))
+		};
 		let name: String = spec
 			.get::<Option<String>>("name")?
 			.ok_or_else(|| fail(stencil_i18n::tr!("widget.no_name").into_owned()))?;
@@ -381,11 +381,13 @@ mod lua {
 	) -> mlua::Result<Option<T>> {
 		match t.get::<Value>(key)? {
 			Value::Nil => Ok(None),
-			value => read(value)
-				.map(Some)
-				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!(
-					"widget.view_field", key = key, kind = stencil_i18n::tr!(what)
-				))),
+			value => read(value).map(Some).ok_or_else(|| {
+				mlua::Error::runtime(stencil_i18n::tr!(
+					"widget.view_field",
+					key = key,
+					kind = stencil_i18n::tr!(what)
+				))
+			}),
 		}
 	}
 

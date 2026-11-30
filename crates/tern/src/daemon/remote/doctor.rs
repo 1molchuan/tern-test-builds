@@ -960,7 +960,7 @@ mod host {
 				"--port" => {
 					out.port = Some(value()?.parse().map_err(|e| {
 						stencil_i18n::tr!("daemon.remote_doctor.port", e = stencil_i18n::Arg::display(&e),)
-					})?)
+					})?);
 				},
 				other => {
 					return Err(stencil_i18n::tr!(

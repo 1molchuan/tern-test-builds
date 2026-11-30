@@ -210,7 +210,9 @@ pub fn node(tool: &Tool, cx: &Cx<'_>) -> Node<Msg> {
 		_ => generic::generic(tool, cx),
 	};
 	if tool.status == ToolStatus::Error && card.body.is_empty() {
-		let message = error_message(tool).unwrap_or_else(|| stencil_i18n::tr!("view_tools_mod.tool_failed", tool = card.title.as_str()));
+		let message = error_message(tool).unwrap_or_else(|| {
+			stencil_i18n::tr!("view_tools_mod.tool_failed", tool = card.title.as_str())
+		});
 		fail(&mut card, &message);
 	}
 	// Calls nested under a call that isn't an agent card (fast-agent's
@@ -316,12 +318,10 @@ fn finish(card: Card, head: &Head<'_>, cx: &Cx<'_>) -> Node<Msg> {
 	if let Some(lang) = card.lang {
 		n = n.prop("lang", lang);
 	}
-	let note = card
-		.note
-		.or_else(|| {
-			(status == ToolStatus::Cancelled)
-				.then(|| stencil_i18n::tr!("view_tools_mod.cancelled").into_owned())
-		});
+	let note = card.note.or_else(|| {
+		(status == ToolStatus::Cancelled)
+			.then(|| stencil_i18n::tr!("view_tools_mod.cancelled").into_owned())
+	});
 	if let Some(note) = note {
 		n = n.note(note);
 	}
@@ -835,7 +835,8 @@ fn numbered_code(lines: &[NumLine<'_>], lang: Option<&str>) -> Option<Node<Msg>>
 /// (chip: the match count) and its [`numbered_code`].
 fn search_file(path: &str, href: Option<String>, lines: &[NumLine<'_>]) -> Node<Msg> {
 	let count = lines.iter().filter(|l| l.mark).count();
-	let chip = (count > 0).then(|| (count.to_string(), Some(stencil_i18n::tr!("counts.matches", count = count))));
+	let chip = (count > 0)
+		.then(|| (count.to_string(), Some(stencil_i18n::tr!("counts.matches", count = count))));
 	let row =
 		file_row(path, FileRow { chip, href, key: Some("file".to_owned()), ..FileRow::default() });
 	let lang = lang_of(Path::new(path));

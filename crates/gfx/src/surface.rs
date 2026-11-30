@@ -371,6 +371,10 @@ impl Surface {
 	/// Whether the next frame presents inside a Core Animation transaction:
 	/// never off Apple's hosts.
 	#[cfg(not(any(target_os = "macos", target_os = "ios", wasm)))]
+	#[expect(
+		clippy::unused_self,
+		reason = "same signature as the Apple variant, which reads the layer"
+	)]
 	pub(crate) const fn presents_with_transaction(&self) -> bool {
 		false
 	}
@@ -456,7 +460,7 @@ fn content_rect([width, height]: [u32; 2], requested: Option<[u32; 4]>) -> [u32;
 /// callback. Mailbox still never tears: the compositor shows the newest whole
 /// frame at each refresh. Android keeps FIFO: its frames start on the
 /// Choreographer's callback, and Mailbox (swap interval 0) queues none
-/// ahead there, so one that misses SurfaceFlinger's deadline repeats the
+/// ahead there, so one that misses `SurfaceFlinger`'s deadline repeats the
 /// last and the next one replaces it: motion stutters, where FIFO shows each
 /// a refresh later.
 /// Without: Immediate (may tear), else Mailbox, else FIFO (always offered).

@@ -188,7 +188,7 @@ fn reconnect_resume_requires_cloud_idle_worker_and_cooldown() {
 	let link = LinkState::Reconnecting { attempt: 1, error: String::from("paused") };
 	assert!(cloud_resume_due(Some(true), false, None, &link, now));
 	assert!(!cloud_resume_due(Some(false), false, None, &link, now));
-	assert!(cloud_resume_due(None, false, None, &link, now), "look up unknown records off-thread",);
+	assert!(cloud_resume_due(None, false, None, &link, now), "look up unknown records off-thread");
 	assert!(!cloud_resume_due(Some(true), true, None, &link, now));
 
 	let last = Some(now);

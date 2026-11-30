@@ -15,7 +15,7 @@ use crate::harness::{Case, Frame, RawFrame, Stamps, read_texture};
 pub fn cases() -> Vec<Case> {
 	vec![
 		Case::scene("smoke.cards", [1600, 1000], |_, _| cards()),
-		Case::raw("smoke.clear", Clear::new),
+		Case::raw("smoke.clear", Clear::boxed),
 	]
 }
 
@@ -46,7 +46,7 @@ struct Clear {
 }
 
 impl Clear {
-	fn new(gpu: &Gpu) -> Box<dyn RawFrame> {
+	fn boxed(gpu: &Gpu) -> Box<dyn RawFrame> {
 		let target = gpu.device.texture(&TextureDesc::new(
 			"smoke clear",
 			Format::Rgba8,

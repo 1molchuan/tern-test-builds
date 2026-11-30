@@ -156,13 +156,13 @@ impl Context {
 #[derive(Default)]
 pub struct Owner {
 	/// Stable owner id.
-	pub id:   String,
+	pub id:             String,
 	/// Display name for logs.
-	pub name: String,
+	pub name:           String,
 	/// Directory containing its modules.
-	pub dir:  PathBuf,
+	pub dir:            PathBuf,
 	/// Translation catalog directory, relative to `dir`.
-	pub locales_dir: Option<PathBuf>,
+	pub locales_dir:    Option<PathBuf>,
 	/// Default language for plugin messages.
 	pub default_locale: Locale,
 }
@@ -170,10 +170,10 @@ pub struct Owner {
 impl From<&Package> for Owner {
 	fn from(package: &Package) -> Self {
 		Self {
-			id:   package.id().to_owned(),
-			name: package.manifest.name.clone(),
-			dir:  package.dir.clone(),
-			locales_dir: package.locales_dir.clone(),
+			id:             package.id().to_owned(),
+			name:           package.manifest.name.clone(),
+			dir:            package.dir.clone(),
+			locales_dir:    package.locales_dir.clone(),
 			default_locale: package.default_locale.clone(),
 		}
 	}
@@ -385,7 +385,9 @@ impl Limit {
 		if cpu >= self.cpu_end {
 			return Some(Over::Cpu);
 		}
-		self.cpu_check.set(now + (self.cpu_end - cpu));
+		self
+			.cpu_check
+			.set(now + self.cpu_end.checked_sub(cpu).unwrap());
 		None
 	}
 }
@@ -596,7 +598,9 @@ impl State {
 		if self.tripped.get() || self.lua_time.get() >= top.lua_end {
 			self.tripped.set(true);
 			return Err(mlua::Error::runtime(tr!(
-				"vm.lua_budget", hook = top.hook.as_str(), ms = top.ms.to_string()
+				"vm.lua_budget",
+				hook = top.hook.as_str(),
+				ms = top.ms.to_string()
 			)));
 		}
 		match top.limit.over(now) {
@@ -638,7 +642,9 @@ impl Vm {
 						disk::merge(&mut bundle, &locale, entries);
 					}
 				},
-				Err(error) => tracing::warn!(plugin = setup.owner.id, %error, "cannot load plugin locales"),
+				Err(error) => {
+					tracing::warn!(plugin = setup.owner.id, %error, "cannot load plugin locales");
+				},
 			}
 		}
 		if let Err(error) = std::fs::create_dir_all(&setup.data) {
@@ -825,9 +831,10 @@ impl Vm {
 		self.state.slicing.borrow_mut().take();
 		let tripped = self.state.tripped.replace(false);
 		if tripped {
-			return Step::Failed(match result {
-				Err(error) => message(&error),
-				Ok(_) => tr!("vm.hard_slice", ms = slice.hard.as_millis().to_string()),
+			return Step::Failed(if let Err(error) = result {
+				message(&error)
+			} else {
+				tr!("vm.hard_slice", ms = slice.hard.as_millis().to_string())
 			});
 		}
 		match result {
@@ -979,7 +986,7 @@ impl Vm {
 			let left = pause.until.saturating_duration_since(now).as_secs() + 1;
 			return Err(Failure {
 				hook:     hook.to_owned(),
-				message: tr!("vm.paused_hook", hook = hook, seconds = left.to_string()),
+				message:  tr!("vm.paused_hook", hook = hook, seconds = left.to_string()),
 				tripped:  false,
 				disabled: true,
 			});

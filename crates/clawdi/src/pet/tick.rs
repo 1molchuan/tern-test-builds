@@ -29,53 +29,53 @@ const SHORT_SPEECH: f64 = 1.5;
 /// The behavior models and the controller state between frames.
 pub struct Motion {
 	/// Cursor following.
-	pub tracking:             CursorTracking,
+	pub tracking:               CursorTracking,
 	/// Typing heat and the green stretch tint.
-	pub heat:                 HeatModel,
+	pub heat:                   HeatModel,
 	/// The mochi lift.
-	pub chain:                StretchChain,
+	pub chain:                  StretchChain,
 	/// Purring under the cursor.
-	pub purr:                 PurrState,
+	pub purr:                   PurrState,
 	/// Napping.
-	pub sleep:                SleepModel,
+	pub sleep:                  SleepModel,
 	/// Curious head tilt.
-	pub curiosity:            CuriosityModel,
+	pub curiosity:              CuriosityModel,
 	/// Thinking-time kneading.
-	pub knead:                KneadMotion,
+	pub knead:                  KneadMotion,
 	/// Typing paws, the scroll unroll and the pose release.
-	pub pose:                 PoseControl,
+	pub pose:                   PoseControl,
 	/// The hunting crouch.
-	pub hunting:              Hunting,
+	pub hunting:                Hunting,
 	/// The completion jump.
-	pub jump:                 JumpSequence,
+	pub jump:                   JumpSequence,
 	/// Tilt, pop and shake reactions.
-	pub reaction:             ReactionMotion,
+	pub reaction:               ReactionMotion,
 	/// The scheduled stretch.
-	pub stretch:              StretchSequence,
+	pub stretch:                StretchSequence,
 	/// The last stretch sample (pose envelope, tint target).
-	pub stretch_frame:        StretchFrame,
+	pub stretch_frame:          StretchFrame,
 	/// Mouse-shake detection.
-	pub shake:                ShakeDetector,
+	pub shake:                  ShakeDetector,
 	/// Edit-pop spawning.
-	pub pops:                 EditPopSpawner,
+	pub pops:                   EditPopSpawner,
 	/// The cursor is over the head.
-	pub hover_head:           bool,
+	pub hover_head:             bool,
 	/// The cursor at the previous frame (screen points).
-	pub last_mouse:           Option<DVec2>,
+	pub last_mouse:             Option<DVec2>,
 	/// Last input (cursor movement, key, scroll).
-	pub last_input_at:        f64,
+	pub last_input_at:          f64,
 	/// Last cursor movement within tracking range.
-	pub last_nearby_mouse_at: f64,
+	pub last_nearby_mouse_at:   f64,
 	/// The previous frame's time.
-	pub last_frame_at:        Option<f64>,
+	pub last_frame_at:          Option<f64>,
 	/// A transient bubble shows until this time.
-	pub speech_until:         f64,
+	pub speech_until:           f64,
 	/// The source of an agent bubble, retained for locale changes.
 	pub(super) reaction_speech: Option<ReactionSpeech>,
 	/// Real input woke the cat: stretch after this frame.
-	pub pending_wake_stretch: bool,
+	pub pending_wake_stretch:   bool,
 	/// The frame-rate tier picked by the last frame.
-	pub tier:                 FrameRateTier,
+	pub tier:                   FrameRateTier,
 }
 
 impl Motion {

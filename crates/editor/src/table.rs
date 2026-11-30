@@ -647,36 +647,42 @@ fn header_menu<A: EditorHost>(app: &mut A, id: u64, col: usize, invoker: NodeId)
 	}) else {
 		return;
 	};
-	let mut items = vec![MenuItem::new(stencil_i18n::tr!("data_table.copy_column")).on_click(move |app: &mut A| {
-		with(app, id, |ui, t| {
-			let mut text = String::new();
-			for &r in std::iter::once(&0).chain(t.shown.iter()) {
-				if let Some(rec) = t.records.get(r) {
-					text.push_str(rec.value(col));
-					text.push('\n');
-				}
-			}
-			ui.copy(text);
-		});
-	})];
-	if visible > 1 {
-		items.push(MenuItem::new(stencil_i18n::tr!("data_table.hide")).on_click(move |app: &mut A| {
+	let mut items = vec![MenuItem::new(stencil_i18n::tr!("data_table.copy_column")).on_click(
+		move |app: &mut A| {
 			with(app, id, |ui, t| {
-				t.hidden[col] = true;
-				if t.sort.is_some_and(|(c, _)| c == col) {
-					t.sort = None;
+				let mut text = String::new();
+				for &r in std::iter::once(&0).chain(t.shown.iter()) {
+					if let Some(rec) = t.records.get(r) {
+						text.push_str(rec.value(col));
+						text.push('\n');
+					}
 				}
-				t.relayout(ui);
+				ui.copy(text);
 			});
-		}));
+		},
+	)];
+	if visible > 1 {
+		items.push(MenuItem::new(stencil_i18n::tr!("data_table.hide")).on_click(
+			move |app: &mut A| {
+				with(app, id, |ui, t| {
+					t.hidden[col] = true;
+					if t.sort.is_some_and(|(c, _)| c == col) {
+						t.sort = None;
+					}
+					t.relayout(ui);
+				});
+			},
+		));
 	}
 	if hidden {
-		items.push(MenuItem::new(stencil_i18n::tr!("data_table.show_columns")).on_click(move |app: &mut A| {
-			with(app, id, |ui, t| {
-				t.hidden.iter_mut().for_each(|h| *h = false);
-				t.relayout(ui);
-			});
-		}));
+		items.push(MenuItem::new(stencil_i18n::tr!("data_table.show_columns")).on_click(
+			move |app: &mut A| {
+				with(app, id, |ui, t| {
+					t.hidden.iter_mut().for_each(|h| *h = false);
+					t.relayout(ui);
+				});
+			},
+		));
 	}
 	let rect = app.ui().rect(invoker);
 	app.feel(Feel::Medium);

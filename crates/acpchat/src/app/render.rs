@@ -113,7 +113,10 @@ impl App {
 		let usage = self.transcript.session.usage.as_ref();
 		let readonly =
 			self.agent.client.is_none() || self.sign_in.signed_out || self.agent.install.is_some();
-		let placeholder = stencil_i18n::tr!("app_render.ask_commands_files", agent = self.launch.agent.name.as_str());
+		let placeholder = stencil_i18n::tr!(
+			"app_render.ask_commands_files",
+			agent = self.launch.agent.name.as_str()
+		);
 		let ghost = if modal {
 			String::new()
 		} else {

@@ -1080,7 +1080,8 @@ impl Terminal {
 					// An owned parser/tee buffer can be much larger than the
 					// queue's normal high-water mark. Don't circulate it forever.
 					if bytes.capacity() > 2 * reader::QUEUE_CAP {
-						*bytes = Vec::new();
+						bytes.clear();
+						bytes.shrink_to_fit();
 					}
 				}
 				n != 0
@@ -1578,6 +1579,10 @@ impl Terminal {
 	/// The program's process id (`None` for a remote terminal).
 	#[cfg(native)]
 	#[must_use]
+	#[cfg_attr(
+		windows,
+		expect(clippy::missing_const_for_fn, reason = "the Unix backend's `pid` is not const")
+	)]
 	pub fn child_pid(&self) -> Option<u32> {
 		match &self.backend {
 			Backend::Pty(local) => local.pid(),
@@ -1826,6 +1831,14 @@ impl Terminal {
 
 	/// Whether this is a local program that has exited; a remote terminal's
 	/// far end decides for itself what its answers reach.
+	#[cfg_attr(
+		wasm,
+		expect(
+			clippy::needless_pass_by_ref_mut,
+			clippy::missing_const_for_fn,
+			reason = "native polls the program's exit status"
+		)
+	)]
 	fn local_exited(&mut self) -> bool {
 		match self.backend {
 			#[cfg(native)]
@@ -2120,10 +2133,10 @@ fn one_time_password() -> String {
 /// echo too, but change one of those: zsh keeps `IEXTEN`; readline, fish
 /// and irb turn off `ICRNL`; libedit (macOS's sqlite3, lua and basic
 /// Python REPL) turns on `INLCR`; Python's REPL since 3.13 turns off
-/// `OPOST`; node, IPython, vim and sudo relaying a command's own
+/// `OPOST`; node, `IPython`, vim and sudo relaying a command's own
 /// pseudoterminal turn off `ISIG`.
 #[cfg(unix)]
-fn reads_password(attrs: &libc::termios) -> bool {
+const fn reads_password(attrs: &libc::termios) -> bool {
 	let (local, input, output) = (attrs.c_lflag, attrs.c_iflag, attrs.c_oflag);
 	local & libc::ECHO == 0
 		&& (local & libc::ICANON != 0

@@ -69,13 +69,17 @@ impl Header {
 				match format.trim_ascii() {
 					b"32-bit_rle_rgbe" => xyz = false,
 					b"32-bit_rle_xyze" => xyz = true,
-					_ => return Err(malformed(stencil_i18n::tr!("error.unsupported_radiance_pixel_format"))),
+					_ => {
+						return Err(malformed(stencil_i18n::tr!(
+							"error.unsupported_radiance_pixel_format"
+						)));
+					},
 				}
 			}
 		}
 		let resolution = line(head, &mut at)?;
-		let text =
-			std::str::from_utf8(resolution).map_err(|_| malformed(stencil_i18n::tr!("error.bad_radiance_resolution")))?;
+		let text = std::str::from_utf8(resolution)
+			.map_err(|_| malformed(stencil_i18n::tr!("error.bad_radiance_resolution")))?;
 		let mut fields = text.split_ascii_whitespace();
 		let mut axis = || -> Option<(u8, bool, usize)> {
 			let name = fields.next()?.as_bytes();
@@ -225,7 +229,8 @@ fn read_scanline<'a>(data: &'a [u8], out: &mut [[u8; 4]]) -> Result<&'a [u8], Er
 				.checked_shl(shift)
 				.ok_or_else(|| malformed(stencil_i18n::tr!("error.radiance_repeat_too_long")))?;
 			let end = x.checked_add(count).filter(|&end| end <= length);
-			let end = end.ok_or_else(|| malformed(stencil_i18n::tr!("error.radiance_run_overflows")))?;
+			let end =
+				end.ok_or_else(|| malformed(stencil_i18n::tr!("error.radiance_run_overflows")))?;
 			out[x..end].fill(previous);
 			x = end;
 			shift += 8;

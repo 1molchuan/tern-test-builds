@@ -595,9 +595,10 @@ pub fn open(
 	in_daemon(script, near, files, place, wait)
 }
 
-/// Crashes the surface view of the pane this process runs in. Uses the
-/// same window socket or daemon relay as [`open`], including remote hosts;
-/// never starts a daemon or chooses another pane when no pane is named.
+/// Crashes the surface view of the pane this process runs in.
+///
+/// Uses the same window socket or daemon relay as [`open`], including remote
+/// hosts; never starts a daemon or chooses another pane when no pane is named.
 ///
 /// # Errors
 /// Outside a Tern pane, with no window taking requests, or if the pane

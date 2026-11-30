@@ -63,7 +63,9 @@ impl fmt::Display for Error {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match self {
 			Self::Malformed => f.write_str(&tr!("error.malformed")),
-			Self::Unsupported(algorithm) => f.write_str(&tr!("error.unsupported", algorithm = algorithm)),
+			Self::Unsupported(algorithm) => {
+				f.write_str(&tr!("error.unsupported", algorithm = algorithm))
+			},
 			Self::Encrypted => f.write_str(&tr!("error.encrypted")),
 			Self::SecurityKey => f.write_str(&tr!("error.security-key")),
 			Self::Mismatch => f.write_str(&tr!("error.mismatch")),

@@ -249,6 +249,10 @@ struct Opened<D: Doc> {
 	/// The document.
 	doc:        D,
 	/// Its extensions.
+	#[cfg_attr(
+		not(any(target_os = "macos", target_os = "linux", windows)),
+		expect(dead_code, reason = "only desktop hosts open documents in windows, which take them")
+	)]
 	extensions: Extensions<D>,
 }
 

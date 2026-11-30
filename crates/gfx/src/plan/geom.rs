@@ -10,9 +10,10 @@ pub(super) const fn radii4(r: &Radii) -> ([f32; 4], [f32; 4]) {
 }
 
 pub(super) fn paint_tile(tile: Option<Tile>, origin: Vec2) -> Rect {
-	tile.map_or(Rect::from_origin_size(origin, Size::ZERO), |t| {
-		Rect::from_origin_size(origin + t.origin, t.size.max(Size::new(1e-3, 1e-3)))
-	})
+	tile.map_or_else(
+		|| Rect::from_origin_size(origin, Size::ZERO),
+		|t| Rect::from_origin_size(origin + t.origin, t.size.max(Size::new(1e-3, 1e-3))),
+	)
 }
 
 pub(super) fn tile_covers_plane(tile: Option<Tile>) -> bool {
@@ -491,7 +492,7 @@ pub(super) fn layer_geometry(
 /// Structural inputs to the window graph: reference visibility and whether
 /// its final pass may draw fragments over the root. Command positions and the
 /// total length capture ordinary paint between or after references.
-pub(crate) fn fragment_layout(scene: &Scene) -> u64 {
+pub fn fragment_layout(scene: &Scene) -> u64 {
 	let mut h = stencil_hash::hasher();
 	if scene.structure_to_last_fragment().is_empty() {
 		return h.finish();

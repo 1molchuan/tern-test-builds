@@ -47,13 +47,12 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use stencil_i18n::tr;
 use stencil_net::{
 	ConnectionError, DEFAULT_MESH_PORT, KeyFiles, ListenError, Net, NetError, NodeId, NodeKey,
 	PathStats, PeerBook, ProtocolOpts, Way,
 	testing::{AllowAll, StaticBook},
 };
-
-use stencil_i18n::tr;
 
 use crate::support::{BENCH, mbit, measure, ms, percentile};
 
@@ -137,16 +136,14 @@ impl<'a> Flags<'a> {
 			.0
 			.remove(flag)
 			.map(|value| {
-				value
-					.parse::<T>()
-					.map_err(|error| {
-						Error::Usage(tr!(
-							"cli.invalid_value",
-							flag = flag,
-							value = value,
-							error = error.to_string(),
-						))
-					})
+				value.parse::<T>().map_err(|error| {
+					Error::Usage(tr!(
+						"cli.invalid_value",
+						flag = flag,
+						value = value,
+						error = error.to_string(),
+					))
+				})
 			})
 			.transpose()
 	}
@@ -180,7 +177,9 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 			let id = flags
 				.take::<String>("--id")?
 				.ok_or_else(|| Error::Usage(tr!("cli.required", command = "connect", flag = "--id")))?;
-			let id = NodeId::parse(&id).map_err(|error| Error::Usage(tr!("cli.flag_error", flag = "--id", error = error.to_string())))?;
+			let id = NodeId::parse(&id).map_err(|error| {
+				Error::Usage(tr!("cli.flag_error", flag = "--id", error = error.to_string()))
+			})?;
 			let samples = flags.take("--samples")?.unwrap_or(200);
 			if samples == 0 {
 				return Err(Error::Usage(tr!("cli.minimum_one", flag = "--samples")));
@@ -255,7 +254,14 @@ async fn serve(listen: SocketAddr, key_dir: Option<PathBuf>) -> Result<ExitCode,
 		.map_err(Error::Listen)?;
 	let bound = net.local_addr().map_err(Error::Bind)?;
 	println!("node {}", net.id());
-	println!("{}", tr!("cli.bench.serving", protocol = BENCH.escape_ascii().to_string(), bound = bound.to_string()));
+	println!(
+		"{}",
+		tr!(
+			"cli.bench.serving",
+			protocol = BENCH.escape_ascii().to_string(),
+			bound = bound.to_string()
+		)
+	);
 	for way in net.local_ways() {
 		println!("way {way}");
 	}
@@ -346,7 +352,10 @@ async fn connect(
 	};
 	let book: Arc<dyn PeerBook> = Arc::new(StaticBook::new([(id, vec![to.clone()])]));
 
-	println!("{}", tr!("cli.cold_connects", samples = samples, node = id.to_string(), way = to.to_string()));
+	println!(
+		"{}",
+		tr!("cli.cold_connects", samples = samples, node = id.to_string(), way = to.to_string())
+	);
 	let mut cold = Vec::with_capacity(samples);
 	for _ in 0..samples {
 		let net = client(&book, local)?;

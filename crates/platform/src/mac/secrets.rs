@@ -49,8 +49,6 @@ const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 /// Envelope bytes around the ciphertext: version, nonce and tag.
 const OVERHEAD: usize = 1 + NONCE_LEN + TAG_LEN;
-/// What [`decrypt`] reports for input [`encrypt`] did not produce.
-
 /// An AES-256 key.
 type Key = [u8; 32];
 

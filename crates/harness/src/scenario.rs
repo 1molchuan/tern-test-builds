@@ -119,7 +119,8 @@
 //! - `appearance light|dark`: the system appearance every document follows
 //!   ([`Doc::preferences`](stencil_window::Doc::preferences)).
 //! - `locale <tag>|auto`: the language of the documents; `auto` clears the
-//!   headless override (returning to English) or follows system preferences live.
+//!   headless override (returning to English) or follows system preferences
+//!   live.
 //! - `reduce-motion on|off`: the system Reduce Motion setting every document
 //!   follows (animations and transitions jump to their end).
 //! - `battery on|off`: the machine runs on battery (or in a power-saving mode):
@@ -564,11 +565,13 @@ impl ClipboardFill {
 			.map(|(kind, path)| {
 				std::fs::read(path)
 					.map(|bytes| (kind.clone(), bytes))
-					.map_err(|e| stencil_i18n::tr!(
-						"scenario.clipboard_read",
-						path = path.to_string_lossy(),
-						error = e.to_string(),
-					))
+					.map_err(|e| {
+						stencil_i18n::tr!(
+							"scenario.clipboard_read",
+							path = path.to_string_lossy(),
+							error = e.to_string(),
+						)
+					})
 			})
 			.collect::<Result<_, _>>()?;
 		Ok(ClipboardData {
@@ -697,11 +700,13 @@ impl Op {
 				let at = match a.len() {
 					0 => None,
 					2 => Some(a.point(0)?),
-					n => return Err(stencil_i18n::tr!(
-						"scenario.mouse_button_arity",
-						command = a.head,
-						count = n,
-					)),
+					n => {
+						return Err(stencil_i18n::tr!(
+							"scenario.mouse_button_arity",
+							command = a.head,
+							count = n,
+						));
+					},
 				};
 				if a.head == "down" {
 					Self::Down(at)
@@ -850,7 +855,9 @@ impl Op {
 }
 
 /// Resolves a locale command's tag, or `None` to restore the default.
-pub(crate) fn locale_override(tag: &str) -> Result<Option<stencil_i18n::Locale>, crate::CommandError> {
+pub(crate) fn locale_override(
+	tag: &str,
+) -> Result<Option<stencil_i18n::Locale>, crate::CommandError> {
 	if tag.eq_ignore_ascii_case("auto") {
 		return Ok(None);
 	}
@@ -1120,11 +1127,13 @@ fn parse_record(a: &Args<'_>) -> Result<Record, String> {
 						fps = n as u32;
 					},
 					"speed" => pace = speed(at)?,
-					other => return Err(stencil_i18n::tr!(
-						"scenario.record_option",
-						other = format!("{other:?}"),
-						usage = stencil_i18n::tr!("scenario.record_usage"),
-					)),
+					other => {
+						return Err(stencil_i18n::tr!(
+							"scenario.record_option",
+							other = format!("{other:?}"),
+							usage = stencil_i18n::tr!("scenario.record_usage"),
+						));
+					},
 				}
 			}
 			Record::Start { name, fps, speed: pace }
@@ -1155,13 +1164,13 @@ fn parse_clipboard(a: &Args<'_>) -> Result<Op, String> {
 				.ok_or_else(|| stencil_i18n::tr!("scenario.clipboard_option_value", word = word))
 		};
 		match word {
-			"text" if fill.text.is_some() => return Err(stencil_i18n::tr!(
-				"scenario.clipboard_text_twice",
-			).into_owned()),
+			"text" if fill.text.is_some() => {
+				return Err(stencil_i18n::tr!("scenario.clipboard_text_twice",).into_owned());
+			},
 			"text" => fill.text = Some(value()?),
-			"html" if fill.html.is_some() => return Err(stencil_i18n::tr!(
-				"scenario.clipboard_html_twice",
-			).into_owned()),
+			"html" if fill.html.is_some() => {
+				return Err(stencil_i18n::tr!("scenario.clipboard_html_twice",).into_owned());
+			},
 			"html" => fill.html = Some(value()?),
 			"file" => fill.files.push(value()?.into()),
 			"flavor" => {
@@ -1171,11 +1180,13 @@ fn parse_clipboard(a: &Args<'_>) -> Result<Op, String> {
 					.ok_or_else(|| stencil_i18n::tr!("scenario.clipboard_flavor", kind = &kind))?;
 				fill.flavors.push((kind, path.text.clone().into()));
 			},
-			_ => return Err(stencil_i18n::tr!(
-				"scenario.clipboard_option",
-				word = format!("{word:?}"),
-				usage = stencil_i18n::tr!("scenario.clipboard_usage"),
-			)),
+			_ => {
+				return Err(stencil_i18n::tr!(
+					"scenario.clipboard_option",
+					word = format!("{word:?}"),
+					usage = stencil_i18n::tr!("scenario.clipboard_usage"),
+				));
+			},
 		}
 	}
 	Ok(Op::Clipboard(fill))
@@ -1240,10 +1251,9 @@ fn parse_swipe(a: &Args<'_>) -> Result<Op, String> {
 		.iter()
 		.find(|(name, _)| *name == word.text)
 		.map(|(_, d)| *d)
-		.ok_or_else(|| stencil_i18n::tr!(
-			"scenario.swipe_direction",
-			direction = format!("{:?}", word.text),
-		))?;
+		.ok_or_else(|| {
+			stencil_i18n::tr!("scenario.swipe_direction", direction = format!("{:?}", word.text),)
+		})?;
 	let (rest, discrete) = match rest {
 		[head @ .., last] if last.text == "discrete" && !last.quoted => (head, true),
 		_ => (rest, false),
@@ -1347,9 +1357,7 @@ fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
 		match a.args {
 			[selector, rest @ ..] => (ClickTarget::Selector(selector.text.clone()), rest),
 			[] => {
-				return Err(
-					stencil_i18n::tr!("scenario.drop_usage").into_owned(),
-				);
+				return Err(stencil_i18n::tr!("scenario.drop_usage").into_owned());
 			},
 		}
 	};
@@ -1374,9 +1382,9 @@ fn parse_drop(a: &Args<'_>) -> Result<Op, String> {
 		};
 		match word {
 			"file" => data.files.push(value()?.into()),
-			"text" if data.text.is_some() => return Err(stencil_i18n::tr!(
-				"scenario.drop_text_twice",
-			).into_owned()),
+			"text" if data.text.is_some() => {
+				return Err(stencil_i18n::tr!("scenario.drop_text_twice",).into_owned());
+			},
 			"text" => data.text = Some(value()?),
 			"url" => data.urls.push(value()?),
 			_ => return Err(stencil_i18n::tr!("scenario.drop_option", word = format!("{word:?}"))),
@@ -1396,10 +1404,9 @@ fn a11y(a: &Args<'_>) -> Result<Op, String> {
 	let (_, action) = A11Y_ACTIONS
 		.iter()
 		.find(|(n, _)| *n == name.text)
-		.ok_or_else(|| stencil_i18n::tr!(
-			"scenario.a11y_action",
-			action = format!("{:?}", name.text),
-		))?;
+		.ok_or_else(|| {
+			stencil_i18n::tr!("scenario.a11y_action", action = format!("{:?}", name.text),)
+		})?;
 	let name = name.text.as_str();
 	let data = match action {
 		Action::SetScrollOffset => {
@@ -1438,12 +1445,9 @@ fn a11y_pair<T: std::str::FromStr>(
 		.filter(|p| !p.is_empty())
 		.collect();
 	let num = |s: &str| {
-		s.parse()
-			.map_err(|_| stencil_i18n::tr!(
-				"scenario.a11y_number",
-				name = name,
-				value = format!("{s:?}"),
-			))
+		s.parse().map_err(|_| {
+			stencil_i18n::tr!("scenario.a11y_number", name = name, value = format!("{s:?}"),)
+		})
 	};
 	match parts[..] {
 		[x, y] => Ok((num(x)?, num(y)?)),
@@ -1603,11 +1607,13 @@ fn wheel_opts(args: &[Token]) -> Result<WheelOpts, String> {
 					"changed" => ScrollPhase::Changed,
 					"ended" => ScrollPhase::Ended,
 					"canceled" => ScrollPhase::Canceled,
-					v => return Err(stencil_i18n::tr!(
-						"scenario.wheel_phase",
-						which = which,
-						value = format!("{v:?}"),
-					)),
+					v => {
+						return Err(stencil_i18n::tr!(
+							"scenario.wheel_phase",
+							which = which,
+							value = format!("{v:?}"),
+						));
+					},
 				};
 				if which == "phase" {
 					opts.phase = phase;
@@ -1671,24 +1677,20 @@ pub fn parse_line<W: World>(commands: &Commands, raw: &str) -> Result<Option<Com
 	match commands.owner(a.head) {
 		Some(Owner::Scenario) => match Op::parse(&a)? {
 			Some(op) => Ok(Some(Command::Op(op))),
-			None => Err(stencil_i18n::tr!(
-				"control.unknown_command",
-				command = format!("{:?}", a.head),
-			)),
+			None => {
+				Err(stencil_i18n::tr!("control.unknown_command", command = format!("{:?}", a.head),))
+			},
 		},
 		Some(Owner::Extension(set)) => {
 			Ok(Some(Command::Extension { set, line: raw.trim().to_owned() }))
 		},
 		Some(Owner::World) => match W::from_tokens(&tokens) {
 			Some(world) => world.map(|w| Some(Command::World(w))),
-			None => Err(stencil_i18n::tr!(
-				"control.unknown_command",
-				command = format!("{:?}", a.head),
-			)),
+			None => {
+				Err(stencil_i18n::tr!("control.unknown_command", command = format!("{:?}", a.head),))
+			},
 		},
-		Some(Owner::Control) => {
-			Err(stencil_i18n::tr!("scenario.control_only", command = a.head))
-		},
+		Some(Owner::Control) => Err(stencil_i18n::tr!("scenario.control_only", command = a.head)),
 		None => Err(stencil_i18n::tr!("control.unknown_command", command = format!("{:?}", a.head))),
 	}
 }
@@ -1795,7 +1797,13 @@ mod tests {
 			let op = Op::Locale(tag.to_owned());
 			assert_eq!(read_line(&line).unwrap(), Some(Command::Op(op.clone())));
 			assert_eq!(op.to_string(), line);
-			assert_eq!(locale_override(tag).unwrap().as_ref().map(stencil_i18n::Locale::tag), canonical);
+			assert_eq!(
+				locale_override(tag)
+					.unwrap()
+					.as_ref()
+					.map(stencil_i18n::Locale::tag),
+				canonical
+			);
 		}
 	}
 

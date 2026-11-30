@@ -461,11 +461,10 @@ fn removing_the_node_or_the_view_removes_the_web_view_its_still_and_its_deadline
 	let Pane { mut app, view, .. } = pane;
 	drop(view.unmount(&mut app.ui));
 	assert!(
-		!app
-			.ui
+		app.ui
 			.images
 			.get(&image)
-			.is_some_and(|image| image.size != [0, 0])
+			.is_none_or(|image| image.size == [0, 0])
 	);
 
 	// A live page's web view goes with the view, and its deadline with it.

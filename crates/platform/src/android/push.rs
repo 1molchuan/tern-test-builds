@@ -153,7 +153,7 @@ fn answer(answered: Answer) {
 
 /// Called only by StencilActivity.nativePushToken, on the UI thread or the
 /// messaging service's: the registration `token`, or null and the `error`
-/// that kept the push service from giving one. EnvUnowned catches Rust
+/// that kept the push service from giving one. `EnvUnowned` catches Rust
 /// panics before they could unwind through the JVM.
 extern "system" fn native_push_token<'local>(
 	mut env: EnvUnowned<'local>,

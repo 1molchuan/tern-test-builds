@@ -122,7 +122,7 @@ fn model(ui: &mut Ui<Tern>, page: NodeId, f: &ModelFacts, details: &ModelDetails
 		let tile = ui!(ui, tiles =>
 			<div class="fo-stat" role="listitem">
 				<span class="fo-stat-v">{value}</span>
-				<span class="fo-stat-l">{label.to_owned()}</span>
+				<span class="fo-stat-l">{label.into_owned()}</span>
 			</div>
 		)
 		.root;

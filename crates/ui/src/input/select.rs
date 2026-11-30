@@ -1195,7 +1195,8 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 		};
 		// Content laid out outside any inline formatting context (a block
 		// formula) is a line of its own.
-		let holder = line_of(doc, node).map_or((node, None), |(holder, origin)| (holder, Some(origin)));
+		let holder =
+			line_of(doc, node).map_or((node, None), |(holder, origin)| (holder, Some(origin)));
 		let cell = cell_of(doc, node);
 		let breaks = |from: Option<NodeId>| from.map_or("\n", |from| line_break(doc, from, node));
 		let empty_item = after_marker && last.is_some_and(|last| ends_empty_item(doc, last, node));

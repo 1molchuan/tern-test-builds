@@ -40,7 +40,9 @@ pub fn trash(paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 }
 
 /// Recycles each path in one `IFileOperation` without confirmation or
-/// progress UI. Items the Recycle Bin cannot hold (network drives, too
+/// progress UI.
+///
+/// Items the Recycle Bin cannot hold (network drives, too
 /// large) would be deleted permanently: the shell asks first
 /// (`FOF_WANTNUKEWARNING`, owned by `owner`); declining fails that item,
 /// accepting deletes it and reports that it cannot be put back.
@@ -124,7 +126,9 @@ fn recycle(owner: Option<HWND>, paths: &[PathBuf]) -> Vec<io::Result<Trashed>> {
 	results
 		.into_iter()
 		.map(|result| {
-			result.unwrap_or_else(|| Err(io::Error::other(stencil_i18n::tr!("trash.not_run").into_owned())))
+			result.unwrap_or_else(|| {
+				Err(io::Error::other(stencil_i18n::tr!("trash.not_run").into_owned()))
+			})
 		})
 		.collect()
 }
@@ -315,9 +319,7 @@ impl IFileOperationProgressSink_Impl for Progress_Impl {
 				)
 			}
 		} else {
-			Err(io::Error::other(
-				stencil_i18n::tr!("trash.permanent").into_owned(),
-			))
+			Err(io::Error::other(stencil_i18n::tr!("trash.permanent").into_owned()))
 		};
 		*self.slot.borrow_mut() = Some(outcome);
 		Ok(())

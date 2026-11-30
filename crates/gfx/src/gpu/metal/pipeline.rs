@@ -426,7 +426,7 @@ impl Shader {
 				Error::Gpu(stencil_i18n::tr!(
 					"error.shader_no_function",
 					label = label.to_string(),
-					name = name.to_string()
+					name = name.clone()
 				))
 			})?;
 		Ok((function, sized))

@@ -29,9 +29,8 @@ use std::{
 #[cfg(unix)]
 use std::{os::unix::net::UnixStream, path::Path};
 
-use stencil_i18n::tr;
-
 use serde_json::Value;
+use stencil_i18n::tr;
 use stencil_io::bounded::{self, Bounded};
 
 /// Where tailscaled's `LocalAPI` listens (Linux packages, then the

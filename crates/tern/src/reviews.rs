@@ -290,7 +290,7 @@ impl Notes {
 	}
 
 	/// Whether it holds nothing worth a file.
-	fn is_empty(&self) -> bool {
+	const fn is_empty(&self) -> bool {
 		self.comments.is_empty() && self.read.is_empty()
 	}
 }
@@ -320,6 +320,7 @@ impl Reviews {
 
 	/// A browser tab keeps no files.
 	#[cfg(wasm)]
+	#[expect(clippy::unused_self, reason = "the native signature, which reads the directory")]
 	const fn file(&self, _: &str, _: &Place) -> Option<PathBuf> {
 		None
 	}
@@ -495,6 +496,7 @@ fn save(path: PathBuf, text: Option<Vec<u8>>) {
 fn save(_: PathBuf, _: Option<Vec<u8>>) {}
 
 /// Finishes every queued write (the window is closing).
+#[cfg_attr(wasm, expect(clippy::missing_const_for_fn, reason = "native joins the writer thread"))]
 pub fn finish() {
 	#[cfg(native)]
 	let writer = WRITER.lock().take();

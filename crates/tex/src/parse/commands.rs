@@ -235,7 +235,9 @@ impl<'a> Parser<'a> {
 						"t" => (true, false),
 						"b" => (false, true),
 						"tb" | "bt" | "" => (true, true),
-						_ => return Err(error(tr!("error.invalid_smash_option", command = r"\smash"), at)),
+						_ => {
+							return Err(error(tr!("error.invalid_smash_option", command = r"\smash"), at));
+						},
 					},
 				};
 				Node::Smash { body: self.argument(cs.raw)?, height, depth }
@@ -390,8 +392,9 @@ impl<'a> Parser<'a> {
 		let (thickness, at) = self.raw_group(cs.raw)?;
 		let bar = match thickness.trim() {
 			"" => true,
-			text => exact_dimension(text)
-				.ok_or_else(|| error(tr!("error.invalid_dimension"), at))? != 0.0,
+			text => {
+				exact_dimension(text).ok_or_else(|| error(tr!("error.invalid_dimension"), at))? != 0.0
+			},
 		};
 		let (style, at) = self.raw_group(cs.raw)?;
 		let style = match style.trim() {

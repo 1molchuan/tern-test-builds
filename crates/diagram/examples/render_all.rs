@@ -40,19 +40,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 				Ok((diagram, raster)) => {
 					std::fs::write(target.with_extension("svg"), &diagram.svg)?;
 					write_png(&target, &raster)?;
-					println!("{}", tr!(@i18n, "example.rendered",
-						path = target.to_string_lossy(),
-						width = raster.width,
-						height = raster.height
-					));
+					println!(
+						"{}",
+						tr!(@i18n, "example.rendered",
+							path = target.to_string_lossy(),
+							width = raster.width,
+							height = raster.height
+						)
+					);
 				},
 				Err(err) => {
 					failed += 1;
-					eprintln!("{}", tr!(@i18n, "example.render_error",
-						name = &name,
-						theme = theme.name(),
-						reason = err.to_string()
-					));
+					eprintln!(
+						"{}",
+						tr!(@i18n, "example.render_error",
+							name = &name,
+							theme = theme.name(),
+							reason = err.to_string()
+						)
+					);
 				},
 			}
 		}

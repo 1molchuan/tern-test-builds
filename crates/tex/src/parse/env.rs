@@ -207,11 +207,9 @@ impl<'a> Parser<'a> {
 			},
 			Environment::Grid(Env { preamble: Preamble::Alignment, .. }) => {
 				if let Some((align, at)) = self.optional_raw()? {
-					pattern = Columns::Fixed(
-						alignment(align.trim()).ok_or_else(|| {
-							error(tr!("error.invalid_column_alignment", alignment = align), at)
-						})?,
-					);
+					pattern = Columns::Fixed(alignment(align.trim()).ok_or_else(|| {
+						error(tr!("error.invalid_column_alignment", alignment = align), at)
+					})?);
 				}
 			},
 		}

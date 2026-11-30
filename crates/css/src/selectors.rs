@@ -492,7 +492,9 @@ impl Draft {
 	) -> PResult<()> {
 		let amps = count(self.parts.iter().filter(|(_, _, has_amp)| *has_amp).count());
 		if amps > 0 && self.leading.is_some() {
-			return invalid(stencil_i18n::tr!("error.a_nested_selector_starting_with_a_combinator_cannot"));
+			return invalid(stencil_i18n::tr!(
+				"error.a_nested_selector_starting_with_a_combinator_cannot"
+			));
 		}
 		let mut specificity = self.own_specificity();
 		for _ in 0..amps.max(1) {
@@ -685,9 +687,7 @@ fn compound(
 			Token::Delim('*') if !any => {},
 			Token::Delim('&') if place == Place::Nested => *amp = true,
 			Token::Delim('&') => {
-				return invalid(
-					stencil_i18n::tr!("error.nesting_selector_outside_nested_rule"),
-				);
+				return invalid(stencil_i18n::tr!("error.nesting_selector_outside_nested_rule"));
 			},
 			Token::IDHash(id) => out.id = Some(id.to_string()),
 			Token::Delim('.') => {
@@ -708,7 +708,10 @@ fn compound(
 								match pseudo_element_named(&name) {
 									Some(pe) => pe,
 									None => {
-										return invalid(stencil_i18n::tr!("error.unsupported_pseudo_element", name = &*name));
+										return invalid(stencil_i18n::tr!(
+											"error.unsupported_pseudo_element",
+											name = &*name
+										));
 									},
 								}
 							},
@@ -751,7 +754,12 @@ fn compound(
 							"-stencil-backdrop-dark" => PseudoClass::BackdropDark,
 							"-stencil-backdrop-light" => PseudoClass::BackdropLight,
 							"-stencil-backdrop-busy" => PseudoClass::BackdropBusy,
-							_ => return invalid(stencil_i18n::tr!("error.unsupported_pseudo_class", lower = &*lower)),
+							_ => {
+								return invalid(stencil_i18n::tr!(
+									"error.unsupported_pseudo_class",
+									lower = &*lower
+								));
+							},
 						});
 					},
 					Token::Function(name) => {
@@ -766,7 +774,11 @@ fn compound(
 							"has" if place.allows_has() => {
 								PseudoClass::Has(input.parse_nested_block(|i| arguments(i, Place::Has))?)
 							},
-							"has" => return invalid(stencil_i18n::tr!("error.has_cannot_stand_inside_a_has_argument")),
+							"has" => {
+								return invalid(stencil_i18n::tr!(
+									"error.has_cannot_stand_inside_a_has_argument"
+								));
+							},
 							_ => input.parse_nested_block(|i| structural(&lower, i, inner))?,
 						};
 						out.pseudo.push(pseudo);

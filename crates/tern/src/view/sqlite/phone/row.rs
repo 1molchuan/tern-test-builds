@@ -597,6 +597,7 @@ pub fn edit_field(app: &mut Tern, id: u64, name: &str) -> bool {
 
 /// Writes `text` into field `name` of the top row page as typed for its
 /// column (scenarios); whether it has one.
+#[cfg(native)]
 pub fn set_field(app: &mut Tern, id: u64, name: &str, text: &str) -> bool {
 	let Some(view) = app.stage.sqlite_mut(id) else {
 		return false;
@@ -822,7 +823,7 @@ fn delete(app: &mut Tern, id: u64) {
 	super::phone_pop(app, id, 1);
 	touch::haptic(app, Haptic::Light);
 	phone_sheet::undo_toast(app, &tr!("sqlite.phone_row.deleted_a_record"), move |app| {
-		super::super::undo(app, id)
+		super::super::undo(app, id);
 	});
 }
 

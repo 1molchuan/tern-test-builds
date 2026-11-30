@@ -28,18 +28,15 @@ fn token_of<'a>(origin: &Origin, loaded: &'a str) -> &'a str {
 #[test]
 fn file_addresses_load_from_the_files_server_and_map_back() {
 	let rt = runtime();
-	let origin = Origin::start(rt.handle().clone(), Weak::new(), stencil_thread::Wake::Noop)
-		.expect("starts");
+	let origin =
+		Origin::start(rt.handle().clone(), Weak::new(), stencil_thread::Wake::Noop).expect("starts");
 	let page = "file:///Users/me/My%20Report/index.html?tab=2#top";
 	let loaded = origin.load(page, false).expect("mapped");
 	let token = token_of(&origin, &loaded).to_owned();
 	assert_eq!(loaded, format!("http://127.0.0.1:{}/{token}/index.html?tab=2#top", origin.port));
 	assert_eq!(origin.shown(&loaded).as_deref(), Some(page));
 	let beside = format!("http://127.0.0.1:{}/{token}/css/app.css", origin.port);
-	assert_eq!(
-		origin.shown(&beside).as_deref(),
-		Some("file:///Users/me/My%20Report/css/app.css")
-	);
+	assert_eq!(origin.shown(&beside).as_deref(), Some("file:///Users/me/My%20Report/css/app.css"));
 	let again = origin
 		.load("file://localhost/Users/me/My%20Report/other.html", false)
 		.expect("mapped");
@@ -162,9 +159,15 @@ fn forwarded_ports_let_through_only_what_carries_the_secret() {
 		format!("{line}\r\nHost: 127.0.0.1:9\r\n{cookie}\r\n").into_bytes()
 	};
 	let gate = |head: &[u8]| gate(head, "tern-7", "s3cret");
-	assert_eq!(gate(&head("GET /.tern-gate/s3cret/app?x=1 HTTP/1.1", None)), Gate::Open("/app?x=1".into()));
+	assert_eq!(
+		gate(&head("GET /.tern-gate/s3cret/app?x=1 HTTP/1.1", None)),
+		Gate::Open("/app?x=1".into())
+	);
 	assert_eq!(gate(&head("GET /.tern-gate/s3cret HTTP/1.1", None)), Gate::Open("/".into()));
-	assert_eq!(gate(&head("GET /.tern-gate/s3cret//evil.example/ HTTP/1.1", None)), Gate::Open("/evil.example/".into()));
+	assert_eq!(
+		gate(&head("GET /.tern-gate/s3cret//evil.example/ HTTP/1.1", None)),
+		Gate::Open("/evil.example/".into())
+	);
 	assert_eq!(gate(&head("GET /.tern-gate/guess/app HTTP/1.1", None)), Gate::Refuse);
 	assert_eq!(gate(&head("GET /api HTTP/1.1", Some("tern-7=s3cret"))), Gate::Pass);
 	assert_eq!(gate(&head("GET /api HTTP/1.1", Some("tern-7=guess1"))), Gate::Refuse);
@@ -187,12 +190,9 @@ async fn answer(stream: &mut TcpStream) -> String {
 fn the_files_server_streams_what_the_window_reads_from_the_host() {
 	let rt = runtime();
 	rt.block_on(async {
-		let origin = Origin::start(
-			tokio::runtime::Handle::current(),
-			Weak::new(),
-			stencil_thread::Wake::Noop,
-		)
-		.expect("starts");
+		let origin =
+			Origin::start(tokio::runtime::Handle::current(), Weak::new(), stencil_thread::Wake::Noop)
+				.expect("starts");
 		let loaded = origin
 			.load("file:///home/me/report/index.html", false)
 			.expect("mapped");
@@ -201,7 +201,9 @@ fn the_files_server_streams_what_the_window_reads_from_the_host() {
 		let request = move |path: &str| {
 			let path = path.to_owned();
 			async move {
-				let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await.expect("connects");
+				let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+					.await
+					.expect("connects");
 				let head = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
 				stream.write_all(head.as_bytes()).await.expect("asks");
 				answer(&mut stream).await
@@ -209,7 +211,10 @@ fn the_files_server_streams_what_the_window_reads_from_the_host() {
 		};
 		let window = async {
 			let ask = origin.taken.recv_async().await.expect("an ask");
-			assert_eq!((ask.path.as_str(), ask.range.clone()), ("/home/me/report/app.js", 0..u64::MAX));
+			assert_eq!(
+				(ask.path.as_str(), ask.range.clone()),
+				("/home/me/report/app.js", 0..u64::MAX)
+			);
 			ask.piece(bytes::Bytes::from_static(b"export const a "), 19, false);
 			ask.piece(bytes::Bytes::from_static(b"= 1;"), 19, true);
 		};

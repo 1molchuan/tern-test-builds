@@ -76,7 +76,9 @@ impl Change {
 		if value.to_string().len() > CHANGE_MAX {
 			return Err(stencil_i18n::tr!("canvas.change_size").into_owned());
 		}
-		let obj = value.as_object().ok_or_else(|| stencil_i18n::tr!("canvas.change_table").into_owned())?;
+		let obj = value
+			.as_object()
+			.ok_or_else(|| stencil_i18n::tr!("canvas.change_table").into_owned())?;
 		let text = |key: &str| -> Result<Option<String>, String> {
 			match obj.get(key) {
 				None | Some(Value::Null) => Ok(None),
@@ -85,7 +87,8 @@ impl Change {
 			}
 		};
 		let mut change = Self {
-			owner: text("owner")?.ok_or_else(|| stencil_i18n::tr!("canvas.missing_owner").into_owned())?,
+			owner: text("owner")?
+				.ok_or_else(|| stencil_i18n::tr!("canvas.missing_owner").into_owned())?,
 			title: text("title")?,
 			about: text("about")?,
 			view:  obj.get("view").cloned(),
@@ -217,7 +220,10 @@ impl Canvas {
 			next.dock = (!dock.is_null()).then_some(dock);
 		}
 		for (path, node) in change.set {
-			let root = next.view.as_mut().ok_or_else(|| stencil_i18n::tr!("canvas.missing_view"))?;
+			let root = next
+				.view
+				.as_mut()
+				.ok_or_else(|| stencil_i18n::tr!("canvas.missing_view"))?;
 			set(root, &path, node)?;
 		}
 		let view = next.validate()?;
@@ -286,13 +292,12 @@ impl Canvas {
 			let at = format!("main.{}", child_key(root, 1));
 			node_at(root, &at, id)
 		});
-		let (node, docked) = match main {
-			Some(node) => (node, false),
-			None => {
-				let root = dock.as_mut()?;
-				let at = format!("dock.{}", child_key(root, 0));
-				(node_at(root, &at, id)?, true)
-			},
+		let (node, docked) = if let Some(node) = main {
+			(node, false)
+		} else {
+			let root = dock.as_mut()?;
+			let at = format!("dock.{}", child_key(root, 0));
+			(node_at(root, &at, id)?, true)
 		};
 		if node.get("k").and_then(Value::as_str) != Some("split") {
 			return None;

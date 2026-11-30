@@ -21,14 +21,14 @@ pub fn separators(locale: &Locale) -> NumberSeparators {
 		("de" | "it" | "fr", Some("CH")) => ('.', '’'),
 		("fr", _) => (',', '\u{202f}'),
 		(
-			"be" | "bg" | "cs" | "et" | "fi" | "hu" | "kk" | "lt" | "lv" | "nb" | "nn" | "no"
-			| "pl" | "ru" | "sk" | "sv" | "uk",
+			"be" | "bg" | "cs" | "et" | "fi" | "hu" | "kk" | "lt" | "lv" | "nb" | "nn" | "no" | "pl"
+			| "ru" | "sk" | "sv" | "uk",
 			_,
 		)
 		| ("pt", Some("PT")) => (',', '\u{00a0}'),
 		(
-			"da" | "de" | "el" | "hr" | "id" | "is" | "it" | "nl" | "pt" | "ro" | "sl" | "sr"
-			| "tr" | "vi",
+			"da" | "de" | "el" | "hr" | "id" | "is" | "it" | "nl" | "pt" | "ro" | "sl" | "sr" | "tr"
+			| "vi",
 			_,
 		)
 		| ("es", None | Some("AR" | "BO" | "CL" | "CO" | "EC" | "ES" | "PY" | "UY")) => (',', '.'),

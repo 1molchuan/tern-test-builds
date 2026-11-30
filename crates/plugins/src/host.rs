@@ -672,11 +672,14 @@ impl Router {
 	}
 }
 
+/// Each plugin's widgets with the worker generation that rendered them.
+type WidgetsByPlugin = BTreeMap<String, (u64, Vec<HostWidget>)>;
+
 /// What workers share with the runtime's owner.
 #[derive(Clone)]
 pub(crate) struct Shared {
 	/// Active locale, also used by workers starting after a change.
-	locale: Arc<RwLock<Locale>>,
+	locale:      Arc<RwLock<Locale>>,
 	/// Outputs not yet drained.
 	outbox:      Arc<Mutex<Vec<Out>>>,
 	/// Wakes the owner.
@@ -692,7 +695,7 @@ pub(crate) struct Shared {
 	paused:      Arc<Mutex<BTreeMap<String, Vec<String>>>>,
 	/// Each plugin's widgets, as the worker that last told them
 	/// (its [`Shared::generation`]) rendered them.
-	widgets:     Arc<Mutex<BTreeMap<String, (u64, Vec<HostWidget>)>>>,
+	widgets:     Arc<Mutex<WidgetsByPlugin>>,
 	/// The last generation handed to a worker.
 	generations: Arc<AtomicU64>,
 }
@@ -874,7 +877,13 @@ impl Runtime {
 				.entry(package.id().to_owned())
 				.or_default()
 				.clone();
-			match worker::spawn(package.clone(), entries[at].clone(), data, self.shared.clone(), children) {
+			match worker::spawn(
+				package.clone(),
+				entries[at].clone(),
+				data,
+				self.shared.clone(),
+				children,
+			) {
 				Ok(spawned) => starting.push((at, spawned)),
 				Err(error) => entries[at].status = Status::Failed(error),
 			}
@@ -1035,13 +1044,14 @@ impl Runtime {
 			return (entry, None);
 		}
 		let data = package.data_dir(paths);
-		let spawned = match worker::spawn(package.clone(), entry.clone(), data, self.shared.clone(), children) {
-			Ok(spawned) => spawned,
-			Err(error) => {
-				entry.status = Status::Failed(error);
-				return (entry, None);
-			},
-		};
+		let spawned =
+			match worker::spawn(package.clone(), entry.clone(), data, self.shared.clone(), children) {
+				Ok(spawned) => spawned,
+				Err(error) => {
+					entry.status = Status::Failed(error);
+					return (entry, None);
+				},
+			};
 		let mut worker = Worker {
 			id:      entry.id.clone(),
 			tx:      spawned.tx,

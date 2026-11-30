@@ -167,7 +167,7 @@ pub fn own_pid() -> u32 {
 }
 
 /// The synthetic table's sample number `seq` (1, 2, 3…).
-pub(crate) fn snapshot(seq: u64) -> Snapshot {
+pub fn snapshot(seq: u64) -> Snapshot {
 	let wave = |i: usize| WAVE[(seq as usize + i) % WAVE.len()];
 	// Builds grow while they run.
 	let grown = seq.saturating_sub(1) * 16 * MB;
@@ -230,7 +230,7 @@ pub(crate) fn snapshot(seq: u64) -> Snapshot {
 /// The synthetic machine's vital signs, sample number `seq` (1, 2, 3…): its
 /// table's totals ([`snapshot`]), a home volume and a little network
 /// traffic.
-pub(crate) fn vitals(seq: u64) -> Vitals {
+pub fn vitals(seq: u64) -> Vitals {
 	let snap = snapshot(seq);
 	let t = snap.totals;
 	let wave = WAVE[seq as usize % WAVE.len()];

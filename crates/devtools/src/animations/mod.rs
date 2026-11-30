@@ -650,7 +650,10 @@ pub fn ms_text(ms: f64) -> String {
 		return String::from("0");
 	}
 	if ms.abs() < 1000.0 {
-		return stencil_i18n::tr!("inspect.animations.milliseconds", value = round_to(ms, 1.0).to_string());
+		return stencil_i18n::tr!(
+			"inspect.animations.milliseconds",
+			value = round_to(ms, 1.0).to_string()
+		);
 	}
 	stencil_i18n::tr!("inspect.animations.seconds", value = round_to(ms / 1000.0, 0.01).to_string())
 }

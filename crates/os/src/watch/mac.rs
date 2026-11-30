@@ -159,13 +159,12 @@ impl Tree {
 		let local = is_local(&dir);
 		drop(dir);
 		let root_bytes = root.as_os_str().as_bytes().to_vec();
-		let real_str = std::str::from_utf8(&real)
-			.map_err(|_| {
-				io::Error::new(
-					io::ErrorKind::InvalidInput,
-					stencil_i18n::tr!("watch.root_encoding", encoding = "UTF-8"),
-				)
-			})?;
+		let real_str = std::str::from_utf8(&real).map_err(|_| {
+			io::Error::new(
+				io::ErrorKind::InvalidInput,
+				stencil_i18n::tr!("watch.root_encoding", encoding = "UTF-8"),
+			)
+		})?;
 		let paths = CFArray::from_retained_objects(&[CFString::from_str(real_str)]);
 		let context = Box::into_raw(Box::new(Context {
 			feed,
@@ -520,8 +519,7 @@ fn is_local(fd: &OwnedFd) -> bool {
 
 /// `path` as a NUL-terminated C string.
 fn c_path(path: &Path) -> io::Result<CString> {
-	CString::new(path.as_os_str().as_bytes())
-		.map_err(|_| {
-			io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("watch.nul").into_owned())
-		})
+	CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+		io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("watch.nul").into_owned())
+	})
 }

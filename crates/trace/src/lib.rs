@@ -118,11 +118,11 @@
 
 #[cfg(wasm)]
 mod console;
-mod i18n;
 #[cfg(native)]
 pub mod crash;
 #[cfg(native)]
 mod file;
+mod i18n;
 #[cfg(native)]
 mod native;
 #[cfg(native)]

@@ -152,8 +152,18 @@ impl Overlay for Link {
 					.gap("sm")
 					.key("links")
 					.role("omp.actions")
-					.child(button("openLink", "open", url, &stencil_i18n::tr!("overlays_link.open_sign_in_page")))
-					.child(button("copyLink", "copy", &stencil_i18n::tr!("overlays_link.copy_the_sign_in_link"), &stencil_i18n::tr!("overlays_link.copy_link"))),
+					.child(button(
+						"openLink",
+						"open",
+						url,
+						&stencil_i18n::tr!("overlays_link.open_sign_in_page"),
+					))
+					.child(button(
+						"copyLink",
+						"copy",
+						&stencil_i18n::tr!("overlays_link.copy_the_sign_in_link"),
+						&stencil_i18n::tr!("overlays_link.copy_link"),
+					)),
 			)
 			.child(
 				ui::text(ui::span(url).style("dim").href(url))
@@ -203,7 +213,9 @@ impl Overlay for Link {
 			.child(ui::spacer().grow(1.0).key("fill"))
 			.child(btn("cancel", &stencil_i18n::tr!("overlays_link.cancel"), "escape"));
 		if !self.answered {
-			actions = actions.child(btn("continue", &stencil_i18n::tr!("overlays_link.continue"), "enter").tone("accent"));
+			actions = actions.child(
+				btn("continue", &stencil_i18n::tr!("overlays_link.continue"), "enter").tone("accent"),
+			);
 		}
 		ui::overlay()
 			.anchor(ui::Anchor::Center)

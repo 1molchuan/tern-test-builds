@@ -230,7 +230,8 @@ pub(super) fn proc(tool: &Tool, cx: &Cx<'_>) -> Card {
 /// Codex `write_stdin`: input to a running unified-exec process (its stdin
 /// echoes into the output).
 fn stdin(tool: &Tool, cx: &Cx<'_>) -> Card {
-	let mut card = Card::new(stencil_i18n::tr!("view_tools_shell.proc_stdin").into_owned(), "command");
+	let mut card =
+		Card::new(stencil_i18n::tr!("view_tools_shell.proc_stdin").into_owned(), "command");
 	card.target = Some(command_line(tool, cx));
 	card.lang = Some("bash");
 	let run = run(tool, cx);
@@ -313,7 +314,9 @@ fn job(tool: &Tool) -> Card {
 				.into(),
 		);
 	} else if tool.status.settled() && tool.status != ToolStatus::Cancelled {
-		card.body.push(note_text(stencil_i18n::tr!("view_tools_shell.no_output")));
+		card
+			.body
+			.push(note_text(stencil_i18n::tr!("view_tools_shell.no_output")));
 	}
 	card
 }

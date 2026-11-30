@@ -634,7 +634,7 @@ impl Script {
 				let text = edit
 					.get("text")
 					.and_then(Value::as_str)
-					.ok_or(tr!("blocks.canvas.text_takes_text"))?;
+					.ok_or_else(|| tr!("blocks.canvas.text_takes_text"))?;
 				batch.retext(id, text).map_err(|e| e.to_string())?;
 				self.touched.push(id);
 			},
@@ -689,14 +689,15 @@ impl Script {
 			},
 			"layout" => self.layout(batch, edit)?,
 			"look" => {
-				let look: Look = field(edit, "look")?.ok_or(tr!("blocks.canvas.look_takes_look"))?;
+				let look: Look =
+					field(edit, "look")?.ok_or_else(|| tr!("blocks.canvas.look_takes_look"))?;
 				batch
 					.run(&[], Command::Look(look))
 					.map_err(|e| e.to_string())?;
 			},
 			"paper" => {
 				let paper: Paper =
-					field(edit, "paper")?.ok_or(tr!("blocks.canvas.paper_takes_paper"))?;
+					field(edit, "paper")?.ok_or_else(|| tr!("blocks.canvas.paper_takes_paper"))?;
 				batch
 					.run(&[], Command::Paper(paper))
 					.map_err(|e| e.to_string())?;
@@ -892,7 +893,7 @@ impl Script {
 				let path = edit
 					.get("path")
 					.and_then(Value::as_str)
-					.ok_or(tr!("blocks.canvas.image_takes_a_path"))?;
+					.ok_or_else(|| tr!("blocks.canvas.image_takes_a_path"))?;
 				#[cfg(native)]
 				{
 					let bytes = std::fs::read(expand_home(path)).map_err(|e| {
@@ -1290,7 +1291,7 @@ pub fn rect(value: &Value) -> Result<DRect, String> {
 	area(
 		value
 			.as_object()
-			.ok_or(tr!("blocks.canvas.an_area_is_x_y_w_h", shape = "{x, y, w, h}"))?,
+			.ok_or_else(|| tr!("blocks.canvas.an_area_is_x_y_w_h", shape = "{x, y, w, h}"))?,
 	)
 }
 
@@ -1307,7 +1308,10 @@ pub fn shape_ids(value: &Value, refs: &[(String, Id)]) -> Result<Vec<Id>, String
 		Value::String(word) => vec![word.as_str()],
 		Value::Array(words) => words
 			.iter()
-			.map(|w| w.as_str().ok_or(tr!("blocks.canvas.shape_ids_are_strings")))
+			.map(|w| {
+				w.as_str()
+					.ok_or_else(|| tr!("blocks.canvas.shape_ids_are_strings"))
+			})
 			.collect::<Result<_, _>>()?,
 		_ => return Err(tr!("blocks.canvas.this_edit_takes_ids").into_owned()),
 	};

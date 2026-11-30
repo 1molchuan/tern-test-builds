@@ -196,7 +196,10 @@ fn label(message: &Message) -> String {
 				stencil_i18n::tr!("overlays_traffic.reply")
 			};
 			stencil_i18n::tr!(
-				"overlays_traffic.response", arrow = arrow.to_string(), id = id, kind = kind,
+				"overlays_traffic.response",
+				arrow = arrow.to_string(),
+				id = id,
+				kind = kind,
 			)
 		},
 		(None, None) => stencil_i18n::tr!("overlays_traffic.invalid", arrow = arrow.to_string()),
@@ -260,7 +263,8 @@ impl Overlay for Traffic {
 					"facts": {"time": r.time, "size": r.size},
 				});
 				if r.message.error {
-					item["badges"] = json!([{"text": stencil_i18n::tr!("overlays_traffic.error"), "tone": "error"}]);
+					item["badges"] =
+						json!([{"text": stencil_i18n::tr!("overlays_traffic.error"), "tone": "error"}]);
 				}
 				item
 			})

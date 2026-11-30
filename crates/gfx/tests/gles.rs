@@ -8,15 +8,13 @@
 
 use naga::front::wgsl;
 
-/// The loop caps every 2D module starts with, as the renderer declares them.
-#[path = "../src/limits.rs"]
-mod limits;
-
 /// The backend's WGSL to GLSL translation and the translations of a module.
 #[path = "support/glsl.rs"]
 mod glsl;
 
 use glsl::translate_all;
+
+use crate::limits;
 
 const SHAPES: &str = concat!(
 	include_str!("../src/shaders/shape_math.wgsl"),

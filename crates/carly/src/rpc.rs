@@ -225,9 +225,7 @@ fn exit_reason(ready: bool, said: &VecDeque<String>) -> String {
 	match (ready, line) {
 		(true, Some(line)) => stencil_i18n::tr!("error.stopped_detail", line = line),
 		(true, None) => String::from(stencil_i18n::tr!("error.stopped")),
-		(false, None) => {
-			String::from(stencil_i18n::tr!("error.start_update"))
-		},
+		(false, None) => String::from(stencil_i18n::tr!("error.start_update")),
 		(false, Some(line)) if rejected_flag(line) => {
 			stencil_i18n::tr!("error.start_update_detail", line = line)
 		},

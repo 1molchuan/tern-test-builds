@@ -805,7 +805,7 @@ impl Daemon {
 #[cfg(not(hosts))]
 impl Daemon {
 	/// Refuses notebook sessions: this device can't run Python.
-	pub(super) fn notebook_request(&mut self, from: u64, id: u64, json: &str) {
+	pub(super) fn notebook_request(&self, from: u64, id: u64, json: &str) {
 		let Some(client) = self.clients.get(&from) else {
 			return;
 		};

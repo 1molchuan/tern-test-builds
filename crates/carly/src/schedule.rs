@@ -186,15 +186,17 @@ impl When {
 		if let Some(rest) = text.strip_prefix("every ") {
 			let every = duration(rest)?;
 			if every < SignedDuration::from_mins(1) {
-				return Err(invalid(stencil_i18n::tr!("schedule_error.interval_must_be_at_least_minute")));
+				return Err(invalid(stencil_i18n::tr!(
+					"schedule_error.interval_must_be_at_least_minute"
+				)));
 			}
 			return Ok(Self::Every { every, from: after(now.timestamp(), every)? });
 		}
 		if let Some(rest) = text.strip_prefix("at ") {
 			let local = if rest.contains([' ', 'T']) {
-				rest
-					.parse::<civil::DateTime>()
-					.map_err(|_| invalid(stencil_i18n::tr!("schedule_error.expected_date_and_time_after_at")))?
+				rest.parse::<civil::DateTime>().map_err(|_| {
+					invalid(stencil_i18n::tr!("schedule_error.expected_date_and_time_after_at"))
+				})?
 			} else {
 				let at = rest
 					.parse::<civil::Time>()
@@ -238,9 +240,9 @@ impl When {
 		if text == "heartbeat" {
 			return Ok(Self::Heartbeat);
 		}
-		let (prefix, time) = text
-			.split_once(' ')
-			.ok_or_else(|| invalid(stencil_i18n::tr!("schedule_error.expected_in_at_every_daily_weekdays_or_on")))?;
+		let (prefix, time) = text.split_once(' ').ok_or_else(|| {
+			invalid(stencil_i18n::tr!("schedule_error.expected_in_at_every_daily_weekdays_or_on"))
+		})?;
 		let days = match prefix {
 			"daily" => Days::ALL,
 			"weekdays" => Days::WEEKDAYS,
@@ -250,7 +252,9 @@ impl When {
 					let day = WEEK
 						.iter()
 						.position(|day| name.eq_ignore_ascii_case(day))
-						.ok_or_else(|| invalid(stencil_i18n::tr!("schedule_error.invalid_weekday_list")))?;
+						.ok_or_else(|| {
+							invalid(stencil_i18n::tr!("schedule_error.invalid_weekday_list"))
+						})?;
 					bits |= 1 << day;
 				}
 				Days(bits)
@@ -265,8 +269,16 @@ impl When {
 	/// Describes the trigger for a settings row or task summary.
 	pub fn describe(&self) -> String {
 		match self {
-			Self::Once(at) => stencil_i18n::tr!("schedule.once", time = at.to_zoned(stencil_time::clock::zone()).datetime().to_string()),
-			Self::Every { every, .. } => stencil_i18n::tr!("schedule.every", duration = format!("{every:#}")),
+			Self::Once(at) => stencil_i18n::tr!(
+				"schedule.once",
+				time = at
+					.to_zoned(stencil_time::clock::zone())
+					.datetime()
+					.to_string()
+			),
+			Self::Every { every, .. } => {
+				stencil_i18n::tr!("schedule.every", duration = format!("{every:#}"))
+			},
 			Self::Daily { at, days } => {
 				let prefix = if *days == Days::ALL {
 					stencil_i18n::tr!("schedule.daily").into_owned()
@@ -287,7 +299,9 @@ impl When {
 				};
 				stencil_i18n::tr!("schedule.daily_time", prefix = prefix, time = at.to_string())
 			},
-			Self::On { event, expires } => stencil_i18n::tr!("schedule.event", event = event, expiry = expires.to_string()),
+			Self::On { event, expires } => {
+				stencil_i18n::tr!("schedule.event", event = event, expiry = expires.to_string())
+			},
 			Self::Heartbeat => stencil_i18n::tr!("schedule.heartbeat").into_owned(),
 		}
 	}
@@ -359,14 +373,18 @@ impl Task {
 		if let When::Daily { days, .. } = self.when
 			&& (days.0 == 0 || days.0 & !Days::ALL.0 != 0)
 		{
-			return Err(invalid(stencil_i18n::tr!("schedule_error.weekday_mask_must_include_a_valid_day")));
+			return Err(invalid(stencil_i18n::tr!(
+				"schedule_error.weekday_mask_must_include_a_valid_day"
+			)));
 		}
 		if let When::On { ref event, .. } = self.when {
 			if !EVENTS.contains(&event.as_str()) {
 				return Err(invalid(stencil_i18n::tr!("schedule_error.unknown_window_event")));
 			}
 			if self.check.is_none() && self.pane.is_none() {
-				return Err(invalid(stencil_i18n::tr!("schedule_error.event_tasks_need_a_check_or_pane")));
+				return Err(invalid(stencil_i18n::tr!(
+					"schedule_error.event_tasks_need_a_check_or_pane"
+				)));
 			}
 		}
 		if matches!(self.when, When::Heartbeat) && self.id != TaskId(0) {
@@ -765,7 +783,14 @@ impl Schedule {
 		if state.failures == 0 {
 			return None;
 		}
-		Some(state.runs.first()?.text.as_deref().map_or_else(|| stencil_i18n::tr!("schedule.check_failed"), std::borrow::Cow::Borrowed))
+		Some(
+			state
+				.runs
+				.first()?
+				.text
+				.as_deref()
+				.map_or_else(|| stencil_i18n::tr!("schedule.check_failed"), std::borrow::Cow::Borrowed),
+		)
 	}
 
 	/// The number of consecutive failures.

@@ -1340,7 +1340,9 @@ fn dim_fn(dim: Dim, name: &str, input: &mut Parser<'_>) -> PResult<f32> {
 	let name = name.to_ascii_lowercase();
 	match input.parse_nested_block(|i| dim_math(dim, &name, i))? {
 		(value, true) => Ok(value),
-		(_, false) => invalid(stencil_i18n::tr!("error.math_function_does_not_resolve_to_a", detail = dim.name)),
+		(_, false) => {
+			invalid(stencil_i18n::tr!("error.math_function_does_not_resolve_to_a", detail = dim.name))
+		},
 	}
 }
 
@@ -1376,7 +1378,13 @@ fn dim_math(dim: Dim, name: &str, input: &mut Parser<'_>) -> PResult<Folded> {
 		("min", _) => values.fold(f32::INFINITY, f32::min),
 		("max", _) => values.fold(f32::NEG_INFINITY, f32::max),
 		("clamp", &[(lo, _), (v, _), (hi, _)]) => v.min(hi).max(lo),
-		_ => return invalid(stencil_i18n::tr!("error.unsupported_math_function_2", detail = dim.name, name = name)),
+		_ => {
+			return invalid(stencil_i18n::tr!(
+				"error.unsupported_math_function_2",
+				detail = dim.name,
+				name = name
+			));
+		},
 	};
 	Ok((value, is_dim))
 }
@@ -1420,7 +1428,10 @@ fn dim_product(dim: Dim, input: &mut Parser<'_>) -> PResult<Folded> {
 			Some(Token::Delim('/')) => {
 				let (value, d) = dim_value(dim, input)?;
 				if d || is_zero(value) {
-					return invalid(stencil_i18n::tr!("error.invalid_divisor_in_a_calculation", detail = dim.name));
+					return invalid(stencil_i18n::tr!(
+						"error.invalid_divisor_in_a_calculation",
+						detail = dim.name
+					));
 				}
 				acc /= value;
 			},
@@ -2097,7 +2108,12 @@ fn linear_to(input: &mut Parser<'_>) -> PResult<LinearDirection> {
 			"right" if horizontal.is_none() => horizontal = Some(true),
 			"top" if vertical.is_none() => vertical = Some(false),
 			"bottom" if vertical.is_none() => vertical = Some(true),
-			_ => return invalid(stencil_i18n::tr!("error.unexpected_in_gradient_direction", name = &*name)),
+			_ => {
+				return invalid(stencil_i18n::tr!(
+					"error.unexpected_in_gradient_direction",
+					name = &*name
+				));
+			},
 		}
 	}
 	Ok(match (horizontal, vertical) {
@@ -2146,7 +2162,12 @@ fn radial_prelude(input: &mut Parser<'_>) -> PResult<(RadialShape, RadialSize, P
 					center = Some(position(input)?);
 					break;
 				},
-				_ => return invalid(stencil_i18n::tr!("error.unexpected_in_radial_gradient", name = &*name)),
+				_ => {
+					return invalid(stencil_i18n::tr!(
+						"error.unexpected_in_radial_gradient",
+						name = &*name
+					));
+				},
 			}
 			continue;
 		}
@@ -2247,7 +2268,12 @@ pub fn bg_size(input: &mut Parser<'_>) -> PResult<BgSize> {
 			"cover" => return Ok(BgSize::Cover),
 			"contain" => return Ok(BgSize::Contain),
 			"auto" => {},
-			_ => return invalid(stencil_i18n::tr!("error.unexpected_in_background_size", name = &*name)),
+			_ => {
+				return invalid(stencil_i18n::tr!(
+					"error.unexpected_in_background_size",
+					name = &*name
+				));
+			},
 		}
 		let h = input.try_parse(auto_or_len).unwrap_or(None);
 		return Ok(BgSize::Explicit(None, h));
@@ -2282,7 +2308,8 @@ pub fn bg_repeat(input: &mut Parser<'_>) -> PResult<BgRepeat> {
 	let y = input
 		.try_parse(|i| -> PResult<RepeatStyle> {
 			let n = ident_lower(i)?;
-			repeat_style(&n).map_or_else(|| invalid(stencil_i18n::tr!("error.not_a_repeat_keyword")), Ok)
+			repeat_style(&n)
+				.map_or_else(|| invalid(stencil_i18n::tr!("error.not_a_repeat_keyword")), Ok)
 		})
 		.unwrap_or(x);
 	Ok(BgRepeat { x, y })
@@ -2390,7 +2417,12 @@ pub fn timing(input: &mut Parser<'_>) -> PResult<TimingFunction> {
 						"jump-end" | "end" => StepPosition::JumpEnd,
 						"jump-none" => StepPosition::JumpNone,
 						"jump-both" => StepPosition::JumpBoth,
-						other => return invalid(stencil_i18n::tr!("error.unknown_step_position", other = other)),
+						other => {
+							return invalid(stencil_i18n::tr!(
+								"error.unknown_step_position",
+								other = other
+							));
+						},
 					}
 				} else {
 					StepPosition::JumpEnd
@@ -2437,7 +2469,11 @@ pub fn translate_property(input: &mut Parser<'_>) -> PResult<Vec<TransformFn>> {
 		.try_parse(|i| length(i, false))
 		.unwrap_or(Length::ZERO);
 	let z = match input.try_parse(|i| length(i, false)) {
-		Ok(Length::Percent(_)) => return invalid(stencil_i18n::tr!("error.the_translate_z_component_cannot_be_a_percentage")),
+		Ok(Length::Percent(_)) => {
+			return invalid(stencil_i18n::tr!(
+				"error.the_translate_z_component_cannot_be_a_percentage"
+			));
+		},
 		Ok(z) => z,
 		Err(_) => Length::ZERO,
 	};
@@ -2630,7 +2666,9 @@ fn filter_fn(name: &str, input: &mut Parser<'_>) -> PResult<FilterFn> {
 		"drop-shadow" => FilterFn::DropShadow(shadow(input, false)?),
 		_ => match crate::functions::filter_fn(name) {
 			Some((id, parse)) => FilterFn::Registered { id, args: parse(input)?.into() },
-			None => return invalid(stencil_i18n::tr!("error.unsupported_filter_function", name = name)),
+			None => {
+				return invalid(stencil_i18n::tr!("error.unsupported_filter_function", name = name));
+			},
 		},
 	})
 }

@@ -138,7 +138,6 @@ flate2.workspace = true
 mimalloc.workspace = true
 noq.workspace = true
 rustls.workspace = true
-sha1.workspace = true
 stencil-net.workspace = true
 stencil-sshkey.workspace = true
 tokio.workspace = true
@@ -174,6 +173,8 @@ stencil-e2b.workspace = true
 tar.workspace = true
 stencil-mesh.workspace = true
 sysinfo.workspace = true
+# The browser bridge's WebSocket handshake (`daemon::web::ws`).
+sha1.workspace = true
 
 # The desktop pet (Clawdi) the palette turns on (`view::clawdi`): its window,
 # agent hooks and usage limits, on the hosts that open its window.

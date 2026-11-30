@@ -73,6 +73,7 @@ impl BackdropStats {
 	/// Decodes a request's two texels (RGBA8, as `fmode::SENSE` writes them):
 	/// the mean color with alpha 255, then spread and luminance. `None` when
 	/// the read failed (zeros).
+	#[cfg(any(native, test))]
 	pub(crate) fn decode(texels: [u8; 8]) -> Option<Self> {
 		let [r, g, b, alpha, spread, luminance, ..] = texels;
 		(alpha > 0).then(|| Self {
@@ -171,6 +172,13 @@ impl Drop for Ticket {
 /// A plan's sense row once encoded: the target its requests' draws wrote,
 /// two texels per ticket in order.
 #[derive(Debug)]
+#[cfg_attr(
+	wasm,
+	expect(
+		dead_code,
+		reason = "the browser reads no row back: a batch dropped delivers its tickets"
+	)
+)]
 pub struct SenseBatch {
 	pub(crate) texture: gpu::Texture,
 	pub(crate) tickets: Vec<Ticket>,

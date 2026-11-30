@@ -214,7 +214,8 @@ impl Feed {
 
 	/// No file watching on this platform.
 	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-	const fn sync_watch(&mut self) {}
+	#[expect(clippy::unused_self, reason = "the watching platforms' signature")]
+	const fn sync_watch(&self) {}
 
 	/// Swaps in engine `db` parking under `key`: the old one closes
 	/// without writing, the numbering goes on.

@@ -1561,7 +1561,7 @@ fn physical(keyboard: Keyboard, chord: &Shortcut) -> Shortcut {
 	chord
 		.tapped()
 		.and_then(|flag| Shortcut::tap(named(flag)))
-		.unwrap_or_else(|| Shortcut { key: chord.key.clone(), mods: named(chord.mods) })
+		.unwrap_or_else(|| Shortcut { key: chord.key, mods: named(chord.mods) })
 }
 
 /// How `keys` read on the keyboard in effect, as keycaps: each chord's
@@ -1597,7 +1597,7 @@ fn chord_caps(keyboard: Keyboard, shortcut: &Shortcut) -> Vec<Cow<'static, str>>
 	if !keyboard.is_pc() {
 		return caps;
 	}
-	let key = pc_key(&shortcut.key)
+	let key = pc_key(shortcut.key)
 		.map(Cow::Borrowed)
 		.or_else(|| caps.pop())
 		.unwrap_or(Cow::Borrowed("?"));
@@ -1656,7 +1656,7 @@ pub fn chord_label(spelled: &str) -> String {
 
 /// What PC keyboards call named key `key`; `None` where its keycap reads
 /// the same (characters, arrows, Space, function keys).
-const fn pc_key(key: &Key) -> Option<&'static str> {
+const fn pc_key(key: Key) -> Option<&'static str> {
 	Some(match key {
 		Key::Enter => "Enter",
 		Key::Escape => "Esc",
@@ -2048,7 +2048,7 @@ mod tests {
 		// ⌃⇧ chords are the program's on a Mac: at most a view's own chord
 		// (⌃⇧→ expands a code view's selection) takes one.
 		for key in [Key::Char('T'), Key::Char('V'), Key::Char('P'), Key::Enter, Key::Right] {
-			let action = first(key.clone(), true, true, false, false);
+			let action = first(key, true, true, false, false);
 			assert!(action.as_ref().is_none_or(in_view), "{key:?}: {action:?}");
 		}
 		assert_eq!(first(Key::Home, false, false, false, true), run(Command::ScrollTop));

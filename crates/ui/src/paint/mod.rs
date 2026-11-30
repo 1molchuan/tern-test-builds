@@ -911,7 +911,7 @@ impl Placement {
 
 impl PaintState {
 	/// A recording mode or an ancestor's perspective changed.
-	pub(crate) fn invalidate_slot_environment(&mut self) {
+	pub(crate) const fn invalidate_slot_environment(&mut self) {
 		self.slot_environment_epoch = self.slot_environment_epoch.wrapping_add(1);
 	}
 
@@ -986,7 +986,7 @@ impl PaintState {
 	}
 
 	/// Invalidates cached promotion assessments after a relevant style change.
-	pub(crate) fn invalidate_promotion(&mut self) {
+	pub(crate) const fn invalidate_promotion(&mut self) {
 		self.promotion.invalidate();
 	}
 

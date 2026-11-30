@@ -2,8 +2,8 @@
 //! selected part, brush and preset, and what painting, presets and the
 //! color controls do to them (Swift `PatternEditorModel`).
 
-use stencil_i18n::tr;
 use stencil_color::{Rgb8, Rgba8};
+use stencil_i18n::tr;
 
 use crate::pattern::{
 	PatternModel, PatternPart, PatternPreset, PresetStore, Spot,
@@ -308,7 +308,7 @@ impl EditorModel {
 		self.selected_preset_id = Some(preset.id.clone());
 		self.pattern = next;
 		self.status = Some(Status::Applied {
-			name: preset.name.clone(),
+			name:        preset.name.clone(),
 			built_in_id: preset.built_in.then(|| preset.id.clone()),
 		});
 	}

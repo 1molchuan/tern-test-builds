@@ -86,7 +86,8 @@ impl Entry {
 	/// The display name for `locale`, or the manifest name.
 	#[must_use]
 	pub fn localized_name_for(&self, locale: &Locale) -> &str {
-		self.localized(locale, |entry| entry.name.as_deref())
+		self
+			.localized(locale, |entry| entry.name.as_deref())
 			.unwrap_or(&self.name)
 	}
 
@@ -99,7 +100,8 @@ impl Entry {
 	/// The description for `locale`, or the manifest description.
 	#[must_use]
 	pub fn localized_description_for(&self, locale: &Locale) -> &str {
-		self.localized(locale, |entry| entry.description.as_deref())
+		self
+			.localized(locale, |entry| entry.description.as_deref())
 			.unwrap_or(&self.description)
 	}
 
@@ -107,7 +109,10 @@ impl Entry {
 		if self.l10n.is_empty() {
 			return None;
 		}
-		locale.fallback_chain().iter().find_map(|locale| field(self.l10n.get(locale.tag())?))
+		locale
+			.fallback_chain()
+			.iter()
+			.find_map(|locale| field(self.l10n.get(locale.tag())?))
 	}
 }
 
@@ -311,10 +316,10 @@ mod tests {
 	fn blocks_and_openers() {
 		let mut ready = entry("k8s", Status::Ready, &[]);
 		ready.blocks = vec![BlockType {
-			id:      "pods".into(),
-			title:   "Pods".into(),
-			icon:    "boxes".into(),
-			files:   vec!["*.yaml".into()],
+			id: "pods".into(),
+			title: "Pods".into(),
+			icon: "boxes".into(),
+			files: vec!["*.yaml".into()],
 			palette: true,
 			..BlockType::default()
 		}];

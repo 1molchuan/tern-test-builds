@@ -14,7 +14,11 @@ mod tests {
 
 	#[test]
 	fn parser_error_preserves_tex_source_in_active_locale() {
-		let diagnostic = || crate::parse::parse(r"\begin{matrix}a").unwrap_err().to_string();
+		let diagnostic = || {
+			crate::parse::parse(r"\begin{matrix}a")
+				.unwrap_err()
+				.to_string()
+		};
 		assert_eq!(with_locale(Locale::EN, diagnostic), r"missing `\end{matrix}` at byte 0");
 		let pseudo = with_locale(Locale::EN_XA, diagnostic);
 		assert!(pseudo.starts_with('[') && pseudo.ends_with(']'), "{pseudo}");

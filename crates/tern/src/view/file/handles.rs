@@ -5,7 +5,7 @@ use super::*;
 
 /// Where the file blocks' last save of `doc` stands, as a handle's reads:
 /// a disk bar fails it until the block resolves it.
-#[cfg(native)]
+#[cfg(desktop)]
 pub(super) fn block_save_state(doc: &Doc) -> SaveState {
 	if let Some(failure) = &doc.save_failed {
 		SaveState::Failed(format!("{failure:?}"))

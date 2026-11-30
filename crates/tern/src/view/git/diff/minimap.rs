@@ -197,12 +197,11 @@ fn jump(app: &mut Tern, id: u64, i: usize) {
 	let Some(runs) = surface(app, id).map(|d| &d.mini.runs) else {
 		return;
 	};
-	match runs.get(i).map(|r| r.hunk) {
-		Some(hunk) => git::with_repo(app, id, |repo, _| repo.go_hunk(hunk)),
-		None => {
-			let hit = i - runs.len();
-			git::with_repo(app, id, |repo, _| repo.go_diff_hit(hit));
-		},
+	if let Some(hunk) = runs.get(i).map(|r| r.hunk) {
+		git::with_repo(app, id, |repo, _| repo.go_hunk(hunk));
+	} else {
+		let hit = i - runs.len();
+		git::with_repo(app, id, |repo, _| repo.go_diff_hit(hit));
 	}
 	app.render();
 }

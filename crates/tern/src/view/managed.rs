@@ -467,7 +467,7 @@ fn ask(app: &mut Tern, tool: &Tool, asked: Asked, job: fn(&Manager)) {
 		stencil_kit::toast_level(
 			&mut app.ui,
 			ToastLevel::Info,
-			&tr!("stage.managed.tern_can_t_manage_here", tool_title = &*tool.title),
+			&tr!("stage.managed.tern_can_t_manage_here", tool_title = tool.title),
 			&tr!("stage.managed.only_desktop_windows_do"),
 		);
 		return;
@@ -520,15 +520,17 @@ pub fn summary(app: &Tern, tool: &'static Tool) -> String {
 		(None, None) if report.managed && report.no_build => {
 			tr!("stage.managed.no_build_yet").into_owned()
 		},
-		(None, None) if let Some(Occupant::Unmanaged { version }) = &report.occupant => match version
-		{
-			Some(version) => tr!(
-				"stage.managed.at_2",
-				name = AsRef::<str>::as_ref(&name),
-				version = stencil_i18n::Arg::display(&version),
-				place_tool = place(tool),
-			),
-			None => tr!("stage.managed.another_install_at", place_tool = place(tool)),
+		(None, None) if let Some(Occupant::Unmanaged { version }) = &report.occupant => {
+			if let Some(version) = version {
+				tr!(
+					"stage.managed.at_2",
+					name = AsRef::<str>::as_ref(&name),
+					version = stencil_i18n::Arg::display(&version),
+					place_tool = place(tool),
+				)
+			} else {
+				tr!("stage.managed.another_install_at", place_tool = place(tool))
+			}
 		},
 		(None, _) => report.other.as_ref().map_or_default(|other| {
 			tr!(
@@ -567,18 +569,19 @@ fn describe(app: &Tern, tool: &'static Tool) -> (&'static str, Icon, String) {
 			);
 		},
 		Some(Busy::Downloading { version, received, total }) => {
-			let words = match received.saturating_mul(100).checked_div(*total) {
-				Some(percent) => tr!(
+			let words = if let Some(percent) = received.saturating_mul(100).checked_div(*total) {
+				tr!(
 					"stage.managed.downloading_2",
 					name = AsRef::<str>::as_ref(&name),
 					version = stencil_i18n::Arg::display(&version),
 					percent_min_100 = percent.min(100),
-				),
-				None => tr!(
+				)
+			} else {
+				tr!(
 					"stage.managed.downloading",
 					name = AsRef::<str>::as_ref(&name),
 					version = stencil_i18n::Arg::display(&version),
-				),
+				)
 			};
 			return ("", Icon::Download, words);
 		},
@@ -777,7 +780,7 @@ fn sync_rows(app: &mut Tern, tool: &'static Tool) {
 		)
 		.root;
 		Component::<Tern>::mount(Icon::Download, ui, install);
-		ui.append_text(install, &tr!("stage.managed.install", tool_title = &*tool.title));
+		ui.append_text(install, &tr!("stage.managed.install", tool_title = tool.title));
 	}
 	side(app, tool).rows = Some(Rows { line, buttons, shown: Some(key) });
 }

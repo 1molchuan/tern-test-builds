@@ -75,7 +75,9 @@ pub const DEFAULT_LIGHT: &str = "light";
 const BUNDLE: &str = include_str!("../themes/omp.json");
 
 /// Names a bundle in `themes/omp.json`'s format that replaces the vendored
-/// built-ins: the theme gallery (`tools/tern/theme-gallery.py`) previews
+/// built-ins.
+///
+/// The theme gallery (`tools/tern/theme-gallery.py`) previews
 /// edited themes without a rebuild. A file that does not read or parse
 /// leaves the vendored ones.
 pub const BUNDLE_ENV: &str = "TERN_THEMES";
@@ -230,7 +232,7 @@ fn files(dir: &Path, ext: &str) -> Vec<(String, PathBuf)> {
 		.filter_map(|entry| {
 			let name = entry.file_name();
 			let name = Path::new(&name);
-			if !name.extension().is_some_and(|e| e == ext) {
+			if name.extension().is_none_or(|e| e != ext) {
 				return None;
 			}
 			let stem = name.file_stem()?.to_str()?.to_owned();
@@ -884,7 +886,7 @@ impl Watcher {
 				for event in batch {
 					match event {
 						stencil_os::watch::Event::File(path) => {
-							if folder_paths.iter().any(|folder| *folder == path) {
+							if folder_paths.contains(&path) {
 								state.rescan = true;
 							} else if !state.files.contains(&path) {
 								state.files.push(path);
@@ -893,9 +895,7 @@ impl Watcher {
 						},
 						stencil_os::watch::Event::Removed(path) => {
 							state.rescan = true;
-							if !folder_paths.iter().any(|folder| *folder == path)
-								&& !state.files.contains(&path)
-							{
+							if !folder_paths.contains(&path) && !state.files.contains(&path) {
 								state.files.push(path);
 							}
 							woke = true;
@@ -915,7 +915,7 @@ impl Watcher {
 			.ok()
 		};
 		// Keep the event receiver connected even when only polling is available.
-		let _signal = signal;
+		let signal = signal;
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		let mut all_live = {
 			if let Some(watch) = &watch {
@@ -923,7 +923,7 @@ impl Watcher {
 					watch.add(path);
 				}
 			}
-			sync_folders(&mut folders, watch.as_ref(), &pending, &_signal)
+			sync_folders(&mut folders, watch.as_ref(), &pending, &signal)
 		};
 		// Check once after arming, closing the gap between loading and watching.
 		let mut safety = Instant::now();
@@ -947,10 +947,10 @@ impl Watcher {
 				(true, Vec::new())
 			};
 			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-			let _ = event;
+			let _ = (event, &signal);
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			let now = if rescan {
-				all_live = sync_folders(&mut folders, watch.as_ref(), &pending, &_signal);
+				all_live = sync_folders(&mut folders, watch.as_ref(), &pending, &signal);
 				stamp(dirs)
 			} else {
 				let mut updated = last.clone();
@@ -961,7 +961,7 @@ impl Watcher {
 						updated[idx].1 = modified;
 						updated[idx].2 = len;
 					} else {
-						all_live = sync_folders(&mut folders, watch.as_ref(), &pending, &_signal);
+						all_live = sync_folders(&mut folders, watch.as_ref(), &pending, &signal);
 						updated = stamp(dirs);
 						break;
 					}
@@ -1038,7 +1038,7 @@ fn scan_dir(dir: &Path, ext: &str, out: &mut Stamp) {
 	for entry in entries.flatten() {
 		let name = entry.file_name();
 		let name = Path::new(&name);
-		if !name.extension().is_some_and(|e| e == ext)
+		if name.extension().is_none_or(|e| e != ext)
 			|| name.file_stem().and_then(|s| s.to_str()).is_none()
 		{
 			continue;
@@ -1074,9 +1074,10 @@ fn stamp(dirs: &Dirs) -> Stamp {
 }
 
 /// `tern themes`: every built-in theme's resolved colors as one JSON array
-/// on standard output (`name`, `dark`, and `tokens`: the custom properties
-/// the view sets, `--omp-*` included), for the theme gallery's contrast
-/// audit.
+/// on standard output.
+///
+/// Each has `name`, `dark`, and `tokens` (the custom properties the view
+/// sets, `--omp-*` included), for the theme gallery's contrast audit.
 pub fn main() -> std::process::ExitCode {
 	let themes: Vec<Value> = BUILTIN
 		.iter()

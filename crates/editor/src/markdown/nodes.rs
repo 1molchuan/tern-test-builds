@@ -365,12 +365,12 @@ impl KitViews {
 		Self {
 			assets:  Rc::new(RefCell::new(Pictures::new(waker.clone()))),
 			code:    Highlighter {
-				waker:     waker.clone(),
-				blocks:    HashMap::default(),
-				lines:     HashMap::default(),
+				waker,
+				blocks: HashMap::default(),
+				lines: HashMap::default(),
 				old_lines: HashMap::default(),
-				classes:   HashMap::default(),
-				started:   false,
+				classes: HashMap::default(),
+				started: false,
 			},
 			drawn:   HashMap::default(),
 			fills:   Vec::new(),

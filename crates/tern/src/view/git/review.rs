@@ -1,4 +1,6 @@
-//! Reviews: a git block reading changes file after file
+//! Reviews of changes in a git block.
+//!
+//! A review is a git block reading changes file after file
 //! ([`GitBlock::review`](crate::session::git::GitBlock::review)): one side
 //! of the working tree's, the unstaged or the staged, or what a branch, a
 //! pull request, a commit or a range of them holds
@@ -294,12 +296,11 @@ pub fn open(app: &mut Tern, root: &Place, source: Option<ReviewSource>) {
 		.glimpse()
 		.map(|g| g.pane)
 		.filter(|&id| is(app, id) && git::root(app, id).as_ref() == Some(root));
-	match shown {
-		Some(id) => set_source(app, id, source),
-		None => {
-			app.session.review_git(root.clone(), source);
-			app.render();
-		},
+	if let Some(id) = shown {
+		set_source(app, id, source);
+	} else {
+		app.session.review_git(root.clone(), source);
+		app.render();
 	}
 }
 
@@ -1237,10 +1238,10 @@ fn hints(app: &mut Tern, keys: NodeId, side: Option<Side>) {
 	];
 	match side {
 		Some(Side::Unstaged) => {
-			rows.push((tr!("git.review.stage"), chords(GitKey::Stage, 1), Vec::new()))
+			rows.push((tr!("git.review.stage"), chords(GitKey::Stage, 1), Vec::new()));
 		},
 		Some(Side::Staged) => {
-			rows.push((tr!("git.review.unstage"), chords(GitKey::Stage, 1), Vec::new()))
+			rows.push((tr!("git.review.unstage"), chords(GitKey::Stage, 1), Vec::new()));
 		},
 		None => {},
 	}

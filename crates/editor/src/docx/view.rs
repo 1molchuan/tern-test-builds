@@ -86,16 +86,15 @@ impl DocxView {
 		}
 		self.clear(ui);
 		self.bytes = Some(Arc::clone(bytes));
-		self.reading =
-			Some(work::spawn(
-				Read { bytes: Arc::clone(bytes), locale: stencil_i18n::active_locale(), done: false },
-				waker.clone(),
-			));
+		self.reading = Some(work::spawn(
+			Read { bytes: Arc::clone(bytes), locale: stencil_i18n::active_locale(), done: false },
+			waker.clone(),
+		));
 		ui.add_class(self.root, "loading");
 	}
 
 	/// Whether the document is read and drawn, its pictures in place.
-	pub fn settled(&self) -> bool {
+	pub const fn settled(&self) -> bool {
 		self.reading.is_none() && self.images.is_empty()
 	}
 
@@ -187,6 +186,11 @@ impl DocxView {
 	}
 
 	/// Shows why the document could not be read.
+	#[expect(
+		clippy::needless_pass_by_ref_mut,
+		reason = "`ui!` builds the error children through `ui` mutably; clippy does not see into \
+		          the macro"
+	)]
 	fn fail<A: 'static>(&mut self, ui: &mut Ui<A>, why: &str) {
 		tracing::warn!(error = why, "cannot read a Word document");
 		ui.remove_class(self.root, "loading");

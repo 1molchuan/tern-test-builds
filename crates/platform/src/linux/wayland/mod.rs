@@ -93,13 +93,13 @@ use wayland_protocols::{
 			zwp_pointer_gesture_swipe_v1::ZwpPointerGestureSwipeV1,
 			zwp_pointer_gestures_v1::ZwpPointerGesturesV1,
 		},
-		relative_pointer::zv1::client::{
-			zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
-			zwp_relative_pointer_v1::ZwpRelativePointerV1,
-		},
 		primary_selection::zv1::client::{
 			zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
 			zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
+		},
+		relative_pointer::zv1::client::{
+			zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
+			zwp_relative_pointer_v1::ZwpRelativePointerV1,
 		},
 		text_input::zv3::client::{
 			zwp_text_input_manager_v3::ZwpTextInputManagerV3, zwp_text_input_v3::ZwpTextInputV3,

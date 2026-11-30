@@ -40,15 +40,18 @@ impl Drop for Scratch {
 	}
 }
 
+/// The receiving end of the sink's batches, each with when it arrived.
+type Batches = Receiver<(Instant, Vec<Event>)>;
+
 /// A sink feeding a channel, with its receiving end.
-fn channel() -> (impl FnMut(Vec<Event>) + Send, Receiver<(Instant, Vec<Event>)>) {
+fn channel() -> (impl FnMut(Vec<Event>) + Send, Batches) {
 	let (send, receive) = flume::unbounded();
 	(move |events: Vec<Event>| drop(send.send((Instant::now(), events))), receive)
 }
 
 /// Waits until `wanted` arrives (in any batch), failing after the latency
 /// plus slack.
-fn expect(events: &Receiver<(Instant, Vec<Event>)>, wanted: &Event) {
+fn expect(events: &Batches, wanted: &Event) {
 	let deadline = Instant::now() + LATENCY + SLACK;
 	let mut seen = Vec::new();
 	while let Some(left) = deadline.checked_duration_since(Instant::now()) {
@@ -66,7 +69,7 @@ fn expect(events: &Receiver<(Instant, Vec<Event>)>, wanted: &Event) {
 }
 
 /// Drops pending batches (setup noise).
-fn settle(events: &Receiver<(Instant, Vec<Event>)>) {
+fn settle(events: &Batches) {
 	thread::sleep(LATENCY * 4);
 	while events.try_recv().is_ok() {}
 }

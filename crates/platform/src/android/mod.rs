@@ -1,6 +1,7 @@
-//! NativeActivity host: the activity's one window, its `ANativeWindow` as
-//! the GPU surface, and the activity's looper as the event loop
-//! (`android-activity`). The app's `android_main` hands the activity over
+//! `NativeActivity` host: the activity's one window.
+//!
+//! Its `ANativeWindow` is the GPU surface, and the activity's looper the event
+//! loop (`android-activity`). The app's `android_main` hands the activity over
 //! ([`init`]) before [`run`](crate::run).
 //!
 //! The system destroys the window whenever the app leaves the screen and
@@ -10,7 +11,7 @@
 //! frame is drawn meanwhile. Frames run while the activity is visible
 //! (started), focused or not: a paused activity beside another in split
 //! screen, under a permission dialog or in picture-in-picture still
-//! animates. NativeActivity's surface includes the system
+//! animates. `NativeActivity`'s surface includes the system
 //! bars; its content rectangle defines the visible view inside that surface
 //! and above the software keyboard (`adjustResize`).
 //!
@@ -20,7 +21,7 @@
 //! scrolls. Hardware keys arrive with their evdev scan codes mapped to
 //! physical codes as on Linux, under the PC keymap; Back is navigation, with
 //! Escape as the fallback when the app does not take it. The
-//! `StencilActivity` NativeActivity subclass adds a non-drawing editor view
+//! `StencilActivity` `NativeActivity` subclass adds a non-drawing editor view
 //! for IME commits, composition and editing actions. Over a field the host
 //! reads ([`TextInput::field`](crate::TextInput::field)) its buffer mirrors
 //! the field, and the input method's edits arrive as selections of the
@@ -91,7 +92,7 @@ use std::{
 	time::Duration,
 };
 
-/// The NativeActivity glue: what `android_main` receives.
+/// The `NativeActivity` glue: what `android_main` receives.
 pub use android_activity::AndroidApp;
 use android_activity::{
 	InputStatus, MainEvent, PollEvent,
@@ -543,9 +544,8 @@ impl Looper {
 
 	/// Handles one event of the activity's looper.
 	fn poll_event(&mut self, event: PollEvent<'_>) {
-		match event {
-			PollEvent::Main(main) => self.main_event(main),
-			_ => {},
+		if let PollEvent::Main(main) = event {
+			self.main_event(main);
 		}
 	}
 

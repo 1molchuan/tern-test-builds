@@ -442,30 +442,32 @@ pub fn describe(app: &Tern) -> (&'static str, Icon, String) {
 				.into_owned(),
 		),
 		Some(Status::Downloading { release, received, total }) => {
-			let words = match received.saturating_mul(100).checked_div(*total) {
-				Some(percent) => stencil_i18n::tr!(
+			let words = if let Some(percent) = received.saturating_mul(100).checked_div(*total) {
+				stencil_i18n::tr!(
 					"core.update_view.downloading_value1_value2",
 					value1 = stencil_i18n::Arg::display(&(release.label())),
 					value2 = stencil_i18n::Arg::display(&(percent.min(100)))
-				),
-				None => stencil_i18n::tr!(
+				)
+			} else {
+				stencil_i18n::tr!(
 					"core.update_view.downloading_value1",
 					value1 = stencil_i18n::Arg::display(&(release.label()))
-				),
+				)
 			};
 			("", Icon::Download, words)
 		},
 		Some(Status::Preparing { release, done, total }) => {
-			let words = match done.saturating_mul(100).checked_div(*total) {
-				Some(percent) => stencil_i18n::tr!(
+			let words = if let Some(percent) = done.saturating_mul(100).checked_div(*total) {
+				stencil_i18n::tr!(
 					"core.update_view.preparing_value1_value2",
 					value1 = stencil_i18n::Arg::display(&(release.label())),
 					value2 = stencil_i18n::Arg::display(&(percent.min(100)))
-				),
-				None => stencil_i18n::tr!(
+				)
+			} else {
+				stencil_i18n::tr!(
 					"core.update_view.preparing_value1",
 					value1 = stencil_i18n::Arg::display(&(release.label()))
-				),
+				)
 			};
 			("", Icon::Download, words)
 		},

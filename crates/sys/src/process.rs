@@ -143,7 +143,10 @@ pub fn signal(pid: u32, signal: Signal) -> io::Result<()> {
 	if process.is_null() {
 		let err = io::Error::last_os_error();
 		let err = if err.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) {
-			io::Error::new(io::ErrorKind::NotFound, stencil_i18n::tr!("process.not_found").into_owned())
+			io::Error::new(
+				io::ErrorKind::NotFound,
+				stencil_i18n::tr!("process.not_found").into_owned(),
+			)
 		} else {
 			err
 		};

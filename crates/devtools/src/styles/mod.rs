@@ -403,7 +403,11 @@ pub(crate) fn serve(state: &mut State, cx: &mut Cx<'_>, model: &mut Model, reque
 		},
 		Request::Selector { block: BlockRef::Rule { sheet, line, column }, text } => {
 			if css::parse_selectors(&text).is_err() && !text.contains('&') {
-				cx.log(Level::Warn, sheet.clone(), stencil_i18n::tr!("inspect.styles.invalid_selector", selector = &text));
+				cx.log(
+					Level::Warn,
+					sheet.clone(),
+					stencil_i18n::tr!("inspect.styles.invalid_selector", selector = &text),
+				);
 				return;
 			}
 			edit_rule(state, cx, &sheet, line, column, |run, _| run.selector(&text));
@@ -548,7 +552,15 @@ fn edit_rule(
 		return;
 	};
 	let Some(run) = source::offset(&text, line, column).and_then(|at| source::run(&text, at)) else {
-		cx.log(Level::Warn, name, stencil_i18n::tr!("inspect.styles.no_rule_at", line = line.to_string(), column = column.to_string()));
+		cx.log(
+			Level::Warn,
+			name,
+			stencil_i18n::tr!(
+				"inspect.styles.no_rule_at",
+				line = line.to_string(),
+				column = column.to_string()
+			),
+		);
 		return;
 	};
 	let Some(splice) = edit(&run, &text) else {

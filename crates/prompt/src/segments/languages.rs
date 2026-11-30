@@ -315,9 +315,9 @@ pub struct EnvManager {
 	/// The element (and command) name.
 	name:        &'static str,
 	/// The designer's title.
-	title_key:       &'static str,
+	title_key:   &'static str,
 	/// The designer's one-line description.
-	about_key:       &'static str,
+	about_key:   &'static str,
 	/// The local version file.
 	file:        &'static str,
 	/// The prefix pyenv-style files and variables may put before versions

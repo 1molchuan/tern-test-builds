@@ -174,10 +174,7 @@ fn an_older_omps_tray_opens_no_hub_so_the_hold_lists_every_agent() {
 	let mut p = phone(vec![old_tray(&agents)]);
 	let held = hold(&mut p).0.expect("a menu");
 	assert_eq!(listed(&held), ids);
-	assert!(
-		!held.acts.iter().any(|a| a == "agents.open"),
-		"no All agents… that would do nothing"
-	);
+	assert!(!held.acts.iter().any(|a| a == "agents.open"), "no All agents… that would do nothing");
 }
 
 #[test]

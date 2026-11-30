@@ -574,7 +574,7 @@ fn cubic_at(p0: Vec2, a: Vec2, b: Vec2, p: Vec2, t: f32) -> Vec2 {
 /// Real roots of `a t² + b t + c`.
 fn quadratic_roots(a: f32, b: f32, c: f32) -> [Option<f32>; 2] {
 	if a.abs() < 1e-9 {
-		return [(b.abs() > 1e-9).then(|| -c / b), None];
+		return [(b.abs() > 1e-9).then_some(-c / b), None];
 	}
 	let disc = b * b - 4.0 * a * c;
 	if disc < 0.0 {

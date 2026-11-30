@@ -84,12 +84,12 @@ mod palette;
 mod pasteboard;
 mod textedit;
 
-use stencil_i18n::tr;
 use std::{
 	cell::{Ref, RefCell},
 	rc::Rc,
 };
 
+use stencil_i18n::tr;
 use stencil_kit::Menu;
 use stencil_math::{DVec2, Vec2};
 use stencil_text::FontSystem;
@@ -413,9 +413,9 @@ impl CanvasView {
 	/// Mounts canvas `key` editing `editor` under `parent` (which it fills).
 	///
 	/// DOM: `<div class="cv"><div class="cv-surface" tabindex=0
-	/// role=application aria-label={tr!("chrome.canvas")}>` (the painter) `<textarea
-	/// class="cv-text">` (in-place text) `<div class="cv-hint">` (empty
-	/// state), then with chrome `.cv-tools` (bottom center), `.cv-nav`
+	/// role=application aria-label={tr!("chrome.canvas")}>` (the painter)
+	/// `<textarea class="cv-text">` (in-place text) `<div class="cv-hint">`
+	/// (empty state), then with chrome `.cv-tools` (bottom center), `.cv-nav`
 	/// (bottom left), `.cv-mini` (the minimap, over the pill), `.cv-style`
 	/// (top right) `</div>`.
 	pub fn mount<A: CanvasHost>(
@@ -426,7 +426,8 @@ impl CanvasView {
 		options: Options,
 	) -> Self {
 		crate::i18n::init();
-		// Keep the keycap as its own node, wherever it falls in the translated sentence.
+		// Keep the keycap as its own node, wherever it falls in the translated
+		// sentence.
 		let hint = tr!("chrome.rectangle_hint", key = "\0");
 		let (before, after) = hint.split_once('\0').unwrap_or((&hint, ""));
 		let r = ui!(ui, parent =>

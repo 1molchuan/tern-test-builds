@@ -447,7 +447,9 @@ pub struct Insert {
 
 /// `layout` with notes' rows ([`Vis::Note`]) under the visual rows
 /// `inserts` name (sorted by [`Insert::after`]; notes under one row keep
-/// their order), and `seg`, each visual row's wrap segment, with a 0 for
+/// their order).
+///
+/// And `seg`, each visual row's wrap segment, with a 0 for
 /// each note row (left empty when `seg` is: no wrap). Seeks to diff rows
 /// move with their rows.
 pub fn annotate(layout: &Layout, seg: &[u32], inserts: &[Insert]) -> (Layout, Vec<u32>) {

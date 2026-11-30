@@ -593,7 +593,7 @@ impl<'a> Probe<'a> {
 /// `seen` is scratch: chains that meet a visited node end there, since the
 /// verdict for the rest of that chain is in already (no change shows where
 /// it leads).
-pub(crate) fn shows_moves(
+pub fn shows_moves(
 	doc: &Document,
 	moved: &HashMap<NodeId, crate::input::HoverMove>,
 	p: Vec2,
@@ -636,11 +636,7 @@ pub(crate) fn shows_moves(
 
 /// Maps a motion footprint to the viewport without discarding projected
 /// corners. A rectangle crossing the projection plane is not bounded.
-pub(crate) fn map_hover_bounds(
-	doc: &Document,
-	space: NodeId,
-	local: &gfx::Rect,
-) -> Option<gfx::Rect> {
+pub fn map_hover_bounds(doc: &Document, space: NodeId, local: &gfx::Rect) -> Option<gfx::Rect> {
 	let m = geometry::to_viewport(doc, space);
 	let local = local.outset(SLACK);
 	if let Some(t) = geometry::as_translation(&m)
@@ -675,7 +671,7 @@ fn border_hit(doc: &Document, node: NodeId) -> bool {
 }
 
 /// Bounds a leaf, or a box whose clipping confines its non-inline children.
-pub(crate) fn hover_bounds(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
+pub fn hover_bounds(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
 	let n = doc.node(node);
 	if !border_hit(doc, node) {
 		return None;
@@ -698,7 +694,7 @@ pub(crate) fn hover_bounds(doc: &Document, node: NodeId) -> Option<gfx::Rect> {
 
 /// Whether each hit box is a border box accounted for by the subtree ink
 /// walk. Inline/SVG hits and geometry escaping its DOM parent are excluded.
-pub(crate) fn hit_ink_covers_subtree(doc: &Document, node: NodeId) -> bool {
+pub fn hit_ink_covers_subtree(doc: &Document, node: NodeId) -> bool {
 	if !border_hit(doc, node) {
 		return false;
 	}

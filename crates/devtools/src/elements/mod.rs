@@ -1527,8 +1527,10 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 		}),
 		row(
 			&stencil_i18n::tr!("inspect.elements.property_parent"),
-			n.parent
-				.map_or_else(|| stencil_i18n::tr!("inspect.elements.none").into_owned(), |p| node::describe(doc, p)),
+			n.parent.map_or_else(
+				|| stencil_i18n::tr!("inspect.elements.none").into_owned(),
+				|p| node::describe(doc, p),
+			),
 		),
 	];
 	let (mut el, mut tx, mut ps) = (0, 0, 0);
@@ -1542,12 +1544,21 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 			el += 1;
 		}
 	}
-	ident.push(row(&stencil_i18n::tr!("inspect.elements.property_children"), stencil_i18n::tr!("inspect.elements.children_summary", elements = el, text = tx, pseudo = ps)));
+	ident.push(row(
+		&stencil_i18n::tr!("inspect.elements.property_children"),
+		stencil_i18n::tr!("inspect.elements.children_summary", elements = el, text = tx, pseudo = ps),
+	));
 	if let Some(p) = n.pseudo {
-		ident.push(row(&stencil_i18n::tr!("inspect.elements.property_pseudo"), node::pseudo_name(p).to_owned()));
+		ident.push(row(
+			&stencil_i18n::tr!("inspect.elements.property_pseudo"),
+			node::pseudo_name(p).to_owned(),
+		));
 	}
 	if let NodeKind::Text(t) = &n.kind {
-		ident.push(row(&stencil_i18n::tr!("inspect.elements.property_length"), t.chars().count().to_string()));
+		ident.push(row(
+			&stencil_i18n::tr!("inspect.elements.property_length"),
+			t.chars().count().to_string(),
+		));
 	}
 	let mut out = vec![Section { title: stencil_i18n::tr!("inspect.elements.node"), rows: ident }];
 	if n.is_text() {
@@ -1583,10 +1594,16 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 				flags.join(" ")
 			},
 		),
-		row(&stencil_i18n::tr!("inspect.elements.property_focused"), (doc.focused() == Some(node)).to_string()),
+		row(
+			&stencil_i18n::tr!("inspect.elements.property_focused"),
+			(doc.focused() == Some(node)).to_string(),
+		),
 	];
 	if n.tag().is_some_and(stencil_ui::Tag::is_text_field) {
-		st.push(row(&stencil_i18n::tr!("inspect.elements.property_value"), n.input().value().to_owned()));
+		st.push(row(
+			&stencil_i18n::tr!("inspect.elements.property_value"),
+			n.input().value().to_owned(),
+		));
 	}
 	out.push(Section { title: stencil_i18n::tr!("inspect.elements.state"), rows: st });
 	let l = n.layout();
@@ -1599,7 +1616,10 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 			let stencil_ui::gfx::Size { w, h } = doc.client_size(node);
 			pair(w, h)
 		}),
-		row(&stencil_i18n::tr!("inspect.elements.property_client_rect"), format!("{} {} {} {}", num(r.x), num(r.y), num(r.w), num(r.h))),
+		row(
+			&stencil_i18n::tr!("inspect.elements.property_client_rect"),
+			format!("{} {} {} {}", num(r.x), num(r.y), num(r.w), num(r.h)),
+		),
 		row(&stencil_i18n::tr!("inspect.elements.property_border"), sides(l.border)),
 		row(&stencil_i18n::tr!("inspect.elements.property_padding"), sides(l.padding)),
 		row(&stencil_i18n::tr!("inspect.elements.property_scroll"), pair(n.scroll[0], n.scroll[1])),
@@ -1611,7 +1631,15 @@ fn properties(doc: &Document, node: NodeId) -> Vec<Section> {
 	if let Some(stencil_math::Size { w, h }) = n.intrinsic {
 		lay.push(row(&stencil_i18n::tr!("inspect.elements.property_intrinsic"), pair(w, h)));
 	}
-	lay.push(row(&stencil_i18n::tr!("inspect.elements.property_painter"), if n.has_painted() { stencil_i18n::tr!("inspect.elements.custom") } else { stencil_i18n::tr!("inspect.elements.none") }.into_owned()));
+	lay.push(row(
+		&stencil_i18n::tr!("inspect.elements.property_painter"),
+		if n.has_painted() {
+			stencil_i18n::tr!("inspect.elements.custom")
+		} else {
+			stencil_i18n::tr!("inspect.elements.none")
+		}
+		.into_owned(),
+	));
 	#[cfg(feature = "webview")]
 	if let Some(slot) = doc.web_slot(node) {
 		lay.push(row(&stencil_i18n::tr!("inspect.elements.property_web_view"), slot.url.clone()));

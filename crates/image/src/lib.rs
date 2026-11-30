@@ -59,7 +59,6 @@
 //! assert_eq!(bitmap.pixels, [Rgba8::new(255, 0, 0, 128)]);
 //! ```
 
-mod i18n;
 #[cfg(target_vendor = "apple")]
 mod apple;
 mod astc;
@@ -74,6 +73,7 @@ mod etc;
 mod exif;
 mod frames;
 mod hdr;
+mod i18n;
 mod icc;
 mod ico;
 mod info;

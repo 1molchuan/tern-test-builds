@@ -470,7 +470,7 @@ pub struct ScrollRequest {
 }
 
 /// A node index by id. Views look up every child of the nodes they list on
-/// every streamed frame, so ids hash with foldhash rather than SipHash.
+/// every streamed frame, so ids hash with foldhash rather than `SipHash`.
 type Index = HashMap<Arc<str>, Node, foldhash::fast::RandomState>;
 
 /// A surface document: the root (id = the surface's wire id, kind `col`)

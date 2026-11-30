@@ -553,14 +553,16 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 		let click_target = target.clone();
 		cx.on(target_el, EventKind::Click, move |st: &mut State, _ui, ev| {
 			ev.stop();
-			st.out.push(Output::Open { target: click_target.clone(), mods: ev.mods });
+			st.out
+				.push(Output::Open { target: click_target.clone(), mods: ev.mods });
 			st.dirty = true;
 		});
 		cx.on(target_el, EventKind::KeyDown, move |st: &mut State, _ui, ev| {
 			if matches!(ev.key, Some(Key::Enter | Key::Space)) {
 				ev.prevent();
 				ev.stop();
-				st.out.push(Output::Open { target: target.clone(), mods: ev.mods });
+				st.out
+					.push(Output::Open { target: target.clone(), mods: ev.mods });
 				st.dirty = true;
 			}
 		});
@@ -898,7 +900,8 @@ fn path<A: 'static>(ui: &mut Ui<A>, parent: NodeId, raw: &str) {
 fn path_href(raw: &str, explicit: Option<&str>, meta: &[Value]) -> String {
 	let (file, target_suffix) = text::split_line_suffix(raw);
 	let suffix = if target_suffix.is_empty() {
-		meta.iter()
+		meta
+			.iter()
 			.filter_map(Value::as_str)
 			.find(|s| {
 				let (file, suffix) = text::split_line_suffix(s);
@@ -908,10 +911,8 @@ fn path_href(raw: &str, explicit: Option<&str>, meta: &[Value]) -> String {
 	} else {
 		target_suffix
 	};
-	let mut href = explicit.map_or_else(
-		|| file.replace('%', "%25").replace('#', "%23"),
-		str::to_owned,
-	);
+	let mut href =
+		explicit.map_or_else(|| file.replace('%', "%25").replace('#', "%23"), str::to_owned);
 	if explicit.is_some_and(|href| href.contains('#')) {
 		return href;
 	}

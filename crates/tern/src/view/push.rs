@@ -176,6 +176,10 @@ pub struct View {
 	keys:    Vec<PushKey>,
 	/// The system's token that starts a live activity by push; `None`
 	/// until it said, `Some(None)` once it has none.
+	#[expect(
+		clippy::option_option,
+		reason = "three states: not said yet, said there is none, said this token"
+	)]
 	start:   Option<Option<String>>,
 	/// The running live activities' update tokens the system told of, by
 	/// grant; `None`: gone.

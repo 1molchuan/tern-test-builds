@@ -21,7 +21,9 @@ mod import_csv;
 mod import_sql;
 mod select_items;
 
-use std::{fmt, num::NonZero, path::PathBuf, str::FromStr, sync::Arc};
+#[cfg(native)]
+use std::num::NonZero;
+use std::{fmt, path::PathBuf, str::FromStr, sync::Arc};
 
 pub use export_data::DataKind;
 pub(crate) use import_sql::Pending;
@@ -1040,7 +1042,7 @@ pub fn menu_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	let mut items = vec![
 		chord_item(app, id, &tr!("sqlite.dialogs.create_table"), Chord::CreateTable).lead(Icon::Plus),
 		tables_menu(app, id, &tr!("sqlite.dialogs.modify_table"), |app, id, t| {
-			edit_table::open(app, id, Some(t))
+			edit_table::open(app, id, Some(t));
 		})
 		.disabled(!writable),
 		chord_item(app, id, &tr!("sqlite.dialogs.create_index"), Chord::CreateIndex),

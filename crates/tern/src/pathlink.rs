@@ -218,7 +218,9 @@ pub fn below<'a>(path: &'a Path, dir: &Path) -> Option<&'a Path> {
 /// `//wsl.localhost/Ubuntu/home/me`.
 fn wsl_distro(path: &str) -> Option<&str> {
 	let sep = ['/', '\\'];
-	let rest = path.strip_prefix(r"\\").or_else(|| path.strip_prefix("//"))?;
+	let rest = path
+		.strip_prefix(r"\\")
+		.or_else(|| path.strip_prefix("//"))?;
 	let (server, rest) = rest.split_once(sep)?;
 	let distro = rest.split(sep).next().unwrap_or_default();
 	let wsl = server.eq_ignore_ascii_case("wsl.localhost") || server.eq_ignore_ascii_case("wsl$");
@@ -238,7 +240,9 @@ pub fn join(dir: &Path, path: &Path) -> PathBuf {
 }
 
 /// Where this machine reaches `path`, which a window sent its daemon or hub,
-/// when it names that file otherwise: on Windows, a Linux path a program in
+/// when it names that file otherwise.
+///
+/// On Windows, that is a Linux path a program in
 /// WSL wrote, in the default distribution ([`linux_native`]). A window
 /// resolves what a WSL pane writes in the distribution its directory names
 /// ([`wsl_at`]); a path it sent as written, with no directory to tell
@@ -250,8 +254,10 @@ pub fn host_path(path: &Path) -> Option<PathBuf> {
 }
 
 /// Where this machine reaches `path`, which a window sent its daemon or hub,
-/// when it names that file otherwise: on Windows, a Linux path a program in
-/// WSL wrote. `None` for any other path, and on any other machine.
+/// when it names that file otherwise.
+///
+/// On Windows, a Linux path a program in WSL wrote. `None` for any other
+/// path, and on any other machine.
 #[cfg(not(windows))]
 pub const fn host_path(_path: &Path) -> Option<PathBuf> {
 	None

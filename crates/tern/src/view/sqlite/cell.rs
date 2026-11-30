@@ -1047,18 +1047,19 @@ fn show(ui: &mut Ui<Tern>, cv: &mut CellView, settings: &SqliteSettings) {
 	let Some(cell) = cv.cell.as_ref() else {
 		return;
 	};
-	let place = match (&cell.table, cell.source) {
-		(Some(t), _) => tr!(
+	let place = if let (Some(t), _) = (&cell.table, cell.source) {
+		tr!(
 			"sqlite.cell.value_1_row_value_2_value_3",
 			value_1 = stencil_i18n::Arg::display(&(t.name)),
 			value_2 = stencil_i18n::Arg::display(&(cell.row + 1)),
 			value_3 = stencil_i18n::Arg::display(&(cell.name))
-		),
-		(None, _) => tr!(
+		)
+	} else {
+		tr!(
 			"sqlite.cell.result_row_value_1_value_2",
 			value_1 = stencil_i18n::Arg::display(&(cell.row + 1)),
 			value_2 = stencil_i18n::Arg::display(&(cell.name))
-		),
+		)
 	};
 	ui.set_text(cv.place, &place);
 	ui.set_attr(

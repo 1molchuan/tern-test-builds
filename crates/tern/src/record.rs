@@ -78,7 +78,7 @@ const FLUSH: Duration = Duration::from_secs(1);
 #[derive(Debug, thiserror::Error)]
 pub enum RecordError {
 	/// One is already under way.
-	#[error("{}", (|detail: &PathBuf| stencil_i18n::tr!("cli.record.error_recording", detail = stencil_i18n::Arg::display(&detail.display())))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.record.error_recording", detail = stencil_i18n::Arg::display(&_0.display())))]
 	Recording(PathBuf),
 	/// None is.
 	#[error("{}", stencil_i18n::tr!("cli.record.error_idle"))]
@@ -92,7 +92,7 @@ pub enum RecordError {
 		source: io::Error,
 	},
 	/// The writer thread could not start.
-	#[error("{}", (|detail: &io::Error| stencil_i18n::tr!("cli.record.error_thread", detail = stencil_i18n::Arg::display(detail)))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.record.error_thread", detail = stencil_i18n::Arg::display(_0)))]
 	Thread(io::Error),
 }
 
@@ -218,6 +218,7 @@ pub fn client_number() -> u64 {
 /// Where a recording goes when `tern record` names no directory:
 /// `recordings/<UTC time>` in the user's state directory; `None` where
 /// there is none (the web).
+#[cfg_attr(wasm, expect(clippy::missing_const_for_fn, reason = "native reads the state directory"))]
 pub fn default_dir() -> Option<PathBuf> {
 	#[cfg(wasm)]
 	return None;

@@ -36,6 +36,10 @@ pub fn is_web(src: &str) -> bool {
 
 /// Downloads web image `url` for block `id`'s view; the window wakes when
 /// it lands.
+#[cfg_attr(
+	wasm,
+	expect(clippy::needless_pass_by_ref_mut, reason = "native answers a failed start in place")
+)]
 pub fn start(app: &mut Tern, id: u64, url: &str) {
 	let tx = app.files.web.tx.clone();
 	let wake = app.files.waker.clone();

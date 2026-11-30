@@ -67,9 +67,9 @@ fn copy_rows(many: bool) -> [MenuItem<Tern>; 2] {
 
 /// Upload Files… and Download for a remote root's rows (`folder`: the
 /// menu is a folder's, which takes uploads); none on this machine's.
+#[cfg(desktop)]
 fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem<Tern>> {
 	let mut items = Vec::new();
-	#[cfg(desktop)]
 	if !local {
 		items.push(MenuItem::separator());
 		if folder {
@@ -87,8 +87,6 @@ fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem<Tern>> {
 			ops::download,
 		));
 	}
-	#[cfg(not(desktop))]
-	let _ = (local, folder);
 	items
 }
 
@@ -305,6 +303,7 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 			}
 		},
 	}
+	#[cfg(desktop)]
 	items.extend(transfer_rows(local, target == Target::Folder));
 	let one = !matches!(target, Target::Many(_));
 	items.extend([
@@ -318,7 +317,7 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 		.disabled(!one),
 		row(&stencil_i18n::tr!("files_carly.files_menu.duplicate"), Icon::Stack, "", ops::duplicate),
 		row(&stencil_i18n::tr!("files_carly.files_menu.cut"), Icon::Scissors, "cmd+x", |app| {
-			ops::copy(app, true)
+			ops::copy(app, true);
 		}),
 		row(
 			&stencil_i18n::tr!("files_carly.files_menu.copy"),
@@ -373,7 +372,7 @@ fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
 	};
 	let mut items = vec![
 		row(&stencil_i18n::tr!("files_carly.files_menu.new_file"), Icon::FilePlus, "cmd+n", |app| {
-			ops::new_entry(app, false)
+			ops::new_entry(app, false);
 		})
 		.disabled(!has_root),
 		row(
@@ -434,11 +433,11 @@ fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
 		)
 		.checked(s.search_ignored),
 		row(&stencil_i18n::tr!("files_carly.files_menu.compact_folders"), Icon::Folder, "", |app| {
-			toggle(app, |s| s.compact = !s.compact)
+			toggle(app, |s| s.compact = !s.compact);
 		})
 		.checked(s.compact),
 		row(&stencil_i18n::tr!("files_carly.files_menu.reveal_active_file"), Icon::Eye, "", |app| {
-			toggle(app, |s| s.reveal = !s.reveal)
+			toggle(app, |s| s.reveal = !s.reveal);
 		})
 		.checked(s.reveal),
 	];
@@ -460,7 +459,7 @@ fn general(app: &Tern) -> Vec<MenuItem<Tern>> {
 		items.extend([
 			MenuItem::separator(),
 			row(&stencil_i18n::tr!("files_carly.files_menu.upload_files"), Icon::ArrowUp, "", |app| {
-				ops::upload_files(app, false)
+				ops::upload_files(app, false);
 			}),
 		]);
 	}

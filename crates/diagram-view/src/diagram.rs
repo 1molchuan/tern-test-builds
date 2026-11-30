@@ -754,7 +754,7 @@ fn request_layout(key: CacheKey, source: &Arc<str>, wake: Wake) {
 
 /// Waits for cold layouts before a headless frame at the same virtual time.
 /// Does not wait for speculative themes or already sized drawings.
-pub(crate) fn settle_layouts() -> bool {
+pub fn settle_layouts() -> bool {
 	if !LAYOUT_QUEUED.replace(false) {
 		return false;
 	}
@@ -800,12 +800,17 @@ fn source_hash(source: &str) -> u64 {
 }
 
 /// Looks up a completed layout, distinguishing a cache miss from rejection.
+#[expect(
+	clippy::option_option,
+	reason = "outer None is a cache miss, inner None a rejected layout"
+)]
 fn cached_layout(key: CacheKey) -> Option<Option<Arc<Diagram>>> {
 	DIAGRAMS.with_borrow_mut(|cache| cache.get_mut(&key).map(|used| used.touch().clone()))
 }
 
 /// Takes an already completed layout without waiting, including worker output
 /// not yet in the cache.
+#[expect(clippy::option_option, reason = "outer None is a miss, inner None a rejected layout")]
 fn ready_layout(key: CacheKey) -> Option<Option<Arc<Diagram>>> {
 	cached_layout(key).or_else(|| {
 		DRAWINGS.with_borrow_mut(|drawings| drawings.receive(|_| false));
@@ -939,13 +944,12 @@ impl Painted for DiagramPaint {
 		let theme = Theme::current(cx.doc);
 		let key = (self.shown.0, theme);
 		let layout = if self.asynchronous {
-			match ready_layout(key) {
-				Some(layout) => layout,
-				None => {
-					request_layout(key, &self.source, Wake::Noop);
-					cx.request_frame();
-					return;
-				},
+			if let Some(layout) = ready_layout(key) {
+				layout
+			} else {
+				request_layout(key, &self.source, Wake::Noop);
+				cx.request_frame();
+				return;
 			}
 		} else {
 			diagram(&self.source, theme)

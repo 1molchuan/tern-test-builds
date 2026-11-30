@@ -1,4 +1,6 @@
-//! ZIP archives (PKWARE APPNOTE 6.3), read-only: the central directory with
+//! ZIP archives (PKWARE APPNOTE 6.3), read-only.
+//!
+//! The central directory with
 //! its ZIP64 extensions, stored and deflated entries checked against their
 //! CRC-32. USDZ packages are ZIP archives, and so are the Word documents
 //! the file viewer reads (`stencil-editor`'s `.docx` reader).
@@ -107,7 +109,8 @@ impl<'a> Archive<'a> {
 	/// Errors with [`Error::Malformed`] when there is no end of central
 	/// directory record or the directory does not lie within `bytes`.
 	pub fn open(bytes: &'a [u8]) -> Result<Self, Error> {
-		let end = find_end(bytes).ok_or_else(|| malformed(stencil_i18n::tr!("error.it_is_not_a_zip_archive")))?;
+		let end = find_end(bytes)
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.it_is_not_a_zip_archive")))?;
 		let (size, offset, directory_end) = match zip64_end(bytes, end) {
 			Some(record) => (
 				u64_at(bytes, record + 40).ok_or_else(early)?,
@@ -129,7 +132,9 @@ impl<'a> Archive<'a> {
 			_ if u32_at(bytes, start) == Some(CENTRAL) || size == 0 => {
 				u64::try_from(start).map_or_default(|s| s.saturating_sub(offset))
 			},
-			_ => return Err(malformed(stencil_i18n::tr!("error.its_zip_central_directory_is_missing"))),
+			_ => {
+				return Err(malformed(stencil_i18n::tr!("error.its_zip_central_directory_is_missing")));
+			},
 		};
 		let directory = &bytes[start..directory_end];
 		let mut entries = Vec::with_capacity(directory.len() / CENTRAL_LEN);
@@ -181,11 +186,17 @@ impl<'a> Archive<'a> {
 	pub fn read(&self, entry: &Entry) -> Result<Cow<'a, [u8]>, Error> {
 		let name = &entry.name;
 		if entry.flags & ENCRYPTED != 0 {
-			return Err(Error::Unsupported(stencil_i18n::tr!("error.the_encrypted_package_entry", name = name.as_str())));
+			return Err(Error::Unsupported(stencil_i18n::tr!(
+				"error.the_encrypted_package_entry",
+				name = name.as_str()
+			)));
 		}
 		let at = usize::try_from(entry.offset).map_err(|_| early())?;
 		if u32_at(self.bytes, at) != Some(LOCAL) {
-			return Err(malformed(stencil_i18n::tr!("error.the_zip_entry_has_no_local_header", name = name.as_str())));
+			return Err(malformed(stencil_i18n::tr!(
+				"error.the_zip_entry_has_no_local_header",
+				name = name.as_str()
+			)));
 		}
 		let name_len = u16_at(self.bytes, at + 26).ok_or_else(early)?;
 		let extra_len = u16_at(self.bytes, at + 28).ok_or_else(early)?;
@@ -198,15 +209,24 @@ impl<'a> Archive<'a> {
 		let bytes = match entry.method {
 			STORED if entry.compressed == entry.size => Cow::Borrowed(data),
 			STORED => {
-				return Err(malformed(stencil_i18n::tr!("error.the_stored_zip_entry_has_two_sizes", name = name.as_str())));
+				return Err(malformed(stencil_i18n::tr!(
+					"error.the_stored_zip_entry_has_two_sizes",
+					name = name.as_str()
+				)));
 			},
 			DEFLATED => Cow::Owned(inflate(data, entry)?),
 			method => {
-				return Err(Error::Unsupported(stencil_i18n::tr!("error.zip_compression_method", method = method.to_string())));
+				return Err(Error::Unsupported(stencil_i18n::tr!(
+					"error.zip_compression_method",
+					method = method.to_string()
+				)));
 			},
 		};
 		if crc32(&bytes) != entry.crc {
-			return Err(malformed(stencil_i18n::tr!("error.the_zip_entry_fails_its_crc_check", name = name.as_str())));
+			return Err(malformed(stencil_i18n::tr!(
+				"error.the_zip_entry_fails_its_crc_check",
+				name = name.as_str()
+			)));
 		}
 		Ok(bytes)
 	}
@@ -346,22 +366,33 @@ fn inflate(data: &[u8], entry: &Entry) -> Result<Vec<u8>, Error> {
 		.saturating_mul(MAX_RATIO)
 		.saturating_add(64);
 	if entry.size > limit {
-		return Err(malformed(stencil_i18n::tr!("error.the_zip_entry_claims_an_impossible_size", name = name.as_str())));
+		return Err(malformed(stencil_i18n::tr!(
+			"error.the_zip_entry_claims_an_impossible_size",
+			name = name.as_str()
+		)));
 	}
 	let size = usize::try_from(entry.size)
 		.ok()
 		.filter(|&size| size <= MAX_INFLATED)
-		.ok_or_else(|| malformed(stencil_i18n::tr!("error.the_zip_entry_inflates_past_1_gib", name = name.as_str())))?;
+		.ok_or_else(|| {
+			malformed(stencil_i18n::tr!(
+				"error.the_zip_entry_inflates_past_1_gib",
+				name = name.as_str()
+			))
+		})?;
 	let mut out = vec![0; size];
 	let mut state = Box::<DecompressorOxide>::default();
 	let flags = inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
 	let (status, _, wrote) = decompress(&mut state, data, &mut out, 0, flags);
 	match status {
 		TINFLStatus::Done if wrote == size => Ok(out),
-		TINFLStatus::Done | TINFLStatus::HasMoreOutput => {
-			Err(malformed(stencil_i18n::tr!("error.the_zip_entry_does_not_inflate_to_its", name = name.as_str())))
+		TINFLStatus::Done | TINFLStatus::HasMoreOutput => Err(malformed(stencil_i18n::tr!(
+			"error.the_zip_entry_does_not_inflate_to_its",
+			name = name.as_str()
+		))),
+		_ => {
+			Err(malformed(stencil_i18n::tr!("error.the_zip_entry_is_corrupt", name = name.as_str())))
 		},
-		_ => Err(malformed(stencil_i18n::tr!("error.the_zip_entry_is_corrupt", name = name.as_str()))),
 	}
 }
 

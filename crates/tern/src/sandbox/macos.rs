@@ -112,7 +112,7 @@ pub(super) enum Error {
 		source: io::Error,
 	},
 	/// The governor didn't start; what it said.
-	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.sandbox_macos.error_governor", detail = detail.as_str()))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.sandbox_macos.error_governor", detail = _0.as_str()))]
 	Governor(String),
 	/// The program couldn't be run.
 	#[error("{}", stencil_i18n::tr!("cli.sandbox_macos.error_program", program = stencil_i18n::Arg::display(program), source = stencil_i18n::Arg::display(source)))]

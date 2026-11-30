@@ -572,7 +572,7 @@ impl<'a> Emitter<'a> {
 
 	/// Chunks use the fragment's invalidation contract; an ordinary window
 	/// emit or capture must still run painters it would otherwise visit.
-	fn can_list(&self) -> bool {
+	const fn can_list(&self) -> bool {
 		#[cfg(test)]
 		if self.doc.paint.uncached {
 			return false;
@@ -594,12 +594,12 @@ impl<'a> Emitter<'a> {
 	}
 
 	/// Reports a draw (or a run) skipped against the current view.
-	pub(super) fn mark_culled(&mut self) {
+	pub(super) const fn mark_culled(&mut self) {
 		self.listing.culled = true;
 	}
 
 	/// The current list contains paint that must be run even when unchanged.
-	pub(super) fn block_list(&mut self) {
+	pub(super) const fn block_list(&mut self) {
 		self.listing.blocked = true;
 	}
 
@@ -3744,7 +3744,8 @@ mod tests {
 		let Ok(gpu) = gfx::Gpu::new() else {
 			return;
 		};
-		let edits: [(&str, fn(&mut Document, NodeId)); 3] = [
+		type Edit = fn(&mut Document, NodeId);
+		let edits: [(&str, Edit); 3] = [
 			("mask", |doc, veil| {
 				doc.style(veil)
 					.text(P::MaskImage, "linear-gradient(180deg,#000 20%,transparent)");

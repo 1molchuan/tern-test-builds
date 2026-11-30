@@ -1,4 +1,6 @@
-//! The image annotator: a picture a program offers (the `annotate` action,
+//! The image annotator.
+//!
+//! It shows a picture a program offers (the `annotate` action,
 //! [`stencil_surface::Output::Annotate`]: omp's pasted images) on its own
 //! over the dimmed window, to draw, write and mark on, then hand back.
 //!
@@ -27,7 +29,7 @@
 //!
 //! Tools (select V, pen P, highlighter H, arrow A, rectangle R, ellipse O,
 //! text T: each stays in hand after drawing), then what screenshot markup
-//! tools (CleanShot X, Shottr, macOS Markup) add for a picture:
+//! tools (`CleanShot` X, Shottr, macOS Markup) add for a picture:
 //!
 //! - **Steps** (N or #): a click puts a numbered badge there, one past the
 //!   highest number on the picture, to name a place "step 2".
@@ -482,6 +484,10 @@ fn mount_pick(ui: &mut Ui<Tern>, view: &CanvasView) -> (NodeId, NodeId) {
 
 /// The pixels a page unit stands for: the least power of two that lays the
 /// picture's longer side within [`LONG`] units.
+#[expect(
+	clippy::while_float,
+	reason = "scale doubles each pass, so the loop ends for any finite size"
+)]
 fn scale_for((w, h): (u32, u32)) -> f64 {
 	let long = f64::from(w.max(h));
 	let mut scale = 1.0;
@@ -1144,7 +1150,9 @@ pub fn escape(app: &mut Tern) -> bool {
 }
 
 /// What the canvas tells the annotator of its own (the rest goes as a
-/// canvas block's does, [`super::canvas`]); whether it took `event`. An edit
+/// canvas block's does, [`super::canvas`]); whether it took `event`.
+///
+/// An edit
 /// disarms Escape's Discard; the object menu and the phone's style sheet
 /// have no place here. The bar follows every event.
 pub fn canvas_event(app: &mut Tern, event: &CanvasEvent) -> bool {

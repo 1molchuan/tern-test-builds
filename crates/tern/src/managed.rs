@@ -1588,6 +1588,7 @@ const SYSTEM: Outside = Outside {
 /// another build's), and [`stencil_term::PATH_PREPEND_ENV`] naming them,
 /// which an integrated shell puts first again after its startup files.
 pub fn pane_path(env: &mut Vec<(String, String)>, base: Option<&[(String, String)]>) {
+	#[cfg_attr(not(unix), expect(unused_mut, reason = "only Unix appends its own bin below"))]
 	let mut bins: Vec<PathBuf> = TOOLS
 		.iter()
 		.filter(|tool| tool.command().is_some())

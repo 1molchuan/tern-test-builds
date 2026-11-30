@@ -20,6 +20,7 @@ impl Session {
 	/// Has this machine's daemon, now and on every later attach, tell this
 	/// window about restarts. The view calls it once it can start Tern
 	/// again (a desktop window).
+	#[cfg(desktop)]
 	pub(crate) fn enable_relaunch(&mut self) {
 		if !self.daemon.enable_relaunch() {
 			return;

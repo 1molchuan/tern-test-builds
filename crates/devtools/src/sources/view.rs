@@ -184,9 +184,7 @@ impl Panel {
 		);
 		Empty::<Front>::default()
 			.title(tr!("sources.empty_title"))
-			.body(
-				tr!("sources.empty_body"),
-			)
+			.body(tr!("sources.empty_body"))
 			.skin(stencil_kit::EmptySkin {
 				root: "dt-src-empty",
 				title: "dt-src-empty-title",
@@ -277,7 +275,11 @@ pub(crate) fn preserve_for_locale(dt: &mut Front, new: &mut Panel) {
 	for file in &mut new.files {
 		if file.doc.read_only() {
 			file.doc.meta.read_only = Some(tr!("sources.user_agent_read_only").into_owned());
-			ui.set_attr(file.view.root(), "aria-label", tr!("sources.read_only_label", label = &file.label));
+			ui.set_attr(
+				file.view.root(),
+				"aria-label",
+				tr!("sources.read_only_label", label = &file.label),
+			);
 		}
 		ui.append(new.body, file.pane);
 	}
@@ -739,9 +741,7 @@ fn render_head(ui: &mut Ui<Front>, p: &Panel) {
 	let read_only = p.active.is_some_and(|i| p.files[i].doc.read_only());
 	let (path, found) = match &key {
 		None => (String::new(), false),
-		Some(Key::Snippet(_)) => {
-			(tr!("sources.snippet_details").into_owned(), false)
-		},
+		Some(Key::Snippet(_)) => (tr!("sources.snippet_details").into_owned(), false),
 		Some(Key::Sheet(name)) if read_only => {
 			(tr!("sources.user_agent_details", name = name.as_str()), false)
 		},

@@ -1,5 +1,7 @@
-//! Reading shared storage (`/sdcard`) on Android: folders other apps keep
-//! there, such as a configuration Termux shares. From Android 11 a
+//! Reading shared storage (`/sdcard`) on Android.
+//!
+//! It holds folders other apps keep there, such as a configuration Termux
+//! shares. From Android 11 a
 //! non-media file there is readable only with all files access
 //! (`MANAGE_EXTERNAL_STORAGE`), which the user turns on in the system's
 //! settings page for the app; before it, the `READ_EXTERNAL_STORAGE`
@@ -74,10 +76,11 @@ pub fn all_files_access() -> bool {
 	})
 }
 
-/// Asks for shared storage access: opens the system's all files access
-/// page for the app (else the page listing every app) from Android 11, asks
-/// for the read permission before. The answer shows in
-/// [`all_files_access`] once the user comes back.
+/// Asks for shared storage access.
+///
+/// It opens the system's all files access page for the app (else the page
+/// listing every app) from Android 11, asks for the read permission before. The
+/// answer shows in [`all_files_access`] once the user comes back.
 pub fn request_all_files_access() {
 	let sdk = with_activity(|env, _| sdk(env));
 	let asked = match sdk {

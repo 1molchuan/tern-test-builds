@@ -38,7 +38,7 @@ fn fixture_on(files: &[(&str, &str)], profile: Profile, clock: Clock) -> Fixture
 		fs::write(path, text).unwrap();
 	}
 	let package = Package {
-		dir:      dir.clone(),
+		dir: dir.clone(),
 		manifest: Manifest {
 			schema: 1,
 			id: "test".into(),
@@ -151,14 +151,18 @@ fn translation_directory_rejects_escaping_symlinks() {
 	fs::write(outside.join("fr.toml"), "secret = 'outside'").unwrap();
 	std::os::unix::fs::symlink(&outside, f.dir.join("linked")).unwrap();
 	std::os::unix::fs::symlink(outside.join("fr.toml"), f.dir.join("extra/fr.toml")).unwrap();
-	eval::<()>(&f.vm, r#"
+	eval::<()>(
+		&f.vm,
+		r#"
 local i18n = tern.i18n
 for _, path in { "linked", "extra" } do
 	local ok, err = pcall(i18n.load_dir, path)
 	assert(not ok and string.find(tostring(err), "resolves outside", 1, true), tostring(err))
 end
 assert(not i18n.has("secret", "fr") and not i18n.has("safe", "en"))
-"#).unwrap();
+"#,
+	)
+	.unwrap();
 }
 
 /// Budget of calls a test needs to finish: a tight one would trip on a

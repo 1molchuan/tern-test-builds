@@ -43,6 +43,7 @@ use crate::{
 /// The agents section the host rows edit: the focused tab's host's, which
 /// runs the agents typed in its shells (all but the notifications are host
 /// preferences: [`crate::settings::side`]).
+#[cfg(desktop)]
 fn host_agents(app: &mut Tern) -> &mut AgentSettings {
 	&mut super::remote::settings(app, At::Host).agents
 }

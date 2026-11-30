@@ -306,7 +306,7 @@ fn commit(app: &mut Tern) {
 /// ←/→ and Home/End set `knob`, ↑/↓ (Tab, ⇧Tab) move to the other slider,
 /// Esc and ↵ dismiss.
 fn keydown(app: &mut Tern, ev: &mut Event, knob: Knob) {
-	let Some(key) = ev.key.clone() else {
+	let Some(key) = ev.key else {
 		return;
 	};
 	if ev.mods.primary || ev.mods.secondary {

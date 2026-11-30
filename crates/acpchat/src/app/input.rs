@@ -185,7 +185,11 @@ impl App {
 			return;
 		}
 		// Only an Esc right after an Esc clears the draft.
-		let armed = self.draft.escaped.take().is_some_and(|at| at.elapsed() < EXIT_ARM);
+		let armed = self
+			.draft
+			.escaped
+			.take()
+			.is_some_and(|at| at.elapsed() < EXIT_ARM);
 		if let Some(shortcut) = shortcut(key, self.draft.composer.text.is_empty()) {
 			return self.shortcut(ui, shortcut, armed);
 		}
@@ -252,9 +256,10 @@ impl App {
 			self.leave.exit = Some(Exit::Quit(0));
 		} else {
 			self.leave.armed = Some(Instant::now());
-			self
-				.transcript
-				.notice(Tone::Info, stencil_i18n::tr!("app_input.press_ctrl_c_again_to_exit").into_owned());
+			self.transcript.notice(
+				Tone::Info,
+				stencil_i18n::tr!("app_input.press_ctrl_c_again_to_exit").into_owned(),
+			);
 		}
 	}
 
@@ -304,9 +309,10 @@ impl App {
 					self.fork(Some(&at));
 				},
 				None => {
-					self
-						.transcript
-						.notice(Tone::Info, stencil_i18n::tr!("app_input.this_message_can_t_be_forked_from").into_owned());
+					self.transcript.notice(
+						Tone::Info,
+						stencil_i18n::tr!("app_input.this_message_can_t_be_forked_from").into_owned(),
+					);
 				},
 			},
 		}
@@ -316,9 +322,10 @@ impl App {
 	/// `at` when given ('Fork from here').
 	pub(super) fn fork(&mut self, at: Option<&ForkAt>) {
 		if !self.agent.can_fork() {
-			self
-				.transcript
-				.notice(Tone::Info, stencil_i18n::tr!("app_input.can_t_fork_sessions", agent = self.name()));
+			self.transcript.notice(
+				Tone::Info,
+				stencil_i18n::tr!("app_input.can_t_fork_sessions", agent = self.name()),
+			);
 			return;
 		}
 		match (&self.launch.fork, &self.session.id) {
@@ -329,12 +336,16 @@ impl App {
 				}
 			},
 			(Some(_), None) => {
-				self.transcript.notice(Tone::Info, stencil_i18n::tr!("app_input.no_session_to_fork_yet").into_owned());
+				self.transcript.notice(
+					Tone::Info,
+					stencil_i18n::tr!("app_input.no_session_to_fork_yet").into_owned(),
+				);
 			},
 			(None, _) => {
-				self
-					.transcript
-					.notice(Tone::Info, stencil_i18n::tr!("app_input.forking_needs_a_tern_pane").into_owned());
+				self.transcript.notice(
+					Tone::Info,
+					stencil_i18n::tr!("app_input.forking_needs_a_tern_pane").into_owned(),
+				);
 			},
 		}
 	}
@@ -438,7 +449,10 @@ impl App {
 				self.transcript.error(
 					stencil_i18n::tr!("app_input.not_signed_in").into_owned(),
 					None,
-					stencil_i18n::tr!("app_input.needs_you_to_sign_in_before_it_can_answer", agent = self.name()),
+					stencil_i18n::tr!(
+						"app_input.needs_you_to_sign_in_before_it_can_answer",
+						agent = self.name()
+					),
 					vec![CardAction::SignIn],
 				);
 			},
@@ -446,9 +460,11 @@ impl App {
 			Effect::SetMode(mode) => self.set_mode(mode),
 			Effect::Load { id, cwd, add_dirs } => {
 				if self.prompts.turn.is_some() {
-					self
-						.transcript
-						.notice(Tone::Warning, stencil_i18n::tr!("app_input.stop_the_turn_esc_before_opening_another_session").into_owned());
+					self.transcript.notice(
+						Tone::Warning,
+						stencil_i18n::tr!("app_input.stop_the_turn_esc_before_opening_another_session")
+							.into_owned(),
+					);
 				} else {
 					let place =
 						place_of(&self.launch.cwd, &self.launch.add_dirs, cwd.as_deref(), &add_dirs);
@@ -471,7 +487,9 @@ impl App {
 			Effect::Draft(text) => self.draft.composer.set(text, None),
 			Effect::Copy(text) => {
 				ui.raw(&osc::copy(&text));
-				self.transcript.notice(Tone::Success, stencil_i18n::tr!("app_input.copied").into_owned());
+				self
+					.transcript
+					.notice(Tone::Success, stencil_i18n::tr!("app_input.copied").into_owned());
 			},
 			Effect::NewSession => self.new_session(),
 			Effect::Switch(target) => self.leave.exit = Some(Exit::Switch(target)),
@@ -535,7 +553,10 @@ impl App {
 				(id, ask::KEY.to_owned(), question(msg))
 			},
 			Waiting::CursorPlan(id, plan) => {
-				let msg = plan.name.clone().unwrap_or_else(|| stencil_i18n::tr!("app_input.plan").into_owned());
+				let msg = plan
+					.name
+					.clone()
+					.unwrap_or_else(|| stencil_i18n::tr!("app_input.plan").into_owned());
 				let sheet = PlanSheet::new(self.name(), id.clone(), *plan);
 				self.overlays.open(sheet);
 				(id, PlanSheet::KEY.to_owned(), question(msg))

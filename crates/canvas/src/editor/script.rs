@@ -634,11 +634,7 @@ fn end(core: &Core, end: End) -> Result<(DVec2, Option<Bind>), ScriptError> {
 
 /// `points` without consecutive repeats, relative to their box's top-left,
 /// and that corner; refused with `message` when fewer than `min` remain.
-fn local(
-	points: &[DVec2],
-	min: usize,
-	message: &str,
-) -> Result<(DVec2, Vec<DVec2>), ScriptError> {
+fn local(points: &[DVec2], min: usize, message: &str) -> Result<(DVec2, Vec<DVec2>), ScriptError> {
 	let mut kept = points.to_vec();
 	kept.dedup();
 	let origin = DRect::from_points(kept.iter().copied())

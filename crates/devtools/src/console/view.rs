@@ -48,7 +48,8 @@ impl Default for Levels {
 
 impl Levels {
 	/// The menu's names, in order.
-	const NAME_KEYS: [&'static str; 4] = ["console.verbose", "console.info", "console.warnings", "console.errors"];
+	const NAME_KEYS: [&'static str; 4] =
+		["console.verbose", "console.info", "console.warnings", "console.errors"];
 
 	/// Whether `level` shows.
 	const fn allows(self, level: Level) -> bool {
@@ -364,8 +365,7 @@ fn counters(ui: &mut Ui<Front>, p: &Panel, model: &Model) {
 	for ((button, number), count, label, title) in [
 		(p.warn_issue, model.warnings, "console.warning_count", "console.warning_count_title"),
 		(p.error_issue, model.errors, "console.error_count", "console.error_count_title"),
-	]
-	{
+	] {
 		ui.toggle_class(button, "on", count > 0);
 		ui.set_text(number, count.format_into(&mut NumBuffer::new()));
 		ui.set_attr(button, "aria-label", tr!(label, count = count));
@@ -721,12 +721,13 @@ fn levels_menu(dt: &mut Front) {
 			},
 		));
 	}
-	menu = menu
-		.item(MenuItem::separator())
-		.item(MenuItem::new(tr!("console.default_levels")).on_click(|dt: &mut Front| {
-			dt.panels.console.levels = Levels::default();
-			refilter(dt);
-		}));
+	menu =
+		menu
+			.item(MenuItem::separator())
+			.item(MenuItem::new(tr!("console.default_levels")).on_click(|dt: &mut Front| {
+				dt.panels.console.levels = Levels::default();
+				refilter(dt);
+			}));
 	let anchor = dt.panels.console.levels_btn;
 	dt.open_menu_below(menu, anchor);
 }

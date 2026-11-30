@@ -616,7 +616,13 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 		ui.set_attr(host, "role", "listitem");
 		let head = el_head(ui, host);
 		text_el(ui, head, Tag::Span, "dt-st-live", "");
-		text_el(ui, head, Tag::Span, "dt-st-sel anim", &stencil_i18n::tr!("inspect.styles.animating"));
+		text_el(
+			ui,
+			head,
+			Tag::Span,
+			"dt-st-sel anim",
+			&stencil_i18n::tr!("inspect.styles.animating"),
+		);
 		text_el(ui, head, Tag::Span, "dt-st-brace", " {");
 		let decls = el(ui, host, Tag::Div, "dt-st-decls");
 		for v in values {
@@ -652,7 +658,11 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 			if !after.is_empty() {
 				ui.append_text(line, after);
 			}
-			ui.set_attr(link, "title", stencil_i18n::tr!("inspect.styles.reveal_element", element = label));
+			ui.set_attr(
+				link,
+				"title",
+				stencil_i18n::tr!("inspect.styles.reveal_element", element = label),
+			);
 			ui.on(link, EventKind::Click, move |dt: &mut Front, _| dt.reveal_node(node));
 			ui.on(link, EventKind::PointerEnter, move |dt: &mut Front, _| {
 				dt.send(Top::Highlight(Some(Highlight::Node(node))));
@@ -660,17 +670,21 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 			ui.on(link, EventKind::PointerLeave, |dt: &mut Front, _| dt.send(Top::Highlight(None)));
 		},
 		Header::Pseudo(pseudo) => {
-			let label = stencil_i18n::tr!(
-				"inspect.styles.pseudo_element",
-				pseudo = pseudo.to_string(),
-			);
+			let label =
+				stencil_i18n::tr!("inspect.styles.pseudo_element", pseudo = pseudo.to_string(),);
 			text_el(ui, host, Tag::Div, "dt-st-inhead", &label);
 		},
 	}
 	let head = el_head(ui, host);
 	match section.kind {
 		SectionKind::Rule if section.user_agent => {
-			text_el(ui, head, Tag::Span, "dt-st-src ua", &stencil_i18n::tr!("inspect.styles.user_agent_stylesheet"));
+			text_el(
+				ui,
+				head,
+				Tag::Span,
+				"dt-st-src ua",
+				&stencil_i18n::tr!("inspect.styles.user_agent_stylesheet"),
+			);
 		},
 		SectionKind::Rule => {
 			let file = section.sheet.rsplit('/').next().unwrap_or(&section.sheet);
@@ -684,7 +698,12 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 			ui.set_attr(
 				link,
 				"title",
-				stencil_i18n::tr!("inspect.styles.open_source_column", sheet = &section.sheet, line = section.line.to_string(), column = section.column.to_string()),
+				stencil_i18n::tr!(
+					"inspect.styles.open_source_column",
+					sheet = &section.sheet,
+					line = section.line.to_string(),
+					column = section.column.to_string()
+				),
 			);
 			let (sheet, line, column) = (section.sheet.clone(), section.line, section.column);
 			ui.on(link, EventKind::Click, move |dt: &mut Front, _| {
@@ -699,11 +718,26 @@ fn build_entry(ui: &mut Ui<Front>, host: NodeId, entry: Entry) -> Shown {
 	let line = el(ui, head, Tag::Div, "dt-st-selline");
 	let selector = match section.kind {
 		SectionKind::Inline => text_el(ui, line, Tag::Span, "dt-st-sel", "element.style"),
-		SectionKind::Hints => text_el(ui, line, Tag::Span, "dt-st-sel", &stencil_i18n::tr!("inspect.styles.presentation_attributes")),
+		SectionKind::Hints => text_el(
+			ui,
+			line,
+			Tag::Span,
+			"dt-st-sel",
+			&stencil_i18n::tr!("inspect.styles.presentation_attributes"),
+		),
 		SectionKind::Rule => {
 			let sel = el(ui, line, Tag::Span, "dt-st-sel");
 			let (a, b, c) = section.specificity;
-			ui.set_attr(sel, "title", stencil_i18n::tr!("inspect.styles.specificity", ids = a.to_string(), classes = b.to_string(), types = c.to_string()));
+			ui.set_attr(
+				sel,
+				"title",
+				stencil_i18n::tr!(
+					"inspect.styles.specificity",
+					ids = a.to_string(),
+					classes = b.to_string(),
+					types = c.to_string()
+				),
+			);
 			for (i, (text, matched)) in section.selectors.iter().enumerate() {
 				if i > 0 {
 					text_el(ui, sel, Tag::Span, "dt-st-u", ", ");
@@ -791,9 +825,15 @@ fn build_row(
 ) -> RowEls {
 	let row = el(ui, parent, Tag::Div, status_class(d.status));
 	match d.status {
-		Status::Overridden => ui.set_attr(row, "title", stencil_i18n::tr!("inspect.styles.overridden")),
-		Status::NotInherited => ui.set_attr(row, "title", stencil_i18n::tr!("inspect.styles.not_inherited")),
-		Status::Invalid => ui.set_attr(row, "title", stencil_i18n::tr!("inspect.styles.invalid_property_or_value")),
+		Status::Overridden => {
+			ui.set_attr(row, "title", stencil_i18n::tr!("inspect.styles.overridden"));
+		},
+		Status::NotInherited => {
+			ui.set_attr(row, "title", stencil_i18n::tr!("inspect.styles.not_inherited"));
+		},
+		Status::Invalid => {
+			ui.set_attr(row, "title", stencil_i18n::tr!("inspect.styles.invalid_property_or_value"));
+		},
 		Status::Applied | Status::Disabled => {},
 	}
 	if let Some(block) = block {
@@ -849,7 +889,11 @@ fn build_row(
 	text_el(ui, wrap, Tag::Span, "dt-st-p", ";");
 	if d.status == Status::Invalid {
 		let warn = el(ui, row, Tag::Span, "dt-st-warn");
-		ui.set_attr(warn, "aria-label", stencil_i18n::tr!("inspect.styles.invalid_property_or_value"));
+		ui.set_attr(
+			warn,
+			"aria-label",
+			stencil_i18n::tr!("inspect.styles.invalid_property_or_value"),
+		);
 		ui!(ui, warn => <i:warn/>);
 	}
 	if block.is_some() {
@@ -888,7 +932,11 @@ fn fill_value(ui: &mut Ui<Front>, node: NodeId, value: &str, edit: Option<(usize
 		if let Some((sec, index)) = edit {
 			ui.add_class(sw, "edit");
 			ui.set_attr(sw, "role", "button");
-			ui.set_attr(sw, "title", stencil_i18n::tr!("inspect.styles.open_color_picker_click_to_change_format"));
+			ui.set_attr(
+				sw,
+				"title",
+				stencil_i18n::tr!("inspect.styles.open_color_picker_click_to_change_format"),
+			);
 			let at = range.clone();
 			ui.on(sw, EventKind::Click, move |dt: &mut Front, ev| {
 				ev.stop();
@@ -1676,7 +1724,8 @@ fn close_input(dt: &mut Front, e: &Editing) {
 	}
 }
 
-/// Closes overlays that are mounted outside the Styles pane before it is replaced.
+/// Closes overlays that are mounted outside the Styles pane before it is
+/// replaced.
 pub(crate) fn close_for_locale(dt: &mut Front) {
 	if let Some(picker) = dt.panels.styles.color_picker.take() {
 		picker.close(&mut dt.ui);
@@ -1847,13 +1896,27 @@ fn build_computed_row(ui: &mut Ui<Front>, row: NodeId, c: &Computed, open: bool)
 		fill_value(ui, v, &t.value, None);
 		text_el(ui, line, Tag::Span, "dt-cp-sel", &t.label);
 		if let Some(from) = &t.from {
-			text_el(ui, line, Tag::Span, "dt-cp-from", &stencil_i18n::tr!("inspect.styles.inherited_trace", element = from));
+			text_el(
+				ui,
+				line,
+				Tag::Span,
+				"dt-cp-from",
+				&stencil_i18n::tr!("inspect.styles.inherited_trace", element = from),
+			);
 		}
 		if !t.sheet.is_empty() {
 			let file = t.sheet.rsplit('/').next().unwrap_or(&t.sheet);
 			let link =
 				text_el(ui, line, Tag::Button, "dt-st-src dt-link", &format!("{file}:{}", t.line));
-			ui.set_attr(link, "title", stencil_i18n::tr!("inspect.styles.open_source_line", sheet = &t.sheet, line = t.line.to_string()));
+			ui.set_attr(
+				link,
+				"title",
+				stencil_i18n::tr!(
+					"inspect.styles.open_source_line",
+					sheet = &t.sheet,
+					line = t.line.to_string()
+				),
+			);
 			let (sheet, l, col) = (t.sheet.clone(), t.line, t.column);
 			ui.on(link, EventKind::Click, move |dt: &mut Front, ev| {
 				ev.stop();
@@ -1881,9 +1944,27 @@ fn build_box(ui: &mut Ui<Front>, host: NodeId, b: &BoxModel) {
 			.map(|v| if v == "auto" { "-".to_owned() } else { v });
 		slot = ring(ui, slot, "position", position, &text);
 	}
-	slot = ring(ui, slot, "margin", &stencil_i18n::tr!("inspect.styles.margin"), &b.margin.to_array().map(side));
-	slot = ring(ui, slot, "border", &stencil_i18n::tr!("inspect.styles.border"), &b.border.to_array().map(side));
-	slot = ring(ui, slot, "padding", &stencil_i18n::tr!("inspect.styles.padding"), &b.padding.to_array().map(side));
+	slot = ring(
+		ui,
+		slot,
+		"margin",
+		&stencil_i18n::tr!("inspect.styles.margin"),
+		&b.margin.to_array().map(side),
+	);
+	slot = ring(
+		ui,
+		slot,
+		"border",
+		&stencil_i18n::tr!("inspect.styles.border"),
+		&b.border.to_array().map(side),
+	);
+	slot = ring(
+		ui,
+		slot,
+		"padding",
+		&stencil_i18n::tr!("inspect.styles.padding"),
+		&b.padding.to_array().map(side),
+	);
 	let content = text_el(
 		ui,
 		slot,
@@ -1894,7 +1975,11 @@ fn build_box(ui: &mut Ui<Front>, host: NodeId, b: &BoxModel) {
 	ui.set_attr(
 		content,
 		"aria-label",
-		stencil_i18n::tr!("inspect.styles.content_size", width = trim(b.content.w, 2), height = trim(b.content.h, 2)),
+		stencil_i18n::tr!(
+			"inspect.styles.content_size",
+			width = trim(b.content.w, 2),
+			height = trim(b.content.h, 2)
+		),
 	);
 }
 
@@ -1911,7 +1996,14 @@ fn ring(
 	ui.set_attr(
 		ring,
 		"aria-label",
-		stencil_i18n::tr!("inspect.styles.box_sides", label = label, top = &sides[0], right = &sides[1], bottom = &sides[2], left = &sides[3]),
+		stencil_i18n::tr!(
+			"inspect.styles.box_sides",
+			label = label,
+			top = &sides[0],
+			right = &sides[1],
+			bottom = &sides[2],
+			left = &sides[3]
+		),
 	);
 	text_el(ui, ring, Tag::Span, "dt-cp-lbl", label);
 	text_el(ui, ring, Tag::Div, "dt-cp-n", &sides[0]);

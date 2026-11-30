@@ -553,6 +553,7 @@ fn close_swipe(app: &mut Tern, id: u64) {
 }
 
 /// Opens row `key`'s swipe actions, as a finger would (scenarios).
+#[cfg(native)]
 pub fn reveal(app: &mut Tern, id: u64, table: &str) -> bool {
 	let key = format!("table:{table}");
 	let Some(face) = app
@@ -574,6 +575,7 @@ pub fn reveal(app: &mut Tern, id: u64, table: &str) -> bool {
 }
 
 /// Opens object `name`'s long-press menu under its row (scenarios).
+#[cfg(native)]
 pub fn menu_of(app: &mut Tern, id: u64, name: &str) -> bool {
 	let Some(view) = app.stage.sqlite(id) else {
 		return false;

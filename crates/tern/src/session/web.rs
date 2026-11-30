@@ -113,6 +113,7 @@ impl Session {
 	/// ([`Session::page_route`]): the condition for its scripts to drive
 	/// them from this window (`crate::view::automation`). Never this
 	/// machine's, whose scripts need none.
+	#[cfg_attr(wasm, expect(clippy::missing_const_for_fn, reason = "native asks the host's link"))]
 	pub fn pages_through(&self, host: HostId) -> bool {
 		#[cfg(native)]
 		{

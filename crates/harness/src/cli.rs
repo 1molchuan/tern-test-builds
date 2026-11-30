@@ -142,12 +142,9 @@ fn parse<A: Harness>(args: Vec<String>, ours: &[&str]) -> Result<Opts, Usage> {
 				"--prelude" => opts.prelude = Some(PathBuf::from(value()?)),
 				"--css" => {
 					let dir = value()?;
-					opts.css =
-						Some(std::path::absolute(&dir).map_err(|e| Usage(stencil_i18n::tr!(
-							"cli.css_path",
-							path = dir,
-							error = e.to_string(),
-						)))?);
+					opts.css = Some(std::path::absolute(&dir).map_err(|e| {
+						Usage(stencil_i18n::tr!("cli.css_path", path = dir, error = e.to_string(),))
+					})?);
 				},
 				"--jobs" => {
 					let v = value()?;
@@ -190,12 +187,13 @@ fn scenario_files<A: Harness>(arg: &str) -> Result<Vec<PathBuf>, Usage> {
 	if !path.is_dir() {
 		return Ok(vec![path]);
 	}
-	let entries = std::fs::read_dir(&path)
-		.map_err(|e| Usage(stencil_i18n::tr!(
+	let entries = std::fs::read_dir(&path).map_err(|e| {
+		Usage(stencil_i18n::tr!(
 			"cli.list_failed",
 			path = path.to_string_lossy(),
 			error = e.to_string(),
-		)))?;
+		))
+	})?;
 	let mut files: Vec<PathBuf> = entries
 		.filter_map(Result::ok)
 		.map(|e| e.path())
@@ -382,12 +380,13 @@ fn audit<A: Harness + 'static>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	}
 	let prelude = match &opts.prelude {
 		Some(path) => {
-			let source = std::fs::read_to_string(path)
-				.map_err(|e| Usage(stencil_i18n::tr!(
+			let source = std::fs::read_to_string(path).map_err(|e| {
+				Usage(stencil_i18n::tr!(
 					"cli.prelude_path",
 					path = path.to_string_lossy(),
 					error = e.to_string(),
-				)))?;
+				))
+			})?;
 			Some((source, path.display().to_string()))
 		},
 		None => None,
@@ -568,16 +567,18 @@ fn ctl<A: Harness>(args: Vec<String>) -> Result<ExitCode, Usage> {
 	let script = match (file, words.is_empty()) {
 		(Some(file), true) => match std::fs::read_to_string(&file) {
 			Ok(source) => Some(source),
-			Err(err) => return Ok(fail::<A>(stencil_i18n::tr!(
-				"cli.path_error",
-				path = file.to_string_lossy(),
-				error = err.to_string(),
-			))),
+			Err(err) => {
+				return Ok(fail::<A>(stencil_i18n::tr!(
+					"cli.path_error",
+					path = file.to_string_lossy(),
+					error = err.to_string(),
+				)));
+			},
 		},
 		(None, false) => None,
-		(Some(_), false) => return Err(Usage(stencil_i18n::tr!(
-			"cli.ctl_file_arguments",
-		).into_owned())),
+		(Some(_), false) => {
+			return Err(Usage(stencil_i18n::tr!("cli.ctl_file_arguments",).into_owned()));
+		},
 		(None, true) => return Err(Usage(stencil_i18n::tr!("cli.ctl_no_command").into_owned())),
 	};
 	let routed = if endpoint.is_none() {
@@ -626,10 +627,12 @@ fn help<A: Harness>(args: &[String]) -> Result<ExitCode, Usage> {
 	let text = match args {
 		[] => crate::help::page::<A>(crate::style::color()),
 		[topic] if topic == "dev" => crate::help::dev::<A>(crate::style::color()),
-		_ => return Err(Usage(stencil_i18n::tr!(
-			"cli.help_arguments",
-			arguments = format!("{:?}", args.join(" ")),
-		))),
+		_ => {
+			return Err(Usage(stencil_i18n::tr!(
+				"cli.help_arguments",
+				arguments = format!("{:?}", args.join(" ")),
+			)));
+		},
 	};
 	// A pager or `head` that quit early is no failure.
 	let _ = std::io::Write::write_all(&mut std::io::stdout().lock(), text.as_bytes());

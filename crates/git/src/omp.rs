@@ -203,7 +203,10 @@ impl Omp {
 				// Its output reader answers anything else in flight once it ends.
 				process.inbox.lock().waiting.remove(&id);
 				*slot = None;
-				return Err(OmpError::Start(std::io::Error::other(tr!("omp.input-stopped", program = "omp"))));
+				return Err(OmpError::Start(std::io::Error::other(tr!(
+					"omp.input-stopped",
+					program = "omp"
+				))));
 			}
 			Arc::clone(&process.inbox)
 		};
@@ -441,8 +444,19 @@ fn exit_reason(ready: bool, said: &VecDeque<String>) -> String {
 	match (ready, line) {
 		(true, Some(line)) => tr!("omp.exited-with-detail", program = "omp", detail = line),
 		(true, None) => tr!("omp.exited", program = "omp"),
-		(false, Some(line)) => tr!("omp.never-ready-with-detail", program = "omp", detail = line, gateway = "auth-gateway stdio", update = "omp update"),
-		(false, None) => tr!("omp.never-ready", program = "omp", gateway = "auth-gateway stdio", update = "omp update"),
+		(false, Some(line)) => tr!(
+			"omp.never-ready-with-detail",
+			program = "omp",
+			detail = line,
+			gateway = "auth-gateway stdio",
+			update = "omp update"
+		),
+		(false, None) => tr!(
+			"omp.never-ready",
+			program = "omp",
+			gateway = "auth-gateway stdio",
+			update = "omp update"
+		),
 	}
 }
 

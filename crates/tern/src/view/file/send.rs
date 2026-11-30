@@ -1,10 +1,14 @@
 //! Send Selection to Agent (⌥⌘L, Ctrl+Alt+Shift+L on PCs, and the text's
-//! context menu): a file block's selected text, unsaved edits included,
+//! context menu).
+//!
+//! A file block's selected text, unsaved edits included,
 //! goes into an agent block's prompt under its file's path and line range,
 //! in a fenced block; from a git block's diff, the lines its text selection
 //! covers or its gutter picked go as a patch of just those lines under the
 //! file's path, the change and the lines on each side
-//! ([`DiffSnippet`]). It is pasted the way Insert path types a path
+//! ([`DiffSnippet`]).
+//!
+//! It is pasted the way Insert path types a path
 //! ([`Session::paste_into`](crate::session::Session::paste_into)): omp and
 //! the other agents read the paste into their composer's draft at the
 //! caret, and nothing is submitted.
@@ -90,8 +94,7 @@ impl FileSnippet {
 			.path
 			.extension()
 			.and_then(|e| e.to_str())
-			.map(str::to_ascii_lowercase)
-			.unwrap_or_default();
+			.map_or_default(str::to_ascii_lowercase);
 		let close = if self.text.ends_with('\n') { "" } else { "\n" };
 		format!("{}:{lines}\n{fence}{lang}\n{}{close}{fence}\n", path.display(), self.text)
 	}
@@ -241,7 +244,9 @@ fn dispatch(app: &mut Tern, snippet: Snippet) {
 				&mut app.ui,
 				&stencil_i18n::tr!("files_carly.file_send.no_agent_block_to_send_to"),
 				&if snippet.is_path() {
-					stencil_i18n::tr!("files_carly.file_send.start_one_with_new_agent_block_then_send_the_file")
+					stencil_i18n::tr!(
+						"files_carly.file_send.start_one_with_new_agent_block_then_send_the_file"
+					)
 				} else {
 					stencil_i18n::tr!(
 						"files_carly.file_send.start_one_with_new_agent_block_then_send_the_selection"

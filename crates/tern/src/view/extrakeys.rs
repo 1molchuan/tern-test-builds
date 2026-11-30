@@ -717,11 +717,9 @@ fn paint(app: &mut Tern) {
 fn label(look: Look, i: usize) -> String {
 	let name = face_label(look, i);
 	match SWIPES[i] {
-		Some(swipe) if !look.held.ctrl => tr!(
-			"phone.extrakeys.swipe_up_for",
-			key = name,
-			alt = crate::i18n::t(swipe.name)
-		),
+		Some(swipe) if !look.held.ctrl => {
+			tr!("phone.extrakeys.swipe_up_for", key = name, alt = crate::i18n::t(swipe.name))
+		},
 		_ => name,
 	}
 }
@@ -777,7 +775,7 @@ fn press(app: &mut Tern, key: Key, held: Held) {
 fn stroke(app: &mut Tern, key: Key, mods: Modifiers) {
 	let (code, unshifted) = key.us_physical();
 	let physical = Physical { code, unshifted };
-	let typed = typed(&key, mods);
+	let typed = typed(key, mods);
 	let key = key.lowercase();
 	let down = InputEvent::KeyDown { key, mods, repeat: false, physical };
 	let taken = Ui::handle_input(app, down);
@@ -789,11 +787,11 @@ fn stroke(app: &mut Tern, key: Key, mods: Modifiers) {
 
 /// The character `key` types with `mods` when no shortcut takes it: none
 /// under Control or ⌘, a letter in capitals under Shift.
-fn typed(key: &Key, mods: Modifiers) -> Option<char> {
+fn typed(key: Key, mods: Modifiers) -> Option<char> {
 	if mods.primary || mods.secondary {
 		return None;
 	}
-	match *key {
+	match key {
 		Key::Char(c) if mods.shift => Some(c.to_uppercase().next().unwrap_or(c)),
 		Key::Char(c) => Some(c),
 		Key::Space => Some(' '),
@@ -953,12 +951,12 @@ mod tests {
 		let shift = Modifiers { shift: true, ..Modifiers::default() };
 		let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
 		let pc_ctrl = Modifiers { primary: true, ..Modifiers::default() };
-		assert_eq!(typed(&Key::Char('%'), Modifiers::default()), Some('%'));
-		assert_eq!(typed(&Key::Char('a'), shift), Some('A'));
-		assert_eq!(typed(&Key::Space, Modifiers::default()), Some(' '));
-		assert_eq!(typed(&Key::Char('b'), ctrl), None);
-		assert_eq!(typed(&Key::Char('b'), pc_ctrl), None);
-		assert_eq!(typed(&Key::Delete, Modifiers::default()), None);
+		assert_eq!(typed(Key::Char('%'), Modifiers::default()), Some('%'));
+		assert_eq!(typed(Key::Char('a'), shift), Some('A'));
+		assert_eq!(typed(Key::Space, Modifiers::default()), Some(' '));
+		assert_eq!(typed(Key::Char('b'), ctrl), None);
+		assert_eq!(typed(Key::Char('b'), pc_ctrl), None);
+		assert_eq!(typed(Key::Delete, Modifiers::default()), None);
 	}
 
 	/// With the phone shell off (a phone on its side), a touch client still
@@ -1006,7 +1004,7 @@ mod tests {
 		app.ui
 			.on_capture(body, EventKind::KeyDown, move |_: &mut Tern, ev: &mut Event| {
 				log.borrow_mut()
-					.push((ev.key.clone(), ev.mods.secondary || ev.mods.primary));
+					.push((ev.key, ev.mods.secondary || ev.mods.primary));
 			});
 		press_mine(&mut app, 0);
 		assert_eq!(*seen.borrow(), [(Some(Key::Char('b')), true), (Some(Key::Char('%')), false)]);

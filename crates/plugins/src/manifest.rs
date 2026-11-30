@@ -30,43 +30,43 @@ const DEFAULT_ICON: &str = "puzzle";
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
 	/// Manifest schema (1).
-	pub schema:      u32,
+	pub schema:         u32,
 	/// Unique id, `^[a-z][a-z0-9-]{0,31}$`.
-	pub id:          String,
+	pub id:             String,
 	/// Display name, 1–64 characters.
-	pub name:        String,
+	pub name:           String,
 	/// Free-form version.
-	pub version:     String,
+	pub version:        String,
 	/// One-line description.
 	#[serde(default)]
-	pub description: String,
+	pub description:    String,
 	/// Icon name (`stencil_surface::icons::named`).
 	#[serde(default)]
-	pub icon:        Option<String>,
+	pub icon:           Option<String>,
 	/// Host-context entry, relative to the package.
 	#[serde(default)]
-	pub host:        Option<String>,
+	pub host:           Option<String>,
 	/// Window-context entry, relative to the package.
 	#[serde(default)]
-	pub window:      Option<String>,
+	pub window:         Option<String>,
 	/// Global style sheets, relative to the package.
 	#[serde(default)]
-	pub styles:      Vec<String>,
+	pub styles:         Vec<String>,
 	/// Block types (`tern.block.define` in the host entry).
 	#[serde(default)]
-	pub blocks:      Vec<BlockDecl>,
+	pub blocks:         Vec<BlockDecl>,
 	/// Command lenses (`tern.lens.define` in the host entry).
 	#[serde(default)]
-	pub lenses:      Vec<LensDecl>,
+	pub lenses:         Vec<LensDecl>,
 	/// Translation catalog directory, relative to the package.
 	#[serde(default)]
-	pub locales: Option<String>,
+	pub locales:        Option<String>,
 	/// Default language tag for plugin messages (English when omitted).
 	#[serde(default)]
 	pub default_locale: Option<String>,
 	/// Localized display metadata by language tag.
 	#[serde(default)]
-	pub l10n: BTreeMap<String, ManifestL10n>,
+	pub l10n:           BTreeMap<String, ManifestL10n>,
 }
 
 /// A `[l10n.<locale>]` table.
@@ -75,13 +75,13 @@ pub struct Manifest {
 pub struct ManifestL10n {
 	/// Localized plugin name.
 	#[serde(default)]
-	pub name: Option<String>,
+	pub name:        Option<String>,
 	/// Localized plugin description.
 	#[serde(default)]
 	pub description: Option<String>,
 	/// Localized block metadata, keyed by declared block id.
 	#[serde(default)]
-	pub blocks: BTreeMap<String, BlockL10n>,
+	pub blocks:      BTreeMap<String, BlockL10n>,
 }
 
 /// A `[l10n.<locale>.blocks.<id>]` table.
@@ -166,13 +166,13 @@ pub struct Paths {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Package {
 	/// The package directory (a `.path` link's target for linked packages).
-	pub dir:      PathBuf,
+	pub dir:            PathBuf,
 	/// Its manifest.
-	pub manifest: Manifest,
+	pub manifest:       Manifest,
 	/// Its `styles`, concatenated (≤ 256 KiB).
-	pub css:      String,
+	pub css:            String,
 	/// The translation catalog directory, relative to this package.
-	pub locales_dir: Option<PathBuf>,
+	pub locales_dir:    Option<PathBuf>,
 	/// The default language tag for plugin messages.
 	pub default_locale: Locale,
 }
@@ -251,7 +251,9 @@ impl Package {
 						let name = catalog.messages.remove("manifest.name");
 						let description = catalog.messages.remove("manifest.description");
 						if name.is_some() || description.is_some() {
-							entry.l10n.insert(locale.tag().to_owned(), EntryL10n { name, description });
+							entry
+								.l10n
+								.insert(locale.tag().to_owned(), EntryL10n { name, description });
 						}
 						for block in &mut entry.blocks {
 							let title = format!("manifest.blocks.{}.title", block.id);
@@ -261,7 +263,9 @@ impl Package {
 						}
 					}
 				},
-				Err(error) => tracing::warn!(plugin = self.id(), %error, "cannot load localized metadata"),
+				Err(error) => {
+					tracing::warn!(plugin = self.id(), %error, "cannot load localized metadata");
+				},
 			}
 		}
 		for (tag, localized) in &m.l10n {
@@ -279,7 +283,11 @@ impl Package {
 				}
 			}
 			for block in &mut entry.blocks {
-				if let Some(title) = localized.blocks.get(&block.id).and_then(|block| block.title.as_ref()) {
+				if let Some(title) = localized
+					.blocks
+					.get(&block.id)
+					.and_then(|block| block.title.as_ref())
+				{
 					block.titles.insert(tag.to_owned(), title.clone());
 				}
 			}
@@ -340,7 +348,9 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 	match table.get("schema") {
 		None => return Err(tr!("manifest.missing_schema").into_owned()),
 		Some(toml::Value::Integer(1)) => {},
-		Some(toml::Value::Integer(n)) => return Err(tr!("manifest.unsupported_schema", schema = n.to_string())),
+		Some(toml::Value::Integer(n)) => {
+			return Err(tr!("manifest.unsupported_schema", schema = n.to_string()));
+		},
 		Some(_) => return Err(tr!("manifest.integer_schema").into_owned()),
 	}
 	let m: Manifest = toml::from_str(text).map_err(|e| e.message().to_owned())?;
@@ -406,7 +416,8 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 }
 
 fn parse_locale(field: &str, tag: &str) -> Result<Locale, String> {
-	Locale::parse(tag).map_err(|_| tr!("manifest.invalid_locale", field = field, tag = format!("{tag:?}")))
+	Locale::parse(tag)
+		.map_err(|_| tr!("manifest.invalid_locale", field = field, tag = format!("{tag:?}")))
 }
 
 /// The packages in `plugins_dir`: subdirectories with a `plugin.toml`
@@ -468,7 +479,8 @@ fn problem(dir: &Path, error: String) -> Problem {
 
 /// The package directory a `.path` file names.
 fn link(file: &Path) -> Result<PathBuf, String> {
-	let text = fs::read_to_string(file).map_err(|e| tr!("manifest.read_link", error = e.to_string()))?;
+	let text =
+		fs::read_to_string(file).map_err(|e| tr!("manifest.read_link", error = e.to_string()))?;
 	let dir = PathBuf::from(text.trim());
 	if !dir.is_absolute() {
 		return Err(tr!("manifest.relative_link", target = format!("{:?}", text.trim())));
@@ -511,7 +523,8 @@ pub fn package(dir: &Path) -> Result<Package, String> {
 		}
 		css.push_str(&text);
 	}
-	let locales_dir = disk::discover(dir, manifest.locales.as_deref().map(Path::new)).map(Path::to_owned);
+	let locales_dir =
+		disk::discover(dir, manifest.locales.as_deref().map(Path::new)).map(Path::to_owned);
 	let default_locale = manifest
 		.default_locale
 		.as_deref()
@@ -560,9 +573,8 @@ match = ["kubectl get *", "k get *"]
 		assert!(!m.blocks[1].palette);
 		assert_eq!(m.lenses[0].patterns, ["kubectl get *", "k get *"]);
 
-		let package = Package {
-			dir: "/p/k8s".into(), manifest: m, css: ".a{}".into(), ..Package::default()
-		};
+		let package =
+			Package { dir: "/p/k8s".into(), manifest: m, css: ".a{}".into(), ..Package::default() };
 		let entry = package.entry(Status::Ready);
 		assert_eq!(entry.blocks[1].icon, DEFAULT_ICON);
 		assert_eq!(entry.blocks[0].icon, entry.icon);

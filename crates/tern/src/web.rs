@@ -24,8 +24,9 @@ use crate::{
 	view::{Tern, phone},
 };
 
-/// Tern's web boot (`#[app(web_boot)]`, [`crate::view::app`]): connects to
-/// the daemon at the page's one argument, its address
+/// Tern's web boot (`#[app(web_boot)]`, [`crate::view::app`]).
+///
+/// Connects to the daemon at the page's one argument, its address
 /// (`ws[s]://…/wire?token=…`), and boots Tern over the sessions it keeps
 /// (their screens arrive before this resolves).
 ///

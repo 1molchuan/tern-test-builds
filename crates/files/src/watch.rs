@@ -32,27 +32,32 @@ mod none {
 	}
 
 	/// No watch can exist here.
+	#[derive(Clone, Copy)]
+	#[expect(
+		clippy::empty_enums,
+		reason = "uninhabited on purpose: no watch can be made on this platform, and `!` is unstable"
+	)]
 	pub enum TreeWatch {}
 
 	impl TreeWatch {
 		/// Unreachable: no watch exists.
-		pub const fn recursive(&self) -> bool {
-			match *self {}
+		pub const fn recursive(self) -> bool {
+			match self {}
 		}
 
 		/// Unreachable: no watch exists.
-		pub const fn add(&self, _dir: &Path) {
-			match *self {}
+		pub const fn add(self, _dir: &Path) {
+			match self {}
 		}
 
 		/// Unreachable: no watch exists.
-		pub const fn remove(&self, _dir: &Path) {
-			match *self {}
+		pub const fn remove(self, _dir: &Path) {
+			match self {}
 		}
 
 		/// Unreachable: no watch exists.
-		pub const fn live(&self) -> bool {
-			match *self {}
+		pub const fn live(self) -> bool {
+			match self {}
 		}
 	}
 

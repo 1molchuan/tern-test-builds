@@ -26,8 +26,8 @@
 //! page's box, and its web view is removed, so its browser engine shuts
 //! down. Where no still comes within [`STILL_WAIT_MS`] (a host that takes
 //! none) the placeholder card stands in: a page icon, the title, the host
-//! and tr!("web.click_to_load"). A click brings the page back at the address it
-//! last showed, with the keyboard. A focused page never idles. A page that
+//! and `tr!("web.click_to_load`"). A click brings the page back at the address
+//! it last showed, with the keyboard. A focused page never idles. A page that
 //! fails to load ([`WebEvent::Failed`]) shows the card with the message.
 //!
 //! **Size.** The frame is as wide as the node's column and takes its height
@@ -557,7 +557,12 @@ pub(crate) fn focused<A: 'static>(st: &State, ui: &Ui<A>) -> bool {
 fn reroute<A: 'static>(st: &State, ui: &mut Ui<A>) {
 	let webs = &st.resources.webs;
 	for id in &webs.live {
-		if let Some(els) = st.nodes.get(id).and_then(|m| m.get::<Web>()).and_then(|w| w.els) {
+		if let Some(els) = st
+			.nodes
+			.get(id)
+			.and_then(|m| m.get::<Web>())
+			.and_then(|w| w.els)
+		{
 			ui.set_web_addresses(els.page, webs.route.as_ref());
 		}
 	}

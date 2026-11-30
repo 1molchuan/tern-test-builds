@@ -278,6 +278,10 @@ struct Grant {
 	/// What the views called the host last.
 	label:    String,
 	/// The grant's id at the gateway.
+	#[expect(
+		clippy::struct_field_names,
+		reason = "`grant` is the persisted key and the grant id's name across the push wire"
+	)]
 	grant:    String,
 	/// Its secret there, the host's to post with.
 	secret:   String,
@@ -381,7 +385,7 @@ pub struct Pressed {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum AnswerError {
 	/// The button is none of the three answers an approval takes.
-	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.push_mod.error_not_an_answer", detail = detail.as_str()))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.push_mod.error_not_an_answer", detail = _0.as_str()))]
 	NotAnAnswer(String),
 	/// This phone holds no such grant: nothing could seal the answer, and
 	/// no host would take it.
@@ -391,7 +395,7 @@ pub enum AnswerError {
 	#[error("{0}")]
 	Store(String),
 	/// The answer could not be sealed.
-	#[error("{}", (|detail: &SealError| stencil_i18n::tr!("cli.push_mod.error_seal", detail = stencil_i18n::Arg::display(detail)))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.push_mod.error_seal", detail = stencil_i18n::Arg::display(_0)))]
 	Seal(#[from] SealError),
 	/// The gateway did not take it.
 	#[error(transparent)]

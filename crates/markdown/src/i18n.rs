@@ -5,8 +5,9 @@ stencil_i18n::catalog! {
 
 #[cfg(test)]
 mod tests {
-	use super::CATALOG;
 	use stencil_i18n::{Locale, with_locale};
+
+	use super::CATALOG;
 
 	#[test]
 	fn catalog_validates() {

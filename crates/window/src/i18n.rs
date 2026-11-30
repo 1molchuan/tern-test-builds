@@ -19,7 +19,7 @@ pub fn init_system_locale() {
 
 /// Refreshes browser or OS conventions without changing the application's
 /// language choice.
-pub(crate) fn read_system_locale() {
+pub fn read_system_locale() {
 	stencil_i18n::set_system_locales(stencil_platform::preferred_languages());
 	stencil_i18n::set_system_separators(stencil_platform::number_format().map(|format| {
 		stencil_i18n::NumberSeparators { decimal: format.decimal, group: format.group }

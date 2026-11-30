@@ -450,7 +450,9 @@ pub use stencil_input::{
 	DragOps, DropOp, EditCommand, Image, Key, Keymap, Modifiers, PencilAction, PencilGesture,
 	Pointer, PointerButton, PointerType, ScrollPhase, SwipeDirection, register_cursor,
 };
-pub(crate) use stencil_math::{DRect, DSize, DVec2};
+#[cfg(not(target_os = "android"))]
+pub(crate) use stencil_math::DRect;
+pub(crate) use stencil_math::{DSize, DVec2};
 pub use stencil_math::{Rect, Size, Vec2};
 pub use system::{
 	AppPhase, Display, HapticCapability, HapticFeedback, HapticOutcome, HostError, KeepAwake,
@@ -864,7 +866,7 @@ impl Default for FrameGate {
 
 #[cfg(any(test, target_os = "macos", target_os = "ios", target_os = "android", wasm))]
 impl FrameGate {
-	fn limit(&self) -> Option<f64> {
+	const fn limit(&self) -> Option<f64> {
 		self.limit.get()
 	}
 
@@ -886,63 +888,6 @@ impl FrameGate {
 
 	fn ran(&self, target: f64) {
 		self.last.set(target);
-	}
-}
-
-#[cfg(test)]
-mod frame_rate_tests {
-	use super::{FrameGate, refreshes_per_frame};
-
-	#[test]
-	fn limits_divide_display_refreshes_and_fall_back_when_unknown() {
-		for (display, limit, n) in [
-			(165.0, Some(60.0), 3),
-			(165.0, Some(120.0), 2),
-			(144.0, Some(120.0), 2),
-			(120.0, Some(60.0), 2),
-			(120.0, Some(30.0), 4),
-			(240.0, Some(30.0), 8),
-			(60.0, Some(60.0), 1),
-			(59.94, Some(60.0), 1),
-			(119.88, Some(60.0), 2),
-			(60.0, Some(120.0), 1),
-			(165.0, None, 1),
-			(0.0, Some(60.0), 1),
-			(f64::NAN, Some(60.0), 1),
-		] {
-			assert_eq!(refreshes_per_frame(display, limit), n, "{display} Hz, {limit:?}");
-		}
-	}
-
-	#[test]
-	fn gate_allows_the_first_frame_and_the_half_refresh_boundary() {
-		let gate = FrameGate::default();
-		assert!(gate.set_limit(Some(60.0)));
-		assert!(gate.allows(0.0, 165.0));
-		gate.ran(0.0);
-		let boundary = 2.5 / 165.0;
-		assert!(!gate.allows(boundary - 1e-9, 165.0));
-		assert!(gate.allows(boundary, 165.0));
-		assert!(gate.set_limit(None));
-		assert!(gate.allows(1.0 / 165.0, 165.0));
-		assert!(gate.set_limit(Some(60.0)));
-		assert!(!gate.allows(0.0, 60.0), "the same refresh cannot run a second frame");
-		assert!(gate.allows(1.0 / 60.0, 60.0));
-	}
-
-	#[test]
-	fn gate_skips_exactly_two_refreshes_with_callback_jitter() {
-		let gate = FrameGate::default();
-		gate.set_limit(Some(60.0));
-		let jitter = [0.0, 0.2, -0.2, 0.4, 0.0, -0.4];
-		for refresh in 0..1000 {
-			let target = (f64::from(refresh) + jitter[refresh as usize % jitter.len()]) / 165.0;
-			let allowed = gate.allows(target, 165.0);
-			assert_eq!(allowed, refresh % 3 == 0, "refresh {refresh}");
-			if allowed {
-				gate.ran(target);
-			}
-		}
 	}
 }
 
@@ -1072,4 +1017,61 @@ pub fn run(options: WindowOptions, app: impl App) -> ! {
 #[cfg(wasm)]
 pub fn run(canvas: web_sys::HtmlCanvasElement, options: WindowOptions, app: impl App) -> Mount {
 	web::run(canvas, &options, Box::new(app))
+}
+
+#[cfg(test)]
+mod frame_rate_tests {
+	use super::{FrameGate, refreshes_per_frame};
+
+	#[test]
+	fn limits_divide_display_refreshes_and_fall_back_when_unknown() {
+		for (display, limit, n) in [
+			(165.0, Some(60.0), 3),
+			(165.0, Some(120.0), 2),
+			(144.0, Some(120.0), 2),
+			(120.0, Some(60.0), 2),
+			(120.0, Some(30.0), 4),
+			(240.0, Some(30.0), 8),
+			(60.0, Some(60.0), 1),
+			(59.94, Some(60.0), 1),
+			(119.88, Some(60.0), 2),
+			(60.0, Some(120.0), 1),
+			(165.0, None, 1),
+			(0.0, Some(60.0), 1),
+			(f64::NAN, Some(60.0), 1),
+		] {
+			assert_eq!(refreshes_per_frame(display, limit), n, "{display} Hz, {limit:?}");
+		}
+	}
+
+	#[test]
+	fn gate_allows_the_first_frame_and_the_half_refresh_boundary() {
+		let gate = FrameGate::default();
+		assert!(gate.set_limit(Some(60.0)));
+		assert!(gate.allows(0.0, 165.0));
+		gate.ran(0.0);
+		let boundary = 2.5 / 165.0;
+		assert!(!gate.allows(boundary - 1e-9, 165.0));
+		assert!(gate.allows(boundary, 165.0));
+		assert!(gate.set_limit(None));
+		assert!(gate.allows(1.0 / 165.0, 165.0));
+		assert!(gate.set_limit(Some(60.0)));
+		assert!(!gate.allows(0.0, 60.0), "the same refresh cannot run a second frame");
+		assert!(gate.allows(1.0 / 60.0, 60.0));
+	}
+
+	#[test]
+	fn gate_skips_exactly_two_refreshes_with_callback_jitter() {
+		let gate = FrameGate::default();
+		gate.set_limit(Some(60.0));
+		let jitter = [0.0, 0.2, -0.2, 0.4, 0.0, -0.4];
+		for refresh in 0..1000 {
+			let target = (f64::from(refresh) + jitter[refresh as usize % jitter.len()]) / 165.0;
+			let allowed = gate.allows(target, 165.0);
+			assert_eq!(allowed, refresh % 3 == 0, "refresh {refresh}");
+			if allowed {
+				gate.ran(target);
+			}
+		}
+	}
 }

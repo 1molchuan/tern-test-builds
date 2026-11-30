@@ -185,8 +185,9 @@ fn header(bytes: &[u8]) -> Result<Header, Error> {
 		if &fourcc.to_le_bytes() == b"DX10" {
 			return dx10(bytes, width, height);
 		}
-		let layout = legacy_fourcc(fourcc, flags)
-			.ok_or_else(|| malformed(stencil_i18n::tr!("error.unsupported_dds_fourcc", detail = show(fourcc))))?;
+		let layout = legacy_fourcc(fourcc, flags).ok_or_else(|| {
+			malformed(stencil_i18n::tr!("error.unsupported_dds_fourcc", detail = show(fourcc)))
+		})?;
 		return Ok(Header { width, height, layout, offset: HEADER });
 	}
 	let layout = masks(bytes, flags)?;
@@ -213,8 +214,9 @@ fn dx10(bytes: &[u8], width: u32, height: u32) -> Result<Header, Error> {
 	let format = u32_at(bytes, HEADER)?;
 	let dimension = u32_at(bytes, HEADER + 4)?;
 	let alpha_mode = u32_at(bytes, HEADER + 16)? & 7;
-	let layout =
-		dxgi(format).ok_or_else(|| malformed(stencil_i18n::tr!("error.unsupported_dxgi_format", format = format.to_string())))?;
+	let layout = dxgi(format).ok_or_else(|| {
+		malformed(stencil_i18n::tr!("error.unsupported_dxgi_format", format = format.to_string()))
+	})?;
 	let layout = match (alpha_mode, layout.fix) {
 		(2, Fix::None) => layout.with(Fix::Unpremultiply),
 		(3, Fix::None) => layout.with(Fix::Opaque),
@@ -398,7 +400,12 @@ fn masks(bytes: &[u8], flags: u32) -> Result<Layout, Error> {
 	let [r, g, b, a] = [92, 96, 100, 104].map(|at| u32_at(bytes, at).unwrap_or(0));
 	let size = match bits {
 		8 | 16 | 24 | 32 => (bits / 8) as u8,
-		_ => return Err(malformed(stencil_i18n::tr!("error.unsupported_dds_bit_count", bits = bits.to_string()))),
+		_ => {
+			return Err(malformed(stencil_i18n::tr!(
+				"error.unsupported_dds_bit_count",
+				bits = bits.to_string()
+			)));
+		},
 	};
 	let depth = |m: u32| m.count_ones().clamp(1, 32) as u8;
 	let alpha = if flags & (ALPHAPIXELS | ALPHA) != 0 {
@@ -408,7 +415,9 @@ fn masks(bytes: &[u8], flags: u32) -> Result<Layout, Error> {
 	};
 	if flags & PAL8 != 0 {
 		if size != 1 {
-			return Err(malformed(stencil_i18n::tr!("error.dds_palette_images_must_have_8_bit_indices")));
+			return Err(malformed(stencil_i18n::tr!(
+				"error.dds_palette_images_must_have_8_bit_indices"
+			)));
 		}
 		let alpha = flags & ALPHAPIXELS != 0;
 		return Ok(Layout::new(Kind::Palette { alpha }, 8, ColorType::Indexed));
@@ -442,7 +451,9 @@ fn masks(bytes: &[u8], flags: u32) -> Result<Layout, Error> {
 			_ => alpha,
 		};
 		if r | g | b == 0 {
-			return Err(malformed(stencil_i18n::tr!("error.the_dds_pixel_format_has_no_channel_masks")));
+			return Err(malformed(stencil_i18n::tr!(
+				"error.the_dds_pixel_format_has_no_channel_masks"
+			)));
 		}
 		let color = if alpha == 0 {
 			ColorType::Rgb

@@ -32,10 +32,10 @@ const S: f32 = 2.0;
 /// This module's cases.
 pub fn cases() -> Vec<Case> {
 	vec![
-		Case::raw("research_reel.frame", |gpu| Reel::new(gpu, &frame())),
-		Case::raw("research_reel.rects", |gpu| Reel::new(gpu, &rects())),
-		Case::raw("research_reel.shadows", |gpu| Reel::new(gpu, &shadows())),
-		Case::raw("research_reel.text", |gpu| Reel::new(gpu, &text())),
+		Case::raw("research_reel.frame", |gpu| Reel::boxed(gpu, &frame())),
+		Case::raw("research_reel.rects", |gpu| Reel::boxed(gpu, &rects())),
+		Case::raw("research_reel.shadows", |gpu| Reel::boxed(gpu, &shadows())),
+		Case::raw("research_reel.text", |gpu| Reel::boxed(gpu, &text())),
 	]
 }
 
@@ -109,7 +109,7 @@ struct Reel {
 }
 
 impl Reel {
-	fn new(gpu: &Gpu, list: &(List, Vec<u8>)) -> Box<dyn RawFrame> {
+	fn boxed(gpu: &Gpu, list: &(List, Vec<u8>)) -> Box<dyn RawFrame> {
 		let (list, texels) = list;
 		let device = &gpu.device;
 		let format = Format::Rgba8;
@@ -295,7 +295,9 @@ impl List {
 		let glyphs = self.glyph_start..self.glyphs.len() as u32;
 		if !rects.is_empty() || !glyphs.is_empty() {
 			let [w, h] = SIZE;
-			let clip = self.clip.unwrap_or(Rect::new(0.0, 0.0, w as f32, h as f32));
+			let clip = self
+				.clip
+				.unwrap_or_else(|| Rect::new(0.0, 0.0, w as f32, h as f32));
 			let x = (clip.x.max(0.0) as u32).min(w);
 			let y = (clip.y.max(0.0) as u32).min(h);
 			let right = ((clip.x + clip.w).max(0.0) as u32).min(w);
@@ -431,7 +433,7 @@ const OBLIQUE: f32 = 0.21;
 struct Rng(u64);
 
 impl Rng {
-	fn next_u32(&mut self) -> u32 {
+	const fn next_u32(&mut self) -> u32 {
 		self.0 = self
 			.0
 			.wrapping_mul(6_364_136_223_846_793_005)
@@ -439,7 +441,7 @@ impl Rng {
 		(self.0 >> 33) as u32
 	}
 
-	fn below(&mut self, n: u32) -> u32 {
+	const fn below(&mut self, n: u32) -> u32 {
 		self.next_u32() % n
 	}
 }

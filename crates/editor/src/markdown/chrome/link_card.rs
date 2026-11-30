@@ -240,9 +240,21 @@ fn show<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, shown: Shown, ed
 	} else {
 		ui!(ui, pop => <span class="mde-card-url" title={card.href.clone()}>{card.href.clone()}</span>);
 		for (label, title, act) in [
-			(stencil_i18n::tr!("markdown_link.edit"), stencil_i18n::tr!("markdown_link.edit_title"), Act::Edit),
-			(stencil_i18n::tr!("markdown_link.open"), stencil_i18n::tr!("markdown_link.open_title"), Act::Open),
-			(stencil_i18n::tr!("markdown_link.copy"), stencil_i18n::tr!("markdown_link.copy_title"), Act::Copy),
+			(
+				stencil_i18n::tr!("markdown_link.edit"),
+				stencil_i18n::tr!("markdown_link.edit_title"),
+				Act::Edit,
+			),
+			(
+				stencil_i18n::tr!("markdown_link.open"),
+				stencil_i18n::tr!("markdown_link.open_title"),
+				Act::Open,
+			),
+			(
+				stencil_i18n::tr!("markdown_link.copy"),
+				stencil_i18n::tr!("markdown_link.copy_title"),
+				Act::Copy,
+			),
 		] {
 			let b = ui!(ui, pop => <button class="btn sm quiet" title={title}>{label}</button>).root;
 			ui.on(b, EventKind::Click, move |app: &mut A, ev| {

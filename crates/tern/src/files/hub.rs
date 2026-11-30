@@ -161,6 +161,7 @@ pub const ORPHAN_AGE: Duration = Duration::from_secs(600);
 const FLUSH_WAIT: Duration = Duration::from_secs(3);
 
 /// How the watcher coalesces a file's events.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 const WATCH_LATENCY: Duration = Duration::from_millis(50);
 
 /// How long an open text file must rest after a change before its buffer
@@ -568,9 +569,11 @@ struct NoWatch;
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 impl NoWatch {
 	/// Nothing to watch with.
+	#[expect(clippy::unused_self, reason = "the platform watch's signature")]
 	const fn add(&self, _: &Path) {}
 
 	/// Nothing to stop.
+	#[expect(clippy::unused_self, reason = "the platform watch's signature")]
 	const fn remove(&self, _: &Path) {}
 }
 
@@ -688,6 +691,10 @@ enum Msg {
 		result:  Result<disk::Written, SaveFailure>,
 	},
 	/// Watched files changed.
+	#[cfg_attr(
+		not(any(target_os = "macos", target_os = "linux", windows)),
+		expect(dead_code, reason = "no watcher sends it here")
+	)]
 	Watch(Vec<PathBuf>),
 	/// A [`Request::Watch`]'s path was resolved.
 	Watching {

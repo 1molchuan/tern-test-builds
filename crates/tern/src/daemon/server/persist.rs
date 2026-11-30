@@ -166,7 +166,7 @@ impl Daemon {
 				.running
 				.as_ref()
 				.map(|(line, _)| line)
-				.or(p.cut_off.as_ref().map(|(line, _)| line))
+				.or_else(|| p.cut_off.as_ref().map(|(line, _)| line))
 				.cloned(),
 			cut_off: p.cut_off.is_some(),
 			resume: p.resume.clone(),

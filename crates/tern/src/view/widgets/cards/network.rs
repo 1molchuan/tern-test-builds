@@ -193,6 +193,10 @@ enum Linked {
 	#[default]
 	Unknown,
 	/// No route out.
+	#[cfg_attr(
+		not(desktop),
+		expect(dead_code, reason = "only the desktop link lookups find no route")
+	)]
 	Offline,
 	/// Over this link.
 	Up(Link),
@@ -349,6 +353,7 @@ impl Network {
 
 	/// No link lookups here: nothing to show.
 	#[cfg(not(desktop))]
+	#[expect(clippy::missing_const_for_fn, reason = "the desktop lookup's signature")]
 	fn poll(&mut self, cx: &Cx<'_>) -> Option<Linked> {
 		let _ = (self, cx);
 		None
@@ -647,7 +652,7 @@ fn settings(ui: &mut Ui<Tern>, foot: NodeId) -> Option<NodeId> {
 
 /// No settings pane to open here.
 #[cfg(not(target_os = "macos"))]
-fn settings(_: &mut Ui<Tern>, _: NodeId) -> Option<NodeId> {
+const fn settings(_: &mut Ui<Tern>, _: NodeId) -> Option<NodeId> {
 	None
 }
 

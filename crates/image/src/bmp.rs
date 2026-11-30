@@ -298,11 +298,19 @@ fn pixels(dib: &Dib, data: &[u8], limits: Limits, icon: bool) -> Result<Bitmap, 
 		RLE8 if dib.bpp == 8 => return Ok(rle(dib, data, w, h, false)),
 		RLE4 if dib.bpp == 4 => return Ok(rle(dib, data, w, h, true)),
 		RGB | BITFIELDS | ALPHA_BITFIELDS => {},
-		other => return Err(malformed(stencil_i18n::tr!("error.unsupported_bmp_compression", other = other.to_string()))),
+		other => {
+			return Err(malformed(stencil_i18n::tr!(
+				"error.unsupported_bmp_compression",
+				other = other.to_string()
+			)));
+		},
 	}
 	let bpp = usize::from(dib.bpp);
 	if !matches!(bpp, 1 | 2 | 4 | 8 | 16 | 24 | 32) {
-		return Err(malformed(stencil_i18n::tr!("error.unsupported_bmp_depth", bpp = bpp.to_string())));
+		return Err(malformed(stencil_i18n::tr!(
+			"error.unsupported_bmp_depth",
+			bpp = bpp.to_string()
+		)));
 	}
 	let stride = dib.stride().ok_or(Error::TooLarge)?;
 	let rows = |y: usize| {

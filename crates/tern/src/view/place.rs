@@ -118,9 +118,10 @@ fn name(s: &Summary) -> String {
 
 /// The tooltip: `main · 1 modified, 2 staged · 1 ahead of origin/main`.
 fn describe(s: &Summary) -> String {
-	let mut text = match &s.branch {
-		Some(branch) => branch.clone(),
-		None => tr!("stage.place.detached_at", name_s = stencil_i18n::Arg::display(&(name(s)))),
+	let mut text = if let Some(branch) = &s.branch {
+		branch.clone()
+	} else {
+		tr!("stage.place.detached_at", name_s = stencil_i18n::Arg::display(&(name(s))))
 	};
 	let counts: Vec<String> = [
 		(s.conflicted, "stage.place.conflicted_count"),

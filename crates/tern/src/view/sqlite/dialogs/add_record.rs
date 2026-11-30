@@ -19,6 +19,7 @@
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s;
 //! `restore` asks no confirmation.
 
+#[cfg(native)]
 use std::num::NonZero;
 
 use stencil_db::sqlite::{

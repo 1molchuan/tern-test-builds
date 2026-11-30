@@ -123,8 +123,16 @@ impl FileView {
 					.unwrap_or(&status.path)
 			};
 			set_text(ui, self.head.loc_name, name);
-			ui.set_attr(self.head.loc, "title", tr!("file_toolbar.location_title", path = &status.path));
-			ui.set_attr(self.head.loc, "aria-label", tr!("file_toolbar.location_path", path = &status.path));
+			ui.set_attr(
+				self.head.loc,
+				"title",
+				tr!("file_toolbar.location_title", path = &status.path),
+			);
+			ui.set_attr(
+				self.head.loc,
+				"aria-label",
+				tr!("file_toolbar.location_path", path = &status.path),
+			);
 			ui.toggle_class(self.head.loc, "preview", status.preview);
 			ui.toggle_class(self.head.loc, "note", status.note);
 			// A note's title names no file to browse beside.
@@ -140,7 +148,11 @@ impl FileView {
 				ui.set_attr(
 					self.head.loc_dot,
 					"aria-label",
-					if status.saving { tr!("file_status.saving") } else { tr!("file_status.edited") },
+					if status.saving {
+						tr!("file_status.saving")
+					} else {
+						tr!("file_status.edited")
+					},
 				);
 				ui.set_attr(
 					self.head.loc_dot,
@@ -197,7 +209,10 @@ impl FileView {
 		// The facts' tooltip: the rest of what is known about the file.
 		let tip = [
 			status.size.map(crate::file::human_size),
-			status.modified.as_ref().map(|m| tr!("file_status.modified_at", when = m.as_str())),
+			status
+				.modified
+				.as_ref()
+				.map(|m| tr!("file_status.modified_at", when = m.as_str())),
 		]
 		.into_iter()
 		.flatten()
@@ -535,7 +550,10 @@ impl FileView {
 			.map_or_else(|| status.path.clone(), |n| n.to_string_lossy().into_owned());
 		let kind = Path::new(&status.path).extension().map_or_else(
 			|| tr!("file_toolbar.file"),
-			|e| tr!("file_metadata.extension_kind", extension = e.to_string_lossy().to_uppercase()).into(),
+			|e| {
+				tr!("file_metadata.extension_kind", extension = e.to_string_lossy().to_uppercase())
+					.into()
+			},
 		);
 		let size = status.size.map_or_default(human_size);
 		let modified = status.modified.clone().unwrap_or_default();

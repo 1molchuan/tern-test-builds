@@ -1022,12 +1022,12 @@ fn sync_head(app: &mut Tern) {
 			// "No folder" (dim, files.css) until a root shows; the folder's
 			// name while its project is on its way.
 			let name = app.tree.name;
-			app.ui.set_text(
-				name,
-				pending
-					.as_deref()
-					.unwrap_or(&stencil_i18n::tr!("files_carly.files_mod.no_folder")),
-			);
+			match pending.as_deref() {
+				Some(p) => app.ui.set_text(name, p),
+				None => app
+					.ui
+					.set_text(name, &stencil_i18n::tr!("files_carly.files_mod.no_folder")),
+			}
 			app.ui.toggle_class(name, "none", pending.is_none());
 			if app.tree.head.is_some() {
 				app.tree.head = None;

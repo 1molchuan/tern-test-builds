@@ -157,9 +157,10 @@ use super::*;
 pub const VERSION: u32 = 72;
 
 /// The first level whose clients on another machine run the browser ops
-/// of the host's scripts ([`Request::Browsers`] from a
-/// [`ClientKind::Remote`] client), and whose daemons relay them there
-/// when no window of their own runs them.
+/// of the host's scripts.
+///
+/// That is [`Request::Browsers`] from a [`ClientKind::Remote`] client; its
+/// daemons relay them there when no window of their own runs them.
 ///
 /// An older client never says it to a remote host, and a daemon takes it
 /// from no remote client below this level: its scripts get `no_window`
@@ -461,10 +462,12 @@ pub const BLOBS_LEVEL: u32 = 25;
 pub const LATE_SNAPSHOTS: u32 = 37;
 
 /// The first level whose daemons tell a pane's live surface whether any
-/// window shows the pane (TSP `visible`), from the windows' [`Request::Shown`]:
-/// windows send no `visible` of their own, and a pane one window hides but
-/// another shows stays shown. A window below it never says it hides
-/// anything, so while one is attached every pane counts as shown.
+/// window shows the pane (TSP `visible`).
+///
+/// They tell it from the windows' [`Request::Shown`]: windows send no `visible`
+/// of their own, and a pane one window hides but another shows stays shown. A
+/// window below it never says it hides anything, so while one is attached every
+/// pane counts as shown.
 pub const SURFACE_SIGHT_LEVEL: u32 = 68;
 
 /// The first level whose daemons resize a pane's live surface.

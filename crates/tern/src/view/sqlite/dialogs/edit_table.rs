@@ -19,6 +19,7 @@
 
 mod phone;
 
+#[cfg(native)]
 use std::{convert::Infallible, fmt, num::NonZero, str::FromStr};
 
 use stencil_db::sqlite::{

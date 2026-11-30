@@ -207,6 +207,14 @@ impl Daemon {
 
 	/// The plugins' `tern.process.run` children for the image the `exec`
 	/// starts, once the plugins stopped: this image watches them no more.
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			reason = "no plugin host runs in this process here"
+		)
+	)]
 	fn hand_over_children(&self) -> Children {
 		#[cfg(hosts)]
 		if let Some(plugins) = &self.hubs.plugins {
@@ -219,6 +227,14 @@ impl Daemon {
 	/// over or this image's handover kept: reaps them, kills them at their
 	/// `timeout_ms` and hands each end to its plugin's `process_exit`
 	/// handlers.
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::unused_self,
+			clippy::needless_pass_by_ref_mut,
+			reason = "no plugin host runs in this process here"
+		)
+	)]
 	fn adopt_children(&mut self, children: Children) {
 		#[cfg(hosts)]
 		match &mut self.hubs.plugins {
@@ -461,7 +477,7 @@ fn records(children: &[Handed]) -> Vec<HandoffChild> {
 
 /// None: no plugin host runs here.
 #[cfg(not(hosts))]
-fn records(_children: &[std::convert::Infallible]) -> Vec<HandoffChild> {
+const fn records(_children: &[std::convert::Infallible]) -> Vec<HandoffChild> {
 	Vec::new()
 }
 

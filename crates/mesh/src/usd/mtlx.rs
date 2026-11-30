@@ -85,9 +85,9 @@ fn read(src: &[u8]) -> Result<Vec<Element>, Error> {
 	let mut elements: Vec<Element> = Vec::new();
 	let mut open: Vec<usize> = Vec::new();
 	loop {
-		let event = reader
-			.read_event()
-			.map_err(|error| Error::Malformed(stencil_i18n::tr!("error.mtlx", error = error.to_string())))?;
+		let event = reader.read_event().map_err(|error| {
+			Error::Malformed(stencil_i18n::tr!("error.mtlx", error = error.to_string()))
+		})?;
 		let (start, empty) = match &event {
 			Event::Start(start) => (start, false),
 			Event::Empty(start) => (start, true),
@@ -99,7 +99,9 @@ fn read(src: &[u8]) -> Result<Vec<Element>, Error> {
 			_ => continue,
 		};
 		if elements.len() >= MAX_ELEMENTS || open.len() >= MAX_NESTING {
-			return Err(Error::Malformed(stencil_i18n::tr!("error.mtlx_too_many_elements").into_owned()));
+			return Err(Error::Malformed(
+				stencil_i18n::tr!("error.mtlx_too_many_elements").into_owned(),
+			));
 		}
 		let tag = start.local_name().as_ref().to_owned();
 		let mut attrs = Vec::new();

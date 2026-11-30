@@ -14,9 +14,8 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_sshkey::{Reader, put_string};
-
 use stencil_i18n::tr;
+use stencil_sshkey::{Reader, put_string};
 
 use super::ssh_config::{HostConfig, IdentityAgent};
 
@@ -130,7 +129,10 @@ impl<S: Read + Write> Agent<S> {
 		let reply = self.request(&message)?;
 		let mut r = Reader::new(&reply);
 		if r.u8()? != SIGN_RESPONSE {
-			return Err(io::Error::new(io::ErrorKind::PermissionDenied, tr!("ssh_agent.refused").into_owned()));
+			return Err(io::Error::new(
+				io::ErrorKind::PermissionDenied,
+				tr!("ssh_agent.refused").into_owned(),
+			));
 		}
 		Ok(r.string()?.to_vec())
 	}
@@ -138,7 +140,8 @@ impl<S: Read + Write> Agent<S> {
 	/// Sends one message and reads the answer.
 	fn request(&mut self, message: &[u8]) -> io::Result<Vec<u8>> {
 		let _span = tracing::debug_span!("ssh_agent_request", bytes = message.len()).entered();
-		let len = u32::try_from(message.len()).map_err(|_| io::Error::other(tr!("ssh_agent.too_large").into_owned()))?;
+		let len = u32::try_from(message.len())
+			.map_err(|_| io::Error::other(tr!("ssh_agent.too_large").into_owned()))?;
 		let mut frame = len.to_be_bytes().to_vec();
 		frame.extend_from_slice(message);
 		self.0.write_all(&frame)?;

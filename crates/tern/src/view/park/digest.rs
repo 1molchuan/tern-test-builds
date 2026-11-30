@@ -927,12 +927,12 @@ mod tests {
 			{"id": "t.b", "k": "md", "p": {"text": "First idea.\nCheck the scroll buffer"}},
 		]});
 		assert_eq!(
-			reply(json!([thought.clone()])),
+			reply(json!([thought])),
 			Some(Latest::Thinking(String::from("Check the scroll buffer")))
 		);
 		let bash = tool("b", "bash", "done", json!({"title": "Bash", "target": "cargo test"}));
 		assert_eq!(
-			reply(json!([thought.clone(), bash.clone()])),
+			reply(json!([thought, bash])),
 			Some(Latest::Tool {
 				title:  String::from("Bash"),
 				target: String::from("cargo test"),

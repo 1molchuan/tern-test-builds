@@ -593,7 +593,11 @@ fn show_states<A: 'static>(ed: &MarkdownEditor, ui: &mut Ui<A>, bar: &Bar) {
 	let e = &ed.editor;
 	let kind = current(e).map_or_else(|| stencil_i18n::tr!("markdown_format.multiple"), Turn::label);
 	ui.set_text(bar.turn_label, &kind);
-	ui.set_attr(bar.turn, "aria-label", stencil_i18n::tr!("markdown_format.turn_into_kind", kind = kind));
+	ui.set_attr(
+		bar.turn,
+		"aria-label",
+		stencil_i18n::tr!("markdown_format.turn_into_kind", kind = kind),
+	);
 	for (m, b) in MARKS.into_iter().zip(bar.marks) {
 		let on = e.is_active(Active::Mark(m.kind(), None));
 		ui.toggle_class(b, "on", on);

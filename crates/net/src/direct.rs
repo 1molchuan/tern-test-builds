@@ -38,7 +38,7 @@ use std::{
 	collections::HashMap,
 	fmt,
 	future::Future,
-	net::{IpAddr, Ipv4Addr, SocketAddr},
+	net::{IpAddr, SocketAddr},
 	pin::Pin,
 	sync::{
 		Arc,
@@ -230,6 +230,7 @@ fn candidate_ips(listed: &[(String, IpAddr)]) -> Vec<IpAddr> {
 
 /// This host's addresses to advertise as its ways, private networks'
 /// first: up, neither loopback nor link-local, canonical.
+#[cfg(feature = "server")]
 pub(crate) fn host_addresses() -> Vec<IpAddr> {
 	let mut ips = Vec::new();
 	#[cfg(hosts)]
@@ -249,7 +250,7 @@ pub(crate) fn host_addresses() -> Vec<IpAddr> {
 	ips.retain(|ip| {
 		!ip.is_loopback()
 			&& match ip {
-				IpAddr::V4(v4) => !v4.is_link_local() && *v4 != Ipv4Addr::UNSPECIFIED,
+				IpAddr::V4(v4) => !v4.is_link_local() && !v4.is_unspecified(),
 				IpAddr::V6(v6) => !v6.is_unicast_link_local() && !v6.is_unspecified(),
 			}
 	});
@@ -1040,6 +1041,8 @@ impl Book {
 
 #[cfg(test)]
 mod tests {
+	use std::net::Ipv4Addr;
+
 	use super::*;
 
 	/// A path as the selection sees it.

@@ -111,6 +111,13 @@ impl From<Create> for stencil_git::repos::Create {
 
 /// What a git session reports.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(
+	not(target_pointer_width = "32"),
+	expect(
+		clippy::large_enum_variant,
+		reason = "a short-lived wire reply, encoded or matched as soon as it is built"
+	)
+)]
 pub enum GitReply {
 	/// The worktree root on the host, or why there is none.
 	Found(Result<String, String>),

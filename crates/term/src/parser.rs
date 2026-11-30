@@ -630,7 +630,11 @@ impl Deref for Feed<'_> {
 }
 
 impl Feed<'_> {
-	fn transferable(&mut self) -> Option<&mut Vec<u8>> {
+	#[cfg_attr(
+		wasm,
+		expect(clippy::needless_pass_by_ref_mut, reason = "native hands off the owned buffer")
+	)]
+	const fn transferable(&mut self) -> Option<&mut Vec<u8>> {
 		match self {
 			#[cfg(native)]
 			Self::Owned(bytes) if bytes.len() >= 4096 && bytes.len() >= bytes.capacity() / 2 => Some(bytes),

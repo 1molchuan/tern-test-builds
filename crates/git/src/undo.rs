@@ -36,9 +36,7 @@ pub fn undo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 			match rev(repo, &format!("refs/heads/{branch}"))? {
 				None => Ok(()),
 				Some(tip) if tip == *target => delete(repo, branch),
-				Some(_) => {
-					Err(GitError::Invalid(tr!("error.undo-moved-branch", branch = branch)))
-				},
+				Some(_) => Err(GitError::Invalid(tr!("error.undo-moved-branch", branch = branch))),
 			}
 		},
 		Record::BranchDelete { branches, upstreams } => {

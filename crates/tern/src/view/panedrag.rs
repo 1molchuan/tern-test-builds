@@ -666,7 +666,7 @@ fn pane_rect(app: &mut Tern, pane: u64) -> Option<Rect> {
 	}
 	let (stage, view) = (app.stage.root(), app.stage.pane_root(pane)?);
 	let (s, p) = (app.ui.rect(stage), app.ui.rect(view));
-	(s.w > 0.0 && s.h > 0.0).then(|| Rect {
+	(s.w > 0.0 && s.h > 0.0).then_some(Rect {
 		x: (p.x - s.x) / s.w,
 		y: (p.y - s.y) / s.h,
 		w: p.w / s.w,
@@ -917,7 +917,9 @@ mod tests {
 		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		app.render();
-		let pane = app.session.open_git(stencil_git::repos::Place::local(dir.path().to_owned()));
+		let pane = app
+			.session
+			.open_git(stencil_git::repos::Place::local(dir.path().to_owned()));
 		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 		while app.ui.query_all(".gb.stated").expect("parses").is_empty() {
 			assert!(std::time::Instant::now() < deadline, "the block never showed its card");
@@ -940,7 +942,14 @@ mod tests {
 		let Vec2 { x, y } = app.ui.rect(grip).center();
 		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
 		let button = PointerButton::Auxiliary;
-		Ui::handle_input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		Ui::handle_input(&mut app, InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 1,
+			pointer,
+			mods,
+		});
 		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 		app.render();
 		assert!(!leaves(&app).contains(&pane), "the grip under the card closed its block");

@@ -441,7 +441,10 @@ pub struct SearchField<A: 'static> {
 impl<A: 'static> Default for SearchField<A> {
 	fn default() -> Self {
 		Self {
-			look:      Look { placeholder: stencil_i18n::tr!("field.filter").into(), ..Look::default() },
+			look:      Look {
+				placeholder: stencil_i18n::tr!("field.filter").into(),
+				..Look::default()
+			},
 			keys:      None,
 			status:    None,
 			on_input:  None,
@@ -832,7 +835,10 @@ impl<A: HasUi, M: Clone + Copy + 'static> Component<A> for NumberField<A, M> {
 			ui.set_attr(steps, "hidden", true);
 		}
 		let glyphs = Glyphs::of(ui);
-		for (icon, label, dir) in [(glyphs.chev_up, stencil_i18n::tr!("field.increase"), 1), (glyphs.chev, stencil_i18n::tr!("field.decrease"), -1)] {
+		for (icon, label, dir) in [
+			(glyphs.chev_up, stencil_i18n::tr!("field.increase"), 1),
+			(glyphs.chev, stencil_i18n::tr!("field.decrease"), -1),
+		] {
 			let b = ui.create(Tag::Button);
 			ui.set_attr(b, "aria-label", label);
 			ui.set_attr(b, "tabindex", "-1");

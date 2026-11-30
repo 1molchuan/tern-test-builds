@@ -409,9 +409,13 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 			Target::File(file, *line, *col)
 		},
 		OpenTarget::Url(url) => {
-			let doc = app.session.pane(owner).and_then(|p| p.file()).map(|b| &b.file);
+			let doc = app
+				.session
+				.pane(owner)
+				.and_then(|p| p.file())
+				.map(|b| &b.file);
 			let host = doc.map_or(crate::session::hosts::LOCAL, |f| f.host);
-			let dir = doc.map(FileRef::dir).unwrap_or_default();
+			let dir = doc.map_or_default(FileRef::dir);
 			match file::file_url(url, host, &dir) {
 				Some((path, line, col)) => Target::File(FileRef { host, path }, line, col),
 				None => Target::Url(url.clone()),
@@ -427,7 +431,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		Target::File(file, line, col) => {
 			let path = shown_path(file);
 			let (dir, name) = path.rsplit_once('/').map_or_else(
-				|| (String::new(), path.to_string()),
+				|| (String::new(), path.clone()),
 				|(d, n)| (format!("{d}/"), n.to_owned()),
 			);
 			let at_text = match (line, col) {
@@ -693,15 +697,12 @@ fn show_row(
 	);
 	app.ui.style(frame.notch).set(P::Top, notch);
 	// Its file view: the kept one starts over as one mounted for this file.
-	let view = match old_view {
-		Some(mut view) => {
-			view.restart(&mut app.ui, kind, mode, rendered);
-			view
-		},
-		None => {
-			let waker = stencil_editor::EditorHost::waker(app);
-			FileView::mount(&mut app.ui, frame.body, BLOCK, kind, mode, rendered, waker)
-		},
+	let view = if let Some(mut view) = old_view {
+		view.restart(&mut app.ui, kind, mode, rendered);
+		view
+	} else {
+		let waker = stencil_editor::EditorHost::waker(app);
+		FileView::mount(&mut app.ui, frame.body, BLOCK, kind, mode, rendered, waker)
 	};
 	app.quicklook.pop = Some(Pop {
 		n,
@@ -1250,7 +1251,9 @@ fn go(app: &mut Tern, beside: bool) {
 	}
 }
 
-/// A button of the peek's card (the error card's): Close closes the peek,
+/// A button of the peek's card (the error card's).
+///
+/// Close closes the peek,
 /// Open in default app hands the file to the system (another host's as a
 /// copy brought here: `super::transfer::open_copy`), Try again reads it
 /// again.

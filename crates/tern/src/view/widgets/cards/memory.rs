@@ -21,11 +21,14 @@
 //! apps; [`MemoryCard::read`] turns them into the strings it shows and
 //! [`MemoryCard::paint`] updates the nodes it mounted once.
 
+#[cfg(desktop)]
 use std::collections::HashMap;
 
 use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
-use stencil_procs::{MemoryParts, Pressure, Proc, Vitals};
+#[cfg(desktop)]
+use stencil_procs::Proc;
+use stencil_procs::{MemoryParts, Pressure, Vitals};
 use stencil_tern_icons::Icon;
 use stencil_ui::{Event, EventKind, NodeId, Ui, ui};
 
@@ -72,6 +75,7 @@ struct MemoryCard {
 	#[cfg(desktop)]
 	monitor: Option<super::super::feeds::ProcFeed>,
 	/// The sample the apps were last summed from.
+	#[cfg(desktop)]
 	seq:     u64,
 }
 
@@ -273,6 +277,12 @@ impl MemoryCard {
 
 	/// This platform samples no processes.
 	#[cfg(not(desktop))]
+	#[expect(
+		clippy::unused_self,
+		clippy::needless_pass_by_ref_mut,
+		clippy::missing_const_for_fn,
+		reason = "the desktop sampler's signature"
+	)]
 	fn apps(&mut self, _: &Cx<'_>) -> Apps {
 		Apps::Off
 	}
@@ -624,6 +634,7 @@ fn scale(shares: &[f32]) -> (f32, f32) {
 }
 
 /// The [`TOP`] apps by memory among `procs`.
+#[cfg(desktop)]
 fn top(procs: &[Proc]) -> Apps {
 	let mut by: HashMap<&str, (usize, u64)> = HashMap::new();
 	for p in procs {
@@ -655,6 +666,7 @@ fn listed(apps: &[(&str, usize, u64)]) -> Vec<App> {
 /// What app process `p` belongs to: the outermost app bundle its
 /// executable lies in (`Google Chrome` for every Chrome helper), else its
 /// name.
+#[cfg(desktop)]
 fn app_name(p: &Proc) -> &str {
 	p.exe
 		.as_deref()

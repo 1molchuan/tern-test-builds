@@ -105,7 +105,9 @@ const fn can_stop(row: &SubagentRow) -> bool {
 /// A status badge: its text and tone.
 fn badge(status: ToolStatus) -> (std::borrow::Cow<'static, str>, &'static str) {
 	match status {
-		ToolStatus::Pending | ToolStatus::Running => (stencil_i18n::tr!("overlays_roster.running"), "accent"),
+		ToolStatus::Pending | ToolStatus::Running => {
+			(stencil_i18n::tr!("overlays_roster.running"), "accent")
+		},
 		ToolStatus::Done => (stencil_i18n::tr!("overlays_roster.done"), "success"),
 		ToolStatus::Error => (stencil_i18n::tr!("overlays_roster.failed"), "error"),
 		ToolStatus::Cancelled => (stencil_i18n::tr!("overlays_roster.cancelled"), "warning"),
@@ -116,7 +118,12 @@ fn badge(status: ToolStatus) -> (std::borrow::Cow<'static, str>, &'static str) {
 /// subagent has said so far.
 fn preview(row: &SubagentRow) -> String {
 	let (status, _) = badge(row.status);
-	let mut md = stencil_i18n::tr!("overlays_roster.summary", name = row.name.as_str(), status = status, count = row.tools);
+	let mut md = stencil_i18n::tr!(
+		"overlays_roster.summary",
+		name = row.name.as_str(),
+		status = status,
+		count = row.tools
+	);
 	if !row.task.is_empty() {
 		md.push_str(&stencil_i18n::tr!("overlays_roster.task"));
 		md.push_str(&row.task);

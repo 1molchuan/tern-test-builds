@@ -22,11 +22,10 @@ use std::{
 	path::{Path, PathBuf},
 };
 
+use stencil_i18n::tr;
 use stencil_sshkey::{self as sshkey, Key, PrivateKey, PublicKey, Sshsig};
 #[cfg(feature = "server")]
 use stencil_sshkey::{AuthorizedKey, SkRequirement};
-
-use stencil_i18n::tr;
 
 use super::{ProofDomain, agent};
 
@@ -164,7 +163,9 @@ fn agent_signature(reply: Vec<u8>) -> io::Result<Vec<u8>> {
 		.map(|name| String::from_utf8_lossy(name).into_owned());
 	match (name, r.string()) {
 		(Ok(_), Ok(_)) => Ok(reply),
-		(name, _) => Err(io::Error::other(tr!("ssh.signature", algorithm = name.unwrap_or_default()))),
+		(name, _) => {
+			Err(io::Error::other(tr!("ssh.signature", algorithm = name.unwrap_or_default())))
+		},
 	}
 }
 
@@ -175,9 +176,8 @@ pub fn unsupported(key: &PublicKey) -> Option<String> {
 		Key::Ed25519(_) | Key::Ecdsa(..) | Key::SkEd25519(..) | Key::SkEcdsaP256(..) => None,
 		Key::Rsa { .. } => {
 			let bits = key.key().rsa_bits().unwrap_or(0);
-			(bits < sshkey::MIN_RSA_BITS).then(|| {
-				tr!("ssh.short_rsa", bits = bits, minimum = sshkey::MIN_RSA_BITS)
-			})
+			(bits < sshkey::MIN_RSA_BITS)
+				.then(|| tr!("ssh.short_rsa", bits = bits, minimum = sshkey::MIN_RSA_BITS))
 		},
 		Key::Other(name) => Some(tr!("ssh.unsupported", algorithm = name.as_str())),
 	}
@@ -311,7 +311,9 @@ pub fn inventory(
 /// The unencrypted private key at `path` (encrypted keys belong in the
 /// agent: nothing here can ask for a passphrase), if it can sign a proof.
 fn key_file(path: &Path) -> io::Result<Credential> {
-	let failed = |what: String| io::Error::other(tr!("paths.error", path = path.display().to_string(), error = what));
+	let failed = |what: String| {
+		io::Error::other(tr!("paths.error", path = path.display().to_string(), error = what))
+	};
 	let text = std::fs::read_to_string(path).map_err(|e| failed(e.to_string()))?;
 	let key = PrivateKey::from_openssh(&text).map_err(|e| {
 		failed(match e {

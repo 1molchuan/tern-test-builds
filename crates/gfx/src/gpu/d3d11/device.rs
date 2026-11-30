@@ -206,7 +206,7 @@ impl Shared {
 		tracing::error!(%reason, "Direct3D 11 device lost");
 		self.faults.raise(Error::Gpu(stencil_i18n::tr!(
 			"error.the_direct3d_11_device_is_lost_2",
-			reason = reason.to_string()
+			reason = reason.clone()
 		)));
 		*self.reason.lock() = Some(reason);
 	}

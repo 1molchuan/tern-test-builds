@@ -608,7 +608,7 @@ fn solid(color: Rgb8) -> gfx::Paint {
 
 /// `t` as the renderer's affine: tiny-skia maps `x' = sx·x + kx·y + tx` and
 /// `y' = ky·x + sy·y + ty`.
-fn affine(t: Transform) -> Affine2 {
+const fn affine(t: Transform) -> Affine2 {
 	Affine2::from_cols_array(&[t.sx, t.ky, t.kx, t.sy, t.tx, t.ty])
 }
 

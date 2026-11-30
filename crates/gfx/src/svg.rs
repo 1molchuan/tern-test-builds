@@ -328,9 +328,10 @@ impl Group {
 		};
 		match op {
 			Op::Path(path) => {
-				let brush = match (&mut path.fill, &mut path.stroke) {
-					(Some((brush, _)), None) | (None, Some((brush, ..))) => brush,
-					_ => return None,
+				let ((Some((brush, _)), None) | (None, Some((brush, ..)))) =
+					(&mut path.fill, &mut path.stroke)
+				else {
+					return None;
 				};
 				matches!(brush.paint, BrushPaint::Paint(Paint::Solid(_) | Paint::SvgGradient(_)))
 					.then_some(brush)
@@ -882,12 +883,11 @@ impl Flat {
 	/// The index of `paint` in `paints`, shared with an equal recent one.
 	fn paint(&mut self, paint: &Paint) -> Option<u32> {
 		let recent = self.paints.len().saturating_sub(Self::RECENT_PAINTS);
-		let at = match self.paints[recent..].iter().position(|p| p == paint) {
-			Some(at) => recent + at,
-			None => {
-				self.paints.push(paint.clone());
-				self.paints.len() - 1
-			},
+		let at = if let Some(at) = self.paints[recent..].iter().position(|p| p == paint) {
+			recent + at
+		} else {
+			self.paints.push(paint.clone());
+			self.paints.len() - 1
 		};
 		u32::try_from(at).ok()
 	}
@@ -906,14 +906,11 @@ impl Flat {
 				FlatOp::Path(p) => {
 					let transform = canvas * p.transform;
 					let stroke = p.stroke.as_ref().map(|(style, key)| (style, *key));
-					match tint {
-						Some(tint) => ink_tinted(
-							scene, &p.path, p.bounds, p.rule, stroke, transform, p.opacity, tint,
-						),
-						None => {
-							let paint = &self.paints[p.paint as usize];
-							ink(scene, &p.path, p.rule, stroke, transform, paint);
-						},
+					if let Some(tint) = tint {
+						ink_tinted(scene, &p.path, p.bounds, p.rule, stroke, transform, p.opacity, tint);
+					} else {
+						let paint = &self.paints[p.paint as usize];
+						ink(scene, &p.path, p.rule, stroke, transform, paint);
 					}
 				},
 				FlatOp::Raster(source, local) => scene.svg_raster(source, canvas * *local),
@@ -1030,7 +1027,7 @@ fn color(c: usvg::Color, alpha: f32) -> Rgba {
 	Rgba::new(c.red as f32 / 255.0, c.green as f32 / 255.0, c.blue as f32 / 255.0, alpha)
 }
 
-fn affine(t: tiny_skia::Transform) -> Affine2 {
+const fn affine(t: tiny_skia::Transform) -> Affine2 {
 	Affine2::from_cols_array(&[t.sx, t.ky, t.kx, t.sy, t.tx, t.ty])
 }
 
@@ -1362,6 +1359,10 @@ mod tests {
 			a.with(left, |a| b.with(right, |b| a == b))
 		};
 		for (a, b) in left.cmds.iter().zip(&right.cmds) {
+			#[expect(
+				clippy::suspicious_operation_groupings,
+				reason = "left's stroke `ak` against right's `bk` is the intended comparison"
+			)]
 			let same = match (a, b) {
 				(Cmd::PushClip(a, ar), Cmd::PushClip(b, br)) => a == b && ar == br,
 				(Cmd::PopClip, Cmd::PopClip) | (Cmd::PopLayer, Cmd::PopLayer) => true,

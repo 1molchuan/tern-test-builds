@@ -1130,7 +1130,7 @@ pub struct Objects {
 
 impl Objects {
 	/// Whether the schema has no objects.
-	pub fn is_empty(&self) -> bool {
+	pub const fn is_empty(&self) -> bool {
 		self.tables.is_empty()
 			&& self.views.is_empty()
 			&& self.indices.is_empty()
@@ -1280,7 +1280,7 @@ impl Schema {
 	}
 
 	/// Whether no database is listed.
-	pub fn is_empty(&self) -> bool {
+	pub const fn is_empty(&self) -> bool {
 		self.schemata.is_empty()
 	}
 

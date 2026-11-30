@@ -152,8 +152,7 @@ impl Attention {
 		let state = AttentionState::of(update.record.as_ref().map(|r| r.state));
 		let message = update
 			.record
-			.map(attention::status_text)
-			.unwrap_or_default();
+			.map_or_else(String::new, attention::status_text);
 		if update.entered && self.state == state {
 			self.transition(state, &message);
 		}

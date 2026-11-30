@@ -252,13 +252,9 @@ impl<A: Harness> Session<A> {
 			Op::Shot(name) => return self.shot(name).map(Some),
 			Op::Record(cmd) => return self.record(cmd),
 			Op::Target(name) => {
-				self.target = self
-					.shown(name)
-					.ok_or_else(|| stencil_i18n::tr!(
-						"session.doc_not_found",
-						name = name,
-						documents = self.names(),
-					))?;
+				self.target = self.shown(name).ok_or_else(|| {
+					stencil_i18n::tr!("session.doc_not_found", name = name, documents = self.names(),)
+				})?;
 			},
 			Op::Menu(id) => {
 				tracing::debug!(%id, "menu action");

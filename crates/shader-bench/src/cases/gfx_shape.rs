@@ -1,8 +1,8 @@
-//! Shape SDF math and ShapeSet decoding (shape_math.wgsl, shape_data.wgsl):
-//! smooth and hard unions of superelliptical and elliptical shapes filled
-//! (prim), a layer clipped to a shape set inline (every content draw's clip
-//! chain) and rastered (content clip plus the composite's shape), and the
-//! analytic lens backdrop filter (spatial filter module).
+//! Shape SDF math and `ShapeSet` decoding (`shape_math.wgsl`,
+//! `shape_data.wgsl)`: smooth and hard unions of superelliptical and elliptical
+//! shapes filled (prim), a layer clipped to a shape set inline (every content
+//! draw's clip chain) and rastered (content clip plus the composite's shape),
+//! and the analytic lens backdrop filter (spatial filter module).
 
 use stencil_color::Rgba;
 use stencil_effects::gpu::{AnalyticLens, analytic_lens};

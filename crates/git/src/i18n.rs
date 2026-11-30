@@ -8,7 +8,10 @@ mod tests {
 	use stencil_i18n::{Locale, with_locale};
 
 	use super::CATALOG;
-	use crate::{GitError, model::{Record, Whitespace}};
+	use crate::{
+		GitError,
+		model::{Record, Whitespace},
+	};
 
 	#[test]
 	fn validates_catalog() {
@@ -21,7 +24,10 @@ mod tests {
 		let record = Record::BranchRename { from: "topic/old".into(), to: "topic/new".into() };
 		with_locale(Locale::EN, || {
 			assert_eq!(Whitespace::IgnoreSpace.label(), "Ignore whitespace");
-			assert_eq!(error.to_string(), "example-repo is a Jujutsu workspace without a colocated git checkout");
+			assert_eq!(
+				error.to_string(),
+				"example-repo is a Jujutsu workspace without a colocated git checkout"
+			);
 			assert_eq!(record.undo_label(), "Undid rename topic/old → topic/new");
 			assert_eq!(record.redo_label(), "Redid rename topic/old → topic/new");
 		});

@@ -124,7 +124,7 @@ impl History {
 
 	/// Whether there is something to undo.
 	#[must_use]
-	pub fn can_undo(&self) -> bool {
+	pub const fn can_undo(&self) -> bool {
 		!self.undo.is_empty()
 	}
 
@@ -136,7 +136,7 @@ impl History {
 
 	/// Number of undo groups.
 	#[must_use]
-	pub fn undo_len(&self) -> usize {
+	pub const fn undo_len(&self) -> usize {
 		self.undo.len()
 	}
 

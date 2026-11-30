@@ -409,11 +409,10 @@ impl Shortcut {
 	/// `?`.
 	pub fn caps(&self) -> Vec<Cow<'static, str>> {
 		let m = self.mods;
-		let mut caps: Vec<_> =
-			[(m.secondary, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.primary, "⌘")]
-				.into_iter()
-				.filter_map(|(held, glyph)| held.then_some(Cow::Borrowed(glyph)))
-				.collect();
+		let mut caps: Vec<_> = [(m.secondary, "⌃"), (m.alt, "⌥"), (m.shift, "⇧"), (m.primary, "⌘")]
+			.into_iter()
+			.filter_map(|(held, glyph)| held.then_some(Cow::Borrowed(glyph)))
+			.collect();
 		caps.push(keycap(self.key).unwrap_or(Keycap::Symbol("?")).label());
 		caps
 	}
@@ -477,13 +476,19 @@ fn snake(code: Code) -> impl Iterator<Item = char> {
 fn keycap(key: Key) -> Option<Keycap> {
 	let slice = |set: &'static str, c: char| {
 		let upper = c.to_ascii_uppercase();
-		set.find(upper).map(|i| Keycap::Symbol(&set[i..i + upper.len_utf8()]))
+		set.find(upper)
+			.map(|i| Keycap::Symbol(&set[i..i + upper.len_utf8()]))
 	};
 	match key {
 		Key::Char(c) if c.is_ascii_alphabetic() => slice(LETTERS, c),
 		Key::Char(c) if c.is_ascii_digit() => slice(DIGITS, c),
-		Key::Char(c) => SYMBOLS.iter().find(|&&(s, _)| s == c).map(|&(_, cap)| Keycap::Symbol(cap)),
-		Key::F(n) => FUNCTION_CAPS.get(usize::from(n).checked_sub(1)?).map(|&cap| Keycap::Symbol(cap)),
+		Key::Char(c) => SYMBOLS
+			.iter()
+			.find(|&&(s, _)| s == c)
+			.map(|&(_, cap)| Keycap::Symbol(cap)),
+		Key::F(n) => FUNCTION_CAPS
+			.get(usize::from(n).checked_sub(1)?)
+			.map(|&cap| Keycap::Symbol(cap)),
 		Key::Other(code) => PHYSICAL
 			.iter()
 			.find(|&&(_, at, _)| at == code)

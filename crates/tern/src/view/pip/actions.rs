@@ -141,7 +141,7 @@ pub fn rect_of(app: &Tern, id: u64) -> Option<Rect> {
 		.iter()
 		.find(|p| p.pane == id && p.deck != Deck::Hidden)?;
 	let (sw, sh) = (app.pip.stage.w, app.pip.stage.h);
-	(sw > 0.0 && sh > 0.0).then(|| Rect {
+	(sw > 0.0 && sh > 0.0).then_some(Rect {
 		x: p.bx.x / sw,
 		y: p.bx.y / sh,
 		w: p.bx.w / sw,

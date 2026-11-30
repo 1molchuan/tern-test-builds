@@ -99,7 +99,11 @@ impl RangeSpec {
 	/// The value text for `vals` (one value, or `lo – hi`).
 	fn value_text(&self, vals: [f64; 2], formatter: Option<&Formatter>) -> String {
 		if self.range {
-			stencil_i18n::tr!("slider.range", min = self.text(vals[0], formatter), max = self.text(vals[1], formatter))
+			stencil_i18n::tr!(
+				"slider.range",
+				min = self.text(vals[0], formatter),
+				max = self.text(vals[1], formatter)
+			)
 		} else {
 			self.text(vals[0], formatter)
 		}
@@ -467,8 +471,12 @@ impl RangeSlider {
 				(false, _, l) => std::borrow::Cow::Owned(l.to_owned()),
 				(true, 0, "") => stencil_i18n::tr!("slider.minimum"),
 				(true, _, "") => stencil_i18n::tr!("slider.maximum"),
-				(true, 0, l) => std::borrow::Cow::Owned(stencil_i18n::tr!("slider.labeled_minimum", label = l)),
-				(true, _, l) => std::borrow::Cow::Owned(stencil_i18n::tr!("slider.labeled_maximum", label = l)),
+				(true, 0, l) => {
+					std::borrow::Cow::Owned(stencil_i18n::tr!("slider.labeled_minimum", label = l))
+				},
+				(true, _, l) => {
+					std::borrow::Cow::Owned(stencil_i18n::tr!("slider.labeled_maximum", label = l))
+				},
 			};
 			if name.is_empty() {
 				ui.remove_attr(thumb, "aria-label");

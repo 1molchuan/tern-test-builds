@@ -316,7 +316,15 @@ fn err(f: &str, msg: impl std::fmt::Display) -> mlua::Error {
 
 /// Argument `arg` of `f` isn't what it should be.
 fn bad(f: &str, arg: &str, want: &str, v: &Value) -> mlua::Error {
-	err(f, stencil_i18n::tr!("ui.expected", arg = arg, want = stencil_i18n::tr!(want), kind = v.type_name()))
+	err(
+		f,
+		stencil_i18n::tr!(
+			"ui.expected",
+			arg = arg,
+			want = stencil_i18n::tr!(want),
+			kind = v.type_name()
+		),
+	)
 }
 
 /// `v` as JSON.
@@ -430,7 +438,16 @@ fn whole(f: &str, arg: &str, v: &Value, min: f64, max: f64) -> mlua::Result<f64>
 	if n.fract() == 0.0 && (min..=max).contains(&n) {
 		Ok(n)
 	} else {
-		Err(err(f, stencil_i18n::tr!("ui.whole", arg = arg, min = min.to_string(), max = max.to_string(), n = n.to_string())))
+		Err(err(
+			f,
+			stencil_i18n::tr!(
+				"ui.whole",
+				arg = arg,
+				min = min.to_string(),
+				max = max.to_string(),
+				n = n.to_string()
+			),
+		))
 	}
 }
 
@@ -497,10 +514,7 @@ fn nodes(f: &str, arg: &str, v: &Value) -> mlua::Result<Vec<Node>> {
 		&& t.raw_len() == 0
 		&& !t.raw_get::<Value>("k")?.is_nil()
 	{
-		return Err(err(
-			f,
-			stencil_i18n::tr!("ui.node_list", arg = arg),
-		));
+		return Err(err(f, stencil_i18n::tr!("ui.node_list", arg = arg)));
 	}
 	seq(f, arg, v, |arg, n| {
 		let node = lua_json(f, arg, n)?;
@@ -532,7 +546,15 @@ fn one_of(f: &str, arg: &str, v: &Value, names: &[&str]) -> mlua::Result<Option<
 	if names.contains(&s.as_str()) {
 		Ok(Some(s))
 	} else {
-		Err(err(f, stencil_i18n::tr!("ui.one_of", arg = arg, names = names.join(", "), value = format!("{s:?}"))))
+		Err(err(
+			f,
+			stencil_i18n::tr!(
+				"ui.one_of",
+				arg = arg,
+				names = names.join(", "),
+				value = format!("{s:?}")
+			),
+		))
 	}
 }
 
@@ -712,7 +734,9 @@ fn align(f: &str, arg: &str, v: &Value) -> mlua::Result<Align> {
 		None | Some("start") => Ok(Align::Start),
 		Some("center") => Ok(Align::Center),
 		Some("end") => Ok(Align::End),
-		Some(other) => Err(err(f, stencil_i18n::tr!("ui.align", arg = arg, value = format!("{other:?}")))),
+		Some(other) => {
+			Err(err(f, stencil_i18n::tr!("ui.align", arg = arg, value = format!("{other:?}"))))
+		},
 	}
 }
 
@@ -722,7 +746,9 @@ fn truncate(f: &str, arg: &str, v: &Value) -> mlua::Result<Truncate> {
 		None | Some("end") => Ok(Truncate::End),
 		Some("start") => Ok(Truncate::Start),
 		Some("middle") => Ok(Truncate::Middle),
-		Some(other) => Err(err(f, stencil_i18n::tr!("ui.truncate", arg = arg, value = format!("{other:?}")))),
+		Some(other) => {
+			Err(err(f, stencil_i18n::tr!("ui.truncate", arg = arg, value = format!("{other:?}"))))
+		},
 	}
 }
 

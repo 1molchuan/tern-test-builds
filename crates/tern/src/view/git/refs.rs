@@ -472,7 +472,7 @@ fn wire_keys(app: &mut Tern, list: NodeId) {
 		});
 	app.ui
 		.on(list, EventKind::KeyDown, move |app: &mut Tern, ev: &mut Event| {
-			let Some(key) = ev.key.clone() else {
+			let Some(key) = ev.key else {
 				return;
 			};
 			if ev.mods.primary || ev.mods.secondary || ev.mods.alt {

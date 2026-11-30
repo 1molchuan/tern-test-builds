@@ -1300,6 +1300,7 @@ impl Tern {
 
 	/// [`Self::poll`] after feeding a pane bytes no poll sees (text and cursor
 	/// moves): re-syncs the screens unless the poll already rendered them.
+	#[cfg(native)]
 	pub(super) fn poll_and_render_screens(&mut self) {
 		if !self.poll_then(Sources::all(), Self::render_screens) {
 			self.render_screens();
@@ -1402,7 +1403,11 @@ impl Tern {
 	}
 
 	/// Drains shared cross-producer consumers and the common window tail.
-	fn poll_shared_and_tail(&mut self, sources: Sources) {
+	fn poll_shared_and_tail(
+		&mut self,
+		#[cfg_attr(not(desktop), expect(unused_variables, reason = "only desktop polls by source"))]
+		sources: Sources,
+	) {
 		// Shared checks consume state changed by any producer. Carly's agent
 		// traffic is source-gated above; her tool waits can depend on PTYs,
 		// browser scripts or files and must see every drain.
@@ -1987,12 +1992,11 @@ fn heading_in<A: 'static>(ui: &Ui<A>, root: NodeId, fragment: &str) -> Option<No
 		let Some(view) = ui.closest(h, ".md") else {
 			return false;
 		};
-		let at = match views.iter().position(|(v, _)| *v == view) {
-			Some(at) => at,
-			None => {
-				views.push((view, Slugger::default()));
-				views.len() - 1
-			},
+		let at = if let Some(at) = views.iter().position(|(v, _)| *v == view) {
+			at
+		} else {
+			views.push((view, Slugger::default()));
+			views.len() - 1
 		};
 		views[at].1.unique(&slug) == want
 	})

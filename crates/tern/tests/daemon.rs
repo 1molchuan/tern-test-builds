@@ -305,7 +305,7 @@ fn last_tick(text: &str) -> u32 {
 
 /// Stops whichever daemon serves the socket when dropped: the successor a
 /// daemon handing itself on starts is no child of the test.
-pub(super) struct StopsServing<'a>(pub(super) &'a Path);
+pub struct StopsServing<'a>(pub &'a Path);
 
 impl Drop for StopsServing<'_> {
 	fn drop(&mut self) {
@@ -317,7 +317,7 @@ impl Drop for StopsServing<'_> {
 
 /// The descriptors process `pid` holds above the standard three.
 #[cfg(target_os = "macos")]
-pub(super) fn descriptors_above_stdio(pid: u32) -> Vec<i32> {
+pub fn descriptors_above_stdio(pid: u32) -> Vec<i32> {
 	let entry = std::mem::size_of::<libc::proc_fdinfo>();
 	let mut fds: Vec<libc::proc_fdinfo> = Vec::with_capacity(256);
 	let room = libc::c_int::try_from(256 * entry).expect("room");

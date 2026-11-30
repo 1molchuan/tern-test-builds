@@ -1025,7 +1025,7 @@ fn a_window_waits_for_a_silent_daemon_before_running_programs_itself() {
 
 	let silent = Arc::new(AtomicBool::new(true));
 	let mut s = new();
-	let (quiet, dial) = (Arc::clone(&silent), socket.clone());
+	let (quiet, dial) = (Arc::clone(&silent), socket);
 	waiting(
 		&mut s,
 		move || {

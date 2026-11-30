@@ -48,7 +48,9 @@ use stencil_ui::{
 	css::{Keyword, Property},
 };
 
-use crate::{WebAddresses, WebDocument, WebLayer, WebNeeds, WebProfile, WebProxy, convert, screen, slot};
+use crate::{
+	WebAddresses, WebDocument, WebLayer, WebNeeds, WebProfile, WebProxy, convert, screen, slot,
+};
 
 /// How long a shown page keeps showing once something painting above it
 /// overlaps it, while its still is on the way (ms): past it, the page is
@@ -198,38 +200,38 @@ enum Cover {
 /// One slot's native web view.
 struct Live {
 	/// The element it fills.
-	node:     NodeId,
+	node:      NodeId,
 	/// The host's web view.
-	id:       WebViewId,
+	id:        WebViewId,
 	/// The store it keeps its data in (its slot's when it was made).
-	profile:  WebProfile,
+	profile:   WebProfile,
 	/// The proxy it loads through (its slot's when it was made).
-	proxy:    Option<WebProxy>,
+	proxy:     Option<WebProxy>,
 	/// What its addresses load as (its slot's when it was made).
-	route:    Option<WebAddresses>,
+	addresses: Option<WebAddresses>,
 	/// What its page needs of the engine (its slot's when it was made).
-	needs:    WebNeeds,
+	needs:     WebNeeds,
 	/// Whether it shows (as pushed).
-	shown:    bool,
+	shown:     bool,
 	/// Its look as pushed (meaningful once it showed).
-	look:     WebLook,
+	look:      WebLook,
 	/// Its look for the next push.
-	next:     WebLook,
+	next:      WebLook,
 	/// Whether it should show at the next push.
-	show:     bool,
+	show:      bool,
 	/// Frozen: kept where it was, invisible, taking no input (as pushed).
-	frozen:   bool,
+	frozen:    bool,
 	/// Frozen at the next push.
-	freeze:   bool,
+	freeze:    bool,
 	/// Its page shows as a still because it is transformed on a host that
 	/// cannot transform web views: when the next still is due (document
 	/// ms).
-	stand_in: Option<f64>,
+	stand_in:  Option<f64>,
 	/// Whether something painting above it covers it.
-	cover:    Cover,
+	cover:     Cover,
 	/// Its page shows in the document ([`Host::webview_in_scene`]): the
 	/// view only takes input.
-	in_scene: bool,
+	in_scene:  bool,
 }
 
 /// Whether every frame's geometry commit went out with that frame's
@@ -306,7 +308,7 @@ impl Views {
 			let kept = slot.is_some_and(|s| {
 				s.profile == live.profile
 					&& s.proxy == live.proxy
-					&& s.addresses == live.route
+					&& s.addresses == live.addresses
 					&& s.needs == live.needs
 			});
 			if !kept {
@@ -428,7 +430,7 @@ impl Views {
 						id,
 						profile: slot.profile.clone(),
 						proxy: slot.proxy.clone(),
-						route: slot.addresses.clone(),
+						addresses: slot.addresses.clone(),
 						needs: slot.needs,
 						shown: false,
 						next: look.clone(),
@@ -775,7 +777,7 @@ mod tests {
 			id: WebViewId(1),
 			profile: WebProfile::Default,
 			proxy: None,
-			route: None,
+			addresses: None,
 			needs: WebNeeds::Basic,
 			shown: true,
 			next: look.clone(),

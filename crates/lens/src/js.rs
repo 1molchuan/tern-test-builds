@@ -58,24 +58,28 @@ const EXTRA: [&str; 8] = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
 pub const FAMILY: Family = Family {
 	title_key: "families.javascript",
 	lenses: &[
-		Builtin { id: "js.tsc", name_key: "builtins.js_tsc_name", commands_key: "builtins.js_tsc_commands" },
 		Builtin {
-			id:       "js.lint",
+			id:           "js.tsc",
+			name_key:     "builtins.js_tsc_name",
+			commands_key: "builtins.js_tsc_commands",
+		},
+		Builtin {
+			id:           "js.lint",
 			name_key:     "builtins.js_lint_name",
 			commands_key: "builtins.js_lint_commands",
 		},
 		Builtin {
-			id:       "js.test",
+			id:           "js.test",
 			name_key:     "builtins.js_test_name",
 			commands_key: "builtins.js_test_commands",
 		},
 		Builtin {
-			id:       "js.install",
+			id:           "js.install",
 			name_key:     "builtins.js_install_name",
 			commands_key: "builtins.js_install_commands",
 		},
 		Builtin {
-			id:       "js.pkg",
+			id:           "js.pkg",
 			name_key:     "builtins.js_pkg_name",
 			commands_key: "builtins.js_pkg_commands",
 		},
@@ -627,7 +631,10 @@ fn by_file(diags: &[Diag], cwd: Option<&Path>) -> Vec<Node> {
 				Some(p) => vec![build::path(p, cwd)],
 				None => vec![span(stencil_i18n::tr!("js.general"), "strong")],
 			};
-			head.push(span(format!("  {}", stencil_i18n::tr!("counts.problems", count = group.len())), "muted"));
+			head.push(span(
+				format!("  {}", stencil_i18n::tr!("counts.problems", count = group.len())),
+				"muted",
+			));
 			let card = |d: &&Diag| {
 				if path.is_some() {
 					build::file_diagnostic(d, cwd)
@@ -1529,7 +1536,9 @@ fn bun_summary(t: &str, r: &mut Install) -> bool {
 			}
 			r.facts.push((label, n.to_owned()));
 		},
-		_ => r.facts.push((stencil_i18n::tr!("js.status").into_owned(), body.to_owned())),
+		_ => r
+			.facts
+			.push((stencil_i18n::tr!("js.status").into_owned(), body.to_owned())),
 	}
 	true
 }
@@ -1618,12 +1627,16 @@ fn read_install(lines: &[OutputLine]) -> Install {
 			continue;
 		}
 		if let Some(rest) = t.strip_prefix("Packages: ") {
-			r.facts.push((stencil_i18n::tr!("js.packages").into_owned(), rest.to_owned()));
+			r.facts
+				.push((stencil_i18n::tr!("js.packages").into_owned(), rest.to_owned()));
 			continue;
 		}
 		if t.starts_with("Already up to date") || (t.starts_with("up to date") && !t.contains(" in "))
 		{
-			r.facts.push((stencil_i18n::tr!("js.status").into_owned(), stencil_i18n::tr!("js.up_to_date").into_owned()));
+			r.facts.push((
+				stencil_i18n::tr!("js.status").into_owned(),
+				stencil_i18n::tr!("js.up_to_date").into_owned(),
+			));
 			continue;
 		}
 		if let Some(rest) = t
@@ -1706,7 +1719,10 @@ fn install(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Nod
 		.map(|(k, v)| (vec![span(k.clone(), "muted")], vec![span(v.clone(), "num")]))
 		.collect();
 	if let Some(took) = &r.took {
-		facts.push((vec![span(stencil_i18n::tr!("js.took"), "muted")], vec![span(took.clone(), "num")]));
+		facts.push((vec![span(stencil_i18n::tr!("js.took"), "muted")], vec![span(
+			took.clone(),
+			"num",
+		)]));
 	}
 	if !facts.is_empty() {
 		out.push(build::kv(facts));
@@ -1729,10 +1745,14 @@ fn install(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Nod
 			.collect()
 	};
 	if !r.errors.is_empty() {
-		let head = vec![span(stencil_i18n::tr!("counts.errors", count = r.errors.len()), "strong error")];
+		let head =
+			vec![span(stencil_i18n::tr!("counts.errors", count = r.errors.len()), "strong error")];
 		out.push(build::section(head, capped_list(notes(&r.errors, "error"))).tone("error"));
 	}
-	for (pkgs, added, word) in [(&r.added, true, stencil_i18n::tr!("js.added")), (&r.removed, false, stencil_i18n::tr!("js.removed"))] {
+	for (pkgs, added, word) in [
+		(&r.added, true, stencil_i18n::tr!("js.added")),
+		(&r.removed, false, stencil_i18n::tr!("js.removed")),
+	] {
 		if !pkgs.is_empty() {
 			let head = vec![span(word, "strong"), span(format!("  {}", pkgs.len()), "muted")];
 			out.push(build::section(
@@ -1742,7 +1762,10 @@ fn install(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Nod
 		}
 	}
 	if !r.warnings.is_empty() {
-		let head = vec![span(stencil_i18n::tr!("counts.warnings", count = r.warnings.len()), "strong warning")];
+		let head = vec![span(
+			stencil_i18n::tr!("counts.warnings", count = r.warnings.len()),
+			"strong warning",
+		)];
 		let many = r.warnings.len() > 5;
 		out.push(
 			build::section(head, capped_list(notes(&r.warnings, "warning")))
@@ -2063,7 +2086,10 @@ fn explain(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Nod
 		} else {
 			let spans = match t.split_once(" from ") {
 				Some((spec, "the root project")) => {
-					vec![span(stencil_i18n::tr!("js.root_project"), ""), span(stencil_i18n::tr!("js.requires", spec = spec), "muted")]
+					vec![
+						span(stencil_i18n::tr!("js.root_project"), ""),
+						span(stencil_i18n::tr!("js.requires", spec = spec), "muted"),
+					]
 				},
 				Some((spec, from)) => {
 					let mut spans = dep_label(from);

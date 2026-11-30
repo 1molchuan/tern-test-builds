@@ -91,7 +91,13 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 	ui.toggle_class(slot.name, "none", r.name.is_empty());
 	ui.set_text(slot.name, if r.name.is_empty() { "" } else { &r.name });
 	ui.set_text(slot.state, &r.states);
-	ui.set_attr(node, "aria-label", stencil_i18n::tr!("inspect.a11y.row_label", role = &r.role, name = &r.name).trim().to_owned());
+	ui.set_attr(
+		node,
+		"aria-label",
+		stencil_i18n::tr!("inspect.a11y.row_label", role = &r.role, name = &r.name)
+			.trim()
+			.to_owned(),
+	);
 	slot.shown = Some((r.clone(), sel));
 }
 
@@ -373,10 +379,7 @@ fn render_pane(ui: &mut Ui<Front>, pane: NodeId, detail: Option<&Detail>) {
 	if !d.exposed {
 		let note = ui.create(Tag::Div);
 		ui.add_class(note, "dt-ax-note");
-		ui.append_text(
-			note,
-			&stencil_i18n::tr!("inspect.a11y.not_exposed"),
-		);
+		ui.append_text(note, &stencil_i18n::tr!("inspect.a11y.not_exposed"));
 		ui.append(props, note);
 		return;
 	}
@@ -420,7 +423,12 @@ fn render_pane(ui: &mut Ui<Front>, pane: NodeId, detail: Option<&Detail>) {
 	};
 	prop(ui, &stencil_i18n::tr!("inspect.a11y.actions"), &actions, d.actions.is_empty());
 	if let Some(b) = d.bounds {
-		prop(ui, &stencil_i18n::tr!("inspect.a11y.bounds"), &format!("{:.0}, {:.0}  {:.0} × {:.0}", b.x, b.y, b.w, b.h), false);
+		prop(
+			ui,
+			&stencil_i18n::tr!("inspect.a11y.bounds"),
+			&format!("{:.0}, {:.0}  {:.0} × {:.0}", b.x, b.y, b.w, b.h),
+			false,
+		);
 	}
 }
 

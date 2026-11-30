@@ -1625,7 +1625,7 @@ fn crumbs(ui: &mut Ui<Tern>, view: &ProfilerView, focus: u32) {
 	} else {
 		tr!("widgets.profiler.esc_zooms_out_0_shows_everything")
 	};
-	ui!(ui, view.crumbs => <span class="fl-hint">{hint.to_owned()}</span>);
+	ui!(ui, view.crumbs => <span class="fl-hint">{hint.clone()}</span>);
 }
 
 /// The selected box's details: its function, binary and shares.

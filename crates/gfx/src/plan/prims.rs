@@ -100,7 +100,7 @@ impl Canvas {
 						Some(stroke),
 						placed(transform),
 						p,
-					)
+					);
 				});
 			},
 			Cmd::FillShape { shape, paint } => {
@@ -116,12 +116,12 @@ impl Canvas {
 						Some(effects.range()),
 						p,
 						self.damage.hashes.cmd[at],
-					)
+					);
 				});
 			},
 			Cmd::Fill { rect, radii, paint } => {
 				paint.with(scene, |p| {
-					self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::ZERO)
+					self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::ZERO);
 				});
 			},
 			Cmd::Border { rect, radii, style } => {
@@ -131,7 +131,7 @@ impl Canvas {
 			Cmd::Ring { rect, radii, width, paint } => {
 				if *width > 0.0 {
 					paint.with(scene, |p| {
-						self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::splat(*width))
+						self.rrect(scale, surf, moved(rect), radii.get(scene), p, Insets::splat(*width));
 					});
 				}
 			},
@@ -140,7 +140,7 @@ impl Canvas {
 			},
 			Cmd::Glyphs { range, paint } => {
 				paint.with(scene, |p| {
-					self.glyph_run(cx, sh, surf, range.range(), None, p, self.damage.hashes.cmd[at])
+					self.glyph_run(cx, sh, surf, range.range(), None, p, self.damage.hashes.cmd[at]);
 				});
 			},
 			Cmd::Image { rect, radii, image, opacity, sampling } => {

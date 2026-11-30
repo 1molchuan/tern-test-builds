@@ -411,7 +411,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			"--listen" => {
 				out.listen = Some(value()?.parse().map_err(|e| {
 					stencil_i18n::tr!("daemon.remote_serve.listen", e = stencil_i18n::Arg::display(&e),)
-				})?)
+				})?);
 			},
 			"--access" => out.access = Some(PathBuf::from(value()?)),
 			"--authorized-keys" => out.authorized_keys = Some(PathBuf::from(value()?)),

@@ -96,7 +96,11 @@ fn reach(size: Size, display: [u32; 2], k: f32, center: Vec2) -> Vec2 {
 	let (dw, dh) = dims(display);
 	let axis = |c: f32, d: f32, view: f32| {
 		let half = view / 2.0 / k;
-		if d * k <= view { d / 2.0 } else { c.clamp(half, d - half) }
+		if d * k <= view {
+			d / 2.0
+		} else {
+			c.clamp(half, d - half)
+		}
 	};
 	Vec2::new(axis(center.x, dw, size.w), axis(center.y, dh, size.h))
 }
@@ -122,7 +126,7 @@ pub fn placement(
 	if zoom == Zoom::Fit {
 		return Rect::new((size.w - w) / 2.0, (size.h - h) / 2.0, w, h);
 	}
-	let c = reach(size, display, k, center.unwrap_or(Vec2::new(dw / 2.0, dh / 2.0)));
+	let c = reach(size, display, k, center.unwrap_or_else(|| Vec2::new(dw / 2.0, dh / 2.0)));
 	Rect::new(size.w / 2.0 - c.x * k, size.h / 2.0 - c.y * k, w, h)
 }
 
@@ -165,7 +169,7 @@ pub fn pan(
 		return center;
 	}
 	let (dw, dh) = dims(display);
-	let c = center.unwrap_or(Vec2::new(dw / 2.0, dh / 2.0));
+	let c = center.unwrap_or_else(|| Vec2::new(dw / 2.0, dh / 2.0));
 	Some(reach(size, display, k, c + by / k))
 }
 

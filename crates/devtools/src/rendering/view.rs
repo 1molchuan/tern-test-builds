@@ -61,9 +61,13 @@ impl Feature {
 	fn choices(self) -> [std::borrow::Cow<'static, str>; 2] {
 		match self {
 			Self::ColorScheme => [tr!("rendering.choice_dark"), tr!("rendering.choice_light")],
-			Self::ReducedMotion => [tr!("rendering.choice_reduce"), tr!("rendering.choice_no_preference")],
+			Self::ReducedMotion => {
+				[tr!("rendering.choice_reduce"), tr!("rendering.choice_no_preference")]
+			},
 			#[cfg(feature = "reduce-transparency")]
-			Self::ReducedTransparency => [tr!("rendering.choice_reduce"), tr!("rendering.choice_no_preference")],
+			Self::ReducedTransparency => {
+				[tr!("rendering.choice_reduce"), tr!("rendering.choice_no_preference")]
+			},
 			Self::Contrast => [tr!("rendering.choice_more"), tr!("rendering.choice_no_preference")],
 			Self::Differentiate => [tr!("rendering.choice_on"), tr!("rendering.choice_off")],
 			Self::Focused => [tr!("rendering.choice_focused"), tr!("rendering.choice_unfocused")],

@@ -488,13 +488,11 @@ impl Document {
 					})
 				})
 		};
-		let mut found = false;
-		if let Some((holder, inline)) = inline_layout(self, target) {
-			if !usable(holder, inline) {
-				return false;
-			}
-			found = true;
-		}
+		let mut found = match inline_layout(self, target) {
+			Some((holder, inline)) if !usable(holder, inline) => return false,
+			Some(_) => true,
+			None => false,
+		};
 		let mut stack = smallvec::SmallVec::<[NodeId; 16]>::new();
 		stack.push(target);
 		while let Some(id) = stack.pop() {

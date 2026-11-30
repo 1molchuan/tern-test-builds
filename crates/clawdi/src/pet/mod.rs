@@ -71,9 +71,11 @@ const HEADLESS_SEED: u64 = 0x00c1_a7d1;
 /// It moves only when the pet moves it (read back while that settles) or the
 /// displays change (read at once), so this catches only moves by others; a
 /// read costs an AppKit screen query on macOS, too much for every frame.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 const FRAME_REFRESH_MS: f64 = 500.0;
 /// After the pet moves its window, every sync reads the frame back for this
 /// long, ms: a window manager may apply the move a few frames late.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 const FRAME_SETTLE_MS: f64 = 250.0;
 
 /// The pet window's options.
@@ -147,6 +149,7 @@ pub struct Pet {
 	pending_frame:      Option<DRect>,
 	/// Document ms until which every sync reads the window frame back (a
 	/// move settling).
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	frame_settle_until: f64,
 	/// Document ms of the next periodic window frame read.
 	frame_due:          f64,
@@ -248,6 +251,7 @@ impl Pet {
 			work_area: place::FALLBACK_WORK_AREA,
 			primary_height: place::FALLBACK_WORK_AREA.h,
 			pending_frame: None,
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			frame_settle_until: f64::NEG_INFINITY,
 			frame_due: f64::NEG_INFINITY,
 			restore_frame: None,

@@ -249,6 +249,13 @@ pub struct Hl {
 impl Hl {
 	/// Starts highlighting `streams` with `grammar`: each stream is a list
 	/// of runs, parsed from scratch at every run boundary (diff hunks).
+	#[cfg_attr(
+		wasm,
+		expect(
+			clippy::default_constructed_unit_structs,
+			reason = "only the browser's plain checkpoints are a unit struct"
+		)
+	)]
 	pub fn start(grammar: Grammar, streams: [Vec<Vec<String>>; 2]) -> Self {
 		let job = Job::start(grammar, Wake::Noop);
 		let mut total = [0; 2];
@@ -276,6 +283,13 @@ impl Hl {
 	/// Starts highlighting shared source rows, the first `lead` of them; the
 	/// rest waits until the rows drawn come within half of `lead` of them
 	/// ([`Self::reach`]).
+	#[cfg_attr(
+		wasm,
+		expect(
+			clippy::default_constructed_unit_structs,
+			reason = "only the browser's plain checkpoints are a unit struct"
+		)
+	)]
 	pub fn source(
 		grammar: Grammar,
 		source: Arc<str>,
@@ -2148,9 +2162,11 @@ mod tests {
 	fn an_edit_before_a_poll_relexes_the_lines_that_never_landed() {
 		let mut ui = Ui::<()>::new();
 		let mut s = CodeState::default();
-		let text = (0..40)
-			.map(|i| format!("let v{i} = {i};\n"))
-			.collect::<String>();
+		use std::fmt::Write as _;
+		let text = (0..40).fold(String::new(), |mut t, i| {
+			let _ = writeln!(t, "let v{i} = {i};");
+			t
+		});
 		s.set_text(&text);
 		let g = Grammar::Name(String::from("rust"));
 		s.hl = Some(Hl::source(g.clone(), Arc::clone(&s.text), s.drawn_ranges(), FIRST_LINES));

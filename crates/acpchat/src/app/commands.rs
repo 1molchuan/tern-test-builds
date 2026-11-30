@@ -99,9 +99,10 @@ impl App {
 			"mode" => self.apply_mode(arg),
 			"config" => {
 				if self.transcript.session.config.is_empty() {
-					self
-						.transcript
-						.notice(Tone::Info, stencil_i18n::tr!("app_commands.has_no_settings_to_change", agent = self.name()));
+					self.transcript.notice(
+						Tone::Info,
+						stencil_i18n::tr!("app_commands.has_no_settings_to_change", agent = self.name()),
+					);
 				} else {
 					self
 						.overlays
@@ -125,9 +126,10 @@ impl App {
 				self.new_session();
 			},
 			"sessions" => {
-				self
-					.transcript
-					.notice(Tone::Info, stencil_i18n::tr!("app_commands.can_t_list_sessions", agent = self.name()));
+				self.transcript.notice(
+					Tone::Info,
+					stencil_i18n::tr!("app_commands.can_t_list_sessions", agent = self.name()),
+				);
 			},
 			"fork" => self.fork(None),
 			"log" => {
@@ -147,25 +149,32 @@ impl App {
 				Some(text) => {
 					let bytes = osc::copy(&text);
 					ui.raw(&bytes);
-					self
-						.transcript
-						.notice(Tone::Success, stencil_i18n::tr!("app_commands.copied_the_last_answer").into_owned());
+					self.transcript.notice(
+						Tone::Success,
+						stencil_i18n::tr!("app_commands.copied_the_last_answer").into_owned(),
+					);
 				},
 				None => {
-					self.transcript.notice(Tone::Info, stencil_i18n::tr!("app_commands.nothing_to_copy_yet").into_owned());
+					self.transcript.notice(
+						Tone::Info,
+						stencil_i18n::tr!("app_commands.nothing_to_copy_yet").into_owned(),
+					);
 				},
 			},
 			"agents" => self.open_roster(),
 			"logout" if self.agent.can_logout() => {
-				let note = (self.launch.agent.id == CLAUDE)
-					.then(|| stencil_i18n::tr!("app_commands.this_also_signs_you_out_of_the_claude_command_line").into_owned());
+				let note = (self.launch.agent.id == CLAUDE).then(|| {
+					stencil_i18n::tr!("app_commands.this_also_signs_you_out_of_the_claude_command_line")
+						.into_owned()
+				});
 				let sheet = SignOut::new(self.name(), note);
 				self.overlays.open(sheet);
 			},
 			"logout" => {
-				self
-					.transcript
-					.notice(Tone::Info, stencil_i18n::tr!("app_commands.can_t_sign_out", agent = self.name()));
+				self.transcript.notice(
+					Tone::Info,
+					stencil_i18n::tr!("app_commands.can_t_sign_out", agent = self.name()),
+				);
 			},
 			"help" => {
 				let theirs = self.agent_commands();
@@ -251,7 +260,10 @@ impl App {
 			.join(log_name(&self.launch.agent.id, Timestamp::now()));
 		match write_log(&path, &text) {
 			Ok(()) => {
-				let text = stencil_i18n::tr!("app_commands.saved_the_log_to", path = path.display().to_string());
+				let text = stencil_i18n::tr!(
+					"app_commands.saved_the_log_to",
+					path = path.display().to_string()
+				);
 				match stencil_os::path::file_url(&path) {
 					Some(url) => self.transcript.notice_link(Tone::Success, text, url),
 					None => self.transcript.notice(Tone::Success, text),
@@ -259,9 +271,14 @@ impl App {
 			},
 			Err(err) => {
 				tracing::warn!(%err, path = %path.display(), "exporting the ACP log failed");
-				self
-					.transcript
-					.notice(Tone::Error, stencil_i18n::tr!("app_commands.couldn_t_save_the_log_to", path = path.display().to_string(), error = err.to_string()));
+				self.transcript.notice(
+					Tone::Error,
+					stencil_i18n::tr!(
+						"app_commands.couldn_t_save_the_log_to",
+						path = path.display().to_string(),
+						error = err.to_string()
+					),
+				);
 			},
 		}
 	}
@@ -300,9 +317,10 @@ impl App {
 		match picker {
 			Some(picker) => self.overlays.open(picker),
 			None => {
-				self
-					.transcript
-					.notice(Tone::Info, stencil_i18n::tr!("app_commands.offers_no_model_choice", agent = self.name()));
+				self.transcript.notice(
+					Tone::Info,
+					stencil_i18n::tr!("app_commands.offers_no_model_choice", agent = self.name()),
+				);
 			},
 		}
 	}
@@ -326,9 +344,10 @@ impl App {
 		{
 			Some(picker) => self.overlays.open(picker),
 			None => {
-				self
-					.transcript
-					.notice(Tone::Info, stencil_i18n::tr!("app_commands.has_no_modes", agent = self.name()));
+				self.transcript.notice(
+					Tone::Info,
+					stencil_i18n::tr!("app_commands.has_no_modes", agent = self.name()),
+				);
 			},
 		}
 	}
@@ -363,7 +382,10 @@ impl App {
 
 /// The mode after `current` among `modes` (non-empty), wrapping; the first
 /// when `current` isn't one of them.
-pub(super) fn next_mode(modes: &acp::SessionModeState, current: Option<&str>) -> acp::SessionModeId {
+pub(super) fn next_mode(
+	modes: &acp::SessionModeState,
+	current: Option<&str>,
+) -> acp::SessionModeId {
 	let list = &modes.available_modes;
 	let at = list.iter().position(|m| Some(&*m.id.0) == current);
 	let next = at.map_or_default(|i| (i + 1) % list.len());

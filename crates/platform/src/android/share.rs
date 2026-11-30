@@ -65,6 +65,10 @@ impl Shares {
 
 	/// The next share sheet closed: the package of the target picked in it
 	/// (`None`: canceled).
+	#[expect(
+		clippy::option_option,
+		reason = "a queue of answers, each a package or a cancel: the outer `None` is an empty queue"
+	)]
 	pub fn next(&self) -> Option<Option<String>> {
 		self.receiver.try_recv().ok()
 	}
@@ -117,7 +121,7 @@ pub(super) fn share(activity: &AndroidApp, data: &ShareData) {
 
 /// Called only by StencilActivity.nativeShared on the UI thread: a share
 /// sheet closed, `target` the package picked in it (null: canceled).
-/// EnvUnowned catches Rust panics before they could unwind through the JVM.
+/// `EnvUnowned` catches Rust panics before they could unwind through the JVM.
 extern "system" fn native_shared<'local>(
 	mut env: EnvUnowned<'local>,
 	_class: JClass<'local>,

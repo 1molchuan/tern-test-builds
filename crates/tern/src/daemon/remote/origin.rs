@@ -6,25 +6,24 @@
 //! The link runs an HTTP server on this machine's loopback for each
 //! (`127.0.0.1`, [`Origin`]); the web view loads that instead, on every
 //! platform (iOS and Android, whose web views take no proxy, too):
-//! - **Files**: `file:///dir/page.html` loads as
-//!   `http://127.0.0.1:P/<grant>/page.html`, the grant a random token standing
-//!   for the page's folder on the host. The server reads what the page asks
-//!   for there through the host's file hub, as file blocks read files
-//!   ([`FileAsk`]: the window fetches it), with a media type by extension;
-//!   pages beside it, their styles, scripts, ES modules and images resolve
-//!   by relative address under the same grant. Nothing outside the folder
-//!   (and its subfolders) is served: `..` cannot climb out of it, and a
-//!   grant no address of the app's named is refused.
-//! - **`localhost`**: `http://localhost:N/x` (or `127.0.0.1`, `[::1]`) loads
-//!   as `http://127.0.0.1:Q/x`, a listener of its own for each host port,
-//!   whose connections go over the link to the host's `localhost:N`
-//!   ([`super::tunnel`], as the host's access policy forwards), byte for
-//!   byte, so WebSockets and streamed responses work. Only connections from
-//!   a page the app loaded get through: the address the web view loads first
-//!   passes the link's secret ([`GATE`]), answered with a cookie holding it
-//!   and a redirect to the page; a connection whose first request carries
-//!   neither is refused, so another program or user on this machine cannot
-//!   reach the host's `localhost` through it.
+//! - **Files**: `file:///dir/page.html` loads as `http://127.0.0.1:P/<grant>/page.html`,
+//!   the grant a random token standing for the page's folder on the host. The
+//!   server reads what the page asks for there through the host's file hub, as
+//!   file blocks read files ([`FileAsk`]: the window fetches it), with a media
+//!   type by extension; pages beside it, their styles, scripts, ES modules and
+//!   images resolve by relative address under the same grant. Nothing outside
+//!   the folder (and its subfolders) is served: `..` cannot climb out of it,
+//!   and a grant no address of the app's named is refused.
+//! - **`localhost`**: `http://localhost:N/x` (or `127.0.0.1`, `[::1]`) loads as
+//!   `http://127.0.0.1:Q/x`, a listener of its own for each host port, whose
+//!   connections go over the link to the host's `localhost:N`
+//!   ([`super::tunnel`], as the host's access policy forwards), byte for byte,
+//!   so WebSocket traffic and streamed responses work. Only connections from a
+//!   page the app loaded get through: the address the web view loads first
+//!   passes the link's secret ([`GATE`]), answered with a cookie holding it and
+//!   a redirect to the page; a connection whose first request carries neither
+//!   is refused, so another program or user on this machine cannot reach the
+//!   host's `localhost` through it.
 //!
 //! The web view reports the loopback addresses; the route maps them back
 //! ([`WebRoute::shown`]), so the address bar, history and the session keep
@@ -121,7 +120,11 @@ impl Origins {
 			};
 			[route(true), route(false)]
 		});
-		if forward { with.clone() } else { without.clone() }
+		if forward {
+			with.clone()
+		} else {
+			without.clone()
+		}
 	}
 
 	/// The server, if started.
@@ -131,9 +134,9 @@ impl Origins {
 
 	/// The files pages asked for since the last call.
 	pub(super) fn asks(&self) -> Vec<FileAsk> {
-		self.started()
-			.map(|origin| origin.taken.try_iter().collect())
-			.unwrap_or_default()
+		self
+			.started()
+			.map_or_else(Vec::new, |origin| origin.taken.try_iter().collect())
 	}
 }
 
@@ -272,7 +275,11 @@ impl Origin {
 			let (token, tail) = rest.split_once('/').unwrap_or((rest, ""));
 			let grants = self.grants.lock();
 			let grant = grants.iter().find(|g| g.token == token)?;
-			let lead = if grant.root.starts_with('/') { "file://" } else { "file:///" };
+			let lead = if grant.root.starts_with('/') {
+				"file://"
+			} else {
+				"file:///"
+			};
 			return Some(format!("{lead}{}{tail}", encode_path(&grant.root)));
 		}
 		let forwards = self.forwards.lock();
@@ -281,9 +288,21 @@ impl Origin {
 			.strip_prefix(GATE)
 			.and_then(|gated| gated.strip_prefix(self.secret.as_str()))
 			.unwrap_or(rest);
-		let name = if f.name.contains(':') { format!("[{}]", f.name) } else { f.name.clone() };
-		let port = if f.port == 80 { String::new() } else { format!(":{}", f.port) };
-		let rest = if rest.starts_with('/') { rest.to_owned() } else { format!("/{rest}") };
+		let name = if f.name.contains(':') {
+			format!("[{}]", f.name)
+		} else {
+			f.name.clone()
+		};
+		let port = if f.port == 80 {
+			String::new()
+		} else {
+			format!(":{}", f.port)
+		};
+		let rest = if rest.starts_with('/') {
+			rest.to_owned()
+		} else {
+			format!("/{rest}")
+		};
 		Some(format!("http://{name}{port}{rest}"))
 	}
 
@@ -368,7 +387,8 @@ fn token_matches(given: &str, token: &str) -> bool {
 
 /// `text` after `prefix`, matched without regard to ASCII case.
 fn strip_ascii_prefix<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
-	text.get(..prefix.len())
+	text
+		.get(..prefix.len())
 		.filter(|head| head.eq_ignore_ascii_case(prefix))
 		.map(|_| &text[prefix.len()..])
 }
@@ -422,7 +442,11 @@ fn loopback_target(url: &str) -> Option<(String, u16, String)> {
 		Some(port) => port.parse().ok().filter(|&p| p != 0)?,
 		None => 80,
 	};
-	let path = if path.starts_with('/') { path.to_owned() } else { format!("/{path}") };
+	let path = if path.starts_with('/') {
+		path.to_owned()
+	} else {
+		format!("/{path}")
+	};
 	Some((name, port, path))
 }
 
@@ -475,7 +499,7 @@ impl Status {
 	}
 
 	/// The status of a file the hub could not read.
-	fn of(error: &wire::Error) -> Self {
+	const fn of(error: &wire::Error) -> Self {
 		match error {
 			wire::Error::NotFound | wire::Error::Directory | wire::Error::NotFile => Self::NotFound,
 			wire::Error::Denied => Self::Forbidden,
@@ -524,9 +548,9 @@ impl Asked {
 			_ => ("200 OK", size, String::new()),
 		};
 		Ok(format!(
-			"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {len}\r\n{range}Accept-Ranges: \
-			 bytes\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: \
-			 close\r\n\r\n"
+			"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: \
+			 {len}\r\n{range}Accept-Ranges: bytes\r\nCache-Control: \
+			 no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
 		))
 	}
 }
@@ -796,7 +820,9 @@ async fn serve_forward(mut client: TcpStream, origin: Arc<Origin>, name: String,
 		},
 		Gate::Refuse => {
 			tracing::debug!(port, "forwarded connection without the secret refused");
-			let _ = client.write_all(Status::Forbidden.response().as_bytes()).await;
+			let _ = client
+				.write_all(Status::Forbidden.response().as_bytes())
+				.await;
 			return;
 		},
 	}

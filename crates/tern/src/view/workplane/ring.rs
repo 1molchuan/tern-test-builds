@@ -923,6 +923,7 @@ fn chip(app: &mut Tern, id: u64) {
 }
 
 /// How many subagent cards Workplane `id`'s rings show.
+#[cfg(native)]
 pub(super) fn cards(app: &Tern, id: u64) -> usize {
 	app.stage
 		.workplane(id)

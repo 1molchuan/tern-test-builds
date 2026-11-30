@@ -53,13 +53,13 @@
 //! visually). A left-to-right paragraph without right-to-left characters
 //! takes the plain left-to-right path.
 
-mod i18n;
 mod backend;
 mod bidi;
 mod breaks;
 mod fonts;
 #[cfg(feature = "gfx")]
 mod gfx;
+mod i18n;
 mod layout;
 mod raster;
 mod registrations;

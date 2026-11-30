@@ -296,12 +296,13 @@ fn ask_restart(app: &mut Tern, keeps_programs: bool) {
 /// Restart does it ([`Programs::MayEnd`]).
 fn ask_ending(app: &mut Tern, kept: Option<&str>) {
 	let ends = tr!("stage.daemon.restarts_shells");
-	let detail = match kept {
-		Some(why) => format!(
+	let detail = if let Some(why) = kept {
+		format!(
 			"It couldn't switch to this build and keep them ({why}), so it kept running as it was. \
 			 {ends}"
-		),
-		None => tr!("stage.daemon.it_can_t_switch_to_this_build", ENDS = ends,),
+		)
+	} else {
+		tr!("stage.daemon.it_can_t_switch_to_this_build", ENDS = ends,)
 	};
 	let question = MessageBox {
 		kind:     MessageKind::Warning,

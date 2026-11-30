@@ -198,7 +198,7 @@ pub struct Quiet {
 #[derive(Debug, thiserror::Error)]
 pub enum UsageError {
 	/// It is not JSON.
-	#[error("{}", (|detail: &serde_json::Error| stencil_i18n::tr!("cli.usage.error_json", detail = stencil_i18n::Arg::display(detail)))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.usage.error_json", detail = stencil_i18n::Arg::display(_0)))]
 	Json(#[from] serde_json::Error),
 	/// It is JSON but not an object.
 	#[error("{}", stencil_i18n::tr!("cli.usage.error_not_object"))]
@@ -903,12 +903,13 @@ mod fetcher {
 			.stderr(Stdio::piped());
 		let mut child = command.spawn().map_err(|error| {
 			tracing::warn!(%error, ?args, "cannot start omp");
-			match error.kind() {
-				ErrorKind::NotFound => String::from(NOT_INSTALLED),
-				_ => stencil_i18n::tr!(
+			if error.kind() == ErrorKind::NotFound {
+				String::from(NOT_INSTALLED)
+			} else {
+				stencil_i18n::tr!(
 					"cli.usage.can_t_run_omp_2",
 					error = stencil_i18n::Arg::display(&error),
-				),
+				)
 			}
 		})?;
 		// Read while it runs: a report outgrows the pipe's buffer.
@@ -1066,6 +1067,7 @@ mod tests {
 		]
 	}"#;
 
+	#[expect(clippy::unnecessary_wraps, reason = "compared with `Option` fields, beside `None`s")]
 	fn at(hours: i64) -> Option<Timestamp> {
 		Some(Timestamp::from_millisecond(NOW + hours * HOUR).expect("a valid time"))
 	}

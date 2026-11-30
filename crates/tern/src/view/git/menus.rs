@@ -236,7 +236,7 @@ pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>,
 	if !here {
 		let (o, f) = (origin.clone(), full.clone());
 		items.push(item(&tr!("git.menus.checkout"), Icon::Check, move |app| {
-			run(app, &o, Op::Checkout(f.clone()))
+			run(app, &o, Op::Checkout(f.clone()));
 		}));
 		let (o, f) = (origin.clone(), full.clone());
 		items.push(
@@ -573,9 +573,7 @@ pub fn file(app: &mut Tern, origin: &Origin, path: &str, scope: FileScope, x: f3
 							"git.menus.discard_changes_to_value",
 							value = super::fmt::split_path(&p).1
 						),
-						body:   String::from(
-							tr!("git.menus.the_file_returns_to_its_staged").into_owned(),
-						),
+						body:   tr!("git.menus.the_file_returns_to_its_staged").into_owned(),
 						action: tr!("git.menus.discard").into_owned(),
 						danger: true,
 						op:     Op::Discard(vec![p.clone()]),

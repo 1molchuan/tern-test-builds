@@ -44,18 +44,38 @@ type View = fn(&[OutputLine], Option<i32>, &Ctx) -> Option<Node>;
 pub const FAMILY: Family = Family {
 	title_key: "families.git",
 	lenses: &[
-		Builtin { id: "git.status", name_key: "builtins.git_status_name", commands_key: "builtins.git_status_commands" },
-		Builtin { id: "git.diff", name_key: "builtins.git_diff_name", commands_key: "builtins.git_diff_commands" },
-		Builtin { id: "git.branch", name_key: "builtins.git_branch_name", commands_key: "builtins.git_branch_commands" },
-		Builtin { id: "git.tag", name_key: "builtins.git_tag_name", commands_key: "builtins.git_tag_commands" },
-		Builtin { id: "git.remote", name_key: "builtins.git_remote_name", commands_key: "builtins.git_remote_commands" },
 		Builtin {
-			id:       "git.transfer",
+			id:           "git.status",
+			name_key:     "builtins.git_status_name",
+			commands_key: "builtins.git_status_commands",
+		},
+		Builtin {
+			id:           "git.diff",
+			name_key:     "builtins.git_diff_name",
+			commands_key: "builtins.git_diff_commands",
+		},
+		Builtin {
+			id:           "git.branch",
+			name_key:     "builtins.git_branch_name",
+			commands_key: "builtins.git_branch_commands",
+		},
+		Builtin {
+			id:           "git.tag",
+			name_key:     "builtins.git_tag_name",
+			commands_key: "builtins.git_tag_commands",
+		},
+		Builtin {
+			id:           "git.remote",
+			name_key:     "builtins.git_remote_name",
+			commands_key: "builtins.git_remote_commands",
+		},
+		Builtin {
+			id:           "git.transfer",
 			name_key:     "builtins.git_transfer_name",
 			commands_key: "builtins.git_transfer_commands",
 		},
 		Builtin {
-			id:       "git.files",
+			id:           "git.files",
 			name_key:     "builtins.git_files_name",
 			commands_key: "builtins.git_files_commands",
 		},
@@ -652,12 +672,17 @@ fn status_view(s: &Status, cwd: Option<&Path>) -> Node {
 				..Item::default()
 			})
 			.collect();
-		let head =
-			vec![build::span(stencil_i18n::tr!(title_key), "strong"), build::span(format!(" {}", entries.len()), "muted")];
+		let head = vec![
+			build::span(stencil_i18n::tr!(title_key), "strong"),
+			build::span(format!(" {}", entries.len()), "muted"),
+		];
 		c.push(build::section(head, capped(items)).key(*key).tone(tone));
 	}
 	if s.clean {
-		c.push(build::text(vec![build::span(stencil_i18n::tr!("git_tree.nothing_to_commit_working_tree_clean"), "success")]));
+		c.push(build::text(vec![build::span(
+			stencil_i18n::tr!("git_tree.nothing_to_commit_working_tree_clean"),
+			"success",
+		)]));
 	}
 	build::col(c)
 }
@@ -1066,7 +1091,9 @@ fn branch_item(marker: &str, t: &str) -> Item {
 		..Item::default()
 	};
 	if marker == "+ " {
-		item.detail.push(build::span(stencil_i18n::tr!("git_tree.worktree"), "info"));
+		item
+			.detail
+			.push(build::span(stencil_i18n::tr!("git_tree.worktree"), "info"));
 	}
 	if let Some(target) = rest.strip_prefix("-> ") {
 		item
@@ -1109,7 +1136,9 @@ fn branch_item(marker: &str, t: &str) -> Item {
 				.push(build::span(format!(" ↓{}", head.behind), "warning"));
 		}
 		if head.gone {
-			item.value.push(build::span(stencil_i18n::tr!("git_tree.gone"), "error"));
+			item
+				.value
+				.push(build::span(stencil_i18n::tr!("git_tree.gone"), "error"));
 		}
 	}
 	item.detail.push(build::span(sha, "muted"));
@@ -1534,7 +1563,10 @@ fn files(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Node> 
 	let open_all = paths.len() <= 200;
 	let cwd = ctx.cwd.as_deref();
 	let mut c = vec![
-		build::text(vec![build::span(stencil_i18n::tr!("counts.files", count = paths.len()), "muted")]),
+		build::text(vec![build::span(
+			stencil_i18n::tr!("counts.files", count = paths.len()),
+			"muted",
+		)]),
 		build::tree(
 			roots
 				.into_iter()

@@ -1,4 +1,4 @@
-//! Primitive uber-shader cases (prim.wgsl, prim_paint.wgsl): dense UI of
+//! Primitive uber-shader cases (prim.wgsl, `prim_paint.wgsl)`: dense UI of
 //! rounded fills, borders, blurred shadows, gradients, text, images, strokes
 //! and paths, at scale 2, with and without MSAA.
 
@@ -26,11 +26,11 @@ pub fn cases() -> Vec<Case> {
 		Case::scene("gfx_prim.shadows_inset", SIZE, |_, _| shadows(8.0, true)).scale(2.0),
 		Case::scene("gfx_prim.gradients", SIZE, |_, _| gradients()).scale(2.0),
 		Case::scene("gfx_prim.text", SIZE, |_, _| text()).scale(2.0),
-		Case::scene("gfx_prim.images", SIZE, |gpu, r| images(gpu, r)).scale(2.0),
+		Case::scene("gfx_prim.images", SIZE, images).scale(2.0),
 		Case::scene("gfx_prim.strokes", SIZE, |_, _| strokes()).scale(2.0),
 		Case::scene("gfx_prim.paths", SIZE, |_, _| paths()).scale(2.0),
 		Case::scene("gfx_prim.clipped", SIZE, |_, _| clipped()).scale(2.0),
-		Case::scene("gfx_prim.effects", SIZE, |gpu, r| effects(gpu, r)).scale(2.0),
+		Case::scene("gfx_prim.effects", SIZE, effects).scale(2.0),
 		Case::scene("gfx_prim.ui_msaa", SIZE, |_, _| ui())
 			.scale(2.0)
 			.options(msaa),
@@ -46,6 +46,7 @@ fn color(i: u32) -> Rgba {
 }
 
 /// Grid of `w`x`h` cells over the 1280x800 logical canvas, `layers` times.
+#[expect(clippy::while_float, reason = "lays out by float px steps that always advance")]
 fn grid(w: f32, h: f32, layers: u32, mut f: impl FnMut(Rect, u32)) {
 	let mut i = 0;
 	for l in 0..layers {
@@ -167,6 +168,7 @@ fn radial(r: Rect) -> RadialGradient {
 	}
 }
 
+#[expect(clippy::while_float, reason = "lays out by float px steps that always advance")]
 fn text() -> Scene {
 	let mut s = Scene::new();
 	for layer in 0..4u32 {

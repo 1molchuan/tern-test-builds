@@ -182,14 +182,19 @@ impl Panel {
 		ui.append(r.bar, count);
 
 		ui.on(r.strip, EventKind::KeyDown, |dt: &mut Front, ev| step_group(dt, ev));
-		let scrubber = Slider::<Front>::continuous(stencil_i18n::tr!("inspect.animations.playhead"), 0.0, 0.0, 0.0)
-			.on_input(|dt, &time| {
-				let selected = dt.model().animations.selected;
-				if let Some(group) = selected {
-					send(dt, Request::Seek { group, time });
-				}
-			})
-			.mount(ui, r.ruler);
+		let scrubber = Slider::<Front>::continuous(
+			stencil_i18n::tr!("inspect.animations.playhead"),
+			0.0,
+			0.0,
+			0.0,
+		)
+		.on_input(|dt, &time| {
+			let selected = dt.model().animations.selected;
+			if let Some(group) = selected {
+				send(dt, Request::Seek { group, time });
+			}
+		})
+		.mount(ui, r.ruler);
 		let list = Rows::mount(ui, r.rows, ROW, "dt-rows", "tree-row", list, create_row, fill_row);
 		Self {
 			root: r.root,
@@ -240,7 +245,11 @@ impl Panel {
 		let paused = model.paused;
 		ui.toggle_class(self.pause, "on", paused);
 		ui.set_attr(self.pause, "aria-pressed", if paused { "true" } else { "false" });
-		let label = if paused { stencil_i18n::tr!("inspect.animations.resume_all") } else { stencil_i18n::tr!("inspect.animations.pause_all") };
+		let label = if paused {
+			stencil_i18n::tr!("inspect.animations.resume_all")
+		} else {
+			stencil_i18n::tr!("inspect.animations.pause_all")
+		};
 		ui.set_attr(self.pause, "title", label.clone());
 		ui.set_attr(self.pause, "aria-label", label);
 		if self.speed_set != model.speed {
@@ -596,7 +605,16 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Slot, row: usize) {
 		ui.set_text(slot.label, &e.label);
 		ui.set_text(slot.name, &e.name);
 		ui.set_attr(node, "data-kind", e.kind.key());
-		ui.set_attr(node, "aria-label", stencil_i18n::tr!("inspect.animations.animation_label", element = &e.label, name = &e.name, kind = e.kind.label()));
+		ui.set_attr(
+			node,
+			"aria-label",
+			stencil_i18n::tr!(
+				"inspect.animations.animation_label",
+				element = &e.label,
+				name = &e.name,
+				kind = e.kind.label()
+			),
+		);
 		ui.set_attr(slot.bar, "title", describe(e));
 	}
 	let p = stencil_ui::css::Property::Left;
@@ -665,7 +683,9 @@ fn describe(e: &Effect) -> String {
 		Direction::Normal => {},
 		Direction::Reverse => out.push_str(&stencil_i18n::tr!("inspect.animations.reverse")),
 		Direction::Alternate => out.push_str(&stencil_i18n::tr!("inspect.animations.alternate")),
-		Direction::AlternateReverse => out.push_str(&stencil_i18n::tr!("inspect.animations.alternate_reverse")),
+		Direction::AlternateReverse => {
+			out.push_str(&stencil_i18n::tr!("inspect.animations.alternate_reverse"));
+		},
 	}
 	match e.fill {
 		Fill::None => {},

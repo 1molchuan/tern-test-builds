@@ -439,14 +439,7 @@ fn axis_aligned(m: &Affine2) -> bool {
 }
 
 /// `m` as a 3D matrix (layer transforms).
-#[cfg_attr(
-	wasm,
-	expect(
-		clippy::missing_const_for_fn,
-		reason = "glam's SIMD constructors are const only on wasm32"
-	)
-)]
-fn mat4(m: &Affine2) -> Mat4 {
+const fn mat4(m: &Affine2) -> Mat4 {
 	Mat4::from_cols(
 		Vec4::new(m.matrix2.x_axis.x, m.matrix2.x_axis.y, 0.0, 0.0),
 		Vec4::new(m.matrix2.y_axis.x, m.matrix2.y_axis.y, 0.0, 0.0),
@@ -1450,7 +1443,8 @@ mod tests {
 
 	#[test]
 	fn a_changed_geometry_attribute_rebuilds_the_outline() {
-		let cases: [(Tag, &[(&str, &str)], &[(&str, &str)]); 4] = [
+		type Attrs = &'static [(&'static str, &'static str)];
+		let cases: [(Tag, Attrs, Attrs); 4] = [
 			(Tag::Circle, &[("r", "5"), ("cx", "10"), ("cy", "10")], &[
 				("r", "6"),
 				("cx", "50%"),

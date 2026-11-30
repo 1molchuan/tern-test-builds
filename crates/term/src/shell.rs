@@ -1270,8 +1270,10 @@ mod tests {
 		let cwd = scratch("wsl-fish-cwd");
 		fs::create_dir_all(&cwd).expect("create cwd");
 		let input = concat!(
-			"for P in '/mnt/d/a b' /mnt/C /home/me /mnt/data; echo \"<\"(__ksi_wsl_url $P)\">\"; end\n",
-			"echo [(set -q TERN_WSL_INTEGRATION; or echo gone)(set -q KITTY_SHELL_INTEGRATION; or echo gone)]\n",
+			"for P in '/mnt/d/a b' /mnt/C /home/me /mnt/data; echo \"<\"(__ksi_wsl_url $P)\">\"; \
+			 end\n",
+			"echo [(set -q TERN_WSL_INTEGRATION; or echo gone)(set -q KITTY_SHELL_INTEGRATION; or \
+			 echo gone)]\n",
 			"exit\n",
 		);
 		let output = run_in_wsl(&fish, &home, &cwd, &integration, input);
@@ -1767,6 +1769,7 @@ mod tests {
 
 	/// Whether `bash` takes a key's command editing the line readline holds
 	/// and expands `${PS1@P}`: 4.4 or later (macOS's /bin/bash is 3.2).
+	#[cfg(unix)]
 	fn bash_asks(bash: &str) -> bool {
 		std::process::Command::new(bash)
 			.args(["-c", "(( BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] >= 404 ))"])
@@ -1906,7 +1909,11 @@ mod tests {
 		// the prompt is.
 		let project = home.join("project");
 		fs::create_dir_all(&project).expect("create");
-		let project = project.canonicalize().expect("canonicalize").display().to_string();
+		let project = project
+			.canonicalize()
+			.expect("canonicalize")
+			.display()
+			.to_string();
 		let lines = ["Set-Location project", "false", "? what's in *.rs", "", "exit"];
 		let output = run_prompted(&pwsh, &["-NoLogo"], &home, &home, &integration, &lines);
 		assert_eq!(

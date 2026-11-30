@@ -8,9 +8,7 @@ use serde_json::Value;
 use stencil_acp::acp;
 use tern_sdk::ui::{self, ChecklistItem, ItemStatus, Node, Phase, Span};
 
-use super::{
-	Action, Card, Clamp, Cx, input, input_value, note_text, output_text, tool_response,
-};
+use super::{Action, Card, Clamp, Cx, input, input_value, note_text, output_text, tool_response};
 use crate::{
 	model::{PlanBody, PlanDoc, Tool, ToolStatus},
 	msg::Msg,
@@ -52,7 +50,9 @@ pub(super) fn todo(tool: &Tool, _cx: &Cx<'_>) -> Card {
 			}
 			card.body.push(checklist(items));
 		},
-		Some(_) if tool.status == ToolStatus::Done => card.body.push(note_text(stencil_i18n::tr!("view_tools_todo.no_todos"))),
+		Some(_) if tool.status == ToolStatus::Done => card
+			.body
+			.push(note_text(stencil_i18n::tr!("view_tools_todo.no_todos"))),
 		_ if given == "TaskGet" && tool.status == ToolStatus::Done => {
 			if let Some(text) = output_text(tool) {
 				card.body.push(ui::md(text.trim()).key("task").into());
@@ -76,12 +76,10 @@ fn ops(tool: &Tool, given: &str, items: usize) -> String {
 			.map_or_default(|id| format!(" #{id}"))
 	};
 	match given {
-		"TaskCreate" => {
-			input(tool, "subject").map_or_else(
-				|| stencil_i18n::tr!("view_tools_todo.create").into_owned(),
-				|subject| stencil_i18n::tr!("view_tools_todo.create_with_subject", subject = subject),
-			)
-		},
+		"TaskCreate" => input(tool, "subject").map_or_else(
+			|| stencil_i18n::tr!("view_tools_todo.create").into_owned(),
+			|subject| stencil_i18n::tr!("view_tools_todo.create_with_subject", subject = subject),
+		),
 		"TaskUpdate" => {
 			let op = match input(tool, "status") {
 				Some("completed") => stencil_i18n::tr!("view_tools_todo.done"),
@@ -281,7 +279,11 @@ fn plan_items(entries: &[acp::PlanEntry]) -> Vec<ChecklistItem> {
 		.map(|(i, e)| {
 			let mut it = item(i, &e.content, plan_status(&e.status));
 			if matches!(e.priority, acp::PlanEntryPriority::High) {
-				it.note = Some(Span::new(stencil_i18n::tr!("view_tools_todo.high_priority").into_owned()).style("warning").into());
+				it.note = Some(
+					Span::new(stencil_i18n::tr!("view_tools_todo.high_priority").into_owned())
+						.style("warning")
+						.into(),
+				);
 			}
 			it
 		})
@@ -341,7 +343,11 @@ pub(super) fn plan_checklist(input: &Value) -> Option<Node<Msg>> {
 		&& let Some(first) = phases.first_mut()
 		&& first.title.is_none()
 	{
-		first.title = Some(stencil_i18n::tr!("view_tools_todo.to_do").into_owned().into());
+		first.title = Some(
+			stencil_i18n::tr!("view_tools_todo.to_do")
+				.into_owned()
+				.into(),
+		);
 	}
 	(!phases.is_empty()).then(|| {
 		ui::checklist()

@@ -39,11 +39,12 @@ pub fn user_idle() -> Option<Duration> {
 	seconds.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
 }
 
-/// An action's label naming the system's file manager, the place
-/// `Host::reveal_path` and `Host::open_path` of a folder show: `$action` in
-/// Finder on macOS, in File Explorer on Windows and in the File Manager
-/// elsewhere (Linux desktops ship different ones). A `&'static str`, so it
-/// also fits `const` items.
+/// An action's label naming the system's file manager.
+///
+/// It is the place `Host::reveal_path` and `Host::open_path` of a folder show:
+/// `$action` in Finder on macOS, in File Explorer on Windows and in the File
+/// Manager elsewhere (Linux desktops ship different ones). A `&'static str`, so
+/// it also fits `const` items.
 ///
 /// ```
 /// // "Open in Finder" on macOS.
@@ -117,7 +118,7 @@ impl fmt::Display for HostError {
 impl std::error::Error for HostError {}
 
 /// The tactile feedback an app designs against, named for what happened
-/// rather than how it feels (UIKit's feedback generators are the
+/// rather than how it feels (`UIKit`'s feedback generators are the
 /// reference). Each host plays its closest public equivalent:
 ///
 /// | Feedback | iOS | Android (`HapticFeedbackConstants`) | macOS (`NSHapticFeedbackPattern`) |
@@ -190,7 +191,7 @@ pub enum HapticCapability {
 	/// needs a Force Touch trackpad and the user's trackpad setting), or a
 	/// phone whose hardware query failed. This is not verified support.
 	Unverified,
-	/// The hardware reports a haptic actuator (iOS CoreHaptics'
+	/// The hardware reports a haptic actuator (iOS `CoreHaptics`'
 	/// `supportsHaptics`, Android's `Vibrator.hasVibrator`). The system may
 	/// still mute a request: the user's system or touch-feedback setting, Low
 	/// Power Mode, or the camera recording.

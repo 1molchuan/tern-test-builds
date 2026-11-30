@@ -76,7 +76,7 @@ impl Screen {
 	}
 
 	/// The first range row a capture covers.
-	fn capture_first(&self, scrollback: bool) -> i64 {
+	const fn capture_first(&self, scrollback: bool) -> i64 {
 		if scrollback && !self.alt_screen() {
 			-(self.scroll.history.len() as i64)
 		} else {

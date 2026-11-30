@@ -6,7 +6,7 @@ use super::{DocxError, parse};
 /// parts, styles, numbering, a table, a picture and a hyperlink.
 const REPORT: &[u8] = include_bytes!("../../../tern/goldens/fixtures/files/report.docx");
 
-/// The WordprocessingML namespaces a body needs.
+/// The `WordprocessingML` namespaces a body needs.
 const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
 
 /// CRC-32 (IEEE), as ZIP checks it.
@@ -145,9 +145,9 @@ fn emphasis_changes_only_where_the_formatting_does() {
 	let body = format!(
 		"<w:p>{}{}{}{}</w:p>",
 		r#"<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">bold </w:t></w:r>"#,
-		r#"<w:r><w:rPr><w:b/><w:i/></w:rPr><w:t>both</w:t></w:r>"#,
+		r"<w:r><w:rPr><w:b/><w:i/></w:rPr><w:t>both</w:t></w:r>",
 		r#"<w:r><w:rPr><w:b w:val="0"/></w:rPr><w:t xml:space="preserve"> plain</w:t></w:r>"#,
-		r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden</w:t></w:r>"#,
+		r"<w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden</w:t></w:r>",
 	);
 	assert_eq!(markdown(&body, &[]), "**bold *both*** plain\n");
 }

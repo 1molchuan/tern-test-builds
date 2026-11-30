@@ -227,7 +227,8 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 		lua.create_function(move |_, (id, def): (String, Table)| {
 			if !h.declared_blocks.contains(&id) {
 				return Err(mlua::Error::runtime(tr!(
-					"host_api.undeclared_block", id = format!("{id:?}")
+					"host_api.undeclared_block",
+					id = format!("{id:?}")
 				)));
 			}
 			require_functions("tern.block.define", &id, &def, &["init", "view"])?;
@@ -245,7 +246,8 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 		lua.create_function(move |_, (id, def): (String, Table)| {
 			if !h.declared_lenses.contains(&id) {
 				return Err(mlua::Error::runtime(tr!(
-					"host_api.undeclared_lens", id = format!("{id:?}")
+					"host_api.undeclared_lens",
+					id = format!("{id:?}")
 				)));
 			}
 			require_functions("tern.lens.define", &id, &def, &["open", "line", "finish", "view"])?;
@@ -261,7 +263,9 @@ fn install(lua: &Lua, tern: &Table, host: &Rc<HostState>) -> mlua::Result<()> {
 		lua.create_function(move |_, (name, f): (String, Function)| {
 			if !HOOKS.contains(&name.as_str()) {
 				return Err(mlua::Error::runtime(tr!(
-					"host_api.unknown_event", name = format!("{name:?}"), hooks = HOOKS.join(", ")
+					"host_api.unknown_event",
+					name = format!("{name:?}"),
+					hooks = HOOKS.join(", ")
 				)));
 			}
 			if let Some(filter) = Filter::named(&name) {
@@ -339,7 +343,10 @@ fn require_functions(api: &str, id: &str, def: &Table, names: &[&str]) -> mlua::
 	for name in names {
 		if !matches!(def.get::<Value>(*name)?, Value::Function(_)) {
 			return Err(mlua::Error::runtime(tr!(
-				"host_api.require_function", api = api, id = id, name = *name
+				"host_api.require_function",
+				api = api,
+				id = id,
+				name = *name
 			)));
 		}
 	}
@@ -368,7 +375,9 @@ fn block_features(id: &str, def: &Table) -> mlua::Result<Vec<&'static str>> {
 		let name = name?;
 		let Some(&feature) = block::FEATURES.iter().find(|f| **f == name) else {
 			return Err(mlua::Error::runtime(tr!(
-				"host_api.block_feature", id = id, name = format!("{name:?}"),
+				"host_api.block_feature",
+				id = id,
+				name = format!("{name:?}"),
 				choices = block::FEATURES.join(", ")
 			)));
 		};
@@ -392,7 +401,9 @@ fn block_mode(id: &str, def: &Table) -> mlua::Result<Option<&'static str>> {
 		.map(Some)
 		.ok_or_else(|| {
 			mlua::Error::runtime(tr!(
-				"host_api.block_mode", id = id, name = format!("{name:?}"),
+				"host_api.block_mode",
+				id = id,
+				name = format!("{name:?}"),
 				choices = block::MODES.join(", ")
 			))
 		})
@@ -404,9 +415,9 @@ fn block_chat(id: &str, def: &Table) -> mlua::Result<bool> {
 	match def.get::<Value>("chat")? {
 		Value::Nil => Ok(false),
 		Value::Boolean(chat) => Ok(chat),
-		other => Err(mlua::Error::runtime(tr!(
-			"host_api.block_chat", id = id, kind = other.type_name()
-		))),
+		other => {
+			Err(mlua::Error::runtime(tr!("host_api.block_chat", id = id, kind = other.type_name())))
+		},
 	}
 }
 
@@ -423,7 +434,9 @@ fn block_font(id: &str, def: &Table) -> mlua::Result<Option<&'static str>> {
 		.map(Some)
 		.ok_or_else(|| {
 			mlua::Error::runtime(tr!(
-				"host_api.block_font", id = id, name = format!("{name:?}"),
+				"host_api.block_font",
+				id = id,
+				name = format!("{name:?}"),
 				choices = block::FONTS.join(", ")
 			))
 		})
@@ -584,9 +597,13 @@ fn block_status(state: &str, opts: Option<&Table>) -> mlua::Result<block::Status
 		.iter()
 		.find(|s| **s == state)
 		.copied()
-		.ok_or_else(|| fail(tr!(
-			"host_api.unknown_state", state = format!("{state:?}"), choices = block::STATES.join(", ")
-		)))?;
+		.ok_or_else(|| {
+			fail(tr!(
+				"host_api.unknown_state",
+				state = format!("{state:?}"),
+				choices = block::STATES.join(", ")
+			))
+		})?;
 	let Some(opts) = opts else {
 		return Ok(block::Status { state, kind: None, progress: None, msg: None });
 	};
@@ -598,7 +615,8 @@ fn block_status(state: &str, opts: Option<&Table>) -> mlua::Result<block::Status
 				.copied()
 				.ok_or_else(|| {
 					fail(tr!(
-						"host_api.unknown_kind", kind = format!("{kind:?}"),
+						"host_api.unknown_kind",
+						kind = format!("{kind:?}"),
 						choices = block::BLOCKERS.join(", ")
 					))
 				})?,
@@ -607,7 +625,9 @@ fn block_status(state: &str, opts: Option<&Table>) -> mlua::Result<block::Status
 	};
 	let progress = match opts.get::<Option<f64>>("progress")? {
 		Some(progress) if (0.0..=100.0).contains(&progress) => Some(progress.round() as u8),
-		Some(progress) => return Err(fail(tr!("host_api.progress", progress = progress.to_string()))),
+		Some(progress) => {
+			return Err(fail(tr!("host_api.progress", progress = progress.to_string())));
+		},
 		None => None,
 	};
 	let msg = opts
@@ -616,7 +636,8 @@ fn block_status(state: &str, opts: Option<&Table>) -> mlua::Result<block::Status
 	if let Some(msg) = &msg {
 		if msg.len() > block::STATUS_MSG {
 			return Err(fail(tr!(
-				"host_api.status_size", bytes = msg.len().to_string(),
+				"host_api.status_size",
+				bytes = msg.len().to_string(),
 				limit = block::STATUS_MSG.to_string()
 			)));
 		}
@@ -888,7 +909,10 @@ impl Worker {
 		let now = self.vm.locale();
 		for (&pane, b) in &self.blocks {
 			if b.title.is_none()
-				&& let Some(ty) = self.claims.plugins[0].blocks.iter().find(|ty| ty.id == b.id)
+				&& let Some(ty) = self.claims.plugins[0]
+					.blocks
+					.iter()
+					.find(|ty| ty.id == b.id)
 			{
 				let title = ty.localized_title_for(&now);
 				if title != ty.localized_title_for(&prev) {
@@ -1099,12 +1123,8 @@ impl Worker {
 			.as_ref()
 			.and_then(|def| block_options(&id, def).ok())
 			.unwrap_or_default();
-		let bytes = block::start(&block::Start {
-			plugin:  &self.plugin,
-			block:   &id,
-			title,
-			options: &options,
-		});
+		let bytes =
+			block::start(&block::Start { plugin: &self.plugin, block: &id, title, options: &options });
 		self.out.push(Out::PaneBytes { pane, bytes });
 		let Some(def) = def else {
 			self.end_block(pane, 1, Some(&tr!("host.no_block", kind = kind)));
@@ -1176,7 +1196,10 @@ impl Worker {
 				.push(Out::PaneBytes { pane, bytes: block::CLEAR.to_vec() });
 			return;
 		}
-		let ty = self.claims.plugins[0].blocks.iter().find(|ty| ty.id == b.id);
+		let ty = self.claims.plugins[0]
+			.blocks
+			.iter()
+			.find(|ty| ty.id == b.id);
 		let title = ty.map_or(b.id.as_str(), crate::catalog::BlockType::localized_title);
 		let mut bytes = Vec::new();
 		block::open(&mut bytes, &block::Start {
@@ -1655,11 +1678,7 @@ impl Worker {
 					{
 						command.clone_into(&mut reopening.command);
 					},
-					_ => self.bad_value(
-						"reopen",
-						&tr!("host.reopen_blank"),
-						target.clone(),
-					),
+					_ => self.bad_value("reopen", &tr!("host.reopen_blank"), target.clone()),
 				},
 				Some(Value::Nil) | None => {},
 				Some(other) => self.bad_value(

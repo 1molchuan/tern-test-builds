@@ -248,6 +248,7 @@ impl Conn {
 	}
 
 	/// Its path state, which a weak handle keeps beside the connection's.
+	#[cfg(feature = "server")]
 	pub(crate) const fn path_state(&self) -> &Arc<PathState> {
 		&self.paths
 	}
@@ -423,6 +424,13 @@ impl Conn {
 	/// certificate the peer presented (`None` without one, or for another
 	/// kind of key), or an iroh peer's endpoint id.
 	pub fn peer_node(&self) -> Option<NodeId> {
+		#[cfg_attr(
+			not(feature = "iroh"),
+			expect(
+				clippy::infallible_destructuring_match,
+				reason = "with `iroh` the connection may be an iroh one"
+			)
+		)]
 		let quic = match &self.quic {
 			Quic::Noq(quic) => quic,
 			#[cfg(feature = "iroh")]

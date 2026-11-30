@@ -7,18 +7,21 @@ publish.workspace = true
 authors.workspace = true
 
 [dependencies]
-flume.workspace = true
 # `home`: the private home the process entered last.
 parking_lot.workspace = true
-# `console::windowless`: omp starts without a console window on Windows;
-# `path::executable`: the login shell.
-stencil-os.workspace = true
+# `console::windowless`: omp starts without a console window on Windows.
 stencil-sys.workspace = true
-stencil-thread.workspace = true
 tracing.workspace = true
 
 [build-dependencies]
 stencil-cfg.workspace = true
+
+# The login shell (`path::executable`, `path::which`), read on a thread of
+# its own until a deadline.
+[target.'cfg(unix)'.dependencies]
+flume.workspace = true
+stencil-os.workspace = true
+stencil-thread.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # `env::pane`: the user's environment as the registry has it now.

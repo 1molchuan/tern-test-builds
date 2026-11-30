@@ -210,6 +210,14 @@ pub(super) fn nav_group(app: &mut Tern, label: &str, items: NodeId) {
 
 /// Pair a computer: the scanner, which reads the code Connect from mobile
 /// shows on the computer.
+#[cfg_attr(
+	wasm,
+	expect(
+		clippy::needless_pass_by_ref_mut,
+		clippy::missing_const_for_fn,
+		reason = "an action's signature; native opens the scanner"
+	)
+)]
 fn pair(app: &mut Tern) {
 	#[cfg(native)]
 	crate::view::scan::open(app);

@@ -463,8 +463,9 @@ pub struct RowStart {
 	pub indent: u32,
 }
 
-/// The rows `line` wraps into at `width` cells with tab stops every `tab`:
-/// calls `row` for each row's start (the first at byte 0) and returns the
+/// The rows `line` wraps into at `width` cells with tab stops every `tab`.
+///
+/// Calls `row` for each row's start (the first at byte 0) and returns the
 /// row count. `width` 0 or [`WrapMode::Never`] means no wrap (one row).
 /// `hang`: a `key: value` line's continuation rows hang under its value
 /// (YAML properties). `mode` picks the break opportunities.

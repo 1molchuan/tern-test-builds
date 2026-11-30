@@ -1119,15 +1119,30 @@ fn open_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: (usiz
 		.filter(|n| n.kind() == NodeType::Heading)
 	{
 		let slug = heading_slug(&node);
-		items.push(MenuItem::new(stencil_i18n::tr!("markdown_handle.copy_link_to_heading")).on_click(move |app: &mut A| {
-			let ui = app.ui();
-			ui.copy(format!("#{slug}"));
-			stencil_kit::toast(ui, &stencil_i18n::tr!("markdown_handle.copied_link_to_heading"), "");
-		}));
+		items.push(
+			MenuItem::new(stencil_i18n::tr!("markdown_handle.copy_link_to_heading")).on_click(
+				move |app: &mut A| {
+					let ui = app.ui();
+					ui.copy(format!("#{slug}"));
+					stencil_kit::toast(
+						ui,
+						&stencil_i18n::tr!("markdown_handle.copied_link_to_heading"),
+						"",
+					);
+				},
+			),
+		);
 	}
 	items.push(MenuItem::separator());
 	items.push(op(stencil_i18n::tr!("markdown_handle.delete"), "⌫", Op::Delete).danger());
-	show_menu(ed, ui, els, Menu::default().items(items).label(stencil_i18n::tr!("markdown_handle.block")));
+	show_menu(
+		ed,
+		ui,
+		els,
+		Menu::default()
+			.items(items)
+			.label(stencil_i18n::tr!("markdown_handle.block")),
+	);
 	ed.chrome.handle.block = Some(unit);
 }
 
@@ -1158,7 +1173,15 @@ fn open_turn_menu<A: EditorHost>(ed: &mut MarkdownEditor, ui: &mut Ui<A>, unit: 
 		})
 		.collect();
 	let at = TURNS.iter().position(|&(_, t)| t == current).unwrap_or(0);
-	show_menu(ed, ui, els, Menu::default().items(items).label(stencil_i18n::tr!("markdown_format.turn_into")).select(at));
+	show_menu(
+		ed,
+		ui,
+		els,
+		Menu::default()
+			.items(items)
+			.label(stencil_i18n::tr!("markdown_format.turn_into"))
+			.select(at),
+	);
 }
 
 /// Opens `menu` beside the grip inside the pane: below it when it fits,

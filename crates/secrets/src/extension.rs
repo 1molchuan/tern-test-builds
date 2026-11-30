@@ -12,12 +12,8 @@ use stencil_window::{
 
 /// The extension's command word.
 #[cfg(native)]
-const COMMANDS: CommandSet = CommandSet::new("secrets", &[Form::localized(
-	"secrets",
-	"",
-	"command.secrets",
-	crate::i18n::t,
-)]);
+const COMMANDS: CommandSet =
+	CommandSet::new("secrets", &[Form::localized("secrets", "", "command.secrets", crate::i18n::t)]);
 
 /// The `secrets` command word on every driver, as an extension the app
 /// registers (`#[app(extensions = [..., stencil_secrets::Accounts])]`).
@@ -41,7 +37,8 @@ impl<A: 'static> Extension<A> for Accounts {
 		_line: &str,
 		words: &[Token],
 	) -> Result<Option<Json>, String> {
-		let a = Args::new(words).ok_or_else(|| stencil_i18n::tr!("command.empty_line").into_owned())?;
+		let a =
+			Args::new(words).ok_or_else(|| stencil_i18n::tr!("command.empty_line").into_owned())?;
 		match a.head {
 			"secrets" => {
 				a.arity(0)?;

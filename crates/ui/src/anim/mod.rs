@@ -466,7 +466,7 @@ pub struct AnimState {
 
 impl AnimState {
 	/// An input of deferred parking changed.
-	fn change_parking(&mut self) {
+	const fn change_parking(&mut self) {
 		self.hide_epoch = self.hide_epoch.wrapping_add(1);
 	}
 
@@ -540,7 +540,7 @@ impl Document {
 	/// keyframes, at the new duration's speed. Starting in reverse without
 	/// a preceding entrance stays at the closed endpoint. Other animations
 	/// keep CSS's ordinary behavior of retiming from the original start.
-	pub fn set_reversible_animations(&mut self, names: &'static [&'static str]) {
+	pub const fn set_reversible_animations(&mut self, names: &'static [&'static str]) {
 		self.anim.reversible = names;
 	}
 

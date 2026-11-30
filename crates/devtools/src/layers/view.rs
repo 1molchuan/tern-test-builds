@@ -5,9 +5,9 @@
 //! details. Hovering a row highlights the layer in the inspected window;
 //! ↑↓ move the selection.
 
-use stencil_i18n::tr;
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{
 	Empty, Selection, TreeDriver, TreeNav, TreeNavAction, TreeNavRow, TreeNodes, TreeSelectMode,
@@ -183,7 +183,12 @@ impl Panel {
 			ui.set_attr(
 				row.row,
 				"aria-label",
-				tr!("layers.accessible_layer", layer = layer.label(i), width = w.round().to_string(), height = h.round().to_string()),
+				tr!(
+					"layers.accessible_layer",
+					layer = layer.label(i),
+					width = w.round().to_string(),
+					height = h.round().to_string()
+				),
 			);
 		}
 		{
@@ -220,7 +225,8 @@ impl Panel {
 			return;
 		};
 		ui.set_text(self.title, &layer.label(i));
-		let rect = |r: Rect| tr!("layers.rect", width = n(r.w), height = n(r.h), x = n(r.x), y = n(r.y));
+		let rect =
+			|r: Rect| tr!("layers.rect", width = n(r.w), height = n(r.h), x = n(r.x), y = n(r.y));
 		let children = layers.iter().filter(|l| l.parent == Some(i)).count();
 		let none_label = tr!("layers.none");
 		let none = || none_label.to_string();
@@ -230,9 +236,10 @@ impl Panel {
 			(tr!("layers.depth"), layer.depth.to_string()),
 			(
 				tr!("layers.parent"),
-				layer
-					.parent
-					.map_or_else(|| tr!("layers.the_window").into_owned(), |p| tr!("layers.number", number = p + 1)),
+				layer.parent.map_or_else(
+					|| tr!("layers.the_window").into_owned(),
+					|p| tr!("layers.number", number = p + 1),
+				),
 			),
 			(tr!("layers.children"), children.to_string()),
 			(tr!("layers.opacity"), n(layer.opacity)),
@@ -254,7 +261,12 @@ impl Panel {
 			(tr!("layers.filters"), list(&layer.filters)),
 			(tr!("layers.backdrop"), list(&layer.backdrop)),
 			(tr!("layers.blend"), layer.blend.clone()),
-			(tr!("layers.raster_scale"), layer.raster_scale.map_or_else(|| tr!("layers.inherited").into_owned(), n)),
+			(
+				tr!("layers.raster_scale"),
+				layer
+					.raster_scale
+					.map_or_else(|| tr!("layers.inherited").into_owned(), n),
+			),
 		];
 		for (label, value) in rows {
 			text(ui, self.detail, "lyr-dt", &label);

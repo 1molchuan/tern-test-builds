@@ -320,6 +320,10 @@ pub fn daemon_registered(daemon: &Daemon) -> Result<bool, AgentError> {
 /// Opens the settings where the user allows the app's agents and daemons:
 /// System Settings › General › Login Items & Extensions on macOS; a no-op
 /// elsewhere.
+#[cfg_attr(
+	not(target_os = "macos"),
+	expect(clippy::missing_const_for_fn, reason = "macOS opens the settings pane at run time")
+)]
 pub fn open_login_items() {
 	#[cfg(target_os = "macos")]
 	crate::mac::agent::open_login_items();
@@ -327,7 +331,9 @@ pub fn open_login_items() {
 
 /// Repairs `agent`'s autostart entry where a build from October to
 /// November 2026 wrote it malformed (`NoDisplay=true\`), unless the user
-/// turned it off; whether it did. Leaves its command and any other line
+/// turned it off; whether it did.
+///
+/// Leaves its command and any other line
 /// as they are.
 ///
 /// # Errors

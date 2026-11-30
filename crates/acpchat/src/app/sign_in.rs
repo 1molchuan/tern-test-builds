@@ -68,7 +68,10 @@ impl App {
 			sheet = sheet.reason(err.message.as_str());
 		}
 		if need == AuthNeed::Configure {
-			sheet = sheet.configure(stencil_i18n::tr!("app_sign_in.run_goose_configure").into_owned(), self.agent.goose_configure());
+			sheet = sheet.configure(
+				stencil_i18n::tr!("app_sign_in.run_goose_configure").into_owned(),
+				self.agent.goose_configure(),
+			);
 		}
 		self.overlays.open(sheet);
 	}
@@ -126,15 +129,25 @@ impl App {
 		match status {
 			Ok(s) if s.success() => self.signed_in(&mut ui),
 			Ok(s) => {
-				self
-					.transcript
-					.notice(Tone::Warning, stencil_i18n::tr!("app_sign_in.program_exited", program = program.display().to_string(), status = s.to_string()));
+				self.transcript.notice(
+					Tone::Warning,
+					stencil_i18n::tr!(
+						"app_sign_in.program_exited",
+						program = program.display().to_string(),
+						status = s.to_string()
+					),
+				);
 				self.signed_in(&mut ui);
 			},
 			Err(err) => {
-				self
-					.transcript
-					.notice(Tone::Error, stencil_i18n::tr!("app_sign_in.run_failed", program = program.display().to_string(), error = err.to_string()));
+				self.transcript.notice(
+					Tone::Error,
+					stencil_i18n::tr!(
+						"app_sign_in.run_failed",
+						program = program.display().to_string(),
+						error = err.to_string()
+					),
+				);
 			},
 		}
 		self.screen.dirty = true;

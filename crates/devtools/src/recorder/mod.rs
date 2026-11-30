@@ -441,9 +441,13 @@ fn save(path: &std::path::Path, text: &str) -> Result<(), String> {
 	if let Some(dir) = path.parent()
 		&& !dir.is_empty()
 	{
-		std::fs::create_dir_all(dir).map_err(|e| tr!("recorder.file_error", path = dir.display().to_string(), error = e.to_string()))?;
+		std::fs::create_dir_all(dir).map_err(|e| {
+			tr!("recorder.file_error", path = dir.display().to_string(), error = e.to_string())
+		})?;
 	}
-	std::fs::write(path, text).map_err(|e| tr!("recorder.file_error", path = path.display().to_string(), error = e.to_string()))
+	std::fs::write(path, text).map_err(|e| {
+		tr!("recorder.file_error", path = path.display().to_string(), error = e.to_string())
+	})
 }
 
 /// The scenario target of a press at `(x, y)`: a unique selector of the

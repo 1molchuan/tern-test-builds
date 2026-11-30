@@ -707,7 +707,8 @@ mod tests {
 	#[test]
 	fn facts_name_the_most_numerous_kind() {
 		stencil_i18n::with_locale(stencil_i18n::Locale::EN, || {
-			let stats = |triangles, lines, points| Stats { triangles, lines, points, ..Stats::default() };
+			let stats =
+				|triangles, lines, points| Stats { triangles, lines, points, ..Stats::default() };
 			assert_eq!(facts_text(&stats(0, 0, 0)), "");
 			assert_eq!(facts_text(&stats(1204, 96, 0)), "1,204 triangles");
 			assert_eq!(facts_text(&stats(0, 0, 8000)), "8,000 points");

@@ -28,18 +28,30 @@ pub const FAMILY: Family = Family {
 	title_key: "families.github_and_jujutsu",
 	lenses: &[
 		Builtin {
-			id:       "gh.list",
+			id:           "gh.list",
 			name_key:     "builtins.gh_list_name",
 			commands_key: "builtins.gh_list_commands",
 		},
 		Builtin {
-			id:       "gh.view",
+			id:           "gh.view",
 			name_key:     "builtins.gh_view_name",
 			commands_key: "builtins.gh_view_commands",
 		},
-		Builtin { id: "jj.log", name_key: "builtins.jj_log_name", commands_key: "builtins.jj_log_commands" },
-		Builtin { id: "jj.status", name_key: "builtins.jj_status_name", commands_key: "builtins.jj_status_commands" },
-		Builtin { id: "jj.diff", name_key: "builtins.jj_diff_name", commands_key: "builtins.jj_diff_commands" },
+		Builtin {
+			id:           "jj.log",
+			name_key:     "builtins.jj_log_name",
+			commands_key: "builtins.jj_log_commands",
+		},
+		Builtin {
+			id:           "jj.status",
+			name_key:     "builtins.jj_status_name",
+			commands_key: "builtins.jj_status_commands",
+		},
+		Builtin {
+			id:           "jj.diff",
+			name_key:     "builtins.jj_diff_name",
+			commands_key: "builtins.jj_diff_commands",
+		},
 	],
 	open,
 };
@@ -307,7 +319,10 @@ fn gh_checks(lines: &[OutputLine], status: Option<i32>, _ctx: &Ctx) -> Option<No
 		[_, 0, p] if p > 0 => (format!("{p} pending"), "pending"),
 		[s, ..] => (format!("{s} passed"), "success"),
 	};
-	let head = vec![span(summary.unwrap_or_else(|| stencil_i18n::tr!("forge.checks").into_owned()), "strong")];
+	let head = vec![span(
+		summary.unwrap_or_else(|| stencil_i18n::tr!("forge.checks").into_owned()),
+		"strong",
+	)];
 	let mut out = Vec::new();
 	let items = capped(items, &mut out);
 	out.insert(0, build::list(items));
@@ -612,12 +627,17 @@ fn jj_status(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Nod
 			.collect();
 		let mut body = vec![build::row(badges), build::list(items)];
 		body.extend(tail);
-		out.push(build::section(vec![span(stencil_i18n::tr!("forge.working_copy_changes"), "strong")], body));
+		out.push(build::section(
+			vec![span(stencil_i18n::tr!("forge.working_copy_changes"), "strong")],
+			body,
+		));
 	}
 	if !conflicts.is_empty() {
 		out.push(
-			build::section(vec![span(stencil_i18n::tr!("forge.conflicts"), "strong")], vec![build::list(conflicts)])
-				.tone("error"),
+			build::section(vec![span(stencil_i18n::tr!("forge.conflicts"), "strong")], vec![
+				build::list(conflicts),
+			])
+			.tone("error"),
 		);
 	}
 	if !notes.is_empty() {

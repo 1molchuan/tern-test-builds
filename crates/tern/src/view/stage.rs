@@ -333,7 +333,7 @@ struct Look {
 	/// The tab holds one pane: its pill names it, so the header drops the
 	/// title.
 	lone:        bool,
-	/// A focused PiP veils the tree under it, split or not.
+	/// A focused `PiP` veils the tree under it, split or not.
 	pip_focused: bool,
 	/// The focused pane fills the tab.
 	zoomed:      bool,
@@ -865,7 +865,7 @@ pub struct Stage {
 
 impl Stage {
 	/// Opens the same-tick handoff from stage draws to the pane clocks.
-	pub(super) fn begin_tick(&mut self) {
+	pub(super) const fn begin_tick(&mut self) {
 		self.ticks += 1;
 		self.in_tick = true;
 	}
@@ -2150,12 +2150,11 @@ fn warm_place(app: &mut Tern, one: bool) -> Option<(u64, Rect, Look)> {
 			let rect = rects.into_iter().find(|(id, _)| *id == pane)?.1;
 			Some((rect, Look::of(app, Some(t))))
 		});
-	match placed {
-		Some((rect, look)) => Some((pane, rect, look)),
-		None => {
-			end_warm(app);
-			None
-		},
+	if let Some((rect, look)) = placed {
+		Some((pane, rect, look))
+	} else {
+		end_warm(app);
+		None
 	}
 }
 
@@ -3356,7 +3355,7 @@ fn ripple(
 	}
 	if distort && view.body.grid().is_some() {
 		let b = ui.rect(view.inner);
-		let at = at.unwrap_or(b.center());
+		let at = at.unwrap_or_else(|| b.center());
 		ui.style(view.inner)
 			.var("--tn-rx", Length::Px(at.x - b.x))
 			.var("--tn-ry", Length::Px(at.y - b.y));

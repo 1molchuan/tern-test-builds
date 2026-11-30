@@ -1,4 +1,4 @@
-//! Word documents (`.docx`, Office Open XML WordprocessingML), read for the
+//! Word documents (`.docx`, Office Open XML `WordprocessingML`), read for the
 //! file view's read-only Document mode ([`DocxView`]).
 //!
 //! [`parse`] opens the package (a ZIP archive: [`stencil_mesh::zip`]),
@@ -17,7 +17,7 @@
 //!   relationships and `HYPERLINK` fields).
 //! - Tables: one Markdown table each, the first row its header; merged cells
 //!   span their columns, a cell's paragraphs join with spaces.
-//! - Pictures: DrawingML (`a:blip`) and VML (`v:imagedata`) images, named by
+//! - Pictures: `DrawingML` (`a:blip`) and VML (`v:imagedata`) images, named by
 //!   their path in the package and described by their alt text.
 //!
 //! Tracked deletions, comments, footnotes, headers and footers are not
@@ -86,11 +86,9 @@ pub fn parse(bytes: &[u8]) -> Result<Docx, DocxError> {
 	let dir = main.rsplit_once('/').map_or("", |(dir, _)| dir);
 	let rels = Rels::read(&archive, &main);
 	let styles = part(&archive, &rels.target_of("/styles", dir, "word/styles.xml"))
-		.map(|tree| Styles::read(&tree))
-		.unwrap_or_default();
+		.map_or_else(Styles::default, |tree| Styles::read(&tree));
 	let numbering = part(&archive, &rels.target_of("/numbering", dir, "word/numbering.xml"))
-		.map(|tree| Numbering::read(&tree))
-		.unwrap_or_default();
+		.map_or_else(Numbering::default, |tree| Numbering::read(&tree));
 	let cx = Cx { tree: &document, rels: &rels, styles: &styles, numbering: &numbering, dir };
 	let mut writer = Writer::default();
 	if let Some(body) = document.child(0, "body") {
@@ -229,9 +227,7 @@ impl Tree {
 				_ => continue,
 			};
 			if els.len() >= MAX_ELEMENTS || open.len() >= MAX_DEPTH {
-				return Err(DocxError::Xml(
-					stencil_i18n::tr!("data_docx.part_too_large").into_owned(),
-				));
+				return Err(DocxError::Xml(stencil_i18n::tr!("data_docx.part_too_large").into_owned()));
 			}
 			let tag = Box::from(start.local_name().as_ref());
 			let attrs = start
@@ -278,7 +274,7 @@ impl Tree {
 	}
 
 	/// Element `el`'s child elements.
-	fn children(&self, el: usize) -> impl Iterator<Item = usize> + '_ {
+	fn children(&self, el: usize) -> impl DoubleEndedIterator<Item = usize> + '_ {
 		self.els[el].kids.iter().filter_map(|kid| match kid {
 			Kid::El(id) => Some(*id),
 			Kid::Text(_) => None,
@@ -680,12 +676,11 @@ impl Inline {
 		if text.is_empty() {
 			return;
 		}
-		let link = link.map(|url| match self.links.iter().position(|l| l == url) {
-			Some(at) => at,
-			None => {
+		let link = link.map(|url| {
+			self.links.iter().position(|l| l == url).unwrap_or_else(|| {
 				self.links.push(url.to_owned());
 				self.links.len() - 1
-			},
+			})
 		});
 		if let Some(Piece::Text { text: last, fmt: f, link: l }) = self.pieces.last_mut()
 			&& *f == fmt
@@ -1060,8 +1055,7 @@ impl Writer {
 				paragraphs.push(el);
 				continue;
 			}
-			let kids: Vec<usize> = tree.children(el).collect();
-			stack.extend(kids.into_iter().rev());
+			stack.extend(tree.children(el).rev());
 		}
 		for p in paragraphs {
 			let mut inline = Inline::default();

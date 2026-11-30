@@ -5,7 +5,9 @@
 use super::write::is_empty;
 use crate::edit::model::{Attrs, Fragment, MarkSet, Node, NodeType, Slice};
 
-/// Writes a slice as the rendered document reads: its text without
+/// Writes a slice as the rendered document reads.
+///
+/// Its text without
 /// Markdown syntax (emphasis, code spans, link targets, heading `#`s, quote
 /// `>`s, fences), blocks a blank line apart, each list item a line under
 /// its drawn marker (`•`, `1.`, `☐`/`☑` for tasks) with its nested content
@@ -134,7 +136,8 @@ impl Plain {
 			self.put(&marker);
 			self.put(" ");
 			let width = self.indent.len();
-			self.indent
+			self
+				.indent
 				.extend(std::iter::repeat_n(' ', marker.chars().count() + 1));
 			self.blocks(item.content(), !tight);
 			self.indent.truncate(width);

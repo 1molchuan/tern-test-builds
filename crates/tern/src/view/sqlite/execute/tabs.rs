@@ -591,17 +591,16 @@ pub fn ask_close(app: &mut Tern, id: u64, key: Option<u32>) {
 	let unsaved =
 		tab.modified && (tab.file.is_some() || !tab.doc.text.to_string().trim().is_empty());
 	if unsaved {
-		let message = match &tab.file {
-			Some(path) => {
-				tr!(
-					"sqlite.execute_tabs.do_you_want_to_save_the_changes",
-					value = stencil_i18n::Arg::display(&(file_title(path)))
-				)
-			},
-			None => tr!(
+		let message = if let Some(path) = &tab.file {
+			tr!(
+				"sqlite.execute_tabs.do_you_want_to_save_the_changes",
+				value = stencil_i18n::Arg::display(&(file_title(path)))
+			)
+		} else {
+			tr!(
 				"sqlite.execute_tabs.do_you_want_to_save_the_sql",
 				title = stencil_i18n::Arg::display(&(title))
-			),
+			)
 		};
 		super::ask(
 			app,
@@ -1504,21 +1503,21 @@ fn chip_menu(app: &mut Tern, id: u64, key: u32, x: f32, y: f32) {
 	};
 	let items = vec![
 		row(&tr!("sqlite.execute_tabs.rename_tab"), None, |app, id, key| {
-			start_rename(app, id, Some(key))
+			start_rename(app, id, Some(key));
 		}),
 		row(&tr!("sqlite.execute_tabs.duplicate_tab"), None, |app, id, key| {
-			duplicate(app, id, Some(key))
+			duplicate(app, id, Some(key));
 		}),
 		stencil_kit::MenuItem::separator(),
 		row(&tr!("sqlite.execute_tabs.save_sql_file"), None, |app, id, key| {
-			save(app, id, Some(key), false)
+			save(app, id, Some(key), false);
 		}),
 		row(&tr!("sqlite.execute_tabs.save_sql_file_as"), None, |app, id, key| {
-			save(app, id, Some(key), true)
+			save(app, id, Some(key), true);
 		}),
 		stencil_kit::MenuItem::separator(),
 		row(&tr!("sqlite.execute_tabs.close_tab"), Some(Chord::CloseTab), |app, id, key| {
-			ask_close(app, id, Some(key))
+			ask_close(app, id, Some(key));
 		}),
 	];
 	super::super::super::menus::open_at(app, x, y, items);

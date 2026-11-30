@@ -778,13 +778,13 @@ impl Styles {
 	/// The element extensions owning a longhand some rule, keyframe or
 	/// inline style declares, by [`crate::ExtensionId::bit`]: only they are
 	/// asked to replace text ([`crate::ElementExtension::replace_text`]).
-	pub(crate) fn declared_extensions(&self) -> u64 {
+	pub(crate) const fn declared_extensions(&self) -> u64 {
 		self.declared.get()
 	}
 
 	/// Records the extensions an inline style declares longhands of at
 	/// authoring time, before the next restyle.
-	pub(crate) fn declare_inline(&mut self, inline: &InlineStyle) {
+	pub(crate) fn declare_inline(&self, inline: &InlineStyle) {
 		for declaration in inline.rest() {
 			let owners = crate::extension::owning(declaration.property);
 			self.declared.update(|declared| declared | owners);
@@ -1218,8 +1218,7 @@ impl Walk {
 		let base = (kept.hash as usize & (SHARED_BUCKETS - 1)) * SHARED_WAYS;
 		let mut recycled = self.shared[base + SHARED_WAYS - 1]
 			.take()
-			.map(|s| s.matched)
-			.unwrap_or_default();
+			.map_or_else(Vec::new, |s| s.matched);
 		recycled.clear();
 		recycled.extend(matched.iter().filter(|m| m.pseudo.is_none()).cloned());
 		kept.matched = recycled;
@@ -1275,6 +1274,10 @@ pub(crate) fn restyle(doc: &mut Document) {
 }
 
 /// Takes and prepares the reusable cascade state for either kind of walk.
+#[expect(
+	clippy::suspicious_operation_groupings,
+	reason = "`shared_viewport` caches `doc.viewport`; the names differ on purpose"
+)]
 fn begin_walk(doc: &mut Document, full: bool) -> Walk {
 	// Longhands registered since the last restyle: styles computed from now
 	// on start from groups that hold them ([`groups`]).
@@ -1673,7 +1676,7 @@ pub(crate) fn reveal_skipped(doc: &mut Document, node: NodeId) {
 }
 
 /// Whether a hidden boundary's ancestry answers need to be revisited.
-pub(crate) fn hiding_changed_since_park(doc: &Document) -> bool {
+pub(crate) const fn hiding_changed_since_park(doc: &Document) -> bool {
 	!doc.styles.hiding_moved.is_empty()
 }
 
@@ -2301,10 +2304,12 @@ fn untouched(doc: &Document, node: NodeId, pass: &Pass, walk: &Walk) -> bool {
 	let n = &doc.nodes[node];
 	let cache = &n.style.cache;
 	// Text re-shares a replaced parent style; elements read only `recascade`.
-	!(pass.parent_changed && n.is_text())
+	(!pass.parent_changed || !n.is_text())
 		&& !walk.subjects_reach(cache)
 		&& cache.styled
-		&& !(cache.deferred || cache.deferred_move || cache.resume_animation)
+		&& !cache.deferred
+		&& !cache.deferred_move
+		&& !cache.resume_animation
 		&& !n
 			.dirty
 			.intersects(Dirty::STYLE | Dirty::DESCENDANT | Dirty::ANIMATED | Dirty::CASCADE)
@@ -4864,6 +4869,10 @@ mod incremental {
 	/// Markers are numbered across the items a walk does not restyle, and a
 	/// list that had no item notices its first.
 	#[test]
+	#[expect(
+		clippy::literal_string_with_formatting_args,
+		reason = "CSS braces, not format arguments"
+	)]
 	fn list_markers_follow_items_that_come_and_go() {
 		let mut doc = doc_with(".plain{display:block}");
 		let body = doc.body();

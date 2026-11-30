@@ -15,10 +15,10 @@
 
 #![allow(clippy::redundant_pub_crate, reason = "pub(crate) marks crate-internal API")]
 
-mod i18n;
 mod cx;
 mod engine;
 mod host;
+mod i18n;
 mod run;
 mod segment;
 mod segments;

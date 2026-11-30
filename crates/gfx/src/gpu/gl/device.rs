@@ -152,7 +152,8 @@ fn translate_stage(
 	dir: Option<&Path>,
 ) -> Result<Arc<Stage>, Error> {
 	let key = program::translation_key(shader.source, stage, entry, constants, dialect, bindings);
-	if let Some(cached) = shader.stages.lock().get(&key).cloned() {
+	let cached = shader.stages.lock().get(&key).cloned();
+	if let Some(cached) = cached {
 		tracing::debug!(pipeline = %pipeline_label, ?stage, entry, outcome = "mem", "gl translate");
 		return Ok(cached);
 	}
@@ -168,7 +169,7 @@ fn translate_stage(
 			Error::Gpu(stencil_i18n::tr!(
 				"error.pipeline_2",
 				pipeline_label = pipeline_label.to_string(),
-				e = e.to_string()
+				e = e
 			))
 		})?;
 	let translated = Arc::new(translated);

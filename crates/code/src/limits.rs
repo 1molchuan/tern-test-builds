@@ -162,12 +162,8 @@ impl Tier {
 	pub fn reason(self) -> Option<std::borrow::Cow<'static, str>> {
 		match self {
 			Self::Full => None,
-			Self::Large => {
-				Some(stencil_i18n::tr!("limits.large"))
-			},
-			Self::Paged => Some(
-				stencil_i18n::tr!("limits.paged"),
-			),
+			Self::Large => Some(stencil_i18n::tr!("limits.large")),
+			Self::Paged => Some(stencil_i18n::tr!("limits.paged")),
 			Self::HexPaged => Some(stencil_i18n::tr!("limits.hex")),
 		}
 	}

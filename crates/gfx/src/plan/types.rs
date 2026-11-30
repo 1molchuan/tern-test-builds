@@ -103,7 +103,7 @@ pub(super) fn composite_look(
 }
 
 /// A layer's opacity as planning reads it (non-finite: none).
-pub(super) fn opacity_of(layer: &Layer) -> f32 {
+pub(super) const fn opacity_of(layer: &Layer) -> f32 {
 	if layer.opacity.is_finite() {
 		layer.opacity.clamp(0.0, 1.0)
 	} else {
@@ -222,7 +222,7 @@ pub(super) struct Composited {
 }
 
 impl Composited {
-	pub(super) fn of(p: &Published) -> Self {
+	pub(super) const fn of(p: &Published) -> Self {
 		Self {
 			generation: p.generation,
 			size:       p.size,
@@ -318,7 +318,7 @@ pub struct Leaves {
 
 impl Leaves {
 	/// Whether this plan left leaves undrawn that the frame still shows.
-	pub(crate) fn keeps(&self) -> bool {
+	pub(crate) const fn keeps(&self) -> bool {
 		!self.kept_bounds.is_empty()
 	}
 
@@ -360,7 +360,7 @@ pub(super) struct Deferred {
 /// Runs in planning order. A changed command, position or atlas epoch is
 /// a miss, never a reason to search the command stream or rebuild a map.
 #[derive(Debug, Default)]
-pub(crate) struct GlyphRuns {
+pub struct GlyphRuns {
 	pub(super) entries:    Vec<Option<GlyphRun>>,
 	pub(super) cursor:     usize,
 	/// Exact per-level elision inputs and GPU indices for runs crossing a

@@ -10,7 +10,9 @@ pub(super) const STATE_MAGIC: &[u8; 4] = b"TDS8";
 pub(super) const HANDOFF_MAGIC: &[u8; 4] = b"TDH1";
 
 /// What a daemon replacing itself ([`Request::Upgrade`]) hands the build
-/// after it. In place ([`Handover::InPlace`]) the file is the magic `TDH1`,
+/// after it.
+///
+/// In place ([`Handover::InPlace`]) the file is the magic `TDH1`,
 /// then a `tern.daemon.Handoff`, and the descriptors stay open across the
 /// `exec`, each field naming one by number. To a successor process
 /// ([`Handover::Successor`]) the same bytes go over a socket after the

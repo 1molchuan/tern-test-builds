@@ -497,7 +497,9 @@ impl<'a> Walk<'a> {
 				0xc4 => self.dht(seg)?,
 				0xdb => self.dqt(seg)?,
 				0xdd => {
-					let b = seg.first_chunk().ok_or_else(|| malformed(stencil_i18n::tr!("error.short_dri")))?;
+					let b = seg
+						.first_chunk()
+						.ok_or_else(|| malformed(stencil_i18n::tr!("error.short_dri")))?;
 					self.restart = usize::from(u16::from_be_bytes(*b));
 				},
 				0xc0..=0xcf if self.frame.is_none() => self.frame = Some(sof(marker, seg)?),
@@ -518,7 +520,9 @@ impl<'a> Walk<'a> {
 		while let Some((&pt, rest)) = seg.split_first() {
 			let (wide, t) = (pt >> 4 != 0, usize::from(pt & 15));
 			let size = if wide { 128 } else { 64 };
-			let values = rest.get(..size).ok_or_else(|| malformed(stencil_i18n::tr!("error.short_dqt")))?;
+			let values = rest
+				.get(..size)
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.short_dqt")))?;
 			let table = self
 				.qt
 				.get_mut(t)
@@ -538,7 +542,9 @@ impl<'a> Walk<'a> {
 	/// Huffman tables.
 	fn dht(&mut self, mut seg: &[u8]) -> Result<(), Error> {
 		while let Some((&tc, rest)) = seg.split_first() {
-			let counts: &[u8; 16] = rest.first_chunk().ok_or_else(|| malformed(stencil_i18n::tr!("error.short_dht")))?;
+			let counts: &[u8; 16] = rest
+				.first_chunk()
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.short_dht")))?;
 			let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
 			let symbols = rest
 				.get(16..16 + total)

@@ -2251,8 +2251,7 @@ impl Tern {
 				"surface_events": self
 					.stage
 					.surfaces(p.id)
-					.map(|views| views.heard().cloned().collect::<Vec<_>>())
-					.unwrap_or_default(),
+					.map_or_default(|views| views.heard().cloned().collect::<Vec<_>>()),
 			})
 		});
 		let panes: Vec<Value> = stage::sizes(self)

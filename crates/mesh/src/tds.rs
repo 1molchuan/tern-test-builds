@@ -73,14 +73,19 @@ const EDGE_CA: u16 = 0x0001;
 /// not consulted).
 pub fn parse(bytes: &[u8], _input: Input, _files: &Files) -> Result<Mesh, Error> {
 	let Some(root) = Chunks::new(bytes).next() else {
-		return Err(Error::Malformed(stencil_i18n::tr!("error.the_file_ends_before_its_first_chunk").into_owned()));
+		return Err(Error::Malformed(
+			stencil_i18n::tr!("error.the_file_ends_before_its_first_chunk").into_owned(),
+		));
 	};
 	let mut scene = Scene::default();
 	match root.id {
 		M3DMAGIC | CMAGIC => scene.read_main(root.body),
 		MDATA | MLIBMAGIC => scene.read_editor(root.body),
 		id => {
-			return Err(Error::Malformed(stencil_i18n::tr!("error.chunk_does_not_start_a_3ds_file", id = format!("{:#06x}", id))));
+			return Err(Error::Malformed(stencil_i18n::tr!(
+				"error.chunk_does_not_start_a_3ds_file",
+				id = format!("{:#06x}", id)
+			)));
 		},
 	}
 	Ok(build::build(&scene))

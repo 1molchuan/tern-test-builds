@@ -63,7 +63,7 @@ pub struct FileEdit {
 /// A model vendor shown in the thinking bubble.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AgentProvider {
-	/// OpenAI (GPT and Codex).
+	/// `OpenAI` (GPT and Codex).
 	OpenAi,
 	/// Anthropic (Claude).
 	Anthropic,
@@ -73,7 +73,7 @@ pub enum AgentProvider {
 	Zai,
 	/// Moonshot AI (Kimi).
 	Kimi,
-	/// DeepSeek.
+	/// `DeepSeek`.
 	DeepSeek,
 	/// Alibaba (Qwen).
 	Qwen,
@@ -81,7 +81,7 @@ pub enum AgentProvider {
 	Xai,
 	/// Mistral AI.
 	Mistral,
-	/// MiniMax.
+	/// `MiniMax`.
 	MiniMax,
 }
 

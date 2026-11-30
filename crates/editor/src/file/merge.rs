@@ -307,7 +307,11 @@ struct Card {
 
 /// Names the Ours side, even for a marker without a label.
 fn ours_label(name: &str) -> String {
-	let name = if name.is_empty() { tr!("file_merge.ours_fallback") } else { Cow::Borrowed(name) };
+	let name = if name.is_empty() {
+		tr!("file_merge.ours_fallback")
+	} else {
+		Cow::Borrowed(name)
+	};
 	tr!("file_merge.ours", name = name)
 }
 
@@ -481,7 +485,13 @@ impl MergeView {
 		} else {
 			Cow::Borrowed(c.ours_label.as_str())
 		};
-		let head = tr!("file_merge.conflict", ordinal = ordinal, total = total, ours = ours_head, theirs = &theirs_name);
+		let head = tr!(
+			"file_merge.conflict",
+			ordinal = ordinal,
+			total = total,
+			ours = ours_head,
+			theirs = &theirs_name
+		);
 		let r = ui!(ui, self.root =>
 			<div class="ed-mg-card" role="group" aria-label={head.clone()}>
 				<div class="ed-mg-head">{head}</div>

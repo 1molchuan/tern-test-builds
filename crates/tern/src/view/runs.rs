@@ -92,7 +92,8 @@ pub fn here(session: &Session, pane: u64) -> bool {
 		})
 }
 
-/// Starts run `id` of a code block in surface `surface` of pane `pane`:
+/// Starts run `id` of a code block in surface `surface` of pane `pane`.
+///
 /// `code` with `shell` in folder `named` (its `md` node's `cwd`, resolved
 /// against the pane's folder) or the pane's; a pane that doesn't offer Run
 /// ([`here`]), or a named folder that isn't one, reports why at once.

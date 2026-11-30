@@ -38,7 +38,8 @@ pub enum StoreAction {
 }
 
 impl StoreAction {
-	/// Formats the whole diagnostic so translations can reorder the path and error.
+	/// Formats the whole diagnostic so translations can reorder the path and
+	/// error.
 	fn message(self, path: &Path, error: &io::Error) -> String {
 		let key = match self {
 			Self::Create => "store.create",

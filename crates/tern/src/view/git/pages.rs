@@ -2155,7 +2155,7 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 			)
 			.note("mixed"),
 			Act::new(tr!("git.pages.discard_all_changes"), Icon::Trash, move |app| {
-				reset_hard(app, id, &hard)
+				reset_hard(app, id, &hard);
 			})
 			.note("hard")
 			.bad(),

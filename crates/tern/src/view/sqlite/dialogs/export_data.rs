@@ -876,7 +876,7 @@ pub(super) fn open(app: &mut Tern, id: u64, kind: DataKind, source: Source) {
 			DialogSize::Lg
 		})
 		.primary(tr!("sqlite.dialogs_export_data.export"), move |app: &mut Tern| {
-			accept(app, id, None)
+			accept(app, id, None);
 		});
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;

@@ -290,11 +290,13 @@ fn turn_node(
 			));
 		},
 		TurnStatus::Interrupted => children.push(
-			ui::text(Span::new(stencil_i18n::tr!("view_transcript.interrupted").into_owned()).style("error"))
-				.key("abort")
-				.role("omp.assistant.abort")
-				.wrap("word")
-				.into(),
+			ui::text(
+				Span::new(stencil_i18n::tr!("view_transcript.interrupted").into_owned()).style("error"),
+			)
+			.key("abort")
+			.role("omp.assistant.abort")
+			.wrap("word")
+			.into(),
 		),
 		TurnStatus::Live | TurnStatus::Done => {},
 	}
@@ -348,7 +350,13 @@ fn thinking(t: &Thinking, live: bool, id: &str, key: &str, cx: &Context<'_>) -> 
 							.role("omp.thinking.spin")
 							.style("starburst"),
 					)
-					.child(ui::text(Span::new(stencil_i18n::tr!("view_transcript.thinking").into_owned()).style("muted")).key("label"))
+					.child(
+						ui::text(
+							Span::new(stencil_i18n::tr!("view_transcript.thinking").into_owned())
+								.style("muted"),
+						)
+						.key("label"),
+					)
 					.child(
 						ui::elapsed()
 							.key("age")
@@ -455,11 +463,20 @@ fn compaction(transcript: &Transcript, c: &Compaction, id: &str, cx: &Context<'_
 	let label = match c.status {
 		CompactionStatus::Running => {
 			head = head.child(ui::spinner().key("spin").style("starburst"));
-			Span::new(stencil_i18n::tr!("view_transcript.compacting_context").into_owned()).style("muted")
+			Span::new(stencil_i18n::tr!("view_transcript.compacting_context").into_owned())
+				.style("muted")
 		},
-		CompactionStatus::Done => Span::new(stencil_i18n::tr!("view_transcript.compacted").into_owned()).style("muted"),
-		CompactionStatus::Failed => Span::new(stencil_i18n::tr!("view_transcript.compaction_failed").into_owned()).style("error"),
-		CompactionStatus::Cancelled => Span::new(stencil_i18n::tr!("view_transcript.compaction_cancelled").into_owned()).style("muted"),
+		CompactionStatus::Done => {
+			Span::new(stencil_i18n::tr!("view_transcript.compacted").into_owned()).style("muted")
+		},
+		CompactionStatus::Failed => {
+			Span::new(stencil_i18n::tr!("view_transcript.compaction_failed").into_owned())
+				.style("error")
+		},
+		CompactionStatus::Cancelled => {
+			Span::new(stencil_i18n::tr!("view_transcript.compaction_cancelled").into_owned())
+				.style("muted")
+		},
 	};
 	head = head.child(ui::text(label).key("label"));
 	if c.status == CompactionStatus::Running {
@@ -490,9 +507,15 @@ fn compaction(transcript: &Transcript, c: &Compaction, id: &str, cx: &Context<'_
 					Msg::Transcript(Action::Toggle { key: key.clone(), collapsed })
 				})
 				.child(
-					ui::text(Span::new(stencil_i18n::tr!("view_transcript.summary_of_the_earlier_conversation").into_owned()).style("muted"))
-						.key("caption")
-						.role("omp.compaction.caption"),
+					ui::text(
+						Span::new(
+							stencil_i18n::tr!("view_transcript.summary_of_the_earlier_conversation")
+								.into_owned(),
+						)
+						.style("muted"),
+					)
+					.key("caption")
+					.role("omp.compaction.caption"),
 				)
 				.child(md);
 		},
@@ -525,17 +548,24 @@ fn usage(turn: &Turn) -> Option<Node<Msg>> {
 		.quota
 		.as_ref()
 		.filter(|q| q.cached > 0)
-		.map_or_default(|q| stencil_i18n::tr!("view_transcript.cached_tokens", count = grouped(q.cached)));
+		.map_or_default(|q| {
+			stencil_i18n::tr!("view_transcript.cached_tokens", count = grouped(q.cached))
+		});
 	let mut title = stencil_i18n::tr!(
 		"view_transcript.token_title",
-		duration = duration(ms), count = grouped(tokens.total), input = grouped(tokens.input),
-		cached = cached.as_str(), output = grouped(tokens.output), cost = cost.as_str(),
+		duration = duration(ms),
+		count = grouped(tokens.total),
+		input = grouped(tokens.input),
+		cached = cached.as_str(),
+		output = grouped(tokens.output),
+		cost = cost.as_str(),
 	);
 	if let Some(quota) = turn.quota.as_ref().filter(|q| q.models.len() > 1) {
 		for model in &quota.models {
 			title.push_str(&stencil_i18n::tr!(
 				"view_transcript.model_tokens",
-				model = model.model.as_str(), count = grouped(model.total),
+				model = model.model.as_str(),
+				count = grouped(model.total),
 			));
 		}
 	}
@@ -550,9 +580,11 @@ fn usage(turn: &Turn) -> Option<Node<Msg>> {
 			.child(
 				ui::text(stencil_i18n::tr!(
 					"view_transcript.turn_tokens",
-					duration = duration(ms), count = compact(tokens.total), cost = cost.as_str(),
+					duration = duration(ms),
+					count = compact(tokens.total),
+					cost = cost.as_str(),
 				))
-					.key("text"),
+				.key("text"),
 			)
 			.into(),
 	)
@@ -633,7 +665,9 @@ fn setup_card(
 	let mut card = ui::card()
 		.key(key)
 		.role("omp.custom")
-		.head(Span::new(stencil_i18n::tr!("view_transcript.setting_up", agent = name)).style("strong"))
+		.head(
+			Span::new(stencil_i18n::tr!("view_transcript.setting_up", agent = name)).style("strong"),
+		)
 		.status(match state {
 			SetupState::Running => "running",
 			SetupState::Done => "done",

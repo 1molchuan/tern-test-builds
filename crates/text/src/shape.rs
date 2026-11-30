@@ -94,7 +94,7 @@ impl FontSystem {
 		text: &str,
 		out: &mut Vec<ShapedGlyph>,
 	) {
-		if !(size > 0.0) {
+		if size.is_nan() || size <= 0.0 {
 			// A 0px font (`font-size: 0` hiding a label) is 0 wide. CoreText
 			// reads size 0 as "keep the font's own size" (12pt), so shape at
 			// 1px for the glyphs and clusters, and take every advance away.

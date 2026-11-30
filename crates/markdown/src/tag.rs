@@ -192,7 +192,7 @@ pub fn img(tag: &str) -> Option<Img<'_>> {
 	}
 	Some(Img {
 		src,
-		alt: alt.map(decode).unwrap_or_default(),
+		alt: alt.map_or_else(Default::default, decode),
 		title: title.map(decode),
 		size: ImageSize {
 			width:  width.and_then(|w| length(&decode(w))),
@@ -235,20 +235,17 @@ fn attributes(body: &str) -> impl Iterator<Item = (&str, &str)> {
 			return Some((name, ""));
 		}
 		at = skip_space(b, eq + 1);
-		let value = match b.get(at) {
-			Some(&q @ (b'"' | b'\'')) => {
-				let end = memchr::memchr(q, &b[at + 1..]).map_or(b.len(), |n| at + 1 + n);
-				let value = &body[at + 1..end];
-				at = (end + 1).min(b.len());
-				value
-			},
-			_ => {
-				let start = at;
-				while b.get(at).is_some_and(|c| !c.is_ascii_whitespace()) {
-					at += 1;
-				}
-				&body[start..at]
-			},
+		let value = if let Some(&q @ (b'"' | b'\'')) = b.get(at) {
+			let end = memchr::memchr(q, &b[at + 1..]).map_or(b.len(), |n| at + 1 + n);
+			let value = &body[at + 1..end];
+			at = (end + 1).min(b.len());
+			value
+		} else {
+			let start = at;
+			while b.get(at).is_some_and(|c| !c.is_ascii_whitespace()) {
+				at += 1;
+			}
+			&body[start..at]
 		};
 		Some((name, value))
 	})
@@ -275,15 +272,12 @@ pub fn decode(s: &str) -> Cow<'_, str> {
 	let mut rest = s;
 	while let Some(i) = rest.find('&') {
 		out.push_str(&rest[..i]);
-		match entity::decode(&rest[i..]) {
-			Some((text, len)) => {
-				out.push_str(&text);
-				rest = &rest[i + len..];
-			},
-			None => {
-				out.push('&');
-				rest = &rest[i + 1..];
-			},
+		if let Some((text, len)) = entity::decode(&rest[i..]) {
+			out.push_str(&text);
+			rest = &rest[i + len..];
+		} else {
+			out.push('&');
+			rest = &rest[i + 1..];
 		}
 	}
 	out.push_str(rest);

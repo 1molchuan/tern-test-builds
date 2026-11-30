@@ -317,8 +317,7 @@ fn record(path: &Path) -> String {
 
 /// `path` as a NUL-terminated C string.
 fn c_path(path: &Path) -> io::Result<CString> {
-	CString::new(path.as_os_str().as_bytes())
-		.map_err(|_| {
-			io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("trash.nul").into_owned())
-		})
+	CString::new(path.as_os_str().as_bytes()).map_err(|_| {
+		io::Error::new(io::ErrorKind::InvalidInput, stencil_i18n::tr!("trash.nul").into_owned())
+	})
 }

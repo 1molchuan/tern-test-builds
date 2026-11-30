@@ -220,7 +220,7 @@ pub struct Win {
 	preedit:         RefCell<String>,
 	/// The preedit [`Win::discard_composition`] dropped after the app
 	/// committed it itself. Input methods may still commit it as they go
-	/// off: fcitx5 and IBus engines commit their preedit when deactivated,
+	/// off: fcitx5 and `IBus` engines commit their preedit when deactivated,
 	/// text-input-v3 clients apply a `done`'s commit even when its serial is
 	/// stale, and X11 servers may commit on focus out. So the next
 	/// [`Win::ime_done`] drops a commit equal to it; that `done`, a key
@@ -577,7 +577,7 @@ impl Win {
 	}
 
 	/// Whether the server lost what the window showed since the last call.
-	pub fn take_exposed(&self) -> bool {
+	pub const fn take_exposed(&self) -> bool {
 		self.exposed.replace(false)
 	}
 

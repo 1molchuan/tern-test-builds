@@ -1129,7 +1129,10 @@ fn a_remote_pages_localhost_loads_from_the_host_only_through_its_gate() {
 			assert_ne!(local, echo_port);
 			assert_eq!(route.0.shown(&loaded).as_deref(), Some(page.as_str()));
 			assert_eq!(
-				route.0.shown(&format!("http://127.0.0.1:{local}/next")).as_deref(),
+				route
+					.0
+					.shown(&format!("http://127.0.0.1:{local}/next"))
+					.as_deref(),
 				Some(format!("http://localhost:{echo_port}/next").as_str())
 			);
 			let ask = |path: &str, cookie: &str| {
@@ -1169,7 +1172,10 @@ fn a_remote_pages_localhost_loads_from_the_host_only_through_its_gate() {
 			let upgrade = ask("/socket", &format!("Upgrade: websocket\r\nCookie: {cookie}\r\n"));
 			socket.write_all(upgrade.as_bytes()).await.expect("asks");
 			let mut echoed = vec![0u8; upgrade.len()];
-			socket.read_exact(&mut echoed).await.expect("the host's server heard it");
+			socket
+				.read_exact(&mut echoed)
+				.await
+				.expect("the host's server heard it");
 			assert_eq!(echoed, upgrade.as_bytes(), "the request reached the host as sent");
 			socket.write_all(b"frame").await.expect("writes");
 			let mut frame = [0u8; 5];

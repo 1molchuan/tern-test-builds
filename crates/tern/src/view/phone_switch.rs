@@ -64,16 +64,15 @@ fn fill(app: &mut Tern, page: NodeId) {
 		.enumerate()
 		.filter_map(|(i, &id)| {
 			let p = s.pane(id)?;
-			let sub = match p.commands.running.as_ref().filter(|_| p.busy()) {
-				Some(run) => {
-					tr!("phone.switch.pane_position", position = i + 1, count = n, detail = &run.line,)
-				},
-				None => tr!(
+			let sub = if let Some(run) = p.commands.running.as_ref().filter(|_| p.busy()) {
+				tr!("phone.switch.pane_position", position = i + 1, count = n, detail = &run.line,)
+			} else {
+				tr!(
 					"phone.switch.pane_position",
 					position = i + 1,
 					count = n,
 					detail = s.place(p).label
-				),
+				)
 			};
 			Some((id, Card::of(s, p), p.label(), sub, id == tab.focus, p.busy()))
 		})

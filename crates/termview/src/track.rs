@@ -148,7 +148,9 @@ impl Grid {
 	}
 }
 
-/// Press on the scrollbar ([`overview::press`]): glides to a pressed mark's
+/// Press on the scrollbar ([`overview::press`]).
+///
+/// Glides to a pressed mark's
 /// tick, holds the thumb, or pages toward the press in the track. Never
 /// reaches the grid (no selection, no focus change). Only the press's height
 /// counts, so a host passes it a press beside the bar too (between the bar

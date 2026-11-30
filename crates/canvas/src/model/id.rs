@@ -70,9 +70,9 @@ impl Serialize for AssetId {
 impl<'de> Deserialize<'de> for AssetId {
 	fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
 		let text = <std::borrow::Cow<'de, str>>::deserialize(d)?;
-		u128::from_str_radix(&text, 16)
-			.map(Self)
-			.map_err(|_| D::Error::custom(stencil_i18n::tr!("error.asset_id", text = format!("{text:?}"))))
+		u128::from_str_radix(&text, 16).map(Self).map_err(|_| {
+			D::Error::custom(stencil_i18n::tr!("error.asset_id", text = format!("{text:?}")))
+		})
 	}
 }
 

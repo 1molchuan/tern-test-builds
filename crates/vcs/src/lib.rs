@@ -27,9 +27,9 @@
 //! [`GitRepo::excludes`]: git::GitRepo::excludes
 
 pub mod error;
-mod i18n;
 #[cfg(native)]
 pub mod git;
+mod i18n;
 #[cfg(native)]
 pub mod jj;
 pub mod types;

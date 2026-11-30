@@ -179,7 +179,10 @@ fn npm(
 		return Err(InstallError::Npm { status, output });
 	}
 	let bin = bin_of(&dir.join("node_modules").join(package), package).ok_or_else(|| {
-		io::Error::new(io::ErrorKind::InvalidData, stencil_i18n::tr!("error.missing_bin", package = package))
+		io::Error::new(
+			io::ErrorKind::InvalidData,
+			stencil_i18n::tr!("error.missing_bin", package = package),
+		)
 	})?;
 	Ok(Installed {
 		version: version.to_owned(),

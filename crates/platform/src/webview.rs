@@ -196,6 +196,10 @@ pub struct WebProxy<'a> {
 /// pages with WPE WebKit; Windows otherwise (`WebView2` sets a proxy for a
 /// whole browser process), iOS, Android and the web load every page
 /// directly.
+#[cfg_attr(
+	not(any(target_os = "macos", windows)),
+	expect(clippy::missing_const_for_fn, reason = "other hosts ask their engine at run time")
+)]
 pub fn webview_proxies() -> bool {
 	#[cfg(target_os = "macos")]
 	{
@@ -415,10 +419,14 @@ pub enum WebPixels {
 	},
 }
 
+#[cfg(target_os = "macos")]
+#[expect(
+	clippy::non_send_fields_in_send_ty,
+	reason = "the IOSurface field is safe to send, as the SAFETY comment explains"
+)]
 // SAFETY: only `Surface` holds a non-`Send` field, its `IOSurfaceRef`. An
 // IOSurface may be read and released on any thread (CF retain counts are
 // atomic, and IOSurface guards its buffer itself); `release` is `Send`.
-#[cfg(target_os = "macos")]
 unsafe impl Send for WebPixels {}
 
 /// Hands a page frame's GPU buffer back to its engine as it drops

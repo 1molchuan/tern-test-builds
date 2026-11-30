@@ -138,6 +138,7 @@ enum Apps {
 	#[default]
 	Unknown,
 	/// Sampling, no two samples to compare yet.
+	#[cfg_attr(not(desktop), expect(dead_code, reason = "only the desktop sampler measures"))]
 	Measuring,
 	/// The busiest, most first (possibly none).
 	Top(Vec<App>),
@@ -279,6 +280,12 @@ impl Gpu {
 
 	/// This platform samples no processes.
 	#[cfg(not(desktop))]
+	#[expect(
+		clippy::unused_self,
+		clippy::needless_pass_by_ref_mut,
+		clippy::missing_const_for_fn,
+		reason = "the desktop sampler's signature"
+	)]
 	fn apps(&mut self, _: &Cx<'_>) -> Apps {
 		Apps::Unknown
 	}
@@ -346,7 +353,7 @@ fn busy(
 		.last()
 		.copied()
 		.flatten()
-		.map_or(DVec2::new(w, h), |p| DVec2::new(p.x * w, (1.0 - p.y) * h));
+		.map_or_else(|| DVec2::new(w, h), |p| DVec2::new(p.x * w, (1.0 - p.y) * h));
 	let level = match super::super::face::builtin(cx, Builtin::Gpu, Style::Graph) {
 		super::super::draw::Face::Meter(m, _) => m.level,
 		_ => None,

@@ -44,18 +44,8 @@ pub const NAME: &str = "devtools";
 
 /// The command words the devtools own.
 const COMMANDS: CommandSet = CommandSet::new(NAME, &[
-	Form::localized(
-		"devtools",
-		"[open [quiet]|close]",
-		"command.devtools_help",
-		crate::i18n::t,
-	),
-	Form::localized(
-		"fps",
-		"[on|off]",
-		"command.fps_help",
-		crate::i18n::t,
-	),
+	Form::localized("devtools", "[open [quiet]|close]", "command.devtools_help", crate::i18n::t),
+	Form::localized("fps", "[on|off]", "command.fps_help", crate::i18n::t),
 ]);
 
 /// The devtools of one document (see the [module docs](self)), registered

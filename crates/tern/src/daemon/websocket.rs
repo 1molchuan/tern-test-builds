@@ -344,7 +344,13 @@ fn watch(conn: &Rc<Conn>, started: f64, delay: Duration) {
 				as_secs = stencil_i18n::Arg::display(&WELCOME_MOST.as_secs()),
 			));
 		} else {
-			watch(&conn, started, (HANDSHAKE - quiet).max(Duration::from_millis(1)));
+			watch(
+				&conn,
+				started,
+				HANDSHAKE
+					.saturating_sub(quiet)
+					.max(Duration::from_millis(1)),
+			);
 		}
 	});
 	if let Some(window) = web_sys::window() {

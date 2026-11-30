@@ -389,7 +389,9 @@ impl Session {
 	/// ([`Pane::omp_local_dir`]) that nobody changed close: they stay where
 	/// the agent keeps them and hang off the sheet again wherever it lies
 	/// next. The others get a tab of their own ([`Self::strand`]).
-	pub(super) fn part(&mut self, at: usize, sheet: u64, mut tiles: Vec<Pip>, why: &str) {
+	pub(super) fn part(&mut self, at: usize, sheet: u64, tiles: Vec<Pip>, why: &str) {
+		#[cfg(desktop)]
+		let mut tiles = tiles;
 		#[cfg(desktop)]
 		if let Some(dir) = self.pane(sheet).and_then(Pane::omp_local_dir) {
 			let written: Vec<u64> = tiles

@@ -208,6 +208,7 @@ fn texts(bytes: &[u8], encoding: Encoding) -> (String, Option<Box<str>>) {
 
 /// Diff-line bytes as display text: one trailing CR dropped, decoded,
 /// tabs expanded.
+#[cfg(desktop)]
 pub(crate) fn display(bytes: &[u8], encoding: Encoding) -> String {
 	let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
 	expand_tabs(&encoding.decode(bytes)).into_owned()

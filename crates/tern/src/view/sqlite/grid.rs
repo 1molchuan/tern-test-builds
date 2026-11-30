@@ -48,7 +48,7 @@ pub fn key(block: u64, area: GridArea, slot: u32) -> u128 {
 }
 
 /// The block, area and slot [`key`] packed.
-pub fn unkey(key: u128) -> (u64, GridArea, u32) {
+pub const fn unkey(key: u128) -> (u64, GridArea, u32) {
 	let area = match (key >> 32) as u32 {
 		0 => GridArea::Browse,
 		1 => GridArea::Execute,

@@ -296,7 +296,7 @@ impl Pane {
 			images_version:    0,
 			attach:            self.attach,
 			draft_editor:      self.draft_editor,
-			web: None,
+			web:               None,
 		};
 		self.app.ui.begin_layout_batch();
 		let synced = self.view.sync(&mut self.app.ui, surface, &env);

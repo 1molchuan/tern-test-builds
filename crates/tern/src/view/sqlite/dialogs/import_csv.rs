@@ -20,7 +20,9 @@
 //!
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
-use std::{collections::VecDeque, num::NonZero, sync::Arc};
+#[cfg(native)]
+use std::num::NonZero;
+use std::{collections::VecDeque, sync::Arc};
 
 use stencil_db::sqlite::{
 	import::{

@@ -46,7 +46,7 @@ impl Account {
 
 /// The capacity shared by all outgoing lanes of one connection.
 #[derive(Debug)]
-pub(crate) struct Budget(Arc<Account>);
+pub struct Budget(Arc<Account>);
 
 impl Default for Budget {
 	fn default() -> Self {
@@ -95,11 +95,11 @@ struct Lane {
 
 /// A producer of ordered replies for one viewer.
 #[derive(Clone, Debug)]
-pub(crate) struct Outbox(Arc<Lane>);
+pub struct Outbox(Arc<Lane>);
 
 /// Why a reply cannot be delivered on this lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum SendError {
+pub enum SendError {
 	/// The viewer must reconnect and resynchronize.
 	#[error("{}", stencil_i18n::tr!("daemon.outbox.client_output_backlog_exceeded"))]
 	Full,
@@ -237,7 +237,7 @@ impl SharedFrame {
 		Self { head, body }
 	}
 
-	pub(super) fn len(&self) -> usize {
+	pub(super) const fn len(&self) -> usize {
 		self.head.len() + self.body.len()
 	}
 
@@ -282,7 +282,7 @@ impl SharedFrame {
 
 /// A frame and its reservation, kept together until written or discarded.
 #[derive(Debug)]
-pub(crate) struct Frame {
+pub struct Frame {
 	/// The original encoded bytes; a writer may take them without copying.
 	pub(super) bytes: SharedFrame,
 	_charge:          Charge,
@@ -316,7 +316,7 @@ impl Drop for Charge {
 /// The sole writer of a lane. Retiring it releases queued bytes even if a
 /// file worker or a remote stream map still holds a producer.
 #[derive(Debug)]
-pub(crate) struct Inbox {
+pub struct Inbox {
 	rx:   Receiver<Frame>,
 	lane: Weak<Lane>,
 }

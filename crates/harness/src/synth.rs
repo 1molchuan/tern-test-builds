@@ -308,9 +308,7 @@ pub fn key_event(combo: &str, down: bool, held: &mut Modifiers) -> Result<Event,
 /// # Errors
 /// The combo names no known key or modifier.
 pub fn combo(combo: &str) -> Result<(Key, Modifiers), String> {
-	parse_combo(combo).ok_or_else(|| {
-		stencil_i18n::tr!("scenario.unknown_key", combo = combo)
-	})
+	parse_combo(combo).ok_or_else(|| stencil_i18n::tr!("scenario.unknown_key", combo = combo))
 }
 
 /// Parses a Playwright-style combo (`Meta+k`, `cmd+shift+z`, `Escape`, `F1`,

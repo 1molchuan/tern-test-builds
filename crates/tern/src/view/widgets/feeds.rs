@@ -19,6 +19,7 @@
 use std::{collections::VecDeque, time::Duration};
 
 use jiff::Timestamp;
+#[cfg(desktop)]
 use stencil_i18n::tr;
 use stencil_procs::Vitals;
 use stencil_ui::TimerId;
@@ -117,6 +118,13 @@ impl Feeds {
 	}
 
 	/// Whether a usage run is under way.
+	#[cfg_attr(
+		not(desktop),
+		expect(
+			clippy::missing_const_for_fn,
+			reason = "the desktop body reads the fetcher, which is not const"
+		)
+	)]
 	pub fn fetching(&self) -> bool {
 		#[cfg(desktop)]
 		return self
@@ -420,7 +428,7 @@ pub fn fetch(app: &mut Tern, fresh: bool) {
 
 /// This platform runs no omp.
 #[cfg(not(desktop))]
-pub fn fetch(app: &mut Tern, fresh: bool) {
+pub const fn fetch(app: &mut Tern, fresh: bool) {
 	let _ = (app, fresh, STALE);
 }
 

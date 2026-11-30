@@ -634,7 +634,8 @@ impl Session {
 				self.out.emit(Event::Clipboard(text));
 			}
 		}
-		if self.seq - self.acked < proto::WINDOW && self.last_frame.is_none_or(|t| now >= t + self.gap)
+		if self.seq - self.acked < proto::WINDOW
+			&& self.last_frame.is_none_or(|t| now >= t + self.gap)
 		{
 			self.frame(now);
 		}
@@ -1301,7 +1302,9 @@ mod tests {
 				_ => {},
 			}
 		};
-		let Event::Frame { seq, tiles } = &next else { unreachable!("a frame") };
+		let Event::Frame { seq, tiles } = &next else {
+			unreachable!("a frame")
+		};
 		let area: u32 = tiles.iter().map(|t| t.rect.width * t.rect.height).sum();
 		assert_eq!(area, synthetic::WIDTH * synthetic::HEIGHT, "every tile again");
 		assert!(tiles.iter().any(|t| matches!(t.data, TileData::Jpeg(_))));

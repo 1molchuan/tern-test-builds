@@ -87,7 +87,7 @@ impl Screen {
 	/// Whether the screen can be sent to a live mirror without losing an
 	/// unfinished graphics upload.
 	#[must_use]
-	pub fn can_save_live(&self) -> bool {
+	pub const fn can_save_live(&self) -> bool {
 		!self.gfx.main.upload_pending() && !self.gfx.alt.upload_pending()
 	}
 

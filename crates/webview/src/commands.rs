@@ -141,10 +141,10 @@ pub fn parse_webcall(line: &str) -> Result<(String, WebCall), String> {
 	match rest.find('{') {
 		Some(at) if !rest[..at].trim().is_empty() => serde_json::from_str::<Json>(&rest[at..])
 			.map_err(|e| stencil_i18n::tr!("error.call_json", error = e.to_string()))
-			.and_then(|call| crate::call::parse_call(&call).map_err(|e| stencil_i18n::tr!(
-				"error.call_failed",
-				error = e,
-			)))
+			.and_then(|call| {
+				crate::call::parse_call(&call)
+					.map_err(|e| stencil_i18n::tr!("error.call_failed", error = e,))
+			})
 			.map(|call| (rest[..at].trim().to_owned(), call)),
 		_ => Err(stencil_i18n::tr!("error.webcall").into_owned()),
 	}

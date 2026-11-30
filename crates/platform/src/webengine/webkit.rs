@@ -153,12 +153,14 @@ pub fn with_proxy(api: &ProxyApi, proxy: WebProxy<'_>, set: impl FnOnce(*mut c_v
 /// `proxy` as a URI: `http://user:password@127.0.0.1:port`, the credentials
 /// percent-encoded.
 fn proxy_uri(proxy: WebProxy<'_>) -> String {
+	use std::fmt::Write as _;
+
 	let encode = |text: &str| {
 		text.bytes().fold(String::new(), |mut out, byte| {
 			if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
 				out.push(char::from(byte));
 			} else {
-				out.push_str(&format!("%{byte:02X}"));
+				let _ = write!(out, "%{byte:02X}");
 			}
 			out
 		})

@@ -122,9 +122,24 @@ impl Outcome {
 		let total = self.total_files;
 		match (staged > 0, whole > 0) {
 			(false, false) => tr!("ai-stage.no-match", instruction = instruction.trim()),
-			(true, false) => tr!("ai-stage.hunks-staged", staged = staged, hunks = hunks, matched = matched, total = total),
-			(false, true) => tr!("ai-stage.files-staged", whole = whole, matched = matched, total = total),
-			(true, true) => tr!("ai-stage.hunks-and-files-staged", staged = staged, hunks = hunks, whole = whole, matched = matched, total = total),
+			(true, false) => tr!(
+				"ai-stage.hunks-staged",
+				staged = staged,
+				hunks = hunks,
+				matched = matched,
+				total = total
+			),
+			(false, true) => {
+				tr!("ai-stage.files-staged", whole = whole, matched = matched, total = total)
+			},
+			(true, true) => tr!(
+				"ai-stage.hunks-and-files-staged",
+				staged = staged,
+				hunks = hunks,
+				whole = whole,
+				matched = matched,
+				total = total
+			),
 		}
 	}
 }
@@ -512,7 +527,10 @@ impl Judge {
 		let results = self
 			.results
 			.iter_mut()
-			.map(|r| r.take().unwrap_or_else(|| Err(tr!("ai-stage.not-judged").into_owned())))
+			.map(|r| {
+				r.take()
+					.unwrap_or_else(|| Err(tr!("ai-stage.not-judged").into_owned()))
+			})
 			.collect();
 		let scores = match verdicts(results) {
 			Ok(scores) => scores,

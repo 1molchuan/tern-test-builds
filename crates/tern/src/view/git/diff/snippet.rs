@@ -134,11 +134,12 @@ pub fn scope_label(scope: &Scope, subject: Option<&str>) -> String {
 	match scope {
 		Scope::Unstaged => tr!("git.diff_snippet.unstaged_changes").into_owned(),
 		Scope::Staged => tr!("git.diff_snippet.staged_changes").into_owned(),
-		Scope::Commit(id) => match subject.filter(|s| !s.is_empty()) {
-			Some(subject) => {
+		Scope::Commit(id) => {
+			if let Some(subject) = subject.filter(|s| !s.is_empty()) {
 				tr!("git.diff_snippet.commit_value_subject", value = short(id), subject = subject)
-			},
-			None => tr!("git.diff_snippet.commit_value", value = short(id)),
+			} else {
+				tr!("git.diff_snippet.commit_value", value = short(id))
+			}
 		},
 		Scope::Range { oldest, newest } => {
 			tr!("git.diff_snippet.range_value_value2", value = short(oldest), value2 = short(newest))

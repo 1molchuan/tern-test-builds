@@ -266,7 +266,7 @@ impl FragViews {
 
 /// Who composites the fragments a frame's scene references at its top level.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Compose {
+pub enum Compose {
 	/// The frame's own canvas, always: a side render's, whose target is the
 	/// result.
 	Canvas,

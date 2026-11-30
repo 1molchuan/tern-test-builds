@@ -12,8 +12,7 @@ use tern_sdk::ui::{self, AgentStats, AgentStatus, AgentTool, BadgeSpec, Node, Sp
 
 use super::{
 	Action, Card, Clamp, Cx, context_text, error_message, error_text, fail, input, input_bool,
-	input_value, non_execution, note_text, output_text, plain_title, texts, tool_response,
-	unfence,
+	input_value, non_execution, note_text, output_text, plain_title, texts, tool_response, unfence,
 };
 use crate::{
 	model::{Tool, ToolStatus},
@@ -68,9 +67,9 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 	let tokens = field("totalTokens").and_then(Value::as_u64);
 	let took = field("totalDurationMs").and_then(Value::as_u64);
 	if let Some(n) = tools {
-		card
-			.meta
-			.push(stencil_i18n::tr!("counts.tools", count = usize::try_from(n).unwrap_or(usize::MAX)).into());
+		card.meta.push(
+			stencil_i18n::tr!("counts.tools", count = usize::try_from(n).unwrap_or(usize::MAX)).into(),
+		);
 	}
 	if let Some(n) = tokens {
 		card.meta.push(format!("{} tokens", compact(n)).into());
@@ -100,8 +99,10 @@ fn subagent<'a>(tool: &'a Tool, cx: &Cx<'a>, card: &mut Card) {
 		},
 		ToolStatus::Error => {
 			card.tone = Some("error");
-			let message =
-				error_message(tool).map_or_else(|| stencil_i18n::tr!("view_tools_agents.task_failed").into_owned(), |m| strip_trailers(&m));
+			let message = error_message(tool).map_or_else(
+				|| stencil_i18n::tr!("view_tools_agents.task_failed").into_owned(),
+				|m| strip_trailers(&m),
+			);
 			body.push(error_text(&message));
 		},
 		_ => {
@@ -615,9 +616,12 @@ fn quoted_answer(text: &str, question: &str) -> Option<String> {
 
 /// The muted `Waiting for your answer…` line of a pending question.
 fn waiting() -> Node<Msg> {
-	ui::text(Span::new(stencil_i18n::tr!("view_tools_agents.waiting_for_your_answer").into_owned()).style("muted"))
-		.key("waiting")
-		.into()
+	ui::text(
+		Span::new(stencil_i18n::tr!("view_tools_agents.waiting_for_your_answer").into_owned())
+			.style("muted"),
+	)
+	.key("waiting")
+	.into()
 }
 
 /// A question as Markdown.
@@ -632,10 +636,13 @@ fn answer_rows(q: &Question, a: &Answer) -> Vec<Node<Msg>> {
 		return match &a.note {
 			Some(note) => vec![context_text(vec![Span::new(note.as_str()).style("muted")])],
 			None => vec![
-				ui::text(Span::new(stencil_i18n::tr!("view_tools_agents.cancelled").into_owned()).style("warning"))
-					.key("cancelled")
-					.tone("warning")
-					.into(),
+				ui::text(
+					Span::new(stencil_i18n::tr!("view_tools_agents.cancelled").into_owned())
+						.style("warning"),
+				)
+				.key("cancelled")
+				.tone("warning")
+				.into(),
 			],
 		};
 	};
@@ -711,9 +718,16 @@ pub(super) fn plan_mode(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	}
 	let claude = tool.given.as_deref() == Some("ExitPlanMode");
 	let (yes, no) = if claude {
-		(stencil_i18n::tr!("view_tools_agents.yes").into_owned(), stencil_i18n::tr!("view_tools_agents.no_keep_planning").into_owned())
+		(
+			stencil_i18n::tr!("view_tools_agents.yes").into_owned(),
+			stencil_i18n::tr!("view_tools_agents.no_keep_planning").into_owned(),
+		)
 	} else {
-		(stencil_i18n::tr!("view_tools_agents.yes_implement_this_plan").into_owned(), stencil_i18n::tr!("view_tools_agents.no_and_tell_codex_what_to_do_differently").into_owned())
+		(
+			stencil_i18n::tr!("view_tools_agents.yes_implement_this_plan").into_owned(),
+			stencil_i18n::tr!("view_tools_agents.no_and_tell_codex_what_to_do_differently")
+				.into_owned(),
+		)
 	};
 	card.target = Some(
 		plain_title(tool)
@@ -767,7 +781,8 @@ pub(super) fn plan_mode(tool: &Tool, _cx: &Cx<'_>) -> Card {
 		},
 		ToolStatus::Error => {
 			if !card.body.is_empty() {
-				let message = error_message(tool).unwrap_or_else(|| stencil_i18n::tr!("view_tools_agents.plan_failed").into_owned());
+				let message = error_message(tool)
+					.unwrap_or_else(|| stencil_i18n::tr!("view_tools_agents.plan_failed").into_owned());
 				fail(&mut card, &message);
 			}
 		},
@@ -794,9 +809,15 @@ fn cursor_plan(tool: &Tool) -> Card {
 		.and_then(|o| o.get("outcome"))
 		.and_then(Value::as_str);
 	match outcome {
-		Some("accepted") => card.badges.push(badge(&stencil_i18n::tr!("view_tools_agents.accepted_badge"), Some("success"))),
-		Some("rejected") => card.badges.push(badge(&stencil_i18n::tr!("view_tools_agents.rejected_badge"), Some("error"))),
-		Some("cancelled") => card.badges.push(badge(&stencil_i18n::tr!("view_tools_agents.cancelled_badge"), Some("warning"))),
+		Some("accepted") => card
+			.badges
+			.push(badge(&stencil_i18n::tr!("view_tools_agents.accepted_badge"), Some("success"))),
+		Some("rejected") => card
+			.badges
+			.push(badge(&stencil_i18n::tr!("view_tools_agents.rejected_badge"), Some("error"))),
+		Some("cancelled") => card
+			.badges
+			.push(badge(&stencil_i18n::tr!("view_tools_agents.cancelled_badge"), Some("warning"))),
 		_ => {},
 	}
 	// A context line keyed `key` (the overview and the reason both are).
@@ -887,7 +908,8 @@ pub(super) fn agent_control(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	let field = |key: &str| response.and_then(|r| r.get(key));
 	let mut card = match given {
 		"SendMessage" => {
-			let mut card = Card::new(stencil_i18n::tr!("view_tools_agents.send_message").into_owned(), "text");
+			let mut card =
+				Card::new(stencil_i18n::tr!("view_tools_agents.send_message").into_owned(), "text");
 			card.target = first_input(tool, &["to", "recipient", "agent_id", "agentId", "name"]);
 			if let Some(message) = first_input(tool, &["message", "content", "prompt", "text"]) {
 				card.body.push(ui::md(message.trim()).key("message").into());
@@ -895,7 +917,8 @@ pub(super) fn agent_control(tool: &Tool, _cx: &Cx<'_>) -> Card {
 			card
 		},
 		"TaskStop" => {
-			let mut card = Card::new(stencil_i18n::tr!("view_tools_agents.stop_task").into_owned(), "text");
+			let mut card =
+				Card::new(stencil_i18n::tr!("view_tools_agents.stop_task").into_owned(), "text");
 			card.target = first_input(tool, &["task_id", "shell_id"])
 				.or_else(|| field("task_id").and_then(Value::as_str).map(str::to_owned));
 			if let Some(kind) = field("task_type").and_then(Value::as_str) {
@@ -903,7 +926,9 @@ pub(super) fn agent_control(tool: &Tool, _cx: &Cx<'_>) -> Card {
 			}
 			card
 		},
-		"ListAgents" => Card::new(stencil_i18n::tr!("view_tools_agents.list_agents").into_owned(), "text"),
+		"ListAgents" => {
+			Card::new(stencil_i18n::tr!("view_tools_agents.list_agents").into_owned(), "text")
+		},
 		"Monitor" => {
 			let mut card = Card::new(stencil_i18n::tr!("view_tools_agents.monitor"), "text");
 			card.target = input(tool, "description").map(one_line);
@@ -927,7 +952,14 @@ pub(super) fn agent_control(tool: &Tool, _cx: &Cx<'_>) -> Card {
 			card
 		},
 		other => {
-			let mut card = Card::new(if other.is_empty() { stencil_i18n::tr!("view_tools_agents.agent") } else { std::borrow::Cow::Borrowed(other) }, "text");
+			let mut card = Card::new(
+				if other.is_empty() {
+					stencil_i18n::tr!("view_tools_agents.agent")
+				} else {
+					std::borrow::Cow::Borrowed(other)
+				},
+				"text",
+			);
 			card.target = plain_title(tool).filter(|t| t != other);
 			card
 		},
@@ -943,7 +975,9 @@ pub(super) fn agent_control(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	}
 	card.inline = card.body.is_empty();
 	if tool.status == ToolStatus::Error && !card.body.is_empty() {
-		let message = error_message(tool).unwrap_or_else(|| stencil_i18n::tr!("view_tools_agents.tool_failed", tool = card.title.as_str()));
+		let message = error_message(tool).unwrap_or_else(|| {
+			stencil_i18n::tr!("view_tools_agents.tool_failed", tool = card.title.as_str())
+		});
 		fail(&mut card, &message);
 	}
 	card
@@ -1023,16 +1057,18 @@ pub(super) fn review(tool: &Tool, _cx: &Cx<'_>) -> Card {
 			"high" | "critical" => Some("error"),
 			_ => None,
 		};
-		card
-			.badges
-			.push(badge(&stencil_i18n::tr!("view_tools_agents.risk", risk = risk.to_lowercase()), tone));
+		card.badges.push(badge(
+			&stencil_i18n::tr!("view_tools_agents.risk", risk = risk.to_lowercase()),
+			tone,
+		));
 	}
 	if let Some(rationale) = field("rationale").or_else(|| line("Rationale")) {
 		card.body.push(ui::md(rationale).key("rationale").into());
 	}
 	if let Some(auth) = field("userAuthorization").or_else(|| line("Authorization")) {
 		card.body.push(context_text(vec![
-			Span::new(stencil_i18n::tr!("view_tools_agents.authorization").into_owned()).style("muted"),
+			Span::new(stencil_i18n::tr!("view_tools_agents.authorization").into_owned())
+				.style("muted"),
 			Span::new(auth).style("muted"),
 		]));
 	}
@@ -1049,9 +1085,13 @@ pub(super) fn review(tool: &Tool, _cx: &Cx<'_>) -> Card {
 /// `Compacting` / `Compacted` · the trigger, `180K → 12K tokens`, the time.
 pub(super) fn compaction(tool: &Tool, _cx: &Cx<'_>) -> Card {
 	let title = match tool.status {
-		ToolStatus::Pending | ToolStatus::Running => stencil_i18n::tr!("view_tools_agents.compacting").into_owned(),
+		ToolStatus::Pending | ToolStatus::Running => {
+			stencil_i18n::tr!("view_tools_agents.compacting").into_owned()
+		},
 		ToolStatus::Done => stencil_i18n::tr!("view_tools_agents.compacted").into_owned(),
-		ToolStatus::Error | ToolStatus::Cancelled => stencil_i18n::tr!("view_tools_agents.compaction").into_owned(),
+		ToolStatus::Error | ToolStatus::Cancelled => {
+			stencil_i18n::tr!("view_tools_agents.compaction").into_owned()
+		},
 	};
 	let mut card = Card::new(title, "text");
 	card.inline = true;

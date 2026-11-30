@@ -546,6 +546,14 @@ impl Fragments {
 	/// a write to a texture, a buffer or a canvas's streams). Submits here
 	/// when the courier cannot start, during setup ([`Self::end_setup`])
 	/// and always on wasm32.
+	#[cfg_attr(
+		wasm,
+		expect(
+			clippy::needless_pass_by_ref_mut,
+			clippy::unused_self,
+			reason = "wasm submits in place, with no courier"
+		)
+	)]
 	pub(crate) fn submit_ahead(
 		&mut self,
 		device: &gpu::Device,
@@ -615,6 +623,15 @@ impl Fragments {
 	/// are submitted, and the frame [`Self::show_ahead`] handed it
 	/// presented (running them here when it has not started them). Nothing
 	/// to wait for is free.
+	#[cfg_attr(
+		wasm,
+		expect(
+			clippy::needless_pass_by_ref_mut,
+			clippy::unused_self,
+			clippy::missing_const_for_fn,
+			reason = "wasm has no courier to wait on"
+		)
+	)]
 	pub(crate) fn land(&mut self) {
 		#[cfg(native)]
 		{
@@ -633,6 +650,14 @@ impl Fragments {
 	/// frame was submitted on the caller's thread. A renderer's first frames
 	/// are a window's setup, whose faults the window collects as it goes
 	/// ([`crate::ErrorScope`]), so they stay on it.
+	#[cfg_attr(
+		wasm,
+		expect(
+			clippy::needless_pass_by_ref_mut,
+			clippy::unused_self,
+			reason = "wasm has no courier to hand frames to"
+		)
+	)]
 	pub(crate) const fn end_setup(&mut self) {
 		#[cfg(native)]
 		{
@@ -856,6 +881,10 @@ impl Fragments {
 	/// Takes the cache policy of `options`: the budget of the canvases a
 	/// window frame did not draw, and the planning threads' count until
 	/// they start. Called with every frame's options, so it only copies.
+	#[cfg_attr(
+		wasm,
+		expect(clippy::missing_const_for_fn, reason = "native also sets the planning threads")
+	)]
 	pub(crate) fn set_options(&mut self, options: &RenderOptions) {
 		self.retain = Retention::of(options);
 		#[cfg(native)]

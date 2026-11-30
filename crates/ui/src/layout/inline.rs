@@ -172,7 +172,7 @@ impl AnonBox {
 	/// Marks the items out of date (the content, its styles or the holder's
 	/// may have changed) and drops the cached sizes. The next measure builds
 	/// them again and keeps the shaped text when they came out the same.
-	pub(super) fn stale(&mut self) {
+	pub(super) const fn stale(&mut self) {
 		self.built = false;
 		self.cache.clear();
 	}

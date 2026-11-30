@@ -253,17 +253,20 @@ fn refraction(p: f64, strength: f64) -> f32 {
 
 /// Duration (ms) of the droplet (it depends only on its springs), opening
 /// or closing.
+#[cfg(native)]
 fn droplet_ms(open: bool) -> f64 {
 	droplet(DropRect::default(), DropRect::default(), open).1
 }
 
 /// How long a surface takes to open until it settled (ms), for world
 /// commands that wait for it.
+#[cfg(native)]
 pub(super) fn open_ms() -> f64 {
 	droplet_ms(true)
 }
 
 /// How long a surface takes to close until its block is back (ms).
+#[cfg(native)]
 pub(super) fn close_ms() -> f64 {
 	droplet_ms(false) + CLOSE_DELAY
 }

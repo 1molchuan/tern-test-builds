@@ -88,9 +88,8 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 		lua.create_function(move |lua, (argv, opts, cb): (Vec<String>, Value, Option<Function>)| {
 			let state = &runs;
 			state.check(Cap::Process)?;
-			let (opts, cb) = super::opts_and_callback(opts, cb).ok_or_else(|| {
-				mlua::Error::runtime(stencil_i18n::tr!("process.run_arguments"))
-			})?;
+			let (opts, cb) = super::opts_and_callback(opts, cb)
+				.ok_or_else(|| mlua::Error::runtime(stencil_i18n::tr!("process.run_arguments")))?;
 			let value = if cb.is_none() {
 				Some(super::awaitable::hold(lua, state, "process")?)
 			} else {
@@ -240,7 +239,10 @@ fn start(cmd: std::process::Command, call: &str) -> mlua::Result<tokio::process:
 	cmd.spawn().map_err(|e| {
 		let program = cmd.as_std().get_program().to_string_lossy();
 		mlua::Error::runtime(stencil_i18n::tr!(
-			"process.io", call = call, program = program, error = e.to_string()
+			"process.io",
+			call = call,
+			program = program,
+			error = e.to_string()
 		))
 	})
 }
@@ -426,7 +428,8 @@ impl UserData for Child {
 				Some("kill") => Signal::Kill,
 				Some(other) => {
 					return Err(mlua::Error::runtime(stencil_i18n::tr!(
-						"process.kill_signal", signal = format!("{other:?}")
+						"process.kill_signal",
+						signal = format!("{other:?}")
 					)));
 				},
 			};
@@ -678,7 +681,9 @@ fn spawn(
 			Some("chunks") => Split::Chunks,
 			Some(other) => {
 				return Err(mlua::Error::runtime(stencil_i18n::tr!(
-					"process.split", call = CALL, mode = format!("{other:?}")
+					"process.split",
+					call = CALL,
+					mode = format!("{other:?}")
 				)));
 			},
 		};

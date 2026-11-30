@@ -1,6 +1,6 @@
 //! research/slate glyphon shader.wgsl: slate's text draws, with the
 //! pipeline, bindings, viewport uniform and packed `GlyphToRender` instances
-//! built as research/slate/src/glyphon does (cache.rs, text_render.rs,
+//! built as research/slate/src/glyphon does (cache.rs, `text_render.rs`,
 //! viewport.rs): one instanced strip draw per text layer into slate's Rgba8
 //! target, no MSAA or depth, straight-alpha blending, glyphs read from a
 //! square R8 mask atlas and a square Rgba8 color atlas (`ColorMode::Web`)
@@ -31,11 +31,11 @@ const COLOR_ATLAS: u32 = 512;
 /// This module's cases.
 pub fn cases() -> Vec<Case> {
 	vec![
-		Case::raw("research_slate.page", |gpu| Slate::new(gpu, &page())),
-		Case::raw("research_slate.small", |gpu| Slate::new(gpu, &small(WEB))),
-		Case::raw("research_slate.small_linear", |gpu| Slate::new(gpu, &small(LINEAR))),
-		Case::raw("research_slate.large", |gpu| Slate::new(gpu, &large(LINEAR))),
-		Case::raw("research_slate.color", |gpu| Slate::new(gpu, &color())),
+		Case::raw("research_slate.page", |gpu| Slate::boxed(gpu, &page())),
+		Case::raw("research_slate.small", |gpu| Slate::boxed(gpu, &small(WEB))),
+		Case::raw("research_slate.small_linear", |gpu| Slate::boxed(gpu, &small(LINEAR))),
+		Case::raw("research_slate.large", |gpu| Slate::boxed(gpu, &large(LINEAR))),
+		Case::raw("research_slate.color", |gpu| Slate::boxed(gpu, &color())),
 	]
 }
 
@@ -87,7 +87,7 @@ struct Slate {
 }
 
 impl Slate {
-	fn new(gpu: &Gpu, text: &Text) -> Box<dyn RawFrame> {
+	fn boxed(gpu: &Gpu, text: &Text) -> Box<dyn RawFrame> {
 		let device = &gpu.device;
 		let format = Format::Rgba8;
 		let target = device.texture(&TextureDesc::new(
@@ -216,7 +216,7 @@ impl RawFrame for Slate {
 struct Rng(u64);
 
 impl Rng {
-	fn next_u32(&mut self) -> u32 {
+	const fn next_u32(&mut self) -> u32 {
 		self.0 = self
 			.0
 			.wrapping_mul(6_364_136_223_846_793_005)
@@ -224,7 +224,7 @@ impl Rng {
 		(self.0 >> 33) as u32
 	}
 
-	fn below(&mut self, n: u32) -> u32 {
+	const fn below(&mut self, n: u32) -> u32 {
 		self.next_u32() % n
 	}
 }
@@ -429,7 +429,7 @@ impl Atlas {
 }
 
 /// A packed `GlyphToRender` at depth 0 (`zero_depth`).
-fn glyph(pos: [i32; 2], g: &Cached, color: u32, content_type_with_srgb: u32) -> Glyph {
+const fn glyph(pos: [i32; 2], g: &Cached, color: u32, content_type_with_srgb: u32) -> Glyph {
 	[
 		pos[0] as u32,
 		pos[1] as u32,
@@ -598,7 +598,7 @@ fn paragraph(
 		if !line.is_empty() && atlas.width(face, &next) > width {
 			atlas.text(out, face, x, y, line_h, &line, color, srgb);
 			y += line_h;
-			line = word.to_owned();
+			word.clone_into(&mut line);
 		} else {
 			line = next;
 		}
@@ -685,6 +685,7 @@ fn page() -> Text {
 
 /// A window of scale-1 UI text (11-14 px): every mask bitmap is under
 /// 18 px, so every glyph dilates.
+#[expect(clippy::while_float, reason = "lays out by float px steps that always advance")]
 fn small(srgb: u32) -> Text {
 	let atlas = Atlas::new();
 	let mut rng = Rng(0x5a11);
@@ -701,10 +702,11 @@ fn small(srgb: u32) -> Text {
 		y += line_h * 0.5;
 		p += 1;
 	}
-	Text { layers: vec![0..out.len() as u32], glyphs: out, atlas }
+	Text { layers: std::iter::once(0..out.len() as u32).collect(), glyphs: out, atlas }
 }
 
 /// Display text (64 and 96 px): large mask bitmaps, which never dilate.
+#[expect(clippy::while_float, reason = "lays out by float px steps that always advance")]
 fn large(srgb: u32) -> Text {
 	let atlas = Atlas::new();
 	let mut rng = Rng(0x1a26e);
@@ -719,10 +721,11 @@ fn large(srgb: u32) -> Text {
 		y = paragraph(&atlas, &mut out, &mut rng, face, 32.0, y, width, line_h, 10, color, srgb);
 		p += 1;
 	}
-	Text { layers: vec![0..out.len() as u32], glyphs: out, atlas }
+	Text { layers: std::iter::once(0..out.len() as u32).collect(), glyphs: out, atlas }
 }
 
 /// Rows of color glyphs (emoji) at both sizes.
+#[expect(clippy::while_float, reason = "lays out by float px steps that always advance")]
 fn color() -> Text {
 	let atlas = Atlas::new();
 	let mut out = Vec::new();
@@ -740,5 +743,5 @@ fn color() -> Text {
 		y += line_h;
 		row += 1;
 	}
-	Text { layers: vec![0..out.len() as u32], glyphs: out, atlas }
+	Text { layers: std::iter::once(0..out.len() as u32).collect(), glyphs: out, atlas }
 }

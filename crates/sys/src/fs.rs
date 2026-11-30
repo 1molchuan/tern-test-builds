@@ -218,7 +218,9 @@ pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>, to: LinkTo) -> 
 }
 
 /// Makes `link`, which must not exist, a directory junction to `target`, an
-/// absolute folder path: a link to a folder Windows makes for any user,
+/// absolute folder path.
+///
+/// A junction is a link to a folder Windows makes for any user,
 /// without the privilege or Developer Mode [`symlink`] needs. `fs::read_link`
 /// reads it and `fs::remove_dir` removes it, never what it points at.
 ///

@@ -124,8 +124,8 @@
 //! acceptance said the host's policy forwards ([`tunnel`]): browser blocks on
 //! the host load their pages that way ([`pages`]).
 //! Their `file://` and `localhost` addresses load from loopback servers of
-//! the link's on the client ([`origin`]), on every platform. The server starts each
-//! connection with a 64 KiB congestion window
+//! the link's on the client ([`origin`]), on every platform. The server starts
+//! each connection with a 64 KiB congestion window
 //! ([`stencil_net::tls::INITIAL_WINDOW`]), so a welcome
 //! with several panes' screens goes out in the first round trip rather than
 //! at slow start's pace. Both ends run `BBRv3`
@@ -461,9 +461,10 @@ pub fn main() -> ExitCode {
 		"doctor" => doctor::main(rest),
 		"hosts" => {
 			for SavedHost { spec, name } in hosts() {
-				match name {
-					Some(name) => stencil_trace::outln!("{spec}\t{name}"),
-					None => stencil_trace::outln!("{spec}"),
+				if let Some(name) = name {
+					stencil_trace::outln!("{spec}\t{name}");
+				} else {
+					stencil_trace::outln!("{spec}");
 				}
 			}
 			ExitCode::SUCCESS

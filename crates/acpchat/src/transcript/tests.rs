@@ -882,7 +882,10 @@ fn ctrl_o_opens_every_fold_until_pressed_again_and_ctrl_t_folds_the_to_do_list()
 	);
 	let collapsed = |t: &Transcript| {
 		let nodes = render(t);
-		at(&nodes, "main.e1.c1/compaction").expect("the compaction").props()["collapsed"].clone()
+		at(&nodes, "main.e1.c1/compaction")
+			.expect("the compaction")
+			.props()["collapsed"]
+			.clone()
 	};
 	assert_eq!(collapsed(&t), json!(true), "a done summary folds by default");
 	let rev = t.items()[1].rev;

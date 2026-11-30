@@ -105,10 +105,18 @@ impl<'a> Document<'a> {
 			7 => Mode::Multichannel,
 			8 => Mode::Duotone,
 			9 => Mode::Lab,
-			other => return Err(malformed(stencil_i18n::tr!("error.unsupported_psd_color_mode", other = other.to_string()))),
+			other => {
+				return Err(malformed(stencil_i18n::tr!(
+					"error.unsupported_psd_color_mode",
+					other = other.to_string()
+				)));
+			},
 		};
 		if !matches!(depth, 1 | 8 | 16 | 32) || (depth == 1) != (mode == Mode::Bitmap) {
-			return Err(malformed(stencil_i18n::tr!("error.unsupported_psd_depth", depth = depth.to_string())));
+			return Err(malformed(stencil_i18n::tr!(
+				"error.unsupported_psd_depth",
+				depth = depth.to_string()
+			)));
 		}
 		if channels == 0 || channels < mode.colors(channels) {
 			return Err(malformed(stencil_i18n::tr!("error.the_psd_lacks_color_channels")));
@@ -476,7 +484,10 @@ fn planes(bytes: &[u8], document: &Document<'_>, needed: usize) -> Result<Vec<Ve
 					// Only the needed channels' worth may be read before the
 					// limit stops it; anything else is broken data.
 					miniz_oxide::inflate::TINFLStatus::HasMoreOutput => Ok(e.output),
-					_ => Err(malformed(stencil_i18n::tr!("error.bad_psd_zlib_data", detail = format!("{:?}", e.status)))),
+					_ => Err(malformed(stencil_i18n::tr!(
+						"error.bad_psd_zlib_data",
+						detail = format!("{:?}", e.status)
+					))),
 				})?;
 			let mut inflated = inflated;
 			if inflated.len() < total {
@@ -493,7 +504,10 @@ fn planes(bytes: &[u8], document: &Document<'_>, needed: usize) -> Result<Vec<Ve
 				.map(<[u8]>::to_vec)
 				.collect())
 		},
-		other => Err(malformed(stencil_i18n::tr!("error.unsupported_psd_compression", other = other.to_string()))),
+		other => Err(malformed(stencil_i18n::tr!(
+			"error.unsupported_psd_compression",
+			other = other.to_string()
+		))),
 	}
 }
 

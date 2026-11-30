@@ -96,7 +96,7 @@ pub struct Made {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum OriginError {
 	/// It is not a URL with a host.
-	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.push_gateway.error_not_url", detail = detail.as_str()))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.push_gateway.error_not_url", detail = _0.as_str()))]
 	NotUrl(String),
 	/// Its scheme would send the device's secrets in the clear.
 	#[error("{}", stencil_i18n::tr!("cli.push_gateway.error_insecure"))]

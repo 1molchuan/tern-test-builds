@@ -236,8 +236,8 @@ fn check(status: ffi::camera_status_t, call: &str) -> Result<(), CameraError> {
 /// else the first one.
 fn pick(manager: *mut ffi::ACameraManager) -> Result<(String, u32), CameraError> {
 	let mut list = ptr::null_mut();
-	// SAFETY: `manager` is live and `list` is written on success.
 	check(
+		// SAFETY: `manager` is live and `list` is written on success.
 		unsafe { ffi::ACameraManager_getCameraIdList(manager, &raw mut list) },
 		"listing cameras",
 	)?;

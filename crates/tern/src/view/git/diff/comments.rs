@@ -222,14 +222,15 @@ fn submit(app: &mut Tern, id: u64) {
 	};
 	let source = git::review::notes_source(app, id);
 	let at = fmt::now();
-	app.session.reviews.change(&root, |n| match editing {
-		Some(comment) => n.edit(comment, text, at),
-		None => {
+	app.session.reviews.change(&root, |n| {
+		if let Some(comment) = editing {
+			n.edit(comment, text, at)
+		} else {
 			let Target { side, start, end, quote } = target;
 			let text = text.to_owned();
 			n.add(Comment { id: 0, source, path, side, start, end, quote, text, at });
 			true
-		},
+		}
 	});
 	// The picked lines are commented on.
 	if editing.is_none() {
@@ -314,19 +315,16 @@ fn question_prompt(
 			value3 = target.end
 		)
 	};
-	match snippet {
-		Some(snippet) => {
-			format!("{question}\n\nAbout {lines} of this change:\n{}", snippet.prompt(host, cwd))
-		},
-		None => {
-			let path = shown(file, host, host, cwd);
-			let fence = fence(&target.quote);
-			format!(
-				"{question}\n\nAbout {} ({lines}):\n{fence}\n{}\n{fence}\n",
-				path.display(),
-				target.quote
-			)
-		},
+	if let Some(snippet) = snippet {
+		format!("{question}\n\nAbout {lines} of this change:\n{}", snippet.prompt(host, cwd))
+	} else {
+		let path = shown(file, host, host, cwd);
+		let fence = fence(&target.quote);
+		format!(
+			"{question}\n\nAbout {} ({lines}):\n{fence}\n{}\n{fence}\n",
+			path.display(),
+			target.quote
+		)
 	}
 }
 

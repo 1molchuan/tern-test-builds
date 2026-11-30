@@ -74,9 +74,7 @@ use stencil_screen::{
 	proto::{Codec, Cursor, Event, Open, Quality, Request, SessionEnv},
 };
 use stencil_tern_icons::Icon;
-use stencil_ui::{
-	Component, Event as UiEvent, EventKind, ImageKey, NodeId, Ui, gfx, ui,
-};
+use stencil_ui::{Component, Event as UiEvent, EventKind, ImageKey, NodeId, Ui, gfx, ui};
 use web_time::Instant;
 
 use self::paint::{Scene, Shape, Zoom};
@@ -340,7 +338,11 @@ impl ScreenView {
 			return;
 		}
 		self.full = full;
-		let to = if full { ui.parent(panel).unwrap_or(panel) } else { self.body };
+		let to = if full {
+			ui.parent(panel).unwrap_or(panel)
+		} else {
+			self.body
+		};
 		ui.append(to, self.root);
 	}
 
@@ -467,7 +469,11 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 	ui.on(input, EventKind::Blur, move |app: &mut Tern, _| input::blurred(app, id));
 	ui.on(r.canvas, EventKind::PointerCancel, move |app: &mut Tern, _| input::lost(app, id));
 	ui.on(r.canvas, EventKind::Magnify, move |app: &mut Tern, ev| input::magnify(app, id, ev));
-	let zoom = if block.actual { Zoom::Scale(1.0) } else { Zoom::Fit };
+	let zoom = if block.actual {
+		Zoom::Scale(1.0)
+	} else {
+		Zoom::Fit
+	};
 	let scene = Rc::new(RefCell::new(Scene { zoom, ..Scene::default() }));
 	ui.set_painted(r.canvas, paint::Canvas(Rc::clone(&scene)));
 	ScreenView {
@@ -717,7 +723,11 @@ fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Re
 	}
 	if applied.actual != block.actual {
 		let mut scene = view.scene.borrow_mut();
-		scene.zoom = if block.actual { Zoom::Scale(1.0) } else { Zoom::Fit };
+		scene.zoom = if block.actual {
+			Zoom::Scale(1.0)
+		} else {
+			Zoom::Fit
+		};
 		scene.center = None;
 		drop(scene);
 		ui.mark_paint(view.canvas);
@@ -1170,7 +1180,8 @@ fn show(ui: &mut Ui<Tern>, view: &mut ScreenView, face: Option<Face>) {
 		if let Some(quality) = face.quality {
 			let label = quality_label(quality);
 			ui.set_text(view.rated, &label);
-			let title = tr!("widgets.screen.quality_value", value = stencil_i18n::Arg::display(&label));
+			let title =
+				tr!("widgets.screen.quality_value", value = stencil_i18n::Arg::display(&label));
 			ui.set_attr(view.quality, "title", title.clone());
 			ui.set_attr(view.quality, "aria-label", title);
 		}
@@ -1185,7 +1196,15 @@ fn show(ui: &mut Ui<Tern>, view: &mut ScreenView, face: Option<Face>) {
 		ui.set_attr(view.fuller, "aria-label", title);
 		ui.set_attr(view.fuller, "aria-pressed", if face.full { "true" } else { "false" });
 		ui.clear_children(view.fuller);
-		Component::<Tern>::mount(if face.full { Icon::Minimize } else { Icon::FullScreen }, ui, view.fuller);
+		Component::<Tern>::mount(
+			if face.full {
+				Icon::Minimize
+			} else {
+				Icon::FullScreen
+			},
+			ui,
+			view.fuller,
+		);
 		ui.toggle_class(view.root, "full", face.full);
 	}
 	if was(|f| f.control) != Some(face.control)
@@ -1460,7 +1479,7 @@ pub(super) fn set_zoom(app: &mut Tern, id: u64, zoom: Zoom, at: Option<Vec2>) {
 	if let Some(view) = app.stage.screen(id) {
 		let mut scene = view.scene.borrow_mut();
 		if let Zoom::Scale(to) = zoom {
-			let at = at.unwrap_or(Vec2::new(size.w / 2.0, size.h / 2.0));
+			let at = at.unwrap_or_else(|| Vec2::new(size.w / 2.0, size.h / 2.0));
 			scene.center =
 				Some(paint::zoom_at(size, display, scene.zoom, scene.center, scale, to, at));
 		} else {
@@ -1507,7 +1526,10 @@ fn zoom_menu(app: &mut Tern, id: u64, anchor: NodeId) {
 	for scale in [0.5, 1.0, 1.5, 2.0, 4.0] {
 		let zoom = Zoom::Scale(scale);
 		let label = if (scale - 1.0_f32).abs() < f32::EPSILON {
-			tr!("widgets.screen.actual_size_value", value = stencil_i18n::Arg::display(&zoom_label(zoom)))
+			tr!(
+				"widgets.screen.actual_size_value",
+				value = stencil_i18n::Arg::display(&zoom_label(zoom))
+			)
 		} else {
 			zoom_label(zoom)
 		};
@@ -1608,7 +1630,12 @@ pub fn drives(app: &Tern) -> bool {
 /// The quality rows for block `id` at `quality` (`here`: its host is this
 /// machine; `codecs`: those its host lists): the presets the codecs allow,
 /// then the codec, JPEG quality and bitrate cap one by one (Custom).
-fn quality_items(id: u64, quality: ScreenQuality, here: bool, codecs: &[Codec]) -> Vec<MenuItem<Tern>> {
+fn quality_items(
+	id: u64,
+	quality: ScreenQuality,
+	here: bool,
+	codecs: &[Codec],
+) -> Vec<MenuItem<Tern>> {
 	let mut items: Vec<MenuItem<Tern>> = ScreenQuality::PRESETS
 		.into_iter()
 		.filter(|p| codecs.contains(&p.resolve(here).codec))
@@ -1634,9 +1661,11 @@ fn quality_items(id: u64, quality: ScreenQuality, here: bool, codecs: &[Codec]) 
 		if !codecs.contains(&choice.codec()) {
 			continue;
 		}
-		items.push(MenuItem::new(label).radio(custom && codec == choice).on_click(
-			move |app: &mut Tern| customize(app, id, here, |c, _, _| *c = choice),
-		));
+		items.push(
+			MenuItem::new(label)
+				.radio(custom && codec == choice)
+				.on_click(move |app: &mut Tern| customize(app, id, here, |c, _, _| *c = choice)),
+		);
 	}
 	if codecs.contains(&Codec::Jpeg) {
 		let at = JPEG_STEPS.iter().rposition(|&q| q <= jpeg).unwrap_or(0);
@@ -1656,7 +1685,10 @@ fn quality_items(id: u64, quality: ScreenQuality, here: bool, codecs: &[Codec]) 
 	let at = BITRATE_STEPS.iter().rposition(|&s| s <= kbps).unwrap_or(0);
 	let slider = Slider::new(
 		tr!("widgets.screen.bitrate"),
-		BITRATE_STEPS.iter().map(|&kbps| bitrate_text(kbps)).collect(),
+		BITRATE_STEPS
+			.iter()
+			.map(|&kbps| bitrate_text(kbps))
+			.collect(),
 	)
 	.value(at)
 	.on_commit(move |app: &mut Tern, &i| {
@@ -1682,14 +1714,16 @@ fn customize(
 		return;
 	};
 	change(&mut codec, &mut jpeg, &mut bitrate);
-	app.session.set_screen_quality(id, ScreenQuality::Custom { codec, jpeg, bitrate });
+	app.session
+		.set_screen_quality(id, ScreenQuality::Custom { codec, jpeg, bitrate });
 	app.render();
 }
 
 /// The JPEG qualities the Custom slider goes through.
 const JPEG_STEPS: [u8; 10] = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
 /// The bitrate caps (kbit/s) the Custom slider goes through; 0: no cap.
-const BITRATE_STEPS: [u32; 11] = [0, 500, 1_000, 2_000, 4_000, 8_000, 12_000, 20_000, 30_000, 50_000, 100_000];
+const BITRATE_STEPS: [u32; 11] =
+	[0, 500, 1_000, 2_000, 4_000, 8_000, 12_000, 20_000, 30_000, 50_000, 100_000];
 
 /// A bitrate cap's text: `4 Mbit/s`, `500 kbit/s`, or none.
 fn bitrate_text(kbps: u32) -> String {
@@ -1783,7 +1817,11 @@ pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	} else {
 		tr!("widgets.screen.full_screen")
 	})
-	.lead(if full { Icon::Minimize } else { Icon::FullScreen })
+	.lead(if full {
+		Icon::Minimize
+	} else {
+		Icon::FullScreen
+	})
 	.keys(&chord(Command::ScreenFullScreen))
 	.on_click(move |app: &mut Tern| set_full(app, id, !full));
 	let grab_item = MenuItem::new(tr!("widgets.screen.grab_pointer"))
@@ -1843,11 +1881,15 @@ pub fn grabbing(app: &Tern) -> bool {
 /// The grabbed block's id.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn grabbed_id(app: &Tern) -> Option<u64> {
-	app.stage.screen_views_ref().find(|v| v.grabbed()).map(|v| v.id)
+	app.stage
+		.screen_views_ref()
+		.find(|v| v.grabbed())
+		.map(|v| v.id)
 }
 
-/// A pointer event of the window while the pointer is locked for a grab:
-/// motion moves the host's pointer, presses, releases and scrolls go to
+/// A pointer event of the window while the pointer is locked for a grab.
+///
+/// Motion moves the host's pointer, presses, releases and scrolls go to
 /// the host where it is; whether it was the grab's. The lock ending lets
 /// go of the grab.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]

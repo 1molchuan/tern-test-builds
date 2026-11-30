@@ -90,16 +90,25 @@ pub enum ScreenQuality {
 
 impl ScreenQuality {
 	/// The presets, in the order menus list them.
-	pub const PRESETS: [Self; 5] = [Self::Auto, Self::Lossless, Self::High, Self::Balanced, Self::Low];
+	pub const PRESETS: [Self; 5] =
+		[Self::Auto, Self::Lossless, Self::High, Self::Balanced, Self::Low];
 
 	/// Serde's skip for the default.
+	#[cfg_attr(
+		native,
+		expect(
+			clippy::trivially_copy_pass_by_ref,
+			reason = "serde's `skip_serializing_if` passes a reference"
+		)
+	)]
 	const fn is_auto(&self) -> bool {
 		matches!(self, Self::Auto)
 	}
 
 	/// What it asks a host for; `here`: the host is this machine.
 	pub fn resolve(self, here: bool) -> Quality {
-		let jpeg = |jpeg, kbps: u32| Quality { codec: Codec::Jpeg, jpeg, bitrate: NonZeroU32::new(kbps) };
+		let jpeg =
+			|jpeg, kbps: u32| Quality { codec: Codec::Jpeg, jpeg, bitrate: NonZeroU32::new(kbps) };
 		match self {
 			Self::Auto if here => Quality::LOSSLESS,
 			Self::Auto => Quality::LOSSY,
@@ -264,12 +273,8 @@ mod tests {
 			bitrate: NonZeroU32::new(1_500),
 		};
 		for quality in [ScreenQuality::Auto, ScreenQuality::Low, custom] {
-			let shown = ScreenBlock {
-				display: Some(String::from("2")),
-				actual: true,
-				control: false,
-				quality,
-			};
+			let shown =
+				ScreenBlock { display: Some(String::from("2")), actual: true, control: false, quality };
 			let json = serde_json::to_string(&shown).expect("serializes");
 			assert_eq!(serde_json::from_str::<ScreenBlock>(&json).expect("parses back"), shown);
 		}
@@ -292,7 +297,10 @@ mod tests {
 		assert_eq!(high.negotiate(false, &Codec::ALL), Some(high.resolve(false)));
 		// Without JPEG: lossless, the cap kept.
 		let balanced = ScreenQuality::Balanced.negotiate(false, &[Codec::Lossless]);
-		assert_eq!(balanced.map(|q| (q.codec, q.bitrate)), Some((Codec::Lossless, NonZeroU32::new(20_000))));
+		assert_eq!(
+			balanced.map(|q| (q.codec, q.bitrate)),
+			Some((Codec::Lossless, NonZeroU32::new(20_000)))
+		);
 		// An older host lists none: no change goes to it.
 		assert_eq!(high.negotiate(false, &[]), None);
 	}

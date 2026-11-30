@@ -45,7 +45,9 @@ impl Permission {
 			.clone()
 			.filter(|t| !t.trim().is_empty())
 			.or_else(|| known.map(str::to_owned))
-			.unwrap_or_else(|| stencil_i18n::tr!("overlays_permission.allow_this_tool_call").into_owned());
+			.unwrap_or_else(|| {
+				stencil_i18n::tr!("overlays_permission.allow_this_tool_call").into_owned()
+			});
 		Self { id, request, question, selected: 0 }
 	}
 

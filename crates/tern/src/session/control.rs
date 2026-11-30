@@ -19,6 +19,7 @@ impl Session {
 	/// every later attach; never from another host's. The view calls it
 	/// once it runs control lines and adds the lines it returns as its
 	/// window's control source (`None` once they flow already).
+	#[cfg(desktop)]
 	pub(crate) fn enable_control_routes(&mut self) -> Option<flume::Receiver<Request>> {
 		let lines = self.daemon.enable_control_routes()?;
 		if let Some(client) = self.host(LOCAL).and_then(|h| h.link.client()) {

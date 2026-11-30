@@ -250,7 +250,7 @@ impl Sheet {
 
 /// A frame's glyph misses, gathered for batched rasterization. Collects the
 /// misses (through `collect`) only when placement encounters its first miss.
-pub(crate) struct GlyphPass<'a> {
+pub struct GlyphPass<'a> {
 	source:  &'a mut dyn GlyphSource,
 	collect: Option<&'a mut dyn FnMut(&mut Atlas)>,
 }

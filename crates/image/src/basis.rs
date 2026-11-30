@@ -92,7 +92,10 @@ impl Codec {
 			3 | 4 => Err(malformed(stencil_i18n::tr!("error.astc_hdr_6_6_basis_files_are_not"))),
 			5..=18 => Err(malformed(stencil_i18n::tr!("error.xuastc_basis_files_are_not_supported"))),
 			33 => Err(malformed(stencil_i18n::tr!("error.xubc7_basis_files_are_not_supported"))),
-			_ => Err(malformed(stencil_i18n::tr!("error.unknown_basis_texture_format", format = format.to_string()))),
+			_ => Err(malformed(stencil_i18n::tr!(
+				"error.unknown_basis_texture_format",
+				format = format.to_string()
+			))),
 		}
 	}
 
@@ -204,7 +207,8 @@ fn read(bytes: &[u8]) -> Result<File, Error> {
 	let slice = |index: usize| -> Result<Slice, Error> {
 		let at = descs.checked_add(index * SLICE).ok_or_else(short)?;
 		let get = |offset: usize, n: usize| {
-			uint(bytes, at + offset, n).ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_basis_slice_table")))
+			uint(bytes, at + offset, n)
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_basis_slice_table")))
 		};
 		Ok(Slice {
 			flags:  get(4, 1)?,
@@ -258,11 +262,14 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	let mut pixels = match file.codec {
 		Codec::Etc1s => {
 			if file.flags & FLAG_GLOBAL_CODEBOOK != 0 {
-				return Err(malformed(stencil_i18n::tr!("error.basis_files_with_global_codebooks_are_not_supported")));
+				return Err(malformed(stencil_i18n::tr!(
+					"error.basis_files_with_global_codebooks_are_not_supported"
+				)));
 			}
 			let section = |at: usize, len_bytes: usize| -> Result<&[u8], Error> {
 				let field = |at: usize, n: usize| {
-					uint(bytes, at, n).ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_basis_header")))
+					uint(bytes, at, n)
+						.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_basis_header")))
 				};
 				let (offset, len) = (field(at, 4)?, field(at + 4, len_bytes)?);
 				offset

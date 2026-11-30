@@ -150,6 +150,10 @@ pub(super) fn fired(doc: &mut Document, taken: bool) {
 
 /// What `node` declares: a scale to press it to, `Some(None)` for `none`,
 /// `None` for `auto`.
+#[expect(
+	clippy::option_option,
+	reason = "three states: `auto` (`None`), `none` (`Some(None)`) and a scale"
+)]
 fn depth(doc: &Document, node: NodeId) -> Option<Option<f32>> {
 	match doc.node(node).style.computed.get(Property::StencilHold) {
 		Value::Number(n) => Some(Some(*n)),

@@ -78,7 +78,7 @@ fn push_plain(out: &mut String, nodes: &[Inline<'_>]) {
 
 /// Whether a link to `href` is kept: `http:`, `https:`, `mailto:`, `file:`
 /// or no scheme at all.
-pub(crate) fn allowed(href: &str) -> bool {
+pub fn allowed(href: &str) -> bool {
 	let Some(colon) = href.find(':') else {
 		return true;
 	};
@@ -1380,7 +1380,7 @@ impl Emit<'_> {
 /// What the `<img>` tag `raw` shows ([`tag::img`]).
 fn tag_img<'a>(raw: &Cow<'a, str>) -> Option<tag::Img<'a>> {
 	match raw {
-		Cow::Borrowed(s) => tag::img(*s),
+		Cow::Borrowed(s) => tag::img(s),
 		Cow::Owned(s) => tag::img(s).map(tag::Img::into_owned),
 	}
 }

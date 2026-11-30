@@ -84,7 +84,7 @@ pub fn open(app: &mut Tern, id: u64, col: usize) {
 	.size(DialogSize::Lg)
 	.primary(tr!("sqlite.browse_condformats.save"), move |app: &mut Tern| save(app, id))
 	.button(tr!("sqlite.browse_condformats.add_format"), Side::Lead, move |app: &mut Tern| {
-		add(app, id)
+		add(app, id);
 	})
 	.button_titled(
 		tr!("sqlite.browse_condformats.reset"),

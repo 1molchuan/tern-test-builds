@@ -77,19 +77,35 @@ pub const FAMILY: Family = Family {
 	title_key: "families.viewers",
 	lenses: &[
 		Builtin {
-			id:       "view.file",
+			id:           "view.file",
 			name_key:     "builtins.view_file_name",
 			commands_key: "builtins.view_file_commands",
 		},
-		Builtin { id: "view.follow", name_key: "builtins.view_follow_name", commands_key: "builtins.view_follow_commands" },
-		Builtin { id: "view.diff", name_key: "builtins.view_diff_name", commands_key: "builtins.view_diff_commands" },
-		Builtin { id: "view.json", name_key: "builtins.view_json_name", commands_key: "builtins.view_json_commands" },
 		Builtin {
-			id:       "view.sql",
+			id:           "view.follow",
+			name_key:     "builtins.view_follow_name",
+			commands_key: "builtins.view_follow_commands",
+		},
+		Builtin {
+			id:           "view.diff",
+			name_key:     "builtins.view_diff_name",
+			commands_key: "builtins.view_diff_commands",
+		},
+		Builtin {
+			id:           "view.json",
+			name_key:     "builtins.view_json_name",
+			commands_key: "builtins.view_json_commands",
+		},
+		Builtin {
+			id:           "view.sql",
 			name_key:     "builtins.view_sql_name",
 			commands_key: "builtins.view_sql_commands",
 		},
-		Builtin { id: "view.table", name_key: "builtins.view_table_name", commands_key: "builtins.view_table_commands" },
+		Builtin {
+			id:           "view.table",
+			name_key:     "builtins.view_table_name",
+			commands_key: "builtins.view_table_commands",
+		},
 	],
 	open,
 };

@@ -5,8 +5,10 @@ use super::*;
 use crate::{Size, Vec2};
 
 mod levels;
+#[cfg(native)]
 mod planners;
 
+#[cfg(native)]
 pub use planners::*;
 
 /// A fragment's canvas and what it was last planned for.
@@ -1373,6 +1375,13 @@ impl FragCanvas {
 			self.generation += 1;
 		}
 		self.published = canvas.frame.frame_target.as_ref().map(|t| {
+			#[cfg_attr(
+				wasm,
+				expect(
+					clippy::arc_with_non_send_sync,
+					reason = "wasm GPU handles are not Send; the browser runs one thread"
+				)
+			)]
 			Arc::new(Published {
 				size:       self.size,
 				scale:      self.scale,

@@ -999,7 +999,7 @@ impl Layer {
 
 	/// Whether the layer reads what lies under it: a backdrop filter, vibrant
 	/// ink, or a backdrop sense where senses are read back (off the web).
-	pub(crate) fn reads_backdrop(&self) -> bool {
+	pub(crate) const fn reads_backdrop(&self) -> bool {
 		!self.backdrop.is_empty() || self.vibrancy.is_some() || (cfg!(native) && self.sense.is_some())
 	}
 }
@@ -1043,7 +1043,7 @@ pub struct Fragment {
 
 /// Inline when solid, otherwise a shared immutable paint in the recording.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum PaintRef {
+pub enum PaintRef {
 	Solid(Rgba),
 	Complex(u32),
 }
@@ -1062,7 +1062,7 @@ impl PaintRef {
 /// signed zero and NaN payloads when deciding whether all eight components
 /// can share a value.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Corners {
+pub enum Corners {
 	All(f32, f32),
 	Full(u32),
 }
@@ -1079,7 +1079,7 @@ impl Corners {
 
 /// A `Range<usize>` without the iterator state/API, so it can be `Copy`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Span {
+pub struct Span {
 	start: usize,
 	end:   usize,
 }
@@ -1089,7 +1089,7 @@ impl Span {
 		self.start..self.end
 	}
 
-	fn shift(&mut self, by: usize) {
+	const fn shift(&mut self, by: usize) {
 		self.start += by;
 		self.end += by;
 	}
@@ -1098,7 +1098,7 @@ impl Span {
 /// The hot command stream owns no resources. In particular appending it is a
 /// slice copy, and clearing it never dispatches on the recorded variants.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Cmd {
+pub enum Cmd {
 	PushLayer(u32),
 	PopLayer,
 	PushClip(Rect, Radii),
@@ -1199,7 +1199,7 @@ macro_rules! arenas {
 		// Most small retained chunks have only inline boxes and glyphs. Don't
 		// put a dozen empty Vec headers into each of them.
 		#[derive(Clone, Default)]
-		pub(crate) struct Arenas(Option<Box<Buffers>>);
+		pub struct Arenas(Option<Box<Buffers>>);
 
 		impl fmt::Debug for Arenas {
 			fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -1417,7 +1417,7 @@ fn run_keys(acc: u64, glyphs: &[GlyphInstance]) -> u64 {
 
 impl Cmd {
 	/// The sparse relocation table omits common boxes with no arena handles.
-	fn needs_fixup(&self) -> bool {
+	const fn needs_fixup(&self) -> bool {
 		!matches!(
 			self,
 			Self::PopLayer
@@ -1700,7 +1700,7 @@ impl Scene {
 	}
 
 	/// Whether the scene's own commands may upload while planning.
-	pub(crate) fn needs_gpu_writes(&self) -> bool {
+	pub(crate) const fn needs_gpu_writes(&self) -> bool {
 		#[cfg(feature = "custom-gpu")]
 		if !self.nodes.is_empty() {
 			return true;

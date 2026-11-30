@@ -232,7 +232,7 @@ impl History {
 
 	/// Whether [`History::undo`] has something to take back.
 	#[must_use]
-	pub fn can_undo(&self) -> bool {
+	pub const fn can_undo(&self) -> bool {
 		self.open.is_some() || !self.done.is_empty()
 	}
 

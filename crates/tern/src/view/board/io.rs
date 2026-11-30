@@ -35,10 +35,8 @@ use crate::{
 	},
 };
 
-/// Why a board shows no cards for a file the hub holds as binary.
-
-/// Why a board takes no change to a file whose bytes didn't all decode.
-
+/// Why a board shows no cards for a file the hub holds as binary.///
+/// Why a board takes no change to a file whose bytes didn't all decode.///
 /// The board's change waiting for the hub to save it.
 pub(super) struct Unsaved {
 	/// The text when the buffer last matched the disk (a conflict merge's
@@ -305,18 +303,18 @@ fn rebase(base: &Rope, mine: &Rope, current: &Rope) -> ChangeSet {
 /// The board hasn't loaded, or the document took no change (a toast says
 /// why).
 pub(super) fn write(app: &mut Tern, id: u64) -> Result<bool, String> {
-	let h = handle(app, id).ok_or(tr!("blocks.board.board_has_not_loaded"))?;
+	let h = handle(app, id).ok_or_else(|| tr!("blocks.board.board_has_not_loaded"))?;
 	let state = file::document(app, h)
 		.filter(|s| s.load == Load::Ready)
-		.ok_or(tr!("blocks.board.board_has_not_loaded"))?;
+		.ok_or_else(|| tr!("blocks.board.board_has_not_loaded"))?;
 	let current = state
 		.text
 		.clone()
-		.ok_or(tr!("blocks.board.board_has_not_loaded"))?;
+		.ok_or_else(|| tr!("blocks.board.board_has_not_loaded"))?;
 	let view = app
 		.stage
 		.board(id)
-		.ok_or(tr!("blocks.board.board_view_disappeared"))?;
+		.ok_or_else(|| tr!("blocks.board.board_view_disappeared"))?;
 	if view.phase != Phase::Ready {
 		return Err(tr!("blocks.board.board_has_not_loaded").into());
 	}
@@ -506,7 +504,7 @@ fn merge(app: &mut Tern, id: u64, h: DocHandle) -> bool {
 /// Whether the save block `id`'s last change asked has settled: `Ok` once
 /// written (or with nothing to write), the reason it wasn't, `None` while it
 /// runs (a conflict merge too).
-#[cfg(native)]
+#[cfg(desktop)]
 pub(super) fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
 	let Some(view) = app.stage.board(id) else {
 		return Some(Err(tr!("blocks.board.board_view_disappeared").into_owned()));

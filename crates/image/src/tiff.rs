@@ -100,7 +100,8 @@ fn uints(tiff: &Tiff<'_>, entry: &Entry) -> Vec<u32> {
 
 /// Reads IFD0.
 fn image(bytes: &[u8]) -> Result<Image<'_>, Error> {
-	let tiff = Tiff::new(bytes).ok_or_else(|| malformed(stencil_i18n::tr!("error.not_a_tiff_image")))?;
+	let tiff =
+		Tiff::new(bytes).ok_or_else(|| malformed(stencil_i18n::tr!("error.not_a_tiff_image")))?;
 	let ifd = tiff
 		.u32(4)
 		.ok_or_else(|| malformed(stencil_i18n::tr!("error.truncated_tiff_header")))?;
@@ -171,7 +172,10 @@ impl Image<'_> {
 			WHITE_IS_ZERO | BLACK_IS_ZERO | PALETTE => Ok(1),
 			RGB => Ok(3),
 			SEPARATED => Ok(4),
-			other => Err(malformed(stencil_i18n::tr!("error.unsupported_tiff_color_model", other = other.to_string()))),
+			other => Err(malformed(stencil_i18n::tr!(
+				"error.unsupported_tiff_color_model",
+				other = other.to_string()
+			))),
 		}
 	}
 
@@ -212,7 +216,10 @@ pub fn decode(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Err
 	let spp = image.samples as usize;
 	let channels = image.channels()? as usize;
 	if !matches!(bits, 1 | 2 | 4 | 8 | 16) {
-		return Err(malformed(stencil_i18n::tr!("error.unsupported_tiff_depth", bits = bits.to_string())));
+		return Err(malformed(stencil_i18n::tr!(
+			"error.unsupported_tiff_depth",
+			bits = bits.to_string()
+		)));
 	}
 	if spp < channels || spp > 16 {
 		return Err(malformed(stencil_i18n::tr!("error.unsupported_tiff_samples_per_pixel")));
@@ -350,10 +357,21 @@ fn decompress(
 		32773 => packbits(src, expected, out),
 		5 => lzw(src, expected, out)?,
 		8 | 32946 => {
-			*out = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(src, expected)
-				.map_err(|e| malformed(stencil_i18n::tr!("error.bad_tiff_deflate_data", detail = format!("{:?}", e.status))))?;
+			*out = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(src, expected).map_err(
+				|e| {
+					malformed(stencil_i18n::tr!(
+						"error.bad_tiff_deflate_data",
+						detail = format!("{:?}", e.status)
+					))
+				},
+			)?;
 		},
-		other => return Err(malformed(stencil_i18n::tr!("error.unsupported_tiff_compression", other = other.to_string()))),
+		other => {
+			return Err(malformed(stencil_i18n::tr!(
+				"error.unsupported_tiff_compression",
+				other = other.to_string()
+			)));
+		},
 	}
 	out.resize(expected, 0);
 	Ok(())
@@ -397,7 +415,12 @@ fn undo_predictor(
 				}
 			}
 		},
-		_ => return Err(malformed(stencil_i18n::tr!("error.unsupported_tiff_predictor", predictor = predictor.to_string()))),
+		_ => {
+			return Err(malformed(stencil_i18n::tr!(
+				"error.unsupported_tiff_predictor",
+				predictor = predictor.to_string()
+			)));
+		},
 	}
 	Ok(())
 }
@@ -472,7 +495,9 @@ fn lzw(src: &[u8], expected: usize, out: &mut Vec<u8>) -> Result<(), Error> {
 							next += 1;
 						}
 					},
-					None if !known => return Err(malformed(stencil_i18n::tr!("error.bad_tiff_lzw_code"))),
+					None if !known => {
+						return Err(malformed(stencil_i18n::tr!("error.bad_tiff_lzw_code")));
+					},
 					None => {},
 				}
 				let len = usize::from(length[code]);

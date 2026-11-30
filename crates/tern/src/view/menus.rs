@@ -159,10 +159,14 @@ pub fn open_at(app: &mut Tern, x: f32, y: f32, items: Vec<MenuItem<Tern>>) -> Me
 	open(app, x, y, None, items)
 }
 
-/// Opens `items` rising out of `from`'s top edge, as one body with it,
+/// Opens `items` rising out of `from`'s top edge, as one body with it.
+///
+/// It stands
 /// where a finger held it at viewport (`x`, `y`) (the phone's composer:
 /// [`super::phone_rise::seat`]); where it can't stand there (off the phone,
-/// or taller than the room above), as [`open_at`] does. The keys stay where
+/// or taller than the room above), as [`open_at`] does.
+///
+/// The keys stay where
 /// they are ([`Menu::keep_focus`]): a composer being typed in keeps its
 /// keyboard, and stays open under the menu.
 pub fn rise(
@@ -220,7 +224,9 @@ pub fn toggle_below(
 
 /// Opens `menu` over toggle control `anchor` as [`toggle_at`] does,
 /// left-aligned with it and growing from it (`.pop.up`): for a control at
-/// the window's foot (the phone composer's +). Under it where the window
+/// the window's foot (the phone composer's +).
+///
+/// Under it where the window
 /// has no room above. The keys stay where they are
 /// ([`Menu::keep_focus`]): in the field the control stands by, so its
 /// keyboard, and the control on top of it, stay put under the menu.
@@ -356,7 +362,9 @@ pub fn close(app: &mut Tern) -> bool {
 	closed
 }
 
-/// A key went down or text came in. A menu that left the keys where they
+/// A key went down or text came in.
+///
+/// A menu that left the keys where they
 /// were ([`toggle_above`]) is not what they are for: it closes, as it does
 /// on a press outside it, instead of standing over the text being typed.
 /// Whether one did.

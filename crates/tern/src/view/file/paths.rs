@@ -38,15 +38,17 @@ pub fn file_url(
 	let (path, line, col) = file_url_text(url, cfg!(windows) || !here, |server| {
 		shares && !crate::session::hosts::names_this_machine(server)
 	})?;
-	let path = crate::pathlink::wsl_at(Path::new(&path), dir, here)
-		.unwrap_or_else(|| PathBuf::from(path));
+	let path =
+		crate::pathlink::wsl_at(Path::new(&path), dir, here).unwrap_or_else(|| PathBuf::from(path));
 	Some((path, line, col))
 }
 
 /// Pane `id`'s directory, which its links resolve from (empty without the
 /// pane).
 pub fn pane_dir(app: &Tern, id: u64) -> &Path {
-	app.session.pane(id).map_or(Path::new(""), |p| p.dir.path.as_path())
+	app.session
+		.pane(id)
+		.map_or_else(|| Path::new(""), |p| p.dir.path.as_path())
 }
 
 /// [`file_url`]'s path as text, by Windows' rules when `windows`:

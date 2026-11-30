@@ -19,8 +19,8 @@
 
 use std::{cell::Ref, path::PathBuf};
 
-use stencil_icons::Icon;
 use stencil_i18n::tr;
+use stencil_icons::Icon;
 use stencil_kit::{
 	Axis, Menu, MenuHandle, MenuItem, Split, SplitHandle, Tab as KitTab, Tabs, TabsHandle, Theme,
 };
@@ -298,9 +298,11 @@ impl Front {
 			self.ui.toggle_class(self.shell.pick, "on", picking);
 			let pressed = if picking { "true" } else { "false" };
 			self.ui.set_attr(self.shell.pick, "aria-pressed", pressed);
-			self
-				.ui
-				.set_attr(self.shell.root, "aria-label", tr!("shell.title", title = title.as_str()));
+			self.ui.set_attr(
+				self.shell.root,
+				"aria-label",
+				tr!("shell.title", title = title.as_str()),
+			);
 		}
 		self.render_view();
 		elements::view::Panel::render(self);
@@ -841,11 +843,16 @@ mod tests {
 			assert_eq!(front.view().tab, super::Tab::Memory);
 			let panel = front.shell.sections[super::Tab::Memory.index()];
 			assert_eq!(
-				front.ui.attr(panel, "data-tab").and_then(stencil_ui::AttrValue::text).as_deref(),
+				front
+					.ui
+					.attr(panel, "data-tab")
+					.and_then(stencil_ui::AttrValue::text)
+					.as_deref(),
 				Some("Memory"),
 			);
 			assert_eq!(
-				front.ui
+				front
+					.ui
 					.attr(front.shell.gear, "aria-label")
 					.and_then(stencil_ui::AttrValue::text)
 					.as_deref(),

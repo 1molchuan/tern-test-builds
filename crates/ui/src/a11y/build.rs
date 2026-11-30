@@ -50,7 +50,8 @@ use super::{
 	text,
 };
 use crate::{
-	AccessibleText, Atom, AttrValue, ComputedStyle, Document, Node as DomNode, NodeId, NodeKind, Tag,
+	AccessibleText, Atom, AttrValue, ComputedStyle, Document, Node as DomNode, NodeId, NodeKind,
+	Tag,
 	css::{Keyword, Property},
 	gfx,
 	input::{self, edit::EditState},
@@ -304,7 +305,7 @@ impl Locality {
 	fn at(self, node: &DomNode, names: &Names) -> Self {
 		let language = node.attr(names.lang).and_then(AttrValue::text);
 		Self {
-			language: language.as_deref().map_or(self.language, |language| {
+			language:  language.as_deref().map_or(self.language, |language| {
 				Some(Atom::new(if language.is_empty() { "und" } else { language }))
 			}),
 			direction: style::direction_attr(node.attr(names.dir)).or(self.direction),
@@ -457,7 +458,7 @@ struct TextBox {
 }
 
 impl TextBox {
-	fn of(n: &DomNode) -> Self {
+	const fn of(n: &DomNode) -> Self {
 		let l = &n.layout;
 		Self {
 			size:    gfx::Size::new(l.width, l.height),
@@ -840,7 +841,7 @@ impl Cache {
 			if !label_keys.is_empty() {
 				for (&h, (h_id, _)) in &self.holders {
 					if let Some(id) = h_id.as_deref()
-						&& label_keys.iter().any(|k| *k == id)
+						&& label_keys.contains(&id)
 						&& doc
 							.nodes
 							.get(h)
@@ -858,6 +859,10 @@ impl Cache {
 				}));
 			}
 		}
+		#[expect(
+			clippy::iter_with_drain,
+			reason = "the drained buffer is put back afterwards to keep its capacity"
+		)]
 		for id in renamed.drain(..) {
 			self.touch_name(doc, id);
 		}
@@ -1123,14 +1128,8 @@ pub(super) fn update(
 	cache.scratch.visited.clear();
 	let names = Names::new();
 	let locale = Locality::default().at(doc.node(doc.root()), &names);
-	let mut w = Walk {
-		doc,
-		names,
-		cache,
-		sink: Sink::default(),
-		focused: doc.focused(),
-		items: true,
-	};
+	let mut w =
+		Walk { doc, names, cache, sink: Sink::default(), focused: doc.focused(), items: true };
 	w.visit(doc.root(), Ctx::root(locale), false, force);
 	let window = window(doc, title, w.cache.scratch.kids.split_off(0), locale);
 	let mut claimed = HashSet::default();

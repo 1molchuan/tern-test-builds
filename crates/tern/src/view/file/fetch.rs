@@ -142,10 +142,6 @@ pub(super) fn fetched(app: &mut Tern, fetch: Fetch) {
 		Fetching::Asset(block, path) => answer_asset(app, block, &path, Ok(Arc::from(fetch.bytes))),
 		Fetching::Copy(doc, out, copy) => {
 			// Closed before the copy shows, so it reads complete.
-			#[cfg_attr(
-				wasm,
-				expect(clippy::drop_non_drop, reason = "the web's `File` holds nothing to close")
-			)]
 			drop(out);
 			if crate::view::surface_media::owns(doc) {
 				crate::view::surface_media::copied(app, doc, copy);

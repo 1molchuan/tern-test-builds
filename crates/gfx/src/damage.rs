@@ -550,7 +550,7 @@ fn placement(layer: &Layer, m: &Mat4, parent: Origin) -> u64 {
 /// `inside` was computed against a layer supplied by the chunk itself.
 /// Other hashes hold only on the canvas; an enclosing layer changes them.
 #[derive(Clone, Default)]
-pub(crate) struct ChunkHashes {
+pub struct ChunkHashes {
 	hashes: Vec<u64>,
 	inside: Vec<bool>,
 }
@@ -879,7 +879,7 @@ fn live_hash(
 
 /// Keeps hashes that depend only on the recorded commands and their origin,
 /// not on live images, render nodes or slot values.
-pub(crate) fn cache_scene_hashes(scene: &mut Scene) {
+pub fn cache_scene_hashes(scene: &mut Scene) {
 	let n = scene.cmds.len();
 	let mut cache = std::mem::take(&mut scene.cached_hashes);
 	cache.hashes.resize(n, 0);

@@ -39,11 +39,14 @@ pub fn parse(bytes: &[u8], input: Input, files: &Files) -> Result<Mesh, Error> {
 		Err(_) if input == Input::Partial => return Ok(Mesh::default()),
 		Err(err) => return Err(err),
 	};
-	let first = archive
-		.first()
-		.ok_or_else(|| Error::Malformed(stencil_i18n::tr!("error.the_usdz_package_holds_no_files").into_owned()))?;
+	let first = archive.first().ok_or_else(|| {
+		Error::Malformed(stencil_i18n::tr!("error.the_usdz_package_holds_no_files").into_owned())
+	})?;
 	if !is_layer(&first.name) {
-		return Err(Error::Malformed(stencil_i18n::tr!("error.the_usdz_package_starts_with_not_a_usd", detail = &first.name)));
+		return Err(Error::Malformed(stencil_i18n::tr!(
+			"error.the_usdz_package_starts_with_not_a_usd",
+			detail = &first.name
+		)));
 	}
 	let root = archive.read(first)?;
 	let id = format!("[{}]", first.name);

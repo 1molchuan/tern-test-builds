@@ -10,6 +10,10 @@ mod fragment;
 mod gles;
 mod glyph_churn;
 mod hlsl;
+/// The loop caps every 2D module starts with, as the renderer declares them
+/// (`gles`, `hlsl`).
+#[path = "../src/limits.rs"]
+mod limits;
 mod metal_present;
 mod native_effects;
 #[cfg(feature = "custom-gpu")]

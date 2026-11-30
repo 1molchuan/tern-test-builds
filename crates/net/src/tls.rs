@@ -34,7 +34,6 @@ use rustls::{
 };
 use sha2::{Digest as _, Sha256};
 use stencil_encoding::base64::{Engine as _, STANDARD_NO_PAD};
-
 use stencil_i18n::tr;
 
 #[cfg(feature = "server")]

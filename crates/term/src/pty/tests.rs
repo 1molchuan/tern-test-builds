@@ -192,6 +192,8 @@ fn a_program_exiting_after_pty_eof_wakes_the_terminal_again() {
 			break;
 		}
 	}
+	// The terminal reaped the shell; this only releases the handle.
+	let _ = child.wait();
 }
 
 #[test]
@@ -898,7 +900,12 @@ fn synchronized_updates_hold_the_draw_and_time_out() {
 	}));
 	let (frame, start) = term.held_update.expect("a held update");
 	assert_eq!(term.sync_deadline(), Some(start + SYNC_TIMEOUT));
-	term.held_update = Some((frame, Instant::now() - SYNC_TIMEOUT));
+	term.held_update = Some((
+		frame,
+		Instant::now()
+			.checked_sub(SYNC_TIMEOUT)
+			.expect("a past instant"),
+	));
 	assert!(term.pump(), "the synchronized update never timed out");
 	assert!(!term.screen().synchronized());
 	assert_eq!(term.sync_deadline(), None, "an ended update keeps no deadline");

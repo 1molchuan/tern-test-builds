@@ -63,8 +63,6 @@ const FIXED_AGO: [i64; RECENT] = [2, 14, 60 * 3, 60 * 26, 60 * 24 * 9];
 /// Past this many entries a listing stops counting.
 const MOST: u32 = 20_000;
 
-/// How the system's file manager is named on its button.
-
 /// The marker files that say what a folder holds, and what they say: the
 /// first four found show, in this order.
 const KINDS: [(&str, &str); 22] = [
@@ -298,6 +296,7 @@ impl Card for CwdCard {
 		changed
 	}
 
+	#[cfg(native)]
 	fn busy(&self) -> bool {
 		self.waiting
 	}

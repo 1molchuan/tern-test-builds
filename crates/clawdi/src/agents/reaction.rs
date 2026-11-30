@@ -48,7 +48,8 @@ pub struct AgentReaction {
 	pub bubble_kind: SpeechKind,
 }
 
-/// Session data retained so the visible bubble can be translated on a locale change.
+/// Session data retained so the visible bubble can be translated on a locale
+/// change.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReactionSpeech {
 	/// A named agent finished.
@@ -67,7 +68,8 @@ pub enum ReactionSpeech {
 }
 
 impl ReactionSpeech {
-	/// Formats this bubble for the active locale, preserving agent names and session titles.
+	/// Formats this bubble for the active locale, preserving agent names and
+	/// session titles.
 	pub fn text(&self) -> String {
 		use stencil_i18n::tr;
 		match self {
@@ -129,7 +131,10 @@ fn trimmed(mut title: String) -> Option<String> {
 	if trimmed.is_empty() {
 		return None;
 	}
-	let len = trimmed.char_indices().nth(TITLE_MAX_CHARS).map_or(trimmed.len(), |(i, _)| i);
+	let len = trimmed
+		.char_indices()
+		.nth(TITLE_MAX_CHARS)
+		.map_or(trimmed.len(), |(i, _)| i);
 	title.truncate(leading + len);
 	if leading > 0 {
 		title.drain(..leading);
@@ -144,14 +149,20 @@ mod tests {
 	#[test]
 	fn finishing_quotes_the_trimmed_capped_title_else_names_the_agent() {
 		assert_eq!(
-			AgentReaction::finished("omp".into(), Some("  Ship it \n".into())).speech.text(),
+			AgentReaction::finished("omp".into(), Some("  Ship it \n".into()))
+				.speech
+				.text(),
 			"\"Ship it\" finished."
 		);
 		assert_eq!(
-			AgentReaction::finished("omp".into(), Some("   ".into())).speech.text(),
+			AgentReaction::finished("omp".into(), Some("   ".into()))
+				.speech
+				.text(),
 			"omp finished."
 		);
-		let long = AgentReaction::finished("omp".into(), Some("x".repeat(100))).speech.text();
+		let long = AgentReaction::finished("omp".into(), Some("x".repeat(100)))
+			.speech
+			.text();
 		assert_eq!(long.chars().count(), TITLE_MAX_CHARS + "\"\" finished.".len());
 	}
 

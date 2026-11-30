@@ -341,13 +341,14 @@ fn chip_text(status: &EnvStatus, commit: Option<&str>, now: Timestamp) -> String
 				"now" => tr!("stage.cloud_env.just_now").into_owned(),
 				age => tr!("stage.cloud_env.ago", age = AsRef::<str>::as_ref(&age)),
 			};
-			match commit.map(|c| c.get(..7).unwrap_or(c)) {
-				Some(short) => tr!(
+			if let Some(short) = commit.map(|c| c.get(..7).unwrap_or(c)) {
+				tr!(
 					"stage.cloud_env.ready",
 					short = AsRef::<str>::as_ref(&short),
 					age = AsRef::<str>::as_ref(&age),
-				),
-				None => tr!("stage.cloud_env.ready_2", age = AsRef::<str>::as_ref(&age)),
+				)
+			} else {
+				tr!("stage.cloud_env.ready_2", age = AsRef::<str>::as_ref(&age))
 			}
 		},
 	}

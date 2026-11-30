@@ -33,8 +33,8 @@
 
 use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 
-mod i18n;
 mod diff;
+mod i18n;
 mod zstd;
 
 pub use diff::diff;

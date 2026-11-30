@@ -818,7 +818,7 @@ pub fn unread(app: &mut Tern, id: u64, error: &wire::Error) {
 	tracing::debug!(id, path, error = %error, "surface media unread");
 	match error {
 		wire::Error::NotFound => {
-			card(app, id, Icon::File, &tr!("stage.surface_media.not_found"), &path)
+			card(app, id, Icon::File, &tr!("stage.surface_media.not_found"), &path);
 		},
 		wire::Error::Directory => card(
 			app,
@@ -914,7 +914,7 @@ fn open_repo(app: &mut Tern, id: u64, dir: Place) {
 			}
 		},
 		Opening::Failed(why) => {
-			card(app, id, Icon::Folder, &tr!("stage.surface_media.not_in_a_git_repository"), &why)
+			card(app, id, Icon::Folder, &tr!("stage.surface_media.not_in_a_git_repository"), &why);
 		},
 	}
 }
@@ -996,7 +996,7 @@ fn arrived(app: &mut Tern, id: u64, blob: Blob) {
 			card(app, id, Icon::Database, &tr!("stage.surface_media.lfs_object_not_fetched"), &detail);
 		},
 		Blob::Failed(why) => {
-			card(app, id, Icon::Warn, &tr!("stage.surface_media.can_t_read_the_file"), &why)
+			card(app, id, Icon::Warn, &tr!("stage.surface_media.can_t_read_the_file"), &why);
 		},
 	}
 }

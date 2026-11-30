@@ -12,8 +12,8 @@
 
 pub mod view;
 
-use stencil_i18n::tr;
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_ui::{Document, NodeId, NodeKind, gfx::CanvasMemory};
 
 use crate::{agent::Cx, node};

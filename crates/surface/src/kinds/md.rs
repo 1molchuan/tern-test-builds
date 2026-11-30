@@ -40,9 +40,9 @@
 //!
 //! A mark linking to a fleet item (`href` `agent://<id>` or `job://<id>`,
 //! with its `status`) is a live chip instead of a link: `span.sf-fleet
-//! [data-fleet=<id>][data-status] > i.sf-fg[data-g] + text` ([`crate::fleet`]), the state's
-//! glyph and word color ([`fleet_chip`]). A click on one sends the `md`
-//! node `fleet.thread=<id>`, which unfolds that item's thread.
+//! [data-fleet=<id>][data-status] > i.sf-fg[data-g] + text` ([`crate::fleet`]),
+//! the state's glyph and word color ([`fleet_chip`]). A click on one sends the
+//! `md` node `fleet.thread=<id>`, which unfolds that item's thread.
 //!
 //! The body of a thought (an `md` right under a thought section,
 //! [`view::is_thought`]) reads no math: a model

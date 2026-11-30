@@ -57,10 +57,10 @@ impl CodeView {
 		let n = hunks.len();
 		if self.rail.change_labels.len() != n {
 			self.rail.change_labels.clear();
-			self
-				.rail
-				.change_labels
-				.extend((1..=n).map(|k| Rc::from(stencil_i18n::tr!("changes.position", current = k, total = n))));
+			self.rail.change_labels.extend(
+				(1..=n)
+					.map(|k| Rc::from(stencil_i18n::tr!("changes.position", current = k, total = n))),
+			);
 		}
 		self.rail.jumps.clear();
 		self.rail.jumps.extend((0..n).map(Jump::Change));

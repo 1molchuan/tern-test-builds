@@ -24,8 +24,10 @@ use parking_lot::Mutex;
 use stencil_thread::{Builder, Qos, Wake};
 
 #[cfg(hosts)]
+use crate::vm::Profile;
+#[cfg(hosts)]
 use crate::vm::children::Exit;
-use crate::vm::{Cap, ProcessExit, Profile, Ready, State};
+use crate::vm::{Cap, ProcessExit, Ready, State};
 
 pub(crate) mod awaitable;
 

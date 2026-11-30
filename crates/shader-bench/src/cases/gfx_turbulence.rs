@@ -22,7 +22,7 @@ const MATRIX_LINEAR: u32 = 16;
 
 const SIZE: [u32; 2] = [2560, 1600];
 
-/// Matches `TurbulenceParams` (gpu_types.rs).
+/// Matches `TurbulenceParams` (`gpu_types.rs`).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Params {
@@ -43,7 +43,7 @@ struct Params {
 pub fn cases() -> Vec<Case> {
 	let case = |name: &str, octaves: u32, flags: u32, freq: f32, stitch: bool| {
 		Case::raw(&format!("gfx_turbulence.{name}"), move |gpu| {
-			Noise::new(gpu, octaves, flags, freq, stitch)
+			Noise::boxed(gpu, octaves, flags, freq, stitch)
 		})
 	};
 	vec![
@@ -64,7 +64,7 @@ pub fn cases() -> Vec<Case> {
 struct Rng(u32);
 
 impl Rng {
-	fn next(&mut self) -> u32 {
+	const fn next(&mut self) -> u32 {
 		self.0 ^= self.0 << 13;
 		self.0 ^= self.0 >> 17;
 		self.0 ^= self.0 << 5;
@@ -116,7 +116,7 @@ struct Noise {
 }
 
 impl Noise {
-	fn new(gpu: &Gpu, octaves: u32, flags: u32, freq: f32, stitch: bool) -> Box<dyn RawFrame> {
+	fn boxed(gpu: &Gpu, octaves: u32, flags: u32, freq: f32, stitch: bool) -> Box<dyn RawFrame> {
 		let device = &gpu.device;
 		let block = size_of::<Params>() as u64;
 		let layout = device.layout(&LayoutDesc {

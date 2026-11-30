@@ -428,6 +428,7 @@ fn finish(lua: &Lua, id: u64, result: Result<Json, String>) {
 
 /// The earliest export answer or timeout, including exports not currently being
 /// awaited.
+#[cfg(hosts)]
 pub(super) fn deadline(window: &Window) -> Option<Instant> {
 	window
 		.registry

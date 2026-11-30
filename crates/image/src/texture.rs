@@ -221,7 +221,11 @@ pub fn blocks(block: Block, width: u32, height: u32, data: &[u8]) -> Result<Vec<
 		Block::Astc { width: bw, height: bh, srgb } => {
 			let n = footprint.0 * footprint.1;
 			if !(4..=12).contains(&bw) || !(4..=12).contains(&bh) {
-				return Err(malformed(stencil_i18n::tr!("error.invalid_astc_block_size", bw = bw.to_string(), bh = bh.to_string())));
+				return Err(malformed(stencil_i18n::tr!(
+					"error.invalid_astc_block_size",
+					bw = bw.to_string(),
+					bh = bh.to_string()
+				)));
 			}
 			tile::<16, 144, _>(out, w, footprint, data, |b, t| {
 				crate::astc::decode(b, bw, bh, srgb, &mut t[..n]);

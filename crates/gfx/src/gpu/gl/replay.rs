@@ -244,6 +244,10 @@ pub struct Shadow {
 	depth_dirty:    bool,
 	buffers:        [Vec<Option<BufferRange>>; 2],
 	textures:       [Vec<Option<NonZeroU32>>; 2],
+	#[expect(
+		clippy::option_option,
+		reason = "outer `None` is unknown state, inner `None` a known unbound unit"
+	)]
 	samplers:       Vec<Option<Option<glow::NativeSampler>>>,
 	active_texture: u8,
 }
@@ -515,14 +519,13 @@ impl Worker {
 				Op::Pipeline(pipeline) => self.set_pipeline(replay, &pipeline.0),
 				Op::Bind { group, bindings, offsets } => self.bind(replay, group, &bindings, offsets),
 				Op::Vertices { slot, buffer, offset } => {
-					if let Some(at) = replay.vertices.get_mut(slot as usize) {
-						if !at
+					if let Some(at) = replay.vertices.get_mut(slot as usize)
+						&& !at
 							.as_ref()
 							.is_some_and(|(old, from)| Arc::ptr_eq(old, &buffer) && *from == offset)
-						{
-							*at = Some((buffer, offset));
-							replay.vertices_dirty |= 1 << slot;
-						}
+					{
+						*at = Some((buffer, offset));
+						replay.vertices_dirty |= 1 << slot;
 					}
 				},
 				Op::Indices { buffer, offset } => {

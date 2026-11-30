@@ -41,6 +41,24 @@ impl Swatch {
 	pub const LIGHT: Self = Self(13);
 	/// Muted slate.
 	pub const MUTED: Self = Self(12);
+	const NAMES: [(&str, &str); 16] = [
+		("Ink", "swatch.ink"),
+		("Red", "swatch.red"),
+		("Orange", "swatch.orange"),
+		("Yellow", "swatch.yellow"),
+		("Green", "swatch.green"),
+		("Emerald", "swatch.emerald"),
+		("Cyan", "swatch.cyan"),
+		("Sky", "swatch.sky"),
+		("Blue", "swatch.blue"),
+		("Violet", "swatch.violet"),
+		("Pink", "swatch.pink"),
+		("Indigo", "swatch.indigo"),
+		("Slate", "swatch.slate"),
+		("Light slate", "swatch.light_slate"),
+		("Pale slate", "swatch.pale_slate"),
+		("Paper", "swatch.paper"),
+	];
 	/// Orange.
 	pub const ORANGE: Self = Self(2);
 	/// Pale slate, the default soft fill.
@@ -70,26 +88,8 @@ impl Swatch {
 		self.0
 	}
 
-	const NAMES: [(&str, &str); 16] = [
-		("Ink", "swatch.ink"),
-		("Red", "swatch.red"),
-		("Orange", "swatch.orange"),
-		("Yellow", "swatch.yellow"),
-		("Green", "swatch.green"),
-		("Emerald", "swatch.emerald"),
-		("Cyan", "swatch.cyan"),
-		("Sky", "swatch.sky"),
-		("Blue", "swatch.blue"),
-		("Violet", "swatch.violet"),
-		("Pink", "swatch.pink"),
-		("Indigo", "swatch.indigo"),
-		("Slate", "swatch.slate"),
-		("Light slate", "swatch.light_slate"),
-		("Pale slate", "swatch.pale_slate"),
-		("Paper", "swatch.paper"),
-	];
-
-	/// The slot's stable name for scripts (`Ink`, `Red`, …, `Light slate`, `Paper`).
+	/// The slot's stable name for scripts (`Ink`, `Red`, …, `Light slate`,
+	/// `Paper`).
 	#[must_use]
 	pub const fn name(self) -> &'static str {
 		Self::NAMES[self.0 as usize].0

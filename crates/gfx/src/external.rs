@@ -63,7 +63,7 @@ impl fmt::Debug for ExternalImage {
 }
 
 /// An `IOSurface`, retained.
-pub(crate) struct IoSurface(CFRetained<IOSurfaceRef>);
+pub struct IoSurface(CFRetained<IOSurfaceRef>);
 
 impl IoSurface {
 	/// The surface.
@@ -80,7 +80,7 @@ unsafe impl Send for IoSurface {}
 unsafe impl Sync for IoSurface {}
 
 /// What hands an external image back to its owner: runs once, when dropped.
-pub(crate) struct Release(Option<Box<dyn FnOnce() + Send>>);
+pub struct Release(Option<Box<dyn FnOnce() + Send>>);
 
 // SAFETY: the closure is only reached through `&mut self` (in `drop`),
 // never through a shared reference, so sharing `&Release` shares nothing.
@@ -106,7 +106,7 @@ type Retired = (ImageEntry, Owned);
 /// The images a renderer imported ([`crate::Renderer::import_image`]) and
 /// those it let go of, until their owners have them back. Dropping it waits
 /// for the GPU when any is left, then hands them all back.
-pub(crate) struct Externals {
+pub struct Externals {
 	device:    gpu::Device,
 	/// The images registered, by image id.
 	live:      HashMap<u64, Owned>,

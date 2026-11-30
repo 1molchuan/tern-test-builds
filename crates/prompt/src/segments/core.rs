@@ -42,12 +42,12 @@ pub(crate) const STATE_ELEMENTS: [&str; 4] = [STATUS.name, DURATION.name, JOBS.n
 
 /// A core segment: its metadata and the functions that compute it.
 pub(crate) struct Core {
-	name:    &'static str,
-	title_key:   &'static str,
-	about_key:   &'static str,
-	watch:   Watch,
-	compute: fn(&Cx<'_>) -> Out,
-	sample:  fn() -> Out,
+	name:      &'static str,
+	title_key: &'static str,
+	about_key: &'static str,
+	watch:     Watch,
+	compute:   fn(&Cx<'_>) -> Out,
+	sample:    fn() -> Out,
 }
 
 impl Segment for Core {
@@ -86,7 +86,7 @@ pub(crate) struct State(Meta);
 
 /// A state element's metadata.
 pub(crate) struct Meta {
-	name:  &'static str,
+	name:      &'static str,
 	title_key: &'static str,
 	about_key: &'static str,
 }
@@ -122,22 +122,22 @@ impl Segment for State {
 }
 
 const STATUS: Meta = Meta {
-	name:  "status",
+	name:      "status",
 	title_key: "core.exit_status",
 	about_key: "core.the_last_command_s_exit_status_and_a_pipeline_s_hidden_after",
 };
 const DURATION: Meta = Meta {
-	name:  "command_execution_time",
+	name:      "command_execution_time",
 	title_key: "core.command_duration",
 	about_key: "core.how_long_the_last_command_took_shown_when_it_took_a_few_seco",
 };
 const JOBS: Meta = Meta {
-	name:  "background_jobs",
+	name:      "background_jobs",
 	title_key: "core.background_jobs",
 	about_key: "core.jobs_running_in_the_background_of_the_shell_hidden_when_ther",
 };
 const VI_MODE: Meta = Meta {
-	name:  "vi_mode",
+	name:      "vi_mode",
 	title_key: "core.vi_mode",
 	about_key: "core.zsh_s_vi_keymap_insert_normal_visual_hidden_in_other_shells",
 };
@@ -147,12 +147,12 @@ const VI_MODE: Meta = Meta {
 // ---------------------------------------------------------------------------
 
 pub(crate) static OS_ICON: Core = Core {
-	name:    "os_icon",
-	title_key:   "core.os_icon",
-	about_key:   "core.the_logo_of_the_operating_system_linux_of_its_distribution",
-	watch:   Watch::NONE,
-	compute: |cx| Out::Core(CoreFact::Os(cx.host().os.clone())),
-	sample:  || Out::Core(CoreFact::Os(String::from("macos"))),
+	name:      "os_icon",
+	title_key: "core.os_icon",
+	about_key: "core.the_logo_of_the_operating_system_linux_of_its_distribution",
+	watch:     Watch::NONE,
+	compute:   |cx| Out::Core(CoreFact::Os(cx.host().os.clone())),
+	sample:    || Out::Core(CoreFact::Os(String::from("macos"))),
 };
 
 // ---------------------------------------------------------------------------
@@ -191,12 +191,12 @@ const ANCHORS: [&str; 23] = [
 const SHORT_OVER: usize = 80;
 
 pub(crate) static DIR: Core = Core {
-	name:    "dir",
-	title_key:   "core.directory",
-	about_key:   "core.the_working_directory_shortened_around_project_roots_when_lo",
-	watch:   Watch { cwd: true, prompt: true, ..Watch::NONE },
-	compute: |cx| Out::Core(CoreFact::Dir(dir(cx.cwd(), cx.home()))),
-	sample:  || {
+	name:      "dir",
+	title_key: "core.directory",
+	about_key: "core.the_working_directory_shortened_around_project_roots_when_lo",
+	watch:     Watch { cwd: true, prompt: true, ..Watch::NONE },
+	compute:   |cx| Out::Core(CoreFact::Dir(dir(cx.cwd(), cx.home()))),
+	sample:    || {
 		Out::Core(CoreFact::Dir(Dir {
 			root: String::from("~"),
 			parts: vec![String::from("projects"), String::from("stencil")],
@@ -375,12 +375,12 @@ fn shorten(base: &Path, parts: &[String], dirs: &[PathBuf]) -> Vec<String> {
 const STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) static VCS: Core = Core {
-	name:    "vcs",
-	title_key:   "core.git_status",
-	about_key:   "core.the_branch_or_tag_or_commit_its_distance_from_the_upstream_a",
-	watch:   Watch { cwd: true, files: &[".git"], prompt: true, ..Watch::NONE },
-	compute: |cx| Out::Core(CoreFact::Vcs(vcs(cx))),
-	sample:  || {
+	name:      "vcs",
+	title_key: "core.git_status",
+	about_key: "core.the_branch_or_tag_or_commit_its_distance_from_the_upstream_a",
+	watch:     Watch { cwd: true, files: &[".git"], prompt: true, ..Watch::NONE },
+	compute:   |cx| Out::Core(CoreFact::Vcs(vcs(cx))),
+	sample:    || {
 		Out::Core(CoreFact::Vcs(Some(Vcs {
 			branch: String::from("main"),
 			commit: String::from("4d2c9b1e8f0a7c3d5e6b9a1f2c4e8d7b0a3f5c19"),
@@ -596,15 +596,15 @@ fn remote_of(config: &str, branch: &str) -> Option<(String, String)> {
 // ---------------------------------------------------------------------------
 
 pub(crate) static CONTEXT: Core = Core {
-	name:    "context",
-	title_key:   "core.user_and_host",
-	about_key:   "core.user_host_most_styles_show_it_only_for_root_over_ssh_or_unde",
-	watch:   Watch {
+	name:      "context",
+	title_key: "core.user_and_host",
+	about_key: "core.user_host_most_styles_show_it_only_for_root_over_ssh_or_unde",
+	watch:     Watch {
 		env: &["USER", "LOGNAME", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "SUDO_COMMAND"],
 		..Watch::NONE
 	},
-	compute: |cx| Out::Core(CoreFact::Context(context(cx))),
-	sample:  || {
+	compute:   |cx| Out::Core(CoreFact::Context(context(cx))),
+	sample:    || {
 		Out::Core(CoreFact::Context(Context {
 			user: String::from("you"),
 			host: String::from("studio"),
@@ -630,18 +630,18 @@ fn context(cx: &Cx<'_>) -> Context {
 }
 
 pub(crate) static TIME: Core = Core {
-	name:    "time",
-	title_key:   "core.time",
-	about_key:   "core.the_time_of_day_updated_every_second",
-	watch:   Watch { every: Some(Duration::from_secs(1)), prompt: true, ..Watch::NONE },
-	compute: |_| {
+	name:      "time",
+	title_key: "core.time",
+	about_key: "core.the_time_of_day_updated_every_second",
+	watch:     Watch { every: Some(Duration::from_secs(1)), prompt: true, ..Watch::NONE },
+	compute:   |_| {
 		Out::Core(CoreFact::Time(
 			stencil_time::clock::zoned()
 				.strftime("%H:%M:%S")
 				.to_string(),
 		))
 	},
-	sample:  || Out::Core(CoreFact::Time(String::from("09:41:00"))),
+	sample:    || Out::Core(CoreFact::Time(String::from("09:41:00"))),
 };
 
 // ---------------------------------------------------------------------------
@@ -649,42 +649,42 @@ pub(crate) static TIME: Core = Core {
 // ---------------------------------------------------------------------------
 
 pub(crate) static DIRENV: Core = Core {
-	name:    "direnv",
-	title_key:   "core.direnv",
-	about_key:   "core.shown_while_direnv_has_loaded_an_environment",
-	watch:   Watch { env: &["DIRENV_DIR"], ..Watch::NONE },
-	compute: |cx| {
+	name:      "direnv",
+	title_key: "core.direnv",
+	about_key: "core.shown_while_direnv_has_loaded_an_environment",
+	watch:     Watch { env: &["DIRENV_DIR"], ..Watch::NONE },
+	compute:   |cx| {
 		if cx.env("DIRENV_DIR").is_some_and(|v| !v.is_empty()) {
 			Out::Core(CoreFact::Direnv(true))
 		} else {
 			Out::Hidden
 		}
 	},
-	sample:  || Out::Core(CoreFact::Direnv(true)),
+	sample:    || Out::Core(CoreFact::Direnv(true)),
 };
 
 pub(crate) static VIRTUALENV: Core = Core {
-	name:    "virtualenv",
-	title_key:   "core.python_virtualenv",
-	about_key:   "core.the_active_python_virtual_environment_hidden_when_none_is_ac",
-	watch:   Watch { env: &["VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT"], ..Watch::NONE },
-	compute: |cx| match cx.env("VIRTUAL_ENV").filter(|v| !v.is_empty()) {
+	name:      "virtualenv",
+	title_key: "core.python_virtualenv",
+	about_key: "core.the_active_python_virtual_environment_hidden_when_none_is_ac",
+	watch:     Watch { env: &["VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT"], ..Watch::NONE },
+	compute:   |cx| match cx.env("VIRTUAL_ENV").filter(|v| !v.is_empty()) {
 		Some(venv) => Out::Core(CoreFact::Venv(venv.to_owned())),
 		None => Out::Hidden,
 	},
-	sample:  || Out::Core(CoreFact::Venv(String::from("/home/you/projects/stencil/.venv"))),
+	sample:    || Out::Core(CoreFact::Venv(String::from("/home/you/projects/stencil/.venv"))),
 };
 
 pub(crate) static ANACONDA: Core = Core {
-	name:    "anaconda",
-	title_key:   "core.conda_environment",
-	about_key:   "core.the_active_conda_environment_hidden_when_none_is_active",
-	watch:   Watch {
+	name:      "anaconda",
+	title_key: "core.conda_environment",
+	about_key: "core.the_active_conda_environment_hidden_when_none_is_active",
+	watch:     Watch {
 		env: &["CONDA_PREFIX", "CONDA_ENV_PATH", "CONDA_PROMPT_MODIFIER"],
 		..Watch::NONE
 	},
-	compute: |cx| conda(cx).map_or(Out::Hidden, |name| Out::Core(CoreFact::Conda(name))),
-	sample:  || Out::Core(CoreFact::Conda(String::from("base"))),
+	compute:   |cx| conda(cx).map_or(Out::Hidden, |name| Out::Core(CoreFact::Conda(name))),
+	sample:    || Out::Core(CoreFact::Conda(String::from("base"))),
 };
 
 /// The active conda environment's name: conda's prompt modifier without its
@@ -721,15 +721,15 @@ fn conda(cx: &Cx<'_>) -> Option<String> {
 const PICKERS: [&str; 2] = [".tool-versions", ".mise.toml"];
 
 pub(crate) static NODE_VERSION: Core = Core {
-	name:    "node_version",
-	title_key:   "core.node_js_version",
-	about_key:   "core.the_version_of_node_inside_a_project_with_a_package_json",
-	watch:   Watch {
+	name:      "node_version",
+	title_key: "core.node_js_version",
+	about_key: "core.the_version_of_node_inside_a_project_with_a_package_json",
+	watch:     Watch {
 		cwd: true,
 		files: &["package.json", ".nvmrc", ".node-version", ".tool-versions", ".mise.toml"],
 		..Watch::NONE
 	},
-	compute: |cx| {
+	compute:   |cx| {
 		let Some(project) = cx.find_up("package.json") else {
 			return Out::Hidden;
 		};
@@ -739,20 +739,20 @@ pub(crate) static NODE_VERSION: Core = Core {
 			.and_then(|out| node_version(&out))
 			.map_or(Out::Hidden, |v| Out::Core(CoreFact::Node(v)))
 	},
-	sample:  || Out::Core(CoreFact::Node(String::from("22.11.0"))),
+	sample:    || Out::Core(CoreFact::Node(String::from("22.11.0"))),
 };
 
 pub(crate) static GO_VERSION: Core = Core {
-	name:    "go_version",
-	title_key:   "core.go_version",
-	about_key:   "core.the_version_of_go_inside_a_go_module_or_under_gopath",
-	watch:   Watch {
+	name:      "go_version",
+	title_key: "core.go_version",
+	about_key: "core.the_version_of_go_inside_a_go_module_or_under_gopath",
+	watch:     Watch {
 		cwd: true,
 		env: &["GOPATH", "GOTOOLCHAIN"],
 		files: &["go.mod", "go.work", ".go-version", ".tool-versions", ".mise.toml"],
 		..Watch::NONE
 	},
-	compute: |cx| {
+	compute:   |cx| {
 		let project = cx.find_up("go.mod");
 		if project.is_none() && !in_gopath(cx) {
 			return Out::Hidden;
@@ -764,14 +764,14 @@ pub(crate) static GO_VERSION: Core = Core {
 			.and_then(|out| go_version(&out))
 			.map_or(Out::Hidden, |v| Out::Core(CoreFact::Go(v)))
 	},
-	sample:  || Out::Core(CoreFact::Go(String::from("1.23.4"))),
+	sample:    || Out::Core(CoreFact::Go(String::from("1.23.4"))),
 };
 
 pub(crate) static RUST_VERSION: Core = Core {
-	name:    "rust_version",
-	title_key:   "core.rust_version",
-	about_key:   "core.the_version_of_rustc_inside_a_cargo_project",
-	watch:   Watch {
+	name:      "rust_version",
+	title_key: "core.rust_version",
+	about_key: "core.the_version_of_rustc_inside_a_cargo_project",
+	watch:     Watch {
 		cwd: true,
 		env: &["RUSTUP_TOOLCHAIN", "RUSTUP_HOME"],
 		files: &[
@@ -783,7 +783,7 @@ pub(crate) static RUST_VERSION: Core = Core {
 		],
 		..Watch::NONE
 	},
-	compute: |cx| {
+	compute:   |cx| {
 		let Some(project) = cx.find_up("Cargo.toml") else {
 			return Out::Hidden;
 		};
@@ -801,7 +801,7 @@ pub(crate) static RUST_VERSION: Core = Core {
 			.and_then(|out| rust_version(&out))
 			.map_or(Out::Hidden, |v| Out::Core(CoreFact::Rust(v)))
 	},
-	sample:  || Out::Core(CoreFact::Rust(String::from("1.85.0"))),
+	sample:    || Out::Core(CoreFact::Rust(String::from("1.85.0"))),
 };
 
 /// What a tool's version depends on for the project whose manifest is

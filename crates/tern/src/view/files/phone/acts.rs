@@ -258,7 +258,7 @@ pub fn folder_menu(app: &mut Tern, anchor: NodeId) {
 					app,
 					&d5.to_string_lossy(),
 					&stencil_i18n::tr!("files_carly.files_phone_acts.copied_path"),
-				)
+				);
 			}),
 		MenuItem::new(stencil_i18n::tr!("files_carly.files_phone_acts.share"))
 			.lead(Icon::Share)
@@ -1018,7 +1018,7 @@ fn lift_items(app: &Tern, target: &Target) -> Vec<Item> {
 		},
 		Target::Change { path, staged } => super::changed::lift_items(path, *staged)
 			.into_iter()
-			.map(|(label, icon, bad, f)| Item { label: label.to_owned(), icon, bad, gap: bad, run: f })
+			.map(|(label, icon, bad, f)| Item { label, icon, bad, gap: bad, run: f })
 			.collect(),
 		other => super::branches::lift_items(app, other)
 			.into_iter()
@@ -1067,7 +1067,7 @@ fn copy_menu(app: &mut Tern, rel: &[u8]) {
 	let abs_s = abs.to_string_lossy().into_owned();
 	let items = vec![
 		item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_path"), Icon::Copy, move |app| {
-			copy_text(app, &abs_s, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_path"))
+			copy_text(app, &abs_s, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_path"));
 		}),
 		item(
 			&stencil_i18n::tr!("files_carly.files_phone_acts.copy_relative_path"),
@@ -1081,7 +1081,7 @@ fn copy_menu(app: &mut Tern, rel: &[u8]) {
 			},
 		),
 		item(&stencil_i18n::tr!("files_carly.files_phone_acts.copy_name"), Icon::Copy, move |app| {
-			copy_text(app, &name, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_name"))
+			copy_text(app, &name, &stencil_i18n::tr!("files_carly.files_phone_acts.copied_name"));
 		}),
 	];
 	// The lift stays: this item opens the next menu in its place.

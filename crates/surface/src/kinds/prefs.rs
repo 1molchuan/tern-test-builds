@@ -588,14 +588,7 @@ fn draw_doc<A: 'static>(ui: &mut Ui<A>, pf: &mut Pf, p: Props<'_>, query: &str) 
 			.and_then(|i| pages[i].get("label"))
 			.and_then(Value::as_str)
 			.unwrap_or(page);
-		prefs::page_heading(
-			ui,
-			doc,
-			None,
-			label,
-			p.str("lead").filter(|l| !l.is_empty()),
-			false,
-		);
+		prefs::page_heading(ui, doc, None, label, p.str("lead").filter(|l| !l.is_empty()), false);
 		if sections.iter().all(|s| {
 			s.get("rows")
 				.and_then(Value::as_array)
@@ -1588,6 +1581,30 @@ fn marked<A: 'static>(ui: &mut Ui<A>, parent: NodeId, text: &str, terms: &[Strin
 	}
 }
 
+/// A Title Case label (`Dark Theme`, `Color-Blind Mode`) in sentence case
+/// (`Dark theme`, `Color-blind mode`): every word after the first that is a
+/// capital then lower case letters is lowered; acronyms (`MCP`), camel-case
+/// names (`OpenAI`) and the first word stay. Same length, so search marks
+/// hold.
+fn sentence_case(label: &str) -> String {
+	let mut out = String::with_capacity(label.len());
+	let mut first = true;
+	for (i, word) in label.split_inclusive([' ', '-']).enumerate() {
+		let body = word.trim_end_matches([' ', '-']);
+		let mut chars = body.chars();
+		let titled = chars.next().is_some_and(|c| c.is_ascii_uppercase())
+			&& body.len() > 1
+			&& chars.all(|c| c.is_ascii_lowercase());
+		if i > 0 && !first && titled {
+			out.push_str(&word.to_ascii_lowercase());
+		} else {
+			out.push_str(word);
+		}
+		first = first && body.is_empty();
+	}
+	out
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -1625,28 +1642,4 @@ mod tests {
 		let t = terms("them THEME");
 		assert_eq!(matches("Dark theme · Theme", &t), vec![(5, 10), (14, 19)]);
 	}
-}
-
-/// A Title Case label (`Dark Theme`, `Color-Blind Mode`) in sentence case
-/// (`Dark theme`, `Color-blind mode`): every word after the first that is a
-/// capital then lower case letters is lowered; acronyms (`MCP`), camel-case
-/// names (`OpenAI`) and the first word stay. Same length, so search marks
-/// hold.
-fn sentence_case(label: &str) -> String {
-	let mut out = String::with_capacity(label.len());
-	let mut first = true;
-	for (i, word) in label.split_inclusive([' ', '-']).enumerate() {
-		let body = word.trim_end_matches([' ', '-']);
-		let mut chars = body.chars();
-		let titled = chars.next().is_some_and(|c| c.is_ascii_uppercase())
-			&& body.len() > 1
-			&& chars.all(|c| c.is_ascii_lowercase());
-		if i > 0 && !first && titled {
-			out.push_str(&word.to_ascii_lowercase());
-		} else {
-			out.push_str(word);
-		}
-		first = first && body.is_empty();
-	}
-	out
 }

@@ -20,10 +20,10 @@ mod grid;
 mod model;
 mod thumbs;
 
-use stencil_i18n::tr;
 use std::{cell::Cell, fs, rc::Rc, sync::Arc};
 
 use jiff::Timestamp;
+use stencil_i18n::tr;
 use stencil_kit::{
 	Button, ButtonHandle, Checkbox, CheckboxHandle, ColorWell, ColorWellHandle, FieldHandle,
 	Segmented, SegmentedHandle, TextField,
@@ -144,11 +144,11 @@ impl Clock {
 /// One preset button.
 struct PresetRow {
 	/// The preset's id.
-	id:     String,
+	id:      String,
 	/// The `<button>`.
-	button: NodeId,
+	button:  NodeId,
 	/// Its name and kind captions.
-	name: NodeId,
+	name:    NodeId,
 	caption: NodeId,
 }
 
@@ -170,52 +170,52 @@ impl PresetRow {
 /// The mounted controls the editor updates.
 struct Refs {
 	// Additional chrome retained for locale changes.
-	title: NodeId,
-	presets_heading: NodeId,
-	brush_caption: NodeId,
-	swatch_heading: NodeId,
-	save: ButtonHandle,
-	import: ButtonHandle,
-	clear_all: ButtonHandle,
-	name_cancel: ButtonHandle,
-	clear_part: ButtonHandle,
+	title:               NodeId,
+	presets_heading:     NodeId,
+	brush_caption:       NodeId,
+	swatch_heading:      NodeId,
+	save:                ButtonHandle,
+	import:              ButtonHandle,
+	clear_all:           ButtonHandle,
+	name_cancel:         ButtonHandle,
+	clear_part:          ButtonHandle,
 	brush_color_caption: NodeId,
 	/// The preset buttons' scroller.
-	list:        NodeId,
+	list:                NodeId,
 	/// "Rename".
-	rename:      ButtonHandle,
+	rename:              ButtonHandle,
 	/// "Delete".
-	delete:      ButtonHandle,
+	delete:              ButtonHandle,
 	/// "Export selected".
-	export:      ButtonHandle,
+	export:              ButtonHandle,
 	/// The status line.
-	status:      NodeId,
+	status:              NodeId,
 	/// The inline name form.
-	name_form:   NodeId,
+	name_form:           NodeId,
 	/// Its caption.
-	name_title:  NodeId,
+	name_title:          NodeId,
 	/// Its field.
-	name_field:  FieldHandle,
+	name_field:          FieldHandle,
 	/// Its confirm button.
-	name_ok:     ButtonHandle,
+	name_ok:             ButtonHandle,
 	/// The part picker.
-	part:        SegmentedHandle,
+	part:                SegmentedHandle,
 	/// The coat color wells, in [`ColorSlot::ALL`] order.
-	wells:       Vec<(ColorWellHandle<PatternEditor>, NodeId)>,
+	wells:               Vec<(ColorWellHandle<PatternEditor>, NodeId)>,
 	/// The odd-eye toggle.
-	odd_eye:     CheckboxHandle,
+	odd_eye:             CheckboxHandle,
 	/// The per-eye colors' row.
-	odd_row:     NodeId,
+	odd_row:             NodeId,
 	/// The brush color well.
-	brush_color: ColorWellHandle<PatternEditor>,
+	brush_color:         ColorWellHandle<PatternEditor>,
 	/// The brush size picker.
-	brush:       SegmentedHandle,
+	brush:               SegmentedHandle,
 	/// The erase toggle.
-	erase:       CheckboxHandle,
+	erase:               CheckboxHandle,
 	/// The paint grid.
-	grid:        NodeId,
+	grid:                NodeId,
 	/// The swatch buttons with their colors.
-	swatches:    Vec<(NodeId, &'static str)>,
+	swatches:            Vec<(NodeId, &'static str)>,
 }
 
 /// The pattern editor document.
@@ -331,9 +331,13 @@ impl PatternEditor {
 		refs.rename.set_label(ui, &tr!("editor.button.rename"));
 		refs.delete.set_label(ui, &tr!("editor.button.delete"));
 		refs.export.set_label(ui, &tr!("editor.button.export"));
-		refs.clear_all.set_label(ui, &tr!("editor.button.clear-all"));
+		refs
+			.clear_all
+			.set_label(ui, &tr!("editor.button.clear-all"));
 		refs.name_cancel.set_label(ui, &tr!("editor.dialog.cancel"));
-		refs.clear_part.set_label(ui, &tr!("editor.button.clear-part"));
+		refs
+			.clear_part
+			.set_label(ui, &tr!("editor.button.clear-part"));
 		ui.set_attr(refs.list, "aria-label", tr!("editor.presets.heading").into_owned());
 		ui.set_attr(refs.part.root, "aria-label", tr!("editor.part.label").into_owned());
 		ui.set_attr(refs.brush.root, "aria-label", tr!("editor.brush.size").into_owned());
@@ -399,7 +403,9 @@ impl PatternEditor {
 		set_enabled(&mut self.ui, self.refs.rename.root, custom);
 		set_enabled(&mut self.ui, self.refs.delete.root, custom);
 		set_enabled(&mut self.ui, self.refs.export.root, exportable);
-		self.ui.set_text(self.refs.status, &self.model.status.as_ref().map_or_default(Status::text));
+		self
+			.ui
+			.set_text(self.refs.status, &self.model.status.as_ref().map_or_default(Status::text));
 		set_hidden(&mut self.ui, self.refs.status, self.model.status.is_none());
 		set_hidden(&mut self.ui, self.refs.name_form, self.naming.is_none());
 
@@ -407,17 +413,21 @@ impl PatternEditor {
 		self.refs.part.set_value(&mut self.ui, self.model.part.id());
 		for (slot, (well, _)) in ColorSlot::ALL.iter().zip(&self.refs.wells) {
 			let hex = slot.get(pattern);
-			self
-				.ui
-				.set_attr(well.root(), "title", tr!("editor.color.tooltip", label = slot.label(), hex = &hex));
+			self.ui.set_attr(
+				well.root(),
+				"title",
+				tr!("editor.color.tooltip", label = slot.label(), hex = &hex),
+			);
 			well.set_value(&mut self.ui, Some(hex.to_lowercase()));
 		}
 		self.refs.odd_eye.set_state(&mut self.ui, pattern.odd_eye);
 		set_hidden(&mut self.ui, self.refs.odd_row, !pattern.odd_eye);
 		let brush = &self.model.brush_color;
-		self
-			.ui
-			.set_attr(self.refs.brush_color.root(), "title", tr!("editor.brush.color-value", hex = brush));
+		self.ui.set_attr(
+			self.refs.brush_color.root(),
+			"title",
+			tr!("editor.brush.color-value", hex = brush),
+		);
 		self
 			.refs
 			.brush_color
@@ -578,7 +588,7 @@ impl PatternEditor {
 
 	/// Opens the inline name field for `naming`, filled with `name`.
 	fn open_naming(&mut self, naming: Naming, name: &str) {
-				self.refs.name_field.set_value(&mut self.ui, name);
+		self.refs.name_field.set_value(&mut self.ui, name);
 		self.naming = Some(naming);
 		self.localize_naming();
 		self.render();
@@ -772,7 +782,10 @@ impl PatternEditor {
 			kind: MessageKind::None,
 			title: Some(tr!("editor.title").into_owned()),
 			message,
-			buttons: vec![tr!("editor.dialog.ok").into_owned(), tr!("editor.dialog.cancel").into_owned()],
+			buttons: vec![
+				tr!("editor.dialog.ok").into_owned(),
+				tr!("editor.dialog.cancel").into_owned(),
+			],
 			default: 0,
 			cancel: Some(1),
 			..MessageBox::default()
@@ -1053,7 +1066,10 @@ fn mount(ui: &mut Ui<PatternEditor>) -> Refs {
 	ui.set_attr(erase.root, "id", "ed-erase");
 	let clear_part = button(ui, brushes, "ed-clear-part", "", |app| {
 		let part = app.model.part;
-		app.confirm(tr!("editor.dialog.clear-part", part = part_title(part)), Confirm::ClearPart(part));
+		app.confirm(
+			tr!("editor.dialog.clear-part", part = part_title(part)),
+			Confirm::ClearPart(part),
+		);
 	});
 
 	let scroller = div(ui, main, "ed-grid-wrap");

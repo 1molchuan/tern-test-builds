@@ -573,7 +573,7 @@ fn execute(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
 
 /// The host whose blocks `to` may drive: a script's daemon's, this
 /// machine's for a Lua window context.
-fn host_of_caller(to: &To) -> HostId {
+const fn host_of_caller(to: &To) -> HostId {
 	match to {
 		To::Script(caller) => caller.host(),
 		#[cfg(native)]
@@ -583,7 +583,7 @@ fn host_of_caller(to: &To) -> HostId {
 
 /// Block id `id` as a script of host `host` says it: its daemon's own for
 /// a remote host's ([`tag_ids`]).
-fn said_id(host: HostId, id: u64) -> u64 {
+const fn said_id(host: HostId, id: u64) -> u64 {
 	if host == LOCAL { id } else { hosts::native(id) }
 }
 
@@ -1022,8 +1022,8 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 				.ok_or_else(|| Fail::invalid(tr!("stage.automation.open_corner_is_tl_tr_bl")))?,
 		),
 	};
-	let width = size_field(op, "width")?.unwrap_or(f64::from(DEFAULT_SIZE.w));
-	let height = size_field(op, "height")?.unwrap_or(f64::from(DEFAULT_SIZE.h));
+	let width = size_field(op, "width")?.unwrap_or_else(|| f64::from(DEFAULT_SIZE.w));
+	let height = size_field(op, "height")?.unwrap_or_else(|| f64::from(DEFAULT_SIZE.h));
 	let profile = match op.get("profile") {
 		None => WebProfile::Named(String::from(PROFILE)),
 		Some(Json::Null) => WebProfile::Default,

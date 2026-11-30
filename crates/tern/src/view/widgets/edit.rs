@@ -137,7 +137,9 @@ pub const fn editing(app: &Tern) -> bool {
 	app.widgets.editor.is_some()
 }
 
-/// Opens the editor: the bar opens and outlines itself (shown again if it
+/// Opens the editor.
+///
+/// The bar opens and outlines itself (shown again if it
 /// was put away, [`super::toggle`]), the gallery rises over a scrim, and
 /// keyboard focus goes to its first tile. Not in a window without a bar
 /// ([`super::has_bar`]).

@@ -428,7 +428,7 @@ fn start_dir(app: &Tern) -> String {
 /// Create), where the desktop's footer button names the object too.
 fn spec(app: &Tern, form: &Form) -> Spec {
 	let phone = crate::view::phone::on(app);
-	fn verb<'a>(phone: bool, desktop: &'a str, mobile: &'a str) -> &'a str {
+	const fn verb<'a>(phone: bool, desktop: &'a str, mobile: &'a str) -> &'a str {
 		if phone { mobile } else { desktop }
 	}
 	let base = |icon, title: &str, sub: String, action: &str| Spec {

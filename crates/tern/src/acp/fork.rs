@@ -384,13 +384,16 @@ mod unix {
 			)
 		})?;
 		let ops = loop {
-			let reply = receive(&mut stream, deadline).map_err(|error| match error.kind() {
+			let reply = receive(&mut stream, deadline).map_err(|error| {
 				// A daemon from before the JSON protocol hangs up on the hello.
-				io::ErrorKind::UnexpectedEof => NO_FORK.to_owned(),
-				_ => stencil_i18n::tr!(
-					"cli.acp_fork.tern_didn_t_answer",
-					value_1 = stencil_i18n::Arg::display(&(describe(&error))),
-				),
+				if error.kind() == io::ErrorKind::UnexpectedEof {
+					NO_FORK.to_owned()
+				} else {
+					stencil_i18n::tr!(
+						"cli.acp_fork.tern_didn_t_answer",
+						value_1 = stencil_i18n::Arg::display(&(describe(&error))),
+					)
+				}
 			})?;
 			if let Some(welcome) = reply.get("welcome") {
 				break welcome.get("ops").cloned().unwrap_or_default();
@@ -436,10 +439,10 @@ mod unix {
 					.and_then(|error| error.get(key))
 					.and_then(Value::as_str)
 			};
-			let message = text("message")
-				.or_else(|| text("kind"))
-				.map(std::borrow::Cow::Borrowed)
-				.unwrap_or_else(|| stencil_i18n::tr!("cli.acp_fork.fork_rejected"));
+			let message = text("message").or_else(|| text("kind")).map_or_else(
+				|| stencil_i18n::tr!("cli.acp_fork.fork_rejected"),
+				std::borrow::Cow::Borrowed,
+			);
 			tracing::warn!(block, %message, "fork refused");
 			return Err(message.into_owned());
 		}

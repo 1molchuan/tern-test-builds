@@ -14,7 +14,9 @@ use crate::{
 pub fn time(input: &mut Parser<'_>, positive: bool) -> PResult<f32> {
 	let value = values::time(input)?;
 	if !value.is_finite() || value < 0.0 || (positive && value == 0.0) {
-		return invalid(stencil_i18n::tr!("error.time_must_be_finite_and_nonnegative_positive_where"));
+		return invalid(stencil_i18n::tr!(
+			"error.time_must_be_finite_and_nonnegative_positive_where"
+		));
 	}
 	Ok(value)
 }
@@ -79,7 +81,9 @@ pub fn length(input: &mut Parser<'_>) -> PResult<Length> {
 		}
 		let calc = input.parse_nested_block(|i| values::math_fn(&name, i))?;
 		if calc_dimension(&calc) != Some(true) || !finite_calc(&calc) {
-			return invalid(stencil_i18n::tr!("error.invalid_dimensions_or_nonfinite_length_calculation"));
+			return invalid(stencil_i18n::tr!(
+				"error.invalid_dimensions_or_nonfinite_length_calculation"
+			));
 		}
 		Length::from_calc(calc)
 	} else {
@@ -102,7 +106,9 @@ fn positive_length(input: &mut Parser<'_>, strict: bool) -> PResult<Length> {
 		.split()
 		.is_some_and(|(_, n)| n < 0.0 || (strict && n == 0.0))
 	{
-		return invalid(stencil_i18n::tr!("error.length_must_be_nonnegative_positive_where_required"));
+		return invalid(stencil_i18n::tr!(
+			"error.length_must_be_nonnegative_positive_where_required"
+		));
 	}
 	Ok(length)
 }

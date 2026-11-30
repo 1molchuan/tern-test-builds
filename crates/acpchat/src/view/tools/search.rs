@@ -11,8 +11,8 @@ use tern_sdk::ui::{self, BadgeSpec, Node, Span};
 
 use super::{
 	Card, Clamp, Cx, FileRow, NumLine, display_path, file_href, file_row, input, input_bool,
-	lang_of, line_href, note_text, numbered_code, output_text, plain_title, search_file,
-	stats_text, tool_response,
+	lang_of, line_href, note_text, numbered_code, output_text, plain_title, search_file, stats_text,
+	tool_response,
 };
 use crate::{
 	model::{Tool, ToolStatus},
@@ -78,7 +78,9 @@ pub(super) fn grep(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let mut counts = |matches: Option<u64>, files: usize| {
 		let files = stencil_i18n::tr!("counts.files", count = files);
 		card.meta.push(match matches {
-			Some(m) => format!("{} · {files}", stencil_i18n::tr!("counts.matches", count = m as usize)).into(),
+			Some(m) => {
+				format!("{} · {files}", stencil_i18n::tr!("counts.matches", count = m as usize)).into()
+			},
 			None => files.into(),
 		});
 		card.meta.extend(scope.clone().map(Into::into));
@@ -86,12 +88,18 @@ pub(super) fn grep(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let expanded = cx.fold(&tool.id) == Some(false);
 	match found {
 		Found::Nothing => {
-			card.meta.push(stencil_i18n::tr!("view_tools_search.0_matches").into_owned().into());
+			card.meta.push(
+				stencil_i18n::tr!("view_tools_search.0_matches")
+					.into_owned()
+					.into(),
+			);
 			card.meta.extend(scope.clone().map(Into::into));
 			card.tone = Some("warning");
 			if empty_exit {
 				// The call failed; say why, or `node` shows a failure.
-				card.body.push(note_text(stencil_i18n::tr!("view_tools_search.no_matches")));
+				card
+					.body
+					.push(note_text(stencil_i18n::tr!("view_tools_search.no_matches")));
 			}
 		},
 		Found::Files(files) => {
@@ -104,7 +112,10 @@ pub(super) fn grep(tool: &Tool, cx: &Cx<'_>) -> Card {
 			let rows = rows.iter().map(|(path, n)| {
 				let shown = display_path(Path::new(path), cx.cwd);
 				file_row(&shown, FileRow {
-					chip: Some((n.to_string(), Some(stencil_i18n::tr!("counts.matches", count = *n as usize)))),
+					chip: Some((
+						n.to_string(),
+						Some(stencil_i18n::tr!("counts.matches", count = *n as usize)),
+					)),
 					href: Some(file_href(Path::new(path), cx.cwd)),
 					..FileRow::default()
 				})
@@ -232,7 +243,11 @@ pub(super) fn glob(tool: &Tool, cx: &Cx<'_>) -> Card {
 		return card;
 	}
 	if files.is_empty() {
-		card.meta.push(stencil_i18n::tr!("view_tools_search.0_files").into_owned().into());
+		card.meta.push(
+			stencil_i18n::tr!("view_tools_search.0_files")
+				.into_owned()
+				.into(),
+		);
 		card.meta.extend(scope.map(Into::into));
 		card.tone = Some("warning");
 		return card;
@@ -241,7 +256,9 @@ pub(super) fn glob(tool: &Tool, cx: &Cx<'_>) -> Card {
 		.and_then(|r| r.get("numFiles"))
 		.and_then(Value::as_u64)
 		.map_or(files.len(), |n| n as usize);
-	card.meta.push(stencil_i18n::tr!("counts.files", count = n).into());
+	card
+		.meta
+		.push(stencil_i18n::tr!("counts.files", count = n).into());
 	card.meta.extend(scope.map(Into::into));
 	card.body.push(file_list(&files, cx, !codex));
 	if truncated {
@@ -278,13 +295,19 @@ pub(super) fn find(tool: &Tool, cx: &Cx<'_>) -> Card {
 	}
 	if hits.is_empty() {
 		if tool.status == ToolStatus::Done {
-			card.meta.push(stencil_i18n::tr!("view_tools_search.0_hits").into_owned().into());
+			card.meta.push(
+				stencil_i18n::tr!("view_tools_search.0_hits")
+					.into_owned()
+					.into(),
+			);
 			card.tone = Some("warning");
 		}
 		return card;
 	}
 	card.preview = Some(Clamp::Lines(12));
-	card.meta.push(stencil_i18n::tr!("counts.hits", count = hits.len()).into());
+	card
+		.meta
+		.push(stencil_i18n::tr!("counts.hits", count = hits.len()).into());
 	let expanded = cx.fold(&tool.id) == Some(false);
 	let shown = if expanded {
 		hits.len()

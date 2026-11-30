@@ -223,6 +223,10 @@ enum MainState {
 
 /// Whether a reported turn end can be attributed to the main session,
 /// rather than a child or the main yielding while its children continue.
+#[expect(
+	clippy::fn_params_excessive_bools,
+	reason = "a pure predicate over independent observed flags, tested as a truth table"
+)]
 fn finished(
 	previous: Option<MainState>,
 	current: Option<MainState>,

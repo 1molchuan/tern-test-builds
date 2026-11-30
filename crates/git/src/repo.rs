@@ -423,7 +423,8 @@ pub struct Pending {
 	pub label:  String,
 }
 
-/// Behaviorally relevant kind of an operation in flight, independent of its display label.
+/// Behaviorally relevant kind of an operation in flight, independent of its
+/// display label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PendingKind {
 	/// Staging, unstaging or discarding changes.
@@ -1084,7 +1085,11 @@ impl RepoSession {
 					ai.state = AiState::Failed(error.clone());
 				}
 				if !quiet.failure {
-					notes.push(Level::Error, tr!("repo.operation-failed", operation = op_label(&op)), error);
+					notes.push(
+						Level::Error,
+						tr!("repo.operation-failed", operation = op_label(&op)),
+						error,
+					);
 				}
 			},
 		}
@@ -2278,16 +2283,26 @@ impl RepoSession {
 
 	/// The kind of a pending operation relevant to UI controls, if any.
 	pub fn pending_kind(&self, ticket: u64) -> Option<PendingKind> {
-		self.pending_kinds.iter().find(|(id, _)| *id == ticket).map(|(_, kind)| *kind)
+		self
+			.pending_kinds
+			.iter()
+			.find(|(id, _)| *id == ticket)
+			.map(|(_, kind)| *kind)
 	}
 
 	pub(crate) fn fetch_pending(&self) -> bool {
-		self.pending_kinds.iter().any(|(_, kind)| *kind == PendingKind::Fetch)
+		self
+			.pending_kinds
+			.iter()
+			.any(|(_, kind)| *kind == PendingKind::Fetch)
 	}
 
 	/// Undoes the newest journal record.
 	pub fn undo(&mut self, notes: &mut Notes) {
-		if self.pending_kinds.iter().any(|(_, kind)| *kind == PendingKind::UndoRedo)
+		if self
+			.pending_kinds
+			.iter()
+			.any(|(_, kind)| *kind == PendingKind::UndoRedo)
 		{
 			return;
 		}
@@ -2298,7 +2313,10 @@ impl RepoSession {
 
 	/// Redoes the newest undone record.
 	pub fn redo(&mut self, notes: &mut Notes) {
-		if self.pending_kinds.iter().any(|(_, kind)| *kind == PendingKind::UndoRedo)
+		if self
+			.pending_kinds
+			.iter()
+			.any(|(_, kind)| *kind == PendingKind::UndoRedo)
 		{
 			return;
 		}
@@ -2314,11 +2332,7 @@ impl RepoSession {
 			return;
 		};
 		if open.doc.as_ref().is_some_and(|d| !d.patchable) {
-			notes.push(
-				Level::Info,
-				tr!("repo.lines-whitespace"),
-				tr!("repo.lines-whitespace-detail"),
-			);
+			notes.push(Level::Info, tr!("repo.lines-whitespace"), tr!("repo.lines-whitespace-detail"));
 			return;
 		}
 		let lines = open.line_selection();
@@ -2482,7 +2496,9 @@ pub fn op_label(op: &Op) -> String {
 		Op::RenameBranch { from, .. } => tr!("op.rename-branch", from = from),
 		Op::DeleteBranches(b) if b.len() == 1 => tr!("op.delete-branch", name = &b[0]),
 		Op::DeleteBranches(b) => tr!("op.delete-branches", count = b.len()),
-		Op::DeleteRemoteBranch { remote, name } => tr!("op.delete-remote-branch", remote = remote, name = name),
+		Op::DeleteRemoteBranch { remote, name } => {
+			tr!("op.delete-remote-branch", remote = remote, name = name)
+		},
 		Op::FastForward(b) => tr!("op.fast-forward", target = b),
 		Op::FastForwardTo { target, .. } => tr!("op.fast-forward-to", target = target),
 		Op::Merge(b) => tr!("op.merge", target = b),

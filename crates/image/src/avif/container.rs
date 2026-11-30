@@ -576,7 +576,9 @@ impl<'a> Meta<'a> {
 		for RawLocation { id, method, extents } in raw {
 			let source = match method {
 				0 => file,
-				1 => idat.ok_or_else(|| malformed(stencil_i18n::tr!("error.an_avif_item_lies_in_a_missing_idat")))?,
+				1 => idat.ok_or_else(|| {
+					malformed(stencil_i18n::tr!("error.an_avif_item_lies_in_a_missing_idat"))
+				})?,
 				_ => {
 					tracing::debug!(id, method, "AVIF: unsupported item construction method");
 					continue;
@@ -624,7 +626,12 @@ impl<'a> Meta<'a> {
 			.ok()
 			.and_then(|at| self.locations.get(at))
 			.map(|(_, location)| location.clone())
-			.ok_or_else(|| malformed(stencil_i18n::tr!("error.avif_item_has_no_data_location", id = id.to_string())))
+			.ok_or_else(|| {
+				malformed(stencil_i18n::tr!(
+					"error.avif_item_has_no_data_location",
+					id = id.to_string()
+				))
+			})
 	}
 
 	/// The first of item `id`'s properties `pick` accepts.
@@ -772,20 +779,30 @@ impl<'a> Meta<'a> {
 				};
 				let ids: Vec<u32> = self.referenced(*b"dimg", id).collect();
 				if ids.len() != (rows * columns) as usize {
-					return Err(malformed(stencil_i18n::tr!("error.the_avif_grid_s_tiles_do_not_match")));
+					return Err(malformed(stencil_i18n::tr!(
+						"error.the_avif_grid_s_tiles_do_not_match"
+					)));
 				}
 				let mut tiles = Vec::with_capacity(ids.len());
 				for &tile in &ids {
 					if self.kind(tile) != Some(*b"av01") {
-						return Err(malformed(stencil_i18n::tr!("error.an_avif_grid_tile_is_not_an_av1")));
+						return Err(malformed(stencil_i18n::tr!(
+							"error.an_avif_grid_tile_is_not_an_av1"
+						)));
 					}
 					tiles.push(self.location(tile)?);
 				}
 				let first = ids.first().copied().unwrap_or(id);
 				Ok((Coded::Grid(Grid { rows, columns, width, height, tiles }), first))
 			},
-			Some(kind) => Err(malformed(stencil_i18n::tr!("error.the_avif_image_item_is_of_unsupported_type", detail = String::from_utf8_lossy(kind).to_string()))),
-			None => Err(malformed(stencil_i18n::tr!("error.avif_item_is_not_declared", id = id.to_string()))),
+			Some(kind) => Err(malformed(stencil_i18n::tr!(
+				"error.the_avif_image_item_is_of_unsupported_type",
+				detail = String::from_utf8_lossy(kind).to_string()
+			))),
+			None => Err(malformed(stencil_i18n::tr!(
+				"error.avif_item_is_not_declared",
+				id = id.to_string()
+			))),
 		}
 	}
 }
@@ -863,9 +880,9 @@ fn locations(body: &[u8]) -> Result<Vec<RawLocation>, Error> {
 			bytes.sized(index_size)?;
 			let offset = bytes.sized(offset_size)?;
 			let length = bytes.sized(length_size)?;
-			let offset = base
-				.checked_add(offset)
-				.ok_or_else(|| malformed(stencil_i18n::tr!("error.avif_item_data_lies_outside_the_file")))?;
+			let offset = base.checked_add(offset).ok_or_else(|| {
+				malformed(stencil_i18n::tr!("error.avif_item_data_lies_outside_the_file"))
+			})?;
 			extents.push((offset, length));
 		}
 		if reference == 0 {

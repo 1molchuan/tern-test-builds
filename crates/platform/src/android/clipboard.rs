@@ -336,21 +336,20 @@ fn picture_type(
 			&[JValue::Object(&uri)],
 		)?
 		.l()?;
-	let kind = match string(env, kind)? {
-		Some(kind) => Some(kind),
-		None => {
-			let description = env
-				.call_method(
-					clip,
-					jni_str!("getDescription"),
-					jni_sig!("()Landroid/content/ClipDescription;"),
-					&[],
-				)?
-				.l()?;
-			description_types(env, &description)?
-				.into_iter()
-				.find(|kind| kind.starts_with("image/"))
-		},
+	let kind = if let Some(kind) = string(env, kind)? {
+		Some(kind)
+	} else {
+		let description = env
+			.call_method(
+				clip,
+				jni_str!("getDescription"),
+				jni_sig!("()Landroid/content/ClipDescription;"),
+				&[],
+			)?
+			.l()?;
+		description_types(env, &description)?
+			.into_iter()
+			.find(|kind| kind.starts_with("image/"))
 	};
 	Ok(kind.filter(|kind| kind.starts_with("image/")))
 }
@@ -385,7 +384,7 @@ fn clip_picture(env: &mut Env<'_>, activity: &JObject<'_>, clip: &JObject<'_>) -
 }
 
 /// A nullable Java `byte[]` as bytes.
-fn byte_array(env: &mut Env<'_>, array: JObject<'_>) -> Result<Option<Vec<u8>>> {
+fn byte_array(env: &Env<'_>, array: JObject<'_>) -> Result<Option<Vec<u8>>> {
 	if array.is_null() {
 		return Ok(None);
 	}
@@ -480,7 +479,7 @@ fn decode(bytes: &[u8]) -> Option<Image> {
 }
 
 /// Converts a nullable Java String using JNI's modified-UTF-8 decoder.
-fn string(env: &mut Env<'_>, value: JObject<'_>) -> Result<Option<String>> {
+fn string(env: &Env<'_>, value: JObject<'_>) -> Result<Option<String>> {
 	if value.is_null() {
 		return Ok(None);
 	}

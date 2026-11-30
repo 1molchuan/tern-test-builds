@@ -355,7 +355,7 @@ impl View {
 
 	/// One bulk group, with room for other panes and control even at a
 	/// relay whose ordinary-sized pieces haven't finished writing.
-	fn has_bulk(&self, relay: u64) -> bool {
+	const fn has_bulk(&self, relay: u64) -> bool {
 		self.bulk.is_none()
 			&& self.in_flight.saturating_add(relay) <= RELAY_PANE_LIMIT - PANE_RESUME_CREDIT
 	}

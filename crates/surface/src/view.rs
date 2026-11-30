@@ -595,8 +595,10 @@ impl Chat {
 }
 
 /// How wide a chat's column runs in the styles it sizes ([`Env::chat_width`],
-/// [`Chat::sized`]): the transcript keeps to it and the composer to a narrower
-/// box, both centered in the pane. Each style's sheet sets the widths.
+/// [`Chat::sized`]).
+///
+/// The transcript keeps to it and the composer to a narrower box, both
+/// centered in the pane. Each style's sheet sets the widths.
 #[derive(
 	Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
 )]
@@ -1227,52 +1229,52 @@ impl LocalState {
 /// The view's record of one drawn node.
 pub struct Mounted {
 	/// Its kind when drawn.
-	pub kind:         Kind,
+	pub kind:          Kind,
 	/// Its element's tag ([`kinds::tag`]): another one remounts the node.
-	pub tag:          Tag,
+	pub tag:           Tag,
 	/// How it draws its children ([`kinds::children`]): another way remounts
 	/// the node.
-	pub children:     Children,
+	pub children:      Children,
 	/// The node's element.
-	pub el:           NodeId,
+	pub el:            NodeId,
 	/// Where container kinds put their children (default: `el`).
-	pub slot:         Option<NodeId>,
+	pub slot:          Option<NodeId>,
 	/// The `version` drawn.
-	pub version:      u64,
+	pub version:       u64,
 	/// The `subtree` stamp drawn.
-	pub subtree:      u64,
+	pub subtree:       u64,
 	/// Children drawn, in order.
-	pub kids:         Vec<String>,
+	pub kids:          Vec<String>,
 	/// When the kind's fit runs (see [`FitWhen`]); `None`: never.
-	pub fit:          Option<FitWhen>,
+	pub fit:           Option<FitWhen>,
 	/// Editors: the caret element (IME placement, `{caret}` anchors).
-	pub caret:        Option<NodeId>,
+	pub caret:         Option<NodeId>,
 	/// Its element's box size when a fit pass last took it
 	/// ([`FitWhen::box_size`]).
-	size:             Size,
+	size:              Size,
 	/// The visible interval a scroll-dependent fitter last fitted to, else
 	/// last read by a fit pass ([`stencil_ui::Document::visible_part`]).
-	sight:            Option<[f32; 2]>,
+	sight:             Option<[f32; 2]>,
 	/// Its [`FitWhen::items`] container's items revision when a fit pass
 	/// last took it.
-	items:            Option<ItemsRevision>,
+	items:             Option<ItemsRevision>,
 	/// Subtree layout revision consumed by the last completed fit.
-	layout:           u64,
+	layout:            u64,
 	/// Dock and layer layout revisions consumed by the last completed fit
 	/// ([`FitWhen::regions`]).
-	region_rev:       [u64; 2],
+	region_rev:        [u64; 2],
 	/// Whether the pointer handlers of `actions` are attached.
-	handlers:         bool,
+	handlers:          bool,
 	/// Whether the pointer handlers of a `drag` container are attached
 	/// ([`crate::drag`]).
-	pub(crate) drags: bool,
+	pub(crate) drags:  bool,
 	/// Whether the pointer handlers of `actions.swipe` are attached
 	/// ([`crate::swipe`]).
 	pub(crate) swipes: bool,
 	/// The [`Walk::pass`] that last drew it.
-	drawn:            u64,
+	drawn:             u64,
 	/// Kind-specific state.
-	pub state:        Option<Box<dyn Any>>,
+	pub state:         Option<Box<dyn Any>>,
 }
 
 impl Mounted {

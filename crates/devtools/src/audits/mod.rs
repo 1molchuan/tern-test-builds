@@ -183,16 +183,8 @@ fn run(
 	let mut acc = Audits::default();
 	let controls = doc_controls(doc, &els);
 	for (problem, title, hint) in [
-		(
-			Problem::Unnamed,
-			&tr!("audits.accessible_name"),
-			&tr!("audits.accessible_name_hint"),
-		),
-		(
-			Problem::Untitled,
-			&tr!("audits.tooltip"),
-			&tr!("audits.tooltip_hint"),
-		),
+		(Problem::Unnamed, &tr!("audits.accessible_name"), &tr!("audits.accessible_name_hint")),
+		(Problem::Untitled, &tr!("audits.tooltip"), &tr!("audits.tooltip_hint")),
 	] {
 		let failing: Vec<Target> = found
 			.iter()
@@ -202,12 +194,7 @@ fn run(
 		acc.ratio(title, hint, controls.max(failing.len()), failing);
 	}
 	let (texts, low) = contrast(doc, &els);
-	acc.ratio(
-		&tr!("audits.contrast"),
-		&tr!("audits.contrast_hint"),
-		texts,
-		low,
-	);
+	acc.ratio(&tr!("audits.contrast"), &tr!("audits.contrast_hint"), texts, low);
 
 	let mut perf = Audits::default();
 	perf.limit(
@@ -247,12 +234,9 @@ fn run(
 		busy,
 	);
 	let (subtrees, nodes) = detached(doc);
-	perf.limit(
-		&tr!("audits.detached"),
-		&tr!("audits.detached_hint"),
-		subtrees > 0,
-		vec![Target::Note(tr!("audits.detached_counts", subtrees = subtrees, nodes = nodes))],
-	);
+	perf.limit(&tr!("audits.detached"), &tr!("audits.detached_hint"), subtrees > 0, vec![
+		Target::Note(tr!("audits.detached_counts", subtrees = subtrees, nodes = nodes)),
+	]);
 
 	let mut best = Audits::default();
 	let inline: Vec<Target> = els
@@ -260,12 +244,7 @@ fn run(
 		.filter(|n| doc.node(**n).inline.as_ref().is_some_and(|s| !s.is_empty()))
 		.map(|n| element(doc, *n, String::new()))
 		.collect();
-	best.ratio(
-		&tr!("audits.inline_styles"),
-		&tr!("audits.inline_styles_hint"),
-		els.len(),
-		inline,
-	);
+	best.ratio(&tr!("audits.inline_styles"), &tr!("audits.inline_styles_hint"), els.len(), inline);
 	let sheets = author_sheets(doc);
 	let mut decls = 0;
 	let mut important = Vec::new();
@@ -303,18 +282,8 @@ fn run(
 			}
 		}
 	}
-	best.ratio(
-		&tr!("audits.important"),
-		&tr!("audits.important_hint"),
-		decls,
-		important,
-	);
-	best.ratio(
-		&tr!("audits.unused_css"),
-		&tr!("audits.unused_css_hint"),
-		rules,
-		unused,
-	);
+	best.ratio(&tr!("audits.important"), &tr!("audits.important_hint"), decls, important);
+	best.ratio(&tr!("audits.unused_css"), &tr!("audits.unused_css_hint"), rules, unused);
 	let categories = vec![
 		acc.category(tr!("audits.accessibility")),
 		perf.category(tr!("audits.performance")),
@@ -531,7 +500,11 @@ fn contrast(doc: &Document, els: &[NodeId]) -> (usize, Vec<Target>) {
 		let large = size >= 24.0 || (bold && size >= 18.66);
 		let need = if large { 3.0 } else { 4.5 };
 		if ratio < need {
-			low.push(element(doc, el, tr!("audits.contrast_ratio", ratio = format!("{ratio:.2}"), minimum = need.to_string())));
+			low.push(element(
+				doc,
+				el,
+				tr!("audits.contrast_ratio", ratio = format!("{ratio:.2}"), minimum = need.to_string()),
+			));
 		}
 	}
 	(checked, low)

@@ -8,10 +8,10 @@
 
 use std::borrow::Cow;
 
-use stencil_i18n::tr;
 use jiff::Timestamp;
 use prost::Message as _;
 use serde::{Deserialize, Deserializer, Serialize};
+use stencil_i18n::tr;
 
 use crate::{
 	assets::{self, pb},
@@ -46,7 +46,9 @@ pub struct PatternPreset {
 impl PatternPreset {
 	/// The UI name, distinct from the canonical name used in exports.
 	pub fn display_name(&self) -> Cow<'_, str> {
-		if self.built_in && let Some(name) = Self::built_in_name(&self.id) {
+		if self.built_in
+			&& let Some(name) = Self::built_in_name(&self.id)
+		{
 			return name;
 		}
 		Cow::Borrowed(&self.name)

@@ -503,6 +503,14 @@ fn names_folder(entries: &[Entry], path: &str, target: &str) -> bool {
 }
 
 /// Gives `path` the permission bits of `mode` (Unix; elsewhere nothing).
+#[cfg_attr(
+	not(unix),
+	expect(
+		clippy::missing_const_for_fn,
+		clippy::unnecessary_wraps,
+		reason = "only Unix sets permission bits and can fail"
+	)
+)]
 fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
 	#[cfg(unix)]
 	{

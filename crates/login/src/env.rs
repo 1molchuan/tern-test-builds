@@ -660,11 +660,12 @@ fn env_program(shell: &str, usr_bin_env: bool) -> &'static str {
 	}
 }
 
-/// The environment a program running as `program` with `args` starts from:
-/// the user's as the registry has it now ([`user_env`]), not this process's,
-/// which a daemon keeps from whenever it started, with the [`App::kept`]
-/// variables of this process. `None` inherits this process's, when the
-/// user's cannot be read.
+/// The environment a program running as `program` with `args` starts from.
+///
+/// That is, the user's as the registry has it now ([`user_env`]), not this
+/// process's, which a daemon keeps from whenever it started, with the
+/// [`App::kept`] variables of this process. `None` inherits this process's,
+/// when the user's cannot be read.
 #[cfg(windows)]
 pub fn pane(_program: &str, _args: &[&str]) -> Option<Cow<'static, [(String, String)]>> {
 	let mut env = user_env()
@@ -1253,7 +1254,7 @@ mod tests {
 		// A link to this very executable runs it: the PATH stays as it is.
 		let link = env(Some(format!("{linked}:{DEFAULT_PATH}")));
 		assert_eq!(path_leading(&link, &own), link);
-		assert_eq!(path_of(&path_leading(&env(None), &own)), Some(dir.clone()));
+		assert_eq!(path_of(&path_leading(&env(None), &own)), Some(dir));
 		assert_eq!(own_bin_of(Path::new("/a:b/app")).map(|own| own.dir), None);
 		std::fs::remove_dir_all(&root).unwrap();
 	}

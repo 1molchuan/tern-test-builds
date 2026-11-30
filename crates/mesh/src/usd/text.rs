@@ -33,7 +33,11 @@ pub fn parse(src: &[u8], partial: bool, names: &mut Names) -> Result<Parsed, Err
 				tracing::debug!(line, what = fail.what, "usda syntax error; keeping what was read");
 				Ok(Parsed { layer: parser.layer, damaged: true })
 			} else {
-				Err(Error::Malformed(stencil_i18n::tr!("error.usda_on_line", detail = expectation(fail.what), line = line)))
+				Err(Error::Malformed(stencil_i18n::tr!(
+					"error.usda_on_line",
+					detail = expectation(fail.what),
+					line = line
+				)))
 			}
 		},
 	}

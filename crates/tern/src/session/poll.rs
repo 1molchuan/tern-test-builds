@@ -366,7 +366,7 @@ impl Session {
 						term.respond(|s| s.permit_transfer(&request.id, false));
 					},
 					ShellEvent::Other(Event::MediaNamed(named)) => {
-						self.out.named_media.push((pane.id, named))
+						self.out.named_media.push((pane.id, named));
 					},
 					ShellEvent::CloseNotification(_)
 					| ShellEvent::SurfaceChanged(_)

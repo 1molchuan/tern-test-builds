@@ -362,10 +362,12 @@ unsafe extern "C-unwind" fn fonts_changed(
 	INSTALLED.fetch_add(1, Ordering::Relaxed);
 }
 
-/// Registers the font files directly in `dir` (`.ttf`, `.otf`, `.ttc`) for
-/// this process, so family lookups find them, and counts the change in
-/// [`installed_generation`]. Files already registered are skipped, and a
-/// missing folder registers nothing; returns how many files registered.
+/// Registers the font files directly in `dir` (`.ttf`, `.otf`, `.ttc`).
+///
+/// They are registered for this process, so family lookups find them; it counts
+/// the change in [`installed_generation`]. Files already registered are
+/// skipped, and a missing folder registers nothing; returns how many files
+/// registered.
 pub fn register_font_folder(dir: &Path) -> usize {
 	let entries = match std::fs::read_dir(dir) {
 		Ok(entries) => entries,

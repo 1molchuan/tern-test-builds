@@ -13,14 +13,14 @@
 use crate::css::TimingFunction;
 
 /// Chrome's duration unit: durations are counted in 60 Hz frames.
-pub(crate) const FRAMES_PER_SECOND: f64 = 60.0;
+pub const FRAMES_PER_SECOND: f64 = 60.0;
 /// Longest glide (ms).
-pub(crate) const MAX_MS: f64 = 1500.0;
+pub const MAX_MS: f64 = 1500.0;
 /// Chrome's desktop programmatic-scroll Bézier (Android uses `ease-in-out`).
-pub(crate) const EASE: TimingFunction = TimingFunction::CubicBezier(0.4, 0.0, 0.0, 1.0);
+pub const EASE: TimingFunction = TimingFunction::CubicBezier(0.4, 0.0, 0.0, 1.0);
 
 /// How long a smooth scroll over `distance` (px, either sign) takes (ms).
-pub(crate) fn duration(distance: f64) -> f64 {
+pub fn duration(distance: f64) -> f64 {
 	(distance.abs().sqrt() * 1000.0 / FRAMES_PER_SECOND).min(MAX_MS)
 }
 

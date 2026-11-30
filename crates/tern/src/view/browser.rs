@@ -431,6 +431,10 @@ pub fn open(app: &mut Tern, url: &str) {
 /// iOS, Android, macOS before 14), which load them from here as before.
 ///
 /// [`Session::page_route`]: crate::session::Session::page_route
+#[cfg_attr(
+	wasm,
+	expect(clippy::missing_const_for_fn, reason = "native routes through webview proxies")
+)]
 pub(super) fn route(session: &crate::session::Session, id: u64) -> Option<(String, WebProxy)> {
 	#[cfg(wasm)]
 	{

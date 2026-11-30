@@ -82,7 +82,9 @@ impl ProbeError {
 		match self {
 			Self::Reported(message) => Cow::Borrowed(message),
 			Self::TimedOut => stencil_i18n::tr!("git.probe_timed_out"),
-			Self::Exited(status) => stencil_i18n::tr!("git.exited", status = status.to_string()).into(),
+			Self::Exited(status) => {
+				stencil_i18n::tr!("git.exited", status = status.to_string()).into()
+			},
 		}
 	}
 }
@@ -120,9 +122,8 @@ fn resolved() -> Cow<'static, ProbeResolution> {
 	}
 	let search = SearchPath::read();
 	let cwd = std::env::current_dir().ok();
-	let found = probe_candidates(&search.lists(), cwd.as_deref(), |path| {
-		probe_within(path, PROBE_TIMEOUT)
-	});
+	let found =
+		probe_candidates(&search.lists(), cwd.as_deref(), |path| probe_within(path, PROBE_TIMEOUT));
 	match &found {
 		Ok(path) => tracing::debug!(git = %path.display(), "git resolved"),
 		Err(failures) => tracing::warn!(?failures, "no git runs"),
@@ -277,7 +278,9 @@ fn probe_within(path: &Path, timeout: Duration) -> Result<(), ProbeError> {
 		.stdout(Stdio::piped())
 		.stderr(Stdio::piped());
 	stencil_sys::console::windowless(&mut command);
-	let mut child = command.spawn().map_err(|e| ProbeError::Reported(e.to_string()))?;
+	let mut child = command
+		.spawn()
+		.map_err(|e| ProbeError::Reported(e.to_string()))?;
 	let deadline = Instant::now() + timeout;
 	let (stdout, stderr) = (Drain::spawn(child.stdout.take()), Drain::spawn(child.stderr.take()));
 	let mut status = None;

@@ -23,8 +23,10 @@ use bytes::Bytes;
 use flume::Sender;
 use noq::{RecvStream, SendStream};
 use parking_lot::Mutex;
+#[cfg(desktop)]
+use stencil_net::PathKind;
 use stencil_net::{
-	Conn, Interfaces, Network, NodeId, PathKind,
+	Conn, Interfaces, Network, NodeId,
 	frame::{read_frame, read_stream_header, write_frame},
 	live::{self, Liveness, Watchdog},
 	pins::KnownHosts,
@@ -38,11 +40,13 @@ use stencil_net::{
 use stencil_sshkey::PrivateKey;
 use tokio::{sync::mpsc, time::Instant};
 
+#[cfg(desktop)]
+use super::proto::Build;
 use super::{
 	HostSpec, addresses,
 	pages::{PageProxy, Tunnels},
 	profile,
-	proto::{self, Build, ClientMsg, ServerMsg},
+	proto::{self, ClientMsg, ServerMsg},
 	relay,
 	service::Service,
 	spec,
@@ -567,11 +571,13 @@ fn device_key() -> Option<PrivateKey> {
 ///
 /// # Errors
 /// See [`ConnectError`].
+#[cfg(desktop)]
 pub(super) fn probe(spec: &HostSpec, options: &Options) -> Result<Identity, ConnectError> {
 	probe_with(spec, options, None).map(|(identity, _)| identity)
 }
 
 /// What [`probe_with`] saw of its connection's path after the login.
+#[cfg(desktop)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PathSeen {
 	/// The path carrying the connection when the login succeeded.
@@ -584,6 +590,7 @@ pub(super) struct PathSeen {
 /// [`probe`], then, with `watch`, waits up to it for the connection to be
 /// on a direct path (a host reached through the relay advertises its
 /// addresses only after the login), and says what it saw.
+#[cfg(desktop)]
 pub(super) fn probe_with(
 	spec: &HostSpec,
 	options: &Options,
@@ -613,6 +620,7 @@ pub(super) fn probe_with(
 }
 
 /// Waits up to `within` for `conn` to be on a direct path.
+#[cfg(desktop)]
 async fn direct_within(conn: &Conn, within: Duration) -> PathSeen {
 	let at_login = conn.path();
 	if at_login == PathKind::Direct {
@@ -634,6 +642,7 @@ async fn direct_within(conn: &Conn, within: Duration) -> PathSeen {
 
 /// Logs in to `spec`'s service asking to update it, and runs `then` on the
 /// login (on the link's runtime) before hanging up.
+#[cfg(desktop)]
 fn update_login<T>(
 	spec: &HostSpec,
 	options: &Options,
@@ -664,6 +673,7 @@ fn update_login<T>(
 ///
 /// # Errors
 /// What connecting failed with, for people.
+#[cfg(desktop)]
 pub(super) fn service_of(spec: &HostSpec, options: &Options) -> Result<Service, String> {
 	update_login(spec, options, async |login: &mut Login| {
 		Ok(login.service.clone().unwrap_or_default())
@@ -681,6 +691,7 @@ pub(super) fn service_of(spec: &HostSpec, options: &Options) -> Result<Service, 
 /// # Errors
 /// Connecting failed, the service takes no updates over the link (saying
 /// what to do instead), or it could not install the build (its words).
+#[cfg(desktop)]
 pub(super) fn update_service(
 	spec: &HostSpec,
 	options: &Options,
@@ -1266,6 +1277,7 @@ struct Login {
 	/// Its receiving half.
 	recv:     RecvStream,
 	/// The identity chain the host verified.
+	#[cfg_attr(not(desktop), expect(dead_code, reason = "only the desktop probes read it"))]
 	identity: Identity,
 	/// What the service said it is (`None`: a build before updates over
 	/// the link).

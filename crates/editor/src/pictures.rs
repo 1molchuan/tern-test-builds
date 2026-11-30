@@ -48,7 +48,7 @@ enum Decoded {
 }
 
 /// The pictures of one view (see the module docs).
-pub(crate) struct Pictures {
+pub struct Pictures {
 	/// Images by source as written.
 	by_src:   HashMap<String, Asset>,
 	/// Sources to ask the host for.

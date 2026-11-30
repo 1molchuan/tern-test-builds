@@ -100,7 +100,10 @@ pub fn start(directives: Option<&str>) -> Result<PathBuf, String> {
 		.map_err(|e| format!("{directives:?}: {e}"))?;
 	let mut open = OPEN.lock();
 	if let Some(open) = open.as_ref() {
-		return Err(stencil_i18n::tr!("profile.already_recording", path = open.path.display().to_string()));
+		return Err(stencil_i18n::tr!(
+			"profile.already_recording",
+			path = open.path.display().to_string()
+		));
 	}
 	let finishing = || stencil_i18n::tr!("profile.finishing").into_owned();
 	let mut capture = CAPTURE.try_lock().ok_or_else(finishing)?;

@@ -64,20 +64,28 @@ const PYTEST_DECLINE: &[&str] = &[
 pub const FAMILY: Family = Family {
 	title_key: "families.python_and_go",
 	lenses: &[
-		Builtin { id: "py.test", name_key: "builtins.py_test_name", commands_key: "builtins.py_test_commands" },
 		Builtin {
-			id:       "py.lint",
+			id:           "py.test",
+			name_key:     "builtins.py_test_name",
+			commands_key: "builtins.py_test_commands",
+		},
+		Builtin {
+			id:           "py.lint",
 			name_key:     "builtins.py_lint_name",
 			commands_key: "builtins.py_lint_commands",
 		},
 		Builtin {
-			id:       "py.pkg",
+			id:           "py.pkg",
 			name_key:     "builtins.py_pkg_name",
 			commands_key: "builtins.py_pkg_commands",
 		},
-		Builtin { id: "go.test", name_key: "builtins.go_test_name", commands_key: "builtins.go_test_commands" },
 		Builtin {
-			id:       "go.build",
+			id:           "go.test",
+			name_key:     "builtins.go_test_name",
+			commands_key: "builtins.go_test_commands",
+		},
+		Builtin {
+			id:           "go.build",
 			name_key:     "builtins.go_build_name",
 			commands_key: "builtins.go_build_commands",
 		},
@@ -526,7 +534,10 @@ fn failure_card(
 
 /// Per-file pass/fail/skip counts.
 fn files_table(files: &[FileRow], base: Option<&Path>) -> Node {
-	let num = |id: &'static str, head: std::borrow::Cow<'static, str>| Col { align: Align::End, ..Col::new(id, head) };
+	let num = |id: &'static str, head: std::borrow::Cow<'static, str>| Col {
+		align: Align::End,
+		..Col::new(id, head)
+	};
 	let cols = vec![
 		Col { grow: 1.0, ..Col::new("file", stencil_i18n::tr!("py_go.file")) },
 		num("passed", stencil_i18n::tr!("py_go.passed")),
@@ -672,8 +683,10 @@ fn pip_freeze(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<
 		return None;
 	}
 	let len = rows.len();
-	let cols =
-		vec![Col::new("package", stencil_i18n::tr!("py_go.package")), Col { grow: 1.0, ..Col::new("version", stencil_i18n::tr!("py_go.version")) }];
+	let cols = vec![Col::new("package", stencil_i18n::tr!("py_go.package")), Col {
+		grow: 1.0,
+		..Col::new("version", stencil_i18n::tr!("py_go.version"))
+	}];
 	Some(with_overflow(build::table(cols, rows.into_iter().take(MAX_ROWS).collect()), len))
 }
 
@@ -705,7 +718,9 @@ fn pip_show(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<Nod
 			r.iter()
 				.map(|(k, v, more)| {
 					let value = match k.as_str() {
-						_ if *more > 0 => vec![span(stencil_i18n::tr!("py_go.entries", more = *more), "muted")],
+						_ if *more > 0 => {
+							vec![span(stencil_i18n::tr!("py_go.entries", more = *more), "muted")]
+						},
 						_ if v.is_empty() => vec![span("—", "muted")],
 						"Location" | "Editable project location" => vec![build::path(v.clone(), cwd)],
 						"Home-page" if v.contains("://") => vec![build::link(v.clone(), v.clone(), "")],

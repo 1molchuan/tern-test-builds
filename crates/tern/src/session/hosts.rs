@@ -41,7 +41,7 @@ use stencil_plugins::{
 	lens::{Lenses, Rules},
 	widget::HostWidget,
 };
-#[cfg(native)]
+#[cfg(desktop)]
 use stencil_thread::Wake;
 use web_time::Instant;
 
@@ -1901,6 +1901,10 @@ impl Session {
 		let spawned =
 			stencil_thread::Builder::new("tern-connect", stencil_thread::Qos::User).spawn(move || {
 				let _span = tracing::debug_span!("remote_handshake", host = id).entered();
+				#[cfg_attr(
+					not(hosts),
+					expect(unused_mut, reason = "only hosts resume a cloud machine")
+				)]
 				let mut result = remote::connect_with(&spec, &options);
 				#[cfg(hosts)]
 				if matches!(&result, Err(ConnectError::Unreachable(_))) {

@@ -117,9 +117,11 @@ impl Quality {
 	/// session).
 	pub const JPEG_DEFAULT: u8 = 80;
 	/// Every tile lossless, no cap.
-	pub const LOSSLESS: Self = Self { codec: Codec::Lossless, jpeg: Self::JPEG_DEFAULT, bitrate: None };
+	pub const LOSSLESS: Self =
+		Self { codec: Codec::Lossless, jpeg: Self::JPEG_DEFAULT, bitrate: None };
 	/// Photographic tiles as JPEG at the default quality, no cap.
-	pub const LOSSY: Self = Self { codec: Codec::Jpeg, jpeg: Self::JPEG_DEFAULT, bitrate: None };
+	pub const LOSSY: Self =
+		Self { codec: Codec::Jpeg, jpeg: Self::JPEG_DEFAULT, bitrate: None };
 
 	/// Whether frames encoded under `self` look different under `other`
 	/// (the codec or the JPEG quality changed; a cap alone changes when
@@ -778,11 +780,7 @@ mod tests {
 				session: None,
 			}),
 			Request::Open(Open {
-				quality: Quality {
-					codec:   Codec::Jpeg,
-					jpeg:    35,
-					bitrate: NonZeroU32::new(2_500),
-				},
+				quality: Quality { codec: Codec::Jpeg, jpeg: 35, bitrate: NonZeroU32::new(2_500) },
 				..Open::default()
 			}),
 			Request::Open(Open {
@@ -819,7 +817,11 @@ mod tests {
 			Request::Release,
 			Request::Close,
 			Request::Quality(Quality::LOSSLESS),
-			Request::Quality(Quality { codec: Codec::Jpeg, jpeg: 100, bitrate: NonZeroU32::new(1) }),
+			Request::Quality(Quality {
+				codec:   Codec::Jpeg,
+				jpeg:    100,
+				bitrate: NonZeroU32::new(1),
+			}),
 		]
 	}
 
@@ -942,7 +944,9 @@ mod tests {
 		let open = Open { quality: Quality { jpeg: 40, ..Quality::LOSSY }, ..Open::default() };
 		let pb = pb::Request::decode(&encoded(&Request::Open(open), Request::encode)[..])
 			.expect("protobuf");
-		let Some(request::Kind::Open(m)) = pb.kind else { panic!("an open") };
+		let Some(request::Kind::Open(m)) = pb.kind else {
+			panic!("an open")
+		};
 		assert!(m.lossy);
 		// A JPEG quality of 0 is the default; past 100 is broken.
 		let quality = |jpeg_quality| {
@@ -967,7 +971,11 @@ mod tests {
 		};
 		assert_eq!(
 			Event::decode(&host.encode_to_vec()),
-			Ok(Event::Host { os: Os::Linux, displays: vec![display()], codecs: vec![Codec::Jpeg] })
+			Ok(Event::Host {
+				os:       Os::Linux,
+				displays: vec![display()],
+				codecs:   vec![Codec::Jpeg],
+			})
 		);
 	}
 
@@ -1021,7 +1029,11 @@ mod tests {
 		assert_eq!(Event::decode(&newer), Err(DecodeError::Unknown));
 		// Enum values past the schema.
 		let os = pb::Event {
-			kind: Some(event::Kind::Host(event::Host { os: 77, displays: vec![], codecs: vec![] })),
+			kind: Some(event::Kind::Host(event::Host {
+				os:       77,
+				displays: vec![],
+				codecs:   vec![],
+			})),
 		};
 		assert_eq!(Event::decode(&os.encode_to_vec()), Err(DecodeError::Unknown));
 		let failed = pb::Event {
@@ -1036,7 +1048,11 @@ mod tests {
 	fn broken_values_are_malformed() {
 		// Unspecified where a value is required.
 		let os = pb::Event {
-			kind: Some(event::Kind::Host(event::Host { os: 0, displays: vec![], codecs: vec![] })),
+			kind: Some(event::Kind::Host(event::Host {
+				os:       0,
+				displays: vec![],
+				codecs:   vec![],
+			})),
 		};
 		assert_eq!(Event::decode(&os.encode_to_vec()), Err(DecodeError::Malformed));
 		let input = pb::Event {

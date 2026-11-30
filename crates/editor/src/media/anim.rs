@@ -283,7 +283,7 @@ impl Player {
 	}
 
 	/// Decoded frames held (the ring).
-	pub fn resident(&self) -> usize {
+	pub const fn resident(&self) -> usize {
 		self.ring.len()
 	}
 

@@ -120,14 +120,19 @@ impl ImageFacts {
 		if self.depth == 0 {
 			return self.format.to_owned();
 		}
-		stencil_i18n::tr!("media_image.kind", format = self.format, depth = self.depth, color = meta::color_label(self.color))
+		stencil_i18n::tr!(
+			"media_image.kind",
+			format = self.format,
+			depth = self.depth,
+			color = meta::color_label(self.color)
+		)
 	}
 
 	/// `812, 330  #3B6CFFFF` for the pixel under the pointer.
 	pub fn readout(&self) -> Option<String> {
-		self
-			.pointer
-			.map(|(x, y, c)| stencil_i18n::tr!("media_image.pixel_readout", x = x, y = y, color = hex(c)))
+		self.pointer.map(|(x, y, c)| {
+			stencil_i18n::tr!("media_image.pixel_readout", x = x, y = y, color = hex(c))
+		})
 	}
 }
 
@@ -1069,7 +1074,11 @@ impl ImageView {
 				let frame = Some((p.index() + 1, p.count));
 				if frame != self.shown_frame {
 					self.shown_frame = frame;
-					let label = stencil_i18n::tr!("media_image.frame_counter", frame = p.index() + 1, total = p.count);
+					let label = stencil_i18n::tr!(
+						"media_image.frame_counter",
+						frame = p.index() + 1,
+						total = p.count
+					);
 					ui.set_text(self.count, &label);
 					self.facts_dirty = true;
 				}
@@ -1110,9 +1119,19 @@ impl ImageView {
 						self.stage,
 						"aria-label",
 						if info.frames > 1 {
-							stencil_i18n::tr!("media_image.animated_stage", name = &self.name, width = info.width, height = info.height)
+							stencil_i18n::tr!(
+								"media_image.animated_stage",
+								name = &self.name,
+								width = info.width,
+								height = info.height
+							)
 						} else {
-							stencil_i18n::tr!("media_image.stage", name = &self.name, width = info.width, height = info.height)
+							stencil_i18n::tr!(
+								"media_image.stage",
+								name = &self.name,
+								width = info.width,
+								height = info.height
+							)
 						},
 					);
 					self.info = Some(info);
@@ -1345,7 +1364,11 @@ pub fn copy_image<A: EditorHost>(app: &mut A, id: u64) {
 		return;
 	};
 	app.copy_image(id, &bitmap);
-	toast(app.ui(), &stencil_i18n::tr!("media_image.copied_image"), &stencil_i18n::tr!("media_common.dimensions", width = bitmap.width, height = bitmap.height));
+	toast(
+		app.ui(),
+		&stencil_i18n::tr!("media_image.copied_image"),
+		&stencil_i18n::tr!("media_common.dimensions", width = bitmap.width, height = bitmap.height),
+	);
 }
 
 /// Copies mermaid diagram `source` as an image (Copy Image on a figure):
@@ -1360,7 +1383,11 @@ pub fn copy_diagram<A: EditorHost>(app: &mut A, id: u64, source: &str) {
 	let pixels = raster.pixels.iter().map(|p| p.unpremultiply()).collect();
 	let bitmap = Bitmap { width: raster.width, height: raster.height, pixels };
 	app.copy_image(id, &bitmap);
-	toast(app.ui(), &stencil_i18n::tr!("media_image.copied_image"), &stencil_i18n::tr!("media_common.dimensions", width = bitmap.width, height = bitmap.height));
+	toast(
+		app.ui(),
+		&stencil_i18n::tr!("media_image.copied_image"),
+		&stencil_i18n::tr!("media_common.dimensions", width = bitmap.width, height = bitmap.height),
+	);
 }
 
 /// Copies the color under the pointer as `#RRGGBBAA` (⇧⌘C, Copy color).
@@ -1777,8 +1804,16 @@ fn zoom_menu<A: EditorHost>(app: &mut A, id: u64, ev: &Event) {
 	};
 	let mut items = vec![
 		item(stencil_i18n::tr!("media_image.fit").into_owned(), fit, Zoom::Fit).keys("⌘0"),
-		item(stencil_i18n::tr!("media_image.hundred_percent").into_owned(), !fit && near(1.0), Zoom::Hundred),
-		item(stencil_i18n::tr!("media_image.actual_pixels").into_owned(), !fit && near(actual) && !near(1.0), Zoom::Actual),
+		item(
+			stencil_i18n::tr!("media_image.hundred_percent").into_owned(),
+			!fit && near(1.0),
+			Zoom::Hundred,
+		),
+		item(
+			stencil_i18n::tr!("media_image.actual_pixels").into_owned(),
+			!fit && near(actual) && !near(1.0),
+			Zoom::Actual,
+		),
 		MenuItem::separator(),
 	];
 	items.extend(

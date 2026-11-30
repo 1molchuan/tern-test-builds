@@ -422,9 +422,10 @@ fn answer_approval(app: &mut Tern, pane: u64, answer: Answer) -> bool {
 	};
 	term.respond(|s| s.surface_event(&event));
 	let label = app.session.pane(pane).map_or_default(|p| p.label());
-	let body = match answer {
-		Answer::Deny => String::from(answer.outcome()),
-		_ => tr!("phone.notices.approval_continues", outcome = answer.outcome(), label = &label),
+	let body = if answer == Answer::Deny {
+		String::from(answer.outcome())
+	} else {
+		tr!("phone.notices.approval_continues", outcome = answer.outcome(), label = &label)
 	};
 	app.system.notify(Notification {
 		id: id(pane),

@@ -69,18 +69,17 @@ impl Recording {
 		now: f64,
 	) -> Result<Self, String> {
 		if let Some(dir) = path.parent() {
-			std::fs::create_dir_all(dir)
-				.map_err(|e| stencil_i18n::tr!(
+			std::fs::create_dir_all(dir).map_err(|e| {
+				stencil_i18n::tr!(
 					"record.create_dir",
 					path = dir.to_string_lossy(),
 					error = e.to_string(),
-				))?;
+				)
+			})?;
 		}
 		let size = [first.width, first.height];
-		let encoder = Encoder::spawn(&path, size, fps).map_err(|e| stencil_i18n::tr!(
-			"record.failed",
-			error = e,
-		))?;
+		let encoder = Encoder::spawn(&path, size, fps)
+			.map_err(|e| stencil_i18n::tr!("record.failed", error = e,))?;
 		let mut recording = Self {
 			name,
 			doc,
@@ -172,16 +171,12 @@ impl Recording {
 				why = why,
 				ffmpeg = ffmpeg,
 			)),
-			(Some(why), Ok(_)) => Err(stencil_i18n::tr!(
-				"record.named_failure",
-				name = name,
-				error = why,
-			)),
-			(None, Err(ffmpeg)) => Err(stencil_i18n::tr!(
-				"record.named_failure",
-				name = name,
-				error = ffmpeg,
-			)),
+			(Some(why), Ok(_)) => {
+				Err(stencil_i18n::tr!("record.named_failure", name = name, error = why,))
+			},
+			(None, Err(ffmpeg)) => {
+				Err(stencil_i18n::tr!("record.named_failure", name = name, error = ffmpeg,))
+			},
 			(None, Ok(encoded)) => Ok(json!({
 				"video": self.path,
 				"frames": self.frames,
@@ -243,9 +238,10 @@ impl Encoder {
 					stencil_i18n::tr!("record.ffmpeg_start", error = e.to_string())
 				}
 			})?;
-		let input = ffmpeg.stdin.take().ok_or_else(|| stencil_i18n::tr!(
-			"record.ffmpeg_no_input",
-		).into_owned())?;
+		let input = ffmpeg
+			.stdin
+			.take()
+			.ok_or_else(|| stencil_i18n::tr!("record.ffmpeg_no_input",).into_owned())?;
 		let (frames, queue) = bounded(QUEUE);
 		let writer = Builder::new("record", Qos::User)
 			.spawn(move || write_changes(input, size, fps, queue))
@@ -258,9 +254,9 @@ impl Encoder {
 	fn finish(self) -> Result<u64, String> {
 		let Self { ffmpeg, frames, writer } = self;
 		drop(frames);
-		let written = writer.join().map_err(|_| stencil_i18n::tr!(
-			"record.writer_panicked",
-		).into_owned())?;
+		let written = writer
+			.join()
+			.map_err(|_| stencil_i18n::tr!("record.writer_panicked",).into_owned())?;
 		let output = ffmpeg
 			.wait_with_output()
 			.map_err(|e| stencil_i18n::tr!("record.ffmpeg", error = e.to_string()))?;

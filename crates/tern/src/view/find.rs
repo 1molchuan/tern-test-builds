@@ -402,6 +402,7 @@ pub fn follow(app: &mut Tern) {
 
 /// Clears pane `id`'s marks and the current match.
 /// Cancels any debounced or running background scrollback search.
+#[cfg_attr(wasm, expect(clippy::missing_const_for_fn, reason = "native also stops the worker"))]
 fn cancel_search(app: &mut Tern) {
 	app.find.generation = app.find.generation.wrapping_add(1);
 	#[cfg(native)]
@@ -493,6 +494,8 @@ fn apply(app: &mut Tern) {
 	let Some(id) = app.find.pane else {
 		return;
 	};
+	#[cfg(wasm)]
+	let _ = id;
 	#[cfg(native)]
 	{
 		let text = app.ui.input_value(app.find.input).to_owned();
@@ -563,6 +566,10 @@ fn start_async_search(app: &mut Tern, generation: u64) {
 }
 
 /// Applies completed background scrollback search results ([`Source::Find`]).
+#[cfg_attr(
+	wasm,
+	expect(clippy::missing_const_for_fn, reason = "native takes the worker's results")
+)]
 pub fn poll(app: &mut Tern) -> bool {
 	#[cfg(wasm)]
 	{

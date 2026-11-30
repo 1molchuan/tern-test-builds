@@ -411,6 +411,10 @@ impl Canvas {
 			};
 			debug_assert!(surf.segs.is_empty(), "a leaf plans into one draw segment");
 			if let Some(Seg::Draws(into)) = segs.get_mut(d.seg) {
+				#[expect(
+					clippy::iter_with_drain,
+					reason = "drain keeps `drawn`'s allocation, reused as `self.leaves.draws`"
+				)]
 				for draw in drawn.drain(..) {
 					append_draw(into, draw.pipe, draw.tex, draw.range, draw.bounds);
 				}

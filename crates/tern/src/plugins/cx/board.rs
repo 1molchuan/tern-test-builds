@@ -274,9 +274,7 @@ fn call(
 			move |app, _| {
 				if app.session.pane(id).is_none() {
 					return Some(Err(
-						stencil_i18n::tr!("cli.plugins_cx_board.board_pane_closed")
-							.into_owned()
-							.into(),
+						stencil_i18n::tr!("cli.plugins_cx_board.board_pane_closed").into_owned(),
 					));
 				}
 				if let Some(value) = &done {

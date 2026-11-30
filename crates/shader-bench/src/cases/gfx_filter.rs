@@ -115,7 +115,7 @@ fn content(scene: &mut Scene) {
 	}
 }
 
-fn full() -> Rect {
+const fn full() -> Rect {
 	Rect::new(0.0, 0.0, SIZE[0] as f32, SIZE[1] as f32)
 }
 

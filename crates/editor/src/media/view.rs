@@ -147,7 +147,11 @@ impl Card {
 		Component::<A>::mount(icon, ui, self.icon);
 		ui.set_text(self.title, title);
 		ui.set_text(self.detail, detail);
-		ui.set_attr(self.body, "aria-label", stencil_i18n::tr!("media_preview.card_aria", title = title, detail = detail));
+		ui.set_attr(
+			self.body,
+			"aria-label",
+			stencil_i18n::tr!("media_preview.card_aria", title = title, detail = detail),
+		);
 		self.shown = Some((icon, title.to_owned(), detail.to_owned()));
 	}
 }
@@ -284,15 +288,20 @@ impl MediaView {
 				}
 				self.path = Some(path.to_owned());
 				name.clone_into(&mut self.name);
-				self
-					.ensure_external(ui)
-					.show(ui, Some(path), name, &stencil_i18n::tr!("media_preview.not_local"));
+				self.ensure_external(ui).show(
+					ui,
+					Some(path),
+					name,
+					&stencil_i18n::tr!("media_preview.not_local"),
+				);
 				self.sync_external(ui);
 			},
 			Media::NoPreview(kind) => {
 				let (icon, detail) = match kind {
 					Kind::External => (Icon::File.any(), stencil_i18n::tr!("media_preview.not_local")),
-					Kind::Code | Kind::Markdown => (kind.icon().any(), stencil_i18n::tr!("media_preview.text")),
+					Kind::Code | Kind::Markdown => {
+						(kind.icon().any(), stencil_i18n::tr!("media_preview.text"))
+					},
 					Kind::Hex => (kind.icon().any(), stencil_i18n::tr!("media_preview.binary")),
 					Kind::Document => (kind.icon().any(), stencil_i18n::tr!("media_preview.word")),
 					_ => (kind.icon().any(), stencil_i18n::tr!("media_preview.unsupported")),

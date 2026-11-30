@@ -41,6 +41,7 @@ const FOOT: f32 = 96.0;
 /// The table page's parts over the grid.
 pub struct TablePage {
 	/// `.sqp-tbar`: the header and the chips.
+	#[cfg(native)]
 	pub root: NodeId,
 	/// The title.
 	title:    NodeId,
@@ -135,6 +136,7 @@ pub fn mount(ui: &mut Ui<Tern>, parent: NodeId, body: NodeId, id: u64) -> TableP
 			.on_click(move |app| super::row::push_new(app, id)),
 	]);
 	TablePage {
+		#[cfg(native)]
 		root: r.root,
 		title: r.title,
 		sub: r.sub,
@@ -320,6 +322,7 @@ pub fn header_tap(app: &mut Tern, id: u64, col: usize) {
 }
 
 /// Opens column `name`'s long-press menu under its header (scenarios).
+#[cfg(native)]
 pub fn column_menu(app: &mut Tern, id: u64, name: &str) -> bool {
 	let Some(col) = column_of(app, id, name) else {
 		return false;

@@ -257,7 +257,8 @@ impl Huffman {
 
 	/// [`Self::read`], failing on an empty table.
 	fn read_used(reader: &mut Reader<'_>) -> Result<Self, Error> {
-		Self::read(reader)?.ok_or_else(|| malformed(stencil_i18n::tr!("error.empty_etc1s_huffman_table")))
+		Self::read(reader)?
+			.ok_or_else(|| malformed(stencil_i18n::tr!("error.empty_etc1s_huffman_table")))
 	}
 }
 
@@ -530,7 +531,9 @@ fn block_colors(color: [u32; 3], intensity: u32) -> [Rgba8; 4] {
 fn read_selectors(count: usize, data: &[u8]) -> Result<Vec<[u8; 4]>, Error> {
 	let mut reader = Reader::new(data);
 	if reader.bits(1) == 1 || reader.bits(1) == 1 {
-		return Err(malformed(stencil_i18n::tr!("error.etc1s_global_selector_codebooks_are_not_supported")));
+		return Err(malformed(stencil_i18n::tr!(
+			"error.etc1s_global_selector_codebooks_are_not_supported"
+		)));
 	}
 	let raw = reader.bits(1) == 1;
 	let delta = if raw {
@@ -618,7 +621,8 @@ pub fn ktx2_etc1s(
 			.map(Some)
 			.ok_or_else(|| malformed(stencil_i18n::tr!("error.basislz_slice_outside_the_level_data")))
 	};
-	let rgb = slice(24)?.ok_or_else(|| malformed(stencil_i18n::tr!("error.basislz_image_without_color_data")))?;
+	let rgb = slice(24)?
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.basislz_image_without_color_data")))?;
 	let alpha = slice(32)?;
 	let (w, h) = (width as usize, height as usize);
 	let blocks = (w.div_ceil(4), h.div_ceil(4));

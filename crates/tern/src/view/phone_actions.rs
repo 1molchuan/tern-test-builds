@@ -375,8 +375,8 @@ fn colors(ui: &mut Ui<Tern>, group: NodeId, tab: u64, current: Option<TabColor>)
 	ui.add_class(row, "ps-colors");
 	let dots = ui!(ui, row => <span class="ps-dots" role="radiogroup" aria-label={tr!("phone.actions.tab_color")}/>).root;
 	for color in std::iter::once(None).chain(TabColor::ALL.map(Some)) {
-		let (key, label) =
-			color.map_or(("none", tr!("phone.actions.no_color")), |c| (c.key(), c.label().into()));
+		let (key, label) = color
+			.map_or_else(|| ("none", tr!("phone.actions.no_color")), |c| (c.key(), c.label().into()));
 		let on = color == current;
 		let dot = ui!(ui, dots =>
 			<button class="ps-dot" class:on={on} type="button" data-tc={key} role="radio"

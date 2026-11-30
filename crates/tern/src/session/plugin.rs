@@ -518,13 +518,13 @@ impl Session {
 	) {
 		if let Some(client) = self.host(host).and_then(|h| h.link.client.as_ref()) {
 			client.widget_action(plugin, action);
-			return;
-		}
-		#[cfg(desktop)]
-		if let Some(local) = &self.plugin.local
-			&& host == hosts::LOCAL
-		{
-			local.runtime.widget_action(plugin, action, None);
+		} else {
+			#[cfg(desktop)]
+			if let Some(local) = &self.plugin.local
+				&& host == hosts::LOCAL
+			{
+				local.runtime.widget_action(plugin, action, None);
+			}
 		}
 	}
 
@@ -616,6 +616,10 @@ impl Session {
 	/// The lenses of pane `id` running here: its plugins' claims run on
 	/// their workers, the rest are the built-in lenses this window leaves on.
 	#[cfg(native)]
+	#[cfg_attr(
+		not(hosts),
+		expect(clippy::needless_pass_by_ref_mut, reason = "no plugins run in this process here")
+	)]
 	pub(super) fn lenses_here(&mut self, id: u64) -> Arc<dyn stencil_term::Lenses> {
 		let builtin = self.lenses.clone();
 		#[cfg(hosts)]
@@ -630,6 +634,15 @@ impl Session {
 	/// `program` with `args` in `cwd`, `env` set over its environment (a
 	/// directory that is not one is ignored).
 	#[cfg(native)]
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			clippy::needless_pass_by_ref_mut,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn filter_spawn_here(
 		&mut self,
 		program: &mut String,
@@ -730,6 +743,14 @@ impl Session {
 	/// Tells this machine's plugins here which of its panes run
 	/// (`tern.pane.list()`).
 	#[cfg(native)]
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn sync_panes_here(&self) {
 		#[cfg(hosts)]
 		if let Some(local) = &self.plugin.local {
@@ -824,6 +845,15 @@ impl Session {
 	/// Applies what this machine's plugins here sent (reloading them first
 	/// when their directory changed); true when the session changed.
 	#[cfg(native)]
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			clippy::needless_pass_by_ref_mut,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn poll_plugins(&mut self) -> bool {
 		#[cfg(hosts)]
 		{

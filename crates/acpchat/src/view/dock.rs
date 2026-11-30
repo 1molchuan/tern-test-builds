@@ -200,7 +200,11 @@ fn queue(steering: Option<&str>, queued: &[Queued]) -> Node<Msg> {
 	let pills = steering
 		.into_iter()
 		.map(|t| (t, stencil_i18n::tr!("view_dock.steering").into_owned()))
-		.chain(queued.iter().map(|q| (q.text.as_str(), stencil_i18n::tr!("view_dock.queued").into_owned())));
+		.chain(
+			queued
+				.iter()
+				.map(|q| (q.text.as_str(), stencil_i18n::tr!("view_dock.queued").into_owned())),
+		);
 	ui::col()
 		.gap("xs")
 		.key("queue")
@@ -459,7 +463,9 @@ fn limit_fact(limit: &RateLimit) -> Option<(String, &'static str)> {
 		return None;
 	}
 	let text = match limit.utilization {
-		Some(u) => format!("{}% of {}", (u * 100.0).round(), named(&stencil_i18n::tr!("view_dock.limit"))),
+		Some(u) => {
+			format!("{}% of {}", (u * 100.0).round(), named(&stencil_i18n::tr!("view_dock.limit")))
+		},
 		None => format!("Near {}", named(&stencil_i18n::tr!("view_dock.limit"))),
 	};
 	Some((text, "warning"))

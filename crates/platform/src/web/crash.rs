@@ -55,7 +55,7 @@ fn panicked(info: &PanicHookInfo<'_>) {
 	};
 	let halt = Closure::once_into_js(move || {
 		let mounts = MOUNTS
-			.try_with(|mounts| mounts.try_borrow().map(|m| m.clone()).unwrap_or_default())
+			.try_with(|mounts| mounts.try_borrow().map_or_default(|m| m.clone()))
 			.unwrap_or_default();
 		for shared in mounts.iter().filter_map(Weak::upgrade) {
 			shared.halt(&message);

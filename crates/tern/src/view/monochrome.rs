@@ -1,10 +1,14 @@
-//! CSS `filter: monochrome([<color>] [<knockout>] [<stroke>])`: the content
+//! CSS `filter: monochrome([<color>] [<knockout>] [<stroke>])`.
+//!
+//! It draws the content
 //! in one ink, as a glyph of a monochrome font: each pixel's coverage is its
 //! alpha less `knockout` (0–1, default 1) times its sRGB luminance, so dark
 //! parts take the full ink, light parts lose that share of it and
 //! antialiased edges keep their weight; a band `stroke` wide (default 0)
 //! inside the silhouette's edge keeps the full ink, so a light shape still
-//! reads as its outline. A color emoji reads like line art; dark text keeps
+//! reads as its outline.
+//!
+//! A color emoji reads like line art; dark text keeps
 //! its exact coverage. The ink defaults to `currentColor`.
 //!
 //! Tern registers it at boot (the [`Monochrome`] plugin) as a CSS filter

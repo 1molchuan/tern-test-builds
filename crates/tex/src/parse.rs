@@ -295,10 +295,7 @@ impl<'a> Parser<'a> {
 					let cs = self.control_sequence();
 					if let Some(kind) = Infix::of(cs.name) {
 						if infix.is_some() {
-							return Err(error(
-								tr!("error.ambiguous_fraction", command = r"\frac"),
-								cs.at,
-							));
+							return Err(error(tr!("error.ambiguous_fraction", command = r"\frac"), cs.at));
 						}
 						infix = Some((kind, std::mem::take(&mut out)));
 						continue;
@@ -460,21 +457,30 @@ fn unexpected(stopped: Stopped<'_>, open: Open<'_>) -> Error {
 		(Stop::Eof | Stop::End(_), Open::Brace(brace)) => {
 			error(tr!("error.missing_token", token = "}"), brace)
 		},
-		(Stop::Eof, Open::Bracket(bracket)) => error(tr!("error.missing_token", token = "]"), bracket),
+		(Stop::Eof, Open::Bracket(bracket)) => {
+			error(tr!("error.missing_token", token = "]"), bracket)
+		},
 		(Stop::Eof | Stop::Brace, Open::Math(math)) => error(tr!("error.unterminated_math"), math),
 		(Stop::Eof, Open::Env(name, begin)) => {
 			error(tr!("error.missing_end", end = r"\end", name = name), begin)
 		},
 		(Stop::End(end), Open::Env(name, _)) => {
-			let message = tr!("error.mismatched_environment", end = r"\end", end_name = end,
-				begin = r"\begin", begin_name = name);
+			let message = tr!(
+				"error.mismatched_environment",
+				end = r"\end",
+				end_name = end,
+				begin = r"\begin",
+				begin_name = name
+			);
 			error(message, at)
 		},
 		(Stop::End(end), _) => {
 			error(tr!("error.unmatched_end", end = r"\end", name = end, begin = r"\begin"), at)
 		},
 		(Stop::Brace, _) => error(tr!("error.unmatched_token", token = "}"), at),
-		(Stop::Right(_), _) => error(tr!("error.unmatched_right", right = r"\right", left = r"\left"), at),
+		(Stop::Right(_), _) => {
+			error(tr!("error.unmatched_right", right = r"\right", left = r"\left"), at)
+		},
 		(Stop::Cell, _) => error(tr!("error.misplaced_token", token = "&"), at),
 		(Stop::Row, _) => error(tr!("error.misplaced_token", token = r"\\"), at),
 		(Stop::Eof | Stop::Bracket | Stop::MathEnd, _) => error(tr!("error.group_end"), at),

@@ -351,7 +351,9 @@ impl Auth {
 	fn key_rows(&self, entry: &Entry, prompt: &ApiKeyPrompt) -> Vec<Node<Msg>> {
 		let label = if let Some(provider) = prompt.provider.as_deref() {
 			stencil_i18n::tr!(
-				"overlays_auth.provider_key", method = entry.name.as_str(), provider = provider,
+				"overlays_auth.provider_key",
+				method = entry.name.as_str(),
+				provider = provider,
 			)
 		} else {
 			stencil_i18n::tr!("overlays_auth.api_key", method = entry.name.as_str())
@@ -418,9 +420,12 @@ impl Overlay for Auth {
 			body = body.children(self.key_rows(entry, prompt));
 		} else if self.entries.is_empty() {
 			body = body.child(
-				ui::text(stencil_i18n::tr!("overlays_auth.offers_no_way_to_sign_in_from_here", agent = self.agent.as_str()))
-					.key("none")
-					.wrap("word"),
+				ui::text(stencil_i18n::tr!(
+					"overlays_auth.offers_no_way_to_sign_in_from_here",
+					agent = self.agent.as_str()
+				))
+				.key("none")
+				.wrap("word"),
 			);
 		} else {
 			let choices: Vec<Choice> = self
@@ -453,7 +458,9 @@ impl Overlay for Auth {
 					.gap("sm")
 					.key("waiting")
 					.child(ui::spinner().key("spinner"))
-					.child(ui::text(stencil_i18n::tr!("overlays_auth.signing_in").into_owned()).key("label")),
+					.child(
+						ui::text(stencil_i18n::tr!("overlays_auth.signing_in").into_owned()).key("label"),
+					),
 			);
 		}
 		if let Some(error) = &self.error {
@@ -623,7 +630,9 @@ impl Overlay for SignOut {
 			.role("omp.actions")
 			.child(ui::spacer().grow(1.0).key("fill"))
 			.child(button("cancel", &stencil_i18n::tr!("overlays_auth.cancel"), "escape"))
-			.child(button("sign-out", &stencil_i18n::tr!("overlays_auth.sign_out"), "enter").tone("error"));
+			.child(
+				button("sign-out", &stencil_i18n::tr!("overlays_auth.sign_out"), "enter").tone("error"),
+			);
 		ui::overlay()
 			.anchor(ui::Anchor::Bottom)
 			.size("md")

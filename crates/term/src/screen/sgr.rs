@@ -55,7 +55,7 @@ pub(super) fn apply_sgr(style: &mut Style, params: &Params) {
 		match *values {
 			[selector @ (38 | 48 | 58), 2, r, g, b] => set_color(style, selector, rgb(r, g, b)),
 			[selector @ (38 | 48 | 58), 5, index] => {
-				set_color(style, selector, Color::Indexed(byte(index)))
+				set_color(style, selector, Color::Indexed(byte(index)));
 			},
 			_ => apply_sgr_groups(style, values.iter().map(std::slice::from_ref)),
 		}

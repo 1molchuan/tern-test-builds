@@ -172,7 +172,11 @@ fn render_body(
 		let g = el(ui, gauges, Tag::Div, "dt-au-gauge", "");
 		ui.add_class(g, grade(c.score));
 		ui.set_attr(g, "role", "img");
-		ui.set_attr(g, "aria-label", tr!("audits.category_score", category = &c.name, score = c.score));
+		ui.set_attr(
+			g,
+			"aria-label",
+			tr!("audits.category_score", category = &c.name, score = c.score),
+		);
 		el(ui, g, Tag::Span, "dt-au-score", &c.score.to_string());
 		el(ui, g, Tag::Span, "dt-au-name", &c.name);
 	}
@@ -185,7 +189,13 @@ fn render_body(
 		el(ui, head, Tag::Span, "dt-au-title", &c.name);
 		el(ui, head, Tag::Span, "dt-au-num", &c.score.to_string());
 		let passed = c.audits - c.issues.len();
-		el(ui, head, Tag::Span, "dt-au-meta", &tr!("audits.passed", passed = passed, total = c.audits));
+		el(
+			ui,
+			head,
+			Tag::Span,
+			"dt-au-meta",
+			&tr!("audits.passed", passed = passed, total = c.audits),
+		);
 		if c.issues.is_empty() {
 			el(ui, sec, Tag::Div, "dt-au-pass", &tr!("audits.no_issues_found"));
 			continue;

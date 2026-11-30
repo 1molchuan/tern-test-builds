@@ -11,9 +11,9 @@
 
 pub mod view;
 
-use stencil_i18n::tr;
 use std::{collections::VecDeque, path::PathBuf};
 
+use stencil_i18n::tr;
 use stencil_trace::profile::{self, Stopping};
 
 use crate::{agent::Cx, link::Tab, target::FrameStats};

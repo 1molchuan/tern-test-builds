@@ -1119,8 +1119,8 @@ fn locale_changes_reach_workers_and_rerender_widgets_and_blocks() {
 	plugin(
 		&plugins,
 		"greeting",
-		"locales = 'translations'\ndefault_locale = 'ar'\n[[blocks]]\nid = 'hello'\n\
-		 title = 'Hello'\n[l10n.ar.blocks.hello]\ntitle = 'مرحبا'\n",
+		"locales = 'translations'\ndefault_locale = 'ar'\n[[blocks]]\nid = 'hello'\ntitle = \
+		 'Hello'\n[l10n.ar.blocks.hello]\ntitle = 'مرحبا'\n",
 		r#"local tern = require("tern")
 local i18n = tern.i18n
 local changed = "startup"
@@ -1147,12 +1147,17 @@ tern.block.define("hello", {
 	fs::create_dir(&locales).unwrap();
 	fs::write(locales.join("en.toml"), "greeting = 'Hello'").unwrap();
 	fs::write(locales.join("ar.toml"), "greeting = 'مرحبا بالعالم'\nfallback = 'default'").unwrap();
-	let mut rt = stencil_i18n::with_locale(Locale::EN, || runtime(&plugins, &tmp.path().join("data")));
+	let mut rt =
+		stencil_i18n::with_locale(Locale::EN, || runtime(&plugins, &tmp.path().join("data")));
 	ready(&rt, "greeting");
 	let launch = BlockLaunch { kind: "greeting.hello".into(), ..BlockLaunch::default() };
 	let _link = rt.start_block(9, &launch, 80, 24).unwrap();
 	let text = || {
-		rt.widgets().into_iter().next().and_then(|w| w.view).map(|v| v.text)
+		rt.widgets()
+			.into_iter()
+			.next()
+			.and_then(|w| w.view)
+			.map(|v| v.text)
 	};
 	let initial = collect(&rt, Duration::from_secs(2), |outs| {
 		text().as_deref() == Some("en startup") && bytes(outs, 9).contains("tsp;f;")
@@ -1175,10 +1180,7 @@ tern.block.define("hello", {
 	rt.reload_one("greeting", Switches::default());
 	let outs = collect(&rt, Duration::from_secs(2), |outs| outs.contains(&Out::Widgets));
 	assert!(outs.contains(&Out::Widgets), "{outs:?}");
-	assert_eq!(
-		rt.widgets()[0].view.as_ref().map(|view| view.text.as_str()),
-		Some("ar startup"),
-	);
+	assert_eq!(rt.widgets()[0].view.as_ref().map(|view| view.text.as_str()), Some("ar startup"),);
 }
 
 /// A click on a button of a host widget's card reaches the plugin's

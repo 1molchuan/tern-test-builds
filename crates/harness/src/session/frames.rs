@@ -377,11 +377,13 @@ impl<A: Harness> Session<A> {
 				moving.why.push("a painter");
 			}
 			for (node, end) in doc.finishing_motion() {
-				let name = || stencil_i18n::tr!(
-					"session.running_motion",
-					node = dump::paths(doc, node).0,
-					milliseconds = format!("{:.0}", end - now),
-				);
+				let name = || {
+					stencil_i18n::tr!(
+						"session.running_motion",
+						node = dump::paths(doc, node).0,
+						milliseconds = format!("{:.0}", end - now),
+					)
+				};
 				if end <= settle.deadlines[i] {
 					settle.ends[i] = settle.ends[i].max(end);
 					moving.motion.push(name());

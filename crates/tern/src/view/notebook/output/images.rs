@@ -17,13 +17,15 @@
 //! painters. Past [`SPARE`] unheld entries the least recently used are
 //! released, dropping retained SVGs or releasing raster uploads.
 
+#[cfg(native)]
+use std::time::Duration;
 use std::{
 	cell::RefCell,
 	hash::Hasher as _,
 	path::{Path, PathBuf},
 	rc::Rc,
 	sync::Arc,
-	time::{Duration, SystemTime},
+	time::SystemTime,
 };
 
 use stencil_encoding::base64::{decode_forgiving, decode_head};
@@ -732,7 +734,11 @@ fn browser_fetch(images: std::rc::Weak<RefCell<State>>, key: Key, url: String) {
 /// The body of `url` as the browser's `fetch` gets it, at most
 /// [`MAX_BYTES`] (CORS applies).
 #[cfg(wasm)]
-pub(crate) async fn browser_get(url: &str) -> Result<Vec<u8>, String> {
+#[expect(
+	clippy::future_not_send,
+	reason = "the fetch's promises are JS objects of the page's thread"
+)]
+pub async fn browser_get(url: &str) -> Result<Vec<u8>, String> {
 	use wasm_bindgen::{JsCast as _, JsValue};
 	use wasm_bindgen_futures::JsFuture;
 	let why = |e: JsValue| {
@@ -769,7 +775,7 @@ pub(crate) async fn browser_get(url: &str) -> Result<Vec<u8>, String> {
 
 /// Downloads `url` within [`FETCH_TIMEOUT`], at most [`MAX_BYTES`].
 #[cfg(native)]
-pub(crate) fn fetch(url: &str) -> Result<Vec<u8>, String> {
+pub fn fetch(url: &str) -> Result<Vec<u8>, String> {
 	use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 	let tls = TlsConfig::builder()
 		.provider(TlsProvider::Rustls)
@@ -817,7 +823,7 @@ fn data_uri(uri: &str) -> Option<DataUri> {
 }
 
 /// A `data:` URI's (after `data:`) payload decoded, or why it has none.
-pub(crate) fn data_bytes(uri: &str) -> Result<Vec<u8>, String> {
+pub fn data_bytes(uri: &str) -> Result<Vec<u8>, String> {
 	match data_uri(uri) {
 		Some(DataUri::Base64(data)) => decode_forgiving(data.as_bytes()).map_err(|e| e.to_string()),
 		Some(DataUri::Bytes(bytes)) => Ok(bytes),

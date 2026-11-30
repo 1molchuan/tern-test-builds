@@ -263,7 +263,12 @@ fn header(bytes: &[u8], input: Input) -> Result<Option<Header>, Error> {
 					b"ascii" => Encoding::Ascii,
 					b"binary_little_endian" => Encoding::Little,
 					b"binary_big_endian" => Encoding::Big,
-					_ => return Err(Error::Header(stencil_i18n::tr!("error.unknown_format", detail = lossy(word)))),
+					_ => {
+						return Err(Error::Header(stencil_i18n::tr!(
+							"error.unknown_format",
+							detail = lossy(word)
+						)));
+					},
 				});
 			},
 			b"element" => {
@@ -271,13 +276,18 @@ fn header(bytes: &[u8], input: Input) -> Result<Option<Header>, Error> {
 				let (count, _) = word(rest);
 				let count = std::str::from_utf8(count).ok().and_then(|c| c.parse().ok());
 				let (false, Some(count)) = (name.is_empty(), count) else {
-					return Err(Error::Header(stencil_i18n::tr!("error.malformed_element", detail = lossy(line))));
+					return Err(Error::Header(stencil_i18n::tr!(
+						"error.malformed_element",
+						detail = lossy(line)
+					)));
 				};
 				elements.push(Element { name: name.to_vec(), count, props: Vec::new() });
 			},
 			b"property" => {
 				let Some(element) = elements.last_mut() else {
-					return Err(Error::Header(stencil_i18n::tr!("error.property_before_any_element").into_owned()));
+					return Err(Error::Header(
+						stencil_i18n::tr!("error.property_before_any_element").into_owned(),
+					));
 				};
 				let (ty, rest) = word(rest);
 				let (kind, rest) = if ty == b"list" {
@@ -287,13 +297,21 @@ fn header(bytes: &[u8], input: Input) -> Result<Option<Header>, Error> {
 						(Some(count), Some(item)) if !count.is_float() => {
 							(Kind::List { count, item }, rest)
 						},
-						_ => return Err(Error::Header(stencil_i18n::tr!("error.unknown_list_type_in", detail = lossy(line)))),
+						_ => {
+							return Err(Error::Header(stencil_i18n::tr!(
+								"error.unknown_list_type_in",
+								detail = lossy(line)
+							)));
+						},
 					}
 				} else {
 					match Ty::parse(ty) {
 						Some(ty) => (Kind::Scalar(ty), rest),
 						None => {
-							return Err(Error::Header(stencil_i18n::tr!("error.unknown_property_type", detail = lossy(ty))));
+							return Err(Error::Header(stencil_i18n::tr!(
+								"error.unknown_property_type",
+								detail = lossy(ty)
+							)));
 						},
 					}
 				};

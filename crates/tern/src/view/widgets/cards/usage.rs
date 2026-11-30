@@ -533,7 +533,7 @@ fn other(p: &Provider, a: &Account, n: usize) -> Other {
 		"{}: {note}",
 		a.who
 			.as_deref()
-			.unwrap_or(&tr!("widgets.cards_usage.this_account"))
+			.map_or_else(|| tr!("widgets.cards_usage.this_account"), std::borrow::Cow::Borrowed)
 	);
 	Other { local, domain, note, tone: None, title }
 }

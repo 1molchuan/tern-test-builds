@@ -362,7 +362,7 @@ fn lerp_primitive(a: &TransformFn, b: &TransformFn, t: f32) -> Option<TransformF
 		(T::Perspective(pa), T::Perspective(pb)) => {
 			let (ia, ib) = (perspective_inverse(pa.as_ref())?, perspective_inverse(pb.as_ref())?);
 			let inv = lerp(ia, ib, t).max(0.0);
-			T::Perspective((inv > 0.0).then(|| Length::Px(1.0 / inv)))
+			T::Perspective((inv > 0.0).then_some(Length::Px(1.0 / inv)))
 		},
 		_ => return None,
 	})

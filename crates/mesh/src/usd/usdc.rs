@@ -39,7 +39,12 @@ pub fn parse(src: &[u8], names: &mut Names) -> R<Parsed> {
 	}
 	let version = (src[8], src[9], src[10]);
 	if (version.0, version.1) < (0, 4) {
-		return Err(Error::Unsupported(stencil_i18n::tr!("error.usd_crate_version", detail = version.0.to_string(), detail_2 = version.1.to_string(), detail_3 = version.2.to_string())));
+		return Err(Error::Unsupported(stencil_i18n::tr!(
+			"error.usd_crate_version",
+			detail = version.0.to_string(),
+			detail_2 = version.1.to_string(),
+			detail_3 = version.2.to_string()
+		)));
 	}
 	let mut file = File { src, version, tokens: Vec::new(), strings: Vec::new(), paths: Vec::new() };
 	let toc = Cursor::at(src, read_u64(src, 16)? as usize);
@@ -244,16 +249,19 @@ fn lz4(src: &[u8], max: usize) -> R<Vec<u8>> {
 	};
 	let mut out = vec![0u8; max.min(lz4_bound(src.len()))];
 	let written = if chunks == 0 {
-		lz4_flex::block::decompress_into(rest, &mut out).map_err(|_| bad(&stencil_i18n::tr!("error.corrupt_lz4_data")))?
+		lz4_flex::block::decompress_into(rest, &mut out)
+			.map_err(|_| bad(&stencil_i18n::tr!("error.corrupt_lz4_data")))?
 	} else {
 		let mut c = Cursor::at(rest, 0);
 		let mut written = 0;
 		for _ in 0..chunks {
 			let size = c.u32()? as usize;
 			let chunk = c.take(size)?;
-			let dst = out.get_mut(written..).ok_or_else(|| bad(&stencil_i18n::tr!("error.lz4_overflow")))?;
-			written +=
-				lz4_flex::block::decompress_into(chunk, dst).map_err(|_| bad(&stencil_i18n::tr!("error.corrupt_lz4_data")))?;
+			let dst = out
+				.get_mut(written..)
+				.ok_or_else(|| bad(&stencil_i18n::tr!("error.lz4_overflow")))?;
+			written += lz4_flex::block::decompress_into(chunk, dst)
+				.map_err(|_| bad(&stencil_i18n::tr!("error.corrupt_lz4_data")))?;
 		}
 		written
 	};
@@ -600,7 +608,9 @@ impl File<'_> {
 					at = p;
 				},
 				PathNode::Root => break,
-				PathNode::Unset | PathNode::Other => return Err(bad(&stencil_i18n::tr!("error.unreadable_path"))),
+				PathNode::Unset | PathNode::Other => {
+					return Err(bad(&stencil_i18n::tr!("error.unreadable_path")));
+				},
 			}
 		}
 		let mut out = String::from("/");

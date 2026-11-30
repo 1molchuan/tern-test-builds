@@ -395,9 +395,7 @@ impl<'a> Writer<'a> {
 		let after_list = self.prev_list.is_some();
 		let ends_doc = self.ends_doc && self.delim.is_empty();
 		let reuse = node.source().filter(|s| {
-			!(joins
-				|| lead && s.starts_with('[')
-				|| node.kind() == NodeType::Heading)
+			!(joins || lead && s.starts_with('[') || node.kind() == NodeType::Heading)
 				&& (node.kind() != NodeType::CodeBlock
 					|| ends_doc
 					|| code_source_stands(node, s, after_list))

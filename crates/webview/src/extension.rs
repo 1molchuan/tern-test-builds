@@ -11,9 +11,11 @@ use stencil_platform::WebAnswer;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 use stencil_platform::menu::Command;
 use stencil_platform::{Event, Host, WebViewEvent, WebViewId};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use stencil_ui::gfx::Vec2;
 use stencil_ui::{
 	Document, NodeId,
-	gfx::{ImageData, ImageFormat, Vec2},
+	gfx::{ImageData, ImageFormat},
 };
 use stencil_window::{Doc, Extension, Lent, Synced};
 #[cfg(native)]
@@ -65,6 +67,10 @@ pub struct WebViews {
 	shown:    Option<PageMenu>,
 }
 
+#[cfg_attr(
+	wasm,
+	expect(clippy::derivable_impls, reason = "native starts call ids past the driver's")
+)]
 impl Default for WebViews {
 	fn default() -> Self {
 		Self {
@@ -327,6 +333,14 @@ impl WebViews {
 	/// Element `node`'s page reported `report`: to the app, except the
 	/// answers to the control channel's own calls, which go to it alone; a
 	/// page's own report is remembered for `webreports` too.
+	#[cfg_attr(
+		wasm,
+		expect(
+			clippy::needless_pass_by_ref_mut,
+			clippy::unused_self,
+			reason = "native keeps the control channel's answers and reports"
+		)
+	)]
 	fn report(&mut self, doc: &mut Lent<'_>, node: NodeId, report: WebReport) {
 		#[cfg(native)]
 		let report = match report {

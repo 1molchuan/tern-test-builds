@@ -25,14 +25,38 @@ mod long;
 pub const FAMILY: Family = Family {
 	title_key: "families.files",
 	lenses: &[
-		Builtin { id: "files.ls", name_key: "builtins.files_ls_name", commands_key: "builtins.files_ls_commands" },
-		Builtin { id: "files.tree", name_key: "builtins.files_tree_name", commands_key: "builtins.files_tree_commands" },
-		Builtin { id: "files.find", name_key: "builtins.files_find_name", commands_key: "builtins.files_find_commands" },
-		Builtin { id: "files.du", name_key: "builtins.files_du_name", commands_key: "builtins.files_du_commands" },
-		Builtin { id: "files.wc", name_key: "builtins.files_wc_name", commands_key: "builtins.files_wc_commands" },
-		Builtin { id: "files.stat", name_key: "builtins.files_stat_name", commands_key: "builtins.files_stat_commands" },
 		Builtin {
-			id:       "files.which",
+			id:           "files.ls",
+			name_key:     "builtins.files_ls_name",
+			commands_key: "builtins.files_ls_commands",
+		},
+		Builtin {
+			id:           "files.tree",
+			name_key:     "builtins.files_tree_name",
+			commands_key: "builtins.files_tree_commands",
+		},
+		Builtin {
+			id:           "files.find",
+			name_key:     "builtins.files_find_name",
+			commands_key: "builtins.files_find_commands",
+		},
+		Builtin {
+			id:           "files.du",
+			name_key:     "builtins.files_du_name",
+			commands_key: "builtins.files_du_commands",
+		},
+		Builtin {
+			id:           "files.wc",
+			name_key:     "builtins.files_wc_name",
+			commands_key: "builtins.files_wc_commands",
+		},
+		Builtin {
+			id:           "files.stat",
+			name_key:     "builtins.files_stat_name",
+			commands_key: "builtins.files_stat_commands",
+		},
+		Builtin {
+			id:           "files.which",
 			name_key:     "builtins.files_which_name",
 			commands_key: "builtins.files_which_commands",
 		},
@@ -913,7 +937,10 @@ fn ls_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 					path_label(d, d, Kind::Dir, cwd),
 					span(format!("  {}", entries.len() + hidden), "muted"),
 				],
-				None => vec![span(stencil_i18n::tr!("files.entries", count = entries.len() + hidden), "muted")],
+				None => vec![span(
+					stencil_i18n::tr!("files.entries", count = entries.len() + hidden),
+					"muted",
+				)],
 			};
 			body.push(build::section(head, c));
 		} else {
@@ -1211,9 +1238,14 @@ fn long_table(entries: &[Entry], dir: Option<&str>, cwd: Option<&Path>, now: Dat
 	let dated = any(|m| m.date.is_some());
 	let moded = any(|m| m.mode.is_some());
 	let owned = any(|m| m.owner.is_some() || m.group.is_some());
-	let mut cols = vec![Col { grow: 1.0, priority: 5, ..Col::new("name", stencil_i18n::tr!("files.name")) }];
+	let mut cols =
+		vec![Col { grow: 1.0, priority: 5, ..Col::new("name", stencil_i18n::tr!("files.name")) }];
 	if sized {
-		cols.push(Col { align: Align::End, priority: 4, ..Col::new("size", stencil_i18n::tr!("files.size")) });
+		cols.push(Col {
+			align: Align::End,
+			priority: 4,
+			..Col::new("size", stencil_i18n::tr!("files.size"))
+		});
 		cols.push(Col { priority: 1, ..Col::new("bar", "") });
 	}
 	if git {
@@ -1435,7 +1467,10 @@ fn tree_view(lines: &[OutputLine], _status: Option<i32>, ctx: &Ctx) -> Option<No
 				.count();
 			vec![
 				stencil_i18n::tr!("files.directories", count = dirs),
-				stencil_i18n::tr!("files.files", count = flat.iter().filter(|f| f.depth > 0).count() - dirs),
+				stencil_i18n::tr!(
+					"files.files",
+					count = flat.iter().filter(|f| f.depth > 0).count() - dirs
+				),
 			]
 		},
 		|parts| parts.into_iter().map(str::to_owned).collect(),
@@ -1694,7 +1729,10 @@ impl Incremental for TreeStream {
 					.filter(|(f, kind)| f.depth > 0 && *kind == Kind::Dir)
 					.count();
 				let total = slice.iter().filter(|(f, _)| f.depth > 0).count();
-				vec![stencil_i18n::tr!("files.directories", count = dirs), stencil_i18n::tr!("files.files", count = total - dirs)]
+				vec![
+					stencil_i18n::tr!("files.directories", count = dirs),
+					stencil_i18n::tr!("files.files", count = total - dirs),
+				]
 			});
 		let mut out = vec![
 			build::row(
@@ -1950,7 +1988,10 @@ impl Incremental for FindStream {
 		let cwd = self.cwd.as_deref();
 		let extra = has_extra.then_some(&extra_trie);
 		let mut out = vec![
-			build::row(vec![build::badge(stencil_i18n::tr!("counts.paths", count = count), "neutral")]),
+			build::row(vec![build::badge(
+				stencil_i18n::tr!("counts.paths", count = count),
+				"neutral",
+			)]),
 			build::tree(trie_nodes(Some(&self.trie), extra, None, 0, cwd)),
 		];
 		if count > MAX_ROWS {
@@ -2264,7 +2305,8 @@ fn wc_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node>
 	}
 	let total_at =
 		(rows.len() > 2 && rows.last().is_some_and(|r| r.1 == "total")).then(|| rows.len() - 1);
-	let mut cols = vec![Col { grow: 1.0, priority: 5, ..Col::new("path", stencil_i18n::tr!("files.file")) }];
+	let mut cols =
+		vec![Col { grow: 1.0, priority: 5, ..Col::new("path", stencil_i18n::tr!("files.file")) }];
 	cols.extend(picked.iter().map(|(_, id, head)| Col {
 		align: Align::End,
 		priority: 4,

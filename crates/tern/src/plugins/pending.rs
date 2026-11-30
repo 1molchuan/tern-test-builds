@@ -13,7 +13,9 @@ use mlua::{AnyUserData, Lua};
 use serde_json::Value as Json;
 use stencil_plugins::{api::json::from_json, vm::Awaitable};
 
-use crate::view::{Tern, carly::tools};
+use crate::view::Tern;
+#[cfg(desktop)]
+use crate::view::carly::tools;
 
 /// Asks whether a window operation finished: `Some` with its result once it
 /// has one (it is not asked again), `None` while it still runs.
@@ -57,6 +59,7 @@ pub fn hold(
 
 /// Registers a terminal settle using the same OSC 133 wait as `send_input`:
 /// the screen's last lines once the command finished or `ms` passed.
+#[cfg(desktop)]
 pub fn settle(lua: &Lua, app: &mut Tern, pane: u64, ms: u64) -> mlua::Result<AnyUserData> {
 	let wait = tools::settle(app, pane, ms).map_err(mlua::Error::runtime)?;
 	// `finish` answers at its own deadline; the slack only catches a gone

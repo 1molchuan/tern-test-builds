@@ -12,6 +12,9 @@ use crate::{
 	css::{Keyword, Property},
 };
 
+/// The `id` and `for` references one label holder carries.
+type HeldRefs = (Option<Box<str>>, Option<Box<str>>);
+
 /// `id` references of the document: `id` → element, and `<label for>`
 /// targets.
 #[derive(Default)]
@@ -45,15 +48,15 @@ impl Refs {
 			if (id.is_none() && label_for.is_none()) || !doc.is_attached(node) {
 				continue;
 			}
-			if let Some(id) = id {
-				if !ids.contains_key(id) {
-					ids.insert(id.into(), node);
-				}
+			if let Some(id) = id
+				&& !ids.contains_key(id)
+			{
+				ids.insert(id.into(), node);
 			}
-			if let Some(target) = label_for {
-				if !labels.contains_key(target) {
-					labels.insert(target.into(), node);
-				}
+			if let Some(target) = label_for
+				&& !labels.contains_key(target)
+			{
+				labels.insert(target.into(), node);
 			}
 		}
 		Self { ids, labels }
@@ -63,7 +66,7 @@ impl Refs {
 	/// the given `order`.
 	pub(super) fn collect_held(
 		doc: &Document,
-		holders: &HashMap<NodeId, (Option<Box<str>>, Option<Box<str>>)>,
+		holders: &HashMap<NodeId, HeldRefs>,
 		order: &[NodeId],
 	) -> Self {
 		let mut ids = HashMap::default();
@@ -75,15 +78,15 @@ impl Refs {
 			let Some((id, target)) = holders.get(&node) else {
 				continue;
 			};
-			if let Some(id) = id {
-				if !ids.contains_key(id.as_ref()) {
-					ids.insert(id.clone(), node);
-				}
+			if let Some(id) = id
+				&& !ids.contains_key(id.as_ref())
+			{
+				ids.insert(id.clone(), node);
 			}
-			if let Some(target) = target {
-				if !labels.contains_key(target.as_ref()) {
-					labels.insert(target.clone(), node);
-				}
+			if let Some(target) = target
+				&& !labels.contains_key(target.as_ref())
+			{
+				labels.insert(target.clone(), node);
 			}
 		}
 		Self { ids, labels }

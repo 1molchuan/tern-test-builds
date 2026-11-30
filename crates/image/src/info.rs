@@ -86,7 +86,8 @@ impl ColorType {
 /// Fails with [`Error::Malformed`] for data that is not an image
 /// [`Format::sniff`] recognizes, or whose headers are broken.
 pub fn info(bytes: &[u8]) -> Result<Info, Error> {
-	let format = Format::sniff(bytes).ok_or_else(|| malformed(stencil_i18n::tr!("error.not_a_recognized_image_format")))?;
+	let format = Format::sniff(bytes)
+		.ok_or_else(|| malformed(stencil_i18n::tr!("error.not_a_recognized_image_format")))?;
 	read(format, bytes)
 }
 
@@ -327,7 +328,12 @@ fn jpeg(bytes: &[u8]) -> Result<Info, Error> {
 		3 => ColorType::YCbCr,
 		4 if adobe == Some(2) => ColorType::Ycck,
 		4 => ColorType::Cmyk,
-		_ => return Err(malformed(stencil_i18n::tr!("error.unsupported_jpeg_with_components", count = count.to_string()))),
+		_ => {
+			return Err(malformed(stencil_i18n::tr!(
+				"error.unsupported_jpeg_with_components",
+				count = count.to_string()
+			)));
+		},
 	};
 	let mut info = still(Format::Jpeg, u32::from(width), u32::from(height), precision, color);
 	info.density = jfif_density;
@@ -500,7 +506,8 @@ pub fn webp(bytes: &[u8]) -> Result<(Info, Vec<WebpFrame>), Error> {
 			.saturating_add(len)
 			.saturating_add(len & 1);
 	}
-	let (width, height) = size.ok_or_else(|| malformed(stencil_i18n::tr!("error.webp_without_an_image")))?;
+	let (width, height) =
+		size.ok_or_else(|| malformed(stencil_i18n::tr!("error.webp_without_an_image")))?;
 	let mut info = still(
 		Format::Webp,
 		width,

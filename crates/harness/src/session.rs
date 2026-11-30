@@ -519,17 +519,13 @@ impl From<CommandError> for ExecError {
 impl std::fmt::Display for ExecError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
-			Self::Unsupported(what) => write!(
-				f,
-				"{}",
-				stencil_i18n::tr!("session.unsupported", what = *what),
-			),
+			Self::Unsupported(what) => {
+				write!(f, "{}", stencil_i18n::tr!("session.unsupported", what = *what))
+			},
 			Self::Failed(message) => f.write_str(message),
-			Self::Stop(reason) => write!(
-				f,
-				"{}",
-				stencil_i18n::tr!("session.stopped", reason = reason),
-			),
+			Self::Stop(reason) => {
+				write!(f, "{}", stencil_i18n::tr!("session.stopped", reason = reason))
+			},
 		}
 	}
 }
@@ -557,7 +553,8 @@ impl<A: Harness> Session<A> {
 		stencil_time::clock::pin(PINNED_NOW, PINNED_SEED);
 		stencil_i18n::pin(stencil_i18n::Locale::EN);
 		stencil_i18n::set_harness_locale(None);
-		// The host's numeric punctuation is no more reproducible than its language.
+		// The host's numeric punctuation is no more reproducible than its
+		// language.
 		stencil_i18n::set_system_separators(None);
 		// Durations the app measures follow virtual time from the start.
 		stencil_time::clock::set_virtual(0.0);
@@ -960,11 +957,13 @@ pub fn write_shot(
 ) -> Result<Value, String> {
 	let write_err = |path: &Path| {
 		let path = path.to_owned();
-		move |err: std::io::Error| stencil_i18n::tr!(
-			"session.write_failed",
-			path = path.to_string_lossy(),
-			error = err.to_string(),
-		)
+		move |err: std::io::Error| {
+			stencil_i18n::tr!(
+				"session.write_failed",
+				path = path.to_string_lossy(),
+				error = err.to_string(),
+			)
+		}
 	};
 	fs::create_dir_all(out_dir).map_err(write_err(out_dir))?;
 	let png = out_dir.join(format!("{name}.png"));

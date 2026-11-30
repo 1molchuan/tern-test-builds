@@ -404,7 +404,7 @@ pub fn open_app<A: crate::App>(
 /// windows, so others never wait for it). Elsewhere, and with Direct3D 11,
 /// as given.
 #[cfg(native)]
-pub(crate) fn shown(options: &WindowOptions) -> WindowOptions {
+pub fn shown(options: &WindowOptions) -> WindowOptions {
 	#[cfg(windows)]
 	if options.translucent() && !stencil_ui::gfx::translucent_windows() {
 		tracing::info!("drawing with Vulkan or OpenGL: the window is opaque, without its material");
@@ -488,7 +488,7 @@ impl DocClock {
 	/// App ms until document time advances by `ms`: `None` while it stands
 	/// still.
 	pub fn app_ms(&self, ms: f64) -> Option<f64> {
-		(!self.frozen && self.rate > 0.0).then(|| ms / self.rate)
+		(!self.frozen && self.rate > 0.0).then_some(ms / self.rate)
 	}
 }
 
@@ -991,6 +991,7 @@ impl<D: Doc> DocWindow<D> {
 	/// The document's frame at `now` ([`crate::update`]), then the
 	/// extensions ([`Extension::updated`](crate::Extension::updated)).
 	/// Returns whether another frame is needed.
+	#[cfg(native)]
 	pub(crate) fn update_doc(&mut self, now: f64) -> bool {
 		self.frame_state.invalidate();
 		let more = crate::update(&mut *self.doc, now);
@@ -1598,6 +1599,13 @@ impl<D: Doc> DocWindow<D> {
 	/// [`perf::Perf::turn`]; the launch turning interactive tells the host
 	/// (macOS installs the app icon then, off the first frame's path; macOS
 	/// and Windows start the web views' host process a moment later).
+	#[cfg_attr(
+		not(any(target_os = "macos", windows)),
+		expect(
+			clippy::needless_pass_by_ref_mut,
+			reason = "macOS and Windows tell the host through it"
+		)
+	)]
 	fn turn(&mut self, host: &mut Host) {
 		if self.perf.turn() {
 			#[cfg(any(target_os = "macos", windows))]
@@ -1841,7 +1849,7 @@ fn linux_surface(gpu: &Gpu, host: &Host) -> Result<Surface, stencil_ui::gfx::Err
 /// # Errors
 /// The device's, when it cannot make the surface or its swapchain.
 #[cfg(target_os = "linux")]
-pub(crate) fn checked_surface(
+pub fn checked_surface(
 	gpu: &Gpu,
 	host: &Host,
 	translucent: bool,

@@ -294,7 +294,7 @@ fn toast<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &Mounted) {
 	let has_button = action.is_some();
 	#[expect(clippy::cast_precision_loss, reason = "ms, far below 2^52")]
 	let (stay, since) = (
-		ttl.map_or(level.stay(has_button), |ttl| (ttl as f64).min(level.stay(has_button))),
+		ttl.map_or_else(|| level.stay(has_button), |ttl| (ttl as f64).min(level.stay(has_button))),
 		cx.env.surfaces.clock().saturating_sub(node.arrived()) as f64,
 	);
 	let quiet = restored || cx.st.out_of_sight() || since >= stay;

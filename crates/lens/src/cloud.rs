@@ -97,42 +97,42 @@ pub const FAMILY: Family = Family {
 	title_key: "families.containers_and_cloud",
 	lenses: &[
 		Builtin {
-			id:       "docker.table",
+			id:           "docker.table",
 			name_key:     "builtins.docker_table_name",
 			commands_key: "builtins.docker_table_commands",
 		},
 		Builtin {
-			id:       "docker.build",
+			id:           "docker.build",
 			name_key:     "builtins.docker_build_name",
 			commands_key: "builtins.docker_build_commands",
 		},
 		Builtin {
-			id:       "docker.logs",
+			id:           "docker.logs",
 			name_key:     "builtins.docker_logs_name",
 			commands_key: "builtins.docker_logs_commands",
 		},
 		Builtin {
-			id:       "k8s.get",
+			id:           "k8s.get",
 			name_key:     "builtins.k8s_get_name",
 			commands_key: "builtins.k8s_get_commands",
 		},
 		Builtin {
-			id:       "k8s.describe",
+			id:           "k8s.describe",
 			name_key:     "builtins.k8s_describe_name",
 			commands_key: "builtins.k8s_describe_commands",
 		},
 		Builtin {
-			id:       "k8s.helm",
+			id:           "k8s.helm",
 			name_key:     "builtins.k8s_helm_name",
 			commands_key: "builtins.k8s_helm_commands",
 		},
 		Builtin {
-			id:       "tf.plan",
+			id:           "tf.plan",
 			name_key:     "builtins.tf_plan_name",
 			commands_key: "builtins.tf_plan_commands",
 		},
 		Builtin {
-			id:       "cloud.json",
+			id:           "cloud.json",
 			name_key:     "builtins.cloud_json_name",
 			commands_key: "builtins.cloud_json_commands",
 		},
@@ -634,7 +634,11 @@ fn tables(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node
 		.filter_map(|g| {
 			let c = parse::columns(g)?;
 			let node = table_node(&c)?;
-			Some((resource_kind(&c).unwrap_or_else(|| stencil_i18n::tr!("cloud.resources").into_owned()), c.rows.len(), node))
+			Some((
+				resource_kind(&c).unwrap_or_else(|| stencil_i18n::tr!("cloud.resources").into_owned()),
+				c.rows.len(),
+				node,
+			))
 		})
 		.collect();
 	match parts.len() {
@@ -963,7 +967,9 @@ fn helm_status(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option
 	if let Some(at) = notes_at {
 		let notes = texts[at + 1..].join("\n");
 		if !notes.trim().is_empty() {
-			out.push(build::section(vec![span(stencil_i18n::tr!("cloud.notes"), "strong")], vec![build::md(notes.trim_end())]));
+			out.push(build::section(vec![span(stencil_i18n::tr!("cloud.notes"), "strong")], vec![
+				build::md(notes.trim_end()),
+			]));
 		}
 	}
 	Some(build::col(out))
@@ -1198,7 +1204,11 @@ fn log_table_with(entries: &[Entry], extra: &[Entry]) -> Option<Node> {
 		cols.push(Col { priority: 6, ..Col::new("service", stencil_i18n::tr!("cloud.service")) });
 	}
 	cols.push(Col { priority: 8, ..Col::new("level", stencil_i18n::tr!("cloud.level")) });
-	cols.push(Col { priority: 10, grow: 1.0, ..Col::new("message", stencil_i18n::tr!("cloud.message")) });
+	cols.push(Col {
+		priority: 10,
+		grow: 1.0,
+		..Col::new("message", stencil_i18n::tr!("cloud.message"))
+	});
 	let skip = total.saturating_sub(MAX_ROWS);
 	let rows: Vec<Vec<Vec<Span>>> = all()
 		.skip(skip)
@@ -1656,23 +1666,32 @@ fn build_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 			}
 			b.error(s);
 		} else if let Some(x) = s.strip_prefix("Successfully built ") {
-			b.summary.push((stencil_i18n::tr!("cloud.built").into_owned(), x.into()));
+			b.summary
+				.push((stencil_i18n::tr!("cloud.built").into_owned(), x.into()));
 		} else if let Some(x) = s.strip_prefix("Successfully tagged ") {
-			b.summary.push((stencil_i18n::tr!("cloud.tagged").into_owned(), x.into()));
+			b.summary
+				.push((stencil_i18n::tr!("cloud.tagged").into_owned(), x.into()));
 		} else if let Some((id, st)) = layer_line(s) {
 			b.layer(id, st);
 		} else if let Some(x) = s.strip_prefix("Digest: ") {
-			b.summary.push((stencil_i18n::tr!("cloud.digest").into_owned(), x.into()));
+			b.summary
+				.push((stencil_i18n::tr!("cloud.digest").into_owned(), x.into()));
 		} else if let Some(x) = s.strip_prefix("Status: ") {
-			b.summary.push((stencil_i18n::tr!("cloud.status").into_owned(), x.into()));
+			b.summary
+				.push((stencil_i18n::tr!("cloud.status").into_owned(), x.into()));
 		} else if let Some((tag, from)) = s.split_once(": Pulling from ") {
-			b.summary.push((stencil_i18n::tr!("cloud.from").into_owned(), format!("{from}:{tag}")));
+			b.summary
+				.push((stencil_i18n::tr!("cloud.from").into_owned(), format!("{from}:{tag}")));
 		} else if let Some(repo) = s.strip_prefix("The push refers to repository ") {
-			b.summary
-				.push((stencil_i18n::tr!("cloud.repository").into_owned(), repo.trim_matches(['[', ']']).into()));
+			b.summary.push((
+				stencil_i18n::tr!("cloud.repository").into_owned(),
+				repo.trim_matches(['[', ']']).into(),
+			));
 		} else if let Some((_, rest)) = s.split_once(": digest: ") {
-			b.summary
-				.push((stencil_i18n::tr!("cloud.digest").into_owned(), rest.split_whitespace().next().unwrap_or(rest).into()));
+			b.summary.push((
+				stencil_i18n::tr!("cloud.digest").into_owned(),
+				rest.split_whitespace().next().unwrap_or(rest).into(),
+			));
 		} else if let Some(rest) = s.strip_prefix("[+] ") {
 			b.counter = rest
 				.split(|c: char| c.is_whitespace() || c == '(' || c == ')')
@@ -1697,7 +1716,8 @@ fn build_view(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<No
 		} else if compose && service_prefix(t).is_some() {
 			b.logs.push(entry(t, true));
 		} else if image_ref(s) {
-			b.summary.push((stencil_i18n::tr!("cloud.image").into_owned(), s.into()));
+			b.summary
+				.push((stencil_i18n::tr!("cloud.image").into_owned(), s.into()));
 		} else if let Some(step) = b.steps.last_mut().filter(|s| s.state == State::Running) {
 			step.detail = Some(s.to_string());
 		}
@@ -2096,7 +2116,10 @@ fn plan(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 		out.push(build::overflow(changes.len() - MAX_ROWS));
 	}
 	if !outputs.is_empty() {
-		out.push(build::section(vec![span(stencil_i18n::tr!("cloud.changes_to_outputs"), "strong")], attr_nodes(&outputs)));
+		out.push(build::section(
+			vec![span(stencil_i18n::tr!("cloud.changes_to_outputs"), "strong")],
+			attr_nodes(&outputs),
+		));
 	}
 	if !ops.is_empty() {
 		let items = ops

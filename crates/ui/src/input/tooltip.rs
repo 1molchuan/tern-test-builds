@@ -329,7 +329,7 @@ pub(super) fn tick(doc: &mut Document) {
 	}
 	let text = text.into_owned();
 	let rect = doc.rect(anchor);
-	let pointer = doc.input.pointer.unwrap_or(rect.center());
+	let pointer = doc.input.pointer.unwrap_or_else(|| rect.center());
 	doc.input.tooltip = Some(Tooltip { text, anchor, rect, pointer });
 }
 

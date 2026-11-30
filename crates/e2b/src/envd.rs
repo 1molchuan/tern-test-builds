@@ -74,7 +74,9 @@ impl Client {
 			.into_body()
 			.into_reader()
 			.read_to_end(&mut bytes)
-			.map_err(|error| Error::Unreachable(tr!("error.read-file", error = Arg::display(&error))))?;
+			.map_err(|error| {
+				Error::Unreachable(tr!("error.read-file", error = Arg::display(&error)))
+			})?;
 		Ok(Some(bytes))
 	}
 

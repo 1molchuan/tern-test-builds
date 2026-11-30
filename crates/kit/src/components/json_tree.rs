@@ -338,7 +338,10 @@ impl Line {
 				let v = span(ui, row, "dt-json-val", &text);
 				ui.add_class(v, kind);
 				span(ui, row, "dt-fill", "");
-				for (act, label) in [("value", stencil_i18n::tr!("json_tree.copy_value")), ("path", stencil_i18n::tr!("json_tree.copy_path"))] {
+				for (act, label) in [
+					("value", stencil_i18n::tr!("json_tree.copy_value")),
+					("path", stencil_i18n::tr!("json_tree.copy_path")),
+				] {
 					let b = ui.create(Tag::Button);
 					ui.add_class(b, "dt-json-act");
 					ui.set_attr(b, "data-act", act);
@@ -355,7 +358,10 @@ impl Line {
 				ui.add_class(b, "dt-json-more");
 				ui.add_class(b, "dt-link");
 				ui.set_attr(b, "data-act", "more");
-				ui.append_text(b, &stencil_i18n::tr!("json_tree.show_more", count = left.min(PAGE), left = left));
+				ui.append_text(
+					b,
+					&stencil_i18n::tr!("json_tree.show_more", count = left.min(PAGE), left = left),
+				);
 				ui.append(row, b);
 			},
 		}

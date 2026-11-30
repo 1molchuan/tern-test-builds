@@ -75,7 +75,10 @@ const fn start_size() -> Size {
 }
 
 /// Whether `size` is the one sheets start at (serde: left out).
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")]
+#[cfg_attr(
+	not(target_pointer_width = "32"),
+	expect(clippy::trivially_copy_pass_by_ref, reason = "serde passes a reference")
+)]
 fn is_start_size(size: &Size) -> bool {
 	*size == SIZE
 }

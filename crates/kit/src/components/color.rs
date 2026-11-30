@@ -188,7 +188,11 @@ impl<A: 'static> ColorSpectrum<A> {
 			label: stencil_i18n::tr!("color.colors").into(),
 			swatches_label: stencil_i18n::tr!("color.swatches").into(),
 			field_label: stencil_i18n::tr!("color.custom").into(),
-			field_title: Some(stencil_i18n::tr!("color.custom_help", horizontal = "←→", vertical = "↑↓")),
+			field_title: Some(stencil_i18n::tr!(
+				"color.custom_help",
+				horizontal = "←→",
+				vertical = "↑↓"
+			)),
 			recent_label: stencil_i18n::tr!("color.recent_colors").into(),
 			recent_text: stencil_i18n::tr!("color.recent").into(),
 			on_preview: None,

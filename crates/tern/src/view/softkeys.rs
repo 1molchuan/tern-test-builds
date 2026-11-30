@@ -123,11 +123,13 @@ pub const fn may_focus(app: &Tern) -> bool {
 }
 
 /// Whether the touch press under way is what engaged typing (a finger down
-/// on a chat's folded composer, on a terminal's cells): until it lands the
+/// on a chat's folded composer, on a terminal's cells).
+///
+/// Until it lands the
 /// shell keeps its layout (`#panel.ph-typing` waits, [`sync`]) and a chat's
 /// composer stays folded (`stage::typed_in`), so a hold opens what it holds
 /// over the pill as it was, and a tap opens the composer as it lifts.
-pub fn engaging(app: &Tern) -> bool {
+pub const fn engaging(app: &Tern) -> bool {
 	app.phone_ui.softkeys.engaged && matches!(app.phone_ui.softkeys.was, Some((false, _)))
 }
 
@@ -360,7 +362,9 @@ fn blur_field(app: &mut Tern) {
 	}
 }
 
-/// Whether the key row rides the keyboard: the focused pane's input has the
+/// Whether the key row rides the keyboard.
+///
+/// The focused pane's input has the
 /// keys (a terminal's, or a chat's composer's, which keeps it focused), or
 /// its completion sheet, which they type on in, with nothing covering the
 /// pane.

@@ -23,9 +23,9 @@
 //! the renderer's `SAMPLING` substitution), so edited shaders run without a
 //! rebuild. `serve`'s `patched` command lists the paths applied so far.
 
-mod i18n;
 mod cases;
 mod harness;
+mod i18n;
 
 use std::{
 	collections::BTreeSet,
@@ -116,10 +116,7 @@ fn main() -> ExitCode {
 		Some("serve") => serve(&swaps),
 		Some("diff") if args.len() == 3 => diff(Path::new(&args[1]), Path::new(&args[2])),
 		_ => {
-			let _ = writeln!(
-				io::stderr(),
-				"{}", stencil_i18n::tr!("cli.usage")
-			);
+			let _ = writeln!(io::stderr(), "{}", stencil_i18n::tr!("cli.usage"));
 			ExitCode::FAILURE
 		},
 	}
@@ -136,7 +133,8 @@ fn run(args: &[String]) -> ExitCode {
 			"--frames" => frames = value.parse().expect("--frames N"),
 			"--dump" => dump = Some(value.to_owned()),
 			other => {
-				let _ = writeln!(io::stderr(), "{}", stencil_i18n::tr!("cli.unknown_flag", flag = other));
+				let _ =
+					writeln!(io::stderr(), "{}", stencil_i18n::tr!("cli.unknown_flag", flag = other));
 				return ExitCode::FAILURE;
 			},
 		}
@@ -266,7 +264,10 @@ fn diff(a: &Path, b: &Path) -> ExitCode {
 			.into_owned();
 		let (Some(x), Some(y)) = (load(&path), load(&b.join(path.file_name().unwrap_or_default())))
 		else {
-			println!("{}", json!({ "case": case, "error": stencil_i18n::tr!("cli.missing_or_unreadable_frame") }));
+			println!(
+				"{}",
+				json!({ "case": case, "error": stencil_i18n::tr!("cli.missing_or_unreadable_frame") })
+			);
 			same = false;
 			continue;
 		};

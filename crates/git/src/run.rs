@@ -296,6 +296,7 @@ mod tests {
 	use std::process::Command;
 
 	use super::*;
+	#[cfg(unix)]
 	use crate::ops;
 
 	/// Set on the re-executed child of

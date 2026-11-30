@@ -233,7 +233,11 @@ impl<A: 'static> Component<A> for Pager<A> {
 						ui.set_attr(
 							page,
 							"aria-label",
-							stencil_i18n::tr!("pager.numbered", label = self.labels.page.as_str(), number = index.saturating_add(1)),
+							stencil_i18n::tr!(
+								"pager.numbered",
+								label = self.labels.page.as_str(),
+								number = index.saturating_add(1)
+							),
 						);
 						if index == self.current {
 							ui.set_attr(page, "aria-current", "page");

@@ -399,7 +399,7 @@ fn resample(still: &Still, area: DRect, width: u32, height: u32) -> Vec<PremulRg
 					(first..last)
 						.filter_map(|s| {
 							let cover = (hi.min(s as f64 + 1.0) - lo.max(s as f64)).max(0.0);
-							(cover > 0.0).then(|| (s, (cover / step) as f32))
+							(cover > 0.0).then_some((s, (cover / step) as f32))
 						})
 						.collect()
 				} else {

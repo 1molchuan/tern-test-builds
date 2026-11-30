@@ -7,7 +7,7 @@
 //! 44px disclosure target; the selection's foot, the headers and the bar's
 //! controls give way to the action pill ([`super::super::block_pill`]):
 //! Pause (sampling freezes, the list with it), the update interval, and
-//! tr!("widgets.procs_phone.updated_live").
+//! `tr!("widgets.procs_phone.updated_live`").
 //!
 //! A row swiped left shows Quit and Force ([`swipe_move`]): a light impact
 //! as they are revealed, a medium one past the point where letting go quits
@@ -113,7 +113,7 @@ struct Chips {
 /// What the pill offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PillKey {
-	/// The list: Pause, the interval, tr!("widgets.procs_phone.updated_live").
+	/// The list: Pause, the interval, `tr!("widgets.procs_phone.updated_live`").
 	List {
 		/// Sampling is paused.
 		paused:   bool,
@@ -1041,6 +1041,7 @@ pub fn recheck(ui: &mut Ui<Tern>, view: &mut ProcsView, snap: &Snapshot) {
 
 /// Swipes the row of `pid` in block `id` open on Quit and Force (the
 /// `procs swipe` scenario command).
+#[cfg(native)]
 pub fn reveal_swipe(app: &mut Tern, id: u64, pid: u32) {
 	let Some((view, snap)) = super::view_of(app, id) else {
 		return;

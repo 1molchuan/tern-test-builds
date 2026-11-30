@@ -38,24 +38,24 @@ const ALL: Draws = Draws { field: true, particles: true, grade: true };
 /// This module's cases.
 pub fn cases() -> Vec<Case> {
 	vec![
-		Case::raw("ui_shader.frame", |gpu| Eclipse::new(gpu, [2560, 1600], ALL)),
-		Case::raw("ui_shader.frame_4k", |gpu| Eclipse::new(gpu, [3840, 2160], ALL)),
+		Case::raw("ui_shader.frame", |gpu| Eclipse::boxed(gpu, [2560, 1600], ALL)),
+		Case::raw("ui_shader.frame_4k", |gpu| Eclipse::boxed(gpu, [3840, 2160], ALL)),
 		Case::raw("ui_shader.field", |gpu| {
-			Eclipse::new(gpu, [3840, 2160], Draws {
+			Eclipse::boxed(gpu, [3840, 2160], Draws {
 				field:     true,
 				particles: false,
 				grade:     false,
 			})
 		}),
 		Case::raw("ui_shader.particles", |gpu| {
-			Eclipse::new(gpu, [3840, 2160], Draws {
+			Eclipse::boxed(gpu, [3840, 2160], Draws {
 				field:     false,
 				particles: true,
 				grade:     false,
 			})
 		}),
 		Case::raw("ui_shader.grade", |gpu| {
-			Eclipse::new(gpu, [3840, 2160], Draws {
+			Eclipse::boxed(gpu, [3840, 2160], Draws {
 				field:     false,
 				particles: false,
 				grade:     true,
@@ -81,7 +81,7 @@ const ALPHA: Blend = Blend {
 };
 
 impl Eclipse {
-	fn new(gpu: &Gpu, size: [u32; 2], draws: Draws) -> Box<dyn RawFrame> {
+	fn boxed(gpu: &Gpu, size: [u32; 2], draws: Draws) -> Box<dyn RawFrame> {
 		let device = &gpu.device;
 		let format = Format::Bgra8;
 		let target = device.texture(&TextureDesc::new(
@@ -174,8 +174,8 @@ fn scene(width: f32, height: f32, time_frames: f32) -> ([f32; 36], u32) {
 	let chord = (dx * dx + dy * dy).sqrt();
 	let sagitta = chord * 0.062;
 	let radius = chord * chord / (8.0 * sagitta) + sagitta * 0.5;
-	let center_x = (p1x + p2x) * 0.5 - dy / chord * (radius - sagitta);
-	let center_y = (p1y + p2y) * 0.5 + dx / chord * (radius - sagitta);
+	let center_x = f32::midpoint(p1x, p2x) - dy / chord * (radius - sagitta);
+	let center_y = f32::midpoint(p1y, p2y) + dx / chord * (radius - sagitta);
 	let dust_depth = 500.0 * scale;
 	let (theta_min, theta_max) = visible_arc(width, height, center_x, center_y);
 	let glimmer_k = TAU * 2.2 / (theta_max - theta_min);

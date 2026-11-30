@@ -63,7 +63,7 @@ const PAN: Vec2 = Vec2::new(-381.25, 217.6);
 /// This module's cases.
 pub fn cases() -> Vec<Case> {
 	let case = |name: &str, pattern: Pattern, zoom: f32, theme: Theme, scene: bool| {
-		Case::raw(name, move |gpu| Paper::new(gpu, pattern, zoom, theme, scene))
+		Case::raw(name, move |gpu| Paper::boxed(gpu, pattern, zoom, theme, scene))
 	};
 	vec![
 		// 128 device px cells: dots cover a few px of each.
@@ -122,7 +122,13 @@ const VERTEX_ATTRS: [Attribute; 2] =
 	}];
 
 impl Paper {
-	fn new(gpu: &Gpu, pattern: Pattern, zoom: f32, theme: Theme, scene: bool) -> Box<dyn RawFrame> {
+	fn boxed(
+		gpu: &Gpu,
+		pattern: Pattern,
+		zoom: f32,
+		theme: Theme,
+		scene: bool,
+	) -> Box<dyn RawFrame> {
 		let device = &gpu.device;
 		let format = Format::Bgra8;
 		let target = device.texture(&TextureDesc::new(
@@ -228,7 +234,7 @@ impl RawFrame for Paper {
 	}
 }
 
-/// `render`'s viewport `Uniforms` (cam, viewport, grid_color, pattern) for
+/// `render`'s viewport `Uniforms` (cam, viewport, `grid_color`, pattern) for
 /// the grid pass.
 fn uniforms(pattern: Pattern, zoom: f32, theme: Theme) -> Mat4 {
 	let step = f64::from(GRID_SIZE) * f64::from(zoom);
@@ -269,7 +275,7 @@ fn uniforms(pattern: Pattern, zoom: f32, theme: Theme) -> Mat4 {
 struct Rng(u64);
 
 impl Rng {
-	fn next_u32(&mut self) -> u32 {
+	const fn next_u32(&mut self) -> u32 {
 		self.0 = self
 			.0
 			.wrapping_mul(6_364_136_223_846_793_005)

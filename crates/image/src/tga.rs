@@ -86,7 +86,12 @@ impl Header {
 			10 => (Kind::True, true),
 			11 => (Kind::Gray, true),
 			0 => return Err(malformed(stencil_i18n::tr!("error.the_tga_holds_no_image"))),
-			other => return Err(malformed(stencil_i18n::tr!("error.unsupported_tga_image_type", other = other.to_string()))),
+			other => {
+				return Err(malformed(stencil_i18n::tr!(
+					"error.unsupported_tga_image_type",
+					other = other.to_string()
+				)));
+			},
 		};
 		if map_type > 1 || (kind == Kind::Mapped && map_type != 1) {
 			return Err(malformed(stencil_i18n::tr!("error.invalid_tga_color_map_type")));
@@ -100,11 +105,17 @@ impl Header {
 			Kind::Gray => matches!(depth, 8 | 16),
 		};
 		if !depth_ok {
-			return Err(malformed(stencil_i18n::tr!("error.unsupported_tga_pixel_depth", depth = depth.to_string())));
+			return Err(malformed(stencil_i18n::tr!(
+				"error.unsupported_tga_pixel_depth",
+				depth = depth.to_string()
+			)));
 		}
 		let map_bytes = if map_type == 1 {
 			if !matches!(map_depth, 15 | 16 | 24 | 32) {
-				return Err(malformed(stencil_i18n::tr!("error.unsupported_tga_color_map_depth", map_depth = map_depth.to_string())));
+				return Err(malformed(stencil_i18n::tr!(
+					"error.unsupported_tga_color_map_depth",
+					map_depth = map_depth.to_string()
+				)));
 			}
 			map_len * usize::from(map_depth.div_ceil(8))
 		} else {

@@ -22,10 +22,7 @@ impl GitRepo {
 	/// every operation on them must use the CLI fallback instead.
 	pub(crate) fn gix(&self) -> Result<gix::Repository> {
 		if self.info().is_reftable {
-			return Err(Error::backend(
-				"git open",
-				stencil_i18n::tr!("git.reftable_fallback"),
-			));
+			return Err(Error::backend("git open", stencil_i18n::tr!("git.reftable_fallback")));
 		}
 		if let Some(repo) = self.gix.get() {
 			return Ok(repo.to_thread_local());

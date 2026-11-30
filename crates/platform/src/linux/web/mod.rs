@@ -326,6 +326,10 @@ impl WebViews {
 	/// Readies `store` for a page about to load `url` (a private store,
 	/// whose pages each have their own, is not), once a page loaded the
 	/// engine ([`Engine::warm`]: a host name lookup).
+	#[expect(
+		clippy::unused_self,
+		reason = "the engine is process-wide here; other platforms' `warm` use their `self`"
+	)]
 	pub fn warm(&self, store: WebStore<'_>, url: &str) {
 		if let (Some(dir), Some(engine)) = (engine::store_dir(store), Engine::loaded()) {
 			engine.warm(&dir, url);

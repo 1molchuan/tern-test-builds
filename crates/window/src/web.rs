@@ -1,6 +1,8 @@
-//! The web build's entry (wasm32): [`mount`] runs an [`App`] on a page's
-//! `<canvas>`, rendered with the browser's WebGPU, as the native command
-//! line runs it in a window: the same identity, boot and extensions.
+//! The web build's entry (wasm32).
+//!
+//! [`mount`] runs an [`App`] on a page's `<canvas>`, rendered with the
+//! browser's WebGPU, as the native command line runs it in a window: the
+//! same identity, boot and extensions.
 //! [`#[app]`](crate::app) exports it to the page as `mount(canvas, args)`,
 //! the arguments going to [`App::web_boot`]:
 //!
@@ -45,7 +47,9 @@ impl Mounted {
 	}
 }
 
-/// Mounts app `A` on `canvas`: starts its diagnostics (the console, role
+/// Mounts app `A` on `canvas`.
+///
+/// Starts its diagnostics (the console, role
 /// `<NAME>-web`, as [`App::trace`] adjusts them), sets its identity
 /// ([`App::identity`]), opens WebGPU, boots it from the page's `args`
 /// ([`App::web_boot`]) and runs it with its window options ([`App::window`])

@@ -81,7 +81,7 @@ thread_local! {
 
 /// Makes the next stream allocation on this test thread return out of memory.
 #[cfg(test)]
-pub(crate) fn fail_next_stream_allocation() {
+pub fn fail_next_stream_allocation() {
 	FAIL_NEXT_SLAB.set(true);
 }
 

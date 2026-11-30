@@ -25,6 +25,7 @@ use crate::{Error, Gpu, gpu};
 #[must_use = "an error scope reports its errors only when ended"]
 #[derive(Debug)]
 pub struct ErrorScope {
+	#[cfg(native)]
 	device: gpu::Device,
 	faults: Arc<gpu::Faults>,
 	/// Where the device's faults stood as the scope began.
@@ -36,7 +37,12 @@ impl Gpu {
 	pub fn error_scope(&self) -> ErrorScope {
 		let faults = Arc::clone(self.device.faults());
 		let mark = faults.mark();
-		ErrorScope { device: self.device.clone(), faults, mark }
+		ErrorScope {
+			#[cfg(native)]
+			device: self.device.clone(),
+			faults,
+			mark,
+		}
 	}
 }
 

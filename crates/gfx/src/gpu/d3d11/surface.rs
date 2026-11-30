@@ -140,7 +140,7 @@ impl Swap {
 
 /// One renderable buffer in addition to the frames that may be queued.
 /// The configured latency is already bounded to 1–3.
-fn buffer_count(latency: u32) -> u32 {
+const fn buffer_count(latency: u32) -> u32 {
 	latency + 1
 }
 

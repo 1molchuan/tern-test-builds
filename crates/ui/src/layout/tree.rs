@@ -1228,8 +1228,8 @@ impl Tree<'_> {
 		let width = quantize(l.size.width);
 		let height = quantize(l.size.height);
 		let border = gfx::Insets::new(l.border.top, l.border.right, l.border.bottom, l.border.left);
-		let padding = self.doc.virtuals.get(&n).map_or(
-			gfx::Insets::new(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left),
+		let padding = self.doc.virtuals.get(&n).map_or_else(
+			|| gfx::Insets::new(l.padding.top, l.padding.right, l.padding.bottom, l.padding.left),
 			|v| v.css_padding(),
 		);
 		let client = [width - border.horizontal(), height - border.vertical()];
@@ -2941,6 +2941,10 @@ fn swap_text(doc: &mut Document, node: NodeId) -> Option<NodeId> {
 /// Resolves pending text after restyle, before walking geometry dirt.
 fn prepare_text(doc: &mut Document, geometry_pending: bool) {
 	let mut dirty = std::mem::take(&mut doc.layout.text_dirty);
+	#[expect(
+		clippy::iter_with_drain,
+		reason = "the drained buffer is put back afterwards to keep its capacity"
+	)]
 	for node in dirty.drain(..) {
 		let Some(n) = doc.nodes.get_mut(node) else {
 			continue;

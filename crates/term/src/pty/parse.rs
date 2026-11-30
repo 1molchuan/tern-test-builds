@@ -341,6 +341,15 @@ impl Lease {
 
 	/// Ends the owner's turn: a job that parked while the owner held the
 	/// state parses on. Nothing without a job, whose owner keeps the lock.
+	#[cfg_attr(
+		wasm,
+		expect(
+			clippy::needless_pass_by_ref_mut,
+			clippy::unused_self,
+			clippy::missing_const_for_fn,
+			reason = "wasm parses without a job to resume"
+		)
+	)]
 	pub(super) fn release(&mut self) {
 		#[cfg(native)]
 		if let Some(job) = &self.job
@@ -1000,7 +1009,9 @@ mod tests {
 	fn delayed_surface_clock_sample_keeps_its_measurement_instant() {
 		let inbox = Inbox::new();
 		let mut term = Terminal::remote(Screen::new(40, 10), Silent, &inbox);
-		let at = Instant::now() - Duration::from_millis(500);
+		let at = Instant::now()
+			.checked_sub(Duration::from_millis(500))
+			.expect("a past instant");
 		let sample = SurfaceClock::Realtime { ms: 1000, at };
 		term.set_surface_clock(sample);
 		let applied = term.screen().surfaces().clock();

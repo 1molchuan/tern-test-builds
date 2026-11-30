@@ -384,7 +384,12 @@ pub(crate) fn open<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
 		queue_act(st, &hub, None, HUB_ACT, Modifiers::default());
 		return true;
 	}
-	let Some(from) = ag.composer.as_ref().and_then(|c| st.nodes.get(c)).map(|m| m.el) else {
+	let Some(from) = ag
+		.composer
+		.as_ref()
+		.and_then(|c| st.nodes.get(c))
+		.map(|m| m.el)
+	else {
 		return false;
 	};
 	let r = ui.rect(from);

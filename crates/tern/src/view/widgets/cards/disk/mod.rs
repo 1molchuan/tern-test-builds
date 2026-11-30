@@ -207,6 +207,11 @@ impl DiskCard {
 
 	/// This platform lists no volumes.
 	#[cfg(not(desktop))]
+	#[expect(
+		clippy::unused_self,
+		clippy::needless_pass_by_ref_mut,
+		reason = "the desktop sampler's signature"
+	)]
 	fn sample(&mut self, _: &stencil_thread::Wake) {
 		let _ = &LAST;
 	}

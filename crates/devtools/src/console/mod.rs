@@ -20,8 +20,8 @@ pub mod view;
 
 use std::collections::VecDeque;
 
-use stencil_i18n::tr;
 use stencil_hash::HashMap;
+use stencil_i18n::tr;
 use stencil_ui::NodeId;
 
 #[cfg(feature = "console-luau")]

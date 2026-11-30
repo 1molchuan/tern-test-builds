@@ -23,6 +23,7 @@ impl Vm {
 			deprecated,
 			reason = "libc points at the mach2 crate, which the workspace doesn't carry"
 		)]
+		// SAFETY: `mach_host_self` takes no arguments and returns this task's host port.
 		let port = unsafe { libc::mach_host_self() };
 		// SAFETY: `sysconf` reads a constant of the system.
 		let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };

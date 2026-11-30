@@ -1190,7 +1190,13 @@ impl FileView {
 				// file is stored (what Reopen with Encoding and Line Endings
 				// change).
 				let mut facts = code.summary();
-				for part in self.disk.shown.iter().flat_map(|s| [&s.encoding, &s.eol]).flatten() {
+				for part in self
+					.disk
+					.shown
+					.iter()
+					.flat_map(|s| [&s.encoding, &s.eol])
+					.flatten()
+				{
 					facts.push_str(" · ");
 					facts.push_str(part);
 				}
@@ -1665,23 +1671,26 @@ fn failure_text(failure: &Failure, path: &str) -> (Cow<'static, str>, Vec<Failur
 			(tr!("file_actions.try_again"), FileAction::Retry, false),
 			(tr!("file_actions.reveal"), FileAction::Reveal, true),
 		]),
-		FailureKind::IsDirectory => {
-			(tr!("file_failure.is_directory"), vec![(tr!("file_actions.close"), FileAction::Close, true)])
-		},
-		FailureKind::TooLarge(size) => (
-			tr!("file_failure.too_large", size = human_size(size)).into(),
-			vec![
+		FailureKind::IsDirectory => (tr!("file_failure.is_directory"), vec![(
+			tr!("file_actions.close"),
+			FileAction::Close,
+			true,
+		)]),
+		FailureKind::TooLarge(size) => {
+			(tr!("file_failure.too_large", size = human_size(size)).into(), vec![
 				(tr!("file_actions.open_in_default_app"), FileAction::OpenOutside, false),
 				(tr!("file_actions.view_as_hex"), FileAction::ViewAsHex, true),
-			],
-		),
+			])
+		},
 		FailureKind::Unsupported => (tr!("file_failure.unsupported"), vec![
 			(tr!("file_actions.open_in_default_app"), FileAction::OpenOutside, false),
 			(tr!("file_actions.view_as_hex"), FileAction::ViewAsHex, true),
 		]),
-		FailureKind::Disconnected => {
-			(tr!("file_failure.disconnected"), vec![(tr!("file_actions.try_again"), FileAction::Retry, false)])
-		},
+		FailureKind::Disconnected => (tr!("file_failure.disconnected"), vec![(
+			tr!("file_actions.try_again"),
+			FileAction::Retry,
+			false,
+		)]),
 		FailureKind::Other => (tr!("file_failure.open"), vec![
 			(tr!("file_actions.try_again"), FileAction::Retry, false),
 			(tr!("file_actions.open_in_default_app"), FileAction::OpenOutside, true),
@@ -1734,12 +1743,8 @@ fn log_status(old: &Status, new: &Status) {
 /// `bytes` as people read sizes: `812 B`, `2.4 KB`, `18 MB`, `1.2 GB`
 /// (decimal units, as Finder shows them).
 pub fn human_size(bytes: u64) -> String {
-	const UNITS: [&str; 4] = [
-		"file_size.kilobytes",
-		"file_size.megabytes",
-		"file_size.gigabytes",
-		"file_size.terabytes",
-	];
+	const UNITS: [&str; 4] =
+		["file_size.kilobytes", "file_size.megabytes", "file_size.gigabytes", "file_size.terabytes"];
 	if bytes < 1000 {
 		return tr!("file_size.bytes", value = bytes);
 	}
@@ -1826,7 +1831,8 @@ impl FileView {
 		}
 		if self.disk.shown.as_ref().is_some_and(|s| s.note) {
 			rows.push(MenuEntry::new(tr!("file_actions.save_as"), FileAction::SaveAs));
-			rows.push(MenuEntry::new(tr!("file_actions.copy_as_markdown"), FileAction::CopyAsMarkdown));
+			rows
+				.push(MenuEntry::new(tr!("file_actions.copy_as_markdown"), FileAction::CopyAsMarkdown));
 			return rows;
 		}
 		// A text model's source is a buffer like any text.
@@ -1857,10 +1863,15 @@ impl FileView {
 				line_ending_entries(stored.map(|m| m.eol)),
 			));
 			let wraps = self.views.code.as_ref().is_some_and(CodeView::wraps);
-			rows.push(MenuEntry::new(tr!("file_actions.wrap_lines"), FileAction::ToggleWrap).checked(wraps));
+			rows.push(
+				MenuEntry::new(tr!("file_actions.wrap_lines"), FileAction::ToggleWrap).checked(wraps),
+			);
 		}
 		if self.kind == Kind::Document && self.mode == Mode::Hex {
-			rows.push(MenuEntry::new(tr!("file_actions.show_document"), FileAction::Show(Mode::Document)));
+			rows.push(MenuEntry::new(
+				tr!("file_actions.show_document"),
+				FileAction::Show(Mode::Document),
+			));
 		}
 		rows.push(if self.mode == Mode::Hex {
 			MenuEntry::new(tr!("file_actions.open_as_text_anyway"), FileAction::ViewAsText)
@@ -1869,12 +1880,21 @@ impl FileView {
 		});
 		rows.push(MenuEntry::separator());
 		rows.push(MenuEntry::new(stencil_platform::reveal_label(), FileAction::Reveal));
-		rows.push(MenuEntry::new(tr!("file_actions.open_in_default_app_menu"), FileAction::OpenOutside));
+		rows.push(MenuEntry::new(
+			tr!("file_actions.open_in_default_app_menu"),
+			FileAction::OpenOutside,
+		));
 		rows.push(MenuEntry::new(tr!("file_actions.copy_path"), FileAction::CopyPath));
-		rows.push(MenuEntry::new(tr!("file_actions.copy_relative_path"), FileAction::CopyRelativePath));
+		rows.push(MenuEntry::new(
+			tr!("file_actions.copy_relative_path"),
+			FileAction::CopyRelativePath,
+		));
 		if self.disk.shown.as_ref().is_some_and(|s| s.restored) {
 			rows.push(MenuEntry::separator());
-			rows.push(MenuEntry::new(tr!("file_actions.discard_restored_changes"), FileAction::Discard));
+			rows.push(MenuEntry::new(
+				tr!("file_actions.discard_restored_changes"),
+				FileAction::Discard,
+			));
 		}
 		rows
 	}

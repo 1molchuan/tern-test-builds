@@ -679,7 +679,8 @@ fn tools(app: &mut Tern) {
 	);
 }
 
-/// This machine's git executable (the external editor is on the Files & Editor page).
+/// This machine's git executable (the external editor is on the Files & Editor
+/// page).
 #[cfg(desktop)]
 fn programs(app: &mut Tern) {
 	let sec = section(app, &stencil_i18n::tr!("prefs.git.git_executable"));

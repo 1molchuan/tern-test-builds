@@ -5,9 +5,9 @@
 //! and the largest canvases by element), the per-tag table (sortable by any
 //! column) and the detached subtrees.
 
-use stencil_i18n::tr;
 use std::collections::HashMap;
 
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_ui::{EventKind, Items, NodeId, Tag, Ui, ui};
 
@@ -70,7 +70,9 @@ impl Col {
 }
 
 /// The shared per-tag table column declarations.
-fn tag_columns<'a>(labels: &'a [std::borrow::Cow<'static, str>; 4]) -> [stencil_kit::table::Column<'a>; 4] {
+fn tag_columns<'a>(
+	labels: &'a [std::borrow::Cow<'static, str>; 4],
+) -> [stencil_kit::table::Column<'a>; 4] {
 	std::array::from_fn(|i| stencil_kit::table::Column {
 		label:    &labels[i],
 		class:    "mem-c",
@@ -387,7 +389,11 @@ impl Panel {
 		let uncounted = rows.len();
 		if let Some(rest) = now.uncounted().filter(|&b| b > 0) {
 			let was = before.and_then(GpuSnapshot::uncounted);
-			rows.push((tr!("memory.not_counted"), rest, was.map(|w| i128::from(rest) - i128::from(w))));
+			rows.push((
+				tr!("memory.not_counted"),
+				rest,
+				was.map(|w| i128::from(rest) - i128::from(w)),
+			));
 		}
 		let most = rows.iter().map(|r| r.1).max().unwrap_or(1).max(1);
 		while self.kind_rows.len() < rows.len() {
@@ -489,7 +495,12 @@ impl Panel {
 			ui.set_attr(
 				slot.row,
 				"aria-label",
-				tr!("memory.canvas_details", canvas = &c.description, size = bytes(b.total()), details = &details),
+				tr!(
+					"memory.canvas_details",
+					canvas = &c.description,
+					size = bytes(b.total()),
+					details = &details
+				),
 			);
 		}
 	}
@@ -585,7 +596,8 @@ impl Panel {
 			ui.set_text(slot.cells[1], &root.text);
 			let size = tr!("memory.node_count", nodes = root.size, shown = count(root.size));
 			ui.set_text(slot.cells[2], &size);
-			let label = tr!("memory.root_label", description = &root.description, size = size.as_str());
+			let label =
+				tr!("memory.root_label", description = &root.description, size = size.as_str());
 			ui.set_attr(slot.row, "aria-label", label);
 		}
 	}
@@ -668,7 +680,17 @@ fn totals(s: &Snapshot) -> [(std::borrow::Cow<'static, str>, u64, String); 13] {
 		(tr!("memory.pseudo_elements"), c(s.pseudo)),
 		(tr!("memory.attached"), c(s.attached)),
 		(tr!("memory.detached"), c(s.detached)),
-		(tr!("memory.listeners"), (n(s.listeners), tr!("memory.listener_count", listeners = count(s.listeners), elements = count(s.listening)))),
+		(
+			tr!("memory.listeners"),
+			(
+				n(s.listeners),
+				tr!(
+					"memory.listener_count",
+					listeners = count(s.listeners),
+					elements = count(s.listening)
+				),
+			),
+		),
 		(tr!("memory.images"), c(s.images)),
 		(tr!("memory.image_memory"), b(s.image_bytes)),
 		(tr!("memory.stylesheets"), c(s.sheets)),

@@ -221,6 +221,10 @@ pub fn is_root() -> bool {
 /// Whether this process runs with elevated privileges: real or effective root
 /// on Unix, an elevated token on Windows.
 #[must_use]
+#[cfg_attr(
+	not(any(unix, windows)),
+	expect(clippy::missing_const_for_fn, reason = "only the browser build is constant")
+)]
 pub fn is_elevated() -> bool {
 	#[cfg(unix)]
 	{
@@ -280,6 +284,10 @@ fn windows_elevated() -> bool {
 /// Unix, `sid:<SID>` on Windows), to ensure persisted records are only
 /// restored as the same user that accepted them.
 #[must_use]
+#[cfg_attr(
+	not(any(unix, windows)),
+	expect(clippy::missing_const_for_fn, reason = "only the browser build is constant")
+)]
 pub fn current_id() -> Option<String> {
 	#[cfg(unix)]
 	{

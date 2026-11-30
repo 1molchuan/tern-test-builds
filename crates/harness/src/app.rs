@@ -154,10 +154,9 @@ pub enum CommandError {
 impl std::fmt::Display for CommandError {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		match self {
-			Self::Unsupported(what) => f.write_str(&stencil_i18n::tr!(
-				"session.unsupported",
-				what = *what,
-			)),
+			Self::Unsupported(what) => {
+				f.write_str(&stencil_i18n::tr!("session.unsupported", what = *what,))
+			},
 			Self::Failed(message) => f.write_str(message),
 			Self::Stop(reason) => f.write_str(&stencil_i18n::tr!("session.stopped", reason = reason)),
 		}

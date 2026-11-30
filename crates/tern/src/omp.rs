@@ -57,9 +57,10 @@ pub fn carly_command() -> Result<std::process::Command, String> {
 }
 
 /// [`carly_command`] for the Carlys the daemon hosts for other devices'
-/// windows (a phone, a browser tab): a missing omp is named as this
-/// machine's, which the window asking runs nothing of, as git's AI help on a
-/// host says it.
+/// windows (a phone, a browser tab).
+///
+/// A missing omp is named as this machine's, which the window asking runs
+/// nothing of, as git's AI help on a host says it.
 #[cfg(hosts)]
 pub fn hosted_carly_command() -> Result<std::process::Command, String> {
 	carly_command().map_err(|_| {

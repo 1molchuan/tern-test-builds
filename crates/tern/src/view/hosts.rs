@@ -1408,6 +1408,8 @@ fn mount_dialog(app: &mut Tern, title: &str) {
 		.dismiss_on_backdrop()
 		.on_close(cancel_dialog)
 		.on_escape(|app: &mut Tern| {
+			#[cfg(not(desktop))]
+			let _ = app;
 			#[cfg(desktop)]
 			if setup::showing(app) {
 				setup::back(app);

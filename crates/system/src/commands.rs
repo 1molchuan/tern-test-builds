@@ -243,7 +243,8 @@ impl Word {
 	/// # Errors
 	/// The line does not read.
 	pub fn parse(words: &[Token]) -> Result<Self, String> {
-		let a = Args::new(words).ok_or_else(|| stencil_i18n::tr!("command.empty_line").into_owned())?;
+		let a =
+			Args::new(words).ok_or_else(|| stencil_i18n::tr!("command.empty_line").into_owned())?;
 		Ok(match a.head {
 			"system" if a.is_empty() => Self::Inspect,
 			"system" => return Err(stencil_i18n::tr!("error.system_arity", count = a.len())),
@@ -261,13 +262,13 @@ impl Word {
 			},
 			"global-shortcut" => {
 				let text = a.text()?;
-				let accelerator = text
-					.parse::<Accelerator>()
-					.map_err(|e| stencil_i18n::tr!(
+				let accelerator = text.parse::<Accelerator>().map_err(|e| {
+					stencil_i18n::tr!(
 						"error.shortcut_syntax",
 						error = e.to_string(),
 						text = format!("{text:?}"),
-					))?;
+					)
+				})?;
 				Self::GlobalShortcut(accelerator)
 			},
 			"global-input" => Self::GlobalInput(match a.args {
@@ -285,10 +286,12 @@ impl Word {
 					granted:    match state.text.as_str() {
 						"on" => true,
 						"off" => false,
-						other => return Err(stencil_i18n::tr!(
-							"error.permission_value",
-							other = format!("{other:?}"),
-						)),
+						other => {
+							return Err(stencil_i18n::tr!(
+								"error.permission_value",
+								other = format!("{other:?}"),
+							));
+						},
 					},
 				},
 				_ => return Err(stencil_i18n::tr!("error.permission_usage").into_owned()),
@@ -413,15 +416,9 @@ fn parse_dialog(a: &Args<'_>) -> Result<Word, String> {
 		("cancel", []) => DialogAnswer::Cancel,
 		("cancel", _) => return Err(stencil_i18n::tr!("error.dialog_cancel_usage").into_owned()),
 		("button", [n, state @ ..]) => {
-			let index = n
-				.text
-				.parse()
-				.ok()
-				.filter(|_| !n.quoted)
-				.ok_or_else(|| stencil_i18n::tr!(
-					"error.dialog_button_index",
-					index = format!("{:?}", n.text),
-				))?;
+			let index = n.text.parse().ok().filter(|_| !n.quoted).ok_or_else(|| {
+				stencil_i18n::tr!("error.dialog_button_index", index = format!("{:?}", n.text),)
+			})?;
 			let checked = match state {
 				[] => None,
 				[s] if s.text == "checked" => Some(true),

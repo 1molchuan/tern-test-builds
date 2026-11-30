@@ -32,8 +32,11 @@ pub(super) struct Analysed {
 	/// Keeps the fragment's address from being reused while this entry
 	/// names its scene by it.
 	pub(super) pin:   Weak<Fragment>,
-	pub(super) found: Option<(Bits, Vec<(SlotId, u64)>, Rc<[Seen]>)>,
+	pub(super) found: Option<Found>,
 }
+
+/// A walk's parameters, the slot values it read and what it saw.
+pub(super) type Found = (Bits, Vec<(SlotId, u64)>, Rc<[Seen]>);
 
 /// Bits of a walk's `bounds`, `base`, `device` and `max`.
 pub(super) type Bits = [u32; 7];

@@ -32,10 +32,9 @@ pub(super) fn install(lua: &Lua, tern: &Table) -> mlua::Result<()> {
 	base64.set(
 		"decode",
 		lua.create_function(|lua, text: LuaString| {
-			let bytes = decode(&text.as_bytes())
-				.map_err(|reason| mlua::Error::runtime(stencil_i18n::tr!(
-					"base64.decode", reason = reason.to_string()
-				)))?;
+			let bytes = decode(&text.as_bytes()).map_err(|reason| {
+				mlua::Error::runtime(stencil_i18n::tr!("base64.decode", reason = reason))
+			})?;
 			lua.create_string(bytes)
 		})?,
 	)?;

@@ -21,6 +21,8 @@ mod pool;
 
 use std::{io, sync::Arc, time::Duration};
 
+use stencil_i18n::tr;
+
 #[cfg(feature = "server")]
 pub use self::{
 	claim::Listener,
@@ -28,8 +30,6 @@ pub use self::{
 	net::{Net, NetConfig},
 	pool::PeerConn,
 };
-use stencil_i18n::tr;
-
 use crate::{NodeId, Way};
 
 /// The UDP port a mesh node binds by default, beside Tern's 8376 so the two

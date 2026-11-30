@@ -34,7 +34,9 @@ impl HasUi for Notes {
 impl Doc for Notes {
 	fn locale_changed(&mut self) {
 		let root = self.ui.root();
-		self.ui.set_attr(root, "data-locale", stencil_i18n::active_locale().to_string());
+		self
+			.ui
+			.set_attr(root, "data-locale", stencil_i18n::active_locale().to_string());
 	}
 
 	fn menus(&mut self) -> Option<&mut Menus> {
@@ -138,7 +140,9 @@ fn locale_command_updates_every_hosted_document_and_restores_english() {
 		assert_eq!(session.control(command).0, Ok(None));
 		for (_, doc) in session.documents() {
 			for (attr, expected) in [("lang", lang), ("dir", direction), ("data-locale", lang)] {
-				let value = doc.attr(doc.root(), attr).and_then(stencil_ui::AttrValue::text);
+				let value = doc
+					.attr(doc.root(), attr)
+					.and_then(stencil_ui::AttrValue::text);
 				assert_eq!(value.as_deref(), Some(expected), "{command}: {attr}");
 			}
 		}

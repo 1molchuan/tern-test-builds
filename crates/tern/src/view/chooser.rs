@@ -86,10 +86,11 @@ impl Entry {
 	}
 }
 
-/// The block types a chooser offers now, in order: the terminal, the
-/// agent, the strip's other blocks and Carly, those that can open here
-/// ([`Command::available`]); then each block type the current host's Ready
-/// plugins offer in the palette.
+/// The block types a chooser offers now, in order.
+///
+/// First the terminal, the agent, the strip's other blocks and Carly, those
+/// that can open here ([`Command::available`]); then each block type the
+/// current host's Ready plugins offer in the palette.
 pub fn entries(app: &Tern) -> Vec<Entry> {
 	let strip: &[(&str, Command)] = &addstrip::BLOCKS;
 	let (lead, rest) = strip.split_at(1);

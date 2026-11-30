@@ -76,7 +76,8 @@ pub fn list(settings: &Settings, prefix: &str) -> Result<Value, String> {
 	serde_json::to_value(values).map_err(|error| error.to_string())
 }
 
-/// What Carly's `inspect object="settings"` reads instead of a typed schema:
+/// What Carly's `inspect object="settings"` reads instead of a typed schema.
+///
 /// `settings`, each preference whose dotted key starts with `prefix` by that
 /// key, and `changed`, those of them off their defaults (what
 /// `settings.json` keeps). Without a prefix each preference is its value

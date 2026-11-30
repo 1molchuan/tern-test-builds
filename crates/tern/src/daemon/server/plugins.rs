@@ -13,7 +13,9 @@
 //! state file keeps it like any pane. iOS hosts no plugins: its daemon's
 //! panes run the built-in lenses and no block starts there.
 
-use std::{path::PathBuf, sync::Arc, time::Instant};
+#[cfg(hosts)]
+use std::time::Instant;
+use std::{path::PathBuf, sync::Arc};
 
 #[cfg(hosts)]
 use serde_json::Value;
@@ -26,7 +28,9 @@ use stencil_plugins::host::{
 #[cfg(hosts)]
 use stencil_term::{Inbox, Screen, Terminal, surface::SurfaceId};
 
-use super::{Daemon, Identity, Note, PluginLaunch, Reply, Spawn, state::Opening};
+#[cfg(hosts)]
+use super::Note;
+use super::{Daemon, Identity, PluginLaunch, Reply, Spawn, state::Opening};
 #[cfg(hosts)]
 use super::{Pane, attention::Attention, expand_home, replay::Replay};
 use crate::settings::Settings;
@@ -34,6 +38,7 @@ use crate::settings::Settings;
 use crate::{plugins, profile, session::shell_events::HandleTracker};
 
 /// A pane event for the plugins' host hooks (`tern.on`).
+#[cfg_attr(not(hosts), expect(dead_code, reason = "no plugins run in this process here"))]
 pub(super) enum Hook {
 	/// A shell command began (`command_started`).
 	Started {
@@ -68,6 +73,15 @@ impl Daemon {
 	/// Starts the plugins `settings` allow, waking the loop with
 	/// [`Note::Plugins`] when they have something for it; none without a
 	/// config directory.
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			clippy::needless_pass_by_ref_mut,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn load_plugins(&mut self, settings: &Settings) {
 		#[cfg(hosts)]
 		{
@@ -95,6 +109,14 @@ impl Daemon {
 	/// Applies window `from`'s resolved locale to current and future host
 	/// plugins. As with surface settings, another machine's window cannot
 	/// override the locale while a local window is attached.
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::unused_self,
+			clippy::needless_pass_by_ref_mut,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn set_plugin_locale(&mut self, from: u64, locale: stencil_i18n::Locale) {
 		#[cfg(hosts)]
 		{
@@ -116,6 +138,15 @@ impl Daemon {
 
 	/// Stops every plugin (at the loop's end, before a handoff) and applies
 	/// what they left, so their blocks' last saved state is kept.
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			clippy::needless_pass_by_ref_mut,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn stop_plugins(&mut self) {
 		#[cfg(hosts)]
 		if let Some(plugins) = &mut self.hubs.plugins {
@@ -127,6 +158,15 @@ impl Daemon {
 	/// Starts the plugins again after [`Daemon::stop_plugins`] (a handoff
 	/// that failed): running blocks resume from their saved state.
 	#[cfg(unix)]
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			clippy::needless_pass_by_ref_mut,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn restart_plugins(&mut self) {
 		#[cfg(hosts)]
 		if let Some(plugins) = &mut self.hubs.plugins {
@@ -160,6 +200,14 @@ impl Daemon {
 
 	/// The plugin catalog windows are welcomed with (JSON); `None` without
 	/// plugins.
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn catalog_json(&self) -> Option<String> {
 		#[cfg(hosts)]
 		if let Some(plugins) = &self.hubs.plugins {
@@ -174,6 +222,14 @@ impl Daemon {
 	///
 	/// # Errors
 	/// `no block type KIND on this host` when no plugin here defines it.
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::unused_self,
+			clippy::needless_pass_by_ref_mut,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn start_block(
 		&mut self,
 		spawn: &Spawn,
@@ -267,6 +323,14 @@ impl Daemon {
 	/// Runs the plugins' `spawn` filters on a shell pane about to start
 	/// `program` with `args` in `cwd`, `env` set over its environment, and
 	/// applies what they return (a directory that is not one is ignored).
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn filter_spawn(
 		&self,
 		program: &mut String,
@@ -300,6 +364,14 @@ impl Daemon {
 	/// its command: the chat pane `pane` ran in `shell` (empty: this
 	/// machine's), opening in `cwd`, its shell running command line `line`.
 	/// `None` keeps Tern's command (and without plugins).
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn filter_reopen(
 		&self,
 		pane: u64,
@@ -335,6 +407,10 @@ impl Daemon {
 	}
 
 	/// Tells the plugins' hooks pane `pane`'s `hook`.
+	#[cfg_attr(
+		not(hosts),
+		expect(clippy::unused_self, reason = "no plugins run in this process here")
+	)]
 	pub(super) fn hook(&self, pane: u64, hook: Hook) {
 		#[cfg(hosts)]
 		if let Some(plugins) = &self.hubs.plugins {
@@ -354,6 +430,14 @@ impl Daemon {
 
 	/// Tells the plugins which panes run (`tern.pane.list()`): every pane
 	/// whose program has not exited.
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn sync_panes(&self) {
 		#[cfg(hosts)]
 		if let Some(plugins) = &self.hubs.plugins {
@@ -404,6 +488,10 @@ impl Daemon {
 
 	/// Reloads plugin `plugin` (empty: every plugin) under the settings as
 	/// saved; the catalog after.
+	#[cfg_attr(
+		not(hosts),
+		expect(clippy::needless_pass_by_ref_mut, reason = "no plugins run in this process here")
+	)]
 	fn reload_catalog(&mut self, plugin: &str) -> String {
 		let settings = Settings::load();
 		#[cfg(hosts)]
@@ -426,6 +514,10 @@ impl Daemon {
 	/// Pane `pane`'s lens block `block` heard `event` (JSON) from window
 	/// `from`: to the plugin whose lens it shows, with what the block keeps
 	/// for a worker that never saw its capture (after a reload or a restart).
+	#[cfg_attr(
+		not(hosts),
+		expect(clippy::unused_self, reason = "no plugins run in this process here")
+	)]
 	pub(super) fn block_event(&self, from: u64, pane: u64, block: u32, event: String) {
 		#[cfg(hosts)]
 		if let Some(plugins) = &self.hubs.plugins {
@@ -441,6 +533,10 @@ impl Daemon {
 
 	/// Window `from` clicked `action`, a button of plugin `plugin`'s widget
 	/// card: to the plugin's host half, its effects to that window.
+	#[cfg_attr(
+		not(hosts),
+		expect(clippy::unused_self, reason = "no plugins run in this process here")
+	)]
 	pub(super) fn widget_action(
 		&self,
 		from: u64,
@@ -516,6 +612,15 @@ impl Daemon {
 
 	/// [`Note::Plugins`]: reloads when the plugins directory changed, then
 	/// applies what the plugins' workers queued.
+	#[cfg_attr(
+		not(hosts),
+		expect(
+			clippy::missing_const_for_fn,
+			clippy::unused_self,
+			clippy::needless_pass_by_ref_mut,
+			reason = "no plugins run in this process here"
+		)
+	)]
 	pub(super) fn plugins_ready(&mut self) {
 		#[cfg(hosts)]
 		{

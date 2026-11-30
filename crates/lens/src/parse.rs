@@ -268,8 +268,14 @@ fn entries<'a>(
 		*budget -= 1;
 		let mut label = vec![key];
 		match value {
-			Value::Object(o) => label.push(span(format!(" {{…}} {}", stencil_i18n::tr!("counts.keys", count = o.len())), "muted")),
-			Value::Array(a) => label.push(span(format!(" […] {}", stencil_i18n::tr!("counts.items", count = a.len())), "muted")),
+			Value::Object(o) => label.push(span(
+				format!(" {{…}} {}", stencil_i18n::tr!("counts.keys", count = o.len())),
+				"muted",
+			)),
+			Value::Array(a) => label.push(span(
+				format!(" […] {}", stencil_i18n::tr!("counts.items", count = a.len())),
+				"muted",
+			)),
 			scalar => {
 				label.push(span(": ", "muted"));
 				label.push(scalar_span(scalar));

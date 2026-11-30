@@ -119,7 +119,7 @@ struct Mode {
 pub const FAMILY: Family = Family {
 	title_key: "families.search",
 	lenses: &[Builtin {
-		id:       "search.grep",
+		id:           "search.grep",
 		name_key:     "builtins.search_grep_name",
 		commands_key: "builtins.search_grep_commands",
 	}],
@@ -776,7 +776,9 @@ impl Incremental for Search {
 		};
 		match (node, status) {
 			(Some(node), _) => Some(node),
-			(None, Some(1)) => Some(build::text(vec![build::span(stencil_i18n::tr!("search.no_matches"), "muted")])),
+			(None, Some(1)) => {
+				Some(build::text(vec![build::span(stencil_i18n::tr!("search.no_matches"), "muted")]))
+			},
 			(None, _) => None,
 		}
 	}
@@ -860,8 +862,10 @@ fn render_files(committed: &[String], extra: &[&str], cwd: Option<&Path>) -> Opt
 			..Item::default()
 		})
 		.collect();
-	let mut c =
-		vec![build::text(vec![build::span(stencil_i18n::tr!("counts.files", count = total), "muted")]), build::list(items)];
+	let mut c = vec![
+		build::text(vec![build::span(stencil_i18n::tr!("counts.files", count = total), "muted")]),
+		build::list(items),
+	];
 	if shown < total {
 		c.push(build::overflow(total - shown));
 	}

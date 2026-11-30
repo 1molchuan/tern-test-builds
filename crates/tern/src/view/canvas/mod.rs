@@ -1373,10 +1373,6 @@ fn copy_png(app: &mut Tern, id: u64) {
 
 /// The pane menu's canvas rows for block `id`: export and copy as a
 /// picture.
-#[cfg_attr(
-	wasm,
-	expect(clippy::vec_init_then_push, reason = "the desktop's export rows come first")
-)]
 pub fn pane_items(app: &Tern, id: u64) -> Vec<MenuItem<Tern>> {
 	let Some(view) = app.stage.canvas(id) else {
 		return Vec::new();

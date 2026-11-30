@@ -398,7 +398,7 @@ pub fn open_filter(app: &mut Tern, id: u64, col: Option<usize>, text: Option<Str
 			.mount(ui, group);
 		let go =
 			phone_sheet::primary(ui, parts.foot, &tr!("sqlite.phone_sheets.show_rows"), move |app| {
-				apply_filter(app, id)
+				apply_filter(app, id);
 			});
 		if let Some(view) = app.stage.sqlite_mut(id) {
 			view.phone.sheets.filter =

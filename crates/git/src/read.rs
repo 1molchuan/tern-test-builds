@@ -250,7 +250,9 @@ pub fn range_detail(repo: &Repo, oldest: &str, newest: &str) -> Result<RangeDeta
 	Ok(RangeDetail { oldest: oldest.to_owned(), newest: newest.to_owned(), files })
 }
 
-/// What review `source` holds: the scope its files' diffs open in, its
+/// What review `source` holds.
+///
+/// The scope its files' diffs open in, its
 /// files and how many commits it spans. A branch is compared from its merge
 /// base with the branch it is compared with ([`ReviewSource::Branch`]).
 pub fn review_detail(repo: &Repo, source: ReviewSource) -> Result<ReviewDetail, GitError> {

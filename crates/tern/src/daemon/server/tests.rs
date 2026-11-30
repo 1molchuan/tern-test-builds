@@ -3976,14 +3976,14 @@ fn ordinary_relay_frames_in_a_bulk_still_leave_room_for_other_panes_and_control(
 	let ordinary = pane_charge(&output);
 	assert!(client.send_pane_batch(7, bulk, group.iter().copied()));
 	rx.try_iter().for_each(drop); // daemon socket drained; remote writers haven't
-	assert!(!client.send_pane_batch(8, ordinary, [&output].into_iter()));
-	assert!(client.send_pane_batch(8, pane_charge(&small), [&small].into_iter()));
-	assert!(client.send_pane_batch(9, pane_charge(&small), [&small].into_iter()));
+	assert!(!client.send_pane_batch(8, ordinary, std::iter::once(&output)));
+	assert!(client.send_pane_batch(8, pane_charge(&small), std::iter::once(&small)));
+	assert!(client.send_pane_batch(9, pane_charge(&small), std::iter::once(&small)));
 	assert!(client.conn.tx.send(Bytes::from_static(b"control")).is_ok());
 
 	client.credit_pane(7, bulk);
 	for pane in [8, 9] {
-		assert!(client.send_pane_batch(pane, ordinary, [&output].into_iter()));
+		assert!(client.send_pane_batch(pane, ordinary, std::iter::once(&output)));
 	}
 	rx.try_iter().for_each(drop);
 	assert!(

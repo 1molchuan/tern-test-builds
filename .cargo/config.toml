@@ -23,6 +23,11 @@ rustflags = [
 [target.'cfg(any(target_os = "linux", target_os = "android"))']
 rustflags = ["-C", "force-frame-pointers=yes"]
 
+# Clippy takes Android's thread locals, emulated in a `thread_local!` of
+# another expansion, for ones whose `const { … }` initializer is missing.
+[target.'cfg(target_os = "android")']
+rustflags = ["-A", "clippy::missing_const_for_thread_local"]
+
 # One macOS deployment target for Rust and C. rustc defaults to 11.0 on
 # aarch64, but cc-rs (onig_sys, zstd-sys, …) falls back to the Xcode SDK's
 # DefaultDeploymentTarget, i.e. the host OS (27.2), and the linker then warns

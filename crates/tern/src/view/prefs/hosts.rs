@@ -612,7 +612,7 @@ fn self_hosted(app: &mut Tern, sec: NodeId) {
 	};
 	let ui = &mut app.ui;
 	ui!(ui, ctl =>
-		<input class="pf-in" type="password" placeholder={placeholder.to_owned()} autocomplete="off"
+		<input class="pf-in" type="password" placeholder={placeholder.clone()} autocomplete="off"
 			spellcheck="false" aria-label={stencil_i18n::tr!("prefs.hosts.api_key")} title={stencil_i18n::tr!("prefs.hosts.api_key_2")}
 			on:keydown={move |app: &mut Tern, ev: &mut Event| {
 				if ev.key != Some(Key::Enter) {

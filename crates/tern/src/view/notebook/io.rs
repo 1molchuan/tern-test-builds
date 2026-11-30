@@ -569,9 +569,10 @@ pub(super) fn ask_host(
 	request: impl FnOnce(u64) -> NotebookRequest,
 ) -> bool {
 	let Tern { session, notebooks, ui, .. } = app;
-	let name = match session.host(host) {
-		Some(host) => std::borrow::Cow::Borrowed(host.name.as_str()),
-		None => tr!("blocks.notebook.the_host"),
+	let name = if let Some(host) = session.host(host) {
+		std::borrow::Cow::Borrowed(host.name.as_str())
+	} else {
+		tr!("blocks.notebook.the_host")
 	};
 	let Some(client) = session.screen_client(host) else {
 		stencil_kit::toast_level(
@@ -717,10 +718,10 @@ fn ask_overwrite(app: &mut Tern, id: u64, again: Again, over: Option<u64>, what:
 			name = stencil_i18n::Arg::display(&name),
 			what = stencil_i18n::Arg::display(&what)
 		),
-		detail:   Some(String::from(
+		detail:   Some(
 			tr!("blocks.notebook.overwriting_replaces_what_the_other_program_wrote_reloading_drops")
 				.into_owned(),
-		)),
+		),
 		buttons:  vec![
 			tr!("blocks.notebook.overwrite").into_owned(),
 			tr!("blocks.notebook.reload").into_owned(),
@@ -1214,6 +1215,7 @@ pub fn poll_file(app: &mut Tern, id: u64) -> bool {
 
 /// Whether every notebook has taken up its document's last change from the
 /// disk ([`poll_disk`]: reloaded, or asking about it).
+#[cfg(native)]
 pub(super) fn disks_taken(app: &Tern) -> bool {
 	app.stage.notebook_views_ref().all(|v| {
 		v.file.as_ref().is_none_or(|f| {

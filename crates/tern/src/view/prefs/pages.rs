@@ -8,15 +8,17 @@ use stencil_kit::{
 use stencil_tern_icons::Icon;
 use stencil_ui::{Component, Modifiers, NodeId, ui};
 
-use super::{At, Tern};
+#[cfg(native)]
+use super::At;
+use super::Tern;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 use crate::{firstrun::Integration, settings::Renderer, view::hangs};
 use crate::{
 	profile,
 	session::hosts,
 	settings::{
-		self, BrowserData, ConfirmClose, CrossSessionClick, FocusEdge, FrameRate,
-		LinkClick, LinkTarget, Msaa, NewBlocks, Permission, SplitDir, TabDir,
+		self, BrowserData, ConfirmClose, CrossSessionClick, FocusEdge, FrameRate, LinkClick,
+		LinkTarget, Msaa, NewBlocks, Permission, SplitDir, TabDir,
 	},
 	view::{
 		commands::Command,
@@ -628,9 +630,7 @@ pub fn terminal(app: &mut Tern) {
 		(stencil_i18n::tr!("prefs.pages.fonts_after_yours"), faces),
 		(
 			stencil_i18n::tr!("prefs.pages.row_height"),
-			String::from(
-				stencil_i18n::tr!("prefs.pages.the_font_s_own_line_height_then").into_owned(),
-			),
+			stencil_i18n::tr!("prefs.pages.the_font_s_own_line_height_then").into_owned(),
 		),
 		(
 			stencil_i18n::tr!("prefs.pages.bold_text"),

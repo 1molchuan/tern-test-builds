@@ -183,7 +183,8 @@ impl Pane {
 		self.grid.draw(ui, &mut self.term);
 	}
 
-	/// Rebuilds localized surface content, keeping the recording and grid in place.
+	/// Rebuilds localized surface content, keeping the recording and grid in
+	/// place.
 	pub fn locale_changed<A: HasUi>(&mut self, ui: &mut Ui<A>) {
 		for m in self.views.mounted.drain(..) {
 			drop(m.view.unmount(ui));

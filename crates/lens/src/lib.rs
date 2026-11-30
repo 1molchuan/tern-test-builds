@@ -42,9 +42,9 @@ pub use self::collect::{Ctx, Incremental, collect, collect_done, stream};
 use self::command::Command;
 
 pub mod build;
-mod i18n;
 mod collect;
 pub mod command;
+mod i18n;
 pub mod parse;
 pub mod testing;
 

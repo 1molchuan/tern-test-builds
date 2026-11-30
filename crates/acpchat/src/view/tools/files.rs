@@ -53,7 +53,9 @@ pub(super) fn read(tool: &Tool, cx: &Cx<'_>) -> Card {
 	card.target = Some(file.target());
 	card.href.clone_from(&file.href);
 	if let Some(pages) = input(tool, "pages") {
-		card.meta.push(stencil_i18n::tr!("view_tools_files.pages", pages = pages).into());
+		card
+			.meta
+			.push(stencil_i18n::tr!("view_tools_files.pages", pages = pages).into());
 	}
 	card.inline = true;
 	if tool.status == ToolStatus::Done {
@@ -279,7 +281,11 @@ fn read_body(tool: &Tool, file: &ReadFile, trim: Option<usize>) -> Vec<Node<Msg>
 				.map_or_default(Vec::as_slice);
 			return notebook_cells(cells);
 		},
-		Some("file_unchanged") => return vec![note_text(stencil_i18n::tr!("view_tools_files.unchanged_since_the_last_read"))],
+		Some("file_unchanged") => {
+			return vec![note_text(stencil_i18n::tr!(
+				"view_tools_files.unchanged_since_the_last_read"
+			))];
+		},
 		Some("pdf" | "parts") => {
 			return output_text(tool)
 				.map_or_default(|t| vec![note_text(strip_reminders(unfence(&t)))]);
@@ -347,7 +353,11 @@ fn read_text(tool: &Tool) -> Option<ReadText> {
 		let truncated = file.get("truncatedByTokenCap").and_then(Value::as_bool) == Some(true);
 		let notice = truncated.then(|| {
 			let n = |k: &str| file.get(k).and_then(Value::as_u64).unwrap_or(0);
-			stencil_i18n::tr!("view_tools_files.truncated", shown = n("numLines"), total = n("totalLines"))
+			stencil_i18n::tr!(
+				"view_tools_files.truncated",
+				shown = n("numLines"),
+				total = n("totalLines")
+			)
 		});
 		return Some(ReadText {
 			start: file.get("startLine").and_then(Value::as_u64).unwrap_or(1),
@@ -491,7 +501,9 @@ fn read_url(tool: &Tool, url: &str) -> Card {
 	let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
 	let shown = &lines[..lines.len().min(URL_LINES)];
 	if shown.is_empty() {
-		card.body.push(note_text(stencil_i18n::tr!("view_tools_files.no_content")));
+		card
+			.body
+			.push(note_text(stencil_i18n::tr!("view_tools_files.no_content")));
 	} else {
 		let shown = shown
 			.iter()
@@ -836,7 +848,9 @@ pub(super) fn write(tool: &Tool, cx: &Cx<'_>) -> Card {
 	let content = content.replace('\r', "");
 	let lines = content.lines().count();
 	if lines > 0 {
-		card.meta.push(stencil_i18n::tr!("counts.lines", count = lines).into());
+		card
+			.meta
+			.push(stencil_i18n::tr!("counts.lines", count = lines).into());
 	}
 	if failed || content.is_empty() {
 		return card;

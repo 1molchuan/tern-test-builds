@@ -55,7 +55,15 @@ mod tests {
 			check_attrs(&ui, "ar", "rtl");
 			assert_eq!(style::direction(&ui, input), Direction::Rtl);
 			ui.flush();
-			assert!(ui.node(input).layout.inline.as_ref().unwrap().paragraph.is_rtl());
+			assert!(
+				ui.node(input)
+					.layout
+					.inline
+					.as_ref()
+					.unwrap()
+					.paragraph
+					.is_rtl()
+			);
 
 			let generation = ui.generation();
 			assert!(!ui.sync_locale());
@@ -66,7 +74,15 @@ mod tests {
 			check_attrs(&ui, "en", "ltr");
 			assert_eq!(style::direction(&ui, input), Direction::Ltr);
 			ui.flush();
-			assert!(!ui.node(input).layout.inline.as_ref().unwrap().paragraph.is_rtl());
+			assert!(
+				!ui.node(input)
+					.layout
+					.inline
+					.as_ref()
+					.unwrap()
+					.paragraph
+					.is_rtl()
+			);
 		});
 	}
 

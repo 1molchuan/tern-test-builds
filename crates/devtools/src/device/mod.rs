@@ -48,15 +48,15 @@ impl Screen {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Preset {
 	/// The translation key for its name in the menu.
-	pub name_key:   &'static str,
+	pub name_key: &'static str,
 	/// Viewport width in CSS px.
-	pub width:  f32,
+	pub width:    f32,
 	/// Viewport height in CSS px.
-	pub height: f32,
+	pub height:   f32,
 	/// Its device pixel ratio; `None` keeps the window's.
-	pub scale:  Option<f32>,
+	pub scale:    Option<f32>,
 	/// Its screen: touch is emulated on all but [`Screen::Desktop`].
-	pub screen: Screen,
+	pub screen:   Screen,
 }
 
 /// The presets after Responsive: desktop sizes first (the house
@@ -65,52 +65,52 @@ pub struct Preset {
 pub const PRESETS: &[Preset] = &[
 	Preset {
 		name_key: "device.preset_desktop",
-		width:  1440.0,
-		height: 900.0,
-		scale:  None,
-		screen: Screen::Desktop,
+		width:    1440.0,
+		height:   900.0,
+		scale:    None,
+		screen:   Screen::Desktop,
 	},
 	Preset {
 		name_key: "device.preset_desktop_small",
-		width:  1280.0,
-		height: 800.0,
-		scale:  None,
-		screen: Screen::Desktop,
+		width:    1280.0,
+		height:   800.0,
+		scale:    None,
+		screen:   Screen::Desktop,
 	},
 	Preset {
 		name_key: "device.preset_macbook_pro",
-		width:  1512.0,
-		height: 982.0,
-		scale:  None,
-		screen: Screen::Desktop,
+		width:    1512.0,
+		height:   982.0,
+		scale:    None,
+		screen:   Screen::Desktop,
 	},
 	Preset {
 		name_key: "device.preset_ipad_landscape",
-		width:  1024.0,
-		height: 768.0,
-		scale:  None,
-		screen: Screen::Ios,
+		width:    1024.0,
+		height:   768.0,
+		scale:    None,
+		screen:   Screen::Ios,
 	},
 	Preset {
 		name_key: "device.preset_ipad_pro",
-		width:  834.0,
-		height: 1194.0,
-		scale:  None,
-		screen: Screen::Ios,
+		width:    834.0,
+		height:   1194.0,
+		scale:    None,
+		screen:   Screen::Ios,
 	},
 	Preset {
 		name_key: "device.preset_iphone",
-		width:  393.0,
-		height: 852.0,
-		scale:  Some(3.0),
-		screen: Screen::Ios,
+		width:    393.0,
+		height:   852.0,
+		scale:    Some(3.0),
+		screen:   Screen::Ios,
 	},
 	Preset {
 		name_key: "device.preset_pixel",
-		width:  412.0,
-		height: 915.0,
-		scale:  Some(2.6),
-		screen: Screen::Android,
+		width:    412.0,
+		height:   915.0,
+		scale:    Some(2.6),
+		screen:   Screen::Android,
 	},
 ];
 

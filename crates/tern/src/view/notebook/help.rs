@@ -98,6 +98,7 @@ impl Help {
 	}
 
 	/// Whether the pause after a caret move runs (world commands wait it out).
+	#[cfg(native)]
 	pub const fn pausing(&self) -> bool {
 		self.due
 	}

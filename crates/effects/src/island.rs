@@ -91,19 +91,19 @@ static ID: LazyLock<ExtensionId> = LazyLock::new(|| {
 	})
 });
 
-pub(crate) fn register() {
+pub fn register() {
 	LazyLock::force(&ID);
 }
 
 /// Viewport-space contacts of a single, visible surface.
-pub(super) struct Joint {
-	pub(super) panel_x: f32,
-	pub(super) dock_x:  f32,
-	pub(super) span:    f32,
-	pub(super) radius:  f32,
+pub struct Joint {
+	pub panel_x: f32,
+	pub dock_x:  f32,
+	pub span:    f32,
+	pub radius:  f32,
 }
 
-pub(super) fn joint(doc: &Document, node: NodeId) -> Option<Joint> {
+pub fn joint(doc: &Document, node: NodeId) -> Option<Joint> {
 	let state = doc.extension::<Island>(*LazyLock::get(&ID)?)?;
 	let live = state.live.filter(|v| v.node == node)?;
 	let pose = live.pose;
@@ -121,7 +121,7 @@ pub(super) fn joint(doc: &Document, node: NodeId) -> Option<Joint> {
 	})
 }
 
-pub(super) fn revision(doc: &Document) -> u64 {
+pub fn revision(doc: &Document) -> u64 {
 	LazyLock::get(&ID)
 		.and_then(|&id| doc.extension::<Island>(id))
 		.map_or(0, |s| s.revision)
@@ -343,7 +343,7 @@ impl Island {
 				{
 					let (pose, velocity) = self
 						.flight
-						.map_or((target.seed, Pose::default()), |f| f.sample(doc.now));
+						.map_or_else(|| (target.seed, Pose::default()), |f| f.sample(doc.now));
 					self.flight = Some(Flight {
 						start: doc.now,
 						duration: if self.reduced { 0.0 } else { target.duration },
@@ -434,6 +434,10 @@ impl ElementExtension for Island {
 		self.dirty = true;
 	}
 
+	#[expect(
+		clippy::suspicious_operation_groupings,
+		reason = "`reduced` caches `doc.reduced_motion`; the names differ on purpose"
+	)]
 	fn flushed(&mut self, doc: &mut Document) {
 		if self.dirty || self.moving || self.reduced != doc.reduced_motion {
 			self.refresh(doc);

@@ -7,9 +7,12 @@
 //! thread; its answers arrive over a channel, wake the window, and
 //! [`Agents::poll`] takes them.
 
+use std::{ffi::OsString, time::SystemTime};
 #[cfg(unix)]
-use std::time::{Duration, Instant};
-use std::{ffi::OsString, thread, time::SystemTime};
+use std::{
+	thread,
+	time::{Duration, Instant},
+};
 
 use flume::{Receiver, Sender};
 use stencil_acp::{

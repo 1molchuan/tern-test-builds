@@ -669,8 +669,8 @@ fn drag_select(pane: &mut Pane, from: Vec2, to: Vec2) {
 
 #[test]
 fn selected_markdown_copies_as_its_source_on_request() {
-	let source = "## Plan\n\nSee [the docs](https://x.io) and **run** `cargo test`.\n\n- \
-	              one\n- two\n\n```rust\nlet x = 1;\n```";
+	let source = "## Plan\n\nSee [the docs](https://x.io) and **run** `cargo test`.\n\n- one\n- \
+	              two\n\n```rust\nlet x = 1;\n```";
 	let (mut pane, md) = markdown_pane(source);
 	let r = pane.app.ui.rect(md);
 	drag_select(&mut pane, r.origin() + 1.0, r.max() - 1.0);
@@ -6603,7 +6603,7 @@ fn sync_data_cold(pane: &mut Pane) {
 		images_version:    0,
 		attach:            false,
 		draft_editor:      false,
-		web: None,
+		web:               None,
 	};
 	pane.view.sync(&mut pane.app.ui, surface, &env);
 	pane.app.ui.flush();
@@ -9861,7 +9861,9 @@ fn a_toast_drawn_after_its_stay_ended_stays_quiet() {
 	pane.sync();
 	let shown = toasts(&pane);
 	assert!(
-		shown.iter().all(|&n| !pane.app.ui.text_content(n).contains("Saved")),
+		shown
+			.iter()
+			.all(|&n| !pane.app.ui.text_content(n).contains("Saved")),
 		"a toast drawn 6 s into its 5.2 s stays quiet"
 	);
 }
@@ -11482,12 +11484,15 @@ fn usage_lines_fold_with_their_run_and_take_a_line_of_their_own_under_the_answer
 			reply("r1", json!([])),
 			tool("t2"),
 			usage("u1"),
-			reply("a", json!([
-				{"id": "a.md", "k": "md", "p": {"text": "Because."}},
-				{"id": "a.tu", "k": "row", "p": {"role": "omp.turn.usage"}, "c": [
-					{"id": "a.tu.t", "k": "text", "p": {"text": "6.2s · 19K tok · $0.02 this turn"}},
-				]},
-			])),
+			reply(
+				"a",
+				json!([
+					{"id": "a.md", "k": "md", "p": {"text": "Because."}},
+					{"id": "a.tu", "k": "row", "p": {"role": "omp.turn.usage"}, "c": [
+						{"id": "a.tu.t", "k": "text", "p": {"text": "6.2s · 19K tok · $0.02 this turn"}},
+					]},
+				]),
+			),
 			usage("u2"),
 			json!({"id": "next", "k": "md", "p": {"text": "Next."}}),
 		]);
@@ -11495,16 +11500,25 @@ fn usage_lines_fold_with_their_run_and_take_a_line_of_their_own_under_the_answer
 		assert_eq!(heads.len(), 1, "{chat:?}: a request's usage line splits no run");
 		let ui = &pane.app.ui;
 		for id in ["t0", "t1", "u0", "t2", "u1"] {
-			assert!(ui.has_class(pane.el(id).expect("drawn"), "sf-folded"), "{chat:?}: {id} folds with its run");
+			assert!(
+				ui.has_class(pane.el(id).expect("drawn"), "sf-folded"),
+				"{chat:?}: {id} folds with its run"
+			);
 		}
 		let ids = ["a", "u2", "u2.row", "a.tu", "next"].map(|id| pane.el(id).expect("drawn"));
 		assert!(!ui.has_class(ids[1], "sf-work"), "{chat:?}: the answer's usage line is no run's");
 		let ui = &mut pane.app.ui;
 		let [answer, block, line, footer, next] = ids.map(|id| ui.rect(id));
-		assert!(line.h >= 14.0 && block.h >= line.h - 0.5, "{chat:?}: the line ({line:?}) takes its room");
+		assert!(
+			line.h >= 14.0 && block.h >= line.h - 0.5,
+			"{chat:?}: the line ({line:?}) takes its room"
+		);
 		assert!(line.y >= answer.y + answer.h - 0.5, "{chat:?}: the line sits under the answer");
 		assert!(next.y >= line.y + line.h - 0.5, "{chat:?}: what follows starts under the line");
-		assert!(footer.y >= line.y + line.h - 0.5, "{chat:?}: the turn footer ({footer:?}) hangs under the line ({line:?})");
+		assert!(
+			footer.y >= line.y + line.h - 0.5,
+			"{chat:?}: the turn footer ({footer:?}) hangs under the line ({line:?})"
+		);
 	}
 }
 

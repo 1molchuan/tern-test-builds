@@ -55,10 +55,12 @@ impl Job {
 
 /// A saved parser state; there is no parser to save one.
 #[derive(Clone, Debug)]
+#[expect(clippy::empty_enums, reason = "uninhabited like the parser state it stands in for")]
 pub enum Checkpoint {}
 
 impl Checkpoint {
 	/// The line it comes before.
+	#[expect(clippy::uninhabited_references, reason = "no value exists to reach it")]
 	pub const fn line(&self) -> usize {
 		match *self {}
 	}

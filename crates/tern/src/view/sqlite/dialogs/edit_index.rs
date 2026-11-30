@@ -15,7 +15,9 @@
 //!
 //! World words (`sqlite dialogs …` while it is open) are `Verb`'s.
 
-use std::{num::NonZero, sync::Arc};
+#[cfg(native)]
+use std::num::NonZero;
+use std::sync::Arc;
 
 use stencil_db::sqlite::{
 	conn::generate_savepoint_name,

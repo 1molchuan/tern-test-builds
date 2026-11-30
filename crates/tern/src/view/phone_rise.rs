@@ -1,4 +1,6 @@
-//! A menu rising out of the phone's composer: held, a chat's composer lists
+//! A menu rising out of the phone's composer.
+//!
+//! Held, a chat's composer lists
 //! its agents ([`stencil_surface::agents`]), and the list stands on the
 //! composer as one body with it, as what the Dock layout opens stands on the
 //! dock (`dock.css`).
@@ -33,7 +35,9 @@ pub struct Rise {
 }
 
 /// Stands menu `root`, just opened by a finger held at viewport `x` on
-/// `from` (the composer), on `from`'s top edge on the phone: as wide as it,
+/// `from` (the composer), on `from`'s top edge on the phone.
+///
+/// As wide as it,
 /// its neck under the finger but off the composer's round ends, where a
 /// fillet has no flat edge to meet. Taller than the room between the top bar
 /// and `from` (the keyboard up), it fills that room and scrolls (`.scroll`);

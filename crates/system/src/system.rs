@@ -1529,9 +1529,9 @@ impl System {
 				.iter()
 				.position(|(p, _)| p.0 == n)
 				.ok_or_else(|| stencil_i18n::tr!("error.dialog_pending_unknown_id", id = n))?,
-			None if self.pending.is_empty() => return Err(stencil_i18n::tr!(
-				"error.dialog_pending_missing",
-			).into_owned()),
+			None if self.pending.is_empty() => {
+				return Err(stencil_i18n::tr!("error.dialog_pending_missing",).into_owned());
+			},
 			None => 0,
 		};
 		let (id, dialog) = &self.pending[at];

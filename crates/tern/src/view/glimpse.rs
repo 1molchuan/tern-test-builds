@@ -1,4 +1,6 @@
-//! The glimpse on screen (`session::glimpse`): a block centered over the
+//! The glimpse on screen (`session::glimpse`).
+//!
+//! It is a block centered over the
 //! stage ([`RECT`]) for a look, the blocks under it dimmed
 //! (`.tn-gl-scrim`, glimpse.css), its header the handle that drags it to
 //! stay somewhere ([`super::panedrag`]: a pane's edge splits it there, its
@@ -117,14 +119,14 @@ pub fn release_pull(app: &mut Tern) {
 
 /// The next glimpse opens from `node`, whose presses leave it open: the
 /// Files pane, where a click on another file shows that one in it.
-pub fn set_invoker(app: &mut Tern, node: NodeId) {
+pub const fn set_invoker(app: &mut Tern, node: NodeId) {
 	app.glimpse.invoker = Some(node);
 }
 
 /// The glimpse the next sync shows grows out of viewport box `from` (the
 /// hover card a click on its row promoted); a sync showing none forgets
 /// it.
-pub fn grow_from(app: &mut Tern, from: gfx::Rect) {
+pub const fn grow_from(app: &mut Tern, from: gfx::Rect) {
 	app.glimpse.grow = Some(from);
 }
 

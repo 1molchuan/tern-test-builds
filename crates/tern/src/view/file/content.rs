@@ -137,7 +137,7 @@ pub(in crate::view) fn open_text(app: &Tern, file: &FileRef) -> Option<(Rope, Fi
 }
 
 /// The pane showing `file`, including while its document is still loading.
-#[cfg(native)]
+#[cfg(desktop)]
 pub fn document_pane(app: &Tern, file: &FileRef) -> Option<u64> {
 	app.session
 		.panes
@@ -147,7 +147,7 @@ pub fn document_pane(app: &Tern, file: &FileRef) -> Option<u64> {
 }
 
 /// A ready document snapshot and its edit version, or its loading/error state.
-#[cfg(native)]
+#[cfg(desktop)]
 pub fn document_snapshot(app: &Tern, id: u64) -> Result<Option<(Rope, u64)>, String> {
 	let Some(doc) = app.files.doc_of_block(id) else {
 		return Ok(None);
@@ -164,7 +164,7 @@ pub fn document_snapshot(app: &Tern, id: u64) -> Result<Option<(Rope, u64)>, Str
 }
 
 /// Applies an API edit through the document's undo, hub and autosave machinery.
-#[cfg(native)]
+#[cfg(desktop)]
 pub fn document_edit(
 	app: &mut Tern,
 	id: u64,
@@ -205,7 +205,7 @@ pub fn document_edit(
 }
 
 /// Completes a document save only once its hub confirms it, or reports failure.
-#[cfg(native)]
+#[cfg(desktop)]
 pub fn document_saved(app: &Tern, id: u64) -> Result<bool, String> {
 	let doc = app.files.doc_of_block(id).ok_or("document was closed")?;
 	match block_save_state(doc) {

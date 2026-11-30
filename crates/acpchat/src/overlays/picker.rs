@@ -214,7 +214,12 @@ impl Picker {
 			return Step::Stay;
 		}
 		if self.current.as_ref() == Some(&id) {
-			self.notice = Some(stencil_i18n::tr!("overlays_picker.the_open_session_can_t_be_deleted_start_a_new_one_first").into_owned());
+			self.notice = Some(
+				stencil_i18n::tr!(
+					"overlays_picker.the_open_session_can_t_be_deleted_start_a_new_one_first"
+				)
+				.into_owned(),
+			);
 			return Step::Stay;
 		}
 		self.confirm = Some(id);
@@ -243,8 +248,12 @@ impl Picker {
 			return None;
 		};
 		let (key, icon, noun) = match option.category {
-			Some(acp::SessionConfigOptionCategory::Model) => ("models", "cpu", "overlays_picker.noun_models"),
-			Some(acp::SessionConfigOptionCategory::Mode) => ("modes", "list", "overlays_picker.noun_modes"),
+			Some(acp::SessionConfigOptionCategory::Model) => {
+				("models", "cpu", "overlays_picker.noun_models")
+			},
+			Some(acp::SessionConfigOptionCategory::Mode) => {
+				("modes", "list", "overlays_picker.noun_modes")
+			},
 			_ => ("values", "settings", "overlays_picker.noun_values"),
 		};
 		let mut picker = Self::new(key, option.name.clone(), icon, noun);
@@ -283,7 +292,12 @@ impl Picker {
 	/// Grok's `modelState`), the current one marked; picking another sets
 	/// it through `session/set_model`.
 	pub fn legacy_models(models: &legacy::Models) -> Self {
-		let mut picker = Self::new("models", stencil_i18n::tr!("overlays_picker.title_models").into_owned(), "cpu", "overlays_picker.noun_models");
+		let mut picker = Self::new(
+			"models",
+			stencil_i18n::tr!("overlays_picker.title_models").into_owned(),
+			"cpu",
+			"overlays_picker.noun_models",
+		);
 		picker.rows = models
 			.available
 			.iter()
@@ -307,7 +321,12 @@ impl Picker {
 
 	/// The session modes.
 	pub fn modes(modes: &acp::SessionModeState) -> Self {
-		let mut picker = Self::new("modes", stencil_i18n::tr!("overlays_picker.title_modes").into_owned(), "list", "overlays_picker.noun_modes");
+		let mut picker = Self::new(
+			"modes",
+			stencil_i18n::tr!("overlays_picker.title_modes").into_owned(),
+			"list",
+			"overlays_picker.noun_modes",
+		);
 		picker.rows = modes
 			.available_modes
 			.iter()
@@ -327,7 +346,12 @@ impl Picker {
 
 	/// Every config option: a boolean flips, a select opens its values.
 	pub fn config(options: &[acp::SessionConfigOption]) -> Self {
-		let mut picker = Self::new("config", stencil_i18n::tr!("overlays_picker.title_config").into_owned(), "settings", "overlays_picker.noun_config");
+		let mut picker = Self::new(
+			"config",
+			stencil_i18n::tr!("overlays_picker.title_config").into_owned(),
+			"settings",
+			"overlays_picker.noun_config",
+		);
 		picker.verb = "overlays_picker.verb_change";
 		picker.rows = options
 			.iter()
@@ -336,10 +360,9 @@ impl Picker {
 					acp::SessionConfigKind::Select(s) => {
 						(value_name(s).unwrap_or_default(), Pick::Values(Box::new(o.clone())))
 					},
-					acp::SessionConfigKind::Boolean(b) => (
-						toggle(b.current_value),
-						Pick::Flip(o.id.clone(), b.current_value),
-					),
+					acp::SessionConfigKind::Boolean(b) => {
+						(toggle(b.current_value), Pick::Flip(o.id.clone(), b.current_value))
+					},
 					_ => (String::new(), Pick::Nothing),
 				};
 				let mut facts = Map::new();
@@ -362,7 +385,12 @@ impl Picker {
 	/// The stored sessions, filled by [`Feed::Sessions`]; `current` is the
 	/// open one.
 	pub fn sessions(current: Option<&str>) -> Self {
-		let mut picker = Self::new(SESSIONS, stencil_i18n::tr!("overlays_picker.title_sessions").into_owned(), "history", "overlays_picker.noun_sessions");
+		let mut picker = Self::new(
+			SESSIONS,
+			stencil_i18n::tr!("overlays_picker.title_sessions").into_owned(),
+			"history",
+			"overlays_picker.noun_sessions",
+		);
 		picker.layout = "cards";
 		picker.verb = "overlays_picker.verb_resume";
 		picker.current = current.map(str::to_owned);
@@ -381,7 +409,12 @@ impl Picker {
 	/// The agents `launch` offers to switch to (omp first when found).
 	pub fn agents(launch: &Launch) -> Self {
 		let current = launch.agent.id.as_str();
-		let mut picker = Self::new("agents", stencil_i18n::tr!("overlays_picker.title_agents").into_owned(), "user", "overlays_picker.noun_agents");
+		let mut picker = Self::new(
+			"agents",
+			stencil_i18n::tr!("overlays_picker.title_agents").into_owned(),
+			"user",
+			"overlays_picker.noun_agents",
+		);
 		picker.rows = launch
 			.agents
 			.iter()
@@ -446,8 +479,9 @@ impl Picker {
 
 	/// The action bar: the primary verb, Delete, the scope flip and Close.
 	fn actions(&self) -> Vec<Value> {
-		let mut actions =
-			vec![json!({"id": "use", "keys": ["enter"], "label": stencil_i18n::tr!(self.verb), "primary": true})];
+		let mut actions = vec![
+			json!({"id": "use", "keys": ["enter"], "label": stencil_i18n::tr!(self.verb), "primary": true}),
+		];
 		if self.delete_note.is_some() {
 			actions.push(json!({"id": "delete", "keys": ["backspace"], "label": stencil_i18n::tr!("overlays_picker.delete").into_owned()}));
 		}
@@ -485,7 +519,9 @@ impl Picker {
 		for hit in &ranked {
 			let row = hit.item.0;
 			let group = match (&self.source, &row.group) {
-				(Source::Sessions { .. }, _) if !self.query.is_empty() => Some(stencil_i18n::tr!("overlays_picker.matches").into_owned()),
+				(Source::Sessions { .. }, _) if !self.query.is_empty() => {
+					Some(stencil_i18n::tr!("overlays_picker.matches").into_owned())
+				},
 				(_, group) => group.clone(),
 			};
 			if !hit.hits.is_empty() {
@@ -533,8 +569,7 @@ impl Picker {
 			}),
 			Pick::Flip(config, on) => {
 				row.pick = Pick::Flip(config.clone(), !on);
-				row.facts
-					.insert("value".into(), Value::String(toggle(!on)));
+				row.facts.insert("value".into(), Value::String(toggle(!on)));
 				Step::Run(Effect::SetConfig {
 					id:    config,
 					value: acp::SessionConfigOptionValue::boolean(!on),
@@ -620,7 +655,10 @@ fn session_row(info: acp::SessionInfo, folder: Option<String>, now: jiff::Timest
 		id: info.session_id.0.to_string(),
 		label,
 		detail: folder,
-		group: Some(at.map_or_else(|| stencil_i18n::tr!("overlays_picker.day_earlier"), |at| day(at, now)).into_owned()),
+		group: Some(
+			at.map_or_else(|| stencil_i18n::tr!("overlays_picker.day_earlier"), |at| day(at, now))
+				.into_owned(),
+		),
 		facts,
 		title: at.map(|at| at.strftime("%Y-%m-%d %H:%M").to_string()),
 		pick: Pick::Session { id: info.session_id, cwd, add_dirs: info.additional_directories },
@@ -740,11 +778,14 @@ impl Overlay for Picker {
 			.prop("columns", columns)
 			.prop("query", &self.query)
 			.prop("current", self.current.iter().collect::<Vec<_>>())
-			.prop("empty", if self.scope == Some(Scope::Here) {
-				stencil_i18n::tr!("overlays_picker.empty_folder", noun = self.noun.as_str())
-			} else {
-				stencil_i18n::tr!("overlays_picker.empty", noun = self.noun.as_str())
-			})
+			.prop(
+				"empty",
+				if self.scope == Some(Scope::Here) {
+					stencil_i18n::tr!("overlays_picker.empty_folder", noun = self.noun.as_str())
+				} else {
+					stencil_i18n::tr!("overlays_picker.empty", noun = self.noun.as_str())
+				},
+			)
 			.prop("total", self.rows.len())
 			.prop("actions", Value::Array(actions))
 			.on_select(move |item| select(Action::Select(item.to_owned())))
@@ -770,7 +811,11 @@ impl Overlay for Picker {
 			"confirm",
 			confirm.map_or(Value::Null, |row| {
 				let note = self.delete_note.as_deref().unwrap_or_default();
-				let text = stencil_i18n::tr!("overlays_picker.confirm_delete", label = row.label.as_str(), note = note);
+				let text = stencil_i18n::tr!(
+					"overlays_picker.confirm_delete",
+					label = row.label.as_str(),
+					note = note
+				);
 				json!({
 					"text": text.trim_end(),
 					"act": "delete-confirm",

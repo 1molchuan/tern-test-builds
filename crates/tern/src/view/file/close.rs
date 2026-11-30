@@ -61,8 +61,10 @@ pub fn close_pane(app: &mut Tern, id: u64) -> bool {
 	false
 }
 
-/// Closes block `id` without asking (Carly's and scripts' closes, and
-/// [`close_pane`] once nothing would be lost): a canvas or a note goes as
+/// Closes block `id` without asking.
+///
+/// Carly's and scripts' closes, and [`close_pane`] once nothing would be
+/// lost, come here: a canvas or a note goes as
 /// [`crate::view::canvas::close_block`] or [`close_note`] says, any other
 /// block at once, unsaved text with it.
 pub fn close_now(app: &mut Tern, id: u64) {

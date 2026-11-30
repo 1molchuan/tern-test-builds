@@ -187,9 +187,7 @@ impl WorldCmd for World {
 				self,
 				Self::CursorHead | Self::CursorNear | Self::Cursor { .. } | Self::Stroke(_)
 			) {
-			return Err(failed(
-				tr!("control.headless_only", cursor = "cursor", pet = "pet"),
-			));
+			return Err(failed(tr!("control.headless_only", cursor = "cursor", pet = "pet")));
 		}
 		match self {
 			Self::Working(models) => {

@@ -314,14 +314,19 @@ fn gl_block(internal: u32) -> Result<Block, Error> {
 		0x93b0..=0x93bd | 0x93d0..=0x93dd => {
 			let srgb = internal >= 0x93d0;
 			let index = size(internal & 0xf)?;
-			let &(width, height) = ASTC_SIZES.get(index).ok_or_else(|| malformed(stencil_i18n::tr!("error.bad_astc")))?;
+			let &(width, height) = ASTC_SIZES
+				.get(index)
+				.ok_or_else(|| malformed(stencil_i18n::tr!("error.bad_astc")))?;
 			Block::Astc { width, height, srgb }
 		},
 		0x8c00..=0x8c03 | 0x8a54..=0x8a57 | 0x9137 | 0x9138 => {
 			return Err(malformed(stencil_i18n::tr!("error.pvrtc_textures_are_not_supported")));
 		},
 		_ => {
-			return Err(malformed(stencil_i18n::tr!("error.unsupported_ktx_compressed_format", internal = format!("{:#06x}", internal))));
+			return Err(malformed(stencil_i18n::tr!(
+				"error.unsupported_ktx_compressed_format",
+				internal = format!("{:#06x}", internal)
+			)));
 		},
 	})
 }
@@ -340,7 +345,12 @@ fn gl_plain(format: u32, ty: u32) -> Result<(Layout, usize), Error> {
 		0x80e0 | 0x8d9a => (3, BGRA, Shape::Color),
 		0x1908 | 0x8d99 => (4, RGBA, Shape::Color),
 		0x80e1 | 0x8d9b => (4, BGRA, Shape::Color),
-		_ => return Err(malformed(stencil_i18n::tr!("error.unsupported_ktx_format", format = format!("{:#06x}", format)))),
+		_ => {
+			return Err(malformed(stencil_i18n::tr!(
+				"error.unsupported_ktx_format",
+				format = format!("{:#06x}", format)
+			)));
+		},
 	};
 	let plain = |sample: Sample| Plain::Components { sample, order, channels: count };
 	let (layout, unit) = match ty {
@@ -369,10 +379,17 @@ fn gl_plain(format: u32, ty: u32) -> Result<(Layout, usize), Error> {
 				0x8036 => (4, [0xffc0_0000, 0x003f_f000, 0xffc, 0x3], 4),
 				0x8368 => (4, [0x3ff, 0x000f_fc00, 0x3ff0_0000, 0xc000_0000], 4),
 				GL_UNSIGNED_INT_24_8 => (4, [0xffff_ff00, 0, 0, 0], 1),
-				_ => return Err(malformed(stencil_i18n::tr!("error.unsupported_ktx_type", ty = format!("{:#06x}", ty)))),
+				_ => {
+					return Err(malformed(stencil_i18n::tr!(
+						"error.unsupported_ktx_type",
+						ty = format!("{:#06x}", ty)
+					)));
+				},
 			};
 			if fields != count {
-				return Err(malformed(stencil_i18n::tr!("error.ktx_packed_type_does_not_match_its_format")));
+				return Err(malformed(stencil_i18n::tr!(
+					"error.ktx_packed_type_does_not_match_its_format"
+				)));
 			}
 			let mut rgba = [0; 4];
 			for (&mask, &slot) in packed.iter().zip(&order).take(usize::from(count)) {
@@ -492,7 +509,11 @@ fn parse_ktx2(bytes: &[u8]) -> Result<Ktx2<'_>, Error> {
 	let kind = match (vk, model) {
 		(0, Some(MODEL_UASTC)) => Kind::Layout(Layout::Block(Block::Uastc)),
 		(0, Some(MODEL_ETC1S)) => Kind::Etc1s,
-		(0, _) => return Err(malformed(stencil_i18n::tr!("error.ktx2_vkformat_0_without_uastc_or_etc1s_data"))),
+		(0, _) => {
+			return Err(malformed(stencil_i18n::tr!(
+				"error.ktx2_vkformat_0_without_uastc_or_etc1s_data"
+			)));
+		},
 		_ => Kind::Layout(vk_layout(vk)?),
 	};
 	Ok(Ktx2 {
@@ -589,7 +610,9 @@ fn vk_layout(vk: u32) -> Result<Layout, Error> {
 		156 => block(Block::EacRg11 { signed: true }),
 		157..=184 => astc((vk - 157) / 2, (vk - 157) % 2 == 1),
 		1_000_066_000..=1_000_066_013 => astc(vk - 1_000_066_000, false),
-		1_000_054_000..=1_000_054_007 => Err(malformed(stencil_i18n::tr!("error.pvrtc_textures_are_not_supported"))),
+		1_000_054_000..=1_000_054_007 => {
+			Err(malformed(stencil_i18n::tr!("error.pvrtc_textures_are_not_supported")))
+		},
 		1_000_340_000 => Ok(masks(2, [0x0f00, 0x00f0, 0x000f, 0xf000])),
 		1_000_340_001 => Ok(masks(2, [0x000f, 0x00f0, 0x0f00, 0xf000])),
 		1_000_470_000 => Ok(masks(2, [0x001f, 0x03e0, 0x7c00, 0x8000])),
@@ -597,7 +620,9 @@ fn vk_layout(vk: u32) -> Result<Layout, Error> {
 			Plain::Components { sample: U8, order: [3, 0, 0, 0], channels: 1 },
 			Shape::Alpha,
 		)),
-		_ => Err(malformed(stencil_i18n::tr!("error.unsupported_ktx2_vkformat", vk = vk.to_string()))),
+		_ => {
+			Err(malformed(stencil_i18n::tr!("error.unsupported_ktx2_vkformat", vk = vk.to_string())))
+		},
 	}
 }
 
@@ -610,24 +635,36 @@ fn level_data<'a>(ktx: &Ktx2<'a>, need: usize) -> Result<Cow<'a, [u8]>, Error> {
 	let data = match ktx.scheme {
 		0 => return Ok(Cow::Borrowed(ktx.level)),
 		2 => {
-			let mut decoder = ruzstd::decoding::StreamingDecoder::new(ktx.level)
-				.map_err(|e| malformed(stencil_i18n::tr!("error.ktx2_zstandard_data", e = e.to_string())))?;
+			let mut decoder = ruzstd::decoding::StreamingDecoder::new(ktx.level).map_err(|e| {
+				malformed(stencil_i18n::tr!("error.ktx2_zstandard_data", e = e.to_string()))
+			})?;
 			let mut out = Vec::new();
 			decoder
 				.by_ref()
 				.take(need64)
 				.read_to_end(&mut out)
-				.map_err(|e| malformed(stencil_i18n::tr!("error.ktx2_zstandard_data", e = e.to_string())))?;
+				.map_err(|e| {
+					malformed(stencil_i18n::tr!("error.ktx2_zstandard_data", e = e.to_string()))
+				})?;
 			out
 		},
 		3 => match decompress_to_vec_zlib_with_limit(ktx.level, need) {
 			Ok(out) => out,
 			Err(e) if e.status == TINFLStatus::HasMoreOutput => e.output,
-			Err(e) => return Err(malformed(stencil_i18n::tr!("error.ktx2_zlib_data", e = e.to_string()))),
+			Err(e) => {
+				return Err(malformed(stencil_i18n::tr!("error.ktx2_zlib_data", e = e.to_string())));
+			},
 		},
-		1 => return Err(malformed(stencil_i18n::tr!("error.ktx2_basislz_supercompression_of_non_etc1s_data"))),
+		1 => {
+			return Err(malformed(stencil_i18n::tr!(
+				"error.ktx2_basislz_supercompression_of_non_etc1s_data"
+			)));
+		},
 		other => {
-			return Err(malformed(stencil_i18n::tr!("error.unknown_ktx2_supercompression", other = other.to_string())));
+			return Err(malformed(stencil_i18n::tr!(
+				"error.unknown_ktx2_supercompression",
+				other = other.to_string()
+			)));
 		},
 	};
 	if data.len() < need {
@@ -643,7 +680,9 @@ pub fn decode_ktx2(bytes: &[u8], limits: Limits) -> Result<Bitmap, Error> {
 	let mut pixels = match ktx.kind {
 		Kind::Etc1s => {
 			if ktx.scheme != 1 {
-				return Err(malformed(stencil_i18n::tr!("error.ktx2_etc1s_data_without_basislz_supercompression")));
+				return Err(malformed(stencil_i18n::tr!(
+					"error.ktx2_etc1s_data_without_basislz_supercompression"
+				)));
 			}
 			crate::basis::ktx2_etc1s(ktx.sgd, ktx.level, width, height)?
 		},

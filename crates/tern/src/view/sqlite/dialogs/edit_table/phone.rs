@@ -137,7 +137,7 @@ pub fn levels(db: String, d: &EditTable) -> Vec<String> {
 }
 
 /// The table page's Back label: "Modify albums" or
-/// tr!("sqlite.dialogs_edit_table_phone.create_table").
+/// `tr!("sqlite.dialogs_edit_table_phone.create_table`").
 fn page_title(d: &EditTable) -> String {
 	if d.model.new {
 		tr!("sqlite.dialogs_edit_table_phone.create_table").into_owned()

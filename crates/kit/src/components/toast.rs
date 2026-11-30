@@ -264,7 +264,7 @@ fn show<A: HasUi>(
 		ToastLevel::Success | ToastLevel::Info => ("status", "polite"),
 		ToastLevel::Error => ("alert", "assertive"),
 	};
-	let stay = stay.unwrap_or(level.stay(false));
+	let stay = stay.unwrap_or_else(|| level.stay(false));
 	let root = ui.create(Tag::Div);
 	ui.add_class(root, "toast");
 	ui.toggle_class(root, "swap", swap);

@@ -1037,16 +1037,10 @@ impl Toplevel {
 		let scale = self.x.scale.get();
 		#[expect(clippy::cast_possible_truncation, reason = "a window's px fit in i16")]
 		let at = |points: f64| ((points / 2.0).floor() * scale).round() as i16;
-		let _ = self.x.xcb.warp_pointer(
-			x11rb::NONE,
-			self.window,
-			0,
-			0,
-			0,
-			0,
-			at(size.w),
-			at(size.h),
-		);
+		let _ = self
+			.x
+			.xcb
+			.warp_pointer(x11rb::NONE, self.window, 0, 0, 0, 0, at(size.w), at(size.h));
 		let _ = self.x.xcb.flush();
 	}
 

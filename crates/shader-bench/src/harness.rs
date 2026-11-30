@@ -123,7 +123,7 @@ impl Case {
 
 	/// Renderer options, e.g. MSAA (scene cases).
 	#[must_use]
-	pub fn options(mut self, value: RenderOptions) -> Self {
+	pub const fn options(mut self, value: RenderOptions) -> Self {
 		if let Kind::Scene { options, .. } = &mut self.kind {
 			*options = Some(value);
 		}
@@ -132,6 +132,10 @@ impl Case {
 }
 
 /// A case set up to draw frames: its renderer and scene, or its raw state.
+#[expect(
+	clippy::large_enum_variant,
+	reason = "one runner per case, built once; boxing only adds indirection to the timed loop"
+)]
 pub enum Runner<'a> {
 	/// A scene case.
 	Scene {

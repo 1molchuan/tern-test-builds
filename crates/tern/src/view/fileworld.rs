@@ -1278,6 +1278,13 @@ pub fn read(app: &Tern, id: u64, caps: &super::read::Caps) -> Value {
 
 /// The file blocks for `state.file_blocks[]`:
 /// every tab's, with what the views know cheaply.
+#[cfg_attr(
+	target_os = "android",
+	expect(
+		clippy::needless_collect,
+		reason = "the ids are collected first so each row can borrow `app` mutably for its views"
+	)
+)]
 pub fn state(app: &mut Tern) -> Value {
 	let ids: Vec<u64> = app
 		.session

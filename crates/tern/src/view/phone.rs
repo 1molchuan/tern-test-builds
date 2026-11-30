@@ -1401,10 +1401,10 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	});
 	super::phone_swipe::actions(ui, wrap, root, vec![
 		super::phone_swipe::Act::new(tr!("phone.shell.park"), "park", move |app| {
-			park_tab(app, tab_id)
+			park_tab(app, tab_id);
 		}),
 		super::phone_swipe::Act::new(tr!("phone.shell.close"), "close", move |app| {
-			close_swiped(app, Target::Tab(tab_id))
+			close_swiped(app, Target::Tab(tab_id));
 		}),
 	]);
 	deck::mount(ui, icon, &row.deck, None);
@@ -1438,10 +1438,10 @@ fn tab_row(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 		deck::mount(ui, p.dk, &Deck { cards: vec![pane.card], ..Deck::default() }, None);
 		super::phone_swipe::actions(ui, wrap, p.root, vec![
 			super::phone_swipe::Act::new(tr!("phone.shell.park"), "park", move |app| {
-				park_panes(app, &[id])
+				park_panes(app, &[id]);
 			}),
 			super::phone_swipe::Act::new(tr!("phone.shell.close"), "close", move |app| {
-				close_swiped(app, Target::Pane(id))
+				close_swiped(app, Target::Pane(id));
 			}),
 		]);
 	}
@@ -1459,15 +1459,12 @@ fn card(ui: &mut stencil_ui::Ui<Tern>, tabs: NodeId, tab: &TabItem) {
 	let c = ui!(ui, tabs =>
 		<button class="dw-tcard tp-press" class:on={row.on} data-tab={row.id.to_string()}
 			aria-current={if row.on { "true" } else { "false" }}
-			aria-label={match &tab.mark {
-				Some(m) => tr!(
-					"phone.shell.tab_description_with_status",
-					title = &row.title,
-					sub = sub,
-					status = &m.words,
-				),
-				None => tr!("phone.shell.tab_description", title = &row.title, sub = sub),
-			}}
+			aria-label={if let Some(m) = &tab.mark { tr!(
+						"phone.shell.tab_description_with_status",
+						title = &row.title,
+						sub = sub,
+						status = &m.words,
+					) } else { tr!("phone.shell.tab_description", title = &row.title, sub = sub) }}
 			on:click={move |app: &mut Tern, _| show_tab(app, index)}>
 			<span ref=shot class="dw-shot" class:blank={!tab.shot}><span ref=big class="dw-big"/></span>
 			<span class="dw-cap">

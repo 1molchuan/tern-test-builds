@@ -77,6 +77,13 @@ pub struct Forwarded {
 #[derive(Debug)]
 pub struct Pending {
 	/// The launch.
+	#[cfg_attr(
+		target_os = "android",
+		expect(
+			dead_code,
+			reason = "Android's host never takes forwarded launches: the system runs one activity"
+		)
+	)]
 	launch:   Forwarded,
 	/// The connection its launcher waits on.
 	launcher: imp::UnixStream,
@@ -87,6 +94,13 @@ impl Pending {
 	/// Takes the launch for the window that shows it, answering its launcher,
 	/// which exits then. `None` when the launcher stopped waiting and runs
 	/// on its own: shown here too, the launch would show twice.
+	#[cfg_attr(
+		target_os = "android",
+		expect(
+			dead_code,
+			reason = "Android's host never takes forwarded launches: the system runs one activity"
+		)
+	)]
 	pub fn accept(mut self) -> Option<Forwarded> {
 		match self.launcher.write_all(&[TAKEN]) {
 			Ok(()) => Some(self.launch),
@@ -153,6 +167,13 @@ pub fn claim_instance(id: &str) -> bool {
 /// pending launches. Until then a launch hears that the primary still
 /// starts.
 #[cfg(native)]
+#[cfg_attr(
+	target_os = "android",
+	expect(
+		dead_code,
+		reason = "Android's host never takes forwarded launches: the system runs one activity"
+	)
+)]
 pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
 	let mut inbox = INBOX.lock();
 	if !inbox.pending.is_empty() {
@@ -165,6 +186,13 @@ pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
 /// each it shows ([`Pending::accept`]) and drops one no window can show,
 /// whose launcher then opens its own.
 #[cfg(native)]
+#[cfg_attr(
+	target_os = "android",
+	expect(
+		dead_code,
+		reason = "Android's host never takes forwarded launches: the system runs one activity"
+	)
+)]
 pub fn take() -> Vec<Pending> {
 	std::mem::take(&mut INBOX.lock().pending)
 }

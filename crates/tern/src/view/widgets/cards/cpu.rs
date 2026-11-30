@@ -33,6 +33,7 @@ use std::time::Duration;
 
 use stencil_i18n::tr;
 use stencil_math::{DSize, DVec2};
+#[cfg(desktop)]
 use stencil_procs::{Proc, Snapshot};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -57,6 +58,7 @@ use crate::{
 };
 
 /// How many of the busiest processes the card lists.
+#[cfg(desktop)]
 const TOP: usize = 5;
 /// Seconds between the meters' samples (the feeds' interval): what the
 /// graph's [`SPAN`] covers.
@@ -306,6 +308,12 @@ impl CpuCard {
 
 	/// This platform samples no processes.
 	#[cfg(not(desktop))]
+	#[expect(
+		clippy::unused_self,
+		clippy::needless_pass_by_ref_mut,
+		clippy::missing_const_for_fn,
+		reason = "the desktop sampler's signature"
+	)]
 	fn sample(&mut self, _app: &Tern) -> Procs {
 		Procs::Unsupported
 	}
@@ -329,6 +337,7 @@ impl Drop for CpuCard {
 
 /// What snapshot `snap` tells: the cores' use, the busiest processes and
 /// the uptime.
+#[cfg(desktop)]
 fn sampled(snap: &Snapshot) -> Sample {
 	let mut busy: Vec<&Proc> = snap.procs.iter().filter(|p| p.cpu > 0.0).collect();
 	let by_share = |a: &&Proc, b: &&Proc| b.cpu.total_cmp(&a.cpu).then(a.pid.cmp(&b.pid));
@@ -355,6 +364,7 @@ fn sampled(snap: &Snapshot) -> Sample {
 /// What a command line runs: its first argument past the program that
 /// isn't a flag or a bare number, a path down to its file name (`build`,
 /// `vite.js`); empty without one.
+#[cfg(desktop)]
 fn what(cmd: &[String]) -> String {
 	cmd.iter()
 		.skip(1)

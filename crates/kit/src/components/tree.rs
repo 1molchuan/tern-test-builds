@@ -838,7 +838,10 @@ pub struct TreePane<A: 'static> {
 
 impl<A: 'static> Default for TreePane<A> {
 	fn default() -> Self {
-		Self { placeholder: stencil_i18n::tr!("field.filter").into_owned(), tree: Tree::default() }
+		Self {
+			placeholder: stencil_i18n::tr!("field.filter").into_owned(),
+			tree:        Tree::default(),
+		}
 	}
 }
 

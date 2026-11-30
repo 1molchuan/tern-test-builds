@@ -51,6 +51,10 @@ pub fn open(parent: &str, dialog: &OpenDialog) -> Option<Vec<PathBuf>> {
 
 /// The chosen save path (`None` inside when canceled); `None` when no
 /// portal answered.
+#[expect(
+	clippy::option_option,
+	reason = "the outer `None` is a missing portal, the inner one a canceled dialog"
+)]
 pub fn save(parent: &str, dialog: &SaveDialog) -> Option<Option<PathBuf>> {
 	let title = dialog.title.clone().unwrap_or_default();
 	request("SaveFile", parent, &title, save_options(dialog)).map(|paths| paths.into_iter().next())

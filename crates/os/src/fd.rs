@@ -66,9 +66,11 @@ pub fn set_nonblocking(fd: impl AsFd) -> io::Result<()> {
 pub const MAX_FDS: usize = 64;
 
 /// Sends `bytes` over the connected Unix socket `socket` with `fds`
-/// attached (`SCM_RIGHTS`): the process that [`recv`]s them gets
-/// descriptors of its own for the same open files, which stay open there
-/// whatever this process does with its own. How many bytes went.
+/// attached (`SCM_RIGHTS`).
+///
+/// The process that [`recv`]s them gets descriptors of its own for the same
+/// open files. Those stay open there whatever this process does with its own.
+/// Returns how many bytes went.
 ///
 /// A stream socket carries descriptors only with data: `bytes` holds one
 /// at least, and the receiver gets the descriptors with the first of them.

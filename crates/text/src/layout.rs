@@ -1883,7 +1883,7 @@ impl Prepared {
 				lower = middle;
 			}
 		}
-		(upper < original).then(|| upper as f32 / 64.0)
+		(upper < original).then_some(upper as f32 / 64.0)
 	}
 
 	/// Shapes U+2026 in `style`: (font instance, glyphs, width).

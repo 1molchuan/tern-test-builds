@@ -219,6 +219,7 @@ impl Card for Branch {
 		changed
 	}
 
+	#[cfg(native)]
 	fn busy(&self) -> bool {
 		self.pending.is_some()
 	}
@@ -642,7 +643,7 @@ fn sync_line(ui: &mut Ui<Tern>, host: NodeId, v: &View) {
 			<span class="wgc-git-ab">
 				<span ref=ico class="wgc-git-state-ico" aria-hidden="true"/>
 				<span class="wgc-git-ab-n">{n.to_string()}</span>
-				<span class="wgc-git-ab-what">{what.to_owned()}</span>
+				<span class="wgc-git-ab-what">{what.clone()}</span>
 			</span>
 		);
 		ui.add_class(r.root, if push { "up" } else { "dn" });

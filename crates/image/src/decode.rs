@@ -118,7 +118,9 @@ fn png(bytes: &[u8], limits: Limits) -> Result<(Bitmap, Orientation), Error> {
 		png::ColorType::Rgb => expand::<3>(&buffer),
 		png::ColorType::GrayscaleAlpha => expand::<2>(&buffer),
 		png::ColorType::Grayscale => expand::<1>(&buffer),
-		png::ColorType::Indexed => return Err(malformed(stencil_i18n::tr!("error.unexpanded_png_palette"))),
+		png::ColorType::Indexed => {
+			return Err(malformed(stencil_i18n::tr!("error.unexpanded_png_palette")));
+		},
 	};
 	Ok((Bitmap { width, height, pixels }, orientation))
 }
@@ -164,7 +166,10 @@ fn jpeg_in(
 		space,
 		ColorSpace::YCbCr | ColorSpace::Luma | ColorSpace::RGB | ColorSpace::CMYK | ColorSpace::YCCK
 	) {
-		return Err(malformed(stencil_i18n::tr!("error.unsupported_jpeg_color_space", space = format!("{:?}", space))));
+		return Err(malformed(stencil_i18n::tr!(
+			"error.unsupported_jpeg_color_space",
+			space = format!("{:?}", space)
+		)));
 	}
 	let (w, h) = (width as usize, height as usize);
 	let mut pixels = vec![Rgba8::TRANSPARENT; w * h];
@@ -187,7 +192,9 @@ fn jpeg_in(
 				decoder.decode_headers().map_err(malformed)?;
 				if decoder.dimensions() != Some((w, rows)) || decoder.input_colorspace() != Some(space)
 				{
-					return Err(malformed(stencil_i18n::tr!("error.jpeg_restart_band_does_not_match_the_image")));
+					return Err(malformed(stencil_i18n::tr!(
+						"error.jpeg_restart_band_does_not_match_the_image"
+					)));
 				}
 				jpeg_into(decoder, options, space, out)
 			};

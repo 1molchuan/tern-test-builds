@@ -84,9 +84,10 @@ pub fn confirm(
 /// Asks before discarding the unstaged changes of `paths` in `origin`'s
 /// repository.
 pub fn discard_files(app: &mut Tern, origin: &Origin, paths: &[String]) {
-	let title = match paths {
-		[one] => tr!("git.changes_sheets.discard_changes_to_one", one = one),
-		_ => tr!("git.changes_sheets.discard_changes_to_count", count = paths.len()),
+	let title = if let [one] = paths {
+		tr!("git.changes_sheets.discard_changes_to_one", one = one)
+	} else {
+		tr!("git.changes_sheets.discard_changes_to_count", count = paths.len())
 	};
 	let (o, paths) = (origin.clone(), paths.to_vec());
 	confirm(

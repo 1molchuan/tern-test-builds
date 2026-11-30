@@ -206,8 +206,8 @@ impl Catalog {
 	}
 
 	fn index(&'static self) -> &'static Index {
-		// Initialize before taking a state read lock: registration takes its write
-		// lock. Per-language parsing below never accesses global state.
+		// Initialize before taking a state read lock: registration takes its
+		// write lock. Per-language parsing below never accesses global state.
 		self.index.get_or_init(|| {
 			let mut index = Index::default();
 			index.languages.reserve(self.sources.len());
@@ -223,9 +223,9 @@ impl Catalog {
 				match index.languages.entry(locale) {
 					Entry::Vacant(entry) => {
 						entry.insert(Language {
-							first: source,
+							first:      source,
 							additional: Vec::new(),
-							parsed: OnceLock::new(),
+							parsed:     OnceLock::new(),
 						});
 					},
 					Entry::Occupied(mut entry) => entry.get_mut().additional.push(source),
@@ -240,7 +240,8 @@ impl Catalog {
 impl Index {
 	fn lookup(&self, locale: &Locale, key: &str) -> Option<&str> {
 		locale.fallback_tags().find_map(|tag| {
-			self.languages
+			self
+				.languages
 				.get(tag)?
 				.parsed()
 				.messages
@@ -259,7 +260,9 @@ impl Language {
 					match parse_toml_catalog(text) {
 						Ok(messages) if parsed.messages.is_empty() => parsed.messages = messages,
 						Ok(messages) => parsed.messages.extend(messages),
-						Err(error) => parsed.errors.push(PartError { tag, part: index + 1, error }),
+						Err(error) => parsed
+							.errors
+							.push(PartError { tag, part: index + 1, error }),
 					}
 				}
 			}
@@ -270,7 +273,8 @@ impl Language {
 
 impl Parsed {
 	fn errors(&self, domain: &'static str) -> impl Iterator<Item = String> {
-		self.errors
+		self
+			.errors
 			.iter()
 			.map(move |&PartError { tag, part, error }| format!("{domain}/{tag} part {part}: {error}"))
 	}

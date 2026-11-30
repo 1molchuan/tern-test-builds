@@ -602,10 +602,10 @@ impl Worker {
 					let raw = match gl.create_texture() {
 						Ok(raw) => raw,
 						Err(e) => {
-							return self.shared.faults.raise(Error::Gpu(stencil_i18n::tr!(
-								"error.glgentextures",
-								e = e.to_string()
-							)));
+							return self
+								.shared
+								.faults
+								.raise(Error::Gpu(stencil_i18n::tr!("error.glgentextures", e = e)));
 						},
 					};
 					let target = texture.kind.target();
@@ -635,10 +635,10 @@ impl Worker {
 					let raw = match gl.create_renderbuffer() {
 						Ok(raw) => raw,
 						Err(e) => {
-							return self.shared.faults.raise(Error::Gpu(stencil_i18n::tr!(
-								"error.glgenrenderbuffers",
-								e = e.to_string()
-							)));
+							return self
+								.shared
+								.faults
+								.raise(Error::Gpu(stencil_i18n::tr!("error.glgenrenderbuffers", e = e)));
 						},
 					};
 					gl.bind_renderbuffer(glow::RENDERBUFFER, Some(raw));
@@ -674,7 +674,7 @@ impl Worker {
 					return self
 						.shared
 						.faults
-						.raise(Error::Gpu(stencil_i18n::tr!("error.glgenbuffers", e = e.to_string())));
+						.raise(Error::Gpu(stencil_i18n::tr!("error.glgenbuffers", e = e)));
 				},
 			};
 			// Every upload sets COPY_WRITE_BUFFER; replay never touches it.
@@ -751,7 +751,7 @@ impl Worker {
 					return self
 						.shared
 						.faults
-						.raise(Error::Gpu(stencil_i18n::tr!("error.glgensamplers", e = e.to_string())));
+						.raise(Error::Gpu(stencil_i18n::tr!("error.glgensamplers", e = e)));
 				},
 			};
 			gl.sampler_parameter_i32(raw, glow::TEXTURE_WRAP_S, conv::address(state.address[0]));
@@ -969,10 +969,7 @@ impl Worker {
 				Ok(program) => program,
 				Err(e) => {
 					gl.delete_shader(fragment);
-					return Err(Error::Gpu(stencil_i18n::tr!(
-						"error.glcreateprogram",
-						e = e.to_string()
-					)));
+					return Err(Error::Gpu(stencil_i18n::tr!("error.glcreateprogram", e = e)));
 				},
 			};
 			if retrievable {
@@ -1032,9 +1029,9 @@ impl Worker {
 		let gl = &self.gl;
 		// SAFETY: the caller's contract.
 		unsafe {
-			let shader = gl.create_shader(stage).map_err(|e| {
-				Error::Gpu(stencil_i18n::tr!("error.glcreateshader", e = e.to_string()))
-			})?;
+			let shader = gl
+				.create_shader(stage)
+				.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.glcreateshader", e = e)))?;
 			gl.shader_source(shader, source);
 			gl.compile_shader(shader);
 			if gl.get_shader_compile_status(shader) {
@@ -1051,7 +1048,7 @@ impl Worker {
 				"error.pipeline_stage_does_not_compile",
 				label = label.to_string(),
 				stage = stage.to_string(),
-				log = log.to_string()
+				log = log
 			)))
 		}
 	}
@@ -1068,9 +1065,9 @@ impl Worker {
 		let gl = &self.gl;
 		// SAFETY: the caller's contract.
 		unsafe {
-			let vao = gl.create_vertex_array().map_err(|e| {
-				Error::Gpu(stencil_i18n::tr!("error.glgenvertexarrays", e = e.to_string()))
-			})?;
+			let vao = gl
+				.create_vertex_array()
+				.map_err(|e| Error::Gpu(stencil_i18n::tr!("error.glgenvertexarrays", e = e)))?;
 			gl.bind_vertex_array(Some(vao));
 			for (index, slot) in slots.iter().enumerate() {
 				let binding = index as u32;

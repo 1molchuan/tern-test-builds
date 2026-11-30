@@ -326,7 +326,12 @@ impl Task for Decode {
 					};
 					let pixels = u64::from(info.width) * u64::from(info.height);
 					if pixels > IMAGE_PIXELS {
-						let detail = stencil_i18n::tr!("media_image.megapixel_limit", width = info.width, height = info.height, limit = IMAGE_PIXELS / 1_000_000);
+						let detail = stencil_i18n::tr!(
+							"media_image.megapixel_limit",
+							width = info.width,
+							height = info.height,
+							limit = IMAGE_PIXELS / 1_000_000
+						);
 						out.push(Decoded::Failed(failure(
 							FailureKind::TooLarge(self.bytes.len() as u64),
 							detail,
@@ -493,11 +498,14 @@ impl Task for Crop {
 	}
 }
 
+/// A tile to copy: its cell, its level's tiles and its place in them.
+type Want = (Cell3, Arc<[Tile<PremulRgba8>]>, usize);
+
 /// Copies built levels' tiles for upload, off the UI thread.
 struct Duplicate {
 	/// Tiles still to copy, each with its level's tiles and its place in
 	/// them, the next last.
-	want: Vec<(Cell3, Arc<[Tile<PremulRgba8>]>, usize)>,
+	want: Vec<Want>,
 }
 
 impl Task for Duplicate {

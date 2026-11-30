@@ -52,7 +52,7 @@ impl History {
 	}
 
 	/// Whether there is an edit to undo.
-	pub fn can_undo(&self) -> bool {
+	pub const fn can_undo(&self) -> bool {
 		!self.undo.is_empty()
 	}
 

@@ -566,7 +566,7 @@ impl StructureView {
 					self.counts.error = Some(tr!(
 						"sqlite.structure.unexpected_reply_other",
 						other = format!("{:?}", other)
-					))
+					));
 				},
 			}
 			self.facts += 1;

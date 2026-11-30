@@ -232,7 +232,7 @@ pub(super) fn request_permission() {
 
 /// Called only by StencilActivity.nativeNotificationClicked on its UI
 /// thread: a tap on notification `id` (`action` null) or a press of its
-/// button `action`. EnvUnowned catches Rust panics before they could unwind
+/// button `action`. `EnvUnowned` catches Rust panics before they could unwind
 /// through the JVM.
 extern "system" fn native_notification_clicked<'local>(
 	mut env: EnvUnowned<'local>,
@@ -264,7 +264,7 @@ extern "system" fn native_notification_clicked<'local>(
 
 /// Called only by StencilActivity.nativeLiveUpdateAnswer on its UI thread:
 /// a press of the button `answer` on the live update of `grant`, for its
-/// approval `ask`. EnvUnowned catches Rust panics before they could unwind
+/// approval `ask`. `EnvUnowned` catches Rust panics before they could unwind
 /// through the JVM.
 extern "system" fn native_live_update_answer<'local>(
 	mut env: EnvUnowned<'local>,

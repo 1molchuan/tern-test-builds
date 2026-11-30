@@ -25,11 +25,14 @@ stencil-vcs.workspace = true
 # A browser has no filesystem: only the model, sort, matcher and protocol
 # types build for wasm32.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-libc.workspace = true
 parking_lot.workspace = true
 stencil-thread.workspace = true
 tracing.workspace = true
 xutf.workspace = true
+
+# `index`: the scanner's `opendir`/`readdir`/`lstat`.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 # The engine protocol's messages from `proto/files.proto`: protox compiles
 # the schema in pure Rust (no `protoc`), prost-build writes the Rust.

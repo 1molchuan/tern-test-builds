@@ -144,9 +144,10 @@ impl Default for Scrolling {
 }
 
 /// A page area the host holds the camera on (`Editor::set_frame`: Tern's
-/// image annotator, whose picture is all there is): user motion zooms no
-/// further out than shows it whole and pans only within it, the view
-/// keeping `pad` around it.
+/// image annotator, whose picture is all there is).
+///
+/// User motion zooms no further out than shows it whole and pans only within
+/// it, the view keeping `pad` around it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
 	/// The area, page units.

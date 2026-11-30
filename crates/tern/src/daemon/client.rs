@@ -52,14 +52,15 @@ use super::identity::PANE_SOCKET_ENV;
 use super::transport::{self, Stream};
 pub use super::wire::Depth;
 #[cfg(native)]
+use super::wire::Handover;
+#[cfg(native)]
 use super::wire::{ClientKind, DecodeError};
 use super::{
 	identity::Identity,
 	looks::Looks,
 	omp::OmpFailure,
 	wire::{
-		self, Event, Events, Handover, Inspect, ProcessInfo, PushGrant, Reply, Request, Spawn,
-		Summary, Until,
+		self, Event, Events, Inspect, ProcessInfo, PushGrant, Reply, Request, Spawn, Summary, Until,
 	},
 };
 use crate::{
@@ -198,9 +199,10 @@ pub const fn upgrades_in_place(version: u32) -> bool {
 }
 
 /// Whether a daemon of protocol level `version` on this machine hands every
-/// program to a new daemon process of another build
-/// ([`Handover::Successor`]; Unix only: a Windows daemon cannot pass its
-/// pseudoconsoles on).
+/// program to a new daemon process of another build.
+///
+/// That is [`Handover::Successor`]; Unix only: a Windows daemon cannot pass
+/// its pseudoconsoles on.
 #[cfg(native)]
 pub const fn hands_on(version: u32) -> bool {
 	cfg!(unix) && version >= wire::SUCCESSOR

@@ -2184,6 +2184,7 @@ fn caret_x(app: &App, node: NodeId, at: usize) -> f32 {
 /// A password field lays out and paints one mask per character, never its
 /// value, and measures the value's offsets on the masks: its caret, a press
 /// placing the caret, and the same with a composition shown.
+#[expect(clippy::literal_string_with_formatting_args, reason = "CSS braces, not format arguments")]
 #[test]
 fn a_password_field_shows_a_mask_per_character() {
 	let mut app = app();
@@ -5324,6 +5325,7 @@ fn a_held_touch_presses_in_its_hold_and_lets_go() {
 
 /// An element taller than the scroller showing it presses in about the
 /// middle of its part on screen, so what is under the finger stays there.
+#[expect(clippy::literal_string_with_formatting_args, reason = "CSS braces, not format arguments")]
 #[test]
 fn a_hold_taller_than_its_scroller_presses_in_about_the_part_showing() {
 	let mut app = app();

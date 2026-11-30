@@ -110,6 +110,7 @@ enum StartupWindows {
 	#[default]
 	Inactive,
 	/// Keys passed by the predecessor, to combine with the first welcome.
+	#[cfg_attr(wasm, expect(dead_code, reason = "only a native launch has a predecessor"))]
 	Awaiting(Vec<String>),
 	Ready(Vec<String>),
 	/// The rest stay in the daemon for explicit reopening.
@@ -146,7 +147,8 @@ impl StartupWindows {
 	}
 
 	/// An unattended daemon restart must not end programs in unseen windows.
-	fn has_others(&self) -> bool {
+	#[cfg(native)]
+	const fn has_others(&self) -> bool {
 		match self {
 			Self::Awaiting(keys) | Self::Ready(keys) => !keys.is_empty(),
 			Self::Deferred => true,
@@ -687,6 +689,7 @@ impl SavedPane {
 	/// Whether it is a block running a program in a terminal (a shell or
 	/// an agent): what lies on a Workplane as a sheet, as
 	/// [`Session::can_lie`] says of a window's pane.
+	#[cfg(native)]
 	pub(crate) const fn is_terminal(&self) -> bool {
 		self.browser.is_none()
 			&& self.file.is_none()
@@ -1262,35 +1265,32 @@ impl Session {
 			None if reattach => Adopt::Update,
 			None => Adopt::Join,
 		};
-		match saved {
-			Some(structure) => {
-				if host == LOCAL && !rejoin {
-					self.attached.geometry.opens_at(
-						structure.window,
-						structure.window_at,
-						structure.window_zoomed,
-					);
+		if let Some(structure) = saved {
+			if host == LOCAL && !rejoin {
+				self.attached.geometry.opens_at(
+					structure.window,
+					structure.window_at,
+					structure.window_zoomed,
+				);
+			}
+			self.adopt(host, structure, mode);
+			let own = serde_json::to_string(&self.structure(host)).unwrap_or_default();
+			if let Some(h) = self.host_mut(host) {
+				h.ids.welcomed(welcome.layout.unwrap_or_default(), own);
+			}
+			// The kept sessions replaced the fresh tab: what the launch
+			// asked for opens among them.
+			if host == LOCAL && !rejoin {
+				self.fresh = None;
+				for (cwd, command) in std::mem::take(&mut self.launch) {
+					self.open_launch(self.space, cwd, command);
 				}
-				self.adopt(host, structure, mode);
-				let own = serde_json::to_string(&self.structure(host)).unwrap_or_default();
-				if let Some(h) = self.host_mut(host) {
-					h.ids.welcomed(welcome.layout.unwrap_or_default(), own);
-				}
-				// The kept sessions replaced the fresh tab: what the launch
-				// asked for opens among them.
-				if host == LOCAL && !rejoin {
-					self.fresh = None;
-					for (cwd, command) in std::mem::take(&mut self.launch) {
-						self.open_launch(self.space, cwd, command);
-					}
-				}
-			},
-			None => {
-				if let Some(h) = self.host_mut(host) {
-					h.ids.sync.welcomed(String::new(), String::new());
-				}
-				self.fresh_host(host, mode);
-			},
+			}
+		} else {
+			if let Some(h) = self.host_mut(host) {
+				h.ids.sync.welcomed(String::new(), String::new());
+			}
+			self.fresh_host(host, mode);
 		}
 		self.watch(host);
 	}

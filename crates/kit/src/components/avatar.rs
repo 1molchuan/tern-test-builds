@@ -186,7 +186,13 @@ impl<A: 'static> Component<A> for Avatar {
 		}
 		match self.kind {
 			AvatarKind::Account => {
-				ui.set_attr(root, "aria-label", self.label.unwrap_or_else(|| stencil_i18n::tr!("avatar.account").into_owned()));
+				ui.set_attr(
+					root,
+					"aria-label",
+					self
+						.label
+						.unwrap_or_else(|| stencil_i18n::tr!("avatar.account").into_owned()),
+				);
 			},
 			AvatarKind::Workspace => ui.set_attr(root, "aria-hidden", "true"),
 			AvatarKind::Presence => {

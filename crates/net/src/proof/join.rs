@@ -43,10 +43,9 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use stencil_i18n::tr;
 use stencil_sshkey::{AuthorizedKey, PublicKey};
 use tokio::io::{AsyncRead, AsyncWrite};
-
-use stencil_i18n::tr;
 
 use super::{
 	ProofDomain,

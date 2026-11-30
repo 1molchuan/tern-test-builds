@@ -451,17 +451,19 @@ pub fn feedback(app: &mut Tern) {
 
 /// The dialog's title for `kind`.
 fn title(kind: Kind) -> std::borrow::Cow<'static, str> {
-	match kind {
-		Kind::Feature => tr!("stage.report.request_feature"),
-		_ => tr!("stage.report.report_issue"),
+	if kind == Kind::Feature {
+		tr!("stage.report.request_feature")
+	} else {
+		tr!("stage.report.report_issue")
 	}
 }
 
 /// The text box's placeholder for `kind`.
 fn placeholder(kind: Kind) -> std::borrow::Cow<'static, str> {
-	match kind {
-		Kind::Feature => tr!("stage.report.feature_prompt"),
-		_ => tr!("stage.report.issue_prompt"),
+	if kind == Kind::Feature {
+		tr!("stage.report.feature_prompt")
+	} else {
+		tr!("stage.report.issue_prompt")
 	}
 }
 

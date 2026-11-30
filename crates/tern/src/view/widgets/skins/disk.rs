@@ -202,6 +202,6 @@ mod tests {
 		let half = wedge(0.25);
 		assert!(half.starts_with("M7 0.50A6.5 6.5 0 0 1 13.50 7.00"), "{half}");
 		assert!(wedge(0.75).contains(" 0 1 1 "), "{}", wedge(0.75));
-		assert!(wedge(1.0).ends_with("Z"));
+		assert!(wedge(1.0).ends_with('Z'));
 	}
 }

@@ -88,7 +88,9 @@ impl Syntax {
 				let names: &'static [&'static str] = names;
 				Value::Idents(input.parse_comma_separated(|i| ident(i, names).map(str::to_owned))?)
 			},
-			Self::Pair(_) | Self::List(_) => return invalid(stencil_i18n::tr!("error.unsupported_registered_syntax")),
+			Self::Pair(_) | Self::List(_) => {
+				return invalid(stencil_i18n::tr!("error.unsupported_registered_syntax"));
+			},
 			Self::Native { parse, .. } => parse(input)?,
 		})
 	}

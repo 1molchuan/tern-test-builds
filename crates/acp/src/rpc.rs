@@ -89,8 +89,12 @@ impl RpcError {
 
 /// `params` as the request type `T`; `-32602` when they do not fit.
 pub(crate) fn parse<T: serde::de::DeserializeOwned>(params: Value) -> Result<T, RpcError> {
-	serde_json::from_value(params)
-		.map_err(|error| RpcError::new(RpcError::INVALID_PARAMS, stencil_i18n::tr!("error.invalid_params", error = error.to_string())))
+	serde_json::from_value(params).map_err(|error| {
+		RpcError::new(
+			RpcError::INVALID_PARAMS,
+			stencil_i18n::tr!("error.invalid_params", error = error.to_string()),
+		)
+	})
 }
 
 /// Why an agent could not be started.

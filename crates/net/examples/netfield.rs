@@ -59,6 +59,7 @@ use std::{
 use parking_lot::Mutex;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject as _};
 use serde_json::{Map, Value, json};
+use stencil_i18n::tr;
 use stencil_net::{
 	BiStream, ConnectionError, KeyFiles, Link, LinkState, ListenError, Listener, Net, NetConfig,
 	NetError, Network, NodeId, NodeKey, PeerBook, PeerConn, PeerEvent, PeerEventKind, ProtocolOpts,
@@ -77,39 +78,26 @@ use tokio::{
 };
 use url::Url;
 
-use stencil_i18n::tr;
-
 use crate::support::{BENCH, ECHO, mbit, measure, ms, percentile};
 
 #[path = "support/i18n.rs"]
 mod i18n;
 
 /// The command synopsis, quoted literally.
-const USAGE: &str =
-	"  netfield id --key-dir DIR
-  netfield serve --key-dir DIR --listen ADDR [--relay URL [--relay-ca \
-	 FILE]] [--idle SECS]
+const USAGE: &str = "  netfield id --key-dir DIR
+  netfield serve --key-dir DIR --listen ADDR [--relay URL [--relay-ca FILE]] [--idle SECS]
       [--direct none] [--name MARK]
-  netfield connect --to WAY --id HEX [--relay \
-	 URL [--relay-ca FILE]] [--samples N] [--bytes N]
-      [--expect-path direct|relayed] [--expect-network \
-	 tailscale|mesh|none]
+  netfield connect --to WAY --id HEX [--relay URL [--relay-ca FILE]] [--samples N] [--bytes N]
+      [--expect-path direct|relayed] [--expect-network tailscale|mesh|none]
       [--expect-upgrade-within SECS] [--expect-direct-ip IP] [--name ROW]
-  \
-	 netfield relay --listen ADDR --to ADDR [--pause-at SECS] [--pause-for SECS] [--duration SECS]
-      \
-	 [--name MARK]
-  netfield outage --to udp:HOST:PORT --id HEX [--pause SECS] [--idle SECS] [--name \
-	 ROW]
+  netfield relay --listen ADDR --to ADDR [--pause-at SECS] [--pause-for SECS] [--duration SECS]
+      [--name MARK]
+  netfield outage --to udp:HOST:PORT --id HEX [--pause SECS] [--idle SECS] [--name ROW]
   netfield proxy --listen ADDR [--inspect] [--duration SECS] [--name MARK]
-  netfield probe-relay \
-	 [--relay URL [--relay-ca FILE]] [--timeout SECS] [--name MARK]
-  netfield roam --to WAY[,WAY...] \
-	 --id HEX [--relay URL [--relay-ca FILE]] --switch-after SECS
-      --switch-cmd CMD --duration SECS \
-	 [--name ROW]
-  netfield soak --key-dir DIR --listen ADDR --peers FILE --duration SECS --metrics \
-	 FILE
+  netfield probe-relay [--relay URL [--relay-ca FILE]] [--timeout SECS] [--name MARK]
+  netfield roam --to WAY[,WAY...] --id HEX [--relay URL [--relay-ca FILE]] --switch-after SECS
+      --switch-cmd CMD --duration SECS [--name ROW]
+  netfield soak --key-dir DIR --listen ADDR --peers FILE --duration SECS --metrics FILE
       [--alpns N] [--rate BYTES_PER_S] [--blob-every SECS] [--blob-bytes N] [--name HOST]";
 
 /// The paths `--expect-path` takes ([`stencil_net::PathKind`]'s text).
@@ -482,16 +470,14 @@ impl<'a> Flags<'a> {
 			.0
 			.remove(flag)
 			.map(|value| {
-				value
-					.parse::<T>()
-					.map_err(|error| {
-						Error::Usage(tr!(
-							"cli.invalid_value",
-							flag = flag,
-							value = value,
-							error = error.to_string(),
-						))
-					})
+				value.parse::<T>().map_err(|error| {
+					Error::Usage(tr!(
+						"cli.invalid_value",
+						flag = flag,
+						value = value,
+						error = error.to_string(),
+					))
+				})
 			})
 			.transpose()
 	}
@@ -511,8 +497,14 @@ impl<'a> Flags<'a> {
 		self
 			.take::<f64>(flag)?
 			.map(|secs| {
-				Duration::try_from_secs_f64(secs)
-					.map_err(|error| Error::Usage(tr!("cli.invalid_value", flag = flag, value = secs, error = error.to_string())))
+				Duration::try_from_secs_f64(secs).map_err(|error| {
+					Error::Usage(tr!(
+						"cli.invalid_value",
+						flag = flag,
+						value = secs,
+						error = error.to_string()
+					))
+				})
 			})
 			.transpose()
 	}
@@ -530,7 +522,9 @@ impl<'a> Flags<'a> {
 		let ca = self.take::<PathBuf>("--relay-ca")?;
 		match (url, ca) {
 			(Some(url), ca) => Ok(Some(RelayFlags { url, ca })),
-			(None, Some(_)) => Err(Error::Usage(tr!("cli.required", command = "--relay-ca", flag = "--relay"))),
+			(None, Some(_)) => {
+				Err(Error::Usage(tr!("cli.required", command = "--relay-ca", flag = "--relay")))
+			},
 			(None, None) => Ok(None),
 		}
 	}
@@ -574,7 +568,12 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 					None => false,
 					Some("none") => true,
 					Some(other) => {
-						return Err(Error::Usage(tr!("cli.field.only_none", flag = "--direct", value = other, none = "`none`")));
+						return Err(Error::Usage(tr!(
+							"cli.field.only_none",
+							flag = "--direct",
+							value = other,
+							none = "`none`"
+						)));
 					},
 				},
 			};
@@ -600,12 +599,20 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 			if let Some(path) = &connect.expect_path
 				&& !PATHS.contains(&path.as_str())
 			{
-				return Err(Error::Usage(tr!("cli.one_of", flag = "--expect-path", choices = PATHS.join(", "))));
+				return Err(Error::Usage(tr!(
+					"cli.one_of",
+					flag = "--expect-path",
+					choices = PATHS.join(", ")
+				)));
 			}
 			if let Some(network) = &connect.expect_network
 				&& !NETWORKS.contains(&network.as_str())
 			{
-				return Err(Error::Usage(tr!("cli.one_of", flag = "--expect-network", choices = NETWORKS.join(", "))));
+				return Err(Error::Usage(tr!(
+					"cli.one_of",
+					flag = "--expect-network",
+					choices = NETWORKS.join(", ")
+				)));
 			}
 			Command::Connect(connect)
 		},
@@ -654,8 +661,14 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 				.need::<String>("--to", "roam")?
 				.split(',')
 				.map(|way| {
-					way.parse::<Way>()
-						.map_err(|error| Error::Usage(tr!("cli.invalid_value", flag = "--to", value = way, error = error.to_string())))
+					way.parse::<Way>().map_err(|error| {
+						Error::Usage(tr!(
+							"cli.invalid_value",
+							flag = "--to",
+							value = way,
+							error = error.to_string()
+						))
+					})
 				})
 				.collect::<Result<Vec<_>, _>>()?;
 			Command::Roam(Roam {
@@ -684,7 +697,11 @@ fn parse(args: &[String]) -> Result<Command, Error> {
 				name:       flags.row("node")?,
 			};
 			if !(1..=SOAK_ALPNS.len()).contains(&soak.alpns) {
-				return Err(Error::Usage(tr!("cli.field.alpns", flag = "--alpns", maximum = SOAK_ALPNS.len())));
+				return Err(Error::Usage(tr!(
+					"cli.field.alpns",
+					flag = "--alpns",
+					maximum = SOAK_ALPNS.len()
+				)));
 			}
 			if soak.blob_bytes > MAX_FRAME || soak.rate / 10 > MAX_FRAME as u64 {
 				return Err(Error::Usage(tr!("cli.field.frame_limit", size = MAX_FRAME)));
@@ -991,7 +1008,15 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 	let local = local_for(std::slice::from_ref(&args.to));
 	let book: Arc<dyn PeerBook> = Arc::new(StaticBook::new([(args.id, vec![args.to.clone()])]));
 
-	println!("{}", tr!("cli.cold_connects", samples = args.samples, node = args.id.to_string(), way = args.to.to_string()));
+	println!(
+		"{}",
+		tr!(
+			"cli.cold_connects",
+			samples = args.samples,
+			node = args.id.to_string(),
+			way = args.to.to_string()
+		)
+	);
 	let mut cold = Vec::with_capacity(args.samples);
 	let mut stages: [Vec<Duration>; 3] = Default::default();
 	for _ in 0..args.samples {
@@ -1030,7 +1055,10 @@ async fn measure_connect(args: Connect) -> Result<ExitCode, Error> {
 		echoes.push(took);
 	}
 	let rtt = conn.rtt().unwrap_or_default();
-	println!("{}", tr!("cli.field.send_bytes", bytes = args.bytes, limit = format!("{THROUGHPUT_LIMIT:?}")));
+	println!(
+		"{}",
+		tr!("cli.field.send_bytes", bytes = args.bytes, limit = format!("{THROUGHPUT_LIMIT:?}"))
+	);
 	let stream = conn.open_stream().await.map_err(Error::Stream)?;
 	let sink = support::sink(stream.send, stream.recv, args.bytes, Some(THROUGHPUT_LIMIT));
 	let (sent, took) = tokio::spawn(sink).await.map_err(Error::Task)?;
@@ -1325,7 +1353,9 @@ async fn resolve(way: &Way) -> Result<SocketAddr, Error> {
 		.await
 		.map_err(unresolved)?
 		.next()
-		.ok_or_else(|| unresolved(io::Error::new(io::ErrorKind::NotFound, tr!("way.no_address").into_owned())))
+		.ok_or_else(|| {
+			unresolved(io::Error::new(io::ErrorKind::NotFound, tr!("way.no_address").into_owned()))
+		})
 }
 
 /// The outage, measured on the client: a link to the server through an
@@ -1995,7 +2025,11 @@ fn read_peers(path: &Path) -> Result<Vec<(NodeId, Vec<Way>)>, Error> {
 		peers.push((id, ways));
 	}
 	if peers.is_empty() {
-		return Err(Error::Peers { path: path.to_owned(), line: 0, reason: tr!("cli.field.no_peers").into_owned() });
+		return Err(Error::Peers {
+			path:   path.to_owned(),
+			line:   0,
+			reason: tr!("cli.field.no_peers").into_owned(),
+		});
 	}
 	Ok(peers)
 }

@@ -307,7 +307,10 @@ const fn half() -> f64 {
 	0.5
 }
 
-#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if signature")]
+#[cfg_attr(
+	not(target_pointer_width = "32"),
+	expect(clippy::trivially_copy_pass_by_ref, reason = "serde's skip_serializing_if signature")
+)]
 fn is_half(value: &f64) -> bool {
 	(*value - 0.5).abs() < f64::EPSILON
 }

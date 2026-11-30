@@ -233,10 +233,9 @@ fn headless(driver: &mut dyn Driver, word: Word) -> Result<Option<Json>, String>
 		Word::Dialog { id, answer } => {
 			let id = {
 				let mut cx = driver.synced();
-				let system = target(&mut cx, || {
-					stencil_i18n::tr!("error.dialog_pending_missing").into_owned()
-				})?
-				.system();
+				let system =
+					target(&mut cx, || stencil_i18n::tr!("error.dialog_pending_missing").into_owned())?
+						.system();
 				let (id, result) = system.answer(id, &answer)?;
 				if let Some(then) = system.take_then(id) {
 					then.run(cx.doc.any(), result);
@@ -356,9 +355,7 @@ impl Integration {
 				return Ok(Some(json));
 			},
 			Word::HapticReply { .. } => {
-				return Err(
-					stencil_i18n::tr!("error.haptic_reply_live").into_owned(),
-				);
+				return Err(stencil_i18n::tr!("error.haptic_reply_live").into_owned());
 			},
 			Word::Dialog { id, answer } => {
 				self.awaiting = Some(live_dialog(driver, id, &answer)?);
@@ -397,9 +394,7 @@ impl Integration {
 				deliver_target(driver, SystemEvent::GlobalInput(input));
 			},
 			Word::Permission { .. } => {
-				return Err(
-					stencil_i18n::tr!("error.permission_live").into_owned(),
-				);
+				return Err(stencil_i18n::tr!("error.permission_live").into_owned());
 			},
 			Word::OpenFiles(paths) => deliver_target(driver, SystemEvent::OpenFiles(paths)),
 			Word::OpenUrl(url) => deliver_target(driver, SystemEvent::OpenUrl(url)),
@@ -421,9 +416,7 @@ impl Integration {
 				deliver_target(driver, SystemEvent::LiveActivityAnswer { id, ask, answer });
 			},
 			Word::ShareFinish(_) => {
-				return Err(
-					stencil_i18n::tr!("error.share_finish_live").into_owned(),
-				);
+				return Err(stencil_i18n::tr!("error.share_finish_live").into_owned());
 			},
 		}
 		Ok(None)
@@ -445,9 +438,8 @@ fn live_dialog(
 	let Some(host) = cx.host.as_deref_mut() else {
 		return Err(stencil_i18n::tr!("error.dialog_not_showing").into_owned());
 	};
-	let doc = has_system(&mut cx.doc).ok_or_else(|| stencil_i18n::tr!(
-		"error.dialog_not_showing",
-	).into_owned())?;
+	let doc = has_system(&mut cx.doc)
+		.ok_or_else(|| stencil_i18n::tr!("error.dialog_not_showing",).into_owned())?;
 	let (id, shown) = doc.system().live_dialog(id, answer, |shown| {
 		#[cfg(any(target_os = "macos", windows))]
 		{

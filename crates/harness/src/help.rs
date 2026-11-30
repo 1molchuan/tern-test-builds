@@ -187,7 +187,9 @@ pub fn dev<A: Harness>(color: bool) -> String {
 	}
 	w.out.push('\n');
 	let environment = ENVIRONMENT.map(|(spec, key)| (spec, stencil_i18n::tr!(key)));
-	let rows = environment.each_ref().map(|(spec, description)| (*spec, description.as_ref()));
+	let rows = environment
+		.each_ref()
+		.map(|(spec, description)| (*spec, description.as_ref()));
 	w.section(&stencil_i18n::tr!("help.environment"), &rows, Ink::Env);
 	w.out
 }

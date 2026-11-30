@@ -57,6 +57,10 @@ impl Server {
 	/// Where the service connects for this connection's login, as the
 	/// policy says (system mode's file read afresh, as for the login; one
 	/// that cannot be read forwards nothing).
+	#[cfg_attr(
+		not(unix),
+		expect(clippy::missing_const_for_fn, reason = "only Unix reads the access policy")
+	)]
 	pub(super) fn forward(&self) -> Forward {
 		match &self.mode {
 			Mode::User { forward, .. } => *forward,

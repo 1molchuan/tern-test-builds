@@ -290,7 +290,10 @@ fn fill(
 	serial: usize,
 ) -> windows_core::Result<()> {
 	let package = request.Data()?;
-	let title = data.title.as_deref().unwrap_or(&app_identity().name);
+	let title = data
+		.title
+		.as_deref()
+		.unwrap_or_else(|| &app_identity().name);
 	package.Properties()?.SetTitle(&HSTRING::from(title))?;
 	let (link, rest) = data
 		.urls

@@ -238,7 +238,7 @@ impl World {
 	}
 
 	/// Whether events are queued or fields set and not yet applied.
-	pub(super) fn unsettled(&self) -> bool {
+	pub(super) const fn unsettled(&self) -> bool {
 		!self.events.queue.is_empty() || !self.dirty.is_empty() || self.rebind
 	}
 

@@ -178,7 +178,10 @@ impl Host {
 					.and_then(|request| self.wait(id, &request))
 					.transpose();
 			},
-			_ => Err(RpcError::new(RpcError::METHOD_NOT_FOUND, stencil_i18n::tr!("error.unsupported_method", method = method))),
+			_ => Err(RpcError::new(
+				RpcError::METHOD_NOT_FOUND,
+				stencil_i18n::tr!("error.unsupported_method", method = method),
+			)),
 		})
 	}
 
@@ -238,7 +241,14 @@ impl Host {
 			.output_byte_limit
 			.map(|limit| usize::try_from(limit).unwrap_or(usize::MAX));
 		let run = start(command, limit, &self.wake).map_err(|error| {
-			RpcError::new(RpcError::INTERNAL, stencil_i18n::tr!("error.run", command = request.command.as_str(), error = error.to_string()))
+			RpcError::new(
+				RpcError::INTERNAL,
+				stencil_i18n::tr!(
+					"error.run",
+					command = request.command.as_str(),
+					error = error.to_string()
+				),
+			)
 		})?;
 		let id = format!("term-{}", self.next);
 		self.next += 1;
@@ -427,9 +437,19 @@ fn read_text_file(request: &acp::ReadTextFileRequest) -> Result<Value, RpcError>
 	let path = &request.path;
 	let bytes = fs::read(path).map_err(|error| {
 		if error.kind() == io::ErrorKind::NotFound {
-			RpcError::new(RpcError::RESOURCE_NOT_FOUND, stencil_i18n::tr!("error.not_found", path = path.display().to_string()))
+			RpcError::new(
+				RpcError::RESOURCE_NOT_FOUND,
+				stencil_i18n::tr!("error.not_found", path = path.display().to_string()),
+			)
 		} else {
-			RpcError::new(RpcError::INTERNAL, stencil_i18n::tr!("error.read", path = path.display().to_string(), error = error.to_string()))
+			RpcError::new(
+				RpcError::INTERNAL,
+				stencil_i18n::tr!(
+					"error.read",
+					path = path.display().to_string(),
+					error = error.to_string()
+				),
+			)
 		}
 	})?;
 	let text = String::from_utf8_lossy(&bytes);
@@ -459,7 +479,14 @@ fn write_text_file(request: &acp::WriteTextFileRequest) -> Result<Value, RpcErro
 		));
 	}
 	write_atomically(path, request.content.as_bytes()).map_err(|error| {
-		RpcError::new(RpcError::INTERNAL, stencil_i18n::tr!("error.write", path = path.display().to_string(), error = error.to_string()))
+		RpcError::new(
+			RpcError::INTERNAL,
+			stencil_i18n::tr!(
+				"error.write",
+				path = path.display().to_string(),
+				error = error.to_string()
+			),
+		)
 	})?;
 	reply(acp::WriteTextFileResponse::new())
 }

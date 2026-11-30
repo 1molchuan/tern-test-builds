@@ -1,4 +1,6 @@
-//! The HTML a README writes, read the way GitHub draws it: centered logos
+//! The HTML a README writes, read the way GitHub draws it.
+//!
+//! Centered logos
 //! and badge rows (`<p align="center">`, `<div align="center">`), linked
 //! images (`<a href><img></a>`), `<picture>`, sized `<img>`s, headings,
 //! `<details>`, lists, tables, `<br>`, `<b>`, `<em>`, `<code>`, `<kbd>` and
@@ -926,7 +928,9 @@ fn trim(t: &mut Cow<'_, str>, start: bool, end: bool) {
 	*t = trimmed;
 }
 
-/// A paragraph's inline content with its inline HTML read: an `<a href>`
+/// A paragraph's inline content with its inline HTML read.
+///
+/// An `<a href>`
 /// and its `</a>` a link around what is between them, `<b>` … `</b>`
 /// strong, `<kbd>` … `</kbd>` code, `<br>` a break, comments dropped (see
 /// [`ELEMENTS`]); a tag of another element, or one left unpaired, stays raw

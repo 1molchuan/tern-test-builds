@@ -83,10 +83,16 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 			head_move(repo, &["reset", &format!("--{}", mode.as_str()), to], HeadMove::Reset, *mode)
 		},
 		Op::CreateTag { name, at, message } => create_tag(repo, name, at, message.as_deref()),
-		Op::DeleteTag(name) => simple(repo, &["tag", "-d", name], tr!("outcome.deleted-tag", name = name)),
+		Op::DeleteTag(name) => {
+			simple(repo, &["tag", "-d", name], tr!("outcome.deleted-tag", name = name))
+		},
 		Op::PushTag { remote, name } => {
 			let refspec = format!("refs/tags/{name}");
-			simple(repo, &["push", remote, &refspec], tr!("outcome.pushed-tag", name = name, remote = remote))
+			simple(
+				repo,
+				&["push", remote, &refspec],
+				tr!("outcome.pushed-tag", name = name, remote = remote),
+			)
 		},
 		Op::Stash(message) => stash(repo, message.as_deref()),
 		Op::StashPop(index) => stash_entry(repo, "pop", *index, "outcome.stash-pop"),
@@ -306,7 +312,8 @@ fn simple(repo: &Repo, args: &[&str], message: impl Into<String>) -> Result<Outc
 	Ok(toast(message))
 }
 
-/// `value` trimmed, or [`GitError::Invalid`] formatted from `message` when empty.
+/// `value` trimmed, or [`GitError::Invalid`] formatted from `message` when
+/// empty.
 fn required<'a>(value: &'a str, message: &str) -> Result<&'a str, GitError> {
 	let value = value.trim();
 	if value.is_empty() {
@@ -485,12 +492,12 @@ fn commit(
 		match (amend, result) {
 			(false, Ok(_)) => tr!("outcome.committed-and-pushed", id = id),
 			(true, Ok(_)) => tr!("outcome.amended-and-pushed", id = id),
-			(false, Err(error)) => tr!(
-				"outcome.committed-push-failed", id = id, error = stencil_i18n::Arg::display(error)
-			),
-			(true, Err(error)) => tr!(
-				"outcome.amended-push-failed", id = id, error = stencil_i18n::Arg::display(error)
-			),
+			(false, Err(error)) => {
+				tr!("outcome.committed-push-failed", id = id, error = stencil_i18n::Arg::display(error))
+			},
+			(true, Err(error)) => {
+				tr!("outcome.amended-push-failed", id = id, error = stencil_i18n::Arg::display(error))
+			},
 		}
 	} else if amend {
 		tr!("outcome.amended", id = id)
@@ -500,11 +507,7 @@ fn commit(
 	Ok(Outcome {
 		message,
 		record,
-		commit: head.map(|id| CommitOutcome {
-			id,
-			amend,
-			push: pushed.map(|result| result.is_ok()),
-		}),
+		commit: head.map(|id| CommitOutcome { id, amend, push: pushed.map(|result| result.is_ok()) }),
 	})
 }
 
@@ -577,19 +580,33 @@ fn head_move(
 	git(repo, args)?;
 	let record = head_record(repo, before, kind.record_label(), mode)?;
 	let message = match (kind, &record) {
-		(HeadMove::FastForward, Some(Record::Head { after, .. })) => tr!("outcome.fast-forward-moved", id = short(after)),
+		(HeadMove::FastForward, Some(Record::Head { after, .. })) => {
+			tr!("outcome.fast-forward-moved", id = short(after))
+		},
 		(HeadMove::FastForward, _) => tr!("outcome.fast-forward-current").into_owned(),
-		(HeadMove::Merge, Some(Record::Head { after, .. })) => tr!("outcome.merge-moved", id = short(after)),
+		(HeadMove::Merge, Some(Record::Head { after, .. })) => {
+			tr!("outcome.merge-moved", id = short(after))
+		},
 		(HeadMove::Merge, _) => tr!("outcome.merge-current").into_owned(),
-		(HeadMove::Rebase, Some(Record::Head { after, .. })) => tr!("outcome.rebase-moved", id = short(after)),
+		(HeadMove::Rebase, Some(Record::Head { after, .. })) => {
+			tr!("outcome.rebase-moved", id = short(after))
+		},
 		(HeadMove::Rebase, _) => tr!("outcome.rebase-current").into_owned(),
-		(HeadMove::CherryPick, Some(Record::Head { after, .. })) => tr!("outcome.cherry-pick-moved", id = short(after)),
+		(HeadMove::CherryPick, Some(Record::Head { after, .. })) => {
+			tr!("outcome.cherry-pick-moved", id = short(after))
+		},
 		(HeadMove::CherryPick, _) => tr!("outcome.cherry-pick-current").into_owned(),
-		(HeadMove::Revert, Some(Record::Head { after, .. })) => tr!("outcome.revert-moved", id = short(after)),
+		(HeadMove::Revert, Some(Record::Head { after, .. })) => {
+			tr!("outcome.revert-moved", id = short(after))
+		},
 		(HeadMove::Revert, _) => tr!("outcome.revert-current").into_owned(),
-		(HeadMove::Reset, Some(Record::Head { after, .. })) => tr!("outcome.reset-moved", id = short(after)),
+		(HeadMove::Reset, Some(Record::Head { after, .. })) => {
+			tr!("outcome.reset-moved", id = short(after))
+		},
 		(HeadMove::Reset, _) => tr!("outcome.reset-current").into_owned(),
-		(HeadMove::Pull, Some(Record::Head { after, .. })) => tr!("outcome.pull-moved", id = short(after)),
+		(HeadMove::Pull, Some(Record::Head { after, .. })) => {
+			tr!("outcome.pull-moved", id = short(after))
+		},
 		(HeadMove::Pull, _) => tr!("outcome.pull-current").into_owned(),
 	};
 	Ok(Outcome { message, record, commit: None })
@@ -775,7 +792,12 @@ fn fast_forward_to(repo: &Repo, source: &str, target: &str) -> Result<Outcome, G
 	let source = required(source, "error.empty-source")?;
 	let target = required(target, "error.empty-branch-name")?;
 	if current_branch(repo)?.as_deref() == Some(target) {
-		return head_move(repo, &["merge", "--ff-only", source], HeadMove::FastForward, ResetMode::Hard);
+		return head_move(
+			repo,
+			&["merge", "--ff-only", source],
+			HeadMove::FastForward,
+			ResetMode::Hard,
+		);
 	}
 	let full = repo.git(&["rev-parse", "--symbolic-full-name", source])?;
 	let full = Some(full.trim())
@@ -952,9 +974,8 @@ fn in_progress(repo: &Repo) -> Result<Option<OperationKind>, GitError> {
 
 /// Continues (`proceed`) or aborts the in-progress operation.
 fn resume(repo: &Repo, proceed: bool) -> Result<Outcome, GitError> {
-	let kind = in_progress(repo)?.ok_or_else(|| {
-		GitError::Invalid(tr!("error.no-operation").into_owned())
-	})?;
+	let kind = in_progress(repo)?
+		.ok_or_else(|| GitError::Invalid(tr!("error.no-operation").into_owned()))?;
 	let name = kind.as_str();
 	if !proceed {
 		git(repo, &[name, "--abort"])?;
@@ -1015,7 +1036,11 @@ fn gitflow_init(repo: &Repo, flow: &Gitflow) -> Result<Outcome, GitError> {
 			"HEAD"
 		};
 		if rev(repo, start)?.is_none() {
-			return Err(GitError::Invalid(tr!("error.gitflow-no-start", develop = develop, start = start)));
+			return Err(GitError::Invalid(tr!(
+				"error.gitflow-no-start",
+				develop = develop,
+				start = start
+			)));
 		}
 		git(repo, &["branch", develop, start])?;
 	}

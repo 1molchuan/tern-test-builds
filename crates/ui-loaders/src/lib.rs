@@ -46,6 +46,7 @@ pub struct FileLoader {
 	/// Loads in flight and finished.
 	state:    RefCell<State>,
 	/// Given to each worker job.
+	#[cfg(native)]
 	sender:   flume::Sender<Done>,
 	/// Finished loads, drained by [`UrlLoader::poll`] (and by the settler).
 	receiver: flume::Receiver<Done>,
@@ -96,8 +97,17 @@ impl FileLoader {
 	/// settler headless captures wait for loads with.
 	pub fn new() -> Rc<Self> {
 		register_settler();
+		#[cfg_attr(
+			wasm,
+			expect(unused_variables, reason = "the browser loads in place, with no workers")
+		)]
 		let (sender, receiver) = flume::unbounded();
-		let loader = Rc::new(Self { state: RefCell::default(), sender, receiver });
+		let loader = Rc::new(Self {
+			state: RefCell::default(),
+			#[cfg(native)]
+			sender,
+			receiver,
+		});
 		LOADERS.with_borrow_mut(|loaders| {
 			loaders.retain(|loader| loader.strong_count() > 0);
 			loaders.push(Rc::downgrade(&loader));

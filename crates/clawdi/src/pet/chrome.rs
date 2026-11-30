@@ -364,10 +364,9 @@ fn mount_pop(ui: &mut Ui<Pet>, parent: NodeId, pop: &EditPop) -> NodeId {
 		ui.append(el, label);
 		ui.set_text(label, &pop.label);
 	}
-	for (count, class, key) in [
-		(pop.added, "add", "chrome.lines_added"),
-		(pop.removed, "rem", "chrome.lines_removed"),
-	] {
+	for (count, class, key) in
+		[(pop.added, "add", "chrome.lines_added"), (pop.removed, "rem", "chrome.lines_removed")]
+	{
 		if count > 0 {
 			let run = ui.create(Tag::Span);
 			ui.add_class(run, class);

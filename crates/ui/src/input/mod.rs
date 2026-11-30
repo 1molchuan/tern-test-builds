@@ -1483,8 +1483,9 @@ pub fn selection_text(doc: &crate::Document) -> String {
 	select::text(doc, false)
 }
 
-/// The document selection as [`selection_text`] does, but the source of what
-/// is selected in an element with a [`SourceCopy`]
+/// The document selection as [`selection_text`] does, but with sources.
+///
+/// It copies the source of what is selected in an element with a [`SourceCopy`]
 /// ([`Document::set_copy_source`], a block of its own): a Markdown view's
 /// Markdown (Copy as Markdown).
 pub fn selection_source(doc: &crate::Document) -> String {

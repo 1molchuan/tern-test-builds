@@ -449,8 +449,7 @@ impl Device {
 				return;
 			}
 			let why = format!("{reason}: {}", info.message());
-			lost_faults
-				.raise(Error::Gpu(stencil_i18n::tr!("error.device_lost", why = why.to_string())));
+			lost_faults.raise(Error::Gpu(stencil_i18n::tr!("error.device_lost", why = why.clone())));
 			*lost_state.reason.borrow_mut() = Some(why);
 			lost_state.gone.set(true);
 		});

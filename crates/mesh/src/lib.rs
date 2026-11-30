@@ -26,10 +26,10 @@
 //! assert!(matrices.clip.is_finite());
 //! ```
 
-mod i18n;
 mod fbx;
 mod gltf;
 mod gzip;
+mod i18n;
 mod mesh;
 mod obj;
 pub mod orbit;

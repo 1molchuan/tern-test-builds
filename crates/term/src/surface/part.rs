@@ -81,7 +81,9 @@ pub fn asks(node: &Node) -> bool {
 }
 
 /// Whether a plain Return in composer container `node` keeps the view where
-/// it is rather than following the live end, its sends being answered
+/// it is rather than following the live end.
+///
+/// Its sends being answered
 /// elsewhere: `stay: true`, else omp's `omp.editor.btw` (follow-ups to a side
 /// question's note, answered in the note).
 #[must_use]

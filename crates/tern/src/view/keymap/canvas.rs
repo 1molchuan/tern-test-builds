@@ -162,7 +162,7 @@ impl Chord {
 			Self::Run(Command::Paper(Paper::None)) => {
 				stencil_i18n::tr!("files_carly.keymap_canvas.plain_paper")
 			},
-			Self::Run(command) => return command.label(),
+			Self::Run(command) => command.label(),
 		}
 	}
 }

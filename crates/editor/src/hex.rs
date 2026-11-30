@@ -1369,7 +1369,9 @@ impl HexView {
 	/// The query or options changed: a new pattern, count and current match.
 	pub fn find_changed<A: 'static>(&mut self, ui: &mut Ui<A>) {
 		if self.find.mode() == Mode::Goto {
-			self.find.set_goto_hint(ui, stencil_i18n::tr!("data_hex.goto"));
+			self
+				.find
+				.set_goto_hint(ui, stencil_i18n::tr!("data_hex.goto"));
 			return;
 		}
 		self.find.hits = Hits::default();
@@ -1616,7 +1618,9 @@ fn keydown<A: EditorHost>(app: &mut A, id: u64, ev: &mut Event) {
 			Some(Chord::Find(_)) => view.find.show(ui, Mode::Find, false, None),
 			Some(Chord::Goto) => {
 				view.find.show(ui, Mode::Goto, false, None);
-				view.find.set_goto_hint(ui, stencil_i18n::tr!("data_hex.goto"));
+				view
+					.find
+					.set_goto_hint(ui, stencil_i18n::tr!("data_hex.goto"));
 			},
 			Some(Chord::FindStep(back)) => view.find_step(ui, back),
 			Some(Chord::Escape) if view.find.is_open() => view.close_find(ui),

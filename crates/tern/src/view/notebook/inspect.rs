@@ -69,6 +69,7 @@ impl Tooltip {
 	}
 
 	/// Whether a request waits for the kernel.
+	#[cfg(native)]
 	pub const fn asking(&self) -> bool {
 		self.asked.is_some()
 	}

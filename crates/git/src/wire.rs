@@ -419,9 +419,9 @@ mod tests {
 				result: Ok(Outcome {
 					message: "ok".into(),
 					commit:  Some(crate::ops::CommitOutcome {
-						id: "b".into(),
+						id:    "b".into(),
 						amend: false,
-						push: Some(true),
+						push:  Some(true),
 					}),
 					record:  Some(Record::Head {
 						before: "a".into(),

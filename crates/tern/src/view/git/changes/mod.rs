@@ -337,9 +337,10 @@ pub fn confirm_discard(app: &mut Tern, origin: &Origin, paths: &[String]) {
 		sheets::discard_files(app, origin, paths);
 		return;
 	}
-	let title = match paths {
-		[one] => tr!("git.changes.discard_changes_to_value", value = fmt::split_path(one).1),
-		_ => tr!("git.changes.discard_changes_to_count", count = paths.len()),
+	let title = if let [one] = paths {
+		tr!("git.changes.discard_changes_to_value", value = fmt::split_path(one).1)
+	} else {
+		tr!("git.changes.discard_changes_to_count", count = paths.len())
 	};
 	super::dialog::open(app, origin, Form::Confirm {
 		title,

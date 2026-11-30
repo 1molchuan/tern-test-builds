@@ -95,6 +95,10 @@ struct Brood {
 /// A VM as its children's ends reach it.
 struct Sink {
 	/// Its ended processes and requests (`State::finished`).
+	#[cfg_attr(
+		not(hosts),
+		expect(dead_code, reason = "only child processes, built on hosts, end into it")
+	)]
 	finished: Arc<Mutex<Vec<Finished>>>,
 	/// Wakes its owner.
 	wake:     Wake,

@@ -131,7 +131,9 @@ impl Planes {
 		}
 		let (sx, sy) = self.subsampling;
 		if !x.is_multiple_of(1 << sx) || !y.is_multiple_of(1 << sy) {
-			return Err(malformed(stencil_i18n::tr!("error.the_avif_grid_tiles_split_chroma_samples")));
+			return Err(malformed(stencil_i18n::tr!(
+				"error.the_avif_grid_tiles_split_chroma_samples"
+			)));
 		}
 		let (x, y) = (x as usize, y as usize);
 		copy(&mut self.luma, self.width as usize, &tile.luma, tile.width as usize, x, y);

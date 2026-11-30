@@ -69,8 +69,12 @@ pub fn describe(hunks: &[Hunk], caret: Option<usize>) -> String {
 	let there = match theirs.as_slice() {
 		[] => String::new(),
 		[h] => tr!("file_disk.changed_one", place = place(&h.mine, true)),
-		[a, b] => tr!("file_disk.changed_two", first = place(&a.mine, true), second = place(&b.mine, false)),
-		[first, ..] => tr!("file_disk.changed_many", count = theirs.len(), first = place(&first.mine, false)),
+		[a, b] => {
+			tr!("file_disk.changed_two", first = place(&a.mine, true), second = place(&b.mine, false))
+		},
+		[first, ..] => {
+			tr!("file_disk.changed_many", count = theirs.len(), first = place(&first.mine, false))
+		},
 	};
 	let mine = yours.map_or_else(
 		|| tr!("file_disk.keep_text"),

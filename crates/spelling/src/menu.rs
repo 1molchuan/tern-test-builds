@@ -62,9 +62,10 @@ pub fn text_field_menu<D: Doc>(doc: &mut D, field: NodeId, x: f32, y: f32) -> bo
 	let mut menu = Menu::default();
 	if let Some(context) = &context {
 		if context.guesses.is_empty() {
-			menu = menu.item(Action { enabled: false, ..Action::new(NO_GUESSES, stencil_i18n::tr!(
-				"menu.no_guesses",
-			)) });
+			menu = menu.item(Action {
+				enabled: false,
+				..Action::new(NO_GUESSES, stencil_i18n::tr!("menu.no_guesses",))
+			});
 		}
 		for (i, guess) in context.guesses.iter().enumerate() {
 			menu = menu.item(Action::new(format!("{GUESS}{i}"), guess.clone()));

@@ -2421,7 +2421,7 @@ mod tests {
 	fn marked_rows_match_scalar_at_every_byte_split() {
 		// Overwrite and compact live spans, wrap a wide marked cell, then
 		// exercise the segmentation state left for GB11, GB9c, RI and VS.
-		let before = "áb̀ĉd̃ēf̆ġ\r\x1b[31m\x1b]8;;https://x\x1b\\";
+		let before = "a\u{301}b\u{300}c\u{302}d\u{303}e\u{304}f\u{306}g\u{307}\r\x1b[31m\x1b]8;;https://x\x1b\\";
 		let marked = concat!(
 			"é\u{34f}中\u{20dd}\u{301}👩\u{303}\u{200d}👧",
 			"क\u{302}\u{94d}ष🇩🇪❤\u{fe0f}🙂\u{fe0e}x\u{36f}",

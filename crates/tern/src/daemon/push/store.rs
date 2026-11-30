@@ -81,6 +81,10 @@ pub(in crate::daemon) struct Grant {
 	/// The gateway's URL, without a trailing slash.
 	gateway: String,
 	/// The grant's id at the gateway.
+	#[expect(
+		clippy::struct_field_names,
+		reason = "`grant` is the persisted key and the grant id's name across the push wire"
+	)]
 	pub(in crate::daemon) grant: String,
 	/// Its secret there.
 	pub(super) secret: String,

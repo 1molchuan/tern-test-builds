@@ -413,12 +413,9 @@ pub fn layout_json(header: &Header<'_>, elements: &[Element]) -> String {
 /// The selector does not parse (the message quotes it).
 pub fn query(doc: &mut Document, selector: &str) -> Result<Vec<NodeId>, String> {
 	doc.flush();
-	doc.query_all(selector)
-		.map_err(|e| stencil_i18n::tr!(
-			"control.bad_selector",
-			selector = selector,
-			error = e.message,
-		))
+	doc.query_all(selector).map_err(|e| {
+		stencil_i18n::tr!("control.bad_selector", selector = selector, error = e.message,)
+	})
 }
 
 /// Whether `node`'s border box has area.

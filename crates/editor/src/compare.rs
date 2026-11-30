@@ -276,7 +276,8 @@ impl CompareView {
 		let open = (0..self.hunks.len())
 			.filter(|&i| !self.kept.contains(&self.mine_text(i)))
 			.count();
-		stencil_i18n::tr!("data_compare.summary",
+		stencil_i18n::tr!(
+			"data_compare.summary",
 			count = open + if self.touch { self.decided.len() } else { 0 },
 		)
 	}

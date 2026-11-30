@@ -42,6 +42,7 @@ static EPOCH: LazyLock<Instant> = LazyLock::new(Instant::now);
 /// animations sample at (`stencil_ui::anim::Pace::Saving`). Cheap: the system
 /// is asked at most once every two seconds, from whichever thread asks first
 /// after that.
+#[cfg_attr(wasm, expect(clippy::missing_const_for_fn, reason = "native asks the system"))]
 pub fn saving_power() -> bool {
 	#[cfg(wasm)]
 	{
@@ -198,9 +199,7 @@ mod imp {
 
 	/// The trimmed text of `dir/name`, empty when unreadable.
 	fn attr(dir: &Path, name: &str) -> String {
-		fs::read_to_string(dir.join(name))
-			.map(|s| s.trim().to_owned())
-			.unwrap_or_default()
+		fs::read_to_string(dir.join(name)).map_or_else(|_| String::new(), |s| s.trim().to_owned())
 	}
 
 	/// Whether the power supplies say the machine runs on battery.

@@ -744,7 +744,9 @@ fn set_hint(app: &mut Tern, scope: Scope) {
 	let hint = app.palette.hint;
 	let (keys, words) = match scope {
 		Scope::Sessions => (Command::SwitchSession.keys(), Cow::Borrowed("switch sessions anywhere")),
-		Scope::Panes => (Command::FindPane.keys(), stencil_i18n::tr!("core.palette.find_panes_anywhere")),
+		Scope::Panes => {
+			(Command::FindPane.keys(), stencil_i18n::tr!("core.palette.find_panes_anywhere"))
+		},
 		_ => (Vec::new(), Cow::Borrowed("")),
 	};
 	let ui = &mut app.ui;
@@ -1088,10 +1090,15 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 	out
 }
 
-/// Session `space`'s panes, each tab's in reading order with a PiP right
+/// Session `space`'s panes, each tab's in reading order with a `PiP` right
 /// after its owner, listed under `group`; the tab's chord (its place in
 /// `numbered`, [`crate::session::Session::numbered_tabs`]) shows on its
 /// focused pane, the one it lands on.
+#[expect(
+	clippy::ptr_arg,
+	reason = "each item clones the `Cow` itself: a `&str` would make the `'static` borrowed group \
+	          allocate"
+)]
 fn pane_items(
 	app: &Tern,
 	space: u64,
@@ -1337,11 +1344,7 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				format!("{}px", s.settings.font_size)
 			},
 			Command::ShowPreviousTab => s.previous_tab().map_or_default(|i| s.tab_title(&s.tabs[i])),
-			Command::ReopenClosedTab => s
-				.closed_tabs()
-				.next()
-				.map(|c| c.title.clone())
-				.unwrap_or_default(),
+			Command::ReopenClosedTab => s.closed_tabs().next().map_or_default(|c| c.title.clone()),
 			Command::SwitchHost => s
 				.host(s.current_host())
 				.filter(|h| s.named(h))
@@ -1635,7 +1638,12 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 			first.push((item.group.clone(), *i));
 		}
 	}
-	let first_of = |g: &str| first.iter().find(|(x, _)| x == g).map_or(usize::MAX, |(_, i)| *i);
+	let first_of = |g: &str| {
+		first
+			.iter()
+			.find(|(x, _)| x == g)
+			.map_or(usize::MAX, |(_, i)| *i)
+	};
 	hits.sort_by(|a, b| {
 		pinned(&a.0.group)
 			.cmp(&pinned(&b.0.group))
@@ -1814,9 +1822,17 @@ fn space_state(app: &mut Tern, label: NodeId, id: u64) {
 		}
 	}
 	let chips = [
-		(Mark::Waiting, counts[0], stencil_i18n::tr!("core.palette.state_waiting", count = counts[0])),
+		(
+			Mark::Waiting,
+			counts[0],
+			stencil_i18n::tr!("core.palette.state_waiting", count = counts[0]),
+		),
 		(Mark::Failed, counts[1], stencil_i18n::tr!("core.palette.state_failed", count = counts[1])),
-		(Mark::Working, counts[2], stencil_i18n::tr!("core.palette.state_working", count = counts[2])),
+		(
+			Mark::Working,
+			counts[2],
+			stencil_i18n::tr!("core.palette.state_working", count = counts[2]),
+		),
 	];
 	let ui = &mut app.ui;
 	for (mark, n, words) in chips {

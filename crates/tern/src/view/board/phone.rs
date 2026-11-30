@@ -609,6 +609,7 @@ pub(super) fn release(app: &mut Tern, id: u64, ev: &mut Event) -> bool {
 
 /// Swipes `card` of block `id` as a finger would: left far enough to reveal
 /// its actions, or right far enough to mark it done (`board swipe`).
+#[cfg(native)]
 pub(super) fn swipe(app: &mut Tern, id: u64, card: CardId, left: bool) {
 	let Some(node) = app
 		.stage

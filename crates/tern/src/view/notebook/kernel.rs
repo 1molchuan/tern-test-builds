@@ -1068,15 +1068,13 @@ pub fn ask_restart(app: &mut Tern, id: u64, after: After) {
 		),
 	};
 	let dialog = MessageBox {
-		kind:     MessageKind::Warning,
-		title:    Some(tr!("blocks.notebook.restart_kernel").into_owned()),
-		message:  message.to_owned(),
-		detail:   Some(
-			tr!("blocks.notebook.every_variable_the_notebook_defined_is_lost").into_owned(),
-		),
-		buttons:  vec![button, tr!("blocks.notebook.cancel").into_owned()],
-		default:  0,
-		cancel:   Some(1),
+		kind: MessageKind::Warning,
+		title: Some(tr!("blocks.notebook.restart_kernel").into_owned()),
+		message,
+		detail: Some(tr!("blocks.notebook.every_variable_the_notebook_defined_is_lost").into_owned()),
+		buttons: vec![button, tr!("blocks.notebook.cancel").into_owned()],
+		default: 0,
+		cancel: Some(1),
 		checkbox: Some((tr!("blocks.notebook.don_t_ask_again").into_owned(), false)),
 	};
 	io::ask_message(app, dialog, Ask::Restart(id, after));

@@ -1143,8 +1143,7 @@ fn segments(p: &Pane) -> Vec<String> {
 		.map(|s| {
 			ui.attr(s, "data-status")
 				.and_then(|v| v.text())
-				.map(|v| v.into_owned())
-				.unwrap_or_default()
+				.map_or_default(|v| v.into_owned())
 		})
 		.collect()
 }
@@ -1349,7 +1348,7 @@ fn the_keyboard_enters_on_the_viewed_agents_card_and_reaches_main_from_the_first
 	assert_eq!(selected(&p), None, "the MAIN bar has the keyboard");
 	assert!(p.app.ui.has_class(main_bar(&p), "sel"));
 	let exit = json!({"ev": "action", "id": "n.focus.exit", "act": "focus:Main", "sf": "s1"});
-	assert_eq!(key(&mut p, Key::Enter), [exit.clone()], "⏎ on the bar goes back");
+	assert_eq!(key(&mut p, Key::Enter), std::slice::from_ref(&exit), "⏎ on the bar goes back");
 	key(&mut p, Key::Right);
 	assert_eq!(selected(&p).as_deref(), Some("a"));
 	assert_eq!(key(&mut p, Key::Left), [] as [Value; 0], "← from the first card stops on the bar");
@@ -1603,7 +1602,7 @@ fn counted(p: &Pane) -> Vec<(String, String)> {
 				.first()
 				.and_then(|&g| ui.attr(g, "data-g"))
 				.and_then(|v| v.text());
-			(shape.map(|s| s.into_owned()).unwrap_or_default(), ui.text_content(el))
+			(shape.map_or_default(|s| s.into_owned()), ui.text_content(el))
 		})
 		.collect()
 }

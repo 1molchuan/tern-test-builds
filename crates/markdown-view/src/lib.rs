@@ -737,7 +737,7 @@ fn show<A: 'static>(ui: &mut Ui<A>, slot: &mut Slot, picture: Picture) {
 	let fit = (!slot.size.is_natural()).then_some(size);
 	match picture {
 		Picture::Ready { key, .. } => {
-			ui.set_painted(frame, FramePaint { art: Art::Raster(key), fit })
+			ui.set_painted(frame, FramePaint { art: Art::Raster(key), fit });
 		},
 		Picture::Vector { svg } => ui.set_painted(frame, FramePaint { art: Art::Vector(svg), fit }),
 		Picture::Loading { .. } | Picture::Missing => ui.clear_painted(frame),
@@ -1050,7 +1050,8 @@ pub fn refresh_locale<A: 'static>(ui: &mut Ui<A>, root: NodeId) {
 	}
 }
 
-/// Localized chrome only; user text and explicitly labeled figures are not marked.
+/// Localized chrome only; user text and explicitly labeled figures are not
+/// marked.
 enum LocalText {
 	Fence,
 	Copy { label: Option<NodeId>, copied: bool },
@@ -2113,13 +2114,12 @@ impl<'b, A: HasUi> Builder<'b, A> {
 				wrap
 			},
 			Block::Html(html) => {
-				let div = match markup::html_block(html) {
-					Some(drawn) => self.markup_elements(parent, &drawn.elements),
-					None => {
-						let div = self.el(parent, Tag::Div, &["md-html"]);
-						self.html(div, html);
-						div
-					},
+				let div = if let Some(drawn) = markup::html_block(html) {
+					self.markup_elements(parent, &drawn.elements)
+				} else {
+					let div = self.el(parent, Tag::Div, &["md-html"]);
+					self.html(div, html);
+					div
 				};
 				self.unit(div);
 				let src = self.source_of(html);
@@ -2463,7 +2463,10 @@ impl<'b, A: HasUi> Builder<'b, A> {
 		let on_open = self.hooks.on_open.clone();
 		if let Some(f) = on_open.clone() {
 			let open = Component::<A>::mount(
-				Button::default().icon(Some(Icon::Open)).sm(true).quiet(true),
+				Button::default()
+					.icon(Some(Icon::Open))
+					.sm(true)
+					.quiet(true),
 				self.ui,
 				head,
 			);
@@ -2816,7 +2819,11 @@ fn copied_look<A: 'static>(ui: &mut Ui<A>, node: NodeId, copied: bool) {
 	let bare = label.is_none();
 	update_local_text(ui, node);
 	if bare {
-		let icon = ui.children(node).iter().copied().find(|&child| ui.has_class(child, "ico"));
+		let icon = ui
+			.children(node)
+			.iter()
+			.copied()
+			.find(|&child| ui.has_class(child, "ico"));
 		if let Some(icon) = icon {
 			ui.remove(icon);
 		}
@@ -2826,7 +2833,7 @@ fn copied_look<A: 'static>(ui: &mut Ui<A>, node: NodeId, copied: bool) {
 
 /// Whether `node` is written as HTML: a raw tag or comment, or an
 /// `<img>` tag's image.
-fn is_tag(node: &Inline) -> bool {
+const fn is_tag(node: &Inline) -> bool {
 	matches!(node, Inline::Html(_) | Inline::Image { tag: Some(_), .. })
 }
 
@@ -2929,7 +2936,8 @@ mod tests {
 	use stencil_markdown::Inline;
 	use stencil_ui::{
 		Component, HasUi, InputEvent, Modifiers, NodeId, NodeKind, Plugin, Pointer, PointerButton,
-		TextPos, Ui, css::parse_stylesheet,
+		TextPos, Ui,
+		css::parse_stylesheet,
 		headless::{self, Phase},
 		input::selection_text,
 	};
@@ -3016,7 +3024,10 @@ mod tests {
 		}
 
 		fn attr(ui: &Ui<App>, node: NodeId, name: &str) -> String {
-			ui.attr(node, name).and_then(|v| v.text()).unwrap().into_owned()
+			ui.attr(node, name)
+				.and_then(|v| v.text())
+				.unwrap()
+				.into_owned()
 		}
 
 		const SVG: &str = r#"<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>"#;
@@ -3028,10 +3039,16 @@ mod tests {
 		let body = app.ui.body();
 		let (view, icons) = with_locale(Locale::EN, || {
 			let view = MarkdownView::default()
-				.source(format!(
-					"```\nplain code\n```\n\n```mermaid\n{MERMAID}\n```\n\n```mermaid\n```\n\n\
-					 ```svg\n{SVG}\n```\n\n```svg\n{NAMED_SVG}\n```"
-				))
+				.source(
+					[
+						"```\nplain code\n```".to_owned(),
+						format!("```mermaid\n{MERMAID}\n```"),
+						"```mermaid\n```".to_owned(),
+						format!("```svg\n{SVG}\n```"),
+						format!("```svg\n{NAMED_SVG}\n```"),
+					]
+					.join("\n\n"),
+				)
 				.sources(true)
 				.on_open(|_, _, _, _| {})
 				.mount(&mut app.ui, body);
@@ -3045,7 +3062,10 @@ mod tests {
 		let [copy, icon_copy, idle_icon]: [NodeId; 3] =
 			app.ui.query_all(".code-copy").unwrap().try_into().unwrap();
 		let labels = app.ui.query_all(".code-head > span").unwrap();
-		let headings = app.ui.query_all("[data-m] .mfig-head > span:not(.grow)").unwrap();
+		let headings = app
+			.ui
+			.query_all("[data-m] .mfig-head > span:not(.grow)")
+			.unwrap();
 		let [diagram, empty, svg, named_svg]: [NodeId; 4] =
 			app.ui.query_all(".mfig-body").unwrap().try_into().unwrap();
 		let source_buttons = app.ui.query_all(".mfig-source").unwrap();
@@ -3062,13 +3082,19 @@ mod tests {
 		let code_text = app.ui.children(app.ui.children(codes[0])[0])[0];
 		app.ui.set_viewport(640.0, 480.0, 1.0);
 		app.ui.update(0.0);
-		let word = app.ui.text_rects(TextPos::new(code_text, 0), TextPos::new(code_text, 5))[0];
+		let word = app
+			.ui
+			.text_rects(TextPos::new(code_text, 0), TextPos::new(code_text, 5))[0];
 		let (x, y) = (word.x + word.w * 0.5, word.y + word.h * 0.5);
 		let (pointer, button, mods) = (Pointer::MOUSE, PointerButton::Primary, Modifiers::default());
-		Ui::handle_input(
-			&mut app,
-			InputEvent::PointerDown { x, y, button, clicks: 2, pointer, mods },
-		);
+		Ui::handle_input(&mut app, InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 2,
+			pointer,
+			mods,
+		});
 		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 		let selection = app.ui.input().selection();
 		assert!(selection.is_some());

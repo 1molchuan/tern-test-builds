@@ -106,6 +106,7 @@ pub(super) fn default_frame(pet_size: i64, displays: &[Display]) -> DRect {
 }
 
 /// Keeps a requested position on the work area nearest the pet's center.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub(super) fn fit_frame(frame: DRect, pet_size: i64, displays: &[Display]) -> DRect {
 	let center = resting_rect(frame.size(), pet_size).center() + frame.origin();
 	let area = displays
@@ -120,8 +121,7 @@ pub(super) fn fit_frame(frame: DRect, pet_size: i64, displays: &[Display]) -> DR
 				.total_cmp(&distance(b))
 				.then_with(|| b.primary.cmp(&a.primary))
 		})
-		.map(|d| d.work_area.as_drect())
-		.unwrap_or(FALLBACK_WORK_AREA);
+		.map_or(FALLBACK_WORK_AREA, |d| d.work_area.as_drect());
 	fit(frame, pet_size, area)
 }
 
@@ -225,6 +225,7 @@ mod tests {
 	}
 
 	#[test]
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	fn oversized_pet_stays_centered_on_the_nearest_display() {
 		let primary = display(DRect::new(0.0, 0.0, 1440.0, 900.0), true);
 		let small = display(DRect::new(-600.0, 0.0, 600.0, 420.0), false);

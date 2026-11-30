@@ -482,7 +482,7 @@ fn may_register(app: &Tern, hotkeys: Hotkeys, wake: &stencil_thread::Wake) -> bo
 
 /// Always elsewhere: no other Tern process competes for hotkeys there.
 #[cfg(not(any(target_os = "macos", windows)))]
-fn may_register(_: &Tern, _: Hotkeys, _: &stencil_thread::Wake) -> bool {
+const fn may_register(_: &Tern, _: Hotkeys, _: &stencil_thread::Wake) -> bool {
 	true
 }
 

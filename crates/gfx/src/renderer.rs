@@ -805,7 +805,7 @@ const MAIN_GROUP: [Entry; 8] = [
 /// How many entries of [`MAIN_GROUP`] the group has on `device`: all, or
 /// all but the last where its fragment stages read no storage array beside
 /// the three per-frame ones ([`crate::path::PathStore::supported`]).
-pub(crate) fn main_entries(device: &gpu::Device) -> usize {
+pub fn main_entries(device: &gpu::Device) -> usize {
 	MAIN_GROUP.len() - usize::from(!crate::path::PathStore::supported(device))
 }
 
@@ -1077,6 +1077,13 @@ impl Pipelines {
 	/// where the API builds one pipeline at a time
 	/// ([`Caps::parallel_pipelines`]): the warm-up would hold up the frame's
 	/// own work there instead of overlapping it.
+	#[cfg_attr(
+		wasm,
+		expect(
+			clippy::missing_const_for_fn,
+			reason = "native builds the pipelines on a pool thread"
+		)
+	)]
 	pub(crate) fn warm(&self, device: &gpu::Device, formats: &[Format], rasters: bool) {
 		#[cfg(native)]
 		{
@@ -2041,7 +2048,7 @@ impl Renderer {
 	/// at the exact scale by the next frame. Render one even when the scene
 	/// is unchanged, or the canvas stays coarse (blurred, magnified) until
 	/// something else draws.
-	pub fn settling(&self) -> bool {
+	pub const fn settling(&self) -> bool {
 		self.fragments.settling()
 	}
 

@@ -95,17 +95,17 @@ enum Shows {
 /// A marker drawn while one environment variable is set: the shell runs inside
 /// a file manager, an editor or `chezmoi cd`.
 pub struct Marker {
-	name:   &'static str,
-	title_key:  &'static str,
-	about_key:  &'static str,
+	name:      &'static str,
+	title_key: &'static str,
+	about_key: &'static str,
 	/// The variable, as a one-element list (it is also the watch list).
-	env:    &'static [&'static str],
-	shows:  Shows,
-	bg:     &'static str,
-	fg:     &'static str,
-	icon:   &'static str,
+	env:       &'static [&'static str],
+	shows:     Shows,
+	bg:        &'static str,
+	fg:        &'static str,
+	icon:      &'static str,
 	/// The sample's content.
-	sample: &'static str,
+	sample:    &'static str,
 }
 
 impl Marker {
@@ -154,106 +154,106 @@ impl Segment for Marker {
 
 /// `ranger`: the ranger nesting level when the shell was started from ranger.
 static RANGER: Marker = Marker {
-	name:   "ranger",
-	title_key:  "environment.ranger",
-	about_key:  "environment.the_ranger_nesting_level_hidden_unless_the_shell_was_started",
-	env:    &["RANGER_LEVEL"],
-	shows:  Shows::Value,
-	bg:     COLOR1,
-	fg:     "yellow",
-	icon:   "RANGER_ICON",
-	sample: "1",
+	name:      "ranger",
+	title_key: "environment.ranger",
+	about_key: "environment.the_ranger_nesting_level_hidden_unless_the_shell_was_started",
+	env:       &["RANGER_LEVEL"],
+	shows:     Shows::Value,
+	bg:        COLOR1,
+	fg:        "yellow",
+	icon:      "RANGER_ICON",
+	sample:    "1",
 };
 
 /// `yazi`: the yazi nesting level when the shell was started from yazi.
 static YAZI: Marker = Marker {
-	name:   "yazi",
-	title_key:  "environment.yazi",
-	about_key:  "environment.the_yazi_nesting_level_hidden_unless_the_shell_was_started_f",
-	env:    &["YAZI_LEVEL"],
-	shows:  Shows::Value,
-	bg:     COLOR1,
-	fg:     "yellow",
-	icon:   "YAZI_ICON",
-	sample: "1",
+	name:      "yazi",
+	title_key: "environment.yazi",
+	about_key: "environment.the_yazi_nesting_level_hidden_unless_the_shell_was_started_f",
+	env:       &["YAZI_LEVEL"],
+	shows:     Shows::Value,
+	bg:        COLOR1,
+	fg:        "yellow",
+	icon:      "YAZI_ICON",
+	sample:    "1",
 };
 
 /// `nnn`: the nnn nesting level when the shell was started from nnn.
 static NNN: Marker = Marker {
-	name:   "nnn",
-	title_key:  "environment.nnn",
-	about_key:  "environment.the_nnn_nesting_level_hidden_unless_the_shell_was_started_fr",
-	env:    &["NNNLVL"],
-	shows:  Shows::NonZero,
-	bg:     "6",
-	fg:     COLOR1,
-	icon:   "NNN_ICON",
-	sample: "1",
+	name:      "nnn",
+	title_key: "environment.nnn",
+	about_key: "environment.the_nnn_nesting_level_hidden_unless_the_shell_was_started_fr",
+	env:       &["NNNLVL"],
+	shows:     Shows::NonZero,
+	bg:        "6",
+	fg:        COLOR1,
+	icon:      "NNN_ICON",
+	sample:    "1",
 };
 
 /// `lf`: the lf nesting level when the shell was started from lf.
 static LF: Marker = Marker {
-	name:   "lf",
-	title_key:  "environment.lf",
-	about_key:  "environment.the_lf_nesting_level_hidden_unless_the_shell_was_started_fro",
-	env:    &["LF_LEVEL"],
-	shows:  Shows::NonZero,
-	bg:     "6",
-	fg:     COLOR1,
-	icon:   "LF_ICON",
-	sample: "1",
+	name:      "lf",
+	title_key: "environment.lf",
+	about_key: "environment.the_lf_nesting_level_hidden_unless_the_shell_was_started_fro",
+	env:       &["LF_LEVEL"],
+	shows:     Shows::NonZero,
+	bg:        "6",
+	fg:        COLOR1,
+	icon:      "LF_ICON",
+	sample:    "1",
 };
 
 /// `xplr`: marks a shell started from xplr.
 static XPLR: Marker = Marker {
-	name:   "xplr",
-	title_key:  "environment.xplr",
-	about_key:  "environment.marks_a_shell_started_from_the_xplr_file_manager_hidden_othe",
-	env:    &["XPLR_PID"],
-	shows:  Shows::Icon,
-	bg:     "6",
-	fg:     COLOR1,
-	icon:   "XPLR_ICON",
-	sample: "",
+	name:      "xplr",
+	title_key: "environment.xplr",
+	about_key: "environment.marks_a_shell_started_from_the_xplr_file_manager_hidden_othe",
+	env:       &["XPLR_PID"],
+	shows:     Shows::Icon,
+	bg:        "6",
+	fg:        COLOR1,
+	icon:      "XPLR_ICON",
+	sample:    "",
 };
 
 /// `vim_shell`: marks a shell started from vim (`:shell`, `:terminal`).
 static VIM_SHELL: Marker = Marker {
-	name:   "vim_shell",
-	title_key:  "environment.vim_shell",
-	about_key:  "environment.marks_a_shell_started_from_vim_shell_or_terminal_hidden_othe",
-	env:    &["VIMRUNTIME"],
-	shows:  Shows::Icon,
-	bg:     "green",
-	fg:     COLOR1,
-	icon:   "VIM_ICON",
-	sample: "",
+	name:      "vim_shell",
+	title_key: "environment.vim_shell",
+	about_key: "environment.marks_a_shell_started_from_vim_shell_or_terminal_hidden_othe",
+	env:       &["VIMRUNTIME"],
+	shows:     Shows::Icon,
+	bg:        "green",
+	fg:        COLOR1,
+	icon:      "VIM_ICON",
+	sample:    "",
 };
 
 /// `midnight_commander`: marks a shell started from Midnight Commander.
 static MIDNIGHT_COMMANDER: Marker = Marker {
-	name:   "midnight_commander",
-	title_key:  "environment.midnight_commander",
-	about_key:  "environment.marks_a_shell_started_from_midnight_commander_hidden_otherwi",
-	env:    &["MC_TMPDIR"],
-	shows:  Shows::Icon,
-	bg:     COLOR1,
-	fg:     "yellow",
-	icon:   "MIDNIGHT_COMMANDER_ICON",
-	sample: "",
+	name:      "midnight_commander",
+	title_key: "environment.midnight_commander",
+	about_key: "environment.marks_a_shell_started_from_midnight_commander_hidden_otherwi",
+	env:       &["MC_TMPDIR"],
+	shows:     Shows::Icon,
+	bg:        COLOR1,
+	fg:        "yellow",
+	icon:      "MIDNIGHT_COMMANDER_ICON",
+	sample:    "",
 };
 
 /// `chezmoi_shell`: marks a shell started by `chezmoi cd`.
 static CHEZMOI_SHELL: Marker = Marker {
-	name:   "chezmoi_shell",
-	title_key:  "environment.chezmoi_shell",
-	about_key:  "environment.marks_a_shell_started_by_chezmoi_cd_hidden_otherwise",
-	env:    &["CHEZMOI"],
-	shows:  Shows::Icon,
-	bg:     "blue",
-	fg:     COLOR1,
-	icon:   "CHEZMOI_ICON",
-	sample: "",
+	name:      "chezmoi_shell",
+	title_key: "environment.chezmoi_shell",
+	about_key: "environment.marks_a_shell_started_by_chezmoi_cd_hidden_otherwise",
+	env:       &["CHEZMOI"],
+	shows:     Shows::Icon,
+	bg:        "blue",
+	fg:        COLOR1,
+	icon:      "CHEZMOI_ICON",
+	sample:    "",
 };
 
 /// `nix_shell`: the nix-shell kind (`pure`/`impure`) inside a nix shell.

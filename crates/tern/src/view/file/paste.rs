@@ -3,11 +3,13 @@
 
 use super::*;
 
+/// The Markdown the focused Markdown view pastes from `clipboard`, if any.
+///
 /// The Markdown `clipboard` holds ([`stencil_ui::MARKDOWN_FLAVOR`]: what
 /// copying rendered Markdown puts beside its plain text) when the focused
 /// rendered Markdown view takes Markdown
-/// ([`stencil_editor::markdown::MarkdownEditor::takes_markdown`]): what it pastes in
-/// place of the text, so copied formatting pastes back.
+/// ([`stencil_editor::markdown::MarkdownEditor::takes_markdown`]): what it
+/// pastes in place of the text, so copied formatting pastes back.
 pub fn pasted_markdown(
 	app: &mut Tern,
 	clipboard: &dyn stencil_window::Clipboard,

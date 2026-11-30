@@ -149,12 +149,17 @@ impl ModelFacts {
 		.map(|(n, key)| count(n, key));
 		match (parts.next(), parts.next(), parts.next()) {
 			(Some(first), Some(second), Some(third)) => {
-				stencil_i18n::tr!("media_model.three_primitives", first = first, second = second, third = third)
+				stencil_i18n::tr!(
+					"media_model.three_primitives",
+					first = first,
+					second = second,
+					third = third
+				)
 			},
 			(Some(first), Some(second), None) => {
 				stencil_i18n::tr!("media_model.two_primitives", first = first, second = second)
 			},
-			(Some(first), _, _) => first,
+			(Some(first), ..) => first,
 			_ => String::new(),
 		}
 	}
@@ -880,7 +885,10 @@ impl ModelView {
 			file.state = match &bytes {
 				Ok(bytes) if self.file_bytes + bytes.len() as u64 > MAX_FILE_BYTES => {
 					Arc::make_mut(&mut self.files).mark_absent(path);
-					FileState::Missing(stencil_i18n::tr!("media_model.file_bytes", limit = human_size(MAX_FILE_BYTES)))
+					FileState::Missing(stencil_i18n::tr!(
+						"media_model.file_bytes",
+						limit = human_size(MAX_FILE_BYTES)
+					))
 				},
 				Ok(bytes) => {
 					tracing::debug!(name = %self.name, file = path, bytes = bytes.len(), "model file read");
@@ -1532,7 +1540,11 @@ impl ModelView {
 					None => self.stage.show(ui, Some(built), viewpoint),
 				}
 				self.bind_named(ui);
-				let label = stencil_i18n::tr!("media_model.stage_detail", name = &self.name, vertices = self.facts().vertex_count());
+				let label = stencil_i18n::tr!(
+					"media_model.stage_detail",
+					name = &self.name,
+					vertices = self.facts().vertex_count()
+				);
 				ui.set_attr(self.stage_el, "aria-label", label);
 				self.shown(ui);
 			},
@@ -1557,7 +1569,9 @@ impl ModelView {
 			match out {
 				Some(Ok(inlined)) => self.merge_inline(ui, k, inlined),
 				Some(Err(why)) => self.inline_failed(k, why),
-				None if done => self.inline_failed(k, stencil_i18n::tr!("media_model.not_parsed").into_owned()),
+				None if done => {
+					self.inline_failed(k, stencil_i18n::tr!("media_model.not_parsed").into_owned());
+				},
 				None => {},
 			}
 		}
@@ -1573,7 +1587,9 @@ impl ModelView {
 					self.stale = true;
 				},
 				Some(Err(why)) => self.texture_failed(k, why),
-				None if done => self.texture_failed(k, stencil_i18n::tr!("media_model.not_decoded").into_owned()),
+				None if done => {
+					self.texture_failed(k, stencil_i18n::tr!("media_model.not_decoded").into_owned());
+				},
 				None => {},
 			}
 		}
@@ -1602,7 +1618,11 @@ impl ModelView {
 				.any(|r| matches!(r.state, FileState::Waiting));
 		if hollow != self.hollow {
 			self.hollow = hollow;
-			let text = if hollow { stencil_i18n::tr!("media_model.hollow") } else { Cow::Borrowed("") };
+			let text = if hollow {
+				stencil_i18n::tr!("media_model.hollow")
+			} else {
+				Cow::Borrowed("")
+			};
 			ui.set_text(self.err, &text);
 			ui.toggle_class(self.err, "on", hollow);
 		}
@@ -1653,7 +1673,10 @@ impl ModelView {
 		}
 		let mut rows = rows(self.format.unwrap_or(Format::Obj), mesh, self.bytes);
 		if mesh.navigation.is_some() {
-			rows.push((stencil_i18n::tr!("media_model.navigation"), self.stage.mode().label().into_owned()));
+			rows.push((
+				stencil_i18n::tr!("media_model.navigation"),
+				self.stage.mode().label().into_owned(),
+			));
 		}
 		for (label, value) in rows {
 			ui!(ui, r.dl => <dt>{label}</dt>);
@@ -1887,7 +1910,11 @@ impl ModelView {
 				if let Some(mode) = shown {
 					let label = mode.label();
 					ui.set_text(p.nav, &label);
-					ui.set_attr(p.nav, "aria-label", stencil_i18n::tr!("media_model.navigation_mode", mode = label));
+					ui.set_attr(
+						p.nav,
+						"aria-label",
+						stencil_i18n::tr!("media_model.navigation_mode", mode = label),
+					);
 				}
 			}
 		}
@@ -2047,7 +2074,10 @@ fn not_shown(mesh: &Mesh, dropped: usize) -> Vec<(String, String)> {
 		}
 	}
 	if mesh.fonts_missing {
-		out.push((stencil_i18n::tr!("media_model.text").into_owned(), stencil_i18n::tr!("media_model.missing_characters").into_owned()));
+		out.push((
+			stencil_i18n::tr!("media_model.text").into_owned(),
+			stencil_i18n::tr!("media_model.missing_characters").into_owned(),
+		));
 	}
 	if dropped > 0 {
 		let why = stencil_i18n::tr!("media_model.light_limit", limit = MAX_MODEL_LIGHTS);
@@ -2126,7 +2156,11 @@ fn rows(format: Format, mesh: &Mesh, bytes: u64) -> Vec<(Cow<'static, str>, Stri
 	if s.faces > 0 {
 		rows.push((stencil_i18n::tr!("media_model.faces"), stencil_code::find::thousands(s.faces)));
 	}
-	for (label, n) in [(stencil_i18n::tr!("media_model.triangles_label"), s.triangles), (stencil_i18n::tr!("media_model.lines_label"), s.lines), (stencil_i18n::tr!("media_model.points_label"), s.points)] {
+	for (label, n) in [
+		(stencil_i18n::tr!("media_model.triangles_label"), s.triangles),
+		(stencil_i18n::tr!("media_model.lines_label"), s.lines),
+		(stencil_i18n::tr!("media_model.points_label"), s.points),
+	] {
 		if n > 0 {
 			rows.push((label, stencil_code::find::thousands(n)));
 		}
@@ -2136,7 +2170,8 @@ fn rows(format: Format, mesh: &Mesh, bytes: u64) -> Vec<(Cow<'static, str>, Stri
 	}
 	rows.push((stencil_i18n::tr!("media_common.file_size"), human_size(bytes)));
 	if s.skipped > 0 {
-		rows.push((stencil_i18n::tr!("media_model.skipped"), count(s.skipped, "media_model.records")));
+		rows
+			.push((stencil_i18n::tr!("media_model.skipped"), count(s.skipped, "media_model.records")));
 	}
 	rows
 }

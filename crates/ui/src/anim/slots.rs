@@ -77,6 +77,10 @@ impl ValueSlots {
 	}
 
 	/// The held transform when it was sampled for the current layout.
+	#[expect(
+		clippy::option_option,
+		reason = "`None`: not sampled for this pass; `Some(None)`: sampled as no transform"
+	)]
 	pub(crate) fn transform(&self, node: NodeId, pass: u64) -> Option<Option<stencil_math::Mat4>> {
 		let (at, transform) = self.get(node)?.transform?;
 		(at == pass).then_some(transform)
@@ -334,7 +338,7 @@ impl Envelope {
 	}
 }
 
-fn none_transform(value: &Value) -> bool {
+const fn none_transform(value: &Value) -> bool {
 	matches!(value, Value::Keyword(Keyword::None))
 		|| matches!(value, Value::Transforms(list) if list.is_empty())
 }
@@ -399,7 +403,7 @@ impl SlotKey {
 	}
 }
 
-fn slot_disabled(doc: &Document) -> bool {
+const fn slot_disabled(doc: &Document) -> bool {
 	#[cfg(test)]
 	{
 		doc.anim.value_slots.off

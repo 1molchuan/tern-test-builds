@@ -224,14 +224,13 @@ mod imp {
 		let navigator = window.navigator();
 		let mut languages = property(&navigator, "languages")
 			.and_then(|value| value.dyn_into::<Array>().ok())
-			.map(|languages| {
+			.map_or_default(|languages| {
 				languages
 					.iter()
 					.filter_map(|tag| tag.as_string())
 					.filter(|tag| !tag.is_empty())
 					.collect::<Vec<_>>()
-			})
-			.unwrap_or_default();
+			});
 		if languages.is_empty()
 			&& let Some(language) = navigator.language().filter(|tag| !tag.is_empty())
 		{

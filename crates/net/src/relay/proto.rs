@@ -41,7 +41,6 @@ use std::{
 };
 
 use bytes::{BufMut, BytesMut};
-
 use stencil_i18n::tr;
 
 use super::RelayIdentity;

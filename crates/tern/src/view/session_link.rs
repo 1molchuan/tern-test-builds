@@ -210,17 +210,16 @@ pub fn open_url(app: &mut Tern, url: &str) -> bool {
 	if !is_link(url) {
 		return false;
 	}
-	match Link::parse(url) {
-		Some(link) => open(app, link),
-		None => {
-			tracing::warn!(url, "not a session link Tern takes");
-			stencil_kit::toast_level(
-				&mut app.ui,
-				ToastLevel::Error,
-				&tr!("stage.session_link.tern_can_t_open_this_link"),
-				&tr!("stage.session_link.it_is_not_a_link_to_an"),
-			);
-		},
+	if let Some(link) = Link::parse(url) {
+		open(app, link);
+	} else {
+		tracing::warn!(url, "not a session link Tern takes");
+		stencil_kit::toast_level(
+			&mut app.ui,
+			ToastLevel::Error,
+			&tr!("stage.session_link.tern_can_t_open_this_link"),
+			&tr!("stage.session_link.it_is_not_a_link_to_an"),
+		);
 	}
 	app.render();
 	true
@@ -231,9 +230,10 @@ pub fn open_url(app: &mut Tern, url: &str) -> bool {
 fn open(app: &mut Tern, link: Link) {
 	let host = match &link.host {
 		None => LOCAL,
-		Some(name) => match app.session.hosts().iter().find(|h| h.name == *name) {
-			Some(host) => host.id,
-			None => {
+		Some(name) => {
+			if let Some(host) = app.session.hosts().iter().find(|h| h.name == *name) {
+				host.id
+			} else {
 				stencil_kit::toast_level(
 					&mut app.ui,
 					ToastLevel::Error,
@@ -241,7 +241,7 @@ fn open(app: &mut Tern, link: Link) {
 					&tr!("stage.session_link.connect_to_it_in_this_window_then"),
 				);
 				return;
-			},
+			}
 		},
 	};
 	if let Some(id) = find(app, host, &link) {

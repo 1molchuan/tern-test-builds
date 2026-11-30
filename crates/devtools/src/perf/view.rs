@@ -14,9 +14,9 @@
 //! from shared data without touching the DOM. ⌘E starts and stops a
 //! recording, ⇧⌘E clears.
 
-use stencil_i18n::tr;
 use std::{cell::RefCell, rc::Rc};
 
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{meter, rows::Rows};
 use stencil_ui::{
@@ -117,13 +117,15 @@ fn frame_labels() -> [std::borrow::Cow<'static, str>; 12] {
 	]
 }
 
-fn frame_columns<'a>(labels: &'a [std::borrow::Cow<'static, str>; 12]) -> [stencil_kit::table::Column<'a>; 12] {
+fn frame_columns<'a>(
+	labels: &'a [std::borrow::Cow<'static, str>; 12],
+) -> [stencil_kit::table::Column<'a>; 12] {
 	std::array::from_fn(|i| stencil_kit::table::Column {
-		label: &labels[i],
-		class: "perf-c",
-		width: None,
-		grow: 0.0,
-		align: stencil_kit::table::Align::Start,
+		label:    &labels[i],
+		class:    "perf-c",
+		width:    None,
+		grow:     0.0,
+		align:    stencil_kit::table::Align::Start,
 		sortable: false,
 	})
 }
@@ -177,7 +179,11 @@ fn fill_row(dt: &mut Front, node: NodeId, slot: &mut Cells, row: usize) {
 		ms(f.paint),
 		ms(f.render),
 		f.gpu.map_or_else(|| "—".to_owned(), ms),
-		tr!("perf.restyled_laid_out_values", restyled = count(f.restyled), laid_out = count(f.laid_out)),
+		tr!(
+			"perf.restyled_laid_out_values",
+			restyled = count(f.restyled),
+			laid_out = count(f.laid_out)
+		),
 		Why::label(f),
 	];
 	for (cell, text) in slot.spans.iter().zip(texts) {
@@ -387,7 +393,14 @@ impl Panel {
 			});
 			stats.push(cells);
 		}
-		let why = [tr!("perf.input"), tr!("perf.animation"), tr!("perf.tick"), tr!("perf.wake"), tr!("perf.other")].map(|label| {
+		let why = [
+			tr!("perf.input"),
+			tr!("perf.animation"),
+			tr!("perf.tick"),
+			tr!("perf.wake"),
+			tr!("perf.other"),
+		]
+		.map(|label| {
 			let chip = el(ui, r.why, Tag::Span, "perf-chip");
 			ui.append_text(chip, &label);
 			text(ui, chip, "perf-chip-n", "0")
@@ -476,7 +489,14 @@ impl Panel {
 		let tracing = model.trace.recording.is_some();
 		ui.toggle_class(self.trace, "on", tracing);
 		ui.set_attr(self.trace, "aria-pressed", if tracing { "true" } else { "false" });
-		ui.set_text(self.trace_label, &if tracing { tr!("perf.stop_trace") } else { tr!("perf.start_trace") });
+		ui.set_text(
+			self.trace_label,
+			&if tracing {
+				tr!("perf.stop_trace")
+			} else {
+				tr!("perf.start_trace")
+			},
+		);
 		let saved = model.trace.saved.as_ref().filter(|_| !tracing);
 		set_hidden(ui, self.saved, saved.is_none());
 		if let Some(saved) = saved
@@ -611,7 +631,13 @@ impl Panel {
 				let item = el(ui, worst, Tag::Button, "perf-w");
 				ui.set_attr(item, "role", "listitem");
 				ui.set_attr(item, "data-frame", i.to_string());
-				let label = tr!("perf.worst_frame", number = i + 1, seconds = format!("{:.3}", (f.at - first) / 1000.0), duration = ms(super::cost(f)), reason = Why::label(f));
+				let label = tr!(
+					"perf.worst_frame",
+					number = i + 1,
+					seconds = format!("{:.3}", (f.at - first) / 1000.0),
+					duration = ms(super::cost(f)),
+					reason = Why::label(f)
+				);
 				ui.set_attr(item, "aria-label", label.clone());
 				ui.set_attr(item, "title", label);
 				text(ui, item, "perf-wn", &tr!("perf.frame_number", number = i + 1));

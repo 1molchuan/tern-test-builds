@@ -84,8 +84,7 @@ impl Session {
 			title: self.tab_title(tab),
 			cwd: self
 				.pane(focus)
-				.map(|p| p.dir.path.clone())
-				.unwrap_or_default(),
+				.map_or_else(std::path::PathBuf::new, |p| p.dir.path.clone()),
 			space: tab.space,
 			nth,
 			name: tab.name.clone(),

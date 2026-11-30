@@ -51,7 +51,7 @@ pub fn text_input(doc: &Document, fields: bool) -> Option<platform::TextInput> {
 /// Document → platform edit menu
 /// ([`stencil_ui::HostRequest::EditMenu`]).
 #[cfg(not(hosts))]
-pub fn host_edit_menu(menu: stencil_ui::input::EditMenu) -> platform::EditMenu {
+pub const fn host_edit_menu(menu: stencil_ui::input::EditMenu) -> platform::EditMenu {
 	platform::EditMenu {
 		rect:       menu.rect,
 		copy:       menu.copy,

@@ -41,6 +41,7 @@ use bytes::{Bytes, BytesMut};
 use http::{HeaderValue, header::SEC_WEBSOCKET_PROTOCOL};
 use parking_lot::Mutex;
 use rustls::pki_types::ServerName;
+use stencil_i18n::tr;
 use tokio::{
 	io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _},
 	net::TcpStream,
@@ -49,8 +50,6 @@ use tokio::{
 };
 use tokio_websockets::{ClientBuilder, Limits, MaybeTlsStream, Message, WebSocketStream};
 use url::{Host, Url};
-
-use stencil_i18n::tr;
 
 use super::{
 	RelayError, RelayIdentity, RelayTarget,

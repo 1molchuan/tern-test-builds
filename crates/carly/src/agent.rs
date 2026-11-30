@@ -957,7 +957,12 @@ impl Agent {
 				// silently reconnecting it. Queued prompts still use the new child.
 				self.voice_resume = None;
 				self.voice = false;
-				self.events.push(Event::Voice(Voice::Ended(Some(stencil_i18n::tr!("error.voice_restart", error = error())))));
+				self
+					.events
+					.push(Event::Voice(Voice::Ended(Some(stencil_i18n::tr!(
+						"error.voice_restart",
+						error = error()
+					)))));
 			}
 			return;
 		}

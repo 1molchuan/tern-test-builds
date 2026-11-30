@@ -408,6 +408,10 @@ fn hide(app: &mut Tern, host: &mut Host) {
 
 /// Orders the quick terminal's window out once hidden, handing the keyboard
 /// back, and keeps Drop's size as its user left it.
+#[cfg_attr(
+	not(target_os = "macos"),
+	expect(clippy::needless_pass_by_ref_mut, reason = "macOS clears the material clip")
+)]
 fn settle_hidden(app: &mut Tern, host: &mut Host) {
 	let window = host.window();
 	if app.session.settings.quick_style == QuickStyle::Drop && window.is_visible() {

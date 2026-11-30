@@ -160,7 +160,10 @@ impl App {
 				} else {
 					self.transcript.notice(
 						Tone::Warning,
-						stencil_i18n::tr!("app_session.can_t_fork_sessions_this_is_a_new_one", agent = self.name()),
+						stencil_i18n::tr!(
+							"app_session.can_t_fork_sessions_this_is_a_new_one",
+							agent = self.name()
+						),
 					);
 					self.new_session();
 				}
@@ -220,7 +223,11 @@ impl App {
 			self.session.noticed.mcp = true;
 			self.transcript.notice(
 				Tone::Info,
-				stencil_i18n::tr!("app_session.mcp_excluded", agent = self.name(), servers = left_out.join(", ")),
+				stencil_i18n::tr!(
+					"app_session.mcp_excluded",
+					agent = self.name(),
+					servers = left_out.join(", ")
+				),
 			);
 		}
 		if !add_dirs.is_empty() && !self.session.noticed.dirs {
@@ -234,7 +241,10 @@ impl App {
 				self.session.noticed.dirs = true;
 				self.transcript.notice(
 					Tone::Warning,
-					stencil_i18n::tr!("app_session.not_an_existing_absolute_directory_left_out", paths = unusable.join(", ")),
+					stencil_i18n::tr!(
+						"app_session.not_an_existing_absolute_directory_left_out",
+						paths = unusable.join(", ")
+					),
 				);
 			}
 		}
@@ -277,7 +287,10 @@ impl App {
 		} else {
 			self.transcript.notice(
 				Tone::Warning,
-				stencil_i18n::tr!("app_session.can_t_reopen_sessions_this_is_a_new_one", agent = self.name()),
+				stencil_i18n::tr!(
+					"app_session.can_t_reopen_sessions_this_is_a_new_one",
+					agent = self.name()
+				),
 			);
 			self.new_session();
 		}
@@ -447,9 +460,14 @@ impl App {
 			},
 			(None, Some((id, false))) => self.set_legacy_model(id),
 			(None, None) => {
-				self
-					.transcript
-					.notice(Tone::Warning, stencil_i18n::tr!("app_session.has_no_model_named", agent = self.name(), model = model));
+				self.transcript.notice(
+					Tone::Warning,
+					stencil_i18n::tr!(
+						"app_session.has_no_model_named",
+						agent = self.name(),
+						model = model
+					),
+				);
 			},
 		}
 	}
@@ -497,9 +515,10 @@ impl App {
 		match by_option {
 			Some((id, value)) => self.set_config(id, acp::SessionConfigOptionValue::value_id(value)),
 			None => {
-				self
-					.transcript
-					.notice(Tone::Warning, stencil_i18n::tr!("app_session.has_no_mode_named", agent = self.name(), mode = mode));
+				self.transcript.notice(
+					Tone::Warning,
+					stencil_i18n::tr!("app_session.has_no_mode_named", agent = self.name(), mode = mode),
+				);
 			},
 		}
 	}

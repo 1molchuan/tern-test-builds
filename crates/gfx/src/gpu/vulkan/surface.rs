@@ -43,7 +43,7 @@ const ACQUIRE_TIMEOUT_NS: u64 = if cfg!(target_os = "android") {
 };
 
 /// Acquires in a row that time out before the swapchain is replaced: a
-/// compositor that never releases its images (NVIDIA under KWin's explicit
+/// compositor that never releases its images (NVIDIA under `KWin`'s explicit
 /// sync) would otherwise starve the window for good.
 const TIMEOUTS_BEFORE_REPLACING: u8 = 3;
 
@@ -142,7 +142,7 @@ impl SwapState {
 	/// Xwayland's while it copies), where waiting for an optimal one would
 	/// show nothing. One replacement is tried; a replacement called
 	/// suboptimal in turn is kept.
-	fn suboptimal(&mut self) {
+	const fn suboptimal(&mut self) {
 		if !self.after_suboptimal {
 			self.suboptimal = true;
 			self.outdated = true;

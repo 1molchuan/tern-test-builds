@@ -12,7 +12,7 @@ use crate::{
 };
 
 /// Translation matrix in the z = 0 plane.
-pub fn translate(x: f32, y: f32) -> Mat4 {
+pub const fn translate(x: f32, y: f32) -> Mat4 {
 	Mat4::from_translation(Vec3::new(x, y, 0.0))
 }
 

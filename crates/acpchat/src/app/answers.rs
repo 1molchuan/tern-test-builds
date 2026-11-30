@@ -60,7 +60,11 @@ impl App {
 			Pending::Initialize => match serde_json::from_value::<acp::InitializeResponse>(result) {
 				Ok(init) if init.protocol_version != ProtocolVersion::V1 => {
 					self.transcript.error(
-						stencil_i18n::tr!("app_answers.protocol_version", agent = self.name(), version = init.protocol_version.as_u16()),
+						stencil_i18n::tr!(
+							"app_answers.protocol_version",
+							agent = self.name(),
+							version = init.protocol_version.as_u16()
+						),
 						None,
 						String::new(),
 						Vec::new(),
@@ -99,7 +103,9 @@ impl App {
 			Pending::New => match serde_json::from_value::<acp::NewSessionResponse>(result) {
 				Ok(r) => {
 					if self.session.id.is_some() {
-						self.transcript.notice(Tone::Info, stencil_i18n::tr!("app_answers.new_session").into_owned());
+						self
+							.transcript
+							.notice(Tone::Info, stencil_i18n::tr!("app_answers.new_session").into_owned());
 					}
 					self.adopt(ui, r.session_id, r.modes, r.config_options);
 				},
@@ -114,7 +120,10 @@ impl App {
 					Ok(r) => {
 						self.transcript.notice(
 							Tone::Info,
-							stencil_i18n::tr!("app_answers.resumed_without_showing_earlier_messages", agent = self.name()),
+							stencil_i18n::tr!(
+								"app_answers.resumed_without_showing_earlier_messages",
+								agent = self.name()
+							),
 						);
 						self.adopt(ui, id, r.modes, r.config_options);
 					},
@@ -176,9 +185,10 @@ impl App {
 			},
 			Pending::Close => {},
 			Pending::Logout => {
-				self
-					.transcript
-					.notice(Tone::Success, stencil_i18n::tr!("app_answers.signed_out_of", agent = self.name()));
+				self.transcript.notice(
+					Tone::Success,
+					stencil_i18n::tr!("app_answers.signed_out_of", agent = self.name()),
+				);
 			},
 			Pending::SetLegacyModel(model) => {
 				if let Some(models) = &mut self.session.legacy {
@@ -191,7 +201,11 @@ impl App {
 	/// An answer that didn't parse.
 	fn malformed(&mut self, method: &str, err: &serde_json::Error) {
 		self.transcript.error(
-			stencil_i18n::tr!("app_answers.answered_in_a_way_tern_doesn_t_understand", agent = self.name(), method = method),
+			stencil_i18n::tr!(
+				"app_answers.answered_in_a_way_tern_doesn_t_understand",
+				agent = self.name(),
+				method = method
+			),
 			None,
 			err.to_string(),
 			Vec::new(),
@@ -262,7 +276,11 @@ impl App {
 			Pending::Logout => {
 				self.transcript.notice(
 					Tone::Error,
-					stencil_i18n::tr!("app_answers.couldn_t_sign_out_of", agent = self.name(), error = err.message.as_str()),
+					stencil_i18n::tr!(
+						"app_answers.couldn_t_sign_out_of",
+						agent = self.name(),
+						error = err.message.as_str()
+					),
 				);
 			},
 			Pending::SetLegacyModel(_) => {
@@ -284,19 +302,23 @@ impl App {
 				}
 			},
 			Pending::New | Pending::Fork if self.session.id.is_none() => {
-				self
-					.transcript
-					.notice(Tone::Info, stencil_i18n::tr!("app_answers.stopped_opening_the_session_new_starts_one").into_owned());
+				self.transcript.notice(
+					Tone::Info,
+					stencil_i18n::tr!("app_answers.stopped_opening_the_session_new_starts_one")
+						.into_owned(),
+				);
 			},
 			Pending::Newest => self.new_session(),
-			Pending::Sessions => self
-				.overlays
-				.feed(picker::SESSIONS, Feed::Failed(stencil_i18n::tr!("app_answers.cancelled").into_owned())),
+			Pending::Sessions => self.overlays.feed(
+				picker::SESSIONS,
+				Feed::Failed(stencil_i18n::tr!("app_answers.cancelled").into_owned()),
+			),
 			Pending::Steer => self.steered(ui, None),
 			// The sign-in sheet's spinner stops; it stays for another try.
-			Pending::Authenticate => self
-				.overlays
-				.feed(auth::KEY, Feed::Failed(stencil_i18n::tr!("app_answers.the_sign_in_was_cancelled").into_owned())),
+			Pending::Authenticate => self.overlays.feed(
+				auth::KEY,
+				Feed::Failed(stencil_i18n::tr!("app_answers.the_sign_in_was_cancelled").into_owned()),
+			),
 			_ => {},
 		}
 	}

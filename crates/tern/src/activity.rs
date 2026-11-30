@@ -203,7 +203,8 @@ pub fn shown(panes: &[Pane]) -> Option<Shown> {
 #[derive(Serialize)]
 struct State<'a> {
 	/// [`Shown::phase`].
-	state:   &'static str,
+	#[serde(rename = "state")]
+	phase:   &'static str,
 	/// [`Shown::working`].
 	working: u32,
 	/// [`Shown::waiting`].
@@ -304,7 +305,7 @@ pub fn content(
 	let plain = text(shown, host, at, seq);
 	let sealed = sealed::seal(key, grant, &content_id(grant), CONTENT, &plain, MAX_SEALED)?;
 	let state = State {
-		state: shown.phase.as_str(),
+		phase: shown.phase.as_str(),
 		working: shown.working,
 		waiting: shown.waiting,
 		since: shown.since,

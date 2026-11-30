@@ -36,11 +36,12 @@ impl<A: 'static> Component<A> for Kbd {
 	}
 }
 
-/// A key chord: `<span class="kbds"><span class="kbd">⌘</span>…</span>`,
-/// or a sequence of them, [`Kbds::THEN`] between chords
-/// (`<span class="kbd-then">›</span>`). [`Kbds::plain`] draws it as one
-/// glyph string instead (`<span class="kbds plain">⇧⌘C</span>`), the way
-/// menus and dense rows show shortcuts.
+/// A key chord, or a sequence of them.
+///
+/// Each chord is `<span class="kbds"><span class="kbd">⌘</span>…</span>`, with
+/// [`Kbds::THEN`] between chords (`<span class="kbd-then">›</span>`).
+/// [`Kbds::plain`] draws it as one glyph string instead (`<span class="kbds
+/// plain">⇧⌘C</span>`), the way menus and dense rows show shortcuts.
 #[derive(Clone, Debug, Default)]
 pub struct Kbds {
 	/// The keys in order.

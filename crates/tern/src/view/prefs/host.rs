@@ -438,6 +438,14 @@ fn bar(app: &mut Tern, first: NodeId) {
 
 /// Scan code: the scanner, which pairs with the computer whose code it
 /// reads.
+#[cfg_attr(
+	wasm,
+	expect(
+		clippy::needless_pass_by_ref_mut,
+		clippy::missing_const_for_fn,
+		reason = "an action's signature; native opens the scanner"
+	)
+)]
 fn scan(app: &mut Tern) {
 	#[cfg(native)]
 	crate::view::scan::open(app);
@@ -800,7 +808,7 @@ fn confirm_disconnect(app: &mut Tern, id: HostId) {
 }
 
 /// Moves host `id` one place up (`up`) or down in every host list.
-pub(crate) fn move_host(app: &mut Tern, id: HostId, up: bool) {
+pub fn move_host(app: &mut Tern, id: HostId, up: bool) {
 	#[cfg(native)]
 	app.session.move_host(id, up);
 	#[cfg(wasm)]
@@ -811,7 +819,7 @@ pub(crate) fn move_host(app: &mut Tern, id: HostId, up: bool) {
 
 /// Trust new key…: shows the key host `id` presented instead of its pinned
 /// one, and once confirmed pins it and connects again.
-pub(crate) fn confirm_retrust(app: &mut Tern, id: HostId) {
+pub fn confirm_retrust(app: &mut Tern, id: HostId) {
 	let Some((name, key)) = app
 		.session
 		.host(id)
@@ -842,11 +850,7 @@ pub(crate) fn confirm_retrust(app: &mut Tern, id: HostId) {
 /// Forget… on saved host `spec`, not in the window, shown as `name`:
 /// confirms, then removes it and its pinned keys, offering Undo.
 #[cfg(native)]
-pub(crate) fn confirm_forget_saved(
-	app: &mut Tern,
-	spec: crate::daemon::remote::HostSpec,
-	name: String,
-) {
+pub fn confirm_forget_saved(app: &mut Tern, spec: crate::daemon::remote::HostSpec, name: String) {
 	confirm(
 		app,
 		&format!("Forget {name}?"),
@@ -864,7 +868,7 @@ pub(crate) fn confirm_forget_saved(
 
 /// Forget…: confirms its exact scope, then removes host `id` and its
 /// pinned key, goes back to the list and offers Undo.
-pub(crate) fn confirm_forget(app: &mut Tern, id: HostId) {
+pub fn confirm_forget(app: &mut Tern, id: HostId) {
 	let Some(name) = app.session.host(id).map(|h| h.name.clone()) else {
 		return;
 	};

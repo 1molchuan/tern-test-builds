@@ -124,18 +124,14 @@ fn kind_named(name: &str) -> Option<Kind> {
 /// # Errors
 /// The PNG can't be read, decoded or written.
 pub fn overlay(png: &Path, out: &Path, width: f32, lines: &[Line]) -> Result<(), String> {
-	let bytes = fs::read(png).map_err(|e| stencil_i18n::tr!(
-		"cli.path_error",
-		path = png.to_string_lossy(),
-		error = e.to_string(),
-	))?;
+	let bytes = fs::read(png).map_err(|e| {
+		stencil_i18n::tr!("cli.path_error", path = png.to_string_lossy(), error = e.to_string(),)
+	})?;
 	let mut image =
 		stencil_image::decode(stencil_image::Format::Png, &bytes, stencil_image::Limits::NONE)
-			.map_err(|e| stencil_i18n::tr!(
-				"cli.path_error",
-				path = png.to_string_lossy(),
-				error = e.to_string(),
-			))?;
+			.map_err(|e| {
+				stencil_i18n::tr!("cli.path_error", path = png.to_string_lossy(), error = e.to_string(),)
+			})?;
 	let scale = image.width as f32 / width.max(1.0);
 	let (w, h) = (image.width as i64, image.height as i64);
 	for line in lines {
@@ -167,12 +163,9 @@ pub fn overlay(png: &Path, out: &Path, width: f32, lines: &[Line]) -> Result<(),
 			}
 		}
 	}
-	stencil_image::write_png(out, image.width, image.height, &image.pixels)
-		.map_err(|e| stencil_i18n::tr!(
-			"cli.path_error",
-			path = out.to_string_lossy(),
-			error = e.to_string(),
-		))
+	stencil_image::write_png(out, image.width, image.height, &image.pixels).map_err(|e| {
+		stencil_i18n::tr!("cli.path_error", path = out.to_string_lossy(), error = e.to_string(),)
+	})
 }
 
 /// Plays scenario `file` (shots into `dir`, `suffix` on their names) and

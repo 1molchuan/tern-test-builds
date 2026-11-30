@@ -48,6 +48,7 @@ const CONTROLS: &str = "button, a, input, textarea, select, [role='button'], [ro
 /// What a tile's agent did to the file it shows, until the user goes into
 /// it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(desktop), expect(dead_code, reason = "only desktop watches artifacts"))]
 pub(super) enum Badge {
 	/// Its agent wrote it while the plane watched.
 	New,
@@ -163,6 +164,7 @@ impl Chrome {
 	}
 
 	/// Badges tile `pane`: its agent just wrote the file it shows.
+	#[cfg_attr(not(desktop), expect(dead_code, reason = "only desktop watches artifacts"))]
 	pub(super) fn badge(&mut self, pane: u64, badge: Badge) {
 		self.badges.insert(pane, badge);
 	}

@@ -99,7 +99,7 @@ pub fn axis_aligned(m: &Mat4) -> Option<(f32, f32, f32, f32)> {
 	let w = m.w_axis.w;
 	let aligned =
 		m.x_axis.w == 0.0 && m.y_axis.w == 0.0 && m.x_axis.y == 0.0 && m.y_axis.x == 0.0 && w > 1e-6;
-	aligned.then(|| (m.x_axis.x / w, m.y_axis.y / w, m.w_axis.x / w, m.w_axis.y / w))
+	aligned.then_some((m.x_axis.x / w, m.y_axis.y / w, m.w_axis.x / w, m.w_axis.y / w))
 }
 
 #[cfg(test)]

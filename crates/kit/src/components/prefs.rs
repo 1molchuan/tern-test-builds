@@ -618,7 +618,8 @@ pub fn mount<A: PrefsApp>(app: &mut A, parent: NodeId, options: Options) {
 	localize(app);
 }
 
-/// Updates the mounted scaffold and invalidates the open document when the language changes.
+/// Updates the mounted scaffold and invalidates the open document when the
+/// language changes.
 fn localize<A: PrefsApp>(app: &mut A) {
 	let language = (stencil_i18n::active_locale(), stencil_i18n::revision());
 	let p = app.prefs();
@@ -1555,7 +1556,9 @@ fn nav<A: PrefsApp>(app: &mut A, page: Option<A::Page>) {
 					let title = match &group.off {
 						None => p.title(),
 						Some(why) => Cow::Owned(stencil_i18n::tr!(
-							"prefs.disabled_page", title = p.title(), reason = why.as_ref()
+							"prefs.disabled_page",
+							title = p.title(),
+							reason = why.as_ref()
 						)),
 					};
 					ui.set_attr(row, "title", title);
@@ -3061,8 +3064,7 @@ fn link_row<A: PrefsApp>(
 		stencil_i18n::tr!(
 			"prefs.label_value",
 			label = label,
-			value =
-			if value.is_empty() {
+			value = if value.is_empty() {
 				placeholder
 			} else {
 				&value
@@ -3685,7 +3687,9 @@ mod tests {
 		assert_eq!(steps.label(5), "5 min");
 		assert_eq!(Steps::new(8, 24, 1).label(8), "8");
 
-		let localized = Steps::new(0, 60, 1).unit(String::from("分")).zero(String::from("オフ"));
+		let localized = Steps::new(0, 60, 1)
+			.unit(String::from("分"))
+			.zero(String::from("オフ"));
 		assert_eq!(localized.label(0), "オフ");
 		assert_eq!(localized.label(5), "5 分");
 	}
@@ -3959,7 +3963,10 @@ mod tests {
 					let node = find(&app.ui, root, class).expect("translated content");
 					assert!(app.ui.text_content(node).contains(fixture(text).as_ref()));
 				}
-				let placeholder = app.ui.attr(search, "placeholder").and_then(|attr| attr.text());
+				let placeholder = app
+					.ui
+					.attr(search, "placeholder")
+					.and_then(|attr| attr.text());
 				assert_eq!(placeholder, Some(stencil_i18n::tr!("prefs.search")));
 
 				set_query(&mut app, &fixture("Wrap"));

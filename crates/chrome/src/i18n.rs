@@ -40,8 +40,16 @@ mod tests {
 				let mut app = App { ui: Ui::new(), controls: WindowControls::default() };
 				app.controls.force(&mut app.ui, Controls::Buttons);
 				let close = app.ui.query_all(".csd-close").expect("a valid selector")[0];
-				let title = app.ui.attr(close, "title").and_then(|attr| attr.text()).unwrap();
-				let label = app.ui.attr(close, "aria-label").and_then(|attr| attr.text()).unwrap();
+				let title = app
+					.ui
+					.attr(close, "title")
+					.and_then(|attr| attr.text())
+					.unwrap();
+				let label = app
+					.ui
+					.attr(close, "aria-label")
+					.and_then(|attr| attr.text())
+					.unwrap();
 				assert_eq!(title, label);
 				if locale == Locale::EN {
 					assert_eq!(label, "Close");

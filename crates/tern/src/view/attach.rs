@@ -42,8 +42,7 @@ const TYPES: [(stencil_image::Format, &str, &[&str]); 4] = [
 	(stencil_image::Format::Webp, "image/webp", &["webp"]),
 ];
 
-/// What a picker's choice that is no picture programs read is told.
-
+/// What a picker's choice that is no picture programs read is told.///
 /// Opens the + menu of pane `pane`'s composer over its button `anchor`
 /// (which toggles it): Photo Library, Take Photo and Choose Files, each
 /// asking its picker for what to attach ([`pick`]).
@@ -109,6 +108,9 @@ fn pick(app: &mut Tern, pane: u64, source: PickSource) {
 		});
 }
 
+/// Reading one picked item: its type and bytes when it is a picture.
+type PictureRead<'a> = io::Result<Option<(&'a str, Vec<u8>)>>;
+
 /// The picker's answer. One picture alone goes to pane `pane` as a pasted
 /// image; anything else the file picker answered goes as files
 /// ([`files`]), and the photo library's or the camera's says it is no
@@ -118,18 +120,17 @@ fn picked(app: &mut Tern, pane: u64, source: PickSource, result: &DialogResult) 
 		return;
 	};
 	// One item alone: its name, and its type and bytes when it is a picture.
-	let one: Option<(String, io::Result<Option<(&str, Vec<u8>)>>)> =
-		match (blobs.as_slice(), paths.as_slice()) {
-			// Canceled.
-			([], []) => return,
-			([blob], []) => {
-				let picture = mime_of(&blob.bytes).map(|mime| (mime, blob.bytes.to_vec()));
-				Some((blob.name.clone(), Ok(picture)))
-			},
-			#[cfg(native)]
-			([], [path]) => Some((super::upload::name_of(path), picture_at(path))),
-			_ => None,
-		};
+	let one: Option<(String, PictureRead<'_>)> = match (blobs.as_slice(), paths.as_slice()) {
+		// Canceled.
+		([], []) => return,
+		([blob], []) => {
+			let picture = mime_of(&blob.bytes).map(|mime| (mime, blob.bytes.to_vec()));
+			Some((blob.name.clone(), Ok(picture)))
+		},
+		#[cfg(native)]
+		([], [path]) => Some((super::upload::name_of(path), picture_at(path))),
+		_ => None,
+	};
 	match one {
 		Some((_, Ok(Some((mime, bytes))))) => {
 			tracing::debug!(pane, mime, bytes = bytes.len(), "picture attached");
@@ -138,7 +139,7 @@ fn picked(app: &mut Tern, pane: u64, source: PickSource, result: &DialogResult) 
 		},
 		Some((name, Err(why))) => failed(app, &name, &why.to_string()),
 		Some((name, Ok(None))) if source != PickSource::Files => {
-			failed(app, &name, &tr!("stage.attach.unsupported_picture"))
+			failed(app, &name, &tr!("stage.attach.unsupported_picture"));
 		},
 		_ => files(app, pane, paths, blobs),
 	}

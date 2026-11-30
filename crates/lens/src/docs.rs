@@ -76,10 +76,26 @@ const JOURNAL_OTHER: &[&str] = &[
 pub const FAMILY: Family = Family {
 	title_key: "families.documentation",
 	lenses: &[
-		Builtin { id: "docs.man", name_key: "builtins.docs_man_name", commands_key: "builtins.docs_man_commands" },
-		Builtin { id: "docs.tldr", name_key: "builtins.docs_tldr_name", commands_key: "builtins.docs_tldr_commands" },
-		Builtin { id: "docs.help", name_key: "builtins.docs_help_name", commands_key: "builtins.docs_help_commands" },
-		Builtin { id: "docs.systemd", name_key: "builtins.docs_systemd_name", commands_key: "builtins.docs_systemd_commands" },
+		Builtin {
+			id:           "docs.man",
+			name_key:     "builtins.docs_man_name",
+			commands_key: "builtins.docs_man_commands",
+		},
+		Builtin {
+			id:           "docs.tldr",
+			name_key:     "builtins.docs_tldr_name",
+			commands_key: "builtins.docs_tldr_commands",
+		},
+		Builtin {
+			id:           "docs.help",
+			name_key:     "builtins.docs_help_name",
+			commands_key: "builtins.docs_help_commands",
+		},
+		Builtin {
+			id:           "docs.systemd",
+			name_key:     "builtins.docs_systemd_name",
+			commands_key: "builtins.docs_systemd_commands",
+		},
 	],
 	open,
 };
@@ -675,7 +691,14 @@ fn help_block(block: Help, commands: bool) -> Node {
 				.into_iter()
 				.map(|(n, d)| (vec![build::span(n, "mono accent")], vec![build::span(d, "")]))
 				.collect();
-			two_cols(if commands { stencil_i18n::tr!("docs.command") } else { stencil_i18n::tr!("docs.name") }, rows)
+			two_cols(
+				if commands {
+					stencil_i18n::tr!("docs.command")
+				} else {
+					stencil_i18n::tr!("docs.name")
+				},
+				rows,
+			)
 		},
 	}
 }
@@ -913,7 +936,10 @@ fn unit_card(lines: &[OutputLine]) -> Node {
 	if !word.is_empty() {
 		let mut badge = vec![build::badge(word, tone)];
 		if !since.is_empty() {
-			badge.push(build::text(vec![build::span(stencil_i18n::tr!("docs.since", since = since), "muted")]));
+			badge.push(build::text(vec![build::span(
+				stencil_i18n::tr!("docs.since", since = since),
+				"muted",
+			)]));
 		}
 		c.push(build::row(badge));
 	}
@@ -921,7 +947,8 @@ fn unit_card(lines: &[OutputLine]) -> Node {
 		c.push(build::kv(kv));
 	}
 	if let Some((path, tree)) = cgroup {
-		let head = vec![build::span(stencil_i18n::tr!("docs.cgroup"), "muted"), build::span(path, "")];
+		let head =
+			vec![build::span(stencil_i18n::tr!("docs.cgroup"), "muted"), build::span(path, "")];
 		c.push(build::section(head, vec![build::tree(cgroup_tree(&tree))]));
 	}
 	let logs: Vec<&OutputLine> = lines[i..]

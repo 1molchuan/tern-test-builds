@@ -909,6 +909,10 @@ mod tests {
 	}
 
 	#[test]
+	#[expect(
+		clippy::literal_string_with_formatting_args,
+		reason = "CSS braces, not format arguments"
+	)]
 	fn exact_visibility_folds_nested_clips_even_past_the_inline_chunk() {
 		let mut doc = Document::new();
 		let css = "html,body{margin:0}.port{width:100px;height:100px;overflow:hidden;
@@ -952,6 +956,10 @@ mod tests {
 	/// A 300px scroller of a lead box and a wrapper of `n` groups, each a
 	/// plain box with a child and a `content-visibility: auto` item (a 50px
 	/// placeholder for 120px of content): `(doc, lead, wrapper, plain, items)`.
+	#[expect(
+		clippy::literal_string_with_formatting_args,
+		reason = "CSS braces, not format arguments"
+	)]
 	fn groups(n: usize) -> (Document, NodeId, NodeId, Vec<NodeId>, Vec<NodeId>) {
 		let mut d = Document::new();
 		let errors = d.add_sheet(

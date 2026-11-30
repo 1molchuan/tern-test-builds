@@ -63,7 +63,7 @@ struct RegisterBatch<const N: usize> {
 }
 
 impl<const N: usize> RegisterBatch<N> {
-	fn new() -> Self {
+	const fn new() -> Self {
 		Self { values: [MaybeUninit::uninit(); N], stages: [0; 2] }
 	}
 
@@ -188,6 +188,7 @@ pub(super) struct Immediate {
 	stamps:              Stamps,
 	/// Uninitialized until the first submission or wait; `Some(None)` uses
 	/// queries.
+	#[expect(clippy::option_option, reason = "three states: not probed yet, queries, a fence")]
 	fence:               Option<Option<Fence>>,
 	/// Ends [`Self::wait_query`] on drivers without a fence.
 	event:               Option<ID3D11Query>,
@@ -1000,7 +1001,7 @@ mod tests {
 	fn binding_runs_keep_unset_registers_out_of_each_call() {
 		let sparse = 0b11_0010 | (1_u128 << 127);
 		assert!(runs(sparse).eq([1..2, 4..6, 127..128]));
-		assert!(runs(u128::MAX).eq([0..128]));
+		assert!(runs(u128::MAX).eq(std::iter::once(0..128)));
 		assert!(runs(0).next().is_none());
 	}
 

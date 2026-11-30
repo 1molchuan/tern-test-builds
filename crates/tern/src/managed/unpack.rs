@@ -60,16 +60,16 @@ pub(super) enum UnpackError {
 	#[error("{0}")]
 	Io(#[from] io::Error),
 	/// The archive is corrupt or not of its format.
-	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.managed_unpack.error_corrupt", detail = detail.as_str()))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.managed_unpack.error_corrupt", detail = _0.as_str()))]
 	Corrupt(String),
 	/// An entry Tern won't write.
-	#[error("{}", (|detail: &String| stencil_i18n::tr!("cli.managed_unpack.error_unsafe", detail = detail.as_str()))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.managed_unpack.error_unsafe", detail = _0.as_str()))]
 	Unsafe(String),
 	/// It unpacks past [`MAX_UNPACKED`] or holds more than [`MAX_ENTRIES`].
 	#[error("{}", stencil_i18n::tr!("cli.managed_unpack.error_too_big"))]
 	TooBig,
 	/// The engine's host isn't there.
-	#[error("{}", (|detail: &&'static str| stencil_i18n::tr!("cli.managed_unpack.error_no_host", detail = *detail))(.0))]
+	#[error("{}", stencil_i18n::tr!("cli.managed_unpack.error_no_host", detail = *_0))]
 	NoHost(&'static str),
 }
 

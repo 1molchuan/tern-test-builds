@@ -4,9 +4,8 @@
 
 use std::net::IpAddr;
 
-use url::Url;
-
 use stencil_i18n::tr;
+use url::Url;
 
 use crate::relay::RelayTarget;
 

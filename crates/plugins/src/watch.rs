@@ -158,6 +158,7 @@ fn trees(
 }
 
 /// `dir` and its subdirectories, depth-limited.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn subdirs(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 	if depth > MAX_DEPTH || out.len() > MAX_ENTRIES {
 		return;
@@ -284,9 +285,12 @@ mod tests {
 		let before = fingerprint(&roots);
 		fs::write(tmp.path().join(".git/index.lock"), "x").unwrap();
 		assert_eq!(before, fingerprint(&roots), "the poll ignores .git");
-		let mut dirs = Vec::new();
-		subdirs(tmp.path(), 0, &mut dirs);
-		assert_eq!(dirs, [tmp.path().to_path_buf()], "no watch inside .git");
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		{
+			let mut dirs = Vec::new();
+			subdirs(tmp.path(), 0, &mut dirs);
+			assert_eq!(dirs, [tmp.path().to_path_buf()], "no watch inside .git");
+		}
 		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 		{
 			use stencil_os::watch::Event;

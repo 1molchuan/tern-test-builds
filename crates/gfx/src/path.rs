@@ -1709,7 +1709,10 @@ impl PathStore {
 		let mut build = || {
 			let transform = Affine2 { translation: Vec2::ZERO, ..transform };
 			let stretch = stretch(transform);
-			if !(scale.is_finite() && scale > 0.0 && stretch.is_finite() && stretch > 0.0)
+			if !scale.is_finite()
+				|| scale <= 0.0
+				|| !stretch.is_finite()
+				|| stretch <= 0.0
 				|| !transform.is_finite()
 				|| transform.matrix2.determinant() == 0.0
 			{
@@ -1905,21 +1908,18 @@ impl PathMemo {
 	) -> Option<(Rect, u32)> {
 		self.recording?;
 		let key = MemoKey::new(path, stroke, transform, scale);
-		match self.shapes.get(&key) {
-			Some(stored) => {
-				stored.and_then(|stored| stored.append(path, rule, transform, visible, scale, data))
-			},
-			None => {
-				if self.pending.len() < STORE_SHAPES {
-					self.pending.entry(key).or_insert_with(|| Request {
-						path: path.clone(),
-						stroke: stroke.cloned(),
-						transform,
-						scale,
-					});
-				}
-				None
-			},
+		if let Some(stored) = self.shapes.get(&key) {
+			stored.and_then(|stored| stored.append(path, rule, transform, visible, scale, data))
+		} else {
+			if self.pending.len() < STORE_SHAPES {
+				self.pending.entry(key).or_insert_with(|| Request {
+					path: path.clone(),
+					stroke: stroke.cloned(),
+					transform,
+					scale,
+				});
+			}
+			None
 		}
 	}
 }

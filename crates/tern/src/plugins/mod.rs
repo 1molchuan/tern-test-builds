@@ -714,9 +714,10 @@ pub fn widgets(app: &crate::view::Tern) -> Vec<WidgetDecl> {
 	decls
 }
 
-/// Plugin `plugin`'s widget `widget` as it shows with `pane` focused: the
-/// window half's render for it when the window half offers the widget, else
-/// the host half's last render on the focused pane's host, else on the
+/// Plugin `plugin`'s widget `widget` as it shows with `pane` focused.
+///
+/// The window half's render for it when the window half offers the widget,
+/// else the host half's last render on the focused pane's host, else on the
 /// first host offering it; `None` when none offers it or it shows nothing.
 pub fn widget(
 	app: &crate::view::Tern,

@@ -20,9 +20,9 @@ impl Store {
 		let vm = Vm::new(Setup {
 			context: Context::Host,
 			owner:   Owner {
-				id:   "kv-test".into(),
+				id: "kv-test".into(),
 				name: "KV Test".into(),
-				dir:  tmp.path().to_owned(),
+				dir: tmp.path().to_owned(),
 				..Owner::default()
 			},
 			profile: Profile::Plugin,

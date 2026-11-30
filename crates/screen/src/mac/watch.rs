@@ -191,7 +191,6 @@ fn run(
 
 /// Where the pointer is, in `display`'s px (outside its size when the
 /// pointer is on another display).
-#[expect(clippy::cast_possible_truncation, reason = "display px fit f32")]
 fn pointer(display: CGDirectDisplayID, scale: f64) -> stencil_math::Vec2 {
 	let event = CGEvent::new(None);
 	let at = CGEvent::location(event.as_deref());

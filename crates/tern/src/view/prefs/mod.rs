@@ -838,7 +838,7 @@ pub fn mount(app: &mut Tern) {
 	)
 	.root;
 	kit::mount(app, stage, kit::Options {
-		title:  stencil_i18n::tr!("prefs.mod.settings").into(),
+		title:  stencil_i18n::tr!("prefs.mod.settings"),
 		search: true,
 		form:   Form::Sheet,
 	});

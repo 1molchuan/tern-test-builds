@@ -11,6 +11,7 @@
 //! pane of a restored session would otherwise delay the first frame). The
 //! first frame never waits for a shell's output or its scrollback.
 
+#[cfg(native)]
 use stencil_math::DSize;
 use stencil_platform::{
 	AccelMods, Accelerator, Action, Backdrop, Chrome, EditCommand, Event, Host, Key, Material, Menu,
@@ -530,7 +531,9 @@ fn paste(app: &mut Tern, to: super::Paste, clipboard: &dyn stencil_window::Clipb
 	match to {
 		super::Paste::Text => {
 			// Rendered Markdown pastes copied Markdown with its formatting.
-			let markdown = text.is_some().then(|| super::file::pasted_markdown(app, clipboard));
+			let markdown = text
+				.is_some()
+				.then(|| super::file::pasted_markdown(app, clipboard));
 			if let Some(text) = markdown.flatten().or(text) {
 				Ui::handle_input(app, InputEvent::Paste(text));
 			} else if let Some(image) = clipboard.data().image {
@@ -833,7 +836,7 @@ fn ask_paste(app: &mut Tern) {
 	let at = app
 		.input
 		.pressed_at
-		.unwrap_or(stencil_ui::gfx::Vec2::from(view) / 2.0);
+		.unwrap_or_else(|| stencil_ui::gfx::Vec2::from(view) / 2.0);
 	app.ui.show_edit_menu(EditMenu {
 		rect: stencil_ui::gfx::Rect::from_origin_size(at, stencil_ui::gfx::Size::ZERO),
 		paste: true,

@@ -60,7 +60,7 @@ pub(super) struct Frames {
 }
 
 impl Frames {
-	/// Called on the NativeActivity's already-prepared looper thread.
+	/// Called on the `NativeActivity`'s already-prepared looper thread.
 	pub fn new() -> Self {
 		// SAFETY: android-activity prepared this thread's ALooper before run.
 		let choreographer = NonNull::new(unsafe { ndk_sys::AChoreographer_getInstance() })

@@ -52,9 +52,8 @@
 
 use std::path::{Path, PathBuf};
 
-use stencil_i18n::tr;
-
 use serde::Deserialize;
+use stencil_i18n::tr;
 
 /// The policy's file name in a server's state directory.
 pub const POLICY_FILE: &str = "access.toml";
@@ -202,15 +201,17 @@ impl Policy {
 		let _span = tracing::debug_span!("remote_policy_load", path = %path.display()).entered();
 		match std::fs::read_to_string(path) {
 			Ok(text) => {
-				let (policy, rest) =
-					Self::parse(&text).map_err(|e| tr!("paths.error", path = path.display().to_string(), error = e))?;
+				let (policy, rest) = Self::parse(&text)
+					.map_err(|e| tr!("paths.error", path = path.display().to_string(), error = e))?;
 				Ok((Self { origin: Origin::File(path.to_owned()), ..policy }, rest))
 			},
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok((
 				Self { origin: Origin::Missing(path.to_owned()), ..Self::default() },
 				toml::Table::new(),
 			)),
-			Err(error) => Err(tr!("paths.error", path = path.display().to_string(), error = error.to_string())),
+			Err(error) => {
+				Err(tr!("paths.error", path = path.display().to_string(), error = error.to_string()))
+			},
 		}
 	}
 
@@ -251,7 +252,9 @@ impl Policy {
 		};
 		match &self.origin {
 			Origin::Inline => tr!("policy.inline", rules = rules()),
-			Origin::File(path) => tr!("policy.file", path = path.display().to_string(), rules = rules()),
+			Origin::File(path) => {
+				tr!("policy.file", path = path.display().to_string(), rules = rules())
+			},
 			Origin::Missing(path) => {
 				tr!("policy.missing", path = path.display().to_string())
 			},

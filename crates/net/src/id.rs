@@ -9,8 +9,6 @@ use std::{fmt, str::FromStr};
 #[cfg(feature = "server")]
 use std::{io, path::Path};
 
-use stencil_i18n::tr;
-
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use sha2::{Digest as _, Sha256};
 use stencil_encoding::{
@@ -18,6 +16,7 @@ use stencil_encoding::{
 	base64::{Engine as _, STANDARD_NO_PAD},
 	hex,
 };
+use stencil_i18n::tr;
 
 /// The DER of an Ed25519 `SubjectPublicKeyInfo` up to its 32-byte key
 /// (RFC 8410): what a certificate's public key hashes over.
@@ -365,7 +364,9 @@ impl NodeKey {
 		let (seed, id) = seed(&der)
 			.map(|seed| (seed, NodeId::from_seed(&seed)))
 			.filter(|(_, id)| spki.strip_prefix(&ED25519_SPKI[..]) == Some(id.0.as_slice()))
-			.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, tr!("node_id.not_ed25519").into_owned()))?;
+			.ok_or_else(|| {
+				io::Error::new(io::ErrorKind::InvalidData, tr!("node_id.not_ed25519").into_owned())
+			})?;
 		Ok(Self { key: der, cert, fingerprint, seed, id })
 	}
 

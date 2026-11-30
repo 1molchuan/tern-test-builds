@@ -46,9 +46,11 @@ pub(super) struct Client {
 	/// Its direct paths: what a relayed connection moves to.
 	pub direct:   Direct,
 	/// The relay and the proxy it is reached through.
+	#[cfg_attr(not(desktop), expect(dead_code, reason = "only the desktop doctor reads it"))]
 	pub infra:    Infra,
 }
 
+#[cfg(desktop)]
 impl Client {
 	/// The relay's URL.
 	pub(super) fn url(&self) -> Option<&url::Url> {

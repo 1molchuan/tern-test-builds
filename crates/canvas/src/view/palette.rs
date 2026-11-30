@@ -22,11 +22,11 @@
 //! the buttons, are its own), on Esc (an open flyout first) and when the
 //! canvas loses focus.
 
-use stencil_i18n::tr;
 use std::f64::consts::PI;
 
 use stencil_color::{Rgba, Rgba8};
 use stencil_gfx as gfx;
+use stencil_i18n::tr;
 use stencil_icons::Icon;
 use stencil_kit::{
 	Button, ColorPicker, ColorSpectrumClasses, ColorSpectrumHandle, Segmented, SegmentedHandle,
@@ -1064,7 +1064,11 @@ fn options_fly<A: CanvasHost>(ui: &mut Ui<A>, inner: &Inner, tool: Tool) -> Tool
 		let buttons = ui.children(seg.root)[1..].to_vec();
 		for (node, (mode, label, tip)) in buttons.into_iter().zip([
 			(EraseMode::Object, tr!("chrome.object"), tr!("chrome.object_eraser_erases_whole_shapes")),
-			(EraseMode::Partial, tr!("chrome.partial"), tr!("chrome.partial_eraser_erases_only_the_ink_under_it")),
+			(
+				EraseMode::Partial,
+				tr!("chrome.partial"),
+				tr!("chrome.partial_eraser_erases_only_the_ink_under_it"),
+			),
 		]) {
 			ui.add_class(node, "cv-tab");
 			ui.set_attr(node, "aria-label", tr!("chrome.eraser_mode", label = label));

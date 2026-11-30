@@ -97,59 +97,211 @@ enum Block {
 /// written with, and what it makes.
 struct Entry {
 	/// The section it is listed under while nothing is typed.
-	section: &'static str,
+	section:   &'static str,
 	/// The label’s catalog key.
 	label_key: &'static str,
 	/// The expected English label for the slash menu fixtures.
 	#[cfg(test)]
-	label: &'static str,
+	label:     &'static str,
 	/// Extra words the filter matches.
-	words:   &'static str,
+	words:     &'static str,
 	/// The icon.
-	icon:    Icon,
+	icon:      Icon,
 	/// The Markdown that writes it, shown where a menu shows a key
 	/// equivalent (empty: none worth teaching).
-	syntax:  &'static str,
+	syntax:    &'static str,
 	/// What it makes.
-	block:   Block,
+	block:     Block,
 }
 
 /// An entry. The English fixture is only part of the test build.
 macro_rules! entry {
-	($section:literal, $label_key:literal, $label:literal, $words:literal, $icon:expr, $syntax:literal, $block:expr $(,)?) => {
+	(
+		$section:literal,
+		$label_key:literal,
+		$label:literal,
+		$words:literal,
+		$icon:expr,
+		$syntax:literal,
+		$block:expr $(,)?
+	) => {
 		Entry {
-			section: $section,
-			label_key: $label_key,
+			section:            $section,
+			label_key:          $label_key,
 			#[cfg(test)]
-			label: $label,
-			words: $words,
-			icon: $icon,
-			syntax: $syntax,
-			block: $block,
+			label:              $label,
+			words:              $words,
+			icon:               $icon,
+			syntax:             $syntax,
+			block:              $block,
 		}
 	};
 }
 
 /// The entries, in order, by section.
 const ENTRIES: [Entry; 19] = [
-	entry!("markdown_slash.text_group", "markdown_block.text", "Text", "markdown_slash.text_keywords", Icon::Type, "", Block::Text),
-	entry!("markdown_slash.text_group", "markdown_block.heading_1", "Heading 1", "markdown_slash.heading_1_keywords", Icon::Heading1, "#", Block::Heading(1)),
-	entry!("markdown_slash.text_group", "markdown_block.heading_2", "Heading 2", "markdown_slash.heading_2_keywords", Icon::Heading2, "##", Block::Heading(2)),
-	entry!("markdown_slash.text_group", "markdown_block.heading_3", "Heading 3", "markdown_slash.heading_3_keywords", Icon::Heading3, "###", Block::Heading(3)),
-	entry!("markdown_slash.lists_group", "markdown_block.bulleted_list", "Bulleted list", "markdown_slash.bulleted_list_keywords", Icon::List, "-", Block::Bullet),
-	entry!("markdown_slash.lists_group", "markdown_block.numbered_list", "Numbered list", "markdown_slash.numbered_list_keywords", Icon::ListOrdered, "1.", Block::Numbered),
-	entry!("markdown_slash.lists_group", "markdown_block.to_do_list", "To-do list", "markdown_slash.to_do_list_keywords", Icon::ListChecks, "[ ]", Block::Todo),
-	entry!("markdown_slash.blocks_group", "markdown_block.quote", "Quote", "markdown_slash.quote_keywords", Icon::TextQuote, ">", Block::Quote),
-	entry!("markdown_slash.blocks_group", "markdown_block.code", "Code", "markdown_slash.code_keywords", Icon::Code, "```", Block::Code),
-	entry!("markdown_slash.blocks_group", "markdown_block.math_block", "Math block", "markdown_slash.math_block_keywords", Icon::Sigma, "$$", Block::Math),
-	entry!("markdown_slash.blocks_group", "markdown_block.mermaid_diagram", "Mermaid diagram", "markdown_slash.mermaid_diagram_keywords", Icon::Diagram, "", Block::Mermaid),
-	entry!("markdown_slash.blocks_group", "markdown_block.table", "Table", "markdown_slash.table_keywords", Icon::Table, "|", Block::Table),
-	entry!("markdown_slash.blocks_group", "markdown_block.divider", "Divider", "markdown_slash.divider_keywords", Icon::Minus, "---", Block::Divider),
-	entry!("markdown_slash.blocks_group", "markdown_block.image", "Image", "markdown_slash.image_keywords", Icon::Image, "![]", Block::Image),
-	entry!("markdown_slash.callouts_group", "markdown_block.note", "Note", "markdown_slash.note_keywords", Icon::Info, "", Block::Callout(CalloutKind::Note)),
-	entry!("markdown_slash.callouts_group", "markdown_block.tip", "Tip", "markdown_slash.tip_keywords", Icon::Lightbulb, "", Block::Callout(CalloutKind::Tip)),
-	entry!("markdown_slash.callouts_group", "markdown_block.important", "Important", "markdown_slash.important_keywords", Icon::Message, "", Block::Callout(CalloutKind::Important)),
-	entry!("markdown_slash.callouts_group", "markdown_block.warning", "Warning", "markdown_slash.warning_keywords", Icon::Warn, "", Block::Callout(CalloutKind::Warning)),
+	entry!(
+		"markdown_slash.text_group",
+		"markdown_block.text",
+		"Text",
+		"markdown_slash.text_keywords",
+		Icon::Type,
+		"",
+		Block::Text
+	),
+	entry!(
+		"markdown_slash.text_group",
+		"markdown_block.heading_1",
+		"Heading 1",
+		"markdown_slash.heading_1_keywords",
+		Icon::Heading1,
+		"#",
+		Block::Heading(1)
+	),
+	entry!(
+		"markdown_slash.text_group",
+		"markdown_block.heading_2",
+		"Heading 2",
+		"markdown_slash.heading_2_keywords",
+		Icon::Heading2,
+		"##",
+		Block::Heading(2)
+	),
+	entry!(
+		"markdown_slash.text_group",
+		"markdown_block.heading_3",
+		"Heading 3",
+		"markdown_slash.heading_3_keywords",
+		Icon::Heading3,
+		"###",
+		Block::Heading(3)
+	),
+	entry!(
+		"markdown_slash.lists_group",
+		"markdown_block.bulleted_list",
+		"Bulleted list",
+		"markdown_slash.bulleted_list_keywords",
+		Icon::List,
+		"-",
+		Block::Bullet
+	),
+	entry!(
+		"markdown_slash.lists_group",
+		"markdown_block.numbered_list",
+		"Numbered list",
+		"markdown_slash.numbered_list_keywords",
+		Icon::ListOrdered,
+		"1.",
+		Block::Numbered
+	),
+	entry!(
+		"markdown_slash.lists_group",
+		"markdown_block.to_do_list",
+		"To-do list",
+		"markdown_slash.to_do_list_keywords",
+		Icon::ListChecks,
+		"[ ]",
+		Block::Todo
+	),
+	entry!(
+		"markdown_slash.blocks_group",
+		"markdown_block.quote",
+		"Quote",
+		"markdown_slash.quote_keywords",
+		Icon::TextQuote,
+		">",
+		Block::Quote
+	),
+	entry!(
+		"markdown_slash.blocks_group",
+		"markdown_block.code",
+		"Code",
+		"markdown_slash.code_keywords",
+		Icon::Code,
+		"```",
+		Block::Code
+	),
+	entry!(
+		"markdown_slash.blocks_group",
+		"markdown_block.math_block",
+		"Math block",
+		"markdown_slash.math_block_keywords",
+		Icon::Sigma,
+		"$$",
+		Block::Math
+	),
+	entry!(
+		"markdown_slash.blocks_group",
+		"markdown_block.mermaid_diagram",
+		"Mermaid diagram",
+		"markdown_slash.mermaid_diagram_keywords",
+		Icon::Diagram,
+		"",
+		Block::Mermaid
+	),
+	entry!(
+		"markdown_slash.blocks_group",
+		"markdown_block.table",
+		"Table",
+		"markdown_slash.table_keywords",
+		Icon::Table,
+		"|",
+		Block::Table
+	),
+	entry!(
+		"markdown_slash.blocks_group",
+		"markdown_block.divider",
+		"Divider",
+		"markdown_slash.divider_keywords",
+		Icon::Minus,
+		"---",
+		Block::Divider
+	),
+	entry!(
+		"markdown_slash.blocks_group",
+		"markdown_block.image",
+		"Image",
+		"markdown_slash.image_keywords",
+		Icon::Image,
+		"![]",
+		Block::Image
+	),
+	entry!(
+		"markdown_slash.callouts_group",
+		"markdown_block.note",
+		"Note",
+		"markdown_slash.note_keywords",
+		Icon::Info,
+		"",
+		Block::Callout(CalloutKind::Note)
+	),
+	entry!(
+		"markdown_slash.callouts_group",
+		"markdown_block.tip",
+		"Tip",
+		"markdown_slash.tip_keywords",
+		Icon::Lightbulb,
+		"",
+		Block::Callout(CalloutKind::Tip)
+	),
+	entry!(
+		"markdown_slash.callouts_group",
+		"markdown_block.important",
+		"Important",
+		"markdown_slash.important_keywords",
+		Icon::Message,
+		"",
+		Block::Callout(CalloutKind::Important)
+	),
+	entry!(
+		"markdown_slash.callouts_group",
+		"markdown_block.warning",
+		"Warning",
+		"markdown_slash.warning_keywords",
+		Icon::Warn,
+		"",
+		Block::Callout(CalloutKind::Warning)
+	),
 	entry!(
 		"markdown_slash.callouts_group",
 		"markdown_block.caution",

@@ -41,7 +41,7 @@ fn sphere(v: &mut Vec<ModelVertex>, ix: &mut Vec<u32>, c: Vec3, r: f32, rings: u
 	}
 }
 
-/// 8x5 spheres, sphere k taking material k % materials.len().
+/// 8x5 spheres, sphere k taking material k % `materials.len()`.
 fn grid(materials: Vec<ModelMaterial>, textures: Vec<ImageData>) -> Arc<Model> {
 	let (mut v, mut ix, mut parts) = (Vec::new(), Vec::new(), Vec::new());
 	let n = materials.len() as u32;

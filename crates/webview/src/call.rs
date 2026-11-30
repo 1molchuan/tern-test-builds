@@ -164,10 +164,9 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 					)]
 					ImageEncoding::Jpeg(quality.round() as u8)
 				},
-				other => return Err(stencil_i18n::tr!(
-					"call.capture_format",
-					other = format!("{other:?}"),
-				)),
+				other => {
+					return Err(stencil_i18n::tr!("call.capture_format", other = format!("{other:?}"),));
+				},
 			},
 		},
 		"pdf" => WebCall::Pdf,
@@ -188,11 +187,10 @@ pub fn parse_call(op: &Json) -> Result<WebCall, String> {
 			other => return Err(stencil_i18n::tr!("call.edit_action", other = format!("{other:?}"))),
 		}),
 		"cookies" => WebCall::Cookies,
-		"setCookie" => {
-			WebCall::SetCookie(cookie(op.get("cookie").ok_or_else(|| stencil_i18n::tr!(
-				"call.cookie_missing",
-			).into_owned())?)?)
-		},
+		"setCookie" => WebCall::SetCookie(cookie(
+			op.get("cookie")
+				.ok_or_else(|| stencil_i18n::tr!("call.cookie_missing",).into_owned())?,
+		)?),
 		"deleteCookie" => WebCall::DeleteCookie {
 			name:   str_field(op, "name")?.to_owned(),
 			domain: str_field(op, "domain")?.to_owned(),
@@ -380,7 +378,9 @@ fn script(value: &Json) -> Result<WebScript, String> {
 		all_frames: match opt_str(value, "frames")?.unwrap_or("main") {
 			"main" => false,
 			"all" => true,
-			other => return Err(stencil_i18n::tr!("call.script_frames", other = format!("{other:?}"))),
+			other => {
+				return Err(stencil_i18n::tr!("call.script_frames", other = format!("{other:?}")));
+			},
 		},
 		at_end:     match opt_str(value, "at")?.unwrap_or("start") {
 			"start" => false,
@@ -400,19 +400,17 @@ fn input(value: &Json) -> Result<WebInput, String> {
 				"move" => PointerAction::Move,
 				"down" => PointerAction::Down,
 				"up" => PointerAction::Up,
-				other => return Err(stencil_i18n::tr!(
-					"call.mouse_action",
-					other = format!("{other:?}"),
-				)),
+				other => {
+					return Err(stencil_i18n::tr!("call.mouse_action", other = format!("{other:?}"),));
+				},
 			};
 			let button = match opt_str(value, "button")?.unwrap_or("left") {
 				"left" => PointerButton::Primary,
 				"right" => PointerButton::Secondary,
 				"middle" => PointerButton::Auxiliary,
-				other => return Err(stencil_i18n::tr!(
-					"call.mouse_button",
-					other = format!("{other:?}"),
-				)),
+				other => {
+					return Err(stencil_i18n::tr!("call.mouse_button", other = format!("{other:?}"),));
+				},
 			};
 			let clicks = opt_f64(value, "clicks")?.map_or_else(
 				|| u32::from(action != PointerAction::Move),
@@ -440,7 +438,9 @@ fn input(value: &Json) -> Result<WebInput, String> {
 			down: match str_field(value, "action")? {
 				"down" => true,
 				"up" => false,
-				other => return Err(stencil_i18n::tr!("call.key_action", other = format!("{other:?}"))),
+				other => {
+					return Err(stencil_i18n::tr!("call.key_action", other = format!("{other:?}")));
+				},
 			},
 			key:  str_field(value, "key")?.to_owned(),
 			code: opt_str(value, "code")?.map(str::to_owned),
@@ -458,9 +458,14 @@ fn mods(value: &Json) -> Result<Modifiers, String> {
 	let Some(names) = value.get("mods").filter(|m| !m.is_null()) else {
 		return Ok(mods);
 	};
-	let names = names.as_array().ok_or_else(|| stencil_i18n::tr!("call.input_mods").into_owned())?;
+	let names = names
+		.as_array()
+		.ok_or_else(|| stencil_i18n::tr!("call.input_mods").into_owned())?;
 	for name in names {
-		match name.as_str().ok_or_else(|| stencil_i18n::tr!("call.input_mod_name").into_owned())? {
+		match name
+			.as_str()
+			.ok_or_else(|| stencil_i18n::tr!("call.input_mod_name").into_owned())?
+		{
 			"shift" => mods.shift = true,
 			"ctrl" | "control" => mods.secondary = true,
 			"alt" | "option" => mods.alt = true,

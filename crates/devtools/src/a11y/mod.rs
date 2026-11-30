@@ -322,7 +322,14 @@ fn states(node: &Node) -> Vec<String> {
 	flag(node.is_modal(), &stencil_i18n::tr!("inspect.a11y.modal"));
 	flag(node.is_busy(), &stencil_i18n::tr!("inspect.a11y.busy"));
 	if let Some(open) = node.is_expanded() {
-		out.push(if open { stencil_i18n::tr!("inspect.a11y.expanded") } else { stencil_i18n::tr!("inspect.a11y.collapsed") }.into_owned());
+		out.push(
+			if open {
+				stencil_i18n::tr!("inspect.a11y.expanded")
+			} else {
+				stencil_i18n::tr!("inspect.a11y.collapsed")
+			}
+			.into_owned(),
+		);
 	}
 	if node.is_selected() == Some(true) {
 		out.push(stencil_i18n::tr!("inspect.a11y.selected").into_owned());

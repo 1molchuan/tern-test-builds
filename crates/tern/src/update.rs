@@ -44,11 +44,11 @@
 //! On macOS the bundle instead trades places with the staged one in one
 //! step ([`trade`]: `renamex_np` with `RENAME_SWAP`, as Sparkle installs),
 //! so its path is never empty: a moment without the bundle has
-//! LaunchServices post the app's bundle id as uninstalled, which empties
+//! `LaunchServices` post the app's bundle id as uninstalled, which empties
 //! the executable UUIDs macOS's Local Network privacy keeps for the app, and
 //! programs in Tern's panes then can't reach the local network. The old
 //! bundle ends up where the staged one was, under the hidden
-//! `.<name>.old-<stamp>` (LaunchServices registers no app by a hidden name),
+//! `.<name>.old-<stamp>` (`LaunchServices` registers no app by a hidden name),
 //! out of the installation's folder, and goes with the staging folder. Only
 //! across volumes, or on a volume without the swap, is it renamed aside.
 //! Each updater start also has this user's remote service (`tern remote
@@ -1928,6 +1928,14 @@ pub(crate) fn install_offer(
 ///
 /// # Errors
 /// What could not be changed, to show.
+#[cfg_attr(
+	not(unix),
+	expect(
+		clippy::missing_const_for_fn,
+		clippy::unnecessary_wraps,
+		reason = "only Unix changes owners and can fail"
+	)
+)]
 fn root_owned_if_root(root: &Path) -> Result<(), String> {
 	#[cfg(unix)]
 	if stencil_sys::user::is_root() {
@@ -2303,7 +2311,7 @@ pub(crate) mod tests {
 
 	/// macOS: the staged bundle and the installed one trade places, so
 	/// nothing is ever set aside in the installation's folder (where a moment
-	/// without the bundle has LaunchServices post Tern as uninstalled); the
+	/// without the bundle has `LaunchServices` post Tern as uninstalled); the
 	/// old bundle ends up hidden where the staged one was.
 	#[cfg(target_os = "macos")]
 	#[test]

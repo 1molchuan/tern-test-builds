@@ -771,6 +771,243 @@ fn assert_frame_clean(doc: &Document, generation: u64, flushes: u64, stage: &str
 	assert_eq!(doc.flush_times().flushes, flushes, "skipped {stage} flushed the document");
 }
 
+/// What a document's copy ([`HostRequest::Clipboard`]) puts on the
+/// clipboard: `text`, its `html`, and its `markdown` as the raw
+/// [`stencil_ui::MARKDOWN_FLAVOR`].
+pub fn clipboard_data(
+	text: String,
+	html: Option<String>,
+	markdown: Option<String>,
+) -> ClipboardData {
+	ClipboardData {
+		text: Some(text),
+		html,
+		custom: markdown.map_or_else(Vec::new, |md| {
+			vec![(String::from(stencil_ui::MARKDOWN_FLAVOR), md.into_bytes())]
+		}),
+		..ClipboardData::default()
+	}
+}
+
+/// `background` composited for an opaque surface: over white, unless the
+/// surface is `transparent`.
+pub fn clear_color(background: Rgba, transparent: bool) -> Rgba {
+	if transparent {
+		return background;
+	}
+	let Rgba([r, g, b, a]) = background;
+	let over_white = |v: f32| v.mul_add(a, 1.0 - a);
+	Rgba::new(over_white(r), over_white(g), over_white(b), 1.0)
+}
+
+/// Host-side state last pushed from a document, to skip redundant calls.
+#[derive(Debug, Default)]
+pub struct HostSync {
+	/// Cursor shape.
+	cursor:        Option<platform::Cursor>,
+	/// The input method is on for the focused text input.
+	ime:           Option<bool>,
+	/// The focused text input as last pushed.
+	text_input:    Option<platform::TextInput>,
+	/// Whether the window was focused at the last push: coming back on iOS,
+	/// the focused text input goes to the host again.
+	focused:       bool,
+	/// The document's touch slop as last pushed (iOS's text input document
+	/// tells taps from pans by it).
+	#[cfg(target_os = "ios")]
+	touch_slop:    Option<f32>,
+	/// The document's host requests drained so far this turn (reused).
+	requests:      Vec<HostRequest>,
+	/// Whether the window's input region as last pushed is the document's
+	/// rects (`Some(false)`: the whole window; `None`: never pushed, the
+	/// window keeps its own).
+	#[cfg(target_os = "linux")]
+	region_on:     Option<bool>,
+	/// The input region's rects as last pushed.
+	#[cfg(target_os = "linux")]
+	region:        Vec<platform::Rect>,
+	/// The input region's rects this turn (reused).
+	#[cfg(target_os = "linux")]
+	region_now:    Vec<platform::Rect>,
+	/// Whether clicks pass through the window, as last pushed (`None`:
+	/// never pushed, the window keeps its own).
+	#[cfg(any(target_os = "macos", windows))]
+	click_through: Option<bool>,
+}
+
+impl HostSync {
+	/// Takes the document's middle-click paste request, if it made one
+	/// ([`HostRequest::PastePrimary`]); its other requests wait for
+	/// [`HostSync::push`].
+	pub fn take_paste_primary(&mut self, doc: &mut Document) -> bool {
+		doc.drain_host_requests(&mut self.requests);
+		let before = self.requests.len();
+		self.requests.retain(|r| *r != HostRequest::PastePrimary);
+		self.requests.len() != before
+	}
+
+	/// Pushes the document's input region ([`Document::set_input_region`])
+	/// when it changed: on Linux as the window's input region (its boxes'
+	/// bounding rects, layout as last laid out), on macOS and Windows as
+	/// click-through while the cursor the host reports is off every box. A
+	/// document that never set a region leaves the window as its options
+	/// made it.
+	#[cfg_attr(
+		not(any(target_os = "linux", target_os = "macos", windows)),
+		expect(clippy::missing_const_for_fn, reason = "desktop hosts push the region at run time")
+	)]
+	pub fn push_input_region(&mut self, host: &mut Host, doc: &Document) {
+		#[cfg(target_os = "linux")]
+		{
+			self.region_now.clear();
+			let on = doc.input_region_rects(&mut self.region_now);
+			let unchanged = match self.region_on {
+				None => !on,
+				Some(was) => was == on && (!on || self.region == self.region_now),
+			};
+			if !unchanged {
+				host.set_input_region(on.then_some(&self.region_now[..]));
+				self.region_on = Some(on);
+				std::mem::swap(&mut self.region, &mut self.region_now);
+			}
+		}
+		#[cfg(any(target_os = "macos", windows))]
+		{
+			let through = match doc.input_region() {
+				None if self.click_through.is_none() => return,
+				None => false,
+				Some(_) => !host.cursor_position().is_some_and(|at| {
+					let frame = host.window().frame();
+					doc.in_input_region(at.x - frame.x, at.y - frame.y)
+				}),
+			};
+			if self.click_through != Some(through) {
+				self.click_through = Some(through);
+				host.set_click_through(through);
+			}
+		}
+		#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+		let _ = (host, doc);
+	}
+
+	/// Drops the document's drag out request, if it made one
+	/// ([`HostRequest::StartDrag`]): the host can only drag from a real press.
+	/// Its other requests wait for [`HostSync::push`].
+	pub fn drop_drag(&mut self, doc: &mut Document) {
+		doc.drain_host_requests(&mut self.requests);
+		self
+			.requests
+			.retain(|r| !matches!(r, HostRequest::StartDrag(_)));
+	}
+
+	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
+	/// injected pointer events), on iOS its touch slop
+	/// ([`InputTuning::touch_slop`](stencil_ui::InputTuning::touch_slop)),
+	/// whether the focused text input takes the
+	/// input method ([`Document::set_ime`]), its caret (with the focused
+	/// field's text and glyphs for a host that reads fields), then carries
+	/// out its [`HostRequest`]s. On iOS the text input goes again as the
+	/// window comes back into focus (the app may have lost its field while it
+	/// was away). The requests: a finger's or pen's tap (iOS, Android and
+	/// phone browsers bring the software keyboard up on it), the edit menu a
+	/// long press asks for (iOS shows it), copied text, the primary
+	/// selection (Linux; dropped elsewhere), a hide of the pointer while
+	/// typing, a composition the app committed itself (the input method
+	/// drops its own) and requested drag out of the window
+	/// ([`Document::start_drag`](stencil_ui::Document::start_drag); iOS and
+	/// Android drag nothing out: the window carries it inside, see
+	/// [`Ui::drag_inside`](stencil_ui::Ui::drag_inside)). A middle-click
+	/// paste is the window's ([`HostSync::take_paste_primary`]), dropped
+	/// here. Tooltips are not native: the app's extensions draw them into
+	/// the document ([`Extension::updated`]).
+	pub fn push(&mut self, host: &mut Host, doc: &mut Document, cursor: bool) {
+		let ime = doc.focused().is_none_or(|n| doc.ime(n));
+		let text_input = convert::text_input(doc, host.reads_text_fields());
+		let shape = doc.input().cursor();
+		if cursor && self.cursor != Some(shape) {
+			self.cursor = Some(shape);
+			host.set_cursor(shape);
+		}
+		// Before text input comes on: its taps are the document's.
+		#[cfg(target_os = "ios")]
+		{
+			let slop = doc.host_config().tuning.touch_slop;
+			if self.touch_slop != Some(slop) {
+				self.touch_slop = Some(slop);
+				host.set_touch_slop(f64::from(slop));
+			}
+		}
+		// Before the caret: text input coming on takes the input's choice
+		// from its first key.
+		if self.ime != Some(ime) {
+			self.ime = Some(ime);
+			host.set_ime(ime);
+		}
+		let focused = doc.window_focused();
+		let refocused = cfg!(target_os = "ios") && focused && !self.focused;
+		self.focused = focused;
+		if self.text_input != text_input || (refocused && text_input.is_some()) {
+			host.set_text_input(text_input.as_ref());
+			self.text_input = text_input;
+		}
+		// After the text input: a tap and an edit menu act on the field it
+		// focused.
+		doc.drain_host_requests(&mut self.requests);
+		for request in self.requests.drain(..) {
+			match request {
+				HostRequest::PastePrimary => {},
+				HostRequest::Tapped(kind) => {
+					// A tap that focused a field brings its keyboard up (phone
+					// browsers' too); elsewhere no software keyboard waits for
+					// one.
+					#[cfg(not(desktop))]
+					host.tapped(kind);
+					#[cfg(desktop)]
+					let _ = kind;
+				},
+				HostRequest::EditMenu(menu) => {
+					// iOS and Android show one.
+					#[cfg(not(hosts))]
+					host.show_edit_menu(&convert::host_edit_menu(menu));
+					#[cfg(hosts)]
+					let _ = menu;
+				},
+				HostRequest::Loupe(at) => {
+					// iOS and Android magnify a dragged selection handle.
+					#[cfg(not(hosts))]
+					host.show_loupe(at);
+					#[cfg(hosts)]
+					let _ = at;
+				},
+				HostRequest::Clipboard { text, html: None, markdown: None } => {
+					host.set_clipboard_text(&text);
+				},
+				HostRequest::Clipboard { text, html, markdown } => {
+					host.set_clipboard(&clipboard_data(text, html, markdown));
+				},
+				HostRequest::PrimarySelection(text) => {
+					#[cfg(target_os = "linux")]
+					host.set_primary(text);
+					#[cfg(not(target_os = "linux"))]
+					drop(text);
+				},
+				HostRequest::HidePointer => host.hide_pointer(),
+				HostRequest::EndComposition => host.end_composition(),
+				HostRequest::StartDrag(out) => {
+					#[cfg(hosts)]
+					{
+						let image = out.image.as_ref().map(convert::host_drag_image);
+						let image = image.as_ref().map(|(bitmap, grab)| (bitmap, *grab));
+						host.start_drag(&out.data, image, out.allowed);
+					}
+					#[cfg(not(hosts))]
+					drop(out);
+				},
+			}
+		}
+	}
+}
+
 #[cfg(test)]
 mod frame_tests {
 	use stencil_ui::{Event, EventKind, HasUi, InputEvent, Modifiers, Pointer, Tag, Ui, anim::Pace};
@@ -1001,238 +1238,5 @@ mod frame_tests {
 		step(&mut state, &mut doc, 0.0);
 		doc.write = true;
 		step(&mut state, &mut doc, 10.0);
-	}
-}
-
-/// What a document's copy ([`HostRequest::Clipboard`]) puts on the
-/// clipboard: `text`, its `html`, and its `markdown` as the raw
-/// [`stencil_ui::MARKDOWN_FLAVOR`].
-pub fn clipboard_data(
-	text: String,
-	html: Option<String>,
-	markdown: Option<String>,
-) -> ClipboardData {
-	ClipboardData {
-		text: Some(text),
-		html,
-		custom: markdown
-			.map(|md| vec![(String::from(stencil_ui::MARKDOWN_FLAVOR), md.into_bytes())])
-			.unwrap_or_default(),
-		..ClipboardData::default()
-	}
-}
-
-/// `background` composited for an opaque surface: over white, unless the
-/// surface is `transparent`.
-pub fn clear_color(background: Rgba, transparent: bool) -> Rgba {
-	if transparent {
-		return background;
-	}
-	let Rgba([r, g, b, a]) = background;
-	let over_white = |v: f32| v.mul_add(a, 1.0 - a);
-	Rgba::new(over_white(r), over_white(g), over_white(b), 1.0)
-}
-
-/// Host-side state last pushed from a document, to skip redundant calls.
-#[derive(Debug, Default)]
-pub struct HostSync {
-	/// Cursor shape.
-	cursor:        Option<platform::Cursor>,
-	/// The input method is on for the focused text input.
-	ime:           Option<bool>,
-	/// The focused text input as last pushed.
-	text_input:    Option<platform::TextInput>,
-	/// Whether the window was focused at the last push: coming back on iOS,
-	/// the focused text input goes to the host again.
-	focused:       bool,
-	/// The document's touch slop as last pushed (iOS's text input document
-	/// tells taps from pans by it).
-	#[cfg(target_os = "ios")]
-	touch_slop:    Option<f32>,
-	/// The document's host requests drained so far this turn (reused).
-	requests:      Vec<HostRequest>,
-	/// Whether the window's input region as last pushed is the document's
-	/// rects (`Some(false)`: the whole window; `None`: never pushed, the
-	/// window keeps its own).
-	#[cfg(target_os = "linux")]
-	region_on:     Option<bool>,
-	/// The input region's rects as last pushed.
-	#[cfg(target_os = "linux")]
-	region:        Vec<platform::Rect>,
-	/// The input region's rects this turn (reused).
-	#[cfg(target_os = "linux")]
-	region_now:    Vec<platform::Rect>,
-	/// Whether clicks pass through the window, as last pushed (`None`:
-	/// never pushed, the window keeps its own).
-	#[cfg(any(target_os = "macos", windows))]
-	click_through: Option<bool>,
-}
-
-impl HostSync {
-	/// Takes the document's middle-click paste request, if it made one
-	/// ([`HostRequest::PastePrimary`]); its other requests wait for
-	/// [`HostSync::push`].
-	pub fn take_paste_primary(&mut self, doc: &mut Document) -> bool {
-		doc.drain_host_requests(&mut self.requests);
-		let before = self.requests.len();
-		self.requests.retain(|r| *r != HostRequest::PastePrimary);
-		self.requests.len() != before
-	}
-
-	/// Pushes the document's input region ([`Document::set_input_region`])
-	/// when it changed: on Linux as the window's input region (its boxes'
-	/// bounding rects, layout as last laid out), on macOS and Windows as
-	/// click-through while the cursor the host reports is off every box. A
-	/// document that never set a region leaves the window as its options
-	/// made it.
-	pub fn push_input_region(&mut self, host: &mut Host, doc: &Document) {
-		#[cfg(target_os = "linux")]
-		{
-			self.region_now.clear();
-			let on = doc.input_region_rects(&mut self.region_now);
-			let unchanged = match self.region_on {
-				None => !on,
-				Some(was) => was == on && (!on || self.region == self.region_now),
-			};
-			if !unchanged {
-				host.set_input_region(on.then_some(&self.region_now[..]));
-				self.region_on = Some(on);
-				std::mem::swap(&mut self.region, &mut self.region_now);
-			}
-		}
-		#[cfg(any(target_os = "macos", windows))]
-		{
-			let through = match doc.input_region() {
-				None if self.click_through.is_none() => return,
-				None => false,
-				Some(_) => !host.cursor_position().is_some_and(|at| {
-					let frame = host.window().frame();
-					doc.in_input_region(at.x - frame.x, at.y - frame.y)
-				}),
-			};
-			if self.click_through != Some(through) {
-				self.click_through = Some(through);
-				host.set_click_through(through);
-			}
-		}
-		#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-		let _ = (host, doc);
-	}
-
-	/// Drops the document's drag out request, if it made one
-	/// ([`HostRequest::StartDrag`]): the host can only drag from a real press.
-	/// Its other requests wait for [`HostSync::push`].
-	pub fn drop_drag(&mut self, doc: &mut Document) {
-		doc.drain_host_requests(&mut self.requests);
-		self
-			.requests
-			.retain(|r| !matches!(r, HostRequest::StartDrag(_)));
-	}
-
-	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
-	/// injected pointer events), on iOS its touch slop
-	/// ([`InputTuning::touch_slop`](stencil_ui::InputTuning::touch_slop)),
-	/// whether the focused text input takes the
-	/// input method ([`Document::set_ime`]), its caret (with the focused
-	/// field's text and glyphs for a host that reads fields), then carries
-	/// out its [`HostRequest`]s. On iOS the text input goes again as the
-	/// window comes back into focus (the app may have lost its field while it
-	/// was away). The requests: a finger's or pen's tap (iOS, Android and
-	/// phone browsers bring the software keyboard up on it), the edit menu a
-	/// long press asks for (iOS shows it), copied text, the primary
-	/// selection (Linux; dropped elsewhere), a hide of the pointer while
-	/// typing, a composition the app committed itself (the input method
-	/// drops its own) and requested drag out of the window
-	/// ([`Document::start_drag`](stencil_ui::Document::start_drag); iOS and
-	/// Android drag nothing out: the window carries it inside, see
-	/// [`Ui::drag_inside`](stencil_ui::Ui::drag_inside)). A middle-click
-	/// paste is the window's ([`HostSync::take_paste_primary`]), dropped
-	/// here. Tooltips are not native: the app's extensions draw them into
-	/// the document ([`Extension::updated`]).
-	pub fn push(&mut self, host: &mut Host, doc: &mut Document, cursor: bool) {
-		let ime = doc.focused().is_none_or(|n| doc.ime(n));
-		let text_input = convert::text_input(doc, host.reads_text_fields());
-		let shape = doc.input().cursor();
-		if cursor && self.cursor != Some(shape) {
-			self.cursor = Some(shape);
-			host.set_cursor(shape);
-		}
-		// Before text input comes on: its taps are the document's.
-		#[cfg(target_os = "ios")]
-		{
-			let slop = doc.host_config().tuning.touch_slop;
-			if self.touch_slop != Some(slop) {
-				self.touch_slop = Some(slop);
-				host.set_touch_slop(f64::from(slop));
-			}
-		}
-		// Before the caret: text input coming on takes the input's choice
-		// from its first key.
-		if self.ime != Some(ime) {
-			self.ime = Some(ime);
-			host.set_ime(ime);
-		}
-		let focused = doc.window_focused();
-		let refocused = cfg!(target_os = "ios") && focused && !self.focused;
-		self.focused = focused;
-		if self.text_input != text_input || (refocused && text_input.is_some()) {
-			host.set_text_input(text_input.as_ref());
-			self.text_input = text_input;
-		}
-		// After the text input: a tap and an edit menu act on the field it
-		// focused.
-		doc.drain_host_requests(&mut self.requests);
-		for request in self.requests.drain(..) {
-			match request {
-				HostRequest::PastePrimary => {},
-				HostRequest::Tapped(kind) => {
-					// A tap that focused a field brings its keyboard up (phone
-					// browsers' too); elsewhere no software keyboard waits for
-					// one.
-					#[cfg(not(desktop))]
-					host.tapped(kind);
-					#[cfg(desktop)]
-					let _ = kind;
-				},
-				HostRequest::EditMenu(menu) => {
-					// iOS and Android show one.
-					#[cfg(not(hosts))]
-					host.show_edit_menu(&convert::host_edit_menu(menu));
-					#[cfg(hosts)]
-					let _ = menu;
-				},
-				HostRequest::Loupe(at) => {
-					// iOS and Android magnify a dragged selection handle.
-					#[cfg(not(hosts))]
-					host.show_loupe(at);
-					#[cfg(hosts)]
-					let _ = at;
-				},
-				HostRequest::Clipboard { text, html: None, markdown: None } => {
-					host.set_clipboard_text(&text);
-				},
-				HostRequest::Clipboard { text, html, markdown } => {
-					host.set_clipboard(&clipboard_data(text, html, markdown));
-				},
-				HostRequest::PrimarySelection(text) => {
-					#[cfg(target_os = "linux")]
-					host.set_primary(text);
-					#[cfg(not(target_os = "linux"))]
-					drop(text);
-				},
-				HostRequest::HidePointer => host.hide_pointer(),
-				HostRequest::EndComposition => host.end_composition(),
-				HostRequest::StartDrag(out) => {
-					#[cfg(hosts)]
-					{
-						let image = out.image.as_ref().map(convert::host_drag_image);
-						let image = image.as_ref().map(|(bitmap, grab)| (bitmap, *grab));
-						host.start_drag(&out.data, image, out.allowed);
-					}
-					#[cfg(not(hosts))]
-					drop(out);
-				},
-			}
-		}
 	}
 }

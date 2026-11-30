@@ -169,10 +169,9 @@ pub(crate) fn response_bytes(
 	mut response: ureq::http::Response<ureq::Body>,
 ) -> Result<(u16, Vec<u8>)> {
 	let status = response.status().as_u16();
-	let body = response
-		.body_mut()
-		.read_to_vec()
-		.map_err(|error| Error::Unreachable(tr!("error.read-answer", error = Arg::display(&error))))?;
+	let body = response.body_mut().read_to_vec().map_err(|error| {
+		Error::Unreachable(tr!("error.read-answer", error = Arg::display(&error)))
+	})?;
 	if (200..300).contains(&status) {
 		Ok((status, body))
 	} else {

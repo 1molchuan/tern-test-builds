@@ -349,7 +349,7 @@ pub(super) fn open(app: &mut Tern, id: u64, tables: Vec<String>) {
 		.icon(Icon::Database)
 		.size(DialogSize::Lg)
 		.primary(tr!("sqlite.dialogs_export_sql.export"), move |app: &mut Tern| {
-			accept(app, id, None)
+			accept(app, id, None);
 		});
 	let Some(handle) = super::open_dialog(app, id, dialog) else {
 		return;

@@ -13,10 +13,22 @@ pub(super) struct Sessions {
 	/// Its Files tree sessions by session id.
 	pub(super) fs:        HashMap<u64, Tree>,
 	/// Its screen sharing sessions by session id.
+	#[cfg_attr(
+		not(hosts),
+		expect(clippy::zero_sized_map_values, reason = "no such session exists in this build")
+	)]
 	pub(super) screens:   HashMap<u64, Screen>,
 	/// Its git sessions' engines by session id.
+	#[cfg_attr(
+		not(hosts),
+		expect(clippy::zero_sized_map_values, reason = "no such session exists in this build")
+	)]
 	pub(super) gits:      HashMap<u64, GitWorker>,
 	/// Its process sessions by session id.
+	#[cfg_attr(
+		not(hosts),
+		expect(clippy::zero_sized_map_values, reason = "no such session exists in this build")
+	)]
 	pub(super) procs:     HashMap<u64, ProcsFeed>,
 	/// The recording each of its profile sessions follows, by session id
 	/// ([`MAX_PROFILES`] at most).
@@ -107,16 +119,15 @@ impl Names {
 		request: fs::Request,
 		native: impl Fn(&Path) -> Option<PathBuf>,
 	) -> fs::Request {
-		let mut here = |path: PathBuf| match native(&path) {
-			Some(native) => {
+		let mut here = |path: PathBuf| {
+			if let Some(native) = native(&path) {
 				self.0.insert(native.clone(), path);
 				native
-			},
-			None => {
+			} else {
 				// Asked by this machine's name now.
 				self.0.remove(&path);
 				path
-			},
+			}
 		};
 		match request {
 			fs::Request::Resolve { dir } => fs::Request::Resolve { dir: here(dir) },
@@ -154,6 +165,7 @@ pub(super) const MAX_TREES: usize = 8;
 pub(super) const MAX_SCREENS: usize = 4;
 
 /// Most git sessions (repository engines) one client may keep open.
+#[cfg(hosts)]
 pub(super) const MAX_GITS: usize = 32;
 
 /// Most profile sessions (recordings followed) one client may keep open.
@@ -1186,14 +1198,17 @@ mod mobile {
 	use super::*;
 
 	/// A client's process session: never one where processes cannot be read.
+	#[expect(clippy::empty_enums, reason = "uninhabited: this build never has one")]
 	pub(in crate::daemon::server) enum ProcsFeed {}
 
 	/// A git session's engine: never one where the git client core is not
 	/// built.
+	#[expect(clippy::empty_enums, reason = "uninhabited: this build never has one")]
 	pub(in crate::daemon::server) enum GitWorker {}
 
 	/// A screen sharing session the daemon hosts: never one on a target that
 	/// cannot host ([`stencil_screen::SUPPORTED`]).
+	#[expect(clippy::empty_enums, reason = "uninhabited: this build never has one")]
 	pub(in crate::daemon::server) enum Screen {}
 
 	impl Screen {
@@ -1203,11 +1218,13 @@ mod mobile {
 		}
 
 		/// Never called: there is no session.
-		pub(in crate::daemon::server) fn send(&self, _: screen::Request) {
+		#[expect(clippy::uninhabited_references, reason = "never called: `Self` is uninhabited")]
+		pub(in crate::daemon::server) const fn send(&self, _: screen::Request) {
 			match *self {}
 		}
 
 		/// Never called: there is no session.
+		#[expect(clippy::uninhabited_references, reason = "never called: `Self` is uninhabited")]
 		pub(in crate::daemon::server) const fn try_recv(&self) -> Option<screen::Event> {
 			match *self {}
 		}
@@ -1215,7 +1232,8 @@ mod mobile {
 
 	impl Daemon {
 		/// Drops git requests: this build has no git client core.
-		pub(in crate::daemon::server) fn git_request(&mut self, from: u64, id: u64, _: &str) {
+		#[expect(clippy::unused_self, reason = "the desktop build's signature")]
+		pub(in crate::daemon::server) fn git_request(&self, from: u64, id: u64, _: &str) {
 			tracing::warn!(from, id, "git request on a daemon without git");
 		}
 
@@ -1224,7 +1242,7 @@ mod mobile {
 		pub(in crate::daemon::server) const fn git_events(&self, _: u64, _: u64) {}
 
 		/// Answers process requests: this machine cannot read its processes.
-		pub(in crate::daemon::server) fn procs_request(&mut self, from: u64, id: u64, _: &str) {
+		pub(in crate::daemon::server) fn procs_request(&self, from: u64, id: u64, _: &str) {
 			if let Some(client) = self.clients.get(&from) {
 				let reply = crate::daemon::procs::ProcsReply::Failed(String::from(
 					"This machine can't read its processes",
@@ -1235,10 +1253,10 @@ mod mobile {
 
 		/// Never called: there is no process session.
 		#[allow(clippy::unused_self, reason = "the desktop build's signature")]
-		pub(in crate::daemon::server) const fn procs_events(&mut self, _: u64, _: u64) {}
+		pub(in crate::daemon::server) const fn procs_events(&self, _: u64, _: u64) {}
 
 		/// Refuses omp requests: this build cannot run omp.
-		pub(in crate::daemon::server) fn omp_request(&mut self, from: u64, id: u64, json: &str) {
+		pub(in crate::daemon::server) fn omp_request(&self, from: u64, id: u64, json: &str) {
 			use crate::daemon::omp::{OmpFailure, OmpReply, OmpRequest};
 
 			let Some(client) = self.clients.get(&from) else {

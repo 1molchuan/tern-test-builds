@@ -45,11 +45,12 @@ pub fn subsampled(bytes: &[u8], factor: i32) -> Option<Bitmap> {
 	rasterize(&image, &space, Limits::NONE)
 }
 
-/// `bytes` in a format only `ImageIO` reads (HEIC and HEIF, JPEG 2000, a
-/// camera's raw), which [`decode`](crate::decode) has no codec for: its
-/// first image upright (its orientation applied, as `decode` applies
-/// EXIF's), in sRGB with straight alpha. `None` when `ImageIO` can't read
-/// it or it exceeds `limits`.
+/// Decodes `bytes` in a format only `ImageIO` reads.
+///
+/// Those are HEIC and HEIF, JPEG 2000 and a camera's raw, which
+/// [`decode`](crate::decode) has no codec for. It returns the first image
+/// upright (its orientation applied, as `decode` applies EXIF's), in sRGB with
+/// straight alpha. `None` when `ImageIO` can't read it or it exceeds `limits`.
 pub fn decode_system(bytes: &[u8], limits: Limits) -> Option<Bitmap> {
 	let data = CFData::from_bytes(bytes);
 	// SAFETY: immutable ImageIO key constants.

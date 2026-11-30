@@ -341,13 +341,13 @@ pub(super) fn buffer_width(size: u64, uses: BufferUses) -> Result<u32, Error> {
 }
 
 /// A D3D box addressing the half-open byte range of a buffer.
-pub(super) fn buffer_region(start: u32, end: u32) -> D3D11_BOX {
+pub(super) const fn buffer_region(start: u32, end: u32) -> D3D11_BOX {
 	D3D11_BOX { left: start, top: 0, front: 0, right: end, bottom: 1, back: 1 }
 }
 
 /// The whole constants touched by `written`, including untouched bytes
 /// at either end. The shadow is padded to a whole constant.
-pub(super) fn constant_range(written: Range<usize>) -> Range<usize> {
+pub(super) const fn constant_range(written: Range<usize>) -> Range<usize> {
 	let start = written.start / 16 * 16;
 	let end = written.end.next_multiple_of(16);
 	start..end

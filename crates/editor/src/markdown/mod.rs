@@ -690,12 +690,7 @@ impl MarkdownEditor {
 	pub fn takes_markdown<A: 'static>(&self, ui: &Ui<A>) -> bool {
 		let state = self.editor.state();
 		ui.focused() == Some(self.editor.root())
-			&& !state
-				.selection
-				.rfrom(&state.doc)
-				.parent()
-				.kind()
-				.is_code()
+			&& !state.selection.rfrom(&state.doc).parent().kind().is_code()
 	}
 
 	/// Gives the editor keyboard focus.
@@ -845,12 +840,8 @@ impl MarkdownEditor {
 			let line = doc.text.byte_to_line(head);
 			let start = doc.text.line_to_byte(line);
 			let col = doc.text.byte_to_char(head) - doc.text.byte_to_char(start) + 1;
-			self.summary = stencil_i18n::tr!(
-				"markdown_status.caret",
-				kind = kind,
-				line = line + 1,
-				column = col,
-			);
+			self.summary =
+				stencil_i18n::tr!("markdown_status.caret", kind = kind, line = line + 1, column = col,);
 		} else {
 			let n = doc.text.byte_to_char(anchor.max(head)) - doc.text.byte_to_char(anchor.min(head));
 			self.summary = stencil_i18n::tr!("markdown_status.selected", kind = kind, count = n);
@@ -1209,7 +1200,9 @@ fn text_name(node: &Node, outer: Option<&Node>) -> Cow<'static, str> {
 		_ => {},
 	}
 	match outer.map(|o| (o.kind(), o.attrs())) {
-		Some((NodeType::ListItem, Attrs::ListItem { checked: Some(_) })) => stencil_i18n::tr!("markdown_block.to_do"),
+		Some((NodeType::ListItem, Attrs::ListItem { checked: Some(_) })) => {
+			stencil_i18n::tr!("markdown_block.to_do")
+		},
 		Some((NodeType::ListItem, _)) => stencil_i18n::tr!("markdown_block.list_item"),
 		Some((NodeType::Blockquote, _)) => stencil_i18n::tr!("markdown_block.quote"),
 		Some((NodeType::Callout, _)) => stencil_i18n::tr!("markdown_block.callout"),

@@ -86,7 +86,8 @@ fn run() -> std::io::Result<i32> {
 
 	let exe = std::env::current_exe()?.with_file_name("tern.exe");
 	let named = |error: std::io::Error| {
-		let message = tr!("error.executable", path = exe.to_string_lossy(), reason = error.to_string());
+		let message =
+			tr!("error.executable", path = exe.to_string_lossy(), reason = error.to_string());
 		std::io::Error::new(error.kind(), message)
 	};
 	let mut command = Command::new(&exe);

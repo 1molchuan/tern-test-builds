@@ -194,7 +194,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			"--listen" => {
 				out.listen = value()?.parse().map_err(|e| {
 					stencil_i18n::tr!("daemon.web.listen", e = stencil_i18n::Arg::display(&e),)
-				})?
+				})?;
 			},
 			"--token" => out.token = Some(PathBuf::from(value()?)),
 			"--assets" => out.assets = Some(PathBuf::from(value()?)),
@@ -442,19 +442,20 @@ fn default_assets() -> PathBuf {
 /// file.
 fn log(peer: Option<SocketAddr>, message: &str) {
 	tracing::info!(peer = ?peer, "{message}");
-	match peer {
-		Some(peer) => errln!(
+	if let Some(peer) = peer {
+		errln!(
 			"{}",
 			stencil_i18n::tr!(
 				"daemon.web.web_serve_3",
 				peer = stencil_i18n::Arg::display(&peer),
 				message = stencil_i18n::Arg::display(&message),
 			)
-		),
-		None => errln!(
+		);
+	} else {
+		errln!(
 			"{}",
 			stencil_i18n::tr!("daemon.web.web_serve", message = stencil_i18n::Arg::display(&message),)
-		),
+		);
 	}
 }
 

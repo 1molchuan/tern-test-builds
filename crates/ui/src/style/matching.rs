@@ -936,7 +936,7 @@ impl HasArgs {
 			return *group;
 		}
 		let group = 1 << (self.sets.len() % 32);
-		for compound in compounds.iter() {
+		for compound in &compounds {
 			self.file(compound.clone(), group);
 		}
 		self.sets.push((compounds, group));
@@ -1523,10 +1523,10 @@ impl AncestorDeps {
 								&nodes[sibling],
 								change.states,
 								|anchor, meets| {
-									if !(seen != 3
-										&& (seen & reach_bit(anchor.reach)) == 0
-										&& anchor.reaches(level)
-										&& anchor.positional)
+									if seen == 3
+										|| (seen & reach_bit(anchor.reach)) != 0
+										|| !anchor.reaches(level)
+										|| !anchor.positional
 										|| !meets(anchor)
 									{
 										return;
@@ -2813,7 +2813,7 @@ impl BloomValues {
 	}
 
 	/// Whether to add a value feature for an attribute with this name hash.
-	fn contains(&self, hash: u32) -> bool {
+	const fn contains(&self, hash: u32) -> bool {
 		let (word, bit) = Self::bit(hash);
 		self.0[word] & bit != 0
 	}

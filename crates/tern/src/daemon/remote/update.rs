@@ -256,7 +256,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 					label = stencil_i18n::Arg::display(&release.label()),
 					current = stencil_i18n::Arg::display(&current),
 				)
-			)
+			);
 		},
 		Ok(None) => {
 			stencil_trace::outln!(

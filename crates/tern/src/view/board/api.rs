@@ -1,28 +1,27 @@
 //! Model-level board operations shared by Carly and window plugins (the
 //! web client has neither: only the model generations are kept there).
 
-use std::{
-	path::{Path, PathBuf},
-	sync::atomic::{AtomicU64, Ordering},
-};
+#[cfg(desktop)]
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-#[cfg(native)]
+#[cfg(desktop)]
 use serde_json::{Value, json};
-#[cfg(native)]
+#[cfg(desktop)]
 use stencil_board::{Board, CardId, Date, Meta};
-#[cfg(native)]
+#[cfg(desktop)]
 use stencil_i18n::tr;
 
-#[cfg(native)]
+#[cfg(desktop)]
 use super::{Phase, io, ops};
-#[cfg(native)]
+#[cfg(desktop)]
 use crate::{
 	session::{Pane, hosts},
 	view::{Tern, read::Caps},
 };
 
 /// One closed file's model, retained while its disk text is unchanged.
-#[cfg(native)]
+#[cfg(desktop)]
 pub struct Closed {
 	board: Board,
 	disk:  Option<String>,
@@ -36,24 +35,24 @@ pub(super) fn epoch() -> u64 {
 }
 
 /// A board card or lane reference includes its file and model generation.
-#[cfg(native)]
+#[cfg(desktop)]
 pub fn reference(path: &Path, epoch: u64, id: u64) -> Value {
 	json!(serde_json::to_string(&(path, epoch, id)).expect("board reference"))
 }
 
 /// Decodes a card or lane reference returned by this API.
-#[cfg(native)]
+#[cfg(desktop)]
 pub fn decode(value: &Value) -> Result<(PathBuf, u64, u64), String> {
 	let text = value
 		.as_str()
-		.ok_or(tr!("blocks.board.expected_a_card_or_lane_id_from_board_read"))?;
+		.ok_or_else(|| tr!("blocks.board.expected_a_card_or_lane_id_from_board_read"))?;
 	serde_json::from_str(text)
 		.map_err(|_| tr!("blocks.board.expected_a_card_or_lane_id_from_board_read").into())
 }
 
 /// The mounted block showing this path on this machine (where string paths
 /// point), including an unfocused board.
-#[cfg(native)]
+#[cfg(desktop)]
 pub fn pane(app: &Tern, path: &Path) -> Option<u64> {
 	app.session
 		.panes
@@ -66,7 +65,7 @@ pub fn pane(app: &Tern, path: &Path) -> Option<u64> {
 /// The mounted block whose model generation is `epoch` (generations are
 /// unique in the process), on any host: what a card or lane reference
 /// names first.
-#[cfg(native)]
+#[cfg(desktop)]
 pub fn by_epoch(app: &Tern, epoch: u64) -> Option<u64> {
 	app.stage
 		.board_views_ref()
@@ -77,19 +76,19 @@ pub fn by_epoch(app: &Tern, epoch: u64) -> Option<u64> {
 /// Uses the mounted model and its normal history, autosave and rendering
 /// path: the result, and whether it waits for the save it asked to settle
 /// ([`saved`]).
-#[cfg(native)]
+#[cfg(desktop)]
 pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value, bool), String> {
 	let path = app
 		.session
 		.pane(id)
 		.and_then(Pane::board)
-		.ok_or(tr!("blocks.board.no_such_board_pane"))?
+		.ok_or_else(|| tr!("blocks.board.no_such_board_pane"))?
 		.path
 		.clone();
 	let view = app
 		.stage
 		.board(id)
-		.ok_or(tr!("blocks.board.board_is_not_mounted"))?;
+		.ok_or_else(|| tr!("blocks.board.board_is_not_mounted"))?;
 	if view.phase != Phase::Ready {
 		return Err(match &view.phase {
 			Phase::Failed(e) => e.clone(),
@@ -109,7 +108,7 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value
 	}
 	let (result, saving) =
 		ops::change_result(app, id, |board| apply(board, &path, generation, op, args))
-			.ok_or(tr!("blocks.board.board_has_not_loaded"))?;
+			.ok_or_else(|| tr!("blocks.board.board_has_not_loaded"))?;
 	app.render();
 	let saving = saving.map_err(|e| {
 		tr!(
@@ -122,7 +121,7 @@ pub fn mounted(app: &mut Tern, id: u64, op: &str, args: &Value) -> Result<(Value
 
 /// Whether the save mounted board block `id`'s last change asked settled:
 /// `None` while it runs, else written or why not.
-#[cfg(native)]
+#[cfg(desktop)]
 pub fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
 	io::saved(app, id).map(|saved| {
 		saved.map_err(|e| {
@@ -136,13 +135,13 @@ pub fn saved(app: &Tern, id: u64) -> Option<Result<(), String>> {
 
 /// Writes `bytes` to `path` as the file hub saves (symlinks followed, the
 /// file replaced atomically).
-#[cfg(native)]
+#[cfg(desktop)]
 fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 	crate::files::disk::save(path, [std::borrow::Cow::Borrowed(bytes)]).map(drop)
 }
 
 /// Reads or edits a closed board through the engine and the atomic file writer.
-#[cfg(native)]
+#[cfg(desktop)]
 pub fn closed(
 	files: &mut std::collections::HashMap<PathBuf, Closed>,
 	path: &Path,
@@ -204,7 +203,7 @@ pub fn closed(
 }
 
 /// Adds addressable references to the common board reader's result.
-#[cfg(native)]
+#[cfg(desktop)]
 fn references(mut value: Value, path: &Path, epoch: u64) -> Value {
 	if let Some(lanes) = value["lanes"].as_array_mut() {
 		for lane in lanes {
@@ -220,7 +219,7 @@ fn references(mut value: Value, path: &Path, epoch: u64) -> Value {
 }
 
 /// Resolves a lane by exact title or an opaque id, rejecting ambiguous titles.
-#[cfg(native)]
+#[cfg(desktop)]
 fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, String> {
 	if let Ok((owner, generation, id)) = decode(spec) {
 		if owner != path || generation != epoch {
@@ -234,7 +233,7 @@ fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, S
 	}
 	let title = spec
 		.as_str()
-		.ok_or(tr!("blocks.board.lane_must_be_its_exact_title_or_id"))?;
+		.ok_or_else(|| tr!("blocks.board.lane_must_be_its_exact_title_or_id"))?;
 	let mut found = board
 		.lanes
 		.iter()
@@ -250,7 +249,7 @@ fn lane(board: &Board, path: &Path, epoch: u64, spec: &Value) -> Result<usize, S
 }
 
 /// Applies one validated operation without UI mechanics or partial edits.
-#[cfg(native)]
+#[cfg(desktop)]
 fn apply(
 	board: &mut Board,
 	path: &Path,
@@ -264,7 +263,9 @@ fn apply(
 			return Err(tr!("blocks.board.stale_card_id_read_the_board_again").into());
 		}
 		let id = CardId(id);
-		board.card(id).ok_or(tr!("blocks.board.no_such_card"))?;
+		board
+			.card(id)
+			.ok_or_else(|| tr!("blocks.board.no_such_card"))?;
 		Ok(id)
 	};
 	match op {
@@ -290,7 +291,7 @@ fn apply(
 			let id = card()?;
 			let done = args["done"]
 				.as_bool()
-				.ok_or(tr!("blocks.board.done_must_be_boolean"))?;
+				.ok_or_else(|| tr!("blocks.board.done_must_be_boolean"))?;
 			board.set_done(id, done);
 			Ok(json!(true))
 		},
@@ -334,7 +335,7 @@ fn apply(
 }
 
 /// A nonempty single-line title.
-#[cfg(native)]
+#[cfg(desktop)]
 fn title<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 	args[key]
 		.as_str()
@@ -348,7 +349,7 @@ fn title<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 }
 
 /// Optional insertion position, one-based and counted without the moved card.
-#[cfg(native)]
+#[cfg(desktop)]
 fn position(args: &Value) -> Result<Option<usize>, String> {
 	args
 		.get("position")
@@ -362,20 +363,20 @@ fn position(args: &Value) -> Result<Option<usize>, String> {
 }
 
 /// Replaces only supplied metadata; false clears the due date.
-#[cfg(native)]
+#[cfg(desktop)]
 fn metadata(text: &str, args: &Value) -> Result<String, String> {
 	let tags = args
 		.get("tags")
 		.map(|v| {
 			let values = v
 				.as_array()
-				.ok_or(tr!("blocks.board.tags_must_be_an_array"))?;
+				.ok_or_else(|| tr!("blocks.board.tags_must_be_an_array"))?;
 			values
 				.iter()
 				.map(|v| {
 					let tag = v
 						.as_str()
-						.ok_or(tr!("blocks.board.each_tag_must_be_text"))?
+						.ok_or_else(|| tr!("blocks.board.each_tag_must_be_text"))?
 						.trim_start_matches('#');
 					if tag.is_empty()
 						|| !tag
@@ -406,13 +407,13 @@ fn metadata(text: &str, args: &Value) -> Result<String, String> {
 }
 
 /// New-card subtasks as text strings or {text, done} records.
-#[cfg(native)]
+#[cfg(desktop)]
 fn subtasks(args: &Value) -> Result<Option<String>, String> {
 	args
 		.get("subtasks")
 		.map(|v| {
 			v.as_array()
-				.ok_or(tr!("blocks.board.subtasks_must_be_an_array"))?
+				.ok_or_else(|| tr!("blocks.board.subtasks_must_be_an_array"))?
 				.iter()
 				.map(|v| {
 					let text = if let Some(s) = v.as_str() {
@@ -426,7 +427,7 @@ fn subtasks(args: &Value) -> Result<Option<String>, String> {
 					let done = match v.get("done") {
 						Some(v) => v
 							.as_bool()
-							.ok_or(tr!("blocks.board.subtask_done_must_be_boolean"))?,
+							.ok_or_else(|| tr!("blocks.board.subtask_done_must_be_boolean"))?,
 						None => false,
 					};
 					Ok(format!("- [{}] {text}", if done { 'x' } else { ' ' }))
@@ -437,7 +438,7 @@ fn subtasks(args: &Value) -> Result<Option<String>, String> {
 		.transpose()
 }
 
-#[cfg(all(test, native))]
+#[cfg(all(test, desktop))]
 mod tests {
 	use super::*;
 

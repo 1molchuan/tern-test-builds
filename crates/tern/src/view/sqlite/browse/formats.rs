@@ -180,7 +180,7 @@ impl Styles {
 	}
 
 	/// Whether no format is set.
-	pub fn is_empty(&self) -> bool {
+	pub const fn is_empty(&self) -> bool {
 		self.columns.is_empty() && self.rows.is_empty()
 	}
 
@@ -429,7 +429,9 @@ pub fn clear(settings: &mut BrowseSettings, columns: &[usize], cells: &[(usize, 
 }
 
 /// A new format for the filter text `filter` of a column (DB4S
-/// `addCondFormatFromFilter`): the regular text color, the next serial
+/// `addCondFormatFromFilter`).
+///
+/// The regular text color, the next serial
 /// background for the theme, the grid font, aligned `align` (the column's
 /// natural alignment, [`natural_align`], so a formatted number stays
 /// right-aligned beside the unformatted ones).

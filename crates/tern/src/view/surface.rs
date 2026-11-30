@@ -140,6 +140,10 @@ struct Mounted {
 	marked: Option<stencil_ui::ItemsRevision>,
 }
 
+/// The docked tail's key (surface, structure generations) and the nodes its
+/// floor, bare and slot parts were read as.
+type Docked = ((SurfaceId, u64, u64), [Option<NodeId>; 3]);
+
 /// A pane's surface views (see the module docs).
 #[derive(Default)]
 pub struct Views {
@@ -171,7 +175,7 @@ pub struct Views {
 	/// last read, with the surface, its document version and the UI
 	/// document's structure generation they were read at: they move only
 	/// with the DOM.
-	docked:        Option<((SurfaceId, u64, u64), [Option<NodeId>; 3])>,
+	docked:        Option<Docked>,
 	/// The last [`HEARD`] events the views sent the program, oldest first:
 	/// the window's `state` shows the focused pane's (`surface_events`).
 	heard:         VecDeque<Value>,
@@ -300,6 +304,7 @@ impl Cx {
 }
 
 /// The routes of the attached remote hosts' pages ([`Cx::routes`]).
+#[cfg_attr(wasm, expect(clippy::missing_const_for_fn, reason = "native asks the hosts' links"))]
 fn routes(
 	session: &crate::session::Session,
 ) -> Vec<(crate::session::hosts::HostId, stencil_webview::WebAddresses)> {
@@ -308,9 +313,7 @@ fn routes(
 		session
 			.hosts()
 			.iter()
-			.filter_map(|host| {
-				Some((host.id, super::file::served::host_addresses(session, host.id)?))
-			})
+			.filter_map(|host| Some((host.id, super::file::served::host_addresses(session, host.id)?)))
 			.collect()
 	}
 	#[cfg(not(native))]
@@ -1106,16 +1109,15 @@ impl Views {
 							.get(m.key)
 							.filter(|s| s.is_open() && s.listens())
 							.map(|s| s.id().to_owned());
-						asks.push(match sf {
-							Some(sf) => Ask::Annotate {
+						asks.push(if let Some(sf) = sf {
+							Ask::Annotate {
 								target: super::annotate::Target { pane, sf, node },
 								bytes,
 								name,
-							},
-							None => {
-								let shot = lightbox::Shot { bytes, name, href: None, source: None };
-								Ask::Zoom { shots: vec![shot], at: 0 }
-							},
+							}
+						} else {
+							let shot = lightbox::Shot { bytes, name, href: None, source: None };
+							Ask::Zoom { shots: vec![shot], at: 0 }
 						});
 					},
 					// A chat's Markdown image, as its `md` resolved it (`env`).
@@ -1887,7 +1889,7 @@ impl Views {
 	}
 
 	/// Retires a pane's proof when it leaves the visible stage.
-	pub(super) fn clear_fit(&mut self) {
+	pub(super) const fn clear_fit(&mut self) {
 		self.fit_key = None;
 	}
 
@@ -2069,6 +2071,7 @@ pub fn sync_copies(
 }
 
 /// Whether the focused pane's mounted diffs have received their syntax spans.
+#[cfg(native)]
 pub(super) fn highlighted(app: &Tern) -> bool {
 	app.session
 		.focus_id()
@@ -2196,7 +2199,9 @@ pub fn popover_open(app: &Tern) -> bool {
 const LEFT_TAP_MS: f64 = 500.0;
 
 /// The ← taps ←← is made of ([`tray_keys`]), one detector for the main
-/// session and an agent's view: when the ← that may start a pair went down
+/// session and an agent's view.
+///
+/// When the ← that may start a pair went down
 /// (event time, ms), and whether ← is held (a down then is an auto-repeat).
 /// Any two ← in a row that are not auto-repeats, under [`LEFT_TAP_MS`]
 /// apart, make ←←; there is no floor and no lockout, so a missed try works
@@ -2445,7 +2450,9 @@ pub fn escape(app: &mut Tern) -> bool {
 }
 
 /// A key pressed while the focused pane's chat tray has the keyboard
-/// ([`Views::tray_focused`]): the tray took its own keys before this; the
+/// ([`Views::tray_focused`]).
+///
+/// The tray took its own keys before this; the
 /// rest go on as from its composer, which gets the keyboard back first so
 /// native editing and its keybinds read it there
 /// ([`stencil_termview::keydown`], [`super::keys::edits_grid`]). Whether
@@ -2479,7 +2486,9 @@ pub fn tray_key(app: &mut Tern, ev: &mut stencil_ui::Event) -> bool {
 }
 
 /// Whether a web page in the focused pane's chat has the keyboard (a click
-/// into a page omp showed): the keys that reach the window are the page's,
+/// into a page omp showed).
+///
+/// The keys that reach the window are the page's,
 /// not the program's, until Escape hands the keyboard back
 /// ([`leave_web`]).
 pub fn web_focused(app: &Tern) -> bool {
@@ -2506,7 +2515,9 @@ pub fn leave_web(app: &mut Tern) -> bool {
 }
 
 /// Whether a `doc` in the focused pane's surfaces is being edited (a
-/// double click into an omp plan): the keys that reach the window are its
+/// double click into an omp plan).
+///
+/// The keys that reach the window are its
 /// own, not the program's, until Escape ([`leave_doc`]) or a press outside
 /// ends the editing.
 pub fn doc_editing(app: &Tern) -> bool {

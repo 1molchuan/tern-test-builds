@@ -333,7 +333,10 @@ impl Field {
 				.iter()
 				.map(|o| (std::borrow::Cow::Borrowed(o.label.as_str()), o.detail.as_deref()))
 				.collect(),
-			Kind::Bool => vec![(stencil_i18n::tr!("overlays_ask.yes"), None), (stencil_i18n::tr!("overlays_ask.no"), None)],
+			Kind::Bool => vec![
+				(stencil_i18n::tr!("overlays_ask.yes"), None),
+				(stencil_i18n::tr!("overlays_ask.no"), None),
+			],
 			Kind::Text(_) | Kind::Number { .. } | Kind::Integer { .. } => Vec::new(),
 		}
 	}
@@ -402,7 +405,9 @@ impl Field {
 				Some(acp::ElicitationContentValue::Number(n))
 			},
 			Kind::Integer { min, max } => {
-				let n = integer(text).ok_or_else(|| stencil_i18n::tr!("overlays_ask.must_be_a_whole_number", label = label))?;
+				let n = integer(text).ok_or_else(|| {
+					stencil_i18n::tr!("overlays_ask.must_be_a_whole_number", label = label)
+				})?;
 				bounds(label, n, *min, *max)?;
 				Some(acp::ElicitationContentValue::Integer(n))
 			},
@@ -422,12 +427,20 @@ impl Field {
 					if let Some(min) = *min
 						&& count < min
 					{
-						return Err(stencil_i18n::tr!("overlays_ask.pick_at_least_for", min = min, label = label));
+						return Err(stencil_i18n::tr!(
+							"overlays_ask.pick_at_least_for",
+							min = min,
+							label = label
+						));
 					}
 					if let Some(max) = *max
 						&& count > max
 					{
-						return Err(stencil_i18n::tr!("overlays_ask.pick_at_most_for", max = max, label = label));
+						return Err(stencil_i18n::tr!(
+							"overlays_ask.pick_at_most_for",
+							max = max,
+							label = label
+						));
 					}
 					Some(acp::ElicitationContentValue::StringArray(picked))
 				}
@@ -458,7 +471,9 @@ impl Field {
 	fn placeholder(&self) -> String {
 		match &self.kind {
 			_ if self.secret => stencil_i18n::tr!("overlays_ask.type_the_secret").into_owned(),
-			Kind::Number { .. } | Kind::Integer { .. } => stencil_i18n::tr!("overlays_ask.type_a_number").into_owned(),
+			Kind::Number { .. } | Kind::Integer { .. } => {
+				stencil_i18n::tr!("overlays_ask.type_a_number").into_owned()
+			},
 			Kind::Text(rules) => match rules.format {
 				Some(acp::StringFormat::Email) => "name@example.com".to_owned(),
 				Some(acp::StringFormat::Uri) => "https://…".to_owned(),
@@ -499,12 +514,20 @@ fn bounds<T: PartialOrd + std::fmt::Display>(
 	if let Some(min) = min
 		&& n < min
 	{
-		return Err(stencil_i18n::tr!("overlays_ask.must_be_at_least", label = label, min = min.to_string()));
+		return Err(stencil_i18n::tr!(
+			"overlays_ask.must_be_at_least",
+			label = label,
+			min = min.to_string()
+		));
 	}
 	if let Some(max) = max
 		&& n > max
 	{
-		return Err(stencil_i18n::tr!("overlays_ask.must_be_at_most", label = label, max = max.to_string()));
+		return Err(stencil_i18n::tr!(
+			"overlays_ask.must_be_at_most",
+			label = label,
+			max = max.to_string()
+		));
 	}
 	Ok(())
 }
@@ -516,17 +539,29 @@ impl TextRules {
 		if let Some(min) = self.min_length
 			&& chars < min as usize
 		{
-			return Err(stencil_i18n::tr!("overlays_ask.needs_at_least_characters", label = label, min = min));
+			return Err(stencil_i18n::tr!(
+				"overlays_ask.needs_at_least_characters",
+				label = label,
+				min = min
+			));
 		}
 		if let Some(max) = self.max_length
 			&& chars > max as usize
 		{
-			return Err(stencil_i18n::tr!("overlays_ask.takes_at_most_characters", label = label, max = max));
+			return Err(stencil_i18n::tr!(
+				"overlays_ask.takes_at_most_characters",
+				label = label,
+				max = max
+			));
 		}
 		if let Some((re, source)) = &self.pattern
 			&& !re.found(text)
 		{
-			return Err(stencil_i18n::tr!("overlays_ask.must_match", label = label, source = source.as_str()));
+			return Err(stencil_i18n::tr!(
+				"overlays_ask.must_match",
+				label = label,
+				source = source.as_str()
+			));
 		}
 		let fits = match self.format {
 			Some(acp::StringFormat::Email) => email(text),
@@ -537,12 +572,25 @@ impl TextRules {
 		};
 		if !fits {
 			let what = match self.format {
-				Some(acp::StringFormat::Email) => stencil_i18n::tr!("overlays_ask.an_email_address").into_owned(),
-				Some(acp::StringFormat::Uri) => stencil_i18n::tr!("overlays_ask.a_uri_scheme").into_owned(),
-				Some(acp::StringFormat::Date) => stencil_i18n::tr!("overlays_ask.a_date_yyyy_mm_dd").into_owned(),
-				_ => stencil_i18n::tr!("overlays_ask.a_date_and_time_with_an_offset_yyyy_mm_ddthh_mm_ssz").into_owned(),
+				Some(acp::StringFormat::Email) => {
+					stencil_i18n::tr!("overlays_ask.an_email_address").into_owned()
+				},
+				Some(acp::StringFormat::Uri) => {
+					stencil_i18n::tr!("overlays_ask.a_uri_scheme").into_owned()
+				},
+				Some(acp::StringFormat::Date) => {
+					stencil_i18n::tr!("overlays_ask.a_date_yyyy_mm_dd").into_owned()
+				},
+				_ => {
+					stencil_i18n::tr!("overlays_ask.a_date_and_time_with_an_offset_yyyy_mm_ddthh_mm_ssz")
+						.into_owned()
+				},
 			};
-			return Err(stencil_i18n::tr!("overlays_ask.must_be", label = label, what = what.as_str()));
+			return Err(stencil_i18n::tr!(
+				"overlays_ask.must_be",
+				label = label,
+				what = what.as_str()
+			));
 		}
 		Ok(())
 	}
@@ -640,10 +688,9 @@ impl Ask {
 			fields.insert(at, note);
 		}
 		let message = if message.trim().is_empty() {
-			schema
-				.title
-				.clone()
-				.unwrap_or_else(|| stencil_i18n::tr!("overlays_ask.the_agent_has_a_question").into_owned())
+			schema.title.clone().unwrap_or_else(|| {
+				stencil_i18n::tr!("overlays_ask.the_agent_has_a_question").into_owned()
+			})
 		} else {
 			message
 		};
@@ -674,7 +721,9 @@ impl Ask {
 		let message = request
 			.title
 			.filter(|t| !t.trim().is_empty())
-			.unwrap_or_else(|| stencil_i18n::tr!("overlays_ask.the_agent_has_a_question").into_owned());
+			.unwrap_or_else(|| {
+				stencil_i18n::tr!("overlays_ask.the_agent_has_a_question").into_owned()
+			});
 		Self { id, reply: Reply::Cursor, message, fields, at: 0, submitted: false }
 	}
 
@@ -897,7 +946,13 @@ impl Overlay for Ask {
 					hint:    "escape",
 					primary: false,
 				},
-				Button { act: "submit", label: &stencil_i18n::tr!("overlays_ask.submit"), keys: &["enter"], hint: &hint, primary: true },
+				Button {
+					act:     "submit",
+					label:   &stencil_i18n::tr!("overlays_ask.submit"),
+					keys:    &["enter"],
+					hint:    &hint,
+					primary: true,
+				},
 			])))
 			.into()
 	}

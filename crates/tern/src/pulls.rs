@@ -1,5 +1,7 @@
 //! The pull request of the branch each visible chat works on, for the chip
-//! in its composer bar (`stencil_surface::Tags::pull`): what omp's own
+//! in its composer bar (`stencil_surface::Tags::pull`).
+//!
+//! It is what omp's own
 //! terminal status line shows as its `pr` segment, found as omp finds it
 //! (`gh pr view --json number,url,title,baseRefName` in the chat's
 //! directory, in the user's own environment, [`stencil_login::env`]); and

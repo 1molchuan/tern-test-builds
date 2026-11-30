@@ -175,8 +175,8 @@ fn borders() -> Scene {
 	scene
 }
 
-/// stencil-effects' registered perimeter gradient (border_perimeter,
-/// perimeter_lengths, paint_stops) filling large rounded rects, overdrawn.
+/// stencil-effects' registered perimeter gradient (`border_perimeter`,
+/// `perimeter_lengths`, `paint_stops`) filling large rounded rects, overdrawn.
 fn perimeter_paint() -> Scene {
 	let mut scene = Scene::new();
 	for pass in 0..3u32 {
@@ -223,7 +223,7 @@ fn text() -> Scene {
 	scene
 }
 
-/// Layers composited through rounded clips, ShapeSet shapes and gradient
+/// Layers composited through rounded clips, `ShapeSet` shapes and gradient
 /// masks, under a parent rounded clip.
 fn layers() -> Scene {
 	let mut scene = Scene::new();

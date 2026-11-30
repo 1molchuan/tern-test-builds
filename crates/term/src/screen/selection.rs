@@ -244,7 +244,7 @@ impl Screen {
 	}
 
 	/// Releases a plain click's unused anchor; a drag keeps its selected text.
-	pub fn finish_selection(&mut self) {
+	pub const fn finish_selection(&mut self) {
 		if matches!(self.selection, SelectionState::Pressed(_)) {
 			self.selection = SelectionState::None;
 		}

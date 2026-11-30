@@ -38,13 +38,30 @@ pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(Cow<'static, str>, String
 		Subject::Raster { info, density } => {
 			let dims = if density > 1.0 {
 				let pt = |v: u32| (v as f32 / density).round() as u32;
-				stencil_i18n::tr!("media_image.dense_dimensions", width = info.width, height = info.height, points_w = pt(info.width), points_h = pt(info.height))
+				stencil_i18n::tr!(
+					"media_image.dense_dimensions",
+					width = info.width,
+					height = info.height,
+					points_w = pt(info.width),
+					points_h = pt(info.height)
+				)
 			} else {
-				stencil_i18n::tr!("media_image.pixel_dimensions", width = info.width, height = info.height)
+				stencil_i18n::tr!(
+					"media_image.pixel_dimensions",
+					width = info.width,
+					height = info.height
+				)
 			};
 			rows.push((stencil_i18n::tr!("media_image.dimensions_label"), dims));
 			rows.push((stencil_i18n::tr!("media_common.format"), info.format.label().to_owned()));
-			rows.push((stencil_i18n::tr!("media_image.color"), stencil_i18n::tr!("media_image.depth_color", depth = info.depth, color = color_label(info.color.label()))));
+			rows.push((
+				stencil_i18n::tr!("media_image.color"),
+				stencil_i18n::tr!(
+					"media_image.depth_color",
+					depth = info.depth,
+					color = color_label(info.color.label())
+				),
+			));
 			rows.push((stencil_i18n::tr!("media_common.file_size"), human_size(bytes)));
 			if let Some(dpi) = info.density {
 				let value = if density > 1.0 {
@@ -58,7 +75,10 @@ pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(Cow<'static, str>, String
 				};
 				rows.push((stencil_i18n::tr!("media_image.density"), value));
 			} else if density > 1.0 {
-				rows.push((stencil_i18n::tr!("media_image.density"), stencil_i18n::tr!("media_image.named_density", density = density.to_string())));
+				rows.push((
+					stencil_i18n::tr!("media_image.density"),
+					stencil_i18n::tr!("media_image.named_density", density = density.to_string()),
+				));
 			}
 			if info.frames > 1 {
 				let plays = match info.plays {
@@ -79,20 +99,39 @@ pub fn rows(subject: &Subject<'_>, bytes: u64) -> Vec<(Cow<'static, str>, String
 			}
 			match &info.icc {
 				Some(name) if !name.is_empty() => {
-					rows.push((stencil_i18n::tr!("media_image.profile"), stencil_i18n::tr!("media_image.profile_not_applied", name = name)));
+					rows.push((
+						stencil_i18n::tr!("media_image.profile"),
+						stencil_i18n::tr!("media_image.profile_not_applied", name = name),
+					));
 				},
-				Some(_) => rows.push((stencil_i18n::tr!("media_image.profile"), stencil_i18n::tr!("media_image.embedded_profile").into_owned())),
+				Some(_) => rows.push((
+					stencil_i18n::tr!("media_image.profile"),
+					stencil_i18n::tr!("media_image.embedded_profile").into_owned(),
+				)),
 				None => {},
 			}
 			if info.orientation != Orientation::Normal {
-				rows.push((stencil_i18n::tr!("media_image.orientation"), stencil_i18n::tr!("media_image.orientation_applied", orientation = orientation_label(info.orientation))));
+				rows.push((
+					stencil_i18n::tr!("media_image.orientation"),
+					stencil_i18n::tr!(
+						"media_image.orientation_applied",
+						orientation = orientation_label(info.orientation)
+					),
+				));
 			}
 			for (label, value) in &info.exif {
 				rows.push((exif_label(label), value.clone()));
 			}
 		},
 		Subject::Vector { size } => {
-			rows.push((stencil_i18n::tr!("media_common.size"), stencil_i18n::tr!("media_image.point_dimensions", width = fmt_len(size.w), height = fmt_len(size.h))));
+			rows.push((
+				stencil_i18n::tr!("media_common.size"),
+				stencil_i18n::tr!(
+					"media_image.point_dimensions",
+					width = fmt_len(size.w),
+					height = fmt_len(size.h)
+				),
+			));
 			rows.push((stencil_i18n::tr!("media_common.format"), String::from("SVG")));
 			rows.push((stencil_i18n::tr!("media_common.file_size"), human_size(bytes)));
 		},

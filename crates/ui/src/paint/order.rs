@@ -1503,6 +1503,10 @@ impl Plan {
 		{
 			self.indexed = unlinked.iter().map(|range| range.len()).sum();
 		}
+		#[expect(
+			clippy::iter_with_drain,
+			reason = "the drained buffer is put back afterwards to keep its capacity"
+		)]
 		for at in unlinked.drain(..).flatten() {
 			let id = index(d.locations.len());
 			d.ids[at] = id;
@@ -1947,7 +1951,7 @@ impl Plan {
 		doc.contains(node)
 			&& self.recs.get(node).is_some_and(|rec| {
 				!rec.sig.look.none()
-					&& !(rec.sig.has_box && doc.node(node).tag() == Some(crate::Tag::Svg))
+					&& (!rec.sig.has_box || doc.node(node).tag() != Some(crate::Tag::Svg))
 			})
 	}
 
@@ -3184,6 +3188,10 @@ mod tests {
 	/// patch walks nothing and the items keep their name. Shown again, what
 	/// joined meanwhile is ordered.
 	#[test]
+	#[expect(
+		clippy::literal_string_with_formatting_args,
+		reason = "CSS braces, not format arguments"
+	)]
 	fn changes_out_of_the_walks_reach_walk_nothing() {
 		let mut doc = Document::new();
 		let _ = doc.add_sheet(
@@ -3246,6 +3254,10 @@ mod tests {
 	/// changed since the last walk and with layout pending too, but counts
 	/// as shifted only the boxes that moved; an empty plan is built.
 	#[test]
+	#[expect(
+		clippy::literal_string_with_formatting_args,
+		reason = "CSS braces, not format arguments"
+	)]
 	fn refresh_orders_like_a_build_and_shifts_only_moved_boxes() {
 		/// Asserts `plan` paints like an order built afresh for `doc`.
 		fn fresh(doc: &Document, plan: &Plan, what: &str) {
@@ -3337,6 +3349,10 @@ mod tests {
 	/// the order equals a fresh one and only boxes that moved count as
 	/// shifted.
 	#[test]
+	#[expect(
+		clippy::literal_string_with_formatting_args,
+		reason = "CSS braces, not format arguments"
+	)]
 	fn patches_past_their_limits_leave_unmoved_boxes_unshifted() {
 		/// Adds `count` boxes to `pool` and patches `plan`, then removes them
 		/// and patches again; `kept` are the nodes that stay.

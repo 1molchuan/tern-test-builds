@@ -896,7 +896,9 @@ fn text_fit(input: &mut Parser<'_>) -> PResult<Value> {
 			_ => values::FitTarget::Consistent,
 		};
 	let limit = match input.try_parse(Parser::expect_percentage) {
-		Ok(fraction) if fraction < 0.0 => return invalid(stencil_i18n::tr!("error.text_fit_takes_no_negative_limit")),
+		Ok(fraction) if fraction < 0.0 => {
+			return invalid(stencil_i18n::tr!("error.text_fit_takes_no_negative_limit"));
+		},
 		Ok(fraction) => Some(fraction),
 		Err(_) => None,
 	};
@@ -1226,8 +1228,12 @@ fn rim_width(input: &mut Parser<'_>) -> PResult<Value> {
 	}
 	let l = values::length(input, false)?;
 	match l {
-		Length::Percent(_) => invalid(stencil_i18n::tr!("error.stencil_rim_width_cannot_be_a_percentage")),
-		Length::Px(px) if px < 0.0 => invalid(stencil_i18n::tr!("error.stencil_rim_width_cannot_be_negative")),
+		Length::Percent(_) => {
+			invalid(stencil_i18n::tr!("error.stencil_rim_width_cannot_be_a_percentage"))
+		},
+		Length::Px(px) if px < 0.0 => {
+			invalid(stencil_i18n::tr!("error.stencil_rim_width_cannot_be_negative"))
+		},
 		l => Ok(Value::Length(l)),
 	}
 }
@@ -1518,7 +1524,10 @@ pub fn longhand(property: Property, input: &mut Parser<'_>) -> PResult<Value> {
 			if (0..=255).contains(&strength) {
 				Ok(Value::Integer(strength))
 			} else {
-				values::invalid(stencil_i18n::tr!("error.thickening_strength_is_outside_0_255", strength = strength.to_string()))
+				values::invalid(stencil_i18n::tr!(
+					"error.thickening_strength_is_outside_0_255",
+					strength = strength.to_string()
+				))
 			}
 		},
 		P::TabSize => {

@@ -362,7 +362,7 @@ impl Ime {
 	}
 }
 
-/// Called only by StencilActivity.nativeEdit. EnvUnowned catches Rust
+/// Called only by `StencilActivity.nativeEdit`. `EnvUnowned` catches Rust
 /// panics before they could unwind through the JVM.
 extern "system" fn native_edit<'local>(
 	mut env: EnvUnowned<'local>,
