@@ -19,6 +19,10 @@
 //! host's row in the host switcher (⌃⌘H) has a Disconnect button the same
 //! way, and ⇧⌘⌫ on the selected one disconnects ([`host_buttons`]).
 //!
+//! The Panes scope (⌃⌥⌘K, Find pane in all sessions…) lists every
+//! session's panes under their session's name, sessions in switcher order;
+//! ↵ switches to the pane's session and focuses it.
+//!
 //! The Commands scope (⇧⌘P, VS Code's Show All Commands) lists only what
 //! runs something: commands, the focused SQLite, notebook or board block's
 //! actions and, in a git repository, the open diff's and git commands. A query
@@ -106,6 +110,8 @@ pub enum Scope {
 	Commands,
 	/// Sessions, with a row creating one named after the query.
 	Sessions,
+	/// Every session's panes, under their session's name.
+	Panes,
 	/// Hosts, with a row adding one.
 	Hosts,
 	/// Files under the focused pane's directory, recent ones first.
@@ -128,6 +134,7 @@ impl Scope {
 		Self::Branches,
 		Self::Commits,
 		Self::Sessions,
+		Self::Panes,
 		Self::Hosts,
 	];
 
@@ -137,6 +144,7 @@ impl Scope {
 			Self::All => "All",
 			Self::Commands => "Commands",
 			Self::Sessions => "Sessions",
+			Self::Panes => "Panes",
 			Self::Hosts => "Hosts",
 			Self::Files => "Files",
 			Self::Search => "Search",
@@ -151,6 +159,7 @@ impl Scope {
 			Self::All => stencil_i18n::tr!("core.palette.all"),
 			Self::Commands => stencil_i18n::tr!("core.palette.commands"),
 			Self::Sessions => stencil_i18n::tr!("core.palette.sessions"),
+			Self::Panes => stencil_i18n::tr!("core.palette_group.panes"),
 			Self::Hosts => stencil_i18n::tr!("core.palette.hosts"),
 			Self::Files => stencil_i18n::tr!("core.palette.files"),
 			Self::Search => stencil_i18n::tr!("core.palette.search"),
@@ -165,6 +174,7 @@ impl Scope {
 			Self::All => stencil_i18n::tr!("core.palette.run_a_command_or_go_to_a_pane"),
 			Self::Commands => stencil_i18n::tr!("core.palette.run_a_command"),
 			Self::Sessions => stencil_i18n::tr!("core.palette.find_or_create_a_session"),
+			Self::Panes => stencil_i18n::tr!("core.palette.find_a_pane_in_any_session"),
 			Self::Hosts => stencil_i18n::tr!("core.palette.find_a_host"),
 			Self::Files => stencil_i18n::tr!("core.palette.open_a_file_path_line_for_commands"),
 			Self::Search => stencil_i18n::tr!("core.palette.search_in_project_for_commands"),
@@ -382,6 +392,16 @@ const fn git_group_key(group: super::git::palette::Group) -> &'static str {
 	}
 }
 
+/// The heading row `action` lists under in `scope`: a search hit's file path
+/// and the Panes scope's session names as they are, the rest localized.
+fn shown_group(scope: Scope, action: Action, group: Cow<'static, str>) -> String {
+	if matches!(action, Action::Hit(_)) || scope == Scope::Panes {
+		group.into_owned()
+	} else {
+		display_group(&group).into_owned()
+	}
+}
+
 /// Localizes the heading without changing the group's sort and pin identity.
 fn display_group(group: &str) -> Cow<'_, str> {
 	use super::git::palette::Group;
@@ -465,11 +485,7 @@ impl PaletteSource<Tern> for Source {
 				choose_action(app, action, how);
 			})
 			.after(after);
-			row.group = if matches!(action, Action::Hit(_)) {
-				item.group.into_owned()
-			} else {
-				display_group(&item.group).into_owned()
-			};
+			row.group = shown_group(app.palette.scope, action, item.group);
 			row.icon = Some(item.icon.any());
 			row.detail = item.sub;
 			row.keys = item.keys.into_iter().map(Cow::into_owned).collect();
@@ -717,26 +733,26 @@ fn take_scope(app: &mut Tern, scope: Scope) {
 	set_hint(app, scope);
 }
 
-/// Fills the footer's hint for `scope`: in Sessions, the chord that opens
-/// the switcher from anywhere (the keymap's, so a rebinding shows); hidden
-/// elsewhere or while no key runs it.
+/// Fills the footer's hint for `scope`: in Sessions and Panes, the chord
+/// that opens the scope from anywhere (the keymap's, so a rebinding shows);
+/// hidden elsewhere or while no key runs it.
 fn set_hint(app: &mut Tern, scope: Scope) {
 	if scope == Scope::Search {
 		search_status(app);
 		return;
 	}
 	let hint = app.palette.hint;
-	let keys = if scope == Scope::Sessions {
-		Command::SwitchSession.keys()
-	} else {
-		Vec::new()
+	let (keys, words) = match scope {
+		Scope::Sessions => (Command::SwitchSession.keys(), Cow::Borrowed("switch sessions anywhere")),
+		Scope::Panes => (Command::FindPane.keys(), stencil_i18n::tr!("core.palette.find_panes_anywhere")),
+		_ => (Vec::new(), Cow::Borrowed("")),
 	};
 	let ui = &mut app.ui;
 	ui.clear_children(hint);
 	ui.set_attr(hint, "hidden", keys.is_empty());
 	if !keys.is_empty() {
 		ui!(ui, hint => <Kbds keys={&keys}/>);
-		ui.append_text(hint, "switch sessions anywhere");
+		ui.append_text(hint, &words);
 	}
 }
 
@@ -1013,12 +1029,13 @@ fn host_items(app: &Tern) -> Vec<Item> {
 
 /// Every candidate of the scope: the current session's panes, sessions,
 /// git rows and commands (All), what runs something (Commands), sessions
-/// (Sessions), hosts (Hosts) or a repository's branches or commits
-/// (Branches, Commits).
+/// (Sessions), every session's panes (Panes), hosts (Hosts) or a
+/// repository's branches or commits (Branches, Commits).
 fn items(app: &Tern, query: &str) -> Vec<Item> {
 	let s = &app.session;
 	match app.palette.scope {
 		Scope::Sessions => return space_items(app, query, true),
+		Scope::Panes => return every_pane_item(app),
 		Scope::Hosts => return host_items(app),
 		Scope::Files => return file_items(app, query),
 		Scope::Search => return search_items(app),
@@ -1053,10 +1070,37 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			});
 		}
 	}
-	// Each tab's panes in reading order, a PiP right after its owner; the
-	// tab's chord shows on its focused pane, the one it lands on.
-	let numbered = s.numbered_tabs();
-	for i in s.space_tabs(s.space) {
+	pane_items(app, s.space, &s.numbered_tabs(), &Cow::Borrowed("Panes"), &mut out);
+	out.extend(space_items(app, query, false));
+	// The tabs closed lately, newest first: ↵ brings one back where it was.
+	for closed in s.closed_tabs() {
+		out.push(Item {
+			action: Action::Reopen(closed.id),
+			group:  "Recently closed".into(),
+			icon:   Icon::Rewind,
+			label:  closed.title.clone(),
+			sub:    display_path(&closed.cwd),
+			keys:   Vec::new(),
+			danger: false,
+		});
+	}
+	out.extend(command_items(app, query));
+	out
+}
+
+/// Session `space`'s panes, each tab's in reading order with a PiP right
+/// after its owner, listed under `group`; the tab's chord (its place in
+/// `numbered`, [`crate::session::Session::numbered_tabs`]) shows on its
+/// focused pane, the one it lands on.
+fn pane_items(
+	app: &Tern,
+	space: u64,
+	numbered: &[usize],
+	group: &Cow<'static, str>,
+	out: &mut Vec<Item>,
+) {
+	let s = &app.session;
+	for i in s.space_tabs(space) {
 		let tab = &s.tabs[i];
 		let nth = numbered.iter().position(|&n| n == i);
 		for id in tab.blocks() {
@@ -1081,7 +1125,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			};
 			out.push(Item {
 				action: Action::Pane(id),
-				group: "Panes".into(),
+				group: group.clone(),
 				// The row mounts the pane's tile over it.
 				icon: Icon::Terminal,
 				label,
@@ -1096,20 +1140,23 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			});
 		}
 	}
-	out.extend(space_items(app, query, false));
-	// The tabs closed lately, newest first: ↵ brings one back where it was.
-	for closed in s.closed_tabs() {
-		out.push(Item {
-			action: Action::Reopen(closed.id),
-			group:  "Recently closed".into(),
-			icon:   Icon::Rewind,
-			label:  closed.title.clone(),
-			sub:    display_path(&closed.cwd),
-			keys:   Vec::new(),
-			danger: false,
-		});
+}
+
+/// The Panes scope's rows: every session's panes under the session's name
+/// (with its host's for a remote one), sessions in switcher order.
+fn every_pane_item(app: &Tern) -> Vec<Item> {
+	let s = &app.session;
+	let mut spaces: Vec<&crate::session::Space> = s.spaces.iter().collect();
+	spaces.sort_by_key(|space| s.switcher_rank(space.id));
+	let numbered = s.numbered_tabs();
+	let mut out = Vec::new();
+	for space in spaces {
+		let group = match s.remote_host_of(space.id) {
+			Some(host) => format!("{} · {}", space.name, host.name),
+			None => space.name.clone(),
+		};
+		pane_items(app, space.id, &numbered, &Cow::Owned(group), &mut out);
 	}
-	out.extend(command_items(app, query));
 	out
 }
 
@@ -1539,13 +1586,17 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 		.collect();
 	// Recent files and the rows standing for the query itself lead; the
 	// rest go best group first, these breaking ties (and ordering them
-	// without a query).
+	// without a query). The Panes scope's groups are session names, which
+	// keep the switcher's order instead.
+	let named = app.palette.scope != Scope::Panes;
 	let pinned = |g: &str| match g {
+		_ if !named => 2,
 		"Recent" => 0,
 		"Open" => 1,
 		_ => 2,
 	};
 	let group_rank = |g: &str| match g {
+		_ if !named => 4,
 		"Panes" => 0,
 		"Sessions" => 1,
 		"Create" => 2,
@@ -1554,6 +1605,7 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 	};
 	// The git groups lead the commands without a query.
 	let group_order = |g: &str| match g {
+		_ if !named => 4,
 		"Diff" => 0,
 		"Git" => 1,
 		"Branches" => 2,
@@ -1575,12 +1627,22 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 			.find(|(x, _)| x == g)
 			.map_or_default(|(_, s)| *s)
 	};
+	// Groups tied on all of that keep their rows together, in listing
+	// order (the Panes scope's sessions).
+	let mut first: Vec<(Cow<'static, str>, usize)> = Vec::new();
+	for (item, _, _, i) in &hits {
+		if !first.iter().any(|(g, _)| *g == item.group) {
+			first.push((item.group.clone(), *i));
+		}
+	}
+	let first_of = |g: &str| first.iter().find(|(x, _)| x == g).map_or(usize::MAX, |(_, i)| *i);
 	hits.sort_by(|a, b| {
 		pinned(&a.0.group)
 			.cmp(&pinned(&b.0.group))
 			.then(best_of(&b.0.group).total_cmp(&best_of(&a.0.group)))
 			.then(group_rank(&a.0.group).cmp(&group_rank(&b.0.group)))
 			.then(group_order(&a.0.group).cmp(&group_order(&b.0.group)))
+			.then(first_of(&a.0.group).cmp(&first_of(&b.0.group)))
 			.then(b.2.total_cmp(&a.2))
 			.then(a.3.cmp(&b.3))
 	});
@@ -1645,11 +1707,7 @@ pub fn find(app: &mut Tern, scope: Scope, query: &str) -> Vec<Found> {
 		.into_iter()
 		.map(|(item, marks, ..)| Found {
 			action: item.action,
-			group: if matches!(item.action, Action::Hit(_)) {
-				item.group.into_owned()
-			} else {
-				display_group(&item.group).into_owned()
-			},
+			group: shown_group(scope, item.action, item.group),
 			icon: item.icon,
 			label: item.label,
 			sub: item.sub,
@@ -2481,6 +2539,48 @@ mod tests {
 		let (pane, theme) = order(&mut app, "Retheme the docs");
 		assert!(pane.is_some_and(|p| p > theme), "inside a word: {pane:?} {theme}");
 		assert_eq!(order(&mut app, "theme picker"), (Some(0), 1));
+	}
+
+	/// The Panes scope lists every session's panes under their session's
+	/// name, where All lists the current session's alone; choosing another
+	/// session's pane switches to that session and focuses it.
+	#[test]
+	fn the_panes_scope_finds_panes_in_every_session() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let home = app.session.space;
+		let here = app.session.focus_id().expect("a pane");
+		app.session.pane_mut(here).expect("the pane").title = "cargo watch".to_owned();
+		let away = app.session.new_space(Some("deploys".to_owned()));
+		let there = app.session.focus_id().expect("the new session's pane");
+		app.session.pane_mut(there).expect("the pane").title = "cargo publish".to_owned();
+		app.session.switch_space(home);
+		let home_name = app.session.current_space().name.clone();
+		super::open(&mut app);
+
+		let panes = |app: &mut Tern, scope| {
+			let mut rows: Vec<(Action, String)> = super::find(app, scope, "cargo")
+				.into_iter()
+				.filter(|f| matches!(f.action, Action::Pane(_)))
+				.map(|f| (f.action, f.group))
+				.collect();
+			rows.sort_by_key(|(action, _)| *action == Action::Pane(there));
+			rows
+		};
+		assert_eq!(panes(&mut app, Scope::All), [(Action::Pane(here), "Panes".to_owned())]);
+		let rows = panes(&mut app, Scope::Panes);
+		assert_eq!(rows, [
+			(Action::Pane(here), home_name),
+			(Action::Pane(there), "deploys".to_owned())
+		]);
+
+		let found = super::find(&mut app, Scope::Panes, "publish");
+		let pick = found
+			.iter()
+			.find(|f| f.action == Action::Pane(there))
+			.expect("the other session's pane");
+		super::run_found(&mut app, pick, "publish");
+		assert_eq!(app.session.space, away, "switched to the pane's session");
+		assert_eq!(app.session.focus_id(), Some(there), "focused the pane");
 	}
 
 	/// ⌫ in the empty query of the palette ⇧⌘P opened stays in Commands:

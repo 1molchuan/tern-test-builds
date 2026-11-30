@@ -244,6 +244,16 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.switch_session"),
 		icon: Icon::Layers,
 	}],
+	/// Open the palette's Panes scope: every session's panes, ↵ switching
+	/// to the pane's session.
+	FindPane => [{
+		id: "find_pane",
+		label: "Find pane in all sessions…",
+		localized: stencil_i18n::tr!("core.commands.find_pane"),
+		icon: Icon::Search,
+		keywords: &["search panes", "go to pane", "tabs", "every session"],
+		localized_keywords: "core.command_keywords.find_pane",
+	}],
 	/// Create a session with a random name and switch to it.
 	NewSession => [{
 		id: "new_session",
@@ -2499,6 +2509,10 @@ impl Command {
 			},
 			Self::SwitchSession => {
 				palette::toggle_scope(app, palette::Scope::Sessions);
+				return;
+			},
+			Self::FindPane => {
+				palette::toggle_scope(app, palette::Scope::Panes);
 				return;
 			},
 			Self::NewSession => {

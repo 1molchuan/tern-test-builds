@@ -593,6 +593,8 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("cmd>cmd", Action::Run(Command::Carly)),
 	("apple:ctrl+cmd+k", Action::Run(Command::SwitchSession)),
 	("pc:ctrl+shift+space", Action::Run(Command::SwitchSession)),
+	("apple:ctrl+alt+cmd+k", Action::Run(Command::FindPane)),
+	("pc:ctrl+alt+shift+space", Action::Run(Command::FindPane)),
 	("pc:ctrl+shift+h", Action::Run(Command::OpenScrollback)),
 	("apple:ctrl+cmd+h", Action::Run(Command::SwitchHost)),
 	("pc:ctrl+shift+j", Action::Run(Command::SwitchHost)),

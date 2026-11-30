@@ -1103,7 +1103,9 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 	// again, they close it or switch its scope (`palette::toggle_scope`).
 	if palette::is_open(app)
 		&& let Some(Resolved::Run(
-			action @ (Action::Palette | Action::Run(Command::SwitchSession | Command::ShowCommands)),
+			action @ (Action::Palette | Action::Run(
+				Command::SwitchSession | Command::FindPane | Command::ShowCommands,
+			)),
 		)) = resolve(app, &press)
 	{
 		pressed(app, action);
