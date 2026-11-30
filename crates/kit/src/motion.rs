@@ -28,12 +28,15 @@ use stencil_ui::{
 	gfx::Rect,
 };
 
+pub mod droplet;
 pub mod fling;
 mod follow;
 mod glide;
 pub mod layout;
 mod leave;
+pub mod plane;
 mod replace;
+pub mod ring;
 mod run;
 mod shape;
 

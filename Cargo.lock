@@ -7412,7 +7412,6 @@ dependencies = [
 name = "stencil-app"
 version = "0.1.0"
 dependencies = [
- "bytemuck",
  "jiff",
  "mimalloc",
  "serde",
@@ -8114,6 +8113,7 @@ dependencies = [
 name = "stencil-kit"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "png",
  "serde",
  "serde_json",
