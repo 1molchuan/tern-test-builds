@@ -2180,13 +2180,15 @@ fn show_tip<A: 'static>(ui: &mut Ui<A>, t: &Tray, x: f32) {
 	for (k, &seg) in t.segs.iter().enumerate() {
 		ui.toggle_class(seg, "hov", k == i);
 	}
-	let (Some(&seg), box_) = (t.segs.get(i), ui.rect_now(d.cards)) else {
+	let Some(&seg) = t.segs.get(i) else {
 		return;
 	};
-	let s = ui.rect_now(seg);
+	// Its flush lays the label out with the text set above: the last layout's
+	// width is the previous card's, and a longer name would run off the tray.
+	let zoom = ui.zoom_of(d.tip);
+	let (box_, s) = (ui.rect_now(d.cards), ui.rect_now(seg));
 	let w = ui.box_size(d.tip).w;
 	let left = (s.center().x - box_.x - w / 2.0).clamp(6.0, (box_.w - w - 6.0).max(6.0));
-	let zoom = ui.zoom_of(d.tip);
 	ui.style(d.tip)
 		.var("--sf-tray-tip-x", Length::Px(zoom.local(left)));
 }

@@ -1238,6 +1238,35 @@ fn the_cards_share_the_row_beside_the_main_bar() {
 	assert!((per * card - row.w).abs() < 1.0, "{per} cards share the row: {card} of {}", row.w);
 }
 
+#[test]
+fn the_scrubbers_label_stays_on_the_tray_for_a_name_longer_than_the_last() {
+	let long =
+		"Watch chain13.sh (Stages 39-43) stage transitions and completion of every queued job";
+	let mut p = dock(
+		Pane::new(),
+		Some(json!({"id": "tray", "k": "col", "p": {"role": "omp.tray"}, "c": [
+			card("a", "running"), timed("b", long, 1_000.0),
+		]})),
+	);
+	room(&mut p, 400.0);
+	let ui = &mut p.app.ui;
+	let segs = ui.query_all(".sf-tray-segs > i").expect("selector");
+	let cards = ui.query_all(".sf-tray-cards").expect("selector")[0];
+	let tip = ui.query_all(".sf-tray-tip").expect("selector")[0];
+	let (short, at) = (ui.rect(segs[0]).center(), ui.rect(segs[1]).center());
+	// The short name first: the label's last layout is narrow when the long one
+	// comes.
+	p.move_to(short);
+	p.move_to(at);
+	let ui = &mut p.app.ui;
+	let (box_, label) = (ui.rect(cards), ui.rect(tip));
+	assert!(ui.has_class(tip, "on"), "hovering names the card");
+	assert!(
+		label.x >= box_.x && label.x + label.w <= box_.x + box_.w,
+		"the label {label:?} inside the tray {box_:?}"
+	);
+}
+
 /// Presses `key` with Shift at the focused element and syncs; returns what
 /// it sent.
 fn shifted(p: &mut Pane, key: Key) -> Vec<Value> {
