@@ -124,6 +124,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
+- On Android, Tern no longer skips frames and stutters while the GPU or the display runs behind, as on a Pixel that lowers its refresh rate
 - Tapping Latest in a scrolled-back chat takes you to the newest message without opening the keyboard
 - All agents (in ⋯, on the agent's title and on a held composer) opens omp's agent hub again with the latest omp (with an older omp it lists every agent of the session), and Kill agent works again
 - On Android, Open in Default App opens a file in the app Android picks instead of saying "not supported on this platform"

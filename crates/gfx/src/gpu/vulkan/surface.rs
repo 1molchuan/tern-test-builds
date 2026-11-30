@@ -30,7 +30,17 @@ use crate::gpu::{Acquired, Error, Pacing, SurfaceCaps, SurfaceConfig, SurfaceTar
 /// How long an acquire waits for an image at most: about a refresh, so a
 /// window whose images the compositor holds back drops a frame instead of
 /// stalling the thread every window draws on.
-const ACQUIRE_TIMEOUT_NS: u64 = 16_000_000;
+///
+/// Android's buffer queue paces its one window by that wait: a dequeue
+/// waits for the compositor to release an image, a refresh or more while
+/// the GPU runs behind and far longer while an adaptive panel idles below
+/// 60 Hz. A refresh's timeout there would drop those frames and, three in a
+/// row, replace a swapchain that is only busy: it waits up to a second.
+const ACQUIRE_TIMEOUT_NS: u64 = if cfg!(target_os = "android") {
+	1_000_000_000
+} else {
+	16_000_000
+};
 
 /// Acquires in a row that time out before the swapchain is replaced: a
 /// compositor that never releases its images (NVIDIA under KWin's explicit
