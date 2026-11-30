@@ -30,6 +30,11 @@ impl History {
 		Self { path: Some(path), items }
 	}
 
+	/// The prompts, oldest first.
+	pub fn items(&self) -> &[String] {
+		&self.items
+	}
+
 	/// Remembers a sent prompt, trimmed; a blank one or a repeat of the last
 	/// is skipped. The file gets it after what other chats wrote since.
 	pub fn push(&mut self, text: &str) {

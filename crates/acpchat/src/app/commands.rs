@@ -333,7 +333,8 @@ impl App {
 		}
 	}
 
-	/// Shift+Tab: the next session mode, else the mode option's next value.
+	/// Shift+Tab (Alt+M): the next session mode, else the mode option's next
+	/// value.
 	pub(super) fn cycle_mode(&mut self) {
 		if let Some(modes) = self
 			.session
@@ -341,36 +342,45 @@ impl App {
 			.as_ref()
 			.filter(|m| m.available_modes.len() > 1)
 		{
-			let current = self.transcript.session.mode.as_deref();
-			let at = modes
-				.available_modes
-				.iter()
-				.position(|m| Some(&*m.id.0) == current);
-			let next = at.map_or_default(|i| (i + 1) % modes.available_modes.len());
-			let id = modes.available_modes[next].id.clone();
+			let id = next_mode(modes, self.transcript.session.mode.as_deref());
 			return self.set_mode(id);
 		}
 		self.cycle_option(&acp::SessionConfigOptionCategory::Mode);
 	}
 
-	/// The thought level chip: its option's next value.
+	/// The thought level chip (Alt+T): its option's next value.
 	pub(super) fn cycle_effort(&mut self) {
 		self.cycle_option(&acp::SessionConfigOptionCategory::ThoughtLevel);
 	}
 
 	/// Steps the select option of `category` to its next value.
 	fn cycle_option(&mut self, category: &acp::SessionConfigOptionCategory) {
-		let next =
-			select_of(&self.transcript.session.config, category).and_then(|(option, select)| {
-				let values = choices(select);
-				let at = values
-					.iter()
-					.position(|v| v.value == select.current_value)?;
-				let next = values.get((at + 1) % values.len())?;
-				Some((option.id.clone(), next.value.clone()))
-			});
-		if let Some((id, value)) = next {
+		if let Some((id, value)) = next_value(&self.transcript.session.config, category) {
 			self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
 		}
 	}
+}
+
+/// The mode after `current` among `modes` (non-empty), wrapping; the first
+/// when `current` isn't one of them.
+pub(super) fn next_mode(modes: &acp::SessionModeState, current: Option<&str>) -> acp::SessionModeId {
+	let list = &modes.available_modes;
+	let at = list.iter().position(|m| Some(&*m.id.0) == current);
+	let next = at.map_or_default(|i| (i + 1) % list.len());
+	list[next].id.clone()
+}
+
+/// The select option of `category` in `config` and its value after the
+/// current one, wrapping; `None` without one.
+pub(super) fn next_value(
+	config: &[acp::SessionConfigOption],
+	category: &acp::SessionConfigOptionCategory,
+) -> Option<(acp::SessionConfigId, acp::SessionConfigValueId)> {
+	let (option, select) = select_of(config, category)?;
+	let values = choices(select);
+	let at = values
+		.iter()
+		.position(|v| v.value == select.current_value)?;
+	let next = values.get((at + 1) % values.len())?;
+	Some((option.id.clone(), next.value.clone()))
 }

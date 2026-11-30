@@ -11,9 +11,9 @@ use stencil_acp::{
 use super::{
 	agent::{client_caps, thinking, thinking_meta},
 	answers::advertised_name,
-	commands::{log_name, log_text},
+	commands::{log_name, log_text, next_mode, next_value},
 	events::{owner, turn_is_ours},
-	input::plan_outcome,
+	input::{Escape, Shortcut, escape, plan_outcome, shortcut},
 	prompts::{Gate, Lane, decoded_len, limit_images, run_status, settled_of, taken},
 	render::legacy_current,
 	requests::{Cancel, Scope, Sheet, withdrawn_error},
@@ -22,6 +22,96 @@ use super::{
 	*,
 };
 use crate::transcript::End;
+
+/// `name` with modifiers (`"ctrl+r"`, `"shift+tab"`, a typed `"?"`).
+fn chord(chord: &str) -> tern_sdk::Key {
+	let mut key = tern_sdk::Key::default();
+	let mut name = chord;
+	while let Some((modifier, rest)) = name.split_once('+').filter(|(_, rest)| !rest.is_empty()) {
+		match modifier {
+			"ctrl" => key.ctrl = true,
+			"alt" => key.alt = true,
+			"shift" => key.shift = true,
+			_ => break,
+		}
+		name = rest;
+	}
+	key.name = name.to_owned();
+	if !(key.ctrl || key.alt) && name.chars().count() == 1 {
+		key.text = Some(name.to_owned());
+	}
+	key
+}
+
+#[test]
+fn claude_code_keys_reach_their_shortcuts() {
+	for (keys, expected) in [
+		("escape", Shortcut::Escape),
+		("shift+tab", Shortcut::CycleMode),
+		("alt+m", Shortcut::CycleMode),
+		("alt+up", Shortcut::Unqueue),
+		("ctrl+r", Shortcut::SearchHistory),
+		("alt+p", Shortcut::PickModel),
+		("alt+t", Shortcut::CycleThinking),
+		("ctrl+o", Shortcut::ExpandAll),
+		("ctrl+t", Shortcut::Todos),
+	] {
+		for empty in [true, false] {
+			assert_eq!(shortcut(&chord(keys), empty), Some(expected), "{keys}");
+		}
+	}
+	// On an empty draft only: elsewhere Ctrl+D deletes and `?` types.
+	assert_eq!(shortcut(&chord("ctrl+d"), true), Some(Shortcut::Quit));
+	assert_eq!(shortcut(&chord("ctrl+d"), false), None);
+	assert_eq!(shortcut(&chord("?"), true), Some(Shortcut::Help));
+	assert_eq!(shortcut(&chord("?"), false), None);
+	// The composer's own keys pass.
+	for keys in ["enter", "ctrl+j", "ctrl+_", "tab", "up", "a", "/", "@", "!", "#"] {
+		assert_eq!(shortcut(&chord(keys), true), None, "{keys}");
+	}
+}
+
+#[test]
+fn esc_stops_a_turn_and_clears_a_draft_only_on_a_second_press() {
+	assert_eq!(escape(true, true, true), Escape::Stop);
+	assert_eq!(escape(true, false, false), Escape::Stop);
+	assert_eq!(escape(false, true, false), Escape::Arm);
+	assert_eq!(escape(false, true, true), Escape::Clear);
+	assert_eq!(escape(false, false, true), Escape::Abandon);
+}
+
+#[test]
+fn shift_tab_cycles_claudes_modes_through_plan_and_wraps() {
+	let modes: acp::SessionModeState = serde_json::from_value(json!({
+		"currentModeId": "default",
+		"availableModes": [
+			{"id": "default", "name": "Default"},
+			{"id": "acceptEdits", "name": "Accept Edits"},
+			{"id": "plan", "name": "Plan Mode"},
+			{"id": "bypassPermissions", "name": "Bypass Permissions"},
+		],
+	}))
+	.expect("modes");
+	let next = |current| next_mode(&modes, current).0.to_string();
+	assert_eq!(next(Some("acceptEdits")), "plan");
+	assert_eq!(next(Some("bypassPermissions")), "default");
+	assert_eq!(next(None), "default");
+}
+
+#[test]
+fn alt_t_steps_the_thought_level_and_leaves_other_options() {
+	let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+		{"id": "model", "name": "Model", "category": "model", "type": "select",
+			"currentValue": "opus", "options": [{"value": "sonnet", "name": "Sonnet"}, {"value": "opus", "name": "Opus"}]},
+		{"id": "effort", "name": "Thinking", "category": "thought_level", "type": "select",
+			"currentValue": "high", "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]},
+	]))
+	.expect("config");
+	let (id, value) =
+		next_value(&config, &acp::SessionConfigOptionCategory::ThoughtLevel).expect("a level");
+	assert_eq!((&*id.0, &*value.0), ("effort", "low"));
+	assert_eq!(next_value(&config, &acp::SessionConfigOptionCategory::Mode), None);
+}
 
 #[test]
 fn spawns_on_the_open_or_opening_session_are_root_others_nest() {

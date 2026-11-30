@@ -363,6 +363,8 @@ struct Draft {
 	files:      Files,
 	/// The OSC 5522 paste state machine.
 	paste:      Paste,
+	/// When an Esc armed the draft's clearing (a second Esc clears it).
+	escaped:    Option<Instant>,
 }
 
 /// What the view keeps between renders.
@@ -501,6 +503,7 @@ impl App {
 				completion: Completion::default(),
 				files:      Files::default(),
 				paste:      Paste::new(),
+				escaped:    None,
 			},
 			screen: Screen { main: Main::new(), logo, dirty: true },
 			leave: Leave::default(),

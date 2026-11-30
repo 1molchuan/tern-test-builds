@@ -22,6 +22,7 @@
 //! | ⌘↑/⌘↓ | the text's start or end; already there, the previous or next prompt |
 //! | ⌘A | select all |
 //! | ⌘C, ⌘X or ⌃X | copy, cut the selection |
+//! | ⌃V | paste, for a program that reads pastes itself ([`reads_pastes`]) |
 //! | ⌘Z or ⌃Z | undo |
 //! | ←/→/↑/↓ … , ⌫, ⌦, typing, pasting | collapse, delete or replace the selection |
 //!
@@ -45,10 +46,11 @@
 //! `clear` action) and ⌘C/Ctrl+C copies it ([`stencil_surface::View::edit`]).
 //!
 //! Alt and the Windows/Super key chords stay the program's and the app's.
-//! Ctrl+V in another machine's pane whose program reads pastes itself
-//! (mode 5522: omp) pastes this machine's clipboard with or without a
-//! selection ([`reads_elsewhere`]): the program's own paste key would read
-//! that machine's.
+//! Ctrl+V (⌃V on Apple keyboards, Claude Code's image paste key) in a pane
+//! whose program reads pastes itself (mode 5522: omp, Tern's agent chats)
+//! pastes the clipboard with or without a selection, as a paste event with
+//! its images and files ([`reads_pastes`]): such a program reads no
+//! clipboard of its own (Tern's agent chats), or another machine's.
 //!
 //! Without a selection only the selecting keys, the drawn-line moves and
 //! the moves to the text's start or end are Tern's; the rest stay the
@@ -203,34 +205,44 @@ fn press_command(keyboard: Keyboard, press: &KeyPress) -> Option<EditCommand> {
 	command(keyboard, press.latin_key(), press.mods)
 }
 
+/// Whether `press` is ⌃V on an Apple keyboard: the paste key of a program
+/// that reads pastes itself ([`reads_pastes`]); PCs have Ctrl+V in
+/// [`pc_command`].
+fn apple_paste(keyboard: Keyboard, press: &KeyPress) -> bool {
+	let m = press.mods;
+	!keyboard.is_pc()
+		&& matches!(press.latin_key(), Key::Char('v' | 'V'))
+		&& m.secondary
+		&& !(m.primary || m.alt || m.shift)
+}
+
 /// Whether the focused composer takes `press` from the program now.
 pub fn takes(app: &Tern, press: &KeyPress) -> bool {
-	press_command(app.session.settings.keyboard(), press).is_some_and(|c| applies(app, c))
+	let keyboard = app.session.settings.keyboard();
+	press_command(keyboard, press).is_some_and(|c| applies(app, c))
+		|| (apple_paste(keyboard, press) && reads_pastes(app))
 }
 
 /// Whether text-editing command `command` applies to the focused composer
 /// now: a paste, as typing does, only over a selection (or for a program
-/// on another machine that reads pastes, [`reads_elsewhere`]).
+/// that reads pastes, [`reads_pastes`]).
 pub fn applies(app: &Tern, command: EditCommand) -> bool {
 	match command {
-		EditCommand::Paste => accepts(app, EditOp::Insert("")) || reads_elsewhere(app),
+		EditCommand::Paste => accepts(app, EditOp::Insert("")) || reads_pastes(app),
 		command => accepts(app, EditOp::Command(command)),
 	}
 }
 
-/// Whether the focused grid's pane runs on another machine and its program
-/// reads pastes itself (mode 5522, as omp does): its own paste key (a PC's
-/// Ctrl+V) would read that machine's clipboard, not this one's, so the
-/// window pastes instead (as a paste event, image and files too).
-fn reads_elsewhere(app: &Tern) -> bool {
-	use crate::session::hosts;
+/// Whether the focused grid's program reads pastes itself (mode 5522, as
+/// omp and Tern's agent chats do): its paste key (Ctrl+V, ⌃V) pastes from
+/// the window, as a paste event with images and files. Such a program
+/// reads no clipboard of its own, or another machine's.
+fn reads_pastes(app: &Tern) -> bool {
 	focused_grid(app).is_some_and(|id| {
-		!hosts::on_this_machine(hosts::host_of(id))
-			&& app
-				.session
-				.pane(id)
-				.and_then(|p| p.term.as_ref())
-				.is_some_and(|t| t.screen().paste_events())
+		app.session
+			.pane(id)
+			.and_then(|p| p.term.as_ref())
+			.is_some_and(|t| t.screen().paste_events())
 	})
 }
 
@@ -251,7 +263,11 @@ pub fn accepts(app: &Tern, op: EditOp<'_>) -> bool {
 /// Runs `press` in the focused composer; false when it is not the
 /// composer's.
 pub fn key(app: &mut Tern, press: &KeyPress) -> bool {
-	press_command(app.session.settings.keyboard(), press).is_some_and(|c| run(app, c))
+	let keyboard = app.session.settings.keyboard();
+	match press_command(keyboard, press) {
+		Some(command) => run(app, command),
+		None => apple_paste(keyboard, press) && reads_pastes(app) && run(app, EditCommand::Paste),
+	}
 }
 
 /// Runs text-editing command `command` in the focused composer (a key or
@@ -577,6 +593,20 @@ mod tests {
 		assert_eq!(apple(Key::Char('X'), ctrl_shift), None, "⌃⇧X is the program's");
 		// ⇧⌘A opens an agent block.
 		assert_eq!(apple(Key::Char('A'), mods(true, false, true)), None);
+	}
+
+	#[test]
+	fn only_a_bare_ctrl_v_on_apple_keyboards_is_the_paste_key() {
+		let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
+		let at = |keyboard, key, m| apple_paste(keyboard, &KeyPress::new(key, m));
+		assert!(at(Keyboard::Apple, Key::Char('v'), ctrl));
+		// ⌘V is the Edit menu's paste; ⌃⇧V, ⌃⌥V and a bare V are the program's.
+		assert!(!at(Keyboard::Apple, Key::Char('v'), mods(false, false, true)));
+		assert!(!at(Keyboard::Apple, Key::Char('V'), Modifiers { shift: true, ..ctrl }));
+		assert!(!at(Keyboard::Apple, Key::Char('v'), Modifiers { alt: true, ..ctrl }));
+		assert!(!at(Keyboard::Apple, Key::Char('v'), Modifiers::default()));
+		// PCs paste on Ctrl+V through the text-field keys (`pc_command`).
+		assert!(!at(Keyboard::Windows, Key::Char('v'), ctrl));
 	}
 
 	#[test]

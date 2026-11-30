@@ -375,6 +375,9 @@ pub struct Transcript {
 	agents:        Vec<Agent>,
 	/// The user's fold toggles, by tool node key.
 	folds:         HashMap<String, bool>,
+	/// Every foldable node shows open unless the user folded it since
+	/// (Ctrl+O).
+	expanded:      bool,
 	/// The session's cost when the live turn started.
 	cost_at_start: Option<f64>,
 	/// The live turn is agent-initiated ([`Transcript::agent_turn`]).
@@ -435,6 +438,7 @@ impl Transcript {
 		self.unplaced.clear();
 		self.agents.clear();
 		self.folds.clear();
+		self.expanded = false;
 		self.agent_live = false;
 		self.codex_error = None;
 		self.codex_closed = false;
@@ -1013,9 +1017,43 @@ impl Transcript {
 		}
 	}
 
-	/// The user's fold of the tool node `key`, if they toggled it.
+	/// The user's fold of the tool node `key`, if they toggled it, else
+	/// open while every node is expanded ([`Transcript::expand_all`]).
 	pub fn fold(&self, key: &str) -> Option<bool> {
-		self.folds.get(key).copied()
+		self
+			.folds
+			.get(key)
+			.copied()
+			.or_else(|| self.expanded.then_some(false))
+	}
+
+	/// Ctrl+O: opens every foldable node (tool output, subagents, plans,
+	/// summaries), or puts each back as it opens by default; the user's
+	/// own folds are forgotten either way. Whether they are now expanded.
+	pub fn expand_all(&mut self) -> bool {
+		self.expanded = !self.expanded;
+		self.folds.clear();
+		for item in &mut self.items {
+			item.rev += 1;
+		}
+		self.expanded
+	}
+
+	/// Ctrl+T: folds or unfolds the newest turn's to-do list; `false`
+	/// without one.
+	pub fn toggle_todos(&mut self) -> bool {
+		let Some(id) = self.items.iter().rev().find_map(|item| match &item.entry {
+			Entry::Turn(turn) if turn.blocks.iter().any(|b| matches!(b, Block::Plan(_))) => {
+				Some(item.id)
+			},
+			_ => None,
+		}) else {
+			return false;
+		};
+		let key = format!("plan-{id}");
+		let collapsed = self.fold(&key).unwrap_or(false);
+		self.toggle(&key, !collapsed);
+		true
 	}
 
 	/// The text of the newest turn that has any (`/copy`).

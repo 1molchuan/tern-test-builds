@@ -117,6 +117,7 @@ versions (`src/changelog.rs`).
 - A toast from a pane you can't see (another tab, a thumbnail, the phone's watch card) no longer pops up over the pane on screen, and one that arrived while its tab was hidden no longer shows when you come back
 - omp's per-request stats (time, Δ, in/out/cache, ttft, tok/s) show under each reply again without hovering, in their earlier mono line, and fold with the tool calls they follow instead of leaving blank gaps
 - The context line above omp's composer shows its percentage and size again without hovering, and in the Spine chat style it sits on the composer instead of behind the transcript
+- Claude Code's shortcuts work in Tern's agent chats: Ctrl+V pastes images, Ctrl+R searches past prompts, Esc twice clears the draft, Alt+P picks the model, Alt+T changes thinking, Ctrl+O shows every tool's output, Ctrl+T folds the to-do list, Ctrl+J adds a line and `?` lists the shortcuts
 
 #### iOS & Android
 

@@ -194,8 +194,9 @@ impl Composer {
 			self.splice(self.cursor, self.cursor, &s);
 			return KeyResult::Handled;
 		}
-		if name == "enter" {
-			if shift || alt {
+		// Ctrl+J is a line feed, as in Claude Code's prompt.
+		if name == "enter" || key.is("ctrl+j") {
+			if shift || alt || name == "j" {
 				self.insert("\n");
 				return KeyResult::Handled;
 			}
@@ -204,6 +205,11 @@ impl Composer {
 				return KeyResult::Handled;
 			}
 			return KeyResult::Submit;
+		}
+		// Ctrl+_ undoes too, as readline and Claude Code have it.
+		if key.is("ctrl+_") {
+			self.undo();
+			return KeyResult::Handled;
 		}
 		if (ctrl || meta) && name == "z" {
 			if shift {
@@ -301,6 +307,11 @@ impl Composer {
 			},
 		}
 		KeyResult::Handled
+	}
+
+	/// The prompts sent before, oldest first.
+	pub fn history(&self) -> &[String] {
+		self.history.items()
 	}
 
 	/// Adds a pasted image.
@@ -527,6 +538,20 @@ mod tests {
 		assert_eq!(c.text, "");
 		c.redo();
 		assert_eq!(c.text, "abc");
+	}
+
+	#[test]
+	fn ctrl_j_breaks_the_line_and_ctrl_underscore_undoes_as_in_claude_code() {
+		let ctrl = |name: &str| Key { ctrl: true, ..Key::named(name) };
+		let mut c = Composer::new(History::default());
+		typed(&mut c, "one");
+		assert_eq!(c.key(&ctrl("j")), KeyResult::Handled, "Ctrl+J doesn't send");
+		typed(&mut c, "two");
+		assert_eq!(c.text, "one\ntwo");
+		assert_eq!(c.key(&ctrl("enter")), KeyResult::Submit);
+		c.set("", None);
+		c.key(&ctrl("_"));
+		assert_eq!(c.text, "one\ntwo", "a cleared draft comes back");
 	}
 
 	#[test]

@@ -101,6 +101,8 @@ pub enum Effect {
 	ExportLog,
 	/// Put this text on the clipboard.
 	Copy(String),
+	/// Put this text in the composer in place of the draft.
+	Draft(String),
 }
 
 /// Which stored sessions the sessions picker lists.

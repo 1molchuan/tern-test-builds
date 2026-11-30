@@ -1,6 +1,7 @@
 //! Picker sheets over ACP data (← Hermes `models.tsx` / `sessions.tsx`):
 //! a select config option's values (models, thought levels), the session
-//! modes, every config option (`/config`), stored sessions, and agents.
+//! modes, every config option (`/config`), stored sessions, agents and the
+//! prompts sent before (Ctrl+R).
 //! Typing searches; ↑/↓ move; Enter picks; Esc closes. A scoped sessions
 //! picker flips between the chat's folder and every folder on Tab.
 
@@ -44,6 +45,8 @@ enum Pick {
 	},
 	/// Leaves for another agent.
 	Agent(Target),
+	/// Puts a prompt sent before in the composer.
+	Prompt(String),
 	/// The row that's already current: closes.
 	Nothing,
 }
@@ -411,6 +414,36 @@ impl Picker {
 		picker
 	}
 
+	/// The prompts sent before (`history`, oldest first), newest first and
+	/// each once; picking one puts it in the composer.
+	pub fn prompts(history: &[String]) -> Self {
+		let mut picker = Self::new(
+			"prompts",
+			stencil_i18n::tr!("overlays_picker.title_prompts").into_owned(),
+			"history",
+			"overlays_picker.noun_prompts",
+		);
+		picker.verb = "overlays_picker.verb_edit";
+		let mut seen = stencil_hash::HashSet::default();
+		picker.rows = history
+			.iter()
+			.rev()
+			.filter(|text| seen.insert(text.as_str()))
+			.enumerate()
+			.map(|(i, text)| Row {
+				id:     i.to_string(),
+				label:  text.split_whitespace().collect::<Vec<_>>().join(" "),
+				detail: None,
+				group:  None,
+				facts:  Map::new(),
+				title:  None,
+				pick:   Pick::Prompt(text.clone()),
+			})
+			.collect();
+		picker.selected = picker.rows.first().map(|r| r.id.clone());
+		picker
+	}
+
 	/// The action bar: the primary verb, Delete, the scope flip and Close.
 	fn actions(&self) -> Vec<Value> {
 		let mut actions =
@@ -516,6 +549,7 @@ impl Picker {
 			Pick::Session { id, .. } if self.current.as_deref() == Some(&*id.0) => Step::Close,
 			Pick::Session { id, cwd, add_dirs } => Step::Finish(Effect::Load { id, cwd, add_dirs }),
 			Pick::Agent(target) => Step::Finish(Effect::Switch(target)),
+			Pick::Prompt(text) => Step::Finish(Effect::Draft(text)),
 			Pick::Nothing => Step::Close,
 		}
 	}
@@ -904,6 +938,30 @@ mod tests {
 			.collect();
 		picker.feed(Feed::Sessions { list, next: None });
 		picker
+	}
+
+	/// What `picker` gives the composer for `key`.
+	fn drafted(picker: &mut Picker, key: &str) -> Option<String> {
+		match picker.key_press(&Key::named(key)) {
+			Step::Finish(Effect::Draft(text)) => Some(text),
+			_ => None,
+		}
+	}
+
+	#[test]
+	fn ctrl_r_lists_each_prompt_once_newest_first_and_drafts_it_whole() {
+		let history = ["fix the test", "two\nlines", "fix the test", "explain"].map(String::from);
+		let mut picker = Picker::prompts(&history);
+		let labels: Vec<_> = picker.rows.iter().map(|r| r.label.as_str()).collect();
+		assert_eq!(labels, ["explain", "fix the test", "two lines"]);
+		assert_eq!(drafted(&mut picker, "enter").as_deref(), Some("explain"));
+		// Typing searches; the pick keeps the prompt's own newlines.
+		let mut picker = Picker::prompts(&history);
+		for c in ["l", "i", "n", "e", "s"] {
+			picker.key_press(&Key { text: Some(c.into()), ..Key::named(c) });
+		}
+		assert_eq!(drafted(&mut picker, "enter").as_deref(), Some("two\nlines"));
+		assert!(Picker::prompts(&[]).rows.is_empty());
 	}
 
 	#[test]

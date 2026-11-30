@@ -33,8 +33,90 @@ use crate::{
 	view::{self, dock},
 };
 
-/// How long a first Ctrl+C on an empty draft arms the exit.
+/// How long a first Ctrl+C on an empty draft arms the exit, and a first Esc
+/// on a draft its clearing.
 const EXIT_ARM: Duration = Duration::from_millis(1500);
+
+/// The chat's own keys, after Claude Code's prompt, that an open overlay
+/// or completion list did not take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shortcut {
+	/// Esc: stops the turn, else clears the draft on a second press
+	/// ([`escape`]).
+	Escape,
+	/// Shift+Tab or Alt+M: the next mode (`session/set_mode`, or the mode
+	/// option's `session/set_config_option`).
+	CycleMode,
+	/// Alt+↑: the last queued prompt back into the composer.
+	Unqueue,
+	/// Ctrl+D on an empty draft: quits.
+	Quit,
+	/// Ctrl+R: searches the prompts sent before.
+	SearchHistory,
+	/// Alt+P: the model picker.
+	PickModel,
+	/// Alt+T: the thought level's next value
+	/// (`session/set_config_option`).
+	CycleThinking,
+	/// Ctrl+O: every tool's output open, or back as it was.
+	ExpandAll,
+	/// Ctrl+T: folds or unfolds the to-do list.
+	Todos,
+	/// `?` on an empty draft: the shortcuts and commands.
+	Help,
+}
+
+/// The shortcut `key` is; `empty`: the draft holds no text.
+pub(super) fn shortcut(key: &Key, empty: bool) -> Option<Shortcut> {
+	const KEYS: &[(&str, Shortcut)] = &[
+		("escape", Shortcut::Escape),
+		("shift+tab", Shortcut::CycleMode),
+		("alt+m", Shortcut::CycleMode),
+		("alt+up", Shortcut::Unqueue),
+		("ctrl+r", Shortcut::SearchHistory),
+		("alt+p", Shortcut::PickModel),
+		("alt+t", Shortcut::CycleThinking),
+		("ctrl+o", Shortcut::ExpandAll),
+		("ctrl+t", Shortcut::Todos),
+	];
+	if let Some(&(_, shortcut)) = KEYS.iter().find(|(chord, _)| key.is(chord)) {
+		return Some(shortcut);
+	}
+	if !empty {
+		return None;
+	}
+	if key.is("ctrl+d") {
+		Some(Shortcut::Quit)
+	} else if key.typed() == Some("?") {
+		Some(Shortcut::Help)
+	} else {
+		None
+	}
+}
+
+/// What an Esc does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Escape {
+	/// Stops the running turn (`session/cancel`).
+	Stop,
+	/// Arms the draft's clearing: a second Esc clears it.
+	Arm,
+	/// Clears the draft (a second Esc soon after the first).
+	Clear,
+	/// Gives up on a slow session open or sign-in.
+	Abandon,
+}
+
+/// What an Esc does: stops a running `turn`, else on a `draft` clears it
+/// when `armed` by an Esc just before, or arms it.
+pub(super) const fn escape(turn: bool, draft: bool, armed: bool) -> Escape {
+	match (turn, draft, armed) {
+		(true, ..) => Escape::Stop,
+		(false, true, true) => Escape::Clear,
+		(false, true, false) => Escape::Arm,
+		(false, false, _) => Escape::Abandon,
+	}
+}
 
 /// The outcome a plan sheet's answer ([`cursor::PlanOutcome::to_result`],
 /// `{outcome: {outcome, reason?}}`) carries, for the plan's card.
@@ -102,33 +184,60 @@ impl App {
 		{
 			return;
 		}
-		if key.is("escape") {
-			if self.prompts.turn.is_some() {
-				self.cancel_turn(ui);
-			} else {
-				// A slow session open or sign-in the user gave up on.
-				self.abandon(|p| {
-					matches!(
-						p,
-						Pending::New | Pending::Load(_) | Pending::Resume(_) | Pending::Authenticate
-					)
-				});
-			}
-			return;
-		}
-		if key.is("shift+tab") {
-			return self.cycle_mode();
-		}
-		if key.is("alt+up") {
-			return self.unqueue();
-		}
-		if key.is("ctrl+d") && self.draft.composer.text.is_empty() {
-			self.leave.exit = Some(Exit::Quit(0));
-			return;
+		// Only an Esc right after an Esc clears the draft.
+		let armed = self.draft.escaped.take().is_some_and(|at| at.elapsed() < EXIT_ARM);
+		if let Some(shortcut) = shortcut(key, self.draft.composer.text.is_empty()) {
+			return self.shortcut(ui, shortcut, armed);
 		}
 		if self.draft.composer.key(key) == KeyResult::Submit {
 			let text = self.draft.composer.take();
 			self.submit(ui, &text);
+		}
+	}
+
+	/// Runs a chat shortcut; `armed`: an Esc came just before.
+	fn shortcut(&mut self, ui: &mut Ui, shortcut: Shortcut, armed: bool) {
+		match shortcut {
+			Shortcut::Escape => {
+				let draft = !self.draft.composer.text.is_empty();
+				match escape(self.prompts.turn.is_some(), draft, armed) {
+					Escape::Stop => self.cancel_turn(ui),
+					Escape::Arm => {
+						self.draft.escaped = Some(Instant::now());
+						self.transcript.notice(
+							Tone::Info,
+							stencil_i18n::tr!("app_input.press_esc_again_to_clear").into_owned(),
+						);
+					},
+					// One undo step: Ctrl+Z brings it back.
+					Escape::Clear => self.draft.composer.set("", None),
+					// A slow session open or sign-in the user gave up on.
+					Escape::Abandon => self.abandon(|p| {
+						matches!(
+							p,
+							Pending::New | Pending::Load(_) | Pending::Resume(_) | Pending::Authenticate
+						)
+					}),
+				}
+			},
+			Shortcut::CycleMode => self.cycle_mode(),
+			Shortcut::Unqueue => self.unqueue(),
+			Shortcut::Quit => self.leave.exit = Some(Exit::Quit(0)),
+			Shortcut::SearchHistory => {
+				let picker = picker::Picker::prompts(self.draft.composer.history());
+				self.overlays.open(picker);
+			},
+			Shortcut::PickModel => self.open_model(),
+			Shortcut::CycleThinking => self.cycle_effort(),
+			Shortcut::ExpandAll => {
+				self.transcript.expand_all();
+			},
+			Shortcut::Todos => {
+				self.transcript.toggle_todos();
+			},
+			Shortcut::Help => {
+				self.local(ui, "help", "");
+			},
 		}
 	}
 
@@ -359,6 +468,7 @@ impl App {
 				}
 			},
 			Effect::ExportLog => self.export_log(),
+			Effect::Draft(text) => self.draft.composer.set(text, None),
 			Effect::Copy(text) => {
 				ui.raw(&osc::copy(&text));
 				self.transcript.notice(Tone::Success, stencil_i18n::tr!("app_input.copied").into_owned());

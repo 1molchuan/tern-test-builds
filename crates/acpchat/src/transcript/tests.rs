@@ -850,6 +850,58 @@ fn compaction_updates_patch_one_block_and_turn_end_cancels_a_running_one() {
 	assert!(failed.props().get("collapsible").is_none());
 }
 
+#[test]
+fn ctrl_o_opens_every_fold_until_pressed_again_and_ctrl_t_folds_the_to_do_list() {
+	let mut t = Transcript::new();
+	assert!(!t.toggle_todos(), "no to-do list yet");
+	t.submit("go", 0, 1_000);
+	let compaction = |fields: Value| {
+		let mut u = json!({"sessionUpdate": "compaction_update", "compactionId": "c1"});
+		if let (Some(u), Value::Object(fields)) = (u.as_object_mut(), fields) {
+			u.extend(fields);
+		}
+		u
+	};
+	apply(&mut t, compaction(json!({"status": "in_progress"})), 1_100);
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "compaction_summary_chunk", "compactionId": "c1", "content": {"type": "text", "text": "Keep the v1 API."}}),
+		1_150,
+	);
+	apply(
+		&mut t,
+		compaction(
+			json!({"status": "completed", "summary": [{"type": "text", "text": "Keep the v1 API."}]}),
+		),
+		1_200,
+	);
+	apply(
+		&mut t,
+		json!({"sessionUpdate": "plan", "entries": [{"content": "v1", "priority": "low", "status": "pending"}]}),
+		1_300,
+	);
+	let collapsed = |t: &Transcript| {
+		let nodes = render(t);
+		at(&nodes, "main.e1.c1/compaction").expect("the compaction").props()["collapsed"].clone()
+	};
+	assert_eq!(collapsed(&t), json!(true), "a done summary folds by default");
+	let rev = t.items()[1].rev;
+	assert!(t.expand_all());
+	assert!(t.items()[1].rev > rev, "every entry draws again");
+	assert_eq!(collapsed(&t), json!(false));
+	t.toggle("c1/compaction", true);
+	assert_eq!(collapsed(&t), json!(true), "the user's fold wins");
+	assert!(!t.expand_all());
+	assert_eq!(t.fold("c1/compaction"), None, "back to the defaults");
+	assert_eq!(collapsed(&t), json!(true));
+
+	let todos = format!("plan-{}", t.items()[1].id);
+	assert!(t.toggle_todos());
+	assert_eq!(t.fold(&todos), Some(true));
+	assert!(t.toggle_todos());
+	assert_eq!(t.fold(&todos), Some(false));
+}
+
 /// A running compaction without a summary is a bare divider (no fold, no
 /// body); its streamed summary shows open under it; done, it folds.
 #[test]
