@@ -504,6 +504,8 @@ line_height_hint = "Dodawana do każdego wiersza terminala i kodu: pełne piksel
 cell_width_hint = "Dodawana do każdej kolumny terminala i kodu: pełne piksele (1, -1) lub procent (-7%). Litery zachowują swój rozmiar."
 line_height_invalid = "{typed} nie jest pełnymi pikselami ani procentem; wiersze zachowują swoją wysokość. Spróbuj 2, -1 lub 20%."
 cell_width_invalid = "{typed} nie jest pełnymi pikselami ani procentem; kolumny zachowują swoją szerokość. Spróbuj 1, -1 lub -7%."
+markdown_colors = "Kolory Markdown"
+theme_draws_headings_inline_code_and_bullets = "Theme rysuje nagłówki, kod w tekście i punktory list w kolorach Markdown Twojego motywu. Plain rysuje je kolorem tekstu. Automatic podąża za stylem czatu: Plain w Reader i Spine, Theme w Console."
 
 [prefs.agents]
 unnamed_agent = "agent"

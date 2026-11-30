@@ -504,6 +504,8 @@ line_height_hint = "Nilai ini ditambahkan ke tinggi tiap baris terminal dan kode
 cell_width_hint = "Nilai ini ditambahkan ke lebar tiap kolom terminal dan kode. Masukkan bilangan bulat dalam px (1, -1) atau persentase (-7%). Ukuran huruf tetap sama."
 line_height_invalid = "{typed} bukan bilangan bulat dalam px atau persentase. Tinggi baris tidak berubah. Coba 2, -1, atau 20%."
 cell_width_invalid = "{typed} bukan bilangan bulat dalam px atau persentase. Lebar kolom tidak berubah. Coba 1, -1, atau -7%."
+markdown_colors = "Warna Markdown"
+theme_draws_headings_inline_code_and_bullets = "Tema menampilkan judul, kode sebaris, dan butir daftar dengan warna Markdown dari tema Anda. Polos menampilkannya dengan warna teks. Otomatis mengikuti gaya obrolan: Polos di Pembaca dan Linimasa, Tema di Konsol."
 
 [prefs.agents]
 unnamed_agent = "agen"

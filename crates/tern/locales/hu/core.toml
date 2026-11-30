@@ -253,6 +253,9 @@ move_tab_down = "Lap mozgatása lefelé"
 stop_recording = "Felvétel leállítása"
 finish_profiling = "Profilozás befejezése"
 new_fullscreen_block = "Új teljes képernyős blokk"
+surface_md_colors_auto = "Markdown-színek: automatikus"
+surface_md_colors_plain = "Markdown-színek: egyszerű"
+surface_md_colors_theme = "Markdown-színek: téma"
 
 [core.command_keywords]
 new_carly_block = "csevegés|üzenetek|asszisztens"
@@ -939,3 +942,7 @@ this_computer = "ez a számítógép"
 this_mac_label = "Ez a Mac"
 this_pc_label = "Ez a PC"
 this_computer_label = "Ez a számítógép"
+
+[core.settings_markdown_colors]
+plain = "Egyszerű"
+theme = "Téma"

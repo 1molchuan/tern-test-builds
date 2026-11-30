@@ -504,6 +504,8 @@ line_height_hint = "Valore da aggiungere all’altezza di ogni riga del terminal
 cell_width_hint = "Valore da aggiungere alla larghezza di ogni colonna del terminale e del codice: un numero intero di pixel (1, -1) o una percentuale (-7%). La dimensione dei caratteri non cambia."
 line_height_invalid = "{typed} non è un numero intero di pixel né una percentuale. L’altezza delle righe non cambia. Provare 2, -1 o 20%."
 cell_width_invalid = "{typed} non è un numero intero di pixel né una percentuale. La larghezza delle colonne non cambia. Provare 1, -1 o -7%."
+markdown_colors = "Colori Markdown"
+theme_draws_headings_inline_code_and_bullets = "Con Tema, titoli, codice inline ed elenchi puntati usano i colori Markdown del tema. Con Semplici usano il colore del testo. Automatico segue lo stile della chat: Semplici in Lettura e Cronologia, Tema in Console."
 
 [prefs.agents]
 unnamed_agent = "l’agente"

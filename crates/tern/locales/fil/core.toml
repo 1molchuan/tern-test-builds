@@ -255,6 +255,9 @@ move_tab_down = "Ilipat pababa ang tab"
 stop_recording = "Ihinto ang pag-record"
 finish_profiling = "Tapusin ang profiling"
 new_fullscreen_block = "Bagong fullscreen block"
+surface_md_colors_auto = "Mga kulay ng Markdown: Awtomatiko"
+surface_md_colors_plain = "Mga kulay ng Markdown: Plain"
+surface_md_colors_theme = "Mga kulay ng Markdown: Theme"
 
 [core.command_keywords]
 new_carly_block = "chat|mga mensahe|assistant"
@@ -941,3 +944,7 @@ this_computer = "computer na ito"
 this_mac_label = "Mac na ito"
 this_pc_label = "PC na ito"
 this_computer_label = "Computer na ito"
+
+[core.settings_markdown_colors]
+plain = "Plain"
+theme = "Theme"

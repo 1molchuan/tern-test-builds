@@ -255,6 +255,9 @@ move_tab_down = "Переместить вкладку вниз"
 stop_recording = "Остановить запись"
 finish_profiling = "Завершить профилирование"
 new_fullscreen_block = "Новый полноэкранный блок"
+surface_md_colors_auto = "Цвета Markdown: автоматически"
+surface_md_colors_plain = "Цвета Markdown: обычные"
+surface_md_colors_theme = "Цвета Markdown: из темы"
 
 [core.command_keywords]
 new_carly_block = "чат|сообщения|помощник"
@@ -941,3 +944,7 @@ this_computer = "этом компьютере"
 this_mac_label = "Этот Mac"
 this_pc_label = "Этот ПК"
 this_computer_label = "Этот компьютер"
+
+[core.settings_markdown_colors]
+plain = "Обычные"
+theme = "Из темы"

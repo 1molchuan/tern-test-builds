@@ -504,6 +504,8 @@ line_height_hint = "Zuschlag pro Zeile im Terminal und im Code: ganze Pixel (2, 
 cell_width_hint = "Zuschlag pro Spalte im Terminal und im Code: ganze Pixel (1, -1) oder ein Prozentwert (-7 %). Die Buchstabengröße bleibt gleich."
 line_height_invalid = "{typed} ist weder eine ganze Pixelzahl noch ein Prozentwert; die Zeilenhöhe bleibt unverändert. Versuche 2, -1 oder 20%."
 cell_width_invalid = "{typed} ist weder eine ganze Pixelzahl noch ein Prozentwert; die Spaltenbreite bleibt unverändert. Versuche 1, -1 oder -7%."
+markdown_colors = "Markdown-Farben"
+theme_draws_headings_inline_code_and_bullets = "„Design“ zeichnet Überschriften, Inline-Code und Listenpunkte in den Markdown-Farben deines Designs. „Einfach“ zeichnet sie in der Textfarbe. „Automatisch“ richtet sich nach der Chatansicht: „Einfach“ in Leseansicht und Verlauf, „Design“ in Konsole."
 
 [prefs.agents]
 unnamed_agent = "den Agenten"

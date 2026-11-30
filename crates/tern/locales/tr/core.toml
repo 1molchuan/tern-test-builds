@@ -253,6 +253,9 @@ move_tab_down = "Sekmeyi aşağı taşı"
 stop_recording = "Kaydı durdur"
 finish_profiling = "Profil oluşturmayı bitir"
 new_fullscreen_block = "Yeni tam ekran bloğu"
+surface_md_colors_auto = "Markdown renkleri: Otomatik"
+surface_md_colors_plain = "Markdown renkleri: Düz"
+surface_md_colors_theme = "Markdown renkleri: Tema"
 
 [core.command_keywords]
 new_carly_block = "sohbet|mesajlar|asistan"
@@ -939,3 +942,7 @@ this_computer = "bu bilgisayar"
 this_mac_label = "Bu Mac"
 this_pc_label = "Bu PC"
 this_computer_label = "Bu bilgisayar"
+
+[core.settings_markdown_colors]
+plain = "Düz"
+theme = "Tema"

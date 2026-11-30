@@ -504,6 +504,8 @@ line_height_hint = "Valor adicionado a cada linha do terminal e do código: píx
 cell_width_hint = "Valor adicionado a cada coluna do terminal e do código: píxeis inteiros (1, -1) ou uma percentagem (-7%). As letras mantêm o seu tamanho."
 line_height_invalid = "{typed} não é um número inteiro de píxeis nem uma percentagem; as linhas mantêm a sua altura. Tente 2, -1 ou 20%."
 cell_width_invalid = "{typed} não é um número inteiro de píxeis nem uma percentagem; as colunas mantêm a sua largura. Tente 1, -1 ou -7%."
+markdown_colors = "Cores do Markdown"
+theme_draws_headings_inline_code_and_bullets = "Theme desenha os títulos, o código em linha e os marcadores de lista nas cores Markdown do seu tema. Plain desenha-os na cor do texto. Automatic segue o estilo do chat: Plain no Reader e no Spine, Theme na Console."
 
 [prefs.agents]
 unnamed_agent = "o agente"

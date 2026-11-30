@@ -253,6 +253,9 @@ move_tab_down = "Mover aba para baixo"
 stop_recording = "Parar gravação"
 finish_profiling = "Finalizar profiling"
 new_fullscreen_block = "Novo bloco em tela cheia"
+surface_md_colors_auto = "Cores do Markdown: Automático"
+surface_md_colors_plain = "Cores do Markdown: Simples"
+surface_md_colors_theme = "Cores do Markdown: Tema"
 
 [core.command_keywords]
 new_carly_block = "conversa|mensagens|assistente"
@@ -939,3 +942,7 @@ this_computer = "este computador"
 this_mac_label = "Este Mac"
 this_pc_label = "Este PC"
 this_computer_label = "Este computador"
+
+[core.settings_markdown_colors]
+plain = "Simples"
+theme = "Tema"

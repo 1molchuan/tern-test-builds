@@ -506,6 +506,8 @@ line_height_hint = "加到終端機和程式碼的每一行。可輸入整數像
 cell_width_hint = "加到終端機和程式碼的每一列。可輸入整數像素（1、-1）或百分比（-7%）。字元大小不變。"
 line_height_invalid = "{typed} 不是整數像素或百分比，行高保持不變。請嘗試輸入 2、-1 或 20%。"
 cell_width_invalid = "{typed} 不是整數像素或百分比，列寬保持不變。請嘗試輸入 1、-1 或 -7%。"
+markdown_colors = "Markdown 顏色"
+theme_draws_headings_inline_code_and_bullets = "「主題」會以主題的 Markdown 配色繪製標題、行內程式碼和列表符號。「純色」則使用正文顏色。「自動」跟隨聊天樣式：閱讀檢視和時間線使用「純色」，主控台檢視使用「主題」。"
 
 [prefs.agents]
 unnamed_agent = "智慧代理"

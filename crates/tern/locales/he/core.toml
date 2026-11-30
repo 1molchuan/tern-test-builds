@@ -253,6 +253,9 @@ move_tab_down = "העברת הלשונית למטה"
 stop_recording = "הפסקת ההקלטה"
 finish_profiling = "סיום ניתוח הביצועים"
 new_fullscreen_block = "בלוק מסך מלא חדש"
+surface_md_colors_auto = "צבעי Markdown: אוטומטיים"
+surface_md_colors_plain = "צבעי Markdown: רגילים"
+surface_md_colors_theme = "צבעי Markdown: לפי ערכת הנושא"
 
 [core.command_keywords]
 new_carly_block = "צ׳אט|הודעות|עוזר"
@@ -940,3 +943,7 @@ this_mac_label = "‏Mac זה"
 this_pc_label = "מחשב זה"
 this_computer_label = "המחשב הזה"
 
+
+[core.settings_markdown_colors]
+plain = "רגיל"
+theme = "ערכת נושא"

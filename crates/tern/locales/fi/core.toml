@@ -253,6 +253,9 @@ move_tab_down = "Siirrä välilehti alas"
 stop_recording = "Lopeta tallennus"
 finish_profiling = "Lopeta profilointi"
 new_fullscreen_block = "Uusi kokonäyttölohko"
+surface_md_colors_auto = "Markdown-värit: Automaattinen"
+surface_md_colors_plain = "Markdown-värit: Pelkistetty"
+surface_md_colors_theme = "Markdown-värit: Teema"
 
 [core.command_keywords]
 new_carly_block = "keskustelu|viestit|avustaja"
@@ -939,3 +942,7 @@ this_computer = "tämä tietokone"
 this_mac_label = "Tämä Mac"
 this_pc_label = "Tämä PC"
 this_computer_label = "Tämä tietokone"
+
+[core.settings_markdown_colors]
+plain = "Pelkistetty"
+theme = "Teema"

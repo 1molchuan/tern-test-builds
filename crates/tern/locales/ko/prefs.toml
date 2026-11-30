@@ -506,6 +506,8 @@ line_height_hint = "터미널과 코드의 각 줄에 더하는 값입니다. �
 cell_width_hint = "터미널과 코드의 각 열에 더하는 값입니다. 정수 픽셀 값(1, -1)이나 백분율(-7%)을 사용합니다. 글자 크기는 바뀌지 않습니다."
 line_height_invalid = "{typed}은(는) 정수 픽셀 값이나 백분율이 아니므로 줄 높이가 유지됩니다. 2, -1 또는 20%를 입력해 보세요."
 cell_width_invalid = "{typed}은(는) 정수 픽셀 값이나 백분율이 아니므로 열 너비가 유지됩니다. 1, -1 또는 -7%를 입력해 보세요."
+markdown_colors = "Markdown 색상"
+theme_draws_headings_inline_code_and_bullets = "테마는 제목, 인라인 코드, 목록 글머리 기호를 테마의 Markdown 색상으로 표시합니다. 기본은 본문 텍스트 색상으로 표시합니다. 자동은 채팅 스타일에 따라 리더와 타임라인에서는 기본, 콘솔에서는 테마를 사용합니다."
 
 [prefs.agents]
 unnamed_agent = "에이전트"

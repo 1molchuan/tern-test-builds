@@ -253,6 +253,9 @@ move_tab_down = "Alihkan tab ke bawah"
 stop_recording = "Hentikan rakaman"
 finish_profiling = "Tamatkan pemprofilan"
 new_fullscreen_block = "Blok skrin penuh baharu"
+surface_md_colors_auto = "Warna Markdown: Automatik"
+surface_md_colors_plain = "Warna Markdown: Biasa"
+surface_md_colors_theme = "Warna Markdown: Tema"
 
 [core.command_keywords]
 new_carly_block = "sembang|mesej|pembantu"
@@ -939,3 +942,7 @@ this_computer = "komputer ini"
 this_mac_label = "Mac ini"
 this_pc_label = "PC ini"
 this_computer_label = "Komputer ini"
+
+[core.settings_markdown_colors]
+plain = "Biasa"
+theme = "Tema"

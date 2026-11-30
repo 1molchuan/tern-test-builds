@@ -504,6 +504,8 @@ line_height_hint = "Se adaugă la înălțimea fiecărui rând din terminal și 
 cell_width_hint = "Se adaugă la lățimea fiecărei coloane din terminal și din cod: un număr întreg de pixeli (1, -1) sau un procent (-7%). Dimensiunea literelor nu se schimbă."
 line_height_invalid = "{typed} nu reprezintă un număr întreg de pixeli sau un procent. Înălțimea rândurilor nu se schimbă. Încearcă 2, -1 sau 20%."
 cell_width_invalid = "{typed} nu reprezintă un număr întreg de pixeli sau un procent. Lățimea coloanelor nu se schimbă. Încearcă 1, -1 sau -7%."
+markdown_colors = "Culori Markdown"
+theme_draws_headings_inline_code_and_bullets = "Opțiunea Din temă afișează titlurile, codul în linie și marcajele listelor în culorile Markdown ale temei. Opțiunea Simple le afișează în culoarea textului. Opțiunea Automat urmează stilul conversației: Simple în modurile Lectură și Cronologie, Din temă în modul Consolă."
 
 [prefs.agents]
 unnamed_agent = "Agentul"

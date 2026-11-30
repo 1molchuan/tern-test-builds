@@ -504,6 +504,8 @@ line_height_hint = "Past de hoogte van elke regel in de terminal en code aan met
 cell_width_hint = "Past de breedte van elke kolom in de terminal en code aan met een geheel aantal pixels (1, -1) of een percentage (-7%). Letters blijven even groot."
 line_height_invalid = "{typed} is geen geheel aantal pixels of percentage; de regelhoogte blijft gelijk. Probeer 2, -1 of 20%."
 cell_width_invalid = "{typed} is geen geheel aantal pixels of percentage; de kolombreedte blijft gelijk. Probeer 1, -1 of -7%."
+markdown_colors = "Markdown-kleuren"
+theme_draws_headings_inline_code_and_bullets = "Thema tekent koppen, inline code en lijstopsommingstekens in de Markdown-kleuren van je thema. Normaal tekent ze in de tekstkleur. Automatisch volgt de chatstijl: Normaal in Reader en Spine, Thema in Console."
 
 [prefs.agents]
 unnamed_agent = "naamloze agent"

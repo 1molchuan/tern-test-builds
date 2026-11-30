@@ -255,6 +255,9 @@ move_tab_down = "Премести раздела надолу"
 stop_recording = "Спри записа"
 finish_profiling = "Приключи профилирането"
 new_fullscreen_block = "Нов блок на цял екран"
+surface_md_colors_auto = "Цветове в Markdown: автоматично"
+surface_md_colors_plain = "Цветове в Markdown: обикновени"
+surface_md_colors_theme = "Цветове в Markdown: от темата"
 
 [core.command_keywords]
 new_carly_block = "чат|съобщения|асистент"
@@ -941,3 +944,7 @@ this_computer = "този компютър"
 this_mac_label = "Този Mac"
 this_pc_label = "Този PC"
 this_computer_label = "Този компютър"
+
+[core.settings_markdown_colors]
+plain = "Обикновени"
+theme = "От темата"

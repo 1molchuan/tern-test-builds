@@ -504,6 +504,8 @@ line_height_hint = "Lisäys kunkin pääte- ja koodirivin korkeuteen: kokonaisia
 cell_width_hint = "Lisäys kunkin pääte- ja koodisarakkeen leveyteen: kokonaisia px-arvoja (1, -1) tai prosenttiosuus (-7 %). Merkkien koko ei muutu."
 line_height_invalid = "{typed} ei ole kokonainen px tai prosenttiluku; rivit pitävät korkeutensa. Kokeile 2, -1 tai 20%."
 cell_width_invalid = "{typed} ei ole kokonainen px-arvo tai prosenttiluku; sarakkeet säilyttävät leveytensä. Kokeile 1, -1 tai -7%."
+markdown_colors = "Markdown-värit"
+theme_draws_headings_inline_code_and_bullets = "Teema piirtää otsikot, koodin tekstin seassa ja luettelomerkit teemasi Markdown-väreillä. Pelkistetty piirtää ne tekstin värillä. Automaattinen noudattaa keskustelutyyliä: Pelkistetty Lukunäkymässä ja Selkärangassa, Teema Konsolissa."
 
 [prefs.agents]
 unnamed_agent = "agentti"

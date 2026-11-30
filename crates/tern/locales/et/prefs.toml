@@ -504,6 +504,8 @@ line_height_hint = "Igale terminali- ja koodireale lisatav kõrgus: täisarv pik
 cell_width_hint = "Igale terminali- ja koodiveerule lisatav laius: täisarv pikslites (1, -1) või protsent (-7%). Tähtede suurus ei muutu."
 line_height_invalid = "{typed} ei ole täisarv pikslites ega protsent. Reakõrgus ei muutu. Proovige väärtust 2, -1 või 20%."
 cell_width_invalid = "{typed} ei ole täisarv pikslites ega protsent. Veergude laius ei muutu. Proovige väärtust 1, -1 või -7%."
+markdown_colors = "Markdowni värvid"
+theme_draws_headings_inline_code_and_bullets = "Režiim „Teemast” kuvab pealkirjad, reasisese koodi ja loendimärgid teema Markdowni värvidega. Režiim „Tavalised” kuvab need teksti värviga. Automaatne säte järgib vestlusstiili: lugemisvaates ja telgvaates kasutatakse režiimi „Tavalised”, konsoolivaates režiimi „Teemast”."
 
 [prefs.agents]
 unnamed_agent = "agent"

@@ -253,6 +253,9 @@ move_tab_down = "ٹیب نیچے منتقل کریں"
 stop_recording = "ریکارڈنگ روکیں"
 finish_profiling = "پروفائلنگ مکمل کریں"
 new_fullscreen_block = "نیا فل اسکرین بلاک"
+surface_md_colors_auto = "Markdown کے رنگ: خودکار"
+surface_md_colors_plain = "Markdown کے رنگ: سادہ"
+surface_md_colors_theme = "Markdown کے رنگ: تھیم"
 
 [core.command_keywords]
 new_carly_block = "چیٹ|پیغامات|معاون"
@@ -939,3 +942,7 @@ this_computer = "یہ کمپیوٹر"
 this_mac_label = "یہ Mac"
 this_pc_label = "یہ PC"
 this_computer_label = "یہ کمپیوٹر"
+
+[core.settings_markdown_colors]
+plain = "سادہ"
+theme = "تھیم"

@@ -255,6 +255,9 @@ move_tab_down = "Déplacer l’onglet vers le bas"
 stop_recording = "Arrêter l’enregistrement"
 finish_profiling = "Terminer le profilage"
 new_fullscreen_block = "Créer un bloc plein écran"
+surface_md_colors_auto = "Couleurs Markdown : automatiques"
+surface_md_colors_plain = "Couleurs Markdown : unies"
+surface_md_colors_theme = "Couleurs Markdown : thème"
 
 [core.command_keywords]
 new_carly_block = "conversation|messages|assistant"
@@ -941,3 +944,7 @@ this_computer = "cet ordinateur"
 this_mac_label = "Ce Mac"
 this_pc_label = "Ce PC"
 this_computer_label = "Cet ordinateur"
+
+[core.settings_markdown_colors]
+plain = "Unies"
+theme = "Thème"

@@ -504,6 +504,8 @@ line_height_hint = "Her terminal ve kod satırına eklenir: tam px (2, -1) veya 
 cell_width_hint = "Her terminal ve kod sütununa eklenir: tam px (1, -1) veya yüzde (-7%). Harfler boyutunu korur."
 line_height_invalid = "{typed} tam px veya yüzde değil; satırlar yüksekliğini korur. 2, -1 veya 20% deneyin."
 cell_width_invalid = "{typed} tam px veya yüzde değil; sütunlar genişliğini korur. 1, -1 veya -7% deneyin."
+markdown_colors = "Markdown renkleri"
+theme_draws_headings_inline_code_and_bullets = "Tema, başlıkları, satır içi kodu ve liste madde imlerini temanızın Markdown renkleriyle çizer. Düz, bunları metin rengiyle çizer. Otomatik sohbet stilini izler: Reader ve Spine'da Düz, Console'da Tema."
 
 [prefs.agents]
 unnamed_agent = "aracı"

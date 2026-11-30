@@ -506,6 +506,8 @@ line_height_hint = "Hodnota pripočítaná k výške každého riadka v terminá
 cell_width_hint = "Hodnota pripočítaná k šírke každého stĺpca v termináli aj v kóde: celé pixely (1, -1) alebo percentá (-7%). Veľkosť písma sa nemení."
 line_height_invalid = "Hodnota {typed} nie je počet celých pixelov ani percentuálna hodnota. Výška riadkov sa nezmení. Skúste 2, -1 alebo 20%."
 cell_width_invalid = "Hodnota {typed} nie je počet celých pixelov ani percentuálna hodnota. Šírka stĺpcov sa nezmení. Skúste 1, -1 alebo -7%."
+markdown_colors = "Farby v Markdowne"
+theme_draws_headings_inline_code_and_bullets = "Režim Podľa témy kreslí nadpisy, kód v riadku a odrážky zoznamov farbami Markdownu z vašej témy. Režim Bez farieb ich kreslí farbou textu. Automatický režim sa riadi štýlom chatu: Bez farieb v Reader a Spine, Podľa témy v Console."
 
 [prefs.agents]
 unnamed_agent = "agent"

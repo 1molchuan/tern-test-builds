@@ -253,6 +253,9 @@ move_tab_down = "Nihuta vahekaarti alla"
 stop_recording = "Lõpeta salvestamine"
 finish_profiling = "Lõpeta profileerimine"
 new_fullscreen_block = "Uus täisekraaniplokk"
+surface_md_colors_auto = "Markdowni värvid: automaatsed"
+surface_md_colors_plain = "Markdowni värvid: tavalised"
+surface_md_colors_theme = "Markdowni värvid: teemast"
 
 [core.command_keywords]
 new_carly_block = "vestlus|sõnumid|abiline"
@@ -939,3 +942,7 @@ this_computer = "see arvuti"
 this_mac_label = "See Mac"
 this_pc_label = "See PC"
 this_computer_label = "See arvuti"
+
+[core.settings_markdown_colors]
+plain = "Tavalised"
+theme = "Teemast"

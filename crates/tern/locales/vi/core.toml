@@ -253,6 +253,9 @@ move_tab_down = "Di chuyển thẻ xuống"
 stop_recording = "Dừng ghi"
 finish_profiling = "Hoàn tất phân tích"
 new_fullscreen_block = "Khối toàn màn hình mới"
+surface_md_colors_auto = "Màu Markdown: Tự động"
+surface_md_colors_plain = "Màu Markdown: Plain"
+surface_md_colors_theme = "Màu Markdown: Theme"
 
 [core.command_keywords]
 new_carly_block = "trò chuyện|tin nhắn|trợ lý"
@@ -939,3 +942,7 @@ this_computer = "máy tính này"
 this_mac_label = "Máy Mac này"
 this_pc_label = "Máy PC này"
 this_computer_label = "Máy tính này"
+
+[core.settings_markdown_colors]
+plain = "Plain"
+theme = "Theme"

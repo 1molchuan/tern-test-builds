@@ -253,6 +253,9 @@ move_tab_down = "Μετακίνηση καρτέλας κάτω"
 stop_recording = "Διακοπή εγγραφής"
 finish_profiling = "Ολοκλήρωση προφίλ απόδοσης"
 new_fullscreen_block = "Νέο μπλοκ πλήρους οθόνης"
+surface_md_colors_auto = "Χρώματα Markdown: Αυτόματα"
+surface_md_colors_plain = "Χρώματα Markdown: Απλά"
+surface_md_colors_theme = "Χρώματα Markdown: Θέμα"
 
 [core.command_keywords]
 new_carly_block = "συνομιλία|μηνύματα|βοηθός"
@@ -939,3 +942,7 @@ this_computer = "αυτός ο υπολογιστής"
 this_mac_label = "Αυτό το Mac"
 this_pc_label = "Αυτός ο PC"
 this_computer_label = "Αυτός ο υπολογιστής"
+
+[core.settings_markdown_colors]
+plain = "Απλά"
+theme = "Θέμα"

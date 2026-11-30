@@ -506,6 +506,8 @@ line_height_hint = "Ajout à chaque ligne du terminal et du code : pixels entier
 cell_width_hint = "Ajout à chaque colonne du terminal et du code : pixels entiers (1, -1) ou pourcentage (-7 %). Les lettres gardent leur taille."
 line_height_invalid = "{typed} n’est ni un nombre entier de pixels ni un pourcentage ; les lignes gardent leur hauteur. Essayez 2, -1 ou 20%."
 cell_width_invalid = "{typed} n’est ni un nombre entier de pixels ni un pourcentage ; les colonnes gardent leur largeur. Essayez 1, -1 ou -7%."
+markdown_colors = "Couleurs Markdown"
+theme_draws_headings_inline_code_and_bullets = "Le mode Thème affiche les titres, le code en ligne et les puces de liste avec les couleurs Markdown de votre thème. Le mode Unies les affiche avec la couleur du texte. Le mode Automatique suit le style de la conversation : Unies en modes « Lecture » et « Fil », Thème en mode « Console »."
 
 [prefs.agents]
 unnamed_agent = "l’agent"

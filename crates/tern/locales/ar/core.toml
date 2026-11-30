@@ -253,6 +253,9 @@ move_tab_down = "نقل علامة التبويب لأسفل"
 stop_recording = "إيقاف التسجيل"
 finish_profiling = "إنهاء تحليل الأداء"
 new_fullscreen_block = "كتلة جديدة بملء الشاشة"
+surface_md_colors_auto = "ألوان Markdown: تلقائية"
+surface_md_colors_plain = "ألوان Markdown: عادية"
+surface_md_colors_theme = "ألوان Markdown: من السمة"
 
 [core.command_keywords]
 new_carly_block = "دردشة|رسائل|مساعد"
@@ -939,3 +942,7 @@ this_computer = "هذا الحاسوب"
 this_mac_label = "هذا Mac"
 this_pc_label = "هذا الحاسوب الشخصي"
 this_computer_label = "هذا الحاسوب"
+
+[core.settings_markdown_colors]
+plain = "عادية"
+theme = "من السمة"

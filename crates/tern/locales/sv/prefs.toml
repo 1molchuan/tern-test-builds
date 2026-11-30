@@ -506,6 +506,8 @@ line_height_hint = "Läggs till på varje rad i terminalen och i kod: ange hela 
 cell_width_hint = "Läggs till i varje kolumn i terminalen och i kod: ange hela pixlar (1, -1) eller procent (-7 %). Teckenstorleken ändras inte."
 line_height_invalid = "{typed} är varken ett helt antal pixlar eller ett procentvärde. Radhöjden ändras inte. Prova 2, -1 eller 20%."
 cell_width_invalid = "{typed} är varken ett helt antal pixlar eller ett procentvärde. Kolumnbredden ändras inte. Prova 1, -1 eller -7%."
+markdown_colors = "Markdown-färger"
+theme_draws_headings_inline_code_and_bullets = "Med Tema ritas rubriker, kod i löptext och punkter i listor i temats Markdown-färger. Med Enkla ritas de i textfärgen. Automatiskt följer chattstilen: Enkla i Läsvy och Tidslinje, Tema i Konsol."
 
 [prefs.agents]
 unnamed_agent = "agenten"

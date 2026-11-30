@@ -504,6 +504,8 @@ line_height_hint = "Úprava výšky každého řádku v terminálu i v kódu: ce
 cell_width_hint = "Úprava šířky každého sloupce v terminálu i v kódu: celé pixely (1, -1) nebo procenta (-7 %). Velikost znaků se nemění."
 line_height_invalid = "Hodnota {typed} není celé číslo v pixelech ani procenta. Výška řádků se nezmění. Zkuste 2, -1 nebo 20 %."
 cell_width_invalid = "Hodnota {typed} není celé číslo v pixelech ani procenta. Šířka sloupců se nezmění. Zkuste 1, -1 nebo -7 %."
+markdown_colors = "Barvy v Markdownu"
+theme_draws_headings_inline_code_and_bullets = "Volba Z motivu kreslí nadpisy, kód v textu a odrážky seznamů v barvách Markdownu vašeho motivu. Volba Prosté je kreslí barvou textu. Volba Automaticky se řídí stylem chatu: Prosté ve Čtečce a na Časové ose, Z motivu v Konzoli."
 
 [prefs.agents]
 unnamed_agent = "Nepojmenovaný agent"

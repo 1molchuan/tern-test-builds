@@ -506,6 +506,8 @@ line_height_hint = "加到终端和代码的每一行。可输入整数像素（
 cell_width_hint = "加到终端和代码的每一列。可输入整数像素（1、-1）或百分比（-7%）。字符大小不变。"
 line_height_invalid = "{typed} 不是整数像素或百分比，行高保持不变。请尝试输入 2、-1 或 20%。"
 cell_width_invalid = "{typed} 不是整数像素或百分比，列宽保持不变。请尝试输入 1、-1 或 -7%。"
+markdown_colors = "Markdown 颜色"
+theme_draws_headings_inline_code_and_bullets = "“主题”使用主题的 Markdown 配色绘制标题、行内代码和列表项目符号。“纯色”则使用正文颜色绘制。“自动”跟随聊天样式：阅读视图和时间线视图使用“纯色”，控制台视图使用“主题”。"
 
 [prefs.agents]
 unnamed_agent = "智能体"

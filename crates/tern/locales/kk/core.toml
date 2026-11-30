@@ -253,6 +253,9 @@ move_tab_down = "Қойындыны төмен жылжыту"
 stop_recording = "Жазуды тоқтату"
 finish_profiling = "Профильдеуді аяқтау"
 new_fullscreen_block = "Жаңа толық экран блогы"
+surface_md_colors_auto = "Markdown түстері: автоматты"
+surface_md_colors_plain = "Markdown түстері: қарапайым"
+surface_md_colors_theme = "Markdown түстері: тақырыптан"
 
 [core.command_keywords]
 new_carly_block = "чат|хабарлар|көмекші"
@@ -939,3 +942,7 @@ this_computer = "осы компьютер"
 this_mac_label = "Осы Mac"
 this_pc_label = "Осы дербес компьютер"
 this_computer_label = "Осы компьютер"
+
+[core.settings_markdown_colors]
+plain = "Қарапайым"
+theme = "Тақырыптан"

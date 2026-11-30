@@ -253,6 +253,9 @@ move_tab_down = "Mută fila în jos"
 stop_recording = "Oprește înregistrarea"
 finish_profiling = "Încheie analiza performanței"
 new_fullscreen_block = "Bloc nou pe tot ecranul"
+surface_md_colors_auto = "Culori Markdown: detectare automată"
+surface_md_colors_plain = "Culori Markdown: simple"
+surface_md_colors_theme = "Culori Markdown: din temă"
 
 [core.command_keywords]
 new_carly_block = "conversație|mesaje|asistent"
@@ -939,3 +942,7 @@ this_computer = "acest computer"
 this_mac_label = "Acest Mac"
 this_pc_label = "Acest PC"
 this_computer_label = "Acest computer"
+
+[core.settings_markdown_colors]
+plain = "Simple"
+theme = "Din temă"

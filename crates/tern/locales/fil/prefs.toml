@@ -506,6 +506,8 @@ line_height_hint = "Idinadagdag sa bawat hilera sa terminal at code: integer na 
 cell_width_hint = "Idinadagdag sa bawat column sa terminal at code: integer na bilang ng px (1, -1) o porsiyento (-7%). Hindi nagbabago ang laki ng mga letra."
 line_height_invalid = "Hindi integer na bilang ng px o porsiyento ang {typed}; hindi magbabago ang taas ng mga hilera. Subukan ang 2, -1 o 20%."
 cell_width_invalid = "Hindi integer na bilang ng px o porsiyento ang {typed}; hindi magbabago ang lapad ng mga column. Subukan ang 1, -1 o -7%."
+markdown_colors = "Mga kulay ng Markdown"
+theme_draws_headings_inline_code_and_bullets = "Sa Theme, ang mga heading, inline code at bullet ng listahan ay iginuguhit gamit ang mga kulay ng Markdown ng theme mo. Sa Plain, gamit ang kulay ng text. Sa Automatic, susundin ang estilo ng chat: Plain sa Reader at Spine, Theme sa Console."
 
 [prefs.agents]
 unnamed_agent = "ang agent"

@@ -255,6 +255,9 @@ move_tab_down = "Presunúť kartu nadol"
 stop_recording = "Zastaviť záznam"
 finish_profiling = "Ukončiť profilovanie"
 new_fullscreen_block = "Nový blok na celú obrazovku"
+surface_md_colors_auto = "Farby v Markdowne: automaticky"
+surface_md_colors_plain = "Farby v Markdowne: bez farieb"
+surface_md_colors_theme = "Farby v Markdowne: podľa témy"
 
 [core.command_keywords]
 new_carly_block = "čet|správy|asistent"
@@ -941,3 +944,7 @@ this_computer = "tento počítač"
 this_mac_label = "Tento Mac"
 this_pc_label = "Toto PC"
 this_computer_label = "Tento počítač"
+
+[core.settings_markdown_colors]
+plain = "Bez farieb"
+theme = "Podľa témy"

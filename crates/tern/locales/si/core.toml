@@ -253,6 +253,9 @@ move_tab_down = "ටැබය පහළට ගෙනයන්න"
 stop_recording = "පටිගත කිරීම නවත්වන්න"
 finish_profiling = "ප්‍රොෆයිල් කිරීම අවසන් කරන්න"
 new_fullscreen_block = "නව පූර්ණ තිර බ්ලොක් එක"
+surface_md_colors_auto = "Markdown වර්ණ: ස්වයංක්‍රීය"
+surface_md_colors_plain = "Markdown වර්ණ: සාමාන්‍ය"
+surface_md_colors_theme = "Markdown වර්ණ: තේමාව"
 
 [core.command_keywords]
 new_carly_block = "කතාබහ|පණිවිඩ|සහායකයා"
@@ -939,3 +942,7 @@ this_computer = "මේ පරිගණකය"
 this_mac_label = "මෙම Mac පරිගණකය"
 this_pc_label = "මෙම PC එක"
 this_computer_label = "මෙම පරිගණකය"
+
+[core.settings_markdown_colors]
+plain = "සාමාන්‍ය"
+theme = "තේමාව"

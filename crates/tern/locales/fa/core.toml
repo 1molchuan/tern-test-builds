@@ -255,6 +255,9 @@ move_tab_down = "انتقال زبانه به پایین"
 stop_recording = "توقف ضبط"
 finish_profiling = "پایان ثبت نمایهٔ عملکرد"
 new_fullscreen_block = "بلوک تمام‌صفحهٔ جدید"
+surface_md_colors_auto = "رنگ‌های Markdown: خودکار"
+surface_md_colors_plain = "رنگ‌های Markdown: ساده"
+surface_md_colors_theme = "رنگ‌های Markdown: پوسته"
 
 [core.command_keywords]
 new_carly_block = "گفت‌وگو|پیام‌ها|دستیار"
@@ -941,3 +944,7 @@ this_computer = "این رایانه"
 this_mac_label = "این Mac"
 this_pc_label = "این رایانهٔ شخصی"
 this_computer_label = "این رایانه"
+
+[core.settings_markdown_colors]
+plain = "ساده"
+theme = "پوسته"

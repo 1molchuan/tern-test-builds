@@ -253,6 +253,9 @@ move_tab_down = "Tabblad omlaag verplaatsen"
 stop_recording = "Opname stoppen"
 finish_profiling = "Profilering afronden"
 new_fullscreen_block = "Nieuw schermvullend blok"
+surface_md_colors_auto = "Markdown-kleuren: automatisch"
+surface_md_colors_plain = "Markdown-kleuren: normaal"
+surface_md_colors_theme = "Markdown-kleuren: thema"
 
 [core.command_keywords]
 new_carly_block = "chat|berichten|assistent"
@@ -939,3 +942,7 @@ this_computer = "deze computer"
 this_mac_label = "Deze Mac"
 this_pc_label = "Deze pc"
 this_computer_label = "Deze computer"
+
+[core.settings_markdown_colors]
+plain = "Normaal"
+theme = "Thema"

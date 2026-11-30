@@ -504,6 +504,8 @@ line_height_hint = "Valor adicionado a cada linha do terminal e do código: pixe
 cell_width_hint = "Valor adicionado a cada coluna do terminal e do código: pixels inteiros (1, -1) ou uma porcentagem (-7%). As letras mantêm seu tamanho."
 line_height_invalid = "{typed} não é um número inteiro de pixels nem uma porcentagem; as linhas mantêm a altura. Tente 2, -1 ou 20%."
 cell_width_invalid = "{typed} não é um número inteiro de pixels nem uma porcentagem; as colunas mantêm a largura. Tente 1, -1 ou -7%."
+markdown_colors = "Cores do Markdown"
+theme_draws_headings_inline_code_and_bullets = "Tema desenha títulos, código em linha e marcadores de lista nas cores de Markdown do seu tema. Simples os desenha na cor do texto. Automático segue o estilo do chat: Simples no Leitor e na Espinha, Tema no Console."
 
 [prefs.agents]
 unnamed_agent = "o agente"

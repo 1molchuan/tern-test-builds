@@ -253,6 +253,9 @@ move_tab_down = "ট্যাব নিচে সরান"
 stop_recording = "রেকর্ডিং বন্ধ করুন"
 finish_profiling = "প্রোফাইলিং শেষ করুন"
 new_fullscreen_block = "নতুন ফুলস্ক্রিন ব্লক"
+surface_md_colors_auto = "Markdown রং: স্বয়ংক্রিয়"
+surface_md_colors_plain = "Markdown রং: প্লেইন"
+surface_md_colors_theme = "Markdown রং: থিম"
 
 [core.command_keywords]
 new_carly_block = "চ্যাট|বার্তা|সহকারী"
@@ -939,3 +942,7 @@ this_computer = "এই কম্পিউটার"
 this_mac_label = "এই ম্যাক"
 this_pc_label = "এই পিসি"
 this_computer_label = "এই কম্পিউটার"
+
+[core.settings_markdown_colors]
+plain = "প্লেইন"
+theme = "থিম"

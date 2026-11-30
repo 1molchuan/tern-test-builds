@@ -504,6 +504,8 @@ line_height_hint = "প্রতিটি টার্মিনাল ও কো
 cell_width_hint = "প্রতিটি টার্মিনাল ও কোড কলামে যোগ করা হয়: পূর্ণ px (1, -1) বা শতাংশ (-7%)। অক্ষরগুলো তাদের আকার ধরে রাখে।"
 line_height_invalid = "{typed} পূর্ণ px বা শতাংশ নয়; সারিগুলো তাদের উচ্চতা ধরে রাখে। 2, -1 বা 20% চেষ্টা করুন।"
 cell_width_invalid = "{typed} পূর্ণ px বা শতাংশ নয়; কলামগুলো তাদের প্রস্থ ধরে রাখে। 1, -1 বা -7% চেষ্টা করুন।"
+markdown_colors = "Markdown রং"
+theme_draws_headings_inline_code_and_bullets = "থিম শিরোনাম, ইনলাইন কোড ও তালিকার বুলেট আপনার থিমের Markdown রঙে আঁকে। প্লেইন সেগুলো টেক্সটের রঙে আঁকে। স্বয়ংক্রিয় চ্যাট স্টাইল অনুসরণ করে: Reader ও Spine-এ প্লেইন, Console-এ থিম।"
 
 [prefs.agents]
 unnamed_agent = "এজেন্টটি"

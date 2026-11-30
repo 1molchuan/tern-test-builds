@@ -255,6 +255,9 @@ move_tab_down = "Flytta fliken nedåt"
 stop_recording = "Stoppa inspelning"
 finish_profiling = "Avsluta profileringen"
 new_fullscreen_block = "Nytt helskärmsblock"
+surface_md_colors_auto = "Markdown-färger: automatiskt"
+surface_md_colors_plain = "Markdown-färger: enkla"
+surface_md_colors_theme = "Markdown-färger: tema"
 
 [core.command_keywords]
 new_carly_block = "chatt|meddelanden|assistent"
@@ -941,3 +944,7 @@ this_computer = "den här datorn"
 this_mac_label = "Den här Macen"
 this_pc_label = "Den här datorn"
 this_computer_label = "Den här datorn"
+
+[core.settings_markdown_colors]
+plain = "Enkla"
+theme = "Tema"

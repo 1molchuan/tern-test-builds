@@ -255,6 +255,9 @@ move_tab_down = "下移标签页"
 stop_recording = "停止录制"
 finish_profiling = "结束性能分析"
 new_fullscreen_block = "新建全屏块"
+surface_md_colors_auto = "Markdown 颜色：自动"
+surface_md_colors_plain = "Markdown 颜色：纯色"
+surface_md_colors_theme = "Markdown 颜色：主题"
 
 [core.command_keywords]
 new_carly_block = "聊天|消息|助手"
@@ -941,3 +944,7 @@ this_computer = "这台电脑"
 this_mac_label = "这台 Mac"
 this_pc_label = "这台 PC"
 this_computer_label = "这台电脑"
+
+[core.settings_markdown_colors]
+plain = "纯色"
+theme = "主题"

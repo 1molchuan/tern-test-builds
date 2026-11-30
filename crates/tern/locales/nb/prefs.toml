@@ -504,6 +504,8 @@ line_height_hint = "Verdien legges til høyden på hver rad i terminalen og kode
 cell_width_hint = "Verdien legges til bredden på hver kolonne i terminalen og kodevisningen. Angi et helt antall px (1, -1) eller en prosentverdi (-7%). Bokstavstørrelsen endres ikke."
 line_height_invalid = "{typed} er verken et helt antall px eller en prosentverdi. Linjehøyden endres ikke. Prøv 2, -1 eller 20%."
 cell_width_invalid = "{typed} er verken et helt antall px eller en prosentverdi. Kolonnebredden endres ikke. Prøv 1, -1 eller -7%."
+markdown_colors = "Markdown-farger"
+theme_draws_headings_inline_code_and_bullets = "Tema tegner overskrifter, innebygd kode og listepunkter i temaets Markdown-farger. Vanlig tegner dem i tekstfargen. Automatisk følger samtalestilen: Vanlig i Lesevisning og Tidslinje, Tema i Konsoll."
 
 [prefs.agents]
 unnamed_agent = "agenten"

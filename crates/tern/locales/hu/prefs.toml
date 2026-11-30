@@ -504,6 +504,8 @@ line_height_hint = "A terminál és a kód minden sorának magasságához hozzá
 cell_width_hint = "A terminál és a kód minden oszlopának szélességéhez hozzáadott érték: egész képpont (1, -1) vagy százalék (-7%). A betűk mérete nem változik."
 line_height_invalid = "A megadott érték ({typed}) nem egész képpontérték vagy százalék. A sormagasság nem változik. Próbálja ezeket: 2, -1 vagy 20%."
 cell_width_invalid = "A megadott érték ({typed}) nem egész képpontérték vagy százalék. A cellaszélesség nem változik. Próbálja ezeket: 1, -1 vagy -7%."
+markdown_colors = "Markdown-színek"
+theme_draws_headings_inline_code_and_bullets = "A Téma mód a címsorokat, a szövegközi kódot és a listajeleket a témád Markdown-színeivel rajzolja ki. Az Egyszerű mód a szöveg színével jeleníti meg őket. Az Automatikus mód a csevegési stílust követi: az Olvasóban és a Gerincben Egyszerű, a Konzolban Téma."
 
 [prefs.agents]
 unnamed_agent = "az ügynök"

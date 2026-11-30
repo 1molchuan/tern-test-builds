@@ -255,6 +255,9 @@ move_tab_down = "下移分頁"
 stop_recording = "停止錄製"
 finish_profiling = "結束效能分析"
 new_fullscreen_block = "新增全螢幕區塊"
+surface_md_colors_auto = "Markdown 顏色：自動"
+surface_md_colors_plain = "Markdown 顏色：純色"
+surface_md_colors_theme = "Markdown 顏色：主題"
 
 [core.command_keywords]
 new_carly_block = "聊天|訊息|助手"
@@ -941,3 +944,7 @@ this_computer = "這臺電腦"
 this_mac_label = "這臺 Mac"
 this_pc_label = "這臺 PC"
 this_computer_label = "這臺電腦"
+
+[core.settings_markdown_colors]
+plain = "純色"
+theme = "主題"

@@ -255,6 +255,9 @@ move_tab_down = "Pomakni karticu dolje"
 stop_recording = "Zaustavi snimanje"
 finish_profiling = "Završi profiliranje"
 new_fullscreen_block = "Novi blok preko cijelog zaslona"
+surface_md_colors_auto = "Boje u Markdownu: automatski"
+surface_md_colors_plain = "Boje u Markdownu: obične"
+surface_md_colors_theme = "Boje u Markdownu: iz teme"
 
 [core.command_keywords]
 new_carly_block = "razgovor|poruke|asistent"
@@ -941,3 +944,7 @@ this_computer = "ovo računalo"
 this_mac_label = "Ovaj Mac"
 this_pc_label = "Ovaj PC"
 this_computer_label = "Ovo računalo"
+
+[core.settings_markdown_colors]
+plain = "Obične"
+theme = "Iz teme"

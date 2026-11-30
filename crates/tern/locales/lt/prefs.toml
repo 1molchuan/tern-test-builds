@@ -504,6 +504,8 @@ line_height_hint = "Kiekvienos terminalo ir kodo eilutės aukščio pokytis: sve
 cell_width_hint = "Kiekvieno terminalo ir kodo stulpelio pločio pokytis: sveikasis pikselių skaičius (1, -1) arba procentinė reikšmė (-7 %). Raidžių dydis nesikeičia."
 line_height_invalid = "Reikšmė „{typed}“ nėra nei sveikasis pikselių skaičius, nei procentinė reikšmė. Eilučių aukštis nekeičiamas. Pabandykite 2, -1 arba 20%."
 cell_width_invalid = "Reikšmė „{typed}“ nėra nei sveikasis pikselių skaičius, nei procentinė reikšmė. Stulpelių plotis nekeičiamas. Pabandykite 1, -1 arba -7%."
+markdown_colors = "Markdown spalvos"
+theme_draws_headings_inline_code_and_bullets = "Pasirinkus „Iš temos“, antraštės, kodas eilutėje ir sąrašo ženklai piešiami temos Markdown spalvomis. Pasirinkus „Paprastos“, jie piešiami teksto spalva. Pasirinkus „Automatiškai“, rodinys priklauso nuo pokalbio stiliaus: „Skaitymo rodinyje“ ir „Eigoje“ – paprastos, „Konsolėje“ – iš temos."
 
 [prefs.agents]
 unnamed_agent = "agentas"

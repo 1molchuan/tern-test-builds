@@ -255,6 +255,9 @@ move_tab_down = "Flyt fane ned"
 stop_recording = "Stop optagelse"
 finish_profiling = "Afslut profilering"
 new_fullscreen_block = "Ny blok i fuldskærm"
+surface_md_colors_auto = "Markdown-farver: Automatisk"
+surface_md_colors_plain = "Markdown-farver: Ensfarvet"
+surface_md_colors_theme = "Markdown-farver: Tema"
 
 [core.command_keywords]
 new_carly_block = "chat|beskeder|assistent"
@@ -941,3 +944,7 @@ this_computer = "denne computer"
 this_mac_label = "Denne Mac"
 this_pc_label = "Denne pc"
 this_computer_label = "Denne computer"
+
+[core.settings_markdown_colors]
+plain = "Ensfarvet"
+theme = "Tema"

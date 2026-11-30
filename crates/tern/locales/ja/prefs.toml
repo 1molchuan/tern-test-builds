@@ -506,6 +506,8 @@ line_height_hint = "ターミナルとコードの各行の高さに加算しま
 cell_width_hint = "ターミナルとコードの各列の幅に加算します。整数のピクセル値 (1, -1) またはパーセント (-7%) で指定します。文字の大きさは変わりません。"
 line_height_invalid = "{typed} は整数のピクセル値でもパーセントでもないため、行の高さは変わりません。2、-1、20% などを入力してください。"
 cell_width_invalid = "{typed} は整数のピクセル値でもパーセントでもないため、列の幅は変わりません。1、-1、-7% などを入力してください。"
+markdown_colors = "Markdown の色"
+theme_draws_headings_inline_code_and_bullets = "テーマでは、見出し、インラインコード、リストの行頭記号をテーマの Markdown 配色で表示します。プレーンでは本文の色で表示します。自動ではチャットスタイルに合わせ、Reader と Spine ではプレーン、Console ではテーマになります。"
 
 [prefs.agents]
 unnamed_agent = "エージェント"

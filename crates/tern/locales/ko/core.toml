@@ -255,6 +255,9 @@ move_tab_down = "탭을 아래로 이동"
 stop_recording = "녹화 중지"
 finish_profiling = "프로파일링 종료"
 new_fullscreen_block = "새 전체 화면 블록"
+surface_md_colors_auto = "Markdown 색상: 자동"
+surface_md_colors_plain = "Markdown 색상: 기본"
+surface_md_colors_theme = "Markdown 색상: 테마"
 
 [core.command_keywords]
 new_carly_block = "채팅|메시지|어시스턴트"
@@ -941,3 +944,7 @@ this_computer = "이 컴퓨터"
 this_mac_label = "이 Mac"
 this_pc_label = "이 PC"
 this_computer_label = "이 컴퓨터"
+
+[core.settings_markdown_colors]
+plain = "기본"
+theme = "테마"

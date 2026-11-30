@@ -255,6 +255,9 @@ move_tab_down = "タブを下に移動"
 stop_recording = "録画を停止"
 finish_profiling = "プロファイリングを終了"
 new_fullscreen_block = "新しいフルスクリーンブロックを開く"
+surface_md_colors_auto = "Markdownの色：自動"
+surface_md_colors_plain = "Markdownの色：プレーン"
+surface_md_colors_theme = "Markdownの色：テーマ"
 
 [core.command_keywords]
 new_carly_block = "チャット|メッセージ|アシスタント"
@@ -941,3 +944,7 @@ this_computer = "このコンピューター"
 this_mac_label = "この Mac"
 this_pc_label = "この PC"
 this_computer_label = "このコンピューター"
+
+[core.settings_markdown_colors]
+plain = "プレーン"
+theme = "テーマ"

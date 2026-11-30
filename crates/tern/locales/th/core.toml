@@ -255,6 +255,9 @@ move_tab_down = "ย้ายแท็บลง"
 stop_recording = "หยุดบันทึก"
 finish_profiling = "สิ้นสุดการเก็บข้อมูลประสิทธิภาพ"
 new_fullscreen_block = "บล็อกเต็มหน้าจอใหม่"
+surface_md_colors_auto = "สี Markdown: อัตโนมัติ"
+surface_md_colors_plain = "สี Markdown: ธรรมดา"
+surface_md_colors_theme = "สี Markdown: ตามธีม"
 
 [core.command_keywords]
 new_carly_block = "แชต|ข้อความ|ผู้ช่วย"
@@ -941,3 +944,7 @@ this_computer = "คอมพิวเตอร์เครื่องนี้
 this_mac_label = "Mac เครื่องนี้"
 this_pc_label = "พีซีเครื่องนี้"
 this_computer_label = "คอมพิวเตอร์เครื่องนี้"
+
+[core.settings_markdown_colors]
+plain = "ธรรมดา"
+theme = "ตามธีม"

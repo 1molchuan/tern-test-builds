@@ -504,6 +504,8 @@ line_height_hint = "Ditambah pada setiap baris terminal dan kod: nilai px dalam 
 cell_width_hint = "Ditambah pada setiap lajur terminal dan kod: nilai px dalam integer (1, -1) atau peratusan (-7%). Saiz huruf tidak berubah."
 line_height_invalid = "{typed} bukan nilai px dalam integer atau peratusan; ketinggian baris tidak berubah. Cuba 2, -1 atau 20%."
 cell_width_invalid = "{typed} bukan nilai px dalam integer atau peratusan; lebar lajur tidak berubah. Cuba 1, -1 atau -7%."
+markdown_colors = "Warna Markdown"
+theme_draws_headings_inline_code_and_bullets = "Tema melukis tajuk, kod sebaris dan butir senarai dalam warna Markdown tema anda. Biasa melukisnya dalam warna teks. Automatik mengikut gaya sembang: Biasa dalam Pembaca dan Garis Masa, Tema dalam Konsol."
 
 [prefs.agents]
 unnamed_agent = "ejen itu"

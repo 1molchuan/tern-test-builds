@@ -253,6 +253,9 @@ move_tab_down = "Perkelti kortelę žemyn"
 stop_recording = "Sustabdyti įrašymą"
 finish_profiling = "Baigti profiliavimą"
 new_fullscreen_block = "Naujas viso ekrano blokas"
+surface_md_colors_auto = "Markdown spalvos: automatiškai"
+surface_md_colors_plain = "Markdown spalvos: paprastos"
+surface_md_colors_theme = "Markdown spalvos: iš temos"
 
 [core.command_keywords]
 new_carly_block = "pokalbis|žinutės|asistentas"
@@ -939,3 +942,7 @@ this_computer = "šis kompiuteris"
 this_mac_label = "Šis „Mac“"
 this_pc_label = "Šis asmeninis kompiuteris"
 this_computer_label = "Šis kompiuteris"
+
+[core.settings_markdown_colors]
+plain = "Paprastos"
+theme = "Iš temos"

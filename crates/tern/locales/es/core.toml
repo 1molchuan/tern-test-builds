@@ -255,6 +255,9 @@ move_tab_down = "Mover pestaña hacia abajo"
 stop_recording = "Detener grabación"
 finish_profiling = "Finalizar perfilado"
 new_fullscreen_block = "Nuevo bloque a pantalla completa"
+surface_md_colors_auto = "Colores de Markdown: Automático"
+surface_md_colors_plain = "Colores de Markdown: Sin formato"
+surface_md_colors_theme = "Colores de Markdown: Tema"
 
 [core.command_keywords]
 new_carly_block = "chat|mensajes|asistente"
@@ -941,3 +944,7 @@ this_computer = "este equipo"
 this_mac_label = "Este Mac"
 this_pc_label = "Este PC"
 this_computer_label = "Este equipo"
+
+[core.settings_markdown_colors]
+plain = "Sin formato"
+theme = "Tema"

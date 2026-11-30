@@ -255,6 +255,9 @@ move_tab_down = "टैब नीचे ले जाएँ"
 stop_recording = "रिकॉर्डिंग रोकें"
 finish_profiling = "प्रोफ़ाइलिंग पूरी करें"
 new_fullscreen_block = "नया फ़ुलस्क्रीन ब्लॉक"
+surface_md_colors_auto = "Markdown रंग: स्वचालित"
+surface_md_colors_plain = "Markdown रंग: सादा"
+surface_md_colors_theme = "Markdown रंग: थीम"
 
 [core.command_keywords]
 new_carly_block = "चैट|संदेश|सहायक"
@@ -941,3 +944,7 @@ this_computer = "इस कंप्यूटर"
 this_mac_label = "यह Mac"
 this_pc_label = "यह PC"
 this_computer_label = "यह कंप्यूटर"
+
+[core.settings_markdown_colors]
+theme = "थीम"
+plain = "सादा"

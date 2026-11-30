@@ -504,6 +504,8 @@ line_height_hint = "Thêm vào mỗi hàng terminal và mã: px nguyên (2, -1) 
 cell_width_hint = "Thêm vào mỗi cột terminal và mã: px nguyên (1, -1) hoặc phần trăm (-7%). Chữ giữ nguyên kích thước."
 line_height_invalid = "{typed} không phải px nguyên hay phần trăm; các hàng giữ nguyên chiều cao. Thử 2, -1 hoặc 20%."
 cell_width_invalid = "{typed} không phải px nguyên hay phần trăm; các cột giữ nguyên chiều rộng. Thử 1, -1 hoặc -7%."
+markdown_colors = "Màu Markdown"
+theme_draws_headings_inline_code_and_bullets = "Theme vẽ tiêu đề, mã nội dòng và dấu đầu dòng danh sách bằng màu Markdown của giao diện của bạn. Plain vẽ chúng bằng màu chữ. Tự động theo kiểu trò chuyện: Plain trong Reader và Spine, Theme trong Console."
 
 [prefs.agents]
 unnamed_agent = "tác nhân"
