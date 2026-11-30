@@ -1104,6 +1104,7 @@
 :is(.sf-col[data-role='omp.swipe.deck'], .sf-row[data-role='omp.swipe.buttons']) {
 	--swipe-face: light-dark(#fff, color-mix(in srgb, var(--raise), #fff 3%));
 	--swipe-r: 18px;
+	--swipe-words-w: 300px;
 	--swipe-shadow:
 		0 0 0 1px light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 8%)),
 		0 14px 32px -12px light-dark(rgb(0 0 0 / 26%), rgb(0 0 0 / 60%)),
@@ -1112,11 +1113,11 @@
 .sf-col[data-role='omp.swipe.deck'] {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	grid-template-rows: minmax(0, 1fr);
+	/* a card's height, taller for a card whose words need more */
+	grid-template-rows: minmax(400px, auto);
 	align-self: center;
 	width: 100%;
 	max-width: 420px;
-	height: 400px;
 	/* the next card peeks under the top one */
 	margin: 4px 0 16px;
 	> * {
@@ -1125,10 +1126,32 @@
 		min-width: 0;
 		min-height: 0;
 	}
+	/* the cards under and leaving the top one fill the row the top one sizes, growing it for none
+	   of their own words */
+	> :is([data-role='omp.swipe.next'], [data-role='omp.swipe.gone']) {
+		height: 0;
+		min-height: 100%;
+	}
 }
 .sf-col[data-role='omp.swipe.deck']:has(> [data-role='omp.swipe.done']) {
-	height: 280px;
 	margin-bottom: 4px;
+}
+/* media earns a card the stack's whole width; a card of words alone and the done panel keep a
+   playing card's portrait shape. The card under the top one takes the top one's shape, so the
+   stack squares up, and its own as it rises. */
+.sf-col:is([data-role='omp.swipe.card'], [data-role='omp.swipe.gone']):not(
+		:has(> [data-role='omp.swipe.media'])
+	),
+.sf-col:is([data-role='omp.swipe.next'], [data-role='omp.swipe.done']) {
+	justify-self: center;
+	width: 100%;
+	max-width: var(--swipe-words-w);
+}
+.sf-col[data-role='omp.swipe.deck']:has(
+		> [data-role='omp.swipe.card'] > [data-role='omp.swipe.media']
+	)
+	> .sf-col[data-role='omp.swipe.next'] {
+	max-width: none;
 }
 .sf-col:is(
 	[data-role='omp.swipe.card'],
@@ -1362,13 +1385,14 @@
 		justify-content: center;
 		align-items: center;
 		gap: 12px;
-		padding: 36px 34px;
+		padding: 36px 26px;
 		text-align: center;
+		text-wrap: balance;
 		box-shadow: none;
 		> [data-role='omp.ask.text'] {
 			font-size: 15px;
 		}
-		> .sf-col[data-role='omp.ask.bullets'] {
+		> :is(.sf-col[data-role='omp.ask.bullets'], [data-role='omp.ask.pre']) {
 			text-align: left;
 		}
 	}
@@ -1378,11 +1402,12 @@
 	}
 }
 /* stamps: KEEP / DROP in the corners, tilted, SKIP at the top's middle; hidden until the drag
-   nears their side or the card goes their way */
+   nears their side or the card goes their way. A long label wraps inside the card. */
 .sf-text[data-role='omp.swipe.stamp'] {
 	position: absolute;
 	top: 22px;
 	z-index: 2;
+	max-width: calc(100% - 56px);
 	padding: 3px 10px 2px;
 	border: 3px solid var(--tc);
 	border-radius: 9px;
@@ -1390,8 +1415,9 @@
 	color: var(--tc);
 	font: 800 28px/1.1 var(--sans);
 	letter-spacing: 0.08em;
+	text-align: center;
 	text-transform: uppercase;
-	white-space: nowrap;
+	text-wrap: balance;
 	opacity: 0;
 	pointer-events: none;
 	&[data-tone='success'] {
@@ -1441,7 +1467,8 @@
 	align-items: center;
 	justify-content: center;
 	gap: 8px;
-	padding: 24px 28px;
+	padding: 24px;
+	text-wrap: balance;
 	border-radius: var(--swipe-r);
 	text-align: center;
 	background:
@@ -1483,10 +1510,13 @@
 	color: var(--t3);
 	font-variant-numeric: tabular-nums;
 }
-.sf-col[data-role='omp.swipe.done'] > .sf-text[data-role='omp.ask.text'] {
+/* the keys left, a line each */
+.sf-col[data-role='omp.swipe.done.keys'] {
 	margin-top: 6px;
-	font: 13px/1.4 var(--sans);
-	color: var(--t3);
+	> .sf-text[data-role='omp.ask.text'] {
+		font: 13px/1.4 var(--sans);
+		color: var(--t3);
+	}
 }
 @keyframes omp-swipe-done {
 	from {
