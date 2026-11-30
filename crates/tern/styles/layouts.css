@@ -692,7 +692,8 @@ html.tabs-h.lay-tiles #tabbar .tb-add {
 }
 /* dragging a tab (tabdrag.rs): the held tab follows the pointer as a card
    over its neighbors (inline transform), which slide out of its way
-   without lighting up as it passes */
+   without lighting up as it passes. The card itself takes the pointer: let
+   go in its own place, the press is the click it meant */
 #tabbar .tb-tabs.dragging .tt {
 	pointer-events: none;
 	transition: transform 0.32s var(--out);
@@ -700,6 +701,7 @@ html.tabs-h.lay-tiles #tabbar .tb-add {
 	   passes over show through it (and float's pill is glass already) */
 	&.lifted {
 		z-index: 2;
+		pointer-events: auto;
 		transition: none;
 		color: var(--t1);
 		background: rgb(from var(--pop-bg) r g b/1);

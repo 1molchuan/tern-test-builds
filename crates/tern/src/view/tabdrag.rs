@@ -2,15 +2,17 @@
 //! and the vertical list ([`super::vtabs`]).
 //!
 //! A primary press on a tab arms a drag (a finger's does not: it scrolls
-//! the list). Past [`THRESHOLD`] px of travel the tab lifts (`.lifted`, its
+//! the list). Past [`THRESHOLD`] px of travel along the list the tab lifts (`.lifted`, its
 //! list `.dragging`) and follows the pointer along its list — across the
 //! tab bar, down the rail's tab bar and the vertical list — while the tabs
 //! between its place and the one under it slide out of its way. The
 //! release drops it there: the session takes the new order
 //! ([`Session::move_tab_to`]) and the list's own re-layout motion carries
 //! the tab from where it was let go into its place (the tab bar's starts
-//! from [`shift`]). A drag never selects the tab it moves; Esc puts it
-//! back ([`cancel`]).
+//! from [`shift`]). A tab that left its place is not selected by the
+//! release, but the tab bar's let go in its own place (a click whose
+//! pointer wandered) clicks as usual (the held tab takes the pointer,
+//! `layouts.css`); Esc puts it back ([`cancel`]).
 //!
 //! A tab moves among its own session's tabs: in the vertical list it stays
 //! in its group, and under a filter it trades places with the matching
@@ -43,7 +45,8 @@ use stencil_ui::{
 use super::{Tern, tabbar, vtabs};
 use crate::{session::hosts::host_of, settings::Layout};
 
-/// Pointer travel (px) before a press on a tab becomes a drag.
+/// Pointer travel (px) along the list before a press on a tab becomes a
+/// drag.
 const THRESHOLD: f32 = 4.0;
 /// How far (px) a held tab may travel past the first or last place.
 const OVERDRAG: f32 = 8.0;
@@ -106,6 +109,8 @@ struct Press {
 	zoom:         Zoom,
 	/// Past the threshold: the tab follows the pointer.
 	lifted:       bool,
+	/// It left its place at some point: the release clicks nothing.
+	moved:        bool,
 	/// The session's tabs in the list (a session's drag: its host's
 	/// groups), as laid out (measured on lifting and after a rebuild).
 	slots:        Vec<Slot>,
@@ -189,13 +194,22 @@ fn start(app: &mut Tern, list: List, what: What, id: u64, space: u64, ev: &Event
 		id,
 		space,
 		start: Vec2::new(ev.x, ev.y),
-		arm: Arm::new(Vec2::new(ev.x, ev.y), THRESHOLD, Axis::Both),
+		arm: Arm::new(
+			Vec2::new(ev.x, ev.y),
+			THRESHOLD,
+			if vertical {
+				Axis::Vertical
+			} else {
+				Axis::Horizontal
+			},
+		),
 		scroll_start: app.ui.node(host).scroll[usize::from(vertical)],
 		scroll: AutoScroll::default(),
 		at: Vec2::new(ev.x, ev.y),
 		vertical,
 		zoom,
 		lifted: false,
+		moved: false,
 		slots: Vec::new(),
 		from: 0,
 		to: 0,
@@ -273,8 +287,6 @@ fn follow(app: &mut Tern, list: List, ev: &Event) {
 			return;
 		}
 		p.lifted = true;
-		// A drag, so the release selects nothing.
-		app.ui.deny_click();
 		if let Some((node, anim)) = app.tab_drag.settle.take()
 			&& app.ui.contains(node)
 		{
@@ -398,6 +410,11 @@ fn place(app: &mut Tern) {
 		.take_while(|s| drag::row_zone(center, s.start, s.size, 0.0) == drag::Zone::Before)
 		.count();
 	p.to = from + after - before;
+	if p.to != from && !p.moved {
+		// A drag now, so the release selects nothing.
+		p.moved = true;
+		app.ui.deny_click();
+	}
 	// The tabs it passed close up by its length and the gap between tabs.
 	let gap = match p.slots.as_slice() {
 		[a, b, ..] => (b.start - (a.start + a.size)).max(0.0),

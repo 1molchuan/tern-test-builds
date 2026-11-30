@@ -83,6 +83,7 @@ versions (`src/changelog.rs`).
 - Clawdi stops purring once you stop petting it, instead of purring on while you use the mouse elsewhere or while it is out of sight
 - The round button that brings a scrolled-back pane to its latest output no longer sits on a dark square in some panes
 - Git blocks open in repositories that keep files in Git LFS (or use hooks and credential helpers from Homebrew) when Tern starts from the Dock, instead of failing with "git-lfs: command not found"
+- Clicking a tab switches to it even when the mouse moves a little during the click, instead of picking the tab up to move it
 
 #### omp & agent chats
 
