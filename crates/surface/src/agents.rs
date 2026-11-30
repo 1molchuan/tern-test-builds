@@ -10,9 +10,11 @@
 //!   then the hub and, while a turn runs, Stop ([`list`]): the menu rises out
 //!   of the composer (`from` of [`Output::Menu`]), so a tap on the composer
 //!   types and a hold goes to an agent. The hub opens on the click of the HUD's
-//!   agents segment (the `omp.hud.seg` whose click is `agents.open`), or of
-//!   omp's tray (`omp.tray`, sent instead to a host with the `tray` feature,
-//!   [`crate::tray`]). Neither shows on the phone: the segment gives way
+//!   agents segment (the `omp.hud.seg` whose click is `agents.open`). A host
+//!   with the `tray` feature gets omp's tray (`omp.tray`, [`crate::tray`])
+//!   instead, which opens no hub: there the hold lists every agent, All
+//!   agents raises that list ([`open`]) and Kill goes through the tray's card
+//!   action ([`kill`]). Neither shows on the phone: the segment gives way
 //!   (`.ag-seg`), as the tray does.
 //! - The folded composer's caption says who a message goes to: the agent omp
 //!   shows, else the program ([`addressee`]).
@@ -28,13 +30,13 @@ use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
 };
-use stencil_ui::{Event, EventKind, HasUi, NodeId, PointerButton, Ui};
+use stencil_ui::{Event, EventKind, HasUi, Modifiers, NodeId, PointerButton, Ui};
 
 use crate::{
 	Haptic,
 	props::Props,
 	text,
-	view::{self, Cx, MenuItem, MenuRow, Output, State},
+	view::{self, Cx, MenuItem, MenuRow, Output, State, queue_act},
 };
 
 /// The hub's click action on the HUD's agents segment.
@@ -57,6 +59,9 @@ pub(crate) struct Agents {
 	/// The node whose click opens the hub: the HUD's agents segment, else
 	/// omp's tray.
 	hub:      Option<String>,
+	/// `hub` is omp's tray, which opens no hub: the phone lists the agents
+	/// itself ([`open`]) and kills through the tray's cards ([`kill`]).
+	tray:     bool,
 	/// A turn runs (the composer's `pending` tone): Stop is offered.
 	running:  bool,
 	/// The host is a phone: holding the composer lists the agents.
@@ -81,24 +86,15 @@ pub(crate) struct Agents {
 }
 
 impl Agents {
-	/// The node whose click opens the hub.
-	pub(crate) fn hub(&self) -> Option<String> {
-		self.hub.clone()
-	}
-
-	/// Whether there is a hub to open: the session has agents.
-	pub(crate) const fn has_hub(&self) -> bool {
-		self.hub.is_some()
+	/// Whether there is a way into the session's agents ([`open`]): omp's
+	/// hub, or on a tray host any agent to list.
+	pub(crate) fn has_hub(&self) -> bool {
+		self.hub.is_some() && !(self.tray && self.roster.1.is_empty() && self.carded.is_empty())
 	}
 
 	/// The composer's node, whose actions show an agent or stop the turn.
 	pub(crate) fn composer(&self) -> Option<String> {
 		self.composer.clone()
-	}
-
-	/// Runs hub action `act` on `agent` once the hub's Agents tab draws.
-	pub(crate) fn defer(&mut self, act: &str, agent: &str) {
-		self.pending = Some((act.to_owned(), agent.to_owned()));
 	}
 }
 
@@ -217,6 +213,7 @@ pub(crate) fn sync<A: HasUi>(cx: &mut Cx<'_, A>) {
 	// omp's tray takes `agents.open` as its pill's segment did.
 	let tray = dock.and_then(|d| doc.children(d).find(|n| crate::tray::is_tray(n)));
 	ag.hub = seg.or(tray).map(|n| n.id().to_owned());
+	ag.tray = seg.is_none() && tray.is_some();
 	if phone && let Some(main) = doc.get("main") {
 		let stamp = main.subtree();
 		if ag.roster.0 != Some(stamp) {
@@ -295,9 +292,19 @@ pub(crate) fn agent_id(name: &str) -> String {
 /// a phone whose session has agents: the agents to jump to, the main session
 /// first while omp shows one of them and running ones before the rest, at
 /// most [`LISTED`], then the hub and, while a turn runs, Stop; the menu rises
-/// out of `from` (a medium impact as it lifts). False elsewhere, and while
-/// omp shows no hub.
+/// out of `from` (a medium impact as it lifts). On a tray host, which opens no
+/// hub, it lists every agent. False elsewhere, while omp shows no hub, and on
+/// a tray host with nothing to list.
 pub(crate) fn list(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
+	if !menu(st, from, x, y) {
+		return false;
+	}
+	st.out.push(Output::Haptic(Haptic::Medium));
+	true
+}
+
+/// The menu [`list`] raises, without its impact; whether there was one.
+fn menu(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 	let ag = &st.chrome.agents;
 	let (true, Some(hub), Some(_)) = (ag.phone, ag.hub.clone(), ag.composer.as_ref()) else {
 		return false;
@@ -307,9 +314,13 @@ pub(crate) fn list(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 		.iter()
 		.filter(|c| ag.roster.1.iter().all(|a| a.id != c.id));
 	let mut agents: Vec<&Agent> = ag.roster.1.iter().chain(carded).collect();
+	if ag.tray && agents.is_empty() && ag.main.is_none() {
+		return false;
+	}
 	// A stable sort: each group keeps the order the session named them in.
 	agents.sort_by_key(|a| !matches!(a.status.as_str(), "running" | "pending"));
-	let mut items: Vec<MenuItem> = Vec::with_capacity(agents.len().min(LISTED) + 5);
+	let shown = if ag.tray { agents.len() } else { LISTED };
+	let mut items: Vec<MenuItem> = Vec::with_capacity(agents.len().min(shown) + 5);
 	items.push(MenuItem {
 		row: MenuRow::Header,
 		label: tr!("agents.jump_to").into(),
@@ -321,21 +332,26 @@ pub(crate) fn list(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 			..MenuItem::new(format!("{LOCAL}main"), tr!("agents.main"))
 		});
 	}
-	for a in agents.iter().take(LISTED) {
+	for a in agents.iter().take(shown) {
 		items.push(MenuItem {
 			icon: Some(status_icon(&a.status).into()),
 			detail: (!a.task.is_empty()).then(|| a.task.clone()),
 			..MenuItem::new(format!("{LOCAL}open:{}", a.id), a.id.clone())
 		});
 	}
-	items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
-	let all = if agents.len() > LISTED {
-		tr!("agents.all_agents", count = agents.len())
-	} else {
-		tr!("agents.all_agents_unspecified").into_owned()
-	};
-	items.push(MenuItem { icon: Some("users".into()), ..MenuItem::new(HUB_ACT, all) });
-	if ag.running && agents.iter().any(|a| a.status == "running") {
+	let stop = ag.running && agents.iter().any(|a| a.status == "running");
+	if !ag.tray {
+		items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
+		let all = if agents.len() > LISTED {
+			tr!("agents.all_agents", count = agents.len())
+		} else {
+			tr!("agents.all_agents_unspecified").into_owned()
+		};
+		items.push(MenuItem { icon: Some("users".into()), ..MenuItem::new(HUB_ACT, all) });
+	} else if stop {
+		items.push(MenuItem { row: MenuRow::Separator, ..MenuItem::default() });
+	}
+	if stop {
 		items.push(MenuItem {
 			icon: Some("stop".into()),
 			danger: true,
@@ -344,9 +360,45 @@ pub(crate) fn list(st: &mut State, from: NodeId, x: f32, y: f32) -> bool {
 		});
 	}
 	st.chrome.agents.at = Vec2::new(x, y);
-	st.out.push(Output::Haptic(Haptic::Medium));
 	st.out
 		.push(Output::Menu { node: hub, item: None, x, y, items, from: Some(from) });
+	true
+}
+
+/// Opens the way into the session's agents (the phone's All agents, its
+/// agent pill): omp's hub on the next sync, as a click on the HUD's agents
+/// segment does, or on a tray host, whose tray opens none, the list the
+/// composer's hold raises ([`list`]), rising out of the composer. False while
+/// omp shows neither.
+pub(crate) fn open<A: 'static>(st: &mut State, ui: &mut Ui<A>) -> bool {
+	let ag = &st.chrome.agents;
+	let Some(hub) = ag.hub.clone() else {
+		return false;
+	};
+	if !ag.tray {
+		queue_act(st, &hub, None, HUB_ACT, Modifiers::default());
+		return true;
+	}
+	let Some(from) = ag.composer.as_ref().and_then(|c| st.nodes.get(c)).map(|m| m.el) else {
+		return false;
+	};
+	let r = ui.rect(from);
+	menu(st, from, r.center().x, r.y)
+}
+
+/// Kills subagent `agent`: on a tray host through the tray's card action,
+/// else by opening the hub, which runs its Kill on that agent as it draws
+/// ([`picker`]). False while omp shows no hub.
+pub(crate) fn kill(st: &mut State, agent: &str) -> bool {
+	let Some(hub) = st.chrome.agents.hub.clone() else {
+		return false;
+	};
+	if st.chrome.agents.tray {
+		st.event(json!({ "ev": "action", "id": hub, "act": "tray.kill", "value": agent_id(agent) }));
+	} else {
+		queue_act(st, &hub, None, HUB_ACT, Modifiers::default());
+		st.chrome.agents.pending = Some(("kill".to_owned(), agent.to_owned()));
+	}
 	true
 }
 
@@ -420,7 +472,7 @@ pub(crate) fn row_menu<A: 'static>(
 			)
 		});
 	}
-	if st.chrome.agents.hub.is_some() {
+	if st.chrome.agents.has_hub() {
 		items.push(MenuItem {
 			icon: Some("users".into()),
 			..MenuItem::new(format!("{LOCAL}hub"), tr!("agents.all_agents_unspecified"))
@@ -463,10 +515,7 @@ pub(crate) fn local<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, act: &str) -> bool {
 			cx.st.toggle(cx.ui, id);
 		},
 		"hub" => {
-			if let Some(h) = ag.hub.clone() {
-				cx.st
-					.event(json!({ "ev": "action", "id": h, "act": HUB_ACT }));
-			}
+			open(cx.st, cx.ui);
 		},
 		"stop" => {
 			if let Some(c) = ag.composer.clone() {

@@ -207,15 +207,12 @@ impl View {
 		self.st.borrow().chrome.agents.has_hub()
 	}
 
-	/// Opens omp's agent hub, as a click on the HUD's agents segment does,
-	/// on the next sync; false while omp shows none.
-	pub fn open_hub(&mut self) -> bool {
-		let mut st = self.st.borrow_mut();
-		let Some(hub) = st.chrome.agents.hub() else {
-			return false;
-		};
-		queue_act(&mut st, &hub, None, "agents.open", Modifiers::default());
-		true
+	/// Opens the way into the session's agents: omp's agent hub, as a click
+	/// on the HUD's agents segment does, on the next sync, or on a tray host
+	/// (whose tray opens no hub) the list a hold on the composer raises;
+	/// false while omp shows neither.
+	pub fn open_hub<A: 'static>(&mut self, ui: &mut Ui<A>) -> bool {
+		crate::agents::open(&mut self.st.borrow_mut(), ui)
 	}
 
 	/// Stops the turn omp runs (the composer's Stop) on the next sync; false
@@ -229,14 +226,11 @@ impl View {
 		true
 	}
 
-	/// Kills subagent `agent`: opens the agent hub, which runs its Kill on
-	/// that agent as it draws; false while omp shows no hub to open.
+	/// Kills subagent `agent`: on a tray host through the tray's card, else
+	/// by opening the agent hub, which runs its Kill on that agent as it
+	/// draws; false while omp shows no hub.
 	pub fn kill(&mut self, agent: &str) -> bool {
-		if !self.open_hub() {
-			return false;
-		}
-		self.st.borrow_mut().chrome.agents.defer("kill", agent);
-		true
+		crate::agents::kill(&mut self.st.borrow_mut(), agent)
 	}
 
 	/// Goes up `levels` of [`View::crumbs`] (at least one; past the root, to

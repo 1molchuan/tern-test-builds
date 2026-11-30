@@ -100,6 +100,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Tapping Latest in a scrolled-back chat takes you to the newest message without opening the keyboard
+- All agents (in ⋯ and on the agent's title) and Kill agent work again with the latest omp: All agents, like holding the composer, lists every agent of the session to open
 
 ## 0.9.39
 

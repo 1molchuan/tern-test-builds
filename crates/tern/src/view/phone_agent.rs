@@ -144,18 +144,18 @@ fn viewing(app: &Tern) -> Option<Viewing> {
 }
 
 /// Runs `f` on the focused pane's live omp view; re-renders when it acted.
-fn with_view(app: &mut Tern, f: impl FnOnce(&mut View) -> bool) -> bool {
+fn with_view(app: &mut Tern, f: impl FnOnce(&mut View, &mut Ui<Tern>) -> bool) -> bool {
 	let Some(pane) = app.session.focus_id() else {
 		return false;
 	};
-	let Tern { session, stage, .. } = app;
+	let Tern { session, stage, ui, .. } = app;
 	let Some(term) = session.pane(pane).and_then(|p| p.term.as_ref()) else {
 		return false;
 	};
 	let Some(view) = stage.surfaces_mut(pane).and_then(|(_, v)| v.live_mut(term)) else {
 		return false;
 	};
-	let acted = f(view);
+	let acted = f(view, ui);
 	if acted {
 		app.render();
 	}
@@ -248,7 +248,7 @@ pub fn actions(app: &mut Tern, page: NodeId) {
 			.key("agent-stop")
 			.on_click(|app| {
 				phone_sheet::close(app);
-				if with_view(app, View::interrupt) {
+				if with_view(app, |v, _| v.interrupt()) {
 					touch::haptic(app, Haptic::Rigid);
 				}
 			})
@@ -312,7 +312,7 @@ fn kill_page(app: &mut Tern, agent: String) {
 				.key("agent-kill-confirm")
 				.on_click(move |app| {
 					phone_sheet::close(app);
-					with_view(app, |v| v.kill(&name));
+					with_view(app, |v, _| v.kill(&name));
 				})
 				.mount(ui, group);
 			Row::new(tr!("phone.agent.cancel"))
