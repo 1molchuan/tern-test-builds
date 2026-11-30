@@ -93,7 +93,12 @@ stencil-system = { path = "crates/system" }
 stencil-sys = { path = "crates/sys" }
 stencil-term = { path = "crates/term" }
 stencil-termview = { path = "crates/termview" }
-stencil-tern = { path = "crates/tern" }
+# Without Tern's default features: under workspace feature unification
+# (.cargo/config.toml) a dependent asking for them (tern-tray) turned them
+# on in every build, CI's `--no-default-features` ones too, shipping the
+# dev-only `cloud` and `workplane` (crates/tern/Cargo.toml). The devtools
+# stay, which every build CI ships has.
+stencil-tern = { path = "crates/tern", default-features = false, features = ["devtools"] }
 stencil-tern-icons = { path = "crates/tern-icons" }
 stencil-tex = { path = "crates/tex" }
 stencil-text = { path = "crates/text" }

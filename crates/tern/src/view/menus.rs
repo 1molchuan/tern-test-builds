@@ -21,13 +21,15 @@ use stencil_surface::Misspelling;
 use stencil_termview::{GridMenu, TermHost};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
-	Component, Event, Fragment, Key, Modifiers, NodeId, Tag, Ui,
+	Component, Fragment, Modifiers, NodeId, Tag, Ui,
 	css::Property,
 	gfx::Rect,
 	input::EditMenu,
 	placement::{Overflow, Side, place_fixed},
 	ui,
 };
+#[cfg(cloud)]
+use stencil_ui::{Event, Key};
 
 use super::{Tern, ask, browser, commands::Command, file, guard, keys, tabbar};
 #[cfg(cloud)]

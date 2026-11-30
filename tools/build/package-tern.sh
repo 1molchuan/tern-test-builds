@@ -435,7 +435,7 @@ fi
 # Release builds carry Luau's native code generator for plugins; dev builds
 # leave it out (`luau-jit`, crates/tern/Cargo.toml). Every `ci` profile build
 # leaves out Tern's default features but the devtools (`devtools`): Send to
-# cloud (`cloud`) ships in none.
+# cloud (`cloud`) and the Workplane (`workplane`) ship in none.
 ${cross[@]+"${cross[@]}"} "${build[@]}" "${products[@]}" --no-default-features \
 	--features stencil-tern/luau-jit,stencil-tern/devtools \
 	--profile ci --locked --target "$triple" >&2
