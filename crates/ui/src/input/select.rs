@@ -1195,8 +1195,7 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 		};
 		// Content laid out outside any inline formatting context (a block
 		// formula) is a line of its own.
-		let holder = inline_layout(doc, node)
-			.map_or((node, None), |(holder, inline)| (holder, Some(inline.origin)));
+		let holder = line_of(doc, node).map_or((node, None), |(holder, origin)| (holder, Some(origin)));
 		let cell = cell_of(doc, node);
 		let breaks = |from: Option<NodeId>| from.map_or("\n", |from| line_break(doc, from, node));
 		let empty_item = after_marker && last.is_some_and(|last| ends_empty_item(doc, last, node));
@@ -1249,6 +1248,22 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 		append_stored(doc, c, next..covered.end, last, &mut out, &mut after);
 	}
 	out
+}
+
+/// The inline formatting context whose line `node` sits on: its owner and
+/// origin. An atomic inline box (`inline-block`, such as inline code drawn
+/// as a chip) holds a context of its own but sits on its container's line,
+/// so its text copies onto that line rather than one of its own.
+fn line_of(doc: &Document, node: NodeId) -> Option<(NodeId, gfx::Vec2)> {
+	let (mut owner, mut inline) = inline_layout(doc, node)?;
+	while matches!(
+		doc.node(owner).style.computed.keyword(Property::Display),
+		Some(Keyword::InlineBlock | Keyword::InlineFlex | Keyword::InlineGrid)
+	) && let Some(outer) = inline_layout(doc, owner)
+	{
+		(owner, inline) = outer;
+	}
+	Some((owner, inline.origin))
 }
 
 /// The viewport rectangles the selection highlights (see
