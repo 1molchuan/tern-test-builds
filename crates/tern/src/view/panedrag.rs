@@ -898,4 +898,51 @@ mod tests {
 		app.render();
 		assert_eq!(leaves(&app), [before[0]], "the block closed");
 	}
+
+	/// A git block that could not open its folder (not a repository) shows a
+	/// card over its whole body; the pane's grip must stay on top of it, or
+	/// the block can be neither moved nor closed from its top edge.
+	#[test]
+	fn the_grip_of_a_git_block_on_no_repository_stays_reachable() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer, Ui};
+
+		let dir = tempfile::tempdir().expect("a temp dir");
+		let settings = crate::settings::Settings {
+			shell: String::from("/bin/sh"),
+			confirm_close: crate::settings::ConfirmClose::Never,
+			..Default::default()
+		};
+		let session = crate::session::Session::new(settings, std::env::temp_dir(), true);
+		let mut app = Tern::new(session);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		let pane = app.session.open_git(stencil_git::repos::Place::local(dir.path().to_owned()));
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+		while app.ui.query_all(".gb.stated").expect("parses").is_empty() {
+			assert!(std::time::Instant::now() < deadline, "the block never showed its card");
+			std::thread::sleep(std::time::Duration::from_millis(10));
+			app.poll();
+			app.render();
+		}
+		app.ui.update(1000.0);
+		let leaves = |app: &Tern| app.session.tab().expect("a tab").root.leaves();
+		let before = leaves(&app);
+		assert!(before.contains(&pane));
+		let root = app.stage.pane_root(pane).expect("the block's view");
+		let grip = app
+			.ui
+			.query_all(".tn-grip")
+			.expect("parses")
+			.into_iter()
+			.find(|&g| app.ui.parent(g) == Some(root))
+			.expect("the block's grip");
+		let Vec2 { x, y } = app.ui.rect(grip).center();
+		let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+		let button = PointerButton::Auxiliary;
+		Ui::handle_input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		Ui::handle_input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.render();
+		assert!(!leaves(&app).contains(&pane), "the grip under the card closed its block");
+	}
 }

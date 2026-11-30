@@ -242,12 +242,13 @@
 	}
 }
 
-/* not a repository */
+/* not a repository: over the hidden graph, but under the pane's grip
+   (stage.css .tn-grip), which must stay reachable to move or close the
+   block */
 .gb-state {
 	display: none;
 	position: absolute;
 	inset: 0;
-	z-index: 30;
 	place-items: center;
 	background: var(--tv-bg);
 	.gb.stated & {

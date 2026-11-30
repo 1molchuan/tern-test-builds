@@ -96,6 +96,7 @@ versions (`src/changelog.rs`).
 - A `?` question in PowerShell runs omp in the folder you're in instead of the one PowerShell started in (such as TEMP on Windows)
 - Browser blocks beside another pane no longer turn blurred in the Rail, Float, Studio and Dock layouts
 - When Tern in `tern web serve` runs into an error, it stops and says so instead of freezing the browser tab
+- A git block opened on a folder that isn't a repository shows its handle again, so you can move or close it
 
 #### omp & agent chats
 
