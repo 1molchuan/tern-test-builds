@@ -299,15 +299,20 @@ impl Layer {
 	/// before October 2026 (niri) reset it to the background on unmap.
 	fn arm(&self) {
 		let role = &self.role;
-		if role.version() >= 2 {
-			role.set_layer(LAYER);
+		let armed = Armed::new(
+			role.version(),
+			self.size.get(),
+			margins(self.origin, self.position.get()),
+			self.keyboard.get(),
+		);
+		if let Some(layer) = armed.layer {
+			role.set_layer(layer);
 		}
-		role.set_anchor(Anchor::Top | Anchor::Left);
-		role.set_exclusive_zone(-1);
-		let (width, height) = self.size.get();
-		role.set_size(width, height);
-		self.place();
-		role.set_keyboard_interactivity(self.interactivity());
+		role.set_anchor(armed.anchor);
+		role.set_exclusive_zone(armed.exclusive_zone);
+		role.set_size(armed.size.0, armed.size.1);
+		role.set_margin(armed.margins.0, 0, 0, armed.margins.1);
+		role.set_keyboard_interactivity(armed.keyboard);
 	}
 
 	/// Sends the margins that put the surface at its position.
@@ -316,16 +321,56 @@ impl Layer {
 		self.role.set_margin(top, 0, 0, left);
 	}
 
-	/// How the surface takes the keyboard: on demand (exclusively before
-	/// version 4, which lacks on-demand) while it is key, else never.
+	/// How the surface takes the keyboard now ([`interactivity`]).
 	fn interactivity(&self) -> KeyboardInteractivity {
-		if !self.keyboard.get() {
-			KeyboardInteractivity::None
-		} else if self.role.version() >= 4 {
-			KeyboardInteractivity::OnDemand
-		} else {
-			KeyboardInteractivity::Exclusive
+		interactivity(self.keyboard.get(), self.role.version())
+	}
+}
+
+/// The state [`Layer::arm`] sends a layer surface of a given protocol
+/// version before the commit that maps it.
+#[derive(Debug, PartialEq, Eq)]
+struct Armed {
+	/// The layer (`None` before version 2, which cannot change it: the one
+	/// it was made on stays).
+	layer:          Option<zwlr_layer_shell_v1::Layer>,
+	/// The edges it is anchored to.
+	anchor:         Anchor,
+	/// Its exclusive zone.
+	exclusive_zone: i32,
+	/// Its size in points.
+	size:           (u32, u32),
+	/// Its top and left margins.
+	margins:        (i32, i32),
+	/// How it takes the keyboard.
+	keyboard:       KeyboardInteractivity,
+}
+
+impl Armed {
+	/// The state of a `version` surface of `size` at `margins`, taking the
+	/// keyboard while `keyboard`.
+	fn new(version: u32, size: (u32, u32), margins: (i32, i32), keyboard: bool) -> Self {
+		Self {
+			layer: (version >= 2).then_some(LAYER),
+			anchor: Anchor::Top | Anchor::Left,
+			exclusive_zone: -1,
+			size,
+			margins,
+			keyboard: interactivity(keyboard, version),
 		}
+	}
+}
+
+/// How a `version` layer surface takes the keyboard: on demand (exclusively
+/// before version 4, which lacks on-demand) while it is key (`keyboard`),
+/// else never.
+const fn interactivity(keyboard: bool, version: u32) -> KeyboardInteractivity {
+	if !keyboard {
+		KeyboardInteractivity::None
+	} else if version >= 4 {
+		KeyboardInteractivity::OnDemand
+	} else {
+		KeyboardInteractivity::Exclusive
 	}
 }
 
@@ -1235,5 +1280,32 @@ mod tests {
 		let origin = DVec2 { x: 1440.0, y: -200.0 };
 		assert_eq!(margins(origin, DVec2 { x: 1500.4, y: -100.0 }), (100, 60));
 		assert_eq!(margins(origin, DVec2 { x: 1400.0, y: -250.0 }), (-50, -40), "partly off");
+	}
+
+	#[test]
+	fn remapped_layer_surfaces_ask_for_the_overlay_and_the_keyboard_again() {
+		// Smithay compositors before October 2026 (niri) reset an unmapped
+		// layer surface to the background layer without the keyboard: the
+		// state sent before each map restores both.
+		let key = Armed::new(4, (960, 420), (100, 60), true);
+		assert_eq!(key, Armed {
+			layer:          Some(zwlr_layer_shell_v1::Layer::Overlay),
+			anchor:         Anchor::Top | Anchor::Left,
+			exclusive_zone: -1,
+			size:           (960, 420),
+			margins:        (100, 60),
+			keyboard:       KeyboardInteractivity::OnDemand,
+		});
+		assert_eq!(Armed::new(4, (1, 1), (0, 0), false).keyboard, KeyboardInteractivity::None);
+	}
+
+	#[test]
+	fn older_layer_shells_get_only_requests_they_have() {
+		let v3 = Armed::new(3, (1, 1), (0, 0), true);
+		assert_eq!(v3.keyboard, KeyboardInteractivity::Exclusive, "on-demand needs version 4");
+		assert_eq!(v3.layer, Some(zwlr_layer_shell_v1::Layer::Overlay));
+		let v1 = Armed::new(1, (1, 1), (0, 0), true);
+		assert_eq!(v1.layer, None, "set_layer needs version 2");
+		assert_eq!(v1.keyboard, KeyboardInteractivity::Exclusive);
 	}
 }
