@@ -54,14 +54,18 @@ const VIEW_WAIT: Duration = Duration::from_secs(5);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginPane {
 	/// The block type, `plugin.block`.
-	pub kind:  String,
+	pub kind:       String,
 	/// Its launch arguments.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub args:  Vec<String>,
+	pub args:       Vec<String>,
 	/// Its title in the catalog (the pane's title until the block sets one).
-	pub title: String,
+	pub title:      String,
 	/// Its icon name (`stencil_surface::icons::named`).
-	pub icon:  String,
+	pub icon:       String,
+	/// Its type is declared fullscreen: the block has its tab to itself
+	/// ([`super::fullscreen`]; older structures have none).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub fullscreen: bool,
 }
 
 /// A plugin block a new pane runs (`launch.block`).
@@ -142,6 +146,7 @@ impl Session {
 				args,
 				title: stencil_i18n::tr!("cli.session_plugin.canvas").into_owned(),
 				icon: String::from("sparkle"),
+				fullscreen: false,
 			});
 		}
 		let (_, block) = self.host(host)?.plugins.catalog.block(kind)?;
@@ -150,14 +155,17 @@ impl Session {
 			args,
 			title: block.localized_title().to_owned(),
 			icon: block.icon.clone(),
+			fullscreen: block.fullscreen,
 		})
 	}
 
 	/// Opens a block of plugin type `kind` with `args` on host `host`, in
 	/// `cwd` (`None`: where a new pane starts there), placed where `how`
 	/// says; it takes focus in that host's last session. A split or `over`
-	/// target on another host falls back beside that session's focus. `None`
-	/// when no Ready plugin there defines `kind`.
+	/// target on another host falls back beside that session's focus, and a
+	/// block type declared fullscreen gets a tab of its own whatever `how`
+	/// says ([`Self::indivisible`]). `None` when no Ready plugin there
+	/// defines `kind`.
 	pub fn new_plugin_block(
 		&mut self,
 		host: HostId,
@@ -176,6 +184,7 @@ impl Session {
 		// placement only after restoring that host's current session.
 		self.switch_host(host);
 		let focus = self.focus_id();
+		let how = if plugin.fullscreen { Where::Tab } else { how };
 		// A plugin block runs no program to confine.
 		let id = self.add_pane_on(host, cwd, None, Some(plugin), None);
 		match how {

@@ -52,14 +52,36 @@ pub struct Tab {
 	/// Blocks floating over the tree, each bound to a leaf
 	/// ([`crate::layout::Pip`], `session::pip`).
 	pub pips:    Vec<crate::layout::Pip>,
+	/// The blocks lying on its Workplane's plane, each with what hangs off
+	/// it ([`crate::layout::Sheet`], `session::workplane`); empty unless
+	/// the tab's one leaf is a Workplane.
+	pub sheets:  Vec<crate::layout::Sheet>,
 	/// The block shown over the whole tab for a look, in no split
 	/// (`session::glimpse`).
 	pub glimpse: Option<Glimpse>,
 }
 
 impl Tab {
+	/// Tab `id` of session `space` with pane `pane` alone in it, focused,
+	/// unnamed and with no ceilings: a new tab's.
+	pub const fn alone(id: u64, space: u64, pane: u64) -> Self {
+		Self {
+			id,
+			space,
+			name: None,
+			color: None,
+			limits: Limits::NONE,
+			root: Node::Leaf(pane),
+			focus: pane,
+			zoomed: false,
+			pips: Vec::new(),
+			sheets: Vec::new(),
+			glimpse: None,
+		}
+	}
+
 	/// The blocks drawn: the tree's panes ([`Tab::laid`]), the `PiPs` over
-	/// them that are not stashed and the glimpse.
+	/// them that are not stashed, what lies on its plane and the glimpse.
 	pub fn visible(&self) -> Vec<u64> {
 		let laid = self.laid();
 		let pips: Vec<u64> = self
@@ -70,6 +92,7 @@ impl Tab {
 			.collect();
 		let mut out = laid;
 		out.extend(pips);
+		out.extend(self.plane_panes());
 		out.extend(self.glimpse.map(|g| g.pane));
 		out
 	}

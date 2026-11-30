@@ -865,3 +865,44 @@ fn another_document_in_the_block_starts_at_its_end() {
 	r.settle();
 	assert!(r.grid.view.pos.follow, "tail-locked, as a document first shown");
 }
+
+#[test]
+fn a_scaled_grid_maps_the_pointer_to_the_cell_it_shows() {
+	use stencil_ui::css::Keyword;
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut ui = Ui::<BarApp>::new();
+	ui.add_compiled(&SHEET);
+	ui.set_viewport(800.0, 600.0, 1.0);
+	let body = ui.body();
+	// A host that shows its grid at half size, as a zoomed-out canvas does.
+	let host = ui.create(Tag::Div);
+	ui.append(body, host);
+	ui.set_style(
+		host,
+		InlineStyle::new()
+			.with(P::Position, Keyword::Absolute)
+			.with(P::Left, 40.0)
+			.with(P::Top, 20.0)
+			.with(P::Width, 640.0)
+			.with(P::Height, 400.0)
+			.with(P::Transform, vec![TransformFn::scale(0.5)]),
+	);
+	let mut grid = Grid::mount(&mut ui, host, 1);
+	let inbox = stencil_term::Inbox::new();
+	let term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
+	// The cell as a fit measures it.
+	let m = Metrics { font: grid.sizing.font, w: 8.0, h: 16.0, advance: 8.0 };
+	grid.sizing.metrics = Some(m);
+	ui.update_painted::<Cells, _>(grid.drawn.rows_el, |cells| cells.frame.metrics = Some(m));
+	let origin = ui.rect(grid.drawn.rows_el);
+	// The middle of cell (3, 10) where it shows: half its laid-out offset.
+	let at = Vec2::new(origin.x + 10.5 * m.w * 0.5, origin.y + 3.5 * m.h * 0.5);
+	let cell = grid
+		.cell_at(&mut ui, &term, at.x, at.y)
+		.map(|(cell, _)| cell);
+	assert_eq!(cell, Some((3, 10)));
+	let shown = grid.cell_rect(&mut ui, 3, 10, 1).expect("a measured cell");
+	assert!((shown.center() - at).length() < 0.01, "the cell shows under the pointer: {shown:?}");
+	assert!((shown.w - m.w * 0.5).abs() < 0.01, "at half its width: {shown:?}");
+}

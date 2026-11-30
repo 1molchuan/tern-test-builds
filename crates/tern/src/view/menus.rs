@@ -752,19 +752,20 @@ fn open_pane_menu(
 		};
 		items.push(zoom);
 	}
-	items.push(item(Command::MovePaneToTab));
-	for command in [Command::MovePaneToSession, Command::MovePaneToWindow] {
+	for command in [Command::MovePaneToTab, Command::MovePaneToSession, Command::MovePaneToWindow] {
 		if command.available(app) {
 			items.push(item(command));
 		}
 	}
-	// Notebooks and SQL editors keep its chord: no hint there.
-	let park = item(Command::ParkPane);
-	items.push(if keys::runs(app, Command::ParkPane) {
-		park
-	} else {
-		park.sub(String::new())
-	});
+	if Command::ParkPane.available(app) {
+		// Notebooks and SQL editors keep its chord: no hint there.
+		let park = item(Command::ParkPane);
+		items.push(if keys::runs(app, Command::ParkPane) {
+			park
+		} else {
+			park.sub(String::new())
+		});
+	}
 	items.push(MenuItem::separator());
 	if shell {
 		items.push(item(Command::Find));

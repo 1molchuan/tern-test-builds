@@ -76,7 +76,7 @@ use stencil_kit::{
 	DotState, Empty, Kbds, StatusDot,
 	browser::BrowserView,
 	motion::{
-		Frame, Glide, Pin, SAMPLE_HZ, fling::SpringParams, frames, glide, presented, timing,
+		Frame, Glide, Pin, SAMPLE_HZ, fling::SpringParams, frames, glide, presented, px, timing,
 		translate,
 	},
 };
@@ -97,7 +97,7 @@ use stencil_webview::WebEvent;
 use super::{Tern, commands::Command, find, menus, palette};
 use crate::{
 	gitinfo::Summary,
-	layout::{Axis, Divider, Floor, Rect},
+	layout::{Axis, Divider, Floor, Node, Rect},
 	profile::{self, FontStyle},
 	session::{Pane, Session, Tab, place::Place},
 	settings::Settings,
@@ -244,6 +244,9 @@ struct Motion {
 	timer:   Option<TimerId>,
 	/// A tab switch sliding: `held` are the tab leaving.
 	slide:   Option<Slide>,
+	/// The sheets and tiles of the tab leaving on a slide, which stay
+	/// where its Workplane last put them.
+	cards:   Vec<u64>,
 }
 
 /// A tab switch on the carousel (Tiles, [`slide_way`]): the tab leaving
@@ -576,6 +579,8 @@ enum BodyView {
 	Carly(Box<super::carly::block::CarlyView>),
 	/// A chooser block's filter and block types.
 	Chooser(Box<super::chooser::ChooserView>),
+	/// A Workplane's plane ([`super::workplane`]).
+	Workplane(Box<super::workplane::WorkplaneView>),
 }
 
 impl BodyView {
@@ -767,6 +772,22 @@ impl BodyView {
 	fn canvas_mut(&mut self) -> Option<&mut super::canvas::CanvasBlockView> {
 		match self {
 			Self::Canvas(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The Workplane view.
+	fn workplane(&self) -> Option<&super::workplane::WorkplaneView> {
+		match self {
+			Self::Workplane(view) => Some(view),
+			_ => None,
+		}
+	}
+
+	/// The Workplane view, mutably.
+	fn workplane_mut(&mut self) -> Option<&mut super::workplane::WorkplaneView> {
+		match self {
+			Self::Workplane(view) => Some(view),
 			_ => None,
 		}
 	}
@@ -1164,6 +1185,26 @@ impl Stage {
 		self.panes.iter().filter_map(|v| v.body.canvas())
 	}
 
+	/// Workplane `id`'s view.
+	pub fn workplane(&self, id: u64) -> Option<&super::workplane::WorkplaneView> {
+		self.pane(id).and_then(|v| v.body.workplane())
+	}
+
+	/// Workplane `id`'s view, mutably.
+	pub fn workplane_mut(&mut self, id: u64) -> Option<&mut super::workplane::WorkplaneView> {
+		self.pane_mut(id).and_then(|v| v.body.workplane_mut())
+	}
+
+	/// The panes showing a Workplane.
+	pub fn workplanes(&self) -> Vec<u64> {
+		self
+			.panes
+			.iter()
+			.filter(|v| v.body.workplane().is_some())
+			.map(|v| v.id)
+			.collect()
+	}
+
 	/// Profile block `id`'s view.
 	pub fn profiler(&self, id: u64) -> Option<&super::profiler::ProfilerView> {
 		self.pane(id).and_then(|v| v.body.profiler())
@@ -1279,6 +1320,7 @@ pub fn mount(app: &mut Tern) {
 	);
 	app.stage.root = r.root;
 	ui.observe_size(r.root, resized);
+	super::workplane::attach(ui, r.root);
 	let body = ui.body();
 	ui.on_capture(body, EventKind::PointerDown, edge_bar);
 }
@@ -1476,6 +1518,7 @@ fn mount_pane(app: &mut Tern, id: u64) {
 	let canvas = app.session.pane(id).and_then(|p| p.canvas().cloned());
 	let profiled = app.session.pane(id).and_then(|p| p.profile().cloned());
 	let carly = app.session.pane(id).is_some_and(Pane::is_carly);
+	let workplane = app.session.pane(id).and_then(|p| p.workplane().copied());
 	let chooser = app
 		.session
 		.pane(id)
@@ -1590,6 +1633,11 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		Component::<Tern>::mount(stencil_tern_icons::Icon::Message, ui, r.glyph);
 		ui.add_class(r.root, "carly");
 		BodyView::Carly(Box::new(super::carly::block::mount(ui, r.body, id)))
+	} else if let Some(block) = workplane {
+		ui.clear_children(r.glyph);
+		Component::<Tern>::mount(stencil_tern_icons::Icon::Diagram, ui, r.glyph);
+		ui.add_class(r.root, "workplane");
+		BodyView::Workplane(Box::new(super::workplane::mount(ui, root, r.body, id, &block)))
 	} else if let Some(entries) = chooser {
 		ui.clear_children(r.glyph);
 		Component::<Tern>::mount(stencil_tern_icons::Icon::Plus, ui, r.glyph);
@@ -1804,6 +1852,13 @@ fn head_double_click(app: &mut Tern, id: u64) {
 		super::glimpse::keep(app, super::file::Where::Beside);
 		return;
 	}
+	// A block on a Workplane: the camera frames its sheet.
+	if let Some(plane) = app.session.workplane_of(id).filter(|&plane| plane != id) {
+		app.session.focus(id);
+		app.render();
+		super::workplane::frame(app, plane, id);
+		return;
+	}
 	app.session.focus(id);
 	let preview = app
 		.session
@@ -1853,9 +1908,14 @@ fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 	let secondary = ev.button == stencil_ui::PointerButton::Secondary
 		|| (cfg!(target_os = "macos") && ev.mods.secondary);
-	super::panedrag::arm(app, super::panedrag::Dragged::Pane(id), ev);
-	app.session.focus(id);
-	app.render();
+	if app.session.on_plane(id) {
+		// A block on a Workplane moves on its plane, not between splits.
+		super::workplane::grab(app, id, ev);
+	} else {
+		super::panedrag::arm(app, super::panedrag::Dragged::Pane(id), ev);
+		app.session.focus(id);
+		app.render();
+	}
 	if secondary {
 		let selected = app
 			.session
@@ -1923,7 +1983,8 @@ pub(super) const fn carry(app: &mut Tern, x: f32) {
 /// slides (`heading.from`, [`carry`]); none does in other layouts, with
 /// the overview up or a divider held, when the tab leaving closed, and
 /// when either tab floats a picture in picture, a glimpse or holds a
-/// browser page (a native view that a transform does not move).
+/// browser page (a native view that a transform does not move), in a split
+/// or hanging off a sheet.
 fn slide_way(app: &Tern, old: &Laid, new: &Laid, heading: Heading) -> Option<f32> {
 	let step = heading.step;
 	if heading.from.is_none()
@@ -1940,10 +2001,11 @@ fn slide_way(app: &Tern, old: &Laid, new: &Laid, heading: Heading) -> Option<f32
 				.panes
 				.iter()
 				.all(|&(id, _)| app.stage.web(id).is_none())
-			&& app
-				.session
-				.tab_by_id(laid.tab)
-				.is_some_and(|t| t.pips.is_empty() && t.glimpse.is_none())
+			&& app.session.tab_by_id(laid.tab).is_some_and(|t| {
+				t.pips.is_empty()
+					&& t.glimpse.is_none()
+					&& t.plane_panes().all(|id| app.stage.web(id).is_none())
+			})
 	};
 	if !plain(old) || !plain(new) {
 		return None;
@@ -2322,8 +2384,16 @@ pub fn sync(app: &mut Tern) {
 					.unwrap_or((0.0, 0.0));
 				let to = -sign * (w + super::files::room(app));
 				let slide = Slide { start: app.ui.now, from, to, v };
-				app.stage.motion =
-					Some(Motion { held: old.panes.clone(), slide: Some(slide), ..Motion::default() });
+				let cards = app
+					.session
+					.tab_by_id(old.tab)
+					.map_or_default(|t| t.plane_panes().collect());
+				app.stage.motion = Some(Motion {
+					held: old.panes.clone(),
+					slide: Some(slide),
+					cards,
+					..Motion::default()
+				});
 				slid = true;
 			}
 		}
@@ -2361,6 +2431,9 @@ pub fn sync(app: &mut Tern) {
 			if let Some(screen) = v.body.screen() {
 				screen.release(ui);
 			}
+			if let Some(plane) = v.body.workplane() {
+				plane.release(ui);
+			}
 			// A page sliding out is still there to keep a still of.
 			if let Some(web) = v.body.web() {
 				web.keep_still(ui);
@@ -2394,6 +2467,12 @@ pub fn sync(app: &mut Tern) {
 	let glimpse = tab.as_ref().and_then(|t| t.glimpse).map(|g| g.pane);
 	let peeked = super::phone_peek::peeked(app);
 	super::pip::plan(app);
+	// What lies on the shown tab's Workplane shows where its camera says.
+	let plane = super::workplane::plan(app, tab.as_ref());
+	let on_workplane = tab.as_ref().is_some_and(
+		|t| matches!(t.root, Node::Leaf(id) if app.session.pane(id).is_some_and(Pane::is_workplane)),
+	);
+	app.ui.toggle_class(app.stage.root, "wp", on_workplane);
 	for &(_, root) in &ghosts {
 		app.ui.toggle_class(root, "multi", look.multi);
 		app.ui.toggle_class(root, "lone", look.lone);
@@ -2404,6 +2483,11 @@ pub fn sync(app: &mut Tern) {
 	sync_dividers(app, &dividers, tab.as_ref().map(|t| &t.root));
 	let held = app.stage.motion.as_ref().map_or_default(|m| m.held.clone());
 	let sliding = app.stage.motion.as_ref().is_some_and(|m| m.slide.is_some());
+	let held_cards = app
+		.stage
+		.motion
+		.as_ref()
+		.map_or_default(|m| m.cards.clone());
 	let font = app.session.settings.font_size;
 	let settings = &app.session.settings;
 	let grid_options = Options {
@@ -2440,12 +2524,19 @@ pub fn sync(app: &mut Tern) {
 		let session_pip = session.is_pip(me);
 		let floating = session_pip || pip.shows(me);
 		let glimpsed = glimpse == Some(me);
+		// A sheet or tile of the shown Workplane: its box is the plane's to
+		// write ([`super::workplane::sync`]).
+		let lying = plane.of(me).filter(|_| !glimpsed).copied();
 		let placed =
 			move |list: &[(u64, Rect)]| list.iter().find(|(id, _)| *id == me).map(|(_, r)| *r);
 		// Where a pane in flight lands; `None` for one not in flight.
 		let mut lands = None;
 		let rect = if glimpsed {
 			Some(super::glimpse::RECT)
+		} else if lying.is_some() || held_cards.contains(&me) {
+			// A card of the shown plane, or of the one sliding out, which
+			// keeps the box its Workplane last wrote.
+			Some(crate::layout::FULL)
 		} else if floating {
 			pip.shows(me).then_some(crate::layout::FULL)
 		} else if peeked == Some(me) {
@@ -2503,13 +2594,25 @@ pub fn sync(app: &mut Tern) {
 			continue;
 		};
 		// The tab sliding out keeps the look it last showed.
-		if sliding && placed(&rects).is_none() {
+		if sliding && placed(&rects).is_none() && lying.is_none() {
 			continue;
 		}
 		let on = worn.focus == Some(view.id);
 		ui.toggle_class(view.root, "on", on);
 		ui.toggle_class(view.root, "glimpse", glimpsed);
-		if floating {
+		ui.toggle_class(view.root, "sheet", lying.is_some_and(|p| !p.tile));
+		ui.toggle_class(view.root, "tile", lying.is_some_and(|p| p.tile));
+		if lying.is_some() {
+			// A card on the plane: its own look, no split's, and no longer
+			// the picture in picture it may have been.
+			if ui.has_class(view.root, "pip") {
+				unfloated.push((view.root, view.id));
+			}
+			ui.toggle_class(view.root, "dim", dim > 0 && !on);
+			ui.toggle_class(view.root, "multi", false);
+			ui.toggle_class(view.root, "lone", false);
+			ui.toggle_class(view.root, "foot", false);
+		} else if floating {
 			// Its box, classes and motion are the PiP view's.
 			ui.toggle_class(view.root, "dim", false);
 			ui.toggle_class(view.root, "multi", false);
@@ -2548,7 +2651,10 @@ pub fn sync(app: &mut Tern) {
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
-		ui.toggle_class(view.root, "headed", glimpsed || (!floating && worn.headed));
+		// A card on a plane always wears its header, its handle; the
+		// Workplane under them wears none, its tab names it.
+		let headed = lying.is_some() || (!floating && worn.headed && !pane.is_workplane());
+		ui.toggle_class(view.root, "headed", glimpsed || headed);
 		// An exited program's transcript draws once more, its surfaces
 		// closed. The grid fits its element once the frame is laid out
 		// ([`fit`]).
@@ -2588,7 +2694,8 @@ pub fn sync(app: &mut Tern) {
 		}
 		let float = session_pip.then_some(pip.expanded_is(me));
 		let zoomed = worn.zoomed && on && !session_pip;
-		sync_head(ui, view, pane, &place, git, zoomed, worn.lone, studio, float);
+		let lone = worn.lone && lying.is_none();
+		sync_head(ui, view, pane, &place, git, zoomed, lone, studio, float);
 		sync_card(ui, view, pane, &place, one);
 		sync_wait(ui, view, wait);
 		// A program drawing a live surface shows its own progress (omp's
@@ -2633,6 +2740,7 @@ pub fn sync(app: &mut Tern) {
 	super::notebook::sync(app);
 	super::board::sync(app);
 	super::canvas::sync(app);
+	super::workplane::sync(app);
 	super::profiler::sync(app);
 	super::carly::block::sync(app);
 	super::termlinks::sync(app);
@@ -3083,6 +3191,17 @@ fn start_slide(app: &mut Tern) {
 			.as_ref()
 			.map_or_default(|l| l.panes.as_slice()),
 	);
+	// What lies on either tab's plane slides with it.
+	let leaving_cards: Vec<NodeId> = motion
+		.cards
+		.iter()
+		.filter_map(|&id| app.stage.pane_root(id))
+		.collect();
+	let coming_cards: Vec<NodeId> = app.session.tab().map_or_default(|t| {
+		t.plane_panes()
+			.filter_map(|id| app.stage.pane_root(id))
+			.collect()
+	});
 	let files = super::files::depart(app);
 	// The tab coming in on the panes' spring from where it stands and how
 	// fast it moved (a switch during a slide), a keyframe per 120 Hz frame
@@ -3104,12 +3223,27 @@ fn start_slide(app: &mut Tern) {
 		let at = |x: &f64| Frame::new().set(Property::Transform, translate(f64::from(base) + x, 0.0));
 		ui.animate(node, frames(curve.iter().map(at)), t)
 	};
-	let mut anims = Vec::with_capacity(leaving.len() + coming.len());
+	// A card wears its plane's zoom as its transform: it slides by its
+	// `translate`, which carries that along.
+	let go_card = |ui: &mut stencil_ui::Ui<Tern>, node: NodeId, base: f32| {
+		let at = |x: &f64| {
+			Frame::new().set(Property::Translate, format!("{} 0px", px(f64::from(base) + x)))
+		};
+		ui.animate(node, frames(curve.iter().map(at)), t)
+	};
+	let mut anims =
+		Vec::with_capacity(leaving.len() + coming.len() + leaving_cards.len() + coming_cards.len());
 	for node in leaving.into_iter().chain(files) {
 		anims.push(go(&mut app.ui, node, slide.to));
 	}
 	for node in coming {
 		anims.push(go(&mut app.ui, node, 0.0));
+	}
+	for node in leaving_cards {
+		anims.push(go_card(&mut app.ui, node, slide.to));
+	}
+	for node in coming_cards {
+		anims.push(go_card(&mut app.ui, node, 0.0));
 	}
 	let clip = InsetRect {
 		top:    Length::ZERO,
@@ -3609,6 +3743,7 @@ fn sync_head(
 			tr!("stage.stage.profile_block", head_title = head.title.as_str(),)
 		},
 		None if pane.is_carly() => tr!("stage.stage.carly_block").into_owned(),
+		None if pane.is_workplane() => tr!("stage.stage.workplane").into_owned(),
 		None if pane.is_chooser() => tr!("stage.stage.block_chooser").into_owned(),
 		None if head.agent => tr!("stage.stage.agent_block").into_owned(),
 		None => tr!("stage.stage.shell_block").into_owned(),
@@ -4096,6 +4231,14 @@ pub fn focus_grid(app: &mut Tern) {
 	if let Some(view) = stage.canvas(id) {
 		// A canvas block: its canvas takes the keys unless something in the
 		// block (its text editor, its chrome) holds them.
+		if !view.holds_focus(ui) {
+			view.focus(ui);
+		}
+		return;
+	}
+	if let Some(view) = stage.workplane(id) {
+		// A Workplane: its plane takes the keys unless its dispatcher holds
+		// them.
 		if !view.holds_focus(ui) {
 			view.focus(ui);
 		}

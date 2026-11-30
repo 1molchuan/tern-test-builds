@@ -5,6 +5,18 @@ use stencil_ui::input::TextPos;
 
 use super::*;
 
+/// Viewport rectangle `r` in the px of a box at `origin` that shows `zoom`
+/// times its layout size ([`Grid::zoom`]).
+fn local(r: gfx::Rect, origin: gfx::Rect, zoom: f32) -> gfx::Rect {
+	gfx::Rect::new((r.x - origin.x) / zoom, (r.y - origin.y) / zoom, r.w / zoom, r.h / zoom)
+}
+
+/// Where rectangle `r` of such a box shows in the viewport: [`local`]'s
+/// inverse.
+fn shown(r: gfx::Rect, origin: gfx::Rect, zoom: f32) -> gfx::Rect {
+	gfx::Rect::new(origin.x + r.x * zoom, origin.y + r.y * zoom, r.w * zoom, r.h * zoom)
+}
+
 impl Grid {
 	/// Flashes the selected cells and shows the "Copied" chip at the
 	/// selection's trailing end, starting this frame.
@@ -54,7 +66,7 @@ impl Grid {
 	/// Text selected in a surface overlay (a sheet in the layer) gets both
 	/// over the overlays, as a surface's `copy` action does.
 	fn flash_selection<A: 'static>(&mut self, ui: &mut Ui<A>) {
-		let host = ui.rect(self.flash.flashes);
+		let (host, zoom) = (ui.rect(self.flash.flashes), self.zoom(ui));
 		// The selected text itself, run by run (not the highlight's blank
 		// line ends and empty lines); the highlight where the selection is
 		// not the document's own.
@@ -76,8 +88,8 @@ impl Grid {
 		};
 		let rects: Vec<gfx::Rect> = runs
 			.into_iter()
-			.map(|r| r.translate(-host.x, -host.y))
-			.filter(|r| r.bottom() > 0.0 && r.y < host.h && r.w > 0.0)
+			.map(|r| local(r, host, zoom))
+			.filter(|r| r.bottom() > 0.0 && r.y < host.h / zoom && r.w > 0.0)
 			.collect();
 		self.show_copied(ui, &rects, None);
 		let layer = self.surfaces.layer;
@@ -98,13 +110,13 @@ impl Grid {
 	/// sit in a sheet; nothing shows when the node is out of sight.
 	pub fn flash_copied_at<A: 'static>(&mut self, ui: &mut Ui<A>, rect: gfx::Rect) {
 		let pane = ui.rect(self.root);
-		let shown = rect.intersect(&pane);
-		if shown.is_empty() {
+		let seen = rect.intersect(&pane);
+		if seen.is_empty() {
 			return;
 		}
-		let host = ui.rect(self.flash.flashes);
-		let local = shown.translate(-host.x, -host.y);
-		self.show_copied(ui, &[local], Some(local.right()));
+		let (host, zoom) = (ui.rect(self.flash.flashes), self.zoom(ui));
+		let at = local(seen, host, zoom);
+		self.show_copied(ui, &[at], Some(at.right()));
 		for node in [self.flash.chip, self.flash.flashes] {
 			ui.add_class(node, "over");
 		}
@@ -157,13 +169,11 @@ impl Grid {
 			.fold(0.0, f32::max);
 		// The box the chip must stay in: the flash host where it shows in
 		// the pane (host-local px).
-		let origin = ui.rect(host);
-		let seen = origin
-			.intersect(&ui.rect(self.root))
-			.translate(-origin.x, -origin.y);
+		let (origin, zoom) = (ui.rect(host), self.zoom(ui));
+		let seen = local(origin.intersect(&ui.rect(self.root)), origin, zoom);
 		// The terminal cursor, where it shows: the chip keeps off it too.
 		let cursor = (!ui.has_class(self.cursor.el, "gone"))
-			.then(|| ui.rect(self.cursor.el).translate(-origin.x, -origin.y))
+			.then(|| local(ui.rect(self.cursor.el), origin, zoom))
 			.filter(|r| r.w > 0.0);
 		let on_row = last.y + (last.h - CHIP_H) * 0.5;
 		let above = ((first_right - CHIP_ROOM).max(0.0), top_y - CHIP_H - 6.0);
@@ -198,7 +208,7 @@ impl Grid {
 					&& !rects.iter().any(|r| r.intersects(&chip))
 					&& !cursor.is_some_and(|c| c.intersects(&chip))
 					&& self.cells_free(ui, chip)
-					&& text_free(ui, chip.translate(origin.x, origin.y))
+					&& text_free(ui, shown(chip, origin, zoom))
 			})
 			// None free: above the first line, kept in sight.
 			.unwrap_or_else(|| {

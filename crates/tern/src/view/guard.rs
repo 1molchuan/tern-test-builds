@@ -70,10 +70,23 @@ impl Closing {
 	}
 }
 
+/// What closing `target` closes: a Workplane closes with its tab, and what
+/// lies on its plane with it, so it is asked about as that tab is.
+fn whole(app: &Tern, target: Target) -> Target {
+	match target {
+		Target::Pane(id) if app.session.pane(id).is_some_and(Pane::is_workplane) => app
+			.session
+			.tab_of(id)
+			.map_or(target, |at| Target::Tab(app.session.tabs[at].id)),
+		_ => target,
+	}
+}
+
 /// Closes `target`, refusing in a locked session and asking first as
 /// [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
 /// says.
 pub fn close(app: &mut Tern, target: Target) -> Closing {
+	let target = whole(app, target);
 	if let Some(space) = locked(app, target) {
 		refuse_locked(app, space);
 		return Closing::Refused;

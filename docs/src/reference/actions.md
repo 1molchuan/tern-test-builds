@@ -22,7 +22,7 @@ from every loaded plugin.
 
 ## Commands
 
-Tern has 178 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
+Tern has 179 built-in commands. The id is what `tern.override`, `cx:command`, `tern.bind` and `settings.json` `keybinds` take; the label is the palette row. Ids with a `:` are one command per value (`layout:rail`, `layout:float`, …); each value is its own id, and the bare prefix (`layout`) is not a command.
 
 ```lua
 tern.override("split_right", function(cx)
@@ -90,6 +90,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `open_as_board` | Open as board | | | |
 | `new_canvas_block` | New canvas block | ⌥⌘E | Ctrl+Alt+Shift+E | |
 | `open_canvas` | Open canvas file… | | | |
+| `new_workplane` | New Workplane | | | Opens a Workplane in a tab of its own: a plane you pan and zoom, where a double-click starts an agent as a sheet. Development builds only |
 | `open_url_in_split` | Open URL in split | | | |
 | `focus_address` | Focus address field | ⌘L | Ctrl+Shift+L | |
 | `inspect_page` | Inspect page | ⌥⌘I, F12 | F12 | |

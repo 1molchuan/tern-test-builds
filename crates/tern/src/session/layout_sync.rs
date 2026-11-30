@@ -18,7 +18,7 @@ use std::collections::{HashSet, VecDeque};
 use serde::Serialize;
 
 use super::attach::{SavedTab, Structure};
-use crate::layout::{Axis, Dir, Node, Split};
+use crate::layout::{Axis, Dir, Node, Sheet, Split};
 
 /// What a window knows of the structure its daemon keeps for it.
 #[derive(Debug, Default)]
@@ -214,20 +214,46 @@ fn same(a: &impl Serialize, b: &impl Serialize) -> bool {
 }
 
 /// Tab `tab`'s blocks: its split tree's in reading order, then the
-/// floating ones.
+/// floating ones, then what lies on its plane (each sheet, then its tiles).
 fn blocks(tab: &SavedTab) -> Vec<u64> {
 	let mut ids = tab.root.leaves();
 	ids.extend(tab.pips.iter().map(|pip| pip.pane));
+	ids.extend(tab.sheets.iter().flat_map(Sheet::panes));
 	ids
 }
 
 /// Puts block `id`, which the window opened in its tab `mine`, into `tab`,
-/// theirs of the same tab: floating over the block it floats over in the
-/// window's (else over the tab's first), else split off beside the block
-/// next to it in the window's tree, on the same side (else beside the
-/// tab's focused block).
+/// theirs of the same tab: on its plane where it lies on the window's (a
+/// sheet at its place, a tile off the same sheet), floating over the block
+/// it floats over in the window's (else over the tab's first), else split
+/// off beside the block next to it in the window's tree, on the same side
+/// (else beside the tab's focused block). A sheet or tile whose plane or
+/// sheet theirs lost goes beside the focused block too: nothing stays in no
+/// tab, and the window parts it from a Workplane as it adopts the result.
 fn place(tab: &mut SavedTab, mine: &SavedTab, id: u64) {
 	let first = tab.root.leaves().first().copied().unwrap_or(tab.focus);
+	let plane = matches!((&tab.root, &mine.root), (Node::Leaf(a), Node::Leaf(b)) if a == b);
+	if let Some(sheet) = mine
+		.sheets
+		.iter()
+		.find(|sheet| sheet.pane == id)
+		.filter(|_| plane)
+	{
+		// Its tiles are the window's too: each is placed in its turn.
+		tab.sheets
+			.push(Sheet { tiles: Vec::new(), ..sheet.clone() });
+		return;
+	}
+	let hung = mine
+		.sheets
+		.iter()
+		.find_map(|sheet| Some((sheet.pane, *sheet.tiles.iter().find(|tile| tile.pane == id)?)));
+	if let Some((owner, tile)) = hung
+		&& let Some(sheet) = tab.sheets.iter_mut().find(|sheet| sheet.pane == owner)
+	{
+		sheet.tiles.push(tile);
+		return;
+	}
 	if let Some(pip) = mine.pips.iter().find(|pip| pip.pane == id) {
 		let mut pip = pip.clone();
 		if !tab.root.contains(pip.owner) {
@@ -295,14 +321,22 @@ fn has_split(node: &Node, id: u64) -> bool {
 }
 
 /// Leaves in tab `tab` only the blocks `keep` takes (asked once each, in
-/// reading order, the floating ones last); false when none is left. A
-/// floating block takes the place of a split tree left with none; one
-/// whose block went floats over the tab's first, and the focus goes there
-/// when its block went.
+/// reading order, the floating ones next, what lies on its plane last);
+/// false when none is left. A floating block takes the place of a split
+/// tree left with none; one whose block went floats over the tab's first,
+/// and the focus goes there when its block went. A sheet that went takes
+/// what hung off it out of the tab, and a tab left with no block takes its
+/// sheets: the window floats what then runs in no tab as it adopts the
+/// result.
 fn keep_blocks(tab: &mut SavedTab, mut keep: impl FnMut(u64) -> bool) -> bool {
 	let leaves = tab.root.leaves();
 	let gone: Vec<u64> = leaves.iter().copied().filter(|&id| !keep(id)).collect();
 	tab.pips.retain(|pip| keep(pip.pane));
+	tab.sheets.retain_mut(|sheet| {
+		let kept = keep(sheet.pane);
+		sheet.tiles.retain(|tile| kept && keep(tile.pane));
+		kept
+	});
 	if gone.len() == leaves.len() {
 		if tab.pips.is_empty() {
 			return false;
@@ -323,7 +357,9 @@ fn keep_blocks(tab: &mut SavedTab, mut keep: impl FnMut(u64) -> bool) -> bool {
 			pip.owner = first;
 		}
 	}
-	let focused = leaves.contains(&tab.focus) || tab.pips.iter().any(|pip| pip.pane == tab.focus);
+	let focused = leaves.contains(&tab.focus)
+		|| tab.pips.iter().any(|pip| pip.pane == tab.focus)
+		|| tab.sheets.iter().any(|sheet| sheet.holds(tab.focus));
 	if !focused {
 		tab.focus = first;
 		tab.zoomed = false;

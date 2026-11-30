@@ -374,6 +374,7 @@ agent_command_cwd_and_prompt_must_not = "agent command, cwd and prompt must not 
 agent_prompt_must_not_be_blank = "agent prompt must not be blank"
 agent_has_exited = "agent has exited"
 agent_already_has_a_pending_prompt = "agent already has a pending prompt"
+block_is_no_workplane = "block {id} is no Workplane"
 
 [cli.plugins_ops_layout]
 unknown_how = "unknown how `{name}`"
@@ -618,6 +619,7 @@ unknown_session_2 = "unknown session {space}"
 tab_occurs_in_two_groups = "tab {id} occurs in two groups"
 block_occurs_in_two_groups = "block {id} occurs in two groups"
 block_is_on_another_host = "block {id} is on another host"
+block_has_its_tab_to_itself = "block {id} has its tab to itself"
 an_empty_group_needs_an_existing_tab = "an empty group needs an existing tab"
 block = "block `{value_1}`"
 
@@ -756,6 +758,7 @@ processes = "Processes"
 canvas = "Canvas"
 screen = "Screen"
 carly = "Carly"
+workplane = "Workplane"
 new_block = "New block"
 
 [cli.sealed]

@@ -15,7 +15,8 @@
 //! its task file
 //! ([`Program::Board`]), a screen block its host's display
 //! ([`Program::Screen`]), a Carly block the conversation with Carly
-//! ([`Program::Carly`]). [`tidy`] is Tidy tab title's label
+//! ([`Program::Carly`]), a Workplane its plane
+//! ([`Program::Workplane`]). [`tidy`] is Tidy tab title's label
 //! (`user@host:` gone, paths down to their last component, the program and
 //! its first argument).
 
@@ -140,6 +141,8 @@ pub enum Program {
 	Board,
 	/// A Carly block: the conversation with Carly.
 	Carly,
+	/// A Workplane: the plane its agents lie on.
+	Workplane,
 }
 
 impl Program {
@@ -174,6 +177,9 @@ impl Program {
 		}
 		if pane.is_carly() {
 			return Self::Carly;
+		}
+		if pane.is_workplane() {
+			return Self::Workplane;
 		}
 		let app = pane
 			.term
@@ -300,6 +306,7 @@ impl Program {
 			Self::Screen => Icon::TileScreen,
 			Self::Board => Icon::TileBoard,
 			Self::Carly => Icon::TileCarly,
+			Self::Workplane => Icon::TileWorkplane,
 		}
 	}
 
@@ -355,6 +362,7 @@ impl Program {
 			Self::Screen => Icon::Monitor,
 			Self::Board => Icon::Kanban,
 			Self::Carly => Icon::Message,
+			Self::Workplane => Icon::Diagram,
 		}
 	}
 
@@ -507,6 +515,7 @@ impl Program {
 			Self::Screen => "Screen",
 			Self::Board => "Board",
 			Self::Carly => "Carly",
+			Self::Workplane => "Workplane",
 		}
 	}
 
@@ -566,6 +575,7 @@ impl Program {
 			Self::Screen => "screen",
 			Self::Board => "board",
 			Self::Carly => "carly",
+			Self::Workplane => "workplane",
 		}
 	}
 }

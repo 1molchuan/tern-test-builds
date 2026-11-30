@@ -18,10 +18,7 @@ use serde::{Deserialize, Serialize};
 use stencil_hash::{FixedState, HashMap, HashSet};
 
 use super::{Alert, Session, Tab, hosts, pip};
-use crate::{
-	layout::{self, Dir, Node, Place},
-	limits::Limits,
-};
+use crate::layout::{self, Dir, Node, Place};
 
 /// A session's parked panes (the deck): panes out of every tab whose
 /// programs keep running, quiet ones first, then those calling for
@@ -240,10 +237,12 @@ impl Session {
 	/// alert is anything but a bell). Its split collapses, or its tab closes
 	/// when it was the only pane; `PiPs` it owned stay with the block taking
 	/// its area over (the tab's last leaf lands its front `PiP` as the tab's
-	/// pane instead). False, nothing changed, for an unknown or already
-	/// parked pane.
+	/// pane instead), and what hung off a sheet gets a tab of its own
+	/// ([`Self::strand`]). False, nothing changed, for an unknown or already
+	/// parked pane, or a block that has its tab to itself, which stays with
+	/// it ([`Self::indivisible`]).
 	pub fn park_pane(&mut self, pane: u64) -> bool {
-		if self.parked(pane) {
+		if self.parked(pane) || self.indivisible(pane) {
 			return false;
 		}
 		let Some(at) = self.tab_of(pane) else {
@@ -261,7 +260,8 @@ impl Session {
 			if !floats {
 				self.hand_over_pips(at, pane, pip::OVER_PARKED);
 			}
-			self.detach(pane);
+			let tiles = self.detach(pane);
+			self.part(at, pane, tiles, pip::OVER_PARKED);
 		}
 		let calling = self.calling(pane);
 		if let Some(park) = self.park_mut(space) {
@@ -274,22 +274,32 @@ impl Session {
 	/// Deals parked pane `pane` into the current tab where automatic
 	/// placement says ([`Node::placement`]) and focuses it, marking it
 	/// seen; a card of another session's deck moves to the current session. With
-	/// no tab here, or a tab on another host, it gets a new tab of its own: in
-	/// the current session, or (a program cannot move machines) in the session
-	/// that parked it when the current one is on another host. False when
-	/// `pane` isn't parked.
+	/// no tab here, a tab on another host or a tab its block has to itself
+	/// ([`Self::indivisible`]), it gets a new tab of its own: in the current
+	/// session, or (a program cannot move machines) in the session that
+	/// parked it when the current one is on another host. A terminal block
+	/// dealt while a Workplane shows lies on its plane instead
+	/// ([`Self::lay`]). False when `pane` isn't parked.
 	pub fn deal(&mut self, pane: u64) -> bool {
 		let Some(from) = self.parked_in(pane) else {
 			return false;
 		};
+		let plane = self.focus_id().and_then(|focus| self.workplane_of(focus));
+		if let Some(plane) = plane
+			&& self.lay(pane, plane, None)
+		{
+			self.seen();
+			return true;
+		}
 		if let Some(park) = self.park_mut(from) {
 			park.remove(pane);
 		}
 		let host = hosts::host_of(pane);
 		let placement = self
 			.tab()
-			.filter(|tab| hosts::host_of(tab.focused_leaf()) == host)
-			.map(|tab| self.placement(tab.focused_leaf()));
+			.map(Tab::focused_leaf)
+			.filter(|&leaf| hosts::host_of(leaf) == host && !self.indivisible(leaf))
+			.map(|leaf| self.placement(leaf));
 		tracing::debug!(id = pane, ?placement, "parked pane dealt");
 		let placed = placement.is_some_and(|at| {
 			let split = self.id_on(host);
@@ -305,23 +315,7 @@ impl Session {
 				from
 			};
 			let id = self.id_on(host);
-			tracing::debug!(id, pane, space, "tab created");
-			self
-				.plugin
-				.events
-				.push(crate::plugins::Event::TabCreated { tab: id });
-			self.tabs.push(Tab {
-				id,
-				space,
-				name: None,
-				color: None,
-				limits: Limits::NONE,
-				root: Node::Leaf(pane),
-				focus: pane,
-				zoomed: false,
-				pips: Vec::new(),
-				glimpse: None,
-			});
+			self.push_tab(Tab::alone(id, space, pane));
 		}
 		self.focus(pane);
 		// Dealt on purpose, unlike a tab passed through: read at once.
@@ -381,11 +375,14 @@ impl Session {
 	/// (`target`'s `PiPs` follow it) and parks `target`, its program still
 	/// running, until `id` closes: then `target` goes back into that slot
 	/// ([`Self::uncover`]). `id` takes focus. A target that is no leaf of a
-	/// tab on `id`'s host (a `PiP`, a parked or closed pane) gets `id`
-	/// beside the focused pane instead.
+	/// tab on `id`'s host (a `PiP`, a parked or closed pane), or that has
+	/// its tab to itself ([`Self::indivisible`]), gets `id` beside the
+	/// focused pane instead.
 	pub(super) fn open_over(&mut self, target: u64, id: u64) {
 		let at = self.tab_of(target).filter(|&at| {
-			hosts::host_of(target) == hosts::host_of(id) && self.tabs[at].root.contains(target)
+			hosts::host_of(target) == hosts::host_of(id)
+				&& self.tabs[at].root.contains(target)
+				&& !self.indivisible(target)
 		});
 		let Some(at) = at else {
 			let focus = self.focus_id();

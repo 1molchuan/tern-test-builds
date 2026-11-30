@@ -579,9 +579,10 @@ pub fn tab_press(app: &mut Tern, index: usize, ev: &mut Event) {
 	}
 }
 
-/// Selects tab `index` for a press on it (the strip, the tab list): the
-/// stage shows it once the fill is on its way ([`super::stage::lag`]).
-fn select(app: &mut Tern, index: usize) {
+/// Selects tab `index` for a press on it (the strip, the tab list) or a
+/// drag resting on it ([`super::panedrag`]): the stage shows it once the
+/// fill is on its way ([`super::stage::lag`]).
+pub(super) fn select(app: &mut Tern, index: usize) {
 	app.session.select_tab(index);
 	super::stage::lag(app);
 	app.render();

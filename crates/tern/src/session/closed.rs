@@ -1,6 +1,7 @@
 //! Recently closed tabs: a tab the user closes ([`Session::close_tab`])
 //! is kept as the session daemon keeps a tab ([`ClosedTab`]: its splits,
-//! name, color, limits, focus and `PiPs`, each block as [`SavedPane`]), and
+//! name, color, limits, focus, `PiPs` and sheets, each block as
+//! [`SavedPane`]), and
 //! Reopen closed tab ([`Session::reopen_closed_tab`]) builds it again where
 //! it was, newest first, as a browser reopens closed tabs. Its blocks come
 //! back as they were saved (a browser block on its address, a file block
@@ -12,7 +13,7 @@ use std::collections::HashMap;
 
 use super::{Session, Tab, TabColor, attach::SavedPane, hosts};
 use crate::{
-	layout::{Node, Pip},
+	layout::{Node, Pip, Sheet},
 	limits::Limits,
 };
 
@@ -46,6 +47,8 @@ pub struct ClosedTab {
 	zoomed:    bool,
 	/// Its pictures in picture.
 	pips:      Vec<Pip>,
+	/// What lay on its Workplane's plane.
+	sheets:    Vec<Sheet>,
 	/// Its blocks, under their closed ids.
 	panes:     Vec<SavedPane>,
 }
@@ -92,6 +95,7 @@ impl Session {
 			focus,
 			zoomed: tab.zoomed,
 			pips: tab.pips.clone(),
+			sheets: tab.sheets.clone(),
 			panes,
 		};
 		if self.nav.closed.len() == KEPT {
@@ -158,6 +162,10 @@ impl Session {
 		for pip in &mut pips {
 			pip.map_ids(map);
 		}
+		let mut sheets = closed.sheets;
+		for sheet in &mut sheets {
+			sheet.map_ids(map);
+		}
 		let tab = self.id_on(host);
 		// Before the tab that has its place now, else after its session's
 		// last tab.
@@ -181,6 +189,7 @@ impl Session {
 			focus: map(closed.focus),
 			zoomed: closed.zoomed,
 			pips,
+			sheets,
 			glimpse: None,
 		});
 		self

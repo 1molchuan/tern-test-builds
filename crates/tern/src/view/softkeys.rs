@@ -541,10 +541,11 @@ mod tests {
 		assert!(super::types(&app, tv), "a terminal's cells type");
 
 		app.session.pane_mut(id).expect("the pane").plugin = Some(PluginPane {
-			kind:  String::from("hello.rail"),
-			args:  Vec::new(),
-			title: String::from("Rail"),
-			icon:  String::from("puzzle"),
+			kind:       String::from("hello.rail"),
+			args:       Vec::new(),
+			title:      String::from("Rail"),
+			icon:       String::from("puzzle"),
+			fullscreen: false,
 		});
 		assert!(!super::types(&app, tv), "a block's margin takes no typing");
 		let ui = &mut app.ui;

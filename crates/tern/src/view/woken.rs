@@ -112,6 +112,9 @@ pub enum Source {
 	/// User reports filed.
 	#[cfg(desktop)]
 	Reports,
+	/// What agents on a Workplane wrote, read for their sheets' tiles.
+	#[cfg(desktop)]
+	Workplane,
 	/// Background scrollback search results. Keep new variants before `Find`
 	/// (or update the capacity assertion below) so the guard covers every
 	/// target.

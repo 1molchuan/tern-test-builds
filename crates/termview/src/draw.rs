@@ -529,11 +529,12 @@ impl Grid {
 	) -> Option<gfx::Rect> {
 		let m = self.sizing.metrics?;
 		let origin = ui.rect(self.drawn.rows_el);
+		let zoom = self.zoom(ui);
 		Some(gfx::Rect::new(
-			origin.x + f32::from(col) * m.w,
-			origin.y + self.row_top(ui, row),
-			f32::from(cols) * m.w,
-			m.h,
+			origin.x + f32::from(col) * m.w * zoom,
+			origin.y + self.row_top(ui, row) * zoom,
+			f32::from(cols) * m.w * zoom,
+			m.h * zoom,
 		))
 	}
 

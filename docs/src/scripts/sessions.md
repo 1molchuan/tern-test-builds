@@ -69,7 +69,7 @@ Setting it uses the same prompt wait and 450 ms settle as above.
 | Command | Does |
 | --- | --- |
 | `block shell\|agent` | Opens the explicitly chosen kind of block and focuses it. |
-| `agent-command <command>` | Sets the command future agent blocks run through the login shell. |
+| `agent-command <command>` | Sets the command future agent blocks run through the login shell. `{fixtures}` is the file fixtures' directory, as `run` writes it. |
 | `new-blocks shell\|agent\|ask` | Chooses what new tabs and splits open; `ask` opens a block chooser. |
 
 A shell block opens beside the focused pane, in its directory; with no tab

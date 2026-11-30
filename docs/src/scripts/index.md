@@ -106,6 +106,7 @@ they drive.
 | Notebook blocks | `notebook` | [Notebook Blocks](notebook.md) |
 | Board blocks | `board` | [Board Blocks](board.md) |
 | Canvas blocks | `canvas` | [Canvas Blocks](canvas.md) |
+| Workplanes | `workplane` | [Workplanes](workplane.md) |
 | Profile blocks | `profile` | [Profile Blocks](profile.md) |
 | Account, updates and cloud | `account`, `update`, `kickoff` | [Account, Updates and Kickoff](status.md) |
 | Carly | `carly` | [Carly](carly.md) |

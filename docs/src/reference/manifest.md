@@ -213,6 +213,7 @@ the palette, "Open with" menus and route decisions see on every replica.
 | `icon` | string | no | The plugin's icon | An icon name as for the top-level `icon`; unknown becomes `puzzle` (not the plugin's icon) |
 | `files` | array of strings | no | `[]` | File-name globs; a matching file offers "Open with *title*" |
 | `palette` | boolean | no | `true` | Whether the palette offers "New *title* block" |
+| `fullscreen` | boolean | no | `false` | Whether the block has its tab to itself |
 
 `files` globs are matched against the file's name only (not its directory),
 ignoring ASCII case: `*.yaml` matches `Deploy.YAML`. "Open with *title*"
@@ -220,13 +221,19 @@ starts the block beside the focused pane, in the file's folder, with the
 file's path as its only argument. The menu lists only block types of Ready
 plugins on the host the current session runs on.
 
+A `fullscreen` block is the only block of its tab. It opens in a tab of its
+own wherever it is asked to open, and it never splits, floats, parks or
+moves in with other blocks: a split, a picture in picture or a block opened
+beside or over it gets a tab of its own instead. Its tab is a tab like any
+other (named, reordered, moved to another session, closed).
+
 | Manifest | Message |
 | --- | --- |
 | `[[blocks]]` without `host` | `blocks need a host entry` |
 | `id = "Pods"` | `invalid block id "Pods"` |
 | Two tables with the same `id` | `duplicate block id "pods"` |
 | Missing `title` | ``missing field `title` `` |
-| Unknown key | ``unknown field `shape`, expected one of `id`, `title`, `icon`, `files`, `palette` `` |
+| Unknown key | ``unknown field `shape`, expected one of `id`, `title`, `icon`, `files`, `palette`, `fullscreen` `` |
 
 The plugin's entry must agree with the declarations; these fail the plugin
 (status Failed) rather than the package:

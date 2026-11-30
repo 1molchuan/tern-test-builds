@@ -173,11 +173,13 @@ impl Session {
 	}
 
 	/// Opens a browser block on `url` (blank while empty) floating over the
-	/// focused pane (a focused `PiP`'s owner) in the bottom-right corner, in
-	/// its directory and the website data store new blocks start in there;
-	/// it takes focus. Its id, or `None` without a tab.
+	/// focused pane (a focused `PiP`'s owner) in the bottom-right corner, or
+	/// hanging off the focused sheet of a Workplane ([`Tab::float_owner`]),
+	/// in its directory and the website data store new blocks start in
+	/// there; it takes focus. Its id, or `None` without a tab or over a
+	/// block that has its tab to itself.
 	pub fn new_browser_pip(&mut self, url: &str) -> Option<u64> {
-		let owner = self.tab()?.focused_leaf();
+		let owner = self.tab()?.float_owner();
 		let cwd = self
 			.pane(owner)
 			.map_or_else(|| self.start_dir(), |p| p.dir.path.clone());

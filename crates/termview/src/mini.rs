@@ -41,6 +41,7 @@ use stencil_ui::{
 use crate::{
 	Metrics,
 	paint::{Frame, Row},
+	pointer::shown_scale,
 };
 
 /// Grid rows of the embedded screen; everything above them is scrollback.
@@ -332,10 +333,12 @@ impl Inner {
 	}
 
 	/// The (line, column) under viewport point (`x`, `y`) of an element
-	/// whose top-left is at `origin`, clamped to the output; `None` before
-	/// there is any.
-	fn cell_at(&self, origin: gfx::Rect, x: f32, y: f32) -> Option<(usize, u16)> {
+	/// whose top-left is at `origin`, shown `zoom` times its layout size
+	/// ([`shown_scale`]), clamped to the output; `None` before there is
+	/// any.
+	fn cell_at(&self, origin: gfx::Rect, zoom: f32, x: f32, y: f32) -> Option<(usize, u16)> {
 		let m = self.metrics().filter(|m| m.w > 0.0 && m.h > 0.0)?;
+		let (x, y) = ((x - origin.x) / zoom, (y - origin.y) / zoom);
 		let last = self.lines().checked_sub(1)?;
 		#[expect(
 			clippy::cast_possible_truncation,
@@ -344,8 +347,8 @@ impl Inner {
 			reason = "clamped to the output before the casts; line counts far below 2^24"
 		)]
 		let at = (
-			((y - origin.y) / m.h).floor().clamp(0.0, last as f32) as usize,
-			((x - origin.x) / m.w)
+			(y / m.h).floor().clamp(0.0, last as f32) as usize,
+			(x / m.w)
 				.floor()
 				.clamp(0.0, f32::from(self.screen.cols().saturating_sub(1))) as u16,
 		);
@@ -469,11 +472,11 @@ fn hook<A: HasUi>(ui: &mut Ui<A>, root: NodeId, inner: &Rc<RefCell<Inner>>) {
 		ev.prevent();
 		let ui = app.ui();
 		ui.claim_selection(Rc::clone(&claim));
-		let origin = ui.rect(root);
+		let (origin, zoom) = (ui.rect(root), shown_scale(ui, root));
 		let Ok(mut inner) = pressed.try_borrow_mut() else {
 			return;
 		};
-		let Some(at) = inner.cell_at(origin, ev.x, ev.y) else {
+		let Some(at) = inner.cell_at(origin, zoom, ev.x, ev.y) else {
 			inner.drag = None;
 			return;
 		};
@@ -490,11 +493,11 @@ fn hook<A: HasUi>(ui: &mut Ui<A>, root: NodeId, inner: &Rc<RefCell<Inner>>) {
 			return;
 		}
 		let ui = app.ui();
-		let origin = ui.rect(root);
+		let (origin, zoom) = (ui.rect(root), shown_scale(ui, root));
 		let Ok(mut inner) = moved.try_borrow_mut() else {
 			return;
 		};
-		if let Some(at) = inner.cell_at(origin, ev.x, ev.y)
+		if let Some(at) = inner.cell_at(origin, zoom, ev.x, ev.y)
 			&& inner.drag_to(at)
 		{
 			inner.repaint(ui);

@@ -11,14 +11,16 @@
 //! switch still settles in one drawn frame. A still lasts until the
 //! stage's size, the settings, the appearance or the tab's layout change:
 //! output arriving out of sight does not redraw it. A tab with pictures in
-//! picture or a browser page, or without a fresh still, goes to the
-//! darkroom.
+//! picture, a browser page or sheets on a Workplane, or without a fresh
+//! still, goes to the darkroom.
 //!
 //! The darkroom draws a tab out of sight. At rest, one dirty tab
 //! starts per 100 ms; a fair round prioritizes the selection, then visible
 //! missing cards, visible dirty cards, and older offscreen frames. A single
 //! darkroom scene owns mirrors/copies and native stills until their actual
-//! virtualized windows are ready and the scene's fragment is recorded.
+//! virtualized windows are ready and the scene's fragment is recorded. What
+//! lies on a Workplane ([`super::workplane::cards`]) is laid out there at
+//! its own size and scaled as the plane's camera shows it.
 //! Motion cancels this work. Closing tears it down and thaws pages, but
 //! retains up to 48 successful images.
 //!
@@ -41,7 +43,7 @@ use std::{
 use stencil_math::{Size, Vec2};
 use stencil_ui::{
 	AttrValue, InlineStyle, NodeId, NodeKind, PaintCx, Painted, Retention,
-	css::{Length, Property as P},
+	css::{Length, Property as P, TransformFn},
 	gfx,
 	snapshot::SnapshotError,
 	ui,
@@ -62,7 +64,12 @@ struct Frame {
 	tab:             u64,
 	panes:           Vec<(u64, Rect)>,
 	focus:           u64,
+	/// Its panes that float over the others: pictures in picture, and
+	/// what lies on a Workplane.
 	pips:            Vec<u64>,
+	/// Its panes that show scaled (what lies on a Workplane): each one's
+	/// zoom and layout size (px).
+	zoomed:          Vec<(u64, f32, Size)>,
 	shape:           u64,
 	/// Its native panes' content stamp ([`sync_native`]), current only while
 	/// the overlay is open.
@@ -453,7 +460,15 @@ pub fn sync(app: &mut Tern) {
 			tab.root.layout(crate::layout::FULL).0
 		};
 		panes.extend(super::pip::thumbs(tab, size));
-		let pips: Vec<_> = tab.pips.iter().map(|p| p.pane).collect();
+		let cards = super::workplane::cards(&app.stage, &app.session, tab, size);
+		panes.extend(cards.iter().map(|c| (c.pane, c.rect)));
+		let pips: Vec<_> = tab
+			.pips
+			.iter()
+			.map(|p| p.pane)
+			.chain(cards.iter().map(|c| c.pane))
+			.collect();
+		let zoomed: Vec<_> = cards.iter().map(|c| (c.pane, c.zoom, c.size)).collect();
 		let mut hash = stencil_hash::hasher();
 		tab.focus.hash(&mut hash);
 		pips.hash(&mut hash);
@@ -463,12 +478,16 @@ pub fn sync(app: &mut Tern) {
 				v.to_bits().hash(&mut hash);
 			}
 		}
+		for &(_, zoom, size) in &zoomed {
+			[zoom, size.w, size.h].map(f32::to_bits).hash(&mut hash);
+		}
 		let shape = hash.finish();
 		if let Some(f) = app.thumbs.frames.iter_mut().find(|f| f.tab == tab.id) {
 			if f.shape != shape {
 				cancel_job |= app.thumbs.job.as_ref().is_some_and(|j| j.tab == tab.id);
 				f.panes = panes;
 				f.pips = pips;
+				f.zoomed = zoomed;
 				f.focus = tab.focus;
 				f.shape = shape;
 			}
@@ -478,6 +497,7 @@ pub fn sync(app: &mut Tern) {
 				panes,
 				focus: tab.focus,
 				pips,
+				zoomed,
 				shape,
 				native: 0,
 				native_revision: 0,
@@ -640,9 +660,10 @@ pub fn schedule(app: &mut Tern) {
 		});
 }
 
-/// Lays out an out-of-sight primary at its true pane rectangle, never at
-/// zero-size display:none geometry. Its existing anchor/ruler stays intact.
-fn show_hidden(app: &mut Tern, job: &mut Job, pane: u64, rect: Rect) {
+/// Lays out an out-of-sight primary at its true pane box (`place`), never
+/// at zero-size display:none geometry. Its existing anchor/ruler stays
+/// intact.
+fn show_hidden(app: &mut Tern, job: &mut Job, pane: u64, place: InlineStyle) {
 	let Some(root) = app.stage.pane_root(pane) else {
 		return;
 	};
@@ -651,18 +672,29 @@ fn show_hidden(app: &mut Tern, job: &mut Job, pane: u64, rect: Rect) {
 	}
 	let inline = app.ui.node(root).inline.clone();
 	let paused = app.ui.has_class(root, "sf-paused");
-	app.ui.set_style(root, rect_style(rect));
+	app.ui.set_style(root, place);
 	app.ui.add_class(root, "shot");
 	app.ui.add_class(root, "sf-paused");
 	job.hidden.push((pane, root, inline, paused));
 }
 
-fn rect_style(r: Rect) -> InlineStyle {
-	InlineStyle::new()
+/// The box of a pane at `r` (fractions of the stage). One shown scaled
+/// (`zoomed`: its zoom and layout size, px) is laid out at that size from
+/// `r`'s corner and scaled about it (`.tp-card`), so its grid fits as it
+/// does on the stage.
+fn place_style(r: Rect, zoomed: Option<(f32, Size)>) -> InlineStyle {
+	let at = InlineStyle::new()
 		.with(P::Left, Length::Percent(r.x * 100.0))
-		.with(P::Top, Length::Percent(r.y * 100.0))
-		.with(P::Width, Length::Percent(r.w * 100.0))
-		.with(P::Height, Length::Percent(r.h * 100.0))
+		.with(P::Top, Length::Percent(r.y * 100.0));
+	match zoomed {
+		Some((zoom, size)) => at
+			.with(P::Width, size.w)
+			.with(P::Height, size.h)
+			.with(P::Transform, vec![TransformFn::scale(zoom)]),
+		None => at
+			.with(P::Width, Length::Percent(r.w * 100.0))
+			.with(P::Height, Length::Percent(r.h * 100.0)),
+	}
 }
 
 fn start(app: &mut Tern, tab: u64) {
@@ -671,6 +703,7 @@ fn start(app: &mut Tern, tab: u64) {
 	};
 	let (panes, pips, focus, native) =
 		(f.panes.clone(), f.pips.clone(), f.focus, (f.native, f.native_revision));
+	let zoomed = f.zoomed.clone();
 	let size = peek::stage_size(app);
 	if size.w <= 0.0 || size.h <= 0.0 {
 		return;
@@ -708,11 +741,18 @@ fn start(app: &mut Tern, tab: u64) {
 		.and_then(|id| app.stage.grid(id))
 		.and_then(|grid| grid.cell());
 	let multi = panes.iter().filter(|(id, _)| !pips.contains(id)).count() > 1;
+	// A plane's cards reach past the stage's edges, which cut them.
+	app.ui.toggle_class(scene, "clip", !zoomed.is_empty());
 	for &(id, r) in &panes {
-		show_hidden(app, &mut job, id, r);
+		let card = zoomed
+			.iter()
+			.find(|z| z.0 == id)
+			.map(|&(_, zoom, size)| (zoom, size));
+		show_hidden(app, &mut job, id, place_style(r, card));
 		let ui = &mut app.ui;
 		let pane = ui!(ui, scene => <div class="tp-pane"><div ref=body class="tp-body"/></div>);
-		ui.set_style(pane.root, rect_style(r));
+		ui.set_style(pane.root, place_style(r, card));
+		ui.toggle_class(pane.root, "tp-card", card.is_some());
 		let pip = pips.contains(&id);
 		ui.toggle_class(pane.root, "tp-pip", pip);
 		ui.toggle_class(pane.root, "multi", multi && !pip);
@@ -770,9 +810,9 @@ pub fn open(app: &mut Tern) {
 /// `panes` are each pane and its place (fractions of the stage). They paint
 /// once more, out of sight, and the next paint records each ([`develop`]).
 /// The stage calls it as the tab leaves; [`open`] for the tab the overlay
-/// covers. A tab with pictures in picture or a browser page is left to the
-/// darkroom, which draws those; a newer take of the tab replaces one in
-/// flight.
+/// covers. A tab with pictures in picture, a browser page or sheets on a
+/// Workplane is left to the darkroom, which draws those; a newer take of
+/// the tab replaces one in flight.
 pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 	let Some(shape) = app
 		.thumbs
@@ -787,7 +827,7 @@ pub fn take(app: &mut Tern, tab: u64, panes: &[(u64, Rect)]) {
 		.session
 		.tabs
 		.iter()
-		.any(|t| t.id == tab && t.pips.is_empty());
+		.any(|t| t.id == tab && t.pips.is_empty() && t.sheets.is_empty());
 	if !plain || panes.is_empty() || panes.iter().any(|&(id, _)| app.stage.web(id).is_some()) {
 		return;
 	}

@@ -1,0 +1,45 @@
+# The Workplane (`workplane new`): a plane of agents in a tab of its own.
+# An empty plane says how to start. The dispatcher opens where the plane is
+# double-clicked and its prompt starts an agent as a sheet there, the camera
+# flying to it. What the agent writes to its `local://` space hangs off its
+# sheet as a tile, tied to it by a thread, and so does a page opened
+# floating from the sheet; a second agent lands clear of both and the camera
+# frames everything, which the tab's thumbnail shows too. The Files pane
+# opens beside the plane, which stops its cards at its own edge.
+#
+# The agent command is pinned to a stand-in for omp
+# (fixtures/workplane/agent): it reports a session file as omp does, writes
+# each prompt it reads to `plan.md` in that session's `local/` directory,
+# answers and prompts again, so every command finds its sheets at a prompt.
+size 1280 800
+ready
+agent-command "{fixtures}/../workplane/agent"
+workplane new
+wait 1800
+shot workplane-empty
+workplane bar 420 300
+type "Audit the auth module"
+shot workplane-dispatcher
+key Enter
+expect "on it: Audit the auth module"
+ready
+workplane tiles 1
+shot workplane-sheet
+pip new example.com
+workplane run Add rate limiting to the API
+expect "on it: Add rate limiting to the API"
+ready
+workplane tiles 3
+workplane fit
+shot workplane-plane
+files show
+wait 600
+shot workplane-files
+files hide
+wait 600
+workplane zoom 140
+workplane pan -120 60
+shot workplane-zoomed
+peek mission
+wait 2500
+shot workplane-mission

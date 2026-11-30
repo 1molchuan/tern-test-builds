@@ -386,6 +386,9 @@ pub enum World {
 	/// Profile blocks ([`super::profiler::Script`]).
 	#[op(flatten)]
 	Profile(super::profiler::Script),
+	/// Workplanes ([`super::workplane::Script`]).
+	#[op(flatten)]
+	Workplane(super::workplane::Script),
 	/// The Stencil account and its sign-in card ([`super::account::Script`]).
 	#[op(flatten)]
 	Account(super::account::Script),
@@ -640,28 +643,7 @@ impl scenario::World for World {
 					)
 				};
 				let id = s.focus_id().ok_or_else(no_shell)?;
-				#[allow(
-					clippy::literal_string_with_formatting_args,
-					reason = "`{fixtures}` is the scenario command's own placeholder"
-				)]
-				let line = if line.contains("{fixtures}") {
-					let fixtures = staged_fixtures(line).map_err(|e| {
-						CommandError::Failed(stencil_i18n::tr!(
-							"core.world_scenario.staging_fixtures_e",
-							e = stencil_i18n::Arg::display(&(e))
-						))
-					})?;
-					// Below the home as `$HOME/…`, which the shell expands and a
-					// title shows the same in every session.
-					let home = crate::session::home_dir();
-					let written = match fixtures.strip_prefix(&home) {
-						Ok(rest) => format!("$HOME/{}", rest.display()),
-						Err(_) => fixtures.to_string_lossy().into_owned(),
-					};
-					std::borrow::Cow::Owned(line.replace("{fixtures}", &written))
-				} else {
-					std::borrow::Cow::Borrowed(line.as_str())
-				};
+				let line = with_fixtures(line)?;
 				if !type_line(app, id, &line, *done) {
 					return Err(no_shell());
 				}
@@ -1014,6 +996,7 @@ impl scenario::World for World {
 				app.render();
 				return script.run(app);
 			},
+			Self::Workplane(script) => return script.run(app),
 			Self::Account(script) => return script.run(app),
 			#[cfg(target_os = "macos")]
 			Self::Permissions(script) => return Ok(script.run(app)),
@@ -1326,6 +1309,35 @@ fn surface_awaiting(app: &Tern) -> Awaiting {
 /// Whether the `run` deadline passed.
 fn deadline(app: &Tern) -> bool {
 	app.script.until.is_none_or(|t| Instant::now() >= t)
+}
+
+/// `line` as a shell takes it, `{fixtures}` written as the staged file
+/// fixtures ([`staged_fixtures`]) below the home, `$HOME/…`: the shell
+/// expands that, and a title shows the same in every session. `run` and
+/// `agent-command` write their lines so.
+///
+/// # Errors
+/// When the fixtures cannot be staged.
+#[allow(
+	clippy::literal_string_with_formatting_args,
+	reason = "`{fixtures}` is the scenario command's own placeholder"
+)]
+pub(super) fn with_fixtures(line: &str) -> Result<std::borrow::Cow<'_, str>, CommandError> {
+	if !line.contains("{fixtures}") {
+		return Ok(std::borrow::Cow::Borrowed(line));
+	}
+	let fixtures = staged_fixtures(line).map_err(|e| {
+		CommandError::Failed(stencil_i18n::tr!(
+			"core.world_scenario.staging_fixtures_e",
+			e = stencil_i18n::Arg::display(&(e))
+		))
+	})?;
+	let home = crate::session::home_dir();
+	let written = match fixtures.strip_prefix(&home) {
+		Ok(rest) => format!("$HOME/{}", rest.display()),
+		Err(_) => fixtures.to_string_lossy().into_owned(),
+	};
+	Ok(std::borrow::Cow::Owned(line.replace("{fixtures}", &written)))
 }
 
 /// What `run` writes for `{fixtures}` in `line`: the file fixtures' copy in
@@ -2336,6 +2348,7 @@ impl Tern {
 		state["notebook_blocks"] = super::notebook::state(self);
 		state["board_blocks"] = super::board::state(self);
 		state["canvas_blocks"] = super::canvas::state(self);
+		state["workplane"] = super::workplane::state(self);
 		state["profile_blocks"] = super::profiler::state(self);
 		state["ui_font"] = json!(self.session.settings.ui_size());
 		state["font_family"] = json!(self.session.settings.font_family);

@@ -1790,6 +1790,7 @@ fn block_line(block: &Block, detail: bool) -> String {
 		&& block.screen.is_none()
 		&& block.profile.is_none()
 		&& !block.chooser
+		&& !block.workplane
 	{
 		line.push_str(&stencil_i18n::tr!("daemon.cli.gone"));
 	}

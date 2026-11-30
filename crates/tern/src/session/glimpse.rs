@@ -5,7 +5,8 @@
 //! where focus goes back when it leaves. Opening another glimpse ends it,
 //! and so does showing another tab; ending closes the block unless it
 //! holds work ([`Session::disposable`]: unsaved text, a program, a
-//! database), which stays beside its owner instead. Kept
+//! database), which stays beside its owner instead (in a tab of its own
+//! when the owner has its tab to itself, [`Session::indivisible`]). Kept
 //! ([`Session::keep_glimpse`]), it goes where a block opened that way
 //! would; dropped on a pane ([`Session::land_glimpse`]), where a moved pane
 //! would land. Restarts forget a glimpse, except one holding work, which
@@ -40,13 +41,14 @@ impl Session {
 			.any(|t| t.glimpse.is_some_and(|g| g.pane == id))
 	}
 
-	/// The leaf under pane `id`: a `PiP`'s or the glimpse's owner, else `id`.
+	/// The leaf under pane `id`: a `PiP`'s or the glimpse's owner, the
+	/// Workplane a sheet or tile lies on, else `id`.
 	pub(super) fn leaf_under(&self, id: u64) -> u64 {
 		self
 			.tabs
 			.iter()
 			.find_map(|t| t.glimpse.filter(|g| g.pane == id))
-			.map_or_else(|| self.pip(id).map_or(id, |p| p.owner), |g| g.owner)
+			.map_or_else(|| self.tab_of(id).map_or(id, |at| self.tabs[at].leaf_of(id)), |g| g.owner)
 	}
 
 	/// Shows new block `id` (added, placed nowhere yet) as the active tab's
@@ -126,7 +128,8 @@ impl Session {
 	}
 
 	/// Ends tab `at`'s glimpse; one holding work ([`Self::disposable`]) is
-	/// kept beside its owner instead.
+	/// kept beside its owner instead, or, its owner having its tab to itself
+	/// ([`Self::indivisible`]), in a tab of its own after every tab.
 	fn dismiss_glimpse(&mut self, at: usize) {
 		let Some(g) = self.tabs.get(at).and_then(|t| t.glimpse) else {
 			return;
@@ -137,13 +140,18 @@ impl Session {
 			self.end(&[g.pane]);
 			return;
 		}
-		let split = self.id_on(hosts::host_of(g.pane));
-		let root = &mut self.tabs[at].root;
+		let id = self.id_on(hosts::host_of(g.pane));
+		let root = &self.tabs[at].root;
 		let owner = Some(g.owner)
 			.filter(|&o| root.contains(o))
 			.or_else(|| root.leaves().first().copied())
 			.unwrap_or(g.owner);
-		root.split(owner, g.pane, split, Axis::Row);
+		if self.indivisible(owner) {
+			tracing::debug!(id = g.pane, owner, "glimpse holding work kept in a tab of its own");
+			self.push_tab(Tab::alone(id, self.tabs[at].space, g.pane));
+			return;
+		}
+		self.tabs[at].root.split(owner, g.pane, id, Axis::Row);
 		tracing::debug!(id = g.pane, owner, "glimpse holding work kept beside its owner");
 	}
 

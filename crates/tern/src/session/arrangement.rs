@@ -545,8 +545,15 @@ impl Session {
 	/// group's tab. A group name that only repeats the title its tab shows
 	/// anyway (its focused block's [`label`](Pane::label), such as a
 	/// program's `Claude Code`) leaves the tab unnamed, so its title follows
-	/// its blocks instead of holding that one after the program quits.
+	/// its blocks instead of holding that one after the program quits. A
+	/// block that has its tab to itself ([`Self::indivisible`]) keeps it: a
+	/// group that would add blocks to it is refused, no group lands in its
+	/// tab unasked, and gathering the unnamed blocks leaves it where it is.
+	/// What lies on a Workplane stays there unless a group names it: a
+	/// named sheet leaves with what hangs off it, and a Workplane holding
+	/// sheets goes nowhere but with its tab.
 	pub fn arrange(&mut self, spec: &Arrange) -> Result<Arranged, String> {
+		let spec = &self.carrying_tiles(spec);
 		let space = spec.session.unwrap_or(self.space);
 		if self.space_of(space).is_none() {
 			return Err(stencil_i18n::tr!(
@@ -598,6 +605,14 @@ impl Session {
 				tabs
 					.iter()
 					.filter(|t| t.space == space && !targets.contains(&t.id))
+					// A tab its block has to itself takes a group only when
+					// the group names that block.
+					.filter(|t| {
+						t.root
+							.leaves()
+							.iter()
+							.all(|id| !self.indivisible(*id) || group.blocks.contains(id))
+					})
 					.max_by_key(|t| {
 						(
 							group.blocks.iter().filter(|id| t.holds(**id)).count(),
@@ -627,12 +642,25 @@ impl Session {
 			}
 			groups.push((id, group));
 		}
+		let uprooted = self.tabs.iter().find_map(|tab| match tab.root {
+			Node::Leaf(plane) if !tab.sheets.is_empty() => moves
+				.get(&plane)
+				.is_some_and(|to| *to != tab.id)
+				.then_some(plane),
+			_ => None,
+		});
+		if let Some(id) = uprooted {
+			return Err(stencil_i18n::tr!(
+				"cli.session_arrangement.block_has_its_tab_to_itself",
+				id = stencil_i18n::Arg::display(&id),
+			));
+		}
 		let rest: Vec<u64> = self
 			.tabs
 			.iter()
 			.filter(|t| t.space == space)
 			.flat_map(Tab::blocks)
-			.filter(|id| !named.contains(id))
+			.filter(|id| !named.contains(id) && !self.indivisible(*id) && !self.on_plane(*id))
 			.collect();
 		let other = if spec.rest == Rest::Last && !rest.is_empty() {
 			let id = self.id_on(host);
@@ -651,6 +679,10 @@ impl Session {
 			let kept = |id: u64| moves.get(&id).is_none_or(|to| *to == tab_id);
 			let root = prune(&tab.root, &kept);
 			tab.pips.retain(|p| kept(p.pane));
+			tab.sheets.retain(|s| kept(s.pane));
+			for sheet in &mut tab.sheets {
+				sheet.tiles.retain(|t| kept(t.pane));
+			}
 			if let Some(root) = root {
 				tab.root = root;
 			} else if let Some(pip) = tab.pips.first() {
@@ -687,7 +719,9 @@ impl Session {
 			if let Some(color) = group.color {
 				tab.color = Some(color);
 			}
-			if let Some(split) = group.split {
+			// A tab its block has to itself keeps its one leaf.
+			let whole = tab.root.leaves().iter().any(|id| self.indivisible(*id));
+			if let Some(split) = group.split.filter(|_| !whole) {
 				let mut blocks = group.blocks.clone();
 				blocks.extend(
 					tab.blocks()
@@ -754,6 +788,17 @@ impl Session {
 			}
 		}
 		arranged.extend(grouped);
+		let crowded = arranged.iter().find_map(|tab| {
+			tab.blocks()
+				.into_iter()
+				.find(|&id| self.indivisible(id) && !tab.holds_only(id))
+		});
+		if let Some(id) = crowded {
+			return Err(stencil_i18n::tr!(
+				"cli.session_arrangement.block_has_its_tab_to_itself",
+				id = stencil_i18n::Arg::display(&id),
+			));
+		}
 		self.arrangement_events(&arranged);
 		self.tabs = arranged;
 		for &id in &named {
@@ -790,6 +835,35 @@ impl Session {
 				})
 				.collect(),
 		})
+	}
+
+	/// `spec` with the tiles of each sheet a group names following it into
+	/// that group, unless a group names them: a sheet leaves its plane with
+	/// what hangs off it.
+	fn carrying_tiles(&self, spec: &Arrange) -> Arrange {
+		let named: HashSet<u64> = spec
+			.tabs
+			.iter()
+			.flat_map(|g| g.blocks.iter().copied())
+			.collect();
+		let mut spec = spec.clone();
+		for group in &mut spec.tabs {
+			group.blocks = group
+				.blocks
+				.iter()
+				.flat_map(|&pane| {
+					let sheet = self.tabs.iter().find_map(|t| t.sheet(pane));
+					let tiles = sheet.map_or_default(|s| s.tiles.clone());
+					std::iter::once(pane).chain(
+						tiles
+							.into_iter()
+							.map(|t| t.pane)
+							.filter(|tile| !named.contains(tile)),
+					)
+				})
+				.collect();
+		}
+		spec
 	}
 
 	fn group_tree(&mut self, panes: &[u64], grouping: Grouping, axis: Axis) -> Node {
@@ -889,6 +963,7 @@ const fn empty_tab(id: u64, space: u64) -> Tab {
 		focus: 0,
 		zoomed: false,
 		pips: Vec::new(),
+		sheets: Vec::new(),
 		glimpse: None,
 	}
 }
@@ -1234,18 +1309,7 @@ mod tests {
 			note:   None,
 			park:   Park::default(),
 		});
-		s.tabs.push(Tab {
-			id:      hosts::tagged(1, 51),
-			space:   remote,
-			root:    Node::Leaf(pane),
-			focus:   pane,
-			name:    None,
-			color:   None,
-			limits:  Limits::NONE,
-			zoomed:  false,
-			pips:    Vec::new(),
-			glimpse: None,
-		});
+		s.tabs.push(Tab::alone(hosts::tagged(1, 51), remote, pane));
 		let before = s.snapshot();
 		let why = s
 			.arrange(&Arrange {

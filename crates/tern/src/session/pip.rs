@@ -72,14 +72,24 @@ impl Tab {
 		}
 	}
 
-	/// The focused leaf: the focused pane, or a focused `PiP`'s or glimpse's
-	/// owner. Zoom fills it (a `PiP` focused over the zoomed pane keeps the
-	/// zoom) and it names the tab ([`Session::tab_title`]).
+	/// The focused leaf: the focused pane, a focused `PiP`'s or glimpse's
+	/// owner, or the Workplane a focused sheet lies on ([`Tab::leaf_of`]).
+	/// Zoom fills it (a `PiP` focused over the zoomed pane keeps the zoom)
+	/// and it names the tab ([`Session::tab_title`]).
 	pub fn focused_leaf(&self) -> u64 {
 		match self.glimpse {
 			Some(g) if g.pane == self.focus => g.owner,
-			_ => self.pip(self.focus).map_or(self.focus, |p| p.owner),
+			_ => self.leaf_of(self.focus),
 		}
+	}
+
+	/// The block a new float opens over: the sheet the focused pane is or
+	/// hangs off on a Workplane ([`Tab::sheet_of`]), else the
+	/// [focused leaf](Self::focused_leaf).
+	pub fn float_owner(&self) -> u64 {
+		self
+			.sheet_of(self.focus)
+			.map_or_else(|| self.focused_leaf(), |sheet| sheet.pane)
 	}
 
 	/// `PiP` `pane`.
@@ -92,11 +102,12 @@ impl Tab {
 		self.pips.iter_mut().find(|p| p.pane == pane)
 	}
 
-	/// Whether pane `pane` is one of its blocks (a leaf, a `PiP` or the
-	/// glimpse).
+	/// Whether pane `pane` is one of its blocks (a leaf, a `PiP`, a sheet
+	/// or tile on its plane, or the glimpse).
 	pub fn holds(&self, pane: u64) -> bool {
 		self.root.contains(pane)
 			|| self.pip(pane).is_some()
+			|| self.on_plane(pane)
 			|| self.glimpse.is_some_and(|g| g.pane == pane)
 	}
 
@@ -106,13 +117,15 @@ impl Tab {
 		layout::owned(&self.pips, owner)
 	}
 
-	/// Every block in reading order, each owner's `PiPs` right after it.
+	/// Every block in reading order, each owner's `PiPs` right after it,
+	/// then what lies on its plane, each sheet's tiles right after it.
 	pub fn blocks(&self) -> Vec<u64> {
 		self
 			.root
 			.leaves()
 			.into_iter()
 			.flat_map(|leaf| std::iter::once(leaf).chain(self.pips_of(leaf)))
+			.chain(self.plane_panes())
 			.collect()
 	}
 }
@@ -133,6 +146,8 @@ pub const fn default_size(pane: &Pane) -> Size {
 		Body::Screen(_) => SCREEN_SIZE,
 		Body::Profile(_) => PROFILE_SIZE,
 		Body::Carly => CARLY_SIZE,
+		// It never floats: any size will do.
+		Body::Workplane(_) => TERMINAL_SIZE,
 		Body::Chooser => FILE_SIZE,
 	}
 }
@@ -206,13 +221,19 @@ impl Session {
 
 	/// Adds block `pane` (its id fresh, on `owner`'s host) floating over leaf
 	/// `owner` in `corner` (default bottom right); the focus stays where it
-	/// is (callers that want the new block focused focus it). Its id, or
-	/// `None` (the pane dropped) when `owner` is no leaf.
+	/// is (callers that want the new block focused focus it). Over a block
+	/// on a Workplane it hangs off that block's sheet instead
+	/// ([`Self::new_tile`]). Its id, or `None` (the pane dropped) when
+	/// `owner` is neither, or a leaf that has its tab to itself
+	/// ([`Self::indivisible`]).
 	pub fn new_pip(&mut self, pane: Pane, owner: u64, corner: Option<Corner>) -> Option<u64> {
 		tracing::debug!(id = pane.id, owner, "floating pane requested");
+		if self.on_plane(owner) {
+			return self.new_tile(pane, owner);
+		}
 		let at = self
 			.tab_of(owner)
-			.filter(|&at| self.tabs[at].root.contains(owner))?;
+			.filter(|&at| self.tabs[at].root.contains(owner) && !self.indivisible(owner))?;
 		let id = pane.id;
 		let size = default_size(&pane);
 		self.panes.push(pane);
@@ -444,9 +465,10 @@ impl Session {
 		}
 	}
 
-	/// Makes host `host`'s adopted structure whole: drops `PiPs` of unknown
-	/// panes or panes already in a tree, rebinds `PiPs` whose owner is no leaf
-	/// to their tab's first leaf, and re-homes panes in no tab and no deck
+	/// Makes host `host`'s adopted structure whole: drops `PiPs`, sheets and
+	/// tiles of unknown panes or panes already placed, rebinds `PiPs` whose
+	/// owner is no leaf to their tab's first leaf, and re-homes panes in no
+	/// tab and no deck
 	/// (an older window republished without `PiPs`) as `PiPs` of tab
 	/// `prefer` (else the host's first tab), bottom right, with a toast.
 	/// Nothing is lost; parked panes stay parked (`session::park`).
@@ -468,6 +490,13 @@ impl Session {
 				if !leaves.contains(&p.owner) {
 					p.owner = leaves[0];
 				}
+			}
+			tab.sheets
+				.retain(|s| known.contains(&s.pane) && placed.insert(s.pane));
+			for sheet in &mut tab.sheets {
+				sheet
+					.tiles
+					.retain(|t| known.contains(&t.pane) && placed.insert(t.pane));
 			}
 			if !tab.holds(tab.focus) {
 				tab.focus = leaves[0];
@@ -549,6 +578,7 @@ impl Session {
 				.iter()
 				.copied()
 				.chain(tab.pips.iter().map(|p| p.pane))
+				.chain(tab.plane_panes())
 				.chain(tab.glimpse.map(|g| g.pane))
 			{
 				let fresh = seen.insert(id);

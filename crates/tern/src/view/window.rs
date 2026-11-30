@@ -1198,6 +1198,7 @@ impl Doc for Tern {
 		super::procs::tick(self);
 		super::widgets::tick(self);
 		let stage = stage::tick(self);
+		let plane = super::workplane::tick(self);
 		let pip = super::pip::tick(self);
 		let peek = peek::tick(self);
 		let park = super::park::tick(self);
@@ -1206,7 +1207,7 @@ impl Doc for Tern {
 		let quick = super::quick::tick(self, now_ms);
 		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
 		let quick = false;
-		stage || pip || peek || park || git || quick || launching || backlogged
+		stage || plane || pip || peek || park || git || quick || launching || backlogged
 	}
 
 	fn frame_clock(&mut self, now_ms: f64) {

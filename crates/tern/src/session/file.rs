@@ -1303,11 +1303,23 @@ impl Session {
 
 	/// Puts new block `id` on the `dir` side of pane `target` (the leaf a
 	/// `PiP` or the glimpse floats over), half and half, and focuses it;
-	/// beside the focused pane when `target` is gone.
+	/// beside the focused pane when `target` is gone or has its tab to
+	/// itself ([`Self::indivisible`]). A card on a Workplane has no side to
+	/// split: the block hangs off its sheet ([`Self::new_tile`]).
 	pub(super) fn split_file(&mut self, target: u64, id: u64, dir: Dir) {
+		if self.on_plane(target)
+			&& let Some(at) = self.panes.iter().position(|pane| pane.id == id)
+		{
+			let pane = self.panes.remove(at);
+			if self.new_tile(pane, target).is_some() {
+				self.focus(id);
+			}
+			return;
+		}
 		let target = self.leaf_under(target);
 		let split = self.id_on(hosts::host_of(target));
-		let placed = self
+		let placed = !self.indivisible(target)
+			&& self
 				.tab_of(target)
 				.is_some_and(|at| self.tabs[at].root.insert(target, id, split, dir));
 		if placed {
@@ -1324,8 +1336,14 @@ impl Session {
 	/// of its own when none can take it), in a pane's place until it closes
 	/// ([`Self::open_over`]), else beside `focus`. Only file blocks reuse a
 	/// block ([`Self::open_file`]): for every other kind `Default`, `Preview`
-	/// and `Replace` place it beside.
+	/// and `Replace` place it beside. A block that has its tab to itself
+	/// ([`Self::indivisible`]) gets a tab of its own whatever `how` says.
 	pub(super) fn put(&mut self, focus: Option<u64>, id: u64, how: Where) {
+		let how = if self.indivisible(id) {
+			Where::Tab
+		} else {
+			how
+		};
 		match how {
 			Where::Tab => self.open_beside(None, id),
 			Where::Over(target) => self.open_over(target, id),

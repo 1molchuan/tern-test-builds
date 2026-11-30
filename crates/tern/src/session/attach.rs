@@ -492,6 +492,11 @@ pub struct SavedTab {
 	/// Its pictures in picture.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub(crate) pips:   Vec<crate::layout::Pip>,
+	/// What lies on its Workplane's plane ([`Tab::sheets`]; older
+	/// structures have none, and a window from before them finds those
+	/// blocks in no tab and floats them).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub(crate) sheets: Vec<crate::layout::Sheet>,
 	/// The Files root pinned to it (a folder on its host).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) files:  Option<PathBuf>,
@@ -572,6 +577,10 @@ pub struct SavedPane {
 	/// before them shows a shell there).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) chooser:        bool,
+	/// A Workplane's view (`None`: not a Workplane; older structures have
+	/// none, and a window from before them shows a shell there).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) workplane:      Option<super::WorkplaneBlock>,
 	/// The daemon restored it after a crash: it runs a login shell, not
 	/// `command` (only the daemon sets it; windows publish it unset).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -621,6 +630,7 @@ impl SavedPane {
 			profiler: p.profile().cloned(),
 			carly: p.is_carly(),
 			chooser: p.is_chooser(),
+			workplane: p.workplane().copied(),
 			restored: false,
 			note: p.note.clone(),
 			plugin: p.plugin.clone(),
@@ -661,6 +671,8 @@ impl SavedPane {
 			Pane::carly_block(id, cwd)
 		} else if self.chooser {
 			Pane::chooser_block(id, cwd)
+		} else if let Some(workplane) = self.workplane {
+			Pane::workplane_block(id, cwd, workplane)
 		} else {
 			Pane::new(id, cwd, self.command.clone())
 		};
@@ -670,6 +682,26 @@ impl SavedPane {
 			pane.plugin.clone_from(&self.plugin);
 		}
 		pane
+	}
+
+	/// Whether it is a block running a program in a terminal (a shell or
+	/// an agent): what lies on a Workplane as a sheet, as
+	/// [`Session::can_lie`] says of a window's pane.
+	pub(crate) const fn is_terminal(&self) -> bool {
+		self.browser.is_none()
+			&& self.file.is_none()
+			&& self.procs.is_none()
+			&& self.git.is_none()
+			&& self.sqlite.is_none()
+			&& self.notebook.is_none()
+			&& self.board.is_none()
+			&& self.canvas.is_none()
+			&& self.screen.is_none()
+			&& self.profiler.is_none()
+			&& self.workplane.is_none()
+			&& self.plugin.is_none()
+			&& !self.carly
+			&& !self.chooser
 	}
 
 	/// The website data store a browser block keeps its page in.
@@ -1550,6 +1582,10 @@ impl Session {
 					for pip in &mut pips {
 						pip.map_ids(native);
 					}
+					let mut sheets = t.sheets.clone();
+					for sheet in &mut sheets {
+						sheet.map_ids(native);
+					}
 					SavedTab {
 						id: native(t.id),
 						space: native(t.space),
@@ -1560,6 +1596,7 @@ impl Session {
 						focus: native(self.saved_focus(t)),
 						zoomed: t.zoomed,
 						pips,
+						sheets,
 						files: self
 							.files
 							.pins
@@ -1777,6 +1814,10 @@ impl Session {
 			for pip in &mut pips {
 				pip.map_ids(tag);
 			}
+			let mut sheets = t.sheets;
+			for sheet in &mut sheets {
+				sheet.map_ids(tag);
+			}
 			Tab {
 				id: tag(t.id),
 				space: tag(t.space),
@@ -1787,12 +1828,15 @@ impl Session {
 				focus: tag(t.focus),
 				zoomed: t.zoomed,
 				pips,
+				sheets,
 				glimpse: None,
 			}
 		}));
 		let closed = self.drop_missing_leaves(host);
 		self.settle_parks(host);
 		self.rescue_orphans(host, s.active.map(tag));
+		self.settle_fullscreen(host);
+		self.settle_workplanes(host);
 		self.refill_spaces(&closed);
 		self.note_skipped(&skipped);
 		// The covers come with the structure: a block another window or a

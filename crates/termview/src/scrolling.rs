@@ -153,15 +153,17 @@ impl Grid {
 		let Some(y) = self.block_y(key) else {
 			return;
 		};
+		// In the block's own px, whatever scales the pane.
+		let zoom = self.zoom(ui);
 		let (at, origin) = (ui.rect(caret), ui.rect(el));
-		let top = at.y - origin.y;
+		let (top, h) = ((at.y - origin.y) / zoom, at.h / zoom);
 		let caret_y = y + f64::from(top);
 		if caret_y >= self.view.scroll
-			&& caret_y + f64::from(at.h) <= self.view.scroll + self.view.view_h
+			&& caret_y + f64::from(h) <= self.view.scroll + self.view.view_h
 		{
 			return;
 		}
-		self.reveal(ui, term, Target::Block { key, top, h: at.h }, Align::Nearest);
+		self.reveal(ui, term, Target::Block { key, top, h }, Align::Nearest);
 	}
 
 	/// Scrolls `target` into view, placed by `align`.

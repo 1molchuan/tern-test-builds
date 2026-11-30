@@ -51,7 +51,7 @@ use super::{
 	wire::{self, ClientInfo, ClientKind, Events, Inspect, PaneInfo, ProcessInfo, Spawn, Until},
 };
 use crate::{
-	layout::{self, Axis, Corner, Dir, Node, Pip, Place, Removed, Side},
+	layout::{self, Axis, Corner, Dir, Node, Pip, Place, Removed, Sheet, Side, Tile, sheet},
 	limits::{Limits, TabLimits},
 	session::{
 		DEFAULT_SPACE, Park,
@@ -271,6 +271,9 @@ pub struct Block {
 	/// A chooser block: a new tab or split asking which block to open.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub chooser:        bool,
+	/// A Workplane: a plane of agents, the only block of its tab's split.
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub workplane:      bool,
 	/// Columns.
 	pub cols:           u16,
 	/// Rows.
@@ -361,6 +364,9 @@ impl Block {
 		}
 		if self.chooser {
 			return String::from(crate::session::chooser::TITLE);
+		}
+		if self.workplane {
+			return String::from(crate::session::workplane::TITLE);
 		}
 		basename(&self.program)
 	}
@@ -742,6 +748,7 @@ impl Script {
 				.map(|b| b.process.clone()),
 			carly: saved.is_some_and(|p| p.carly),
 			chooser: saved.is_some_and(|p| p.chooser),
+			workplane: saved.is_some_and(|p| p.workplane.is_some()),
 			cols: info.map_or_default(|p| p.cols),
 			rows: info.map_or_default(|p| p.rows),
 			exited: info.and_then(|p| p.exited),
@@ -873,6 +880,9 @@ impl Script {
 				if block.carly {
 					names.push(String::from("carly"));
 				}
+				if block.workplane {
+					names.push(String::from("workplane"));
+				}
 				if processes
 					&& block.live
 					&& block.exited.is_none()
@@ -941,6 +951,7 @@ impl Script {
 			profiler: None,
 			carly: false,
 			chooser: false,
+			workplane: None,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -1194,7 +1205,8 @@ impl Script {
 	/// `pane`'s directory).
 	///
 	/// # Errors
-	/// When `pane` is in no tab or floats, or the program cannot start.
+	/// When `pane` is in no tab, floats or has its tab to itself, or the
+	/// program cannot start.
 	pub fn split(&mut self, pane: u64, axis: Axis, launch: &Launch) -> io::Result<Created> {
 		let at = self
 			.structure
@@ -1202,6 +1214,9 @@ impl Script {
 			.ok_or_else(|| not_in_tab(pane))?;
 		if self.structure.tabs[at].pip(pane).is_some() {
 			return Err(invalid("a picture in picture does not split; dock it first"));
+		}
+		if self.structure.indivisible(pane) {
+			return Err(invalid(WHOLE_TAB));
 		}
 		let (session, tab) = (self.structure.tabs[at].space, self.structure.tabs[at].id);
 		let limits = self.structure.tabs[at].limits.of_tab(tab);
@@ -1236,16 +1251,18 @@ impl Script {
 	/// Closes block `pane` and ends its program; its pictures in picture
 	/// follow the block taking its area over. The last block closes its
 	/// tab, unless a picture in picture floats over it: that lands as the
-	/// tab's block.
+	/// tab's block. A Workplane closes with what lies on its plane.
 	///
 	/// # Errors
 	/// When the daemon does not answer.
 	pub fn close(&mut self, pane: u64) -> io::Result<()> {
-		self.commit(&[], |s| {
-			s.structure.close(pane);
-			Ok(())
-		})?;
-		self.end(&[pane])
+		let tab = self.id();
+		let mut ended = self.commit(&[], |s| Ok(s.structure.close(pane, tab)))?;
+		// A block in no tab still ends.
+		if !ended.contains(&pane) {
+			ended.push(pane);
+		}
+		self.end(&ended)
 	}
 
 	/// Moves block `pane` to `to` (a tab it leaves empty closes).
@@ -1323,8 +1340,8 @@ impl Script {
 	/// nearest it; its own pictures in picture follow that block.
 	///
 	/// # Errors
-	/// When either block is in no tab, `over` floats itself, or `pane` is
-	/// its tab's only block.
+	/// When either block is in no tab, `over` floats itself or has its tab
+	/// to itself, or `pane` is its tab's only block.
 	pub fn pip(&mut self, pane: u64, over: Option<u64>, corner: Option<Corner>) -> io::Result<()> {
 		let raised = self.id();
 		self.commit(&[], |s| {
@@ -1656,6 +1673,7 @@ impl Script {
 				profiler: None,
 				carly: false,
 				chooser: false,
+				workplane: None,
 				restored: false,
 				note: None,
 				plugin: None,
@@ -1753,6 +1771,7 @@ impl Script {
 			profiler: None,
 			carly: false,
 			chooser: false,
+			workplane: None,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -1810,6 +1829,7 @@ impl Script {
 			profiler: None,
 			carly: false,
 			chooser: false,
+			workplane: None,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -1867,6 +1887,7 @@ impl Script {
 			profiler: Some(block),
 			carly: false,
 			chooser: false,
+			workplane: None,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -1898,15 +1919,19 @@ impl Script {
 		} else {
 			(Axis::Row, Axis::Column)
 		};
-		match (last, anchor) {
+		// Beside a block that has its tab to itself: a tab of its own.
+		let beside = anchor
+			.filter(|_| place != open::Place::Tab)
+			.map(|a| self.structure.leaf_of(a))
+			.filter(|&leaf| !self.structure.indivisible(leaf));
+		match (last, beside) {
 			(Some(previous), _) => {
 				self.structure.split(previous, pane, split, rest);
 			},
-			(None, Some(anchor)) if place != open::Place::Tab => {
-				let leaf = self.structure.leaf_of(anchor);
+			(None, Some(leaf)) => {
 				self.structure.split(leaf, pane, split, first);
 			},
-			(None, anchor) => {
+			(None, None) => {
 				let space = match anchor.and_then(|a| self.structure.tab_of(a)) {
 					Some(at) => self.structure.tabs[at].space,
 					None => self.home_space(),
@@ -1975,9 +2000,10 @@ impl Script {
 				seen = true;
 			} else if seen || startup.is_some_and(|at| Instant::now() >= at) {
 				discarded |= watches.iter().any(Watch::dirty);
+				let tabs: Vec<u64> = watches.iter().map(|_| self.id()).collect();
 				self.commit(&[], |s| {
-					for w in watches.iter() {
-						s.structure.close(w.block);
+					for (w, &tab) in watches.iter().zip(&tabs) {
+						s.structure.close(w.block, tab);
 					}
 					Ok(())
 				})?;
@@ -2157,7 +2183,11 @@ fn not_in_tab(pane: u64) -> io::Error {
 	invalid(format!("block {pane} is in no tab"))
 }
 
-// A tab's pictures in picture, as `Session`'s `Tab` has them.
+/// Why a block that has its tab to itself (a Workplane, a plugin block
+/// declared fullscreen) takes no split, move or picture in picture.
+const WHOLE_TAB: &str = "this block has its tab to itself";
+
+// A tab's pictures in picture and sheets, as `Session`'s `Tab` has them.
 impl SavedTab {
 	/// Tab `id` of session `space` with block `pane` alone in it, focused,
 	/// unnamed and with no ceilings: a new tab's.
@@ -2172,8 +2202,59 @@ impl SavedTab {
 			focus: pane,
 			zoomed: false,
 			pips: Vec::new(),
+			sheets: Vec::new(),
 			files: None,
 		}
+	}
+
+	/// The sheet pane `pane` is, or hangs off as a tile.
+	fn sheet_of(&self, pane: u64) -> Option<&Sheet> {
+		self.sheets.iter().find(|s| s.holds(pane))
+	}
+
+	/// [`Self::sheet_of`], mutably.
+	fn sheet_of_mut(&mut self, pane: u64) -> Option<&mut Sheet> {
+		self.sheets.iter_mut().find(|s| s.holds(pane))
+	}
+
+	/// The leaf pane `pane` goes with: itself, the leaf a `PiP` floats
+	/// over, or the Workplane a sheet or tile lies on.
+	fn leaf_of(&self, pane: u64) -> u64 {
+		if let Some(pip) = self.pip(pane) {
+			return pip.owner;
+		}
+		match self.root {
+			Node::Leaf(plane) if self.sheet_of(pane).is_some() => plane,
+			_ => pane,
+		}
+	}
+
+	/// Takes pane `pane` off its plane: a sheet, whose tiles come back as
+	/// the pictures in picture they are off a plane (over `pane`, stacked
+	/// in their order), or a tile alone. The focus, when it leaves with
+	/// them, goes to the sheet a tile hung off, else to the Workplane.
+	/// `None` when `pane` lies on no plane here.
+	fn lift(&mut self, pane: u64) -> Option<Vec<Pip>> {
+		if let Some(i) = self.sheets.iter().position(|s| s.pane == pane) {
+			let sheet = self.sheets.remove(i);
+			if sheet.holds(self.focus) {
+				self.focus = self.root.leaves()[0];
+			}
+			return Some(
+				sheet
+					.tiles
+					.into_iter()
+					.map(|t| t.float(pane, t.pane))
+					.collect(),
+			);
+		}
+		let sheet = self.sheet_of_mut(pane)?;
+		sheet.tiles.retain(|t| t.pane != pane);
+		let owner = sheet.pane;
+		if self.focus == pane {
+			self.focus = owner;
+		}
+		Some(Vec::new())
 	}
 
 	/// `PiP` `pane`.
@@ -2186,35 +2267,105 @@ impl SavedTab {
 		self.pips.iter_mut().find(|p| p.pane == pane)
 	}
 
-	/// Whether pane `pane` is one of its blocks (a leaf or a `PiP`).
+	/// Whether pane `pane` is one of its blocks (a leaf, a `PiP`, or a
+	/// sheet or tile on its plane).
 	fn holds(&self, pane: u64) -> bool {
-		self.root.contains(pane) || self.pip(pane).is_some()
+		self.root.contains(pane) || self.pip(pane).is_some() || self.sheet_of(pane).is_some()
 	}
 
-	/// The leaf zoom fills: the focused one, or a focused `PiP`'s owner.
+	/// The leaf zoom fills: the focused one, a focused `PiP`'s owner, or
+	/// the Workplane a focused sheet lies on.
 	fn zoom_target(&self) -> u64 {
-		self.pip(self.focus).map_or(self.focus, |p| p.owner)
+		self.leaf_of(self.focus)
 	}
 
-	/// Every block in reading order, each leaf's `PiPs` right after it.
+	/// Every block in reading order, each leaf's `PiPs` right after it,
+	/// then what lies on its plane, each sheet's tiles right after it.
 	fn blocks(&self) -> Vec<u64> {
 		self
 			.root
 			.leaves()
 			.into_iter()
 			.flat_map(|leaf| std::iter::once(leaf).chain(layout::owned(&self.pips, leaf)))
+			.chain(self.sheets.iter().flat_map(Sheet::panes))
 			.collect()
 	}
 }
 
-// The edits, as a window makes them (`Session`'s tab, pane and PiP
+// The edits, as a window makes them (`Session`'s tab, pane, PiP and sheet
 // methods, with the same `layout` rules), on the structure in the daemon's
 // ids. A PiP's pane is in one tab's `pips` and no tree; its owner is a leaf
-// of that tab's tree.
+// of that tab's tree. A sheet's pane, and each tile's off it, is in one
+// tab's `sheets`, whose one leaf is a Workplane.
 impl Structure {
-	/// The index of the tab holding pane `pane` (a leaf or a `PiP`).
+	/// The index of the tab holding pane `pane` (a leaf, a `PiP`, or a
+	/// sheet or tile on its plane).
 	pub(super) fn tab_of(&self, pane: u64) -> Option<usize> {
 		self.tabs.iter().position(|t| t.holds(pane))
+	}
+
+	/// Whether pane `pane` is a block that has its tab to itself (a
+	/// Workplane, or a plugin block declared fullscreen), as
+	/// `Session::indivisible` says of a window's.
+	fn indivisible(&self, pane: u64) -> bool {
+		self.panes.iter().any(|p| {
+			p.id == pane && (p.workplane.is_some() || p.plugin.as_ref().is_some_and(|b| b.fullscreen))
+		})
+	}
+
+	/// The tab whose plane pane `pane` is or lies on: a Workplane's, or
+	/// that of a sheet or tile on one, as `Session::workplane_of` finds it.
+	fn plane_of(&self, pane: u64) -> Option<usize> {
+		let at = self.tab_of(pane)?;
+		let tab = &self.tabs[at];
+		let Node::Leaf(plane) = tab.root else {
+			return None;
+		};
+		((pane == plane || tab.sheet_of(pane).is_some())
+			&& self
+				.panes
+				.iter()
+				.any(|p| p.id == plane && p.workplane.is_some()))
+		.then_some(at)
+	}
+
+	/// Whether pane `pane` can lie on a plane as a sheet: a block running a
+	/// program in a terminal, as `Session::can_lie` says of a window's.
+	fn can_lie(&self, pane: u64) -> bool {
+		self.panes.iter().any(|p| p.id == pane && p.is_terminal())
+	}
+
+	/// Lays pane `pane` (in no tab) on tab `at`'s plane as a sheet, at the
+	/// free place nearest the one beside the sheet `near` is or hangs off
+	/// (the plane's origin when it lies on none), in front by recency
+	/// `raised`; `carried`, what floated over it, hangs off it. It takes
+	/// the tab's focus.
+	fn lay(&mut self, at: usize, pane: u64, near: u64, carried: &[Pip], raised: u64) {
+		let tab = &mut self.tabs[at];
+		let near = tab
+			.sheet_of(near)
+			.map_or(stencil_math::Vec2::ZERO, sheet::beside);
+		let mut laid = Sheet::new(pane, sheet::spot(&tab.sheets, near), raised);
+		laid.tiles = carried.iter().map(Tile::of).collect();
+		tab.sheets.push(laid);
+		tab.focus = pane;
+	}
+
+	/// Gives the pictures in picture `tiles`, which hung off a sheet that
+	/// left tab `at`'s plane without them, tab `id` of their own right
+	/// after it: the front one lands as its pane, the others float over
+	/// that (a window's `Session::strand`).
+	fn strand(&mut self, at: usize, mut tiles: Vec<Pip>, id: u64) {
+		if tiles.is_empty() {
+			return;
+		}
+		let front = tiles.remove(0).pane;
+		for tile in &mut tiles {
+			tile.owner = front;
+		}
+		let (space, limits) = (self.tabs[at].space, self.tabs[at].limits);
+		let tab = SavedTab { pips: tiles, limits, ..SavedTab::alone(id, space, front) };
+		self.tabs.insert(at + 1, tab);
 	}
 
 	/// The indices of session `space`'s tabs, in tab order.
@@ -2305,8 +2456,23 @@ impl Structure {
 	}
 
 	/// Splits pane `target` along `axis` with `pane` after it, as split
-	/// `split`; the focus stays. False when `target` is no tab's leaf.
+	/// `split`; the focus stays. Beside a block on a Workplane, a block
+	/// running a program lies as a sheet of its own instead, in front by
+	/// recency `split`. False when `target` is neither a tab's leaf nor on
+	/// a plane, or has its tab to itself ([`Self::indivisible`]).
 	pub(super) fn split(&mut self, target: u64, pane: SavedPane, split: u64, axis: Axis) -> bool {
+		if self.indivisible(target) {
+			return false;
+		}
+		if let Some(at) = self.plane_of(target)
+			&& pane.is_terminal()
+		{
+			let focus = self.tabs[at].focus;
+			self.lay(at, pane.id, target, &[], split);
+			self.tabs[at].focus = focus;
+			self.panes.push(pane);
+			return true;
+		}
 		let Some(at) = self.tabs.iter().position(|t| t.root.contains(target)) else {
 			return false;
 		};
@@ -2320,27 +2486,31 @@ impl Structure {
 	/// Closes pane `pane`: the previous pane in reading order takes its
 	/// focus (a closed `PiP` gives it to its owner); its `PiPs` follow the pane
 	/// taking its area over. The last pane closes its tab, unless a `PiP`
-	/// floats over it: that lands as the tab's pane. A block opened over a
-	/// pane gives its slot back to that pane instead ([`Self::uncover`]).
-	/// False when it is in no tab.
-	fn close(&mut self, pane: u64) -> bool {
+	/// floats over it: that lands as the tab's pane. A sheet leaves its
+	/// plane, what hung off it kept in tab `tab` of its own
+	/// ([`Self::strand`]); a Workplane closes its tab, and its sheets with
+	/// it. A block opened over a pane gives its slot back to that pane
+	/// instead ([`Self::uncover`]). Returns the panes closed: none when it
+	/// is in no tab.
+	fn close(&mut self, pane: u64, tab: u64) -> Vec<u64> {
 		if self.uncover(pane) {
 			self.panes.retain(|p| p.id != pane);
-			return true;
+			return vec![pane];
 		}
 		let Some(at) = self.tab_of(pane) else {
-			return false;
+			return Vec::new();
 		};
-		let tab = &mut self.tabs[at];
-		if let Some(owner) = tab.pip(pane).map(|p| p.owner) {
+		if let Some(tiles) = self.tabs[at].lift(pane) {
+			self.strand(at, tiles, tab);
+		} else if let Some(owner) = self.tabs[at].pip(pane).map(|p| p.owner) {
+			let tab = &mut self.tabs[at];
 			tab.pips.retain(|p| p.pane != pane);
 			if tab.focus == pane {
 				tab.focus = owner;
 			}
-		} else if tab.root == Node::Leaf(pane) {
+		} else if self.tabs[at].root == Node::Leaf(pane) {
 			if !self.hand_over_pips(at, pane) {
-				self.close_tab(at);
-				return true;
+				return self.close_tab(at);
 			}
 		} else {
 			self.hand_over_pips(at, pane);
@@ -2356,7 +2526,7 @@ impl Structure {
 		self
 			.covers
 			.retain(|&(block, under)| block != pane && under != pane);
-		true
+		vec![pane]
 	}
 
 	/// Block `pane` was opened over a pane (a window's `Session::open_over`)
@@ -2523,12 +2693,17 @@ impl Structure {
 
 	/// Takes pane `pane` out of its tab without ending it: its split
 	/// collapses, or its tab goes when it was the only pane (a `PiP` just
-	/// leaves its owner). Returns the `PiPs` it owned, which travel with it.
+	/// leaves its owner, a sheet or tile its plane). Returns the `PiPs` it
+	/// owned, which travel with it: what floated over it, or hung off it on
+	/// a plane.
 	fn detach(&mut self, pane: u64) -> Vec<Pip> {
 		let Some(at) = self.tab_of(pane) else {
 			return Vec::new();
 		};
 		let tab = &mut self.tabs[at];
+		if let Some(tiles) = tab.lift(pane) {
+			return tiles;
+		}
 		if let Some(owner) = tab.pip(pane).map(|p| p.owner) {
 			tab.pips.retain(|p| p.pane != pane);
 			if tab.focus == pane {
@@ -2553,10 +2728,40 @@ impl Structure {
 
 	/// Moves pane `pane` to the `dir` side of leaf `target`, in its tab or
 	/// another (a tab left empty closes), as split `split`; its `PiPs` travel
-	/// with it, and a `PiP` docks there.
+	/// with it, and a `PiP` docks there. Beside a Workplane or a block on
+	/// one, a block running a program lies on the plane as a sheet, in
+	/// front by recency `split`, and what floated over it hangs off it. A
+	/// block that has its tab to itself neither moves in with another block
+	/// nor takes one in ([`Self::indivisible`]).
 	fn move_beside(&mut self, pane: u64, target: u64, dir: Dir, split: u64) -> Result<(), String> {
 		if pane == target {
 			return Err(String::from("a block cannot move beside itself"));
+		}
+		if self.plane_of(target).is_some() {
+			if !self.can_lie(pane) {
+				return Err(String::from("only a block running a program lies on a Workplane"));
+			}
+			if self
+				.tabs
+				.iter()
+				.any(|t| t.sheets.iter().any(|s| s.pane == pane))
+				&& self.plane_of(pane) == self.plane_of(target)
+			{
+				return Err(String::from("the block lies on that Workplane already"));
+			}
+			if self.tab_of(pane).is_none() {
+				return Err(format!("block {pane} is in no tab"));
+			}
+			let carried = self.detach(pane);
+			// Its old tab may have closed.
+			let at = self
+				.plane_of(target)
+				.ok_or_else(|| format!("block {target} is in no tab"))?;
+			self.lay(at, pane, target, &carried, split);
+			return Ok(());
+		}
+		if self.indivisible(pane) || self.indivisible(target) {
+			return Err(String::from(WHOLE_TAB));
 		}
 		let missing = |id: u64| format!("block {id} is in no tab");
 		let from = self.tab_of(pane).ok_or_else(|| missing(pane))?;
@@ -2632,7 +2837,10 @@ impl Structure {
 	/// and the owner takes focus. A `PiP` there moves to `over` (default its
 	/// owner) and `corner` (default its own), back in view. A pane of
 	/// another tab moves over `over` as a `PiP` (bottom right by default), its
-	/// `PiPs` following `over`, which takes focus.
+	/// `PiPs` following `over`, which takes focus. Over a block on a
+	/// Workplane it hangs off that block's sheet as a tile instead, with
+	/// what floated over it. A block that has its tab to itself neither
+	/// floats nor has a block float over it ([`Self::indivisible`]).
 	fn float(
 		&mut self,
 		pane: u64,
@@ -2640,7 +2848,41 @@ impl Structure {
 		corner: Option<Corner>,
 		raised: u64,
 	) -> Result<(), String> {
+		if self.indivisible(pane) || over.is_some_and(|owner| self.indivisible(owner)) {
+			return Err(String::from(WHOLE_TAB));
+		}
 		let missing = |id: u64| format!("block {id} is in no tab");
+		if let Some(owner) = over
+			&& let Some(sheet) = self.tabs.iter().find_map(|t| t.sheet_of(owner))
+		{
+			if sheet.holds(pane) {
+				return Err(String::from("the block hangs off that sheet already"));
+			}
+			let sheet = sheet.pane;
+			let from = self.tab_of(pane).ok_or_else(|| missing(pane))?;
+			let size = self.tabs[from]
+				.pip(pane)
+				.map(|p| p.size)
+				.or_else(|| {
+					let mut tiles = self.tabs[from].sheets.iter().flat_map(|s| &s.tiles);
+					tiles.find(|t| t.pane == pane).map(|t| t.size)
+				})
+				.unwrap_or_else(|| self.pip_size(pane));
+			let carried = self.detach(pane);
+			// A tile never owns tiles: the moved pane's hang off the same
+			// sheet.
+			let tab = self
+				.tabs
+				.iter_mut()
+				.find(|t| t.sheets.iter().any(|s| s.pane == sheet))
+				.ok_or_else(|| missing(owner))?;
+			if let Some(sheet) = tab.sheet_of_mut(sheet) {
+				sheet.tiles.push(Tile { pane, size });
+				sheet.tiles.extend(carried.iter().map(Tile::of));
+			}
+			tab.focus = sheet;
+			return Ok(());
+		}
 		let from = self.tab_of(pane).ok_or_else(|| missing(pane))?;
 		let to = match over {
 			Some(owner) if owner == pane => {
@@ -2740,13 +2982,12 @@ impl Structure {
 		Ok(())
 	}
 
-	/// The leaf a block beside pane `pane` splits: `pane`, or the leaf a
-	/// `PiP` floats over.
+	/// The leaf a block beside pane `pane` splits: `pane`, the leaf a `PiP`
+	/// floats over, or the Workplane a sheet or tile lies on.
 	fn leaf_of(&self, pane: u64) -> u64 {
 		self
 			.tab_of(pane)
-			.and_then(|at| self.tabs[at].pip(pane))
-			.map_or(pane, |p| p.owner)
+			.map_or(pane, |at| self.tabs[at].leaf_of(pane))
 	}
 
 	/// The file block of a tab showing the file at `path`, preferring
@@ -2893,6 +3134,7 @@ mod tests {
 			profiler: None,
 			carly: false,
 			chooser: false,
+			workplane: None,
 			restored: false,
 			note: None,
 			plugin: None,
@@ -2935,6 +3177,86 @@ mod tests {
 	/// A block called `title`, going by `names`.
 	fn named(id: u64, title: &str, names: &[&str]) -> Named {
 		Named { id, title: title.to_owned(), names: names.iter().map(|n| (*n).to_owned()).collect() }
+	}
+
+	/// Makes pane `id` of `s` a plugin block declared fullscreen.
+	fn fullscreen(s: &mut Structure, id: u64) {
+		let pane = s.panes.iter_mut().find(|p| p.id == id).expect("the pane");
+		pane.plugin = Some(crate::session::PluginPane {
+			kind:       String::from("ops.dashboard"),
+			args:       Vec::new(),
+			title:      String::from("Dashboard"),
+			icon:       String::from("box"),
+			fullscreen: true,
+		});
+	}
+
+	/// Makes pane `id` of `s` a Workplane.
+	fn workplane(s: &mut Structure, id: u64) {
+		let pane = s.panes.iter_mut().find(|p| p.id == id).expect("the pane");
+		pane.workplane = Some(crate::session::WorkplaneBlock::default());
+	}
+
+	#[test]
+	fn a_fullscreen_block_keeps_its_tab_to_itself() {
+		let mut s = structure();
+		fullscreen(&mut s, 4);
+		let before = serde_json::to_value(&s).expect("serializes");
+		assert_eq!(s.move_beside(2, 4, Dir::Right, 30), Err(String::from(WHOLE_TAB)));
+		assert_eq!(s.move_beside(4, 2, Dir::Right, 30), Err(String::from(WHOLE_TAB)));
+		// Tab 2 of its session is the fullscreen block's.
+		assert_eq!(s.move_to_tab(3, 2, 30), Err(String::from(WHOLE_TAB)));
+		assert_eq!(s.float(2, Some(4), None, 30), Err(String::from(WHOLE_TAB)));
+		assert_eq!(s.float(4, Some(2), None, 30), Err(String::from(WHOLE_TAB)));
+		assert!(!s.split(4, pane(7), 31, Axis::Row));
+		assert_eq!(serde_json::to_value(&s).expect("serializes"), before, "nothing moved");
+	}
+
+	#[test]
+	fn blocks_moved_or_split_onto_a_workplane_lie_on_its_plane_and_leave_it_whole() {
+		let mut s = structure();
+		workplane(&mut s, 4);
+		// Into its tab (tab 2 of its session), and beside the sheet there.
+		s.move_to_tab(3, 2, 30).expect("moves");
+		assert!(s.split(3, pane(7), 31, Axis::Row), "a split beside a sheet lays a sheet");
+		let tab = &s.tabs[1];
+		assert_eq!((tab.root.clone(), tab.blocks()), (Node::Leaf(4), vec![4, 3, 7]));
+		let (first, second) = (tab.sheets[0].frame(), tab.sheets[1].frame());
+		assert!(second.x >= first.right(), "the new sheet lies beside the one it split from");
+		assert_eq!(s.tabs[0].root.leaves(), [2], "the split it left collapsed");
+		assert_eq!(s.leaf_of(7), 4);
+		// The Workplane itself splits with none.
+		assert!(!s.split(4, pane(8), 32, Axis::Row));
+		// What floats over a sheet hangs off it, and outlives it in a tab.
+		s.float(2, Some(3), None, 33).expect("hangs");
+		assert_eq!(s.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [11, 12]);
+		let tab = &s.tabs[0];
+		assert_eq!(
+			tab.sheets[0]
+				.tiles
+				.iter()
+				.map(|t| t.pane)
+				.collect::<Vec<_>>(),
+			[2]
+		);
+		assert_eq!(tab.blocks(), [4, 3, 2, 7]);
+		assert_eq!(s.close(3, 40), [3]);
+		assert_eq!(
+			s.tabs
+				.iter()
+				.map(|t| (t.id, t.blocks()))
+				.collect::<Vec<_>>(),
+			[(11, vec![4, 7]), (40, vec![2]), (12, vec![6])]
+		);
+		assert!(s.panes.iter().all(|p| p.id != 3) && s.panes.iter().any(|p| p.id == 2));
+		// A sheet moved out takes a split's place again.
+		s.move_beside(7, 2, Dir::Right, 41).expect("moves");
+		assert_eq!((s.tabs[0].blocks(), s.tabs[1].root.leaves()), (vec![4], vec![2, 7]));
+		// The Workplane closes with what lies on it.
+		s.move_beside(7, 4, Dir::Right, 42)
+			.expect("lies on the plane again");
+		assert_eq!(s.close(4, 43), [4, 7]);
+		assert_eq!(s.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [40, 12]);
 	}
 
 	#[test]
@@ -2992,12 +3314,12 @@ mod tests {
 	#[test]
 	fn closing_the_focused_block_focuses_the_previous_and_the_last_closes_the_tab() {
 		let mut s = structure();
-		assert!(s.close(3));
+		assert!(!s.close(3, 90).is_empty());
 		assert_eq!((s.tabs[0].root.clone(), s.tabs[0].focus), (Node::Leaf(2), 2));
-		assert!(s.close(2));
+		assert!(!s.close(2, 90).is_empty());
 		assert_eq!(s.active, Some(11));
 		assert!(s.panes.iter().all(|p| p.id != 2 && p.id != 3));
-		assert!(!s.close(99));
+		assert!(s.close(99, 90).is_empty());
 	}
 
 	/// Pane `under` parked in session 1's deck and block `block` in its slot
@@ -3020,7 +3342,7 @@ mod tests {
 		let before = s.tabs[0].root.clone();
 		cover(&mut s, 3, 30);
 		assert_eq!(s.tabs[0].root.leaves(), [2, 30]);
-		assert!(s.close(30));
+		assert!(!s.close(30, 90).is_empty());
 		assert_eq!((s.tabs[0].root.clone(), s.tabs[0].focus), (before, 3));
 		assert!(s.spaces[0].park.is_empty() && s.covers.is_empty());
 		assert!(s.panes.iter().all(|p| p.id != 30));
@@ -3028,8 +3350,8 @@ mod tests {
 		// over a block over it.
 		cover(&mut s, 4, 31);
 		cover(&mut s, 31, 32);
-		assert!(s.close(32));
-		assert!(s.close(31));
+		assert!(!s.close(32, 90).is_empty());
+		assert!(!s.close(31, 90).is_empty());
 		assert_eq!((s.tabs[1].id, s.tabs[1].root.clone(), s.tabs[1].focus), (11, Node::Leaf(4), 4));
 		assert!(s.spaces[0].park.is_empty() && s.covers.is_empty());
 		// Its session ending ends the pane under the block with it.
@@ -3105,7 +3427,7 @@ mod tests {
 		s.float(7, Some(2), Some(Corner::TopLeft), 40)
 			.expect("floats");
 		assert_eq!(s.tabs[0].root.leaves(), [2, 3]);
-		assert!(s.close(2));
+		assert!(!s.close(2, 90).is_empty());
 		assert_eq!(
 			s.tabs[0]
 				.pips
@@ -3114,7 +3436,7 @@ mod tests {
 				.collect::<Vec<_>>(),
 			[(7, 3)]
 		);
-		assert!(s.close(3));
+		assert!(!s.close(3, 90).is_empty());
 		let tab = &s.tabs[0];
 		assert_eq!((tab.id, tab.root.clone(), tab.focus), (10, Node::Leaf(7), 7), "the PiP landed");
 		assert!(tab.pips.is_empty());
@@ -3130,7 +3452,7 @@ mod tests {
 		s.tabs[0].zoomed = true;
 		assert!(s.focus(3));
 		assert!(s.tabs[0].zoomed, "a PiP focused over the zoomed pane keeps the zoom");
-		assert!(s.close(3));
+		assert!(!s.close(3, 90).is_empty());
 		assert_eq!((s.tabs[0].focus, s.tabs[0].pips.len()), (2, 0));
 		s.float(4, Some(2), None, 41)
 			.expect("a block of another tab floats over 2");

@@ -405,10 +405,11 @@ fn plugin_blocks_round_trip_through_the_structure() {
 	s.split(crate::layout::Axis::Row);
 	let block = s.focus_id().expect("the split");
 	let plugin = super::super::PluginPane {
-		kind:  String::from("hello.counter"),
-		args:  vec![String::from("3")],
-		title: String::from("Counter"),
-		icon:  String::from("puzzle"),
+		kind:       String::from("hello.counter"),
+		args:       vec![String::from("3")],
+		title:      String::from("Counter"),
+		icon:       String::from("puzzle"),
+		fullscreen: false,
 	};
 	s.pane_mut(block).expect("the block").plugin = Some(plugin.clone());
 	let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");

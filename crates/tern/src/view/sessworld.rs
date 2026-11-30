@@ -56,6 +56,7 @@ pub enum Sess {
 	/// Sets what agent blocks run.
 	///
 	/// Headless runs use something deterministic, such as `printf`.
+	/// `{fixtures}` is the file fixtures' directory, as `run` writes it.
 	#[op("agent-command {command}")]
 	AgentCommand(String),
 	/// Sets what new tabs and splits open.
@@ -113,7 +114,9 @@ impl Sess {
 				return Ok(Settle::After(SETTLED_MS));
 			},
 			Self::Block(kind) => s.new_block(*kind),
-			Self::AgentCommand(command) => command.clone_into(&mut s.settings.agent_command),
+			Self::AgentCommand(command) => world::with_fixtures(command)?
+				.as_ref()
+				.clone_into(&mut s.settings.agent_command),
 			Self::NewBlocks(kind) => s.settings.new_blocks = *kind,
 		}
 		app.render();

@@ -1421,7 +1421,7 @@ end
 | `tabs()` | Every tab of the window, in every session, as [`TabInfo`](#ternchrometab_title) |
 | `focused()` | The focused pane's id, or `nil` |
 | `resolve(spec)` | The pane `spec` names, or `nil`: `"@focused"`, a pane id, an exact title, a title in any case, then a program name, parked panes included; among several matches, one in the active tab first, then one in any tab before a parked one |
-| `block_types()` | The block types this window can open on its current host, as `{kind, title, icon, palette}`: the native canvas, then every block of each Ready plugin there (`kind` is `"<plugin>.<block>"`; `palette` is whether the palette offers it) |
+| `block_types()` | The block types this window can open on its current host, as `{kind, title, icon, palette, fullscreen}`: the native canvas, then every block of each Ready plugin there (`kind` is `"<plugin>.<block>"`; `palette` is whether the palette offers it, `fullscreen` whether the block has its tab to itself) |
 
 ```lua
 local pane = cx.session:resolve("nvim")
@@ -1480,6 +1480,7 @@ and one-based file `from` (default follows the view).
 | `profile` | `process`, `pid`, `take` (a recording has `hosted = true` while the host's session daemon samples it), `show`, `samples`, `functions` with name/self/total, `focus`, `thread`, `query` |
 | `screen` | `host`, `display`, `phase`, `failure`, `control`, `frame = {w, h}`; pixels are not text |
 | `chooser` | `title`, `choices` (the block types the filter keeps, in order), `selected`, `query` (a new tab or split asking which block to open) |
+| `workplane` | `title`, `sheets` (each `pane`, its place `x`, `y` on the plane and the `tiles` hanging off it), `camera = {x, y, zoom}` once its view is mounted |
 
 Row-shaped lists carry `more` (or `<list>_more`) when capped; where supported,
 `first`/`total` describe the selected window. `as = "text"` names the limit in

@@ -1239,7 +1239,11 @@ fn sync_grid(app: &mut Tern) {
 				.map_or_default(|sp| sp.name.clone());
 			let current = *space == app.session.space;
 			let count = tabs.len();
-			let blocks: usize = tabs.iter().map(|t| t.2.len()).sum();
+			// What lies on a tab's plane counts with the blocks of its split.
+			let blocks: usize = tabs
+				.iter()
+				.map(|t| t.2.len() + app.session.tabs[t.0].plane_panes().count())
+				.sum();
 			let counts = format!(
 				"{count} {} · {blocks} {}",
 				if count == 1 { "tab" } else { "tabs" },

@@ -130,19 +130,66 @@ pub fn start(
 	carly: bool,
 ) -> Result<u64, String> {
 	let command = command.unwrap_or_else(|| app.session.settings.agent_command.clone());
+	launchable(&command, &cwd, &prompt)?;
+	let id = app.session.new_agent(cwd, command, placement);
+	queue(app, id, prompt, carly);
+	Ok(id)
+}
+
+/// Dispatches an agent from Workplane `plane` and returns its pane id.
+///
+/// It runs Settings' agent command in the Workplane's directory, as a new
+/// sheet at the free place nearest plane point `at`, and gets its first
+/// prompt `prompt` once it is ready.
+///
+/// # Errors
+///
+/// A blank command or prompt, or `plane` is no Workplane in a tab.
+pub fn dispatch(
+	app: &mut Tern,
+	plane: u64,
+	at: stencil_math::Vec2,
+	prompt: String,
+) -> Result<u64, String> {
+	let command = app.session.settings.agent_command.clone();
+	let cwd = app
+		.session
+		.pane(plane)
+		.map_or_default(|p| p.dir.path.clone());
+	launchable(&command, &cwd, &prompt)?;
+	let id = app
+		.session
+		.dispatch(plane, Some(at), cwd, Some(command))
+		.ok_or_else(|| {
+			stencil_i18n::tr!(
+				"cli.plugins_ops_agents.block_is_no_workplane",
+				id = stencil_i18n::Arg::display(&plane),
+			)
+		})?;
+	queue(app, id, prompt, false);
+	Ok(id)
+}
+
+/// Whether an agent can start as `command` in `cwd` on `prompt`: none of
+/// them blank.
+fn launchable(command: &str, cwd: &std::path::Path, prompt: &str) -> Result<(), String> {
 	if command.trim().is_empty() || cwd.is_empty() || prompt.trim().is_empty() {
 		return Err(
 			stencil_i18n::tr!("cli.plugins_ops_agents.agent_command_cwd_and_prompt_must_not")
 				.into_owned(),
 		);
 	}
-	let id = app.session.new_agent(cwd, command, placement);
+	Ok(())
+}
+
+/// Queues `prompt` as new agent block `id`'s first, delivered once its
+/// program is ready ([`poll`]); `carly` marks Carly's turn.
+fn queue(app: &mut Tern, id: u64, prompt: String, carly: bool) {
 	let pane = app.session.pane_mut(id).expect("new agent");
 	pane.agent.prompt = Some(prompt);
 	pane.agent.pending = true;
 	pane.agent.carly_turn = carly;
 	poll(&mut app.session);
-	Ok(id)
 }
 
 /// An atomic native submission or a PTY fallback once the program is ready.

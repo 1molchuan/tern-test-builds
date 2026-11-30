@@ -30,6 +30,12 @@
 //!
 //! `cfg(cloud)` marks builds that offer Send to cloud: the `cloud` feature on
 //! a desktop target (neither wasm nor iOS).
+//!
+//! `cfg(workplane)` marks builds that offer the Workplane: the `workplane`
+//! feature on a native target. Never the web client: wasm-pack builds
+//! stencil-tern-web, and workspace feature unification (.cargo/config.toml)
+//! gives a workspace crate the build doesn't select, as this one there, its
+//! default features.
 
 use std::{
 	env,
@@ -54,6 +60,7 @@ fn main() {
 	web_shell();
 	stencil_cfg::emit();
 	cloud();
+	workplane();
 }
 
 /// Sets `cfg(cloud)` when the `cloud` feature is on and the target is a
@@ -62,6 +69,15 @@ fn cloud() {
 	println!("cargo::rustc-check-cfg=cfg(cloud)");
 	if stencil_cfg::is_desktop() && env::var_os("CARGO_FEATURE_CLOUD").is_some() {
 		println!("cargo::rustc-cfg=cloud");
+	}
+}
+
+/// Sets `cfg(workplane)` when the `workplane` feature is on and the target
+/// is native (the web's build can't leave the feature out: module docs).
+fn workplane() {
+	println!("cargo::rustc-check-cfg=cfg(workplane)");
+	if !stencil_cfg::is_wasm() && env::var_os("CARGO_FEATURE_WORKPLANE").is_some() {
+		println!("cargo::rustc-cfg=workplane");
 	}
 }
 

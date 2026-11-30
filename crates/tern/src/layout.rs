@@ -7,11 +7,13 @@
 //! ids come from one counter in the session, so they never collide.
 
 mod pip;
+pub mod sheet;
 
 pub use pip::{
 	Corner, FOCUS_GROWTH, Home, MIN_SIZE, Pip, Removed, Side, dock, on_leaf_removed, owned, rebind,
 	stack,
 };
+pub use sheet::{Sheet, Tile};
 use stencil_math::Size;
 use stencil_window::grammar::Grammar;
 

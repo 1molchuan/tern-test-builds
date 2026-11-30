@@ -1736,7 +1736,13 @@ fn owner_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 			continue;
 		}
 		let title = s.tab_title(tab);
-		for id in tab.root.leaves().into_iter().filter(|&id| id != pane) {
+		// Nothing floats over a block that has its tab to itself.
+		let owners = tab
+			.root
+			.leaves()
+			.into_iter()
+			.filter(|&id| id != pane && !s.indivisible(id));
+		for id in owners {
 			let Some(p) = s.pane(id) else {
 				continue;
 			};
@@ -1804,6 +1810,12 @@ fn move_rows(app: &Tern, pane: u64, query: &str) -> Vec<Row> {
 	let s = &app.session;
 	let row = |i: usize, group: &'static str, dim: String| {
 		let tab = &s.tabs[i];
+		// A block that has its tab to itself takes none in; a Workplane
+		// takes a terminal block onto its plane.
+		let leaf = tab.focused_leaf();
+		if s.indivisible(leaf) && !(s.workplane_of(leaf).is_some() && s.can_lie(pane)) {
+			return None;
+		}
 		let deck = deck::Deck::of(s, tab);
 		let label = deck.beside(s.tab_title(tab));
 		let hits = fuzzy(query, &format!("{dim}{label}"))?.hits;

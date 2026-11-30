@@ -518,6 +518,12 @@ const fn cloud() -> bool {
 	cfg!(cloud)
 }
 
+/// Whether the Workplane is offered: builds with the `workplane` feature on
+/// a native target (`cfg(workplane)`, build.rs).
+const fn workplane() -> bool {
+	cfg!(workplane)
+}
+
 /// Every row, by topic and order: every action bound now or by default,
 /// and every palette command.
 fn rows(settings: &Settings) -> Vec<Rc<Row>> {
@@ -538,13 +544,15 @@ fn rows(settings: &Settings) -> Vec<Rc<Row>> {
 		.collect();
 	let bound = keymap.binds().iter().chain(defaults.binds());
 	for action in bound.flat_map(|(_, actions)| actions).chain(&commands) {
-		// Send to cloud and cloud environments only in builds that offer them.
-		let unsupported = matches!(
-			action,
+		// Send to cloud, cloud environments and the Workplane only in builds
+		// that offer them.
+		let unsupported = match action {
 			Action::Run(
-				Command::SendToCloud | Command::CloudEnvironment | Command::SetUpCloudEnvironment
-			)
-		) && !cloud();
+				Command::SendToCloud | Command::CloudEnvironment | Command::SetUpCloudEnvironment,
+			) => !cloud(),
+			Action::Run(Command::NewWorkplane) => !workplane(),
+			_ => false,
+		};
 		if !unsupported && !all.contains(&action) {
 			all.push(action);
 		}
@@ -983,6 +991,7 @@ const fn topic(command: Command) -> usize {
 		| Command::OpenAsBoard
 		| Command::NewCanvasBlock
 		| Command::OpenCanvas
+		| Command::NewWorkplane
 		| Command::NewCarlyBlock
 		| Command::NewGitBlock
 		| Command::ReviewChanges
@@ -1067,6 +1076,13 @@ mod tests {
 			rows.iter().any(|r| r.label == Command::SendToCloud.label()),
 			super::cloud(),
 			"the Send to cloud row follows cfg(cloud)"
+		);
+		assert_eq!(
+			rows
+				.iter()
+				.any(|r| r.label == Command::NewWorkplane.label()),
+			super::workplane(),
+			"the New Workplane row follows cfg(workplane)"
 		);
 	}
 

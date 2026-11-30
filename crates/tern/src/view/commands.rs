@@ -572,6 +572,16 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.new_canvas_block"),
 		icon: Icon::Sketch,
 	}],
+	/// Open a Workplane, a plane of agents, in a tab of its own
+	/// ([`super::workplane`]).
+	NewWorkplane => [{
+		id: "new_workplane",
+		label: "New Workplane",
+		localized: stencil_i18n::tr!("core.commands.new_workplane"),
+		icon: Icon::Diagram,
+		keywords: &["agents", "canvas", "dispatch", "plane"],
+		localized_keywords: "core.command_keywords.new_workplane",
+	}],
 	/// Open a canvas file (`.stx`) in a new canvas block.
 	OpenCanvas => [{
 		id: "open_canvas",
@@ -2153,8 +2163,13 @@ impl Command {
 			// These act on a focused picture in picture.
 			Self::PipDock(_) | Self::PipCorner(_) => super::pip::focused(app),
 			Self::PipStashAll => app.session.tab().is_some_and(|t| !t.pips.is_empty()),
-			// A pane to park; cards to draw.
-			Self::ParkPane => app.session.focus_id().is_some(),
+			// A pane to park, or to move in with another tab's: a block that
+			// has its tab to itself stays with it.
+			Self::ParkPane | Self::MovePaneToTab => app
+				.session
+				.focus_id()
+				.is_some_and(|id| !app.session.indivisible(id)),
+			// Cards to draw.
 			Self::ParkedPanes => !app.session.park().is_empty(),
 			// A terminal of this machine, and another window to take it
 			// (or one this window can open).
@@ -2311,6 +2326,8 @@ impl Command {
 			// A Markdown file block has focus (on any host).
 			Self::OpenAsBoard => super::board::markdown_file(app).is_some(),
 			Self::NewCanvasBlock | Self::OpenCanvas => crate::session::canvas::SUPPORTED,
+			// Builds that offer the Workplane (`cfg(workplane)`, build.rs).
+			Self::NewWorkplane => cfg!(workplane),
 			Self::NewWindow => super::windows::can_open(app),
 			// The quick terminal's focused block runs a program here.
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -2532,6 +2549,13 @@ impl Command {
 			Self::NewCanvasBlock => {
 				palette::close(app);
 				super::canvas::open(app);
+				return;
+			},
+			Self::NewWorkplane => {
+				// A key or a plugin runs it unlisted: only where it's offered.
+				if cfg!(workplane) {
+					super::workplane::open(app);
+				}
 				return;
 			},
 			Self::OpenCanvas => {

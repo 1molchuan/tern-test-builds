@@ -212,6 +212,7 @@ pub mod widgets;
 pub mod window;
 pub mod windows;
 pub(crate) mod woken;
+pub mod workplane;
 // The app's command line, scenarios and world commands: native binaries only.
 #[cfg(native)]
 pub mod world;
@@ -376,6 +377,9 @@ const SHEETS: &[Sheet] = &[
 	sheet!("carly.css", "../../styles/carly.css"),
 	sheet!("carly-block.css", "../../styles/carly-block.css"),
 	sheet!("chooser.css", "../../styles/chooser.css"),
+	sheet!("workplane.css", "../../styles/workplane.css"),
+	sheet!("workplane-ring.css", "../../styles/workplane-ring.css"),
+	sheet!("workplane-xp.css", "../../styles/workplane-xp.css"),
 	// The blocks on the phone (html.tn-phone only): their action pill, then
 	// each block's phone layout.
 	sheet!("block-pill.css", "../../styles/block-pill.css"),
@@ -878,6 +882,8 @@ const PRODUCERS: &[Producer] = &[
 	Producer { wakes: &[Source::Predictions], poll: browser::poll },
 	#[cfg(native)]
 	Producer { wakes: &[], poll: crate::plugins::pending::poll },
+	#[cfg(desktop)]
+	Producer { wakes: &[Source::Workplane], poll: workplane::artifacts::poll },
 	Producer { wakes: &[Source::Carly], poll: carly::poll_news },
 	Producer { wakes: &[Source::Drafts], poll: draft::poll },
 ];
@@ -1359,6 +1365,11 @@ impl Tern {
 			// Out of sight the platform stops frames, but wakes still poll.
 			self.session.set_window_shown(!self.ui.occluded());
 			let polled = self.session.poll();
+			// An agent that drew may have written: its sheet's card and
+			// tiles follow.
+			if polled != Polled::Nothing {
+				workplane::heard(self);
+			}
 			// Hosts whose daemon came back hand it to their block sessions
 			// before anything renders them.
 			reconnect::poll(self);

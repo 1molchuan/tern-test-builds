@@ -73,6 +73,11 @@ block aside without ending it; **Parked panes** ⌃⇧↑ (Ctrl+Shift+↑) bring
 it back. **Picture in picture** ⌃⌘P (Ctrl+Alt+Shift+P) floats a block over
 the others.
 
+A block also drags by the grip on its top edge: onto another block to
+split, swap or float there, onto a tab, the New tab button or the pile of
+parked panes. Hold it over another tab for a moment and that tab opens
+under it, so you can drop it where you want it there.
+
 Parked panes wait as a pile of cards on the window's bottom edge. **Parked
 panes** deals them out in columns by what they need from you: needs you,
 done, failed, working, idle. Selection starts in the leftmost occupied column. A card shows where its agent's plan stands,

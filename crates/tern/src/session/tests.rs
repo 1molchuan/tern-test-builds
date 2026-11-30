@@ -42,10 +42,11 @@ fn a_plugin_block_is_an_agent_only_as_a_chat_and_guards_closing_only_mid_work() 
 	};
 	let mut block = Pane::new(1, PathBuf::from("/tmp"), None);
 	block.plugin = Some(PluginPane {
-		kind:  String::from("demo.chat"),
-		args:  Vec::new(),
-		title: String::from("Chat"),
-		icon:  String::from("puzzle"),
+		kind:       String::from("demo.chat"),
+		args:       Vec::new(),
+		title:      String::from("Chat"),
+		icon:       String::from("puzzle"),
+		fullscreen: false,
 	});
 	block.term = shown(&["\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\"}\x1b\\"]);
 	assert!(!block.is_agent(), "a block whose surface is no chat");
@@ -712,18 +713,8 @@ fn panes_move_into_other_sessions_on_their_host_only() {
 		note:   None,
 		park:   Park::default(),
 	});
-	s.tabs.push(Tab {
-		id:      hosts::tagged(1, 51),
-		space:   remote,
-		name:    None,
-		color:   None,
-		limits:  Limits::NONE,
-		root:    Node::Leaf(hosts::tagged(1, 52)),
-		focus:   hosts::tagged(1, 52),
-		zoomed:  false,
-		pips:    Vec::new(),
-		glimpse: None,
-	});
+	s.tabs
+		.push(Tab::alone(hosts::tagged(1, 51), remote, hosts::tagged(1, 52)));
 	let before = s.tabs.len();
 	s.out.toasts.clear();
 	assert!(!s.move_pane_to_space(theirs, remote));

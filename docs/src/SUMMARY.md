@@ -109,6 +109,7 @@
   - [Notebook Blocks](scripts/notebook.md)
   - [Board Blocks](scripts/board.md)
   - [Canvas Blocks](scripts/canvas.md)
+  - [Workplanes](scripts/workplane.md)
   - [Profile Blocks](scripts/profile.md)
   - [Account, Updates and Kickoff](scripts/status.md)
   - [Carly](scripts/carly.md)

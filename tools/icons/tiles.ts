@@ -635,6 +635,19 @@ const TILES: Record<string, Tile> = {
          '<rect x="27.5" y="14.5" width="9" height="8" rx="2" fill="#ffc531"/><rect x="27.5" y="24.5" width="9" height="8" rx="2" fill="#ffc531"/>' +
          '<rect x="27.5" y="34.5" width="9" height="8" rx="2" fill="#ffc531"/><rect x="42.5" y="14.5" width="9" height="8" rx="2" fill="#30c477"/>',
    },
+   workplane: {
+      bg: PAPER,
+      under: `<g fill="#c3cad6">${[8, 20, 32, 44, 56]
+         .flatMap(x => [8, 20, 32, 44, 56].map(y => `<circle cx="${x}" cy="${y}" r="1.3"/>`))
+         .join('')}</g>`,
+      art:
+         '<rect x="9" y="12" width="31" height="27" rx="6" fill="#232a35"/>' +
+         '<rect x="44" y="33" width="12" height="18" rx="4" fill="#2f9e8a"/>',
+      over:
+         '<path d="M15.5 21.5l4.5 4-4.5 4" fill="none" stroke="#74e3c9" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+         '<path d="M24.5 29.5h8.5" stroke="#8d97a8" stroke-width="2.4" stroke-linecap="round"/>' +
+         '<path d="M40 25.5h6.5a3.5 3.5 0 0 1 3.5 3.5v4" fill="none" stroke="#2f9e8a" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="2.4 2.6"/>',
+   },
    // ---- files
    note: {
       bg: ['#ffffff', '#efeff2'],

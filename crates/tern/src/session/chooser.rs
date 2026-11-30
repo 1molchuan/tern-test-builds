@@ -72,7 +72,10 @@ impl Session {
 	/// Puts new block `pane` (added, placed nowhere yet) where the chooser
 	/// waiting for a block is ([`Self::await_choice`]), while that chooser
 	/// has focus in a tab and is on `pane`'s host; whether it did. A block
-	/// placed after focus moved on ends the wait: the chooser stays.
+	/// placed after focus moved on ends the wait: the chooser stays. A
+	/// block that has its tab to itself ([`Self::indivisible`]) takes only
+	/// the place of a chooser alone in its tab; one sharing its tab closes
+	/// once the block shows elsewhere ([`Self::settle_choice`]).
 	pub(super) fn take_choice(&mut self, pane: u64) -> bool {
 		let Some(id) = self.nav.choosing else {
 			return false;
@@ -81,7 +84,12 @@ impl Session {
 			self.nav.choosing = None;
 			return false;
 		}
-		if self.tab_of(id).is_none() || hosts::host_of(id) != hosts::host_of(pane) {
+		let Some(at) = self.tab_of(id) else {
+			return false;
+		};
+		if hosts::host_of(id) != hosts::host_of(pane)
+			|| (self.indivisible(pane) && !self.tabs[at].holds_only(id))
+		{
 			return false;
 		}
 		tracing::debug!(chooser = id, pane, "chosen block took the chooser's place");

@@ -115,18 +115,23 @@ impl Entry {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockType {
 	/// Id within the plugin.
-	pub id:      String,
+	pub id:         String,
 	/// Title ("New <title> block"; pane title fallback).
-	pub title:   String,
+	pub title:      String,
 	/// Icon name.
-	pub icon:    String,
+	pub icon:       String,
 	/// File-name globs it opens ("Open with <title>").
-	pub files:   Vec<String>,
+	pub files:      Vec<String>,
 	/// Whether the palette offers "New <title> block".
-	pub palette: bool,
+	pub palette:    bool,
+	/// Whether the block has its tab to itself: it opens in a tab of its
+	/// own and never splits, floats or shares that tab (older catalogs
+	/// have none).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub fullscreen: bool,
 	/// Localized titles by canonical language tag.
 	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-	pub titles:  BTreeMap<String, String>,
+	pub titles:     BTreeMap<String, String>,
 }
 
 impl BlockType {

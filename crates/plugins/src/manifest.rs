@@ -98,18 +98,21 @@ pub struct BlockL10n {
 #[serde(deny_unknown_fields)]
 pub struct BlockDecl {
 	/// Id within the plugin (kind `<plugin>.<id>`).
-	pub id:      String,
+	pub id:         String,
 	/// Title ("New <title> block").
-	pub title:   String,
+	pub title:      String,
 	/// Icon name; the plugin's when absent.
 	#[serde(default)]
-	pub icon:    Option<String>,
+	pub icon:       Option<String>,
 	/// File-name globs ("Open with <title>").
 	#[serde(default)]
-	pub files:   Vec<String>,
+	pub files:      Vec<String>,
 	/// Whether the palette offers "New <title> block".
 	#[serde(default = "yes")]
-	pub palette: bool,
+	pub palette:    bool,
+	/// Whether the block has its tab to itself.
+	#[serde(default)]
+	pub fullscreen: bool,
 }
 
 /// A `[[lenses]]` table.
@@ -217,15 +220,16 @@ impl Package {
 				.blocks
 				.iter()
 				.map(|b| BlockType {
-					id:      b.id.clone(),
-					title:   b.title.clone(),
-					icon:    b
+					id:         b.id.clone(),
+					title:      b.title.clone(),
+					icon:       b
 						.icon
 						.as_deref()
 						.map_or_else(|| icon.clone(), |i| self::icon(Some(i))),
-					files:   b.files.clone(),
-					palette: b.palette,
-					titles: BTreeMap::new(),
+					files:      b.files.clone(),
+					palette:    b.palette,
+					fullscreen: b.fullscreen,
+					titles:     BTreeMap::new(),
 				})
 				.collect(),
 			lenses: m

@@ -347,7 +347,7 @@ that run no terminal (files, git, browser) have none. The keys:
 | `cargo`, `node`, `bun`, `deno`, `python`, `ruby`, `java`, `go`, `lua`, `php`, `elixir`, `haskell`, `swift`, `zig`, `julia` | Languages, runtimes and their tools (`node` covers npm, pnpm, vite; `python` covers pip, uv and notebook blocks) |
 | `docker`, `kubernetes`, `terraform`, `nix`, `packages` | Containers, clusters, infrastructure, Nix, system package managers |
 | `tmux`, `make`, `build`, `ssh`, `pager`, `database` | Multiplexers; make and just; other builds; remote logins; pagers and man; database shells and SQLite blocks |
-| `file`, `screen`, `board`, `carly` | File, screen, board and Carly blocks |
+| `file`, `screen`, `board`, `carly`, `workplane` | File, screen, board and Carly blocks, and Workplanes |
 | `other` | Any other program |
 
 A pane's icon is, first to last: its session's own icon (omp's sessions set

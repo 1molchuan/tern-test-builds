@@ -1,0 +1,29 @@
+# Going into a sheet on the Workplane (`workplane enter`), as a click on it
+# does: a liquid-glass droplet stretches out of the sheet to the plane's
+# height, refracting the plane under it, while the plane dims and recedes;
+# the sheet's block comes in from a blur under the surface's head (its
+# kind, what it runs and a close). Landed, the surface is frosted glass
+# with the block at its own size inside, its prompt and composer back.
+# Leaving collapses the droplet into the sheet, which is back in its place.
+#
+# The agent command is pinned to the Workplane's stand-in for omp
+# (fixtures/workplane/agent), which answers each prompt and prompts again
+# and writes its plan, which hangs off the sheet as a tile.
+size 1440 900
+ready
+agent-command "{fixtures}/../workplane/agent"
+workplane new
+workplane run Audit the auth module
+expect "on it: Audit the auth module"
+ready
+workplane tiles 1
+freeze-anims
+workplane enter 1
+motion-at 400
+shot workplane-enter-mid
+thaw
+wait 600
+shot workplane-enter-settled
+workplane leave
+wait 400
+shot workplane-enter-closed

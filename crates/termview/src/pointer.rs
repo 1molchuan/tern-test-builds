@@ -3,7 +3,32 @@
 
 use super::{wheel::scroll_by, *};
 
+/// How many viewport px a laid-out px of `node` covers: 1 but under a
+/// transform that scales it (a host that zooms its panes), which leaves
+/// what was measured in its layout (cells, offsets) as laid out.
+pub fn shown_scale<A: 'static>(ui: &mut Ui<A>, node: NodeId) -> f32 {
+	let shown = ui.rect(node).w;
+	let laid = ui.box_size(node).w;
+	if shown <= 0.0 || laid <= 0.0 {
+		return 1.0;
+	}
+	let scale = shown / laid;
+	// The viewport rectangle went through matrices: no transform is not
+	// exactly 1.
+	if (scale - 1.0).abs() < 1e-3 {
+		1.0
+	} else {
+		scale
+	}
+}
+
 impl Grid {
+	/// How many viewport px a laid-out px of the cells covers
+	/// ([`shown_scale`]).
+	pub(super) fn zoom<A: 'static>(&self, ui: &mut Ui<A>) -> f32 {
+		shown_scale(ui, self.drawn.rows_el)
+	}
+
 	/// The visible (row, column) under viewport point (`x`, `y`), clamped
 	/// to the grid, and the point's pixel offset from the grid's origin.
 	pub(super) fn cell_at<A: 'static>(
@@ -15,6 +40,7 @@ impl Grid {
 	) -> Option<((u16, u16), (u32, u32))> {
 		let m = self.sizing.metrics?;
 		let origin = ui.rect(self.drawn.rows_el);
+		let zoom = self.zoom(ui);
 		let screen = term.screen();
 		#[expect(
 			clippy::cast_possible_truncation,
@@ -26,7 +52,7 @@ impl Grid {
 				.floor()
 				.clamp(0.0, f32::from(n.saturating_sub(1))) as u16
 		};
-		let (dx, dy) = (x - origin.x, y - origin.y);
+		let (dx, dy) = ((x - origin.x) / zoom, (y - origin.y) / zoom);
 		// In device pixels, as the cell size programs are told ([`Grid::fit`]).
 		let scale = ui.scale;
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped at 0")]
@@ -67,11 +93,12 @@ impl Grid {
 			return (false, 0.0);
 		}
 		let top = ui.rect(self.drawn.rows_el).y;
-		let bottom = top + px(self.view.view_h);
+		let zoom = self.zoom(ui);
+		let bottom = top + px(self.view.view_h) * zoom;
 		if y < top {
-			(true, top - y)
+			(true, (top - y) / zoom)
 		} else {
-			(false, (y - bottom).max(0.0))
+			(false, ((y - bottom) / zoom).max(0.0))
 		}
 	}
 }

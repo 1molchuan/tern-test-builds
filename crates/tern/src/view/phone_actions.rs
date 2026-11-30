@@ -162,6 +162,7 @@ fn this_pane(app: &mut Tern, page: NodeId) {
 		return;
 	};
 	let split = s.tab().is_some_and(|t| t.root.leaves().len() > 1);
+	let parks = Command::ParkPane.available(app);
 	let ui = &mut app.ui;
 	phone_sheet::section(ui, page, &tr!("phone.actions.this_pane_2"));
 	let group = phone_sheet::group(ui, page, &tr!("phone.actions.this_pane_2"));
@@ -177,6 +178,7 @@ fn this_pane(app: &mut Tern, page: NodeId) {
 	Row::new(tr!("phone.actions.park_pane"))
 		.icon(Command::ParkPane.icon())
 		.key("park")
+		.disabled(!parks)
 		.on_click(move |app| park_pane(app, pane))
 		.mount(ui, group);
 	Row::new(tr!("phone.actions.move_to"))
@@ -294,6 +296,7 @@ fn unpark(app: &mut Tern, pane: u64, tab: u64, lone: bool) {
 /// Move to…: a page of where the pane can go.
 fn move_page(app: &mut Tern) {
 	phone_sheet::push(app, tr!("phone.actions.move_to_2"), |app, page| {
+		let other_tab = Command::MovePaneToTab.available(app);
 		let other_session = Command::MovePaneToSession.available(app);
 		let ui = &mut app.ui;
 		let group = phone_sheet::group(ui, page, &tr!("phone.actions.move_the_pane"));
@@ -301,6 +304,7 @@ fn move_page(app: &mut Tern) {
 			.icon(Command::MovePaneToTab.icon())
 			.value(tr!("phone.actions.or_a_new_one"))
 			.key("move-tab")
+			.disabled(!other_tab)
 			.on_click(|app| run(app, Command::MovePaneToTab))
 			.mount(ui, group);
 		Row::new(tr!("phone.actions.another_session"))

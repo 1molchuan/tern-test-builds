@@ -104,6 +104,9 @@ pub enum Body {
 	/// A Carly block ([`carly`]); such a pane runs no program (the
 	/// conversation is each window's Carly).
 	Carly,
+	/// A Workplane ([`workplane`]): a plane its agents lie on as sheets,
+	/// the only block of its tab's split; such a pane runs no program.
+	Workplane(WorkplaneBlock),
 	/// A chooser block ([`chooser`]): what a new tab or split opens while
 	/// [`Settings::new_blocks`] asks; such a pane runs no program.
 	Chooser,
@@ -131,6 +134,7 @@ impl Body {
 			Self::Screen(_) => stencil_tern_icons::Icon::Monitor,
 			Self::Profile(_) => stencil_tern_icons::Icon::Flame,
 			Self::Carly => stencil_tern_icons::Icon::Message,
+			Self::Workplane(_) => stencil_tern_icons::Icon::Diagram,
 			Self::Chooser => stencil_tern_icons::Icon::Plus,
 		}
 	}
@@ -591,6 +595,7 @@ impl Pane {
 			Body::Screen(_) => return Some(screen::TITLE),
 			Body::Profile(block) => return Some(&block.process),
 			Body::Carly => return Some(carly::TITLE),
+			Body::Workplane(_) => return Some(workplane::TITLE),
 			Body::Chooser => return Some(chooser::TITLE),
 			Body::Program => {},
 		}
@@ -688,6 +693,22 @@ impl Pane {
 			.or(self.agent.listed_omp_session.as_deref())
 	}
 
+	/// Where the omp session it runs keeps its `local://` files, when this
+	/// machine can read that directory: the pane and what it reports are
+	/// both of this machine. omp keeps them beside the session file:
+	/// `…/<session>.jsonl` has `…/<session>/local/`.
+	#[cfg(desktop)]
+	pub fn omp_local_dir(&self) -> Option<PathBuf> {
+		if !hosts::on_this_machine(hosts::host_of(self.id)) || self.dir.host.is_some() {
+			return None;
+		}
+		Some(
+			Path::new(self.omp_session()?)
+				.with_extension("")
+				.join("local"),
+		)
+	}
+
 	/// Whether the pane shows an omp chat: its program's live surface speaks
 	/// omp's dialect ([`stencil_term::Surface::speaks_omp`]).
 	pub fn shows_omp(&self) -> bool {
@@ -733,6 +754,7 @@ impl Pane {
 			Body::Canvas(_) => stencil_i18n::tr!("cli.session_pane.canvas"),
 			Body::Screen(_) => stencil_i18n::tr!("cli.session_pane.screen"),
 			Body::Carly => stencil_i18n::tr!("cli.session_pane.carly"),
+			Body::Workplane(_) => stencil_i18n::tr!("cli.session_pane.workplane"),
 			Body::Chooser => stencil_i18n::tr!("cli.session_pane.new_block"),
 			Body::File(file) if file.is_note() && file.title.is_none() => {
 				stencil_i18n::tr!("cli.session_pane.untitled_note")

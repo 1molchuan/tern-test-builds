@@ -679,6 +679,10 @@ the_hand_has_no_card_n = "the hand has no card {n}"
 title_how = "{title} · {how}"
 waiting_for_you = "waiting for you"
 
+[blocks.workplane]
+the_plane_has_no_sheet = "the plane has no sheet {nth}"
+the_window_shows_no_workplane = "the window shows no Workplane"
+
 [blocks.pip]
 a_picture_in_picture_is_1_2 = "a picture in picture is #1, #2, …"
 behind = "+{behind}"

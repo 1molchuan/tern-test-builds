@@ -323,6 +323,7 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 		{
 			out.push(lua.to_value(&json!({
 				"kind": CANVAS, "title": "Canvas", "icon": "sparkle", "palette": false,
+				"fullscreen": false,
 			}))?)?;
 		}
 		if let Some(host) = app.session.host(app.session.current_host()) {
@@ -330,7 +331,7 @@ pub(super) fn session_methods<'a, M: UserDataMethods<SessionCx<'a>>>(methods: &m
 				for block in &entry.blocks {
 					out.push(lua.to_value(&json!({"kind": format!("{}.{}", entry.id, block.id),
 						"title": block.localized_title(), "icon": block.icon,
-						"palette": block.palette}))?)?;
+						"palette": block.palette, "fullscreen": block.fullscreen}))?)?;
 				}
 			}
 		}

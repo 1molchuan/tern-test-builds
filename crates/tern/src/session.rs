@@ -9,9 +9,10 @@
 //! [`BoardBlock`]), a canvas of shapes and ink on its host (a canvas block,
 //! [`CanvasBlock`]), its host's display (a screen block, [`ScreenBlock`]),
 //! a process's sampled call stacks (a profile block, [`ProfileBlock`]),
-//! the window's conversation with Carly (a Carly block, [`carly`]) or
-//! a plugin's Lua block, which its host runs like a program
-//! ([`PluginPane`], [`plugin`]).
+//! the window's conversation with Carly (a Carly block, [`carly`]), a
+//! plane of agents (a Workplane, [`workplane`]) or a plugin's Lua block,
+//! which its host runs like a program ([`PluginPane`], [`plugin`]). A block
+//! of some kinds has its tab to itself ([`fullscreen`]).
 //!
 //! The session owns every [`Pane`] (its [`Terminal`], what shell integration
 //! reported — working directory, running and last command — and unseen
@@ -123,6 +124,9 @@ pub enum Landing {
 	Tab,
 	/// On this side of the focused pane, half and half.
 	Edge(Dir),
+	/// Over the focused pane: a picture in picture, or, a block on a
+	/// Workplane having focus, a tile off its sheet ([`Session::open_pip`]).
+	Over,
 }
 
 /// What a pane the window's plugins open runs (`cx.layout`'s `launch`).
@@ -303,8 +307,9 @@ pub struct Nav {
 	/// Where a new block that would split the focused pane, or a new tab,
 	/// lands instead: the New tab button and its block strip run a command
 	/// with it set (`view::addstrip::open_block`), for a tab of its own after
-	/// the last or a pane's side the block was dropped on. Blocks that open
-	/// later (after a dialog or a host's answer) still open beside.
+	/// the last, a pane's side the block was dropped on or the sheet of a
+	/// Workplane it was dropped on. Blocks that open later (after a dialog
+	/// or a host's answer) still open beside.
 	pub landing:  Landing,
 	/// The chooser block whose choice is opening: the next block placed
 	/// while it has focus takes its place ([`Self::take_choice`]).
@@ -909,7 +914,11 @@ impl Session {
 	fn touch(&mut self) {
 		self.settle_glimpse();
 		#[cfg(debug_assertions)]
-		self.check_pips();
+		{
+			self.check_pips();
+			self.check_fullscreen();
+			self.check_workplanes();
+		}
 		self.version += 1;
 		self.note_host_space();
 		let panes = &self.panes;
@@ -970,11 +979,11 @@ impl Session {
 
 	/// Whether the window draws pane `id`: a block of the active tab
 	/// ([`Tab::visible`]); where the window shows a split one pane at a time
-	/// ([`Self::solo`]), only the focused leaf, the `PiPs` over it and the
-	/// glimpse.
+	/// ([`Self::solo`]), only the focused leaf, the `PiPs` over it, what
+	/// lies on its plane and the glimpse.
 	fn drawn(&self, id: u64) -> bool {
 		self.tab().is_some_and(|tab| {
-			let leaf = tab.pip(id).map_or(id, |p| p.owner);
+			let leaf = tab.leaf_of(id);
 			tab.visible().contains(&id)
 				&& (!self.solo
 					|| leaf == tab.focused_leaf()
@@ -1677,20 +1686,46 @@ impl Session {
 	/// Splits pane `target` (a `PiP`: the leaf it floats over) with a new
 	/// pane on its `dir` side running `launch` (in `target`'s directory
 	/// unless it names one), on `target`'s host; the new pane takes its
-	/// tab's focus. `None` when `target` is in no tab, or `launch` names a
-	/// block type its host lacks.
+	/// tab's focus. Beside a block on a Workplane a program lies as a sheet
+	/// of its own ([`Self::dispatch`]). A block that has its tab to itself
+	/// ([`Self::indivisible`]) splits with none and none splits to become
+	/// one: the new pane gets a tab of its own in that tab's session, shown
+	/// when that tab is. `None` when `target` is in no tab, or `launch`
+	/// names a block type its host lacks.
 	pub fn split_at(&mut self, target: u64, dir: Dir, launch: Launch) -> Option<u64> {
-		let target = self.pip(target).map_or(target, |p| p.owner);
-		let at = self.tab_of(target)?;
+		let plane = self.workplane_of(target).filter(|&plane| plane != target);
+		let target = match plane {
+			Some(_) => target,
+			None => self.pip(target).map_or(target, |p| p.owner),
+		};
 		let cwd = match launch.cwd {
 			Some(cwd) => cwd,
 			None => self.pane(target)?.dir.path.clone(),
 		};
+		if let Some(plane) = plane.filter(|_| launch.block.is_none()) {
+			let beside = self.tabs.iter().find_map(|t| t.sheet_of(target));
+			let at = beside.map(layout::sheet::beside);
+			return self.dispatch(plane, at, cwd, launch.command);
+		}
+		// A plugin block is no sheet: beside one it splits its Workplane.
+		let target = plane.unwrap_or(target);
+		let at = self.tab_of(target)?;
 		let host = hosts::host_of(target);
 		let plugin = match launch.block {
 			Some(b) => Some(self.plugin_pane(host, &b.kind, b.args)?),
 			None => None,
 		};
+		if self.indivisible(target) || plugin.as_ref().is_some_and(|p| p.fullscreen) {
+			let pane = self.add_pane_on(host, cwd, launch.command, plugin, None);
+			let (id, space) = (self.id_on(host), self.tabs[at].space);
+			if self.nav.active == at && self.tab().is_some() {
+				self.add_tab(id, space, pane);
+			} else {
+				self.push_tab(Tab::alone(id, space, pane));
+			}
+			self.touch();
+			return Some(pane);
+		}
 		let pane = self.add_pane_on(host, cwd, launch.command, plugin, Some(at));
 		let split = self.id_on(host);
 		let tab = &mut self.tabs[at];
@@ -1701,12 +1736,20 @@ impl Session {
 		Some(pane)
 	}
 
-	/// Places a newly added, untiled block in a `PiP` over the focused leaf.
-	/// Returns `None` without changing layout when there is no owner.
+	/// Places a newly added, untiled block in a `PiP` over the focused leaf,
+	/// or, a block on a Workplane having focus, as a tile off its sheet
+	/// ([`Tab::float_owner`]). Nothing floats over a block that has its tab to
+	/// itself, and no such block floats ([`Self::indivisible`]): there it
+	/// gets a tab of its own. Returns `None` without changing layout when
+	/// there is no owner.
 	pub(super) fn open_pip(&mut self, id: u64) -> Option<u64> {
-		let owner = self.tab()?.focused_leaf();
+		let owner = self.tab()?.float_owner();
 		if hosts::host_of(owner) != hosts::host_of(id) {
 			return None;
+		}
+		if self.indivisible(owner) || self.indivisible(id) {
+			self.open_beside(None, id);
+			return Some(id);
 		}
 		let at = self.panes.iter().position(|pane| pane.id == id)?;
 		let pane = self.panes.remove(at);
@@ -1837,19 +1880,18 @@ impl Session {
 			.tab()
 			.filter(|t| t.space == space && self.nav.landing != Landing::Tab)
 			.map_or(self.tabs.len(), |_| self.nav.active + 1);
-		self.tabs.insert(at, Tab {
-			id,
-			space,
-			name: None,
-			color: None,
-			limits: Limits::NONE,
-			root: Node::Leaf(pane),
-			focus: pane,
-			zoomed: false,
-			pips: Vec::new(),
-			glimpse: None,
-		});
+		self.tabs.insert(at, Tab::alone(id, space, pane));
 		self.nav.active = at;
+	}
+
+	/// Adds `tab` after every tab; the tab shown stays shown.
+	fn push_tab(&mut self, tab: Tab) {
+		tracing::debug!(id = tab.id, space = tab.space, "tab created");
+		self
+			.plugin
+			.events
+			.push(crate::plugins::Event::TabCreated { tab: tab.id });
+		self.tabs.push(tab);
 	}
 
 	/// Splits the focused pane along `axis`; the new block (what
@@ -1860,11 +1902,16 @@ impl Session {
 
 	/// Splits the focused pane along `axis` with what
 	/// [`Settings::new_blocks`] says splits open starting in `cwd`
-	/// ([`Self::add_new_block`]), which takes focus (no tab open: opens one
-	/// there).
+	/// ([`Self::add_new_block`]), which takes focus (no tab open, or the
+	/// focused block has its tab to itself, [`Self::indivisible`]: opens a
+	/// tab there).
 	pub fn split_in(&mut self, axis: Axis, cwd: PathBuf) {
 		// A focused PiP splits the leaf it floats over (PiPs are no splits).
-		let Some(focus) = self.tab().map(Tab::focused_leaf) else {
+		let focus = self
+			.tab()
+			.map(Tab::focused_leaf)
+			.filter(|&leaf| !self.indivisible(leaf));
+		let Some(focus) = focus else {
 			self.new_tab_in(cwd);
 			return;
 		};
@@ -1882,9 +1929,12 @@ impl Session {
 	/// order takes focus (a closed `PiP` gives it to its owner); its `PiPs`
 	/// follow the pane taking its area over. The last pane closes its tab,
 	/// unless a `PiP` floats over it: then that lands as the tab's pane. A
-	/// parked pane just ends, its card gone from its deck. A block opened
-	/// over a pane ([`file::Where::Over`]) gives its slot back to that pane
-	/// instead ([`Self::uncover`]).
+	/// sheet leaves its plane, what hung off it kept in a tab of its own
+	/// but for what its agent wrote ([`Self::part`]); a Workplane closes its
+	/// tab, and its sheets with
+	/// it. A parked pane just ends, its card gone from its deck. A block
+	/// opened over a pane ([`file::Where::Over`]) gives its slot back to
+	/// that pane instead ([`Self::uncover`]).
 	pub fn close_pane(&mut self, id: u64) {
 		if self.uncover(id) {
 			tracing::debug!(id, "pane closed, the pane it covered back");
@@ -1902,6 +1952,12 @@ impl Session {
 		};
 		tracing::debug!(id, "pane closed");
 		if self.take_glimpse(at, id).is_some() {
+			self.end(&[id]);
+			self.touch();
+			return;
+		}
+		if let Some(tiles) = self.lift(at, id) {
+			self.part(at, id, tiles, pip::OVER_CLOSED);
 			self.end(&[id]);
 			self.touch();
 			return;
@@ -1938,8 +1994,9 @@ impl Session {
 	}
 
 	/// Puts new block `new` (added, placed nowhere yet) where pane `old`
-	/// is — its slot in a tab's split tree, its `PiPs` following, or its
-	/// `PiP` — and ends `old`: a CSV file's table and text taking each
+	/// is — its slot in a tab's split tree, its `PiPs` following, its `PiP`
+	/// or its place on a plane — and ends `old`: a CSV file's table and
+	/// text taking each
 	/// other's place. `new` takes focus, and gives back the pane `old` was
 	/// opened over when it closes ([`Self::uncover`]). A pane in no tab
 	/// (parked, closed) just closes, `new` going beside the focused pane.
@@ -1952,11 +2009,10 @@ impl Session {
 		};
 		tracing::debug!(old, new, "block swapped in place");
 		let tab = &mut self.tabs[at];
-		match tab.pip_mut(old) {
-			Some(pip) => pip.pane = new,
-			None => {
-				tab.root.replace(old, new);
-			},
+		if let Some(pip) = tab.pip_mut(old) {
+			pip.pane = new;
+		} else if !tab.swap_on_plane(old, new) {
+			tab.root.replace(old, new);
 		}
 		layout::rebind(&mut tab.pips, old, new);
 		if tab.focus == old {
@@ -2024,42 +2080,69 @@ impl Session {
 
 	/// Opens a `kind` block beside the focused pane, in its directory (no
 	/// tab open: a tab of its own), whatever [`Settings::new_blocks`] says;
-	/// an agent block goes where [`Settings::agent_placement`] says.
+	/// an agent block goes where agent blocks go ([`Self::open_agent`]).
 	/// The new block takes focus.
 	pub fn new_block(&mut self, kind: BlockKind) {
 		let command = self.command(kind);
 		let cwd = self.start_dir();
-		let placement = match kind {
-			BlockKind::Shell => AgentPlacement::Split,
-			BlockKind::Agent => self.settings.agent_placement,
+		match kind {
+			BlockKind::Shell => self.open_block(cwd, command, AgentPlacement::Split),
+			BlockKind::Agent => self.open_agent(cwd, command, None),
 		};
-		self.open_block(cwd, command, placement);
 	}
 
-	/// Opens an agent with explicit launch data and the usual agent placement.
+	/// Opens an agent with explicit launch data where `placement` says
+	/// (`None`: where agent blocks go, [`Self::open_agent`]).
 	pub fn new_agent(
 		&mut self,
 		cwd: PathBuf,
 		command: String,
 		placement: Option<AgentPlacement>,
 	) -> u64 {
-		self.open_block(cwd, Some(command), placement.unwrap_or(self.settings.agent_placement))
+		self.open_agent(cwd, Some(command), placement)
 	}
 
 	/// Opens an agent block running `command` (`tern acp <id>`) in the
 	/// focused pane's directory, where agent blocks go.
 	pub fn new_agent_block(&mut self, command: String) -> u64 {
-		self.open_block(self.start_dir(), Some(command), self.settings.agent_placement)
+		self.open_agent(self.start_dir(), Some(command), None)
 	}
 
-	/// Opens a program using the same placement as New agent block.
+	/// Opens an agent block where agent blocks go: on the plane, as a sheet
+	/// beside the focused one, while a Workplane or a block on it has focus
+	/// ([`Self::dispatch`]); else where `placement` says (`None`:
+	/// [`Settings::agent_placement`]). A caller asking for a tab of its own
+	/// gets one, plane or not.
+	fn open_agent(
+		&mut self,
+		cwd: PathBuf,
+		command: Option<String>,
+		placement: Option<AgentPlacement>,
+	) -> u64 {
+		let plane = self
+			.focus_id()
+			.filter(|_| !matches!(placement, Some(AgentPlacement::NewTab)))
+			.and_then(|focus| self.workplane_of(focus));
+		match plane {
+			Some(plane) => self
+				.dispatch(plane, None, cwd, command)
+				.expect("the focused Workplane is in a tab"),
+			None => self.open_block(cwd, command, placement.unwrap_or(self.settings.agent_placement)),
+		}
+	}
+
+	/// Opens a program using the same placement as New agent block; a
+	/// focused block that has its tab to itself ([`Self::indivisible`])
+	/// counts as no focus: a tab of its own.
 	fn open_block(
 		&mut self,
 		cwd: PathBuf,
 		command: Option<String>,
 		placement: AgentPlacement,
 	) -> u64 {
-		let focus = self.focus_id();
+		let focus = self
+			.focus_id()
+			.filter(|&f| !self.indivisible(self.leaf_under(f)));
 		// The block joins the active tab unless it opens a tab of its own.
 		let into = focus
 			.filter(|_| {
@@ -2136,26 +2219,38 @@ impl Session {
 
 	/// Places new pane `pane` after pane `focus` along `axis` (`Row`: on
 	/// its right; `Column`: below it; `None`: by [`Self::placement`];
-	/// `focus` `None`: in a tab of its own), or where [`Self::landing`]
-	/// says, and focuses it. The block a focused
+	/// `focus` `None`, or either a block that has its tab to itself,
+	/// [`Self::indivisible`]: in a tab of its own), or where
+	/// [`Self::landing`] says, and focuses it. The block a focused
 	/// chooser's choice opens takes the chooser's place instead
 	/// ([`Self::take_choice`]).
 	fn open_split(&mut self, focus: Option<u64>, pane: u64, axis: Option<Axis>) {
 		if self.take_choice(pane) {
 			return;
 		}
-		let id = self.id();
 		let landing = self.nav.landing;
+		// Where a block can float, `open_pip` places it and nothing else.
+		if landing == Landing::Over
+			&& !self.indivisible(pane)
+			&& self
+				.tab()
+				.is_some_and(|t| !self.indivisible(t.float_owner()))
+			&& self.open_pip(pane).is_some()
+		{
+			return;
+		}
+		let id = self.id();
 		// Beside a PiP or the glimpse means beside the leaf under it.
 		let focus = focus
-			.filter(|_| landing != Landing::Tab)
-			.map(|f| self.leaf_under(f));
+			.filter(|_| landing != Landing::Tab && !self.indivisible(pane))
+			.map(|f| self.leaf_under(f))
+			.filter(|&leaf| !self.indivisible(leaf));
 		if let Some(focus) = focus {
 			let at = axis.map_or_else(|| self.placement(focus), |axis| Placement::Split(focus, axis));
 			if let Some(tab) = self.tab_mut() {
 				match landing {
 					Landing::Edge(dir) => tab.root.insert(focus, pane, id, dir),
-					Landing::Beside | Landing::Tab => tab.root.place(at, pane, id),
+					Landing::Beside | Landing::Tab | Landing::Over => tab.root.place(at, pane, id),
 				};
 				tab.focus = pane;
 				tab.zoomed = false;
@@ -2372,6 +2467,8 @@ impl Session {
 			return;
 		};
 		self.activate(at);
+		// A sheet used comes to the front of its plane.
+		self.raise_sheet(id);
 		let tab = &mut self.tabs[at];
 		let target = tab.focused_leaf();
 		tab.focus = id;
@@ -2403,8 +2500,13 @@ impl Session {
 	/// passed over; from a focused `PiP`: its owner's neighbor, else its
 	/// owner); false when there is none. Of several panes on that side the
 	/// one focused last wins ([`crate::layout::Node::neighbor_by`]), so going
-	/// one way and back returns to where focus came from.
+	/// one way and back returns to where focus came from. On a Workplane
+	/// focus goes by where the sheets lie ([`Self::plane_neighbor`]).
 	pub fn focus_dir(&mut self, dir: Dir) -> bool {
+		if self.tab().is_some_and(|t| t.on_plane(t.focus)) {
+			let next = self.plane_neighbor(dir);
+			return next.inspect(|&id| self.focus(id)).is_some();
+		}
 		let recency = |id: u64| self.focus_recency(id);
 		let next = self.tab().and_then(|t| match t.pip(t.focus) {
 			Some(p) => t.root.neighbor_by(p.owner, dir, recency).or(Some(p.owner)),
@@ -3149,13 +3251,18 @@ impl Session {
 
 	/// Takes pane `pane` out of its tab without ending it: its split
 	/// collapses, or its tab goes when it was the only pane (a `PiP` just
-	/// leaves its owner). Returns the `PiPs` it owned, which travel with it.
+	/// leaves its owner, a sheet or tile its plane). Returns the `PiPs` it
+	/// owned, which travel with it: what floated over it, or hung off it on
+	/// a plane ([`Self::lift`]).
 	fn detach(&mut self, pane: u64) -> Vec<crate::layout::Pip> {
 		let Some(at) = self.tab_of(pane) else {
 			return Vec::new();
 		};
 		if self.take_glimpse(at, pane).is_some() {
 			return Vec::new();
+		}
+		if let Some(tiles) = self.lift(at, pane) {
+			return tiles;
 		}
 		let tab = &mut self.tabs[at];
 		if let Some(owner) = tab.pip(pane).map(|p| p.owner) {
@@ -3193,10 +3300,27 @@ impl Session {
 	/// focus, its `PiPs` travel with it. `Place::Float` floats it over `target`
 	/// instead (see [`Self::float`]); a `PiP` moved beside a pane docks there.
 	/// False, nothing changed, for a drop onto itself or onto a `PiP`, unknown
-	/// panes or a pane on another host (its program cannot move machines).
+	/// panes, a pane on another host (its program cannot move machines) or a
+	/// block that has its tab to itself, moved or dropped onto
+	/// ([`Self::indivisible`]). Onto a Workplane or a block on one, a pane
+	/// lies there as a sheet ([`Self::lay`]), or, floated onto a sheet,
+	/// hangs off it ([`Self::hang`]); a block on a plane takes no other's
+	/// place ([`Place::Swap`]).
 	/// A parked pane is dealt there ([`Self::deal_onto`]); the glimpse lands
 	/// as a block opened there would ([`Self::land_glimpse`]).
 	pub fn move_pane(&mut self, pane: u64, target: u64, place: Place) -> bool {
+		if let Some(plane) = self.workplane_of(target) {
+			return match place {
+				Place::Float(_) if target != plane => self.hang(pane, target),
+				_ => self.lay(pane, plane, None),
+			};
+		}
+		if self.indivisible(pane)
+			|| self.indivisible(target)
+			|| (matches!(place, Place::Swap) && self.on_plane(pane))
+		{
+			return false;
+		}
 		if self.parked(pane) {
 			return self.deal_onto(pane, target, place);
 		}
@@ -3371,22 +3495,7 @@ impl Session {
 			},
 		};
 		let id = self.id_on(hosts::host_of(pane));
-		self
-			.plugin
-			.events
-			.push(crate::plugins::Event::TabCreated { tab: id });
-		self.tabs.push(Tab {
-			id,
-			space,
-			name: None,
-			color: None,
-			limits: Limits::NONE,
-			root: Node::Leaf(pane),
-			focus: pane,
-			zoomed: false,
-			pips,
-			glimpse: None,
-		});
+		self.push_tab(Tab { pips, ..Tab::alone(id, space, pane) });
 		self.touch();
 		true
 	}
@@ -3947,6 +4056,7 @@ mod closed;
 #[cfg(native)]
 mod control;
 pub mod file;
+pub mod fullscreen;
 pub mod git;
 pub mod glimpse;
 mod handoff;
@@ -3971,6 +4081,7 @@ pub mod sqlite;
 pub mod tmux;
 mod web;
 pub mod webdata;
+pub mod workplane;
 
 pub use board::BoardBlock;
 pub use canvas::CanvasBlock;
@@ -3987,6 +4098,7 @@ pub use profiler::ProfileBlock;
 pub use screen::ScreenBlock;
 pub use sqlite::SqliteBlock;
 pub use web::{BrowserCall, Caller, DRIVES_PAGES, Dock};
+pub use workplane::WorkplaneBlock;
 
 /// What the first space is called.
 pub const DEFAULT_SPACE: &str = "Default";

@@ -130,7 +130,9 @@ impl Session {
 						if leaf {
 							self.hand_over_pips(at, pane, pip::OVER_MOVED);
 						}
-						self.detach(pane);
+						// What hung off a sheet stays here, in a tab of its own.
+						let tiles = self.detach(pane);
+						self.part(at, pane, tiles, pip::OVER_MOVED);
 					}
 				},
 				None => {
@@ -256,7 +258,7 @@ impl Session {
 		}
 		let tab = match tab {
 			Some(Shape { id, name, color, limits, root, focus, zoomed, pips }) => {
-				Tab { id, space, name, color, limits, root, focus, zoomed, pips, glimpse: None }
+				Tab { pips, name, color, limits, root, focus, zoomed, ..Tab::alone(id, space, focus) }
 			},
 			None => Tab {
 				id: self.id_on(hosts::LOCAL),
@@ -268,6 +270,7 @@ impl Session {
 				focus: first,
 				zoomed: false,
 				pips: Vec::new(),
+				sheets: Vec::new(),
 				glimpse: None,
 			},
 		};

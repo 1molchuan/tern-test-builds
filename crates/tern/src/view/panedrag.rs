@@ -21,6 +21,11 @@
 //! panes fly to their new slots (`stage`'s motion). Tabs in the tab bar
 //! and the vertical tab list accept
 //! it too ([`attach_tab`]): the pane moves into that tab, in any session.
+//! A drag that rests on another tab for [`SPRING_MS`] opens that tab under
+//! it, so what is dragged can land on a place of its choosing there.
+//! A Workplane and what lies on it take a drag their own way
+//! ([`workplane::drop`]): on the plane a terminal block lies as a sheet
+//! where it is dropped, on a sheet or a tile any pane hangs off that sheet.
 //! The New tab button (+), the session button and the vertical list's
 //! session heads take it into a new tab of that session ([`attach_space`]);
 //! the parked panes' pile on the
@@ -38,7 +43,9 @@
 //! ([`addstrip`](super::addstrip)) are handles too: one dragged out carries
 //! `tern-block:<command>` and, dropped on a pane, opens its block in the
 //! half nearest the pointer (never a swap or a float;
-//! [`addstrip::land`](super::addstrip::land)). Only panes take it.
+//! [`addstrip::land`](super::addstrip::land)). Only panes take it, and a
+//! Workplane, where the terminal starts as a sheet and any block hangs off
+//! the sheet it is dropped on.
 //!
 //! **Keyboard.** ⌃⌥←↑→↓ moves the focused pane past its neighbor that way
 //! (or to that edge of the tab), and the palette's Move pane to tab… and
@@ -55,7 +62,7 @@ use stencil_ui::{
 	ui,
 };
 
-use super::{Tern, commands::Command};
+use super::{Tern, commands::Command, workplane};
 use crate::{
 	layout::{Dir, Place, Rect},
 	session::hosts::host_of,
@@ -64,6 +71,8 @@ use crate::{
 /// Pointer travel (px) before a press on a handle becomes a drag (the
 /// parked panes' pile slides past it too, `park`).
 pub const THRESHOLD: f32 = 4.0;
+/// How long a drag rests on a tab before that tab opens under it (ms).
+const SPRING_MS: f64 = 600.0;
 /// What a dragged pane's text payload starts with.
 pub const PAYLOAD: &str = "tern-pane:";
 /// What a dragged new block's text payload starts with (its command's id
@@ -136,6 +145,10 @@ pub struct PaneDrag {
 	label:    NodeId,
 	/// The pane the overlay shows dropped files landing on.
 	files_on: Option<u64>,
+	/// The Workplane, or the card on one, the overlay shows a landing on.
+	on_plane: Option<u64>,
+	/// The tab the drag rests on (its index), and since when (app ms).
+	resting:  Option<(usize, f64)>,
 }
 
 impl PaneDrag {
@@ -210,23 +223,61 @@ pub fn attach_pane(ui: &mut stencil_ui::Ui<Tern>, root: NodeId, pane: u64) {
 	});
 }
 
-/// Makes tab `index`'s element `node` (in any tab list) take dropped panes.
+/// A drag of ours rests on tab `index`: once it has for [`SPRING_MS`] the
+/// tab opens, so what is dragged can land on a place in it. The drag's
+/// events tell, and the clock does for a pointer held still.
+fn rest(app: &mut Tern, index: usize) {
+	if app.session.nav.active == index || index >= app.session.tabs.len() {
+		app.pane_drag.resting = None;
+		return;
+	}
+	let now = app.ui.now;
+	match app.pane_drag.resting {
+		Some((at, since)) if at == index => {
+			if now - since >= SPRING_MS {
+				spring(app, index);
+			}
+		},
+		_ => {
+			app.pane_drag.resting = Some((index, now));
+			app.ui.after(SPRING_MS, move |app: &mut Tern| {
+				if app.pane_drag.resting == Some((index, now)) {
+					spring(app, index);
+				}
+			});
+		},
+	}
+}
+
+/// Opens tab `index` under the drag that rested on it.
+fn spring(app: &mut Tern, index: usize) {
+	app.pane_drag.resting = None;
+	super::tabbar::select(app, index);
+}
+
+/// Makes tab `index`'s element `node` (in any tab list) take dropped panes,
+/// and open under a drag that rests on it ([`rest`]).
 pub fn attach_tab(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, index: usize) {
 	let over = move |app: &mut Tern, ev: &mut Event| {
-		let Some(pane) = accepts(app, ev) else {
+		if app.pane_drag.dragging.is_none() || !ev.kinds.text {
 			return;
-		};
-		let tab = app.session.tabs.get(index);
-		let own = tab.is_some_and(|t| t.root.contains(pane));
-		ev.set_drop_operation((!own).then_some(DropOp::Move));
-		ev.stop();
-		let fits = tab.is_some_and(|t| host_of(t.space) == host_of(pane));
-		app.ui.toggle_class(node, "drop", !own && fits);
+		}
+		if let Some(pane) = accepts(app, ev) {
+			let tab = app.session.tabs.get(index);
+			let own = tab.is_some_and(|t| t.root.contains(pane));
+			ev.set_drop_operation((!own).then_some(DropOp::Move));
+			ev.stop();
+			let fits = tab.is_some_and(|t| host_of(t.space) == host_of(pane));
+			app.ui.toggle_class(node, "drop", !own && fits);
+		}
+		// Last: the tab opening draws the tabs anew.
+		rest(app, index);
 	};
 	ui.on(node, EventKind::DragEnter, over);
 	ui.on(node, EventKind::DragOver, over);
 	ui.on(node, EventKind::DragLeave, move |app: &mut Tern, _: &mut Event| {
 		app.ui.remove_class(node, "drop");
+		app.pane_drag.resting.take_if(|(at, _)| *at == index);
 	});
 	ui.on(node, EventKind::Drop, move |app: &mut Tern, ev: &mut Event| {
 		app.ui.remove_class(node, "drop");
@@ -410,8 +461,17 @@ fn over_pane(app: &mut Tern, pane: u64, root: NodeId, ev: &mut Event) {
 		return;
 	};
 	ev.stop();
-	// A picture in picture is no split target.
-	if dragged == Dragged::Pane(pane) || app.session.is_pip(pane) {
+	if let Some(plane) = app.session.workplane_of(pane) {
+		let landing = workplane::drop::landing(app, plane, pane, dragged, Vec2::new(ev.x, ev.y));
+		ev.set_drop_operation(landing.map(|_| dragged.op()));
+		set_hover(app, None);
+		workplane::drop::show(app, plane, landing);
+		app.pane_drag.on_plane = landing.map(|_| pane);
+		return;
+	}
+	// A picture in picture is no split target, and a block that has its tab
+	// to itself takes no block in.
+	if dragged == Dragged::Pane(pane) || app.session.is_pip(pane) || app.session.indivisible(pane) {
 		ev.set_drop_operation(None);
 		set_hover(app, None);
 		return;
@@ -431,6 +491,9 @@ fn leave(app: &mut Tern, pane: u64) {
 	if app.pane_drag.hover.is_some_and(|h| h.pane == pane) {
 		set_hover(app, None);
 	}
+	if app.pane_drag.on_plane.take_if(|on| *on == pane).is_some() {
+		show_zone(app, None);
+	}
 }
 
 /// A drop on pane `pane`: moves the dragged pane, or opens the dragged
@@ -440,6 +503,14 @@ fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
 		return;
 	};
 	ev.stop();
+	if let Some(plane) = app.session.workplane_of(pane) {
+		let landing = workplane::drop::landing(app, plane, pane, dropped, Vec2::new(ev.x, ev.y));
+		clear(app);
+		if let Some(landing) = landing {
+			workplane::drop::commit(app, plane, dropped, landing);
+		}
+		return;
+	}
 	let hover = app.pane_drag.hover.filter(|h| h.pane == pane);
 	let r = app.stage.pane_root(pane).map(|n| app.ui.rect(n));
 	let place = hover.map(|h| h.place).or_else(|| {
@@ -636,6 +707,10 @@ fn zone(r: Rect, place: Place, stage: Size, size: Size) -> Rect {
 /// highlighted tabs.
 pub fn clear(app: &mut Tern) {
 	set_hover(app, None);
+	if app.pane_drag.on_plane.take().is_some() {
+		show_zone(app, None);
+	}
+	app.pane_drag.resting = None;
 	super::glimpse::release_pull(app);
 	if let Some(pane) = app.pane_drag.dragging.take().and_then(Dragged::pane) {
 		if let Some(view) = app.stage.pane_root(pane) {
@@ -734,6 +809,50 @@ mod tests {
 		assert_eq!(file::text(&app, block).as_deref(), Some(TEXT));
 		let after = leaves(&app);
 		assert_eq!(after, before.iter().rev().copied().collect::<Vec<_>>(), "the panes swapped");
+	}
+
+	/// A pane held over another tab opens that tab once it has rested
+	/// there, and not a tab it only passed over.
+	#[test]
+	fn a_drag_resting_on_another_tab_opens_it() {
+		use stencil_ui::{InputEvent, Modifiers, Ui, input::DragKinds, run_callbacks};
+
+		use crate::view::commands::Command;
+
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let session = crate::session::Session::new(settings, std::env::temp_dir(), true);
+		let mut app = Tern::new(session);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		let pane = app.session.focus_id().expect("the first tab's shell");
+		Command::NewTab.run(&mut app);
+		Command::NewTab.run(&mut app);
+		app.session.select_tab(0);
+		app.render();
+		app.ui.update(1000.0);
+		let pills = app.ui.query_all(".tb-tabs .tt").expect("parses");
+		assert_eq!(pills.len(), 3, "a button per tab");
+		let pill = |app: &mut Tern, index: usize| app.ui.rect(pills[index]).center();
+
+		begin(&mut app, Dragged::Pane(pane));
+		let (mods, allowed) = (Modifiers::default(), DragOps::MOVE);
+		let kinds = DragKinds { text: true, ..DragKinds::default() };
+		let input = |app: &mut Tern, ev| Ui::handle_input(app, ev);
+		// Passing over the second tab on the way to the third opens neither.
+		let Vec2 { x, y } = pill(&mut app, 1);
+		input(&mut app, InputEvent::DragEnter { x, y, kinds, allowed, mods });
+		let Vec2 { x, y } = pill(&mut app, 2);
+		input(&mut app, InputEvent::DragOver { x, y, allowed, mods });
+		app.ui.update(1000.0 + SPRING_MS / 2.0);
+		run_callbacks(&mut app);
+		assert_eq!(app.session.nav.active, 0, "not yet");
+		// Resting on the third does.
+		app.ui.update(1000.0 + SPRING_MS + 1.0);
+		run_callbacks(&mut app);
+		assert_eq!(app.session.nav.active, 2);
+		assert_eq!(app.pane_drag.dragging(), Some(Dragged::Pane(pane)), "the drag goes on");
 	}
 
 	/// A middle press on a block's grip closes the block, as on a tab.

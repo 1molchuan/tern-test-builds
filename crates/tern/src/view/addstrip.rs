@@ -17,6 +17,7 @@
 
 use stencil_i18n::tr;
 use stencil_icons::IconHandle;
+use stencil_math::Vec2;
 use stencil_ui::{Component, Event, EventKind, Key, NodeId, PointerButton, TimerId, Ui, ui};
 
 use super::{
@@ -323,6 +324,27 @@ pub fn land(app: &mut Tern, command: Command, pane: u64, dir: Dir) {
 	close(app);
 	app.session.focus(pane);
 	open_block(app, command, Landing::Edge(dir));
+}
+
+/// A block's icon dropped on a card of a Workplane: the strip folds and the
+/// block opens hanging off the sheet `card` is or hangs off, as though the
+/// card had focus. The tile it opened, if it opened one.
+pub fn hang(app: &mut Tern, command: Command, card: u64) -> Option<u64> {
+	close(app);
+	app.session.focus(card);
+	open_block(app, command, Landing::Over);
+	app.session
+		.focus_id()
+		.filter(|&pane| pane != card && app.session.tile(pane).is_some())
+}
+
+/// The terminal's icon dropped on Workplane `plane`: the strip folds and a
+/// shell starts as a sheet at the free place nearest `at` of the plane, in
+/// the Workplane's directory. The sheet, if the plane took one.
+pub fn lay(app: &mut Tern, plane: u64, at: Vec2) -> Option<u64> {
+	close(app);
+	let cwd = app.session.pane(plane)?.dir.path.clone();
+	app.session.dispatch(plane, Some(at), cwd, None)
 }
 
 /// Runs `command` with the block or tab it opens landing at `landing` rather

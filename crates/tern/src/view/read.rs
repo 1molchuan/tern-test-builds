@@ -98,6 +98,7 @@ pub fn kind(pane: &Pane) -> &'static str {
 		Body::Screen(_) => "screen",
 		Body::Profile(_) => "profile",
 		Body::Carly => "carly",
+		Body::Workplane(_) => "workplane",
 		Body::Chooser => "chooser",
 	}
 }
@@ -143,6 +144,7 @@ pub fn read(app: &Tern, id: u64, caps: &Caps) -> Option<Value> {
 		Body::Screen(_) => super::screen::read(app, id, caps),
 		Body::Profile(_) => super::profiler::read(app, id, caps),
 		Body::Carly => super::carly::block::read(app, caps),
+		Body::Workplane(_) => super::workplane::read(app, id),
 		Body::Chooser => super::chooser::read(app, id),
 		#[cfg(wasm)]
 		_ => json!({}),

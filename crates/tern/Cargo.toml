@@ -218,7 +218,7 @@ data-encoding.workspace = true
 sha2.workspace = true
 
 [features]
-default = ["cloud", "devtools"]
+default = ["cloud", "devtools", "workplane"]
 # The developer tools (⌥⌘I, palette: Toggle developer tools) and the FPS meter
 # (palette: Debug: Show FPS). On in dev builds and in what CI ships
 # (tools/build/package-tern.sh and tools/ios/testflight.sh name it beside
@@ -229,6 +229,11 @@ devtools = ["dep:stencil-devtools", "stencil-clawdi/devtools"]
 # builds, off in what CI ships: tools/build/package-tern.sh builds the `ci`
 # profile with `--no-default-features`, hiding them until they're released.
 cloud = []
+# The Workplane, a plane of agents: New Workplane in the palette and its row
+# in Settings › Keyboard (`cfg(workplane)`, build.rs). On in dev builds, off
+# in what CI ships, as `cloud` is, until it's released. The web client never
+# offers it: its build turns every default feature on (build.rs).
+workplane = []
 # Luau's native code generator for plugins: release builds turn it on
 # (tools/build/package-tern.sh, the justfile's `tern_release`); dev builds
 # interpret plugins and skip compiling it.

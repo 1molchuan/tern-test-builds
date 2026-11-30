@@ -38,8 +38,14 @@ pub(super) fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
 	relayout(app);
 }
 
-/// A press on one of `PiP` `id`'s resize grips.
+/// A press on one of `PiP` `id`'s resize grips. A card on a Workplane
+/// wears them too, on its right and bottom sides: the plane sizes it
+/// ([`crate::view::workplane::size_press`]).
 pub(super) fn grip_press(app: &mut Tern, id: u64, axes: (bool, bool), ev: &mut Event) {
+	if app.session.on_plane(id) {
+		crate::view::workplane::size_press(app, id, axes, ev);
+		return;
+	}
 	if !app.session.is_pip(id) || app.pip.guest(id).is_some() || ev.button != PointerButton::Primary
 	{
 		return;
@@ -56,6 +62,10 @@ pub(super) fn grip_press(app: &mut Tern, id: u64, axes: (bool, bool), ev: &mut E
 
 /// A grip drag: the inner edges follow the pointer, the outer corner stays.
 pub(super) fn grip_move(app: &mut Tern, id: u64, ev: &mut Event) {
+	if app.session.on_plane(id) {
+		crate::view::workplane::size_move(app, id, ev);
+		return;
+	}
 	let Some(corner) = app.session.pip(id).map(|p| p.corner) else {
 		return;
 	};
@@ -83,6 +93,10 @@ pub(super) fn grip_move(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// A grip drag ends.
 pub(super) fn grip_release(app: &mut Tern, id: u64) {
+	if app.session.on_plane(id) {
+		crate::view::workplane::size_release(app, id);
+		return;
+	}
 	if app.pip.sizing.is_some_and(|s| s.pane == id) {
 		finish_sizing(app, id);
 	}
