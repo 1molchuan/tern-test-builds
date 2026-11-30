@@ -1032,7 +1032,7 @@ fn screen_messages_round_trip_with_their_session_on_a_stream_of_their_own() {
 		screen::Request::Open(Open {
 			display: Some(String::from("DP-1")),
 			fit:     Some([800, 600]),
-			lossy:   true,
+			quality: screen::Quality::LOSSY,
 			session: Some(std::iter::once(("WAYLAND_DISPLAY", "wayland-1")).collect()),
 		}),
 		screen::Request::Open(Open::default()),
@@ -1076,6 +1076,7 @@ fn screen_messages_round_trip_with_their_session_on_a_stream_of_their_own() {
 		screen::Event::Host {
 			os:       Os::Linux,
 			displays: vec![display.clone(), Display::default()],
+			codecs:   vec![screen::Codec::Lossless, screen::Codec::Jpeg],
 		},
 		screen::Event::Started { display, width: 1512, height: 982 },
 		screen::Event::Frame {

@@ -77,7 +77,7 @@ pub fn fetch_asset(app: &mut Tern, id: u64, file: &FileRef, path: &str) {
 /// its name's.
 pub(super) fn asset_path(base: &FileRef, src: &str) -> PathBuf {
 	let src = src.split(['#', '?']).next().unwrap_or(src);
-	if let Some((path, ..)) = super::paths::file_url(src, base.host) {
+	if let Some((path, ..)) = super::paths::file_url(src, base.host, &base.dir()) {
 		return normalize(&path);
 	}
 	let name = stencil_editor::file::percent_decode(src).unwrap_or_else(|| src.to_owned());

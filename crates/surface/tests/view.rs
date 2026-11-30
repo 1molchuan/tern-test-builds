@@ -706,7 +706,8 @@ fn a_double_click_runs_the_dblclick_action_without_selecting_a_word() {
 		"actions": {"click": "select-row", "dblclick": "edit-row"},
 	}})]);
 	pane.events();
-	let r = pane.app.ui.rect(pane.el("row").expect("row drawn"));
+	let row = pane.el("row").expect("row drawn");
+	let r = pane.app.ui.rect(row);
 	let at = Vec2::new(r.x + 8.0, r.center().y);
 	pane.press(at, 1);
 	pane.release(at);
@@ -11496,10 +11497,10 @@ fn usage_lines_fold_with_their_run_and_take_a_line_of_their_own_under_the_answer
 		for id in ["t0", "t1", "u0", "t2", "u1"] {
 			assert!(ui.has_class(pane.el(id).expect("drawn"), "sf-folded"), "{chat:?}: {id} folds with its run");
 		}
-		let el = |id: &str| pane.el(id).expect("drawn");
-		assert!(!ui.has_class(el("u2"), "sf-work"), "{chat:?}: the answer's usage line is no run's");
-		let (answer, block, line) = (ui.rect(el("a")), ui.rect(el("u2")), ui.rect(el("u2.row")));
-		let (footer, next) = (ui.rect(el("a.tu")), ui.rect(el("next")));
+		let ids = ["a", "u2", "u2.row", "a.tu", "next"].map(|id| pane.el(id).expect("drawn"));
+		assert!(!ui.has_class(ids[1], "sf-work"), "{chat:?}: the answer's usage line is no run's");
+		let ui = &mut pane.app.ui;
+		let [answer, block, line, footer, next] = ids.map(|id| ui.rect(id));
 		assert!(line.h >= 14.0 && block.h >= line.h - 0.5, "{chat:?}: the line ({line:?}) takes its room");
 		assert!(line.y >= answer.y + answer.h - 0.5, "{chat:?}: the line sits under the answer");
 		assert!(next.y >= line.y + line.h - 0.5, "{chat:?}: what follows starts under the line");

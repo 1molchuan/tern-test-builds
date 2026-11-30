@@ -21,7 +21,7 @@ pub fn host_addresses(session: &Session, host: HostId) -> Option<WebAddresses> {
 	if on_this_machine(host) {
 		return None;
 	}
-	session.host(host)?.link.client.as_ref()?.page_addresses()
+	session.host(host)?.link.client()?.page_addresses()
 }
 
 /// The route of block `id`'s pages ([`host_addresses`] of its host).
@@ -37,7 +37,7 @@ pub fn poll(app: &mut Tern) {
 		.hosts()
 		.iter()
 		.filter(|host| !on_this_machine(host.id))
-		.filter_map(|host| Some((host.id, host.link.client.as_ref()?.page_asks())))
+		.filter_map(|host| Some((host.id, host.link.client()?.page_asks())))
 		.filter(|(_, asks)| !asks.is_empty())
 		.collect();
 	for (host, asks) in asked {

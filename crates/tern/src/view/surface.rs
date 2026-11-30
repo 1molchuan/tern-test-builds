@@ -1688,7 +1688,7 @@ pub fn sync(
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
-	cx: &'a Cx,
+	cx: &Cx,
 ) {
 	let _span = tracing::trace_span!("pane_draw", id = pane.id).entered();
 	let stamp = SyncStamp::of(ui, grid, term, pane, cx);
@@ -1707,7 +1707,7 @@ pub fn fit(
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
-	cx: &'a Cx,
+	cx: &Cx,
 	live: bool,
 	asks: &mut Vec<Ask>,
 ) -> bool {
@@ -1739,7 +1739,7 @@ pub fn plan(
 	grid: &mut Grid,
 	views: &Views,
 	term: &Terminal,
-	cx: &'a Cx,
+	cx: &Cx,
 	live: bool,
 ) -> Planned {
 	let _span = tracing::trace_span!("pane_plan").entered();
@@ -1922,7 +1922,7 @@ pub(super) fn finish(
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
-	cx: &'a Cx,
+	cx: &Cx,
 	planned: Planned,
 	asks: &mut Vec<Ask>,
 ) -> Finished {
@@ -1996,7 +1996,7 @@ pub fn refresh_hidden(
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
-	cx: &'a Cx,
+	cx: &Cx,
 ) -> bool {
 	views.staged = None;
 	for m in &mut views.mounted {
@@ -2048,7 +2048,7 @@ pub fn sync_copies(
 	views: &mut Views,
 	term: &Terminal,
 	pane: &PaneCx<'_>,
-	cx: &'a Cx,
+	cx: &Cx,
 ) -> bool {
 	let surfaces = term.screen().surfaces();
 	let cell = cell(grid, term.screen());
@@ -2089,7 +2089,7 @@ pub fn tick(
 	views: &mut Views,
 	term: &mut Terminal,
 	pane: &PaneCx<'_>,
-	cx: &'a Cx,
+	cx: &Cx,
 ) -> bool {
 	let _span = tracing::trace_span!("pane_surface_tick", id = pane.id).entered();
 	let drawn = views.staged.take().is_some_and(|stamp| {

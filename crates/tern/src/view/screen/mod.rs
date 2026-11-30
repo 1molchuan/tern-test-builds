@@ -252,12 +252,8 @@ pub struct ScreenView {
 	pick:     NodeId,
 	/// Its label.
 	picked:   NodeId,
-	/// Zoom out.
-	zoom_out: NodeId,
 	/// The zoom menu, its label the zoom.
 	zoomed:   NodeId,
-	/// Zoom in.
-	zoom_in:  NodeId,
 	/// Control or view only.
 	control:  NodeId,
 	/// Grab the pointer.
@@ -399,12 +395,12 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 					<i:monitor/><span ref=picked class="lbl"/><i:chev/>
 				</button>
 				<span class="sc-zoom" role="group" aria-label={tr!("widgets.screen.zoom")}>
-					<button ref=zoom_out class="btn sm quiet icon sc-zo" title={tr!("widgets.screen.zoom_out")}
+					<button class="btn sm quiet icon sc-zo" title={tr!("widgets.screen.zoom_out")}
 						aria-label={tr!("widgets.screen.zoom_out")}
 						on:click={move |app: &mut Tern, _| zoom_step(app, id, false)}><i:minus/></button>
 					<button ref=zoomed class="btn sm quiet sc-zl" aria-haspopup="menu"
 						on:click={move |app: &mut Tern, ev| zoom_menu(app, id, ev.current)}/>
-					<button ref=zoom_in class="btn sm quiet icon sc-zi" title={tr!("widgets.screen.zoom_in")}
+					<button class="btn sm quiet icon sc-zi" title={tr!("widgets.screen.zoom_in")}
 						aria-label={tr!("widgets.screen.zoom_in")}
 						on:click={move |app: &mut Tern, _| zoom_step(app, id, true)}><i:plus/></button>
 				</span>
@@ -461,9 +457,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 		root: r.root,
 		pick: r.pick,
 		picked: r.picked,
-		zoom_out: r.zoom_out,
 		zoomed: r.zoomed,
-		zoom_in: r.zoom_in,
 		control: r.control,
 		grabber: r.grabber,
 		quality: r.quality,

@@ -2464,7 +2464,10 @@ fn a_screen_shares_the_graphical_session_a_window_on_this_machine_names() {
 	// A client that names none leaves the daemon's own, and nothing else
 	// of a request changes.
 	for kind in [ClientKind::Window, ClientKind::Remote] {
-		let plain = screen::Request::Open(screen::Open { lossy: true, ..screen::Open::default() });
+		let plain = screen::Request::Open(screen::Open {
+			quality: screen::Quality::LOSSY,
+			..screen::Open::default()
+		});
 		assert_eq!(Daemon::screen_ask(kind, plain.clone()), plain);
 		assert_eq!(Daemon::screen_ask(kind, screen::Request::Ack(3)), screen::Request::Ack(3));
 	}

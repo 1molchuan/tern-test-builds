@@ -721,8 +721,7 @@ fn label(look: Look, i: usize) -> String {
 			"phone.extrakeys.swipe_up_for",
 			key = name,
 			alt = crate::i18n::t(swipe.name)
-		)
-		.into_owned(),
+		),
 		_ => name,
 	}
 }
