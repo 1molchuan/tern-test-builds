@@ -64,9 +64,9 @@ fn server_config(key: &NodeKey, opts: &TlsOpts) -> io::Result<noq::ServerConfig>
 /// The node's endpoint, serving `server`: on `direct`, else on
 /// [`DEFAULT_MESH_PORT`] of every address (IPv6 dual-stack, IPv4 when
 /// that fails), its socket buffers raised to [`SOCKET_BUFFER`] and its
-/// datagrams allowed up to [`tls::DEFAULT_UDP_PAYLOAD`]; with its link to the
-/// relay `relaying` names ([`relay::bind`]), advertising `candidates` for
-/// direct paths.
+/// datagrams allowed up to [`tls::DEFAULT_UDP_PAYLOAD`]
+/// ([`tls::endpoint_config`]); with its link to the relay `relaying` names
+/// ([`relay::bind`]), advertising `candidates` for direct paths.
 ///
 /// # Errors
 /// The address cannot be bound (in use, not this host's), the relay's URL
@@ -82,11 +82,7 @@ fn bind_endpoint(
 		None => udp_socket(SocketAddr::from(([0u16; 8], DEFAULT_MESH_PORT)))
 			.or_else(|_| udp_socket(SocketAddr::from(([0u8; 4], DEFAULT_MESH_PORT))))?,
 	};
-	let mut config = noq::EndpointConfig::default();
-	config
-		.max_udp_payload_size(tls::DEFAULT_UDP_PAYLOAD)
-		.map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-	relay::bind(socket, config, Some(server), relaying, candidates)
+	relay::bind(socket, tls::endpoint_config(), Some(server), relaying, candidates)
 }
 
 /// A UDP socket bound to `addr` (an IPv6 one dual-stack), with

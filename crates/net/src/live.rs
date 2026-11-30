@@ -66,7 +66,7 @@ pub fn stall_after(rtt: Option<Duration>) -> Duration {
 /// When the socket cannot be bound.
 pub fn endpoint(addr: SocketAddr) -> io::Result<noq::Endpoint> {
 	noq::Endpoint::new_with_abstract_socket(
-		noq::EndpointConfig::default(),
+		crate::tls::endpoint_config(),
 		None,
 		socket(addr)?,
 		Arc::new(noq::TokioRuntime),

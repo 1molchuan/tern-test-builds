@@ -65,6 +65,19 @@ pub const INITIAL_RTT: std::ops::RangeInclusive<Duration> =
 	Duration::from_millis(10)..=Duration::from_millis(333);
 /// Maximum UDP payload for a 1280-byte IP MTU, including IPv6 and UDP headers.
 pub const DEFAULT_UDP_PAYLOAD: u16 = 1232;
+
+/// An endpoint's settings: it tells its peers to send it no datagram larger
+/// than [`DEFAULT_UDP_PAYLOAD`], so a peer that would probe further (a build
+/// from before the bound) still fits a 1280-byte network such as a tailnet.
+/// What every endpoint binds with; [`transport`] bounds our own sends.
+pub fn endpoint_config() -> noq::EndpointConfig {
+	let mut config = noq::EndpointConfig::default();
+	config
+		.max_udp_payload_size(DEFAULT_UDP_PAYLOAD)
+		.expect("a 1280-byte network's payload is a valid QUIC datagram size");
+	config
+}
+
 /// How many ack-eliciting packets a node asks its peer to take per ACK it
 /// sends back; QUIC's default is two.
 ///

@@ -84,6 +84,7 @@ versions (`src/changelog.rs`).
 - The round button that brings a scrolled-back pane to its latest output no longer sits on a dark square in some panes
 - Git blocks open in repositories that keep files in Git LFS (or use hooks and credential helpers from Homebrew) when Tern starts from the Dock, instead of failing with "git-lfs: command not found"
 - Clicking a tab switches to it even when the mouse moves a little during the click, instead of picking the tab up to move it
+- Connections to a computer over Tailscale keep their packets small enough for it even when the other device runs an older Tern
 
 #### omp & agent chats
 

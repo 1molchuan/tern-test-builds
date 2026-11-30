@@ -28,6 +28,7 @@ use stencil_net::{
 	direct::{Candidates, Direct},
 	infra::{Infra, ProxyMode},
 	relay::{self, RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying},
+	tls,
 };
 
 use super::addresses;
@@ -187,9 +188,8 @@ fn bind(relaying: Relaying) -> Result<(noq::Endpoint, RelayLink, Direct), String
 	let socket = std::net::UdpSocket::bind(SocketAddr::from(([0u16; 8], 0)))
 		.or_else(|_| std::net::UdpSocket::bind(SocketAddr::from(([0u8; 4], 0))))
 		.map_err(|e| e.to_string())?;
-	let config = noq::EndpointConfig::default();
 	let relay::Bound { endpoint, link, direct } =
-		relay::bind(socket, config, None, Some(relaying), Candidates::Interfaces)
+		relay::bind(socket, tls::endpoint_config(), None, Some(relaying), Candidates::Interfaces)
 			.map_err(|e| e.to_string())?;
 	let link = link.ok_or_else(|| String::from("no relay link"))?;
 	Ok((endpoint, link, direct))

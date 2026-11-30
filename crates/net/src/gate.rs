@@ -476,7 +476,7 @@ pub fn bind_dual_stack(
 		None => live::bind_udp(SocketAddr::from(([0u16; 8], default_port)))
 			.or_else(|_| live::bind_udp(SocketAddr::from(([0u8; 4], default_port))))?,
 	};
-	relay::bind(socket, noq::EndpointConfig::default(), Some(config), relaying, candidates)
+	relay::bind(socket, crate::tls::endpoint_config(), Some(config), relaying, candidates)
 }
 
 #[cfg(test)]
