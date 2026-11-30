@@ -78,6 +78,8 @@ pub struct Request {
 	pub last:     Option<String>,
 	/// The status the last command left.
 	pub status:   Option<i32>,
+	/// The directory the question was asked in, which omp works in.
+	pub cwd:      PathBuf,
 	/// Where a command the user takes goes; `None` prints it.
 	pub out:      Option<PathBuf>,
 }
@@ -149,10 +151,9 @@ fn start(request: &mut Request, wake: impl Fn() + Send + 'static) -> Result<Omp,
 	let Some(mut command) = request.omp.take() else {
 		return Err(stencil_i18n::tr!("error.missing").into_owned());
 	};
-	let cwd = std::env::current_dir().unwrap_or_default();
 	let system = prompt::system(&prompt::Context {
 		shell:  request.shell.as_deref(),
-		cwd:    &cwd,
+		cwd:    &request.cwd,
 		last:   request.last.as_deref(),
 		status: request.status,
 	});
@@ -178,7 +179,7 @@ fn start(request: &mut Request, wake: impl Fn() + Send + 'static) -> Result<Omp,
 	]
 	.map(String::from)
 	.to_vec();
-	command.current_dir(&cwd);
+	command.current_dir(&request.cwd);
 	let mut omp = Omp::start(command, &args, wake)
 		.map_err(|e| stencil_i18n::tr!("error.start", error = e.to_string()))?;
 	omp.send(

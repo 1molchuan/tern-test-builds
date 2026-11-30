@@ -1854,7 +1854,12 @@ mod tests {
 			format!("$env:TERN_EXE = '{}'\n", stub.display()),
 		)
 		.expect("write");
-		let lines = ["false", "? what's in *.rs", "", "exit"];
+		// `cd` moves PowerShell's location, not its process: omp hears where
+		// the prompt is.
+		let project = home.join("project");
+		fs::create_dir_all(&project).expect("create");
+		let project = project.canonicalize().expect("canonicalize").display().to_string();
+		let lines = ["Set-Location project", "false", "? what's in *.rs", "", "exit"];
 		let output = run_prompted(&pwsh, &["-NoLogo"], &home, &home, &integration, &lines);
 		assert_eq!(
 			asked(&home),
@@ -1864,6 +1869,8 @@ mod tests {
 				"powershell",
 				"--status",
 				"1",
+				"--cwd",
+				project.as_str(),
 				"--last",
 				"false",
 				"--",

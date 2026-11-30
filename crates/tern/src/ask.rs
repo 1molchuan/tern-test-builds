@@ -4,15 +4,19 @@
 //! The shell integration runs it for a line that starts with `?` (in
 //! nushell, for `?` at an empty prompt; `crates/term/shell`), adding what the
 //! prompt knows: `--shell`, `--last` (the last command), `--status` (its exit
-//! status) and `--out FILE`, where a command the user takes goes for the next
-//! prompt.
+//! status), `--out FILE`, where a command the user takes goes for the next
+//! prompt, and from PowerShell `--cwd DIR`, its location, which is not its
+//! process's directory.
 //! The model and thinking level are `--model` and `--thinking`, else
 //! `TERN_ASK_MODEL` and `TERN_ASK_THINKING`, else `@smol` and `low`.
 //!
 //! Exits 0 once omp replied or the user took a command, 130 when the user
 //! left, 1 when omp failed, 2 on bad arguments.
 
-use std::{path::PathBuf, process::ExitCode};
+use std::{
+	path::{Path, PathBuf},
+	process::ExitCode,
+};
 
 use stencil_ask::{End, Request};
 
@@ -24,7 +28,7 @@ const THINKING_ENV: &str = "TERN_ASK_THINKING";
 
 /// Runs `tern ask …` (the process's arguments).
 pub fn main() -> ExitCode {
-	let request = match parse(std::env::args().skip(2), |name| std::env::var(name).ok()) {
+	let mut request = match parse(std::env::args().skip(2), |name| std::env::var(name).ok()) {
 		Ok(request) => request,
 		Err(error) => {
 			stencil_trace::errln!(
@@ -34,6 +38,7 @@ pub fn main() -> ExitCode {
 			return ExitCode::from(2);
 		},
 	};
+	request.cwd = workdir(&request.cwd, std::env::current_dir().ok(), crate::session::home_dir());
 	match stencil_ask::run(Request { omp: crate::omp::command(), ..request }) {
 		Ok(End::Used(_) | End::Replied) => ExitCode::SUCCESS,
 		Ok(End::Dismissed) => ExitCode::from(130),
@@ -48,8 +53,20 @@ pub fn main() -> ExitCode {
 	}
 }
 
+/// The directory omp works in: `said`, the directory the prompt is in
+/// (`--cwd`), when it names one; else `current`, this process's, which is the
+/// prompt's for every shell that changes it (all but PowerShell, whose
+/// location is its own: there it is the directory the pane started in);
+/// else `home`.
+fn workdir(said: &Path, current: Option<PathBuf>, home: PathBuf) -> PathBuf {
+	if said.is_absolute() && said.is_dir() {
+		return said.to_owned();
+	}
+	current.filter(|dir| dir.is_dir()).unwrap_or(home)
+}
+
 /// The request `args` (after `ask`) make, with defaults from `env`; no omp
-/// command yet.
+/// command yet, and `--cwd` as given (empty without it) for [`workdir`].
 fn parse(
 	args: impl IntoIterator<Item = String>,
 	env: impl Fn(&str) -> Option<String>,
@@ -63,6 +80,7 @@ fn parse(
 		shell:    None,
 		last:     None,
 		status:   None,
+		cwd:      PathBuf::new(),
 		out:      None,
 	};
 	let mut words = Vec::new();
@@ -95,6 +113,7 @@ fn parse(
 				);
 			},
 			"--out" => request.out = Some(PathBuf::from(value()?)),
+			"--cwd" => request.cwd = PathBuf::from(value()?),
 			_ if flag.starts_with("--") => {
 				return Err(stencil_i18n::tr!(
 					"cli.ask.unknown_flag",
@@ -144,5 +163,32 @@ mod tests {
 		assert!(parse(args(&["--status", "x"]), none).is_err());
 		assert!(parse(args(&["--colour"]), none).is_err());
 		assert!(parse(args(&["--out"]), none).is_err());
+	}
+
+	#[test]
+	fn omp_works_where_the_prompt_is_never_where_the_shell_started() {
+		let root = tempfile::tempdir().expect("tempdir");
+		let (home, started, project) =
+			(root.path().join("home"), root.path().join("temp"), root.path().join("project"));
+		for dir in [&home, &started, &project] {
+			std::fs::create_dir(dir).expect("mkdir");
+		}
+		let place = |said: &Path, current: Option<&Path>| {
+			workdir(said, current.map(Path::to_owned), home.clone())
+		};
+		// PowerShell, `cd`'d into the project, still has its process in the
+		// directory the pane started in.
+		let given = parse(args(&["--cwd", &project.display().to_string(), "x"]), |_| None).unwrap();
+		assert_eq!(place(&given.cwd, Some(&started)), project);
+		// Its location was removed; a relative one says nothing: the pane's
+		// start.
+		assert_eq!(place(&project.join("gone"), Some(&started)), started);
+		assert_eq!(place(Path::new("project"), Some(&started)), started);
+		// No `--cwd` (cmd, Git Bash, every Unix shell): the process's.
+		let none = parse(args(&["x"]), |_| None).unwrap();
+		assert_eq!(place(&none.cwd, Some(&started)), started);
+		// Nor that: home.
+		assert_eq!(place(&none.cwd, Some(&root.path().join("gone"))), home);
+		assert_eq!(place(&none.cwd, None), home);
 	}
 }

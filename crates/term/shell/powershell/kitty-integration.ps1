@@ -280,7 +280,10 @@ function global:__ksi_ask([string] $line) {
 	$head += "`r`n"
 	if ($global:__ksi.marks) { $head += __ksi_osc ('133;C;cmdline_url=' + [Uri]::EscapeDataString($line)) }
 	[Console]::Write($head + (__ksi_title $line))
-	$argv = @('ask', '--shell', 'powershell', '--status', "$($global:__ksi.status)", '--out', $out)
+	# Its location, which omp works in: `cd` leaves PowerShell's process, which
+	# `tern ask` would start in, where the pane started.
+	$cwd = $executionContext.SessionState.Path.CurrentFileSystemLocation.ProviderPath
+	$argv = @('ask', '--shell', 'powershell', '--status', "$($global:__ksi.status)", '--cwd', $cwd, '--out', $out)
 	if ($last) { $argv += @('--last', $last) }
 	$argv += @('--', ($line -replace '^\s*\?', ''))
 	# Not `&`: from a key handler, PowerShell would collect its output and the
