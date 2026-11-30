@@ -699,6 +699,29 @@ fn double_clicking_inline_code_copies_just_its_text() {
 }
 
 #[test]
+fn a_double_click_runs_the_dblclick_action_without_selecting_a_word() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "row", "k": "text", "p": {
+		"text": "Track outstanding credits",
+		"actions": {"click": "select-row", "dblclick": "edit-row"},
+	}})]);
+	pane.events();
+	let r = pane.app.ui.rect(pane.el("row").expect("row drawn"));
+	let at = Vec2::new(r.x + 8.0, r.center().y);
+	pane.press(at, 1);
+	pane.release(at);
+	pane.press(at, 2);
+	// What a copy on select would take as the second press lifts.
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "");
+	pane.release(at);
+	pane.sync();
+	let events = pane.events();
+	let edits = events.iter().filter(|e| e["act"] == "edit-row").count();
+	assert_eq!(edits, 1, "{events:?}");
+	assert_eq!(stencil_ui::input::selection_text(&pane.app.ui), "");
+}
+
+#[test]
 fn selecting_bold_text_copies_it_without_asterisks() {
 	let (mut pane, _) = markdown_pane("Then **run the tests** again.");
 	let bold = all(&pane, ".md strong")[0];

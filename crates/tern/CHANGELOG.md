@@ -119,6 +119,7 @@ versions (`src/changelog.rs`).
 - omp's per-request stats (time, Δ, in/out/cache, ttft, tok/s) show under each reply again without hovering, in their earlier mono line, and fold with the tool calls they follow instead of leaving blank gaps
 - The context line above omp's composer shows its percentage and size again without hovering, and in the Spine chat style it sits on the composer instead of behind the transcript
 - Claude Code's shortcuts work in Tern's agent chats: Ctrl+V pastes images, Ctrl+R searches past prompts, Esc twice clears the draft, Alt+P picks the model, Alt+T changes thinking, Ctrl+O shows every tool's output, Ctrl+T folds the to-do list, Ctrl+J adds a line and `?` lists the shortcuts
+- Double-clicking a section in plan review's Contents, or anything else omp opens on a double click, no longer selects and copies the word under the pointer
 
 #### iOS & Android
 

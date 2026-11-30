@@ -1,0 +1,10 @@
+# Plan review edits on a double click: Contents beside the plan, the dock and omp's key hints ("double-click to edit"); a double click on "outstanding" in the first list item starts editing there (no word selected), omp's next frames keep it editing, and "QQ" typed lands in the word.
+ready
+surface-play "goldens/fixtures/omp-panel-plan-edit.jsonl" until 1
+wait 300
+dblclick 424 334
+surface-play "goldens/fixtures/omp-panel-plan-edit.jsonl" from 1 until 4
+type "QQ"
+wait 600
+freeze-anims
+shot omp-panel-plan-edit

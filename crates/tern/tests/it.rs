@@ -16,6 +16,7 @@ mod draft;
 mod mission_blocks;
 mod monochrome;
 mod park_dodge;
+mod plan_doc;
 mod plugins;
 mod read_dwell;
 mod remote;

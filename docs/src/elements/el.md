@@ -365,7 +365,8 @@ user clicks `l` and `b`, Go sends `values = {size = "l", notify = true, tags =
 `actions` work on every `el`, not only `button`: a `div` row, an `li`, a
 `td`. `{click = "show"}` sends `{ev = "action", id, act = "show"}`, with
 `mods` when modifier keys were held and `values` inside a form. The
-triggers are `click` and `dblclick` (one action id each) and `menu` (a list
+triggers are `click` and `dblclick` (one action id each; a double click on
+an element with `dblclick` selects no word) and `menu` (a list
 of action ids for the right-click menu, which gets a Copy item unless it
 lists `copy`); see [Views](../guides/views.md) and the [common
 props](index.md). Tern keeps `toggle`, `copy`, `open`, `zoom` and `annotate` for itself

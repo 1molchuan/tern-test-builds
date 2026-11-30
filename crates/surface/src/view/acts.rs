@@ -290,7 +290,7 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 		return;
 	}
 	m.handlers = true;
-	let (click_id, dbl_id, menu_id) = (id.clone(), id.clone(), id);
+	let (click_id, dbl_id, press_id) = (id.clone(), id.clone(), id);
 	cx.on(m.el, EventKind::Click, move |st, ui, ev| {
 		let Some(act) = st
 			.pointer
@@ -318,14 +318,22 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 		ev.stop();
 		run_action(st, ui, &dbl_id, &act, ev);
 	});
-	cx.on(m.el, EventKind::PointerDown, move |st, _ui, ev| {
-		if ev.button != PointerButton::Secondary {
-			return;
-		}
-		let Some(actions) = st.pointer.actions.get(&menu_id) else {
+	cx.on(m.el, EventKind::PointerDown, move |st, ui, ev| {
+		let Some(actions) = st.pointer.actions.get(&press_id) else {
 			return;
 		};
-		if actions.menu.is_empty() {
+		// A double click is the node's `dblclick` action, not a word: its
+		// second press selects nothing (nothing for a copy on select to
+		// take). A field inside keeps its own double click.
+		if ev.button == PointerButton::Primary
+			&& ev.clicks == 2
+			&& actions.dblclick.is_some()
+			&& ui.closest(ev.target, "input,textarea,.sf-editor").is_none()
+		{
+			ev.prevent();
+			return;
+		}
+		if ev.button != PointerButton::Secondary || actions.menu.is_empty() {
 			return;
 		}
 		let items = if actions.copy {
@@ -336,7 +344,7 @@ pub(super) fn common_actions<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut 
 		ev.stop();
 		st.out.push(Output::Haptic(crate::Haptic::Medium));
 		st.out.push(Output::Menu {
-			node: menu_id.clone(),
+			node: press_id.clone(),
 			item: None,
 			x: ev.x,
 			y: ev.y,
