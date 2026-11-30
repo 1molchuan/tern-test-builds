@@ -5,7 +5,9 @@
 //! to the frame's place in it ([`paint::placement`]), the frame to the
 //! display. A press outside the frame (the letterbox) stays here. Keys go
 //! by their physical position (W3C key codes, which every host reports,
-//! to USB HID) with the modifiers held after them; text an input method
+//! to USB HID) with the modifier keys held after them, by position too
+//! ([`mods`]: Ctrl as Control and ⌘ or the Windows/Super key as Meta,
+//! whatever the host); text an input method
 //! commits, or a key without a position types, goes as text. A key goes one
 //! way or the other, never both: a key sent is consumed before it can type.
 //!
@@ -17,6 +19,7 @@
 
 use stencil_math::Vec2;
 use stencil_screen::{Button, Buttons, Mods, Os, keys::Code, proto::Request};
+use stencil_termview::Keyboard;
 use stencil_ui::{Event, KeyPress, Modifiers, PointerButton, Ui};
 use web_time::Instant;
 
@@ -57,22 +60,44 @@ pub struct Released {
 	pub lifted: bool,
 }
 
-/// The modifiers the UI reports, as the protocol carries them.
-const fn mods(m: Modifiers) -> Mods {
+/// The modifier keys `m` holds on `keyboard`, as the protocol carries them:
+/// by the physical key, not its role, so Ctrl (a PC's `primary`, a Mac's
+/// `secondary`) is Control and ⌘ or the Windows/Super key Meta.
+const fn mods(m: Modifiers, keyboard: Keyboard) -> Mods {
+	let held = m.physical(keyboard.keymap());
 	let mut bits = 0;
-	if m.shift {
+	if held.shift {
 		bits |= Mods::SHIFT.0;
 	}
-	if m.secondary {
+	if held.ctrl {
 		bits |= Mods::CONTROL.0;
 	}
-	if m.alt {
+	if held.alt {
 		bits |= Mods::ALT.0;
 	}
-	if m.primary {
+	if held.meta {
 		bits |= Mods::META.0;
 	}
 	Mods(bits)
+}
+
+/// The physical key of a key event on `keyboard`: where the system swaps
+/// Ctrl and ⌘ ([`Keyboard::Swapped`]) it reports each as the other, which
+/// [`mods`] undoes for the modifiers, so the keys swap back too.
+const fn code(key: stencil_ui::Code, keyboard: Keyboard) -> Option<Code> {
+	let Some(code) = Code::from_key(key) else {
+		return None;
+	};
+	if !matches!(keyboard, Keyboard::Swapped) {
+		return Some(code);
+	}
+	Some(match code {
+		Code::LEFT_CONTROL => Code::LEFT_META,
+		Code::LEFT_META => Code::LEFT_CONTROL,
+		Code::RIGHT_CONTROL => Code::RIGHT_META,
+		Code::RIGHT_META => Code::RIGHT_CONTROL,
+		other => other,
+	})
 }
 
 /// The modifier HID key `code` is, if it is one.
@@ -167,6 +192,7 @@ fn follow(ui: &mut Ui<Tern>, view: &ScreenView, local: Option<Vec2>) {
 pub fn pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
 	super::pressed(app, id, ev);
 	let control = block_of(app, id).control;
+	let keyboard = app.session.settings.keyboard();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.screen_mut(id) else {
 		return;
@@ -180,7 +206,7 @@ pub fn pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
 	follow(ui, view, Some(local));
 	view.held.buttons = Buttons(view.held.buttons.0 | button(ev.button).bit().0);
 	view.held.at = Some(at);
-	view.held.mods = mods(ev.mods);
+	view.held.mods = mods(ev.mods, keyboard);
 	let pointer = Request::Pointer {
 		x:       at.x,
 		y:       at.y,
@@ -197,6 +223,7 @@ pub fn pointer_down(app: &mut Tern, id: u64, ev: &mut Event) {
 /// host's pointer follows it over the frame.
 pub fn pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
 	let control = block_of(app, id).control;
+	let keyboard = app.session.settings.keyboard();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.screen_mut(id) else {
 		return;
@@ -211,7 +238,7 @@ pub fn pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
 	let Some(at) = spot.filter(|s| s.inside || dragging).map(|s| s.at) else {
 		return;
 	};
-	let held = mods(ev.mods);
+	let held = mods(ev.mods, keyboard);
 	if view.held.at == Some(at) && view.held.mods == held {
 		return;
 	}
@@ -228,6 +255,7 @@ pub fn pointer_move(app: &mut Tern, id: u64, ev: &mut Event) {
 /// A release over (or captured by) block `id`'s canvas: the host releases
 /// the button too.
 pub fn pointer_up(app: &mut Tern, id: u64, ev: &mut Event) {
+	let keyboard = app.session.settings.keyboard();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.screen_mut(id) else {
 		return;
@@ -242,7 +270,7 @@ pub fn pointer_up(app: &mut Tern, id: u64, ev: &mut Event) {
 		.or(view.held.at)
 		.unwrap_or_default();
 	view.held.at = Some(at);
-	view.held.mods = mods(ev.mods);
+	view.held.mods = mods(ev.mods, keyboard);
 	let pointer = Request::Pointer {
 		x:       at.x,
 		y:       at.y,
@@ -301,6 +329,7 @@ pub fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 	/// enough to Windows' 33⅓).
 	const LINE: f32 = 40.0;
 	let control = block_of(app, id).control;
+	let keyboard = app.session.settings.keyboard();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.screen_mut(id) else {
 		return;
@@ -317,7 +346,8 @@ pub fn wheel(app: &mut Tern, id: u64, ev: &mut Event) {
 		ev.delta / LINE
 	};
 	let lines = !ev.precise;
-	send(view, Request::Wheel { x: at.x, y: at.y, dx: d.x, dy: d.y, lines, mods: mods(ev.mods) });
+	let mods = mods(ev.mods, keyboard);
+	send(view, Request::Wheel { x: at.x, y: at.y, dx: d.x, dy: d.y, lines, mods });
 	ev.prevent();
 	ev.stop();
 }
@@ -362,16 +392,17 @@ pub fn key_down(app: &mut Tern, id: u64, ev: &mut Event) {
 		command.run(app);
 		return;
 	}
+	let keyboard = app.session.settings.keyboard();
 	let Some(view) = app.stage.screen_mut(id) else {
 		return;
 	};
-	let Some(code) = Code::from_key(ev.physical.code) else {
+	let Some(code) = code(ev.physical.code, keyboard) else {
 		ev.stop();
 		return;
 	};
 	// A modifier's own flag may come before or after its change: its
 	// event carries the state after it.
-	let mut held = mods(ev.mods);
+	let mut held = mods(ev.mods, keyboard);
 	if let Some(bit) = modifier(code) {
 		held = held | bit;
 	}
@@ -387,12 +418,13 @@ pub fn key_down(app: &mut Tern, id: u64, ev: &mut Event) {
 /// A key up in block `id`'s input: the host releases it when it went
 /// there.
 pub fn key_up(app: &mut Tern, id: u64, ev: &mut Event) {
+	let keyboard = app.session.settings.keyboard();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.screen_mut(id) else {
 		return;
 	};
 	composing(ui, view);
-	let Some(code) = Code::from_key(ev.physical.code) else {
+	let Some(code) = code(ev.physical.code, keyboard) else {
 		return;
 	};
 	if modifier(code).is_none()
@@ -404,7 +436,7 @@ pub fn key_up(app: &mut Tern, id: u64, ev: &mut Event) {
 		return;
 	};
 	view.held.keys.remove(at);
-	let mut held = mods(ev.mods);
+	let mut held = mods(ev.mods, keyboard);
 	if let Some(bit) = modifier(code) {
 		held = Mods(held.0 & !bit.0);
 	}
@@ -451,10 +483,11 @@ fn again(app: &Tern, id: u64, press: &KeyPress, at: f64) -> bool {
 fn pass(app: &mut Tern, id: u64, ev: &mut Event) {
 	tracing::debug!(id, "screen release chord passed to the host");
 	app.session.set_screen_control(id, true);
+	let keyboard = app.session.settings.keyboard();
 	if let Some(view) = app.stage.screen_mut(id) {
 		view.released = None;
-		if let Some(code) = Code::from_key(ev.physical.code) {
-			tap(view, code, mods(ev.mods));
+		if let Some(code) = code(ev.physical.code, keyboard) {
+			tap(view, code, mods(ev.mods, keyboard));
 		}
 	}
 	app.render();
@@ -497,4 +530,71 @@ pub fn release(view: &mut ScreenView) {
 pub fn forget(ui: &mut Ui<Tern>, view: &mut ScreenView) {
 	view.held = Held::default();
 	follow(ui, view, None);
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_ui::{Code as Key, Held as Keys, Keymap};
+
+	use super::*;
+
+	/// What block input sends for the physical key `key` pressed with the
+	/// physical modifier keys `keys` held, as `keyboard`'s platform reports
+	/// them (a Mac by Apple's convention, swapped system-wide or not).
+	fn sent(keyboard: Keyboard, key: Key, keys: Keys) -> (Code, Mods) {
+		let native = if matches!(keyboard, Keyboard::Apple | Keyboard::Swapped) {
+			Keymap::Apple
+		} else {
+			Keymap::Pc
+		};
+		let code = code(key, keyboard).expect("the key has a position");
+		let mut held = mods(keys.modifiers(native), keyboard);
+		if let Some(bit) = modifier(code) {
+			held = held | bit;
+		}
+		(code, held)
+	}
+
+	const CTRL: Keys = Keys { shift: false, ctrl: true, alt: false, meta: false };
+	const META: Keys = Keys { shift: false, ctrl: false, alt: false, meta: true };
+
+	#[test]
+	fn pc_ctrl_reaches_the_host_as_ctrl() {
+		for keyboard in [Keyboard::Windows, Keyboard::Linux] {
+			let ctrl = sent(keyboard, Key::ControlLeft, CTRL);
+			assert_eq!(ctrl, (Code::LEFT_CONTROL, Mods::CONTROL), "{keyboard:?}");
+			let win = sent(keyboard, Key::MetaLeft, META);
+			assert_eq!(win, (Code::LEFT_META, Mods::META), "{keyboard:?}");
+			let copy = sent(keyboard, Key::KeyC, CTRL);
+			assert_eq!(copy, (Code(HID_C), Mods::CONTROL), "{keyboard:?}");
+		}
+		// What a Windows host and a Mac host press for them: Ctrl, not the
+		// Windows key or ⌘.
+		assert_eq!(Code::LEFT_CONTROL.windows(), Some((0x1d, false)));
+		assert_eq!(Code::LEFT_CONTROL.mac(), Some(0x3b));
+		assert_eq!(Code::LEFT_CONTROL.evdev(), Some(29));
+	}
+
+	#[test]
+	fn mac_command_and_control_keep_their_keys() {
+		let cmd = sent(Keyboard::Apple, Key::MetaLeft, META);
+		assert_eq!(cmd, (Code::LEFT_META, Mods::META));
+		let ctrl = sent(Keyboard::Apple, Key::ControlRight, CTRL);
+		assert_eq!(ctrl, (Code::RIGHT_CONTROL, Mods::CONTROL));
+		let select_all = sent(Keyboard::Apple, Key::KeyA, META);
+		assert_eq!(select_all, (Code(0x04), Mods::META));
+		// ⌘ lands on the key in its place on a Windows host: the Windows key.
+		assert_eq!(Code::LEFT_META.windows(), Some((0x5b, true)));
+	}
+
+	#[test]
+	fn system_swapped_ctrl_and_command_swap_back() {
+		// The key labelled Ctrl, which the system reports as ⌘.
+		let ctrl = sent(Keyboard::Swapped, Key::MetaLeft, META);
+		assert_eq!(ctrl, (Code::LEFT_CONTROL, Mods::CONTROL));
+		let cmd = sent(Keyboard::Swapped, Key::ControlRight, CTRL);
+		assert_eq!(cmd, (Code::RIGHT_META, Mods::META));
+		let copy = sent(Keyboard::Swapped, Key::KeyC, META);
+		assert_eq!(copy, (Code(HID_C), Mods::CONTROL));
+	}
 }
