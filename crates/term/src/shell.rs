@@ -11,7 +11,7 @@
 //! xonsh through `--rc` (the integration reads the user's own run control
 //! files first), nushell through `-e` (which nu runs once it has read the
 //! user's files). wsl.exe starts the user's login shell in WSL through
-//! [`WSL_START`], which integrates a bash or a zsh as on Linux.
+//! [`WSL_START`], which integrates a bash, a zsh or a fish as on Linux.
 //! Every script puts the user's own startup files back in charge and clears the
 //! variables it was started with, so integration applies to the shell the
 //! terminal started and to no other. Once those files have run, each puts the
@@ -126,8 +126,8 @@ const WSL_VALUED: &[&str] = &["-d", "--distribution", "-u", "--user", "--cd"];
 const WSL_DIR: &str = "TERN_WSL_INTEGRATION";
 
 /// The flag a WSL shell's integration runs with besides the caller's: Tern
-/// runs on Windows, so the bash and zsh scripts report the directory as
-/// Windows names it (OSC 7 `file:///C:/x` for `/mnt/c/x`, else
+/// runs on Windows, so the bash, zsh and fish scripts report the directory
+/// as Windows names it (OSC 7 `file:///C:/x` for `/mnt/c/x`, else
 /// `file:////wsl.localhost/<distribution>/home/me`).
 const WSL_FLAG: &str = "wsl";
 
@@ -145,10 +145,11 @@ const WSL_SHARED: &[&str] = &[
 /// shell: a POSIX `sh` script that starts that shell (its `/etc/passwd`
 /// entry, else `$SHELL`) as [`inject`] would on Linux. A bash reads the
 /// integration through `ENV` and `--posix` as a login shell, a zsh through
-/// `ZDOTDIR` when it has startup files. Any other shell, and a bash or zsh
-/// whose integration is unreadable (WSL may not mount the drive), starts
-/// as wsl.exe starts it: a login shell (`-l` where the shell takes it),
-/// without the integration's variables.
+/// `ZDOTDIR` when it has startup files, a fish through `XDG_DATA_DIRS` as a
+/// login shell. Any other shell, and a bash, zsh or fish whose integration
+/// is unreadable (WSL may not mount the drive), starts as wsl.exe starts
+/// it: a login shell (`-l` where the shell takes it), without the
+/// integration's variables.
 ///
 /// It runs with no field splitting and no globbing (`IFS=`, `set -f`), so it
 /// needs no quotes: it holds no `"`, `\` or line break, which wsl.exe's
@@ -170,6 +171,9 @@ const WSL_START: &str = concat!(
 	"case $h in 1) if [ -r $d/zsh/.zshenv ]; then ",
 	"case ${ZDOTDIR+x} in x) export KITTY_ORIG_ZDOTDIR=$ZDOTDIR ;; esac; ",
 	"export ZDOTDIR=$d/zsh; exec $s --login; fi ;; esac ;; ",
+	"fish) if [ -r $d/fish/vendor_conf.d/kitty-shell-integration.fish ]; then ",
+	"export KITTY_FISH_XDG_DATA_DIR=$d XDG_DATA_DIRS=$d${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}; ",
+	"exec $s -l; fi ;; ",
 	"esac; ",
 	"unset KITTY_SHELL_INTEGRATION TERN_PROMPT_COLUMNS TERN_PROMPT_ENV TERN_PROMPT_FILE; ",
 	"case $n in sh|bash|zsh|dash|ksh|mksh|ash|yash|fish|nu|xonsh|csh|tcsh) exec $s -l ;; esac; ",
@@ -251,7 +255,7 @@ enum Shell {
 	Nu,
 	/// `cmd`, through `PROMPT`: its directory only.
 	Cmd,
-	/// `wsl.exe`, through [`WSL_START`]: the bash or zsh it starts.
+	/// `wsl.exe`, through [`WSL_START`]: the bash, zsh or fish it starts.
 	Wsl,
 }
 
@@ -1250,6 +1254,50 @@ mod tests {
 			let _ = fs::remove_dir_all(&cwd);
 			let _ = fs::remove_dir_all(&integration);
 		}
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn fish_in_wsl_reports_its_directory_as_windows_names_it() {
+		let Some(fish) = which_fish() else {
+			return;
+		};
+		let integration = scratch("wsl-fish");
+		install(&integration).expect("install");
+		let home = scratch("wsl-fish-home");
+		fs::create_dir_all(home.join(".config/fish")).expect("create config");
+		fs::write(home.join(".config/fish/config.fish"), "echo MARKER_FROM_RC\n").expect("rc");
+		let cwd = scratch("wsl-fish-cwd");
+		fs::create_dir_all(&cwd).expect("create cwd");
+		let input = concat!(
+			"for P in '/mnt/d/a b' /mnt/C /home/me /mnt/data; echo \"<\"(__ksi_wsl_url $P)\">\"; end\n",
+			"echo [(set -q TERN_WSL_INTEGRATION; or echo gone)(set -q KITTY_SHELL_INTEGRATION; or echo gone)]\n",
+			"exit\n",
+		);
+		let output = run_in_wsl(&fish, &home, &cwd, &integration, input);
+		assert!(output.contains("MARKER_FROM_RC"), "fish did not read its config:\n{output:?}");
+		let share = format!("\x1b]7;file:////wsl.localhost/Tern-Test{}\x07", url_path(&cwd));
+		assert!(output.contains(&share), "fish did not report {share:?}:\n{output:?}");
+		for want in [
+			"</D:/a%20b>",
+			"</C:/>",
+			"<//wsl.localhost/Tern-Test/home/me>",
+			"<//wsl.localhost/Tern-Test/mnt/data>",
+			"[gonegone]",
+		] {
+			assert!(output.contains(want), "fish did not print {want}:\n{output:?}");
+		}
+
+		// With its integration out of reach it starts plain, as a login shell.
+		let missing = scratch("wsl-fish-missing");
+		let output = run_in_wsl(&fish, &home, &cwd, &missing, "exit\n");
+		assert!(output.contains("MARKER_FROM_RC"), "fish did not read its config:\n{output:?}");
+		// fish 4 marks its prompts itself; only the integration names the share.
+		assert!(!output.contains("wsl.localhost"), "fish was integrated:\n{output:?}");
+
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&cwd);
+		let _ = fs::remove_dir_all(&integration);
 	}
 
 	#[cfg(unix)]

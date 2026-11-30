@@ -267,7 +267,7 @@ pub fn link(app: &mut Tern, id: u64, url: String, hyperlink: bool, x: f32, y: f3
 	let at = termlinks::held(app, id, x, y)
 		.map_or_else(|| Rect::new(x - 24.0, y - 10.0, 48.0, 20.0), |(_, at)| at);
 	let host = hosts::host_of(id);
-	let path = file::file_url(&url, host)
+	let path = file::file_url(&url, host, file::pane_dir(app, id))
 		.map(|(path, line, col)| (path.display().to_string(), path, line, col))
 		.or_else(|| {
 			crate::pathlink::linked(&url)

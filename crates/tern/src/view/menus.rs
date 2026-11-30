@@ -876,7 +876,7 @@ pub(super) fn link_items(
 	let mut items = Vec::new();
 	let host = host_of(id);
 	// The path as written (copied) and as a click resolves it (opened).
-	let path = match file::file_url(&url, host) {
+	let path = match file::file_url(&url, host, file::pane_dir(app, id)) {
 		Some((path, ..)) => Some((path.display().to_string(), path)),
 		None => crate::pathlink::linked(&url)
 			.zip(file::link_path(app, id, &url))

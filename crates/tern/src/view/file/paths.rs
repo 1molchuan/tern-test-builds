@@ -23,24 +23,30 @@ pub(super) fn linked_path(host: crate::session::hosts::HostId, dir: &Path, path:
 /// The link resolves on `host`, the host of the pane that printed it, so the
 /// URL's host part (`ls --hyperlink` writes its machine's name) is dropped,
 /// except in a Windows client's own panes, where another machine's name is
-/// a UNC server: `file://server/share/a.txt` is `\\server\share\a.txt`, and
-/// a Linux path (`file:///home/me/a.txt`, from a program in WSL) is the WSL
-/// file system's ([`crate::pathlink::wsl`]). A drive path keeps its drive
-/// on a Windows client and in any other host's pane, which may run Windows.
+/// a UNC server: `file://server/share/a.txt` is `\\server\share\a.txt`. A
+/// Linux path (`file:///home/me/a.txt`) a program in WSL wrote, in a pane
+/// or document working in `dir`, is the WSL file system's
+/// ([`crate::pathlink::wsl_at`]). A drive path keeps its drive on a
+/// Windows client and in any other host's pane, which may run Windows.
 pub fn file_url(
 	url: &str,
 	host: crate::session::hosts::HostId,
+	dir: &Path,
 ) -> Option<(PathBuf, Option<u32>, Option<u32>)> {
 	let here = crate::session::hosts::on_this_machine(host);
 	let shares = cfg!(windows) && here;
 	let (path, line, col) = file_url_text(url, cfg!(windows) || !here, |server| {
 		shares && !crate::session::hosts::names_this_machine(server)
 	})?;
-	#[cfg(windows)]
-	if shares && let Some(native) = crate::pathlink::wsl(Path::new(&path)) {
-		return Some((native, line, col));
-	}
-	Some((PathBuf::from(path), line, col))
+	let path = crate::pathlink::wsl_at(Path::new(&path), dir, here)
+		.unwrap_or_else(|| PathBuf::from(path));
+	Some((path, line, col))
+}
+
+/// Pane `id`'s directory, which its links resolve from (empty without the
+/// pane).
+pub fn pane_dir(app: &Tern, id: u64) -> &Path {
+	app.session.pane(id).map_or(Path::new(""), |p| p.dir.path.as_path())
 }
 
 /// [`file_url`]'s path as text, by Windows' rules when `windows`:
@@ -119,10 +125,22 @@ pub fn resolve(app: &Tern, file: &FileRef) -> PathBuf {
 	if file.is_note() {
 		return file.path.clone();
 	}
-	resolve_at(file.host, &file.path, || {
+	// Another host's pane is no directory of this file's.
+	let host = file.host;
+	resolve_at(host, &file.path, || {
 		app.session
 			.focused()
-			.map_or_else(crate::session::home_dir, |p| p.dir.path.clone())
+			.filter(|p| crate::session::hosts::host_of(p.id) == host)
+			.map_or_else(
+				|| {
+					if crate::session::hosts::on_this_machine(host) {
+						crate::session::home_dir()
+					} else {
+						PathBuf::from("~")
+					}
+				},
+				|p| p.dir.path.clone(),
+			)
 	})
 }
 
@@ -149,31 +167,35 @@ pub fn resolve_at(
 /// and counts as absolute when rooted (`/home/me` is not absolute to a
 /// Windows client), as a Windows drive or server path does on any machine
 /// ([`crate::pathlink::windows_absolute`]: `C:\x` is not absolute to a Mac);
-/// any other relative path is under `base`. On a Windows client a pane on
-/// this machine may run a program in WSL: its Linux path, or a relative one
-/// under its Linux directory, names the WSL file system
-/// ([`crate::pathlink::wsl_at`]).
+/// any other relative path is under `base`. A program in WSL (on a Windows
+/// client, or with `base` a WSL share on any host) writes Linux paths:
+/// rooted, or relative to its Linux directory, they name the WSL file
+/// system ([`crate::pathlink::wsl_at`]).
 pub(super) fn anchored(
 	host: crate::session::hosts::HostId,
 	path: &Path,
 	base: impl FnOnce() -> PathBuf,
 ) -> PathBuf {
-	let remote = !crate::session::hosts::on_this_machine(host);
-	let path = if remote {
-		path.to_path_buf()
-	} else {
+	let here = crate::session::hosts::on_this_machine(host);
+	let path = if here {
 		expand_home(path)
+	} else {
+		path.to_path_buf()
 	};
 	if let Some(windows) = path.to_str().and_then(crate::pathlink::windows_absolute) {
 		return PathBuf::from(windows);
 	}
-	if path.is_absolute() || remote && (path.has_root() || path.starts_with("~")) {
+	// A rooted path is a Mac's or Linux machine's own; anywhere else it may
+	// be a WSL program's.
+	if (here && !cfg!(windows) && path.is_absolute()) || (!here && path.starts_with("~")) {
 		return path;
 	}
 	let base = base();
-	#[cfg(windows)]
-	if !remote && let Some(native) = crate::pathlink::wsl_at(&path, &base) {
+	if let Some(native) = crate::pathlink::wsl_at(&path, &base, here) {
 		return native;
+	}
+	if path.is_absolute() || (!here && path.has_root()) {
+		return path;
 	}
 	base.join(path)
 }

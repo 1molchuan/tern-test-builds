@@ -27,7 +27,8 @@
 # KITTY_SHELL_INTEGRATION turns each group off with no-prompt-mark, no-cwd,
 # no-title, no-cursor and no-ssh. native-prompt=<style> has the prompt drawn
 # by the terminal in a preset style, which needs the prompt marks: see
-# ../native-prompt.fish.
+# ../native-prompt.fish. `wsl` says Tern on Windows started the shell in WSL:
+# the directory goes as Windows names it (__ksi_wsl_url).
 #
 # TERN_PATH_PREPEND names directories (a PATH-style list) the terminal wants
 # first on PATH: they go first at the first prompt, once the user's
@@ -82,9 +83,26 @@ function __ksi_title --description "Sets the window title"
 	__ksi_printf '\e]2;%s\a' (string replace -ra '[\x00-\x1F\x7F]' '' -- "$argv[1]")
 end
 
+# A directory in WSL as Windows names it, in a file URL with no host, percent-
+# encoded: a drive's mount as the drive (/mnt/c/x is /C:/x), anything else in
+# the distribution's share (//wsl.localhost/<distribution>/home/me).
+function __ksi_wsl_url --description "A directory in WSL as Windows names it"
+	if string match -qr -- '^/mnt/[a-zA-Z](/|$)' "$argv[1]"
+		set --local rest (string sub -s 7 -- "$argv[1]")
+		test -n "$rest"; or set rest /
+		printf '/%s:%s' (string upper -- (string sub -s 6 -l 1 -- "$argv[1]")) (__ksi_url "$rest")
+	else
+		printf '//wsl.localhost/%s' (__ksi_url "$__ksi_wsl$argv[1]")
+	end
+end
+
 function __ksi_report_cwd --description "Reports the working directory"
 	test "$__ksi_cwd_on" = 1; or return 0
-	__ksi_printf '\e]7;file://%s%s\a' $hostname (__ksi_url "$PWD")
+	if test -n "$__ksi_wsl"
+		__ksi_printf '\e]7;file://%s\a' (__ksi_wsl_url "$PWD")
+	else
+		__ksi_printf '\e]7;file://%s%s\a' $hostname (__ksi_url "$PWD")
+	end
 end
 
 # fish sets PWD the moment a `cd` succeeds, so `cd dir; and program` reports
@@ -263,6 +281,8 @@ function __ksi_setup --on-event fish_prompt --description "Turns the integration
 				set --global __ksi_cursor_on 0
 			case no-ssh
 				set ssh 0
+			case wsl
+				set --global __ksi_wsl "$WSL_DISTRO_NAME"
 		end
 	end
 	set --erase KITTY_SHELL_INTEGRATION

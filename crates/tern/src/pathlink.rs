@@ -5,7 +5,8 @@
 //! thread). The grammar that finds paths in text is
 //! [`stencil_termview::pathlink`]. On a Windows client a pane on this
 //! machine may run WSL, whose programs write Linux paths: those name the
-//! WSL file system ([`resolve_in`], [`wsl`]).
+//! WSL file system, in the distribution the pane runs ([`resolve_in`],
+//! [`wsl_at`], [`host_path`]).
 //!
 //! Existence on this machine is one worker thread's job; a path on another
 //! machine (a remote host's pane) is asked of that host's file hub through
@@ -210,11 +211,16 @@ pub fn below<'a>(path: &'a Path, dir: &Path) -> Option<&'a Path> {
 	Some(Path::new(rest.trim_start_matches(sep)))
 }
 
-/// The WSL distribution whose share is `root` (a [`windows_root`] root),
-/// by either name Windows gives it: `\\wsl.localhost\Ubuntu`, and
-/// `\\wsl$\Ubuntu` as Windows 10 names it.
-fn wsl_distro(root: &str) -> Option<&str> {
-	let (server, distro) = root.strip_prefix(r"\\")?.split_once(['/', '\\'])?;
+/// The WSL distribution whose share holds `path` (a [`windows_root`] root,
+/// or anything below it), by either name Windows gives it:
+/// `\\wsl.localhost\Ubuntu`, and `\\wsl$\Ubuntu` as Windows 10 names it.
+/// Either separator: a Mac reads a remote WSL shell's directory as
+/// `//wsl.localhost/Ubuntu/home/me`.
+fn wsl_distro(path: &str) -> Option<&str> {
+	let sep = ['/', '\\'];
+	let rest = path.strip_prefix(r"\\").or_else(|| path.strip_prefix("//"))?;
+	let (server, rest) = rest.split_once(sep)?;
+	let distro = rest.split(sep).next().unwrap_or_default();
 	let wsl = server.eq_ignore_ascii_case("wsl.localhost") || server.eq_ignore_ascii_case("wsl$");
 	(wsl && !distro.is_empty()).then_some(distro)
 }
@@ -233,12 +239,14 @@ pub fn join(dir: &Path, path: &Path) -> PathBuf {
 
 /// Where this machine reaches `path`, which a window sent its daemon or hub,
 /// when it names that file otherwise: on Windows, a Linux path a program in
-/// WSL wrote ([`wsl`]). A window keeps the paths a remote host's panes write
-/// as they write them, so a Mac showing a Windows host's WSL pane asks for
-/// `/home/me/x.rs`. `None` for any other path, and on any other machine.
+/// WSL wrote, in the default distribution ([`linux_native`]). A window
+/// resolves what a WSL pane writes in the distribution its directory names
+/// ([`wsl_at`]); a path it sent as written, with no directory to tell
+/// (`/home/me/x.rs`, a Files tree on a pane that reported a Linux directory),
+/// is the default one's. `None` for any other path, and on any other machine.
 #[cfg(windows)]
 pub fn host_path(path: &Path) -> Option<PathBuf> {
-	wsl(path)
+	linux_native(path.to_str()?, default_distro()).map(PathBuf::from)
 }
 
 /// Where this machine reaches `path`, which a window sent its daemon or hub,
@@ -249,48 +257,33 @@ pub const fn host_path(_path: &Path) -> Option<PathBuf> {
 	None
 }
 
-/// [`resolve`] for a pane on `host`.
-///
-/// On Windows, in a pane on this machine, a path rooted with no drive
-/// (`/home/me/x.rs`, as a program in WSL writes it), or one relative to
-/// such a directory (a WSL shell's OSC 7), names a file WSL keeps ([`wsl`]).
+/// [`resolve`] for a pane on `host` working in `cwd`: a path a program in
+/// WSL wrote names the file Windows reaches it by ([`wsl_at`]).
 pub fn resolve_in(into: &mut PathBuf, host: HostId, path: &str, cwd: &Path, home: &Path) {
-	#[cfg(windows)]
-	if hosts::on_this_machine(host) {
-		if let Some(native) = wsl(Path::new(path)) {
-			resolve(into, &native.to_string_lossy(), cwd, home);
-			return;
-		}
-		if let Some(cwd) = wsl(cwd) {
-			resolve(into, path, &cwd, home);
-			return;
-		}
+	match wsl_at(Path::new(path), cwd, hosts::on_this_machine(host)) {
+		// Folded as any Windows path.
+		Some(native) => resolve(into, &native.to_string_lossy(), cwd, home),
+		None => resolve(into, path, cwd, home),
 	}
-	#[cfg(not(windows))]
-	let _ = host;
-	resolve(into, path, cwd, home);
-}
-
-/// Where Windows reaches `path`, a Linux path a program in WSL wrote (rooted,
-/// with no drive): `/mnt/c/x` (WSL's mount of drive C:) and `/c/x` (Git
-/// Bash's) are `C:\x`, anything else is in the default WSL distribution
-/// (`\\wsl.localhost\Ubuntu\home\me\x`). `None` for a path with a drive
-/// (`/C:/x` too, a `file:` URL's form) or a server, or a Linux path with no WSL
-/// distribution to hold it.
-#[cfg(windows)]
-pub fn wsl(path: &Path) -> Option<PathBuf> {
-	linux_native(path.to_str()?, default_distro()).map(PathBuf::from)
 }
 
 /// Where Windows reaches the file a program in WSL names as `path` from
-/// directory `cwd`, both as that program writes them.
+/// directory `dir`, a pane's or a document's: `None` when it is not a
+/// WSL program's.
 ///
-/// That is a Linux path ([`wsl`]), or a relative path under a Linux
-/// directory (a WSL shell's OSC 7); `None` for anything else, such as a
-/// Windows path or a relative path under a Windows directory.
-#[cfg(windows)]
-pub fn wsl_at(path: &Path, cwd: &Path) -> Option<PathBuf> {
-	wsl_in(path.to_str()?, cwd.to_str()?, default_distro()).map(PathBuf::from)
+/// A pane works in WSL when its directory is a distribution's share, as a
+/// WSL shell reports it (`\\wsl.localhost\Debian\home\me`): its Linux paths
+/// are in that distribution, on this machine or a remote Windows host. On a
+/// Windows client any pane here may run a program in WSL, in the default
+/// distribution unless its directory names another. `/mnt/c/x` (WSL's
+/// mount of drive C:) and `/c/x` (Git Bash's) are `C:\x`, any other rooted
+/// path (`/home/me/x`) is in the distribution's share, and a relative one
+/// under a Linux `dir` is under that directory's share. A path Windows
+/// names (`C:\x`, `/C:/x`, `\\server\share\x`), `~`, and a relative path
+/// under a Windows directory are `None`: [`resolve`] reads them.
+pub fn wsl_at(path: &Path, dir: &Path, here: bool) -> Option<PathBuf> {
+	let windows_here = here && cfg!(windows);
+	wsl_in(path.to_str()?, dir.to_str()?, windows_here, default_distro()).map(PathBuf::from)
 }
 
 /// The default WSL distribution's name, read once.
@@ -301,10 +294,21 @@ fn default_distro() -> Option<&'static str> {
 	DISTRO.as_deref()
 }
 
-/// [`wsl_at`]'s Windows path for `path` under `cwd`, with `distro` the
-/// default WSL distribution: `.` and `..` fold, never above the root.
-#[cfg(any(windows, test))]
-fn wsl_in(path: &str, cwd: &str, distro: Option<&str>) -> Option<String> {
+/// The default WSL distribution's name: none off Windows.
+#[cfg(not(windows))]
+const fn default_distro() -> Option<&'static str> {
+	None
+}
+
+/// [`wsl_at`]'s Windows path for `path` from `dir`: in the distribution
+/// whose share `dir` is, else, when `windows_here` (a pane on a Windows
+/// client), in `default`. `.` and `..` fold, never above the root.
+fn wsl_in(path: &str, dir: &str, windows_here: bool, default: Option<&str>) -> Option<String> {
+	let distro = match wsl_distro(dir) {
+		Some(distro) => Some(distro),
+		None if windows_here => default,
+		None => return None,
+	};
 	if let Some(native) = linux_native(path, distro) {
 		return Some(native);
 	}
@@ -313,11 +317,15 @@ fn wsl_in(path: &str, cwd: &str, distro: Option<&str>) -> Option<String> {
 	if !relative {
 		return None;
 	}
-	resolve_windows(path, Path::new(&linux_native(cwd, distro)?))
+	resolve_windows(path, Path::new(&linux_native(dir, distro)?))
 }
 
-/// [`wsl`]'s Windows path for `path` (`/` or `\` separated), with `distro`
-/// the default WSL distribution.
+/// Where Windows reaches `path`, a Linux path (`/` or `\` separated) a
+/// program in WSL wrote in distribution `distro`: `/mnt/c/x` and `/c/x` are
+/// `C:\x`, anything else is in the distribution's share
+/// (`\\wsl.localhost\Ubuntu\home\me\x`). `None` for a path with a drive
+/// (`/C:/x` too, a `file:` URL's form) or a server, or a Linux path with no
+/// distribution to hold it.
 fn linux_native(path: &str, distro: Option<&str>) -> Option<String> {
 	if stencil_editor::file::drive_path(path).len() < path.len() {
 		return None;
@@ -742,7 +750,7 @@ mod tests {
 
 	#[test]
 	fn a_wsl_programs_files_resolve_from_its_linux_directory() {
-		let at = |path: &str, cwd: &str| wsl_in(path, cwd, Some("Ubuntu"));
+		let at = |path: &str, cwd: &str| wsl_in(path, cwd, true, Some("Ubuntu"));
 		// omp in WSL names an image it wrote by its Linux path.
 		assert_eq!(
 			at("/home/me/.omp/img/a.png", r"C:\Users\me").as_deref(),
@@ -768,8 +776,62 @@ mod tests {
 		assert_eq!(at("~/a.png", "/home/me"), None);
 		assert_eq!(at("", "/home/me"), None);
 		// Without WSL only the drives are reached.
-		assert_eq!(wsl_in("a.png", "/home/me", None), None);
-		assert_eq!(wsl_in("a.png", "/mnt/c/w", None).as_deref(), Some(r"C:\w\a.png"));
+		assert_eq!(wsl_in("a.png", "/home/me", true, None), None);
+		assert_eq!(wsl_in("a.png", "/mnt/c/w", true, None).as_deref(), Some(r"C:\w\a.png"));
+	}
+
+	#[test]
+	fn a_wsl_panes_paths_are_in_the_distribution_its_directory_names() {
+		// A WSL shell reports its directory in its distribution's share; what
+		// the pane's programs write is in that one, not the default.
+		let debian = r"\\wsl.localhost\Debian\home\me\proj";
+		let here = |path: &str, dir: &str| wsl_in(path, dir, true, Some("Ubuntu"));
+		assert_eq!(
+			here("/home/me/proj/hello-world.md", debian).as_deref(),
+			Some(r"\\wsl.localhost\Debian\home\me\proj\hello-world.md")
+		);
+		assert_eq!(here("/mnt/c/Users/me/a.md", debian).as_deref(), Some(r"C:\Users\me\a.md"));
+		assert_eq!(
+			here("/tmp/a", r"\\WSL$\Arch Linux").as_deref(),
+			Some(r"\\wsl.localhost\Arch Linux\tmp\a")
+		);
+		// A Mac reads a remote WSL shell's directory with `/`, and a pane on a
+		// remote host is WSL's only when its directory is a share.
+		let remote = |path: &str, dir: &str| wsl_in(path, dir, false, None);
+		assert_eq!(
+			remote("/home/me/x.rs", "//wsl.localhost/Debian/home/me").as_deref(),
+			Some(r"\\wsl.localhost\Debian\home\me\x.rs")
+		);
+		assert_eq!(remote("/home/me/x.rs", "/home/me"), None);
+		assert_eq!(remote("/mnt/c/x", "/home/me"), None);
+		assert_eq!(remote("/home/me/x.rs", r"\\server\share\me"), None);
+		assert_eq!(remote("/home/me/x.rs", r"C:\Users\me"), None);
+		// Paths Windows names, `~` and relative paths under the share stay
+		// for `resolve`.
+		for path in [r"C:\x", "/C:/x", r"\\wsl.localhost\Ubuntu\x", "~/x", "src/a.rs"] {
+			assert_eq!(here(path, debian), None, "{path}");
+			assert_eq!(remote(path, debian), None, "{path}");
+		}
+		// A share that is not WSL's is no distribution's.
+		assert_eq!(wsl_distro(r"\\wsl.localhost\Debian\home"), Some("Debian"));
+		assert_eq!(wsl_distro(r"\\wsl.localhost"), None);
+		assert_eq!(wsl_distro(r"\\wsl.localhost\"), None);
+		assert_eq!(wsl_distro(r"\\nas\Debian"), None);
+		assert_eq!(wsl_distro("/wsl.localhost/Debian"), None);
+	}
+
+	#[test]
+	fn a_remote_wsl_panes_links_resolve_in_its_distribution() {
+		// A Mac showing a Windows host's WSL pane: omp's absolute path is the
+		// pane's distribution's.
+		let (dir, home) = (Path::new("//wsl.localhost/Debian/home/me"), Path::new("~"));
+		let mut out = PathBuf::new();
+		let remote = 7;
+		resolve_in(&mut out, remote, "/home/me/a/../hello-world.md", dir, home);
+		assert_eq!(out, Path::new(r"\\wsl.localhost\Debian\home\me\hello-world.md"));
+		// A Linux host's pane keeps its paths.
+		resolve_in(&mut out, remote, "/home/me/x.md", Path::new("/home/me"), home);
+		assert_eq!(out, Path::new("/home/me/x.md"));
 	}
 
 	#[test]

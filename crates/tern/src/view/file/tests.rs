@@ -298,9 +298,9 @@ fn remote_windows_paths_are_absolute_on_any_client() {
 	assert_eq!(linked_path(host, dir, "/C:/Users/me/a.png"), Path::new("C:/Users/me/a.png"));
 	let unc = r"\\server\share\a.md";
 	assert_eq!(linked_path(host, Path::new("/home/me"), unc), Path::new(unc));
-	let link = file_url("file:///C:/Users/me/a.rs#L3", host);
+	let link = file_url("file:///C:/Users/me/a.rs#L3", host, dir);
 	assert_eq!(link, Some((PathBuf::from("C:/Users/me/a.rs"), Some(3), None)));
-	let eza = file_url(r"file://C:\Users\me\a.rs", host).map(|(path, ..)| path);
+	let eza = file_url(r"file://C:\Users\me\a.rs", host, dir).map(|(path, ..)| path);
 	assert_eq!(eza, Some(PathBuf::from(r"C:\Users\me\a.rs")));
 }
 

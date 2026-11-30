@@ -119,6 +119,11 @@ versions (`src/changelog.rs`).
 - All agents (in ⋯, on the agent's title and on a held composer) opens omp's agent hub again with the latest omp (with an older omp it lists every agent of the session), and Kill agent works again
 - On Android, Open in Default App opens a file in the app Android picks instead of saying "not supported on this platform"
 
+#### Windows
+
+- fish in WSL reports its folder, so the Files pane and file links work in fish panes as they do in bash and zsh
+- File links in a WSL pane open in that pane's distribution instead of the default one, also from a Mac connected to the Windows computer
+
 ## 0.9.39
 
 ### Changed

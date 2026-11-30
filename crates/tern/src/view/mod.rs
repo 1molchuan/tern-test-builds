@@ -1895,7 +1895,7 @@ pub(crate) fn follow_link(
 		return;
 	}
 	let host = crate::session::hosts::host_of(id);
-	let (target, written) = match file::file_url(url, host) {
+	let (target, written) = match file::file_url(url, host, file::pane_dir(app, id)) {
 		Some(target) => (Some(target), false),
 		None => (file::link_path(app, id, url), true),
 	};

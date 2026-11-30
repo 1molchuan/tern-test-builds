@@ -53,7 +53,8 @@ pub fn open(app: &mut Tern, target: &str, how: Option<&str>) -> Result<(), Strin
 			)
 		})?;
 		let host = focus.map_or(hosts::LOCAL, hosts::host_of);
-		let path = crate::view::file::file_url(target, host).or_else(|| match focus {
+		let dir = focus.map_or(Path::new(""), |id| crate::view::file::pane_dir(app, id));
+		let path = crate::view::file::file_url(target, host, dir).or_else(|| match focus {
 			Some(id) => crate::view::file::link_path(app, id, target),
 			None => Path::new(target)
 				.is_absolute()

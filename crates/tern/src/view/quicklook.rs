@@ -409,12 +409,10 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 			Target::File(file, *line, *col)
 		},
 		OpenTarget::Url(url) => {
-			let host = app
-				.session
-				.pane(owner)
-				.and_then(|p| p.file())
-				.map_or(crate::session::hosts::LOCAL, |b| b.file.host);
-			match file::file_url(url, host) {
+			let doc = app.session.pane(owner).and_then(|p| p.file()).map(|b| &b.file);
+			let host = doc.map_or(crate::session::hosts::LOCAL, |f| f.host);
+			let dir = doc.map(FileRef::dir).unwrap_or_default();
+			match file::file_url(url, host, &dir) {
 				Some((path, line, col)) => Target::File(FileRef { host, path }, line, col),
 				None => Target::Url(url.clone()),
 			}
