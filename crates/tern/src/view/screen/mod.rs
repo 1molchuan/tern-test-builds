@@ -248,6 +248,8 @@ pub struct ScreenView {
 	id:       u64,
 	/// `.tn-screen`.
 	root:     NodeId,
+	/// The pane body it mounts in and goes back to after full screen.
+	body:     NodeId,
 	/// The display picker.
 	pick:     NodeId,
 	/// Its label.
@@ -330,6 +332,18 @@ pub struct ScreenView {
 }
 
 impl ScreenView {
+	/// Shows the block over the whole window (`full`) or back in its pane.
+	/// A pane clips what it holds, so while full screen the block lives
+	/// beside `panel` (`#panel`), under the document's root.
+	fn cover(&mut self, ui: &mut Ui<Tern>, panel: NodeId, full: bool) {
+		if self.full == full {
+			return;
+		}
+		self.full = full;
+		let to = if full { ui.parent(panel).unwrap_or(panel) } else { self.body };
+		ui.append(to, self.root);
+	}
+
 	/// Whether keyboard focus is inside the block.
 	pub fn holds_focus(&self, ui: &Ui<Tern>) -> bool {
 		ui.focused()
@@ -343,6 +357,10 @@ impl ScreenView {
 
 	/// Frees the images it uploaded (the block closed).
 	pub fn release(&self, ui: &mut Ui<Tern>) {
+		// Full screen, it lives outside the pane that goes.
+		if self.full {
+			ui.remove(self.root);
+		}
 		if let Some((key, _)) = self.image {
 			ui.remove_image(key);
 		}
@@ -455,6 +473,7 @@ pub fn mount(ui: &mut Ui<Tern>, body: NodeId, id: u64, block: &ScreenBlock) -> S
 	ScreenView {
 		id,
 		root: r.root,
+		body,
 		pick: r.pick,
 		picked: r.picked,
 		zoomed: r.zoomed,
@@ -633,13 +652,14 @@ pub(crate) fn reattach(app: &mut Tern, host: hosts::HostId, client: &Client) {
 fn connect(app: &mut Tern, id: u64, shown: bool, block: &ScreenBlock, reach: &Reach) {
 	let host = hosts::host_of(id);
 	let here = hosts_here(app, host);
+	let panel = app.regions.panel;
 	let Tern { ui, session, stage, .. } = app;
 	let Some(view) = stage.screen_mut(id) else {
 		return;
 	};
 	if !shown {
 		view.grab = None;
-		view.full = false;
+		view.cover(ui, panel, false);
 		if view.link.take().is_some() {
 			tracing::debug!(id, "screen session closed: hidden");
 			input::forget(ui, view);
@@ -1541,9 +1561,10 @@ fn toggle_grab(app: &mut Tern, id: u64) {
 /// Shows block `id` over the whole window, the window full screen, or
 /// back in its place.
 pub fn set_full(app: &mut Tern, id: u64, on: bool) {
+	let panel = app.regions.panel;
 	if let Some(view) = app.stage.screen_mut(id) {
 		tracing::debug!(id, on, "screen block full screen");
-		view.full = on;
+		view.cover(&mut app.ui, panel, on);
 		app.ui.focus(view.input);
 	}
 	app.render();
