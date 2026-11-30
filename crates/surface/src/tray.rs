@@ -151,9 +151,12 @@
 //! (`.sf-tray-dotted`), at its start (before its todo in the DOM; CSS
 //! `order` keeps them first, so they never move as the row's own words come
 //! and go), `span.sf-deco.sf-tray-dots > [i.sf-tray-pip[data-status]
-//! [data-waiting]…, button.sf-tray-more]`: a dot per card ([`sync_dots`],
-//! in the cards' order as the scrubber's segments, the settled ones quiet),
-//! at most [`MAX_DOTS`] then a `+N` pill (its title how many more);
+//! [data-waiting][.stack]…, button.sf-tray-more]`: a dot per card
+//! ([`sync_dots`], in the cards' order as the scrubber's segments, the
+//! settled ones quiet), cards in a row that settled alike (done, stopped)
+//! sharing one with their count after its glyph (`.stack >
+//! span.sf-tray-pip-n`, [`dot_slots`]), at most [`MAX_DOTS`] dots then a
+//! `+N` pill (its title how many more);
 //! the tray mounts them again when the status row they sat in went
 //! ([`live_dots`]); resting on a dot
 //! seats its card in `div.sf-tray-float` over it (`.float-open`, the dot
@@ -209,6 +212,8 @@
 //! Backspace and chords go on to the program as from its composer, focus
 //! going back there ([`crate::View::tray_focused`]). Nothing in the tray
 //! opens omp's agents hub.
+
+use std::fmt::NumBuffer;
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
@@ -297,7 +302,7 @@ pub const ROW_H: f32 = 66.0;
 pub const ESC_ECHO_MS: f64 = 350.0;
 /// How long (ms) the dots tier's card stays after the pointer left.
 const FLOAT_GRACE_MS: f64 = 280.0;
-/// The most dots the dots tier draws before its `…`.
+/// The most dots the dots tier draws before its `+N`.
 pub const MAX_DOTS: usize = 8;
 
 /// How much a full-tier card's first line gives up so the name shows whole
@@ -470,9 +475,11 @@ pub struct Tray {
 	gliding:     bool,
 	/// The tier the pane has room for ([`fit`]).
 	tier:        Tier,
-	/// The dots tier's dots: dot `i` is card `i`'s.
+	/// The dots tier's dots, in order.
+	pips:        Vec<NodeId>,
+	/// The dot of card `i`, for the cards that have one ([`dot_slots`]).
 	dotted:      Vec<NodeId>,
-	/// Cards past [`MAX_DOTS`] that the `…` stands for.
+	/// Cards left without a dot ([`MAX_DOTS`]), which the `+N` stands for.
 	hidden:      usize,
 	/// The dots tier's card shows; when it goes once the pointer left (ms).
 	float_open:  bool,
@@ -1594,6 +1601,7 @@ fn live_dots<A: HasUi>(cx: &mut Cx<'_, A>, id: &str) -> Option<NodeId> {
 	d.dots = dots;
 	d.more = more;
 	// Its dots went with the old ones, and the card floating over one.
+	t.pips.clear();
 	t.dotted.clear();
 	t.float_open = false;
 	t.float_close = None;
@@ -2361,44 +2369,106 @@ fn sync_dots<A: 'static>(ui: &mut Ui<A>, t: &mut Tray) {
 		return;
 	};
 	let shown = t.tier == Tier::Dots && !t.phone && !ui.has_class(root, "sf-hidden");
-	let total = if shown { t.cards.len() } else { 0 };
-	let wanted = MAX_DOTS.min(total);
-	while t.dotted.len() > wanted {
-		if let Some(el) = t.dotted.pop() {
+	let cards: &[Card] = if shown { &t.cards } else { &[] };
+	let slots = dot_slots(cards.iter().map(|c| c.status));
+	let wanted = slots.last().map_or(0, |&k| k + 1);
+	while t.pips.len() > wanted {
+		if let Some(el) = t.pips.pop() {
 			ui.remove(el);
 		}
 	}
-	while t.dotted.len() < wanted {
+	while t.pips.len() < wanted {
 		let el = ui.create(Tag::I);
 		ui.add_class(el, "sf-tray-pip");
 		fleet::glyph(ui, el, Status::Running);
 		#[expect(clippy::cast_precision_loss, reason = "a dot index")]
-		ui.style(el).var("--i", t.dotted.len() as f32);
+		ui.style(el).var("--i", t.pips.len() as f32);
 		ui.insert_before(dots, el, Some(more));
-		t.dotted.push(el);
+		t.pips.push(el);
 	}
-	for (&el, c) in t.dotted.iter().zip(&t.cards) {
+	let mut first = 0;
+	for (run, &el) in slots.chunk_by(|a, b| a == b).zip(&t.pips) {
+		let c = &cards[first];
+		first += run.len();
 		mark_status(ui, el, c);
 		if let Some(&g) = ui.children(el).first() {
 			fleet::shape(ui, g, c.status);
 		}
 		ui.set_attr(el, "role", "button");
-		let state = if c.waiting {
-			"waiting"
+		let label = if run.len() > 1 {
+			format!("{} {}", run.len(), c.status.word())
 		} else {
-			c.status.name()
+			let state = if c.waiting {
+				"waiting"
+			} else {
+				c.status.name()
+			};
+			tr!("tray.card_status", name = &c.name, status = state)
 		};
-		ui.set_attr(el, "aria-label", tr!("tray.card_status", name = &c.name, status = state));
+		ui.set_attr(el, "aria-label", label);
 		// Its hover opens the floating card, which names it: an empty
 		// `title` keeps the label from doubling as a second tooltip.
 		ui.set_attr(el, "title", "");
+		stack(ui, el, run.len());
 	}
-	t.hidden = total - wanted;
+	t.dotted = slots.iter().map(|&k| t.pips[k]).collect();
+	t.hidden = cards.len() - slots.len();
 	ui.toggle_class(more, "sf-hidden", t.hidden == 0);
 	ui.set_text(more, &format!("+{}", t.hidden));
 	ui.set_attr(more, "title", tr!("tray.more_cards", count = t.hidden));
 	ui.set_attr(more, "aria-label", tr!("tray.show_more_cards", count = t.hidden));
-	ui.toggle_class(dots, "sf-hidden", total == 0);
+	ui.toggle_class(dots, "sf-hidden", cards.is_empty());
+}
+
+/// The dot each card has in the dots tier ([`sync_dots`]) for the cards in
+/// `states`' order, up to the first one left without (`slots[i]` is card
+/// `i`'s): a dot of its own for each, except that cards in a row that
+/// settled alike (done, stopped) share one, at most [`MAX_DOTS`] dots. Seven
+/// finished agents are one ✓ with their count, not seven ticks.
+fn dot_slots(states: impl IntoIterator<Item = Status>) -> Vec<usize> {
+	let mut slots = Vec::new();
+	let mut run = None;
+	for s in states {
+		let settled = matches!(s, Status::Done | Status::Stopped);
+		if let Some(&last) = slots.last()
+			&& settled
+			&& run == Some(s)
+		{
+			slots.push(last);
+			continue;
+		}
+		let next = slots.last().map_or(0, |&k| k + 1);
+		if next == MAX_DOTS {
+			break;
+		}
+		slots.push(next);
+		run = settled.then_some(s);
+	}
+	slots
+}
+
+/// Writes how many cards dot `el` stands for after its glyph
+/// (`.stack > span.sf-tray-pip-n`) when it is more than one.
+fn stack<A: 'static>(ui: &mut Ui<A>, el: NodeId, n: usize) {
+	ui.toggle_class(el, "stack", n > 1);
+	let count = ui.children(el).get(1).copied();
+	if n <= 1 {
+		if let Some(count) = count {
+			ui.remove(count);
+		}
+		return;
+	}
+	let count = count.unwrap_or_else(|| {
+		let s = ui.create(Tag::Span);
+		ui.add_class(s, "sf-tray-pip-n");
+		ui.append(el, s);
+		s
+	});
+	let mut buf = NumBuffer::new();
+	let text = n.format_into(&mut buf);
+	if ui.text_content(count) != text {
+		ui.set_text(count, text);
+	}
 }
 
 /// Follows the row's scroll: the fades and chevrons on the sides that have

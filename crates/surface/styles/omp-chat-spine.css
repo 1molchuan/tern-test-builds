@@ -963,6 +963,8 @@
 .sf-chat-spine .sf-col[data-role='omp.tray'] {
 	margin-left: var(--sp-side);
 	margin-right: var(--sp-side);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
 }
 .sf-chat-spine .sf-col[data-role='omp.tray']:not(.closed, .tier-dots, .phone) {
 	margin-bottom: 0;

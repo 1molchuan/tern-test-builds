@@ -1124,6 +1124,8 @@
 	margin: 0 0 6px calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut));
 	padding-bottom: 0;
 	border-radius: 4px;
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
 	box-shadow: inset 0 0 0 1px var(--sf-tray-ring);
 }
 /* an extension's widget over the composer (autoresearch's status line or card) keeps the

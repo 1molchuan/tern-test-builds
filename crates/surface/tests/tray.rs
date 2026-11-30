@@ -454,9 +454,23 @@ fn a_short_pane_shows_a_dot_per_card_in_card_order() {
 	p.sync();
 	assert_eq!(
 		dots(&p),
-		["done", "done", "done", "done", "stopped", "stopped", "done"],
-		"with nothing to watch, still a dot per card, in card order"
+		["done", "stopped", "done"],
+		"cards in a row that settled alike share a dot, still in card order"
 	);
+	let ui = &p.app.ui;
+	let counts: Vec<String> = ui
+		.query_all(".sf-tray-pip")
+		.expect("selector")
+		.into_iter()
+		.map(|el| ui.text_content(el))
+		.collect();
+	assert_eq!(counts, ["4", "2", ""], "a shared dot counts its cards");
+	// Resting on a shared dot floats the first of its cards.
+	let dot = ui.query_all(".sf-tray-pip").expect("selector")[1];
+	let r = p.app.ui.rect(dot);
+	p.move_to(r.center());
+	p.sync();
+	assert_eq!(selected(&p).as_deref(), Some("d"));
 }
 
 #[test]
