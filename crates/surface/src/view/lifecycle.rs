@@ -312,6 +312,7 @@ impl View {
 		// another program's view looks as its kinds draw, whatever the user's
 		// chat style.
 		let chat_skin = !is_output(surface) && surface.chat_styled();
+		st.look.skin = chat_skin.then_some(env.chat);
 		let folded = composer_folds(env, st, surface.doc());
 		st.composer.fresh = chat_skin
 			&& env.chat.docking() == Docking::Floating

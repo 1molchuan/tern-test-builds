@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 - A thought reads as steps on a line: the newest whole, older ones folded to one line (click one to open it), "Still writing the parser…" shortened to "Writing the parser…", and a line the model repeats in a row shown once with a spinner and how many times it said it
 - A background command that finishes leaves a receipt like a finished agent's, with what it was for, how long it ran and its exit code, instead of a plain line; a receipt's Show opens the agent's chat or the command's card (needs the latest omp)
 - In a pane you switched away from, omp's tray folds into dots in the status row along with the composer, and its cards come back when you return
+- In the Console chat style, attachments look as omp draws them in a terminal: a rounded frame in the chip's own color, its number in the top edge and its size or line count in the bottom one; they sit above the context line, which stays on the prompt box, and the faint outline around the composer is gone
 
 #### Carly
 
@@ -45,6 +46,8 @@ versions (`src/changelog.rs`).
 - The Work Tape no longer stutters while a large fleet of agents works: its timeline stays smooth and its running spans keep breathing
 - In omp's questions, the highlight over an answered or waiting question spans the whole row instead of stopping at its text
 - Nerd Font icons in SVG figures and Mermaid diagrams draw as icons instead of boxes
+- The draft editor's expand button sits at the composer's top right, beside the attachments (in Console, inside the prompt box), instead of halfway down next to the text
+- A pasted text's attachment previews its first lines instead of the start of the first one
 - omp no longer pops a "Waiting for input" or "Complete" toast on top of the banner saying the same
 - Esc Esc opens the rewind page whole, where it opens, instead of going blank for a moment and then sliding into place; its work runs read their time ("Worked for 59.0s") as the chat does
 

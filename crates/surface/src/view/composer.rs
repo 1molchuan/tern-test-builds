@@ -674,16 +674,15 @@ pub(super) fn sync_attach<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 }
 
 /// Keeps the expand button as a `button.sf-deco.sf-expand` at the top right
-/// of the dock composer's editor, in the editor's row, while the host edits
+/// of the dock composer's draft ([`expand_host`]) while the host edits
 /// drafts in its own editor ([`Env::draft_editor`]) and the program applies
 /// `edit` events: a click asks the host to ([`Output::EditDraft`]). It
 /// shows (`.on`) once the draft runs past a line ([`fit_expand`]). True when
 /// the DOM changed.
 pub(super) fn sync_expand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	let host = (cx.env.draft_editor && cx.st.host.features.edit)
-		.then(|| composer_editor(cx.ui, cx.st).map(|(_, m)| m.el))
-		.flatten()
-		.and_then(|el| cx.ui.parent(el));
+		.then(|| expand_host(cx))
+		.flatten();
 	let old = cx
 		.st
 		.composer
@@ -720,6 +719,24 @@ pub(super) fn sync_expand<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	}
 	cx.st.composer.expand = Some(el);
 	moved
+}
+
+/// The row the expand button ([`sync_expand`]) tops: the composer's
+/// attachments row while it shows cards, so the button takes the
+/// composer's top right over them, else the editor's own row. A style
+/// that frames the prompt line alone ([`Chat::frames_line`]) keeps it on
+/// the editor's row, inside the frame.
+fn expand_host<A: HasUi>(cx: &Cx<'_, A>) -> Option<NodeId> {
+	let doc = cx.doc();
+	let chips = (!cx.st.look.skin.is_some_and(Chat::frames_line))
+		.then(|| composer_node(cx.st, doc))
+		.flatten()
+		.and_then(|col| find(doc, col, |n| part::composer(n) == Some("attachments")))
+		.filter(|n| !Props(n.props()).flag("hidden") && doc.children(n).next().is_some())
+		.and_then(|n| cx.st.nodes.get(n.id()))
+		.map(|m| m.el)
+		.filter(|&el| cx.ui.contains(el));
+	chips.or_else(|| cx.ui.parent(composer_editor(cx.ui, cx.st)?.1.el))
 }
 
 /// Shows the expand button ([`sync_expand`]) while the composer's draft runs

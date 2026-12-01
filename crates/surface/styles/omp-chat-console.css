@@ -1221,6 +1221,7 @@
 	background: none;
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
+	-stencil-rim: none;
 	box-shadow: none;
 	animation: none;
 }
@@ -1241,8 +1242,156 @@
 	width: calc(min(100%, 1040px) - var(--cn-gut) + 12px);
 	margin-left: calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut) - 12px);
 }
+/* attachments lead the column, over the context line (below), which stays on the box's edge;
+   their margin keeps its share and window labels clear of the cards */
 .sf-chat-console .sf-col[data-role^='omp.editor'] > [data-role='omp.composer.chips'] {
-	margin-bottom: 6px;
+	order: -1;
+	gap: calc(0.5 * var(--sf-lh)) calc(2 * var(--sf-cw));
+	margin-bottom: 20px;
+}
+/* an attachment as omp's terminal draws it: 12×4 cells in a rounded frame in the chip's ink, the
+   token bold in the top border and the caption in the bottom one, a text chip's first lines muted
+   in it, a picture centred. The borders are the head's and the caption's corner pieces (::before,
+   ::after) and the preview's sides, each down the middle of its cell as a box-drawing line is */
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] {
+	/* omp's own color for the chip, else the tone (src/attach.rs) */
+	--chip: var(--tc, var(--accent));
+	--chip-line: 1px solid var(--chip);
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	box-sizing: border-box;
+	width: calc(14 * var(--sf-cw));
+	max-width: none;
+	height: calc(6 * var(--sf-lh));
+	padding: 0;
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+	font: inherit;
+	color: var(--chip);
+}
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-head,
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-text:nth-child(2) {
+	display: flex;
+	flex: none;
+	align-self: stretch;
+	align-items: center;
+	height: var(--sf-lh);
+	padding: 0 calc(0.5 * var(--sf-cw));
+	gap: 0;
+	font: inherit;
+	font-weight: 700;
+	letter-spacing: 0;
+	color: var(--chip);
+	white-space: pre;
+	:is(span, .sf-head) {
+		color: inherit;
+		font-weight: inherit;
+	}
+	.sf-head {
+		flex: none;
+		max-width: calc(10 * var(--sf-cw));
+		padding: 0 var(--sf-cw);
+		overflow: hidden;
+	}
+	&::before,
+	&::after {
+		content: '';
+		flex: 1 1 0;
+		min-width: var(--sf-cw);
+		height: calc(0.5 * var(--sf-lh));
+	}
+}
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-head {
+	&::before,
+	&::after {
+		align-self: flex-end;
+		border-top: var(--chip-line);
+	}
+	&::before {
+		border-left: var(--chip-line);
+		border-top-left-radius: calc(0.5 * var(--sf-cw));
+	}
+	&::after {
+		border-right: var(--chip-line);
+		border-top-right-radius: calc(0.5 * var(--sf-cw));
+	}
+}
+.sf-chat-console
+	.sf-card[data-role='omp.composer.chip']
+	> .sf-card-body
+	> .sf-text:nth-child(2) {
+	> span {
+		min-width: 0;
+		padding: 0 var(--sf-cw);
+		overflow: hidden;
+	}
+	&::before,
+	&::after {
+		align-self: flex-start;
+		border-bottom: var(--chip-line);
+	}
+	&::before {
+		border-left: var(--chip-line);
+		border-bottom-left-radius: calc(0.5 * var(--sf-cw));
+	}
+	&::after {
+		border-right: var(--chip-line);
+		border-bottom-right-radius: calc(0.5 * var(--sf-cw));
+	}
+}
+/* the interior: 12 cells between the side lines */
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-body > :first-child {
+	display: grid;
+	flex: 1 1 0;
+	align-self: stretch;
+	place-items: center;
+	width: auto;
+	height: auto;
+	min-width: 0;
+	/* over the picture's own `max` width (12 cells, the frame's sides included) */
+	max-width: none !important;
+	min-height: 0;
+	margin: 0 calc(0.5 * var(--sf-cw));
+	padding: 0 calc(0.5 * var(--sf-cw));
+	overflow: hidden;
+	border-left: var(--chip-line);
+	border-right: var(--chip-line);
+	border-radius: 0;
+	background: none;
+}
+/* no caption: the bottom border runs whole under the interior */
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-body > :first-child:last-child {
+	margin-bottom: calc(0.5 * var(--sf-lh));
+	border-bottom: var(--chip-line);
+	border-radius: 0 0 calc(0.5 * var(--sf-cw)) calc(0.5 * var(--sf-cw));
+}
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] .sf-img-frame {
+	max-width: calc(12 * var(--sf-cw));
+	max-height: calc(4 * var(--sf-lh)) !important;
+	border-radius: 0;
+}
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-text:first-child {
+	place-items: start;
+	font: inherit;
+	line-height: var(--sf-lh);
+	color: var(--sf-c-muted);
+	> span {
+		justify-self: stretch;
+		min-width: 0;
+		overflow: hidden;
+	}
+}
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-progress {
+	left: calc(2 * var(--sf-cw));
+	right: calc(2 * var(--sf-cw));
+	bottom: calc(1.5 * var(--sf-lh));
+}
+/* the expand button in the box's top right, centred on its first line */
+.sf-chat-console [data-role='omp.composer.line'] > .sf-expand {
+	top: 8px;
+	right: 8px;
 }
 .sf-chat-console
 	.sf-col[data-role^='omp.editor']
@@ -1290,11 +1439,17 @@
 		0 0 0 3px rgb(from var(--accent) r g b/12%),
 		0 1px 2px rgb(0 0 0 / 14%);
 }
-/* the context hairline runs along the box's top edge on its measure, clear of its corners, not across the pane */
+/* the context hairline runs along the box's top edge on its measure, clear of its corners, not across
+   the pane. It stands in the column's flow, taking no room (its margins), so attachments over the box
+   (ordered first) sit above it and never part it from the box */
 .sf-chat-console .sf-col[data-role^='omp.editor'] > .sf-meter[data-role='omp.composer.context'] {
+	position: relative;
+	top: auto;
 	right: auto;
+	flex: none;
 	left: calc(max(0px, (100% - 1040px) / 2) + var(--cn-gut) - 6px);
 	width: calc(min(100%, 1040px) - var(--cn-gut));
+	margin: -13px 0 -1px;
 }
 /* viewing a subagent: a mono line over the box, on its measure, the agent in
    warning ink as omp's terminal names it and `esc main` as bare keys */

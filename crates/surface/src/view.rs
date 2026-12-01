@@ -497,8 +497,8 @@ pub struct Env<'a, A: 'static> {
 	/// a + button ([`sync_attach`], [`Output::Attach`]).
 	pub attach:            bool,
 	/// The host edits the composer's draft in an editor of its own
-	/// ([`View::draft`]; Tern's, ⌃G): once the draft runs past a line, its
-	/// top right shows an expand button ([`sync_expand`],
+	/// ([`View::draft`]; Tern's, ⌃G): once the draft runs past a line, the
+	/// composer's top right shows an expand button ([`sync_expand`],
 	/// [`Output::EditDraft`]).
 	pub draft_editor:      bool,
 	/// Where the program runs, when its files and `localhost` are not this
@@ -583,6 +583,14 @@ impl Chat {
 			Self::Reader => Docking::Floating,
 			Self::Spine | Self::Console => Docking::Flush,
 		}
+	}
+
+	/// Whether this style frames the composer's prompt line alone (Console's
+	/// box, the attachments and the context line over it outside), rather
+	/// than the whole composer: the expand button ([`sync_expand`]) stays in
+	/// the frame.
+	const fn frames_line(self) -> bool {
+		matches!(self, Self::Console)
 	}
 
 	/// The class the regions carry.
@@ -828,7 +836,7 @@ pub enum Output {
 		anchor: NodeId,
 	},
 	/// Edit the composer's draft in the host's editor: the expand button at
-	/// the draft's top right ([`Env::draft_editor`]). The host reads it with
+	/// the composer's top right ([`Env::draft_editor`]). The host reads it with
 	/// [`View::draft`] and hands it back with [`View::redraft`].
 	EditDraft,
 	/// Interrupt run `id` (its Stop): what it started gets SIGINT, and is
@@ -1506,6 +1514,9 @@ pub(crate) struct Look {
 	markdown:         bool,
 	/// [`Env::chat`] the DOM was drawn with.
 	chat:             Chat,
+	/// The chat style the regions carry: [`Env::chat`] while the surface is
+	/// chat-styled ([`Surface::chat_styled`]), else none.
+	skin:             Option<Chat>,
 	/// [`Env::chat_width`] the DOM was drawn with.
 	chat_width:       ChatWidth,
 	/// [`Env::intro`] the DOM was drawn with.
@@ -1590,7 +1601,7 @@ pub(crate) struct Composer {
 	brand:          Option<(NodeId, String)>,
 	/// The composer bar's + button ([`sync_attach`]), while drawn.
 	attach:         Option<NodeId>,
-	/// The expand button at the draft's top right ([`sync_expand`]), while
+	/// The expand button at the composer's top right ([`sync_expand`]), while
 	/// drawn.
 	expand:         Option<NodeId>,
 	/// The directory chip in the composer bar ([`sync_place`]), while

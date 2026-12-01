@@ -90,6 +90,7 @@
 //! ([`find`]): opened if folded away, marked and measured for scrolling.
 
 pub mod agents;
+mod attach;
 mod bar;
 pub mod clock;
 mod dino;

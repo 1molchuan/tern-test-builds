@@ -292,7 +292,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	let undone = s.undone.take();
 	let stencil_ui::gfx::Size { w: width, h: _ } = cx.ui.client_size(el);
 	let cut = match (fitting.wrap, fitting.lines) {
-		(Wrap::None, _) | (_, Some(1)) => {
+		// Unwrapped lines under `lines` clamp below: each logical line stays
+		// one line, its overflow clipped.
+		(Wrap::None, None) | (_, Some(1)) => {
 			// One line: cut only what really overflows, measured in the face
 			// the text is set in (sans labels are narrower than terminal cells).
 			let natural = cx.ui.scroll_size(el).w;

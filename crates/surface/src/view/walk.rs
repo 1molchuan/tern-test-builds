@@ -532,6 +532,8 @@ fn common<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		cx.ui.remove_class(el, "sf-clipped");
 	}
 	let style = crate::flow::skippable(cx, node, style);
+	// omp draws an attachment chip in its own palette ([`crate::attach`]).
+	let style = crate::attach::tint(cx.doc(), node, style);
 	// Inline style is common-prop territory; kinds style children instead.
 	cx.ui.set_style(el, style);
 	common_actions(cx, node, m);

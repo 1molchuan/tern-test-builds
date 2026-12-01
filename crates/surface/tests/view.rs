@@ -4518,6 +4518,115 @@ fn the_expand_button_shows_once_the_draft_runs_past_a_line() {
 }
 
 #[test]
+fn the_expand_button_tops_the_attachments_while_they_show() {
+	let mut pane = Pane::new();
+	pane.draft_editor = true;
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "chips", "k": "row", "p": {"role": "omp.composer.chips"}, "c": [
+					{"id": "c1", "k": "card", "p": {"role": "omp.composer.chip", "head": "img #1"}},
+				]},
+				{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+					{"id": "ed", "k": "editor", "p": {"text": "first\nsecond", "cursor": 0}},
+				]},
+			]},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let tops = |pane: &Pane, row: &str| {
+		let ui = &pane.app.ui;
+		let button = ui
+			.query_all(".sf-expand")
+			.expect("selector")
+			.first()
+			.copied();
+		button.is_some() && button.and_then(|b| ui.parent(b)) == pane.el(row)
+	};
+	assert!(tops(&pane, "chips"), "over the attachments: the composer's top right");
+
+	pane.frame(json!([["set", "chips", {"hidden": true}]]));
+	pane.sync();
+	assert!(tops(&pane, "line"), "none shown: the draft's row");
+
+	pane.frame(json!([["set", "chips", {"hidden": false}]]));
+	pane.sync();
+	assert!(tops(&pane, "chips"), "back over them once they show again");
+
+	pane.chat = Chat::Console;
+	pane.sync();
+	assert!(tops(&pane, "line"), "Console frames the prompt line alone: inside it");
+}
+
+#[test]
+fn omp_attachment_chips_take_omp_palettes_colors() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "chips", "k": "row", "p": {"role": "omp.composer.chips"}, "c": [
+				{"id": "i1", "k": "card", "p": {"role": "omp.composer.chip", "kind": "image",
+					"head": [{"t": "\u{f03e} #1", "s": "strong"}]}},
+				{"id": "v2", "k": "card", "p": {"role": "omp.composer.chip", "kind": "video",
+					"head": [{"t": "\u{f03d} #2", "s": "strong"}]}},
+				{"id": "p3", "k": "card", "p": {"role": "omp.composer.chip", "kind": "paste",
+					"head": [{"t": "\u{f15c} #3", "s": "strong"}]}},
+				{"id": "i7", "k": "card", "p": {"role": "omp.composer.chip", "kind": "image",
+					"head": [{"t": "\u{f03e} #7", "s": "strong"}]}},
+				{"id": "other", "k": "card", "p": {"head": "Not a chip"}},
+			]},
+		]}],
+	]));
+	pane.sync();
+	let ink = |pane: &Pane, id: &str| {
+		let el = pane.el(id).expect("drawn");
+		pane
+			.app
+			.ui
+			.node(el)
+			.style()
+			.computed
+			.var("--chip")
+			.map(str::to_owned)
+	};
+	assert_eq!(ink(&pane, "i1").as_deref(), Some("#ffb366"), "image #1: the palette's first");
+	assert_eq!(ink(&pane, "v2").as_deref(), Some("#69dc9e"), "video #2: +1");
+	assert_eq!(ink(&pane, "p3").as_deref(), Some("#f0df78"), "paste #3: +2");
+	assert_eq!(ink(&pane, "i7").as_deref(), Some("#ffb366"), "image #7: wrapped");
+	assert_eq!(ink(&pane, "other"), None, "another card takes no chip ink");
+}
+
+#[test]
+fn a_pasted_texts_preview_keeps_its_lines_when_the_first_overflows() {
+	let mut pane = Pane::new();
+	let long = "x".repeat(200);
+	let text = format!("import {{ Agent }} from \"core\"; // {long}\nconst a = 1;\nconst b = 2;");
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "chips", "k": "row", "p": {"role": "omp.composer.chips"}, "c": [
+					{"id": "c1", "k": "card", "p": {"role": "omp.composer.chip", "head": "#1"}, "c": [
+						{"id": "c1.preview", "k": "text", "p": {"text": text, "wrap": "none", "lines": 4}},
+					]},
+				]},
+				{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+					{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0}},
+				]},
+			]},
+		]}],
+	]));
+	pane.sync();
+	let shown = pane
+		.app
+		.ui
+		.text_content(pane.el("c1.preview").expect("preview drawn"));
+	assert!(
+		shown.ends_with("const a = 1;\nconst b = 2;") && !shown.contains('…'),
+		"every line kept, the long one clipped by its box, not cut to one: {shown:?}"
+	);
+}
+
+#[test]
 fn a_caret_after_a_trailing_newline_draws_on_the_new_line() {
 	// ⇧⏎ at the end of a draft: the program's text ends in "\n".
 	let mut pane = Pane::new();
