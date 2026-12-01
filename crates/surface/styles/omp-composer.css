@@ -162,6 +162,11 @@
 [data-role='omp.composer.context'] .sf-mt-total {
 	right: 0;
 }
+/* omp's compaction mark after the window (`1M ×2`): a step smaller, in the window's ink so it follows the hover */
+[data-role='omp.composer.context'] .sf-mt-total .sf-t-dim {
+	font-size: 9px;
+	color: inherit;
+}
 [data-role='omp.composer.context']:hover .sf-mt-track {
 	top: 11px;
 	height: 2px;
