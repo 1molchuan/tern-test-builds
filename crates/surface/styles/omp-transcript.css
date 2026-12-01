@@ -682,21 +682,42 @@
 	box-shadow: none;
 }
 .sf-rail {
-	/* the middle of a head's first line, where its dot sits */
+	/* the middle of a head's first line, where its dot sits; the dot's center from the rail's
+	   left and the text's indent */
 	--sf-step-mid: calc(var(--sf-lh) / 2);
+	--sf-step-x: 3.5px;
+	--sf-step-pad: 15px;
+}
+/* in a work run the dots sit on the lines' icon column and the words on their text column */
+.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body > .sf-rail,
+.sf-main > * > .sf-section.sf-work[data-role^='omp.thinking'] > .sf-section-body > .sf-rail {
+	--sf-step-x: 7px;
+	--sf-step-pad: 22px;
+	margin-left: -22px;
 }
 .sf-rail > .sf-step {
 	/* its paragraphs' margins stay inside it, so the line runs on through them */
 	display: flow-root;
 	position: relative;
-	padding-left: 15px;
+	padding-left: var(--sf-step-pad);
+}
+/* one step is no rail: its words alone */
+.sf-rail > .sf-step:only-child {
+	padding-left: 0;
+}
+.sf-rail > .sf-step:only-child::after {
+	display: none;
+}
+.sf-main > .sf-work .sf-section-body > .sf-rail > .sf-step:only-child,
+.sf-main > * > .sf-section.sf-work > .sf-section-body > .sf-rail > .sf-step:only-child {
+	padding-left: var(--sf-step-pad);
 }
 /* the line, from each dot down to the next: it grows to a new step as it arrives, and the dot of
    the step it leaves shrinks back */
 .sf-rail > .sf-step::before {
 	content: '';
 	position: absolute;
-	left: 3px;
+	left: calc(var(--sf-step-x) - 0.5px);
 	top: var(--sf-step-mid);
 	width: 1px;
 	background: var(--l2);
@@ -707,7 +728,7 @@
 .sf-rail > .sf-step::after {
 	content: '';
 	position: absolute;
-	left: 1px;
+	left: calc(var(--sf-step-x) - 2.5px);
 	top: calc(var(--sf-step-mid) - 2.5px);
 	width: 5px;
 	height: 5px;
@@ -721,7 +742,7 @@
 		background 0.25s var(--out);
 }
 .sf-rail > .sf-step.sf-step-open::after {
-	left: 0;
+	left: calc(var(--sf-step-x) - 3.5px);
 	top: calc(var(--sf-step-mid) - 3.5px);
 	width: 7px;
 	height: 7px;
