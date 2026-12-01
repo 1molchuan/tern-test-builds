@@ -519,7 +519,8 @@
 	}
 }
 
-/* ---------- the wait card's job tiles and agent rows open their thread */
+/* ---------- the wait card's tiles and agent rows take a click: a command's tile shows its output,
+   a subagent's tile and an agent row open that agent's chat */
 .sf-col[data-role='omp.job.tile'].sf-act,
 .sf-row[data-role='omp.wait.agent'].sf-act {
 	transition: background-color 0.15s var(--ease);
@@ -536,4 +537,28 @@
 	margin: 0 -6px;
 	padding-inline: 6px;
 	border-radius: 6px;
+}
+/* the tile whose output shows keeps its tint, an accent rule along its bottom edge pointing at the
+   run box that opens under the well */
+.sf-col[data-role='omp.job.tile'][data-mark='pick'] {
+	background-color: var(--sf-shade, var(--l1));
+	&::after {
+		top: auto;
+		right: 16px;
+		bottom: 0;
+		left: 16px;
+		width: auto;
+		height: 2px;
+		border-radius: 2px 2px 0 0;
+	}
+}
+.sf-row[data-role='omp.job.tiles'] + .sf-col[data-role='omp.run'] {
+	margin-top: 6px;
+	animation: omp-wait-console-in 0.24s var(--out);
+}
+@keyframes omp-wait-console-in {
+	from {
+		opacity: 0;
+		translate: 0 -6px;
+	}
 }
