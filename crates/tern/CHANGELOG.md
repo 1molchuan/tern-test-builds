@@ -26,7 +26,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- **Fold tool calls** (Settings › Appearance › Programs), now on by default, shows the work as it happens: a line per step with its intent, the running step whole with its output or thinking, folded to one line with its time and the lines it changed once the answer arrives, the pictures it looked at in small boxes above; click a step to open it
+- **Fold tool calls** (Settings › Appearance › Programs), now on by default, shows the work as it happens: a line per step with its intent, the running step whole with its output or thinking, folded to one line with its time and the lines it changed once the answer arrives, the pictures it looked at in thumbnails above, shaped like them; click a step to open it
 - **Work Tape**: zoom into the timeline (pinch, scroll or W/S; F fits the step under the cursor, 0 shows it all) and pan it by dragging or with the overview above the lanes; steps are colored by the kind of work (needs the latest omp), and the selected lane's steps and where its time went show below the lanes
 - What you type into omp shows at once, even before its composer appears or while it's busy, and lands in the composer in order: a Return typed during launch sends the text before it once omp is ready
 - An image or video you attach in omp's composer shows its chip at once, with a progress bar along it while it loads

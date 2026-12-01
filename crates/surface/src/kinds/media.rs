@@ -966,9 +966,11 @@ fn painted<A: 'static>(
 	radius: f32,
 ) -> NodeId {
 	let natural = Size::new(pixels.0 as f32, pixels.1 as f32);
-	// An `img` is replaced content: its intrinsic size keeps the ratio as
-	// the width shrinks.
+	// An `img` is replaced content: its intrinsic size (the decoded px,
+	// unless the caller sets another) keeps the ratio as one side follows
+	// the other.
 	let frame = ui.create(Tag::Img);
+	ui.set_intrinsic(frame, Some(natural));
 	// When the animation started on the document clock (NaN before its
 	// first paint).
 	let start = Rc::new(Cell::new(f64::NAN));

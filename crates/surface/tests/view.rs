@@ -11869,15 +11869,21 @@ fn a_runs_head_times_it_by_its_stamps_and_sums_the_lines_its_tools_changed() {
 }
 
 #[test]
-fn what_the_reads_showed_rides_with_the_run_in_small_boxes_over_its_head() {
+fn what_the_reads_showed_rides_with_the_run_over_its_head_in_boxes_shaped_like_it() {
 	let mut pane = Pane::new();
 	pane.work = true;
-	let image = |id: &str, name: &str| json!({"id": id, "k": "image", "p": {"role": "omp.reads.image", "blob": format!("{id}-blob"), "alt": name}});
+	// 16:10 keeps its shape; 3:1 and 1:3 crop to twice and half as wide as tall.
+	let pngs = [image_png(160, 100), image_png(300, 100), image_png(100, 300)];
+	for (_, wire) in &pngs {
+		pane.screen.feed(wire);
+	}
+	let image = |id: &str, blob: &str, name: &str| json!({"id": id, "k": "image", "p": {"role": "omp.reads.image", "blob": blob, "alt": name}});
 	let reads = json!({"id": "g", "k": "col", "p": {"role": "omp.assistant"}, "c": [
 		{"id": "g.r", "k": "col", "p": {"role": "omp.reads"}, "c": [
 			{"id": "g.r.i", "k": "row", "p": {"role": "omp.reads.images"}, "c": [
-				image("i0", "t05.png"),
-				image("i1", "t35.png"),
+				image("i0", &pngs[0].0, "t05.png"),
+				image("i1", &pngs[1].0, "t35.png"),
+				image("i2", &pngs[2].0, "t65.png"),
 			]},
 		]},
 	]});
@@ -11899,10 +11905,29 @@ fn what_the_reads_showed_rides_with_the_run_in_small_boxes_over_its_head() {
 		.iter()
 		.filter_map(|&b| ui.attr(b, "title").and_then(|v| v.text()).map(String::from))
 		.collect();
-	assert_eq!(titles, ["t05.png", "t35.png"], "a box per picture");
+	assert_eq!(titles, ["t05.png", "t35.png", "t65.png"], "a box per picture");
 	let region = ui.children(ui.parent(heads[0]).expect("seated"));
 	let at = |el: NodeId| region.iter().position(|&c| c == el);
 	assert_eq!(at(shots[0]).map(|i| i + 1), at(heads[0]), "right over the head");
+	let boxes = ui.children(shots[0]).to_vec();
+	pane.app.ui.flush();
+	assert_eq!(
+		pane.app.ui.box_size(boxes[0]),
+		gfx::Size::new(80.0, 80.0),
+		"square while it loads"
+	);
+	image_callbacks_until(&mut pane, |pane| {
+		boxes
+			.iter()
+			.all(|&b| pane.app.ui.has_class(b, "sf-thumb-ready"))
+	});
+	pane.app.ui.flush();
+	let sizes: Vec<gfx::Size> = boxes.iter().map(|&b| pane.app.ui.box_size(b)).collect();
+	assert_eq!(sizes, [
+		gfx::Size::new(128.0, 80.0),
+		gfx::Size::new(160.0, 80.0),
+		gfx::Size::new(40.0, 80.0)
+	]);
 }
 
 #[test]

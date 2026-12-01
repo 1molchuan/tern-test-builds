@@ -7,7 +7,8 @@
 //! [`thumb`] mounts `img.sf-thumb` (the painted frame, natural size the
 //! decoded px) into the host and flags the host `.sf-thumb-ready` while the
 //! pixels show; the caller's CSS sizes the frame (`width/height: 100%`,
-//! `object-fit: cover`) and shows its own fallback until the flag is set.
+//! `object-fit: cover`, or one side set and the other following the ratio)
+//! and shows its own fallback until the flag is set.
 //! Each thumbnail has a view-wide `key` (e.g. `"<node id>#thumb"`); the
 //! caller releases it with [`thumb_release`] when its node unmounts.
 

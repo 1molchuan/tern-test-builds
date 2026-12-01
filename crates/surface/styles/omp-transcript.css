@@ -82,8 +82,7 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-/* the pictures the run's reads showed: small boxes in a grid over its head, each zooming on a
-   click */
+/* the pictures the run's reads showed: boxes in a grid over its head, each zooming on a click */
 .sf-main > .sf-work-shots {
 	display: flex;
 	flex-wrap: wrap;
@@ -97,18 +96,25 @@
 .sf-main > .sf-work-shots + .sf-work-head {
 	margin-top: calc(6px - var(--sf-work-gap));
 }
+/* square while its picture loads, then as wide as the picture at its height, cropped past half
+   to twice that */
 .sf-work-shots > .sf-work-shot {
-	width: 40px;
-	height: 40px;
+	width: 80px;
+	height: 80px;
 	overflow: hidden;
-	border-radius: 6px;
+	border-radius: 8px;
 	background: var(--l1);
 	box-shadow: 0 0 0 1px var(--l2);
 	cursor: zoom-in;
 }
+.sf-work-shots > .sf-work-shot.sf-thumb-ready {
+	width: auto;
+}
 .sf-work-shot > .sf-thumb {
-	width: 100%;
-	height: 100%;
+	display: block;
+	height: 80px;
+	min-width: 40px;
+	max-width: 160px;
 	object-fit: cover;
 }
 /* the steps an open run holds while its last ones show: their tools' icons, as big as the

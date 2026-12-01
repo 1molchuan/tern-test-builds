@@ -143,10 +143,10 @@ impl Head {
 	}
 }
 
-/// The pictures a run's reads showed (omp's `omp.reads` gallery), in small
-/// boxes over its head: `div.sf-deco.sf-work-shots > div.sf-work-shot×n`,
-/// each a thumbnail ([`media::thumb`]) a click zooms as its `image` node
-/// would.
+/// The pictures a run's reads showed (omp's `omp.reads` gallery), in boxes
+/// shaped like them over its head: `div.sf-deco.sf-work-shots >
+/// div.sf-work-shot×n`, each a thumbnail ([`media::thumb`]) a click zooms as
+/// its `image` node would.
 struct Shots {
 	el:    NodeId,
 	/// The pictures drawn, a box each.
@@ -230,7 +230,7 @@ fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
 			ev.stop();
 			view::run_action(st, ui, &id, "zoom", ev);
 		});
-		media::thumb(cx, &shot.key(), b, Some(&shot.blob), 4.0);
+		media::thumb(cx, &shot.key(), b, Some(&shot.blob), 8.0);
 		drawn.push(b);
 	}
 	if let Some(head) = cx.st.transcript.folds.get_mut(key) {
