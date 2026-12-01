@@ -1178,11 +1178,11 @@ fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, ne
 }
 
 /// "Worked for 12.3s": the steps' summed `took`, or "Worked" when none has
-/// one.
+/// one. Work never reads as "0.0s": stamps a few ms apart read "0.1s".
 fn label(took: Option<f64>) -> String {
 	took.map_or_else(
 		|| tr!("fold.worked").into_owned(),
-		|ms| tr!("fold.worked_for", duration = clock::format(ms, Format::Short)),
+		|ms| tr!("fold.worked_for", duration = clock::format(ms.max(100.0), Format::Short)),
 	)
 }
 

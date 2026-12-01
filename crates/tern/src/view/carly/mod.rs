@@ -2036,7 +2036,8 @@ fn draw_steps(ui: &mut Ui<Tern>, dom: &mut StepsDom, turn: &Turn, unfolded: bool
 	let label = if !turn.done {
 		stencil_i18n::tr!("files_carly.carly_mod.working").into_owned()
 	} else if let Some((start, end)) = turn.worked {
-		let ms = end.duration_since(start).as_secs_f64() * 1000.0;
+		// Steps a few ms apart read "0.1s", never "0.0s", as omp's work fold.
+		let ms = (end.duration_since(start).as_secs_f64() * 1000.0).max(100.0);
 		stencil_i18n::tr!(
 			"files_carly.carly_mod.worked_for",
 			duration = clock::format(ms, Format::Short)
