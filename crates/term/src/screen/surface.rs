@@ -311,15 +311,20 @@ impl Screen {
 	/// halfway through the redraw ends where the redraw will.
 	#[must_use]
 	pub fn used_rows(&self) -> u16 {
-		let content = self
-			.grid
-			.iter()
-			.rposition(|line| line.surface.is_some() || line.has_text())
-			.map_or_default(|row| row + 1);
-		let used = content
-			.max(self.cursor.row + 1)
+		// A row below `floor` can never raise `used` above it, so only rows
+		// from `floor` on are scanned: the whole-grid scan fell through to row
+		// 0 on every frame.
+		let floor = (self.cursor.row + 1)
 			.max(self.scroll.reached)
 			.min(self.rows);
+		let content = (floor..self.grid.len())
+			.rev()
+			.find(|&row| {
+				let line = &self.grid[row];
+				line.surface.is_some() || line.has_text()
+			})
+			.map_or(floor, |row| row + 1);
+		let used = content.min(self.rows);
 		u16::try_from(used).unwrap_or(u16::MAX)
 	}
 
