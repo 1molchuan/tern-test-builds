@@ -8,8 +8,9 @@
 //! after it that add nothing of their
 //! own: notes and notices (chat parts `note`, `notice`; omp's Spotlight
 //! notes, usage lines and notices such as a rule applied),
-//! hidden blocks, the empty replies of requests that only called tools, the
 //! hidden blocks, the empty replies of requests that only called tools or
+//! were interrupted before writing (holding at most the turn's usage footer,
+//! [`footer`]), the
 //! replies holding only what the turn's reads showed (omp's `omp.reads`
 //! gallery: its pictures show in small boxes right under the head,
 //! [`Shots`]), and
@@ -2105,7 +2106,7 @@ fn answer(doc: &Document, node: &Node) -> bool {
 		&& !doc.children(node).any(failed)
 		&& doc
 			.children(node)
-			.any(|k| !view::is_thought(k) && !gallery(k))
+			.any(|k| !view::is_thought(k) && !gallery(k) && !footer(k))
 }
 
 /// Whether reply `node` is still being written: an `md` in it `stream`s or a
@@ -2128,7 +2129,16 @@ fn reads_only(doc: &Document, node: &Node) -> bool {
 		&& doc.children(node).any(gallery)
 		&& doc
 			.children(node)
-			.all(|k| gallery(k) || view::is_thought(k))
+			.all(|k| gallery(k) || view::is_thought(k) || footer(k))
+}
+
+/// Whether `node` is omp's turn footer (`omp.turn.usage`): the finished
+/// turn's usage, hung under the turn's last reply and shown on hover. It
+/// says nothing of its own, so a reply holding only it and thoughts (a turn
+/// interrupted, or switched to another model, before it answered) answers
+/// nothing.
+fn footer(node: &Node) -> bool {
+	Props(node.props()).str("role") == Some("omp.turn.usage")
 }
 
 impl Step {
@@ -2220,7 +2230,7 @@ fn carried(doc: &Document, block: &Node) -> bool {
 	matches!(part::chat(block), Some(Chat::Note | Chat::Notice))
 		|| annotation(doc, block)
 		|| reads_only(doc, block)
-		|| empty_reply(block)
+		|| empty_reply(doc, block)
 		|| Props(block.props()).flag("hidden")
 }
 
@@ -2237,11 +2247,13 @@ fn annotation(doc: &Document, block: &Node) -> bool {
 			.is_some_and(|role| role == "omp.usage.turn" || role.starts_with("omp.notice."))
 }
 
-/// Whether `block` is a reply holding nothing: omp sends one for every
-/// request, and a request that only called tools leaves it empty between
-/// their cards. It shows nothing, so it must not split the run around it.
-fn empty_reply(block: &Node) -> bool {
-	part::chat(block) == Some(Chat::Reply) && block.children().is_empty()
+/// Whether `block` is a reply holding nothing but maybe the turn's usage
+/// footer ([`footer`]): omp sends one for every request, a request that only
+/// called tools leaves it empty between their cards, and one interrupted
+/// before it wrote (a model switch mid-turn, which omp continues after) keeps
+/// only the footer. It shows nothing, so it must not split the run around it.
+fn empty_reply(doc: &Document, block: &Node) -> bool {
+	part::chat(block) == Some(Chat::Reply) && doc.children(block).all(footer)
 }
 
 /// Ends the run in `cur`, keeping it when it has two steps or more, or one
@@ -2334,7 +2346,9 @@ fn work(doc: &Document, node: &Node) -> Option<Work> {
 		Kind::Tool => Some(call(doc, node, p.str("title").or_else(|| p.str("name")))),
 		Kind::Card => part::omp_tool(node).map(|name| call(doc, node, Some(name))),
 		Kind::Col | Kind::Message if part::chat(node) == Some(Chat::Reply) => {
-			let mut kids = doc.children(node).peekable();
+			// The turn's footer rides along: a thought-only reply ending a turn
+			// is still thoughts.
+			let mut kids = doc.children(node).filter(|k| !footer(k)).peekable();
 			kids.peek()?;
 			let (mut took, mut live) = (None, false);
 			for kid in kids {

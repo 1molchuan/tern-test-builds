@@ -11797,6 +11797,46 @@ fn empty_replies_of_requests_that_only_called_tools_keep_the_work_run_whole() {
 	assert_eq!(work_lines(&pane).len(), 3, "empty replies add no step, the thought joins t0's");
 }
 
+/// A request interrupted before it answered (a model switch mid-turn, which
+/// omp continues after) leaves a reply holding at most thoughts and the
+/// turn's usage footer: the work on both sides is one run.
+#[test]
+fn a_reply_interrupted_before_it_answered_keeps_the_work_run_whole() {
+	let footer = json!({"id": "r1.usage", "k": "row", "p": {"role": "omp.turn.usage"}, "c": [
+		{"id": "r1.usage/text", "k": "text", "p": {"text": "29K tok · $0.11 this turn"}},
+	]});
+	let thought = json!({"id": "r1.k0", "k": "section", "p": {"role": "omp.thinking",
+		"head": "r1.k0/head", "collapsible": true, "collapsed": true}, "c": [
+		{"id": "r1.k0/head", "k": "text", "p": {"text": "Thought"}},
+		{"id": "r1.k0/body", "k": "md", "p": {"text": "Reasoning."}},
+	]});
+	for kids in [json!([footer.clone()]), json!([thought, footer])] {
+		let mut pane = Pane::new();
+		pane.work = true;
+		pane.main(&[
+			json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+			bash("t0", "Read it", "done"),
+			bash("t1", "Find it", "done"),
+			json!({"id": "r1", "k": "col", "p": {"role": "omp.assistant"}, "c": kids}),
+			bash("t2", "Check it", "done"),
+			bash("t3", "Grep it", "done"),
+			answer("a"),
+		]);
+		let heads = with_class(&pane, "sf-work-head");
+		assert_eq!(heads.len(), 1, "the interrupted reply splits no run");
+		let ui = &pane.app.ui;
+		assert!(ui.has_class(pane.el("r1").expect("drawn"), "sf-folded"), "it folds with the run");
+		assert!(!ui.has_class(pane.el("a").expect("drawn"), "sf-work"), "the answer is no run's");
+		pane.click(heads[0]);
+		pane.sync();
+		assert_eq!(
+			work_lines(&pane),
+			["Read it", "Find it", "Check it", "Grep it"],
+			"the footer adds no step, a thought joins t2's"
+		);
+	}
+}
+
 #[test]
 fn usage_lines_fold_with_their_run_and_take_a_line_of_their_own_under_the_answer() {
 	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
