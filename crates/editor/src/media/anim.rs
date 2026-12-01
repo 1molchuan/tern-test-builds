@@ -20,7 +20,7 @@ use stencil_code::{
 	limits::IMAGE_RING,
 	work::{self, Budget, Handle, Task},
 };
-use stencil_color::PremulRgba8;
+use stencil_color::{PremulRgba8, Rgba8};
 use stencil_image::{
 	Bitmap, Format, Frame, Frames, PremulBitmap, Tile, decode_frames, halve, halve_premul, tile,
 };
@@ -31,7 +31,7 @@ use stencil_ui::{
 	gfx::{ImageData, ImageFormat},
 };
 
-use super::{paint::Draw, pyramid::LIMITS};
+use super::{backdrop::Backdrop, paint::Draw, pyramid::LIMITS};
 
 /// Frames kept before the shown one (for ← steps without re-decoding).
 pub const BEHIND: usize = 2;
@@ -83,6 +83,8 @@ pub struct Slot {
 pub enum Ahead {
 	/// A frame.
 	Frame(Slot),
+	/// What the first frame decoded reads on, ahead of that frame.
+	Backdrop(Backdrop),
 	/// The ring is full: the decoder, ready for the next frame.
 	Idle {
 		/// The decoder (`None` when the loop just ended).
@@ -97,23 +99,25 @@ pub enum Ahead {
 /// Decodes `want` frames ahead (see the module docs).
 struct AheadTask {
 	/// The file.
-	bytes:  Arc<[u8]>,
+	bytes:   Arc<[u8]>,
 	/// Its format.
-	format: Format,
+	format:  Format,
 	/// The decoder mid-loop, if any.
-	frames: Option<Frames<Arc<[u8]>>>,
+	frames:  Option<Frames<Arc<[u8]>>>,
 	/// The next frame's index in its loop.
-	index:  u32,
+	index:   u32,
 	/// The next frame's sequence number.
-	seq:    u64,
+	seq:     u64,
 	/// Frames still to deliver.
-	want:   usize,
+	want:    usize,
 	/// Discard frames before this index (a step back past the ring).
-	skip:   Option<u32>,
+	skip:    Option<u32>,
 	/// The mip level textures are prepared at.
-	level:  usize,
+	level:   usize,
+	/// Measures the next frame's backdrop.
+	measure: bool,
 	/// A pixel buffer to decode into.
-	buf:    Frame,
+	buf:     Frame,
 }
 
 impl Task for AheadTask {
@@ -144,6 +148,9 @@ impl Task for AheadTask {
 					}
 					self.skip = None;
 					let frame = std::mem::take(&mut self.buf);
+					if std::mem::take(&mut self.measure) {
+						out.push(Ahead::Backdrop(Backdrop::of(&frame.bitmap, Rgba8::premultiply)));
+					}
 					let prepared = prepare(&frame.bitmap, self.level);
 					out.push(Ahead::Frame(Slot {
 						seq: self.seq,
@@ -250,6 +257,8 @@ pub struct Player {
 	pub error:   Option<String>,
 	/// The next decode starts over and skips to this index (a step back).
 	skip:        Option<u32>,
+	/// What the first frame reads on, once measured.
+	backdrop:    Option<Backdrop>,
 }
 
 impl Player {
@@ -274,6 +283,17 @@ impl Player {
 			loops: 0,
 			error: None,
 			skip: None,
+			backdrop: None,
+		}
+	}
+
+	/// What shows under the frames' transparent pixels: the first frame's
+	/// backdrop, or the checkerboard while it is unmeasured or opaque (a
+	/// later frame may not be).
+	pub const fn backdrop(&self) -> Backdrop {
+		match self.backdrop {
+			None | Some(Backdrop::None) => Backdrop::Checker,
+			Some(backdrop) => backdrop,
 		}
 	}
 
@@ -433,6 +453,7 @@ impl Player {
 						self.next = slot.seq + 1;
 						self.ring.push_back(slot);
 					},
+					Ahead::Backdrop(backdrop) => self.backdrop = Some(backdrop),
 					Ahead::Idle { frames, index } => self.idle = Some((frames, index)),
 					Ahead::Failed(err) => {
 						self.error = Some(err);
@@ -548,6 +569,7 @@ impl Player {
 				want: room,
 				skip: self.skip.take(),
 				level,
+				measure: self.backdrop.is_none(),
 				buf: Frame::default(),
 			},
 			wake.clone(),

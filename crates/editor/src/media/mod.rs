@@ -20,7 +20,10 @@
 //! - `vector`: SVG. Parsed once on a worker and retained as drawing operations
 //!   at every zoom. The source tree is shared with explicit bitmap export and
 //!   the one-pixel readout worker.
-//! - `paint`: the stage's painter — checkerboard, tiles with snapped seams,
+//! - `backdrop`: what shows under an image's transparent pixels — black or
+//!   white, whichever its content stands out on, else the checkerboard —
+//!   measured on the worker that decodes it.
+//! - `paint`: the stage's painter — the backdrop, tiles with snapped seams,
 //!   retained SVG at the camera transform, sampling, the pixel grid.
 //! - `link`: [`Link`], views whose cameras move as one (compare mode: the view
 //!   being zoomed or panned leads, the others follow in the same frame).
@@ -39,6 +42,7 @@
 //! [`limits::IMAGE_RING`]: stencil_code::limits::IMAGE_RING
 
 mod anim;
+mod backdrop;
 mod camera;
 mod external;
 mod image;

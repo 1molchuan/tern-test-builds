@@ -58,7 +58,7 @@ use stencil_code::{
 	limits::{IMAGE_GPU_BUDGET, IMAGE_PIXELS, IMAGE_TILE, IMAGE_UPLOAD_BYTES},
 	work::{Budget, Handle, Task},
 };
-use stencil_color::PremulRgba8;
+use stencil_color::{PremulRgba8, Rgba8};
 use stencil_hash::{HashMap, HashSet};
 use stencil_image::{
 	Bitmap, Format, Info, Limits, PremulBitmap, Tile, decode, decode_reduced, halve, halve_premul,
@@ -73,6 +73,7 @@ use stencil_ui::{
 use web_time::Instant;
 
 use super::{
+	backdrop::Backdrop,
 	camera::{self, Camera},
 	paint::Draw,
 };
@@ -211,11 +212,11 @@ pub enum Decoded {
 	/// The exact pixels, and how long decoding took (ms).
 	Full {
 		/// Straight RGBA, upright.
-		full:   Arc<Bitmap>,
-		/// No pixel is transparent.
-		opaque: bool,
+		full:     Arc<Bitmap>,
+		/// What shows under its transparent pixels.
+		backdrop: Backdrop,
 		/// Decode time.
-		ms:     f64,
+		ms:       f64,
 	},
 	/// Mip level `n`, premultiplied, in tiles.
 	Level {
@@ -396,11 +397,14 @@ impl Task for Decode {
 							return true;
 						},
 					};
-					let opaque =
-						format == Format::Jpeg || full.pixels.iter().all(|px| px.a() == u8::MAX);
+					let backdrop = if format == Format::Jpeg {
+						Backdrop::None
+					} else {
+						Backdrop::of(&full, Rgba8::premultiply)
+					};
 					let full = Arc::new(full);
 					let ms = since(at);
-					out.push(Decoded::Full { full: Arc::clone(&full), opaque, ms });
+					out.push(Decoded::Full { full: Arc::clone(&full), backdrop, ms });
 					self.full = Some(full);
 					self.stage = match self.preview {
 						// Everything from the preview's level down is sent.
@@ -675,53 +679,54 @@ pub struct Update {
 pub struct Pyramid {
 	/// The exact straight pixels while held, shared with their release
 	/// timer.
-	straight:   Rc<Exact>,
+	straight:     Rc<Exact>,
 	/// The load decoded the exact pixels: level 0 can be cut (after a
 	/// re-decode once they were released).
-	decoded:    bool,
+	decoded:      bool,
 	/// The exact pixels arrived since [`Self::take_landed`] last looked.
-	landed:     bool,
+	landed:       bool,
 	/// The released exact pixels being decoded again.
-	decoding:   Option<Handle<Redecoded>>,
+	decoding:     Option<Handle<Redecoded>>,
 	/// The file, for a re-decode.
-	file:       Arc<[u8]>,
+	file:         Arc<[u8]>,
 	/// Its format.
-	format:     Format,
-	/// No pixel is transparent.
-	pub opaque: bool,
+	format:       Format,
+	/// What shows under its transparent pixels: the checkerboard until the
+	/// exact pixels are measured (nothing for a JPEG).
+	pub backdrop: Backdrop,
 	/// The placeholder until the cover is up: waiting to upload, then on
 	/// the GPU.
-	thumb:      Option<PremulBitmap>,
+	thumb:        Option<PremulBitmap>,
 	/// The placeholder's texture.
-	thumb_key:  Option<ImageKey>,
+	thumb_key:    Option<ImageKey>,
 	/// The needed level's tiles were all on the GPU last frame.
-	sharp:      bool,
+	sharp:        bool,
 	/// Every level's size.
-	sizes:      Vec<[u32; 2]>,
+	sizes:        Vec<[u32; 2]>,
 	/// Levels' premultiplied tiles as they arrive (level 0 only when
 	/// small), shared with the worker copying them for upload.
-	levels:     Vec<Option<Arc<[Tile<PremulRgba8>]>>>,
+	levels:       Vec<Option<Arc<[Tile<PremulRgba8>]>>>,
 	/// Tiles on the GPU.
-	resident:   HashMap<Cell3, Resident>,
+	resident:     HashMap<Cell3, Resident>,
 	/// Bytes on the GPU.
-	bytes:      usize,
+	bytes:        usize,
 	/// Frame counter for the LRU.
-	clock:      u64,
+	clock:        u64,
 	/// Pending uploads.
-	queue:      VecDeque<Upload>,
+	queue:        VecDeque<Upload>,
 	/// Full-resolution tiles being cut.
-	crop:       Option<Handle<(u32, u32, PremulBitmap)>>,
+	crop:         Option<Handle<(u32, u32, PremulBitmap)>>,
 	/// Tiles the running crop was asked for.
-	asked:      HashSet<(u32, u32)>,
+	asked:        HashSet<(u32, u32)>,
 	/// Built levels' tiles being copied for upload.
-	copy:       Option<Handle<(Cell3, PremulBitmap)>>,
+	copy:         Option<Handle<(Cell3, PremulBitmap)>>,
 	/// Tiles the running copy was asked for.
-	copying:    HashSet<Cell3>,
+	copying:      HashSet<Cell3>,
 	/// Scratch: the cells needed this frame.
-	needed:     Vec<Cell3>,
+	needed:       Vec<Cell3>,
 	/// The view the last update settled for, while nothing it read
 	/// changed since ([`Rest`]).
-	rest:       Option<Rest>,
+	rest:         Option<Rest>,
 }
 
 impl Pyramid {
@@ -743,7 +748,11 @@ impl Pyramid {
 			decoding: None,
 			file,
 			format: info.format,
-			opaque: info.format == Format::Jpeg,
+			backdrop: if info.format == Format::Jpeg {
+				Backdrop::None
+			} else {
+				Backdrop::Checker
+			},
 			thumb: None,
 			thumb_key: None,
 			sharp: false,
@@ -763,11 +772,11 @@ impl Pyramid {
 	}
 
 	/// The exact pixels arrived (the load's decode).
-	pub fn set_full<A: HasUi>(&mut self, ui: &mut Ui<A>, full: Arc<Bitmap>, opaque: bool) {
+	pub fn set_full<A: HasUi>(&mut self, ui: &mut Ui<A>, full: Arc<Bitmap>, backdrop: Backdrop) {
 		hold(ui, &self.straight, full);
 		self.decoded = true;
 		self.landed = true;
-		self.opaque = opaque;
+		self.backdrop = backdrop;
 		// Level 0 can be had now.
 		self.rest = None;
 	}

@@ -1,5 +1,5 @@
 /* stencil-editor: the image and 3D model views (`stencil_editor::media`).
-   The stage is painted (checkerboard, tiles, pixel grid): nothing here is
+   The stage is painted (backdrop, tiles, pixel grid): nothing here is
    touched per frame. Controls: the zoom menu and ⓘ in the toolbar's tools
    slot, the animation strip over the image, the ⓘ popover. */
 
@@ -24,6 +24,10 @@
 	/* the pixel grid at high zoom: a step stronger in dark, where --l2 vanishes on the stage */
 	--ed-grid: light-dark(var(--l2), var(--l3));
 	--ed-check-b: var(--l2);
+	/* instead of the squares, under an image whose content stands out on one side only
+	   (backdrop.rs): light content on --ed-backdrop-dark, dark content on --ed-backdrop-light */
+	--ed-backdrop-dark: #000;
+	--ed-backdrop-light: #fff;
 	&.pan,
 	&.space {
 		cursor: grab;

@@ -1,4 +1,5 @@
-//! The stage's painter: the checkerboard under transparent images, the
+//! The stage's painter: what shows under transparent images (the
+//! checkerboard or a solid backdrop, [`Backdrop`]), the
 //! image's textures (tiles, mip levels, frames) with their seams snapped
 //! to device pixels, retained SVG drawings at the current camera transform,
 //! nearest or linear sampling, and the pixel grid at high zoom. It reads a
@@ -14,7 +15,7 @@ use stencil_ui::{
 	gfx::{self, Radii, Rect, Sampling},
 };
 
-use super::camera::Pose;
+use super::{backdrop::Backdrop, camera::Pose};
 
 /// Side of the checkerboard's squares (CSS px).
 const CHECK: f32 = 8.0;
@@ -39,21 +40,21 @@ pub struct Draw {
 #[derive(Default)]
 pub struct Scene {
 	/// Textures bottom to top.
-	pub draws:   Vec<Draw>,
+	pub draws:    Vec<Draw>,
 	/// A retained SVG, instead of image textures.
-	pub svg:     Option<Arc<gfx::Svg>>,
+	pub svg:      Option<Arc<gfx::Svg>>,
 	/// Where the image is.
-	pub pose:    Option<Pose>,
+	pub pose:     Option<Pose>,
 	/// The image's size (image px).
-	pub size:    Size,
+	pub size:     Size,
 	/// Nearest sampling (zoom ≥ 100%).
-	pub nearest: bool,
+	pub nearest:  bool,
 	/// The zoom (1 = 100%), for the pixel grid.
-	pub zoom:    f32,
+	pub zoom:     f32,
 	/// Image px per grid cell (1 for rasters; 0: no grid, as for SVG).
-	pub cell:    f32,
-	/// The image may have transparent pixels (checkerboard under it).
-	pub alpha:   bool,
+	pub cell:     f32,
+	/// What shows under its transparent pixels.
+	pub backdrop: Backdrop,
 }
 
 /// The view's end of the painter.
@@ -63,8 +64,9 @@ pub type Shared = Rc<RefCell<Scene>>;
 pub struct StagePainted {
 	/// The view's scene.
 	scene:  Shared,
-	/// The checkerboard's two tokens and the pixel grid's.
-	tokens: [VarColor; 3],
+	/// The checkerboard's two tokens, the solid backdrop's (whichever is
+	/// shown) and the pixel grid's.
+	tokens: [VarColor; 4],
 }
 
 impl StagePainted {
@@ -76,24 +78,32 @@ impl StagePainted {
 
 impl Painted for StagePainted {
 	fn paint(&mut self, cx: &mut PaintCx<'_>) {
-		let tokens = &mut self.tokens;
-		tokens[0].sync(cx.style, "--ed-check-a");
-		tokens[1].sync(cx.style, "--ed-check-b");
-		tokens[2].sync(cx.style, "--ed-grid");
-		let lines = Lines {
-			check: [tokens[0].get(Rgba::TRANSPARENT), tokens[1].get(Rgba::TRANSPARENT)],
-			grid:  tokens[2].get(Rgba::TRANSPARENT),
+		let scene = self.scene.borrow();
+		let [a, b, solid, grid] = &mut self.tokens;
+		let color = |token: &mut VarColor, name: &str| {
+			token.sync(cx.style, name);
+			token.get(Rgba::TRANSPARENT)
 		};
-		paint(&self.scene.borrow(), lines, cx);
+		let under = match scene.backdrop {
+			Backdrop::None => Under::None,
+			Backdrop::Checker => Under::Check([color(a, "--ed-check-a"), color(b, "--ed-check-b")]),
+			Backdrop::Dark => Under::Solid(color(solid, "--ed-backdrop-dark")),
+			Backdrop::Light => Under::Solid(color(solid, "--ed-backdrop-light")),
+		};
+		let grid = color(grid, "--ed-grid");
+		paint(&scene, under, grid, cx);
 	}
 }
 
-/// The colors the checkerboard (`--ed-check-a`, `--ed-check-b`) and the
-/// pixel grid (`--ed-grid`) are drawn in.
+/// What the stage paints under the image.
 #[derive(Clone, Copy)]
-struct Lines {
-	check: [Rgba; 2],
-	grid:  Rgba,
+enum Under {
+	/// Nothing: the image is opaque.
+	None,
+	/// The checkerboard in `--ed-check-a` and `--ed-check-b`.
+	Check([Rgba; 2]),
+	/// One color: `--ed-backdrop-dark` or `--ed-backdrop-light`.
+	Solid(Rgba),
 }
 
 /// The grid's opacity at `zoom`: none below 400%, full from 800%.
@@ -106,8 +116,8 @@ fn snap(v: f32, scale: f32) -> f32 {
 	(v * scale).round() / scale
 }
 
-/// Paints `scene` into the stage.
-fn paint(scene: &Scene, lines: Lines, cx: &mut PaintCx<'_>) {
+/// Paints `scene` into the stage over `under`, its pixel grid in `lines`.
+fn paint(scene: &Scene, under: Under, lines: Rgba, cx: &mut PaintCx<'_>) {
 	let Some(pose) = scene.pose else {
 		return;
 	};
@@ -128,8 +138,10 @@ fn paint(scene: &Scene, lines: Lines, cx: &mut PaintCx<'_>) {
 	}
 	cx.scene.push_clip(content, Radii::ZERO);
 	cx.scene.push_clip(image, Radii::all(RADIUS));
-	if scene.alpha {
-		checkerboard(cx, lines, image, shown);
+	match under {
+		Under::None => {},
+		Under::Check(colors) => checkerboard(cx, colors, image, shown),
+		Under::Solid(color) => cx.scene.fill(shown, Radii::ZERO, &gfx::Paint::Solid(color)),
 	}
 	if let Some(svg) = &scene.svg {
 		svg.draw(cx.scene, image, None);
@@ -157,17 +169,17 @@ fn paint(scene: &Scene, lines: Lines, cx: &mut PaintCx<'_>) {
 	}
 	let alpha = grid_alpha(scene.zoom);
 	if alpha > 0.0 && scene.cell > 0.0 {
-		grid(cx, scene, pose, Vec2::new(x, y), shown, alpha, lines.grid);
+		grid(cx, scene, pose, Vec2::new(x, y), shown, alpha, lines);
 	}
 	cx.scene.pop_clip();
 	cx.scene.pop_clip();
 }
 
-/// The checkerboard behind the image: 8 px squares of `--ed-check-a` and
-/// `--ed-check-b` anchored at the image's corner, drawn from one cached
-/// texture.
-fn checkerboard(cx: &mut PaintCx<'_>, lines: Lines, image: Rect, shown: Rect) {
-	let [a, b] = lines.check.map(|c| c.to_rgba8().premultiply());
+/// The checkerboard behind the image: 8 px squares of `colors`
+/// (`--ed-check-a`, `--ed-check-b`) anchored at the image's corner, drawn
+/// from one cached texture.
+fn checkerboard(cx: &mut PaintCx<'_>, colors: [Rgba; 2], image: Rect, shown: Rect) {
+	let [a, b] = colors.map(|c| c.to_rgba8().premultiply());
 	let scale = cx.scale.max(0.1);
 	let side = (CHECK_TILE * scale).round() as u32;
 	let square = (CHECK * scale).round().max(1.0) as u32;

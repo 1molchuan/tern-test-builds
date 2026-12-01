@@ -883,6 +883,7 @@ impl ImageView {
 		let mut scene = self.scene.borrow_mut();
 		let mut changed = false;
 		let mut probed = false;
+		let mut backdrop = scene.backdrop;
 		if let Content::Vector(v) = &mut self.content {
 			changed = scene
 				.svg
@@ -893,7 +894,7 @@ impl ImageView {
 				scene.draws.clear();
 			}
 			probed = v.probed();
-			scene.alpha = true;
+			backdrop = v.backdrop;
 		} else if !moving {
 			// Built into the spare list, swapped in when it differs: no
 			// allocation per frame.
@@ -905,7 +906,7 @@ impl ImageView {
 					let update = p.update(ui, cam, dpr, &self.wake, next);
 					more |= update.pending;
 					probed = p.take_landed();
-					scene.alpha = !p.opaque;
+					backdrop = p.backdrop;
 					changed = update.drawn && *next != scene.draws;
 				},
 				Content::Anim(p) => {
@@ -918,7 +919,7 @@ impl ImageView {
 					if let Some(due) = p.due() {
 						ui.wake_at(due);
 					}
-					scene.alpha = true;
+					backdrop = p.backdrop();
 				},
 				Content::Vector(_) | Content::None => {},
 			}
@@ -929,9 +930,13 @@ impl ImageView {
 		let pose = cam.pose();
 		let zoom = cam.zoom();
 		let nearest = zoom >= 1.0 - 1e-4 && !matches!(self.content, Content::Vector(_));
-		let repaint = scene.pose != Some(pose) || scene.nearest != nearest || changed;
+		let repaint = scene.pose != Some(pose)
+			|| scene.nearest != nearest
+			|| scene.backdrop != backdrop
+			|| changed;
 		if repaint {
 			scene.pose = Some(pose);
+			scene.backdrop = backdrop;
 			scene.size = cam.size();
 			scene.zoom = zoom;
 			scene.nearest = nearest;
@@ -1163,9 +1168,9 @@ impl ImageView {
 					self.raster(ui);
 					self.timings.preview = Some(ms);
 				},
-				Decoded::Full { full, opaque, ms } => {
+				Decoded::Full { full, backdrop, ms } => {
 					if let Some(p) = self.raster(ui) {
-						p.set_full(ui, full, opaque);
+						p.set_full(ui, full, backdrop);
 					}
 					self.timings.decode = Some(ms);
 				},

@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - Switching between light and dark appearance is quicker in large windows
 - Notification banners slide off to the right when they time out, like a swiped one, instead of shrinking into the bell
+- Transparent images in the lightbox and file blocks sit on black or white, whichever their content stands out on, instead of a checkerboard that could hide it
 
 #### omp & agent chats
 

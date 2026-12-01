@@ -1,10 +1,11 @@
-//! SVG: parsed once on a worker and retained as vector drawing operations.
+//! SVG: parsed once on a worker and retained as vector drawing operations;
+//! the worker measures its backdrop on a small raster too.
 //!
 //! The painter draws the retained SVG at the camera's current transform;
 //! panning and zooming need no background raster work. The parsed source is
 //! shared with explicit bitmap export and the one-pixel readout worker.
 
-use std::sync::Arc;
+use std::{convert::identity, sync::Arc};
 
 use stencil_code::work::{self, Budget, Handle, Task};
 use stencil_color::Rgba8;
@@ -16,6 +17,11 @@ use stencil_math::{Size, Vec2};
 use stencil_text::SvgFonts;
 use stencil_thread::Wake;
 use stencil_ui::gfx;
+
+use super::backdrop::Backdrop;
+
+/// The longer side (px) of the raster an SVG's backdrop is measured on.
+const MEASURE_SIDE: f32 = 256.0;
 
 /// Parses SVG source and retains its drawing on a worker, with the
 /// document's SVG fonts (the installed fonts and the registered faces) so
@@ -36,15 +42,24 @@ impl Task for Parse {
 		out.push(
 			Svg::parse_with(&self.bytes, &options)
 				.map(|svg| Vector {
-					drawing: Arc::new(gfx::Svg::new(svg.shared_tree())),
-					svg:     Arc::new(svg),
-					probe:   None,
-					read:    None,
+					backdrop: backdrop(&svg),
+					drawing:  Arc::new(gfx::Svg::new(svg.shared_tree())),
+					svg:      Arc::new(svg),
+					probe:    None,
+					read:     None,
 				})
 				.map_err(|err| err.to_string()),
 		);
 		true
 	}
+}
+
+/// What `svg` reads on, measured on a raster [`MEASURE_SIDE`] px on its
+/// longer side (the checkerboard when it does not render).
+fn backdrop(svg: &Svg) -> Backdrop {
+	let size = svg.size();
+	svg.rasterize(MEASURE_SIDE / size.w.max(size.h), None, Limits::NONE)
+		.map_or(Backdrop::Checker, |raster| Backdrop::of(&raster, identity))
 }
 
 /// A pixel in the SVG rendered at a particular device scale.
@@ -82,13 +97,15 @@ impl Task for PixelTask {
 /// A shown SVG, ready to draw as soon as parsing finishes.
 pub struct Vector {
 	/// The parsed source for pixel readout and explicit bitmap export.
-	pub svg:     Arc<Svg>,
+	pub svg:      Arc<Svg>,
 	/// The retained drawing, sharing the parsed source tree.
-	pub drawing: Arc<gfx::Svg>,
+	pub drawing:  Arc<gfx::Svg>,
+	/// What shows under its transparent pixels.
+	pub backdrop: Backdrop,
 	/// The pixel readout in flight.
-	probe:       Option<(Pixel, Handle<Rgba8>)>,
+	probe:        Option<(Pixel, Handle<Rgba8>)>,
 	/// The last pixel read and its color.
-	read:        Option<(Pixel, Rgba8)>,
+	read:         Option<(Pixel, Rgba8)>,
 }
 
 impl Vector {
