@@ -666,6 +666,7 @@ pub struct Settings {
 	pub surface_tab_width:       u8,
 	/// Runs of tool calls and thoughts in chat transcripts on surfaces fold
 	/// under one "Worked · …" head, in every chat style.
+	/// On by default.
 	pub surface_fold:            bool,
 	/// omp's thoughts on surfaces stay open, flush with the answer, without
 	/// the "Thought" head that folds them; the live one keeps its spinner.
@@ -1138,7 +1139,7 @@ impl Default for Settings {
 			surface_md_colors:       None,
 			surface_diffs:           DiffLayout::default(),
 			surface_tab_width:       TAB_WIDTH,
-			surface_fold:            false,
+			surface_fold:            true,
 			expand_thoughts:         false,
 			surface_wrap:            true,
 			context_bar:             true,
