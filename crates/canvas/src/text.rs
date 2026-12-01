@@ -81,7 +81,10 @@ pub struct TextLayout {
 	pub size:        f32,
 	/// Line pitch: `size × LINE_HEIGHT`.
 	pub line_height: f64,
-	/// The widest line.
+	/// The widest line, its trailing spaces included (up to the wrap width):
+	/// an autosized box and the inline editor grow as spaces are typed, so
+	/// the caret after them shows. Lines align by their ink
+	/// ([`TextLine::width`]), as CSS aligns hanging spaces.
 	pub width:       f64,
 	/// All lines' height (one line for empty text, so a caret has room).
 	pub height:      f64,
@@ -168,6 +171,7 @@ fn layout_at(
 	let paragraph = stencil_text::layout(fonts, &[item], max_width.map(|w| w as f32), &para);
 	let line_height = f64::from(size * LINE_HEIGHT);
 	let mut end = 0;
+	let mut full = 0.0f64;
 	let lines: Vec<TextLine> = paragraph
 		.lines
 		.iter()
@@ -184,6 +188,14 @@ fn layout_at(
 				.map(|r| r.text_range.end)
 				.max()
 				.unwrap_or(start);
+			// Runs advance over hanging spaces; the line's width stops before them.
+			let (lo, hi) = line
+				.runs
+				.iter()
+				.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), r| {
+					(lo.min(r.x), hi.max(r.x + r.width))
+				});
+			full = full.max(f64::from((hi - lo).max(line.width)));
 			TextLine {
 				top:      f64::from(line.y),
 				baseline: f64::from(line.baseline),
@@ -192,7 +204,8 @@ fn layout_at(
 			}
 		})
 		.collect();
-	let width = lines.iter().map(|l| l.width).fold(0.0, f64::max);
+	let ink = lines.iter().map(|l| l.width).fold(0.0, f64::max);
+	let width = max_width.map_or(full, |max| full.min(max).max(ink));
 	let height = f64::from(paragraph.height).max(line_height);
 	TextLayout {
 		size,
@@ -364,6 +377,29 @@ mod tests {
 		let clean = layout(&mut fonts, text, &style(18.0), Look::Clean, None).width;
 		let mono = layout(&mut fonts, text, &style(18.0), Look::Mono, None).width;
 		assert!(mono > clean * 1.3, "monospace i is as wide as m: {mono} vs {clean}");
+	}
+
+	#[test]
+	fn trailing_spaces_widen_the_box_up_to_the_wrap_width() {
+		let mut fonts = fonts();
+		let width = |fonts: &mut FontSystem, text: &str, max: Option<f64>| {
+			layout(fonts, text, &style(18.0), Look::Clean, max).width
+		};
+		let a = width(&mut fonts, "a", None);
+		let one = width(&mut fonts, "a ", None);
+		let two = width(&mut fonts, "a  ", None);
+		assert!(a < one && one < two, "each space typed widens the box: {a} {one} {two}");
+		assert!((width(&mut fonts, "a \nb", None) - one).abs() < 1e-6, "before a break too");
+		let wrapped = width(&mut fonts, "a          ", Some(two));
+		assert!(wrapped <= two + 1e-6, "hanging spaces stop at the wrap width: {wrapped}");
+		let mut s = style(18.0);
+		s.align = Align::End;
+		let laid = layout(&mut fonts, "a ", &s, Look::Clean, None);
+		let line = &laid.lines[0];
+		assert!(
+			(laid.line_x(line, laid.width) + line.width - laid.width).abs() < 1e-9,
+			"the ink aligns, the space hangs past it"
+		);
 	}
 
 	#[test]
