@@ -319,9 +319,10 @@
 	}
 }
 
-/* ---------- receipts: what a finished background agent left. A run of them in the transcript is
-   one list, as a Mac's grouped lists are: the rows join with a quiet hairline between them, the
-   state lives in the glyph's tile and the verb's color, and the rest is as neutral as a tool card */
+/* ---------- receipts: what a finished background agent or job left (a job's in the delivery of
+   its result, an omp.status-block with its notes). A run of them in the transcript is one list, as
+   a Mac's grouped lists are: the rows join with a quiet hairline between them, the state lives in
+   the glyph's tile and the verb's color, and the rest is as neutral as a tool card */
 .sf-col[data-role='omp.fleet.receipt'] {
 	--rc-top: var(--l2);
 	--rc-bottom: var(--l2);
@@ -352,7 +353,9 @@
 	}
 	& + .sf-col[data-role='omp.fleet.receipt'] {
 		--rc-top: transparent;
-		margin-top: calc(0px - var(--rd-gap, var(--sp-gap, var(--cn-gap, var(--sf-block-gap)))));
+		margin-top: calc(
+			0px - var(--rc-gap, var(--rd-gap, var(--sp-gap, var(--cn-gap, var(--sf-block-gap)))))
+		);
 		border-top-left-radius: 0;
 		border-top-right-radius: 0;
 	}
@@ -453,6 +456,12 @@
 		gap: 6px;
 		align-self: center;
 	}
+}
+
+/* a delivery's receipts and notes keep a step apart, the gap a run of receipts gives way */
+[data-role='omp.status-block']:has(> .sf-col[data-role='omp.fleet.receipt']) {
+	--rc-gap: 6px;
+	gap: var(--rc-gap);
 }
 
 /* ---------- the composer's addressee: what Enter sends goes to this agent */
