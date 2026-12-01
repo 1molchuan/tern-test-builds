@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - The Work Tape no longer stutters while a large fleet of agents works: its timeline stays smooth and its running spans keep breathing
+- In omp's questions, the highlight over an answered or waiting question spans the whole row instead of stopping at its text
 
 ## 0.9.40
 
