@@ -2766,6 +2766,11 @@
 
 /* ---------- the work fold (omp-transcript.css): the head on the measure in
    Geist; a step shown whole sits flush with the lines, tighter than the conversation's rhythm */
+.sf-chat-reader.sf-main > .sf-work-shots {
+	align-self: center;
+	width: 100%;
+	max-width: var(--rd-measure);
+}
 .sf-chat-reader.sf-main > .sf-work-head {
 	align-self: center;
 	width: 100%;

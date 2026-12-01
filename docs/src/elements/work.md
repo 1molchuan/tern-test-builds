@@ -181,31 +181,42 @@ consecutive steps among `main`'s children go under one `div.sf-work-head` readin
 "Worked for 12.3s" (the summed `took`). A step is a `tool` node, or a reply (a `col`
 or `message` with `chatPart = "reply"`) holding only thoughts (`chatPart =
 "thought"`, each with its own `took`), together with what follows it and adds
-nothing: a note (`chatPart = "note"`), a hidden node, an empty reply, or another
-thought-only reply right after a thought-only one. omp's roles say the same: its
-tool cards (`omp.tool.<name>` on a `card`), replies, thoughts and Spotlight notes.
+nothing: a note or notice (`chatPart = "note"`, `"notice"`), a hidden node, an
+empty reply, or another thought-only reply right after a thought-only one. omp's
+roles say the same: its tool cards (`omp.tool.<name>` on a `card`), replies,
+thoughts, Spotlight notes, usage lines and notices (`omp.notice.*`, such as a rule
+applied), and a reply holding only the gallery of what the turn's reads showed
+(`omp.reads`): its pictures show as small boxes in a grid right over the run's
+head (`div.sf-work-shots`), a click zooming one. Thought-only replies right before a
+`tool` are its reasoning: they join
+its step, whose line reads the tool and whose opened view shows the thoughts above
+the tool's body.
 See [Chat capabilities](../protocol/documents.md#chat-capabilities).
 
 The thoughts opening the reply that ends a run, before its answer, are the run's
-last step, folded inside the reply; the answer sits right under the run
-(`.sf-work-next`). The head times the run from its first block's `at` to the
-answer's (a reply's `at`: when it began, on the same clock), plus the thoughts
+last step, folded inside the reply. A run sits right under the block before it,
+the space going after it, before its answer. The head times the run from its
+first block's `at` to the answer's (a reply's `at`: when it began, on the same
+clock), plus the thoughts
 opening the answer; without both it sums the steps' `took`. Beside the time, the
 lines the run's tools added and removed (the `+N` and `−N` of their `meta`, nested
-tools included) read as one diff stat.
+tools included) read as one diff stat, and each step's line reads its own beside
+its text.
 
 Each step reads as one `div.sf-work-line`: the tool's icon and `intent` (else its
 `title`, with the `command` or `target` beside it), the command and the time on
-hover; a thought step reads "Thought for 3s" by a brain. A tool's `access`
-(`"read"`, `"write"` or `"execute"`) reads as file permissions at the line's right
-end: `r--`, `rw-`, `rwx`. The Spotlight notes on a step (role
+hover; a thought step reads "Thought for 3s" by a brain. A tool whose `access` is
+`"write"` or `"execute"` carries a dot on its icon's corner, amber when it wrote
+files and the accent when it ran an outside program, its tooltip in words
+(`"read"` leaves none). The Spotlight notes on a step (role
 `omp.tool.spotlight`) always fold: the line reads their star and the tokens they
 saved together ("★ 2.2k"). A run shows its last step whole (`.sf-work-now`) under
-the lines of the four before it, the head naming the kinds and count of the
-steps before those ("12 more"), until the agent goes on after it: a reply with
-more than thoughts and the turn's failure (omp's `omp.assistant.abort` and
-`omp.error*`), or another tool call. A cancel, a failed request or the next
-prompt leave it open. It then folds to its head, and a click on the head lines up
+the lines of the four before it, the head naming the tools and count of the
+steps before those (their icons and "+12"), until the agent goes on after it: a
+reply with more than thoughts and no failure (omp's `omp.assistant.abort` and
+`omp.error*`), or another tool call. A cancel, an interrupted reply (its partial
+text included), a failed request or the next prompt leave it open. It then folds
+to its head, and a click on the head lines up
 every step. A click on a line opens its step under it (`.sf-work-open`), the line
 standing for its own head, and a second click folds it back. The blocks of a run
 get `.sf-work`, the ones not shown `.sf-folded`. Nested tools never fold.

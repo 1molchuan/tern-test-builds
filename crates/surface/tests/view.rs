@@ -11565,7 +11565,7 @@ fn empty_replies_of_requests_that_only_called_tools_keep_the_work_run_whole() {
 	assert!(!ui.has_class(pane.el("a").expect("drawn"), "sf-work"), "the answer is no run's");
 	pane.click(heads[0]);
 	pane.sync();
-	assert_eq!(work_lines(&pane).len(), 4, "empty replies add no step");
+	assert_eq!(work_lines(&pane).len(), 3, "empty replies add no step, the thought joins t0's");
 }
 
 #[test]
@@ -11699,11 +11699,116 @@ fn a_runs_head_times_it_by_its_stamps_and_sums_the_lines_its_tools_changed() {
 	);
 	assert_eq!(pane.child_text(head, "add"), "+13");
 	assert_eq!(pane.child_text(head, "del"), "\u{2212}3");
+	// Each step's line reads its own.
+	pane.click(head);
+	pane.sync();
+	let row = pane.child(work_line(&pane, "Edit"), "sf-work-row");
+	assert_eq!(pane.child_text(row, "add"), "+8");
+	assert_eq!(pane.child_text(row, "del"), "\u{2212}1");
 	// The answer's stamp gone, the steps' times sum.
 	pane.frame(json!([["set", "a", {"at": null}]]));
 	pane.sync();
 	let label = pane.child_text(with_class(&pane, "sf-work-head")[0], "sf-work-label");
 	assert!(label.ends_with("0.3s"), "{label}");
+}
+
+#[test]
+fn what_the_reads_showed_rides_with_the_run_in_small_boxes_over_its_head() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let image = |id: &str, name: &str| json!({"id": id, "k": "image", "p": {"role": "omp.reads.image", "blob": format!("{id}-blob"), "alt": name}});
+	let reads = json!({"id": "g", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+		{"id": "g.r", "k": "col", "p": {"role": "omp.reads"}, "c": [
+			{"id": "g.r.i", "k": "row", "p": {"role": "omp.reads.images"}, "c": [
+				image("i0", "t05.png"),
+				image("i1", "t35.png"),
+			]},
+		]},
+	]});
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Shoot it", "done"),
+		reads,
+		bash("t1", "Shoot again", "done"),
+		answer("a"),
+	]);
+	let heads = with_class(&pane, "sf-work-head");
+	assert_eq!(heads.len(), 1, "the gallery splits no run");
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(pane.el("g").expect("drawn"), "sf-folded"), "it folds with its step");
+	let shots = with_class(&pane, "sf-work-shots");
+	assert_eq!(shots.len(), 1);
+	let titles: Vec<String> = ui
+		.children(shots[0])
+		.iter()
+		.filter_map(|&b| ui.attr(b, "title").and_then(|v| v.text()).map(String::from))
+		.collect();
+	assert_eq!(titles, ["t05.png", "t35.png"], "a box per picture");
+	let region = ui.children(ui.parent(heads[0]).expect("seated"));
+	let at = |el: NodeId| region.iter().position(|&c| c == el);
+	assert_eq!(at(shots[0]).map(|i| i + 1), at(heads[0]), "right over the head");
+}
+
+#[test]
+fn an_omp_notice_rides_with_the_step_before_it() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		json!({"id": "n", "k": "col", "c": [
+			{"id": "n.0", "k": "text", "p": {"role": "omp.notice.ttsr", "text": "Rule applied: rs-lazylock"}},
+		]}),
+		bash("t1", "Test it", "done"),
+		answer("a"),
+	]);
+	assert_eq!(with_class(&pane, "sf-work-head").len(), 1, "the rule splits no run");
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("n").expect("drawn"), "sf-folded")
+	);
+}
+
+#[test]
+fn the_thoughts_before_a_call_join_its_step_and_open_with_it() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let thought = json!({"id": "r", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+		{"id": "r.k0", "k": "section", "p": {"role": "omp.thinking", "head": "r.k0/head",
+			"collapsible": true, "collapsed": true, "took": 4_000}, "c": [
+			{"id": "r.k0/head", "k": "text", "p": {"text": "Thought"}},
+			{"id": "r.k0/body", "k": "md", "p": {"text": "Reasoning."}},
+		]},
+	]});
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		thought,
+		bash("t0", "Build it", "done"),
+		bash("t1", "Test it", "done"),
+		answer("a"),
+	]);
+	pane.click(with_class(&pane, "sf-work-head")[0]);
+	pane.sync();
+	assert_eq!(work_lines(&pane), ["Build it", "Test it"], "no line of its own");
+	let line = work_line(&pane, "Build it");
+	pane.click(line);
+	pane.sync();
+	{
+		let ui = &pane.app.ui;
+		for id in ["r", "t0"] {
+			let el = pane.el(id).expect("drawn");
+			assert!(ui.has_class(el, "sf-work-open") && !ui.has_class(el, "sf-folded"), "{id} shows");
+		}
+		let section = pane.el("r.k0").expect("drawn");
+		assert!(!ui.has_class(section, "collapsed"), "the line opens its thought too");
+	}
+	pane.click(line);
+	pane.sync();
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(pane.el("r").expect("drawn"), "sf-folded"));
+	assert!(ui.has_class(pane.el("r.k0").expect("drawn"), "collapsed"), "and closes it");
 }
 
 #[test]
@@ -11729,6 +11834,13 @@ fn a_cancelled_run_stays_open_until_the_agent_goes_on() {
 			.ui
 			.has_class(pane.el("t1").expect("drawn"), "sf-work-now")
 	);
+	// Interrupted while writing, the reply's partial text answers nothing
+	// either.
+	pane.frame(
+		json!([["add", "x.md", "x", "x.0", {"id": "x.md", "k": "md", "p": {"text": "So the"}}]]),
+	);
+	pane.sync();
+	assert_eq!(work_lines(&pane), ["Build it"], "the interrupted reply folds nothing");
 	pane.frame(json!([["add", "t2", "main", null, bash("t2", "Retry it", "running")]]));
 	pane.sync();
 	assert_eq!(work_lines(&pane), [] as [String; 0], "the agent going on folds it");
@@ -11754,7 +11866,7 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 	{
 		let ui = &pane.app.ui;
 		assert!(!ui.has_class(more, "sf-hidden"));
-		assert_eq!(pane.child_text(more, "sf-work-more-count"), "2 more");
+		assert_eq!(pane.child_text(more, "sf-work-more-count"), "+2");
 		let kinds = ui
 			.children(more)
 			.iter()
@@ -11902,10 +12014,6 @@ fn the_thoughts_opening_the_answer_fold_with_the_run_and_intents_read_as_sentenc
 		);
 		assert!(!ui.has_class(pane.el("a").expect("drawn"), "sf-folded"), "the answer shows");
 		assert!(!ui.has_class(pane.el("a.md").expect("drawn"), "sf-work"));
-		assert!(
-			ui.has_class(pane.el("a").expect("drawn"), "sf-work-next"),
-			"the answer sits under the run"
-		);
 	}
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
@@ -11929,10 +12037,11 @@ fn an_opened_thought_reads_under_its_line_which_folds_it_back() {
 			{"id": "r0.k0/body", "k": "md", "p": {"text": "Reasoning."}},
 		]},
 	]});
+	// No call follows the thought: it is a step of its own.
 	pane.main(&[
 		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
-		thought,
 		bash("t0", "Build it", "done"),
+		thought,
 		answer("a"),
 	]);
 	pane.click(with_class(&pane, "sf-work-head")[0]);
@@ -11982,19 +12091,18 @@ fn a_finished_run_folds_to_its_head_which_lines_up_every_step() {
 	let line = work_line(&pane, "Bash");
 	assert!(pane.app.ui.has_class(line, "bare"), "its command reads beside the title");
 	assert_eq!(pane.child_text(pane.child(line, "sf-work-row"), "sf-work-cmd"), "make t1");
-	// The access marker reads as file permissions, its highest letter set apart.
-	let marker = pane.child(pane.child(line, "sf-work-row"), "sf-work-access");
-	let ui = &pane.app.ui;
-	assert_eq!(ui.text_content(marker), "rw-");
-	let top: Vec<String> = ui
-		.children(marker)
-		.iter()
-		.filter(|&&l| ui.has_class(l, "top"))
-		.map(|&l| ui.text_content(l))
-		.collect();
-	assert_eq!(top, ["w"]);
-	let none = pane.child(pane.child(work_line(&pane, "Build it"), "sf-work-row"), "sf-work-access");
-	assert!(pane.app.ui.has_class(none, "none"), "a call without access holds the room");
+	// A call that wrote files marks its icon; one without access, none.
+	let access = |pane: &Pane, text: &str| {
+		let icon = pane.child(pane.child(work_line(pane, text), "sf-work-row"), "sf-work-ic");
+		pane
+			.app
+			.ui
+			.attr(icon, "data-access")
+			.and_then(|v| v.text())
+			.map(String::from)
+	};
+	assert_eq!(access(&pane, "Bash").as_deref(), Some("write"));
+	assert_eq!(access(&pane, "Build it"), None);
 	pane.click(head);
 	pane.sync();
 	assert_eq!(work_lines(&pane), [] as [String; 0], "a second click folds them back");
@@ -12509,20 +12617,21 @@ fn a_chat_without_omp_roles_folds_its_work_chains_its_thoughts_and_marks_its_pro
 		reply("a", json!([thought("a.k0", 1200)])),
 		reply("b", json!([thought("b.k0", 1800)])),
 		json!({"id": "t", "k": "tool", "p": {"title": "Bash", "status": "done"}}),
+		json!({"id": "t2", "k": "tool", "p": {"title": "Read", "status": "done"}}),
 		reply("c", json!([{"id": "c.md", "k": "md", "p": {"text": "Because."}}])),
 		prompt("p2", "Thanks"),
 	]);
 	let heads = with_class(&pane, "sf-work-head");
-	assert_eq!(heads.len(), 1, "the thought-only replies and the tool are one run");
+	assert_eq!(heads.len(), 1, "the thought-only replies and the tools are one run");
 	let label = pane.child_text(heads[0], "sf-work-label");
 	assert!(label.starts_with("Worked for "), "{label}");
 	pane.click(heads[0]);
 	pane.sync();
-	assert_eq!(work_lines(&pane).len(), 2, "the chained thoughts are one step");
+	assert_eq!(work_lines(&pane), ["Bash", "Read"], "the chained thoughts join the tool's step");
 	{
 		let ui = &pane.app.ui;
 		let has = |id: &str, class: &str| ui.has_class(pane.el(id).expect("drawn"), class);
-		for id in ["a", "b", "t"] {
+		for id in ["a", "b", "t", "t2"] {
 			assert!(has(id, "sf-work"), "{id} is work");
 		}
 		for id in ["p1", "c", "p2"] {

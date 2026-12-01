@@ -304,10 +304,21 @@
 .sf-chat-console .sf-work-line.thought > .sf-work-row > .sf-work-ic::before {
 	content: '✻';
 }
+/* what a bash call did tints its glyph instead of a dot: amber when it wrote files, the accent
+   when it ran an outside program (a failure's red wins) */
+.sf-chat-console .sf-work-line > .sf-work-row > .sf-work-ic[data-access]::after {
+	content: none;
+}
+.sf-chat-console .sf-work-line > .sf-work-row > .sf-work-ic[data-access='write'] {
+	color: var(--omp-warning, var(--warn));
+}
+.sf-chat-console .sf-work-line > .sf-work-row > .sf-work-ic[data-access='execute'] {
+	color: var(--sf-c-accent);
+}
 .sf-chat-console .sf-work-line[data-state='error'] > .sf-work-row > .sf-work-ic {
 	color: var(--omp-error, var(--bad));
 }
-.sf-chat-console .sf-work-row > :is(.sf-work-spot, .sf-work-access) {
+.sf-chat-console .sf-work-row > .sf-work-spot {
 	font: inherit;
 }
 /* a thought shown whole in a run: its words on the column, as the lines' */

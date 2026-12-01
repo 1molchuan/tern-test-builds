@@ -2158,9 +2158,6 @@ vi = "Thu gọn công việc  ⏎"
 zh-Hans = "折叠处理过程  ⏎"
 zh-Hant = "摺疊處理過程  ⏎"
 
-[fold.more]
-en = "{count} more"
-
 [fold.ran_programs]
 en = "Ran outside programs"
 ar = "شغّل برامج خارجية"

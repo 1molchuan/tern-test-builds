@@ -27,8 +27,9 @@ pub(super) fn sync_region<A: HasUi>(
 			}
 		}
 		if id == "main" {
-			for (_, head) in cx.st.transcript.folds.drain() {
-				head.remove(cx.ui);
+			let heads: Vec<_> = cx.st.transcript.folds.drain().map(|(_, h)| h).collect();
+			for head in heads {
+				head.remove(cx.ui, cx.st);
 			}
 			cx.st.transcript.thoughts.clear();
 			cx.st.transcript.blocks = Blocks::new();
@@ -112,6 +113,7 @@ pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
 		_ if part::chat(block) == Some(part::Chat::Note) => block.version().hash(&mut h),
 		Kind::Col | Kind::Message if part::reply_shaped(block) => {
 			p.num("at").map(f64::to_bits).hash(&mut h);
+			fold::Shot::of(doc, block).hash(&mut h);
 			for kid in doc.children(block) {
 				let thinking = is_thought(kid);
 				kid.kind().as_str().hash(&mut h);
