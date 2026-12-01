@@ -218,8 +218,8 @@
 	bottom: -2px;
 	width: 6px;
 	height: 6px;
-	border: 1.5px solid var(--tv-bg, var(--panel));
 	border-radius: 50%;
+	box-shadow: 0 0 0 1.5px var(--tv-bg, var(--panel));
 	background: var(--omp-warning, var(--warn));
 }
 .sf-work-row > .sf-work-ic[data-access='execute']::after {
