@@ -254,8 +254,9 @@ impl View {
 		}
 		// `main` heads and folds its runs while rendering: a new choice
 		// redraws it and measures it again.
-		if st.look.fold_work != env.fold_work {
+		if st.look.fold_work != env.fold_work || st.look.fold_reasoning != env.fold_reasoning {
 			st.look.fold_work = env.fold_work;
+			st.look.fold_reasoning = env.fold_reasoning;
 			st.look.force = true;
 			changed = true;
 		}

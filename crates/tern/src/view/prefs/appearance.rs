@@ -508,6 +508,14 @@ fn programs(app: &mut Tern) {
 	switch(
 		app,
 		sec,
+		&stencil_i18n::tr!("prefs.appearance.fold_reasoning"),
+		&stencil_i18n::tr!("prefs.appearance.fold_reasoning_detail"),
+		|s| s.surface_fold_reasoning,
+		|s, v| s.surface_fold_reasoning = v,
+	);
+	switch(
+		app,
+		sec,
 		&stencil_i18n::tr!("prefs.appearance.expand_thoughts"),
 		&stencil_i18n::tr!("prefs.appearance.omp_s_thoughts_stay_open_in_full"),
 		|s| s.expand_thoughts,

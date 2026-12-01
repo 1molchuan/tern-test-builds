@@ -398,6 +398,10 @@ pub struct Env<'a, A: 'static> {
 	/// step running whole ([`crate::fold`]), in every chat style; off (the
 	/// default), every block shows.
 	pub fold_work:         bool,
+	/// Tern's "Fold reasoning into tool calls" setting: under [`Env::fold_work`],
+	/// the thoughts right before a tool call join its step, its line reading
+	/// the call; off (the default), they are a step of their own.
+	pub fold_reasoning:    bool,
 	/// Tern's "Expand thoughts" setting: thoughts (sections whose chat part
 	/// is `thought`, [`is_thought`]) never fold, whatever their `collapsed` prop
 	/// says ([`Cx::held_open`]); `.sf-thoughts-open` on the regions drops a
@@ -1506,6 +1510,8 @@ pub(crate) struct Look {
 	tab_width:        u8,
 	/// [`Env::fold_work`] the DOM was drawn with.
 	fold_work:        bool,
+	/// [`Env::fold_reasoning`] the DOM was drawn with.
+	fold_reasoning:   bool,
 	/// [`Env::expand_thoughts`] the DOM was drawn with.
 	expand_thoughts:  bool,
 	/// [`Env::wrap_code`] the DOM was drawn with.

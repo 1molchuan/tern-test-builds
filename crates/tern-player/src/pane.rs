@@ -293,6 +293,7 @@ fn env<A: 'static>(
 		split_diffs: false,
 		tab_width: TAB_WIDTH,
 		fold_work: false,
+		fold_reasoning: false,
 		expand_thoughts: false,
 		wrap_code: true,
 		chat: Chat::default(),

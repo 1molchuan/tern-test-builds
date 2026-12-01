@@ -668,6 +668,9 @@ pub struct Settings {
 	/// under one "Worked · …" head, in every chat style.
 	/// On by default.
 	pub surface_fold:            bool,
+	/// Under [`Self::surface_fold`], the thoughts right before a tool call
+	/// fold into its step. Off by default.
+	pub surface_fold_reasoning:  bool,
 	/// omp's thoughts on surfaces stay open, flush with the answer, without
 	/// the "Thought" head that folds them; the live one keeps its spinner.
 	pub expand_thoughts:         bool,
@@ -1140,6 +1143,7 @@ impl Default for Settings {
 			surface_diffs:           DiffLayout::default(),
 			surface_tab_width:       TAB_WIDTH,
 			surface_fold:            true,
+			surface_fold_reasoning:  false,
 			expand_thoughts:         false,
 			surface_wrap:            true,
 			context_bar:             true,

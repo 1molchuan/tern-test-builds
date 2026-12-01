@@ -593,7 +593,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: b
 /// every run lose the marks, and each head reads its run.
 fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 	let runs = if cx.env.fold_work {
-		runs(cx.doc(), main)
+		runs(cx.doc(), main, cx.env.fold_reasoning)
 	} else {
 		Vec::new()
 	};
@@ -1103,7 +1103,7 @@ fn seat<A: 'static>(ui: &mut Ui<A>, region: NodeId, decos: &[NodeId], block: Nod
 }
 
 /// The runs of steps among `main`'s children (two steps or more).
-fn runs(doc: &Document, main: &Node) -> Vec<Run> {
+fn runs(doc: &Document, main: &Node, reasoning: bool) -> Vec<Run> {
 	let mut out: Vec<Run> = Vec::new();
 	let mut cur: Vec<Step> = Vec::new();
 	// The block before is a reply holding only thoughts: the next one
@@ -1147,9 +1147,9 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 			},
 			Some(Work::Thoughts(took, _)) => cur.push(Step::new(id, took, None)),
 			Some(Work::Call(call, took)) => match cur.last_mut() {
-				// The thoughts right before a call are its reasoning: they
-				// join its step, the line reading the call.
-				Some(step) if step.call.is_none() && step.at == step.ids[0] => {
+				// The thoughts right before a call are its reasoning: with
+				// `reasoning` they join its step, the line reading the call.
+				Some(step) if reasoning && step.call.is_none() && step.at == step.ids[0] => {
 					step.ids.push((**id).to_owned());
 					step.took = sum(step.took, took);
 					step.call = Some(call);

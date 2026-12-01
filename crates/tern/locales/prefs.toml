@@ -53504,3 +53504,9 @@ ur = "ایڈیٹر میں کھولیں کیا شروع کرتا ہے، فائل 
 vi = "Lệnh mà Mở trong trình soạn thảo khởi động, kèm đường dẫn của tệp: một chương trình và các đối số của nó, chẳng hạn code --wait. Khối Git cũng dùng nó."
 zh-Hans = "“在编辑器中打开”所启动的程序，会附加文件路径：填写程序及其参数，例如 code --wait。Git 块也使用它。"
 zh-Hant = "「在編輯器中開啟」啟動的命令，會附加檔案路徑：一個程式及其引數，例如 code --wait。Git 區塊也使用它。"
+
+[prefs.appearance.fold_reasoning]
+en = "Fold thinking into tool calls"
+
+[prefs.appearance.fold_reasoning_detail]
+en = "With Fold tool calls on, the thinking right before a tool call folds into that call's line instead of showing as a step of its own."

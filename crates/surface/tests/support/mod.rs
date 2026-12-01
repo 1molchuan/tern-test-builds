@@ -262,6 +262,7 @@ impl Pane {
 			split_diffs:       false,
 			tab_width:         TAB_WIDTH,
 			fold_work:         self.work,
+			fold_reasoning:    self.work,
 			expand_thoughts:   self.thoughts,
 			wrap_code:         self.wrap,
 			chat:              self.chat,

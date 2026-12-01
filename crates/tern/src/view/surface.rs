@@ -225,6 +225,8 @@ pub struct Cx {
 	pub tab_width:         u8,
 	/// Runs of tool calls and thoughts fold under one head.
 	pub fold_work:         bool,
+	/// Thoughts before a tool call fold into its step.
+	pub fold_reasoning:    bool,
 	/// omp's thoughts stay open without their heads.
 	pub expand_thoughts:   bool,
 	/// Code in chats wraps long lines.
@@ -291,6 +293,7 @@ impl Cx {
 			split_diffs: app.session.settings.surface_diffs == crate::settings::DiffLayout::Split,
 			tab_width: app.session.settings.surface_tab_width,
 			fold_work: app.session.settings.surface_fold,
+			fold_reasoning: app.session.settings.surface_fold_reasoning,
 			expand_thoughts: app.session.settings.expand_thoughts,
 			wrap_code: app.session.settings.surface_wrap,
 			fold_unfocused: !app.session.settings.keep_composer_open,
@@ -717,6 +720,7 @@ fn env<'a>(
 		split_diffs: cx.split_diffs,
 		tab_width: cx.tab_width,
 		fold_work: cx.fold_work,
+		fold_reasoning: cx.fold_reasoning,
 		expand_thoughts: cx.expand_thoughts,
 		wrap_code: cx.wrap_code,
 		chat: cx.chat,
@@ -1897,6 +1901,7 @@ impl Cx {
 			self.theme_markdown,
 			self.split_diffs,
 			self.fold_work,
+			self.fold_reasoning,
 			self.expand_thoughts,
 			self.wrap_code,
 			self.markdown_composer,
