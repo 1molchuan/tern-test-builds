@@ -472,7 +472,7 @@
 }
 /* the line of a lone receipt reads its glyph, name, verb and meta, so opened it shows no head:
    its summary on the line's text column, the actions beside it. Receipts delivered together
-   keep theirs, the line naming them all. */
+   keep theirs, the line only counting how they ended. */
 .sf-main > .sf-work-open[data-role='omp.fleet.receipt'],
 .sf-main
 	> .sf-work-open

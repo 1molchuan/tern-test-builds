@@ -12244,7 +12244,7 @@ fn a_receipt_between_tool_calls_is_a_step_of_their_run_reading_its_name_and_verb
 }
 
 #[test]
-fn receipts_delivered_together_read_as_one_line_of_their_names_and_the_worst_status() {
+fn receipts_delivered_together_read_as_one_line_counting_how_they_ended_worst_first() {
 	let mut pane = Pane::new();
 	pane.work = true;
 	pane.main(&[
@@ -12254,6 +12254,7 @@ fn receipts_delivered_together_read_as_one_line_of_their_names_and_the_worst_sta
 			{"id": "d.s", "k": "col", "p": {"role": "omp.status-block"}, "c": [
 				receipt("d.0", "bg_2", "done", "finished", "2m55s", "Parse test passes."),
 				receipt("d.1", "bg_4", "failed", "failed", "6m12s · exit 101", "Windows clippy"),
+				receipt("d.2", "bg_5", "done", "finished", "1m02s", "Docs build."),
 				{"id": "d.n", "k": "row", "p": {"role": "omp.notice.warning", "tone": "warning"}, "c": [
 					{"id": "d.n.t", "k": "text", "p": {"text": "Full output was not saved"}},
 				]},
@@ -12265,15 +12266,18 @@ fn receipts_delivered_together_read_as_one_line_of_their_names_and_the_worst_sta
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
 	pane.pass(FOLDED_MS);
-	assert_eq!(work_lines(&pane), ["Build it", "bg_2, bg_4 failed", "Test it"]);
-	let line = work_line(&pane, "bg_2, bg_4 failed");
+	assert_eq!(work_lines(&pane), ["Build it", "1 failed, 2 finished", "Test it"]);
+	let line = work_line(&pane, "1 failed, 2 finished");
 	assert_eq!(
 		attr_of(&pane, line, "data-state").as_deref(),
 		Some("error"),
 		"the worst status reads"
 	);
 	let row = pane.child(line, "sf-work-row");
-	assert_eq!(pane.child_text(row, "sf-work-cmd"), "Parse test passes. · Windows clippy");
+	assert_eq!(
+		pane.child_text(row, "sf-work-cmd"),
+		"Parse test passes. · Windows clippy · Docs build."
+	);
 }
 
 #[test]

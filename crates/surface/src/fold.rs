@@ -54,7 +54,8 @@
 //! ([`crate::kinds::md`]) on the run's columns, the first marked by the brain
 //! and the rest by the rail's dots, the live one keeping its "Thinking…" head;
 //! an event reads its own icon and words (a receipt's status glyph and
-//! "`bg_9` failed", its summary on hover; a
+//! "`bg_9` failed", its summary on hover; receipts delivered together the
+//! worst one's glyph and how many ended each way, "1 failed, 2 finished"; a
 //! message's bubble and "IRC ← Name", its first line on hover), the line's
 //! `data-kind` saying which (`receipt`, `irc`). A bash call that wrote files or
 //! ran an outside program ([`Access`]) carries a dot on its icon's corner, its
@@ -113,6 +114,8 @@
 //!
 //! [`Env::fold_work`]: crate::Env::fold_work
 //! [`Env::expand_thoughts`]: crate::Env::expand_thoughts
+
+use std::cmp::Reverse;
 
 use stencil_hash::{HashMap, HashSet};
 use stencil_i18n::tr;
@@ -683,7 +686,7 @@ struct Event {
 	kind:  &'static str,
 	/// A receipt's status glyph, a message's bubble.
 	icon:  Icon,
-	/// "`bg_9` failed", "IRC ← Name".
+	/// "`bg_9` failed", "1 failed, 2 finished", "IRC ← Name".
 	text:  String,
 	/// A receipt's summary line, a message's first line.
 	cmd:   String,
@@ -741,9 +744,11 @@ impl Event {
 		}
 	}
 
-	/// Receipts `receipts` delivered together: their names ("`bg_2`, `bg_4`")
-	/// and the worst status's verb, their summaries, their meta's stats
-	/// summed, a lone one's meta past its stat; `None` when there are none.
+	/// Receipts `receipts` delivered together: a lone one's name and verb
+	/// ("`bg_9` failed") and its meta past its stat; several, how many ended
+	/// each way, worst first ("1 failed, 2 finished"), the worst's glyph and
+	/// state. Their summaries and their meta's stats summed either way;
+	/// `None` when there are none.
 	fn receipts(doc: &Document, receipts: &[&Node]) -> Option<Self> {
 		let plain = |n: &Node| {
 			text::plain(&Props(n.props()).spans_or_text())
@@ -751,19 +756,20 @@ impl Event {
 				.to_owned()
 		};
 		let part = |r: &Node, role: &str| by_role(doc, r, role).map(plain).filter(|s| !s.is_empty());
-		let (mut names, mut lines, mut stat) = (Vec::new(), Vec::new(), Stat::default());
-		let mut worst: Option<(Ended, String)> = None;
+		let (mut lines, mut stat) = (Vec::new(), Stat::default());
+		// How many ended each way, with the verb the first of them reads.
+		let mut ends: Vec<(Ended, String, usize)> = Vec::new();
 		let mut time = String::new();
 		for &r in receipts {
 			let p = Props(r.props());
 			let ended = Ended::parse(p.str("status"));
-			let verb = part(r, "omp.fleet.receipt.verb")
-				.unwrap_or_else(|| p.str("status").unwrap_or_default().to_owned());
-			if worst.as_ref().is_none_or(|(w, _)| ended > *w) {
-				worst = Some((ended, verb));
+			if let Some((.., n)) = ends.iter_mut().find(|(e, ..)| *e == ended) {
+				*n += 1;
+			} else {
+				let verb = part(r, "omp.fleet.receipt.verb")
+					.unwrap_or_else(|| p.str("status").unwrap_or_default().to_owned());
+				ends.push((ended, verb, 1));
 			}
-			names
-				.extend(part(r, "omp.fleet.receipt.name").or_else(|| p.str("ref").map(str::to_owned)));
 			lines.extend(part(r, "omp.fleet.receipt.line").map(|l| one_line(&l)));
 			if let Some(meta) = part(r, "omp.fleet.receipt.meta") {
 				stat = stat + Stat::words(&meta);
@@ -772,13 +778,29 @@ impl Event {
 				}
 			}
 		}
-		let (ended, verb) = worst?;
+		ends.sort_by_key(|&(e, ..)| Reverse(e));
+		let worst = ends.first()?.0;
+		let text = match receipts {
+			// A lone one's line is its head, hidden once it opens.
+			[r] => {
+				let name = part(r, "omp.fleet.receipt.name")
+					.or_else(|| Props(r.props()).str("ref").map(str::to_owned))
+					.unwrap_or_default();
+				format!("{name} {}", ends[0].1).trim().to_owned()
+			},
+			// Several keep their heads naming each, so the line only counts.
+			_ => ends
+				.iter()
+				.map(|(_, verb, n)| format!("{n} {verb}"))
+				.collect::<Vec<_>>()
+				.join(", "),
+		};
 		Some(Self {
 			kind: "receipt",
-			icon: ended.icon(),
-			text: format!("{} {verb}", names.join(", ")).trim().to_owned(),
+			icon: worst.icon(),
+			text,
 			cmd: lines.join(" · "),
-			state: Some(ended.state()),
+			state: Some(worst.state()),
 			stat,
 			time,
 		})
@@ -786,7 +808,8 @@ impl Event {
 }
 
 /// How a background agent or job ended (a receipt's `status`), least to
-/// most consequential: of several delivered together, the worst reads.
+/// most consequential: of several delivered together, the worst's glyph
+/// reads and its count leads the line.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Ended {
 	Done,

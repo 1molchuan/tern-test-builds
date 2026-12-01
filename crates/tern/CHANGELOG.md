@@ -19,6 +19,12 @@ versions (`src/changelog.rs`).
 
 - Pickers can show a window of a long list: send a slice of it with `window`, and Tern scrolls the whole list and asks for the rows coming into sight with a `range` event
 
+### Fixed
+
+#### omp & agent chats
+
+- In folded work, background agents and commands that finish together read how many finished, failed or stopped ("1 failed, 2 finished") instead of all taking the worst one's status, and no longer name each one twice when opened
+
 ## 0.9.41
 
 ### Added
