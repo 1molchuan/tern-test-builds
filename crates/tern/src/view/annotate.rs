@@ -28,8 +28,13 @@
 //! # The bar
 //!
 //! Tools (select V, pen P, highlighter H, arrow A, rectangle R, ellipse O,
-//! text T: each stays in hand after drawing), then what screenshot markup
-//! tools (`CleanShot` X, Shottr, macOS Markup) add for a picture:
+//! text T: each stays in hand after drawing; as in screenshot markup tools,
+//! a double tap or double click of the pen or highlighter types where it
+//! lands, any tool but the arrow drags what it presses on (text, a badge,
+//! a shape or an arrow; ink is drawn over), a second click on text editing
+//! it, and the press that ends typing only ends it), then
+//! what screenshot markup tools (`CleanShot` X, Shottr, macOS Markup) add
+//! for a picture:
 //!
 //! - **Steps** (N or #): a click puts a numbered badge there, one past the
 //!   highest number on the picture, to name a place "step 2".

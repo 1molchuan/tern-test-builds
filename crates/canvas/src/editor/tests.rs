@@ -4,7 +4,7 @@
 use std::{f64::consts::FRAC_PI_2, sync::Arc};
 
 use stencil_math::{DVec2, Vec2};
-use stencil_ui::{Key, Modifiers, PointerType};
+use stencil_ui::{Cursor, Key, Modifiers, PointerType};
 
 use super::*;
 use crate::{
@@ -1506,6 +1506,93 @@ fn once_a_pen_drew_fingers_select_move_and_pan_whatever_the_tool() {
 }
 
 #[test]
+fn a_pen_double_tap_types_there_and_dots_side_by_side_stay_ink() {
+	let mut ed = editor(vec![]);
+	ed.run(Command::Tool(Tool::Draw));
+	let tap = |ed: &mut Editor, x: f64, clicks: u32, time: f64| {
+		let p = Pointer { clicks, ..contact(PointerType::Pen, 1, x, 300.0, time) };
+		ed.pointer_down(&p);
+		ed.pointer_up(&Pointer { time: time + 40.0, ..p });
+	};
+	// A colon: the host counts a double tap, but the dots stand apart.
+	tap(&mut ed, 300.0, 1, 0.0);
+	tap(&mut ed, 312.0, 2, 150.0);
+	assert_eq!(ed.doc().records().shapes().len(), 2, "two dots");
+	assert!(ed.editing().is_none());
+	// On one spot: the first dot goes and a new text box takes the keys.
+	tap(&mut ed, 500.0, 1, 1000.0);
+	tap(&mut ed, 502.0, 2, 1150.0);
+	let editing = ed.editing().expect("typing").clone();
+	assert!(editing.fresh);
+	assert_eq!(ed.doc().records().shapes().len(), 3, "the dot made way for the box");
+	assert_eq!(ed.tool(), Tool::Draw, "the pen stays in hand");
+	ed.commit_edit("hi", &mut Mono);
+	assert!(matches!(ed.doc().shape(editing.id).map(|s| &s.kind), Some(Kind::Text(_))));
+	assert!(ed.run(Command::Undo));
+	assert_eq!(ed.doc().records().shapes().len(), 2, "one undo takes the text, no dot returns");
+}
+
+/// A one-line text box `id` reading "note", 100 × 24, its corner at
+/// (`x`, `y`).
+fn note(id: u64, x: f64, y: f64) -> Shape {
+	let text = Text {
+		text:     "note".into(),
+		w:        100.0,
+		h:        24.0,
+		style:    TextStyle::default(),
+		autosize: false,
+	};
+	let mut s = Shape::new(Id(id), ZIndex::first(), Kind::Text(text));
+	s.x = x;
+	s.y = y;
+	s
+}
+
+#[test]
+fn marking_tools_move_objects_and_draw_over_ink() {
+	let mut sticky = geo(2, 400, 100, 120, 120, true);
+	if let Kind::Geo(g) = &mut sticky.kind {
+		g.form = Form::Note;
+	}
+	let mut m = Mouse::new(vec![note(1, 100.0, 100.0), sticky, geo(3, 100, 400, 200, 100, false)]);
+	m.ed.run(Command::Tool(Tool::Draw));
+	m.to(150.0, 110.0, NONE);
+	assert_eq!(m.ed.cursor(), Cursor::Move, "over the text the pen would move it");
+	m.drag(DVec2::new(150.0, 110.0), DVec2::new(280.0, 260.0), NONE);
+	assert!(close(m.shape(1).x, 230.0) && close(m.shape(1).y, 250.0), "{:?}", m.shape(1));
+	m.drag(DVec2::new(460.0, 160.0), DVec2::new(460.0, 360.0), NONE);
+	assert!(close(m.shape(2).y, 300.0), "the sticky note moved: {:?}", m.shape(2));
+	assert_eq!(m.ed.doc().records().shapes().len(), 3, "no ink");
+	assert_eq!(m.ed.tool(), Tool::Draw);
+	// Inside a hollow box the pen draws.
+	m.drag(DVec2::new(150.0, 430.0), DVec2::new(250.0, 470.0), NONE);
+	assert!(close(m.shape(3).x, 100.0));
+	assert_eq!(m.ed.doc().records().shapes().len(), 4, "ink");
+	m.to(600.0, 500.0, NONE);
+	assert_eq!(m.ed.cursor(), Cursor::Crosshair, "off the objects, the pen again");
+	m.click(280.0, 260.0, NONE);
+	assert_eq!((m.selected(), m.ed.editing()), (vec![1], None), "a click selects the text");
+	m.click(280.0, 260.0, NONE);
+	assert_eq!(m.ed.editing().map(|e| e.id), Some(Id(1)), "a second click edits it");
+	// The press that ends typing only ends it; the next one draws, the box let
+	// go.
+	m.click(600.0, 500.0, NONE);
+	assert!(m.ed.editing().is_none());
+	assert_eq!(m.ed.doc().records().shapes().len(), 4, "no dot");
+	assert!(m.selected().is_empty());
+	m.click(600.0, 500.0, NONE);
+	assert_eq!(m.ed.doc().records().shapes().len(), 5, "a dot");
+	// Ink is drawn over, never grabbed.
+	m.drag(DVec2::new(600.0, 500.0), DVec2::new(700.0, 520.0), NONE);
+	assert_eq!(m.ed.doc().records().shapes().len(), 6, "a stroke from the dot");
+	// Arrows still start on objects: they attach to them.
+	m.ed.run(Command::Tool(Tool::Arrow));
+	m.drag(DVec2::new(280.0, 260.0), DVec2::new(450.0, 260.0), NONE);
+	assert!(close(m.shape(1).x, 230.0), "the box stayed");
+	assert_eq!(m.ed.doc().records().shapes().len(), 7, "an arrow");
+}
+
+#[test]
 fn a_mouse_wheel_notch_scrolls_forty_px_and_shift_turns_it_sideways() {
 	let mut ed = editor(vec![geo(1, 0, 0, 2000, 2000, false)]);
 	let settle = |ed: &mut Editor, mut t: f64| {
@@ -1878,8 +1965,9 @@ fn a_hovering_pen_casts_the_shadow_of_its_instrument() {
 
 #[test]
 fn the_landing_dot_knows_when_ink_lies_under_it() {
-	let mut m = Mouse::new(vec![geo(1, 100, 100, 100, 100, true)]);
+	let mut m = Mouse::new(vec![]);
 	m.ed.run(Command::Tool(Tool::Draw));
+	m.drag(DVec2::new(100.0, 150.0), DVec2::new(200.0, 150.0), NONE);
 	let hover = |m: &mut Mouse, x: f64| {
 		let p = Pointer {
 			device: PointerType::Pen,
@@ -1889,7 +1977,7 @@ fn the_landing_dot_knows_when_ink_lies_under_it() {
 		m.ed.pointer_move(&p);
 		m.ed.overlay().inked
 	};
-	assert!(hover(&mut m, 150.0), "over the filled square");
+	assert!(hover(&mut m, 150.0), "over the ink");
 	assert!(!hover(&mut m, 400.0), "over the paper");
 	m.ed.pointer_leave();
 	assert!(!m.ed.overlay().inked);

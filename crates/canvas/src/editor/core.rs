@@ -614,12 +614,18 @@ impl Core {
 	/// The topmost unlocked non-group shape at page point `p`.
 	#[must_use]
 	pub fn leaf_at(&self, p: DVec2) -> Option<Id> {
-		let tol = self.tolerance();
-		self.candidates(p, tol).into_iter().find(|&id| {
+		self.leaf_near(p, self.tolerance())
+	}
+
+	/// The topmost unlocked non-group shape whose geometry lies within
+	/// `reach` (page units) of page point `p`.
+	#[must_use]
+	pub fn leaf_near(&self, p: DVec2, reach: f64) -> Option<Id> {
+		self.candidates(p, reach).into_iter().find(|&id| {
 			!self.locked(id)
 				&& self.skeleton(id).is_some_and(|s| {
 					let local = self.doc.transform(id).inverse().transform_point2(p);
-					s.hit(local, tol).is_some()
+					s.hit(local, reach).is_some()
 				})
 		})
 	}
@@ -695,6 +701,18 @@ impl Core {
 		let (w, h) = (size, size * 1.2);
 		let text = Text { text: String::new(), w, h, style, autosize: true };
 		self.new_shape(Kind::Text(text), at - DVec2::new(0.0, h * 0.5))
+	}
+
+	/// Starts typing in a new empty text box at page point `at` (a click of
+	/// the text tool, a double click or double tap elsewhere): it is
+	/// selected and edited, its creation and what is typed one undo step.
+	pub fn start_text(&mut self, at: DVec2) {
+		let shape = self.new_text(at);
+		let id = shape.id;
+		self.mark();
+		self.commit(Change::from(Op::Put(shape)));
+		self.set_selection(vec![id]);
+		self.begin_edit(id, true);
 	}
 
 	/// Deletes `ids` with their descendants as one commit (groups they

@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Drawing on a pasted image or a canvas block: double-tap or double-click with the pen to type there, drag text, sticky notes, shapes and arrows with any drawing tool to move them (tap text again to edit it), and tap away to finish typing without leaving a dot
+
 ### Changed
 
 - Switching between light and dark appearance is quicker in large windows

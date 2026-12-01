@@ -93,22 +93,8 @@ impl Gesture for TextTool {
 			self.edit_new(core, base.id);
 			return;
 		}
-		let existing = core.leaf_at(input.page).filter(|&id| {
-			core
-				.doc
-				.shape(id)
-				.is_some_and(|s| matches!(s.kind, Kind::Text(_)))
-		});
-		if let Some(id) = existing {
-			core.set_selection(vec![id]);
-			core.begin_edit(id, false);
-			return;
-		}
-		let shape = core.new_text(input.page);
-		let id = shape.id;
-		core.mark();
-		core.commit(Change::from(Op::Put(shape)));
-		self.edit_new(core, id);
+		core.start_text(input.page);
+		self.created = true;
 	}
 
 	fn cancel(&mut self, core: &mut Core) {
@@ -205,25 +191,5 @@ mod tests {
 		tool.cancel(&mut core);
 		assert!(core.doc.snapshot().shapes.is_empty() && !core.history.can_undo());
 		assert!(core.editing.is_none() && !tool.busy());
-	}
-
-	#[test]
-	fn a_click_on_a_text_box_edits_it() {
-		let mut core = core();
-		let mut shape = core.new_text(DVec2::new(100.0, 100.0));
-		if let Kind::Text(t) = &mut shape.kind {
-			t.text = "hello".into();
-			t.w = 80.0;
-		}
-		let id = shape.id;
-		core.commit(Change::from(Op::Put(shape)));
-		core.mark();
-		core.outbox.clear();
-		let mut tool = TextTool::default();
-		drag(&mut tool, &mut core, &[mouse(120.0, 100.0, 0.0), mouse(120.0, 100.0, 10.0)]);
-		let editing = core.editing.as_ref().expect("editing");
-		assert_eq!((editing.id, editing.fresh, editing.text.as_str()), (id, false, "hello"));
-		assert!(core.outbox.is_empty(), "nothing created");
-		assert!(!tool.created());
 	}
 }

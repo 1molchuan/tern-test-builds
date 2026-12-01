@@ -6,6 +6,15 @@
 //! tool) and restores the active tool when they end, and sends creation
 //! tools back to select after a shape unless the tool lock is on.
 //!
+//! Tools that mark the page hand two presses to the select tool, as
+//! markup tools (`CleanShot` X, Preview) do: one on an object (a text box,
+//! a sticky note, a shape, an arrow; not ink, which they draw over, nor an
+//! image, which they draw on) moves it, selects it or, twice, edits its
+//! text (a pointer hovering one shows the move cursor), and the press that
+//! ends typing only ends it, so a tap away from the text leaves no dot or
+//! new box. A shape still selected goes when the tool marks again.
+//! Connectors draw from an object: they attach to it.
+//!
 //! Fingers: one finger works the active tool until a pen is seen (or the
 //! user chooses pencil-only drawing); from then on only pens draw and a
 //! finger selects, moves and pans as the select tool does on touch, as in
@@ -33,6 +42,7 @@ use self::route::{Route, Router};
 use super::{Button, Core, Pencil, Pointer, Request, Tool};
 use crate::{
 	geom::DRect,
+	model::Kind,
 	overlay::{self, Instrument, Shadow},
 };
 
@@ -112,6 +122,20 @@ fn inked(core: &Core, page: DVec2) -> bool {
 	})
 }
 
+/// How far (view px) past an object's outline a tool that marks still
+/// grabs it: little, so marks made beside it stay marks.
+const GRAB_PX: f64 = 3.0;
+
+/// Whether the topmost unlocked shape at page point `page` is an object a
+/// tool that marks moves instead of marking over: anything but ink (drawn
+/// over) and images (drawn on).
+fn object_at(core: &Core, page: DVec2) -> bool {
+	core
+		.leaf_near(page, GRAB_PX / core.camera.zoom)
+		.and_then(|id| core.doc.shape(id))
+		.is_some_and(|s| !matches!(s.kind, Kind::Ink(_) | Kind::Image(_)))
+}
+
 /// The gesture for `tool`.
 #[must_use]
 pub fn gesture(tool: Tool) -> Box<dyn Gesture> {
@@ -144,12 +168,22 @@ enum Why {
 	Eraser,
 	/// A finger while only pens draw: it selects and pans (until it lifts).
 	Finger,
+	/// A press on an object, or a pointer hovering one, with a tool that
+	/// would mark it ([`Tools::grabs`]): it moves, selects or edits the
+	/// object (until it lifts, or hovers off it).
+	Grab,
 }
 
 /// A tool standing in for the active one.
 struct Transient {
 	why:     Why,
 	gesture: Box<dyn Gesture>,
+}
+
+/// Whether `tool` puts something on the page where it presses: ink, a
+/// shape, a text box.
+const fn marks(tool: Tool) -> bool {
+	!matches!(tool, Tool::Select | Tool::Lasso | Tool::Hand | Tool::Eraser | Tool::Laser)
 }
 
 /// Whether a tool hands back to select after making a shape.
@@ -178,6 +212,9 @@ pub struct Tools {
 	before:    Option<Tool>,
 	/// The pen's latest view position.
 	pen_at:    Option<DVec2>,
+	/// The contact whose press ended typing with a tool that marks: it does
+	/// nothing more until it lifts.
+	ended:     Option<u32>,
 }
 
 impl Default for Tools {
@@ -193,6 +230,7 @@ impl Default for Tools {
 			last:      None,
 			before:    None,
 			pen_at:    None,
+			ended:     None,
 		}
 	}
 }
@@ -337,7 +375,7 @@ impl Tools {
 		let tool = match why {
 			Why::Space | Why::Middle => Tool::Hand,
 			Why::Eraser => Tool::Eraser,
-			Why::Finger => Tool::Select,
+			Why::Finger | Why::Grab => Tool::Select,
 		};
 		match &self.transient {
 			Some(t) if t.why == why => {},
@@ -357,18 +395,35 @@ impl Tools {
 			&& !matches!(self.tool, Tool::Select | Tool::Hand)
 	}
 
+	/// Whether a press at page point `page` moves the object there instead
+	/// of working the tool: the tool marks, is no connector (those attach to
+	/// it) and has no figure under way (a polygon's next vertex).
+	fn grabs(&self, core: &Core, page: DVec2) -> bool {
+		marks(self.tool)
+			&& !matches!(self.tool, Tool::Arrow | Tool::Line)
+			&& !self.active.busy()
+			&& object_at(core, page)
+	}
+
 	/// A hover move: a pen flipped to its eraser end hovers with the eraser
-	/// (its circle shows where it would erase) and flipping back hands the
-	/// hover back to the tool.
+	/// (its circle shows where it would erase), a pointer over an object the
+	/// tool would move hovers with the select tool, and either hands the
+	/// hover back to the tool when it no longer applies.
 	fn hover(&mut self, core: &mut Core, p: &Pointer) {
-		let erasing = self
-			.transient
-			.as_ref()
-			.is_some_and(|t| t.why == Why::Eraser);
-		if p.button == Button::Eraser && !erasing {
-			self.arm(core, Why::Eraser);
-		} else if p.button != Button::Eraser && erasing {
+		let why = self.transient.as_ref().map(|t| t.why);
+		if p.button == Button::Eraser {
+			if why != Some(Why::Eraser) {
+				self.arm(core, Why::Eraser);
+			}
+			return;
+		}
+		// No contact is down: a pen still pressing is no hover.
+		let over = self.owner.is_none() && self.grabs(core, core.page(p.pos));
+		if why == Some(Why::Eraser) || (why == Some(Why::Grab) && !over) {
 			self.settle_transient(core);
+		}
+		if over && self.transient.is_none() {
+			self.arm(core, Why::Grab);
 		}
 	}
 
@@ -397,6 +452,11 @@ impl Tools {
 	pub fn down(&mut self, core: &mut Core, p: &Pointer) {
 		core.now = p.time;
 		core.coarse = p.device != PointerType::Mouse;
+		// A press ends the in-place edit, keeping what was typed.
+		let typed = core.editing.is_some();
+		if typed {
+			super::edit::end(core);
+		}
 		if p.device == PointerType::Pen {
 			self.pen_at = Some(p.pos);
 			// It touches the paper: nothing hovers.
@@ -422,6 +482,7 @@ impl Tools {
 					return;
 				}
 				core.mark();
+				let page = core.page(p.pos);
 				if route == Route::Erase || p.button == Button::Eraser {
 					self.arm(core, Why::Eraser);
 				} else if p.button == Button::Middle {
@@ -430,17 +491,30 @@ impl Tools {
 					self.arm(core, Why::Space);
 				} else if self.finger_selects(p) {
 					self.arm(core, Why::Finger);
-				} else if self
-					.transient
-					.as_ref()
-					.is_some_and(|t| t.why == Why::Eraser)
-				{
-					// The pen hovered with its eraser end and now presses its tip.
-					self.settle_transient(core);
+				} else if self.grabs(core, page) {
+					self.arm(core, Why::Grab);
+				} else {
+					if self
+						.transient
+						.as_ref()
+						.is_some_and(|t| matches!(t.why, Why::Eraser | Why::Grab))
+					{
+						// The pen hovered with its eraser end, or over an object,
+						// and now presses its tip elsewhere.
+						self.settle_transient(core);
+					}
+					if marks(self.tool) && !self.active.busy() {
+						// Marking again lets go of what a press on an object (or
+						// typing) left selected: the style in hand is the tool's.
+						core.set_selection(Vec::new());
+						if typed {
+							self.ended = Some(p.id);
+							return;
+						}
+					}
 				}
 				self.last = Some(p.clone());
 				self.owner = Some(p.id);
-				let page = core.page(p.pos);
 				self.current().down(core, Input { pointer: p, page });
 			},
 		}
@@ -498,7 +572,7 @@ impl Tools {
 			},
 			Route::Tap(_) | Route::Ignore => {},
 			Route::Tool | Route::Erase => {
-				if self.busy() && self.owner.is_some_and(|o| o != p.id) {
+				if self.ended == Some(p.id) || (self.busy() && self.owner.is_some_and(|o| o != p.id)) {
 					return;
 				}
 				let hovering = !self.busy();
@@ -528,6 +602,9 @@ impl Tools {
 			Route::Tap(n) => self.tap(core, n),
 			Route::Ignore => {},
 			Route::Tool | Route::Erase => {
+				if self.ended.take_if(|&mut e| e == p.id).is_some() {
+					return;
+				}
 				if p.button == Button::Secondary || self.owner.is_some_and(|o| o != p.id) {
 					return;
 				}
@@ -544,6 +621,11 @@ impl Tools {
 				}
 				self.settle_transient(core);
 				self.hop(core);
+				if p.device != PointerType::Touch && p.button == Button::Primary && !self.busy() {
+					// A mouse or pen left over an object (one it just moved)
+					// hovers it again.
+					self.hover(core, p);
+				}
 			},
 		}
 	}
@@ -551,6 +633,7 @@ impl Tools {
 	/// The host took contact `id` away (or the window lost focus): its
 	/// gesture is abandoned and transient tools end.
 	pub fn pointer_cancel(&mut self, core: &mut Core, id: u32) {
+		self.ended.take_if(|&mut e| e == id);
 		if self.router.cancel(id) {
 			let room = core.room();
 			core.motion.cancel_pinch(&core.camera, core.now, &room);
@@ -574,7 +657,7 @@ impl Tools {
 			if self
 				.transient
 				.as_ref()
-				.is_some_and(|t| t.why == Why::Eraser)
+				.is_some_and(|t| matches!(t.why, Why::Eraser | Why::Grab))
 			{
 				self.settle_transient(core);
 			}
@@ -641,6 +724,11 @@ impl Tools {
 	/// The cursor over the view.
 	pub fn cursor(&self, core: &Core) -> Cursor {
 		match &self.transient {
+			// Over an object the tool would move, the press moves it.
+			Some(t) if t.why == Why::Grab => match t.gesture.cursor(core) {
+				Cursor::Default => Cursor::Move,
+				cursor => cursor,
+			},
 			Some(t) => t.gesture.cursor(core),
 			None => self.active.cursor(core),
 		}

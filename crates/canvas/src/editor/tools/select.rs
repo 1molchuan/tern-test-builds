@@ -969,12 +969,7 @@ impl Select {
 				.filter(|id| core.selection.contains(id))
 		});
 		let Some(id) = hit else {
-			let text = core.new_text(page);
-			let id = text.id;
-			core.mark();
-			core.commit(Change::from(Op::Put(text)));
-			core.set_selection(vec![id]);
-			core.begin_edit(id, true);
+			core.start_text(page);
 			return;
 		};
 		match core.doc.shape(id).map(|s| &s.kind) {

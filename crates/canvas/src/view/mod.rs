@@ -1038,7 +1038,8 @@ fn surface_event<A: CanvasHost>(app: &mut A, key: u64, ev: &mut Event) {
 			// takes the keys itself.
 			ev.prevent();
 			ev.stop();
-			textedit::commit(ui, &inner);
+			// The editor ends the edit on the press, with what was typed.
+			textedit::retype(ui, &inner);
 			chrome::pointer(ui, &inner, ev.pointer.kind);
 			ui.focus(inner.surface);
 			ui.set_pointer_capture(inner.surface);

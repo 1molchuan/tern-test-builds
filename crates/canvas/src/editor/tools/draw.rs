@@ -14,6 +14,10 @@
 //! instead of drawing, as one undo step; the doomed ink fades while the
 //! scribble is drawn. A scribble over nothing stays ink.
 //!
+//! A double tap (or double click) on one spot types there instead: the
+//! first tap's dot is taken back and a text box opens where the second
+//! landed. Dots tapped side by side (a colon, an umlaut) stay ink.
+//!
 //! While no button is down, a hovering pen or mouse shows the nib's
 //! footprint where it would draw: a faint dot of the ink, or the
 //! highlighter's chisel.
@@ -26,6 +30,7 @@ use super::{
 	geo::{Draft, stroke},
 };
 use crate::{
+	doc::{Entry, Write},
 	editor::{Core, Pointer, WIDTHS},
 	geom::{self, DRect},
 	ink::{self, Drawing, Sample},
@@ -44,6 +49,11 @@ const WET_FADE: f32 = 0.7;
 /// A stroke in progress is checked for a scratch-out every this many
 /// samples.
 const SCRATCH_EVERY: usize = 4;
+/// How far (view px) a mouse may stray from where it pressed and still tap
+/// (a finger or a pen: the host's touch slop).
+const TAP_PX: f64 = 4.0;
+/// How near (view px) to the first tap the second of a double tap lands.
+const DOUBLE_PX: f64 = 6.0;
 
 /// Pressure ink and the highlighter, with hold-to-snap recognition.
 #[derive(Debug)]
@@ -55,6 +65,9 @@ pub struct Draw {
 	/// The stroke this tool committed last and where it ended (page):
 	/// ⇧-pressing continues from there with a straight segment.
 	last_end: Option<(Id, DVec2)>,
+	/// The dot the last stroke left when it was a tap, and where it landed
+	/// (page): a double tap there takes it back and types instead.
+	tap:      Option<(Id, DVec2)>,
 }
 
 /// The stroke being drawn.
@@ -70,6 +83,9 @@ struct Stroke {
 	scratched: Vec<Id>,
 	/// When the pen went down, ms.
 	start:     f64,
+	/// How far (view px) the stroke may stray from where it landed and
+	/// still be a tap.
+	slop:      f64,
 }
 
 /// A recognized figure, ready to create.
@@ -109,7 +125,7 @@ struct Previous {
 impl Draw {
 	/// The tool.
 	pub const fn new(pen: crate::model::Pen) -> Self {
-		Self { pen, stroke: None, previous: None, last_end: None }
+		Self { pen, stroke: None, previous: None, last_end: None, tap: None }
 	}
 
 	/// Feeds a real sample and the platform's predictions after it.
@@ -211,6 +227,12 @@ impl Draw {
 			return;
 		}
 		let points: Vec<DVec2> = stroke.drawing.points().collect();
+		let zoom = core.camera.zoom;
+		let tapped = points.first().copied().filter(|&first| {
+			points
+				.iter()
+				.all(|p| p.distance(first) * zoom <= stroke.slop)
+		});
 		let Some((corner, mut ink)) = stroke.drawing.finish() else {
 			return;
 		};
@@ -224,6 +246,7 @@ impl Draw {
 		let shape = core.new_shape(Kind::Ink(ink), corner);
 		let id = shape.id;
 		self.last_end = points.last().map(|&end| (id, end));
+		self.tap = tapped.map(|at| (id, at));
 		core.mark();
 		core.commit(Change::from(Op::Put(shape)));
 		core.mark();
@@ -241,6 +264,13 @@ impl Draw {
 			core.overlay.hidden.retain(|&id| id != replaced);
 		}
 	}
+}
+
+/// Takes back dot `id` when making it is the newest undo step and all it
+/// did (a double tap's first tap); whether it did.
+fn take_back(core: &mut Core, id: Id) -> bool {
+	let made = core.history.undoable().next().map(Entry::writes);
+	matches!(made.as_deref(), Some([Write::Shape(None, Some(dot))]) if dot.id == id) && core.undo()
 }
 
 /// The ink strokes the stroke being drawn (for `ms` so far) scratches out
@@ -530,6 +560,18 @@ impl Gesture for Draw {
 		self.cancel_stroke(core);
 		core.overlay.tip = None;
 		let p = input.pointer;
+		if let Some((dot, at)) = self.tap.take()
+			&& p.clicks >= 2
+			&& !p.mods.shift
+			&& core.camera.to_view(at).distance(p.pos) <= DOUBLE_PX
+		{
+			if take_back(core, dot) {
+				self.previous = None;
+				self.last_end = None;
+			}
+			core.start_text(input.page);
+			return;
+		}
 		let (size, color) = self.nib(core);
 		let mut drawing =
 			Drawing::new(self::input(p.device), self.pen, core.style.brush, size, color);
@@ -543,8 +585,18 @@ impl Gesture for Draw {
 			drawing.push(start, core.camera.zoom);
 		}
 		Self::feed(core, &mut drawing, p, input.page);
-		self.stroke =
-			Some(Stroke { drawing, ghost: None, snapped: None, scratched: Vec::new(), start: p.time });
+		let slop = match p.device {
+			PointerType::Mouse => TAP_PX,
+			PointerType::Pen | PointerType::Touch => f64::from(core.tuning.touch_slop),
+		};
+		self.stroke = Some(Stroke {
+			drawing,
+			ghost: None,
+			snapped: None,
+			scratched: Vec::new(),
+			start: p.time,
+			slop,
+		});
 		self.hold(core, p.time);
 	}
 
@@ -598,6 +650,7 @@ impl Gesture for Draw {
 	fn cancel(&mut self, core: &mut Core) {
 		self.cancel_stroke(core);
 		self.previous = None;
+		self.tap = None;
 	}
 
 	fn finish(&mut self, core: &mut Core) {

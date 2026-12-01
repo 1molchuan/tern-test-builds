@@ -776,7 +776,9 @@ impl Editor {
 		}
 	}
 
-	/// A press.
+	/// A press. It ends the in-place edit, keeping the text (hosts hand
+	/// over what was typed first, [`Self::edit_text`]); with a tool that
+	/// marks the page, that press only ends it.
 	pub fn pointer_down(&mut self, p: &Pointer) {
 		self.settle();
 		self.tools.down(&mut self.core, p);

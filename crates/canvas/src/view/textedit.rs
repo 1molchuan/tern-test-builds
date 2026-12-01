@@ -111,7 +111,7 @@ fn beside<A: 'static>(ui: &mut Ui<A>, inner: &Inner, side: Side) {
 }
 
 /// Shows the textarea's text in the edited shape as typed.
-fn retype<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
+pub(super) fn retype<A: 'static>(ui: &mut Ui<A>, inner: &Inner) {
 	let text = ui.input_value(inner.text).to_owned();
 	let mut st = inner.state.borrow_mut();
 	if st.edit.is_some() {
