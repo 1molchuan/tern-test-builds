@@ -698,8 +698,14 @@ mod tests {
 	/// The tags along `tree_json`'s tree, depth first, `>` for nesting.
 	fn tags(nodes: &[Json], out: &mut Vec<String>, prefix: &str) {
 		for n in nodes {
-			let name = n["id"].as_str().map_or_else(|| n["tag"].as_str().unwrap().to_owned(), str::to_owned);
-			let path = if prefix.is_empty() { name } else { format!("{prefix}>{name}") };
+			let name = n["id"]
+				.as_str()
+				.map_or_else(|| n["tag"].as_str().unwrap().to_owned(), str::to_owned);
+			let path = if prefix.is_empty() {
+				name
+			} else {
+				format!("{prefix}>{name}")
+			};
 			out.push(path.clone());
 			if let Some(kids) = n["children"].as_array() {
 				tags(kids, out, &path);

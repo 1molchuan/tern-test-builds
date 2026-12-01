@@ -188,7 +188,8 @@ fn layout_at(
 				.map(|r| r.text_range.end)
 				.max()
 				.unwrap_or(start);
-			// Runs advance over hanging spaces; the line's width stops before them.
+			// Runs advance over hanging spaces; the line's width stops before
+			// them.
 			let (lo, hi) = line
 				.runs
 				.iter()
