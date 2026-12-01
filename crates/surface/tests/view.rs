@@ -3286,6 +3286,7 @@ fn folded_work_blocks_mount_as_stubs_and_do_not_delay_the_bottom_answer() {
 	);
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	pane.click(work_line(&pane, "Step 0"));
 	pane.sync();
 	assert!(
@@ -11748,6 +11749,7 @@ fn spotlight_notes_fold_with_the_work_run_they_follow() {
 	assert_eq!(work_lines(&pane), [] as [String; 0], "a finished run folds to its head");
 	pane.click(heads[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), ["Bash", "Read"], "notes add no step");
 	let ui = &pane.app.ui;
 	for id in ["t1", "n1", "t2", "n2", "n3"] {
@@ -11790,6 +11792,7 @@ fn empty_replies_of_requests_that_only_called_tools_keep_the_work_run_whole() {
 	assert!(!ui.has_class(pane.el("a").expect("drawn"), "sf-work"), "the answer is no run's");
 	pane.click(heads[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane).len(), 3, "empty replies add no step, the thought joins t0's");
 }
 
@@ -11926,6 +11929,7 @@ fn a_receipt_between_tool_calls_is_a_step_of_their_run_reading_its_name_and_verb
 	);
 	pane.click(heads[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), ["Build it", "bg_9 failed", "Test it"]);
 	let line = work_line(&pane, "bg_9 failed");
 	assert_eq!(attr_of(&pane, line, "data-kind").as_deref(), Some("receipt"));
@@ -11965,6 +11969,7 @@ fn receipts_delivered_together_read_as_one_line_of_their_names_and_the_worst_sta
 	]);
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), ["Build it", "bg_2, bg_4 failed", "Test it"]);
 	let line = work_line(&pane, "bg_2, bg_4 failed");
 	assert_eq!(
@@ -12054,6 +12059,7 @@ fn an_incoming_irc_message_between_tool_calls_is_a_step_of_their_run() {
 	);
 	pane.click(heads[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), ["Build it", "IRC ← UxCharts", "Test it"]);
 	let line = work_line(&pane, "IRC ← UxCharts");
 	assert_eq!(attr_of(&pane, line, "data-kind").as_deref(), Some("irc"));
@@ -12247,6 +12253,7 @@ fn the_thoughts_before_a_call_join_its_step_and_open_with_it() {
 	]);
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), ["Build it", "Test it"], "no line of its own");
 	let line = work_line(&pane, "Build it");
 	pane.click(line);
@@ -12281,6 +12288,7 @@ fn opening_a_step_keeps_a_tools_preview_and_folding_it_back_closes_what_its_butt
 	pane.main(&[json!({"id": "q", "k": "md", "p": {"text": "Why?"}}), previewed, shut, answer("a")]);
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	let line = work_line(&pane, "Build it");
 	pane.click(line);
 	pane.sync();
@@ -12493,6 +12501,7 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 	pane.click(more);
 	pane.sync();
 	assert_eq!(work_lines(&pane), (0..6).map(|i| format!("Step {i}")).collect::<Vec<_>>());
+	pane.pass(FOLDED_MS);
 	assert!(pane.app.ui.parent(more).is_none());
 	// A line opens its step under it, and folds it back.
 	pane.click(work_line(&pane, "Step 1"));
@@ -12576,6 +12585,7 @@ fn a_spotlight_note_reads_as_its_star_and_figure_on_its_steps_line() {
 	]);
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	let line = work_line(&pane, "Build it");
 	let row = pane.child(line, "sf-work-row");
 	assert_eq!(pane.child_text(row, "sf-work-spot"), "\u{f005}2.2k", "the step's notes sum");
@@ -12631,6 +12641,7 @@ fn the_thoughts_opening_the_answer_fold_with_the_run_and_intents_read_as_sentenc
 	}
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), ["Build it", "Thought for 3s"]);
 	pane.click(work_line(&pane, "Thought for 3s"));
 	pane.sync();
@@ -12660,6 +12671,7 @@ fn an_opened_thought_reads_under_its_line_which_folds_it_back() {
 	]);
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	let line = work_line(&pane, "Thought for 14s");
 	pane.click(line);
 	pane.sync();
@@ -13268,6 +13280,7 @@ fn a_chat_without_omp_roles_folds_its_work_chains_its_thoughts_and_marks_its_pro
 	assert!(label.starts_with("Worked for "), "{label}");
 	pane.click(heads[0]);
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), ["Bash", "Read"], "the chained thoughts join the tool's step");
 	{
 		let ui = &pane.app.ui;
