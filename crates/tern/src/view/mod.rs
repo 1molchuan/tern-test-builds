@@ -1288,6 +1288,7 @@ impl Tern {
 	/// reads pastes itself) and brings the pane's view back to the live end,
 	/// as typing does ([`stencil_termview::Grid::show_input`]).
 	pub fn paste_into(&mut self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		stencil_termview::release_held(self, pane);
 		composer::send_kept(self, pane);
 		// What a paste does to the composer is the program's to tell.
 		composer::sent(self, pane, stencil_surface::EditSent::Other);
@@ -1722,6 +1723,11 @@ impl TermHost for Tern {
 		term
 			.zip(self.stage.surfaces(id))
 			.is_some_and(|(term, views)| views.pages(&self.ui, term))
+	}
+
+	/// While its pane's agent starts ([`composer::holds`]).
+	fn grid_holds(&mut self, id: u64, input: stencil_termview::Sending<'_>) -> bool {
+		composer::holds(self, id, input)
 	}
 
 	fn grid_text(&mut self, _id: u64, text: &str) -> bool {

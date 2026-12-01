@@ -300,16 +300,18 @@ pub fn line(text: &str, at: usize, down: bool) -> Option<usize> {
 	Some(byte_to_utf16(text, to))
 }
 
-/// How long expectations wait, after the latest input or match, for a frame
-/// that matches one (ms of the document clock) before [`Predict`] drops
-/// them.
+/// How long expectations wait for a frame that matches one (ms of the
+/// document clock) before [`Predict`] drops them, counted from the
+/// program's first frame after the latest input or match.
 ///
-/// Seconds: a program paced by frame credits holds its echo until the
-/// window acknowledges the frames before it, and over a phone's link during
-/// a streaming agent turn that takes more than a second. Dropping them
-/// sooner turns the slow echo into an outside change to the text the
-/// host's keyboard is editing (the typing vanishes; Android's keyboard drops
-/// the word it is composing).
+/// Not from the input: a program that draws nothing has not read it yet
+/// (it is starting, or its event loop is busy), however long that takes.
+/// Seconds once it draws: a program paced by frame credits holds its echo
+/// until the window acknowledges the frames before it, and over a phone's
+/// link during a streaming agent turn that takes more than a second.
+/// Dropping them sooner turns the slow echo into an outside change to the
+/// text the host's keyboard is editing (the typing vanishes; Android's
+/// keyboard drops the word it is composing).
 pub const EXPECT_MS: f64 = 5000.0;
 
 /// A program's text and caret (UTF-16): one it reported, or one it is
@@ -380,18 +382,22 @@ pub enum Sent<'a> {
 /// When the program reports its state ([`Predict::reconcile`]): the newest
 /// expectation clears them all; an older one drops those through it; the
 /// state the program had when the oldest went out (the base) keeps them
-/// waiting; anything else drops them (its state wins). They go once
-/// [`EXPECT_MS`] pass with neither input nor a match ([`Predict::expire`]),
-/// so typing on while the program is slow never drops them.
+/// waiting; anything else drops them (its state wins). They wait as long as
+/// the program draws nothing after the latest input or match: it has not
+/// read that input yet. Once it draws ([`Predict::heard`]), they go after
+/// [`EXPECT_MS`] without a match ([`Predict::expire`]), so typing on while
+/// the program is slow never drops them, and input it took without showing
+/// never leaves them standing.
 #[derive(Clone, Debug, Default)]
 pub struct Predict {
 	/// The program's state when the oldest pending expectation went out.
 	base:  Echo,
 	/// Pending expectations, oldest first.
 	queue: VecDeque<Echo>,
-	/// When the latest expectation went out or one last matched (document
-	/// ms).
-	since: f64,
+	/// When the program first drew after the latest input or match
+	/// (document ms), where the wait runs from; `None` while it has drawn
+	/// nothing since.
+	drew:  Option<f64>,
 }
 
 impl Predict {
@@ -401,14 +407,25 @@ impl Predict {
 		self.queue.back()
 	}
 
-	/// Expects the program to show `next` after input sent at `now`, while
-	/// its last report is `shown` (the base when nothing was pending).
-	pub fn expect(&mut self, shown: impl FnOnce() -> Echo, next: Echo, now: f64) {
+	/// Expects the program to show `next` after input sent just now, while
+	/// its last report is `shown` (the base when nothing was pending); the
+	/// wait starts over at its next frame.
+	pub fn expect(&mut self, shown: impl FnOnce() -> Echo, next: Echo) {
 		if self.queue.is_empty() {
 			self.base = shown();
 		}
-		self.since = now;
+		self.drew = None;
 		self.queue.push_back(next);
+	}
+
+	/// The program drew at `now`: the expectations' wait starts, unless it
+	/// already runs. Whether it started (false without expectations).
+	pub const fn heard(&mut self, now: f64) -> bool {
+		if self.queue.is_empty() || self.drew.is_some() {
+			return false;
+		}
+		self.drew = Some(now);
+		true
 	}
 
 	/// Drops every expectation: input with an unknown effect went out, or
@@ -418,9 +435,9 @@ impl Predict {
 	}
 
 	/// Whether the expectations have waited past [`EXPECT_MS`] at `now`
-	/// since the latest input or match.
+	/// since the program drew after the latest input or match.
 	pub fn expired(&self, now: f64) -> bool {
-		!self.queue.is_empty() && now - self.since > EXPECT_MS
+		!self.queue.is_empty() && self.drew.is_some_and(|at| now - at > EXPECT_MS)
 	}
 
 	/// Drops the expectations once [`Predict::expired`].
@@ -441,7 +458,8 @@ impl Predict {
 			self.clear();
 		} else if let Some(i) = self.queue.iter().position(|e| e.is(text, cursor)) {
 			self.base = self.queue.drain(..=i).next_back().unwrap_or_default();
-			self.since = now;
+			// It read part of the input: the wait for the rest starts over.
+			self.drew = None;
 		} else if !self.base.is(text, cursor) {
 			self.clear();
 		}
@@ -616,13 +634,13 @@ mod tests {
 		Echo { text: text.to_owned(), cursor }
 	}
 
-	/// Expectations `a`, `ab`, `abc` typed from an empty text at time 0.
+	/// Expectations `a`, `ab`, `abc` typed from an empty text.
 	fn typed_abc() -> Predict {
 		let mut p = Predict::default();
 		let mut at = echo("", 0);
 		for c in ["a", "b", "c"] {
 			let next = at.typed(c);
-			p.expect(|| echo("", 0), next.clone(), 0.0);
+			p.expect(|| echo("", 0), next.clone());
 			at = next;
 		}
 		p
@@ -639,14 +657,16 @@ mod tests {
 	#[test]
 	fn an_older_expectation_drops_those_through_it() {
 		let mut p = typed_abc();
+		assert!(p.heard(10.0));
 		p.reconcile("ab", 2, 10.0);
 		assert_eq!(p.newest(), Some(&echo("abc", 3)));
 		// The matched state is the new base: reporting it again waits on.
 		p.reconcile("ab", 2, 20.0);
 		assert_eq!(p.newest(), Some(&echo("abc", 3)));
-		// Its match restarted the clock.
-		p.reconcile("ab", 2, 10.0 + EXPECT_MS);
-		assert_eq!(p.newest(), Some(&echo("abc", 3)));
+		// Its match restarted the wait, from the program's next frame.
+		assert!(!p.expired(20.0 + EXPECT_MS));
+		assert!(p.heard(20.0));
+		assert!(p.expired(21.0 + EXPECT_MS));
 	}
 
 	#[test]
@@ -660,21 +680,27 @@ mod tests {
 	}
 
 	#[test]
-	fn expectations_outlast_typing_and_expire_without_a_match() {
+	fn expectations_wait_out_a_program_that_draws_nothing_then_expire() {
 		let mut p = typed_abc();
-		assert!(!p.expired(EXPECT_MS));
-		// Typing on while the program has not answered keeps them all.
-		p.expect(|| echo("", 0), echo("abcd", 4), EXPECT_MS);
-		assert!(!p.expired(2.0 * EXPECT_MS));
-		p.reconcile("", 0, 2.0 * EXPECT_MS);
+		// Drawing nothing, the program has not read the input, however long.
+		assert!(!p.expired(10.0 * EXPECT_MS));
+		let at = 10.0 * EXPECT_MS;
+		assert!(p.heard(at));
+		assert!(!p.heard(at + 1.0), "the wait already runs");
+		assert!(!p.expired(at + EXPECT_MS));
+		// Typing on stops the wait until the program draws again.
+		p.expect(|| echo("", 0), echo("abcd", 4));
+		assert!(!p.expired(at + 3.0 * EXPECT_MS));
+		assert!(p.heard(at + 3.0 * EXPECT_MS));
+		p.reconcile("", 0, at + 3.0 * EXPECT_MS);
 		assert_eq!(p.newest(), Some(&echo("abcd", 4)), "the program has not read it yet");
-		assert!(p.expired(2.0 * EXPECT_MS + 1.0));
-		p.reconcile("", 0, 2.0 * EXPECT_MS + 1.0);
+		// Drawing on without showing it, it took the input some other way.
+		assert!(p.expired(at + 4.0 * EXPECT_MS + 1.0));
+		p.reconcile("", 0, at + 4.0 * EXPECT_MS + 1.0);
 		assert_eq!(p.newest(), None);
-		// A new queue takes its base and clock afresh.
-		let at = 3.0 * EXPECT_MS;
-		p.expect(|| echo("x", 1), echo("xy", 2), at);
-		p.reconcile("x", 1, at + EXPECT_MS);
+		// A new queue takes its base and wait afresh.
+		p.expect(|| echo("x", 1), echo("xy", 2));
+		p.reconcile("x", 1, at + 6.0 * EXPECT_MS);
 		assert_eq!(p.newest(), Some(&echo("xy", 2)));
 	}
 

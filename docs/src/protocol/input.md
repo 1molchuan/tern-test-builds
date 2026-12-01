@@ -62,9 +62,13 @@ reach it as an event it drops.
   selection handles and edit menu select as the keys above do. Tern
   measures each `edit` against the text you will hold once you read the
   input queued before it, so keep applying input in the order it arrives.
-  On iPhone and iPad, text typed at your `cursor` draws there until a frame
-  shows it (or for five seconds after the last key when none does), so the
-  system's caret can sit after it while the input travels to you.
+- Text typed at your `cursor` draws there at once, before you read it, and
+  stays while you draw nothing (you are still starting, or your event loop
+  is busy), however long. It goes when a frame shows it, or five seconds
+  after your first frame since the last key when none does. The keys still
+  reach you as typed and in order, so a Return typed after the text sends
+  it. On iPhone and iPad the system's caret sits after it while the input
+  travels to you.
 
 **Undo.** With the `undo` feature too, ⌘Z or ⌃Z (Ctrl+Z on PC keyboards) in a
 natively edited field goes to you as one `undo` event instead of a key, with
@@ -110,6 +114,16 @@ Native editing steps aside while Tern holds kept text. A field with a `mode`
 or `readonly` keeps nothing; what a field kept is lost when the node or the
 surface goes away. A Tern without typeahead ignores the prop: keys reach the
 pty as they are typed.
+
+Before any field exists, Tern holds typing itself for a chat agent it sees
+starting (an agent block, or `omp` or `hermes` run alone or with flags
+first) until the program shows a surface, drawing the text at the terminal
+cursor. It then writes what was typed in typing order, keys encoded as you
+read them by then. If you list the `send` feature, a Return typed during the
+launch, and everything typed after it, waits until your focused prompt
+composer reports `sendable:true`, so it submits the text typed before it
+instead of reaching a composer that cannot submit yet. Ctrl+C discards what
+Tern holds; Ctrl+D, Ctrl+Z and Ctrl+\\ go at once, after it.
 
 ## Pointer actions
 

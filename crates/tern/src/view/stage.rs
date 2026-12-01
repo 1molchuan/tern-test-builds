@@ -933,6 +933,16 @@ impl Stage {
 		}
 	}
 
+	/// The panes whose grid holds typing for its program
+	/// ([`Grid::holds`]).
+	pub fn holding(&self) -> impl Iterator<Item = u64> + '_ {
+		self
+			.panes
+			.iter()
+			.filter(|v| v.body.grid().is_some_and(Grid::holds))
+			.map(|v| v.id)
+	}
+
 	/// Pane `id`'s grid, or tmux pane mirror `id`'s overlay grid.
 	pub fn grid(&self, id: u64) -> Option<&Grid> {
 		match self.pane(id) {
@@ -4441,6 +4451,8 @@ pub fn fit(app: &mut Tern) {
 	super::carly::block::fit(app);
 	// The composer as the frame laid it out, for the host's text system.
 	super::composer::publish(app);
+	// Then the typing held while an agent started goes into it.
+	super::composer::release(app);
 }
 
 /// Gives the live panes the sizes their grids planned

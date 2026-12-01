@@ -187,17 +187,16 @@ impl Grid {
 				&& top >= 0.0
 				&& top + m.h <= px(self.view.view_h) + 0.5
 		};
-		// An IME composition at the terminal cursor paints over its row's
-		// cells as a row of its own, last: (row, end column, caret column).
+		// Held typing and an IME composition at the terminal cursor paint
+		// over its row's cells as a row of their own, last: (row, end
+		// column, caret column).
 		let guessed = self.typing.predict.cursor().filter(|_| offset == 0);
-		let composition = self
-			.typing
-			.preedit
-			.as_ref()
+		let held = self.held_line();
+		let composition = compose::marked(&held, self.typing.preedit.as_ref())
 			.filter(|_| self.editor.caret_at.is_none())
 			.and_then(|p| {
 				let (r, c) = guessed.or_else(|| drawn.cursor_cell())?;
-				Composition::lay_out(p, (r, c), screen.cols())
+				Composition::lay_out(&p, (r, c), screen.cols())
 			})
 			.filter(|c| on_view(&tops, c.row));
 		let cursor = guessed

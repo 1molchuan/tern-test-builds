@@ -250,6 +250,10 @@ pub struct AgentTurn {
 	/// Carly prompted the agent's turn, queued or under way. A user prompt or
 	/// the program leaving work clears it ([`Pane::carly_working`]).
 	pub carly_turn:         bool,
+	/// A chat agent started in it ([`Pane::starting_chat`]) and its composer
+	/// has not taken a submission since: a Return typed meanwhile waits
+	/// (`view::composer::holds`).
+	pub launching:          bool,
 	/// The omp session file its daemon listed it with (`omp_session_file`)
 	/// as the window attached, or again after its link came back, or that
 	/// the window it moved from knew: what an omp that reported its session
@@ -345,6 +349,7 @@ impl Pane {
 				prompt: None,
 				error: None,
 				carly_turn: false,
+				launching: false,
 				listed_omp_session: None,
 			},
 			commands: PaneCommands {
@@ -492,6 +497,33 @@ impl Pane {
 				.running
 				.as_ref()
 				.is_some_and(|r| program::Program::of_line(&r.line).is_chat_agent())
+	}
+
+	/// Whether a chat agent is starting in it: an agent block, or a command
+	/// line running omp or Hermes ([`program::Program::launches_chat`]),
+	/// whose program is alive and shows no surface yet. Its grid holds the
+	/// typing meanwhile (`view::composer::holds`).
+	pub fn starting_chat(&self) -> bool {
+		if !self.body.is_program()
+			|| self.plugin.is_some()
+			|| self.exited.is_some()
+			|| self.error.is_some()
+		{
+			return false;
+		}
+		let Some(term) = self.term.as_ref() else {
+			return false;
+		};
+		if term.screen().surfaces().live().is_some() {
+			return false;
+		}
+		self
+			.commands
+			.running
+			.as_ref()
+			.map(|r| r.line.as_str())
+			.or(self.agent.command.as_deref())
+			.is_some_and(program::Program::launches_chat)
 	}
 
 	/// Whether its live surface is a chat session

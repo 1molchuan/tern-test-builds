@@ -1,5 +1,8 @@
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 use stencil_math::Vec2;
-use stencil_ui::Tag;
+use stencil_ui::{InputEvent, Key, Tag};
 
 use super::{
 	fit::grid_size, pointer::grab_hover, typing::commits_as_paste, wheel::in_dock_scroller, *,
@@ -693,6 +696,143 @@ fn committed_words_are_typed_and_only_line_breaks_paste() {
 	assert!(!commits_as_paste("\n"), "one key is typed as it is");
 	assert!(commits_as_paste("ls\nrm -rf x"));
 	assert!(commits_as_paste("a\tb"));
+}
+
+/// A program that records the input reaching it.
+struct Recorder(Arc<Mutex<Vec<u8>>>);
+
+impl stencil_term::Link for Recorder {
+	fn write(&mut self, bytes: &[u8]) {
+		self.0.lock().extend_from_slice(bytes);
+	}
+
+	fn resize(&mut self, _cols: u16, _rows: u16, _width: u16, _height: u16) {}
+
+	fn paste(&mut self, _text: &str, _flavors: Vec<(String, Vec<u8>)>) {}
+
+	fn exit_status(&mut self) -> Option<i32> {
+		None
+	}
+
+	fn clear(&mut self) {}
+}
+
+/// What a [`Holder`] holds back from its program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+	/// Nothing: input goes.
+	Nothing,
+	/// Every input (an agent starting).
+	All,
+	/// A Return (a composer that takes no submission yet).
+	Return,
+}
+
+/// A host of one grid holding back what `holds` says
+/// ([`TermHost::grid_holds`]).
+struct Holder {
+	ui:    Ui<Self>,
+	grid:  Grid,
+	term:  Terminal,
+	holds: Holds,
+}
+
+impl HasUi for Holder {
+	fn ui(&mut self) -> &mut Ui<Self> {
+		&mut self.ui
+	}
+}
+
+impl TermHost for Holder {
+	fn grid(&mut self, _id: u64) -> Option<GridMut<'_, Self>> {
+		Some(GridMut { ui: &mut self.ui, grid: &mut self.grid, term: Some(&mut self.term) })
+	}
+
+	fn grid_holds(&mut self, _id: u64, input: Sending<'_>) -> bool {
+		match self.holds {
+			Holds::Nothing => false,
+			Holds::All => true,
+			Holds::Return => matches!(input, Sending::Key(TermKey::Enter, _)),
+		}
+	}
+
+	fn grid_menu(&mut self, _id: u64, _menu: GridMenu) {}
+
+	fn open_url(&mut self, _id: u64, _url: &str, _mods: Modifiers) {}
+}
+
+/// Typing a host holds waits in the grid, drawn at the cursor (⌫ erasing,
+/// Return starting the line over), with all typed after it, and reaches the
+/// program in typing order as the host lets each go: a Return after the
+/// text before it. Ctrl+C discards held typing; Ctrl+D goes after it.
+#[test]
+fn held_typing_draws_at_the_cursor_and_reaches_the_program_in_order() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut ui = Ui::<Holder>::new();
+	ui.add_compiled(&SHEET);
+	ui.set_viewport(800.0, 600.0, 1.0);
+	let body = ui.body();
+	let mut grid = Grid::mount(&mut ui, body, 1);
+	ui.set_style(grid.root(), "width:800px;height:600px");
+	grid.set_options(&mut ui, Options { keyboard: Keyboard::Apple, ..Options::default() });
+	grid.adopt_cell(&mut ui, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let screen = stencil_term::Screen::new(80, 24);
+	let inbox = stencil_term::Inbox::new();
+	let term = Terminal::remote(screen, Recorder(Arc::clone(&sent)), &inbox);
+	let mut app = Holder { ui, grid, term, holds: Holds::All };
+	let input = app.grid.input();
+	app.ui.focus(input);
+	let key = |app: &mut Holder, key: Key, mods: Modifiers| {
+		let physical = stencil_ui::Physical::default();
+		Ui::handle_input(app, InputEvent::KeyDown { key, mods, repeat: false, physical });
+	};
+	let text = |app: &mut Holder, text: &str| Ui::handle_input(app, InputEvent::Text(text.into()));
+	// The row drawn over the cursor's.
+	let drawn = |app: &mut Holder| {
+		app.ui.update(0.0);
+		let Holder { ui, grid, term, .. } = app;
+		grid.draw(ui, term);
+		let cells = ui.painted::<Cells>(grid.drawn.rows_el).expect("the cells");
+		cells.frame.composed.map_or_default(|at| {
+			let runs = cells.frame.rows[at].runs.as_deref().unwrap_or_default();
+			runs.iter().map(|r| r.text.as_str()).collect::<String>()
+		})
+	};
+	let none = Modifiers::default();
+	text(&mut app, "fix it");
+	key(&mut app, Key::Backspace, none);
+	text(&mut app, "t!");
+	assert_eq!(drawn(&mut app), "fix it!");
+	key(&mut app, Key::Enter, none);
+	text(&mut app, "and");
+	assert_eq!(drawn(&mut app), "and", "a Return starts the line over");
+	assert!(sent.lock().is_empty(), "nothing reached the program");
+	// The program draws, its composer takes no Return yet: the text before
+	// the Return goes, the Return and all after it wait.
+	app.holds = Holds::Return;
+	release_ready(&mut app, 1);
+	assert_eq!(sent.lock().as_slice(), b"fix it\x7ft!");
+	text(&mut app, " more");
+	assert_eq!(sent.lock().as_slice(), b"fix it\x7ft!", "behind the Return");
+	app.holds = Holds::Nothing;
+	release_ready(&mut app, 1);
+	assert_eq!(sent.lock().as_slice(), b"fix it\x7ft!\rand more");
+	assert!(!app.grid.holds());
+	assert_eq!(drawn(&mut app), "");
+	let ctrl = Modifiers { secondary: true, ..none };
+	// Ctrl+C discards held typing, as at a prompt.
+	app.holds = Holds::All;
+	text(&mut app, "oops");
+	key(&mut app, Key::Char('c'), ctrl);
+	assert!(!app.grid.holds());
+	assert!(sent.lock().ends_with(b"and more"), "nothing more went");
+	// Ctrl+D goes at once, after what was held.
+	text(&mut app, "x");
+	key(&mut app, Key::Char('d'), ctrl);
+	assert!(sent.lock().ends_with(b"x\x04"));
+	assert!(!app.grid.holds());
 }
 
 /// A pane read inside a flow surface's block: the block's view lays out

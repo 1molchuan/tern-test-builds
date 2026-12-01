@@ -366,6 +366,18 @@ impl Program {
 		}
 	}
 
+	/// Whether command line `line` starts a chat agent's chat (omp, Hermes):
+	/// the agent alone or with a flag first (`omp -c`), never a subcommand
+	/// (`omp commit`) that may read its input without ever drawing a surface.
+	pub fn launches_chat(line: &str) -> bool {
+		let words = words(line);
+		let Some((program, args)) = words.split_first() else {
+			return false;
+		};
+		Self::named(&base(program).to_lowercase()).is_chat_agent()
+			&& args.first().is_none_or(|arg| arg.starts_with('-'))
+	}
+
 	/// The program a command line or title names.
 	pub fn of_line(line: &str) -> Self {
 		let line = strip_login(line);
@@ -699,6 +711,16 @@ fn ellipsize(label: &str) -> String {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn only_an_agent_alone_or_with_flags_first_launches_a_chat() {
+		assert!(Program::launches_chat("omp"));
+		assert!(Program::launches_chat("HOME=/tmp ~/.bun/bin/omp --no-session"));
+		assert!(Program::launches_chat("hermes -c"));
+		assert!(!Program::launches_chat("omp commit"), "a subcommand");
+		assert!(!Program::launches_chat("claude"), "no surface to wait for");
+		assert!(!Program::launches_chat(""));
+	}
 
 	#[test]
 	fn command_lines_and_titles_name_their_program() {

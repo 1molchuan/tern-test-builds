@@ -343,10 +343,15 @@ impl View {
 				ui.toggle_class(el, intro.class(), chat_skin && intro == env.intro);
 			}
 		}
-		if let Some(drawn) = &st.sync.drawn
-			&& drawn.doc != surface.doc().version()
-		{
-			st.sync.since = Some(drawn.doc);
+		// The version the last sync drew, when the program drew since.
+		let drew = st
+			.sync
+			.drawn
+			.as_ref()
+			.map(|d| d.doc)
+			.filter(|&doc| doc != surface.doc().version());
+		if drew.is_some() {
+			st.sync.since = drew;
 		}
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
 		resolve_acts(&mut cx);
@@ -406,6 +411,10 @@ impl View {
 					cx.ui.toggle_class(dock, "sf-covered", covered);
 				}
 			}
+		}
+		// After the editors matched their expectations against the frame.
+		if drew.is_some() {
+			program_drew(&mut cx);
 		}
 		crate::transition::collect(&mut cx);
 		// After the regions drew the hosts; before `force` ends, which redraws

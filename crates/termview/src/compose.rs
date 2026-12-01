@@ -3,13 +3,31 @@
 //! print it once committed (wide characters take two columns), underlined.
 //! The grid paints it over the cursor row, clearing only the cells it
 //! covers, and the cursor and the hidden IME field move to the IME's caret
-//! inside it (the system's candidate window anchors at that field).
+//! inside it (the system's candidate window anchors at that field). Typing
+//! the grid holds for its program ([`crate::TermHost::grid_holds`]) draws
+//! the same way, ahead of the marked text ([`marked`]).
+
+use std::borrow::Cow;
 
 use stencil_term::{Run, Screen};
 use stencil_ui::input::Preedit;
 
 /// SGR 4: marked text is underlined, as the system draws it in text views.
 const UNDERLINE: &[u8] = b"\x1b[4m";
+
+/// The text drawn at the cursor: the typing the grid holds for its program
+/// (`held`) and then the IME's `preedit`, the caret at the IME's caret, else
+/// after both. `None` when both are empty.
+pub fn marked<'a>(held: &str, preedit: Option<&'a Preedit>) -> Option<Cow<'a, Preedit>> {
+	if held.is_empty() {
+		return preedit.map(Cow::Borrowed);
+	}
+	let shift = |(start, end): (usize, usize)| (start + held.len(), end + held.len());
+	Some(Cow::Owned(match preedit {
+		Some(p) => Preedit { text: format!("{held}{}", p.text), cursor: p.cursor.map(shift) },
+		None => Preedit { text: held.to_owned(), cursor: None },
+	}))
+}
 
 /// Marked text placed on the cursor row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -141,6 +159,17 @@ mod tests {
 		assert_eq!(c.caret, 3);
 		let c = Composition::lay_out(&preedit("가나다", Some(0)), (0, 0), 4).expect("shown");
 		assert_eq!(c.caret, 0, "a caret before the tail shows at its start");
+	}
+
+	#[test]
+	fn held_typing_draws_ahead_of_the_marked_text_the_caret_at_the_imes() {
+		assert_eq!(marked("", None), None);
+		let ime = preedit("にほ", Some(3));
+		let both = marked("ab", Some(&ime)).expect("drawn");
+		assert_eq!(*both, preedit("abにほ", Some(5)));
+		let c = Composition::lay_out(&both, (0, 0), 80).expect("shown");
+		assert_eq!((c.end, c.caret), (6, 4), "the caret inside the marked text");
+		assert_eq!(*marked("ab", None).expect("drawn"), preedit("ab", None));
 	}
 
 	#[test]

@@ -32,11 +32,15 @@
 //! except ⌘C (copy) and the macOS line-editing chords. On Windows and Linux
 //! keys are read as the physical keys ([`Keyboard`]): Ctrl chords go to the
 //! program (Ctrl+C is `^C`), Ctrl+Shift+C copies, and the Windows/Super
-//! key's chords stay with the app. The mouse selects (drag, double-click
-//! word, triple-click line, shift-click extends) unless the program tracks
-//! the mouse (then presses, drags and the wheel are reported to it; shift
-//! forces a local selection). A finished selection becomes the primary
-//! selection, which a middle click pastes, on surface content too
+//! key's chords stay with the app. Input the host holds back from a program
+//! not ready for it ([`TermHost::grid_holds`]) waits in the grid with what
+//! is typed after it, its text drawn at the cursor as a composition is,
+//! until [`release_ready`] or [`release_held`] sends it in order. The mouse
+//! selects (drag, double-click word, triple-click line, shift-click extends)
+//! unless the program tracks the mouse (then presses, drags and the wheel are
+//! reported to it; shift forces a local selection). A finished selection
+//! becomes the primary selection, which a middle click pastes, on surface
+//! content too
 //! ([`Document::paste_primary`](stencil_ui::Document::paste_primary);
 //! Linux, the host reads it). ⌘-click (Ctrl-click on PCs) opens a URL, a
 //! plain click too when the host asks for it ([`TermHost::plain_links`]),
@@ -194,7 +198,7 @@ mod track;
 mod typing;
 mod wheel;
 
-use std::rc::Rc;
+use std::{collections::VecDeque, rc::Rc};
 
 use stencil_icons::Icon;
 use stencil_kit::{
@@ -230,7 +234,7 @@ pub use self::{
 	rail::Scrub,
 	surfaces::Cover,
 	track::bar_down,
-	typing::keydown,
+	typing::{keydown, release_held, release_ready},
 };
 use self::{
 	compose::Composition,
@@ -388,6 +392,17 @@ pub trait TermHost: HasUi + Sized + 'static {
 	/// goes to the program: true when the host took it instead (Tern: over
 	/// a native selection in a program's composer).
 	fn grid_text(&mut self, _id: u64, _text: &str) -> bool {
+		false
+	}
+
+	/// Whether grid `id`'s program is not ready for `input` yet (Tern: an
+	/// agent still starting, which takes keys only once it draws and a Return
+	/// only once its composer submits). The grid keeps it, and whatever is
+	/// typed after it, in typing order, its text drawn at the cursor; never a
+	/// paste or a key that signals. The host sends what it lets go with
+	/// [`release_ready`], which asks again of each, and everything with
+	/// [`release_held`] ahead of input it sends the program itself.
+	fn grid_holds(&mut self, _id: u64, _input: Sending<'_>) -> bool {
 		false
 	}
 
@@ -942,6 +957,9 @@ struct Typing {
 	/// ([`compose`]); at a surface caret the host draws it in the editor
 	/// ([`Grid::composition`]).
 	preedit: Option<Preedit>,
+	/// Typing held back from the program, in typing order
+	/// ([`TermHost::grid_holds`]).
+	held:    VecDeque<typing::Held>,
 	/// Predictive local echo for a far-away program ([`predict`]).
 	predict: predict::Predictor,
 }

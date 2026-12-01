@@ -4,7 +4,10 @@
 use stencil_ui::ClipboardData;
 
 use super::*;
-use crate::kinds::{editing::byte_to_utf16, editor::utf16_to_byte};
+use crate::kinds::{
+	editing::{EXPECT_MS, byte_to_utf16},
+	editor::utf16_to_byte,
+};
 
 impl View {
 	/// Whether the focused editor takes `op` now, keeping it for its program
@@ -99,21 +102,25 @@ impl View {
 	}
 
 	/// The host wrote `sent` to the program at the focused editor's caret
-	/// ([`kinds::editor::sent`]): native editing and [`View::host_text`] work
-	/// on what its text and caret will be until its frames show them.
-	pub fn sent<A: 'static>(&mut self, ui: &Ui<A>, sent: EditSent<'_>) {
+	/// ([`kinds::editor::sent`]): the typing draws at the caret at once, and
+	/// native editing and [`View::host_text`] work on what its text and caret
+	/// will be until its frames show them.
+	pub fn sent<A: 'static>(&mut self, ui: &mut Ui<A>, sent: EditSent<'_>) {
 		let mut st = self.st.borrow_mut();
 		let st = &mut *st;
+		let Some(id) = st.editing.focus.as_ref() else {
+			return;
+		};
 		let Some(m) = st
-			.editing
-			.focus
-			.as_ref()
-			.and_then(|id| st.nodes.get_mut(id))
+			.nodes
+			.get_mut(id)
+			.filter(|m| matches!(m.kind, Kind::Editor | Kind::Input))
 		else {
 			return;
 		};
-		if matches!(m.kind, Kind::Editor | Kind::Input) {
-			kinds::editor::sent(ui, m, sent);
+		if kinds::editor::sent(ui, m, sent) {
+			st.refit.push(id.clone());
+			st.dirty = true;
 		}
 	}
 
@@ -155,8 +162,7 @@ impl View {
 			}
 			st.editing.hosted = hosted;
 		}
-		// Every time: a node drawn anew under the same id lost the mark, and
-		// the typing expected at its caret follows the program's echoes.
+		// Every time: a node drawn anew under the same id lost the mark.
 		if let Some(m) = st
 			.editing
 			.hosted
@@ -676,6 +682,40 @@ fn inline_picker<A: 'static>(ui: &Ui<A>, st: &State) -> Option<NodeId> {
 		.values()
 		.find(|m| m.kind == Kind::Picker && ui.contains(m.el) && ui.has_class(m.el, "pk-inline"))
 		.map(|m| m.el)
+}
+
+/// The program drew: the wait of what the focused editor expects starts
+/// ([`kinds::editor::heard`]), and a timer drops what is still unmatched
+/// once it may be over, with the typing drawn for it
+/// ([`kinds::editor::lapse`]): no frame may follow to do it.
+pub(super) fn program_drew<A: HasUi>(cx: &mut Cx<'_, A>) {
+	let st = &mut *cx.st;
+	let Some(id) = st.editing.focus.as_ref() else {
+		return;
+	};
+	let now = cx.ui.now;
+	if !st
+		.nodes
+		.get_mut(id)
+		.is_some_and(|m| kinds::editor::heard(m, now))
+	{
+		return;
+	}
+	let (rc, id) = (Rc::clone(cx.rc), id.clone());
+	cx.ui.after(EXPECT_MS + 1.0, move |app: &mut A| {
+		let Ok(mut st) = rc.try_borrow_mut() else {
+			return;
+		};
+		let st = &mut *st;
+		if st
+			.nodes
+			.get_mut(&id)
+			.is_some_and(|m| kinds::editor::lapse(app.ui(), m))
+		{
+			st.refit.push(id);
+			st.dirty = true;
+		}
+	});
 }
 
 /// Commits the IME composition the focused editor draws ([`View::compose`])

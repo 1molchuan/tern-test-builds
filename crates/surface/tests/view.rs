@@ -5182,13 +5182,13 @@ fn native_edits_fit_the_text_the_program_will_hold() {
 	]));
 	pane.sync();
 	// " wörld" went to the program as typed; its frame has not come.
-	pane.view.sent(&pane.app.ui, EditSent::Text(" wörld"));
+	pane.view.sent(&mut pane.app.ui, EditSent::Text(" wörld"));
 	let host = pane
 		.view
 		.host_text(&mut pane.app.ui, true)
 		.expect("published");
 	assert_eq!((host.text.as_str(), host.selection), ("hello wörld", (12, 12)));
-	assert!(host.lines.is_empty(), "the text drawn is not that text yet");
+	assert!(host.lines.is_empty(), "the typing drawn is not laid out yet");
 	// The host picks the word (UTF-16 offsets) and types over it.
 	let picked = pane
 		.view
@@ -5242,8 +5242,8 @@ fn native_edits_fit_the_text_the_program_will_hold() {
 		)
 	);
 	// A key whose effect is unknown: the program's own text stands.
-	pane.view.sent(&pane.app.ui, EditSent::Text("!"));
-	pane.view.sent(&pane.app.ui, EditSent::Other);
+	pane.view.sent(&mut pane.app.ui, EditSent::Text("!"));
+	pane.view.sent(&mut pane.app.ui, EditSent::Other);
 	let host = pane.view.host_text(&mut pane.app.ui, false);
 	assert_eq!(host, None, "not shown to the host");
 	let host = pane
@@ -5253,11 +5253,85 @@ fn native_edits_fit_the_text_the_program_will_hold() {
 	assert_eq!(host.text, "hello world");
 }
 
-/// While the host's text interaction draws the caret (`UIKit`'s), typing the
-/// program has yet to show draws at the caret: the host reads the lines of
-/// the text expected and its caret sits after the letters typed, until the
-/// program's frame shows them or the expectation lapses. A ⌫ waits for the
-/// program, the host's caret on the one drawn.
+/// Editor `ed` as drawn: its text, the typing drawn at its caret in braces,
+/// the caret `|`, the ghost in brackets and the placeholder in parentheses.
+fn typing_drawn(pane: &Pane) -> String {
+	let ui = &pane.app.ui;
+	let mut out = String::new();
+	let mut stack = vec![pane.el("ed").expect("editor drawn")];
+	while let Some(n) = stack.pop() {
+		let marks = [("sf-ed-ahead", '{', '}'), ("sf-ed-ghost", '[', ']'), ("sf-ed-ph", '(', ')')];
+		if ui.has_class(n, "sf-caret") {
+			out.push('|');
+		} else if let Some(&(_, open, close)) = marks.iter().find(|m| ui.has_class(n, m.0)) {
+			write!(out, "{open}{}{close}", ui.text_content(n)).expect("a String takes it");
+		} else if ui.children(n).is_empty() {
+			out.push_str(&ui.text_content(n));
+		} else if !ui.has_class(n, "sf-ed-mode") {
+			stack.extend(ui.children(n).iter().rev());
+		}
+	}
+	out
+}
+
+/// Typing goes to the program as typed and draws at the caret at once: it
+/// stays however long the program draws nothing (still starting, or busy),
+/// with the program's ghost going on after it while the ghost leads with
+/// it, and goes when a frame shows it, or once the program drew on without
+/// showing it for the wait. A key of unknown effect (Return) leaves the
+/// program's own text.
+#[test]
+fn typing_draws_at_the_caret_until_the_program_shows_it() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "", "cursor": 0, "ghost": "hello"}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let wait = |pane: &mut Pane, ms: f64| {
+		pane.now += ms;
+		pane.app.ui.update(pane.now);
+		stencil_ui::run_callbacks(&mut pane.app);
+		pane.sync();
+	};
+	assert_eq!(typing_drawn(&pane), "|[hello]");
+	pane.view.sent(&mut pane.app.ui, EditSent::Text("he"));
+	assert_eq!(typing_drawn(&pane), "{he}|[llo]");
+	pane.view.sent(&mut pane.app.ui, EditSent::Text("y"));
+	assert_eq!(typing_drawn(&pane), "{hey}|");
+	wait(&mut pane, 10.0 * EXPECT_MS);
+	assert_eq!(typing_drawn(&pane), "{hey}|", "a program drawing nothing has not read it");
+	pane.frame(
+		json!([["set", "ed", {"text": "hey", "cursor": 3, "ghost": null, "placeholder": "Ask"}]]),
+	);
+	pane.sync();
+	assert_eq!(typing_drawn(&pane), "hey|");
+	// Typing it never shows, though it draws on.
+	pane.view.sent(&mut pane.app.ui, EditSent::Text("!"));
+	assert_eq!(typing_drawn(&pane), "hey{!}|");
+	pane.frame(json!([["set", "ed", {"placeholder": "Ask anything"}]]));
+	pane.sync();
+	wait(&mut pane, EXPECT_MS);
+	assert_eq!(typing_drawn(&pane), "hey{!}|");
+	wait(&mut pane, 2.0);
+	assert_eq!(typing_drawn(&pane), "hey|");
+	// Return after typing: the program's own text until it shows what
+	// those did.
+	pane.view.sent(&mut pane.app.ui, EditSent::Text("?"));
+	pane.view.sent(&mut pane.app.ui, EditSent::Other);
+	assert_eq!(typing_drawn(&pane), "hey|");
+	pane.frame(json!([["set", "ed", {"text": "", "cursor": 0}]]));
+	pane.sync();
+	assert_eq!(typing_drawn(&pane), "|(Ask anything)");
+}
+
+/// While the host's text interaction draws the caret (`UIKit`'s), the host
+/// reads the lines of the text expected, the typing drawn at the caret
+/// among them, and its caret sits after the letters typed until the
+/// program's frame shows them. A ⌫ waits for the program, the host's caret
+/// on the one drawn.
 #[test]
 fn a_hosted_field_draws_the_typing_expected_at_its_caret() {
 	let mut pane = Pane::new();
@@ -5271,24 +5345,6 @@ fn a_hosted_field_draws_the_typing_expected_at_its_caret() {
 		["focus", "ed"],
 	]));
 	pane.sync();
-	// The editor's drawn text, the typing at its caret in braces, the caret `|`.
-	let drawn = |pane: &Pane| {
-		let ui = &pane.app.ui;
-		let mut out = String::new();
-		let mut stack = vec![pane.el("ed").expect("editor drawn")];
-		while let Some(n) = stack.pop() {
-			if ui.has_class(n, "sf-caret") {
-				out.push('|');
-			} else if ui.has_class(n, "sf-ed-ahead") {
-				write!(out, "{{{}}}", ui.text_content(n)).expect("a String takes it");
-			} else if ui.children(n).is_empty() {
-				out.push_str(&ui.text_content(n));
-			} else if !ui.has_class(n, "sf-ed-mode") {
-				stack.extend(ui.children(n).iter().rev());
-			}
-		}
-		out
-	};
 	// A change the host hears of publishes the text; the frame after it lays
 	// out what that drew.
 	let publish = |pane: &mut Pane| {
@@ -5304,9 +5360,9 @@ fn a_hosted_field_draws_the_typing_expected_at_its_caret() {
 	};
 	let end = |host: &HostText| host.lines.last().and_then(|l| l.stops.last()).map(|s| s.1);
 	let before = end(&publish(&mut pane)).expect("a line");
-	pane.view.sent(&pane.app.ui, EditSent::Text(" wörld"));
+	pane.view.sent(&mut pane.app.ui, EditSent::Text(" wörld"));
 	let host = publish(&mut pane);
-	assert_eq!(drawn(&pane), "hello{ wörld}|");
+	assert_eq!(typing_drawn(&pane), "hello{ wörld}|");
 	assert_eq!((host.text.as_str(), host.selection), ("hello wörld", (12, 12)));
 	assert_eq!(host.lines.len(), 1);
 	assert_eq!(host.lines[0].stops.len(), 12, "a stop per character and the line's end");
@@ -5316,24 +5372,15 @@ fn a_hosted_field_draws_the_typing_expected_at_its_caret() {
 	// The program shows it: drawn as its own, where it was.
 	pane.frame(json!([["set", "ed", {"text": "hello wörld", "cursor": 11}]]));
 	let host = publish(&mut pane);
-	assert_eq!(drawn(&pane), "hello wörld|");
+	assert_eq!(typing_drawn(&pane), "hello wörld|");
 	assert_eq!(end(&host), Some(typed));
 	// ⌫ waits for the program's frame: no lines, the host's caret the one
 	// drawn.
-	pane.view.sent(&pane.app.ui, EditSent::Backspace);
+	pane.view.sent(&mut pane.app.ui, EditSent::Backspace);
 	let host = publish(&mut pane);
 	assert_eq!(host.text, "hello wörl");
 	assert!(host.lines.is_empty(), "the text drawn is not that text yet");
 	assert!((host.caret.x - typed).abs() < 2.0, "the caret {:?} as drawn", host.caret);
-	// Typing the program never shows draws until the expectation lapses.
-	pane.frame(json!([["set", "ed", {"text": "hello wörl", "cursor": 10}]]));
-	publish(&mut pane);
-	pane.view.sent(&pane.app.ui, EditSent::Text("d"));
-	publish(&mut pane);
-	assert_eq!(drawn(&pane), "hello wörl{d}|");
-	pane.now += EXPECT_MS + 1.0;
-	publish(&mut pane);
-	assert_eq!(drawn(&pane), "hello wörl|");
 }
 
 /// A double click selects the whole word under it, though the caret its

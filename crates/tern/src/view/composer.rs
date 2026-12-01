@@ -77,11 +77,14 @@
 //! requests move the caret or select ([`select`]); its text and keys then
 //! arrive as typing does, and its edit menu's Copy, Cut and Select All
 //! run here.
+//!
+//! The typing predicted draws at the composer's caret at once, so a
+//! program still starting or busy shows it before reading it, however long
+//! that takes; the keys still reach the program as they are typed, in order
+//! (a Return after the text it sends).
 
-use stencil_surface::{
-	EditOp, EditSent,
-	kinds::editing::{EXPECT_MS, byte_to_utf16},
-};
+use serde_json::Value;
+use stencil_surface::{EditOp, EditSent, kinds::editing::byte_to_utf16};
 use stencil_term::{
 	Key as TermKey, Mods,
 	surface::{Kind, part},
@@ -383,7 +386,8 @@ fn submits_prompt(pane: &Pane, key: TermKey, mods: Mods) -> bool {
 
 /// Pane `id`'s program is about to get `sent` at its composer's caret:
 /// while the composer is published, the prediction of its text follows
-/// ([`stencil_surface::View::sent`]) and the host reads the result.
+/// ([`stencil_surface::View::sent`]), the composer draws it, and the host
+/// reads the result.
 pub fn sent(app: &mut Tern, id: u64, sent: EditSent<'_>) {
 	if !published(app, id) {
 		return;
@@ -396,16 +400,6 @@ pub fn sent(app: &mut Tern, id: u64, sent: EditSent<'_>) {
 		view.sent(ui, sent);
 	}
 	publish(app);
-	if sent != EditSent::Other {
-		recheck(app);
-	}
-}
-
-/// Publishes again once what was just expected may have expired
-/// ([`EXPECT_MS`]): a program that never shows it leaves the host reading
-/// the program's own text again, though no frame follows.
-fn recheck(app: &mut Tern) {
-	app.ui.after(EXPECT_MS + 1.0, publish);
 }
 
 /// The host's text system moved the selection in pane `id`'s published
@@ -439,9 +433,6 @@ pub fn select(app: &mut Tern, id: u64, anchor: usize, focus: usize) -> bool {
 		term.respond(|s| s.surface_event(event));
 	}
 	publish(app);
-	if edited.event.is_some() {
-		recheck(app);
-	}
 	app.render();
 	true
 }
@@ -460,6 +451,52 @@ pub fn send_kept(app: &mut Tern, id: u64) {
 	};
 	if let Some(text) = view.send_kept() {
 		term.write(text.as_bytes());
+	}
+}
+
+/// Whether pane `id`'s chat agent, starting, is not ready for `input`
+/// (`TermHost::grid_holds`): for nothing until it shows its surface
+/// ([`Pane::starting_chat`]), then for no Return until its prompt composer
+/// takes submissions ([`unsendable`]), as omp's drops one while it loads.
+/// Its grid holds what is typed after it too, so a Return goes after the
+/// text before it.
+pub fn holds(app: &mut Tern, id: u64, input: Sending<'_>) -> bool {
+	let Some(pane) = app.session.pane_mut(id) else {
+		return false;
+	};
+	if pane.starting_chat() {
+		pane.agent.launching = true;
+		return true;
+	}
+	pane.agent.launching &= unsendable(pane);
+	pane.agent.launching && matches!(input, Sending::Key(TermKey::Enter, _))
+}
+
+/// Whether `pane`'s keys are in a prompt composer that takes no submission
+/// yet: its program submits through the `send` feature, and the focused
+/// editor in its live surface's composer is not `sendable`.
+fn unsendable(pane: &Pane) -> bool {
+	let Some(surfaces) = pane.term.as_ref().map(|term| term.screen().surfaces()) else {
+		return false;
+	};
+	let Some(surface) = surfaces.live().filter(|_| surfaces.features().send) else {
+		return false;
+	};
+	let doc = surface.doc();
+	doc.focus().and_then(|id| doc.get(id)).is_some_and(|field| {
+		matches!(field.kind(), Kind::Editor | Kind::Input)
+			&& part::in_prompt_composer(doc, field)
+			&& field.props().get("sendable").and_then(Value::as_bool) != Some(true)
+	})
+}
+
+/// Sends the starting agents what their grids held that they are ready for
+/// now ([`holds`]), after every frame: the composer [`publish`] just
+/// published draws the typing at once ([`sent`]).
+pub fn release(app: &mut Tern) {
+	let holding: Vec<u64> = app.stage.holding().collect();
+	for id in holding {
+		stencil_termview::release_ready(app, id);
 	}
 }
 
@@ -553,9 +590,6 @@ fn apply(app: &mut Tern, op: EditOp<'_>) -> bool {
 		system.set_clipboard(view.clipboard(copied, term.screen().surfaces()));
 	}
 	publish(app);
-	if edited.event.is_some() && published(app, id) {
-		recheck(app);
-	}
 	app.render();
 	!edited.pass
 }

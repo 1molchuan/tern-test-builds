@@ -8800,6 +8800,7 @@ name = "stencil-termview"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "parking_lot",
  "stencil-cfg",
  "stencil-effects",
  "stencil-fonts-symbols",

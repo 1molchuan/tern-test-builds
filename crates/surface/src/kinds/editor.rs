@@ -58,16 +58,18 @@
 //!
 //! Until the program echoes input sent to it (typing and ⌫ its host
 //! reports, [`sent`]; each `edit` event), native editing works on the text
-//! and caret it is expected to hold ([`super::editing::Predict`]) while
-//! the drawing stays the program's. [`host_text`] shows the host's text
-//! system (a phone keyboard's suggestions, `UIKit`'s text interaction) that
-//! text with the selection, the caret and the lines drawn, and [`select`]
-//! takes the selection it asks for. `.hosted` marks a field whose caret and
-//! selection the host draws ([`set_hosted`]): its own hide, a finger's
-//! release leaves the caret to the host, and the typing expected at the
-//! caret draws there as typeahead does (`span.sf-ed-ahead`), so the host's
-//! caret, placed in the text expected, sits after the letters just typed
-//! instead of waiting for the program to echo them.
+//! and caret it is expected to hold ([`super::editing::Predict`]), and the
+//! typing expected at the caret draws there at once as typeahead does
+//! (`span.sf-ed-ahead`, the caret after it): a program still starting or
+//! busy shows what was typed before it reads it, however long that takes,
+//! and its own drawing takes over once its frame shows the text, or the
+//! expectation lapses ([`heard`], [`lapse`]). [`host_text`] shows the
+//! host's text system (a phone keyboard's suggestions, `UIKit`'s text
+//! interaction) that text with the selection, the caret and the lines
+//! drawn, and [`select`] takes the selection it asks for. `.hosted` marks a
+//! field whose caret and selection the host draws ([`set_hosted`]): its own
+//! hide and a finger's release leaves the caret to the host, which, placed
+//! in the text expected, sits after the letters just typed.
 //!
 //! An IME composition under way in the focused field ([`compose`]: the
 //! host's input field holds it, keys and the commit still go to the
@@ -441,10 +443,6 @@ struct Ed {
 	preedit:    Option<Preedit>,
 	/// Typing kept for a program that cannot read input yet.
 	ahead:      Ahead,
-	/// The host's text interaction draws the caret and selection
-	/// ([`set_hosted`]): the typing expected at the caret draws there
-	/// ([`Ed::expected_typing`]).
-	hosted:     bool,
 	/// Gutter padding applied to `text` (`PaddingLeft` in CSS px), when
 	/// non-zero.
 	gutter_pad: Option<f32>,
@@ -617,16 +615,16 @@ impl Ed {
 			.map(|(text, cursor)| Echo { text: text.to_owned(), cursor })
 	}
 
-	/// Expects the program to show `next` after input sent at `now`. Never
+	/// Expects the program to show `next` after input sent just now. Never
 	/// for a field drawn as dots, whose drawing is not its text.
-	fn expect(&mut self, next: Echo, now: f64) {
+	fn expect(&mut self, next: Echo) {
 		let (Some(d), false) = (&self.drawn, self.masked()) else {
 			return;
 		};
 		let reported = self.reported;
 		self
 			.predict
-			.expect(|| Echo { text: d.text.clone(), cursor: reported }, next, now);
+			.expect(|| Echo { text: d.text.clone(), cursor: reported }, next);
 	}
 
 	/// The caret and anchor drawn: the native selection's, else the
@@ -637,12 +635,14 @@ impl Ed {
 			.map_or((self.cursor, self.anchor), |s| (s.head, Some(s.anchor)))
 	}
 
-	/// The ghost drawn after the caret: the program's while the caret drawn
-	/// is its own, none at a native selection's head or at a caret moved
-	/// ahead of the program, whose next frame places its ghost anew.
-	fn ghost_shown(&self) -> &str {
+	/// The ghost drawn after the caret and the typing `ahead` of the program
+	/// at it: the program's while the caret drawn is its own, less the
+	/// typing when the ghost leads with it (else none, the program's next
+	/// frame places it anew); none at a native selection's head or at a
+	/// caret moved ahead of the program.
+	fn ghost_shown(&self, ahead: &str) -> &str {
 		if self.sel.is_none() && self.cursor == self.reported {
-			&self.ghost
+			self.ghost.strip_prefix(ahead).unwrap_or_default()
 		} else {
 			""
 		}
@@ -680,11 +680,11 @@ impl Ed {
 	}
 
 	/// What the newest expectation types at the caret over program text
-	/// `text`, while the host's text interaction draws the caret (`.hosted`)
-	/// and nothing is selected: `None` unless it inserts that and changes
-	/// nothing else (a ⌫ or an `edit` event draws once the program echoes it).
+	/// `text` while nothing is selected: `None` unless it inserts that and
+	/// changes nothing else (a ⌫ or an `edit` event draws once the program
+	/// echoes it).
 	fn expected_typing(&self, text: &str, now: f64) -> Option<&str> {
-		if !self.hosted || self.sel.is_some() || self.predict.expired(now) {
+		if self.sel.is_some() || self.predict.expired(now) {
 			return None;
 		}
 		let e = self.predict.newest()?;
@@ -740,18 +740,26 @@ impl Ed {
 		};
 		let next = pieces(&d.text, cursor, anchor, &self.decor);
 		let md = self.md(&d.text);
-		let ghost = (d.ghost != self.ghost_shown()).then(|| self.ghost_shown().to_owned());
+		// No typing draws ahead of the program over a native selection.
+		let ahead = self.ahead_shown(&d.text, ui.now);
+		let ahead = (d.ahead != *ahead).then(|| ahead.into_owned());
+		let shown = self.ghost_shown(ahead.as_deref().unwrap_or(&d.ahead));
+		let ghost = (d.ghost != shown).then(|| shown.to_owned());
 		let Some(d) = self.drawn.as_mut() else { return };
-		if d.pieces != next || d.md != md || ghost.is_some() {
+		if d.pieces != next || d.md != md || ghost.is_some() || ahead.is_some() {
 			// Markdown syntax shows at the caret and hides away from it, and
-			// the text after the caret makes room for a ghost.
-			if d.md != md || ghost.is_some() {
+			// the text after the caret makes room for a ghost or typing.
+			if d.md != md || ghost.is_some() || ahead.is_some() {
 				self.geom = None;
 			}
 			d.pieces = next;
 			d.md = md;
 			if let Some(ghost) = ghost {
 				d.ghost = ghost;
+			}
+			if let Some(ahead) = ahead {
+				mark_draft(ui, el, &d.text, &ahead);
+				d.ahead = ahead;
 			}
 			draw(ui, flow, caret, d);
 		}
@@ -979,7 +987,9 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	// A selection made over the text expected (the host picking a word
 	// typed a moment ago) holds once the program's frame shows that text.
 	let foreseen = ed.predict.newest().is_some_and(|e| e.text == text);
-	if ed.masked() {
+	// A secret's drawing is not its text, and keys go to the field the
+	// program focuses: input sent to this one went elsewhere.
+	if ed.masked() || !focused {
 		ed.predict.clear();
 	} else {
 		ed.predict.reconcile(text, cursor, ui.now);
@@ -1008,6 +1018,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	ed.decor = decor;
 	ed.atomic = cx.env.phone;
 	let ahead = ed.ahead_shown(&shown, ui.now).into_owned();
+	let ghost = ed.ghost_shown(&ahead).to_owned();
 	mark_draft(ui, el, text, &ahead);
 	let (cursor, anchor) = ed.selection();
 	ui.toggle_class(el, "selecting", ed.sel.is_some());
@@ -1023,7 +1034,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		elided: elided.and_then(|range| elided_bytes(&shown, range)),
 		pieces: pieces(&shown, cursor, anchor, &ed.decor),
 		text: shown.into_owned(),
-		ghost: ed.ghost_shown().to_owned(),
+		ghost,
 		placeholder,
 		prompt: p.text("prompt"),
 		syntax: ed.syntax(),
@@ -1208,26 +1219,29 @@ pub fn send_kept(m: &mut Mounted) -> Option<String> {
 	ed.ahead.send(&text)
 }
 
-/// Draws the typing at editor `m`'s caret anew ([`Ed::ahead_shown`]) when
-/// it changed.
-fn redraw_ahead<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) {
+/// Draws the typing at editor `m`'s caret anew ([`Ed::ahead_shown`]), and
+/// the ghost after it, when it changed; whether it did.
+fn redraw_ahead<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> bool {
 	let el = m.el;
 	let ed = m.state::<Ed>();
 	let Some(text) = ed.drawn.as_ref().map(|d| d.text.as_str()) else {
-		return;
+		return false;
 	};
 	let ahead = ed.ahead_shown(text, ui.now);
 	if ed.drawn.as_ref().is_some_and(|d| d.ahead == *ahead) {
-		return;
+		return false;
 	}
 	let ahead = ahead.into_owned();
+	let ghost = ed.ghost_shown(&ahead).to_owned();
 	let (Some(flow), Some(caret), Some(d)) = (ed.text, ed.caret, ed.drawn.as_mut()) else {
-		return;
+		return false;
 	};
 	mark_draft(ui, el, &d.text, &ahead);
 	d.ahead = ahead;
+	d.ghost = ghost;
 	draw(ui, flow, caret, d);
 	ed.geom = None;
+	true
 }
 
 /// Marks editor `el` `.empty` while it draws nothing, and publishes how many
@@ -1340,7 +1354,7 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 			ed.sel = None;
 			ed.cursor = at;
 			out.event = Some(edit_event(id, &text, (at, at), "", at));
-			ed.expect(Echo { text, cursor: at }, now);
+			ed.expect(Echo { text, cursor: at });
 		},
 		// Keys typed before the program answers go to it as usual, landing
 		// after the replacement.
@@ -1348,7 +1362,7 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 			ed.sel = None;
 			out.copy = copy.map(|copy| ed.copied(copy, from, drawn_text));
 			out.event = Some(edit_event(id, &text, (from, to), &with, from + len16(&with)));
-			ed.expect(Echo { text, cursor }.replaced(from, to, &with), now);
+			ed.expect(Echo { text, cursor }.replaced(from, to, &with));
 		},
 		// The program's next frame shows the text undone, whatever it was.
 		Plan::Undo => {
@@ -1361,32 +1375,54 @@ pub fn edit<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, id: &str, op: Op<'_>) -
 	Some(out)
 }
 
-/// The host wrote `sent` to editor `m`'s program at its caret: typing and
-/// ⌫ leave what the text and caret will become ([`editing::Predict`]),
-/// anything else drops what was expected (its effect is unknown).
-pub fn sent<A: 'static>(ui: &Ui<A>, m: &mut Mounted, sent: Sent<'_>) {
+/// The host wrote `sent` to editor `m`'s program at its caret; whether the
+/// drawing changed.
+///
+/// Typing and ⌫ leave what the text and caret will become
+/// ([`editing::Predict`]), and the typing expected draws at the caret at
+/// once ([`Ed::expected_typing`]); anything else drops what was expected
+/// (its effect is unknown).
+pub fn sent<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, sent: Sent<'_>) -> bool {
 	if m.get::<Ed>().is_none() {
-		return;
+		return false;
 	}
 	let now = ui.now;
 	let ed = m.state::<Ed>();
 	ed.predict.expire(now);
 	let Some(at) = ed.echo(now) else {
-		return;
+		return false;
 	};
 	let next = match sent {
 		Sent::Text(typed) if !typed.is_empty() && !typed.contains(char::is_control) => {
-			at.typed(typed)
+			Some(at.typed(typed))
 		},
-		Sent::Backspace => at.backspace(),
-		Sent::Text(_) | Sent::Other => {
-			ed.predict.clear();
-			return;
-		},
+		Sent::Backspace => Some(at.backspace()),
+		Sent::Text(_) | Sent::Other => None,
 	};
-	if next != at {
-		ed.expect(next, now);
+	match next {
+		Some(next) if next != at => ed.expect(next),
+		Some(_) => {},
+		None => ed.predict.clear(),
 	}
+	redraw_ahead(ui, m)
+}
+
+/// Editor `m`'s program drew at `now`: the wait of what the editor expects
+/// starts ([`editing::Predict::heard`]). Whether it started: the host then
+/// runs [`lapse`] once it may be over, as no frame may follow.
+pub fn heard(m: &mut Mounted, now: f64) -> bool {
+	m.get::<Ed>().is_some() && m.state::<Ed>().predict.heard(now)
+}
+
+/// Drops what editor `m` expects once its wait is over without a match
+/// ([`editing::Predict::expire`]), and the typing drawn for it; whether the
+/// drawing changed.
+pub fn lapse<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> bool {
+	if m.get::<Ed>().is_none() {
+		return false;
+	}
+	m.state::<Ed>().predict.expire(ui.now);
+	redraw_ahead(ui, m)
 }
 
 /// The host's text system moved editor `m`'s (node `id`) selection to
@@ -1423,7 +1459,7 @@ pub fn select<A: 'static>(
 		if focus != cursor {
 			ed.cursor = focus;
 			out.event = Some(edit_event(id, &text, (focus, focus), "", focus));
-			ed.expect(Echo { text, cursor: focus }, now);
+			ed.expect(Echo { text, cursor: focus });
 		}
 	} else {
 		ed.sel = Some(Sel { anchor, head: focus });
@@ -1533,16 +1569,10 @@ fn text_runs<A: 'static>(
 }
 
 /// Marks editor `m` as drawn by the host's text interaction (`.hosted`,
-/// [`stencil_ui::HostCaps::text_interaction`]).
-///
-/// Its own caret and selection hide, and the typing expected at its caret
-/// draws there while it is ([`Ed::expected_typing`]). Called after every
-/// change the host hears of, so that typing goes once the program shows it
-/// or the expectation lapses.
-pub fn set_hosted<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted, hosted: bool) {
+/// [`stencil_ui::HostCaps::text_interaction`]): its own caret and selection
+/// hide.
+pub fn set_hosted<A: 'static>(ui: &mut Ui<A>, m: &Mounted, hosted: bool) {
 	ui.toggle_class(m.el, "hosted", hosted);
-	m.state::<Ed>().hosted = hosted;
-	redraw_ahead(ui, m);
 }
 
 /// The drawn lines of `text` (its `runs`) for the host's text system, in
@@ -1730,7 +1760,7 @@ pub fn rewrite<A: 'static>(
 	ed.sel = None;
 	ed.goal = None;
 	let event = edit_event(id, &text, (0, len16(&text)), with, cursor);
-	ed.expect(Echo { text: with.to_owned(), cursor }, now);
+	ed.expect(Echo { text: with.to_owned(), cursor });
 	ed.reselect(ui, el);
 	Some(event)
 }
@@ -1925,7 +1955,7 @@ fn place(ed: &mut Ed, id: &str, text: String, b: usize, now: f64) -> Option<Valu
 	ed.cursor = at;
 	let event = edit_event(id, &text, (at, at), "", at);
 	if expected.is_some() {
-		ed.expect(Echo { text, cursor: at }, now);
+		ed.expect(Echo { text, cursor: at });
 	}
 	Some(event)
 }
@@ -2692,17 +2722,17 @@ fn draw<A: 'static>(ui: &mut Ui<A>, flow: NodeId, caret: NodeId, d: &Drawn) {
 					continue;
 				}
 				ui.append(flow, caret);
-				// Typing kept for the program stands in for its ghost and
-				// placeholder.
-				if !d.ahead.is_empty() {
-					continue;
-				}
+				// Typing drawn ahead of the program stands in for its
+				// placeholder; its ghost goes on after it ([`Ed::ghost_shown`]).
 				if !d.ghost.is_empty() {
 					let ghost = ui.create(Tag::Span);
 					ui.add_class(ghost, "sf-ed-ghost");
 					ui.append_text(ghost, &d.ghost);
 					ui.append(flow, ghost);
-				} else if d.text.is_empty() && d.placeholder.iter().any(|s| !s.t.is_empty()) {
+				} else if d.text.is_empty()
+					&& d.ahead.is_empty()
+					&& d.placeholder.iter().any(|s| !s.t.is_empty())
+				{
 					let ph = ui.create(Tag::Span);
 					ui.add_class(ph, "sf-ed-ph");
 					text::append(ui, ph, &d.placeholder);
