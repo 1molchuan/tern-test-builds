@@ -349,10 +349,12 @@ mod tests {
 	const WORKING: &[u8] = b"\x1b]7501;state=working:app=omp\x07";
 	const NOTICE: &[u8] = b"\x1b]9;Allow edit?\x07";
 
-	/// A window with three tabs, the last shown, each tab's pane running a
-	/// program fed through its inbox: two away, then the one shown.
+	/// A window with Bring to the middle on (off by default) and three tabs,
+	/// the last shown, each tab's pane running a program fed through its
+	/// inbox: two away, then the one shown.
 	fn window() -> (Tern, [(u64, Inbox); 3]) {
-		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		settings.agents.summon_needs_attention = true;
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
 		app.session.set_wake(stencil_thread::Wake::Noop);
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
