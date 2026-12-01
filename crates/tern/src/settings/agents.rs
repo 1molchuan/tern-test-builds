@@ -84,7 +84,7 @@ impl Default for AgentSettings {
 			show_claude_thinking:   true,
 			own_tools:              Vec::new(),
 			notify_needs_attention: true,
-			summon_needs_attention: true,
+			summon_needs_attention: false,
 			notify_turn_finished:   false,
 			live_activity:          true,
 		}
