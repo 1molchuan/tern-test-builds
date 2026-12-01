@@ -178,7 +178,8 @@ ui.node("tool", {
 
 **Fold.** With Tern's *Fold tool calls* setting on (off by default), two or more
 consecutive steps among `main`'s children go under one `div.sf-work-head` reading
-"Worked for 12.3s" (the summed `took`). A step is a `tool` node, or a reply (a `col`
+"Worked for 12.3s" (the summed `took`), or a shimmering "Working" while the agent
+still works on it. A step is a `tool` node, or a reply (a `col`
 or `message` with `chatPart = "reply"`) holding only thoughts (`chatPart =
 "thought"`, each with its own `took`), together with what follows it and adds
 nothing: a note or notice (`chatPart = "note"`, `"notice"`), a hidden node, an

@@ -27,8 +27,8 @@
 //! run of one tool call gets no head, nor does one of events alone (its blocks
 //! show as themselves); one thought alone does. While the agent still works
 //! on a run (nothing after it but an answer being written, no finished turn's
-//! footer in it, [`Run::working`]), its head reads "Working", without its
-//! chevron. The head's duration runs from
+//! footer in it, [`Run::working`]), its head reads "Working", shimmering,
+//! without its chevron. The head's duration runs from
 //! the first step's that is no event, by its `at` (when the program says the
 //! block began), to where the last of them ended ([`ended`]: a block's `at`
 //! plus its own `took`) or its answer's `at` when that comes later, plus the
@@ -990,7 +990,9 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 		head.opens.retain(|id, _| firsts.contains(id.as_str()));
 		let label = run.label();
 		cx.ui.set_text(head.label, &label);
-		cx.ui.toggle_class(head.el, "working", run.working());
+		let working = run.working();
+		cx.ui.toggle_class(head.el, "working", working);
+		cx.ui.toggle_class(head.label, "sf-fx-shimmer", working);
 		let stat = run.stat.draw(cx.ui, head.stat);
 		let aria = [label, stat].join(" ");
 		cx.ui
