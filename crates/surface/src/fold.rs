@@ -85,8 +85,10 @@
 //! then folds or goes ([`tick`]).
 //! A head or line seated as a step closes grows in where it stands
 //! ([`grow`]), so a step shown whole squishes into its line, and a block
-//! leaving a run eases from the margin the run gave it. The disclosures a
-//! step's opening opened close once its blocks have folded.
+//! leaving a run eases from the margin the run gave it. What the user
+//! unfolds (the head's lines, a step opened from its line) grows in the
+//! same way, pushing what follows down. The disclosures a step's opening
+//! opened close once its blocks have folded.
 //!
 //! [`Env::fold_work`]: crate::Env::fold_work
 
@@ -309,7 +311,6 @@ impl More {
 	fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Self {
 		let ui = &mut *cx.ui;
 		let el = deco(ui, "sf-work-more");
-		ui.add_class(el, "sf-hidden");
 		ui.set_attr(el, "title", tr!("fold.show_the_work"));
 		let icons = [(); Self::ICONS].map(|()| {
 			let ic = el_in(ui, el, Tag::Span, "sf-work-more-ic");
@@ -321,12 +322,14 @@ impl More {
 		Self { el, icons, shown: [None; Self::ICONS], count, shown_row: false }
 	}
 
-	/// Shows the steps of `steps` that `gone` holds, or hides when none
-	/// is held or nothing else shows.
+	/// Shows the steps of `steps` that `gone` holds; none held, or nothing
+	/// else showing, it keeps what it showed for [`place`] to take it out.
 	fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, steps: &[Step], gone: &[bool]) {
 		let held = gone.iter().filter(|&&g| g).count();
 		self.shown_row = held > 0 && held < steps.len();
-		ui.toggle_class(self.el, "sf-hidden", !self.shown_row);
+		if !self.shown_row {
+			return;
+		}
 		let mut kinds: Vec<Option<Icon>> = Vec::with_capacity(Self::ICONS);
 		for step in steps.iter().zip(gone).filter(|(_, g)| **g).map(|(s, _)| s) {
 			let icon = step.icon();
@@ -1191,6 +1194,7 @@ fn flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 		return;
 	};
 	head.all = !head.all;
+	st.transcript.fold_motion.moving.insert(key.to_owned());
 	refold(ui, st, key);
 }
 
@@ -1200,6 +1204,7 @@ fn toggle<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
 	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
 	};
+	st.transcript.fold_motion.moving.insert(key.to_owned());
 	if !head.opened.insert(step.to_owned()) {
 		fold_back(ui, st, key, step);
 		return;
@@ -1342,7 +1347,8 @@ pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, chain: &[&str]) -> bool 
 
 /// Marks the blocks of the run at `key` as its head shows them, and its
 /// head and lines. A block that showed closes before it folds
-/// ([`Motion::closes`]), keeping its look meanwhile.
+/// ([`Motion::closes`]), keeping its look meanwhile; one the user unfolds
+/// grows in once laid out ([`settle`]).
 fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 	let ms = motion_ms(ui, st);
 	let zoom = st.zoom;
@@ -1368,6 +1374,8 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 		},
 	);
 	let mut started = false;
+	// The user changed what the run shows.
+	let hand = ms.is_some() && motion.moving.contains(key);
 	// Steps whose disclosures their opening opened close now.
 	let mut shut: Vec<&str> = Vec::new();
 	for (i, step) in head.steps.iter().enumerate() {
@@ -1380,6 +1388,9 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 			let closes = el.is_some_and(|el| {
 				if !folded {
 					motion.stay(ui, el);
+					if hand && ui.has_class(el, "sf-folded") {
+						motion.arriving.push(el);
+					}
 					return false;
 				}
 				let (was, showed) = (motion.closing.contains_key(&el), shown(ui, el));
@@ -1397,14 +1408,13 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 			}
 		}
 		// A reply whose opening thoughts show under their line takes back
-		// the gap to it, and eases back down as they close.
+		// the gap to it, easing up as the user opens them and back down as
+		// they close.
 		if step.at != step.ids[0]
 			&& let Some(m) = st.nodes.get(&step.at)
 		{
-			let lead = show == Show::Open;
-			if let Some(ms) =
-				ms.filter(|_| !lead && ui.has_class(m.el, "sf-work-lead") && shown(ui, m.el))
-			{
+			let (lead, led) = (show == Show::Open, ui.has_class(m.el, "sf-work-lead"));
+			if let Some(ms) = ms.filter(|_| lead != led && (led || hand) && shown(ui, m.el)) {
 				ease_top(ui, m.el, top_margin(ui, m.el, zoom), ms);
 			}
 			ui.toggle_class(m.el, "sf-work-lead", lead);
@@ -1436,9 +1446,10 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 /// blocks of their steps in `region`, or takes them out while those blocks
 /// aren't mounted (virtualized away) or they don't show. Before the first
 /// step's block go the head, the run's pictures, the steps the head holds
-/// ([`More`]) and its line, in that order. A line that goes
-/// closes first, where it stands ([`Motion::closes`]); what this seats as a
-/// closing began grows in once laid out ([`settle`]).
+/// ([`More`]) and its line, in that order. A line or the steps the head
+/// holds that go close first, where they stand ([`Motion::closes`]); what
+/// this seats as the user changed the run, or a closing began, grows in
+/// once laid out ([`settle`]).
 fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId) {
 	let ms = motion_ms(ui, st);
 	let zoom = st.zoom;
@@ -1465,7 +1476,16 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId) 
 		// The first step's: its head, the run's pictures, the steps it holds,
 		// then its line.
 		let shots = i == 0 && !head.shots.drawn.is_empty();
-		let more = i == 0 && head.more.shown_row;
+		let more = i == 0 && {
+			let el = head.more.el;
+			if head.more.shown_row {
+				motion.stay(ui, el);
+				true
+			} else {
+				let showed = block.is_some() && ui.parent(el) == Some(region) && shown(ui, el);
+				motion.closes(ui, key, el, showed, ms, zoom)
+			}
+		};
 		let mut decos = [head.el; 4];
 		let mut n = 0;
 		if i == 0 {
@@ -1508,11 +1528,12 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId) 
 		{
 			ui.detach(line);
 		}
-		// Taken out (its block virtualized away), a line closes no more.
-		if let Some(line) = line
-			&& ui.parent(line).is_none()
-		{
-			motion.stay(ui, line);
+		// Taken out (its block virtualized away), it closes no more.
+		let more = (i == 0).then_some(head.more.el);
+		for el in line.into_iter().chain(more) {
+			if ui.parent(el).is_none() {
+				motion.stay(ui, el);
+			}
 		}
 	}
 }
@@ -1540,14 +1561,16 @@ fn seat<A: 'static>(ui: &mut Ui<A>, region: NodeId, decos: &[NodeId], block: Nod
 /// folds closes before it goes, and what takes its place grows in.
 #[derive(Default)]
 pub struct Motion {
-	/// The elements closing ([`shrink`]): blocks of steps that fold and
-	/// lines that go.
+	/// The elements closing ([`shrink`]): blocks of steps that fold, and
+	/// lines and the steps a head holds ([`More`]) that go.
 	closing:  HashMap<NodeId, Closing>,
-	/// The runs whose [`apply`] began a closing, by key: their next
-	/// [`place`] grows in what it seats.
+	/// The runs the user's hand changed ([`flip`], [`toggle`]), or whose
+	/// [`apply`] began a closing, by key: their next [`place`] grows in
+	/// what it seats, and an [`apply`] by the user's hand the blocks it
+	/// unfolds.
 	moving:   HashSet<String>,
-	/// Heads and lines seated as a closing began, growing in once laid out
-	/// ([`settle`]).
+	/// Heads, lines and blocks seated or unfolded as a run moves, growing in
+	/// once laid out ([`settle`]).
 	arriving: Vec<NodeId>,
 }
 

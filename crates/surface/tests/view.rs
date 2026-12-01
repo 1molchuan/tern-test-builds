@@ -12291,6 +12291,7 @@ fn opening_a_step_keeps_a_tools_preview_and_folding_it_back_closes_what_its_butt
 	assert_eq!(pane.ansi_more("t.out").as_deref(), Some("Expand"));
 	pane.click(work_line(&pane, "Test it"));
 	pane.sync();
+	pane.pass(FOLDED_MS);
 	let t1 = pane.el("t1").expect("drawn");
 	assert!(!pane.app.ui.has_class(t1, "collapsed"), "one folded shut opens");
 	// The preview's button opens the tool whole; folding the step closes it.
@@ -12451,7 +12452,6 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 	let more = with_class(&pane, "sf-work-more")[0];
 	{
 		let ui = &pane.app.ui;
-		assert!(!ui.has_class(more, "sf-hidden"));
 		let head = with_class(&pane, "sf-work-head")[0];
 		let first = work_line(&pane, "Step 2");
 		let region = ui.children(ui.parent(head).expect("seated"));
@@ -12481,8 +12481,9 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 	pane.click(head);
 	pane.sync();
 	assert_eq!(work_lines(&pane), (0..6).map(|i| format!("Step {i}")).collect::<Vec<_>>());
-	assert!(pane.app.ui.has_class(more, "sf-hidden"), "it holds nothing now");
-	assert!(pane.app.ui.parent(more).is_none(), "nor takes a line");
+	assert!(pane.app.ui.parent(more).is_some(), "what it held closes where it stands");
+	pane.pass(FOLDED_MS);
+	assert!(pane.app.ui.parent(more).is_none(), "it holds nothing now, nor takes a line");
 	// Folded back, a click on what the head holds lines it up too.
 	pane.click(head);
 	pane.sync();
@@ -12703,9 +12704,22 @@ fn a_finished_run_folds_to_its_head_which_lines_up_every_step() {
 		);
 	}
 	let head = with_class(&pane, "sf-work-head")[0];
+	let answer_top = |pane: &mut Pane| {
+		let el = pane.el("a").expect("drawn");
+		pane.app.ui.rect(el).y
+	};
+	let folded = answer_top(&mut pane);
 	pane.click(head);
 	pane.sync();
 	assert_eq!(work_lines(&pane), ["Build it", "Bash"], "without an intent a line reads the title");
+	pane.pass(FOLDED_MS / 5.0);
+	let opening = answer_top(&mut pane);
+	pane.pass(FOLDED_MS);
+	let open = answer_top(&mut pane);
+	assert!(
+		folded < opening && opening < open,
+		"the answer moves down as the lines grow in: {folded} → {opening} → {open}"
+	);
 	let line = work_line(&pane, "Bash");
 	assert!(pane.app.ui.has_class(line, "bare"), "its command reads beside the title");
 	assert_eq!(pane.child_text(pane.child(line, "sf-work-row"), "sf-work-cmd"), "make t1");
@@ -12721,11 +12735,6 @@ fn a_finished_run_folds_to_its_head_which_lines_up_every_step() {
 	};
 	assert_eq!(access(&pane, "Bash").as_deref(), Some("write"));
 	assert_eq!(access(&pane, "Build it"), None);
-	let answer_top = |pane: &mut Pane| {
-		let el = pane.el("a").expect("drawn");
-		pane.app.ui.rect(el).y
-	};
-	let open = answer_top(&mut pane);
 	pane.click(head);
 	pane.sync();
 	assert_eq!(work_lines(&pane), ["Build it", "Bash"], "the lines close where they stand");
