@@ -381,7 +381,8 @@
 .sf-main > .sf-work-lead {
 	margin-top: calc(0px - var(--sf-work-gap));
 }
-.sf-main > .sf-folded {
+/* a folded block has no box; `.sf-region` outranks a role's own display (a receipt's flex row) */
+.sf-region.sf-main > .sf-folded {
 	display: none;
 }
 
