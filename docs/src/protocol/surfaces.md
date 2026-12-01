@@ -422,9 +422,11 @@ reaches you. What else the user does arrives on the `omp.tape` node:
 omp's transcript and composer carry three more roles that Tern styles:
 
 - `omp.fleet.receipt` (a `col`, `ref`, `status` in the tray's grammar): what
-  a background agent left when it finished, failed or stopped: its glyph,
-  name and verb, a meta line (`+a −b`, time, cost), a summary, then its
-  `button`s (Goto, `tray.open`: the agent's chat; Retry).
+  a background agent or job left when it finished, failed or stopped: its
+  glyph, name and verb, a meta line (`+a −b`, time, `exit N`, cost), a
+  summary, then its `button`s (Show: `tray.open`, the agent's chat, or
+  `tray.thread`, the job's tool card; Retry or Re-run). A delivery of
+  finished jobs is an `omp.status-block` of their receipts and notes.
 - `omp.fleet.sent` (a `row`, `ref`): a message the user addressed to an
   agent, "You → name: text".
 - `omp.composer.to` (a `row` in the composer, `ref`, `status`): the agent a

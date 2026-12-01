@@ -24,6 +24,7 @@ versions (`src/changelog.rs`).
 - An image or video you attach in omp's composer shows its chip at once, with a progress bar along it while it loads
 - Clicking an agent's name in a reply, or its tile in a wait card, opens its chat, with Main in the tray to go back, instead of unfolding it far up the conversation; a command's tile in a wait card shows its output in a console under the tiles, live while it runs (needs the latest omp)
 - Images an agent reads gather into a row of named cards instead of full-width previews: rest on one to see it larger, click to open the lightbox (needs the latest omp); pictures a reply shows sit centered at their own size with a soft shadow
+- A background command that finishes leaves a receipt like a finished agent's, with what it was for, how long it ran and its exit code, instead of a plain line; a receipt's Show opens the agent's chat or the command's card (needs the latest omp)
 - In a pane you switched away from, omp's tray folds into dots in the status row along with the composer, and its cards come back when you return
 
 #### Carly
