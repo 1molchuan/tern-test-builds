@@ -22,8 +22,9 @@
 //!   off and its entries are dismissed, short of that it springs back. Its ×
 //!   does the same at once.
 //! - **Landed**: after [`STAY_MS`] ([`WAITING_MS`] for a program waiting on
-//!   you) it flies into the bell, whose count takes its entries in then
-//!   ([`inbox::land`]). The clock waits while the pointer rests on the card and
+//!   you) it slides off to the right like a swiped one, and the bell's count
+//!   takes its entries in once it is gone ([`inbox::land`]). The clock waits
+//!   while the pointer rests on the card and
 //!   while the window is in the background; more than [`MAX`] cards send the
 //!   oldest early.
 //! - **Stowed**: opening the inbox puts every card away, its list shows them.
@@ -34,9 +35,10 @@
 //!
 //! **On the phone** (`html.tn-phone`) one card shows face up, borrowing the
 //! top bar, the older ones as edges under it that open the Attention sheet
-//! ([`super::attention`]). A finger swiping it up stows it into the bell (a
-//! light impact as it lands), short of a third of its height it springs
-//! back; a long press offers Open, Dismiss and Mute this tab. One waiting on
+//! ([`super::attention`]). A finger swiping it up stows it to the bell (a
+//! light impact), sliding up and away as a timed-out one does; short of a
+//! third of its height it springs back; a long press offers Open, Dismiss
+//! and Mute this tab. One waiting on
 //! you arrives with a warning haptic, a failure with an error one.
 
 use stencil_i18n::tr;
@@ -50,7 +52,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, NodeId, PointerButton,
 	anim::Fill,
-	css::{Property as P, TimingFunction},
+	css::{Property as P, TimingFunction, TransformFn},
 	ui,
 };
 
@@ -72,12 +74,8 @@ const MAX: usize = 3;
 const STAY_MS: f64 = 8_000.0;
 /// How long a card about a program waiting on you stays (ms).
 const WAITING_MS: f64 = 15_000.0;
-/// The flight into the bell (ms).
-const FLY_MS: f64 = 640.0;
-/// When in its flight a card's slot starts closing (ms).
-const FLY_CLOSE_MS: f64 = 200.0;
-/// How small a card gets as it reaches the bell.
-const LANDED: f64 = 0.06;
+/// How far past its height a phone card slides up as it goes (px).
+const GO_PAST: f32 = 48.0;
 /// The cards' transitions (ms; `.out`, `.go`, `.back`, `.gone` in
 /// banners.css).
 const TIMES: BannerTimes = BannerTimes { fade: 200.0, go: 240.0, back: 320.0, close: 300.0 };
@@ -104,7 +102,7 @@ pub struct Note {
 	seqs:   Vec<u64>,
 	/// The newest one's alert (it sets the stay).
 	alert:  Alert,
-	/// Flying into the bell: the badge counts its entries once it lands.
+	/// On its way to the bell: the badge counts its entries once it is gone.
 	flying: bool,
 	/// The app icon and its badge.
 	icon:   NodeId,
@@ -618,63 +616,25 @@ impl BannerHost for Tern {
 	}
 }
 
-/// Sends card `slot` into the bell: it gathers itself, leaning away, then
-/// is drawn into the badge, shrinking and fading as it arrives, while its
-/// slot closes; the badge takes its entries in when it lands. With no
-/// bell in sight it fades where it is.
+/// Sends card `slot` to the bell: it slides off to the right (up on the
+/// phone) as a swiped one does, its slot closes, and once it is gone the
+/// badge takes its entries in.
 fn fly(app: &mut Tern, slot: NodeId) {
-	let Some(card) = banners::take_down(app, slot) else {
+	let Some(card) = banners::slide_off(app, slot) else {
 		return;
 	};
+	if phone::on(app) {
+		// The phone's card borrows the top bar: it goes up and away.
+		let h = app.ui.local_rect(card).h;
+		app.ui
+			.style(card)
+			.set(P::Transform, TransformFn::translate_y(-(h + GO_PAST)));
+	}
 	if let Some(b) = app.banners.stack.get_mut(slot) {
 		b.data.flying = true;
 	}
-	app.ui.add_class(card, "fly");
-	let bell = inbox::bell(app)
-		.map(|n| app.ui.rect(n))
-		.filter(|r| r.w > 0.0 && r.h > 0.0);
-	let Some(bell) = bell else {
-		app.ui.add_class(card, "out");
-		banners::close(app, slot, TIMES.fade);
-		app.ui
-			.after(TIMES.fade + TIMES.close, move |app: &mut Tern| land(app, slot));
-		return;
-	};
-	let (from, to) = (app.ui.rect(card).center(), bell.center());
-	// The card's px are at its zoom.
-	let zoom = app.ui.zoom_of(card);
-	let (dx, dy) = (
-		zoom.local_f64(f64::from(to.x) - f64::from(from.x)),
-		zoom.local_f64(f64::from(to.y) - f64::from(from.y)),
-	);
-	let at =
-		|t: f64, scale: f64| format!("translate({:.2}px,{:.2}px) scale({scale})", dx * t, dy * t);
-	let keys = frames([
-		Frame::new()
-			.set(P::Transform, at(0.0, 1.0))
-			.set(P::Opacity, "1")
-			.ease(OUT),
-		Frame::new()
-			.at(0.22)
-			.set(P::Transform, at(-0.04, 0.95))
-			.ease(TimingFunction::CubicBezier(0.55, 0.0, 0.35, 1.0)),
-		Frame::new().at(0.62).set(P::Opacity, "1"),
-		Frame::new()
-			.at(1.0)
-			.set(P::Transform, at(1.0, LANDED))
-			.set(P::Opacity, "0"),
-	]);
 	app.ui
-		.animate(card, keys, timing(FLY_MS, TimingFunction::Linear, Fill::Forwards));
-	banners::close(app, slot, FLY_CLOSE_MS);
-	app.ui.after(FLY_MS, move |app: &mut Tern| land(app, slot));
-}
-
-/// Card `slot` reached the bell: it goes, and the badge takes its entries
-/// in ([`inbox::land`]).
-fn land(app: &mut Tern, slot: NodeId) {
-	banners::remove(app, slot);
-	inbox::land(app);
+		.after(TIMES.go + TIMES.close, |app: &mut Tern| inbox::land(app));
 }
 
 /// Places the stack below Carly from this frame's layout, or below the bar when

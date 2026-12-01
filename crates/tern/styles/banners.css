@@ -2,7 +2,7 @@
    right corner, under the layout's bar (banners.rs moves the stack under
    Carly while she shows), newest on top. Each card sits in a one-row grid
    slot that opens as the card slides in from the right and closes once it
-   left (faded, swiped off or flown into the bell), so the cards below
+   left (faded, or slid off: swiped or timed out), so the cards below
    glide. Sizes follow the font size (zoom). */
 
 #banners.tn-bn-stack {
@@ -121,9 +121,6 @@
 	&.out {
 		pointer-events: none;
 		animation: tnBnOut 0.2s var(--ease) forwards;
-	}
-	&.fly {
-		pointer-events: none;
 	}
 }
 @keyframes tnBnIn {

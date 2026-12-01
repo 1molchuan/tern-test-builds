@@ -297,9 +297,16 @@ pub fn fade<A: BannerHost>(app: &mut A, slot: NodeId) {
 /// hand left it (`.go`), its slot closes and [`BannerHost::dismissed`]
 /// runs.
 pub fn dismiss<A: BannerHost>(app: &mut A, slot: NodeId) {
-	let Some(card) = take_down(app, slot) else {
-		return;
-	};
+	if slide_off(app, slot).is_some() {
+		app.dismissed(slot);
+	}
+}
+
+/// Card `slot` slides out to the right from wherever it is (`.go`) and its
+/// slot closes, without dismissing its contents. Returns its card; `None`
+/// when it was not up.
+pub fn slide_off<A: BannerHost>(app: &mut A, slot: NodeId) -> Option<NodeId> {
+	let card = take_down(app, slot)?;
 	let ui = app.ui();
 	let w = ui.local_rect(card).w;
 	ui.remove_class(card, "held");
@@ -309,7 +316,7 @@ pub fn dismiss<A: BannerHost>(app: &mut A, slot: NodeId) {
 		.set(P::Opacity, 0.0);
 	let ms = app.stack().times.go;
 	leave(app, slot, ms);
-	app.dismissed(slot);
+	Some(card)
 }
 
 /// Closes card `slot`'s slot `after` ms (its card gone by then) and drops

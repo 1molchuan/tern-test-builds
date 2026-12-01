@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Switching between light and dark appearance is quicker in large windows
+- Notification banners slide off to the right when they time out, like a swiped one, instead of shrinking into the bell
 
 #### omp & agent chats
 
