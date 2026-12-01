@@ -529,28 +529,43 @@ pub fn pick_json(doc: &mut Document, x: f32, y: f32) -> Json {
 /// # Errors
 /// The selector does not parse.
 pub fn tree_json(doc: &mut Document, selector: Option<&str>) -> Result<Json, String> {
+	// `query` flushes; every read below holds only `&Document`.
+	let doc_ref: &Document;
 	if let Some(selector) = selector {
-		let mut nodes = query(doc, selector)?;
-		nodes.retain(|&n| visible(doc, n));
-		let total = nodes.len();
-		let list: Vec<Json> = nodes
-			.into_iter()
-			.take(TREE_LIMIT)
-			.map(|n| tree_element(doc, n, true))
-			.collect();
+		let nodes = query(doc, selector)?;
+		doc_ref = doc;
+		let mut total = 0;
+		let mut list = Vec::new();
+		for n in nodes {
+			let r = doc_ref.rect_now(n);
+			if has_area(r) {
+				total += 1;
+				if list.len() < TREE_LIMIT {
+					list.push(tree_element(doc_ref, n, true, r));
+				}
+			}
+		}
 		return Ok(json!({ "count": total, "nodes": list }));
 	}
 	let mut budget = TREE_LIMIT;
 	doc.flush();
-	let body = doc.body();
-	let tree = tree(doc, body, &mut budget);
+	doc_ref = doc;
+	let mut tree = Vec::new();
+	tree_into(doc_ref, doc_ref.body(), &mut budget, &mut tree);
 	Ok(json!({ "tree": tree, "truncated": budget == 0 }))
 }
 
-/// The visible children of `node` as tree elements.
-fn tree(doc: &mut Document, node: NodeId, budget: &mut usize) -> Vec<Json> {
-	let mut out = Vec::new();
-	for child in doc.children(node).to_vec() {
+/// Whether a border box has area.
+const fn has_area(r: stencil_ui::gfx::Rect) -> bool {
+	r.w > 0.0 && r.h > 0.0
+}
+
+/// Appends the visible children of `node` as tree elements to `out`.
+/// `doc` must be flushed. A boxless `display: none` subtree is skipped
+/// whole: nothing under it renders (unlike `display: contents` or
+/// `visibility: hidden`, whose descendants may show).
+fn tree_into(doc: &Document, node: NodeId, budget: &mut usize, out: &mut Vec<Json>) {
+	for &child in &doc.node(node).children {
 		if *budget == 0 {
 			break;
 		}
@@ -558,10 +573,15 @@ fn tree(doc: &mut Document, node: NodeId, budget: &mut usize) -> Vec<Json> {
 		if n.tag().is_none() || n.pseudo.is_some() {
 			continue;
 		}
-		if visible(doc, child) {
+		if !n.layout().has_box && n.style().computed.is(Property::Display, Keyword::None) {
+			continue;
+		}
+		let r = doc.rect_now(child);
+		if has_area(r) {
 			*budget -= 1;
-			let mut value = tree_element(doc, child, false);
-			let kids = tree(doc, child, budget);
+			let mut value = tree_element(doc, child, false, r);
+			let mut kids = Vec::new();
+			tree_into(doc, child, budget, &mut kids);
 			if !kids.is_empty()
 				&& let Some(map) = value.as_object_mut()
 			{
@@ -569,10 +589,9 @@ fn tree(doc: &mut Document, node: NodeId, budget: &mut usize) -> Vec<Json> {
 			}
 			out.push(value);
 		} else {
-			out.extend(tree(doc, child, budget));
+			tree_into(doc, child, budget, out);
 		}
 	}
-	out
 }
 
 /// Whether `node` is a text field.
@@ -586,8 +605,8 @@ fn is_field(doc: &Document, node: NodeId) -> bool {
 /// text when `deep`), a few attributes, the value of fields and the
 /// misspelled words they mark (`misspelled`), focus, its web view's address
 /// and title (`web`), rect.
-fn tree_element(doc: &mut Document, node: NodeId, deep: bool) -> Json {
-	let r = doc.rect(node);
+/// `r` is its rect; `doc` must be flushed.
+fn tree_element(doc: &Document, node: NodeId, deep: bool, r: stencil_ui::gfx::Rect) -> Json {
 	let n = doc.node(node);
 	let mut map = serde_json::Map::new();
 	map.insert(String::from("tag"), json!(tag_name(doc, node)));
@@ -674,5 +693,54 @@ mod tests {
 		ui.append(plain, span);
 		let paths: Vec<String> = elements(&mut ui).into_iter().map(|e| e.path).collect();
 		assert_eq!(paths, ["div.md", "div.md>h2", "div.md>h2>a"]);
+	}
+
+	/// The tags along `tree_json`'s tree, depth first, `>` for nesting.
+	fn tags(nodes: &[Json], out: &mut Vec<String>, prefix: &str) {
+		for n in nodes {
+			let name = n["id"].as_str().map_or_else(|| n["tag"].as_str().unwrap().to_owned(), str::to_owned);
+			let path = if prefix.is_empty() { name } else { format!("{prefix}>{name}") };
+			out.push(path.clone());
+			if let Some(kids) = n["children"].as_array() {
+				tags(kids, out, &path);
+			}
+		}
+	}
+
+	fn boxed(ui: &mut Ui<()>, parent: NodeId, id: &'static str, style: &'static str) -> NodeId {
+		let n = ui.create(Tag::Div);
+		ui.set_attr(n, "id", id);
+		ui.set_style(n, style);
+		ui.append(parent, n);
+		n
+	}
+
+	#[test]
+	fn tree_dump_prunes_display_none_and_lifts_through_hidden_wrappers() {
+		let mut ui = Ui::<()>::new();
+		ui.set_viewport(400.0, 300.0, 1.0);
+		let body = ui.body();
+		let gone = boxed(&mut ui, body, "gone", "display:none");
+		boxed(&mut ui, gone, "under-gone", "width:10px;height:10px");
+		let contents = boxed(&mut ui, body, "contents", "display:contents");
+		boxed(&mut ui, contents, "in-contents", "width:10px;height:10px");
+		let hidden = boxed(&mut ui, body, "hidden", "visibility:hidden;width:20px;height:20px");
+		boxed(&mut ui, hidden, "shown", "visibility:visible;width:10px;height:10px");
+		let tree = tree_json(&mut ui, None).unwrap();
+		let mut out = Vec::new();
+		tags(tree["tree"].as_array().unwrap(), &mut out, "");
+		assert_eq!(out, ["in-contents", "hidden", "hidden>shown"]);
+		assert_eq!(tree["truncated"], json!(false));
+
+		let found = tree_json(&mut ui, Some("div")).unwrap();
+		let ids: Vec<&str> = found["nodes"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.map(|n| n["id"].as_str().unwrap())
+			.collect();
+		assert_eq!(ids, ["in-contents", "hidden", "shown"]);
+		assert_eq!(found["count"], json!(3));
+		assert_eq!(found["nodes"][2]["rect"], json!([8.0, 18.0, 10.0, 10.0]));
 	}
 }
