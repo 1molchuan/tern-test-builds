@@ -62,17 +62,17 @@ impl Refs {
 		Self { ids, labels }
 	}
 
-	/// Collects the references of the attached elements among `holders` in
-	/// the given `order`.
+	/// Collects the references of the elements among `holders` that are
+	/// `attached`, in the given `order`.
 	pub(super) fn collect_held(
-		doc: &Document,
 		holders: &HashMap<NodeId, HeldRefs>,
 		order: &[NodeId],
+		mut attached: impl FnMut(NodeId) -> bool,
 	) -> Self {
 		let mut ids = HashMap::default();
 		let mut labels = HashMap::default();
 		for &node in order {
-			if !doc.is_attached(node) {
+			if !attached(node) {
 				continue;
 			}
 			let Some((id, target)) = holders.get(&node) else {

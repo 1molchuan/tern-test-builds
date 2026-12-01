@@ -587,14 +587,20 @@ struct Scratch {
 	order:                 Vec<NodeId>,
 	/// The nodes of a subtree walk ([`Cache::holds_within`]).
 	stack:                 Vec<NodeId>,
-	/// The nodes a subtree walk saw ([`Cache::holds_within`]).
+	/// The live roots of a subtree walk ([`Cache::holds_within`]).
 	seen:                  HashSet<NodeId>,
+	/// The roots whose subtree a subtree walk covered
+	/// ([`Cache::holds_within`]).
+	walked:                HashSet<NodeId>,
 	/// The nodes the last update built or refreshed, in walk order.
 	#[cfg(test)]
 	visited:               Vec<NodeId>,
 	/// Painted windows segmented, including when their bytes fit old runs.
 	#[cfg(test)]
 	painted_segmentations: usize,
+	/// Nodes [`Cache::holds_within`] visited or climbed through.
+	#[cfg(test)]
+	holds_steps:           usize,
 }
 
 /// What the incremental walk keeps between updates.
@@ -803,7 +809,9 @@ impl Cache {
 			order.clear();
 			order.extend(self.holders.keys().copied());
 			order.sort_unstable();
-			Some(Refs::collect_held(doc, &self.holders, order))
+			let under = &mut self.scratch.under;
+			under.clear();
+			Some(Refs::collect_held(&self.holders, order, |node| Self::attached(doc, under, node)))
 		} else {
 			None
 		};
@@ -824,24 +832,26 @@ impl Cache {
 		renamed.clear();
 		{
 			let mut keys: HashSet<&str> = HashSet::default();
-			let mut label_keys: Vec<&str> = Vec::new();
+			let mut label_keys: HashSet<&str> = HashSet::default();
 			let old_refs = new_refs.map(|refs| std::mem::replace(&mut self.refs, refs));
 			if let Some(prev) = &old_refs {
 				changed_keys(&prev.ids, &self.refs.ids, |k| {
 					keys.insert(k);
 				});
-				changed_keys(&prev.labels, &self.refs.labels, |k| label_keys.push(k));
+				changed_keys(&prev.labels, &self.refs.labels, |k| {
+					label_keys.insert(k);
+				});
 			}
 			for &label in &labels {
 				if let Some(target) = names::label_for(doc.node(label), &names) {
-					label_keys.push(target);
+					label_keys.insert(target);
 				}
 				fields_in(doc, label, &mut renamed);
 			}
 			if !label_keys.is_empty() {
 				for (&h, (h_id, _)) in &self.holders {
 					if let Some(id) = h_id.as_deref()
-						&& label_keys.contains(&id)
+						&& label_keys.contains(id)
 						&& doc
 							.nodes
 							.get(h)
@@ -876,27 +886,100 @@ impl Cache {
 		if roots.is_empty() || self.holders.is_empty() {
 			return false;
 		}
-		let (holders, scratch) = (&self.holders, &mut self.scratch);
+		let holders = &self.holders;
+		let scratch = &mut self.scratch;
 		let mut freed = false;
 		scratch.seen.clear();
-		scratch.stack.clear();
 		for &root in roots {
-			if !doc.contains(root) {
+			if doc.contains(root) {
+				scratch.seen.insert(root);
+			} else {
 				freed = true;
-				continue;
-			}
-			if roots.len() > 1 && !scratch.seen.insert(root) {
-				continue;
-			}
-			scratch.stack.push(root);
-			while let Some(node) = scratch.stack.pop() {
-				if holders.contains_key(&node) {
-					return true;
-				}
-				scratch.stack.extend_from_slice(&doc.node(node).children);
 			}
 		}
-		freed && holders.keys().any(|&h| !doc.contains(h))
+		if freed && self.freed_holder(doc) {
+			return true;
+		}
+		let scratch = &mut self.scratch;
+		if scratch.seen.is_empty() {
+			return false;
+		}
+		// Down the roots' subtrees or up the holders' ancestries, a node at a
+		// time each, until either answers: the cost stays within twice the
+		// cheaper one (a mounted subtree is often far larger than the
+		// holders' ancestries, and appends nest roots).
+		scratch.walked.clear();
+		scratch.under.clear();
+		let mut down = Down {
+			roots: roots.iter(),
+			stack: std::mem::take(&mut scratch.stack),
+			live: &scratch.seen,
+			walked: &mut scratch.walked,
+			holders,
+		};
+		down.stack.clear();
+		let mut up = Up {
+			holders: holders.keys(),
+			at:      None,
+			path:    SmallVec::new(),
+			live:    &scratch.seen,
+			memo:    &mut scratch.under,
+		};
+		#[cfg(test)]
+		let mut steps = 0;
+		let held = loop {
+			#[cfg(test)]
+			{
+				steps += 2;
+			}
+			if let Some(held) = down.step(doc) {
+				break held;
+			}
+			if let Some(held) = up.step(doc) {
+				break held;
+			}
+		};
+		scratch.stack = down.stack;
+		#[cfg(test)]
+		{
+			scratch.holds_steps += steps;
+		}
+		held
+	}
+
+	/// Whether a reference holder was freed since the last update (checking
+	/// the shorter of the freed nodes and the holders).
+	fn freed_holder(&self, doc: &Document) -> bool {
+		if self.swamped || self.holders.len() <= self.freed.len() {
+			self.holders.keys().any(|&h| !doc.contains(h))
+		} else {
+			self.freed.iter().any(|h| self.holders.contains_key(h))
+		}
+	}
+
+	/// Whether node `id` is connected to the document root (memoized in
+	/// `memo` for nodes on the way up).
+	fn attached(doc: &Document, memo: &mut HashMap<NodeId, bool>, id: NodeId) -> bool {
+		let root = doc.root();
+		let mut path: SmallVec<[NodeId; 32]> = SmallVec::new();
+		let mut at = Some(id);
+		let hit = loop {
+			let Some(node) = at else {
+				break false;
+			};
+			if node == root {
+				break true;
+			}
+			if let Some(&known) = memo.get(&node) {
+				break known;
+			}
+			path.push(node);
+			at = doc.nodes.get(node).and_then(|n| n.parent);
+		};
+		for node in path {
+			memo.insert(node, hit);
+		}
+		hit
 	}
 
 	/// Whether node `id` or one of its ancestors is among the recorded
@@ -937,16 +1020,7 @@ impl Cache {
 		let mut at = Some(id);
 		while let Some(node) = at {
 			let n = doc.node(node);
-			if check_ids
-				&& !n.attrs.is_empty()
-				&& let Some(key) = names::id_of(n, names)
-			{
-				ids.insert(key);
-			}
-			if n.tag() == Some(Tag::Label) && !labels.contains(&node) {
-				labels.push(node);
-			}
-			if let Some(e) = self.entries.get_mut(&node) {
+			let done = if let Some(e) = self.entries.get_mut(&node) {
 				let done = e.marked(pass, MARK_NODE);
 				// Nothing else of an ancestor's node reads its content: its
 				// role, states and other names are its own (or follow ids and
@@ -958,11 +1032,23 @@ impl Cache {
 						.is_some_and(|ak| roles::from_content(ak.role()));
 				e.below |= node != id;
 				e.mark(pass, MARK_NODE);
-				if done {
-					break;
-				}
-			} else if self.bare(node, MARK_NODE, MARK_NODE) {
+				done
+			} else {
+				self.bare(node, MARK_NODE, MARK_NODE)
+			};
+			// The walk-up that marked it first collected it and everything
+			// above it.
+			if done {
 				break;
+			}
+			if check_ids
+				&& !n.attrs.is_empty()
+				&& let Some(key) = names::id_of(n, names)
+			{
+				ids.insert(key);
+			}
+			if n.tag() == Some(Tag::Label) {
+				labels.push(node);
 			}
 			at = n.parent;
 		}
@@ -1024,6 +1110,94 @@ impl Cache {
 				break;
 			}
 			at = doc.node(node).parent;
+		}
+	}
+}
+
+/// [`Cache::holds_within`]'s walk down the recorded roots' subtrees.
+struct Down<'a, 'b> {
+	/// The recorded roots left to start from.
+	roots:   std::slice::Iter<'a, NodeId>,
+	/// The nodes left to visit.
+	stack:   Vec<NodeId>,
+	/// The roots still in the document.
+	live:    &'b HashSet<NodeId>,
+	/// The roots whose subtree the walk covered.
+	walked:  &'b mut HashSet<NodeId>,
+	/// The reference holders.
+	holders: &'b HashMap<NodeId, Held>,
+}
+
+impl Down<'_, '_> {
+	/// Visits one node; `Some` once that answers whether a holder is inside.
+	fn step(&mut self, doc: &Document) -> Option<bool> {
+		let node = match self.stack.pop() {
+			Some(node) => node,
+			None => match self.roots.next() {
+				Some(&root) if self.live.contains(&root) => root,
+				Some(_) => return None,
+				None => return Some(false),
+			},
+		};
+		// Each root's subtree is walked once, recorded again or nested in
+		// another's (appending builds nest every node's).
+		if self.live.contains(&node) && !self.walked.insert(node) {
+			return None;
+		}
+		if self.holders.contains_key(&node) {
+			return Some(true);
+		}
+		self.stack.extend_from_slice(&doc.node(node).children);
+		None
+	}
+}
+
+/// [`Cache::holds_within`]'s climb from each live reference holder towards
+/// a recorded root.
+struct Up<'b> {
+	/// The holders left to climb from.
+	holders: std::collections::hash_map::Keys<'b, NodeId, Held>,
+	/// The next node of the current climb.
+	at:      Option<NodeId>,
+	/// The nodes the current climb passed.
+	path:    SmallVec<[NodeId; 32]>,
+	/// The roots still in the document.
+	live:    &'b HashSet<NodeId>,
+	/// Nodes known to lie outside every root (an earlier climb passed them).
+	memo:    &'b mut HashMap<NodeId, bool>,
+}
+
+impl Up<'_> {
+	/// Climbs one node; `Some` once that answers whether a holder is inside.
+	fn step(&mut self, doc: &Document) -> Option<bool> {
+		let node = match self.at.take() {
+			Some(node) => node,
+			None => match self.holders.next() {
+				// Freed holders are [`Cache::freed_holder`]'s.
+				Some(&holder) if doc.contains(holder) => holder,
+				Some(_) => return None,
+				None => return Some(false),
+			},
+		};
+		if self.live.contains(&node) {
+			return Some(true);
+		}
+		if self.memo.contains_key(&node) {
+			self.outside();
+			return None;
+		}
+		self.path.push(node);
+		match doc.node(node).parent {
+			Some(parent) => self.at = Some(parent),
+			None => self.outside(),
+		}
+		None
+	}
+
+	/// The current climb ended outside every root.
+	fn outside(&mut self) {
+		for node in self.path.drain(..) {
+			self.memo.insert(node, false);
 		}
 	}
 }
@@ -1214,6 +1388,7 @@ impl Cache {
 		s.bare.trim_keeping(SCRATCH_RESERVE);
 		s.under.trim_keeping(SCRATCH_RESERVE);
 		s.seen.trim_keeping(SCRATCH_RESERVE);
+		s.walked.trim_keeping(SCRATCH_RESERVE);
 	}
 }
 
@@ -1427,12 +1602,23 @@ impl<'a> Walk<'a> {
 					if old != new {
 						self.sink.nodes.push((ak, new.clone()));
 					}
+					// Run ids grow with their place ([`text::run_id`]): a window
+					// that scrolled shifts them all alike, one that grew adds
+					// ids the held runs lack. Sorted, they are searched rather
+					// than scanned for each run (a miss only resends a run).
+					let mut shift = 0;
 					for (i, (run, node)) in runs.iter().enumerate() {
-						let held = e
-							.runs
-							.get(i)
-							.filter(|(id, _)| id == run)
-							.or_else(|| e.runs.iter().find(|(id, _)| id == run));
+						let held = match e.runs.get(i.wrapping_add(shift)) {
+							Some(held) if held.0 == *run => Some(held),
+							_ => e
+								.runs
+								.binary_search_by_key(run, |(id, _)| *id)
+								.ok()
+								.map(|at| {
+									shift = at.wrapping_sub(i);
+									&e.runs[at]
+								}),
+						};
 						if held.is_none_or(|(_, held)| held != node) {
 							self.sink.nodes.push((*run, node.clone()));
 						}
@@ -3013,6 +3199,130 @@ mod update_tests {
 		assert!(update.tree.is_some(), "the whole tree replaces an update the platform lacks");
 		platform.update_and_process_changes(update, &mut Quiet);
 		assert_eq!(held(&platform), fresh(&app));
+	}
+
+	/// Mounts a chain of `depth` divs under `parent`, each appended to the
+	/// one before once attached, with `leaves` paragraphs each (every node
+	/// a recorded root nesting the ones below it, as rendering a list
+	/// records them); returns the chain's top and how many nodes it holds.
+	fn chain(ui: &mut Ui<App>, parent: NodeId, depth: usize, leaves: usize) -> (NodeId, usize) {
+		let top = ui.create(Tag::Div);
+		ui.append(parent, top);
+		let mut at = top;
+		let mut count = 1;
+		for level in 0..depth {
+			for leaf in 0..leaves {
+				row(ui, at, &format!("{level}.{leaf}"));
+				count += 2;
+			}
+			let next = ui.create(Tag::Div);
+			ui.append(at, next);
+			at = next;
+			count += 1;
+		}
+		(top, count)
+	}
+
+	/// The update after the last one, with the steps the reference check
+	/// took.
+	fn holds_steps(app: &mut App) -> usize {
+		app.ui.a11y.cache.scratch.holds_steps = 0;
+		app.ui.update(0.0);
+		app.ui.accessibility_update(Some("T"), false);
+		app.ui.a11y.cache.scratch.holds_steps
+	}
+
+	#[test]
+	fn a_nested_mount_checks_its_references_in_linear_steps() {
+		let (mut app, main, _) = app(1);
+		let caption = app.ui.create(Tag::Span);
+		app.ui.set_attr(caption, "id", "cap");
+		app.ui.append(main, caption);
+		app.ui.append_text(caption, "Caption");
+		let button = app.ui.create(Tag::Button);
+		app.ui.set_attr(button, "aria-labelledby", "cap");
+		app.ui.append(main, button);
+		app.ui.update(0.0);
+		app.ui
+			.accessibility_update(Some("T"), false)
+			.expect("first tree");
+
+		// A big mount and a handful of holders: their climbs answer.
+		chain(&mut app.ui, main, 200, 8);
+		let steps = holds_steps(&mut app);
+		assert!((1..=64).contains(&steps), "{steps} steps for one holder");
+
+		// Many holders, deep: the mount's walk answers, each node once
+		// though every node of it is a recorded root.
+		let side = app.ui.create(Tag::Div);
+		app.ui.append(main, side);
+		for at in 0..64 {
+			let (mut deepest, _) = chain(&mut app.ui, side, 16, 0);
+			let holder = app.ui.create(Tag::Span);
+			app.ui.set_attr(holder, "id", format!("deep{at}"));
+			while let Some(&child) = app.ui.node(deepest).children.first() {
+				deepest = child;
+			}
+			app.ui.append(deepest, holder);
+		}
+		app.ui.update(0.0);
+		app.ui.accessibility_update(Some("T"), false);
+		let (_, nodes) = chain(&mut app.ui, main, 48, 2);
+		let steps = holds_steps(&mut app);
+		// Walking each recorded root's subtree took about `depth / 2` times
+		// as many.
+		assert!((1..=6 * nodes).contains(&steps), "{steps} steps for {nodes} nodes");
+	}
+
+	#[test]
+	fn a_holder_moving_with_its_subtree_renames_its_referrer() {
+		let (mut app, main, _) = app(1);
+		let source = app.ui.create(Tag::Section);
+		app.ui.append(main, source);
+		let (top, _) = chain(&mut app.ui, source, 6, 1);
+		let mut deepest = top;
+		while let Some(&child) = app.ui.node(deepest).children.last() {
+			deepest = child;
+		}
+		let caption = app.ui.create(Tag::Span);
+		app.ui.set_attr(caption, "id", "cap");
+		app.ui.append(deepest, caption);
+		app.ui.append_text(caption, "Caption");
+		let button = app.ui.create(Tag::Button);
+		app.ui.set_attr(button, "aria-labelledby", "cap");
+		app.ui.append(main, button);
+		app.ui.append_text(button, "content");
+		// Holders elsewhere, so the check walks rather than skips.
+		for at in 0..4 {
+			let other = app.ui.create(Tag::Span);
+			app.ui.set_attr(other, "id", format!("other{at}"));
+			app.ui.append(main, other);
+		}
+		app.ui.update(0.0);
+		let first = app
+			.ui
+			.accessibility_update(Some("T"), false)
+			.expect("first tree");
+		let mut platform = Tree::new(first, true);
+		let label = |platform: &Tree| held(platform)[&node_id(button)].label().map(str::to_owned);
+		assert_eq!(label(&platform).as_deref(), Some("Caption"));
+
+		let step = |app: &mut App, platform: &mut Tree| {
+			app.ui.update(0.0);
+			if let Some(update) = app.ui.accessibility_update(Some("T"), false) {
+				platform.update_and_process_changes(update, &mut Quiet);
+			}
+			assert_eq!(held(platform), fresh(app));
+		};
+		app.ui.detach(top);
+		step(&mut app, &mut platform);
+		assert_eq!(label(&platform).as_deref(), Some("content"), "its label left with the subtree");
+		app.ui.append(main, top);
+		step(&mut app, &mut platform);
+		assert_eq!(label(&platform).as_deref(), Some("Caption"), "and came back with it");
+		app.ui.remove(top);
+		step(&mut app, &mut platform);
+		assert_eq!(label(&platform).as_deref(), Some("content"), "and left freed");
 	}
 
 	#[test]
