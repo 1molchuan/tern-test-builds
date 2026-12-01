@@ -1180,6 +1180,22 @@ impl Document {
 		changed
 	}
 
+	/// Has item `key` stand in, until it is measured, as laid out without a
+	/// box (`on`: the app hides it, `display: none`) or by its estimate: no
+	/// room, nor the gap after it, so a window over items mostly hidden
+	/// reaches them in one layout ([`crate::Extents::set_boxless`]). True
+	/// when what stands in for it changed.
+	pub fn set_item_boxless(&mut self, container: NodeId, key: u64, on: bool) -> bool {
+		let Some(Virtual { model: Model::Keyed(e), .. }) = self.virtuals.get_mut(&container) else {
+			return false;
+		};
+		let changed = e.set_boxless(&key, on);
+		if changed {
+			self.items_changed(container);
+		}
+		changed
+	}
+
 	/// Changes item `key`'s content stamp, re-estimating it when never
 	/// measured (its last measurement stands in until it is laid out
 	/// again); true when it changed.

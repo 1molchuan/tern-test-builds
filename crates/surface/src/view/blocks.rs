@@ -79,6 +79,18 @@ pub(super) fn sync_region<A: HasUi>(
 	stale || mounted
 }
 
+impl State {
+	/// Has `main`'s block `id` stand in, until laid out, as the work fold
+	/// ([`crate::fold`]) shows it: `folded`, without a box (`.sf-folded`),
+	/// so a run folded away takes no room before its blocks mount
+	/// ([`stencil_ui::Document::set_item_boxless`]).
+	pub(crate) fn fold_block<A: 'static>(&self, ui: &mut Ui<A>, id: &str, folded: bool) {
+		if let Some(&key) = self.transcript.blocks.keys.get(id) {
+			ui.set_item_boxless(self.regions[0], key, folded);
+		}
+	}
+}
+
 /// Whether `main`'s block `block` is a prompt (chat part `prompt`), which
 /// [`View::marks`] reports.
 pub(super) fn is_prompt(block: &Node) -> bool {

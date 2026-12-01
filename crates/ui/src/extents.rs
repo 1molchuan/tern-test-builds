@@ -19,6 +19,12 @@
 //! often their items were mounted. [`Extents::exact`] tells whether an
 //! item's extent was laid out under the current content and constraint.
 //!
+//! An item the host already knows lays out without a box (a folded block)
+//! stands in so until laid out ([`Extents::set_boxless`]): no room, nor the
+//! gap after it, its estimate kept for when it shows again. A list whose
+//! items are mostly hidden then reaches its window in one layout rather
+//! than one per screenful of estimates.
+//!
 //! Positions are Fenwick sums: changing one item's extent, the top of an
 //! item, the total and the items a pixel interval reaches cost O(log n)
 //! (searches O(log² n)), however long the sequence; only a change of the
@@ -71,19 +77,26 @@ struct Item<K> {
 	stamp:    u64,
 	/// What stands in for it until it is laid out.
 	estimate: f32,
+	/// Until laid out it stands in as laid out without a box, `estimate`
+	/// kept for when it shows ([`Extents::set_boxless`]).
+	boxless:  bool,
 	/// Its last laid-out extent.
 	measure:  Option<Measure>,
 }
 
 impl<K> Item<K> {
-	fn extent(&self) -> f32 {
-		self.measure.map_or(self.estimate, |m| m.px)
+	const fn extent(&self) -> f32 {
+		match self.measure {
+			Some(m) => m.px,
+			None if self.boxless => 0.0,
+			None => self.estimate,
+		}
 	}
 
-	/// Whether it takes room, and so a gap after it: estimated, or laid out
-	/// with a box.
+	/// Whether it takes room, and so a gap after it: estimated with a box,
+	/// or laid out with one.
 	fn takes_room(&self) -> bool {
-		self.measure.is_none_or(|m| m.boxed)
+		self.measure.map_or(!self.boxless, |m| m.boxed)
 	}
 
 	/// What it adds to the sums: its extent, and the gap after it when it
@@ -241,9 +254,10 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 	fn update(&mut self, index: usize, change: impl FnOnce(&mut Item<K>)) -> bool {
 		let gap = self.gap;
 		let item = &mut self.items[index];
-		let (span, room, before) = (item.span(gap), item.takes_room(), (item.estimate, item.measure));
+		let state = |item: &Item<K>| (item.estimate, item.boxless, item.measure);
+		let (span, room, before) = (item.span(gap), item.takes_room(), state(item));
 		change(item);
-		if (item.estimate, item.measure) == before {
+		if state(item) == before {
 			return false;
 		}
 		let (now, takes) = (item.span(gap), item.takes_room());
@@ -327,7 +341,14 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 			} else {
 				changed = true;
 				self.serial += 1;
-				Item { estimate: estimate(index, &key), key, serial: self.serial, stamp, measure: None }
+				Item {
+					estimate: estimate(index, &key),
+					boxless: false,
+					key,
+					serial: self.serial,
+					stamp,
+					measure: None,
+				}
 			};
 			next.push(item);
 		}
@@ -373,6 +394,7 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 				previous.restamp(&item.key, item.stamp, || item.estimate);
 			}
 			previous.set_estimate_at(i, item.estimate);
+			previous.set_boxless_at(i, item.boxless);
 			if let Some(measure) = item.measure {
 				let epoch = if self.bound == previous.bound && measure.epoch == self.epoch {
 					previous.epoch
@@ -430,13 +452,44 @@ impl<K: Clone + Eq + Hash> Extents<K> {
 		if (item.estimate - px).abs() <= f32::EPSILON {
 			return false;
 		}
-		let shown = item.measure.is_none();
-		if shown {
+		// A boxless or measured item keeps its extent: the estimate waits.
+		let shown = item.measure.is_none() && !item.boxless;
+		if item.measure.is_none() {
 			self.update(index, |item| item.estimate = px);
 		} else {
 			self.items[index].estimate = px;
 		}
 		shown
+	}
+
+	/// Has item `key` stand in, until it is laid out, as laid out without a
+	/// box (`on`: no room, nor the gap after it, as [`Self::record_none`]
+	/// records one) or by its estimate again; a measurement stands either
+	/// way. True when what stands in for it changed.
+	pub fn set_boxless<Q>(&mut self, key: &Q, on: bool) -> bool
+	where
+		K: Borrow<Q>,
+		Q: Hash + Eq + ?Sized,
+	{
+		let Some(&i) = self.positions.get(key) else {
+			return false;
+		};
+		self.set_boxless_at(i, on)
+	}
+
+	/// [`Self::set_boxless`] by index.
+	fn set_boxless_at(&mut self, index: usize, on: bool) -> bool {
+		let Some(item) = self.items.get(index) else {
+			return false;
+		};
+		if item.boxless == on {
+			return false;
+		}
+		if item.measure.is_none() {
+			return self.update(index, |item| item.boxless = on);
+		}
+		self.items[index].boxless = on;
+		false
 	}
 
 	/// Records item `key` as laid out `px` tall (`after` of which follows
@@ -688,6 +741,23 @@ mod tests {
 		list.record(&0, 60.0, 0.0);
 		assert!(list.exact(0));
 		assert_eq!(list.laid_out_in(0), 2);
+	}
+
+	#[test]
+	fn a_boxless_item_takes_no_room_nor_gap_until_it_shows_or_is_laid_out() {
+		let mut list = list(3);
+		list.set_gap(2.0);
+		assert_eq!(list.total(), 34.0);
+		assert!(list.set_boxless(&1, true));
+		assert_eq!(list.total(), 22.0, "no room, nor the gap after it");
+		assert_eq!(list.top(2), 12.0);
+		assert!(!list.set_estimate(&1, 30.0), "a new estimate waits for it to show");
+		assert_eq!(list.total(), 22.0);
+		assert!(list.set_boxless(&1, false));
+		assert_eq!(list.total(), 54.0, "it shows at its estimate");
+		list.record(&1, 5.0, 0.0);
+		assert!(!list.set_boxless(&1, true), "a measurement stands");
+		assert_eq!(list.total(), 29.0);
 	}
 
 	#[test]

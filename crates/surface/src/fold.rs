@@ -52,7 +52,10 @@
 //! (virtualized away). A run's blocks carry `sf-work`,
 //! those not shown `sf-folded` (`omp-transcript.css` hides them). A folded
 //! block has no box, so `main`'s virtual container takes it as no room
-//! ([`stencil_ui::Extents::record_none`]); the decorations are no items of
+//! ([`stencil_ui::Extents::record_none`]), and stands in so before it
+//! mounts ([`State::fold_block`]): a view first showing folded work finds
+//! its window in one layout, not one per screenful of estimated blocks.
+//! The decorations are no items of
 //! it, and the engine counts them toward the item they precede, as it does
 //! every child between two items, so a line is its step's extent.
 //!
@@ -648,6 +651,7 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 				cx.ui.toggle_class(m.el, mark, false);
 			}
 		}
+		cx.st.fold_block(cx.ui, id, false);
 	}
 	for mut run in runs {
 		let key = run.steps[0].ids[0].clone();
@@ -1005,9 +1009,11 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 		let show = head.show(i);
 		let notes = step.spot.as_ref().map_or(&[][..], |s| &s.ids[..]);
 		for id in &step.ids {
+			let folded = !show.blocks() || notes.contains(id);
+			st.fold_block(ui, id, folded);
 			if let Some(m) = st.nodes.get(id) {
 				ui.toggle_class(m.el, "sf-work", true);
-				ui.toggle_class(m.el, "sf-folded", !show.blocks() || notes.contains(id));
+				ui.toggle_class(m.el, "sf-folded", folded);
 				ui.toggle_class(m.el, "sf-work-now", show == Show::Now);
 				ui.toggle_class(m.el, "sf-work-open", show == Show::Open);
 			}
