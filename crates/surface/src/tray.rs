@@ -124,6 +124,10 @@
 //! user is in them). ←← and viewing a subagent open it as above, at least
 //! as the one-line tier (the user asked for its cards).
 //!
+//! Unfocused: while the pane has lost the keys and its composer folds to one
+//! row ([`crate::view::unfocused_fold`]), the tray folds to its dots with it,
+//! whatever is live or held, and comes back as it was with the keys.
+//!
 //! The viewed agent ([`mark`]): while omp's viewing header names an agent
 //! (`omp.composer.agent`, its id) that has a card, that card and its
 //! scrubber segment carry `.viewed` (the header's amber, an eye before the
@@ -486,6 +490,9 @@ pub struct Tray {
 	float_close: Option<f64>,
 	/// The host is a phone: the tray shows nothing.
 	phone:       bool,
+	/// The pane lost the keys and its composer folded: the tray shows its
+	/// dots ([`crate::view::unfocused_fold`]).
+	folded:      bool,
 	/// Nothing needs the user, is queued, running or failed (`quiet`).
 	quiet:       bool,
 	/// When [`Tray::want`] last changed (ms).
@@ -589,11 +596,15 @@ impl Tray {
 		!self.quiet
 	}
 
-	/// The tier shown: the room's while cards are wanted or held open (a
-	/// quiet tray the user opened at least one line: they asked for its
-	/// cards), else dots.
+	/// The tier shown: dots while the composer folds unfocused, else the
+	/// room's while cards are wanted or held open (a quiet tray the user
+	/// opened at least one line: they asked for its cards), else dots.
 	const fn shown_tier(&self) -> Tier {
-		if self.phone || self.wants {
+		if self.phone {
+			self.room
+		} else if self.folded {
+			Tier::Dots
+		} else if self.wants {
 			self.room
 		} else if self.opened {
 			match self.room {
@@ -2932,10 +2943,12 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	// The agent omp shows: viewing it holds the cards open (opening them
 	// when it starts) and marks its card ([`mark`]).
 	let Header { agent, nested, exit } = viewing(doc, crate::view::composer_node(cx.st, doc));
+	let folded = crate::view::unfocused_fold(cx.env, cx.st, doc);
 	let hid = cx.ui.has_class(dock, "sf-tray-viewed");
 	let now = cx.ui.now;
 	if let Some(t) = tray_mut(cx.st, &id) {
 		t.dock = Some(dock);
+		t.folded = folded;
 		if agent.is_some() != t.viewing.is_some() {
 			cx.ui.wake_at(now);
 		}

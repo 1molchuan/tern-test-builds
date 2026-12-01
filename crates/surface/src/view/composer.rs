@@ -208,16 +208,23 @@ fn fold_row<A: HasUi>(cx: &mut Cx<'_, A>, row: NodeId, height: f32) {
 }
 
 /// Whether the dock's composer folds to its one row: the pane lost the keys
-/// ([`Env::focused`]) where the user ([`Env::fold_unfocused`]) and the
-/// composer (`foldUnfocused`) let it fold, or the program folds it itself
+/// ([`unfocused_fold`]), or the program folds it itself
 /// (`folded`: its keys are elsewhere in its document, such as on omp's
 /// question above the composer).
 pub(super) fn composer_folds<A>(env: &Env<'_, A>, st: &State, doc: &Document) -> bool {
-	composer_node(st, doc).is_some_and(|n| {
-		let p = Props(n.props());
-		p.bool("folded").unwrap_or(false)
-			|| (!env.focused && env.fold_unfocused && p.bool("foldUnfocused").unwrap_or(true))
-	})
+	unfocused_fold(env, st, doc)
+		|| composer_node(st, doc).is_some_and(|n| Props(n.props()).bool("folded").unwrap_or(false))
+}
+
+/// Whether the dock's composer folds for the pane having lost the keys
+/// ([`Env::focused`]): the user ([`Env::fold_unfocused`]) and the composer
+/// (`foldUnfocused`) let it fold. The tray folds to its dots with it
+/// ([`crate::tray::sync`]).
+pub(crate) fn unfocused_fold<A>(env: &Env<'_, A>, st: &State, doc: &Document) -> bool {
+	!env.focused
+		&& env.fold_unfocused
+		&& composer_node(st, doc)
+			.is_some_and(|n| Props(n.props()).bool("foldUnfocused").unwrap_or(true))
 }
 
 /// Folds from the last frame's geometry; unfolded rows grow freely once motion

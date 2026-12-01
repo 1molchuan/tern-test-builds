@@ -604,6 +604,23 @@ fn the_cards_fold_once_the_pointer_has_left_them() {
 }
 
 #[test]
+fn the_cards_fold_to_dots_with_the_composer_while_the_pane_is_unfocused() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	p.focused = false;
+	p.sync();
+	assert_eq!(tier(&p), "tier-dots");
+	assert_eq!(dots(&p), ["running", "failed", "running", "failed"]);
+	p.focused = true;
+	p.sync();
+	assert_eq!(tier(&p), "tier-full", "they come back with the keys");
+	p.fold = false;
+	p.focused = false;
+	p.sync();
+	assert_eq!(tier(&p), "tier-full", "a composer kept open keeps its cards");
+}
+
+#[test]
 fn a_row_of_the_done_cards_closer_look_opens_its_agent() {
 	let mut p = pane(&[("a", "running"), ("done", "done")]);
 	p.frame(json!([
