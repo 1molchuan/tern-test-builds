@@ -533,6 +533,14 @@ impl Pane {
 		});
 	}
 
+	/// Lets `ms` pass, ticking the view, and syncs.
+	pub fn pass(&mut self, ms: f64) {
+		self.now += ms;
+		self.app.ui.update(self.now);
+		self.view.tick(&mut self.app.ui, self.now);
+		self.sync();
+	}
+
 	/// Watches for the pane's context menu: a secondary press reaching the
 	/// body, which opens it in a host.
 	pub fn pane_menu(&mut self) -> Rc<Cell<bool>> {

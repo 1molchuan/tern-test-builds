@@ -49,6 +49,7 @@ impl View {
 				back:     false,
 				aside:    false,
 				folds:    HashMap::default(),
+				fold_motion: fold::Motion::default(),
 				thoughts: HashMap::default(),
 			},
 			scrolling: Scrolling::default(),
@@ -591,6 +592,7 @@ impl View {
 		let mut cx = Cx { ui, st, rc: &rc, env, surface };
 		measure_fold(&mut cx);
 		glide_in(&mut cx);
+		fold::settle(cx.ui, cx.st);
 		crate::transition::play(&mut cx);
 		let reflow = respace(&mut cx);
 		let main = cx.st.regions[0];
@@ -701,6 +703,10 @@ impl View {
 		let st = &mut *guard;
 		let mut next: Option<f64> = reap(ui, st, now);
 		let mut due = |t: f64| next = Some(next.map_or(t, |n| n.min(t)));
+		// Before the refits: a closing that ends asks for one.
+		if let Some(t) = fold::tick(ui, st, now) {
+			due(t);
+		}
 		if ui.items_pending(st.regions[0]) || st.transcript.fill.hidden || !st.refit.is_empty() {
 			due(now);
 		}

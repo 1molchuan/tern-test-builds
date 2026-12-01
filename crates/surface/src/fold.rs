@@ -62,6 +62,15 @@
 //! it, and the engine counts them toward the item they precede, as it does
 //! every child between two items, so a line is its step's extent.
 //!
+//! What folds closes rather than vanishing ([`Motion`]): a block that
+//! showed, or a line that goes, keeps its look while what follows it rises
+//! over it (its bottom margin giving back the room it took, [`shrink`]),
+//! fading and cut off from the bottom up, then folds or goes ([`tick`]).
+//! A head or line seated as a step closes grows in where it stands
+//! ([`grow`]), so a step shown whole squishes into its line, and a block
+//! leaving a run eases from the margin the run gave it. The disclosures a
+//! step's opening opened close once its blocks have folded.
+//!
 //! [`Env::fold_work`]: crate::Env::fold_work
 
 use stencil_hash::{HashMap, HashSet};
@@ -70,8 +79,13 @@ use stencil_term::{
 	Document, Kind, Node,
 	surface::part::{self, Chat},
 };
+use stencil_kit::motion::{Frame, OUT, frames, timing};
 use stencil_tern_icons::Icon;
-use stencil_ui::{EventKind, HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{
+	EventKind, HasUi, Key, NodeId, Tag, Ui,
+	anim::{AnimId, Fill},
+	css::Property,
+};
 
 use crate::{
 	clock::{self, Format},
@@ -85,6 +99,10 @@ use crate::{
 
 /// Steps a run still growing shows as lines above its last.
 const RECENT: usize = 4;
+
+/// How long the fold's motion runs (ms): what folds closing, and what takes
+/// its place growing in.
+const MOTION_MS: f64 = 260.0;
 
 /// A run's head, keyed in [`Transcript::folds`](crate::view::Transcript::folds)
 /// by the run's first block id, with the run as last found and the lines
@@ -629,14 +647,14 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 		.flat_map(|h| h.steps.iter().flat_map(|s| s.ids.iter().chain([&s.at])))
 		.cloned()
 		.collect();
-	let gone: Vec<Head> = cx
+	let gone: Vec<(String, Head)> = cx
 		.st
 		.transcript
 		.folds
 		.extract_if(|key, _| !keep.contains(key.as_str()))
-		.map(|(_, head)| head)
 		.collect();
-	for head in gone {
+	for (key, head) in gone {
+		cx.st.transcript.fold_motion.drop_run(cx.ui, &key);
 		head.remove(cx.ui, cx.st);
 	}
 	// A new look (chat style, width) restyles what is attached; a head or line
@@ -667,10 +685,20 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 				.flat_map(|s| s.ids.iter().map(String::as_str))
 		})
 		.collect();
+	let ms = motion_ms(cx.ui, cx.st);
+	let zoom = cx.st.zoom;
 	for id in marked.iter().filter(|id| !work.contains(id.as_str())) {
-		if let Some(m) = cx.st.nodes.get(id) {
+		if let Some(el) = cx.st.nodes.get(id).map(|m| m.el) {
+			cx.st.transcript.fold_motion.stay(cx.ui, el);
+			// One that showed eases from where the run's marks held it.
+			let top = ms
+				.filter(|_| shown(cx.ui, el))
+				.map(|ms| (ms, spacing(cx.ui, el, zoom)[1]));
 			for mark in ["sf-folded", "sf-work", "sf-work-now", "sf-work-open", "sf-work-lead"] {
-				cx.ui.toggle_class(m.el, mark, false);
+				cx.ui.toggle_class(el, mark, false);
+			}
+			if let Some((ms, top)) = top {
+				ease_top(cx.ui, el, top, ms);
 			}
 		}
 		cx.st.fold_block(cx.ui, id, false);
@@ -940,8 +968,9 @@ fn toggle<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
 		for id in &opened {
 			st.toggle(ui, id);
 		}
+		// With those a fold back still waits to close ([`apply`]).
 		if let Some(head) = st.transcript.folds.get_mut(key) {
-			head.opens.insert(step.to_owned(), opened);
+			head.opens.entry(step.to_owned()).or_default().extend(opened);
 		}
 	}
 	refold(ui, st, key);
@@ -986,19 +1015,14 @@ fn open_pending<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 	}
 }
 
-/// Folds step `step` of the run at `key` back to its line, closing the
-/// disclosure opening it opened.
+/// Folds step `step` of the run at `key` back to its line; the disclosures
+/// opening it opened close once its blocks have folded ([`apply`]).
 fn fold_back<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
 	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
 	};
 	head.opened.remove(step);
 	head.pending_open.remove(step);
-	for id in head.opens.remove(step).unwrap_or_default() {
-		if st.nodes.get(&id).and_then(kinds::collapsed) == Some(false) {
-			st.toggle(ui, &id);
-		}
-	}
 	refold(ui, st, key);
 }
 
@@ -1055,8 +1079,11 @@ pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, chain: &[&str]) -> bool 
 }
 
 /// Marks the blocks of the run at `key` as its head shows them, and its
-/// head and lines.
+/// head and lines. A block that showed closes before it folds
+/// ([`Motion::closes`]), keeping its look meanwhile.
 fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
+	let ms = motion_ms(ui, st);
+	let zoom = st.zoom;
 	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
 	};
@@ -1065,7 +1092,7 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 		.collect();
 	head.more.draw(ui, &head.steps, &gone);
 	let main = st.regions[0];
-	let head = &st.transcript.folds[key];
+	let motion = &mut st.transcript.fold_motion;
 	let expanded = |all: bool| if all { "true" } else { "false" };
 	ui.toggle_class(head.el, "open", head.all);
 	ui.set_attr(head.el, "aria-expanded", expanded(head.all));
@@ -1078,40 +1105,84 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 			tr!("fold.show_the_work")
 		},
 	);
+	let mut started = false;
+	// Steps whose disclosures their opening opened close now.
+	let mut shut: Vec<&str> = Vec::new();
 	for (i, step) in head.steps.iter().enumerate() {
 		let show = head.show(i);
 		let notes = step.spot.as_ref().map_or(&[][..], |s| &s.ids[..]);
+		let mut closing = false;
 		for id in &step.ids {
 			let folded = !show.blocks() || notes.contains(id);
-			st.transcript.blocks.fold_block(ui, main, id, folded);
-			if let Some(m) = st.nodes.get(id) {
-				ui.toggle_class(m.el, "sf-work", true);
-				ui.toggle_class(m.el, "sf-folded", folded);
-				ui.toggle_class(m.el, "sf-work-now", show == Show::Now);
-				ui.toggle_class(m.el, "sf-work-open", show == Show::Open);
+			let el = st.nodes.get(id).map(|m| m.el);
+			let closes = el.is_some_and(|el| {
+				if !folded {
+					motion.stay(ui, el);
+					return false;
+				}
+				let (was, showed) = (motion.closing.contains_key(&el), shown(ui, el));
+				let closes = motion.closes(ui, key, el, showed, ms, zoom);
+				started |= closes && !was;
+				closes
+			});
+			closing |= closes;
+			st.transcript.blocks.fold_block(ui, main, id, folded && !closes);
+			if let Some(el) = el.filter(|_| !closes) {
+				ui.toggle_class(el, "sf-work", true);
+				ui.toggle_class(el, "sf-folded", folded);
+				ui.toggle_class(el, "sf-work-now", show == Show::Now);
+				ui.toggle_class(el, "sf-work-open", show == Show::Open);
 			}
 		}
 		// A reply whose opening thoughts show under their line takes back
-		// the gap to it.
+		// the gap to it, and eases back down as they close.
 		if step.at != step.ids[0]
 			&& let Some(m) = st.nodes.get(&step.at)
 		{
-			ui.toggle_class(m.el, "sf-work-lead", show == Show::Open);
+			let lead = show == Show::Open;
+			if let Some(ms) =
+				ms.filter(|_| !lead && ui.has_class(m.el, "sf-work-lead") && shown(ui, m.el))
+			{
+				ease_top(ui, m.el, spacing(ui, m.el, zoom)[1], ms);
+			}
+			ui.toggle_class(m.el, "sf-work-lead", lead);
 		}
 		if let Some(line) = head.lines.get(&step.ids[0]) {
 			ui.toggle_class(line.el, "open", show == Show::Open);
 			ui.set_attr(line.el, "aria-expanded", expanded(show == Show::Open));
+		}
+		let first = step.ids[0].as_str();
+		if !closing && !head.opened.contains(first) && head.opens.contains_key(first) {
+			shut.push(first);
+		}
+	}
+	if started {
+		motion.moving.insert(key.to_owned());
+	}
+	let shut: Vec<String> = shut
+		.into_iter()
+		.flat_map(|step| head.opens.remove(step).unwrap_or_default())
+		.collect();
+	for id in shut {
+		if st.nodes.get(&id).and_then(kinds::collapsed) == Some(false) {
+			st.toggle(ui, &id);
 		}
 	}
 }
 
 /// Seats the head and lines of the run at `key` right before the first
 /// blocks of their steps in `region`, or takes them out while those blocks
-/// aren't mounted (virtualized away) or they don't show.
-fn place<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str, region: NodeId) {
+/// aren't mounted (virtualized away) or they don't show. A line that goes
+/// closes first, where it stands ([`Motion::closes`]); what this seats as a
+/// closing began grows in once laid out ([`settle`]).
+fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId) {
+	let ms = motion_ms(ui, st);
+	let zoom = st.zoom;
 	let Some(head) = st.transcript.folds.get(key) else {
 		return;
 	};
+	let motion = &mut st.transcript.fold_motion;
+	let moving = motion.moving.remove(key) && ms.is_some();
 	for (i, step) in head.steps.iter().enumerate() {
 		let block = st
 			.nodes
@@ -1119,7 +1190,14 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str, region: NodeId) {
 			.map(|m| m.el)
 			.filter(|&el| ui.parent(el) == Some(region));
 		let line = head.lines.get(&step.ids[0]).map(|l| l.el);
-		let lined = head.show(i).line();
+		let lined = line.is_some_and(|line| {
+			if head.show(i).line() {
+				motion.stay(ui, line);
+				return true;
+			}
+			let showed = block.is_some() && ui.parent(line) == Some(region) && shown(ui, line);
+			motion.closes(ui, key, line, showed, ms, zoom)
+		});
 		// The first step's: the run's pictures, its head, then its line.
 		let shots = i == 0 && !head.shots.drawn.is_empty();
 		let mut decos = [head.el; 3];
@@ -1139,6 +1217,10 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str, region: NodeId) {
 		if i == 0 && !shots && ui.parent(head.shots.el).is_some() {
 			ui.detach(head.shots.el);
 		}
+		if moving && block.is_some() {
+			let new = decos[..n].iter().copied().filter(|&d| ui.parent(d).is_none());
+			motion.arriving.extend(new);
+		}
 		match block {
 			Some(block) => seat(ui, region, &decos[..n], block),
 			None => {
@@ -1153,6 +1235,12 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str, region: NodeId) {
 			&& ui.parent(line).is_some()
 		{
 			ui.detach(line);
+		}
+		// Taken out (its block virtualized away), a line closes no more.
+		if let Some(line) = line
+			&& ui.parent(line).is_none()
+		{
+			motion.stay(ui, line);
 		}
 	}
 }
@@ -1173,6 +1261,223 @@ fn seat<A: 'static>(ui: &mut Ui<A>, region: NodeId, decos: &[NodeId], block: Nod
 	for &d in decos {
 		ui.insert_before(region, d, Some(block));
 	}
+}
+
+/// The work fold's motion across `main`'s runs
+/// ([`Transcript::fold_motion`](crate::view::Transcript::fold_motion)): what
+/// folds closes before it goes, and what takes its place grows in.
+#[derive(Default)]
+pub struct Motion {
+	/// The elements closing ([`shrink`]): blocks of steps that fold and
+	/// lines that go.
+	closing:  HashMap<NodeId, Closing>,
+	/// The runs whose [`apply`] began a closing, by key: their next
+	/// [`place`] grows in what it seats.
+	moving:   HashSet<String>,
+	/// Heads and lines seated as a closing began, growing in once laid out
+	/// ([`settle`]).
+	arriving: Vec<NodeId>,
+}
+
+/// An element closing: still drawn, its look kept, while it gives its room
+/// back.
+struct Closing {
+	/// The run it closes in, by key.
+	key:   String,
+	anim:  AnimId,
+	/// When it is over (document ms).
+	until: f64,
+	/// [`tick`] found it over: the next [`apply`] or [`place`] ends it.
+	over:  bool,
+}
+
+impl Motion {
+	/// Whether `el`, which goes, still shows while it closes: it closes and
+	/// is not over, or it `showed` and `ms` lets it close now ([`shrink`]).
+	/// A closing that is over ends here, and `el` goes at once.
+	fn closes<A: 'static>(
+		&mut self,
+		ui: &mut Ui<A>,
+		key: &str,
+		el: NodeId,
+		showed: bool,
+		ms: Option<f64>,
+		zoom: f32,
+	) -> bool {
+		if let Some(c) = self.closing.get(&el) {
+			if !c.over && c.until > ui.now {
+				return true;
+			}
+			self.stay(ui, el);
+			return false;
+		}
+		let Some(ms) = ms.filter(|_| showed) else {
+			return false;
+		};
+		let anim = shrink(ui, el, ms, zoom);
+		let until = ui.now + ms;
+		self.closing.insert(el, Closing { key: key.to_owned(), anim, until, over: false });
+		true
+	}
+
+	/// Ends `el`'s closing, if any: it shows as laid out again.
+	fn stay<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId) {
+		if let Some(c) = self.closing.remove(&el)
+			&& ui.contains(el)
+		{
+			ui.anim_cancel(c.anim);
+			ui.remove_attr(el, "inert");
+		}
+	}
+
+	/// Ends the closings of the run at `key`, which is gone.
+	fn drop_run<A: 'static>(&mut self, ui: &mut Ui<A>, key: &str) {
+		self.moving.remove(key);
+		for (el, c) in self.closing.extract_if(|_, c| c.key == key) {
+			if ui.contains(el) {
+				ui.anim_cancel(c.anim);
+				ui.remove_attr(el, "inert");
+			}
+		}
+	}
+}
+
+/// Ends the closings that are over: their blocks fold and their lines go
+/// ([`refold`]). Returns when the next is due (document ms).
+pub fn tick<A: 'static>(ui: &mut Ui<A>, st: &mut State, now: f64) -> Option<f64> {
+	let motion = &mut st.transcript.fold_motion;
+	if motion.closing.is_empty() {
+		return None;
+	}
+	let mut next: Option<f64> = None;
+	let mut over: Vec<String> = Vec::new();
+	// Gone with its block or its head: nothing is left to close.
+	motion.closing.retain(|&el, c| {
+		if !ui.contains(el) {
+			return false;
+		}
+		if now < c.until {
+			next = Some(next.map_or(c.until, |n| n.min(c.until)));
+		} else if !c.over {
+			c.over = true;
+			if !over.contains(&c.key) {
+				over.push(c.key.clone());
+			}
+		}
+		true
+	});
+	for key in &over {
+		refold(ui, st, key);
+	}
+	// What no run took up (its run gone, its step changed meanwhile) shows
+	// as laid out.
+	let motion = &mut st.transcript.fold_motion;
+	let left: Vec<NodeId> = motion
+		.closing
+		.iter()
+		.filter(|(_, c)| c.over)
+		.map(|(&el, _)| el)
+		.collect();
+	for el in left {
+		motion.stay(ui, el);
+	}
+	next
+}
+
+/// Grows in the heads and lines seated as a closing began, now laid out
+/// ([`grow`]). The view's fit calls it.
+pub fn settle<A: 'static>(ui: &mut Ui<A>, st: &mut State) {
+	if st.transcript.fold_motion.arriving.is_empty() {
+		return;
+	}
+	let ms = motion_ms(ui, st);
+	let zoom = st.zoom;
+	for el in std::mem::take(&mut st.transcript.fold_motion.arriving) {
+		if let Some(ms) = ms
+			&& ui.contains(el)
+			&& ui.node(el).layout().has_box
+		{
+			grow(ui, el, ms, zoom);
+		}
+	}
+}
+
+/// How long the fold's motion runs (ms); `None` where it plays none: under
+/// reduced motion, or out of sight ([`State::out_of_sight`]).
+fn motion_ms<A: 'static>(ui: &Ui<A>, st: &State) -> Option<f64> {
+	(!ui.reduced_motion && !st.out_of_sight()).then_some(MOTION_MS)
+}
+
+/// Whether `el` showed in the last layout, no fold hiding it.
+fn shown<A: 'static>(ui: &Ui<A>, el: NodeId) -> bool {
+	ui.contains(el) && ui.node(el).layout().has_box && !ui.has_class(el, "sf-folded")
+}
+
+/// The gap before `el` in its column and its top and bottom margins, in
+/// its region's CSS px (layout px are `zoom` times those).
+fn spacing<A: 'static>(ui: &Ui<A>, el: NodeId, zoom: f32) -> [f32; 3] {
+	let (gap, width) = ui.parent(el).map_or((0.0, 0.0), |p| {
+		let node = ui.node(p);
+		(node.style().computed.px(Property::RowGap, 0.0), node.layout().width / zoom)
+	});
+	let style = &ui.node(el).style().computed;
+	[gap, style.px(Property::MarginTop, width), style.px(Property::MarginBottom, width)]
+}
+
+/// `el`'s bottom margin and the room it takes in its column, which it
+/// gives back as it goes: its margin box and the gap before it (CSS px,
+/// [`spacing`]).
+fn room<A: 'static>(ui: &Ui<A>, el: NodeId, zoom: f32) -> (f32, f32) {
+	let [gap, top, bottom] = spacing(ui, el, zoom);
+	(bottom, gap + top + ui.node(el).layout().height / zoom + bottom)
+}
+
+/// Starts `el` closing over `ms`: what follows it rises over it as its
+/// bottom margin gives back its [`room`], and it fades, cut off from the
+/// bottom up (its sides and top uncut, so a ring or shadow spilling past
+/// its box stays); inert meanwhile.
+fn shrink<A: 'static>(ui: &mut Ui<A>, el: NodeId, ms: f64, zoom: f32) -> AnimId {
+	let (bottom, room) = room(ui, el, zoom);
+	let cut = room.min(ui.node(el).layout().height / zoom);
+	ui.set_attr(el, "inert", true);
+	ui.animate(
+		el,
+		frames([
+			Frame::new().set(Property::ClipPath, "inset(-40px -40px 0px -40px)"),
+			Frame::new()
+				.set(Property::MarginBottom, format!("{}px", bottom - room))
+				.set(Property::ClipPath, format!("inset(-40px -40px {cut}px -40px)"))
+				.set(Property::Opacity, "0"),
+		]),
+		timing(ms, OUT, Fill::Forwards),
+	)
+}
+
+/// Has `el`, seated as a closing began and now laid out, take its [`room`]
+/// over `ms`: it fades in where it stands while what follows it moves down
+/// from where it showed.
+fn grow<A: 'static>(ui: &mut Ui<A>, el: NodeId, ms: f64, zoom: f32) {
+	let (bottom, room) = room(ui, el, zoom);
+	ui.animate(
+		el,
+		frames([
+			Frame::new()
+				.set(Property::MarginBottom, format!("{}px", bottom - room))
+				.set(Property::Opacity, "0"),
+			Frame::new(),
+		]),
+		timing(ms, OUT, Fill::None),
+	);
+}
+
+/// Eases `el`'s top margin from `from` (CSS px, as it showed) to what its
+/// marks give it now, over `ms`.
+fn ease_top<A: 'static>(ui: &mut Ui<A>, el: NodeId, from: f32, ms: f64) {
+	ui.animate(
+		el,
+		frames([Frame::new().set(Property::MarginTop, format!("{from}px")), Frame::new()]),
+		timing(ms, OUT, Fill::None),
+	);
 }
 
 /// The runs of steps among `main`'s children (two steps or more).

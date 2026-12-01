@@ -28,14 +28,6 @@ impl Pane {
 			.and_then(|v| v.text())
 			.map(|v| v.into_owned())
 	}
-
-	/// Lets `ms` pass, ticking the view, and syncs.
-	fn pass(&mut self, ms: f64) {
-		self.now += ms;
-		self.app.ui.update(self.now);
-		self.view.tick(&mut self.app.ui, self.now);
-		self.sync();
-	}
 }
 
 /// A card thrown right (`yes`), left (`no`) or up (`skip`), holding a

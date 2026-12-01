@@ -1712,6 +1712,8 @@ pub struct Transcript {
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
 	pub folds:         HashMap<String, fold::Head>,
+	/// `main`: what of the work fold closes and grows in ([`fold::Motion`]).
+	pub(crate) fold_motion: fold::Motion,
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
 	pub thoughts:      HashMap<String, thoughts::Chain>,
