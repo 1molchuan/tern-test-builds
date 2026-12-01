@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 0.9.41
+
 ### Added
 
 - **Agents come to you**: with Settings › Agents › Notifications › Bring to the middle on, an agent waiting on you in another tab or session comes to the middle of the window to be answered, then goes back; Esc leaves it in the inbox
