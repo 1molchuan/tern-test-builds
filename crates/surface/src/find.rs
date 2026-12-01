@@ -212,9 +212,12 @@ fn open<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 	let doc = cx.doc();
 	let mut opened = false;
 	let mut block = found.hit.id.as_str();
+	// The match's node and its ancestors under `main`, for the work fold.
+	let mut chain = vec![block];
 	let mut at = doc.get(block).and_then(Node::parent);
 	while let Some(id) = at.filter(|&p| p != "main") {
 		block = id;
+		chain.push(id);
 		let target = thoughts::lead_of(cx.st, id).unwrap_or(id);
 		if cx.st.nodes.get(target).and_then(kinds::collapsed) == Some(true)
 			&& !found.opened.iter().any(|o| o == target)
@@ -234,7 +237,7 @@ fn open<A: HasUi>(cx: &mut Cx<'_, A>, found: &mut Found) -> bool {
 	}
 	if !found.unfolded
 		&& doc.get(block).and_then(Node::parent) == Some("main")
-		&& fold::open(cx.ui, cx.st, block)
+		&& fold::open(cx.ui, cx.st, &chain)
 	{
 		found.unfolded = true;
 		opened = true;

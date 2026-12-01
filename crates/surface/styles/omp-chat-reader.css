@@ -2789,10 +2789,6 @@
 .sf-chat-reader.sf-main > .sf-work {
 	animation: sf-work-arrive 0.22s var(--out) backwards;
 }
-/* a step's Spotlight note ends at the measure's right edge, as the lines' figures do */
-.sf-chat-reader.sf-main > .sf-work[data-role='omp.tool.spotlight'] {
-	align-self: center;
-}
 /* a run's blocks, unfolding or arriving while the agent works, resolve where they stand */
 @keyframes sf-work-arrive {
 	from {

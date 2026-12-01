@@ -11549,6 +11549,13 @@ fn work_line(pane: &Pane, text: &str) -> NodeId {
 }
 
 /// omp's bash call `id` with `intent` (none when empty) in `status`.
+/// omp's answer `id`: a reply holding "Done.", which folds the run before it.
+fn answer(id: &str) -> Value {
+	json!({"id": id, "k": "col", "p": {"role": "omp.assistant"}, "c": [
+		{"id": format!("{id}.md"), "k": "md", "p": {"text": "Done."}},
+	]})
+}
+
 fn bash(id: &str, intent: &str, status: &str) -> Value {
 	let mut p = json!({"role": "omp.tool.bash", "name": "bash", "title": "Bash", "status": status,
 		"command": format!("make {id}")});
@@ -11556,6 +11563,76 @@ fn bash(id: &str, intent: &str, status: &str) -> Value {
 		p["intent"] = json!(intent);
 	}
 	json!({"id": id, "k": "tool", "p": p})
+}
+
+#[test]
+fn a_runs_head_times_it_by_its_stamps_and_sums_the_lines_its_tools_changed() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let edit = |id: &str, meta: &str| {
+		json!({"id": id, "k": "tool", "p": {"role": "omp.tool.edit", "name": "edit", "title": "Edit",
+			"status": "done", "took": 100, "at": 3_000, "meta": [meta]}})
+	};
+	let mut run = bash("t0", "Change it", "done");
+	run["p"]["at"] = json!(1_000);
+	run["p"]["took"] = json!(200);
+	// A file the command changed shows as an edit card in it.
+	run["c"] = json!([edit("t0.e", "+5 −2")]);
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		run,
+		edit("e1", "+8 -1"),
+		json!({"id": "a", "k": "col", "p": {"role": "omp.assistant", "at": 9_500}, "c": [
+			{"id": "a.md", "k": "md", "p": {"text": "Done."}},
+		]}),
+	]);
+	let head = with_class(&pane, "sf-work-head")[0];
+	let label = pane.child_text(head, "sf-work-label");
+	assert!(
+		label.ends_with("8.5s"),
+		"from the first step to the answer, not the steps' sum: {label}"
+	);
+	assert_eq!(pane.child_text(head, "add"), "+13");
+	assert_eq!(pane.child_text(head, "del"), "\u{2212}3");
+	// The answer's stamp gone, the steps' times sum.
+	pane.frame(json!([["set", "a", {"at": null}]]));
+	pane.sync();
+	let label = pane.child_text(with_class(&pane, "sf-work-head")[0], "sf-work-label");
+	assert!(label.ends_with("0.3s"), "{label}");
+}
+
+#[test]
+fn a_cancelled_run_stays_open_until_the_agent_goes_on() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		bash("t1", "Test it", "cancelled"),
+		json!({"id": "x", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "x.0", "k": "text", "p": {"role": "omp.assistant.abort",
+				"spans": [{"t": "Operation aborted", "s": "error"}]}},
+		]}),
+		json!({"id": "p2", "k": "card", "p": {"role": "omp.user"}, "c": [
+			{"id": "p2.md", "k": "md", "p": {"text": "Go on"}},
+		]}),
+	]);
+	assert_eq!(work_lines(&pane), ["Build it"], "neither the cancel nor the prompt folds it");
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("t1").expect("drawn"), "sf-work-now")
+	);
+	pane.frame(json!([["add", "t2", "main", null, bash("t2", "Retry it", "running")]]));
+	pane.sync();
+	assert_eq!(work_lines(&pane), [] as [String; 0], "the agent going on folds it");
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("t1").expect("drawn"), "sf-folded")
+	);
 }
 
 #[test]
@@ -11567,6 +11644,19 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 	blocks.push(bash("t6", "Step 6", "running"));
 	pane.main(&blocks);
 	assert_eq!(work_lines(&pane), ["Step 2", "Step 3", "Step 4", "Step 5"]);
+	// The head says what it holds: one kind of step, two of them.
+	let more = pane.child(with_class(&pane, "sf-work-head")[0], "sf-work-more");
+	{
+		let ui = &pane.app.ui;
+		assert!(!ui.has_class(more, "sf-hidden"));
+		assert_eq!(pane.child_text(more, "sf-work-more-count"), "2 more");
+		let kinds = ui
+			.children(more)
+			.iter()
+			.filter(|&&c| ui.has_class(c, "sf-work-more-ic") && !ui.has_class(c, "sf-hidden"))
+			.count();
+		assert_eq!(kinds, 1);
+	}
 	{
 		let ui = &pane.app.ui;
 		let now = pane.el("t6").expect("drawn");
@@ -11582,17 +11672,16 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 	pane.click(head);
 	pane.sync();
 	assert_eq!(work_lines(&pane), (0..6).map(|i| format!("Step {i}")).collect::<Vec<_>>());
-	// A line opens its step: the tool's own head takes the line's place, and
-	// folds it back.
+	assert!(pane.app.ui.has_class(more, "sf-hidden"), "it holds nothing now");
+	// A line opens its step under it, and folds it back.
 	pane.click(work_line(&pane, "Step 1"));
 	pane.sync();
 	let tool = pane.el("t1").expect("drawn");
 	assert!(!pane.app.ui.has_class(tool, "sf-folded"), "the line opens its step");
-	assert!(!work_lines(&pane).contains(&"Step 1".to_owned()), "its head stands for the line");
-	pane.click(pane.child(tool, "sf-tool-head"));
+	assert!(pane.app.ui.has_class(tool, "sf-work-open"));
+	pane.click(work_line(&pane, "Step 1"));
 	pane.sync();
-	assert!(pane.app.ui.has_class(tool, "sf-folded"), "its head folds it back");
-	assert!(work_lines(&pane).contains(&"Step 1".to_owned()));
+	assert!(pane.app.ui.has_class(tool, "sf-folded"), "the line folds it back");
 	// The next step arriving makes the one before it a line.
 	pane.frame(json!([["add", "t7", "main", null, bash("t7", "Step 7", "running")]]));
 	pane.sync();
@@ -11618,7 +11707,7 @@ fn lines_out_of_view_while_the_chat_style_changes_come_back_in_the_new_look() {
 	blocks.extend((0..6).map(|i| bash(&format!("t{i}"), &format!("Step {i}"), "done")));
 	// Growing, the run shows lines for t1..t4; finished, it takes them out.
 	pane.main(&blocks);
-	pane.frame(json!([["add", "a", "main", null, {"id": "a", "k": "md", "p": {"text": "Done."}}]]));
+	pane.frame(json!([["add", "a", "main", null, answer("a")]]));
 	pane.sync();
 	pane.chat = Chat::Console;
 	pane.sync();
@@ -11642,33 +11731,86 @@ fn lines_out_of_view_while_the_chat_style_changes_come_back_in_the_new_look() {
 fn a_spotlight_note_reads_as_its_star_and_figure_on_its_steps_line() {
 	let mut pane = Pane::new();
 	pane.work = true;
-	let note = json!({"id": "n0", "k": "text", "p": {"role": "omp.tool.spotlight", "tone": "accent",
-		"spans": [{"t": "\u{f005}", "s": "icon"}, {"t": "spotlight: saved 1.2K toks"}]}});
+	let note = |id: &str, saved: &str| {
+		json!({"id": id, "k": "text", "p": {"role": "omp.tool.spotlight", "tone": "accent",
+			"spans": [{"t": "\u{f005}", "s": "icon"}, {"t": format!("spotlight: saved {saved} toks")}]}})
+	};
 	pane.main(&[
 		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
 		bash("t0", "Build it", "done"),
-		note,
+		note("n0", "374"),
+		note("n1", "1.8K"),
 		bash("t1", "Test it", "done"),
-		json!({"id": "a", "k": "md", "p": {"text": "Done."}}),
+		answer("a"),
 	]);
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
 	let line = work_line(&pane, "Build it");
 	let row = pane.child(line, "sf-work-row");
-	assert_eq!(pane.child_text(row, "sf-work-spot"), "\u{f005}1.2k");
+	assert_eq!(pane.child_text(row, "sf-work-spot"), "\u{f005}2.2k", "the step's notes sum");
+	let other = pane.child(work_line(&pane, "Test it"), "sf-work-row");
 	assert!(
 		pane
-			.child_text(work_line(&pane, "Test it"), "sf-work-row")
-			.ends_with("make t1")
+			.app
+			.ui
+			.has_class(pane.child(other, "sf-work-spot"), "sf-hidden"),
+		"no note, no figure"
 	);
-	// Opened, the step shows its card and the note reads the same under it.
+	// Opened, the step shows its card under the line, which keeps the figure.
 	pane.click(line);
 	pane.sync();
 	let ui = &pane.app.ui;
 	assert!(!ui.has_class(pane.el("t0").expect("drawn"), "sf-folded"));
-	let note = pane.el("n0").expect("drawn");
-	assert!(!ui.has_class(note, "sf-folded"));
-	assert_eq!(ui.text_content(note), "\u{f005}1.2k");
+	assert!(work_lines(&pane).contains(&"Build it".to_owned()));
+	for id in ["n0", "n1"] {
+		assert!(ui.has_class(pane.el(id).expect("drawn"), "sf-folded"), "{id} stays folded");
+	}
+}
+
+#[test]
+fn the_thoughts_opening_the_answer_fold_with_the_run_and_intents_read_as_sentences() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let answer = json!({"id": "a", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+		{"id": "a.k0", "k": "section", "p": {"role": "omp.thinking", "head": "a.k0/head",
+			"collapsible": true, "collapsed": true, "took": 3_000}, "c": [
+			{"id": "a.k0/head", "k": "text", "p": {"text": "Thought"}},
+			{"id": "a.k0/body", "k": "md", "p": {"text": "Reasoning."}},
+		]},
+		{"id": "a.md", "k": "md", "p": {"text": "Because."}},
+	]});
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "build it", "done"),
+		answer,
+	]);
+	assert_eq!(
+		with_class(&pane, "sf-work-head").len(),
+		1,
+		"the tool and the answer's thought are a run"
+	);
+	{
+		let ui = &pane.app.ui;
+		assert!(
+			ui.has_class(pane.el("a.k0").expect("drawn"), "sf-folded"),
+			"the thought folds in its reply"
+		);
+		assert!(!ui.has_class(pane.el("a").expect("drawn"), "sf-folded"), "the answer shows");
+		assert!(!ui.has_class(pane.el("a.md").expect("drawn"), "sf-work"));
+		assert!(
+			ui.has_class(pane.el("a").expect("drawn"), "sf-work-next"),
+			"the answer sits under the run"
+		);
+	}
+	pane.click(with_class(&pane, "sf-work-head")[0]);
+	pane.sync();
+	assert_eq!(work_lines(&pane), ["Build it", "Thought for 3s"]);
+	pane.click(work_line(&pane, "Thought for 3s"));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let section = pane.el("a.k0").expect("drawn");
+	assert!(!ui.has_class(section, "sf-folded") && !ui.has_class(section, "collapsed"));
+	assert!(ui.has_class(pane.el("a").expect("drawn"), "sf-work-lead"), "the reply meets its line");
 }
 
 #[test]
@@ -11686,7 +11828,7 @@ fn an_opened_thought_reads_under_its_line_which_folds_it_back() {
 		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
 		thought,
 		bash("t0", "Build it", "done"),
-		json!({"id": "a", "k": "md", "p": {"text": "Done."}}),
+		answer("a"),
 	]);
 	pane.click(with_class(&pane, "sf-work-head")[0]);
 	pane.sync();
@@ -11710,11 +11852,13 @@ fn an_opened_thought_reads_under_its_line_which_folds_it_back() {
 fn a_finished_run_folds_to_its_head_which_lines_up_every_step() {
 	let mut pane = Pane::new();
 	pane.work = true;
+	let mut wrote = bash("t1", "", "done");
+	wrote["p"]["access"] = json!("write");
 	pane.main(&[
 		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
 		bash("t0", "Build it", "done"),
-		bash("t1", "", "done"),
-		json!({"id": "a", "k": "md", "p": {"text": "Done."}}),
+		wrote,
+		answer("a"),
 	]);
 	assert_eq!(work_lines(&pane), [] as [String; 0], "only the head shows");
 	for id in ["t0", "t1"] {
@@ -11733,6 +11877,19 @@ fn a_finished_run_folds_to_its_head_which_lines_up_every_step() {
 	let line = work_line(&pane, "Bash");
 	assert!(pane.app.ui.has_class(line, "bare"), "its command reads beside the title");
 	assert_eq!(pane.child_text(pane.child(line, "sf-work-row"), "sf-work-cmd"), "make t1");
+	// The access marker reads as file permissions, its highest letter set apart.
+	let marker = pane.child(pane.child(line, "sf-work-row"), "sf-work-access");
+	let ui = &pane.app.ui;
+	assert_eq!(ui.text_content(marker), "rw-");
+	let top: Vec<String> = ui
+		.children(marker)
+		.iter()
+		.filter(|&&l| ui.has_class(l, "top"))
+		.map(|&l| ui.text_content(l))
+		.collect();
+	assert_eq!(top, ["w"]);
+	let none = pane.child(pane.child(work_line(&pane, "Build it"), "sf-work-row"), "sf-work-access");
+	assert!(pane.app.ui.has_class(none, "none"), "a call without access holds the room");
 	pane.click(head);
 	pane.sync();
 	assert_eq!(work_lines(&pane), [] as [String; 0], "a second click folds them back");

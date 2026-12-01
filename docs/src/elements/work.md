@@ -186,17 +186,29 @@ thought-only reply right after a thought-only one. omp's roles say the same: its
 tool cards (`omp.tool.<name>` on a `card`), replies, thoughts and Spotlight notes.
 See [Chat capabilities](../protocol/documents.md#chat-capabilities).
 
+The thoughts opening the reply that ends a run, before its answer, are the run's
+last step, folded inside the reply; the answer sits right under the run
+(`.sf-work-next`). The head times the run from its first block's `at` to the
+answer's (a reply's `at`: when it began, on the same clock), plus the thoughts
+opening the answer; without both it sums the steps' `took`. Beside the time, the
+lines the run's tools added and removed (the `+N` and `−N` of their `meta`, nested
+tools included) read as one diff stat.
+
 Each step reads as one `div.sf-work-line`: the tool's icon and `intent` (else its
 `title`, with the `command` or `target` beside it), the command and the time on
-hover; a thought step reads "Thought for 3s" by a brain. A Spotlight note on a
-step (role `omp.tool.spotlight`) reads as its star and figure ("★ 1.2k") at the
-line's right end. A run still growing at the end of `main` shows its last step
-whole (`.sf-work-now`) under the lines of the four before it; a run that another
-block follows folds to its head, and a click on the head lines up every step. A
-click on a line opens its step (`.sf-work-open`): a tool shows whole in the
-line's place, and a click on its head folds it back; a thought reads under its
-line, which folds it back. The blocks of a run get `.sf-work`, the ones not shown
-`.sf-folded`. Nested tools never fold.
+hover; a thought step reads "Thought for 3s" by a brain. A tool's `access`
+(`"read"`, `"write"` or `"execute"`) reads as file permissions at the line's right
+end: `r--`, `rw-`, `rwx`. The Spotlight notes on a step (role
+`omp.tool.spotlight`) always fold: the line reads their star and the tokens they
+saved together ("★ 2.2k"). A run shows its last step whole (`.sf-work-now`) under
+the lines of the four before it, the head naming the kinds and count of the
+steps before those ("12 more"), until the agent goes on after it: a reply with
+more than thoughts and the turn's failure (omp's `omp.assistant.abort` and
+`omp.error*`), or another tool call. A cancel, a failed request or the next
+prompt leave it open. It then folds to its head, and a click on the head lines up
+every step. A click on a line opens its step under it (`.sf-work-open`), the line
+standing for its own head, and a second click folds it back. The blocks of a run
+get `.sf-work`, the ones not shown `.sf-folded`. Nested tools never fold.
 
 **Actions.** `tools` lists buttons shown in the head on hover or keyboard focus:
 `{ id, label, keys? }`, where `keys` is a list of key names drawn as keycaps inside
@@ -282,6 +294,7 @@ ui.node("tool", {
 | `status` | `"pending"` \| `"running"` \| `"done"` \| `"error"` \| `"cancelled"` \| `"ask"` | `"pending"` | State: class `st-<status>`, glyph, tint, timer mode; `"ask"` waits for approval and draws the panel. |
 | `age` | number (ms) | none | Elapsed when sent; live timer while running/pending, frozen fallback after. |
 | `took` | number (ms) | none | Final duration once settled. |
+| `at` | number (ms) | none | When the call began, on the program's own clock (Tern only subtracts two `at`s); times a fold's run. |
 | `intent` | string | none | Tooltip of the head. |
 | `frame` | `"card"` \| `"inline"` | `"card"` | Ring or no ring. |
 | `collapsible` | boolean | `false` | Head toggles the body. |

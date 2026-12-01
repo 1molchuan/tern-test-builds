@@ -307,11 +307,12 @@
 .sf-chat-console .sf-work-line[data-state='error'] > .sf-work-row > .sf-work-ic {
 	color: var(--omp-error, var(--bad));
 }
-.sf-chat-console .sf-work-row > .sf-work-spot {
+.sf-chat-console .sf-work-row > :is(.sf-work-spot, .sf-work-access) {
 	font: inherit;
 }
 /* a thought shown whole in a run: its words on the column, as the lines' */
-.sf-chat-console.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body {
+.sf-chat-console.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body,
+.sf-chat-console.sf-main > * > .sf-section.sf-work[data-role^='omp.thinking'] > .sf-section-body {
 	padding-left: 0;
 }
 .sf-chat-console .sf-work-row > :is(.sf-work-cmd, .sf-work-time) {

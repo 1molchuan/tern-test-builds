@@ -156,10 +156,12 @@
 }
 /* a thought shown whole in a run: its words on the column, its node (a streaming one's brain)
    on the rail where the lines' icons sit */
-.sf-chat-spine.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body {
+.sf-chat-spine.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body,
+.sf-chat-spine.sf-main > * > .sf-section.sf-work[data-role^='omp.thinking'] > .sf-section-body {
 	padding-left: 0;
 }
-.sf-chat-spine.sf-main > .sf-work[data-role^='omp.assistant'] > .sf-section::before {
+.sf-chat-spine.sf-main > .sf-work[data-role^='omp.assistant'] > .sf-section::before,
+.sf-chat-spine.sf-main > [data-role^='omp.assistant'] > .sf-section.sf-work::before {
 	content: none;
 }
 .sf-chat-spine.sf-main > .sf-work .sf-section[data-role='omp.thinking.live'] .sf-spinner {

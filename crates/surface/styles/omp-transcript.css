@@ -82,6 +82,44 @@
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+/* the steps a growing run holds while its last ones show: their kinds' icons and "12 more" */
+.sf-main > .sf-work-head .sf-work-more {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 3px;
+	margin-left: 4px;
+	opacity: 0.8;
+}
+.sf-main > .sf-work-head .sf-work-more-ic {
+	display: grid;
+	place-items: center;
+	width: 13px;
+	height: 13px;
+}
+.sf-main > .sf-work-head .sf-work-more-ic .ico {
+	width: 12px;
+	height: 12px;
+}
+.sf-main > .sf-work-head .sf-work-more-count {
+	margin-left: 3px;
+	font-variant-numeric: tabular-nums;
+}
+/* the lines the run's tools changed, as their cards' meta colors them: "+120 −40" */
+.sf-main > .sf-work-head .sf-work-stat {
+	flex: none;
+	font-variant-numeric: tabular-nums;
+}
+.sf-main > .sf-work-head .sf-work-label + .sf-work-stat:not(.sf-hidden),
+.sf-main > .sf-work-head .sf-work-stat.add.sf-hidden + .sf-work-stat {
+	margin-left: 4px;
+}
+.sf-main > .sf-work-head .sf-work-stat.add {
+	color: var(--omp-toolDiffAdded, var(--ok));
+}
+.sf-main > .sf-work-head .sf-work-stat.del {
+	color: var(--omp-toolDiffRemoved, var(--bad));
+}
 .sf-main > .sf-work-head .sf-chev {
 	display: grid;
 	place-items: center;
@@ -169,7 +207,7 @@
 	font-variant-numeric: tabular-nums;
 	color: var(--t4);
 }
-/* only an open line (a thought shown under it) has a chevron: it says the line folds it back.
+/* only an open line (its step shown under it) has a chevron: it says the line folds it back.
    Without one the Spotlight figure ends the row. */
 .sf-work-row > .sf-chev {
 	display: none;
@@ -189,7 +227,7 @@
 }
 .sf-work-line:hover > .sf-work-row > :is(.sf-work-cmd, .sf-work-time, .sf-chev),
 .sf-work-line:focus-visible > .sf-work-row > :is(.sf-work-cmd, .sf-work-time, .sf-chev),
-.sf-work-line.open > .sf-work-row > .sf-chev,
+.sf-work-line.open > .sf-work-row > :is(.sf-work-cmd, .sf-work-time, .sf-chev),
 .sf-work-line.bare > .sf-work-row > .sf-work-cmd {
 	opacity: 1;
 	transition-duration: 0s;
@@ -218,6 +256,22 @@
 .sf-work-row > .sf-work-spot[data-tone='accent']:hover {
 	background: rgb(from var(--sf-c-accent) r g b/12%);
 }
+/* what a bash call did, as file permissions: r-- read files, rw- wrote some, rwx ran an outside
+   program; the highest letter reads, the rest stay quiet. A line without one holds its room, so
+   the marks and the Spotlight figures before them stand in columns */
+.sf-work-row > .sf-work-access {
+	display: flex;
+	flex: none;
+	font: 11.5px/17px var(--tv-font, var(--mono));
+	white-space: pre;
+	color: var(--t4);
+}
+.sf-work-row > .sf-work-access > .top {
+	color: var(--t2);
+}
+.sf-work-row > .sf-work-access.none {
+	visibility: hidden;
+}
 .sf-main > .sf-work:not(.sf-folded) {
 	margin-top: calc(0px - var(--sf-work-gap));
 }
@@ -228,7 +282,8 @@
 /* a thought shown whole reads on the lines' text column, no guide; streaming, its brain sits on
    their icon column and its words on their text column. Opened from its line, the line is its
    head. */
-.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body {
+.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body,
+.sf-main > * > .sf-section.sf-work[data-role^='omp.thinking'] > .sf-section-body {
 	margin-left: 0;
 	padding-left: 22px;
 	box-shadow: none;
@@ -236,18 +291,25 @@
 .sf-main > .sf-work .sf-section[data-role='omp.thinking.live'] > .sf-section-head .sf-head > .sf-row {
 	gap: 8px;
 }
-.sf-main > .sf-work-open .sf-section[data-role^='omp.thinking'] > .sf-section-head {
+/* an opened step's line is its head: the tool's, card's or thought's own head hides */
+.sf-main > .sf-work-open:is(.sf-tool, .sf-card) > :is(.sf-tool-head, .sf-card-head),
+.sf-main > .sf-work-open .sf-section[data-role^='omp.thinking'] > .sf-section-head,
+.sf-main > * > .sf-section.sf-work-open[data-role^='omp.thinking'] > .sf-section-head {
 	display: none;
 }
-/* a step shown whole keeps its Spotlight note ("★ 1.2k") at the right end of the column, under
-   its card; it spans the column, so no pill on hover */
-.sf-main > .sf-work[data-role='omp.tool.spotlight'] {
-	align-self: stretch;
-	text-align: right;
+/* the thoughts opening the reply that ends a run are its last step: folded inside the reply
+   (`.sf-region` outranks the chat sheets' section display); opened, the reply takes back the gap
+   to their line */
+.sf-region.sf-main > * > .sf-work.sf-folded {
+	display: none;
 }
-.sf-main > .sf-work[data-role='omp.tool.spotlight'].sf-act:hover,
-.sf-main > .sf-work[data-role='omp.tool.spotlight'].sf-act:active {
-	background: none;
+/* the answer a finished run led to sits right under it: the space goes before the run, not
+   between the run and its answer */
+.sf-main > .sf-work-next {
+	margin-top: calc(4px - var(--sf-work-gap));
+}
+.sf-main > .sf-work-lead {
+	margin-top: calc(0px - var(--sf-work-gap));
 }
 .sf-main > .sf-folded {
 	display: none;

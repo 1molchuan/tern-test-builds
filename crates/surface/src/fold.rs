@@ -7,24 +7,38 @@
 //! own: notes (chat part `note`, omp's Spotlight notices and usage lines),
 //! hidden blocks, the empty replies of requests that only called tools, and
 //! thought-only replies right after a thought-only reply (the chain
-//! [`crate::thoughts`] draws as one thought). A run of fewer than two steps
-//! gets no head. The head's duration sums the steps' `took` (a tool's, or a
-//! thought's on its thinking section), none when no step has one.
+//! [`crate::thoughts`] draws as one thought). The thoughts opening the reply
+//! that ends a run, before its answer, are the run's last step: they fold
+//! inside the reply, its line sits before it. A run of fewer than two steps
+//! gets no head. The head's duration runs from the first step's `at` (when
+//! the program says the block began) to its answer's, plus the thoughts
+//! opening that answer; without both stamps it sums the steps' `took` (a
+//! tool's, or a thought's on its thinking section), none when no step has
+//! one. Beside it, the lines the run's tools added and removed (their meta's
+//! `+N −N`, nested tools' too) read as one diff stat ([`Stat`]). The reply
+//! ending a run (its answer) sits right under it
+//! (`sf-work-next`).
 //!
 //! A step reads as one line: the tool's icon and intent (else its title, the
 //! command beside it), the command and the time on hover; thoughts read
-//! "Thought for 3s" by a brain. A Spotlight note on the step (role
-//! `omp.tool.spotlight`) reads as its star and figure ("★ 1.2k",
-//! [`spotlight`]) at the line's right end, always shown; a click on the
-//! figure runs the note's click action. Which steps show ([`Head::show`]):
-//! - a run still growing at the end of `main` shows its last step whole
-//!   (`sf-work-now`) under the lines of the [`RECENT`] steps before it;
-//! - a finished run (another block follows it) folds to its head;
+//! "Thought for 3s" by a brain. A bash call's `access` reads as file
+//! permissions at the line's right end ([`Access`]: `r--`, `rw-`, `rwx`).
+//! The Spotlight notes on a step (role `omp.tool.spotlight`) always fold:
+//! the line reads their star and the tokens they saved together ("★ 2.2k",
+//! [`Spot`]), always shown, and a click on it runs the first note's click
+//! action. Which steps show ([`Head::show`]):
+//! - an open run shows its last step whole (`sf-work-now`) under the lines of
+//!   the [`RECENT`] steps before it;
+//! - a run folds to its head once the agent goes on after it ([`answer`]: a
+//!   reply holding more than thoughts and a failure, or another tool call), so
+//!   a cancel, a failed request or the next prompt leave it open;
+//! - the head names the steps it holds while others show: their kinds' icons
+//!   and "12 more" ([`More`]);
 //! - a click on the head lines up every step, and folds them back;
-//! - a click on a line shows its step whole (`sf-work-open`), its disclosure (a
-//!   tool's body, a thought) opened: a tool's own head takes the line's place,
-//!   a thought reads under its line, whose head it hides; a click on that head
-//!   (or line) folds it back, closing what it opened.
+//! - a click on a line shows its step whole under it (`sf-work-open`), its
+//!   disclosure (a tool's body, a thought) opened and its own head hidden: the
+//!   line is its head, and a second click folds it back, closing what the first
+//!   opened.
 //!
 //! The view owns the head and the lines: `div.sf-deco` elements in `main`
 //! right before the first block of the step they stand for (`place` leaves
@@ -68,10 +82,17 @@ pub struct Head {
 	el:     NodeId,
 	/// Its label.
 	label:  NodeId,
+	/// The run's diff stat: its `+N` and `−N` spans, by [`Stat`].
+	stat:   [NodeId; 2],
+	/// The steps it holds while others show ([`Show::Gone`]): their kinds'
+	/// icons and "12 more".
+	more:   More,
 	/// The run's steps, first to last (two or more).
 	steps:  Vec<Step>,
 	/// Another block follows the run.
 	done:   bool,
+	/// The reply following the run ([`Run::next`]): `sf-work-next`.
+	next:   Option<String>,
 	/// The user shows every step.
 	all:    bool,
 	/// The steps the user opened from their lines, by first block id.
@@ -79,8 +100,6 @@ pub struct Head {
 	/// The disclosures opening a step opened, by the step's first block id,
 	/// to close again when it folds back.
 	opens:  HashMap<String, String>,
-	/// The block elements whose heads fold their step back.
-	hooked: HashSet<NodeId>,
 	/// The lines drawn (for the steps mounted), by their step's first block
 	/// id.
 	lines:  HashMap<String, Line>,
@@ -112,6 +131,58 @@ impl Head {
 	}
 }
 
+/// The head's note of the steps it holds while others show: the icons of
+/// their kinds, first seen first, up to [`More::ICONS`], and their count.
+struct More {
+	el:    NodeId,
+	icons: [NodeId; Self::ICONS],
+	shown: [Option<Icon>; Self::ICONS],
+	count: NodeId,
+}
+
+impl More {
+	/// The most kinds it shows: past them the count says the rest.
+	const ICONS: usize = 4;
+
+	fn build<A: 'static>(ui: &mut Ui<A>, head: NodeId) -> Self {
+		let el = el_in(ui, head, Tag::Span, "sf-work-more");
+		ui.add_class(el, "sf-hidden");
+		let icons = [(); Self::ICONS].map(|()| {
+			let ic = el_in(ui, el, Tag::Span, "sf-work-more-ic");
+			ui.set_attr(ic, "aria-hidden", "true");
+			ic
+		});
+		let count = el_in(ui, el, Tag::Span, "sf-work-more-count");
+		Self { el, icons, shown: [None; Self::ICONS], count }
+	}
+
+	/// Shows the steps of `steps` that `gone` holds, or hides when none
+	/// is held or nothing else shows.
+	fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, steps: &[Step], gone: &[bool]) {
+		let held = gone.iter().filter(|&&g| g).count();
+		ui.toggle_class(self.el, "sf-hidden", held == 0 || held == steps.len());
+		let mut kinds: Vec<Option<Icon>> = Vec::with_capacity(Self::ICONS);
+		for step in steps.iter().zip(gone).filter(|(_, g)| **g).map(|(s, _)| s) {
+			let icon = step.icon();
+			if !kinds.contains(&icon) {
+				kinds.push(icon);
+				if kinds.len() == Self::ICONS {
+					break;
+				}
+			}
+		}
+		for (i, (&ic, shown)) in self.icons.iter().zip(&mut self.shown).enumerate() {
+			let icon = kinds.get(i).copied().flatten();
+			if *shown != icon {
+				chips::set_icon(ui, ic, icon);
+				*shown = icon;
+			}
+			ui.toggle_class(ic, "sf-hidden", icon.is_none());
+		}
+		ui.set_text(self.count, &tr!("fold.more", count = held));
+	}
+}
+
 /// What a step shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Show {
@@ -131,10 +202,10 @@ impl Show {
 		matches!(self, Self::Open | Self::Now)
 	}
 
-	/// Whether `step`'s line shows: as itself, and as an opened thought's
-	/// head (a tool's own head takes its place).
-	fn line(self, step: &Step) -> bool {
-		self == Self::Line || (self == Self::Open && step.call.is_none())
+	/// Whether the step's line shows: as itself, and as its opened step's
+	/// head.
+	const fn line(self) -> bool {
+		matches!(self, Self::Line | Self::Open)
 	}
 }
 
@@ -146,12 +217,66 @@ struct Run {
 	label: String,
 	/// Another block follows it.
 	done:  bool,
+	/// The reply following it (its answer), which sits right under it.
+	next:  Option<String>,
+	/// The lines its tools changed.
+	stat:  Stat,
+}
+
+/// Lines added and removed, as tool metas say them (`+8 −1`); the view's
+/// decoration signature hashes a tool's.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Stat {
+	added:   u64,
+	removed: u64,
+}
+
+impl Stat {
+	/// What tool `node` and the tools nested in it changed, by their `meta`
+	/// strings' `+N` and `−N` (`-N`) words, as the tool kind colors them.
+	pub(crate) fn of(doc: &Document, node: &Node) -> Self {
+		let mut stat = Self::default();
+		let tool = node.kind() == Kind::Tool || part::omp_tool(node).is_some();
+		for meta in Props(node.props()).arr("meta").iter().filter(|_| tool) {
+			for word in meta.as_str().unwrap_or_default().split(' ') {
+				let n = |w: &str| {
+					w.bytes()
+						.all(|b| b.is_ascii_digit())
+						.then(|| w.parse::<u64>().ok())
+						.flatten()
+				};
+				if let Some(n) = word.strip_prefix('+').and_then(n) {
+					stat.added += n;
+				} else if let Some(n) = word
+					.strip_prefix('\u{2212}')
+					.or_else(|| word.strip_prefix('-'))
+					.and_then(n)
+				{
+					stat.removed += n;
+				}
+			}
+		}
+		doc.children(node)
+			.fold(stat, |acc, kid| acc + Self::of(doc, kid))
+	}
+}
+
+impl std::ops::Add for Stat {
+	type Output = Self;
+
+	fn add(self, other: Self) -> Self {
+		Self { added: self.added + other.added, removed: self.removed + other.removed }
+	}
 }
 
 /// A work block with the blocks it carries.
 struct Step {
-	/// Its blocks, the work block first.
+	/// Its blocks, the work block first: `main`'s children, or the thought
+	/// sections opening an answer's reply.
 	ids:  Vec<String>,
+	/// The block of `main` its line sits before: its first, or the reply
+	/// its thoughts open.
+	at:   String,
 	/// How long it took (ms), when the program says.
 	took: Option<f64>,
 	/// The tool call it is; `None`: thoughts.
@@ -160,17 +285,67 @@ struct Step {
 	spot: Option<Spot>,
 }
 
-/// A Spotlight note as a line shows it: its star and figure.
+/// A step's Spotlight notes as its line shows them: their star and the
+/// tokens they saved together.
 struct Spot {
-	/// The note's node id: its block stays folded, its click action runs
-	/// from the figure.
-	id:    String,
-	/// The star (the note's icon spans) and the figure ("1.2k").
-	spans: Vec<Span>,
-	/// The note's `tone` (`accent` applied, `muted` held back).
+	/// The notes' node ids: their blocks stay folded, the first one's click
+	/// action runs from the figure.
+	ids:   Vec<String>,
+	/// The first note's icon spans (its star).
+	star:  Vec<Span>,
+	/// Tokens saved, summed (negative: reshaping cost more).
+	saved: f64,
+	/// `accent` when any note's shaping applied, else the first's `tone`.
 	tone:  Option<String>,
-	/// The note's words, for the tooltip.
+	/// The notes' words, for the tooltip.
 	title: String,
+}
+
+impl Spot {
+	/// Note `node` (role `omp.tool.spotlight`) as a spot; `None` for other
+	/// blocks and a note without a figure in its words.
+	fn of(node: &Node) -> Option<Self> {
+		let p = Props(node.props());
+		if p.str("role") != Some("omp.tool.spotlight") {
+			return None;
+		}
+		let spans = p.spans_or_text();
+		let icon = |s: &&Span| s.has("icon") || (!s.t.is_empty() && s.t.chars().all(text::is_icon));
+		let words: String = spans
+			.iter()
+			.filter(|s| !icon(s))
+			.map(|s| s.t.as_str())
+			.collect();
+		Some(Self {
+			ids:   vec![node.id().to_owned()],
+			star:  spans.iter().filter(icon).cloned().collect(),
+			saved: saved(&words)?,
+			tone:  p.tone().map(str::to_owned),
+			title: words.trim().to_owned(),
+		})
+	}
+
+	/// Adds note `other` of the same step.
+	fn join(&mut self, other: Self) {
+		self.ids.extend(other.ids);
+		self.saved += other.saved;
+		if other.tone.as_deref() == Some("accent") {
+			self.tone = other.tone;
+		}
+		self.title = format!("{} · {}", self.title, other.title);
+	}
+
+	/// The star and the figure: "★ 2.2k" saved, "★ +340" spent.
+	fn spans(&self) -> Vec<Span> {
+		let figure = if self.saved < 0.0 {
+			format!("+{}", compact(-self.saved))
+		} else {
+			compact(self.saved)
+		};
+		let mut spans = self.star.clone();
+		spans.push(Span::plain(&figure));
+		spans
+	}
 }
 
 /// What a tool call's line reads.
@@ -185,6 +360,50 @@ struct Call {
 	cmd:    String,
 	/// Its `status` (the line's `data-state`).
 	status: String,
+	/// What it did to the machine, when the program says.
+	access: Option<Access>,
+	/// The lines it and the tools in it changed.
+	stat:   Stat,
+}
+
+/// What a tool call did, least to most consequential: its `access` prop
+/// (omp sets it on bash calls from what the shell's filesystem saw).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Access {
+	/// It read files.
+	Read,
+	/// It wrote files.
+	Write,
+	/// It ran a program outside the shell.
+	Execute,
+}
+
+impl Access {
+	/// `access` prop `s`; `None` for anything else.
+	fn parse(s: &str) -> Option<Self> {
+		match s {
+			"read" => Some(Self::Read),
+			"write" => Some(Self::Write),
+			"execute" => Some(Self::Execute),
+			_ => None,
+		}
+	}
+
+	/// How many of `r`, `w`, `x` it holds: the marker reads `r--`, `rw-`,
+	/// `rwx`.
+	const fn letters(self) -> usize {
+		self as usize + 1
+	}
+
+	/// What it did, in words (the marker's tooltip).
+	fn words(self) -> String {
+		match self {
+			Self::Read => tr!("fold.read_files"),
+			Self::Write => tr!("fold.wrote_files"),
+			Self::Execute => tr!("fold.ran_programs"),
+		}
+		.into_owned()
+	}
 }
 
 /// What a block is as work.
@@ -198,19 +417,23 @@ enum Work {
 
 /// A step's line: `div.sf-deco.sf-work-line > div.sf-work-row >
 /// [span.sf-work-ic, span.sf-work-text, span.sf-work-cmd, span.sf-work-time,
-/// span.sf-work-spot, span.sf-chev]`, `.thought` for thoughts, `.bare`
-/// without an intent, `.open` while its step shows.
+/// span.sf-work-spot, span.sf-work-access > span×3, span.sf-chev]`,
+/// `.thought` for thoughts, `.bare` without an intent, `.open` while its
+/// step shows. The access marker's highest letter is `.top`; a line without
+/// one keeps it `.none`, its room held.
 struct Line {
-	el:    NodeId,
-	ic:    NodeId,
-	text:  NodeId,
-	cmd:   NodeId,
-	time:  NodeId,
-	spot:  NodeId,
+	el:     NodeId,
+	ic:     NodeId,
+	text:   NodeId,
+	cmd:    NodeId,
+	time:   NodeId,
+	spot:   NodeId,
+	marker: NodeId,
+	access: [NodeId; 3],
 	/// The icon drawn.
-	icon:  Option<Icon>,
+	icon:   Option<Icon>,
 	/// The Spotlight spans drawn.
-	spans: Vec<Span>,
+	spans:  Vec<Span>,
 }
 
 /// Heads, lines, folds and places the runs of `main`'s blocks in `region`.
@@ -226,59 +449,9 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: b
 	let keys: Vec<String> = cx.st.transcript.folds.keys().cloned().collect();
 	for key in &keys {
 		mount_lines(cx, key, region);
-		hook(cx, key);
 		apply(cx.ui, cx.st, key);
 		place(cx.ui, cx.st, key, region);
 	}
-}
-
-/// Hooks the mounted first blocks of the run at `key`'s steps: a click (or
-/// ⏎) on such a block's head folds its step back to its line while the
-/// user has it open ([`fold_back`]), before the head's own toggle runs.
-fn hook<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) {
-	let Some(head) = cx.st.transcript.folds.get_mut(key) else {
-		return;
-	};
-	let ui = &*cx.ui;
-	head.hooked.retain(|&el| ui.contains(el));
-	let nodes = &cx.st.nodes;
-	let fresh: Vec<(NodeId, String)> = head
-		.steps
-		.iter()
-		.filter_map(|s| Some((nodes.get(&s.ids[0])?.el, s.ids[0].clone())))
-		.filter(|(el, _)| head.hooked.insert(*el))
-		.collect();
-	for (el, step) in fresh {
-		for kind in [EventKind::Click, EventKind::KeyDown] {
-			let (key, step) = (key.to_owned(), step.clone());
-			cx.on_capture(el, kind, move |st: &mut State, ui, ev| {
-				let press = match ev.kind {
-					EventKind::Click => !view::click_selected(ui),
-					_ => matches!(ev.key, Some(Key::Enter | Key::Space)),
-				};
-				if press && on_head(ui, ev.target, ev.current) && fold_back(ui, st, &key, &step) {
-					ev.stop();
-					ev.prevent();
-				}
-			});
-		}
-	}
-}
-
-/// Whether `target` lies in the head of block `block`: a tool's, card's or
-/// section's head between them.
-fn on_head<A: 'static>(ui: &Ui<A>, target: NodeId, block: NodeId) -> bool {
-	let mut at = Some(target);
-	while let Some(el) = at.filter(|&el| el != block) {
-		if ["sf-tool-head", "sf-card-head", "sf-section-head"]
-			.iter()
-			.any(|c| ui.has_class(el, c))
-		{
-			return true;
-		}
-		at = ui.parent(el);
-	}
-	false
 }
 
 /// Finds the runs again: the heads and lines no run wants go, blocks outside
@@ -290,6 +463,20 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 		Vec::new()
 	};
 	let keep: HashSet<&str> = runs.iter().map(|r| r.steps[0].ids[0].as_str()).collect();
+	// Every block the runs drawn marked, to unmark those no run wants now.
+	let marked: Vec<String> = cx
+		.st
+		.transcript
+		.folds
+		.values()
+		.flat_map(|h| {
+			h.steps
+				.iter()
+				.flat_map(|s| s.ids.iter().chain([&s.at]))
+				.chain(&h.next)
+		})
+		.cloned()
+		.collect();
 	for (_, head) in cx
 		.st
 		.transcript
@@ -311,13 +498,13 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 			head.all = old.all;
 			head.opened = std::mem::take(&mut old.opened);
 			head.opens = std::mem::take(&mut old.opens);
-			head.hooked = std::mem::take(&mut old.hooked);
 			old.remove(cx.ui);
 			cx.st.transcript.folds.insert(key, head);
 		}
 	}
-	// Blocks outside every run lose the marks (toggling, not remove + add,
-	// so a mark that stays never restarts its arrival).
+	// Blocks no run holds now lose the marks (toggling, not remove + add,
+	// so a mark that stays never restarts its arrival); `apply` sets the
+	// rest.
 	let work: HashSet<&str> = runs
 		.iter()
 		.flat_map(|r| {
@@ -326,12 +513,11 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 				.flat_map(|s| s.ids.iter().map(String::as_str))
 		})
 		.collect();
-	for id in main.children() {
-		if work.contains(&**id) {
-			continue;
-		}
-		if let Some(m) = cx.st.nodes.get(&**id) {
-			for mark in ["sf-folded", "sf-work", "sf-work-now", "sf-work-open"] {
+	for id in marked.iter().filter(|id| !work.contains(id.as_str())) {
+		if let Some(m) = cx.st.nodes.get(id) {
+			for mark in
+				["sf-folded", "sf-work", "sf-work-now", "sf-work-open", "sf-work-lead", "sf-work-next"]
+			{
 				cx.ui.toggle_class(m.el, mark, false);
 			}
 		}
@@ -352,9 +538,21 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 		head.opened.retain(|id| firsts.contains(id.as_str()));
 		head.opens.retain(|id, _| firsts.contains(id.as_str()));
 		cx.ui.set_text(head.label, &run.label);
-		cx.ui.set_attr(head.el, "aria-label", run.label);
+		let mut aria = run.label;
+		for (el, n, sign) in
+			[(head.stat[0], run.stat.added, '+'), (head.stat[1], run.stat.removed, '\u{2212}')]
+		{
+			let shown = format!("{sign}{n}");
+			cx.ui.set_text(el, &shown);
+			cx.ui.toggle_class(el, "sf-hidden", n == 0);
+			if n > 0 {
+				aria = format!("{aria} {shown}");
+			}
+		}
+		cx.ui.set_attr(head.el, "aria-label", aria);
 		head.steps = run.steps;
 		head.done = run.done;
+		head.next = run.next;
 		for step in &head.steps {
 			if let Some(line) = head.lines.get_mut(&step.ids[0]) {
 				draw(cx.ui, line, step);
@@ -368,6 +566,12 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 	let ui = &mut *cx.ui;
 	let el = deco(ui, "sf-work-head");
 	let label = el_in(ui, el, Tag::Span, "sf-work-label");
+	let more = More::build(ui, el);
+	let stat = ["add", "del"].map(|sign| {
+		let s = el_in(ui, el, Tag::Span, "sf-work-stat");
+		ui.add_class(s, sign);
+		s
+	});
 	let chev = el_in(ui, el, Tag::Span, "sf-chev");
 	ui.set_attr(chev, "aria-hidden", "true");
 	chips::set_icon(ui, chev, Some(Icon::Chev));
@@ -388,12 +592,14 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 	Head {
 		el,
 		label,
+		stat,
+		more,
 		steps: Vec::new(),
 		done: false,
+		next: None,
 		all: false,
 		opened: HashSet::default(),
 		opens: HashMap::default(),
-		hooked: HashSet::default(),
 		lines: HashMap::default(),
 	}
 }
@@ -407,12 +613,12 @@ fn mount_lines<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, region: NodeId) {
 	};
 	let missing: Vec<usize> = (0..head.steps.len())
 		.filter(|&i| {
-			let first = &head.steps[i].ids[0];
-			!head.lines.contains_key(first)
+			let step = &head.steps[i];
+			!head.lines.contains_key(&step.ids[0])
 				&& cx
 					.st
 					.nodes
-					.get(first)
+					.get(&step.at)
 					.is_some_and(|m| cx.ui.parent(m.el) == Some(region))
 		})
 		.collect();
@@ -440,6 +646,12 @@ fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
 	let time = el_in(ui, row, Tag::Span, "sf-work-time");
 	let spot = el_in(ui, row, Tag::Span, "sf-work-spot");
 	ui.add_class(spot, "sf-hidden");
+	let marker = el_in(ui, row, Tag::Span, "sf-work-access");
+	let access = [(); 3].map(|()| {
+		let letter = ui.create(Tag::Span);
+		ui.append(marker, letter);
+		letter
+	});
 	let chev = el_in(ui, row, Tag::Span, "sf-chev");
 	ui.set_attr(chev, "aria-hidden", "true");
 	chips::set_icon(ui, chev, Some(Icon::Chev));
@@ -451,7 +663,7 @@ fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
 			.get(&key)
 			.and_then(|h| h.steps.iter().find(|s| s.ids[0] == id))
 			.and_then(|s| s.spot.as_ref())
-			.map(|s| s.id.clone());
+			.map(|s| s.ids[0].clone());
 		if let Some(note) = note
 			&& !view::click_selected(ui)
 			&& st.click(ui, &note, ev)
@@ -473,7 +685,7 @@ fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
 			toggle(ui, st, &key, &id);
 		}
 	});
-	Line { el, ic, text, cmd, time, spot, icon: None, spans: Vec::new() }
+	Line { el, ic, text, cmd, time, spot, marker, access, icon: None, spans: Vec::new() }
 }
 
 /// Writes `step` into its line.
@@ -489,13 +701,14 @@ fn draw<A: 'static>(ui: &mut Ui<A>, line: &mut Line, step: &Step) {
 		ui.toggle_class(line.el, "bare", c.intent.is_none());
 		ui.toggle_class(line.text, "sf-fx-shimmer", matches!(&*c.status, "running" | "pending"));
 		ui.set_attr(line.el, "data-state", c.status.clone());
-		let label = if c.cmd.is_empty() {
-			text.to_owned()
-		} else {
-			format!("{text}, {}", c.cmd)
-		};
+		let label = [Some(text.to_owned()), Some(c.cmd.clone()), c.access.map(Access::words)]
+			.into_iter()
+			.flatten()
+			.filter(|s| !s.is_empty())
+			.collect::<Vec<_>>()
+			.join(", ");
 		ui.set_attr(line.el, "aria-label", label);
-		(c.icon, text.to_owned())
+		(step.icon(), text.to_owned())
 	} else {
 		let text = thoughts::label(step.took);
 		ui.set_text(line.cmd, "");
@@ -503,7 +716,7 @@ fn draw<A: 'static>(ui: &mut Ui<A>, line: &mut Line, step: &Step) {
 		ui.toggle_class(line.text, "sf-fx-shimmer", false);
 		ui.remove_attr(line.el, "data-state");
 		ui.set_attr(line.el, "aria-label", text.clone());
-		(Some(Icon::Brain), text)
+		(step.icon(), text)
 	};
 	ui.toggle_class(line.el, "thought", step.call.is_none());
 	ui.set_text(line.text, &text);
@@ -512,7 +725,18 @@ fn draw<A: 'static>(ui: &mut Ui<A>, line: &mut Line, step: &Step) {
 		chips::set_icon(ui, line.ic, icon);
 		line.icon = icon;
 	}
-	let spans = step.spot.as_ref().map_or_default(|s| s.spans.clone());
+	let access = step.call.as_ref().and_then(|c| c.access);
+	let held = access.map_or(0, Access::letters);
+	ui.toggle_class(line.marker, "none", access.is_none());
+	match access {
+		Some(a) => ui.set_attr(line.marker, "title", a.words()),
+		None => ui.remove_attr(line.marker, "title"),
+	}
+	for (i, (&letter, c)) in line.access.iter().zip(["r", "w", "x"]).enumerate() {
+		ui.set_text(letter, if i < held { c } else { "-" });
+		ui.toggle_class(letter, "top", i + 1 == held);
+	}
+	let spans = step.spot.as_ref().map_or_default(Spot::spans);
 	if line.spans != spans {
 		text::render(ui, line.spot, &spans);
 		ui.toggle_class(line.spot, "sf-hidden", spans.is_empty());
@@ -567,17 +791,11 @@ fn toggle<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
 }
 
 /// Folds step `step` of the run at `key` back to its line, closing the
-/// disclosure opening it opened; false when the user has it not open.
-fn fold_back<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) -> bool {
+/// disclosure opening it opened.
+fn fold_back<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
 	let Some(head) = st.transcript.folds.get_mut(key) else {
-		return false;
+		return;
 	};
-	let Some(i) = head.steps.iter().position(|s| s.ids[0] == step) else {
-		return false;
-	};
-	if head.show(i) != Show::Open {
-		return false;
-	}
 	head.opened.remove(step);
 	if let Some(id) = head.opens.remove(step)
 		&& st.nodes.get(&id).and_then(kinds::collapsed) == Some(false)
@@ -585,7 +803,6 @@ fn fold_back<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) 
 		st.toggle(ui, &id);
 	}
 	refold(ui, st, key);
-	true
 }
 
 /// The disclosure that shows step `step` (its first block id): the block
@@ -612,15 +829,17 @@ fn refold<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 	st.dirty = true;
 }
 
-/// Shows the step holding block `id` whole (the host's find shows a match
-/// in it, [`crate::find`]), lining up every step when the head held it;
-/// true when it was hidden.
-pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) -> bool {
+/// Shows the step holding a block of `chain` whole; true when it was hidden.
+///
+/// The host's find shows a match in it ([`crate::find`]): `chain` is the
+/// match's node and its ancestors under `main`. A step the head held lines
+/// up every step.
+pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, chain: &[&str]) -> bool {
 	let Some((key, i)) = st.transcript.folds.iter().find_map(|(key, head)| {
 		let i = head
 			.steps
 			.iter()
-			.position(|s| s.ids.iter().any(|b| b == id))?;
+			.position(|s| s.ids.iter().any(|b| chain.contains(&b.as_str())))?;
 		Some((key.clone(), i))
 	}) else {
 		return false;
@@ -640,10 +859,15 @@ pub fn open<A: 'static>(ui: &mut Ui<A>, st: &mut State, id: &str) -> bool {
 
 /// Marks the blocks of the run at `key` as its head shows them, and its
 /// head and lines.
-fn apply<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str) {
-	let Some(head) = st.transcript.folds.get(key) else {
+fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
+	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
 	};
+	let gone: Vec<bool> = (0..head.steps.len())
+		.map(|i| head.show(i) == Show::Gone)
+		.collect();
+	head.more.draw(ui, &head.steps, &gone);
+	let head = &st.transcript.folds[key];
 	let expanded = |all: bool| if all { "true" } else { "false" };
 	ui.toggle_class(head.el, "open", head.all);
 	ui.set_attr(head.el, "aria-expanded", expanded(head.all));
@@ -656,15 +880,26 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str) {
 			tr!("fold.show_the_work")
 		},
 	);
+	if let Some(m) = head.next.as_ref().and_then(|id| st.nodes.get(id)) {
+		ui.toggle_class(m.el, "sf-work-next", true);
+	}
 	for (i, step) in head.steps.iter().enumerate() {
 		let show = head.show(i);
+		let notes = step.spot.as_ref().map_or(&[][..], |s| &s.ids[..]);
 		for id in &step.ids {
 			if let Some(m) = st.nodes.get(id) {
 				ui.toggle_class(m.el, "sf-work", true);
-				ui.toggle_class(m.el, "sf-folded", !show.blocks());
+				ui.toggle_class(m.el, "sf-folded", !show.blocks() || notes.contains(id));
 				ui.toggle_class(m.el, "sf-work-now", show == Show::Now);
 				ui.toggle_class(m.el, "sf-work-open", show == Show::Open);
 			}
+		}
+		// A reply whose opening thoughts show under their line takes back
+		// the gap to it.
+		if step.at != step.ids[0]
+			&& let Some(m) = st.nodes.get(&step.at)
+		{
+			ui.toggle_class(m.el, "sf-work-lead", show == Show::Open);
 		}
 		if let Some(line) = head.lines.get(&step.ids[0]) {
 			ui.toggle_class(line.el, "open", show == Show::Open);
@@ -683,11 +918,11 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &State, key: &str, region: NodeId) {
 	for (i, step) in head.steps.iter().enumerate() {
 		let block = st
 			.nodes
-			.get(&step.ids[0])
+			.get(&step.at)
 			.map(|m| m.el)
 			.filter(|&el| ui.parent(el) == Some(region));
 		let line = head.lines.get(&step.ids[0]).map(|l| l.el);
-		let lined = head.show(i).line(step);
+		let lined = head.show(i).line();
 		let mut decos = [head.el; 2];
 		let mut n = usize::from(i == 0);
 		if let Some(line) = line.filter(|_| lined) {
@@ -732,18 +967,29 @@ fn seat<A: 'static>(ui: &mut Ui<A>, region: NodeId, decos: &[NodeId], block: Nod
 
 /// The runs of steps among `main`'s children (two steps or more).
 fn runs(doc: &Document, main: &Node) -> Vec<Run> {
-	let mut out = Vec::new();
+	let mut out: Vec<Run> = Vec::new();
 	let mut cur: Vec<Step> = Vec::new();
 	// The block before is a reply holding only thoughts: the next one
 	// chains to it, as `crate::thoughts` draws them.
 	let mut thinking = false;
+	// Runs a prompt, a cancel or another block of no answer ended: they fold
+	// once the agent goes on (a reply, a tool call), not before.
+	let mut waiting: Vec<usize> = Vec::new();
 	for id in main.children() {
 		let node = doc.get(id);
 		let work = node.and_then(|n| work(doc, n));
+		if work.is_some() || node.is_some_and(|n| answer(doc, n)) {
+			for &i in &waiting {
+				out[i].done = true;
+			}
+			waiting.clear();
+		}
+		let ran = out.len();
 		// A streaming thought joins no chain until it ends, as in
 		// `crate::thoughts`.
-		let chains = thinking && matches!(work, Some(Work::Thoughts(_, false)));
-		thinking = matches!(work, Some(Work::Thoughts(..)));
+		let after_thought =
+			std::mem::replace(&mut thinking, matches!(work, Some(Work::Thoughts(..))));
+		let chains = after_thought && matches!(work, Some(Work::Thoughts(_, false)));
 		match work {
 			Some(Work::Thoughts(took, _)) if chains => {
 				if let Some(step) = cur.last_mut() {
@@ -751,25 +997,85 @@ fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 					step.took = sum(step.took, took);
 				}
 			},
-			Some(Work::Thoughts(took, _)) => {
-				cur.push(Step { ids: vec![(**id).to_owned()], took, call: None, spot: None });
-			},
-			Some(Work::Call(call, took)) => {
-				cur.push(Step { ids: vec![(**id).to_owned()], took, call: Some(call), spot: None });
-			},
+			Some(Work::Thoughts(took, _)) => cur.push(Step::new(id, took, None)),
+			Some(Work::Call(call, took)) => cur.push(Step::new(id, took, Some(call))),
 			None => match (cur.last_mut(), node) {
 				(Some(step), Some(node)) if carried(doc, node) => {
 					step.ids.push((**id).to_owned());
-					if step.spot.is_none() {
-						step.spot = spot(node);
+					if let Some(note) = Spot::of(node) {
+						match &mut step.spot {
+							Some(spot) => spot.join(note),
+							None => step.spot = Some(note),
+						}
 					}
 				},
-				_ => close(&mut out, &mut cur, true),
+				(Some(step), Some(node)) => {
+					// The reply ending the run: the thoughts opening it are its
+					// last step, or join the thought before them.
+					if let Some((ids, took, live)) = opening_thoughts(doc, node) {
+						if after_thought && !live {
+							step.took = sum(step.took, took);
+							step.ids.extend(ids);
+						} else {
+							let at = (**id).to_owned();
+							cur.push(Step { ids, at, took, call: None, spot: None });
+						}
+					}
+					close(doc, &mut out, &mut cur, answer(doc, node), Some(node));
+				},
+				(_, node) => close(doc, &mut out, &mut cur, false, node),
 			},
 		}
+		if out.get(ran).is_some_and(|r| !r.done) {
+			waiting.push(ran);
+		}
 	}
-	close(&mut out, &mut cur, false);
+	close(doc, &mut out, &mut cur, false, None);
 	out
+}
+
+/// Whether `node` is the agent going on: a reply holding more than thoughts
+/// and the turn's failure (omp's abort label, a failed request's card).
+fn answer(doc: &Document, node: &Node) -> bool {
+	let failed = |n: &Node| {
+		Props(n.props())
+			.str("role")
+			.is_some_and(|r| r.starts_with("omp.assistant.abort") || r.starts_with("omp.error"))
+	};
+	part::reply_shaped(node)
+		&& !carried(doc, node)
+		&& doc
+			.children(node)
+			.any(|k| !view::is_thought(k) && !failed(k))
+}
+
+impl Step {
+	/// The step of work block `id` (also where its line sits).
+	fn new(id: &str, took: Option<f64>, call: Option<Call>) -> Self {
+		Self { ids: vec![id.to_owned()], at: id.to_owned(), took, call, spot: None }
+	}
+
+	/// Its icon: the tool's, a brain for thoughts.
+	fn icon(&self) -> Option<Icon> {
+		self.call.as_ref().map_or(Some(Icon::Brain), |c| c.icon)
+	}
+}
+
+/// The thought sections opening reply `node` before its answer (it holds
+/// something else after them): their ids, summed `took` and whether one still
+/// streams; `None` for anything else.
+fn opening_thoughts(doc: &Document, node: &Node) -> Option<(Vec<String>, Option<f64>, bool)> {
+	if !matches!(node.kind(), Kind::Col | Kind::Message) || part::chat(node) != Some(Chat::Reply) {
+		return None;
+	}
+	let (mut ids, mut took, mut live) = (Vec::new(), None, false);
+	let mut kids = doc.children(node).peekable();
+	while let Some(kid) = kids.next_if(|k| view::is_thought(k)) {
+		ids.push(kid.id().to_owned());
+		took = sum(took, Props(kid.props()).num("took"));
+		live |= part::live(kid);
+	}
+	(!ids.is_empty() && kids.peek().is_some()).then_some((ids, took, live))
 }
 
 /// `a` plus `b`, either when the other is missing.
@@ -780,54 +1086,39 @@ fn sum(a: Option<f64>, b: Option<f64>) -> Option<f64> {
 	}
 }
 
-/// Spotlight note `node` (role `omp.tool.spotlight`) as a line shows it
-/// ([`spotlight`]); `None` for other blocks and a note without a figure.
-fn spot(node: &Node) -> Option<Spot> {
-	let p = Props(node.props());
-	if p.str("role") != Some("omp.tool.spotlight") {
-		return None;
-	}
-	let spans = p.spans_or_text();
-	Some(Spot {
-		id:    node.id().to_owned(),
-		spans: spotlight(&spans)?,
-		tone:  p.tone().map(str::to_owned),
-		title: text::plain(&spans)
-			.trim_start_matches(text::is_icon)
-			.trim()
-			.to_owned(),
-	})
-}
-
-/// A Spotlight note's spans as the fold shows them: its star (the icon
-/// spans) and the figure in its words ("spotlight: saved 1.2K toks" →
-/// "★ 1.2k"); `None` without a figure. A step's line and the note itself
-/// (`text` kind, under *Fold tool calls*) read it.
-pub(crate) fn spotlight(spans: &[Span]) -> Option<Vec<Span>> {
-	let icon = |s: &&Span| s.has("icon") || (!s.t.is_empty() && s.t.chars().all(text::is_icon));
-	let words: String = spans
-		.iter()
-		.filter(|s| !icon(s))
-		.map(|s| s.t.as_str())
-		.collect();
-	let figure = figure(&words)?;
-	let mut shown: Vec<Span> = spans.iter().filter(icon).cloned().collect();
-	shown.push(Span::plain(&figure));
-	Some(shown)
-}
-
-/// The last figure in `words` ("1.2K", "+340"), lowercased ("1.2k"): a
-/// word starting with a digit, or a sign and a digit, without the
-/// punctuation after it.
-fn figure(words: &str) -> Option<String> {
-	words
+/// The tokens a Spotlight note's words say it saved: their last figure
+/// ("saved 1.2K toks" → 1200, "12,345" → 12345), negative for an extra cost
+/// ("reshaped, +340 toks" → −340); `None` without a figure.
+fn saved(words: &str) -> Option<f64> {
+	let word = words
 		.split_whitespace()
 		.map(|w| w.trim_end_matches([',', '.', ';', ':', ')']))
 		.rfind(|w| {
-			let digits = w.strip_prefix(['+', '-', '−']).unwrap_or(w);
-			digits.starts_with(|c: char| c.is_ascii_digit())
-		})
-		.map(str::to_ascii_lowercase)
+			w.trim_start_matches('+')
+				.starts_with(|c: char| c.is_ascii_digit())
+		})?;
+	let (cost, digits) = match word.strip_prefix('+') {
+		Some(rest) => (true, rest),
+		None => (false, word),
+	};
+	let (digits, scale) = match digits.char_indices().last() {
+		Some((i, 'k' | 'K')) => (&digits[..i], 1e3),
+		Some((i, 'm' | 'M')) => (&digits[..i], 1e6),
+		_ => (digits, 1.0),
+	};
+	let n = digits.replace(',', "").parse::<f64>().ok()? * scale;
+	Some(if cost { -n } else { n })
+}
+
+/// Token count `n` as the fold writes it: "374", "1.8k", "2k", "1.2m".
+fn compact(n: f64) -> String {
+	let (n, unit) = match n {
+		n if n < 1e3 => return format!("{n:.0}"),
+		n if n < 1e6 => (n / 1e3, "k"),
+		n => (n / 1e6, "m"),
+	};
+	let s = format!("{n:.1}");
+	format!("{}{unit}", s.strip_suffix(".0").unwrap_or(&s))
 }
 
 /// Whether `block` goes with the step before it, adding nothing: a note
@@ -858,15 +1149,32 @@ fn empty_reply(block: &Node) -> bool {
 	part::chat(block) == Some(Chat::Reply) && block.children().is_empty()
 }
 
-/// Ends the run in `cur`, keeping it when it has two steps or more.
-fn close(out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool) {
+/// Ends the run in `cur`, keeping it when it has two steps or more: `done`
+/// when the agent went on after it, `next` the block ending it.
+fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, next: Option<&Node>) {
 	if cur.len() < 2 {
 		cur.clear();
 		return;
 	}
 	let steps = std::mem::take(cur);
-	let took = steps.iter().filter_map(|s| s.took).reduce(|a, b| a + b);
-	out.push(Run { steps, label: label(took), done });
+	let reply = next.filter(|n| answer(doc, n));
+	// From the first step's start to the answer's, plus the thoughts
+	// opening the answer (the run's last step then).
+	let stamped = || {
+		let at = |n: &Node| Props(n.props()).num("at");
+		let (start, end) = (at(doc.get(&steps[0].ids[0])?)?, at(reply?)?);
+		let lead = steps
+			.last()
+			.filter(|s| s.at != s.ids[0])
+			.and_then(|s| s.took);
+		(end >= start).then(|| end - start + lead.unwrap_or(0.0))
+	};
+	let took = stamped().or_else(|| steps.iter().filter_map(|s| s.took).reduce(|a, b| a + b));
+	let stat = steps
+		.iter()
+		.filter_map(|s| s.call.as_ref())
+		.fold(Stat::default(), |acc, c| acc + c.stat);
+	out.push(Run { label: label(took), done, next: reply.map(|n| n.id().to_owned()), stat, steps });
 }
 
 /// "Worked for 12.3s": the steps' summed `took`, or "Worked" when none has
@@ -887,8 +1195,8 @@ fn work(doc: &Document, node: &Node) -> Option<Work> {
 		return None;
 	}
 	match node.kind() {
-		Kind::Tool => Some(call(node, p.str("title").or_else(|| p.str("name")))),
-		Kind::Card => part::omp_tool(node).map(|name| call(node, Some(name))),
+		Kind::Tool => Some(call(doc, node, p.str("title").or_else(|| p.str("name")))),
+		Kind::Card => part::omp_tool(node).map(|name| call(doc, node, Some(name))),
 		Kind::Col | Kind::Message if part::chat(node) == Some(Chat::Reply) => {
 			let mut kids = doc.children(node).peekable();
 			kids.peek()?;
@@ -908,7 +1216,7 @@ fn work(doc: &Document, node: &Node) -> Option<Work> {
 }
 
 /// Tool call `node` titled `title` (else "Tool") as work.
-fn call(node: &Node, title: Option<&str>) -> Work {
+fn call(doc: &Document, node: &Node, title: Option<&str>) -> Work {
 	let p = Props(node.props());
 	let name = p
 		.str("name")
@@ -918,7 +1226,7 @@ fn call(node: &Node, title: Option<&str>) -> Work {
 		.str("intent")
 		.map(str::trim)
 		.filter(|s| !s.is_empty())
-		.map(str::to_owned);
+		.map(capitalized);
 	let cmd = match p.str("command").filter(|c| !c.is_empty()) {
 		Some(cmd) => cmd.to_owned(),
 		None => text::plain(&p.text("target")),
@@ -931,8 +1239,19 @@ fn call(node: &Node, title: Option<&str>) -> Work {
 		intent,
 		cmd: one_line(&cmd),
 		status: p.str("status").unwrap_or_default().to_owned(),
+		access: p.str("access").and_then(Access::parse),
+		stat: Stat::of(doc, node),
 	};
 	Work::Call(call, p.num("took"))
+}
+
+/// `s` with its first letter in capitals: models write intents as fragments
+/// ("check the diff"), lines read them as sentences.
+fn capitalized(s: &str) -> String {
+	let mut chars = s.chars();
+	chars
+		.next()
+		.map_or_default(|c| c.to_uppercase().chain(chars).collect())
 }
 
 /// `s`'s first line, with an ellipsis when more follow.
@@ -966,16 +1285,21 @@ fn el_in<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> N
 
 #[cfg(test)]
 mod tests {
-	use super::figure;
+	use super::{compact, saved};
 
 	#[test]
-	fn figure_takes_the_last_signed_number_of_a_spotlight_note() {
-		assert_eq!(figure("spotlight: saved 1.2K toks").as_deref(), Some("1.2k"));
-		assert_eq!(figure("spotlight: reshaped, +340 toks").as_deref(), Some("+340"));
-		assert_eq!(
-			figure("spotlight: held out · would save 12,345 toks.").as_deref(),
-			Some("12,345")
-		);
-		assert_eq!(figure("spotlight: passthrough"), None);
+	fn saved_reads_the_last_figure_of_a_spotlight_note_and_a_cost_as_negative() {
+		assert_eq!(saved("spotlight: saved 1.2K toks"), Some(1200.0));
+		assert_eq!(saved("spotlight: reshaped, +340 toks"), Some(-340.0));
+		assert_eq!(saved("spotlight: held out · would save 12,345 toks."), Some(12_345.0));
+		assert_eq!(saved("spotlight: passthrough"), None);
+	}
+
+	#[test]
+	fn compact_writes_counts_with_one_decimal_past_a_thousand() {
+		assert_eq!(compact(374.0), "374");
+		assert_eq!(compact(374.0 + 1800.0), "2.2k");
+		assert_eq!(compact(2000.0), "2k");
+		assert_eq!(compact(1_250_000.0), "1.2m");
 	}
 }

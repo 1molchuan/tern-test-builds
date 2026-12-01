@@ -202,14 +202,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		return;
 	}
 	let p = Props(node.props());
-	let mut spans = p.spans_or_text();
-	// Under *Fold tool calls* a Spotlight note reads as its star and figure.
-	if cx.env.fold_work
-		&& p.str("role") == Some("omp.tool.spotlight")
-		&& let Some(short) = crate::fold::spotlight(&spans)
-	{
-		spans = short;
-	}
+	let spans = p.spans_or_text();
 	let wrap = wrap_of(p);
 	let el = m.el;
 	cx.ui
