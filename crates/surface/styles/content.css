@@ -221,15 +221,18 @@
 	width: auto;
 	font-size: inherit;
 	line-height: inherit;
+	-stencil-table-break: 16em;
 }
-/* cells keep words whole: `anywhere` (from .md) drops a column's min-content to one letter, so auto layout
-   split "Before" to fund the wide column; a cell too wide for the pane scrolls in .tbl instead */
+/* cells keep their words whole: `anywhere` (from .md) drops a column's min-content to one letter, so auto
+   layout split "Before" to fund the wide column. `break-word` breaks only a word longer than 16em (an
+   identifier, a path), and only when the table is short of room, rather than let it widen its column
+   while the prose beside it is squeezed to a word a line and the table scrolls */
 .sf-md .md th,
 .sf-md .md td {
 	padding: 3px 16px 3px 0;
 	background: none;
 	border-bottom: 1px solid var(--l1);
-	overflow-wrap: normal;
+	overflow-wrap: break-word;
 }
 .sf-md .md th {
 	border-bottom-color: var(--l2);

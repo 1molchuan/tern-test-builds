@@ -5,7 +5,7 @@ use std::path::Path;
 use stencil_color::Rgb8;
 use stencil_text::{
 	BoxAlign, Direction, EllipsisAt, Family, Fit, FitLines, FitMode, FontSmoothing, FontSystem,
-	GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextSnap, TextStyle,
+	GlyphMask, InlineItem, LineHeight, OverflowWrap, Paragraph, ParagraphStyle, TextSnap, TextStyle,
 	TextTransform, WhiteSpace, Wrap, layout, layout_shaped, shape,
 };
 
@@ -223,12 +223,32 @@ fn path_ellipsis_cuts_whole_segments_and_keeps_the_leaf() {
 }
 
 #[test]
+fn break_word_keeps_min_content_whole_but_breaks_a_word_too_long_for_its_line() {
+	let mut fonts = fonts();
+	let style = mono(13.0);
+	let identifier = "folded_work_blocks_mount_as_stubs";
+	let word = layout(&mut fonts, &text(identifier, &style), None, &ParagraphStyle::default()).width;
+	let items = text(&format!("see {identifier}"), &style);
+	let break_word =
+		ParagraphStyle { overflow_wrap: OverflowWrap::BreakWord, ..ParagraphStyle::default() };
+	let min = layout(&mut fonts, &items, Some(0.0), &break_word).min_content;
+	assert!(min >= word - 0.5, "min-content keeps the identifier whole: {min} < {word}");
+	let narrow = layout(&mut fonts, &items, Some(word * 0.5), &break_word);
+	assert!(widest(&narrow) <= word * 0.5 + 0.5, "it breaks inside to fit: {}", widest(&narrow));
+	let anywhere =
+		ParagraphStyle { overflow_wrap: OverflowWrap::Anywhere, ..ParagraphStyle::default() };
+	let min = layout(&mut fonts, &items, Some(0.0), &anywhere).min_content;
+	assert!(min < word * 0.5, "anywhere drops min-content below the word: {min}");
+}
+
+#[test]
 fn balance_splits_a_long_token_under_overflow_wrap_anywhere() {
 	let mut fonts = fonts();
 	// A host key fingerprint: one unbreakable token.
 	let fingerprint = "SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8";
 	let style = mono(13.0);
-	let greedy = ParagraphStyle { break_anywhere: true, ..ParagraphStyle::default() };
+	let greedy =
+		ParagraphStyle { overflow_wrap: OverflowWrap::Anywhere, ..ParagraphStyle::default() };
 	let balanced = ParagraphStyle { wrap: Wrap::Balance, ..greedy.clone() };
 	let items = text(fingerprint, &style);
 	let full = layout(&mut fonts, &items, None, &greedy).width;
@@ -296,7 +316,8 @@ fn a_nowrap_run_moves_whole_to_the_next_line() {
 	let min = layout(&mut fonts, &items, Some(0.0), &ParagraphStyle::default()).min_content;
 	assert!(min >= command - 0.5, "min-content keeps the command whole: {min} < {command}");
 	// `overflow-wrap: anywhere` does not split it either.
-	let anywhere = ParagraphStyle { break_anywhere: true, ..ParagraphStyle::default() };
+	let anywhere =
+		ParagraphStyle { overflow_wrap: OverflowWrap::Anywhere, ..ParagraphStyle::default() };
 	let narrow = layout(&mut fonts, &items, Some(command * 0.5), &anywhere);
 	assert_eq!(lines_of(&narrow, 1).len(), 1, "anywhere leaves nowrap text whole");
 	// Without `nowrap` the command breaks at its spaces.
@@ -812,7 +833,8 @@ fn min_content_includes_glued_edges() {
 	assert_eq!(chip.min_content, chip.max_content);
 	let narrow = layout(&mut fonts, &items, Some(chip.min_content), &ParagraphStyle::default());
 	assert_eq!(narrow.lines.len(), 1);
-	let anywhere = ParagraphStyle { break_anywhere: true, ..ParagraphStyle::default() };
+	let anywhere =
+		ParagraphStyle { overflow_wrap: OverflowWrap::Anywhere, ..ParagraphStyle::default() };
 	let broken = layout(&mut fonts, &items, None, &anywhere);
 	assert!(broken.min_content > 6.0 && broken.min_content < bare.min_content);
 }

@@ -4371,6 +4371,21 @@ pub fn white_space(style: &ComputedStyle) -> text::WhiteSpace {
 
 /// Paragraph settings of a block container.
 ///
+/// `overflow-wrap` with `word-break: break-word | break-all`, which break
+/// inside any word as `anywhere` does. Paragraphs read it, and tables to
+/// tell columns that may narrow below their longest word
+/// (`-stencil-table-break`).
+pub fn overflow_wrap(style: &ComputedStyle) -> text::OverflowWrap {
+	if matches!(style.keyword(Property::WordBreak), Some(Keyword::BreakWord | Keyword::BreakAll)) {
+		return text::OverflowWrap::Anywhere;
+	}
+	match style.keyword(Property::OverflowWrap) {
+		Some(Keyword::Anywhere) => text::OverflowWrap::Anywhere,
+		Some(Keyword::BreakWord) => text::OverflowWrap::BreakWord,
+		_ => text::OverflowWrap::Normal,
+	}
+}
+
 /// Reads `white-space`, `text-wrap`, `overflow-wrap`/`word-break`,
 /// `text-overflow`, `-stencil-ellipsis-at`, `line-clamp`, `text-align`,
 /// `tab-size` and `text-fit`. `ellipsis` mirrors `text-overflow: ellipsis`;
@@ -4379,12 +4394,6 @@ pub fn white_space(style: &ComputedStyle) -> text::WhiteSpace {
 /// not inherited) says where it cuts: after the start, between both ends,
 /// or between `/` / `\` path segments keeping the leaf ([`text::EllipsisAt`]).
 pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
-	let break_anywhere =
-		matches!(style.keyword(Property::OverflowWrap), Some(Keyword::BreakWord | Keyword::Anywhere))
-			|| matches!(
-				style.keyword(Property::WordBreak),
-				Some(Keyword::BreakWord | Keyword::BreakAll)
-			);
 	let align = text_align(style, false);
 	let tab_size = match style.get(Property::TabSize) {
 		Value::Number(n) => *n,
@@ -4402,7 +4411,7 @@ pub fn paragraph_style(style: &ComputedStyle) -> text::ParagraphStyle {
 		} else {
 			text::Wrap::Normal
 		},
-		break_anywhere,
+		overflow_wrap: overflow_wrap(style),
 		ellipsis: style.is(Property::TextOverflow, Keyword::Ellipsis),
 		ellipsis_at: match style.keyword(Property::StencilEllipsisAt) {
 			Some(Keyword::Middle) => text::EllipsisAt::Middle,

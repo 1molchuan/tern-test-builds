@@ -465,6 +465,44 @@ fn widest_table_shrink_keeps_short_columns_whole() {
 }
 
 #[test]
+fn table_break_breaks_a_long_word_only_short_of_room() {
+	// `-stencil-table-break`: a column of `break-word` cells keeps a word
+	// longer than 120px whole while the table has room; short of it the word
+	// breaks (no narrower than 120px) instead of the prose column shrinking
+	// to its longest word and the table overflowing.
+	let mut d = doc(
+		"table{border-collapse:collapse;-stencil-table-break:120px}td{padding:0;overflow-wrap:\
+		 break-word}.wide{width:4000px}.roomy{width:1400px}.tight{width:400px}.cramped{width:200px}.\
+		 normal td{overflow-wrap:normal}",
+	);
+	let texts = [
+		"27614e8863",
+		"Rescanned work folds before mounting and mounted folded blocks as stubs hydrated on demand",
+		"folded_work_blocks_mount_as_stubs_and_do_not_delay_the_bottom_answer",
+	];
+	let natural = table_row(&mut d, "wide", &texts);
+	let roomy = table_row(&mut d, "roomy", &texts);
+	let tight = table_row(&mut d, "tight", &texts);
+	let cramped = table_row(&mut d, "cramped", &texts);
+	let kept = table_row(&mut d, "tight normal", &texts);
+	d.flush();
+	let w = |cells: &[NodeId]| cells.iter().map(|&c| rect(&d, c).w).collect::<Vec<_>>();
+	let (natural, roomy, tight) = (w(&natural), w(&roomy), w(&tight));
+	let (cramped, kept) = (w(&cramped), w(&kept));
+	let word = natural[2];
+	assert!(word > 300.0, "{natural:?}");
+	assert!(roomy[2] >= word - 0.05, "with room the word stays whole: {roomy:?}");
+	assert!(near(tight.iter().sum(), 400.0), "short of room the table fits: {tight:?}");
+	assert!(tight[2] < word && tight[2] >= 120.0, "{tight:?}");
+	assert!(near(tight[0], natural[0]), "the hash keeps its line: {tight:?}");
+	assert!(near(cramped[2], 120.0) && near(cramped[0], natural[0]), "{cramped:?}");
+	// Cells keeping words whole keep CSS's layout: every column at its
+	// longest word, the table wider than its container.
+	assert!(kept[2] >= word - 0.05 && kept.iter().sum::<f32>() > 401.0, "{kept:?}");
+	assert!(tight[1] > kept[1] + 20.0, "the prose gets the room: {tight:?} vs {kept:?}");
+}
+
+#[test]
 fn percent_max_width_chip_widens_its_table_column_to_its_longest_word() {
 	// A chip that wraps inside its own box (inline-block, `max-width: 100%`)
 	// adds its own min-content width to its cell's: the column fits the

@@ -260,7 +260,7 @@
 	font-size: 13px;
 	line-height: 1.5;
 	color: var(--t1);
-	overflow-wrap: break-word;
+	overflow-wrap: anywhere;
 	p {
 		margin: 0 0 8px;
 	}

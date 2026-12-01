@@ -32,6 +32,30 @@ const MAX_BALANCED_LINES: usize = 6;
 /// The ellipsis character appended by `text-overflow: ellipsis`.
 const ELLIPSIS: &str = "\u{2026}";
 
+/// CSS `overflow-wrap` (`word-break: break-word | break-all` read as
+/// `anywhere`): whether lines break inside words, and whether min-content
+/// counts those breaks (CSS Text 3 §5.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum OverflowWrap {
+	/// Lines break between words only; a longer word overflows.
+	#[default]
+	Normal,
+	/// A word too long for a line of its own breaks inside; min-content
+	/// keeps words whole, so a table column still fits its longest word
+	/// when it can.
+	BreakWord,
+	/// As [`Self::BreakWord`], and min-content shrinks to one grapheme.
+	Anywhere,
+}
+
+impl OverflowWrap {
+	/// Whether lines may break inside words.
+	#[must_use]
+	pub const fn breaks_words(self) -> bool {
+		!matches!(self, Self::Normal)
+	}
+}
+
 /// CSS `white-space`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum WhiteSpace {
@@ -101,29 +125,28 @@ pub enum BoxAlign {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ParagraphStyle {
 	/// `white-space`.
-	pub white_space:    WhiteSpace,
+	pub white_space:   WhiteSpace,
 	/// `text-wrap`.
-	pub wrap:           Wrap,
-	/// `overflow-wrap: break-word` / `word-break: break-word`: break inside
-	/// words that do not fit, and let min-content shrink to one grapheme.
-	pub break_anywhere: bool,
+	pub wrap:          Wrap,
+	/// `overflow-wrap`.
+	pub overflow_wrap: OverflowWrap,
 	/// `text-overflow: ellipsis`: truncate overflowing lines with "…".
-	pub ellipsis:       bool,
+	pub ellipsis:      bool,
 	/// `-stencil-ellipsis-at`: where [`Self::ellipsis`] cuts a line. Lines
 	/// with bidi content and `line-clamp`'s last line always cut at the end.
-	pub ellipsis_at:    EllipsisAt,
+	pub ellipsis_at:   EllipsisAt,
 	/// `line-clamp`: keep at most this many lines, the last ending in "…"
 	/// when lines were cut.
-	pub line_clamp:     Option<u32>,
+	pub line_clamp:    Option<u32>,
 	/// `text-align`.
-	pub align:          Align,
+	pub align:         Align,
 	/// `tab-size` in multiples of the space advance.
-	pub tab_size:       f32,
+	pub tab_size:      f32,
 	/// Base direction (CSS `direction`, HTML `dir`).
-	pub direction:      Direction,
+	pub direction:     Direction,
 	/// `text-fit`: scaling each line's text to fill its line box (`None`
 	/// is `none`).
-	pub fit:            Option<Fit>,
+	pub fit:           Option<Fit>,
 }
 
 /// `text-fit` (CSS Text 5): after wrapping, each line's text scales so the
@@ -183,16 +206,16 @@ impl Fit {
 impl Default for ParagraphStyle {
 	fn default() -> Self {
 		Self {
-			white_space:    WhiteSpace::Normal,
-			wrap:           Wrap::Normal,
-			break_anywhere: false,
-			ellipsis:       false,
-			ellipsis_at:    EllipsisAt::End,
-			line_clamp:     None,
-			align:          Align::Left,
-			tab_size:       8.0,
-			direction:      Direction::Ltr,
-			fit:            None,
+			white_space:   WhiteSpace::Normal,
+			wrap:          Wrap::Normal,
+			overflow_wrap: OverflowWrap::Normal,
+			ellipsis:      false,
+			ellipsis_at:   EllipsisAt::End,
+			line_clamp:    None,
+			align:         Align::Left,
+			tab_size:      8.0,
+			direction:     Direction::Ltr,
+			fit:           None,
 		}
 	}
 }
@@ -645,12 +668,14 @@ pub fn layout_shaped(
 	let wraps = matches!(para.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap);
 	let available = max_width.filter(|w| wraps && w.is_finite());
 	let mut lines = Vec::new();
-	prepared.break_lines(available, para.break_anywhere, &mut lines);
-	let (min_content, max_content) = prepared.intrinsic(para.break_anywhere);
+	let break_anywhere = para.overflow_wrap.breaks_words();
+	prepared.break_lines(available, break_anywhere, &mut lines);
+	let (min_content, max_content) =
+		prepared.intrinsic(para.overflow_wrap == OverflowWrap::Anywhere);
 	if para.wrap == Wrap::Balance
 		&& let Some(width) = available
 	{
-		prepared.balance(width, para.break_anywhere, &mut lines);
+		prepared.balance(width, break_anywhere, &mut lines);
 	}
 	let kept = para
 		.line_clamp
@@ -710,8 +735,9 @@ pub fn layout_around(
 	let wraps = matches!(para.white_space, WhiteSpace::Normal | WhiteSpace::PreWrap);
 	let mut lines = Vec::new();
 	let mut bands = Vec::new();
-	prepared.break_around(wraps, para.break_anywhere, exclusions, &mut lines, &mut bands);
-	let intrinsic = prepared.intrinsic(para.break_anywhere);
+	let break_anywhere = para.overflow_wrap.breaks_words();
+	prepared.break_around(wraps, break_anywhere, exclusions, &mut lines, &mut bands);
+	let intrinsic = prepared.intrinsic(para.overflow_wrap == OverflowWrap::Anywhere);
 	let kept = para
 		.line_clamp
 		.map_or(lines.len(), |n| lines.len().min(n as usize));
@@ -1591,7 +1617,8 @@ impl Prepared {
 		scales
 	}
 
-	/// (min-content, max-content) widths.
+	/// (min-content, max-content) widths; `break_anywhere` lets min-content
+	/// break between any two graphemes ([`OverflowWrap::Anywhere`]).
 	fn intrinsic(&self, break_anywhere: bool) -> (f32, f32) {
 		let mut lines = Vec::new();
 		self.break_lines(None, false, &mut lines);

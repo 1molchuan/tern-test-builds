@@ -59,6 +59,7 @@ versions (`src/changelog.rs`).
 - A pasted text's attachment previews its first lines instead of the start of the first one
 - omp no longer pops a "Waiting for input" or "Complete" toast on top of the banner saying the same
 - Esc Esc opens the rewind page whole, where it opens, instead of going blank for a moment and then sliding into place; its work runs read their time ("Worked for 59.0s") as the chat does
+- A table in an agent's reply with one very long name in it (an identifier, a path) breaks that name across lines instead of scrolling sideways with every other column squeezed narrow
 
 ## 0.9.40
 

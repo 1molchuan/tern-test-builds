@@ -93,7 +93,7 @@ body {
 	background: rgba(255, 255, 255, 0.95);
 	box-shadow: var(--clawdi-float);
 	font: 400 13px/16px var(--sans);
-	overflow-wrap: break-word;
+	overflow-wrap: anywhere;
 }
 .bubble.alert {
 	background: rgba(255, 255, 255, 0.98);

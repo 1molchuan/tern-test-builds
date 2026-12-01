@@ -15,8 +15,8 @@ use std::ops::Range;
 use stencil_gfx as gfx;
 use stencil_math::DVec2;
 use stencil_text::{
-	Family, FontSystem, GlyphMask, InlineItem, LineHeight, Paragraph, ParagraphStyle, TextSnap,
-	WhiteSpace,
+	Family, FontSystem, GlyphMask, InlineItem, LineHeight, OverflowWrap, Paragraph, ParagraphStyle,
+	TextSnap, WhiteSpace,
 };
 
 use crate::{
@@ -162,7 +162,7 @@ fn layout_at(
 		InlineItem::Text { text: text.to_owned(), style: text_style(style, look, size), span: 0 };
 	let para = ParagraphStyle {
 		white_space: WhiteSpace::PreWrap,
-		break_anywhere: true,
+		overflow_wrap: OverflowWrap::Anywhere,
 		..ParagraphStyle::default()
 	};
 	let paragraph = stencil_text::layout(fonts, &[item], max_width.map(|w| w as f32), &para);

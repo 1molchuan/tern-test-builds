@@ -50,7 +50,7 @@
 		overflow-x: hidden;
 		overflow-y: auto;
 		padding: var(--cb-top) 14px var(--cb-bottom);
-		overflow-wrap: break-word;
+		overflow-wrap: anywhere;
 	}
 
 	/* ---------- Carly, as a conversation's contact card: her orb over a

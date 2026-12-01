@@ -519,7 +519,7 @@
 		overflow-y: auto;
 		scrollbar-width: none;
 		padding: 14px 18px 16px;
-		overflow-wrap: break-word;
+		overflow-wrap: anywhere;
 		/* a long log runs out softly at the foot instead of slicing a row
 		   (over the bottom padding, so nothing fades at rest) */
 		-webkit-mask-image: linear-gradient(#000 calc(100% - 16px), transparent);

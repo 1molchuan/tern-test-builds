@@ -17,7 +17,7 @@ use super::{
 use crate::{
 	Atom, AttrValue, NodeId, Tag,
 	css::{Keyword as K, Property as P},
-	gfx,
+	gfx, style, text,
 };
 
 /// Chrome's default `border-spacing` for separated borders.
@@ -197,6 +197,55 @@ fn cap_widest(min: &[f32], max: &[f32], width: f32) -> Vec<f32> {
 	capped(cap).collect()
 }
 
+/// The share of what a column wants beyond its min-content width (Blink's
+/// interpolation weight) that every column keeps before long words give way
+/// under `-stencil-table-break`.
+const WHOLE_WORD_ROOM: f32 = 0.25;
+
+/// `-stencil-table-break: longest`: lowers the min-content width of every
+/// column whose cells all break inside words toward `longest` (no lower than
+/// that), as far as `room` needs to give each column [`WHOLE_WORD_ROOM`] of
+/// what it wants beyond its minimum. With room to spare a long word (an
+/// identifier, a path) stays whole; short of room it breaks rather than
+/// widen its column while the prose beside it is squeezed to one word a
+/// line, or the table overflows.
+fn yield_long_words(
+	tree: &Tree<'_>,
+	slots: &[Slot],
+	min: &mut [f32],
+	max: &[f32],
+	longest: f32,
+	room: f32,
+) {
+	let mut floor: Vec<f32> = min.iter().map(|m| m.min(longest)).collect();
+	for slot in slots.iter().filter(|slot| !breaks_words(tree, slot.cell)) {
+		let cols = slot.col..slot.col + slot.cols;
+		floor[cols.clone()].copy_from_slice(&min[cols]);
+	}
+	let give: f32 = min.iter().zip(&floor).map(|(m, f)| m - f).sum();
+	if give <= 0.0 {
+		return;
+	}
+	// Blink gives each column `t = (room - Σmin) / (Σmax - Σmin)` of its
+	// max - min beyond its min: the min-content sum that makes `t` the
+	// share kept, and how much of `give` reaches it.
+	let sum_min: f32 = min.iter().sum();
+	let sum_max: f32 = max.iter().sum();
+	let wanted = (room - WHOLE_WORD_ROOM * sum_max) / (1.0 - WHOLE_WORD_ROOM);
+	let part = ((sum_min - wanted) / give).clamp(0.0, 1.0);
+	for (m, f) in min.iter_mut().zip(&floor) {
+		*m -= (*m - f) * part;
+	}
+}
+
+/// Whether cell `cell`'s lines break inside words (`overflow-wrap:
+/// break-word | anywhere` on wrapping text).
+fn breaks_words(tree: &Tree<'_>, cell: NodeId) -> bool {
+	let cs = &tree.doc.nodes[cell].style.computed;
+	style::overflow_wrap(cs).breaks_words()
+		&& matches!(style::white_space(cs), text::WhiteSpace::Normal | text::WhiteSpace::PreWrap)
+}
+
 /// Lays out table `table` (out of line: see `Tree::leaf`).
 #[inline(never)]
 pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -> LayoutOutput {
@@ -263,8 +312,6 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 	} else {
 		0.0
 	};
-	let sum_min: f32 = min.iter().sum();
-	let sum_max: f32 = max.iter().sum();
 	let styled = cs.px_opt(P::Width, basis).filter(|_| {
 		inputs.parent_size.width.is_some()
 			|| !matches!(cs.get(P::Width), crate::css::Value::Length(crate::css::Length::Percent(_)))
@@ -277,17 +324,24 @@ pub(super) fn compute(tree: &mut Tree<'_>, table: NodeId, inputs: LayoutInput) -
 		}
 	});
 	let outer = inputs.known_dimensions.width.or(styled);
-	let content_w = outer.map_or_else(
-		|| {
-			let available = match inputs.available_space.width {
-				AvailableSpace::Definite(w) => w - inset_w - spacing_total,
-				AvailableSpace::MinContent => sum_min,
-				AvailableSpace::MaxContent => sum_max,
-			};
-			sum_max.min(available).max(sum_min)
-		},
-		|w| (w - inset_w - spacing_total).max(sum_min),
-	);
+	// The width the columns share before their min/max-content widths
+	// clamp it.
+	let room = outer.unwrap_or(match inputs.available_space.width {
+		AvailableSpace::Definite(w) => w,
+		AvailableSpace::MinContent => 0.0,
+		AvailableSpace::MaxContent => f32::INFINITY,
+	}) - inset_w
+		- spacing_total;
+	if let Some(longest) = cs.px_opt(P::StencilTableBreak, basis) {
+		yield_long_words(tree, &slots, &mut min, &max, longest, room);
+	}
+	let sum_min: f32 = min.iter().sum();
+	let sum_max: f32 = max.iter().sum();
+	let content_w = if outer.is_some() {
+		room.max(sum_min)
+	} else {
+		sum_max.min(room).max(sum_min)
+	};
 	let shrink = if cs.is(P::StencilTableShrink, K::Widest) {
 		Shrink::Widest
 	} else {

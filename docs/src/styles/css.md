@@ -468,6 +468,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `border-bottom-left-radius` | same | `0` | no | yes |
 | `border-collapse` | `collapse` `separate` | `separate` | yes | no |
 | `-stencil-table-shrink` | `auto` `widest` (on a table narrower than its columns' max-content widths: `auto` takes width from every column in proportion, as Chrome does; `widest` from the widest columns first, so short ones such as dates keep one line) | `auto` | no | no |
+| `-stencil-table-break` | `none` `<length>` (a column whose cells break inside words (`overflow-wrap: break-word`) keeps a word longer than this whole only while the table has room: short of it the word breaks, down to this width, instead of squeezing the other columns to their longest words or overflowing the table) | `none` | no | no |
 | `outline-width` | same as `border-top-width` | `medium` | no | yes |
 | `outline-style` | same as `border-top-style` | `none` | no | no |
 | `outline-color` | `<color>` | `currentcolor` | no | yes |
@@ -520,7 +521,7 @@ pixel (hard pixel-art edges); the other values scale smoothly.
 | `line-clamp` | `none` \| `<integer>` ≥ 1 | `none` | no | no |
 | `white-space` | `normal` `nowrap` `pre` `pre-wrap` `pre-line` `break-spaces` | `normal` | yes | no |
 | `word-break` | `normal` `break-all` `keep-all` `break-word` | `normal` | yes | no |
-| `overflow-wrap` | `normal` `break-word` `anywhere` | `normal` | yes | no |
+| `overflow-wrap` | `normal` `break-word` `anywhere` (both break a word too long for its line; only `anywhere` shrinks min-content below the longest word) | `normal` | yes | no |
 | `text-wrap` | `wrap` `nowrap` `balance` `pretty` `stable` (`balance` evens out up to six lines; under `overflow-wrap: anywhere` it also splits one long token evenly) | `wrap` | yes | no |
 | `text-fit` | (`none` `grow` `shrink`) [`consistent` \| `per-line` \| `per-line-all`]? `<percentage>`? (CSS Text 5: after wrapping, each line's text scales to fill the line box; the percentage caps growth or floors shrinking) | `none` | yes | no |
 | `text-transform` | `none` `uppercase` `lowercase` `capitalize` | `none` | yes | no |
@@ -769,7 +770,7 @@ grid, tables, list items and absolute, fixed and sticky positioning.
 | `inline` | Inline content of the nearest block |
 | `inline-block`, `inline-flex`, `inline-grid`, `-webkit-inline-box` | Atomic inline box |
 | `flex`, `grid` | Flex / grid container |
-| `table`, `table-row`, `table-row-group`, `table-header-group` | Table (automatic column layout; `-stencil-table-shrink` picks which columns narrow first) |
+| `table`, `table-row`, `table-row-group`, `table-header-group` | Table (automatic column layout; `-stencil-table-shrink` picks which columns narrow first, `-stencil-table-break` lets them break words rather than overflow) |
 | `contents` | No box; children take its place |
 | `none` | Not rendered |
 

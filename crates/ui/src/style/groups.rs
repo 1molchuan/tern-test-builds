@@ -197,6 +197,7 @@ const GROUPS: &[&[Property]] = {
 			P::Ry,
 			P::All,
 			P::StencilTableShrink,
+			P::StencilTableBreak,
 			P::FieldSizing,
 		],
 		// Inherited.

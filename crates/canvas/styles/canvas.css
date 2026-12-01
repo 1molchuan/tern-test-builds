@@ -39,7 +39,7 @@
 		background: transparent;
 		overflow: hidden;
 		white-space: pre-wrap;
-		overflow-wrap: break-word;
+		overflow-wrap: anywhere;
 		line-height: 1.2;
 		letter-spacing: 0;
 		caret-color: var(--accent);
