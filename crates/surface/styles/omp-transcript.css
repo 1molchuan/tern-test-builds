@@ -168,6 +168,22 @@
 	height: 14px;
 	color: var(--t3);
 }
+/* a bash call that wrote files (amber) or ran an outside program (the accent): a dot on its
+   icon's corner, ringed in the page's color; reading leaves none */
+.sf-work-row > .sf-work-ic[data-access]::after {
+	content: '';
+	position: absolute;
+	right: -3px;
+	bottom: -2px;
+	width: 6px;
+	height: 6px;
+	border: 1.5px solid var(--tv-bg, var(--panel));
+	border-radius: 50%;
+	background: var(--omp-warning, var(--warn));
+}
+.sf-work-row > .sf-work-ic[data-access='execute']::after {
+	background: var(--sf-c-accent);
+}
 .sf-work-row > .sf-work-ic .ico {
 	width: 14px;
 	height: 14px;
@@ -656,25 +672,18 @@
 	position: relative;
 	padding-left: 15px;
 }
-/* the line, from the first dot to the last */
+/* the line, from each dot down to the next: it grows to a new step as it arrives, and the dot of
+   the step it leaves shrinks back */
 .sf-rail > .sf-step::before {
 	content: '';
 	position: absolute;
 	left: 3px;
-	top: 0;
-	bottom: 0;
+	top: var(--sf-step-mid);
 	width: 1px;
 	background: var(--l2);
 }
-.sf-rail > .sf-step:first-child::before {
-	top: var(--sf-step-mid);
-}
 .sf-rail > .sf-step:last-child::before {
-	bottom: auto;
-	height: var(--sf-step-mid);
-}
-.sf-rail > .sf-step:only-child::before {
-	display: none;
+	height: 0;
 }
 .sf-rail > .sf-step::after {
 	content: '';
@@ -685,6 +694,12 @@
 	height: 5px;
 	border-radius: 50%;
 	background: var(--t4);
+	transition:
+		left 0.25s var(--out),
+		top 0.25s var(--out),
+		width 0.25s var(--out),
+		height 0.25s var(--out),
+		background 0.25s var(--out);
 }
 .sf-rail > .sf-step.sf-step-open::after {
 	left: 0;
@@ -724,16 +739,23 @@
 	font-style: normal;
 	color: var(--t4);
 }
-.sf-rail .sf-step-rep > .sf-spin {
-	width: 1em;
+.sf-rail .sf-step-ring {
+	width: 9px;
+	height: 9px;
+	margin-top: calc(var(--sf-step-mid) - 6px);
+	border-radius: 50%;
+	border: 1.5px solid rgb(from currentColor r g b/25%);
+	border-top-color: currentColor;
+	animation: sf-turn 0.8s linear infinite;
 }
 .sf-rail .sf-step-n {
 	margin: 1px 0 0 1px;
+	margin: calc(var(--sf-step-mid) - 9px) 0 0 2px;
 	font-size: 9px;
 	font-variant-numeric: tabular-nums;
 	line-height: 1;
 }
-.sf-rail > .sf-step:not(.sf-step-live) .sf-step-rep .strip {
+.sf-rail > .sf-step:not(.sf-step-live) .sf-step-ring {
 	animation: none;
 }
 .sf-rail > .sf-step.sf-step-live .sf-step-rep {

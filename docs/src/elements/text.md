@@ -442,6 +442,7 @@ a step of its own; a list, code or a table joins the step before it. A paragraph
 draws without it, its next letter capitalized ("Still writing the parser…" reads "Writing the parser…").
 A step said again in a row (the same title, or the same paragraph up to its closing `.` or `…`, with or
 without "Still ") draws once, a braille spinner after its head with the count in small type
+without "Still ") draws once, a ring spinner after its head with the count in small type
 (`span.sf-step-rep`), turning while it is the newest step of a thought still streaming. The newest step
 is open (`.sf-step-open`); an older one folds to its head on one line. A click on a step's head, or Enter
 or Space on it, opens or folds it, and find opens the step holding its match.

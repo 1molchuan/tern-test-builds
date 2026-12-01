@@ -277,7 +277,7 @@ fn in_working_row(doc: &Document, node: &Node) -> bool {
 }
 
 /// Appends the indicator for spinner `style` to `el`.
-pub(crate) fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
+fn indicator<A: 'static>(ui: &mut Ui<A>, el: NodeId, style: &str) {
 	let frames = match style {
 		"dots" => {
 			let dots = ui.create(Tag::Span);

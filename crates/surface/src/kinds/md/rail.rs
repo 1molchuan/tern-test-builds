@@ -14,7 +14,7 @@
 //! - any other paragraph is a step of its own;
 //! - a step said again right after itself (the same title, or the same
 //!   paragraph up to its closing `.` or `…`, with or without "Still ") is one
-//!   step, its repeats never shown: a braille spinner after its head, with the
+//!   step, its repeats never shown: a ring spinner after its head, with the
 //!   times it was said in small type, turning while it is the newest step of a
 //!   thought still streaming and at rest once the model moved on; a stream's
 //!   unfinished paragraph that so far starts the step before it, or is still
@@ -30,7 +30,7 @@
 //! match ([`super::open_hit`]).
 //!
 //! DOM: `div.sf-md.sf-rail > div.sf-step[.sf-step-title][.sf-step-open]
-//! [.sf-step-live] > (div.sf-step-head > div.md + span.sf-step-rep(span.sf-spin
+//! [.sf-step-live] > (div.sf-step-head > div.md + span.sf-step-rep(span.sf-step-ring
 //! + span.sf-step-n)) + div.md…`: the chunks' views ([`super::Chunk`]) moved
 //! into their steps, a repeat's carrying `.sf-step-again`.
 
@@ -42,10 +42,7 @@ use stencil_markdown::{Block, Options};
 use stencil_ui::{Event, HasUi, Key, NodeId, Tag, Ui};
 
 use super::MdState;
-use crate::{
-	kinds::motion,
-	view::{self, State},
-};
+use crate::view::{self, State};
 
 /// What a chunk is to the rail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -249,7 +246,10 @@ impl Rail {
 			ui.append(step, head);
 			let rep = ui.create(Tag::Span);
 			ui.add_class(rep, "sf-step-rep");
-			motion::indicator(ui, rep, "braille");
+			let ring = ui.create(Tag::Span);
+			ui.add_class(ring, "sf-step-ring");
+			ui.set_attr(ring, "aria-hidden", "true");
+			ui.append(rep, ring);
 			let n = ui.create(Tag::Span);
 			ui.add_class(n, "sf-step-n");
 			ui.append(rep, n);
