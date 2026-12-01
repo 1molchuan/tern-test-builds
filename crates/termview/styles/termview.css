@@ -93,7 +93,7 @@
 	color: var(--tv-fg);
 	font-family: var(--tv-font);
 	font-weight: var(--tv-weight, 400);
-	/* covered (Grid::set_covered): only its copy of the cover (Grid::mirror_cover) shows */
+	/* covered (Grid::set_cover): only its copy of the cover (Grid::mirror_cover) shows */
 	&.covered {
 		visibility: hidden;
 		> .tv-cover {
@@ -214,6 +214,13 @@
 	.tv.covered & {
 		display: flex;
 		flex-direction: column;
+	}
+	/* warming (Grid::set_cover): laid out unseen while its page fills, the grid still showing under it */
+	.tv.warming & {
+		display: flex;
+		flex-direction: column;
+		opacity: 0;
+		pointer-events: none;
 	}
 }
 .tv {

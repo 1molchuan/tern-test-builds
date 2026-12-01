@@ -60,6 +60,9 @@ const STRIP: &str = "omp.rewind.strip";
 const BRANCH: &str = "omp.rewind.branch";
 /// A branch column's caption: `⑂ i/n · label`.
 const HEAD: &str = "omp.rewind.branch.head";
+/// The caption over the turn the page continues from ("Continue from
+/// here · …"), in `main`.
+const HERE: &str = "omp.rewind.here";
 
 /// The phone's rewind controls while drawn ([`crate::view::State`]).
 #[derive(Default)]
@@ -466,6 +469,13 @@ fn is_position(t: &str) -> bool {
 /// A node's `role` prop.
 fn role(n: &Node) -> Option<&str> {
 	Props(n.props()).str("role")
+}
+
+/// Whether `block` is the page's caption over the turn it continues from
+/// ([`HERE`]): it annotates the block after it, which the work fold
+/// ([`crate::fold`]) reads through to when that block answers a run.
+pub fn is_caption(block: &Node) -> bool {
+	role(block) == Some(HERE)
 }
 
 /// The first node under `root` (itself included), depth first, that `want`s.

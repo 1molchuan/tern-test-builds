@@ -11812,6 +11812,42 @@ fn the_thoughts_before_a_call_join_its_step_and_open_with_it() {
 }
 
 #[test]
+fn the_rewind_caption_over_a_runs_answer_leaves_its_time_and_over_a_step_splits_it() {
+	let caption = json!({"id": "here", "k": "text", "p": {"role": "omp.rewind.here",
+		"spans": [{"t": "Continue from here"}]}});
+	let answer = json!({"id": "a", "k": "col", "p": {"role": "omp.assistant", "at": 9_500}, "c": [
+		{"id": "a.md", "k": "md", "p": {"text": "Done."}},
+	]});
+	let mut first = bash("t0", "Build it", "done");
+	first["p"]["at"] = json!(1_000);
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		first.clone(),
+		bash("t1", "Test it", "done"),
+		caption.clone(),
+		answer.clone(),
+	]);
+	let heads = with_class(&pane, "sf-work-head");
+	assert_eq!(heads.len(), 1);
+	let label = pane.child_text(heads[0], "sf-work-label");
+	assert!(label.ends_with("8.5s"), "timed to the answer under the caption: {label}");
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		first,
+		bash("t1", "Test it", "done"),
+		caption,
+		bash("t2", "Ship it", "done"),
+		bash("t3", "Tag it", "done"),
+		answer,
+	]);
+	assert_eq!(with_class(&pane, "sf-work-head").len(), 2, "the picked step starts a run");
+}
+
+#[test]
 fn a_cancelled_run_stays_open_until_the_agent_goes_on() {
 	let mut pane = Pane::new();
 	pane.work = true;

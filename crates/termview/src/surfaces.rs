@@ -3,12 +3,27 @@
 
 use super::*;
 
+/// What the cover ([`Grid::cover`], a screen-mode surface) does over the
+/// grid ([`Grid::set_cover`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cover {
+	/// No screen surface: the cover takes no room, the grid shows.
+	#[default]
+	Off,
+	/// A screen surface getting ready: the cover is laid out unseen and
+	/// takes no pointer (its surface fills and scrolls to where it opens),
+	/// while the grid still shows.
+	Warming,
+	/// The cover shows, the grid (cells, blocks, dock and layer) hidden.
+	On,
+}
+
 impl Grid {
 	/// Mounts a mirror of the grid's cells into `parent`: an `aria-hidden`
 	/// `.tv-mirror` painting what the grid shows (not its cursor), inset by
 	/// the grid's padding, at the grid's cell size; scale it with a
 	/// transform. It repaints with the grid until [`Grid::unmirror`]. While
-	/// the grid is covered ([`Grid::set_covered`]) it shows only its copy of
+	/// the grid is covered ([`Grid::set_cover`]) it shows only its copy of
 	/// the cover ([`Grid::mirror_cover`]).
 	pub fn mirror<A: 'static>(&mut self, ui: &mut Ui<A>, parent: NodeId) -> NodeId {
 		let padding = self.options.padding;
@@ -160,7 +175,7 @@ impl Grid {
 
 	/// `.tv-cover`: a screen-mode surface mounts here, overlays included;
 	/// it covers the pane (grid, blocks, dock and layer) while
-	/// [`Grid::set_covered`] says so.
+	/// [`Grid::set_cover`] says so.
 	pub const fn cover(&self) -> NodeId {
 		self.surfaces.cover
 	}
@@ -171,9 +186,13 @@ impl Grid {
 		&self.drawn.mirrors
 	}
 
-	/// Shows the cover (a screen-mode surface) over the grid, or the grid.
-	pub fn set_covered<A: 'static>(&mut self, ui: &mut Ui<A>, on: bool) {
+	/// Shows the cover (a screen-mode surface) over the grid, the grid, or
+	/// the grid with the cover laid out unseen over it ([`Cover`]). Mirrors
+	/// show their copy of the cover only while it is [`Cover::On`].
+	pub fn set_cover<A: 'static>(&mut self, ui: &mut Ui<A>, cover: Cover) {
+		let on = cover == Cover::On;
 		ui.toggle_class(self.root, "covered", on);
+		ui.toggle_class(self.root, "warming", cover == Cover::Warming);
 		for &mirror in &self.drawn.mirrors {
 			if ui.contains(mirror) {
 				ui.toggle_class(mirror, "covered", on);

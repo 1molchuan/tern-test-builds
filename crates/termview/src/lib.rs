@@ -228,6 +228,7 @@ pub use self::{
 	keys::{Keyboard, OptionAsAlt},
 	prompt::{PromptGlyphs, PromptSample},
 	rail::Scrub,
+	surfaces::Cover,
 	track::bar_down,
 	typing::keydown,
 };

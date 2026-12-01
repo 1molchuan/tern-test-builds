@@ -46,6 +46,7 @@ versions (`src/changelog.rs`).
 - In omp's questions, the highlight over an answered or waiting question spans the whole row instead of stopping at its text
 - Nerd Font icons in SVG figures and Mermaid diagrams draw as icons instead of boxes
 - omp no longer pops a "Waiting for input" or "Complete" toast on top of the banner saying the same
+- Esc Esc opens the rewind page whole, where it opens, instead of going blank for a moment and then sliding into place; its work runs read their time ("Worked for 59.0s") as the chat does
 
 ## 0.9.40
 

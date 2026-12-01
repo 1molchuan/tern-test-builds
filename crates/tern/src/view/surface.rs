@@ -92,7 +92,7 @@ use stencil_surface::{
 	find::{Hit, Query},
 };
 use stencil_term::{RevealAt, SurfaceId, SurfaceMode, Terminal, surface::part};
-use stencil_termview::{Align, Fit, Grid, Target, TermHost};
+use stencil_termview::{Align, Cover, Fit, Grid, Target, TermHost};
 use stencil_ui::{EventKind, Key, KeyPress, Modifiers, NodeId, Ui, ui};
 use stencil_window::grammar::{Arg, Grammar};
 
@@ -179,11 +179,33 @@ pub struct Views {
 	/// The last [`HEARD`] events the views sent the program, oldest first:
 	/// the window's `state` shows the focused pane's (`surface_events`).
 	heard:         VecDeque<Value>,
+	/// The live screen-mode surface on its way over the pane.
+	page:          Option<Page>,
 }
 
 /// How many of the events sent to a pane's program [`Views`] keeps for
 /// `state`.
 const HEARD: usize = 16;
+
+/// The live screen-mode surface (omp's rewind page, a fullscreen app) on its
+/// way over the pane. Its view fills the cover unseen, its whole window at
+/// once, while the pane shows what it showed ([`Cover::Warming`]); once the
+/// window is whole ([`View::window_pending`]) it shows ([`Cover::On`]) and
+/// paces later fills as a transcript does. So the page never shows empty,
+/// half filled or scrolling to where it opens.
+#[derive(Clone, Copy)]
+struct Page {
+	/// The surface.
+	key:   SurfaceId,
+	/// When its view drew the program's first frame (document ms).
+	drawn: Option<f64>,
+	/// It covers the pane.
+	shown: bool,
+}
+
+/// How long a page may fill unseen after its first frame drew (ms) before
+/// it shows as it stands: a window that never settles must not keep it out.
+const WARM_MS: f64 = 250.0;
 
 /// What a pane's views need from the window this frame.
 #[derive(Clone)]
@@ -789,12 +811,16 @@ impl Views {
 			}
 			changed = true;
 		}
-		// Shown before the views sync: a screen surface's first `reveal`
-		// scrolls its `main`, which a hidden cover can't.
-		let covered = surfaces
+		// Laid out before the views sync: a screen surface's first `reveal`
+		// scrolls its `main`, which a cover out of layout can't.
+		let page = surfaces
 			.live()
-			.is_some_and(|s| s.mode() == SurfaceMode::Screen);
-		grid.set_covered(ui, covered);
+			.filter(|s| s.mode() == SurfaceMode::Screen)
+			.map(stencil_term::Surface::key);
+		if self.page.map(|p| p.key) != page {
+			self.page = page.map(|key| Page { key, drawn: None, shown: false });
+		}
+		grid.set_cover(ui, self.cover());
 		let cell = cell(grid, screen);
 		let tail = surfaces
 			.iter()
@@ -813,8 +839,9 @@ impl Views {
 					(grid.block(ui, key), grid.dock(), grid.layer())
 				};
 				let mut view = View::mount(ui, Hosts { main, dock, layer });
-				// A transcript the pane first shows fills in over frames.
-				view.pace(true);
+				// A transcript the pane first shows fills in over frames; a
+				// page fills unseen at once ([`Page`]).
+				view.pace(!cover);
 				let mut m = Mounted {
 					key,
 					view,
@@ -1200,6 +1227,48 @@ impl Views {
 				RevealAt::Nearest => Align::Nearest,
 			});
 		}
+		self.warm(ui, grid);
+	}
+
+	/// What the cover does over the pane ([`Page`]).
+	const fn cover(&self) -> Cover {
+		match self.page {
+			None => Cover::Off,
+			Some(Page { shown: true, .. }) => Cover::On,
+			Some(_) => Cover::Warming,
+		}
+	}
+
+	/// Shows the page over the pane once its view drew a frame of the
+	/// program's and holds the whole window a committed layout wants (the
+	/// blocks a fit mounted are measured as the frame's layout batch
+	/// commits, and their heights may move the window:
+	/// [`stencil_ui::Document::frame_layout_pending`]), or [`WARM_MS`] after
+	/// that frame; from then on its view paces fills as a transcript's does.
+	/// Until then it asks for frames.
+	fn warm(&mut self, ui: &mut Ui<Tern>, grid: &mut Grid) {
+		let Some(page) = self.page.as_mut().filter(|p| !p.shown) else {
+			return;
+		};
+		let Some(m) = self
+			.mounted
+			.iter_mut()
+			.find(|m| m.key == page.key && m.cover && m.seq > 0)
+		else {
+			return;
+		};
+		let now = ui.now;
+		let since = *page.drawn.get_or_insert(now);
+		let whole = !ui.frame_layout_pending() && !m.view.window_pending(ui);
+		if !whole && now - since < WARM_MS {
+			ui.wake_at(now);
+			return;
+		}
+		tracing::debug!(waited = now - since, whole, "page shown");
+		page.shown = true;
+		m.view.pace(true);
+		grid.set_cover(ui, Cover::On);
+		ui.wake_at(now);
 	}
 
 	/// Scrolls the pane so node `id` of surface `key` shows, or the part

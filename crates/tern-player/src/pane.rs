@@ -18,7 +18,7 @@ use stencil_surface::{
 use stencil_term::{
 	CellSize, Config, Inbox, Link, RevealAt, Screen, SurfaceClock, SurfaceId, SurfaceMode, Terminal,
 };
-use stencil_termview::{Align, Grid, Options, Target, TermHost};
+use stencil_termview::{Align, Cover, Grid, Options, Target, TermHost};
 use stencil_ui::{HasUi, ItemsRevision, NodeId, Tag, Ui, css::Length, text::LineHeight};
 
 /// The grid's key for [`TermHost::grid`]: a player shows one pane.
@@ -396,7 +396,7 @@ impl Views {
 		let covered = surfaces
 			.live()
 			.is_some_and(|s| s.mode() == SurfaceMode::Screen);
-		grid.set_covered(ui, covered);
+		grid.set_cover(ui, if covered { Cover::On } else { Cover::Off });
 		let cell = cell(grid, screen);
 		let tail = surfaces
 			.iter()
