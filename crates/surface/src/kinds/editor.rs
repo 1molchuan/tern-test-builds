@@ -15,6 +15,12 @@
 //! splits the text into styled runs at every decoration, selection and caret
 //! boundary.
 //!
+//! In a prompt composer, omp's yield-queue prefix (a leading `->` or `=>`
+//! that queues the draft as a follow-up) draws as the queued pill's `↳`
+//! once omp decorates it ([`queue_prefix`]): `span.sf-ed-queue` keeps its two
+//! characters, transparent, so every offset holds, and a caret between them
+//! splits the run and shows them as typed.
+//!
 //! DOM: `div.sf-editor|sf-input(role=textbox)[.focused.readonly.empty.code] >
 //! div.sf-ed-scroll > div.sf-ed-text > [span.sf-ed-prompt, runs…,
 //! span.sf-ed-ahead?, [span.sf-ed-preedit, span.sf-caret, span.sf-ed-preedit] |
@@ -359,6 +365,8 @@ struct Drawn {
 	/// The part of the text (bytes) a picker's search bar shows in the
 	/// field's place ([`elide`]).
 	elided:      Option<Range<usize>>,
+	/// The yield-queue prefix (bytes) drawn as `↳` ([`queue_prefix`]).
+	queue:       Option<Range<usize>>,
 }
 
 /// One line of an editor's code text.
@@ -861,6 +869,8 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let multi = node.kind() == Kind::Editor;
 	let focused = cx.doc().focus() == Some(node.id());
 	let composer = cx.env.markdown_composer && multi && in_composer(cx.doc(), node);
+	// The yield-queue prefix draws only in a prompt composer.
+	let prompt = stencil_term::surface::part::in_prompt_composer(cx.doc(), node);
 	let el = m.el;
 	if pass.first {
 		let id = node.id().to_owned();
@@ -1033,6 +1043,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	let next = Drawn {
 		elided: elided.and_then(|range| elided_bytes(&shown, range)),
 		pieces: pieces(&shown, cursor, anchor, &ed.decor),
+		queue: prompt.then(|| queue_prefix(&shown, &ed.decor)).flatten(),
 		text: shown.into_owned(),
 		ghost,
 		placeholder,
@@ -1259,6 +1270,14 @@ fn mark_draft<A: 'static>(ui: &mut Ui<A>, el: NodeId, text: &str, ahead: &str) {
 		let chars = text.chars().count() + ahead.chars().count();
 		ui.style(composer).var("--sf-chars", chars);
 	}
+}
+
+/// The yield-queue prefix omp recognizes at the start of a draft (`->` or
+/// `=>`: the draft queues as a follow-up), once a decoration covers exactly
+/// its two characters, as omp's composer marks it.
+fn queue_prefix(text: &str, decor: &[Decor]) -> Option<Range<usize>> {
+	let marked = decor.iter().any(|d| (d.from, d.to) == (0, 2));
+	(marked && (text.starts_with("->") || text.starts_with("=>"))).then_some(0..2)
 }
 
 /// Whether this editor requests Markdown drawing, directly or on its container.
@@ -2841,6 +2860,16 @@ fn draw_text<A: 'static>(
 		sel
 	} else {
 		flow
+	};
+	// Only a run holding the whole prefix draws the arrow: a caret or
+	// selection edge between its characters shows them.
+	let parent = if d.queue.as_ref() == Some(&range) {
+		let queue = ui.create(Tag::Span);
+		ui.add_class(queue, "sf-ed-queue");
+		ui.append(parent, queue);
+		queue
+	} else {
+		parent
 	};
 	for (stretch, look) in tokenize(range, &d.md) {
 		let parent = match look {

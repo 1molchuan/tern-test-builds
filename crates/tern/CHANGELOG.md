@@ -32,6 +32,7 @@ versions (`src/changelog.rs`).
 - **Work Tape**: zoom into the timeline (pinch, scroll or W/S; F fits the step under the cursor, 0 shows it all) and pan it by dragging or with the overview above the lanes; steps are colored by the kind of work (needs the latest omp), and the selected lane's steps and where its time went show below the lanes
 - What you type into omp shows at once, even before its composer appears or while it's busy, and lands in the composer in order: a Return typed during launch sends the text before it once omp is ready
 - An image or video you attach in omp's composer shows its chip at once, with a progress bar along it while it loads
+- The `->` or `=>` that queues a draft as a follow-up reads as the queued pill's `↳` once omp recognizes it, instead of the raw two characters
 - In the Reader and Spine styles, diagrams and SVG figures in a reply sit centered at their own size like its pictures; Source, Copy and Open appear in their corner when you point at them
 - Clicking an agent's name in a reply, or its tile in a wait card, opens its chat, with Main in the tray to go back, instead of unfolding it far up the conversation; a command's tile in a wait card shows its output in a console under the tiles, live while it runs (needs the latest omp)
 - Images an agent reads gather into a row of named cards instead of full-width previews: rest on one to see it larger, click to open the lightbox (needs the latest omp); pictures a reply shows sit centered at their own size with a soft shadow

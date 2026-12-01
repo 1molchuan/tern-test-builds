@@ -615,6 +615,24 @@
 	);
 }
 
+/* omp's yield-queue prefix (`->`, `=>`) once omp recognizes it: the queued pill's corner-down-right
+   arrow over the prefix's two characters, which stay (transparent) so offsets and the caret hold
+   (editor.rs queue_prefix). The glyph is drawn as an SVG background (an `::after` content or a mask
+   would move the text or land on the wrong containing block) */
+.sf-ed-text .sf-ed-queue {
+	background-position: center;
+	background-repeat: no-repeat;
+	background-size: 15px 15px;
+	background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a92' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M15 10l5 5-5 5'/><path d='M4 4v7a4 4 0 0 0 4 4h12'/></svg>");
+	color: transparent;
+	& * {
+		color: transparent;
+	}
+}
+[data-theme='light'] .sf-ed-text .sf-ed-queue {
+	background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236a6c74' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M15 10l5 5-5 5'/><path d='M4 4v7a4 4 0 0 0 4 4h12'/></svg>");
+}
+
 /* ---------- status strip (kit status bar look) */
 .sf-status {
 	display: flex;
