@@ -962,10 +962,12 @@ mod tests {
 	#[test]
 	fn deeply_nested_javascript_returns() {
 		let code = "test('example', async () => {\n".repeat(20);
-		let (tx, rx) = std::sync::mpsc::channel();
-		std::thread::spawn(move || {
-			let _ = tx.send(HighlightStream::new(lookup("javascript")).push(&code).len());
-		});
+		let (tx, rx) = flume::unbounded();
+		stencil_thread::Builder::new("nested-js", stencil_thread::Qos::User)
+			.spawn(move || {
+				let _ = tx.send(HighlightStream::new(lookup("javascript")).push(&code).len());
+			})
+			.expect("spawned the highlighting thread");
 		let lines = rx
 			.recv_timeout(std::time::Duration::from_secs(10))
 			.expect("highlighting nested JavaScript did not return");
