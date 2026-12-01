@@ -1063,8 +1063,10 @@ impl System {
 	}
 
 	/// Plays `sound` under `key`, replacing whatever plays under it; a
-	/// failure (undecodable audio, no sound off macOS) arrives as
-	/// [`SystemEvent::Failed`].
+	/// failure the host reports at once (undecodable audio on Windows and
+	/// Linux, no sound on mobile and the web) arrives as
+	/// [`SystemEvent::Failed`]; macOS decodes off the main thread and only
+	/// logs its failures.
 	pub fn play_sound(&mut self, key: &'static str, sound: Sound) {
 		#[cfg(native)]
 		self.record(json!({

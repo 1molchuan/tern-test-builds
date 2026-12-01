@@ -4,7 +4,7 @@
 //! once) and restarted from the top while its bytes stay the same, and
 //! released when its window closes.
 //!
-//! Decoding and starting a player blocks on CoreAudio (hundreds of ms on a
+//! Decoding and starting a player blocks on `CoreAudio` (hundreds of ms on a
 //! cold start), so every player lives on the `mac-sound` worker thread: the
 //! main thread only enqueues requests and never waits on them. Failures to
 //! decode or play are logged there.
@@ -40,12 +40,13 @@ enum Request {
 /// The worker's queue, started on first use.
 static QUEUE: LazyLock<flume::Sender<Request>> = LazyLock::new(|| {
 	let (tx, rx) = flume::unbounded::<Request>();
-	let spawned = stencil_thread::Builder::new("mac-sound", stencil_thread::Qos::User).spawn(move || {
-		let mut players = Vec::new();
-		for request in rx.iter() {
-			objc2::rc::autoreleasepool(|_| handle(&mut players, request));
-		}
-	});
+	let spawned =
+		stencil_thread::Builder::new("mac-sound", stencil_thread::Qos::User).spawn(move || {
+			let mut players = Vec::new();
+			for request in &rx {
+				objc2::rc::autoreleasepool(|_| handle(&mut players, request));
+			}
+		});
 	if let Err(error) = spawned {
 		tracing::warn!("cannot start the sound thread: {error}");
 	}
@@ -59,9 +60,8 @@ fn address(owner: &StencilView) -> usize {
 
 /// Plays `sound` under `key` for `owner`'s window, replacing what plays
 /// there. Returns at once; decoding and playback happen on the worker.
-pub fn play(owner: &StencilView, key: &'static str, sound: Sound) -> Result<(), HostError> {
+pub fn play(owner: &StencilView, key: &'static str, sound: Sound) {
 	send(Request::Play { owner: address(owner), key, sound });
-	Ok(())
 }
 
 /// Stops what plays under `key` for `owner`'s window (rewound to the top).
@@ -108,8 +108,15 @@ fn handle(players: &mut Vec<Player>, request: Request) {
 
 /// Plays `sound` under `key` for `owner`, reusing its player while the
 /// bytes are the same.
-fn start(players: &mut Vec<Player>, owner: usize, key: &'static str, sound: Sound) -> Result<(), HostError> {
-	let at = players.iter().position(|p| p.owner == owner && p.key == key);
+fn start(
+	players: &mut Vec<Player>,
+	owner: usize,
+	key: &'static str,
+	sound: Sound,
+) -> Result<(), HostError> {
+	let at = players
+		.iter()
+		.position(|p| p.owner == owner && p.key == key);
 	let reuse = at.filter(|&at| std::ptr::eq(players[at].data, sound.data));
 	let at = match (reuse, at) {
 		(Some(at), _) => at,
