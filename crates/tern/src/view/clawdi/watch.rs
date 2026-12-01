@@ -47,26 +47,33 @@ pub struct Watch {
 /// What [`Watch::look`] last saw of one agent pane.
 struct Watched {
 	/// Its program said it works.
-	working:   bool,
+	working:         bool,
 	/// Its finished turns.
-	turns:     u32,
+	turns:           u32,
 	/// What it asks of the user: its chat's overlays', else its blocked
 	/// status report's.
-	waiting:   Option<Ask>,
+	waiting:         Option<Ask>,
 	/// What its chat's overlays asked of the user.
-	overlay:   Option<Ask>,
+	overlay:         Option<Ask>,
 	/// The chat looked at, and its document version then.
-	doc:       Option<(SurfaceId, u64)>,
+	doc:             Option<(SurfaceId, u64)>,
 	/// The model its chat showed then.
-	model:     String,
+	model:           String,
 	/// Tool calls already reported, or done before the watch began, by key.
-	tools:     HashSet<String>,
+	tools:           HashSet<String>,
+	/// Each agent's latest transcript row, by name (see [`agent_rows`]),
+	/// kept across reads.
+	agent_rows:      Vec<(String, bool, String)>,
+	/// The composer's focused subagent, as a transcript row spells it.
+	focused_name:    Option<String>,
+	/// Whether that focused subagent's editor shows it running.
+	focused_running: bool,
 	/// Models of the live subagents in the latest chat.
-	subagents: Vec<String>,
+	subagents:       Vec<String>,
 	/// Whether the composer is showing a subagent.
-	focused:   bool,
+	focused:         bool,
 	/// The tray's main-agent state, when present.
-	main:      Option<MainState>,
+	main:            Option<MainState>,
 }
 
 impl Watch {
@@ -114,16 +121,19 @@ impl Watched {
 	/// The baseline of `pane`: what it shows now is no news.
 	fn baseline(pane: &Pane, busy: bool) -> Self {
 		let mut watched = Self {
-			working:   busy,
-			turns:     pane.signals.turns,
-			waiting:   None,
-			overlay:   None,
-			doc:       None,
-			model:     String::new(),
-			tools:     HashSet::new(),
-			subagents: Vec::new(),
-			focused:   false,
-			main:      None,
+			working:         busy,
+			turns:           pane.signals.turns,
+			waiting:         None,
+			overlay:         None,
+			doc:             None,
+			model:           String::new(),
+			tools:           HashSet::new(),
+			agent_rows:      Vec::new(),
+			focused_name:    None,
+			focused_running: false,
+			subagents:       Vec::new(),
+			focused:         false,
+			main:            None,
 		};
 		watched.read(pane, busy, None);
 		watched
@@ -175,6 +185,7 @@ impl Watched {
 		let Some(surface) = chat(pane) else {
 			self.overlay = None;
 			self.subagents.clear();
+			self.agent_rows.clear();
 			self.focused = false;
 			self.main = None;
 			return;
@@ -191,16 +202,49 @@ impl Watched {
 			_ => None,
 		};
 		self.doc = Some((key, doc.version()));
-		self.model = doc
-			.get("dock")
-			.and_then(|dock| find(doc, dock, &part::model))
-			.map_or_default(|node| content(doc, node));
-		self.overlay = doc.get("layer").and_then(|layer| asks(doc, layer));
-		let agents = subagents(doc, &self.model);
-		self.subagents = agents.models;
-		self.focused = agents.focused;
-		self.main = agents.main;
-		let Some(main) = doc.get("main") else {
+		let dock = doc.get("dock");
+		let dock_changed = since.is_none_or(|since| dock.is_none_or(|dock| dock.subtree() > since));
+		if dock_changed {
+			self.model = dock
+				.and_then(|dock| find(doc, dock, &part::model))
+				.map_or_default(|node| content(doc, node));
+			self.focused_name = dock
+				.and_then(|dock| find(doc, dock, &|n| role(n) == "omp.composer.agent"))
+				.map(|node| content(doc, node).replace('>', "."));
+			self.focused_running = dock
+				.and_then(|dock| find(doc, dock, &|n| role(n).starts_with("omp.editor")))
+				.is_some_and(|editor| {
+					editor.props().get("tone").and_then(|v| v.as_str()) == Some("pending")
+				});
+		}
+		let layer = doc.get("layer");
+		if since.is_none_or(|since| layer.is_none_or(|layer| layer.subtree() > since)) {
+			self.overlay = layer.and_then(|layer| asks(doc, layer));
+		}
+		if since.is_none() {
+			self.agent_rows.clear();
+		}
+		let main = doc.get("main");
+		let rows_changed = if let Some(main) = main {
+			agent_rows(doc, main, since.unwrap_or(0), &mut self.agent_rows)
+		} else {
+			let changed = !self.agent_rows.is_empty();
+			self.agent_rows.clear();
+			changed
+		};
+		if dock_changed || rows_changed {
+			let agents = subagents(
+				doc,
+				&self.model,
+				&self.agent_rows,
+				self.focused_name.as_deref(),
+				self.focused_running,
+			);
+			self.subagents = agents.models;
+			self.focused = agents.focused;
+			self.main = agents.main;
+		}
+		let Some(main) = main else {
 			return;
 		};
 		let mut edits = Vec::new();
@@ -254,19 +298,15 @@ struct Subagents {
 /// still say running after a resumed session. Without a tray, the latest row
 /// for each name is the best available view of the roster. The main
 /// session's state is the tray's `main` prop, when it says one.
-fn subagents(doc: &Document, composer_model: &str) -> Subagents {
+fn subagents(
+	doc: &Document,
+	composer_model: &str,
+	rows: &[(String, bool, String)],
+	focused_name: Option<&str>,
+	focused_running: bool,
+) -> Subagents {
+	let focused = focused_name.is_some_and(|name| !name.is_empty());
 	let dock = doc.get("dock");
-	let focused_node = dock.and_then(|dock| find(doc, dock, &|n| role(n) == "omp.composer.agent"));
-	let focused_name = focused_node.map(|n| content(doc, n).replace('>', "."));
-	let focused = focused_name.as_ref().is_some_and(|name| !name.is_empty());
-	let focused_running = dock
-		.and_then(|dock| find(doc, dock, &|n| role(n).starts_with("omp.editor")))
-		.is_some_and(|editor| editor.props().get("tone").and_then(|v| v.as_str()) == Some("pending"));
-
-	let mut rows: Vec<(String, bool, String)> = Vec::new();
-	if let Some(main) = doc.get("main") {
-		agent_rows(doc, main, &mut rows);
-	}
 	let tray = dock.and_then(|dock| doc.children(dock).find(|n| role(n) == "omp.tray"));
 	// omp leaves out `main` while the tray holds no cards (it is hidden
 	// then): the pane's status tells the main session's state.
@@ -300,9 +340,7 @@ fn subagents(doc: &Document, composer_model: &str) -> Subagents {
 			else {
 				continue;
 			};
-			let is_focused = focused_name
-				.as_deref()
-				.is_some_and(|name| agent_matches(id, name));
+			let is_focused = focused_name.is_some_and(|name| agent_matches(id, name));
 			focused_in_tray |= is_focused;
 			if props
 				.get("status")
@@ -334,15 +372,13 @@ fn subagents(doc: &Document, composer_model: &str) -> Subagents {
 		}
 	} else {
 		for (id, running, model) in rows {
-			if running {
-				let is_focused = focused_name
-					.as_deref()
-					.is_some_and(|name| agent_matches(&id, name));
+			if *running {
+				let is_focused = focused_name.is_some_and(|name| agent_matches(id, name));
 				focused_counted |= is_focused;
 				models.push(if model.is_empty() && is_focused {
 					composer_model.to_owned()
 				} else {
-					model
+					model.clone()
 				});
 			}
 		}
@@ -360,10 +396,21 @@ fn agent_matches(id: &str, name: &str) -> bool {
 	id == name || id.rsplit('.').next() == Some(name)
 }
 
-/// Collect each agent's last transcript row, including settled rows so that
-/// they replace an earlier running row with the same name.
-fn agent_rows(doc: &Document, node: &Node, rows: &mut Vec<(String, bool, String)>) {
-	if node.kind() == Kind::Agent {
+/// Collect each agent's last transcript row changed after `since`, including
+/// settled rows so that they replace an earlier running row with the same
+/// name. Returns whether any kept row changed. Only the subtrees changed
+/// after `since` ([`Node::subtree`]) are visited.
+fn agent_rows(
+	doc: &Document,
+	node: &Node,
+	since: u64,
+	rows: &mut Vec<(String, bool, String)>,
+) -> bool {
+	if node.subtree() <= since {
+		return false;
+	}
+	let mut changed = node.kind() == Kind::Agent && node.version() > since;
+	if changed {
 		let props = node.props();
 		if let Some(name) = props
 			.get("name")
@@ -384,11 +431,14 @@ fn agent_rows(doc: &Document, node: &Node, rows: &mut Vec<(String, bool, String)
 			} else {
 				rows.push(row);
 			}
+		} else {
+			changed = false;
 		}
 	}
 	for child in doc.children(node) {
-		agent_rows(doc, child, rows);
+		changed |= agent_rows(doc, child, since, rows);
 	}
+	changed
 }
 
 /// What the overlays at or below `node` ask of the user, if anything.
@@ -519,6 +569,25 @@ mod tests {
 		}}]})
 	}
 
+	/// [`subagents`] as [`Watched::read_chat`] calls it: with the chat's
+	/// transcript rows and its composer's focus.
+	fn read_subagents(doc: &Document, composer_model: &str) -> Subagents {
+		let mut rows = Vec::new();
+		if let Some(main) = doc.get("main") {
+			agent_rows(doc, main, 0, &mut rows);
+		}
+		let dock = doc.get("dock");
+		let name = dock
+			.and_then(|dock| find(doc, dock, &|n| role(n) == "omp.composer.agent"))
+			.map(|node| content(doc, node).replace('>', "."));
+		let running = dock
+			.and_then(|dock| find(doc, dock, &|n| role(n).starts_with("omp.editor")))
+			.is_some_and(|editor| {
+				editor.props().get("tone").and_then(|v| v.as_str()) == Some("pending")
+			});
+		subagents(doc, composer_model, &rows, name.as_deref(), running)
+	}
+
 	#[test]
 	fn tray_counts_running_agents_not_jobs_history_or_duplicate_rows() {
 		let main = json!([
@@ -534,7 +603,7 @@ mod tests {
 		]}]);
 		let screen = screen(main, dock);
 		let doc = screen.surfaces().live().expect("surface").doc();
-		let agents = subagents(doc, "");
+		let agents = read_subagents(doc, "");
 		assert_eq!(agents.models, ["anthropic/sonnet"]);
 		assert!(agents.main == Some(MainState::Idle));
 	}
@@ -552,7 +621,7 @@ mod tests {
 		]);
 		let screen = screen(main, dock);
 		let doc = screen.surfaces().live().expect("surface").doc();
-		let agents = subagents(doc, "openai/model");
+		let agents = read_subagents(doc, "openai/model");
 		assert!(agents.focused);
 		assert_eq!(agents.models, ["openai/model"]);
 		assert!(agents.main.is_none());
@@ -569,7 +638,7 @@ mod tests {
 			{"id": "editor", "k": "col", "p": {"role": "omp.editor", "tone": "pending"}}
 		]);
 		let screen = screen(json!([]), dock);
-		let agents = subagents(screen.surfaces().live().expect("surface").doc(), "openai/model");
+		let agents = read_subagents(screen.surfaces().live().expect("surface").doc(), "openai/model");
 		assert_eq!(agents.models, ["openai/model", "anthropic/model"]);
 		assert!(agents.main == Some(MainState::Working));
 	}
@@ -580,7 +649,8 @@ mod tests {
 	fn hidden_tray_without_main_defers_to_the_status() {
 		let dock = json!([{"id": "tray", "k": "col", "p": {"role": "omp.tray", "hidden": true}}]);
 		let screen = screen(json!([]), dock);
-		let agents = subagents(screen.surfaces().live().expect("surface").doc(), "anthropic/model");
+		let agents =
+			read_subagents(screen.surfaces().live().expect("surface").doc(), "anthropic/model");
 		assert!(agents.models.is_empty());
 		assert!(agents.main.is_none());
 	}
