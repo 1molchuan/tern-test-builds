@@ -779,18 +779,20 @@
 /* a step said again: a spinner after its head with the times in small type, turning while it is
    the newest step of a thought still streaming, at rest after */
 .sf-rail .sf-step-rep {
+	/* the ring's ink: currentColor can't be a relative color's origin, so its track reads this */
+	--sf-step-ink: var(--t4);
 	display: inline-flex;
 	flex: none;
 	align-items: flex-start;
 	font-style: normal;
-	color: var(--t4);
+	color: var(--sf-step-ink);
 }
 .sf-rail .sf-step-ring {
 	width: 9px;
 	height: 9px;
 	margin-top: calc(var(--sf-step-mid) - 6px);
 	border-radius: 50%;
-	border: 1.5px solid rgb(from currentColor r g b/25%);
+	border: 1.5px solid rgb(from var(--sf-step-ink) r g b/25%);
 	border-top-color: currentColor;
 	animation: sf-turn 0.8s linear infinite;
 }
@@ -805,7 +807,7 @@
 	animation: none;
 }
 .sf-rail > .sf-step.sf-step-live .sf-step-rep {
-	color: var(--omp-thinkingMedium, var(--accent));
+	--sf-step-ink: var(--omp-thinkingMedium, var(--accent));
 }
 .sf-section-body > .sf-rail > .sf-step:not(.sf-step-open) > .sf-step-head > .md > p {
 	margin-bottom: 0;

@@ -804,7 +804,10 @@ fn part_of_a_list_item_copies_only_that_part() {
 fn console_thinking_stays_whole_then_folds_and_reopens() {
 	let mut pane = Pane::new();
 	pane.chat = Chat::Console;
-	let text = "An opening paragraph that must remain visible.\n\n".repeat(8);
+	// Distinct paragraphs: a step said again folds into its first.
+	let text: String = (1..=8)
+		.map(|i| format!("Opening paragraph {i}, which must remain visible.\n\n"))
+		.collect();
 	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
 		{"id": "thought", "k": "section", "p": {"role": "omp.thinking.live",
 			"head": "Thinking…", "collapsible": true, "collapsed": false}, "c": [
