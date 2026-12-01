@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "輕點跳躍 · 長按蹲下"
 [fold]
 fold_the_work = "摺疊處理過程  ⏎"
 show_the_work = "顯示處理過程  ⏎"
-thoughts = " · {count, plural, other {{count} 條思考記錄}}"
 tool = "工具"
 worked = "已處理"
 worked_for = "處理用時 {duration}"

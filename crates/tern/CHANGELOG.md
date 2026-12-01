@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Switching between light and dark appearance is quicker in large windows
 
+#### omp & agent chats
+
+- **Fold tool calls** shows the work as it happens: a line per step with its intent, the running step whole with its output or thinking, and the last step's result once the answer arrives
+
 ### Fixed
 
 #### omp & agent chats

@@ -177,17 +177,25 @@ ui.node("tool", {
 </figure>
 
 **Fold.** With Tern's *Fold tool calls* setting on (off by default), two or more
-consecutive work blocks among `main`'s children go under one `div.sf-work-head`
-disclosure reading "Worked for 12.3s · Deploy ×2 · Test · 2 thoughts": the summed
-`took`, then each `title` (else `name`) with its count, then the thoughts. A work
-block is a `tool` node, or a reply (a `col` or `message` with `chatPart = "reply"`)
-holding only thoughts (`chatPart = "thought"`, each with its own `took`). A note
-(`chatPart = "note"`) right after a work block joins its run without counting. omp's
-roles say the same: its tool cards (`omp.tool.<name>` on a `card`), replies, thoughts
-and Spotlight notes. See [Chat capabilities](../protocol/documents.md#chat-capabilities).
-A run that another block follows starts folded; a run still growing at the end of
-`main` starts open. The blocks of a run get `.sf-work`, folded ones `.sf-folded`.
-Nested tools never fold.
+consecutive steps among `main`'s children go under one `div.sf-work-head` reading
+"Worked for 12.3s" (the summed `took`). A step is a `tool` node, or a reply (a `col`
+or `message` with `chatPart = "reply"`) holding only thoughts (`chatPart =
+"thought"`, each with its own `took`), together with what follows it and adds
+nothing: a note (`chatPart = "note"`), a hidden node, an empty reply, or another
+thought-only reply right after a thought-only one. omp's roles say the same: its
+tool cards (`omp.tool.<name>` on a `card`), replies, thoughts and Spotlight notes.
+See [Chat capabilities](../protocol/documents.md#chat-capabilities).
+
+Each step reads as one `div.sf-work-line`: the tool's icon and `intent` (else its
+`title`, with the `command` or `target` beside it), the command and the time on
+hover; a thought step reads "Thought for 3s". A run still growing at the end of
+`main` shows its last step whole (`.sf-work-now`) under the lines of the four
+before it. A run that another block follows shows the line of its last step, with
+the last line of that tool's `ansi` output (`.sf-work-out`). The steps neither
+shows sit under a `div.sf-work-more` reading "+N earlier steps"; a click on it or
+on the head lines up every step. A click on a line shows that step's nodes under
+it. The blocks of a run get `.sf-work`, the ones not shown `.sf-folded`. Nested
+tools never fold.
 
 **Actions.** `tools` lists buttons shown in the head on hover or keyboard focus:
 `{ id, label, keys? }`, where `keys` is a list of key names drawn as keycaps inside

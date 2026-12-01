@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Koppints az ugráshoz · tartsd lenyomva a leguggol�
 [fold]
 fold_the_work = "Munka összecsukása  ⏎"
 show_the_work = "Munka megjelenítése  ⏎"
-thoughts = " · {count, plural, one {{count} gondolat} other {{count} gondolat}}"
 tool = "Eszköz"
 worked = "Dolgozott"
 worked_for = "Munkaidő: {duration}"

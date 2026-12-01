@@ -394,8 +394,9 @@ pub struct Env<'a, A: 'static> {
 	/// indent guides by it.
 	pub tab_width:         u8,
 	/// Tern's "Fold tool calls" setting: runs of tool calls and thoughts in
-	/// `main` fold under one "Worked · …" head ([`crate::fold`]), in every
-	/// chat style; off (the default), every block shows.
+	/// `main` read as one line per step under one "Worked for …" head, the
+	/// step running whole ([`crate::fold`]), in every chat style; off (the
+	/// default), every block shows.
 	pub fold_work:         bool,
 	/// Tern's "Expand thoughts" setting: thoughts (sections whose chat part
 	/// is `thought`, [`is_thought`]) never fold, whatever their `collapsed` prop

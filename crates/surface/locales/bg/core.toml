@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Докоснете за скок · задръжте
 [fold]
 fold_the_work = "Свий стъпките  ⏎"
 show_the_work = "Покажи стъпките  ⏎"
-thoughts = " · {count, plural, one {{count} разсъждение} other {{count} разсъждения}}"
 tool = "Инструмент"
 worked = "Работата приключи"
 worked_for = "Работи {duration}"

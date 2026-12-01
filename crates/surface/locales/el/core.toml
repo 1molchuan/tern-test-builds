@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Πάτησε για άλμα · κράτησε γι�
 [fold]
 fold_the_work = "Σύμπτυξη της εργασίας  ⏎"
 show_the_work = "Εμφάνιση της εργασίας  ⏎"
-thoughts = " · {count, plural, one {{count} σκέψη} other {{count} σκέψεις}}"
 tool = "Εργαλείο"
 worked = "Εργάστηκε"
 worked_for = "Εργάστηκε για {duration}"

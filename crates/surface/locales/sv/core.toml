@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Tryck för att hoppa · håll kvar för att ducka"
 [fold]
 fold_the_work = "Fäll ihop arbetet  ⏎"
 show_the_work = "Visa arbetet  ⏎"
-thoughts = " · {count, plural, one {{count} tanke} other {{count} tankar}}"
 tool = "Verktyg"
 worked = "Arbetade"
 worked_for = "Arbetade i {duration}"

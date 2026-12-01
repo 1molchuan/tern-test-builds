@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Atinge pentru a sări · ține apăsat pentru a te a
 [fold]
 fold_the_work = "Restrânge pașii de lucru  ⏎"
 show_the_work = "Afișează pașii de lucru  ⏎"
-thoughts = " · {count, plural, one {{count} reflecție} few {{count} reflecții} other {{count} de reflecții}}"
 tool = "Instrument"
 worked = "A lucrat"
 worked_for = "A lucrat timp de {duration}"

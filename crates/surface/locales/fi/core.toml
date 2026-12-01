@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Napauta hypätäksesi · pidä pohjassa kumartuakses
 [fold]
 fold_the_work = "Tiivistä työ  ⏎"
 show_the_work = "Näytä työ  ⏎"
-thoughts = " · {count, plural, one {{count} ajatus} other {{count} ajatusta}}"
 tool = "Työkalu"
 worked = "Työskenteli"
 worked_for = "Työskenteli {duration}"

@@ -328,8 +328,9 @@ pub(crate) fn text(doc: &Document, node: &Node) -> String {
 }
 
 /// "Thought for 3s" as omp words a single thought (whole seconds, at least
-/// one, under a minute), or "Thought" when no section says how long.
-fn label(took: Option<f64>) -> String {
+/// one, under a minute), or "Thought" when no section says how long; a
+/// thought step of the work fold reads it too ([`crate::fold`]).
+pub(crate) fn label(took: Option<f64>) -> String {
 	match took {
 		None => tr!("thoughts.thought").into_owned(),
 		Some(ms) if ms < 60_000.0 => {

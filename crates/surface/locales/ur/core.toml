@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "چھلانگ کے لیے ٹیپ کریں · جھکن
 [fold]
 fold_the_work = "کام کی تفصیل سمیٹیں  ⏎"
 show_the_work = "کام کی تفصیل دکھائیں  ⏎"
-thoughts = " · {count, plural, one {{count} خیال} other {{count} خیالات}}"
 tool = "ٹول"
 worked = "کام کیا"
 worked_for = "{duration} تک کام کیا"

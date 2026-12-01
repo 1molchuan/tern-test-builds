@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Коснитесь, чтобы прыгнуть · �
 [fold]
 fold_the_work = "Свернуть ход работы  ⏎"
 show_the_work = "Показать ход работы  ⏎"
-thoughts = " · {count, plural, one {{count} мысль} few {{count} мысли} many {{count} мыслей} other {{count} мысли}}"
 tool = "Инструмент"
 worked = "Работа завершена"
 worked_for = "Время работы: {duration}"

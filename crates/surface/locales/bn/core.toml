@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "লাফ দিতে ট্যাপ · ঝুঁ�
 [fold]
 fold_the_work = "কাজটি গুটিয়ে নিন  ⏎"
 show_the_work = "কাজটি দেখান  ⏎"
-thoughts = " · {count, plural, one {{count}টি চিন্তা} other {{count}টি চিন্তা}}"
 tool = "টুল"
 worked = "কাজ হয়েছে"
 worked_for = "{duration} ধরে কাজ হয়েছে"

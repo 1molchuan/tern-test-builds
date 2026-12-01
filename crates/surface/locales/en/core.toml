@@ -56,9 +56,10 @@ running = "running"
 stopped = "stopped"
 
 [fold]
+earlier = "+{count, plural, one {{count} earlier step} other {{count} earlier steps}}"
+fewer = "Show fewer"
 fold_the_work = "Fold the work  ⏎"
 show_the_work = "Show the work  ⏎"
-thoughts = " · {count, plural, one {{count} thought} other {{count} thoughts}}"
 tool = "Tool"
 worked = "Worked"
 worked_for = "Worked for {duration}"

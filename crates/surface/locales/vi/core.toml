@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Chạm để nhảy · giữ để cúi"
 [fold]
 fold_the_work = "Thu gọn công việc  ⏎"
 show_the_work = "Hiện công việc  ⏎"
-thoughts = " · {count, plural, other {{count} suy nghĩ}}"
 tool = "Công cụ"
 worked = "Đã làm việc"
 worked_for = "Đã làm việc trong {duration}"

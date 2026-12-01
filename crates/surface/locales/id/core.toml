@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Ketuk untuk melompat · tahan untuk merunduk"
 [fold]
 fold_the_work = "Ciutkan proses  ⏎"
 show_the_work = "Tampilkan proses  ⏎"
-thoughts = " · {count, plural, other {{count} pemikiran}}"
 tool = "Alat"
 worked = "Selesai bekerja"
 worked_for = "Bekerja selama {duration}"

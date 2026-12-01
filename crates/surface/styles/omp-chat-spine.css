@@ -127,6 +127,20 @@
 	box-shadow: inset 0 0 0 1px var(--l3);
 }
 
+/* its lines in the head's face, a shade quieter, on the rail's column without nodes of their own */
+.sf-chat-spine.sf-main {
+	--sf-work-gap: var(--sp-gap);
+}
+.sf-chat-spine.sf-main > .sf-work-line {
+	font: 13px/1.3 var(--sans);
+	letter-spacing: -0.003em;
+	color: var(--t3);
+}
+.sf-chat-spine.sf-main > .sf-work-line:hover,
+.sf-chat-spine.sf-main > .sf-work-line.open {
+	color: var(--t1);
+}
+
 /* ---------- user: a gradient disc, "You", the message as plain prose */
 .sf-chat-spine.sf-main > .sf-card[data-role^='omp.user'] {
 	margin-top: 0;

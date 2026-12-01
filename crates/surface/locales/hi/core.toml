@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "कूदने के लिए टैप करे
 [fold]
 fold_the_work = "काम का विवरण समेटें  ⏎"
 show_the_work = "काम का विवरण दिखाएँ  ⏎"
-thoughts = " · {count, plural, one {{count} विचार} other {{count} विचार}}"
 tool = "टूल"
 worked = "काम किया"
 worked_for = "{duration} तक काम किया"

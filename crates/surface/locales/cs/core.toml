@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Klepnutím skočit · podržením se skrčit"
 [fold]
 fold_the_work = "Sbalit průběh práce  ⏎"
 show_the_work = "Zobrazit průběh práce  ⏎"
-thoughts = " · {count, plural, one {{count} úvaha} few {{count} úvahy} other {{count} úvah}}"
 tool = "Nástroj"
 worked = "Práce dokončena"
 worked_for = "Doba práce: {duration}"

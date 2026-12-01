@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Tik om te springen · houd ingedrukt om te duiken"
 [fold]
 fold_the_work = "Werk inklappen  ⏎"
 show_the_work = "Werk tonen  ⏎"
-thoughts = " · {count, plural, one {{count} gedachte} other {{count} gedachten}}"
 tool = "Tool"
 worked = "Gewerkt"
 worked_for = "{duration} gewerkt"

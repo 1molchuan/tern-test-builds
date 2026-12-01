@@ -28,7 +28,7 @@ pub(super) fn sync_region<A: HasUi>(
 		}
 		if id == "main" {
 			for (_, head) in cx.st.transcript.folds.drain() {
-				cx.ui.remove(head.el);
+				head.remove(cx.ui);
 			}
 			cx.st.transcript.thoughts.clear();
 			cx.st.transcript.blocks = Blocks::new();
@@ -85,21 +85,24 @@ pub(super) fn is_prompt(block: &Node) -> bool {
 }
 
 /// What the work fold ([`fold`]) and the thought chains ([`thoughts`]) read
-/// of `main`'s block `block`, hashed: its kind, role and chat part; a tool's or
-/// card's `title`, `name` and `took`; a message's children's kinds and whether
-/// they think, and the thinking ones' props. Text streaming into a message, or
-/// arguments into a tool, leaves it be.
+/// of `main`'s block `block`, hashed: its kind, role, chat part and whether
+/// it is hidden; a tool's or card's `title`, `name`, `status` and `took`; a
+/// message's children's kinds and whether they think, and the thinking ones'
+/// props. Text streaming into a message, or arguments into a tool, leaves it
+/// be: a tool's line reads them again once the next block arrives or it
+/// settles.
 pub(super) fn decor_sig(doc: &Document, block: &Node) -> u64 {
-	let role = Props(block.props()).str("role").unwrap_or_default();
+	let p = Props(block.props());
 	let mut h = stencil_hash::hasher();
 	block.kind().as_str().hash(&mut h);
-	role.hash(&mut h);
-	Props(block.props()).str("chatPart").hash(&mut h);
+	p.str("role").unwrap_or_default().hash(&mut h);
+	p.str("chatPart").hash(&mut h);
+	p.flag("hidden").hash(&mut h);
 	match block.kind() {
 		Kind::Tool | Kind::Card => {
-			let p = Props(block.props());
 			p.str("title").hash(&mut h);
 			p.str("name").hash(&mut h);
+			p.str("status").hash(&mut h);
 			p.num("took").map(f64::to_bits).hash(&mut h);
 		},
 		Kind::Col | Kind::Message if part::reply_shaped(block) => {

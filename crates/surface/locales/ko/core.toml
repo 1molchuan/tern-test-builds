@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "탭해서 점프 · 길게 눌러 몸 숙이기"
 [fold]
 fold_the_work = "작업 과정 접기  ⏎"
 show_the_work = "작업 과정 보기  ⏎"
-thoughts = " · {count, plural, other {생각 {count}개}}"
 tool = "도구"
 worked = "작업 완료"
 worked_for = "{duration} 동안 작업"

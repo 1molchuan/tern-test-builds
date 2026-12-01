@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Touchez pour sauter · Maintenez l’appui pour vous
 [fold]
 fold_the_work = "Replier le travail  ⏎"
 show_the_work = "Afficher le travail  ⏎"
-thoughts = " · {count, plural, one {{count} réflexion} other {{count} réflexions}}"
 tool = "Outil"
 worked = "Travail terminé"
 worked_for = "A travaillé pendant {duration}"

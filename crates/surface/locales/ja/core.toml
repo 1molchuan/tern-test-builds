@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "タップでジャンプ · 長押しでしゃがむ
 [fold]
 fold_the_work = "作業内容を折りたたむ  ⏎"
 show_the_work = "作業内容を表示  ⏎"
-thoughts = " · {count, plural, other {思考 {count} 件}}"
 tool = "ツール"
 worked = "作業完了"
 worked_for = "作業時間: {duration}"

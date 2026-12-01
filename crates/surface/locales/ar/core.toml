@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "المس للقفز · المس مطولًا للا�
 [fold]
 fold_the_work = "طيّ تفاصيل العمل  ⏎"
 show_the_work = "إظهار تفاصيل العمل  ⏎"
-thoughts = " · {count, plural, zero {{count} من الأفكار} one {فكرة واحدة ({count})} two {فكرتان ({count})} few {{count} أفكار} many {{count} فكرة} other {{count} فكرة}}"
 tool = "أداة"
 worked = "عمل"
 worked_for = "استغرق العمل {duration}"

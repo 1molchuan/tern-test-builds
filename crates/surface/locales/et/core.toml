@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Hüppamiseks puuduta · kükitamiseks hoia sõrme ek
 [fold]
 fold_the_work = "Peida töökäik  ⏎"
 show_the_work = "Näita töökäiku  ⏎"
-thoughts = " · {count, plural, one {{count} mõte} other {{count} mõtet}}"
 tool = "Tööriist"
 worked = "Töötas"
 worked_for = "Töötas {duration}"

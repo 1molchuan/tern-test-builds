@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Торкніться, щоб стрибнути · �
 [fold]
 fold_the_work = "Згорнути перебіг роботи  ⏎"
 show_the_work = "Показати перебіг роботи  ⏎"
-thoughts = " · {count, plural, one {{count} міркування} few {{count} міркування} many {{count} міркувань} other {{count} міркування}}"
 tool = "Інструмент"
 worked = "Роботу виконано"
 worked_for = "Тривалість роботи: {duration}"

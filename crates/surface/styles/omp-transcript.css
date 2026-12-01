@@ -46,9 +46,16 @@
 	transition-duration: 0s;
 }
 
-/* ---------- the work fold (crate::fold, Tern's "Fold tool calls"): "Worked for
-   12.3s · Web search ×2 · Read · 2 thoughts ›" heads a run of tool calls and thoughts;
-   a finished run starts folded. Chat sheets restyle the head and the run. */
+/* ---------- the work fold (crate::fold, Tern's "Fold tool calls"): "Worked for 12.3s ›" heads a
+   run of tool calls and thoughts read one line per step (icon · intent, the command and time on
+   hover). A run still growing shows its last step whole (.sf-work-now) under the lines of the
+   four before it, a finished one the line of its last step with its command's last output line;
+   "+N earlier steps" holds the rest. The head, that line and the lines stack flush: they take
+   back main's gap (--sf-work-gap, which each chat sheet sets to its own); a step shown whole
+   keeps it. Chat sheets restyle all of it. */
+.sf-main {
+	--sf-work-gap: var(--sf-block-gap);
+}
 .sf-main > .sf-work-head {
 	display: flex;
 	align-items: center;
@@ -62,7 +69,9 @@
 	color: var(--t1);
 	transition-duration: 0s;
 }
-.sf-main > .sf-work-head:focus-visible {
+.sf-main > .sf-work-head:focus-visible,
+.sf-main > .sf-work-more:focus-visible,
+.sf-main > .sf-work-line:focus-visible {
 	box-shadow:
 		0 0 0 1px var(--accent),
 		0 0 0 4px rgb(from var(--accent) r g b/18%);
@@ -89,6 +98,155 @@
 }
 .sf-main > .sf-work-head.open .sf-chev {
 	transform: none;
+}
+.sf-main > .sf-work-more,
+.sf-main > .sf-work-line {
+	margin-top: calc(0px - var(--sf-work-gap));
+	border-radius: 7px;
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+	transition: color 0.15s var(--ease);
+}
+.sf-main > .sf-work-more {
+	display: flex;
+	align-items: center;
+	min-height: 22px;
+	padding-left: 24px;
+	font-size: 12px;
+	color: var(--t4);
+}
+.sf-main > .sf-work-more:hover {
+	color: var(--t2);
+	transition-duration: 0s;
+}
+.sf-main > .sf-work-line {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	color: var(--t2);
+}
+.sf-main > .sf-work-line:hover,
+.sf-main > .sf-work-line.open {
+	color: var(--t1);
+	transition-duration: 0s;
+}
+.sf-work-line > .sf-work-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 26px;
+}
+.sf-work-row > .sf-work-ic {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 16px;
+	height: 16px;
+	color: var(--t3);
+}
+.sf-work-row > .sf-work-ic .ico {
+	width: 14px;
+	height: 14px;
+}
+.sf-work-line[data-state='error'] > .sf-work-row > .sf-work-ic {
+	color: var(--sf-c-error);
+}
+.sf-work-row > .sf-work-text {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sf-work-row > .sf-work-cmd,
+.sf-work-row > .sf-work-time,
+.sf-work-line > .sf-work-out {
+	font: 11.5px/17px var(--tv-font, var(--mono));
+	white-space: nowrap;
+}
+/* the command and the time wait for the pointer; a line without an intent shows its command,
+   the finished run's last line its time */
+.sf-work-row > .sf-work-cmd,
+.sf-work-row > .sf-work-time,
+.sf-work-row > .sf-chev {
+	opacity: 0;
+	transition: opacity 0.15s var(--ease);
+}
+.sf-work-row > .sf-work-cmd {
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--t4);
+}
+.sf-work-row > .sf-work-time {
+	flex: none;
+	margin-left: auto;
+	font-variant-numeric: tabular-nums;
+	color: var(--t4);
+}
+.sf-work-row > .sf-chev {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 14px;
+	height: 14px;
+	color: var(--t4);
+	transform: rotate(-90deg);
+	transition:
+		transform 0.26s var(--out),
+		opacity 0.15s var(--ease);
+}
+.sf-work-row > .sf-chev .ico {
+	width: 12px;
+	height: 12px;
+}
+.sf-work-line:hover > .sf-work-row > :is(.sf-work-cmd, .sf-work-time, .sf-chev),
+.sf-work-line:focus-visible > .sf-work-row > :is(.sf-work-cmd, .sf-work-time, .sf-chev),
+.sf-work-line.open > .sf-work-row > :is(.sf-work-cmd, .sf-work-time, .sf-chev),
+.sf-work-line.bare > .sf-work-row > .sf-work-cmd,
+.sf-work-line.out > .sf-work-row > .sf-work-time {
+	opacity: 1;
+	transition-duration: 0s;
+}
+.sf-work-line.open > .sf-work-row > .sf-chev {
+	transform: none;
+}
+/* the last line of the finished run's last command, under its line */
+.sf-work-line > .sf-work-out {
+	display: none;
+	padding: 0 0 4px 24px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--t3);
+}
+.sf-work-line.out > .sf-work-out {
+	display: block;
+}
+/* the thought streaming as the step running: its last three lines, the line above them fading in
+   once there are more (a stop under 0 sits at 0: no fade) */
+.sf-main > .sf-work-now .sf-section[data-role='omp.thinking.live']:not(.collapsed) > .sf-section-body {
+	display: flex;
+	flex-direction: column;
+	justify-content: flex-end;
+	max-height: calc(3 * var(--sf-lh));
+	overflow: clip;
+	mask-image: linear-gradient(180deg, transparent 0, #000 calc(100% - 2 * var(--sf-lh)));
+	-webkit-mask-image: linear-gradient(180deg, transparent 0, #000 calc(100% - 2 * var(--sf-lh)));
+}
+.sf-main > .sf-work-now .sf-section[data-role='omp.thinking.live']:not(.collapsed) > .sf-section-body > * {
+	flex: none;
+}
+/* the newest line sits on the window's bottom edge, whole lines above it */
+.sf-main
+	> .sf-work-now
+	.sf-section[data-role='omp.thinking.live']:not(.collapsed)
+	> .sf-section-body
+	.md
+	> :last-child {
+	margin-bottom: 0;
 }
 .sf-main > .sf-folded {
 	display: none;

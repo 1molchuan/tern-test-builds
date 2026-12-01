@@ -269,6 +269,29 @@
 	width: var(--sf-cw);
 	color: inherit;
 }
+/* its lines a terminal row each in the one face, dim as the head */
+.sf-chat-console.sf-main {
+	--sf-work-gap: var(--cn-gap);
+}
+.sf-chat-console.sf-main > :is(.sf-work-more, .sf-work-line) {
+	border-radius: 0;
+	font: inherit;
+}
+.sf-chat-console.sf-main > .sf-work-line {
+	color: var(--t3);
+}
+.sf-chat-console.sf-main > .sf-work-line:hover,
+.sf-chat-console.sf-main > .sf-work-line.open {
+	color: var(--t1);
+}
+.sf-chat-console .sf-work-line > .sf-work-row {
+	gap: var(--sf-cw);
+	min-height: var(--sf-lh);
+}
+.sf-chat-console .sf-work-row > :is(.sf-work-cmd, .sf-work-time),
+.sf-chat-console .sf-work-line > .sf-work-out {
+	font: inherit;
+}
 
 /* ---------- tools: no frame; ● in the gutter carries the status */
 .sf-chat-console .sf-tool.card,

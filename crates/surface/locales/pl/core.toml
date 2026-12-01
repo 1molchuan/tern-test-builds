@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Dotknij, aby skoczyć · przytrzymaj, aby się schyl
 [fold]
 fold_the_work = "Zwiń pracę  ⏎"
 show_the_work = "Pokaż pracę  ⏎"
-thoughts = " · {count, plural, one {{count} myśl} few {{count} myśli} many {{count} myśli} other {{count} myśli}}"
 tool = "Narzędzie"
 worked = "Pracował"
 worked_for = "Pracował przez {duration}"

@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Bakstelėkite, kad šoktumėte · Palaikykite nuspau
 [fold]
 fold_the_work = "Suskleisti darbo eigą  ⏎"
 show_the_work = "Rodyti darbo eigą  ⏎"
-thoughts = " · {count, plural, one {{count} mintis} few {{count} mintys} many {{count} minties} other {{count} minčių}}"
 tool = "Įrankis"
 worked = "Dirbo"
 worked_for = "Dirbo {duration}"

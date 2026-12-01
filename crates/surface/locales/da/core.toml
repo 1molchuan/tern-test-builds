@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Tryk for at hoppe · hold nede for at dukke dig"
 [fold]
 fold_the_work = "Fold arbejdsforløbet sammen  ⏎"
 show_the_work = "Vis arbejdsforløbet  ⏎"
-thoughts = " · {count, plural, one {{count} tanke} other {{count} tanker}}"
 tool = "Værktøj"
 worked = "Arbejdede"
 worked_for = "Arbejdede i {duration}"

@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Dodirnite za skok · zadržite dodir za saginjanje"
 [fold]
 fold_the_work = "Sažmi tijek rada  ⏎"
 show_the_work = "Prikaži tijek rada  ⏎"
-thoughts = " · {count, plural, one {{count} misao} few {{count} misli} other {{count} misli}}"
 tool = "Alat"
 worked = "Obavljeno"
 worked_for = "Trajanje rada: {duration}"

@@ -11415,8 +11415,8 @@ fn spotlight_notes_fold_with_the_work_run_they_follow() {
 	pane.sync();
 	let heads = with_class(&pane, "sf-work-head");
 	assert_eq!(heads.len(), 1, "one tool and its note make no run");
-	let label = pane.child_text(heads[0], "sf-work-label");
-	assert_eq!(label, "Worked · Bash · Read", "notes add nothing");
+	assert_eq!(work_lines(&pane), ["Read"], "notes add no step");
+	assert_eq!(work_more(&pane).as_deref(), Some("+1 earlier step"));
 	let ui = &pane.app.ui;
 	for id in ["t1", "n1", "t2", "n2", "n3"] {
 		let el = pane.el(id).expect("drawn");
@@ -11451,8 +11451,7 @@ fn empty_replies_of_requests_that_only_called_tools_keep_the_work_run_whole() {
 	]);
 	let heads = with_class(&pane, "sf-work-head");
 	assert_eq!(heads.len(), 1, "an empty reply splits no run");
-	let label = pane.child_text(heads[0], "sf-work-label");
-	assert_eq!(label, "Worked · Bash ×3 · 1 thought", "empty replies add nothing");
+	assert_eq!(work_more(&pane).as_deref(), Some("+3 earlier steps"), "empty replies add no step");
 	let ui = &pane.app.ui;
 	for id in ["r0", "t0", "r1", "t1", "r2", "t2"] {
 		assert!(ui.has_class(pane.el(id).expect("drawn"), "sf-folded"), "{id} folds with its run");
@@ -11520,6 +11519,141 @@ fn usage_lines_fold_with_their_run_and_take_a_line_of_their_own_under_the_answer
 			"{chat:?}: the turn footer ({footer:?}) hangs under the line ({line:?})"
 		);
 	}
+}
+
+/// The texts of the work fold's lines shown in `main`, in order.
+fn work_lines(pane: &Pane) -> Vec<String> {
+	let ui = &pane.app.ui;
+	ui.children(pane.region())
+		.iter()
+		.filter(|&&c| ui.has_class(c, "sf-work-line"))
+		.map(|&c| pane.child_text(pane.child(c, "sf-work-row"), "sf-work-text"))
+		.collect()
+}
+
+/// The work fold's line shown for step `text`.
+fn work_line(pane: &Pane, text: &str) -> NodeId {
+	let ui = &pane.app.ui;
+	ui.children(pane.region())
+		.iter()
+		.copied()
+		.find(|&c| {
+			ui.has_class(c, "sf-work-line")
+				&& pane.child_text(pane.child(c, "sf-work-row"), "sf-work-text") == text
+		})
+		.expect("line shown")
+}
+
+/// What the work fold's "+N earlier steps" reads, when shown.
+fn work_more(pane: &Pane) -> Option<String> {
+	let more = with_class(pane, "sf-work-more");
+	more.first().map(|&m| pane.app.ui.text_content(m))
+}
+
+/// omp's bash call `id` with `intent` (none when empty) in `status`.
+fn bash(id: &str, intent: &str, status: &str) -> Value {
+	let mut p = json!({"role": "omp.tool.bash", "name": "bash", "title": "Bash", "status": status,
+		"command": format!("make {id}")});
+	if !intent.is_empty() {
+		p["intent"] = json!(intent);
+	}
+	json!({"id": id, "k": "tool", "p": p})
+}
+
+#[test]
+fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let mut blocks = vec![json!({"id": "q", "k": "md", "p": {"text": "Why?"}})];
+	blocks.extend((0..6).map(|i| bash(&format!("t{i}"), &format!("Step {i}"), "done")));
+	blocks.push(bash("t6", "Step 6", "running"));
+	pane.main(&blocks);
+	assert_eq!(work_lines(&pane), ["Step 2", "Step 3", "Step 4", "Step 5"]);
+	assert_eq!(work_more(&pane).as_deref(), Some("+2 earlier steps"));
+	{
+		let ui = &pane.app.ui;
+		let now = pane.el("t6").expect("drawn");
+		assert!(!ui.has_class(now, "sf-folded"), "the step running shows whole");
+		assert!(ui.has_class(now, "sf-work-now"));
+		for i in 0..6 {
+			let el = pane.el(&format!("t{i}")).expect("drawn");
+			assert!(ui.has_class(el, "sf-folded"), "t{i} shows as a line or not at all");
+		}
+	}
+	// "+2 earlier steps" lines up every step, and folds them back.
+	let more = with_class(&pane, "sf-work-more")[0];
+	pane.click(more);
+	pane.sync();
+	assert_eq!(work_lines(&pane), (0..6).map(|i| format!("Step {i}")).collect::<Vec<_>>());
+	assert_eq!(work_more(&pane).as_deref(), Some("Show fewer"));
+	// A line shows its step under it.
+	pane.click(work_line(&pane, "Step 1"));
+	pane.sync();
+	let ui = &pane.app.ui;
+	assert!(!ui.has_class(pane.el("t1").expect("drawn"), "sf-folded"), "the line opens its step");
+	assert!(ui.has_class(work_line(&pane, "Step 1"), "open"));
+	// The next step arriving makes the one before it a line.
+	pane.frame(json!([["add", "t7", "main", null, bash("t7", "Step 7", "running")]]));
+	pane.sync();
+	assert!(work_lines(&pane).ends_with(&["Step 6".to_owned()]), "{:?}", work_lines(&pane));
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("t7").expect("drawn"), "sf-work-now")
+	);
+}
+
+#[test]
+fn lines_out_of_view_while_the_chat_style_changes_come_back_in_the_new_look() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let mut blocks = vec![json!({"id": "q", "k": "md", "p": {"text": "Why?"}})];
+	blocks.extend((0..6).map(|i| bash(&format!("t{i}"), &format!("Step {i}"), "done")));
+	// Growing, the run shows lines for t1..t4; finished, it takes them out.
+	pane.main(&blocks);
+	pane.frame(json!([["add", "a", "main", null, {"id": "a", "k": "md", "p": {"text": "Done."}}]]));
+	pane.sync();
+	pane.chat = Chat::Console;
+	pane.sync();
+	let more = with_class(&pane, "sf-work-more")[0];
+	pane.click(more);
+	pane.sync();
+	let texts = work_lines(&pane);
+	let ui = &mut pane.app.ui;
+	let lines: Vec<NodeId> = ui
+		.children(ui.children(pane.host)[0])
+		.iter()
+		.copied()
+		.filter(|&c| ui.has_class(c, "sf-work-line"))
+		.collect();
+	let heights: Vec<f32> = lines.iter().map(|&l| ui.rect(l).h).collect();
+	assert_eq!(texts.len(), 6);
+	assert!(heights.iter().all(|h| (h - heights[0]).abs() < 0.5), "{texts:?} {heights:?}");
+}
+
+#[test]
+fn a_finished_run_keeps_its_last_step_and_the_last_line_of_its_output() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let mut last = bash("t1", "", "done");
+	last["c"] = json!([{"id": "t1.out", "k": "ansi",
+		"p": {"text": "running 3 tests\n\u{1b}[32mok\u{1b}[0m. 3 passed\n\n"}}]);
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		last,
+		json!({"id": "a", "k": "md", "p": {"text": "Done."}}),
+	]);
+	assert_eq!(work_lines(&pane), ["Bash"], "without an intent the line reads the title");
+	assert_eq!(work_more(&pane).as_deref(), Some("+1 earlier step"));
+	let line = work_line(&pane, "Bash");
+	let ui = &pane.app.ui;
+	assert!(ui.has_class(line, "bare"), "its command reads beside the title");
+	assert_eq!(pane.child_text(pane.child(line, "sf-work-row"), "sf-work-cmd"), "make t1");
+	assert!(ui.has_class(line, "out"));
+	assert_eq!(pane.child_text(line, "sf-work-out"), "ok. 3 passed");
+	assert!(ui.has_class(pane.el("t1").expect("drawn"), "sf-folded"));
 }
 
 /// A pane drawing `code` node `src`: `n` numbered lines with `props` over
@@ -12037,7 +12171,12 @@ fn a_chat_without_omp_roles_folds_its_work_chains_its_thoughts_and_marks_its_pro
 	let heads = with_class(&pane, "sf-work-head");
 	assert_eq!(heads.len(), 1, "the thought-only replies and the tool are one run");
 	let label = pane.child_text(heads[0], "sf-work-label");
-	assert!(label.starts_with("Worked for ") && label.ends_with(" · Bash · 2 thoughts"), "{label}");
+	assert!(label.starts_with("Worked for "), "{label}");
+	assert_eq!(
+		work_more(&pane).as_deref(),
+		Some("+1 earlier step"),
+		"the chained thoughts are one step"
+	);
 	{
 		let ui = &pane.app.ui;
 		let has = |id: &str, class: &str| ui.has_class(pane.el(id).expect("drawn"), class);

@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Zıplamak için dokunun · eğilmek için basılı t
 [fold]
 fold_the_work = "Çalışmayı katla  ⏎"
 show_the_work = "Çalışmayı göster  ⏎"
-thoughts = " · {count, plural, one {{count} düşünce} other {{count} düşünce}}"
 tool = "Araç"
 worked = "Çalıştı"
 worked_for = "{duration} boyunca çalıştı"

@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "පනින්න තට්ටු කරන්න �
 [fold]
 fold_the_work = "වැඩ විස්තර හකුළන්න  ⏎"
 show_the_work = "වැඩ විස්තර පෙන්වන්න  ⏎"
-thoughts = " · {count, plural, one {සිතුවිලි ගණන {count}} other {සිතුවිලි {count}}}"
 tool = "මෙවලම"
 worked = "වැඩ කළා"
 worked_for = "වැඩ කළ කාලය: {duration}"

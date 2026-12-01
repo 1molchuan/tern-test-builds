@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Mag-tap para tumalon · pindutin nang matagal para y
 [fold]
 fold_the_work = "I-collapse ang ginawa  ⏎"
 show_the_work = "Ipakita ang ginawa  ⏎"
-thoughts = " · {count, plural, one {{count} iniisip} other {{count} iniisip}}"
 tool = "Tool"
 worked = "Nagtrabaho"
 worked_for = "Nagtrabaho nang {duration}"

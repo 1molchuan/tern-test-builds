@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "แตะเพื่อกระโดด · แต
 [fold]
 fold_the_work = "ย่อขั้นตอนการทำงาน  ⏎"
 show_the_work = "แสดงขั้นตอนการทำงาน  ⏎"
-thoughts = " · {count, plural, other {{count} ความคิด}}"
 tool = "เครื่องมือ"
 worked = "ทำงานแล้ว"
 worked_for = "ใช้เวลาทำงาน {duration}"

@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "הקש כדי לקפוץ · החזק כדי להתכ
 [fold]
 fold_the_work = "קפל את העבודה  ⏎"
 show_the_work = "הצג את העבודה  ⏎"
-thoughts = " · {count, plural, one {מחשבה אחת} two {{count} מחשבות} other {{count} מחשבות}}"
 tool = "כלי"
 worked = "עבד"
 worked_for = "עבד במשך {duration}"

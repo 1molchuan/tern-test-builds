@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Toccare per saltare · tenere premuto per abbassarsi
 [fold]
 fold_the_work = "Comprimere il riepilogo delle attività  ⏎"
 show_the_work = "Mostrare il riepilogo delle attività  ⏎"
-thoughts = " · {count, plural, one {{count} ragionamento} other {{count} ragionamenti}}"
 tool = "Strumento"
 worked = "Elaborazione completata"
 worked_for = "Tempo di elaborazione: {duration}"

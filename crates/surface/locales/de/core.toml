@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Tippen zum Springen · Gedrückt halten zum Ducken"
 [fold]
 fold_the_work = "Arbeitsschritte einklappen  ⏎"
 show_the_work = "Arbeitsschritte anzeigen  ⏎"
-thoughts = " · {count, plural, one {{count} Gedanke} other {{count} Gedanken}}"
 tool = "Werkzeug"
 worked = "Bearbeitet"
 worked_for = "Bearbeitungsdauer: {duration}"

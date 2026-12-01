@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "Түрту — секіру · басып тұру �
 [fold]
 fold_the_work = "Жұмыс барысын жасыру  ⏎"
 show_the_work = "Жұмыс барысын көрсету  ⏎"
-thoughts = " · {count, plural, one {{count} ой} other {{count} ой}}"
 tool = "Құрал"
 worked = "Жұмыс істеді"
 worked_for = "{duration} бойы жұмыс істеді"

@@ -51,7 +51,6 @@ tap_to_jump_hold_to_duck = "برای پرش ضربه بزنید · برای خم
 [fold]
 fold_the_work = "جمع کردن روند کار  ⏎"
 show_the_work = "نمایش روند کار  ⏎"
-thoughts = " · {count, plural, one {{count} فکر} other {{count} فکر}}"
 tool = "ابزار"
 worked = "کار کرد"
 worked_for = "به‌مدت {duration} کار کرد"
