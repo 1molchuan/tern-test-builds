@@ -26,6 +26,7 @@ stencil-cfg.workspace = true
 
 [dev-dependencies]
 # The page fonts of the figure tests.
+stencil-fonts-symbols.workspace = true
 stencil-theme-geist.workspace = true
 
 [lints]

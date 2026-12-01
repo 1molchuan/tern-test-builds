@@ -72,7 +72,7 @@ const MAX_PIXELS: f32 = 16e6;
 
 /// The page fonts ([`crate::adopt_fonts`]) every figure parse draws text
 /// with, loaded by the first.
-static FONTS: LazyLock<Fonts> = LazyLock::new(|| Fonts::from_data(crate::page_fonts()));
+static FONTS: LazyLock<Fonts> = LazyLock::new(crate::page_fonts);
 
 /// The draw backend's form of a prepared figure: retained vector geometry.
 pub type Drawing = gfx::Svg;
@@ -685,13 +685,15 @@ pub fn raster(source: &str, palette: &Palette, scale: f32, background: Rgba8) ->
 mod tests {
 	use super::*;
 
-	/// Makes the Geist theme's faces the page fonts, before any test parses
-	/// (the first parse loads [`FONTS`]).
+	/// Makes the Geist theme's faces the page fonts, with the Nerd Fonts
+	/// symbols as their private-use fallback (as Tern's documents have them),
+	/// before any test parses (the first parse loads [`FONTS`]).
 	fn page_fonts() {
 		let mut fonts = stencil_ui::text::FontSystem::new();
 		stencil_theme_geist::GEIST
 			.register_fonts(&mut fonts)
 			.expect("the Geist faces parse");
+		fonts.add_private_use_fallback(stencil_fonts_symbols::SYMBOLS);
 		crate::adopt_fonts(&fonts);
 	}
 
@@ -742,6 +744,17 @@ mod tests {
 		// alike).
 		for families in ["sans-serif", "monospace", "'Noto Sans SC', sans-serif"] {
 			assert!(line(families, "中文") != line(families, "测试"), "{families} draws tofu");
+		}
+	}
+
+	/// Nerd Fonts icons (private-use characters no page face maps) draw in
+	/// the document's private-use fallback, not as `.notdef` boxes.
+	#[test]
+	fn nerd_font_icons_draw_in_the_private_use_fallback() {
+		for families in ["sans-serif", "monospace"] {
+			let branch = line(families, "\u{e0a0}");
+			assert!(branch.iter().any(|&px| px != branch[0]), "{families} inks the icon");
+			assert!(branch != line(families, "\u{f09b}"), "{families} draws boxes");
 		}
 	}
 

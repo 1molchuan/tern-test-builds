@@ -29,6 +29,11 @@ pub enum Registration {
 		/// Face index in a collection.
 		index: u32,
 	},
+	/// [`FontSystem::add_private_use_fallback`]: at most one, the latest.
+	PrivateUse {
+		/// The font file.
+		data: FaceData,
+	},
 	/// [`FontSystem::alias`].
 	Alias {
 		/// The generic or system family.
@@ -38,8 +43,9 @@ pub enum Registration {
 	},
 }
 
-/// The `@font-face` faces, cascade fallback faces and family aliases
-/// registered with a [`FontSystem`] ([`FontSystem::registrations`]).
+/// The `@font-face` faces, cascade fallback faces, private-use fallback and
+/// family aliases registered with a [`FontSystem`]
+/// ([`FontSystem::registrations`]).
 ///
 /// In registration order and sharing its font bytes: what renderers outside the
 /// document (diagram layout, model text) rebuild the document's fonts from.
@@ -49,8 +55,8 @@ pub struct FontRegistrations(pub(crate) Arc<[Registration]>);
 
 impl FontRegistrations {
 	/// A new registry given the same registrations in the same order (its
-	/// caches start empty, and the private-use fallback is not carried
-	/// over), so it matches and falls back as the original does.
+	/// caches start empty), so it matches and falls back as the original
+	/// does.
 	pub fn font_system(&self) -> FontSystem {
 		let mut fonts = FontSystem::new();
 		for registration in self.0.iter() {
@@ -64,6 +70,10 @@ impl FontRegistrations {
 				},
 				#[cfg(not(portable))]
 				Registration::Fallback { .. } => Ok(()),
+				Registration::PrivateUse { data } => {
+					fonts.add_private_use_fallback(data.clone());
+					Ok(())
+				},
 				Registration::Alias { family, to } => {
 					fonts.alias(family.clone(), to);
 					Ok(())
@@ -75,6 +85,15 @@ impl FontRegistrations {
 			}
 		}
 		fonts
+	}
+
+	/// The private-use fallback face
+	/// ([`FontSystem::add_private_use_fallback`]), when one is registered.
+	pub fn private_use(&self) -> Option<&FaceData> {
+		self.0.iter().find_map(|registration| match registration {
+			Registration::PrivateUse { data } => Some(data),
+			_ => None,
+		})
 	}
 
 	/// The font files of the `@font-face` faces, in registration order.

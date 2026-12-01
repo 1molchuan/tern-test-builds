@@ -26,7 +26,8 @@ pub struct SvgFonts(Arc<Inner>);
 
 /// The state behind [`SvgFonts`].
 struct Inner {
-	/// The registered `@font-face` and cascade fallback faces.
+	/// The registered `@font-face`, cascade fallback and private-use
+	/// fallback faces.
 	faces: Vec<FaceData>,
 	/// The database, built by the first [`SvgFonts::database`].
 	db:    OnceLock<Arc<fontdb::Database>>,
@@ -78,9 +79,9 @@ impl FontSystem {
 				let faces = registrations
 					.iter()
 					.filter_map(|registration| match registration {
-						Registration::Face { data, .. } | Registration::Fallback { data, .. } => {
-							Some(data.clone())
-						},
+						Registration::Face { data, .. }
+						| Registration::Fallback { data, .. }
+						| Registration::PrivateUse { data } => Some(data.clone()),
 						Registration::Alias { .. } => None,
 					})
 					.collect();

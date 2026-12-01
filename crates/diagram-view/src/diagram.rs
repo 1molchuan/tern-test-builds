@@ -430,7 +430,7 @@ thread_local! {
 	/// The page fonts ([`crate::adopt_fonts`]) for diagrams laid out
 	/// ([`diagram`]) or drawn ([`diagram_raster`], [`diagram_svg`]) on this
 	/// thread.
-	static FONTS: Fonts = Fonts::from_data(crate::page_fonts());
+	static FONTS: Fonts = crate::page_fonts();
 	/// Diagram recordings made on this thread.
 	#[cfg(test)]
 	static RECORDS: Cell<u32> = const { Cell::new(0) };
@@ -610,7 +610,7 @@ struct Jobs {
 impl Jobs {
 	/// Fonts that load with the first job.
 	fn new() -> Self {
-		Self { fonts: LazyCell::new(|| Fonts::from_data(crate::page_fonts())) }
+		Self { fonts: LazyCell::new(crate::page_fonts) }
 	}
 
 	/// Runs `job`; the UI deduplicates requests by source and theme.

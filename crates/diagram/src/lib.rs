@@ -40,7 +40,7 @@ use skrifa::{
 use stencil_color::{PremulRgba8, Rgba8};
 use stencil_hash::HashMap;
 use stencil_math::{DRect, DVec2, Rect};
-use stencil_text::{FaceData, FaceId, Family, FontSystem, TextStyle};
+use stencil_text::{FaceData, FaceId, Family, FontRegistrations, FontSystem, TextStyle};
 use usvg::{
 	fontdb,
 	roxmltree::{self, Node},
@@ -339,15 +339,24 @@ impl Fonts {
 		Self::from_db(db)
 	}
 
-	/// [`Self::load`] from font files in memory (compiled in, or a
-	/// document's registered faces, `FontRegistrations::faces`), shared
-	/// without copying. Unparsable data is skipped.
-	pub fn from_data(files: impl IntoIterator<Item = impl Into<FaceData>>) -> Self {
+	/// [`Self::load`] from a document's registered faces, shared without
+	/// copying; its private-use fallback (Nerd Fonts' icons) draws the
+	/// private-use characters no page face maps, as in the document.
+	/// Unparsable data is skipped.
+	pub fn from_registrations(fonts: &FontRegistrations) -> Self {
 		let mut db = fontdb::Database::new();
-		for data in files {
-			db.load_font_source(fontdb::Source::Binary(data.into().shared()));
+		for data in fonts.faces() {
+			db.load_font_source(fontdb::Source::Binary(data.shared()));
 		}
-		Self::from_db(db)
+		let mut this = Self::from_db(db);
+		if let Some(symbols) = fonts.private_use() {
+			this
+				.0
+				.get_mut()
+				.text
+				.add_private_use_fallback(symbols.clone());
+		}
+		this
 	}
 
 	/// Maps the page's generic families onto `db`: Ioskeley Mono answers to

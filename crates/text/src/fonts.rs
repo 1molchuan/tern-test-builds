@@ -918,7 +918,16 @@ impl FontSystem {
 	/// cascade answered a character before: registered ahead of any text,
 	/// nothing has to shape again).
 	pub fn add_private_use_fallback(&mut self, data: impl Into<FaceData>) {
-		self.symbols = Symbols::Unloaded(data.into());
+		let data = data.into();
+		self.symbols = Symbols::Unloaded(data.clone());
+		self
+			.registrations
+			.retain(|registration| !matches!(registration, Registration::PrivateUse { .. }));
+		self.registrations.push(Registration::PrivateUse { data });
+		#[cfg(feature = "svg")]
+		{
+			self.svg = None;
+		}
 		if !self.fallbacks.is_empty() {
 			self.fallbacks.clear();
 			self.cascade += 1;

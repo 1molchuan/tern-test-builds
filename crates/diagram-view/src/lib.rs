@@ -6,7 +6,8 @@
 //!
 //! Text lays out and draws in the page fonts: the faces registered with the
 //! document that first shows a diagram or figure ([`adopt_fonts`]), so the
-//! host's theme pack decides them. The diagrams' look is [`SHEET`], which
+//! host's theme pack decides them, and its private-use fallback (Tern's Nerd
+//! Fonts icons). The diagrams' look is [`SHEET`], which
 //! apps add after `stencil_kit::install`.
 
 mod diagram;
@@ -14,11 +15,12 @@ pub mod figure;
 
 use std::sync::{Once, OnceLock};
 
+use stencil_diagram::Fonts;
 use stencil_ui::{
 	Sheet,
 	headless::{self, Phase},
 	sheet,
-	text::{FaceData, FontRegistrations, FontSystem},
+	text::{FontRegistrations, FontSystem},
 };
 
 pub use self::diagram::*;
@@ -60,11 +62,11 @@ pub fn adopt_fonts(fonts: &FontSystem) {
 	}
 }
 
-/// The page fonts' files in registration order; none before
-/// [`adopt_fonts`].
-pub(crate) fn page_fonts() -> impl Iterator<Item = FaceData> {
-	PAGE_FONTS
-		.get()
-		.into_iter()
-		.flat_map(|fonts| fonts.faces().cloned())
+/// Fonts over the page fonts, their private-use fallback included; no faces
+/// before [`adopt_fonts`].
+pub(crate) fn page_fonts() -> Fonts {
+	PAGE_FONTS.get().map_or_else(
+		|| Fonts::from_registrations(&FontRegistrations::default()),
+		Fonts::from_registrations,
+	)
 }
