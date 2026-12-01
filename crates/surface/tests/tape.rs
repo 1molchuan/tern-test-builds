@@ -1,9 +1,12 @@
 //! omp's Work Tape (`omp.tape`): what the keyboard and its doors send the
-//! program, and which moment the inspector shows as the cursor moves.
+//! program, which moment the inspector shows as the cursor moves, and what
+//! the live edge moving on redraws.
+
+use std::{cell::Cell, rc::Rc};
 
 use serde_json::{Value, json};
 use stencil_surface::Output;
-use stencil_ui::Key;
+use stencil_ui::{EventKind, Key, NodeId, Ui};
 
 use crate::support::Pane;
 
@@ -156,4 +159,106 @@ fn a_job_opens_its_output_once_and_closes() {
 		})
 		.collect();
 	assert_eq!(sent, vec![act("tray.thread", "bg_7"), act("fleet.tape", "off")]);
+}
+
+/// An hour (ms).
+const HOUR: u64 = 3_600_000;
+
+/// An hour of fleet: `n` agents working 40 s of every minute, the first still
+/// at it in its last minute; the live edge at an hour.
+fn hour(n: usize) -> Pane {
+	let lanes: Vec<Value> = (0..n)
+		.map(|l| {
+			let spans: Vec<Value> = (0..60u64)
+				.map(|s| {
+					let t0 = s * 60_000;
+					let mut p = json!({"role": "omp.tape.span", "t0": t0, "state": "ok",
+						"label": format!("Step {s}")});
+					if l == 0 && s == 59 {
+						p["state"] = json!("run");
+					} else {
+						p["t1"] = json!(t0 + 40_000);
+					}
+					json!({"id": format!("l{l}.{s}"), "k": "row", "p": p})
+				})
+				.collect();
+			let status = if l == 0 { "running" } else { "done" };
+			json!({"id": format!("l{l}"), "k": "col", "p": {"role": "omp.tape.lane",
+				"ref": format!("a{l}"), "name": format!("Agent{l}"), "kind": "agent",
+				"status": status}, "c": spans})
+		})
+		.collect();
+	let mut p = Pane::new();
+	p.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col"}],
+		["add", "layer", "s1", null, {"id": "layer", "k": "col", "c": [
+			{"id": "ov", "k": "overlay", "p": {"role": "omp.overlay.tape", "size": "full", "modal": true}, "c": [
+				{"id": "tape", "k": "col", "p": {"role": "omp.tape", "start": 0, "now": HOUR, "follow": true}, "c": lanes},
+			]},
+		]}],
+	]));
+	p.sync();
+	p
+}
+
+/// Moves the live edge to `now` (ms) and syncs `ms` later, delivering the
+/// frame's animation events; returns the elements the frame restyled.
+fn tick(p: &mut Pane, now: u64, ms: f64) -> u64 {
+	p.now += ms;
+	p.frame(json!([["set", "tape", {"now": now}]]));
+	p.app.ui.take_flush_times();
+	p.sync();
+	let restyled = p.app.ui.flush_times().restyled;
+	Ui::dispatch_pending(&mut p.app);
+	restyled
+}
+
+/// How far (px) span `el` sits from where `t0` belongs on an axis from 0 to
+/// `now`.
+fn misplaced(p: &mut Pane, el: NodeId, t0: u64, now: u64) -> f32 {
+	let ui = &mut p.app.ui;
+	let track = ui.parent(el).expect("in its track");
+	let track = ui.rect(track);
+	let x = ui.rect(el).x - track.x;
+	(x - track.w * (t0 as f32 / now as f32)).abs()
+}
+
+#[test]
+fn a_ticking_live_edge_leaves_the_spans_alone() {
+	let mut p = hour(8);
+	let spans = p.app.ui.query_all(".sf-tape-span").expect("selector").len();
+	let cancels = Rc::new(Cell::new(0));
+	let root = p.el("tape").expect("drawn");
+	let seen = Rc::clone(&cancels);
+	p.app
+		.ui
+		.on(root, EventKind::AnimationCancel, move |_, _| seen.set(seen.get() + 1));
+	for i in 1..=5 {
+		// The live edge moves a fraction of a px: the clock and the axis'
+		// labels follow, the 480 spans hold.
+		let restyled = tick(&mut p, HOUR + i * 200, 200.0);
+		assert!(restyled < spans as u64 / 10, "tick {i} restyled {restyled} of {spans} spans");
+	}
+	assert_eq!(cancels.get(), 0, "the open span and the running glyphs breathe on");
+}
+
+#[test]
+fn spans_keep_up_with_the_growing_axis() {
+	let mut p = hour(2);
+	// Agent1's minute 30: half the axis.
+	let el = p.app.ui.query_all(".sf-tape-span").expect("selector")[90];
+	let t0 = 30 * 60_000;
+	let mut now = HOUR;
+	// Second by second, the span drifts by a few px in all.
+	for _ in 0..50 {
+		now += 1_000;
+		tick(&mut p, now, 1_000.0);
+	}
+	let off = misplaced(&mut p, el, t0, now);
+	assert!(off <= 0.51, "{off} px off after drifting");
+	// The axis doubling takes it to a quarter at once.
+	now = 2 * HOUR;
+	tick(&mut p, now, 1_000.0);
+	let off = misplaced(&mut p, el, t0, now);
+	assert!(off <= 0.51, "{off} px off after a jump");
 }

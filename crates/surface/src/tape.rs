@@ -65,8 +65,11 @@
 //! - `aside.sf-tape-insp`: the moment, the door (`button.sf-tape-door`) and
 //!   `div.sf-tape-acts`.
 //!
-//! The cursor's place is `--at` on the root, a span's and a fold's `--a` and
-//! `--b`, a label's `--x` (fractions of the axis).
+//! The cursor's place is `--at` on the curbox and the scrubber (on the root,
+//! every element of the Tape would take it anew as the axis grows), a fold's
+//! `--a` and `--b`, a label's `--x` (fractions of the axis). A span's place is
+//! its inline `left` and `width`: custom properties would reach its children,
+//! thousands of them on every tick of a long session.
 
 use std::borrow::Cow;
 
@@ -74,13 +77,16 @@ use serde_json::json;
 use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, EventKind, HasUi, Key, NodeId, ScrollBlock, Tag, Ui};
+use stencil_ui::{
+	Event, EventKind, HasUi, Key, NodeId, ScrollBlock, Tag, Ui,
+	css::{Length, Property},
+};
 
 use crate::{
 	fleet::{self, Status},
 	kinds::chips,
 	props::Props,
-	view::{Cx, FitWhen, Mounted, Output, Pass, State},
+	view::{Cx, FitWhen, Mounted, Output, Pass, State, place},
 };
 
 /// The Tape's role.
@@ -119,6 +125,9 @@ const LABEL_CH: f32 = 6.5;
 const LABEL_GAP: f32 = 12.0;
 /// The axis' width (px) assumed before it is laid out.
 const AXIS_W: f32 = 640.0;
+/// How far (px) a drawn span's edge may lag its time as the axis grows:
+/// under it, the span keeps its place ([`draw_rows`]).
+const DRIFT_PX: f32 = 0.5;
 
 /// Whether `node` is a Tape.
 pub fn is_tape(node: &Node) -> bool {
@@ -1266,9 +1275,10 @@ fn set<A: 'static>(ui: &mut Ui<A>, el: NodeId, text: &str) {
 
 /// Draws the Tape's state: the head, lanes, cursor and inspector.
 fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
-	let (Some(root), Some(_)) = (t.root, t.dom.as_ref()) else {
+	let (Some(root), Some(d)) = (t.root, t.dom.as_ref()) else {
 		return;
 	};
+	let (curbox, scrub) = (d.curbox, d.scrub);
 	let (start, len) = (t.axis.start, t.axis.len());
 	let at = t.at();
 	let sel = t.sel_index();
@@ -1277,7 +1287,10 @@ fn draw<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 	}
 	ui.toggle_class(root, "follow", t.cursor.is_none());
 	ui.toggle_class(root, "empty", t.lanes.is_empty());
-	ui.style(root).var("--at", t.axis.frac(at));
+	let x = t.axis.frac(at);
+	for el in [curbox, scrub] {
+		ui.style(el).var("--at", x);
+	}
 	draw_rows(ui, t, sel, at);
 	draw_axis(ui, t);
 	let Some(d) = t.dom.as_ref() else { return };
@@ -1368,8 +1381,14 @@ fn draw_axis<A: 'static>(ui: &mut Ui<A>, t: &mut Tape) {
 /// Draws the lanes, reusing each ref's row.
 fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f64) {
 	let Some(d) = t.dom.as_ref() else { return };
-	let (grid, none) = (d.grid, d.none);
+	let (grid, curbox, none) = (d.grid, d.curbox, d.none);
 	let (start, now, len) = (t.axis.start, t.axis.now, t.axis.len());
+	// [`DRIFT_PX`] as a fraction of the axis; none before it is laid out.
+	let drift = if t.width > 0.0 {
+		DRIFT_PX / t.width
+	} else {
+		0.0
+	};
 	ui.toggle_class(none, "sf-hidden", !t.lanes.is_empty());
 	let mut old = std::mem::take(&mut t.rows);
 	let mut rows = Vec::with_capacity(t.lanes.len());
@@ -1378,7 +1397,6 @@ fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f
 			Some(k) => old.swap_remove(k),
 			None => new_row(ui, &lane.r#ref),
 		};
-		ui.append(grid, row.el);
 		let on = sel == Some(i);
 		if row
 			.shown
@@ -1396,6 +1414,7 @@ fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f
 			fleet::shape(ui, row.glyph, lane.status);
 			set(ui, row.name, &lane.name);
 			ui.set_attr(row.name, "title", lane.name.clone());
+			row.shown = Some((lane.clone(), on));
 		}
 		// A lane without facts of its own shows how long it ran, which grows.
 		let facts = lane
@@ -1418,16 +1437,23 @@ fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f
 					.push(SpanEl { el, glyph, label, shown: None, fits: Fits::All });
 			}
 			let s = &mut row.spans[k];
-			let (a, b) = (t.axis.frac(span.t0), t.axis.frac(span.end(now)));
+			let (mut a, mut b) = (t.axis.frac(span.t0), t.axis.frac(span.end(now)));
 			let here = mom == Some(k);
-			if s
-				.shown
-				.as_ref()
-				.is_some_and(|(sp, sa, sb, sh)| sp == span && *sa == a && *sb == b && *sh == here)
+			let fresh = s.shown.as_ref().is_none_or(|(sp, ..)| sp != span);
+			// As the live edge advances every span drifts left by a fraction
+			// of a px: one keeps its place until it drifted visibly, else
+			// every tick of a long session restyles thousands of them.
+			if let Some((_, sa, sb, sh)) = &s.shown
+				&& !fresh
+				&& (a - sa).abs() <= drift
+				&& (b - sb).abs() <= drift
 			{
-				continue;
+				if *sh == here {
+					continue;
+				}
+				(a, b) = (*sa, *sb);
 			}
-			if s.shown.as_ref().is_none_or(|(sp, ..)| sp != span) {
+			if fresh {
 				ui.set_attr(s.el, "data-state", span.state.name());
 				ui.toggle_class(s.el, "open", span.t1.is_none());
 				fleet::shape(ui, s.glyph, span.state.status());
@@ -1442,18 +1468,25 @@ fn draw_rows<A: 'static>(ui: &mut Ui<A>, t: &mut Tape, sel: Option<usize>, at: f
 				);
 			}
 			ui.toggle_class(s.el, "at", here);
-			ui.style(s.el).var("--a", a).var("--b", b);
+			ui.style(s.el)
+				.set(Property::Left, Length::Percent(a * 100.0))
+				.set(Property::Width, Length::Percent((b - a) * 100.0));
 			s.shown = Some((span.clone(), a, b, here));
 		}
 		for s in row.spans.drain(lane.spans.len()..) {
 			ui.remove(s.el);
 		}
-		row.shown = Some((lane.clone(), on));
 		rows.push(row);
 	}
 	for r in old {
 		ui.remove(r.el);
 	}
+	// Rows already in place stay put: a moved row restarts its motion and
+	// restyles anew.
+	let els: Vec<NodeId> = std::iter::once(curbox)
+		.chain(rows.iter().map(|r| r.el))
+		.collect();
+	place(ui, grid, &els);
 	t.rows = rows;
 }
 

@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- The Work Tape no longer stutters while a large fleet of agents works: its timeline stays smooth and its running spans keep breathing
+
 ## 0.9.40
 
 ### Added
