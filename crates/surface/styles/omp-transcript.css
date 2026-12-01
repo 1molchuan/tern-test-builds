@@ -335,11 +335,11 @@
 	font-weight: 500;
 	color: var(--sf-c-accent);
 }
-.sf-work-row > .sf-work-spot:hover {
+.sf-work-row > .sf-work-spot.sf-act:hover {
 	background: rgb(from var(--t3) r g b/12%);
 	transition-duration: 0s;
 }
-.sf-work-row > .sf-work-spot[data-tone='accent']:hover {
+.sf-work-row > .sf-work-spot.sf-act[data-tone='accent']:hover {
 	background: rgb(from var(--sf-c-accent) r g b/12%);
 }
 .sf-main > .sf-work:not(.sf-folded) {

@@ -12649,6 +12649,37 @@ fn a_spotlight_note_reads_as_its_star_and_figure_on_its_steps_line() {
 	}
 }
 
+/// The notes stay unmounted stubs: the figure runs the note's action from
+/// the document, not from a handler the note never got.
+#[test]
+fn a_click_on_a_spotlight_figure_runs_its_notes_action_and_keeps_the_step_open() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		json!({"id": "n0", "k": "text", "p": {"role": "omp.tool.spotlight", "tone": "accent",
+			"actions": {"click": "spotlight"},
+			"spans": [{"t": "\u{f005}", "s": "icon"}, {"t": "spotlight: saved 441 toks"}]}}),
+		bash("t1", "Test it", "done"),
+		answer("a"),
+	]);
+	pane.click(with_class(&pane, "sf-work-head")[0]);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	pane.click(work_line(&pane, "Build it"));
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	pane.events();
+	let row = pane.child(work_line(&pane, "Build it"), "sf-work-row");
+	pane.click(pane.child(row, "sf-work-spot"));
+	pane.sync();
+	assert_eq!(pane.events(), [json!({"ev": "action", "id": "n0", "act": "spotlight", "sf": "s1"})]);
+	pane.pass(FOLDED_MS);
+	let ui = &pane.app.ui;
+	assert!(!ui.has_class(pane.el("t0").expect("drawn"), "sf-folded"), "the step stays open");
+}
+
 #[test]
 fn the_thoughts_opening_the_answer_fold_with_the_run_and_intents_read_as_sentences() {
 	let mut pane = Pane::new();

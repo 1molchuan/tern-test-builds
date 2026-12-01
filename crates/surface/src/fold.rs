@@ -532,9 +532,12 @@ struct Step {
 /// A step's Spotlight notes as its line shows them: their star and the
 /// tokens they saved together.
 struct Spot {
-	/// The notes' node ids: their blocks stay folded, the first one's click
-	/// action runs from the figure.
+	/// The notes' node ids: their blocks stay folded.
 	ids:   Vec<String>,
+	/// The first note with a click action, and the action: a click on the
+	/// figure runs it. Read from the document, as the notes stay unmounted
+	/// stubs whose actions no handler holds.
+	click: Option<(String, String)>,
 	/// The first note's icon spans (its star).
 	star:  Vec<Span>,
 	/// Tokens saved, summed (negative: reshaping cost more).
@@ -560,9 +563,14 @@ impl Spot {
 			.filter(|s| !icon(s))
 			.map(|s| s.t.as_str())
 			.collect();
+		let click = p
+			.obj("actions")
+			.and_then(|a| a.str("click"))
+			.map(|act| (node.id().to_owned(), act.to_owned()));
 		Some(Self {
-			ids:   vec![node.id().to_owned()],
-			star:  spans.iter().filter(icon).cloned().collect(),
+			ids: vec![node.id().to_owned()],
+			click,
+			star: spans.iter().filter(icon).cloned().collect(),
 			saved: saved(&words)?,
 			tone:  p.tone().map(str::to_owned),
 			title: words.trim().to_owned(),
@@ -572,6 +580,7 @@ impl Spot {
 	/// Adds note `other` of the same step.
 	fn join(&mut self, other: Self) {
 		self.ids.extend(other.ids);
+		self.click = self.click.take().or(other.click);
 		self.saved += other.saved;
 		if other.tone.as_deref() == Some("accent") {
 			self.tone = other.tone;
@@ -1092,18 +1101,17 @@ fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
 	chips::set_icon(ui, chev, Some(Icon::Chev));
 	let (key, id) = (run.to_owned(), step.to_owned());
 	cx.on(spot, EventKind::Click, move |st: &mut State, ui, ev| {
-		let note = st
+		let click = st
 			.transcript
 			.folds
 			.get(&key)
 			.and_then(|h| h.steps.iter().find(|s| s.ids[0] == id))
-			.and_then(|s| s.spot.as_ref())
-			.map(|s| s.ids[0].clone());
-		if let Some(note) = note
+			.and_then(|s| s.spot.as_ref()?.click.clone());
+		if let Some((note, act)) = click
 			&& !view::click_selected(ui)
-			&& st.click(ui, &note, ev)
 		{
 			ev.stop();
+			view::run_action(st, ui, &note, &act, ev);
 		}
 	});
 	let (key, id) = (run.to_owned(), step.to_owned());
@@ -1221,6 +1229,8 @@ fn draw<A: 'static>(ui: &mut Ui<A>, line: &mut Line, step: &Step) {
 		Some(tone) => ui.set_attr(line.spot, "data-tone", tone.clone()),
 		None => ui.remove_attr(line.spot, "data-tone"),
 	}
+	let clicks = step.spot.as_ref().is_some_and(|s| s.click.is_some());
+	ui.toggle_class(line.spot, "sf-act", clicks);
 }
 
 /// The user shows every step of the run at `key`, or folds them back.

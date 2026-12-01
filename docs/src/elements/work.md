@@ -214,7 +214,8 @@ hover; a thought step reads "Thought for 3s" by a brain. A tool whose `access` i
 files and the accent when it ran an outside program, its tooltip in words
 (`"read"` leaves none). The Spotlight notes on a step (role
 `omp.tool.spotlight`) always fold: the line reads their star and the tokens they
-saved together ("★ 2.2k"). A run shows its last step whole (`.sf-work-now`) under
+saved together ("★ 2.2k"), a click on it running the first note's `click` action
+(omp opens the comparison). A run shows its last step whole (`.sf-work-now`) under
 the lines of the four before it, the head naming the tools and count of the
 steps before those (their icons and "+12"), until the agent goes on after it: a
 reply with more than thoughts and no failure (`interrupted`, omp's
