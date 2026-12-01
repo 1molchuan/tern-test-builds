@@ -97,6 +97,8 @@ pub const MAX_PADDING: u8 = 40;
 pub const SCROLL_SPEED_RANGE: (u16, u16) = (25, 500);
 /// Smallest and largest [`Settings::surface_tab_width`] (columns).
 pub const TAB_WIDTH_RANGE: (u8, u8) = (1, 16);
+/// Smallest and largest [`Settings::surface_thought_lines`] (lines).
+pub const THOUGHT_LINES_RANGE: (u8, u8) = (1, 5);
 
 /// Whether the platform's backdrop blur has one fixed radius (Windows' DWM
 /// acrylic), so Blur is on/off.
@@ -664,11 +666,17 @@ pub struct Settings {
 	/// Columns per tab stop in code and diffs on surfaces
 	/// ([`TAB_WIDTH_RANGE`]).
 	pub surface_tab_width:       u8,
-	/// How agent work (tool calls and thoughts) reads in chat transcripts on
-	/// surfaces, in every chat style.
-	pub chat_work:               ChatWork,
-	/// How thoughts read in chat transcripts on surfaces.
-	pub chat_thinking:           ChatThinking,
+	/// Agent work (tool calls and thoughts) in chat transcripts on surfaces
+	/// groups under a "Worked for …" head, one line per step, in every chat
+	/// style; off, each call reads on its own. Off by default.
+	pub surface_fold_work:       bool,
+	/// A thought in chat transcripts on surfaces reads as a "Thought for 5s"
+	/// row that opens into its steps; off, its steps show in full. Off by
+	/// default.
+	pub surface_fold_thinking:   bool,
+	/// Lines a folded thinking step shows before it is cut off
+	/// ([`THOUGHT_LINES_RANGE`]). 1 by default.
+	pub surface_thought_lines:   u8,
 	/// Long lines of code in chat transcripts on surfaces (code blocks,
 	/// Markdown fences) wrap at the block's width instead of scrolling
 	/// sideways; a program's own `wrap` on a block wins. On by default.
@@ -1057,36 +1065,6 @@ pub enum AutoSave {
 	OnFocusChange,
 }
 
-/// How agent work (tool calls and thoughts) reads in chat transcripts; the
-/// surface view maps it into `stencil_surface::Env` (`fold_work`,
-/// `fold_finished`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChatWork {
-	/// Each tool call and thought on its own.
-	Separate,
-	/// One line per step under "Worked for …", which stays open.
-	#[default]
-	Grouped,
-	/// Grouped, and the run folds to its head once the answer arrives.
-	Folded,
-}
-
-/// How thoughts read in chat transcripts; the surface view maps it into
-/// `stencil_surface::Env` (`expand_thoughts`, `fold_reasoning`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChatThinking {
-	/// Thoughts read in full; in a run their steps sit among the tool lines.
-	Inline,
-	/// "Thought for 5s", which opens into its steps.
-	#[default]
-	Folded,
-	/// Like [`Self::Folded`], but a thought right before a tool call folds
-	/// into that call's line.
-	InToolCalls,
-}
-
 impl Default for Settings {
 	fn default() -> Self {
 		Self {
@@ -1167,8 +1145,9 @@ impl Default for Settings {
 			surface_md_colors:       None,
 			surface_diffs:           DiffLayout::default(),
 			surface_tab_width:       TAB_WIDTH,
-			chat_work:               ChatWork::default(),
-			chat_thinking:           ChatThinking::default(),
+			surface_fold_work:       false,
+			surface_fold_thinking:   false,
+			surface_thought_lines:   1,
 			surface_wrap:            true,
 			context_bar:             true,
 			agents_tray:             true,
@@ -1471,19 +1450,15 @@ impl Settings {
 		{
 			self.unfocused_dim = 0;
 		}
-		if !values.contains_key("chat_work") {
-			match values.get("surface_fold") {
-				Some(Value::Bool(false)) => self.chat_work = ChatWork::Separate,
-				Some(Value::Bool(true)) => self.chat_work = ChatWork::Folded,
-				_ => {},
-			}
+		if !values.contains_key("surface_fold_work")
+			&& values.get("surface_fold") == Some(&Value::Bool(true))
+		{
+			self.surface_fold_work = true;
 		}
-		if !values.contains_key("chat_thinking") {
-			if values.get("expand_thoughts") == Some(&Value::Bool(true)) {
-				self.chat_thinking = ChatThinking::Inline;
-			} else if values.get("surface_fold_reasoning") == Some(&Value::Bool(true)) {
-				self.chat_thinking = ChatThinking::InToolCalls;
-			}
+		if !values.contains_key("surface_fold_thinking")
+			&& values.get("expand_thoughts") == Some(&Value::Bool(false))
+		{
+			self.surface_fold_thinking = true;
 		}
 	}
 
@@ -1556,6 +1531,9 @@ impl Settings {
 		settings.surface_tab_width = settings
 			.surface_tab_width
 			.clamp(TAB_WIDTH_RANGE.0, TAB_WIDTH_RANGE.1);
+		settings.surface_thought_lines = settings
+			.surface_thought_lines
+			.clamp(THOUGHT_LINES_RANGE.0, THOUGHT_LINES_RANGE.1);
 		settings.sqlite.clamp();
 		settings.notebook.clamp();
 		settings.carly.clamp();
@@ -1724,9 +1702,17 @@ fn keep_unread(
 
 /// Root keys earlier releases wrote that [`Settings::migrate`] carried over:
 /// a save drops them, so a successor the user changed since (an emptied
-/// widget bar) is not migrated again.
-const RETIRED: &[&str] =
-	&["status_bar", "dim_unfocused", "surface_fold", "surface_fold_reasoning", "expand_thoughts"];
+/// widget bar) is not migrated again. `chat_work` and `chat_thinking` never
+/// shipped; a save drops them all the same.
+const RETIRED: &[&str] = &[
+	"status_bar",
+	"dim_unfocused",
+	"surface_fold",
+	"surface_fold_reasoning",
+	"expand_thoughts",
+	"chat_work",
+	"chat_thinking",
+];
 
 /// Preferences a process answers once and every other keeps: a save that has
 /// not answered the first-run agent-CLI question leaves the file's answer

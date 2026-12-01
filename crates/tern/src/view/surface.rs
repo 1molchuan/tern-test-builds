@@ -225,12 +225,10 @@ pub struct Cx {
 	pub tab_width:         u8,
 	/// Runs of tool calls and thoughts fold under one head.
 	pub fold_work:         bool,
-	/// Under `fold_work`, a run folds to its head once the agent goes on.
-	pub fold_finished:     bool,
-	/// Thoughts before a tool call fold into its step.
-	pub fold_reasoning:    bool,
 	/// omp's thoughts stay open without their heads.
 	pub expand_thoughts:   bool,
+	/// Lines a folded thinking step shows before it is cut off.
+	pub thought_lines:     u8,
 	/// Code in chats wraps long lines.
 	pub wrap_code:         bool,
 	/// omp's composer draws its Markdown.
@@ -294,12 +292,9 @@ impl Cx {
 			theme_markdown: app.session.settings.md_colors() == crate::settings::MarkdownColors::Theme,
 			split_diffs: app.session.settings.surface_diffs == crate::settings::DiffLayout::Split,
 			tab_width: app.session.settings.surface_tab_width,
-			fold_work: app.session.settings.chat_work != crate::settings::ChatWork::Separate,
-			fold_finished: app.session.settings.chat_work == crate::settings::ChatWork::Folded,
-			fold_reasoning: app.session.settings.chat_thinking
-				== crate::settings::ChatThinking::InToolCalls,
-			expand_thoughts: app.session.settings.chat_thinking
-				== crate::settings::ChatThinking::Inline,
+			fold_work: app.session.settings.surface_fold_work,
+			expand_thoughts: !app.session.settings.surface_fold_thinking,
+			thought_lines: app.session.settings.surface_thought_lines,
 			wrap_code: app.session.settings.surface_wrap,
 			fold_unfocused: !app.session.settings.keep_composer_open,
 			markdown_composer: app.session.settings.composer_text
@@ -725,9 +720,8 @@ fn env<'a>(
 		split_diffs: cx.split_diffs,
 		tab_width: cx.tab_width,
 		fold_work: cx.fold_work,
-		fold_finished: cx.fold_finished,
-		fold_reasoning: cx.fold_reasoning,
 		expand_thoughts: cx.expand_thoughts,
+		thought_lines: cx.thought_lines,
 		wrap_code: cx.wrap_code,
 		chat: cx.chat,
 		chat_width: cx.chat_width,
@@ -1907,8 +1901,6 @@ impl Cx {
 			self.theme_markdown,
 			self.split_diffs,
 			self.fold_work,
-			self.fold_finished,
-			self.fold_reasoning,
 			self.expand_thoughts,
 			self.wrap_code,
 			self.markdown_composer,
@@ -1925,6 +1917,7 @@ impl Cx {
 		.hash(&mut hash);
 		(
 			self.tab_width,
+			self.thought_lines,
 			self.chat,
 			self.chat_width,
 			self.intro,

@@ -393,20 +393,12 @@ pub struct Env<'a, A: 'static> {
 	/// blocks and Markdown code (`--sf-tab` on the regions); diffs draw their
 	/// indent guides by it.
 	pub tab_width:         u8,
-	/// Tern's work "Grouped" and "Folded" choices: runs of tool calls and
-	/// thoughts in `main` read as one line per step under one "Worked for …"
-	/// head, the step running whole ([`crate::fold`]), in every chat style;
-	/// off ("Separate", the default), every block shows.
+	/// Tern's work "Folded" choice: runs of tool calls and thoughts in
+	/// `main` read as one line per step under one "Worked for …" head, the
+	/// step running whole, folding to the head once the agent goes on after
+	/// the run ([`crate::fold`]), in every chat style; off ("Separate"),
+	/// every block shows.
 	pub fold_work:         bool,
-	/// Tern's work "Folded" choice: under [`Env::fold_work`], a run folds to
-	/// its head once the agent goes on after it ([`crate::fold`]); off
-	/// ("Grouped"), a run keeps its steps' lines, finished or not, until the
-	/// user folds it from its head.
-	pub fold_finished:     bool,
-	/// Tern's thinking "In tool calls" choice: under [`Env::fold_work`], the
-	/// thoughts right before a tool call join its step, its line reading the
-	/// call; off (the default), they are a step of their own.
-	pub fold_reasoning:    bool,
 	/// Tern's thinking "Inline" choice: thoughts (sections whose chat part
 	/// is `thought`, [`is_thought`]) never fold, whatever their `collapsed` prop
 	/// says ([`Cx::held_open`]); `.sf-thoughts-open` on the regions drops a
@@ -415,6 +407,10 @@ pub struct Env<'a, A: 'static> {
 	/// a thought's steps read among the tool lines, not as a "Thought for 3s"
 	/// line. Off (the default), they fold as the program says.
 	pub expand_thoughts:   bool,
+	/// Tern's "Thought lines" setting: how many lines a folded step of a
+	/// thought (its rail, `kinds/md/rail.rs`) shows before its ellipsis; 0
+	/// reads as 1.
+	pub thought_lines:     u8,
 	/// Tern's "Wrap code" setting: `code` blocks without a `wrap` of their
 	/// own and Markdown fences wrap long lines at the block's width
 	/// (`.sf-wrap-code` on the regions) instead of scrolling sideways. A
@@ -1421,63 +1417,66 @@ struct Caption {
 /// core the kinds draw with, then one group per concern.
 pub struct State {
 	/// The surface's wire id (`sf` of events).
-	pub sf:               String,
+	pub sf:                String,
 	/// `.sf-main`, `.sf-dock`, `.sf-layer`.
-	pub regions:          [NodeId; 3],
+	pub regions:           [NodeId; 3],
 	/// The regions' scope token ([`SCOPE_ATTR`]), which the program's
 	/// stylesheets are confined below.
-	pub(crate) scope:     String,
+	pub(crate) scope:      String,
 	/// Drawn nodes by id.
-	pub nodes:            HashMap<String, Mounted>,
+	pub nodes:             HashMap<String, Mounted>,
 	/// Queued output.
-	pub out:              Vec<Output>,
+	pub out:               Vec<Output>,
 	/// DOM changed outside a sync (local toggles); the next sync reports it.
-	pub dirty:            bool,
+	pub dirty:             bool,
 	/// Nodes whose fit must run next sync (local changes).
-	pub refit:            Vec<String>,
+	pub refit:             Vec<String>,
 	/// The terminal's line height (px): the grid the mono kinds draw on.
 	/// Region text lines are [`Self::line_css`].
-	pub line:             f32,
+	pub line:              f32,
 	/// The regions are sans (`o` `font:"sans"`, class `sf-sans`): base text
 	/// in the UI face on [`SANS_LINE`] lines, code kinds still mono.
-	pub sans:             bool,
+	pub sans:              bool,
 	/// The regions' zoom ([`Env::zoom`]). Measured lengths are window px; a
 	/// length written into a region's styles is divided by it ([`Self::css`]),
 	/// and the sheets' px constants mirrored in code are multiplied by it.
-	pub zoom:             f32,
+	pub zoom:              f32,
 	/// The host's flags as of the last sync ([`Host`]).
-	pub host:             Host,
+	pub host:              Host,
 	/// The settings the DOM was drawn with ([`Look`]).
-	pub(crate) look:      Look,
+	pub(crate) look:       Look,
 	/// What the last sync drew from ([`Synced`]).
-	sync:                 Synced,
+	sync:                  Synced,
 	/// The document walk's bookkeeping besides `nodes` ([`Walk`]).
-	walk:                 Walk,
+	walk:                  Walk,
 	/// What comes to and leaves the dock ([`DockMotion`]).
-	dock_motion:          DockMotion,
+	dock_motion:           DockMotion,
 	/// The dock's composer and the decos around it ([`Composer`]).
-	pub(crate) composer:  Composer,
+	pub(crate) composer:   Composer,
 	/// The fit pass's registry and idle record ([`Fits`]).
-	fit:                  Fits,
+	fit:                   Fits,
 	/// `main`'s blocks, marks, fill and folds ([`Transcript`]).
-	pub transcript:       Transcript,
+	pub transcript:        Transcript,
 	/// The `reveal` and `scroll` requests and the find match ([`Scrolling`]).
-	pub(crate) scrolling: Scrolling,
+	pub(crate) scrolling:  Scrolling,
 	/// Keyboard focus and the editors the host's text input draws in
 	/// ([`Editing`]).
-	pub editing:          Editing,
+	pub editing:           Editing,
 	/// Pointer actions ([`Pointer`]).
-	pointer:              Pointer,
+	pointer:               Pointer,
 	/// Local view choices that outlive rebuilds ([`Local`]).
-	pub local:            Local,
+	pub local:             Local,
 	/// What the kinds draw from outside the document ([`Resources`]).
-	pub(crate) resources: Resources,
+	pub(crate) resources:  Resources,
 	/// What advances on the document clock ([`Clocks`]).
-	pub clocks:           Clocks,
+	pub clocks:            Clocks,
+	/// Rail steps that opened or folded since the last layout, with the
+	/// height (layout px) they showed, to ease from ([`kinds::md::ease`]).
+	pub(crate) rail_moves: Vec<(NodeId, f32)>,
 	/// The view's own furniture around the document's nodes ([`Chrome`]).
-	pub(crate) chrome:    Chrome,
+	pub(crate) chrome:     Chrome,
 	/// A panic while drawing ([`View::isolated`]).
-	fault:                Fault,
+	fault:                 Fault,
 }
 
 /// The host's flags as of the last sync, which handlers read between syncs.
@@ -1519,12 +1518,10 @@ pub(crate) struct Look {
 	tab_width:        u8,
 	/// [`Env::fold_work`] the DOM was drawn with.
 	fold_work:        bool,
-	/// [`Env::fold_finished`] the DOM was drawn with.
-	fold_finished:    bool,
-	/// [`Env::fold_reasoning`] the DOM was drawn with.
-	fold_reasoning:   bool,
 	/// [`Env::expand_thoughts`] the DOM was drawn with.
 	expand_thoughts:  bool,
+	/// [`Env::thought_lines`] the regions carry (`--sf-step-lines`).
+	thought_lines:    u8,
 	/// [`Env::wrap_code`] the DOM was drawn with.
 	wrap_code:        bool,
 	/// [`Env::markdown_composer`] the DOM was drawn with.
@@ -1830,6 +1827,9 @@ pub struct Clocks {
 	pub rates:          HashMap<String, (NodeId, Rate, String, bool)>,
 	/// Streaming `md` nodes typing out, by id ([`kinds::md::pace`]).
 	pub(crate) typing:  HashMap<String, kinds::md::Typing>,
+	/// Thoughts whose rail keeps its steps open after their stream ended,
+	/// by `md` id: when they fold ([`kinds::md::settle`]).
+	pub(crate) rails:   HashMap<String, f64>,
 }
 
 /// The view's own furniture around the document's nodes, each part kept

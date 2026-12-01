@@ -452,31 +452,28 @@ fn a_first_run_answer_survives_a_save_that_has_not_answered() {
 }
 
 #[test]
-fn old_fold_switches_carry_over_to_the_chat_choices() {
+fn old_fold_switches_carry_over_to_the_fold_switches() {
 	let dir = std::env::temp_dir().join(format!("tern-settings-chat-{}", std::process::id()));
 	std::fs::create_dir_all(&dir).expect("dir");
-	let cases: &[(&str, ChatWork, ChatThinking)] = &[
-		("{}", ChatWork::Grouped, ChatThinking::Folded),
-		(r#"{"surface_fold": false}"#, ChatWork::Separate, ChatThinking::Folded),
-		(r#"{"surface_fold": true}"#, ChatWork::Folded, ChatThinking::Folded),
-		(r#"{"expand_thoughts": true}"#, ChatWork::Grouped, ChatThinking::Inline),
-		(r#"{"surface_fold_reasoning": true}"#, ChatWork::Grouped, ChatThinking::InToolCalls),
+	let cases: &[(&str, bool, bool)] = &[
+		("{}", false, false),
+		(r#"{"surface_fold": true, "expand_thoughts": false}"#, true, true),
+		(r#"{"surface_fold": false, "expand_thoughts": true}"#, false, false),
 		(
-			r#"{"expand_thoughts": true, "surface_fold_reasoning": true}"#,
-			ChatWork::Grouped,
-			ChatThinking::Inline,
-		),
-		(
-			r#"{"surface_fold": false, "expand_thoughts": true, "chat_work": "grouped",
-			"chat_thinking": "folded"}"#,
-			ChatWork::Grouped,
-			ChatThinking::Folded,
+			r#"{"surface_fold": true, "expand_thoughts": false, "surface_fold_work": false,
+			"surface_fold_thinking": false}"#,
+			false,
+			false,
 		),
 	];
 	for (text, work, thinking) in cases {
 		std::fs::write(dir.join(FILE), text).expect("write");
 		let loaded = Settings::load_from(&dir);
-		assert_eq!((loaded.chat_work, loaded.chat_thinking), (*work, *thinking), "{text}");
+		assert_eq!(
+			(loaded.surface_fold_work, loaded.surface_fold_thinking),
+			(*work, *thinking),
+			"{text}"
+		);
 	}
 	let _ = std::fs::remove_dir_all(&dir);
 }

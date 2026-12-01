@@ -71,9 +71,8 @@ use crate::{
 	plugins::TurnEnd,
 	profile, program,
 	settings::{
-		AgentPlacement, BlockKind, ChatThinking, ChatWork, CrossSessionClick, DEFAULT_FONT, Headings,
-		Layout, MarkdownColors, PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation,
-		ThemePref,
+		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, Headings, Layout, MarkdownColors,
+		PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
 	},
 	view::woken::{Source, Woken},
 };
@@ -3619,17 +3618,17 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// Sets how agent work reads in chat transcripts and saves it (the
-	/// palette's "Work: …" commands and Settings call it).
-	pub fn set_chat_work(&mut self, work: ChatWork) {
-		self.settings.chat_work = work;
+	/// Turns folding agent work in chat transcripts on or off and saves it
+	/// (the palette's "Fold work" and Settings call it).
+	pub fn toggle_surface_fold_work(&mut self) {
+		self.settings.surface_fold_work = !self.settings.surface_fold_work;
 		self.save_settings();
 	}
 
-	/// Sets how thoughts read in chat transcripts and saves it (the palette's
-	/// "Thinking: …" commands and Settings call it).
-	pub fn set_chat_thinking(&mut self, thinking: ChatThinking) {
-		self.settings.chat_thinking = thinking;
+	/// Turns folding thoughts in chat transcripts on or off and saves it (the
+	/// palette's "Fold thinking" and Settings call it).
+	pub fn toggle_surface_fold_thinking(&mut self) {
+		self.settings.surface_fold_thinking = !self.settings.surface_fold_thinking;
 		self.save_settings();
 	}
 

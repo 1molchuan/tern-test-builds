@@ -158,6 +158,8 @@
 .sf-main > .sf-work-more .sf-work-more-count {
 	margin-left: 2px;
 	font-variant-numeric: tabular-nums;
+	/* its digits and "+" sit between baseline and cap height: their ink rides 1px above the icons' center */
+	transform: translateY(1px);
 }
 /* the lines the run's tools changed, and on each line its step's, as their cards' meta colors
    them: "+120 −40" */
@@ -198,10 +200,6 @@
 }
 .sf-main > .sf-work-head.open .sf-chev {
 	transform: none;
-}
-/* a run the agent still works on reads "Working": its chevron comes once the run is done */
-.sf-main > .sf-work-head.working .sf-chev {
-	display: none;
 }
 .sf-main > .sf-work-line {
 	display: flex;
@@ -970,7 +968,8 @@
 }
 .sf-section-body > .sf-rail > .sf-step:not(.sf-step-open) > .sf-step-head > .md > p {
 	margin-bottom: 0;
-	line-clamp: 1;
+	/* Tern's "Thought lines" (`--sf-step-lines`, set on the regions) */
+	line-clamp: var(--sf-step-lines, 1);
 }
 .sf-rail > .sf-step:not(.sf-step-open) > .md,
 .sf-rail .md.sf-step-again {

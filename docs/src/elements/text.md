@@ -443,9 +443,12 @@ draws without it, its next letter capitalized ("Still writing the parser…" rea
 A step said again in a row (the same title, or the same paragraph up to its closing `.` or `…`, with or
 without "Still ") draws once, a braille spinner after its head with the count in small type
 without "Still ") draws once, a ring spinner after its head with the count in small type
-(`span.sf-step-rep`), turning while it is the newest step of a thought still streaming. The newest step
-is open (`.sf-step-open`); an older one folds to its head on one line. A click on a step's head, or Enter
-or Space on it, opens or folds it, and find opens the step holding its match.
+(`span.sf-step-rep`), turning while it is the newest step of a thought still streaming. While the
+thought streams, every step is open (`.sf-step-open`), so it only grows as it's written; once it's done,
+the steps stay open for 0.8 s, then the newest stays open and an older one folds to its head, clamped to
+Tern's *Thought lines* setting (one line by default). A click on a step's head, or Enter or Space on it,
+opens or folds it, and find opens the step holding its match. A step that opens or folds eases its height
+over a quarter second, without motion under reduced motion.
 
 **User settings.** "Markdown headings" (Annotated by default) is Tern's, not a prop. Annotated: every heading is
 body size, weight 600, in the `mdHeading` color, after a quiet `#`…`######` marker (`::before`, `--t4`).

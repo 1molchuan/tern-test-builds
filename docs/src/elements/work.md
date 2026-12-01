@@ -176,7 +176,7 @@ ui.node("tool", {
 <figcaption>Collapsed with <code>preview = { tail = 3 }</code>. The chevron and the Copy and Rerun buttons show on hover.</figcaption>
 </figure>
 
-**Fold.** With Tern's *Work* setting (Settings › Agents › Chat) on Grouped (the default) or Folded, two or more
+**Fold.** With Tern's *Fold work* switch (Settings › Agents › Chat; off by default) on, two or more
 consecutive steps among `main`'s children go under one `div.sf-work-head` reading
 "Worked for 12.3s" (the summed `took`), or a shimmering "Working" while the agent
 still works on it. A step is a `tool` node, or a reply (a `col`
@@ -191,9 +191,7 @@ thoughts, Spotlight notes, usage lines and notices (`omp.notice.*`, such as a ru
 applied), and a reply holding only the gallery of what the turn's reads showed
 (`omp.reads`): its pictures show as small boxes in a grid right over the run's
 head (`div.sf-work-shots`), a click zooming one. Thought-only replies right before a
-`tool` are its reasoning under Tern's *Thinking* setting on In tool calls: they join
-its step, whose line reads the tool and whose opened view shows the thoughts above
-the tool's body.
+`tool` are a step of their own.
 See [Chat capabilities](../protocol/documents.md#chat-capabilities).
 
 The thoughts opening the reply that ends a run, before its answer, are the run's

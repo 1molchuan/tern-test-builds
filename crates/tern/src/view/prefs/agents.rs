@@ -23,7 +23,7 @@ use stencil_acp::catalog::{Agent, Launch, Source};
 use stencil_kit::prefs::actions;
 use stencil_kit::{
 	MenuItem,
-	prefs::{self as kit, row, section, segmented, switch, text},
+	prefs::{self as kit, Steps, row, section, segmented, stepper, switch, text},
 };
 use stencil_surface::Chat;
 use stencil_tern_icons::Icon;
@@ -36,7 +36,7 @@ use super::{At, Tern};
 use crate::settings::agents::{CustomAgent, McpServer};
 use crate::{
 	settings::{
-		AgentPlacement, ChatThinking, ChatWork, DEFAULT_AGENT,
+		AgentPlacement, DEFAULT_AGENT, THOUGHT_LINES_RANGE,
 		agents::{AgentSettings, McpTransport},
 	},
 	view::{commands::Command, keymap::command_label as key, menus},
@@ -244,31 +244,30 @@ fn chat(app: &mut Tern) {
 		|s| s.surface_chat,
 		|s, v| s.surface_chat = v,
 	);
-	segmented(
+	switch(
 		app,
 		sec,
-		&stencil_i18n::tr!("prefs.agents.work"),
-		&stencil_i18n::tr!("prefs.agents.work_detail"),
-		&[
-			(ChatWork::Separate, &stencil_i18n::tr!("prefs.agents.work_separate")),
-			(ChatWork::Grouped, &stencil_i18n::tr!("prefs.agents.work_grouped")),
-			(ChatWork::Folded, &stencil_i18n::tr!("prefs.agents.work_folded")),
-		],
-		|s| s.chat_work,
-		|s, v| s.chat_work = v,
+		&stencil_i18n::tr!("prefs.agents.fold_work"),
+		&stencil_i18n::tr!("prefs.agents.fold_work_detail"),
+		|s| s.surface_fold_work,
+		|s, v| s.surface_fold_work = v,
 	);
-	segmented(
+	switch(
 		app,
 		sec,
-		&stencil_i18n::tr!("prefs.agents.thinking"),
-		&stencil_i18n::tr!("prefs.agents.thinking_detail"),
-		&[
-			(ChatThinking::Inline, &stencil_i18n::tr!("prefs.agents.thinking_inline")),
-			(ChatThinking::Folded, &stencil_i18n::tr!("prefs.agents.thinking_folded")),
-			(ChatThinking::InToolCalls, &stencil_i18n::tr!("prefs.agents.thinking_in_tool_calls")),
-		],
-		|s| s.chat_thinking,
-		|s, v| s.chat_thinking = v,
+		&stencil_i18n::tr!("prefs.agents.fold_thinking"),
+		&stencil_i18n::tr!("prefs.agents.fold_thinking_detail"),
+		|s| s.surface_fold_thinking,
+		|s, v| s.surface_fold_thinking = v,
+	);
+	stepper(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.thought_lines"),
+		&stencil_i18n::tr!("prefs.agents.thought_lines_detail"),
+		|s| i64::from(s.surface_thought_lines),
+		|s, v| s.surface_thought_lines = u8::try_from(v).unwrap_or(THOUGHT_LINES_RANGE.0),
+		Steps::new(i64::from(THOUGHT_LINES_RANGE.0), i64::from(THOUGHT_LINES_RANGE.1), 1),
 	);
 	switch(
 		app,

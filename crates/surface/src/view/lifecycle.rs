@@ -58,6 +58,7 @@ impl View {
 			local: Local::default(),
 			resources: Resources::default(),
 			clocks: Clocks::default(),
+			rail_moves: Vec::new(),
 			chrome: Chrome::default(),
 			fault: Fault::None,
 		}));
@@ -221,11 +222,16 @@ impl View {
 				ui.toggle_class(el, "sf-sans", sans);
 			}
 		}
-		if refont || st.look.metrics != look || st.look.tab_width != env.tab_width {
+		if refont
+			|| st.look.metrics != look
+			|| st.look.tab_width != env.tab_width
+			|| st.look.thought_lines != env.thought_lines
+		{
 			// Diffs draw their indent guides by the tab width.
 			st.look.force = true;
 			st.look.metrics = look;
 			st.look.tab_width = env.tab_width;
+			st.look.thought_lines = env.thought_lines;
 			st.line = env.cell.h.max(1.0);
 			st.zoom = env.zoom();
 			// The grid metrics in the regions' own (zoomed) px, so they come
@@ -241,7 +247,8 @@ impl View {
 				.with_var("--sf-grid-lh", Length::Px(st.css(st.line)))
 				.with_var("--sf-cw", Length::Px(st.css(env.cell.w)))
 				.with_var("--sf-ls", Length::Px(st.css(env.cell.w - env.advance)))
-				.with_var("--sf-tab", f32::from(env.tab_width));
+				.with_var("--sf-tab", f32::from(env.tab_width))
+				.with_var("--sf-step-lines", f32::from(env.thought_lines.max(1)));
 			for &el in &st.regions {
 				ui.set_style(el, style.clone());
 			}
@@ -255,13 +262,8 @@ impl View {
 		}
 		// `main` heads and folds its runs while rendering: a new choice
 		// redraws it and measures it again.
-		if st.look.fold_work != env.fold_work
-			|| st.look.fold_finished != env.fold_finished
-			|| st.look.fold_reasoning != env.fold_reasoning
-		{
+		if st.look.fold_work != env.fold_work {
 			st.look.fold_work = env.fold_work;
-			st.look.fold_finished = env.fold_finished;
-			st.look.fold_reasoning = env.fold_reasoning;
 			st.look.force = true;
 			changed = true;
 		}
@@ -456,6 +458,7 @@ impl View {
 			changed |= kinds::md::arrived(&mut cx);
 		}
 		changed |= kinds::md::pace(&mut cx);
+		changed |= kinds::md::settle(&mut cx);
 		kinds::web::sync(&mut cx);
 		sweep_orphans(&mut cx);
 		kinds::chrome::prune(cx.ui, cx.st, doc);
@@ -597,10 +600,11 @@ impl View {
 		measure_fold(&mut cx);
 		glide_in(&mut cx);
 		fold::settle(cx.ui, cx.st);
+		let eased = kinds::md::ease(cx.ui, cx.st);
 		crate::transition::play(&mut cx);
 		let reflow = respace(&mut cx);
 		let main = cx.st.regions[0];
-		let mut changed = synced;
+		let mut changed = synced || eased;
 		// The window the last layout wants: what scrolled into reach mounts,
 		// what left it goes ([`mount_main`]).
 		if (reflow || cx.ui.items_pending(main))
@@ -739,6 +743,9 @@ impl View {
 			if let Some(t) = typing.due() {
 				due(t);
 			}
+		}
+		for &t in st.clocks.rails.values() {
+			due(t);
 		}
 		if let Some(t) = crate::hovercard::tick(ui, st, now) {
 			due(t);

@@ -19,12 +19,9 @@ you.
 
 How chats read is under Settings › Agents › Chat, and in the palette:
 **Chat style: Reader**, **Chat style: Spine**, **Chat style: Console**,
-**Work: Separate**, **Work: Grouped**, **Work: Folded** (tool calls and
-thoughts each on their own, one line per step under "Worked for …", or that
-and the run folding to its head once the answer arrives), **Thinking:
-Inline**, **Thinking: Folded**, **Thinking: In tool calls** (thoughts read in
-full, folded under "Thought for 5s", or folded into the next tool call's
-line) and **Edits: inline or split**. **Jump to start of reply** ⌘↑ (Ctrl+Shift+Z) goes back to the
+**Fold work** (tool calls and thoughts under one "Worked for …" head, one
+line per step, instead of each call on its own), **Fold thinking** (a thought
+as a "Thought for 5s" row that opens into its steps, instead of in full) and **Edits: inline or split**. Settings also has **Thought lines**: how many lines (1 to 5, 1 by default) a folded thinking step shows before it is cut off. **Jump to start of reply** ⌘↑ (Ctrl+Shift+Z) goes back to the
 start of the answer.
 
 **Copy link to session** ⌥⇧⌘C (Ctrl+Alt+Shift+C), in an omp chat's

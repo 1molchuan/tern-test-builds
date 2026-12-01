@@ -563,6 +563,7 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		&& !pass.props
 		&& !stream
 		&& !s.stream
+		&& !s.rail.held()
 		&& shown == s.shown
 		&& s.wrap == wrap
 		&& s
@@ -656,10 +657,45 @@ pub(crate) fn pace<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
 	drew
 }
 
-/// Forgets the typing and the steps picked on the rails of nodes no longer
-/// in `doc`.
+/// Folds the rails whose steps stayed open past their stream's end
+/// ([`rail::hold`]) once due by now: draws each mounted one again; one out
+/// of reach drops its clock, as nothing of it is in view.
+/// [`crate::View::sync`] calls it on the frames [`crate::View::tick`] asks
+/// for. Returns whether any drew.
+pub(crate) fn settle<A: HasUi>(cx: &mut Cx<'_, A>) -> bool {
+	let now = cx.env.now;
+	let due: Vec<String> = cx
+		.st
+		.clocks
+		.rails
+		.iter()
+		.filter(|&(_, &t)| t <= now)
+		.map(|(id, _)| id.clone())
+		.collect();
+	let mut drew = false;
+	for id in &due {
+		if cx.doc().get(id).is_some() && cx.st.nodes.contains_key(id) {
+			view::with_mounted(cx, id, |cx, node, m| {
+				render(cx, node, m, Pass { first: false, props: false });
+			});
+			drew = true;
+		}
+		cx.st.clocks.rails.remove(id);
+	}
+	drew
+}
+
+/// Eases the rail steps that opened or folded since the last layout
+/// ([`rail::ease`]). The view's fit calls it; returns whether any moved.
+pub(crate) fn ease<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
+	rail::ease(ui, st)
+}
+
+/// Forgets the typing, the rails holding their steps open and the steps
+/// picked on the rails of nodes no longer in `doc`.
 pub(crate) fn prune(st: &mut State, doc: &Document) {
 	st.clocks.typing.retain(|id, _| doc.get(id).is_some());
+	st.clocks.rails.retain(|id, _| doc.get(id).is_some());
 	st.local.steps.retain(|id, _| doc.get(id).is_some());
 }
 
@@ -734,8 +770,19 @@ fn draw<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, el: NodeId, s: &mut MdState<A>) 
 				.enumerate()
 				.map(|(index, chunk)| (chunk.src.as_str(), chunk.line, s.stream && index == tail)),
 		);
-		s.rail
-			.draw(cx.ui, el, &order, steps, cx.st.local.steps.get(id), s.stream);
+		let held = s.rail.held();
+		let hold = rail::hold(&mut cx.st.clocks.rails, id, s.stream, held, cx.env.now);
+		let st = &mut *cx.st;
+		s.rail.draw(
+			cx.ui,
+			el,
+			&order,
+			steps,
+			st.local.steps.get(id),
+			s.stream,
+			hold,
+			&mut st.rail_moves,
+		);
 	}
 }
 

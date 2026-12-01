@@ -22,12 +22,17 @@
 //!   repeat typing out never flashes up as a step of its own;
 //! - anything else (code, a list, a table) belongs to the step before it.
 //!
-//! Each step is a dot on the line and its head. Only the newest is open
-//! (its head wraps whole, its body shows); an older one folds to its head on
-//! one line. A click on a step's head, or Enter or Space on it, opens or
-//! folds it, a choice the view keeps over that default
-//! ([`crate::view::Local::steps`]); find opens a folded step holding the
-//! match ([`super::open_hit`]).
+//! Each step is a dot on the line and its head. While the thought streams,
+//! every step is open (its head wraps whole, its body shows), so the thought
+//! only grows as it is written and a view pinned to its end never jumps back;
+//! once it is done, they stay open a moment more ([`SETTLE_MS`], [`hold`]),
+//! then only the newest stays open and an older one folds to its head, on as
+//! many lines as Tern's "Thought lines" says ([`crate::Env::thought_lines`],
+//! `--sf-step-lines` on the regions). A step that opens or folds eases its
+//! height from what it showed over the work fold's motion ([`ease`]). A click
+//! on a step's head, or Enter or Space on it, opens or folds it, a choice the
+//! view keeps over that default ([`crate::view::Local::steps`]); find opens a
+//! folded step holding the match ([`super::open_hit`]).
 //!
 //! DOM: `div.sf-md.sf-rail > div.sf-step[.sf-step-title][.sf-step-open]
 //! [.sf-step-live] > (div.sf-step-head > div.md + span.sf-step-rep(span.sf-step-ring
@@ -40,15 +45,25 @@ use std::borrow::Cow;
 
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
+use stencil_kit::motion::{Frame, OUT, frames, timing};
 use stencil_markdown::{Block, Options};
 use stencil_tern_icons::Icon;
-use stencil_ui::{Event, HasUi, Key, NodeId, Tag, Ui};
+use stencil_ui::{
+	Event, HasUi, Key, NodeId, Tag, Ui,
+	anim::Fill,
+	css::{Keyword, Property},
+};
 
 use super::MdState;
 use crate::{
+	fold,
 	kinds::chips,
 	view::{self, State},
 };
+
+/// How long a thought's steps stay open once its stream ended (document
+/// ms), before all but the newest fold.
+pub(super) const SETTLE_MS: f64 = 800.0;
 
 /// What a chunk is to the rail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -231,12 +246,17 @@ pub(super) struct Rail {
 	steps: Vec<Step>,
 	/// `span.sf-step-ic`: the first step's brain, made with the rail.
 	ic:    Option<NodeId>,
+	/// The last draw kept every step open ([`hold`]).
+	held:  bool,
 }
 
 impl Rail {
 	/// Puts chunk views `roots` (one per chunk, in order) on `steps` under
-	/// `el`; `picked` holds the steps the user opened (true) or folded, and
-	/// `stream` says the thought is still being written.
+	/// `el`; `picked` holds the steps the user opened (true) or folded,
+	/// `stream` says the thought is still being written and `hold` that
+	/// every step stays open ([`hold`]). A shown step that opens or folds
+	/// goes on `moves` with its height, to ease from it ([`ease`]).
+	#[expect(clippy::too_many_arguments, reason = "one draw of the rail's inputs")]
 	pub(super) fn draw<A: 'static>(
 		&mut self,
 		ui: &mut Ui<A>,
@@ -245,7 +265,10 @@ impl Rail {
 		steps: Vec<Step>,
 		picked: Option<&HashMap<usize, bool>>,
 		stream: bool,
+		hold: bool,
+		moves: &mut Vec<(NodeId, f32)>,
 	) {
+		self.held = hold;
 		while self.els.len() < steps.len() {
 			let step = ui.create(Tag::Div);
 			ui.add_class(step, "sf-step");
@@ -289,8 +312,9 @@ impl Rail {
 			let open = picked
 				.and_then(|p| p.get(&i))
 				.copied()
-				.unwrap_or(i == newest);
+				.unwrap_or(hold || i == newest);
 			ui.toggle_class(els.step, "sf-step-title", step.title);
+			moving(ui, els.step, open, moves);
 			ui.toggle_class(els.step, "sf-step-open", open);
 			if step.folds() {
 				ui.set_attr(els.head, "role", "button");
@@ -333,7 +357,13 @@ impl Rail {
 			ui.remove(els.step);
 		}
 		self.steps.clear();
+		self.held = false;
 		ui.toggle_class(el, "sf-rail", false);
+	}
+
+	/// Whether the last draw kept every step open ([`hold`]).
+	pub(super) const fn held(&self) -> bool {
+		self.held
 	}
 
 	/// The step chunk `chunk` is on and the chunk its words show in: its
@@ -367,6 +397,97 @@ fn brain<A: 'static>(ui: &mut Ui<A>) -> NodeId {
 	ic
 }
 
+/// Whether the steps of `md` node `id`'s rail stay open: while it streams,
+/// and for [`SETTLE_MS`] once it ended after a draw that `held` them, on a
+/// clock in `clocks` ([`super::settle`] draws it again when due). A rail
+/// drawn first once its stream ended holds nothing.
+pub(super) fn hold(
+	clocks: &mut HashMap<String, f64>,
+	id: &str,
+	stream: bool,
+	held: bool,
+	now: f64,
+) -> bool {
+	if stream {
+		clocks.remove(id);
+		return true;
+	}
+	if !held {
+		clocks.remove(id);
+		return false;
+	}
+	let due = if let Some(&due) = clocks.get(id) {
+		due
+	} else {
+		clocks.insert(id.to_owned(), now + SETTLE_MS);
+		now + SETTLE_MS
+	};
+	if now < due {
+		return true;
+	}
+	clocks.remove(id);
+	false
+}
+
+/// Puts shown step `step` on `moves` with its laid-out height when it is
+/// about to open (`open`) or fold.
+fn moving<A: 'static>(ui: &Ui<A>, step: NodeId, open: bool, moves: &mut Vec<(NodeId, f32)>) {
+	let layout = ui.node(step).layout();
+	if ui.has_class(step, "sf-step-open") != open && layout.has_box {
+		moves.retain(|&(el, _)| el != step);
+		moves.push((step, layout.height));
+	}
+}
+
+/// Eases the steps on `st`'s rail moves, now laid out, from the height they
+/// showed to their new one over the work fold's motion ([`fold::motion_ms`]),
+/// what overflows meanwhile cut ([`fold::CUT`]). The view's fit calls it;
+/// returns whether a step moved.
+pub(super) fn ease<A: 'static>(ui: &mut Ui<A>, st: &mut State) -> bool {
+	if st.rail_moves.is_empty() {
+		return false;
+	}
+	let moves = std::mem::take(&mut st.rail_moves);
+	let Some(ms) = fold::motion_ms(ui, st) else {
+		return false;
+	};
+	let zoom = st.zoom;
+	let mut moved = false;
+	for (el, from) in moves {
+		if !ui.contains(el) || !ui.node(el).layout().has_box {
+			continue;
+		}
+		let node = ui.node(el);
+		let (l, style) = (node.layout(), &node.style().computed);
+		// `height` sets the content box unless the step sizes its border box.
+		let frame = if style.keyword(Property::BoxSizing) == Some(Keyword::BorderBox) {
+			0.0
+		} else {
+			l.padding.top + l.padding.bottom + l.border.top + l.border.bottom
+		};
+		let (from, to) = ((from - frame) / zoom, (l.height - frame) / zoom);
+		if (from - to).abs() < 0.5 {
+			continue;
+		}
+		ui.animate(
+			el,
+			frames([
+				Frame::new()
+					.set(Property::Height, format!("{from}px"))
+					.set(Property::MinHeight, "0px")
+					.set(Property::ClipPath, fold::CUT),
+				Frame::new()
+					.set(Property::Height, format!("{to}px"))
+					.set(Property::MinHeight, "0px")
+					.set(Property::ClipPath, fold::CUT),
+			]),
+			timing(ms, OUT, Fill::None),
+		);
+		moved = true;
+	}
+	moved
+}
+
 /// Opens (`open`) or folds step `i` of `md` node `id`'s rail, and keeps the
 /// choice over the default.
 pub(super) fn set_open<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str, i: usize, open: bool) {
@@ -379,6 +500,7 @@ pub(super) fn set_open<A: HasUi>(st: &mut State, ui: &mut Ui<A>, id: &str, i: us
 	else {
 		return;
 	};
+	moving(ui, els.0, open, &mut st.rail_moves);
 	ui.toggle_class(els.0, "sf-step-open", open);
 	if ui.attr(els.1, "aria-expanded").is_some() {
 		ui.set_attr(els.1, "aria-expanded", if open { "true" } else { "false" });

@@ -1328,12 +1328,18 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 			Command::Chat(chat) if chat == s.settings.surface_chat => {
 				stencil_i18n::tr!("core.palette.current").into_owned()
 			},
-			Command::ChatWork(work) if work == s.settings.chat_work => {
-				stencil_i18n::tr!("core.palette.current").into_owned()
-			},
-			Command::ChatThinking(thinking) if thinking == s.settings.chat_thinking => {
-				stencil_i18n::tr!("core.palette.current").into_owned()
-			},
+			Command::FoldWork => (if s.settings.surface_fold_work {
+				stencil_i18n::tr!("core.palette.on")
+			} else {
+				stencil_i18n::tr!("core.palette.off")
+			})
+			.into_owned(),
+			Command::FoldThinking => (if s.settings.surface_fold_thinking {
+				stencil_i18n::tr!("core.palette.on")
+			} else {
+				stencil_i18n::tr!("core.palette.off")
+			})
+			.into_owned(),
 			Command::FontUp | Command::FontDown | Command::FontReset => {
 				format!("{}px", s.settings.font_size)
 			},

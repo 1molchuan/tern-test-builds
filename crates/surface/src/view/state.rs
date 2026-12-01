@@ -108,8 +108,6 @@ impl State {
 			&& self.look.split_diffs == env.split_diffs
 			&& self.look.tab_width == env.tab_width
 			&& self.look.fold_work == env.fold_work
-			&& self.look.fold_finished == env.fold_finished
-			&& self.look.fold_reasoning == env.fold_reasoning
 			&& self.look.expand_thoughts == env.expand_thoughts
 			&& self.look.wrap_code == env.wrap_code
 			&& self.look.markdown == env.markdown_composer
@@ -130,6 +128,8 @@ impl State {
 				.typing
 				.values()
 				.all(|typing| !typing.ready(env.now))
+			&& self.clocks.rails.values().all(|&t| env.now < t)
+			&& self.look.thought_lines == env.thought_lines
 			&& self
 				.sync
 				.drawn

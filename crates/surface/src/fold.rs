@@ -3,8 +3,8 @@
 //! Consecutive `main` blocks that are the agent's work read as steps under
 //! one "Worked for 12.3s" head, so the answer reads as a conversation and
 //! the work stays legible while it runs. A step is a tool call, with the
-//! thought-only replies right before it (its reasoning) when they fold into
-//! it ([`Env::fold_reasoning`]), or thought-only replies, with the blocks
+//! thought-only replies (always a step of their own, apart from the call
+//! after them), with the blocks
 //! after it that add nothing of their
 //! own: notes and notices (chat parts `note`, `notice`; omp's Spotlight
 //! notes, usage lines and notices such as a rule applied),
@@ -32,18 +32,18 @@
 //! show as themselves); one thought alone does. While the agent still works
 //! on a run (nothing after it but an answer being written, no finished turn's
 //! footer in it, [`Run::working`]), its head reads "Working", shimmering,
-//! without its chevron. The head's duration runs from
-//! the first step's that is no event, by its `at` (when the program says the
-//! block began), to where the last of them ended ([`ended`]: a block's `at`
-//! plus its own `took`) or its answer's `at` when that comes later, plus the
-//! thoughts opening that answer: a run a toast, an interrupt or a prompt ends
-//! still reads the time it took. Without stamps it sums the steps' `took`
-//! (a tool's, or a thought's on its thinking section), none when no step has
-//! one. Beside it, the lines the run's tools added and removed (their meta's
-//! `+N −N`, nested tools' too) read as one diff stat ([`Stat`]), and each
-//! step's line reads its own beside its text (an event's, its receipt's,
-//! adds nothing to the head's). A run sits right under the
-//! block before it; the space goes after it, before its answer.
+//! its chevron as once the run is done (`›` while it holds steps, `⌄` showing
+//! every one). The head's duration runs from the first step's that is no event,
+//! by its `at` (when the program says the block began), to where the last of
+//! them ended ([`ended`]: a block's `at` plus its own `took`) or its answer's
+//! `at` when that comes later, plus the thoughts opening that answer: a run a
+//! toast, an interrupt or a prompt ends still reads the time it took. Without
+//! stamps it sums the steps' `took` (a tool's, or a thought's on its thinking
+//! section), none when no step has one. Beside it, the lines the run's tools
+//! added and removed (their meta's `+N −N`, nested tools' too) read as one diff
+//! stat ([`Stat`]), and each step's line reads its own beside its text (an
+//! event's, its receipt's, adds nothing to the head's). A run sits right under
+//! the block before it; the space goes after it, before its answer.
 //!
 //! A step reads as one line: the tool's icon and intent (else its title, the
 //! command beside it), the command and the time on hover; thoughts read
@@ -63,24 +63,22 @@
 //! the line reads their star and the tokens they saved together ("★ 2.2k",
 //! [`Spot`]), always shown, and a click on it runs the first note's click
 //! action. Which steps show ([`Head::show`]):
+//! - a run shows the lines of its last [`RECENT`] + 1 steps, open or done,
+//!   holding the steps before them only when two or more (else they show);
 //! - an open run shows its last step whole (`sf-work-now`), and a thought still
-//!   streaming (folding into no call's step until it ends), under the lines of
-//!   the [`RECENT`] steps before it, or of every step when runs keep their
-//!   lines ([`Env::fold_finished`] off);
-//! - with [`Env::fold_finished`], a run folds to its head once the agent goes
-//!   on after it (off, it keeps its lines): a reply that answers ([`answer`]:
-//!   more than thoughts, no failure, not `interrupted`) once nothing in it
-//!   streams ([`streams`]), or a tool call, unless it follows a reply that has
-//!   not finished (streaming, interrupted, failed) with no prompt between; so a
-//!   cancel, an interrupted reply and the call it cut, a failed request, a
-//!   prompt alone, thoughts, an event or an answer still being written leave it
-//!   open;
+//!   streaming whole until it ends;
+//! - a run is done once the agent goes on after it, its last step then a line
+//!   too, never whole: a reply that answers ([`answer`]: more than thoughts, no
+//!   failure, not `interrupted`) once nothing in it streams ([`streams`]), or a
+//!   tool call, unless it follows a reply that has not finished (streaming,
+//!   interrupted, failed) with no prompt between; so a cancel, an interrupted
+//!   reply and the call it cut, a failed request, a prompt alone, thoughts, an
+//!   event or an answer still being written leave it open;
 //! - the steps the head holds while others show read on a line of their own
 //!   under it (and under its pictures), over the lines that show: their tools'
 //!   icons and "+12" ([`More`]);
-//! - a click on the head lines up every step, and folds them back (to the head
-//!   alone, the growing step too, when runs keep their lines); a click on the
-//!   steps it holds lines them up too;
+//! - a click on the head, open or done, lines up every step, and folds them
+//!   back to the last few; a click on the steps it holds lines them up too;
 //! - a click on a line shows its step under it (`sf-work-open`), its
 //!   disclosures' own heads hidden: the line is its head. What they fold away
 //!   (its thoughts, a tool's hidden body) opens; a tool or card collapsed to a
@@ -114,8 +112,6 @@
 //! opened close once its blocks have folded.
 //!
 //! [`Env::fold_work`]: crate::Env::fold_work
-//! [`Env::fold_reasoning`]: crate::Env::fold_reasoning
-//! [`Env::fold_finished`]: crate::Env::fold_finished
 //! [`Env::expand_thoughts`]: crate::Env::expand_thoughts
 
 use stencil_hash::{HashMap, HashSet};
@@ -147,7 +143,7 @@ const RECENT: usize = 4;
 
 /// How long the fold's motion runs (ms): what folds closing, and what takes
 /// its place growing in.
-const MOTION_MS: f64 = 260.0;
+pub(crate) const MOTION_MS: f64 = 260.0;
 
 /// A run's head, keyed in [`Transcript::folds`](crate::view::Transcript::folds)
 /// by the run's first block id, with the run as last found and the lines
@@ -174,14 +170,9 @@ pub struct Head {
 	///
 	/// [`Env::expand_thoughts`]: crate::Env::expand_thoughts
 	inline:       bool,
-	/// It folds to its head once the agent goes on ([`Env::fold_finished`]);
-	/// off, it keeps every step's line until the user folds it.
-	///
-	/// [`Env::fold_finished`]: crate::Env::fold_finished
-	finished:     bool,
-	/// The user showed every step (`true`) or folded the run to its head
-	/// (`false`) from the head; `None` until they do ([`Head::all`]).
-	all:          Option<bool>,
+	/// The user showed every step from the head, or find revealed a step
+	/// it holds ([`Head::all`]); off, the run folds as it goes.
+	all:          bool,
 	/// The steps the user opened from their lines, by first block id.
 	opened:       HashSet<String>,
 	/// The disclosures each opened step found collapsed, by its first block
@@ -214,30 +205,27 @@ impl Head {
 		}
 	}
 
-	/// Whether it shows every step: as the user chose from the head, else
-	/// when it keeps its lines ([`Head::finished`] off).
-	fn all(&self) -> bool {
-		self.all.unwrap_or(!self.finished)
+	/// Whether it shows every step, as the user chose from the head.
+	const fn all(&self) -> bool {
+		self.all
 	}
 
 	/// The user shows every step (`all`) or folds the run to its head: a
 	/// click on the head, or find revealing a step it holds ([`open`]).
 	const fn show_all(&mut self, all: bool) {
-		self.all = Some(all);
+		self.all = all;
 	}
 
 	/// What step `i` shows.
 	fn show(&self, i: usize) -> Show {
 		let last = self.steps.len() - 1;
 		let all = self.all();
-		if !all && !self.finished {
-			// Folded by the user while it keeps its lines: the head holds
-			// every step, the growing one too.
-			Show::Gone
-		} else if !self.done && (i == last || self.steps[i].live) {
+		if !self.done && (i == last || self.steps[i].live) {
 			// The growing step, or a thought still streaming.
 			Show::Now
-		} else if !all && (self.done || i + RECENT < last) {
+		} else if !all && last.saturating_sub(RECENT) >= 2 && i + RECENT < last {
+			// Held only two or more at once: the row holding them takes a
+			// line, so holding one saves nothing.
 			Show::Gone
 		} else if self.inline && matches!(self.steps[i].act, Act::Thoughts) {
 			Show::Inline
@@ -349,8 +337,7 @@ fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
 /// own (`div.sf-deco.sf-work-more`) under the head and its pictures, over
 /// the lines that show: the icons of their tools, first seen first, up to
 /// [`More::ICONS`], and their count ("+12"); a click lines them up, as one
-/// on the head does. Only a run's last step can be thoughts alone, and it
-/// never hides.
+/// on the head does. A thought step held reads a brain.
 struct More {
 	el:        NodeId,
 	icons:     [NodeId; Self::ICONS],
@@ -529,7 +516,8 @@ impl Stat {
 	/// other than those of `+N −N` words alone ("11m24s · $0.58" of
 	/// "+184 −41 · 11m24s · $0.58").
 	fn rest(meta: &str) -> String {
-		meta.split(" · ")
+		meta
+			.split(" · ")
 			.filter(|part| !part.split(' ').all(|w| Self::word(w).is_some()))
 			.collect::<Vec<_>>()
 			.join(" · ")
@@ -981,7 +969,7 @@ pub fn sync<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node, region: NodeId, rescan: b
 /// every run lose the marks, and each head reads its run.
 fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 	let runs = if cx.env.fold_work {
-		runs(cx.doc(), main, cx.env.fold_reasoning)
+		runs(cx.doc(), main)
 	} else {
 		Vec::new()
 	};
@@ -1086,7 +1074,6 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 		head.steps = run.steps;
 		head.done = run.done;
 		head.inline = cx.env.expand_thoughts;
-		head.finished = cx.env.fold_finished;
 		for step in &head.steps {
 			if let Some(line) = head.lines.get_mut(&step.ids[0]) {
 				draw(cx.ui, line, step);
@@ -1117,8 +1104,7 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 		steps: Vec::new(),
 		done: false,
 		inline: false,
-		finished: false,
-		all: None,
+		all: false,
 		opened: HashSet::default(),
 		opens: HashMap::default(),
 		pending_open: HashSet::default(),
@@ -1860,7 +1846,7 @@ pub fn settle<A: 'static>(ui: &mut Ui<A>, st: &mut State) {
 
 /// How long the fold's motion runs (ms); `None` where it plays none: under
 /// reduced motion, or out of sight ([`State::out_of_sight`]).
-fn motion_ms<A: 'static>(ui: &Ui<A>, st: &State) -> Option<f64> {
+pub(crate) fn motion_ms<A: 'static>(ui: &Ui<A>, st: &State) -> Option<f64> {
 	(!ui.reduced_motion && !st.out_of_sight()).then_some(MOTION_MS)
 }
 
@@ -1901,7 +1887,7 @@ fn room<A: 'static>(ui: &Ui<A>, el: NodeId, zoom: f32) -> (f32, f32) {
 /// What a closing or growing `el` shows: its box, and what spills past its
 /// sides and top (a ring, a shadow); what overflows its shrunken bottom is
 /// cut.
-const CUT: &str = "inset(-40px -40px 0px -40px)";
+pub(crate) const CUT: &str = "inset(-40px -40px 0px -40px)";
 
 /// Starts `el` closing over `ms`: its height goes and its bottom margin
 /// gives back the rest of its [`room`], so what follows rises as it fades,
@@ -1963,7 +1949,7 @@ fn ease_top<A: 'static>(ui: &mut Ui<A>, el: NodeId, from: f32, ms: f64) {
 }
 
 /// The runs of steps among `main`'s children (two steps or more).
-fn runs(doc: &Document, main: &Node, reasoning: bool) -> Vec<Run> {
+fn runs(doc: &Document, main: &Node) -> Vec<Run> {
 	let mut out: Vec<Run> = Vec::new();
 	let mut cur: Vec<Step> = Vec::new();
 	// The block before is a reply holding only thoughts: the next one
@@ -2028,22 +2014,7 @@ fn runs(doc: &Document, main: &Node, reasoning: bool) -> Vec<Run> {
 			Some(Work::Thoughts(took, live)) => {
 				cur.push(Step { live, ..Step::new(id, took, Act::Thoughts) });
 			},
-			Some(Work::Call(call, took)) => match cur.last_mut() {
-				// The thoughts right before a call are its reasoning: with
-				// `reasoning` they join its step, the line reading the call,
-				// once they ended (a live thought shows whole).
-				Some(step)
-					if reasoning
-						&& matches!(step.act, Act::Thoughts)
-						&& step.at == step.ids[0]
-						&& !step.live =>
-				{
-					step.ids.push((**id).to_owned());
-					step.took = sum(step.took, took);
-					step.act = Act::Call(call);
-				},
-				_ => cur.push(Step::new(id, took, Act::Call(call))),
-			},
+			Some(Work::Call(call, took)) => cur.push(Step::new(id, took, Act::Call(call))),
 			Some(Work::Event(event)) => cur.push(Step::new(id, None, Act::Event(event))),
 			None => match (cur.last_mut(), node) {
 				(Some(step), Some(node)) if carried(doc, node) => {
