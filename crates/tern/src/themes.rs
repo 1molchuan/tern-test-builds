@@ -1321,7 +1321,11 @@ fn live(orange: Rgb8, blue: Rgb8, cyan: Rgb8, taken: [Rgb8; 4], bg: Rgb8) -> Rgb
 		.map(f64::from)
 		.max_by(|&a, &b| clearance(a).total_cmp(&clearance(b)))
 		.expect("nonempty hue range");
-	let l = if bg.relative_luminance() < 0.179 { 0.76 } else { 0.52 };
+	let l = if bg.relative_luminance() < 0.179 {
+		0.76
+	} else {
+		0.52
+	};
 	lch(l, 0.13, h).with_contrast(bg, 4.5)
 }
 
@@ -1617,7 +1621,11 @@ fn token_colors(json: &Json, grounds: &[Rgb8]) -> [Option<Rgb8>; OMP_TOKENS.len(
 		let (token, _) = OMP_TOKENS[i];
 		let color = json.color(token).filter(|_| !is_fill(token))?;
 		let min = if hairline(token) { 3.0 } else { 4.5 };
-		Some(grounds.iter().fold(color, |c, &on| c.with_contrast(on, min)))
+		Some(
+			grounds
+				.iter()
+				.fold(color, |c, &on| c.with_contrast(on, min)),
+		)
 	})
 }
 

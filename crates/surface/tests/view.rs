@@ -11980,11 +11980,7 @@ fn what_the_reads_showed_rides_with_the_run_over_its_head_in_boxes_shaped_like_i
 	assert_eq!(at(shots[0]).map(|i| i + 1), at(heads[0]), "right over the head");
 	let boxes = ui.children(shots[0]).to_vec();
 	pane.app.ui.flush();
-	assert_eq!(
-		pane.app.ui.box_size(boxes[0]),
-		gfx::Size::new(80.0, 80.0),
-		"square while it loads"
-	);
+	assert_eq!(pane.app.ui.box_size(boxes[0]), gfx::Size::new(80.0, 80.0), "square while it loads");
 	image_callbacks_until(&mut pane, |pane| {
 		boxes
 			.iter()

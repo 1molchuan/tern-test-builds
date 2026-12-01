@@ -14,10 +14,10 @@
 //! [`crate::thoughts`] draws as one thought). The thoughts opening the reply
 //! that ends a run, before its answer, are the run's last step: they fold
 //! inside the reply, its line sits before it. A run of one tool call gets no
-//! head; one thought alone does. The head's duration runs from the first step's `at` (when
-//! the program says the block began) to its answer's, plus the thoughts
-//! opening that answer; without both stamps it sums the steps' `took` (a
-//! tool's, or a thought's on its thinking section), none when no step has
+//! head; one thought alone does. The head's duration runs from the first step's
+//! `at` (when the program says the block began) to its answer's, plus the
+//! thoughts opening that answer; without both stamps it sums the steps' `took`
+//! (a tool's, or a thought's on its thinking section), none when no step has
 //! one. Beside it, the lines the run's tools added and removed (their meta's
 //! `+N −N`, nested tools' too) read as one diff stat ([`Stat`]), and each
 //! step's line reads its own beside its text. A run sits right under the

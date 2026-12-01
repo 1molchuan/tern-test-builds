@@ -335,16 +335,15 @@ fn show(app: &mut Tern, key: u64, pinned: bool) {
 		]);
 		ui.animate(handle.root, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));
 	}
-	app.widgets.cards.shown =
-		Some(Shown {
-			key,
-			id: placed.id,
-			handle,
-			card: Some(content),
-			pinned,
-			painted: false,
-			spot: None,
-		});
+	app.widgets.cards.shown = Some(Shown {
+		key,
+		id: placed.id,
+		handle,
+		card: Some(content),
+		pinned,
+		painted: false,
+		spot: None,
+	});
 	super::sync(app);
 }
 
@@ -748,7 +747,14 @@ mod tests {
 		let (key, widget) = (app.widgets.slots[0].key, app.widgets.slots[0].root);
 		show(&mut app, key, true);
 		stencil_window::update(&mut app, 100.0);
-		let card = app.widgets.cards.shown.as_ref().expect("the card shows").handle.root;
+		let card = app
+			.widgets
+			.cards
+			.shown
+			.as_ref()
+			.expect("the card shows")
+			.handle
+			.root;
 		let body = app.ui.body();
 		app.ui.style(body).set(Property::Opacity, 0.99);
 		let flushes = app.ui.flush_times().flushes;
