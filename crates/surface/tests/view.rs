@@ -8366,6 +8366,153 @@ fn a_picker_list_grown_taller_draws_rows_to_its_new_bottom() {
 	assert!(bottom >= h, "rows reach the grown list's bottom: {bottom} < {h}");
 }
 
+/// A rows picker's props showing entries `at…at + n` (ids `s<index>`) of a
+/// list `size` long.
+fn windowed_picker(at: usize, n: usize, size: usize, selected: &str) -> Value {
+	let ids: Vec<String> = (at..at + n).map(|i| format!("s{i}")).collect();
+	let items: Vec<Value> = ids
+		.iter()
+		.map(|id| json!({"id": id, "label": format!("Session {id}")}))
+		.collect();
+	json!({
+		"title": "Sessions", "size": "lg", "layout": "rows", "items": items, "order": ids,
+		"selected": selected, "window": {"at": at, "size": size},
+	})
+}
+
+/// Opens picker `pk` with `props`, its rows mounted as a host's window
+/// wants them, and returns its list scroller and rows.
+fn open_picker(pane: &mut Pane, props: Value) -> (NodeId, NodeId) {
+	pane.app.ui.set_lazy(true);
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "pk", "layer", null, {"id": "pk", "k": "picker", "p": props}]]));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let find = |class: &str| {
+		ui.nodes
+			.iter()
+			.map(|(id, _)| id)
+			.find(|id| ui.is_attached(*id) && ui.has_class(*id, class))
+			.expect("the list is drawn")
+	};
+	(find("pk-scroll"), find("pk-rows"))
+}
+
+/// The `range` events queued since the last take, as `(from, to)`.
+fn ranges(pane: &mut Pane) -> Vec<(u64, u64)> {
+	pane
+		.events()
+		.into_iter()
+		.filter(|ev| ev["ev"] == "range")
+		.map(|ev| {
+			assert_eq!(ev["id"], "pk");
+			(ev["from"].as_u64().expect("from"), ev["to"].as_u64().expect("to"))
+		})
+		.collect()
+}
+
+#[test]
+fn a_windowed_picker_lays_out_the_whole_list_and_reveals_its_selection() {
+	let mut pane = Pane::new();
+	let (list, rows) = open_picker(&mut pane, windowed_picker(1000, 50, 5000, "s1020"));
+	let sel = all(&pane, "#pk-s1020")[0];
+	let ui = &mut pane.app.ui;
+	let row_h = ui.box_size(sel).h;
+	assert!(
+		ui.scroll_size(list).h >= 5000.0 * row_h,
+		"the list runs 5000 rows long: {} for rows {row_h} tall",
+		ui.scroll_size(list).h
+	);
+	let top = ui.offset_in(sel, rows)[1];
+	assert!((top - 1020.0 * row_h).abs() < 1.0, "row 1020 sits at {top}");
+	let (selected, viewport) = (ui.rect(sel), ui.rect(list));
+	assert!(
+		selected.y >= viewport.y && selected.bottom() <= viewport.bottom() + 0.5,
+		"the selection is revealed: {selected:?} in {viewport:?}"
+	);
+	assert!(ui.has_class(sel, "sel"));
+	assert!(
+		ranges(&mut pane).iter().all(|&(from, _)| from >= 900),
+		"no rows mounted before the reveal are asked for"
+	);
+}
+
+#[test]
+fn scrolling_a_windowed_picker_into_placeholders_asks_once_for_the_mounted_span() {
+	let mut pane = Pane::new();
+	let (list, _) = open_picker(&mut pane, windowed_picker(0, 50, 5000, "s0"));
+	assert_eq!(ranges(&mut pane), [], "the rows in sight are loaded");
+	let row_h = pane.app.ui.box_size(all(&pane, "#pk-s0")[0]).h;
+	pane
+		.app
+		.ui
+		.scroll_to(list, 0.0, 2000.0 * row_h, ScrollBehavior::Instant);
+	pane.sync();
+	let asked = ranges(&mut pane);
+	let [(from, to)] = asked[..] else {
+		panic!("one range asked: {asked:?}")
+	};
+	assert!(from <= 2000 && to > 2000, "the span reaches the rows in sight: {from}..{to}");
+	let pending = all(&pane, ".pk-row.pend");
+	assert_eq!(pending.len() as u64, to - from, "the span is the rows mounted");
+	assert!(
+		pending
+			.iter()
+			.all(|&row| pane.app.ui.node(row).attr("data-pk".into()).is_none()),
+		"placeholders take no clicks"
+	);
+	pane.sync();
+	pane.frame(json!([["set", "pk", {"title": "Sessions again"}]]));
+	pane.sync();
+	assert_eq!(ranges(&mut pane), [], "the span asked for last is not asked again");
+}
+
+#[test]
+fn a_windowed_picker_moving_its_window_is_no_new_row_set() {
+	let mut pane = Pane::new();
+	let (list, rows) = open_picker(&mut pane, windowed_picker(0, 50, 5000, "s0"));
+	let row_h = pane.app.ui.box_size(all(&pane, "#pk-s0")[0]).h;
+	pane
+		.app
+		.ui
+		.scroll_to(list, 0.0, 20.0 * row_h, ScrollBehavior::Instant);
+	pane.sync();
+	let row_at = |pane: &Pane| {
+		let ui = &pane.app.ui;
+		ui.offset_in(all(pane, "#pk-s25")[0], rows)[1] - ui.node(list).scroll[1]
+	};
+	let before = row_at(&pane);
+	let arriving = |pane: &Pane| {
+		all(pane, ".pk-row")
+			.into_iter()
+			.filter(|&row| {
+				let ui = &pane.app.ui;
+				ui.is_attached(row) && (ui.has_class(row, "arr-a") || ui.has_class(row, "arr-b"))
+			})
+			.count()
+	};
+	// The selection leaves the window as it moves down the list.
+	pane.frame(json!([["set", "pk", windowed_picker(10, 50, 5000, "s0")]]));
+	pane.sync();
+	assert_eq!(arriving(&pane), 0, "the rows do not arrive again");
+	assert_eq!(row_at(&pane), before, "the list stays where it was scrolled");
+	assert!(all(&pane, "#pk-s0").is_empty() && all(&pane, ".pk-selbar.sf-hidden").len() == 1);
+	// Another list (a query) is a new row set.
+	pane.frame(json!([["set", "pk", windowed_picker(10, 50, 4000, "s10")]]));
+	pane.sync();
+	assert!(arriving(&pane) > 0, "a new list arrives");
+}
+
+#[test]
+fn a_windowed_pickers_count_reads_the_whole_list() {
+	let mut pane = Pane::new();
+	open_picker(&mut pane, windowed_picker(0, 50, 5000, "s0"));
+	assert_eq!(only_text(&pane, ".pk-count"), "5,000");
+	pane.frame(json!([["set", "pk", {"total": 6000}]]));
+	pane.sync();
+	assert_eq!(only_text(&pane, ".pk-count"), "5,000 of 6,000");
+}
+
 #[test]
 fn a_reveal_in_a_sheet_scrolls_the_sheet_to_the_node() {
 	let mut pane = Pane::new();

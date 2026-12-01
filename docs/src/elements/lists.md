@@ -1442,7 +1442,7 @@ builder.
 | `state` | `"ready"` \| `"loading"` \| `"error"` | `"ready"` | `loading` shows 8 skeleton rows and `…` as the count; `error` shows `message` in an alert card. Sets `.st-loading` / `.st-error` |
 | `message` | Spans | none | Error card text for `state = "error"` |
 | `empty` | Spans | `"No <noun> yet"` | Text when there are no rows and `query` is empty |
-| `total` | `number` | none | Catalog size; the count reads `"<shown> of <total>"` when it differs |
+| `total` | `number` | none | Catalog size; the count reads `"<shown> of <total>"` when it differs (`<shown>` is `window.size` with a `window`) |
 
 ### Rows: `items`, `order`, selection
 
@@ -1452,7 +1452,8 @@ builder.
 | `itemsAdd` | `{ PickerItem }` | none | Items added to (or replacing in) the catalog by `id` |
 | `itemsDel` | `{ string }` | none | Item ids removed from the catalog |
 | `order` | `{ string \| {group, label, count?} }` | `items` order | What to show, in order: item ids (unknown ids are skipped) and group headers. A header is any table with a `group` field; it shows `label` and an optional `count` (thousands-separated) |
-| `selected` | `string` | none | Selected item id: the selection bar, `aria-activedescendant` |
+| `window` | `{at, size}` | none | `order` is entries `at … at + #order - 1` (0-based) of a list `size` long (at most 1,048,576), item ids only (needs the `window` feature). Tern lays the whole list out; the entries `order` lacks are skeleton rows as tall as `order`'s first item (an item's without a detail line when `order` is empty) that take no clicks or selection, and it sends `range` as they come into sight. Moving the window over the same list (same `size`, every entry loaded before and after the same id) keeps the rows in place: no arrival, no scroll back to the selection. `tiles` and `flow = "up"` ignore it |
+| `selected` | `string` | none | Selected item id: the selection bar, `aria-activedescendant`. With a `window` it may lie outside it: no selection shows until a window holds it, so move the window to hold the selection whenever you move the selection |
 | `current` | `{ string }` | `{}` | Item ids marked current with a check (`.cur`); while any is current every row keeps the check slot (`.has-cur`) |
 | `hits` | `{ [id]: { {from, to} } }` | none | Match ranges per item id: positional `{from, to}` pairs (JSON `[[0, 2]]`), UTF-16 `[from, to)` offsets in the label's plain text; overrides the item's own `hits` |
 | `columns` | `{ Column }` | `{}` | Fact columns, at most 8 |
@@ -1533,8 +1534,9 @@ pane scrolls it into view once per move (wheel scrolling stays free). Without
 | Confirm strip buttons | `act = <confirm.act or "confirm">`, or `act = "cancel"` |
 | Empty state `Clear search` | `{ev = "action", id, act = "clear"}` |
 | Empty or error state button | `{ev = "action", id, act = <that action's id>}` |
+| Scroll placeholder rows of a `window` into sight | `{ev = "range", id, from, to}`: the entries mounted, overscan included (`from` inclusive, `to` exclusive, indices of the whole list), once per span; answer with a `window` covering it |
 
-Group headers send nothing. Keys are yours: handle them in `key`.
+Group headers and placeholder rows send nothing. Keys are yours: handle them in `key`.
 
 ### Styling
 

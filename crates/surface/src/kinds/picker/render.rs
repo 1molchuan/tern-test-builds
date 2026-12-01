@@ -416,13 +416,47 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		regrow = true;
 	}
 	let mut arrive = false;
-	if changed(&mut ps.drawn, "order", get("order")) || layout != ps.layout || regrow {
+	let order_changed = changed(&mut ps.drawn, "order", get("order"));
+	let window_changed = changed(&mut ps.drawn, "window", get("window"));
+	if order_changed || window_changed || layout != ps.layout || regrow {
 		let order = p.arr("order");
 		// A phone's roles fold their fallbacks into the role's page.
 		let folded = ps.phone.is_some() && p.str("noun") == Some("roles");
 		let tracked = ps.selection_in_view(ui, ps.kz(cx.st.zoom));
 		let old = std::mem::take(&mut ps.entries);
-		let entries = if p.get("order").is_some() {
+		let loaded = |o: &Value| {
+			o.as_str()
+				.filter(|id| ps.items.contains_key(*id) && !(folded && id.starts_with("fallback:")))
+				.map(str::to_owned)
+		};
+		// A list reading down lays out the whole list of which `order` is
+		// the window `at…`: placeholders where it has no item, as tall as
+		// its first item.
+		let window = p
+			.obj("window")
+			.filter(|_| !ps.up && layout != Layout::Tiles)
+			.and_then(|w| Some((w.count("at")?, w.count("size")?.min(WINDOW_MAX))));
+		let was_windowed = ps.windowed;
+		ps.windowed = window.is_some();
+		if window.is_some() {
+			let first = order
+				.iter()
+				.find_map(loaded)
+				.and_then(|id| ps.items.get(&id));
+			let bare = Item::default();
+			ps.pend_h = layout.row_h(Some(first.unwrap_or(&bare)), ps.density());
+		} else {
+			ps.asked = None;
+		}
+		let entries = if let Some((at, size)) = window {
+			let mut entries = vec![Entry::Pending; size];
+			for (slot, o) in entries.iter_mut().skip(at).zip(order) {
+				if let Some(id) = loaded(o) {
+					*slot = Entry::Item(id);
+				}
+			}
+			entries
+		} else if p.get("order").is_some() {
 			order
 				.iter()
 				.filter_map(|o| match o {
@@ -451,13 +485,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 			ids.into_iter().map(|(_, id)| Entry::Item(id)).collect()
 		};
 		ps.entries = if ps.up { upward(entries) } else { entries };
-		arrive = old != ps.entries && !old.is_empty();
+		// A window moving over the same list is no new row set.
+		let new_set =
+			old != ps.entries && !(was_windowed && ps.windowed && window_moved(&old, &ps.entries));
+		arrive = new_set && !old.is_empty();
 		// Rows coming and going keep a selection the reader was watching in
 		// view; a list scrolled away from it stays put however the live
 		// updates (costs ticking, new activity) reshuffle it. A list reading
 		// up stays by its bar.
-		ps.reveal |=
-			old.is_empty() || layout != ps.layout || ((tracked || ps.up) && old != ps.entries);
+		ps.reveal |= old.is_empty() || layout != ps.layout || ((tracked || ps.up) && new_set);
 		ps.layout = layout;
 		ps.sync_entries(ui, ps.kz(cx.st.zoom));
 		ps.generation += 1;
@@ -621,12 +657,15 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 		picker_phone::render(ui, ph, &ps.drawn, p.get("level").is_some());
 	}
 
-	// Count, states.
-	let shown = ps
-		.entries
-		.iter()
-		.filter(|e| matches!(e, Entry::Item(_)))
-		.count() as u64;
+	// Count, states: a window's list counts whole.
+	let shown = if ps.windowed {
+		ps.entries.len()
+	} else {
+		ps.entries
+			.iter()
+			.filter(|e| matches!(e, Entry::Item(_)))
+			.count()
+	} as u64;
 	let total = p.count("total").map(|t| t as u64);
 	let count = match (state, total) {
 		("loading", _) => "…".to_owned(),
@@ -1055,12 +1094,7 @@ fn draw_state<A: 'static>(ui: &mut Ui<A>, dom: Dom, p: Props<'_>, state: &str, e
 			ui.set_attr(dom.state, "aria-busy", "true");
 			for i in 0..SKELETON_ROWS {
 				let r = el(ui, dom.state, Tag::Div, "pk-sk");
-				el(ui, r, Tag::Span, "b lead");
-				let b = el(ui, r, Tag::Span, "b line");
-				#[expect(clippy::cast_precision_loss, reason = "a small percentage")]
-				let pct = (38 + (i * 17) % 40) as f32;
-				ui.style(b).set(P::Width, Length::Percent(pct));
-				el(ui, r, Tag::Span, "b fact");
+				skeleton_bars(ui, r, i);
 			}
 		},
 		"error" => {

@@ -1464,6 +1464,12 @@
 .pk-row.off {
 	cursor: default;
 }
+/* a placeholder for an entry outside the program's window: the loading skeleton's bars, inert */
+.pk-row.pend,
+.pk-row.pend:hover {
+	cursor: default;
+	background: none;
+}
 .pk-row.off .pk-txt,
 .pk-row.off .pk-lead,
 .pk-row.off .pk-facts {
@@ -2129,7 +2135,8 @@
 .sf-picker.lay-cards .pk-sk {
 	height: 54px;
 }
-.pk-sk .b {
+.pk-sk .b,
+.pk-row.pend .b {
 	display: block;
 	height: 9px;
 	border-radius: 5px;
@@ -2137,15 +2144,18 @@
 	background-size: 200% 100%;
 	animation: pk-shimmer 1.6s linear infinite;
 }
-.pk-sk .lead {
+.pk-sk .lead,
+.pk-row.pend .lead {
 	width: 16px;
 	height: 16px;
 	border-radius: 5px;
 }
-.pk-sk .line {
+.pk-sk .line,
+.pk-row.pend .line {
 	flex: none;
 }
-.pk-sk .fact {
+.pk-sk .fact,
+.pk-row.pend .fact {
 	margin-left: auto;
 	width: 56px;
 }

@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Pickers can show a window of a long list: send a slice of it with `window`, and Tern scrolls the whole list and asks for the rows coming into sight with a `range` event
+
 ## 0.9.41
 
 ### Added

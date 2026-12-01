@@ -187,6 +187,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		ps.reveal = true;
 	}
 	ps.view_h = view_h;
+	// A reveal scrolling the list leaves the rows mounted where it was
+	// until the next layout: they are not the rows to ask for.
+	let mut scrolled = false;
 	if ps.reveal {
 		ps.reveal = false;
 		let (left, current) = {
@@ -213,6 +216,7 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 		{
 			ui.scroll_to(dom.scroll, left, at.max(0.0), ScrollBehavior::Instant);
 			ps.sticky(ui);
+			scrolled = true;
 		}
 	}
 	// The tab chips scroll inside the row's wrap (`div.pk-tabs-in`). A
@@ -248,6 +252,9 @@ pub fn fit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
 	}
 	if ps.fill(ui, &mut cx.st.clocks.timers, cx.env.now) {
 		cx.st.dirty = true;
+	}
+	if !scrolled {
+		ps.ask(cx.st);
 	}
 }
 

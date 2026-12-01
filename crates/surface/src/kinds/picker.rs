@@ -115,6 +115,9 @@ const GROUP_H_SNUG: f32 = 26.0;
 const SNUG_SCALE: f32 = 0.92;
 /// Skeleton rows while loading.
 const SKELETON_ROWS: usize = 8;
+/// The longest list a `window` lays out (an entry per row): a longer
+/// `size` from the program is cut there.
+const WINDOW_MAX: usize = 1 << 20;
 /// Rows that stagger in when the row set changes.
 const STAGGER_MAX: usize = 8;
 /// Sheet widths (px) below which the side preview moves below the list,
@@ -644,11 +647,23 @@ fn sentence_case(s: &str) -> String {
 	out
 }
 
-/// One shown row: an item or a group header.
+/// One shown row: an item, a group header, or the placeholder of an entry
+/// outside the program's `window`.
 #[derive(Clone, Debug, PartialEq)]
 enum Entry {
 	Group { label: Vec<Span>, count: Option<u64> },
 	Item(String),
+	Pending,
+}
+
+/// Whether `new` only moves the window `old` showed of one list: as long,
+/// and every entry loaded in both the same item.
+fn window_moved(old: &[Entry], new: &[Entry]) -> bool {
+	old.len() == new.len()
+		&& old.iter().zip(new).all(|pair| match pair {
+			(Entry::Item(a), Entry::Item(b)) => a == b,
+			_ => true,
+		})
 }
 
 /// `entries` as a list reading up from its bar draws them, top to bottom:
@@ -759,21 +774,29 @@ impl Density {
 }
 
 /// The height of entry `e` (the region's CSS px, which its zoom
-/// multiplies) at `density`.
-fn entry_h(layout: Layout, items: &HashMap<String, Item>, e: &Entry, density: Density) -> f32 {
+/// multiplies) at `density`; a placeholder's is `pend_h`.
+fn entry_h(
+	layout: Layout,
+	items: &HashMap<String, Item>,
+	e: &Entry,
+	density: Density,
+	pend_h: f32,
+) -> f32 {
 	match e {
 		Entry::Group { .. } => density.group_h(),
 		Entry::Item(id) => layout.row_h(items.get(id), density),
+		Entry::Pending => pend_h,
 	}
 }
 
 /// The virtual-container key of entry `e` at index `i`: an item by its id,
-/// a group header by its place.
+/// a group header or a placeholder by its place.
 fn entry_key(e: &Entry, i: usize) -> u64 {
 	let mut h = stencil_hash::hasher();
 	match e {
 		Entry::Item(id) => (0u8, id).hash(&mut h),
 		Entry::Group { .. } => (1u8, i).hash(&mut h),
+		Entry::Pending => (2u8, i).hash(&mut h),
 	}
 	h.finish()
 }
@@ -856,6 +879,14 @@ struct PickerState {
 	drawn:        HashMap<&'static str, Value>,
 	items:        HashMap<String, Item>,
 	entries:      Vec<Entry>,
+	/// `entries` is the whole list of which the program sent a `window`:
+	/// the entries it lacks are [`Entry::Pending`].
+	windowed:     bool,
+	/// A placeholder's height (CSS px): the first loaded item's, else an
+	/// item's without a detail line.
+	pend_h:       f32,
+	/// The span of entries last asked for (`range`).
+	asked:        Option<Range<usize>>,
 	hits:         HashMap<String, Vec<(usize, usize)>>,
 	columns:      Vec<Column>,
 	/// Some column has a head label.
@@ -1092,7 +1123,7 @@ impl PickerState {
 		self
 			.entries
 			.get(i)
-			.map_or_default(|e| entry_h(self.layout, &self.items, e, self.density()))
+			.map_or_default(|e| entry_h(self.layout, &self.items, e, self.density(), self.pend_h))
 	}
 
 	/// The rows' zoom: the region's `zoom`, times [`SNUG_SCALE`] when snug.
@@ -1147,7 +1178,7 @@ impl PickerState {
 		let heights: Vec<f32> = self
 			.entries
 			.iter()
-			.map(|e| entry_h(self.layout, &self.items, e, density) * zoom)
+			.map(|e| entry_h(self.layout, &self.items, e, density, self.pend_h) * zoom)
 			.collect();
 		let animated = self.layout == Layout::Cards && density == Density::Snug;
 		ui.sync_items(
@@ -1245,7 +1276,7 @@ impl PickerState {
 			};
 			if row.drawn != Some(self.generation) {
 				ui.style(row.el)
-					.set(P::Height, entry_h(self.layout, &self.items, entry, density));
+					.set(P::Height, entry_h(self.layout, &self.items, entry, density, self.pend_h));
 				let stagger = (self.arrive && !self.up)
 					.then(|| i.saturating_sub(self.first))
 					.filter(|&d| d < STAGGER_MAX);
@@ -1273,6 +1304,7 @@ impl PickerState {
 					generation: self.generation,
 					fresh,
 					now,
+					index: i,
 				});
 				for (col, el, timer) in ticking {
 					row.timed |= 1 << col;
@@ -1281,7 +1313,7 @@ impl PickerState {
 				if let Some(ph) = &self.phone {
 					let item = match entry {
 						Entry::Item(id) => Some(id.as_str()),
-						Entry::Group { .. } => None,
+						Entry::Group { .. } | Entry::Pending => None,
 					};
 					let rows = matches!(self.layout, Layout::Rows | Layout::Tree);
 					picker_phone::row(ui, row.el, item, rows, ph);
@@ -1302,6 +1334,23 @@ impl PickerState {
 		self.shown = !self.entries.is_empty() && (self.shown || !self.rows.is_empty());
 		self.sticky(ui);
 		changed
+	}
+
+	/// Asks the program for the mounted entries (`range`) when they include
+	/// placeholders, unless it asked for that span last.
+	fn ask(&mut self, st: &mut State) {
+		if !self.windowed {
+			return;
+		}
+		let span = self.first..self.first + self.rows.len();
+		let pending = self
+			.entries
+			.get(span.clone())
+			.is_some_and(|mounted| mounted.iter().any(|e| matches!(e, Entry::Pending)));
+		if pending && self.asked.as_ref() != Some(&span) {
+			st.event(json!({"ev": "range", "id": self.id, "from": span.start, "to": span.end}));
+			self.asked = Some(span);
+		}
 	}
 
 	/// Shows the group of the first visible row stuck to the top while its
@@ -1330,7 +1379,7 @@ impl PickerState {
 			.rev()
 			.find_map(|(g, e)| match e {
 				Entry::Group { label, count } => Some((g, label, *count)),
-				Entry::Item(_) => None,
+				Entry::Item(_) | Entry::Pending => None,
 			})
 			.filter(|(g, ..)| ui.item_top(dom.rows, *g) < top)
 			.filter(|(g, ..)| next.is_none_or(|n| ui.item_top(dom.rows, n) >= top + header(*g)));
@@ -1366,6 +1415,8 @@ struct Ctx<'a> {
 	fresh:      bool,
 	/// Document time (ms) of the draw.
 	now:        f64,
+	/// The entry's index (a placeholder's bars vary their length by it).
+	index:      usize,
 }
 
 // ---------------------------------------------------------------- helpers
@@ -1380,6 +1431,17 @@ fn el<A: 'static>(ui: &mut Ui<A>, parent: NodeId, tag: Tag, class: &str) -> Node
 	}
 	ui.append(parent, e);
 	e
+}
+
+/// The loading skeleton's bars for its row `i` under `row`: a lead, a line
+/// of a length varying with `i`, a fact.
+fn skeleton_bars<A: 'static>(ui: &mut Ui<A>, row: NodeId, i: usize) {
+	el(ui, row, Tag::Span, "b lead");
+	let b = el(ui, row, Tag::Span, "b line");
+	#[expect(clippy::cast_precision_loss, reason = "a small percentage")]
+	let pct = (38 + (i * 17) % 40) as f32;
+	ui.style(b).set(P::Width, Length::Percent(pct));
+	el(ui, row, Tag::Span, "b fact");
 }
 
 /// A `span.class` with `text`.
@@ -1614,27 +1676,47 @@ fn draw_entry<A: 'static>(
 		ui.style(e)
 			.set(P::AnimationDelay, Duration::from_millis(i as u64 * 24));
 	}
+	let pend = matches!(entry, Entry::Pending);
+	ui.toggle_class(e, "pend", pend);
+	if !pend {
+		ui.remove_attr(e, "aria-hidden");
+	}
+	// What only an item row has (a group header and a placeholder drop it).
+	let unitem = |ui: &mut Ui<A>| {
+		for c in ["off", "cur", "sel"] {
+			ui.remove_class(e, c);
+		}
+		ui.set_attr(e, "role", "presentation");
+		for a in [
+			"data-pk",
+			"data-v",
+			"data-node",
+			"data-tone",
+			"title",
+			"aria-current",
+			"aria-selected",
+			"aria-disabled",
+			"id",
+		] {
+			ui.remove_attr(e, a);
+		}
+	};
 	let item = match entry {
 		Entry::Group { label, count } => {
 			ui.add_class(e, "grp");
-			for c in ["off", "cur", "sel"] {
-				ui.remove_class(e, c);
-			}
-			ui.set_attr(e, "role", "presentation");
-			for a in [
-				"data-pk",
-				"data-v",
-				"data-node",
-				"data-tone",
-				"title",
-				"aria-current",
-				"aria-selected",
-				"aria-disabled",
-				"id",
-			] {
-				ui.remove_attr(e, a);
-			}
+			unitem(ui);
 			draw_group(ui, e, label, *count, cx.heads);
+			return Vec::new();
+		},
+		// The loading skeleton's bars until the program's window holds the
+		// entry; no `data-pk`, so clicks pass it by.
+		Entry::Pending => {
+			ui.remove_class(e, "grp");
+			ui.remove_class(e, "tp-press");
+			ui.remove_attr(e, "data-depth");
+			unitem(ui);
+			ui.set_attr(e, "aria-hidden", "true");
+			skeleton_bars(ui, e, cx.index);
 			return Vec::new();
 		},
 		Entry::Item(id) => {

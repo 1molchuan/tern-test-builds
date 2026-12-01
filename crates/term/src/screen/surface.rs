@@ -50,9 +50,9 @@ const VERSION: u64 = 1;
 const CREDITS: u64 = 2;
 /// Features the `hello` reply lists ([`Screen::surface_features`] leaves
 /// `tray` out while [`SurfaceEnv::no_tray`]).
-const FEATURES: [&str; 12] = [
+const FEATURES: [&str; 13] = [
 	"blobs", "settle", "adopt", "dock", "aside", "scroll", "styles", "flow", "font", "pace", "tray",
-	"annotate",
+	"annotate", "window",
 ];
 /// Chunk size of snapshot replay messages.
 const SNAPSHOT_CHUNK: usize = 60_000;
