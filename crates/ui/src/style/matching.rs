@@ -833,14 +833,14 @@ impl HasAnchors {
 		{
 			test(list);
 		}
-		if !self.by_class.is_empty() {
+		if !self.by_class.is_empty() && !n.classes.is_empty() {
 			for class in &n.classes {
 				if let Some(list) = self.by_class.get(class) {
 					test(list);
 				}
 			}
 		}
-		if !self.by_attr.is_empty() {
+		if !self.by_attr.is_empty() && !n.attrs.is_empty() {
 			for (name, value) in &n.attrs {
 				if value.text().is_some()
 					&& let Some(list) = self.by_attr.get(name)
@@ -975,17 +975,23 @@ impl HasArgs {
 				}
 			}
 		};
-		for class in &n.classes {
-			if let Some(list) = self.by_class.get(class) {
-				test(list);
+		if !self.by_class.is_empty() && !n.classes.is_empty() {
+			for class in &n.classes {
+				if let Some(list) = self.by_class.get(class) {
+					test(list);
+				}
 			}
 		}
-		if let Some(list) = n.tag().and_then(|tag| self.by_tag.get(&tag)) {
+		if !self.by_tag.is_empty()
+			&& let Some(list) = n.tag().and_then(|tag| self.by_tag.get(&tag))
+		{
 			test(list);
 		}
-		for (name, _) in &n.attrs {
-			if let Some(list) = self.by_attr.get(name) {
-				test(list);
+		if !self.by_attr.is_empty() && !n.attrs.is_empty() {
+			for (name, _) in &n.attrs {
+				if let Some(list) = self.by_attr.get(name) {
+					test(list);
+				}
 			}
 		}
 		groups
@@ -2626,16 +2632,32 @@ impl MatchCx<'_> {
 
 	/// Whether one compound matches element `id`.
 	fn compound_matches(&self, compound: &CompiledCompound, id: NodeId, node: &Node) -> bool {
+		if compound.never {
+			return false;
+		}
 		let Some(tag) = node.tag() else { return false };
-		if compound.never || compound.tag.is_some_and(|t| t != tag) {
+		if compound.tag.is_some_and(|t| t != tag) {
 			return false;
 		}
 		if !node.element_state.contains(compound.state) {
 			return false;
 		}
-		if node.classes.len() < compound.classes.len()
-			|| !compound.classes.iter().all(|&c| node.has_class(c))
-		{
+		if node.classes.len() < compound.classes.len() {
+			return false;
+		}
+		match compound.classes.as_slice() {
+			[class] => {
+				if !node.has_class(*class) {
+					return false;
+				}
+			},
+			_ => {
+				if !compound.classes.iter().all(|&c| node.has_class(c)) {
+					return false;
+				}
+			},
+		}
+		if (compound.id.is_some() || !compound.attrs.is_empty()) && node.attrs.is_empty() {
 			return false;
 		}
 		if let Some(want) = &compound.id {
@@ -2644,15 +2666,20 @@ impl MatchCx<'_> {
 				return false;
 			}
 		}
-		if !compound.attrs.is_empty() && node.attrs.is_empty() {
-			return false;
-		}
-		if !compound
-			.attrs
-			.iter()
-			.all(|(name, sel)| sel.matches(node.attr(*name).and_then(AttrValue::text).as_deref()))
-		{
-			return false;
+		match compound.attrs.as_slice() {
+			[] => {},
+			[(name, sel)] => {
+				if !sel.matches(node.attr(*name).and_then(AttrValue::text).as_deref()) {
+					return false;
+				}
+			},
+			_ => {
+				if !compound.attrs.iter().all(|(name, sel)| {
+					sel.matches(node.attr(*name).and_then(AttrValue::text).as_deref())
+				}) {
+					return false;
+				}
+			},
 		}
 		compound.pseudo.iter().all(|pseudo| match pseudo {
 			CompiledPseudo::State(_) => true,

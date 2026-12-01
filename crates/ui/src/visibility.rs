@@ -371,10 +371,11 @@ impl Geometry {
 			};
 			let content = origin - node.scroll;
 			let item = above.is_some_and(|parent| parent.item)
-				|| node
-					.parent
-					.and_then(|parent| doc.virtuals.get(&parent))
-					.is_some_and(|v| v.owns(n));
+				|| (!doc.virtuals.is_empty()
+					&& node
+						.parent
+						.and_then(|parent| doc.virtuals.get(&parent))
+						.is_some_and(|v| v.owns(n)));
 			let place = Place { origin, clip, inner, content, item };
 			self.memo.insert(n, place);
 			above = Some(place);
@@ -396,6 +397,12 @@ fn touches(rect: gfx::Rect, clip: gfx::Rect) -> bool {
 /// containers up to date against the layout as it stands; true when a
 /// change needs another layout.
 pub fn check(doc: &mut Document) -> bool {
+	// Nothing moved, nothing was touched, nothing is dirty: the previous
+	// check's placements still hold, so there is nothing to look at.
+	if !doc.visibility.dirty && doc.visibility.moved.is_empty() && doc.visibility.touched.is_empty()
+	{
+		return false;
+	}
 	let full = std::mem::take(&mut doc.visibility.dirty);
 	let mut moved = std::mem::take(&mut doc.visibility.moved);
 	let mut touched = std::mem::take(&mut doc.visibility.touched);
@@ -451,10 +458,16 @@ fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool
 	auto.clear();
 	containers.clear();
 	roots.clear();
+	let has_auto = !doc.visibility.auto.is_empty();
+	// No `auto` element anywhere and no virtual container: no walk can find
+	// one and no container can hold a moved item, so the moved boxes say
+	// nothing.
+	if !has_auto && doc.virtuals.is_empty() {
+		return true;
+	}
 	// Nodes this walk reached carry its count: a stamp, not a hash set.
 	doc.visibility.walk += 1;
 	let walk = doc.visibility.walk;
-	let has_auto = !doc.visibility.auto.is_empty();
 	let mut budget = 4 * (doc.visibility.auto.len() + doc.virtuals.len()) + 256;
 	// Walks (cached or not) collected from: past one, they may overlap.
 	let mut walks = 0_usize;
@@ -465,7 +478,8 @@ fn affected(doc: &mut Document, moved: &[NodeId], scratch: &mut Scratch) -> bool
 			continue;
 		}
 		// An item resized: its container measures it again.
-		if let Some(p) = doc.parent(m)
+		if !doc.virtuals.is_empty()
+			&& let Some(p) = doc.parent(m)
 			&& doc.virtuals.contains_key(&p)
 			&& !containers.contains(&p)
 		{

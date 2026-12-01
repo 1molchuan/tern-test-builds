@@ -2440,6 +2440,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 
 	let display_before = n.style.computed.keyword(Property::Display);
 	let parent = n.parent;
+	// Read once: the re-match block and the cascade below both need them.
+	let has_inline = n.inline.as_ref().is_some_and(|i| !i.is_empty());
+	let hinted = n.tag().is_some_and(|t| t == Tag::Svg || t.is_svg_content());
 	// A frame propagates an incoming rematch down the subtree. A path read
 	// propagates it only to the next path element in `resolve_pending_styles`.
 	// Queue only changes originating here for the frame to replay.
@@ -2493,9 +2496,6 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		}
 		// A moved element inherits from a new parent.
 		need_cascade |= moved;
-		let has_inline = n.inline.as_ref().is_some_and(|i| !i.is_empty());
-		// SVG elements may have presentational hints from changed attributes.
-		let hinted = n.tag().is_some_and(|t| t == Tag::Svg || t.is_svg_content());
 		rules_changed = cache.matched != matched;
 		// With the same rules the cascade reads what it read before unless
 		// the inline declarations changed, which comes with `Dirty::CASCADE`
@@ -2569,8 +2569,6 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		let n = &doc.nodes[node];
 		let parent_style = parent.map(|p| Rc::clone(&doc.nodes[p].style.computed));
 		let blockify = node == root || parent_style.as_deref().is_some_and(is_flex_or_grid);
-		let has_inline = n.inline.as_ref().is_some_and(|i| !i.is_empty());
-		let hinted = n.tag().is_some_and(|t| t == Tag::Svg || t.is_svg_content());
 		// Without inline style, presentational hints (SVG) or an animation,
 		// the element's cascade reads only what an earlier element's may have
 		// read: identical siblings (code tokens, list rows) take one style.
@@ -3462,11 +3460,22 @@ fn finalize(
 	// A change of only values no hit test reads (a color shimmer, a
 	// background sweep, a fade that keeps its stacking context) leaves
 	// the target under a still pointer as it was.
+	// `filters::reorders` derives `Look::of(new)` over every property the
+	// paint order reads: the two checks below ask the same question of this
+	// node and style, so it is derived at most once.
+	let reorders_cache: std::cell::Cell<Option<bool>> = std::cell::Cell::new(None);
+	let reorders = |doc: &Document, style: &ComputedStyle| {
+		reorders_cache.get().unwrap_or_else(|| {
+			let value = crate::paint::filters::reorders(&doc.nodes[node], style);
+			reorders_cache.set(Some(value));
+			value
+		})
+	};
 	let hit_moved = invalidation != Invalidation::None
 		&& !(vars.is_empty()
-			&& prune.as_ref().is_some_and(|changed| {
-				hit_neutral(changed, || crate::paint::filters::reorders(&doc.nodes[node], &computed))
-			}));
+			&& prune
+				.as_ref()
+				.is_some_and(|changed| hit_neutral(changed, || reorders(&*doc, &computed))));
 	if hit_moved {
 		doc.input.moved(node);
 	} else if old.keyword(Property::Cursor) != computed.keyword(Property::Cursor) {
@@ -3481,7 +3490,7 @@ fn finalize(
 			doc.moved(node);
 		} else if !vars.is_empty()
 			|| !prune.as_ref().is_some_and(registered_paint_only)
-			|| crate::paint::filters::reorders(&doc.nodes[node], &computed)
+			|| reorders(&*doc, &computed)
 		{
 			// Registered paint-only longhands do not alter shaped text,
 			// resolved text paint, layout or accessibility. Preserve the

@@ -380,7 +380,7 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 				Slot::Wide(w) => Err(w),
 				// No unit conversion touches it: it goes in as it is, copied
 				// only where it differs from the value the group starts with.
-				Slot::Value(v) if unitless(v) && !matches!(p, Property::Zoom | Property::FontSize) => {
+				Slot::Value(v) if plain(p, v) => {
 					fresh[word] |= bit;
 					values.copy(p, v);
 					continue;
@@ -404,6 +404,13 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 						.and_then(|list| list.iter().find(|(q, _)| *q == p))
 					{
 						Some((_, Value::Wide(w))) => Err(*w),
+						// No unit conversion touches it: it goes in as it is,
+						// without a copy to convert.
+						Some((_, v)) if plain(p, v) => {
+							fresh[word] |= bit;
+							values.copy(p, v);
+							continue;
+						},
 						Some((_, v)) => Ok(v.clone()),
 						None => Err(CssWide::Unset),
 					}
@@ -515,6 +522,13 @@ fn compute(input: &CascadeInput<'_>, declared: &Declared<'_>, vars: Rc<Vars>) ->
 	}
 	let values = values.finish(input.old_values);
 	ComputedStyle { values, vars, reads_viewport: units.read_viewport, reads_scheme }
+}
+
+/// Whether a cascaded value goes in as it is: no unit conversion touches it
+/// ([`unitless`]) and it is neither `zoom` nor `font-size`, whose lengths
+/// compute against the parent ([`compute`]).
+const fn plain(p: Property, value: &Value) -> bool {
+	unitless(value) && !matches!(p, Property::Zoom | Property::FontSize)
 }
 
 /// Whether [`absolutize`] leaves `value` as it is under any units: it holds

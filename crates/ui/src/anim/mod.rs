@@ -422,6 +422,8 @@ pub struct AnimState {
 	/// Nodes with CSS animations configured while unrendered
 	/// ([`NodeAnim::pending_css`]), awaiting a reveal to start.
 	pending:                HashSet<NodeId>,
+	/// Nodes newly added to [`Self::pending`] since the last deferred scan.
+	pending_check:          Vec<NodeId>,
 	/// [`hide_deferred`]'s answers per walked node: it or an ancestor hides
 	/// ([`crate::style::hidden_boundary_memo`]). Kept across passes; a
 	/// boundary that starts or stops hiding ([`crate::style::hiding_changed`])
@@ -954,6 +956,7 @@ fn update<'k>(
 	anim.pending_css = !rendered && !keyframes::no_animations(new);
 	if anim.pending_css {
 		if state.pending.insert(node) {
+			state.pending_check.push(node);
 			state.change_parking();
 		}
 	} else {
@@ -1056,6 +1059,7 @@ pub(crate) fn stop_hidden(doc: &mut Document, roots: &[NodeId]) -> bool {
 			anim.hidden = true;
 			anim.pending_css = true;
 			if doc.anim.pending.insert(node) {
+				doc.anim.pending_check.push(node);
 				doc.anim.change_parking();
 			}
 		}
@@ -1120,6 +1124,18 @@ pub(crate) fn hide_deferred(doc: &mut Document) {
 	let mut path = std::mem::take(&mut doc.anim.path);
 	path.clear();
 	crate::style::hiding_changed(doc, &mut path);
+	// No effect runs and no node awaits a reveal: nothing can be parked this
+	// pass, so the sparse walk would only revisit stale candidates. The
+	// boundaries that started or stopped hiding still drop their answers.
+	if doc.anim.running.is_empty() && doc.anim.pending.is_empty() {
+		doc.anim.pending_check.clear();
+		below.clear();
+		doc.anim.stack = stack;
+		doc.anim.below_hidden = below;
+		doc.anim.path = path;
+		return;
+	}
+	let boundaries_changed = !path.is_empty();
 	if !below.is_empty() {
 		for &boundary in &path {
 			forget_below(&doc.nodes, &mut below, boundary, &mut stack);
@@ -1127,7 +1143,15 @@ pub(crate) fn hide_deferred(doc: &mut Document) {
 	}
 	stack.clear();
 	stack.extend(doc.anim.running.iter().copied());
-	stack.extend(doc.anim.pending.iter().copied());
+	// A moved boundary can make any parked candidate parkable or revealed, so
+	// every pending node needs a look; otherwise only the nodes newly added to
+	// the pending set since the last pass can have become candidates.
+	if boundaries_changed {
+		stack.extend(doc.anim.pending.iter().copied());
+		doc.anim.pending_check.clear();
+	} else {
+		stack.append(&mut doc.anim.pending_check);
+	}
 	let mut parked = false;
 	while let Some(node) = stack.pop() {
 		let Some(n) = doc.nodes.get(node) else {

@@ -436,6 +436,9 @@ impl<'a> Emitter<'a> {
 		let mut at = range.start;
 		let mut tail = at;
 		let list = self.can_list();
+		// Recorded windows and barriers are rare: while none exists no push can
+		// be a fragment root, so the per-push map borrow can be skipped entirely.
+		let any_fragments = !self.doc.paint.fragments.borrow().is_empty();
 		while at < range.end {
 			let index = at;
 			let item = plan.items[index];
@@ -475,7 +478,7 @@ impl<'a> Emitter<'a> {
 			}
 			match item {
 				Item::Push { node, geo, space } => {
-					let fragment = root.is_none() && self.doc.paint.is_fragment(node);
+					let fragment = root.is_none() && any_fragments && self.doc.paint.is_fragment(node);
 					if fragment {
 						// A window or barrier can be re-recorded independently,
 						// and its placement must still be checked on each emit.
@@ -2493,7 +2496,8 @@ pub fn inner_ink(doc: &Document, node: NodeId) -> gfx::Rect {
 fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx::Rect {
 	let style = &*n.style.computed;
 	let l = &n.layout;
-	let extended = Look::of_node(n).extensions;
+	let look = Look::of_node(n);
+	let extended = look.extensions;
 	if extended != 0 {
 		let content = BoxGeom::of(doc, node, Vec2::ZERO, Vec2::ZERO).content_box();
 		if let Some(ink) = crate::extension::ink(doc, node, style, content, extended) {
@@ -2513,7 +2517,7 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 		let text = gfx::Rect::from_origin_size(inline.origin, gfx::Size::new(w, p.height));
 		r = r.union(&text);
 	}
-	let axes = convert::overflow_clip(style);
+	let axes = look.clip();
 	if axes[0] && axes[1] {
 		return crate::extension::ink_reach(doc, node, r);
 	}
@@ -2521,15 +2525,33 @@ fn content_ink(doc: &Document, node: NodeId, n: &Node, mut r: gfx::Rect) -> gfx:
 		let r = super::svg::ink(doc, node).map_or(r, |content| r.union(&content));
 		return crate::extension::ink_reach(doc, node, r);
 	}
-	let mut stack: smallvec::SmallVec<[NodeId; 16]> =
-		doc.children(node).iter().rev().copied().collect();
-	while let Some(c) = stack.pop() {
+	if n.children.is_empty() {
+		// A leaf box grows no ink from children.
+		return crate::extension::ink_reach(doc, node, r);
+	}
+	// Children with a box paint directly and are visited in place; a
+	// `display: contents` child (rare) defers its own children onto the
+	// stack, so the common case copies and reverses no child list.
+	let mut stack: smallvec::SmallVec<[NodeId; 16]> = smallvec::SmallVec::new();
+	let children = &n.children[..];
+	let mut i = 0;
+	loop {
+		let c = if i < children.len() {
+			let c = children[i];
+			i += 1;
+			c
+		} else {
+			match stack.pop() {
+				Some(c) => c,
+				None => break,
+			}
+		};
 		let cn = doc.node(c);
 		if cn.is_text() || convert::display_none(&cn.style.computed) {
 			continue;
 		}
 		if !cn.layout.has_box {
-			stack.extend(cn.children.iter().rev().copied());
+			stack.extend(cn.children.iter().copied());
 			continue;
 		}
 		let (_, m) = geometry::to_parent(doc, c);
