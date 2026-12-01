@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "診断機能が初期化されていません（`stencil_trace::init`）"
-no_log_directory = "ログディレクトリがありません（{variable} を設定してください）"
-already_recording = "すでに {path} に記録中です"
-finishing = "前回のプロファイルを書き込み中です"
-no_writer = "書き込みスレッドがありません：{detail}"

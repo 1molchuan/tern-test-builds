@@ -1,6 +1,0 @@
-# Slovenčina
-
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} je spúšťač konzoly aplikácie {app} pre Windows ({executable}); tu spustite priamo príkaz {command}"

@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "امکانات عیب‌یابی راه‌اندازی نشده‌اند (`stencil_trace::init`)"
-no_log_directory = "پوشهٔ گزارش وجود ندارد ({variable} را تنظیم کنید)"
-already_recording = "ضبط در {path} از قبل در جریان است"
-finishing = "آخرین نمایه هنوز در حال نوشتن است"
-no_writer = "رشتهٔ نویسنده وجود ندارد: {detail}"

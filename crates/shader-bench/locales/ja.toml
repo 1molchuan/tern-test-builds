@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "フレームがないか、読み取れません"
-sizes_differ = "サイズが一致しません"
-unknown_flag = "不明なフラグ: {flag}"
-usage = "使い方: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

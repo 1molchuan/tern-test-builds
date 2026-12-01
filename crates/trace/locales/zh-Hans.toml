@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "诊断功能尚未初始化（`stencil_trace::init`）"
-no_log_directory = "未指定日志目录（请设置 {variable}）"
-already_recording = "已在录制，保存路径为 {path}"
-finishing = "上次的性能分析数据仍在写入"
-no_writer = "无写入线程：{detail}"

@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "патчты өңдеуге жад жетпейді"
-patch_i_o_failed = "патчты оқу не жазу кезінде қате шықты: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "патч қолдау көрсетілмейтін әдіспен сығылған"
-the_patch_is_damaged_or_does_not_fit = "патч бүлінген немесе бастапқы деректерге сәйкес келмейді"

@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "diagnostika není nastavena (`stencil_trace::init`)"
-no_log_directory = "chybí složka pro protokoly (nastavte {variable})"
-already_recording = "záznam do {path} už probíhá"
-finishing = "poslední profil se stále zapisuje"
-no_writer = "chybí vlákno pro zápis: {detail}"

@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "snímek chybí nebo jej nelze přečíst"
-sizes_differ = "rozměry se liší"
-unknown_flag = "neznámý parametr {flag}"
-usage = "použití: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

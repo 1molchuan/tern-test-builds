@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "няма достатъчно памет за обработка на кръпката"
-patch_i_o_failed = "грешка при входно-изходна операция с кръпката: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "кръпката е компресирана с неподдържан метод"
-the_patch_is_damaged_or_does_not_fit = "кръпката е повредена или не съответства на старите данни"

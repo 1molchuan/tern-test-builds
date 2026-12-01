@@ -1,9 +1,0 @@
-[command]
-empty_line = "en tom rad"
-spelling = "stavningskontrollera måldokumentets textfält med en ordlista där bara de ord som anges som WORD räknas som felstavade (GUESS: rättningsförslag; off: ingen stavningskontroll)"
-unknown = "{command}: inte ett stencil-spelling-kommando"
-
-[menu]
-ignore = "Ignorera stavningen"
-learn = "Lägg till i ordlistan"
-no_guesses = "Inga rättningsförslag hittades"

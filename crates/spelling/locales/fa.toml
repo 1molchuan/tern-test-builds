@@ -1,9 +1,0 @@
-[command]
-empty_line = "یک خط خالی"
-spelling = "املای فیلدهای متنی سند هدف را با واژه‌نامه‌ای بررسی کن که فقط موارد WORD را غلط می‌داند (GUESS: پیشنهادها؛ off: بدون بررسی املا)"
-unknown = "{command}: فرمان stencil-spelling نیست"
-
-[menu]
-ignore = "نادیده گرفتن املا"
-learn = "یادگیری املا"
-no_guesses = "هیچ پیشنهادی پیدا نشد"

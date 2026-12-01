@@ -1,9 +1,0 @@
-[command]
-empty_line = "tuščia eilutė"
-spelling = "tikrinti pasirinkto dokumento teksto laukų rašybą pagal žodyną, kuriame klaidingais laikomi tik žodžiai WORD (GUESS – siūlomi taisymai; off – rašyba netikrinama)"
-unknown = "{command}: tokios stencil-spelling komandos nėra"
-
-[menu]
-ignore = "Nepaisyti rašybos klaidos"
-learn = "Įtraukti žodį į žodyną"
-no_guesses = "Taisymo pasiūlymų nerasta"

@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "প্যাচ প্রক্রিয়া করার জন্য পর্যাপ্ত মেমরি নেই"
-patch_i_o_failed = "প্যাচ I/O ব্যর্থ হয়েছে: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "প্যাচটি অসমর্থিত পদ্ধতিতে কম্প্রেস করা হয়েছে"
-the_patch_is_damaged_or_does_not_fit = "প্যাচটি ক্ষতিগ্রস্ত অথবা পুরোনো ডেটার সাথে খাপ খায় না"

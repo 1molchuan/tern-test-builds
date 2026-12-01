@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "diagnostika pole seadistatud (`stencil_trace::init`)"
-no_log_directory = "logikataloog puudub (määrake {variable})"
-already_recording = "salvestamine asukohta {path} juba käib"
-finishing = "eelmise profiili kirjutamine pole veel lõppenud"
-no_writer = "kirjutuslõim puudub: {detail}"

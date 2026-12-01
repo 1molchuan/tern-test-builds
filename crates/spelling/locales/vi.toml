@@ -1,9 +1,0 @@
-[command]
-empty_line = "một dòng trống"
-spelling = "kiểm tra chính tả các trường văn bản của tài liệu đích dựa theo một từ điển trong đó chính xác các WORD bị viết sai chính tả (GUESS: gợi ý của chúng; off: không kiểm tra chính tả)"
-unknown = "{command}: không phải là lệnh của stencil-spelling"
-
-[menu]
-ignore = "Bỏ qua chính tả"
-learn = "Học chính tả"
-no_guesses = "Không tìm thấy gợi ý"

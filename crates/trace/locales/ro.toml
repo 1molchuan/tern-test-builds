@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "Diagnosticarea nu este configurată (`stencil_trace::init`)"
-no_log_directory = "Nu există un director pentru jurnale (setează {variable})"
-already_recording = "Înregistrarea în {path} este deja în curs"
-finishing = "Scrierea ultimului profil este încă în curs"
-no_writer = "Lipsește firul de execuție pentru scriere: {detail}"

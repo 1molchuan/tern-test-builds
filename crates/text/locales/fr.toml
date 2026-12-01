@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "Impossible d’analyser la police de la famille {family} : {message}"
-cannot_read_font = "Impossible de lire la police {path} : {source}"

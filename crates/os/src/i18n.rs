@@ -1,6 +1,6 @@
 stencil_i18n::catalog! {
 	domain: "stencil-os",
-	shipped: "../locales", [".toml"],
+	files: ["locales/messages.toml"],
 }
 
 #[cfg(test)]

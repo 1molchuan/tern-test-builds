@@ -4,16 +4,17 @@
 # ///
 """Translate new UI strings and repair broken translations in every crate's locales.
 
-Each language is compared against English (`crates/**/locales/en.toml` or `en/*.toml`). Strings
-with no translation are translated; existing translations go to the model with their English and
-are kept unless they are wrong (garbled, wrong meaning, untranslated, corrupted, or with altered
-placeholders, ICU syntax, code spans or commands). The model can ask, with its `context` tool,
-for the code that uses a string and the strings around it, instead of getting that by default.
+Every catalog (`crates/**/locales/*.toml`) gives each string a `[key]` table with one
+`tag = "text"` line per language, English among them. Strings with no translation are
+translated; existing translations go to the model with their English and are kept unless they
+are wrong (garbled, wrong meaning, untranslated, corrupted, or with altered placeholders, ICU
+syntax, code spans or commands). The model can ask, with its `context` tool, for the code that
+uses a string and the strings around it, instead of getting that by default.
 
 Every answer is checked before it is written: ICU arguments must match English, code spans and
 `tern …` commands must survive, and no corrupted characters may appear; failures go back to the
-model once with the reason. Written values replace the exact value span in the TOML, so comments
-and layout stay.
+model once with the reason. Written values replace the exact value span in the TOML, and new
+ones go into their key's table in tag order, so comments and layout stay.
 
 A ledger (SQLite, `--state`) records each (English, translation) pair reviewed, so a rerun only
 sends new strings, strings whose English or translation changed since, and ones not yet reviewed;
@@ -101,32 +102,9 @@ TOOLS = [
 # ---------------------------------------------------------------------------- locale files
 
 
-def roots():
-	"""Every locales directory with an English catalog."""
-	rs = {os.path.dirname(p) for p in glob.glob("crates/**/locales/en.toml", recursive=True)}
-	rs |= {os.path.dirname(os.path.dirname(p)) for p in glob.glob("crates/**/locales/en/*.toml", recursive=True)}
-	return sorted(rs)
-
-
-def languages():
-	"""Every language some catalog ships, English aside."""
-	found = set()
-	for root in roots():
-		for p in os.listdir(root):
-			name = p[:-5] if p.endswith(".toml") else p
-			if name != "en" and (p.endswith(".toml") or os.path.isdir(os.path.join(root, p))):
-				found.add(name)
-	return sorted(found)
-
-
-def lang_file(en_file, lang):
-	"""The `lang` file matching English file `en_file` (it may not exist yet)."""
-	if en_file.endswith("/en.toml"):
-		return en_file[: -len("en.toml")] + f"{lang}.toml"
-	return en_file.replace("/locales/en/", f"/locales/{lang}/")
-
-
 BARE = re.compile(r"[A-Za-z0-9_-]+")
+TAG_LINE = re.compile(r"[ \t]*([A-Za-z0-9_-]+)[ \t]*=[ \t]*")
+BASIC = re.compile(r'"(?:[^"\\\n]|\\.)*"')
 
 
 def _skip(s, i):
@@ -157,13 +135,6 @@ def _key(s, i):
 		return parts, i
 
 
-def _basic_end(s, i):
-	j = i + 1
-	while s[j] != '"':
-		j += 2 if s[j] == "\\" else 1
-	return j + 1
-
-
 def _value_end(s, i):
 	if s.startswith('"""', i):
 		j = i + 3
@@ -178,7 +149,7 @@ def _value_end(s, i):
 				return k + 3
 			j = k + 1
 	if s[i] == '"':
-		return _basic_end(s, i)
+		return BASIC.match(s, i).end()
 	if s.startswith("'''", i):
 		k = s.index("'''", i + 3)
 		while s.startswith("'", k + 3):
@@ -190,32 +161,38 @@ def _value_end(s, i):
 	return len(s) if j == -1 else j
 
 
-def spans(text):
-	"""Value spans of a TOML file → ({flat key: (start, end, table, key parts)}, {table: end of its
-	last entry}). Keys are flattened as stencil_i18n reads them (`[a] b.c` and `"a.b.c"` are both
-	`a.b.c`); a repeated key keeps its first span."""
-	out, tables, table, i, n = {}, {(): 0}, (), 0, len(text)
+def _lines(text):
+	"""(offset, end of line, kind, name, value start) per entry line of a catalog: kind `[` for a
+	`[key]` header (name: the flattened key), `=` for a `tag = "text"` line (name: the tag). A line
+	ends after its newline, or after the one ending a multi-line value."""
+	i, n = 0, len(text)
 	while i < n:
-		c = text[i]
-		if c in " \t\r\n":
-			i += 1
-		elif c == "#":
-			j = text.find("\n", i)
-			i = n if j == -1 else j
-		elif c == "[":
-			parts, j = _key(text, i + 1)
-			j = text.index("]", j) + 1
-			table = tuple(parts)
-			tables[table] = j
-			i = j
-		else:
-			parts, j = _key(text, i)
-			j = _skip(text, text.index("=", j) + 1)
-			e = _value_end(text, j)
-			out.setdefault(".".join(table + tuple(parts)), (j, e, table, tuple(parts)))
-			tables[table] = e
-			i = e
-	return out, tables
+		j = text.find("\n", i)
+		end = n if j == -1 else j + 1
+		k = _skip(text, i)
+		if text.startswith("[", k):
+			parts, _ = _key(text, k + 1)
+			yield i, end, "[", ".".join(parts), None
+		elif m := TAG_LINE.match(text, i):
+			v = m.end()
+			if text.startswith(('"""', "'''"), v):
+				j = text.find("\n", _value_end(text, v))
+				end = n if j == -1 else j + 1
+			yield i, end, "=", m.group(1), v
+		i = end
+
+
+def columns(table, path=()):
+	"""A parsed catalog's strings → {flattened key: {tag: text}}: each string's last key part is
+	its language tag."""
+	out = {}
+	for k, v in table.items():
+		if isinstance(v, dict):
+			for key, row in columns(v, path + (k,)).items():
+				out.setdefault(key, {}).update(row)
+		elif isinstance(v, str):
+			out.setdefault(".".join(path), {})[k] = v
+	return out
 
 
 def toml_str(v):
@@ -239,49 +216,85 @@ def toml_str(v):
 	return '"' + "".join(out) + '"'
 
 
-def _key_repr(parts):
-	return ".".join(p if BARE.fullmatch(p) else json.dumps(p, ensure_ascii=False) for p in parts)
+class Catalog:
+	"""One locale file: `values` ({key: {tag: text}}) and its text split at each `[key]` header, so
+	an edit rewrites only the table it touches."""
 
+	def __init__(self, fp):
+		self.fp = fp
+		text = open(fp, encoding="utf-8").read()
+		self.values = columns(tomllib.loads(text))
+		self.chunks, self.where, start = [], {}, 0
+		for i, _, kind, name, _ in _lines(text):
+			if kind == "[":
+				self.chunks.append(text[start:i])
+				self.where[name], start = len(self.chunks), i
+		self.chunks.append(text[start:])
+		self.order = list(self.where)
+		self.dirty = False
 
-def write_values(fp, edits, layout):
-	"""Writes `edits` ({flat key: value}) into `fp`, replacing value spans in place and adding missing
-	keys at the end of their table (`layout`: {flat key: (table, key parts)} from English)."""
-	text = open(fp, encoding="utf-8").read() if os.path.exists(fp) else ""
-	have, tables = spans(text)
-	changes, added = [], defaultdict(list)
-	for key, value in edits.items():
-		if key in have:
-			s, e, _, _ = have[key]
-			changes.append((s, e, toml_str(value)))
+	def set(self, key, lang, value):
+		"""Writes `lang`'s `value` into `key`'s table: over its line, or as a new line before the
+		first tag sorting after it (English stays first)."""
+		n = self.where[key]
+		chunk = self.chunks[n]
+		lines = list(_lines(chunk))
+		entries = [(name, i, end, v) for i, end, kind, name, v in lines if kind == "="]
+		hit = next((e for e in entries if e[0] == lang), None)
+		if hit:
+			v = hit[3]
+			chunk = chunk[:v] + toml_str(value) + chunk[_value_end(chunk, v) :]
 		else:
-			table, parts = layout[key]
-			added[table].append(f"{_key_repr(parts)} = {toml_str(value)}")
-	for table, lines in added.items():
-		if table in tables:
-			at = tables[table]
-			changes.append((at, at, "\n" + "\n".join(lines)))
-		else:
-			head = f"\n[{_key_repr(table)}]\n" if table else "\n"
-			changes.append((len(text), len(text), ("\n" if text and not text.endswith("\n") else "") + head + "\n".join(lines) + "\n"))
-	for s, e, new in sorted(changes, key=lambda c: (c[0], c[1]), reverse=True):
-		text = text[:s] + new + text[e:]
-	parsed = flat(tomllib.loads(text))
-	for key, value in edits.items():
-		if parsed.get(key) != value:
-			raise ValueError(f"{fp} {key}: wrote {parsed.get(key)!r}, wanted {value!r}")
-	os.makedirs(os.path.dirname(fp), exist_ok=True)
-	open(fp, "w", encoding="utf-8").write(text)
+			at = next((i for name, i, _, _ in entries if name != "en" and name > lang), None)
+			if at is None:
+				at = entries[-1][2] if entries else lines[0][1]
+			line = f"{lang} = {toml_str(value)}"
+			if chunk[:at].endswith("\n"):
+				line += "\n"
+			else:
+				line = "\n" + line
+			chunk = chunk[:at] + line + chunk[at:]
+		written = columns(tomllib.loads(chunk)).get(key, {}).get(lang)
+		if written != value:
+			raise ValueError(f"{self.fp} {key}: wrote {written!r} for {lang}, wanted {value!r}")
+		self.chunks[n] = chunk
+		self.values.setdefault(key, {})[lang] = value
+		self.dirty = True
+
+	def save(self):
+		if self.dirty:
+			open(self.fp, "w", encoding="utf-8").write("".join(self.chunks))
+			self.dirty = False
+
+	def context(self, key, lang):
+		code = "(not found)"
+		for p, text in _crate_sources(_crate(self.fp)):
+			k = text.find(f'"{key}"')
+			if k != -1:
+				lines = text.split("\n")
+				n = text.count("\n", 0, k)
+				code = f"{p}:{n + 1}\n" + "\n".join(l.strip()[:160] for l in lines[max(0, n - 3) : n + 3])
+				break
+		parent = key.rpartition(".")[0]
+		peers = [k for k in self.order if k.rpartition(".")[0] == parent]
+		i = peers.index(key)
+		near = [f"{k}: {self.values[k].get('en', '')!r} → {self.values[k].get(lang, '')!r}" for k in peers[max(0, i - 4) : i + 5] if k != key]
+		out = f"key {key} in {self.fp}\ncode: {code}\nneighbours:\n" + "\n".join(near)
+		if "›" in self.values[key]["en"] and os.path.exists(PREFS):
+			pages = {k.removeprefix("prefs.pages."): row.get(lang) for k, row in catalog(PREFS).values.items() if k.startswith("prefs.pages.")}
+			out += "\nSettings page titles: " + ", ".join(f"{k[:-6]}={v}" for k, v in pages.items() if k.endswith("_title") and v)
+		return out
 
 
-def flat(d, path=()):
-	"""A parsed catalog's strings by flattened key (`a.b.c`)."""
-	out = {}
-	for k, v in d.items():
-		if isinstance(v, dict):
-			out.update(flat(v, path + (k,)))
-		elif isinstance(v, str):
-			out[".".join(path + (k,))] = v
-	return out
+PREFS = "crates/tern/locales/prefs.toml"
+_catalogs = {}
+
+
+def catalog(fp):
+	"""The one `Catalog` of `fp`, so edits and context reads share it."""
+	if fp not in _catalogs:
+		_catalogs[fp] = Catalog(fp)
+	return _catalogs[fp]
 
 
 # ---------------------------------------------------------------------------- checks
@@ -424,39 +437,6 @@ def _crate(fp):
 	return m.group(1) if m else os.path.dirname(fp)
 
 
-class Catalog:
-	"""One language's view of one English file: what the model and the context tool see."""
-
-	def __init__(self, en_file, lang):
-		self.en_file, self.fp, self.lang = en_file, lang_file(en_file, lang), lang
-		en_text = open(en_file, encoding="utf-8").read()
-		self.en = flat(tomllib.loads(en_text))
-		self.layout = {key: (t, k) for key, (_, _, t, k) in spans(en_text)[0].items()}
-		self.order = list(self.layout)
-		self.tr = flat(tomllib.load(open(self.fp, "rb"))) if os.path.exists(self.fp) else {}
-
-	def context(self, key):
-		code = "(not found)"
-		for p, text in _crate_sources(_crate(self.fp)):
-			k = text.find(f'"{key}"')
-			if k != -1:
-				lines = text.split("\n")
-				n = text.count("\n", 0, k)
-				code = f"{p}:{n + 1}\n" + "\n".join(l.strip()[:160] for l in lines[max(0, n - 3) : n + 3])
-				break
-		table = self.layout[key][0]
-		peers = [k for k in self.order if self.layout[k][0] == table]
-		i = peers.index(key)
-		near = [f"{k}: {self.en[k]!r} → {self.tr.get(k, '')!r}" for k in peers[max(0, i - 4) : i + 5] if k != key]
-		out = f"key {key} in {self.fp}\ncode: {code}\nneighbours:\n" + "\n".join(near)
-		if "›" in self.en[key]:
-			prefs = f"crates/tern/locales/{self.lang}/prefs.toml"
-			if os.path.exists(prefs):
-				pages = tomllib.load(open(prefs, "rb")).get("prefs", {}).get("pages", {})
-				out += "\nSettings page titles: " + ", ".join(f"{k[:-6]}={v}" for k, v in pages.items() if k.endswith("_title"))
-		return out
-
-
 # ---------------------------------------------------------------------------- model
 
 
@@ -505,7 +485,7 @@ def ask(args, lang, batch):
 		for use in uses:
 			if use["name"] == "context":
 				ids = [i for i in use["input"].get("ids", []) if isinstance(i, int) and 0 <= i < len(batch)]
-				text = "\n\n".join(f"{i}: {batch[i][2].context(batch[i][3])}" for i in ids) or "no such ids"
+				text = "\n\n".join(f"{i}: {batch[i][2].context(batch[i][3], lang)}" for i in ids) or "no such ids"
 				results.append({"type": "tool_result", "tool_use_id": use["id"], "content": text})
 			elif use["name"] == "submit":
 				errors = []
@@ -560,7 +540,7 @@ def open_state(path):
 def main():
 	ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
 	ap.add_argument("--langs", help="comma-separated languages (default: all)")
-	ap.add_argument("--files", default="", help="only locale files whose path contains this")
+	ap.add_argument("--files", default="", help="only catalogs whose path contains this")
 	ap.add_argument("--model", default="claude-sonnet-5-5")
 	ap.add_argument("--endpoint", default="http://localhost:4000/v1/messages")
 	ap.add_argument("--jobs", type=int, default=24, help="batches in flight")
@@ -570,21 +550,24 @@ def main():
 	ap.add_argument("--seed", action="store_true", help="record current translations as reviewed; no calls")
 	args = ap.parse_args()
 	os.chdir(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-	langs = args.langs.split(",") if args.langs else languages()
+	everything = [catalog(fp) for fp in sorted(glob.glob("crates/**/locales/*.toml", recursive=True))]
+	cats = [cat for cat in everything if args.files in cat.fp]
+	# Every language some catalog translates, English aside.
+	langs = args.langs.split(",") if args.langs else sorted({tag for cat in everything for row in cat.values.values() for tag in row} - {"en"})
 	db = open_state(args.state)
-	en_files = [f for root in roots() for f in ([f"{root}/en.toml"] if os.path.exists(f"{root}/en.toml") else sorted(glob.glob(f"{root}/en/*.toml")))]
 
 	# Pending strings per language, deduplicated by (English, current).
 	work = {}
 	for lang in langs:
 		seen = {(f, k): (e, t) for f, k, e, t in db.execute("SELECT file, key, en, tr FROM reviewed WHERE lang = ?", (lang,))}
 		groups = defaultdict(list)
-		for en_file in en_files:
-			cat = Catalog(en_file, lang)
-			if args.files not in cat.fp:
-				continue
-			for key, en in cat.en.items():
-				cur = cat.tr.get(key, "")
+		for cat in cats:
+			for key in cat.order:
+				row = cat.values.get(key, {})
+				en = row.get("en")
+				if en is None:
+					continue
+				cur = row.get(lang, "")
 				# A translation that fails the checks is never taken as reviewed.
 				if cur and seen.get((cat.fp, key)) == (digest(en), digest(cur)) and not problem(en, cur):
 					continue
@@ -618,14 +601,9 @@ def main():
 	def settle(lang, en, cur, where, value):
 		"""Applies one decision (`value` None: keep) to every place the pair occurs."""
 		if value is not None:
-			by_file = defaultdict(dict)
 			for cat, key in where:
-				by_file[cat][key] = value
-			for cat, edits in by_file.items():
-				write_values(cat.fp, edits, cat.layout)
-				for key in edits:
-					cat.tr[key] = value
-					log.write(json.dumps({"lang": lang, "file": cat.fp, "key": key, "en": en, "before": cur, "after": value}, ensure_ascii=False) + "\n")
+				cat.set(key, lang, value)
+				log.write(json.dumps({"lang": lang, "file": cat.fp, "key": key, "en": en, "before": cur, "after": value}, ensure_ascii=False) + "\n")
 			stats[lang]["translated" if not cur else "fixed"] += len(where)
 		else:
 			stats[lang]["kept"] += len(where)
@@ -643,7 +621,14 @@ def main():
 				settle(lang, en, cur, where, row[0])
 		for i in range(0, len(pending), args.batch):
 			batches.append((lang, pending[i : i + args.batch]))
-	db.commit()
+
+	def save():
+		"""Writes edited catalogs, then the ledger that assumes them."""
+		for cat in cats:
+			cat.save()
+		db.commit()
+
+	save()
 	print(f"{len(batches)} requests")
 
 	done = 0
@@ -665,7 +650,7 @@ def main():
 					continue
 				settle(lang, en, cur, where, value)
 				db.execute("INSERT OR REPLACE INTO decided VALUES (?, ?, ?, ?)", (lang, digest(en), digest(cur), value))
-			db.commit()
+			save()
 			log.flush()
 			s = stats[lang]
 			print(f"[{done}/{len(batches)}] {lang}: +{s['translated']} new, {s['fixed']} fixed, {s['kept']} kept", file=sys.stderr)

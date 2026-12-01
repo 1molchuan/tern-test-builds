@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "billedet mangler eller kan ikke læses"
-sizes_differ = "størrelserne er forskellige"
-unknown_flag = "ukendt flag {flag}"
-usage = "brug: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

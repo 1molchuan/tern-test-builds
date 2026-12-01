@@ -41,34 +41,30 @@ pub use state::{
 
 /// Defines a static catalog and translation helpers in the invoking module.
 ///
-/// Each locale can specify multiple TOML strings, usually loaded by
-/// `include_str!`. For product catalogs, `shipped: "../locales", [".toml"]`
-/// includes the same set of languages in every domain. Each suffix is
-/// appended to the locale tag; e.g. `"/menus.toml"` reads `en/menus.toml`.
+/// `files` lists locale files relative to the invoking crate's manifest
+/// directory. Each gives every message a `[key]` table with one line per
+/// language, so a new string touches one file:
+///
+/// ```toml
+/// [menu.edit]
+/// en = "&Edit"
+/// fr = "&Édition"
+/// ```
+///
+/// The files compile into the [`Catalog`]'s columns; a malformed file, or a key
+/// or translation given twice, fails the build.
+///
+/// ```ignore
+/// stencil_i18n::catalog! {
+/// 	domain: "stencil-editor",
+/// 	files: ["locales/data.toml", "locales/media.toml"],
+/// }
+/// ```
 #[macro_export]
 macro_rules! catalog {
-	(domain: $domain:expr, locales: { $($locale:literal => [$($file:expr),* $(,)?]),* $(,)? } $(,)?) => {
-		$crate::catalog!(@sources $domain, &[$(($locale, &[$($file),*])),*]);
-	};
-	(domain: $domain:expr, shipped: $dir:literal, $parts:tt $(,)?) => {
-		$crate::catalog!(@shipped $domain, $dir, $parts;
-			"ar", "bg", "bn", "cs", "da", "de", "el", "en", "es", "et", "fa", "fi", "fil",
-			"fr", "he", "hi", "hr", "hu", "id", "it", "ja", "kk", "ko", "lt", "ms", "nb", "nl",
-			"pl", "pt-BR", "pt-PT", "ro", "ru", "si", "sk", "sr", "sv", "th", "tr", "uk", "ur",
-			"vi", "zh-Hans", "zh-Hant"
-		);
-	};
-	(@shipped $domain:expr, $dir:literal, $parts:tt; $($tag:literal),+) => {
-		$crate::catalog!(@sources $domain, &[
-			$(($tag, $crate::catalog!(@parts $dir, $tag, $parts))),+
-		]);
-	};
-	(@parts $dir:literal, $tag:literal, [$($part:literal),+ $(,)?]) => {
-		&[$(include_str!(concat!($dir, "/", $tag, $part))),+]
-	};
-	(@sources $domain:expr, $sources:expr) => {
+	(domain: $domain:expr, files: [$($file:literal),+ $(,)?] $(,)?) => {
 		/// The compiled translations for this domain.
-		pub static CATALOG: $crate::Catalog = $crate::Catalog::new($domain, $sources);
+		pub static CATALOG: $crate::Catalog = $crate::__compile!($crate, $domain, [$($file),+]);
 
 		/// Registers the catalog eagerly, without requiring a translation lookup.
 		pub fn init() {
@@ -125,14 +121,14 @@ macro_rules! tr {
 	};
 }
 
+#[doc(hidden)]
+pub use stencil_i18n_macros::compile as __compile;
+
 #[cfg(test)]
 mod i18n {
 	crate::catalog! {
 		domain: "i18n-macro-test",
-		locales: {
-			"en" => ["title = 'Title'", "hello = 'Hello {name}, {count}!'"],
-			"de" => ["title = 'Titel'", "hello = 'Hallo {name}, {count}!'"],
-		},
+		files: ["fixtures/catalog.toml"],
 	}
 }
 

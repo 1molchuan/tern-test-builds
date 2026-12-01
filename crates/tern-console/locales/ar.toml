@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} هو مشغّل وحدة تحكم {app} على Windows ‏({executable})؛ شغّل {command} نفسه هنا"

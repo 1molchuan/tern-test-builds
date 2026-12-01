@@ -1,7 +1,0 @@
-# Slovenčina
-
-[cli]
-missing_or_unreadable_frame = "chýba snímka alebo sa nedá načítať"
-sizes_differ = "veľkosti sa líšia"
-unknown_flag = "neznámy prepínač {flag}"
-usage = "použitie: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "memória insuficiente para processar o patch"
-patch_i_o_failed = "falha de E/S do patch: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "o patch está comprimido com um método não suportado"
-the_patch_is_damaged_or_does_not_fit = "o patch está danificado ou não corresponde aos dados antigos"

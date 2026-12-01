@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} යනු {app} හි Windows කොන්සෝල දියත්කරණයයි ({executable}); මෙහි {command} විධානය කෙළින්ම ධාවනය කරන්න"

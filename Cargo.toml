@@ -61,6 +61,7 @@ stencil-harness = { path = "crates/harness" }
 stencil-highlight = { path = "crates/highlight" }
 stencil-hpatch = { path = "crates/hpatch" }
 stencil-i18n = { path = "crates/i18n" }
+stencil-i18n-macros = { path = "crates/i18n-macros" }
 stencil-icons = { path = "crates/icons" }
 stencil-input = { path = "crates/input" }
 stencil-icons-build = { path = "crates/icons-build" }
@@ -1084,6 +1085,12 @@ rustflags = ["-Clto=off"]
 [profile.dev.package.stencil-macros]
 opt-level = 0
 
+# stencil-i18n-macros reads a crate's locale files (21 MB for stencil-tern)
+# whenever that crate compiles: at build-override's opt-level 0 that takes a
+# second per stencil-tern rebuild, at 3 under 0.1 s.
+[profile.dev.package.stencil-i18n-macros]
+opt-level = 3
+
 # Thin LTO over 16 codegen units: LLVM optimizes the units in parallel and
 # ThinLTO still inlines across them and across crates. One unit would leave
 # ThinLTO only crate boundaries to work on and serialize the largest crate
@@ -1106,6 +1113,10 @@ codegen-units = 16
 # codegen-units too (`package."*"`'s 16 does not reach members).
 [profile.release.package.stencil-macros]
 opt-level = 0
+codegen-units = 16
+# Like `[profile.dev.package.stencil-i18n-macros]`.
+[profile.release.package.stencil-i18n-macros]
+opt-level = 3
 codegen-units = 16
 
 # What CI ships (tools/build/package-tern.sh): `release` with panic and

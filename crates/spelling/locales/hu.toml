@@ -1,9 +1,0 @@
-[command]
-empty_line = "üres sor"
-spelling = "a céldokumentum szövegmezőinek helyesírás-ellenőrzése olyan szótárral, amely pontosan a WORD értékeket tekinti hibásnak (GUESS: javítási javaslatok; off: nincs helyesírás-ellenőrzés)"
-unknown = "{command}: nem a stencil-spelling parancsa"
-
-[menu]
-ignore = "Helyesírási hiba mellőzése"
-learn = "Felvétel a szótárba"
-no_guesses = "Nincs javítási javaslat"

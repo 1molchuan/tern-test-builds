@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "диагностиката не е настроена (`stencil_trace::init`)"
-no_log_directory = "няма папка за журналите (задайте {variable})"
-already_recording = "вече се записва в {path}"
-finishing = "записът на последния профил още не е приключил"
-no_writer = "няма нишка за запис: {detail}"

@@ -23,6 +23,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The Mark reviewed button in a review's file list and the graph's Find commits button show their labels instead of internal names; searching Settings for "auto update" now finds Update automatically
+
 #### omp & agent chats
 
 - The Work Tape no longer stutters while a large fleet of agents works: its timeline stays smooth and its running spans keep breathing

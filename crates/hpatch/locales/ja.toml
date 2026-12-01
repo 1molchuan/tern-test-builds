@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "パッチを処理するためのメモリが不足しています"
-patch_i_o_failed = "パッチの入出力に失敗しました：{detail}"
-the_patch_is_compressed_with_an_unsupported_method = "パッチに使用されている圧縮方式はサポートされていません"
-the_patch_is_damaged_or_does_not_fit = "パッチが破損しているか、元のデータに適合しません"

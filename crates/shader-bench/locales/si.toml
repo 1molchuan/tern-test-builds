@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "රාමුව නොමැත හෝ කියවිය නොහැක"
-sizes_differ = "ප්‍රමාණ වෙනස් වේ"
-unknown_flag = "නොහඳුනන ෆ්ලැගය: {flag}"
-usage = "භාවිතය: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

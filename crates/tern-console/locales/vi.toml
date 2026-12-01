@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} là trình khởi chạy console Windows của {app} ({executable}); hãy chạy chính {command} tại đây"

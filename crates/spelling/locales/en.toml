@@ -1,9 +1,0 @@
-[command]
-empty_line = "an empty line"
-spelling = "spell-check the target document's text fields against a dictionary in which exactly the WORDs are misspelled (GUESSes: their suggestions; off: no spell checking)"
-unknown = "{command}: not a command of stencil-spelling"
-
-[menu]
-ignore = "Ignore Spelling"
-learn = "Learn Spelling"
-no_guesses = "No Guesses Found"

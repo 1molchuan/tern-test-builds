@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "{family} ailesi için yazı tipi ayrıştırılamıyor: {message}"
-cannot_read_font = "{path} yazı tipi okunamıyor: {source}"

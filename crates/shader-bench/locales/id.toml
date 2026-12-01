@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "frame tidak ada atau tidak dapat dibaca"
-sizes_differ = "ukuran berbeda"
-unknown_flag = "flag {flag} tidak dikenal"
-usage = "penggunaan: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

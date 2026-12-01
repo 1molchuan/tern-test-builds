@@ -1,11 +1,11 @@
 stencil_i18n::catalog! {
 	domain: "stencil-devtools",
-	shipped: "../locales", [
-		"/author.toml",
-		"/capture.toml",
-		"/diagnostics.toml",
-		"/inspect.toml",
-		"/shell.toml",
+	files: [
+		"locales/author.toml",
+		"locales/capture.toml",
+		"locales/diagnostics.toml",
+		"locales/inspect.toml",
+		"locales/shell.toml",
 	],
 }
 

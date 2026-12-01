@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "nelze zpracovat písmo z rodiny {family}: {message}"
-cannot_read_font = "nelze přečíst písmo {path}: {source}"

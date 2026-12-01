@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "{family} ফন্ট ফ্যামিলির জন্য ফন্ট পার্স করা যায়নি: {message}"
-cannot_read_font = "ফন্ট {path} পড়া যায়নি: {source}"

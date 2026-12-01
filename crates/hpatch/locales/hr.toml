@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "nema dovoljno memorije za obradu zakrpe"
-patch_i_o_failed = "pogreška pri čitanju ili pisanju zakrpe: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "zakrpa je komprimirana nepodržanom metodom"
-the_patch_is_damaged_or_does_not_fit = "zakrpa je oštećena ili ne odgovara starim podacima"

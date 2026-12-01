@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} este lansatorul pentru consola Windows al aplicației {app} ({executable}); rulează aici direct {command}"

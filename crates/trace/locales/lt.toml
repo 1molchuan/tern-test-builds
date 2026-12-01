@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "diagnostika nesukonfigūruota (`stencil_trace::init`)"
-no_log_directory = "nenurodytas žurnalų aplankas (nustatykite {variable})"
-already_recording = "jau įrašoma į {path}"
-finishing = "paskutinis profilis dar įrašomas"
-no_writer = "nėra įrašymo gijos: {detail}"

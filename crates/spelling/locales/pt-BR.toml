@@ -1,9 +1,0 @@
-[command]
-empty_line = "uma linha vazia"
-spelling = "verifica a ortografia dos campos de texto do documento de destino com um dicionário que marca apenas as palavras WORD como incorretas (GUESS: sugestões de correção; off: desativa a verificação ortográfica)"
-unknown = "{command}: não é um comando do stencil-spelling"
-
-[menu]
-ignore = "Ignorar ortografia"
-learn = "Adicionar ao dicionário"
-no_guesses = "Nenhuma sugestão encontrada"

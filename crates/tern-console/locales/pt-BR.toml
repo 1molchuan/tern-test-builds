@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} é o inicializador do console do {app} para Windows ({executable}); execute o próprio {command} aqui"

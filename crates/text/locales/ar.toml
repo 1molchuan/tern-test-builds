@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "تعذّر تحليل خط العائلة {family}: {message}"
-cannot_read_font = "تعذّرت قراءة الخط {path}: {source}"

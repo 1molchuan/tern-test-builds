@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "फ़्रेम मौजूद नहीं है या उसे पढ़ा नहीं जा सका"
-sizes_differ = "आकार अलग-अलग हैं"
-unknown_flag = "अज्ञात फ़्लैग {flag}"
-usage = "उपयोग: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

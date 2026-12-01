@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} to konsolowy launcher Windows aplikacji {app} ({executable}); uruchom tutaj samo polecenie {command}"

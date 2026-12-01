@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} е конзолната програма за стартиране на {app} под Windows ({executable}); тук изпълнете директно {command}"

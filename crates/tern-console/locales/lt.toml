@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} – programos „{app}“ paleidyklė, skirta „Windows“ konsolei ({executable}); čia vykdykite komandą {command} tiesiogiai"

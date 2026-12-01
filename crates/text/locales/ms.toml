@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "tidak dapat menghurai fon bagi keluarga {family}: {message}"
-cannot_read_font = "tidak dapat membaca fon {path}: {source}"

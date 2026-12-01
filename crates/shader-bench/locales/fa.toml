@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "فریم وجود ندارد یا خواندنی نیست"
-sizes_differ = "اندازه‌ها یکسان نیستند"
-unknown_flag = "پرچم ناشناخته: {flag}"
-usage = "کاربرد: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

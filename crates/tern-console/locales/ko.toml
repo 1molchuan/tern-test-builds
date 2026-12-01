@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher}: {app}의 Windows 콘솔 실행기({executable})입니다. 여기서는 {command} 명령을 직접 실행하세요."

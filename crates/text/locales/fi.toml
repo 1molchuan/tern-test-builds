@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "kirjasinperheen {family} kirjasinta ei voi tulkita: {message}"
-cannot_read_font = "kirjasinta {path} ei voi lukea: {source}"

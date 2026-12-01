@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "Nepavyko išanalizuoti šriftų šeimos „{family}“ šrifto: {message}"
-cannot_read_font = "Nepavyko perskaityti šrifto „{path}“: {source}"

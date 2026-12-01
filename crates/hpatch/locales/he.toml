@@ -1,6 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "אין די זיכרון לעיבוד הטלאי"
-patch_i_o_failed = "קריאה או כתיבה של הטלאי נכשלה: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "הטלאי דחוס בשיטה שאינה נתמכת"
-the_patch_is_damaged_or_does_not_fit = "הטלאי פגום או אינו מתאים לנתונים הישנים"
-

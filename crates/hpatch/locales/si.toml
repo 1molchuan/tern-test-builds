@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "පැච් එක සැකසීමට ප්‍රමාණවත් මතකයක් නැත"
-patch_i_o_failed = "පැච් එකේ I/O මෙහෙයුම අසාර්ථක විය: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "පැච් එක සම්පීඩනය කර ඇත්තේ සහාය නොදක්වන ක්‍රමයකිනි"
-the_patch_is_damaged_or_does_not_fit = "පැච් එකට හානි වී ඇත හෝ එය පැරණි දත්ත සමඟ නොගැළපේ"

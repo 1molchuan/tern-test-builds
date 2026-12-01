@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} 是 {app} 的 Windows 控制台启动器（{executable}）；请在此处直接运行 {command}"

@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "kulang ang memory para maproseso ang patch"
-patch_i_o_failed = "nabigo ang I/O ng patch: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "na-compress ang patch gamit ang paraang hindi suportado"
-the_patch_is_damaged_or_does_not_fit = "sira ang patch o hindi ito tugma sa lumang data"

@@ -1,6 +1,6 @@
 stencil_i18n::catalog! {
 	domain: "stencil-chrome",
-	shipped: "../locales", [".toml"],
+	files: ["locales/messages.toml"],
 }
 
 #[cfg(test)]

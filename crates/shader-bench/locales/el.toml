@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "καρέ που λείπει ή δεν μπορεί να διαβαστεί"
-sizes_differ = "τα μεγέθη διαφέρουν"
-unknown_flag = "άγνωστη παράμετρος {flag}"
-usage = "χρήση: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

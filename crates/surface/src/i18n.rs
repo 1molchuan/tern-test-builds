@@ -1,6 +1,6 @@
 stencil_i18n::catalog! {
 	domain: "stencil-surface",
-	shipped: "../locales", ["/core.toml", "/kinds.toml"],
+	files: ["locales/core.toml", "locales/kinds.toml"],
 }
 
 #[cfg(test)]

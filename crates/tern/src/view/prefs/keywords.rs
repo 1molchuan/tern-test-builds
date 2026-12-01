@@ -25,7 +25,7 @@ pub(super) fn tag(app: &mut Tern) {
 		),
 		(stencil_i18n::tr!("prefs.pages.show_hidden_files"), "dotfiles"),
 		(stencil_i18n::tr!("prefs.pages.auto_save"), "autosave"),
-		(stencil_i18n::tr!("prefs.pages.update_automatically"), "auto update upgrade"),
+		(stencil_i18n::tr!("core.update_view.update_automatically"), "auto update upgrade"),
 	];
 	for row in app.ui.query_all(".pf-row").unwrap_or_default() {
 		let Some(q) = app

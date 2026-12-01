@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "حافظهٔ کافی برای پردازش وصله وجود ندارد"
-patch_i_o_failed = "ورودی/خروجی وصله ناموفق بود: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "وصله با روشی فشرده شده که پشتیبانی نمی‌شود"
-the_patch_is_damaged_or_does_not_fit = "وصله آسیب دیده است یا با داده‌های قبلی سازگار نیست"

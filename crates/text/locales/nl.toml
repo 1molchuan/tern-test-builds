@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "kan lettertype voor lettertypefamilie {family} niet ontleden: {message}"
-cannot_read_font = "kan lettertype {path} niet lezen: {source}"

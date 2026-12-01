@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher}, {app} का Windows कंसोल लॉन्चर ({executable}) है; यहाँ सीधे {command} चलाएँ"

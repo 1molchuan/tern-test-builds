@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "muisti ei riitä korjaustiedoston käsittelyyn"
-patch_i_o_failed = "korjaustiedoston luku tai kirjoitus epäonnistui: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "korjaustiedosto on pakattu menetelmällä, jota ei tueta"
-the_patch_is_damaged_or_does_not_fit = "korjaustiedosto on vioittunut tai ei vastaa vanhoja tietoja"

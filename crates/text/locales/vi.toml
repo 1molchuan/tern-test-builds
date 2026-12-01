@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "không thể phân tích phông chữ cho họ {family}: {message}"
-cannot_read_font = "không thể đọc phông chữ {path}: {source}"

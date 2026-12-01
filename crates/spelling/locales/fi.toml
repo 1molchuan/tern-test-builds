@@ -1,9 +1,0 @@
-[command]
-empty_line = "tyhjä rivi"
-spelling = "tarkista kohdeasiakirjan tekstikenttien oikeinkirjoitus sanakirjalla, jossa täsmälleen WORD-sanat ovat virheellisiä (GUESS: niiden korjausehdotukset; off: ei oikolukua)"
-unknown = "{command}: ei stencil-spelling-komento"
-
-[menu]
-ignore = "Ohita oikeinkirjoitus"
-learn = "Opi oikeinkirjoitus"
-no_guesses = "Ehdotuksia ei löytynyt"

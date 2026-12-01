@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "ยังไม่ได้ตั้งค่าการวินิจฉัย (`stencil_trace::init`)"
-no_log_directory = "ไม่มีไดเรกทอรีเก็บล็อก (ตั้งค่า {variable})"
-already_recording = "กำลังบันทึกไปที่ {path} อยู่แล้ว"
-finishing = "ยังเขียนโปรไฟล์ล่าสุดไม่เสร็จ"
-no_writer = "ไม่มีเธรดสำหรับเขียนข้อมูล: {detail}"

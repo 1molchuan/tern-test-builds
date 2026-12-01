@@ -1,9 +1,0 @@
-[command]
-empty_line = "en tom linje"
-spelling = "kontrollér stavningen i måldokumentets tekstfelter med en ordbog, hvor netop de angivne WORD er stavet forkert (GUESS: forslag til rettelser; off: ingen stavekontrol)"
-unknown = "{command}: ikke en kommando til stencil-spelling"
-
-[menu]
-ignore = "Ignorer stavning"
-learn = "Føj stavemåde til ordbogen"
-no_guesses = "Ingen forslag fundet"

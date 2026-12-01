@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "les diagnostics ne sont pas configurés (`stencil_trace::init`)"
-no_log_directory = "aucun répertoire de journaux (définissez {variable})"
-already_recording = "enregistrement déjà en cours dans {path}"
-finishing = "l’écriture du dernier profil est toujours en cours"
-no_writer = "aucun thread d’écriture : {detail}"

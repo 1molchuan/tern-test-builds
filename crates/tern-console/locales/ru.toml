@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} запускает {app} в консоли Windows ({executable}); здесь запустите {command} напрямую"

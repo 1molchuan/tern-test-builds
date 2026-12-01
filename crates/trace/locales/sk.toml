@@ -1,8 +1,0 @@
-# Slovenčina
-
-[profile]
-not_initialized = "Diagnostika nie je nastavená (`stencil_trace::init`)"
-no_log_directory = "Chýba priečinok na protokoly (nastavte {variable})"
-already_recording = "Záznam už prebieha do {path}"
-finishing = "Posledný profil sa ešte zapisuje"
-no_writer = "Chýba vlákno na zápis: {detail}"

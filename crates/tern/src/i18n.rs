@@ -4,18 +4,18 @@ use stencil_i18n::LanguagePref;
 
 stencil_i18n::catalog! {
 	domain: "stencil-tern",
-	shipped: "../locales", [
-		"/core.toml",
-		"/prefs.toml",
-		"/stage.toml",
-		"/phone.toml",
-		"/widgets.toml",
-		"/sqlite.toml",
-		"/git.toml",
-		"/blocks.toml",
-		"/files_carly.toml",
-		"/daemon.toml",
-		"/cli.toml",
+	files: [
+		"locales/core.toml",
+		"locales/prefs.toml",
+		"locales/stage.toml",
+		"locales/phone.toml",
+		"locales/widgets.toml",
+		"locales/sqlite.toml",
+		"locales/git.toml",
+		"locales/blocks.toml",
+		"locales/files_carly.toml",
+		"locales/daemon.toml",
+		"locales/cli.toml",
 	],
 }
 

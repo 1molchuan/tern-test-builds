@@ -1,9 +1,0 @@
-[command]
-empty_line = "isang blangkong linya"
-spelling = "suriin ang spelling sa mga text field ng target na dokumento gamit ang diksyunaryong itinuturing na mali ang spelling ng mga WORD lang (mga GUESS: mga mungkahing spelling; off: walang spell check)"
-unknown = "{command}: hindi ito command ng stencil-spelling"
-
-[menu]
-ignore = "Huwag Pansinin ang Spelling"
-learn = "Idagdag ang Spelling sa Diksyunaryo"
-no_guesses = "Walang Nahanap na Mungkahi"

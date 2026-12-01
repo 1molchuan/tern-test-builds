@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "діагностику не налаштовано (`stencil_trace::init`)"
-no_log_directory = "немає каталогу журналів (задайте {variable})"
-already_recording = "запис до {path} уже триває"
-finishing = "останній профіль ще записується"
-no_writer = "немає потоку запису: {detail}"

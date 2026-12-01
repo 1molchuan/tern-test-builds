@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "nije moguće raščlaniti font iz obitelji {family}: {message}"
-cannot_read_font = "nije moguće pročitati font {path}: {source}"

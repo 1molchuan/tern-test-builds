@@ -1,7 +1,0 @@
-# Slovenčina
-
-[error]
-not_enough_memory_to_process_the_patch = "Nedostatok pamäte na spracovanie záplaty"
-patch_i_o_failed = "Chyba vstupu/výstupu pri práci so záplatou: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "Záplata je komprimovaná nepodporovanou metódou"
-the_patch_is_damaged_or_does_not_fit = "Záplata je poškodená alebo nezodpovedá pôvodným údajom"

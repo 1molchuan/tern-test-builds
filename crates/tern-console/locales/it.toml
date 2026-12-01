@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} è il programma di avvio da console di {app} per Windows ({executable}); in questo ambiente, eseguire direttamente {command}"

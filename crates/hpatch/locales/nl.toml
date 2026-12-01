@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "onvoldoende geheugen om de patch te verwerken"
-patch_i_o_failed = "I/O voor patch mislukt: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "de patch is gecomprimeerd met een niet-ondersteunde methode"
-the_patch_is_damaged_or_does_not_fit = "de patch is beschadigd of past niet bij de oude gegevens"

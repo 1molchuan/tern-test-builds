@@ -12,34 +12,49 @@ ROOT = Path(__file__).resolve().parents[2]
 PLATFORM = ROOT / 'crates/platform'
 
 
+LIVE = 'live_activity.android.'
+DEDICATED = PLATFORM / 'src/android/locales/messages.toml'
+
+
 def catalog(path):
+    """A locale file's strings by language tag, then flattened key: each `[key]` table has a
+    `tag = "text"` line per language."""
     with path.open('rb') as file:
-        return tomllib.load(file)
+        tables = tomllib.load(file)
+    out = {}
+
+    def walk(table, key):
+        for name, value in table.items():
+            if isinstance(value, dict):
+                walk(value, key + (name,))
+            else:
+                out.setdefault(name, {})['.'.join(key)] = value
+
+    walk(tables, ())
+    return out
 
 
-def strings(path):
-    tag = path.stem
-    live = catalog(PLATFORM / 'locales' / f'{tag}.toml')['live_activity']['android']
-    notices = catalog(ROOT / 'crates/tern/locales' / tag / 'phone.toml')['phone']['notices']
+def strings(tag, platform, phone, dedicated):
+    live = {key.removeprefix(LIVE): value for key, value in platform[tag].items() if key.startswith(LIVE)}
+    notices = phone[tag]
     shared = {
         **{f'live_{key}': value for key, value in live.items()},
-        'push_needs_you': notices['needs_you'],
-        'push_turn_finished': notices['turn_finished'],
+        'push_needs_you': notices['phone.notices.needs_you'],
+        'push_turn_finished': notices['phone.notices.turn_finished'],
     }
-    dedicated = catalog(path)
-    if overlap := shared.keys() & dedicated.keys():
-        raise ValueError(f'{path}: duplicating shared notification keys {sorted(overlap)}')
-    return shared | dedicated
+    if overlap := shared.keys() & dedicated[tag].keys():
+        raise ValueError(f'{DEDICATED} {tag}: duplicating shared notification keys {sorted(overlap)}')
+    return shared | dedicated[tag]
 
 
 def generate(out):
-    locales = PLATFORM / 'src/android/locales'
-    defaults = strings(locales / 'en.toml')
-    for path in sorted(locales.glob('*.toml')):
-        tag = path.stem
+    catalogs = catalog(PLATFORM / 'locales/messages.toml'), catalog(ROOT / 'crates/tern/locales/phone.toml'), catalog(DEDICATED)
+    defaults = strings('en', *catalogs)
+    for tag in sorted(catalogs[2]):
+        path = f'{DEDICATED} {tag}'
         if not re.fullmatch(r'[a-z]{2,3}(?:-[A-Z][a-z]{3})?(?:-[A-Z]{2}|-[0-9]{3})?', tag):
             raise ValueError(f'{path}: expected a BCP 47 language tag')
-        translated = strings(path)
+        translated = strings(tag, *catalogs)
         if translated.keys() != defaults.keys():
             raise ValueError(f'{path}: notification keys differ from English')
         resources = ET.Element('resources')

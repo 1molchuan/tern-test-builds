@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} је покретач конзоле апликације {app} за Windows ({executable}); овде покрени директно {command}"

@@ -1,5 +1,0 @@
-# Slovenčina
-
-[error]
-cannot_parse_font_for_family = "Nedá sa spracovať písmo z rodiny {family}: {message}"
-cannot_read_font = "Nedá sa načítať písmo {path}: {source}"

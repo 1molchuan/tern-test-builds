@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "diagnostikk er ikke konfigurert (`stencil_trace::init`)"
-no_log_directory = "ingen loggmappe (angi {variable})"
-already_recording = "Opptaket skrives allerede til {path}"
-finishing = "den siste profilen skrives fortsatt"
-no_writer = "ingen skrivetråd: {detail}"

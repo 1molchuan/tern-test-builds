@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "impossibile analizzare il carattere tipografico della famiglia {family}: {message}"
-cannot_read_font = "impossibile leggere il carattere tipografico {path}: {source}"

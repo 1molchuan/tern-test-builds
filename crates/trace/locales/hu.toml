@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "a diagnosztika nincs inicializálva (`stencil_trace::init`)"
-no_log_directory = "nincs naplókönyvtár (állítsa be ezt a változót: {variable})"
-already_recording = "már folyik a rögzítés ide: {path}"
-finishing = "az előző profil írása még folyamatban van"
-no_writer = "nincs író szál: {detail}"

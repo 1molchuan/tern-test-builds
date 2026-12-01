@@ -1,6 +1,6 @@
 stencil_i18n::catalog! {
 	domain: "stencil-tern-player",
-	shipped: "../locales", [".toml"],
+	files: ["locales/messages.toml"],
 }
 
 /// Describes a snapshot rejected by the terminal decoder.

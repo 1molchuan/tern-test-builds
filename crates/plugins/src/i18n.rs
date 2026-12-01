@@ -3,7 +3,7 @@
 mod messages {
 	stencil_i18n::catalog! {
 		domain: "stencil-plugins",
-		shipped: "../locales", [".toml"],
+		files: ["locales/messages.toml"],
 	}
 }
 

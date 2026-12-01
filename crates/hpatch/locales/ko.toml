@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "패치를 처리할 메모리가 부족합니다"
-patch_i_o_failed = "패치 입출력 실패: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "패치가 지원되지 않는 방식으로 압축되어 있습니다"
-the_patch_is_damaged_or_does_not_fit = "패치가 손상되었거나 기존 데이터와 맞지 않습니다"

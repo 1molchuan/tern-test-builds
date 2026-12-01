@@ -1,9 +1,0 @@
-[command]
-empty_line = "空行"
-spelling = "使用詞典檢查目標文件的文字欄位，僅將指定的 WORD 判為拼寫錯誤（GUESS：建議拼寫；off：不檢查拼寫）"
-unknown = "{command}：不是 stencil-spelling 命令"
-
-[menu]
-ignore = "忽略拼寫錯誤"
-learn = "學習拼寫"
-no_guesses = "無拼寫建議"

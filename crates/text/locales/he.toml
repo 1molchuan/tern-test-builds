@@ -1,4 +1,0 @@
-[error]
-cannot_parse_font_for_family = "לא ניתן לנתח גופן ממשפחת {family}: {message}"
-cannot_read_font = "לא ניתן לקרוא את הגופן {path}: {source}"
-

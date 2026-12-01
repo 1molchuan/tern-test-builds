@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "تشخیصی نظام سیٹ اپ نہیں ہے (`stencil_trace::init`)"
-no_log_directory = "لاگ ڈائریکٹری موجود نہیں ({variable} سیٹ کریں)"
-already_recording = "{path} پر ریکارڈنگ پہلے سے جاری ہے"
-finishing = "پچھلی پروفائل ابھی لکھی جا رہی ہے"
-no_writer = "لکھنے والا تھریڈ موجود نہیں: {detail}"

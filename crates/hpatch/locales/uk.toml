@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "бракує пам’яті для обробки латки"
-patch_i_o_failed = "помилка введення-виведення латки: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "латку стиснуто непідтримуваним методом"
-the_patch_is_damaged_or_does_not_fit = "латку пошкоджено або вона не відповідає старим даним"

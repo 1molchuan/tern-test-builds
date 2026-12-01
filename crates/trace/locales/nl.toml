@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "diagnostiek is niet ingesteld (`stencil_trace::init`)"
-no_log_directory = "geen logmap (stel {variable} in)"
-already_recording = "er loopt al een opname naar {path}"
-finishing = "het laatste profiel wordt nog weggeschreven"
-no_writer = "geen schrijfthread: {detail}"

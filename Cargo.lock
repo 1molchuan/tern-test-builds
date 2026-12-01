@@ -8034,10 +8034,18 @@ dependencies = [
  "serde",
  "serde_json",
  "stencil-hash",
+ "stencil-i18n-macros",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
  "tracing",
+]
+
+[[package]]
+name = "stencil-i18n-macros"
+version = "0.1.0"
+dependencies = [
+ "stencil-hash",
 ]
 
 [[package]]

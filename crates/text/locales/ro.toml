@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "Nu se poate interpreta fontul pentru familia {family}: {message}"
-cannot_read_font = "Nu se poate citi fontul {path}: {source}"

@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "eksik veya okunamayan kare"
-sizes_differ = "boyutlar farklı"
-unknown_flag = "bilinmeyen bayrak {flag}"
-usage = "kullanım: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

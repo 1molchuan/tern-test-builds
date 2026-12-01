@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "diagnostik belum disediakan (`stencil_trace::init`)"
-no_log_directory = "tiada direktori log (tetapkan {variable})"
-already_recording = "sedang merakam ke {path}"
-finishing = "profil terakhir masih ditulis"
-no_writer = "tiada utas penulis: {detail}"

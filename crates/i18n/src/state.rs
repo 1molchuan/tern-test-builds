@@ -401,9 +401,9 @@ mod tests {
 
 	#[test]
 	fn global_priority_subscriptions_generations_and_overlays() {
-		static CATALOG: Catalog = Catalog::new("state-test", &[
-			("en", &["title = 'Title'\n[item]\nlabel = 'Label'"]),
-			("es-MX", &["title = 'Título'"]),
+		static CATALOG: Catalog = Catalog::new("state-test", "item.label\0title\0", &[
+			("en", "Label\0Title\0"),
+			("es-MX", "\u{1}\0Título\0"),
 		]);
 		let pinned = Locale::parse("es-MX").unwrap();
 		let events = Arc::new(Mutex::new(Vec::new()));

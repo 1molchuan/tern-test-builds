@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "tanılamalar ayarlanmamış (`stencil_trace::init`)"
-no_log_directory = "günlük dizini yok ({variable} ayarlayın)"
-already_recording = "{path} konumuna zaten kaydediliyor"
-finishing = "son profil hâlâ yazılıyor"
-no_writer = "yazma iş parçacığı yok: {detail}"

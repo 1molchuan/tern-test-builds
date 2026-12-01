@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} slouží ke spuštění konzole aplikace {app} ve Windows ({executable}); zde spusťte přímo {command}"

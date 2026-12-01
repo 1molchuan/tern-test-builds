@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "الإطار مفقود أو غير قابل للقراءة"
-sizes_differ = "الأحجام مختلفة"
-unknown_flag = "خيار غير معروف: {flag}"
-usage = "الاستخدام: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

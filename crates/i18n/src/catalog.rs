@@ -1,7 +1,6 @@
 use std::{
 	borrow::Cow,
 	collections::hash_map::Entry,
-	iter,
 	sync::{LazyLock, OnceLock},
 };
 
@@ -10,54 +9,55 @@ use stencil_hash::{HashMap, HashSet};
 use crate::{
 	Locale,
 	format::{Arg, format_message_cow, pseudo_localize, validate_message},
-	parse::{ParseCatalogError, parse_toml_catalog},
 	state,
 };
 
-type Source = (&'static str, &'static [&'static str]);
-type Sources = &'static [Source];
-type Messages = HashMap<String, String>;
+/// Ends every field of a compiled column.
+const END: char = '\0';
+/// Stands for a key a language does not translate.
+const MISSING: &str = "\u{1}";
 
 static KNOWN_TAGS: LazyLock<HashSet<&'static str>> =
 	LazyLock::new(|| crate::known_locales().iter().map(|meta| meta.tag).collect());
 
-/// A lazily parsed catalog of compiled translations, optionally overlaid at
-/// runtime.
+/// A catalog of compiled translations, optionally overlaid at runtime.
+///
+/// [`catalog!`](crate::catalog!) builds one from transposed locale files at
+/// compile time (`stencil_i18n_macros::compile`): `keys` holds every message
+/// key, sorted, and each language's column one value per key in that order.
+/// Every field ends in U+0000; U+0001 stands for a key the language does not
+/// translate. A column is split on the first lookup that visits its language.
 pub struct Catalog {
-	domain:  &'static str,
-	sources: Sources,
-	index:   OnceLock<Index>,
+	domain:    &'static str,
+	keys:      &'static str,
+	languages: &'static [(&'static str, &'static str)],
+	index:     OnceLock<Index>,
 }
 
-#[derive(Default)]
 struct Index {
+	keys:         &'static str,
+	ids:          OnceLock<HashMap<&'static str, usize>>,
 	languages:    HashMap<Locale, Language>,
 	invalid_tags: Vec<&'static str>,
 }
 
+/// The columns of one locale: tags that name it alike (`fr_CA`, `fr-CA`) merge,
+/// later ones winning.
 struct Language {
-	first:      &'static Source,
-	additional: Vec<&'static Source>,
-	parsed:     OnceLock<Parsed>,
-}
-
-#[derive(Default)]
-struct Parsed {
-	messages: Messages,
-	errors:   Vec<PartError>,
-}
-
-struct PartError {
-	tag:   &'static str,
-	part:  usize,
-	error: ParseCatalogError,
+	first:      &'static str,
+	additional: Vec<&'static str>,
+	values:     OnceLock<Box<[Option<&'static str>]>>,
 }
 
 impl Catalog {
-	/// Creates a catalog from a domain and ordered TOML source parts for each
-	/// locale.
-	pub const fn new(domain: &'static str, sources: Sources) -> Self {
-		Self { domain, sources, index: OnceLock::new() }
+	/// Creates a catalog from compiled columns: `keys` and, per language tag,
+	/// its values, encoded as [`Catalog`] describes.
+	pub const fn new(
+		domain: &'static str,
+		keys: &'static str,
+		languages: &'static [(&'static str, &'static str)],
+	) -> Self {
+		Self { domain, keys, languages, index: OnceLock::new() }
 	}
 
 	/// Returns the domain used to register and overlay this catalog.
@@ -136,51 +136,51 @@ impl Catalog {
 		locales
 	}
 
-	/// Lists the distinct compiled translation keys, in lexicographic order.
-	pub fn keys(&'static self) -> Vec<&'static str> {
-		let mut keys: Vec<_> = self
-			.index()
-			.languages
-			.values()
-			.flat_map(|language| language.parsed().messages.keys().map(String::as_str))
-			.collect();
-		keys.sort_unstable();
-		keys.dedup();
-		keys
+	/// Lists the compiled translation keys, in lexicographic order.
+	pub fn keys(&self) -> Vec<&'static str> {
+		self.keys.split_terminator(END).collect()
 	}
 
-	/// Validates the compiled TOML files, message syntax, and argument schemas.
-	/// Partial catalogs are allowed; shared keys must agree with English.
+	/// Validates message syntax and argument schemas. Partial catalogs are
+	/// allowed; shared keys must agree with English. File syntax is checked when
+	/// the catalog compiles.
 	pub fn validate(&'static self) -> Result<(), Vec<String>> {
 		let index = self.index();
+		let keys = self.keys();
 		let mut errors: Vec<_> = index
 			.invalid_tags
 			.iter()
 			.map(|tag| format!("{}/{tag}: invalid locale tag", self.domain))
 			.collect();
-		let mut english = HashMap::default();
-		if let Some(language) = index.languages.get("en") {
-			let parsed = language.parsed();
-			errors.extend(parsed.errors(self.domain));
-			for (key, message) in &parsed.messages {
-				match validate_message(message) {
-					Ok(schema) => {
-						english.insert(key.as_str(), schema);
-					},
-					Err(error) => errors.push(format!("{}/en:{key}: {error}", self.domain)),
-				}
-			}
-		}
+		let english: Vec<_> = index
+			.languages
+			.get("en")
+			.map(|language| {
+				language
+					.values()
+					.iter()
+					.zip(&keys)
+					.map(|(message, key)| match validate_message((*message)?) {
+						Ok(schema) => Some(schema),
+						Err(error) => {
+							errors.push(format!("{}/en:{key}: {error}", self.domain));
+							None
+						},
+					})
+					.collect()
+			})
+			.unwrap_or_default();
 		for (locale, language) in &index.languages {
 			if locale == &Locale::EN {
 				continue;
 			}
-			let parsed = language.parsed();
-			errors.extend(parsed.errors(self.domain));
-			for (key, message) in &parsed.messages {
+			for (id, message) in language.values().iter().enumerate() {
+				let (Some(message), key) = (message, keys[id]) else {
+					continue;
+				};
 				match validate_message(message) {
 					Ok(schema) => {
-						if let Some(expected) = english.get(key.as_str())
+						if let Some(Some(expected)) = english.get(id)
 							&& expected != &schema
 						{
 							errors.push(format!(
@@ -207,11 +207,16 @@ impl Catalog {
 
 	fn index(&'static self) -> &'static Index {
 		// Initialize before taking a state read lock: registration takes its
-		// write lock. Per-language parsing below never accesses global state.
+		// write lock. Splitting columns below never accesses global state.
 		self.index.get_or_init(|| {
-			let mut index = Index::default();
-			index.languages.reserve(self.sources.len());
-			for source @ &(tag, _) in self.sources {
+			let mut index = Index {
+				keys:         self.keys,
+				ids:          OnceLock::new(),
+				languages:    HashMap::default(),
+				invalid_tags: Vec::new(),
+			};
+			index.languages.reserve(self.languages.len());
+			for &(tag, column) in self.languages {
 				let locale = if KNOWN_TAGS.contains(tag) {
 					Locale::borrowed(tag)
 				} else if let Ok(locale) = Locale::parse(tag) {
@@ -223,12 +228,12 @@ impl Catalog {
 				match index.languages.entry(locale) {
 					Entry::Vacant(entry) => {
 						entry.insert(Language {
-							first:      source,
+							first:      column,
 							additional: Vec::new(),
-							parsed:     OnceLock::new(),
+							values:     OnceLock::new(),
 						});
 					},
-					Entry::Occupied(mut entry) => entry.get_mut().additional.push(source),
+					Entry::Occupied(mut entry) => entry.get_mut().additional.push(column),
 				}
 			}
 			state::register_catalog(self);
@@ -238,46 +243,35 @@ impl Catalog {
 }
 
 impl Index {
-	fn lookup(&self, locale: &Locale, key: &str) -> Option<&str> {
-		locale.fallback_tags().find_map(|tag| {
-			self
-				.languages
-				.get(tag)?
-				.parsed()
-				.messages
-				.get(key)
-				.map(String::as_str)
-		})
+	fn lookup(&self, locale: &Locale, key: &str) -> Option<&'static str> {
+		let id = *self
+			.ids
+			.get_or_init(|| self.keys.split_terminator(END).zip(0..).collect())
+			.get(key)?;
+		locale
+			.fallback_tags()
+			.find_map(|tag| self.languages.get(tag)?.values()[id])
 	}
 }
 
 impl Language {
-	fn parsed(&self) -> &Parsed {
-		self.parsed.get_or_init(|| {
-			let mut parsed = Parsed::default();
-			for &(tag, sources) in iter::once(self.first).chain(self.additional.iter().copied()) {
-				for (index, text) in sources.iter().enumerate() {
-					match parse_toml_catalog(text) {
-						Ok(messages) if parsed.messages.is_empty() => parsed.messages = messages,
-						Ok(messages) => parsed.messages.extend(messages),
-						Err(error) => parsed
-							.errors
-							.push(PartError { tag, part: index + 1, error }),
-					}
+	fn values(&self) -> &[Option<&'static str>] {
+		self.values.get_or_init(|| {
+			let mut values: Box<[_]> = column(self.first).collect();
+			for &other in &self.additional {
+				for (value, other) in values.iter_mut().zip(column(other)) {
+					*value = other.or(*value);
 				}
 			}
-			parsed
+			values
 		})
 	}
 }
 
-impl Parsed {
-	fn errors(&self, domain: &'static str) -> impl Iterator<Item = String> {
-		self
-			.errors
-			.iter()
-			.map(move |&PartError { tag, part, error }| format!("{domain}/{tag} part {part}: {error}"))
-	}
+fn column(text: &'static str) -> impl Iterator<Item = Option<&'static str>> {
+	text
+		.split_terminator(END)
+		.map(|value| (value != MISSING).then_some(value))
 }
 
 fn finish_lookup(
@@ -297,12 +291,13 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn borrows_lazy_compiled_messages_from_all_parts() {
-		static CATALOG: Catalog = Catalog::new("catalog-parts-test", &[
-			("en", &["hello = 'Hello {name}'", "title = 'Title'\n[section]\nother = 'strict' "]),
-			("fr", &["hello = 'Bonjour {name}'"]),
-			("zh-Hant", &["title = '標題'"]),
-		]);
+	fn borrows_compiled_messages_through_locale_fallbacks() {
+		static CATALOG: Catalog =
+			Catalog::new("catalog-borrow-test", "hello\0section.other\0title\0", &[
+				("en", "Hello {name}\0strict\0Title\0"),
+				("fr", "Bonjour {name}\0\u{1}\0\u{1}\0"),
+				("zh-Hant", "\u{1}\0\u{1}\0標題\0"),
+			]);
 		let fr = Locale::parse("fr-CA").unwrap();
 		let zh = Locale::parse("zh-HK").unwrap();
 		assert!(matches!(CATALOG.get_for(&fr, "title"), Cow::Borrowed("Title")));
@@ -326,13 +321,13 @@ mod tests {
 	}
 
 	#[test]
-	fn lists_locales_without_parsing_and_only_loads_visited_fallbacks() {
-		static CATALOG: Catalog = Catalog::new("catalog-lazy-test", &[
-			("en", &["title = 'Title'"]),
-			("fr_CA", &["hello = 'Allô'\nbye = 'Au revoir'"]),
-			("fr", &["title = 'Titre'"]),
-			("FR-ca", &["hello = 'Salut'"]),
-			("zh-Hant", &["title = '標題'"]),
+	fn lists_locales_without_splitting_and_only_splits_visited_fallbacks() {
+		static CATALOG: Catalog = Catalog::new("catalog-lazy-test", "bye\0hello\0title\0", &[
+			("en", "\u{1}\0\u{1}\0Title\0"),
+			("fr_CA", "Au revoir\0Allô\0\u{1}\0"),
+			("fr", "\u{1}\0\u{1}\0Titre\0"),
+			("FR-ca", "\u{1}\0Salut\0\u{1}\0"),
+			("zh-Hant", "\u{1}\0\u{1}\0標題\0"),
 		]);
 		let fr = Locale::parse("fr").unwrap();
 		let fr_ca = Locale::parse("fr-CA").unwrap();
@@ -342,38 +337,33 @@ mod tests {
 		assert!(
 			languages
 				.values()
-				.all(|language| language.parsed.get().is_none())
+				.all(|language| language.values.get().is_none())
 		);
 
 		assert_eq!(
 			state::lookup_domain(CATALOG.domain(), &fr_ca, "hello", &[]).as_deref(),
 			Some("Salut")
 		);
-		assert!(languages["fr-CA"].parsed.get().is_some());
-		assert!(languages["fr"].parsed.get().is_none());
-		assert!(languages["en"].parsed.get().is_none());
+		assert!(languages["fr-CA"].values.get().is_some());
+		assert!(languages["fr"].values.get().is_none());
+		assert!(languages["en"].values.get().is_none());
 
 		state::with_locale(fr_ca, || {
 			assert!(matches!(CATALOG.get("bye"), Cow::Borrowed("Au revoir")));
 			assert!(matches!(CATALOG.get("title"), Cow::Borrowed("Titre")));
 			assert!(CATALOG.has("title"));
 		});
-		assert!(languages["fr"].parsed.get().is_some());
-		assert!(languages["en"].parsed.get().is_none());
-		assert!(languages["zh-Hant"].parsed.get().is_none());
+		assert!(languages["fr"].values.get().is_some());
+		assert!(languages["en"].values.get().is_none());
 
 		assert_eq!(CATALOG.keys(), ["bye", "hello", "title"]);
-		assert!(
-			languages
-				.values()
-				.all(|language| language.parsed.get().is_some())
-		);
+		assert!(languages["zh-Hant"].values.get().is_none());
 	}
 
 	#[test]
 	fn registered_domain_lookup_can_initialize_a_cold_catalog() {
 		static CATALOG: Catalog =
-			Catalog::new("catalog-cold-domain-test", &[("en", &["title = 'Title'"])]);
+			Catalog::new("catalog-cold-domain-test", "title\0", &[("en", "Title\0")]);
 		assert!(CATALOG.index.get().is_none());
 		state::register_catalog(&CATALOG);
 		assert_eq!(
@@ -383,22 +373,21 @@ mod tests {
 	}
 
 	#[test]
-	fn reports_parse_syntax_and_placeholder_errors_together() {
-		static CATALOG: Catalog = Catalog::new("catalog-errors-test", &[
-			("en", &["hello = 'Hello {name}'"]),
-			("fr", &["hello = 'Bonjour {person}'\nbad = 'Bonjour {'", "key = 9"]),
-			("invalid tag", &["ignored = 'Ignored'"]),
+	fn reports_invalid_tags_syntax_and_placeholder_errors_together() {
+		static CATALOG: Catalog = Catalog::new("catalog-errors-test", "bad\0hello\0ignored\0", &[
+			("en", "\u{1}\0Hello {name}\0\u{1}\0"),
+			("fr", "Bonjour {\0Bonjour {person}\0\u{1}\0"),
+			("invalid tag", "\u{1}\0\u{1}\0Ignored\0"),
 		]);
 		assert_eq!(CATALOG.get_for(&Locale::EN, "hello"), "Hello {name}");
-		assert!(CATALOG.index().languages["fr"].parsed.get().is_none());
+		assert!(CATALOG.index().languages["fr"].values.get().is_none());
 		let errors = CATALOG.validate().unwrap_err();
-		assert_eq!(errors.len(), 4);
+		assert_eq!(errors.len(), 3);
 		assert!(
 			errors
 				.iter()
 				.any(|error| error.contains("invalid tag: invalid locale tag"))
 		);
-		assert!(errors.iter().any(|error| error.contains("part 2")));
 		assert!(errors.iter().any(|error| error.contains("fr:bad")));
 		assert!(
 			errors

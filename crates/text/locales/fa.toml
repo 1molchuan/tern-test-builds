@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "تجزیهٔ قلم برای خانوادهٔ {family} ممکن نیست: {message}"
-cannot_read_font = "خواندن قلم {path} ممکن نیست: {source}"

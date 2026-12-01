@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "nepakanka atminties pataisai apdoroti"
-patch_i_o_failed = "pataisos įvesties arba išvesties klaida: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "pataisa suglaudinta nepalaikomu būdu"
-the_patch_is_damaged_or_does_not_fit = "pataisa sugadinta arba nesuderinama su senaisiais duomenimis"

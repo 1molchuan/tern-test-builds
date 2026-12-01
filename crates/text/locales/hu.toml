@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "nem értelmezhető a(z) {family} betűcsaládhoz tartozó betűkészlet: {message}"
-cannot_read_font = "nem olvasható a betűkészlet: {path}: {source}"

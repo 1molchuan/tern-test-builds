@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "A(z) {launcher} a(z) {app} windowsos konzolindítója ({executable}); itt közvetlenül a(z) {command} parancsot futtassa"

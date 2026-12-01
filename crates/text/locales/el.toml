@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "δεν είναι δυνατή η ανάλυση γραμματοσειράς για την οικογένεια {family}: {message}"
-cannot_read_font = "δεν είναι δυνατή η ανάγνωση της γραμματοσειράς {path}: {source}"

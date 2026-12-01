@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "Ang {launcher} ay Windows console launcher ng {app} ({executable}); direktang patakbuhin ang {command} dito"

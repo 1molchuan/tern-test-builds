@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} ialah pelancar konsol Windows untuk {app} ({executable}); jalankan {command} secara langsung di sini"

@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "hindi ma-parse ang font para sa family na {family}: {message}"
-cannot_read_font = "hindi mabasa ang font na {path}: {source}"

@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "Диагностика бапталмаған (`stencil_trace::init`)"
-no_log_directory = "Журнал қалтасы көрсетілмеген ({variable} айнымалысын орнатыңыз)"
-already_recording = "{path} жолына жазу жүріп жатыр"
-finishing = "Соңғы профиль әлі жазылып жатыр"
-no_writer = "Жазу ағыны жоқ: {detail}"

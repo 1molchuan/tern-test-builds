@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "Το {launcher} είναι ο εκκινητής κονσόλας Windows του {app} ({executable}); εκτελέστε την ίδια την {command} εδώ"

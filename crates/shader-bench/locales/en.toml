@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "missing or unreadable frame"
-sizes_differ = "sizes differ"
-unknown_flag = "unknown flag {flag}"
-usage = "usage: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

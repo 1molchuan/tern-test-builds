@@ -1,9 +1,0 @@
-[command]
-empty_line = "une ligne vide"
-spelling = "vérifier l’orthographe des champs de texte du document cible avec un dictionnaire où seuls les mots WORD sont considérés comme mal orthographiés (GUESS : suggestions de correction ; off : désactiver la vérification)"
-unknown = "{command} : ce n’est pas une commande de stencil-spelling"
-
-[menu]
-ignore = "Ignorer ce mot"
-learn = "Ajouter au dictionnaire"
-no_guesses = "Aucune suggestion"

@@ -1,9 +1,0 @@
-[command]
-empty_line = "空行"
-spelling = "指定した WORD だけを誤字として扱う辞書で、対象ドキュメントのテキスト欄のスペルをチェックします（GUESS: 修正候補、off: チェックしない）"
-unknown = "{command}: stencil-spelling のコマンドではありません"
-
-[menu]
-ignore = "スペルを無視"
-learn = "辞書に登録"
-no_guesses = "修正候補がありません"

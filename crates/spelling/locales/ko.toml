@@ -1,9 +1,0 @@
-[command]
-empty_line = "빈 줄"
-spelling = "WORD로 지정한 단어만 오타로 처리하는 사전으로 대상 문서의 텍스트 필드 맞춤법 검사(GUESS: 교정 후보, off: 검사 안 함)"
-unknown = "{command}: stencil-spelling 명령이 아닙니다."
-
-[menu]
-ignore = "맞춤법 오류 무시"
-learn = "사전에 추가"
-no_guesses = "교정 후보 없음"

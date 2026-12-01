@@ -1,6 +1,6 @@
 stencil_i18n::catalog! {
 	domain: "stencil-editor",
-	shipped: "../locales", ["/data.toml", "/file.toml", "/markdown.toml", "/media.toml"],
+	files: ["locales/data.toml", "locales/file.toml", "locales/markdown.toml", "locales/media.toml"],
 }
 
 #[cfg(test)]

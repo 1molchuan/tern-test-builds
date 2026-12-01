@@ -1,3 +1,0 @@
-[error]
-cannot_parse_font_for_family = "แยกวิเคราะห์ฟอนต์ในตระกูล {family} ไม่ได้: {message}"
-cannot_read_font = "อ่านฟอนต์ {path} ไม่ได้: {source}"

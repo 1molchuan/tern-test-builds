@@ -1,4 +1,0 @@
-[error]
-launch = "{command}: {reason}"
-executable = "{path}: {reason}"
-unsupported_platform = "{launcher} は {app} の Windows 用コンソールランチャー（{executable}）です。この環境では {command} を直接実行してください"

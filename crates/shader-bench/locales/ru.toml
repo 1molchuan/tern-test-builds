@@ -1,5 +1,0 @@
-[cli]
-missing_or_unreadable_frame = "кадр отсутствует или не читается"
-sizes_differ = "размеры не совпадают"
-unknown_flag = "неизвестный флаг {flag}"
-usage = "Использование: shader-bench list | run [--filter S] [--warmup N] [--frames N] [--dump DIR] | serve | diff A B"

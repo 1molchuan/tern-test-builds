@@ -1,5 +1,0 @@
-[error]
-not_enough_memory_to_process_the_patch = "no hay suficiente memoria para procesar el parche"
-patch_i_o_failed = "error de E/S del parche: {detail}"
-the_patch_is_compressed_with_an_unsupported_method = "el parche está comprimido con un método no compatible"
-the_patch_is_damaged_or_does_not_fit = "el parche está dañado o no coincide con los datos anteriores"

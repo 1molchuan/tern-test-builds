@@ -1,9 +1,0 @@
-[command]
-empty_line = "prázdný řádek"
-spelling = "zkontrolovat pravopis v textových polích cílového dokumentu podle slovníku, který za chybně napsaná považuje pouze slova WORD (GUESS: jejich navrhované opravy; off: bez kontroly pravopisu)"
-unknown = "{command}: neznámý příkaz nástroje stencil-spelling"
-
-[menu]
-ignore = "Ignorovat pravopis"
-learn = "Přidat do slovníku"
-no_guesses = "Žádné návrhy oprav"

@@ -1,6 +1,0 @@
-[profile]
-not_initialized = "निदान की सुविधा कॉन्फ़िगर नहीं है (`stencil_trace::init`)"
-no_log_directory = "लॉग फ़ोल्डर नहीं है ({variable} सेट करें)"
-already_recording = "{path} में रिकॉर्डिंग पहले से चल रही है"
-finishing = "पिछली प्रोफ़ाइल अब भी लिखी जा रही है"
-no_writer = "लिखने वाला थ्रेड नहीं है: {detail}"

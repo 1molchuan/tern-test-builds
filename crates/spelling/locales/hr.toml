@@ -1,9 +1,0 @@
-[command]
-empty_line = "prazan redak"
-spelling = "provjeri pravopis u tekstnim poljima ciljnog dokumenta prema rječniku u kojem se samo riječi WORD smatraju pogrešno napisanim (GUESS: prijedlozi ispravaka; off: bez provjere pravopisa)"
-unknown = "{command}: nije naredba alata stencil-spelling"
-
-[menu]
-ignore = "Zanemari pravopis"
-learn = "Dodaj riječ u rječnik"
-no_guesses = "Nema prijedloga"
