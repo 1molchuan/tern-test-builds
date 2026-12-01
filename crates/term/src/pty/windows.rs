@@ -122,6 +122,15 @@ impl Local {
 		let _ = self.input.send(bytes.to_vec());
 	}
 
+	/// Writes whole clipboard read answer packets, in order: the writer
+	/// thread queues them behind the input already queued, and later input
+	/// queues behind them, since `ConPTY` has one input stream.
+	pub(super) fn send_bulk(&self, packets: Vec<Vec<u8>>) {
+		for packet in packets {
+			self.send(&packet);
+		}
+	}
+
 	/// Resizes the pseudoconsole to `cols`×`rows` cells (a pseudoconsole
 	/// has no pixel size).
 	pub(super) fn resize(&self, cols: u16, rows: u16, _width: u16, _height: u16) {

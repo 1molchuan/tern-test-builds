@@ -105,7 +105,7 @@ impl Screen {
 	pub fn clipboard_read_begin(&mut self, request: &ReadRequest) {
 		if request.protocol == crate::clipboard::Protocol::Osc5522 {
 			let reply = request.status_reply(crate::clipboard::ClipboardStatus::Ok);
-			self.push_reply(false, &reply);
+			self.push_read_answer(false, &reply);
 		}
 	}
 
@@ -119,14 +119,16 @@ impl Screen {
 			},
 			crate::clipboard::Protocol::Osc5522 => request.data_replies(mime, data),
 		};
-		self.queue_osc_replies(replies);
+		for payload in replies {
+			self.push_read_answer(false, &payload);
+		}
 	}
 
 	/// Ends an OSC 5522 read answer (`status=DONE`); nothing for OSC 52.
 	pub fn clipboard_read_end(&mut self, request: &ReadRequest) {
 		if request.protocol == crate::clipboard::Protocol::Osc5522 {
 			let reply = request.done_reply();
-			self.push_reply(false, &reply);
+			self.push_read_answer(false, &reply);
 		}
 	}
 
@@ -136,7 +138,7 @@ impl Screen {
 	pub fn clipboard_read_mime_list(&mut self, request: &ReadRequest, mimes: &[String]) {
 		self.clipboard_read_begin(request);
 		let reply = request.mime_list_reply(mimes);
-		self.push_reply(false, &reply);
+		self.push_read_answer(false, &reply);
 		self.clipboard_read_end(request);
 	}
 
@@ -144,14 +146,14 @@ impl Screen {
 	/// missing (`ENOSYS`, or the empty OSC 52 text).
 	pub fn clipboard_read_unavailable(&mut self, request: &ReadRequest) {
 		let reply = request.error_reply(crate::clipboard::ClipboardStatus::Enosys);
-		self.push_reply(false, &reply);
+		self.push_read_answer(false, &reply);
 	}
 
 	/// Answers an [`Event::ClipboardRead`] the user refused (`EPERM`, or the
 	/// empty OSC 52 text, which cannot report a refusal).
 	pub fn clipboard_read_denied(&mut self, request: &ReadRequest) {
 		let reply = request.error_reply(crate::clipboard::ClipboardStatus::Eperm);
-		self.push_reply(false, &reply);
+		self.push_read_answer(false, &reply);
 	}
 
 	/// Answers an [`Event::ClipboardPermission`]: the program is told whether
@@ -324,18 +326,11 @@ impl Screen {
 		self.host.transfers.set_bypass_password(password);
 	}
 
-	/// Queues several OSC payloads as replies, terminated with ST (the
-	/// asynchronous answers are never BEL terminated, as in kitty).
-	fn queue_osc_replies(&mut self, payloads: Vec<Vec<u8>>) {
-		for payload in payloads {
-			self.push_reply(false, &payload);
-		}
-	}
-
-	/// Whether replies are waiting for the embedder to write to the program.
+	/// Whether replies are waiting for the embedder to write to the program,
+	/// clipboard read answers ([`Screen::take_read_answers`]) included.
 	#[must_use]
 	pub const fn replies_pending(&self) -> bool {
-		!self.replies.is_empty()
+		!self.replies.is_empty() || !self.answers.is_empty()
 	}
 
 	/// Resets the extended-protocol state of a terminal reset: called by the

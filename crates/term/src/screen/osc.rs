@@ -452,6 +452,11 @@ impl Screen {
 					self.events.push(Event::ClipboardPermission(request));
 				},
 				ClipboardAction::Reply(bytes) => self.push_reply(bell, &bytes),
+				ClipboardAction::ReadAnswer(payloads) => {
+					for payload in payloads {
+						self.push_read_answer(bell, &payload);
+					}
+				},
 			}
 		}
 	}
@@ -642,6 +647,14 @@ impl Screen {
 	pub(super) fn push_reply(&mut self, bell: bool, payload: &[u8]) {
 		let framed = frame_reply(bell, payload);
 		self.replies.extend_from_slice(&framed);
+	}
+
+	/// Queues `payload` as one packet of a clipboard read's answer, framed
+	/// like the request that caused it. The screen keeps the packets whole
+	/// ([`Screen::take_read_answers`]), so a multi-megabyte answer is
+	/// written behind the program's input without holding up a key.
+	pub(super) fn push_read_answer(&mut self, bell: bool, payload: &[u8]) {
+		self.answers.push(frame_reply(bell, payload));
 	}
 
 	/// DCS `@kitty-cmd`: a remote-control command (the bytes after the
@@ -957,10 +970,13 @@ mod tests {
 		status::{State, Update},
 	};
 
-	/// Feeds `bytes` and returns the replies they produced.
+	/// Feeds `bytes` and returns everything they produced, as the pty would
+	/// write it: plain replies first, then clipboard read answer packets.
 	fn feed(screen: &mut Screen, bytes: &[u8]) -> Vec<u8> {
 		screen.feed(bytes);
-		screen.take_replies()
+		let mut out = screen.take_replies();
+		out.extend(screen.take_read_answers().concat());
+		out
 	}
 
 	/// Feeds an escape sequence written as text.
@@ -1482,7 +1498,7 @@ mod tests {
 		// Answering the read queues the base64 text reply as one escape code.
 		let request = read.clone();
 		screen.clipboard_read(&request, "text/plain", b"hi");
-		assert_eq!(screen.take_replies(), b"\x1b]52;p;aGk=\x1b\\");
+		assert_eq!(screen.take_read_answers(), vec![b"\x1b]52;p;aGk=\x1b\\".to_vec()]);
 	}
 
 	#[test]
@@ -1556,7 +1572,7 @@ mod tests {
 		assert_eq!(read.mimes, ["text/plain"]);
 		let request = read.clone();
 		screen.clipboard_read(&request, "text/plain", b"hi");
-		let replies = String::from_utf8(screen.take_replies()).unwrap();
+		let replies = String::from_utf8(screen.take_read_answers().concat()).unwrap();
 		assert!(replies.contains("5522;type=read:status=OK"), "{replies:?}");
 		assert!(replies.contains("status=DATA:mime=dGV4dC9wbGFpbg==;"), "{replies:?}");
 		assert!(replies.contains("status=DONE"), "{replies:?}");

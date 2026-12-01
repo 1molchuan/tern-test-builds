@@ -440,6 +440,10 @@ pub struct Screen {
 	selection: SelectionState,
 	/// Answers to queries (DA, DSR) waiting to be written to the program.
 	replies:   Vec<u8>,
+	/// Clipboard read answers waiting as whole framed packets, oldest first;
+	/// kept apart from `replies` so a large paste never holds up typed input
+	/// ([`Screen::take_read_answers`]).
+	answers:   Vec<Vec<u8>>,
 	/// Settings from the embedder.
 	config:    Config,
 	/// Live colors: the theme plus program overrides.
@@ -752,6 +756,7 @@ impl Screen {
 			modes: Modes::default(),
 			selection: SelectionState::None,
 			replies: Vec::new(),
+			answers: Vec::new(),
 			palette: Palette::new(config.theme),
 			cell_px: CellSize::default(),
 			events: Vec::new(),
@@ -1227,9 +1232,19 @@ impl Screen {
 
 	/// Takes the pending answers to terminal queries, TSP replies and errors
 	/// included: what a pty would write back to the program. Hosts without a
-	/// pty (headless renders) read them here.
+	/// pty (headless renders) read them here. A clipboard read's answer
+	/// packets are [`Screen::take_read_answers`].
 	pub fn take_replies(&mut self) -> Vec<u8> {
 		std::mem::take(&mut self.replies)
+	}
+
+	/// Takes the pending clipboard read answers, oldest first: each is one
+	/// whole `ESC ] payload ST` packet of an OSC 5522 `OK`/`DATA`/`DONE`
+	/// stream or the OSC 52 text reply. A pty writes them as whole packets
+	/// behind the program's input, so a large paste never holds up typed
+	/// keys; [`Screen::take_replies`] has everything else.
+	pub fn take_read_answers(&mut self) -> Vec<Vec<u8>> {
+		std::mem::take(&mut self.answers)
 	}
 
 	/// Keeps the answers to TSP messages (`hello`, op errors, `gone`) apart

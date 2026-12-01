@@ -432,6 +432,46 @@ fn input_larger_than_the_programs_queue_arrives_whole_and_in_order() {
 }
 
 #[test]
+fn a_key_overtakes_a_clipboard_answer_the_program_has_no_room_for() {
+	let script = "stty raw -echo; printf 'GO\\n'; sleep 1; exec cat";
+	let mut term = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", script],
+		&std::env::temp_dir(),
+		80,
+		8,
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn /bin/sh");
+	ready(&mut term);
+	// A multi-megabyte answer to a program that is not reading: most of it
+	// waits for room.
+	let packet = [b"\x1b]P".as_slice(), &[b'x'; 8192], b"\x1b\\"].concat();
+	let count = 256;
+	term.send_bulk(vec![packet.clone(); count]);
+	term.write(b"Z");
+	let total = packet.len() * count + 1;
+	let mut tee = raw_tee();
+	let deadline = Instant::now() + Duration::from_secs(30);
+	while raw(&tee).len() < total {
+		assert!(Instant::now() < deadline, "{} of {total} bytes", raw(&tee).len());
+		term.pump_tee(&mut tee);
+		thread::sleep(Duration::from_millis(1));
+	}
+	let out = raw(&tee);
+	let key = out
+		.iter()
+		.position(|&b| b == b'Z')
+		.expect("the key arrives");
+	// It waits for the packet the program's queue cut into, not for the rest.
+	assert!(key < packet.len() * 8, "the key came after {key} of {total} bytes");
+	// Every packet arrives whole around it.
+	let mut packets = out.to_vec();
+	packets.remove(key);
+	assert!(packets == packet.repeat(count), "the packets arrived split or out of order");
+}
+
+#[test]
 fn a_program_starts_with_the_open_file_limit_this_process_inherited() {
 	let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
 	// SAFETY: getrlimit fills the struct the pointer names.

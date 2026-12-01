@@ -5,6 +5,8 @@
 //! code and its `;` — what the parser's `Osc` event carries — and returns
 //! [`ClipboardAction`]s for the embedder. Replies are OSC payloads: the
 //! embedder frames them as `ESC ] <payload> ST` and writes them to the child.
+//! A clipboard read's whole answer is one [`ClipboardAction::ReadAnswer`],
+//! written as whole packets so it never holds up typed input.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -384,6 +386,10 @@ pub(crate) enum ClipboardAction {
 	AskPermission(PermissionRequest),
 	/// Send these bytes to the program, framed as `ESC ] <payload> ST`.
 	Reply(Vec<u8>),
+	/// One clipboard read's whole answer: packets in order, each framed as
+	/// `ESC ] <payload> ST` and written as a whole packet behind the program's
+	/// input, so a large paste never holds up a typed key.
+	ReadAnswer(Vec<Vec<u8>>),
 }
 
 /// A remembered password: what the user always allows or bans for it.
@@ -859,7 +865,7 @@ impl Clipboard {
 		match self.policy.read_mode(request.target) {
 			ReadMode::Deny => {
 				tracing::debug!(reason = "policy", "clipboard read denied");
-				vec![ClipboardAction::Reply(request.error_reply(ClipboardStatus::Eperm))]
+				vec![ClipboardAction::ReadAnswer(vec![request.error_reply(ClipboardStatus::Eperm)])]
 			},
 			ReadMode::Ask if !request.is_mime_list_request() => {
 				if !request.password.is_empty() && !request.app_name.is_empty() {
@@ -868,7 +874,9 @@ impl Clipboard {
 					}
 					if self.banned(&request.password, GrantKind::Read) {
 						tracing::debug!(reason = "permission banned", "clipboard read denied");
-						return vec![ClipboardAction::Reply(request.error_reply(ClipboardStatus::Eperm))];
+						return vec![ClipboardAction::ReadAnswer(vec![
+							request.error_reply(ClipboardStatus::Eperm),
+						])];
 					}
 				}
 				if !self.asks.is_empty() {
@@ -877,7 +885,9 @@ impl Clipboard {
 						"clipboard read denied"
 					);
 					// One prompt at a time, like kitty.
-					return vec![ClipboardAction::Reply(request.error_reply(ClipboardStatus::Eperm))];
+					return vec![ClipboardAction::ReadAnswer(vec![
+						request.error_reply(ClipboardStatus::Eperm),
+					])];
 				}
 				let token = self.next_token();
 				let prompt = PermissionRequest {
@@ -898,11 +908,15 @@ impl Clipboard {
 	fn fulfill_read(&self, request: ReadRequest, allowed: bool) -> Vec<ClipboardAction> {
 		if !self.available(request.target) {
 			tracing::debug!(reason = "unavailable target", "clipboard read denied");
-			return vec![ClipboardAction::Reply(request.error_reply(ClipboardStatus::Enosys))];
+			return vec![ClipboardAction::ReadAnswer(vec![
+				request.error_reply(ClipboardStatus::Enosys),
+			])];
 		}
 		if !allowed {
 			tracing::debug!(reason = "user permission", "clipboard read denied");
-			return vec![ClipboardAction::Reply(request.error_reply(ClipboardStatus::Eperm))];
+			return vec![ClipboardAction::ReadAnswer(vec![
+				request.error_reply(ClipboardStatus::Eperm),
+			])];
 		}
 		vec![ClipboardAction::Read(request)]
 	}
@@ -1043,7 +1057,7 @@ fn paste_reply(request: &ReadRequest, data: &[(String, Vec<u8>)]) -> Vec<Clipboa
 		}
 	}
 	replies.push(request.done_reply());
-	replies.into_iter().map(ClipboardAction::Reply).collect()
+	vec![ClipboardAction::ReadAnswer(replies)]
 }
 
 /// Which side of a password grant is being used.
@@ -1199,8 +1213,12 @@ mod tests {
 			read_primary_ask: false,
 			..ClipboardPolicy::default()
 		});
-		assert_eq!(c.osc52(b"52;c;?", false), vec![ClipboardAction::Reply(b"52;c;".to_vec())]);
-		assert_eq!(c.osc52(b"52;p;?", false), vec![ClipboardAction::Reply(b"52;p;".to_vec())]);
+		assert_eq!(c.osc52(b"52;c;?", false), vec![ClipboardAction::ReadAnswer(vec![
+			b"52;c;".to_vec()
+		])]);
+		assert_eq!(c.osc52(b"52;p;?", false), vec![ClipboardAction::ReadAnswer(vec![
+			b"52;p;".to_vec()
+		])]);
 		// The primary selection does not exist: same empty reply, since OSC 52
 		// cannot report the error.
 		let mut c = clipboard();
@@ -1210,7 +1228,9 @@ mod tests {
 			..ClipboardPolicy::default()
 		});
 		c.set_available(ClipboardTarget::Clipboard, false);
-		assert_eq!(c.osc52(b"52;c;?", false), vec![ClipboardAction::Reply(b"52;c;".to_vec())]);
+		assert_eq!(c.osc52(b"52;c;?", false), vec![ClipboardAction::ReadAnswer(vec![
+			b"52;c;".to_vec()
+		])]);
 	}
 
 	#[test]
@@ -1442,16 +1462,16 @@ mod tests {
 			..ClipboardPolicy::default()
 		});
 		c.set_available(ClipboardTarget::Clipboard, false);
-		assert_eq!(c.osc5522(b"5522;type=read;dGV4dC9wbGFpbg=="), vec![ClipboardAction::Reply(
-			b"5522;type=read:status=ENOSYS".to_vec()
+		assert_eq!(c.osc5522(b"5522;type=read;dGV4dC9wbGFpbg=="), vec![ClipboardAction::ReadAnswer(
+			vec![b"5522;type=read:status=ENOSYS".to_vec()]
 		)]);
 		let mut c = Clipboard::new(ClipboardPolicy {
 			read_clipboard: false,
 			read_clipboard_ask: false,
 			..ClipboardPolicy::default()
 		});
-		assert_eq!(c.osc5522(b"5522;type=read;dGV4dC9wbGFpbg=="), vec![ClipboardAction::Reply(
-			b"5522;type=read:status=EPERM".to_vec()
+		assert_eq!(c.osc5522(b"5522;type=read;dGV4dC9wbGFpbg=="), vec![ClipboardAction::ReadAnswer(
+			vec![b"5522;type=read:status=EPERM".to_vec()]
 		)]);
 		// Malformed metadata or payloads are ignored entirely.
 		let mut c = clipboard();
@@ -1481,20 +1501,20 @@ mod tests {
 		// The password reads the paste exactly once, without a prompt; like
 		// kitty, it is only honored when a human readable name comes with it.
 		let read = b"5522;type=read:pw=c2VjcmV0:name=UGFzdGUgZXZlbnQ=;dGV4dC9wbGFpbg==";
-		assert_eq!(c.osc5522(read), vec![
-			ClipboardAction::Reply(b"5522;type=read:status=OK".to_vec()),
-			ClipboardAction::Reply(b"5522;type=read:status=DATA:mime=dGV4dC9wbGFpbg==;aGk=".to_vec()),
-			ClipboardAction::Reply(b"5522;type=read:status=DONE".to_vec()),
-		]);
+		assert_eq!(c.osc5522(read), vec![ClipboardAction::ReadAnswer(vec![
+			b"5522;type=read:status=OK".to_vec(),
+			b"5522;type=read:status=DATA:mime=dGV4dC9wbGFpbg==;aGk=".to_vec(),
+			b"5522;type=read:status=DONE".to_vec(),
+		])]);
 		// Spent: the next read asks, and while that prompt is open further
 		// reads are refused (kitty allows one prompt at a time).
 		let actions = c.osc5522(read);
 		let [ClipboardAction::AskPermission(prompt)] = actions.as_slice() else {
 			panic!("expected a permission prompt, got {actions:?}");
 		};
-		assert_eq!(c.osc5522(read), vec![ClipboardAction::Reply(
+		assert_eq!(c.osc5522(read), vec![ClipboardAction::ReadAnswer(vec![
 			b"5522;type=read:status=EPERM".to_vec()
-		)]);
+		])]);
 		c.resolve_permission(prompt, PermissionAnswer::Allow);
 		// Without a name the password is meaningless, so it asks again.
 		let actions = c.osc5522(b"5522;type=read:pw=c2VjcmV0;dGV4dC9wbGFpbg==");

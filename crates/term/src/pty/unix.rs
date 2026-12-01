@@ -124,6 +124,12 @@ impl Local {
 		self.port.send(bytes);
 	}
 
+	/// Writes whole clipboard read answer packets, in order (see
+	/// [`Port::send_bulk`]).
+	pub(super) fn send_bulk(&self, packets: Vec<Vec<u8>>) {
+		self.port.send_bulk(packets);
+	}
+
 	/// Resizes the pseudoterminal to `cols`×`rows` cells covering
 	/// `width`×`height` pixels.
 	pub(super) fn resize(&self, cols: u16, rows: u16, width: u16, height: u16) {

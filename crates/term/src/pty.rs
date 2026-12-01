@@ -864,6 +864,7 @@ impl Terminal {
 	pub fn remote(mut screen: Screen, link: impl Into<Box<dyn Link>>, inbox: &Inbox) -> Self {
 		let link = link.into();
 		drop(screen.take_replies());
+		drop(screen.take_read_answers());
 		screen.set_surface_answers_apart(link.answers_surfaces());
 		Self {
 			backend:             Backend::Remote { link, inbox: inbox.clone() },
@@ -1803,23 +1804,33 @@ impl Terminal {
 	/// program; a remote terminal's far end answers for itself, but for TSP
 	/// behind tmux ([`Link::answers_surfaces`]). Host TSP events (acks,
 	/// pointer and view events) are input this window originates, so they go
-	/// out either way. Once a local program has exited they are dropped: the
-	/// terminal now belongs to whatever started it (a shell), which would
-	/// take them as typed input.
+	/// out either way. A clipboard read's answer is written as whole packets
+	/// after the plain replies ([`Terminal::send_bulk`]), so a large paste
+	/// never holds up typed input. Once a local program has exited they are
+	/// dropped: the terminal now belongs to whatever started it (a shell),
+	/// which would take them as typed input.
 	fn flush_replies(&mut self) {
 		let exited = self.local_exited();
 		let screen = self.state.screen_mut();
 		let replies = screen.take_replies();
+		let read_answers = screen.take_read_answers();
 		let answers = screen.take_surface_answers();
 		let input = screen.take_surface_input();
 		if exited {
-			if !(replies.is_empty() && answers.is_empty() && input.is_empty()) {
+			if !(replies.is_empty()
+				&& read_answers.is_empty()
+				&& answers.is_empty()
+				&& input.is_empty())
+			{
 				tracing::debug!("dropped answers queued for a program that exited");
 			}
 			return;
 		}
 		if !replies.is_empty() && !self.is_remote() {
 			self.send(&replies);
+		}
+		if !read_answers.is_empty() && !self.is_remote() {
+			self.send_bulk(read_answers);
 		}
 		if !answers.is_empty() {
 			self.send(&answers);
@@ -1854,6 +1865,18 @@ impl Terminal {
 			#[cfg(native)]
 			Backend::Pty(local) => local.send(bytes),
 			Backend::Remote { link, .. } => link.write(bytes),
+		}
+	}
+
+	/// Writes whole clipboard read answer packets to the program: one escape
+	/// code each, in order, and never split by typed input
+	/// ([`Terminal::flush_replies`]).
+	fn send_bulk(&mut self, packets: Vec<Vec<u8>>) {
+		match &mut self.backend {
+			#[cfg(native)]
+			Backend::Pty(local) => local.send_bulk(packets),
+			// The far end answers the program's reads itself.
+			Backend::Remote { .. } => drop(packets),
 		}
 	}
 }
