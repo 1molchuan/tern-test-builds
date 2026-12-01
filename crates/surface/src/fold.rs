@@ -13,8 +13,8 @@
 //! thought-only replies right after a thought-only reply (the chain
 //! [`crate::thoughts`] draws as one thought). The thoughts opening the reply
 //! that ends a run, before its answer, are the run's last step: they fold
-//! inside the reply, its line sits before it. A run of fewer than two steps
-//! gets no head. The head's duration runs from the first step's `at` (when
+//! inside the reply, its line sits before it. A run of one tool call gets no
+//! head; one thought alone does. The head's duration runs from the first step's `at` (when
 //! the program says the block began) to its answer's, plus the thoughts
 //! opening that answer; without both stamps it sums the steps' `took` (a
 //! tool's, or a thought's on its thinking section), none when no step has
@@ -1321,10 +1321,11 @@ fn empty_reply(block: &Node) -> bool {
 	part::chat(block) == Some(Chat::Reply) && block.children().is_empty()
 }
 
-/// Ends the run in `cur`, keeping it when it has two steps or more: `done`
+/// Ends the run in `cur`, keeping it when it has two steps or more, or one
+/// that is thinking (its thought's rail reads under the head): `done`
 /// when the agent went on after it, `next` the block ending it.
 fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, next: Option<&Node>) {
-	if cur.len() < 2 {
+	if cur.is_empty() || (cur.len() == 1 && cur[0].call.is_some()) {
 		cur.clear();
 		return;
 	}
