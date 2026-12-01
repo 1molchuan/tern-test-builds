@@ -640,6 +640,12 @@ pub fn collapsed(m: &Mounted) -> Option<bool> {
 		.map(|s| s.collapsed)
 }
 
+/// Whether a card shows part of its body while collapsed (a `preview`;
+/// sections never do).
+pub fn previews(m: &Mounted) -> bool {
+	m.get::<Fold>().is_some_and(|s| s.preview.is_some())
+}
+
 /// The element a card or section draws its head into (`div.sf-head`);
 /// [`crate::thoughts`] puts a chain's label there.
 pub fn title(m: &Mounted) -> Option<NodeId> {

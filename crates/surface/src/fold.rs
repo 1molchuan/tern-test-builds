@@ -44,10 +44,11 @@
 //! - the head names the steps it holds while others show: their tools' icons
 //!   and "+12" ([`More`]);
 //! - a click on the head lines up every step, and folds them back;
-//! - a click on a line shows its step whole under it (`sf-work-open`), its
-//!   disclosures (its thoughts, the tool's body) opened and their own heads
-//!   hidden: the line is its head, and a second click folds it back, closing
-//!   what the first opened.
+//! - a click on a line shows its step under it (`sf-work-open`), its
+//!   disclosures' own heads hidden: the line is its head. What they fold away
+//!   (its thoughts, a tool's hidden body) opens; a tool or card collapsed to a
+//!   preview keeps it, as outside the run, its button opening the rest. A
+//!   second click folds it back, closing what opened.
 //!
 //! The view owns the head and the lines: `div.sf-deco` elements in `main`
 //! right before the first block of the step they stand for (`place` leaves
@@ -127,8 +128,9 @@ pub struct Head {
 	all:          bool,
 	/// The steps the user opened from their lines, by first block id.
 	opened:       HashSet<String>,
-	/// The disclosures opening a step opened, by the step's first block id,
-	/// to close again when it folds back.
+	/// The disclosures each opened step found collapsed, by its first block
+	/// id, to close again when it folds back: those its opening opened and
+	/// those it left at their preview, which their button may open.
 	opens:        HashMap<String, Vec<String>>,
 	/// Steps opened while their blocks were still folded stubs, waiting for
 	/// hydration before their disclosures can be opened.
@@ -932,8 +934,7 @@ fn flip<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 }
 
 /// The user clicks the line of step `step` (its first block id) of the run
-/// at `key`: it opens, its collapsed disclosures ([`disclosure`]) opened, or
-/// folds back when open.
+/// at `key`: it opens ([`open_step`]), or folds back when open.
 fn toggle<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
 	let Some(head) = st.transcript.folds.get_mut(key) else {
 		return;
@@ -955,19 +956,7 @@ fn toggle<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, step: &str) {
 			head.pending_open.insert(step.to_owned());
 		}
 	} else {
-		let opened: Vec<String> = ids
-			.iter()
-			.filter_map(|id| disclosure(st, id))
-			.filter(|id| {
-				st.nodes
-					.get(id)
-					.and_then(kinds::collapsed)
-					.unwrap_or_default()
-			})
-			.collect();
-		for id in &opened {
-			st.toggle(ui, id);
-		}
+		let opened = open_step(ui, st, &ids);
 		// With those a fold back still waits to close ([`apply`]).
 		if let Some(head) = st.transcript.folds.get_mut(key) {
 			head.opens.entry(step.to_owned()).or_default().extend(opened);
@@ -996,23 +985,35 @@ fn open_pending<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 			.iter()
 			.find(|s| s.ids[0] == step)
 			.map_or_default(|s| s.ids.clone());
-		let opened: Vec<String> = ids
-			.iter()
-			.filter_map(|id| disclosure(st, id))
-			.filter(|id| {
-				st.nodes
-					.get(id)
-					.and_then(kinds::collapsed)
-					.unwrap_or_default()
-			})
-			.collect();
-		for id in &opened {
-			st.toggle(ui, id);
-		}
+		let opened = open_step(ui, st, &ids);
 		if let Some(head) = st.transcript.folds.get_mut(key) {
 			head.opens.insert(step, opened);
 		}
 	}
+}
+
+/// Opens the collapsed disclosures ([`disclosure`]) of the step of blocks
+/// `ids` that fold their body away. One collapsed to a preview
+/// ([`kinds::previews`]) keeps it, so the step reads as it does outside the
+/// run, and the preview's button opens the rest. Returns every one found
+/// collapsed, for the fold back to close ([`apply`]).
+fn open_step<A: 'static>(ui: &mut Ui<A>, st: &mut State, ids: &[String]) -> Vec<String> {
+	let collapsed: Vec<String> = ids
+		.iter()
+		.filter_map(|id| disclosure(st, id))
+		.filter(|id| {
+			st.nodes
+				.get(id)
+				.and_then(kinds::collapsed)
+				.unwrap_or_default()
+		})
+		.collect();
+	for id in &collapsed {
+		if !st.nodes.get(id).is_some_and(kinds::previews) {
+			st.toggle(ui, id);
+		}
+	}
+	collapsed
 }
 
 /// Folds step `step` of the run at `key` back to its line; the disclosures

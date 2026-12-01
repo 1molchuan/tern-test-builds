@@ -12058,6 +12058,44 @@ fn the_thoughts_before_a_call_join_its_step_and_open_with_it() {
 }
 
 #[test]
+fn opening_a_step_keeps_a_tools_preview_and_folding_it_back_closes_what_its_button_opened() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let mut previewed = run_tool(true);
+	previewed["p"]["intent"] = json!("Build it");
+	let mut shut = bash("t1", "Test it", "done");
+	shut["p"]["collapsible"] = json!(true);
+	shut["p"]["collapsed"] = json!(true);
+	shut["c"] = json!([{"id": "t1.out", "k": "ansi", "p": {"text": "ok"}}]);
+	pane.main(&[json!({"id": "q", "k": "md", "p": {"text": "Why?"}}), previewed, shut, answer("a")]);
+	pane.click(with_class(&pane, "sf-work-head")[0]);
+	pane.sync();
+	let line = work_line(&pane, "Build it");
+	pane.click(line);
+	pane.sync();
+	let tool = pane.el("t").expect("drawn");
+	assert!(pane.app.ui.has_class(tool, "sf-work-open"));
+	assert!(pane.app.ui.has_class(tool, "collapsed"), "a tool folded to its preview keeps it");
+	assert!(pane.code_clamped("t.in"));
+	assert_eq!(pane.ansi_more("t.out").as_deref(), Some("Expand"));
+	pane.click(work_line(&pane, "Test it"));
+	pane.sync();
+	let t1 = pane.el("t1").expect("drawn");
+	assert!(!pane.app.ui.has_class(t1, "collapsed"), "one folded shut opens");
+	// The preview's button opens the tool whole; folding the step closes it.
+	let more = pane.child(pane.el("t.out").expect("drawn"), "sf-ansi-more");
+	pane.click(more);
+	pane.sync();
+	assert!(!pane.app.ui.has_class(tool, "collapsed"));
+	assert!(!pane.code_clamped("t.in") && pane.ansi_more("t.out").is_none());
+	pane.click(line);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert!(pane.app.ui.has_class(tool, "sf-folded"));
+	assert!(pane.app.ui.has_class(tool, "collapsed"), "the fold back closes it");
+}
+
+#[test]
 fn the_rewind_caption_over_a_runs_answer_leaves_its_time_and_over_a_step_splits_it() {
 	let caption = json!({"id": "here", "k": "text", "p": {"role": "omp.rewind.here",
 		"spans": [{"t": "Continue from here"}]}});

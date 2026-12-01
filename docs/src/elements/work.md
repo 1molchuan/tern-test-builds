@@ -222,7 +222,9 @@ included), a failed request, a prompt alone, thoughts or an answer still
 streaming leave it open. It then folds
 to its head, and a click on the head lines up
 every step. A click on a line opens its step under it (`.sf-work-open`), the line
-standing for its own head, and a second click folds it back. The blocks of a run
+standing for its own head: what the step folds away (its thoughts, a tool's hidden
+body) opens, while a tool or card collapsed to a `preview` keeps it, its button
+opening the rest. A second click folds it back, closing what opened. The blocks of a run
 get `.sf-work`, the ones not shown `.sf-folded`. Nested tools never fold.
 
 **Actions.** `tools` lists buttons shown in the head on hover or keyboard focus:

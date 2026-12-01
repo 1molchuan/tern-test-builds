@@ -1009,6 +1009,11 @@ pub fn collapsed(m: &Mounted) -> Option<bool> {
 		.map(|s| s.collapsed)
 }
 
+/// Whether a tool shows part of its body while collapsed (any `preview`).
+pub fn previews(m: &Mounted) -> bool {
+	m.get::<Tool>().is_some_and(|s| s.preview != Preview::None)
+}
+
 /// Flips the local collapse state (the `toggle` action); `None` when the
 /// tool does not collapse.
 pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<layout::Toggle> {

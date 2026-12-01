@@ -248,6 +248,17 @@ pub fn collapsed(m: &Mounted) -> Option<bool> {
 	}
 }
 
+/// Whether a collapsible node shows a preview of its body while collapsed
+/// (a tool's or card's `preview`), not its head alone. Opening a work step
+/// leaves such a node collapsed.
+pub fn previews(m: &Mounted) -> bool {
+	match m.kind {
+		Kind::Tool => tool::previews(m),
+		Kind::Agent | Kind::Checklist => false,
+		_ => layout::previews(m),
+	}
+}
+
 /// Restores natural text and status widths before the level's shared
 /// measurement.
 pub fn unfit<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted) {
