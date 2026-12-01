@@ -266,9 +266,7 @@ fn shared_offsets_implicit_keyframes_and_vars() {
 
 	let mut h = Harness::new(sheet);
 	let mut s = style(&[(P::Animation, "bump 1s linear")]);
-	let mut vars = Vars::default();
-	vars.insert(Rc::from("--o"), Rc::from(".5"));
-	s.vars = Rc::new(vars);
+	s.vars = Rc::new(Vars::from_iter([(Rc::from("--o"), Rc::from(".5"))]));
 	h.restyle(s);
 	h.at(150.0);
 	assert_close(h.opacity(), 0.75);
@@ -497,9 +495,7 @@ fn waapi_fill_forwards_is_replaced_by_later_fill() {
 fn waapi_neutral_keyframes_shorthands_and_vars() {
 	let mut h = Harness::new("@keyframes p { from { opacity: 0 } to { opacity: 1 } }");
 	let mut s = style(&[(P::Animation, "p 100ms linear infinite")]);
-	let mut vars = Vars::default();
-	vars.insert(Rc::from("--r"), Rc::from("10px"));
-	s.vars = Rc::new(vars);
+	s.vars = Rc::new(Vars::from_iter([(Rc::from("--r"), Rc::from("10px"))]));
 	h.restyle(s);
 	// The single keyframe at 50% animates from and to the underlying value,
 	// which here is the CSS animation beneath.

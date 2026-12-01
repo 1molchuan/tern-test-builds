@@ -54,6 +54,7 @@ mod sheet;
 mod tests;
 #[cfg(feature = "inspect")]
 mod trace;
+mod vars;
 
 use std::{
 	borrow::Cow,
@@ -86,6 +87,7 @@ pub(crate) use self::{
 pub use self::{
 	inline::{InlineStyle, Style, VarValue},
 	sheet::{Reload, SCOPE_ATTR, Sheet, SheetInfo, SheetOrigin},
+	vars::Vars,
 };
 use crate::{
 	Atom, AttrValue, Dirty, Document, ElementState, Node, NodeId, NodeKind, Nodes, Tag, anim,
@@ -368,10 +370,6 @@ impl MatchSig {
 	}
 }
 
-/// Custom properties in scope for an element (`--name` → raw token text),
-/// inherited by sharing.
-pub type Vars = HashMap<Rc<str>, Rc<str>>;
-
 /// Computed values of every longhand for one element or pseudo-element.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComputedStyle {
@@ -428,6 +426,18 @@ impl ComputedStyle {
 	/// Every longhand at its initial value.
 	pub fn initial() -> Self {
 		(*initial_style()).clone()
+	}
+
+	/// Whether `other` differs from `self`, their custom properties judged
+	/// by `vars`: what changed between the two maps ([`VarMask::between`],
+	/// or the parent's change for a map that is the parent's), so a restyle
+	/// does not compare them name by name again.
+	fn differs(&self, other: &Self, vars: VarMask) -> bool {
+		let Self { values, vars: map, reads_viewport, reads_scheme } = self;
+		*values != other.values
+			|| *reads_viewport != other.reads_viewport
+			|| *reads_scheme != other.reads_scheme
+			|| (!Rc::ptr_eq(map, &other.vars) && !vars.is_empty())
 	}
 
 	/// Calls `f` with every longhand whose value differs between `self` and
@@ -897,13 +907,6 @@ struct Pass {
 struct VarMask(u64);
 
 impl VarMask {
-	/// The filter bit of `name`.
-	fn bit(name: &str) -> u64 {
-		let mut hasher = stencil_hash::hasher();
-		name.hash(&mut hasher);
-		1 << (hasher.finish() % 64)
-	}
-
 	/// Whether no variable changed.
 	const fn is_empty(self) -> bool {
 		self.0 == 0
@@ -915,29 +918,20 @@ impl VarMask {
 		if Rc::ptr_eq(old, new) {
 			return Self::default();
 		}
-		let mut mask = 0;
-		for (name, value) in old.iter() {
-			if new.get(name) != Some(value) {
-				mask |= Self::bit(name);
-			}
-		}
-		for name in new.keys().filter(|name| !old.contains_key(*name)) {
-			mask |= Self::bit(name);
-		}
-		Self(mask)
+		Self(old.changed_bits(new))
 	}
 
 	/// Bitmask of every custom property name referenced via `var()` in `raw`.
 	pub(super) fn of_raw(raw: &str) -> u64 {
 		let mut mask = 0u64;
-		css::for_each_var(raw, |name| mask |= Self::bit(name));
+		css::for_each_var(raw, |name| mask |= vars::bit(name));
 		mask
 	}
 
 	/// Whether declared value `raw` may read one of the variables.
 	fn read_by(self, raw: &str) -> bool {
 		let mut hit = false;
-		css::for_each_var(raw, |name| hit |= self.0 & Self::bit(name) != 0);
+		css::for_each_var(raw, |name| hit |= self.0 & vars::bit(name) != 0);
 		hit
 	}
 
@@ -2630,7 +2624,7 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 				pass.vars
 			};
 		}
-		if !styled || *n.style.base != *new {
+		if !styled || n.style.base.differs(&new, vars) {
 			base_changed = true;
 			let new = new.into_rc();
 			let old = (styled && !pass.fresh).then(|| Rc::clone(&n.style.base));

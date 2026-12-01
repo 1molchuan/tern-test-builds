@@ -300,55 +300,19 @@ fn custom_properties(
 			(name, value)
 		})
 		.collect();
+	let values: SmallVec<[(&str, Option<&str>); 4]> = values
+		.iter()
+		.map(|(name, value)| (*name, value.as_deref()))
+		.collect();
 	if let Some(old) = old
-		&& applies(old, parent_map, &values)
+		&& old.is_with(parent_map, &values)
 	{
 		return Rc::clone(old);
 	}
-	if parent.is_some()
-		&& values
-			.iter()
-			.all(|(name, value)| get(name) == value.as_deref())
-	{
+	if parent.is_some() && values.iter().all(|&(name, value)| get(name) == value) {
 		return inherited();
 	}
-	let mut map = parent_map.clone();
-	for (name, value) in values {
-		match value {
-			// A value equal to the parent's keeps sharing its `Rc`.
-			Some(v) => match map.get_mut(name) {
-				Some(slot) if **slot == *v => {},
-				Some(slot) => *slot = Rc::from(v),
-				None => {
-					map.insert(Rc::from(name), Rc::from(v));
-				},
-			},
-			None => {
-				map.remove(name);
-			},
-		}
-	}
-	Rc::new(map)
-}
-
-/// Whether `map` is `parent` with `own` set (`None` removes the name),
-/// checked without building that map.
-fn applies(map: &Vars, parent: &Vars, own: &[Own<'_>]) -> bool {
-	let added = own
-		.iter()
-		.filter(|(name, value)| value.is_some() && !parent.contains_key(*name))
-		.count();
-	let removed = own
-		.iter()
-		.filter(|(name, value)| value.is_none() && parent.contains_key(*name))
-		.count();
-	map.len() + removed == parent.len() + added
-		&& own
-			.iter()
-			.all(|(name, value)| map.get(*name).map(|v| &**v) == value.as_deref())
-		&& parent.iter().all(|(name, value)| {
-			own.iter().any(|(n, _)| **n == **name) || map.get(name) == Some(value)
-		})
+	Rc::new(parent_map.with(values, old.map(|old| &**old)))
 }
 
 /// A custom property an element declares and its substituted value (`None`:

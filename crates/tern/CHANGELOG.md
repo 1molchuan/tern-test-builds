@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Switching between light and dark appearance is quicker in large windows
+
 ### Fixed
 
 #### omp & agent chats
