@@ -185,6 +185,12 @@ pub fn poll(app: &mut Tern) {
 	}
 }
 
+/// The post-layout work of a frame ([`stencil_window::Doc::fit`]): the card
+/// showing keeps to its widget.
+pub fn fit(app: &mut Tern) {
+	cards::fit(app);
+}
+
 /// On app frames, including occlusion changes: pause out-of-sight meters.
 pub fn tick(app: &mut Tern) {
 	feeds::tick(app);

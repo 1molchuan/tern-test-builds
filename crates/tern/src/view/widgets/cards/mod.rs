@@ -52,6 +52,7 @@ use stencil_ui::{
 	Event, EventKind, NodeId, PointerType, Ui,
 	anim::Fill,
 	css::Property,
+	gfx::{Rect, Size},
 	input::{HoverTiming, HoverWatch},
 	placement::Side,
 	ui,
@@ -129,6 +130,22 @@ struct Shown {
 	pinned:  bool,
 	/// [`Card::paint`] ran once.
 	painted: bool,
+	/// The layout [`fit`] last placed it for; `None` until it places it
+	/// again (shown, or painted with new content).
+	spot:    Option<Spot>,
+}
+
+/// The layout a card showing was placed for: [`fit`] places it again only
+/// once one of these moved.
+#[derive(Clone, Copy, PartialEq)]
+struct Spot {
+	/// Its widget's box (viewport px).
+	anchor: Rect,
+	/// The viewport.
+	view:   Size,
+	/// Its own box as laid out after the placing; `None` until the next
+	/// fit reads it (the placing's own writes lay out after it).
+	size:   Option<Size>,
 }
 
 /// The card content for widget `placed`, if it has one (not the spacer, nor
@@ -319,7 +336,15 @@ fn show(app: &mut Tern, key: u64, pinned: bool) {
 		ui.animate(handle.root, rise, timing(RISE_MS, motion::OUT, Fill::Backwards));
 	}
 	app.widgets.cards.shown =
-		Some(Shown { key, id: placed.id, handle, card: Some(content), pinned, painted: false });
+		Some(Shown {
+			key,
+			id: placed.id,
+			handle,
+			card: Some(content),
+			pinned,
+			painted: false,
+			spot: None,
+		});
 	super::sync(app);
 }
 
@@ -419,7 +444,8 @@ pub(super) fn take(app: &mut Tern) -> Option<Box<dyn Card>> {
 }
 
 /// Puts the content [`take`] took back, painting it first when its read
-/// brought a change (`changed`), and keeps the card on its widget.
+/// brought a change (`changed`); [`fit`] keeps the card on its widget once
+/// the frame is laid out.
 pub(super) fn give(app: &mut Tern, card: Option<Box<dyn Card>>, changed: bool) {
 	let Some(mut card) = card else {
 		return;
@@ -444,11 +470,54 @@ pub(super) fn give(app: &mut Tern, card: Option<Box<dyn Card>>, changed: bool) {
 	if changed || !shown.painted {
 		card.paint(&mut app.ui, shown.handle.root);
 		shown.painted = true;
+		shown.spot = None;
 	}
-	shown
-		.handle
-		.reposition(&mut app.ui, PopoverAnchor::Node(root));
 	shown.card = Some(card);
+}
+
+/// Keeps the card showing on its widget, from the frame's layout
+/// ([`stencil_window::Doc::fit`]): placing it reads layout, which a sync
+/// would force in the middle of a render. It places it again only when it
+/// was painted anew or its widget, the viewport or its own laid-out size
+/// moved: placing rewrites its `max-height`, which lays it out again.
+pub(super) fn fit(app: &mut Tern) {
+	let Some(shown) = &app.widgets.cards.shown else {
+		return;
+	};
+	let Some(root) = app
+		.widgets
+		.slots
+		.iter()
+		.find(|s| s.key == shown.key)
+		.map(|s| s.root)
+	else {
+		return;
+	};
+	let card = shown.handle.root;
+	if !app.ui.contains(root) || !app.ui.contains(card) {
+		return;
+	}
+	let anchor = app.ui.rect(root);
+	let view = app.ui.viewport;
+	let size = app.ui.box_size(card);
+	let Tern { ui, widgets, .. } = app;
+	let Some(shown) = widgets.cards.shown.as_mut() else {
+		return;
+	};
+	match &mut shown.spot {
+		Some(spot) if spot.anchor == anchor && spot.view == view => match spot.size {
+			Some(laid) if laid == size => {},
+			Some(_) => {
+				shown.handle.reposition(ui, PopoverAnchor::Rect(anchor));
+				spot.size = None;
+			},
+			None => spot.size = Some(size),
+		},
+		_ => {
+			shown.handle.reposition(ui, PopoverAnchor::Rect(anchor));
+			shown.spot = Some(Spot { anchor, view, size: None });
+		},
+	}
 }
 
 /// Hides a card whose widget left the bar, or every card while none may
@@ -656,5 +725,45 @@ fn card_row(ui: &mut Ui<Tern>, sec: NodeId, owner: (&str, &str), row: &CardRow, 
 				.map(|p| PaneInput::of(&app.session, p));
 			crate::plugins::widget_action(app, &plugin, action, pane.as_ref());
 		});
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	/// A widget sync with a card showing reads no layout (that would force
+	/// style and layout in the middle of a render); the frame's fit keeps
+	/// the card on its widget, and places it again once the widget moves.
+	#[test]
+	fn a_sync_leaves_placing_the_card_to_the_frame() {
+		let settings = Settings { widgets: vec![Placed::new("clock")], ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		stencil_window::update(&mut app, 0.0);
+		let (key, widget) = (app.widgets.slots[0].key, app.widgets.slots[0].root);
+		show(&mut app, key, true);
+		stencil_window::update(&mut app, 100.0);
+		let card = app.widgets.cards.shown.as_ref().expect("the card shows").handle.root;
+		let body = app.ui.body();
+		app.ui.style(body).set(Property::Opacity, 0.99);
+		let flushes = app.ui.flush_times().flushes;
+		super::super::sync(&mut app);
+		assert_eq!(app.ui.flush_times().flushes, flushes, "the sync laid nothing out");
+		let beside = |app: &mut Tern| {
+			let (r, w) = (app.ui.rect(card), app.ui.rect(widget));
+			assert!(r.w > 0.0 && r.h > 0.0, "{r:?}");
+			assert!(r.y >= w.y + w.h || r.y + r.h <= w.y, "{r:?} beside {w:?}");
+			assert!(r.x < w.x + w.w && r.x + r.w > w.x, "{r:?} over {w:?}");
+		};
+		stencil_window::update(&mut app, 200.0);
+		beside(&mut app);
+		app.ui.set_viewport(900.0, 700.0, 1.0);
+		stencil_window::update(&mut app, 300.0);
+		beside(&mut app);
 	}
 }

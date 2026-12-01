@@ -354,8 +354,9 @@ fn forget(app: &mut Tern) {
 	close(app);
 }
 
-/// Draws what the card shows now, when that changed, and keeps it beside
-/// its row; a closed tab's card goes.
+/// Draws what the card shows now, when that changed; a closed tab's card
+/// goes. Where it sits is [`fit`]'s, once the frame is laid out: reading
+/// geometry here would force style and layout in the middle of a render.
 fn draw(app: &mut Tern) {
 	let Some(hover) = app.tabcard.hover.clone() else {
 		return;
@@ -370,7 +371,6 @@ fn draw(app: &mut Tern) {
 		forget(app);
 		return;
 	};
-	let dock = super::dock::rect(app);
 	let Tern { ui, tabcard, .. } = app;
 	let Some(shown) = &mut tabcard.shown else {
 		return;
@@ -379,7 +379,30 @@ fn draw(app: &mut Tern) {
 		paint(ui, shown.root, &content);
 		shown.drawn = Some(content);
 	}
-	let at = spot(ui, shown.root, shown.host, hover.list, dock);
+}
+
+/// Keeps the card showing beside its row, from the frame's layout
+/// ([`stencil_window::Doc::fit`]): after the strip followed its scroll, so
+/// it reads where the row ends up. Writes only when the spot moved.
+pub fn fit(app: &mut Tern) {
+	let Some((root, host, list)) = app
+		.tabcard
+		.shown
+		.as_ref()
+		.zip(app.tabcard.hover.as_ref())
+		.map(|(s, h)| (s.root, s.host, h.list))
+	else {
+		return;
+	};
+	if !live(app, host) || !app.ui.contains(root) {
+		return;
+	}
+	let dock = super::dock::rect(app);
+	let Tern { ui, tabcard, .. } = app;
+	let Some(shown) = &mut tabcard.shown else {
+		return;
+	};
+	let at = spot(ui, root, host, list, dock);
 	if at != shown.at {
 		ui.style(shown.root)
 			.set(Property::Left, at.x)
@@ -506,7 +529,8 @@ fn shares(c: &Content) -> (Option<f32>, Option<f32>) {
 }
 
 /// Where card `root` goes beside row `host` (CSS px at its zoom): under a
-/// strip's tab, right of a vertical list's row, inside the window.
+/// strip's tab, right of a vertical list's row, inside the window. Reads
+/// layout: call it from [`fit`], where it is current.
 fn spot(ui: &mut Ui<Tern>, root: NodeId, host: NodeId, list: List, dock: Option<Rect>) -> Vec2 {
 	let anchor = ui.rect(host);
 	// Lays the card out.
@@ -569,4 +593,41 @@ fn measure(app: &mut Tern, tab: u64) {
 /// Whether row `node` is still in the document.
 fn live(app: &Tern, node: NodeId) -> bool {
 	app.ui.contains(node) && app.ui.is_attached(node)
+}
+
+#[cfg(test)]
+mod tests {
+	use std::path::PathBuf;
+
+	use super::*;
+	use crate::{session::Session, settings::Settings};
+
+	/// A render with the card showing reads no layout (that would force
+	/// style and layout in the middle of it); the frame's fit puts the card
+	/// beside its tab.
+	#[test]
+	fn a_sync_leaves_placing_the_card_to_the_frame() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		stencil_window::update(&mut app, 0.0);
+		let row = app.ui.query_all("#tabbar .tt").unwrap()[0];
+		let tab = app.session.tabs[0].id;
+		let dismissals = app.ui.input().dismissals();
+		app.tabcard.hover =
+			Some(Hover { tab, node: row, keys: String::new(), list: List::Bar, dismissals });
+		open(&mut app, true);
+		stencil_window::update(&mut app, 100.0);
+		let body = app.ui.body();
+		app.ui.style(body).set(Property::Opacity, 0.99);
+		let flushes = app.ui.flush_times().flushes;
+		sync(&mut app);
+		assert_eq!(app.ui.flush_times().flushes, flushes, "the sync laid nothing out");
+		stencil_window::update(&mut app, 200.0);
+		let card = app.tabcard.shown.as_ref().expect("the card shows").root;
+		let (r, under) = (app.ui.rect(card), app.ui.rect(row));
+		assert!(r.w > 0.0 && r.h > 0.0, "{r:?}");
+		assert!(r.y >= under.y + under.h || r.y + r.h <= under.y, "{r:?} beside {under:?}");
+		assert!(r.x < under.x + under.w && r.x + r.w > under.x, "{r:?} over {under:?}");
+	}
 }

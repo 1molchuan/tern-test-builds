@@ -1267,6 +1267,10 @@ impl Doc for Tern {
 		stage::fit(self);
 		super::pip::fit(self);
 		tabbar::follow(self);
+		// The cards over the tabs and the widgets, beside what they tell
+		// about as it ends up laid out (the strip followed its scroll).
+		super::tabcard::fit(self);
+		super::widgets::fit(self);
 		super::dock::fit(self);
 		super::phone_rise::fit(self);
 		// The find bar and tab fades follow measured geometry and scroll,
