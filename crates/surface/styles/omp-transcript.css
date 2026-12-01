@@ -6,6 +6,11 @@
    error frame; everything else is inline (no ring, no fill). */
 
 /* ---------- rhythm */
+/* what a turn adds to the block gap before its message (each chat sheet sets its own); a turn
+   footer's reply that no message follows keeps it too (hover footers below) */
+.sf-main {
+	--sf-turn-gap: 8px;
+}
 [data-role='omp.assistant'],
 [data-role='omp.assistant.rewound'] {
 	gap: var(--sf-inner-gap);
@@ -16,7 +21,7 @@
    wherever the window moves */
 .sf-card[data-role='omp.user']:not(:first-child),
 .sf-main > .sf-card[data-role='omp.user'] {
-	margin-top: 8px;
+	margin-top: var(--sf-turn-gap);
 }
 /* a new block resolves where it stands, out of a small blur: text never slides in. `backwards`:
    once it has landed the block holds no filter of its own */
@@ -64,6 +69,9 @@
 	min-height: 24px;
 	color: var(--t3);
 	border-radius: 7px;
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
 	transition: color 0.15s var(--ease);
 }
 .sf-main > .sf-work-head:hover {
@@ -190,6 +198,10 @@
 }
 .sf-main > .sf-work-head.open .sf-chev {
 	transform: none;
+}
+/* a run the agent still works on reads "Working": its chevron comes once the run is done */
+.sf-main > .sf-work-head.working .sf-chev {
+	display: none;
 }
 .sf-main > .sf-work-line {
 	display: flex;
@@ -380,6 +392,18 @@
    or it holds focus, so no button spills over what follows unseen */
 [data-role='omp.assistant'] {
 	position: relative;
+}
+/* a footer more of the chat follows than a new message (an attempt omp retried, then the retry's
+   work): its reply keeps the room the footer gets before a message, so it never covers what
+   follows; a request's usage line under the reply keeps it instead */
+.sf-main
+	> [data-role='omp.assistant']:has(> [data-role='omp.turn.usage']):has(
+		+ :not(.sf-card[data-role='omp.user'])
+	):not(:has(+ .sf-col > [data-role='omp.usage.turn'])),
+.sf-main
+	> [data-role='omp.assistant']:has(> [data-role='omp.turn.usage'])
+	+ .sf-col:has(> [data-role='omp.usage.turn']):has(+ :not(.sf-card[data-role='omp.user'])) {
+	margin-bottom: var(--sf-turn-gap);
 }
 :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) {
 	position: absolute;

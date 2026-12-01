@@ -21,7 +21,10 @@
 //! thoughts opening the reply that ends a run, before its answer, are the
 //! run's last step: they fold inside the reply, its line sits before it. A
 //! run of one tool call gets no head, nor does one of events alone (its blocks
-//! show as themselves); one thought alone does. The head's duration runs from
+//! show as themselves); one thought alone does. While the agent still works
+//! on a run (nothing after it but an answer being written, no finished turn's
+//! footer in it, [`Run::working`]), its head reads "Working", without its
+//! chevron. The head's duration runs from
 //! the first step's that is no event, by its `at` (when the program says the
 //! block began), to its answer's, plus the
 //! thoughts opening that answer; without both stamps it sums the steps' `took`
@@ -382,14 +385,38 @@ impl Show {
 struct Run {
 	/// Its steps (two or more).
 	steps: Vec<Step>,
-	/// "Worked for 12.3s".
-	label: String,
+	/// How long it took (the module docs say how), none when nothing says.
+	took:  Option<f64>,
+	/// Nothing follows it but an answer still being written, and no step
+	/// holds a finished turn's footer ([`footer`]).
+	live:  bool,
 	/// Another block follows it.
 	done:  bool,
 	/// The lines its tools changed.
 	stat:  Stat,
 	/// The pictures its reads showed.
 	shots: Vec<Shot>,
+}
+
+impl Run {
+	/// Whether the agent still works on it: it is [`Run::live`] and the agent
+	/// has not gone on after it.
+	const fn working(&self) -> bool {
+		self.live && !self.done
+	}
+
+	/// What its head reads: "Working" while [`Run::working`], else "Worked
+	/// for 12.3s", or "Worked" without a duration. Work never reads as
+	/// "0.0s": stamps a few ms apart read "0.1s".
+	fn label(&self) -> String {
+		if self.working() {
+			return tr!("fold.working").into_owned();
+		}
+		self.took.map_or_else(
+			|| tr!("fold.worked").into_owned(),
+			|ms| tr!("fold.worked_for", duration = clock::format(ms.max(100.0), Format::Short)),
+		)
+	}
 }
 
 /// Lines added and removed, as tool metas say them (`+8 −1`); the view's
@@ -946,9 +973,11 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 		}
 		head.opened.retain(|id| firsts.contains(id.as_str()));
 		head.opens.retain(|id, _| firsts.contains(id.as_str()));
-		cx.ui.set_text(head.label, &run.label);
+		let label = run.label();
+		cx.ui.set_text(head.label, &label);
+		cx.ui.toggle_class(head.el, "working", run.working());
 		let stat = run.stat.draw(cx.ui, head.stat);
-		let aria = [run.label, stat].join(" ");
+		let aria = [label, stat].join(" ");
 		cx.ui
 			.set_attr(head.el, "aria-label", aria.trim_end().to_owned());
 		head.steps = run.steps;
@@ -2087,6 +2116,12 @@ fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, ne
 		(end >= start).then(|| end - start + lead.unwrap_or(0.0))
 	};
 	let took = stamped().or_else(|| steps.iter().filter_map(|s| s.took).reduce(|a, b| a + b));
+	let live = next.is_none_or(|n| streams(doc, n))
+		&& !steps
+			.iter()
+			.flat_map(|s| &s.ids)
+			.filter_map(|id| doc.get(id))
+			.any(|n| doc.children(n).any(footer));
 	let stat = steps
 		.iter()
 		.filter_map(|s| match &s.act {
@@ -2100,16 +2135,9 @@ fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, ne
 		.filter_map(|id| doc.get(id))
 		.flat_map(|n| Shot::of(doc, n))
 		.collect();
-	out.push(Run { label: label(took), done, stat, shots, steps });
+	out.push(Run { steps, took, live, done, stat, shots });
 }
 
-/// "Worked for 12.3s": the steps' summed `took`, or "Worked" when none has
-/// one. Work never reads as "0.0s": stamps a few ms apart read "0.1s".
-fn label(took: Option<f64>) -> String {
-	took.map_or_else(
-		|| tr!("fold.worked").into_owned(),
-		|ms| tr!("fold.worked_for", duration = clock::format(ms.max(100.0), Format::Short)),
-	)
 }
 
 /// What `node` is as work: a tool call (the `tool` kind, or an omp tool

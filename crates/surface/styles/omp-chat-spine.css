@@ -183,8 +183,10 @@
 }
 
 /* ---------- user: a gradient disc, "You", the message as plain prose */
+.sf-chat-spine.sf-main {
+	--sf-turn-gap: 0px;
+}
 .sf-chat-spine.sf-main > .sf-card[data-role^='omp.user'] {
-	margin-top: 0;
 	border-radius: 0;
 	background: none;
 	box-shadow: none;

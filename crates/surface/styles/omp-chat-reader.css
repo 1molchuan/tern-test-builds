@@ -62,9 +62,8 @@
 	box-shadow: none;
 	border-radius: 0;
 }
-.sf-chat-reader .sf-card[data-role='omp.user']:not(:first-child),
-.sf-chat-reader.sf-main > .sf-card[data-role='omp.user'] {
-	margin-top: 4px;
+.sf-chat-reader.sf-main {
+	--sf-turn-gap: 4px;
 }
 /* the bubble anchors the hover footer to its own bottom-left corner */
 .sf-chat-reader .sf-card[data-role='omp.user'] > .sf-card-body {

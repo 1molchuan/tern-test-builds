@@ -12397,6 +12397,11 @@ fn a_cancelled_run_stays_open_until_the_agent_goes_on() {
 fn a_run_folds_once_its_answer_finishes_and_an_interrupted_answer_leaves_it_open() {
 	let mut pane = Pane::new();
 	pane.work = true;
+	// The last head's label, and whether it reads the agent still working.
+	let reads = |pane: &Pane| {
+		let head = *with_class(pane, "sf-work-head").last().expect("a head");
+		(pane.child_text(head, "sf-work-label"), pane.app.ui.has_class(head, "working"))
+	};
 	pane.main(&[
 		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
 		bash("t0", "Build it", "done"),
@@ -12406,10 +12411,12 @@ fn a_run_folds_once_its_answer_finishes_and_an_interrupted_answer_leaves_it_open
 		]}),
 	]);
 	assert_eq!(work_lines(&pane), ["Build it"], "an answer still streaming folds nothing");
+	assert_eq!(reads(&pane), ("Working".to_owned(), true), "the agent still works on it");
 	pane.frame(json!([["set", "x.md", {"text": "It builds.", "stream": null}]]));
 	pane.sync();
 	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), [] as [String; 0], "the finished answer folds it");
+	assert_eq!(reads(&pane), ("Worked".to_owned(), false));
 	assert!(
 		pane
 			.app
@@ -12437,6 +12444,7 @@ fn a_run_folds_once_its_answer_finishes_and_an_interrupted_answer_leaves_it_open
 	]));
 	pane.sync();
 	assert_eq!(work_lines(&pane), ["Tag it"], "neither the interrupted reply nor its call folds it");
+	assert!(!reads(&pane).1, "an interrupted run is open, yet nothing works on it");
 	pane.frame(json!([["add", "p3", "main", null, {"id": "p3", "k": "card",
 		"p": {"role": "omp.user"}, "c": [{"id": "p3.md", "k": "md", "p": {"text": "Go on"}}]}]]));
 	pane.sync();
@@ -12445,6 +12453,18 @@ fn a_run_folds_once_its_answer_finishes_and_an_interrupted_answer_leaves_it_open
 	pane.sync();
 	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), [] as [String; 0], "the call after the prompt folds it");
+	// A turn ending on its calls leaves its footer in an empty reply: done.
+	pane.frame(json!([["add", "t6", "main", null, bash("t6", "Tag again", "running")]]));
+	pane.sync();
+	assert!(reads(&pane).1, "nothing after the run: the agent works on it");
+	pane.frame(json!([
+		["set", "t6", {"status": "done"}],
+		["add", "z", "main", null, {"id": "z", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "z.usage", "k": "row", "p": {"role": "omp.turn.usage"}},
+		]}],
+	]));
+	pane.sync();
+	assert_eq!(reads(&pane), ("Worked".to_owned(), false), "the turn's footer ends it");
 }
 
 #[test]
