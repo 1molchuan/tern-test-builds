@@ -77,7 +77,7 @@ use std::{
 };
 
 use stencil_color::Rgba;
-use stencil_hash::{HashMap, HashSet};
+use stencil_hash::HashMap;
 use stencil_math::Vec2;
 
 pub use self::{
@@ -484,20 +484,46 @@ type SizedRadii = Cell<Option<(gfx::Size, gfx::Radii)>>;
 /// A computed style newer than the cached one with its look.
 type Memo = Option<Box<(Rc<ComputedStyle>, look::Look)>>;
 
-/// The ancestor walks for promotion and recording invalidation each walk
-/// past a node only once. Share a per-node stamp, with a distinct phase for
-/// each pass: promotion finishes before recording invalidation starts.
+/// The ancestor walks for promotion, recording invalidation and shifted
+/// boxes each walk past a node only once. Share a per-node stamp, with a
+/// distinct phase for each pass: promotion finishes before recording
+/// invalidation starts, and neither runs while a paint-order update marks
+/// what shifted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct WalkStamp(u64);
 
 impl WalkStamp {
 	const fn promotion(frame: u64) -> Self {
-		Self((frame << 1) | 1)
+		Self((frame << 3) | 1)
 	}
 
+	/// A recording invalidation walk that went on to the root or a barrier.
 	const fn stale(frame: u64) -> Self {
-		Self(frame << 1)
+		Self(frame << 3)
 	}
+
+	/// A recording invalidation walk that stopped below a windowed root:
+	/// the path up to that root is marked, the rest is not.
+	const fn stale_windowed(frame: u64) -> Self {
+		Self((frame << 3) | 2)
+	}
+
+	/// The stamps of the `walk`th marking of shifted boxes
+	/// ([`shifted_fragments`]).
+	const fn shifted(walk: u64) -> ShiftStamps {
+		let at = walk << 3;
+		ShiftStamps { above: Self(at | 4), barrier: Self(at | 5) }
+	}
+}
+
+/// What one marking of shifted boxes ([`shifted_fragments`]) stamps on a
+/// node.
+struct ShiftStamps {
+	/// Walked past above a shifted box: the recordings it roots or lists
+	/// hold that box, unless a barrier root below it records the box alone.
+	above:   WalkStamp,
+	/// A barrier root not (yet) walked past: a walk marks it and stops.
+	barrier: WalkStamp,
 }
 
 /// Per-node paint bookkeeping.
@@ -515,8 +541,8 @@ pub struct NodePaint {
 	pub generation:    u64,
 	/// The paint that last bumped `generation` ([`PaintState::frame`]).
 	bumped:            u64,
-	/// The last repaint ancestor walk to visit this node.
-	walked:            WalkStamp,
+	/// The last ancestor walk to visit this node ([`WalkStamp`]).
+	walked:            Cell<WalkStamp>,
 	/// Listed for a paint-order update, independently of display-list paint
 	/// invalidation: hit testing and web placement can consume it first.
 	order_pending:     Cell<bool>,
@@ -653,6 +679,8 @@ pub struct PaintState {
 	pub(crate) frame: u64,
 	/// Changes to the ink measured for transform slots.
 	pub(crate) slot_ink_epoch: u64,
+	/// Markings of shifted boxes so far ([`WalkStamp::shifted`]).
+	shift_walks: Cell<u64>,
 	/// Recording or perspective changes that affect transform slot eligibility.
 	pub(crate) slot_environment_epoch: u64,
 	timed: Vec<NodeId>,
@@ -1358,17 +1386,61 @@ fn shifted_fragments(doc: &Document, plan: &mut order::Plan) {
 	}
 	// Boxes moved together (a scrolled list's rows and their contents) share
 	// ancestors: each is walked once, as are those above it (a walk that
-	// meets another's path would mark what that one marked).
-	let mut walked = HashSet::default();
-	let kept = plan.take_shifted(|node| {
-		if !doc.contains(node) {
-			return;
+	// meets another's path would mark what that one marked), up to the
+	// first barrier root. A scroll shifts every box under the scroller, so
+	// the nodes walked past are stamped instead of looked up among the
+	// recordings, which are then visited once each.
+	let walk = doc.paint.shift_walks.get().wrapping_add(1);
+	doc.paint.shift_walks.set(walk);
+	let ShiftStamps { above, barrier } = WalkStamp::shifted(walk);
+	for (&node, state) in fragments.iter() {
+		if state.barrier.is_some()
+			&& let Some(n) = doc.nodes.get(node)
+		{
+			n.paint.walked.set(barrier);
 		}
-		if let Some(list) = lists.get_mut(&node) {
+	}
+	let mut walked_past = false;
+	let kept = plan.take_shifted(|node| {
+		let Some(n) = doc.nodes.get(node) else {
+			return;
+		};
+		if !lists.is_empty()
+			&& let Some(list) = lists.get_mut(&node)
+		{
 			list.stale = true;
 		}
-		stale_up(&mut fragments, &mut lists, doc.ancestors(node).take_while(|&at| walked.insert(at)));
+		let mut at = n.parent;
+		while let Some(a) = at {
+			let n = &doc.nodes[a];
+			let walked = n.paint.walked.replace(above);
+			if walked == above {
+				break;
+			}
+			walked_past = true;
+			if walked == barrier {
+				break;
+			}
+			at = n.parent;
+		}
 	});
+	if walked_past {
+		let walked_past = |node: NodeId| {
+			doc.nodes
+				.get(node)
+				.is_some_and(|n| n.paint.walked.get() == above)
+		};
+		for (&node, list) in lists.iter_mut() {
+			if walked_past(node) {
+				list.stale = true;
+			}
+		}
+		for (&node, state) in fragments.iter_mut() {
+			if walked_past(node) {
+				state.stale = true;
+			}
+		}
+	}
 	if !kept {
 		for state in fragments.values_mut() {
 			state.stale = true;
@@ -1520,7 +1592,10 @@ pub(crate) fn wake_due(doc: &mut Document) {
 /// bumps generations for build `frame`: the node itself (unless only its
 /// composite properties changed) and every ancestor (whose rasters contain
 /// it), once each. Marks the fragment recordings showing them stale
-/// (`stale_from`).
+/// (`stale_from`), once every generation is bumped: the ink that decides
+/// whether a change reaches a windowed root's window is cached by
+/// generation, so measuring it before a changed descendant's bump would
+/// read that descendant as it was.
 fn invalidate(doc: &mut Document, frame: u64) {
 	let timed = std::mem::take(&mut doc.paint.timed);
 	for &id in &timed {
@@ -1533,31 +1608,23 @@ fn invalidate(doc: &mut Document, frame: u64) {
 	let mut dirty = std::mem::take(&mut doc.paint.dirty_nodes);
 	dirty.clear();
 	std::mem::swap(&mut dirty, &mut doc.paint.flagged);
+	let mut derived = look::Derived::default();
 	dirty.retain(|&id| {
 		let Some(n) = doc.nodes.get_mut(id) else {
 			return false;
 		};
 		n.dirty.remove(Dirty::PAINT);
-		look::refresh(n);
-		true
-	});
-	doc.paint.barriers.clear();
-	let recordings =
-		!doc.paint.fragments.get_mut().is_empty() || !doc.paint.lists.get_mut().is_empty();
-	let stamp = WalkStamp::stale(frame);
-	let mut window_cache: HashMap<NodeId, bool> = HashMap::default();
-	for &id in &dirty {
-		let Some(n) = doc.nodes.get_mut(id) else {
-			continue;
-		};
-		let content = n.dirty.contains(Dirty::CONTENT);
-		if content {
-			n.dirty.remove(Dirty::CONTENT);
+		look::refresh(n, &mut derived);
+		if n.dirty.contains(Dirty::CONTENT) {
 			n.paint.generation += 1;
 			n.paint.bumped = frame;
 		}
+		true
+	});
+	drop(derived);
+	for &id in &dirty {
 		// Ancestors up from one bumped in this build are bumped already.
-		let mut at = n.parent;
+		let mut at = doc.nodes[id].parent;
 		while let Some(p) = at {
 			let pn = &mut doc.nodes[p];
 			if pn.paint.bumped == frame {
@@ -1567,41 +1634,134 @@ fn invalidate(doc: &mut Document, frame: u64) {
 			pn.paint.bumped = frame;
 			at = pn.parent;
 		}
+	}
+	doc.paint.barriers.clear();
+	let recordings =
+		!doc.paint.fragments.get_mut().is_empty() || !doc.paint.lists.get_mut().is_empty();
+	let mut skips = Skips::default();
+	for &id in &dirty {
+		let n = &mut doc.nodes[id];
+		let content = n.dirty.contains(Dirty::CONTENT);
+		n.dirty.remove(Dirty::CONTENT);
 		if recordings {
-			stale_from(doc, id, content, stamp, &mut window_cache);
+			stale_from(doc, id, content, frame, &mut skips);
 		}
 	}
 	doc.paint.dirty_nodes = dirty;
 }
 
+/// What [`window_skip`] worked out during one `invalidate` call, within
+/// which the tree, styles and geometry are fixed. Changes come in subtrees
+/// (a list mounting rows, a pane restyled), whose nodes share the searches
+/// up to their windowed root and mostly lie in boxes as far from its window
+/// as the boxes holding them.
+#[derive(Default)]
+struct Skips {
+	/// Where a search up from a node, the node included, ends: at the
+	/// windowed root standing for its recorded window (with that window),
+	/// or `None` at another fragment root, a `display: none` box or the top.
+	/// Whether that root's recording is stale yet is asked afresh each time.
+	roots:  Recent<Option<(NodeId, gfx::Rect)>>,
+	/// Whether a boxed node's ink misses its windowed root's window.
+	misses: Recent<bool>,
+	/// The nodes a search passes, to note where it ended for each.
+	path:   Vec<NodeId>,
+}
+
+/// Values a pass over many nodes worked out for some of them, in a fixed
+/// number of slots by node index: a node's value evicts that of another
+/// sharing its slot, which is then worked out again. Nodes made together
+/// have neighbouring indices, so the parents the nodes of a subtree share
+/// stay while it is walked, without hashing or growing a map.
+struct Recent<T> {
+	slots: Vec<Option<(NodeId, T)>>,
+}
+
+impl<T> Default for Recent<T> {
+	fn default() -> Self {
+		Self { slots: Vec::new() }
+	}
+}
+
+impl<T: Copy> Recent<T> {
+	/// Slots, allocated with the first value: a power of two.
+	const SLOTS: usize = 1024;
+
+	/// The value kept for `node`.
+	fn get(&self, node: NodeId) -> Option<T> {
+		match self.slots.get(Self::slot(node)) {
+			Some(&Some((held, value))) if held == node => Some(value),
+			_ => None,
+		}
+	}
+
+	/// Keeps `value` for `node`.
+	fn put(&mut self, node: NodeId, value: T) {
+		if self.slots.is_empty() {
+			self.slots.resize(Self::SLOTS, None);
+		}
+		self.slots[Self::slot(node)] = Some((node, value));
+	}
+
+	/// The slot of `node`: the low bits of its index.
+	fn slot(node: NodeId) -> usize {
+		use slotmap::Key as _;
+		(node.data().as_ffi() as usize) & (Self::SLOTS - 1)
+	}
+}
+
+/// The windowed root a search up from `start` (included) ends at, with its
+/// recorded window (see [`Skips::roots`]).
+fn windowed_root(
+	doc: &Document,
+	fragments: &HashMap<NodeId, Fragmented>,
+	skips: &mut Skips,
+	start: Option<NodeId>,
+) -> Option<(NodeId, gfx::Rect)> {
+	let mut path = std::mem::take(&mut skips.path);
+	let mut at = start;
+	let found = loop {
+		let Some(node) = at else {
+			break None;
+		};
+		if let Some(known) = skips.roots.get(node) {
+			break known;
+		}
+		path.push(node);
+		if let Some(state) = fragments.get(&node) {
+			break state
+				.window
+				.filter(|_| state.windowed && state.last.is_some())
+				.map(|window| (node, window));
+		}
+		let n = &doc.nodes[node];
+		if convert::display_none(&n.style.computed) {
+			break None;
+		}
+		at = n.parent;
+	};
+	for &node in &path {
+		skips.roots.put(node, found);
+	}
+	path.clear();
+	skips.path = path;
+	found
+}
+
 /// Nearest windowed fragment root strictly above `id` whose recorded window
-/// `id`'s ink cannot reach, so `stale_from` stops before it. Whether a
-/// boxed node's ink misses the root's window is memoized in `ink` for the
-/// `invalidate` call, within which geometry is fixed.
-fn window_skip(doc: &Document, id: NodeId, ink: &mut HashMap<NodeId, bool>) -> Option<NodeId> {
+/// `id`'s ink cannot reach, so `stale_from` stops before it. What it finds
+/// is memoized in `skips` for the `invalidate` call.
+fn window_skip(doc: &Document, id: NodeId, skips: &mut Skips) -> Option<NodeId> {
 	let (w, win) = {
 		let fragments = doc.paint.fragments.borrow();
 		if fragments.get(&id).is_some_and(|s| s.barrier.is_some()) {
 			return None;
 		}
-		let mut at = doc.nodes[id].parent;
-		loop {
-			let node = at?;
-			if let Some(state) = fragments.get(&node) {
-				if state.windowed && state.last.is_some() {
-					if state.stale {
-						return None;
-					}
-					break (node, state.window?);
-				}
-				return None;
-			}
-			let n = &doc.nodes[node];
-			if convert::display_none(&n.style.computed) {
-				return None;
-			}
-			at = n.parent;
+		let (w, win) = windowed_root(doc, &fragments, skips, doc.nodes[id].parent)?;
+		if fragments[&w].stale {
+			return None;
 		}
+		(w, win)
 	};
 
 	let mut b = id;
@@ -1614,12 +1774,49 @@ fn window_skip(doc: &Document, id: NodeId, ink: &mut HashMap<NodeId, bool>) -> O
 		}
 		b = doc.nodes[b].parent?;
 	}
-	if let Some(&misses) = ink.get(&b) {
+	if let Some(misses) = skips.misses.get(b) {
 		return misses.then_some(w);
 	}
-	let misses = ink_misses_window(doc, b, w, win);
-	ink.insert(b, misses);
+	let misses = inherits_miss(doc, skips, b, w) || ink_misses_window(doc, b, w, win);
+	skips.misses.put(b, misses);
 	misses.then_some(w)
+}
+
+/// Whether boxed node `b` misses windowed root `w`'s window because the box
+/// it is placed in, below `w`, was found to: that box's ink holds `b`'s
+/// (`emit::ink` unions its children's, mapped into its space, unless it
+/// clips them on both axes or is an `svg` box), and the walk up from there
+/// maps and filters both alike. `b` must not open a slot space or fall
+/// under a reaching extension, which `ink_misses_window` never skips.
+fn inherits_miss(doc: &Document, skips: &Skips, b: NodeId, w: NodeId) -> bool {
+	let Some(p) = crate::layout::layout_parent(doc, b) else {
+		return false;
+	};
+	if p == w || skips.misses.get(p) != Some(true) {
+		return false;
+	}
+	// `p` must be the box above `b` in the tree, reaching it through boxless
+	// nodes only, as its ink does.
+	let mut at = doc.nodes[b].parent;
+	loop {
+		let Some(a) = at else {
+			return false;
+		};
+		if a == p {
+			break;
+		}
+		let n = &doc.nodes[a];
+		if n.layout.has_box {
+			return false;
+		}
+		at = n.parent;
+	}
+	let pn = &doc.nodes[p];
+	let [clip_x, clip_y] = convert::overflow_clip(&pn.style.computed);
+	(!clip_x || !clip_y)
+		&& pn.tag() != Some(crate::Tag::Svg)
+		&& !doc.anim.value_slots.forces_space(b)
+		&& !crate::extension::affects_subtree(doc, b)
 }
 
 /// Whether the ink of boxed node `b`, mapped up into the border-box space of
@@ -1680,14 +1877,26 @@ fn ink_misses_window(doc: &Document, b: NodeId, w: NodeId, win: gfx::Rect) -> bo
 /// before that root, leaving its recording and those around it as they are;
 /// the window records it when it moves there. Walks from several nodes meet
 /// once: above a node one walked past, the others' would mark the same.
-fn stale_from(
-	doc: &mut Document,
-	id: NodeId,
-	content: bool,
-	stamp: WalkStamp,
-	ink: &mut HashMap<NodeId, bool>,
-) {
-	let stop = window_skip(doc, id, ink);
+fn stale_from(doc: &mut Document, id: NodeId, content: bool, frame: u64, skips: &mut Skips) {
+	// A walk stopping below a windowed root meets those that went on above
+	// it where they passed, and those that stopped below the same root (the
+	// nearest fragment root above every node on its path) where they did.
+	// A walk going on above passes the nodes of one that stopped, whose
+	// recordings that one marked already.
+	let full = WalkStamp::stale(frame);
+	let windowed = WalkStamp::stale_windowed(frame);
+	let walked = |doc: &Document, node: NodeId| doc.nodes[node].paint.walked.get();
+	if walked(doc, id) == full {
+		return;
+	}
+	// Above a node such a walk passed, no windowed root's recording is left
+	// to spare: the walk marked it stale, or a `display: none` box hides
+	// the change.
+	let stop = match doc.nodes[id].parent {
+		Some(parent) if walked(doc, parent) == full => None,
+		_ => window_skip(doc, id, skips),
+	};
+	let stamp = if stop.is_some() { windowed } else { full };
 	let PaintState { fragments, lists, barriers, .. } = &mut doc.paint;
 	let fragments = fragments.get_mut();
 	let lists = lists.get_mut();
@@ -1696,32 +1905,40 @@ fn stale_from(
 		if stop == Some(node) {
 			return;
 		}
-		if let Some(list) = lists.get_mut(&node) {
-			list.stale = true;
+		let walked = *doc.nodes[node].paint.walked.get_mut();
+		if walked == full || walked == stamp {
+			return;
 		}
-		if let Some(state) = fragments.get_mut(&node) {
-			if node != id || content {
-				state.stale = true;
+		// A stamp promises the recordings at the node are marked: a root
+		// whose content stayed is not, when the walk starts at it.
+		let mut keep = true;
+		if walked != windowed {
+			if let Some(list) = lists.get_mut(&node) {
+				list.stale = true;
 			}
-			if state.barrier.is_some() {
-				// A change inside can move the ink the root's recording
-				// covers past its border box, so where the recording around
-				// it draws it: that one is checked too.
-				if !barriers.contains(&node) {
-					barriers.push(node);
+			if let Some(state) = fragments.get_mut(&node) {
+				if node != id || content {
+					state.stale = true;
+				} else {
+					keep = false;
 				}
-				return;
+				if state.barrier.is_some() {
+					// A change inside can move the ink the root's recording
+					// covers past its border box, so where the recording
+					// around it draws it: that one is checked too.
+					if !barriers.contains(&node) {
+						barriers.push(node);
+					}
+					return;
+				}
 			}
 		}
 		let n = &mut doc.nodes[node];
 		if node != id && convert::display_none(&n.style.computed) {
 			return;
 		}
-		if stop.is_none() {
-			if n.paint.walked == stamp {
-				return;
-			}
-			n.paint.walked = stamp;
+		if keep {
+			*n.paint.walked.get_mut() = stamp;
 		}
 		at = n.parent;
 	}
@@ -2694,6 +2911,73 @@ mod tests {
 		let inside = doc.children(rows)[1];
 		doc.style(inside).text(Property::BackgroundColor, "#3c3");
 		assert_eq!(paint(&mut doc, 32.0), (1, 0), "inside row records again");
+	}
+
+	/// Repaints throughout boxes nested in rows outside a windowed root's
+	/// window keep its recording, the rows holding them found outside once
+	/// for all; a box placed from such a row back into the window records it
+	/// again, and paints like a page painted afresh.
+	#[test]
+	fn windowed_root_skips_nested_repaints_outside_its_window() {
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let page = |doc: &mut Document| {
+			let [_, rows] = windowed_page(doc, 0.0);
+			let mut nested = Vec::new();
+			for &row in &doc.children(rows).to_vec()[60..] {
+				let mut at = row;
+				for _ in 0..4 {
+					let inner = doc.create(Tag::Div);
+					doc.append_text(inner, "nested");
+					doc.append(at, inner);
+					nested.push(inner);
+					at = inner;
+				}
+			}
+			let far = doc.children(rows)[90];
+			let reach = doc.create(Tag::Div);
+			doc.style(reach).text(Property::Position, "relative");
+			doc.style(reach).text(Property::Height, "10px");
+			doc.append(far, reach);
+			doc.update(0.0);
+			// Back up into the top of the window.
+			let top = doc.rect(rows).y - doc.rect(reach).y + 10.0;
+			doc.style(reach).set(Property::Top, top);
+			(nested, reach)
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let (nested, reach) = page(&mut doc);
+		let mut paint = |doc: &mut Document, t: f64| {
+			doc.update(t);
+			doc.scene(&gpu, &mut renderer);
+			let counts = std::mem::take(&mut doc.paint_counts);
+			(counts.recorded, counts.reused)
+		};
+		assert_eq!(paint(&mut doc, 0.0), (1, 0));
+		for &inner in &nested {
+			doc.style(inner).text(Property::Color, "#c33");
+		}
+		assert_eq!(paint(&mut doc, 16.0), (0, 1), "nested repaints outside keep the recording");
+		doc.style(reach).text(Property::BackgroundColor, "#3c3");
+		assert_eq!(paint(&mut doc, 32.0), (1, 0), "a box placed into the window records again");
+		let ours = render(&mut doc, &gpu, &mut renderer);
+		let mut fresh = Document::new();
+		let (fresh_nested, fresh_reach) = page(&mut fresh);
+		for &inner in &fresh_nested {
+			fresh.style(inner).text(Property::Color, "#c33");
+		}
+		fresh
+			.style(fresh_reach)
+			.text(Property::BackgroundColor, "#3c3");
+		let mut fresh_renderer = gfx::Renderer::new(&gpu);
+		fresh.update(0.0);
+		fresh.scene(&gpu, &mut fresh_renderer);
+		assert!(
+			ours == render(&mut fresh, &gpu, &mut fresh_renderer),
+			"the recording paints the placed box like a fresh page"
+		);
 	}
 
 	/// A skipped repaint outside a windowed root's window does not stamp

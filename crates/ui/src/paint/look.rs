@@ -433,11 +433,48 @@ impl Look {
 	}
 }
 
+/// Slots of [`Derived`]: a power of two.
+const DERIVED_SLOTS: usize = 64;
+
+/// Looks derived during one pass over many nodes ([`refresh`]), by computed
+/// style. Identical elements share one computed style, so a mounted list
+/// derives the look of each kind of row part once instead of once per
+/// node. Direct-mapped by style address; each slot holds its style, so the
+/// address cannot name another style while the pass lasts.
+pub struct Derived {
+	slots: [Option<(Rc<ComputedStyle>, Look)>; DERIVED_SLOTS],
+}
+
+impl Default for Derived {
+	fn default() -> Self {
+		Self { slots: std::array::from_fn(|_| None) }
+	}
+}
+
+impl Derived {
+	/// The look of `style`, derived unless a node with the same style asked
+	/// before.
+	fn of(&mut self, style: &Rc<ComputedStyle>) -> Look {
+		// Fibonacci hashing of the address: the top bits mix all of it.
+		let hash = (Rc::as_ptr(style) as usize as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+		let slot = &mut self.slots[(hash >> (64 - DERIVED_SLOTS.trailing_zeros())) as usize];
+		if let Some((held, look)) = slot
+			&& Rc::ptr_eq(held, style)
+		{
+			return *look;
+		}
+		let look = Look::of(style);
+		*slot = Some((Rc::clone(style), look));
+		look
+	}
+}
+
 /// Brings the look cached in `n`'s [`NodePaint`] up to date with its
 /// computed style: the one a read already memoized for that style
-/// ([`Look::of_node`]), else derived now. Text nodes, which share their
-/// parent's style and paint through it, keep none.
-pub fn refresh(n: &mut Node) {
+/// ([`Look::of_node`]), else one `derived` holds for it, else derived now.
+/// Text nodes, which share their parent's style and paint through it, keep
+/// none.
+pub fn refresh(n: &mut Node, derived: &mut Derived) {
 	if n.is_text() {
 		return;
 	}
@@ -450,7 +487,7 @@ pub fn refresh(n: &mut Node) {
 			.get_mut()
 			.as_deref()
 			.filter(|(held, _)| Rc::ptr_eq(held, &n.style.computed))
-			.map_or_else(|| Look::of(&n.style.computed), |&(_, memoized)| memoized);
+			.map_or_else(|| derived.of(&n.style.computed), |&(_, memoized)| memoized);
 		if let Some(native) = native.get_mut() {
 			native
 				.get_mut()

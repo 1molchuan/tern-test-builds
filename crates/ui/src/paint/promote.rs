@@ -486,10 +486,11 @@ fn repainted(doc: &mut Document, p: &mut Promotion, frame: u64) {
 			};
 			// Parents and actual fragment barriers can change between builds.
 			// Only share overlapping walks within this pass.
-			if n.paint.walked == stamp {
+			let walked = n.paint.walked.get_mut();
+			if *walked == stamp {
 				break;
 			}
-			n.paint.walked = stamp;
+			*walked = stamp;
 			match p.stops.get(&id) {
 				Some(Stop::Count(group)) => {
 					p.groups[*group].busy = true;
