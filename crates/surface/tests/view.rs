@@ -11855,6 +11855,212 @@ fn usage_lines_fold_with_their_run_and_take_a_line_of_their_own_under_the_answer
 	}
 }
 
+/// omp's receipt `id` of background agent `name` ending in `status`, its
+/// head reading `verb` and `meta`, its summary `line`.
+fn receipt(id: &str, name: &str, status: &str, verb: &str, meta: &str, line: &str) -> Value {
+	json!({"id": id, "k": "col", "p": {"role": "omp.fleet.receipt", "ref": name, "status": status,
+		"gap": "xs", "aria": format!("{name} {verb} · {meta}, {line}")}, "c": [
+		{"id": format!("{id}/head"), "k": "row", "p": {"role": "omp.fleet.receipt.head"}, "c": [
+			{"id": format!("{id}/glyph"), "k": "text", "p": {"role": "omp.fleet.receipt.glyph", "text": "✓"}},
+			{"id": format!("{id}/name"), "k": "text", "p": {"role": "omp.fleet.receipt.name", "text": name}},
+			{"id": format!("{id}/verb"), "k": "text", "p": {"role": "omp.fleet.receipt.verb", "text": verb}},
+			{"id": format!("{id}/meta"), "k": "text", "p": {"role": "omp.fleet.receipt.meta",
+				"spans": [{"s": "dim", "t": meta}]}},
+		]},
+		{"id": format!("{id}/line"), "k": "text", "p": {"role": "omp.fleet.receipt.line", "text": line}},
+		{"id": format!("{id}/acts"), "k": "row", "p": {"role": "omp.fleet.receipt.acts"}, "c": [
+			{"id": format!("{id}/show"), "k": "button", "p": {"text": "Show", "size": "sm",
+				"actions": {"click": format!("tray.open={name}")}}},
+		]},
+	]})
+}
+
+/// omp's card `id` of an IRC message `from` another agent saying `body`.
+fn irc_in(id: &str, from: &str, body: &str) -> Value {
+	json!({"id": id, "k": "card", "p": {"role": "omp.irc.incoming", "tone": "info", "collapsible": true,
+		"head": [{"s": "toolTitle strong", "t": format!("IRC ← {from}")}, {"s": "muted", "t": " reply"}]}, "c": [
+		{"id": format!("{id}.ago"), "k": "row", "p": {"gap": "xs"}, "c": [
+			{"id": format!("{id}.e"), "k": "elapsed", "p": {"age": 4000, "format": "short"}},
+			{"id": format!("{id}.t"), "k": "text", "p": {"spans": [{"s": "dim", "t": "ago"}]}},
+		]},
+		{"id": format!("{id}.md"), "k": "md", "p": {"text": body}},
+	]})
+}
+
+/// `el`'s attribute `name`.
+fn attr_of(pane: &Pane, el: NodeId, name: &str) -> Option<String> {
+	pane
+		.app
+		.ui
+		.attr(el, name)
+		.and_then(|v| v.text())
+		.map(String::from)
+}
+
+#[test]
+fn a_receipt_between_tool_calls_is_a_step_of_their_run_reading_its_name_and_verb() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		receipt("r", "bg_9", "failed", "failed", "+38 −19 · 4m", "error[E0425] cpu.rs:652"),
+		bash("t1", "Test it", "done"),
+		answer("a"),
+	]);
+	let heads = with_class(&pane, "sf-work-head");
+	assert_eq!(heads.len(), 1, "the receipt splits no run");
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("r").expect("drawn"), "sf-folded"),
+		"it folds with the run"
+	);
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.child(heads[0], "add"), "sf-hidden"),
+		"the job's lines are not the run's"
+	);
+	pane.click(heads[0]);
+	pane.sync();
+	assert_eq!(work_lines(&pane), ["Build it", "bg_9 failed", "Test it"]);
+	let line = work_line(&pane, "bg_9 failed");
+	assert_eq!(attr_of(&pane, line, "data-kind").as_deref(), Some("receipt"));
+	assert_eq!(attr_of(&pane, line, "data-state").as_deref(), Some("error"));
+	let row = pane.child(line, "sf-work-row");
+	assert_eq!(pane.child_text(row, "sf-work-cmd"), "error[E0425] cpu.rs:652");
+	assert_eq!(pane.child_text(row, "add"), "+38");
+	assert_eq!(pane.child_text(row, "del"), "\u{2212}19");
+	pane.click(line);
+	pane.sync();
+	let ui = &pane.app.ui;
+	let r = pane.el("r").expect("drawn");
+	assert!(
+		ui.has_class(r, "sf-work-open") && !ui.has_class(r, "sf-folded"),
+		"a click shows it whole"
+	);
+}
+
+#[test]
+fn receipts_delivered_together_read_as_one_line_of_their_names_and_the_worst_status() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		json!({"id": "d", "k": "col", "p": {"role": "omp.activity"}, "c": [
+			{"id": "d.s", "k": "col", "p": {"role": "omp.status-block"}, "c": [
+				receipt("d.0", "bg_2", "done", "finished", "2m55s", "Parse test passes."),
+				receipt("d.1", "bg_4", "failed", "failed", "6m12s · exit 101", "Windows clippy"),
+				{"id": "d.n", "k": "row", "p": {"role": "omp.notice.warning", "tone": "warning"}, "c": [
+					{"id": "d.n.t", "k": "text", "p": {"text": "Full output was not saved"}},
+				]},
+			]},
+		]}),
+		bash("t1", "Test it", "done"),
+		answer("a"),
+	]);
+	pane.click(with_class(&pane, "sf-work-head")[0]);
+	pane.sync();
+	assert_eq!(work_lines(&pane), ["Build it", "bg_2, bg_4 failed", "Test it"]);
+	let line = work_line(&pane, "bg_2, bg_4 failed");
+	assert_eq!(
+		attr_of(&pane, line, "data-state").as_deref(),
+		Some("error"),
+		"the worst status reads"
+	);
+	let row = pane.child(line, "sf-work-row");
+	assert_eq!(pane.child_text(row, "sf-work-cmd"), "Parse test passes. · Windows clippy");
+}
+
+#[test]
+fn thoughts_and_a_call_after_a_receipt_fold_with_it_under_one_head() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		receipt(
+			"r",
+			"UxSettings",
+			"done",
+			"finished",
+			"+184 −41 · 11m24s · $0.580",
+			"Added the settings page.",
+		),
+		json!({"id": "k", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "k.t", "k": "section", "p": {"role": "omp.thinking", "head": "k.t/head",
+				"collapsible": true, "collapsed": true}, "c": [
+				{"id": "k.t/head", "k": "text", "p": {"text": "Thought"}},
+				{"id": "k.t/body", "k": "md", "p": {"text": "Check the page."}},
+			]},
+		]}),
+		bash("t0", "Check it", "done"),
+		answer("a"),
+	]);
+	assert_eq!(with_class(&pane, "sf-work-head").len(), 1, "the receipt and the work are one run");
+	assert_eq!(work_lines(&pane), [] as [String; 0], "the answer folds it");
+	let ui = &pane.app.ui;
+	for id in ["r", "k", "t0"] {
+		assert!(ui.has_class(pane.el(id).expect("drawn"), "sf-folded"), "{id} folds with its run");
+	}
+	assert!(!ui.has_class(pane.el("a").expect("drawn"), "sf-work"), "the answer is no run's");
+}
+
+#[test]
+fn events_alone_make_no_run() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		receipt("r", "bg_9", "done", "finished", "2m", "Done."),
+		answer("a"),
+		receipt("r2", "bg_10", "stopped", "stopped", "1m", "Stopped."),
+		irc_in("i", "Ux", "Ping."),
+		answer("b"),
+	]);
+	assert_eq!(with_class(&pane, "sf-work-head").len(), 0, "a run of events gets no head");
+	let ui = &pane.app.ui;
+	for id in ["r", "r2", "i"] {
+		let el = pane.el(id).expect("drawn");
+		assert!(
+			!ui.has_class(el, "sf-work") && !ui.has_class(el, "sf-folded"),
+			"{id} shows as itself"
+		);
+	}
+}
+
+#[test]
+fn an_incoming_irc_message_between_tool_calls_is_a_step_of_their_run() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Build it", "done"),
+		irc_in("i", "UxCharts", "Can you rebase?\nThe chart PR moved."),
+		bash("t1", "Test it", "done"),
+		answer("a"),
+	]);
+	let heads = with_class(&pane, "sf-work-head");
+	assert_eq!(heads.len(), 1, "the message splits no run");
+	assert!(
+		pane
+			.app
+			.ui
+			.has_class(pane.el("i").expect("drawn"), "sf-folded"),
+		"it folds with the run"
+	);
+	pane.click(heads[0]);
+	pane.sync();
+	assert_eq!(work_lines(&pane), ["Build it", "IRC ← UxCharts", "Test it"]);
+	let line = work_line(&pane, "IRC ← UxCharts");
+	assert_eq!(attr_of(&pane, line, "data-kind").as_deref(), Some("irc"));
+	let row = pane.child(line, "sf-work-row");
+	assert_eq!(pane.child_text(row, "sf-work-cmd"), "Can you rebase? …");
+}
+
 /// Longer than the work fold's motion (`fold::MOTION_MS`): what closes has
 /// folded or gone.
 const FOLDED_MS: f64 = 300.0;
@@ -11981,7 +12187,7 @@ fn what_the_reads_showed_rides_with_the_run_over_its_head_in_boxes_shaped_like_i
 	assert_eq!(titles, ["t05.png", "t35.png", "t65.png"], "a box per picture");
 	let region = ui.children(ui.parent(heads[0]).expect("seated"));
 	let at = |el: NodeId| region.iter().position(|&c| c == el);
-	assert_eq!(at(shots[0]).map(|i| i + 1), at(heads[0]), "right over the head");
+	assert_eq!(at(heads[0]).map(|i| i + 1), at(shots[0]), "right under the head");
 	let boxes = ui.children(shots[0]).to_vec();
 	pane.app.ui.flush();
 	assert_eq!(pane.app.ui.box_size(boxes[0]), gfx::Size::new(80.0, 80.0), "square while it loads");
@@ -12241,11 +12447,17 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 	blocks.push(bash("t6", "Step 6", "running"));
 	pane.main(&blocks);
 	assert_eq!(work_lines(&pane), ["Step 2", "Step 3", "Step 4", "Step 5"]);
-	// The head says what it holds: one kind of step, two of them.
-	let more = pane.child(with_class(&pane, "sf-work-head")[0], "sf-work-more");
+	// A line under the head says what it holds: one kind of step, two of them.
+	let more = with_class(&pane, "sf-work-more")[0];
 	{
 		let ui = &pane.app.ui;
 		assert!(!ui.has_class(more, "sf-hidden"));
+		let head = with_class(&pane, "sf-work-head")[0];
+		let first = work_line(&pane, "Step 2");
+		let region = ui.children(ui.parent(head).expect("seated"));
+		let at = |el: NodeId| region.iter().position(|&c| c == el);
+		assert_eq!(at(head).map(|i| i + 1), at(more), "right under the head");
+		assert!(at(more) < at(first), "over the lines that show");
 		assert_eq!(pane.child_text(more, "sf-work-more-count"), "+2");
 		let kinds = ui
 			.children(more)
@@ -12270,6 +12482,17 @@ fn a_growing_run_shows_its_last_step_whole_under_the_lines_of_the_four_before() 
 	pane.sync();
 	assert_eq!(work_lines(&pane), (0..6).map(|i| format!("Step {i}")).collect::<Vec<_>>());
 	assert!(pane.app.ui.has_class(more, "sf-hidden"), "it holds nothing now");
+	assert!(pane.app.ui.parent(more).is_none(), "nor takes a line");
+	// Folded back, a click on what the head holds lines it up too.
+	pane.click(head);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert_eq!(work_lines(&pane), ["Step 2", "Step 3", "Step 4", "Step 5"]);
+	assert!(pane.app.ui.parent(more).is_some(), "it holds two again");
+	pane.click(more);
+	pane.sync();
+	assert_eq!(work_lines(&pane), (0..6).map(|i| format!("Step {i}")).collect::<Vec<_>>());
+	assert!(pane.app.ui.parent(more).is_none());
 	// A line opens its step under it, and folds it back.
 	pane.click(work_line(&pane, "Step 1"));
 	pane.sync();

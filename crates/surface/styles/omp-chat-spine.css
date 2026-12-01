@@ -132,12 +132,12 @@
 .sf-chat-spine.sf-main {
 	--sf-work-gap: var(--sp-gap);
 }
-.sf-chat-spine.sf-main > .sf-work-line {
+.sf-chat-spine.sf-main > :is(.sf-work-more, .sf-work-line) {
 	font: 13px/1.3 var(--sans);
 	letter-spacing: -0.003em;
 	color: var(--t3);
 }
-.sf-chat-spine.sf-main > .sf-work-line:hover {
+.sf-chat-spine.sf-main > :is(.sf-work-more, .sf-work-line):hover {
 	color: var(--t1);
 }
 .sf-chat-spine .sf-work-line > .sf-work-row > .sf-work-ic {
@@ -159,6 +159,11 @@
 .sf-chat-spine.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body,
 .sf-chat-spine.sf-main > * > .sf-section.sf-work[data-role^='omp.thinking'] > .sf-section-body {
 	padding-left: 0;
+}
+.sf-chat-spine .sf-section[data-role^='omp.thinking'] > .sf-section-body > .sf-rail {
+	--sf-step-mid: 10px;
+	--sf-step-x: 3.5px;
+	--sf-step-pad: 15px;
 }
 .sf-chat-spine.sf-main > .sf-work[data-role^='omp.assistant'] > .sf-section::before,
 .sf-chat-spine.sf-main > [data-role^='omp.assistant'] > .sf-section.sf-work::before {

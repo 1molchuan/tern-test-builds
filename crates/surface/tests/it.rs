@@ -20,6 +20,7 @@ mod field;
 mod field_hold;
 mod fleet;
 mod input_addons;
+mod irc;
 mod lens_rows_phone;
 mod mention_phone;
 mod menu;

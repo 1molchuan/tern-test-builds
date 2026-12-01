@@ -71,6 +71,7 @@
 	transition-duration: 0s;
 }
 .sf-main > .sf-work-head:focus-visible,
+.sf-main > .sf-work-more:focus-visible,
 .sf-main > .sf-work-line:focus-visible {
 	box-shadow:
 		0 0 0 1px var(--accent),
@@ -88,12 +89,12 @@
 	flex-wrap: wrap;
 	gap: 6px;
 }
-/* a run sits right under the block before it (its pictures, else its head, come first): the
-   space goes after it, before its answer */
-.sf-main > :is(.sf-work-shots, .sf-work-head):not(:first-child) {
-	margin-top: calc(4px - var(--sf-work-gap));
+/* the pictures render directly below the head (collapsed or open), and any open rows sit
+   just beneath them */
+.sf-main > .sf-work-head + .sf-work-shots {
+	margin-top: calc(6px - var(--sf-work-gap));
 }
-.sf-main > .sf-work-shots + .sf-work-head {
+.sf-main > .sf-work-shots + :is(.sf-work-more, .sf-work-line, .sf-work:not(.sf-folded)) {
 	margin-top: calc(6px - var(--sf-work-gap));
 }
 /* square while its picture loads, then as wide as the picture at its height, cropped past half
@@ -117,26 +118,37 @@
 	max-width: 160px;
 	object-fit: cover;
 }
-/* the steps an open run holds while its last ones show: their tools' icons, as big as the
-   steps' own, and "+12" */
-.sf-main > .sf-work-head .sf-work-more {
+/* the steps an open run holds while its last ones show: its own clickable line below the head,
+   with their tools' icons and "+12" */
+.sf-main > .sf-work-more {
 	display: flex;
-	flex: none;
 	align-items: center;
 	gap: 4px;
-	margin-left: 4px;
+	min-height: 26px;
+	margin-top: calc(0px - var(--sf-work-gap));
+	border-radius: 7px;
+	color: var(--t3);
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
+	transition: color 0.15s var(--ease);
 }
-.sf-main > .sf-work-head .sf-work-more-ic {
+.sf-main > .sf-work-more:hover {
+	color: var(--t1);
+	transition-duration: 0s;
+}
+.sf-main > .sf-work-more .sf-work-more-ic {
 	display: grid;
 	place-items: center;
 	width: 14px;
 	height: 14px;
 }
-.sf-main > .sf-work-head .sf-work-more-ic .ico {
+.sf-main > .sf-work-more .sf-work-more-ic .ico {
 	width: 14px;
 	height: 14px;
 }
-.sf-main > .sf-work-head .sf-work-more-count {
+.sf-main > .sf-work-more .sf-work-more-count {
+	margin-left: 2px;
 	font-variant-numeric: tabular-nums;
 }
 /* the lines the run's tools changed, and on each line its step's, as their cards' meta colors
@@ -154,10 +166,6 @@
 .sf-work-head > .sf-work-label + .sf-work-stat:not(.sf-hidden),
 .sf-work-head > .sf-work-stat.add.sf-hidden + .sf-work-stat {
 	margin-left: 4px;
-}
-/* after the held steps' "+6", a wider gap keeps the diff stat its own figure */
-.sf-work-head > .sf-work-more:not(.sf-hidden) + .sf-work-stat {
-	margin-left: 8px;
 }
 /* on a line the row's gap parts its text from the stat; the two figures sit closer */
 .sf-work-row > .sf-work-stat.del {
@@ -237,6 +245,9 @@
 }
 .sf-work-line[data-state='error'] > .sf-work-row > .sf-work-ic {
 	color: var(--sf-c-error);
+}
+.sf-work-line[data-kind='receipt'][data-state='done'] > .sf-work-row > .sf-work-ic {
+	color: var(--ok);
 }
 .sf-work-row > .sf-work-text {
 	flex: 0 1 auto;
@@ -361,11 +372,12 @@
    (`⧉ · 12.4s · 19K tok · $0.02 this turn`, selectable like any meta value) and a user
    message's actions (`⧉ ⏪ · 09:45 PM`, chrome: nothing in it selects). One quiet mono line
    hung under its block from the bottom-left corner, over the gap to what follows, so it never
-   moves the transcript. It fades in while the block is hovered and lingers half a second
-   after, so a pointer that strays off the block on its way down still gets there. Hidden, the
-   line (the gap it covers, its top padding meeting the block) still takes the pointer, and a
-   pointer on it hovers the block again; what's in it takes the pointer only while it shows,
-   so no button spills over what follows unseen */
+   moves the transcript. It fades in once the pointer rests on the block for a beat, so a
+   pointer sweeping across the transcript pops none, and lingers half a second after, so a
+   pointer that strays off the block on its way down still gets there. Hidden, the line (the
+   gap it covers, its top padding meeting the block) still takes the pointer, and a pointer on
+   it hovers the block again; what's in it takes the pointer only while its block is hovered
+   or it holds focus, so no button spills over what follows unseen */
 [data-role='omp.assistant'] {
 	position: relative;
 }
@@ -386,8 +398,13 @@
 :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']) > * {
 	pointer-events: none;
 }
+/* the way in: hovered, after the pointer rests 0.4s (left sooner, nothing starts); focused,
+   at once */
 [data-role='omp.assistant']:hover > [data-role='omp.turn.usage'],
-.sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'],
+.sf-card[data-role='omp.user']:hover [data-role='omp.user.tools'] {
+	opacity: 1;
+	transition: opacity 0.18s var(--out) 0.4s;
+}
 :is([data-role='omp.turn.usage'], [data-role='omp.user.tools']):focus-within {
 	opacity: 1;
 	transition: opacity 0.18s var(--out);
@@ -694,12 +711,19 @@
 	--sf-step-x: 3.5px;
 	--sf-step-pad: 15px;
 }
-/* in a work run the dots sit on the lines' icon column and the words on their text column */
+/* in a work run the rail owns its own indent (no negative margin, so `.sf-thoughts-open`
+   zeroing the body's padding never pulls dots into the left margin): dots sit on the lines'
+   icon column and words on their text column */
+.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body:has(> .sf-rail),
+.sf-main > * > .sf-section.sf-work[data-role^='omp.thinking'] > .sf-section-body:has(> .sf-rail) {
+	margin-left: 0;
+	padding-left: 0;
+	box-shadow: none;
+}
 .sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body > .sf-rail,
 .sf-main > * > .sf-section.sf-work[data-role^='omp.thinking'] > .sf-section-body > .sf-rail {
 	--sf-step-x: 7px;
 	--sf-step-pad: 22px;
-	margin-left: -22px;
 }
 .sf-rail > .sf-step {
 	/* its paragraphs' margins stay inside it, so the line runs on through them */
@@ -883,6 +907,16 @@
 	margin-left: 0;
 	padding-left: 0;
 	box-shadow: none;
+}
+.sf-region.sf-thoughts-open.sf-main
+	> .sf-work
+	.sf-section[data-role^='omp.thinking']
+	> .sf-section-body:not(:has(> .sf-rail)),
+.sf-region.sf-thoughts-open.sf-main
+	> *
+	> .sf-section.sf-work[data-role^='omp.thinking']
+	> .sf-section-body:not(:has(> .sf-rail)) {
+	padding-left: 22px;
 }
 .sf-region.sf-thoughts-open
 	.sf-section[data-chat-part='thought']:where(:not([data-live]))
@@ -2127,9 +2161,129 @@
 	}
 }
 
-/* ---------- IRC messages between agents: squarer corners than a tool card's */
-.sf-card[data-role^='omp.irc.'] {
-	--r-card: 6px;
+/* ---------- IRC messages between agents (irc.rs): incoming cards (`omp.irc.*`) and outgoing
+   `write` tool calls share one unboxed grammar — head on the icon/text columns with inline
+   age, body at the text column behind a 2px directional bar on the icon axis; collapsed
+   (auto-folded after landing, or clicked), a single 26px line with a one-line preview */
+.sf-card.sf-irc,
+.sf-tool.sf-irc {
+	border-radius: 0;
+	background: none;
+	box-shadow: none;
+}
+.sf-card.sf-irc > .sf-card-head,
+.sf-tool.sf-irc > .sf-tool-head {
+	min-height: 24px;
+	gap: 8px;
+	margin: 0 -6px;
+	padding: 0 6px;
+	border-radius: 7px;
+}
+.sf-card.sf-irc.collapsed > .sf-card-head,
+.sf-tool.sf-irc.collapsed > .sf-tool-head {
+	min-height: 26px;
+}
+.sf-card.sf-irc > .sf-card-head > .sf-card-ic,
+.sf-tool.sf-irc > .sf-tool-head > .sf-tool-ic {
+	width: 14px;
+	height: 14px;
+	color: var(--t3);
+}
+.sf-card.sf-irc[data-irc='in'] > .sf-card-head > .sf-card-ic {
+	color: var(--sf-c-accent);
+}
+.sf-card.sf-irc > .sf-card-head > .sf-head {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: 500 13px/1.3 var(--sans);
+	letter-spacing: -0.003em;
+}
+.sf-irc-preview {
+	display: none;
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: 12.5px/1.3 var(--sans);
+	font-weight: 400;
+	color: var(--t4);
+}
+.sf-card.sf-irc.collapsed > .sf-card-head > .sf-irc-preview:not(.sf-hidden),
+.sf-tool.sf-irc.collapsed > .sf-tool-head > .sf-tool-line > .sf-irc-preview:not(.sf-hidden) {
+	display: block;
+}
+.sf-card.sf-irc > .sf-card-head > .sf-irc-age {
+	flex: none;
+	margin-left: auto;
+	font: 12px/1 var(--sans);
+	font-variant-numeric: tabular-nums;
+	color: var(--t4);
+}
+.sf-card.sf-irc > .sf-card-head > .sf-irc-age > .sf-row {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 4px;
+	font: inherit;
+	color: inherit;
+}
+.sf-card.sf-irc > .sf-card-head > .sf-chev {
+	opacity: 0;
+	transition:
+		opacity 0.15s var(--ease),
+		transform 0.2s var(--out);
+}
+.sf-card.sf-irc.collapsible > .sf-card-head:hover > .sf-chev,
+.sf-card.sf-irc > .sf-card-head:focus-visible > .sf-chev {
+	opacity: 1;
+}
+.sf-card.sf-irc > .sf-card-head:not(:has(> .sf-irc-age:not(.sf-hidden))) > .sf-chev {
+	margin-left: auto;
+}
+.sf-card.sf-irc > .sf-card-body,
+.sf-tool.sf-irc > .sf-tool-body {
+	position: relative;
+	margin: 4px 0 0;
+	padding: 2px 0 2px 22px;
+	gap: 6px;
+	box-shadow: none;
+	font: 13px/1.55 var(--sans);
+	color: var(--t3);
+}
+.sf-card.sf-irc > .sf-card-body::before,
+.sf-tool.sf-irc > .sf-tool-body::before {
+	content: '';
+	position: absolute;
+	left: 6px;
+	top: 3px;
+	bottom: 3px;
+	width: 2px;
+	border-radius: 1px;
+	background: var(--l3);
+}
+.sf-card.sf-irc[data-irc='in'] > .sf-card-body::before {
+	background: rgb(from var(--sf-c-accent) r g b/65%);
+}
+.sf-card.sf-irc > .sf-card-body > .sf-md,
+.sf-tool.sf-irc > .sf-tool-body > .sf-md {
+	gap: 6px;
+	font: inherit;
+	color: inherit;
+}
+.sf-card.sf-irc > .sf-card-body > .sf-md .md,
+.sf-tool.sf-irc > .sf-tool-body > .sf-md .md {
+	color: inherit;
+}
+.sf-card.sf-irc > .sf-card-body > .sf-md .md p,
+.sf-tool.sf-irc > .sf-tool-body > .sf-md .md p {
+	margin: 0 0 6px;
+}
+.sf-card.sf-irc > .sf-card-body > .sf-md .md > *:last-child,
+.sf-tool.sf-irc > .sf-tool-body > .sf-md .md > *:last-child {
+	margin-bottom: 0;
 }
 
 /* ---------- welcome: a splash, no card. omp's lockup (the mark beside the `omp`

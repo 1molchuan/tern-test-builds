@@ -9,25 +9,37 @@
 //! notes, usage lines and notices such as a rule applied),
 //! hidden blocks, the empty replies of requests that only called tools, the
 //! replies holding only what the turn's reads showed (omp's `omp.reads`
-//! gallery: its pictures show in small boxes over the head, [`Shots`]), and
+//! gallery: its pictures show in small boxes right under the head,
+//! [`Shots`]), and
 //! thought-only replies right after a thought-only reply (the chain
-//! [`crate::thoughts`] draws as one thought). The thoughts opening the reply
-//! that ends a run, before its answer, are the run's last step: they fold
-//! inside the reply, its line sits before it. A run of one tool call gets no
-//! head; one thought alone does. The head's duration runs from the first step's
-//! `at` (when the program says the block began) to its answer's, plus the
+//! [`crate::thoughts`] draws as one thought). An event is a step too
+//! ([`Event`]): what arrived while the agent worked, not what it did, a
+//! finished background agent's or job's receipt (omp's `omp.fleet.receipt`,
+//! alone or in the `omp.status-block` delivering it, with its notes) or
+//! another agent's IRC message (omp's `omp.irc.*` cards); it never ends a
+//! run, never answers and never folds one waiting for the agent to go on. The
+//! thoughts opening the reply that ends a run, before its answer, are the
+//! run's last step: they fold inside the reply, its line sits before it. A
+//! run of one tool call gets no head, nor does one of events alone (its blocks
+//! show as themselves); one thought alone does. The head's duration runs from
+//! the first step's that is no event, by its `at` (when the program says the
+//! block began), to its answer's, plus the
 //! thoughts opening that answer; without both stamps it sums the steps' `took`
 //! (a tool's, or a thought's on its thinking section), none when no step has
 //! one. Beside it, the lines the run's tools added and removed (their meta's
 //! `+N −N`, nested tools' too) read as one diff stat ([`Stat`]), and each
-//! step's line reads its own beside its text. A run sits right under the
+//! step's line reads its own beside its text (an event's, its receipt's,
+//! adds nothing to the head's). A run sits right under the
 //! block before it; the space goes after it, before its answer.
 //!
 //! A step reads as one line: the tool's icon and intent (else its title, the
 //! command beside it), the command and the time on hover; thoughts read
-//! "Thought for 3s" by a brain. A bash call that wrote files or ran an
-//! outside program ([`Access`]) carries a dot on its icon's corner, its words
-//! in the icon's tooltip.
+//! "Thought for 3s" by a brain; an event reads its own icon and words (a
+//! receipt's status glyph and "`bg_9` failed", its summary on hover; a
+//! message's bubble and "IRC ← Name", its first line on hover), the line's
+//! `data-kind` saying which (`receipt`, `irc`). A bash call that wrote files or
+//! ran an outside program ([`Access`]) carries a dot on its icon's corner, its
+//! words in the icon's tooltip.
 //! The Spotlight notes on a step (role `omp.tool.spotlight`) always fold:
 //! the line reads their star and the tokens they saved together ("★ 2.2k",
 //! [`Spot`]), always shown, and a click on it runs the first note's click
@@ -41,17 +53,20 @@
 //!   with no prompt between; so a cancel, an interrupted reply and the call it
 //!   cut, a failed request, a prompt alone, thoughts, an event or an answer
 //!   still being written leave it open;
-//! - the head names the steps it holds while others show: their tools' icons
-//!   and "+12" ([`More`]);
-//! - a click on the head lines up every step, and folds them back;
+//! - the steps the head holds while others show read on a line of their own
+//!   under it (and under its pictures), over the lines that show: their tools'
+//!   icons and "+12" ([`More`]);
+//! - a click on the head lines up every step, and folds them back; a click on
+//!   the steps it holds lines them up too;
 //! - a click on a line shows its step under it (`sf-work-open`), its
 //!   disclosures' own heads hidden: the line is its head. What they fold away
 //!   (its thoughts, a tool's hidden body) opens; a tool or card collapsed to a
 //!   preview keeps it, as outside the run, its button opening the rest. A
 //!   second click folds it back, closing what opened.
 //!
-//! The view owns the head and the lines: `div.sf-deco` elements in `main`
-//! right before the first block of the step they stand for (`place` leaves
+//! The view owns the head, its pictures, the steps it holds and the lines:
+//! `div.sf-deco` elements in `main` right before the first block of the step
+//! they stand for, the head first (`place` leaves
 //! `.sf-deco` children alone), taken out while that block isn't mounted
 //! (virtualized away). A run's blocks carry `sf-work`,
 //! those not shown `sf-folded` (`omp-transcript.css` hides them). A folded
@@ -116,9 +131,10 @@ pub struct Head {
 	/// The run's diff stat: its `+N` and `−N` spans, by [`Stat`].
 	stat:         [NodeId; 2],
 	/// The steps it holds while others show ([`Show::Gone`]): their tools'
-	/// icons and "+12".
+	/// icons and "+12", on a line of their own under the head and its
+	/// pictures.
 	more:         More,
-	/// The pictures the run's reads showed, over the head.
+	/// The pictures the run's reads showed, right under the head.
 	shots:        Shots,
 	/// The run's steps, first to last (two or more).
 	steps:        Vec<Step>,
@@ -141,13 +157,17 @@ pub struct Head {
 }
 
 impl Head {
-	/// Takes the head, its pictures and its lines out of the DOM.
+	/// Takes the head, its pictures, the steps it holds and its lines out of
+	/// the DOM.
 	pub fn remove<A: 'static>(self, ui: &mut Ui<A>, st: &mut State) {
 		for shot in &self.shots.drawn {
 			media::thumb_release(ui, st, &shot.key());
 		}
 		let lines = self.lines.into_values().map(|l| l.el);
-		for el in [self.el, self.shots.el].into_iter().chain(lines) {
+		for el in [self.el, self.shots.el, self.more.el]
+			.into_iter()
+			.chain(lines)
+		{
 			if ui.contains(el) {
 				ui.remove(el);
 			}
@@ -170,7 +190,7 @@ impl Head {
 }
 
 /// The pictures a run's reads showed (omp's `omp.reads` gallery), in boxes
-/// shaped like them over its head: `div.sf-deco.sf-work-shots >
+/// shaped like them right under its head: `div.sf-deco.sf-work-shots >
 /// div.sf-work-shot×n`, each a thumbnail ([`media::thumb`]) a click zooms as
 /// its `image` node would.
 struct Shots {
@@ -228,7 +248,7 @@ impl Shots {
 	}
 }
 
-/// Draws `shots` in the boxes over the head of the run at `key`, when they
+/// Draws `shots` in the boxes under the head of the run at `key`, when they
 /// changed: a box each, its thumbnail, its name for a tooltip and a click
 /// that zooms the picture.
 fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
@@ -265,37 +285,47 @@ fn draw_shots<A: HasUi>(cx: &mut Cx<'_, A>, key: &str, shots: Vec<Shot>) {
 	}
 }
 
-/// The head's note of the steps it holds while others show: the icons of
-/// their tools, first seen first, up to [`More::ICONS`], and their count
-/// ("+12"). Only a run's last step can be thoughts alone, and it never hides.
+/// The head's note of the steps it holds while others show, a line of its
+/// own (`div.sf-deco.sf-work-more`) under the head and its pictures, over
+/// the lines that show: the icons of their tools, first seen first, up to
+/// [`More::ICONS`], and their count ("+12"); a click lines them up, as one
+/// on the head does. Only a run's last step can be thoughts alone, and it
+/// never hides.
 struct More {
-	el:    NodeId,
-	icons: [NodeId; Self::ICONS],
-	shown: [Option<Icon>; Self::ICONS],
-	count: NodeId,
+	el:        NodeId,
+	icons:     [NodeId; Self::ICONS],
+	shown:     [Option<Icon>; Self::ICONS],
+	count:     NodeId,
+	/// It holds steps while others show: [`place`] seats it.
+	shown_row: bool,
 }
 
 impl More {
 	/// The most kinds it shows: past them the count says the rest.
 	const ICONS: usize = 4;
 
-	fn build<A: 'static>(ui: &mut Ui<A>, head: NodeId) -> Self {
-		let el = el_in(ui, head, Tag::Span, "sf-work-more");
+	/// Mounts it for the run starting at `key`, with its toggle handlers.
+	fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Self {
+		let ui = &mut *cx.ui;
+		let el = deco(ui, "sf-work-more");
 		ui.add_class(el, "sf-hidden");
+		ui.set_attr(el, "title", tr!("fold.show_the_work"));
 		let icons = [(); Self::ICONS].map(|()| {
 			let ic = el_in(ui, el, Tag::Span, "sf-work-more-ic");
 			ui.set_attr(ic, "aria-hidden", "true");
 			ic
 		});
 		let count = el_in(ui, el, Tag::Span, "sf-work-more-count");
-		Self { el, icons, shown: [None; Self::ICONS], count }
+		on_flip(cx, el, key);
+		Self { el, icons, shown: [None; Self::ICONS], count, shown_row: false }
 	}
 
 	/// Shows the steps of `steps` that `gone` holds, or hides when none
 	/// is held or nothing else shows.
 	fn draw<A: 'static>(&mut self, ui: &mut Ui<A>, steps: &[Step], gone: &[bool]) {
 		let held = gone.iter().filter(|&&g| g).count();
-		ui.toggle_class(self.el, "sf-hidden", held == 0 || held == steps.len());
+		self.shown_row = held > 0 && held < steps.len();
+		ui.toggle_class(self.el, "sf-hidden", !self.shown_row);
 		let mut kinds: Vec<Option<Icon>> = Vec::with_capacity(Self::ICONS);
 		for step in steps.iter().zip(gone).filter(|(_, g)| **g).map(|(s, _)| s) {
 			let icon = step.icon();
@@ -370,29 +400,37 @@ impl Stat {
 	/// What tool `node` and the tools nested in it changed, by their `meta`
 	/// strings' `+N` and `−N` (`-N`) words, as the tool kind colors them.
 	pub(crate) fn of(doc: &Document, node: &Node) -> Self {
-		let mut stat = Self::default();
 		let tool = node.kind() == Kind::Tool || part::omp_tool(node).is_some();
-		for meta in Props(node.props()).arr("meta").iter().filter(|_| tool) {
-			for word in meta.as_str().unwrap_or_default().split(' ') {
-				let n = |w: &str| {
-					w.bytes()
-						.all(|b| b.is_ascii_digit())
-						.then(|| w.parse::<u64>().ok())
-						.flatten()
-				};
-				if let Some(n) = word.strip_prefix('+').and_then(n) {
-					stat.added += n;
-				} else if let Some(n) = word
-					.strip_prefix('\u{2212}')
-					.or_else(|| word.strip_prefix('-'))
-					.and_then(n)
-				{
-					stat.removed += n;
-				}
-			}
-		}
+		let stat = Props(node.props())
+			.arr("meta")
+			.iter()
+			.filter(|_| tool)
+			.fold(Self::default(), |acc, meta| acc + Self::words(meta.as_str().unwrap_or_default()));
 		doc.children(node)
 			.fold(stat, |acc, kid| acc + Self::of(doc, kid))
+	}
+
+	/// What meta string `meta` says changed: its `+N` and `−N` (`-N`) words.
+	fn words(meta: &str) -> Self {
+		let n = |w: &str| {
+			w.bytes()
+				.all(|b| b.is_ascii_digit())
+				.then(|| w.parse::<u64>().ok())
+				.flatten()
+		};
+		let mut stat = Self::default();
+		for word in meta.split(' ') {
+			if let Some(n) = word.strip_prefix('+').and_then(n) {
+				stat.added += n;
+			} else if let Some(n) = word
+				.strip_prefix('\u{2212}')
+				.or_else(|| word.strip_prefix('-'))
+				.and_then(n)
+			{
+				stat.removed += n;
+			}
+		}
+		stat
 	}
 
 	/// Mounts its `span.sf-work-stat.add` and `.del` in `parent`.
@@ -428,6 +466,16 @@ impl std::ops::Add for Stat {
 	}
 }
 
+/// What a step is.
+enum Act {
+	/// Thoughts alone.
+	Thoughts,
+	/// A tool call.
+	Call(Call),
+	/// Something that arrived while the agent worked.
+	Event(Event),
+}
+
 /// A work block with the blocks it carries.
 struct Step {
 	/// Its blocks, the work block first: `main`'s children, or the thought
@@ -438,8 +486,8 @@ struct Step {
 	at:   String,
 	/// How long it took (ms), when the program says.
 	took: Option<f64>,
-	/// The tool call it is; `None`: thoughts.
-	call: Option<Call>,
+	/// What it is.
+	act:  Act,
 	/// The Spotlight note on it, as its line shows it.
 	spot: Option<Spot>,
 }
@@ -525,6 +573,176 @@ struct Call {
 	stat:   Stat,
 }
 
+/// An event step's block as its line reads it: a finished background
+/// agent's or job's receipt, or another agent's IRC message. The agent did
+/// neither: it arrived while the agent worked.
+struct Event {
+	/// `receipt` or `irc` (the line's `data-kind`).
+	kind:  &'static str,
+	/// A receipt's status glyph, a message's bubble.
+	icon:  Icon,
+	/// "`bg_9` failed", "IRC ← Name".
+	text:  String,
+	/// A receipt's summary line, a message's first line.
+	cmd:   String,
+	/// A receipt's `data-state` ([`Ended::state`]); none for a message.
+	state: Option<&'static str>,
+	/// The lines a receipt's job changed, by its meta's `+N −N`: its line's,
+	/// never the run's.
+	stat:  Stat,
+}
+
+/// The roles of omp's IRC cards of messages other agents sent.
+const IRC: [&str; 4] =
+	["omp.irc.incoming", "omp.irc.relay", "omp.irc.autoreply", "omp.irc.workpool"];
+
+impl Event {
+	/// Block `node` as an event: an IRC card ([`IRC`]), a receipt
+	/// (`omp.fleet.receipt`), or the `omp.status-block` delivering receipts
+	/// (with notes), itself alone in an `omp.activity`; `None` for anything
+	/// else.
+	fn of(doc: &Document, node: &Node) -> Option<Self> {
+		let role = Props(node.props()).str("role")?;
+		if node.kind() == Kind::Card && IRC.contains(&role) {
+			return Some(Self::irc(doc, node));
+		}
+		Self::receipts(doc, &receipts(doc, node))
+	}
+
+	/// IRC card `node`: its head's title ("IRC ← Name", not the muted tail)
+	/// and its body's first line.
+	fn irc(doc: &Document, node: &Node) -> Self {
+		let title: String = Props(node.props())
+			.text("head")
+			.iter()
+			.filter(|s| !s.has("muted"))
+			.map(|s| s.t.as_str())
+			.collect();
+		let body = doc
+			.children(node)
+			.find(|k| k.kind() == Kind::Md)
+			.and_then(|md| Props(md.props()).str("text"))
+			.unwrap_or_default();
+		Self {
+			kind:  "irc",
+			icon:  Icon::Message,
+			text:  title.trim().to_owned(),
+			cmd:   one_line(body.trim()),
+			state: None,
+			stat:  Stat::default(),
+		}
+	}
+
+	/// Receipts `receipts` delivered together: their names ("`bg_2`, `bg_4`")
+	/// and the worst status's verb, their summaries, their meta's stats
+	/// summed; `None` when there are none.
+	fn receipts(doc: &Document, receipts: &[&Node]) -> Option<Self> {
+		let plain = |n: &Node| {
+			text::plain(&Props(n.props()).spans_or_text())
+				.trim()
+				.to_owned()
+		};
+		let part = |r: &Node, role: &str| by_role(doc, r, role).map(plain).filter(|s| !s.is_empty());
+		let (mut names, mut lines, mut stat) = (Vec::new(), Vec::new(), Stat::default());
+		let mut worst: Option<(Ended, String)> = None;
+		for &r in receipts {
+			let p = Props(r.props());
+			let ended = Ended::parse(p.str("status"));
+			let verb = part(r, "omp.fleet.receipt.verb")
+				.unwrap_or_else(|| p.str("status").unwrap_or_default().to_owned());
+			if worst.as_ref().is_none_or(|(w, _)| ended > *w) {
+				worst = Some((ended, verb));
+			}
+			names
+				.extend(part(r, "omp.fleet.receipt.name").or_else(|| p.str("ref").map(str::to_owned)));
+			lines.extend(part(r, "omp.fleet.receipt.line").map(|l| one_line(&l)));
+			if let Some(meta) = part(r, "omp.fleet.receipt.meta") {
+				stat = stat + Stat::words(&meta);
+			}
+		}
+		let (ended, verb) = worst?;
+		Some(Self {
+			kind: "receipt",
+			icon: ended.icon(),
+			text: format!("{} {verb}", names.join(", ")).trim().to_owned(),
+			cmd: lines.join(" · "),
+			state: Some(ended.state()),
+			stat,
+		})
+	}
+}
+
+/// How a background agent or job ended (a receipt's `status`), least to
+/// most consequential: of several delivered together, the worst reads.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Ended {
+	Done,
+	Stopped,
+	Failed,
+}
+
+impl Ended {
+	/// `status` prop `s` (`done`, `stopped`, `failed`); done for anything
+	/// else.
+	fn parse(s: Option<&str>) -> Self {
+		match s {
+			Some("failed") => Self::Failed,
+			Some("stopped") => Self::Stopped,
+			_ => Self::Done,
+		}
+	}
+
+	/// Its glyph: a check, a square, a triangle alert.
+	const fn icon(self) -> Icon {
+		match self {
+			Self::Done => Icon::Check,
+			Self::Stopped => Icon::Stop,
+			Self::Failed => Icon::Warn,
+		}
+	}
+
+	/// The line's `data-state`: a failure reads as a failed tool's.
+	const fn state(self) -> &'static str {
+		match self {
+			Self::Done => "done",
+			Self::Stopped => "stopped",
+			Self::Failed => "error",
+		}
+	}
+}
+
+/// The receipts block `node` delivers: itself when one, those of an
+/// `omp.status-block` (its other children are notes), or those of the one
+/// block of an `omp.activity`; empty for anything else.
+fn receipts<'d>(doc: &'d Document, node: &'d Node) -> Vec<&'d Node> {
+	match Props(node.props()).str("role") {
+		Some("omp.fleet.receipt") => vec![node],
+		Some("omp.status-block") => doc
+			.children(node)
+			.filter(|k| Props(k.props()).str("role") == Some("omp.fleet.receipt"))
+			.collect(),
+		Some("omp.activity") => {
+			let mut kids = doc.children(node);
+			match (kids.next(), kids.next()) {
+				(Some(kid), None) => receipts(doc, kid),
+				_ => Vec::new(),
+			}
+		},
+		_ => Vec::new(),
+	}
+}
+
+/// `node`'s first descendant with role `role`, depth first.
+fn by_role<'d>(doc: &'d Document, node: &'d Node, role: &str) -> Option<&'d Node> {
+	doc.children(node).find_map(|kid| {
+		if Props(kid.props()).str("role") == Some(role) {
+			Some(kid)
+		} else {
+			by_role(doc, kid, role)
+		}
+	})
+}
+
 /// What a tool call did, least to most consequential: its `access` prop
 /// (omp sets it on bash calls from what the shell's filesystem saw).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -575,13 +793,16 @@ enum Work {
 	/// A reply holding only thoughts, how long they took, and whether one
 	/// still streams ([`part::live`]).
 	Thoughts(Option<f64>, bool),
+	/// Something that arrived while the agent worked.
+	Event(Event),
 }
 
 /// A step's line: `div.sf-deco.sf-work-line > div.sf-work-row >
 /// [span.sf-work-ic, span.sf-work-text, span.sf-work-stat×2, span.sf-work-cmd,
 /// span.sf-work-time, span.sf-work-spot, span.sf-chev]`, `.thought` for
-/// thoughts, `.bare` without an intent, `.open` while its step shows. The
-/// icon's `data-access` (`write`, `execute`) draws its corner dot.
+/// thoughts, `.bare` without an intent, `.open` while its step shows, an
+/// event's `data-kind` (`receipt`, `irc`). The icon's `data-access`
+/// (`write`, `execute`) draws its corner dot.
 struct Line {
 	el:    NodeId,
 	ic:    NodeId,
@@ -742,26 +963,13 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 	let ui = &mut *cx.ui;
 	let el = deco(ui, "sf-work-head");
 	let label = el_in(ui, el, Tag::Span, "sf-work-label");
-	let more = More::build(ui, el);
 	let shots = Shots::build(ui);
 	let stat = Stat::mount(ui, el);
 	let chev = el_in(ui, el, Tag::Span, "sf-chev");
 	ui.set_attr(chev, "aria-hidden", "true");
 	chips::set_icon(ui, chev, Some(Icon::Chev));
-	let id = key.to_owned();
-	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
-		ev.stop();
-		if !view::click_selected(ui) {
-			flip(ui, st, &id);
-		}
-	});
-	let id = key.to_owned();
-	cx.on(el, EventKind::KeyDown, move |st: &mut State, ui, ev| {
-		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
-			ev.prevent();
-			flip(ui, st, &id);
-		}
-	});
+	on_flip(cx, el, key);
+	let more = More::build(cx, key);
 	Head {
 		el,
 		label,
@@ -776,6 +984,25 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, key: &str) -> Head {
 		pending_open: HashSet::default(),
 		lines: HashMap::default(),
 	}
+}
+
+/// Makes a click on `el`, or Enter or Space on it, show every step of the
+/// run at `key` or fold them back ([`flip`]).
+fn on_flip<A: HasUi>(cx: &mut Cx<'_, A>, el: NodeId, key: &str) {
+	let id = key.to_owned();
+	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
+		ev.stop();
+		if !view::click_selected(ui) {
+			flip(ui, st, &id);
+		}
+	});
+	let id = key.to_owned();
+	cx.on(el, EventKind::KeyDown, move |st: &mut State, ui, ev| {
+		if matches!(ev.key, Some(Key::Enter | Key::Space)) {
+			ev.prevent();
+			flip(ui, st, &id);
+		}
+	});
 }
 
 /// Draws a line for each step of the run at `key` whose first block is
@@ -860,42 +1087,75 @@ fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
 /// Writes `step` into its line.
 fn draw<A: 'static>(ui: &mut Ui<A>, line: &mut Line, step: &Step) {
 	// A thought's label says how long it took.
-	let time = step
-		.took
-		.filter(|_| step.call.is_some())
-		.map_or_default(|ms| clock::format(ms, Format::Short));
-	let (icon, text) = if let Some(c) = &step.call {
-		let text = c.intent.as_deref().unwrap_or(&c.title);
-		ui.set_text(line.cmd, &c.cmd);
-		ui.toggle_class(line.el, "bare", c.intent.is_none());
-		ui.toggle_class(line.text, "sf-fx-shimmer", matches!(&*c.status, "running" | "pending"));
-		ui.set_attr(line.el, "data-state", c.status.clone());
-		let stat = c.stat.draw(ui, line.stat);
-		let label = [text.to_owned(), stat, c.cmd.clone(), c.access.map_or_default(Access::words)]
+	// A thought's label says how long it took.
+	let time = match &step.act {
+		Act::Call(_) => step
+			.took
+			.map_or_default(|ms| clock::format(ms, Format::Short)),
+		Act::Thoughts | Act::Event(_) => String::new(),
+	};
+	let joined = |parts: [String; 4]| {
+		parts
 			.into_iter()
 			.filter(|s| !s.is_empty())
 			.collect::<Vec<_>>()
-			.join(", ");
-		ui.set_attr(line.el, "aria-label", label);
-		(step.icon(), text.to_owned())
-	} else {
-		let text = thoughts::label(step.took);
-		Stat::default().draw(ui, line.stat);
-		ui.set_text(line.cmd, "");
-		ui.toggle_class(line.el, "bare", false);
-		ui.toggle_class(line.text, "sf-fx-shimmer", false);
-		ui.remove_attr(line.el, "data-state");
-		ui.set_attr(line.el, "aria-label", text.clone());
-		(step.icon(), text)
+			.join(", ")
 	};
-	ui.toggle_class(line.el, "thought", step.call.is_none());
+	let text = match &step.act {
+		Act::Call(c) => {
+			let text = c.intent.as_deref().unwrap_or(&c.title);
+			ui.set_text(line.cmd, &c.cmd);
+			ui.toggle_class(line.el, "bare", c.intent.is_none());
+			ui.toggle_class(line.text, "sf-fx-shimmer", matches!(&*c.status, "running" | "pending"));
+			ui.set_attr(line.el, "data-state", c.status.clone());
+			ui.remove_attr(line.el, "data-kind");
+			let stat = c.stat.draw(ui, line.stat);
+			let label =
+				joined([text.to_owned(), stat, c.cmd.clone(), c.access.map_or_default(Access::words)]);
+			ui.set_attr(line.el, "aria-label", label);
+			text.to_owned()
+		},
+		Act::Event(e) => {
+			ui.set_text(line.cmd, &e.cmd);
+			ui.toggle_class(line.el, "bare", false);
+			ui.toggle_class(line.text, "sf-fx-shimmer", false);
+			match e.state {
+				Some(state) => ui.set_attr(line.el, "data-state", state),
+				None => ui.remove_attr(line.el, "data-state"),
+			}
+			ui.set_attr(line.el, "data-kind", e.kind);
+			let stat = e.stat.draw(ui, line.stat);
+			ui.set_attr(
+				line.el,
+				"aria-label",
+				joined([e.text.clone(), stat, e.cmd.clone(), String::new()]),
+			);
+			e.text.clone()
+		},
+		Act::Thoughts => {
+			let text = thoughts::label(step.took);
+			Stat::default().draw(ui, line.stat);
+			ui.set_text(line.cmd, "");
+			ui.toggle_class(line.el, "bare", false);
+			ui.toggle_class(line.text, "sf-fx-shimmer", false);
+			ui.remove_attr(line.el, "data-state");
+			ui.remove_attr(line.el, "data-kind");
+			ui.set_attr(line.el, "aria-label", text.clone());
+			text
+		},
+	};
+	let icon = step.icon();
+	ui.toggle_class(line.el, "thought", matches!(step.act, Act::Thoughts));
 	ui.set_text(line.text, &text);
 	ui.set_text(line.time, &time);
 	if line.icon != icon {
 		chips::set_icon(ui, line.ic, icon);
 		line.icon = icon;
 	}
-	let access = step.call.as_ref().and_then(|c| c.access);
+	let access = match &step.act {
+		Act::Call(c) => c.access,
+		Act::Thoughts | Act::Event(_) => None,
+	};
 	match access.and_then(Access::mark) {
 		Some(mark) => ui.set_attr(line.ic, "data-access", mark),
 		None => ui.remove_attr(line.ic, "data-access"),
@@ -1173,7 +1433,9 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 
 /// Seats the head and lines of the run at `key` right before the first
 /// blocks of their steps in `region`, or takes them out while those blocks
-/// aren't mounted (virtualized away) or they don't show. A line that goes
+/// aren't mounted (virtualized away) or they don't show. Before the first
+/// step's block go the head, the run's pictures, the steps the head holds
+/// ([`More`]) and its line, in that order. A line that goes
 /// closes first, where it stands ([`Motion::closes`]); what this seats as a
 /// closing began grows in once laid out ([`settle`]).
 fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId) {
@@ -1199,16 +1461,21 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId) 
 			let showed = block.is_some() && ui.parent(line) == Some(region) && shown(ui, line);
 			motion.closes(ui, key, line, showed, ms, zoom)
 		});
-		// The first step's: the run's pictures, its head, then its line.
+		// The first step's: its head, the run's pictures, the steps it holds,
+		// then its line.
 		let shots = i == 0 && !head.shots.drawn.is_empty();
-		let mut decos = [head.el; 3];
+		let more = i == 0 && head.more.shown_row;
+		let mut decos = [head.el; 4];
 		let mut n = 0;
+		if i == 0 {
+			n += 1;
+		}
 		if shots {
 			decos[n] = head.shots.el;
 			n += 1;
 		}
-		if i == 0 {
-			decos[n] = head.el;
+		if more {
+			decos[n] = head.more.el;
 			n += 1;
 		}
 		if let Some(line) = line.filter(|_| lined) {
@@ -1217,6 +1484,9 @@ fn place<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str, region: NodeId) 
 		}
 		if i == 0 && !shots && ui.parent(head.shots.el).is_some() {
 			ui.detach(head.shots.el);
+		}
+		if i == 0 && !more && ui.parent(head.more.el).is_some() {
+			ui.detach(head.more.el);
 		}
 		if moving && block.is_some() {
 			let new = decos[..n].iter().copied().filter(|&d| ui.parent(d).is_none());
@@ -1539,17 +1809,20 @@ fn runs(doc: &Document, main: &Node, reasoning: bool) -> Vec<Run> {
 					step.took = sum(step.took, took);
 				}
 			},
-			Some(Work::Thoughts(took, _)) => cur.push(Step::new(id, took, None)),
+			Some(Work::Thoughts(took, _)) => cur.push(Step::new(id, took, Act::Thoughts)),
 			Some(Work::Call(call, took)) => match cur.last_mut() {
 				// The thoughts right before a call are its reasoning: with
 				// `reasoning` they join its step, the line reading the call.
-				Some(step) if reasoning && step.call.is_none() && step.at == step.ids[0] => {
+				Some(step)
+					if reasoning && matches!(step.act, Act::Thoughts) && step.at == step.ids[0] =>
+				{
 					step.ids.push((**id).to_owned());
 					step.took = sum(step.took, took);
-					step.call = Some(call);
+					step.act = Act::Call(call);
 				},
-				_ => cur.push(Step::new(id, took, Some(call))),
+				_ => cur.push(Step::new(id, took, Act::Call(call))),
 			},
+			Some(Work::Event(event)) => cur.push(Step::new(id, None, Act::Event(event))),
 			None => match (cur.last_mut(), node) {
 				(Some(step), Some(node)) if carried(doc, node) => {
 					step.ids.push((**id).to_owned());
@@ -1569,7 +1842,7 @@ fn runs(doc: &Document, main: &Node, reasoning: bool) -> Vec<Run> {
 							step.ids.extend(ids);
 						} else {
 							let at = (**id).to_owned();
-							cur.push(Step { ids, at, took, call: None, spot: None });
+							cur.push(Step { ids, at, took, act: Act::Thoughts, spot: None });
 						}
 					}
 					close(doc, &mut out, &mut cur, finished, Some(node));
@@ -1628,13 +1901,22 @@ fn reads_only(doc: &Document, node: &Node) -> bool {
 
 impl Step {
 	/// The step of work block `id` (also where its line sits).
-	fn new(id: &str, took: Option<f64>, call: Option<Call>) -> Self {
-		Self { ids: vec![id.to_owned()], at: id.to_owned(), took, call, spot: None }
+	fn new(id: &str, took: Option<f64>, act: Act) -> Self {
+		Self { ids: vec![id.to_owned()], at: id.to_owned(), took, act, spot: None }
 	}
 
-	/// Its icon: the tool's, a brain for thoughts.
-	fn icon(&self) -> Option<Icon> {
-		self.call.as_ref().map_or(Some(Icon::Brain), |c| c.icon)
+	/// Its icon: the tool's, a brain for thoughts, an event's own.
+	const fn icon(&self) -> Option<Icon> {
+		match &self.act {
+			Act::Thoughts => Some(Icon::Brain),
+			Act::Call(c) => c.icon,
+			Act::Event(e) => Some(e.icon),
+		}
+	}
+
+	/// Whether it is an event, which only rides a run of the agent's work.
+	const fn is_event(&self) -> bool {
+		matches!(self.act, Act::Event(_))
 	}
 }
 
@@ -1731,20 +2013,23 @@ fn empty_reply(block: &Node) -> bool {
 }
 
 /// Ends the run in `cur`, keeping it when it has two steps or more, or one
-/// that is thinking (its thought's rail reads under the head): `done`
-/// when the agent went on after it, `next` the block ending it.
+/// that is thinking (its thought's rail reads under the head), and not only
+/// events: `done` when the agent went on after it, `next` the block ending
+/// it.
 fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, next: Option<&Node>) {
-	if cur.is_empty() || (cur.len() == 1 && cur[0].call.is_some()) {
+	if cur.iter().all(Step::is_event) || matches!(&cur[..], [s] if matches!(s.act, Act::Call(_))) {
 		cur.clear();
 		return;
 	}
 	let steps = std::mem::take(cur);
 	let reply = next.filter(|n| answer(doc, n));
-	// From the first step's start to the answer's, plus the thoughts
-	// opening the answer (the run's last step then).
+	// From the first step's start (past events: the agent's work starts
+	// it) to the answer's, plus the thoughts opening the answer (the run's
+	// last step then).
 	let stamped = || {
 		let at = |n: &Node| Props(n.props()).num("at");
-		let (start, end) = (at(doc.get(&steps[0].ids[0])?)?, at(reply?)?);
+		let first = steps.iter().find(|s| !s.is_event())?;
+		let (start, end) = (at(doc.get(&first.ids[0])?)?, at(reply?)?);
 		let lead = steps
 			.last()
 			.filter(|s| s.at != s.ids[0])
@@ -1754,8 +2039,11 @@ fn close(doc: &Document, out: &mut Vec<Run>, cur: &mut Vec<Step>, done: bool, ne
 	let took = stamped().or_else(|| steps.iter().filter_map(|s| s.took).reduce(|a, b| a + b));
 	let stat = steps
 		.iter()
-		.filter_map(|s| s.call.as_ref())
-		.fold(Stat::default(), |acc, c| acc + c.stat);
+		.filter_map(|s| match &s.act {
+			Act::Call(c) => Some(c.stat),
+			Act::Thoughts | Act::Event(_) => None,
+		})
+		.fold(Stat::default(), |acc, stat| acc + stat);
 	let shots = steps
 		.iter()
 		.flat_map(|s| &s.ids)
@@ -1775,12 +2063,16 @@ fn label(took: Option<f64>) -> String {
 }
 
 /// What `node` is as work: a tool call (the `tool` kind, or an omp tool
-/// card, [`part::omp_tool`]) or a reply holding only thoughts; `None` for
-/// everything else (messages, answers, notices) and hidden blocks.
+/// card, [`part::omp_tool`]), a reply holding only thoughts or an event
+/// ([`Event::of`]); `None` for everything else (messages, answers, notices)
+/// and hidden blocks.
 fn work(doc: &Document, node: &Node) -> Option<Work> {
 	let p = Props(node.props());
 	if p.flag("hidden") {
 		return None;
+	}
+	if let Some(event) = Event::of(doc, node) {
+		return Some(Work::Event(event));
 	}
 	match node.kind() {
 		Kind::Tool => Some(call(doc, node, p.str("title").or_else(|| p.str("name")))),

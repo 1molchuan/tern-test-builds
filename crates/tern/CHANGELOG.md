@@ -28,7 +28,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Fold tool calls** (Settings › Appearance › Programs), now on by default, shows the work as it happens: a line per step with its intent, the running step whole with its output or thinking, folded to one line with its time and the lines it changed once the answer arrives, the pictures it looked at in thumbnails above, shaped like them; click a step to open it
-- **Fold tool calls** (Settings › Appearance › Programs), now on by default, shows the work as it happens: a line per step with its intent, the running step whole with its output or thinking, folded to one line with its time and the lines it changed once the answer is done (an answer you interrupt leaves it open), the pictures it looked at in thumbnails above, shaped like them; click a step to open it; steps and runs fold away smoothly, pulling up what follows, instead of vanishing; the thinking before a tool call shows as its own step unless you turn on Fold thinking into tool calls
+- **Fold tool calls** (Settings › Appearance › Programs), now on by default, shows the work as it happens: a line per step with its intent, the running step whole with its output or thinking, folded to one line with its time and the lines it changed once the answer is done (an answer you interrupt leaves it open), the pictures it looked at in thumbnails below (and hidden earlier steps on their own line below it), shaped like them; click a step to open it; steps and runs fold away smoothly, pulling up what follows, instead of vanishing; the thinking before a tool call shows as its own step unless you turn on Fold thinking into tool calls
 - **Work Tape**: zoom into the timeline (pinch, scroll or W/S; F fits the step under the cursor, 0 shows it all) and pan it by dragging or with the overview above the lanes; steps are colored by the kind of work (needs the latest omp), and the selected lane's steps and where its time went show below the lanes
 - What you type into omp shows at once, even before its composer appears or while it's busy, and lands in the composer in order: a Return typed during launch sends the text before it once omp is ready
 - An image or video you attach in omp's composer shows its chip at once, with a progress bar along it while it loads
@@ -37,9 +37,11 @@ versions (`src/changelog.rs`).
 - Clicking an agent's name in a reply, or its tile in a wait card, opens its chat, with Main in the tray to go back, instead of unfolding it far up the conversation; a command's tile in a wait card shows its output in a console under the tiles, live while it runs (needs the latest omp)
 - Images an agent reads gather into a row of named cards instead of full-width previews: rest on one to see it larger, click to open the lightbox (needs the latest omp); pictures a reply shows sit centered at their own size with a soft shadow
 - A thought reads as steps on a line: the newest whole, older ones folded to one line (click one to open it), "Still writing the parser…" shortened to "Writing the parser…", and a line the model repeats in a row shown once with a spinner and how many times it said it
-- A background command that finishes leaves a receipt like a finished agent's, with what it was for, how long it ran and its exit code, instead of a plain line; a receipt's Show opens the agent's chat or the command's card (needs the latest omp)
+- Finished background agents and commands read as one quiet work-style line (Show on hover, Re-run visible on failures) and fold into work runs like tool calls (needs the latest omp)
 - In a pane you switched away from, omp's tray folds into dots in the status row along with the composer, and its cards come back when you return
 - In the Console chat style, attachments look as omp draws them in a terminal: a rounded frame in the chip's own color, its number in the top edge and its size or line count in the bottom one; they sit above the context line, which stays on the prompt box, and the faint outline around the composer is gone
+- An answer's usage line and a message's Copy and Rewind buttons appear once the pointer rests on it, so sweeping the pointer across the chat no longer leaves a trail of them
+- Agent-to-agent IRC messages (sent and received) share one unboxed layout with a directional quote bar and fold into a single line a few seconds after arriving
 
 #### Carly
 
@@ -61,6 +63,7 @@ versions (`src/changelog.rs`).
 - omp no longer pops a "Waiting for input" or "Complete" toast on top of the banner saying the same
 - Esc Esc opens the rewind page whole, where it opens, instead of going blank for a moment and then sliding into place; its work runs read their time ("Worked for 59.0s") as the chat does
 - A table in an agent's reply fits the reply instead of scrolling sideways with every column squeezed narrow when one cell holds a very long name: the name breaks across lines, columns with more text get more room, and inline code wraps with the text around it
+- Thinking step dots stay aligned with tool icons across folded, unfolded and Expand thoughts views, and vertical spacing stays even after replies, thoughts and work runs
 
 ## 0.9.40
 

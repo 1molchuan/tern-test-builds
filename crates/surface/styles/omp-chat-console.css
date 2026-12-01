@@ -273,12 +273,15 @@
 .sf-chat-console.sf-main {
 	--sf-work-gap: var(--cn-gap);
 }
-.sf-chat-console.sf-main > .sf-work-line {
+.sf-chat-console.sf-main > :is(.sf-work-more, .sf-work-line) {
 	border-radius: 0;
 	font: inherit;
 	color: var(--t3);
 }
-.sf-chat-console.sf-main > .sf-work-line:hover {
+.sf-chat-console.sf-main > .sf-work-more {
+	min-height: var(--sf-lh);
+}
+.sf-chat-console.sf-main > :is(.sf-work-more, .sf-work-line):hover {
 	color: var(--t1);
 }
 .sf-chat-console .sf-work-line > .sf-work-row {
@@ -325,6 +328,23 @@
 .sf-chat-console.sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body,
 .sf-chat-console.sf-main > * > .sf-section.sf-work[data-role^='omp.thinking'] > .sf-section-body {
 	padding-left: 0;
+}
+.sf-chat-console.sf-main
+	> .sf-work
+	.sf-section[data-role^='omp.thinking']
+	> .sf-section-body
+	> .sf-rail,
+.sf-chat-console.sf-main
+	> *
+	> .sf-section.sf-work[data-role^='omp.thinking']
+	> .sf-section-body
+	> .sf-rail {
+	--sf-step-x: 3.5px;
+	--sf-step-pad: 15px;
+}
+.sf-chat-console .sf-col[data-role='omp.fleet.receipt'] {
+	min-height: var(--sf-lh);
+	font: inherit;
 }
 .sf-chat-console .sf-work-row > :is(.sf-work-cmd, .sf-work-time) {
 	font: inherit;

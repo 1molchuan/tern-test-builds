@@ -17,7 +17,9 @@
 //!   `variant:"bare"` (`.bare`) drops the ring, fill and insets: a plain head
 //!   row over its body, for grouped and compact presentations (a read group, a
 //!   file inside a multi-file edit) that keep a card's status, collapse and
-//!   preview.
+//!   preview. An IRC card ([`irc`]) is also `.sf-irc[data-irc=in|out]` with
+//!   `span.sf-irc-preview` (its first line) and `span.sf-irc-age` (its age row)
+//!   before the chevron; it never clamps, and folds by itself.
 //! - `section`: `div.sf-section > div.sf-section-head(chevron, head) +
 //!   div.sf-section-body`, and a thought's `button.sf-thought-copy` off the
 //!   phone ([`crate::thoughts::copy_button`]).
@@ -43,7 +45,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{EventKind, HasUi, Key, NodeId, PointerButton, Tag, Ui, css::Length};
 
 use crate::{
-	icons,
+	icons, irc,
 	kinds::chips,
 	props::Props,
 	text::{self, Span},
@@ -99,6 +101,12 @@ struct Fold {
 	end:         Option<NodeId>,
 	/// The head has its toggle handlers ([`listen`]).
 	listening:   bool,
+	/// The message's first line on the head (IRC cards, [`irc`]).
+	irc_preview: Option<NodeId>,
+	/// Where the age row goes on the head (IRC cards).
+	irc_age:     Option<NodeId>,
+	/// The auto-fold is armed ([`irc::schedule_fold`]).
+	irc_armed:   bool,
 }
 
 /// A local collapse flip ([`toggle`]).
@@ -296,8 +304,9 @@ fn swap_class<A: 'static>(ui: &mut Ui<A>, el: NodeId, prefix: &str, value: &str)
 /// Builds or patches a card or section (see the module docs).
 fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let card = node.kind() == Kind::Card;
+	let irc_card = card && irc::is_card(node);
 	if pass.first {
-		build(cx, node.id(), m, card);
+		build(cx, node.id(), m, card, irc_card);
 		if !card && view::is_thought(node) && !cx.env.phone {
 			crate::thoughts::copy_button(cx, node.id(), m.el);
 		}
@@ -332,7 +341,8 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 			}
 		}
 		// Sections have no preview clamp: collapsed, their body always hides.
-		s.preview = match p.get("preview").filter(|_| card) {
+		// An IRC message folds to its head line, never to a clamped preview.
+		s.preview = match p.get("preview").filter(|_| card && !irc_card) {
 			Some(serde_json::Value::String(a)) if a == "auto" => Some(AUTO_PREVIEW),
 			Some(serde_json::Value::Object(o)) => Props(o).count("lines").filter(|&n| n > 0),
 			_ => None,
@@ -347,6 +357,12 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		}
 		let mut has_head = head_child.is_some() || !s.spans.is_empty();
 		if card {
+			ui.toggle_class(el, "sf-irc", irc_card);
+			if irc_card {
+				ui.set_attr(el, "data-irc", irc::card_direction(node));
+			} else {
+				ui.remove_attr(el, "data-irc");
+			}
 			ui.toggle_class(el, "selected", p.flag("selected"));
 			ui.toggle_class(el, "inset", p.flag("inset"));
 			ui.toggle_class(el, "bare", p.str("variant") == Some("bare"));
@@ -404,16 +420,47 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 			}
 		}
 	}
+	if pass.first && irc_card {
+		// Live, it lands open and folds by itself; drawn already old (a
+		// resumed session), it starts folded.
+		let s = m.state::<Fold>();
+		if s.collapsible && s.prop.is_none() && cx.st.local.collapsed.get(&s.key).is_none() {
+			let key = s.key.clone();
+			if irc::is_historical(cx.doc(), node) {
+				cx.st.local.collapsed.insert(key, true);
+			} else if !s.irc_armed {
+				s.irc_armed = true;
+				irc::schedule_fold(cx, node.id(), key, m.el);
+			}
+		}
+	}
+	if let Some(slot) = m.state::<Fold>().irc_preview {
+		let line = irc::preview_line(cx.doc(), node);
+		if cx.ui.text_content(slot) != line {
+			cx.ui.set_text(slot, &line);
+		}
+		cx.ui.toggle_class(slot, "sf-hidden", line.is_empty());
+	}
 	listen(cx, node.id(), m);
 	let collapsed = m.get::<Fold>().is_some_and(|s| s.collapsible) && cx.collapsed(node);
 	let flipped = !pass.first && m.get::<Fold>().is_some_and(|s| s.collapsed != collapsed);
 	apply_collapsed(cx.ui, m, collapsed);
 	// Children: the head child into the head, the rest into the body.
-	let (title, body, end) = {
+	let (title, body, end, age) = {
 		let s = m.state::<Fold>();
-		(s.title, s.body, s.end)
+		(s.title, s.body, s.end, s.irc_age)
 	};
 	let mut kids = Vec::new();
+	// An IRC card's age row reads on its head, beside the preview.
+	let age_child = if irc_card {
+		irc::age_row(cx.doc(), node)
+	} else {
+		None
+	};
+	if let Some(age) = age {
+		kids.extend(cx.place_children(age, age_child.as_slice()));
+		cx.ui.toggle_class(age, "sf-hidden", age_child.is_none());
+	}
 	if let (Some(id), Some(end)) = (&end_child, end) {
 		kids.extend(cx.place_children(end, std::slice::from_ref(id)));
 	}
@@ -432,7 +479,11 @@ fn fold<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: Pass) 
 		.children()
 		.iter()
 		.map(|id| &**id)
-		.filter(|id| head_child.as_deref() != Some(*id) && end_child.as_deref() != Some(*id))
+		.filter(|id| {
+			head_child.as_deref() != Some(*id)
+				&& end_child.as_deref() != Some(*id)
+				&& age_child != Some(*id)
+		})
 		.collect();
 	if let Some(body) = body {
 		kids.extend(cx.place_children(body, &rest));
@@ -461,7 +512,7 @@ const STATUSES: &[&str] = &["pending", "running", "done", "error", "cancelled"];
 
 /// Mounts the card/section skeleton (its head's toggle handlers come with
 /// [`listen`]).
-fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool) {
+fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool, irc: bool) {
 	let prefix = if card { "sf-card" } else { "sf-section" };
 	let ui = &mut *cx.ui;
 	let head = ui.create(Tag::Div);
@@ -503,6 +554,18 @@ fn build<A: HasUi>(cx: &mut Cx<'_, A>, id: &str, m: &mut Mounted, card: bool) {
 		ui.add_class(chip, "sf-hidden");
 		ui.append(head, chip);
 		s.chip = Some(chip);
+		if irc {
+			let preview = ui.create(Tag::Span);
+			ui.add_class(preview, "sf-irc-preview");
+			ui.add_class(preview, "sf-hidden");
+			ui.append(head, preview);
+			s.irc_preview = Some(preview);
+			let age = ui.create(Tag::Span);
+			ui.add_class(age, "sf-irc-age");
+			ui.add_class(age, "sf-hidden");
+			ui.append(head, age);
+			s.irc_age = Some(age);
+		}
 		ui.append(head, chev);
 	}
 	let body = ui.create(Tag::Div);
@@ -629,6 +692,13 @@ pub fn toggle<A: 'static>(ui: &mut Ui<A>, m: &mut Mounted) -> Option<Toggle> {
 	let key = s.key.clone();
 	apply_collapsed(ui, m, collapsed);
 	Some(Toggle { key, collapsed })
+}
+
+/// Whether a card or section may fold by itself ([`irc::schedule_fold`]):
+/// collapsible, open, and with no `collapsed` from the program.
+pub fn foldable(m: &Mounted) -> bool {
+	m.get::<Fold>()
+		.is_some_and(|s| s.collapsible && !s.collapsed && s.prop.is_none())
 }
 
 /// Whether a collapsible card or section is drawn collapsed; `None` for

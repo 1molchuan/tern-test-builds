@@ -104,6 +104,7 @@ mod hold;
 pub mod hovercard;
 mod i18n;
 pub mod icons;
+pub mod irc;
 pub mod kinds;
 mod page;
 pub mod props;

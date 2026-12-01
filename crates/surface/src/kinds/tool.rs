@@ -17,6 +17,10 @@
 //! span.sf-chev, button.sf-tool-copy, span.sf-tool-acts > button…],
 //! div.sf-tool-body, button.sf-tool-more]`.
 //!
+//! An IRC send ([`irc::is_tool`]) is also `.sf-irc[data-irc=out]` with the
+//! chat icon and `span.sf-irc-preview` (its first line) after the title; it
+//! never clamps, and folds by itself once settled.
+//!
 //! A `command` prop (else a `command` target) gets a Copy command button
 //! (shown on hover, like the actions) that copies the raw command line.
 //!
@@ -38,7 +42,7 @@ use stencil_ui::{Component, EventKind, HasUi, Key, NodeId, Tag, Ui, css::Length}
 
 use crate::{
 	clock::{Format, Timer},
-	icons,
+	icons, irc,
 	kinds::{chips, layout},
 	props::Props,
 	text::{self, Span},
@@ -113,6 +117,10 @@ struct Tool {
 	scope:       Option<String>,
 	/// The `ask.scope` prop last seen.
 	scope_prop:  Option<String>,
+	/// The message's first line after the title (IRC sends, [`irc`]).
+	irc_preview: Option<NodeId>,
+	/// The auto-fold is armed or decided ([`irc::schedule_fold`]).
+	irc_armed:   bool,
 }
 
 /// The approval looks (`confirm`).
@@ -128,6 +136,16 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	}
 	if pass.props {
 		props(cx, node, m, pass.first);
+	}
+	if irc::is_tool(node) {
+		arm_irc(cx, node, m, pass.first);
+	}
+	if let Some(slot) = m.get::<Tool>().and_then(|s| s.irc_preview) {
+		let line = irc::preview_line(cx.doc(), node);
+		if cx.ui.text_content(slot) != line {
+			cx.ui.set_text(slot, &line);
+		}
+		cx.ui.toggle_class(slot, "sf-hidden", line.is_empty());
 	}
 	let collapsed = m.get::<Tool>().is_some_and(|s| s.collapsible) && cx.collapsed(node);
 	let flipped = !pass.first && m.get::<Tool>().is_some_and(|s| s.collapsed != collapsed);
@@ -167,6 +185,30 @@ pub fn render<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, pass: 
 	m.slot = body;
 	// `fit` only clamps the body, which is hidden (and childless) here.
 	m.fit = (!hide_body).then_some(FitWhen { resize: true, ..FitWhen::default() });
+}
+
+/// Decides IRC send `node`'s fold once it settles: drawn already old as it
+/// first draws (a resumed session) it starts folded, else it folds by itself
+/// ([`irc::schedule_fold`]). Not when the user or the program decided.
+fn arm_irc<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool) {
+	let settled = Props(node.props())
+		.str("status")
+		.filter(|s| STATUSES.contains(s))
+		.is_some_and(|s| !matches!(s, "pending" | "running" | "ask"));
+	let s = m.state::<Tool>();
+	if !settled || !s.collapsible || s.prop.is_some() || s.irc_armed {
+		return;
+	}
+	s.irc_armed = true;
+	if cx.st.local.collapsed.get(&s.key).is_some() {
+		return;
+	}
+	let key = s.key.clone();
+	if first && irc::is_historical(cx.doc(), node) {
+		cx.st.local.collapsed.insert(key, true);
+	} else {
+		irc::schedule_fold(cx, node.id(), key, m.el);
+	}
 }
 
 /// Classes the body's children by their visible neighbors. A `text` between
@@ -343,6 +385,13 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	ui.set_attr(el_, "data-tk", tk.to_owned());
 	// `title` is the head verb here, not the common tooltip the view set.
 	ui.remove_attr(el_, "title");
+	let is_irc = irc::is_tool(node);
+	ui.toggle_class(el_, "sf-irc", is_irc);
+	if is_irc {
+		ui.set_attr(el_, "data-irc", "out");
+	} else {
+		ui.remove_attr(el_, "data-irc");
+	}
 	let s = m.state::<Tool>();
 	s.key = local_key(node).into_owned();
 	s.collapsible = p.flag("collapsible");
@@ -353,7 +402,8 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 			cx.st.local.collapsed.remove(&s.key);
 		}
 	}
-	s.preview = match p.get("preview") {
+	// An IRC send folds to its head line, never to a clamped preview.
+	s.preview = match p.get("preview").filter(|_| !is_irc) {
 		Some(Value::String(v)) if v == "children" => Preview::Children,
 		Some(Value::Object(o)) => {
 			let o = Props(o);
@@ -384,8 +434,13 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	if let Some(copy) = s.copy {
 		ui.toggle_class(copy, "sf-hidden", s.cmd.is_none());
 	}
-	// Icon from the name (mcp and unknown tools: the plug).
-	let icon = icons::for_role(&format!("omp.tool.{name}"));
+	// Icon from the name (mcp and unknown tools: the plug); an IRC send has
+	// the incoming messages' chat icon.
+	let icon = if is_irc {
+		Some(Icon::Message)
+	} else {
+		icons::for_role(&format!("omp.tool.{name}"))
+	};
 	if icon != s.shown.0 {
 		chips::set_icon(ui, icon_el, icon);
 		s.shown.0 = icon;
@@ -412,6 +467,12 @@ fn props<A: HasUi>(cx: &mut Cx<'_, A>, node: &Node, m: &mut Mounted, first: bool
 	let title = p.text("title");
 	let title_el = el(ui, line, Tag::Span, "sf-tool-title");
 	text::append(ui, title_el, &title);
+	// Filled in by `render`, which redraws it as the body changes too.
+	s.irc_preview = is_irc.then(|| {
+		let preview = el(ui, line, Tag::Span, "sf-irc-preview");
+		ui.add_class(preview, "sf-hidden");
+		preview
+	});
 	let target = p.text("target");
 	let mut path_link = None;
 	if !target.is_empty() {
@@ -1012,6 +1073,13 @@ pub fn collapsed(m: &Mounted) -> Option<bool> {
 /// Whether a tool shows part of its body while collapsed (any `preview`).
 pub fn previews(m: &Mounted) -> bool {
 	m.get::<Tool>().is_some_and(|s| s.preview != Preview::None)
+}
+
+/// Whether a tool may fold by itself ([`irc::schedule_fold`]): collapsible,
+/// open, and with no `collapsed` from the program.
+pub fn foldable(m: &Mounted) -> bool {
+	m.get::<Tool>()
+		.is_some_and(|s| s.collapsible && !s.collapsed && s.prop.is_none())
 }
 
 /// Flips the local collapse state (the `toggle` action); `None` when the
