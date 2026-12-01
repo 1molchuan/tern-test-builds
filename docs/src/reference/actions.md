@@ -242,8 +242,12 @@ Every command can be overridden. The override is consulted at the top of the com
 | `surface_md_colors:plain` | Markdown colors: Plain | | | |
 | `surface_md_colors:theme` | Markdown colors: Theme | | | |
 | `surface_diffs` | Edits: inline or split | | | |
-| `surface_fold` | Fold tool calls | | | |
-| `expand_thoughts` | Expand thoughts | | | |
+| `chat_work_separate` | Work: Separate | | | |
+| `chat_work_grouped` | Work: Grouped | | | |
+| `chat_work_folded` | Work: Folded | | | |
+| `chat_thinking_inline` | Thinking: Inline | | | |
+| `chat_thinking_folded` | Thinking: Folded | | | |
+| `chat_thinking_in_tool_calls` | Thinking: In tool calls | | | |
 | `composer_text` | Composer: plain text or Markdown | | | |
 | `chat:reader` | Chat style: Reader | | | |
 | `chat:spine` | Chat style: Spine | | | |

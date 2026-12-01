@@ -32,17 +32,23 @@
 //! DOM: `div.sf-md.sf-rail > div.sf-step[.sf-step-title][.sf-step-open]
 //! [.sf-step-live] > (div.sf-step-head > div.md + span.sf-step-rep(span.sf-step-ring
 //! + span.sf-step-n)) + div.md…`: the chunks' views ([`super::Chunk`]) moved
-//! into their steps, a repeat's carrying `.sf-step-again`.
+//! into their steps, a repeat's carrying `.sf-step-again`. The first step
+//! also holds `span.sf-step-ic`, a brain the sheets show in place of its dot
+//! where a work run reads the thought inline (`crate::fold`).
 
 use std::borrow::Cow;
 
 use stencil_hash::HashMap;
 use stencil_i18n::tr;
 use stencil_markdown::{Block, Options};
+use stencil_tern_icons::Icon;
 use stencil_ui::{Event, HasUi, Key, NodeId, Tag, Ui};
 
 use super::MdState;
-use crate::view::{self, State};
+use crate::{
+	kinds::chips,
+	view::{self, State},
+};
 
 /// What a chunk is to the rail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -223,6 +229,8 @@ pub(super) struct Rail {
 	els:   Vec<Els>,
 	/// The steps drawn.
 	steps: Vec<Step>,
+	/// `span.sf-step-ic`: the first step's brain, made with the rail.
+	ic:    Option<NodeId>,
 }
 
 impl Rail {
@@ -269,6 +277,9 @@ impl Rail {
 			}
 			ui.toggle_class(els.step, "sf-step-live", stream && i == newest);
 			kids.clear();
+			if i == 0 {
+				kids.push(*self.ic.get_or_insert_with(|| brain(ui)));
+			}
 			kids.push(els.head);
 			for &(chunk, again) in &step.rest {
 				ui.toggle_class(roots[chunk], "sf-step-again", again);
@@ -294,7 +305,13 @@ impl Rail {
 		let shown: Vec<NodeId> = self.els[..steps.len()].iter().map(|e| e.step).collect();
 		view::place(ui, el, &shown);
 		ui.toggle_class(el, "sf-rail", true);
-		// Every chunk is on a step now: the steps gone hold none.
+		// Every chunk is on a step now: the steps gone hold none (nor the
+		// brain, once the first is gone).
+		if steps.is_empty()
+			&& let Some(ic) = self.ic.take()
+		{
+			ui.remove(ic);
+		}
 		for gone in self.els.drain(steps.len()..) {
 			ui.remove(gone.rep);
 			ui.remove(gone.step);
@@ -307,6 +324,9 @@ impl Rail {
 	pub(super) fn clear<A: 'static>(&mut self, ui: &mut Ui<A>, el: NodeId) {
 		if self.els.is_empty() {
 			return;
+		}
+		if let Some(ic) = self.ic.take() {
+			ui.remove(ic);
 		}
 		for els in self.els.drain(..) {
 			ui.remove(els.rep);
@@ -335,6 +355,16 @@ impl Rail {
 			.get(i)
 			.is_some_and(|els| ui.has_class(els.step, "sf-step-open"))
 	}
+}
+
+/// The first step's brain (`span.sf-step-ic`), hidden unless a work run
+/// reads the thought inline.
+fn brain<A: 'static>(ui: &mut Ui<A>) -> NodeId {
+	let ic = ui.create(Tag::Span);
+	ui.add_class(ic, "sf-step-ic");
+	ui.set_attr(ic, "aria-hidden", "true");
+	chips::set_icon(ui, ic, Some(Icon::Brain));
+	ic
 }
 
 /// Opens (`open`) or folds step `i` of `md` node `id`'s rail, and keeps the

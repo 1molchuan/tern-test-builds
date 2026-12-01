@@ -28,8 +28,10 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- **Fold tool calls** (Settings › Appearance › Programs), now on by default, shows the work as it happens: a line per step with its intent, the running step whole with its output or thinking, folded to one line with its time and the lines it changed once the answer arrives, the pictures it looked at in thumbnails above, shaped like them; click a step to open it
-- **Fold tool calls** (Settings › Appearance › Programs), now on by default, shows the work as it happens under "Working": a line per step with its intent, the running step whole with its output or thinking, folded to one line with its time and the lines it changed once the answer is done (an answer you interrupt leaves it open), the pictures it looked at in thumbnails below (and hidden earlier steps on their own line below it), shaped like them; click a step to open it; steps and runs open and fold smoothly, moving what follows along, instead of appearing and vanishing at once; the thinking before a tool call shows as its own step unless you turn on Fold thinking into tool calls
+- **Work and Thinking** (Settings › Agents › Chat, or the palette's Work and Thinking commands): by default an agent's tool calls and thoughts group as they happen under a shimmering "Working", then "Worked for 39.6s": a line per step with its intent, the running step whole with its output or thinking, the pictures it looked at in thumbnails under the head; click a step to open it; steps open and fold smoothly instead of appearing and vanishing at once
+- Work: Grouped (the default) keeps a finished run's lines open, Folded folds it to its head once the answer is done (an answer you interrupt leaves it open), Separate shows each call on its own
+- Thinking: Folded (the default) reads a thought as a "Thought for 5s" line that opens into its steps, Inline shows its steps among the tool lines with a brain marking the first, In tool calls folds the thinking before a tool call into that call's line; a thought still being written always streams in full
+- Fold tool calls, Fold thinking into tool calls and Expand thoughts became Work and Thinking, keeping what you chose; Chat style, Context line and Keep composer open moved with them to Settings › Agents › Chat
 - **Work Tape**: zoom into the timeline (pinch, scroll or W/S; F fits the step under the cursor, 0 shows it all) and pan it by dragging or with the overview above the lanes; steps are colored by the kind of work (needs the latest omp), and the selected lane's steps and where its time went show below the lanes
 - What you type into omp shows at once, even before its composer appears or while it's busy, and lands in the composer in order: a Return typed during launch sends the text before it once omp is ready
 - An image or video you attach in omp's composer shows its chip at once, with a progress bar along it while it loads
@@ -46,7 +48,7 @@ versions (`src/changelog.rs`).
 
 #### Carly
 
-- Carly's steps read like Fold tool calls: her last few while she works under "Working", folded under "Worked for 31.0s" once she is done; click to see them all
+- Carly's steps read like an agent's grouped work: her last few while she works under "Working", folded under "Worked for 31.0s" once she is done; click to see them all
 
 ### Fixed
 
@@ -64,7 +66,7 @@ versions (`src/changelog.rs`).
 - omp no longer pops a "Waiting for input" or "Complete" toast on top of the banner saying the same
 - Esc Esc opens the rewind page whole, where it opens, instead of going blank for a moment and then sliding into place; its work runs read their time ("Worked for 59.0s") as the chat does
 - A table in an agent's reply fits the reply instead of scrolling sideways with every column squeezed narrow when one cell holds a very long name: the name breaks across lines, columns with more text get more room, and inline code wraps with the text around it
-- Thinking step dots stay aligned with tool icons across folded, unfolded and Expand thoughts views, and vertical spacing stays even after replies, thoughts and work runs
+- Thinking step dots stay aligned with tool icons whether thoughts are folded, open or inline, and vertical spacing stays even after replies, thoughts and work runs
 - A turn's time and cost, shown when you point at a reply, no longer cover the work right under it, such as after a request omp retried
 - A click anywhere on a "Worked for …" row opens it, and dragging across it no longer selects its text
 - A status notice from omp, such as a service tier change, no longer splits the work into two "Worked for …" rows

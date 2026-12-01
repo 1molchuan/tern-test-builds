@@ -165,6 +165,44 @@
 	--sf-step-x: 3.5px;
 	--sf-step-pad: 15px;
 }
+/* in a run, opened from its line or read inline: its dots on the rail where the lines' icons
+   sit and its words on their column, the brain (inline) in the first step's node */
+.sf-chat-spine.sf-main
+	> .sf-work
+	.sf-section[data-role^='omp.thinking']
+	> .sf-section-body
+	> .sf-rail,
+.sf-chat-spine.sf-main
+	> *
+	> .sf-section.sf-work[data-role^='omp.thinking']
+	> .sf-section-body
+	> .sf-rail {
+	--sf-step-x: calc(var(--sp-disc) / 2 - var(--sp-gutter));
+	--sf-step-pad: 0px;
+}
+.sf-chat-spine.sf-main
+	> .sf-work-inline
+	.sf-section[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail
+	> .sf-step
+	> .sf-step-ic,
+.sf-chat-spine.sf-main
+	> *
+	> .sf-section.sf-work-inline[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail
+	> .sf-step
+	> .sf-step-ic {
+	z-index: 1;
+	left: calc(var(--sf-step-x) - 10px);
+	top: calc(var(--sf-step-mid) - 10px);
+	width: 20px;
+	height: 20px;
+	border-radius: 50%;
+	color: var(--t4);
+	background: var(--sp-node);
+}
 .sf-chat-spine.sf-main > .sf-work[data-role^='omp.assistant'] > .sf-section::before,
 .sf-chat-spine.sf-main > [data-role^='omp.assistant'] > .sf-section.sf-work::before {
 	content: none;
@@ -2219,7 +2257,9 @@
 
 /* ---------- picker rails: sequences hang off a 1px --l2 rail with nodes */
 /* Card sequences with leading nodes share a rail; text-only search results do not. */
-.sf-chat-spine .sf-picker.lay-cards:not(.sz-md, [data-role='omp.picker.sessions']) .pk-row:not(.grp)::before {
+.sf-chat-spine
+	.sf-picker.lay-cards:not(.sz-md, [data-role='omp.picker.sessions'])
+	.pk-row:not(.grp)::before {
 	content: '';
 	position: absolute;
 	left: 22.5px;

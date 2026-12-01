@@ -44,7 +44,8 @@ pub struct Pane {
 	pub cell:            Size,
 	/// Animation clock in milliseconds.
 	pub now:             f64,
-	/// Thoughts stay open (Tern's "Expand thoughts").
+	/// Thoughts stay open (Tern's thinking "Inline"): with [`Self::work`],
+	/// they read inline in their runs, not folding into the call after them.
 	pub thoughts:        bool,
 	/// Code without its own `wrap` wraps (Tern's "Wrap code").
 	pub wrap:            bool,
@@ -57,6 +58,13 @@ pub struct Pane {
 	pub window:          bool,
 	/// Runs of work fold under one head (Tern's work fold).
 	pub work:            bool,
+	/// With [`Self::work`], a run folds to its head once the agent goes on
+	/// (Tern's work "Folded"); off, it keeps its lines ("Grouped").
+	pub finished:        bool,
+	/// With [`Self::work`] and thoughts folding, the thoughts right before a
+	/// call fold into its line (Tern's thinking "In tool calls"); off, they
+	/// are a step of their own ("Folded").
+	pub reasoning:       bool,
 	/// The host's caption for the composer.
 	pub caption:         String,
 	/// The directory the host names for the composer bar: its label and
@@ -142,6 +150,8 @@ impl Pane {
 			fold: true,
 			window: true,
 			work: false,
+			finished: true,
+			reasoning: true,
 			caption: String::new(),
 			place: (String::new(), String::new()),
 			tags: (String::new(), None),
@@ -262,7 +272,8 @@ impl Pane {
 			split_diffs:       false,
 			tab_width:         TAB_WIDTH,
 			fold_work:         self.work,
-			fold_reasoning:    self.work,
+			fold_finished:     self.finished,
+			fold_reasoning:    self.reasoning && !self.thoughts,
 			expand_thoughts:   self.thoughts,
 			wrap_code:         self.wrap,
 			chat:              self.chat,

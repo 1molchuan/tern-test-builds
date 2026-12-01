@@ -71,8 +71,9 @@ use crate::{
 	plugins::TurnEnd,
 	profile, program,
 	settings::{
-		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, Headings, Layout, MarkdownColors,
-		PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
+		AgentPlacement, BlockKind, ChatThinking, ChatWork, CrossSessionClick, DEFAULT_FONT, Headings,
+		Layout, MarkdownColors, PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation,
+		ThemePref,
 	},
 	view::woken::{Source, Woken},
 };
@@ -3618,15 +3619,17 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// Turns folding tool calls on surfaces on or off and saves it.
-	pub fn toggle_surface_fold(&mut self) {
-		self.settings.surface_fold = !self.settings.surface_fold;
+	/// Sets how agent work reads in chat transcripts and saves it (the
+	/// palette's "Work: …" commands and Settings call it).
+	pub fn set_chat_work(&mut self, work: ChatWork) {
+		self.settings.chat_work = work;
 		self.save_settings();
 	}
 
-	/// Turns holding omp's thoughts open on surfaces on or off and saves it.
-	pub fn toggle_expand_thoughts(&mut self) {
-		self.settings.expand_thoughts = !self.settings.expand_thoughts;
+	/// Sets how thoughts read in chat transcripts and saves it (the palette's
+	/// "Thinking: …" commands and Settings call it).
+	pub fn set_chat_thinking(&mut self, thinking: ChatThinking) {
+		self.settings.chat_thinking = thinking;
 		self.save_settings();
 	}
 

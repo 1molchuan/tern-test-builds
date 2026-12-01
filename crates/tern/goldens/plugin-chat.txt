@@ -1,8 +1,8 @@
-# A plugin block as a chat, with no omp role in its document: the hello fixture's Echo block opens inline in the user's chat style, Carly lists it as an agent and prompts it through `send`, reads its turns back, and its tool calls and thoughts fold under one "Worked" head.
+# A plugin block as a chat, with no omp role in its document: the hello fixture's Echo block opens inline in the user's chat style, Carly lists it as an agent and prompts it through `send`, reads its turns back, and its tool calls and thoughts fold under one "Worked" head (Work: Folded).
 size 1100 800
 ready
 plugins fixtures
-palette "Fold tool calls"
+palette "Work: Folded"
 key Enter
 palette "New Echo"
 key Enter

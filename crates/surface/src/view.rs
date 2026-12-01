@@ -393,22 +393,27 @@ pub struct Env<'a, A: 'static> {
 	/// blocks and Markdown code (`--sf-tab` on the regions); diffs draw their
 	/// indent guides by it.
 	pub tab_width:         u8,
-	/// Tern's "Fold tool calls" setting: runs of tool calls and thoughts in
-	/// `main` read as one line per step under one "Worked for …" head, the
-	/// step running whole ([`crate::fold`]), in every chat style; off (the
-	/// default), every block shows.
+	/// Tern's work "Grouped" and "Folded" choices: runs of tool calls and
+	/// thoughts in `main` read as one line per step under one "Worked for …"
+	/// head, the step running whole ([`crate::fold`]), in every chat style;
+	/// off ("Separate", the default), every block shows.
 	pub fold_work:         bool,
-	/// Tern's "Fold reasoning into tool calls" setting: under
-	/// [`Env::fold_work`], the thoughts right before a tool call join its step,
-	/// its line reading the call; off (the default), they are a step of their
-	/// own.
+	/// Tern's work "Folded" choice: under [`Env::fold_work`], a run folds to
+	/// its head once the agent goes on after it ([`crate::fold`]); off
+	/// ("Grouped"), a run keeps its steps' lines, finished or not, until the
+	/// user folds it from its head.
+	pub fold_finished:     bool,
+	/// Tern's thinking "In tool calls" choice: under [`Env::fold_work`], the
+	/// thoughts right before a tool call join its step, its line reading the
+	/// call; off (the default), they are a step of their own.
 	pub fold_reasoning:    bool,
-	/// Tern's "Expand thoughts" setting: thoughts (sections whose chat part
+	/// Tern's thinking "Inline" choice: thoughts (sections whose chat part
 	/// is `thought`, [`is_thought`]) never fold, whatever their `collapsed` prop
 	/// says ([`Cx::held_open`]); `.sf-thoughts-open` on the regions drops a
 	/// finished thought's head and sets its text flush with the answer, the
-	/// live one keeping its spinner and timer. Off (the default), they fold as
-	/// the program says.
+	/// live one keeping its spinner and timer; in a run ([`Env::fold_work`])
+	/// a thought's steps read among the tool lines, not as a "Thought for 3s"
+	/// line. Off (the default), they fold as the program says.
 	pub expand_thoughts:   bool,
 	/// Tern's "Wrap code" setting: `code` blocks without a `wrap` of their
 	/// own and Markdown fences wrap long lines at the block's width
@@ -1514,6 +1519,8 @@ pub(crate) struct Look {
 	tab_width:        u8,
 	/// [`Env::fold_work`] the DOM was drawn with.
 	fold_work:        bool,
+	/// [`Env::fold_finished`] the DOM was drawn with.
+	fold_finished:    bool,
 	/// [`Env::fold_reasoning`] the DOM was drawn with.
 	fold_reasoning:   bool,
 	/// [`Env::expand_thoughts`] the DOM was drawn with.
@@ -1692,31 +1699,31 @@ struct Fits {
 /// it heads.
 pub struct Transcript {
 	/// `main`'s blocks, kept in step with the document ([`Blocks`]).
-	pub(crate) blocks: Blocks,
+	pub(crate) blocks:      Blocks,
 	/// The prompts [`View::marks`] last reported.
-	prompts:           Vec<Prompt>,
+	prompts:                Vec<Prompt>,
 	/// `main`'s width its extents were last taken at ([`respace`]).
-	flow:              f32,
+	flow:                   f32,
 	/// `main`: resolved row gap and content top, in px.
-	spacing:           (f32, f32),
+	spacing:                (f32, f32),
 	/// The host paces transcript mounts ([`View::pace`]).
-	paced:             bool,
+	paced:                  bool,
 	/// Mount budget shared by all syncs and fits in a frame.
-	fill:              Filling,
+	fill:                   Filling,
 	/// The view comes back into sight ([`View::returned`]), until the end
 	/// of its next fit.
-	back:              bool,
+	back:                   bool,
 	/// `layer` holds a `prefs` page ([`View::aside`]), as of the last sync
 	/// that drew `layer`; never on a phone, where it is a full-width sheet.
-	aside:             bool,
+	aside:                  bool,
 	/// `main`: the work fold's heads by their run's first block
 	/// ([`crate::fold`]).
-	pub folds:         HashMap<String, fold::Head>,
+	pub folds:              HashMap<String, fold::Head>,
 	/// `main`: what of the work fold closes and grows in ([`fold::Motion`]).
 	pub(crate) fold_motion: fold::Motion,
 	/// `main`: chains of consecutive thoughts by their lead section
 	/// ([`crate::thoughts`]).
-	pub thoughts:      HashMap<String, thoughts::Chain>,
+	pub thoughts:           HashMap<String, thoughts::Chain>,
 }
 
 /// The program's `reveal` and `scroll` requests as handled, and the host

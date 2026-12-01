@@ -363,7 +363,12 @@
 	padding-left: 22px;
 	box-shadow: none;
 }
-.sf-main > .sf-work .sf-section[data-role='omp.thinking.live'] > .sf-section-head .sf-head > .sf-row {
+.sf-main
+	> .sf-work
+	.sf-section[data-role='omp.thinking.live']
+	> .sf-section-head
+	.sf-head
+	> .sf-row {
 	gap: 8px;
 }
 /* an opened step's line is its head: the tool's, card's or thought's own head hides */
@@ -742,8 +747,9 @@
 	--sf-step-pad: 15px;
 }
 /* in a work run the rail owns its own indent (no negative margin, so `.sf-thoughts-open`
-   zeroing the body's padding never pulls dots into the left margin): dots sit on the lines'
-   icon column and words on their text column */
+   zeroing the body's padding never pulls dots into the left margin): its dots sit on the
+   lines' icon column and its words on their text column, opened from its "Thought" line (fold
+   thinking on) or read inline (off, `.sf-work-inline`) */
 .sf-main > .sf-work .sf-section[data-role^='omp.thinking'] > .sf-section-body:has(> .sf-rail),
 .sf-main > * > .sf-section.sf-work[data-role^='omp.thinking'] > .sf-section-body:has(> .sf-rail) {
 	margin-left: 0;
@@ -754,6 +760,105 @@
 .sf-main > * > .sf-section.sf-work[data-role^='omp.thinking'] > .sf-section-body > .sf-rail {
 	--sf-step-x: 7px;
 	--sf-step-pad: 22px;
+}
+/* read inline, an ended thought gives its "Thought for 3s" head to its steps, collapsed or a
+   chain's follower alike (one without steps keeps its head); the body sits a line's height
+   apart like the lines around it */
+.sf-main
+	> .sf-work-inline
+	.sf-section[data-role='omp.thinking']:has(> .sf-section-body > .sf-rail)
+	> .sf-section-head,
+.sf-main
+	> *
+	> .sf-section.sf-work-inline[data-role='omp.thinking']:has(> .sf-section-body > .sf-rail)
+	> .sf-section-head {
+	display: none;
+}
+.sf-main
+	> .sf-work-inline
+	.sf-section[data-role^='omp.thinking'].collapsed:has(> .sf-section-body > .sf-rail),
+.sf-main
+	> *
+	> .sf-section.sf-work-inline[data-role^='omp.thinking'].collapsed:has(
+		> .sf-section-body > .sf-rail
+	),
+.sf-main
+	> .sf-work-inline
+	.sf-section[data-role^='omp.thinking'].collapsed
+	> .sf-section-body:has(> .sf-rail),
+.sf-main
+	> *
+	> .sf-section.sf-work-inline[data-role^='omp.thinking'].collapsed
+	> .sf-section-body:has(> .sf-rail) {
+	display: flex;
+}
+.sf-main > .sf-work-inline .sf-section[data-role='omp.thinking'] > .sf-section-body:has(> .sf-rail),
+.sf-main
+	> *
+	> .sf-section.sf-work-inline[data-role='omp.thinking']
+	> .sf-section-body:has(> .sf-rail) {
+	margin-top: 3px;
+	margin-bottom: 3px;
+}
+/* the first step's brain (kinds/md/rail.rs) stands for its dot where the thought reads inline */
+.sf-rail > .sf-step > .sf-step-ic {
+	display: none;
+}
+.sf-main
+	> .sf-work-inline
+	.sf-section[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail
+	> .sf-step
+	> .sf-step-ic,
+.sf-main
+	> *
+	> .sf-section.sf-work-inline[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail
+	> .sf-step
+	> .sf-step-ic {
+	position: absolute;
+	left: calc(var(--sf-step-x) - 7px);
+	top: calc(var(--sf-step-mid) - 7px);
+	display: grid;
+	place-items: center;
+	width: 14px;
+	height: 14px;
+	color: var(--t3);
+}
+.sf-rail > .sf-step > .sf-step-ic .ico {
+	width: 14px;
+	height: 14px;
+}
+.sf-main
+	> .sf-work-inline
+	.sf-section[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail
+	> .sf-step:first-child::after,
+.sf-main
+	> *
+	> .sf-section.sf-work-inline[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail
+	> .sf-step:first-child::after {
+	display: none;
+}
+.sf-main
+	> .sf-work-inline
+	.sf-section[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail
+	> .sf-step:first-child:not(:last-child)::before,
+.sf-main
+	> *
+	> .sf-section.sf-work-inline[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail
+	> .sf-step:first-child:not(:last-child)::before {
+	top: calc(var(--sf-step-mid) + 9px);
+	height: calc(100% - 9px);
 }
 .sf-rail > .sf-step {
 	/* its paragraphs' margins stay inside it, so the line runs on through them */

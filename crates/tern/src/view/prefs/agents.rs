@@ -25,6 +25,7 @@ use stencil_kit::{
 	MenuItem,
 	prefs::{self as kit, row, section, segmented, switch, text},
 };
+use stencil_surface::Chat;
 use stencil_tern_icons::Icon;
 #[cfg(desktop)]
 use stencil_ui::{Event, NodeId, Ui};
@@ -35,7 +36,7 @@ use super::{At, Tern};
 use crate::settings::agents::{CustomAgent, McpServer};
 use crate::{
 	settings::{
-		AgentPlacement, DEFAULT_AGENT,
+		AgentPlacement, ChatThinking, ChatWork, DEFAULT_AGENT,
 		agents::{AgentSettings, McpTransport},
 	},
 	view::{commands::Command, keymap::command_label as key, menus},
@@ -52,6 +53,7 @@ fn host_agents(app: &mut Tern) -> &mut AgentSettings {
 /// Builds the page.
 pub fn build(app: &mut Tern) {
 	default(app);
+	chat(app);
 	notifications(app);
 	#[cfg(desktop)]
 	acp_chats(app);
@@ -223,6 +225,66 @@ fn default(app: &mut Tern) {
 		],
 		|s| s.agent_placement,
 		|s, v| s.agent_placement = v,
+	);
+}
+
+/// Chat: how omp's chat transcripts read (style, agent work, thoughts) and
+/// the composer's context line and folding, mapped into the surface's env by
+/// [`crate::view::surface`].
+fn chat(app: &mut Tern) {
+	let sec = section(app, &stencil_i18n::tr!("prefs.agents.chat"));
+	let chats = Chat::ALL.map(|c| (c, c.label()));
+	let chats = chats.each_ref().map(|(c, label)| (*c, label.as_ref()));
+	segmented(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.chat_style"),
+		&stencil_i18n::tr!("prefs.agents.chat_style_detail"),
+		&chats,
+		|s| s.surface_chat,
+		|s, v| s.surface_chat = v,
+	);
+	segmented(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.work"),
+		&stencil_i18n::tr!("prefs.agents.work_detail"),
+		&[
+			(ChatWork::Separate, &stencil_i18n::tr!("prefs.agents.work_separate")),
+			(ChatWork::Grouped, &stencil_i18n::tr!("prefs.agents.work_grouped")),
+			(ChatWork::Folded, &stencil_i18n::tr!("prefs.agents.work_folded")),
+		],
+		|s| s.chat_work,
+		|s, v| s.chat_work = v,
+	);
+	segmented(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.thinking"),
+		&stencil_i18n::tr!("prefs.agents.thinking_detail"),
+		&[
+			(ChatThinking::Inline, &stencil_i18n::tr!("prefs.agents.thinking_inline")),
+			(ChatThinking::Folded, &stencil_i18n::tr!("prefs.agents.thinking_folded")),
+			(ChatThinking::InToolCalls, &stencil_i18n::tr!("prefs.agents.thinking_in_tool_calls")),
+		],
+		|s| s.chat_thinking,
+		|s, v| s.chat_thinking = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.context_line"),
+		&stencil_i18n::tr!("prefs.agents.context_line_detail"),
+		|s| s.context_bar,
+		|s, v| s.context_bar = v,
+	);
+	switch(
+		app,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.keep_composer_open"),
+		&stencil_i18n::tr!("prefs.agents.keep_composer_open_detail"),
+		|s| s.keep_composer_open,
+		|s, v| s.keep_composer_open = v,
 	);
 }
 

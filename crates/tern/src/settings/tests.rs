@@ -236,13 +236,13 @@ fn an_unreadable_value_defaults_alone_and_saves_keep_what_did_not_read() {
 	std::fs::create_dir_all(&dir).expect("dir");
 	std::fs::write(
 		dir.join(FILE),
-		br#"{"tabs": "vertical", "widgets": [{"id": "cwd"}], "surface_fold": true, "font_size": 15,
+		br#"{"tabs": "vertical", "widgets": [{"id": "cwd"}], "surface_wrap": false, "font_size": 15,
 		"from_a_newer_tern": {"x": 1}, "cursor": {"glide": "fast", "blink": false}}"#,
 	)
 	.expect("write");
 	let mut loaded = Settings::load_from(&dir);
 	assert_eq!(loaded.tabs, TabOrientation::default());
-	assert!(!loaded.widgets.is_empty() && loaded.surface_fold);
+	assert!(!loaded.widgets.is_empty() && !loaded.surface_wrap);
 	assert_eq!(loaded.font_size, 15);
 	assert_eq!((loaded.cursor.blink, loaded.cursor.glide), (false, 0));
 	loaded.font_size = 16;
@@ -255,7 +255,7 @@ fn an_unreadable_value_defaults_alone_and_saves_keep_what_did_not_read() {
 		saved,
 		serde_json::json!({
 			"tabs": "vertical",
-			"surface_fold": true,
+			"surface_wrap": false,
 			"font_size": 16,
 			"from_a_newer_tern": {"x": 1},
 			"cursor": {"glide": "fast", "blink": false},
@@ -449,4 +449,34 @@ fn a_first_run_answer_survives_a_save_that_has_not_answered() {
 	let _ = std::fs::remove_dir_all(&dir);
 	assert_eq!(saved["agents"]["auto_acp"], serde_json::json!(true));
 	assert_eq!(saved["font_size"], serde_json::json!(16));
+}
+
+#[test]
+fn old_fold_switches_carry_over_to_the_chat_choices() {
+	let dir = std::env::temp_dir().join(format!("tern-settings-chat-{}", std::process::id()));
+	std::fs::create_dir_all(&dir).expect("dir");
+	let cases: &[(&str, ChatWork, ChatThinking)] = &[
+		("{}", ChatWork::Grouped, ChatThinking::Folded),
+		(r#"{"surface_fold": false}"#, ChatWork::Separate, ChatThinking::Folded),
+		(r#"{"surface_fold": true}"#, ChatWork::Folded, ChatThinking::Folded),
+		(r#"{"expand_thoughts": true}"#, ChatWork::Grouped, ChatThinking::Inline),
+		(r#"{"surface_fold_reasoning": true}"#, ChatWork::Grouped, ChatThinking::InToolCalls),
+		(
+			r#"{"expand_thoughts": true, "surface_fold_reasoning": true}"#,
+			ChatWork::Grouped,
+			ChatThinking::Inline,
+		),
+		(
+			r#"{"surface_fold": false, "expand_thoughts": true, "chat_work": "grouped",
+			"chat_thinking": "folded"}"#,
+			ChatWork::Grouped,
+			ChatThinking::Folded,
+		),
+	];
+	for (text, work, thinking) in cases {
+		std::fs::write(dir.join(FILE), text).expect("write");
+		let loaded = Settings::load_from(&dir);
+		assert_eq!((loaded.chat_work, loaded.chat_thinking), (*work, *thinking), "{text}");
+	}
+	let _ = std::fs::remove_dir_all(&dir);
 }

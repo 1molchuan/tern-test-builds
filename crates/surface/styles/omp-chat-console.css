@@ -328,6 +328,8 @@
 .sf-chat-console.sf-main > * > .sf-section.sf-work[data-role^='omp.thinking'] > .sf-section-body {
 	padding-left: 0;
 }
+/* its steps' dots in the gutter where the lines' glyphs go (✻ for the first, read inline), so
+   the body lets them out */
 .sf-chat-console.sf-main
 	> .sf-work
 	.sf-section[data-role^='omp.thinking']
@@ -338,8 +340,58 @@
 	> .sf-section.sf-work[data-role^='omp.thinking']
 	> .sf-section-body
 	> .sf-rail {
-	--sf-step-x: 3.5px;
-	--sf-step-pad: 15px;
+	--sf-step-x: calc(var(--sf-cw) - var(--cn-gut));
+	--sf-step-pad: 0px;
+}
+.sf-chat-console.sf-main
+	> .sf-work
+	.sf-section[data-role^='omp.thinking']
+	> .sf-section-body:has(> .sf-rail),
+.sf-chat-console.sf-main
+	> *
+	> .sf-section.sf-work[data-role^='omp.thinking']
+	> .sf-section-body:has(> .sf-rail) {
+	overflow: visible;
+}
+/* read inline (fold thinking off), a collapsed thought still shows its steps */
+.sf-chat-console.sf-main
+	> .sf-work-inline
+	.sf-section[data-role^='omp.thinking'].collapsed
+	> .sf-section-body:has(> .sf-rail),
+.sf-chat-console.sf-main
+	> *
+	> .sf-section.sf-work-inline[data-role^='omp.thinking'].collapsed
+	> .sf-section-body:has(> .sf-rail) {
+	opacity: 1;
+	visibility: visible;
+	animation: none;
+}
+.sf-chat-console.sf-main
+	> .sf-work-inline
+	.sf-section[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail
+	> .sf-step
+	> .sf-step-ic,
+.sf-chat-console.sf-main
+	> *
+	> .sf-section.sf-work-inline[data-role='omp.thinking']
+	> .sf-section-body
+	> .sf-rail
+	> .sf-step
+	> .sf-step-ic {
+	left: calc(0px - var(--cn-gut));
+	top: 0;
+	width: calc(2 * var(--sf-cw));
+	height: var(--sf-lh);
+	color: var(--t4);
+}
+.sf-chat-console .sf-rail > .sf-step > .sf-step-ic .ico {
+	display: none;
+}
+.sf-chat-console .sf-rail > .sf-step > .sf-step-ic::before {
+	content: '✻';
+	line-height: var(--sf-lh);
 }
 .sf-chat-console .sf-col[data-role='omp.fleet.receipt'] {
 	min-height: var(--sf-lh);
@@ -1341,10 +1393,7 @@
 		border-top-right-radius: calc(0.5 * var(--sf-cw));
 	}
 }
-.sf-chat-console
-	.sf-card[data-role='omp.composer.chip']
-	> .sf-card-body
-	> .sf-text:nth-child(2) {
+.sf-chat-console .sf-card[data-role='omp.composer.chip'] > .sf-card-body > .sf-text:nth-child(2) {
 	> span {
 		min-width: 0;
 		padding: 0 var(--sf-cw);

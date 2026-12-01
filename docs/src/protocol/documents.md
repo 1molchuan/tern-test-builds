@@ -79,7 +79,7 @@ A transcript in `main` may opt into Tern's chat behaviours the same way. Set
 | --- | --- | --- |
 | `"prompt"` | a block of `main` | A prompt the user sent. Each one is a mark on the block's scrollbar, and on a phone a long press offers the turn's menu. `cx.agents` reads it as the user's message. |
 | `"reply"` | a `col` (or `message`) of `main` | A reply; its children are what the program answered. On a phone a long press offers the turn's menu. `cx.agents` reads its text, without finished thoughts, as the assistant's message, with the `tool` nodes inside it as its tools. |
-| `"thought"` | a `section` inside a reply | Reasoning. Consecutive finished thoughts chain into one disclosure: siblings in one reply, or one ending a reply and the next opening the reply after it. The user's *Expand thoughts* setting keeps them open and flush with the answer. Hovered, a thought shows a Copy button that copies its children but the `head` child (an `md` as its Markdown source). A reply holding only thoughts is work for the work fold. An `md` inside reads no math. |
+| `"thought"` | a `section` inside a reply | Reasoning. Consecutive finished thoughts chain into one disclosure: siblings in one reply, or one ending a reply and the next opening the reply after it. The user's *Thinking: Inline* setting keeps them open and flush with the answer. Hovered, a thought shows a Copy button that copies its children but the `head` child (an `md` as its Markdown source). A reply holding only thoughts is work for the work fold. An `md` inside reads no math. |
 | `"note"` | a block of `main` | A note on the work block before it: it folds into that block's run without counting. |
 | `"working"` | a dock row | The row saying a turn runs. A `starburst` spinner directly in it draws the Spindle mark. |
 | `"hud"`, `"queue"` | dock children | Status pills and queued prompts, drawn on their own fill: the transcript's blur under the dock starts above the first dock child without one. |
@@ -91,11 +91,11 @@ interrupted it: it answers nothing, so the work fold leaves the work before it
 open (see [`tool`](../elements/work.md#tool)).
 
 Boolean `live` on a thought says it still streams. A live thought joins no
-chain until `live` goes, and *Expand thoughts* leaves its head (a spinner and
+chain until `live` goes, and *Thinking: Inline* leaves its head (a spinner and
 a timer, say) in place. A live thought sent `collapsed` stays folded under
-*Expand thoughts*: hiding thoughts while they stream is the program's choice.
+*Thinking: Inline*: hiding thoughts while they stream is the program's choice.
 
-With Tern's *Fold tool calls* setting on, the work fold groups `tool` nodes
+With Tern's *Work* setting on Grouped or Folded, the work fold groups `tool` nodes
 and thought-only replies (see [`tool`](../elements/work.md#tool)). Tern adds
 `data-chat-part` (and `data-live` on a live thought) to the element, so your
 sheets can style the parts.

@@ -17,10 +17,14 @@ date in the background and makes it the `omp` in every Tern terminal;
 **Check for omp updates** checks now and **Stop managing omp** leaves it to
 you.
 
-How chats read is under Settings › Appearance › Programs, and in the
-palette: **Chat style: Reader**, **Chat style: Spine**, **Chat style:
-Console**, **Fold tool calls**, **Expand thoughts** and **Edits: inline or
-split**. **Jump to start of reply** ⌘↑ (Ctrl+Shift+Z) goes back to the
+How chats read is under Settings › Agents › Chat, and in the palette:
+**Chat style: Reader**, **Chat style: Spine**, **Chat style: Console**,
+**Work: Separate**, **Work: Grouped**, **Work: Folded** (tool calls and
+thoughts each on their own, one line per step under "Worked for …", or that
+and the run folding to its head once the answer arrives), **Thinking:
+Inline**, **Thinking: Folded**, **Thinking: In tool calls** (thoughts read in
+full, folded under "Thought for 5s", or folded into the next tool call's
+line) and **Edits: inline or split**. **Jump to start of reply** ⌘↑ (Ctrl+Shift+Z) goes back to the
 start of the answer.
 
 **Copy link to session** ⌥⇧⌘C (Ctrl+Alt+Shift+C), in an omp chat's

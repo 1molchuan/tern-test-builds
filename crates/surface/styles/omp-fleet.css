@@ -11,15 +11,15 @@
    composer's addressee): --fleet-c tints and draws, --fleet-ink writes. Running is the accent,
    not --live (Tern derives that warm in its themes, where it would read as a warning) */
 :is(
-		.sf-fleet,
-		.sf-agent-g,
-		.sf-agent.open,
-		[data-role='omp.fleet.receipt'],
-		[data-role='omp.composer.to'],
-		.sf-tray [data-status],
-		.sf-tray-dots [data-status],
-		.sf-tape [data-status]
-	) {
+	.sf-fleet,
+	.sf-agent-g,
+	.sf-agent.open,
+	[data-role='omp.fleet.receipt'],
+	[data-role='omp.composer.to'],
+	.sf-tray [data-status],
+	.sf-tray-dots [data-status],
+	.sf-tape [data-status]
+) {
 	--fleet-c: var(--t4);
 	--fleet-ink: var(--t2);
 	&[data-status='failed'],

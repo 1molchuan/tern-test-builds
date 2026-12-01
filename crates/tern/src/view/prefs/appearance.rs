@@ -46,7 +46,7 @@ use stencil_kit::{
 	},
 };
 use stencil_math::Vec2;
-use stencil_surface::{Chat, ChatWidth, view::TAB_WIDTH};
+use stencil_surface::{ChatWidth, view::TAB_WIDTH};
 use stencil_termview::FONT_RANGE;
 use stencil_tern_icons::Icon;
 use stencil_ui::{
@@ -445,17 +445,6 @@ fn window_tabs(app: &mut Tern, sec: NodeId) {
 /// width in code.
 fn programs(app: &mut Tern) {
 	let sec = section(app, &stencil_i18n::tr!("prefs.appearance.programs"));
-	let chats = Chat::ALL.map(|c| (c, c.label()));
-	let chats = chats.each_ref().map(|(c, label)| (*c, label.as_ref()));
-	segmented(
-		app,
-		sec,
-		&stencil_i18n::tr!("prefs.appearance.chat_style"),
-		&stencil_i18n::tr!("prefs.appearance.how_omp_s_conversation_reads_reader_in"),
-		&chats,
-		|s| s.surface_chat,
-		|s, v| s.surface_chat = v,
-	);
 	let widths = ChatWidth::ALL.map(|w| (w, w.label()));
 	let widths = widths.each_ref().map(|(w, label)| (*w, label.as_ref()));
 	segmented(
@@ -496,46 +485,6 @@ fn programs(app: &mut Tern) {
 		&windows,
 		|s| s.program_settings,
 		|s, v| s.program_settings = v,
-	);
-	switch(
-		app,
-		sec,
-		&stencil_i18n::tr!("prefs.appearance.fold_tool_calls"),
-		&stencil_i18n::tr!("prefs.appearance.runs_of_tool_calls_and_thoughts_collapse"),
-		|s| s.surface_fold,
-		|s, v| s.surface_fold = v,
-	);
-	switch(
-		app,
-		sec,
-		&stencil_i18n::tr!("prefs.appearance.fold_reasoning"),
-		&stencil_i18n::tr!("prefs.appearance.fold_reasoning_detail"),
-		|s| s.surface_fold_reasoning,
-		|s, v| s.surface_fold_reasoning = v,
-	);
-	switch(
-		app,
-		sec,
-		&stencil_i18n::tr!("prefs.appearance.expand_thoughts"),
-		&stencil_i18n::tr!("prefs.appearance.omp_s_thoughts_stay_open_in_full"),
-		|s| s.expand_thoughts,
-		|s, v| s.expand_thoughts = v,
-	);
-	switch(
-		app,
-		sec,
-		&stencil_i18n::tr!("prefs.appearance.context_line"),
-		&stencil_i18n::tr!("prefs.appearance.the_line_along_the_top_of_omp"),
-		|s| s.context_bar,
-		|s, v| s.context_bar = v,
-	);
-	switch(
-		app,
-		sec,
-		&stencil_i18n::tr!("prefs.appearance.keep_composer_open"),
-		&stencil_i18n::tr!("prefs.appearance.omp_s_composer_stays_open_in_full"),
-		|s| s.keep_composer_open,
-		|s, v| s.keep_composer_open = v,
 	);
 	switch(
 		app,

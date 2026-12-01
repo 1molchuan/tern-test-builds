@@ -21,8 +21,8 @@ use crate::{
 	layout::{Axis, Corner, Dir},
 	session::Scroll,
 	settings::{
-		self, BlockKind, FocusEdge, Headings, Layout, MarkdownColors, PaneHeaders, TabOrientation,
-		ThemePref, prompt::Part as PromptPart,
+		self, BlockKind, ChatThinking, ChatWork, FocusEdge, Headings, Layout, MarkdownColors,
+		PaneHeaders, TabOrientation, ThemePref, prompt::Part as PromptPart,
 	},
 	widgets::Look,
 };
@@ -1045,20 +1045,60 @@ define_commands! {
 		localized: stencil_i18n::tr!("core.commands.surface_diffs"),
 		icon: Icon::Diff,
 	}],
-	/// Fold runs of tool calls and thoughts in chat transcripts, or show them.
-	SurfaceFold => [{
-		id: "surface_fold",
-		label: "Fold tool calls",
-		localized: stencil_i18n::tr!("core.commands.surface_fold"),
-		icon: Icon::Wrench,
-	}],
-	/// Hold omp's thoughts open without their heads, or let them fold.
-	ExpandThoughts => [{
-		id: "expand_thoughts",
-		label: "Expand thoughts",
-		localized: stencil_i18n::tr!("core.commands.expand_thoughts"),
-		icon: Icon::Brain,
-	}],
+	/// Read agent work in chat transcripts this way.
+	ChatWork(ChatWork) => [
+		(ChatWork::Separate) => {
+			id: "chat_work_separate",
+			label: "Work: Separate",
+			localized: stencil_i18n::tr!("core.commands.chat_work_separate"),
+			icon: Icon::Wrench,
+			keywords: &["fold tool calls", "fold work", "work", "worked", "group tool calls"],
+			localized_keywords: "core.command_keywords.chat_work_separate",
+		},
+		(ChatWork::Grouped) => {
+			id: "chat_work_grouped",
+			label: "Work: Grouped",
+			localized: stencil_i18n::tr!("core.commands.chat_work_grouped"),
+			icon: Icon::Wrench,
+			keywords: &["fold tool calls", "fold work", "work", "worked", "group tool calls"],
+			localized_keywords: "core.command_keywords.chat_work_grouped",
+		},
+		(ChatWork::Folded) => {
+			id: "chat_work_folded",
+			label: "Work: Folded",
+			localized: stencil_i18n::tr!("core.commands.chat_work_folded"),
+			icon: Icon::Wrench,
+			keywords: &["fold tool calls", "fold work", "work", "worked", "group tool calls"],
+			localized_keywords: "core.command_keywords.chat_work_folded",
+		},
+	],
+	/// Read thoughts in chat transcripts this way.
+	ChatThinking(ChatThinking) => [
+		(ChatThinking::Inline) => {
+			id: "chat_thinking_inline",
+			label: "Thinking: Inline",
+			localized: stencil_i18n::tr!("core.commands.chat_thinking_inline"),
+			icon: Icon::Brain,
+			keywords: &["fold thinking", "fold reasoning", "thinking", "thoughts", "reasoning", "expand thoughts", "show thinking"],
+			localized_keywords: "core.command_keywords.chat_thinking_inline",
+		},
+		(ChatThinking::Folded) => {
+			id: "chat_thinking_folded",
+			label: "Thinking: Folded",
+			localized: stencil_i18n::tr!("core.commands.chat_thinking_folded"),
+			icon: Icon::Brain,
+			keywords: &["fold thinking", "fold reasoning", "thinking", "thoughts", "reasoning"],
+			localized_keywords: "core.command_keywords.chat_thinking_folded",
+		},
+		(ChatThinking::InToolCalls) => {
+			id: "chat_thinking_in_tool_calls",
+			label: "Thinking: In tool calls",
+			localized: stencil_i18n::tr!("core.commands.chat_thinking_in_tool_calls"),
+			icon: Icon::Brain,
+			keywords: &["fold thinking", "fold reasoning", "thinking", "thoughts", "reasoning", "fold thinking into tool calls"],
+			localized_keywords: "core.command_keywords.chat_thinking_in_tool_calls",
+		},
+	],
 	/// omp's composer: plain text or Markdown.
 	ComposerText => [{
 		id: "composer_text",
@@ -2453,6 +2493,8 @@ impl Command {
 			Self::Fps => stencil_devtools::fps::is_open(&app.ui),
 			Self::Layout(layout) => s.settings.layout == layout,
 			Self::Chat(chat) => s.settings.surface_chat == chat,
+			Self::ChatWork(work) => s.settings.chat_work == work,
+			Self::ChatThinking(thinking) => s.settings.chat_thinking == thinking,
 			Self::SurfaceHeadings(headings) => s.settings.surface_headings == headings,
 			Self::SurfaceMdColors(colors) => s.settings.surface_md_colors == colors,
 			Self::LockSession => s.is_locked(s.space),
@@ -2877,8 +2919,8 @@ impl Command {
 			Self::SurfaceHeadings(headings) => s.set_surface_headings(headings),
 			Self::SurfaceMdColors(colors) => s.set_surface_md_colors(colors),
 			Self::SurfaceDiffs => s.toggle_surface_diffs(),
-			Self::SurfaceFold => s.toggle_surface_fold(),
-			Self::ExpandThoughts => s.toggle_expand_thoughts(),
+			Self::ChatWork(work) => s.set_chat_work(work),
+			Self::ChatThinking(thinking) => s.set_chat_thinking(thinking),
 			Self::ComposerText => s.toggle_composer_text(),
 			Self::Chat(chat) => s.set_surface_chat(chat),
 			Self::NativePrompt => s.toggle_native_prompt(),

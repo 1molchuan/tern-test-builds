@@ -1294,18 +1294,6 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				stencil_i18n::tr!("core.palette.current").into_owned()
 			},
 			Command::SurfaceDiffs => s.settings.surface_diffs.localized_label().into_owned(),
-			Command::SurfaceFold => (if s.settings.surface_fold {
-				stencil_i18n::tr!("core.palette.on")
-			} else {
-				stencil_i18n::tr!("core.palette.off")
-			})
-			.into_owned(),
-			Command::ExpandThoughts => (if s.settings.expand_thoughts {
-				stencil_i18n::tr!("core.palette.on")
-			} else {
-				stencil_i18n::tr!("core.palette.off")
-			})
-			.into_owned(),
 			Command::ComposerText => s.settings.composer_text.localized_label().into_owned(),
 			Command::NativePrompt => (if s.settings.native_prompt {
 				stencil_i18n::tr!("core.palette.on_new_blocks")
@@ -1338,6 +1326,12 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				stencil_i18n::tr!("core.palette.current").into_owned()
 			},
 			Command::Chat(chat) if chat == s.settings.surface_chat => {
+				stencil_i18n::tr!("core.palette.current").into_owned()
+			},
+			Command::ChatWork(work) if work == s.settings.chat_work => {
+				stencil_i18n::tr!("core.palette.current").into_owned()
+			},
+			Command::ChatThinking(thinking) if thinking == s.settings.chat_thinking => {
 				stencil_i18n::tr!("core.palette.current").into_owned()
 			},
 			Command::FontUp | Command::FontDown | Command::FontReset => {

@@ -40,17 +40,17 @@ impl View {
 			composer: Composer::default(),
 			fit: Fits::default(),
 			transcript: Transcript {
-				blocks:   Blocks::new(),
-				prompts:  Vec::new(),
-				flow:     0.0,
-				spacing:  (0.0, 0.0),
-				paced:    false,
-				fill:     Filling::default(),
-				back:     false,
-				aside:    false,
-				folds:    HashMap::default(),
+				blocks:      Blocks::new(),
+				prompts:     Vec::new(),
+				flow:        0.0,
+				spacing:     (0.0, 0.0),
+				paced:       false,
+				fill:        Filling::default(),
+				back:        false,
+				aside:       false,
+				folds:       HashMap::default(),
 				fold_motion: fold::Motion::default(),
-				thoughts: HashMap::default(),
+				thoughts:    HashMap::default(),
 			},
 			scrolling: Scrolling::default(),
 			editing: Editing::default(),
@@ -255,8 +255,12 @@ impl View {
 		}
 		// `main` heads and folds its runs while rendering: a new choice
 		// redraws it and measures it again.
-		if st.look.fold_work != env.fold_work || st.look.fold_reasoning != env.fold_reasoning {
+		if st.look.fold_work != env.fold_work
+			|| st.look.fold_finished != env.fold_finished
+			|| st.look.fold_reasoning != env.fold_reasoning
+		{
 			st.look.fold_work = env.fold_work;
+			st.look.fold_finished = env.fold_finished;
 			st.look.fold_reasoning = env.fold_reasoning;
 			st.look.force = true;
 			changed = true;
