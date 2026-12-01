@@ -70,7 +70,7 @@ use stencil_math::{DRect, DVec4, Vec2};
 use stencil_tern_icons::Icon;
 use stencil_ui::{
 	Component, Event, EventKind, InlineStyle, Key, Modifiers, NodeId, PointerButton, Retention,
-	TimerId,
+	TimerId, Zoom,
 	anim::{AnimId, Fill, KeyframeSpec},
 	css::{Keyword, Property, TimingFunction},
 	gfx::Rect,
@@ -189,8 +189,11 @@ struct Item {
 struct Motion {
 	/// Every animation it started.
 	anims: Vec<AnimId>,
-	/// `.tb-pill` and closed tabs' last frames.
+	/// `.tb-pill`, and `.tb-view` with closed tabs' last frames.
 	nodes: Vec<NodeId>,
+	/// `.tb-view`: the strip's view as tabs opened or closed, which closed
+	/// tabs fade out in and the fill flows in ([`animate_tabs`]).
+	view:  Option<NodeId>,
 	/// The end.
 	timer: Option<TimerId>,
 }
@@ -198,7 +201,8 @@ struct Motion {
 /// Where the active fill sits: what [`glide`] flows it from and to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Spot {
-	/// The active tab's box (strip content coordinates, [`placed`]).
+	/// The active tab's box in the px of what the fill flows in: the strip's
+	/// content ([`placed`]) or its view ([`seen`]).
 	rect:  Rect,
 	/// Its color label.
 	color: Option<TabColor>,
@@ -1063,7 +1067,7 @@ pub fn follow(app: &mut Tern) {
 	let host = app.tabbar.tabs;
 	let at = app.ui.node(host).scroll;
 	let max = app.ui.max_scroll(host);
-	let more = [at[0] > 0.5 || at[1] > 0.5, max[0] - at[0] > 0.5 || max[1] - at[1] > 0.5];
+	let more = [at.x > 0.5 || at.y > 0.5, max.x - at.x > 0.5 || max.y - at.y > 0.5];
 	if more != app.tabbar.more {
 		app.tabbar.more = more;
 		app.ui.toggle_class(host, "more-start", more[0]);
@@ -1169,11 +1173,14 @@ fn update_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 			let mut motion = Motion::default();
 			let active = |rows: &[TabRow]| rows.iter().find(|r| r.on).map_or(0, |r| r.id);
 			let shown: &Tern = app;
-			let tabs: Vec<(u64, NodeId, Rect)> = shown
+			let tabs: Vec<(u64, NodeId, Rect, Rect)> = shown
 				.tabbar
 				.items
 				.iter()
-				.map(|item| (item.id, item.root, placed_last(shown, item.root)))
+				.map(|item| {
+					let place = placed_last(shown, item.root);
+					(item.id, item.root, place, place)
+				})
 				.collect();
 			let labels = labels(&shown.ui, (active(before), active(rows)), tabs);
 			let ms = glide(&mut app.ui, app.tabbar.tabs, pill, &mut motion, from, to, &labels);
@@ -1221,15 +1228,15 @@ fn rebuild_tabs(app: &mut Tern, rows: &[TabRow], before: Option<&[TabRow]>) {
 
 /// Swaps the tab buttons for `rows`' (`before`: the rows they showed, whose
 /// decks the new ones animate from). The buttons of closed tabs that `was`
-/// places ([`placed`], by tab id) stay, out of the flow at their last
-/// place, to fade out: returns those. The rest go (the strip holds nothing
-/// else: `end_motion` took the last motion's nodes).
+/// places (by tab id) stay to fade out there: lifted out of the strip,
+/// returned with their places. The rest go (the strip holds nothing else:
+/// `end_motion` took the last motion's nodes).
 fn remount(
 	app: &mut Tern,
 	rows: &[TabRow],
 	before: Option<&[TabRow]>,
 	was: &HashMap<u64, Rect>,
-) -> Vec<NodeId> {
+) -> Vec<(NodeId, Rect)> {
 	let host = app.tabbar.tabs;
 	let mut leaving = Vec::new();
 	for &Item { root: node, id, .. } in &app.tabbar.items {
@@ -1243,16 +1250,8 @@ fn remount(
 				app.ui.set_attr(node, "aria-hidden", "true");
 				app.ui.set_attr(node, "aria-selected", "false");
 				app.ui.set_attr(node, "disabled", true);
-				app.ui.set_style(
-					node,
-					InlineStyle::new()
-						.with(Property::Position, Keyword::Absolute)
-						.with(Property::Left, r.x)
-						.with(Property::Top, r.y)
-						.with(Property::Width, r.w)
-						.with(Property::Height, r.h),
-				);
-				leaving.push(node);
+				app.ui.lift(node);
+				leaving.push((node, r));
 			},
 			None => app.ui.remove(node),
 		}
@@ -1288,6 +1287,19 @@ fn remount(
 	}
 	stencil_kit::focus::rove(&mut app.ui, host);
 	leaving
+}
+
+/// Positions `node` absolutely at `place`, in its parent's px.
+fn pin(ui: &mut stencil_ui::Ui<Tern>, node: NodeId, place: Rect) {
+	ui.set_style(
+		node,
+		InlineStyle::new()
+			.with(Property::Position, Keyword::Absolute)
+			.with(Property::Left, place.x)
+			.with(Property::Top, place.y)
+			.with(Property::Width, place.w)
+			.with(Property::Height, place.h),
+	);
 }
 
 /// Fills tab button `item` (the `i`th) with `row`; `post`: it follows the
@@ -1378,27 +1390,40 @@ fn fill(
 }
 
 /// Tab button `root`'s box in the strip's content coordinates (what an
-/// absolutely placed child of `.tb-tabs` uses, in its px at the frame's
-/// zoom: what its styles and animations write): its place, or where a drag
-/// that just dropped left it ([`tabdrag::shift`]).
-fn placed(app: &mut Tern, root: NodeId) -> Rect {
-	let host = app.tabbar.tabs;
-	let zoom = app.ui.zoom_of(host);
-	let at = app.ui.offset_in(root, host);
+/// absolutely placed child of `.tb-tabs` uses, in its px at zoom `zoom`:
+/// what its styles and animations write): its place in the last layout, or
+/// where a drag that just dropped left it ([`tabdrag::shift`]).
+fn place(app: &Tern, root: NodeId, zoom: Zoom) -> Rect {
+	let at = app.ui.offset_in(root, app.tabbar.tabs);
 	let size = zoom.local_size(app.ui.box_size(root));
 	let shift = tabdrag::shift(app, root);
 	Rect::from_origin_size(Vec2::new(zoom.local(at.x), zoom.local(at.y)) + shift, size)
 }
 
-/// Like [`placed`], reading the last layout and the window's zoom without
-/// flushing pending stage changes.
+/// [`place`] at the frame's zoom, flushing pending layout.
+fn placed(app: &mut Tern, root: NodeId) -> Rect {
+	let zoom = app.ui.zoom_of(app.tabbar.tabs);
+	place(app, root, zoom)
+}
+
+/// [`place`] at the window's zoom as last laid out, without flushing
+/// pending stage changes.
 fn placed_last(app: &Tern, root: NodeId) -> Rect {
-	let host = app.tabbar.tabs;
-	let zoom = stencil_ui::Zoom::new(app.ui.node(host).style().computed.zoom().max(f32::EPSILON));
-	let at = app.ui.offset_in(root, host);
-	let size = zoom.local_size(app.ui.box_size(root));
-	let shift = tabdrag::shift(app, root);
-	Rect::from_origin_size(Vec2::new(zoom.local(at.x), zoom.local(at.y)) + shift, size)
+	let zoom = app.ui.node(app.tabbar.tabs).style().computed.zoom();
+	place(app, root, Zoom::new(zoom.max(f32::EPSILON)))
+}
+
+/// Tab button `root`'s box where it shows: its [`placed`] box less the
+/// strip's scroll offset, flushing pending layout.
+fn seen(app: &mut Tern, root: NodeId) -> Rect {
+	let zoom = app.ui.zoom_of(app.tabbar.tabs);
+	place(app, root, zoom) - scrolled(app, zoom)
+}
+
+/// The strip's scroll offset in its px at zoom `zoom` (those of [`place`]).
+fn scrolled(app: &Tern, zoom: Zoom) -> Vec2 {
+	let at = app.ui.node(app.tabbar.tabs).scroll;
+	Vec2::new(zoom.local(at.x), zoom.local(at.y))
 }
 
 /// The shape of the active tab's floating fill (the pill that glides).
@@ -1422,15 +1447,19 @@ fn pill(app: &Tern) -> Option<Pill> {
 }
 
 /// Rebuilds the tab buttons from `before` (the rows shown until now) to
-/// `rows`, FLIP in the strip's content coordinates ([`placed`]).
+/// `rows`, FLIP from where they show ([`seen`]).
 ///
-/// With some tab staying (tabs opened, closed or moved): the ones that
-/// stay slide to their new places on [`TAB_SPRING`], new ones' contents
-/// fade in drifting [`ARRIVE_DX`] px leftward, closed ones fade out from
-/// their last places ([`remount`]), and the active fill flows to the active
-/// tab ([`glide`]). With none staying (another session's tabs): the old
-/// contents fade out, the strip rests empty a beat, and the new contents
-/// fade in; the fill is there at once.
+/// The strip scrolls to show the active tab at once; as every tab travels
+/// from where it showed, it seems to scroll there on their spring. Closed
+/// tabs fade out and the fill flows in a `.tb-view` over the strip's view,
+/// which adds no room to scroll into (else the strip would scroll there,
+/// and jump back as they go). With some tab staying (tabs opened, closed or
+/// moved): the ones that stay slide to their new places on [`TAB_SPRING`],
+/// new ones' contents fade in drifting [`ARRIVE_DX`] px leftward, closed
+/// ones fade out where they showed ([`remount`]), and the active fill flows
+/// to the active tab ([`glide`]). With none staying (another session's
+/// tabs): the old contents fade out, the strip rests empty a beat, and the
+/// new contents fade in; the fill is there at once.
 fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	let host = app.tabbar.tabs;
 	let swap = !rows
@@ -1447,7 +1476,7 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 	let mut shown = Vec::new();
 	let (leaving, active_was) = flip_keyed(
 		app,
-		FlipSpace::Measured(&mut placed),
+		FlipSpace::Measured(&mut seen),
 		|app: &Tern| -> Vec<(u64, NodeId)> {
 			app.tabbar
 				.items
@@ -1456,18 +1485,23 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 				.collect()
 		},
 		|app, was| {
+			let leaving = remount(app, rows, Some(before), was);
+			if let Some(root) = active_root(app, rows) {
+				app.ui
+					.scroll_into_view(root, stencil_ui::ScrollBlock::Nearest);
+			}
 			let active_was = before.iter().find(|r| r.on).and_then(|r| {
 				let &rect = was.get(&r.id)?;
 				Some((r.id, Spot { rect, color: r.color }))
 			});
-			(remount(app, rows, Some(before), was), active_was)
+			(leaving, active_was)
 		},
 		FlipMotion::Spring(TAB_SPRING, Fill::Backwards),
 		|app, tab| {
 			if let Some(row) = on.filter(|row| row.id == tab.key) {
 				active = Some((row.id, Spot { rect: tab.to, color: row.color }));
 			}
-			shown.push((tab.key, tab.node, tab.to));
+			shown.push((tab.key, tab.node, tab.from.unwrap_or(tab.to), tab.to));
 			if tab.from.is_some() {
 				if let Some((anim, ms)) = tab.travel {
 					motion.anims.push(anim);
@@ -1499,15 +1533,22 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 			}
 		},
 	);
+	let zoom = app.ui.zoom_of(host);
+	let size = zoom.local_size(app.ui.client_size(host));
+	let view = Rect::from_origin_size(scrolled(app, zoom), size);
 	let ui = &mut app.ui;
-	for node in leaving {
-		// After the tabs, so the first tab stays the strip's first child.
-		ui.append(host, node);
+	// After the tabs, so the first tab stays the strip's first child.
+	let layer = ui!(ui, host => <span class="tb-view" aria-hidden="true"/>).root;
+	pin(ui, layer, view);
+	motion.view = Some(layer);
+	motion.nodes.push(layer);
+	for (node, place) in leaving {
+		pin(ui, node, place);
+		ui.append(layer, node);
 		let ms = if swap { SWAP_OUT_MS } else { LEAVE_MS };
 		motion
 			.anims
 			.push(ui.animate(node, fade(1.0, 0.0), timing(ms, OUT, Fill::Forwards)));
-		motion.nodes.push(node);
 	}
 	let pill = pill(app);
 	let ui = &mut app.ui;
@@ -1530,10 +1571,11 @@ fn animate_tabs(app: &mut Tern, rows: &[TabRow], before: &[TabRow]) {
 }
 
 /// Flows the active fill shaped `shape` from `from` to `to` as a `.tb-pill` in
-/// `host` (`.tb-tabs`), laid out over both places and shaped as a liquid body
-/// on its way ([`liquid_frames`]), the tabs' own fill hidden meanwhile
-/// (`.flying`). Its `.tb-fill` layers wear the old tab's color label and
-/// the new one's ([`color`]) and crossfade on the leading end's spring, so
+/// `motion`'s view, else in `host` (`.tb-tabs`; the places are in the px of
+/// the one it goes in), laid out over both places and shaped as a liquid
+/// body on its way ([`liquid_frames`]), the tabs' own fill hidden meanwhile
+/// (`.flying` on `host`). Its `.tb-fill` layers wear the old tab's color label
+/// and the new one's ([`color`]) and crossfade on the leading end's spring, so
 /// it hands back exactly the new tab's fill. Records it in `motion` and
 /// returns how long it takes (ms).
 fn glide(
@@ -1547,15 +1589,9 @@ fn glide(
 ) -> f64 {
 	let (a, b) = (from.rect, to.rect);
 	let over = a.union(&b);
-	let pill = ui!(ui, host => <span class="tb-pill" aria-hidden="true"/>).root;
-	ui.set_style(
-		pill,
-		InlineStyle::new()
-			.with(Property::Left, over.x)
-			.with(Property::Top, over.y)
-			.with(Property::Width, over.w)
-			.with(Property::Height, over.h),
-	);
+	let into = motion.view.unwrap_or(host);
+	let pill = ui!(ui, into => <span class="tb-pill" aria-hidden="true"/>).root;
+	pin(ui, pill, over);
 	ui.add_class(host, "flying");
 	let radius = match shape {
 		Pill::Capsule => f64::from(b.h) / 2.0,
@@ -1592,37 +1628,41 @@ fn glide(
 }
 
 /// A tab's label as the gliding fill passes over it ([`glide`], [`ink`]):
-/// its button, its close button, its box (strip content coordinates,
-/// [`placed`]), and whether the fill sets off from it or lands on it.
+/// its button, its close button, the box it travels from and the one it
+/// travels to on [`TAB_SPRING`] (both the fill's px), and whether the fill
+/// sets off from it or lands on it.
 #[derive(Clone, Copy, Debug)]
 struct Label {
 	/// `.tt`.
 	root:  NodeId,
 	/// Its `.tn-tx`.
 	close: Option<NodeId>,
-	/// Its box.
-	rect:  Rect,
+	/// Where it travels from.
+	from:  Rect,
+	/// Where it travels to.
+	to:    Rect,
 	/// The tab the fill leaves or reaches (its close button follows too).
 	end:   bool,
 }
 
-/// The labels of `tabs` (id, button, box) the fill from tab `ends.0` to
-/// tab `ends.1` may pass over.
+/// The labels of `tabs` (id, button, the box it travels from and to) the
+/// fill from tab `ends.0` to tab `ends.1` may pass over.
 fn labels(
 	ui: &stencil_ui::Ui<Tern>,
 	ends: (u64, u64),
-	tabs: impl IntoIterator<Item = (u64, NodeId, Rect)>,
+	tabs: impl IntoIterator<Item = (u64, NodeId, Rect, Rect)>,
 ) -> Vec<Label> {
 	tabs
 		.into_iter()
-		.map(|(id, root, rect)| Label {
+		.map(|(id, root, from, to)| Label {
 			root,
 			close: ui
 				.children(root)
 				.iter()
 				.copied()
 				.find(|&c| ui.has_class(c, "tn-tx")),
-			rect,
+			from,
+			to,
 			end: id == ends.0 || id == ends.1,
 		})
 		.collect()
@@ -1630,7 +1670,8 @@ fn labels(
 
 /// Turns each of `labels` to the open tab's ink as the fill's leading end
 /// (`leads`: how far along from tab box `from` to `to`, per keyframe of
-/// timing `t`) covers it and back as it leaves, frame for frame with the
+/// timing `t`) covers it where its own travel, on the same spring, has it
+/// then, and back as it leaves, frame for frame with the
 /// fill; the close buttons of the tabs it leaves and reaches show as much
 /// as they are covered. Tabs it never covers are left alone. The class
 /// switch underneath lands with the motion's end (`.flying` holds the
@@ -1643,10 +1684,18 @@ fn ink(
 	labels: &[Label],
 	t: stencil_ui::anim::Timing,
 ) {
-	let (a, b) = (DVec4::from(from.as_drect().to_array()), DVec4::from(to.as_drect().to_array()));
-	let cover = |x: f64, r: Rect| {
-		let l = DRect::from((a + (b - a) * x).to_array());
-		let r = r.as_drect();
+	// A travel from box `a` to `b` as its start and its way, and the box `x`
+	// of the way along it.
+	let travel = |a: Rect, b: Rect| {
+		let a = DVec4::from(a.as_drect().to_array());
+		(a, DVec4::from(b.as_drect().to_array()) - a)
+	};
+	let along = |(a, d): (DVec4, DVec4), x: f64| DRect::from((a + d * x).to_array());
+	let fill = travel(from, to);
+	// How much of a label `x` of the way along its travel the fill covers.
+	let cover = |x: f64, tab: (DVec4, DVec4)| {
+		let l = along(fill, x);
+		let r = along(tab, x);
 		let ix = (l.x + l.w).min(r.x + r.w) - l.x.max(r.x);
 		let iy = (l.y + l.h).min(r.y + r.h) - l.y.max(r.y);
 		if r.w <= 0.0 || r.h <= 0.0 {
@@ -1656,7 +1705,8 @@ fn ink(
 		}
 	};
 	for label in labels {
-		let covers: Vec<f64> = leads.iter().map(|&x| cover(x, label.rect)).collect();
+		let tab = travel(label.from, label.to);
+		let covers: Vec<f64> = leads.iter().map(|&x| cover(x, tab)).collect();
 		if !label.end && covers.iter().all(|&c| c <= 0.0) {
 			continue;
 		}

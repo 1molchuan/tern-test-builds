@@ -141,7 +141,7 @@ enum Shrink {
 	/// min-content width, as Blink does: a short column with a break
 	/// opportunity (`06-14`, `Last edit`) wraps once any column has to.
 	Auto,
-	/// The widest columns first: a column narrower than the wide ones'
+	/// The widest columns first: a column no wider than the wide ones'
 	/// common cap ([`widest_cap`], as terminal table renderers like Rich
 	/// share width) keeps its max-content width, and the wide ones share the
 	/// rest as `Auto` does, each keeping [`WIDEST_KEEP`] of the cap.
@@ -173,10 +173,9 @@ fn distribute(min: &[f32], max: &[f32], width: f32, shrink: Shrink) -> Vec<f32> 
 	vec![each; max.len()]
 }
 
-/// The share of the wide columns' common cap ([`widest_cap`]) each column
-/// keeps under [`Shrink::Widest`] (or its max-content width, if narrower), so
-/// a column wanting a little more than the cap is not squeezed for one
-/// wanting much more.
+/// The share of the wide columns' common cap ([`widest_cap`]) each wide
+/// column keeps under [`Shrink::Widest`], so a column wanting a little more
+/// than the cap is not squeezed for one wanting much more.
 const WIDEST_KEEP: f32 = 0.75;
 
 /// The one width capping every column (each kept within its own
@@ -193,17 +192,24 @@ fn widest_cap(min: &[f32], max: &[f32], width: f32) -> f32 {
 	solve(min.iter().chain(max).copied().collect(), total, width)
 }
 
-/// [`Shrink::Widest`]'s widths summing to `width`: each column keeps
-/// [`WIDEST_KEEP`] of [`widest_cap`] (within its `min`/`max`), and above
-/// that takes Blink's interpolation between its min- and max-content widths,
-/// so the wide columns share the rest by the width they want. Needs
-/// `sum(min) < width <= sum(max)` and `min[i] <= max[i]`.
+/// [`Shrink::Widest`]'s widths summing to `width`: a column no wider than
+/// [`widest_cap`] keeps its max-content width; a wider one keeps
+/// [`WIDEST_KEEP`] of the cap (or its min-content width) and above that takes
+/// Blink's interpolation between its min- and max-content widths, so the wide
+/// columns share the rest by the width they want. Needs `sum(min) < width <=
+/// sum(max)` and `min[i] <= max[i]`.
 fn share_widest(min: &[f32], max: &[f32], width: f32) -> Vec<f32> {
-	let keep = widest_cap(min, max, width) * WIDEST_KEEP;
+	let cap = widest_cap(min, max, width);
 	let floor: Vec<f32> = min
 		.iter()
 		.zip(max)
-		.map(|(&lo, &hi)| keep.clamp(lo, hi))
+		.map(|(&lo, &hi)| {
+			if hi <= cap {
+				hi
+			} else {
+				(cap * WIDEST_KEEP).max(lo)
+			}
+		})
 		.collect();
 	if floor.iter().sum::<f32>() >= width {
 		return floor;
@@ -533,4 +539,20 @@ fn set_box(tree: &mut Tree<'_>, node: NodeId, origin: gfx::Vec2, size: gfx::Size
 		..Layout::ZERO
 	};
 	tree.wrote(tid(node));
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{Shrink, distribute};
+
+	#[test]
+	fn widest_keeps_a_column_under_the_cap_whole_and_shares_the_rest_by_content() {
+		// A head like "All 20" (min 20, max 110) beside two prose columns: the
+		// cap is 125, so it keeps its line, and the prose wanting 600 gets more
+		// than the one wanting 300.
+		let widths = distribute(&[20.0, 40.0, 40.0], &[110.0, 600.0, 300.0], 360.0, Shrink::Widest);
+		assert!((widths[0] - 110.0).abs() < 0.01, "{widths:?}");
+		assert!(widths[1] > widths[2] && widths[2] >= 125.0 * 0.75 - 0.01, "{widths:?}");
+		assert!((widths.iter().sum::<f32>() - 360.0).abs() < 0.01, "{widths:?}");
+	}
 }

@@ -617,8 +617,10 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
    crossfading. The tabs' own fill hides meanwhile and comes back without a
    fade: the pill casts the open tab's hairline and contact shadow off its
    liquid shape (drop-shadow traces it), so the edge holds through the
-   flight and the ring lands as it was; a closed tab's button fades out at
-   its last place */
+   flight and the ring lands as it was. As tabs open or close, the pill and
+   the closed tabs' buttons fading out where they showed lie in a .tb-view
+   over the strip's view (under the tabs), so they add no room to scroll
+   into */
 .tb-tabs {
 	position: relative;
 	z-index: 0;
@@ -653,6 +655,12 @@ html.lay-rail #tabbar .tb-set[aria-pressed='true'] {
 	border-radius: inherit;
 	background: var(--tt-on);
 }
+.tb-view {
+	position: absolute;
+	z-index: -1;
+	overflow: hidden;
+	pointer-events: none;
+}
 #tabbar .tb-tabs.flying .tt {
 	transition: none;
 	&.on {
@@ -686,9 +694,6 @@ html.tabs-h:is(.lay-float, .lay-tiles) #tabbar {
 }
 html.tabs-h.lay-tiles #tabbar .tb-add {
 	margin-left: 4.5px;
-}
-.tt.leaving {
-	pointer-events: none;
 }
 /* dragging a tab (tabdrag.rs): the held tab follows the pointer as a card
    over its neighbors (inline transform), which slide out of its way

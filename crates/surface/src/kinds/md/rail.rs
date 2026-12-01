@@ -35,7 +35,8 @@
 //! folded step holding the match ([`super::open_hit`]).
 //!
 //! DOM: `div.sf-md.sf-rail > div.sf-step[.sf-step-title][.sf-step-open]
-//! [.sf-step-live] > (div.sf-step-head > div.md + span.sf-step-rep(span.sf-step-ring
+//! [.sf-step-live] > (div.sf-step-head > div.md +
+//! span.sf-step-rep(span.sf-step-ring
 //! + span.sf-step-n)) + div.md…`: the chunks' views ([`super::Chunk`]) moved
 //! into their steps, a repeat's carrying `.sf-step-again`. The first step
 //! also holds `span.sf-step-ic`, a brain the sheets show in place of its dot

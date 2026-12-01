@@ -441,7 +441,6 @@ Prose (the text inside paragraphs, headings, list items, cells) is drawn through
 a step of its own; a list, code or a table joins the step before it. A paragraph opening with "Still "
 draws without it, its next letter capitalized ("Still writing the parser…" reads "Writing the parser…").
 A step said again in a row (the same title, or the same paragraph up to its closing `.` or `…`, with or
-without "Still ") draws once, a braille spinner after its head with the count in small type
 without "Still ") draws once, a ring spinner after its head with the count in small type
 (`span.sf-step-rep`), turning while it is the newest step of a thought still streaming. While the
 thought streams, every step is open (`.sf-step-open`), so it only grows as it's written; once it's done,

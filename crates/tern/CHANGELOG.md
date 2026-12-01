@@ -54,6 +54,7 @@ versions (`src/changelog.rs`).
 - The graph's Find commits button shows its label instead of an internal name; searching Settings for "auto update" now finds Update automatically
 - Keys you type while a large image pastes into a program (such as omp) reach it at once instead of after the whole image
 - Pasting a screenshot into a terminal no longer stalls the window while Tern reads the picture
+- Tabs slide into place when you open or close one in a tab bar too full to show them all, instead of jumping; closing the last tab no longer slides the others under the bar's left edge
 
 #### omp & agent chats
 

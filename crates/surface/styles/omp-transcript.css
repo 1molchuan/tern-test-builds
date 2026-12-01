@@ -883,7 +883,9 @@
 	left: calc(var(--sf-step-x) - 0.5px);
 	top: var(--sf-step-mid);
 	width: 1px;
-	background: var(--l2);
+	height: 100%;
+	background: rgb(from var(--t3) r g b/45%);
+	transition: height 0.32s var(--out);
 }
 .sf-rail > .sf-step:last-child::before {
 	height: 0;
@@ -954,7 +956,6 @@
 	animation: sf-turn 0.8s linear infinite;
 }
 .sf-rail .sf-step-n {
-	margin: 1px 0 0 1px;
 	margin: calc(var(--sf-step-mid) - 9px) 0 0 2px;
 	font-size: 9px;
 	font-variant-numeric: tabular-nums;
