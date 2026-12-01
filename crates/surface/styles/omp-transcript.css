@@ -318,6 +318,11 @@
 	opacity: 1;
 	transition-duration: 0s;
 }
+/* an event's step opened under its line shows its summary or message whole: the line drops its
+   preview */
+.sf-work-line.open[data-kind] > .sf-work-row > .sf-work-cmd {
+	display: none;
+}
 /* the Spotlight figure of the step ("★ 1.2k"), always shown at the line's end; a pill on hover
    when a click opens the comparison */
 .sf-work-row > .sf-work-spot {

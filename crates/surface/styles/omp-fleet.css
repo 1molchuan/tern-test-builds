@@ -470,6 +470,25 @@
 		opacity: 1;
 	}
 }
+/* the line of a lone receipt reads its glyph, name, verb and meta, so opened it shows no head:
+   its summary on the line's text column, the actions beside it. Receipts delivered together
+   keep theirs, the line naming them all. */
+.sf-main > .sf-work-open[data-role='omp.fleet.receipt'],
+.sf-main
+	> .sf-work-open
+	.sf-col[data-role='omp.fleet.receipt']:nth-child(
+		1 of [data-role='omp.fleet.receipt']
+	):nth-last-child(1 of [data-role='omp.fleet.receipt']) {
+	&::after {
+		content: none;
+	}
+	> [data-role='omp.fleet.receipt.head'] {
+		display: none;
+	}
+	> [data-role='omp.fleet.receipt.line'] {
+		flex: 1 1 0;
+	}
+}
 
 /* a delivery's receipts stack flush; any trailing notice sits a small step below */
 [data-role='omp.status-block']:has(> .sf-col[data-role='omp.fleet.receipt']) {

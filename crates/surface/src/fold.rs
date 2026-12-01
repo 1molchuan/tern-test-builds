@@ -449,25 +449,38 @@ impl Stat {
 
 	/// What meta string `meta` says changed: its `+N` and `−N` (`-N`) words.
 	fn words(meta: &str) -> Self {
+		meta
+			.split(' ')
+			.filter_map(Self::word)
+			.fold(Self::default(), |acc, w| acc + w)
+	}
+
+	/// Word `w` as a change: `+N` added, `−N` (`-N`) removed; `None` for any
+	/// other word.
+	fn word(w: &str) -> Option<Self> {
 		let n = |w: &str| {
 			w.bytes()
 				.all(|b| b.is_ascii_digit())
 				.then(|| w.parse::<u64>().ok())
 				.flatten()
 		};
-		let mut stat = Self::default();
-		for word in meta.split(' ') {
-			if let Some(n) = word.strip_prefix('+').and_then(n) {
-				stat.added += n;
-			} else if let Some(n) = word
-				.strip_prefix('\u{2212}')
-				.or_else(|| word.strip_prefix('-'))
-				.and_then(n)
-			{
-				stat.removed += n;
-			}
+		if let Some(added) = w.strip_prefix('+').and_then(n) {
+			return Some(Self { added, removed: 0 });
 		}
-		stat
+		w.strip_prefix('\u{2212}')
+			.or_else(|| w.strip_prefix('-'))
+			.and_then(n)
+			.map(|removed| Self { added: 0, removed })
+	}
+
+	/// Meta string `meta` without its change: its ` · `-separated parts
+	/// other than those of `+N −N` words alone ("11m24s · $0.58" of
+	/// "+184 −41 · 11m24s · $0.58").
+	fn rest(meta: &str) -> String {
+		meta.split(" · ")
+			.filter(|part| !part.split(' ').all(|w| Self::word(w).is_some()))
+			.collect::<Vec<_>>()
+			.join(" · ")
 	}
 
 	/// Mounts its `span.sf-work-stat.add` and `.del` in `parent`.
@@ -636,6 +649,11 @@ struct Event {
 	/// The lines a receipt's job changed, by its meta's `+N −N`: its line's,
 	/// never the run's.
 	stat:  Stat,
+	/// A lone receipt's meta past its change ("26m51s · $5.83",
+	/// [`Stat::rest`]), read where a tool's line reads its time: opened from
+	/// the line, the receipt shows no head. Empty for a message and for
+	/// receipts delivered together, each keeping its head.
+	time:  String,
 }
 
 /// The roles of omp's IRC cards of messages other agents sent.
@@ -676,12 +694,13 @@ impl Event {
 			cmd:   one_line(body.trim()),
 			state: None,
 			stat:  Stat::default(),
+			time:  String::new(),
 		}
 	}
 
 	/// Receipts `receipts` delivered together: their names ("`bg_2`, `bg_4`")
 	/// and the worst status's verb, their summaries, their meta's stats
-	/// summed; `None` when there are none.
+	/// summed, a lone one's meta past its stat; `None` when there are none.
 	fn receipts(doc: &Document, receipts: &[&Node]) -> Option<Self> {
 		let plain = |n: &Node| {
 			text::plain(&Props(n.props()).spans_or_text())
@@ -691,6 +710,7 @@ impl Event {
 		let part = |r: &Node, role: &str| by_role(doc, r, role).map(plain).filter(|s| !s.is_empty());
 		let (mut names, mut lines, mut stat) = (Vec::new(), Vec::new(), Stat::default());
 		let mut worst: Option<(Ended, String)> = None;
+		let mut time = String::new();
 		for &r in receipts {
 			let p = Props(r.props());
 			let ended = Ended::parse(p.str("status"));
@@ -704,6 +724,9 @@ impl Event {
 			lines.extend(part(r, "omp.fleet.receipt.line").map(|l| one_line(&l)));
 			if let Some(meta) = part(r, "omp.fleet.receipt.meta") {
 				stat = stat + Stat::words(&meta);
+				if let [_] = receipts {
+					time = Stat::rest(&meta);
+				}
 			}
 		}
 		let (ended, verb) = worst?;
@@ -714,6 +737,7 @@ impl Event {
 			cmd: lines.join(" · "),
 			state: Some(ended.state()),
 			stat,
+			time,
 		})
 	}
 }
@@ -1136,12 +1160,12 @@ fn line<A: HasUi>(cx: &mut Cx<'_, A>, run: &str, step: &str) -> Line {
 /// Writes `step` into its line.
 fn draw<A: 'static>(ui: &mut Ui<A>, line: &mut Line, step: &Step) {
 	// A thought's label says how long it took.
-	// A thought's label says how long it took.
 	let time = match &step.act {
 		Act::Call(_) => step
 			.took
 			.map_or_default(|ms| clock::format(ms, Format::Short)),
-		Act::Thoughts | Act::Event(_) => String::new(),
+		Act::Event(e) => e.time.clone(),
+		Act::Thoughts => String::new(),
 	};
 	let joined = |parts: [String; 4]| {
 		parts
