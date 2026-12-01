@@ -234,13 +234,14 @@ impl Session {
 						if !shown {
 							continue;
 						}
-						let (text, sub) = attention::notice_text(n);
 						// A program reporting its status says when it waits
-						// or finished (`Event::Status`); its notices only toast.
-						let alert = AttentionState::of_notice(term.screen())
-							.and_then(AttentionState::alert)
-							.filter(|_| !seen);
-						if let Some(alert) = alert {
+						// or finished (`Event::Status`), which its banner
+						// announces: its notices would only repeat that.
+						let Some(state) = AttentionState::of_notice(term.screen()) else {
+							continue;
+						};
+						let (text, sub) = attention::notice_text(n);
+						if let Some(alert) = state.alert().filter(|_| !seen) {
 							let detail = attention::notice_line(&text, &sub);
 							alerts.push(AlertChange::New(pane.id, alert, Some(detail)));
 						}

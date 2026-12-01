@@ -42,6 +42,7 @@ versions (`src/changelog.rs`).
 - The Work Tape no longer stutters while a large fleet of agents works: its timeline stays smooth and its running spans keep breathing
 - In omp's questions, the highlight over an answered or waiting question spans the whole row instead of stopping at its text
 - Nerd Font icons in SVG figures and Mermaid diagrams draw as icons instead of boxes
+- omp no longer pops a "Waiting for input" or "Complete" toast on top of the banner saying the same
 
 ## 0.9.40
 

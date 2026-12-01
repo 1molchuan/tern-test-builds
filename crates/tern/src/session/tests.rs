@@ -502,6 +502,8 @@ fn what_a_program_says_it_does_marks_it_out_of_sight_in_place_of_its_notices() {
 	assert!(s.pane(agent).is_some_and(Pane::busy));
 	play(&mut s, 0, &format!("\x1b]7501;state=done:app=omp\x07{COMPLETE}"));
 	assert_eq!((turns(&s), s.inbox.len()), (1, 0));
+	let toasted = |s: &Session, pane: u64| s.out.toasts.iter().any(|t| t.pane == Some(pane));
+	assert!(!toasted(&s, agent), "a program reporting its status does not toast its notices");
 	assert!(!s.pane(agent).is_some_and(Pane::busy), "done is not running");
 	// Out of sight (the window in the background) each state it enters
 	// marks it with its message; its notices add nothing.
@@ -522,6 +524,7 @@ fn what_a_program_says_it_does_marks_it_out_of_sight_in_place_of_its_notices() {
 	play(&mut s, 1, &format!("\x1b]9;4;0\x07{COMPLETE}"));
 	assert_eq!(s.pane(other).map(|p| p.signals.turns), Some(0));
 	assert_eq!(entries(&s).first(), Some(&(other, Alert::Waiting, String::from("Complete"))));
+	assert!(!toasted(&s, agent) && toasted(&s, other));
 }
 
 #[test]

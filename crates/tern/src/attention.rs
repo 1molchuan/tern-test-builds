@@ -48,7 +48,7 @@ impl AttentionState {
 
 	/// The state a notification from the program of `screen` puts it in:
 	/// waiting, unless the program reports its status, which then says when
-	/// it waits or finished (its notices only inform).
+	/// it waits or finished (its notices only repeat it).
 	pub fn of_notice(screen: &Screen) -> Option<Self> {
 		(!screen.status().reported()).then_some(Self::Waiting)
 	}

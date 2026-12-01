@@ -100,6 +100,8 @@ prompts**, **Always** and **Show a lock**.
 Programs' alerts (OSC 9, 99 and 777) show as toasts and in the
 needs-attention inbox: **Show needs-attention inbox** ⇧⌘I (Ctrl+Shift+I).
 Settings › Terminal › Security › Program notifications turns them off.
+A program that reports its status (OSC 7501), such as omp, says when it
+waits on you or finished that way instead, and its alerts don't show.
 
 ## tmux
 
