@@ -12721,11 +12721,23 @@ fn a_finished_run_folds_to_its_head_which_lines_up_every_step() {
 	};
 	assert_eq!(access(&pane, "Bash").as_deref(), Some("write"));
 	assert_eq!(access(&pane, "Build it"), None);
+	let answer_top = |pane: &mut Pane| {
+		let el = pane.el("a").expect("drawn");
+		pane.app.ui.rect(el).y
+	};
+	let open = answer_top(&mut pane);
 	pane.click(head);
 	pane.sync();
 	assert_eq!(work_lines(&pane), ["Build it", "Bash"], "the lines close where they stand");
+	pane.pass(FOLDED_MS / 5.0);
+	let closing = answer_top(&mut pane);
 	pane.pass(FOLDED_MS);
 	assert_eq!(work_lines(&pane), [] as [String; 0], "a second click folds them back");
+	let folded = answer_top(&mut pane);
+	assert!(
+		folded < closing && closing < open,
+		"the answer rises as they close: {open} → {closing} → {folded}"
+	);
 }
 
 /// A pane drawing `code` node `src`: `n` numbered lines with `props` over

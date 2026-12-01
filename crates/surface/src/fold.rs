@@ -79,9 +79,10 @@
 //! every child between two items, so a line is its step's extent.
 //!
 //! What folds closes rather than vanishing ([`Motion`]): a block that
-//! showed, or a line that goes, keeps its look while what follows it rises
-//! over it (its bottom margin giving back the room it took, [`shrink`]),
-//! fading and cut off from the bottom up, then folds or goes ([`tick`]).
+//! showed, or a line that goes, keeps its look while it gives back the room
+//! it took (its height going, its bottom margin taking the rest,
+//! [`shrink`]), fading and cut off from the bottom up as what follows rises,
+//! then folds or goes ([`tick`]).
 //! A head or line seated as a step closes grows in where it stands
 //! ([`grow`]), so a step shown whole squishes into its line, and a block
 //! leaving a run eases from the margin the run gave it. The disclosures a
@@ -100,7 +101,7 @@ use stencil_tern_icons::Icon;
 use stencil_ui::{
 	EventKind, HasUi, Key, NodeId, Tag, Ui,
 	anim::{AnimId, Fill},
-	css::Property,
+	css::{Keyword, Property},
 };
 
 use crate::{
@@ -916,7 +917,7 @@ fn rescan_runs<A: HasUi>(cx: &mut Cx<'_, A>, main: &Node) {
 			// One that showed eases from where the run's marks held it.
 			let top = ms
 				.filter(|_| shown(cx.ui, el))
-				.map(|ms| (ms, spacing(cx.ui, el, zoom)[1]));
+				.map(|ms| (ms, top_margin(cx.ui, el, zoom)));
 			for mark in ["sf-folded", "sf-work", "sf-work-now", "sf-work-open", "sf-work-lead"] {
 				cx.ui.toggle_class(el, mark, false);
 			}
@@ -1404,7 +1405,7 @@ fn apply<A: 'static>(ui: &mut Ui<A>, st: &mut State, key: &str) {
 			if let Some(ms) =
 				ms.filter(|_| !lead && ui.has_class(m.el, "sf-work-lead") && shown(ui, m.el))
 			{
-				ease_top(ui, m.el, spacing(ui, m.el, zoom)[1], ms);
+				ease_top(ui, m.el, top_margin(ui, m.el, zoom), ms);
 			}
 			ui.toggle_class(m.el, "sf-work-lead", lead);
 		}
@@ -1684,40 +1685,60 @@ fn shown<A: 'static>(ui: &Ui<A>, el: NodeId) -> bool {
 	ui.contains(el) && ui.node(el).layout().has_box && !ui.has_class(el, "sf-folded")
 }
 
-/// The gap before `el` in its column and its top and bottom margins, in
-/// its region's CSS px (layout px are `zoom` times those).
-fn spacing<A: 'static>(ui: &Ui<A>, el: NodeId, zoom: f32) -> [f32; 3] {
-	let (gap, width) = ui.parent(el).map_or((0.0, 0.0), |p| {
-		let node = ui.node(p);
-		(node.style().computed.px(Property::RowGap, 0.0), node.layout().width / zoom)
-	});
-	let style = &ui.node(el).style().computed;
-	[gap, style.px(Property::MarginTop, width), style.px(Property::MarginBottom, width)]
+/// `el`'s top margin, in its region's CSS px (layout px are `zoom` times
+/// those).
+fn top_margin<A: 'static>(ui: &Ui<A>, el: NodeId, zoom: f32) -> f32 {
+	let width = ui
+		.parent(el)
+		.map_or(0.0, |p| ui.node(p).layout().width / zoom);
+	ui.node(el).style().computed.px(Property::MarginTop, width)
 }
 
-/// `el`'s bottom margin and the room it takes in its column, which it
-/// gives back as it goes: its margin box and the gap before it (CSS px,
-/// [`spacing`]).
+/// The room `el` takes in its column, which it gives back as it goes (CSS
+/// px, [`top_margin`]): its `height` as laid out, and the bottom margin
+/// that, that height gone, gives back the rest (the gap before it, its top
+/// margin, paddings and borders).
 fn room<A: 'static>(ui: &Ui<A>, el: NodeId, zoom: f32) -> (f32, f32) {
-	let [gap, top, bottom] = spacing(ui, el, zoom);
-	(bottom, gap + top + ui.node(el).layout().height / zoom + bottom)
+	let gap = ui
+		.parent(el)
+		.map_or(0.0, |p| ui.node(p).style().computed.px(Property::RowGap, 0.0));
+	let node = ui.node(el);
+	let (l, style) = (node.layout(), &node.style().computed);
+	let frame = (l.padding.top + l.padding.bottom + l.border.top + l.border.bottom) / zoom;
+	let height = l.height / zoom
+		- if style.keyword(Property::BoxSizing) == Some(Keyword::BorderBox) {
+			0.0
+		} else {
+			frame
+		};
+	(height, -(gap + top_margin(ui, el, zoom) + frame))
 }
 
-/// Starts `el` closing over `ms`: what follows it rises over it as its
-/// bottom margin gives back its [`room`], and it fades, cut off from the
-/// bottom up (its sides and top uncut, so a ring or shadow spilling past
-/// its box stays); inert meanwhile.
+/// What a closing or growing `el` shows: its box, and what spills past its
+/// sides and top (a ring, a shadow); what overflows its shrunken bottom is
+/// cut.
+const CUT: &str = "inset(-40px -40px 0px -40px)";
+
+/// Starts `el` closing over `ms`: its height goes and its bottom margin
+/// gives back the rest of its [`room`], so what follows rises as it fades,
+/// cut off from the bottom up; inert meanwhile. Its box resizing, `main`'s
+/// virtual container measures it again each frame (a margin alone moves no
+/// box it would see).
 fn shrink<A: 'static>(ui: &mut Ui<A>, el: NodeId, ms: f64, zoom: f32) -> AnimId {
-	let (bottom, room) = room(ui, el, zoom);
-	let cut = room.min(ui.node(el).layout().height / zoom);
+	let (height, bottom) = room(ui, el, zoom);
 	ui.set_attr(el, "inert", true);
 	ui.animate(
 		el,
 		frames([
-			Frame::new().set(Property::ClipPath, "inset(-40px -40px 0px -40px)"),
 			Frame::new()
-				.set(Property::MarginBottom, format!("{}px", bottom - room))
-				.set(Property::ClipPath, format!("inset(-40px -40px {cut}px -40px)"))
+				.set(Property::Height, format!("{height}px"))
+				.set(Property::MinHeight, "0px")
+				.set(Property::ClipPath, CUT),
+			Frame::new()
+				.set(Property::Height, "0px")
+				.set(Property::MinHeight, "0px")
+				.set(Property::MarginBottom, format!("{bottom}px"))
+				.set(Property::ClipPath, CUT)
 				.set(Property::Opacity, "0"),
 		]),
 		timing(ms, OUT, Fill::Forwards),
@@ -1725,17 +1746,23 @@ fn shrink<A: 'static>(ui: &mut Ui<A>, el: NodeId, ms: f64, zoom: f32) -> AnimId 
 }
 
 /// Has `el`, seated as a closing began and now laid out, take its [`room`]
-/// over `ms`: it fades in where it stands while what follows it moves down
-/// from where it showed.
+/// over `ms`: it grows from nothing where it stands, fading in and revealed
+/// from the top, while what follows it moves down from where it showed.
 fn grow<A: 'static>(ui: &mut Ui<A>, el: NodeId, ms: f64, zoom: f32) {
-	let (bottom, room) = room(ui, el, zoom);
+	let (height, bottom) = room(ui, el, zoom);
 	ui.animate(
 		el,
 		frames([
 			Frame::new()
-				.set(Property::MarginBottom, format!("{}px", bottom - room))
+				.set(Property::Height, "0px")
+				.set(Property::MinHeight, "0px")
+				.set(Property::MarginBottom, format!("{bottom}px"))
+				.set(Property::ClipPath, CUT)
 				.set(Property::Opacity, "0"),
-			Frame::new(),
+			Frame::new()
+				.set(Property::Height, format!("{height}px"))
+				.set(Property::MinHeight, "0px")
+				.set(Property::ClipPath, CUT),
 		]),
 		timing(ms, OUT, Fill::None),
 	);
