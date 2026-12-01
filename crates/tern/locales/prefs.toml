@@ -23040,6 +23040,12 @@ vi = "Cần chú ý"
 zh-Hans = "需要处理"
 zh-Hant = "需要處理"
 
+[prefs.agents.bring_to_the_middle]
+en = "Bring to the middle"
+
+[prefs.agents.an_agent_in_another_tab_that_starts]
+en = "An agent in another tab or session that starts waiting for you comes to the middle of the window until you answer it. Esc leaves it in the inbox for later; several stack."
+
 [prefs.agents.while_tern_is_in_the_background_an]
 en = "While Tern is in the background, an agent waiting for you (blocked or asking) posts a system notification. Clicking it goes to the agent's pane."
 ar = "عندما يكون Tern في الخلفية، يرسل الوكيل إشعارًا من النظام إذا كان ينتظر تدخّلك، سواء تعذّر عليه المتابعة أو كان لديه سؤال. انقر على الإشعار للانتقال إلى جزء الوكيل."

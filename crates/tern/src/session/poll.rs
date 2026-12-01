@@ -28,7 +28,7 @@ impl Session {
 		// A window out of sight shows none of its panes: frames stop, so
 		// their screens acknowledge program frames as they apply them.
 		let visible: Vec<u64> = if self.window_shown {
-			self.tab().map_or_default(Tab::visible)
+			self.visible()
 		} else {
 			Vec::new()
 		};

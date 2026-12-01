@@ -9630,6 +9630,21 @@ vi = "để đóng · kéo tiêu đề để giữ lại"
 zh-Hans = "即可关闭 · 拖动标题栏即可保留"
 zh-Hant = "即可關閉 · 拖曳標題欄即可保留"
 
+[stage.card.go_to_its_tab]
+en = "Go to its tab"
+
+[stage.card.answer_later]
+en = "Answer later"
+
+[stage.card.answer_it_and_it_goes_back_or_press]
+en = "Answer it and it goes back, or press"
+
+[stage.card.to_leave_it_in_the_inbox]
+en = "to leave it in the inbox"
+
+[stage.summon.bring_label_forward]
+en = "Bring {label} forward"
+
 [stage.chooser.agent]
 en = "Agent"
 ar = "وكيل"

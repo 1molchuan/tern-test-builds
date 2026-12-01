@@ -2,8 +2,9 @@
 //!
 //! Whether typing an agent CLI opens it as an ACP chat in Tern
 //! (`auto_acp`), which built-in agents keep their own interface, the user's
-//! own agents, the MCP servers Tern hands agents' sessions, and which agent
-//! events post a system notification while Tern is in the background.
+//! own agents, the MCP servers Tern hands agents' sessions, which agent
+//! events post a system notification while Tern is in the background, and
+//! whether an agent waiting on you comes to the middle of the window.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -56,6 +57,12 @@ pub struct AgentSettings {
 	/// posts a system notification; clicking it brings Tern forward on that
 	/// pane.
 	pub notify_needs_attention: bool,
+	/// A program in a pane outside the tab shown starting to wait on you (as
+	/// [`Self::notify_needs_attention`] has it) comes to the middle of the
+	/// window over that tab with the keys until it no longer waits; Esc
+	/// leaves it in the needs-attention inbox for later, and several stack
+	/// (`view::summon`).
+	pub summon_needs_attention: bool,
 	/// While Tern is not the active app, a program in a pane saying its
 	/// turn ended (OSC 7501 `done` or `error`) posts a system notification.
 	pub notify_turn_finished:   bool,
@@ -77,6 +84,7 @@ impl Default for AgentSettings {
 			show_claude_thinking:   true,
 			own_tools:              Vec::new(),
 			notify_needs_attention: true,
+			summon_needs_attention: true,
 			notify_turn_finished:   false,
 			live_activity:          true,
 		}

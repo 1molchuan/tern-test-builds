@@ -1851,9 +1851,14 @@ fn mount_git(
 	BodyView::Git(Box::new(super::git::mount_block(ui, body, id, root)))
 }
 
-/// A double click on a pane header: keeps the glimpse beside its owner,
-/// pins a preview file block, else zooms the pane.
+/// A double click on a pane header: goes to a summoned pane where it lives,
+/// keeps the glimpse beside its owner, pins a preview file block, else
+/// zooms the pane.
 fn head_double_click(app: &mut Tern, id: u64) {
+	if app.session.is_summoned(id) {
+		super::summon::visit(app);
+		return;
+	}
 	// A PiP's strip: its own double-click (focus, expand) runs on its card.
 	if app.session.is_pip(id) {
 		return;
@@ -1909,7 +1914,8 @@ fn procs_press(app: &mut Tern, id: u64, ev: &mut Event) {
 
 /// A press on a pane header: focus, or its menu on the secondary button.
 fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
-	if app.session.is_pip(id) {
+	let summoned = app.session.is_summoned(id);
+	if app.session.is_pip(id) && !summoned {
 		super::pip::press(app, id, ev, true);
 		return;
 	}
@@ -1918,7 +1924,11 @@ fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
 	}
 	let secondary = ev.button == stencil_ui::PointerButton::Secondary
 		|| (cfg!(target_os = "macos") && ev.mods.secondary);
-	if app.session.on_plane(id) {
+	if summoned {
+		// A summoned pane stays where it lives: its header only focuses.
+		app.session.focus(id);
+		app.render();
+	} else if app.session.on_plane(id) {
 		// A block on a Workplane moves on its plane, not between splits.
 		super::workplane::grab(app, id, ev);
 	} else {
@@ -2051,6 +2061,21 @@ fn shown(app: &Tern) -> Option<&Tab> {
 		.as_ref()
 		.and_then(|lag| app.session.tab_by_id(lag.tab))
 		.or_else(|| app.session.tab())
+}
+
+/// The panes the stage draws: the shown tab's ([`Tab::visible`]) and the
+/// front summoned pane over them ([`super::summon`]).
+fn drawn(app: &Tern) -> Vec<u64> {
+	let mut panes = shown(app).map_or_default(Tab::visible);
+	panes.extend(app.session.summoned().first());
+	panes
+}
+
+/// The pane with the keys on the stage: the front summoned pane, else the
+/// shown tab's focused one.
+fn keyed(app: &Tern) -> Option<u64> {
+	let front = app.session.summoned().first().copied();
+	front.or_else(|| shown(app).map(|t| t.focus))
 }
 
 /// Where tab `tab` lays out its tree panes (fractions of the stage) and its
@@ -2471,7 +2496,13 @@ pub fn sync(app: &mut Tern) {
 	// `multi` and `lone` go on the panes shown (and the closed ones sliding
 	// out), not the stage: a class on the stage would restyle every hidden
 	// tab's panes whenever a split comes or goes.
-	let look = Look::of(app, tab.as_ref());
+	let mut look = Look::of(app, tab.as_ref());
+	// The front summoned pane has the keys over the tab ([`super::summon`]).
+	let front = app.session.summoned().first().copied();
+	if front.is_some() {
+		look.focus = front;
+		look.typed = typed_in(app, front);
+	}
 	let warm = warm_place(app, one);
 	let glimpse = tab.as_ref().and_then(|t| t.glimpse).map(|g| g.pane);
 	let peeked = super::phone_peek::peeked(app);
@@ -2486,7 +2517,7 @@ pub fn sync(app: &mut Tern) {
 		app.ui.toggle_class(root, "multi", look.multi);
 		app.ui.toggle_class(root, "lone", look.lone);
 	}
-	let focus = tab.as_ref().map(|t| (t.id, t.focus));
+	let focus = tab.as_ref().map(|t| (t.id, look.focus.unwrap_or(t.focus)));
 	let refocused = app.stage.focus != focus;
 	hand_off_focus(app, focus, &rects);
 	sync_dividers(app, &dividers, tab.as_ref().map(|t| &t.root));
@@ -2530,9 +2561,13 @@ pub fn sync(app: &mut Tern) {
 		// A pane on its way out of sight (zooming in) shows until the
 		// motion ends.
 		let me = view.id;
+		let summoned = front == Some(me);
 		let session_pip = session.is_pip(me);
-		let floating = session_pip || pip.shows(me);
+		let floating = !summoned && (session_pip || pip.shows(me));
 		let glimpsed = glimpse == Some(me);
+		// Over the tab, undimmed and alone: the glimpse or the front
+		// summoned pane.
+		let standing = glimpsed || summoned;
 		// A sheet or tile of the shown Workplane: its box is the plane's to
 		// write ([`super::workplane::sync`]).
 		let lying = plane.of(me).filter(|_| !glimpsed).copied();
@@ -2540,7 +2575,9 @@ pub fn sync(app: &mut Tern) {
 			move |list: &[(u64, Rect)]| list.iter().find(|(id, _)| *id == me).map(|(_, r)| *r);
 		// Where a pane in flight lands; `None` for one not in flight.
 		let mut lands = None;
-		let rect = if glimpsed {
+		let rect = if summoned {
+			Some(super::summon::RECT)
+		} else if glimpsed {
 			Some(super::glimpse::RECT)
 		} else if lying.is_some() || held_cards.contains(&me) {
 			// A card of the shown plane, or of the one sliding out, which
@@ -2616,6 +2653,7 @@ pub fn sync(app: &mut Tern) {
 		let on = worn.focus == Some(view.id);
 		ui.toggle_class(view.root, "on", on);
 		ui.toggle_class(view.root, "glimpse", glimpsed);
+		ui.toggle_class(view.root, "summoned", summoned);
 		ui.toggle_class(view.root, "sheet", lying.is_some_and(|p| !p.tile));
 		ui.toggle_class(view.root, "tile", lying.is_some_and(|p| p.tile));
 		if lying.is_some() {
@@ -2647,11 +2685,10 @@ pub fn sync(app: &mut Tern) {
 					.with(Property::Width, Length::Percent(w))
 					.with(Property::Height, Length::Percent(h)),
 			);
-			// The glimpse stands over the tab: undimmed, alone.
 			let veiled = worn.multi || worn.pip_focused;
-			ui.toggle_class(view.root, "dim", dim > 0 && veiled && !on && !glimpsed);
-			ui.toggle_class(view.root, "multi", worn.multi && !glimpsed);
-			ui.toggle_class(view.root, "lone", worn.lone && !glimpsed);
+			ui.toggle_class(view.root, "dim", dim > 0 && veiled && !on && !standing);
+			ui.toggle_class(view.root, "multi", worn.multi && !standing);
+			ui.toggle_class(view.root, "lone", worn.lone && !standing);
 			// It reaches the stage's foot: the dock layout runs its wash on
 			// down under the dock (`dock.css`). Where it lands counts, not
 			// the box a motion holds it in (as tall as it was and will be).
@@ -2670,7 +2707,7 @@ pub fn sync(app: &mut Tern) {
 		// A card on a plane always wears its header, its handle; the
 		// Workplane under them wears none, its tab names it.
 		let headed = lying.is_some() || (!floating && worn.headed && !pane.is_workplane());
-		ui.toggle_class(view.root, "headed", glimpsed || headed);
+		ui.toggle_class(view.root, "headed", standing || headed);
 		// An exited program's transcript draws once more, its surfaces
 		// closed. The grid fits its element once the frame is laid out
 		// ([`fit`]).
@@ -2777,6 +2814,7 @@ pub fn sync(app: &mut Tern) {
 	}
 	super::pip::sync(app, (!paths.is_empty()).then_some(ms));
 	super::glimpse::sync(app);
+	super::summon::show(app);
 	super::draft::sync(app);
 	// A chrome control the keyboard moved to keeps the keys until another tab
 	// or pane takes the focus: a shell reporting a job done must not take them.
@@ -4317,8 +4355,8 @@ pub fn fit(app: &mut Tern) {
 
 	let _span = tracing::trace_span!("stage_fit").entered();
 	super::banners::place(app);
-	let visible = shown(app).map_or_default(Tab::visible);
-	let typed = typed_in(app, shown(app).map(|t| t.focus));
+	let visible = drawn(app);
+	let typed = typed_in(app, keyed(app));
 	let places = places_shown(app, shown(app));
 	let shown = super::surface::Cx::of(app, true);
 	let window_context = shown.fit_context();
@@ -4503,9 +4541,9 @@ pub fn tick(app: &mut Tern) -> bool {
 		catch_up(app);
 	}
 	let mut frames = warm(app);
-	let visible = shown(app).map_or_default(Tab::visible);
+	let visible = drawn(app);
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();
-	let typed = typed_in(app, shown(app).map(|t| t.focus));
+	let typed = typed_in(app, keyed(app));
 	let places = places_shown(app, shown(app));
 	let window = app.session.window_focused;
 	let shown = super::surface::Cx::of(app, true);
@@ -4598,8 +4636,7 @@ pub fn tick(app: &mut Tern) -> bool {
 
 /// The grid size of every visible pane (automation state).
 pub fn sizes(app: &Tern) -> Vec<(u64, u16, u16)> {
-	let visible = shown(app).map_or_default(Tab::visible);
-	visible
+	drawn(app)
 		.into_iter()
 		.filter_map(|id| {
 			let t = app.session.pane(id)?.term.as_ref()?;

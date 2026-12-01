@@ -394,12 +394,14 @@ pub(super) fn sync_sight(app: &mut Tern) {
 
 /// The pane in sight: the focused one, while its window has focus (as the
 /// window heard it, and as its document did: a headless one hears it there
-/// alone).
+/// alone). A summoned pane is not read by being in sight: put off, its
+/// entries stay; answered, they go ([`super::summon`]).
 fn in_sight(app: &Tern) -> Option<u64> {
 	let s = &app.session;
 	(s.window_focused && app.ui.window_focused())
 		.then(|| s.focus_id())
 		.flatten()
+		.filter(|&id| !s.is_summoned(id))
 }
 
 /// Pane `pane` stayed in sight [`READ_MS`]: its alert and entries go.
@@ -1022,6 +1024,7 @@ pub fn state(app: &Tern) -> serde_json::Value {
 		"selected": selected(app),
 		"entries": entries,
 		"banners": banners::state(app),
+		"summoned": s.summoned(),
 	})
 }
 

@@ -224,6 +224,9 @@ pub struct Session {
 	attached:              attach::Attached,
 	/// What panes did out of sight, newest first ([`crate::inbox`]).
 	pub inbox:             crate::inbox::Inbox,
+	/// Panes waiting on you drawn over the active tab, front first
+	/// ([`summon`]): this window's alone, never saved.
+	summoned:              Vec<u64>,
 	/// The next render plays the power-off over the window's last frame
 	/// ([`crate::view::power_off`]): the current session closed, or the
 	/// daemon went away.
@@ -700,6 +703,7 @@ impl Session {
 			names,
 			attached: attach::Attached::default(),
 			inbox: crate::inbox::Inbox::new(!ephemeral),
+			summoned: Vec::new(),
 			power_off: false,
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
@@ -915,6 +919,7 @@ impl Session {
 	/// space its host shows).
 	fn touch(&mut self) {
 		self.settle_glimpse();
+		self.settle_summons();
 		#[cfg(debug_assertions)]
 		{
 			self.check_pips();
@@ -979,18 +984,19 @@ impl Session {
 			.filter(|t| t.space == self.space)
 	}
 
-	/// Whether the window draws pane `id`: a block of the active tab
-	/// ([`Tab::visible`]); where the window shows a split one pane at a time
-	/// ([`Self::solo`]), only the focused leaf, the `PiPs` over it, what
-	/// lies on its plane and the glimpse.
+	/// Whether the window draws pane `id`: the front summoned pane, or a
+	/// block of the active tab ([`Tab::visible`]); where the window shows a
+	/// split one pane at a time ([`Self::solo`]), only the focused leaf, the
+	/// `PiPs` over it, what lies on its plane and the glimpse.
 	fn drawn(&self, id: u64) -> bool {
-		self.tab().is_some_and(|tab| {
-			let leaf = tab.leaf_of(id);
-			tab.visible().contains(&id)
-				&& (!self.solo
-					|| leaf == tab.focused_leaf()
-					|| tab.glimpse.is_some_and(|g| g.pane == id))
-		})
+		self.summoned.first() == Some(&id)
+			|| self.tab().is_some_and(|tab| {
+				let leaf = tab.leaf_of(id);
+				tab.visible().contains(&id)
+					&& (!self.solo
+						|| leaf == tab.focused_leaf()
+						|| tab.glimpse.is_some_and(|g| g.pane == id))
+			})
 	}
 
 	/// The active tab, mutably.
@@ -1012,14 +1018,27 @@ impl Session {
 		self.panes.iter_mut().find(|p| p.id == id)
 	}
 
-	/// The active tab's focused pane.
+	/// The focused pane ([`Self::focus_id`]).
 	pub fn focused(&self) -> Option<&Pane> {
-		self.tab().and_then(|t| self.pane(t.focus))
+		self.focus_id().and_then(|id| self.pane(id))
 	}
 
-	/// The active tab's focused pane id.
+	/// The focused pane id: the front summoned pane while one is up
+	/// ([`summon`]), else the active tab's focused pane.
 	pub fn focus_id(&self) -> Option<u64> {
-		self.tab().map(|t| t.focus)
+		self
+			.summoned
+			.first()
+			.copied()
+			.or_else(|| self.tab().map(|t| t.focus))
+	}
+
+	/// The blocks the window draws: the active tab's ([`Tab::visible`]) and
+	/// the front summoned pane over them.
+	pub fn visible(&self) -> Vec<u64> {
+		let mut out = self.tab().map_or_default(Tab::visible);
+		out.extend(self.summoned.first());
+		out
 	}
 
 	/// The git summary of pane `id`'s directory, when it is known and a
@@ -1076,8 +1095,7 @@ impl Session {
 	/// root), which it can review as that pull request.
 	pub fn watch_pulls(&mut self) {
 		let keys = self
-			.tab()
-			.map_or_default(Tab::visible)
+			.visible()
 			.into_iter()
 			.filter_map(|id| {
 				let pane = self.pane(id)?;
@@ -1103,8 +1121,7 @@ impl Session {
 	/// active tab's visible panes on this machine.
 	pub fn watch_git(&mut self) {
 		let dirs = self
-			.tab()
-			.map_or_default(Tab::visible)
+			.visible()
 			.into_iter()
 			.filter_map(|id| {
 				let pane = self.pane(id)?;
@@ -2057,7 +2074,7 @@ impl Session {
 			return;
 		}
 		self.window_shown = shown;
-		let visible = self.tab().map_or_default(Tab::visible);
+		let visible = self.visible();
 		for pane in self.panes.iter_mut().filter(|p| visible.contains(&p.id)) {
 			let Some(term) = pane.term.as_mut().filter(|t| t.sight() == Sight::Window) else {
 				continue;
@@ -2462,8 +2479,13 @@ impl Session {
 
 	/// Focuses pane `id` (switching to its tab and space). Its alert stays
 	/// until the view sees the pane stay in sight ([`Self::seen`]). A parked
-	/// pane is dealt into the current tab first ([`Self::deal`]).
+	/// pane is dealt into the current tab first ([`Self::deal`]); a
+	/// summoned one comes to the front of the stack instead, where it lives
+	/// and the tab shown left as they are.
 	pub fn focus(&mut self, id: u64) {
+		if self.raise_summoned(id) {
+			return;
+		}
 		let Some(at) = self.tab_of(id) else {
 			self.deal(id);
 			return;
@@ -2490,9 +2512,16 @@ impl Session {
 	/// [`crate::view::inbox`]), so hopping through tabs on the way elsewhere
 	/// leaves them be.
 	pub fn seen(&mut self) {
-		if let Some(id) = self.focus_id()
-			&& let Some(pane) = self.pane_mut(id)
-		{
+		if let Some(id) = self.focus_id() {
+			self.mark_read(id);
+		}
+	}
+
+	/// Clears pane `id`'s alert and inbox entries: what it asked was seen
+	/// (in sight long enough, [`Self::seen`], or answered where it was
+	/// summoned).
+	pub fn mark_read(&mut self, id: u64) {
+		if let Some(pane) = self.pane_mut(id) {
 			pane.signals.alert = None;
 			self.inbox.clear_pane(id);
 		}
@@ -4086,6 +4115,7 @@ mod relaunch;
 pub mod screen;
 pub mod shell_events;
 pub mod sqlite;
+mod summon;
 pub mod tmux;
 mod web;
 pub mod webdata;

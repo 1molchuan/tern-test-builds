@@ -50,10 +50,13 @@ pub fn mount<H>(
 	Card { root, header, body, foot }
 }
 
-/// Actions provided by a retained pane's host when it becomes a glimpse.
+/// Actions provided by a retained pane's host when it becomes a glimpse
+/// (`beside`, `tab`) or is summoned (`later`, `visit`).
 pub struct PaneActions {
 	pub beside: fn(&mut Tern),
 	pub tab:    fn(&mut Tern),
+	pub later:  fn(&mut Tern),
+	pub visit:  fn(&mut Tern),
 }
 
 /// Installs floating chrome in an existing pane, preserving its body and header
@@ -100,8 +103,27 @@ pub fn pane(ui: &mut Ui<Tern>, root: NodeId, actions: PaneActions) {
 	)
 	.root;
 	ui.insert_before(header, button, close);
+	let visit = actions.visit;
+	let button = ui!(ui, header =>
+		<button class="icon-btn tn-hb tn-sm" title={tr!("stage.card.go_to_its_tab")} aria-label={tr!("stage.card.go_to_its_tab")}
+			on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
+			on:click={move |app: &mut Tern, _| visit(app)}><i:open/></button>
+	)
+	.root;
+	ui.insert_before(header, button, close);
+	let later = actions.later;
+	let button = ui!(ui, header =>
+		<button class="icon-btn tn-hb tn-sm" title={tr!("stage.card.answer_later")} aria-label={tr!("stage.card.answer_later")}
+			on:pointerdown={|_app: &mut Tern, ev: &mut Event| ev.stop()}
+			on:click={move |app: &mut Tern, _| later(app)}><i:bell/></button>
+	)
+	.root;
+	ui.insert_before(header, button, close);
 	ui!(ui, root =>
 		<footer class="tn-gl-foot">{tr!("stage.card.click_outside_or_press")}<Kbd key="esc"/>{tr!("stage.card.to_close_drag_the_header_to_keep")}</footer>
+	);
+	ui!(ui, root =>
+		<footer class="tn-sm-foot">{tr!("stage.card.answer_it_and_it_goes_back_or_press")}<Kbd key="esc"/>{tr!("stage.card.to_leave_it_in_the_inbox")}</footer>
 	);
 }
 

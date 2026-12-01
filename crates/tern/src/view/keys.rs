@@ -666,14 +666,16 @@ pub fn binds(press: &KeyPress, action: &Action) -> bool {
 /// Whether a focused grid hands a plain Escape to the app because its pane
 /// shows a surface popover (omp's todo list), which the Escape closes
 /// ([`dismiss_chrome`]) instead of interrupting the program, a tab or
-/// session is being dragged, which it puts back, or it is a canvas shown as
-/// the glimpse, which reads no keys and closes as a file glimpse does.
+/// session is being dragged, which it puts back, it is a canvas shown as
+/// the glimpse, which reads no keys and closes as a file glimpse does, or a
+/// pane is summoned, which it puts off ([`super::summon`]).
 pub fn closes_popover(app: &Tern, press: &KeyPress) -> bool {
 	matches!(press.key, Key::Escape)
 		&& press.mods == Modifiers::default()
 		&& (super::surface::popover_open(app)
 			|| super::tabdrag::lifted(app)
-			|| super::glimpse::canvas_focused(app))
+			|| super::glimpse::canvas_focused(app)
+			|| super::summon::shown(app))
 }
 
 /// Whether a focused file view hands `press` to the app
@@ -926,6 +928,12 @@ const OVERLAYS: &[OverlaySpec] = &[
 		dismiss: Some(close_find),
 	},
 	OverlaySpec {
+		name:    "summon",
+		is_open: super::summon::shown,
+		capture: KeyCapture::EscapeOnly,
+		dismiss: Some(super::summon::escape),
+	},
+	OverlaySpec {
 		name:    "glimpse",
 		is_open: has_glimpse,
 		capture: KeyCapture::EscapeOnly,
@@ -1125,6 +1133,17 @@ fn keydown(app: &mut Tern, ev: &mut Event) {
 			ev.prevent();
 			ev.stop();
 		}
+		return;
+	}
+	// A summoned pane has Escape whatever it shows: it puts one layer off,
+	// the pane itself when nothing over it closes first ([`super::summon`]).
+	if matches!(key, Key::Escape)
+		&& press.mods == Modifiers::default()
+		&& super::summon::shown(app)
+		&& dismiss_chrome(app)
+	{
+		ev.prevent();
+		ev.stop();
 		return;
 	}
 	// A web page in the focused chat has the keyboard (a click into it):

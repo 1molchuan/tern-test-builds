@@ -5,7 +5,7 @@ use super::*;
 /// A pinch over `PiP` `id`: its size scales around its anchored corner (the
 /// font zoom never sees it).
 pub(super) fn pinch(app: &mut Tern, id: u64, ev: &mut Event) {
-	if !app.session.is_pip(id) || app.pip.guest(id).is_some() {
+	if !app.session.is_pip(id) || app.session.is_summoned(id) || app.pip.guest(id).is_some() {
 		return;
 	}
 	ev.prevent();

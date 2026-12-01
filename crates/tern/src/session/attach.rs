@@ -2039,34 +2039,37 @@ impl Session {
 
 	/// The panes (tagged ids) in the order the window wants their screens,
 	/// and how many lead it on screen: the focused pane, the rest of its
-	/// tab's, the current space's parked panes (their cards show them:
+	/// tab's and the front summoned pane, the current space's parked panes
+	/// (their cards show them:
 	/// [`Park::newest`]), those of its other tabs (the nearest first), then
 	/// the other spaces' tabs' and parked panes. The stage warms the tabs'
 	/// panes up in this order too (`view::stage`).
 	pub(crate) fn sync_order(&self) -> (Vec<u64>, usize) {
-		fn add(order: &mut Vec<u64>, tab: &Tab) {
-			for pane in std::iter::once(tab.focus).chain(tab.visible()) {
+		fn add(order: &mut Vec<u64>, panes: impl IntoIterator<Item = u64>) {
+			for pane in panes {
 				if !order.contains(&pane) {
 					order.push(pane);
 				}
 			}
 		}
+		let tab_panes = |tab: &Tab| std::iter::once(tab.focus).chain(tab.visible());
 		let mut order: Vec<u64> = Vec::with_capacity(self.panes.len());
 		if let Some(tab) = self.tab() {
-			add(&mut order, tab);
+			add(&mut order, tab_panes(tab));
 		}
+		add(&mut order, self.summoned().first().copied());
 		let shown = order.len();
-		order.extend(self.park().newest());
+		add(&mut order, self.park().newest());
 		let mut near = self.space_tabs(self.space);
 		near.sort_by_key(|&i| i.abs_diff(self.nav.active));
 		for i in near {
-			add(&mut order, &self.tabs[i]);
+			add(&mut order, tab_panes(&self.tabs[i]));
 		}
 		for space in self.spaces.iter().filter(|s| s.id != self.space) {
 			for tab in self.tabs.iter().filter(|t| t.space == space.id) {
-				add(&mut order, tab);
+				add(&mut order, tab_panes(tab));
 			}
-			order.extend(space.park.newest());
+			add(&mut order, space.park.newest());
 		}
 		(order, shown)
 	}
@@ -2095,10 +2098,7 @@ impl Session {
 	/// view was scrolled to the top of what it holds
 	/// ([`Client::want_history`]), as far as the scrollback keeps lines.
 	pub fn want_scrolled_history(&self) {
-		let Some(tab) = self.tab() else {
-			return;
-		};
-		for id in tab.visible() {
+		for id in self.visible() {
 			let Some(screen) = self
 				.pane(id)
 				.and_then(|p| p.term.as_ref())

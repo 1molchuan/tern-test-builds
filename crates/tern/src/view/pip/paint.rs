@@ -31,6 +31,10 @@ pub fn attach(ui: &mut Ui<Tern>, root: NodeId, id: u64) {
 	crate::view::card::pane(ui, root, crate::view::card::PaneActions {
 		beside: |app| crate::view::glimpse::keep(app, crate::view::file::Where::Beside),
 		tab:    |app| crate::view::glimpse::keep(app, crate::view::file::Where::Tab),
+		later:  |app| {
+			crate::view::summon::escape(app);
+		},
+		visit:  crate::view::summon::visit,
 	});
 	wire(ui, root, id);
 }

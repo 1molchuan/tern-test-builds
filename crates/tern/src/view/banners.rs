@@ -24,9 +24,8 @@
 //! - **Landed**: after [`STAY_MS`] ([`WAITING_MS`] for a program waiting on
 //!   you) it slides off to the right like a swiped one, and the bell's count
 //!   takes its entries in once it is gone ([`inbox::land`]). The clock waits
-//!   while the pointer rests on the card and
-//!   while the window is in the background; more than [`MAX`] cards send the
-//!   oldest early.
+//!   while the pointer rests on the card and while the window is in the
+//!   background; more than [`MAX`] cards send the oldest early.
 //! - **Stowed**: opening the inbox puts every card away, its list shows them.
 //!
 //! Its slot in the stack opens as a card arrives and closes once it left, so
@@ -192,7 +191,10 @@ pub fn sync(app: &mut Tern) {
 			.cloned()
 			.collect();
 		for e in &news {
-			announce(app, e);
+			// A summoned pane's card says it ([`super::summon`]).
+			if !super::summon::holds(app, e.pane) {
+				announce(app, e);
+			}
 		}
 	}
 	let seen: Vec<NodeId> = app

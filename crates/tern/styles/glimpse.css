@@ -29,7 +29,7 @@
 
 /* The shared rim stays inside a floating pane during crops and morphs: the floats' light, above
    the content along the corners; the ladder's hairline is the dark outside */
-.tn-stage .tn-float-card:is(.pip, .glimpse)::after {
+.tn-stage .tn-float-card:is(.pip, .glimpse, .summoned)::after {
 	content: '';
 	position: absolute;
 	inset: 0;
@@ -39,8 +39,8 @@
 	-stencil-rim: var(--rim);
 }
 
-.tn-stage .tn-pane.glimpse {
-	z-index: 29;
+/* The glimpse and a summoned pane (view/summon.rs) stand over the tab alone, as a modal over the dim */
+.tn-stage .tn-pane:is(.glimpse, .summoned) {
 	border-radius: var(--pip-r);
 	background: var(--tv-bg);
 	/* a modal over the dim: the modals' shadow ladder in both themes; its text keeps the terminal's surface, which
@@ -52,6 +52,22 @@
 		-webkit-backdrop-filter: var(--modal-filter);
 		backdrop-filter: var(--modal-filter);
 	}
+	.tn-hb {
+		opacity: 1;
+	}
+	.tn-veil,
+	.tn-grip,
+	.tn-split,
+	.tn-zoomb {
+		display: none;
+	}
+	html.lay-tiles & {
+		padding: 0;
+	}
+}
+
+.tn-stage .tn-pane.glimpse {
+	z-index: 29;
 	/* dragged by its header: a little smaller and under the drop overlay
 	   (.tn-drop, z 30), which draws crisp on top of it where it will land,
 	   leaning after the pointer (view/glimpse.rs writes the translate; the
@@ -100,15 +116,6 @@
 			height: 13px;
 		}
 	}
-	.tn-hb {
-		opacity: 1;
-	}
-	.tn-veil,
-	.tn-grip,
-	.tn-split,
-	.tn-zoomb {
-		display: none;
-	}
 	/* the icon button's own grid: a flex box would set the icon at its start */
 	.tn-gl {
 		display: grid;
@@ -116,26 +123,115 @@
 	.tn-gl-foot {
 		display: flex;
 	}
-	html.lay-tiles & {
-		padding: 0;
+}
+
+/* A summoned pane stays where it lives: above the glimpse and the cards behind it (.tn-sm-stack, z 29), at the
+   drop overlay's level (nothing drags while it shows); no float or close, Go to its tab and Answer later instead */
+.tn-stage .tn-pane.summoned {
+	z-index: 30;
+	.tn-pipb,
+	.tn-close {
+		display: none;
+	}
+	.tn-sm {
+		display: grid;
+	}
+	.tn-sm-foot {
+		display: flex;
 	}
 }
-html.lay-tiles .tn-stage .tn-pane.glimpse .tn-body,
-html.dense-islands .tn-stage .tn-pane.glimpse .tn-body {
+
+/* The panes summoned after the front one: cards behind it, each peeking out 24px above the nearer one with the
+   pane's label and what it asks; view/summon.rs lays the stack on the front card's box, the farthest first */
+.tn-sm-stack {
+	position: absolute;
+	z-index: 29;
+	display: none;
+	pointer-events: none;
+	&.on {
+		display: block;
+	}
+	html.tn-dragging & {
+		display: none;
+	}
+}
+.tn-sm-card {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: flex-start;
+	gap: 8px;
+	padding: 5px 12px 0;
+	border: none;
+	border-radius: var(--pip-r);
+	background: var(--tv-bg);
+	box-shadow: var(--modal-shadow);
+	transform-origin: 50% 0;
+	font: inherit;
+	font-size: 12px;
+	line-height: 14px;
+	color: var(--t2);
+	text-align: left;
+	pointer-events: auto;
+	cursor: pointer;
+	transition:
+		translate 0.32s var(--out),
+		scale 0.32s var(--out),
+		background 0.15s var(--ease);
+	html.glass & {
+		background: linear-gradient(var(--tv-bg), var(--tv-bg)), var(--modal-bg);
+	}
+	&:hover {
+		color: var(--t1);
+		background: color-mix(in srgb, var(--tv-bg), var(--ink) 4%);
+	}
+	&[data-k='1'] {
+		translate: 0 -24px;
+		scale: 0.97;
+	}
+	&[data-k='2'] {
+		translate: 0 -48px;
+		scale: 0.94;
+	}
+	&[data-k='3'] {
+		translate: 0 -72px;
+		scale: 0.91;
+	}
+}
+.tn-sm-label {
+	flex: none;
+	max-width: 50%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-weight: 600;
+}
+.tn-sm-asks {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--t3);
+}
+html.lay-tiles .tn-stage .tn-pane:is(.glimpse, .summoned) .tn-body,
+html.dense-islands .tn-stage .tn-pane:is(.glimpse, .summoned) .tn-body {
 	border-radius: 0;
 	box-shadow: none;
 	background: transparent;
 }
-html.dense-islands .tn-stage .tn-pane.glimpse::before {
+html.dense-islands .tn-stage .tn-pane:is(.glimpse, .summoned)::before {
 	display: none;
 }
 
 .tn-head .tn-gl,
+.tn-head .tn-sm,
 .tn-head .tn-gl-grip {
 	display: none;
 }
 
-.tn-gl-foot {
+.tn-gl-foot,
+.tn-sm-foot {
 	display: none;
 	flex: none;
 	height: 26px;

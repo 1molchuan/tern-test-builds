@@ -1,7 +1,8 @@
 //! The Agents page: Default (what agent blocks run, where they open),
 //! Notifications (which agent events post a system notification while Tern
-//! is in the background, and on a phone whether they reach it while Tern is
-//! closed and whether the Lock Screen shows what the agents do);
+//! is in the background, on a desktop whether an agent waiting on you comes
+//! to the middle of the window, and on a phone whether they reach it while
+//! Tern is closed and whether the Lock Screen shows what the agents do);
 //! on desktop also ACP chats (typed agent CLIs open as ACP chats, Claude's
 //! thinking), a group per built-in agent (its CLI and adapter, whether it
 //! opens as one and uses its own file and terminal tools), Custom agents
@@ -226,7 +227,9 @@ fn default(app: &mut Tern) {
 }
 
 /// Notifications: which agent events post a system notification while Tern
-/// is not the active app ([`crate::view::notices`]).
+/// is not the active app ([`crate::view::notices`]), and outside the phone
+/// shell whether an agent waiting on you comes to the middle of the window
+/// ([`crate::view::summon`]).
 fn notifications(app: &mut Tern) {
 	let sec = section(app, &stencil_i18n::tr!("prefs.agents.notifications"));
 	switch(
@@ -237,6 +240,16 @@ fn notifications(app: &mut Tern) {
 		|s| s.agents.notify_needs_attention,
 		|s, v| s.agents.notify_needs_attention = v,
 	);
+	if !crate::view::phone::on(app) {
+		switch(
+			app,
+			sec,
+			&stencil_i18n::tr!("prefs.agents.bring_to_the_middle"),
+			&stencil_i18n::tr!("prefs.agents.an_agent_in_another_tab_that_starts"),
+			|s| s.agents.summon_needs_attention,
+			|s, v| s.agents.summon_needs_attention = v,
+		);
+	}
 	switch(
 		app,
 		sec,

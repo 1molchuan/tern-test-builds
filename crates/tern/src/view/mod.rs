@@ -181,6 +181,7 @@ pub mod softkeys;
 pub mod sqlite;
 pub mod stage;
 pub mod standing;
+pub mod summon;
 pub mod surface;
 pub mod surface_media;
 pub mod surface_read;
@@ -588,6 +589,8 @@ pub struct Tern {
 	pub pip:            pip::Pips,
 	/// The glimpse's scrim and light dismiss.
 	pub glimpse:        glimpse::Glimpses,
+	/// Panes waiting on you summoned to the middle ([`summon`]).
+	pub summon:         summon::Summons,
 	/// A chat composer's draft in the editor ([`draft`]).
 	pub draft:          draft::DraftEditor,
 	/// The panes' pastes whose pictures encode off the UI thread
@@ -1013,6 +1016,7 @@ impl Tern {
 			zoom: zoom::Zoom::default(),
 			pip: pip::Pips::default(),
 			glimpse: glimpse::Glimpses::default(),
+			summon: summon::Summons::default(),
 			draft: draft::DraftEditor::default(),
 			pastes: window::Pastes::default(),
 			files: file::Files::default(),
@@ -1094,6 +1098,7 @@ impl Tern {
 		zoom::mount(&mut app);
 		pip::mount(&mut app);
 		glimpse::mount(&mut app);
+		summon::mount(&mut app);
 		draft::mount(&mut app);
 		sessions::mount(&mut app);
 		hosts::mount(&mut app);
@@ -1199,8 +1204,10 @@ impl Tern {
 		hosts::sync(self);
 	}
 
-	/// Syncs the stage, the secure keyboard entry and the window controls.
+	/// Syncs the summoned panes, the stage, the secure keyboard entry and the
+	/// window controls.
 	fn render_stage(&mut self) {
+		summon::sync(self);
 		stage::sync(self);
 		secure::sync(self);
 		// After the stage's files marked the window edited.
@@ -1256,8 +1263,8 @@ impl Tern {
 		self.session.toast_repo_notes();
 		for toast in self.session.out.take_toasts() {
 			match toast.pane {
-				// The pane's banner says it already.
-				Some(id) if banners::shows(self, id) => {},
+				// The pane's banner or summoned card says it already.
+				Some(id) if banners::shows(self, id) || summon::holds(self, id) => {},
 				Some(id) => stencil_kit::toast_click(
 					&mut self.ui,
 					toast.level,
@@ -1736,6 +1743,7 @@ impl TermHost for Tern {
 	}
 
 	fn grid_sending(&mut self, id: u64, input: stencil_termview::Sending<'_>) {
+		summon::sending(self, id, input);
 		composer::send_kept(self, id);
 		composer::sending(self, id, input);
 	}
@@ -1751,6 +1759,7 @@ impl TermHost for Tern {
 
 	fn grid_typed(&mut self, id: u64) {
 		tabbar::typed(self);
+		summon::typed(self);
 		pip::typed(self, id);
 		park::dodge(self);
 	}

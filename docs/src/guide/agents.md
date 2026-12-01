@@ -47,6 +47,16 @@ needs-attention inbox, **Show needs-attention inbox** ⇧⌘I (Ctrl+Shift+I).
 On a paired phone they arrive as notifications; see [Remote Hosts and
 Phones](remote.md#phones-and-tablets).
 
+An agent in another tab or session that starts waiting for you comes to the
+middle of the window over the tab you are in, with the keys, so you can
+answer it there. Once it no longer waits it goes back where it was. Esc (or
+its bell button) leaves it in the inbox for later, a click on the dim around
+it puts every one off, and its tab button or a double click on its header
+goes to it. Several that wait at once stack, the next ones' cards peeking out
+above the front one; click one to bring it forward. While you type, a new one
+waits for a pause first. Turn it off under Settings › Agents › Notifications
+› Bring to the middle.
+
 ## Workplane
 
 **New Workplane** opens a Workplane in a tab of its own: a plane you pan and

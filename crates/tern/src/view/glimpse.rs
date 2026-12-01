@@ -117,6 +117,11 @@ pub fn release_pull(app: &mut Tern) {
 	}
 }
 
+/// The dim under the glimpse and the summoned panes (`.tn-gl-scrim`).
+pub const fn scrim(app: &Tern) -> NodeId {
+	app.glimpse.scrim
+}
+
 /// The next glimpse opens from `node`, whose presses leave it open: the
 /// Files pane, where a click on another file shows that one in it.
 pub const fn set_invoker(app: &mut Tern, node: NodeId) {
@@ -144,8 +149,11 @@ pub fn sync(app: &mut Tern) {
 	{
 		p.show(&mut app.ui);
 	}
+	// Summoned panes stand on the same dim (`super::summon`).
 	let scrim = app.glimpse.scrim;
-	app.ui.toggle_class(scrim, "on", shown.is_some());
+	let summoned = !app.session.summoned().is_empty();
+	app.ui
+		.toggle_class(scrim, "on", shown.is_some() || summoned);
 	let pending = app.glimpse.invoker.take();
 	let armed = app.glimpse.armed;
 	if let (Some((id, root)), Some(from)) = (shown, app.glimpse.grow.take())

@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Agents come to you**: an agent in another tab or session that starts waiting for you comes to the middle of the window to answer there, and goes back once answered; Esc leaves it in the inbox for later, and several stack (Settings › Agents › Notifications › Bring to the middle)
 - Drawing on a pasted image or a canvas block: double-tap or double-click with the pen to type there, drag text, sticky notes, shapes and arrows with any drawing tool to move them (tap text again to edit it), and tap away to finish typing without leaving a dot
 
 ### Changed

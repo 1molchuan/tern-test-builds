@@ -9,7 +9,8 @@ use super::*;
 /// from anywhere, a focused one only by its strip; the secondary button
 /// opens its menu.
 pub fn press(app: &mut Tern, id: u64, ev: &mut Event, head: bool) {
-	if !app.session.is_pip(id) {
+	// Summoned over another tab, it floats nowhere here.
+	if !app.session.is_pip(id) || app.session.is_summoned(id) {
 		return;
 	}
 	// A guest is an agent's page shown away from its tab: a click goes there.
@@ -519,7 +520,7 @@ pub(super) fn cancel(app: &mut Tern, id: u64) {
 /// A double-click: a glance card takes focus (interactive, grown); on a
 /// focused card's strip it expands or restores.
 pub(super) fn dblclick(app: &mut Tern, id: u64, ev: &mut Event) {
-	if !app.session.is_pip(id) || app.pip.guest(id).is_some() {
+	if !app.session.is_pip(id) || app.session.is_summoned(id) || app.pip.guest(id).is_some() {
 		return;
 	}
 	ev.stop();

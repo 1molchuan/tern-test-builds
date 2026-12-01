@@ -284,11 +284,11 @@ impl Session {
 		let Some(from) = self.parked_in(pane) else {
 			return false;
 		};
-		let plane = self.focus_id().and_then(|focus| self.workplane_of(focus));
+		let plane = self.tab().and_then(|t| self.workplane_of(t.focus));
 		if let Some(plane) = plane
 			&& self.lay(pane, plane, None)
 		{
-			self.seen();
+			self.mark_read(pane);
 			return true;
 		}
 		if let Some(park) = self.park_mut(from) {
@@ -319,7 +319,7 @@ impl Session {
 		}
 		self.focus(pane);
 		// Dealt on purpose, unlike a tab passed through: read at once.
-		self.seen();
+		self.mark_read(pane);
 		true
 	}
 
