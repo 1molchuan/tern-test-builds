@@ -562,6 +562,13 @@ impl ChunkHashes {
 		self.inside.reserve_exact(other.inside.len());
 	}
 
+	/// Room for `other`'s hashes, so appending them does not grow this one
+	/// under the copy.
+	pub(crate) fn reserve_append(&mut self, other: &Self) {
+		self.hashes.reserve(other.hashes.len());
+		self.inside.reserve(other.inside.len());
+	}
+
 	pub(crate) fn clear(&mut self) {
 		self.hashes.clear();
 		self.inside.clear();
@@ -734,14 +741,23 @@ impl SceneHashes {
 					let at = placement(layer, transform, parent);
 					mix(mix(composite_with_opacity(layer, opacity, images), content), at)
 				},
-				_ => match live_hash(scene, cmd, images, origin) {
-					Some(own) => own,
-					None if same => self.kept[i],
-					None => scene
-						.cached_hashes
-						.get(i, !open.is_empty())
-						.unwrap_or_else(|| cmd_hash(scene, cmd, origin)),
+				// What live state decides (an image's texels, a render
+				// node's version) is hashed every pass. Every other
+				// command the scene alone decides, so an unchanged one
+				// keeps its hash and a changed one reuses its cached
+				// value or re-hashes it.
+				Cmd::Image { .. } | Cmd::Mask { .. } => {
+					live_hash(scene, cmd, images, origin).expect("a live command hashes live state")
 				},
+				#[cfg(feature = "custom-gpu")]
+				Cmd::Node { .. } => {
+					live_hash(scene, cmd, images, origin).expect("a live command hashes live state")
+				},
+				_ if same => self.kept[i],
+				_ => scene
+					.cached_hashes
+					.get(i, !open.is_empty())
+					.unwrap_or_else(|| cmd_hash(scene, cmd, origin)),
 			};
 			*cmd_out = own;
 			if let Some((_, parent, ..)) = open.last_mut() {
@@ -837,6 +853,7 @@ const LANES: usize = 4;
 /// Hash of a command showing what can change under an unchanged recording
 /// (an image's texels, a render node's version), its geometry hashed from
 /// `o`; `None` for every other command, which [`cmd_hash`] hashes.
+#[inline]
 fn live_hash(
 	scene: &Scene,
 	cmd: &Cmd,
@@ -1048,29 +1065,38 @@ pub fn tile_hashes(
 		out.fill(seed);
 	} else {
 		out.clear();
+		out.reserve_exact(len);
 		out.resize(len, seed);
 	}
 	let t = TILE as f32;
+	// Last tile index of each axis: an item's clamped bounds need no
+	// per-item float conversion of the surface's size.
+	let (last_x, last_y) = ((nx - 1) as f32, (ny - 1) as f32);
 	for (r, hash) in items {
 		let x0 = ((r.x - origin[0]) * scale / t).floor().max(0.0);
 		let y0 = ((r.y - origin[1]) * scale / t).floor().max(0.0);
 		let x1 = ((r.right() - origin[0]) * scale / t).floor();
 		let y1 = ((r.bottom() - origin[1]) * scale / t).floor();
-		if !(x1 >= x0 && y1 >= y0) || x0 >= nx as f32 || y0 >= ny as f32 {
+		// Empty (or non-finite) bounds, or entirely past the last tile:
+		// the item touches no tile.
+		if !(x1 >= x0 && y1 >= y0 && x0 <= last_x && y0 <= last_y) {
 			continue;
 		}
 		let (x0, y0) = (x0 as usize, y0 as usize);
-		let x1 = (x1 as usize).min(nx - 1);
-		let y1 = (y1 as usize).min(ny - 1);
+		let x1 = (x1.min(last_x) as usize).max(x0);
+		let y1 = (y1.min(last_y) as usize).max(y0);
+		let row = y0 * nx;
 		if y0 == y1 {
-			let row = y0 * nx;
+			// One row: the item's tiles are contiguous.
 			for tile in &mut out[row + x0..=row + x1] {
 				*tile = mix(*tile, *hash);
 			}
 			continue;
 		}
-		for row in out[y0 * nx..(y1 + 1) * nx].chunks_exact_mut(nx) {
-			for tile in &mut row[x0..=x1] {
+		// Every row covers the same window; slicing it out of the row
+		// leaves the mixing loop without bounds checks.
+		for line in out[row..(y1 + 1) * nx].chunks_exact_mut(nx) {
+			for tile in &mut line[x0..=x1] {
 				*tile = mix(*tile, *hash);
 			}
 		}
