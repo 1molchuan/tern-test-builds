@@ -1,7 +1,8 @@
-# Carly's work as steps: one row per tool call, the commands her Lua ran in
-# mono. One step stands alone; past one they fold under a head naming the
-# step under way and counting them; a click unfolds them behind a guide.
-# Done, the head counts them and their failures.
+# Carly's work as steps, as omp's work fold: one row per tool call, the
+# commands her Lua ran in mono. One step stands alone; past one they go under
+# a head, the last five showing while she works and the head counting the
+# rest ("+11") and the failures; a click shows them all. Done, the head says
+# how long she worked and holds them all.
 ready
 carly open
 carly ask "what sessions did I close today?"

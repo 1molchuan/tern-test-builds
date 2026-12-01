@@ -24,6 +24,10 @@ versions (`src/changelog.rs`).
 - Clicking an agent's name in a reply opens its chat, with Main in the tray to go back, instead of unfolding it far up the conversation (needs the latest omp)
 - Images an agent reads gather into a row of named cards instead of full-width previews: rest on one to see it larger, click to open the lightbox (needs the latest omp); pictures a reply shows sit centered at their own size with a soft shadow
 
+#### Carly
+
+- Carly's steps read like Fold tool calls: her last few while she works under "Working", folded under "Worked for 31.0s" once she is done; click to see them all
+
 ### Fixed
 
 - The Mark reviewed button in a review's file list and the graph's Find commits button show their labels instead of internal names; searching Settings for "auto update" now finds Update automatically

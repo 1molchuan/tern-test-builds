@@ -73,6 +73,7 @@ use stencil_carly::{
 };
 use stencil_kit::{Button, ToastLevel};
 use stencil_markdown_view::{Fence, MarkdownHandle, MarkdownView};
+use stencil_surface::clock::{self, Format};
 use stencil_termview::TermHost as _;
 use stencil_tern_icons::Icon;
 use stencil_thread::Wake;
@@ -271,6 +272,9 @@ struct Turn {
 	heard:    bool,
 	/// Its tool calls, in order.
 	steps:    Vec<Step>,
+	/// When its steps ran, as this window saw them: the first one's start
+	/// and the latest step's news (none for a past turn).
+	worked:   Option<(Timestamp, Timestamp)>,
 	/// The user unfolded its steps (a quiet turn heading a run in a Carly
 	/// block: the run).
 	unfolded: bool,
@@ -305,6 +309,7 @@ impl Turn {
 			mentions: Vec::new(),
 			heard: kind != Kind::Spoken,
 			steps: Vec::new(),
+			worked: None,
 			unfolded: false,
 			revealed: false,
 			reply: String::new(),
@@ -359,13 +364,11 @@ struct StepsDom {
 	root:   NodeId,
 	/// The head folding two or more.
 	head:   NodeId,
-	/// The head's icon slot, label, step count and failure count.
-	icon:   NodeId,
+	/// The head's label ("Worked for 31.0s"), the steps it holds while
+	/// others show ("+3") and the failure count.
 	label:  NodeId,
-	count:  NodeId,
+	more:   NodeId,
 	failed: NodeId,
-	/// The state the head's icon shows.
-	tone:   Option<ToolState>,
 	/// The rows' parent.
 	list:   NodeId,
 	/// The rows drawn, in step order: row, icon slot, the state shown.
@@ -1532,6 +1535,8 @@ fn record(app: &mut Tern, step: Step) {
 		Some(known) => known.state = step.state,
 		None => turn.steps.push(step),
 	}
+	let now = stencil_time::clock::now();
+	turn.worked = Some((turn.worked.map_or(now, |(start, _)| start), now));
 	turn.touch();
 }
 
@@ -1961,9 +1966,8 @@ impl StepsDom {
 		let r = ui!(ui, parent =>
 			<div class="cy-steps" hidden>
 				<button ref=head class="cy-steps-head" aria-expanded="false" hidden>
-					<span ref=icon class="ic" aria-hidden="true"/>
 					<span ref=label class="lbl"/>
-					<span ref=count class="meta"/>
+					<span ref=more class="meta more"/>
 					<span ref=failed class="meta failed"/>
 					<span class="chev" aria-hidden="true"><i:chev/></span>
 				</button>
@@ -1973,21 +1977,24 @@ impl StepsDom {
 		Self {
 			root:   r.root,
 			head:   r.head,
-			icon:   r.icon,
 			label:  r.label,
-			count:  r.count,
+			more:   r.more,
 			failed: r.failed,
-			tone:   None,
 			list:   r.list,
 			rows:   Vec::new(),
 		}
 	}
 }
 
-/// Draws `turn`'s steps, their rows shown when `unfolded`: a row arrives
-/// once and changes state in place. Two or more fold under a head naming
-/// the step under way while she works and counting them once she is done;
-/// one stands alone.
+/// The steps shown under the head while she works: the latest, the one
+/// under way last.
+const RECENT: usize = 5;
+
+/// Draws `turn`'s steps as omp's work fold draws a run: a row arrives once
+/// and changes state in place. Two or more go under a head saying how long
+/// she worked: while she works it shows the [`RECENT`] last rows and counts
+/// the ones it holds ("+3"), once she is done it holds them all; `unfolded`
+/// shows every row. One step stands alone.
 fn draw_steps(ui: &mut Ui<Tern>, dom: &mut StepsDom, turn: &Turn, unfolded: bool) {
 	let steps = &turn.steps;
 	ui.set_attr(dom.root, "hidden", steps.is_empty());
@@ -2010,34 +2017,37 @@ fn draw_steps(ui: &mut Ui<Tern>, dom: &mut StepsDom, turn: &Turn, unfolded: bool
 		tone(ui, r.root, r.icon, step.state);
 		dom.rows.push((r.root, r.icon, step.state));
 	}
-	let Some(last) = steps.last() else {
-		return;
-	};
 	let folds = steps.len() > 1;
 	ui.toggle_class(dom.root, "single", !folds);
 	ui.set_attr(dom.head, "hidden", !folds);
-	ui.set_attr(dom.list, "hidden", folds && !unfolded);
+	let held = match (folds && !unfolded, turn.done) {
+		(false, _) => 0,
+		(true, true) => steps.len(),
+		(true, false) => steps.len().saturating_sub(RECENT),
+	};
+	ui.set_attr(dom.list, "hidden", held > 0 && held == steps.len());
+	// Held while others show, a row leaves; all held, the list folds whole.
+	for (at, (row, ..)) in dom.rows.iter().enumerate() {
+		ui.set_attr(*row, "hidden", at < held && held < steps.len());
+	}
 	if !folds {
 		return;
 	}
-	let count = format!("{} steps", steps.len());
-	let (label, state, command) = if turn.done {
-		(count.as_str(), ToolState::Done, false)
+	let label = if !turn.done {
+		stencil_i18n::tr!("files_carly.carly_mod.working").into_owned()
+	} else if let Some((start, end)) = turn.worked {
+		let ms = end.duration_since(start).as_secs_f64() * 1000.0;
+		stencil_i18n::tr!(
+			"files_carly.carly_mod.worked_for",
+			duration = clock::format(ms, Format::Short)
+		)
 	} else {
-		let live = steps
-			.iter()
-			.rfind(|s| s.state == ToolState::Running)
-			.unwrap_or(last);
-		(live.label.as_str(), live.state, live.command)
+		stencil_i18n::tr!("files_carly.carly_mod.worked").into_owned()
 	};
-	ui.set_text(dom.label, label);
-	ui.toggle_class(dom.head, "cmd", command);
-	if dom.tone != Some(state) {
-		dom.tone = Some(state);
-		tone(ui, dom.head, dom.icon, state);
-	}
-	ui.set_attr(dom.count, "hidden", turn.done);
-	ui.set_text(dom.count, &count);
+	ui.set_text(dom.label, &label);
+	let shows = held > 0 && held < steps.len();
+	ui.set_attr(dom.more, "hidden", !shows);
+	ui.set_text(dom.more, &format!("+{held}"));
 	let failed = steps
 		.iter()
 		.filter(|s| s.state == ToolState::Failed)

@@ -967,10 +967,10 @@
 
 /* Her work, in the card and in Carly blocks (carly-block.css places it):
    one row per tool call (`.cmd`: a command her Lua ran, mono). Two or more
-   fold under a head like omp's work fold: the step under way and the count
-   while she works, the count and failures once she is done; unfolded, the
-   rows hang behind a guide under its icon. One step alone stands where the
-   head would. */
+   go under a head as omp's work fold draws them: "Working" over the last
+   rows while she works, "+3" counting the ones it holds, "Worked for 31.0s"
+   holding them all once she is done; unfolded, every row, on the head's
+   column. One step alone stands where the head would. */
 .cy-steps {
 	/* The fold: the rows are the second track of the steps' grid, 1fr open
 	   and 0fr folded (the kit's fold, base.css `.nav-items`), so they glide
@@ -1045,29 +1045,32 @@
 
 .cy-steps-head {
 	/* a bare line whose plate reaches 6px past its words on either side,
-	   so a tint has room without moving them */
+	   so a tint has room without moving them; quiet, as omp's work head */
+	gap: 5px;
 	max-width: calc(100% + 12px);
 	margin: 0 -6px;
 	padding: 0 6px;
 	border: 0;
 	border-radius: 6px;
 	background: none;
+	font-weight: 500;
+	color: var(--t3);
 	transition:
 		color 0.15s var(--ease),
 		background 0.15s var(--ease);
 
 	.meta {
 		flex: none;
-		color: var(--t3);
 		font-variant-numeric: tabular-nums;
-
-		&::before {
-			content: '·';
-			margin-right: 7px;
-		}
 
 		&.failed {
 			color: var(--bad);
+
+			&::before {
+				content: '·';
+				margin-right: 5px;
+				color: var(--t3);
+			}
 		}
 
 		&[hidden] {
@@ -1081,7 +1084,7 @@
 		place-items: center;
 		width: 14px;
 		height: 14px;
-		margin-left: -3px;
+		margin-left: -1px;
 		color: var(--t3);
 		transform: rotate(-90deg);
 		transition:
@@ -1130,13 +1133,10 @@
 
 /* Folded, the rows stay laid out under a 0fr track: out of sight, and out
    of reach of the pointer and of assistive technology once they have
-   faded. */
+   faded. Their icons stand on the head's first letter, as omp's lines. */
 .cy-steps-list {
 	min-height: 0;
 	overflow: hidden;
-	margin-left: 6px;
-	padding-left: 13px;
-	box-shadow: inset 1px 0 0 var(--l2);
 	transition:
 		opacity 0.2s var(--ease),
 		visibility 0s;
@@ -1154,14 +1154,8 @@
 	}
 }
 
-.cy-steps.single .cy-steps-list {
-	margin: 0;
-	padding: 0;
-	box-shadow: none;
-
-	> .cy-step:first-child {
-		margin-top: 0;
-	}
+.cy-steps.single .cy-steps-list > .cy-step:first-child {
+	margin-top: 0;
 }
 
 .cy-step {

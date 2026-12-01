@@ -1800,6 +1800,15 @@ vi = "Ẩn các bước"
 zh-Hans = "隐藏步骤"
 zh-Hant = "隱藏步驟"
 
+[files_carly.carly_mod.worked]
+en = "Worked"
+
+[files_carly.carly_mod.worked_for]
+en = "Worked for {duration}"
+
+[files_carly.carly_mod.working]
+en = "Working"
+
 [files_carly.carly_mod.show_the_steps]
 en = "Show the steps"
 ar = "إظهار الخطوات"
